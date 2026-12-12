@@ -38,7 +38,7 @@ int32 caller(struct node* p, struct node* q) {
 ```click
 resource hop(node: struct node*) {
     owns *node;
-    let next: struct node* where aligned(next, 8) and node->word == address(next) + (node->word & 1) and ((struct node*)(node->word & ~1)) == next;
+    let next: struct node* where aligned(next, 8) and node->word == address(next) + (node->word & 1) and ((node->word & ~1) as (struct node *)) == next;
     owns next->value;
 }
 
@@ -62,14 +62,57 @@ void overwrite(struct node* p, struct node* q) {
     ensures h.tag == old(h.tag);
 } by {
     let { tag: t, side: s } = unfold(h);
-    unfold(hop(p));
+    let { next: saved_next } = unfold(hop(p));
+    mark before_word_0;
     step();
+    have separate(statement(0).region(0).footprint, memory(p->word)) by {
+        deduce();
+    }
+    have p->word == at(before_word_0, p->word) by {
+        preserve(memory(p->word), statement(0).region(0));
+    }
+    have *((&p->word) as (int32 **)) == at(before_word_0, *((&p->word) as (int32 **))) by {
+        preserve(memory(p->word), statement(0).region(0));
+    }
+    mark before_word_1;
     step();
+    have separate(statement(0).region(1).footprint, memory(p->word)) by {
+        deduce();
+    }
+    have p->word == at(before_word_1, p->word) by {
+        preserve(memory(p->word), statement(0).region(1));
+    }
+    have *((&p->word) as (int32 **)) == at(before_word_1, *((&p->word) as (int32 **))) by {
+        preserve(memory(p->word), statement(0).region(1));
+    }
+    mark before_word_2;
+    have separate(memory((&next->value)[0..1]), memory(p->word));
     step();
+    have separate(statement(1).footprint, memory(p->word)) by {
+        close();
+    }
+    have p->word == at(before_word_2, p->word) by {
+        preserve(memory(p->word), statement(1));
+    }
+    have *((&p->word) as (int32 **)) == at(before_word_2, *((&p->word) as (int32 **))) by {
+        preserve(memory(p->word), statement(1));
+    }
+
+    have aligned(saved_next, 8) by close();
+    have p->word == address(saved_next) + (p->word & 1) by {
+        rewrite(p->word, at(before_word_0, p->word));
+        close();
+    }
+    have ((p->word & ~1) as (struct node *)) == saved_next by {
+        have ((p->word & ~1) as (struct node *)) == at(before_word_0, ((p->word & ~1) as (struct node *))) by {
+            rewrite(p->word, at(before_word_0, p->word));
+            close();
+        }
+        rewrite(((p->word & ~1) as (struct node *)), at(before_word_0, ((p->word & ~1) as (struct node *))));
+        close();
+    }
     fold(hop(p));
-    let h = fold(holder(p, q), { tag: t }, { side: s });
-    execute();
-    simp();
+    let h = fold(holder(p, q), { tag: t, side: s });
 }
 
 int32 caller(struct node* p, struct node* q) {
@@ -78,33 +121,86 @@ int32 caller(struct node* p, struct node* q) {
     ensures result == 0;
 } by {
     let { tag: t, side: s } = unfold(h);
-    unfold(hop(p));
+    let { next: saved_next } = unfold(hop(p));
+    mark before_word_0;
     step();
+    have separate(statement(0).region(0).footprint, memory(p->word)) by {
+        deduce();
+    }
+    have p->word == at(before_word_0, p->word) by {
+        preserve(memory(p->word), statement(0).region(0));
+    }
+    have *((&p->word) as (int32 **)) == at(before_word_0, *((&p->word) as (int32 **))) by {
+        preserve(memory(p->word), statement(0).region(0));
+    }
+    mark before_word_1;
     step();
+    have separate(statement(0).region(1).footprint, memory(p->word)) by {
+        deduce();
+    }
+    have p->word == at(before_word_1, p->word) by {
+        preserve(memory(p->word), statement(0).region(1));
+    }
+    have *((&p->word) as (int32 **)) == at(before_word_1, *((&p->word) as (int32 **))) by {
+        preserve(memory(p->word), statement(0).region(1));
+    }
+    mark before_word_2;
+    have separate(memory((&next->value)[0..1]), memory(p->word));
     step();
-    have next->value == 0 by simp();
+    have separate(statement(1).footprint, memory(p->word)) by {
+        close();
+    }
+    have p->word == at(before_word_2, p->word) by {
+        preserve(memory(p->word), statement(1));
+    }
+    have *((&p->word) as (int32 **)) == at(before_word_2, *((&p->word) as (int32 **))) by {
+        preserve(memory(p->word), statement(1));
+    }
+
+    have next->value == 0 by close();
+    have aligned(saved_next, 8) by close();
+    have p->word == address(saved_next) + (p->word & 1) by {
+        rewrite(p->word, at(before_word_0, p->word));
+        close();
+    }
+    have ((p->word & ~1) as (struct node *)) == saved_next by {
+        have ((p->word & ~1) as (struct node *)) == at(before_word_0, ((p->word & ~1) as (struct node *))) by {
+            rewrite(p->word, at(before_word_0, p->word));
+            close();
+        }
+        rewrite(((p->word & ~1) as (struct node *)), at(before_word_0, ((p->word & ~1) as (struct node *))));
+        close();
+    }
     fold(hop(p));
-    let h = fold(holder(p, q), { tag: t }, { side: s });
+    let h = fold(holder(p, q), { tag: t, side: s });
     mark before;
     step(overwrite, { h: h });
     let { tag: t2, side: s2 } = unfold(h);
     have next->value == at(before, next->value) by {
-        transport(
-            at(before, next->value) == at(before, next->value),
-            next->value == at(before, next->value)
-        ) using { };
+        close();
     }
-    have next->value == 0 by simp();
-    unfold(hop(p));
+    have next->value == 0 by close();
+    let { next: saved_next } = unfold(hop(p));
     step();
     step();
+    have aligned(saved_next, 8) by close();
+    have p->word == address(saved_next) + (p->word & 1) by {
+        rewrite(p->word, at(before_word_0, p->word));
+        close();
+    }
+    have ((p->word & ~1) as (struct node *)) == saved_next by {
+        have ((p->word & ~1) as (struct node *)) == at(before_word_0, ((p->word & ~1) as (struct node *))) by {
+            rewrite(p->word, at(before_word_0, p->word));
+            close();
+        }
+        rewrite(((p->word & ~1) as (struct node *)), at(before_word_0, ((p->word & ~1) as (struct node *))));
+        close();
+    }
     fold(hop(p));
-    let h = fold(holder(p, q), { tag: t2 }, { side: s2 });
-    execute();
-    simp();
+    let h = fold(holder(p, q), { tag: t2, side: s2 });
 }
 ```
 
 ```expect
-fail: `transport using` found no frame evidence
+fail: `close()` failed
 ```

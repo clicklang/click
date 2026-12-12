@@ -1,3 +1,4 @@
+use crate::surface::ClaimId;
 mod parsed_blocks;
 mod source_index;
 pub use source_index::ProofSourceIndex;
@@ -11,13 +12,13 @@ use crate::languages::c::target::CTarget;
 use crate::languages::c::thread_runtime::CThreadRuntime;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CProofClaim {
+pub enum ContractProofClaim {
     Ensure(usize),
     ExceptionalEnsure(usize),
     Grouped,
 }
 
-impl CProofClaim {
+impl ContractProofClaim {
     /// The claim as a diagnostic names it: the zero-based source clause, or
     /// the function's one grouped proof.
     pub fn describe(&self) -> String {
@@ -41,45 +42,6 @@ pub fn verifying_source_paths(click_source: &str) -> Result<Vec<String>, ClickEr
         }
     }
     Ok(paths)
-}
-
-/// Rewrites the path literal of every `verifying "..."` declaration whose
-/// current spelling selects a rebased file, keeping all other source text
-/// byte-identical. Callers supply the mapping: `None` keeps a declaration
-/// unchanged, and the caller guarantees the mapped spelling resolves to the
-/// same source from its own loading rules.
-pub fn map_verifying_source_paths(
-    click_source: &str,
-    map: impl Fn(&str) -> Option<String>,
-) -> Result<String, ClickError> {
-    let tokens = plain_source_tokens(click_source)?;
-    let mut replacements = Vec::new();
-    for window in tokens.windows(2) {
-        if window[0].text == "verifying"
-            && window[1].text.starts_with('"')
-            && window[1].text.ends_with('"')
-        {
-            let declared = &window[1].text[1..window[1].text.len() - 1];
-            let Some(rebased) = map(declared) else {
-                continue;
-            };
-            if rebased.contains('\\') || rebased.contains('"') {
-                return Err(ClickError::new(format!(
-                    "rebased verifying declaration `{rebased}` is not a supported path literal"
-                )));
-            }
-            replacements.push((window[1].span.clone(), format!("\"{rebased}\"")));
-        }
-    }
-    let mut rebased = String::with_capacity(click_source.len());
-    let mut cursor = 0;
-    for (Range { start, end }, spelled) in replacements {
-        rebased.push_str(&click_source[cursor..start]);
-        rebased.push_str(&spelled);
-        cursor = end;
-    }
-    rebased.push_str(&click_source[cursor..]);
-    Ok(rebased)
 }
 
 /// Finds the top-level `target "..."` and `mode "..."` directives
@@ -229,7 +191,7 @@ fn declared_c_target(click_source: &str) -> Result<Option<CTarget>, ClickError> 
     }
     CTarget::from_parts(target, mode)
         .map(Some)
-        .map_err(ClickError::new)
+        .map_err(|message| ClickError::new(message).with_kind(ClickErrorKind::Type))
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -267,13 +229,13 @@ pub(crate) fn click_import_sites_in_container(
 /// Expands one claim and returns the rewritten source.
 ///
 /// The caller is responsible for verifying the returned sidecar.
-pub fn expand_c0_claim_source(
+pub fn expand_c_claim_source(
     click_source: &str,
     c_sources: &[(&str, &str)],
     function_name: &str,
-    claim: CProofClaim,
+    claim: ContractProofClaim,
 ) -> Result<String, ClickError> {
-    let sources = CSourceContext::bundle(c_sources);
+    let sources = ProgramSourceContext::bundle(c_sources);
     let file = parse_source_with_c_layouts(click_source, c_sources)?;
     let tokens = proof_source_tokens(click_source, &file.source_spans().implicit_proofs)?;
     let function_block = proof_function_blocks(&file)
@@ -281,15 +243,15 @@ pub fn expand_c0_claim_source(
         .ok_or_else(|| ClickError::new(format!("unknown function `{function_name}`")))?;
     let function = DeclarationSources::new(&tokens).function(function_block)?;
     let claim = covering_claim(function_block, claim);
-    let edit = if claim == CProofClaim::Grouped {
+    let edit = if claim == ContractProofClaim::Grouped {
         find_grouped_proof_edit(&tokens, &function, function_block)?
     } else {
         find_claim_proof_edit(&tokens, &function, function_block, claim)?
     };
     let target = position_at_offset(click_source, edit.selector());
-    let verified = verify_c0_sources_at(click_source, c_sources, target.line, target.column)?;
+    let verified = verify_c_sources_at(click_source, c_sources, target.line, target.column)?;
     let theorem = select_expansion_theorem(&verified, function_name, claim)?;
-    let replacement = claim_expansion_source(theorem)?;
+    let replacement = claim_expansion_source(click_source, theorem)?;
     let span = edit.span();
     let replacement = indent_replacement(click_source, span.start, &replacement);
     let replacement = match edit {
@@ -305,7 +267,7 @@ pub fn expand_c0_claim_source(
             unreachable!("function claim edits are never loop phases")
         }
     };
-    let expanded = splice_source(click_source, &tokens, span, &replacement);
+    let expanded = splice_source(click_source, &tokens, span, &replacement)?;
     checked_expanded_source(click_source, &sources, &replacement, expanded).map_err(|error| {
         error.with_context(format!(
             "expanding `{function_name}` {} at {target}",
@@ -320,9 +282,18 @@ pub fn expand_c0_claim_source(
 /// run this on the thread retaining the verification's kernel tables.
 pub fn expand_verified_function_claim_source_by_label(
     click_source: &str,
-    verified: &[VerifiedCTheorem],
+    verified: &[VerifiedProgramTheorem],
     claim_label: &str,
 ) -> Result<Option<String>, ClickError> {
+    expand_verified_function_claim_with_span(click_source, verified, claim_label)
+        .map(|expanded| expanded.map(|expanded| expanded.source))
+}
+
+pub(super) fn expand_verified_function_claim_with_span(
+    click_source: &str,
+    verified: &[VerifiedProgramTheorem],
+    claim_label: &str,
+) -> Result<Option<SelectedTacticExpansion>, ClickError> {
     let Some((function_block, claim)) = verified.iter().find_map(|theorem| {
         function_expansion_claim_by_label(&theorem.function_block, claim_label)
             .map(|claim| (&theorem.function_block, claim))
@@ -335,13 +306,13 @@ pub fn expand_verified_function_claim_source_by_label(
         return Ok(None);
     };
     let claim = covering_claim(function_block, claim);
-    let edit = if claim == CProofClaim::Grouped {
+    let edit = if claim == ContractProofClaim::Grouped {
         find_grouped_proof_edit(&tokens, &function, function_block)?
     } else {
         find_claim_proof_edit(&tokens, &function, function_block, claim)?
     };
     let theorem = select_expansion_theorem(verified, function_name, claim)?;
-    let replacement = claim_expansion_source(theorem)?;
+    let replacement = claim_expansion_source(click_source, theorem)?;
     let span = edit.span();
     let replacement = indent_replacement(click_source, span.start, &replacement);
     let replacement = match edit {
@@ -355,24 +326,23 @@ pub fn expand_verified_function_claim_source_by_label(
         }
         ProofSourceEdit::OmittedLoopPhase { .. } => unreachable!(),
     };
-    Ok(Some(splice_source(
-        click_source,
-        &tokens,
-        span,
-        &replacement,
-    )))
+    let (source, span) = splice_source_with_span(click_source, &tokens, span, &replacement)?;
+    Ok(Some(SelectedTacticExpansion {
+        source,
+        replacement_spans: std::iter::once(span).collect(),
+    }))
 }
 
 fn expand_project_claim_source(
     project: &ClickProject,
     inputs: &ProgramInputs<'_>,
     function_name: &str,
-    claim: CProofClaim,
+    claim: ContractProofClaim,
 ) -> Result<String, ClickError> {
     let click_source = project
         .entry_source()
         .ok_or_else(|| ClickError::new(format!("missing entry module `{}`", project.entry())))?;
-    let sources = CSourceContext::of(inputs)?.with_click_project(project);
+    let sources = ProgramSourceContext::of(inputs)?.with_click_project(project);
     let file = resolve_click_project_context(project, &sources)?;
     let tokens = proof_source_tokens(click_source, &file.source_spans().implicit_proofs)?;
     let function_block = proof_function_blocks(&file)
@@ -380,7 +350,7 @@ fn expand_project_claim_source(
         .ok_or_else(|| ClickError::new(format!("unknown function `{function_name}`")))?;
     let function = DeclarationSources::new(&tokens).function(function_block)?;
     let claim = covering_claim(function_block, claim);
-    let edit = if claim == CProofClaim::Grouped {
+    let edit = if claim == ContractProofClaim::Grouped {
         find_grouped_proof_edit(&tokens, &function, function_block)?
     } else {
         find_claim_proof_edit(&tokens, &function, function_block, claim)?
@@ -388,7 +358,7 @@ fn expand_project_claim_source(
     let target = position_at_offset(click_source, edit.selector());
     let verified = verify_project_at(project, inputs, target.line, target.column)?;
     let theorem = select_expansion_theorem(&verified, function_name, claim)?;
-    let replacement = claim_expansion_source(theorem)?;
+    let replacement = claim_expansion_source(click_source, theorem)?;
     let span = edit.span();
     let replacement = indent_replacement(click_source, span.start, &replacement);
     let replacement = match edit {
@@ -402,9 +372,9 @@ fn expand_project_claim_source(
         }
         ProofSourceEdit::OmittedLoopPhase { .. } => unreachable!(),
     };
-    let expanded = splice_source(click_source, &tokens, span, &replacement);
+    let expanded = splice_source(click_source, &tokens, span, &replacement)?;
     let rewritten = project.with_entry_source(expanded.clone());
-    let rewritten_sources = CSourceContext::of(inputs)?.with_click_project(&rewritten);
+    let rewritten_sources = ProgramSourceContext::of(inputs)?.with_click_project(&rewritten);
     resolve_click_project_context(&rewritten, &rewritten_sources)
         .map(|_| expanded)
         .map_err(|error| {
@@ -417,21 +387,21 @@ fn expand_project_claim_source(
         })
 }
 
-fn expand_c0_prepared_claim_source(
+fn expand_c_prepared_claim_source(
     click_source: &str,
     imports: &[crate::languages::c::compiler_import::PreparedCImport],
     function_name: &str,
-    claim: CProofClaim,
+    claim: ContractProofClaim,
 ) -> Result<String, ClickError> {
-    let sources = CSourceContext::prepared(imports);
-    let file = parse_source_with_c_layouts_context(click_source, &sources)?;
+    let sources = ProgramSourceContext::prepared(imports);
+    let file = parse_source_with_program_layouts_context(click_source, &sources)?;
     let tokens = proof_source_tokens(click_source, &file.source_spans().implicit_proofs)?;
     let function_block = proof_function_blocks(&file)
         .find(|function| function.signature().name() == function_name)
         .ok_or_else(|| ClickError::new(format!("unknown function `{function_name}`")))?;
     let function = DeclarationSources::new(&tokens).function(function_block)?;
     let claim = covering_claim(function_block, claim);
-    let edit = if claim == CProofClaim::Grouped {
+    let edit = if claim == ContractProofClaim::Grouped {
         find_grouped_proof_edit(&tokens, &function, function_block)?
     } else {
         find_claim_proof_edit(&tokens, &function, function_block, claim)?
@@ -444,7 +414,7 @@ fn expand_c0_prepared_claim_source(
         target.column,
     )?;
     let theorem = select_expansion_theorem(&verified, function_name, claim)?;
-    let replacement = claim_expansion_source(theorem)?;
+    let replacement = claim_expansion_source(click_source, theorem)?;
     let span = edit.span();
     let replacement = indent_replacement(click_source, span.start, &replacement);
     let replacement = match edit {
@@ -458,7 +428,7 @@ fn expand_c0_prepared_claim_source(
         }
         ProofSourceEdit::OmittedLoopPhase { .. } => unreachable!(),
     };
-    let expanded = splice_source(click_source, &tokens, span, &replacement);
+    let expanded = splice_source(click_source, &tokens, span, &replacement)?;
     checked_expanded_source(click_source, &sources, &replacement, expanded).map_err(|error| {
         error.with_context(format!(
             "expanding `{function_name}` {} at {target}",
@@ -473,13 +443,39 @@ fn expand_c0_prepared_claim_source(
 fn function_expansion_claim_by_label(
     function: &FunctionBlock,
     claim_label: &str,
-) -> Option<CProofClaim> {
-    function.claim_by_label(claim_label)
+) -> Option<ContractProofClaim> {
+    function.claim_by_label(claim_label).or_else(|| {
+        (has_body_safety_proof(function)
+            && [
+                function.body_safety_claim_label(),
+                function.contract_claim_label(),
+            ]
+            .iter()
+            .any(|label| label.as_str() == claim_label))
+        .then_some(ContractProofClaim::Grouped)
+    })
+}
+
+/// A function with no stated outcomes still has a proof of body safety.
+/// Expansion writes that proof after the contract, without inventing a source
+/// postcondition or changing the verifier's per-claim proof protocol.
+fn has_body_safety_proof(function: &FunctionBlock) -> bool {
+    !function.is_external()
+        && !function.is_tactic_procedure()
+        && function.ensures().is_empty()
+        && function.exceptional_ensures().is_empty()
+}
+
+fn expansion_covering_proof(function: &FunctionBlock) -> Option<&SourceProof> {
+    static BODY_SAFETY: SourceProof = SourceProof::Tactic(SmartTactic::ImplicitTail);
+    function
+        .covering_proof()
+        .or_else(|| has_body_safety_proof(function).then_some(&BODY_SAFETY))
 }
 
 /// Expands one function claim selected by the same stable label used by
 /// profiling and diagnostics.
-pub fn expand_c0_claim_source_by_label(
+pub fn expand_c_claim_source_by_label(
     click_source: &str,
     c_sources: &[(&str, &str)],
     claim_label: &str,
@@ -492,7 +488,7 @@ pub fn expand_c0_claim_source_by_label(
     }
     for function in proof_function_blocks(&file) {
         if let Some(claim) = function_expansion_claim_by_label(function, claim_label) {
-            return expand_c0_claim_source(
+            return expand_c_claim_source(
                 click_source,
                 c_sources,
                 function.signature().name(),
@@ -504,10 +500,9 @@ pub fn expand_c0_claim_source_by_label(
         None,
         click_source,
         &ProgramInputs::Bundle(c_sources.to_vec()),
-        &CSourceContext::bundle(c_sources),
+        &ProgramSourceContext::bundle(c_sources),
         &file,
         claim_label,
-        None,
     )? {
         return Ok(expansion.source);
     }
@@ -524,12 +519,11 @@ pub fn expand_project_claim_source_by_label(
     project
         .entry_source()
         .ok_or_else(|| ClickError::new(format!("missing entry module `{}`", project.entry())))?;
-    let sources = CSourceContext::of(inputs)?.with_click_project(project);
+    let sources = ProgramSourceContext::of(inputs)?.with_click_project(project);
     let file = resolve_click_project_context(project, &sources)?;
     let compiler_imported = matches!(inputs, ProgramInputs::Program(_));
-    let claim_label = &*resolve_source_claim_label(&file, claim_label);
     for theorem in file.theorem_definitions() {
-        if !file.theorem_is_selected(theorem.name()) {
+        if !file.theorem_is_selected(theorem) {
             continue;
         }
         if let Some(index) = theorem.ensure_index_by_label(claim_label) {
@@ -554,7 +548,6 @@ pub fn expand_project_claim_source_by_label(
         &sources,
         &file,
         claim_label,
-        None,
     )? {
         return Ok(expansion.source);
     }
@@ -568,13 +561,13 @@ pub fn expand_project_claim_source_by_label(
     )))
 }
 
-pub fn expand_c0_prepared_claim_source_by_label(
+pub fn expand_c_prepared_claim_source_by_label(
     click_source: &str,
     imports: &[crate::languages::c::compiler_import::PreparedCImport],
     claim_label: &str,
 ) -> Result<String, ClickError> {
-    let sources = CSourceContext::prepared(imports);
-    let file = parse_source_with_c_layouts_context(click_source, &sources)?;
+    let sources = ProgramSourceContext::prepared(imports);
+    let file = parse_source_with_program_layouts_context(click_source, &sources)?;
     for theorem in file.theorem_definitions() {
         if let Some(index) = theorem.ensure_index_by_label(claim_label) {
             return expand_pure_theorem_source_context(
@@ -587,7 +580,7 @@ pub fn expand_c0_prepared_claim_source_by_label(
     }
     for function in proof_function_blocks(&file) {
         if let Some(claim) = function_expansion_claim_by_label(function, claim_label) {
-            return expand_c0_prepared_claim_source(
+            return expand_c_prepared_claim_source(
                 click_source,
                 imports,
                 function.signature().name(),
@@ -602,7 +595,6 @@ pub fn expand_c0_prepared_claim_source_by_label(
         &sources,
         &file,
         claim_label,
-        None,
     )? {
         return Ok(expansion.source);
     }
@@ -625,9 +617,8 @@ fn expand_program_prepared_claim_source_by_label_context(
     claim_label: &str,
 ) -> Result<String, ClickError> {
     let import = import.into();
-    let sources = CSourceContext::program(&import)?;
-    let file = parse_source_with_c_layouts_context(click_source, &sources)?;
-    let claim_label = &*resolve_source_claim_label(&file, claim_label);
+    let sources = ProgramSourceContext::program(&import)?;
+    let file = parse_source_with_program_layouts_context(click_source, &sources)?;
     for theorem in file.theorem_definitions() {
         if let Some(index) = theorem.ensure_index_by_label(claim_label) {
             let verified = verify_click_theorem_context(click_source, &sources, theorem.name())?;
@@ -651,7 +642,6 @@ fn expand_program_prepared_claim_source_by_label_context(
         &sources,
         &file,
         claim_label,
-        None,
     )? {
         return Ok(expansion.source);
     }
@@ -664,17 +654,17 @@ fn expand_program_prepared_claim_source_context(
     click_source: &str,
     import: &crate::languages::PreparedProgram,
     function_name: &str,
-    claim: CProofClaim,
+    claim: ContractProofClaim,
 ) -> Result<String, ClickError> {
-    let sources = CSourceContext::program(import)?;
-    let file = parse_source_with_c_layouts_context(click_source, &sources)?;
+    let sources = ProgramSourceContext::program(import)?;
+    let file = parse_source_with_program_layouts_context(click_source, &sources)?;
     let tokens = proof_source_tokens(click_source, &file.source_spans().implicit_proofs)?;
     let function_block = proof_function_blocks(&file)
         .find(|function| function.signature().name() == function_name)
         .ok_or_else(|| ClickError::new(format!("unknown function `{function_name}`")))?;
     let function = DeclarationSources::new(&tokens).function(function_block)?;
     let claim = covering_claim(function_block, claim);
-    let edit = if claim == CProofClaim::Grouped {
+    let edit = if claim == ContractProofClaim::Grouped {
         find_grouped_proof_edit(&tokens, &function, function_block)?
     } else {
         find_claim_proof_edit(&tokens, &function, function_block, claim)?
@@ -687,7 +677,7 @@ fn expand_program_prepared_claim_source_context(
         target.column,
     )?;
     let theorem = select_expansion_theorem(&verified, function_name, claim)?;
-    let replacement = claim_expansion_source(theorem)?;
+    let replacement = claim_expansion_source(click_source, theorem)?;
     let span = edit.span();
     let replacement = indent_replacement(click_source, span.start, &replacement);
     let replacement = match edit {
@@ -701,7 +691,7 @@ fn expand_program_prepared_claim_source_context(
         }
         ProofSourceEdit::OmittedLoopPhase { .. } => unreachable!(),
     };
-    let expanded = splice_source(click_source, &tokens, span, &replacement);
+    let expanded = splice_source(click_source, &tokens, span, &replacement)?;
     checked_expanded_source(click_source, &sources, &replacement, expanded).map_err(|error| {
         error.with_context(format!(
             "expanding `{function_name}` {} at {target}",
@@ -722,7 +712,7 @@ pub struct ClaimExpansion {
 
 /// Expands one claim selected by its label, from any input kind: a function
 /// or theorem claim, or a loop phase `f.loop(N).initialize` or
-/// `f.loop(N).preserve`. With `project`, `click_source` is ignored and the
+/// `f.loop(N).maintain`. With `project`, `click_source` is ignored and the
 /// project's entry module is rewritten.
 ///
 /// `at`, a location of the claim's source such as [`claim_at`] reports,
@@ -736,7 +726,6 @@ pub fn expand_claim_by_label(
     click_source: &str,
     inputs: &ProgramInputs<'_>,
     claim_label: &str,
-    at: Option<SourcePosition>,
 ) -> Result<ClaimExpansion, ClickError> {
     let click_source = match project {
         Some(project) => project.entry_source().ok_or_else(|| {
@@ -745,25 +734,53 @@ pub fn expand_claim_by_label(
         None => click_source,
     };
     let sources = match project {
-        Some(project) => CSourceContext::of(inputs)?.with_click_project(project),
-        None => CSourceContext::of(inputs)?,
+        Some(project) => ProgramSourceContext::of(inputs)?.with_click_project(project),
+        None => ProgramSourceContext::of(inputs)?,
     };
     let file = match project {
         Some(project) => resolve_click_project_context(project, &sources)?,
-        None => parse_source_with_c_layouts_context(click_source, &sources)?,
+        None => parse_source_with_program_layouts_context(click_source, &sources)?,
     };
-    let at = at
-        .map(|at| offset_at_position(click_source, at.line, at.column))
-        .transpose()?;
-    if let Some(expansion) = expand_loop_phase_claim(
-        project,
-        click_source,
-        inputs,
-        &sources,
-        &file,
-        claim_label,
-        at,
-    )? {
+    if claim_label == "program.termination" {
+        let _binder_names =
+            printing::CertificateBinderScope::enter(click_source, file.function_blocks());
+        let (result, certificate) = capture_termination_certificate(|| {
+            crate::surface::verification::verify_program_with_context(
+                click_source,
+                &sources,
+                None,
+                None,
+                None,
+                Some(file.clone()),
+            )
+        });
+        result?;
+        let (certificate, names) =
+            certificate.expect("successful program verification publishes its proof certificate");
+        let replacement = format!(
+            "termination {}\n",
+            printing::format_termination_certificate(&certificate, names)?
+        );
+        let source = if let Some((start, end)) = &file.termination_span {
+            let first = offset_at_position(click_source, start.line, start.column)?;
+            let last = offset_at_position(click_source, end.line, end.column)? + 1;
+            format!(
+                "{}{}{}",
+                &click_source[..first],
+                replacement,
+                &click_source[last..]
+            )
+        } else {
+            format!("{click_source}\n{replacement}")
+        };
+        return Ok(ClaimExpansion {
+            source,
+            proof_unit: claim_label.to_string(),
+        });
+    }
+    if let Some(expansion) =
+        expand_loop_phase_claim(project, click_source, inputs, &sources, &file, claim_label)?
+    {
         return Ok(expansion);
     }
     let source = match (project, inputs) {
@@ -771,10 +788,10 @@ pub fn expand_claim_by_label(
             expand_project_claim_source_by_label(project, inputs, claim_label)
         }
         (None, ProgramInputs::Bundle(c_sources)) => {
-            expand_c0_claim_source_by_label(click_source, c_sources, claim_label)
+            expand_c_claim_source_by_label(click_source, c_sources, claim_label)
         }
         (None, ProgramInputs::Prepared(imports)) => {
-            expand_c0_prepared_claim_source_by_label(click_source, imports, claim_label)
+            expand_c_prepared_claim_source_by_label(click_source, imports, claim_label)
         }
         (None, ProgramInputs::Program(import)) => {
             expand_program_prepared_claim_source_by_label_context(click_source, import, claim_label)
@@ -788,7 +805,7 @@ pub fn expand_claim_by_label(
 
 /// Expands the loop phase `claim_label` names, if it names one: its written
 /// proof is replaced by the phase's checked certificate, and an omitted
-/// phase gets an explicit `initialize by { ... }` or `preserve by { ... }`.
+/// phase gets an explicit `initialize by { ... }` or `maintain by { ... }`.
 ///
 /// A loop phase is proved by a `loop` tactic written in a claim's proof
 /// script, and is part of that claim's proof: the source does not name the
@@ -800,77 +817,41 @@ fn expand_loop_phase_claim(
     project: Option<&ClickProject>,
     click_source: &str,
     inputs: &ProgramInputs<'_>,
-    sources: &CSourceContext<'_>,
+    sources: &ProgramSourceContext<'_>,
     file: &ClickFile,
     claim_label: &str,
-    at: Option<usize>,
 ) -> Result<Option<ClaimExpansion>, ClickError> {
-    let claim_label = &*resolve_source_claim_label(file, claim_label);
-    let Some((function_block, loop_index, phase)) = proof_function_blocks(file).find_map(|block| {
-        let (loop_index, phase) =
-            claim_labels::parse_loop_phase_claim_label(block.signature().name(), claim_label)?;
-        Some((block, loop_index, loop_phase_keyword(phase)))
-    }) else {
-        return Ok(None);
-    };
-    let function_name = function_block.signature().name();
     let source_tokens = proof_source_tokens(click_source, &file.source_spans().implicit_proofs)?;
     let tokens = ProofTokens::new(file, &source_tokens);
+    let mut selected = None;
+    for tactic in written_loop_tactics(click_source, &tokens, file)? {
+        let Some(function_block) = proof_function_blocks(file)
+            .find(|block| block.signature().name() == tactic.function_name)
+        else {
+            continue;
+        };
+        for (phase, anchor, _) in loop_phase_anchors(&tokens, &tactic)? {
+            if loop_phase_claim(click_source, function_block, anchor).as_str() == claim_label {
+                selected = Some((function_block, tactic.clone(), phase));
+            }
+        }
+    }
+    let Some((function_block, tactic, phase)) = selected else {
+        return Ok(None);
+    };
+    let tactic = &tactic;
     let _reference_result_source = super::diagnostics::ReferenceResultSourceScope::enter(
         function_block.signature().returns_reference(),
     );
     let _parameter_places = super::diagnostics::ParameterPlaceScope::enter(function_block);
-    let written = written_loop_tactics(click_source, &tokens, file)?
-        .into_iter()
-        .filter(|tactic| tactic.function_name == function_name)
-        .collect::<Vec<_>>();
-    if written.is_empty() {
-        return Err(ClickError::new(format!(
-            "could not locate loop phase `{claim_label}`: the proofs of `{function_name}` write no `loop` tactic"
-        )));
-    }
-    let bound = bind_written_loop_tactics(click_source, sources, file, &written);
-    let mut matching = written
-        .iter()
-        .zip(bound)
-        .filter_map(|(tactic, clause)| match clause {
-            Ok(clause) if clause.region() == &CodeRegion::Loop(loop_index) => {
-                Some(Ok((tactic, clause)))
-            }
-            Ok(_) => None,
-            Err(error) => Some(Err(error)),
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    if matching.len() > 1
-        && let Some(at) = at
-    {
-        matching.retain(|(tactic, _)| tactic.anchor <= at && at < tokens[tactic.close].span.end);
-    }
-    let (tactic, clause) = match matching.len() {
-        1 => matching.remove(0),
-        0 => {
-            return Err(ClickError::new(format!(
-                "could not locate loop phase `{claim_label}`: no `loop` tactic in `{function_name}`'s proofs proves loop({loop_index})"
-            )));
-        }
-        several => {
-            return Err(ClickError::new(format!(
-                "loop phase `{claim_label}` is proved by {several} `loop` tactics, at Click source {}; select one by a line of its phase proof, `--claim FILE:LINE`",
-                matching
-                    .iter()
-                    .map(|(tactic, _)| {
-                        let position = position_at_offset(click_source, tactic.anchor);
-                        format!("{}:{}", position.line, position.column)
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )));
-        }
-    };
-    let proof = if phase == "initialize" {
-        clause.initialize_proof()
-    } else {
-        clause.preserve_proof()
+    let clause =
+        bind_written_loop_tactics(click_source, sources, file, std::slice::from_ref(tactic))
+            .remove(0)?;
+    let proof = match phase {
+        "initialize" => clause.initialize_proof(),
+        "maintain" => clause.preserve_proof(),
+        "otherwise" => clause.otherwise_proof(),
+        _ => unreachable!("unknown loop phase"),
     };
     let tactics = proof
         .and_then(SourceProof::tactics)
@@ -880,10 +861,10 @@ fn expand_loop_phase_claim(
             ))
         })?
         .to_vec();
-    // A phase with nothing to prove is checked by `assumption();`, as its
+    // A phase with nothing to prove is checked by `close();`, as its
     // expansion by location writes it: a `by` block holds at least one tactic.
-    let tactics = if tactics.is_empty() {
-        vec![ProofTactic::Assumption]
+    let tactics = if tactics.is_empty() && phase != "otherwise" {
+        vec![ProofTactic::CloseByFact]
     } else {
         tactics
     };
@@ -897,13 +878,21 @@ fn expand_loop_phase_claim(
         function_block: None,
         source_spans: file.source_spans().clone(),
     };
-    let (span, replacement) = located.replacement(click_source, &tactics)?;
-    let replacement = indent_replacement(click_source, span.start, &replacement);
-    let expanded = splice_source(click_source, &tokens, &span, &replacement);
+    let (span, replacement) = located.replacement(click_source, file, &tactics)?;
+    let replacement = if phase == "otherwise" {
+        replacement
+            .strip_prefix("by ")
+            .expect("expanded proof begins with by")
+    } else {
+        &replacement
+    };
+    let replacement = indent_replacement(click_source, span.start, replacement);
+    let expanded = splice_source(click_source, &tokens, &span, &replacement)?;
     let source = match project {
         Some(project) => {
             let rewritten = project.with_entry_source(expanded.clone());
-            let rewritten_sources = CSourceContext::of(inputs)?.with_click_project(&rewritten);
+            let rewritten_sources =
+                ProgramSourceContext::of(inputs)?.with_click_project(&rewritten);
             match resolve_click_project_context(&rewritten, &rewritten_sources) {
                 Ok(_) => expanded,
                 Err(error) => {
@@ -923,13 +912,49 @@ fn expand_loop_phase_claim(
     }))
 }
 
-/// The phase keyword a loop phase label spells, as a static name.
-fn loop_phase_keyword(phase: &str) -> &'static str {
-    if phase == "initialize" {
-        "initialize"
-    } else {
-        "preserve"
+/// The loop phases of a written `loop` tactic that source locations name:
+/// each written phase, at its keyword, and the first of `initialize` and
+/// `maintain` the tactic leaves to automation, at the `loop` keyword.
+/// Each is the phase, where its name is written, and where its source ends.
+fn loop_phase_anchors(
+    tokens: &ProofTokens<'_>,
+    tactic: &WrittenLoopTactic,
+) -> Result<Vec<(&'static str, usize, usize)>, ClickError> {
+    let mut anchors = Vec::new();
+    let mut omitted = None;
+    for phase in ["initialize", "maintain", "otherwise"] {
+        match written_loop_phase(tokens, tactic, phase)? {
+            (Some(keyword), edit) => anchors.push((phase, keyword, edit.span().end)),
+            (None, _) if phase != "otherwise" && omitted.is_none() => omitted = Some(phase),
+            (None, _) => {}
+        }
     }
+    if let Some(phase) = omitted {
+        anchors.push((phase, tactic.anchor, tactic.anchor + "loop".len()));
+    }
+    Ok(anchors)
+}
+
+/// The claim a loop phase of `function_block`'s proofs is named by: where
+/// `anchor`, an offset into `click_source`, is in the file the function was
+/// read from.
+fn loop_phase_claim(click_source: &str, function_block: &FunctionBlock, anchor: usize) -> ClaimId {
+    let local = position_at_offset(click_source, anchor);
+    let position = match function_block
+        .parsed_body()
+        .open
+        .as_ref()
+        .and_then(|reference| Some((reference, reference.origin.as_ref()?)))
+    {
+        Some((reference, origin)) => SourcePosition::with_origin(
+            local.line,
+            local.column,
+            origin.filename.clone(),
+            origin.line + local.line - reference.line,
+        ),
+        None => local,
+    };
+    ClaimId::at(function_block.signature().name(), Some(&position))
 }
 
 /// A `loop` tactic written in a function claim's proof script. The C loop it
@@ -1030,7 +1055,7 @@ fn written_loop_phase(
 /// checked inside that one's capture, so the two are not captured together.
 fn bind_written_loop_tactics(
     click_source: &str,
-    sources: &CSourceContext<'_>,
+    sources: &ProgramSourceContext<'_>,
     file: &ClickFile,
     written: &[WrittenLoopTactic],
 ) -> Vec<Result<StructuralClause, ClickError>> {
@@ -1046,7 +1071,7 @@ fn bind_written_loop_tactics(
             );
             take_expansion_replaces_from();
             let verification = instrumentation::with_default_tactic_limits(|| {
-                crate::surface::verification::verify_c0_sources_with_context(
+                crate::surface::verification::verify_program_with_context(
                     click_source,
                     sources,
                     None,
@@ -1102,7 +1127,7 @@ pub struct SmartTacticSourceSite {
     pub position: SourcePosition,
 }
 
-pub fn c0_smart_tactic_source_sites(
+pub fn c_smart_tactic_source_sites(
     click_source: &str,
     c_sources: &[(&str, &str)],
 ) -> Result<Vec<SmartTacticSourceSite>, ClickError> {
@@ -1113,43 +1138,56 @@ pub fn smart_tactic_source_sites(
     click_source: &str,
     inputs: &ProgramInputs<'_>,
 ) -> Result<Vec<SmartTacticSourceSite>, ClickError> {
-    c0_smart_tactic_source_sites_context(click_source, &CSourceContext::of(inputs)?)
+    smart_tactic_source_sites_context(click_source, &ProgramSourceContext::of(inputs)?)
 }
 
 pub fn project_smart_tactic_source_sites(
     project: &ClickProject,
     inputs: &ProgramInputs<'_>,
 ) -> Result<Vec<SmartTacticSourceSite>, ClickError> {
-    let sources = CSourceContext::of(inputs)?.with_click_project(project);
+    let sources = ProgramSourceContext::of(inputs)?.with_click_project(project);
     let file = resolve_click_project_context(project, &sources)?;
-    c0_smart_tactic_source_sites_file(
+    smart_tactic_source_sites_file(
         project.entry_source().expect("resolved entry source"),
         &file,
     )
 }
 
-fn c0_smart_tactic_source_sites_context(
+fn smart_tactic_source_sites_context(
     click_source: &str,
-    sources: &CSourceContext<'_>,
+    sources: &ProgramSourceContext<'_>,
 ) -> Result<Vec<SmartTacticSourceSite>, ClickError> {
-    let file = parse_source_with_c_layouts_context(click_source, sources)?;
-    c0_smart_tactic_source_sites_file(click_source, &file)
+    let file = parse_source_with_program_layouts_context(click_source, sources)?;
+    smart_tactic_source_sites_file(click_source, &file)
 }
 
-fn c0_smart_tactic_source_sites_file(
+fn smart_tactic_source_sites_file(
     click_source: &str,
     file: &ClickFile,
+) -> Result<Vec<SmartTacticSourceSite>, ClickError> {
+    smart_tactic_sites_from_entries(click_source, source_tactic_entries(click_source, file)?)
+}
+
+fn smart_tactic_sites_from_entries(
+    click_source: &str,
+    entries: Vec<SourceTacticEntry>,
 ) -> Result<Vec<SmartTacticSourceSite>, ClickError> {
     let mut sites = Vec::new();
     let mut ordered = Vec::new();
     let mut seen = BTreeSet::new();
-    for entry in source_tactic_entries(click_source, file)? {
+    for entry in entries {
         if !entry.smart {
             continue;
         }
         let EntrySelection::Located(located) = entry.selection else {
             continue;
         };
+        // A written script's implicit tail is selectable by location, but
+        // whether it has work is known only once the proof runs; `click
+        // audit` finds the claims whose tail ran from their verification.
+        if matches!(located.edit, TacticSourceEdit::Append(_)) {
+            continue;
+        }
         // A smart container owns its body's expansion. Its written child
         // aliases select that same site and must not be counted again.
         if seen.insert((
@@ -1214,17 +1252,17 @@ pub(super) fn verification_target_at(
     line: usize,
     column: usize,
 ) -> Result<VerificationTarget, ClickError> {
-    let sources = CSourceContext::bundle(c_sources);
+    let sources = ProgramSourceContext::bundle(c_sources);
     verification_target_at_context(click_source, &sources, line, column)
 }
 
 pub(super) fn verification_target_at_context(
     click_source: &str,
-    c_sources: &CSourceContext<'_>,
+    c_sources: &ProgramSourceContext<'_>,
     line: usize,
     column: usize,
 ) -> Result<VerificationTarget, ClickError> {
-    let file = parse_source_with_c_layouts_context(click_source, c_sources)?;
+    let file = parse_source_with_program_layouts_context(click_source, c_sources)?;
     verification_target_at_file(click_source, &file, line, column)
 }
 
@@ -1235,10 +1273,37 @@ pub(in crate::surface) fn verification_target_at_file(
     column: usize,
 ) -> Result<VerificationTarget, ClickError> {
     let wanted = offset_at_position(click_source, line, column)?;
+    if let Some((start, end)) = &file.termination_span {
+        let first = offset_at_position(click_source, start.line, start.column)?;
+        let last = offset_at_position(click_source, end.line, end.column)?;
+        if first <= wanted && wanted <= last {
+            return Ok(VerificationTarget::Functions(
+                file.function_blocks()
+                    .iter()
+                    .filter(|block| file.function_is_selected(block.signature().name()))
+                    .map(|block| block.signature().name().to_string())
+                    .chain(
+                        file.tactic_definitions()
+                            .iter()
+                            .map(|tactic| tactic.name().to_string()),
+                    )
+                    .collect(),
+            ));
+        }
+    }
     let tokens = proof_source_tokens(click_source, &file.source_spans().implicit_proofs)?;
     let declarations = DeclarationSources::new(&tokens);
+    // A location on a declaration's first line, before the brace that opens
+    // its clauses, is in its signature: name that declaration.
+    let mut signature = None;
+    let mut before_body = |name: &str, source: &FunctionSource| {
+        let open = &tokens[source.body_open];
+        if signature.is_none() && open.start.line == line && wanted < open.span.start {
+            signature = Some(name.to_string());
+        }
+    };
     for theorem in file.theorem_definitions() {
-        if !file.theorem_is_selected(theorem.name()) {
+        if !file.theorem_is_selected(theorem) {
             continue;
         }
         let source = declarations.theorem(theorem)?;
@@ -1247,6 +1312,7 @@ pub(in crate::surface) fn verification_target_at_file(
         {
             return Ok(VerificationTarget::Theorem(theorem.name().to_string()));
         }
+        before_body(theorem.name(), &source);
     }
     for function in proof_function_blocks(file) {
         let function_name = function.signature().name();
@@ -1258,17 +1324,23 @@ pub(in crate::surface) fn verification_target_at_file(
         if in_body || in_grouped_proof {
             return Ok(VerificationTarget::Function(function_name.to_string()));
         }
+        before_body(function_name, &source);
     }
-    Err(ClickError::new(format!(
-        "no theorem or C function proof contains source location {line}:{column}"
-    )))
+    Err(ClickError::new(match signature {
+        Some(name) => format!(
+            "the location is in the signature of `{name}`, which selects no proof; \
+             select a location inside its braces or its proof"
+        ),
+        None => "the location is not inside a theorem or a C function's contract or proof".into(),
+    })
+    .into_location_selection())
 }
 
 /// The diagnostic spellings `describe_pointer` falls back to when a kernel
 /// pointer has no source form. None of them is Click syntax, so an expansion
 /// that renders one cannot parse; expansion has to say which name it is
 /// missing instead of handing the parse error on.
-const UNSPELLABLE_POINTER_FORMS: [&str; 6] = [
+const UNRAISABLE_POINTER_FORMS: [&str; 5] = [
     // The ellipsis `describe_pointer` prints for a heap, temporary or
     // symbolic block no source names.
     "…",
@@ -1276,7 +1348,6 @@ const UNSPELLABLE_POINTER_FORMS: [&str; 6] = [
     "symbolic-function-pointer:",
     "heap-allocation:",
     "arg-memory",
-    "string:",
 ];
 
 /// Reports why a rendered expansion is not Click. A composite resource's
@@ -1285,11 +1356,11 @@ const UNSPELLABLE_POINTER_FORMS: [&str; 6] = [
 /// name rather than the parse error from diagnostic-only pointer text.
 fn unparseable_expansion_error(
     click_source: &str,
-    sources: &CSourceContext<'_>,
+    sources: &ProgramSourceContext<'_>,
     replacement: &str,
     parse_error: ClickError,
 ) -> ClickError {
-    let file = parse_source_with_c_layouts_context(click_source, sources).ok();
+    let file = parse_source_with_program_layouts_context(click_source, sources).ok();
     unparseable_expansion_error_for_file(replacement, parse_error, file.as_ref())
 }
 
@@ -1298,11 +1369,23 @@ fn unparseable_expansion_error_for_file(
     parse_error: ClickError,
     file: Option<&ClickFile>,
 ) -> ClickError {
-    if !UNSPELLABLE_POINTER_FORMS
+    if parse_error.verification_stopped() {
+        return parse_error;
+    }
+    let fragment: String = replacement.chars().take(400).collect();
+    let generated = format!("Generated fragment starts with {fragment:?}");
+    if replacement.contains(super::printing::UNRAISED_CONJUNCT) {
+        return ClickError::new(format!(
+            "the expansion could not raise a checked `all` arm label (report this as a bug)\n{generated}"
+        ));
+    }
+    if !UNRAISABLE_POINTER_FORMS
         .iter()
         .any(|form| replacement.contains(form))
     {
-        return parse_error.with_context("the expansion did not parse as Click");
+        return parse_error.with_prefix(format!(
+            "the expansion did not parse as Click (report this as a bug)\n{generated}\n"
+        ));
     }
     let witnesses = file
         .map(|file| {
@@ -1329,7 +1412,7 @@ fn unparseable_expansion_error_for_file(
         several => format!("one of the witnesses {}", several.join(", ")),
     };
     ClickError::new(format!(
-        "the expansion needs a name for {named}, which has no surface spelling"
+        "the expansion needs a name for {named}, which has no surface spelling (report this as a bug)\n{generated}"
     ))
 }
 
@@ -1338,11 +1421,11 @@ fn unparseable_expansion_error_for_file(
 /// than the parse error the unparseable text produces.
 fn checked_expanded_source(
     click_source: &str,
-    sources: &CSourceContext<'_>,
+    sources: &ProgramSourceContext<'_>,
     replacement: &str,
     expanded: String,
 ) -> Result<String, ClickError> {
-    match parse_source_with_c_layouts_context(&expanded, sources) {
+    match parse_source_with_program_layouts_context(&expanded, sources) {
         Ok(_) => Ok(expanded),
         Err(error) => Err(unparseable_expansion_error(
             click_source,
@@ -1353,123 +1436,17 @@ fn checked_expanded_source(
     }
 }
 
-/// A shorter spelling of the grouped closers an expansion wrote, or `None`
-/// when it wrote none to shorten. Only lines the expansion changed are
-/// touched.
-///
-/// A grouped closure proves each open claim in a `have` and then closes
-/// every goal with its own `assumption();`. Where some of those `have`s are
-/// proved by `normalize();` alone and the run of closers ends its block,
-/// those `have`s are dropped and their claims' closers become
-/// `normalize();`. A closer acts on the first open goal, so the closers stay
-/// one per goal: those for goals no `have` proves, such as held resources,
-/// first, as a contract usually lists its resource clauses first, then one
-/// per `have` in order. This is a candidate only: the caller keeps it when
-/// it verifies, and the expansion as generated otherwise.
-pub fn tidy_expansion_closers(original: &str, expanded: &str) -> Option<String> {
-    let before = original.lines().collect::<Vec<_>>();
-    let lines = expanded.lines().collect::<Vec<_>>();
-    let first_changed = before
-        .iter()
-        .zip(&lines)
-        .take_while(|(left, right)| left == right)
-        .count();
-    let unchanged_tail = before[first_changed..]
-        .iter()
-        .rev()
-        .zip(lines[first_changed..].iter().rev())
-        .take_while(|(left, right)| left == right)
-        .count();
-    let changed_end = lines.len() - unchanged_tail;
-    let indent_of = |line: &str| line.len() - line.trim_start().len();
-    let mut tidied = Vec::with_capacity(lines.len());
-    let mut index = 0;
-    let mut shortened = false;
-    while index < lines.len() {
-        let line = lines[index];
-        let indent = &line[..indent_of(line)];
-        // The run of `have`s starting here, each as its line range and
-        // whether `normalize();` alone proves it.
-        let mut haves = Vec::new();
-        let mut next = index;
-        while index >= first_changed
-            && let Some(header) = lines.get(next)
-            && header.starts_with(indent)
-            && header[indent.len()..].starts_with("have ")
-        {
-            if header.ends_with(';') {
-                haves.push((next..next + 1, false));
-                next += 1;
-                continue;
-            }
-            if !header.ends_with(" by {") {
-                break;
-            }
-            let closing = format!("{indent}}}");
-            let Some(length) = lines[next + 1..].iter().position(|line| *line == closing) else {
-                break;
-            };
-            let normalized = length == 1 && lines[next + 1] == format!("{indent}    normalize();");
-            haves.push((next..next + length + 2, normalized));
-            next += length + 2;
-        }
-        let closer = format!("{indent}assumption();");
-        let closers = lines[next..]
-            .iter()
-            .take_while(|line| **line == closer)
-            .count();
-        let ends_block = lines.get(next + closers).is_some_and(|after| {
-            after.trim_start().starts_with('}') && indent_of(after) < indent.len()
-        });
-        let normalized = haves.iter().filter(|(_, normalized)| *normalized).count();
-        if normalized > 0 && closers >= haves.len() && ends_block && next + closers <= changed_end {
-            for (range, normalized) in &haves {
-                if !normalized {
-                    tidied.extend(lines[range.clone()].iter().map(|line| line.to_string()));
-                }
-            }
-            // One closer per goal, in contract order: the goals no `have`
-            // proves (held resources) first, then each `have`'s claim, by
-            // `normalize();` where its `have` was dropped.
-            tidied.extend(std::iter::repeat_n(closer.clone(), closers - haves.len()));
-            for (_, normalized) in &haves {
-                tidied.push(if *normalized {
-                    format!("{indent}normalize();")
-                } else {
-                    closer.clone()
-                });
-            }
-            index = next + closers;
-            shortened = true;
-            continue;
-        }
-        // A shorter run of the same `have`s ends at the same closers, so
-        // none of them starts a match either.
-        let skipped = next.max(index + 1);
-        tidied.extend(lines[index..skipped].iter().map(|line| line.to_string()));
-        index = skipped;
-    }
-    if !shortened {
-        return None;
-    }
-    let mut source = tidied.join("\n");
-    if expanded.ends_with('\n') {
-        source.push('\n');
-    }
-    Some(source)
-}
-
 /// Expands one tactic and returns the rewritten source.
 ///
 /// Certificate capture verifies the selected proof prefix. The caller is
 /// responsible for verifying the returned sidecar and its proof suffix.
-pub fn expand_c0_tactic_source_at(
+pub fn expand_c_tactic_source_at(
     click_source: &str,
     c_sources: &[(&str, &str)],
     line: usize,
     column: usize,
 ) -> Result<String, ClickError> {
-    expand_c0_tactic_source_at_context(None, click_source, c_sources, line, column)
+    expand_c_tactic_source_at_context(None, click_source, c_sources, line, column)
 }
 
 pub fn expand_project_tactic_source_at(
@@ -1484,15 +1461,11 @@ pub fn expand_project_tactic_source_at(
     let project = Some(project);
     match inputs {
         ProgramInputs::Bundle(c_sources) => {
-            expand_c0_tactic_source_at_context(project, click_source, c_sources, line, column)
+            expand_c_tactic_source_at_context(project, click_source, c_sources, line, column)
         }
-        ProgramInputs::Prepared(imports) => expand_c0_prepared_tactic_source_at_context(
-            project,
-            click_source,
-            imports,
-            line,
-            column,
-        ),
+        ProgramInputs::Prepared(imports) => {
+            expand_c_prepared_tactic_source_at_context(project, click_source, imports, line, column)
+        }
         ProgramInputs::Program(import) => expand_program_prepared_tactic_source_at_context(
             project,
             click_source,
@@ -1503,20 +1476,20 @@ pub fn expand_project_tactic_source_at(
     }
 }
 
-fn expand_c0_tactic_source_at_context(
+fn expand_c_tactic_source_at_context(
     project: Option<&ClickProject>,
     click_source: &str,
     c_sources: &[(&str, &str)],
     line: usize,
     column: usize,
 ) -> Result<String, ClickError> {
-    let selected = if let Some(project) = project {
-        let sources = CSourceContext::bundle(c_sources).with_click_project(project);
-        let file = resolve_click_project_context(project, &sources)?;
-        locate_source_tactic_file(click_source, &file, line, column)?
+    let file = if let Some(project) = project {
+        let sources = ProgramSourceContext::bundle(c_sources).with_click_project(project);
+        resolve_click_project_context(project, &sources)?
     } else {
-        locate_source_tactic(click_source, c_sources, line, column)?
+        parse_source_with_c_layouts(click_source, c_sources)?
     };
+    let selected = locate_source_tactic_file(click_source, &file, line, column)?;
     if let ProofSite::TheoremEnsure {
         theorem_name,
         ensure_index,
@@ -1549,7 +1522,7 @@ fn expand_c0_tactic_source_at_context(
                 *claim,
             )
         } else {
-            expand_c0_claim_source(click_source, c_sources, function_name, *claim)
+            expand_c_claim_source(click_source, c_sources, function_name, *claim)
         };
     }
     let _parameter_places = selected
@@ -1557,7 +1530,9 @@ fn expand_c0_tactic_source_at_context(
         .as_ref()
         .map(super::diagnostics::ParameterPlaceScope::enter);
     let replacement_tactics = match &selected.edit {
-        TacticSourceEdit::Partial(_) | TacticSourceEdit::PartialProofClause(_) => {
+        TacticSourceEdit::Partial(_)
+        | TacticSourceEdit::Append(_)
+        | TacticSourceEdit::PartialProofClause(_) => {
             if let Some(project) = project {
                 super::proof::capture_project_tactic_expansion(
                     project,
@@ -1567,7 +1542,7 @@ fn expand_c0_tactic_source_at_context(
                     &selected.nested,
                 )?
             } else {
-                super::proof::capture_c0_tactic_expansion(
+                super::proof::capture_program_tactic_expansion(
                     click_source,
                     c_sources,
                     selected.site.clone(),
@@ -1584,7 +1559,7 @@ fn expand_c0_tactic_source_at_context(
                     selected.site.clone(),
                 )?
             } else {
-                super::proof::capture_c0_proof_site_expansion(
+                super::proof::capture_program_proof_site_expansion(
                     click_source,
                     c_sources,
                     selected.site.clone(),
@@ -1592,16 +1567,16 @@ fn expand_c0_tactic_source_at_context(
             }
         }
     };
-    let (span, replacement) = selected.replacement(click_source, &replacement_tactics)?;
+    let (span, replacement) = selected.replacement(click_source, &file, &replacement_tactics)?;
     // A tactic that contributed no step is removed, but a `by { ... }` block
     // must hold at least one tactic. When it is the only tactic of its
-    // block, the block keeps `assumption();`, the step a phase with nothing
+    // block, the block keeps `close();`, the step a phase with nothing
     // to prove is checked by.
     let replacement = if replacement.is_empty()
         && click_source[..span.start].trim_end().ends_with('{')
         && click_source[span.end..].trim_start().starts_with('}')
     {
-        "assumption();".to_string()
+        printing::CLOSE_CALL.to_string()
     } else {
         replacement
     };
@@ -1630,15 +1605,15 @@ fn expand_c0_tactic_source_at_context(
         &proof_source_tokens(click_source, &selected.source_spans.implicit_proofs)?,
         &span,
         &replacement,
-    );
+    )?;
     if let Some(project) = project {
         let rewritten = project.with_entry_source(expanded.clone());
-        let sources = CSourceContext::bundle(c_sources).with_click_project(&rewritten);
+        let sources = ProgramSourceContext::bundle(c_sources).with_click_project(&rewritten);
         match resolve_click_project_context(&rewritten, &sources) {
             Ok(_) => Ok(expanded),
             Err(error) => {
                 let original_sources =
-                    CSourceContext::bundle(c_sources).with_click_project(project);
+                    ProgramSourceContext::bundle(c_sources).with_click_project(project);
                 let original = resolve_click_project_context(project, &original_sources).ok();
                 Err(unparseable_expansion_error_for_file(
                     &replacement,
@@ -1650,7 +1625,7 @@ fn expand_c0_tactic_source_at_context(
     } else {
         checked_expanded_source(
             click_source,
-            &CSourceContext::bundle(c_sources),
+            &ProgramSourceContext::bundle(c_sources),
             &replacement,
             expanded,
         )
@@ -1659,13 +1634,13 @@ fn expand_c0_tactic_source_at_context(
 
 /// Expands one tactic using compiler-prepared translation units throughout
 /// location, capture, and certificate verification.
-pub fn expand_c0_prepared_tactic_source_at(
+pub fn expand_c_prepared_tactic_source_at(
     click_source: &str,
     imports: &[crate::languages::c::compiler_import::PreparedCImport],
     line: usize,
     column: usize,
 ) -> Result<String, ClickError> {
-    expand_c0_prepared_tactic_source_at_context(None, click_source, imports, line, column)
+    expand_c_prepared_tactic_source_at_context(None, click_source, imports, line, column)
 }
 
 pub fn expand_program_prepared_tactic_source_at(
@@ -1691,12 +1666,12 @@ fn expand_program_prepared_tactic_source_at_context(
     column: usize,
 ) -> Result<String, ClickError> {
     let sources = match project {
-        Some(project) => CSourceContext::program(import)?.with_click_project(project),
-        None => CSourceContext::program(import)?,
+        Some(project) => ProgramSourceContext::program(import)?.with_click_project(project),
+        None => ProgramSourceContext::program(import)?,
     };
     let file = match project {
         Some(project) => resolve_click_project_context(project, &sources)?,
-        None => parse_source_with_c_layouts_context(click_source, &sources)?,
+        None => parse_source_with_program_layouts_context(click_source, &sources)?,
     };
     let selected = locate_source_tactic_file(click_source, &file, line, column)?;
     if let ProofSite::TheoremEnsure {
@@ -1739,7 +1714,9 @@ fn expand_program_prepared_tactic_source_at_context(
     );
     let _parameter_places = block.map(super::diagnostics::ParameterPlaceScope::enter);
     let replacement_tactics = match &selected.edit {
-        TacticSourceEdit::Partial(_) | TacticSourceEdit::PartialProofClause(_) => {
+        TacticSourceEdit::Partial(_)
+        | TacticSourceEdit::Append(_)
+        | TacticSourceEdit::PartialProofClause(_) => {
             if let Some(project) = project {
                 super::proof::capture_project_tactic_expansion(
                     project,
@@ -1774,31 +1751,31 @@ fn expand_program_prepared_tactic_source_at_context(
             }
         }
     };
-    let (span, replacement) = selected.replacement(click_source, &replacement_tactics)?;
+    let (span, replacement) = selected.replacement(click_source, &file, &replacement_tactics)?;
     let expanded = splice_source(
         click_source,
         &proof_source_tokens(click_source, &selected.source_spans.implicit_proofs)?,
         &span,
         &replacement,
-    );
+    )?;
     checked_expanded_source(click_source, &sources, &replacement, expanded)
 }
 
-fn expand_c0_prepared_tactic_source_at_context(
+fn expand_c_prepared_tactic_source_at_context(
     project: Option<&ClickProject>,
     click_source: &str,
     imports: &[crate::languages::c::compiler_import::PreparedCImport],
     line: usize,
     column: usize,
 ) -> Result<String, ClickError> {
-    let sources = CSourceContext::prepared(imports);
-    let selected = if let Some(project) = project {
-        let project_sources = CSourceContext::prepared(imports).with_click_project(project);
-        let file = resolve_click_project_context(project, &project_sources)?;
-        locate_source_tactic_file(click_source, &file, line, column)?
+    let sources = ProgramSourceContext::prepared(imports);
+    let file = if let Some(project) = project {
+        let project_sources = ProgramSourceContext::prepared(imports).with_click_project(project);
+        resolve_click_project_context(project, &project_sources)?
     } else {
-        locate_source_tactic_context(click_source, &sources, line, column)?
+        parse_source_with_program_layouts_context(click_source, &sources)?
     };
+    let selected = locate_source_tactic_file(click_source, &file, line, column)?;
     if let ProofSite::TheoremEnsure {
         theorem_name,
         ensure_index,
@@ -1831,7 +1808,7 @@ fn expand_c0_prepared_tactic_source_at_context(
                 *claim,
             )
         } else {
-            expand_c0_prepared_claim_source(click_source, imports, function_name, *claim)
+            expand_c_prepared_claim_source(click_source, imports, function_name, *claim)
         };
     }
     let _parameter_places = selected
@@ -1839,7 +1816,9 @@ fn expand_c0_prepared_tactic_source_at_context(
         .as_ref()
         .map(super::diagnostics::ParameterPlaceScope::enter);
     let replacement_tactics = match &selected.edit {
-        TacticSourceEdit::Partial(_) | TacticSourceEdit::PartialProofClause(_) => {
+        TacticSourceEdit::Partial(_)
+        | TacticSourceEdit::Append(_)
+        | TacticSourceEdit::PartialProofClause(_) => {
             if let Some(project) = project {
                 super::proof::capture_project_tactic_expansion(
                     project,
@@ -1874,21 +1853,22 @@ fn expand_c0_prepared_tactic_source_at_context(
             }
         }
     };
-    let (span, replacement) = selected.replacement(click_source, &replacement_tactics)?;
+    let (span, replacement) = selected.replacement(click_source, &file, &replacement_tactics)?;
     let expanded = splice_source(
         click_source,
         &proof_source_tokens(click_source, &selected.source_spans.implicit_proofs)?,
         &span,
         &replacement,
-    );
+    )?;
     if let Some(project) = project {
         let rewritten = project.with_entry_source(expanded.clone());
-        let project_sources = CSourceContext::prepared(imports).with_click_project(&rewritten);
+        let project_sources =
+            ProgramSourceContext::prepared(imports).with_click_project(&rewritten);
         match resolve_click_project_context(&rewritten, &project_sources) {
             Ok(_) => Ok(expanded),
             Err(error) => {
                 let original_sources =
-                    CSourceContext::prepared(imports).with_click_project(project);
+                    ProgramSourceContext::prepared(imports).with_click_project(project);
                 let original = resolve_click_project_context(project, &original_sources).ok();
                 Err(unparseable_expansion_error_for_file(
                     &replacement,
@@ -1908,7 +1888,7 @@ fn expand_pure_theorem_source(
     theorem_name: &str,
     ensure_index: usize,
 ) -> Result<String, ClickError> {
-    let sources = CSourceContext::bundle(c_sources);
+    let sources = ProgramSourceContext::bundle(c_sources);
     expand_pure_theorem_source_context(click_source, &sources, theorem_name, ensure_index)
 }
 
@@ -1921,14 +1901,14 @@ fn expand_project_pure_theorem_source(
     let click_source = project
         .entry_source()
         .ok_or_else(|| ClickError::new(format!("missing entry module `{}`", project.entry())))?;
-    let sources = CSourceContext::of(inputs)?.with_click_project(project);
+    let sources = ProgramSourceContext::of(inputs)?.with_click_project(project);
     let verified = verify_click_project_theorem_context(project, &sources, theorem_name)?;
     rewrite_verified_pure_theorem(click_source, &verified, theorem_name, ensure_index)
 }
 
 fn expand_pure_theorem_source_context(
     click_source: &str,
-    sources: &CSourceContext<'_>,
+    sources: &ProgramSourceContext<'_>,
     theorem_name: &str,
     ensure_index: usize,
 ) -> Result<String, ClickError> {
@@ -1942,6 +1922,16 @@ fn rewrite_verified_pure_theorem(
     theorem_name: &str,
     ensure_index: usize,
 ) -> Result<String, ClickError> {
+    rewrite_verified_pure_theorem_with_span(click_source, verified, theorem_name, ensure_index)
+        .map(|(source, _)| source)
+}
+
+fn rewrite_verified_pure_theorem_with_span(
+    click_source: &str,
+    verified: &[VerifiedPureTheorem],
+    theorem_name: &str,
+    ensure_index: usize,
+) -> Result<(String, Range<usize>), ClickError> {
     let theorem = verified
         .iter()
         .find(|theorem| {
@@ -1957,6 +1947,7 @@ fn rewrite_verified_pure_theorem(
         click_source,
         &theorem.theorem_definition.parsed_body().implicit_proofs,
     )?;
+    let _binder_names = printing::CertificateBinderScope::enter(click_source, []);
     let replacement = theorem.expanded_proof_source()?;
     let source = DeclarationSources::new(&tokens).theorem(&theorem.theorem_definition)?;
     let edit = find_ensure_proof_edit(&tokens, &source, ensure_index)?;
@@ -1975,18 +1966,25 @@ fn rewrite_verified_pure_theorem(
             unreachable!("theorem ensure edits are never loop phases")
         }
     };
-    Ok(splice_source(click_source, &tokens, span, &replacement))
+    splice_source_with_span(click_source, &tokens, span, &replacement)
 }
 
 /// Spells the checked certificate that replaces a whole claim proof.
 /// Written nesting is not a driver bound: terminal cases can be processed
 /// iteratively. As with tactic expansion, the caller verifies the rewrite.
-fn claim_expansion_source(theorem: &VerifiedCTheorem) -> Result<String, ClickError> {
+fn claim_expansion_source(
+    click_source: &str,
+    theorem: &VerifiedProgramTheorem,
+) -> Result<String, ClickError> {
+    let _binder_names =
+        printing::CertificateBinderScope::enter(click_source, [theorem.function_block.as_ref()]);
+    let _contract_value_parameters = theorem.contract_value_parameter_scope();
     let _reference_result_source = super::diagnostics::ReferenceResultSourceScope::enter(
         theorem.function_block.signature().returns_reference(),
     );
     let _reference_carriers =
         super::diagnostics::ParameterPlaceScope::enter(&theorem.function_block);
+    let _spelling = theorem.step_result_spelling_scope();
     let certificate = theorem.expanded_proof_certificate()?;
     if !theorem.function_block.is_tactic_procedure() {
         return Ok(super::printing::format_proof_block(
@@ -1997,14 +1995,15 @@ fn claim_expansion_source(theorem: &VerifiedCTheorem) -> Result<String, ClickErr
         ));
     }
     // A tactic's proof is checked with a fixed ending on every live path: one
-    // step over the empty procedure's `return`, then an `assumption` per
-    // claim. That ending is supplied by the checker and cannot be written in
+    // step over the empty procedure's `return`, then a `close()` per
+    // claim, followed by the ordinary contract-closing proofs. The ending is
+    // supplied by the checker and cannot be written in
     // a tactic's proof, which runs no code, so the expansion leaves it out.
     let mut tactics = certificate.to_proof_tactics();
-    let ending = 1 + theorem.function_block.ensures().len();
+    let ending = super::verification::tactic_procedure_ending_len(&theorem.function_block);
     remove_tactic_procedure_ending(&mut tactics, ending).map_err(|()| {
         ClickError::new(format!(
-            "the expanded proof of tactic `{}` does not end in the step and {} closing assumption(s) its check supplies",
+            "the expanded proof of tactic `{}` does not end in the step and {} closing known step(s) its check supplies",
             theorem.function_block.signature().name(),
             ending - 1
         ))
@@ -2024,26 +2023,43 @@ fn claim_expansion_source(theorem: &VerifiedCTheorem) -> Result<String, ClickErr
 /// with the split preserves the scope of the names it introduces. Only an
 /// `if` whose C then-arm returns from the function is moved. A continuing C
 /// arm keeps its nested continuation, as does a post-execution case split.
-fn sequential_early_returns(tactics: Vec<ProofTactic>, function: &CFunction) -> Vec<ProofTactic> {
-    sequential_early_return_tactics(tactics, &returning_then_arms(function.body()))
+fn sequential_early_returns(
+    tactics: Vec<ProofTactic>,
+    function: &ProgramFunction,
+) -> Vec<ProofTactic> {
+    let (returns, fall_through) = branch_shapes(function.body());
+    let mut tactics = sequential_early_return_tactics(tactics, &returns);
+    hoist_fall_through_continuation(&mut tactics, &fall_through);
+    tactics
 }
 
-fn returning_then_arms(statement: &CStatement) -> BTreeSet<usize> {
+#[cfg(test)]
+fn returning_then_arms(statement: &ProgramStatement) -> BTreeMap<usize, Option<usize>> {
+    branch_shapes(statement).0
+}
+
+/// The `if`s whose then arm returns on every path, with the checked entry
+/// steps of an absent else arm, and the `if`s with an absent else arm whose
+/// then arm may fall through to the shared continuation.
+fn branch_shapes(
+    statement: &ProgramStatement,
+) -> (BTreeMap<usize, Option<usize>>, BTreeSet<usize>) {
     // Use the same executable preorder as source statement anchors: sequences
     // add no node; if/while/try visit their bodies; other operations are atomic.
     // Some(false) may fall through; Some(true) returns on every path.
     // None includes a nonlocal transfer, which may bypass a later return.
     fn visit(
-        statement: &CStatement,
+        statement: &ProgramStatement,
         index: &mut usize,
-        returns: &mut BTreeSet<usize>,
+        returns: &mut BTreeMap<usize, Option<usize>>,
+        fall_through: &mut BTreeSet<usize>,
         catches_exceptions: bool,
     ) -> Option<bool> {
         crate::instrumentation::record_deterministic_work(1);
-        if let CStatement::Seq(statements) = statement {
+        if let ProgramStatement::Seq(statements) = statement {
             let mut flow = Some(false);
             for statement in statements.iter() {
-                let next = visit(statement, index, returns, catches_exceptions);
+                let next = visit(statement, index, returns, fall_through, catches_exceptions);
                 if flow == Some(false) {
                     flow = next;
                 }
@@ -2053,53 +2069,185 @@ fn returning_then_arms(statement: &CStatement) -> BTreeSet<usize> {
         let head = *index;
         *index += 1;
         match statement {
-            CStatement::If {
+            ProgramStatement::If {
                 then_branch,
                 else_branch,
                 ..
             } => {
-                let then_returns = visit(then_branch, index, returns, catches_exceptions);
-                let else_returns = visit(else_branch, index, returns, catches_exceptions);
+                let then_returns = visit(
+                    then_branch,
+                    index,
+                    returns,
+                    fall_through,
+                    catches_exceptions,
+                );
+                let else_returns = visit(
+                    else_branch,
+                    index,
+                    returns,
+                    fall_through,
+                    catches_exceptions,
+                );
                 if then_returns == Some(true) {
-                    returns.insert(head);
+                    // An absent C else arm has two checked entry steps.
+                    // Later steps belong to the shared continuation, even
+                    // when the certificate prints them before its next `if`.
+                    returns.insert(
+                        head,
+                        matches!(else_branch.as_ref(), ProgramStatement::Skip).then_some(2),
+                    );
+                } else if then_returns == Some(false)
+                    && matches!(else_branch.as_ref(), ProgramStatement::Skip)
+                {
+                    fall_through.insert(head);
                 }
                 then_returns.zip(else_returns).map(|(a, b)| a && b)
             }
-            CStatement::While { body, .. } => {
-                visit(body, index, returns, catches_exceptions);
+            ProgramStatement::Loop {
+                test: loop_test,
+                update,
+                body,
+                ..
+            } => {
+                let test = loop_test.source_region();
+                for region in crate::kernel::program_loop_regions(body, update.as_deref(), test) {
+                    visit(region, index, returns, fall_through, catches_exceptions);
+                }
                 None
             }
-            CStatement::TryCatchInt32 {
+            ProgramStatement::TryCatchInt32 {
                 try_body, handler, ..
             } => {
-                let body_returns = visit(try_body, index, returns, true);
-                let handler_returns = visit(handler, index, returns, catches_exceptions);
+                let body_returns = visit(try_body, index, returns, fall_through, true);
+                let handler_returns =
+                    visit(handler, index, returns, fall_through, catches_exceptions);
                 body_returns.zip(handler_returns).map(|(a, b)| a && b)
             }
-            CStatement::Return(_) => Some(true),
+            // Numbered as the source layout numbers it: the body, then the
+            // cleanup and the point where the exception continues.
+            ProgramStatement::UnwindCleanup { body, cleanup } => {
+                let body_returns = visit(body, index, returns, fall_through, true);
+                let unwinding = crate::kernel::program_unwind_continuation(
+                    cleanup,
+                    crate::kernel::program_expression::int32_literal(0),
+                );
+                let cleanup_returns =
+                    visit(&unwinding, index, returns, fall_through, catches_exceptions);
+                body_returns.zip(cleanup_returns).map(|(a, b)| a && b)
+            }
+            ProgramStatement::Return(_) => Some(true),
             // A throwing call can resume in the enclosing handler before
             // the return this sequence would otherwise reach.
-            CStatement::Call { .. } | CStatement::CallAssign { .. } if catches_exceptions => None,
+            ProgramStatement::Call { .. }
+            | ProgramStatement::CallConstruct { .. }
+            | ProgramStatement::CallResult { .. }
+                if catches_exceptions =>
+            {
+                None
+            }
             // A nonlocal transfer can bypass a later return in a sequence.
             // A throw may enter a surrounding handler instead of exiting.
-            CStatement::Break
-            | CStatement::Continue
-            | CStatement::Goto { .. }
-            | CStatement::Throw(_)
-            | CStatement::Switch { .. }
-            | CStatement::ForStep { .. }
-            | CStatement::ScalarReferenceScope(_) => None,
+            ProgramStatement::Break
+            | ProgramStatement::Continue
+            | ProgramStatement::Goto { .. }
+            | ProgramStatement::Throw(_)
+            | ProgramStatement::Switch { .. } => None,
             _ => Some(false),
         }
     }
-    let mut returns = BTreeSet::new();
-    visit(statement, &mut 0, &mut returns, false);
-    returns
+    let mut returns = BTreeMap::new();
+    let mut fall_through = BTreeSet::new();
+    visit(statement, &mut 0, &mut returns, &mut fall_through, false);
+    (returns, fall_through)
+}
+
+/// Writes a falling-through C `if`'s continuation once, after its proof `if`.
+///
+/// A certificate copies the shared continuation into every path through the
+/// C `if`. When the then arm splits again (a call's `outcomes`, or a nested
+/// `if`) and the absent else arm only steps, the checker drives the proof `if`
+/// as one C `branch`, whose arms stop at the shared continuation. The else
+/// arm keeps its two entry steps; its remaining steps are the continuation,
+/// which must end every then-arm path that reaches it. Paths that leave the
+/// function without a step, such as a call's thrown exception, keep their
+/// own closers. Anything else keeps the certificate's shape.
+fn hoist_fall_through_continuation(tactics: &mut Vec<ProofTactic>, fall_through: &BTreeSet<usize>) {
+    fn strip(tactics: &mut Vec<ProofTactic>, continuation: &[ProofTactic]) -> Option<usize> {
+        match tactics.last_mut() {
+            Some(ProofTactic::If(proof_if)) => {
+                return Some(
+                    strip(&mut proof_if.then_tactics, continuation)?
+                        + strip(&mut proof_if.else_tactics, continuation)?,
+                );
+            }
+            Some(ProofTactic::CallOutcomes(outcomes)) => {
+                return Some(
+                    strip(&mut outcomes.returned_tactics, continuation)?
+                        + strip(&mut outcomes.threw_tactics, continuation)?,
+                );
+            }
+            _ => {}
+        }
+        match () {
+            _ if tactics.ends_with(continuation) => {
+                tactics.truncate(tactics.len() - continuation.len());
+                Some(1)
+            }
+            _ if !tactics.iter().any(|tactic| {
+                matches!(
+                    tactic,
+                    ProofTactic::Step
+                        | ProofTactic::StepContract(_)
+                        | ProofTactic::StepBind(_)
+                        | ProofTactic::StepCall(_)
+                        | ProofTactic::StepProved { .. }
+                )
+            }) =>
+            {
+                Some(0)
+            }
+            _ => None,
+        }
+    }
+    let Some(ProofTactic::If(proof_if)) = tactics.last() else {
+        return;
+    };
+    let fall_through_if = matches!(
+        super::proof::surface_program_point_selector(&proof_if.condition),
+        Some(ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region: CodeRegionRef::Region(index), kind: ProgramPointKind::Entry,
+        })) if fall_through.contains(&index)
+    );
+    if !fall_through_if
+        || proof_if.ensuring.is_some()
+        || !matches!(
+            proof_if.then_tactics.last(),
+            Some(ProofTactic::If(_) | ProofTactic::CallOutcomes(_))
+        )
+        || proof_if.else_tactics.len() <= 2
+        || !proof_if
+            .else_tactics
+            .iter()
+            .all(|tactic| matches!(tactic, ProofTactic::Step))
+    {
+        return;
+    }
+    let continuation = proof_if.else_tactics[2..].to_vec();
+    let mut then_tactics = proof_if.then_tactics.clone();
+    if strip(&mut then_tactics, &continuation).is_none_or(|reached| reached == 0) {
+        return;
+    }
+    let Some(ProofTactic::If(proof_if)) = tactics.last_mut() else {
+        unreachable!("the last tactic is the proof `if` just inspected")
+    };
+    proof_if.then_tactics = then_tactics;
+    proof_if.else_tactics.truncate(2);
+    tactics.extend(continuation);
 }
 
 fn sequential_early_return_tactics(
     tactics: Vec<ProofTactic>,
-    returns: &BTreeSet<usize>,
+    returns: &BTreeMap<usize, Option<usize>>,
 ) -> Vec<ProofTactic> {
     fn steps_c(tactics: &[ProofTactic]) -> bool {
         tactics.iter().any(|tactic| {
@@ -2113,12 +2261,15 @@ fn sequential_early_return_tactics(
             )
         })
     }
-    fn continues_after_return(proof_if: &ProofIf, returns: &BTreeSet<usize>) -> bool {
+    fn continues_after_return(
+        proof_if: &ProofIf,
+        returns: &BTreeMap<usize, Option<usize>>,
+    ) -> bool {
         let early_return = matches!(
-            super::proof::surface_snapshot_selector(&proof_if.condition),
-            Some(SnapshotSelector::ProgramPoint(ProgramPointRef {
-                region: CodeRegionRef::Statement(index), kind: ProgramPointKind::Entry,
-            })) if returns.contains(&index)
+            super::proof::surface_program_point_selector(&proof_if.condition),
+            Some(ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                region: CodeRegionRef::Region(index), kind: ProgramPointKind::Entry,
+            })) if returns.contains_key(&index)
         );
         early_return
             && proof_if.ensuring.is_none()
@@ -2149,11 +2300,22 @@ fn sequential_early_return_tactics(
         // Keep the C split's entry operations in its arm, and move the
         // remaining prefix together with the next split. Names bound by
         // that prefix must stay in scope throughout their continuation.
-        let entry_steps = proof_if
+        let leading_steps = proof_if
             .else_tactics
             .iter()
             .take_while(|tactic| matches!(tactic, ProofTactic::Step))
             .count();
+        let entry_steps = match super::proof::surface_program_point_selector(&proof_if.condition) {
+            Some(ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                region: CodeRegionRef::Region(index),
+                kind: ProgramPointKind::Entry,
+            })) => returns
+                .get(&index)
+                .and_then(|steps| *steps)
+                .unwrap_or(leading_steps)
+                .min(leading_steps),
+            _ => leading_steps,
+        };
         let continuation = proof_if.else_tactics.split_off(entry_steps);
         // The `then` arm ends at function exit too, so its own returns
         // flatten the same way; its nesting is not the chain's length.
@@ -2169,7 +2331,7 @@ fn sequential_early_return_tactics(
 /// tactic's proof ends: at the end of the script, or of each arm of a final
 /// proof `match`. A refuted path has no supplied ending.
 fn remove_tactic_procedure_ending(tactics: &mut Vec<ProofTactic>, ending: usize) -> Result<(), ()> {
-    if matches!(tactics.last(), Some(ProofTactic::Contradiction(_))) {
+    if matches!(tactics.last(), Some(ProofTactic::CloseUnreachable)) {
         return Ok(());
     }
     if let Some(ProofTactic::Match(proof_match)) = tactics.last_mut() {
@@ -2182,7 +2344,7 @@ fn remove_tactic_procedure_ending(tactics: &mut Vec<ProofTactic>, ending: usize)
     let supplied = matches!(tactics[kept], ProofTactic::Step)
         && tactics[kept + 1..]
             .iter()
-            .all(|tactic| matches!(tactic, ProofTactic::Assumption));
+            .all(|tactic| matches!(tactic, ProofTactic::CloseByFact));
     if !supplied {
         return Err(());
     }
@@ -2191,22 +2353,23 @@ fn remove_tactic_procedure_ending(tactics: &mut Vec<ProofTactic>, ending: usize)
 }
 
 fn select_expansion_theorem<'a>(
-    verified: &'a [VerifiedCTheorem],
+    verified: &'a [VerifiedProgramTheorem],
     function_name: &str,
-    claim: CProofClaim,
-) -> Result<&'a VerifiedCTheorem, ClickError> {
-    let matches_function =
-        |theorem: &&VerifiedCTheorem| theorem.function_block.signature().name() == function_name;
+    claim: ContractProofClaim,
+) -> Result<&'a VerifiedProgramTheorem, ClickError> {
+    let matches_function = |theorem: &&VerifiedProgramTheorem| {
+        theorem.function_block.signature().name() == function_name
+    };
     let selected = match claim {
-        CProofClaim::Ensure(index) => verified.iter().find(|theorem| {
+        ContractProofClaim::Ensure(index) => verified.iter().find(|theorem| {
             matches_function(theorem)
                 && matches!(theorem.claim, VerifiedClaim::Ensure { index: found, .. } if found == index)
         }),
-        CProofClaim::ExceptionalEnsure(index) => verified.iter().find(|theorem| {
+        ContractProofClaim::ExceptionalEnsure(index) => verified.iter().find(|theorem| {
             matches_function(theorem)
                 && matches!(theorem.claim, VerifiedClaim::ExceptionalEnsure { index: found, .. } if found == index)
         }),
-        CProofClaim::Grouped => verified
+        ContractProofClaim::Grouped => verified
             .iter()
             .find(|theorem| {
                 matches_function(theorem)
@@ -2324,7 +2487,7 @@ impl<'a> DeclarationSources<'a> {
 /// as the token slice it wraps.
 struct ProofTokens<'a> {
     tokens: &'a [SourceToken],
-    blocks: parsed_blocks::ParsedBlocks,
+    blocks: Arc<parsed_blocks::ParsedBlocks>,
     /// The parse these blocks come from.
     spans: Arc<parser::SourceSpans>,
 }
@@ -2333,12 +2496,15 @@ impl<'a> ProofTokens<'a> {
     fn new(file: &ClickFile, tokens: &'a [SourceToken]) -> Self {
         Self {
             tokens,
-            blocks: parsed_blocks::ParsedBlocks::new(tokens, file.source_spans()),
+            blocks: Arc::new(parsed_blocks::ParsedBlocks::new(
+                tokens,
+                file.source_spans(),
+            )),
             spans: file.source_spans().clone(),
         }
     }
 
-    /// The `}` of the proof block whose `{` is `open`.
+    /// The `}` of the proof block whose `{` is `with`.
     fn block_close(&self, open: usize) -> Result<usize, ClickError> {
         Ok(self.blocks.block(open)?.close)
     }
@@ -2364,8 +2530,12 @@ impl<'a> ProofTokens<'a> {
         self.blocks.cases_arms(range)
     }
 
-    fn outcomes_arms(&self, range: &Range<usize>) -> Result<[(usize, usize); 2], ClickError> {
-        self.blocks.outcomes_arms(self.tokens, range)
+    fn labeled_arms(
+        &self,
+        range: &Range<usize>,
+        labels: [&str; 2],
+    ) -> Result<[(usize, usize); 2], ClickError> {
+        self.blocks.labeled_arms(self.tokens, range, labels)
     }
 
     fn body_block(&self, range: &Range<usize>, kind: &str) -> Result<(usize, usize), ClickError> {
@@ -2491,7 +2661,16 @@ fn splice_source(
     tokens: &[SourceToken],
     span: &Range<usize>,
     replacement: &str,
-) -> String {
+) -> Result<String, ClickError> {
+    splice_source_with_span(source, tokens, span, replacement).map(|(source, _)| source)
+}
+
+fn splice_source_with_span(
+    source: &str,
+    tokens: &[SourceToken],
+    span: &Range<usize>,
+    replacement: &str,
+) -> Result<(String, Range<usize>), ClickError> {
     let replacement = printing::spell_source_names(source, replacement);
     let replacement = replacement.as_str();
     let mut open_blocks = Vec::new();
@@ -2519,23 +2698,29 @@ fn splice_source(
             && replacement.trim_start().starts_with('{')
     });
     let mut spliced = String::with_capacity(source.len() + replacement.len() + 4);
-    match enclosing {
-        Some(block) if !whole_block_rewritten_as_a_block => {
-            spliced.push_str(&source[..block.start]);
-            spliced.push_str("{ ");
-            spliced.push_str(&source[block.start..span.start]);
-            spliced.push_str(replacement);
-            spliced.push_str(&source[span.end..block.end]);
-            spliced.push_str(" }");
-            spliced.push_str(&source[block.end..]);
-        }
-        _ => {
-            spliced.push_str(&source[..span.start]);
-            spliced.push_str(replacement);
-            spliced.push_str(&source[span.end..]);
-        }
+    let wrap = enclosing.filter(|_| !whole_block_rewritten_as_a_block);
+    if let Some(block) = &wrap {
+        spliced.push_str(&source[..block.start]);
+        spliced.push_str("{ ");
+        spliced.push_str(&source[block.start..span.start]);
+    } else {
+        spliced.push_str(&source[..span.start]);
     }
-    with_cited_library_imports(spliced, replacement, source)
+    let start = spliced.len();
+    spliced.push_str(replacement);
+    let end = spliced.len();
+    if let Some(block) = wrap {
+        spliced.push_str(&source[span.end..block.end]);
+        spliced.push_str(" }");
+        spliced.push_str(&source[block.end..]);
+    } else {
+        spliced.push_str(&source[span.end..]);
+    }
+    let spliced_len = spliced.len();
+    let rewritten = with_cited_library_imports(spliced, replacement, source);
+    // Library imports are prepended before the rewritten proof.
+    let shift = rewritten.len() - spliced_len;
+    Ok((rewritten, start + shift..end + shift))
 }
 
 /// `source` with an `import click::...;` line for each Click library module
@@ -2680,27 +2865,31 @@ fn claim_proof_edit(
 
 /// A claim without its own `by` is proved by the function's covering proof,
 /// so selecting it selects that grouped proof.
-fn covering_claim(function_block: &FunctionBlock, claim: CProofClaim) -> CProofClaim {
+fn covering_claim(function_block: &FunctionBlock, claim: ContractProofClaim) -> ContractProofClaim {
     let clause = match claim {
-        CProofClaim::Grouped => return claim,
-        CProofClaim::Ensure(index) => function_block.ensures().get(index),
-        CProofClaim::ExceptionalEnsure(index) => function_block.exceptional_ensures().get(index),
+        ContractProofClaim::Grouped => return claim,
+        ContractProofClaim::Ensure(index) => function_block.ensures().get(index),
+        ContractProofClaim::ExceptionalEnsure(index) => {
+            function_block.exceptional_ensures().get(index)
+        }
     };
     if clause.is_some_and(|clause| function_block.covers_claim_proof(clause.proof())) {
-        CProofClaim::Grouped
+        ContractProofClaim::Grouped
     } else {
         claim
     }
 }
 
-/// The written grouped proof's span, or, for the implicit `auto` that
+/// The written grouped proof's span, or, for the implicit closer that
 /// covers omitted claim proofs, an insertion after the contract block.
 fn find_grouped_proof_edit(
     tokens: &[SourceToken],
     function: &FunctionSource,
     function_block: &FunctionBlock,
 ) -> Result<ProofSourceEdit, ClickError> {
-    if function_block.grouped_proof().is_some() || function_block.covering_proof().is_none() {
+    if function_block.grouped_proof().is_some()
+        || expansion_covering_proof(function_block).is_none()
+    {
         return Ok(ProofSourceEdit::Explicit(find_grouped_proof_span(
             tokens, function,
         )?));
@@ -2728,7 +2917,7 @@ fn find_claim_proof_span(
     tokens: &[SourceToken],
     function: &FunctionSource,
     function_block: &FunctionBlock,
-    claim: CProofClaim,
+    claim: ContractProofClaim,
 ) -> Result<Range<usize>, ClickError> {
     match find_claim_proof_edit(tokens, function, function_block, claim)? {
         ProofSourceEdit::Explicit(span) => Ok(span),
@@ -2779,18 +2968,18 @@ fn find_claim_proof_edit(
     tokens: &[SourceToken],
     function: &FunctionSource,
     function_block: &FunctionBlock,
-    claim: CProofClaim,
+    claim: ContractProofClaim,
 ) -> Result<ProofSourceEdit, ClickError> {
     match claim {
         // The source is searched by written clause; a flattened aggregate
         // clause gives several ensures one written clause.
-        CProofClaim::Ensure(index) => {
+        ContractProofClaim::Ensure(index) => {
             find_ensure_proof_edit(tokens, function, function_block.ensure_source_clause(index))
         }
-        CProofClaim::ExceptionalEnsure(index) => {
+        ContractProofClaim::ExceptionalEnsure(index) => {
             find_exceptional_ensure_proof_edit(tokens, function, index)
         }
-        CProofClaim::Grouped => Err(ClickError::new(format!(
+        ContractProofClaim::Grouped => Err(ClickError::new(format!(
             "could not locate the source clause for the {}",
             claim.describe()
         ))),
@@ -2841,6 +3030,94 @@ pub(super) struct BatchExpansionCapture {
 }
 
 impl ExpansionCapture {
+    /// Fork presentation recorders, including nested sites, for one loop-entry path.
+    pub(super) fn fork_loop_entry(&self) -> Self {
+        self.fork_loop_entry_with(&mut BTreeMap::new())
+    }
+
+    fn fork_loop_entry_with(
+        &self,
+        recorders: &mut BTreeMap<Vec<usize>, Arc<NestedTacticCapture>>,
+    ) -> Self {
+        let mut result = self.clone();
+        result.nested = self
+            .nested
+            .as_ref()
+            .map(|nested| nested.fork_loop_entry(recorders));
+        if let Some(batch) = &mut result.batch {
+            batch.targets = batch
+                .targets
+                .iter()
+                .map(|(index, target)| (*index, target.fork_loop_entry_with(recorders)))
+                .collect();
+        }
+        result
+    }
+
+    pub(super) fn merge_loop_entries(&mut self, paths: &[&Self], branches: &LoopEntryBranches) {
+        if self.result.is_none() {
+            self.result = guarded_entry_expansion(
+                branches,
+                &paths
+                    .iter()
+                    .map(|capture| capture.result.clone())
+                    .collect::<Vec<_>>(),
+            );
+            self.active |= paths.iter().any(|capture| capture.active);
+            self.dropped_path_occurrence |=
+                paths.iter().any(|capture| capture.dropped_path_occurrence);
+            let starts = paths
+                .iter()
+                .filter_map(|capture| capture.replaces_from)
+                .collect::<Vec<_>>();
+            if let Some(start) = starts.first() {
+                if starts.iter().all(|other| other == start) {
+                    self.replaces_from = Some(*start);
+                } else {
+                    self.result = Some(Err(
+                        "loop-entry expansions replace different source ranges".into(),
+                    ));
+                }
+            }
+        }
+        if let Some(nested) = &self.nested {
+            let children = paths
+                .iter()
+                .map(|capture| {
+                    capture
+                        .nested
+                        .as_ref()
+                        .expect("forked nested recorder")
+                        .as_ref()
+                })
+                .collect::<Vec<_>>();
+            nested.merge_loop_entries(&children, branches);
+        }
+        if let Some(batch) = &mut self.batch {
+            batch.targets = batch
+                .targets
+                .iter()
+                .map(|(index, target)| {
+                    let mut target = target.clone();
+                    let children = paths
+                        .iter()
+                        .map(|capture| {
+                            capture
+                                .batch
+                                .as_ref()
+                                .expect("forked batch")
+                                .targets
+                                .get(index)
+                                .expect("forked target")
+                        })
+                        .collect::<Vec<_>>();
+                    target.merge_loop_entries(&children, branches);
+                    (*index, target)
+                })
+                .collect();
+        }
+    }
+
     pub(super) fn for_tactic(site: ProofSite, source_index: usize) -> Self {
         Self {
             site,
@@ -2967,6 +3244,90 @@ impl ExpansionCapture {
     }
 }
 
+/// The same checked entry decisions organize retained proofs and selected expansions.
+pub(super) enum LoopEntryBranches {
+    Leaf(Vec<usize>),
+    Split {
+        condition: SyntaxProposition,
+        yes: Box<Self>,
+        no: Box<Self>,
+    },
+}
+
+impl LoopEntryBranches {
+    pub(super) fn certificate(
+        &self,
+        paths: &[ProofCertificate],
+        claim: &str,
+    ) -> Result<ProofCertificate, ClickError> {
+        crate::instrumentation::record_deterministic_work(1);
+        match self {
+            Self::Leaf(indices) => {
+                let first = indices
+                    .first()
+                    .ok_or_else(|| ClickError::new("loop preservation has no entry paths"))?;
+                for index in &indices[1..] {
+                    crate::instrumentation::record_deterministic_work(paths[*index].steps().len());
+                    if paths[*index] != paths[*first] {
+                        return Err(ClickError::new(format!(
+                            "`{claim}` produced different certificates for the same proof path"
+                        )));
+                    }
+                }
+                Ok(paths[*first].clone())
+            }
+            Self::Split { condition, yes, no } => Ok(ProofCertificate::from_validated_steps(vec![
+                ProofStep::If {
+                    condition: condition.clone(),
+                    ensuring: None,
+                    then_proof: Box::new(yes.certificate(paths, claim)?),
+                    else_proof: Box::new(no.certificate(paths, claim)?),
+                },
+            ])),
+        }
+    }
+}
+
+fn guarded_entry_expansion(
+    branches: &LoopEntryBranches,
+    paths: &[Option<Result<Vec<ProofTactic>, String>>],
+) -> Option<Result<Vec<ProofTactic>, String>> {
+    crate::instrumentation::record_deterministic_work(1);
+    match branches {
+        LoopEntryBranches::Leaf(indices) => {
+            let mut result = None;
+            for index in indices {
+                crate::instrumentation::record_deterministic_work(1);
+                if let Some(next) = &paths[*index] {
+                    if result.as_ref().is_some_and(|previous| previous != next) {
+                        return Some(Err(
+                            "selected tactic expands differently on indistinguishable loop entries"
+                                .into(),
+                        ));
+                    }
+                    result = Some(next.clone());
+                }
+            }
+            result
+        }
+        LoopEntryBranches::Split { condition, yes, no } => {
+            let yes = guarded_entry_expansion(yes, paths);
+            let no = guarded_entry_expansion(no, paths);
+            if yes == no {
+                return yes;
+            }
+            Some((|| {
+                Ok(vec![ProofTactic::If(ProofIf {
+                    condition: condition.clone(),
+                    ensuring: None,
+                    then_tactics: yes.transpose()?.unwrap_or_default(),
+                    else_tactics: no.transpose()?.unwrap_or_default(),
+                })])
+            })())
+        }
+    }
+}
+
 /// The recorder for one selected tactic written inside a `have` body.
 ///
 /// Proofs checking the selected site carry it in their shared constants. The
@@ -2985,7 +3346,7 @@ pub(in crate::surface) struct NestedTacticCapture {
     children: BTreeMap<Vec<usize>, Arc<NestedTacticCapture>>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct NestedTacticCaptureState {
     /// The selected tactic is being checked now. A smart closure run inside
     /// it addresses its generated steps by the same block positions, so no
@@ -2995,6 +3356,48 @@ struct NestedTacticCaptureState {
 }
 
 impl NestedTacticCapture {
+    fn fork_loop_entry(&self, recorders: &mut BTreeMap<Vec<usize>, Arc<Self>>) -> Arc<Self> {
+        if self.children.is_empty()
+            && let Some(recorder) = recorders.get(&self.path)
+        {
+            return recorder.clone();
+        }
+        let result = Arc::new(Self {
+            site: self.site.clone(),
+            path: self.path.clone(),
+            state: std::sync::Mutex::new(self.state().clone()),
+            children: self
+                .children
+                .iter()
+                .map(|(key, child)| (key.clone(), child.fork_loop_entry(recorders)))
+                .collect(),
+        });
+        if self.children.is_empty() {
+            recorders.insert(self.path.clone(), result.clone());
+        }
+        result
+    }
+
+    fn merge_loop_entries(&self, paths: &[&Self], branches: &LoopEntryBranches) {
+        if self.result().is_none() {
+            let result = guarded_entry_expansion(
+                branches,
+                &paths
+                    .iter()
+                    .map(|capture| capture.result())
+                    .collect::<Vec<_>>(),
+            );
+            self.state().result = result;
+        }
+        for (key, child) in &self.children {
+            let children = paths
+                .iter()
+                .map(|capture| capture.children.get(key).expect("forked child").as_ref())
+                .collect::<Vec<_>>();
+            child.merge_loop_entries(&children, branches);
+        }
+    }
+
     fn new(site: ProofSite, path: Vec<usize>) -> Self {
         Self {
             site,
@@ -3070,7 +3473,7 @@ impl NestedTacticCapture {
 pub(super) enum ProofSite {
     FunctionClaim {
         function_name: String,
-        claim: CProofClaim,
+        claim: ContractProofClaim,
     },
     TheoremEnsure {
         theorem_name: String,
@@ -3096,6 +3499,9 @@ impl ProofSite {
 #[derive(Clone, Debug)]
 enum TacticSourceEdit {
     Partial(Range<usize>),
+    /// The implicit tail of a written script, written in after the script's
+    /// last written tactic, which ends at this offset.
+    Append(usize),
     PartialProofClause(Range<usize>),
     WholeProof(ProofSourceEdit),
 }
@@ -3154,35 +3560,26 @@ pub struct SelectedTacticExpansion {
 }
 
 impl SelectedTacticExpansion {
-    fn whole_rewrite(original: &str, source: String) -> Self {
-        let prefix = original
-            .chars()
-            .zip(source.chars())
-            .take_while(|(a, b)| a == b)
-            .map(|(c, _)| c.len_utf8())
-            .sum::<usize>();
-        let suffix = original[prefix..]
-            .chars()
-            .rev()
-            .zip(source[prefix..].chars().rev())
-            .take_while(|(a, b)| a == b)
-            .map(|(c, _)| c.len_utf8())
-            .sum::<usize>();
-        let replacement_spans = std::iter::once(prefix..source.len() - suffix).collect();
-        Self {
-            source,
-            replacement_spans,
-        }
+    /// Audit the emitted bare closers as direct checks. Unselected proof text
+    /// still parses as written, and the ordinary syntax of `deduce`
+    /// still denotes search.
+    pub fn with_checked_closers<R>(&self, operation: impl FnOnce() -> R) -> Result<R, ClickError> {
+        parser::with_checked_expansion_closers(&self.source, &self.replacement_spans, operation)
     }
 }
 
 /// Expands just the requested sites of one claim in a shared verification.
-pub fn expand_c0_tactics_source_at(
+pub fn expand_c_tactics_source_at(
     source: &str,
     c_sources: &[(&str, &str)],
     positions: &[SourcePosition],
 ) -> Result<SelectedTacticExpansion, ClickError> {
-    expand_selected_tactics_context(None, source, &CSourceContext::bundle(c_sources), positions)
+    expand_selected_tactics_context(
+        None,
+        source,
+        &ProgramSourceContext::bundle(c_sources),
+        positions,
+    )
 }
 
 pub fn expand_project_tactics_source_at(
@@ -3196,7 +3593,7 @@ pub fn expand_project_tactics_source_at(
     expand_selected_tactics_context(
         Some(project),
         source,
-        &CSourceContext::of(inputs)?.with_click_project(project),
+        &ProgramSourceContext::of(inputs)?.with_click_project(project),
         positions,
     )
 }
@@ -3206,13 +3603,13 @@ pub fn expand_tactics_source_at(
     inputs: &ProgramInputs<'_>,
     positions: &[SourcePosition],
 ) -> Result<SelectedTacticExpansion, ClickError> {
-    expand_selected_tactics_context(None, source, &CSourceContext::of(inputs)?, positions)
+    expand_selected_tactics_context(None, source, &ProgramSourceContext::of(inputs)?, positions)
 }
 
 fn expand_selected_tactics_context(
     project: Option<&ClickProject>,
     source: &str,
-    inputs: &CSourceContext<'_>,
+    inputs: &ProgramSourceContext<'_>,
     positions: &[SourcePosition],
 ) -> Result<SelectedTacticExpansion, ClickError> {
     if positions.is_empty() {
@@ -3223,8 +3620,9 @@ fn expand_selected_tactics_context(
     }
     let file = match project {
         Some(project) => resolve_click_project_context(project, inputs)?,
-        None => parse_source_with_c_layouts_context(source, inputs)?,
+        None => parse_source_with_program_layouts_context(source, inputs)?,
     };
+    let _binder_names = printing::CertificateBinderScope::enter(source, file.function_blocks());
     let wanted = positions
         .iter()
         .map(|p| (p.line, p.column))
@@ -3281,9 +3679,18 @@ fn expand_selected_tactics_context(
             Some(project) => verify_click_project_theorem_context(project, inputs, theorem_name)?,
             None => verify_click_theorem_context(source, inputs, theorem_name)?,
         };
-        return rewrite_verified_pure_theorem(source, &verified, theorem_name, *ensure_index)
-            .map(|rewritten| SelectedTacticExpansion::whole_rewrite(source, rewritten));
+        let (source, span) = rewrite_verified_pure_theorem_with_span(
+            source,
+            &verified,
+            theorem_name,
+            *ensure_index,
+        )?;
+        return Ok(SelectedTacticExpansion {
+            source,
+            replacement_spans: std::iter::once(span).collect(),
+        });
     }
+    let contract_value_parameters = contract_value_parameter_names(file.contract_definitions());
     let site_signature = match &site {
         ProofSite::FunctionClaim { function_name, .. } => proof_function_blocks(&file)
             .find(|block| block.signature().name() == function_name)
@@ -3316,7 +3723,7 @@ fn expand_selected_tactics_context(
         _ => None,
     };
     let (verified, _) = instrumentation::with_default_tactic_limits(|| {
-        crate::surface::verification::verify_c0_sources_with_context(
+        crate::surface::verification::verify_program_with_context(
             source,
             inputs,
             whole_function.map(|(name, _)| VerificationTarget::Function(name.clone())),
@@ -3329,13 +3736,23 @@ fn expand_selected_tactics_context(
             Some(file),
         )
     })?;
-    if let Some((name, claim)) = whole_function {
-        let theorem = select_expansion_theorem(&verified, name, claim)?;
+    let theorem = match &site {
+        ProofSite::FunctionClaim {
+            function_name,
+            claim,
+        } => Some(select_expansion_theorem(&verified, function_name, *claim)?),
+        ProofSite::TheoremEnsure { .. } => None,
+    };
+    // The captured tactics are rendered after checking ended. Use their
+    // own function's source layout to spell results of nested call steps.
+    let _step_result_spelling =
+        theorem.and_then(VerifiedProgramTheorem::step_result_spelling_scope);
+    if whole && let Some(theorem) = theorem {
         let mut tactics = theorem.expanded_proof_certificate()?.to_proof_tactics();
         if theorem.function_block.is_tactic_procedure() {
             remove_tactic_procedure_ending(
                 &mut tactics,
-                1 + theorem.function_block.ensures().len(),
+                super::verification::tactic_procedure_ending_len(&theorem.function_block),
             )
             .map_err(|()| ClickError::new("expanded tactic procedure lost its checked ending"))?;
         } else {
@@ -3359,6 +3776,7 @@ fn expand_selected_tactics_context(
             TacticSourceEdit::Partial(span) | TacticSourceEdit::PartialProofClause(span) => {
                 span.clone()
             }
+            TacticSourceEdit::Append(at) => *at..*at,
             TacticSourceEdit::WholeProof(edit) => edit.span().clone(),
         };
         if let Some(from) = capture
@@ -3380,6 +3798,9 @@ fn expand_selected_tactics_context(
     // The certificate is printed as the claim's own function spells its
     // places, whichever function the verification checked last.
     super::diagnostics::enter_rust_spelling(site_signature.as_ref());
+    let _contract_value_parameters = contract_value_parameters
+        .as_ref()
+        .map(printing::ContractValueParameterScope::enter);
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     for target in selected {
         let owned_span = edit_span(&target);
@@ -3422,8 +3843,9 @@ fn expand_selected_tactics_context(
                 span,
                 super::printing::format_partial_tactic_sequence(&tactics),
             ),
+            TacticSourceEdit::Append(at) => (at..at, appended_tail(&tactics)),
             TacticSourceEdit::PartialProofClause(span) if tactics.is_empty() => {
-                (span, "by { assumption(); }".to_string())
+                (span, format!("by {{ {} }}", printing::CLOSE_CALL))
             }
             TacticSourceEdit::PartialProofClause(span) => (
                 span,
@@ -3458,7 +3880,7 @@ fn expand_selected_tactics_context(
             && source[..span.start].trim_end().ends_with('{')
             && source[span.end..].trim_start().starts_with('}')
         {
-            "assumption();".to_string()
+            printing::CLOSE_CALL.to_string()
         } else {
             replacement
         };
@@ -3518,8 +3940,8 @@ fn expand_selected_tactics_context(
         }
     }
     for offset in empty_blocks.into_iter().rev() {
-        let filler = " assumption(); ";
-        rewritten.insert_str(offset, filler);
+        let filler = format!(" {} ", printing::CLOSE_CALL);
+        rewritten.insert_str(offset, &filler);
         for span in &mut replacement_spans {
             if span.start >= offset {
                 span.start += filler.len();
@@ -3533,7 +3955,7 @@ fn expand_selected_tactics_context(
         let rewritten_project = project.with_entry_source(rewritten.clone());
         resolve_click_project_context(&rewritten_project, inputs)?;
     } else {
-        parse_source_with_c_layouts_context(&rewritten, inputs)?;
+        parse_source_with_program_layouts_context(&rewritten, inputs)?;
     }
     Ok(SelectedTacticExpansion {
         source: rewritten,
@@ -3547,8 +3969,12 @@ impl LocatedSourceTactic {
     fn replacement(
         &self,
         click_source: &str,
+        file: &ClickFile,
         replacement_tactics: &[ProofTactic],
     ) -> Result<(Range<usize>, String), ClickError> {
+        let _binder_names =
+            printing::CertificateBinderScope::enter(click_source, file.function_blocks());
+        let _contract_value_parameters = printing::ContractValueParameterScope::for_file(file);
         let certificate = || {
             ProofCertificate::from_proof_tactics(replacement_tactics)
                 .map(|certificate| super::printing::format_proof_certificate(&certificate))
@@ -3564,10 +3990,11 @@ impl LocatedSourceTactic {
                 self.replaced_span(span),
                 super::printing::format_partial_tactic_sequence(replacement_tactics),
             ),
+            TacticSourceEdit::Append(at) => (at..at, appended_tail(replacement_tactics)),
             // A whole phase can contribute no steps, but its written block
             // must still contain a checked tactic.
             TacticSourceEdit::PartialProofClause(span) if replacement_tactics.is_empty() => {
-                (span, "by { assumption(); }".to_string())
+                (span, format!("by {{ {} }}", printing::CLOSE_CALL))
             }
             TacticSourceEdit::PartialProofClause(span) => (span, certificate()?),
             TacticSourceEdit::WholeProof(edit) => {
@@ -3617,6 +4044,9 @@ struct SourceTacticEntry {
     claim_label: String,
     tactic_name: String,
     smart: bool,
+    /// A simple written operation whose implicit obligation proofs can be
+    /// extracted when a user explicitly selects its location.
+    has_implicit_obligations: bool,
     selection: EntrySelection,
 }
 
@@ -3671,14 +4101,12 @@ impl SmartTacticSelectionError {
     }
 }
 
-/// Resolves a source location to the one smart tactic it selects.
+/// Resolves a source location to one tactic with expandable proof work.
 ///
-/// With a column, the location selects the innermost smart tactic whose
-/// source span contains it, at any nesting depth. Without one, the line must
-/// start exactly one smart tactic. The result's position is the tactic's
-/// canonical start, which every location-taking expansion entry point
-/// accepts.
-pub fn c0_select_smart_tactic(
+/// With a column, the location selects the innermost eligible tactic whose
+/// source span contains it. Without one, the line must start exactly one
+/// eligible tactic. The result's position is the tactic's canonical start.
+pub fn c_select_smart_tactic(
     click_source: &str,
     c_sources: &[(&str, &str)],
     line: usize,
@@ -3698,8 +4126,9 @@ pub fn select_smart_tactic(
     line: usize,
     column: Option<usize>,
 ) -> Result<SmartTacticCandidate, SmartTacticSelectionError> {
-    let sources = CSourceContext::of(inputs).map_err(SmartTacticSelectionError::from_error)?;
-    let file = parse_source_with_c_layouts_context(click_source, &sources)
+    let sources =
+        ProgramSourceContext::of(inputs).map_err(SmartTacticSelectionError::from_error)?;
+    let file = parse_source_with_program_layouts_context(click_source, &sources)
         .map_err(SmartTacticSelectionError::from_error)?;
     select_smart_tactic_file(click_source, &file, line, column)
 }
@@ -3710,7 +4139,7 @@ pub fn project_select_smart_tactic(
     line: usize,
     column: Option<usize>,
 ) -> Result<SmartTacticCandidate, SmartTacticSelectionError> {
-    let sources = CSourceContext::of(inputs)
+    let sources = ProgramSourceContext::of(inputs)
         .map_err(SmartTacticSelectionError::from_error)?
         .with_click_project(project);
     let click_source = project.entry_source().ok_or_else(|| {
@@ -3742,7 +4171,7 @@ fn select_smart_tactic_file(
 /// clause or proof starts.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SourceClaim {
-    pub label: String,
+    pub label: ClaimId,
     pub owner: String,
     /// Where the claim's clause, or its proof when that is all the claim
     /// writes, starts, in the Click source's own coordinates.
@@ -3770,7 +4199,7 @@ impl ClaimLocationError {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ClaimLocationScope {
     /// The innermost claim, including a loop phase proved by a `loop`
-    /// tactic inside a claim's proof script, `f.loop(N).preserve`. The
+    /// tactic inside a claim's proof script, `f.loop(N).maintain`. The
     /// source does not say which C loop such a tactic proves, so naming its
     /// phase checks the proof that writes it.
     Innermost,
@@ -3786,9 +4215,10 @@ pub enum ClaimLocationScope {
 /// its proof: an `ensures`, `owns`, or `produces` clause and its `by`, an
 /// `exceptional ensures` clause, a loop phase proof, a function's grouped
 /// proof, or a tactic's proof. A clause without its own proof that the
-/// grouped proof covers names the grouped proof, `f.contract`, which is the
-/// claim that proves it. With [`ClaimLocationScope::Innermost`], a written
-/// `initialize` or `preserve` proof of a `loop` tactic in a proof script is
+/// grouped proof covers names the grouped proof, written at its `by` (or,
+/// without one, at the declaration's closing `}`), which is the claim that
+/// proves it. With [`ClaimLocationScope::Innermost`], a written
+/// `initialize` or `maintain` proof of a `loop` tactic in a proof script is
 /// a claim inside the claim whose proof writes it. With a column the
 /// location selects the innermost claim containing it; without one, the
 /// line must touch exactly one claim that contains no other claim touching
@@ -3801,8 +4231,8 @@ pub fn claim_at(
     column: Option<usize>,
     scope: ClaimLocationScope,
 ) -> Result<SourceClaim, ClaimLocationError> {
-    let sources = CSourceContext::of(inputs).map_err(ClaimLocationError::from_error)?;
-    let (click_source, sources, file) = match project {
+    let sources = ProgramSourceContext::of(inputs).map_err(ClaimLocationError::from_error)?;
+    let (click_source, _, file) = match project {
         Some(project) => {
             let sources = sources.with_click_project(project);
             let click_source = project.entry_source().ok_or_else(|| {
@@ -3816,7 +4246,7 @@ pub fn claim_at(
             (click_source, sources, file)
         }
         None => {
-            let file = parse_source_with_c_layouts_context(click_source, &sources)
+            let file = parse_source_with_program_layouts_context(click_source, &sources)
                 .map_err(ClaimLocationError::from_error)?;
             (click_source, sources, file)
         }
@@ -3824,28 +4254,7 @@ pub fn claim_at(
     let regions =
         claim_source_regions(click_source, &file, scope).map_err(ClaimLocationError::from_error)?;
     let region = select_claim_region(click_source, &regions, line, column)?;
-    let label = match &region.written_phase {
-        None => region.label.clone(),
-        Some((tactic, phase)) => {
-            let bound =
-                bind_written_loop_tactics(click_source, &sources, &file, std::slice::from_ref(tactic))
-                    .remove(0)
-                    .map_err(|error| ClaimLocationError {
-                        reason: format!(
-                            "{} names a loop phase, but which C loop its `loop` tactic proves could not be determined: {}",
-                            region.label,
-                            error.message()
-                        ),
-                        candidates: Vec::new(),
-                    })?;
-            let CodeRegion::Loop(loop_index) = bound.region() else {
-                return Err(ClaimLocationError::from_error(ClickError::new(
-                    "a checked `loop` tactic was bound to no loop",
-                )));
-            };
-            claim_labels::loop_phase_claim_label(&region.owner, *loop_index, phase)
-        }
-    };
+    let label = region.label.clone();
     Ok(SourceClaim {
         label,
         owner: region.owner.clone(),
@@ -3853,18 +4262,151 @@ pub fn claim_at(
     })
 }
 
+/// The claim of `rewritten` that is what `claim` is in `original`: the same
+/// owner's same clause, contract, body safety, loop phase, or termination.
+///
+/// A rewrite of a proof keeps what each claim is but may move where it is
+/// written: writing out an implicit grouped proof moves the contract claim
+/// from the declaration's closing brace to the new `by`, and lines a proof
+/// gains move every claim after it. With `project`, both sources are its
+/// entry module.
+pub fn claim_in_rewritten_source(
+    project: Option<&ClickProject>,
+    original: &str,
+    rewritten: &str,
+    inputs: &ProgramInputs<'_>,
+    claim: &str,
+) -> Result<ClaimId, ClickError> {
+    let regions = |click_source: &str| {
+        let sources = ProgramSourceContext::of(inputs)?;
+        match project {
+            Some(project) => {
+                let project = project.with_entry_source(click_source.to_string());
+                let sources = sources.with_click_project(&project);
+                let file = resolve_click_project_context(&project, &sources)?;
+                claim_source_regions(click_source, &file, ClaimLocationScope::Innermost)
+            }
+            None => {
+                let file = parse_source_with_program_layouts_context(click_source, &sources)?;
+                claim_source_regions(click_source, &file, ClaimLocationScope::Innermost)
+            }
+        }
+    };
+    // A clause the grouped proof covers is named by that proof, so the
+    // grouped proof's own region, listed before its clauses, is found first.
+    if claim == "program.termination" {
+        // The implicit claim has an identity but no source span until its
+        // proof is written. Its label stays the same across the insertion.
+        return regions(rewritten)?
+            .into_iter()
+            .find(|region| region.label.is_program_termination())
+            .map(|region| region.label)
+            .ok_or_else(|| {
+                ClickError::new("the rewritten source has no program termination proof")
+            });
+    }
+    let before = regions(original)?;
+    let Some(region) = before.iter().find(|region| region.label == claim) else {
+        return Err(ClickError::new(format!(
+            "could not locate claim `{claim}` in the source before it was rewritten"
+        )));
+    };
+    if original == rewritten {
+        return Ok(region.label.clone());
+    }
+    regions(rewritten)?
+        .into_iter()
+        .find(|after| after.owner == region.owner && after.role == region.role)
+        .map(|after| after.label)
+        .ok_or_else(|| {
+            ClickError::new(format!(
+                "the rewritten source has no claim for `{}`",
+                region.label
+            ))
+        })
+}
+
+/// The declaration that owns each claim of `click_source` (with
+/// `project`, its entry module) that a source location selects, by the
+/// claim's identity.
+pub fn claim_owners(
+    project: Option<&ClickProject>,
+    click_source: &str,
+    inputs: &ProgramInputs<'_>,
+) -> Result<BTreeMap<String, String>, ClickError> {
+    let sources = ProgramSourceContext::of(inputs)?;
+    let regions = match project {
+        Some(project) => {
+            let sources = sources.with_click_project(project);
+            let file = resolve_click_project_context(project, &sources)?;
+            claim_source_regions(click_source, &file, ClaimLocationScope::Innermost)?
+        }
+        None => {
+            let file = parse_source_with_program_layouts_context(click_source, &sources)?;
+            claim_source_regions(click_source, &file, ClaimLocationScope::Innermost)?
+        }
+    };
+    Ok(claim_owners_of(regions))
+}
+
+/// Each claim of `click_source` (with `project`, its entry module) that a
+/// source location selects, by its identity, for printing it with its owner.
+pub fn claim_ids(
+    project: Option<&ClickProject>,
+    click_source: &str,
+    inputs: &ProgramInputs<'_>,
+) -> Result<BTreeMap<String, ClaimId>, ClickError> {
+    let sources = ProgramSourceContext::of(inputs)?;
+    let regions = match project {
+        Some(project) => {
+            let sources = sources.with_click_project(project);
+            let file = resolve_click_project_context(project, &sources)?;
+            claim_source_regions(click_source, &file, ClaimLocationScope::Innermost)?
+        }
+        None => {
+            let file = parse_source_with_program_layouts_context(click_source, &sources)?;
+            claim_source_regions(click_source, &file, ClaimLocationScope::Innermost)?
+        }
+    };
+    Ok(regions
+        .into_iter()
+        .map(|region| (region.label.as_str().to_string(), region.label))
+        .collect())
+}
+
+fn claim_owners_of(regions: Vec<ClaimRegion>) -> BTreeMap<String, String> {
+    regions
+        .into_iter()
+        .map(|region| (region.label.as_str().to_string(), region.owner))
+        .collect()
+}
+
 /// One claim and the source it covers.
 struct ClaimRegion {
     span: Range<usize>,
     /// Where the claim is reported: its clause's start, or its proof's.
     anchor: usize,
-    /// The claim's label; for a written phase of a `loop` tactic, which
-    /// checked execution binds, a description of it until it is bound.
-    label: String,
+    label: ClaimId,
     owner: String,
-    /// The `loop` tactic and phase a written loop phase proof in a proof
-    /// script belongs to.
-    written_phase: Option<(WrittenLoopTactic, &'static str)>,
+    /// What the claim is within its owner, which a rewrite of the source
+    /// keeps although it may move the claim's anchor.
+    role: ClaimRole,
+}
+
+/// What a claim is within its owner, independent of where it is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ClaimRole {
+    Termination,
+    TheoremEnsure(usize),
+    Contract,
+    BodySafety,
+    Ensure(usize),
+    ExceptionalEnsure(usize),
+    /// A phase of the owner's `tactic`th written `loop` tactic.
+    LoopPhase {
+        tactic: usize,
+        phase: &'static str,
+    },
 }
 
 /// Every claim of the source's selected theorems, functions, and tactics,
@@ -3883,8 +4425,24 @@ fn claim_source_regions(
         let start = tokens[clause].span.start;
         start..edit.span().end.max(start)
     };
+    if let Some((start, end)) = &file.termination_span {
+        let first = declarations
+            .token_at(start, Some("termination"))
+            .expect("parser recorded termination keyword");
+        let last = declarations
+            .token_at(end, Some("}"))
+            .expect("parser recorded termination block");
+        let span = tokens[first].span.start..tokens[last].span.end;
+        regions.push(ClaimRegion {
+            anchor: span.start,
+            span,
+            label: ClaimId::program_termination().clone(),
+            owner: "program.termination".into(),
+            role: ClaimRole::Termination,
+        });
+    }
     for theorem in file.theorem_definitions() {
-        if !file.theorem_is_selected(theorem.name()) {
+        if !file.theorem_is_selected(theorem) {
             continue;
         }
         let Ok(source) = declarations.theorem(theorem) else {
@@ -3900,7 +4458,7 @@ fn claim_source_regions(
                 span,
                 label: theorem.ensure_claim_label(index),
                 owner: theorem.name().to_string(),
-                written_phase: None,
+                role: ClaimRole::TheoremEnsure(index),
             });
         }
     }
@@ -3913,23 +4471,56 @@ fn claim_source_regions(
             continue;
         };
         let owner = function_name.to_string();
-        if function_block.grouped_proof().is_some()
-            && let Ok(span) = find_grouped_proof_span(&tokens, &function)
-        {
+        let grouped_span = if function_block.grouped_proof().is_some() {
+            find_grouped_proof_span(&tokens, &function).ok()
+        } else if expansion_covering_proof(function_block).is_some() {
+            Some(tokens[function.body_close].span.clone())
+        } else {
+            None
+        };
+        let declaration_end = grouped_span
+            .as_ref()
+            .map_or(tokens[function.body_close].span.end, |span| {
+                span.end.max(tokens[function.body_close].span.end)
+            });
+        if let Some(span) = grouped_span {
             regions.push(ClaimRegion {
                 anchor: span.start,
                 span,
                 label: function_block.contract_claim_label(),
                 owner: owner.clone(),
-                written_phase: None,
+                role: ClaimRole::Contract,
+            });
+        }
+        // A contract that states no claim owes body safety, selected at the
+        // function's name and covering the whole declaration. A grouped
+        // proof proves it, so checking names it by that proof's label.
+        if has_body_safety_proof(function_block)
+            && let Some(name) = function_block.parsed_body().name.as_ref()
+            && let Ok(start) = offset_at_position(click_source, name.line, name.column)
+        {
+            regions.push(ClaimRegion {
+                anchor: start,
+                span: start..declaration_end.max(start),
+                label: if function_block.covering_proof().is_some() {
+                    function_block.contract_claim_label()
+                } else {
+                    function_block.body_safety_claim_label()
+                },
+                owner: owner.clone(),
+                role: ClaimRole::BodySafety,
             });
         }
         // A claim the grouped proof covers is proved there, so its clause
         // names that proof.
-        let label =
-            |claim: CProofClaim| function_block.claim_label(covering_claim(function_block, claim));
+        let label = |claim: ContractProofClaim| {
+            function_block.claim_label(covering_claim(function_block, claim))
+        };
         let mut written = None;
-        for index in 0..function_block.ensures().len() {
+        for (index, ensure) in function_block.ensures().iter().enumerate() {
+            if ensure.refinement.is_some() {
+                continue;
+            }
             // The members of a flattened aggregate clause share their
             // written clause, its label, and its proof.
             let source = function_block.ensure_source_clause(index);
@@ -3943,9 +4534,9 @@ fn claim_source_regions(
             regions.push(ClaimRegion {
                 anchor: span.start,
                 span,
-                label: label(CProofClaim::Ensure(index)),
+                label: label(ContractProofClaim::Ensure(index)),
                 owner: owner.clone(),
-                written_phase: None,
+                role: ClaimRole::Ensure(index),
             });
         }
         for index in 0..function_block.exceptional_ensures().len() {
@@ -3956,27 +4547,53 @@ fn claim_source_regions(
             regions.push(ClaimRegion {
                 anchor: span.start,
                 span,
-                label: label(CProofClaim::ExceptionalEnsure(index)),
+                label: label(ContractProofClaim::ExceptionalEnsure(index)),
                 owner: owner.clone(),
-                written_phase: None,
+                role: ClaimRole::ExceptionalEnsure(index),
+            });
+        }
+        // An implicit contract proves its clauses together, named at the
+        // declaration's closing brace; that brace selects it too, so the
+        // position its name prints selects it.
+        let contract = function_block.contract_claim_label();
+        if regions
+            .iter()
+            .any(|region| region.label == contract && region.role != ClaimRole::Contract)
+            && !regions
+                .iter()
+                .any(|region| region.role == ClaimRole::Contract && region.owner == owner)
+        {
+            let span = tokens[function.body_close].span.clone();
+            regions.push(ClaimRegion {
+                anchor: span.start,
+                span,
+                label: contract,
+                owner: owner.clone(),
+                role: ClaimRole::Contract,
             });
         }
     }
     if scope == ClaimLocationScope::Innermost {
+        let mut ordinals = std::collections::HashMap::<String, usize>::new();
         for tactic in written_loop_tactics(click_source, &tokens, file)? {
-            for phase in ["initialize", "preserve"] {
-                let (Some(keyword), edit) = written_loop_phase(&tokens, &tactic, phase)? else {
-                    continue;
-                };
+            let ordinal = ordinals.entry(tactic.function_name.clone()).or_default();
+            let tactic_ordinal = *ordinal;
+            *ordinal += 1;
+            let Some(function_block) = proof_function_blocks(file)
+                .find(|block| block.signature().name() == tactic.function_name)
+            else {
+                continue;
+            };
+            for (phase, anchor, end) in loop_phase_anchors(&tokens, &tactic)? {
                 regions.push(ClaimRegion {
-                    anchor: keyword,
-                    span: keyword..edit.span().end,
-                    label: format!(
-                        "the `{phase}` proof of the `loop` tactic in `{}`",
-                        tactic.claim_label
-                    ),
+                    anchor,
+                    span: anchor..end,
+                    label: loop_phase_claim(click_source, function_block, anchor),
                     owner: tactic.function_name.clone(),
-                    written_phase: Some((tactic.clone(), phase)),
+                    role: ClaimRole::LoopPhase {
+                        tactic: tactic_ordinal,
+                        phase,
+                    },
                 });
             }
         }
@@ -4072,22 +4689,21 @@ fn smart_tactic_candidate(click_source: &str, entry: &SourceTacticEntry) -> Smar
     }
 }
 
-/// The one smart entry a location selects: with a column, the innermost
-/// smart span containing it; without one, the only smart tactic starting on
-/// the line.
+/// Select an expandable entry by its span or the start of its line.
 fn select_source_tactic_entry<'e>(
     click_source: &str,
     entries: &'e [SourceTacticEntry],
     line: usize,
     column: Option<usize>,
 ) -> Result<&'e SourceTacticEntry, SmartTacticSelectionError> {
-    // A smart tactic written inside a smart site that owns it (the `simp`
+    // A smart tactic written inside a smart site that owns it (the `close()`
     // of a smart `have`) is an alias of that site; the line lists the site
     // once.
+    let selectable = |entry: &SourceTacticEntry| entry.smart || entry.has_implicit_obligations;
     let starting_on_line = || {
         let mut starting: Vec<&SourceTacticEntry> = Vec::new();
         for entry in entries.iter().filter(|entry| {
-            entry.smart && position_at_offset(click_source, entry.anchor).line == line
+            selectable(entry) && position_at_offset(click_source, entry.anchor).line == line
         }) {
             if !starting
                 .iter()
@@ -4103,7 +4719,9 @@ fn select_source_tactic_entry<'e>(
         // equal spans keep source order.
         entries
             .iter()
-            .filter(|entry| entry.smart && (entry.span.contains(&wanted) || entry.anchor == wanted))
+            .filter(|entry| {
+                selectable(entry) && (entry.span.contains(&wanted) || entry.anchor == wanted)
+            })
             .min_by_key(|entry| entry.span.end - entry.span.start)
     };
     let candidates = |entries: &[&SourceTacticEntry]| {
@@ -4174,26 +4792,6 @@ fn select_source_tactic_entry<'e>(
             candidates: Vec::new(),
         }),
     }
-}
-
-fn locate_source_tactic(
-    click_source: &str,
-    c_sources: &[(&str, &str)],
-    line: usize,
-    column: usize,
-) -> Result<LocatedSourceTactic, ClickError> {
-    let sources = CSourceContext::bundle(c_sources);
-    locate_source_tactic_context(click_source, &sources, line, column)
-}
-
-fn locate_source_tactic_context(
-    click_source: &str,
-    c_sources: &CSourceContext<'_>,
-    line: usize,
-    column: usize,
-) -> Result<LocatedSourceTactic, ClickError> {
-    let file = parse_source_with_c_layouts_context(click_source, c_sources)?;
-    locate_source_tactic_file(click_source, &file, line, column)
 }
 
 /// Whether two entries select the same expansion.
@@ -4267,34 +4865,41 @@ fn source_tactic_entries(
 ) -> Result<Vec<SourceTacticEntry>, ClickError> {
     let source_tokens = proof_source_tokens(click_source, &file.source_spans().implicit_proofs)?;
     let tokens = ProofTokens::new(file, &source_tokens);
+    source_tactic_entries_with_tokens(file, &tokens)
+}
+
+fn source_tactic_entries_with_tokens(
+    file: &ClickFile,
+    tokens: &ProofTokens<'_>,
+) -> Result<Vec<SourceTacticEntry>, ClickError> {
     let mut entries = Vec::new();
-    let declarations = DeclarationSources::new(&tokens);
+    let declarations = DeclarationSources::new(tokens);
     for theorem in file.theorem_definitions() {
-        if !file.theorem_is_selected(theorem.name()) {
+        // An axiom has no proof to expand.
+        if theorem.is_axiom() || !file.theorem_is_selected(theorem) {
             continue;
         }
         let source = declarations.theorem(theorem)?;
         let kernel_axiom_name = proof::is_kernel_standard_theorem_name(theorem.name())
-            && theorem
-                .parameters()
-                .iter()
-                .all(|parameter| parameter.click_type() == &ClickType::C(C0Type::Int32));
+            && theorem.parameters().iter().all(|parameter| {
+                parameter.click_type() == &ClickType::Program(InterfaceType::Int32)
+            });
         for (ensure_index, ensure) in theorem.ensures().iter().enumerate() {
             if kernel_axiom_name
                 && !matches!(
                     ensure.ensure(),
-                    Ensure::Proposition(ClickProposition::PredicateCall { .. })
+                    Ensure::Proposition(SyntaxProposition::PredicateCall { .. })
                 )
             {
                 continue;
             }
-            let edit = find_ensure_proof_edit(&tokens, &source, ensure_index)?;
+            let edit = find_ensure_proof_edit(tokens, &source, ensure_index)?;
             let label = theorem.ensure_claim_label(ensure_index);
             let site = ProofSite::TheoremEnsure {
                 theorem_name: theorem.name().to_string(),
                 ensure_index,
             };
-            proof_tactic_entries(&tokens, &edit, ensure.proof(), &site, &label, &mut entries)?;
+            proof_tactic_entries(tokens, &edit, ensure.proof(), &site, &label, &mut entries)?;
         }
     }
     for function_block in proof_function_blocks(file) {
@@ -4303,15 +4908,15 @@ fn source_tactic_entries(
         }
         let function_name = function_block.signature().name();
         let function = declarations.function(function_block)?;
-        if let Some(proof) = function_block.covering_proof() {
-            let edit = find_grouped_proof_edit(&tokens, &function, function_block)?;
+        if let Some(proof) = expansion_covering_proof(function_block) {
+            let edit = find_grouped_proof_edit(tokens, &function, function_block)?;
             proof_tactic_entries(
-                &tokens,
+                tokens,
                 &edit,
                 proof,
                 &ProofSite::FunctionClaim {
                     function_name: function_name.to_string(),
-                    claim: CProofClaim::Grouped,
+                    claim: ContractProofClaim::Grouped,
                 },
                 &function_block.contract_claim_label(),
                 &mut entries,
@@ -4321,11 +4926,11 @@ fn source_tactic_entries(
             if function_block.covers_claim_proof(ensure.proof()) {
                 continue;
             }
-            let claim = CProofClaim::Ensure(index);
-            let edit = find_claim_proof_edit(&tokens, &function, function_block, claim)?;
+            let claim = ContractProofClaim::Ensure(index);
+            let edit = find_claim_proof_edit(tokens, &function, function_block, claim)?;
             let label = function_block.ensure_claim_label(index);
             proof_tactic_entries(
-                &tokens,
+                tokens,
                 &edit,
                 ensure.proof(),
                 &ProofSite::FunctionClaim {
@@ -4340,11 +4945,11 @@ fn source_tactic_entries(
             if function_block.covers_claim_proof(ensure.proof()) {
                 continue;
             }
-            let claim = CProofClaim::ExceptionalEnsure(index);
-            let edit = find_claim_proof_edit(&tokens, &function, function_block, claim)?;
+            let claim = ContractProofClaim::ExceptionalEnsure(index);
+            let edit = find_claim_proof_edit(tokens, &function, function_block, claim)?;
             let label = function_block.exceptional_ensure_claim_label(index);
             proof_tactic_entries(
-                &tokens,
+                tokens,
                 &edit,
                 ensure.proof(),
                 &ProofSite::FunctionClaim {
@@ -4385,15 +4990,16 @@ fn proof_tactic_entries(
     edit: &ProofSourceEdit,
     proof: &SourceProof,
     site: &ProofSite,
-    claim_label: &str,
+    claim_label: &ClaimId,
     entries: &mut Vec<SourceTacticEntry>,
 ) -> Result<(), ClickError> {
     let whole_proof = |span: Range<usize>, anchor: usize, name: &str| SourceTacticEntry {
         span,
         anchor,
-        claim_label: claim_label.to_string(),
+        claim_label: claim_label.as_str().to_string(),
         tactic_name: name.to_string(),
         smart: true,
+        has_implicit_obligations: false,
         selection: EntrySelection::Located(LocatedSourceTactic {
             site: site.clone(),
             source_index: 0,
@@ -4421,6 +5027,13 @@ fn proof_tactic_entries(
                 ));
             };
             let flat = collect_source_tactics(tokens, source_proof_span, tactics)?;
+            // The implicit tail follows the last written tactic and numbers
+            // after it, as the script runner appends it. Its site is the
+            // script's closing brace.
+            let tail = (super::proof::script_ends_with_implicit_tail(tactics)
+                && source_proof_span.end > source_proof_span.start)
+                .then(|| flat.last().map(|item| (flat.len(), item.span.end)))
+                .flatten();
             for (source_index, item) in flat.into_iter().enumerate() {
                 let (tactic_name, smart, edit) = match item.tactic {
                     FlatTactic::Written(tactic) => (
@@ -4443,9 +5056,13 @@ fn proof_tactic_entries(
                 let entry = SourceTacticEntry {
                     span: item.span.clone(),
                     anchor: item.span.start,
-                    claim_label: claim_label.to_string(),
+                    claim_label: claim_label.as_str().to_string(),
                     tactic_name,
                     smart,
+                    has_implicit_obligations: matches!(
+                        item.tactic,
+                        FlatTactic::Written(ProofTactic::ApplyTheorem(_))
+                    ),
                     selection: EntrySelection::Located(LocatedSourceTactic {
                         site: site.clone(),
                         source_index,
@@ -4477,24 +5094,30 @@ fn proof_tactic_entries(
                         item.tokens.clone(),
                         have,
                         site,
-                        claim_label,
+                        claim_label.as_str(),
                         source_index,
                         &[],
                         entries,
                     )?;
                 }
-                // A structural `both` numbers as one claim-level tactic; the
+                // An `all` block counts as one claim-level tactic; the
                 // tactics in its arms are addressed by arm and written
                 // position below it, as the script runner reports them.
-                if let FlatTactic::Written(ProofTactic::Both(both)) = item.tactic
-                    && !smart
-                {
-                    let arms = tokens.two_arms(&item.tokens, "both")?;
-                    for (arm, ((open, close), tactics)) in arms
-                        .into_iter()
-                        .zip([&both.left_tactics, &both.right_tactics])
-                        .enumerate()
-                    {
+                let arms = match item.tactic {
+                    FlatTactic::Written(ProofTactic::All(all)) if !smart => Some(
+                        tokens
+                            .cases_arms(&item.tokens)?
+                            .into_iter()
+                            .zip(all.arms.iter().map(|arm| arm.tactics.as_slice()))
+                            .collect::<Vec<_>>(),
+                    ),
+                    FlatTactic::Written(ProofTactic::IntroBlock { body, .. }) if !smart => Some(
+                        vec![(tokens.body_block(&item.tokens, "intro")?, body.as_slice())],
+                    ),
+                    _ => None,
+                };
+                if let Some(arms) = arms {
+                    for (arm, ((open, close), tactics)) in arms.into_iter().enumerate() {
                         block_tactic_entries(
                             tokens,
                             &WrittenBlock {
@@ -4504,12 +5127,32 @@ fn proof_tactic_entries(
                                 prefix: &[arm],
                             },
                             site,
-                            claim_label,
+                            claim_label.as_str(),
                             source_index,
                             entries,
                         )?;
                     }
                 }
+            }
+            if let Some((source_index, at)) = tail {
+                let close = source_proof_span.end - 1;
+                entries.push(SourceTacticEntry {
+                    span: close..source_proof_span.end,
+                    anchor: close,
+                    claim_label: claim_label.as_str().to_string(),
+                    tactic_name: "implicit tail".to_string(),
+                    smart: true,
+                    has_implicit_obligations: false,
+                    selection: EntrySelection::Located(LocatedSourceTactic {
+                        site: site.clone(),
+                        source_index,
+                        nested: Vec::new(),
+                        edit: TacticSourceEdit::Append(at),
+                        sibling_starts: Vec::new(),
+                        function_block: None,
+                        source_spans: tokens.spans.clone(),
+                    }),
+                });
             }
             Ok(())
         }
@@ -4535,7 +5178,11 @@ fn proof_tactic_entries(
             Ok(())
         }
         SourceProof::Default => {
-            entries.push(whole_proof(omitted_proof_span(), edit.selector(), "auto"));
+            entries.push(whole_proof(
+                omitted_proof_span(),
+                edit.selector(),
+                "implicit tail",
+            ));
             Ok(())
         }
     }
@@ -4543,8 +5190,8 @@ fn proof_tactic_entries(
 
 fn smart_tactic_name(tactic: SmartTactic) -> &'static str {
     match tactic {
-        SmartTactic::Auto => "auto",
-        SmartTactic::Simp => "simp",
+        SmartTactic::ImplicitTail => "implicit tail",
+        SmartTactic::Solve => "solve",
     }
 }
 
@@ -4615,6 +5262,7 @@ fn block_tactic_entries(
             claim_label: claim_label.to_string(),
             tactic_name: tactic_name(tactic).to_string(),
             smart,
+            has_implicit_obligations: matches!(tactic, ProofTactic::ApplyTheorem(_)),
             selection: EntrySelection::Located(LocatedSourceTactic {
                 site: site.clone(),
                 source_index,
@@ -4631,9 +5279,13 @@ fn block_tactic_entries(
             continue;
         }
         let arms: Option<Vec<&[ProofTactic]>> = match tactic {
+            ProofTactic::IntroBlock { body, .. } => Some(vec![body]),
             ProofTactic::If(proof_if) => Some(vec![&proof_if.then_tactics, &proof_if.else_tactics]),
             ProofTactic::Cases(cases) => {
                 Some(cases.arms().iter().map(|arm| arm.tactics()).collect())
+            }
+            ProofTactic::All(all) => {
+                Some(all.arms.iter().map(|arm| arm.tactics.as_slice()).collect())
             }
             ProofTactic::Both(both) => Some(vec![&both.left_tactics, &both.right_tactics]),
             _ => None,
@@ -4684,6 +5336,7 @@ fn block_tactic_entries(
                     claim_label: claim_label.to_string(),
                     tactic_name: tactic_name(tactic).to_string(),
                     smart: true,
+                    has_implicit_obligations: false,
                     selection: EntrySelection::Unaddressable(format!(
                         "the location is inside a proof `{}` written in a `have` body, which the `have` body checker does not run, so a smart tactic there has no checked occurrence of its own; expand the enclosing claim with `--claim {claim_label}`",
                         tactic_name(tactic)
@@ -4730,7 +5383,8 @@ fn smart_container_alias_entries(
             }
             SourceProof::Default => {}
         },
-        ProofTactic::CloseInvariantsBy(script)
+        ProofTactic::IntroBlock { body: script, .. }
+        | ProofTactic::CloseInvariantsBy(script)
         | ProofTactic::StepProved {
             proof: StepProof::By(script),
             ..
@@ -4739,10 +5393,12 @@ fn smart_container_alias_entries(
                 blocks.push((block, script));
             }
         }
-        ProofTactic::Both(both) => {
-            if let Ok([left, right]) = tokens.two_arms(&tactic_tokens, "both") {
-                blocks.push((left, &both.left_tactics));
-                blocks.push((right, &both.right_tactics));
+        ProofTactic::All(all) => {
+            if let Ok(arms) = tokens.cases_arms(&tactic_tokens) {
+                blocks.extend(
+                    arms.into_iter()
+                        .zip(all.arms.iter().map(|arm| arm.tactics.as_slice())),
+                );
             }
         }
         _ => {}
@@ -4789,7 +5445,7 @@ fn tactic_contains_smart_tactic(tactic: &ProofTactic) -> bool {
     })
 }
 
-pub fn c0_tactic_source_position(
+pub fn c_tactic_source_position(
     click_source: &str,
     c_sources: &[(&str, &str)],
     claim_label: &str,
@@ -4809,8 +5465,8 @@ pub fn tactic_source_position(
     claim_label: &str,
     source_index: usize,
 ) -> Result<SourcePosition, ClickError> {
-    let sources = CSourceContext::of(inputs)?;
-    c0_tactic_source_position_context(&sources, click_source, claim_label, source_index)
+    let sources = ProgramSourceContext::of(inputs)?;
+    tactic_source_position_context(&sources, click_source, claim_label, source_index)
 }
 
 /// Where the Click declaration named `name` is written: a function block,
@@ -4874,9 +5530,9 @@ pub fn project_tactic_source_position(
     claim_label: &str,
     source_index: usize,
 ) -> Result<SourcePosition, ClickError> {
-    let sources = CSourceContext::of(inputs)?.with_click_project(project);
+    let sources = ProgramSourceContext::of(inputs)?.with_click_project(project);
     let file = resolve_click_project_context(project, &sources)?;
-    c0_tactic_source_position_file(
+    tactic_source_position_file(
         &file,
         project.entry_source().expect("resolved entry source"),
         claim_label,
@@ -4889,33 +5545,33 @@ pub fn project_tactic_source_positions(
     inputs: &ProgramInputs<'_>,
     claim_label: &str,
 ) -> Result<Vec<SourcePosition>, ClickError> {
-    let sources = CSourceContext::of(inputs)?.with_click_project(project);
+    let sources = ProgramSourceContext::of(inputs)?.with_click_project(project);
     let file = resolve_click_project_context(project, &sources)?;
-    c0_tactic_source_positions_file(
+    tactic_source_positions_file(
         &file,
         project.entry_source().expect("resolved entry source"),
         claim_label,
     )
 }
 
-fn c0_tactic_source_position_context(
-    c_sources: &CSourceContext<'_>,
+fn tactic_source_position_context(
+    c_sources: &ProgramSourceContext<'_>,
     click_source: &str,
     claim_label: &str,
     source_index: usize,
 ) -> Result<SourcePosition, ClickError> {
-    let file = parse_source_with_c_layouts_context(click_source, c_sources)?;
-    c0_tactic_source_position_file(&file, click_source, claim_label, source_index)
+    let file = parse_source_with_program_layouts_context(click_source, c_sources)?;
+    tactic_source_position_file(&file, click_source, claim_label, source_index)
 }
 
-fn c0_tactic_source_position_file(
+fn tactic_source_position_file(
     file: &ClickFile,
     click_source: &str,
     claim_label: &str,
     source_index: usize,
 ) -> Result<SourcePosition, ClickError> {
     let tokens = proof_source_tokens(click_source, &file.source_spans().implicit_proofs)?;
-    let offsets = c0_tactic_source_offsets_with_tokens(file, claim_label, &tokens)?;
+    let offsets = tactic_source_offsets_with_tokens(file, claim_label, &tokens)?;
     offsets
         .get(source_index)
         .map(|offset| positions_at_offsets(click_source, [*offset])[0].clone())
@@ -4969,65 +5625,57 @@ fn positions_at_offsets(
     positions
 }
 
-/// A Rust function or C++ declaration is named by its path,
-/// `quad::walk.contract`, `Square::area.contract` or `fee<true>.contract`,
-/// or by the name the importer gives it; this is the label under the
-/// importer's name.
-fn resolve_source_claim_label<'a>(
-    file: &ClickFile,
-    claim_label: &'a str,
-) -> std::borrow::Cow<'a, str> {
-    if let Some((function, rest)) = claim_label.split_once('.')
-        && !function
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || character == '_')
-        && let Some(block) = file.function_blocks().iter().find(|block| {
-            crate::languages::source_display_name(block.signature().name()).as_deref()
-                == Some(function)
-        })
-    {
-        return format!("{}.{rest}", block.signature().name()).into();
-    }
-    claim_label.into()
-}
-
-fn c0_tactic_source_positions_file(
+fn tactic_source_positions_file(
     file: &ClickFile,
     click_source: &str,
     claim_label: &str,
 ) -> Result<Vec<SourcePosition>, ClickError> {
     let tokens = proof_source_tokens(click_source, &file.source_spans().implicit_proofs)?;
-    let offsets = c0_tactic_source_offsets_with_tokens(file, claim_label, &tokens)?;
+    let offsets = tactic_source_offsets_with_tokens(file, claim_label, &tokens)?;
     Ok(positions_at_offsets(click_source, offsets))
 }
 
-fn c0_tactic_source_positions_with_tokens(
-    file: &ClickFile,
-    click_source: &str,
-    claim_label: &str,
-    tokens: &[SourceToken],
-) -> Result<Vec<SourcePosition>, ClickError> {
-    let offsets = c0_tactic_source_offsets_with_tokens(file, claim_label, tokens)?;
-    Ok(positions_at_offsets(click_source, offsets))
-}
-
-fn c0_tactic_source_offsets_with_tokens(
+fn tactic_source_offsets_with_tokens(
     file: &ClickFile,
     claim_label: &str,
     tokens: &[SourceToken],
 ) -> Result<Vec<usize>, ClickError> {
-    let claim_label = &*resolve_source_claim_label(file, claim_label);
-    let tokens = &ProofTokens::new(file, tokens);
+    tactic_source_offsets(file, claim_label, &ProofTokens::new(file, tokens))
+}
+
+fn tactic_source_offsets(
+    file: &ClickFile,
+    claim_label: &str,
+    tokens: &ProofTokens<'_>,
+) -> Result<Vec<usize>, ClickError> {
     let declarations = DeclarationSources::new(tokens);
+    if claim_label == "program.termination" {
+        let (start, end) = file
+            .termination_span
+            .as_ref()
+            .ok_or_else(|| ClickError::new("the program termination proof is omitted"))?;
+        let first = declarations
+            .token_at(start, Some("termination"))
+            .expect("parser recorded termination keyword");
+        let last = declarations
+            .token_at(end, Some("}"))
+            .expect("parser recorded termination block");
+        let span = tokens[first + 1].span.start..tokens[last].span.end;
+        let tactics = file
+            .termination_proof
+            .as_ref()
+            .expect("the parsed termination block");
+        return Ok(collect_source_tactic_spans(tokens, &span, tactics)?
+            .iter()
+            .map(|span| span.start)
+            .collect());
+    }
     for theorem in file.theorem_definitions() {
-        if !file.theorem_is_selected(theorem.name()) {
+        if !file.theorem_is_selected(theorem) {
             continue;
         }
         for (ensure_index, ensure) in theorem.ensures().iter().enumerate() {
-            let execution_claim = theorem.executes.is_some()
-                && ensure_index == 0
-                && claim_label == claim_labels::contract_claim_label(theorem.name());
-            if theorem.ensure_claim_label(ensure_index) != claim_label && !execution_claim {
+            if theorem.ensure_claim_label(ensure_index).as_str() != claim_label {
                 continue;
             }
             let source = declarations.theorem(theorem)?;
@@ -5049,7 +5697,7 @@ fn c0_tactic_source_offsets_with_tokens(
         if !file.function_is_selected(tactic.name()) {
             continue;
         }
-        if claim_label != tactic.function_block().contract_claim_label() {
+        if claim_label != tactic.function_block().contract_claim_label().as_str() {
             continue;
         }
         let function = declarations.function(tactic.function_block())?;
@@ -5062,38 +5710,41 @@ fn c0_tactic_source_offsets_with_tokens(
         );
     }
     for function_block in proof_function_blocks(file) {
-        let selected = function_block
-            .claim_by_label(claim_label)
-            .and_then(|claim| match claim {
-                CProofClaim::Grouped => function_block.covering_proof().map(|proof| (claim, proof)),
-                CProofClaim::Ensure(index) => function_block
-                    .ensures()
-                    .get(index)
-                    .map(|ensure| (claim, ensure.proof())),
-                CProofClaim::ExceptionalEnsure(index) => function_block
-                    .exceptional_ensures()
-                    .get(index)
-                    .map(|ensure| (claim, ensure.proof())),
+        let selected =
+            function_expansion_claim_by_label(function_block, claim_label).and_then(|claim| {
+                match claim {
+                    ContractProofClaim::Grouped => {
+                        expansion_covering_proof(function_block).map(|proof| (claim, proof))
+                    }
+                    ContractProofClaim::Ensure(index) => function_block
+                        .ensures()
+                        .get(index)
+                        .map(|ensure| (claim, ensure.proof())),
+                    ContractProofClaim::ExceptionalEnsure(index) => function_block
+                        .exceptional_ensures()
+                        .get(index)
+                        .map(|ensure| (claim, ensure.proof())),
+                }
             });
         let Some((claim, proof)) = selected else {
             continue;
         };
         let function = declarations.function(function_block)?;
         let fallback = match claim {
-            CProofClaim::Grouped => tokens[function.body_close].span.start,
-            CProofClaim::Ensure(_) | CProofClaim::ExceptionalEnsure(_) => {
+            ContractProofClaim::Grouped => tokens[function.body_close].span.start,
+            ContractProofClaim::Ensure(_) | ContractProofClaim::ExceptionalEnsure(_) => {
                 find_claim_clause_offset(tokens, &function, function_block, claim)?
             }
         };
         let proof_span = match claim {
-            CProofClaim::Grouped => {
+            ContractProofClaim::Grouped => {
                 match find_grouped_proof_edit(tokens, &function, function_block)? {
                     ProofSourceEdit::Explicit(span) => Some(span),
                     ProofSourceEdit::DefaultTerminator { .. }
                     | ProofSourceEdit::OmittedLoopPhase { .. } => None,
                 }
             }
-            CProofClaim::Ensure(_) | CProofClaim::ExceptionalEnsure(_) => {
+            ContractProofClaim::Ensure(_) | ContractProofClaim::ExceptionalEnsure(_) => {
                 find_claim_proof_span(tokens, &function, function_block, claim).ok()
             }
         };
@@ -5143,7 +5794,7 @@ fn find_claim_clause_offset(
     tokens: &[SourceToken],
     function: &FunctionSource,
     function_block: &FunctionBlock,
-    claim: CProofClaim,
+    claim: ContractProofClaim,
 ) -> Result<usize, ClickError> {
     Ok(find_claim_proof_edit(tokens, function, function_block, claim)?.selector())
 }
@@ -5152,29 +5803,30 @@ pub(super) fn parse_source_with_c_layouts(
     click_source: &str,
     c_sources: &[(&str, &str)],
 ) -> Result<ClickFile, ClickError> {
-    let sources = CSourceContext::bundle(c_sources);
-    parse_source_with_c_layouts_context(click_source, &sources)
+    let sources = ProgramSourceContext::bundle(c_sources);
+    parse_source_with_program_layouts_context(click_source, &sources)
 }
 
-fn parse_source_with_c_layouts_context(
+fn parse_source_with_program_layouts_context(
     click_source: &str,
-    sources: &CSourceContext<'_>,
+    sources: &ProgramSourceContext<'_>,
 ) -> Result<ClickFile, ClickError> {
     let layouts = parse_c_layouts(click_source, sources)?;
-    parser::parse_with_layouts_and_aggregate_objects(
-        &sources.with_library_contracts(click_source),
-        layouts,
-    )
+    parser::parse_with_interface_catalog(click_source, layouts, sources.library_contracts())
 }
 
 fn offset_at_position(source: &str, line: usize, column: usize) -> Result<usize, ClickError> {
     if line == 0 || column == 0 {
-        return Err(ClickError::new("source lines and columns are one-based"));
+        return Err(
+            ClickError::new("source lines and columns are one-based").into_location_selection()
+        );
     }
     let mut line_start = 0;
     for current_line in 1..line {
         let Some(newline) = source[line_start..].find('\n') else {
-            return Err(ClickError::new(format!("source has no line {line}")));
+            return Err(
+                ClickError::new(format!("source has no line {line}")).into_location_selection()
+            );
         };
         line_start += newline + 1;
         if current_line + 1 == line {
@@ -5192,21 +5844,24 @@ fn offset_at_position(source: &str, line: usize, column: usize) -> Result<usize,
             .char_indices()
             .nth(column - 1)
             .map(|(offset, _)| offset)
-            .ok_or_else(|| ClickError::new(format!("line {line} has no column {column}")))?
+            .ok_or_else(|| {
+                ClickError::new(format!("line {line} has no column {column}"))
+                    .into_location_selection()
+            })?
     };
     Ok(line_start + byte_in_line)
 }
 
 /// The written arm blocks, as `(open, close)` token pairs, of a proof `if`,
-/// `cases`, or `both` tactic; `None` for any other tactic.
+/// `cases`, `all`, or `intro` tactic; `None` for any other tactic.
 fn structured_tactic_arm_blocks(
     tokens: &ProofTokens<'_>,
     range: Range<usize>,
 ) -> Result<Option<Vec<(usize, usize)>>, ClickError> {
     Ok(match tokens[range.start].text.as_str() {
         "if" => Some(tokens.two_arms(&range, "if")?.to_vec()),
-        "both" => Some(tokens.two_arms(&range, "both")?.to_vec()),
-        "cases" => Some(tokens.cases_arms(&range)?),
+        "cases" | "all" => Some(tokens.cases_arms(&range)?),
+        "intro" => Some(vec![tokens.body_block(&range, "intro")?]),
         _ => None,
     })
 }
@@ -5242,7 +5897,7 @@ struct FlatSourceTactic<'t> {
 #[derive(Clone, Copy)]
 enum FlatTactic<'t> {
     Written(&'t ProofTactic),
-    /// A frontier-local loop phase proved by one smart tactic (`by simp()`).
+    /// A frontier-local loop phase proved by one smart tactic (`by close()`).
     Phase(SmartTactic, usize),
 }
 
@@ -5291,7 +5946,7 @@ fn collect_tactic_block_spans<'t>(
         });
         match tactic {
             ProofTactic::Open(proof_open) => {
-                let (body_open, body_close) = tokens.body_block(&token_range, "open")?;
+                let (body_open, body_close) = tokens.body_block(&token_range, "with")?;
                 collect_tactic_block_spans(
                     tokens,
                     body_open,
@@ -5318,9 +5973,24 @@ fn collect_tactic_block_spans<'t>(
                     spans,
                 )?;
             }
+            ProofTactic::SwitchBranch(branch) => {
+                let blocks: Vec<_> = tokens
+                    .child_blocks(&token_range)
+                    .into_iter()
+                    .filter(|&(open, _)| tokens[open - 1].text == "=>")
+                    .collect();
+                if blocks.len() != branch.arms.len() {
+                    return Err(ClickError::new(
+                        "source switch arms do not match the parsed proof",
+                    ));
+                }
+                for ((open, close), arm) in blocks.into_iter().zip(&branch.arms) {
+                    collect_tactic_block_spans(tokens, open, close, &arm.tactics, spans)?;
+                }
+            }
             ProofTactic::Branch(proof_branch) => {
                 let [(then_open, then_close), (else_open, else_close)] =
-                    tokens.two_arms(&token_range, "branch")?;
+                    tokens.labeled_arms(&token_range, ["true", "false"])?;
                 collect_tactic_block_spans(
                     tokens,
                     then_open,
@@ -5336,6 +6006,17 @@ fn collect_tactic_block_spans<'t>(
                     spans,
                 )?;
             }
+            ProofTactic::All(all) => {
+                let blocks = tokens.cases_arms(&token_range)?;
+                if blocks.len() != all.arms.len() {
+                    return Err(ClickError::new(
+                        "source `all` arms do not match the parsed proof",
+                    ));
+                }
+                for ((open, close), arm) in blocks.into_iter().zip(&all.arms) {
+                    collect_tactic_block_spans(tokens, open, close, &arm.tactics, spans)?;
+                }
+            }
             ProofTactic::Cases(proof_cases) => {
                 let blocks = tokens.cases_arms(&token_range)?;
                 if blocks.len() != proof_cases.arms().len() {
@@ -5349,7 +6030,7 @@ fn collect_tactic_block_spans<'t>(
             }
             ProofTactic::CallOutcomes(outcomes) => {
                 let [(returned_open, returned_close), (threw_open, threw_close)] =
-                    tokens.outcomes_arms(&token_range)?;
+                    tokens.labeled_arms(&token_range, ["returned", "threw"])?;
                 collect_tactic_block_spans(
                     tokens,
                     returned_open,
@@ -5365,7 +6046,8 @@ fn collect_tactic_block_spans<'t>(
                     spans,
                 )?;
             }
-            ProofTactic::StructuralInduct { arms, .. } => {
+            ProofTactic::Match(proof_match) => {
+                let arms = &proof_match.arms;
                 let arm_blocks = tokens.child_blocks(&token_range);
                 if arm_blocks.len() != arms.len() {
                     return Err(ClickError::new(format!(
@@ -5378,24 +6060,10 @@ fn collect_tactic_block_spans<'t>(
                     collect_tactic_block_spans(tokens, arm_open, arm_close, &arm.tactics, spans)?;
                 }
             }
-            ProofTactic::Match(proof_match) => {
-                let arms = &proof_match.arms;
-                let arm_blocks = tokens.child_blocks(&token_range);
-                if arm_blocks.len() != arms.len() {
-                    return Err(ClickError::new(format!(
-                        "source structural induction has {} arm(s), but the parsed tactic has {}",
-                        arm_blocks.len(),
-                        arms.len()
-                    )));
-                }
-                for (arm, (arm_open, arm_close)) in arms.iter().zip(arm_blocks) {
-                    collect_tactic_block_spans(tokens, arm_open, arm_close, &arm.tactics, spans)?;
-                }
-            }
             ProofTactic::Loop(clause) => {
                 for (phase, proof) in [
                     ("initialize", clause.initialize_proof()),
-                    ("preserve", clause.preserve_proof()),
+                    ("maintain", clause.preserve_proof()),
                 ] {
                     if let Some(proof) = proof {
                         let (_, phase_clause) =
@@ -5406,6 +6074,17 @@ fn collect_tactic_block_spans<'t>(
                             })?;
                         collect_nested_proof_spans(tokens, phase_clause, proof, spans)?;
                     }
+                }
+                if let Some(body) = clause.otherwise_proof().and_then(SourceProof::tactics) {
+                    let (_, phase) =
+                        tokens
+                            .loop_phase(&token_range, "otherwise")
+                            .ok_or_else(|| {
+                                ClickError::new(
+                                    "parsed loop has an otherwise block with no source span",
+                                )
+                            })?;
+                    collect_tactic_block_spans(tokens, phase.start, phase.last, body, spans)?;
                 }
             }
             _ => {}
@@ -5468,6 +6147,18 @@ fn find_tactic_span(
     )))
 }
 
+/// The steps of a written script's implicit tail, on the lines after the
+/// script's last written tactic; nothing when the tail had nothing to do.
+fn appended_tail(tactics: &[ProofTactic]) -> String {
+    if tactics.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n{}",
+        super::printing::format_partial_tactic_sequence(tactics)
+    )
+}
+
 fn indent_replacement(source: &str, start: usize, replacement: &str) -> String {
     let line_start = source[..start].rfind('\n').map_or(0, |index| index + 1);
     let line_prefix = &source[line_start..start];
@@ -5478,3 +6169,90 @@ fn indent_replacement(source: &str, start: usize, replacement: &str) -> String {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod loop_entry_capture_scaling_tests {
+    use super::*;
+    include!("../scaling_tests/surface/expansion/loop_entry_captures.rs");
+}
+
+type TerminationCertificate = (
+    ProofCertificate,
+    std::sync::Arc<super::proof::program_termination::TerminationSourceNames>,
+);
+
+thread_local! {
+    static TERMINATION_CERTIFICATE: std::cell::RefCell<Option<Option<TerminationCertificate>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+pub(in crate::surface) fn record_termination_certificate(
+    certificate: &ProofCertificate,
+    names: &std::sync::Arc<super::proof::program_termination::TerminationSourceNames>,
+) {
+    TERMINATION_CERTIFICATE.with(|slot| {
+        if let Some(output) = slot.borrow_mut().as_mut() {
+            *output = Some((certificate.clone(), names.clone()));
+        }
+    });
+}
+
+fn capture_termination_certificate<T>(
+    operation: impl FnOnce() -> T,
+) -> (T, Option<TerminationCertificate>) {
+    struct Restore(Option<Option<TerminationCertificate>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TERMINATION_CERTIFICATE.with(|slot| *slot.borrow_mut() = self.0.take());
+        }
+    }
+    let _restore = Restore(TERMINATION_CERTIFICATE.with(|slot| slot.replace(Some(None))));
+    let result = operation();
+    let certificate =
+        TERMINATION_CERTIFICATE.with(|slot| slot.borrow_mut().as_mut().and_then(Option::take));
+    (result, certificate)
+}
+
+/// The claim `text` points at in `source` (or in `project`'s entry
+/// module), selected as `click expand --claim FILE:LINE:COLUMN` selects it:
+/// the innermost claim whose clause or proof covers the first character of
+/// `text`, or the character after a `‸` in `text` when the unique text
+/// must start before the claim. `text` without the `‸` must occur exactly
+/// once.
+#[cfg(test)]
+#[track_caller]
+pub(crate) fn claim_by_text(
+    project: Option<&ClickProject>,
+    source: &str,
+    inputs: &ProgramInputs<'_>,
+    text: &str,
+) -> String {
+    let click_source = match project {
+        Some(project) => project.entry_source().expect("the project's entry module"),
+        None => source,
+    };
+    let (needle, point) = match text.split_once('‸') {
+        Some((before, after)) => (format!("{before}{after}"), before.len()),
+        None => (text.to_string(), 0),
+    };
+    let mut found = click_source.match_indices(&needle);
+    let Some((offset, _)) = found.next() else {
+        panic!("`{needle}` does not occur in the Click source")
+    };
+    assert!(
+        found.next().is_none(),
+        "`{needle}` occurs more than once in the Click source; point at unique text"
+    );
+    let position = position_at_offset(click_source, offset + point);
+    match claim_at(
+        project,
+        click_source,
+        inputs,
+        position.line,
+        Some(position.column),
+        ClaimLocationScope::Innermost,
+    ) {
+        Ok(claim) => claim.label.as_str().to_string(),
+        Err(error) => panic!("`{text}`: {}", error.reason),
+    }
+}

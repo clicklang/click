@@ -1,25 +1,27 @@
-//! Private ordinary resource carriers for conditional loop guard clauses.
-//! Metadata locates an owned carrier; only checked unfolding transfers its guard.
+//! Typed, affine custody for conditional loop guard clauses.
+//! Metadata locates custody; protocol heldness alone never transfers a guard.
 use super::*;
+use crate::kernel::loops::LoopResourceFailure;
 use crate::kernel::*;
 
 pub(super) struct DirectLoopGuard {
-    source: CResourceSpec,
-    definition: CCompositeResourceDefinition,
-    head: ResourceInstance,
+    source: ResourceSpec,
+    pub(super) head: Arc<ConditionalMutexGuard>,
 }
 
 fn scalar_expression(expression: &SpecExpression) -> bool {
     use SpecExpression::*;
     match expression {
         Value(_) => true,
-        CExpression(expression) => scalar_c_expression(expression),
+        ProgramExpression(expression) => scalar_program_expression(expression),
         Add(a, b)
         | Subtract(a, b)
         | Multiply(a, b)
         | Divide(a, b)
         | Remainder(a, b)
         | ShiftLeft(a, b)
+        | RustShiftLeft(a, b)
+        | RustShiftRight(a, b)
         | ShiftRight(a, b)
         | BitwiseAnd(a, b)
         | BitwiseOr(a, b)
@@ -28,12 +30,12 @@ fn scalar_expression(expression: &SpecExpression) -> bool {
         _ => false,
     }
 }
-fn scalar_c_expression(expression: &CExpression) -> bool {
-    use CExpression::*;
+fn scalar_program_expression(expression: &ProgramExpression) -> bool {
+    use ProgramExpression::*;
     match expression {
         Value(_) | Variable(_) => true,
         Cast { expression, .. } | Not(expression) | BitwiseNot(expression) => {
-            scalar_c_expression(expression)
+            scalar_program_expression(expression)
         }
         Add(a, b)
         | Subtract(a, b)
@@ -41,6 +43,8 @@ fn scalar_c_expression(expression: &CExpression) -> bool {
         | Divide(a, b)
         | Remainder(a, b)
         | ShiftLeft(a, b)
+        | RustShiftLeft(a, b)
+        | RustShiftRight(a, b)
         | ShiftRight(a, b)
         | BitwiseAnd(a, b)
         | BitwiseOr(a, b)
@@ -50,7 +54,7 @@ fn scalar_c_expression(expression: &CExpression) -> bool {
         | LessThan(a, b)
         | LessEqual(a, b)
         | GreaterThan(a, b)
-        | GreaterEqual(a, b) => scalar_c_expression(a) && scalar_c_expression(b),
+        | GreaterEqual(a, b) => scalar_program_expression(a) && scalar_program_expression(b),
         _ => false,
     }
 }
@@ -65,15 +69,15 @@ fn scalar_condition(condition: &SpecProposition) -> bool {
 }
 
 fn source_condition(
-    state: &CState,
-    spec: &CResourceSpec,
+    state: &ExecutionState,
+    spec: &ResourceSpec,
     assumptions: &PureFactContext,
-) -> Result<(ConditionTerm, CValue), String> {
+) -> Result<StoredConditionTerm, LoopResourceFailure> {
     let guard = spec
         .guard()
         .ok_or("conditional loop resource has no condition")?;
     if !scalar_condition(guard) {
-        return Err("conditional mutex guard ownership currently requires a scalar comparison over C values".into());
+        return Err(LoopResourceFailure::Contract("conditional mutex guard ownership requires a scalar comparison over C values, independent of the mutex heldness it describes".into()));
     }
     let paths = crate::kernel::spec::lower_spec_proposition_at_state_with_loop_entry(
         state,
@@ -98,41 +102,37 @@ fn source_condition(
     {
         return Err("Requires the conditional loop resource expression to be defined".into());
     }
-    let value = crate::kernel::spec::conditional_spec_value(&path.proposition, int32(1), int32(0))
-        .ok_or("conditional loop resources require one scalar condition")?;
     let (condition, expected) =
-        crate::kernel::spec::proposition_as_single_condition(&path.proposition)
+        crate::kernel::spec::proposition_as_stored_single_condition(&path.proposition)
             .ok_or("conditional loop resources require one scalar condition")?;
-    let held = if expected {
+    Ok(if expected {
         condition
     } else {
-        ConditionTerm::Bitvector32Equal(
-            Box::new(match &value {
-                CValue::Int32(term) => term.clone(),
-                _ => unreachable!(),
-            }),
-            Box::new(1u32.into()),
-        )
-    };
-    Ok((held, value))
+        // Preserve the written equality even for a constant guard.
+        let root = KernelTerm::boolean_equal_raw([
+            condition.kernel_operand(),
+            KernelTerm::boolean_literal(false),
+        ]);
+        StoredConditionTerm::from_root(root).expect("Boolean loop guard")
+    })
 }
 
 fn source_mutex(
-    state: &CState,
-    spec: &CResourceSpec,
+    state: &ExecutionState,
+    spec: &ResourceSpec,
     assumptions: &PureFactContext,
-) -> Result<Pointer, String> {
-    let CResourceTerm::MutexGuard {
+) -> Result<Address, String> {
+    let ResourceTerm::MutexGuard {
         mutex,
-        snapshot: CResourceSnapshot::Current,
+        state_source: ResourceStateSource::Current,
     } = spec.term()
     else {
         return Err("conditional loop guard requires current mutex_guard ownership".into());
     };
-    if spec.access() != CResourceAccessMode::Own
-        || spec.quantity() != &CResourceQuantity::One
-        || spec.snapshot() == CResourceSnapshot::Post
-        || spec.role() != CResourceTransferRole::Borrow
+    if spec.access() != ResourceAccessMode::Own
+        || spec.quantity() != &ResourceQuantity::One
+        || spec.state_source() == ResourceStateSource::Post
+        || spec.role() != ResourceTransferRole::Borrow
         || spec.binding_identity().is_some()
     {
         return Err(
@@ -153,14 +153,14 @@ fn source_mutex(
         )
     })?;
     let pointer = match result {
-        Ok(CValue::Pointer(pointer)) => pointer,
+        Ok(ProgramValue::Pointer(pointer)) => pointer,
         Ok(_) => return Err("conditional loop guard requires a mutex pointer".into()),
         Err(message) => return Err(message.into()),
     };
-    Ok(pointer.pointer().clone())
+    Ok(pointer.address().clone())
 }
 
-fn missing_guard(spec: &CResourceSpec) -> String {
+fn missing_guard(spec: &ResourceSpec) -> String {
     let argument = spec
         .source_arguments()
         .and_then(|arguments| arguments.first());
@@ -170,24 +170,24 @@ fn missing_guard(spec: &CResourceSpec) -> String {
     )
 }
 
-fn instance_with_value(carrier: &DirectLoopGuard, value: CValue) -> ResourceInstance {
-    ResourceInstance::new(
-        carrier.head.identity(),
-        carrier.head.name().into(),
-        vec![].into(),
-        carrier.head.schema().clone(),
-        vec![value.into()].into(),
-    )
-    .expect("private carrier schema")
+pub(super) fn fact(carrier: &DirectLoopGuard) -> ResourceFact {
+    ResourceFact::own(Resource::ConditionalMutexGuard(carrier.head.clone()))
+}
+
+fn owns_carrier(state: &ExecutionState, carrier: &DirectLoopGuard) -> bool {
+    state
+        .resources
+        .unique_owned_occurrence_for_fact(&fact(carrier))
+        .is_some()
 }
 
 pub(in crate::kernel) fn prepare_direct_loop_guard(
-    entry: &CState,
-    head: &CState,
-    spec: &CResourceSpec,
-    identity: Variable,
+    entry: &ExecutionState,
+    head: &ExecutionState,
+    spec: &ResourceSpec,
+    identity: InstanceId,
     assumptions: &PureFactContext,
-) -> Result<(CState, Pointer), String> {
+) -> Result<(ExecutionState, Address, ResourceFact), LoopResourceFailure> {
     let mutex = source_mutex(entry, spec, assumptions)?;
     // A previous loop may have left an empty or held carrier at its exit.
     // Retire it only by the same checked ownership exchange as a runtime use.
@@ -195,19 +195,14 @@ pub(in crate::kernel) fn prepare_direct_loop_guard(
         .mutex_ledger
         .as_ref()
         .and_then(|ledger| ledger.storage.direct_loop_carriers.get(&mutex))
-        .is_some_and(|carrier| {
-            entry
-                .resources
-                .owned_instance(carrier.head.identity())
-                .is_some()
-        })
+        .is_some_and(|carrier| owns_carrier(entry, carrier))
     {
-        let open = |state: &CState| -> Result<CState, String> {
+        let open = |state: &ExecutionState| -> Result<ExecutionState, LoopResourceFailure> {
             let context = MutexContext::new(state.clone());
             let opened = context
                 .open_direct_loop_guard(&mutex, assumptions)
-                .map_err(|_| missing_guard(spec))?
-                .ok_or_else(|| missing_guard(spec))?;
+                .map_err(|_| LoopResourceFailure::Tactic(missing_guard(spec)))?
+                .ok_or_else(|| LoopResourceFailure::Tactic(missing_guard(spec)))?;
             Ok(opened
                 .materialize_loop_mutex(&mutex, assumptions)
                 .map_err(|_| "Requires the previous conditional loop guard condition")?
@@ -219,17 +214,19 @@ pub(in crate::kernel) fn prepare_direct_loop_guard(
     if source_mutex(head, spec, assumptions)? != mutex {
         return Err("conditional loop mutex must not change at the loop head".into());
     }
-    let (entry_condition, _) = source_condition(entry, spec, assumptions)?;
-    let active = crate::kernel::loops::condition_is_decided(assumptions, &entry_condition)
+    let entry_condition = source_condition(entry, spec, assumptions)?;
+    let active = crate::kernel::loops::stored_condition_is_decided(assumptions, &entry_condition)
         .ok_or("Requires the conditional loop resource condition at entry")?;
     let ledger = entry
         .mutex_ledger
         .as_ref()
         .ok_or("Requires an initialized loop mutex")?;
-    if crate::kernel::loops::condition_is_decided(assumptions, &ledger.held_condition(&mutex))
-        != Some(active)
+    if crate::kernel::loops::stored_condition_is_decided(
+        assumptions,
+        &ledger.held_condition(&mutex),
+    ) != Some(active)
     {
-        return Err(missing_guard(spec));
+        return Err(LoopResourceFailure::Tactic(missing_guard(spec)));
     }
     let old_guard = active.then(|| ledger.guard_resource(&mutex)).flatten();
     if active
@@ -240,64 +237,38 @@ pub(in crate::kernel) fn prepare_direct_loop_guard(
                 .is_none()
         })
     {
-        return Err(missing_guard(spec));
+        return Err(LoopResourceFailure::Tactic(missing_guard(spec)));
     }
-    let (condition, value) = source_condition(head, spec, assumptions)?;
-    let schema =
-        ResourceFieldSchema::new(vec![("active".into(), ResourceFieldType::C(CType::Int32))])
-            .unwrap();
-    let name = format!("$conditional-loop-guard:{}", identity.0);
-    let body = CResourceSpec::new(
-        CResourceTerm::MutexGuard {
-            mutex: Box::new(CExpression::Value(CValue::pointer(mutex.clone()))),
-            snapshot: CResourceSnapshot::Current,
-        },
-        CResourceAccessMode::Own,
-        CResourceQuantity::One,
-        CResourceTransferRole::Consume,
-        CResourceSnapshot::Current,
-    )
-    .unwrap();
-    let mut definition = CCompositeResourceDefinition::new(
-        name.clone(),
-        vec![],
-        Some(SpecProposition::Comparison {
-            left: SpecExpression::CExpression(c_variable("active")),
-            operator: CComparisonOperator::NotEqual,
-            right: SpecExpression::Value(int32(0)),
-        }),
-        false,
-        vec![body],
-        vec![],
-    )
-    .with_instance_schema(Some(schema.clone()));
-    definition.contains_mutex_authority = true;
-    let instance = ResourceInstance::new(
-        identity,
-        name,
-        vec![].into(),
-        schema,
-        vec![value.into()].into(),
-    )
-    .unwrap();
+    let condition = source_condition(head, spec, assumptions)?;
+    let mut state = abstract_loop_mutex(head, &mutex, condition.clone())?;
+    let ledger = state.mutex_ledger.as_ref().unwrap();
+    let Resource::MutexGuard(guard) = ledger.guard_resource(&mutex).unwrap().resource().clone()
+    else {
+        unreachable!()
+    };
+    let Resource::MutexLive(initialization) =
+        ledger.live_resource(&mutex).unwrap().resource().clone()
+    else {
+        unreachable!()
+    };
     let carrier = Arc::new(DirectLoopGuard {
         source: spec.clone(),
-        definition,
-        head: instance.clone(),
+        head: Arc::new(ConditionalMutexGuard {
+            identity,
+            guard,
+            initialization,
+            held: condition,
+        }),
     });
-    let mut state = abstract_loop_mutex(head, &mutex, condition)?;
     if let Some(guard) = old_guard {
         state.resources = state
             .resources
             .without_fact_incrementally(&guard, assumptions)
-            .ok_or_else(|| missing_guard(spec))?;
+            .ok_or_else(|| LoopResourceFailure::Tactic(missing_guard(spec)))?;
     }
     state.resources = state
         .resources
-        .try_compose_into_valid_context_delaying_normalization(
-            [CResourceFact::own(CResource::Instance(instance))],
-            assumptions,
-        )
+        .try_compose_into_valid_context_delaying_normalization([fact(&carrier)], assumptions)
         .map_err(|error| format!("conditional loop resource ownership overlaps: {error}"))?;
     let ledger = state.mutex_ledger.as_ref().unwrap();
     let mut ledger = ledger.with_inserted(mutex.clone(), ledger.get(&mutex).unwrap().clone());
@@ -306,15 +277,15 @@ pub(in crate::kernel) fn prepare_direct_loop_guard(
         .direct_loop_carriers = ledger
         .storage
         .direct_loop_carriers
-        .with_inserted(mutex.clone(), carrier);
+        .with_inserted(mutex.clone(), carrier.clone());
     state.mutex_ledger = Some(ledger);
-    Ok((state, mutex))
+    Ok((state, mutex, fact(&carrier)))
 }
 
 pub(in crate::kernel) fn select_direct_loop_guards(
-    state: &CState,
-    pointers: Vec<Pointer>,
-) -> CState {
+    state: &ExecutionState,
+    pointers: Vec<Address>,
+) -> ExecutionState {
     let Some(ledger) = &state.mutex_ledger else {
         return state.clone();
     };
@@ -333,7 +304,7 @@ pub(in crate::kernel) fn select_direct_loop_guards(
 impl MutexContext {
     pub(super) fn open_direct_loop_guard(
         &self,
-        mutex: &Pointer,
+        mutex: &Address,
         assumptions: &PureFactContext,
     ) -> Result<Option<Self>, MutexTransitionError> {
         let Some(carrier) = self
@@ -344,20 +315,39 @@ impl MutexContext {
         else {
             return Ok(None);
         };
-        let Some(instance) = self.state.resources.owned_instance(carrier.head.identity()) else {
+        if !owns_carrier(&self.state, carrier) {
             return Ok(None);
-        };
-        let result = crate::kernel::functions::rewrite_resource_instance_selecting_children(
-            &self.state,
-            instance,
-            &carrier.definition,
-            std::slice::from_ref(&carrier.definition),
+        }
+        let active = crate::kernel::loops::stored_condition_is_decided(
             assumptions,
-            true,
-            None,
+            carrier.head.condition(),
         )
-        .map_err(|_| MutexTransitionError::MissingGuard(mutex.clone()))?;
-        let mut state = result.state;
+        .ok_or_else(|| MutexTransitionError::MissingGuard(mutex.clone()))?;
+        let ledger = self.state.mutex_ledger.as_ref().unwrap();
+        if ledger
+            .guard_resource(mutex)
+            .as_ref()
+            .map(ResourceFact::resource)
+            != Some(&Resource::MutexGuard(carrier.head.guard.clone()))
+            || ledger
+                .live_resource(mutex)
+                .as_ref()
+                .map(ResourceFact::resource)
+                != Some(&Resource::MutexLive(carrier.head.initialization.clone()))
+        {
+            return Err(MutexTransitionError::MissingGuard(mutex.clone()));
+        }
+        let mut state = self.state.clone();
+        state.resources = state
+            .resources
+            .without_fact_incrementally(&fact(carrier), assumptions)
+            .ok_or_else(|| MutexTransitionError::MissingGuard(mutex.clone()))?;
+        if active {
+            state.resources = state
+                .resources
+                .insert_transferred_mutex_guard(carrier.head.guard.clone())
+                .map_err(|_| MutexTransitionError::MissingGuard(mutex.clone()))?;
+        }
         let ledger = state.mutex_ledger.as_ref().unwrap();
         let mut next = ledger.with_inserted(mutex.clone(), ledger.get(mutex).unwrap().clone());
         Arc::get_mut(&mut next.storage)
@@ -366,17 +356,17 @@ impl MutexContext {
         state.mutex_ledger = Some(next);
         Ok(Some(Self {
             state,
-            runtime_loan_transition: None,
+            runtime_borrow_transition: None,
         }))
     }
 }
 
 /// Close this head's conditional ownership before comparing ordinary resources.
 pub(in crate::kernel) fn normalize_direct_loop_guards(
-    top: &CState,
-    next: &CState,
+    top: &ExecutionState,
+    next: &ExecutionState,
     assumptions: &PureFactContext,
-) -> Result<(CState, Vec<Pointer>), String> {
+) -> Result<(ExecutionState, Vec<Address>), String> {
     let mut state = next.clone();
     let mut checked = Vec::new();
     let Some(ledger) = &top.mutex_ledger else {
@@ -387,15 +377,16 @@ pub(in crate::kernel) fn normalize_direct_loop_guards(
         let Some(carrier) = ledger.storage.direct_loop_carriers.get(mutex) else {
             continue;
         };
-        let Some(head_instance) = top.resources.owned_instance(carrier.head.identity()) else {
+        if !owns_carrier(top, carrier) {
             continue;
-        };
-        let (held, value) = source_condition(&state, &carrier.source, assumptions)?;
+        }
+        let held = source_condition(&state, &carrier.source, assumptions)
+            .map_err(|error| error.context())?;
         if source_mutex(&state, &carrier.source, assumptions)? != *mutex {
             return Err("conditional loop guard changed its mutex".into());
         }
-        if head_instance.fields().first() == Some(&AlgebraicValue::C(value.clone()))
-            && state.resources.owned_instance(carrier.head.identity()) == Some(head_instance)
+        if carrier.head.held == held
+            && owns_carrier(&state, carrier)
             && state.mutex_ledger.as_ref().is_some_and(|next| {
                 matches!(
                     (ledger.get(mutex), next.get(mutex)),
@@ -407,13 +398,13 @@ pub(in crate::kernel) fn normalize_direct_loop_guards(
         {
             continue;
         }
-        let active = crate::kernel::loops::condition_is_decided(assumptions, &held)
+        let active = crate::kernel::loops::stored_condition_is_decided(assumptions, &held)
             .ok_or("Requires the conditional loop resource condition at the backedge")?;
         let next_ledger = state
             .mutex_ledger
             .as_ref()
             .ok_or("Requires an initialized loop mutex")?;
-        if crate::kernel::loops::condition_is_decided(
+        if crate::kernel::loops::stored_condition_is_decided(
             assumptions,
             &next_ledger.held_condition(mutex),
         ) != Some(active)
@@ -426,28 +417,40 @@ pub(in crate::kernel) fn normalize_direct_loop_guards(
         {
             state = opened.state;
         }
-        let instance = instance_with_value(carrier, value);
-        state = crate::kernel::functions::rewrite_resource_instance_selecting_children(
-            &state,
-            &instance,
-            &carrier.definition,
-            std::slice::from_ref(&carrier.definition),
-            assumptions,
-            false,
-            None,
-        )
-        .map_err(|_| missing_guard(&carrier.source))?
-        .state;
+        // Close directly from the actual current acquisition; no fabricated
+        // composite fold, intermediate resource, or authority from heldness.
+        if active {
+            let guard = state
+                .mutex_ledger
+                .as_ref()
+                .and_then(|l| l.guard_resource(mutex))
+                .ok_or_else(|| missing_guard(&carrier.source))?;
+            if state
+                .resources
+                .unique_owned_occurrence_for_fact(&guard)
+                .is_none()
+            {
+                return Err(missing_guard(&carrier.source));
+            }
+            state.resources = state
+                .resources
+                .without_fact_incrementally(&guard, assumptions)
+                .ok_or_else(|| missing_guard(&carrier.source))?;
+        }
+        if state
+            .mutex_ledger
+            .as_ref()
+            .and_then(|l| l.live_resource(mutex))
+            .as_ref()
+            .map(ResourceFact::resource)
+            != Some(&Resource::MutexLive(carrier.head.initialization.clone()))
+        {
+            return Err("conditional loop guard changed its mutex initialization".into());
+        }
         state.resources = state
             .resources
-            .without_fact_incrementally(
-                &CResourceFact::own(CResource::Instance(instance)),
-                assumptions,
-            )
-            .expect("just folded carrier")
-            .unchecked_with_fact(CResourceFact::own(CResource::Instance(
-                head_instance.clone(),
-            )));
+            .insert_transferred_conditional_guard(carrier.head.clone())
+            .map_err(|error| format!("conditional loop resource ownership overlaps: {error}"))?;
         checked.push(mutex.clone());
     }
     Ok((state, checked))

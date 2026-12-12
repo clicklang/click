@@ -1,183 +1,90 @@
-//! The arithmetic shape of a [`Bitvector32Term`]: which operator a node
+//! The arithmetic shape of a [`OldMachineTerm`]: which operator a node
 //! applies and to which operands. Traversals that rebuild or describe every
 //! node keep their own arms for the variants they treat specially and handle
 //! the uniform arithmetic variants through this split and its rebuild.
 
 use super::*;
+use crate::kernel::{CompareRelation, MachineBinaryOp, MachineUnaryOp, OverflowOperation};
+use crate::kernel::{MachineCastSpelling, cast_op};
 
-/// A two-operand arithmetic [`Bitvector32Term`] operator.
+/// A two-operand arithmetic [`OldMachineTerm`] operator.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub(crate) enum BitvectorBinaryOp {
-    Add,
-    Subtract,
-    Multiply,
-    Divide,
-    UnsignedDivide,
-    Remainder,
-    UnsignedRemainder,
-    ShiftLeft,
-    ArithmeticShiftRight,
-    LogicalShiftRight,
-    BitwiseAnd,
-    BitwiseOr,
-    BitwiseXor,
-    Int64Add,
-    Int64Subtract,
-    Int64Multiply,
-    Int64Divide,
-    Int64Remainder,
-    Int64ShiftLeft,
-    Int64ArithmeticShiftRight,
-    Int64BitwiseAnd,
-    Int64BitwiseOr,
-    Int64BitwiseXor,
-    UInt64Add,
-    UInt64Subtract,
-    UInt64Multiply,
-    UInt64Divide,
-    UInt64Remainder,
-    UInt64ShiftLeft,
-    UInt64LogicalShiftRight,
-    UInt64BitwiseAnd,
-    UInt64BitwiseOr,
-    UInt64BitwiseXor,
-    Float32(CFloatBinaryOperator),
-    Float64(CFloatBinaryOperator),
+    /// A format-carrying machine operator ([`OldMachineTerm::RetainedBinary`]).
+    Machine(MachineIntegerType, MachineBinaryOp),
+    Float32(FloatBinaryOperator),
+    Float64(FloatBinaryOperator),
 }
 
-/// A one-operand arithmetic [`Bitvector32Term`] operator or conversion.
+/// A one-operand arithmetic [`OldMachineTerm`] operator or conversion.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub(crate) enum BitvectorUnaryOp {
-    BitwiseNot,
-    Int64BitwiseNot,
-    UInt64BitwiseNot,
-    Int64From32,
-    UInt64From32,
-    UInt32From64,
-    Int64FromUInt32,
-    UInt64FromInt32,
-    UInt64FromInt64,
+    /// A format-carrying machine operator ([`OldMachineTerm::RetainedUnary`]).
+    Machine(MachineIntegerType, MachineUnaryOp),
+    /// A conversion ([`OldMachineTerm::Cast`]): its spelling and formats.
+    Cast {
+        spelling: MachineCastSpelling,
+        from: MachineIntegerType,
+        to: MachineIntegerType,
+    },
     Float32Negate,
     Float64Negate,
-    MachineIntegerCast {
-        source: MachineIntegerType,
-        destination: MachineIntegerType,
-    },
 }
 
-impl Bitvector32Term {
+/// The operator and format of a machine operator node, or the spelling of a
+/// conversion, which its variant alone does not name
+/// ([`OldMachineTerm::machine_operator`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub(crate) enum MachineOperator {
+    Binary(MachineBinaryOp, MachineIntegerType),
+    Unary(MachineUnaryOp, MachineIntegerType),
+    Cast(MachineCastSpelling),
+}
+
+impl OldMachineTerm {
+    /// The operator and format of a `Binary` or `Unary` node and the
+    /// spelling of a `Cast`, `None` for any other. Code that compares nodes
+    /// by variant (a discriminant test, a shape hash) compares this too,
+    /// since one variant spells every machine operator and every
+    /// conversion.
+    pub(crate) fn machine_operator(&self) -> Option<MachineOperator> {
+        match self {
+            Self::RetainedBinary { op, format, .. } => Some(MachineOperator::Binary(*op, *format)),
+            Self::RetainedUnary(unary) => {
+                let (format, op, _) = unary.parts();
+                Some(MachineOperator::Unary(op, format))
+            }
+            Self::Cast { spelling, .. } => Some(MachineOperator::Cast(*spelling)),
+            _ => None,
+        }
+    }
+
     /// The operator and operands of a two-operand arithmetic node, or `None`
     /// for every other variant.
     pub(crate) fn as_binary(&self) -> Option<(BitvectorBinaryOp, &Self, &Self)> {
         match self {
-            Self::Add(left, right) => Some((BitvectorBinaryOp::Add, left, right)),
-            Self::Subtract(left, right) => Some((BitvectorBinaryOp::Subtract, left, right)),
-            Self::Multiply(left, right) => Some((BitvectorBinaryOp::Multiply, left, right)),
-            Self::Divide(left, right) => Some((BitvectorBinaryOp::Divide, left, right)),
-            Self::UnsignedDivide(left, right) => {
-                Some((BitvectorBinaryOp::UnsignedDivide, left, right))
-            }
-            Self::Remainder(left, right) => Some((BitvectorBinaryOp::Remainder, left, right)),
-            Self::UnsignedRemainder(left, right) => {
-                Some((BitvectorBinaryOp::UnsignedRemainder, left, right))
-            }
-            Self::ShiftLeft(left, right) => Some((BitvectorBinaryOp::ShiftLeft, left, right)),
-            Self::ArithmeticShiftRight(left, right) => {
-                Some((BitvectorBinaryOp::ArithmeticShiftRight, left, right))
-            }
-            Self::LogicalShiftRight(left, right) => {
-                Some((BitvectorBinaryOp::LogicalShiftRight, left, right))
-            }
-            Self::BitwiseAnd(left, right) => Some((BitvectorBinaryOp::BitwiseAnd, left, right)),
-            Self::BitwiseOr(left, right) => Some((BitvectorBinaryOp::BitwiseOr, left, right)),
-            Self::BitwiseXor(left, right) => Some((BitvectorBinaryOp::BitwiseXor, left, right)),
-            Self::Int64Add(left, right) => Some((BitvectorBinaryOp::Int64Add, left, right)),
-            Self::Int64Subtract(left, right) => {
-                Some((BitvectorBinaryOp::Int64Subtract, left, right))
-            }
-            Self::Int64Multiply(left, right) => {
-                Some((BitvectorBinaryOp::Int64Multiply, left, right))
-            }
-            Self::Int64Divide(left, right) => Some((BitvectorBinaryOp::Int64Divide, left, right)),
-            Self::Int64Remainder(left, right) => {
-                Some((BitvectorBinaryOp::Int64Remainder, left, right))
-            }
-            Self::Int64ShiftLeft(left, right) => {
-                Some((BitvectorBinaryOp::Int64ShiftLeft, left, right))
-            }
-            Self::Int64ArithmeticShiftRight(left, right) => {
-                Some((BitvectorBinaryOp::Int64ArithmeticShiftRight, left, right))
-            }
-            Self::Int64BitwiseAnd(left, right) => {
-                Some((BitvectorBinaryOp::Int64BitwiseAnd, left, right))
-            }
-            Self::Int64BitwiseOr(left, right) => {
-                Some((BitvectorBinaryOp::Int64BitwiseOr, left, right))
-            }
-            Self::Int64BitwiseXor(left, right) => {
-                Some((BitvectorBinaryOp::Int64BitwiseXor, left, right))
-            }
-            Self::UInt64Add(left, right) => Some((BitvectorBinaryOp::UInt64Add, left, right)),
-            Self::UInt64Subtract(left, right) => {
-                Some((BitvectorBinaryOp::UInt64Subtract, left, right))
-            }
-            Self::UInt64Multiply(left, right) => {
-                Some((BitvectorBinaryOp::UInt64Multiply, left, right))
-            }
-            Self::UInt64Divide(left, right) => Some((BitvectorBinaryOp::UInt64Divide, left, right)),
-            Self::UInt64Remainder(left, right) => {
-                Some((BitvectorBinaryOp::UInt64Remainder, left, right))
-            }
-            Self::UInt64ShiftLeft(left, right) => {
-                Some((BitvectorBinaryOp::UInt64ShiftLeft, left, right))
-            }
-            Self::UInt64LogicalShiftRight(left, right) => {
-                Some((BitvectorBinaryOp::UInt64LogicalShiftRight, left, right))
-            }
-            Self::UInt64BitwiseAnd(left, right) => {
-                Some((BitvectorBinaryOp::UInt64BitwiseAnd, left, right))
-            }
-            Self::UInt64BitwiseOr(left, right) => {
-                Some((BitvectorBinaryOp::UInt64BitwiseOr, left, right))
-            }
-            Self::UInt64BitwiseXor(left, right) => {
-                Some((BitvectorBinaryOp::UInt64BitwiseXor, left, right))
-            }
-            Self::Float32Binary {
-                operator,
+            Self::SharedLeaf(_) | Self::PureApplicationCount(_) => None,
+            Self::RetainedBinary {
+                format,
+                op,
                 left,
                 right,
-            } => Some((BitvectorBinaryOp::Float32(*operator), left, right)),
-            Self::Float64Binary {
-                operator,
-                left,
-                right,
-            } => Some((BitvectorBinaryOp::Float64(*operator), left, right)),
-            Self::Constant(_)
-            | Self::Int64Constant(_)
-            | Self::UInt64Constant(_)
-            | Self::MachineIntegerConstant(_)
-            | Self::Variable(_)
+            } => Some((BitvectorBinaryOp::Machine(*format, *op), left, right)),
+            Self::FloatArithmetic(operation) => operation.binary_spelling(),
+
+            OldMachineTerm::RetainedLiteral(_)
+            | Self::RetainedVariable(_)
             | Self::If { .. }
             | Self::RangeFold { .. }
             | Self::PureFunctionApplication { .. }
             | Self::ClickFunctionApplication { .. }
             | Self::AlgebraicMatch { .. }
             | Self::MemoryLoad(..)
-            | Self::PointerAddress(_, _)
+            | Self::IntegerAddress(_, _)
             | Self::IntegerToMachine { .. }
-            | Self::BitwiseNot(_)
-            | Self::Int64BitwiseNot(_)
-            | Self::UInt64BitwiseNot(_)
-            | Self::Int64From32(_)
-            | Self::UInt64From32(_)
-            | Self::UInt32From64(_)
-            | Self::Int64FromUInt32(_)
-            | Self::UInt64FromInt32(_)
-            | Self::UInt64FromInt64(_)
-            | Self::Float32Negate(_)
-            | Self::Float64Negate(_)
-            | Self::MachineIntegerCast { .. } => None,
+            | Self::RetainedUnary(_)
+            | Self::Cast { .. }
+            | Self::BoolCast { .. } => None,
         }
     }
 
@@ -185,86 +92,125 @@ impl Bitvector32Term {
     /// conversion, or `None` for every other variant.
     pub(crate) fn as_unary(&self) -> Option<(BitvectorUnaryOp, &Self)> {
         match self {
-            Self::BitwiseNot(value) => Some((BitvectorUnaryOp::BitwiseNot, value)),
-            Self::Int64BitwiseNot(value) => Some((BitvectorUnaryOp::Int64BitwiseNot, value)),
-            Self::UInt64BitwiseNot(value) => Some((BitvectorUnaryOp::UInt64BitwiseNot, value)),
-            Self::Int64From32(value) => Some((BitvectorUnaryOp::Int64From32, value)),
-            Self::UInt64From32(value) => Some((BitvectorUnaryOp::UInt64From32, value)),
-            Self::UInt32From64(value) => Some((BitvectorUnaryOp::UInt32From64, value)),
-            Self::Int64FromUInt32(value) => Some((BitvectorUnaryOp::Int64FromUInt32, value)),
-            Self::UInt64FromInt32(value) => Some((BitvectorUnaryOp::UInt64FromInt32, value)),
-            Self::UInt64FromInt64(value) => Some((BitvectorUnaryOp::UInt64FromInt64, value)),
-            Self::Float32Negate(value) => Some((BitvectorUnaryOp::Float32Negate, value)),
-            Self::Float64Negate(value) => Some((BitvectorUnaryOp::Float64Negate, value)),
-            Self::MachineIntegerCast {
+            Self::SharedLeaf(_) | Self::PureApplicationCount(_) => None,
+            Self::RetainedUnary(unary) => {
+                let (format, op, _) = unary.parts();
+                Some((BitvectorUnaryOp::Machine(format, op), unary.written_child()))
+            }
+            Self::Cast {
+                spelling,
                 value,
-                source,
-                destination,
+                from,
+                to,
             } => Some((
-                BitvectorUnaryOp::MachineIntegerCast {
-                    source: *source,
-                    destination: *destination,
+                BitvectorUnaryOp::Cast {
+                    spelling: *spelling,
+                    from: *from,
+                    to: *to,
                 },
                 value,
             )),
-            Self::Constant(_)
-            | Self::Int64Constant(_)
-            | Self::UInt64Constant(_)
-            | Self::MachineIntegerConstant(_)
-            | Self::Variable(_)
+            Self::FloatArithmetic(operation) => operation.unary_spelling(),
+
+            OldMachineTerm::RetainedLiteral(_)
+            | Self::RetainedVariable(_)
             | Self::If { .. }
             | Self::RangeFold { .. }
             | Self::PureFunctionApplication { .. }
             | Self::ClickFunctionApplication { .. }
             | Self::AlgebraicMatch { .. }
             | Self::MemoryLoad(..)
-            | Self::PointerAddress(_, _)
+            | Self::IntegerAddress(_, _)
             | Self::IntegerToMachine { .. }
-            | crate::kernel::binary_machine_term!(_, _)
-            | Self::Float32Binary { .. }
-            | Self::Float64Binary { .. } => None,
+            | crate::kernel::binary_machine_term!(..)
+            | Self::BoolCast { .. } => None,
         }
+    }
+}
+
+impl OldMachineTerm {
+    /// The discriminant the derived order and hash read first: a word of a
+    /// lower rank orders before one of a higher rank.
+    pub(crate) fn variant_rank(&self) -> isize {
+        match self {
+            Self::RetainedLiteral(_) => 0,
+            Self::RetainedVariable(_) => 1,
+            Self::RetainedBinary { .. } => 2,
+            Self::RetainedUnary(_) => 3,
+            Self::If { .. } => 4,
+            Self::RangeFold { .. } => 5,
+            Self::PureFunctionApplication { .. } => 6,
+            Self::ClickFunctionApplication { .. } => 7,
+            Self::AlgebraicMatch { .. } => 8,
+            Self::MemoryLoad(..) => 9,
+            Self::IntegerAddress(..) => 10,
+            Self::IntegerToMachine { .. } => 11,
+            Self::Cast { .. } => 12,
+            Self::FloatArithmetic(_) => 13,
+            Self::BoolCast { .. } => 17,
+            Self::SharedLeaf(_) => 18,
+            Self::PureApplicationCount(_) => 19,
+        }
+    }
+}
+
+impl OldMachineTerm {
+    /// The bare legacy-spelled conversion node of `value`, at the formats
+    /// its spelling fixes ([`MachineCastSpelling::legacy_formats`]).
+    pub(crate) fn legacy_cast(spelling: MachineCastSpelling, value: Box<Self>) -> Self {
+        let (from, to) = spelling
+            .legacy_formats()
+            .expect("a legacy conversion spelling");
+        Self::Cast {
+            spelling,
+            value,
+            from,
+            to,
+        }
+    }
+
+    /// The bare conversion node of `value` with this spelling, without
+    /// folding. A legacy spelling takes its own formats, whatever `from` and
+    /// `to` say ([`MachineCastSpelling::legacy_formats`]).
+    pub(crate) fn cast_node(
+        spelling: MachineCastSpelling,
+        from: MachineIntegerType,
+        to: MachineIntegerType,
+        value: Self,
+    ) -> Self {
+        let (from, to) = spelling.legacy_formats().unwrap_or((from, to));
+        Self::Cast {
+            spelling,
+            value: Box::new(value),
+            from,
+            to,
+        }
+    }
+}
+
+impl BitvectorUnaryOp {
+    /// The conversion operator of a legacy spelling, at the formats it fixes
+    /// ([`MachineCastSpelling::legacy_formats`]).
+    pub(crate) fn legacy_cast(spelling: MachineCastSpelling) -> Self {
+        let (from, to) = spelling
+            .legacy_formats()
+            .expect("a legacy conversion spelling");
+        Self::Cast { spelling, from, to }
     }
 }
 
 impl BitvectorBinaryOp {
     /// The C spelling of the operator. Signed and unsigned forms of one
     /// operation share a spelling.
-    pub(crate) fn c_symbol(self) -> &'static str {
+    pub(crate) fn program_symbol(self) -> &'static str {
         match self {
-            Self::Add
-            | Self::Int64Add
-            | Self::UInt64Add
-            | Self::Float32(CFloatBinaryOperator::Add)
-            | Self::Float64(CFloatBinaryOperator::Add) => "+",
-            Self::Subtract
-            | Self::Int64Subtract
-            | Self::UInt64Subtract
-            | Self::Float32(CFloatBinaryOperator::Subtract)
-            | Self::Float64(CFloatBinaryOperator::Subtract) => "-",
-            Self::Multiply
-            | Self::Int64Multiply
-            | Self::UInt64Multiply
-            | Self::Float32(CFloatBinaryOperator::Multiply)
-            | Self::Float64(CFloatBinaryOperator::Multiply) => "*",
-            Self::Divide
-            | Self::UnsignedDivide
-            | Self::Int64Divide
-            | Self::UInt64Divide
-            | Self::Float32(CFloatBinaryOperator::Divide)
-            | Self::Float64(CFloatBinaryOperator::Divide) => "/",
-            Self::Remainder
-            | Self::UnsignedRemainder
-            | Self::Int64Remainder
-            | Self::UInt64Remainder => "%",
-            Self::ShiftLeft | Self::Int64ShiftLeft | Self::UInt64ShiftLeft => "<<",
-            Self::ArithmeticShiftRight
-            | Self::LogicalShiftRight
-            | Self::Int64ArithmeticShiftRight
-            | Self::UInt64LogicalShiftRight => ">>",
-            Self::BitwiseAnd | Self::Int64BitwiseAnd | Self::UInt64BitwiseAnd => "&",
-            Self::BitwiseOr | Self::Int64BitwiseOr | Self::UInt64BitwiseOr => "|",
-            Self::BitwiseXor | Self::Int64BitwiseXor | Self::UInt64BitwiseXor => "^",
+            Self::Machine(_, op) => op.program_symbol(),
+            Self::Float32(operator) | Self::Float64(operator) => match operator {
+                FloatBinaryOperator::Add => "+",
+                FloatBinaryOperator::Subtract => "-",
+                FloatBinaryOperator::Multiply => "*",
+                FloatBinaryOperator::Divide => "/",
+            },
         }
     }
 
@@ -273,126 +219,47 @@ impl BitvectorBinaryOp {
         matches!(self, Self::Float32(_) | Self::Float64(_))
     }
 
-    /// Whether the operator is one of the original 32-bit word operators.
+    /// Whether the operator is a 32-bit machine operator, which reads words.
     /// Some traversals rebuild exactly these as bare nodes.
     pub(crate) fn is_bitvector32(self) -> bool {
         matches!(
             self,
-            Self::Add
-                | Self::Subtract
-                | Self::Multiply
-                | Self::Divide
-                | Self::UnsignedDivide
-                | Self::Remainder
-                | Self::UnsignedRemainder
-                | Self::ShiftLeft
-                | Self::ArithmeticShiftRight
-                | Self::LogicalShiftRight
-                | Self::BitwiseAnd
-                | Self::BitwiseOr
-                | Self::BitwiseXor
+            Self::Machine(MachineIntegerType::Int32 | MachineIntegerType::UInt32, _)
         )
     }
 
     /// Applies the operator through its smart constructor.
-    pub(crate) fn build(self, left: Bitvector32Term, right: Bitvector32Term) -> Bitvector32Term {
+    pub(crate) fn build(self, left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {
         match self {
-            Self::Add => Bitvector32Term::add(left, right),
-            Self::Subtract => Bitvector32Term::subtract(left, right),
-            Self::Multiply => Bitvector32Term::multiply(left, right),
-            Self::Divide => Bitvector32Term::divide(left, right),
-            Self::UnsignedDivide => Bitvector32Term::unsigned_divide(left, right),
-            Self::Remainder => Bitvector32Term::remainder(left, right),
-            Self::UnsignedRemainder => Bitvector32Term::unsigned_remainder(left, right),
-            Self::ShiftLeft => Bitvector32Term::shift_left(left, right),
-            Self::ArithmeticShiftRight => Bitvector32Term::arithmetic_shift_right(left, right),
-            Self::LogicalShiftRight => Bitvector32Term::logical_shift_right(left, right),
-            Self::BitwiseAnd => Bitvector32Term::bitwise_and(left, right),
-            Self::BitwiseOr => Bitvector32Term::bitwise_or(left, right),
-            Self::BitwiseXor => Bitvector32Term::bitwise_xor(left, right),
-            Self::Int64Add => Bitvector32Term::int64_add(left, right),
-            Self::Int64Subtract => Bitvector32Term::int64_subtract(left, right),
-            Self::Int64Multiply => Bitvector32Term::int64_multiply(left, right),
-            Self::Int64Divide => Bitvector32Term::int64_divide(left, right),
-            Self::Int64Remainder => Bitvector32Term::int64_remainder(left, right),
-            Self::Int64ShiftLeft => Bitvector32Term::int64_shift_left(left, right),
-            Self::Int64ArithmeticShiftRight => {
-                Bitvector32Term::int64_arithmetic_shift_right(left, right)
-            }
-            Self::Int64BitwiseAnd => Bitvector32Term::int64_bitwise_and(left, right),
-            Self::Int64BitwiseOr => Bitvector32Term::int64_bitwise_or(left, right),
-            Self::Int64BitwiseXor => Bitvector32Term::int64_bitwise_xor(left, right),
-            Self::UInt64Add => Bitvector32Term::uint64_add(left, right),
-            Self::UInt64Subtract => Bitvector32Term::uint64_subtract(left, right),
-            Self::UInt64Multiply => Bitvector32Term::uint64_multiply(left, right),
-            Self::UInt64Divide => Bitvector32Term::uint64_divide(left, right),
-            Self::UInt64Remainder => Bitvector32Term::uint64_remainder(left, right),
-            Self::UInt64ShiftLeft => Bitvector32Term::uint64_shift_left(left, right),
-            Self::UInt64LogicalShiftRight => {
-                Bitvector32Term::uint64_logical_shift_right(left, right)
-            }
-            Self::UInt64BitwiseAnd => Bitvector32Term::uint64_bitwise_and(left, right),
-            Self::UInt64BitwiseOr => Bitvector32Term::uint64_bitwise_or(left, right),
-            Self::UInt64BitwiseXor => Bitvector32Term::uint64_bitwise_xor(left, right),
-            Self::Float32(operator) => Bitvector32Term::float32_binary(left, right, operator),
-            Self::Float64(operator) => Bitvector32Term::float64_binary(left, right, operator),
+            Self::Machine(format, op) => OldMachineTerm::machine_binary(format, op, left, right),
+            Self::Float32(operator) => crate::kernel::KernelFloatType::Float32
+                .evaluated_machine_binary(left, right, operator),
+            Self::Float64(operator) => crate::kernel::KernelFloatType::Float64
+                .evaluated_machine_binary(left, right, operator),
         }
     }
 
     /// Applies the operator as the bare node, without folding or
     /// normalization.
-    pub(crate) fn build_raw(
-        self,
-        left: Bitvector32Term,
-        right: Bitvector32Term,
-    ) -> Bitvector32Term {
+    pub(crate) fn build_raw(self, left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {
+        // A 32-bit operator's constant operands are spelled in its format.
+        let (left, right) = match self {
+            Self::Machine(format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32), _) => {
+                (left.constant_in32(format), right.constant_in32(format))
+            }
+            _ => (left, right),
+        };
         let (left, right) = (Box::new(left), Box::new(right));
         match self {
-            Self::Add => Bitvector32Term::Add(left, right),
-            Self::Subtract => Bitvector32Term::Subtract(left, right),
-            Self::Multiply => Bitvector32Term::Multiply(left, right),
-            Self::Divide => Bitvector32Term::Divide(left, right),
-            Self::UnsignedDivide => Bitvector32Term::UnsignedDivide(left, right),
-            Self::Remainder => Bitvector32Term::Remainder(left, right),
-            Self::UnsignedRemainder => Bitvector32Term::UnsignedRemainder(left, right),
-            Self::ShiftLeft => Bitvector32Term::ShiftLeft(left, right),
-            Self::ArithmeticShiftRight => Bitvector32Term::ArithmeticShiftRight(left, right),
-            Self::LogicalShiftRight => Bitvector32Term::LogicalShiftRight(left, right),
-            Self::BitwiseAnd => Bitvector32Term::BitwiseAnd(left, right),
-            Self::BitwiseOr => Bitvector32Term::BitwiseOr(left, right),
-            Self::BitwiseXor => Bitvector32Term::BitwiseXor(left, right),
-            Self::Int64Add => Bitvector32Term::Int64Add(left, right),
-            Self::Int64Subtract => Bitvector32Term::Int64Subtract(left, right),
-            Self::Int64Multiply => Bitvector32Term::Int64Multiply(left, right),
-            Self::Int64Divide => Bitvector32Term::Int64Divide(left, right),
-            Self::Int64Remainder => Bitvector32Term::Int64Remainder(left, right),
-            Self::Int64ShiftLeft => Bitvector32Term::Int64ShiftLeft(left, right),
-            Self::Int64ArithmeticShiftRight => {
-                Bitvector32Term::Int64ArithmeticShiftRight(left, right)
+            Self::Machine(format, op) => {
+                OldMachineTerm::written_binary(format, op, *(left), *(right))
             }
-            Self::Int64BitwiseAnd => Bitvector32Term::Int64BitwiseAnd(left, right),
-            Self::Int64BitwiseOr => Bitvector32Term::Int64BitwiseOr(left, right),
-            Self::Int64BitwiseXor => Bitvector32Term::Int64BitwiseXor(left, right),
-            Self::UInt64Add => Bitvector32Term::UInt64Add(left, right),
-            Self::UInt64Subtract => Bitvector32Term::UInt64Subtract(left, right),
-            Self::UInt64Multiply => Bitvector32Term::UInt64Multiply(left, right),
-            Self::UInt64Divide => Bitvector32Term::UInt64Divide(left, right),
-            Self::UInt64Remainder => Bitvector32Term::UInt64Remainder(left, right),
-            Self::UInt64ShiftLeft => Bitvector32Term::UInt64ShiftLeft(left, right),
-            Self::UInt64LogicalShiftRight => Bitvector32Term::UInt64LogicalShiftRight(left, right),
-            Self::UInt64BitwiseAnd => Bitvector32Term::UInt64BitwiseAnd(left, right),
-            Self::UInt64BitwiseOr => Bitvector32Term::UInt64BitwiseOr(left, right),
-            Self::UInt64BitwiseXor => Bitvector32Term::UInt64BitwiseXor(left, right),
-            Self::Float32(operator) => Bitvector32Term::Float32Binary {
-                operator,
-                left,
-                right,
-            },
-            Self::Float64(operator) => Bitvector32Term::Float64Binary {
-                operator,
-                left,
-                right,
-            },
+            Self::Float32(operator) => {
+                crate::kernel::KernelFloatType::Float32.written_binary(operator, [&left, &right])
+            }
+            Self::Float64(operator) => {
+                crate::kernel::KernelFloatType::Float64.written_binary(operator, [&left, &right])
+            }
         }
     }
 }
@@ -405,445 +272,295 @@ impl BitvectorUnaryOp {
 
     /// Whether the operator converts an integer between C widths.
     pub(crate) fn is_width_conversion(self) -> bool {
+        matches!(self, Self::Cast { .. })
+    }
+
+    /// Whether the operator is the 32-bit word complement. Some traversals
+    /// rebuild exactly the 32-bit word operators as bare nodes.
+    pub(crate) fn is_bitvector32(self) -> bool {
         matches!(
             self,
-            Self::Int64From32
-                | Self::UInt64From32
-                | Self::UInt32From64
-                | Self::Int64FromUInt32
-                | Self::UInt64FromInt32
-                | Self::UInt64FromInt64
-                | Self::MachineIntegerCast { .. }
+            Self::Machine(MachineIntegerType::Int32 | MachineIntegerType::UInt32, _)
         )
     }
 
-    /// Whether the operator is the original 32-bit word complement. Some
-    /// traversals rebuild exactly the 32-bit word operators as bare nodes.
-    pub(crate) fn is_bitvector32(self) -> bool {
-        self == Self::BitwiseNot
-    }
-
     /// Applies the operator through its smart constructor.
-    pub(crate) fn build(self, value: Bitvector32Term) -> Bitvector32Term {
+    pub(crate) fn build(self, value: OldMachineTerm) -> OldMachineTerm {
         match self {
-            Self::BitwiseNot => Bitvector32Term::bitwise_not(value),
-            Self::Int64BitwiseNot => Bitvector32Term::int64_bitwise_not(value),
-            Self::UInt64BitwiseNot => Bitvector32Term::uint64_bitwise_not(value),
-            Self::Int64From32 => Bitvector32Term::int64_from_32(value),
-            Self::UInt64From32 => Bitvector32Term::uint64_from_32(value),
-            Self::UInt32From64 => Bitvector32Term::uint32_from_64(value),
-            Self::Int64FromUInt32 => Bitvector32Term::int64_from_uint32(value),
-            Self::UInt64FromInt32 => Bitvector32Term::uint64_from_int32(value),
-            Self::UInt64FromInt64 => Bitvector32Term::uint64_from_int64(value),
-            Self::Float32Negate => Bitvector32Term::float32_negate(value),
-            Self::Float64Negate => Bitvector32Term::float64_negate(value),
-            Self::MachineIntegerCast {
-                source,
-                destination,
-            } => Bitvector32Term::machine_integer_cast(source, destination, value),
+            Self::Machine(format, op) => OldMachineTerm::machine_unary(format, op, value),
+            Self::Cast { spelling, from, to } => match spelling {
+                MachineCastSpelling::Generic => {
+                    OldMachineTerm::machine_integer_cast(from, to, value)
+                }
+                MachineCastSpelling::Int64From32 => OldMachineTerm::int64_from_32(value),
+                MachineCastSpelling::UInt64From32 => OldMachineTerm::uint64_from_32(value),
+                MachineCastSpelling::UInt32From64 => OldMachineTerm::uint32_from_64(value),
+                MachineCastSpelling::Int64FromUInt32 => OldMachineTerm::int64_from_uint32(value),
+                MachineCastSpelling::UInt64FromInt32 => OldMachineTerm::uint64_from_int32(value),
+                MachineCastSpelling::UInt64FromInt64 => OldMachineTerm::uint64_from_int64(value),
+            },
+            Self::Float32Negate => {
+                crate::kernel::KernelFloatType::Float32.evaluated_machine_negate(value)
+            }
+            Self::Float64Negate => {
+                crate::kernel::KernelFloatType::Float64.evaluated_machine_negate(value)
+            }
         }
     }
 
     /// Applies the operator as the bare node, without folding or
     /// normalization.
-    pub(crate) fn build_raw(self, value: Bitvector32Term) -> Bitvector32Term {
+    pub(crate) fn build_raw(self, value: OldMachineTerm) -> OldMachineTerm {
+        let value = match self {
+            Self::Machine(MachineIntegerType::Int32 | MachineIntegerType::UInt32, _)
+            | cast_op!(Int64From32)
+            | cast_op!(UInt64From32)
+            | cast_op!(Int64FromUInt32)
+            | cast_op!(UInt64FromInt32) => value.constant_word32(),
+            _ => value,
+        };
         let value = Box::new(value);
         match self {
-            Self::BitwiseNot => Bitvector32Term::BitwiseNot(value),
-            Self::Int64BitwiseNot => Bitvector32Term::Int64BitwiseNot(value),
-            Self::UInt64BitwiseNot => Bitvector32Term::UInt64BitwiseNot(value),
-            Self::Int64From32 => Bitvector32Term::Int64From32(value),
-            Self::UInt64From32 => Bitvector32Term::UInt64From32(value),
-            Self::UInt32From64 => Bitvector32Term::UInt32From64(value),
-            Self::Int64FromUInt32 => Bitvector32Term::Int64FromUInt32(value),
-            Self::UInt64FromInt32 => Bitvector32Term::UInt64FromInt32(value),
-            Self::UInt64FromInt64 => Bitvector32Term::UInt64FromInt64(value),
-            Self::Float32Negate => Bitvector32Term::Float32Negate(value),
-            Self::Float64Negate => Bitvector32Term::Float64Negate(value),
-            Self::MachineIntegerCast {
-                source,
-                destination,
-            } => Bitvector32Term::MachineIntegerCast {
+            Self::Machine(format, op) => OldMachineTerm::written_unary(format, op, *value),
+            Self::Cast { spelling, from, to } => OldMachineTerm::Cast {
+                spelling,
                 value,
-                source,
-                destination,
+                from,
+                to,
             },
+            Self::Float32Negate => crate::kernel::KernelFloatType::Float32.written_negate(&value),
+            Self::Float64Negate => crate::kernel::KernelFloatType::Float64.written_negate(&value),
         }
     }
 }
 
-/// A comparison or overflow test of two bitvector operands.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+/// A comparison or overflow test of two machine-integer operands, at the
+/// format that reads them. Equality, hashing and order read a 32-bit
+/// equality's format as `int32` (rule K6, [`CompareRelation::fact_format`]),
+/// as [`StoredConditionTerm`]'s do; the format itself is kept for presentation.
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum BitvectorComparisonOp {
-    Bitvector32SignedLessThan,
-    Bitvector32SignedLessEqual,
-    Bitvector32SignedGreaterThan,
-    Bitvector32SignedGreaterEqual,
-    Bitvector32Equal,
-    Bitvector32SignedAddOverflows,
-    Bitvector32SignedSubtractOverflows,
-    Bitvector32SignedMultiplyOverflows,
-    Bitvector32SignedDivideOverflows,
-    Bitvector32SignedShiftLeftOverflows,
-    Bitvector64SignedLessThan,
-    Bitvector64SignedLessEqual,
-    Bitvector64SignedGreaterThan,
-    Bitvector64SignedGreaterEqual,
-    Bitvector64UnsignedLessThan,
-    Bitvector64UnsignedLessEqual,
-    Bitvector64UnsignedGreaterThan,
-    Bitvector64UnsignedGreaterEqual,
-    Bitvector64Equal,
-    Bitvector64SignedAddOverflows,
-    Bitvector64SignedSubtractOverflows,
-    Bitvector64SignedMultiplyOverflows,
-    Bitvector64SignedDivideOverflows,
-    Bitvector64SignedShiftLeftOverflows,
+    Compare(MachineIntegerType, CompareRelation),
+    Overflows(MachineIntegerType, OverflowOperation),
 }
 
-impl ConditionTerm {
-    /// The operator and operands of a bitvector comparison or overflow test,
-    /// or `None` for every other condition.
-    pub(crate) fn as_bitvector_comparison(
-        &self,
-    ) -> Option<(BitvectorComparisonOp, &Bitvector32Term, &Bitvector32Term)> {
-        match self {
-            Self::PointerValueEqual(_, _) => None,
+#[derive(PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum BitvectorComparisonIdentity {
+    Compare(MachineIntegerType, CompareRelation),
+    Overflows(MachineIntegerType, OverflowOperation),
+}
 
-            Self::Bitvector32SignedLessThan(left, right) => Some((
-                BitvectorComparisonOp::Bitvector32SignedLessThan,
-                left,
-                right,
-            )),
-            Self::Bitvector32SignedLessEqual(left, right) => Some((
-                BitvectorComparisonOp::Bitvector32SignedLessEqual,
-                left,
-                right,
-            )),
-            Self::Bitvector32SignedGreaterThan(left, right) => Some((
-                BitvectorComparisonOp::Bitvector32SignedGreaterThan,
-                left,
-                right,
-            )),
-            Self::Bitvector32SignedGreaterEqual(left, right) => Some((
-                BitvectorComparisonOp::Bitvector32SignedGreaterEqual,
-                left,
-                right,
-            )),
-            Self::Bitvector32Equal(left, right) => {
-                Some((BitvectorComparisonOp::Bitvector32Equal, left, right))
+impl BitvectorComparisonOp {
+    fn identity(self) -> BitvectorComparisonIdentity {
+        match self {
+            Self::Compare(format, relation) => {
+                BitvectorComparisonIdentity::Compare(relation.fact_format(format), relation)
             }
-            Self::Bitvector32SignedAddOverflows(left, right) => Some((
-                BitvectorComparisonOp::Bitvector32SignedAddOverflows,
-                left,
-                right,
-            )),
-            Self::Bitvector32SignedSubtractOverflows(left, right) => Some((
-                BitvectorComparisonOp::Bitvector32SignedSubtractOverflows,
-                left,
-                right,
-            )),
-            Self::Bitvector32SignedMultiplyOverflows(left, right) => Some((
-                BitvectorComparisonOp::Bitvector32SignedMultiplyOverflows,
-                left,
-                right,
-            )),
-            Self::Bitvector32SignedDivideOverflows(left, right) => Some((
-                BitvectorComparisonOp::Bitvector32SignedDivideOverflows,
-                left,
-                right,
-            )),
-            Self::Bitvector32SignedShiftLeftOverflows(left, right) => Some((
-                BitvectorComparisonOp::Bitvector32SignedShiftLeftOverflows,
-                left,
-                right,
-            )),
-            Self::Bitvector64SignedLessThan(left, right) => Some((
-                BitvectorComparisonOp::Bitvector64SignedLessThan,
-                left,
-                right,
-            )),
-            Self::Bitvector64SignedLessEqual(left, right) => Some((
-                BitvectorComparisonOp::Bitvector64SignedLessEqual,
-                left,
-                right,
-            )),
-            Self::Bitvector64SignedGreaterThan(left, right) => Some((
-                BitvectorComparisonOp::Bitvector64SignedGreaterThan,
-                left,
-                right,
-            )),
-            Self::Bitvector64SignedGreaterEqual(left, right) => Some((
-                BitvectorComparisonOp::Bitvector64SignedGreaterEqual,
-                left,
-                right,
-            )),
-            Self::Bitvector64UnsignedLessThan(left, right) => Some((
-                BitvectorComparisonOp::Bitvector64UnsignedLessThan,
-                left,
-                right,
-            )),
-            Self::Bitvector64UnsignedLessEqual(left, right) => Some((
-                BitvectorComparisonOp::Bitvector64UnsignedLessEqual,
-                left,
-                right,
-            )),
-            Self::Bitvector64UnsignedGreaterThan(left, right) => Some((
-                BitvectorComparisonOp::Bitvector64UnsignedGreaterThan,
-                left,
-                right,
-            )),
-            Self::Bitvector64UnsignedGreaterEqual(left, right) => Some((
-                BitvectorComparisonOp::Bitvector64UnsignedGreaterEqual,
-                left,
-                right,
-            )),
-            Self::Bitvector64Equal(left, right) => {
-                Some((BitvectorComparisonOp::Bitvector64Equal, left, right))
-            }
-            Self::Bitvector64SignedAddOverflows(left, right) => Some((
-                BitvectorComparisonOp::Bitvector64SignedAddOverflows,
-                left,
-                right,
-            )),
-            Self::Bitvector64SignedSubtractOverflows(left, right) => Some((
-                BitvectorComparisonOp::Bitvector64SignedSubtractOverflows,
-                left,
-                right,
-            )),
-            Self::Bitvector64SignedMultiplyOverflows(left, right) => Some((
-                BitvectorComparisonOp::Bitvector64SignedMultiplyOverflows,
-                left,
-                right,
-            )),
-            Self::Bitvector64SignedDivideOverflows(left, right) => Some((
-                BitvectorComparisonOp::Bitvector64SignedDivideOverflows,
-                left,
-                right,
-            )),
-            Self::Bitvector64SignedShiftLeftOverflows(left, right) => Some((
-                BitvectorComparisonOp::Bitvector64SignedShiftLeftOverflows,
-                left,
-                right,
-            )),
-            Self::Constant(_)
-            | Self::Variable(_)
-            | Self::AlgebraicEqual(..)
-            | Self::Float32(_)
-            | Self::Float64(_)
-            | Self::PointerOffsetEqual(..)
-            | Self::PointerEqual(..)
-            | crate::kernel::integer_comparison_condition!(_, _) => None,
+            Self::Overflows(format, op) => BitvectorComparisonIdentity::Overflows(format, op),
+        }
+    }
+}
+
+impl PartialEq for BitvectorComparisonOp {
+    fn eq(&self, other: &Self) -> bool {
+        self.identity() == other.identity()
+    }
+}
+
+impl Eq for BitvectorComparisonOp {}
+
+impl std::hash::Hash for BitvectorComparisonOp {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.identity().hash(state)
+    }
+}
+
+impl PartialOrd for BitvectorComparisonOp {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for BitvectorComparisonOp {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.identity().cmp(&other.identity())
+    }
+}
+
+impl CompareRelation {
+    /// The same comparison with its operands exchanged.
+    pub(in crate::kernel) fn mirrored(self) -> Self {
+        match self {
+            Self::Equal => Self::Equal,
+            Self::LessThan => Self::GreaterThan,
+            Self::LessEqual => Self::GreaterEqual,
+            Self::GreaterThan => Self::LessThan,
+            Self::GreaterEqual => Self::LessEqual,
+        }
+    }
+
+    pub(crate) fn holds<T: Ord>(self, left: T, right: T) -> bool {
+        match self {
+            Self::LessThan => left < right,
+            Self::LessEqual => left <= right,
+            Self::GreaterThan => left > right,
+            Self::GreaterEqual => left >= right,
+            Self::Equal => left == right,
+        }
+    }
+
+    /// Decide an unsigned order when every value up to the left bound has the same result.
+    pub(in crate::kernel) fn holds_for_unsigned_upper_bound(
+        self,
+        upper: u32,
+        right: u32,
+    ) -> Option<bool> {
+        match self {
+            Self::LessThan if upper < right => Some(true),
+            Self::LessEqual if upper <= right => Some(true),
+            Self::GreaterThan if upper <= right => Some(false),
+            Self::GreaterEqual if upper < right => Some(false),
+            _ => None,
+        }
+    }
+
+    /// A word masked by a constant is strictly below every larger bound.
+    pub(in crate::kernel) fn proved_by_unsigned_word64_mask(
+        self,
+        left: MachineOperandView<'_>,
+        right: Option<u64>,
+    ) -> bool {
+        self == Self::LessThan
+            && right.is_some_and(|bound| {
+                let Some((MachineIntegerType::UInt64, MachineBinaryOp::BitwiseAnd, operands)) =
+                    left.binary()
+                else {
+                    return false;
+                };
+                operands[0]
+                    .uint64_constant()
+                    .or_else(|| operands[1].uint64_constant())
+                    .is_some_and(|mask| mask < bound)
+            })
+    }
+
+    pub(in crate::kernel) fn unsigned_word64_endpoint(
+        self,
+        left: Option<u64>,
+        right: Option<u64>,
+    ) -> Option<bool> {
+        match self {
+            Self::LessThan if right == Some(0) || left == Some(u64::MAX) => Some(false),
+            Self::LessEqual if left == Some(0) || right == Some(u64::MAX) => Some(true),
+            Self::GreaterThan if left == Some(0) || right == Some(u64::MAX) => Some(false),
+            Self::GreaterEqual if right == Some(0) || left == Some(u64::MAX) => Some(true),
+            _ => None,
+        }
+    }
+
+    /// The C spelling of the relation.
+    pub(crate) fn program_symbol(self) -> &'static str {
+        match self {
+            Self::LessThan => "<",
+            Self::LessEqual => "<=",
+            Self::GreaterThan => ">",
+            Self::GreaterEqual => ">=",
+            Self::Equal => "==",
+        }
+    }
+}
+
+impl OverflowOperation {
+    /// The C spelling of the operation.
+    pub(crate) fn program_symbol(self) -> &'static str {
+        match self {
+            Self::Add => "+",
+            Self::Subtract => "-",
+            Self::Multiply => "*",
+            Self::Divide => "/",
+            Self::ShiftLeft => "<<",
+        }
+    }
+}
+
+impl MachineBinaryOp {
+    /// The C spelling of the operator. Signed and unsigned forms share a
+    /// spelling.
+    pub(crate) fn program_symbol(self) -> &'static str {
+        match self {
+            Self::Add => "+",
+            Self::Subtract => "-",
+            Self::Multiply => "*",
+            Self::Divide => "/",
+            Self::Remainder => "%",
+            Self::ShiftLeft => "<<",
+            Self::ShiftRight => ">>",
+            Self::BitwiseAnd => "&",
+            Self::BitwiseOr => "|",
+            Self::BitwiseXor => "^",
         }
     }
 }
 
 impl BitvectorComparisonOp {
+    /// The format whose values the operands are read as.
+    pub(crate) fn format(self) -> MachineIntegerType {
+        match self {
+            Self::Compare(format, _) | Self::Overflows(format, _) => format,
+        }
+    }
+
     /// The C spelling of the comparison, or of the operation an overflow test
     /// guards. Signed and unsigned forms share a spelling.
-    pub(crate) fn c_symbol(self) -> &'static str {
+    pub(crate) fn program_symbol(self) -> &'static str {
         match self {
-            Self::Bitvector32SignedLessThan
-            | Self::Bitvector64SignedLessThan
-            | Self::Bitvector64UnsignedLessThan => "<",
-            Self::Bitvector32SignedLessEqual
-            | Self::Bitvector64SignedLessEqual
-            | Self::Bitvector64UnsignedLessEqual => "<=",
-            Self::Bitvector32SignedGreaterThan
-            | Self::Bitvector64SignedGreaterThan
-            | Self::Bitvector64UnsignedGreaterThan => ">",
-            Self::Bitvector32SignedGreaterEqual
-            | Self::Bitvector64SignedGreaterEqual
-            | Self::Bitvector64UnsignedGreaterEqual => ">=",
-            Self::Bitvector32Equal | Self::Bitvector64Equal => "==",
-            Self::Bitvector32SignedAddOverflows | Self::Bitvector64SignedAddOverflows => "+",
-            Self::Bitvector32SignedSubtractOverflows | Self::Bitvector64SignedSubtractOverflows => {
-                "-"
-            }
-            Self::Bitvector32SignedMultiplyOverflows | Self::Bitvector64SignedMultiplyOverflows => {
-                "*"
-            }
-            Self::Bitvector32SignedDivideOverflows | Self::Bitvector64SignedDivideOverflows => "/",
-            Self::Bitvector32SignedShiftLeftOverflows
-            | Self::Bitvector64SignedShiftLeftOverflows => "<<",
+            Self::Compare(_, relation) => relation.program_symbol(),
+            Self::Overflows(_, op) => op.program_symbol(),
         }
     }
 
     /// Whether the condition is an overflow test of the operation
-    /// [`Self::c_symbol`] spells, rather than a comparison.
+    /// [`Self::program_symbol`] spells, rather than a comparison.
     pub(crate) fn is_overflow(self) -> bool {
-        matches!(
-            self,
-            Self::Bitvector32SignedAddOverflows
-                | Self::Bitvector32SignedSubtractOverflows
-                | Self::Bitvector32SignedMultiplyOverflows
-                | Self::Bitvector32SignedDivideOverflows
-                | Self::Bitvector32SignedShiftLeftOverflows
-                | Self::Bitvector64SignedAddOverflows
-                | Self::Bitvector64SignedSubtractOverflows
-                | Self::Bitvector64SignedMultiplyOverflows
-                | Self::Bitvector64SignedDivideOverflows
-                | Self::Bitvector64SignedShiftLeftOverflows
-        )
+        matches!(self, Self::Overflows(..))
     }
 
     /// The machine type the operands are read as. 64-bit equality ignores
     /// signedness, so it reads its operands as bare 64-bit words.
     pub(crate) fn operand_type(self) -> &'static str {
         match self {
-            Self::Bitvector32SignedLessThan
-            | Self::Bitvector32SignedLessEqual
-            | Self::Bitvector32SignedGreaterThan
-            | Self::Bitvector32SignedGreaterEqual
-            | Self::Bitvector32Equal
-            | Self::Bitvector32SignedAddOverflows
-            | Self::Bitvector32SignedSubtractOverflows
-            | Self::Bitvector32SignedMultiplyOverflows
-            | Self::Bitvector32SignedDivideOverflows
-            | Self::Bitvector32SignedShiftLeftOverflows => "int32",
-            Self::Bitvector64SignedLessThan
-            | Self::Bitvector64SignedLessEqual
-            | Self::Bitvector64SignedGreaterThan
-            | Self::Bitvector64SignedGreaterEqual
-            | Self::Bitvector64SignedAddOverflows
-            | Self::Bitvector64SignedSubtractOverflows
-            | Self::Bitvector64SignedMultiplyOverflows
-            | Self::Bitvector64SignedDivideOverflows
-            | Self::Bitvector64SignedShiftLeftOverflows => "int64",
-            Self::Bitvector64UnsignedLessThan
-            | Self::Bitvector64UnsignedLessEqual
-            | Self::Bitvector64UnsignedGreaterThan
-            | Self::Bitvector64UnsignedGreaterEqual => "uint64",
-            Self::Bitvector64Equal => "bits64",
+            Self::Compare(MachineIntegerType::Int64, CompareRelation::Equal) => "bits64",
+            other => other.format().name(),
+        }
+    }
+
+    /// Preserve the written operands and operator without folding.
+    pub(crate) fn build_written(
+        self,
+        operands: [crate::kernel::MachineOperandView<'_>; 2],
+    ) -> StoredConditionTerm {
+        match self {
+            Self::Compare(format, relation) => {
+                StoredConditionTerm::written_machine_comparison(format, relation, operands)
+            }
+            Self::Overflows(format, operation) => {
+                StoredConditionTerm::written_overflow(format, operation, operands)
+            }
         }
     }
 
     /// Applies the comparison through its smart constructor.
-    pub(crate) fn build(self, left: Bitvector32Term, right: Bitvector32Term) -> ConditionTerm {
+    pub(crate) fn build(
+        self,
+        left: OldMachineTerm,
+        right: OldMachineTerm,
+    ) -> crate::kernel::StoredConditionTerm {
         match self {
-            Self::Bitvector32SignedLessThan => ConditionTerm::signed_less_than(left, right),
-            Self::Bitvector32SignedLessEqual => ConditionTerm::signed_less_equal(left, right),
-            Self::Bitvector32SignedGreaterThan => ConditionTerm::signed_greater_than(left, right),
-            Self::Bitvector32SignedGreaterEqual => ConditionTerm::signed_greater_equal(left, right),
-            Self::Bitvector32Equal => ConditionTerm::equal(left, right),
-            Self::Bitvector32SignedAddOverflows => ConditionTerm::signed_add_overflows(left, right),
-            Self::Bitvector32SignedSubtractOverflows => {
-                ConditionTerm::signed_subtract_overflows(left, right)
+            Self::Compare(format, relation) => {
+                StoredConditionTerm::machine_compare(format, relation, left, right)
             }
-            Self::Bitvector32SignedMultiplyOverflows => {
-                ConditionTerm::signed_multiply_overflows(left, right)
-            }
-            Self::Bitvector32SignedDivideOverflows => {
-                ConditionTerm::signed_divide_overflows(left, right)
-            }
-            Self::Bitvector32SignedShiftLeftOverflows => {
-                ConditionTerm::signed_shift_left_overflows(left, right)
-            }
-            Self::Bitvector64SignedLessThan => ConditionTerm::int64_signed_less_than(left, right),
-            Self::Bitvector64SignedLessEqual => ConditionTerm::int64_signed_less_equal(left, right),
-            Self::Bitvector64SignedGreaterThan => {
-                ConditionTerm::int64_signed_greater_than(left, right)
-            }
-            Self::Bitvector64SignedGreaterEqual => {
-                ConditionTerm::int64_signed_greater_equal(left, right)
-            }
-            Self::Bitvector64UnsignedLessThan => ConditionTerm::uint64_less_than(left, right),
-            Self::Bitvector64UnsignedLessEqual => ConditionTerm::uint64_less_equal(left, right),
-            Self::Bitvector64UnsignedGreaterThan => ConditionTerm::uint64_greater_than(left, right),
-            Self::Bitvector64UnsignedGreaterEqual => {
-                ConditionTerm::uint64_greater_equal(left, right)
-            }
-            Self::Bitvector64Equal => ConditionTerm::int64_equal(left, right),
-            Self::Bitvector64SignedAddOverflows => {
-                ConditionTerm::int64_signed_add_overflows(left, right)
-            }
-            Self::Bitvector64SignedSubtractOverflows => {
-                ConditionTerm::int64_signed_subtract_overflows(left, right)
-            }
-            Self::Bitvector64SignedMultiplyOverflows => {
-                ConditionTerm::int64_signed_multiply_overflows(left, right)
-            }
-            Self::Bitvector64SignedDivideOverflows => {
-                ConditionTerm::int64_signed_divide_overflows(left, right)
-            }
-            Self::Bitvector64SignedShiftLeftOverflows => {
-                ConditionTerm::int64_signed_shift_left_overflows(left, right)
-            }
-        }
-    }
-
-    /// Applies the comparison as the bare node, without folding or
-    /// normalization.
-    pub(crate) fn build_raw(self, left: Bitvector32Term, right: Bitvector32Term) -> ConditionTerm {
-        let (left, right) = (Box::new(left), Box::new(right));
-        match self {
-            Self::Bitvector32SignedLessThan => {
-                ConditionTerm::Bitvector32SignedLessThan(left, right)
-            }
-            Self::Bitvector32SignedLessEqual => {
-                ConditionTerm::Bitvector32SignedLessEqual(left, right)
-            }
-            Self::Bitvector32SignedGreaterThan => {
-                ConditionTerm::Bitvector32SignedGreaterThan(left, right)
-            }
-            Self::Bitvector32SignedGreaterEqual => {
-                ConditionTerm::Bitvector32SignedGreaterEqual(left, right)
-            }
-            Self::Bitvector32Equal => ConditionTerm::Bitvector32Equal(left, right),
-            Self::Bitvector32SignedAddOverflows => {
-                ConditionTerm::Bitvector32SignedAddOverflows(left, right)
-            }
-            Self::Bitvector32SignedSubtractOverflows => {
-                ConditionTerm::Bitvector32SignedSubtractOverflows(left, right)
-            }
-            Self::Bitvector32SignedMultiplyOverflows => {
-                ConditionTerm::Bitvector32SignedMultiplyOverflows(left, right)
-            }
-            Self::Bitvector32SignedDivideOverflows => {
-                ConditionTerm::Bitvector32SignedDivideOverflows(left, right)
-            }
-            Self::Bitvector32SignedShiftLeftOverflows => {
-                ConditionTerm::Bitvector32SignedShiftLeftOverflows(left, right)
-            }
-            Self::Bitvector64SignedLessThan => {
-                ConditionTerm::Bitvector64SignedLessThan(left, right)
-            }
-            Self::Bitvector64SignedLessEqual => {
-                ConditionTerm::Bitvector64SignedLessEqual(left, right)
-            }
-            Self::Bitvector64SignedGreaterThan => {
-                ConditionTerm::Bitvector64SignedGreaterThan(left, right)
-            }
-            Self::Bitvector64SignedGreaterEqual => {
-                ConditionTerm::Bitvector64SignedGreaterEqual(left, right)
-            }
-            Self::Bitvector64UnsignedLessThan => {
-                ConditionTerm::Bitvector64UnsignedLessThan(left, right)
-            }
-            Self::Bitvector64UnsignedLessEqual => {
-                ConditionTerm::Bitvector64UnsignedLessEqual(left, right)
-            }
-            Self::Bitvector64UnsignedGreaterThan => {
-                ConditionTerm::Bitvector64UnsignedGreaterThan(left, right)
-            }
-            Self::Bitvector64UnsignedGreaterEqual => {
-                ConditionTerm::Bitvector64UnsignedGreaterEqual(left, right)
-            }
-            Self::Bitvector64Equal => ConditionTerm::Bitvector64Equal(left, right),
-            Self::Bitvector64SignedAddOverflows => {
-                ConditionTerm::Bitvector64SignedAddOverflows(left, right)
-            }
-            Self::Bitvector64SignedSubtractOverflows => {
-                ConditionTerm::Bitvector64SignedSubtractOverflows(left, right)
-            }
-            Self::Bitvector64SignedMultiplyOverflows => {
-                ConditionTerm::Bitvector64SignedMultiplyOverflows(left, right)
-            }
-            Self::Bitvector64SignedDivideOverflows => {
-                ConditionTerm::Bitvector64SignedDivideOverflows(left, right)
-            }
-            Self::Bitvector64SignedShiftLeftOverflows => {
-                ConditionTerm::Bitvector64SignedShiftLeftOverflows(left, right)
+            Self::Overflows(format, op) => {
+                StoredConditionTerm::machine_overflows(format, op, left, right)
             }
         }
     }
@@ -853,49 +570,86 @@ impl BitvectorComparisonOp {
 mod tests {
     use super::*;
 
-    const FLOAT_OPERATORS: [CFloatBinaryOperator; 4] = [
-        CFloatBinaryOperator::Add,
-        CFloatBinaryOperator::Subtract,
-        CFloatBinaryOperator::Multiply,
-        CFloatBinaryOperator::Divide,
+    const FLOAT_OPERATORS: [FloatBinaryOperator; 4] = [
+        FloatBinaryOperator::Add,
+        FloatBinaryOperator::Subtract,
+        FloatBinaryOperator::Multiply,
+        FloatBinaryOperator::Divide,
+    ];
+
+    const MACHINE_BINARY_OPERATORS: [MachineBinaryOp; 10] = [
+        MachineBinaryOp::Add,
+        MachineBinaryOp::Subtract,
+        MachineBinaryOp::Multiply,
+        MachineBinaryOp::Divide,
+        MachineBinaryOp::Remainder,
+        MachineBinaryOp::ShiftLeft,
+        MachineBinaryOp::ShiftRight,
+        MachineBinaryOp::BitwiseAnd,
+        MachineBinaryOp::BitwiseOr,
+        MachineBinaryOp::BitwiseXor,
     ];
 
     fn binary_ops() -> Vec<BitvectorBinaryOp> {
         let mut ops = vec![
-            BitvectorBinaryOp::Add,
-            BitvectorBinaryOp::Subtract,
-            BitvectorBinaryOp::Multiply,
-            BitvectorBinaryOp::Divide,
-            BitvectorBinaryOp::UnsignedDivide,
-            BitvectorBinaryOp::Remainder,
-            BitvectorBinaryOp::UnsignedRemainder,
-            BitvectorBinaryOp::ShiftLeft,
-            BitvectorBinaryOp::ArithmeticShiftRight,
-            BitvectorBinaryOp::LogicalShiftRight,
-            BitvectorBinaryOp::BitwiseAnd,
-            BitvectorBinaryOp::BitwiseOr,
-            BitvectorBinaryOp::BitwiseXor,
-            BitvectorBinaryOp::Int64Add,
-            BitvectorBinaryOp::Int64Subtract,
-            BitvectorBinaryOp::Int64Multiply,
-            BitvectorBinaryOp::Int64Divide,
-            BitvectorBinaryOp::Int64Remainder,
-            BitvectorBinaryOp::Int64ShiftLeft,
-            BitvectorBinaryOp::Int64ArithmeticShiftRight,
-            BitvectorBinaryOp::Int64BitwiseAnd,
-            BitvectorBinaryOp::Int64BitwiseOr,
-            BitvectorBinaryOp::Int64BitwiseXor,
-            BitvectorBinaryOp::UInt64Add,
-            BitvectorBinaryOp::UInt64Subtract,
-            BitvectorBinaryOp::UInt64Multiply,
-            BitvectorBinaryOp::UInt64Divide,
-            BitvectorBinaryOp::UInt64Remainder,
-            BitvectorBinaryOp::UInt64ShiftLeft,
-            BitvectorBinaryOp::UInt64LogicalShiftRight,
-            BitvectorBinaryOp::UInt64BitwiseAnd,
-            BitvectorBinaryOp::UInt64BitwiseOr,
-            BitvectorBinaryOp::UInt64BitwiseXor,
+            BitvectorBinaryOp::Machine(
+                crate::kernel::MachineIntegerType::Int32,
+                crate::kernel::MachineBinaryOp::Add,
+            ),
+            BitvectorBinaryOp::Machine(
+                crate::kernel::MachineIntegerType::Int32,
+                crate::kernel::MachineBinaryOp::Subtract,
+            ),
+            BitvectorBinaryOp::Machine(
+                crate::kernel::MachineIntegerType::Int32,
+                crate::kernel::MachineBinaryOp::Multiply,
+            ),
+            BitvectorBinaryOp::Machine(
+                crate::kernel::MachineIntegerType::Int32,
+                crate::kernel::MachineBinaryOp::Divide,
+            ),
+            BitvectorBinaryOp::Machine(
+                crate::kernel::MachineIntegerType::UInt32,
+                crate::kernel::MachineBinaryOp::Divide,
+            ),
+            BitvectorBinaryOp::Machine(
+                crate::kernel::MachineIntegerType::Int32,
+                crate::kernel::MachineBinaryOp::Remainder,
+            ),
+            BitvectorBinaryOp::Machine(
+                crate::kernel::MachineIntegerType::UInt32,
+                crate::kernel::MachineBinaryOp::Remainder,
+            ),
+            BitvectorBinaryOp::Machine(
+                crate::kernel::MachineIntegerType::Int32,
+                crate::kernel::MachineBinaryOp::ShiftLeft,
+            ),
+            BitvectorBinaryOp::Machine(
+                crate::kernel::MachineIntegerType::Int32,
+                crate::kernel::MachineBinaryOp::ShiftRight,
+            ),
+            BitvectorBinaryOp::Machine(
+                crate::kernel::MachineIntegerType::UInt32,
+                crate::kernel::MachineBinaryOp::ShiftRight,
+            ),
+            BitvectorBinaryOp::Machine(
+                crate::kernel::MachineIntegerType::Int32,
+                crate::kernel::MachineBinaryOp::BitwiseAnd,
+            ),
+            BitvectorBinaryOp::Machine(
+                crate::kernel::MachineIntegerType::Int32,
+                crate::kernel::MachineBinaryOp::BitwiseOr,
+            ),
+            BitvectorBinaryOp::Machine(
+                crate::kernel::MachineIntegerType::Int32,
+                crate::kernel::MachineBinaryOp::BitwiseXor,
+            ),
         ];
+        for format in [MachineIntegerType::Int64, MachineIntegerType::UInt64] {
+            for op in MACHINE_BINARY_OPERATORS {
+                ops.push(BitvectorBinaryOp::Machine(format, op));
+            }
+        }
         for operator in FLOAT_OPERATORS {
             ops.push(BitvectorBinaryOp::Float32(operator));
             ops.push(BitvectorBinaryOp::Float64(operator));
@@ -905,26 +659,32 @@ mod tests {
 
     fn unary_ops() -> Vec<BitvectorUnaryOp> {
         vec![
-            BitvectorUnaryOp::BitwiseNot,
-            BitvectorUnaryOp::Int64BitwiseNot,
-            BitvectorUnaryOp::UInt64BitwiseNot,
-            BitvectorUnaryOp::Int64From32,
-            BitvectorUnaryOp::UInt64From32,
-            BitvectorUnaryOp::UInt32From64,
-            BitvectorUnaryOp::Int64FromUInt32,
-            BitvectorUnaryOp::UInt64FromInt32,
-            BitvectorUnaryOp::UInt64FromInt64,
+            BitvectorUnaryOp::Machine(
+                crate::kernel::MachineIntegerType::Int32,
+                crate::kernel::MachineUnaryOp::BitwiseNot,
+            ),
+            BitvectorUnaryOp::Machine(MachineIntegerType::Int64, MachineUnaryOp::BitwiseNot),
+            BitvectorUnaryOp::Machine(MachineIntegerType::UInt64, MachineUnaryOp::BitwiseNot),
+            BitvectorUnaryOp::legacy_cast(MachineCastSpelling::Int64From32),
+            BitvectorUnaryOp::legacy_cast(MachineCastSpelling::UInt64From32),
+            BitvectorUnaryOp::legacy_cast(MachineCastSpelling::UInt32From64),
+            BitvectorUnaryOp::legacy_cast(MachineCastSpelling::Int64FromUInt32),
+            BitvectorUnaryOp::legacy_cast(MachineCastSpelling::UInt64FromInt32),
+            BitvectorUnaryOp::legacy_cast(MachineCastSpelling::UInt64FromInt64),
             BitvectorUnaryOp::Float32Negate,
             BitvectorUnaryOp::Float64Negate,
-            BitvectorUnaryOp::MachineIntegerCast {
-                source: MachineIntegerType::Int32,
-                destination: MachineIntegerType::UInt64,
+            // Not a 32-to-64-bit extension: those build the typed extension
+            // node, their one spelling.
+            BitvectorUnaryOp::Cast {
+                spelling: MachineCastSpelling::Generic,
+                from: MachineIntegerType::Int64,
+                to: MachineIntegerType::UInt64,
             },
         ]
     }
 
-    fn variable(id: u64) -> Bitvector32Term {
-        Bitvector32Term::Variable(Variable(id))
+    fn variable(id: u64) -> OldMachineTerm {
+        OldMachineTerm::var(Variable(id))
     }
 
     #[test]
@@ -956,16 +716,16 @@ mod tests {
     #[test]
     fn the_split_covers_exactly_the_arithmetic_variants() {
         let others = [
-            Bitvector32Term::Constant(1),
-            Bitvector32Term::Int64Constant(1),
-            Bitvector32Term::UInt64Constant(1),
+            OldMachineTerm::constant(1),
+            OldMachineTerm::int64_constant(1),
+            OldMachineTerm::uint64_constant(1),
             variable(1),
-            Bitvector32Term::If {
-                condition: Box::new(ConditionTerm::Constant(true)),
+            OldMachineTerm::If {
+                condition: crate::kernel::StoredConditionTerm::constant(true),
                 then_term: Box::new(variable(1)),
                 else_term: Box::new(variable(2)),
             },
-            Bitvector32Term::PureFunctionApplication {
+            OldMachineTerm::PureFunctionApplication {
                 name: "f".to_string(),
                 arguments: vec![variable(1)],
             },
@@ -1007,52 +767,68 @@ mod tests {
             .into_iter()
             .filter(|op| op.is_bitvector32())
             .collect::<Vec<_>>();
-        assert_eq!(word_unaries, vec![BitvectorUnaryOp::BitwiseNot]);
+        assert_eq!(
+            word_unaries,
+            vec![BitvectorUnaryOp::Machine(
+                crate::kernel::MachineIntegerType::Int32,
+                crate::kernel::MachineUnaryOp::BitwiseNot
+            )]
+        );
     }
 
     fn comparison_ops() -> Vec<BitvectorComparisonOp> {
-        vec![
-            BitvectorComparisonOp::Bitvector32SignedLessThan,
-            BitvectorComparisonOp::Bitvector32SignedLessEqual,
-            BitvectorComparisonOp::Bitvector32SignedGreaterThan,
-            BitvectorComparisonOp::Bitvector32SignedGreaterEqual,
-            BitvectorComparisonOp::Bitvector32Equal,
-            BitvectorComparisonOp::Bitvector32SignedAddOverflows,
-            BitvectorComparisonOp::Bitvector32SignedSubtractOverflows,
-            BitvectorComparisonOp::Bitvector32SignedMultiplyOverflows,
-            BitvectorComparisonOp::Bitvector32SignedDivideOverflows,
-            BitvectorComparisonOp::Bitvector32SignedShiftLeftOverflows,
-            BitvectorComparisonOp::Bitvector64SignedLessThan,
-            BitvectorComparisonOp::Bitvector64SignedLessEqual,
-            BitvectorComparisonOp::Bitvector64SignedGreaterThan,
-            BitvectorComparisonOp::Bitvector64SignedGreaterEqual,
-            BitvectorComparisonOp::Bitvector64UnsignedLessThan,
-            BitvectorComparisonOp::Bitvector64UnsignedLessEqual,
-            BitvectorComparisonOp::Bitvector64UnsignedGreaterThan,
-            BitvectorComparisonOp::Bitvector64UnsignedGreaterEqual,
-            BitvectorComparisonOp::Bitvector64Equal,
-            BitvectorComparisonOp::Bitvector64SignedAddOverflows,
-            BitvectorComparisonOp::Bitvector64SignedSubtractOverflows,
-            BitvectorComparisonOp::Bitvector64SignedMultiplyOverflows,
-            BitvectorComparisonOp::Bitvector64SignedDivideOverflows,
-            BitvectorComparisonOp::Bitvector64SignedShiftLeftOverflows,
-        ]
+        use CompareRelation as R;
+        use MachineIntegerType as Ty;
+        use OverflowOperation as O;
+        let mut ops = Vec::new();
+        for format in [Ty::Int32, Ty::Int64, Ty::UInt64] {
+            for relation in [
+                R::LessThan,
+                R::LessEqual,
+                R::GreaterThan,
+                R::GreaterEqual,
+                R::Equal,
+            ] {
+                // Equality reads no sign: it is filed at the signed format.
+                if !(format == Ty::UInt64 && relation == R::Equal) {
+                    ops.push(BitvectorComparisonOp::Compare(format, relation));
+                }
+            }
+        }
+        for format in [Ty::Int32, Ty::Int64] {
+            for op in [O::Add, O::Subtract, O::Multiply, O::Divide, O::ShiftLeft] {
+                ops.push(BitvectorComparisonOp::Overflows(format, op));
+            }
+        }
+        ops
     }
 
     #[test]
     fn every_comparison_splits_back_from_its_bare_node() {
         for op in comparison_ops() {
-            let node = op.build_raw(variable(1), variable(2));
-            assert_eq!(
-                node.as_bitvector_comparison(),
-                Some((op, &variable(1), &variable(2))),
-                "{op:?}"
-            );
+            let [left, right] = [variable(1), variable(2)];
+            let field =
+                op.build_written([&left, &right].map(crate::kernel::MachineOperandView::Old));
+            let (operator, operands) = field.producer_view().machine_predicate().unwrap();
+            assert_eq!(operator, op, "{op:?}");
+            assert_eq!(operator.format(), op.format());
+
+            for (written, operand) in [left, right].iter().zip(operands) {
+                assert!(
+                    crate::kernel::machine_operand_syntax_cmp(
+                        crate::kernel::MachineOperandView::Old(written),
+                        operand,
+                    )
+                    .is_eq()
+                );
+            }
         }
         assert_eq!(comparison_ops().len(), 24);
-        assert_eq!(
-            ConditionTerm::Constant(true).as_bitvector_comparison(),
-            None
+        assert!(
+            crate::kernel::StoredConditionTerm::constant(true)
+                .producer_view()
+                .comparison()
+                .is_none()
         );
     }
 }

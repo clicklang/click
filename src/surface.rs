@@ -4,87 +4,60 @@
 //! Target-language frontends belong under `crate::languages`; proof checking
 //! uses the shared kernel.
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+mod program_values;
+use crate::kernel::InstanceId;
+#[cfg(test)]
+use crate::kernel::StoredConditionTerm;
+use crate::kernel::{RetainedProgramValue, ScalarStorageKey, StoredProgramValue};
+use program_values::ProgramValueBindings;
 use std::fmt;
 
 use crate::instrumentation::{self, TacticEvent, VerificationEvent};
 use crate::kernel::proof::PropositionSource;
 use crate::kernel::{
-    AlgebraicValue, Bitvector32Term, BitvectorEqualityDerivationStep, CCheckedFunctionExecution,
-    CCheckedFunctionProposition, CComparisonOperator, CCompositeResourceDefinition,
-    CConditionOutcome, CExecutionEnvironment, CExecutionSemantics, CExpression, CExpressionOutcome,
-    CFunction, CFunctionContract, CFunctionContractClaim, CFunctionContractClaimKey,
-    CFunctionContractClaimTarget, CFunctionContractExecutionMode, CFunctionExecutionCandidates,
-    CFunctionOutcome, CFunctionSpecification, CLoopBreakExit, CLoopEffect, CLoopEffectCheck,
-    CLoopEffectSpan, CLoopFinalExitCandidate, CLoopInvariantCheck, CLoopReturnExit, CMemory,
-    CMemoryRange, CMemorySegment, CResource, CResourceAccessMode, CResourceFact, CResourceSnapshot,
-    CResourceSpec, CResourceTransferRole, CState, CStatement, CStatementOutcome,
-    CTerminationRefusal, CTerminationVerdicts, CType, CUnsuitableCallback, CValue,
-    CVerifiedLoopRule, CVerifiedPureTheorem, ConditionTerm, ExecutionBudget, ExecutionPureFact,
-    Pointer, PointerBlock, PointerOffsetTerm, ProofObligation, Proposition, PropositionDerivation,
-    PureFactContext, ResourceContext, ResourceContextValidityError, ResourceFamily, Sort,
-    SpecAlgebraicExpression, SpecExpression, SpecMemory, SpecPredicateArgument, SpecProposition,
-    SpecResource, SymbolicCExecution, Term, Theorem, Variable, abstract_c_state_for_join,
-    assume_universally_quantified_pure_implication, c_assign, c_condition_fact_has_memory,
-    c_condition_fact_memories, c_contract_refinement_context, c_declare,
-    c_do_while_preservation_contexts, c_do_while_with_invariant_and_effect_checks, c_function,
-    c_function_contract_entry_state, c_function_contract_refinement_arguments,
-    c_function_contract_refinement_context, c_function_entry_state, c_function_specification,
-    c_function_termination_plan, c_if, c_loop_invariants_hold_at_entry,
-    c_loop_preservation_contexts, c_pointer_offsets_proven_equal_for_effect,
-    c_resources_directly_match, c_seq, c_termination_height_plan, c_typed_pointer_value,
-    c_unverified_function_contract_claims_diagnostic,
-    c_verified_function_contract_claims_with_checked_propositions, c_verified_function_rule,
-    c_verified_function_termination_rules, c_while_with_invariant_and_effect_checks,
-    certify_int32_above_one_predecessor_is_at_least_one,
-    certify_int32_move_one_from_right_to_left_preserves_sum, int32,
-    prove_c_condition_fact_direct_transport, prove_c_condition_fact_transport,
-    prove_c_function_contract_execution_paths_with_checked_artifacts_and_pure_theorems,
-    prove_c_function_contract_refinement,
-    prove_c_function_satisfies_specification_from_symbolic_path,
-    prove_int32_above_one_predecessor_is_at_least_one,
-    prove_int32_add_nonnegative_left_is_at_least_right,
-    prove_int32_add_nonnegative_right_is_at_least_left, prove_int32_ge_and_not_gt_implies_eq,
-    prove_int32_ge_implies_reversed_le, prove_int32_ge_transitive,
-    prove_int32_increment_below_max_is_defined, prove_int32_increment_greater_equal_lower_bound,
-    prove_int32_increment_lower_bound, prove_int32_increment_preserves_order,
-    prove_int32_increment_strict_greater_lower_bound, prove_int32_increment_strictly_increases,
-    prove_int32_increment_upper_bound, prove_int32_le_and_neq_implies_lt,
-    prove_int32_le_and_not_lt_implies_eq, prove_int32_le_antisymmetric,
-    prove_int32_le_implies_reversed_ge, prove_int32_le_lt_transitive, prove_int32_le_transitive,
-    prove_int32_lt_implies_le, prove_int32_lt_implies_neq, prove_int32_lt_le_transitive,
-    prove_int32_lt_successor_implies_le, prove_int32_lt_transitive,
-    prove_int32_move_one_from_right_to_left_preserves_sum,
-    prove_int32_nonnegative_add_within_max_is_defined,
-    prove_int32_nonnegative_predecessor_upper_bound,
-    prove_int32_nonnegative_subtract_within_value_is_defined, prove_int32_not_lt_implies_ge,
-    prove_int32_one_plus_below_max_is_defined, prove_int32_one_plus_strictly_increases,
-    prove_int32_positive_is_nonnegative, prove_int32_positive_predecessor_is_nonnegative,
-    prove_int32_positive_predecessor_strictly_decreases, prove_int32_successor_le_implies_lt,
-    prove_owned_resource_quantity_nonnegative, prove_symbolic_c_condition_evaluation,
-    prove_symbolic_c_loop_exit_with_proven_phases_using_budget,
-    prove_symbolic_c_statement_verification_paths_with_environment_and_loop_rule_using_budget,
-    prove_uint32_difference_decreases_after_increment, prove_uint32_ge_implies_reversed_le,
-    prove_uint32_gt_implies_reversed_lt, prove_uint32_increment_strictly_increases,
-    prove_uint32_increment_upper_bound, prove_uint32_le_implies_reversed_ge,
-    prove_uint32_le_lt_transitive, prove_uint32_le_transitive,
-    prove_uint32_lt_implies_positive_difference, prove_uint32_lt_implies_reversed_gt,
-    prove_uint32_lt_le_transitive, prove_uint32_lt_transitive,
-    prove_uint32_positive_predecessor_strictly_decreases,
-    prove_universally_quantified_pure_implication,
+    Address, AddressBase, AddressOffset, AlgebraicValue, BitvectorEqualityDerivationStep,
+    CheckedFunctionExecution, CheckedFunctionProposition,
+    ComparisonOperator as KernelComparisonOperator, CompositeResourceDefinition, ConditionOutcome,
+    ExecutionBudget, ExecutionEnvironment, ExecutionPureFact, ExecutionSemantics, ExecutionState,
+    ExpressionOutcome, FunctionContract, FunctionContractClaim, FunctionContractClaimKey,
+    FunctionContractClaimTarget, FunctionContractExecutionMode, FunctionExecutionCandidates,
+    FunctionOutcome, FunctionSpecification, LoopEarlyExit, LoopEffect, LoopEffectCheck,
+    LoopEffectSpan, LoopFinalExitCandidate, LoopInvariantCheck, LoopReturnExit, MemoryRange,
+    MemorySegment, OldMachineTerm, ProgramExpression, ProgramFunction, ProgramStatement,
+    ProgramType, ProgramValue, ProofObligation, Proposition, PropositionDerivation,
+    PureFactContext, Resource, ResourceAccessMode as KernelResourceAccessMode, ResourceContext,
+    ResourceContextValidityError, ResourceFact, ResourceFamily, ResourceSpec, ResourceStateSource,
+    ResourceTransferRole, Sort, SpecAlgebraicExpression, SpecExpression, SpecPoint,
+    SpecPredicateArgument, SpecProposition, SpecResource, StatementOutcome, SymbolicExecution,
+    SymbolicMemory, Term, TerminationRefusal, Theorem, UnsuitableCallback, Variable,
+    VerifiedLoopRule, VerifiedPureTheorem as KernelVerifiedPureTheorem, int32,
+    loop_invariants_hold_at_entry, program_assign, program_declare,
+    program_do_while_with_invariant_and_effect_checks, program_function,
+    program_function_contract_refinement_arguments, program_function_entry_state,
+    program_function_termination_plan, program_if, program_pointer_offsets_proven_equal_for_effect,
+    program_seq, program_while_with_invariant_and_effect_checks, prove_int32_le_antisymmetric,
+    prove_owned_resource_quantity_nonnegative, prove_program_function_contract_refinement,
+    prove_symbolic_execution_statement_verification_paths_with_environment_and_loop_rule_using_budget,
+    prove_symbolic_loop_exit_with_proven_phases_using_budget,
+    prove_symbolic_program_condition_evaluation, prove_universally_quantified_pure_implication,
     prove_universally_quantified_pure_implication_by_int32_rewrites,
     substitute_int32_variable_in_proposition,
 };
-use crate::languages::c::syntax::{self, C0Expression, C0Type, LongRank};
+use crate::languages::c::syntax::{self, CExpression, LongRank};
+use crate::languages::interface::InterfaceType;
 use crate::persistent::PersistentMap;
 
-fn contract_expression_function_address(expression: &ContractExpression) -> Option<&str> {
+fn contract_expression_function_address(expression: &SyntaxTerm) -> Option<&str> {
     match expression {
-        ContractExpression::CFragment(CExpression::FunctionAddress(name)) => Some(name),
-        ContractExpression::CFragment(CExpression::AddressOf(expression)) => {
+        SyntaxTerm::ProgramExpression(ProgramExpression::FunctionAddress(name))
+        | SyntaxTerm::CUnary {
+            op: CUnaryOp::FunctionAddress { key: name, .. },
+            ..
+        } => Some(name),
+        SyntaxTerm::ProgramExpression(ProgramExpression::AddressOf(expression)) => {
             match expression.as_ref() {
-                CExpression::Variable(name) => Some(name),
+                ProgramExpression::Variable(name) => name.named(),
                 _ => None,
             }
         }
@@ -92,28 +65,44 @@ fn contract_expression_function_address(expression: &ContractExpression) -> Opti
     }
 }
 
+mod c_unary;
+pub use c_unary::{CUnaryOp, CastShape, MemberSelection, TypedLoadShape};
 mod checking;
-mod claim_labels;
+pub(crate) mod claim_labels;
+pub use claim_labels::{ClaimId, strip_printed_owner};
+#[cfg(test)]
+pub(crate) use claim_labels::{claim_in_project, claim_prepared, claim_with_inputs};
 mod diagnostics;
 mod expansion;
 mod generics;
+pub(crate) use generics::primitive_instance_type;
 mod integer_conversions;
 mod integer_truncation;
-mod lowering;
+mod lambdas;
+pub(crate) mod lowering;
 mod modules;
 mod names;
 mod parser;
 mod pointer_result_types;
-pub use crate::languages::{claim_label_matches, display_source_names, source_display_name};
+pub use crate::languages::{display_source_names, source_display_name};
 pub(crate) mod planning;
 pub(crate) mod proof_diagnostics;
 mod source_registry;
+mod struct_values;
 mod structural_clauses;
+pub(crate) mod tuples;
 pub use structural_clauses::StructuralClauses;
 mod surface_propositions;
+mod typed_surface;
 use integer_conversions::*;
 use integer_truncation::*;
 pub use surface_propositions::SurfacePropositionMap;
+pub(crate) use typed_surface::{
+    ArithmeticKind, ArithmeticOperator, ComparisonKind, FieldConversion, LeafType, SurfaceArgument,
+    SurfaceArray, SurfaceArrayRef, SurfaceArrayRefForm, SurfaceContractFunction, SurfaceField,
+    SurfaceLetValue, SurfaceMatchArm, SurfaceProgramField, SurfaceProposition, SurfaceResource,
+    SurfaceTerm, elaborate_connectives, print_comparison,
+};
 mod printing;
 mod proof;
 pub(crate) mod pure_fact_list;
@@ -125,22 +114,21 @@ pub use crate::source::SourceContainer;
 use checking::*;
 pub(crate) use expansion::click_import_sites_in_container;
 pub use expansion::{
-    CProofClaim, ClaimExpansion, ClaimLocationError, ClaimLocationScope, ClickImportSite,
+    ClaimExpansion, ClaimLocationError, ClaimLocationScope, ClickImportSite, ContractProofClaim,
     ProofSourceIndex, SelectedTacticExpansion, SmartTacticCandidate, SmartTacticSelectionError,
-    SmartTacticSourceSite, SourceClaim, SourcePosition, c0_select_smart_tactic,
-    c0_smart_tactic_source_sites, c0_tactic_source_position, claim_at,
-    click_declaration_source_position, click_import_sites, expand_c0_claim_source,
-    expand_c0_claim_source_by_label, expand_c0_prepared_claim_source_by_label,
-    expand_c0_prepared_tactic_source_at, expand_c0_tactic_source_at, expand_c0_tactics_source_at,
+    SmartTacticSourceSite, SourceClaim, SourcePosition, c_select_smart_tactic,
+    c_smart_tactic_source_sites, c_tactic_source_position, claim_at, claim_ids,
+    claim_in_rewritten_source, claim_owners, click_declaration_source_position, click_import_sites,
+    expand_c_claim_source, expand_c_claim_source_by_label, expand_c_prepared_claim_source_by_label,
+    expand_c_prepared_tactic_source_at, expand_c_tactic_source_at, expand_c_tactics_source_at,
     expand_claim_by_label, expand_program_prepared_claim_source_by_label,
     expand_program_prepared_tactic_source_at, expand_project_claim_source_by_label,
     expand_project_tactic_source_at, expand_project_tactics_source_at, expand_tactics_source_at,
-    expand_verified_function_claim_source_by_label, map_verifying_source_paths,
-    project_select_smart_tactic, project_smart_tactic_source_sites, project_tactic_source_position,
+    expand_verified_function_claim_source_by_label, project_select_smart_tactic,
+    project_smart_tactic_source_sites, project_tactic_source_position,
     project_tactic_source_positions, select_smart_tactic, selected_c_target,
     selected_project_c_target, selected_project_thread_runtime, selected_thread_runtime,
-    smart_tactic_source_sites, tactic_source_position, tidy_expansion_closers,
-    verifying_source_paths,
+    smart_tactic_source_sites, tactic_source_position, verifying_source_paths,
 };
 use expansion::{
     ExpansionCapture, NestedTacticCapture, ProofSite, VerificationTarget, verification_target_at,
@@ -167,26 +155,29 @@ use validation::proof_theorem_definitions;
 use validation::{
     combined_click_function_definitions, combined_external_function_blocks,
     combined_predicate_definitions, combined_resource_definitions, contains_at_expression,
-    contains_old_expression, describe_c0_type, describe_resource_clause,
+    contains_old_expression, describe_interface_type, describe_resource_clause,
     proposition_contains_at_expression, proposition_contains_liveness_claim,
     proposition_contains_old_expression, proposition_contains_resource_count,
     standard_library_theorem_definitions, standard_library_theorem_index,
 };
-pub(in crate::surface) use verification::CSourceContext;
+pub(in crate::surface) use verification::ProgramSourceContext;
 pub(in crate::surface) use verification::*;
 pub use verification::{
-    C0IncrementalSelection, CProjectSummary, CProofArtifactIdentity, ProgramInputs, SorryAdmission,
-    SummarizedVerification, c0_external_dependencies, c0_function_names, c0_incremental_selection,
-    c0_prepared_external_dependencies, c0_project_function_names, parse,
-    project_selected_proof_names, project_summary, take_sorry_admissions,
-    verify_c0_prepared_project, verify_c0_prepared_sources, verify_c0_prepared_sources_functions,
-    verify_c0_project, verify_c0_sources, verify_c0_sources_at, verify_c0_sources_functions,
-    verify_click_theorems, verify_program_prepared_project, verify_project_at,
-    verify_project_functions, verify_project_theorem, verify_project_with_summary,
-    verify_sources_at, verify_standard_library, with_allow_sorry,
+    IncrementalSelection, ModelAssumption, ModelFamily, ProgramInputs, ProjectVerificationSummary,
+    ProofArtifactIdentity, SorryAdmission, SummarizedVerification, c_external_dependencies,
+    c_incremental_selection, c_prepared_external_dependencies, c_project_function_names,
+    c_source_function_names, parse, project_selected_proof_names, project_summary,
+    take_sorry_admissions, verify_c_prepared_project, verify_c_prepared_sources,
+    verify_c_prepared_sources_functions, verify_c_project, verify_c_sources, verify_c_sources_at,
+    verify_c_sources_functions, verify_click_theorems, verify_program_prepared_project,
+    verify_project_at, verify_project_functions, verify_project_theorem,
+    verify_project_with_summary, verify_sources_at, verify_standard_library, with_allow_sorry,
 };
 mod proof_trace;
-pub use proof::without_implicit_auto;
+pub use proof::{
+    check_audit_claim, without_implicit_solve, without_implicit_solve_for_claim,
+    without_proof_search, without_proof_search_for_claim,
+};
 pub use proof_trace::with_proof_trace;
 
 /// Render one accepted checked path while `with_proof_trace` is active.
@@ -198,7 +189,7 @@ pub fn accepted_proof_trace(
     target: Option<&crate::source::SourcePosition>,
 ) -> Option<String> {
     let _typed = proof_diagnostics::render::TypedNotationScope::enter();
-    let mut labels = proof_diagnostics::render::SnapshotLabels::ambient();
+    let mut labels = proof_diagnostics::render::MemoryStateLabels::ambient();
     proof_trace::render_accepted(
         &mut labels,
         tactic_location,
@@ -216,7 +207,6 @@ pub fn accepted_proof_trace(
     })
 }
 
-const POINTER_ARGUMENT_VARIABLE_BASE: u64 = 100_000;
 /// Maximum UTF-8 bytes in an ordinary verifier error message. Set
 /// `CLICK_FULL_DIAGNOSTICS=1` when an engine investigation needs unbounded
 /// internal state.
@@ -235,7 +225,6 @@ pub fn bound_diagnostic_message(message: String) -> String {
 pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "abstract",
     "address",
-    "add",
     "aligned",
     "all",
     "and",
@@ -252,16 +241,16 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "outcomes",
     "by",
     "byte_offset",
-    "c",
+    "with_address",
+    "call",
     "cases",
+    "close",
+    "deduce",
     "close_invariants",
-    "construct",
     "constructs",
     "consumes",
     "contains",
     "contract",
-    "contradiction",
-    "conclusion",
     "count",
     "decreases",
     "defined",
@@ -271,48 +260,38 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "ensuring",
     "executes",
     "entry",
-    "equal_from_bounds",
-    "less_equal_from_equal",
-    "negated_goal",
-    "divide",
     "enum",
     "enumerate",
+    "exact",
     "execute",
     "execute_until",
     "exists",
     "exit",
-    "extract",
     "fact",
     "false",
     "field",
+    "finish",
     "fold",
     "forall",
+    "fn",
     "function",
-    "gather",
-    "give",
     "have",
     "if",
     "import",
     "implies",
-    "arithmetic_certificate",
-    "peel",
-    "signed_int32",
-    "rules",
+    "program",
     "in",
     "induct",
     "initialize",
     "instantiate",
     "int32",
-    "int32_range",
     "intro",
     "invariant",
+    "known",
     "let",
-    "load_int32",
-    "load_int32_pointer",
-    "load_uint8",
-    "load_uint8_pointer",
+    "load",
     "loop",
-    "less_than_from_not_equal",
+    "maintain",
     "mark",
     "match",
     "memory",
@@ -324,38 +303,40 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "obtain",
     "of",
     "old",
-    "open",
+    "with",
     "or",
     "owns",
     "predicate",
+    "prop",
     "preserve",
-    "premise",
     "produces",
     "read",
+    "read_event",
     "requires",
     "resource",
+    "region",
     "rewrite",
-    "reverse",
-    "scale",
-    "same_object",
-    "scatter",
+    "same_allocation",
+    "little_endian",
     "separate",
-    "simp",
+    "shadowed",
+    "float32_from_bits",
+    "float64_from_bits",
     "sizeof",
+    "solve",
     "sorry",
     "spec",
     "statement",
     "step",
+    "step_until",
     "struct",
     "tactic",
-    "take",
     "target",
-    "trivial",
     "theorem",
     "then",
-    "transport",
     "uint8",
     "unfold",
+    "uninitialized",
     "using",
     "verifying",
     "viewable",
@@ -365,6 +346,18 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "witness",
     "write",
     "true",
+    "termination",
+    "termination_local",
+    "termination_strict",
+    "termination_body",
+    "termination_returns",
+    "termination_divergence",
+    "termination_callbacks",
+    "strict",
+    "normal",
+    "check_termination_local",
+    "check_termination_component",
+    "check_termination_callbacks",
 ];
 
 /// Stable identifiers for the documented Surface Click declaration,
@@ -378,6 +371,13 @@ pub const SURFACE_CLICK_FORMS: &[&str] = &[
     "any",
     "at",
     "at-expression",
+    "exact-expression",
+    "shadowed-expression",
+    "region-allocation",
+    "region-footprint",
+    "region-parameter",
+    "string-literal-reference",
+    "read-event-result",
     "auto",
     "bool",
     "by",
@@ -397,6 +397,9 @@ pub const SURFACE_CLICK_FORMS: &[&str] = &[
     "import",
     "iterated-ownership",
     "implies",
+    "lambda",
+    "lambda-application",
+    "proposition-value",
     "let-where",
     "match-expression",
     "not",
@@ -438,22 +441,282 @@ pub const SURFACE_CLICK_FORMS: &[&str] = &[
     "verifying",
     "viewable",
     "write",
+    "termination",
+    "termination-goals",
 ];
 
 /// The `click::` path of a Click library module identity:
-/// `library/c/string.click` is `click::c::string`.
+/// `library/c/string.interface.click` is `click::c::string`.
 fn library_module_path(identity: &str) -> String {
     let relative = identity
         .strip_prefix("library/")
-        .and_then(|path| path.strip_suffix(".click"))
+        .and_then(|path| {
+            path.strip_suffix(".interface.click")
+                .or_else(|| path.strip_suffix(".click"))
+        })
         .unwrap_or(identity);
     format!("click::{}", relative.replace('/', "::"))
+}
+
+/// The primitive types the Click library declares with `type`, like
+/// `uint32` is to the kernel: each has no definition, only the library's
+/// bodyless functions over it and the axioms relating them. Only a library
+/// module declares one, and only one listed here.
+pub(crate) const LIBRARY_PRIMITIVE_TYPES: &[&str] = &["Vec"];
+
+/// The name a loop's invariants and proof read its pass count by: the number
+/// of passes the loop has completed.
+pub(crate) const LOOP_ITERATIONS_NAME: &str = "iterations";
+
+/// The spelling of a loop's pass count past the loop: `loop(i).iterations`.
+pub(crate) fn loop_iterations_spelling(index: usize) -> String {
+    format!("loop({index}).{LOOP_ITERATIONS_NAME}")
+}
+
+/// The Rust accessors a proof reads a loop's iterator through, as written
+/// after `iter.`: a call such as `len()` or a public field such as `start`.
+pub(crate) const RUST_ITERATOR_ACCESSORS: [&str; 16] = [
+    "len()",
+    "count",
+    "as_slice()",
+    "as_slice().as_ptr()",
+    "start",
+    "end",
+    "start()",
+    "end()",
+    "is_empty()",
+    "v",
+    "v.len()",
+    "v.as_ptr()",
+    "rem",
+    "rem.len()",
+    "rem.as_ptr()",
+    "chunk_size",
+];
+
+/// The accessors of an iterator of `kind`, which are Rust's own:
+/// `ExactSizeIterator::len`, `slice::Iter::as_slice`, a `Range`'s `start`
+/// and `end` fields, a `RangeInclusive`'s `start()`, `end()`, and `is_empty()`, and a
+/// `ChunksExact`'s fields `v`, `rem` and `chunk_size`.
+pub(crate) fn rust_iterator_accessors(
+    kind: crate::languages::interface::RustIteratorKind,
+) -> &'static [&'static str] {
+    match kind {
+        crate::languages::interface::RustIteratorKind::Slice => {
+            &["len()", "as_slice()", "as_slice().as_ptr()"]
+        }
+        crate::languages::interface::RustIteratorKind::Enumerate => {
+            &["len()", "as_slice()", "as_slice().as_ptr()", "count"]
+        }
+        crate::languages::interface::RustIteratorKind::Range => &["start", "end", "len()"],
+        crate::languages::interface::RustIteratorKind::RangeInclusive => {
+            &["start()", "end()", "is_empty()"]
+        }
+        // A crate's own iterator is a struct the program holds: a proof
+        // reads its fields through the local, `iter.n`.
+        crate::languages::interface::RustIteratorKind::User => &[],
+        crate::languages::interface::RustIteratorKind::Chunks => &[
+            "v",
+            "v.len()",
+            "v.as_ptr()",
+            "rem",
+            "rem.len()",
+            "rem.as_ptr()",
+            "chunk_size",
+            "len()",
+        ],
+    }
+}
+
+/// `iter.<accessor>` of `iterator`, read from the state the importer keeps
+/// for it. `iter.as_slice()` is a slice, as a slice parameter is.
+pub(crate) fn rust_iterator_method(
+    iterator: &crate::languages::interface::RustLoopIterator,
+    accessor: &str,
+) -> Result<SyntaxTerm, String> {
+    use crate::languages::interface::RustIteratorKind as K;
+    let expression = match (iterator.kind, accessor) {
+        // A slice iterator is the slice it still covers, one wide value
+        // (`design/rust-slice-values.md`, step 4b): `iter.as_slice()` is
+        // that slice, `iter.as_slice().as_ptr()` its data pointer and
+        // `iter.len()` its length. An enumeration also counts what it has
+        // yielded.
+        (K::Slice | K::Enumerate, "len()" | "as_slice()" | "as_slice().as_ptr()") => {
+            let fields = iterator
+                .slice_fields
+                .as_ref()
+                .ok_or("missing slice iterator fields")?;
+            let slice = ProgramExpression::Variable(fields.slice.clone());
+            match accessor {
+                "len()" => ProgramExpression::SliceLength(Box::new(slice)),
+                "as_slice()" => slice,
+                _ => ProgramExpression::SliceData(Box::new(slice)),
+            }
+        }
+        (K::Enumerate, "count") => ProgramExpression::Variable(
+            iterator
+                .count_binding
+                .clone()
+                .ok_or("missing count binding for enumerated iterator")?,
+        ),
+        (K::Range, "start" | "end" | "len()")
+        | (K::RangeInclusive, "start()" | "end()" | "is_empty()") => {
+            let [start, end] = iterator
+                .range_bounds
+                .clone()
+                .ok_or("missing range bounds")?
+                .map(ProgramExpression::Variable);
+            match accessor {
+                "start" | "start()" => start,
+                "end" | "end()" => end,
+                "len()" => ProgramExpression::Subtract(Box::new(end), Box::new(start)),
+                _ => {
+                    return proposition_bool_value(SyntaxProposition::Comparison {
+                        left: SyntaxTerm::ProgramExpression(start),
+                        operator: ComparisonOperator::GreaterThan,
+                        right: SyntaxTerm::ProgramExpression(end),
+                    });
+                }
+            }
+        }
+        // A slice field is one wide value, as a slice parameter is
+        // (`design/rust-slice-values.md`, step 4c): `iter.v` is the slice,
+        // `iter.v.as_ptr()` its data pointer and `iter.v.len()` its length.
+        (
+            K::Chunks,
+            "v" | "v.len()" | "v.as_ptr()" | "rem" | "rem.len()" | "rem.as_ptr()" | "chunk_size"
+            | "len()",
+        ) => {
+            let fields = iterator
+                .chunk_fields
+                .as_ref()
+                .ok_or("missing chunk iterator fields")?;
+            let (field, component) = accessor.split_once('.').unwrap_or((accessor, ""));
+            let slice = match field {
+                "v" | "len()" => &fields.remaining,
+                "rem" => &fields.remainder,
+                _ => &fields.size,
+            };
+            let slice = ProgramExpression::Variable(slice.clone());
+            match (accessor, component) {
+                ("len()", _) => ProgramExpression::Divide(
+                    Box::new(ProgramExpression::SliceLength(Box::new(slice))),
+                    Box::new(ProgramExpression::Variable(fields.size.clone())),
+                ),
+                (_, "len()") => ProgramExpression::SliceLength(Box::new(slice)),
+                (_, "as_ptr()") => ProgramExpression::SliceData(Box::new(slice)),
+                _ => slice,
+            }
+        }
+        _ => {
+            return Err(format!(
+                "`iter.{accessor}` is not an accessor of this loop's {} iterator{}",
+                match iterator.kind {
+                    K::Slice => "slice",
+                    K::Enumerate => "enumerated",
+                    K::Range => "range",
+                    K::RangeInclusive => "inclusive range",
+                    K::User => "crate",
+                    K::Chunks => "`chunks_exact`",
+                },
+                match rust_iterator_accessors(iterator.kind) {
+                    [] => " (it has none yet)".to_string(),
+                    accessors => format!(
+                        "; it has {}",
+                        accessors
+                            .iter()
+                            .map(|accessor| format!("`iter.{accessor}`"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                }
+            ));
+        }
+    };
+    Ok(SyntaxTerm::ProgramExpression(expression))
+}
+
+/// The Rust spelling of the importer's iterator state variable `name` in a
+/// function whose loops advance `iterators`: `loop(i).iter.len()` for loop
+/// `i`'s remaining length, `loop(i).iter.as_slice()` for its slice, and
+/// bare `iter.len()` for the iterator of `current`, the loop whose phases
+/// are being checked.
+pub(crate) fn rust_iterator_spelling(
+    iterators: &[Option<crate::languages::interface::RustLoopIterator>],
+    current: Option<usize>,
+    name: &crate::kernel::BindingName,
+) -> Option<String> {
+    let variable = SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.clone()));
+    let accessor_of = |iterator: &crate::languages::interface::RustLoopIterator| {
+        rust_iterator_accessors(iterator.kind)
+            .iter()
+            .find(|accessor| {
+                rust_iterator_method(iterator, accessor).ok().as_ref() == Some(&variable)
+            })
+    };
+    if let Some(index) = current
+        && let Some(Some(iterator)) = iterators.get(index)
+        && let Some(accessor) = accessor_of(iterator)
+    {
+        return Some(format!("iter.{accessor}"));
+    }
+    iterators.iter().enumerate().find_map(|(index, iterator)| {
+        let accessor = accessor_of(iterator.as_ref()?)?;
+        Some(format!("loop({index}).iter.{accessor}"))
+    })
+}
+
+/// The proof names a loop's iterator gives inside loop `loop_index` of the
+/// Rust function `signature`: `iter.len()` and `iter.as_slice()`, when that
+/// loop advances one.
+pub(crate) fn loop_iterator_bindings(
+    signature: &FunctionSignature,
+    loop_index: usize,
+) -> Vec<(String, SyntaxTerm)> {
+    let Some(iterator) = signature
+        .rust_loop_iterators()
+        .get(loop_index)
+        .cloned()
+        .flatten()
+    else {
+        return Vec::new();
+    };
+    rust_iterator_accessors(iterator.kind)
+        .iter()
+        .filter_map(|accessor| {
+            Some((
+                format!("iter.{accessor}"),
+                rust_iterator_method(&iterator, accessor).ok()?,
+            ))
+        })
+        .collect()
+}
+
+/// Whether a bare `name` is a Click value, `result` or a loop's
+/// `iterations`, so a program binding of that name is written `program::name`.
+pub(crate) fn is_click_value_name(name: impl Into<crate::kernel::BindingName>) -> bool {
+    let name = name.into();
+    let Some(name) = name.named() else {
+        return false;
+    };
+    name == "result" || name == LOOP_ITERATIONS_NAME
+}
+
+/// Whether `name` is a loop's pass count as the parser spells it.
+pub(crate) fn is_loop_iterations_spelling(name: &str) -> bool {
+    name.strip_prefix("loop(")
+        .and_then(|rest| rest.strip_suffix(").iterations"))
+        .is_some_and(|index| !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 /// The Click library modules loaded implicitly with every sidecar, as
 /// `(identity, source)` pairs in declaration order. Each module is parsed
 /// with the declarations of the modules before it.
 const CLICK_LIBRARY_MODULES: &[(&str, &str)] = &[
+    (
+        "library/separation.click",
+        include_str!("../library/separation.click"),
+    ),
     (
         "library/primitives.click",
         include_str!("../library/primitives.click"),
@@ -465,8 +728,8 @@ const CLICK_LIBRARY_MODULES: &[(&str, &str)] = &[
         include_str!("../library/option.click"),
     ),
     (
-        "library/machine_integer.click",
-        include_str!("../library/machine_integer.click"),
+        "library/result.click",
+        include_str!("../library/result.click"),
     ),
     (
         "library/permutation.click",
@@ -476,22 +739,105 @@ const CLICK_LIBRARY_MODULES: &[(&str, &str)] = &[
         "library/bytes.click",
         include_str!("../library/bytes.click"),
     ),
-    ("library/cstr.click", include_str!("../library/cstr.click")),
-    (
-        "library/c/builtins.click",
-        include_str!("../library/c/builtins.click"),
-    ),
-    (
-        "library/c/string.click",
-        include_str!("../library/c/string.click"),
-    ),
     (
         "library/integer.click",
         include_str!("../library/integer.click"),
     ),
     (
-        "library/format.click",
-        include_str!("../library/format.click"),
+        "library/float_order.click",
+        include_str!("../library/float_order.click"),
+    ),
+    (
+        "library/c/string.interface.click",
+        include_str!("../library/c/string.interface.click"),
+    ),
+    (
+        "library/c/errno.interface.click",
+        include_str!("../library/c/errno.interface.click"),
+    ),
+    (
+        "library/c/assert.interface.click",
+        include_str!("../library/c/assert.interface.click"),
+    ),
+    (
+        "library/c/math.interface.click",
+        include_str!("../library/c/math.interface.click"),
+    ),
+    (
+        "library/c/stdarg.click",
+        include_str!("../library/c/stdarg.click"),
+    ),
+    (
+        "library/c/stdio.click",
+        include_str!("../library/c/stdio.click"),
+    ),
+    (
+        "library/cpp/vector_state.click",
+        include_str!("../library/cpp/vector_state.click"),
+    ),
+    (
+        "library/cpp/span_state.click",
+        include_str!("../library/cpp/span_state.click"),
+    ),
+    (
+        "library/rust/i8.click",
+        include_str!("../library/rust/i8.click"),
+    ),
+    (
+        "library/rust/i16.click",
+        include_str!("../library/rust/i16.click"),
+    ),
+    (
+        "library/rust/i32.click",
+        include_str!("../library/rust/i32.click"),
+    ),
+    (
+        "library/rust/i64.click",
+        include_str!("../library/rust/i64.click"),
+    ),
+    (
+        "library/rust/isize.click",
+        include_str!("../library/rust/isize.click"),
+    ),
+    (
+        "library/rust/u8.click",
+        include_str!("../library/rust/u8.click"),
+    ),
+    (
+        "library/rust/u16.click",
+        include_str!("../library/rust/u16.click"),
+    ),
+    (
+        "library/rust/u32.click",
+        include_str!("../library/rust/u32.click"),
+    ),
+    (
+        "library/rust/u64.click",
+        include_str!("../library/rust/u64.click"),
+    ),
+    (
+        "library/rust/usize.click",
+        include_str!("../library/rust/usize.click"),
+    ),
+    (
+        "library/rust/option.click",
+        include_str!("../library/rust/option.click"),
+    ),
+    (
+        "library/rust/result.click",
+        include_str!("../library/rust/result.click"),
+    ),
+    (
+        "library/rust/vec.click",
+        include_str!("../library/rust/vec.click"),
+    ),
+    (
+        "library/rust/slice.click",
+        include_str!("../library/rust/slice.click"),
+    ),
+    (
+        "library/rust/str.click",
+        include_str!("../library/rust/str.click"),
     ),
 ];
 
@@ -510,36 +856,41 @@ fn check_verification_deadline() -> Result<(), ClickError> {
     }
 }
 
-/// A callee's execution name as its sidecar spells it: a
-/// translation-unit-local function's `#inline:` or `#file-static:` suffix
-/// removed.
-pub(in crate::surface) fn call_source_spelling(callee: &str) -> &str {
-    ["#inline:", "#file-static:"]
-        .iter()
-        .find_map(|suffix| callee.split_once(suffix).map(|(source, _)| source))
-        .unwrap_or(callee)
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+struct ReferenceBindingContracts {
+    conversions: std::sync::Arc<BTreeSet<crate::kernel::CppObjectConversion>>,
+    rust_conversions: std::sync::Arc<BTreeSet<crate::kernel::RustObjectConversion>>,
+    written: BTreeMap<crate::kernel::ReferenceBindingContract, FunctionBlock>,
+}
+
+/// The resolved implementation whose model translates an inherited interface.
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+struct OverrideImplementation(String);
+
+impl std::borrow::Borrow<str> for OverrideImplementation {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ClickFile {
+    /// Physical struct strides retained for generic theorem instantiation.
+    struct_sizes: std::sync::Arc<BTreeMap<String, u32>>,
     /// Unique source spelling to C execution identity, shared by specification lowering.
-    c_function_names: std::sync::Arc<BTreeMap<String, String>>,
+    program_function_names: std::sync::Arc<BTreeMap<String, String>>,
     imports: Vec<ImportDeclaration>,
     /// Click library modules this file imports with `import click::...;`, as
     /// their `library/` identities, once each in source order.
     library_imports: Vec<String>,
     verifying_sources: Vec<String>,
+    c_library_values: BTreeMap<String, CLibraryValue>,
     /// The C implementation target this file selects with a `target`
     /// directive. `None` selects the default target.
     c_target: Option<crate::languages::c::target::CTarget>,
     /// Explicit trusted thread-runtime profile. Absent means ordinary C
     /// verification grants no create/join semantics.
     thread_runtime: crate::languages::c::thread_runtime::CThreadRuntime,
-    /// Whether this file opts into Integer-default specification
-    /// arithmetic with `arithmetic "integer";`, the migration switch for
-    /// `roadmap/standard-library.md`. Removed once every file uses the new
-    /// default.
-    integer_arithmetic: bool,
     algebraic_type_definitions: Vec<AlgebraicTypeDefinition>,
     predicate_definitions: Vec<PredicateDefinition>,
     click_function_definitions: Vec<ClickFunctionDefinition>,
@@ -547,6 +898,11 @@ pub struct ClickFile {
     theorem_definitions: Vec<TheoremDefinition>,
     contract_definitions: Vec<ContractDefinition>,
     function_blocks: Vec<FunctionBlock>,
+    cpp_virtual_interfaces: BTreeMap<String, FunctionBlock>,
+    override_contracts: BTreeMap<OverrideImplementation, ContractDefinition>,
+    binding_contracts: ReferenceBindingContracts,
+    termination_proof: Option<Vec<ProofTactic>>,
+    termination_span: Option<(crate::source::SourcePosition, crate::source::SourcePosition)>,
     /// User-defined tactics: contracts over the proof state, each proved once
     /// and then applied as one simple step.
     tactic_definitions: Vec<TacticDefinition>,
@@ -564,6 +920,25 @@ pub struct ClickFile {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+struct CLibraryValue {
+    interface_type: InterfaceType,
+    struct_name: Option<String>,
+    pointee_constant: bool,
+    linked_value: Option<ProgramValue>,
+}
+
+impl CLibraryValue {
+    fn matches_global(&self, global: &crate::languages::c::syntax::CGlobal) -> bool {
+        global.interface_type() == self.interface_type
+            && global.struct_name() == self.struct_name.as_deref()
+            && global.pointee_is_constant() == self.pointee_constant
+            && global.is_constant()
+            && !global.is_volatile()
+            && !global.pointee_is_volatile()
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ImportDeclaration {
     path: String,
     position: crate::source::SourcePosition,
@@ -577,7 +952,8 @@ enum DeclarationIdentity {
     Resource(String),
     Theorem(String),
     Contract(String),
-    CFunction(String),
+    ProgramFunction(String),
+    CLibraryValue(String),
     Tactic(String),
 }
 
@@ -590,7 +966,8 @@ impl std::fmt::Display for DeclarationIdentity {
             Self::Resource(name) => ("resource", name),
             Self::Theorem(name) => ("theorem", name),
             Self::Contract(name) => ("contract", name),
-            Self::CFunction(name) => ("C function", name),
+            Self::ProgramFunction(name) => ("C function", name),
+            Self::CLibraryValue(name) => ("C library value", name),
             Self::Tactic(name) => ("tactic", name),
         };
         write!(f, "{kind} `{name}`")
@@ -746,6 +1123,13 @@ pub struct AlgebraicTypeDefinition {
     name: String,
     type_parameters: Vec<String>,
     variants: Vec<AlgebraicVariantDefinition>,
+    /// A Click library primitive type, `type Vec<T>;`: no constructors, no
+    /// `match` and no induction. The kernel reads each instance as a distinct
+    /// rigid type, so nothing follows from its having no written variants.
+    primitive: bool,
+    /// For a C or Rust struct's value type, its field names, for printing a
+    /// value back (`struct_values`).
+    struct_value: Option<struct_values::StructValue>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -757,6 +1141,10 @@ pub struct AlgebraicVariantDefinition {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AlgebraicFieldType {
     Parameter(String),
+    /// A pointer to the type parameter's values, `T*`: at an instance, the
+    /// pointer type of `T`'s C representation, as a generic function's `T*`
+    /// parameter is. A slice's data is one.
+    ParameterPointer(String),
     Integer,
     /// A C value type. `struct_name` is the pointee's struct tag when the
     /// field is declared `struct tag*`; every C pointer shares one kernel
@@ -769,7 +1157,7 @@ pub enum AlgebraicFieldType {
     /// field carries it, so a pointer read from a model keeps its
     /// strict-aliasing and loop object-class checks.
     C {
-        c_type: C0Type,
+        interface_type: InterfaceType,
         struct_name: Option<String>,
         object_class: Option<crate::kernel::effective_type::CAccessClass>,
     },
@@ -785,10 +1173,10 @@ impl AlgebraicFieldType {
     pub fn struct_pointer_name(&self) -> Option<&str> {
         match self {
             Self::C {
-                c_type,
+                interface_type,
                 struct_name,
                 ..
-            } if c_type.is_pointer() => struct_name.as_deref(),
+            } if interface_type.is_pointer() => struct_name.as_deref(),
             _ => None,
         }
     }
@@ -797,12 +1185,13 @@ impl AlgebraicFieldType {
     pub fn describe(&self) -> String {
         match self {
             Self::Parameter(name) => name.clone(),
+            Self::ParameterPointer(name) => format!("{name}*"),
             Self::Integer => "Integer".to_string(),
             Self::C {
                 struct_name: Some(name),
                 ..
             } => format!("struct {name}*"),
-            Self::C { c_type, .. } => describe_c0_type(*c_type),
+            Self::C { interface_type, .. } => describe_interface_type(*interface_type),
             Self::Algebraic { name, .. } => name.clone(),
         }
     }
@@ -812,30 +1201,49 @@ impl AlgebraicFieldType {
 /// of Click types; specification-only algebraic datatypes are another.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub enum ClickType {
+    /// A specification-only resource descriptor; it carries no ownership.
+    Resource,
     /// A declaration-scoped type parameter. Generic logical declarations are
     /// instantiated to concrete types at applications, or rigid arbitrary
     /// types when checking theorem declarations, before crossing into Kernel Click.
     Parameter(String),
-    C(C0Type),
+    Program(InterfaceType),
     /// A C pointer type whose generic payload retains its declared struct.
     CObjectPointer {
-        c_type: C0Type,
+        interface_type: InterfaceType,
         struct_name: String,
     },
     /// An exact, specification-only signed integer with no C representation.
     Integer,
+    /// A specification proposition, distinct from a C Bool value.
+    Proposition,
     Algebraic(AlgebraicTypeApplication),
+    /// A pure specification function; never a C function pointer.
+    Function {
+        parameters: Vec<ClickType>,
+        result: Box<ClickType>,
+    },
 }
 
 impl ClickType {
-    pub fn c_type(&self) -> Option<C0Type> {
+    pub fn interface_type(&self) -> Option<InterfaceType> {
         match self {
+            Self::Resource => None,
             Self::Parameter(_) => None,
-            Self::C(c_type) | Self::CObjectPointer { c_type, .. } => Some(*c_type),
-            Self::Integer => None,
-            Self::Algebraic(_) => None,
+            Self::Program(interface_type) | Self::CObjectPointer { interface_type, .. } => {
+                Some(*interface_type)
+            }
+            Self::Integer | Self::Proposition => None,
+            Self::Algebraic(_) | Self::Function { .. } => None,
         }
     }
+}
+
+/// Whether a C value of type `name` is a spec value: a Rust enum's, or a
+/// library primitive type's, a Rust `Vec<u32>`, rather than an abstract
+/// type parameter's.
+pub(in crate::surface) fn holds_spec_value(name: crate::kernel::TypeParameterName) -> bool {
+    name.is_enum() || generics::primitive_instance_of(name.name()).is_some()
 }
 
 impl AlgebraicTypeApplication {
@@ -865,11 +1273,19 @@ pub struct AlgebraicTypeApplication {
 }
 
 impl AlgebraicTypeApplication {
-    /// The `spec enum` a C value of `c_type` holds, when it holds a Rust
+    /// The `spec enum` a C value of `interface_type` holds, when it holds a Rust
     /// enum's: an enum parameter or result is that enum's value.
-    pub(in crate::surface) fn of_enum_c_type(c_type: C0Type) -> Option<Self> {
-        match c_type {
-            C0Type::Parameter(enum_type) if enum_type.is_enum() => Some(Self {
+    pub(in crate::surface) fn of_enum_interface_type(
+        interface_type: InterfaceType,
+    ) -> Option<Self> {
+        // A Rust `Vec<u32>` is the library's primitive `Vec<uint32>`.
+        if let Some(ClickType::Algebraic(application)) =
+            generics::primitive_instance_value_type(&ClickType::Program(interface_type))
+        {
+            return Some(application);
+        }
+        match interface_type {
+            InterfaceType::Parameter(enum_type) if enum_type.is_enum() => Some(Self {
                 rigid: false,
                 name: enum_type.name().to_string(),
                 arguments: enum_type
@@ -877,9 +1293,24 @@ impl AlgebraicTypeApplication {
                     .arguments
                     .iter()
                     .map(|argument| match argument {
-                        crate::kernel::AlgebraicValueType::C(c_type) => Some(ClickType::C(
-                            crate::surface::generics::c0_type_from_kernel(*c_type),
-                        )),
+                        crate::kernel::AlgebraicValueType::Program(interface_type) => {
+                            Some(ClickType::Program(
+                                crate::surface::generics::interface_type_from_program_type(
+                                    *interface_type,
+                                ),
+                            ))
+                        }
+                        // A crate enum payload, `Result<u32, ParseError>`'s
+                        // error, is that enum's `spec enum`.
+                        crate::kernel::AlgebraicValueType::Algebraic { name, arguments }
+                            if arguments.is_empty() =>
+                        {
+                            Some(ClickType::Algebraic(Self {
+                                rigid: false,
+                                name: name.clone(),
+                                arguments: Vec::new(),
+                            }))
+                        }
                         _ => None,
                     })
                     .collect::<Option<Vec<_>>>()?,
@@ -893,8 +1324,8 @@ impl AlgebraicTypeApplication {
 pub struct AlgebraicMatchArm {
     type_name: String,
     variant: String,
-    bindings: Vec<String>,
-    body: ContractExpression,
+    bindings: Vec<SurfaceBinder>,
+    body: SyntaxTerm,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -902,7 +1333,7 @@ pub struct PredicateDefinition {
     name: String,
     type_parameters: Vec<String>,
     parameters: Vec<FunctionParameter>,
-    body: ClickProposition,
+    body: SyntaxProposition,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -915,8 +1346,11 @@ pub struct ClickFunctionDefinition {
     /// declared return type as a C function's declaration gives it
     /// (`design/effective-types.md`).
     return_object_class: Option<crate::kernel::effective_type::CAccessClass>,
-    decreases: Option<ContractExpression>,
-    body: ContractExpression,
+    decreases: Option<SyntaxTerm>,
+    /// `None` for a library primitive operation, `function len<T>(v:
+    /// Vec<T>) -> uint64;`: an uninterpreted function, known only through
+    /// the library's axioms. Only library modules declare one.
+    body: Option<SyntaxTerm>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -941,9 +1375,9 @@ pub struct CompositeResourceBody {
     children: Vec<ResourceChildBody>,
     fields: Vec<ResourceFieldDefinition>,
     matched: Option<ResourceMatchBody>,
-    condition: Option<ClickProposition>,
+    condition: Option<SyntaxProposition>,
     contains: Vec<ResourceClause>,
-    facts: Vec<ClickProposition>,
+    facts: Vec<SyntaxProposition>,
     /// Existential witnesses (`let next: struct node* where P;`). The
     /// `where` proposition is also one of `facts`; the witness name is in
     /// scope for every later clause of the body.
@@ -958,9 +1392,9 @@ pub struct ResourceChildBody {
     /// parameters and fields are what the child's arguments and field
     /// equations are checked against.
     resource: String,
-    identity: Variable,
-    arguments: Vec<ContractExpression>,
-    field_bindings: Vec<crate::kernel::CResourceChildField>,
+    identity: crate::kernel::InstanceId,
+    arguments: Vec<SyntaxTerm>,
+    field_bindings: Vec<crate::kernel::ResourceChildField>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -996,7 +1430,7 @@ impl ResourceFieldDefinition {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResourceWitness {
     name: String,
-    c_type: C0Type,
+    interface_type: InterfaceType,
 }
 
 impl ResourceWitness {
@@ -1004,13 +1438,25 @@ impl ResourceWitness {
         &self.name
     }
 
-    pub fn c_type(&self) -> C0Type {
-        self.c_type
+    pub fn interface_type(&self) -> InterfaceType {
+        self.interface_type
     }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TheoremKind {
+    Proved,
+    /// A built-in axiom about the library's primitive operations.
+    Axiom,
+    /// A claim published by a library for its callers to assume.
+    InterfaceExport,
 }
 
 #[derive(Debug, Eq, PartialEq)]
 pub struct TheoremDefinition {
+    kind: TheoremKind,
+    /// `T*` supplies a declared element type, not original-object provenance.
+    generic_pointer_parameters: BTreeSet<String>,
     /// Where the parser read this theorem's clauses.
     body: parser::DeclarationBody,
     name: String,
@@ -1019,10 +1465,9 @@ pub struct TheoremDefinition {
     executes: Option<TheoremExecution>,
     requires: Vec<Requirement>,
     ensures: Vec<EnsureClause>,
-    /// For each entry of `ensures`, the written clause it names in claim
-    /// labels: its kind and its position among the theorem's clauses of
-    /// that kind. Empty when the theorem was built without a source.
-    ensure_claim_ids: Vec<claim_labels::ClaimClauseId>,
+    /// For each entry of `ensures`, the written clause it came from. Empty
+    /// when the theorem was built without a source.
+    ensure_source_clauses: Vec<usize>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1098,7 +1543,7 @@ pub struct ContractResourceArgument {
     /// The caller's instance name.
     name: String,
     resource_name: String,
-    identity: Variable,
+    identity: InstanceId,
 }
 
 /// One entry of a call step's binder map: a binder the callee declared, and
@@ -1108,20 +1553,16 @@ pub struct ContractResourceArgument {
 pub struct CallBinderBinding {
     /// The callee's binder name, written on the left of the map entry.
     binder: String,
-    /// The identity the callee's own contract gave that binder.
-    binder_identity: Variable,
-    /// The caller's instance name.
+    /// The binder number the callee's own contract gave that binder.
+    binder_identity: crate::kernel::ResourceBinder,
+    /// The caller's resource name.
     instance: String,
-    /// The caller's instance identity.
-    identity: Variable,
+    /// The binder number of the caller's resource; the callee's clause for
+    /// `binder` says whether it names an instance or a mutex authority.
+    identity: crate::kernel::ResourceBinder,
     /// The resource a produced instance is, from the callee's contract;
     /// `None` for an instance the caller supplies.
     family: Option<String>,
-    /// For an instance a `step(callee, { ... })` produces, the proof-local
-    /// names its resource arguments read, `name.parameter` for each of the
-    /// callee's parameters in order: the step binds each to the frontier
-    /// call's argument.
-    call_arguments: Vec<String>,
 }
 
 impl CallBinderBinding {
@@ -1133,20 +1574,29 @@ impl CallBinderBinding {
         &self.instance
     }
 
-    pub(crate) fn binder_identity(&self) -> Variable {
+    pub(crate) fn binder_identity(&self) -> crate::kernel::ResourceBinder {
         self.binder_identity
     }
 
-    pub(crate) fn identity(&self) -> Variable {
+    pub(crate) fn identity(&self) -> crate::kernel::ResourceBinder {
         self.identity
+    }
+
+    pub(crate) fn resolve_identity(
+        &self,
+        state: &ExecutionState,
+    ) -> Option<crate::kernel::ResourceBinder> {
+        let Some((_, path)) = self.instance.split_once('.') else {
+            return Some(self.identity);
+        };
+        let path = path.split('.').map(str::to_owned).collect::<Vec<_>>();
+        state
+            .resource_instance_at_path(self.identity.instance()?, &path)
+            .map(|instance| crate::kernel::ResourceBinder::Instance(instance.identity()))
     }
 
     pub(crate) fn family(&self) -> Option<&str> {
         self.family.as_deref()
-    }
-
-    pub(crate) fn call_arguments(&self) -> &[String] {
-        &self.call_arguments
     }
 }
 
@@ -1161,19 +1611,23 @@ impl CallBinderBinding {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CallBinderTransport {
     callee: String,
+    /// The source spelling of a qualified callee, for diagnostics and replay.
+    source_callee: Option<String>,
+    /// The written source region when the proof steps a reference binding.
+    source_binding: Option<CodeRegionRef>,
     /// Select this named interface at the current C call; arguments come from C.
     named_contract: bool,
     /// `step(callee, { ... })`: the step names its C function, and the call's
     /// arguments are the call at the frontier, which must call `callee`.
     frontier: bool,
-    arguments: Vec<ContractExpression>,
+    arguments: Vec<SyntaxTerm>,
     binders: Vec<CallBinderBinding>,
     produced: Vec<CallBinderBinding>,
     /// Runtime binders that name a resource type, with the type written.
     type_arguments: Vec<(String, Variable, ResourceClause)>,
     /// The values the call map gives the callee's `let` value parameters,
     /// `{ n: k }`, each with the parameter it names.
-    value_arguments: Vec<(String, ContractExpression)>,
+    value_arguments: Vec<(String, SyntaxTerm)>,
     result: Option<String>,
 }
 
@@ -1210,7 +1664,7 @@ impl CallBinderTransport {
         Ok(self)
     }
 
-    pub fn value_arguments(&self) -> &[(String, ContractExpression)] {
+    pub fn value_arguments(&self) -> &[(String, SyntaxTerm)] {
         &self.value_arguments
     }
 
@@ -1232,7 +1686,7 @@ impl CallBinderTransport {
             .collect()
     }
 
-    pub fn arguments(&self) -> &[ContractExpression] {
+    pub fn arguments(&self) -> &[SyntaxTerm] {
         &self.arguments
     }
 
@@ -1302,16 +1756,20 @@ impl std::fmt::Display for CallBinderTransport {
             }
             write!(f, " }} = ")?;
         }
-        if self.named_contract {
-            let entries = self.map_entries();
-            return write!(f, "step({}, {{ {} }})", self.callee, entries.join(", "));
-        }
-        if self.frontier {
+        if self.named_contract || self.frontier {
+            let target = self
+                .source_binding
+                .as_ref()
+                .map(diagnostics::describe_code_region_ref);
+            let callee = target
+                .as_deref()
+                .or(self.source_callee.as_deref())
+                .unwrap_or(&self.callee);
             let entries = self.map_entries();
             return if entries.is_empty() {
-                write!(f, "step({}, {{}})", self.callee)
+                write!(f, "step({})", callee)
             } else {
-                write!(f, "step({}, {{ {} }})", self.callee, entries.join(", "))
+                write!(f, "step({}, {{ {} }})", callee, entries.join(", "))
             };
         }
         write!(f, "step({}(", self.callee)?;
@@ -1322,9 +1780,7 @@ impl std::fmt::Display for CallBinderTransport {
             write!(f, "{}", diagnostics::describe_contract_expression(argument))?;
         }
         write!(f, ")")?;
-        // A call step always prints its map, so it never reads as a
-        // named-contract step. A call that lends no instance keeps its empty
-        // map.
+        // An application with written arguments retains its legacy form.
         let entries = self.map_entries();
         if entries.is_empty() {
             write!(f, ", {{}}")?;
@@ -1369,9 +1825,31 @@ impl std::fmt::Display for ContractApplication {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ClickFunctionType {
+    value_parameter: bool,
     type_parameters: Vec<String>,
-    parameters: Vec<FunctionParameter>,
+    parameters: Vec<ClickFunctionParameterType>,
     return_type: ClickType,
+}
+
+/// Type-checking a call only needs the type at each parameter position.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct ClickFunctionParameterType {
+    click_type: ClickType,
+    /// Nominal C object information used in generic argument inference.
+    object_pointer_type: Option<ClickType>,
+}
+
+impl ClickFunctionParameterType {
+    fn click_type(&self) -> &ClickType {
+        &self.click_type
+    }
+
+    fn click_type_with_object_class(&self) -> ClickType {
+        self.object_pointer_type
+            .as_ref()
+            .unwrap_or(&self.click_type)
+            .clone()
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1379,7 +1857,10 @@ pub struct FunctionBlock {
     /// Where the parser read this block's clauses.
     body: parser::DeclarationBody,
     /// C objects visible in this declaration, supplied by the source frontend.
-    c_object_names: std::sync::Arc<BTreeSet<String>>,
+    program_object_names: std::sync::Arc<BTreeSet<String>>,
+    /// The block-scope locals among those objects, which exist only while
+    /// the body runs.
+    local_object_names: std::sync::Arc<BTreeSet<String>>,
     signature: FunctionSignature,
     external: bool,
     /// Internal source grouping for an `executes` theorem's call and return.
@@ -1390,6 +1871,9 @@ pub struct FunctionBlock {
     /// procedure writes nothing, so an application leaves memory unchanged.
     tactic_procedure: bool,
     requires: Vec<Requirement>,
+    /// Unambiguous written calls naming unnamed inputs at function entry.
+    unnamed_entry_resource_calls:
+        Option<std::sync::Arc<BTreeMap<crate::kernel::InstanceId, String>>>,
     /// For each entry of `requires`, the 0-based index of the clause the
     /// author wrote it in. An aggregate clause (an embedded struct field)
     /// is flattened into one requirement per segment while parsing; this is
@@ -1397,7 +1881,7 @@ pub struct FunctionBlock {
     /// Empty when the block was built without a source (tests), in which
     /// case each requirement counts as its own clause.
     requirement_source_clauses: Vec<usize>,
-    decreases: Option<CFunctionDecrease>,
+    decreases: Option<FunctionDecrease>,
     /// The other members of this function's recursive C component, supplied
     /// by the source frontend; empty outside a component of two or more.
     recursion_peers: Vec<String>,
@@ -1407,12 +1891,6 @@ pub struct FunctionBlock {
     exceptional_ensures: Vec<EnsureClause>,
     /// As `requirement_source_clauses`, for `ensures`.
     ensure_source_clauses: Vec<usize>,
-    /// For each entry of `ensures`, the written clause it names in claim
-    /// labels: its kind (`ensures`, `owns`, or `produces`) and its position
-    /// among the block's clauses of that kind. Members of a flattened
-    /// aggregate clause share their clause's id. Empty when the block was
-    /// built without a source; labels then read the kind off each clause.
-    ensure_claim_ids: Vec<claim_labels::ClaimClauseId>,
     /// Shared: every frontier `loop` binds its clause into a copy of this
     /// block, and the grouped proof is the whole claim's script.
     grouped_proof: Option<std::sync::Arc<SourceProof>>,
@@ -1424,7 +1902,7 @@ pub struct FunctionBlock {
     /// The scalar fields of each struct parameter's layout, and of each
     /// local struct pointer's, by name. Printing only: `click expand` writes a read at a field's
     /// offset as the field place.
-    parameter_field_places: BTreeMap<String, Vec<FieldPlace>>,
+    parameter_field_places: BTreeMap<crate::kernel::BindingName, Vec<FieldPlace>>,
     /// The scalar fields of each struct those places point to, by struct
     /// name, transitively. Printing only, as above.
     pointee_field_places: BTreeMap<String, Vec<FieldPlace>>,
@@ -1433,6 +1911,9 @@ pub struct FunctionBlock {
     /// parameters: a call supplies them from the instance a clause selects
     /// or the call map names, and the body is proved for every value.
     witness_count: usize,
+    /// The block's `allocates(result, n)`: the returned allocation is one
+    /// the call creates, a block no earlier pointer reaches.
+    allocates_result: bool,
 }
 
 /// Turns the source clause of each flattened clause into its position among
@@ -1464,17 +1945,17 @@ fn source_positions(sources: impl Iterator<Item = Option<usize>>) -> Vec<(usize,
 ///
 /// Decision D6: the clause is one expression, and functions and resources
 /// share one namespace, so the parser cannot tell which kind of measure it
-/// read. It stores [`CFunctionDecrease::Unresolved`], and declared-resource
+/// read. It stores [`FunctionDecrease::Unresolved`], and declared-resource
 /// expansion — the pass that knows every declared resource and every contract
 /// binder — classifies it into one of the resolved forms below.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum CFunctionDecrease {
+pub enum FunctionDecrease {
     /// The parsed expression, before resolution decides what it names.
-    Unresolved(ContractExpression),
-    Numeric(ContractExpression),
+    Unresolved(SyntaxTerm),
+    Numeric(SyntaxTerm),
     /// A tuple of numeric components, `decreases (m, n);`, ranked
     /// lexicographically as a loop's tuple is.
-    Lexicographic(Vec<ContractExpression>),
+    Lexicographic(Vec<SyntaxTerm>),
     Resource(ResourceClause),
     /// A contract resource binder named without arguments, as in
     /// `owns t: tree_at(root); decreases t;`.
@@ -1483,7 +1964,7 @@ pub enum CFunctionDecrease {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FunctionSignature {
-    return_type: C0Type,
+    return_type: InterfaceType,
     /// Declared nominal type of a pointer result, independent of its C carrier.
     return_struct_name: Option<String>,
     return_pointee_constant: bool,
@@ -1494,7 +1975,7 @@ pub struct FunctionSignature {
     parameters: Vec<FunctionParameter>,
     /// The payload type of the function's declared exceptional outcome.
     /// This surface slice currently accepts only `throws int32`.
-    exceptional_type: Option<C0Type>,
+    exceptional_type: Option<InterfaceType>,
     /// Whether the signature declares `diverges`: the function may not
     /// return. Termination is opt-in today, so the marker changes no
     /// judgment; it withholds the whole-function termination evidence a
@@ -1513,16 +1994,43 @@ pub struct FunctionSignature {
 /// print as `name.len()`. `None` for a signature in the C-shaped spelling.
 /// Presentation only: the Rust and C-shaped spellings of one declaration are
 /// equal.
+/// It also carries the iterator each of the function's loops advances,
+/// which a proof names `iter` and `loop(i).iter`.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct RustSignatureSpelling(Option<Vec<String>>);
+pub(crate) struct RustSignatureSpelling(
+    Option<Vec<String>>,
+    std::sync::Arc<[Option<crate::languages::interface::RustLoopIterator>]>,
+    /// The Rust type the signature declares for each parameter and
+    /// `result`, which tells whether `==` on it compares what it owns.
+    std::sync::Arc<BTreeMap<String, parser::DeclaredRustType>>,
+);
 
 impl RustSignatureSpelling {
-    pub(crate) fn rust(slice_parameters: Vec<String>) -> Self {
-        Self(Some(slice_parameters))
+    pub(in crate::surface) fn rust(
+        slice_parameters: Vec<String>,
+        declared_values: BTreeMap<String, parser::DeclaredRustType>,
+    ) -> Self {
+        Self(
+            Some(slice_parameters),
+            std::sync::Arc::from([]),
+            std::sync::Arc::new(declared_values),
+        )
+    }
+
+    pub(in crate::surface) fn declared_values(
+        &self,
+    ) -> &std::sync::Arc<BTreeMap<String, parser::DeclaredRustType>> {
+        &self.2
     }
 
     pub(crate) fn slice_parameters(&self) -> Option<&[String]> {
         self.0.as_deref()
+    }
+
+    pub(crate) fn loop_iterators(
+        &self,
+    ) -> &std::sync::Arc<[Option<crate::languages::interface::RustLoopIterator>]> {
+        &self.1
     }
 }
 
@@ -1539,7 +2047,7 @@ pub struct FunctionParameter {
     click_type: ClickType,
     name: String,
     struct_name: Option<String>,
-    function_pointer_signature: Option<syntax::C0FunctionPointerSignature>,
+    function_pointer_signature: Option<crate::languages::interface::CallbackInterface>,
     constant: bool,
     pointee_constant: bool,
     /// Whether the source declares the parameter as a reference. Its name
@@ -1553,7 +2061,7 @@ pub struct FunctionParameter {
 pub(in crate::surface) struct FieldPlace {
     name: String,
     offset_bytes: u32,
-    value_type: CType,
+    value_type: ProgramType,
     pointee_constant: bool,
     /// For a pointer to a struct, that struct: a read through the loaded
     /// pointer names the struct's fields, `p->next->second`.
@@ -1568,7 +2076,7 @@ pub(in crate::surface) struct FieldPlace {
 /// start of `layout`, and its arrays of scalars, each one place whose
 /// elements a read names by index. A union is not one place and is left out.
 pub(in crate::surface) fn scalar_field_places(
-    layout: &syntax::C0StructLayout,
+    layout: &crate::languages::interface::RecordLayout,
     layouts: &impl syntax::StructLayouts,
 ) -> Vec<FieldPlace> {
     // Each nested struct is entered once per field that holds it, so the
@@ -1576,7 +2084,7 @@ pub(in crate::surface) fn scalar_field_places(
     // cannot contain itself by value; the depth bound is for a malformed
     // layout map and never for a real one.
     fn collect(
-        layout: &syntax::C0StructLayout,
+        layout: &crate::languages::interface::RecordLayout,
         layouts: &impl syntax::StructLayouts,
         prefix: &str,
         base: u32,
@@ -1587,13 +2095,18 @@ pub(in crate::surface) fn scalar_field_places(
             if field.union_name().is_some() || field.is_long_double() {
                 continue;
             }
+            // A symbolic layout's fields are at `offsetof` terms, which
+            // these byte places do not hold.
+            let Some(field_offset) = field.offset().bytes() else {
+                continue;
+            };
             let name = format!("{prefix}{name}");
-            let offset_bytes = base + field.offset_bytes();
+            let offset_bytes = base + field_offset;
             if field.array_element_width().is_some() {
-                let element = match field.c_type() {
-                    C0Type::Int32Array(length) => Some((CType::Int32, 4, length)),
-                    C0Type::UInt32Array(length) => Some((CType::UInt32, 4, length)),
-                    C0Type::UInt8Array(length) => Some((CType::UInt8, 1, length)),
+                let element = match field.interface_type() {
+                    InterfaceType::Int32Array(length) => Some((ProgramType::Int32, 4, length)),
+                    InterfaceType::UInt32Array(length) => Some((ProgramType::UInt32, 4, length)),
+                    InterfaceType::UInt8Array(length) => Some((ProgramType::UInt8, 1, length)),
                     _ => None,
                 };
                 if let Some((value_type, width, length)) = element
@@ -1613,7 +2126,7 @@ pub(in crate::surface) fn scalar_field_places(
             // A struct held by value is entered; a pointer to one is a
             // scalar place like any other pointer field.
             match field.struct_name() {
-                Some(nested) if !field.c_type().is_pointer() => {
+                Some(nested) if !field.interface_type().is_pointer() => {
                     if let Some(nested) = layouts.struct_layout(nested)
                         && depth < 8
                     {
@@ -1630,11 +2143,11 @@ pub(in crate::surface) fn scalar_field_places(
                 _ => places.push(FieldPlace {
                     name,
                     offset_bytes,
-                    value_type: field.c_type().to_kernel_type(),
+                    value_type: field.interface_type().to_kernel_type(),
                     pointee_constant: field.pointee_is_constant(),
                     pointee_struct: field
                         .struct_name()
-                        .filter(|_| field.c_type().is_pointer())
+                        .filter(|_| field.interface_type().is_pointer())
                         .map(str::to_string),
                     array: None,
                 }),
@@ -1681,23 +2194,71 @@ pub(in crate::surface) fn pointee_field_places<'a>(
 pub enum Requirement {
     LoadableSegment { segment: ContractSegment },
     Resource(ResourceClause),
-    Proposition(ClickProposition),
+    Proposition(SyntaxProposition),
+}
+
+/// An implementation obligation whose source is an interface or a model
+/// member's definition. The implementation's covering proof proves it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::surface) enum RefinementClaimOrigin {
+    Interface {
+        method: String,
+        name: Option<String>,
+        position: Option<SourcePosition>,
+    },
+    Preserves {
+        member: String,
+        position: SourcePosition,
+    },
+}
+
+impl RefinementClaimOrigin {
+    pub(in crate::surface) fn describe(&self) -> String {
+        match self {
+            Self::Interface {
+                method,
+                name,
+                position,
+            } => {
+                let method = crate::languages::display_source_names(method);
+                let mut description = match name {
+                    Some(name) => format!("inherited clause `{name}` from `{method}`"),
+                    None => format!("inherited ensures clause from `{method}`"),
+                };
+                if let Some(position) = position {
+                    description.push_str(&format!(" at {position}"));
+                }
+                description
+            }
+            Self::Preserves { member, position } => {
+                format!("shared receiver must preserve `{member}` (defined at {position})")
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EnsureClause {
+    refinement: Option<std::sync::Arc<RefinementClaimOrigin>>,
     /// Value aliases visible where this claim and its proof were written.
-    proof_bindings: Vec<(String, Option<ClickType>, ContractExpression)>,
+    proof_bindings: Vec<(String, Option<ClickType>, SyntaxTerm)>,
+    /// The proposition as its proof reads it: each value alias in
+    /// `proof_bindings` left as its name, which the proof binds, where
+    /// `ensure` reads the alias through its `let`. `None` when the clause
+    /// has no value alias.
+    proof_goal: Option<SyntaxProposition>,
     name: Option<String>,
     ensure: Ensure,
     proof: SourceProof,
     /// A resource ensure desugared from `owns`: the function returns what it
     /// was lent, so the clause is evaluated at entry, not at exit.
     borrowed: bool,
+    /// Source requirement index (before aggregate expansion) selected by `from`.
+    view_source: Option<usize>,
     /// A resource ensure nested in a contract `if`. The condition is a
     /// pre-state proposition; the clause is present in the post-state only
     /// when that proposition is established at the call boundary.
-    condition: Option<ClickProposition>,
+    condition: Option<SyntaxProposition>,
 }
 
 /// A loop or function region's clause. Its contents are shared by its
@@ -1741,6 +2302,8 @@ impl std::fmt::Debug for StructuralClause {
             .field("resources", &data.resources)
             .field("initialize_proof", &data.initialize_proof)
             .field("preserve_proof", &data.preserve_proof)
+            .field("otherwise_proof", &data.otherwise_proof)
+            .field("ensuring", &data.ensuring)
             .finish()
     }
 }
@@ -1748,6 +2311,8 @@ impl std::fmt::Debug for StructuralClause {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StructuralClauseData {
     region: CodeRegion,
+    /// Proof-certificate routing for a checked source occurrence.
+    source_occurrence: Option<usize>,
     label: Option<String>,
     decreases: Option<TerminationMeasure>,
     /// Whether the head declares `loop diverges`: this loop may not exit.
@@ -1759,7 +2324,7 @@ pub struct StructuralClauseData {
     /// proof `match` arm's bindings, `let { ... } = unfold(...)` names, call-result
     /// binders. The clause keeps its written spelling, which expansion
     /// prints; every lowering reads it through [`StructuralClause::resolved`].
-    scope: BTreeMap<String, ContractExpression>,
+    scope: BinderMap<SyntaxTerm>,
     /// Resource clauses declared beside the invariants. They give the region
     /// the write and read authority of a callee contract: the body executes
     /// owning exactly these resources, and the loop's write footprint is the
@@ -1767,28 +2332,30 @@ pub struct StructuralClauseData {
     resources: Vec<ResourceClause>,
     initialize_proof: Option<SourceProof>,
     preserve_proof: Option<SourceProof>,
+    otherwise_proof: Option<SourceProof>,
+    ensuring: Option<Vec<ProofAssertion>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TerminationMeasure {
-    components: Vec<ContractExpression>,
+    components: Vec<SyntaxTerm>,
     /// The components as written, when resolving a loop clause's proof
     /// scope rewrote them. A proof-local name such as a `let { field: name }
     /// = unfold(...)` binder is replaced by the value it names, but the
     /// termination plan reads the written clause, so the loop head keeps the
     /// written spelling to name the component by.
-    written: Option<Vec<Option<ContractExpression>>>,
+    written: Option<Vec<Option<SyntaxTerm>>>,
 }
 
 impl TerminationMeasure {
-    pub(crate) fn new(components: Vec<ContractExpression>) -> Self {
+    pub(crate) fn new(components: Vec<SyntaxTerm>) -> Self {
         Self {
             components,
             written: None,
         }
     }
 
-    pub fn components(&self) -> &[ContractExpression] {
+    pub fn components(&self) -> &[SyntaxTerm] {
         &self.components
     }
 
@@ -1797,7 +2364,7 @@ impl TerminationMeasure {
     pub(in crate::surface) fn rewritten_component_source(
         &self,
         index: usize,
-    ) -> Option<&ContractExpression> {
+    ) -> Option<&SyntaxTerm> {
         self.written.as_ref()?.get(index)?.as_ref()
     }
 }
@@ -1811,14 +2378,14 @@ pub enum CodeRegion {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StructuralItem {
-    claim: ClickProposition,
+    claim: SyntaxProposition,
     /// The label the invariant was written with, `invariant name: P;`.
     name: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Ensure {
-    Proposition(ClickProposition),
+    Proposition(SyntaxProposition),
     Resource(ResourceClause),
 }
 
@@ -1827,7 +2394,7 @@ pub enum ResourceClause {
     /// A resource owned or viewed exactly when its contract condition holds.
     /// Initially exposed in loop contracts, using ordinary resource assertions.
     Conditional {
-        condition: ClickProposition,
+        condition: SyntaxProposition,
         resource: Box<ResourceClause>,
     },
     Named {
@@ -1845,21 +2412,21 @@ pub enum ResourceClause {
         segments: Vec<ContractSegment>,
     },
     Quantified {
-        quantity: ContractExpression,
+        quantity: SyntaxTerm,
         resource: Box<ResourceClause>,
     },
     Declared {
         access: ResourceAccessMode,
         kind: ResourceKind,
         name: String,
-        arguments: Vec<ContractExpression>,
+        arguments: Vec<SyntaxTerm>,
         /// Checked field shape when this declaration is used as a resource type.
         /// This does not name an occurrence or provide any field observations.
         type_schema: Option<crate::kernel::ResourceFieldSchema>,
         /// Resource types passed as arguments, independently of named instances.
         resource_type_arguments: Vec<ResourceClause>,
         resource_arguments: Vec<ResourceInstanceBinding>,
-        parameter_types: Vec<C0Type>,
+        parameter_types: Vec<InterfaceType>,
     },
     /// `forall (k: int32) where lo <= k and k < hi { if g[k] == v { owns
     /// base[..]; } }` in a resource body: iterated guarded ownership. Only a
@@ -1870,24 +2437,24 @@ pub enum ResourceClause {
 /// A proof step on iterated guarded ownership.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum IteratedTactic {
-    /// `take(base[a..b]);` moves one element out of the iterated fact whose
-    /// elements live at `base`.
-    Take(ContractSegment),
-    /// `give(base[a..b]);` moves one element back.
-    Give(ContractSegment),
-    /// `gather(resource(...));` forms the named resource's iterated fact.
-    Gather(ResourceClause),
-    /// `scatter(resource(...));` dissolves it.
-    Scatter(ResourceClause),
+    Unfold(Box<IteratedTarget>),
+    Fold(Box<IteratedTarget>),
+}
+
+/// An index or the whole (`[..]`) iterated clause of a resource. A saved
+/// point selects the resource arguments only; guards use the current state.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct IteratedTarget {
+    resource: ResourceClause,
+    point: Option<ProgramPointSelector>,
+    index: Option<SyntaxTerm>,
 }
 
 impl IteratedTactic {
     pub fn name(&self) -> &'static str {
         match self {
-            Self::Take(_) => "take",
-            Self::Give(_) => "give",
-            Self::Gather(_) => "gather",
-            Self::Scatter(_) => "scatter",
+            Self::Unfold(_) => "unfold",
+            Self::Fold(_) => "fold",
         }
     }
 }
@@ -1901,54 +2468,142 @@ pub struct IteratedResourceClause {
     /// The resource definition whose body declares the clause.
     pub(crate) owner: String,
     /// The index binder, as written.
-    pub(crate) binder: String,
+    pub(crate) binder: SurfaceBinder,
     /// The `where` proposition bounding the index.
-    pub(crate) range: ClickProposition,
+    pub(crate) range: SyntaxProposition,
     /// The optional `if` guard selecting which indices are held.
-    pub(crate) guard: Option<ClickProposition>,
+    pub(crate) guard: Option<SyntaxProposition>,
     /// The element range at index `binder`.
     pub(crate) element: ContractSegment,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct ResourceInstanceBinding {
+    unnamed: bool,
+    /// The spelling of a lexical binder or, for an unnamed instance, its
+    /// resource application for presentation.
     name: String,
-    identity: Variable,
+    /// What the binder names comes from its resource: an instance, or a
+    /// mutex authority for a named mutex live, use or guard clause.
+    identity: crate::kernel::ResourceBinder,
     children: Vec<String>,
     schema: Option<crate::kernel::ResourceFieldSchema>,
-    fields: Option<crate::kernel::ResourceArguments>,
+    fields: Option<crate::kernel::ResourceFieldValues>,
     /// Present only on an explicit proof-side resource construction.
-    fold_fields: Option<Vec<(String, ContractExpression)>>,
+    fold_fields: Option<Vec<(String, SyntaxTerm)>>,
     /// Explicit child slot, surface name, and instance identity. Shared to
     /// keep recursive tactic syntax small.
-    child_bindings: Option<std::sync::Arc<[(String, String, Variable)]>>,
-    /// On a `fold` construction, the child slots its map left out that an
-    /// in-scope resource of the same name could fill, as slot, name and
-    /// identity. The fold step keeps the ones its selected arm owns and
-    /// hands the kernel the explicit map; the rest are dropped.
-    default_child_bindings: Option<std::sync::Arc<[(String, String, Variable)]>>,
+    child_bindings: Option<std::sync::Arc<[(String, String, crate::kernel::InstanceId)]>>,
+    /// The instance a step that names its function produced. Its resource
+    /// arguments are the values that call took, which the held instance
+    /// records; the clause carries none, so it names the instance only by
+    /// its binder.
+    from_call: bool,
+}
+
+impl ResourceInstanceBinding {
+    /// The instance this binding names. A binding of a named mutex live,
+    /// use or guard authority names no instance, so a use that needs one
+    /// (a field, a fold or unfold, a child, an instance argument) is refused.
+    pub(crate) fn instance(&self) -> Result<crate::kernel::InstanceId, ClickError> {
+        self.identity.instance().ok_or_else(|| {
+            ClickError::new(format!(
+                "`{}` names a mutex authority, not a resource instance",
+                self.name
+            ))
+        })
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct ResourceFieldAccess {
     owner: String,
     resource_name: String,
-    identity: Variable,
+    identity: crate::kernel::InstanceRef,
     children: Vec<String>,
     field: String,
     field_index: usize,
     click_type: Option<ClickType>,
+    /// Which names `owner` is read in.
+    point_scope: PointScope,
+}
+
+/// The names a resource field's owner is read in.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub(crate) enum PointScope {
+    /// Outside `at(point, ..)`: the lexical binding, `identity`.
+    Lexical,
+    /// Inside `at(point, ..)`, with an owner name bound here: the instance
+    /// the name named in the proof scope at the point, if it named one
+    /// there, else the lexical binding, `identity`.
+    PointThenLexical,
+    /// Inside `at(point, ..)`, with an owner name whose block had ended:
+    /// only the names in scope at the point; `identity` is the parser's
+    /// placeholder of the same resource.
+    PointOnly,
+    /// `shadowed(k, owner).field`: the instance value `owner` named before
+    /// its `k`-th latest binding in the path's proof scope.
+    Shadowed(u32),
+}
+
+impl ResourceFieldAccess {
+    fn projected_name(&self) -> Option<String> {
+        (!self.children.is_empty()
+            || self.field_index == crate::kernel::ResourceFieldProjection::WITNESS)
+            .then(|| self.field.clone())
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub enum ResourceSubject {
+    /// A resource descriptor evaluated in a recorded state.
+    At {
+        selector: ProgramPointSelector,
+        resource: Box<ResourceSubject>,
+    },
+    Star(Box<ResourceSubject>, Box<ResourceSubject>),
+    Emp,
+    Instance {
+        name: String,
+        identity: crate::kernel::InstanceId,
+        /// `at(point, name)`: the instance as it was held at that recorded
+        /// state, for an instance the current state no longer holds.
+        at: Option<ProgramPointSelector>,
+    },
+    Footprint(CodeRegionRef),
+    /// `memory(R.parameter(name))`: the whole object the call at `R`
+    /// receives as its by-value aggregate parameter `name`, from its
+    /// allocation until the call returns.
+    ParameterObject {
+        region: CodeRegionRef,
+        name: String,
+    },
+    Parameter {
+        name: String,
+        index: usize,
+    },
+    Captured {
+        value: crate::kernel::Resource,
+        source: Box<ResourceSubject>,
+    },
     Memory(ContractSegment),
+    /// A pointer range whose base or bounds may use proof expressions.
+    SavedMemory {
+        base: SyntaxTerm,
+        start: SyntaxTerm,
+        /// None names one cell at `start`, without computing `start + 1`.
+        end: Option<SyntaxTerm>,
+    },
     Declared {
         kind: ResourceKind,
         name: String,
-        arguments: Vec<ContractExpression>,
-        parameter_types: Vec<C0Type>,
+        arguments: Vec<SyntaxTerm>,
+        parameter_types: Vec<InterfaceType>,
+        whole_iterated: bool,
     },
+    /// `authority(R(anchor, _, ...))`: the population authority over a
+    /// family scope, spelled and checked as the contract clause is.
+    Authority(Box<ResourceClause>),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -1964,15 +2619,17 @@ pub enum ResourceKind {
 }
 
 #[derive(Debug, Eq, PartialEq, Hash)]
-pub enum ClickProposition {
+pub enum SyntaxProposition {
+    /// Assert a proposition-valued expression, such as a lambda application.
+    Value(SyntaxTerm),
     Comparison {
-        left: ContractExpression,
+        left: SyntaxTerm,
         operator: ComparisonOperator,
-        right: ContractExpression,
+        right: SyntaxTerm,
     },
     FloatClassification {
-        expression: ContractExpression,
-        classification: syntax::C0FloatClassification,
+        expression: SyntaxTerm,
+        classification: syntax::CFloatClassification,
     },
     Separate {
         left: ResourceSubject,
@@ -1982,111 +2639,137 @@ pub enum ClickProposition {
         parent: ResourceSubject,
         child: ResourceSubject,
     },
+    ResourceViewable {
+        resource: ResourceSubject,
+    },
     Loadable {
         segment: ContractSegment,
     },
+    /// `defined(e)`: the definedness special form. Unlike the point
+    /// selectors `old`, `at` and `exact`, which are `SyntaxTerm`s, it is a
+    /// proposition, and it lowers `e` keeping native address checks
+    /// (`checking_definedness`). See `docs/reference/glossary.md#special-forms`.
     Defined {
-        expression: ContractExpression,
+        expression: SyntaxTerm,
     },
+    /// `at(point, P)`: the `at` special form in proposition position, the
+    /// whole proposition `P` stated at `point`. `SyntaxTerm::At` is the term
+    /// position.
     At {
-        selector: SnapshotSelector,
-        proposition: Box<ClickProposition>,
+        selector: ProgramPointSelector,
+        proposition: Box<SyntaxProposition>,
     },
-    And(Box<ClickProposition>, Box<ClickProposition>),
-    Or(Box<ClickProposition>, Box<ClickProposition>),
-    Not(Box<ClickProposition>),
-    Implies(Box<ClickProposition>, Box<ClickProposition>),
+    And(Box<SyntaxProposition>, Box<SyntaxProposition>),
+    Or(Box<SyntaxProposition>, Box<SyntaxProposition>),
+    Not(Box<SyntaxProposition>),
+    Implies(Box<SyntaxProposition>, Box<SyntaxProposition>),
     ForAll {
         click_type: ClickType,
         /// The hygienic name used while lowering the body.
-        name: String,
+        name: SurfaceBinder,
         /// The source spelling retained when hygiene changes `name`.
         written_name: Option<String>,
-        body: Box<ClickProposition>,
+        body: Box<SyntaxProposition>,
     },
     Exists {
         click_type: ClickType,
         /// The hygienic name used while lowering the body.
-        name: String,
+        name: SurfaceBinder,
         /// The source spelling retained when hygiene changes `name`.
         written_name: Option<String>,
-        body: Box<ClickProposition>,
+        body: Box<SyntaxProposition>,
     },
     RangeAll {
-        start: ContractExpression,
-        end: ContractExpression,
+        start: SyntaxTerm,
+        end: SyntaxTerm,
         /// The hygienic name used while lowering the body.
-        item: String,
+        item: SurfaceBinder,
         /// The source spelling retained when hygiene changes `item`.
         written_item: Option<String>,
-        body: Box<ClickProposition>,
+        body: Box<SyntaxProposition>,
     },
     RangeAny {
-        start: ContractExpression,
-        end: ContractExpression,
+        start: SyntaxTerm,
+        end: SyntaxTerm,
         /// The hygienic name used while lowering the body.
-        item: String,
+        item: SurfaceBinder,
         /// The source spelling retained when hygiene changes `item`.
         written_item: Option<String>,
-        body: Box<ClickProposition>,
+        body: Box<SyntaxProposition>,
     },
     PredicateCall {
         name: String,
-        arguments: Vec<ContractExpression>,
+        arguments: Vec<SyntaxTerm>,
+    },
+    /// `is_a<T>(p)`: the object `p` points to is a `T`. It holds exactly
+    /// where the proof has type evidence for `p`, such as a resource body's
+    /// typed call or a typed parameter, and lowers to that evidence's fact.
+    IsA {
+        class: crate::kernel::effective_type::CAccessClass,
+        pointer: SyntaxTerm,
     },
 }
 
-impl Clone for ClickProposition {
+impl Clone for SyntaxProposition {
     fn clone(&self) -> Self {
         clone_click_proposition_iteratively(self)
     }
 }
 
-fn clone_click_proposition_atom(proposition: &ClickProposition) -> ClickProposition {
+fn clone_click_proposition_atom(proposition: &SyntaxProposition) -> SyntaxProposition {
     match proposition {
-        ClickProposition::Comparison {
+        SyntaxProposition::Value(expression) => SyntaxProposition::Value(expression.clone()),
+
+        SyntaxProposition::Comparison {
             left,
             operator,
             right,
-        } => ClickProposition::Comparison {
+        } => SyntaxProposition::Comparison {
             left: left.clone(),
             operator: *operator,
             right: right.clone(),
         },
-        ClickProposition::FloatClassification {
+        SyntaxProposition::FloatClassification {
             expression,
             classification,
-        } => ClickProposition::FloatClassification {
+        } => SyntaxProposition::FloatClassification {
             expression: expression.clone(),
             classification: *classification,
         },
-        ClickProposition::Separate { left, right } => ClickProposition::Separate {
+        SyntaxProposition::Separate { left, right } => SyntaxProposition::Separate {
             left: left.clone(),
             right: right.clone(),
         },
-        ClickProposition::Contains { parent, child } => ClickProposition::Contains {
+        SyntaxProposition::ResourceViewable { resource } => SyntaxProposition::ResourceViewable {
+            resource: resource.clone(),
+        },
+        SyntaxProposition::Contains { parent, child } => SyntaxProposition::Contains {
             parent: parent.clone(),
             child: child.clone(),
         },
-        ClickProposition::Loadable { segment } => ClickProposition::Loadable {
+        SyntaxProposition::Loadable { segment } => SyntaxProposition::Loadable {
             segment: segment.clone(),
         },
-        ClickProposition::Defined { expression } => ClickProposition::Defined {
+        SyntaxProposition::Defined { expression } => SyntaxProposition::Defined {
             expression: expression.clone(),
         },
-        ClickProposition::PredicateCall { name, arguments } => ClickProposition::PredicateCall {
+        SyntaxProposition::IsA { class, pointer } => SyntaxProposition::IsA {
+            class: class.clone(),
+            pointer: pointer.clone(),
+        },
+        SyntaxProposition::PredicateCall { name, arguments } => SyntaxProposition::PredicateCall {
             name: name.clone(),
             arguments: arguments.clone(),
         },
-        ClickProposition::At { .. }
-        | ClickProposition::And(..)
-        | ClickProposition::Or(..)
-        | ClickProposition::Not(..)
-        | ClickProposition::Implies(..)
-        | ClickProposition::ForAll { .. }
-        | ClickProposition::Exists { .. }
-        | ClickProposition::RangeAll { .. }
-        | ClickProposition::RangeAny { .. } => {
+        SyntaxProposition::At { .. }
+        | SyntaxProposition::And(..)
+        | SyntaxProposition::Or(..)
+        | SyntaxProposition::Not(..)
+        | SyntaxProposition::Implies(..)
+        | SyntaxProposition::ForAll { .. }
+        | SyntaxProposition::Exists { .. }
+        | SyntaxProposition::RangeAll { .. }
+        | SyntaxProposition::RangeAny { .. } => {
             unreachable!("structural propositions are cloned by the iterative traversal")
         }
     }
@@ -2102,25 +2785,33 @@ thread_local! {
 
 /// The specification `bool` literal `true` or `false`: a C `bool` value,
 /// exactly `1` or `0`.
-pub(crate) fn bool_literal(value: bool) -> ContractExpression {
-    ContractExpression::CFragment(CExpression::Value(CValue::Bool(
-        crate::kernel::Bitvector32Term::Constant(u32::from(value)),
-    )))
+pub(crate) fn bool_literal(value: bool) -> SyntaxTerm {
+    SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::bool_constant(value)))
 }
 
 /// The value of a `bool` literal written as `true` or `false`.
-pub(crate) fn bool_literal_value(expression: &ContractExpression) -> Option<bool> {
+pub(crate) fn bool_literal_value(expression: &SyntaxTerm) -> Option<bool> {
     match expression {
-        ContractExpression::CFragment(CExpression::Value(CValue::Bool(
-            crate::kernel::Bitvector32Term::Constant(value @ (0 | 1)),
-        ))) => Some(*value == 1),
+        SyntaxTerm::ProgramExpression(ProgramExpression::Value(value))
+            if value.program_type() == ProgramType::Bool =>
+        {
+            match value.value() {
+                crate::kernel::ExecutionValue::Native(ProgramValue::Bool(word)) => {
+                    word.bool_constant_value()
+                }
+                crate::kernel::ExecutionValue::Shared(root) => {
+                    crate::kernel::BooleanOperandView::Shared(root).constant()
+                }
+                _ => None,
+            }
+        }
         _ => None,
     }
 }
 
 /// A `bool` value claimed as a proposition: `value == true`.
-pub(crate) fn bool_truth(value: ContractExpression) -> ClickProposition {
-    ClickProposition::Comparison {
+pub(crate) fn bool_truth(value: SyntaxTerm) -> SyntaxProposition {
+    SyntaxProposition::Comparison {
         left: value,
         operator: ComparisonOperator::Equal,
         right: bool_literal(true),
@@ -2135,38 +2826,36 @@ pub(crate) fn bool_truth(value: ContractExpression) -> ClickProposition {
 /// `if p { if q { true } else { false } } else { false }`, and `or`, `not`
 /// and `implies` likewise. Opening a connective can repeat a branch, so the
 /// result is bounded; a proposition past the bound is refused.
-pub(crate) fn proposition_bool_value(
-    proposition: ClickProposition,
-) -> Result<ContractExpression, String> {
+pub(crate) fn proposition_bool_value(proposition: SyntaxProposition) -> Result<SyntaxTerm, String> {
     const BOOL_VALUE_CONDITIONALS: usize = 256;
     fn branch(
-        condition: ClickProposition,
-        then_branch: ContractExpression,
-        else_branch: ContractExpression,
+        condition: SyntaxProposition,
+        then_branch: SyntaxTerm,
+        else_branch: SyntaxTerm,
         conditionals: &mut usize,
-    ) -> Result<ContractExpression, String> {
+    ) -> Result<SyntaxTerm, String> {
         *conditionals += 1;
         if *conditionals > BOOL_VALUE_CONDITIONALS {
             return Err(format!(
                 "a proposition used as a `bool` value opens into more than \
-                 {BOOL_VALUE_CONDITIONALS} conditionals; name part of it with a `bool` function"
+                 {BOOL_VALUE_CONDITIONALS} conditionals; name part of it with a `Bool` function"
             ));
         }
         match condition {
-            ClickProposition::And(left, right) => {
+            SyntaxProposition::And(left, right) => {
                 let then_branch = branch(*right, then_branch, else_branch.clone(), conditionals)?;
                 branch(*left, then_branch, else_branch, conditionals)
             }
-            ClickProposition::Or(left, right) => {
+            SyntaxProposition::Or(left, right) => {
                 let else_branch = branch(*right, then_branch.clone(), else_branch, conditionals)?;
                 branch(*left, then_branch, else_branch, conditionals)
             }
-            ClickProposition::Implies(left, right) => {
+            SyntaxProposition::Implies(left, right) => {
                 let consequent = branch(*right, then_branch.clone(), else_branch, conditionals)?;
                 branch(*left, consequent, then_branch, conditionals)
             }
-            ClickProposition::Not(body) => branch(*body, else_branch, then_branch, conditionals),
-            condition => Ok(ContractExpression::If {
+            SyntaxProposition::Not(body) => branch(*body, else_branch, then_branch, conditionals),
+            condition => Ok(SyntaxTerm::If {
                 condition: Box::new(condition),
                 then_branch: Box::new(then_branch),
                 else_branch: Box::new(else_branch),
@@ -2174,45 +2863,47 @@ pub(crate) fn proposition_bool_value(
         }
     }
     match proposition {
-        ClickProposition::Comparison {
+        SyntaxProposition::Comparison {
             left,
             operator: ComparisonOperator::Equal,
             right,
         } if bool_literal_value(&right) == Some(true) => Ok(left),
+        // A written `true` or `false` is that literal value.
+        SyntaxProposition::Value(literal) if bool_literal_value(&literal).is_some() => Ok(literal),
         proposition => branch(proposition, bool_literal(true), bool_literal(false), &mut 0),
     }
 }
 
 pub(crate) fn clone_click_proposition_iteratively(
-    proposition: &ClickProposition,
-) -> ClickProposition {
+    proposition: &SyntaxProposition,
+) -> SyntaxProposition {
     enum Frame<'a> {
-        Visit(&'a ClickProposition),
-        BuildAt(SnapshotSelector),
+        Visit(&'a SyntaxProposition),
+        BuildAt(ProgramPointSelector),
         BuildAnd,
         BuildOr,
         BuildNot,
         BuildImplies,
         BuildForAll {
             click_type: ClickType,
-            name: String,
+            name: SurfaceBinder,
             written_name: Option<String>,
         },
         BuildExists {
             click_type: ClickType,
-            name: String,
+            name: SurfaceBinder,
             written_name: Option<String>,
         },
         BuildRangeAll {
-            start: ContractExpression,
-            end: ContractExpression,
-            item: String,
+            start: SyntaxTerm,
+            end: SyntaxTerm,
+            item: SurfaceBinder,
             written_item: Option<String>,
         },
         BuildRangeAny {
-            start: ContractExpression,
-            end: ContractExpression,
-            item: String,
+            start: SyntaxTerm,
+            end: SyntaxTerm,
+            item: SurfaceBinder,
             written_item: Option<String>,
         },
     }
@@ -2225,33 +2916,33 @@ pub(crate) fn clone_click_proposition_iteratively(
                 #[cfg(test)]
                 CLICK_PROPOSITION_NODES_COPIED.with(|copied| copied.set(copied.get() + 1));
                 match proposition {
-                    ClickProposition::At {
+                    SyntaxProposition::At {
                         selector,
                         proposition,
                     } => {
                         frames.push(Frame::BuildAt(selector.clone()));
                         frames.push(Frame::Visit(proposition));
                     }
-                    ClickProposition::And(left, right) => {
+                    SyntaxProposition::And(left, right) => {
                         frames.push(Frame::BuildAnd);
                         frames.push(Frame::Visit(right));
                         frames.push(Frame::Visit(left));
                     }
-                    ClickProposition::Or(left, right) => {
+                    SyntaxProposition::Or(left, right) => {
                         frames.push(Frame::BuildOr);
                         frames.push(Frame::Visit(right));
                         frames.push(Frame::Visit(left));
                     }
-                    ClickProposition::Not(body) => {
+                    SyntaxProposition::Not(body) => {
                         frames.push(Frame::BuildNot);
                         frames.push(Frame::Visit(body));
                     }
-                    ClickProposition::Implies(left, right) => {
+                    SyntaxProposition::Implies(left, right) => {
                         frames.push(Frame::BuildImplies);
                         frames.push(Frame::Visit(right));
                         frames.push(Frame::Visit(left));
                     }
-                    ClickProposition::ForAll {
+                    SyntaxProposition::ForAll {
                         click_type,
                         name,
                         written_name,
@@ -2264,7 +2955,7 @@ pub(crate) fn clone_click_proposition_iteratively(
                         });
                         frames.push(Frame::Visit(body));
                     }
-                    ClickProposition::Exists {
+                    SyntaxProposition::Exists {
                         click_type,
                         name,
                         written_name,
@@ -2277,7 +2968,7 @@ pub(crate) fn clone_click_proposition_iteratively(
                         });
                         frames.push(Frame::Visit(body));
                     }
-                    ClickProposition::RangeAll {
+                    SyntaxProposition::RangeAll {
                         start,
                         end,
                         item,
@@ -2292,7 +2983,7 @@ pub(crate) fn clone_click_proposition_iteratively(
                         });
                         frames.push(Frame::Visit(body));
                     }
-                    ClickProposition::RangeAny {
+                    SyntaxProposition::RangeAny {
                         start,
                         end,
                         item,
@@ -2312,7 +3003,7 @@ pub(crate) fn clone_click_proposition_iteratively(
             }
             Frame::BuildAt(selector) => {
                 let proposition = values.pop().expect("the anchored proposition is cloned");
-                values.push(ClickProposition::At {
+                values.push(SyntaxProposition::At {
                     selector,
                     proposition: Box::new(proposition),
                 });
@@ -2320,21 +3011,21 @@ pub(crate) fn clone_click_proposition_iteratively(
             Frame::BuildAnd => {
                 let right = values.pop().expect("the right proposition is cloned");
                 let left = values.pop().expect("the left proposition is cloned");
-                values.push(ClickProposition::And(Box::new(left), Box::new(right)));
+                values.push(SyntaxProposition::And(Box::new(left), Box::new(right)));
             }
             Frame::BuildOr => {
                 let right = values.pop().expect("the right proposition is cloned");
                 let left = values.pop().expect("the left proposition is cloned");
-                values.push(ClickProposition::Or(Box::new(left), Box::new(right)));
+                values.push(SyntaxProposition::Or(Box::new(left), Box::new(right)));
             }
             Frame::BuildNot => {
                 let body = values.pop().expect("the proposition body is cloned");
-                values.push(ClickProposition::Not(Box::new(body)));
+                values.push(SyntaxProposition::Not(Box::new(body)));
             }
             Frame::BuildImplies => {
                 let right = values.pop().expect("the implication consequent is cloned");
                 let left = values.pop().expect("the implication antecedent is cloned");
-                values.push(ClickProposition::Implies(Box::new(left), Box::new(right)));
+                values.push(SyntaxProposition::Implies(Box::new(left), Box::new(right)));
             }
             Frame::BuildForAll {
                 click_type,
@@ -2342,7 +3033,7 @@ pub(crate) fn clone_click_proposition_iteratively(
                 written_name,
             } => {
                 let body = values.pop().expect("the forall body is cloned");
-                values.push(ClickProposition::ForAll {
+                values.push(SyntaxProposition::ForAll {
                     click_type,
                     name,
                     written_name,
@@ -2355,7 +3046,7 @@ pub(crate) fn clone_click_proposition_iteratively(
                 written_name,
             } => {
                 let body = values.pop().expect("the exists body is cloned");
-                values.push(ClickProposition::Exists {
+                values.push(SyntaxProposition::Exists {
                     click_type,
                     name,
                     written_name,
@@ -2369,7 +3060,7 @@ pub(crate) fn clone_click_proposition_iteratively(
                 written_item,
             } => {
                 let body = values.pop().expect("the range-all body is cloned");
-                values.push(ClickProposition::RangeAll {
+                values.push(SyntaxProposition::RangeAll {
                     start,
                     end,
                     item,
@@ -2384,7 +3075,7 @@ pub(crate) fn clone_click_proposition_iteratively(
                 written_item,
             } => {
                 let body = values.pop().expect("the range-any body is cloned");
-                values.push(ClickProposition::RangeAny {
+                values.push(SyntaxProposition::RangeAny {
                     start,
                     end,
                     item,
@@ -2419,6 +3110,8 @@ pub(crate) fn clone_theorem_definition_iteratively(
     #[cfg(test)]
     THEOREM_DEFINITION_COPIES.with(|copies| copies.set(copies.get() + 1));
     TheoremDefinition {
+        kind: theorem.kind,
+        generic_pointer_parameters: theorem.generic_pointer_parameters.clone(),
         body: theorem.body.clone(),
         name: theorem.name.clone(),
         type_parameters: theorem.type_parameters.clone(),
@@ -2434,7 +3127,7 @@ pub(crate) fn clone_theorem_definition_iteratively(
             .iter()
             .map(clone_ensure_clause_iteratively)
             .collect(),
-        ensure_claim_ids: theorem.ensure_claim_ids.clone(),
+        ensure_source_clauses: theorem.ensure_source_clauses.clone(),
     }
 }
 
@@ -2449,7 +3142,9 @@ fn clone_requirement_iteratively(requirement: &Requirement) -> Requirement {
 
 fn clone_ensure_clause_iteratively(clause: &EnsureClause) -> EnsureClause {
     EnsureClause {
+        refinement: clause.refinement.clone(),
         proof_bindings: clause.proof_bindings.clone(),
+        proof_goal: clause.proof_goal.clone(),
         name: clause.name.clone(),
         ensure: match &clause.ensure {
             Ensure::Proposition(proposition) => {
@@ -2459,11 +3154,12 @@ fn clone_ensure_clause_iteratively(clause: &EnsureClause) -> EnsureClause {
         },
         proof: clause.proof.clone(),
         borrowed: clause.borrowed,
+        view_source: clause.view_source,
         condition: clause.condition.clone(),
     }
 }
 
-impl ClickProposition {
+impl SyntaxProposition {
     fn written_quantifier_name(&self) -> Option<&str> {
         match self {
             Self::ForAll { written_name, .. } | Self::Exists { written_name, .. } => {
@@ -2477,55 +3173,67 @@ impl ClickProposition {
     }
 }
 
-pub(crate) fn collect_c_expression_variables(
-    expression: &CExpression,
+pub(crate) fn collect_program_expression_variables(
+    expression: &ProgramExpression,
     names: &mut BTreeSet<String>,
 ) {
     match expression {
-        CExpression::Value(_) | CExpression::FunctionAddress(_) => {}
-        CExpression::Variable(name) => {
-            names.insert(name.clone());
-        }
-        CExpression::Cast { expression, .. } => {
-            collect_c_expression_variables(expression, names);
-        }
-        CExpression::FloatNegate(expression)
-        | CExpression::FloatClassification { expression, .. }
-        | CExpression::EnumField {
-            value: expression, ..
-        }
-        | CExpression::EnumIs {
-            value: expression, ..
-        } => {
-            collect_c_expression_variables(expression, names);
-        }
-        CExpression::EnumConstruct { fields, .. } => {
-            for field in fields {
-                collect_c_expression_variables(field, names);
+        ProgramExpression::StringLiteral(_)
+        | ProgramExpression::Value(_)
+        | ProgramExpression::FunctionAddress(_)
+        | ProgramExpression::StepResult { .. } => {}
+        ProgramExpression::Variable(name) => {
+            if let Some(name) = name.named() {
+                names.insert(name.to_owned());
             }
         }
-        CExpression::Conditional {
+        ProgramExpression::Cast { expression, .. } => {
+            collect_program_expression_variables(expression, names);
+        }
+        ProgramExpression::Negate(expression)
+        | ProgramExpression::FloatNegate(expression)
+        | ProgramExpression::FloatClassification { expression, .. }
+        | ProgramExpression::EnumField {
+            value: expression, ..
+        }
+        | ProgramExpression::EnumIs {
+            value: expression, ..
+        }
+        | ProgramExpression::SliceLength(expression)
+        | ProgramExpression::SliceData(expression) => {
+            collect_program_expression_variables(expression, names);
+        }
+        ProgramExpression::EnumConstruct { fields, .. } => {
+            for field in fields {
+                collect_program_expression_variables(field, names);
+            }
+        }
+        ProgramExpression::Ternary {
             condition,
             then_branch,
             else_branch,
         } => {
-            collect_c_expression_variables(condition, names);
-            collect_c_expression_variables(then_branch, names);
-            collect_c_expression_variables(else_branch, names);
+            collect_program_expression_variables(condition, names);
+            collect_program_expression_variables(then_branch, names);
+            collect_program_expression_variables(else_branch, names);
         }
-        CExpression::AddressOf(inner)
-        | CExpression::CheckedObjectAddress(inner)
-        | CExpression::PointerOffsetBytes { pointer: inner, .. }
-        | CExpression::Subobject { pointer: inner, .. }
-        | CExpression::Not(inner)
-        | CExpression::BitwiseNot(inner)
-        | CExpression::Load(inner)
-        | CExpression::TypedLoad { pointer: inner, .. } => {
-            collect_c_expression_variables(inner, names);
+        ProgramExpression::AddressOf(inner)
+        | ProgramExpression::CheckedObjectAddress(inner)
+        | ProgramExpression::PointerOffsetBytes { pointer: inner, .. }
+        | ProgramExpression::Subobject { pointer: inner, .. }
+        | ProgramExpression::Not(inner)
+        | ProgramExpression::BitwiseNot(inner)
+        | ProgramExpression::Load(inner)
+        | ProgramExpression::TypedLoad { pointer: inner, .. } => {
+            collect_program_expression_variables(inner, names);
         }
-        crate::kernel::binary_c_expression!(left, right) => {
-            collect_c_expression_variables(left, names);
-            collect_c_expression_variables(right, names);
+        crate::kernel::binary_c_expression!(left, right)
+        | ProgramExpression::SliceFromRawParts {
+            data: left,
+            count: right,
+        } => {
+            collect_program_expression_variables(left, names);
+            collect_program_expression_variables(right, names);
         }
     }
 }
@@ -2534,9 +3242,9 @@ fn collect_current_segment_variables(segment: &ContractSegment, names: &mut BTre
     if segment.state != ContractSegmentState::Current {
         return;
     }
-    collect_c_expression_variables(&segment.base, names);
-    collect_c_expression_variables(&segment.start, names);
-    collect_c_expression_variables(&segment.end, names);
+    collect_program_expression_variables(&segment.base, names);
+    collect_program_expression_variables(&segment.start, names);
+    collect_program_expression_variables(&segment.end, names);
 }
 
 fn collect_current_resource_clause_variables(
@@ -2585,10 +3293,38 @@ fn collect_current_resource_clause_variables(
             if let Some(guard) = &clause.guard {
                 collect_current_proposition_variables(guard, &mut inner);
             }
-            inner.remove(&clause.binder);
+            if let Some(name) = clause.binder.written() {
+                inner.remove(name);
+            }
             names.extend(inner);
         }
     }
+}
+
+/// The arguments written in an `authority(R(...))` subject's protected
+/// type: its anchor, then a `_` for each further population argument.
+pub(crate) fn authority_subject_arguments(protected: &ResourceClause) -> &[SyntaxTerm] {
+    match protected {
+        ResourceClause::Declared { arguments, .. } => arguments,
+        _ => &[],
+    }
+}
+
+/// The `authority(R(...))` subject with each written argument of its
+/// protected type mapped by `map`; a population wildcard `_` is kept.
+pub(crate) fn map_authority_subject<E>(
+    protected: &ResourceClause,
+    mut map: impl FnMut(&SyntaxTerm) -> Result<SyntaxTerm, E>,
+) -> Result<ResourceSubject, E> {
+    let mut protected = protected.clone();
+    if let ResourceClause::Declared { arguments, .. } = &mut protected {
+        for argument in arguments.iter_mut() {
+            if !matches!(argument, SyntaxTerm::ResourceWildcard) {
+                *argument = map(argument)?;
+            }
+        }
+    }
+    Ok(ResourceSubject::Authority(Box::new(protected)))
 }
 
 fn collect_current_resource_subject_variables(
@@ -2596,9 +3332,30 @@ fn collect_current_resource_subject_variables(
     names: &mut BTreeSet<String>,
 ) {
     match subject {
+        ResourceSubject::At { .. } => {}
+        ResourceSubject::Emp => (),
+        ResourceSubject::Star(left, right) => {
+            collect_current_resource_subject_variables(left, names);
+            collect_current_resource_subject_variables(right, names);
+        }
+        ResourceSubject::Footprint(_) | ResourceSubject::ParameterObject { .. } => {}
+        ResourceSubject::Parameter { name, .. } | ResourceSubject::Instance { name, .. } => {
+            names.insert(name.clone());
+        }
+        ResourceSubject::Captured { .. } => {}
         ResourceSubject::Memory(segment) => collect_current_segment_variables(segment, names),
+        ResourceSubject::SavedMemory { base, start, end } => {
+            for expression in [base, start].into_iter().chain(end.iter()) {
+                collect_current_contract_expression_variables(expression, names);
+            }
+        }
         ResourceSubject::Declared { arguments, .. } => {
             for argument in arguments {
+                collect_current_contract_expression_variables(argument, names);
+            }
+        }
+        ResourceSubject::Authority(protected) => {
+            for argument in authority_subject_arguments(protected) {
                 collect_current_contract_expression_variables(argument, names);
             }
         }
@@ -2606,51 +3363,93 @@ fn collect_current_resource_subject_variables(
 }
 
 pub(crate) fn collect_current_contract_expression_variables(
-    expression: &ContractExpression,
+    expression: &SyntaxTerm,
     names: &mut BTreeSet<String>,
 ) {
     match expression {
-        ContractExpression::ResourceField(_) | ContractExpression::IntegerLiteral(_) => {}
-        ContractExpression::AlgebraicVariable { name, .. } => {
-            names.insert(name.clone());
+        SyntaxTerm::IntegerContext(value) => {
+            collect_current_contract_expression_variables(value, names)
         }
-        ContractExpression::AlgebraicConstructor { arguments, .. } => {
+
+        SyntaxTerm::Proposition(proposition) => {
+            collect_current_proposition_variables(proposition, names)
+        }
+        SyntaxTerm::Resource(subject) => collect_current_resource_subject_variables(subject, names),
+        SyntaxTerm::RegionResult(_)
+        | SyntaxTerm::RegionAllocation(_)
+        | SyntaxTerm::RegionParameter { .. } => {}
+        SyntaxTerm::Lambda {
+            parameters, body, ..
+        } => {
+            let mut captures = BTreeSet::new();
+            collect_current_contract_expression_variables(body, &mut captures);
+            for (name, _) in parameters {
+                if let Some(name) = name.written() {
+                    captures.remove(name);
+                }
+            }
+            names.extend(captures);
+        }
+        SyntaxTerm::Apply {
+            function,
+            arguments,
+        } => {
+            collect_current_contract_expression_variables(function, names);
             for argument in arguments {
                 collect_current_contract_expression_variables(argument, names);
             }
         }
-        ContractExpression::AlgebraicMatch { scrutinee, arms } => {
+
+        SyntaxTerm::ResourceField(_) | SyntaxTerm::IntegerLiteral(_) => {}
+        SyntaxTerm::AlgebraicVariable { name, .. } => {
+            if let Some(name) = name.written() {
+                names.insert(name.to_owned());
+            }
+        }
+        SyntaxTerm::AlgebraicConstructor { arguments, .. } => {
+            for argument in arguments {
+                collect_current_contract_expression_variables(argument, names);
+            }
+        }
+        SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
             collect_current_contract_expression_variables(scrutinee, names);
             for arm in arms {
                 let mut arm_names = BTreeSet::new();
                 collect_current_contract_expression_variables(&arm.body, &mut arm_names);
                 for binding in &arm.bindings {
-                    arm_names.remove(binding);
+                    if let Some(name) = binding.written() {
+                        arm_names.remove(name);
+                    }
                 }
                 names.extend(arm_names);
             }
         }
-        ContractExpression::SequenceLiteral(elements) => {
+        SyntaxTerm::SequenceLiteral(elements) => {
             for element in elements {
                 collect_current_contract_expression_variables(element, names);
             }
         }
-        ContractExpression::SequenceConcat(left, right) => {
+        SyntaxTerm::SequenceConcat(left, right) => {
             collect_current_contract_expression_variables(left, names);
             collect_current_contract_expression_variables(right, names);
         }
-        ContractExpression::QualifiedC {
+        SyntaxTerm::QualifiedC {
             lowered: expression,
             ..
         }
-        | ContractExpression::CFragment(expression) => {
-            collect_c_expression_variables(expression, names);
+        | SyntaxTerm::ProgramExpression(expression) => {
+            collect_program_expression_variables(expression, names);
         }
-        ContractExpression::Field { base, lowered, .. } => {
+        // A `program::name` base is skipped like a bare `program::name`: its
+        // lowered C form names the same binding, not a Click value such as
+        // the contract `result`.
+        SyntaxTerm::Field { base, lowered, .. } => {
             collect_current_contract_expression_variables(base, names);
-            collect_c_expression_variables(lowered, names);
+            if !matches!(base.as_ref(), SyntaxTerm::ProgramBinding(_)) {
+                collect_program_expression_variables(lowered, names);
+            }
         }
-        ContractExpression::ArrayIndex {
+        SyntaxTerm::ArrayIndex {
             base,
             indexes,
             lowered,
@@ -2660,28 +3459,33 @@ pub(crate) fn collect_current_contract_expression_variables(
             for index in indexes {
                 collect_current_contract_expression_variables(index, names);
             }
-            collect_c_expression_variables(lowered, names);
+            if !matches!(base.as_ref(), SyntaxTerm::ProgramBinding(_)) {
+                collect_program_expression_variables(lowered, names);
+            }
         }
-        ContractExpression::Binding(name) => {
+        SyntaxTerm::Binding(name) => {
             names.insert(name.clone());
         }
-        ContractExpression::CBinding(_) | ContractExpression::ResourceWildcard => {}
-        ContractExpression::ResourceCount(resource) => {
+        SyntaxTerm::ProgramBinding(_) | SyntaxTerm::ResourceWildcard => {}
+        SyntaxTerm::ResourceCount(resource) => {
             collect_current_resource_clause_variables(resource, names);
         }
         // Explicitly anchored expressions are stable across a local write.
-        ContractExpression::Old(_) | ContractExpression::At { .. } => {}
-        ContractExpression::BitwiseNot(inner) => {
+        SyntaxTerm::Old(_) | SyntaxTerm::At { .. } => {}
+        SyntaxTerm::BitwiseNot(inner) => {
             collect_current_contract_expression_variables(inner, names);
         }
-        ContractExpression::CUnary { operand: inner, .. } | ContractExpression::Negate(inner) => {
+        SyntaxTerm::CUnary { operand: inner, .. }
+        | SyntaxTerm::MemoryLoad { pointer: inner, .. }
+        | SyntaxTerm::Negate(inner)
+        | SyntaxTerm::Exact(inner) => {
             collect_current_contract_expression_variables(inner, names);
         }
         crate::surface::binary_contract_expression!(left, right) => {
             collect_current_contract_expression_variables(left, names);
             collect_current_contract_expression_variables(right, names);
         }
-        ContractExpression::If {
+        SyntaxTerm::If {
             condition,
             then_branch,
             else_branch,
@@ -2690,7 +3494,7 @@ pub(crate) fn collect_current_contract_expression_variables(
             collect_current_contract_expression_variables(then_branch, names);
             collect_current_contract_expression_variables(else_branch, names);
         }
-        ContractExpression::RangeFold {
+        SyntaxTerm::RangeFold {
             start,
             end,
             initial,
@@ -2702,11 +3506,21 @@ pub(crate) fn collect_current_contract_expression_variables(
             collect_current_contract_expression_variables(initial, names);
             collect_current_contract_expression_variables(body, names);
         }
-        ContractExpression::Let { value, body, .. } => {
+        SyntaxTerm::Let { value, body, .. } => {
             collect_current_contract_expression_variables(value, names);
             collect_current_contract_expression_variables(body, names);
         }
-        ContractExpression::Call { arguments, .. } => {
+        SyntaxTerm::MethodCall {
+            receiver,
+            arguments,
+            ..
+        } => {
+            collect_current_contract_expression_variables(receiver, names);
+            for argument in arguments {
+                collect_current_contract_expression_variables(argument, names);
+            }
+        }
+        SyntaxTerm::Call { arguments, .. } => {
             for argument in arguments {
                 collect_current_contract_expression_variables(argument, names);
             }
@@ -2715,58 +3529,69 @@ pub(crate) fn collect_current_contract_expression_variables(
 }
 
 fn collect_current_proposition_variables(
-    proposition: &ClickProposition,
+    proposition: &SyntaxProposition,
     names: &mut BTreeSet<String>,
 ) {
     let mut pending = vec![proposition];
     while let Some(proposition) = pending.pop() {
         match proposition {
-            ClickProposition::Comparison { left, right, .. } => {
+            SyntaxProposition::Value(expression) => {
+                collect_current_contract_expression_variables(expression, names)
+            }
+
+            SyntaxProposition::Comparison { left, right, .. } => {
                 collect_current_contract_expression_variables(left, names);
                 collect_current_contract_expression_variables(right, names);
             }
-            ClickProposition::FloatClassification { expression, .. } => {
+            SyntaxProposition::FloatClassification { expression, .. } => {
                 collect_current_contract_expression_variables(expression, names);
             }
-            ClickProposition::Separate { left, right }
-            | ClickProposition::Contains {
+            SyntaxProposition::ResourceViewable { resource } => {
+                collect_current_resource_subject_variables(resource, names)
+            }
+            SyntaxProposition::Separate { left, right }
+            | SyntaxProposition::Contains {
                 parent: left,
                 child: right,
             } => {
                 collect_current_resource_subject_variables(left, names);
                 collect_current_resource_subject_variables(right, names);
             }
-            ClickProposition::Loadable { segment } => {
+            SyntaxProposition::Loadable { segment } => {
                 collect_current_segment_variables(segment, names);
             }
-            ClickProposition::Defined { expression } => {
+            SyntaxProposition::Defined { expression }
+            | SyntaxProposition::IsA {
+                pointer: expression,
+                ..
+            } => {
                 collect_current_contract_expression_variables(expression, names);
             }
             // The proposition itself is anchored, so current-local writes cannot
             // change its meaning even if its body contains a C fragment.
-            ClickProposition::At { .. } => {}
-            ClickProposition::And(left, right)
-            | ClickProposition::Or(left, right)
-            | ClickProposition::Implies(left, right) => {
+            SyntaxProposition::At { .. } => {}
+            SyntaxProposition::And(left, right)
+            | SyntaxProposition::Or(left, right)
+            | SyntaxProposition::Implies(left, right) => {
                 pending.push(right);
                 pending.push(left);
             }
-            ClickProposition::Not(body)
-            | ClickProposition::ForAll { body, .. }
-            | ClickProposition::Exists { body, .. } => {
+            SyntaxProposition::Not(body)
+            | SyntaxProposition::ForAll { body, .. }
+            | SyntaxProposition::Exists { body, .. } => {
                 pending.push(body);
             }
-            ClickProposition::RangeAll {
+            SyntaxProposition::RangeAll {
                 start, end, body, ..
             }
-            | ClickProposition::RangeAny {
+            | SyntaxProposition::RangeAny {
                 start, end, body, ..
             } => {
                 collect_current_contract_expression_variables(start, names);
                 collect_current_contract_expression_variables(end, names);
                 pending.push(body);
             }
-            ClickProposition::PredicateCall { arguments, .. } => {
+            SyntaxProposition::PredicateCall { arguments, .. } => {
                 for argument in arguments {
                     collect_current_contract_expression_variables(argument, names);
                 }
@@ -2775,17 +3600,52 @@ fn collect_current_proposition_variables(
     }
 }
 
+mod binders;
+pub use binders::SurfaceBinder;
+use binders::{BinderMap, BinderSet, PersistentBinderMap, ScopedBinders};
+
+/// `with_address(p, word)`: the pointer with `p`'s provenance, bounds and
+/// type at address `word`, a `uint64`. It claims nothing about bounds or
+/// alignment; `address(with_address(p, word)) == word`.
+pub(crate) const WITH_ADDRESS: &str = "with_address";
+
+/// The name-table entries of the built-in slice type
+/// (`design/rust-slice-values.md`): `slice::len(s)` and `slice::as_ptr(s)`
+/// read a slice's components, `slice::from_raw_parts(p, n)` builds one, and
+/// `slice::subslice(s, a, b)`, Rust's `s[a..b]`, builds one that owes
+/// `a <= b <= s.len()` where it is evaluated. None has a body; each lowers to
+/// the kernel's slice operation.
+pub(crate) const RUST_SLICE_LEN: &str = "click::rust::slice::len";
+pub(crate) const RUST_SLICE_AS_PTR: &str = "click::rust::slice::as_ptr";
+pub(crate) const RUST_SLICE_FROM_RAW_PARTS: &str = "click::rust::slice::from_raw_parts";
+pub(crate) const RUST_SUBSLICE: &str = "click::rust::slice::subslice";
+
+/// The name-table entries of the string slice type `Str`
+/// (`design/rust-slice-values.md`, "String slices"): `str::len(s)` and
+/// `str::as_ptr(s)` read a string slice's components, as the slice ones do,
+/// and `str::as_bytes(s)` and `str::from_utf8_unchecked(v)` retype one
+/// between `Str` and `Slice<uint8>`, keeping its data pointer and length.
+/// None has a body; each lowers to the kernel's slice operation or cast.
+pub(crate) const RUST_STR_LEN: &str = "click::rust::str::len";
+pub(crate) const RUST_STR_AS_PTR: &str = "click::rust::str::as_ptr";
+pub(crate) const RUST_STR_AS_BYTES: &str = "click::rust::str::as_bytes";
+pub(crate) const RUST_STR_FROM_UTF8_UNCHECKED: &str = "click::rust::str::from_utf8_unchecked";
+
+/// Source expressions shared by declarations, proof claims and raised terms.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
-pub enum ContractExpression {
+pub enum SyntaxTerm {
+    Resource(Box<ResourceSubject>),
     /// An unsuffixed decimal retained until specification type checking. The
     /// same source spelling can denote a C literal or an exact Integer when
     /// its surrounding expression supplies that context.
     IntegerLiteral(String),
+    /// Mathematical Integer type context, written `(value : Integer)`.
+    IntegerContext(Box<SyntaxTerm>),
     /// A translation-unit-qualified C object. Retain its spelling for checked
     /// proof expansion while lowering its stable storage identity, not a local.
     QualifiedC {
         name: String,
-        lowered: CExpression,
+        lowered: ProgramExpression,
     },
     ResourceField(ResourceFieldAccess),
     /// A fully type-applied constructor of a specification-only algebraic
@@ -2793,40 +3653,59 @@ pub enum ContractExpression {
     AlgebraicConstructor {
         algebraic_type: AlgebraicTypeApplication,
         variant: String,
-        arguments: Vec<ContractExpression>,
+        arguments: Vec<SyntaxTerm>,
+    },
+    /// A method call on a value of a Click type, `s.len()`, as written: its
+    /// meaning comes from the receiver's type, so declaration expansion
+    /// resolves it once types are known
+    /// (`design/typed-method-resolution.md`). An index `s[i]` and a range
+    /// index `s[a..b]` on such a receiver are the methods `[]` and `[..]`,
+    /// `[a..]`, `[..b]` or `[a..b]`, with the written bounds as arguments.
+    MethodCall {
+        receiver: Box<SyntaxTerm>,
+        method: String,
+        arguments: Vec<SyntaxTerm>,
     },
     /// A Click-native binder whose value is not a C object or scalar.
     AlgebraicVariable {
-        name: String,
+        name: SurfaceBinder,
         algebraic_type: AlgebraicTypeApplication,
         binder_index: usize,
     },
     /// A bare source-level name whose Click type is resolved from its lexical
-    /// environment. Unlike `CBinding`, this can denote either a C value or a
+    /// environment. Unlike `ProgramBinding`, this can denote either a C value or a
     /// specification-only value such as an algebraic datatype.
     Binding(String),
     /// Exhaustive elimination of an algebraic value. Its arms may produce a
     /// common C or algebraic result type.
     AlgebraicMatch {
-        scrutinee: Box<ContractExpression>,
+        scrutinee: Box<SyntaxTerm>,
         arms: Vec<AlgebraicMatchArm>,
     },
     /// An immutable, finite specification sequence. Elements remain ordinary
     /// scalar contract expressions and are evaluated at the surrounding
-    /// snapshot.
-    SequenceLiteral(Vec<ContractExpression>),
+    /// state.
+    SequenceLiteral(Vec<SyntaxTerm>),
     /// Persistent sequence concatenation. This is specification syntax only;
     /// it does not denote C pointer arithmetic or allocate C memory.
-    SequenceConcat(Box<ContractExpression>, Box<ContractExpression>),
+    SequenceConcat(Box<SyntaxTerm>, Box<SyntaxTerm>),
     /// A C expression fragment appearing inside Surface Click.
-    CFragment(CExpression),
+    ProgramExpression(ProgramExpression),
+    /// A typed read in the surrounding memory. The pointer expression may
+    /// select an address in a different state.
+    MemoryLoad {
+        pointer: Box<SyntaxTerm>,
+        value_type: ProgramType,
+        volatile: bool,
+        pointee_constant: bool,
+    },
     /// A C unary operation whose operand retains source and binding syntax.
-    /// Scalar casts and typed loads may also wrap a pure or historical expression. `operand` is authoritative;
-    /// in that case `lowered` retains the cast metadata with a placeholder, and
-    /// conversion back to a C fragment must rebuild from `operand` or refuse.
+    /// Casts, typed loads and `byte_offset` may also wrap a pure or
+    /// historical expression. Its C form is `op` applied to the operand's C
+    /// form, when the operand has one; see [`CUnaryOp`].
     CUnary {
-        operand: Box<ContractExpression>,
-        lowered: CExpression,
+        operand: Box<SyntaxTerm>,
+        op: CUnaryOp,
     },
     /// A source-level struct field place paired with its lowered C expression.
     ///
@@ -2836,19 +3715,25 @@ pub enum ContractExpression {
         /// Declared struct identity of a pointer-valued field, retained for
         /// nominal type validation independently of its scalar C carrier.
         pointee_struct: Option<String>,
-        base: Box<ContractExpression>,
+        base: Box<SyntaxTerm>,
         field: String,
-        lowered: CExpression,
+        /// The field's declared C type, as the front end resolved it. A
+        /// read of the field has this type, so elaboration types it from
+        /// the term alone.
+        field_type: Option<InterfaceType>,
+        lowered: ProgramExpression,
         /// Byte offset of `field` from the address denoted by `base`.
         /// Keeping this separately lets lowering rebuild the field load when
-        /// `base` is evaluated in a different snapshot from the field value.
-        offset_bytes: u32,
+        /// `base` is evaluated in a different state from the field value.
+        /// A number, or in a symbolic layout the field's `offsetof` term.
+        offset_bytes: crate::kernel::LayoutOffset,
     },
-    /// A binding from the verified C function's lexical environment.
+    /// `program::name`: a binding from the verified program function's
+    /// lexical environment, in any source language.
     ///
     /// This is distinct from contract built-ins such as bare `result`, even
-    /// when the C binding has the same source name.
-    CBinding(String),
+    /// when the program binding has the same source name.
+    ProgramBinding(String),
     /// The authoritative population count of one instantiated counted
     /// resource family. This expression is only meaningful while the
     /// family's population body is in scope.
@@ -2856,83 +3741,129 @@ pub enum ContractExpression {
     /// A wildcard argument inside the resource pattern accepted by
     /// `count(...)`. It is never a standalone contract expression.
     ResourceWildcard,
-    Old(Box<ContractExpression>),
-    At {
-        selector: SnapshotSelector,
-        expression: Box<ContractExpression>,
+    /// The value a region produced, written `<region>.result`: for a call's
+    /// region, the call's result. A region has `entry` and `exit` points and
+    /// this one value; it is the result its region assigned, read at the
+    /// region's exit.
+    RegionResult(CodeRegionRef),
+    /// The fresh heap identity of an allocation region, distinct from its nullable result.
+    RegionAllocation(CodeRegionRef),
+    /// A by-value aggregate parameter of a call's region as the call bound
+    /// it, written `<region>.parameter(name)`: the callee's copy of the
+    /// argument, read at the memory just after the copy. It is an object;
+    /// a field or element of it is read through it, `R.parameter(v).f[0]`.
+    RegionParameter {
+        region: CodeRegionRef,
+        name: String,
     },
-    Negate(Box<ContractExpression>),
-    Add(Box<ContractExpression>, Box<ContractExpression>),
-    Subtract(Box<ContractExpression>, Box<ContractExpression>),
-    Multiply(Box<ContractExpression>, Box<ContractExpression>),
-    Divide(Box<ContractExpression>, Box<ContractExpression>),
-    Remainder(Box<ContractExpression>, Box<ContractExpression>),
-    ShiftLeft(Box<ContractExpression>, Box<ContractExpression>),
-    ShiftRight(Box<ContractExpression>, Box<ContractExpression>),
-    BitwiseAnd(Box<ContractExpression>, Box<ContractExpression>),
-    BitwiseOr(Box<ContractExpression>, Box<ContractExpression>),
-    BitwiseXor(Box<ContractExpression>, Box<ContractExpression>),
-    BitwiseNot(Box<ContractExpression>),
-    Index(Box<ContractExpression>, Box<ContractExpression>),
+    /// `old(e)`: a point-selecting special form, sugar for
+    /// `at(function.entry, e)`. The special forms are `old`, `at`, `exact`
+    /// and `defined` (`SyntaxProposition::Defined`); see
+    /// `docs/reference/glossary.md#special-forms`.
+    Old(Box<SyntaxTerm>),
+    /// `at(point, e)`: a point-selecting special form, `e` read when the
+    /// proof path was at `point`. `SyntaxProposition::At` is the same form in
+    /// proposition position.
+    At {
+        selector: ProgramPointSelector,
+        expression: Box<SyntaxTerm>,
+    },
+    /// `exact(place)`, a point-selecting special form: the read of `place`
+    /// named by the state in scope itself, with no version walk
+    /// (`design/exact-reads.md`). It applies to the outermost read only;
+    /// reads computing the place's address stay ordinary. It grants no
+    /// access and adds no facts.
+    Exact(Box<SyntaxTerm>),
+    Negate(Box<SyntaxTerm>),
+    Add(Box<SyntaxTerm>, Box<SyntaxTerm>),
+    Subtract(Box<SyntaxTerm>, Box<SyntaxTerm>),
+    Multiply(Box<SyntaxTerm>, Box<SyntaxTerm>),
+    Divide(Box<SyntaxTerm>, Box<SyntaxTerm>),
+    Remainder(Box<SyntaxTerm>, Box<SyntaxTerm>),
+    ShiftLeft(Box<SyntaxTerm>, Box<SyntaxTerm>),
+    /// Rust shifts preserve the operand width and owe only count bounds.
+    RustShiftLeft(Box<SyntaxTerm>, Box<SyntaxTerm>),
+    RustShiftRight(Box<SyntaxTerm>, Box<SyntaxTerm>),
+    ShiftRight(Box<SyntaxTerm>, Box<SyntaxTerm>),
+    BitwiseAnd(Box<SyntaxTerm>, Box<SyntaxTerm>),
+    BitwiseOr(Box<SyntaxTerm>, Box<SyntaxTerm>),
+    BitwiseXor(Box<SyntaxTerm>, Box<SyntaxTerm>),
+    BitwiseNot(Box<SyntaxTerm>),
+    Index(Box<SyntaxTerm>, Box<SyntaxTerm>),
     /// A multidimensional C array access. `lowered` carries the flattened
     /// pointer access used by the kernel while `indexes` retain their binding
     /// syntax and source rank. Dimensions recover the row-major strides when
     /// the source operands need separate namespace lowering.
     ArrayIndex {
-        base: Box<ContractExpression>,
-        indexes: Vec<ContractExpression>,
+        base: Box<SyntaxTerm>,
+        indexes: Vec<SyntaxTerm>,
         dimensions: Vec<u32>,
-        lowered: CExpression,
+        lowered: ProgramExpression,
     },
     If {
-        condition: Box<ClickProposition>,
-        then_branch: Box<ContractExpression>,
-        else_branch: Box<ContractExpression>,
+        condition: Box<SyntaxProposition>,
+        then_branch: Box<SyntaxTerm>,
+        else_branch: Box<SyntaxTerm>,
+    },
+    /// A proposition carried as a specification value.
+    Proposition(Box<SyntaxProposition>),
+    /// A typed, lexically scoped specification function; reads use application state.
+    Lambda {
+        parameters: Vec<(SurfaceBinder, ClickType)>,
+        result: ClickType,
+        body: Box<SyntaxTerm>,
+    },
+    /// Application of an expression whose value is a specification function.
+    Apply {
+        function: Box<SyntaxTerm>,
+        arguments: Vec<SyntaxTerm>,
     },
     RangeFold {
-        start: Box<ContractExpression>,
-        end: Box<ContractExpression>,
-        initial: Box<ContractExpression>,
-        accumulator: String,
-        item: String,
-        body: Box<ContractExpression>,
+        start: Box<SyntaxTerm>,
+        end: Box<SyntaxTerm>,
+        initial: Box<SyntaxTerm>,
+        accumulator: SurfaceBinder,
+        item: SurfaceBinder,
+        body: Box<SyntaxTerm>,
     },
     Let {
-        name: String,
+        name: SurfaceBinder,
         click_type: Option<ClickType>,
-        value: Box<ContractExpression>,
-        body: Box<ContractExpression>,
+        value: Box<SyntaxTerm>,
+        body: Box<SyntaxTerm>,
     },
     Call {
         name: String,
-        arguments: Vec<ContractExpression>,
+        arguments: Vec<SyntaxTerm>,
     },
 }
 
-/// Matches every arithmetic, bitwise and indexing binary [`ContractExpression`], binding the
+/// Matches every arithmetic, bitwise and indexing binary [`SyntaxTerm`], binding the
 /// operands to `$left` and `$right`.
 macro_rules! binary_contract_expression {
     ($left:pat, $right:pat) => {
-        $crate::surface::ContractExpression::Add($left, $right)
-            | $crate::surface::ContractExpression::Subtract($left, $right)
-            | $crate::surface::ContractExpression::Multiply($left, $right)
-            | $crate::surface::ContractExpression::Divide($left, $right)
-            | $crate::surface::ContractExpression::Remainder($left, $right)
-            | $crate::surface::ContractExpression::BitwiseAnd($left, $right)
-            | $crate::surface::ContractExpression::BitwiseOr($left, $right)
-            | $crate::surface::ContractExpression::BitwiseXor($left, $right)
-            | $crate::surface::ContractExpression::ShiftLeft($left, $right)
-            | $crate::surface::ContractExpression::ShiftRight($left, $right)
-            | $crate::surface::ContractExpression::Index($left, $right)
+        $crate::surface::SyntaxTerm::Add($left, $right)
+            | $crate::surface::SyntaxTerm::Subtract($left, $right)
+            | $crate::surface::SyntaxTerm::Multiply($left, $right)
+            | $crate::surface::SyntaxTerm::Divide($left, $right)
+            | $crate::surface::SyntaxTerm::Remainder($left, $right)
+            | $crate::surface::SyntaxTerm::BitwiseAnd($left, $right)
+            | $crate::surface::SyntaxTerm::BitwiseOr($left, $right)
+            | $crate::surface::SyntaxTerm::BitwiseXor($left, $right)
+            | $crate::surface::SyntaxTerm::ShiftLeft($left, $right)
+            | $crate::surface::SyntaxTerm::RustShiftLeft($left, $right)
+            | $crate::surface::SyntaxTerm::ShiftRight($left, $right)
+            | $crate::surface::SyntaxTerm::RustShiftRight($left, $right)
+            | $crate::surface::SyntaxTerm::Index($left, $right)
     };
 }
 pub(crate) use binary_contract_expression;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ClickArrayRef {
-    memory: CMemory,
-    pointer: Pointer,
-    element_type: CType,
+    point: crate::kernel::ProgramPoint,
+    pointer: Address,
+    element_type: ProgramType,
 }
 
 type ClickArrayRefs = BTreeMap<String, ClickArrayRef>;
@@ -2941,24 +3872,547 @@ type ClickArrayRefs = BTreeMap<String, ClickArrayRef>;
 /// references, as `contract_environment_at_state` builds them.
 #[derive(Clone, Copy)]
 struct ContractEnvironment<'a> {
-    values: &'a BTreeMap<String, CValue>,
+    values: &'a ProgramValueBindings,
     array_refs: &'a ClickArrayRefs,
+    parameters: ParameterBinding<'a>,
+    /// The declared types of a theorem's native parameters the values bind,
+    /// by name.
+    click_parameter_types: Option<&'a BTreeMap<String, ClickType>>,
 }
 
 impl<'a> ContractEnvironment<'a> {
-    fn new(values: &'a BTreeMap<String, CValue>, array_refs: &'a ClickArrayRefs) -> Self {
-        Self { values, array_refs }
+    fn new(values: &'a ProgramValueBindings, array_refs: &'a ClickArrayRefs) -> Self {
+        Self {
+            values,
+            array_refs,
+            parameters: ParameterBinding::default(),
+            click_parameter_types: None,
+        }
+    }
+    fn with_parameters(self, parameters: ParameterBinding<'a>) -> Self {
+        Self { parameters, ..self }
+    }
+    /// These values as a theorem's native parameters, at the types the
+    /// theorem declares them.
+    fn with_click_parameter_types(self, types: &'a BTreeMap<String, ClickType>) -> Self {
+        Self {
+            click_parameter_types: Some(types),
+            ..self
+        }
+    }
+    /// Ordinal lookup is checked against the exact prepared declaration: another
+    /// function's parameter with the same spelling never acquires this value.
+    fn parameter_value(
+        self,
+        binding: &crate::kernel::BindingName,
+    ) -> Option<&'a RetainedProgramValue> {
+        if let Some(referent) = binding.reference_referent() {
+            if let Some(index) = self.parameters.index {
+                let position = index.position(referent.source_name())?;
+                let parameter = self.parameters.parameters.get(position)?;
+                if !parameter.matches_binding(binding) {
+                    return None;
+                }
+                let ProgramExpression::Value(value) = self.parameters.arguments.get(position)?
+                else {
+                    return None;
+                };
+                return Some(value.retained());
+            }
+            // An unresolved carrier uses the explicit source-parameter value
+            // table, just as an unresolved ordinary parameter does. This is
+            // a source name lookup, never decoding a fabricated identifier.
+            if let Some(name) = referent.named() {
+                return self.values.get_retained(name);
+            }
+        }
+        let id = binding
+            .local_id()
+            .or_else(|| binding.reference_referent()?.local_id())?;
+        if !id.is_parameter() {
+            return None;
+        }
+        crate::instrumentation::record_deterministic_work(1);
+        let position = id.ordinal() as usize;
+        let parameter = self.parameters.parameters.get(position)?;
+        if parameter.binding_name() != binding {
+            return None;
+        }
+        let ProgramExpression::Value(value) = self.parameters.arguments.get(position)? else {
+            return None;
+        };
+        Some(value.retained())
     }
 }
+/// Ordinary parameters use their source identifier in the current scope.
+/// A reference carrier retains its typed binding so it raises as `&x`.
+fn surface_parameter_binding(binding: &crate::kernel::BindingName) -> crate::kernel::BindingName {
+    if binding.reference_referent().is_some() {
+        binding.clone()
+    } else {
+        binding.source_name().into()
+    }
+}
+
+/// How many recorded points holding a pointer's block the raiser tries.
+const POINTER_POINTS_OFFERED: usize = 4;
+
+type ReadEventNames<T> =
+    crate::persistent::PersistentMap<T, crate::persistent::PersistentSet<(usize, usize)>>;
+
+/// Borrow a raw C Boolean word. Logical Booleans have condition syntax.
+fn written_program_bool(
+    value: &crate::kernel::ExecutionValue,
+) -> Option<crate::kernel::MachineOperandView<'_>> {
+    use crate::kernel::ExecutionValue;
+
+    match value {
+        ExecutionValue::Native(ProgramValue::Bool(word)) => Some(word.operand_view()),
+        ExecutionValue::Shared(root) => written_program_bool_root(root),
+        _ => None,
+    }
+}
+
+fn written_program_bool_root(
+    root: &crate::kernel::KernelTerm,
+) -> Option<crate::kernel::MachineOperandView<'_>> {
+    use crate::kernel::{KernelTermNode, KernelType, MachineOperandView, PureFunctionArgument};
+
+    if root.ty() != &KernelType::Program(ProgramType::Bool) {
+        return None;
+    }
+    let word = match root.node() {
+        KernelTermNode::ImportedScalar(input) => MachineOperandView::Old(input.value()),
+        _ => match root.written_argument() {
+            Some(PureFunctionArgument::Value(ProgramValue::Bool(word))) => word.operand_view(),
+            _ => MachineOperandView::Shared(root),
+        },
+    };
+    Some(word)
+}
+
+/// Recorded Boolean binders are named directly by the variable and cast that
+/// produced them. Other operands use the kernel's exact written scalar key.
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+enum RecordedScalar {
+    BooleanVariable(crate::kernel::MachineIntegerType, crate::kernel::Variable),
+    Operand(ScalarStorageKey),
+}
+
+impl RecordedScalar {
+    fn of(word: crate::kernel::MachineOperandView<'_>) -> Self {
+        use crate::kernel::{KernelTermNode, KernelType, MachineIntegerType, MachineOperandView};
+
+        let word = word.written_input_view();
+        if let MachineOperandView::Shared(root) = word
+            && root.ty() == &KernelType::Bool
+            && let KernelTermNode::Variable(variable) = root.node()
+        {
+            return Self::BooleanVariable(MachineIntegerType::UInt8, *variable);
+        }
+        if let Some((destination, condition)) = word.boolean_conversion()
+            && let Some(variable) = condition.producer_view().variable()
+        {
+            return Self::BooleanVariable(destination, *variable);
+        }
+        Self::Operand(word.written_scalar_key())
+    }
+}
+
+/// A position in a path's recorded history.
+#[derive(Clone, Default)]
+struct RecordedHistoryMark(Option<std::sync::Arc<RecordedStateChange>>);
+
+type RecordedCallResults = crate::persistent::PersistentMap<usize, RetainedProgramValue>;
+
+/// Points one path recorded at a range of regions, with their call results.
+#[derive(Clone, Default)]
+struct RecordedRegionPoints {
+    retained_states: Vec<(
+        ProgramPointSelector,
+        ExecutionState,
+        Option<RecordedCallResults>,
+    )>,
+    call_results: Vec<(usize, RetainedProgramValue)>,
+    /// The proof names in scope at each of those points where it was recorded.
+    scopes: Vec<(ProgramPointSelector, ProofScopeNames)>,
+}
+
+#[derive(Default)]
+struct EntrySeparationSources {
+    facts: Vec<Proposition>,
+    ranges: BTreeMap<MemoryRange, ContractSegment>,
+}
+
+/// Why a branch join dropped a point its arms recorded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum JoinDroppedPoint {
+    OneArm,
+    ArmsDiffer,
+}
+
 #[derive(Clone)]
-struct RecordedSnapshots {
-    version: std::sync::Arc<RecordedSnapshotVersion>,
+struct RecordedStates {
+    /// Source ranges from the contract's checked incoming resource section.
+    /// A proof mark at this point can cite their exact pre-copy terms.
+    entry_separation_sources: Option<(
+        crate::kernel::program_point::ProgramPointId,
+        std::sync::Arc<EntrySeparationSources>,
+    )>,
+    unnamed_entry_resource_calls:
+        Option<std::sync::Arc<BTreeMap<crate::kernel::InstanceId, String>>>,
+    effect_log: imbl::Vector<crate::kernel::Resource>,
+    effect_gaps: imbl::Vector<usize>,
+    effect_offsets: imbl::OrdMap<ProgramPointSelector, usize>,
+    footprint_values: std::sync::Arc<
+        std::sync::Mutex<
+            std::collections::HashMap<
+                (
+                    ProgramPointSelector,
+                    ProgramPointSelector,
+                    usize,
+                    usize,
+                    Option<crate::kernel::Resource>,
+                    crate::kernel::SharedMemory,
+                    crate::kernel::SharedMemory,
+                ),
+                crate::kernel::Resource,
+            >,
+        >,
+    >,
+    version: std::sync::Arc<RecordedStateVersion>,
+    /// A temporary interface lowering scope reads marks from the common
+    /// tree without exposing its incidental program points.
+    interface_marks: Option<std::sync::Arc<RecordedInterfaceMarks>>,
     /// The labels the proof gave loops on this path. A program point is
     /// recorded once, under its loop's first label when it has one and as
     /// `loop(N)` otherwise; a lookup by either spelling, or by another label
     /// of the same loop, reads that one entry.
     loop_labels: Option<std::sync::Arc<LoopLabels>>,
+    /// The function's source layout, through which a path through the
+    /// statements as written, such as `statement(2).exit`, is spelled as the
+    /// `region(N)` point it is recorded at.
+    source_layout: Option<lowering::SourceExecutionLayout>,
+    /// The name of each recorded point, by the identity of the point its
+    /// state's path reached there ([`crate::kernel::ProgramPoint`]): a
+    /// direct lookup, independent of what the memory there holds.
+    point_names: imbl::HashMap<crate::kernel::program_point::ProgramPointId, ProgramPointSelector>,
+    /// Proof steps can change population without taking a C step. Index the
+    /// exact ledger as well as the program point to distinguish those states.
+    predicate_snapshot_points:
+        imbl::HashMap<crate::kernel::PredicateSnapshotKey, imbl::OrdSet<ProgramPointSelector>>,
+    /// The region each recorded span runs across, by the identities of its
+    /// recorded entry and exit points: the first whose exit is recorded, the
+    /// innermost of regions that enter and exit together.
+    /// [`Self::footprint_region`] names a footprint's region by its span. A
+    /// region that makes no transition enters and exits at one point, which
+    /// is also the exit of the region before it and the entry of the region
+    /// after it, so neither point alone names it.
+    span_regions: imbl::HashMap<RecordedSpan, CodeRegionRef>,
+    /// The span each recorded exit named in [`Self::span_regions`], so that
+    /// recording the exit again, or removing it, stops naming it.
+    exit_spans: imbl::HashMap<CodeRegionRef, RecordedSpan>,
+    /// The points each region exit or effect named on its way back to the
+    /// last named point ([`Self::name_region_points`]), so that recording
+    /// the selector again, or removing it, stops naming them: each point is
+    /// forgotten once, as it was named once.
+    region_points: imbl::HashMap<
+        ProgramPointSelector,
+        std::sync::Arc<[crate::kernel::program_point::ProgramPointId]>,
+    >,
+    /// The name each mint is spelled at: the narrowest recorded transition
+    /// that made it. A region's exit or a loop's head or exit is recorded
+    /// with the state its entry was, and the mints the path logged between
+    /// the two are the ones that transition made
+    /// (`crate::kernel::MintLog`). Keyed by the mint, not by a point id, so
+    /// points that share an id cannot take each other's mints.
+    mint_transitions: imbl::HashMap<crate::kernel::model_fields::MintId, MintName>,
+    /// The first recorded state after a proof-step mint that still holds
+    /// its instance. A program point also needs the proof binder in scope.
+    proof_mint_points: imbl::HashMap<crate::kernel::model_fields::MintId, ProgramPointSelector>,
+    /// Recorded states that hold exact resources made in proof steps. A
+    /// later recorded state can name the same value under its binder.
+    proof_resource_points: imbl::HashMap<crate::kernel::ResourceInstance, ProgramPointSelector>,
+    /// The instance each recorded reference binding of a named parameter
+    /// produced, by the binding's acquisition region: what
+    /// `R.parameter(name)` names for a reference parameter. Written where
+    /// the binding's exit names its mints, together with its inverse, so
+    /// each holds exactly the pairs the other does.
+    reference_views: imbl::HashMap<usize, crate::kernel::InstanceId>,
+    /// The acquisition region whose binding produced each instance: the
+    /// inverse of `reference_views`.
+    view_bindings: imbl::HashMap<crate::kernel::InstanceId, usize>,
+    /// The newest recorded point whose memory reads each set of program
+    /// bytes, keyed by the memory's read identity. A load registered in a
+    /// memory other than the one being spelled is looked up here and
+    /// spelled `at(point, ...)` in one step, instead of trying recorded
+    /// states in turn. Ordered, because identities are made in program
+    /// order: a load registered in a memory between recorded points is read
+    /// at the first recorded memory after it.
+    memory_points: imbl::OrdMap<(u32, u32), ProgramPointSelector>,
+    /// The region whose recorded footprint ends at each memory, by that
+    /// exit memory: the first region recorded to change memory and end
+    /// there, so the narrowest of nested regions that end at one write.
+    /// A read is followed back across writes one lookup per write, instead
+    /// of trying recently recorded points in turn.
+    writing_regions: imbl::HashMap<crate::kernel::SharedMemory, CodeRegionRef>,
+    /// The recorded point at which each scalar local first held each integer
+    /// value, keyed like the locals' held-term index by the value's
+    /// fingerprint and the local's name. A value no nearer state names is
+    /// spelled `at(point, local)` from here in one lookup. Entries are made
+    /// from the locals each insert changed, and checked against the point's
+    /// state when read.
+    value_points:
+        crate::persistent::PersistentMap<(u64, crate::kernel::BindingName), ProgramPointSelector>,
+    /// The recorded point at which each local first held a pointer into
+    /// each block, keyed by the block and the local's name: a pointer no
+    /// nearer state names is spelled at such a point, from that local.
+    /// Filled and checked as `value_points` is.
+    pointer_points: crate::persistent::PersistentMap<
+        (crate::kernel::AddressBase, crate::kernel::BindingName),
+        ProgramPointSelector,
+    >,
+    /// Allocation results keep the region that introduced them, independently
+    /// of later pointer reads or assignments to the result local.
+    allocation_results: crate::persistent::PersistentMap<crate::kernel::Address, CodeRegionRef>,
+    /// Values produced at call exits, independent of destination locals.
+    call_results: RecordedCallResults,
+    /// Prelowered result steps retain their result table at each citable
+    /// state. An `at` expression selects a table by its program point.
+    call_result_snapshots: imbl::OrdMap<ProgramPointSelector, RecordedCallResults>,
+    /// The points inside a loop that left at several places, by the loop
+    /// and its number of leaving paths: each path recorded the point at its
+    /// own state, so after the loop the name has no one state.
+    ambiguous_exit_points: crate::persistent::PersistentMap<ProgramPointSelector, (usize, usize)>,
+    /// The points a branch join dropped, by why: recorded on one arm only,
+    /// or by both arms each at its own state. A read of one after the join
+    /// is refused naming the join, not as a point never reached.
+    join_dropped_points: crate::persistent::PersistentMap<ProgramPointSelector, JoinDroppedPoint>,
+    call_result_points: crate::persistent::PersistentMap<(RecordedScalar, usize), ()>,
+    /// A typed program expression must lower to the recorded carrier as well as the word.
+    machine_call_results: crate::persistent::PersistentMap<(StoredProgramValue, usize), ()>,
+    read_event_results: crate::persistent::PersistentMap<(usize, usize), RetainedProgramValue>,
+    read_event_counts: crate::persistent::PersistentMap<usize, usize>,
+    read_event_names: ReadEventNames<StoredProgramValue>,
+    read_event_scalar_names: ReadEventNames<RecordedScalar>,
+    read_event_pointer_names: ReadEventNames<crate::kernel::Address>,
+    /// The call that produced each algebraic value a call returned, a Rust
+    /// enum's: the value is spelled `<region>.result`.
+    algebraic_call_results: crate::persistent::PersistentMap<StoredProgramValue, usize>,
+    /// The call that produced each pointer a call returned, by the
+    /// pointer's address: the value is spelled `<region>.result`, which
+    /// lowers to the exact returned value.
+    pointer_call_results: crate::persistent::PersistentMap<crate::kernel::Address, usize>,
+    /// Each exited loop's pass count, the head's `iterations`, which the
+    /// facts past the loop state over: spelled `loop(i).iterations`.
+    loop_iterations: crate::persistent::PersistentMap<usize, crate::kernel::KernelTerm>,
+    /// The loop whose pass count each variable is: one lookup spells it.
+    loop_iteration_variables: crate::persistent::PersistentMap<crate::kernel::Variable, usize>,
+    /// The locals of the state inserted last, against which the next insert
+    /// finds the locals it changed.
+    last_locals: Option<crate::kernel::LocalEnvironment>,
+    /// The recorded points at which a memory cell came to hold each integer
+    /// value, keyed by the value's held-term fingerprint and then newest
+    /// first (by the count of entries made before, subtracted from the
+    /// largest count): a value no nearer state names is spelled in such a
+    /// point's state, as the field or element it is there. Filled from the
+    /// cells each insert's memory changed; whether the point's state spells
+    /// the value is the reader's check.
+    cell_points: crate::persistent::PersistentMap<(u64, usize), ProgramPointSelector>,
+    /// The cells that came to hold each integer value at a recorded point,
+    /// keyed as `cell_points` and then by the value's read identity when it
+    /// is a read (the fingerprint keys every read alike; the kernel's
+    /// `held_read_key_hash`), newest first. Filled from the same changed
+    /// cells; within a point, local cells are entered after others, so a
+    /// value a local object holds is found at the local's cell even where
+    /// the point also wrote it elsewhere, such as the block it was copied
+    /// from. A local aggregate's field is placed by this cell; whether the
+    /// spelled state still holds the value there is the reader's check.
+    holding_cells:
+        crate::persistent::PersistentMap<(u64, Option<u64>, usize), crate::kernel::Address>,
+    /// The memory of the state inserted last, against which the next insert
+    /// finds the cells it changed.
+    last_memory: Option<crate::kernel::SymbolicMemory>,
+    /// The proof's resource instance names in scope on this path now. A
+    /// binding inserts its name as it takes effect; a block's end restores
+    /// the enclosing scope's map.
+    scope_names: ProofScopeNames,
+    /// The names in scope at each recorded point, as `scope_names` stood
+    /// when the point was recorded: `at(point, name.field)` reads a name
+    /// whose block has ended through the point's entry here.
+    scope_at: imbl::OrdMap<ProgramPointSelector, ProofScopeNames>,
 }
+
+/// The recorded transition a mint is named at, with what ranks it against
+/// another transition that also made the mint.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MintName {
+    rank: MintNameRank,
+    selector: ProgramPointSelector,
+}
+
+/// Lower ranks name a mint first, whatever the recording order: the
+/// transition that made fewer mints (one inside another makes no more than
+/// it); then a loop's own head or exit over the region of its statement;
+/// then the later region in executable preorder, which for two regions that
+/// made exactly the same mints is the one inside the other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct MintNameRank {
+    made: usize,
+    loop_point: std::cmp::Reverse<bool>,
+    region: std::cmp::Reverse<usize>,
+}
+
+/// Resource instance names in a proof scope: each name's instance and the
+/// resource it is, and the name each instance is bound under. Persistent, so
+/// recording a point's scope is one clone.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ProofScopeNames {
+    names: crate::persistent::PersistentMap<String, (crate::kernel::InstanceId, String)>,
+    /// The name each instance in scope is bound under: the latest binding
+    /// that named it, while that name still names it.
+    binders: crate::persistent::PersistentMap<crate::kernel::InstanceId, String>,
+    /// Each name's earlier values, which `shadowed(k, name)` reads: the
+    /// instance value the name named just before each binding that changed
+    /// it, by the name and that binding's ordinal (from 1).
+    shadows: crate::persistent::PersistentMap<
+        (String, u32),
+        std::sync::Arc<crate::kernel::ResourceInstance>,
+    >,
+    /// How many bindings have changed each name's value.
+    depth: crate::persistent::PersistentMap<String, u32>,
+    /// The name and ordinal each shadowed value is kept under, by the mint
+    /// that made the instance value.
+    by_mint: crate::persistent::PersistentMap<crate::kernel::model_fields::MintId, (String, u32)>,
+}
+
+/// Why `shadowed(k, name)` names no value.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum ShadowedGap {
+    /// `name` has been bound with a new value only `bound` times here.
+    TooDeep { bound: u32 },
+    /// `k` is 0: `shadowed(0, name)` is the name itself.
+    Zero,
+}
+
+impl ProofScopeNames {
+    /// The instance and resource `name` names here.
+    pub(crate) fn get(&self, name: &str) -> Option<&(crate::kernel::InstanceId, String)> {
+        self.names.get(name)
+    }
+
+    /// The name `identity` is bound under here.
+    pub(crate) fn name_of(&self, identity: crate::kernel::InstanceId) -> Option<&str> {
+        self.binders.get(&identity).map(String::as_str)
+    }
+
+    /// Binds `name` to `identity` of `resource`. A name rebound to another
+    /// instance no longer names its earlier one.
+    pub(crate) fn insert(
+        &mut self,
+        name: String,
+        (identity, resource): (crate::kernel::InstanceId, String),
+    ) {
+        if let Some((earlier, _)) = self.names.get(&name)
+            && *earlier != identity
+            && self
+                .binders
+                .get(earlier)
+                .is_some_and(|bound| *bound == name)
+        {
+            let earlier = *earlier;
+            self.binders.remove(&earlier);
+        }
+        self.binders.insert(identity, name.clone());
+        self.names.insert(name, (identity, resource));
+    }
+
+    /// Records that a binding of `name` replaced the instance value it named,
+    /// `earlier`. Three keyed inserts.
+    pub(crate) fn shadow(&mut self, name: &str, earlier: crate::kernel::ResourceInstance) {
+        let ordinal = self.depth.get(name).copied().unwrap_or(0) + 1;
+        if let Some(mint) = earlier
+            .introduction()
+            .and_then(|introduced| introduced.mint_id)
+        {
+            self.by_mint.insert(mint, (name.to_string(), ordinal));
+        }
+        self.shadows
+            .insert((name.to_string(), ordinal), std::sync::Arc::new(earlier));
+        self.depth.insert(name.to_string(), ordinal);
+    }
+
+    /// The value `name` named before its `k`-th latest binding: two keyed
+    /// lookups.
+    pub(crate) fn shadowed(
+        &self,
+        k: u32,
+        name: &str,
+    ) -> Result<&std::sync::Arc<crate::kernel::ResourceInstance>, ShadowedGap> {
+        if k == 0 {
+            return Err(ShadowedGap::Zero);
+        }
+        let bound = self.depth.get(name).copied().unwrap_or(0);
+        if k > bound {
+            return Err(ShadowedGap::TooDeep { bound });
+        }
+        self.shadows
+            .get(&(name.to_string(), bound + 1 - k))
+            .ok_or(ShadowedGap::TooDeep { bound })
+    }
+
+    /// The `(k, name)` that spells, here, the shadowed instance value `mint`
+    /// made, with that value: one keyed lookup, then the history lookup.
+    pub(crate) fn shadowed_by_mint(
+        &self,
+        mint: crate::kernel::model_fields::MintId,
+    ) -> Option<(u32, &str, &std::sync::Arc<crate::kernel::ResourceInstance>)> {
+        let (name, ordinal) = self.by_mint.get(&mint)?;
+        let depth = *self.depth.get(name.as_str())?;
+        let instance = self.shadows.get(&(name.clone(), *ordinal))?;
+        Some((depth + 1 - ordinal, name, instance))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn shares_root_with(&self, other: &Self) -> bool {
+        self.names.shares_root_with(&other.names) && self.binders.shares_root_with(&other.binders)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn lookup_comparisons(&self, name: &str) -> usize {
+        self.names.lookup_comparisons(&name.to_string())
+    }
+
+    /// The comparisons `shadowed(k, name)` makes in the history maps.
+    #[cfg(test)]
+    pub(crate) fn shadowed_lookup_comparisons(&self, k: u32, name: &str) -> usize {
+        let depth = self.depth.get(name).copied().unwrap_or(0);
+        self.depth.lookup_comparisons(&name.to_string())
+            + self
+                .shadows
+                .lookup_comparisons(&(name.to_string(), depth + 1 - k))
+    }
+
+    /// The comparisons `shadowed_by_mint(mint)` makes in the history maps.
+    #[cfg(test)]
+    pub(crate) fn shadowed_by_mint_comparisons(
+        &self,
+        mint: crate::kernel::model_fields::MintId,
+    ) -> usize {
+        let Some((name, ordinal)) = self.by_mint.get(&mint) else {
+            return self.by_mint.lookup_comparisons(&mint);
+        };
+        self.by_mint.lookup_comparisons(&mint)
+            + self.depth.lookup_comparisons(name)
+            + self.shadows.lookup_comparisons(&(name.clone(), *ordinal))
+    }
+}
+
+/// A recorded region's entry and exit points, by identity.
+type RecordedSpan = (
+    crate::kernel::program_point::ProgramPointId,
+    crate::kernel::program_point::ProgramPointId,
+);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct LoopLabels {
@@ -2966,52 +4420,115 @@ struct LoopLabels {
     preferred: BTreeMap<usize, String>,
 }
 
-struct RecordedSnapshotVersion {
-    root: Option<std::sync::Arc<RecordedSnapshotNode>>,
-    history: Option<std::sync::Arc<RecordedSnapshotChange>>,
+struct RecordedStateVersion {
+    root: Option<std::sync::Arc<RecordedStateNode>>,
+    history: Option<std::sync::Arc<RecordedStateChange>>,
     origin: std::sync::Arc<()>,
 }
 
-impl Default for RecordedSnapshots {
+struct RecordedInterfaceMarks {
+    root: Option<std::sync::Arc<RecordedStateNode>>,
+    call_result_snapshots: imbl::OrdMap<ProgramPointSelector, RecordedCallResults>,
+}
+
+impl Default for RecordedStates {
     fn default() -> Self {
         Self {
-            version: std::sync::Arc::new(RecordedSnapshotVersion {
+            entry_separation_sources: None,
+            unnamed_entry_resource_calls: None,
+            effect_log: imbl::Vector::new(),
+            effect_gaps: imbl::Vector::new(),
+            effect_offsets: imbl::OrdMap::new(),
+            footprint_values: std::sync::Arc::new(std::sync::Mutex::new(
+                std::collections::HashMap::new(),
+            )),
+            version: std::sync::Arc::new(RecordedStateVersion {
                 root: None,
                 history: None,
                 origin: std::sync::Arc::new(()),
             }),
+            interface_marks: None,
             loop_labels: None,
+            source_layout: None,
+            point_names: imbl::HashMap::new(),
+            predicate_snapshot_points: imbl::HashMap::new(),
+            span_regions: imbl::HashMap::new(),
+            exit_spans: imbl::HashMap::new(),
+            region_points: imbl::HashMap::new(),
+            mint_transitions: imbl::HashMap::new(),
+            proof_mint_points: imbl::HashMap::new(),
+            proof_resource_points: imbl::HashMap::new(),
+            reference_views: imbl::HashMap::new(),
+            view_bindings: imbl::HashMap::new(),
+            memory_points: imbl::OrdMap::new(),
+            writing_regions: imbl::HashMap::new(),
+            value_points: crate::persistent::PersistentMap::default(),
+            pointer_points: crate::persistent::PersistentMap::default(),
+            allocation_results: crate::persistent::PersistentMap::default(),
+            call_results: RecordedCallResults::default(),
+            call_result_snapshots: imbl::OrdMap::new(),
+            ambiguous_exit_points: crate::persistent::PersistentMap::default(),
+            join_dropped_points: crate::persistent::PersistentMap::default(),
+            call_result_points: crate::persistent::PersistentMap::default(),
+            machine_call_results: Default::default(),
+            read_event_results: Default::default(),
+            read_event_counts: Default::default(),
+            read_event_names: Default::default(),
+            read_event_scalar_names: Default::default(),
+            read_event_pointer_names: Default::default(),
+            algebraic_call_results: crate::persistent::PersistentMap::default(),
+            pointer_call_results: crate::persistent::PersistentMap::default(),
+            loop_iterations: crate::persistent::PersistentMap::default(),
+            loop_iteration_variables: crate::persistent::PersistentMap::default(),
+            last_locals: None,
+            cell_points: crate::persistent::PersistentMap::default(),
+            holding_cells: crate::persistent::PersistentMap::default(),
+            last_memory: None,
+            scope_names: ProofScopeNames::default(),
+            scope_at: imbl::OrdMap::new(),
         }
     }
 }
 
 #[derive(Clone)]
-struct RecordedSnapshotNode {
-    selector: SnapshotSelector,
-    state: Option<CState>,
-    left: Option<std::sync::Arc<RecordedSnapshotNode>>,
-    right: Option<std::sync::Arc<RecordedSnapshotNode>>,
+struct RecordedStateNode {
+    selector: ProgramPointSelector,
+    state: Option<ExecutionState>,
+    left: Option<std::sync::Arc<RecordedStateNode>>,
+    right: Option<std::sync::Arc<RecordedStateNode>>,
     height: u8,
+}
+
+/// Whether `state` holds instance `identity` as made by `mint`: one lookup.
+fn holds_mint(
+    state: &ExecutionState,
+    identity: crate::kernel::InstanceId,
+    mint: crate::kernel::model_fields::MintId,
+) -> bool {
+    state
+        .resource_instance_at_path(identity, &[])
+        .and_then(crate::kernel::ResourceInstance::introduction)
+        .is_some_and(|held| held.mint_id == Some(mint))
 }
 
 /// One persistent map mutation. Proof branches share their complete prefix;
 /// an audited join can therefore visit only the keys changed in either arm
-/// instead of intersecting every snapshot accumulated by the project.
+/// instead of intersecting every state accumulated by the project.
 #[derive(Clone)]
-struct RecordedSnapshotChange {
-    selector: SnapshotSelector,
-    parent: Option<std::sync::Arc<RecordedSnapshotChange>>,
+struct RecordedStateChange {
+    selector: ProgramPointSelector,
+    parent: Option<std::sync::Arc<RecordedStateChange>>,
 }
 
 /// The history is one node per recorded change, so a proof that steps a few
 /// thousand statements owns a chain that long. Dropping it through the
 /// derived `Drop` recurses once per node and overflowed the 8 MB main thread
 /// of `click verify` at about 6,000 recorded steps, well inside the budget an
-/// `auto` proof may spend; the test harness only hid it behind a 64 MB
+/// implicit proof may spend; the test harness only hid it behind a 64 MB
 /// worker. The chain is unlinked here instead, node by node, for as long as
 /// this drop holds the last reference to the next one; a node another
 /// version still shares stops the walk and is dropped by that version later.
-impl Drop for RecordedSnapshotChange {
+impl Drop for RecordedStateChange {
     fn drop(&mut self) {
         let mut next = self.parent.take();
         while let Some(node) = next {
@@ -3025,112 +4542,1307 @@ impl Drop for RecordedSnapshotChange {
 
 #[cfg(test)]
 thread_local! {
-    static RECORDED_SNAPSHOT_NODE_ALLOCATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static RECORDED_STATE_NODE_ALLOCATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
-fn recorded_snapshot_node_allocations() -> usize {
-    RECORDED_SNAPSHOT_NODE_ALLOCATIONS.with(std::cell::Cell::get)
+fn recorded_state_node_allocations() -> usize {
+    RECORDED_STATE_NODE_ALLOCATIONS.with(std::cell::Cell::get)
 }
 
-/// A lazy bounded traversal of the persistent snapshot tree. Each visited
-/// node consumes work and checks cancellation, including tombstones/exits.
-struct RecordedSnapshotRange<'a> {
-    stack: Vec<&'a RecordedSnapshotNode>,
-    lower: SnapshotSelector,
-    upper: SnapshotSelector,
-    descending: bool,
-    stopped: bool,
+/// Why `at(P, X)` reads no instance `X` at `P`'s recorded state.
+pub(in crate::surface) enum PointInstanceGap<'s> {
+    /// No state the term can read holds or retired `X`.
+    NotOwned,
+    /// `X` is the current state's instance, introduced after `P`.
+    NotYet(&'s crate::kernel::ResourceInstance),
 }
 
-impl<'a> RecordedSnapshotRange<'a> {
-    fn new(
-        root: Option<&'a RecordedSnapshotNode>,
-        lower: SnapshotSelector,
-        upper: SnapshotSelector,
-        descending: bool,
-    ) -> Self {
-        let mut result = Self {
-            stack: Vec::new(),
-            lower,
-            upper,
-            descending,
-            stopped: false,
-        };
-        result.seek(root);
-        result
+/// The instance `identity` that `at(P, X)` reads in `P`'s recorded state
+/// `at_point`, with `current` the state the term is read in: the instance
+/// `at_point` holds, else [`unheld_point_instance`]. Lowering and raising
+/// both read a point-scoped instance here, so a raised `at(P, X)` names the
+/// instance lowering reads. Each case is one lookup.
+pub(in crate::surface) fn point_instance<'s>(
+    at_point: &'s ExecutionState,
+    current: Option<&'s ExecutionState>,
+    identity: crate::kernel::InstanceRef,
+) -> Result<&'s crate::kernel::ResourceInstance, PointInstanceGap<'s>> {
+    match at_point.resource_instance_at_path(identity, &[]) {
+        Some(instance) => Ok(instance),
+        None => unheld_point_instance(at_point, current, identity),
+    }
+}
+
+/// The instance `identity` a term reads at a point whose recorded state
+/// `at_point` does not hold it: where it was retired at or before the point,
+/// the value it last held; else, where it was introduced at the point's
+/// program point after the state was recorded (by a loop head, a join,
+/// refinement or a contract entry; a call's instance exists only after the
+/// call), its current value in `current`. Each case is one lookup.
+pub(in crate::surface) fn unheld_point_instance<'s>(
+    at_point: &'s ExecutionState,
+    current: Option<&'s ExecutionState>,
+    identity: crate::kernel::InstanceRef,
+) -> Result<&'s crate::kernel::ResourceInstance, PointInstanceGap<'s>> {
+    if let Some(instance) = at_point.retired_resource_instance(identity) {
+        return Ok(instance);
+    }
+    let Some(instance) = current.and_then(|current| {
+        current
+            .resource_instance_fields(identity)
+            .or_else(|| current.retired_resource_instance(identity))
+    }) else {
+        return Err(PointInstanceGap::NotOwned);
+    };
+    // A call's mint records the call's entry, but the instance exists only
+    // after the call; every other mint's point is where the instance exists.
+    if instance.introduction().is_some_and(|introduced| {
+        Some(introduced.point) == at_point.program_point_id()
+            && !matches!(
+                introduced.minted_by,
+                crate::kernel::model_fields::ModelMint::CallReturn { .. }
+                    | crate::kernel::model_fields::ModelMint::Produced { .. }
+            )
+    }) {
+        return Ok(instance);
+    }
+    Err(PointInstanceGap::NotYet(instance))
+}
+
+impl RecordedStates {
+    /// Puts `name` in the path's current proof scope, naming `identity` of
+    /// `resource`, where a binding takes effect.
+    pub(crate) fn bind_scope_name(
+        &mut self,
+        name: &str,
+        identity: crate::kernel::InstanceId,
+        resource: &str,
+    ) {
+        self.scope_names
+            .insert(name.to_string(), (identity, resource.to_string()));
     }
 
-    fn seek(&mut self, mut node: Option<&'a RecordedSnapshotNode>) {
-        while let Some(current) = node {
-            if crate::instrumentation::deadline_exceeded() {
-                self.stopped = true;
-                self.stack.clear();
-                return;
+    /// Puts the instances a call step or tactic application produces in
+    /// the path's proof scope under their `let` names. They take effect
+    /// before the step runs, so the points it records have them in scope.
+    pub(crate) fn bind_produced_scope_names(&mut self, produced: &[CallBinderBinding]) {
+        for binding in produced {
+            crate::instrumentation::record_deterministic_work(1);
+            if let (Some(identity), Some(resource)) =
+                (binding.identity().instance(), binding.family())
+                && !binding.instance().contains('.')
+            {
+                self.bind_scope_name(binding.instance(), identity, resource);
             }
-            if current.selector < self.lower {
-                node = current.right.as_deref();
-            } else if current.selector > self.upper {
-                node = current.left.as_deref();
-            } else {
-                self.stack.push(current);
-                node = if self.descending {
-                    current.right.as_deref()
-                } else {
-                    current.left.as_deref()
+        }
+    }
+
+    /// After a call step or tactic application, keeps the earlier value of
+    /// each of the step's binders, `names`, whose instance value the step
+    /// replaced, for `shadowed(k, name)`. `scope_before` and `before` are the
+    /// scope and state the step started from, `after` the state it made.
+    /// One scope lookup and one instance lookup per binder of the step,
+    /// whatever else the scope or state holds. Consumption alone, with no
+    /// new value under the name, is not a binding.
+    pub(crate) fn record_shadowed_binders<'a>(
+        &mut self,
+        names: impl IntoIterator<Item = &'a str>,
+        scope_before: &ProofScopeNames,
+        before: &crate::kernel::ExecutionState,
+        after: &crate::kernel::ExecutionState,
+    ) {
+        for name in names {
+            crate::instrumentation::record_deterministic_work(1);
+            if name.contains('.') {
+                continue;
+            }
+            let Some((earlier_identity, _)) = scope_before.get(name) else {
+                continue;
+            };
+            let Some(earlier) = before
+                .resource_instance_at_path(*earlier_identity, &[])
+                .or_else(|| before.retired_resource_instance(*earlier_identity))
+            else {
+                continue;
+            };
+            let Some((identity, _)) = self.scope_names.get(name) else {
+                continue;
+            };
+            let Some(now) = after.resource_instance_at_path(*identity, &[]) else {
+                continue;
+            };
+            let mint = |instance: &crate::kernel::ResourceInstance| {
+                instance
+                    .introduction()
+                    .and_then(|introduced| introduced.mint_id)
+            };
+            if *identity == *earlier_identity && mint(now) == mint(earlier) && now == earlier {
+                continue;
+            }
+            self.scope_names.shadow(name, earlier.clone());
+        }
+    }
+
+    /// The path's current proof scope, for a block to restore at its end.
+    pub(crate) fn scope_names(&self) -> &ProofScopeNames {
+        &self.scope_names
+    }
+
+    /// Restores the proof scope a block began in, as the block ends.
+    pub(crate) fn restore_scope_names(&mut self, names: ProofScopeNames) {
+        self.scope_names = names;
+    }
+
+    /// The instance and resource `name` named in the proof scope at the
+    /// recorded point `selector`.
+    pub(crate) fn scope_name_at(
+        &self,
+        selector: &ProgramPointSelector,
+        name: &str,
+    ) -> Option<&(crate::kernel::InstanceId, String)> {
+        let selector = self.recorded_spelling(selector.clone());
+        self.scope_at.get(&selector)?.get(name)
+    }
+
+    /// The name `identity` was bound under in the proof scope at the
+    /// recorded point `selector`.
+    pub(crate) fn scope_binder_at(
+        &self,
+        selector: &ProgramPointSelector,
+        identity: crate::kernel::InstanceId,
+    ) -> Option<&str> {
+        let selector = self.recorded_spelling(selector.clone());
+        self.scope_at.get(&selector)?.name_of(identity)
+    }
+
+    fn record_effect(&mut self, effect: Option<&std::sync::Arc<crate::kernel::RegionFootprint>>) {
+        if let Some(effect) = effect {
+            let gap = self.effect_log.back().is_some_and(|previous| {
+                let crate::kernel::Resource::Footprint(previous) = previous else {
+                    unreachable!()
                 };
-            }
-        }
-    }
-}
-
-impl<'a> Iterator for RecordedSnapshotRange<'a> {
-    type Item = (&'a SnapshotSelector, &'a CState);
-
-    fn next(&mut self) -> Option<Self::Item> {
-        while !self.stopped {
-            if crate::instrumentation::deadline_exceeded() {
-                self.stopped = true;
-                self.stack.clear();
-                return None;
-            }
-            let node = self.stack.pop()?;
-            self.seek(if self.descending {
-                node.left.as_deref()
-            } else {
-                node.right.as_deref()
+                crate::kernel::intern_memory_ref(&previous.after)
+                    != crate::kernel::intern_memory_ref(&effect.before)
+                    || !previous
+                        .after_resources
+                        .shares_storage_with(&effect.before_resources)
             });
-            if self.stopped {
+            self.effect_gaps
+                .push_back(self.effect_gaps.back().copied().unwrap_or(0) + usize::from(gap));
+            self.effect_log
+                .push_back(crate::kernel::Resource::Footprint(effect.clone()));
+        }
+    }
+
+    /// The one recorded effect among `effects` that is not an empty step,
+    /// when there is exactly one and it is complete. An empty step records
+    /// no member and leaves memory and resources unchanged.
+    fn single_effect_among_no_ops(
+        effects: &imbl::Vector<crate::kernel::Resource>,
+    ) -> Option<&std::sync::Arc<crate::kernel::RegionFootprint>> {
+        let mut found = None;
+        for effect in effects {
+            crate::instrumentation::record_deterministic_work(1);
+            let crate::kernel::Resource::Footprint(effect) = effect else {
+                return None;
+            };
+            let empty = effect.complete
+                && effect.members.is_empty()
+                && crate::kernel::intern_memory_ref(&effect.before)
+                    == crate::kernel::intern_memory_ref(&effect.after)
+                && effect
+                    .before_resources
+                    .shares_storage_with(&effect.after_resources);
+            if empty {
+                continue;
+            }
+            if found.is_some() || !effect.complete {
                 return None;
             }
-            if let Some(state) = &node.state {
-                return Some((&node.selector, state));
-            }
+            found = Some(effect);
         }
-        None
+        found
     }
-}
 
-impl RecordedSnapshots {
+    fn footprint(&self, region: &CodeRegionRef) -> Result<crate::kernel::Resource, String> {
+        // A source path that names no point says why, as `at` and
+        // `step_until` do, before its spelling is looked up.
+        self.source_point(&ProgramPointRef {
+            region: region.clone(),
+            kind: ProgramPointKind::Entry,
+        })?;
+        let before = self.recorded_spelling(ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region: region.clone(),
+            kind: ProgramPointKind::Entry,
+        }));
+        let after = self.recorded_spelling(ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region: region.clone(),
+            kind: ProgramPointKind::Exit,
+        }));
+        let start = *self
+            .effect_offsets
+            .get(&before)
+            .ok_or("region footprint requires a recorded entry")?;
+        let end = *self
+            .effect_offsets
+            .get(&after)
+            .ok_or("region footprint requires a recorded exit")?;
+        if start > end {
+            return Err("region footprint endpoints belong to different executions".into());
+        }
+        let before_state = self.get(&before).ok_or("missing footprint entry")?;
+        let after_state = self.get(&after).ok_or("missing footprint exit")?;
+        let memory_is = |a: &crate::kernel::SymbolicMemory, b: &crate::kernel::SymbolicMemory| {
+            crate::kernel::intern_memory_ref(a) == crate::kernel::intern_memory_ref(b)
+        };
+        let covered = if start == end {
+            memory_is(before_state.memory(), after_state.memory())
+                && before_state
+                    .resources()
+                    .shares_storage_with(after_state.resources())
+        } else {
+            match (self.effect_log.get(start), self.effect_log.get(end - 1)) {
+                (
+                    Some(crate::kernel::Resource::Footprint(first)),
+                    Some(crate::kernel::Resource::Footprint(last)),
+                ) => {
+                    memory_is(before_state.memory(), &first.before)
+                        && memory_is(after_state.memory(), &last.after)
+                        && before_state
+                            .resources()
+                            .shares_storage_with(&first.before_resources)
+                        && after_state
+                            .resources()
+                            .shares_storage_with(&last.after_resources)
+                        && self.effect_gaps.get(start) == self.effect_gaps.get(end - 1)
+                }
+                _ => false,
+            }
+        };
+        if !covered {
+            return Err("region footprint is not recorded across this execution boundary".into());
+        }
+        // A single atomic effect already is the execution-produced descriptor.
+        // Keep its identity so its published containment fact names this term.
+        if end == start + 1
+            && let Some(crate::kernel::Resource::Footprint(effect)) = self.effect_log.get(start)
+        {
+            return Ok(crate::kernel::Resource::Footprint(effect.clone()));
+        }
+        let key = (
+            before.clone(),
+            after.clone(),
+            start,
+            end,
+            end.checked_sub(1)
+                .and_then(|i| self.effect_log.get(i).cloned()),
+            crate::kernel::intern_memory_ref(before_state.memory()),
+            crate::kernel::intern_memory_ref(after_state.memory()),
+        );
+        if let Some(value) = self.footprint_values.lock().unwrap().get(&key) {
+            return Ok(value.clone());
+        }
+        let mut members = self.effect_log.clone().split_off(start);
+        members.truncate(end - start);
+        // A state comparison cannot establish that an unrecorded region had
+        // no effects: a write may restore the same value. Only the matching
+        // producer's atomic region is currently a complete footprint.
+        let complete = match (&before, &after, members.front()) {
+            (
+                ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                    region: CodeRegionRef::Region(a),
+                    ..
+                }),
+                ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                    region: CodeRegionRef::Region(b),
+                    ..
+                }),
+                Some(crate::kernel::Resource::Footprint(effect)),
+            ) => a == b && members.len() == 1 && effect.source == format!("region({a}).footprint"),
+            _ => false,
+        };
+        // A recorded atomic effect that writes nothing and leaves memory and
+        // resources as they were adds nothing to a statement's footprint, so
+        // a statement whose other effects are all such steps is its one
+        // complete effect (a store into owned global storage records an
+        // empty step before its write). It names that effect's own
+        // descriptor, as the effect's region does, so both spellings lower to
+        // one footprint and the footprint raises back to that region.
+        if !complete && let Some(effect) = Self::single_effect_among_no_ops(&members) {
+            let value = crate::kernel::Resource::Footprint(effect.clone());
+            self.footprint_values
+                .lock()
+                .unwrap()
+                .insert(key, value.clone());
+            return Ok(value);
+        }
+        let value = crate::kernel::Resource::Footprint(crate::kernel::RegionFootprint::sequence(
+            format!(
+                "{}.footprint",
+                diagnostics::describe_code_region_ref(region)
+            ),
+            self.get(&before).ok_or("missing footprint entry")?,
+            self.get(&after).ok_or("missing footprint exit")?,
+            members,
+            complete,
+        ));
+        self.footprint_values
+            .lock()
+            .unwrap()
+            .insert(key, value.clone());
+        Ok(value)
+    }
+
     fn new() -> Self {
         Self::default()
     }
 
-    fn get<K: RecordedSnapshotKey + ?Sized>(&self, key: &K) -> Option<&CState> {
-        if self.loop_labels.is_some() {
+    /// The abstract interface can read its target and shared proof marks.
+    /// Its target is only a lowering input. Publication at the continuation
+    /// adds the checked successor to the ordinary indexes once.
+    fn for_branch_interface(
+        &self,
+        common: &Self,
+        target: &ProgramPointRef,
+        state: &ExecutionState,
+    ) -> Self {
+        let selector = self.recorded_spelling(target.clone().into());
+        let mut records = Self {
+            version: std::sync::Arc::new(RecordedStateVersion {
+                root: Some(recorded_state_node(
+                    selector.clone(),
+                    Some(state.clone()),
+                    None,
+                    None,
+                )),
+                history: None,
+                origin: std::sync::Arc::new(()),
+            }),
+            interface_marks: Some(std::sync::Arc::new(RecordedInterfaceMarks {
+                root: common.version.root.clone(),
+                call_result_snapshots: common.call_result_snapshots.clone(),
+            })),
+            loop_labels: self.loop_labels.clone(),
+            source_layout: self.source_layout.clone(),
+            loop_iterations: self.loop_iterations.clone(),
+            loop_iteration_variables: self.loop_iteration_variables.clone(),
+            // Marks read from the common tree read their names from it too.
+            scope_names: self.scope_names.clone(),
+            scope_at: common.scope_at.clone(),
+            ..Self::new()
+        };
+        records.effect_offsets.insert(selector.clone(), 0);
+        if records.records_call_snapshots() {
+            records.set_call_result_snapshot(&selector, Some(RecordedCallResults::default()));
+        }
+        records
+    }
+
+    fn get<K: RecordedStateKey + ?Sized>(&self, key: &K) -> Option<&ExecutionState> {
+        if self.loop_labels.is_some() || key.is_source_path() {
             let selector = self.recorded_spelling(key.to_selector());
             return self.get_exact(&selector);
         }
         self.get_exact(key)
     }
 
-    /// The program point `selector` names, spelled as it is recorded: under
-    /// its loop's first label when the loop has one.
-    fn recorded_spelling(&self, selector: SnapshotSelector) -> SnapshotSelector {
+    /// Resolves statement paths through `layout`, the function's own.
+    fn with_source_layout(mut self, layout: lowering::SourceExecutionLayout) -> Self {
+        self.source_layout = Some(layout);
+        self
+    }
+
+    /// The `region(N)` point a path through the statements as written names.
+    fn source_point(&self, point: &ProgramPointRef) -> Result<ProgramPointRef, String> {
+        let CodeRegionRef::Path(steps) = &point.region else {
+            return Ok(point.clone());
+        };
+        // A table built for a fixed-state proof inside the function may not
+        // carry the layout; the function being checked is the same one.
+        let fallback;
+        let layout = match &self.source_layout {
+            Some(layout) => layout,
+            None => {
+                fallback = diagnostics::spelling_layout().ok_or(
+                    "`statement(i)` regions name points of a function body being executed",
+                )?;
+                &fallback
+            }
+        };
+        Ok(ProgramPointRef {
+            region: CodeRegionRef::Region(layout.source_path_region(steps, point.kind)?),
+            kind: point.kind,
+        })
+    }
+
+    /// The exit point of the call region `region` names, recorded as its
+    /// `region(N)`, and the local that call assigns its result to: what
+    /// `<region>.result` reads.
+    pub(crate) fn region_result(
+        &self,
+        region: &CodeRegionRef,
+    ) -> Result<(ProgramPointRef, crate::kernel::BindingName), String> {
+        let fallback;
+        let layout = match &self.source_layout {
+            Some(layout) => layout,
+            None => {
+                fallback = diagnostics::spelling_layout()
+                    .ok_or("`.result` names a region of a function body being executed")?;
+                &fallback
+            }
+        };
+        let (index, local) = layout.region_result_local(region)?;
+        Ok((
+            ProgramPointRef {
+                region: CodeRegionRef::Region(index),
+                kind: ProgramPointKind::Exit,
+            },
+            local.clone(),
+        ))
+    }
+
+    fn result_region_index(&self, region: &CodeRegionRef) -> Result<usize, String> {
+        match region {
+            CodeRegionRef::Region(index) => Ok(*index),
+            CodeRegionRef::Path(steps) => self
+                .source_layout
+                .clone()
+                .or_else(diagnostics::spelling_layout)
+                .ok_or("`.result` requires a function execution")?
+                .source_path_region(steps, ProgramPointKind::Exit),
+            _ => Err("`.result` names a call's region".into()),
+        }
+    }
+
+    fn read_event_region(&self, index: usize, event: usize) -> CodeRegionRef {
+        let mut steps = self
+            .source_layout
+            .as_ref()
+            .and_then(|layout| layout.source_path_spelling(index, ProgramPointKind::Exit))
+            .unwrap_or_else(|| vec![SourcePathStep::Region(index)]);
+        steps.push(SourcePathStep::ReadEvent(event));
+        CodeRegionRef::Path(steps)
+    }
+
+    fn add_read_event_name<T: Ord + Clone>(
+        names: &mut ReadEventNames<T>,
+        value: &T,
+        event: (usize, usize),
+    ) {
+        let events = names
+            .get(value)
+            .cloned()
+            .unwrap_or_default()
+            .with_value(event);
+        names.insert(value.clone(), events);
+    }
+
+    fn remove_read_event_name<T: Ord + Clone>(
+        names: &mut ReadEventNames<T>,
+        value: &T,
+        event: (usize, usize),
+    ) {
+        let Some(events) = names.get(value) else {
+            return;
+        };
+        let events = events.without_value(&event);
+        if events.is_empty() {
+            names.remove(value);
+        } else {
+            names.insert(value.clone(), events);
+        }
+    }
+
+    fn record_read_events(&mut self, index: usize, facts: &crate::kernel::ExecutionFacts) {
+        self.record_read_retained_event_values(
+            index,
+            facts.iter().filter_map(|fact| {
+                crate::instrumentation::record_deterministic_work(1);
+                fact.volatile_read_retained_result().cloned()
+            }),
+        );
+    }
+
+    fn record_read_event_values<'a>(
+        &mut self,
+        index: usize,
+        values: impl Iterator<Item = &'a ProgramValue>,
+    ) {
+        self.record_read_retained_event_values(index, values.map(|value| value.clone().into()));
+    }
+
+    fn read_scalar_key(value: &RetainedProgramValue) -> Option<RecordedScalar> {
+        use crate::kernel::{KernelType, MachineOperandView};
+
+        let value = value.value();
+        if let Some((_, word)) = value.written_machine() {
+            return Some(RecordedScalar::of(word));
+        }
+        written_program_bool(value)
+            .or_else(|| {
+                value
+                    .shared()
+                    .filter(|root| root.ty() == &KernelType::Bool)
+                    .map(MachineOperandView::Shared)
+            })
+            .map(RecordedScalar::of)
+    }
+
+    fn call_scalar_key(value: &RetainedProgramValue) -> Option<RecordedScalar> {
+        Self::read_scalar_key(value).or_else(|| {
+            let written = match value.value() {
+                crate::kernel::ExecutionValue::Native(input) => Some(input),
+                crate::kernel::ExecutionValue::Shared(root) => match root.written_argument() {
+                    Some(crate::kernel::PureFunctionArgument::Value(input)) => Some(input),
+                    _ => None,
+                },
+            };
+            let value @ ProgramValue::PointerInteger(_) = written? else {
+                return None;
+            };
+            let (_, word) = value.numeric_value().written_integer_operand()?;
+            Some(RecordedScalar::of(word))
+        })
+    }
+
+    fn recorded_algebraic_key(value: &RetainedProgramValue) -> Option<StoredProgramValue> {
+        matches!(value.program_type(), ProgramType::Parameter(_)).then(|| value.clone().into())
+    }
+
+    fn record_read_retained_event_values(
+        &mut self,
+        index: usize,
+        values: impl Iterator<Item = crate::kernel::ExecutionValue>,
+    ) {
+        // Only this completed statement's output is visited, never prior facts.
+        for event in 0..self.read_event_counts.get(&index).copied().unwrap_or(0) {
+            crate::instrumentation::record_deterministic_work(1);
+            let key = (index, event);
+            if let Some(value) = self.read_event_results.get(&key).cloned() {
+                self.read_event_results.remove(&key);
+                Self::remove_read_event_name(
+                    &mut self.read_event_names,
+                    &value.clone().into(),
+                    key,
+                );
+                if let Some(word) = Self::read_scalar_key(&value) {
+                    Self::remove_read_event_name(&mut self.read_event_scalar_names, &word, key);
+                } else if let Some(pointer) = value.value().pointer() {
+                    Self::remove_read_event_name(
+                        &mut self.read_event_pointer_names,
+                        pointer.address(),
+                        key,
+                    );
+                }
+            }
+        }
+        let mut count = 0;
+        for value in values {
+            crate::instrumentation::record_deterministic_work(1);
+            let key = (index, count);
+            let retained = RetainedProgramValue::from(value);
+            Self::add_read_event_name(&mut self.read_event_names, &retained.clone().into(), key);
+            if let Some(word) = Self::read_scalar_key(&retained) {
+                Self::add_read_event_name(&mut self.read_event_scalar_names, &word, key);
+            } else if let Some(pointer) = retained.value().pointer() {
+                Self::add_read_event_name(
+                    &mut self.read_event_pointer_names,
+                    pointer.address(),
+                    key,
+                );
+            }
+            self.read_event_results.insert(key, retained);
+            count += 1;
+        }
+        if count == 0 {
+            self.read_event_counts.remove(&index);
+        } else {
+            self.read_event_counts.insert(index, count);
+        }
+    }
+
+    fn read_event_values(&self, index: usize) -> impl Iterator<Item = &RetainedProgramValue> {
+        (0..self.read_event_counts.get(&index).copied().unwrap_or(0)).map(move |event| {
+            self.read_event_results
+                .get(&(index, event))
+                .expect("recorded read")
+        })
+    }
+
+    fn read_event_naming_value(&self, value: &ProgramValue) -> Option<CodeRegionRef> {
+        self.read_event_naming_stored_value(&value.clone().into())
+    }
+
+    fn read_event_naming_stored_value(&self, value: &StoredProgramValue) -> Option<CodeRegionRef> {
+        crate::instrumentation::record_deterministic_work(1);
+        let events = self.read_event_names.get(value)?;
+        let &(index, event) = events.iter().rev().find(|key| {
+            self.read_event_results.get(*key).is_some_and(|held| {
+                same_recorded_machine_value(held, value.retained()) != Some(false)
+            })
+        })?;
+        Some(self.read_event_region(index, event))
+    }
+
+    fn read_event_naming_scalar(
+        &self,
+        value: crate::kernel::MachineOperandView<'_>,
+    ) -> Option<CodeRegionRef> {
+        crate::instrumentation::record_deterministic_work(1);
+        let events = self
+            .read_event_scalar_names
+            .get(&RecordedScalar::of(value))?;
+        let &(index, event) = events.iter().rev().find(|key| {
+            self.read_event_results
+                .get(*key)
+                .is_some_and(|held| recorded_scalar_names(held, value))
+        })?;
+        Some(self.read_event_region(index, event))
+    }
+
+    fn read_event_naming_pointer(&self, value: &crate::kernel::Address) -> Option<CodeRegionRef> {
+        crate::instrumentation::record_deterministic_work(1);
+        let &(index, event) = self.read_event_pointer_names.get(value)?.last()?;
+        Some(self.read_event_region(index, event))
+    }
+
+    fn region_result_value(&self, region: &CodeRegionRef) -> Result<RetainedProgramValue, String> {
+        self.region_result_value_at(region, None)
+    }
+
+    fn call_results_at(&self, selector: &ProgramPointSelector) -> Option<&RecordedCallResults> {
+        crate::instrumentation::record_deterministic_work(1);
+        let selector = self.recorded_spelling(selector.clone());
+        if matches!(selector, ProgramPointSelector::Mark(_))
+            && let Some(marks) = &self.interface_marks
+        {
+            return marks.call_result_snapshots.get(&selector);
+        }
+        self.call_result_snapshots.get(&selector)
+    }
+
+    fn records_call_snapshots(&self) -> bool {
+        self.source_layout
+            .as_ref()
+            .is_some_and(lowering::SourceExecutionLayout::snapshots_step_results)
+    }
+
+    fn region_result_value_at(
+        &self,
+        region: &CodeRegionRef,
+        selector: Option<&ProgramPointSelector>,
+    ) -> Result<RetainedProgramValue, String> {
+        if let CodeRegionRef::Path(steps) = region
+            && let Some((SourcePathStep::ReadEvent(event), parent)) = steps.split_last()
+        {
+            let index = match parent {
+                [SourcePathStep::Region(index)] => *index,
+                _ => self.result_region_index(&CodeRegionRef::Path(parent.to_vec()))?,
+            };
+            return self
+                .read_event_results
+                .get(&(index, *event))
+                .cloned()
+                .ok_or_else(|| {
+                    format!(
+                        "`{}.result` has no recorded volatile read result",
+                        diagnostics::describe_code_region_ref(region)
+                    )
+                });
+        }
+        let index = self.result_region_index(region)?;
+        if let Some(selector) = selector
+            && self.records_call_snapshots()
+            && self.source_layout.as_ref().is_some_and(|layout| {
+                layout.call_number(index).is_some()
+                    || layout
+                        .call_result_local(index)
+                        .and_then(crate::kernel::BindingName::local_id)
+                        .is_some_and(crate::kernel::LocalBindingId::is_return_place)
+            })
+        {
+            return self
+                .call_results_at(selector)
+                .and_then(|results| results.get(&index))
+                .cloned()
+                .ok_or_else(|| {
+                    format!(
+                        "`{}.result` has no recorded non-void result at `{}`",
+                        diagnostics::describe_code_region_ref(region),
+                        diagnostics::describe_program_point_selector(selector)
+                    )
+                });
+        }
+        if let Some(result) = self.call_results.get(&index) {
+            return Ok(result.clone());
+        }
+        if self.read_event_counts.get(&index) == Some(&1) {
+            return Ok(self
+                .read_event_results
+                .get(&(index, 0))
+                .expect("recorded read")
+                .clone());
+        }
+        if self
+            .read_event_counts
+            .get(&index)
+            .is_some_and(|count| *count > 1)
+        {
+            return Err("multiple volatile reads: select `.read_event(i).result`".into());
+        }
+        Err(format!(
+            "`{}.result` has no recorded non-void result at this region's exit",
+            diagnostics::describe_code_region_ref(region)
+        ))
+    }
+
+    /// Where this path's change history stands now: `recorded_since` reads
+    /// the points recorded after it.
+    fn history_mark(&self) -> RecordedHistoryMark {
+        RecordedHistoryMark(self.version.history.clone())
+    }
+
+    /// The program points this path recorded since `mark`, newest state of
+    /// each, with the call results recorded at them: what a loop's exit
+    /// carries out of the pass that left, so the proof after the loop can
+    /// name the points of that pass. The walk visits the changes made since
+    /// `mark` and no others, so it costs what the pass itself recorded.
+    fn recorded_since(&self, mark: &RecordedHistoryMark) -> RecordedRegionPoints {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut points = RecordedRegionPoints::default();
+        let mut change = self.version.history.as_ref();
+        while let Some(entry) = change {
+            if mark
+                .0
+                .as_ref()
+                .is_some_and(|marked| std::sync::Arc::ptr_eq(marked, entry))
+            {
+                break;
+            }
+            crate::instrumentation::record_deterministic_work(1);
+            if let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                region: CodeRegionRef::Region(index),
+                kind,
+            }) = &entry.selector
+                && seen.insert(entry.selector.clone())
+                && let Some(state) = self.get(&entry.selector)
+            {
+                points.retained_states.push((
+                    entry.selector.clone(),
+                    state.clone(),
+                    self.call_result_snapshots.get(&entry.selector).cloned(),
+                ));
+                if let Some(scope) = self.scope_at.get(&entry.selector) {
+                    points.scopes.push((entry.selector.clone(), scope.clone()));
+                }
+                if *kind == ProgramPointKind::Exit
+                    && let Some(value) = self.call_results.get(index)
+                {
+                    points.call_results.push((*index, value.clone()));
+                }
+            }
+            change = entry.parent.as_ref();
+        }
+        points.retained_states.reverse();
+        points
+    }
+
+    /// Notes that loop `loop_index` left on several paths, which recorded
+    /// these points: each at its own state, so none is recorded here and a
+    /// read of one is refused naming the paths.
+    fn record_ambiguous_exit_points(&mut self, loop_index: usize, paths: &[RecordedRegionPoints]) {
+        for points in paths {
+            for (selector, _, _) in &points.retained_states {
+                crate::instrumentation::record_deterministic_work(1);
+                self.ambiguous_exit_points
+                    .insert(selector.clone(), (loop_index, paths.len()));
+            }
+        }
+    }
+
+    /// Why `selector` has no recorded state after a loop that left on
+    /// several paths, or after a branch join that dropped it, when that is
+    /// the reason.
+    fn unavailable_point_refusal(&self, selector: &ProgramPointSelector) -> Option<String> {
+        if let Some(dropped) = self.join_dropped_points.get(selector) {
+            let named = match selector {
+                ProgramPointSelector::Mark(name) => format!("proof mark `{name}`"),
+                ProgramPointSelector::ProgramPoint(point) => format!(
+                    "`{}`",
+                    crate::surface::diagnostics::describe_program_point_ref(point)
+                ),
+            };
+            return Some(match dropped {
+                JoinDroppedPoint::OneArm => format!(
+                    "{named} was recorded inside one arm of a branch, so it is not available after the arms join; read it inside that arm, or state what you need there as a fact both arms prove"
+                ),
+                JoinDroppedPoint::ArmsDiffer => format!(
+                    "both arms of a branch recorded {named}, each on its own path, so after the arms join it is not one point; read it inside each arm, or state what you need there as a fact both arms prove"
+                ),
+            });
+        }
+        let (loop_index, paths) = self.ambiguous_exit_points.get(selector)?;
+        let ProgramPointSelector::ProgramPoint(point) = selector else {
+            return None;
+        };
+        Some(format!(
+            "`loop({loop_index})` left on {paths} paths, and each recorded `{}` at its own state, so after the loop it names no one state; a fact every leaving path states about that point is kept after the loop, so state what you need on each path before it leaves",
+            crate::surface::diagnostics::describe_program_point_ref(point)
+        ))
+    }
+
+    /// Records points another path recorded, as `recorded_since` returned
+    /// them.
+    fn record_region_points(&mut self, points: &RecordedRegionPoints) {
+        for (selector, state, results) in &points.retained_states {
+            self.insert(selector.clone(), state.clone());
+            self.set_call_result_snapshot(selector, results.clone());
+        }
+        for (selector, scope) in &points.scopes {
+            self.scope_at.insert(selector.clone(), scope.clone());
+        }
+        for (index, value) in &points.call_results {
+            self.record_retained_call_result(*index, Some(value.clone()));
+        }
+    }
+
+    fn set_call_result_snapshot(
+        &mut self,
+        selector: &ProgramPointSelector,
+        results: Option<RecordedCallResults>,
+    ) {
+        if let Some(results) = results {
+            self.call_result_snapshots.insert(selector.clone(), results);
+        } else {
+            self.call_result_snapshots.remove(selector);
+        }
+    }
+
+    /// Some transition certificates expose the return value separately
+    /// from the state recorded at the call's exit.
+    fn record_call_transition_result(&mut self, index: usize, value: RetainedProgramValue) {
+        if self.records_call_snapshots() {
+            let exit = ProgramPointSelector::from(ProgramPointRef {
+                region: CodeRegionRef::Region(index),
+                kind: ProgramPointKind::Exit,
+            });
+            if let Some(results) = self.call_result_snapshots.get_mut(&exit) {
+                results.insert(index, value.clone());
+            }
+        }
+        self.record_retained_call_result(index, Some(value));
+    }
+
+    fn record_call_result(&mut self, index: usize, value: Option<ProgramValue>) {
+        self.record_retained_call_result(index, value.map(RetainedProgramValue::from));
+    }
+
+    fn record_retained_call_result(&mut self, index: usize, value: Option<RetainedProgramValue>) {
+        crate::instrumentation::record_deterministic_work(1);
+        if let Some(previous) = self.call_results.get(&index) {
+            if previous.value().written_machine().is_some() {
+                self.machine_call_results
+                    .remove(&(previous.clone().into(), index));
+            }
+            if let Some(key) = Self::call_scalar_key(previous) {
+                self.call_result_points.remove(&(key, index));
+            }
+            if let Some(key) = Self::recorded_algebraic_key(previous)
+                && self.algebraic_call_results.get(&key) == Some(&index)
+            {
+                self.algebraic_call_results.remove(&key);
+            }
+            if let Some(pointer) = previous.value().pointer()
+                && self.pointer_call_results.get(pointer.address()) == Some(&index)
+            {
+                self.pointer_call_results.remove(pointer.address());
+            }
+        }
+        self.call_results.remove(&index);
+        if let Some(value) = value.filter(|value| value.program_type() != ProgramType::Void) {
+            if value.value().written_machine().is_some() {
+                self.machine_call_results
+                    .insert((value.clone().into(), index), ());
+            }
+            if let Some(key) = Self::call_scalar_key(&value) {
+                self.call_result_points.insert((key, index), ());
+            }
+            if let Some(key) = Self::recorded_algebraic_key(&value)
+                && self.algebraic_call_results.get(&key).is_none()
+            {
+                self.algebraic_call_results.insert(key, index);
+            }
+            if let Some(pointer) = value.value().pointer()
+                && self.pointer_call_results.get(pointer.address()).is_none()
+            {
+                self.pointer_call_results
+                    .insert(pointer.address().clone(), index);
+            }
+            self.call_results.insert(index, value);
+        }
+    }
+
+    /// The object the call `region` names receives as its by-value
+    /// aggregate parameter `name`, with its layout: what
+    /// `<region>.parameter(name)` names.
+    pub(crate) fn region_parameter(
+        &self,
+        region: &CodeRegionRef,
+        name: &str,
+    ) -> Result<(crate::kernel::BindingName, crate::kernel::AggregateLayout), String> {
+        let fallback;
+        let layout = match &self.source_layout {
+            Some(layout) => layout,
+            None => {
+                fallback = diagnostics::spelling_layout()
+                    .ok_or("`.parameter(name)` names a call of a function body being executed")?;
+                &fallback
+            }
+        };
+        let (object, aggregate) = layout.region_parameter_object(region, name)?;
+        Ok((object.clone(), aggregate.clone()))
+    }
+
+    /// The view the call `region` names binds for its reference parameter
+    /// `name`, as the binding's exit holds it: what `<region>.parameter(name)`
+    /// names for a reference parameter. `None` when `name` is no reference
+    /// parameter the call binds. Each step is one keyed lookup: the call's
+    /// region, its binding's region, the instance that binding produced.
+    pub(crate) fn region_view(
+        &self,
+        region: &CodeRegionRef,
+        name: &str,
+    ) -> Option<Result<&crate::kernel::ResourceInstance, String>> {
+        let layout = self.source_layout.as_ref()?;
+        let index = match region {
+            CodeRegionRef::Path(steps) => layout
+                .source_path_region(steps, ProgramPointKind::Exit)
+                .ok()?,
+            CodeRegionRef::Region(index) => *index,
+            _ => return None,
+        };
+        let binding = layout.reference_parameter_binding(index, name)?;
+        let refused = || {
+            format!(
+                "the call at `{}` binds no view for reference parameter `{name}`",
+                diagnostics::describe_code_region_ref(region)
+            )
+        };
+        let Some(&identity) = self.reference_views.get(&binding) else {
+            return Some(Err(refused()));
+        };
+        let exit = ProgramPointSelector::from(ProgramPointRef {
+            region: CodeRegionRef::Region(binding),
+            kind: ProgramPointKind::Exit,
+        });
+        Some(
+            self.get(&exit)
+                .and_then(|state| state.resource_instance_at_path(identity, &[]))
+                .ok_or_else(refused),
+        )
+    }
+
+    /// The call and reference parameter whose binding produced `identity`,
+    /// spelled as `<call>.parameter(name)` names it: the inverse of
+    /// [`Self::region_view`], by two keyed lookups.
+    pub(crate) fn view_parameter(
+        &self,
+        identity: crate::kernel::InstanceId,
+    ) -> Option<(CodeRegionRef, String)> {
+        let layout = self.source_layout.as_ref()?;
+        let binding = *self.view_bindings.get(&identity)?;
+        let (call, name) = layout.reference_parameter_at(binding)?;
+        let selector = layout.call_region_source(call)?;
+        Some((selector, name.to_string()))
+    }
+
+    /// The call region selector, parameter, and layout of a prepared
+    /// argument object: it is spelled `<region>.parameter(name)`.
+    pub(crate) fn prepared_parameter(
+        &self,
+        object: &crate::kernel::BindingName,
+    ) -> Option<(CodeRegionRef, String, crate::kernel::AggregateLayout)> {
+        let fallback;
+        let layout = match &self.source_layout {
+            Some(layout) => layout,
+            None => {
+                fallback = diagnostics::spelling_layout()?;
+                &fallback
+            }
+        };
+        let (region, parameter, aggregate) = layout.prepared_parameter(object)?;
+        Some((region, parameter.to_owned(), aggregate.clone()))
+    }
+
+    /// Records the pass count `iterations` of loop `loop_index`'s head,
+    /// which the facts of a path past the loop state over.
+    #[cfg(test)]
+    pub(crate) fn record_loop_iterations(
+        &mut self,
+        loop_index: usize,
+        iterations: &crate::kernel::IntegerTerm,
+    ) {
+        let root = crate::kernel::KernelTermImport::default().integer(&iterations.clone().into());
+        self.record_loop_iterations_root(loop_index, root);
+    }
+
+    pub(crate) fn record_loop_iterations_root(
+        &mut self,
+        loop_index: usize,
+        iterations: crate::kernel::KernelTerm,
+    ) {
+        if let Some(prior) = self.loop_iterations.get(&loop_index)
+            && let crate::kernel::KernelTermNode::Variable(prior) = prior.node()
+        {
+            self.loop_iteration_variables.remove(prior);
+        }
+        if let crate::kernel::KernelTermNode::Variable(variable) = iterations.node() {
+            self.loop_iteration_variables.insert(*variable, loop_index);
+        }
+        self.loop_iterations.insert(loop_index, iterations);
+    }
+
+    /// The loop whose pass count `variable` is: one lookup.
+    pub(crate) fn loop_naming_iterations(
+        &self,
+        variable: crate::kernel::Variable,
+    ) -> Option<usize> {
+        let index = *self.loop_iteration_variables.get(&variable)?;
+        matches!(self.loop_iterations.get(&index).map(|root| root.node()), Some(crate::kernel::KernelTermNode::Variable(held)) if *held == variable)
+            .then_some(index)
+    }
+
+    /// Selected diagnostic output; retained loop counts remain common roots.
+    pub(crate) fn loop_iteration_bindings(
+        &self,
+    ) -> impl Iterator<Item = (String, crate::kernel::IntegerTerm)> {
+        self.loop_iterations.iter().map(|(index, term)| {
+            (
+                loop_iterations_spelling(*index),
+                crate::kernel::KernelTermExport::default()
+                    .integer(term)
+                    .expect("recorded Integer output")
+                    .as_ref()
+                    .clone(),
+            )
+        })
+    }
+
+    /// A capture in a recorded state names the call result in that
+    /// snapshot. An unqualified capture names the path's current result.
+    fn call_capture_expression(
+        &self,
+        binding: &crate::kernel::BindingName,
+        value: &crate::kernel::StoredExecutionValue,
+        selector: Option<&ProgramPointSelector>,
+    ) -> Option<SyntaxTerm> {
+        if !binding
+            .local_id()
+            .is_some_and(crate::kernel::LocalBindingId::is_temporary)
+        {
+            return None;
+        }
+        let layout = self.source_layout.as_ref()?;
+        let (index, source) = layout.call_capture_source(binding)?;
+        let results = match selector {
+            Some(point) => self.call_results_at(point)?,
+            None => &self.call_results,
+        };
+        let recorded = results.get(&index)?;
+        if recorded.program_type() != value.program_type() {
+            return None;
+        }
+        let captured = RetainedProgramValue::from(value.clone().into_value());
+        let matches = same_recorded_machine_value(recorded, &captured)
+            .unwrap_or_else(|| recorded.old_form() == value.native().as_ref());
+        if !matches {
+            return None;
+        }
+        let expression = SyntaxTerm::RegionResult(source);
+        Some(match selector {
+            Some(selector) => SyntaxTerm::At {
+                selector: selector.clone(),
+                expression: Box::new(expression),
+            },
+            None => expression,
+        })
+    }
+
+    /// Each recorded call's result with the source spelling that names it,
+    /// `<call>.result`. Diagnostics only.
+    pub(in crate::surface) fn call_result_bindings(
+        &self,
+    ) -> Vec<(String, &crate::kernel::ExecutionValue)> {
+        let Some(layout) = self.source_layout.as_ref() else {
+            return Vec::new();
+        };
+        self.call_results
+            .iter()
+            .filter_map(|(index, value)| {
+                let steps = layout.source_path_spelling(*index, ProgramPointKind::Exit)?;
+                Some((
+                    format!(
+                        "{}.result",
+                        diagnostics::describe_code_region_ref(&CodeRegionRef::Path(steps))
+                    ),
+                    value.value(),
+                ))
+            })
+            .collect()
+    }
+
+    /// The call that produced the algebraic value `term`: one index lookup.
+    fn call_result_naming_algebraic(
+        &self,
+        term: &crate::kernel::AlgebraicTerm,
+    ) -> Option<CodeRegionRef> {
+        crate::instrumentation::record_deterministic_work(1);
+        let key = StoredProgramValue::from(ProgramValue::Parameter(Box::new(term.clone())));
+        let index = *self.algebraic_call_results.get(&key)?;
+        (Self::recorded_algebraic_key(self.call_results.get(&index)?)? == key)
+            .then(|| self.source_call_region(CodeRegionRef::Region(index)))
+    }
+
+    /// The call that returned the pointer at `pointer`'s address: one index
+    /// lookup, checked against the recorded value.
+    fn call_result_naming_pointer(
+        &self,
+        pointer: &crate::kernel::Address,
+    ) -> Option<CodeRegionRef> {
+        crate::instrumentation::record_deterministic_work(1);
+        let index = *self.pointer_call_results.get(pointer)?;
+        // A slice result is named only as the slice
+        // ([`Self::call_result_naming_slice`]); its data pointer is
+        // `R.as_ptr()`, never `R`.
+        self.call_results
+            .get(&index)?
+            .value()
+            .pointer()
+            .is_some_and(|held| held.address() == pointer && !held.is_wide())
+            .then_some(CodeRegionRef::Region(index))
+    }
+
+    /// The region whose call returned the slice whose data pointer is
+    /// `data` (`design/rust-slice-values.md`, step 3c-i), with that slice.
+    pub(crate) fn call_result_naming_slice(
+        &self,
+        data: &crate::kernel::Address,
+    ) -> Option<(CodeRegionRef, crate::kernel::Pointer)> {
+        crate::instrumentation::record_deterministic_work(1);
+        let index = *self.pointer_call_results.get(data)?;
+        match self.call_results.get(&index)?.value().pointer() {
+            Some(held) if held.address() == data && held.is_wide() => {
+                Some((CodeRegionRef::Region(index), held.clone()))
+            }
+            _ => None,
+        }
+    }
+
+    fn call_result_naming_machine(&self, value: &StoredProgramValue) -> Option<CodeRegionRef> {
+        let region = first_recorded_call(&self.machine_call_results, value.clone(), |index| {
+            self.call_results.get(&index).is_some_and(|result| {
+                same_recorded_machine_value(result, value.retained()) == Some(true)
+            })
+        })?;
+        Some(self.source_call_region(region))
+    }
+
+    /// A recorded call's region as the source wrote it, by the call's
+    /// retained provenance: `statement(0).call(f, 0)`. A body without a
+    /// source path for the region keeps its numbered `region(N)`.
+    fn source_call_region(&self, region: CodeRegionRef) -> CodeRegionRef {
+        let CodeRegionRef::Region(index) = region else {
+            return region;
+        };
+        self.source_layout
+            .as_ref()
+            .and_then(|layout| layout.result_code_region(index))
+            .unwrap_or(region)
+    }
+
+    /// The declared type of the recorded call result that names `term`:
+    /// the value the call returned retains the type its callee declared.
+    pub(crate) fn call_result_type_naming_integer(
+        &self,
+        term: crate::kernel::MachineOperandView<'_>,
+    ) -> Option<ProgramType> {
+        let CodeRegionRef::Region(index) = self.call_region_naming_integer(term)? else {
+            return None;
+        };
+        Some(self.call_results.get(&index)?.value().program_type())
+    }
+
+    fn call_result_naming_integer(
+        &self,
+        term: crate::kernel::MachineOperandView<'_>,
+    ) -> Option<CodeRegionRef> {
+        Some(self.source_call_region(self.call_region_naming_integer(term)?))
+    }
+
+    /// The numbered region of the recorded call that returned `term`.
+    fn call_region_naming_integer(
+        &self,
+        term: crate::kernel::MachineOperandView<'_>,
+    ) -> Option<CodeRegionRef> {
+        first_recorded_call(
+            &self.call_result_points,
+            RecordedScalar::of(term),
+            |index| {
+                self.call_results
+                    .get(&index)
+                    .is_some_and(|held| recorded_scalar_names(held, term))
+            },
+        )
+    }
+
+    fn region_allocation(&self, region: &CodeRegionRef) -> Result<ProgramValue, String> {
+        let (point, local) = self.region_result(region)?;
+        let CodeRegionRef::Region(index) = &point.region else {
+            unreachable!("resolved region")
+        };
+        let layout = self
+            .source_layout
+            .clone()
+            .or_else(diagnostics::spelling_layout)
+            .ok_or("`.allocation` names an allocation region being executed")?;
+        if layout.allocation_result_local(*index).is_none() {
+            return Err("`.allocation` requires a fresh allocation region".to_string());
+        }
+        let state = self
+            .get(&ProgramPointSelector::ProgramPoint(point))
+            .ok_or("`.allocation` names an allocation this proof has not executed yet")?;
+        let result_value = state.locals().get(&local);
+        let Some(result) = result_value.and_then(|value| value.pointer()) else {
+            return Err("allocation result was not recorded at its exit".to_string());
+        };
+        state
+            .memory()
+            .fresh_allocation_identity(result)
+            .map(ProgramValue::Pointer)
+            .ok_or_else(|| "region has no fresh allocation identity".to_string())
+    }
+
+    /// The program point `selector` names, spelled as it is recorded: a
+    /// statement path as its `region(N)`, and a loop under its first label
+    /// when the loop has one.
+    fn recorded_spelling(&self, selector: ProgramPointSelector) -> ProgramPointSelector {
+        let selector = match &selector {
+            ProgramPointSelector::ProgramPoint(
+                point @ ProgramPointRef {
+                    region: CodeRegionRef::Path(_),
+                    ..
+                },
+            ) => match self.source_point(point) {
+                Ok(point) => ProgramPointSelector::ProgramPoint(point),
+                Err(_) => return selector,
+            },
+            _ => selector,
+        };
         let Some(labels) = &self.loop_labels else {
             return selector;
         };
-        let SnapshotSelector::ProgramPoint(ProgramPointRef { region, kind }) = &selector else {
+        let ProgramPointSelector::ProgramPoint(ProgramPointRef { region, kind }) = &selector else {
             return selector;
         };
         let index = match region {
@@ -3142,11 +5854,11 @@ impl RecordedSnapshots {
             _ => return selector,
         };
         match labels.preferred.get(&index) {
-            Some(label) => SnapshotSelector::ProgramPoint(ProgramPointRef {
+            Some(label) => ProgramPointSelector::ProgramPoint(ProgramPointRef {
                 region: CodeRegionRef::Label(label.clone()),
                 kind: *kind,
             }),
-            None => SnapshotSelector::ProgramPoint(ProgramPointRef {
+            None => ProgramPointSelector::ProgramPoint(ProgramPointRef {
                 region: CodeRegionRef::Loop(index),
                 kind: *kind,
             }),
@@ -3154,7 +5866,7 @@ impl RecordedSnapshots {
     }
 
     /// Records that the proof calls loop `index` `label` on this path.
-    /// Record a loop's labels before its first snapshot.
+    /// Record a loop's labels before its first state.
     fn label_loop(&mut self, index: usize, label: &str) {
         if self
             .loop_labels
@@ -3170,7 +5882,7 @@ impl RecordedSnapshots {
             .preferred
             .entry(index)
             .or_insert_with(|| label.to_string());
-        // A snapshot recorded before the loop had a label moves to the
+        // A state recorded before the loop had a label moves to the
         // label's spelling, so it stays the one entry for its point.
         let unlabeled = if first {
             [ProgramPointKind::Entry, ProgramPointKind::Exit]
@@ -3196,8 +5908,628 @@ impl RecordedSnapshots {
         }
     }
 
-    fn get_exact<K: RecordedSnapshotKey + ?Sized>(&self, key: &K) -> Option<&CState> {
-        let mut node = self.version.root.as_deref();
+    /// The span a recorded exit closes, from its region's recorded entry,
+    /// unless a region whose exit was recorded earlier runs across it too:
+    /// that one is nested in this one.
+    fn name_span_region(&mut self, selector: &ProgramPointSelector, state: &ExecutionState) {
+        let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region,
+            kind: ProgramPointKind::Exit,
+        }) = selector
+        else {
+            return;
+        };
+        let entry = self
+            .get(&ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                region: region.clone(),
+                kind: ProgramPointKind::Entry,
+            }))
+            .and_then(ExecutionState::observation_point_id);
+        let (Some(entry), Some(exit)) = (entry, state.observation_point_id()) else {
+            return;
+        };
+        let span = (entry, exit);
+        if !self.span_regions.contains_key(&span) {
+            self.span_regions.insert(span, region.clone());
+            self.exit_spans.insert(region.clone(), span);
+        }
+    }
+
+    /// Stops naming the span an earlier recording of the exit `selector`
+    /// named, when it still names it.
+    fn forget_span_region(&mut self, selector: &ProgramPointSelector) {
+        let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region,
+            kind: ProgramPointKind::Exit,
+        }) = selector
+        else {
+            return;
+        };
+        if let Some(span) = self.exit_spans.remove(region)
+            && self.span_regions.get(&span) == Some(region)
+        {
+            self.span_regions.remove(&span);
+        }
+    }
+
+    /// The region a footprint runs across, which `R.footprint` names: the
+    /// region recorded across its two points ([`Self::span_regions`]), when
+    /// that region's recorded entry and exit are still those points and its
+    /// recorded footprint is this one.
+    pub(in crate::surface) fn footprint_region(
+        &self,
+        footprint: &crate::kernel::RegionFootprint,
+    ) -> Option<CodeRegionRef> {
+        let region = self
+            .span_regions
+            .get(&(footprint.before_point.id()?, footprint.after_point.id()?))?;
+        let point = |kind| {
+            self.get(&ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                region: region.clone(),
+                kind,
+            }))?
+            .observation_point_id()
+        };
+        if point(ProgramPointKind::Entry) != footprint.before_point.id()
+            || point(ProgramPointKind::Exit) != footprint.after_point.id()
+        {
+            return None;
+        }
+        // A region of several recorded effects has a combined footprint of
+        // its own, which `R.footprint` lowers to; only the region whose
+        // recorded footprint is this one names it.
+        match self.footprint(region) {
+            Ok(crate::kernel::Resource::Footprint(recorded)) if *recorded == *footprint => {
+                Some(region.clone())
+            }
+            _ => None,
+        }
+    }
+
+    /// Where a population total a lock acquired is spelled: the exit of the
+    /// region whose recorded entry the lock started from, when that exit's
+    /// state still counts exactly that total.
+    pub(in crate::surface) fn acquired_total_point(
+        &self,
+        variable: crate::kernel::Variable,
+        acquired_from: crate::kernel::program_point::ProgramPointId,
+    ) -> Option<ProgramPointSelector> {
+        let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region,
+            kind: ProgramPointKind::Entry,
+        }) = self.point_names.get(&acquired_from)?
+        else {
+            return None;
+        };
+        let exit = ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region: region.clone(),
+            kind: ProgramPointKind::Exit,
+        });
+        let state = self.get(&exit)?;
+        (state.population_count_acquired_point(variable) == Some(acquired_from)
+            && state.population_total_unchanged(variable))
+        .then_some(exit)
+    }
+
+    /// Where a resource instance is spelled by the mint that introduced it,
+    /// `at(P, b)`: the point [`Self::mint_point`] names for its mint, when
+    /// `at(P, b)` reads this very instance there ([`point_instance`], with
+    /// `current` the state the term is read in).
+    pub(in crate::surface) fn introduced_instance_point(
+        &self,
+        instance: &crate::kernel::ResourceInstance,
+        current: Option<&ExecutionState>,
+    ) -> Option<ProgramPointSelector> {
+        let introduced = instance.introduction()?;
+        // A proof step's value can first appear in a state recorded later
+        // than the introduction.
+        if introduced.minted_by.proof_step_callee().is_some() {
+            return None;
+        }
+        let (selector, state) = self.mint_point(instance.identity(), introduced)?;
+        point_instance(state, current, instance.identity().into())
+            .is_ok_and(|held| held.is_same_value(instance))
+            .then_some(selector)
+    }
+
+    /// The recorded point where the mint that introduced instance `identity`
+    /// is named, with its state: one lookup each way.
+    ///
+    /// A tactic or lemma call runs without a C transition. Its mint names
+    /// an instance at the next recorded state that holds it
+    /// ([`Self::name_recorded_proof_mints`]). A mint made at a recorded point,
+    /// such as an interface join, is named by that point: the state
+    /// recorded there holds the instance of this very mint. A mint a
+    /// program transition made is named by that transition
+    /// ([`Self::minted_point`]): a call's mint is introduced at the call's
+    /// entry, whose recorded state precedes the call and holds no instance of
+    /// it.
+    pub(in crate::surface) fn mint_point(
+        &self,
+        identity: crate::kernel::InstanceId,
+        introduced: &crate::kernel::IntroducedAt,
+    ) -> Option<(ProgramPointSelector, &ExecutionState)> {
+        let mint = introduced.mint_id?;
+        if introduced.minted_by.proof_step_callee().is_some() {
+            let selector = self.proof_mint_points.get(&mint)?;
+            let state = self.get(selector)?;
+            return holds_mint(state, identity, mint).then(|| (selector.clone(), state));
+        }
+        if let Some(selector) = self.point_name(introduced.point)
+            && let Some(state) = self.get(selector)
+            && holds_mint(state, identity, mint)
+        {
+            return Some((selector.clone(), state));
+        }
+        self.minted_point(mint)
+    }
+
+    /// The recorded spelling of a resource made in a proof. A selector
+    /// can be recorded again, so confirm that it still reads this value.
+    pub(in crate::surface) fn proof_resource_point(
+        &self,
+        instance: &crate::kernel::ResourceInstance,
+    ) -> Option<(&ProgramPointSelector, &str)> {
+        let selector = self.proof_resource_points.get(instance)?;
+        let identity = instance.identity();
+        let held = self
+            .get(selector)?
+            .resource_instance_at_path(identity, &[])?;
+        (held.is_same_value(instance) || held == instance)
+            .then_some((selector, self.scope_binder_at(selector, identity)?))
+    }
+
+    /// A selected call entry names its supplied instances, including an
+    /// unfolded child that kept its existing identity instead of a new mint.
+    fn name_call_input_resources(
+        &mut self,
+        entry: ProgramPointRef,
+        bindings: &crate::kernel::ResourceBindings,
+    ) {
+        let selector = self.recorded_spelling(entry.into());
+        for (_, actual) in bindings.iter() {
+            crate::instrumentation::record_deterministic_work(1);
+            let crate::kernel::ResourceBinder::Instance(identity) = actual else {
+                continue;
+            };
+            if self.scope_binder_at(&selector, identity).is_none() {
+                continue;
+            }
+            if let Some(instance) = self
+                .get(&selector)
+                .and_then(|state| state.resource_instance_at_path(identity, &[]))
+                .filter(|instance| instance.introduction().is_none())
+                .cloned()
+            {
+                self.proof_resource_points
+                    .insert(instance, selector.clone());
+            }
+        }
+    }
+
+    /// The recorded transition that made `mint`, with its state at the
+    /// transition's end: one lookup. The caller confirms in O(1) that the
+    /// state holds what was minted.
+    pub(in crate::surface) fn minted_point(
+        &self,
+        mint: crate::kernel::model_fields::MintId,
+    ) -> Option<(ProgramPointSelector, &ExecutionState)> {
+        let selector = self.mint_transitions.get(&mint)?.selector.clone();
+        let state = self.get(&selector)?;
+        Some((selector, state))
+    }
+
+    /// Names the mints the transition ending at `selector` made: those its
+    /// path logged after the state recorded at the transition's entry. Each
+    /// keeps the name of lowest rank, so nested transitions (a call inside
+    /// its statement, a body inside its loop) name a mint innermost in any
+    /// recording order. Costs the mints the transition made.
+    fn name_mints(&mut self, selector: &ProgramPointSelector, state: &ExecutionState) {
+        let ProgramPointSelector::ProgramPoint(ProgramPointRef { region, kind }) = selector else {
+            return;
+        };
+        let (loop_point, region_index) = match (region, kind) {
+            (CodeRegionRef::Region(index), ProgramPointKind::Exit) => (false, *index),
+            (CodeRegionRef::Loop(_), ProgramPointKind::Head | ProgramPointKind::Exit) => (true, 0),
+            _ => return,
+        };
+        let entry = ProgramPointSelector::from(ProgramPointRef {
+            region: region.clone(),
+            kind: ProgramPointKind::Entry,
+        });
+        let Some(entry) = self.get(&entry) else {
+            return;
+        };
+        let entry_log = entry.mint_log().clone();
+        self.name_mints_since(
+            selector,
+            &entry_log,
+            state.mint_log(),
+            loop_point,
+            region_index,
+        );
+        if !loop_point {
+            self.name_released_instances(selector, region_index, &entry_log, state);
+        }
+    }
+
+    /// At a reference binding's release, `region`, puts each held instance
+    /// it produced in the proof scope under the name of the instance its
+    /// acquisition consumed under the same held binder, which the release
+    /// recorded as the instance it continues. The point `selector` names
+    /// the scope with them, so `at(release.exit, name.field)` reads the
+    /// released instance. An owner no name binds here gets no name. Costs
+    /// the mints the release made.
+    fn name_released_instances(
+        &mut self,
+        selector: &ProgramPointSelector,
+        region: usize,
+        entry_log: &crate::kernel::MintLog,
+        state: &ExecutionState,
+    ) {
+        if self
+            .source_layout
+            .as_ref()
+            .is_none_or(|layout| !layout.is_reference_release(region))
+        {
+            return;
+        }
+        let log = state.mint_log();
+        let start = entry_log.len();
+        if log.len() <= start || !log.continues(entry_log) {
+            return;
+        }
+        let mut renamed = false;
+        for &mint in log.made_in(start..log.len()) {
+            crate::instrumentation::record_deterministic_work(1);
+            let Some(identity) = log.instance(mint) else {
+                continue;
+            };
+            let Some(crate::kernel::BindingProvenance::Continues(owner)) = state
+                .resource_instance_at_path(identity, &[])
+                .and_then(crate::kernel::ResourceInstance::introduction)
+                .and_then(|introduced| introduced.binding.as_ref())
+            else {
+                continue;
+            };
+            let Some(name) = self.scope_names.name_of(*owner).map(str::to_string) else {
+                continue;
+            };
+            let Some((_, resource)) = self.scope_names.get(&name).cloned() else {
+                continue;
+            };
+            self.bind_scope_name(&name, identity, &resource);
+            renamed = true;
+        }
+        if renamed {
+            self.scope_at
+                .insert(selector.clone(), self.scope_names.clone());
+        }
+    }
+
+    /// Names the points a statement's path passed on its way to the point
+    /// recorded at `selector`, its effect or its exit, since the last point
+    /// this path named: a read whose version is one of them, such as a write
+    /// a call made inside its atomic region, is spelled at that transition
+    /// when its state there selects that version. The walk ends at a named
+    /// point, not at the statement's entry, since a resolved thread create
+    /// continues from the create's own point rather than from the entry the
+    /// path recorded after it. Each point is named once, by the first
+    /// transition recorded after it: a contract call's effect before its
+    /// exit, a nested statement before the one holding it. Runs before the
+    /// recorded point itself is named. Costs the points named.
+    fn name_region_points(&mut self, selector: &ProgramPointSelector, state: &ExecutionState) {
+        let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region: CodeRegionRef::Region(_),
+            kind: ProgramPointKind::Entry | ProgramPointKind::Exit | ProgramPointKind::Effect,
+        }) = selector
+        else {
+            return;
+        };
+        // An entry can own previously unnamed setup points, such as a
+        // by-value parameter copy. A point already named ends at a
+        // transition recorded before.
+        if state
+            .program_point_id()
+            .is_none_or(|id| self.point_names.contains_key(&id))
+        {
+            return;
+        }
+        let points = state
+            .path_link()
+            .points_back_to_named(|id| self.point_names.contains_key(&id));
+        if points.is_empty() {
+            return;
+        }
+        for &id in &points {
+            crate::instrumentation::record_deterministic_work(1);
+            self.point_names.insert(id, selector.clone());
+        }
+        self.region_points.insert(selector.clone(), points.into());
+    }
+
+    /// Stops naming the points an earlier recording of `selector` named on
+    /// its way back ([`Self::name_region_points`]), where no other recording
+    /// has named them since. Costs the points it named.
+    fn forget_region_points(&mut self, selector: &ProgramPointSelector) {
+        let Some(points) = self.region_points.remove(selector) else {
+            return;
+        };
+        for id in points.iter() {
+            crate::instrumentation::record_deterministic_work(1);
+            if self.point_names.get(id) == Some(selector) {
+                self.point_names.remove(id);
+            }
+        }
+    }
+
+    /// A loop's head is recorded before its entry, so that names the entry
+    /// shares with it stay the entry's. Recording the entry names the mints
+    /// the head and exit already recorded on this path made since it.
+    fn name_loop_mints_from_entry(
+        &mut self,
+        selector: &ProgramPointSelector,
+        entry: &ExecutionState,
+    ) {
+        let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region: region @ CodeRegionRef::Loop(_),
+            kind: ProgramPointKind::Entry,
+        }) = selector
+        else {
+            return;
+        };
+        for kind in [ProgramPointKind::Head, ProgramPointKind::Exit] {
+            let point = ProgramPointSelector::from(ProgramPointRef {
+                region: region.clone(),
+                kind,
+            });
+            let Some(log) = self.get(&point).map(|state| state.mint_log().clone()) else {
+                continue;
+            };
+            self.name_mints_since(&point, entry.mint_log(), &log, true, 0);
+        }
+    }
+
+    /// Names proof-step mints made since the preceding recorded state on
+    /// this path. A program point and an author's mark can each capture the
+    /// checked instance while its binder holds that value.
+    fn name_recorded_proof_mints(
+        &mut self,
+        selector: &ProgramPointSelector,
+        state: &ExecutionState,
+    ) {
+        let Some(before) = self
+            .version
+            .history
+            .as_ref()
+            .and_then(|change| self.get(&change.selector))
+        else {
+            return;
+        };
+        let start = before.mint_log().len();
+        let log = state.mint_log();
+        if log.len() <= start || !log.continues(before.mint_log()) {
+            return;
+        }
+        let mints = log.made_in(start..log.len()).copied().collect::<Vec<_>>();
+        for mint in mints {
+            crate::instrumentation::record_deterministic_work(1);
+            let Some(identity) = log.instance(mint) else {
+                continue;
+            };
+            if (matches!(selector, ProgramPointSelector::Mark(_))
+                || self.scope_names.name_of(identity).is_some())
+                && state
+                    .resource_instance_at_path(identity, &[])
+                    .and_then(crate::kernel::ResourceInstance::introduction)
+                    .is_some_and(|held| {
+                        held.mint_id == Some(mint) && held.minted_by.proof_step_callee().is_some()
+                    })
+            {
+                self.proof_mint_points.insert(mint, selector.clone());
+            }
+        }
+    }
+
+    /// Index newly held proof resources from the resource changes between
+    /// this recording and the preceding one on the path.
+    fn name_recorded_proof_resources(
+        &mut self,
+        selector: &ProgramPointSelector,
+        state: &ExecutionState,
+    ) {
+        if self.scope_names.binders.is_empty() {
+            return;
+        }
+        let Some(before) = self
+            .version
+            .history
+            .as_ref()
+            .and_then(|change| self.get(&change.selector))
+        else {
+            return;
+        };
+        let Some(changes) = state.resources().changed_facts_since(before.resources()) else {
+            return;
+        };
+        for fact in changes {
+            let crate::kernel::ResourceFact::Own(crate::kernel::Resource::Instance(instance), _) =
+                fact
+            else {
+                continue;
+            };
+            let identity = instance.identity();
+            if instance
+                .introduction()
+                .is_none_or(|origin| origin.minted_by.proof_step_callee().is_some())
+                && self.scope_names.name_of(identity).is_some()
+                && state
+                    .resource_instance_at_path(identity, &[])
+                    .is_some_and(|held| held.is_same_value(&instance) || held == &instance)
+            {
+                self.proof_resource_points
+                    .insert(instance, selector.clone());
+            }
+        }
+    }
+
+    fn name_mints_since(
+        &mut self,
+        selector: &ProgramPointSelector,
+        entry_log: &crate::kernel::MintLog,
+        log: &crate::kernel::MintLog,
+        loop_point: bool,
+        region_index: usize,
+    ) {
+        let start = entry_log.len();
+        // An entry another path recorded spans nothing of this one.
+        if log.len() <= start || !log.continues(entry_log) {
+            return;
+        }
+        let rank = MintNameRank {
+            made: log.len() - start,
+            loop_point: std::cmp::Reverse(loop_point),
+            region: std::cmp::Reverse(region_index),
+        };
+        let mints = log.made_in(start..log.len()).copied().collect::<Vec<_>>();
+        if !loop_point {
+            self.name_reference_view(region_index, &mints, log);
+        }
+        for mint in mints {
+            crate::instrumentation::record_deterministic_work(1);
+            if self
+                .mint_transitions
+                .get(&mint)
+                .is_none_or(|named| rank < named.rank)
+            {
+                self.mint_transitions.insert(
+                    mint,
+                    MintName {
+                        rank,
+                        selector: selector.clone(),
+                    },
+                );
+            }
+        }
+    }
+
+    /// Records the instance the reference binding acquired at `region`
+    /// produced, when `region` binds a named reference parameter and its
+    /// transition made mints of one instance. The pair replaces any earlier
+    /// one for the region or the instance in both maps, so a lookup either
+    /// way finds only a pair the other also holds. Costs the mints made.
+    fn name_reference_view(
+        &mut self,
+        region: usize,
+        mints: &[crate::kernel::model_fields::MintId],
+        log: &crate::kernel::MintLog,
+    ) {
+        if self
+            .source_layout
+            .as_ref()
+            .is_none_or(|layout| layout.reference_parameter_at(region).is_none())
+        {
+            return;
+        }
+        let mut produced = None;
+        for &mint in mints {
+            crate::instrumentation::record_deterministic_work(1);
+            let Some(identity) = log.instance(mint) else {
+                continue;
+            };
+            if produced.is_some_and(|produced| produced != identity) {
+                return;
+            }
+            produced = Some(identity);
+        }
+        let Some(identity) = produced else {
+            return;
+        };
+        if let Some(previous) = self.reference_views.insert(region, identity)
+            && previous != identity
+        {
+            self.view_bindings.remove(&previous);
+        }
+        if let Some(previous) = self.view_bindings.insert(identity, region)
+            && previous != region
+        {
+            self.reference_views.remove(&previous);
+        }
+    }
+
+    /// The name of the recorded point a path reached, by that point's
+    /// identity.
+    fn point_name(
+        &self,
+        id: crate::kernel::program_point::ProgramPointId,
+    ) -> Option<&ProgramPointSelector> {
+        self.point_names.get(&id)
+    }
+
+    /// Name the worker's retained view when a checked path selects a create's
+    /// success. The source layout indexes the region by its call step.
+    fn record_resolved_pthread_create_effect(
+        &mut self,
+        before: &ExecutionState,
+        resolved: &ExecutionState,
+    ) {
+        let Some(index) = before
+            .pending_pthread_create_call()
+            .and_then(|call| self.source_layout.as_ref()?.step_region(call))
+        else {
+            return;
+        };
+        let region = CodeRegionRef::Region(index);
+        let entry = ProgramPointRef {
+            region: region.clone(),
+            kind: ProgramPointKind::Entry,
+        };
+        let Some(effect) = self
+            .get(&entry)
+            .and_then(|entry| before.resolved_pthread_create_effect(resolved, entry))
+        else {
+            return;
+        };
+        self.insert(
+            ProgramPointRef {
+                region,
+                kind: ProgramPointKind::Effect,
+            },
+            effect,
+        );
+    }
+
+    fn predicate_snapshot_point(
+        &self,
+        key: crate::kernel::PredicateSnapshotKey,
+    ) -> Option<(&ProgramPointSelector, &ExecutionState)> {
+        crate::instrumentation::record_deterministic_work(1);
+        let selector = self.predicate_snapshot_points.get(&key)?.iter().next()?;
+        Some((selector, self.get_exact(selector)?))
+    }
+
+    fn forget_predicate_snapshot_point(
+        &mut self,
+        selector: &ProgramPointSelector,
+        prior: &ExecutionState,
+    ) {
+        let key = prior.predicate_snapshot_key();
+        if let Some(selectors) = self.predicate_snapshot_points.get_mut(&key) {
+            selectors.remove(selector);
+            if selectors.is_empty() {
+                self.predicate_snapshot_points.remove(&key);
+            }
+        }
+    }
+
+    fn get_exact<K: RecordedStateKey + ?Sized>(&self, key: &K) -> Option<&ExecutionState> {
+        let root = match &self.interface_marks {
+            Some(marks) if matches!(key.to_selector(), ProgramPointSelector::Mark(_)) => {
+                &marks.root
+            }
+            _ => &self.version.root,
+        };
+        let mut node = root.as_deref();
         while let Some(current) = node {
             match key.compare(&current.selector) {
                 std::cmp::Ordering::Less => node = current.left.as_deref(),
@@ -3208,20 +6540,472 @@ impl RecordedSnapshots {
         None
     }
 
-    fn contains_key<K: RecordedSnapshotKey + ?Sized>(&self, key: &K) -> bool {
+    /// The newest recorded point whose memory reads the same program bytes
+    /// as `memory`, with its state. One hash lookup; no state is visited.
+    fn point_reading_memory(
+        &self,
+        memory: &crate::kernel::SharedMemory,
+    ) -> Option<(&ProgramPointSelector, &ExecutionState)> {
+        match self.memory_points.get(&memory.read_identity()) {
+            Some(selector) => Some((selector, self.get_exact(selector)?)),
+            None => self.point_holding_shared_memory(memory),
+        }
+    }
+
+    /// Index a region exit under its memory when the region changed memory
+    /// and no region already ends there. One lookup of the region's entry.
+    fn record_writing_region(&mut self, selector: &ProgramPointSelector, state: &ExecutionState) {
+        let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region: region @ CodeRegionRef::Region(_),
+            kind: ProgramPointKind::Exit,
+        }) = selector
+        else {
+            return;
+        };
+        crate::instrumentation::record_deterministic_work(1);
+        let entry = self.recorded_spelling(ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region: region.clone(),
+            kind: ProgramPointKind::Entry,
+        }));
+        let Some(before) = self.get(&entry) else {
+            return;
+        };
+        let exit = crate::kernel::intern_memory_ref(state.memory());
+        if crate::kernel::intern_memory_ref(before.memory()) == exit
+            || self.writing_regions.contains_key(&exit)
+        {
+            return;
+        }
+        self.writing_regions.insert(exit, region.clone());
+    }
+
+    /// The region whose recorded footprint ends at `memory` after changing
+    /// it, when one is recorded. One hash lookup.
+    fn region_writing_memory(
+        &self,
+        memory: &crate::kernel::SharedMemory,
+    ) -> Option<&CodeRegionRef> {
+        crate::instrumentation::record_deterministic_work(1);
+        self.writing_regions.get(memory)
+    }
+
+    /// Select a recorded read by its own point and verify the retained view.
+    fn point_naming_read(
+        &self,
+        point: &crate::kernel::ProgramPoint,
+    ) -> Option<(&ProgramPointSelector, &ExecutionState)> {
+        crate::instrumentation::record_deterministic_work(1);
+        let selector = self.point_name(point.id()?)?;
+        let state = self.get_exact(selector)?;
+        state
+            .program_point()
+            .names_read_view(point)
+            .then_some((selector, state))
+    }
+
+    /// The recorded point a memory first occurred at, when it has a name.
+    fn point_holding_shared_memory(
+        &self,
+        memory: &crate::kernel::SharedMemory,
+    ) -> Option<(&ProgramPointSelector, &ExecutionState)> {
+        self.recorded_point_holding(crate::kernel::ProgramPoint::memory_occurrence_id(memory)?)
+    }
+
+    fn recorded_point_holding(
+        &self,
+        id: crate::kernel::program_point::ProgramPointId,
+    ) -> Option<(&ProgramPointSelector, &ExecutionState)> {
+        crate::instrumentation::record_deterministic_work(1);
+        // The memory is that point's state; the state recorded there may be
+        // a view of it with more cells named. The raiser checks that its
+        // spelling there reads the same cell, and lowering it there names
+        // the same snapshot.
+        let selector = self.point_name(id)?;
+        Some((selector, self.get_exact(selector)?))
+    }
+
+    /// A recorded point at which a scalar local held exactly `term`, the
+    /// local's name, and that point's state: one index range over the
+    /// locals that held a term of this fingerprint, each checked there.
+    fn point_naming_integer(
+        &self,
+        term: crate::kernel::MachineOperandView<'_>,
+    ) -> Option<(
+        &ProgramPointSelector,
+        &crate::kernel::BindingName,
+        &ExecutionState,
+    )> {
+        self.point_naming_recorded(crate::kernel::recorded_integer_of(term)?, |_, _| true)
+    }
+
+    /// The recorded point, and the scalar local, that introduced `variable`:
+    /// the same single index range as [`Self::point_naming_integer`], keyed by
+    /// the variable's own leaf.
+    pub(in crate::surface) fn point_naming_variable(
+        &self,
+        variable: crate::kernel::Variable,
+    ) -> Option<(&ProgramPointSelector, &crate::kernel::BindingName)> {
+        let leaf = crate::kernel::WrittenMachineLeaf::Variable(variable);
+        let (selector, name, _) =
+            self.point_naming_recorded(crate::kernel::RecordedInteger::Leaf(leaf), |_, _| true)?;
+        Some((selector, name))
+    }
+
+    fn point_naming_recorded(
+        &self,
+        term: crate::kernel::RecordedInteger<'_>,
+        accepts: impl Fn(&crate::kernel::BindingName, &ExecutionState) -> bool,
+    ) -> Option<(
+        &ProgramPointSelector,
+        &crate::kernel::BindingName,
+        &ExecutionState,
+    )> {
+        let fingerprint = term.fingerprint();
+        let mut key = (fingerprint, crate::kernel::BindingName::from(""));
+        let mut found = self.value_points.get_key_value(&key);
+        loop {
+            let ((found_fingerprint, name), selector) =
+                found.or_else(|| self.value_points.get_greater_than(&key))?;
+            if *found_fingerprint != fingerprint {
+                return None;
+            }
+            crate::instrumentation::record_deterministic_work(1);
+            if let Some(state) = self.get_exact(selector)
+                && state.locals().holds_integer(name, term)
+                && accepts(name, state)
+            {
+                return Some((selector, name, state));
+            }
+            key = (fingerprint, name.clone());
+            found = None;
+        }
+    }
+
+    /// Indexes the integer values, and the blocks of the pointers, that
+    /// `state`'s locals hold and the state inserted before it did not, at
+    /// `selector`. A value keeps the first
+    /// point that names it while that point's state still holds it.
+    fn record_value_points(&mut self, selector: &ProgramPointSelector, state: &ExecutionState) {
+        for (name, term) in state
+            .locals()
+            .changed_integer_holdings(self.last_locals.as_ref())
+        {
+            crate::instrumentation::record_deterministic_work(1);
+            let key = (term.fingerprint(), name.clone());
+            let named = self.value_points.get(&key).is_some_and(|earlier| {
+                earlier != selector
+                    && self
+                        .get_exact(earlier)
+                        .is_some_and(|earlier| earlier.locals().holds_integer(name, term))
+            });
+            if !named {
+                self.value_points.insert(key, selector.clone());
+            }
+        }
+        for (name, block) in state
+            .locals()
+            .changed_address_bases(self.last_locals.as_ref())
+        {
+            crate::instrumentation::record_deterministic_work(1);
+            let key = (block.clone(), name.clone());
+            let named = self.pointer_points.get(&key).is_some_and(|earlier| {
+                earlier != selector
+                    && self
+                        .get_exact(earlier)
+                        .is_some_and(|earlier| earlier.locals().holds_pointer_in_block(name, block))
+            });
+            if !named {
+                self.pointer_points.insert(key, selector.clone());
+            }
+        }
+        self.last_locals = Some(state.locals().clone());
+        let mut holdings = state
+            .memory()
+            .changed_cell_integer_holdings(self.last_memory.as_ref());
+        holdings.sort_by_key(|(_, _, cell)| cell.base.is_local_block());
+        for (fingerprint, read, cell) in holdings {
+            crate::instrumentation::record_deterministic_work(1);
+            let newest_first = usize::MAX - self.cell_points.len();
+            self.cell_points
+                .insert((fingerprint, newest_first), selector.clone());
+            self.holding_cells
+                .insert((fingerprint, read, newest_first), cell.clone());
+        }
+        self.last_memory = Some(state.memory().clone());
+    }
+
+    fn update_allocation_result(
+        &mut self,
+        selector: &ProgramPointSelector,
+        prior: Option<&ExecutionState>,
+        next: Option<&ExecutionState>,
+    ) {
+        let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region: CodeRegionRef::Region(index),
+            kind: ProgramPointKind::Exit,
+        }) = selector
+        else {
+            return;
+        };
+        let Some(local) = self
+            .source_layout
+            .as_ref()
+            .and_then(|layout| layout.allocation_result_local(*index))
+        else {
+            return;
+        };
+        let result = |state: &ExecutionState| {
+            let value = state.locals().get(local)?.pointer()?;
+            state
+                .memory()
+                .fresh_allocation_identity(value)
+                .map(|value| value.address().clone())
+        };
+        let region = CodeRegionRef::Region(*index);
+        if let Some(old) = prior.and_then(result)
+            && self.allocation_results.get(&old) == Some(&region)
+        {
+            self.allocation_results.remove(&old);
+        }
+        if let Some(new) = next.and_then(result)
+            && self.allocation_results.get(&new).is_none()
+        {
+            self.allocation_results.insert(new, region);
+        }
+    }
+
+    fn allocation_result(&self, pointer: &crate::kernel::Address) -> Option<CodeRegionRef> {
+        crate::instrumentation::record_deterministic_work(1);
+        self.allocation_results.get(pointer).cloned()
+    }
+
+    /// Name the address of frontend-owned storage by its producing region.
+    fn produced_address_expression(&self, pointer: &crate::kernel::Address) -> Option<SyntaxTerm> {
+        use crate::kernel::AddressBase;
+        match &pointer.base {
+            AddressBase::AutomaticLocal { binding, .. } if binding.is_temporary() => {
+                self.call_result_address_expression(pointer)
+            }
+            AddressBase::Heap(_) => Self::displaced_result_address(pointer, |base| {
+                Some(SyntaxTerm::RegionAllocation(self.allocation_result(base)?))
+            }),
+            _ => None,
+        }
+    }
+
+    fn call_result_address_expression(
+        &self,
+        pointer: &crate::kernel::Address,
+    ) -> Option<SyntaxTerm> {
+        if let Some(region) = self.call_result_naming_pointer(pointer) {
+            return Some(SyntaxTerm::RegionResult(region));
+        }
+        Self::displaced_result_address(pointer, |base| {
+            Some(SyntaxTerm::RegionResult(
+                self.call_result_naming_pointer(base)?,
+            ))
+        })
+    }
+
+    fn displaced_result_address(
+        pointer: &crate::kernel::Address,
+        name_base: impl FnOnce(&crate::kernel::Address) -> Option<SyntaxTerm>,
+    ) -> Option<SyntaxTerm> {
+        use crate::kernel::{
+            AddressOffset, OffsetTree, OffsetView, ProgramType, SymbolicLayoutName,
+        };
+        if let Some((rest, layout, field)) = SymbolicLayoutName::field_displacement(&pointer.offset)
+        {
+            let start = rest.cloned().unwrap_or_else(|| AddressOffset::constant(0));
+            let base = Self::displaced_result_address(&pointer.with_offset(start), name_base)?;
+            let byte_base = crate::surface::lowering::click_cast_term(
+                base,
+                ProgramType::UInt8Pointer,
+                false,
+                false,
+            );
+            return Some(SyntaxTerm::Add(
+                Box::new(byte_base),
+                Box::new(SyntaxTerm::ProgramExpression(
+                    layout.offset_program_expression(field),
+                )),
+            ));
+        }
+        let OffsetView::Constant(bytes) = pointer.offset.view() else {
+            return None;
+        };
+        let bytes = u32::try_from(bytes).ok()?;
+        if bytes == 0 {
+            return name_base(pointer);
+        }
+        let base = pointer.with_offset(AddressOffset::constant(0));
+        Some(crate::surface::lowering::byte_offset_term(
+            name_base(&base)?,
+            bytes,
+        ))
+    }
+
+    /// The recorded points at which some local held a pointer into `block`,
+    /// with their states, in the locals' name order: at most
+    /// [`POINTER_POINTS_OFFERED`], each checked against its state.
+    pub(crate) fn points_holding_address_base<'a>(
+        &'a self,
+        block: &'a crate::kernel::AddressBase,
+    ) -> impl Iterator<Item = (&'a ProgramPointSelector, &'a ExecutionState)> {
+        let mut key = (block.clone(), crate::kernel::BindingName::from(""));
+        let mut found = self.pointer_points.get_key_value(&key);
+        std::iter::from_fn(move || {
+            loop {
+                let ((found_block, name), selector) = found
+                    .take()
+                    .or_else(|| self.pointer_points.get_greater_than(&key))?;
+                if found_block != block {
+                    return None;
+                }
+                crate::instrumentation::record_deterministic_work(1);
+                key = (block.clone(), name.clone());
+                if let Some(state) = self.get_exact(selector)
+                    && state.locals().holds_pointer_in_block(name, block)
+                {
+                    return Some((selector, state));
+                }
+            }
+        })
+        .take(POINTER_POINTS_OFFERED)
+    }
+
+    /// The newest recorded point at which a memory cell held an integer term
+    /// of `term`'s fingerprint, with its state: one keyed lookup, the first
+    /// entry of the fingerprint's bucket (keys run newest first).
+    fn newest_point_holding_cell_integer(
+        &self,
+        term: crate::kernel::MachineOperandView<'_>,
+    ) -> Option<(&ProgramPointSelector, &ExecutionState)> {
+        let fingerprint = crate::kernel::held_operand_fingerprint(term)?;
+        let key = (fingerprint, 0);
+        let (found_key, selector) = self
+            .cell_points
+            .get_key_value(&key)
+            .or_else(|| self.cell_points.get_greater_than(&key))?;
+        if found_key.0 != fingerprint {
+            return None;
+        }
+        crate::instrumentation::record_deterministic_work(1);
+        Some((selector, self.get_exact(selector)?))
+    }
+
+    /// The cell most recently recorded as coming to hold `term`, keyed by its
+    /// fingerprint and, for a read, its read identity: one keyed lookup.
+    fn newest_cell_holding(
+        &self,
+        term: crate::kernel::MachineOperandView<'_>,
+    ) -> Option<&crate::kernel::Address> {
+        let fingerprint = crate::kernel::held_operand_fingerprint(term)?;
+        let read = crate::kernel::held_operand_read_identity(term);
+        let key = (fingerprint, read, 0);
+        let (found_key, cell) = self
+            .holding_cells
+            .get_key_value(&key)
+            .or_else(|| self.holding_cells.get_greater_than(&key))?;
+        if (found_key.0, found_key.1) != (fingerprint, read) {
+            return None;
+        }
+        crate::instrumentation::record_deterministic_work(1);
+        Some(cell)
+    }
+
+    fn contains_key<K: RecordedStateKey + ?Sized>(&self, key: &K) -> bool {
         self.get(key).is_some()
     }
 
-    fn insert(&mut self, selector: impl Into<SnapshotSelector>, state: CState) -> Option<CState> {
+    fn insert(
+        &mut self,
+        selector: impl Into<ProgramPointSelector>,
+        state: ExecutionState,
+    ) -> Option<ExecutionState> {
         let selector = self.recorded_spelling(selector.into());
+        self.ambiguous_exit_points.remove(&selector);
+        self.join_dropped_points.remove(&selector);
+        self.scope_at
+            .insert(selector.clone(), self.scope_names.clone());
+        self.effect_offsets
+            .insert(selector.clone(), self.effect_log.len());
         let prior = self.get(&selector).cloned();
-        self.version = std::sync::Arc::new(RecordedSnapshotVersion {
-            root: Some(recorded_snapshot_insert(
+        self.update_allocation_result(&selector, prior.as_ref(), Some(&state));
+        if let Some(prior) = &prior {
+            self.forget_predicate_snapshot_point(&selector, prior);
+        }
+        self.predicate_snapshot_points
+            .entry(state.predicate_snapshot_key())
+            .or_default()
+            .insert(selector.clone());
+        // A later pass that records this selector again replaces the state
+        // the selector names; the earlier pass's point is no longer named
+        // by it ([`Self::remove`] drops it the same way).
+        if let Some(id) = prior.as_ref().and_then(|state| state.program_point_id())
+            && self.point_names.get(&id) == Some(&selector)
+        {
+            self.point_names.remove(&id);
+        }
+        self.forget_region_points(&selector);
+        self.name_region_points(&selector, &state);
+        if let Some(id) = state.observation_point_id() {
+            self.point_names.insert(id, selector.clone());
+        }
+        self.forget_span_region(&selector);
+        self.name_span_region(&selector, &state);
+        self.name_mints(&selector, &state);
+        self.name_loop_mints_from_entry(&selector, &state);
+        self.name_recorded_proof_mints(&selector, &state);
+        self.name_recorded_proof_resources(&selector, &state);
+        if let Some(memory) = crate::kernel::interned_storage_of(state.memory()) {
+            self.memory_points
+                .insert(memory.read_identity(), selector.clone());
+        }
+        self.record_writing_region(&selector, &state);
+        if let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region: CodeRegionRef::Region(index),
+            kind: ProgramPointKind::Exit,
+        }) = &selector
+        {
+            // A call inside an expression leaves its result in the state by
+            // its number; one assigned to a local leaves it there.
+            let result =
+                self.source_layout
+                    .as_ref()
+                    .and_then(|layout| match layout.call_number(*index) {
+                        Some(call) => state
+                            .step_result(call)
+                            .map(|value| RetainedProgramValue::from(value.clone().into_value())),
+                        None => {
+                            let local = layout.call_result_local(*index)?;
+                            if let Some(value) = state.locals().get(local) {
+                                return Some(RetainedProgramValue::from(
+                                    value.clone().into_value(),
+                                ));
+                            }
+                            local.local_id().filter(|id| id.is_temporary())?;
+                            let address = state.locals().aggregate_object_pointer(local)?;
+                            Some(RetainedProgramValue::from(ProgramValue::typed_pointer(
+                                address.clone(),
+                                crate::kernel::ProgramType::UInt8Pointer,
+                            )))
+                        }
+                    });
+            self.record_retained_call_result(*index, result);
+        }
+        if self.records_call_snapshots() {
+            self.call_result_snapshots
+                .insert(selector.clone(), self.call_results.clone());
+        }
+        self.record_value_points(&selector, &state);
+        self.version = std::sync::Arc::new(RecordedStateVersion {
+            root: Some(recorded_state_insert(
                 self.version.root.as_ref(),
                 selector.clone(),
                 Some(state),
             )),
-            history: Some(std::sync::Arc::new(RecordedSnapshotChange {
+            history: Some(std::sync::Arc::new(RecordedStateChange {
                 selector,
                 parent: self.version.history.clone(),
             })),
@@ -3230,7 +7014,7 @@ impl RecordedSnapshots {
         prior
     }
 
-    /// The index of the C statement whose snapshot was recorded most
+    /// The index of the C statement whose state was recorded most
     /// recently and is still recorded: the statement an execution path last
     /// stepped. Diagnostics read this to name where a path ended.
     ///
@@ -3244,8 +7028,8 @@ impl RecordedSnapshots {
         let mut change = self.version.history.as_ref();
         for _ in 0..LATEST_STATEMENT_WALK {
             let entry = change?;
-            if let SnapshotSelector::ProgramPoint(ProgramPointRef {
-                region: CodeRegionRef::Statement(index),
+            if let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                region: CodeRegionRef::Region(index),
                 ..
             }) = &entry.selector
                 && self.contains_key(&entry.selector)
@@ -3257,17 +7041,57 @@ impl RecordedSnapshots {
         None
     }
 
-    fn remove<K: RecordedSnapshotKey + ?Sized>(&mut self, key: &K) -> Option<CState> {
+    fn remove<K: RecordedStateKey + ?Sized>(&mut self, key: &K) -> Option<ExecutionState> {
         let selector = self.recorded_spelling(key.to_selector());
         let prior = self.get(key).cloned();
+        self.call_result_snapshots.remove(&selector);
+        if let Some(prior) = &prior {
+            self.forget_predicate_snapshot_point(&selector, prior);
+        }
+        self.scope_at.remove(&selector);
+        self.update_allocation_result(&selector, prior.as_ref(), None);
+        if let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region: CodeRegionRef::Region(index),
+            kind: ProgramPointKind::Exit,
+        }) = &selector
+        {
+            self.record_call_result(*index, None);
+            self.record_read_event_values(*index, std::iter::empty());
+        }
+
+        if let Some(id) = prior.as_ref().and_then(|state| state.program_point_id())
+            && self.point_names.get(&id) == Some(&selector)
+        {
+            self.point_names.remove(&id);
+        }
+        self.forget_region_points(&selector);
+        self.forget_span_region(&selector);
+        if let Some(memory) = prior
+            .as_ref()
+            .and_then(|state| crate::kernel::interned_storage_of(state.memory()))
+            && self.memory_points.get(&memory.read_identity()) == Some(&selector)
+        {
+            self.memory_points.remove(&memory.read_identity());
+        }
+        if let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region,
+            kind: ProgramPointKind::Exit,
+        }) = &selector
+            && let Some(prior) = prior.as_ref()
+        {
+            let exit = crate::kernel::intern_memory_ref(prior.memory());
+            if self.writing_regions.get(&exit) == Some(region) {
+                self.writing_regions.remove(&exit);
+            }
+        }
         if prior.is_some() {
-            self.version = std::sync::Arc::new(RecordedSnapshotVersion {
-                root: Some(recorded_snapshot_insert(
+            self.version = std::sync::Arc::new(RecordedStateVersion {
+                root: Some(recorded_state_insert(
                     self.version.root.as_ref(),
                     selector.clone(),
                     None,
                 )),
-                history: Some(std::sync::Arc::new(RecordedSnapshotChange {
+                history: Some(std::sync::Arc::new(RecordedStateChange {
                     selector,
                     parent: self.version.history.clone(),
                 })),
@@ -3280,14 +7104,14 @@ impl RecordedSnapshots {
     /// Intersects two descendants of one exact persistent ancestor by
     /// visiting only the keys changed after the fork.
     ///
-    /// This is the recorded-snapshot merge required by a proof-level execution
+    /// This is the recorded-state merge required by a proof-level execution
     /// case split. Returning `None` for unrelated histories prevents a caller
     /// from treating structurally similar maps as branches of the same proof.
     fn common_descendant(&self, other: &Self, ancestor: &Self) -> Option<Self> {
         fn changed_keys_since(
-            descendant: &RecordedSnapshots,
-            ancestor: &RecordedSnapshots,
-            changed: &mut BTreeSet<SnapshotSelector>,
+            descendant: &RecordedStates,
+            ancestor: &RecordedStates,
+            changed: &mut BTreeSet<ProgramPointSelector>,
         ) -> bool {
             let mut current = descendant.version.history.as_ref();
             loop {
@@ -3321,80 +7145,124 @@ impl RecordedSnapshots {
         if self.loop_labels == other.loop_labels {
             common.loop_labels = self.loop_labels.clone();
         }
+        // A point a join inside an arm dropped stays dropped after this
+        // join. The loop below re-records or drops again any selector an
+        // arm changed. The diff skips shared subtrees.
+        for arm in [self, other] {
+            for (selector, dropped, _) in
+                arm.join_dropped_points.diff(&ancestor.join_dropped_points)
+            {
+                if let Some(dropped) = dropped {
+                    common
+                        .join_dropped_points
+                        .insert(selector.clone(), *dropped);
+                }
+            }
+        }
+        // Overlay agreed counts on the ancestor. A key with the ancestor's
+        // value in this arm cannot change the result, regardless of the
+        // other arm's value. The diff skips shared subtrees.
+        for (index, iterations, _) in self.loop_iterations.diff(&ancestor.loop_iterations) {
+            if let Some(iterations) = iterations
+                && other.loop_iterations.get(index) == Some(iterations)
+            {
+                common.record_loop_iterations_root(*index, iterations.clone());
+            }
+        }
         for selector in changed {
             match (self.get(&selector), other.get(&selector)) {
-                (Some(left), Some(right)) if left == right => {
-                    common.insert(selector, left.clone());
+                (Some(left), Some(right))
+                    if ancestor.last_memory.as_ref().map_or_else(
+                        || left == right,
+                        |base| left.eq_with_memories_from(right, base),
+                    ) =>
+                {
+                    common.insert(selector.clone(), left.clone());
+                    // The point keeps the names in scope there when both
+                    // arms recorded it under the same names.
+                    match (self.scope_at.get(&selector), other.scope_at.get(&selector)) {
+                        (Some(left), Some(right)) if left == right => {
+                            common.scope_at.insert(selector.clone(), left.clone());
+                        }
+                        _ => {
+                            common.scope_at.remove(&selector);
+                        }
+                    }
+                    if let (Some(left), Some(right)) = (
+                        self.call_result_snapshots.get(&selector),
+                        other.call_result_snapshots.get(&selector),
+                    ) {
+                        let mut results = left.clone();
+                        for (index, left, _) in left.diff(right) {
+                            if left.is_some() {
+                                results.remove(index);
+                            }
+                        }
+                        common
+                            .call_result_snapshots
+                            .insert(selector.clone(), results);
+                    } else {
+                        common.call_result_snapshots.remove(&selector);
+                    }
+                    if let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                        region: CodeRegionRef::Region(index),
+                        kind: ProgramPointKind::Exit,
+                    }) = selector
+                    {
+                        if self
+                            .read_event_values(index)
+                            .eq(other.read_event_values(index))
+                        {
+                            common.record_read_retained_event_values(
+                                index,
+                                self.read_event_values(index)
+                                    .map(|value| value.value().clone()),
+                            );
+                        } else {
+                            common.record_read_event_values(index, std::iter::empty());
+                        }
+                    }
                 }
-                _ => {
+                (left, right) => {
                     common.remove(&selector);
+                    let dropped = match (left, right) {
+                        (Some(_), Some(_)) => Some(JoinDroppedPoint::ArmsDiffer),
+                        (Some(_), None) | (None, Some(_)) => Some(JoinDroppedPoint::OneArm),
+                        (None, None) => None,
+                    };
+                    if let Some(dropped) = dropped {
+                        common.join_dropped_points.insert(selector.clone(), dropped);
+                    }
                 }
             }
         }
         Some(common)
     }
 
-    fn iter(&self) -> std::vec::IntoIter<(&SnapshotSelector, &CState)> {
+    fn iter(&self) -> std::vec::IntoIter<(&ProgramPointSelector, &ExecutionState)> {
         let mut entries = Vec::new();
-        recorded_snapshot_entries(self.version.root.as_deref(), &mut entries);
+        recorded_state_entries(self.version.root.as_deref(), &mut entries);
         entries.into_iter()
-    }
-
-    fn keys(&self) -> impl DoubleEndedIterator<Item = &SnapshotSelector> {
-        self.iter().map(|(selector, _)| selector)
     }
 
     /// The entries newest selector first, read from the persistent tree as
     /// they are taken: a reader that stops at the first one it wants visits
-    /// a logarithm of the tree, not every snapshot the path recorded.
-    fn iter_newest_first(&self) -> RecordedSnapshotsNewestFirst<'_> {
-        let mut entries = RecordedSnapshotsNewestFirst {
+    /// a logarithm of the tree, not every state the path recorded.
+    fn iter_newest_first(&self) -> RecordedStatesNewestFirst<'_> {
+        let mut entries = RecordedStatesNewestFirst {
             pending: Vec::new(),
         };
         entries.push_right_spine(self.version.root.as_deref());
         entries
     }
 
-    fn keys_newest_first(&self) -> impl Iterator<Item = &SnapshotSelector> {
+    fn keys_newest_first(&self) -> impl Iterator<Item = &ProgramPointSelector> {
         self.iter_newest_first().map(|(selector, _)| selector)
-    }
-
-    /// Statement entries at/before the anchor in reverse order, then later
-    /// entries in forward order. Seek through the persistent tree rather than
-    /// materializing and sorting every snapshot before the first candidate.
-    fn statement_entries_nearest(
-        &self,
-        anchor: usize,
-    ) -> impl Iterator<Item = (&ProgramPointRef, &CState)> {
-        let selector = |index, kind| {
-            SnapshotSelector::ProgramPoint(ProgramPointRef {
-                region: CodeRegionRef::Statement(index),
-                kind,
-            })
-        };
-        RecordedSnapshotRange::new(
-            self.version.root.as_deref(),
-            selector(0, ProgramPointKind::Entry),
-            selector(anchor, ProgramPointKind::Entry),
-            true,
-        )
-        .chain(RecordedSnapshotRange::new(
-            self.version.root.as_deref(),
-            selector(anchor, ProgramPointKind::Exit),
-            selector(usize::MAX, ProgramPointKind::Exit),
-            false,
-        ))
-        .filter_map(|(selector, state)| match selector {
-            SnapshotSelector::ProgramPoint(point) if point.kind == ProgramPointKind::Entry => {
-                Some((point, state))
-            }
-            _ => None,
-        })
     }
 
     /// Bounded, newest-first source points for diagnostic reconstruction.
     /// History can repeat a key; only its currently recorded state is returned.
-    fn recent(&self, limit: usize) -> Vec<(&SnapshotSelector, &CState)> {
+    fn recent(&self, limit: usize) -> Vec<(&ProgramPointSelector, &ExecutionState)> {
         let mut result = Vec::new();
         let mut seen = BTreeSet::new();
         let mut change = self.version.history.as_ref();
@@ -3415,80 +7283,94 @@ impl RecordedSnapshots {
     /// The proof's marks, at most `limit` of them. `Mark` selectors sort
     /// after every program point, so they lead the newest-first walk and
     /// the walk stops at the first program point.
-    fn marks(&self, limit: usize) -> Vec<(&SnapshotSelector, &CState)> {
-        self.iter_newest_first()
-            .take_while(|(selector, _)| matches!(selector, SnapshotSelector::Mark(_)))
-            .take(limit)
-            .collect()
+    fn marks(&self, limit: usize) -> Vec<(&ProgramPointSelector, &ExecutionState)> {
+        self.marked_states().take(limit).collect()
     }
 
-    fn retain(&mut self, mut keep: impl FnMut(&SnapshotSelector, &mut CState) -> bool) {
-        let mut retained = Self::new();
-        retained.loop_labels = self.loop_labels.clone();
-        for (selector, state) in self.iter() {
-            let mut state = state.clone();
-            if keep(selector, &mut state) {
-                retained.insert(selector.clone(), state);
-            }
-        }
-        *self = retained;
+    fn marked_states(&self) -> impl Iterator<Item = (&ProgramPointSelector, &ExecutionState)> {
+        let root = match &self.interface_marks {
+            Some(marks) => &marks.root,
+            None => &self.version.root,
+        };
+        let mut entries = RecordedStatesNewestFirst {
+            pending: Vec::new(),
+        };
+        entries.push_right_spine(root.as_deref());
+        entries.take_while(|(selector, _)| matches!(selector, ProgramPointSelector::Mark(_)))
     }
 }
 
-trait RecordedSnapshotKey {
-    fn compare(&self, selector: &SnapshotSelector) -> std::cmp::Ordering;
-    fn to_selector(&self) -> SnapshotSelector;
+trait RecordedStateKey {
+    fn compare(&self, selector: &ProgramPointSelector) -> std::cmp::Ordering;
+    fn to_selector(&self) -> ProgramPointSelector;
+    /// Whether the key is a path through the statements as written, which
+    /// is recorded under the `region(N)` it resolves to.
+    fn is_source_path(&self) -> bool;
 }
 
-impl RecordedSnapshotKey for SnapshotSelector {
-    fn compare(&self, selector: &SnapshotSelector) -> std::cmp::Ordering {
+impl RecordedStateKey for ProgramPointSelector {
+    fn compare(&self, selector: &ProgramPointSelector) -> std::cmp::Ordering {
         self.cmp(selector)
     }
 
-    fn to_selector(&self) -> SnapshotSelector {
+    fn to_selector(&self) -> ProgramPointSelector {
         self.clone()
     }
+
+    fn is_source_path(&self) -> bool {
+        matches!(
+            self,
+            ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                region: CodeRegionRef::Path(_),
+                ..
+            })
+        )
+    }
 }
 
-impl RecordedSnapshotKey for ProgramPointRef {
-    fn compare(&self, selector: &SnapshotSelector) -> std::cmp::Ordering {
-        SnapshotSelector::ProgramPoint(self.clone()).cmp(selector)
+impl RecordedStateKey for ProgramPointRef {
+    fn compare(&self, selector: &ProgramPointSelector) -> std::cmp::Ordering {
+        ProgramPointSelector::ProgramPoint(self.clone()).cmp(selector)
     }
 
-    fn to_selector(&self) -> SnapshotSelector {
-        SnapshotSelector::ProgramPoint(self.clone())
+    fn to_selector(&self) -> ProgramPointSelector {
+        ProgramPointSelector::ProgramPoint(self.clone())
+    }
+
+    fn is_source_path(&self) -> bool {
+        matches!(self.region, CodeRegionRef::Path(_))
     }
 }
 
-impl std::fmt::Debug for RecordedSnapshots {
+impl std::fmt::Debug for RecordedStates {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.debug_map().entries(self.iter()).finish()
     }
 }
 
-impl PartialEq for RecordedSnapshots {
+impl PartialEq for RecordedStates {
     fn eq(&self, other: &Self) -> bool {
         self.iter().eq(other.iter())
     }
 }
 
-impl Eq for RecordedSnapshots {}
+impl Eq for RecordedStates {}
 
-fn recorded_snapshot_height(node: Option<&std::sync::Arc<RecordedSnapshotNode>>) -> u8 {
+fn recorded_state_height(node: Option<&std::sync::Arc<RecordedStateNode>>) -> u8 {
     node.map_or(0, |node| node.height)
 }
 
-fn recorded_snapshot_node(
-    selector: SnapshotSelector,
-    state: Option<CState>,
-    left: Option<std::sync::Arc<RecordedSnapshotNode>>,
-    right: Option<std::sync::Arc<RecordedSnapshotNode>>,
-) -> std::sync::Arc<RecordedSnapshotNode> {
+fn recorded_state_node(
+    selector: ProgramPointSelector,
+    state: Option<ExecutionState>,
+    left: Option<std::sync::Arc<RecordedStateNode>>,
+    right: Option<std::sync::Arc<RecordedStateNode>>,
+) -> std::sync::Arc<RecordedStateNode> {
     #[cfg(test)]
-    RECORDED_SNAPSHOT_NODE_ALLOCATIONS.with(|allocations| allocations.set(allocations.get() + 1));
+    RECORDED_STATE_NODE_ALLOCATIONS.with(|allocations| allocations.set(allocations.get() + 1));
     let height =
-        1 + recorded_snapshot_height(left.as_ref()).max(recorded_snapshot_height(right.as_ref()));
-    std::sync::Arc::new(RecordedSnapshotNode {
+        1 + recorded_state_height(left.as_ref()).max(recorded_state_height(right.as_ref()));
+    std::sync::Arc::new(RecordedStateNode {
         selector,
         state,
         left,
@@ -3497,27 +7379,27 @@ fn recorded_snapshot_node(
     })
 }
 
-fn recorded_snapshot_balance(
-    selector: SnapshotSelector,
-    state: Option<CState>,
-    mut left: Option<std::sync::Arc<RecordedSnapshotNode>>,
-    mut right: Option<std::sync::Arc<RecordedSnapshotNode>>,
-) -> std::sync::Arc<RecordedSnapshotNode> {
-    let balance = i16::from(recorded_snapshot_height(left.as_ref()))
-        - i16::from(recorded_snapshot_height(right.as_ref()));
+fn recorded_state_balance(
+    selector: ProgramPointSelector,
+    state: Option<ExecutionState>,
+    mut left: Option<std::sync::Arc<RecordedStateNode>>,
+    mut right: Option<std::sync::Arc<RecordedStateNode>>,
+) -> std::sync::Arc<RecordedStateNode> {
+    let balance = i16::from(recorded_state_height(left.as_ref()))
+        - i16::from(recorded_state_height(right.as_ref()));
     if balance > 1 {
         let left_root = left.as_ref().expect("left-heavy AVL node has a left child");
-        if recorded_snapshot_height(left_root.left.as_ref())
-            < recorded_snapshot_height(left_root.right.as_ref())
+        if recorded_state_height(left_root.left.as_ref())
+            < recorded_state_height(left_root.right.as_ref())
         {
             let pivot = left_root
                 .right
                 .as_ref()
                 .expect("left-right AVL rotation has a pivot");
-            left = Some(recorded_snapshot_node(
+            left = Some(recorded_state_node(
                 pivot.selector.clone(),
                 pivot.state.clone(),
-                Some(recorded_snapshot_node(
+                Some(recorded_state_node(
                     left_root.selector.clone(),
                     left_root.state.clone(),
                     left_root.left.clone(),
@@ -3527,11 +7409,11 @@ fn recorded_snapshot_balance(
             ));
         }
         let pivot = left.as_ref().expect("left AVL rotation has a pivot");
-        return recorded_snapshot_node(
+        return recorded_state_node(
             pivot.selector.clone(),
             pivot.state.clone(),
             pivot.left.clone(),
-            Some(recorded_snapshot_node(
+            Some(recorded_state_node(
                 selector,
                 state,
                 pivot.right.clone(),
@@ -3543,18 +7425,18 @@ fn recorded_snapshot_balance(
         let right_root = right
             .as_ref()
             .expect("right-heavy AVL node has a right child");
-        if recorded_snapshot_height(right_root.right.as_ref())
-            < recorded_snapshot_height(right_root.left.as_ref())
+        if recorded_state_height(right_root.right.as_ref())
+            < recorded_state_height(right_root.left.as_ref())
         {
             let pivot = right_root
                 .left
                 .as_ref()
                 .expect("right-left AVL rotation has a pivot");
-            right = Some(recorded_snapshot_node(
+            right = Some(recorded_state_node(
                 pivot.selector.clone(),
                 pivot.state.clone(),
                 pivot.left.clone(),
-                Some(recorded_snapshot_node(
+                Some(recorded_state_node(
                     right_root.selector.clone(),
                     right_root.state.clone(),
                     pivot.right.clone(),
@@ -3563,10 +7445,10 @@ fn recorded_snapshot_balance(
             ));
         }
         let pivot = right.as_ref().expect("right AVL rotation has a pivot");
-        return recorded_snapshot_node(
+        return recorded_state_node(
             pivot.selector.clone(),
             pivot.state.clone(),
-            Some(recorded_snapshot_node(
+            Some(recorded_state_node(
                 selector,
                 state,
                 left,
@@ -3575,51 +7457,43 @@ fn recorded_snapshot_balance(
             pivot.right.clone(),
         );
     }
-    recorded_snapshot_node(selector, state, left, right)
+    recorded_state_node(selector, state, left, right)
 }
 
-fn recorded_snapshot_insert(
-    root: Option<&std::sync::Arc<RecordedSnapshotNode>>,
-    selector: SnapshotSelector,
-    state: Option<CState>,
-) -> std::sync::Arc<RecordedSnapshotNode> {
+fn recorded_state_insert(
+    root: Option<&std::sync::Arc<RecordedStateNode>>,
+    selector: ProgramPointSelector,
+    state: Option<ExecutionState>,
+) -> std::sync::Arc<RecordedStateNode> {
     let Some(root) = root else {
-        return recorded_snapshot_node(selector, state, None, None);
+        return recorded_state_node(selector, state, None, None);
     };
     match selector.cmp(&root.selector) {
-        std::cmp::Ordering::Less => recorded_snapshot_balance(
+        std::cmp::Ordering::Less => recorded_state_balance(
             root.selector.clone(),
             root.state.clone(),
-            Some(recorded_snapshot_insert(
-                root.left.as_ref(),
-                selector,
-                state,
-            )),
+            Some(recorded_state_insert(root.left.as_ref(), selector, state)),
             root.right.clone(),
         ),
-        std::cmp::Ordering::Greater => recorded_snapshot_balance(
+        std::cmp::Ordering::Greater => recorded_state_balance(
             root.selector.clone(),
             root.state.clone(),
             root.left.clone(),
-            Some(recorded_snapshot_insert(
-                root.right.as_ref(),
-                selector,
-                state,
-            )),
+            Some(recorded_state_insert(root.right.as_ref(), selector, state)),
         ),
         std::cmp::Ordering::Equal => {
-            recorded_snapshot_node(selector, state, root.left.clone(), root.right.clone())
+            recorded_state_node(selector, state, root.left.clone(), root.right.clone())
         }
     }
 }
 
-/// [`RecordedSnapshots::iter_newest_first`].
-struct RecordedSnapshotsNewestFirst<'a> {
-    pending: Vec<&'a RecordedSnapshotNode>,
+/// [`RecordedStates::iter_newest_first`].
+struct RecordedStatesNewestFirst<'a> {
+    pending: Vec<&'a RecordedStateNode>,
 }
 
-impl<'a> RecordedSnapshotsNewestFirst<'a> {
-    fn push_right_spine(&mut self, mut node: Option<&'a RecordedSnapshotNode>) {
+impl<'a> RecordedStatesNewestFirst<'a> {
+    fn push_right_spine(&mut self, mut node: Option<&'a RecordedStateNode>) {
         while let Some(current) = node {
             self.pending.push(current);
             node = current.right.as_deref();
@@ -3627,8 +7501,8 @@ impl<'a> RecordedSnapshotsNewestFirst<'a> {
     }
 }
 
-impl<'a> Iterator for RecordedSnapshotsNewestFirst<'a> {
-    type Item = (&'a SnapshotSelector, &'a CState);
+impl<'a> Iterator for RecordedStatesNewestFirst<'a> {
+    type Item = (&'a ProgramPointSelector, &'a ExecutionState);
 
     fn next(&mut self) -> Option<Self::Item> {
         while let Some(node) = self.pending.pop() {
@@ -3641,88 +7515,148 @@ impl<'a> Iterator for RecordedSnapshotsNewestFirst<'a> {
     }
 }
 
-fn recorded_snapshot_entries<'a>(
-    node: Option<&'a RecordedSnapshotNode>,
-    entries: &mut Vec<(&'a SnapshotSelector, &'a CState)>,
+fn recorded_state_entries<'a>(
+    node: Option<&'a RecordedStateNode>,
+    entries: &mut Vec<(&'a ProgramPointSelector, &'a ExecutionState)>,
 ) {
     let Some(node) = node else {
         return;
     };
-    recorded_snapshot_entries(node.left.as_deref(), entries);
+    recorded_state_entries(node.left.as_deref(), entries);
     if let Some(state) = &node.state {
         entries.push((&node.selector, state));
     }
-    recorded_snapshot_entries(node.right.as_deref(), entries);
+    recorded_state_entries(node.right.as_deref(), entries);
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct SpecArrayRef {
-    memory: SpecMemory,
+    point: SpecPoint,
     pointer: SpecExpression,
-    element_type: CType,
+    element_type: ProgramType,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct SpecElaborationContext {
-    values: PersistentMap<String, SpecExpression>,
-    integer_values: PersistentMap<String, crate::kernel::SpecIntegerExpression>,
-    algebraic_values: PersistentMap<String, SpecAlgebraicExpression>,
-    array_refs: PersistentMap<String, SpecArrayRef>,
-    /// The memory a bound array name reads in, when its binding names a state
+    values: PersistentBinderMap<SpecExpression>,
+    /// The slice type of each value binding that names a slice whose value
+    /// states none, a `let` or match binder: its methods resolve by it
+    /// (`design/rust-slice-values.md`).
+    slice_bindings: PersistentBinderMap<crate::kernel::SliceElement>,
+    integer_values: PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+    algebraic_values: PersistentBinderMap<SpecAlgebraicExpression>,
+    array_refs: PersistentBinderMap<SpecArrayRef>,
+    /// The resource each bound `Resource` name holds: a theorem
+    /// application's resource parameters, bound to the resources its
+    /// arguments name. A resource value names no state, so it reads the
+    /// same in every one.
+    resource_values: PersistentBinderMap<crate::kernel::Resource>,
+    /// The point a bound array name reads at, when its binding names a state
     /// of its own. A theorem argument that names another state (`old(a)`,
     /// `at(mark, a)`) binds the parameter to that state's array reference, and
-    /// an array reference is a memory as well as a pointer; without this the
-    /// clause's indexing would read the application's current memory. Only a
+    /// an array reference is a point as well as a pointer; without this the
+    /// clause's indexing would read at the application's current point. Only a
     /// binding that names another state appears here, so an ordinary array
-    /// name keeps reading through `current_memory` and carries no snapshot.
-    array_memories: PersistentMap<String, SpecMemory>,
-    current_memory: SpecMemory,
+    /// name keeps reading at `current_point` and carries no state.
+    array_points: PersistentBinderMap<SpecPoint>,
+    current_point: SpecPoint,
     current_loop_entry: Option<usize>,
     function_contract: bool,
     /// The context is the function entry (`old(...)`), so a resource count
     /// is the entry's population, not the current one.
     at_function_entry: bool,
-    /// The recorded state a proof snapshot names, when the context is one:
+    /// The recorded state a proof state names, when the context is one:
     /// a resource count there is that state's population, which the spec
     /// form cannot name and the elaboration evaluates.
-    snapshot_state: Option<CState>,
+    reference_state: Option<ExecutionState>,
+    call_result_point: Option<ProgramPointSelector>,
     /// Bare `result` names the internal contract-return binding here;
     /// explicit C bindings keep their source identifier and value.
     contract_result_in_scope: bool,
-    /// Preserve native address checks inside an explicit `defined(...)`.
+    /// This proof is checking an exceptional function exit.
+    at_exceptional_exit: bool,
+    /// A fixed return value, separate from all lexical bindings.
+    contract_result: Option<RetainedProgramValue>,
+    /// The type of the exception an exceptional postcondition's
+    /// `exception` names, where the context binds it.
+    contract_exception_type: Option<ProgramType>,
+    /// Preserve native address checks inside the `defined(...)` special form.
     checking_definedness: bool,
+    /// The context is closed to the C declarations of the function being
+    /// lowered, as an inlined predicate's body is: its names are the
+    /// parameters it binds.
+    hides_declarations: bool,
+    /// The proof locals bound to captured machine values: Click names that
+    /// shadow the program's names in every state the context reads.
+    proof_local_values: PersistentBinderMap<SpecExpression>,
 }
 
 impl Default for SpecElaborationContext {
     fn default() -> Self {
         Self {
-            values: PersistentMap::default(),
-            integer_values: PersistentMap::default(),
-            algebraic_values: PersistentMap::default(),
-            array_refs: PersistentMap::default(),
-            array_memories: PersistentMap::default(),
-            current_memory: SpecMemory::Current,
+            values: PersistentBinderMap::default(),
+            slice_bindings: PersistentBinderMap::default(),
+            integer_values: PersistentBinderMap::default(),
+            algebraic_values: PersistentBinderMap::default(),
+            array_refs: PersistentBinderMap::default(),
+            resource_values: PersistentBinderMap::default(),
+            array_points: PersistentBinderMap::default(),
+            current_point: SpecPoint::Current,
             current_loop_entry: None,
             at_function_entry: false,
             function_contract: false,
-            snapshot_state: None,
+            reference_state: None,
+            call_result_point: None,
             contract_result_in_scope: false,
+            at_exceptional_exit: false,
+            contract_result: None,
+            contract_exception_type: None,
             checking_definedness: false,
+            hides_declarations: false,
+            proof_local_values: PersistentBinderMap::default(),
         }
     }
 }
 
 impl SpecElaborationContext {
-    fn with_current_memory(current_memory: SpecMemory) -> Self {
+    fn with_current_point(current_point: SpecPoint) -> Self {
         Self {
-            current_memory,
+            current_point,
             ..Self::default()
         }
     }
 
+    /// The state this context reads at, with none of its names bound: the
+    /// context an unfolded predicate's body lowers in, its parameters bound
+    /// after. A resource count in the body then counts the population this
+    /// context reads, as the predicate applied here would.
+    fn state_only(&self) -> Self {
+        Self {
+            current_point: self.current_point.clone(),
+            current_loop_entry: self.current_loop_entry,
+            function_contract: self.function_contract,
+            at_function_entry: self.at_function_entry,
+            reference_state: self.reference_state.clone(),
+            call_result_point: self.call_result_point.clone(),
+            at_exceptional_exit: self.at_exceptional_exit,
+            checking_definedness: self.checking_definedness,
+            hides_declarations: self.hides_declarations,
+            ..Self::default()
+        }
+    }
+
+    /// A loop clause's context. `iterations` is the loop's pass count, which
+    /// each loop phase binds where it lowers the invariant; a program binding
+    /// of that name is `program::iterations`.
     fn for_loop_invariant(loop_index: usize) -> Self {
         Self {
             current_loop_entry: Some(loop_index),
+            integer_values: PersistentBinderMap::default().with_inserted(
+                LOOP_ITERATIONS_NAME.to_string(),
+                crate::kernel::SpecIntegerExpression::Term(
+                    crate::kernel::IntegerTerm::var(crate::kernel::LOOP_ITERATIONS_VARIABLE).into(),
+                ),
+            ),
             ..Self::default()
         }
     }
@@ -3736,29 +7670,38 @@ impl SpecElaborationContext {
 
     fn old_state(
         &self,
-        entry_values: &BTreeMap<String, CValue>,
-        entry_memory: &CMemory,
+        entry_values: &ProgramValueBindings,
+        entry: Option<&crate::kernel::ProgramPoint>,
     ) -> Result<Self, String> {
         if self.function_contract {
             return Ok(Self {
                 values: self.values.clone(),
+                slice_bindings: self.slice_bindings.clone(),
                 integer_values: self.integer_values.clone(),
                 algebraic_values: self.algebraic_values.clone(),
-                array_refs: PersistentMap::default(),
-                array_memories: PersistentMap::default(),
-                current_memory: SpecMemory::FunctionEntry,
+                array_refs: PersistentBinderMap::default(),
+                resource_values: self.resource_values.clone(),
+                array_points: PersistentBinderMap::default(),
+                current_point: SpecPoint::FunctionEntry,
                 current_loop_entry: None,
                 function_contract: true,
                 at_function_entry: true,
-                snapshot_state: None,
+                reference_state: None,
+                call_result_point: None,
                 contract_result_in_scope: false,
+                at_exceptional_exit: false,
+                contract_result: None,
+                contract_exception_type: self.contract_exception_type,
                 checking_definedness: self.checking_definedness,
+                hides_declarations: self.hides_declarations,
+                proof_local_values: self.proof_local_values.clone(),
             });
         }
+        let entry = entry.ok_or_else(|| "`old(..)` has no entry state here".to_string())?;
         let mut values = entry_values
-            .iter()
-            .map(|(name, value)| (name.clone(), SpecExpression::Value(value.clone())))
-            .collect::<BTreeMap<_, _>>();
+            .iter_retained()
+            .map(|(name, value)| (name.clone(), SpecExpression::value(value.clone())))
+            .collect::<BinderMap<_>>();
 
         // A `let` name the proof holds as an expression reads the same at
         // the entry. A name the entry records is a local, and a parameter's
@@ -3766,65 +7709,121 @@ impl SpecElaborationContext {
         // here read `old(n)` as the current `n` once the body had reassigned
         // it, while the contract's `old(n)` correctly read the argument.
         for (name, value) in &self.values {
-            if !values.contains_key(name) {
+            if !values.contains_key(&name) {
                 values.insert(name.clone(), value.clone());
             }
         }
+        // A proof local's captured value is the same in every state.
+        for (name, value) in self.proof_local_values.iter() {
+            values.insert(name.clone(), value.clone());
+        }
 
         Ok(Self {
-            values: values.into_iter().collect(),
+            values: values
+                .iter()
+                .map(|(name, value)| (name, value.clone()))
+                .collect(),
+            slice_bindings: self.slice_bindings.clone(),
             integer_values: self.integer_values.clone(),
             algebraic_values: self.algebraic_values.clone(),
-            array_refs: PersistentMap::default(),
-            array_memories: PersistentMap::default(),
-            current_memory: SpecMemory::Fixed(entry_memory.clone()),
+            array_refs: PersistentBinderMap::default(),
+            resource_values: self.resource_values.clone(),
+            array_points: PersistentBinderMap::default(),
+            current_point: SpecPoint::At(entry.clone()),
             current_loop_entry: None,
             function_contract: false,
             at_function_entry: true,
-            snapshot_state: None,
+            reference_state: None,
+            call_result_point: None,
             // The return value is a logical proof binding, like `let`.
             // Historical C reads still use their own entry bindings.
             contract_result_in_scope: self.contract_result_in_scope,
+            at_exceptional_exit: false,
+            contract_result: self.contract_result.clone(),
+            contract_exception_type: self.contract_exception_type,
             checking_definedness: self.checking_definedness,
+            hides_declarations: self.hides_declarations,
+            proof_local_values: self.proof_local_values.clone(),
         })
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+#[derive(Clone, Debug)]
 pub struct ContractSegment {
     state: ContractSegmentState,
-    base: CExpression,
-    start: CExpression,
-    end: CExpression,
+    base: ProgramExpression,
+    start: ProgramExpression,
+    end: ProgramExpression,
     surface: ContractSegmentSurface,
+    /// `uninitialized(p[a..b])`: the callee holds these bytes but makes no
+    /// claim that they are initialized. The callee's proof starts with them
+    /// unwritten; a produced range reaches the caller unwritten.
+    uninitialized: bool,
+    /// The type of the cells a plain range steps through: the pointee of its
+    /// base's type, as the elaborator gives it from the declarations of the
+    /// function whose contract the range belongs to. `None` until that
+    /// elaboration runs, and for ranges whose cells another surface form
+    /// types (a field, a struct range, an object). Derived from the base, so
+    /// equality and hashing ignore it.
+    element_type: Option<ProgramType>,
+}
+
+impl PartialEq for ContractSegment {
+    fn eq(&self, other: &Self) -> bool {
+        self.state == other.state
+            && self.base == other.base
+            && self.start == other.start
+            && self.end == other.end
+            && self.surface == other.surface
+            && self.uninitialized == other.uninitialized
+    }
+}
+
+impl Eq for ContractSegment {}
+
+impl std::hash::Hash for ContractSegment {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.state.hash(state);
+        self.base.hash(state);
+        self.start.hash(state);
+        self.end.hash(state);
+        self.surface.hash(state);
+        self.uninitialized.hash(state);
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 enum ContractSegmentSurface {
     Range {
-        base: ContractExpression,
-        start: ContractExpression,
-        end: ContractExpression,
+        base: SyntaxTerm,
+        start: SyntaxTerm,
+        end: SyntaxTerm,
     },
     StructRange {
-        base: ContractExpression,
-        start: ContractExpression,
-        end: ContractExpression,
+        base: SyntaxTerm,
+        start: SyntaxTerm,
+        end: SyntaxTerm,
         layout: std::sync::Arc<StructRangeLayout>,
     },
     Field {
         /// How the contract spelled the struct the field belongs to, when the
         /// parse had it. A base reached through a link reads as `old->left`
-        /// there, which is what the user wrote; the lowered `CExpression` for
-        /// the same place reads as `load_int32_pointer(old)`, which is not.
-        base: Option<Box<ContractExpression>>,
+        /// there, which is what the user wrote; the lowered `ProgramExpression` for
+        /// the same place reads as `load<int32*>(old)`, which is not.
+        base: Option<Box<SyntaxTerm>>,
         name: String,
         element_width: Option<u32>,
-        element_type: Option<CType>,
+        element_type: Option<ProgramType>,
+        /// A scalar field's slot runs to the next field, so its trailing
+        /// bytes are padding: the value is this many bytes at its start.
+        value_bytes: Option<u32>,
     },
-    Object(String),
+    /// One whole struct object, with the layout its struct declares: a
+    /// pointer's object is laid out by its pointee's declaration, however
+    /// the pointer was reached (a parameter, a field load, a cast).
+    Object(std::sync::Arc<StructRangeLayout>),
     ObjectPlace {
-        name: String,
+        name: crate::kernel::BindingName,
         layout: std::sync::Arc<StructRangeLayout>,
     },
 }
@@ -3835,7 +7834,7 @@ enum ContractSegmentSurface {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct StructRangeLayout {
     name: String,
-    layout: syntax::C0StructLayout,
+    layout: crate::languages::interface::RecordLayout,
 }
 
 impl std::hash::Hash for StructRangeLayout {
@@ -3846,18 +7845,30 @@ impl std::hash::Hash for StructRangeLayout {
 }
 
 impl ContractSegment {
+    pub(crate) fn is_uninitialized(&self) -> bool {
+        self.uninitialized
+    }
+
+    /// A scalar field's slot runs to the next field, so its trailing bytes
+    /// are padding; the value is the field type's width at its start.
+    pub(crate) fn scalar_field_value_bytes(&self) -> Option<u32> {
+        match &self.surface {
+            ContractSegmentSurface::Field { value_bytes, .. } => *value_bytes,
+            _ => None,
+        }
+    }
+
+    pub(crate) fn into_uninitialized(mut self) -> Self {
+        self.uninitialized = true;
+        self
+    }
+
     /// The written base and bounds of a range segment.
     ///
     /// A diagnostic that names the cell a single-cell condition came from
     /// reads them here: the cell is `<base>[<start>]`, which is the spelling
     /// the reader has in front of them.
-    pub(crate) fn surface_range(
-        &self,
-    ) -> Option<(
-        &ContractExpression,
-        &ContractExpression,
-        &ContractExpression,
-    )> {
+    pub(crate) fn surface_range(&self) -> Option<(&SyntaxTerm, &SyntaxTerm, &SyntaxTerm)> {
         match &self.surface {
             ContractSegmentSurface::Range { base, start, end }
             | ContractSegmentSurface::StructRange {
@@ -3869,17 +7880,72 @@ impl ContractSegment {
         }
     }
 
-    pub(crate) fn field_element_width(&self) -> Option<u32> {
+    /// Whether the segment is a whole object of a symbolic layout, its end
+    /// that layout's `sizeof`: a range of bytes, whatever its base's type.
+    pub(crate) fn spans_symbolic_object(&self) -> bool {
+        self.end
+            .machine_word(crate::kernel::MachineIntegerType::UInt64)
+            .is_some_and(|word| {
+                matches!(
+                    crate::kernel::SymbolicLayoutName::of_operand(word),
+                    Some((_, None))
+                ) || crate::kernel::TypeParameterName::of_size_operand(word).is_some()
+            })
+    }
+
+    /// The width of the elements this range steps by, where its surface
+    /// form or the elaboration of its base gives one: a field's width, a
+    /// struct range's struct size, or the width of the cell type a plain
+    /// range's elaborated base points to.
+    pub(crate) fn stored_element_width(&self) -> Option<u32> {
+        if self.spans_symbolic_object() {
+            return Some(1);
+        }
         match &self.surface {
             ContractSegmentSurface::Field { element_width, .. } => *element_width,
             ContractSegmentSurface::StructRange { layout, .. } => Some(layout.layout.size_bytes()),
-            ContractSegmentSurface::Range { .. }
-            | ContractSegmentSurface::Object(_)
-            | ContractSegmentSurface::ObjectPlace { .. } => None,
+            ContractSegmentSurface::Range { .. } => self.element_type.map(ProgramType::byte_width),
+            ContractSegmentSurface::Object(_) | ContractSegmentSurface::ObjectPlace { .. } => None,
         }
     }
 
-    pub(crate) fn field_element_type(&self) -> Option<CType> {
+    /// This range with the cell type elaboration gave its base.
+    pub(in crate::surface) fn set_elaborated_element_type(&mut self, element_type: ProgramType) {
+        self.element_type = Some(element_type);
+    }
+
+    /// The type of the cells this segment covers: a field's declared type,
+    /// or the type a plain range's elaborated base points to. A whole object
+    /// or struct range is carried as `int32` words, its record layout
+    /// placing its fields. A whole object of a symbolic layout is its bytes.
+    /// `None` for a range elaboration did not type.
+    pub(crate) fn cell_type(&self) -> Option<ProgramType> {
+        if self.spans_symbolic_object() {
+            return Some(ProgramType::UInt8);
+        }
+        match &self.surface {
+            ContractSegmentSurface::Field { element_type, .. } => *element_type,
+            ContractSegmentSurface::Range { .. } => self.element_type,
+            ContractSegmentSurface::StructRange { .. }
+            | ContractSegmentSurface::Object(_)
+            | ContractSegmentSurface::ObjectPlace { .. } => Some(ProgramType::Int32),
+        }
+    }
+
+    /// The width of the cells this segment steps by
+    /// ([`Self::stored_element_width`]); a whole object's `int32` words.
+    pub(crate) fn cell_width(&self) -> Option<u32> {
+        self.stored_element_width().or(match &self.surface {
+            ContractSegmentSurface::Object(_) | ContractSegmentSurface::ObjectPlace { .. } => {
+                Some(ProgramType::Int32.byte_width())
+            }
+            ContractSegmentSurface::Field { .. }
+            | ContractSegmentSurface::Range { .. }
+            | ContractSegmentSurface::StructRange { .. } => None,
+        })
+    }
+
+    pub(crate) fn field_element_type(&self) -> Option<ProgramType> {
         match &self.surface {
             ContractSegmentSurface::Field { element_type, .. } => *element_type,
             ContractSegmentSurface::Range { .. }
@@ -3907,9 +7973,23 @@ pub enum ComparisonOperator {
     GreaterEqual,
 }
 
-impl fmt::Display for ComparisonOperator {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let form = match self {
+impl From<crate::kernel::IntegerComparisonOperator> for ComparisonOperator {
+    fn from(operator: crate::kernel::IntegerComparisonOperator) -> Self {
+        use crate::kernel::IntegerComparisonOperator as Op;
+        match operator {
+            Op::Equal => ComparisonOperator::Equal,
+            Op::NotEqual => ComparisonOperator::NotEqual,
+            Op::LessThan => ComparisonOperator::LessThan,
+            Op::LessEqual => ComparisonOperator::LessEqual,
+            Op::GreaterThan => ComparisonOperator::GreaterThan,
+            Op::GreaterEqual => ComparisonOperator::GreaterEqual,
+        }
+    }
+}
+
+impl ComparisonOperator {
+    fn symbol(self) -> &'static str {
+        match self {
             Self::Equal => "==",
             Self::NotEqual => "!=",
             Self::In => "in",
@@ -3917,8 +7997,13 @@ impl fmt::Display for ComparisonOperator {
             Self::LessEqual => "<=",
             Self::GreaterThan => ">",
             Self::GreaterEqual => ">=",
-        };
-        formatter.write_str(form)
+        }
+    }
+}
+
+impl fmt::Display for ComparisonOperator {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.symbol())
     }
 }
 
@@ -3933,32 +8018,41 @@ pub enum SourceProof {
 #[doc(hidden)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CertifiedStatementTransition {
+    pub(crate) native_step: std::sync::Arc<crate::kernel::SymbolicExecutionPath>,
+    pub(crate) call_result: Option<RetainedProgramValue>,
+    /// The call's by-value aggregate parameters as it bound them, recorded
+    /// as the call region's parameter point (`R.parameter(name)`).
     pub(crate) theorem: Theorem,
     /// The kernel fact context the theorem was proved under; retained with
     /// the theorem so the proof object checks its premises against exactly that.
     pub(crate) context: PureFactContext,
-    pub(crate) outcome: CStatementOutcome,
+    pub(crate) outcome: StatementOutcome,
     pub(crate) execution_facts: crate::kernel::ExecutionFacts,
     pub(crate) path_facts: Vec<Proposition>,
     pub(crate) obligations: Vec<ProofObligation>,
     pub(crate) pure_facts: PureFactList,
     /// Facts emitted by this statement transition itself, after applying the
-    /// same snapshot transports reflected in `pure_facts`. This is an
+    /// same state transports reflected in `pure_facts`. This is an
     /// output-sized semantic delta; it deliberately excludes inherited
     /// ambient facts without rediscovering them by set difference.
     pub(crate) introduced_facts: Vec<Proposition>,
     /// Exact clause indices retained by the loop producer, with the same
     /// checked transports as the emitted facts. No positional inference.
     pub(crate) loop_invariant_correspondence: Vec<(usize, Proposition)>,
+    /// The loop head's pass count the facts state over, recorded so a proof
+    /// past the loop spells it `loop(i).iterations`.
+    pub(crate) loop_iterations: Option<crate::kernel::KernelTerm>,
+    /// The loop head state a loop rule's exit path left from: `loop(i).head`.
+    pub(crate) loop_head: Option<crate::kernel::ExecutionState>,
     pub(crate) prerequisite_derivations: Vec<PropositionDerivation>,
     /// Exact entry-state facts consumed while planning this
     /// transition. Kept outside the kernel theorem so collecting certificate
-    /// provenance cannot perturb execution paths or fresh identities.
+    /// premises cannot perturb execution paths or fresh identities.
     pub(crate) planning_premises: Vec<Proposition>,
     pub(crate) fact_transports: Vec<CertifiedFactTransport>,
     /// Kernel-produced load equation metadata from this exact transition.
     /// This is carried separately from propositions so presentation can use
-    /// the producer's snapshot/pointer identity without inferring it from
+    /// the producer's state/pointer identity without inferring it from
     /// ambient state.
     pub(crate) generated_load_bindings: Vec<crate::kernel::GeneratedLoadBinding>,
     /// Exact source identities emitted by producer facts in this transition.
@@ -3966,7 +8060,7 @@ pub struct CertifiedStatementTransition {
     /// Checked stable-view call evidence produced by this exact transition.
     /// The loop planner forwards it to the kernel exit candidate instead of
     /// reconstructing it from the post-state.
-    pub(crate) loan_evidence: crate::kernel::CheckedLoanCallEvidenceSequence,
+    pub(crate) borrow_evidence: crate::kernel::CheckedBorrowCallEvidenceSequence,
 }
 
 #[doc(hidden)]
@@ -3991,6 +8085,13 @@ pub struct CertifiedFactTransport {
 pub enum ProofTactic {
     CloseInvariantsBy(Vec<ProofTactic>),
     Mark(String),
+    /// `let name = <point>;`: names a program point for later `at(name,
+    /// ...)`. The parser reads each such use as the point itself, so this
+    /// step changes no state; it keeps the written item.
+    PointLet {
+        name: String,
+        point: ProgramPointRef,
+    },
     /// A `step` form followed by proofs of the obligations its fast path
     /// leaves open: `step() by { ... }` or `step() { requires P by ...; }`.
     StepProved {
@@ -4011,16 +8112,10 @@ pub enum ProofTactic {
     /// the author wrote keep their source indices; indexing unwraps it.
     Synthetic(Box<ProofTactic>),
     SmartExecute,
-    ExecuteUntil(CodeRegionRef),
-    UnfoldPredicate(String),
-    UnfoldFunction(ClickFunctionApplication),
-    /// `peel(f(args)) using { ... }`: the same defining equation, plus
-    /// the range-fold law the listed guards select, stated over `f(args)`.
-    PeelFunction {
-        application: ClickFunctionApplication,
-        premises: Vec<ClickProposition>,
-    },
+    ExecuteUntil(ExecutionPoint),
+    Reveal(SyntaxProposition),
     UnfoldResource(ResourceClause),
+    ReleaseView(ResourceClause),
     /// `let { witness: name, ... } = unfold(resource)` on a declared
     /// resource: the unfold, with each named `let ... where` witness of the
     /// opened body bound to a proof name.
@@ -4033,78 +8128,76 @@ pub enum ProofTactic {
         parameter: String,
         hypothesis: String,
     },
-    StructuralInduct {
-        parameter: String,
-        hypothesis: String,
-        arms: Vec<ProofInductionArm>,
-    },
     ApplyInduction {
         hypothesis: String,
-        arguments: Vec<ContractExpression>,
+        arguments: Vec<SyntaxTerm>,
     },
-    ApplyInductionUsing {
-        hypothesis: String,
-        arguments: Vec<ContractExpression>,
-        premises: Vec<ClickProposition>,
+    /// Apply an established implication, proving its antecedents.
+    ApplyFact(SyntaxProposition),
+    ApplyFactUsing {
+        fact: SyntaxProposition,
+        premises: Vec<SyntaxProposition>,
     },
     ApplyTheorem(TheoremApplication),
-    ApplyTheoremUsing {
-        application: TheoremApplication,
-        premises: Vec<ClickProposition>,
-    },
+    /// A candidate step embedded in a generated script before checking.
+    #[doc(hidden)]
+    PlannedStep(std::sync::Arc<proof_certificate::ProofStep>),
     Have(ProofHave),
     Open(ProofOpen),
     If(ProofIf),
     Match(std::sync::Arc<ProofMatch>),
     Cases(ProofCases),
     Both(ProofBoth),
+    All(ProofAll),
     Branch(ProofBranch),
+    SwitchBranch(std::sync::Arc<ProofSwitchBranch>),
+    Finish,
     CallOutcomes(ProofCallOutcomes),
     Loop(StructuralClause),
     ObserveResource(ResourceClause),
-    /// `take`, `give`, `gather`, or `scatter` on iterated guarded ownership.
+    ObserveSubject(ResourceSubject),
+    /// Checked operation on iterated guarded ownership.
     Iterated(IteratedTactic),
-    ConstructResource(ResourceClause),
     Witness(ProofWitness),
     LetSatisfy(ProofLetSatisfy),
     Choose(ProofChoice),
-    Assumption,
-    Extract(ClickProposition),
-    Normalize,
-    NormalizeUsing(Vec<ClickProposition>),
-    ArithmeticUsing(Vec<ClickProposition>),
+    CheckTerminationLocal(String),
+    CheckTerminationComponent {
+        function: String,
+        strict: bool,
+    },
+    CheckTerminationCallbacks,
+    Close,
+    /// A checked execution-path refutation carried through certificate rendering.
+    /// The parser reads its written `close()` as `Close`.
+    CloseUnreachable,
+    CloseByFact,
+    ArithmeticUsing(Vec<SyntaxProposition>),
+    /// An internal introduction step used while building a checked scope.
     Intro,
-    /// `intro() as name`: introduce a universal goal's variable under a
-    /// name the proof chooses instead of the one the proposition wrote.
+    /// Internal named introductions used by proof plans and their certificates.
     IntroAs(String),
+    IntroBinder(SurfaceBinder),
+    /// A source introduction and the proof of its opened goal.
+    IntroBlock {
+        binder: Option<SurfaceBinder>,
+        body: Vec<ProofTactic>,
+    },
     Enumerate,
-    Contradiction(ClickProposition),
     CloseInvariants,
-    Rewrite(ClickProposition),
-    Transport {
-        source: ClickProposition,
-        target: ClickProposition,
+    Rewrite(SyntaxProposition),
+    Preserve(SyntaxProposition),
+    /// Substitute consecutive universal binders, preserving the residual body and guards.
+    Instantiate {
+        quantified: SyntaxProposition,
+        arguments: Vec<SyntaxTerm>,
     },
-    TransportUsing {
-        source: ClickProposition,
-        target: ClickProposition,
-        premises: Vec<ClickProposition>,
-    },
-    /// `instantiate(F, value)`, with `premises` the written `using` list.
-    /// Without a list, each instantiated guard must itself be an exact fact.
-    InstantiateUsing {
-        quantified: ClickProposition,
-        argument: ContractExpression,
-        premises: Option<Vec<ClickProposition>>,
-    },
-    Simp,
-    /// The closer `auto` ends a proof with: each pending claim is tried by
-    /// `simp`, then by the rest of `auto`'s search. It has no source
-    /// spelling; `by auto();`, an omitted proof, and a script that ends with
-    /// claims still open use it.
-    AutoClose,
-    SimpUsing(ProofSimpUsing),
-    ArithmeticCertificate(ArithmeticCertificate),
+    Solve,
+    /// The driver schedules ordinary `close()` for every remaining claim.
+    /// This has no written spelling; explicit `close()` selects one goal.
+    ImplicitSolve,
+    Deduce(ProofDeduce),
+
     /// Dev-only proof hole. Closes the enclosing proof unit without checking
     /// anything. Parses only while `verification::with_allow_sorry` is active
     /// (set solely by `click verify --allow-sorry`); every other use is
@@ -4165,11 +8258,12 @@ fn source_proof_sorry_outside_have(proof: &SourceProof, in_have: bool) -> bool {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SimpleTactic {
     Mark,
+    /// `let name = <point>;`, which names a program point.
+    PointLet,
     StatementTransition,
     /// One application of a user-defined tactic's verified contract.
     UserTactic,
-    UnfoldPredicate,
-    UnfoldFunction,
+    Reveal,
     UnfoldResource,
     ObserveResource,
     Induct,
@@ -4178,35 +8272,46 @@ pub enum SimpleTactic {
     Witness,
     LetSatisfy,
     Choose,
-    Assumption,
-    Extract,
-    Normalize,
-    Arithmetic,
+    Termination,
+    CloseByFact,
     Intro,
     Enumerate,
-    Contradiction,
     Rewrite,
     FactTransport,
     Instantiate,
     FoldResource,
-    ConstructResource,
+    ReleaseView,
     IteratedOwnership,
 }
 
+/// The smart tactics, each one engine
+/// (`docs/concepts/smart-and-simple-tactics.md`): `close()` closes one goal
+/// and wraps `arithmetic`; `execute` runs C; `step_until` is a variant
+/// of `execute`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SmartTacticKind {
-    CloseInvariants,
-    Auto,
-    ApplyTheorem,
     Arithmetic,
-    FactTransport,
-    SmartExecute,
-    ExecuteUntil,
-    Simp,
+    Solve,
+    Execute,
+}
+
+/// What a smart site searches with. Each runs on the smart budget, is
+/// refused by a certificate, and is replaced by `click expand`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SmartSite {
+    /// A smart tactic engine.
+    Engine(SmartTacticKind),
+    /// Bare `close_invariants()`: a fixed expansion into
+    /// `close_invariants() by { ... }` with `close()` on each member.
+    CloseInvariants,
+    /// What an omitted proof and the end of a script mean: execute the C
+    /// that remains and `close()` each open goal.
+    Implicit,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ControlTactic {
+    Intro,
     Match,
     CloseInvariants,
     /// A `step` with proofs of its open obligations.
@@ -4216,8 +8321,8 @@ pub enum ControlTactic {
     Open,
     If,
     Cases,
-    StructuralInduct,
     Branch,
+    Finish,
     CallOutcomes,
     Loop,
 }
@@ -4225,11 +8330,18 @@ pub enum ControlTactic {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TacticClass {
     Simple(SimpleTactic),
-    Smart(SmartTacticKind),
+    Smart(SmartSite),
     Control(ControlTactic),
     /// Dev-only proof hole; never a real proof step. Anything that would
     /// expand, certify, or audit a tactic must reject this class outright.
     Sorry,
+}
+
+impl TacticClass {
+    /// The class of a smart tactic itself.
+    pub fn smart(kind: SmartTacticKind) -> Self {
+        Self::Smart(SmartSite::Engine(kind))
+    }
 }
 
 /// One user-selectable proof-tactic form exposed by the Surface Click parser.
@@ -4246,6 +8358,11 @@ pub const PUBLIC_TACTIC_FORMS: &[PublicTacticForm] = &[
     PublicTacticForm {
         id: "mark",
         syntax: "mark name;",
+        class: "simple",
+    },
+    PublicTacticForm {
+        id: "point-let",
+        syntax: "let name = <point>;",
         class: "simple",
     },
     PublicTacticForm {
@@ -4294,28 +8411,18 @@ pub const PUBLIC_TACTIC_FORMS: &[PublicTacticForm] = &[
         class: "simple",
     },
     PublicTacticForm {
-        id: "execute",
-        syntax: "execute()",
+        id: "step-until",
+        syntax: "step_until",
         class: "smart",
     },
     PublicTacticForm {
-        id: "execute-until",
-        syntax: "execute_until",
-        class: "smart",
-    },
-    PublicTacticForm {
-        id: "unfold-predicate",
-        syntax: "unfold(name)",
+        id: "reveal-function",
+        syntax: "reveal(f(args))",
         class: "simple",
     },
     PublicTacticForm {
-        id: "unfold-function",
-        syntax: "unfold(function(args))",
-        class: "simple",
-    },
-    PublicTacticForm {
-        id: "peel-function",
-        syntax: "peel(function(args)) using { P; ... }",
+        id: "reveal-predicate",
+        syntax: "reveal(P(args))",
         class: "simple",
     },
     PublicTacticForm {
@@ -4329,39 +8436,34 @@ pub const PUBLIC_TACTIC_FORMS: &[PublicTacticForm] = &[
         class: "simple",
     },
     PublicTacticForm {
-        id: "take-element",
-        syntax: "take(base[a..b])",
+        id: "release-view",
+        syntax: "release_view(range)",
         class: "simple",
     },
     PublicTacticForm {
-        id: "give-element",
-        syntax: "give(base[a..b])",
+        id: "unfold-slot",
+        syntax: "unfold(resource(args)[i])",
         class: "simple",
     },
     PublicTacticForm {
-        id: "gather-resource",
-        syntax: "gather(resource(args))",
+        id: "fold-slot",
+        syntax: "fold(resource(args)[i])",
         class: "simple",
     },
     PublicTacticForm {
-        id: "scatter-resource",
-        syntax: "scatter(resource(args))",
+        id: "fold-iterated-clause",
+        syntax: "fold(resource(args)[..])",
         class: "simple",
     },
     PublicTacticForm {
-        id: "construct-resource",
-        syntax: "construct(resource)",
+        id: "unfold-iterated-clause",
+        syntax: "unfold(resource(args)[..])",
         class: "simple",
     },
     PublicTacticForm {
         id: "induct",
-        syntax: "induct(n) as ih",
+        syntax: "let ih = induct(value)",
         class: "simple",
-    },
-    PublicTacticForm {
-        id: "structural-induct",
-        syntax: "induct(xs) as ih { Type::Variant(fields)",
-        class: "control",
     },
     PublicTacticForm {
         id: "proof-match",
@@ -4371,21 +8473,16 @@ pub const PUBLIC_TACTIC_FORMS: &[PublicTacticForm] = &[
     PublicTacticForm {
         id: "apply-induction",
         syntax: "apply(ih(m))",
-        class: "smart",
+        class: "simple",
     },
     PublicTacticForm {
-        id: "apply-induction-using",
-        syntax: "apply(ih(m)) using",
+        id: "apply-fact",
+        syntax: "apply(fact)",
         class: "simple",
     },
     PublicTacticForm {
         id: "apply-theorem",
         syntax: "apply(theorem(args))",
-        class: "smart",
-    },
-    PublicTacticForm {
-        id: "apply-theorem-using",
-        syntax: "apply(theorem(args)) using",
         class: "simple",
     },
     PublicTacticForm {
@@ -4394,8 +8491,8 @@ pub const PUBLIC_TACTIC_FORMS: &[PublicTacticForm] = &[
         class: "control",
     },
     PublicTacticForm {
-        id: "open",
-        syntax: "open(resource)",
+        id: "with",
+        syntax: "with(resource)",
         class: "control",
     },
     PublicTacticForm {
@@ -4409,13 +8506,18 @@ pub const PUBLIC_TACTIC_FORMS: &[PublicTacticForm] = &[
         class: "control",
     },
     PublicTacticForm {
-        id: "both",
-        syntax: "both",
+        id: "all",
+        syntax: "all {",
         class: "control",
     },
     PublicTacticForm {
         id: "branch",
         syntax: "branch",
+        class: "control",
+    },
+    PublicTacticForm {
+        id: "finish",
+        syntax: "finish()",
         class: "control",
     },
     PublicTacticForm {
@@ -4435,63 +8537,33 @@ pub const PUBLIC_TACTIC_FORMS: &[PublicTacticForm] = &[
     },
     PublicTacticForm {
         id: "witness",
-        syntax: "witness {",
+        syntax: "witness(",
         class: "simple",
     },
     PublicTacticForm {
         id: "obtain",
-        syntax: "obtain (",
+        syntax: "= obtain(",
         class: "simple",
     },
     PublicTacticForm {
-        id: "assumption",
-        syntax: "assumption()",
-        class: "simple",
-    },
-    PublicTacticForm {
-        id: "extract",
-        syntax: "extract(P)",
-        class: "simple",
-    },
-    PublicTacticForm {
-        id: "normalize",
-        syntax: "normalize()",
-        class: "simple",
-    },
-    PublicTacticForm {
-        id: "normalize-using",
-        syntax: "normalize() using",
-        class: "simple",
-    },
-    PublicTacticForm {
-        id: "arithmetic",
-        syntax: "arithmetic()",
+        id: "close",
+        syntax: "close()",
         class: "smart",
     },
     PublicTacticForm {
-        id: "arithmetic-using",
-        syntax: "arithmetic() using",
-        class: "smart",
-    },
-    PublicTacticForm {
-        id: "arithmetic-certificate",
-        syntax: "arithmetic_certificate { premise ...; conclusion N; }",
-        class: "simple",
-    },
-    PublicTacticForm {
-        id: "arithmetic-certificate-signed-int32",
-        syntax: "arithmetic_certificate signed_int32 { ... }",
+        id: "preserve",
+        syntax: "preserve(resource, region)",
         class: "simple",
     },
     PublicTacticForm {
         id: "intro",
-        syntax: "intro()",
-        class: "simple",
+        syntax: "intro() { ... }",
+        class: "control",
     },
     PublicTacticForm {
         id: "intro-as",
-        syntax: "intro() as name",
-        class: "simple",
+        syntax: "intro(name) { ... }",
+        class: "control",
     },
     PublicTacticForm {
         id: "enumerate",
@@ -4499,54 +8571,34 @@ pub const PUBLIC_TACTIC_FORMS: &[PublicTacticForm] = &[
         class: "simple",
     },
     PublicTacticForm {
-        id: "contradiction",
-        syntax: "contradiction(P)",
-        class: "simple",
-    },
-    PublicTacticForm {
-        id: "close-invariants",
-        syntax: "close_invariants()",
-        class: "smart",
-    },
-    PublicTacticForm {
-        id: "close-invariants-by",
-        syntax: "close_invariants() by",
-        class: "control",
-    },
-    PublicTacticForm {
         id: "rewrite",
-        syntax: "rewrite(P)",
-        class: "simple",
-    },
-    PublicTacticForm {
-        id: "transport",
-        syntax: "transport(P, Q)",
-        class: "smart",
-    },
-    PublicTacticForm {
-        id: "transport-using",
-        syntax: "transport(P, Q) using",
+        syntax: "rewrite(from, to)",
         class: "simple",
     },
     PublicTacticForm {
         id: "instantiate",
-        syntax: "instantiate(F, value)",
+        syntax: "instantiate(F, value, ...)",
         class: "simple",
     },
     PublicTacticForm {
-        id: "instantiate-using",
-        syntax: "instantiate(F, value) using",
+        id: "deduce",
+        syntax: "deduce(",
+        class: "smart",
+    },
+    PublicTacticForm {
+        id: "check-termination-local",
+        syntax: "check_termination_local(",
         class: "simple",
     },
     PublicTacticForm {
-        id: "simp",
-        syntax: "simp()",
-        class: "smart",
+        id: "check-termination-component",
+        syntax: "check_termination_component(",
+        class: "simple",
     },
     PublicTacticForm {
-        id: "simp-using",
-        syntax: "simp() using",
-        class: "smart",
+        id: "check-termination-callbacks",
+        syntax: "check_termination_callbacks()",
+        class: "simple",
     },
 ];
 
@@ -4558,12 +8610,12 @@ pub use proof_certificate::*;
 #[derive(Clone, Copy)]
 pub(crate) enum TacticChild<'a> {
     /// A block that continues the tactic's own proof: an `if`, `branch`,
-    /// `match`, `cases`, induction or `outcomes` arm, an `open` body, a side
+    /// `match`, `cases`, induction or `outcomes` arm, a `with` body, a side
     /// of `both`, a `close_invariants by` body, or a loop's `initialize` or
-    /// `preserve` proof.
+    /// `maintain` proof.
     Continuing(ChildProof<'a>),
     /// A proof of a separate proposition, as a `have` body is: a `have`, the
-    /// close proof of an `open`, or a step's obligation proofs.
+    /// close proof of a `with`, or a step's obligation proofs.
     Obligation(ChildProof<'a>),
 }
 
@@ -4605,18 +8657,9 @@ impl ProofTactic {
                     .map(|entry| Obligation(Source(&entry.have.proof)))
                     .collect(),
             },
-            Self::StructuralInduct { arms, .. } => arms
-                .iter()
-                .map(|arm| Continuing(Script(&arm.tactics)))
-                .collect(),
             Self::Have(have) => vec![Obligation(Source(&have.proof))],
-            Self::Open(open) => {
-                let mut children = vec![Continuing(Script(&open.tactics))];
-                if let Some(close) = &open.close_proof {
-                    children.push(Obligation(Script(close)));
-                }
-                children
-            }
+            Self::IntroBlock { body, .. } => vec![Obligation(Script(body))],
+            Self::Open(open) => vec![Continuing(Script(&open.tactics))],
             Self::If(proof_if) => vec![
                 Continuing(Script(&proof_if.then_tactics)),
                 Continuing(Script(&proof_if.else_tactics)),
@@ -4631,10 +8674,20 @@ impl ProofTactic {
                 .iter()
                 .map(|arm| Continuing(Script(&arm.tactics)))
                 .collect(),
+            Self::All(all) => all
+                .arms
+                .iter()
+                .map(|arm| Continuing(Script(&arm.tactics)))
+                .collect(),
             Self::Both(both) => vec![
                 Continuing(Script(&both.left_tactics)),
                 Continuing(Script(&both.right_tactics)),
             ],
+            Self::SwitchBranch(branch) => branch
+                .arms
+                .iter()
+                .map(|arm| Continuing(Script(&arm.tactics)))
+                .collect(),
             Self::Branch(branch) => vec![
                 Continuing(Script(&branch.then_tactics)),
                 Continuing(Script(&branch.else_tactics)),
@@ -4647,8 +8700,40 @@ impl ProofTactic {
                 .initialize_proof()
                 .into_iter()
                 .chain(clause.preserve_proof())
+                .chain(clause.otherwise_proof())
                 .map(|proof| Continuing(Source(proof)))
                 .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The proof names this tactic binds for the tactics after it in its
+    /// script. A `match` arm's field bindings are scoped to that arm and are
+    /// not listed here.
+    pub(crate) fn introduced_names(&self) -> Vec<&str> {
+        match self {
+            Self::StepBind(name) | Self::IntroAs(name) => vec![name],
+            Self::IntroBinder(binder) => binder.written().into_iter().collect(),
+            Self::StepCall(call) | Self::UserTactic(call) => call
+                .result()
+                .into_iter()
+                .chain(call.produced().iter().map(CallBinderBinding::instance))
+                .collect(),
+            Self::StepProved { step, .. } => step.introduced_names(),
+            Self::UnfoldWitnesses { names, .. } => {
+                names.iter().map(|(_, name)| name.as_str()).collect()
+            }
+            Self::LetSatisfy(binding) => binding
+                .bindings
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .collect(),
+            Self::Choose(choice) => vec![&choice.name],
+            Self::Induct {
+                parameter,
+                hypothesis,
+            } => vec![parameter, hypothesis],
+            Self::Synthetic(inner) => inner.introduced_names(),
             _ => Vec::new(),
         }
     }
@@ -4659,59 +8744,64 @@ impl ProofTactic {
         match self {
             Self::Synthetic(inner) => inner.class(),
             Self::Mark(_) => TacticClass::Simple(SimpleTactic::Mark),
+            Self::PointLet { .. } => TacticClass::Simple(SimpleTactic::PointLet),
             Self::Step | Self::StepBind(_) | Self::StepContract(_) | Self::StepCall(_) => {
                 TacticClass::Simple(SimpleTactic::StatementTransition)
             }
             Self::UserTactic(_) => TacticClass::Simple(SimpleTactic::UserTactic),
-            Self::UnfoldPredicate(_) => TacticClass::Simple(SimpleTactic::UnfoldPredicate),
-            Self::UnfoldFunction(_) | Self::PeelFunction { .. } => {
-                TacticClass::Simple(SimpleTactic::UnfoldFunction)
-            }
+            Self::Reveal(_) => TacticClass::Simple(SimpleTactic::Reveal),
             Self::UnfoldResource(_) | Self::UnfoldWitnesses { .. } => {
                 TacticClass::Simple(SimpleTactic::UnfoldResource)
             }
-            Self::ObserveResource(_) => TacticClass::Simple(SimpleTactic::ObserveResource),
+            Self::ObserveResource(_) | Self::ObserveSubject(_) => {
+                TacticClass::Simple(SimpleTactic::ObserveResource)
+            }
             Self::Iterated(_) => TacticClass::Simple(SimpleTactic::IteratedOwnership),
             Self::Induct { .. } => TacticClass::Simple(SimpleTactic::Induct),
-            Self::StructuralInduct { .. } => TacticClass::Control(ControlTactic::StructuralInduct),
-            Self::ApplyInduction { .. } => TacticClass::Smart(SmartTacticKind::ApplyTheorem),
-            Self::ApplyInductionUsing { .. } => TacticClass::Simple(SimpleTactic::ApplyInduction),
-            Self::ApplyTheorem(_) => TacticClass::Smart(SmartTacticKind::ApplyTheorem),
-            Self::ApplyTheoremUsing { .. } => TacticClass::Simple(SimpleTactic::ApplyTheorem),
+            Self::ApplyInduction { .. } => TacticClass::Simple(SimpleTactic::ApplyInduction),
+            Self::ApplyFact(_) | Self::ApplyFactUsing { .. } | Self::ApplyTheorem(_) => {
+                TacticClass::Simple(SimpleTactic::ApplyTheorem)
+            }
+            Self::PlannedStep(step) => proof_certificate::certificate_step_class(step),
             Self::Witness(_) => TacticClass::Simple(SimpleTactic::Witness),
             Self::LetSatisfy(_) => TacticClass::Simple(SimpleTactic::LetSatisfy),
             Self::Choose(_) => TacticClass::Simple(SimpleTactic::Choose),
-            Self::Assumption => TacticClass::Simple(SimpleTactic::Assumption),
-            Self::Extract(_) => TacticClass::Simple(SimpleTactic::Extract),
-            Self::Normalize | Self::NormalizeUsing(_) => {
-                TacticClass::Simple(SimpleTactic::Normalize)
+            Self::CheckTerminationLocal(_)
+            | Self::CheckTerminationComponent { .. }
+            | Self::CheckTerminationCallbacks => TacticClass::Simple(SimpleTactic::Termination),
+            Self::CloseByFact | Self::CloseUnreachable => {
+                TacticClass::Simple(SimpleTactic::CloseByFact)
             }
-            Self::ArithmeticUsing(_) => TacticClass::Smart(SmartTacticKind::Arithmetic),
-            Self::ArithmeticCertificate(_) => TacticClass::Simple(SimpleTactic::Arithmetic),
-            Self::Intro | Self::IntroAs(_) => TacticClass::Simple(SimpleTactic::Intro),
+            Self::ArithmeticUsing(_) => TacticClass::smart(SmartTacticKind::Arithmetic),
+
+            Self::Preserve(_) => TacticClass::Simple(SimpleTactic::FactTransport),
+            Self::Intro | Self::IntroAs(_) | Self::IntroBinder(_) => {
+                TacticClass::Simple(SimpleTactic::Intro)
+            }
             Self::Enumerate => TacticClass::Simple(SimpleTactic::Enumerate),
-            Self::Contradiction(_) => TacticClass::Simple(SimpleTactic::Contradiction),
-            Self::CloseInvariants => TacticClass::Smart(SmartTacticKind::CloseInvariants),
+            Self::CloseInvariants => TacticClass::Smart(SmartSite::CloseInvariants),
             Self::CloseInvariantsBy(_) => TacticClass::Control(ControlTactic::CloseInvariants),
             Self::StepProved { .. } => TacticClass::Control(ControlTactic::StepProofs),
             Self::Rewrite(_) => TacticClass::Simple(SimpleTactic::Rewrite),
-            Self::Transport { .. } => TacticClass::Smart(SmartTacticKind::FactTransport),
-            Self::TransportUsing { .. } => TacticClass::Simple(SimpleTactic::FactTransport),
-            Self::InstantiateUsing { .. } => TacticClass::Simple(SimpleTactic::Instantiate),
+            Self::Instantiate { .. } => TacticClass::Simple(SimpleTactic::Instantiate),
             Self::FoldResource(_) => TacticClass::Simple(SimpleTactic::FoldResource),
-            Self::ConstructResource(_) => TacticClass::Simple(SimpleTactic::ConstructResource),
-            Self::SmartExecute => TacticClass::Smart(SmartTacticKind::SmartExecute),
-            Self::ExecuteUntil(_) => TacticClass::Smart(SmartTacticKind::ExecuteUntil),
-            Self::Simp => TacticClass::Smart(SmartTacticKind::Simp),
-            Self::AutoClose => TacticClass::Smart(SmartTacticKind::Auto),
-            Self::SimpUsing(_) => TacticClass::Smart(SmartTacticKind::Simp),
+            Self::ReleaseView(_) => TacticClass::Simple(SimpleTactic::ReleaseView),
+            Self::SmartExecute | Self::ExecuteUntil(_) => {
+                TacticClass::smart(SmartTacticKind::Execute)
+            }
+            Self::Close | Self::Solve | Self::Deduce(_) => {
+                TacticClass::smart(SmartTacticKind::Solve)
+            }
+            Self::ImplicitSolve => TacticClass::Smart(SmartSite::Implicit),
             Self::Have(_) => TacticClass::Control(ControlTactic::Have),
+            Self::IntroBlock { .. } => TacticClass::Control(ControlTactic::Intro),
             Self::Open(_) => TacticClass::Control(ControlTactic::Open),
             Self::If(_) => TacticClass::Control(ControlTactic::If),
             Self::Match(_) => TacticClass::Control(ControlTactic::Match),
             Self::Cases(_) => TacticClass::Control(ControlTactic::Cases),
-            Self::Both(_) => TacticClass::Control(ControlTactic::Both),
-            Self::Branch(_) => TacticClass::Control(ControlTactic::Branch),
+            Self::Both(_) | Self::All(_) => TacticClass::Control(ControlTactic::Both),
+            Self::Branch(_) | Self::SwitchBranch(_) => TacticClass::Control(ControlTactic::Branch),
+            Self::Finish => TacticClass::Control(ControlTactic::Finish),
             Self::CallOutcomes(_) => TacticClass::Control(ControlTactic::CallOutcomes),
             Self::Loop(_) => TacticClass::Control(ControlTactic::Loop),
             Self::Sorry => TacticClass::Sorry,
@@ -4720,10 +8810,11 @@ impl ProofTactic {
 }
 
 impl SmartTactic {
-    pub fn kind(self) -> SmartTacticKind {
+    /// Distinguish omitted-proof attribution from a written `close()` site.
+    pub fn site(self) -> SmartSite {
         match self {
-            Self::Auto => SmartTacticKind::Auto,
-            Self::Simp => SmartTacticKind::Simp,
+            Self::ImplicitTail => SmartSite::Implicit,
+            Self::Solve => SmartSite::Engine(SmartTacticKind::Solve),
         }
     }
 }
@@ -4757,24 +8848,24 @@ pub enum StepProofCertificate {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StepRequirementCertificate {
     pub(crate) label: Option<String>,
-    pub(crate) proposition: ClickProposition,
+    pub(crate) proposition: SyntaxProposition,
     pub(crate) proof: ProofCertificate,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProofHave {
-    proposition: ClickProposition,
+    proposition: SyntaxProposition,
     proof: SourceProof,
 }
 
 impl ProofHave {
-    /// Check the short forms as the same single simp step as the block form,
+    /// Check the short forms as the same single solve step as the block form,
     /// so a failed step retains its diagnostic. Keep the written source proof
     /// unchanged for inventory, capture, and source locations.
     fn checking_proof(&self) -> std::borrow::Cow<'_, SourceProof> {
         match &self.proof {
-            SourceProof::Default | SourceProof::Tactic(SmartTactic::Simp) => {
-                std::borrow::Cow::Owned(SourceProof::Script(vec![ProofTactic::Simp]))
+            SourceProof::Default | SourceProof::Tactic(SmartTactic::Solve) => {
+                std::borrow::Cow::Owned(SourceProof::Script(vec![ProofTactic::Solve]))
             }
             _ => std::borrow::Cow::Borrowed(&self.proof),
         }
@@ -4782,34 +8873,49 @@ impl ProofHave {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub enum OpenTarget {
+    Composite(ResourceClause),
+    Iterated(Box<IteratedTarget>),
+}
+
+impl From<ResourceClause> for OpenTarget {
+    fn from(resource: ResourceClause) -> Self {
+        Self::Composite(resource)
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProofOpen {
-    resource: ResourceClause,
+    resource: OpenTarget,
     tactics: Vec<ProofTactic>,
-    /// `open(r) { ... } by { ... }`: the proof of the one body fact the
-    /// scope's closing fold leaves open, as `fold(r) by { ... }` proves a
-    /// fold's.
-    close_proof: Option<Vec<ProofTactic>>,
+    // The captured tail of a deferred close, merged into the matching scope
+    // when the outcome proof is assembled.
+    deferred_tail: Option<DeferredOpenTail>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DeferredOpenTail {
+    Restore,
+    AlreadyRestored,
 }
 
 impl ProofOpen {
-    /// The proof a deferred close of `open(resource)` recorded for the body
-    /// fact its closing fold left open: an `open` with no body, which the
-    /// certificate attaches to the scope it closes as that scope's `by`.
-    pub(crate) fn deferred_close_proof(
-        resource: ResourceClause,
-        close_proof: Vec<ProofTactic>,
+    pub(crate) fn deferred_block_tail(
+        resource: OpenTarget,
+        tactics: Vec<ProofTactic>,
+        tail: DeferredOpenTail,
     ) -> Self {
         Self {
             resource,
-            tactics: Vec::new(),
-            close_proof: Some(close_proof),
+            tactics,
+            deferred_tail: Some(tail),
         }
     }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProofIf {
-    condition: ClickProposition,
+    condition: SyntaxProposition,
     /// What the rejoined proof keeps when the arms end in different states.
     ensuring: Option<Vec<ProofAssertion>>,
     then_tactics: Vec<ProofTactic>,
@@ -4839,31 +8945,44 @@ pub struct ProofBoth {
     pub right_tactics: Vec<ProofTactic>,
 }
 
+/// Proofs of the conjuncts of the focused goal, in goal order.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProofAll {
+    pub(crate) arms: Vec<ProofAllArm>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ProofAllArm {
+    pub(crate) proposition: SyntaxProposition,
+    pub(crate) tactics: Vec<ProofTactic>,
+}
+
 /// Explicit elimination of a disjunctive fact: proof checking requires the
 /// disjunction of the arms' assumptions, grouped left to right as `or`
 /// parses, to be an available fact, then checks each arm under exactly its
 /// assumption. Every arm is written; nothing is searched.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProofCases {
+    pub(crate) ensuring: Option<Vec<ProofAssertion>>,
     arms: Vec<ProofCaseArm>,
 }
 
 /// One arm of `cases`: the disjunct it assumes and the proof under it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProofCaseArm {
-    assumption: ClickProposition,
+    assumption: SyntaxProposition,
     tactics: Vec<ProofTactic>,
 }
 
 impl ProofCaseArm {
-    pub(crate) fn new(assumption: ClickProposition, tactics: Vec<ProofTactic>) -> Self {
+    pub(crate) fn new(assumption: SyntaxProposition, tactics: Vec<ProofTactic>) -> Self {
         Self {
             assumption,
             tactics,
         }
     }
 
-    pub(crate) fn assumption(&self) -> &ClickProposition {
+    pub(crate) fn assumption(&self) -> &SyntaxProposition {
         &self.assumption
     }
 
@@ -4876,7 +8995,15 @@ impl ProofCases {
     /// At least two arms; a parser or certificate never builds fewer.
     pub(crate) fn new(arms: Vec<ProofCaseArm>) -> Self {
         debug_assert!(arms.len() >= 2, "`cases` has at least two arms");
-        Self { arms }
+        Self {
+            ensuring: None,
+            arms,
+        }
+    }
+
+    pub(crate) fn with_ensuring(mut self, ensuring: Option<Vec<ProofAssertion>>) -> Self {
+        self.ensuring = ensuring;
+        self
     }
 
     pub(crate) fn arms(&self) -> &[ProofCaseArm] {
@@ -4884,28 +9011,18 @@ impl ProofCases {
     }
 
     /// The disjunction the arms eliminate.
-    pub(crate) fn disjunction(&self) -> ClickProposition {
+    pub(crate) fn disjunction(&self) -> SyntaxProposition {
         case_arms_disjunction(&self.arms)
-    }
-
-    /// The same arms with each tactic list rewritten by `rewrite`.
-    pub(crate) fn try_map_tactics<E>(
-        &self,
-        mut rewrite: impl FnMut(&[ProofTactic]) -> Result<Vec<ProofTactic>, E>,
-    ) -> Result<Self, E> {
-        self.try_map(
-            |assumption| Ok(assumption.clone()),
-            |tactics| rewrite(tactics),
-        )
     }
 
     /// The same arms with each assumption and tactic list rewritten.
     pub(crate) fn try_map<E>(
         &self,
-        mut assumption: impl FnMut(&ClickProposition) -> Result<ClickProposition, E>,
+        mut assumption: impl FnMut(&SyntaxProposition) -> Result<SyntaxProposition, E>,
         mut tactics: impl FnMut(&[ProofTactic]) -> Result<Vec<ProofTactic>, E>,
     ) -> Result<Self, E> {
         Ok(Self {
+            ensuring: self.ensuring.clone(),
             arms: self
                 .arms
                 .iter()
@@ -4921,11 +9038,12 @@ impl ProofCases {
 
     /// The two-armed form the kernel splits on: every arm but the last
     /// against the last, with the leading arms as a nested `cases`.
-    pub(crate) fn binary(&self) -> (ClickProposition, Vec<ProofTactic>, Vec<ProofTactic>) {
+    pub(crate) fn binary(&self) -> (SyntaxProposition, Vec<ProofTactic>, Vec<ProofTactic>) {
         let (last, leading) = self.arms.split_last().expect("`cases` has arms");
         let left = match leading {
             [only] => only.tactics.clone(),
             _ => vec![ProofTactic::Cases(Self {
+                ensuring: self.ensuring.clone(),
                 arms: leading.to_vec(),
             })],
         };
@@ -4936,14 +9054,25 @@ impl ProofCases {
     /// that is itself the `cases` on the left disjunct, as [`Self::binary`]
     /// writes one.
     pub(crate) fn from_binary(
-        disjunction: &ClickProposition,
+        disjunction: &SyntaxProposition,
+        left: Vec<ProofTactic>,
+        right: Vec<ProofTactic>,
+    ) -> Self {
+        Self::from_binary_with_ensuring(disjunction, None, left, right)
+    }
+
+    pub(crate) fn from_binary_with_ensuring(
+        disjunction: &SyntaxProposition,
+        ensuring: Option<Vec<ProofAssertion>>,
         left: Vec<ProofTactic>,
         right: Vec<ProofTactic>,
     ) -> Self {
         let (left_assumption, right_assumption) = split_case_disjunction(disjunction)
             .unwrap_or_else(|| (disjunction.clone(), disjunction.clone()));
         let mut arms = match left.as_slice() {
-            [ProofTactic::Cases(inner)] if inner.disjunction() == left_assumption => {
+            [ProofTactic::Cases(inner)]
+                if inner.ensuring == ensuring && inner.disjunction() == left_assumption =>
+            {
                 inner.arms.clone()
             }
             _ => vec![ProofCaseArm {
@@ -4955,23 +9084,23 @@ impl ProofCases {
             assumption: right_assumption,
             tactics: right,
         });
-        Self { arms }
+        Self { ensuring, arms }
     }
 }
 
 /// The two disjuncts of a written `cases` disjunction. A disjunction read at
-/// a snapshot, `at(s, A or B)`, splits into `at(s, A)` and `at(s, B)`.
+/// a state, `at(s, A or B)`, splits into `at(s, A)` and `at(s, B)`.
 fn split_case_disjunction(
-    disjunction: &ClickProposition,
-) -> Option<(ClickProposition, ClickProposition)> {
+    disjunction: &SyntaxProposition,
+) -> Option<(SyntaxProposition, SyntaxProposition)> {
     match disjunction {
-        ClickProposition::Or(left, right) => Some((left.as_ref().clone(), right.as_ref().clone())),
-        ClickProposition::At {
+        SyntaxProposition::Or(left, right) => Some((left.as_ref().clone(), right.as_ref().clone())),
+        SyntaxProposition::At {
             selector,
             proposition,
         } => {
             let (left, right) = split_case_disjunction(proposition)?;
-            let at = |proposition| ClickProposition::At {
+            let at = |proposition| SyntaxProposition::At {
                 selector: selector.clone(),
                 proposition: Box::new(proposition),
             };
@@ -4982,18 +9111,18 @@ fn split_case_disjunction(
 }
 
 /// The disjunction of the arms' assumptions, grouped left to right.
-pub(crate) fn case_arms_disjunction(arms: &[ProofCaseArm]) -> ClickProposition {
+pub(crate) fn case_arms_disjunction(arms: &[ProofCaseArm]) -> SyntaxProposition {
     let mut arms = arms.iter();
     let first = arms.next().expect("`cases` has arms").assumption.clone();
     arms.fold(first, |disjunction, arm| {
-        ClickProposition::Or(Box::new(disjunction), Box::new(arm.assumption.clone()))
+        SyntaxProposition::Or(Box::new(disjunction), Box::new(arm.assumption.clone()))
     })
 }
 
 /// Explicit proof-by-constructor-cases, not evaluation of a pure expression.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProofMatch {
-    scrutinee: ContractExpression,
+    scrutinee: SyntaxTerm,
     /// What the rejoined proof keeps when the arms end in different states.
     ensuring: Option<Vec<ProofAssertion>>,
     arms: Vec<ProofInductionArm>,
@@ -5013,6 +9142,7 @@ impl ProofMatch {
         ProofStep::Match {
             scrutinee: self.scrutinee.clone(),
             ensuring,
+            continuation: None,
             arms: self
                 .arms
                 .iter()
@@ -5028,11 +9158,8 @@ impl ProofMatch {
     }
 
     /// The C local an execution-generated `match` splits on.
-    pub(in crate::surface) fn scrutinee_name(&self) -> &str {
-        match &self.scrutinee {
-            ContractExpression::CFragment(CExpression::Variable(name)) => name,
-            _ => "",
-        }
+    pub(in crate::surface) fn describe_scrutinee(&self) -> String {
+        crate::surface::diagnostics::describe_contract_expression(&self.scrutinee)
     }
 
     /// The written form with each arm's tactics elided:
@@ -5051,7 +9178,7 @@ impl ProofMatch {
             })
             .collect::<Vec<_>>()
             .join(", ");
-        format!("match {} {{ {arms} }}", self.scrutinee_name())
+        format!("match {} {{ {arms} }}", self.describe_scrutinee())
     }
 }
 
@@ -5062,38 +9189,39 @@ pub struct ProofBranch {
     else_tactics: Vec<ProofTactic>,
 }
 
+/// One proof arm for each integral switch label and the unmatched path.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProofSwitchBranch {
+    ensuring: Option<Vec<ProofAssertion>>,
+    arms: Vec<ProofSwitchArm>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProofSwitchArm {
+    label: Option<i64>,
+    tactics: Vec<ProofTactic>,
+}
+
 /// Explicit proof arms for the checked edge of one potentially throwing call.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProofCallOutcomes {
+    pub ensuring: Option<Vec<ProofAssertion>>,
+    /// Optional proof names for the returned and thrown payloads, in that order.
+    pub payload_bindings: [Option<String>; 2],
     pub returned_tactics: Vec<ProofTactic>,
     pub threw_tactics: Vec<ProofTactic>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ProofSimpUsing {
-    premises: Vec<ClickProposition>,
-}
-
-/// The public arithmetic-certificate envelope. The family tag is explicit in
-/// the in-memory proof object even while the source form remains compact; a
-/// future family can be added without another top-level proof tactic.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ArithmeticCertificate {
-    pub family: ArithmeticCertificateFamily,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ArithmeticCertificateFamily {
-    Integer(IntegerCertificate),
-    SignedInt32(SignedInt32Certificate),
-    Special(SpecialArithmeticCertificate),
+pub struct ProofDeduce {
+    premises: Vec<SyntaxProposition>,
 }
 
 /// The checked signed-int32 arithmetic rule family. Surface nodes retain
 /// source expressions so explicit certificates round-trip without erasing
-/// provenance before the kernel performs its independent validation.
+/// their source origin before the kernel performs its independent validation.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SignedInt32Certificate {
+pub struct SignedIntervalPlan {
     pub nodes: Vec<SignedArithmeticStep>,
     pub conclusion: usize,
 }
@@ -5104,6 +9232,10 @@ pub enum SignedInt32Comparison {
     LessEqual,
     Equal,
     Disequal,
+    /// `ult`: the `uint32` order `<` of the two words.
+    UnsignedLessThan,
+    /// `ule`: the `uint32` order `<=` of the two words.
+    UnsignedLessEqual,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -5116,56 +9248,56 @@ pub struct SignedInt32Interval {
 pub enum SignedArithmeticStep {
     Premise {
         index: usize,
-        proposition: ClickProposition,
-        result: ClickProposition,
+        proposition: SyntaxProposition,
+        result: SyntaxProposition,
     },
     Scale {
         source: usize,
-        coefficient: ContractExpression,
-        result: ClickProposition,
+        coefficient: SyntaxTerm,
+        result: SyntaxProposition,
     },
     Add {
         left: usize,
         right: usize,
-        result: ClickProposition,
+        result: SyntaxProposition,
     },
     EqualityToLessEqual {
         source: usize,
         reverse: bool,
-        result: ClickProposition,
+        result: SyntaxProposition,
     },
     EqualityFromBounds {
         lower: usize,
         upper: usize,
-        result: ClickProposition,
+        result: SyntaxProposition,
     },
     StrictFromDisequal {
         bound: usize,
         disequal: usize,
-        result: ClickProposition,
+        result: SyntaxProposition,
     },
     Trivial {
-        result: ClickProposition,
+        result: SyntaxProposition,
     },
     /// One opaque term's int32 range bound, `t <= 2147483647` or
     /// `-2147483648 <= t`.
     Int32Range {
-        result: ClickProposition,
+        result: SyntaxProposition,
     },
     IntervalFromAffine {
         source: usize,
-        term: ContractExpression,
+        term: SyntaxTerm,
         lower: i64,
         upper: i64,
     },
     IntervalFromAffineDirect {
         source: usize,
-        term: ContractExpression,
+        term: SyntaxTerm,
         lower: i64,
         upper: i64,
     },
     IntervalAtom {
-        term: ContractExpression,
+        term: SyntaxTerm,
         lower: i64,
         upper: i64,
     },
@@ -5176,7 +9308,7 @@ pub enum SignedArithmeticStep {
     },
     DefinedPremise {
         index: usize,
-        term: ContractExpression,
+        term: SyntaxTerm,
     },
     IntervalAdd {
         left: usize,
@@ -5232,10 +9364,6 @@ pub enum SignedArithmeticStep {
         mask: u32,
         result: SignedInt32Interval,
     },
-    IntervalSignBitFlip {
-        operand: usize,
-        result: SignedInt32Interval,
-    },
     /// A C conversion of the operand into a one- or two-byte type, with the
     /// operand's interval inside the destination range.
     IntervalNarrowedCast {
@@ -5248,39 +9376,25 @@ pub enum SignedArithmeticStep {
         left: usize,
         right: usize,
         comparison: SignedInt32Comparison,
-        result: ClickProposition,
+        result: SyntaxProposition,
     },
     AffinePremise {
         source: usize,
         left_evidence: usize,
         right_evidence: usize,
-        result: ClickProposition,
+        result: SyntaxProposition,
     },
     AffineConclusion {
         source: usize,
         evidence: usize,
-        result: ClickProposition,
+        result: SyntaxProposition,
     },
     AffineConclusionWithEvidence {
         source: usize,
         left_evidence: usize,
         right_evidence: usize,
-        result: ClickProposition,
+        result: SyntaxProposition,
     },
-}
-
-impl ArithmeticCertificate {
-    pub fn integer(certificate: IntegerCertificate) -> Self {
-        Self {
-            family: ArithmeticCertificateFamily::Integer(certificate),
-        }
-    }
-
-    pub fn special(certificate: SpecialArithmeticCertificate) -> Self {
-        Self {
-            family: ArithmeticCertificateFamily::Special(certificate),
-        }
-    }
 }
 
 /// Checked pointer and finite-float arithmetic rules. The premise vector is
@@ -5288,79 +9402,51 @@ impl ArithmeticCertificate {
 /// refer only to that vector and the flat node list as documented by the
 /// parser/printer.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SpecialArithmeticCertificate {
-    pub premises: Vec<ClickProposition>,
+pub struct SpecializedCompositionPlan {
+    pub premises: Vec<SyntaxProposition>,
     pub nodes: Vec<SpecialArithmeticNode>,
     pub conclusion: usize,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SpecialArithmeticNode {
-    IntegerProductBounds {
-        bounds: Vec<usize>,
-        result: ClickProposition,
-    },
-    IntegerDivisionBounds {
-        bounds: Vec<usize>,
-        result: ClickProposition,
-    },
-    IntegerMultiplyOrder {
-        bounds: Vec<usize>,
-        result: ClickProposition,
-    },
-    IntegerQuotientBound {
-        bounds: Vec<usize>,
-        result: ClickProposition,
-    },
-    IntegerBoundExclusion {
-        bounds: Vec<usize>,
-        result: ClickProposition,
-    },
-    IntegerRelationTransport {
-        bounds: Vec<usize>,
-        result: ClickProposition,
-    },
     IntegerPolynomialIdentity {
         bounds: Vec<usize>,
-        result: ClickProposition,
-    },
-    IntegerQuotientShift {
-        bounds: Vec<usize>,
-        result: ClickProposition,
+        result: SyntaxProposition,
     },
     IntegerCastIdentity {
         bounds: Vec<usize>,
-        result: ClickProposition,
-    },
-    IntegerOperationIdentity {
-        bounds: Vec<usize>,
-        result: ClickProposition,
+        result: SyntaxProposition,
     },
     UnsignedSumBound {
         bounds: Vec<usize>,
-        result: ClickProposition,
+        result: SyntaxProposition,
     },
     PointerTranslation {
         relation: usize,
         bounds: Vec<usize>,
-        result: ClickProposition,
+        result: SyntaxProposition,
     },
     PointerAlignment {
         premise: Option<usize>,
-        result: ClickProposition,
+        result: SyntaxProposition,
     },
     PointerWordEquality {
         relation: usize,
         alignments: Vec<usize>,
-        result: ClickProposition,
+        result: SyntaxProposition,
     },
     PointerWordFromAlignment {
         alignments: Vec<usize>,
-        result: ClickProposition,
+        result: SyntaxProposition,
+    },
+    FloatBound {
+        premise: usize,
+        result: SyntaxProposition,
     },
     FloatReflexive {
         finite: usize,
-        result: ClickProposition,
+        result: SyntaxProposition,
     },
     /// `defined(left + right)` or `defined(left - right)` over `int32`
     /// (`int32_defined`) or `int64` (`int64_defined`), from the operands'
@@ -5368,121 +9454,97 @@ pub enum SpecialArithmeticNode {
     SignedDefined {
         width: crate::kernel::SignedDefinedWidth,
         bounds: Vec<usize>,
-        result: ClickProposition,
-    },
-}
-
-/// The mathematical Integer rule family. Every node carries its source
-/// proposition for exact lowering and its claimed normalized result.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct IntegerCertificate {
-    pub nodes: Vec<IntegerCertificateNode>,
-    pub conclusion: usize,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum IntegerCertificateNode {
-    Premise {
-        index: usize,
-        proposition: ClickProposition,
-        result: ClickProposition,
-    },
-    Scale {
-        source: usize,
-        coefficient: ContractExpression,
-        result: ClickProposition,
-    },
-    Add {
-        left: usize,
-        right: usize,
-        result: ClickProposition,
-    },
-    EqualityToLessEqual {
-        source: usize,
-        reverse: bool,
-        result: ClickProposition,
-    },
-    EqualityFromBounds {
-        lower: usize,
-        upper: usize,
-        result: ClickProposition,
-    },
-    Trivial {
-        result: ClickProposition,
-    },
-    /// A machine value's type range: `MIN <= to_integer(v)` or
-    /// `to_integer(v) <= MAX`, with the type's exact endpoint.
-    TypeRange {
-        result: ClickProposition,
-    },
-    /// A bound an unsigned quotient, shift, or remainder by a constant
-    /// takes from its operand: `c * to_integer(x / c) <= to_integer(x)`,
-    /// `to_integer(x) <= c * to_integer(x / c) + (c - 1)`, or
-    /// `to_integer(x % c) <= c - 1`.
-    OperationBound {
-        result: ClickProposition,
-    },
-    /// A disequality with a machine type's endpoint, read as the bound it
-    /// gives: from premise `v != 0u64`, `1 <= to_integer(v)`.
-    ExcludedTypeBound {
-        index: usize,
-        proposition: ClickProposition,
-        result: ClickProposition,
-    },
-    /// The integer negation of a non-strict or strict goal, assumed for a
-    /// refutation; the certificate then concludes with a contradiction.
-    NegatedGoal {
-        result: ClickProposition,
-    },
-    /// Divide a non-strict bound by a positive common factor of its
-    /// coefficients, rounding the constant.
-    Divide {
-        source: usize,
-        divisor: ContractExpression,
-        result: ClickProposition,
+        result: SyntaxProposition,
     },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProofAssertion {
-    Fact(ClickProposition),
+    Fact(SyntaxProposition),
     Resource(ResourceClause),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TheoremApplication {
     name: String,
-    arguments: Vec<ContractExpression>,
+    arguments: Vec<SyntaxTerm>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ClickFunctionApplication {
     name: String,
-    arguments: Vec<ContractExpression>,
+    arguments: Vec<SyntaxTerm>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub enum CodeRegionRef {
     Function,
     Loop(usize),
-    Statement(usize),
+    /// The `N`th region `step()` crosses: one lowered statement, in
+    /// executable preorder. Each call a C statement makes is its own region.
+    Region(usize),
     Label(String),
     /// A static local assignment occurrence in the executable layout.
-    /// Currently accepted by `execute_until`, not snapshot expressions.
+    /// Currently accepted by `step_until`, not state expressions.
     Assignment {
         local: String,
         occurrence: usize,
     },
     /// A statement with an explicit scalar memory load, in executable preorder.
     Read(usize),
-    /// The current loop preservation region's checked back edge.
-    BackEdge,
+    /// A region written as a chain of regions, each inside the one before
+    /// it, such as `statement(2).statement(0)` or `statement(3).call(f, 1)`;
+    /// it names the atomic regions it resolves to through the function's
+    /// source layout.
+    Path(Vec<SourcePathStep>),
+}
+
+/// One link of a chained region. Each counts from zero within the region
+/// before it: the function body, a statement, or a loop's statement.
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub enum SourcePathStep {
+    /// The `i`th statement: a block item, or a statement an `if` or loop
+    /// controls. The arms of an `if` share one count, in source order.
+    Statement(usize),
+    /// Loop `i` of the function, as `loop(i)` counts it; a chain's start.
+    Loop(usize),
+    /// The statement's `j`th atomic region of its own, in executable order;
+    /// a chain's end.
+    Region(usize),
+    /// The statement's `j`th call of `f`, in evaluation order; a chain's end.
+    Call(String, usize),
+    /// The statement's `j`th call of any callee, including one through a
+    /// function pointer, in evaluation order: `call(j)`; a chain's end.
+    AnyCall(usize),
+    /// A callable formed by a written argument or initializer.
+    ClosureArgument(usize),
+    ClosureInitializer,
+    /// The checked transfer at a written call argument or receiver.
+    Binding {
+        slot: crate::kernel::ReferenceBindingSlot,
+        release: bool,
+    },
+    /// A loop's own test, after the calls its condition makes: `test()`; a
+    /// chain's end.
+    Test,
+    /// The statement's `j`th own region that assigns local `x`, in executable
+    /// order; a chain's end.
+    Assignment(String, usize),
+    /// The statement's `j`th own region with an explicit scalar memory load,
+    /// in executable order; a chain's end.
+    Read(usize),
+    /// One completed volatile read within an atomic region; only `.result`.
+    ReadEvent(usize),
+    /// The statement's `j`th `&&`, `||` or ternary operator whose operands
+    /// run as steps, in executable order: `and(j)`, `or(j)` or `ternary(j)`;
+    /// a chain's end. Its `.result` is the operator's value.
+    Operator(crate::kernel::OperatorKind, usize),
 }
 
 impl CodeRegionRef {
     /// The C code region this written region names, through the one binding
-    /// of each loop label: the structural clause that declared it. Assignment,
-    /// read and back-edge regions name execution targets, not regions.
+    /// of each loop label: the structural clause that declared it. Assignment and
+    /// read selectors are resolved by the execution layout.
     pub(in crate::surface) fn resolve(
         &self,
         structural_clauses: &StructuralClauses,
@@ -5490,14 +9552,12 @@ impl CodeRegionRef {
         match self {
             CodeRegionRef::Function => Ok(CodeRegion::Function),
             CodeRegionRef::Loop(index) => Ok(CodeRegion::Loop(*index)),
-            CodeRegionRef::Statement(index) => Ok(CodeRegion::Statement(*index)),
+            CodeRegionRef::Region(index) => Ok(CodeRegion::Statement(*index)),
             CodeRegionRef::Label(label) => structural_clauses
                 .labelled_region(label)
                 .copied()
                 .ok_or_else(|| CodeRegionResolutionError::UnknownLabel(label.clone())),
-            CodeRegionRef::BackEdge => Err(CodeRegionResolutionError::ExecutionTargetOnly(
-                "back_edge regions are",
-            )),
+            CodeRegionRef::Path(_) => Err(CodeRegionResolutionError::StatementRegionTarget),
             CodeRegionRef::Assignment { .. } | CodeRegionRef::Read(_) => Err(
                 CodeRegionResolutionError::ExecutionTargetOnly("assignment and read regions are"),
             ),
@@ -5508,56 +9568,71 @@ impl CodeRegionRef {
 /// Why a written code region names no C code region.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::surface) enum CodeRegionResolutionError {
-    /// A region only `execute_until` accepts; the text names which.
+    /// A region only `step_until` accepts; the text names which.
     ExecutionTargetOnly(&'static str),
     /// No loop on this execution path was given this label.
     UnknownLabel(String),
+    /// A statement region, which resolves through the function's source
+    /// layout rather than the structural clauses.
+    StatementRegionTarget,
 }
 
 impl std::fmt::Display for CodeRegionResolutionError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::ExecutionTargetOnly(regions) => {
-                write!(formatter, "{regions} supported only by `execute_until`")
+                write!(formatter, "{regions} supported only by `step_until`")
             }
             Self::UnknownLabel(label) => write!(formatter, "unknown code region label `{label}`"),
+            Self::StatementRegionTarget => write!(
+                formatter,
+                "a `statement(i)` region resolves only through the source layout of a function being executed"
+            ),
         }
     }
 }
 
-/// A proof-visible name for one recorded symbolic state.
+/// The surface program point selected by `at(point, expression)`.
 ///
-/// Program points are locations in C. Marks are proof-local names bound to
-/// the current state, so they deliberately remain a separate variant rather
-/// than masquerading as C code regions.
+/// A code location is a `ProgramPointRef`; a proof mark names the current
+/// point on its proof path. Both select a recorded symbolic state. Neither
+/// is a memory state or a cell's version point.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
-pub enum SnapshotSelector {
+pub enum ProgramPointSelector {
     ProgramPoint(ProgramPointRef),
     Mark(String),
 }
 
-impl From<ProgramPointRef> for SnapshotSelector {
+impl From<ProgramPointRef> for ProgramPointSelector {
     fn from(point: ProgramPointRef) -> Self {
         Self::ProgramPoint(point)
     }
 }
 
-/// Whether a snapshot can name the contract `result`. `result` is the return
+/// Whether a state can name the contract `result`. `result` is the return
 /// value, which exists only once the function returns, so `old(...)` (`None`)
 /// and every program point but `function.exit` precede it. A proof mark is
 /// placed by the proof itself and may follow the return.
-pub(crate) fn snapshot_can_name_result(selector: Option<&SnapshotSelector>) -> bool {
+pub(crate) fn program_point_can_name_result(selector: Option<&ProgramPointSelector>) -> bool {
     match selector {
         None => false,
-        Some(SnapshotSelector::Mark(_)) => true,
-        Some(SnapshotSelector::ProgramPoint(point)) => {
+        Some(ProgramPointSelector::Mark(_)) => true,
+        Some(ProgramPointSelector::ProgramPoint(point)) => {
             point.region == CodeRegionRef::Function && point.kind == ProgramPointKind::Exit
         }
     }
 }
 
-/// Whether `result` occurs in a proposition outside any nested snapshot.
-pub(crate) fn proposition_names_result(proposition: &ClickProposition) -> bool {
+/// The names a proposition reads outside any nested state: not under
+/// `old(...)` or `at(...)`.
+pub(crate) fn proposition_current_names(proposition: &SyntaxProposition) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    collect_current_proposition_variables(proposition, &mut names);
+    names
+}
+
+/// Whether `result` occurs in a proposition outside any nested state.
+pub(crate) fn proposition_names_result(proposition: &SyntaxProposition) -> bool {
     let mut names = BTreeSet::new();
     collect_current_proposition_variables(proposition, &mut names);
     names.contains("result")
@@ -5573,96 +9648,85 @@ pub struct ProgramPointRef {
 pub enum ProgramPointKind {
     Entry,
     Exit,
+    /// A contract call's state after its value effects, before the effects
+    /// on initialization, liveness and allocation that reach its exit:
+    /// `call(f, j).effect`. A migration measure: reads are named at it until
+    /// they are named by the write that made their value.
+    Effect,
+    /// The head of an arbitrary pass of a loop proved by its rule: the state
+    /// its invariants describe, before its test: `loop(i).head`.
+    Head,
 }
 
-/// `witness { k: value, ... }`: a value for each named binder of the
-/// existential goal, instantiated in the order written.
+/// A destination for forward execution. A loop back edge selects the
+/// boundary of the current iteration, with an optional check of its loop.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ExecutionPoint {
+    ProgramPoint(ProgramPointRef),
+    BackEdge(Option<usize>),
+}
+
+impl ExecutionPoint {
+    pub const FUNCTION_EXIT: Self = Self::ProgramPoint(ProgramPointRef {
+        region: CodeRegionRef::Function,
+        kind: ProgramPointKind::Exit,
+    });
+}
+
+/// `witness(value, ...)`: instantiate the outermost existential binders
+/// with the supplied values, in order.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProofWitness {
-    bindings: Vec<WitnessBinding>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct WitnessBinding {
-    name: String,
-    value: ContractExpression,
+    values: Vec<SyntaxTerm>,
 }
 
 impl ProofWitness {
-    pub(crate) fn single(name: String, value: ContractExpression) -> Self {
+    pub(crate) fn single(value: SyntaxTerm) -> Self {
         Self {
-            bindings: vec![WitnessBinding { name, value }],
+            values: vec![value],
         }
     }
 
-    pub(crate) fn new(bindings: Vec<(String, ContractExpression)>) -> Self {
-        Self {
-            bindings: bindings
-                .into_iter()
-                .map(|(name, value)| WitnessBinding { name, value })
-                .collect(),
-        }
+    pub(crate) fn new(values: Vec<SyntaxTerm>) -> Self {
+        Self { values }
     }
 
-    pub(crate) fn bindings(&self) -> impl Iterator<Item = (&str, &ContractExpression)> {
-        self.bindings
-            .iter()
-            .map(|binding| (binding.name.as_str(), &binding.value))
+    pub(crate) fn values(&self) -> impl Iterator<Item = &SyntaxTerm> {
+        self.values.iter()
     }
 
-    /// One single-binder witness per binding, in order; a step with several
-    /// bindings is applied as these.
+    /// One single-binder witness per value, in order.
     pub(crate) fn singles(&self) -> impl Iterator<Item = Self> + '_ {
-        self.bindings.iter().map(|binding| Self {
-            bindings: vec![binding.clone()],
-        })
+        self.values.iter().cloned().map(Self::single)
     }
 
     pub(crate) fn is_single(&self) -> bool {
-        self.bindings.len() == 1
+        self.values.len() == 1
     }
 
-    /// The binder of a single-binder witness.
-    pub(crate) fn name(&self) -> &str {
+    pub(crate) fn value(&self) -> &SyntaxTerm {
         debug_assert!(
             self.is_single(),
-            "a multi-binder witness is applied binding by binding"
+            "a multi-binder witness is applied value by value"
         );
-        &self.bindings[0].name
-    }
-
-    /// The value of a single-binder witness.
-    pub(crate) fn value(&self) -> &ContractExpression {
-        debug_assert!(
-            self.is_single(),
-            "a multi-binder witness is applied binding by binding"
-        );
-        &self.bindings[0].value
+        &self.values[0]
     }
 
     pub(crate) fn try_map_values<E>(
         &self,
-        mut map: impl FnMut(&ContractExpression) -> Result<ContractExpression, E>,
+        map: impl FnMut(&SyntaxTerm) -> Result<SyntaxTerm, E>,
     ) -> Result<Self, E> {
         Ok(Self {
-            bindings: self
-                .bindings
-                .iter()
-                .map(|binding| {
-                    Ok(WitnessBinding {
-                        name: binding.name.clone(),
-                        value: map(&binding.value)?,
-                    })
-                })
-                .collect::<Result<_, E>>()?,
+            values: self.values.iter().map(map).collect::<Result<_, E>>()?,
         })
     }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProofLetSatisfy {
-    bindings: Vec<(String, ClickType)>,
-    proposition: ClickProposition,
+    // Range existentials infer a machine-integer type during lowering.
+    bindings: Vec<(String, Option<ClickType>)>,
+    proposition: SyntaxProposition,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -5674,39 +9738,86 @@ pub struct ProofChoice {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProofFactSource {
     Requirement(usize),
-    Invariant(usize),
 }
 
 /// A `.click` tactic that may search for a proof.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SmartTactic {
-    Auto,
-    Simp,
+    /// Omitted proof: run the remaining C, then solve each outstanding goal.
+    ImplicitTail,
+    Solve,
 }
 
 /// The fixed state a proposition is evaluated in: the entry state, the
 /// current state, the function's result if it has returned, and the states
-/// recorded at named snapshots.
+/// recorded at named states.
 #[derive(Clone, Copy)]
 pub(in crate::surface) struct FixedStateFrame<'a> {
-    pub(in crate::surface) pre_state: &'a CState,
-    pub(in crate::surface) state: &'a CState,
-    pub(in crate::surface) result: Option<&'a CValue>,
-    pub(in crate::surface) recorded_snapshots: &'a RecordedSnapshots,
+    pub(in crate::surface) pre_state: &'a ExecutionState,
+    pub(in crate::surface) state: &'a ExecutionState,
+    pub(in crate::surface) result: Option<FixedStateResult<'a>>,
+    pub(in crate::surface) at_exceptional_exit: bool,
+    pub(in crate::surface) recorded_states: &'a RecordedStates,
 }
 
 impl<'a> FixedStateFrame<'a> {
     pub(in crate::surface) fn new(
-        pre_state: &'a CState,
-        state: &'a CState,
-        result: Option<&'a CValue>,
-        recorded_snapshots: &'a RecordedSnapshots,
+        pre_state: &'a ExecutionState,
+        state: &'a ExecutionState,
+        result: Option<&'a ProgramValue>,
+        recorded_states: &'a RecordedStates,
+    ) -> Self {
+        Self::from_result(
+            pre_state,
+            state,
+            result.map(FixedStateResult::Native),
+            recorded_states,
+        )
+    }
+
+    pub(in crate::surface) fn from_result(
+        pre_state: &'a ExecutionState,
+        state: &'a ExecutionState,
+        result: Option<FixedStateResult<'a>>,
+        recorded_states: &'a RecordedStates,
     ) -> Self {
         Self {
             pre_state,
             state,
             result,
-            recorded_snapshots,
+            at_exceptional_exit: false,
+            recorded_states,
+        }
+    }
+    pub(in crate::surface) fn with_retained_result(
+        mut self,
+        result: &'a crate::kernel::StoredExecutionValue,
+    ) -> Self {
+        self.result = Some(FixedStateResult::Retained(result));
+        self
+    }
+}
+
+/// Borrow the published carrier; only a selected native consumer materializes it.
+#[derive(Clone, Copy)]
+pub(in crate::surface) enum FixedStateResult<'a> {
+    Native(&'a ProgramValue),
+    Retained(&'a crate::kernel::StoredExecutionValue),
+}
+
+impl<'a> FixedStateResult<'a> {
+    fn pointer(self) -> Option<&'a crate::kernel::Pointer> {
+        match self {
+            Self::Retained(value) => value.pointer(),
+            Self::Native(ProgramValue::Pointer(pointer)) => Some(pointer),
+            Self::Native(_) => None,
+        }
+    }
+
+    fn to_stored(self) -> crate::kernel::StoredExecutionValue {
+        match self {
+            Self::Native(value) => value.clone().into(),
+            Self::Retained(value) => value.clone(),
         }
     }
 }
@@ -5715,8 +9826,8 @@ impl<'a> FixedStateFrame<'a> {
 /// position by position.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct ParameterBinding<'a> {
-    pub(crate) parameters: &'a [syntax::C0Parameter],
-    pub(crate) arguments: &'a [CExpression],
+    pub(crate) parameters: &'a [crate::languages::interface::ImportedParameter],
+    pub(crate) arguments: &'a [ProgramExpression],
     /// Each parameter's position by name, when the caller built one: a
     /// lowering that reads a few parameters then looks up only those
     /// instead of building a map over every parameter.
@@ -5725,15 +9836,48 @@ pub(crate) struct ParameterBinding<'a> {
     /// built them: a diagnostic captured on every refused attempt keeps a
     /// handle to them instead of copying both lists.
     pub(crate) naming: Option<&'a std::sync::Arc<ParameterNaming>>,
+    /// The global and static objects the function declares, when the
+    /// binding is the function's own: its requirements are elaborated from
+    /// its declarations, as its contract is.
+    pub(crate) globals: Option<&'a crate::languages::interface::GlobalDeclarations>,
+    /// The mints of the path whose terms a diagnostic describes, when the
+    /// caller holds its state: a model-field variable that path minted is
+    /// spelled by its origin there (`c.rank`).
+    pub(crate) mints: Option<&'a crate::kernel::MintLog>,
 }
 
 impl<'a> ParameterBinding<'a> {
-    pub(crate) fn new(parameters: &'a [syntax::C0Parameter], arguments: &'a [CExpression]) -> Self {
+    pub(crate) fn new(
+        parameters: &'a [crate::languages::interface::ImportedParameter],
+        arguments: &'a [ProgramExpression],
+    ) -> Self {
         Self {
             parameters,
             arguments,
             index: None,
             naming: None,
+            globals: None,
+            mints: None,
+        }
+    }
+
+    /// This binding describing the terms of `state`'s path.
+    #[cfg(test)]
+    pub(crate) fn with_mints_of(self, state: &'a ExecutionState) -> Self {
+        Self {
+            mints: Some(state.mint_log()),
+            ..self
+        }
+    }
+
+    /// This binding with the function's global declarations.
+    pub(crate) fn with_globals(
+        self,
+        globals: &'a crate::languages::interface::GlobalDeclarations,
+    ) -> Self {
+        Self {
+            globals: Some(globals),
+            ..self
         }
     }
 
@@ -5758,38 +9902,378 @@ impl<'a> ParameterBinding<'a> {
     }
 }
 
-/// One copy of a proof's parameter declarations and argument expressions,
-/// shared by every diagnostic the proof captures.
-pub(crate) struct ParameterNaming {
-    pub(crate) parameters: std::sync::Arc<[syntax::C0Parameter]>,
-    pub(crate) arguments: std::sync::Arc<[CExpression]>,
+fn first_recorded_call<K: Ord + Clone>(
+    calls: &crate::persistent::PersistentMap<(K, usize), ()>,
+    key: K,
+    matches: impl Fn(usize) -> bool,
+) -> Option<CodeRegionRef> {
+    let first = (key, 0);
+    let mut entry = calls
+        .get_key_value(&first)
+        .or_else(|| calls.get_greater_than(&first));
+    while let Some((candidate @ (held, index), _)) = entry {
+        if held != &first.0 {
+            break;
+        }
+        if matches(*index) {
+            return Some(CodeRegionRef::Region(*index));
+        }
+        entry = calls.get_greater_than(candidate);
+    }
+    None
 }
 
-impl ParameterNaming {
-    pub(crate) fn new(parameters: &[syntax::C0Parameter], arguments: &[CExpression]) -> Self {
-        crate::instrumentation::record_deterministic_work(parameters.len() + arguments.len());
-        Self {
-            parameters: parameters.into(),
-            arguments: arguments.into(),
+fn recorded_scalar_names(
+    held: &RetainedProgramValue,
+    word: crate::kernel::MachineOperandView<'_>,
+) -> bool {
+    let word = word.written_input_view();
+    if word.written_read_parts().is_none() && word.integer_address_parts().is_none() {
+        return true;
+    }
+    if let Some(root) = held.producer_root() {
+        return word.same_written_cell(
+            crate::kernel::MachineOperandView::Shared(&root).written_input_view(),
+        );
+    }
+    held.value()
+        .written_machine()
+        .is_some_and(|(_, input)| word.same_written_cell(input.written_input_view()))
+}
+
+/// Recorded expressions that already carry a producer must recover that producer.
+fn same_recorded_machine_value(
+    left: &RetainedProgramValue,
+    right: &RetainedProgramValue,
+) -> Option<bool> {
+    if let (Some(left), Some(right)) = (left.value().float(), right.value().float()) {
+        let left = recorded_float_read(left);
+        let right = recorded_float_read(right);
+        if left.is_some() || right.is_some() {
+            return Some(left == right);
         }
+        return None;
+    }
+    crate::kernel::MachineIntegerType::from_program_type(left.program_type())?;
+    if left.program_type() != right.program_type() {
+        return Some(false);
+    }
+    let roots = (left.producer_root(), right.producer_root());
+    if let (Some(a), Some(b)) = &roots {
+        return Some(a == b);
+    }
+    let left = match &roots.0 {
+        Some(root) => crate::kernel::MachineOperandView::Shared(root),
+        None => left.value().written_machine()?.1,
+    };
+    let right = match &roots.1 {
+        Some(root) => crate::kernel::MachineOperandView::Shared(root),
+        None => right.value().written_machine()?.1,
+    };
+    Some(same_named_machine_operand(
+        left.written_input_view(),
+        right.written_input_view(),
+    ))
+}
+
+fn recorded_float_read(
+    operand: crate::kernel::FloatOperandView<'_>,
+) -> Option<(
+    crate::kernel::KernelFloatType,
+    crate::kernel::KernelMemoryRead,
+)> {
+    use crate::kernel::{FloatOperandView, KernelMemoryRead, KernelTermNode, OldMachineTerm};
+    let format = operand.format();
+    if let FloatOperandView::Shared(root) = operand
+        && let KernelTermNode::FloatRead(read) = root.node()
+    {
+        return Some((format, read.clone()));
+    }
+    if let OldMachineTerm::MemoryLoad(point, address, kind) = operand.written_input()?
+        && *kind == format.load_kind()
+    {
+        return Some((format, KernelMemoryRead::at(point.point().clone(), address)));
+    }
+    None
+}
+
+fn same_named_machine_operand(
+    written: crate::kernel::MachineOperandView<'_>,
+    candidate: crate::kernel::MachineOperandView<'_>,
+) -> bool {
+    if written.written_read_parts().is_some() || written.integer_address_parts().is_some() {
+        written.same_written_cell(candidate)
+    } else {
+        written.same_predicate_operand(candidate)
     }
 }
 
-/// A function's parameter positions by name, built once for its entry.
+/// One copy of a proof's parameter declarations and argument expressions,
+/// shared by every diagnostic the proof captures.
+pub(crate) struct ParameterNaming {
+    pub(crate) parameters: std::sync::Arc<[crate::languages::interface::ImportedParameter]>,
+    pub(crate) arguments: std::sync::Arc<[ProgramExpression]>,
+    pointer_sources: BTreeMap<Address, usize>,
+    /// Pointer arguments at an external-argument base by the variable of
+    /// their `int32` element coordinate: the term a C pointer difference
+    /// subtracts.
+    pointer_coordinates: BTreeMap<Variable, usize>,
+    /// Pointer arguments by block and sorted symbolic offset summands, in
+    /// parameter order: the arguments a pointer can be a constant distance
+    /// from.
+    pointer_roots: BTreeMap<(AddressBase, Vec<AddressOffset>), Vec<usize>>,
+    slice_data_sources: BTreeMap<AddressBase, Vec<usize>>,
+    machine_sources: BTreeMap<(ProgramType, ScalarStorageKey), Vec<usize>>,
+    machine_producers: BTreeMap<(ProgramType, u64), usize>,
+    /// Machine-word arguments by their written operand's scalar key, in
+    /// parameter order, admitted by the guard the parameter naming of a
+    /// word applies.
+    predicate_sources: BTreeMap<ScalarStorageKey, Vec<usize>>,
+    float_sources: BTreeMap<(ProgramType, Variable), usize>,
+}
+
+impl ParameterNaming {
+    pub(crate) fn new(
+        parameters: &[crate::languages::interface::ImportedParameter],
+        arguments: &[ProgramExpression],
+    ) -> Self {
+        crate::instrumentation::record_deterministic_work(parameters.len() + arguments.len());
+        let mut pointer_sources = BTreeMap::new();
+        let mut pointer_coordinates = BTreeMap::new();
+        let mut pointer_roots = BTreeMap::<_, Vec<_>>::new();
+        let mut predicate_sources = BTreeMap::<_, Vec<_>>::new();
+        for (index, (parameter, argument)) in parameters.iter().zip(arguments).enumerate() {
+            if let ProgramExpression::Value(value) = argument
+                && value.program_type() == parameter.interface_type().to_kernel_type()
+                && let Some(format) =
+                    crate::kernel::MachineIntegerType::from_program_type(value.program_type())
+                && format.format().bits() <= 64
+                && let Some((_, word)) = value.retained().numeric_value().value().written_machine()
+            {
+                predicate_sources
+                    .entry(word.written_input_view().written_scalar_key())
+                    .or_default()
+                    .push(index);
+            }
+        }
+        let mut slice_data_sources = BTreeMap::<_, Vec<_>>::new();
+        let mut machine_sources = BTreeMap::<_, Vec<_>>::new();
+        let mut machine_producers = BTreeMap::new();
+        let mut float_sources = BTreeMap::new();
+        for (index, argument) in arguments.iter().enumerate() {
+            match argument {
+                ProgramExpression::Value(value)
+                    if let Some((format, word)) = value.value().written_machine()
+                        && format.format().bits() <= 64
+                        && parameters.get(index).is_some_and(|parameter| {
+                            parameter.interface_type().to_kernel_type() == format.program_type()
+                        }) =>
+                {
+                    let ty = format.program_type();
+                    machine_sources
+                        .entry((ty, word.written_input_view().written_scalar_key()))
+                        .or_default()
+                        .push(index);
+                    if let Some(root) = value.root() {
+                        machine_producers.entry((ty, root.id())).or_insert(index);
+                    }
+                }
+                ProgramExpression::Value(literal_value)
+                    if let Some(pointer) = literal_value.value().pointer() =>
+                {
+                    pointer_sources
+                        .entry(pointer.address().clone())
+                        .or_insert(index);
+                    if pointer.address().base == AddressBase::ExternalArgument
+                        && let crate::kernel::OffsetView::Int32Scaled {
+                            index: coordinate, ..
+                        } = crate::kernel::OffsetTree::view(&pointer.address().offset)
+                        && let Some(variable) = coordinate.operand_view().variable()
+                    {
+                        pointer_coordinates.entry(*variable).or_insert(index);
+                    }
+                    if let Some(summands) = pointer.address().symbolic_offset_summands() {
+                        pointer_roots
+                            .entry((pointer.address().base.clone(), summands))
+                            .or_default()
+                            .push(index);
+                    }
+                    if pointer.is_wide()
+                        && parameters.get(index).is_some_and(|parameter| {
+                            matches!(parameter.interface_type(), InterfaceType::Slice(_))
+                        })
+                    {
+                        slice_data_sources
+                            .entry(pointer.address().base.clone())
+                            .or_default()
+                            .push(index);
+                    }
+                }
+                ProgramExpression::Value(value)
+                    if let Some(variable) =
+                        value.value().float().and_then(|word| word.variable()) =>
+                {
+                    float_sources
+                        .entry((value.program_type(), variable))
+                        .or_insert(index);
+                }
+                _ => {}
+            }
+        }
+        Self {
+            parameters: parameters.into(),
+            arguments: arguments.into(),
+            pointer_sources,
+            pointer_coordinates,
+            pointer_roots,
+            slice_data_sources,
+            machine_sources,
+            machine_producers,
+            predicate_sources,
+            float_sources,
+        }
+    }
+
+    fn machine_source(
+        &self,
+        format: crate::kernel::MachineIntegerType,
+        word: crate::kernel::MachineOperandView<'_>,
+    ) -> Option<&str> {
+        let ty = format.program_type();
+        let producer = match word {
+            crate::kernel::MachineOperandView::Shared(root) => {
+                self.machine_producers.get(&(ty, root.id()))
+            }
+            _ => None,
+        };
+        let written = word.written_input_view();
+        let index = producer.or_else(|| {
+            let candidates = self
+                .machine_sources
+                .get(&(ty, written.written_scalar_key()))?;
+            if written.written_read_parts().is_none() && written.integer_address_parts().is_none() {
+                return candidates.first();
+            }
+            candidates.iter().find(|&&index| {
+                let ProgramExpression::Value(value) = &self.arguments[index] else {
+                    return false;
+                };
+                value
+                    .machine_word(format)
+                    .is_some_and(|candidate| written.same_written_cell(candidate))
+            })
+        })?;
+        Some(self.parameters[*index].name())
+    }
+
+    /// Machine-word arguments whose written operand has `word`'s scalar key,
+    /// in parameter order. Equal operands have equal keys, so these are the
+    /// only arguments a same-operand test can accept.
+    pub(crate) fn predicate_sources(
+        &self,
+        word: crate::kernel::MachineOperandView<'_>,
+    ) -> impl Iterator<
+        Item = (
+            &crate::languages::interface::ImportedParameter,
+            &ProgramExpression,
+        ),
+    > {
+        crate::instrumentation::record_deterministic_work(1);
+        self.predicate_sources
+            .get(&word.written_scalar_key())
+            .into_iter()
+            .flatten()
+            .map(|&index| (&self.parameters[index], &self.arguments[index]))
+    }
+
+    pub(crate) fn float_source(
+        &self,
+        ty: ProgramType,
+        variable: Variable,
+    ) -> Option<(
+        &crate::languages::interface::ImportedParameter,
+        &ProgramExpression,
+    )> {
+        crate::instrumentation::record_deterministic_work(1);
+        let index = *self.float_sources.get(&(ty, variable))?;
+        Some((self.parameters.get(index)?, self.arguments.get(index)?))
+    }
+
+    /// Wide slice arguments at this exact base, in parameter order.
+    pub(crate) fn slice_data_sources(
+        &self,
+        base: &AddressBase,
+    ) -> impl Iterator<
+        Item = (
+            &crate::languages::interface::ImportedParameter,
+            &ProgramExpression,
+        ),
+    > {
+        crate::instrumentation::record_deterministic_work(1);
+        self.slice_data_sources
+            .get(base)
+            .into_iter()
+            .flatten()
+            .map(|&index| (&self.parameters[index], &self.arguments[index]))
+    }
+
+    /// Pointer arguments in `pointer`'s block with its symbolic offset
+    /// summands, in parameter order: the only arguments `pointer` can be a
+    /// constant number of elements from.
+    pub(crate) fn pointer_roots(
+        &self,
+        pointer: &Address,
+    ) -> impl Iterator<
+        Item = (
+            &crate::languages::interface::ImportedParameter,
+            &ProgramExpression,
+        ),
+    > {
+        crate::instrumentation::record_deterministic_work(1);
+        pointer
+            .symbolic_offset_summands()
+            .and_then(|summands| self.pointer_roots.get(&(pointer.base.clone(), summands)))
+            .into_iter()
+            .flatten()
+            .map(|&index| (&self.parameters[index], &self.arguments[index]))
+    }
+
+    pub(crate) fn pointer_source(
+        &self,
+        pointer: &Address,
+    ) -> Option<(
+        &crate::languages::interface::ImportedParameter,
+        &ProgramExpression,
+    )> {
+        crate::instrumentation::record_deterministic_work(1);
+        let index = *self.pointer_sources.get(pointer)?;
+        Some((self.parameters.get(index)?, self.arguments.get(index)?))
+    }
+
+    /// The pointer argument whose `int32` element coordinate is `variable`.
+    pub(crate) fn pointer_with_coordinate(&self, variable: Variable) -> Option<&Address> {
+        crate::instrumentation::record_deterministic_work(1);
+        let index = *self.pointer_coordinates.get(&variable)?;
+        Some(self.arguments.get(index)?.pointer_literal()?.address())
+    }
+}
+
+/// A function's parameter positions, built once for its entry.
 pub(crate) struct ParameterIndex {
     positions: BTreeMap<String, usize>,
     len: usize,
 }
 
 impl ParameterIndex {
-    pub(crate) fn new(parameters: &[syntax::C0Parameter]) -> Self {
+    pub(crate) fn new(parameters: &[crate::languages::interface::ImportedParameter]) -> Self {
         crate::instrumentation::record_deterministic_work(parameters.len());
+        let positions = parameters
+            .iter()
+            .enumerate()
+            .map(|(position, parameter)| (parameter.name().to_owned(), position))
+            .collect();
         Self {
-            positions: parameters
-                .iter()
-                .enumerate()
-                .map(|(position, parameter)| (parameter.name().to_string(), position))
-                .collect(),
+            positions,
             len: parameters.len(),
         }
     }
@@ -5804,30 +10288,193 @@ impl ParameterIndex {
     }
 }
 
-/// The pure definitions a specification is lowered against: its predicates
-/// and its Click functions.
+/// What a pointer steps by: a struct of the tag its object class names, or
+/// its pointee type, which a pointer without one does not have. A type, read
+/// off a pointer value's class and type, so elaboration can ask for it
+/// without holding the value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum PointerElement {
+    Struct(String),
+    Pointee(Option<ProgramType>),
+}
+
+impl PointerElement {
+    fn of(pointer: &crate::kernel::Pointer) -> Self {
+        match pointer.object_class() {
+            Some(crate::kernel::effective_type::CAccessClass::Struct(class)) => {
+                Self::Struct(class.tag().to_string())
+            }
+            _ => Self::Pointee(pointer.program_type().pointee_type()),
+        }
+    }
+
+    /// What a pointer read through `name` steps by, decided by the kind of
+    /// name it is. C pointer arithmetic uses the static type, so a C
+    /// declaration (a local, parameter or static) steps by its declared
+    /// type, its struct included, whatever its value was made from, such as
+    /// an integer cast to the pointer type. `declared_type` gives that type
+    /// where the name does not carry it. A Click binder or an instantiated
+    /// value has no C declaration and steps by what its value, which
+    /// `value` reads, steps by.
+    /// `None` for a declaration that is not a pointer, such as an array.
+    fn of_name(
+        name: &crate::kernel::BindingName,
+        declared_type: impl FnOnce() -> Option<ProgramType>,
+        value: impl FnOnce() -> Option<Self>,
+    ) -> Option<Self> {
+        if name.local_id().is_none() && name.static_id().is_none() {
+            return value();
+        }
+        let ty = name
+            .program_type()
+            .or_else(declared_type)
+            .filter(|ty| ty.is_pointer())?;
+        Some(match name.struct_name() {
+            Some(tag) => Self::Struct(tag.to_owned()),
+            None => Self::Pointee(ty.pointee_type()),
+        })
+    }
+}
+
+/// The pure definitions a specification is lowered against: its predicates,
+/// its Click functions, and the sizes of the C structs its pointers step over.
 #[derive(Clone, Copy)]
 struct SpecDefinitions<'a> {
+    resources: Option<&'a ResourceEnvironment>,
+    struct_sizes: &'a BTreeMap<String, u32>,
+    termination_scope: Option<&'a std::sync::Arc<crate::kernel::OrdinaryTerminationScope>>,
+    termination_tactics: Option<&'a BTreeSet<String>>,
+    termination_source_names: Option<&'a proof::program_termination::TerminationSourceNames>,
     predicates: &'a PredicateEnvironment,
     functions: &'a ClickFunctionEnvironment,
 }
 
+/// The struct sizes of a context that declares no C structs.
+static NO_STRUCT_SIZES: BTreeMap<String, u32> = BTreeMap::new();
+
 impl<'a> SpecDefinitions<'a> {
+    /// Definitions for a file whose C structs have `struct_sizes`. Every
+    /// construction names its layouts, so a pointer to a struct always steps
+    /// by its struct's size; derive narrower definitions from these ones
+    /// ([`Self::without_termination`]) rather than rebuilding them.
+    fn of_file(
+        predicates: &'a PredicateEnvironment,
+        functions: &'a ClickFunctionEnvironment,
+        struct_sizes: &'a BTreeMap<String, u32>,
+    ) -> Self {
+        Self {
+            predicates,
+            functions,
+            struct_sizes,
+            resources: None,
+            termination_scope: None,
+            termination_tactics: None,
+            termination_source_names: None,
+        }
+    }
+
+    /// Definitions for a context with no C structs: the standard library
+    /// and pure Click checks.
+    fn without_structs(
+        predicates: &'a PredicateEnvironment,
+        functions: &'a ClickFunctionEnvironment,
+    ) -> Self {
+        Self::of_file(predicates, functions, &NO_STRUCT_SIZES)
+    }
+
+    #[cfg(test)]
     fn new(predicates: &'a PredicateEnvironment, functions: &'a ClickFunctionEnvironment) -> Self {
         Self {
             predicates,
             functions,
+            struct_sizes: &NO_STRUCT_SIZES,
+            resources: None,
+            termination_scope: None,
+            termination_tactics: None,
+            termination_source_names: None,
+        }
+    }
+
+    fn with_resources(mut self, resources: &'a ResourceEnvironment) -> Self {
+        self.resources = Some(resources);
+        self
+    }
+
+    fn with_termination_scope(
+        mut self,
+        scope: &'a std::sync::Arc<crate::kernel::OrdinaryTerminationScope>,
+        tactics: &'a BTreeSet<String>,
+        source_names: &'a proof::program_termination::TerminationSourceNames,
+    ) -> Self {
+        self.termination_scope = Some(scope);
+        self.termination_tactics = Some(tactics);
+        self.termination_source_names = Some(source_names);
+        self
+    }
+
+    fn termination_function_key<'s>(&'s self, written: &'s str) -> Result<&'s str, String> {
+        self.termination_source_names
+            .map_or(Ok(written), |names| names.resolve(written))
+    }
+
+    /// These definitions without the termination scope, for lowering that
+    /// checks no calls. Struct layouts stay: C pointer arithmetic steps a
+    /// struct pointer by its struct's size wherever it lowers.
+    fn without_termination(self) -> Self {
+        Self {
+            termination_scope: None,
+            termination_tactics: None,
+            termination_source_names: None,
+            ..self
+        }
+    }
+
+    fn pointer_element_width(&self, pointer: &crate::kernel::Pointer) -> Result<u32, String> {
+        self.element_width(&PointerElement::of(pointer))
+    }
+
+    /// The width of the element a pointer steps by.
+    fn element_width(&self, element: &PointerElement) -> Result<u32, String> {
+        match element {
+            PointerElement::Struct(tag) => self
+                .struct_sizes
+                .get(tag)
+                .copied()
+                .ok_or_else(|| format!("struct `{tag}` has no known layout")),
+            PointerElement::Pointee(pointee) => pointee
+                .map(ProgramType::byte_width)
+                .ok_or_else(|| "expected a sized pointer element".to_string()),
         }
     }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct PredicateEnvironment {
-    c_function_names: std::sync::Arc<BTreeMap<String, String>>,
+    program_function_names: std::sync::Arc<BTreeMap<String, String>>,
     definitions: BTreeMap<String, PredicateDefinition>,
     resource_state_dependent: BTreeSet<String>,
-    contract_signatures: BTreeMap<String, C0Type>,
+    contract_signatures: BTreeMap<String, InterfaceType>,
     contract_definitions: BTreeMap<String, ContractDefinition>,
+    contract_value_parameters: Option<std::sync::Arc<ContractValueParameters>>,
+}
+
+// Named argument maps print in the same declaration order used by lowering.
+type ContractValueParameters = BTreeMap<String, Vec<String>>;
+
+fn contract_value_parameter_names(
+    definitions: &[ContractDefinition],
+) -> Option<std::sync::Arc<ContractValueParameters>> {
+    let names = definitions
+        .iter()
+        .filter(|definition| !definition.value_parameters().is_empty())
+        .map(|definition| {
+            (
+                definition.name().to_string(),
+                definition.value_parameters().to_vec(),
+            )
+        })
+        .collect::<ContractValueParameters>();
+    (!names.is_empty()).then(|| std::sync::Arc::new(names))
 }
 
 impl PredicateEnvironment {
@@ -5865,9 +10512,10 @@ impl PredicateEnvironment {
                 .iter()
                 .map(|definition| (definition.name().to_string(), definition.clone()))
                 .collect(),
-            c_function_names: Default::default(),
+            program_function_names: Default::default(),
             contract_signatures: BTreeMap::new(),
             contract_definitions: BTreeMap::new(),
+            contract_value_parameters: None,
         }
     }
 
@@ -5876,7 +10524,7 @@ impl PredicateEnvironment {
         definitions: &[ContractDefinition],
         names: &std::sync::Arc<BTreeMap<String, String>>,
     ) -> Self {
-        self.c_function_names = names.clone();
+        self.program_function_names = names.clone();
         self.contract_signatures = definitions
             .iter()
             .map(|definition| {
@@ -5890,6 +10538,7 @@ impl PredicateEnvironment {
             .iter()
             .map(|definition| (definition.name().to_string(), definition.clone()))
             .collect();
+        self.contract_value_parameters = contract_value_parameter_names(definitions);
         self
     }
 
@@ -5898,12 +10547,12 @@ impl PredicateEnvironment {
     }
 
     fn function_execution_name<'a>(&'a self, source: &'a str) -> &'a str {
-        self.c_function_names
+        self.program_function_names
             .get(source)
             .map_or(source, String::as_str)
     }
 
-    fn contract_signature(&self, name: &str) -> Option<C0Type> {
+    fn contract_signature(&self, name: &str) -> Option<InterfaceType> {
         self.contract_signatures.get(name).copied()
     }
 
@@ -5954,8 +10603,8 @@ impl ClickFunctionEnvironment {
     }
 
     /// Whether this function's result is a function of its argument *values*
-    /// alone. A pointer argument of such a function carries a memory snapshot
-    /// only as dead weight, and that snapshot would otherwise make the same
+    /// alone. A pointer argument of such a function carries a memory state
+    /// only as dead weight, and that state would otherwise make the same
     /// proposition a different term before and after any C write — which is
     /// what stops a body fact such as `rb_parent_is(left_model, p) == 1` from
     /// being discharged at a `fold` that follows one (gap 42).
@@ -5978,7 +10627,7 @@ fn generic_instance_source_name(name: &str) -> &str {
 /// Click functions whose bodies, transitively, read no C memory.
 ///
 /// The classification is deliberately conservative and syntactic: any field
-/// place, index, qualified global, snapshot selector, resource field or count,
+/// place, index, qualified global, program point selector, resource field or count,
 /// predicate call, or C fragment beyond a bare name or literal makes a
 /// function memory-dependent, and so does calling a memory-dependent or
 /// undeclared function. It is computed once per environment from the declared
@@ -5992,8 +10641,16 @@ fn memory_independent_click_functions(definitions: &[ClickFunctionDefinition]) -
         .map(|definition| definition.name())
         .collect::<BTreeSet<_>>();
     for definition in definitions {
+        // A library primitive operation has no body and reads no memory.
+        let Some(body) = definition.body() else {
+            continue;
+        };
+        if lambdas::has_function_parameters(definition) {
+            dependent.push(definition.name());
+            continue;
+        }
         let mut callees = Vec::new();
-        let reads = contract_expression_reads_memory(definition.body(), &mut callees);
+        let reads = contract_expression_reads_memory(body, &mut callees);
         let unknown_callee = callees
             .iter()
             .any(|callee| !declared.contains(generic_instance_source_name(callee)));
@@ -6025,85 +10682,113 @@ fn memory_independent_click_functions(definitions: &[ClickFunctionDefinition]) -
     candidates
 }
 
-fn contract_expression_reads_memory(
-    expression: &ContractExpression,
-    callees: &mut Vec<String>,
-) -> bool {
+fn contract_expression_reads_memory(expression: &SyntaxTerm, callees: &mut Vec<String>) -> bool {
     match expression {
-        ContractExpression::IntegerLiteral(_)
-        | ContractExpression::AlgebraicVariable { .. }
-        | ContractExpression::Binding(_)
-        | ContractExpression::CBinding(_)
-        | ContractExpression::CFragment(CExpression::Variable(_) | CExpression::Value(_)) => false,
+        SyntaxTerm::IntegerContext(value) => contract_expression_reads_memory(value, callees),
+
+        SyntaxTerm::Proposition(proposition) => {
+            click_proposition_reads_memory(proposition, callees)
+        }
+        SyntaxTerm::Resource(_) => false,
+        SyntaxTerm::RegionResult(_)
+        | SyntaxTerm::RegionAllocation(_)
+        | SyntaxTerm::RegionParameter { .. } => false,
+        SyntaxTerm::Lambda { body, .. } => contract_expression_reads_memory(body, callees),
+        SyntaxTerm::Apply {
+            function,
+            arguments,
+        } => {
+            contract_expression_reads_memory(function, callees)
+                || arguments
+                    .iter()
+                    .any(|argument| contract_expression_reads_memory(argument, callees))
+        }
+
+        SyntaxTerm::IntegerLiteral(_)
+        | SyntaxTerm::AlgebraicVariable { .. }
+        | SyntaxTerm::Binding(_)
+        | SyntaxTerm::ProgramBinding(_)
+        | SyntaxTerm::ProgramExpression(
+            ProgramExpression::Variable(crate::kernel::BindingName::Named(_))
+            | ProgramExpression::Value(_),
+        ) => false,
         // `address(p)` of a name is that pointer value's integer
         // representation: it reads nothing its operand does not.
-        ContractExpression::CUnary {
+        // An operand with no C form is read where it is evaluated.
+        SyntaxTerm::CUnary {
             operand,
-            lowered:
-                CExpression::Cast {
-                    expression,
-                    target_type: CType::UInt64,
+            op:
+                CUnaryOp::Cast(CastShape {
+                    target_type: ProgramType::UInt64,
                     ..
-                },
-        } if matches!(
-            expression.as_ref(),
-            CExpression::Variable(_) | CExpression::Value(_)
-        ) =>
+                }),
+        } if contract_expression_as_program_expression(operand).is_none_or(|expression| {
+            matches!(
+                expression,
+                ProgramExpression::Variable(crate::kernel::BindingName::Named(_))
+                    | ProgramExpression::Value(_)
+            )
+        }) =>
         {
             contract_expression_reads_memory(operand, callees)
         }
-        ContractExpression::CFragment(CExpression::Cast {
+        SyntaxTerm::ProgramExpression(ProgramExpression::Cast {
             expression,
-            target_type: CType::UInt64,
+            target_type: ProgramType::UInt64,
             ..
         }) if matches!(
             expression.as_ref(),
-            CExpression::Variable(_) | CExpression::Value(_)
+            ProgramExpression::Variable(crate::kernel::BindingName::Named(_))
+                | ProgramExpression::Value(_)
         ) =>
         {
             false
         }
-        // A memory read, a snapshot selector, a resource observation, or any
+        // A memory read, a program point selector, a resource observation, or any
         // C fragment richer than a name is conservatively memory-dependent.
-        ContractExpression::QualifiedC { .. }
-        | ContractExpression::ResourceField(_)
-        | ContractExpression::ResourceCount(_)
-        | ContractExpression::ResourceWildcard
-        | ContractExpression::CFragment(_)
-        | ContractExpression::CUnary { .. }
-        | ContractExpression::Field { .. }
-        | ContractExpression::Index(_, _)
-        | ContractExpression::ArrayIndex { .. }
-        | ContractExpression::Old(_)
-        | ContractExpression::At { .. } => true,
-        ContractExpression::AlgebraicConstructor { arguments, .. }
-        | ContractExpression::SequenceLiteral(arguments) => arguments
+        SyntaxTerm::QualifiedC { .. }
+        | SyntaxTerm::ResourceField(_)
+        | SyntaxTerm::ResourceCount(_)
+        | SyntaxTerm::ResourceWildcard
+        | SyntaxTerm::ProgramExpression(_)
+        | SyntaxTerm::CUnary { .. }
+        | SyntaxTerm::MemoryLoad { .. }
+        | SyntaxTerm::Field { .. }
+        | SyntaxTerm::Index(_, _)
+        | SyntaxTerm::ArrayIndex { .. }
+        | SyntaxTerm::Old(_)
+        | SyntaxTerm::Exact(_)
+        | SyntaxTerm::At { .. } => true,
+        SyntaxTerm::AlgebraicConstructor { arguments, .. }
+        | SyntaxTerm::SequenceLiteral(arguments) => arguments
             .iter()
             .any(|argument| contract_expression_reads_memory(argument, callees)),
-        ContractExpression::AlgebraicMatch { scrutinee, arms } => {
+        SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
             contract_expression_reads_memory(scrutinee, callees)
                 || arms
                     .iter()
                     .any(|arm| contract_expression_reads_memory(&arm.body, callees))
         }
-        ContractExpression::SequenceConcat(left, right)
-        | ContractExpression::Add(left, right)
-        | ContractExpression::Subtract(left, right)
-        | ContractExpression::Multiply(left, right)
-        | ContractExpression::Divide(left, right)
-        | ContractExpression::Remainder(left, right)
-        | ContractExpression::ShiftLeft(left, right)
-        | ContractExpression::ShiftRight(left, right)
-        | ContractExpression::BitwiseAnd(left, right)
-        | ContractExpression::BitwiseOr(left, right)
-        | ContractExpression::BitwiseXor(left, right) => {
+        SyntaxTerm::SequenceConcat(left, right)
+        | SyntaxTerm::Add(left, right)
+        | SyntaxTerm::Subtract(left, right)
+        | SyntaxTerm::Multiply(left, right)
+        | SyntaxTerm::Divide(left, right)
+        | SyntaxTerm::Remainder(left, right)
+        | SyntaxTerm::ShiftLeft(left, right)
+        | SyntaxTerm::RustShiftLeft(left, right)
+        | SyntaxTerm::ShiftRight(left, right)
+        | SyntaxTerm::RustShiftRight(left, right)
+        | SyntaxTerm::BitwiseAnd(left, right)
+        | SyntaxTerm::BitwiseOr(left, right)
+        | SyntaxTerm::BitwiseXor(left, right) => {
             contract_expression_reads_memory(left, callees)
                 || contract_expression_reads_memory(right, callees)
         }
-        ContractExpression::Negate(inner) | ContractExpression::BitwiseNot(inner) => {
+        SyntaxTerm::Negate(inner) | SyntaxTerm::BitwiseNot(inner) => {
             contract_expression_reads_memory(inner, callees)
         }
-        ContractExpression::If {
+        SyntaxTerm::If {
             condition,
             then_branch,
             else_branch,
@@ -6112,7 +10797,7 @@ fn contract_expression_reads_memory(
                 || contract_expression_reads_memory(then_branch, callees)
                 || contract_expression_reads_memory(else_branch, callees)
         }
-        ContractExpression::RangeFold {
+        SyntaxTerm::RangeFold {
             start,
             end,
             initial,
@@ -6124,12 +10809,29 @@ fn contract_expression_reads_memory(
                 || contract_expression_reads_memory(initial, callees)
                 || contract_expression_reads_memory(body, callees)
         }
-        ContractExpression::Let { value, body, .. } => {
+        SyntaxTerm::Let { value, body, .. } => {
             contract_expression_reads_memory(value, callees)
                 || contract_expression_reads_memory(body, callees)
         }
-        ContractExpression::Call { name, arguments } => {
-            callees.push(name.clone());
+        SyntaxTerm::MethodCall {
+            receiver,
+            arguments,
+            ..
+        } => {
+            contract_expression_reads_memory(receiver, callees)
+                || arguments
+                    .iter()
+                    .any(|argument| contract_expression_reads_memory(argument, callees))
+        }
+        SyntaxTerm::Call { name, arguments } => {
+            // Numeric conversions and exact integer operations are pure;
+            // any memory read remains visible in their explicit arguments.
+            if !integer_conversions::is_integer_conversion(name)
+                && !integer_truncation::is_integer_truncation(name)
+                && name != "to_nat"
+            {
+                callees.push(name.clone());
+            }
             arguments
                 .iter()
                 .any(|argument| contract_expression_reads_memory(argument, callees))
@@ -6138,39 +10840,45 @@ fn contract_expression_reads_memory(
 }
 
 fn click_proposition_reads_memory(
-    proposition: &ClickProposition,
+    proposition: &SyntaxProposition,
     callees: &mut Vec<String>,
 ) -> bool {
     match proposition {
-        ClickProposition::Comparison { left, right, .. } => {
+        SyntaxProposition::Value(expression) => {
+            contract_expression_reads_memory(expression, callees)
+        }
+        SyntaxProposition::Comparison { left, right, .. } => {
             contract_expression_reads_memory(left, callees)
                 || contract_expression_reads_memory(right, callees)
         }
-        ClickProposition::FloatClassification { expression, .. }
-        | ClickProposition::Defined { expression } => {
-            contract_expression_reads_memory(expression, callees)
-        }
-        // Resource separation, containment, loadability, snapshots, and
+        SyntaxProposition::FloatClassification { expression, .. }
+        | SyntaxProposition::Defined { expression }
+        | SyntaxProposition::IsA {
+            pointer: expression,
+            ..
+        } => contract_expression_reads_memory(expression, callees),
+        // Resource separation, containment, loadability, states, and
         // predicates all observe the C state.
-        ClickProposition::Separate { .. }
-        | ClickProposition::Contains { .. }
-        | ClickProposition::Loadable { .. }
-        | ClickProposition::At { .. }
-        | ClickProposition::PredicateCall { .. } => true,
-        ClickProposition::And(left, right)
-        | ClickProposition::Or(left, right)
-        | ClickProposition::Implies(left, right) => {
+        SyntaxProposition::Separate { .. }
+        | SyntaxProposition::ResourceViewable { .. }
+        | SyntaxProposition::Contains { .. }
+        | SyntaxProposition::Loadable { .. }
+        | SyntaxProposition::At { .. }
+        | SyntaxProposition::PredicateCall { .. } => true,
+        SyntaxProposition::And(left, right)
+        | SyntaxProposition::Or(left, right)
+        | SyntaxProposition::Implies(left, right) => {
             click_proposition_reads_memory(left, callees)
                 || click_proposition_reads_memory(right, callees)
         }
-        ClickProposition::Not(inner) => click_proposition_reads_memory(inner, callees),
-        ClickProposition::ForAll { body, .. } | ClickProposition::Exists { body, .. } => {
+        SyntaxProposition::Not(inner) => click_proposition_reads_memory(inner, callees),
+        SyntaxProposition::ForAll { body, .. } | SyntaxProposition::Exists { body, .. } => {
             click_proposition_reads_memory(body, callees)
         }
-        ClickProposition::RangeAll {
+        SyntaxProposition::RangeAll {
             start, end, body, ..
         }
-        | ClickProposition::RangeAny {
+        | SyntaxProposition::RangeAny {
             start, end, body, ..
         } => {
             contract_expression_reads_memory(start, callees)
@@ -6180,14 +10888,30 @@ fn click_proposition_reads_memory(
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub(super) struct ResourceEnvironment {
     definitions: BTreeMap<String, ResourceDefinition>,
+    iterated_projections:
+        std::sync::Arc<BTreeMap<String, std::sync::Arc<crate::kernel::IteratedProjection>>>,
+    fold_sources: std::sync::Arc<std::sync::OnceLock<BTreeMap<String, ResourceFoldSource>>>,
     /// C layouts are file-local, but resource bodies are shared by every
     /// function in that file. Retain them so struct-pointer arithmetic in a
     /// composite body keeps its physical element width.
-    struct_layouts: BTreeMap<String, syntax::C0StructLayout>,
+    struct_layouts: BTreeMap<String, crate::languages::interface::RecordLayout>,
 }
+
+#[derive(Debug)]
+struct ResourceFoldSource {
+    body: CompositeResourceBody,
+    arms: BTreeMap<String, (Vec<(String, ClickType)>, CompositeResourceBody)>,
+}
+
+impl PartialEq for ResourceEnvironment {
+    fn eq(&self, other: &Self) -> bool {
+        self.definitions == other.definitions && self.struct_layouts == other.struct_layouts
+    }
+}
+impl Eq for ResourceEnvironment {}
 
 impl ResourceEnvironment {
     fn new(definitions: &[ResourceDefinition]) -> Self {
@@ -6196,9 +10920,35 @@ impl ResourceEnvironment {
 
     fn with_struct_layouts(
         definitions: &[ResourceDefinition],
-        struct_layouts: &BTreeMap<String, syntax::C0StructLayout>,
+        struct_layouts: &BTreeMap<String, crate::languages::interface::RecordLayout>,
     ) -> Self {
         Self {
+            fold_sources: Default::default(),
+            iterated_projections: std::sync::Arc::new(
+                definitions
+                    .iter()
+                    .filter_map(|definition| {
+                        let body = definition.composite_body()?;
+                        let clause = body.contains().iter().find_map(|clause| match clause {
+                            ResourceClause::Iterated(clause) => Some(clause),
+                            _ => None,
+                        })?;
+                        let spec = lowering::iterated_clause_to_spec(clause).ok()?;
+                        let parameters = definition
+                            .parameters()
+                            .iter()
+                            .map(FunctionParameter::binding_name)
+                            .collect();
+                        Some((
+                            definition.name().to_string(),
+                            std::sync::Arc::new(crate::kernel::IteratedProjection {
+                                spec,
+                                parameters,
+                            }),
+                        ))
+                    })
+                    .collect(),
+            ),
             definitions: definitions
                 .iter()
                 .map(|definition| (definition.name().to_string(), definition.clone()))
@@ -6211,7 +10961,14 @@ impl ResourceEnvironment {
         self.definitions.get(name)
     }
 
-    fn struct_layouts(&self) -> &BTreeMap<String, syntax::C0StructLayout> {
+    fn fold_source(&self, name: &str) -> Result<&ResourceFoldSource, ClickError> {
+        self.fold_sources
+            .get()
+            .and_then(|sources| sources.get(name))
+            .ok_or_else(|| ClickError::new("resource fold source metadata was not prepared"))
+    }
+
+    fn struct_layouts(&self) -> &BTreeMap<String, crate::languages::interface::RecordLayout> {
         &self.struct_layouts
     }
 }
@@ -6226,18 +10983,21 @@ struct TheoremEnvironment {
     /// The name index of the library selection `standard_library` is a
     /// prefix of.
     standard_library_index: &'static BTreeMap<String, usize>,
+    standard_library_conclusions: &'static planning::theorems::TheoremConclusionIndex,
+    discovery_library_end: usize,
+    definition_conclusions: planning::theorems::TheoremConclusionIndex,
     /// Theorems declared after `standard_library`, by identity. The parser
     /// resolved every citation to one: a library theorem's is qualified, so
     /// no file theorem shares it, and a file refuses a duplicate theorem.
     definitions: BTreeMap<String, TheoremDefinition>,
-    verified_generic_instances: RefCell<BTreeSet<String>>,
-    active_generic_instances: RefCell<BTreeSet<String>>,
 }
 
 impl TheoremEnvironment {
     fn new<'a>(definitions: impl IntoIterator<Item = &'a TheoremDefinition>) -> Self {
         static NO_LIBRARY: BTreeMap<String, usize> = BTreeMap::new();
-        Self::with_library_prefix(&[], &NO_LIBRARY, definitions)
+        static NO_CONCLUSIONS: std::sync::LazyLock<planning::theorems::TheoremConclusionIndex> =
+            std::sync::LazyLock::new(Default::default);
+        Self::with_library_prefix(&[], &NO_LIBRARY, &NO_CONCLUSIONS, definitions)
     }
 
     /// The whole Click library followed by `definitions`. Built-in tactics
@@ -6249,8 +11009,22 @@ impl TheoremEnvironment {
         Ok(Self::with_library_prefix(
             library.theorem_definitions(),
             library.theorem_index(),
+            library.theorem_conclusions(),
             definitions,
         ))
+    }
+
+    /// Discovery selects laws visible in the source, so expansion can cite
+    /// them without adding library imports.
+    fn with_discovery_library(mut self, file: &ClickFile) -> Result<Self, ClickError> {
+        let library = validation::file_library(file)?;
+        self.standard_library_conclusions = library.theorem_conclusions();
+        self.discovery_library_end = library.theorem_definitions().partition_point(|theorem| {
+            self.standard_library_index
+                .get(theorem.name())
+                .is_some_and(|ordinal| *ordinal < self.standard_library.len())
+        });
+        Ok(self)
     }
 
     /// The theorems of the whole Click library before position `end`,
@@ -6263,6 +11037,7 @@ impl TheoremEnvironment {
         Ok(Self::with_library_prefix(
             &library.theorem_definitions()[..end],
             library.theorem_index(),
+            library.theorem_conclusions(),
             definitions,
         ))
     }
@@ -6272,23 +11047,21 @@ impl TheoremEnvironment {
     fn with_library_prefix<'a>(
         standard_library: &'static [TheoremDefinition],
         standard_library_index: &'static BTreeMap<String, usize>,
+        standard_library_conclusions: &'static planning::theorems::TheoremConclusionIndex,
         definitions: impl IntoIterator<Item = &'a TheoremDefinition>,
     ) -> Self {
-        Self {
+        let mut environment = Self {
             standard_library,
             standard_library_index,
-            definitions: definitions
-                .into_iter()
-                .map(|definition| {
-                    (
-                        definition.name().to_string(),
-                        clone_theorem_definition_iteratively(definition),
-                    )
-                })
-                .collect(),
-            verified_generic_instances: RefCell::new(BTreeSet::new()),
-            active_generic_instances: RefCell::new(BTreeSet::new()),
+            standard_library_conclusions,
+            discovery_library_end: standard_library.len(),
+            definition_conclusions: Default::default(),
+            definitions: BTreeMap::new(),
+        };
+        for definition in definitions {
+            environment.insert(clone_theorem_definition_iteratively(definition));
         }
+        environment
     }
 
     fn get(&self, name: &str) -> Option<&TheoremDefinition> {
@@ -6299,33 +11072,28 @@ impl TheoremEnvironment {
         })
     }
 
+    fn conclusion_candidates<'a>(
+        &'a self,
+        goal: &SyntaxProposition,
+    ) -> impl Iterator<Item = &'a planning::theorems::TheoremCandidate> {
+        self.definition_conclusions
+            .candidates(goal, usize::MAX)
+            .chain(
+                self.standard_library_conclusions
+                    .candidates(goal, self.discovery_library_end),
+            )
+    }
+
     fn insert(&mut self, definition: TheoremDefinition) {
+        self.definition_conclusions
+            .insert(&definition, self.definitions.len());
         self.definitions
             .insert(definition.name().to_string(), definition);
     }
-
-    fn generic_instance_is_verified(&self, name: &str) -> bool {
-        self.verified_generic_instances.borrow().contains(name)
-    }
-
-    fn begin_generic_instance_verification(&self, name: &str) -> bool {
-        self.active_generic_instances
-            .borrow_mut()
-            .insert(name.to_string())
-    }
-
-    fn finish_generic_instance_verification(&self, name: &str, verified: bool) {
-        self.active_generic_instances.borrow_mut().remove(name);
-        if verified {
-            self.verified_generic_instances
-                .borrow_mut()
-                .insert(name.to_string());
-        }
-    }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct VerifiedCTheorem {
+#[derive(Clone, Eq, PartialEq)]
+pub struct VerifiedProgramTheorem {
     pub source_path: String,
     /// Fixed-size identity of all selected compiler imports on which this
     /// theorem depends, when verification used the prepared-import route.
@@ -6334,13 +11102,13 @@ pub struct VerifiedCTheorem {
     /// and resource semantics under which this theorem was checked. `None`
     /// denotes a theorem assembled by a legacy internal path that has not yet
     /// crossed the shared verification boundary.
-    pub artifact_identity: Option<verification::CProofArtifactIdentity>,
+    pub artifact_identity: Option<verification::ProofArtifactIdentity>,
     /// The C implementation target this theorem was checked under. Set when
     /// the artifact crosses the shared verification boundary; a legacy
     /// internal path leaves the default target in place.
     pub target: crate::languages::c::target::CTarget,
     /// The CLI proof boundary under which this artifact was produced.
-    pub selection: Option<CProofSelection>,
+    pub selection: Option<ProofSelection>,
     /// Shared by every theorem one proof issued, like `proof_tactics`: the
     /// block carries the whole grouped proof, and a proof issues a theorem
     /// per path and claim.
@@ -6351,34 +11119,72 @@ pub struct VerifiedCTheorem {
     pub proof_tactics: Option<std::sync::Arc<[ProofTactic]>>,
     pub expanded_proof: Option<ProofCertificate>,
     pub expansion_blocker: Option<String>,
-    pub specification: CFunctionSpecification,
+    pub specification: FunctionSpecification,
     pub theorem: Theorem,
     pub concrete_loop_execution: bool,
     /// Shared by every theorem one proof issued: a grouped proof issues one
     /// theorem per path and claim over the same checked execution, so the
     /// `Arc` both avoids a per-theorem copy of every path and gives
     /// finalization an exact identity to visit that execution once.
-    pub(crate) checked_execution: std::sync::Arc<CCheckedFunctionExecution>,
+    pub(crate) checked_execution: std::sync::Arc<CheckedFunctionExecution>,
     /// Exact proposition authority issued by the completed kernel proof and
     /// bound to this theorem's function path. Resource and effect claims keep
     /// their dedicated finalization checks instead.
-    pub(crate) checked_proposition: Option<CCheckedFunctionProposition>,
+    pub(crate) checked_proposition: Option<CheckedFunctionProposition>,
     pub(crate) frontier_loop_clauses: std::sync::Arc<[StructuralClause]>,
-    pub(crate) frontier_loop_rules: std::sync::Arc<[CVerifiedLoopRule]>,
+    pub(crate) frontier_loop_rules: std::sync::Arc<[VerifiedLoopRule]>,
     /// The entry the proof that issued this theorem was built from, shared
     /// by every theorem of that proof.
     pub(in crate::surface) entry_context: Option<std::sync::Arc<proof::ProofEntryContext>>,
+    /// The checked function's source layout, which spells the certificate's
+    /// step results when it is rendered after checking.
+    pub(in crate::surface) source_layout: TheoremSourceLayout,
+}
+
+/// The source layout a verified theorem's certificate is spelled by. It is
+/// presentation, not what the theorem states, so it never makes two
+/// theorems unequal.
+#[derive(Clone, Default)]
+pub(in crate::surface) struct TheoremSourceLayout(
+    pub(in crate::surface) Option<lowering::SourceExecutionLayout>,
+);
+
+impl PartialEq for TheoremSourceLayout {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for TheoremSourceLayout {}
+
+// Retained executions and proof states share large graphs. Formatting a
+// verification result (notably unwrap_err's unexpected-success panic) must
+// identify the artifact without recursively dumping those graphs.
+impl fmt::Debug for VerifiedProgramTheorem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let claim = match &self.claim {
+            VerifiedClaim::Ensure { index, .. } => ("ensures", *index),
+            VerifiedClaim::ExceptionalEnsure { index, .. } => ("exceptional ensures", *index),
+        };
+        f.debug_struct("VerifiedProgramTheorem")
+            .field("source_path", &self.source_path)
+            .field("function", &self.function_block.signature().name())
+            .field("claim", &claim)
+            .field("proof_kind", &self.proof_kind)
+            .field("target", &self.target)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CProofSelection {
+pub struct ProofSelection {
     pub entry_module: Option<String>,
     pub selected_proofs: Vec<String>,
     pub assumed_theorems: Vec<String>,
     pub assumed_functions: Vec<String>,
     /// Explicit runtime specifications on which this conditional artifact depends.
     pub runtime_assumptions: Vec<String>,
-    /// Checked provenance, canonical types, and specification identity for
+    /// Checked origin, canonical types, and specification identity for
     /// the selected modeled pthread projection, when present.
     pub modeled_pthread_binding: Option<crate::languages::c::thread_runtime::ModeledPthreadBinding>,
 }
@@ -6390,9 +11196,10 @@ pub struct VerifiedPureTheorem {
     pub ensure_clause: EnsureClause,
     pub proof_kind: ProofKind,
     pub proof: Option<ProofCertificate>,
+    contract_value_parameters: Option<std::sync::Arc<ContractValueParameters>>,
     pub requires: Vec<Proposition>,
     pub conclusion: Proposition,
-    pub(crate) kernel_authority: Option<CVerifiedPureTheorem>,
+    pub(crate) kernel_authority: Option<KernelVerifiedPureTheorem>,
     /// Retained source-proof evidence. Kernel axioms and execution/refinement
     /// rules retain their authority through their dedicated checker instead.
     pub(crate) checked_completion: Option<TheoremProofCompletion>,
@@ -6401,10 +11208,6 @@ pub struct VerifiedPureTheorem {
 #[derive(Clone)]
 pub(crate) enum TheoremProofCompletion {
     Proposition(crate::kernel::proof::CheckedProposition),
-    /// Constructor coverage/descent is checked by the structural rule. Each
-    /// arm retains its exact local completion; this grants no new binder sort
-    /// to the whole-contract theorem authority.
-    StructuralInduction(Vec<crate::kernel::proof::CheckedProposition>),
 }
 
 impl std::fmt::Debug for TheoremProofCompletion {
@@ -6414,16 +11217,12 @@ impl std::fmt::Debug for TheoremProofCompletion {
                 .debug_struct("PropositionCompletion")
                 .field("closed_without_assumptions", &completion.is_closed())
                 .finish(),
-            Self::StructuralInduction(arms) => f
-                .debug_struct("StructuralInductionCompletion")
-                .field("checked_arms", &arms.len())
-                .finish(),
         }
     }
 }
 
 // Public theorem equality compares the declaration and its checked
-// presentation, as before. Opaque retained proof handles are provenance,
+// presentation, as before. Opaque retained proof handles are evidence,
 // not a new structural equality or cache key for the verifier.
 impl PartialEq for VerifiedPureTheorem {
     fn eq(&self, other: &Self) -> bool {
@@ -6449,16 +11248,86 @@ pub enum VerifiedClaim {
 pub enum ProofKind {
     Axiom,
     Pure,
-    Simp,
+    Solve,
     TacticScript,
     LoopVerification,
+}
+
+/// The captured names a report is rendered with, entered until it drops.
+struct ReportScope {
+    _model_accessors: Option<diagnostics::ModelAccessorScope>,
+    _c_library_pointers: Option<proof_diagnostics::render::CLibraryPointerNames>,
+    _contract_value_parameters: Option<printing::ContractValueParameterScope>,
+    _context: Option<ReportRenderContextScope>,
+}
+
+/// What an error's lazily rendered report reads from its thread beyond the
+/// error itself: the kernel tables of its session, and the naming of the
+/// function that was checked. Taken once, where the error leaves a
+/// verification entry point, and installed as the only such state while the
+/// report renders, so the report is the same on any thread and after any
+/// later verification.
+#[derive(Clone)]
+pub(crate) struct ReportRenderContext {
+    kernel: crate::kernel::ReportSessionTables,
+    naming: proof_diagnostics::render::CapturedAmbientNaming,
+    objects: diagnostics::CapturedObjectFields,
+    rust: diagnostics::CapturedRustSpelling,
+    struct_values: struct_values::CapturedStructValues,
+}
+
+impl ReportRenderContext {
+    fn capture() -> Self {
+        Self {
+            kernel: crate::kernel::ReportSessionTables::capture(),
+            naming: proof_diagnostics::render::CapturedAmbientNaming::capture(),
+            objects: diagnostics::CapturedObjectFields::capture(),
+            rust: diagnostics::CapturedRustSpelling::capture(),
+            struct_values: struct_values::CapturedStructValues::capture(),
+        }
+    }
+
+    /// Makes this the context in force and returns the one it replaced.
+    fn install(self) -> Self {
+        Self {
+            kernel: self.kernel.install(),
+            naming: self.naming.install(),
+            objects: self.objects.install(),
+            rust: self.rust.install(),
+            struct_values: self.struct_values.install(),
+        }
+    }
+}
+
+impl std::fmt::Debug for ReportRenderContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ReportRenderContext")
+    }
+}
+
+/// Restores the context a report's own replaced.
+struct ReportRenderContextScope(Option<ReportRenderContext>);
+
+impl Drop for ReportRenderContextScope {
+    fn drop(&mut self) {
+        if let Some(previous) = self.0.take() {
+            previous.install();
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 struct ReportDetail {
     /// The prepared program's accessor spellings, retained for lazy reports.
     model_accessors: Option<diagnostics::CapturedModelAccessors>,
+    /// The library values' names, such as `stdout`, retained for lazy reports.
+    c_library_pointers: Option<proof_diagnostics::render::CapturedCLibraryPointers>,
+    /// The named contracts' value parameters, retained for lazy reports.
+    contract_value_parameters: Option<std::sync::Arc<ContractValueParameters>>,
+    implicit_step: Option<&'static str>,
     missing_tactic_requirement: Option<String>,
+    /// Instantiated declared theorem prerequisite, for discovery diagnostics only.
+    missing_theorem_requirement: Option<String>,
     /// The Click declaration (a function block, named contract or theorem)
     /// this failure is about, when no C statement has run and no tactic has
     /// been checked: a contract that could not be set up at entry, or an
@@ -6468,48 +11337,53 @@ struct ReportDetail {
     /// site of its own arose: its claim and source occurrence.
     source_tactic: Option<(String, Vec<usize>)>,
     /// The resource fact a refused C operation needed and the state did not
-    /// hold. Planning input, like an unresolved requirement: `auto` opens the
+    /// hold. Planning input, like an unresolved requirement: execution search opens the
     /// one folded resource whose body holds it (design/proof-reuse.md R4).
-    missing_resource: Option<crate::kernel::CResourceFact>,
+    missing_resource: Option<crate::kernel::ResourceFact>,
     /// The proposition a refused C operation needed, for the report's
     /// `goal:` line when no unresolved requirement carries it. Diagnostics
     /// only: no planner reads it.
     goal: Option<Proposition>,
-    /// The labels a refusal that prints its own legend numbered it with, so
-    /// a trace of the same failure names the same snapshots and values the
-    /// same way instead of numbering them afresh.
-    labels: Option<ReportLabels>,
+    /// A written goal whose lowering had not completed when search stopped.
+    written_goal: Option<String>,
+    /// Whether a write and a live view concretely overlap, when reporting a write prerequisite.
+    live_view_write_overlap: Option<bool>,
+    /// The step a proof search planned that the checker refused, as
+    /// `click expand` writes it.
+    planned_step: Option<proof::PlannedStep>,
+    /// The refused operation has several checked successors. A linear step
+    /// reports the split so a planner can route the proof at this frontier.
+    path_case_split: Option<PathCaseSplit>,
+    timing_tactic: Option<TimingTacticContext>,
+    /// A selected source location names no proof: a mistake in the
+    /// command, not a verifier failure.
+    location_selection: bool,
 }
 
 impl ReportDetail {
-    fn capture_model_accessors() -> Option<std::sync::Arc<Self>> {
-        diagnostics::CapturedModelAccessors::capture().map(|model_accessors| {
+    fn capture() -> Option<std::sync::Arc<Self>> {
+        let model_accessors = diagnostics::CapturedModelAccessors::capture();
+        let c_library_pointers = proof_diagnostics::render::CapturedCLibraryPointers::capture();
+        let contract_value_parameters = printing::contract_value_parameters_in_scope();
+        let implicit_step = proof_trace::implicit_step();
+        let timing_tactic = current_timing_tactic();
+        (model_accessors.is_some()
+            || c_library_pointers.is_some()
+            || contract_value_parameters.is_some()
+            || implicit_step.is_some()
+            || timing_tactic.is_some())
+        .then(|| {
             std::sync::Arc::new(Self {
-                model_accessors: Some(model_accessors),
+                model_accessors,
+                c_library_pointers,
+                contract_value_parameters,
+                implicit_step,
+                timing_tactic,
                 ..Self::default()
             })
         })
     }
 }
-
-/// A refusal's own snapshot and value labels. Diagnostics only: two errors
-/// are not told apart by them.
-#[derive(Clone)]
-struct ReportLabels(std::sync::Arc<proof_diagnostics::render::SnapshotLabels>);
-
-impl std::fmt::Debug for ReportLabels {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("ReportLabels")
-    }
-}
-
-impl PartialEq for ReportLabels {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-
-impl Eq for ReportLabels {}
 
 /// What the verifier is working on, for locating a failure that carries no
 /// site of its own. This is diagnostics only: nothing reads it to decide a
@@ -6527,6 +11401,11 @@ thread_local! {
 
 /// Starts verifying the Click declaration `name`; no tactic of it has been
 /// addressed yet.
+/// The declaration whose proof is being checked, if any.
+pub(in crate::surface) fn ambient_declaration() -> Option<String> {
+    AMBIENT_PROOF_SOURCE.with(|ambient| ambient.borrow().declaration.clone())
+}
+
 pub(crate) fn enter_ambient_declaration(name: &str) {
     proof_diagnostics::render::clear_ambient_naming();
     diagnostics::enter_rust_spelling(None);
@@ -6553,6 +11432,13 @@ pub(crate) fn note_ambient_source_tactic(claim_label: &str, source_index: usize)
     });
 }
 
+/// Records that a generated step with no written tactic, such as the
+/// implicit tail, is being checked: a failure there must not name the
+/// written tactic checked before it, which may lie on another path.
+pub(crate) fn clear_ambient_source_tactic() {
+    AMBIENT_PROOF_SOURCE.with(|ambient| ambient.borrow_mut().tactic = None);
+}
+
 pub(crate) fn clear_ambient_proof_source() {
     proof_diagnostics::render::clear_ambient_naming();
     AMBIENT_PROOF_SOURCE.with(|ambient| *ambient.borrow_mut() = AmbientProofSource::default());
@@ -6564,31 +11450,33 @@ pub struct ClickError {
     rendered: std::sync::OnceLock<Box<str>>,
     kind: ClickErrorKind,
     failed_tactic: Option<&'static str>,
+    proof_refusal: Option<ProofRefusal>,
+    verification_stop: Option<instrumentation::VerificationStop>,
     diagnostic: Option<std::sync::Arc<proof_diagnostics::ProofFailureDiagnostic>>,
     search_failures: Option<std::sync::Arc<Vec<proof_diagnostics::ProofSearchFailure>>>,
     unresolved_requirement: Option<std::sync::Arc<UnresolvedRequirement>>,
     /// Report detail few errors carry, shared behind one pointer so the
     /// error stays small enough to return by value.
     report_detail: Option<std::sync::Arc<ReportDetail>>,
-    /// The refused statement or condition has several checked successors
-    /// that are cases told apart by their path facts. A simple tactic does
-    /// not split on them; a planner that can split may take over.
-    /// Inside, the source condition a proof-level case split separates
-    /// those cases on first, when one has a Click spelling.
-    path_case_split: Option<std::sync::Arc<PathCaseSplit>>,
-    timing_tactic: Option<Box<TimingTacticContext>>,
+    /// The thread state this error's lazily rendered report reads, taken
+    /// where the error leaves a verification entry point.
+    report_context: Option<std::sync::Arc<ReportRenderContext>>,
 }
 
-/// How a proof-level split separates a refusal's path cases.
+const _: () = assert!(std::mem::size_of::<ClickError>() < 128);
+
+/// How to split the checked successors of an operation that refused a linear step.
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum PathCaseSplit {
     /// No split has a Click spelling.
     Unspelled,
     /// A proof `if` on this source condition, first.
-    Condition(ClickProposition),
+    Condition(SyntaxProposition),
     /// A proof `match` on an enum value, one arm per variant, as a Rust
     /// `match` of a value whose variant is not yet known needs.
     Match(ProofMatch),
+    /// The checked next call has one returned and one threw successor.
+    CallOutcomes,
 }
 
 /// The cause of a refused input or checked proof operation. `Proof` means
@@ -6596,22 +11484,97 @@ enum PathCaseSplit {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ClickErrorKind {
     Syntax,
-    Limit,
+    WorkLimitReached,
+    TimedOut,
     Type,
     Proof,
+    Unsupported,
     Internal,
 }
 
-impl ClickErrorKind {
-    fn label(self) -> &'static str {
+/// The reason a proof operation was refused, when the verifier can classify it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProofRefusal {
+    Tactic,
+    UnsuccessfulSearch,
+    ImplicitStatementSearch,
+    IncompleteProof,
+    Contract,
+}
+
+/// A concrete failure outcome reported by verification.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum VerificationOutcome {
+    SyntaxError,
+    TypeError,
+    TacticError,
+    UnsuccessfulSearch,
+    IncompleteProof,
+    ContractError,
+    Unsupported,
+    InternalError,
+    WorkLimitReached,
+    TimedOut,
+}
+
+impl VerificationOutcome {
+    pub const ALL: [Self; 10] = [
+        Self::SyntaxError,
+        Self::TypeError,
+        Self::TacticError,
+        Self::UnsuccessfulSearch,
+        Self::IncompleteProof,
+        Self::ContractError,
+        Self::Unsupported,
+        Self::InternalError,
+        Self::WorkLimitReached,
+        Self::TimedOut,
+    ];
+
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Syntax => "syntax error",
-            Self::Limit => "limit error",
-            Self::Type => "type error",
-            Self::Proof => "proof error",
-            Self::Internal => "internal error",
+            Self::SyntaxError => "syntax error",
+            Self::TypeError => "type error",
+            Self::TacticError => "tactic error",
+            Self::UnsuccessfulSearch => "unsuccessful search",
+            Self::IncompleteProof => "incomplete proof",
+            Self::ContractError => "contract error",
+            Self::Unsupported => "unsupported",
+            Self::InternalError => "internal error",
+            Self::WorkLimitReached => "work limit reached",
+            Self::TimedOut => "timed out",
         }
     }
+}
+
+/// A diagnostic classified before terminal rendering starts.
+pub struct VerificationDiagnostic<'a> {
+    error: &'a ClickError,
+    outcome: VerificationOutcome,
+    missing_classification: bool,
+}
+
+impl<'a> VerificationDiagnostic<'a> {
+    pub fn error(&self) -> &'a ClickError {
+        self.error
+    }
+
+    pub fn outcome(&self) -> VerificationOutcome {
+        self.outcome
+    }
+
+    pub fn concise_report_parts(&self) -> (String, Vec<String>) {
+        self.error
+            .render_concise_parts(self.outcome, self.missing_classification)
+    }
+}
+
+/// The authored requirement and argument bindings behind a prepared theorem premise.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::surface) struct TheoremRequirementSource {
+    index: usize,
+    clause: SyntaxProposition,
+    bindings: std::sync::Arc<[(String, SyntaxTerm)]>,
 }
 
 /// A required kernel verification condition that a checked execution step
@@ -6629,11 +11592,14 @@ pub(in crate::surface) struct UnresolvedRequirement {
     /// For the truthiness obligation an `assert` leaves on its false path
     /// (`0 == 1`, which holds only where that path is unreachable), the
     /// asserted condition: what a proof at the step's pre-state shows.
-    pub(in crate::surface) assertion_condition: Option<crate::kernel::CExpression>,
+    pub(in crate::surface) assertion_condition: Option<crate::kernel::ProgramExpression>,
+    pub(in crate::surface) theorem_source: Option<std::sync::Arc<TheoremRequirementSource>>,
+    /// The defined successor of a C operation supplied this safety goal.
+    pub(in crate::surface) statement_safety: bool,
     /// The Surface spelling the tactic that owes this requirement gave it
     /// where it created it, such as a `fold` body fact with the resource's
     /// arguments substituted. Proofs state the requirement this way.
-    pub(in crate::surface) surface: Option<ClickProposition>,
+    pub(in crate::surface) surface: Option<SyntaxProposition>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -6670,16 +11636,16 @@ fn current_timing_tactic() -> Option<TimingTacticContext> {
 }
 
 #[derive(Clone)]
-pub struct C0VerificationSession {
+pub struct ProgramVerificationSession {
     c_sources: Vec<(String, String)>,
     click_project: Option<ClickProject>,
     pub(crate) prepared_imports: Option<Vec<crate::languages::c::compiler_import::PreparedCImport>>,
     pub(crate) prepared_program_import: Option<crate::languages::PreparedProgram>,
     baseline_file: ClickFile,
-    verified_function_environment: CExecutionEnvironment,
-    environment_identity: verification::CProofArtifactIdentity,
+    verified_function_environment: ExecutionEnvironment,
+    environment_identity: verification::ProofArtifactIdentity,
     /// The kernel generation `verified_function_environment` was built
-    /// under. Its snapshots live in this thread's kernel tables, which the
+    /// under. Its states live in this thread's kernel tables, which the
     /// next fresh verification on the thread replaces.
     kernel_generation: u64,
     /// The kernel tables as they stood once that environment was built. Each
@@ -6724,11 +11690,6 @@ impl ClickFile {
     /// The declared C implementation target, if this file selects one.
     pub fn declared_c_target(&self) -> Option<crate::languages::c::target::CTarget> {
         self.c_target
-    }
-
-    /// Whether this file's specification arithmetic is over `Integer`.
-    pub fn integer_arithmetic(&self) -> bool {
-        self.integer_arithmetic
     }
 
     /// The C implementation target this file's sources are preprocessed and
@@ -6780,32 +11741,27 @@ impl ClickFile {
 
     fn function_is_selected(&self, name: &str) -> bool {
         self.entry_module.as_ref().is_none_or(|entry| {
-            self.declaration_owner(&DeclarationIdentity::CFunction(name.to_string()))
+            self.declaration_owner(&DeclarationIdentity::ProgramFunction(name.to_string()))
                 .or_else(|| self.declaration_owner(&DeclarationIdentity::Tactic(name.to_string())))
                 == Some(entry.as_str())
         })
     }
 
-    fn theorem_is_selected(&self, name: &str) -> bool {
+    fn theorem_is_selected(&self, theorem: &TheoremDefinition) -> bool {
+        if theorem.is_interface_export() {
+            return false;
+        }
         match &self.entry_module {
             None => true,
             Some(entry) => {
-                self.declaration_owner(&DeclarationIdentity::Theorem(name.to_string()))
+                self.declaration_owner(&DeclarationIdentity::Theorem(theorem.name().to_owned()))
                     == Some(entry.as_str())
             }
         }
     }
 }
 
-impl ImportDeclaration {
-    pub fn path(&self) -> &str {
-        &self.path
-    }
-
-    pub fn position(&self) -> &crate::source::SourcePosition {
-        &self.position
-    }
-}
+impl ImportDeclaration {}
 
 impl AlgebraicTypeDefinition {
     pub fn name(&self) -> &str {
@@ -6818,6 +11774,15 @@ impl AlgebraicTypeDefinition {
 
     pub fn variants(&self) -> &[AlgebraicVariantDefinition] {
         &self.variants
+    }
+
+    pub fn is_primitive(&self) -> bool {
+        self.primitive
+    }
+
+    /// The field names of a struct's value type, when this is one.
+    pub(in crate::surface) fn struct_value(&self) -> Option<&struct_values::StructValue> {
+        self.struct_value.as_ref()
     }
 }
 
@@ -6844,7 +11809,7 @@ impl PredicateDefinition {
         &self.type_parameters
     }
 
-    pub fn body(&self) -> &ClickProposition {
+    pub fn body(&self) -> &SyntaxProposition {
         &self.body
     }
 }
@@ -6870,12 +11835,14 @@ impl ClickFunctionDefinition {
         self.return_object_class.as_ref()
     }
 
-    pub fn decreases(&self) -> Option<&ContractExpression> {
+    pub fn decreases(&self) -> Option<&SyntaxTerm> {
         self.decreases.as_ref()
     }
 
-    pub fn body(&self) -> &ContractExpression {
-        &self.body
+    /// The definition, or `None` for a library primitive operation, which
+    /// nothing unfolds or evaluates.
+    pub fn body(&self) -> Option<&SyntaxTerm> {
+        self.body.as_ref()
     }
 }
 
@@ -6900,6 +11867,13 @@ impl ResourceDefinition {
         self.fields().is_empty()
     }
 
+    pub(crate) fn supports_named_instances(&self) -> bool {
+        !self.is_fieldless()
+            || self
+                .composite_body()
+                .is_some_and(|body| !body.witnesses().is_empty())
+    }
+
     pub fn is_authorized(&self) -> bool {
         self.authorized
     }
@@ -6922,6 +11896,14 @@ impl ResourceDefinition {
 }
 
 impl CompositeResourceBody {
+    fn names_plain_scalar_body_at_entry(&self) -> bool {
+        self.fields.is_empty()
+            && self.facts().is_empty()
+            && self.condition().is_none()
+            && self.matched.is_none()
+            && matches!(self.contains(), [ResourceClause::OwnMemory(_)])
+    }
+
     /// The named child slots of this body, its unmatched part and every
     /// match arm, each with the resource it owns, or `None` when two arms
     /// give one slot name different resources. A child may name another
@@ -6991,7 +11973,7 @@ impl CompositeResourceBody {
         slots
     }
 
-    pub fn condition(&self) -> Option<&ClickProposition> {
+    pub fn condition(&self) -> Option<&SyntaxProposition> {
         self.condition.as_ref()
     }
 
@@ -6999,7 +11981,7 @@ impl CompositeResourceBody {
         &self.contains
     }
 
-    pub fn facts(&self) -> &[ClickProposition] {
+    pub fn facts(&self) -> &[SyntaxProposition] {
         &self.facts
     }
 
@@ -7009,6 +11991,16 @@ impl CompositeResourceBody {
 }
 
 impl TheoremDefinition {
+    /// Whether this is a Click library `axiom`, trusted without proof.
+    pub fn is_axiom(&self) -> bool {
+        self.kind == TheoremKind::Axiom
+    }
+
+    /// Whether this statement is assumed through a library interface.
+    pub fn is_interface_export(&self) -> bool {
+        self.kind == TheoremKind::InterfaceExport
+    }
+
     /// Where the parser read this theorem's clauses.
     pub(in crate::surface) fn parsed_body(&self) -> &parser::DeclarationBody {
         &self.body
@@ -7034,19 +12026,18 @@ impl TheoremDefinition {
         &self.ensures
     }
 
-    /// The label of ensure `index`: `T.name` when the author named it,
-    /// otherwise its clause kind and position among the theorem's clauses
-    /// of that kind, `T.ensures_0` or `T.owns_0`.
-    pub fn ensure_claim_label(&self, index: usize) -> String {
-        let id = self
-            .ensure_claim_ids
+    /// The claim of ensure `index`: the keyword of the clause it was
+    /// written as. Members of a flattened aggregate clause share it.
+    pub fn ensure_claim_label(&self, index: usize) -> ClaimId {
+        let clause = self
+            .ensure_source_clauses
             .get(index)
             .copied()
-            .unwrap_or_else(|| fallback_claim_id(&self.ensures, index, |index| index));
-        claim_labels::claim_label(
+            .unwrap_or(index);
+        ClaimId::at_named(
             &self.name,
             self.ensures.get(index).and_then(EnsureClause::name),
-            id,
+            self.body.clauses.get(clause).and_then(Option::as_ref),
         )
     }
 
@@ -7054,39 +12045,7 @@ impl TheoremDefinition {
     /// flattened aggregate clause's members share a label; this is the
     /// first of them.
     pub fn ensure_index_by_label(&self, label: &str) -> Option<usize> {
-        label.strip_prefix(self.name.as_str())?.strip_prefix('.')?;
-        (0..self.ensures.len()).find(|index| self.ensure_claim_label(*index) == label)
-    }
-}
-
-/// The claim id of ensure `index` read off the clauses themselves, for a
-/// block or theorem built without a source: its kind, and how many earlier
-/// written clauses (by `source_clause`) have that kind. An index past the
-/// clauses is an `ensures` at that position, as the implicit body-safety
-/// claim is.
-fn fallback_claim_id(
-    ensures: &[EnsureClause],
-    index: usize,
-    source_clause: impl Fn(usize) -> usize,
-) -> claim_labels::ClaimClauseId {
-    let Some(clause) = ensures.get(index) else {
-        return claim_labels::ClaimClauseId {
-            kind: claim_labels::ClaimClauseKind::Ensures,
-            index,
-        };
-    };
-    let kind = claim_labels::ClaimClauseKind::of_ensure(clause);
-    let source = source_clause(index);
-    let mut written = BTreeSet::new();
-    for (earlier, ensure) in ensures[..index].iter().enumerate() {
-        let earlier = source_clause(earlier);
-        if earlier != source && claim_labels::ClaimClauseKind::of_ensure(ensure) == kind {
-            written.insert(earlier);
-        }
-    }
-    claim_labels::ClaimClauseId {
-        kind,
-        index: written.len(),
+        (0..self.ensures.len()).find(|index| self.ensure_claim_label(*index).as_str() == label)
     }
 }
 
@@ -7109,6 +12068,10 @@ impl ContractDefinition {
         &self.function_block
     }
 
+    pub(in crate::surface) fn function_block_mut(&mut self) -> &mut FunctionBlock {
+        &mut self.function_block
+    }
+
     /// The value parameters, `let amount: int32;`, in declaration order.
     pub fn value_parameters(&self) -> &[String] {
         &self.value_parameters
@@ -7121,29 +12084,36 @@ impl ContractDefinition {
         &parameters[..parameters.len() - self.value_parameters.len()]
     }
 
-    pub fn function_pointer_type(&self) -> C0Type {
+    pub fn function_pointer_type(&self) -> InterfaceType {
         let parameter_types = self
             .call_parameters()
             .iter()
             .map(|parameter| {
                 (
-                    parameter.c_type().to_kernel_type(),
+                    parameter.interface_type().to_kernel_type(),
                     parameter.pointee_is_constant(),
                 )
             })
             .collect::<Vec<_>>();
-        C0Type::FunctionPointer(crate::kernel::CType::qualified_function_pointer_signature(
-            self.function_block
-                .signature()
-                .return_type()
-                .to_kernel_type(),
-            self.function_block.signature().return_pointee_is_constant(),
-            &parameter_types,
-        ))
+        InterfaceType::FunctionPointer(
+            crate::kernel::ProgramType::qualified_function_pointer_signature(
+                self.function_block
+                    .signature()
+                    .return_type()
+                    .to_kernel_type(),
+                self.function_block.signature().return_pointee_is_constant(),
+                &parameter_types,
+            ),
+        )
     }
 }
 
 impl FunctionBlock {
+    /// Whether the block states `allocates(result, n)`.
+    pub(in crate::surface) fn allocates_result(&self) -> bool {
+        self.allocates_result
+    }
+
     /// Where the parser read this block's clauses.
     pub(in crate::surface) fn parsed_body(&self) -> &parser::DeclarationBody {
         &self.body
@@ -7161,7 +12131,7 @@ impl FunctionBlock {
 
     /// Adds a crate trait method's interface to this implementation's
     /// contract: its `ensures`, which the implementation's proof establishes
-    /// with its own, each named `interface_ensures_<i>`, and its `requires`
+    /// with its own, retaining the interface each came from, and its `requires`
     /// when the implementation writes none. A clause the implementation
     /// already states is not repeated. The interface's clauses are read with
     /// the implementation's names for its parameters.
@@ -7192,7 +12162,9 @@ impl FunctionBlock {
             .map(|(from, to)| {
                 (
                     from.clone(),
-                    ContractExpression::CFragment(crate::kernel::c_variable(to.clone())),
+                    SyntaxTerm::ProgramExpression(crate::kernel::program_expression::variable(
+                        to.clone(),
+                    )),
                 )
             })
             .collect::<BTreeMap<_, _>>();
@@ -7213,10 +12185,6 @@ impl FunctionBlock {
             self.requirement_source_clauses = interface.requirement_source_clauses.clone();
         }
         let written = self.ensures.len();
-        let mut next_source = (0..written)
-            .map(|index| self.ensure_source_clause(index) + 1)
-            .max()
-            .unwrap_or(0);
         for (index, clause) in interface.ensures.iter().enumerate() {
             if self.ensures[..written]
                 .iter()
@@ -7224,26 +12192,28 @@ impl FunctionBlock {
             {
                 continue;
             }
-            if self.ensure_claim_ids.len() == self.ensures.len() {
-                self.ensure_claim_ids.push(claim_labels::ClaimClauseId {
-                    kind: claim_labels::ClaimClauseKind::Ensures,
-                    index: self.ensures.len(),
-                });
-            }
-            if self.ensure_source_clauses.len() == self.ensures.len() {
-                self.ensure_source_clauses.push(next_source);
-                next_source += 1;
-            }
             let mut inherited = clause.clone();
-            inherited.name = Some(format!("interface_ensures_{index}"));
+            if inherited.refinement.is_none() {
+                inherited.refinement =
+                    Some(std::sync::Arc::new(RefinementClaimOrigin::Interface {
+                        method: interface.signature.name().to_owned(),
+                        name: inherited.name.take(),
+                        position: interface
+                            .body
+                            .clauses
+                            .get(interface.ensure_source_clause(index))
+                            .cloned()
+                            .flatten(),
+                    }));
+            }
+            inherited.proof = SourceProof::Default;
             self.ensures.push(inherited);
         }
         Ok(())
     }
 
-    /// This contract, without its proof, as the contract of `name`: a C++
-    /// dispatch that stands for this block's virtual method.
-    pub(in crate::surface) fn dispatch_alias(&self, name: &str) -> FunctionBlock {
+    /// This interface, without its proof, as an external contract of `name`.
+    pub(in crate::surface) fn external_contract_as(&self, name: &str) -> FunctionBlock {
         let mut alias = self.clone();
         alias.signature.name = name.to_string();
         alias.signature.c_source = None;
@@ -7260,8 +12230,8 @@ impl FunctionBlock {
     pub(in crate::surface) fn generic_instance_alias(
         &self,
         name: &str,
-        parameter_types: &[C0Type],
-        return_type: C0Type,
+        parameter_types: &[InterfaceType],
+        return_type: InterfaceType,
     ) -> Result<FunctionBlock, String> {
         if parameter_types.len() != self.signature.parameters.len() {
             return Err(format!(
@@ -7270,13 +12240,18 @@ impl FunctionBlock {
                 self.signature.parameters.len()
             ));
         }
-        let mut alias = self.dispatch_alias(name);
-        for (parameter, c_type) in alias.signature.parameters.iter_mut().zip(parameter_types) {
-            if matches!(parameter.click_type, ClickType::C(C0Type::Parameter(_))) {
-                parameter.click_type = ClickType::C(*c_type);
+        let mut alias = self.external_contract_as(name);
+        for (parameter, interface_type) in
+            alias.signature.parameters.iter_mut().zip(parameter_types)
+        {
+            if matches!(
+                parameter.click_type,
+                ClickType::Program(InterfaceType::Parameter(_))
+            ) {
+                parameter.click_type = ClickType::Program(*interface_type);
             }
         }
-        if matches!(alias.signature.return_type, C0Type::Parameter(_)) {
+        if matches!(alias.signature.return_type, InterfaceType::Parameter(_)) {
             alias.signature.return_type = return_type;
         }
         Ok(alias)
@@ -7284,7 +12259,7 @@ impl FunctionBlock {
 
     /// This contract's clauses with each parameter in `renames` read as the
     /// expression it maps to.
-    fn renamed(&self, renames: &BTreeMap<String, ContractExpression>) -> Result<Self, String> {
+    fn renamed(&self, renames: &BTreeMap<String, SyntaxTerm>) -> Result<Self, String> {
         let mut renamed = self.clone();
         renamed.requires = self
             .requires
@@ -7327,7 +12302,9 @@ impl FunctionBlock {
         &self.parameter_struct_casts
     }
 
-    pub(in crate::surface) fn parameter_field_places(&self) -> &BTreeMap<String, Vec<FieldPlace>> {
+    pub(in crate::surface) fn parameter_field_places(
+        &self,
+    ) -> &BTreeMap<crate::kernel::BindingName, Vec<FieldPlace>> {
         &self.parameter_field_places
     }
 
@@ -7358,6 +12335,20 @@ impl FunctionBlock {
         )
     }
 
+    /// Where requirement `index` was written: the first token of its clause.
+    /// Members of a flattened aggregate clause share it.
+    pub(in crate::surface) fn requirement_position(
+        &self,
+        index: usize,
+    ) -> Option<&crate::source::SourcePosition> {
+        let clause = self
+            .requirement_source_clauses
+            .get(index)
+            .copied()
+            .unwrap_or(index);
+        self.body.requirement_clauses.get(clause)?.as_ref()
+    }
+
     /// The written clause, counted among the function's `ensures`, `owns`
     /// and `produces` clauses, that ensure `index` came from. An aggregate
     /// resource clause is flattened into one ensure per member, so several
@@ -7369,56 +12360,68 @@ impl FunctionBlock {
             .unwrap_or(index)
     }
 
-    /// The label of ensure `index`: `f.name` when the author named it,
-    /// otherwise the kind of clause it was written as and its position
-    /// among the block's clauses of that kind (`f.ensures_0`, `f.owns_0`,
-    /// `f.produces_0`). An index past the ensures (the implicit body-safety
-    /// claim of a contract without any) is `f.ensures_<index>`.
-    pub fn ensure_claim_label(&self, index: usize) -> String {
-        let id = self
-            .ensure_claim_ids
-            .get(index)
-            .copied()
-            .unwrap_or_else(|| {
-                fallback_claim_id(&self.ensures, index, |index| {
-                    self.ensure_source_clause(index)
-                })
-            });
-        claim_labels::claim_label(
+    /// The claim of ensure `index`: the keyword of the clause it was
+    /// written as, which members of a flattened aggregate clause share. A
+    /// refinement clause is proved by the contract's grouped proof. An
+    /// index past the ensures is the implicit body-safety claim of a
+    /// contract without any.
+    pub fn ensure_claim_label(&self, index: usize) -> ClaimId {
+        let Some(clause) = self.ensures.get(index) else {
+            return self.body_safety_claim_label();
+        };
+        if clause.refinement.is_some() {
+            return self.contract_claim_label();
+        }
+        ClaimId::at_named(
             self.signature.name(),
-            self.ensures.get(index).and_then(EnsureClause::name),
-            id,
+            clause.name(),
+            self.body
+                .clauses
+                .get(self.ensure_source_clause(index))
+                .and_then(Option::as_ref),
         )
     }
 
-    /// The label of exceptional ensure `index`: `f.name` or
-    /// `f.exceptional_ensures_<index>`.
-    pub fn exceptional_ensure_claim_label(&self, index: usize) -> String {
-        claim_labels::claim_label(
+    /// The claim of exceptional ensure `index`: its `exceptional` keyword.
+    pub fn exceptional_ensure_claim_label(&self, index: usize) -> ClaimId {
+        ClaimId::at_named(
             self.signature.name(),
             self.exceptional_ensures
                 .get(index)
                 .and_then(EnsureClause::name),
-            claim_labels::ClaimClauseId {
-                kind: claim_labels::ClaimClauseKind::ExceptionalEnsures,
-                index,
-            },
+            self.body
+                .exceptional_clauses
+                .get(index)
+                .and_then(Option::as_ref),
         )
     }
 
-    /// The label of the block's grouped proof, `f.contract`.
-    pub fn contract_claim_label(&self) -> String {
-        claim_labels::contract_claim_label(self.signature.name())
+    /// The claim of the block's grouped proof: its `by`, or the brace that
+    /// closes the clauses when refinement clauses are proved without one.
+    pub fn contract_claim_label(&self) -> ClaimId {
+        ClaimId::at(
+            self.signature.name(),
+            self.body
+                .grouped_proof
+                .as_ref()
+                .or(self.body.close.as_ref()),
+        )
+    }
+
+    /// The claim that the body is safe, proved when the contract states no
+    /// claim: the function's name.
+    pub fn body_safety_claim_label(&self) -> ClaimId {
+        ClaimId::at(self.signature.name(), self.body.name.as_ref())
     }
 
     /// The label of `claim`.
-    pub(in crate::surface) fn claim_label(&self, claim: expansion::CProofClaim) -> String {
+    pub(in crate::surface) fn claim_label(&self, claim: expansion::ContractProofClaim) -> ClaimId {
         match claim {
-            expansion::CProofClaim::Ensure(index) => self.ensure_claim_label(index),
-            expansion::CProofClaim::ExceptionalEnsure(index) => {
+            expansion::ContractProofClaim::Ensure(index) => self.ensure_claim_label(index),
+            expansion::ContractProofClaim::ExceptionalEnsure(index) => {
                 self.exceptional_ensure_claim_label(index)
             }
-            expansion::CProofClaim::Grouped => self.contract_claim_label(),
+            expansion::ContractProofClaim::Grouped => self.contract_claim_label(),
         }
     }
 
@@ -7426,21 +12429,20 @@ impl FunctionBlock {
     /// when the block has one, then the first ensure or exceptional ensure
     /// with that label. A flattened aggregate clause's members share their
     /// clause's label; this selects the first, whose source proof they share.
-    pub(in crate::surface) fn claim_by_label(&self, label: &str) -> Option<expansion::CProofClaim> {
-        // Every label of this block starts with its name and a dot.
-        label
-            .strip_prefix(self.signature.name())?
-            .strip_prefix('.')?;
-        if label == self.contract_claim_label() && self.covering_proof().is_some() {
-            return Some(expansion::CProofClaim::Grouped);
+    pub(in crate::surface) fn claim_by_label(
+        &self,
+        label: &str,
+    ) -> Option<expansion::ContractProofClaim> {
+        if label == self.contract_claim_label().as_str() && self.covering_proof().is_some() {
+            return Some(expansion::ContractProofClaim::Grouped);
         }
         (0..self.ensures.len())
-            .find(|index| self.ensure_claim_label(*index) == label)
-            .map(expansion::CProofClaim::Ensure)
+            .find(|index| self.ensure_claim_label(*index).as_str() == label)
+            .map(expansion::ContractProofClaim::Ensure)
             .or_else(|| {
                 (0..self.exceptional_ensures.len())
-                    .find(|index| self.exceptional_ensure_claim_label(*index) == label)
-                    .map(expansion::CProofClaim::ExceptionalEnsure)
+                    .find(|index| self.exceptional_ensure_claim_label(*index).as_str() == label)
+                    .map(expansion::ContractProofClaim::ExceptionalEnsure)
             })
     }
 
@@ -7456,7 +12458,7 @@ impl FunctionBlock {
         )
     }
 
-    pub fn decreases(&self) -> Option<&CFunctionDecrease> {
+    pub fn decreases(&self) -> Option<&FunctionDecrease> {
         self.decreases.as_ref()
     }
 
@@ -7491,17 +12493,17 @@ impl FunctionBlock {
     }
 
     /// The one proof of every claim without its own `by`: the written
-    /// grouped proof, or `auto` when two or more claims omit theirs. Each
+    /// grouped proof, or the implicit tail when two or more claims omit theirs. Each
     /// claim with its own `by` keeps that proof. A single claim without one
     /// keeps its per-claim default, which is the same proof over the same
     /// single execution.
     pub fn covering_proof(&self) -> Option<&SourceProof> {
-        static IMPLICIT_AUTO: SourceProof = SourceProof::Tactic(SmartTactic::Auto);
+        static IMPLICIT_SOLVE: SourceProof = SourceProof::Tactic(SmartTactic::ImplicitTail);
         if let Some(proof) = &self.grouped_proof {
             return Some(proof);
         }
-        (!self.external && !self.tactic_procedure && self.claims_without_proof() >= 2)
-            .then_some(&IMPLICIT_AUTO)
+        (!self.external && !self.tactic_procedure && self.claims_need_covering_proof())
+            .then_some(&IMPLICIT_SOLVE)
     }
 
     /// Whether `claim_proof`, a claim's own `by` clause, leaves that claim to
@@ -7510,12 +12512,20 @@ impl FunctionBlock {
         matches!(claim_proof, SourceProof::Default) && self.covering_proof().is_some()
     }
 
-    fn claims_without_proof(&self) -> usize {
-        self.ensures
-            .iter()
-            .chain(&self.exceptional_ensures)
-            .filter(|clause| matches!(clause.proof, SourceProof::Default))
-            .count()
+    fn claims_need_covering_proof(&self) -> bool {
+        let mut has_omitted_proof = false;
+        for clause in self.ensures.iter().chain(&self.exceptional_ensures) {
+            if clause.refinement.is_some() {
+                return true;
+            }
+            if matches!(clause.proof, SourceProof::Default) {
+                if has_omitted_proof {
+                    return true;
+                }
+                has_omitted_proof = true;
+            }
+        }
+        false
     }
 
     fn with_frontier_loop_clause(&self, clause: &StructuralClause, loop_index: usize) -> Self {
@@ -7567,7 +12577,11 @@ impl FunctionBlock {
 }
 
 impl FunctionSignature {
-    fn matches_c_definition(&self, source_path: &str, function: &syntax::C0Function) -> bool {
+    fn matches_c_definition(
+        &self,
+        source_path: &str,
+        function: &crate::languages::interface::ImportedFunction,
+    ) -> bool {
         let name = if let Some(source) = &self.c_source {
             if source != source_path {
                 return false;
@@ -7581,39 +12595,32 @@ impl FunctionSignature {
         name == function.source_name()
     }
 
-    pub fn new(
-        return_type: C0Type,
-        name: impl Into<String>,
-        parameters: Vec<FunctionParameter>,
-    ) -> Self {
-        Self {
-            return_type,
-            return_struct_name: None,
-            return_pointee_constant: false,
-            return_reference: false,
-            name: name.into(),
-            c_source: None,
-            parameters,
-            exceptional_type: None,
-            diverges: false,
-            declared_loadable_bytes: Vec::new(),
-            rust_spelling: RustSignatureSpelling::default(),
-        }
-    }
-
     /// The slice parameters of a signature written in Rust syntax; `None`
     /// for the C-shaped spelling.
     pub(crate) fn rust_slice_parameters(&self) -> Option<&[String]> {
         self.rust_spelling.slice_parameters()
     }
 
-    pub fn with_return_pointee_constant(mut self, return_pointee_constant: bool) -> Self {
-        self.return_pointee_constant = return_pointee_constant;
-        self
+    /// The iterator each loop of this Rust function advances, by loop index.
+    pub(crate) fn rust_loop_iterators(
+        &self,
+    ) -> &std::sync::Arc<[Option<crate::languages::interface::RustLoopIterator>]> {
+        self.rust_spelling.loop_iterators()
     }
 
-    pub fn with_return_reference(mut self, reference: bool) -> Self {
-        self.return_reference = reference;
+    /// The Rust type a signature written in Rust syntax declares for each
+    /// parameter and `result`.
+    pub(in crate::surface) fn rust_declared_values(
+        &self,
+    ) -> &std::sync::Arc<BTreeMap<String, parser::DeclaredRustType>> {
+        self.rust_spelling.declared_values()
+    }
+
+    pub(crate) fn with_rust_loop_iterators(
+        mut self,
+        iterators: &[Option<crate::languages::interface::RustLoopIterator>],
+    ) -> Self {
+        self.rust_spelling.1 = std::sync::Arc::from(iterators);
         self
     }
 
@@ -7625,21 +12632,17 @@ impl FunctionSignature {
         self.return_pointee_constant
     }
 
-    fn declared_loadable_bytes(&self) -> &[(String, u32)] {
-        &self.declared_loadable_bytes
-    }
-
-    pub fn return_type(&self) -> C0Type {
+    pub fn return_type(&self) -> InterfaceType {
         self.return_type
     }
 
     pub(crate) fn return_click_type(&self) -> ClickType {
         match &self.return_struct_name {
             Some(struct_name) if self.return_type.is_pointer() => ClickType::CObjectPointer {
-                c_type: self.return_type,
+                interface_type: self.return_type,
                 struct_name: struct_name.clone(),
             },
-            _ => ClickType::C(self.return_type),
+            _ => ClickType::Program(self.return_type),
         }
     }
 
@@ -7651,7 +12654,7 @@ impl FunctionSignature {
         &self.parameters
     }
 
-    pub fn exceptional_type(&self) -> Option<C0Type> {
+    pub fn exceptional_type(&self) -> Option<InterfaceType> {
         self.exceptional_type
     }
 
@@ -7672,28 +12675,56 @@ impl FunctionSignature {
             use crate::kernel::AlgebraicValueType as V;
             match ty {
                 V::Parameter(_) => true,
-                V::C(crate::kernel::CType::Parameter(name)) => abstract_type(*name),
+                V::Program(crate::kernel::ProgramType::Parameter(name)) => abstract_type(*name),
                 V::Algebraic { arguments, .. } => arguments.iter().any(abstract_value_type),
                 _ => false,
             }
         }
-        let is_abstract = |ty: C0Type| matches!(ty, C0Type::Parameter(name) if abstract_type(name));
+        let is_abstract =
+            |ty: InterfaceType| matches!(ty, InterfaceType::Parameter(name) if abstract_type(name));
         is_abstract(self.return_type)
             || self
                 .parameters
                 .iter()
-                .any(|parameter| is_abstract(parameter.c_type()))
+                .any(|parameter| is_abstract(parameter.interface_type()))
     }
 }
 
 impl FunctionParameter {
-    pub fn c_type(&self) -> C0Type {
+    /// A Rust `fn`'s slice parameter, `bytes: &[u8]`: one value of the
+    /// slice type `slice_type` (`design/rust-slice-values.md`, step 3b).
+    fn rust_slice(name: String, slice_type: InterfaceType, pointee_constant: bool) -> Self {
+        Self {
+            click_type: ClickType::Program(slice_type),
+            name,
+            struct_name: None,
+            function_pointer_signature: None,
+            constant: false,
+            pointee_constant,
+            reference: false,
+        }
+    }
+
+    pub fn binding_name(&self) -> crate::kernel::BindingName {
+        if self.reference {
+            crate::kernel::BindingName::reference_carrier(self.name.as_str())
+        } else {
+            self.name.clone().into()
+        }
+    }
+
+    pub fn interface_type(&self) -> InterfaceType {
         match &self.click_type {
+            ClickType::Resource => panic!("a Resource parameter has no C type"),
             ClickType::Parameter(_) => {
                 panic!("a generic Click parameter has no concrete C type")
             }
-            ClickType::C(c_type) | ClickType::CObjectPointer { c_type, .. } => *c_type,
+            ClickType::Program(interface_type)
+            | ClickType::CObjectPointer { interface_type, .. } => *interface_type,
             ClickType::Integer => panic!("a mathematical Integer parameter has no C type"),
+            ClickType::Proposition | ClickType::Function { .. } => {
+                panic!("a specification function has no C type")
+            }
             ClickType::Algebraic(_) => {
                 panic!("an algebraic Click parameter has no C type")
             }
@@ -7715,7 +12746,9 @@ impl FunctionParameter {
         })
     }
 
-    pub fn function_pointer_signature(&self) -> Option<&syntax::C0FunctionPointerSignature> {
+    pub fn function_pointer_signature(
+        &self,
+    ) -> Option<&crate::languages::interface::CallbackInterface> {
         self.function_pointer_signature.as_ref()
     }
 
@@ -7733,7 +12766,7 @@ impl FunctionParameter {
 }
 
 impl Requirement {
-    fn proposition(&self) -> Option<&ClickProposition> {
+    fn proposition(&self) -> Option<&SyntaxProposition> {
         match self {
             Self::Proposition(proposition) => Some(proposition),
             _ => None,
@@ -7753,12 +12786,12 @@ impl Requirement {
     ///
     /// `owns`, `consumes` and `produces` have no reading here at all, and
     /// stay refused where this returns `None`.
-    pub(crate) fn theorem_proposition(&self) -> Option<ClickProposition> {
+    pub(crate) fn theorem_proposition(&self) -> Option<SyntaxProposition> {
         match self {
             Self::Proposition(proposition) => {
                 Some(clone_click_proposition_iteratively(proposition))
             }
-            Self::LoadableSegment { segment } => Some(ClickProposition::Loadable {
+            Self::LoadableSegment { segment } => Some(SyntaxProposition::Loadable {
                 segment: segment.clone(),
             }),
             Self::Resource(resource) => theorem_resource_proposition(resource),
@@ -7771,9 +12804,9 @@ impl Requirement {
 /// no separation, so the whole of what it claims in a pure scope is that its
 /// bytes are loadable. An aggregate `views` clause names several ranges at
 /// once and claims that of each of them.
-fn theorem_resource_proposition(resource: &ResourceClause) -> Option<ClickProposition> {
+fn theorem_resource_proposition(resource: &ResourceClause) -> Option<SyntaxProposition> {
     match resource {
-        ResourceClause::ViewMemory(segment) => Some(ClickProposition::Loadable {
+        ResourceClause::ViewMemory(segment) => Some(SyntaxProposition::Loadable {
             segment: segment.clone(),
         }),
         ResourceClause::MemoryAggregate {
@@ -7781,10 +12814,10 @@ fn theorem_resource_proposition(resource: &ResourceClause) -> Option<ClickPropos
             segments,
         } => segments
             .iter()
-            .map(|segment| ClickProposition::Loadable {
+            .map(|segment| SyntaxProposition::Loadable {
                 segment: segment.clone(),
             })
-            .reduce(|left, right| ClickProposition::And(Box::new(left), Box::new(right))),
+            .reduce(|left, right| SyntaxProposition::And(Box::new(left), Box::new(right))),
         _ => None,
     }
 }
@@ -7796,12 +12829,14 @@ fn requirement_contains_resource(requirement: &Requirement) -> bool {
 fn parameter_is_click_array_ref(parameter: &FunctionParameter) -> bool {
     parameter
         .click_type()
-        .c_type()
-        .is_some_and(|c_type| click_array_element_type(c_type).is_some())
+        .interface_type()
+        .is_some_and(|interface_type| click_array_element_type(interface_type).is_some())
 }
 
-fn click_array_element_type(c_type: C0Type) -> Option<CType> {
-    c_type.pointee_type().map(C0Type::to_kernel_type)
+fn click_array_element_type(interface_type: InterfaceType) -> Option<ProgramType> {
+    interface_type
+        .pointee_type()
+        .map(InterfaceType::to_kernel_type)
 }
 
 impl EnsureClause {
@@ -7816,12 +12851,18 @@ impl EnsureClause {
     }
 
     /// The pre-state guard of a conditional resource ensure, if any.
-    pub fn condition(&self) -> Option<&ClickProposition> {
+    pub fn condition(&self) -> Option<&SyntaxProposition> {
         self.condition.as_ref()
     }
 
     pub fn ensure(&self) -> &Ensure {
         &self.ensure
+    }
+
+    /// The proposition its proof reads, with value aliases named
+    /// (`EnsureClause::proof_goal`).
+    pub fn proof_goal(&self) -> Option<&SyntaxProposition> {
+        self.proof_goal.as_ref()
     }
 
     pub fn proof(&self) -> &SourceProof {
@@ -7864,19 +12905,20 @@ impl StructuralClause {
         self.preserve_proof.as_ref()
     }
 
-    fn bound_to_loop(&self, loop_index: usize) -> Self {
+    pub fn otherwise_proof(&self) -> Option<&SourceProof> {
+        self.otherwise_proof.as_ref()
+    }
+
+    pub(in crate::surface) fn bound_to_loop(&self, loop_index: usize) -> Self {
         let mut bound = self.clone();
         bound.region = CodeRegion::Loop(loop_index);
         bound
     }
 
     /// This clause tagged with the proof locals it was written under.
-    pub(in crate::surface) fn with_scope(
-        &self,
-        scope: BTreeMap<String, ContractExpression>,
-    ) -> Self {
+    pub(in crate::surface) fn with_scope(&self, scope: impl Into<BinderMap<SyntaxTerm>>) -> Self {
         let mut clause = self.clone();
-        clause.scope = scope;
+        clause.scope = scope.into();
         clause
     }
 
@@ -7887,7 +12929,7 @@ impl StructuralClause {
             return Ok(self.clone());
         }
         let mut clause = self.with_substituted_bindings(&self.scope)?;
-        clause.scope = BTreeMap::new();
+        clause.scope = BinderMap::new();
         Ok(clause)
     }
 
@@ -7895,10 +12937,10 @@ impl StructuralClause {
     /// declared-resource arguments, and the `decreases` measure may spell a
     /// proof `match` arm's bindings or a `let { ... } = unfold(...)` name, which are in
     /// scope for a loop written inside that arm exactly as for a `have` goal
-    /// there. Memory segments are left as written; they name C places.
+    /// there. SymbolicMemory segments are left as written; they name C places.
     pub(in crate::surface) fn with_substituted_bindings(
         &self,
-        substitutions: &BTreeMap<String, ContractExpression>,
+        substitutions: &BinderMap<SyntaxTerm>,
     ) -> Result<Self, String> {
         let mut clause = self.clone();
         clause.items = self
@@ -7961,7 +13003,7 @@ impl StructuralClause {
 /// terms; memory segments name C places and are left as written.
 fn substitute_resource_clause_bindings(
     resource: &ResourceClause,
-    substitutions: &BTreeMap<String, ContractExpression>,
+    substitutions: &BinderMap<SyntaxTerm>,
 ) -> Result<ResourceClause, String> {
     Ok(match resource {
         ResourceClause::Conditional {
@@ -8030,7 +13072,7 @@ fn substitute_resource_clause_bindings(
         ResourceClause::Iterated(clause) => ResourceClause::Iterated(Box::new(
             crate::surface::lowering::substitute_iterated_clause(
                 clause,
-                &crate::surface::lowering::ContractSubstitutions::new(substitutions),
+                &crate::surface::lowering::ContractSubstitutions::from(substitutions),
             )?,
         )),
     })
@@ -8046,33 +13088,17 @@ impl StructuralItem {
         }
     }
 
-    pub fn proposition(&self) -> &ClickProposition {
+    pub fn proposition(&self) -> &SyntaxProposition {
         &self.claim
     }
 }
 
 impl SourceProof {
-    pub fn is_auto_tactic(&self) -> bool {
-        matches!(self, Self::Default | Self::Tactic(SmartTactic::Auto))
-    }
-
-    fn unfold_tactic_names(&self) -> Vec<String> {
-        match self {
-            Self::Default | Self::Tactic(_) => Vec::new(),
-            Self::Script(tactics) => {
-                let mut names = Vec::new();
-                collect_unfold_tactic_names(tactics, &mut names);
-                names
-            }
-        }
-    }
-
-    pub fn tactic(&self) -> Option<&SmartTactic> {
-        match self {
-            Self::Default => None,
-            Self::Tactic(tactic) => Some(tactic),
-            Self::Script(_) => None,
-        }
+    pub fn uses_implicit_tail(&self) -> bool {
+        matches!(
+            self,
+            Self::Default | Self::Tactic(SmartTactic::ImplicitTail)
+        )
     }
 
     pub fn tactics(&self) -> Option<&[ProofTactic]> {
@@ -8113,46 +13139,7 @@ impl ProofTactic {
     }
 }
 
-fn collect_unfold_tactic_names(tactics: &[ProofTactic], names: &mut Vec<String>) {
-    for tactic in tactics {
-        match tactic {
-            ProofTactic::UnfoldPredicate(name) => names.push(name.clone()),
-            ProofTactic::Have(have) => {
-                if let SourceProof::Script(tactics) = &have.proof {
-                    collect_unfold_tactic_names(tactics, names);
-                }
-            }
-            ProofTactic::Open(open) => {
-                collect_unfold_tactic_names(&open.tactics, names);
-                if let Some(close_proof) = &open.close_proof {
-                    collect_unfold_tactic_names(close_proof, names);
-                }
-            }
-            ProofTactic::If(proof_if) => {
-                collect_unfold_tactic_names(&proof_if.then_tactics, names);
-                collect_unfold_tactic_names(&proof_if.else_tactics, names);
-            }
-            ProofTactic::StructuralInduct { arms, .. } => {
-                for arm in arms {
-                    collect_unfold_tactic_names(&arm.tactics, names);
-                }
-            }
-            ProofTactic::Match(proof_match) => {
-                let arms = &proof_match.arms;
-                for arm in arms {
-                    collect_unfold_tactic_names(&arm.tactics, names);
-                }
-            }
-            ProofTactic::Branch(branch) => {
-                collect_unfold_tactic_names(&branch.then_tactics, names);
-                collect_unfold_tactic_names(&branch.else_tactics, names);
-            }
-            _ => {}
-        }
-    }
-}
-
-impl VerifiedCTheorem {
+impl VerifiedProgramTheorem {
     /// The concrete C implementation assumptions used by this verifier.
     /// Results are not claims of portability to other target profiles.
     pub fn target(&self) -> crate::languages::c::target::CTarget {
@@ -8189,7 +13176,20 @@ impl VerifiedCTheorem {
         })
     }
 
+    /// Spells this theorem's step results by its function's source layout
+    /// while alive, as checking did.
+    pub(in crate::surface) fn step_result_spelling_scope(
+        &self,
+    ) -> Option<diagnostics::StepResultSpellingScope> {
+        self.source_layout
+            .0
+            .as_ref()
+            .map(diagnostics::StepResultSpellingScope::enter)
+    }
+
     pub fn expanded_proof_source(&self) -> Result<String, ClickError> {
+        let _contract_value_parameters = self.contract_value_parameter_scope();
+        let _spelling = self.step_result_spelling_scope();
         let _reference_result_source = diagnostics::ReferenceResultSourceScope::enter(
             self.function_block.signature().returns_reference(),
         );
@@ -8197,6 +13197,14 @@ impl VerifiedCTheorem {
         Ok(format_proof_certificate(
             &self.expanded_proof_certificate()?,
         ))
+    }
+
+    fn contract_value_parameter_scope(&self) -> Option<printing::ContractValueParameterScope> {
+        self.entry_context
+            .as_ref()?
+            .contract_value_parameters
+            .as_ref()
+            .map(printing::ContractValueParameterScope::enter)
     }
 
     pub fn ensure_clause(&self) -> Option<&EnsureClause> {
@@ -8222,15 +13230,6 @@ impl VerifiedPureTheorem {
                 "theorem presentation does not match its retained completion",
             ));
         }
-        if let Some(TheoremProofCompletion::StructuralInduction(completions)) =
-            &self.checked_completion
-            && !matches!(self.proof.as_ref().map(ProofCertificate::steps),
-                Some([ProofStep::StructuralInduct { arms, .. }]) if arms.len() == completions.len())
-        {
-            return Err(ClickError::new(
-                "structural induction presentation lost its checked arms",
-            ));
-        }
         self.proof.clone().ok_or_else(|| {
             ClickError::new(format!(
                 "pure theorem `{}` ensure {} has no surface certificate",
@@ -8241,6 +13240,10 @@ impl VerifiedPureTheorem {
     }
 
     pub fn expanded_proof_source(&self) -> Result<String, ClickError> {
+        let _contract_value_parameters = self
+            .contract_value_parameters
+            .as_ref()
+            .map(printing::ContractValueParameterScope::enter);
         Ok(format_proof_certificate(&self.proof_certificate()?))
     }
 }
@@ -8285,8 +13288,8 @@ fn split_proof_context(reason: &str) -> (&str, Vec<&str>) {
 /// under the line before it. A `label: detail` line prints its label and its
 /// detail on two lines, as the headline's `context: detail` chain does. Two
 /// kinds of line are already laid out and stay whole: an entry the reason
-/// indents under a list heading (a cell walk's `address: ...; width: ...`
-/// fields), and a legend definition (`snapshot#3 = loop effect: may write
+/// indents under a list heading (`address: ...; width: ...` fields), and a
+/// legend definition (`state#3 = loop effect: may write
 /// ...`), whose colon belongs to the definition. Splitting those at every
 /// colon scattered one entry over several lines.
 fn concise_reason_lines(reason: &str) -> Vec<(bool, &str)> {
@@ -8404,12 +13407,13 @@ impl ClickError {
 
     fn new(message: impl Into<String>) -> Self {
         let message = Self::summary_without_rendered_diagnostic(message.into());
-        let message = match crate::instrumentation::exceeded_verification_limit_context() {
+        let stop = instrumentation::exceeded_verification_stop();
+        let message = match &stop {
             // Deliberate limit diagnostics already include the active context
             // and often add useful target/premise detail. Preserve those;
             // replace only an unrelated semantic error constructed from a
             // conservative false/none after the limit fired.
-            Some(context) if !message.contains(&context) => {
+            Some((_, context)) if !message.contains(context) => {
                 format!("verification budget exhausted inside {context}")
             }
             _ => message,
@@ -8420,12 +13424,13 @@ impl ClickError {
             rendered: std::sync::OnceLock::new(),
             kind,
             failed_tactic: None,
+            proof_refusal: None,
+            verification_stop: stop.map(|(kind, _)| kind),
             diagnostic: None,
             search_failures: None,
             unresolved_requirement: None,
-            report_detail: ReportDetail::capture_model_accessors(),
-            path_case_split: None,
-            timing_tactic: current_timing_tactic().map(Box::new),
+            report_detail: ReportDetail::capture(),
+            report_context: None,
         }
     }
 
@@ -8435,8 +13440,9 @@ impl ClickError {
     ) -> Self {
         let summary = Self::summary_without_rendered_diagnostic(summary.into());
         diagnostic.reason = Self::summary_without_rendered_diagnostic(diagnostic.reason);
-        let summary = match crate::instrumentation::exceeded_verification_limit_context() {
-            Some(context) if !summary.contains(&context) => {
+        let stop = instrumentation::exceeded_verification_stop();
+        let summary = match &stop {
+            Some((_, context)) if !summary.contains(context) => {
                 format!("verification budget exhausted inside {context}")
             }
             _ => summary,
@@ -8447,12 +13453,13 @@ impl ClickError {
             rendered: std::sync::OnceLock::new(),
             kind,
             failed_tactic: None,
+            proof_refusal: None,
+            verification_stop: stop.map(|(kind, _)| kind),
             diagnostic: Some(std::sync::Arc::new(diagnostic)),
             search_failures: None,
             unresolved_requirement: None,
-            report_detail: ReportDetail::capture_model_accessors(),
-            path_case_split: None,
-            timing_tactic: current_timing_tactic().map(Box::new),
+            report_detail: ReportDetail::capture(),
+            report_context: None,
         }
     }
 
@@ -8467,10 +13474,38 @@ impl ClickError {
         self
     }
 
+    /// Reports a verification stop at the step whose search it left:
+    /// `diagnostic` names that step and its held goal. The diagnostic the
+    /// stop carried, a search candidate's, is kept as a search failure, and
+    /// the candidate's tactic is no longer reported as the failed one.
+    pub(crate) fn with_stop_reported_at_step(
+        mut self,
+        diagnostic: proof_diagnostics::ProofFailureDiagnostic,
+    ) -> Self {
+        if let Some(candidate) = self.diagnostic.replace(std::sync::Arc::new(diagnostic)) {
+            let strategy = match self.failed_tactic {
+                Some(tactic) => format!("checked candidate ({tactic})"),
+                None => "checked candidate".to_owned(),
+            };
+            let mut failures = self.search_failures.as_deref().cloned().unwrap_or_default();
+            failures.push(proof_diagnostics::ProofSearchFailure {
+                strategy,
+                reason: candidate.reason.clone(),
+                kind: "Stopped".to_owned(),
+                diagnostic: Some(candidate),
+                premise_excerpt: None,
+            });
+            self.search_failures = Some(std::sync::Arc::new(failures));
+        }
+        self.failed_tactic = None;
+        self.rendered = std::sync::OnceLock::new();
+        self
+    }
+
     pub fn message(&self) -> &str {
         if let Some(diagnostic) = &self.diagnostic {
             self.rendered.get_or_init(|| {
-                let _accessors = self.report_model_accessor_scope();
+                let _scope = self.report_scope();
                 bound_diagnostic_message(proof_diagnostics::render_terminal_message(
                     &self.message,
                     diagnostic,
@@ -8482,7 +13517,7 @@ impl ClickError {
             })
         } else if let Some(failures) = &self.search_failures {
             self.rendered.get_or_init(|| {
-                let _accessors = self.report_model_accessor_scope();
+                let _scope = self.report_scope();
                 bound_diagnostic_message(proof_diagnostics::render_search_failures(
                     &self.message,
                     failures,
@@ -8498,45 +13533,42 @@ impl ClickError {
     /// was attempted. `message()` stays the stable cause text used by tools
     /// that compare or aggregate diagnostics.
     pub fn report(&self) -> String {
-        let _accessors = self.report_model_accessor_scope();
+        let _scope = self.report_scope();
         // A requested proof trace keeps its typed notation throughout.
-        let _typed = self
+        let typed_trace = self
             .diagnostic
             .as_ref()
             .is_some_and(|diagnostic| proof_trace::enabled_for(&diagnostic.claim_label))
             .then(proof_diagnostics::render::TypedNotationScope::enter);
-        let mut snapshot_labels = proof_diagnostics::render::SnapshotLabels::ambient();
-        let traced_message = self.diagnostic.as_ref().and_then(|diagnostic| {
-            (self.kind == ClickErrorKind::Proof
-                && proof_trace::enabled_for(&diagnostic.claim_label))
-            .then(|| {
-                proof_diagnostics::render_terminal_message_labeled(
-                    &self.message,
-                    diagnostic,
-                    self.search_failures
-                        .as_deref()
-                        .map_or(&[][..], Vec::as_slice),
-                    &mut snapshot_labels,
-                )
-            })
+        let mut memory_state_labels = proof_diagnostics::render::MemoryStateLabels::ambient();
+        // The prerequisite and the rest of this report share the captured
+        // proof's names, in ordinary reports as well as typed traces. A fresh
+        // renderer here loses match binders even though the diagnostic state
+        // still retains their exact values.
+        let rendered_message = self.diagnostic.as_ref().map(|diagnostic| {
+            proof_diagnostics::render_terminal_message_labeled(
+                &self.message,
+                diagnostic,
+                self.search_failures
+                    .as_deref()
+                    .map_or(&[][..], Vec::as_slice),
+                &mut memory_state_labels,
+            )
         });
-        let message = traced_message.as_deref().unwrap_or_else(|| self.message());
+        let message = rendered_message
+            .as_deref()
+            .unwrap_or_else(|| self.message());
         let (summary, context) = message.split_once('\n').unwrap_or((message, ""));
-        let mut report = format!("{summary}\n  error kind: {}", self.kind.label());
+        let mut report = format!("{summary}\n  error kind: {}", self.report_label());
         if let Some(tactic) = self.failed_tactic {
             report.push_str("\n  tactic: ");
             report.push_str(tactic);
         }
         if let Some(requirement) = &self.unresolved_requirement {
             report.push_str("\n  goal: ");
-            report.push_str(&if traced_message.is_some() {
-                proof_diagnostics::render::render_proposition_labeled(
-                    &requirement.proposition,
-                    &mut snapshot_labels,
-                )
-            } else {
-                proof_diagnostics::render::render_proposition(&requirement.proposition)
-            });
+            report.push_str(
+                &self.render_requirement_goal(&requirement.proposition, &mut memory_state_labels),
+            );
             if let Some(context) = &requirement.context {
                 report.push_str("\n  check: ");
                 report.push_str(context);
@@ -8546,22 +13578,24 @@ impl ClickError {
             report.push('\n');
             report.push_str(context);
         }
-        if self.kind == ClickErrorKind::Proof
-            && let Some(trace) = self.diagnostic.as_ref().and_then(|diagnostic| {
-                diagnostic.state.as_ref()?.proof_trace(
-                    &diagnostic.claim_label,
-                    &mut snapshot_labels,
-                    &|_| None,
-                    &|_, _| None,
-                    &|_, _| false,
-                    None,
-                )
-            })
-        {
+        if matches!(
+            self.kind,
+            ClickErrorKind::Proof | ClickErrorKind::Unsupported
+        ) && let Some(trace) = self.diagnostic.as_ref().and_then(|diagnostic| {
+            diagnostic.state.as_ref()?.proof_trace(
+                &diagnostic.claim_label,
+                &mut memory_state_labels,
+                &|_| None,
+                &|_, _| None,
+                &|_, _| false,
+                None,
+                diagnostic.failing_path,
+            )
+        }) {
             report.push('\n');
             report.push_str(&trace);
         }
-        if traced_message.is_some() {
+        if typed_trace.is_some() {
             report
         } else {
             bound_diagnostic_message(report)
@@ -8572,16 +13606,28 @@ impl ClickError {
     /// Keeping these separate lets the CLI put source excerpts and trace
     /// instructions in their own readable sections.
     pub fn concise_report_parts(&self) -> (String, Vec<String>) {
-        let _accessors = self.report_model_accessor_scope();
-        let reason = self
-            .diagnostic
-            .as_ref()
-            .map_or(self.message.as_str(), |diagnostic| {
-                diagnostic.reason.as_str()
-            });
+        self.verification_diagnostic().concise_report_parts()
+    }
+
+    fn render_concise_parts(
+        &self,
+        outcome: VerificationOutcome,
+        missing_classification: bool,
+    ) -> (String, Vec<String>) {
+        let _scope = self.report_scope();
+        let reason = if self.verification_stopped() {
+            self.message.as_str()
+        } else {
+            self.diagnostic
+                .as_ref()
+                .map_or(self.message.as_str(), |diagnostic| {
+                    diagnostic.reason.as_str()
+                })
+        };
         let (reason, proof_context) = split_proof_context(reason);
         let requirement_reason = self
             .missing_tactic_requirement()
+            .filter(|_| !self.verification_stopped())
             .map(|required| format!("requirement `{required}` not satisfied"));
         let reason = requirement_reason.as_deref().unwrap_or(reason);
         let (mut report, reason, _certification_obligation) = if self.kind == ClickErrorKind::Proof
@@ -8602,25 +13648,33 @@ impl ClickError {
                         .then_some(obligation)
                 });
             (
-                format!("proof error in `{function}` during contract certification:"),
+                format!(
+                    "{} in `{function}` during contract certification:",
+                    outcome.label()
+                ),
                 obligation.unwrap_or(detail),
                 obligation.is_some(),
             )
         } else if (reason.starts_with("could not prove ")
             || reason.starts_with("Click cannot yet verify "))
-            && let Some(function) = self
-                .proof_claim_label()
-                .and_then(|claim| claim.split_once('.'))
-                .map(|(function, _)| function)
+            && let Some(function) = self.proof_claim().map(ClaimId::owner)
         {
             (
-                format!("{} in `{function}`:", self.kind.label()),
+                format!("{} in `{function}`:", outcome.label()),
                 reason,
                 false,
             )
         } else {
-            (format!("{}:", self.kind.label()), reason, false)
+            (format!("{}:", outcome.label()), reason, false)
         };
+        if missing_classification {
+            report.push_str("\n  Click did not classify this verifier failure.");
+        }
+        if self.kind == ClickErrorKind::Internal && self.planned_step().is_some() {
+            report.push_str(
+                "\n  proof search planned a step that Click's own check refused; this is a Click defect, not an error in the proof",
+            );
+        }
         for (nested, line) in concise_reason_lines(reason) {
             report.push_str(if nested { "\n    " } else { "\n  " });
             report.push_str(line);
@@ -8636,8 +13690,14 @@ impl ClickError {
             }
         }
         let mut context = Vec::new();
+        if let Some(step) = self.implicit_tactic_step() {
+            context.push(format!("refused by: implicit step ({step})"));
+        }
         if let Some(tactic) = self.failed_tactic {
             context.push(format!("tactic: {tactic}"));
+        }
+        if let Some(step) = self.planned_step() {
+            context.push(format!("planned step: {}", step.text()));
         }
         if let Some(required) = self.missing_tactic_requirement() {
             context.push(format!("requires: {required}"));
@@ -8648,7 +13708,7 @@ impl ClickError {
         if let Some(failures) = &self.search_failures {
             for failure in failures
                 .iter()
-                .filter(|failure| failure.strategy.starts_with("simp view "))
+                .filter(|failure| failure.strategy.starts_with("solve view "))
                 .take(8)
             {
                 context.push(format!(
@@ -8660,7 +13720,7 @@ impl ClickError {
         if let Some(diagnostic) = &self.diagnostic
             && let Some(state) = diagnostic.state.as_ref()
         {
-            let mut labels = proof_diagnostics::render::SnapshotLabels::ambient();
+            let mut labels = proof_diagnostics::render::MemoryStateLabels::ambient();
             state.register_names(&mut labels);
             if !proof_trace::enabled_for(&diagnostic.claim_label) {
                 let requirement =
@@ -8668,14 +13728,10 @@ impl ClickError {
                 if !requirement.is_empty() {
                     context.push(requirement);
                 }
-                if let Some(goal) = state
-                    .kernel_goal()
-                    .filter(|_| !proof_diagnostics::requirement_is_goal(state.as_ref()))
+                if !proof_diagnostics::requirement_is_goal(state.as_ref())
+                    && let Some(goal) = diagnostic.render_goal(&mut labels)
                 {
-                    context.push(format!(
-                        "goal: {}",
-                        proof_diagnostics::render::render_proposition_labeled(goal, &mut labels)
-                    ));
+                    context.push(format!("goal: {goal}"));
                 }
                 if diagnostic.checks.is_some() {
                     let recent = state
@@ -8690,7 +13746,7 @@ impl ClickError {
                     );
                     if !premises.is_empty() {
                         let mut available = format!(
-                            "available premises at the failed check (showing up to 8 relevant facts from {} recorded premises):",
+                            "premises in scope (showing up to 8 relevant facts from {} recorded premises):",
                             state.premise_count(),
                         );
                         for premise in premises.iter().take(8) {
@@ -8706,7 +13762,7 @@ impl ClickError {
                     }
                 }
                 if let Some(checks) = &diagnostic.checks
-                    && (!checks.reads.is_empty() || !checks.walks.is_empty())
+                    && !checks.reads.is_empty()
                 {
                     context.push(proof_diagnostics::render_check_observations(
                         checks,
@@ -8719,13 +13775,13 @@ impl ClickError {
                     context.push(legend);
                 }
             }
-            if self.failed_tactic == Some("assumption()")
-                && let Some(Proposition::Exists { name, .. }) = state.kernel_goal()
+            if self.failed_tactic == Some("close")
+                && let Some(Proposition::Exists { .. }) = state.kernel_goal()
             {
-                let binder = if name.is_empty() { "name" } else { name };
-                context.push(format!(
-                    "help: choose a witness with `witness {{ {binder}: <value> }};`, then prove its body"
-                ));
+                context.push(
+                    "help: choose a witness with `witness(<value>);`, then prove its body"
+                        .to_string(),
+                );
             }
         }
         // A refused step's goal is the requirement it could not establish,
@@ -8736,7 +13792,7 @@ impl ClickError {
             .is_some_and(|diagnostic| proof_trace::enabled_for(&diagnostic.claim_label));
         if !traced && !context.iter().any(|line| line.starts_with("goal: ")) {
             // The failed state names the locals that hold the goal's values.
-            let mut labels = proof_diagnostics::render::SnapshotLabels::ambient();
+            let mut labels = proof_diagnostics::render::MemoryStateLabels::ambient();
             if let Some(state) = self
                 .diagnostic
                 .as_ref()
@@ -8747,10 +13803,27 @@ impl ClickError {
             if let Some(goal) = self.unresolved_requirement_goal() {
                 context.push(format!(
                     "goal: {}",
-                    proof_diagnostics::render::render_proposition_labeled(goal, &mut labels)
+                    self.render_requirement_goal(goal, &mut labels)
                 ));
+                let legend = labels.trace_legend();
+                if !legend.is_empty() {
+                    context.push(legend.trim().to_owned());
+                }
                 // A C statement's requirement is a goal at its pre-state.
-                if report.contains("\n  C statement at ") {
+                if matches!(goal, Proposition::Predicate { name, .. }
+                    if name.starts_with(crate::kernel::SUBOBJECT_COVERS_PREDICATE_PREFIX))
+                {
+                    context.push(
+                        "help: establish bounds for this pointer value, for example by preserving the complete pointer across writes; C address equality alone does not establish bounds"
+                            .to_owned(),
+                    );
+                } else if report.contains("\n  C statement at ")
+                    && self
+                        .report_detail
+                        .as_ref()
+                        .and_then(|detail| detail.live_view_write_overlap)
+                        != Some(true)
+                {
                     context.push(
                         "help: to prove the goal explicitly, step to this statement and prove it there with `have <goal> by { ... }`"
                             .to_owned(),
@@ -8762,6 +13835,14 @@ impl ClickError {
                     proof_diagnostics::render::render_resource_fact_spelled(resource, &mut labels)
                 ));
             }
+        }
+        if !context.iter().any(|line| line.starts_with("goal: "))
+            && let Some(goal) = self
+                .report_detail
+                .as_ref()
+                .and_then(|detail| detail.written_goal.as_deref())
+        {
+            context.push(format!("goal: {goal}"));
         }
         (report, context)
     }
@@ -8798,21 +13879,17 @@ impl ClickError {
         have_body_contains: &dyn Fn(&[usize], &crate::source::SourcePosition) -> bool,
         target: Option<&crate::source::SourcePosition>,
     ) -> Option<String> {
-        let _accessors = self.report_model_accessor_scope();
+        let _scope = self.report_scope();
         let diagnostic = self.diagnostic.as_ref()?;
-        if self.kind != ClickErrorKind::Proof || !proof_trace::enabled_for(&diagnostic.claim_label)
+        if !matches!(
+            self.kind,
+            ClickErrorKind::Proof | ClickErrorKind::Unsupported | ClickErrorKind::Internal
+        ) || !proof_trace::enabled_for(&diagnostic.claim_label)
         {
             return None;
         }
         let _typed = proof_diagnostics::render::TypedNotationScope::enter();
-        let mut labels = self
-            .report_detail
-            .as_ref()
-            .and_then(|detail| detail.labels.as_ref())
-            .map_or_else(
-                proof_diagnostics::render::SnapshotLabels::ambient,
-                |labels| labels.0.as_ref().clone(),
-            );
+        let mut labels = proof_diagnostics::render::MemoryStateLabels::ambient();
         let context = proof_diagnostics::render_trace_context_with_requirement(
             diagnostic,
             self.search_failures
@@ -8833,6 +13910,7 @@ impl ClickError {
                     branch_arm,
                     have_body_contains,
                     target,
+                    diagnostic.failing_path,
                 )
             })
             .map(|trace| {
@@ -8859,7 +13937,115 @@ impl ClickError {
     }
 
     pub fn kind(&self) -> ClickErrorKind {
-        self.kind
+        use instrumentation::VerificationStop;
+        match self.verification_stop {
+            Some(VerificationStop::Search) => ClickErrorKind::Proof,
+            Some(VerificationStop::Checking) => ClickErrorKind::Internal,
+            Some(VerificationStop::RunWork) => ClickErrorKind::WorkLimitReached,
+            Some(VerificationStop::WallClock) => ClickErrorKind::TimedOut,
+            None => self.kind,
+        }
+    }
+
+    /// Whether a selected source location names no proof the verifier can
+    /// select. The command line reports it as its own mistake, at the
+    /// location as written.
+    pub fn is_location_selection(&self) -> bool {
+        self.report_detail
+            .as_ref()
+            .is_some_and(|detail| detail.location_selection)
+    }
+
+    pub(crate) fn into_location_selection(mut self) -> Self {
+        std::sync::Arc::make_mut(self.report_detail.get_or_insert_default()).location_selection =
+            true;
+        self
+    }
+
+    /// Whether this error came from a budget or crash-containment stop.
+    pub fn verification_stopped(&self) -> bool {
+        self.verification_stop.is_some()
+    }
+
+    /// The implicit proof operation that refused this tactic, if any.
+    pub fn implicit_tactic_step(&self) -> Option<&'static str> {
+        if self.proof_refusal() == Some(ProofRefusal::Tactic) {
+            self.report_detail.as_ref()?.implicit_step
+        } else {
+            None
+        }
+    }
+
+    /// The proof refusal the terminal report attributes to this error.
+    pub fn proof_refusal(&self) -> Option<ProofRefusal> {
+        match self.verification_stop {
+            Some(instrumentation::VerificationStop::Search) => {
+                return Some(match self.proof_refusal {
+                    Some(ProofRefusal::ImplicitStatementSearch) => {
+                        ProofRefusal::ImplicitStatementSearch
+                    }
+                    _ => ProofRefusal::UnsuccessfulSearch,
+                });
+            }
+            Some(_) => return None,
+            None => {}
+        }
+        if self.kind != ClickErrorKind::Proof {
+            return None;
+        }
+        self.proof_refusal.or_else(|| {
+            let checked_step = self.diagnostic.as_ref().is_some_and(|diagnostic| {
+                diagnostic.origin.stage == proof_diagnostics::ProofDiagnosticStage::CheckedStep
+            });
+            (self.failed_tactic.is_some()
+                || self.proof_source_tactic_path().is_some()
+                || checked_step)
+                .then_some(ProofRefusal::Tactic)
+        })
+    }
+
+    pub fn verification_diagnostic(&self) -> VerificationDiagnostic<'_> {
+        let kind = self.kind();
+        let refusal = self.proof_refusal();
+        let outcome = match kind {
+            ClickErrorKind::Syntax => VerificationOutcome::SyntaxError,
+            ClickErrorKind::Type => VerificationOutcome::TypeError,
+            ClickErrorKind::WorkLimitReached => VerificationOutcome::WorkLimitReached,
+            ClickErrorKind::TimedOut => VerificationOutcome::TimedOut,
+            ClickErrorKind::Unsupported => VerificationOutcome::Unsupported,
+            ClickErrorKind::Internal => VerificationOutcome::InternalError,
+            ClickErrorKind::Proof => match refusal {
+                Some(ProofRefusal::Tactic) => VerificationOutcome::TacticError,
+                Some(ProofRefusal::UnsuccessfulSearch | ProofRefusal::ImplicitStatementSearch) => {
+                    VerificationOutcome::UnsuccessfulSearch
+                }
+                Some(ProofRefusal::IncompleteProof) => VerificationOutcome::IncompleteProof,
+                Some(ProofRefusal::Contract) => VerificationOutcome::ContractError,
+                None => VerificationOutcome::InternalError,
+            },
+        };
+        VerificationDiagnostic {
+            error: self,
+            outcome,
+            missing_classification: kind == ClickErrorKind::Proof && refusal.is_none(),
+        }
+    }
+
+    fn report_label(&self) -> &'static str {
+        self.verification_diagnostic().outcome().label()
+    }
+
+    pub(crate) fn with_proof_refusal(mut self, refusal: ProofRefusal) -> Self {
+        // Preserve the innermost refusal through wrappers. The implicit closer
+        // can replace a checked tactic's refusal after searching for its requirement.
+        if self.proof_refusal.is_none()
+            || self.proof_refusal == Some(ProofRefusal::Tactic)
+                && refusal == ProofRefusal::ImplicitStatementSearch
+                && self.unresolved_requirement.is_some()
+        {
+            self.proof_refusal = Some(refusal);
+        }
+        self
     }
 
     /// The claim that supplied this proof failure's checked state, if any.
@@ -8868,6 +14054,20 @@ impl ClickError {
             .as_ref()?
             .missing_tactic_requirement
             .as_deref()
+    }
+
+    /// Whether the report's `goal:` line is what the failed step required.
+    /// A step that names a different requirement, such as a `rewrite`'s
+    /// equality, prints it under its own label, and its `goal:` line is
+    /// the enclosing goal.
+    pub fn goal_is_failed_requirement(&self) -> bool {
+        self.diagnostic
+            .as_ref()
+            .and_then(|diagnostic| diagnostic.state.as_ref())
+            .is_none_or(|state| {
+                state.failed_requirement().is_none()
+                    || proof_diagnostics::requirement_is_goal(state.as_ref())
+            })
     }
 
     /// The Click declaration this failure is about, when it has no tactic
@@ -8943,9 +14143,27 @@ impl ClickError {
     }
 
     pub fn proof_claim_label(&self) -> Option<&str> {
+        self.proof_claim().map(ClaimId::as_str)
+    }
+
+    /// The claim this error belongs to, when it came from a proof.
+    pub fn proof_claim(&self) -> Option<&ClaimId> {
         self.diagnostic
             .as_ref()
-            .map(|diagnostic| diagnostic.claim_label.as_str())
+            .map(|diagnostic| &diagnostic.claim_label)
+    }
+
+    /// The step a proof search planned that the checker refused, if this
+    /// failure is that refusal.
+    pub(in crate::surface) fn planned_step(&self) -> Option<&proof::PlannedStep> {
+        self.report_detail.as_ref()?.planned_step.as_ref()
+    }
+
+    pub(in crate::surface) fn with_planned_step(mut self, step: proof::PlannedStep) -> Self {
+        std::sync::Arc::make_mut(self.report_detail.get_or_insert_default()).planned_step =
+            Some(step);
+        self.rendered = std::sync::OnceLock::new();
+        self
     }
 
     pub(crate) fn with_kind(mut self, kind: ClickErrorKind) -> Self {
@@ -8964,13 +14182,13 @@ impl ClickError {
         self
     }
 
-    pub(in crate::surface) fn missing_resource(&self) -> Option<&crate::kernel::CResourceFact> {
+    pub(in crate::surface) fn missing_resource(&self) -> Option<&crate::kernel::ResourceFact> {
         self.report_detail.as_ref()?.missing_resource.as_ref()
     }
 
     pub(in crate::surface) fn with_missing_resource(
         mut self,
-        resource: &crate::kernel::CResourceFact,
+        resource: &crate::kernel::ResourceFact,
     ) -> Self {
         std::sync::Arc::make_mut(self.report_detail.get_or_insert_default()).missing_resource =
             Some(resource.clone());
@@ -8981,10 +14199,10 @@ impl ClickError {
     /// what refused it.
     pub(in crate::surface) fn with_runtime_missing_resource(
         self,
-        error: &crate::kernel::CRuntimeError,
+        error: &crate::kernel::RuntimeError,
     ) -> Self {
         match error {
-            crate::kernel::CRuntimeError::MissingResource { resource } => {
+            crate::kernel::RuntimeError::MissingResource { resource } => {
                 self.with_missing_resource(resource)
             }
             _ => self,
@@ -9001,26 +14219,51 @@ impl ClickError {
     /// Marks a refusal whose statement or condition has path cases that a
     /// case split on their facts would separate.
     pub(crate) fn with_path_case_split(mut self) -> Self {
-        self.path_case_split = Some(std::sync::Arc::new(PathCaseSplit::Unspelled));
+        std::sync::Arc::make_mut(self.report_detail.get_or_insert_default()).path_case_split =
+            Some(PathCaseSplit::Unspelled);
         self
     }
 
     /// Whether this refusal is a simple tactic declining to split path cases.
     pub(crate) fn is_path_case_split(&self) -> bool {
-        self.path_case_split.is_some()
+        self.report_detail
+            .as_ref()
+            .and_then(|detail| detail.path_case_split.as_ref())
+            .is_some()
+            && !self.requires_call_outcomes()
+    }
+
+    pub(crate) fn with_call_outcomes_split(mut self) -> Self {
+        std::sync::Arc::make_mut(self.report_detail.get_or_insert_default()).path_case_split =
+            Some(PathCaseSplit::CallOutcomes);
+        self
+    }
+
+    pub(crate) fn requires_call_outcomes(&self) -> bool {
+        matches!(
+            self.report_detail
+                .as_ref()
+                .and_then(|detail| detail.path_case_split.as_ref()),
+            Some(PathCaseSplit::CallOutcomes)
+        )
     }
 
     /// Records the condition a proof-level case split separates this
     /// refusal's path cases on first.
-    pub(crate) fn with_path_case_condition(mut self, condition: ClickProposition) -> Self {
-        self.path_case_split = Some(std::sync::Arc::new(PathCaseSplit::Condition(condition)));
+    pub(crate) fn with_path_case_condition(mut self, condition: SyntaxProposition) -> Self {
+        std::sync::Arc::make_mut(self.report_detail.get_or_insert_default()).path_case_split =
+            Some(PathCaseSplit::Condition(condition));
         self
     }
 
     /// The condition a proof-level case split separates this refusal's path
     /// cases on first, when one has a Click spelling.
-    pub(crate) fn path_case_condition(&self) -> Option<&ClickProposition> {
-        match self.path_case_split.as_deref() {
+    pub(crate) fn path_case_condition(&self) -> Option<&SyntaxProposition> {
+        match self
+            .report_detail
+            .as_ref()
+            .and_then(|detail| detail.path_case_split.as_ref())
+        {
             Some(PathCaseSplit::Condition(condition)) => Some(condition),
             _ => None,
         }
@@ -9029,14 +14272,19 @@ impl ClickError {
     /// Records the proof `match` that separates this refusal's path cases:
     /// the variants of an enum value a Rust `match` selects among.
     pub(crate) fn with_path_case_match(mut self, split: ProofMatch) -> Self {
-        self.path_case_split = Some(std::sync::Arc::new(PathCaseSplit::Match(split)));
+        std::sync::Arc::make_mut(self.report_detail.get_or_insert_default()).path_case_split =
+            Some(PathCaseSplit::Match(split));
         self
     }
 
     /// The proof `match` that separates this refusal's path cases, when they
     /// are an enum value's variants.
     pub(crate) fn path_case_match(&self) -> Option<&ProofMatch> {
-        match self.path_case_split.as_deref() {
+        match self
+            .report_detail
+            .as_ref()
+            .and_then(|detail| detail.path_case_split.as_ref())
+        {
             Some(PathCaseSplit::Match(split)) => Some(split),
             _ => None,
         }
@@ -9085,14 +14333,35 @@ impl ClickError {
         }
     }
 
-    fn report_model_accessor_scope(&self) -> Option<diagnostics::ModelAccessorScope> {
-        Some(
-            self.report_detail
-                .as_ref()?
-                .model_accessors
-                .as_ref()?
-                .enter(),
-        )
+    /// Enters the names the failure captured, for rendering its report.
+    fn report_scope(&self) -> ReportScope {
+        let detail = self.report_detail.as_deref();
+        ReportScope {
+            _model_accessors: detail
+                .and_then(|detail| detail.model_accessors.as_ref())
+                .map(diagnostics::CapturedModelAccessors::enter),
+            _c_library_pointers: detail
+                .and_then(|detail| detail.c_library_pointers.as_ref())
+                .map(proof_diagnostics::render::CapturedCLibraryPointers::enter),
+            _contract_value_parameters: detail
+                .and_then(|detail| detail.contract_value_parameters.as_ref())
+                .map(printing::ContractValueParameterScope::enter),
+            _context: self
+                .report_context
+                .as_deref()
+                .map(|context| ReportRenderContextScope(Some(context.clone().install()))),
+        }
+    }
+
+    /// Keeps the thread state this error's report reads, as the error
+    /// leaves a verification entry point. The report renders lazily, possibly
+    /// on another thread or after a later verification or a reusable
+    /// session's restore, and reads that state from this capture alone.
+    pub(crate) fn with_report_context(mut self) -> Self {
+        if self.report_context.is_none() {
+            self.report_context = Some(std::sync::Arc::new(ReportRenderContext::capture()));
+        }
+        self
     }
 
     /// Records `goal`, the proposition a refused C operation needed, for the
@@ -9103,23 +14372,80 @@ impl ClickError {
         self
     }
 
+    pub(in crate::surface) fn with_unlowered_goal(mut self, goal: String) -> Self {
+        std::sync::Arc::make_mut(self.report_detail.get_or_insert_default()).written_goal =
+            Some(goal);
+        self
+    }
+
+    pub(in crate::surface) fn with_missing_theorem_requirement(mut self, fact: String) -> Self {
+        std::sync::Arc::make_mut(self.report_detail.get_or_insert_default())
+            .missing_theorem_requirement = Some(fact);
+        self.rendered = std::sync::OnceLock::new();
+        self
+    }
+
+    pub(in crate::surface) fn missing_theorem_requirement(&self) -> Option<&str> {
+        self.report_detail
+            .as_ref()?
+            .missing_theorem_requirement
+            .as_deref()
+    }
+
     pub(in crate::surface) fn unresolved_requirement(&self) -> Option<&UnresolvedRequirement> {
         self.unresolved_requirement.as_deref()
+    }
+
+    fn render_requirement_goal(
+        &self,
+        goal: &Proposition,
+        labels: &mut proof_diagnostics::render::MemoryStateLabels,
+    ) -> String {
+        if self
+            .report_detail
+            .as_ref()
+            .is_some_and(|detail| detail.live_view_write_overlap.is_some())
+        {
+            return proof_diagnostics::render::render_view_separation_goal(goal, labels);
+        }
+        proof_diagnostics::render::render_proposition_labeled(goal, labels)
     }
 
     pub(in crate::surface) fn with_unresolved_requirement(
         mut self,
         obligation: &ProofObligation,
     ) -> Self {
+        if let Some(overlap) = obligation.live_view_write_overlap() {
+            std::sync::Arc::make_mut(self.report_detail.get_or_insert_default())
+                .live_view_write_overlap = Some(overlap);
+        }
         self.unresolved_requirement = Some(std::sync::Arc::new(UnresolvedRequirement {
             proposition: obligation.proposition().clone(),
             context: diagnostics::describe_proof_obligation_context(obligation),
             introductions: obligation.introductions().cloned().unwrap_or_default(),
             call_site: obligation.call_requirement_site().cloned(),
             assertion_condition: None,
+            theorem_source: None,
+            statement_safety: obligation.is_signed_arithmetic_bound()
+                || (obligation.requires_statement_entry()
+                    && obligation.call_requirement_site().is_none()),
             surface: None,
         }));
         self
+    }
+
+    pub(in crate::surface) fn with_statement_safety_goal(self, goal: Proposition) -> Self {
+        let mut error = self
+            .with_reported_goal(goal.clone())
+            .with_unresolved_requirement(&ProofObligation::verification_condition(goal));
+        std::sync::Arc::make_mut(error.unresolved_requirement.as_mut().unwrap()).statement_safety =
+            true;
+        error
+    }
+
+    pub(in crate::surface) fn with_safety_preparation_error(self, detail: &str) -> Self {
+        self.with_rewritten_place(|reason| Some(format!("{detail}\n{reason}")))
+            .with_kind(ClickErrorKind::Internal)
     }
 
     /// Records a simple tactic's requirement that no execution obligation
@@ -9128,7 +14454,7 @@ impl ClickError {
     pub(in crate::surface) fn with_spelled_requirement(
         mut self,
         proposition: Proposition,
-        surface: ClickProposition,
+        surface: SyntaxProposition,
         context: String,
     ) -> Self {
         self.unresolved_requirement = Some(std::sync::Arc::new(UnresolvedRequirement {
@@ -9137,8 +14463,22 @@ impl ClickError {
             introductions: Default::default(),
             call_site: None,
             assertion_condition: None,
+            theorem_source: None,
+            statement_safety: false,
             surface: Some(surface),
         }));
+        self
+    }
+
+    pub(in crate::surface) fn with_theorem_requirement_source(
+        mut self,
+        source: TheoremRequirementSource,
+    ) -> Self {
+        let requirement = self
+            .unresolved_requirement
+            .as_mut()
+            .expect("attached theorem premise");
+        std::sync::Arc::make_mut(requirement).theorem_source = Some(std::sync::Arc::new(source));
         self
     }
 
@@ -9146,7 +14486,7 @@ impl ClickError {
     /// truthiness requirement; see [`UnresolvedRequirement::assertion_condition`].
     pub(in crate::surface) fn with_assertion_condition(
         mut self,
-        condition: Option<&crate::kernel::CExpression>,
+        condition: Option<&crate::kernel::ProgramExpression>,
     ) -> Self {
         if let (Some(condition), Some(requirement)) =
             (condition, self.unresolved_requirement.as_mut())
@@ -9160,13 +14500,23 @@ impl ClickError {
         mut self,
         checks: proof_diagnostics::CheckObservations,
     ) -> Self {
-        // The innermost failed check owns its observations. An enclosing
+        // The innermost proof refusal owns its observations. An enclosing
         // scope's capture may be empty because the nested collector already
         // consumed them; preserve that more precise record.
         if let Some(diagnostic) = &mut self.diagnostic
             && diagnostic.checks.is_none()
         {
             std::sync::Arc::make_mut(diagnostic).checks = Some(std::sync::Arc::new(checks));
+            self.rendered = std::sync::OnceLock::new();
+        }
+        self
+    }
+
+    /// Names the function outcome path this failure lies on, so its trace
+    /// shows the arm of a terminal join that holds it.
+    pub(crate) fn with_failing_path(mut self, path_index: usize) -> Self {
+        if let Some(diagnostic) = self.diagnostic.as_mut() {
+            std::sync::Arc::make_mut(diagnostic).failing_path = Some(path_index);
             self.rendered = std::sync::OnceLock::new();
         }
         self
@@ -9220,17 +14570,6 @@ impl ClickError {
         self
     }
 
-    /// Records the labels this refusal's own legend used, so its trace
-    /// continues that numbering.
-    pub(crate) fn with_report_labels(
-        mut self,
-        labels: proof_diagnostics::render::SnapshotLabels,
-    ) -> Self {
-        std::sync::Arc::make_mut(self.report_detail.get_or_insert_default()).labels =
-            Some(ReportLabels(std::sync::Arc::new(labels)));
-        self
-    }
-
     pub(crate) fn with_context(self, prefix: impl AsRef<str>) -> Self {
         self.with_prefix(format!("{}: ", prefix.as_ref()))
     }
@@ -9242,12 +14581,13 @@ impl ClickError {
             rendered: std::sync::OnceLock::new(),
             kind: self.kind,
             failed_tactic: self.failed_tactic,
+            proof_refusal: self.proof_refusal,
+            verification_stop: self.verification_stop,
             diagnostic: self.diagnostic,
             search_failures: self.search_failures,
             unresolved_requirement: self.unresolved_requirement,
             report_detail: self.report_detail,
-            path_case_split: self.path_case_split,
-            timing_tactic: self.timing_tactic,
+            report_context: self.report_context,
         }
     }
 
@@ -9255,7 +14595,11 @@ impl ClickError {
         if !instrumentation::enabled() {
             return;
         }
-        if let Some(tactic) = &self.timing_tactic {
+        if let Some(tactic) = self
+            .report_detail
+            .as_ref()
+            .and_then(|detail| detail.timing_tactic.as_ref())
+        {
             instrumentation::emit(VerificationEvent::TacticFailed(TacticEvent {
                 source_tactic_path: tactic.source_tactic_path.clone(),
                 claim: tactic.claim_label.clone(),
@@ -9276,12 +14620,13 @@ impl Clone for ClickError {
             rendered: std::sync::OnceLock::new(),
             kind: self.kind,
             failed_tactic: self.failed_tactic,
+            proof_refusal: self.proof_refusal,
+            verification_stop: self.verification_stop,
             diagnostic: self.diagnostic.clone(),
             search_failures: self.search_failures.clone(),
             unresolved_requirement: self.unresolved_requirement.clone(),
             report_detail: self.report_detail.clone(),
-            path_case_split: self.path_case_split.clone(),
-            timing_tactic: self.timing_tactic.clone(),
+            report_context: self.report_context.clone(),
         }
     }
 }
@@ -9291,12 +14636,12 @@ impl PartialEq for ClickError {
         self.message == other.message
             && self.kind == other.kind
             && self.failed_tactic == other.failed_tactic
+            && self.proof_refusal == other.proof_refusal
+            && self.verification_stop == other.verification_stop
             && self.diagnostic == other.diagnostic
             && self.search_failures == other.search_failures
             && self.unresolved_requirement == other.unresolved_requirement
             && self.report_detail == other.report_detail
-            && self.path_case_split == other.path_case_split
-            && self.timing_tactic == other.timing_tactic
     }
 }
 
@@ -9304,3 +14649,11 @@ impl Eq for ClickError {}
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod retained_frame_tests {
+    use super::*;
+    mod scaling_tests {
+        include!("scaling_tests/surface/retained_frame_tests.rs");
+    }
+}

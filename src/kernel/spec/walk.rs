@@ -36,6 +36,7 @@ impl<'a> SpecNode<'a> {
         use SpecNode as N;
         match self {
             N::Proposition(proposition) => match proposition {
+                SpecProposition::Truth(_) => {}
                 SpecProposition::Comparison { left, right, .. } => {
                     visit(N::Expression(left));
                     visit(N::Expression(right));
@@ -57,7 +58,9 @@ impl<'a> SpecNode<'a> {
                     visit(N::Sequence(sequence));
                 }
                 SpecProposition::FloatClassification { expression, .. }
-                | SpecProposition::Defined(expression) => visit(N::Expression(expression)),
+                | SpecProposition::Defined(expression)
+                | SpecProposition::OperationDefined(expression) => visit(N::Expression(expression)),
+                SpecProposition::MutexHeld(expression) => visit(N::Expression(expression)),
                 SpecProposition::And(left, right)
                 | SpecProposition::Or(left, right)
                 | SpecProposition::Implies(left, right) => {
@@ -84,6 +87,7 @@ impl<'a> SpecNode<'a> {
                     visit(N::Resource(left));
                     visit(N::Resource(right));
                 }
+                SpecProposition::ResourceViewable { resource, .. } => visit(N::Resource(resource)),
                 SpecProposition::ResourceContains { parent, child } => {
                     visit(N::Resource(parent));
                     visit(N::Resource(child));
@@ -97,8 +101,9 @@ impl<'a> SpecNode<'a> {
                 }
             },
             N::Expression(expression) => match expression {
+                SpecExpression::ObjectAddress(address) => visit(N::Expression(&address.base)),
                 SpecExpression::Value(_)
-                | SpecExpression::CExpression(_)
+                | SpecExpression::ProgramExpression(_)
                 | SpecExpression::ResourceField { .. } => {}
                 SpecExpression::IntegerToMachine { value, .. } => visit(N::Integer(value)),
                 SpecExpression::AlgebraicMatch { scrutinee, arms } => {
@@ -115,10 +120,22 @@ impl<'a> SpecNode<'a> {
                     visit(N::Expression(left));
                     visit(N::Expression(right));
                 }
-                SpecExpression::BitwiseNot(body)
+                SpecExpression::Negate(body)
+                | SpecExpression::BitwiseNot(body)
+                | SpecExpression::NarrowArithmetic(body, _)
                 | SpecExpression::Cast(body, _)
                 | SpecExpression::PointerCoercion(body, _)
-                | SpecExpression::LoopEntrySnapshot(body) => visit(N::Expression(body)),
+                | SpecExpression::SliceLength(body)
+                | SpecExpression::SliceData(body)
+                | SpecExpression::LoopEntryState(body) => visit(N::Expression(body)),
+                SpecExpression::SliceFromRawParts { data, count } => {
+                    visit(N::Expression(data));
+                    visit(N::Expression(count));
+                }
+                SpecExpression::PointerWithAddress { pointer, address } => {
+                    visit(N::Expression(pointer));
+                    visit(N::Expression(address));
+                }
                 SpecExpression::If {
                     condition,
                     then_branch,
@@ -127,6 +144,10 @@ impl<'a> SpecNode<'a> {
                     visit(N::Proposition(condition));
                     visit(N::Expression(then_branch));
                     visit(N::Expression(else_branch));
+                }
+                SpecExpression::Requires { requirement, value } => {
+                    visit(N::Proposition(requirement));
+                    visit(N::Expression(value));
                 }
                 SpecExpression::RangeFold {
                     start,
@@ -172,6 +193,15 @@ impl<'a> SpecNode<'a> {
                     visit(N::Algebraic(scrutinee));
                     arms.iter().for_each(|arm| visit(N::Integer(&arm.body)));
                 }
+                SpecIntegerExpression::If {
+                    condition,
+                    then_branch,
+                    else_branch,
+                } => {
+                    visit(N::Proposition(condition));
+                    visit(N::Integer(then_branch));
+                    visit(N::Integer(else_branch));
+                }
                 SpecIntegerExpression::FromMachine(value) => visit(N::Expression(value)),
                 SpecIntegerExpression::Negate(value) => visit(N::Integer(value)),
                 crate::kernel::binary_spec_integer_expression!(left, right) => {
@@ -208,7 +238,7 @@ impl<'a> SpecNode<'a> {
                         .iter()
                         .for_each(|field| visit(N::AlgebraicValue(field)));
                 }
-                SpecAlgebraicExpressionNode::CValue(value) => visit(N::Expression(value)),
+                SpecAlgebraicExpressionNode::ProgramValue(value) => visit(N::Expression(value)),
                 SpecAlgebraicExpressionNode::Match { scrutinee, arms } => {
                     visit(N::Algebraic(scrutinee));
                     arms.iter().for_each(|arm| visit(N::Algebraic(&arm.body)));
@@ -229,7 +259,7 @@ impl<'a> SpecNode<'a> {
                 }
             },
             N::AlgebraicValue(value) => match value {
-                SpecAlgebraicValue::C(expression) => visit(N::Expression(expression)),
+                SpecAlgebraicValue::Program(expression) => visit(N::Expression(expression)),
                 SpecAlgebraicValue::Integer(integer) => visit(N::Integer(integer)),
                 SpecAlgebraicValue::Algebraic(algebraic) => visit(N::Algebraic(algebraic)),
             },
@@ -264,6 +294,11 @@ impl<'a> SpecNode<'a> {
                 }
             },
             N::Resource(resource) => match resource {
+                SpecResource::Star(a, b) => {
+                    visit(N::Resource(a));
+                    visit(N::Resource(b));
+                }
+                SpecResource::Instance { .. } | SpecResource::Value(_) => {}
                 SpecResource::Memory {
                     base, start, end, ..
                 } => {
@@ -272,10 +307,16 @@ impl<'a> SpecNode<'a> {
                     visit(N::Expression(end));
                 }
                 SpecResource::Composite { arguments, .. }
-                | SpecResource::Token { arguments, .. } => {
+                | SpecResource::Token { arguments, .. }
+                | SpecResource::Iterated { arguments, .. } => {
                     arguments
                         .iter()
                         .for_each(|argument| visit(N::Expression(argument)));
+                }
+                SpecResource::MutexGuard { mutex: anchor, .. }
+                | SpecResource::MutexLive { mutex: anchor, .. }
+                | SpecResource::PopulationAuthority { anchor, .. } => {
+                    visit(N::Expression(anchor));
                 }
             },
         }
@@ -375,13 +416,13 @@ mod tests {
     use super::*;
 
     fn int(value: u32) -> SpecExpression {
-        SpecExpression::Value(CValue::Int32(Bitvector32Term::Constant(value)))
+        SpecExpression::value(crate::kernel::test_terms::int32_literal_value(value))
     }
 
     fn comparison(left: SpecExpression, right: SpecExpression) -> SpecProposition {
         SpecProposition::Comparison {
             left,
-            operator: CComparisonOperator::Equal,
+            operator: ComparisonOperator::Equal,
             right,
         }
     }
@@ -401,8 +442,8 @@ mod tests {
             SpecNode::Proposition(&tree),
             WalkBudget::Unmetered,
             |node| {
-                if let SpecNode::Expression(SpecExpression::Value(CValue::Int32(bits))) = node {
-                    values.push(bits.as_const().unwrap());
+                if let SpecNode::Expression(SpecExpression::Value(value)) = node {
+                    values.push(value.int32_word().unwrap().word32_constant().unwrap());
                 }
                 Visit::<()>::Descend
             },
@@ -424,9 +465,11 @@ mod tests {
             WalkBudget::Unmetered,
             |node| match node {
                 SpecNode::Proposition(SpecProposition::Comparison {
-                    left: SpecExpression::Value(CValue::Int32(bits)),
+                    left: SpecExpression::Value(value),
                     ..
-                }) if bits.as_const() == Some(1) => Visit::Skip,
+                }) if value.int32_word().and_then(|word| word.word32_constant()) == Some(1) => {
+                    Visit::Skip
+                }
                 SpecNode::Expression(_) => {
                     seen += 1;
                     if seen == 2 {

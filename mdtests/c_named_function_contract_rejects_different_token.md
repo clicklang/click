@@ -34,9 +34,6 @@ contract int32 UseKey(int32 key, int32 other) {
 int32 use_other_token(int32 key, int32 other) {
     owns permit(other);
     ensures result == key;
-} by {
-    execute();
-    simp();
 }
 
 int32 apply_token(
@@ -47,20 +44,23 @@ int32 apply_token(
     requires UseKey(callback);
     owns permit(key);
     ensures result == key;
-} by {
-    execute();
-    simp();
+}
+
+theorem proposed_use_other_token_contract() {
+    ensures UseKey(&use_other_token) by {
+        reveal(UseKey(&use_other_token));
+        close();
+    }
 }
 
 int32 different_token_caller(int32 key, int32 other) {
     owns permit(key);
     ensures result == key;
 } by {
-    execute();
-    simp();
+    apply(proposed_use_other_token_contract());
 }
 ```
 
 ```expect
-fail: function `use_other_token` does not satisfy named contract `UseKey`
+fail: contract-refinement proof does not establish `UseKey(&use_other_token)`
 ```

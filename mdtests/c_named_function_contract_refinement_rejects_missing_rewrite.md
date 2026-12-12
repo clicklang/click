@@ -21,8 +21,6 @@ void rewritten_decrease_caller(int32* cell) {
 ```
 
 ```click
-import click::machine_integer;
-
 verifying "rewritten_decrease_step.c";
 
 contract void Decrease(int32* cell) {
@@ -36,26 +34,29 @@ void decrement(int32* state) {
     requires 0 < state[0];
     owns state[0..1];
     ensures state[0] == old(state[0]) - 1;
-} by {
-    execute();
-    simp();
 }
 
 theorem decrement_is_decrease() {
     ensures Decrease(&decrement) by {
-        unfold(Decrease);
-        intro();
-        both {
-            assumption();
-        } and {
-            intro();
-            extract(*cell == (old(*cell) - 1));
-            both {
-                assumption();
-            } and {
-                apply(int32_positive_predecessor_strictly_decreases(old(*cell))) using {
-                    0 < old(*cell);
-                };
+        reveal(Decrease(&decrement));
+        intro() {
+            all {
+                0 < old(cell[0]) => {
+                    close();
+                }
+                (to_integer(cell[0]) == to_integer(old(cell[0])) - 1 implies cell[0] < old(cell[0])) => {
+                    intro() {
+                        have *cell == (old(*cell) - 1);
+                        all {
+                            cell[0] == old(cell[0]) - 1 => {
+                                close();
+                            }
+                            cell[0] < old(cell[0]) => {
+                                close();
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -67,9 +68,6 @@ void apply_step(void (*step)(int32*), int32* cell) {
     requires cell[0] < 100;
     owns cell[0..1];
     ensures cell[0] < old(cell[0]);
-} by {
-    execute();
-    simp();
 }
 
 void rewritten_decrease_caller(int32* cell) {
@@ -79,11 +77,9 @@ void rewritten_decrease_caller(int32* cell) {
     ensures cell[0] < old(cell[0]);
 } by {
     apply(decrement_is_decrease());
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: `decrement_is_decrease.ensures_0`: contract-refinement proof does not establish `Decrease(&decrement)`
+fail: `17:5 (in decrement_is_decrease)`: contract-refinement proof does not establish `Decrease(&decrement)`
 ```

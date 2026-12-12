@@ -50,14 +50,12 @@ resource parent(p: struct parent*) {
 }
 verifying "fresh_heap_parent_link.c";
 void parent_attach(struct parent* p, struct child* kid) {
-    consumes p->kid;
+    consumes uninitialized(p->kid);
     produces link: parent(p);
     ensures link.link == ParentLink::Linked(kid);
 } by {
     step();
     let link = fold(parent(p), { link: ParentLink::Linked(kid) });
-    execute();
-    simp();
 }
 struct child* parent_detach(struct parent* p) {
     consumes link: parent(p);
@@ -66,12 +64,12 @@ struct child* parent_detach(struct parent* p) {
 } by {
     match link.link {
         ParentLink::Empty => {
-            contradiction(link.link == ParentLink::Empty);
+            close();
         },
         ParentLink::Linked(linked) => {
             unfold(link);
-            execute();
-            simp();
+            step_until(function.exit);
+            close();
         },
     }
 }
@@ -81,13 +79,16 @@ int32 adopt(struct child* kid) {
     step();
     step();
     branch {
-        step();
-        simp();
-    } else {}
-    let { link: link } = step(parent_attach, {});
+        true => {
+            step();
+            close();
+        }
+        false => {}
+    }
+    let { link: link } = step(parent_attach);
     step(parent_detach, { link: link });
     step();
-    simp();
+    close();
 }
 ```
 

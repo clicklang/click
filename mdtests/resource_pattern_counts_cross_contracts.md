@@ -43,8 +43,6 @@ void pool_roundtrip(struct pool* pool, int32 object) {
 ```
 
 ```click
-import click::machine_integer;
-
 abstract resource available(object: int32);
 authorized resource pool_object(pool: struct pool*, object: int32) {
     owns available(object);
@@ -68,17 +66,17 @@ void pool_checkout(struct pool* pool, int32 object) {
 
     ensures valid_pool(pool);
 } by {
-    unfold(valid_pool);
+    reveal(at(function.entry, valid_pool(pool)));
     have pool->checked_out == count(pool_object(pool, _));
     step();
     fold(pool_object(pool, object));
     have count(pool_object(pool, _)) == old(count(pool_object(pool, _))) + 1;
     have valid_pool(pool) by {
-        unfold(valid_pool);
-        simp();
+        reveal(valid_pool(pool));
+        close();
     }
-    execute();
-    simp();
+    step_until(function.exit);
+    close();
 }
 
 void pool_return(struct pool* pool, int32 object) {
@@ -90,18 +88,12 @@ void pool_return(struct pool* pool, int32 object) {
 
     ensures valid_pool(pool);
 } by {
-    unfold(valid_pool);
+    reveal(at(function.entry, valid_pool(pool)));
     have 1 <= pool->checked_out by {
-        rewrite(pool->checked_out == count(pool_object(pool, _)));
-        arithmetic() using { count(pool_object(pool, _)) >= 1; };
+        rewrite(pool->checked_out, count(pool_object(pool, _)));
+        deduce(count(pool_object(pool, _)) >= 1);
     }
-    apply(int32_nonnegative_subtract_within_value_is_defined(pool->checked_out, 1)) using {
-        0 <= 1;
-        1 <= pool->checked_out;
-    };
     unfold(pool_object(pool, object));
-    execute();
-    simp();
 }
 
 void pool_roundtrip(struct pool* pool, int32 object) {
@@ -113,11 +105,9 @@ void pool_roundtrip(struct pool* pool, int32 object) {
 
     ensures valid_pool(pool);
 } by {
-    unfold(valid_pool);
+    reveal(at(function.entry, valid_pool(pool)));
     step();
     step();
-    execute();
-    simp();
 }
 ```
 

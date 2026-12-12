@@ -4,7 +4,9 @@ A population's count at function entry is an opaque kernel symbol. A
 diagnostic spells it as the count it is, `old(count(pool_slot(pool)))` or
 `old(count(pool_object(pool, _)))`, rather than as an unnamed value. The
 closing ledger fact below is off by one, so the proof fails and lists the
-consumed-member bound on the entry slot count among its premises.
+entry ledger equality on the slot count among its recent premises. The explicit
+`close()` failure exercises that diagnostic without searching for a proof
+of the deliberately false ledger equality.
 
 ```c filename=a_population_entry_count_is_spelled_in_a_diagnostic.c
 struct pool {
@@ -22,7 +24,6 @@ void pool_checkout(struct pool *pool, struct object *object) {
 ```
 
 ```click
-arithmetic "integer";
 
 verifying "a_population_entry_count_is_spelled_in_a_diagnostic.c";
 authorized resource pool_slot(pool: struct pool*) {}
@@ -42,22 +43,21 @@ void pool_checkout(struct pool* pool, struct object* object) {
     produces pool_object(pool, object);
     ensures pool->checked_out == old(pool->checked_out) + 1;
 } by {
-    open(pool_control(pool)) {
-        have count(pool_slot(pool)) >= 1 by auto();
-        have defined(count(pool_object(pool, _)) + 1) by auto();
-        have defined(pool->checked_out + 1) by auto();
+    with(pool_control(pool)) {
+        have count(pool_slot(pool)) >= 1;
+        have defined(count(pool_object(pool, _)) + 1);
+        have defined(pool->checked_out + 1);
         unfold(pool_slot(pool));
         step();
         fold(pool_object(pool, object));
-        have defined(old(pool->checked_out) + 1) by auto();
-        have to_integer(pool->checked_out) == to_integer(count(pool_object(pool, _))) by auto();
+        have defined(old(pool->checked_out) + 1);
+        have to_integer(pool->checked_out) == to_integer(count(pool_object(pool, _)));
         have to_integer(pool->capacity)
-            == to_integer(pool->checked_out) + to_integer(count(pool_slot(pool))) + 1 by auto();
+            == to_integer(pool->checked_out) + to_integer(count(pool_slot(pool))) + 1 by close();
     }
-    execute();
 }
 ```
 
 ```expect
-fail: 1 <= old(count(pool_slot(pool)))
+fail: to_integer(old(pool->capacity)) == to_integer(old(pool->checked_out)) + to_integer(old(count(pool_slot(pool))))
 ```

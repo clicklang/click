@@ -24,12 +24,9 @@ int32 unwritten_neighbour(int32 u) {
     requires 0 <= u;
     requires u < 2;
     ensures result == result;
-} by {
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: undefined behavior: read of uninitialized storage
+fail: is missing prerequisite (undefined behavior: read of uninitialized storage)
 ```

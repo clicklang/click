@@ -1,7 +1,13 @@
 //! Checked execution statement steps and loop-invariant bundles.
 
 use super::*;
-use crate::surface::planning::proposition_search::PropositionSearch;
+
+pub(in crate::surface::proof) struct MaintenanceLoopGuard<'a> {
+    pub(in crate::surface::proof) proof: Proof<'a>,
+    pub(in crate::surface::proof) suffix: Vec<ProofTactic>,
+    pub(in crate::surface::proof) source_index: usize,
+    pub(in crate::surface::proof) continues: bool,
+}
 
 thread_local! {
     /// The source spelling of the bundle member the invariant-bundle planner
@@ -10,28 +16,6 @@ thread_local! {
     /// only on its refusal.
     static UNCLOSED_BUNDLE_MEMBER: std::cell::RefCell<Option<String>> =
         const { std::cell::RefCell::new(None) };
-}
-
-/// Keeps only the premises a `using` step needs, so the expansion cites the
-/// guard and not every precondition: one pass, one check per premise.
-fn trim_using<'a>(
-    mut using: Vec<ClickProposition>,
-    mut closed: Proof<'a>,
-    close: impl Fn(&[ClickProposition]) -> Result<Option<Proof<'a>>, ClickError>,
-) -> Result<Proof<'a>, ClickError> {
-    let mut index = 0;
-    while index < using.len() {
-        let mut fewer = using.clone();
-        fewer.remove(index);
-        match close(&fewer)? {
-            Some(smaller) => {
-                using = fewer;
-                closed = smaller;
-            }
-            None => index += 1,
-        }
-    }
-    Ok(closed)
 }
 
 fn record_unclosed_bundle_member(spelling: Option<String>) {
@@ -52,7 +36,7 @@ pub(super) fn describe_invariant_closure_error(error: ClickError) -> ClickError 
         (!matches!(goal, Proposition::And(_, _))).then(|| {
             crate::surface::proof_diagnostics::render::render_proposition_labeled(
                 goal,
-                &mut crate::surface::proof_diagnostics::render::SnapshotLabels::ambient(),
+                &mut crate::surface::proof_diagnostics::render::MemoryStateLabels::ambient(),
             )
         })
     });
@@ -66,23 +50,36 @@ pub(super) fn describe_invariant_closure_error(error: ClickError) -> ClickError 
 }
 
 /// Names the ranking members a ranked loop's bundle carries, so an explicit
-/// `preserve by` body written before the `decreases` clause existed reports
+/// `maintain by` body written before the `decreases` clause existed reports
 /// what it now has to close instead of only that the bundle stayed open.
-fn ranking_member_diagnostic(ranking_measures: &[crate::kernel::CRankingComponent]) -> String {
-    if ranking_measures.is_empty() {
+fn ranking_member_diagnostic(bundle: &InvariantBodyContext) -> String {
+    if bundle.ranking_measures.is_empty() {
         return String::new();
     }
-    let members = ranking_measures
+    // A pure component's source also serves as its declaration identity and
+    // can contain structural keys. Diagnostics have the retained declaration.
+    let measures = if bundle.ranking_surfaces.len() == bundle.ranking_measures.len() {
+        bundle
+            .ranking_surfaces
+            .iter()
+            .map(crate::surface::diagnostics::describe_contract_expression)
+            .collect::<Vec<_>>()
+    } else {
+        bundle
+            .ranking_measures
+            .iter()
+            .map(crate::kernel::ranking_measure_source)
+            .collect()
+    };
+    let tuple = match measures.as_slice() {
+        [measure] => measure.clone(),
+        _ => format!("({})", measures.join(", ")),
+    };
+    let members = measures
         .iter()
-        .map(|measure| {
-            format!(
-                "`0 <= {}` at the back edge",
-                crate::kernel::c_ranking_measure_source(measure)
-            )
-        })
+        .map(|measure| format!("`0 <= {measure}` at the back edge"))
         .chain(std::iter::once(format!(
-            "`{}` decreases at the back edge",
-            crate::kernel::c_ranking_measures_source(ranking_measures)
+            "`{tuple}` decreases at the back edge"
         )))
         .collect::<Vec<_>>();
     format!(
@@ -91,63 +88,51 @@ fn ranking_member_diagnostic(ranking_measures: &[crate::kernel::CRankingComponen
     )
 }
 
-/// A premise the bundle closer may hand to `arithmetic() using`, as the
-/// exact pair of lowered kernel proposition and the source text that lowers
-/// to it. Only the loop head's guard and invariants at iteration entry, the
-/// function's written preconditions and the extent halves of the ranges its
-/// contract states, and the written antecedent a quantified bundle member
-/// introduces ever become one of these.
-pub(in crate::surface::proof) type NamedArithmeticPremise = (Proposition, ClickProposition);
+#[cfg(test)]
+mod ranking_diagnostic_tests {
+    use super::*;
 
-fn compact_bundle_arithmetic_premises(
-    goal: &Proposition,
-    premises: &[NamedArithmeticPremise],
-) -> Vec<NamedArithmeticPremise> {
-    let goal_variables =
-        crate::kernel::proposition_variables(&crate::kernel::canonical_condition_fact(goal));
-    premises
-        .iter()
-        .filter(|(kernel, _)| {
-            crate::instrumentation::record_deterministic_work(1);
-            crate::kernel::proposition_variables(&crate::kernel::canonical_condition_fact(kernel))
-                .is_subset(&goal_variables)
-        })
-        .cloned()
-        .collect()
-}
+    #[test]
+    fn ranking_note_uses_written_literals_instead_of_declaration_keys() {
+        let measure = SyntaxTerm::Add(
+            Box::new(SyntaxTerm::Subtract(
+                Box::new(SyntaxTerm::Binding("n".into())),
+                Box::new(SyntaxTerm::Binding("t".into())),
+            )),
+            Box::new(SyntaxTerm::ProgramExpression(
+                crate::kernel::program_expression::uint32_literal(1),
+            )),
+        );
+        let key = crate::surface::verification::termination_measure_source(&measure);
+        let component = crate::kernel::RankingComponent::PureInteger {
+            source: key,
+            expression: crate::kernel::SpecIntegerExpression::FromMachine(Box::new(
+                crate::kernel::SpecExpression::ProgramExpression(
+                    crate::kernel::program_expression::uint32_literal(1),
+                ),
+            )),
+        };
+        let mut bundle = InvariantBodyContext {
+            ranking_measures: vec![component.clone()],
+            ranking_surfaces: vec![measure.clone()],
+            ..Default::default()
+        };
+        let note = ranking_member_diagnostic(&bundle);
+        assert!(note.contains("1u32"), "{note}");
+        assert!(!note.contains("…"), "{note}");
+        assert!(!note.contains("Value("), "{note}");
+        assert!(note.contains("decreases at the back edge"), "{note}");
 
-/// Splits a written contract clause into the conjuncts a source proof would
-/// cite one at a time. The walk is over the written proposition only; it
-/// reads no fact context.
-fn written_conjuncts(
-    surface: &ClickProposition,
-    collected: &mut Vec<ClickProposition>,
-) -> Result<(), ClickError> {
-    const MAX_NODES: usize = 4096;
-    let mut pending = vec![surface];
-    let mut visited = 0usize;
-    while let Some(current) = pending.pop() {
-        visited = visited.saturating_add(1);
-        crate::instrumentation::record_deterministic_work(1);
-        check_verification_deadline()?;
-        if visited > MAX_NODES {
-            return Err(ClickError::new(format!(
-                "written arithmetic premise exceeded structural limit {MAX_NODES}"
-            )));
-        }
-        match current {
-            ClickProposition::And(left, right) => {
-                pending.push(right);
-                pending.push(left);
-            }
-            _ => collected.push(current.clone()),
-        }
+        bundle.ranking_measures.push(component);
+        bundle.ranking_surfaces.push(measure);
+        let note = ranking_member_diagnostic(&bundle);
+        assert!(!note.contains("Value("), "{note}");
+        assert_eq!(note.matches("`0 <= ").count(), 2, "{note}");
     }
-    Ok(())
 }
 
 /// The C `if` condition standing at this frontier, spelled at that
-/// statement's entry snapshot, when the case split about to happen is exactly
+/// statement's entry state, when the case split about to happen is exactly
 /// that C branch.
 ///
 /// A proof-level case over anything else records nothing: only a decision the
@@ -155,11 +140,11 @@ fn written_conjuncts(
 /// condition that matches the statement at the frontier is one of those. The
 /// check is one indexed source lookup and one comparison against the written
 /// condition, so it reads no fact context.
-fn c_branch_condition_at_frontier(
+fn program_branch_condition_at_frontier(
     execution: &ExecutionProofState,
     context: &ExecutionProofContext<'_>,
-    condition: &ClickProposition,
-) -> Result<Option<ClickProposition>, ClickError> {
+    condition: &SyntaxProposition,
+) -> Result<Option<SyntaxProposition>, ClickError> {
     let statement_index = execution.core.frontier.next_statement_index;
     if !context
         .constants
@@ -173,7 +158,7 @@ fn c_branch_condition_at_frontier(
         return Ok(None);
     };
     let Ok((
-        CStatement::If {
+        ProgramStatement::If {
             condition: source, ..
         },
         _,
@@ -181,706 +166,140 @@ fn c_branch_condition_at_frontier(
     else {
         return Ok(None);
     };
-    if surface_c_condition(&source, &execution.core.state) != *condition {
+    let canonical = surface_program_condition(
+        &source,
+        &execution.core.state,
+        Some(&execution.presentation.recorded_states),
+    )?;
+    if !super::same_branch_condition(&canonical, condition)
+        && !(context.constants.source_layout.has_call_captures()
+            && super::same_branch_condition(
+                &surface_program_condition(&source, &execution.core.state, None)?,
+                condition,
+            ))
+    {
         return Ok(None);
     }
-    Ok(Some(surface_at_snapshot(
-        condition,
+    Ok(Some(surface_at_program_point(
+        &canonical,
         &ProgramPointRef {
-            region: CodeRegionRef::Statement(statement_index),
+            region: CodeRegionRef::Region(statement_index),
             kind: ProgramPointKind::Entry,
         },
     )?))
 }
 
 impl<'a> Proof<'a> {
-    /// Refuses an exhausted script at its actual frontier. A disposable
-    /// descendant checks at most six straight-line operations, enough for
-    /// the next two callback statements, solely to name a concrete missing
-    /// view or contract. It never completes or publishes the source proof.
-    pub(in crate::surface::proof) fn unfinished_callback_diagnostic(
+    /// Binds one call map entry: the callee's binder to the caller's
+    /// resource, which must be of the binder's sort. Returns whether the
+    /// binder was already bound.
+    fn bind_call_map_entry(
         &self,
-    ) -> Result<Option<ClickError>, ClickError> {
-        let ProofContext::Execution(context) = self.context.as_ref() else {
-            return Ok(None);
-        };
-        let sources = context.parsed_function.callback_statement_sources();
-        if sources.is_empty() {
-            return Ok(None);
-        }
-        let unfinished = "the proof stops before function exit; finish the remaining C operations with `step()` or `execute()`";
-        let mut pending = self.clone();
-        for _ in 0..6 {
-            check_verification_deadline()?;
-            let Some(execution) = pending.execution() else {
-                break;
-            };
-            let remaining = match &execution.core.frontier.position {
-                FrontierPosition::FunctionEntry => context.function.body(),
-                FrontierPosition::StatementEntry { remaining } => remaining.as_ref(),
-                _ => break,
-            };
-            let Ok((statement, _)) = split_next_source_operation(remaining) else {
-                break;
-            };
-            let carrier = match &statement {
-                CStatement::Declare { name, .. } | CStatement::Assign { name, .. } => Some(name),
-                CStatement::Call { function_name, .. }
-                | CStatement::CallAssign { function_name, .. } => Some(function_name),
-                _ => break,
-            };
-            let is_callback = carrier.is_some_and(|name| sources.contains_key(name));
-            match pending.apply_step(ProofStep::Step) {
-                Ok(next) => pending = next,
-                Err(error) => {
-                    check_verification_deadline()?;
-                    if error.kind() != ClickErrorKind::Proof {
-                        return Err(error);
-                    }
-                    if is_callback {
-                        let prefix = "the proof stops before this callback; continuing its checked operations would fail";
-                        let mut error = error.with_context(prefix);
-                        if let Some(diagnostic) = &mut error.diagnostic {
-                            let diagnostic = std::sync::Arc::make_mut(diagnostic);
-                            diagnostic.reason = diagnostics::bound_error_message(format!(
-                                "{prefix}: {}",
-                                diagnostic.reason
-                            ));
-                        }
-                        return Ok(Some(error));
-                    }
-                    break;
-                }
-            }
-        }
-        Ok(Some(self.step_error(unfinished)))
-    }
-
-    /// The named premises a smart bundle closure may cite for a ranking
-    /// member: the loop guard and the declared invariants, both read at
-    /// iteration entry, then the function's written preconditions, then the
-    /// C branch conditions this path took, each read at the entry of the
-    /// statement that branched.
-    ///
-    /// The candidate list is exactly what the loop head, the contract, and
-    /// this path's own C branches name. A candidate is kept only when it
-    /// lowers here and is exactly available, so the work is one indexed
-    /// lookup per named clause and does not grow with unrelated ambient
-    /// facts. The signed arithmetic planner cites the subset its checker
-    /// supports; a `normalize() using` member closer cites all of them, so
-    /// an unsigned or 64-bit guard is not lost.
-    fn named_arithmetic_premises(
-        &self,
-        bundle: &InvariantBodyContext,
-        requires: &[Requirement],
-        path_branch_premises: &[ClickProposition],
-    ) -> Result<(Self, Vec<NamedArithmeticPremise>), ClickError> {
-        let mut candidates = bundle.loop_head_premises.clone();
-        for requirement in requires {
-            if let Some(proposition) = requirement.proposition() {
-                written_conjuncts(proposition, &mut candidates)?;
-            }
-        }
-        // A range the contract states carries its extent half as a fact
-        // beside it (`docs/concepts/viewability.md`), whether a `requires`
-        // or a `views`/`owns` clause states it. Offer that half in the one
-        // spelling a proof can write, `0 <= count` and `count <= limit`, so
-        // the closer can cite `n <= 1073741823` from `views a[0..n]` exactly
-        // as it cites a written `requires n <= 1073741823`.
-        let stated_extents = self.contract_range_extent_facts(requires, &candidates);
-        candidates.extend(stated_extents);
-        candidates.extend(path_branch_premises.iter().cloned());
-        // Loop-head invariants are recorded as written, including a
-        // conjunction such as `0 <= i and i <= 100`.  Arithmetic consumes
-        // atomic premises, so materialize only the exact proper conjuncts it
-        // may cite.  Each extraction is an ordinary checked Proof step; the
-        // resulting certificate therefore retains provenance instead of
-        // flattening a fact in the planner's private input.
-        let mut leaves = Vec::new();
-        for candidate in candidates {
-            if matches!(candidate, ClickProposition::And(_, _)) {
-                leaves.extend(
-                    crate::surface::proof::smart_closures::collect_bounded_surface_conjunct_leaves(
-                        &candidate,
-                    )?,
-                );
-            } else {
-                leaves.push(candidate);
-            }
-        }
-        let mut proof = self.clone();
-        for surface in &leaves {
-            let Ok(lowered) =
-                proof.lower_cited_surface_proposition(surface, "loop closure conjunct premise")
-            else {
-                continue;
-            };
-            if !proof.facts().contains_top_level(&lowered)
-                && proof.facts().contains_proper_conjunct(&lowered)
-            {
-                proof = proof.apply_step(ProofStep::Extract(surface.clone()))?;
-            }
-        }
-        let mut cited = Vec::new();
-        let mut cited_identities = std::collections::BTreeSet::new();
-        for surface in leaves {
-            let Ok(lowered) =
-                proof.lower_cited_surface_proposition(&surface, "loop closure premise")
-            else {
-                continue;
-            };
-            if !proof.facts().exact_available_across_effects(&lowered, &[]) {
-                continue;
-            }
-            // Two written spellings of one clause can lower to the same fact
-            // here. Cite it once: a repeated premise is checked again for no
-            // gain and prints as noise in the expansion.
-            if let Some(identity) = crate::kernel::proof::proposition_identity_key(&lowered)
-                && !cited_identities.insert(identity)
-            {
-                continue;
-            }
-            cited.push((lowered, surface));
-        }
-        Ok((proof, cited))
-    }
-
-    /// The direct first pass of a smart `close_invariants()`: the bundle's
-    /// fixed `both`/`intro` structure with direct logical candidates at
-    /// every node, plus one loop-specific closer at a universal member. A
-    /// universal the context does not state exactly at the back edge is
-    /// closed from the loop head's own universal of that shape, instantiated
-    /// at the introduced binder and transported across the body, citing
-    /// only the named premises (`named_arithmetic_premises`). This is the
-    /// same closer the member planner uses, offered before whole-goal
-    /// simplification: that search does not know the loop head's premises
-    /// and, for such a member, spends work proportional to the ambient
-    /// facts before it declines.
-    ///
-    /// The walk is linear in the bundle's size, and each universal member
-    /// costs one pass over the named premises. A miss anywhere declines the
-    /// whole candidate, leaving the ordinary closers the unchanged fallback.
-    fn try_direct_bundle_closure(
-        &self,
-        bundle: &InvariantBodyContext,
-        requires: &[Requirement],
-        path_branch_premises: &[ClickProposition],
-    ) -> Result<Option<Self>, ClickError> {
-        let mut quantified = |member: &Self| -> Result<Option<Self>, ClickError> {
-            let member = member.with_synthesized_bundle_member_surface();
-            if member.surface_goal().is_none() {
-                return Ok(None);
-            }
-            let (member, premises) =
-                member.named_arithmetic_premises(bundle, requires, path_branch_premises)?;
-            let mut surfaces = bundle.loop_head_premises.clone();
-            for (_, surface) in premises {
-                if !surfaces.contains(&surface) {
-                    surfaces.push(surface);
-                }
-            }
-            Ok(member.try_named_forall_goal_from_surfaces(&surfaces))
-        };
-        self.try_direct_structural_closure_with_quantified(&mut quantified)
-    }
-
-    /// Closes the back-edge bundle by descending its fixed structure.
-    ///
-    /// The bundle conjoins its members (balanced for wide bundles), and a tuple
-    /// measure's decrease member is a right-nested disjunction over pivots.
-    /// This planner therefore tries only checked structural operations over
-    /// the bundle's fixed shape (`both` and `intro`), `assumption` over a
-    /// pivot disjunction, and at a member one `arithmetic() using` step over
-    /// the named premises above or the ordinary smart closer. Every
-    /// candidate advances this same `Proof`, so the retained certificate is
-    /// the explicit proof `click expand` prints and re-verifies.
-    pub(in crate::surface::proof) fn plan_invariant_bundle_closure(
-        &self,
-        premises: &[NamedArithmeticPremise],
-        loop_head_surfaces: &[ClickProposition],
-    ) -> Result<Option<Self>, ClickError> {
-        let result = self.plan_invariant_bundle_member_closure(premises, loop_head_surfaces);
-        // A search refusal must retain the member it was checking, too. Keep
-        // the innermost member: enclosing implication/quantifier scopes must
-        // not replace it with the entire guarded bundle.
-        if result.is_err() && !matches!(self.goal(), Some(Proposition::And(_, _))) {
-            UNCLOSED_BUNDLE_MEMBER.with(|member| {
-                if member.borrow().is_none() {
-                    *member.borrow_mut() = self.bundle_member_spelling();
-                }
-            });
-        }
-        let result = result?;
-        // A conjunction passes its open child's record up unchanged; any
-        // other member that stays open is the one a refusal names, replacing
-        // whatever leaf inside it was recorded first.
-        if result.is_none() && !matches!(self.goal(), Some(Proposition::And(_, _))) {
-            record_unclosed_bundle_member(self.bundle_member_spelling());
-        }
-        Ok(result)
-    }
-
-    fn plan_invariant_bundle_member_closure(
-        &self,
-        premises: &[NamedArithmeticPremise],
-        loop_head_surfaces: &[ClickProposition],
-    ) -> Result<Option<Self>, ClickError> {
-        let mut scope = attempt::search_scope("loop invariant bundle closure");
-        check_verification_deadline()?;
-        let Some(goal) = self.goal() else {
-            return Ok(None);
-        };
-        // The generated invariant bundle can have no Surface spelling. Its
-        // conjunction and implication structure is nevertheless checked by
-        // the kernel, so descend that structure directly and retain the
-        // ordinary Both/Intro certificate nodes.
-        if let Some(surfaces) = self.wide_conjunction_surfaces() {
-            let mut proof = self.clone();
-            for surface in surfaces {
-                let nested = proof.begin_have(surface)?;
-                let Some(closed) =
-                    nested.plan_invariant_bundle_closure(premises, loop_head_surfaces)?
-                else {
-                    return Ok(None);
-                };
-                proof = closed.join()?;
-            }
-            return attempt::candidate_outcome(proof.apply_step(ProofStep::Assumption));
-        }
-        if matches!(goal, Proposition::And(_, _)) {
-            let (split_proof, split, ids) = self.split_focused_both()?;
-            let marker = split_proof.checkpoint();
-            let Some(left) = split_proof
-                .focus_branch(ids[0])?
-                .plan_invariant_bundle_closure(premises, loop_head_surfaces)?
-            else {
-                return Ok(None);
-            };
-            let Some(right) = left
-                .focus_branch(ids[1])?
-                .plan_invariant_bundle_closure(premises, loop_head_surfaces)?
-            else {
-                return Ok(None);
-            };
-            let result = attempt::candidate_outcome(right.join_focused_both(&marker, split, ids));
-            if matches!(&result, Ok(Some(_))) {
-                scope.succeed();
-            }
-            return result;
-        }
-        if matches!(goal, Proposition::Implies(_, _)) {
-            // Later invariant declarations can have a long prefix of guards
-            // from earlier declarations. Introduce that spine iteratively;
-            // one native planner frame per guard overflows before a bounded
-            // tactic can return, even though the certificate is sequential.
-            let mut introduced = self.clone();
-            while matches!(introduced.goal(), Some(Proposition::Implies(_, _))) {
-                let Some(next) =
-                    attempt::candidate_outcome(introduced.apply_step(ProofStep::Intro))?
-                else {
-                    return Ok(None);
-                };
-                introduced = next;
-            }
-            let result = introduced.plan_invariant_bundle_closure(premises, loop_head_surfaces)?;
-            if result.is_some() {
-                scope.succeed();
-            }
-            return Ok(result);
-        }
-        // A quantified member, such as the extent guard a quantified
-        // `viewable` invariant owes for every value of its binder, is the
-        // same descent one binder further in: `intro` the binder under the
-        // member's own source form, so the leaf can name it, then `intro`
-        // its written antecedent and cite that antecedent's conjuncts beside
-        // the loop head's premises. The added premises are the antecedent's
-        // written conjuncts only, so the premise list grows with the member,
-        // not with the ambient facts.
-        if matches!(goal, Proposition::ForAll { .. }) {
-            let presented = self.with_synthesized_bundle_member_surface();
-            // The ordinary member closer answers a quantified member it can
-            // close whole, such as one a named universal fact states; the
-            // descent below is for the leaf it cannot.
-            if let Some(closed) = presented.close_bundle_member(premises, loop_head_surfaces)? {
-                scope.succeed();
-                return Ok(Some(closed));
-            }
-            let Some(introduced) =
-                attempt::candidate_outcome(presented.apply_step(ProofStep::Intro))?
-            else {
-                return Ok(None);
-            };
-            let Some((introduced, premises)) =
-                introduced.introduce_bundle_member_antecedent(premises)?
-            else {
-                return Ok(None);
-            };
-            let result = introduced.plan_invariant_bundle_closure(&premises, loop_head_surfaces)?;
-            if result.is_some() {
-                scope.succeed();
-            }
-            return Ok(result);
-        }
-        let surface_goal = self.surface_goal().cloned();
-        if matches!(goal, Proposition::Or(_, _))
-            && let Some(surface_goal) = surface_goal.as_ref()
-            && let Some((surface_left, surface_right)) =
-                crate::surface::proof::surface_certificates::surface_logical_children(
-                    surface_goal,
-                    false,
-                )
+        bindings: &mut crate::kernel::ResourceBindings,
+        binding: &crate::surface::CallBinderBinding,
+        map: &str,
+        supplied: Option<&mut BTreeSet<crate::kernel::ResourceBinder>>,
+    ) -> Result<bool, ClickError> {
+        let identity = self
+            .focused_outcome_data()
+            .map(|outcome| &*outcome.core.state)
+            .or_else(|| self.execution().map(|execution| &*execution.core.state))
+            .and_then(|state| binding.resolve_identity(state))
+            .ok_or_else(|| {
+                self.step_error(format!(
+                    "{map} requires a held resource `{}`",
+                    binding.instance()
+                ))
+            })?;
+        if let Some(supplied) = supplied
+            && !supplied.insert(identity)
         {
-            for surface in [surface_left, surface_right] {
-                let selected = (|| {
-                    let Some(scope) = attempt::candidate_outcome(self.begin_have(surface))? else {
-                        return Ok(None);
-                    };
-                    let Some(scope) =
-                        scope.plan_invariant_bundle_closure(premises, loop_head_surfaces)?
-                    else {
-                        return Ok(None);
-                    };
-                    let Some(joined) = attempt::candidate_outcome(scope.join())? else {
-                        return Ok(None);
-                    };
-                    attempt::candidate_outcome(joined.apply_step(ProofStep::Assumption))
-                })();
-                if let Some(selected) = selected? {
-                    scope.succeed();
-                    return Ok(Some(selected));
-                }
-            }
-            return Ok(None);
+            return Err(self.step_error(format!(
+                "resource `{}` cannot supply two binders of the same call",
+                binding.instance()
+            )));
         }
-        let presented = self.with_synthesized_bundle_member_surface();
-        let result = presented.close_bundle_member(premises, loop_head_surfaces)?;
-        if result.is_none() {
-            // Keep one bounded, lazy diagnostic for the actual kernel leaf.
-            // The enclosing closure may try several ordinary candidates, so
-            // this is recorded only after every checked leaf operation has
-            // declined; it does not turn a miss into an error.
-            let diagnostic = self.step_error("checked loop invariant bundle leaf remained open");
-            attempt::record_unclosed_goal("loop invariant bundle leaf", &diagnostic);
-        }
-        if result.is_some() {
-            scope.succeed();
-        }
-        Ok(result)
-    }
-
-    /// The extent halves of the ranges the contract states, as the facts a
-    /// proof can write: `0 <= count` and, for elements wide enough that the
-    /// limit binds in `int32`, `count <= limit`. A `views`/`owns` clause
-    /// states its range as a resource, so its element width is read from
-    /// the clause lowered at function entry; a written `viewable(...)`
-    /// precondition, already among `written`, is lowered for the same
-    /// width. The walk is over the contract's own clauses and nothing else;
-    /// each fact is still kept only when it is exactly available where the
-    /// closer cites it.
-    fn contract_range_extent_facts(
-        &self,
-        requires: &[Requirement],
-        written: &[ClickProposition],
-    ) -> Vec<ClickProposition> {
-        let mut facts = Vec::new();
-        let mut push = |start: &ContractExpression, end: &ContractExpression, width: u32| {
-            for fact in Self::stated_range_extent_facts(start, end, width) {
-                if !facts.contains(&fact) {
-                    facts.push(fact);
-                }
-            }
-        };
-        if let Some(context) = self.execution_context()
-            && let Some(entry) = context.constants.function_entry_state.as_ref()
-        {
-            let parameters = context.parsed_function.parameters();
-            for requirement in requires {
-                let Requirement::Resource(resource) = requirement else {
-                    continue;
-                };
-                let mut resource: &ResourceClause = resource;
-                while let ResourceClause::Named {
-                    resource: inner, ..
-                } = resource
-                {
-                    resource = inner.as_ref();
-                }
-                let segments: Vec<&ContractSegment> = match resource {
-                    ResourceClause::ViewMemory(segment) | ResourceClause::OwnMemory(segment) => {
-                        vec![segment]
+        bindings
+            .insert(binding.binder_identity(), identity)
+            .map_err(|()| {
+                let (expected, actual) = match binding.binder_identity() {
+                    crate::kernel::ResourceBinder::Instance(_) => {
+                        ("a resource instance", "a mutex authority")
                     }
-                    ResourceClause::MemoryAggregate { segments, .. } => segments.iter().collect(),
-                    _ => continue,
-                };
-                let Ok(Some(ranges)) =
-                    crate::surface::lowering::resource_clause_memory_ranges_at_state(
-                        resource,
-                        ParameterBinding::new(parameters, context.arguments),
-                        entry,
-                    )
-                else {
-                    continue;
-                };
-                if ranges.len() != segments.len() {
-                    continue;
-                }
-                for (segment, range) in segments.into_iter().zip(ranges.iter()) {
-                    if let Some((_, start, end)) = segment.surface_range() {
-                        push(start, end, range.element_width());
+                    crate::kernel::ResourceBinder::MutexAuthority(_) => {
+                        ("a mutex authority", "a resource instance")
                     }
-                }
-            }
-        }
-        for candidate in written {
-            let ClickProposition::Loadable { segment } = candidate else {
-                continue;
-            };
-            let Some((_, start, end)) = segment.surface_range() else {
-                continue;
-            };
-            let Ok(Proposition::CMemoryLoadable { bytes, .. }) =
-                self.lower_cited_surface_proposition(candidate, "stated range premise")
-            else {
-                continue;
-            };
-            if let Some(width) = crate::kernel::scaled_extent_element_width(&bytes) {
-                push(start, end, width);
-            }
-        }
-        facts
-    }
-
-    /// Introduces the written antecedent of a quantified bundle member whose
-    /// binder was just introduced, and returns `premises` extended with that
-    /// antecedent's conjuncts: each is extracted by the ordinary checked
-    /// `extract` step when it is only a proper conjunct, and cited only when
-    /// it is then exactly available and supported by the arithmetic checker.
-    /// A member with no implication under its binder is returned unchanged;
-    /// one with no source form is introduced without citing anything new.
-    fn introduce_bundle_member_antecedent(
-        &self,
-        premises: &[NamedArithmeticPremise],
-    ) -> Result<Option<(Self, Vec<NamedArithmeticPremise>)>, ClickError> {
-        let mut premises = premises.to_vec();
-        if !matches!(self.goal(), Some(Proposition::Implies(_, _))) {
-            return Ok(Some((self.clone(), premises)));
-        }
-        let antecedent = self
-            .surface_goal()
-            .and_then(crate::surface::proof::surface_certificates::surface_implication_parts)
-            .map(|(antecedent, _)| antecedent);
-        let Some(mut proof) = attempt::candidate_outcome(self.apply_step(ProofStep::Intro))? else {
-            return Ok(None);
-        };
-        let Some(antecedent) = antecedent else {
-            return Ok(Some((proof, premises)));
-        };
-        let leaves =
-            crate::surface::proof::smart_closures::collect_bounded_surface_conjunct_leaves(
-                &antecedent,
-            )?;
-        for surface in leaves {
-            let Ok(lowered) =
-                proof.lower_cited_surface_proposition(&surface, "loop closure antecedent premise")
-            else {
-                continue;
-            };
-            if !proof.facts().contains_top_level(&lowered)
-                && proof.facts().contains_proper_conjunct(&lowered)
-            {
-                let Some(extracted) = attempt::candidate_outcome(
-                    proof.apply_step(ProofStep::Extract(surface.clone())),
-                )?
-                else {
-                    continue;
                 };
-                proof = extracted;
-            }
-            if !proof.facts().exact_available_across_effects(&lowered, &[])
-                || premises.iter().any(|(kernel, _)| kernel == &lowered)
-            {
-                continue;
-            }
-            premises.push((lowered, surface));
-        }
-        Ok(Some((proof, premises)))
-    }
-
-    /// One bundle member. The arithmetic candidate is tried first: its
-    /// admission test is the kernel's own affine checker over the named
-    /// premise list, so a miss costs one pass over that list rather than a
-    /// search. The ordinary smart closer answers every other member.
-    fn close_bundle_member(
-        &self,
-        premises: &[NamedArithmeticPremise],
-        loop_head_surfaces: &[ClickProposition],
-    ) -> Result<Option<Self>, ClickError> {
-        // The signed planner cites only the premises its checker classifies
-        // as supported: one unusable premise would lose the whole candidate.
-        let signed = premises
-            .iter()
-            .filter(|(kernel, _)| {
-                crate::surface::checking::signed_arithmetic_premise_supported(kernel)
+                self.step_error(format!(
+                    "{map} binder `{}` takes {expected}, but `{}` is {actual}",
+                    binding.binder(),
+                    binding.instance()
+                ))
             })
-            .cloned()
-            .collect::<Vec<_>>();
-        // A ranking leaf needs its counter's bounds, not the independent
-        // counter equalities named by every other invariant. Keep the first
-        // arithmetic slice local to this leaf; retain the full named slice
-        // as a fallback when a relation through another variable is needed.
-        let compact = self
-            .goal()
-            .map(|goal| compact_bundle_arithmetic_premises(goal, &signed))
-            .unwrap_or_default();
-        let candidates = std::iter::once(compact.as_slice())
-            .chain((compact.len() != signed.len()).then_some(signed.as_slice()));
-        for signed in candidates {
-            if signed.is_empty() {
-                continue;
-            }
-            let Some(goal) = self.goal() else {
-                continue;
-            };
-            let kernels = signed
-                .iter()
-                .map(|(kernel, _)| kernel.clone())
-                .collect::<Vec<_>>();
-            // Ranking members synthesized from a `decreases` expression do
-            // not always retain a source presentation.  Reconstruct this
-            // one leaf from the current execution state so the checked plan
-            // can still be emitted as a source certificate; the kernel goal
-            // remains the authority for the result.
-            //
-            // A member inherits its presentation from the whole bundle's, so
-            // one member with no source form, such as an invariant over a
-            // model-valued Click function, leaves every member without one.
-            // The leaf is therefore read in the bundle's own context: a
-            // ranking member names the measure at iteration entry, which has
-            // a source spelling only as `at(<iteration entry>, name)`. This
-            // is one synthesis of one leaf, not a search.
-            // A plan that exists but cannot be printed is not an unproved
-            // leaf, and repairing the proof does not help it; say so, or the
-            // report below names the leaf as open and sends the user after a
-            // premise it does not lack.
-            if self.surface_goal().is_none()
-                && crate::surface::checking::plan_arithmetic(
-                    crate::surface::checking::ArithmeticEngine::SignedInt32,
-                    goal,
-                    &kernels,
-                )
-                .and_then(crate::surface::checking::ArithmeticPlan::signed_int32)
-                .is_some()
-            {
-                let diagnostic = self.step_error(
-                    "checked loop invariant bundle leaf was proved by arithmetic from the loop head's premises, but the certificate cannot be printed: neither the bundle nor this leaf has a source form",
-                );
-                attempt::record_unclosed_goal("loop invariant bundle leaf", &diagnostic);
-            }
-            if let Some(plan) = crate::surface::checking::plan_arithmetic(
-                crate::surface::checking::ArithmeticEngine::SignedInt32,
-                goal,
-                &kernels,
-            )
-            .and_then(crate::surface::checking::ArithmeticPlan::signed_int32)
-                && let Some(surface_goal) = self.surface_goal()
-                && let Some(certificate) =
-                    { self.signed_plan_to_surface_certificate(&plan, signed, surface_goal) }
-                && let Some(closed) = {
-                    let attempt =
-                        self.apply_step(ProofStep::ArithmeticCertificate(ArithmeticCertificate {
-                            family: ArithmeticCertificateFamily::SignedInt32(certificate),
-                        }));
-                    attempt::candidate_outcome(attempt)?
-                }
-            {
-                return Ok(Some(closed));
-            }
-        }
-        let named_premises =
-            crate::surface::proof::smart_closures::NamedPremiseClosureScope::enter();
-        let simp = self.try_simp_closure()?;
-        drop(named_premises);
-        if let Some(closed) = simp {
-            return Ok(Some(closed));
-        }
-        let mut forall_surfaces = loop_head_surfaces.to_vec();
-        for (_, surface) in premises {
-            if !forall_surfaces.contains(surface) {
-                forall_surfaces.push(surface.clone());
-            }
-        }
-        if let Some(closed) = self.try_named_forall_goal_from_surfaces(&forall_surfaces) {
-            return Ok(Some(closed));
-        }
-        // A 64-bit order member, `0 <= i - 1` after `i -= 1` under the guard
-        // `i > 0`, through its Integer observations: one `arithmetic() using`
-        // over the named 64-bit comparisons, trimmed to the ones it needs.
-        if let Some(goal) = self.goal()
-            && crate::surface::proof::wide_arithmetic::Carrier::of(goal).is_some()
+    }
+
+    /// Prepare the selected operation with all its required obligations,
+    /// including prerequisites already present in the input fact index.
+    /// The candidate is conditional until the driver proves those obligations
+    /// at this original frontier and calls `finish_prepared_step`.
+    pub(in crate::surface::proof) fn prepare_step(
+        &self,
+        step: &ProofStep,
+    ) -> (
+        Result<Self, ClickError>,
+        crate::surface::proof::execution_planning::OpenObligationProbe,
+    ) {
+        crate::surface::proof::execution_planning::probe_step_obligations(|| {
+            self.apply_primitive_step(step)
+        })
+    }
+
+    pub(in crate::surface::proof) fn prepare_bare_switch_step(
+        &self,
+        step: &ProofStep,
+    ) -> (
+        Result<Self, ClickError>,
+        crate::surface::proof::execution_planning::OpenObligationProbe,
+    ) {
+        // A switch executes its selected case in one statement step. Calls in
+        // the case check their prerequisites in their own context, which may
+        // include the case condition or facts from earlier operations. Only
+        // unresolved prerequisites can be debts of the enclosing step.
+        crate::surface::proof::execution_planning::probe_open_obligations(|| {
+            self.apply_primitive_step(step)
+        })
+    }
+
+    /// Prepare a written obligation list, including the domains a bare step
+    /// may already have discharged during execution.
+    pub(in crate::surface::proof) fn prepare_written_step(
+        &self,
+        step: &ProofStep,
+    ) -> (
+        Result<Self, ClickError>,
+        crate::surface::proof::execution_planning::OpenObligationProbe,
+    ) {
+        crate::surface::proof::execution_planning::probe_written_step_obligations(|| {
+            self.apply_primitive_step(step)
+        })
+    }
+
+    /// Reports an exhausted callback script at its actual frontier. Error
+    /// reporting must not execute later operations or solve their obligations.
+    pub(in crate::surface::proof) fn unfinished_callback_script_error(&self) -> Option<ClickError> {
+        let ProofContext::Execution(context) = self.context.as_ref() else {
+            return None;
+        };
+        if context
+            .parsed_function
+            .callback_statement_sources()
+            .is_empty()
         {
-            let wide = |kernel: &Proposition| {
-                crate::surface::proof::wide_arithmetic::Carrier::of(kernel).is_some()
-                    || matches!(
-                        kernel,
-                        Proposition::ConditionIs(ConditionTerm::Bitvector64Equal(..), true)
-                    )
-            };
-            // Only the premises over the member's own variables: a member
-            // the route cannot prove costs one bridge attempt per premise
-            // it lists, so an unrelated invariant would only add work.
-            let using = compact_bundle_arithmetic_premises(goal, premises)
-                .into_iter()
-                .filter(|(kernel, _)| wide(kernel))
-                .map(|(_, surface)| surface)
-                .collect::<Vec<_>>();
-            // The member read at the iteration entry, `at(s, 0 <= i - 1)`,
-            // so the step observes the difference the back edge took; read
-            // over the back-edge locals it is `0 <= i`, whose `i` the named
-            // premises at the iteration entry do not mention.
-            let entry_surface = self.iteration_entry_bundle_member_surface(goal);
-            let arithmetic = |using: &[ClickProposition]| -> Result<Option<Self>, ClickError> {
-                let step = ProofStep::ArithmeticUsing(using.to_vec());
-                let closed = match &entry_surface {
-                    Some(surface) => attempt::candidate_outcome(
-                        self.apply_step(ProofStep::Have {
-                            proposition: surface.clone(),
-                            proof: Box::new(ProofCertificate::from_validated_steps(vec![step])),
-                        })
-                        .and_then(|proof| proof.apply_step(ProofStep::Assumption)),
-                    )?,
-                    None => attempt::candidate_outcome(self.apply_step(step))?,
-                };
-                Ok(closed.filter(|closed| closed.focused_discharged() || closed.is_complete()))
-            };
-            // Not trimmed: each further attempt costs a whole bridge run per
-            // listed premise, and the list is already the member's own.
-            if !using.is_empty()
-                && let Some(closed) = arithmetic(&using)?
-            {
-                return Ok(Some(closed));
-            }
+            return None;
         }
-        // The named premises together, as one `normalize() using`: a member
-        // such as `i + 1 <= n` after `i += 1` normalizes to true under the
-        // guard `i < n` at any width, which the signed arithmetic planner
-        // above does not reach for an unsigned or 64-bit counter.
-        if !premises.is_empty() {
-            let normalize = |using: &[ClickProposition]| -> Result<Option<Self>, ClickError> {
-                Ok(attempt::candidate_outcome(
-                    self.apply_step(ProofStep::NormalizeUsing(using.to_vec())),
-                )?
-                .filter(|closed| closed.focused_discharged() || closed.is_complete()))
-            };
-            let using = premises
-                .iter()
-                .map(|(_, surface)| surface.clone())
-                .collect::<Vec<_>>();
-            let Some(closed) = normalize(&using)? else {
-                return Ok(None);
-            };
-            return Ok(Some(trim_using(using, closed, normalize)?));
-        }
-        Ok(None)
+        Some(self.step_error(
+            "the proof stops before function exit; finish the remaining C operations with `step()` or `step_until(function.exit)`, or end the script so its implicit tail runs them",
+        ))
     }
 
     /// Restores presentation metadata for one generated bundle leaf from the
@@ -899,17 +318,25 @@ impl<'a> Proof<'a> {
         }
         let goal = self.goal()?;
         let (parameters, arguments) = self.diagnostic_naming_tables();
-        let mut labels = crate::surface::proof_diagnostics::render::SnapshotLabels::naming(
+        let mut labels = crate::surface::proof_diagnostics::render::MemoryStateLabels::naming(
             ParameterBinding::new(&parameters, &arguments),
         );
         // A value the back-edge locals no longer hold, such as the
-        // iteration's entry value of a counter, reads at the snapshot that
+        // iteration's entry value of a counter, reads at the state that
         // recorded it.
         if let Some(execution) = self.execution() {
-            super::register_recorded_snapshot_names(
+            super::register_recorded_state_names(
                 &mut labels,
-                &execution.presentation.recorded_snapshots,
+                &execution.presentation.recorded_states,
             );
+        }
+        // The pass's own count, `iterations`.
+        if let Some(crate::kernel::IntegerTerm::Variable(variable)) = self
+            .execution_context()
+            .and_then(|context| context.constants.invariant_body_context.as_deref())
+            .and_then(|bundle| bundle.iterations.as_ref())
+        {
+            labels.integer_source_name(*variable, crate::surface::LOOP_ITERATIONS_NAME.to_string());
         }
         let mut lowered = crate::surface::proof_diagnostics::render::render_proposition_labeled(
             goal,
@@ -917,8 +344,8 @@ impl<'a> Proof<'a> {
         );
         lowered.push_str(&labels.trace_legend());
         // The back-edge locals do not name a value read at an earlier
-        // snapshot, which the lowered spelling elides. The synthesized form
-        // names that snapshot even where it does not lower back exactly, as
+        // state, which the lowered spelling elides. The synthesized form
+        // names that state even where it does not lower back exactly, as
         // an unsigned order does not.
         if lowered.contains('…')
             && let Some(surface) = self.bundle_member_surface(goal, false)
@@ -929,48 +356,6 @@ impl<'a> Proof<'a> {
             }
         }
         Some(lowered)
-    }
-
-    /// One bundle member synthesized over the iteration entry state alone
-    /// and read there, `at(<iteration entry>, P)`: every local names its
-    /// value at the iteration entry, so a member the back edge changed is
-    /// spelled through the change, `0 <= i - 1` rather than `0 <= i`. Kept
-    /// only when it lowers alpha-equivalently to `goal`.
-    fn iteration_entry_bundle_member_surface(
-        &self,
-        goal: &Proposition,
-    ) -> Option<ClickProposition> {
-        let context = self.execution_context()?;
-        let execution = self.execution()?;
-        let bundle = context.constants.invariant_body_context.as_deref()?;
-        let selector = bundle.iteration_entry_selector.as_ref()?;
-        let synthesize = || {
-            crate::surface::proof::surface_synthesis::synthesize_surface_proposition_at_entry_post_and_snapshot(
-                goal,
-                context.parameter_binding(),
-                context.old_reference_state(&execution.core.frontier, &execution.core.state),
-                &bundle.iteration_entry_state,
-                None,
-            )
-        };
-        let inner = if bundle.binder_names.is_empty() {
-            synthesize()
-        } else {
-            crate::surface::proof::surface_synthesis::with_synthesis_binder_names(
-                &bundle.binder_names,
-                synthesize,
-            )
-        }?;
-        let surface = ClickProposition::At {
-            selector: selector.clone(),
-            proposition: Box::new(inner),
-        };
-        self.lower_surface_goal(&surface, "loop invariant bundle member")
-            .ok()
-            .is_some_and(|lowered| {
-                crate::kernel::proof::propositions_are_alpha_equal(&lowered, goal)
-            })
-            .then_some(surface)
     }
 
     fn with_synthesized_bundle_member_surface(&self) -> Self {
@@ -1001,30 +386,112 @@ impl<'a> Proof<'a> {
         }
     }
 
+    /// The back-edge bundle's members as the loop head writes them, split
+    /// at conjunctions as the bundle's leaves are: each declared invariant
+    /// whole and by conjunct, without the guards of the invariants declared
+    /// before it, which a member's guards are matched to one by one, so the
+    /// forms stay linear in the declarations; one `0 <= m` per
+    /// `decreases` component, then the descent member
+    /// ([`ranking_descent_surface`]), when `ranking` asks for them. None
+    /// outside a loop preservation proof.
+    pub(in crate::surface::proof) fn written_bundle_member_surfaces(
+        &self,
+        ranking: bool,
+    ) -> Option<Vec<SyntaxProposition>> {
+        let ProofContext::Execution(context) = self.context.as_ref() else {
+            return None;
+        };
+        let bundle = context.constants.invariant_body_context.as_deref()?;
+        let mut members = Vec::new();
+        // The back edge owes each invariant one pass on: where the head
+        // writes `iterations`, the member reads `iterations + 1`. That form
+        // is offered first, and like every written form is kept only when
+        // it lowers back to its leaf.
+        let next_pass = BTreeMap::from([(
+            crate::surface::LOOP_ITERATIONS_NAME.to_string(),
+            SyntaxTerm::Add(
+                Box::new(SyntaxTerm::Binding(
+                    crate::surface::LOOP_ITERATIONS_NAME.to_string(),
+                )),
+                Box::new(SyntaxTerm::IntegerLiteral("1".to_string())),
+            ),
+        )]);
+        let one_pass_on = bundle
+            .declared_invariant_surfaces
+            .iter()
+            .map(|invariant| {
+                crate::surface::lowering::substitute_click_proposition(invariant, &next_pass)
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .ok()
+            .filter(|shifted| shifted != &bundle.declared_invariant_surfaces);
+        for declared in one_pass_on
+            .iter()
+            .chain(std::iter::once(&bundle.declared_invariant_surfaces))
+        {
+            for invariant in declared {
+                // The whole invariant, as a later member's guard reads it,
+                // and then its conjuncts, which are the bundle's leaves.
+                let mut pending = vec![invariant.clone()];
+                let mut whole = true;
+                while let Some(member) = pending.pop() {
+                    match member {
+                        SyntaxProposition::And(left, right) => {
+                            if std::mem::take(&mut whole) {
+                                members.push(SyntaxProposition::And(left.clone(), right.clone()));
+                            }
+                            pending.push(*right);
+                            pending.push(*left);
+                        }
+                        member => {
+                            whole = false;
+                            members.push(member);
+                        }
+                    }
+                }
+            }
+        }
+        if ranking && bundle.ranking_surfaces.len() == bundle.ranking_measures.len() {
+            for component in &bundle.ranking_surfaces {
+                members.push(SyntaxProposition::Comparison {
+                    left: SyntaxTerm::IntegerLiteral("0".to_string()),
+                    operator: ComparisonOperator::LessEqual,
+                    right: component.clone(),
+                });
+            }
+            members.extend(ranking_descent_surface(bundle));
+        }
+        Some(members)
+    }
+
     /// One bundle member's source form, synthesized at the current state
     /// with the iteration entry, and failing that the loop entry, as the one
-    /// further snapshot, and kept only when it lowers alpha-equivalently to
+    /// further state, and kept only when it lowers alpha-equivalently to
     /// `goal`. A member at the loop entry has no source form in the whole
     /// bundle's synthesis, which names only the iteration entry, so a
     /// written `both` over a bundle reaches its members through this too.
     pub(in crate::surface::proof) fn synthesized_bundle_member_surface(
         &self,
         goal: &Proposition,
-    ) -> Option<ClickProposition> {
+    ) -> Option<SyntaxProposition> {
         self.bundle_member_surface(goal, true)
     }
 
     /// [`Self::synthesized_bundle_member_surface`], or with `checked` false
     /// the synthesized form whether or not it lowers back to `goal`. Only a
-    /// refusal reads the unchecked form, to name the snapshots a member
+    /// refusal reads the unchecked form, to name the states a member
     /// compares; nothing proves or records it.
-    fn bundle_member_surface(&self, goal: &Proposition, checked: bool) -> Option<ClickProposition> {
+    fn bundle_member_surface(
+        &self,
+        goal: &Proposition,
+        checked: bool,
+    ) -> Option<SyntaxProposition> {
         let context = self.execution_context()?;
         let execution = self.execution()?;
         let bundle = context.constants.invariant_body_context.as_deref()?;
-        let synthesize_at = |state: &CState, selector: &SnapshotSelector| {
+        let synthesize_at = |state: &ExecutionState, selector: &ProgramPointSelector| {
             let synthesize = || {
-                crate::surface::proof::surface_synthesis::synthesize_surface_proposition_at_entry_post_and_snapshot(
+                crate::surface::proof::surface_synthesis::synthesize_surface_proposition_at_entry_post_and_state(
                     goal,
                     context.parameter_binding(),
                     context.old_reference_state(&execution.core.frontier, &execution.core.state),
@@ -1032,7 +499,7 @@ impl<'a> Proof<'a> {
                     Some((state, selector)),
                 )
             };
-            let accepted = |surface: &ClickProposition| {
+            let accepted = |surface: &SyntaxProposition| {
                 !checked
                     || self
                         .lower_surface_goal(surface, "loop invariant bundle member")
@@ -1066,18 +533,31 @@ impl<'a> Proof<'a> {
                     .as_ref()
                     .and_then(|selector| synthesize_at(&bundle.loop_entry_state, selector))
             })
+            .or_else(|| {
+                let written = ranking_descent_surface(bundle)?;
+                (!checked
+                    || self
+                        .lower_surface_goal(&written, "loop invariant bundle member")
+                        .ok()
+                        .is_some_and(|lowered| {
+                            crate::kernel::proof::propositions_are_alpha_equal(&lowered, goal)
+                        }))
+                .then_some(written)
+            })
     }
 
-    /// The scalar local assigned by the statement at the current frontier.
-    /// Plain `step()` bindings accept assignments; call bindings retain the
-    /// explicit callee and binder-map path.
+    /// The value produced by the current frontier statement. A bare step
+    /// accepts a scalar assignment or a retained step result. A step with
+    /// a callee or contract selection accepts only a call result.
     ///
-    /// A call whose result is used in a condition or a return expression is
-    /// lowered as an assignment to one synthesized local, so naming that
-    /// local's post-call value is what gives a proof a surface name for the
-    /// result. A call in statement position discards its result and has no
-    /// such local; naming it is an error rather than a silent no-op.
-    fn frontier_result_local(&self, name: &String, assignment: bool) -> Result<String, ClickError> {
+    /// A call whose result the rest of its statement reads is a call step of
+    /// its own, and its result is that step's. A call in statement position
+    /// discards its result; naming it is an error rather than a silent no-op.
+    fn frontier_result(
+        &self,
+        name: &String,
+        allow_non_call: bool,
+    ) -> Result<FrontierResult, ClickError> {
         let ProofContext::Execution(context) = self.context.as_ref() else {
             return Err(self.step_error("`step` requires an execution-frontier proof"));
         };
@@ -1094,42 +574,36 @@ impl<'a> Proof<'a> {
             )));
         }
         let (_, _, statement, _) = next_top_level_statement_from_frontier_position(
-            execution.view(context),
+            execution.view(),
             &execution.core.state,
             context.function,
             context.arguments,
-            context.claim_label,
+            context.claim_label.printed(),
             context.tactic_index,
             "step",
         )?;
         match statement {
-            CStatement::Assign { name, .. } if assignment => Ok(name),
-            CStatement::CallAssign { target, .. } if !assignment => Ok(target),
-            _ if assignment => Err(self.step_error(format!(
-                "`let {{ result: {name} }} = step()` requires a scalar assignment at the frontier"
+            ProgramStatement::Assign { name, .. } if allow_non_call => Ok(FrontierResult::Local(name)),
+            ProgramStatement::CallConstruct { target, .. } => {
+                Ok(FrontierResult::Local(target))
+            }
+            ProgramStatement::CallResult { call, .. } => Ok(FrontierResult::Retained(call)),
+            ProgramStatement::BuiltinConstantP { step } if allow_non_call => {
+                Ok(FrontierResult::Retained(step))
+            }
+            ProgramStatement::StepValue { aggregate_layout: None, steps, .. }
+                if allow_non_call && !steps.is_empty() =>
+            {
+                // All of the step's destination slots hold the same evaluated value.
+                Ok(FrontierResult::Retained(steps[0]))
+            }
+            _ if allow_non_call => Err(self.step_error(format!(
+                "`let {{ result: {name} }} = step()` requires a scalar assignment, a used call result, or a retained scalar value at the frontier"
             ))),
             _ => Err(self.step_error(format!(
                 "`let {{ result: {name} }} = step(...)` names a call result, but this call's result is unused"
             ))),
         }
-    }
-
-    pub(super) fn apply_execution_statement_step(
-        &self,
-        step: ProofStep,
-    ) -> Result<Self, ClickError> {
-        #[cfg(test)]
-        let hidden_before = crate::instrumentation::hidden_prerequisites_on_thread();
-        let result = self.apply_bare_statement_step(step);
-        #[cfg(test)]
-        if crate::instrumentation::hidden_prerequisites_on_thread() > hidden_before {
-            crate::surface::proof::cursor_execution::record_planning_statement_transition(
-                self.context.claim_label(),
-                self.node.depth,
-                "step",
-            );
-        }
-        result
     }
 
     /// `expression` evaluated at the frontier's state, as a call step's map
@@ -1138,9 +612,9 @@ impl<'a> Proof<'a> {
     fn evaluate_at_frontier(
         &self,
         context: &ExecutionProofContext<'_>,
-        expression: &ContractExpression,
+        expression: &SyntaxTerm,
         what: &str,
-    ) -> Result<CValue, ClickError> {
+    ) -> Result<crate::kernel::ExecutionValue, ClickError> {
         let execution = self
             .execution()
             .ok_or_else(|| self.step_error(format!("{what} needs an execution state")))?;
@@ -1151,18 +625,20 @@ impl<'a> Proof<'a> {
         let array_refs = array_refs_for_parameters(
             context.parsed_function.parameters(),
             &values,
-            state.memory(),
+            &state.program_point(),
         );
         let (values, array_refs) = contract_environment_at_state(&values, &array_refs, state);
-        evaluate_fixed_state_expression_through_kernel(
+        evaluate_fixed_state_program_value(
             &expression,
             self.facts().assumptions(),
-            ContractEnvironment::new(&values, &array_refs),
+            ContractEnvironment::new(&values, &array_refs)
+                .with_parameters(context.parameter_binding()),
+            Default::default(),
             FixedStateFrame::new(
                 pre_state,
                 state,
                 None,
-                &execution.presentation.recorded_snapshots,
+                &execution.presentation.recorded_states,
             ),
             context.spec_definitions,
             &BTreeSet::new(),
@@ -1194,17 +670,15 @@ impl<'a> Proof<'a> {
             }
             _ => None,
         };
-        // Resolve this statement's result local before checking the step.
+        // Resolve this statement's result slot before checking the step.
         // Only its checked successor value is bound below. The assignment
         // or call is exactly the current frontier; nothing is searched.
         let result_target = match &step {
-            ProofStep::StepBind(name) => {
-                Some((name.clone(), self.frontier_result_local(name, true)?))
-            }
+            ProofStep::StepBind(name) => Some((name.clone(), self.frontier_result(name, true)?)),
             ProofStep::StepCall(transport) => match transport.result() {
                 Some(name) => {
                     let name = name.to_string();
-                    let target = self.frontier_result_local(&name, false)?;
+                    let target = self.frontier_result(&name, false)?;
                     Some((name, target))
                 }
                 None => None,
@@ -1356,13 +830,21 @@ impl<'a> Proof<'a> {
             let callee = transport.callee();
             // One lookup per written entry builds the whole binding; the
             // kernel consults nothing else at this call.
-            let mut bindings = BTreeMap::new();
-            for binding in transport.binders().iter().chain(transport.produced()) {
+            let mut bindings = crate::kernel::ResourceBindings::new();
+            let mut supplied = BTreeSet::new();
+            for (index, binding) in transport
+                .binders()
+                .iter()
+                .chain(transport.produced())
+                .enumerate()
+            {
                 crate::instrumentation::record_deterministic_work(1);
-                if bindings
-                    .insert(binding.binder_identity(), binding.identity())
-                    .is_some()
-                {
+                if self.bind_call_map_entry(
+                    &mut bindings,
+                    binding,
+                    "call map",
+                    (index < transport.binders().len()).then_some(&mut supplied),
+                )? {
                     return Err(self.step_error(format!(
                         "duplicate binder `{}` in the call map",
                         binding.binder()
@@ -1386,7 +868,7 @@ impl<'a> Proof<'a> {
                     context.parameter_binding(),
                     state,
                 )?;
-                let crate::kernel::CResource::Composite { arguments, .. } = fact.resource() else {
+                let crate::kernel::Resource::Composite { arguments, .. } = fact.resource() else {
                     return Err(self.step_error(format!(
                         "type binder `{name}` must name a resource with a body"
                     )));
@@ -1417,7 +899,7 @@ impl<'a> Proof<'a> {
                     expression,
                     &format!("call map value `{parameter}`"),
                 )?;
-                selected_values.push((parameter.clone(), value));
+                selected_values.push((parameter.clone(), value.into()));
             }
             let mut environment = context.function_environment.clone();
             if !selected_values.is_empty() {
@@ -1449,12 +931,17 @@ impl<'a> Proof<'a> {
                     .predicates
                     .function_execution_name(callee)
             };
-            selected_environment = environment.with_selected_call_binders_and_types(
-                execution_callee,
-                arity,
-                bindings,
-                type_arguments,
-            );
+            let target = match frontier_call
+                .as_ref()
+                .and_then(|call| call.reference_binding.as_ref())
+            {
+                Some(binding) => {
+                    crate::kernel::CallBinderTarget::ReferenceBinding(binding.contract.clone())
+                }
+                None => crate::kernel::CallBinderTarget::Function(execution_callee.into()),
+            };
+            selected_environment =
+                environment.with_call_binder_target(target, arity, bindings, type_arguments);
             selected_context = context.with_loop_binding(
                 context.function_block,
                 context.function,
@@ -1465,39 +952,54 @@ impl<'a> Proof<'a> {
             context
         };
         self.require_execution_frontier("`step`")?;
-        // A produced instance of `step(callee, { ... })` reads its resource
-        // arguments as `name.parameter`: each is the frontier call's argument,
-        // evaluated before the call runs, bound below as the result is.
-        let mut produced_arguments = Vec::new();
-        if let (ProofStep::StepCall(transport), Some(call)) = (&step, &frontier_call) {
-            for produced in transport.produced() {
-                for (name, argument) in produced.call_arguments().iter().zip(&call.arguments) {
-                    crate::instrumentation::record_deterministic_work(1);
-                    let value = self.evaluate_at_frontier(
-                        context,
-                        &ContractExpression::CFragment(argument.clone()),
-                        &format!("call argument `{name}`"),
-                    )?;
-                    produced_arguments.push((
-                        name.clone(),
-                        ContractExpression::CFragment(CExpression::Value(value)),
-                    ));
-                }
-            }
-        }
         let mut execution = self
             .execution()
             .cloned()
             .ok_or_else(|| self.step_error("execution-frontier proof lost its semantic state"))?;
+        let shadow_start = if let ProofStep::StepCall(transport) = &step {
+            let start = (
+                execution.presentation.recorded_states.scope_names().clone(),
+                execution.core.state.clone(),
+            );
+            execution
+                .presentation
+                .recorded_states
+                .bind_produced_scope_names(transport.produced());
+            Some(start)
+        } else {
+            None
+        };
         // Every statement step executes in the whole proof context.
-        let fact_context = Some(self.facts().assumptions());
         let mut checked = check_statement_step_with_policy(
             &mut execution,
             context,
             self.facts(),
-            fact_context,
             prerequisite_policy,
         )?;
+        if let ProofStep::StepCall(transport) = &step {
+            checked.execution.core.state = with_call_map_source_names(
+                (*checked.execution.core.state).clone(),
+                transport.binders().iter().chain(transport.produced()),
+            )
+            .into();
+            if let Some((scope_before, before)) = &shadow_start {
+                let after = checked.execution.core.state.clone();
+                checked
+                    .execution
+                    .presentation
+                    .recorded_states
+                    .record_shadowed_binders(
+                        transport
+                            .binders()
+                            .iter()
+                            .chain(transport.produced())
+                            .map(crate::surface::CallBinderBinding::instance),
+                        scope_before,
+                        before,
+                        &after,
+                    );
+            }
+        }
         // A fact the statement introduces (a callee's `ensures`, a store's
         // value) is recorded under its readable spelling at the successor
         // state, so a later premise can name it without re-lowering it against
@@ -1510,10 +1012,10 @@ impl<'a> Proof<'a> {
                 &checked.execution.core.state,
             ) {
                 // At a call successor, a synthesized `old(...)` names the
-                // callee's entry snapshot, while the same surface syntax in
+                // callee's entry state, while the same surface syntax in
                 // the caller names the caller's function entry. Do not cache
-                // that ambiguous spelling as caller provenance. Explicit
-                // Snapshot-qualified forms (including proof marks) retain the exact
+                // that ambiguous spelling as caller-state origin. Explicit
+                // MemoryState-qualified forms (including proof marks) retain the exact
                 // call-frontier identity needed to name such a fact later.
                 if proposition_contains_old_expression(&surface) {
                     continue;
@@ -1525,26 +1027,24 @@ impl<'a> Proof<'a> {
                     .record_lowering(&surface, fact);
             }
         }
-        // The result is the value the checked statement left in its local:
-        // one indexed read of that name,
-        // bound as the proof-local value the surface name denotes from here on.
+        // Bind the result with one indexed read from the checked successor,
+        // using either the assigned local or the step's result slot.
         let result_binding = match &result_target {
             Some((name, target)) => {
-                let value = checked
-                    .execution
-                    .core
-                    .state
-                    .locals()
-                    .get(target)
-                    .cloned()
-                    .ok_or_else(|| {
-                        self.step_error(format!(
-                            "`let {{ result: {name} }} = step(...)` found no assignment result"
-                        ))
-                    })?;
+                let state = &checked.execution.core.state;
+                let value = match target {
+                    FrontierResult::Local(target) => state.locals().get(target),
+                    FrontierResult::Retained(step) => state.step_result(*step),
+                }
+                .cloned()
+                .ok_or_else(|| {
+                    self.step_error(format!(
+                        "`let {{ result: {name} }} = step(...)` found no retained result"
+                    ))
+                })?;
                 Some((
                     name.clone(),
-                    ContractExpression::CFragment(CExpression::Value(value)),
+                    SyntaxTerm::ProgramExpression(ProgramExpression::value(value)),
                 ))
             }
             None => None,
@@ -1559,14 +1059,13 @@ impl<'a> Proof<'a> {
                 added_facts,
             )
             .map_err(|error| self.execution_update_error("`step`", error))?;
-        let state = if result_binding.is_none() && produced_arguments.is_empty() {
-            state
-        } else {
-            let mut locals = state.locals().clone();
-            for (name, value) in result_binding.into_iter().chain(produced_arguments) {
-                locals.values = locals.values.with_inserted(name, value);
+        let state = match result_binding {
+            None => state,
+            Some((name, value)) => {
+                let mut locals = state.locals().clone();
+                locals.set_values(locals.values.with_inserted(name, value));
+                state.with_locals(locals)
             }
-            state.with_locals(locals)
         };
         Ok(Self {
             site: self.site.clone(),
@@ -1582,7 +1081,8 @@ impl<'a> Proof<'a> {
     /// The tactic's verified rule is applied by the kernel with no C
     /// statement; the binder map is the whole binding, exactly as for a call
     /// step, and every argument is lowered at the frontier as a fold field
-    /// is. Every precondition must already be an available fact.
+    /// is. Argument evaluation and the tactic's requires clauses are owed at
+    /// the original frontier.
     pub(in crate::surface::proof) fn apply_execution_user_tactic(
         &self,
         step: ProofStep,
@@ -1595,12 +1095,23 @@ impl<'a> Proof<'a> {
                 "a tactic is applied in a C function or tactic proof in this release",
             ));
         };
-        self.require_execution_frontier("a tactic application")?;
+        let outcome = match self.focused_obligation() {
+            Some(Obligation::FunctionOutcome(goal)) => Some(goal),
+            _ => {
+                self.require_execution_frontier("a tactic application")?;
+                None
+            }
+        };
         let callee = application.callee();
         let mut execution = self
             .execution()
             .cloned()
             .ok_or_else(|| self.step_error("execution-frontier proof lost its semantic state"))?;
+        let scope_before = execution.presentation.recorded_states.scope_names().clone();
+        execution
+            .presentation
+            .recorded_states
+            .bind_produced_scope_names(application.produced());
         let parameters = context
             .function_environment
             .get_function(callee)
@@ -1614,13 +1125,21 @@ impl<'a> Proof<'a> {
                 application.arguments().len()
             )));
         }
-        let mut bindings = BTreeMap::new();
-        for binding in application.binders().iter().chain(application.produced()) {
+        let mut bindings = crate::kernel::ResourceBindings::new();
+        let mut supplied = BTreeSet::new();
+        for (index, binding) in application
+            .binders()
+            .iter()
+            .chain(application.produced())
+            .enumerate()
+        {
             crate::instrumentation::record_deterministic_work(1);
-            if bindings
-                .insert(binding.binder_identity(), binding.identity())
-                .is_some()
-            {
+            if self.bind_call_map_entry(
+                &mut bindings,
+                binding,
+                "tactic's map",
+                (index < application.binders().len()).then_some(&mut supplied),
+            )? {
                 return Err(self.step_error(format!(
                     "duplicate binder `{}` in the tactic's map",
                     binding.binder()
@@ -1631,13 +1150,16 @@ impl<'a> Proof<'a> {
             .function_environment
             .clone()
             .with_selected_call_binders(callee, parameters.len(), bindings);
-        let before = &*execution.core.state;
+        let before = outcome.map_or(&*execution.core.state, |goal| &*goal.data.core.state);
+        let result = outcome
+            .filter(|goal| !goal.data.core.is_exceptional)
+            .map(|goal| FixedStateResult::Retained(&goal.data.core.result));
         let pre_state = context.old_reference_state(&execution.core.frontier, before);
         let values = parameter_values(context.parameter_binding())?;
         let array_refs = array_refs_for_parameters(
             context.parsed_function.parameters(),
             &values,
-            before.memory(),
+            &before.program_point(),
         );
         let (values, array_refs) = contract_environment_at_state(&values, &array_refs, before);
         let mut arguments = Vec::with_capacity(parameters.len());
@@ -1646,23 +1168,28 @@ impl<'a> Proof<'a> {
             // As at resource and pure-function parameters, the literal `0`
             // denotes a typed null pointer here. Do not coerce arbitrary
             // integer expressions, even when their evaluated value is zero.
-            if parameter.c_type().is_pointer()
-                && matches!(&argument, ContractExpression::IntegerLiteral(text) if text == "0")
+            if parameter.program_type().is_pointer()
+                && matches!(&argument, SyntaxTerm::IntegerLiteral(text) if text == "0")
             {
-                arguments.push(CValue::typed_pointer(
-                    crate::kernel::Pointer::null(),
-                    parameter.c_type(),
-                ));
+                arguments.push(
+                    ProgramValue::typed_pointer(
+                        crate::kernel::Address::null(),
+                        parameter.program_type(),
+                    )
+                    .into(),
+                );
                 continue;
             }
-            let value = capture_resource_field_initializer(
+            let (value, obligations) = capture_resource_field_initializer(
                 &argument,
-                &crate::kernel::ResourceFieldType::C(parameter.c_type()),
+                &crate::kernel::ResourceFieldType::Program(parameter.program_type()),
                 self.facts().assumptions(),
-                ContractEnvironment::new(&values, &array_refs),
+                ContractEnvironment::new(&values, &array_refs)
+                    .with_parameters(context.parameter_binding()),
                 pre_state,
                 before,
-                &execution.presentation.recorded_snapshots,
+                result,
+                &execution.presentation.recorded_states,
                 context.spec_definitions,
             )
             .map_err(|message| {
@@ -1671,56 +1198,107 @@ impl<'a> Proof<'a> {
                     parameter.name()
                 ))
             })?;
-            let crate::kernel::AlgebraicValue::C(value) = value else {
-                unreachable!("a C parameter captures a C value")
-            };
-            arguments.push(value);
+            for obligation in obligations {
+                crate::surface::proof::execution_planning::refuse_or_record_open_obligation(
+                    self.step_error(format!(
+                        "tactic `{callee}` argument `{}` has an unproved evaluation obligation",
+                        parameter.name()
+                    ))
+                    .with_unresolved_requirement(&obligation),
+                )?;
+            }
+            arguments.push(match value {
+                crate::kernel::StoredResourceField::Program(value) => {
+                    crate::kernel::StoredProgramValue::from(value)
+                }
+                crate::kernel::StoredResourceField::Input(
+                    crate::kernel::AlgebraicValue::Program(value),
+                ) => crate::kernel::StoredProgramValue::from(value),
+                _ => unreachable!("a C parameter captures a C value"),
+            });
         }
-        let before_state = (*execution.core.state).clone();
-        let context_parameters = context.parsed_function.parameters();
-        let context_arguments = context.arguments;
-        let (state, facts) = execution
+        let (state, facts, obligations) = execution
             .core
-            .record_tactic_application(
+            .prepare_tactic_application(
                 context.function,
                 context.arguments,
                 self.facts(),
                 callee,
                 &arguments,
                 &environment,
+                outcome.map(|goal| (goal.path_index, &goal.data.core)),
             )
-            .map_err(|refusal| match refusal {
-                crate::kernel::TacticApplicationRefusal::MissingRequirement(
-                    requirement,
-                    context,
-                ) => {
-                    let spelling = synthesize_surface_proposition(
-                        &requirement,
-                        ParameterBinding::new(context_parameters, context_arguments),
-                        &before_state,
-                    )
-                    .map(|proposition| {
-                        crate::surface::diagnostics::describe_click_proposition(&proposition)
-                    })
-                    .unwrap_or_else(|| {
-                        crate::surface::proof_diagnostics::render::render_proposition(&requirement)
-                    });
-                    let owed = context.map_or_else(String::new, |context| format!(" ({context})"));
-                    self.step_error(format!(
-                        "tactic `{callee}` requires `{spelling}`{owed}, which is not an available \
-                         fact here; establish it first, for example with `have`"
+            .map_err(|message| self.step_error(message))?;
+        for obligation in obligations {
+            if !obligation
+                .call_requirement_site()
+                .is_some_and(|source| source.source_requirement_ordinal.is_some())
+            {
+                // Generated checks such as recursive descent keep their
+                // existing exact-premise requirement.
+                if self.facts().contains(obligation.proposition()) {
+                    continue;
+                }
+                let detail = obligation.context().unwrap_or("checked prerequisite");
+                return Err(self
+                    .step_error(format!(
+                        "tactic `{callee}` requires an available fact ({detail})"
                     ))
-                }
-                crate::kernel::TacticApplicationRefusal::Refused(message) => {
-                    self.step_error(message)
-                }
-            })?;
-        execution.core.state = state.into();
+                    .with_unresolved_requirement(&obligation));
+            }
+            let error = self
+                .step_error(format!("tactic `{callee}` requires a call-site proof"))
+                .with_unresolved_requirement(&obligation);
+            crate::surface::proof::execution_planning::refuse_or_record_open_obligation(error)?;
+        }
         let added_facts = facts.introduced_since(self.facts()).unwrap_or_default();
-        let state = self
-            .state
-            .publish_checked_frontier_transition(facts, execution, added_facts.clone(), added_facts)
-            .map_err(|error| self.execution_update_error("a tactic application", error))?;
+        let state = with_call_map_source_names(
+            state,
+            application.binders().iter().chain(application.produced()),
+        );
+        let before = outcome.map_or_else(
+            || execution.core.state.clone(),
+            |goal| goal.data.core.state.clone(),
+        );
+        execution
+            .presentation
+            .recorded_states
+            .record_shadowed_binders(
+                application
+                    .binders()
+                    .iter()
+                    .chain(application.produced())
+                    .map(crate::surface::CallBinderBinding::instance),
+                &scope_before,
+                &before,
+                &state,
+            );
+        let state = if let Some(outcome) = outcome {
+            let mut updated = outcome.clone();
+            Arc::make_mut(&mut updated.data).core.state = state.into();
+            self.publish_checked_transition(CheckedFocusedTransition {
+                locals: self.state().locals().clone(),
+                branch: Some(OpenBranch::function_outcome(
+                    updated,
+                    BranchState {
+                        facts,
+                        execution: Some(Arc::new(execution)),
+                    },
+                )),
+                checked_facts: added_facts.clone(),
+                added_facts,
+            })?
+        } else {
+            execution.core.state = state.into();
+            self.state
+                .publish_checked_frontier_transition(
+                    facts,
+                    execution,
+                    added_facts.clone(),
+                    added_facts,
+                )
+                .map_err(|error| self.execution_update_error("a tactic application", error))?
+        };
         Ok(Self {
             site: self.site.clone(),
             context: self.context.clone(),
@@ -1732,13 +1310,31 @@ impl<'a> Proof<'a> {
     /// The call at the frontier that `step(callee, { ... })` runs, once it is
     /// shown to call `callee` and each value entry to name one of the
     /// callee's `let` value parameters: one statement read, then one pass
-    /// over those parameters per entry. `snprintf` names the formatted-output
+    /// over those parameters per entry. The C name identifies the formatted-output
     /// function of whatever format the call passes.
     fn frontier_call_for_named_function(
         &self,
         context: &ExecutionProofContext<'_>,
         transport: &CallBinderTransport,
     ) -> Result<FrontierCall, ClickError> {
+        let binding_target = if let Some(CodeRegionRef::Path(steps)) = &transport.source_binding {
+            let (region, target) = context
+                .constants
+                .source_layout
+                .reference_binding_region(steps)
+                .map_err(|message| self.step_error(message))?;
+            if !self
+                .execution()
+                .is_some_and(|execution| execution.core.frontier.next_statement_index == *region)
+            {
+                return Err(self.step_error(format!(
+                    "`{transport}` requires that reference binding at the current frontier"
+                )));
+            }
+            Some(target)
+        } else {
+            None
+        };
         let written = transport.callee();
         let remaining =
             self.execution()
@@ -1747,35 +1343,82 @@ impl<'a> Proof<'a> {
                     FrontierPosition::StatementEntry { remaining } => Some(remaining.as_ref()),
                     _ => None,
                 });
-        let call = remaining
-            .and_then(|remaining| split_next_source_operation(remaining).ok())
-            .and_then(|(statement, _)| match statement {
-                CStatement::Call {
-                    function_name,
-                    arguments,
-                }
-                | CStatement::CallAssign {
-                    function_name,
-                    arguments,
-                    ..
-                } => Some(FrontierCall {
-                    callee: function_name,
-                    arguments,
-                }),
-                _ => None,
-            });
+        // A `try` or an unwind cleanup does not introduce an executable step.
+        // Select the same first operation that ordinary `step()` will execute,
+        // leaving the statement intact for the kernel's exception
+        // continuation. Borrow only the leading source path: splitting or
+        // cloning each one here would also copy its handler or cleanup.
+        let mut operation = remaining;
+        loop {
+            operation = match operation {
+                Some(ProgramStatement::Seq(statements)) => Some(statements.first()),
+                Some(
+                    ProgramStatement::TryCatchInt32 { try_body, .. }
+                    | ProgramStatement::UnwindCleanup { body: try_body, .. },
+                ) => Some(try_body.as_ref()),
+                _ => break,
+            };
+            crate::instrumentation::record_deterministic_work(1);
+        }
+        let call = operation.and_then(|statement| match statement {
+            ProgramStatement::Call {
+                function_name,
+                arguments,
+                dispatch,
+                reference_binding,
+                ..
+            } => Some(FrontierCall {
+                callee: function_name.clone(),
+                arguments: arguments.clone(),
+                dispatch: *dispatch,
+                reference_binding: reference_binding.clone(),
+            }),
+            ProgramStatement::CallResult {
+                function_name,
+                arguments,
+                dispatch,
+                ..
+            } => Some(FrontierCall {
+                callee: function_name.clone(),
+                arguments: arguments.clone(),
+                dispatch: *dispatch,
+                reference_binding: None,
+            }),
+            ProgramStatement::CallConstruct {
+                function_name,
+                arguments,
+                ..
+            } => Some(FrontierCall {
+                callee: function_name.clone(),
+                arguments: arguments.clone(),
+                dispatch: crate::kernel::CallDispatch::Direct,
+                reference_binding: None,
+            }),
+            _ => None,
+        });
+        let source_target = self.execution().and_then(|execution| {
+            context
+                .constants
+                .source_layout
+                .call_target(execution.core.frontier.next_statement_index)
+        });
         let names_written = |callee: &str| {
             callee == written
-                || crate::surface::call_source_spelling(callee) == written
+                || source_target == Some(written)
+                || crate::languages::c::function_names::source_spelling(callee) == written
                 || context
                     .spec_definitions
                     .predicates
                     .function_execution_name(written)
                     == callee
-                || (written == "snprintf"
-                    && crate::languages::c::formatted_output::describe_function(callee).is_some())
+                || crate::languages::c::formatted_output::function_format(callee)
+                    .is_some_and(|(function, _)| function.source_name() == written)
         };
-        let Some(call) = call.filter(|call| names_written(&call.callee)) else {
+        let Some(call) = call.filter(|call| match (&call.reference_binding, binding_target) {
+            (Some(binding), Some(contract)) => binding.contract == *contract,
+            (None, None) => names_written(&call.callee),
+            _ => false,
+        }) else {
             return Err(self.step_error(format!(
                 "`{transport}` requires a call to `{written}` at the current frontier"
             )));
@@ -1787,7 +1430,10 @@ impl<'a> Proof<'a> {
             crate::languages::c::formatted_output::describe_function(&call.callee)
                 .unwrap_or_else(|| format!("`{written}`"))
         };
-        let Some(function) = context.function_environment.get_function(&call.callee) else {
+        let Some(function) = context
+            .function_environment
+            .get_call_function(&call.callee, call.dispatch)
+        else {
             return Err(self.step_error(format!(
                 "`{transport}` gives values to {}, which has no Click contract",
                 named()
@@ -1806,6 +1452,35 @@ impl<'a> Proof<'a> {
     }
 
     pub(super) fn apply_execution_mark(&self, name: &str) -> Result<KernelProofHandle, ClickError> {
+        let record = |recorded_states: &mut RecordedStates, state: &ExecutionState| {
+            let selector = ProgramPointSelector::Mark(name.to_string());
+            if recorded_states.contains_key(&selector) {
+                return Err(self.step_error(format!("duplicate proof mark `{name}`")));
+            }
+            recorded_states.insert(selector, state.clone());
+            Ok(())
+        };
+        let outcome = match self.focused_obligation() {
+            Some(Obligation::FunctionOutcome(goal)) => {
+                let mut goal = goal.clone();
+                let data = Arc::make_mut(&mut goal.data);
+                record(&mut data.presentation.recorded_states, &data.core.state)?;
+                Some(Obligation::FunctionOutcome(goal))
+            }
+            Some(Obligation::Proposition(goal)) if goal.outcome.is_some() => {
+                let mut goal = goal.clone();
+                let data = Arc::make_mut(goal.outcome.as_mut().expect("checked outcome"));
+                record(&mut data.presentation.recorded_states, &data.core.state)?;
+                Some(Obligation::Proposition(goal))
+            }
+            _ => None,
+        };
+        if let Some(outcome) = outcome {
+            return self
+                .state
+                .replace_focused_obligation(outcome)
+                .map_err(|_| self.step_error("outcome goal is no longer open"));
+        }
         if !matches!(self.context.as_ref(), ProofContext::Execution(_)) {
             return Err(self.step_error("`mark` requires an execution-frontier proof"));
         }
@@ -1814,362 +1489,189 @@ impl<'a> Proof<'a> {
             .execution()
             .ok_or_else(|| self.step_error("execution-frontier proof lost its semantic state"))?;
         let mut presentation = execution.presentation.clone();
-        let selector = SnapshotSelector::Mark(name.to_string());
-        if presentation.recorded_snapshots.contains_key(&selector) {
-            return Err(self.step_error(format!("duplicate proof mark `{name}`")));
-        }
-        presentation
-            .recorded_snapshots
-            .insert(selector, (*execution.core.state).clone());
+        record(&mut presentation.recorded_states, &execution.core.state)?;
         self.state
             .replace_frontier_presentation(presentation)
             .map_err(|error| self.execution_update_error("`mark`", error))
     }
 
-    /// Check the written proof immediately against the exact lowered goals.
-    /// The kernel owns the scope and retains its completed proof as bound
-    /// closure evidence; finalization validates it without reproving it.
-    /// Applies `step` with explicit proofs of the obligations its fast path
-    /// leaves open. A plain `by` (`entries` is
-    /// `None`) proves the one open obligation; `requires` entries each prove
-    /// the open obligation their proposition states. `prove` checks one proof
-    /// as a `have` at this pre-state, through whichever driver reads the
-    /// written body, and returns the joined Proof; `None` as its index means
-    /// the plain `by` body.
-    ///
-    /// Obligations nothing written proves keep today's checking until the
-    /// implicit `auto` lands.
-    pub(in crate::surface::proof) fn apply_step_with_obligation_proofs(
+    /// Publish a prepared operation after its caller has proved
+    /// every recorded obligation at this original frontier. The candidate must
+    /// never be used as the context for those proofs. A refused operation has
+    /// no retained successor and cannot be completed by re-executing it.
+    fn finish_prepared_step(
         &self,
-        step: ProofStep,
-        entries: Option<&[(Option<String>, ClickProposition)]>,
-        prove: &mut dyn FnMut(&Self, ClickProposition, Option<usize>) -> Result<Self, ClickError>,
+        prepared: Result<Self, ClickError>,
+        proved: &Self,
+        discharged: &[UnresolvedRequirement],
     ) -> Result<Self, ClickError> {
-        if !matches!(step, ProofStep::FoldResource(_)) {
-            self.require_execution_frontier("a step's obligation proofs")?;
-        }
-        let this = if matches!(step, ProofStep::FoldResource(_)) {
-            "this `fold`"
-        } else {
-            "this step"
-        };
-        let (probe, recorded) = probe_open_obligations(|| self.apply_fast_simple_step(&step));
-        // A rejected call can still expose the preconditions its recovery
-        // needs proved first. As for a bare step, discard that probe, prove
-        // its recorded requirements at the pre-state, and retry below. The
-        // retry must succeed before any successor or certificate is kept.
-        if recorded.recorded.is_empty() {
-            probe?;
-        }
-        let open = distinct_requirements(recorded.recorded);
-        let spelling = |requirement: &UnresolvedRequirement| -> Result<String, ClickError> {
-            Ok(match self.requirement_surface(requirement, &step)? {
-                Some(spelling) => {
-                    crate::surface::printing::source_click_proposition(&spelling.surface)
-                }
-                None => format!(
-                    "{} (no Surface spelling: report this as a bug)",
-                    self.execution()
-                        .map(|execution| {
-                            crate::surface::diagnostics::describe_stated_fact_over_locals(
-                                &requirement.proposition,
-                                &execution.core.state,
-                            )
-                        })
-                        .unwrap_or_else(|| format!("{:?}", requirement.proposition))
-                ),
-            })
-        };
-        let open_list = || -> Result<String, ClickError> {
-            Ok(open
+        #[cfg(test)]
+        let _operation = crate::kernel::search::FastOperationScope::enter("finish_prepared_step");
+        let mut candidate = prepared?;
+        // Every successful fold retains either its exchange or its outcome
+        // definition-law presentation while the driver proves its premises.
+        let prepared_fold = candidate
+            .execution()
+            .is_some_and(|execution| execution.core.has_prepared_fold());
+        let mut introduced = proved
+            .facts()
+            .introduced_since(self.facts())
+            .expect("obligation proofs extend their original fact context");
+        // Call preconditions and statement safety conditions are retained
+        // in the kernel's spelling on the execution path. Publish the exact
+        // discharged proposition too, since its checked source proof can
+        // state it with a different comparison reading or additional guards.
+        introduced.extend(
+            discharged
                 .iter()
-                .map(|requirement| spelling(requirement).map(|spelled| format!("`{spelled}`")))
-                .collect::<Result<Vec<_>, _>>()?
-                .join(", "))
-        };
-        let mut current = self.clone();
-        let proof = match entries {
-            None => {
-                let [requirement] = open.as_slice() else {
-                    if open.is_empty() {
-                        return Err(self.step_error(format!(
-                            "{this}'s `by` is superfluous: its fast path leaves no obligation open; write it without `by`",
-                        )));
-                    }
-                    let entries = open
-                        .iter()
-                        .map(|requirement| {
-                            spelling(requirement)
-                                .map(|spelled| format!("    requires {spelled} by auto();"))
-                        })
-                        .collect::<Result<Vec<_>, _>>()?
-                        .join("\n");
-                    return Err(self.step_error(format!(
-                        "a `by` proves its one open obligation, but {this} leaves {} open; write one `requires` entry for each:\n{{\n{entries}\n}}",
-                        open.len()
-                    )));
-                };
-                let Some(surface) = self
-                    .requirement_surface(requirement, &step)?
-                    .map(|spelling| spelling.surface)
-                else {
-                    return Err(self.step_error(format!(
-                        "{this}'s open obligation {} cannot be proved by `by`",
-                        spelling(requirement)?
-                    )));
-                };
-                let checkpoint = current.checkpoint();
-                current = prove(&current, surface, None)?;
-                StepProofCertificate::By(Box::new(retained_have_body(
-                    &current.certificate_since(&checkpoint)?,
-                )?))
-            }
-            Some(entries) => {
-                let mut claimed: Vec<Option<usize>> = vec![None; open.len()];
-                let mut proved = Vec::with_capacity(entries.len());
-                for (index, (label, proposition)) in entries.iter().enumerate() {
-                    let written = crate::surface::printing::source_click_proposition(proposition);
-                    let lowered = self.lower_surface_goal(proposition, "`requires` entry")?;
-                    let Some(slot) = open.iter().position(|requirement| {
-                        self.written_states_requirement(&lowered, requirement)
-                    }) else {
-                        let open_now = if open.is_empty() {
-                            "it leaves none open".to_string()
-                        } else {
-                            format!("it leaves open {}", open_list()?)
-                        };
-                        return Err(self.step_error(format!(
-                            "`requires {written}` matches no obligation {this} leaves open: its fast path already closes it or it does not require it; {open_now}"
-                        )));
-                    };
-                    if let Some(earlier) = claimed[slot] {
-                        return Err(self.step_error(format!(
-                            "`requires {written}` proves the same obligation as `requires` entry {}",
-                            earlier + 1
-                        )));
-                    }
-                    claimed[slot] = Some(index);
-                    let checkpoint = current.checkpoint();
-                    current = prove(&current, proposition.clone(), Some(index))?;
-                    proved.push(StepRequirementCertificate {
-                        label: label.clone(),
-                        proposition: proposition.clone(),
-                        proof: retained_have_body(&current.certificate_since(&checkpoint)?)?,
-                    });
-                }
-                // The obligations no entry writes go to the implicit `auto`;
-                // expansion prints each one it proves as an entry.
-                let unwritten = open
-                    .iter()
-                    .zip(&claimed)
-                    .filter(|(_, claimed)| claimed.is_none())
-                    .map(|(requirement, _)| requirement)
-                    .collect::<Vec<_>>();
-                if let Some((proved_by_auto, entries)) = (!implicit_auto_disabled())
-                    .then(|| current.prove_obligations_by_auto(&step, &unwritten))
-                    .transpose()?
-                    .flatten()
-                {
-                    current = proved_by_auto;
-                    proved.extend(entries);
-                }
-                StepProofCertificate::Requires(proved)
-            }
-        };
-        // Every open obligation is now proved, so the fast path closes the
-        // step; one the implicit `auto` could not prove refuses it there.
-        let stepped = current.apply_fast_simple_step(&step)?;
-        Ok(self.step_proved_successor(stepped, step, proof))
-    }
-
-    /// A bare step: the fast path, then the
-    /// implicit `auto` for each obligation it leaves open, recorded so that
-    /// expansion prints the step with a `by` or `requires` entries. A step
-    /// never searches the proof context: when the implicit `auto` cannot spell
-    /// or prove an obligation, the fast path refuses the step at it.
-    pub(in crate::surface::proof) fn apply_bare_statement_step(
-        &self,
-        step: ProofStep,
-    ) -> Result<Self, ClickError> {
-        if implicit_auto_disabled() {
-            return self.apply_fast_simple_step(&step);
-        }
-        // An obligation the implicit `auto` cannot spell or prove refuses the
-        // step with the fast path's own diagnostic, naming that obligation.
-        let refused = || self.apply_fast_simple_step(&step);
-        let (probe, recorded) = probe_open_obligations(refused);
-        if recorded.recorded.is_empty() {
-            // With nothing recorded, the probe ran the ordinary checked step.
-            return probe;
-        }
-        let refusals = recorded.refusals;
-        let recorded = recorded.recorded;
-        let open = distinct_requirements(recorded.clone());
-        let open = open.iter().collect::<Vec<_>>();
-        let (proved, mut entries) = match self
-            .prove_obligations_by_auto_or_name_the_first_missed(&step, &open)?
-        {
-            Ok(proved) => proved,
-            // Refuse at the obligation the implicit `auto` missed, with
-            // the fast path's own diagnostic for it; another open
-            // obligation it did prove is not what is wrong.
-            Err(missed) => {
-                let refused = match recorded.iter().position(|requirement| {
-                    crate::kernel::proof::propositions_are_alpha_equal(
-                        &requirement.proposition,
-                        &open[missed].proposition,
-                    )
-                }) {
-                    Some(position) if position > 0 => Err(refusals[position].clone()),
-                    _ => refused(),
-                };
-                return refused.map_err(|error| {
-                    // The numeric count carrier can also be a C field
-                    // read. Name the authoritative source requirement.
-                    let Ok(Some(spelling)) = self.requirement_surface(open[missed], &step) else {
-                        return error;
-                    };
-                    if matches!(
-                        &spelling.surface,
-                        ClickProposition::Comparison {
-                            left: ContractExpression::ResourceCount(_),
-                            ..
-                        } | ClickProposition::Comparison {
-                            right: ContractExpression::ResourceCount(_),
-                            ..
-                        }
-                    ) {
-                        error.with_missing_tactic_requirement(
-                            crate::surface::printing::authored_click_proposition(&spelling.surface),
-                        )
-                    } else {
-                        error
-                    }
-                });
-            }
-        };
-        let stepped = proved.apply_fast_simple_step(&step)?;
-        let proof = if entries.len() == 1 {
-            StepProofCertificate::By(Box::new(entries.pop().expect("one entry").proof))
-        } else {
-            StepProofCertificate::Requires(entries)
-        };
-        Ok(self.step_proved_successor(stepped, step, proof))
-    }
-
-    /// Closes an `open(resource)` scope by `close`, its closing fold, with a
-    /// proof of the one body fact the fold leaves open: `written`, from the
-    /// source's `open(r) { ... } by { ... }`, or else the implicit `auto`,
-    /// returned so that expansion prints it as that `by`. This Proof is
-    /// where the scope closes; `close` closes it from this Proof or from one
-    /// that has proved the fact. A close that leaves several facts open, or
-    /// one that cannot be spelled or that `auto` does not prove, is refused
-    /// with the fold's own diagnostic.
-    pub(in crate::surface::proof) fn close_scope_with_body_fact_proof<T>(
-        &self,
-        resource: &ResourceClause,
-        written: Option<&[ProofTactic]>,
-        close: &dyn Fn(&Self) -> Result<T, ClickError>,
-    ) -> Result<(T, Option<Box<ProofCertificate>>), ClickError> {
-        if written.is_none() && implicit_auto_disabled() {
-            return Ok((close(self)?, None));
-        }
-        let scope = format!(
-            "closing `open({})`",
-            crate::surface::printing::format_resource_call(resource)
+                .filter(|requirement| {
+                    requirement.call_site.is_some() || requirement.statement_safety
+                })
+                .map(|requirement| requirement.proposition.clone()),
         );
-        let (probe, recorded) = probe_open_obligations(|| close(self));
-        if recorded.recorded.is_empty() {
-            let closed = probe?;
-            if written.is_some() {
-                return Err(self.step_error(format!(
-                    "the `by` after `open` is superfluous: {scope} leaves no body fact open; write the `open` without it"
-                )));
-            }
-            return Ok((closed, None));
+        let original = self
+            .execution()
+            .expect("statement preparation has a frontier");
+        let proven = proved
+            .execution()
+            .expect("obligation proofs retain the frontier");
+        let mut execution = candidate
+            .execution()
+            .expect("prepared statement has a successor")
+            .clone();
+        let prepared_return_tactic = execution.core.has_prepared_return_tactic_application();
+        let facts = if prepared_return_tactic {
+            execution
+                .core
+                .finish_prepared_return_tactic_application(&proven.core, proved.facts())
+                .map_err(|error| self.step_error(error))?
+        } else if execution.core.has_prepared_return_fold() {
+            execution
+                .core
+                .finish_prepared_return_fold(&proven.core, proved.facts())
+                .map_err(|error| self.step_error(error))?
+        } else if prepared_fold {
+            execution.core.finish_prepared_instance_fold(proved.facts())
+        } else {
+            introduced
+                .iter()
+                .fold(candidate.facts().clone(), |facts, fact| {
+                    facts.with_kernel_checked_fact(fact.clone())
+                })
+        };
+        if execution.core.has_prepared_tactic_application() {
+            execution.core.finish_prepared_tactic_application();
         }
-        let refusals = recorded.refusals;
-        let recorded = recorded.recorded;
-        let open = distinct_requirements(recorded.clone());
-        let step = ProofStep::FoldResource(resource.clone());
-        // The fold's own diagnostic for an open fact.
-        let refused = |requirement: &UnresolvedRequirement| {
-            let position = recorded
+        // `have` publication keeps its source spelling and certificate facts
+        // beside the logical context. Carry only the appended suffix, preserving
+        // the candidate's new call bindings, states, and typed read evidence.
+        let retained = proven
+            .presentation
+            .surface_record
+            .retained_have_facts
+            .suffix_since(&original.presentation.surface_record.retained_have_facts)
+            .expect("obligation proofs append retained facts");
+        for fact in retained {
+            execution
+                .presentation
+                .surface_propositions
+                .record_lowering(
+                    proven.presentation.surface_propositions.surface(&fact)?,
+                    &fact,
+                )?;
+            execution
+                .presentation
+                .surface_record
+                .retained_have_facts
+                .push(fact);
+        }
+        if prepared_fold || prepared_return_tactic {
+            candidate.state = candidate
+                .state
+                .publish_checked_focused_transition(
+                    candidate
+                        .focused_obligation()
+                        .expect("prepared fold retains its goal")
+                        .clone(),
+                    facts,
+                    Some(Arc::new(execution)),
+                    candidate.state().added_facts().to_vec(),
+                    candidate.state().checked_facts().to_vec(),
+                )
+                .map_err(|_| self.step_error("prepared fold lost its selected goal"))?;
+            return Ok(candidate);
+        }
+        // A completing statement also saved its conditional obligations in
+        // the function outcome. Publish the proved input delta on those new
+        // outcomes so contract certification sees the evidence too. Earlier
+        // loop returns belong to their own paths, not this frontier.
+        if let Some(completed) = execution.core.frontier.execution() {
+            let additional = introduced
                 .iter()
-                .position(|recorded| {
-                    crate::kernel::proof::propositions_are_alpha_equal(
-                        &recorded.proposition,
-                        &requirement.proposition,
-                    )
-                })
-                .unwrap_or(0);
-            refusals[position].clone()
-        };
-        // Without a written proof, the implicit `auto` proves each open fact
-        // or the close is refused at the first it misses.
-        let proved_by_auto = match written {
-            Some(_) => None,
-            None => {
-                let open = open.iter().collect::<Vec<_>>();
-                match self.prove_obligations_by_auto_or_name_the_first_missed(&step, &open)? {
-                    Ok(proved) => Some(proved),
-                    Err(missed) => return Err(refused(open[missed])),
-                }
-            }
-        };
-        let [requirement] = open.as_slice() else {
-            let facts = open
+                .cloned()
+                .map(ExecutionPureFact::new)
+                .collect::<crate::kernel::ExecutionFacts>();
+            let paths = completed
+                .paths()
                 .iter()
-                .map(|requirement| {
-                    Ok(match self.requirement_surface(requirement, &step)? {
-                        Some(spelling) => format!(
-                            "`{}`",
-                            crate::surface::printing::source_click_proposition(&spelling.surface)
-                        ),
-                        None => format!("{:?}", requirement.proposition),
-                    })
+                .enumerate()
+                .map(|(index, path)| {
+                    if execution.evidence_for_outcome(index).loop_return.is_some() {
+                        path.clone()
+                    } else {
+                        crate::kernel::program_function_execution_candidate_with_additional_facts(
+                            path,
+                            &additional,
+                        )
+                    }
                 })
-                .collect::<Result<Vec<_>, ClickError>>()?
-                .join(", ");
-            return Err(self.step_error(format!(
-                "{scope} leaves {} body facts open ({facts}), but its `by` proves one; prove the others with `have` in the block",
-                open.len()
-            )));
-        };
-        let (proved, body) = match written {
-            Some(body) => {
-                let Some(spelling) = self.requirement_surface(requirement, &step)? else {
-                    return Err(refused(requirement));
-                };
-                let checkpoint = self.checkpoint();
-                let proved = self
-                    .begin_have(spelling.surface.clone())?
-                    .try_authoritative_linear_script(body)?
-                    .ok_or_else(|| {
-                        self.step_error(format!(
-                            "the `by` after `open` does not prove `{}`, the body fact {scope} leaves open",
-                            crate::surface::printing::source_click_proposition(&spelling.surface)
-                        ))
-                    })?
-                    .join()?;
-                let body = retained_have_body(&proved.certificate_since(&checkpoint)?)?;
-                (proved, body)
+                .collect();
+            let completed =
+                crate::kernel::program_function_execution_candidates_from_retained_paths(
+                    completed.state().clone(),
+                    completed.function().clone(),
+                    completed.arguments().to_vec(),
+                    paths,
+                );
+            if let Some(leaf) = &mut execution.presentation.checked_leaf_facts {
+                Arc::make_mut(leaf).0 = completed
+                    .candidate_at(0)
+                    .expect("one checked outcome")
+                    .clone();
             }
-            None => {
-                let (proved, mut entries) =
-                    proved_by_auto.expect("the implicit `auto` proved every open fact");
-                (proved, entries.pop().expect("one entry").proof)
+            execution.core.frontier.position = FrontierPosition::FunctionExit {
+                execution: completed,
+            };
+        }
+        // A terminal statement has already captured its facts for contract
+        // certification. Extend that retained context by the checked input
+        // delta too; otherwise it still describes the conditional probe.
+        if let Some(leaf) = &mut execution.presentation.checked_leaf_facts {
+            let (_, leaf_facts, _) = Arc::make_mut(leaf);
+            for fact in &introduced {
+                *leaf_facts = leaf_facts.with_kernel_checked_fact(fact.clone());
             }
-        };
-        Ok((close(&proved)?, Some(Box::new(body))))
+        }
+        let state = candidate
+            .state
+            .publish_checked_frontier_transition(
+                facts,
+                execution,
+                candidate.state().added_facts().to_vec(),
+                candidate.state().checked_facts().to_vec(),
+            )
+            .map_err(|error| self.execution_update_error("prepared step", error))?;
+        candidate.state = state;
+        Ok(candidate)
     }
 
-    /// A simple tactic's fast path: a statement step under the `Fast`
-    /// policy, or a `fold`, whose body checks are exact. Either refuses an
-    /// obligation it cannot close exactly, or records it while probed.
-    fn apply_fast_simple_step(&self, step: &ProofStep) -> Result<Self, ClickError> {
+    /// Construct one primitive transition. Preparation collects its required
+    /// propositions; only the driver supplies their proofs and publishes the
+    /// retained successor. A refusal is returned without re-execution.
+    fn apply_primitive_step(&self, step: &ProofStep) -> Result<Self, ClickError> {
         match step {
-            ProofStep::FoldResource(_) => without_implicit_auto(|| self.apply_step(step.clone())),
+            ProofStep::FoldResource(resource) => self.apply_primitive_fold(resource),
+            ProofStep::UserTactic(_) => self.apply_execution_user_tactic(step.clone()),
             _ => self.apply_execution_statement_step_with_policy(
                 step.clone(),
                 StatementPrerequisitePolicy::Fast,
@@ -2177,62 +1679,12 @@ impl<'a> Proof<'a> {
         }
     }
 
-    /// Proves each requirement by the implicit `auto` at this pre-state, as a
-    /// `have` of its Surface spelling. `None` when one has no spelling or
-    /// `auto` does not prove it.
-    pub(in crate::surface::proof) fn prove_obligations_by_auto(
-        &self,
-        step: &ProofStep,
-        requirements: &[&UnresolvedRequirement],
-    ) -> Result<Option<(Self, Vec<StepRequirementCertificate>)>, ClickError> {
-        Ok(self
-            .prove_obligations_by_auto_or_name_the_first_missed(step, requirements)?
-            .ok())
-    }
-
-    /// [`Self::prove_obligations_by_auto`], or the index of the first
-    /// requirement it could not spell or prove.
-    fn prove_obligations_by_auto_or_name_the_first_missed(
-        &self,
-        step: &ProofStep,
-        requirements: &[&UnresolvedRequirement],
-    ) -> Result<Result<(Self, Vec<StepRequirementCertificate>), usize>, ClickError> {
-        let _implicit_auto = crate::surface::proof::timing::TacticTiming::implicit_auto();
-        let mut current = self.clone();
-        let mut entries = Vec::with_capacity(requirements.len());
-        for (index, requirement) in requirements.iter().enumerate() {
-            let Some(spelling) = current.requirement_surface(requirement, step)? else {
-                return Ok(Err(index));
-            };
-            let surface = spelling.surface.clone();
-            current.debug_assert_spelling_relowers(requirement, &surface);
-            let checkpoint = current.checkpoint();
-            let Ok(have) = current.begin_have(surface.clone()) else {
-                return Ok(Err(index));
-            };
-            let Some(closed) =
-                crate::surface::proof::smart_closures::close_requirement_spelling_by_auto(
-                    have, &spelling,
-                )?
-            else {
-                return Ok(Err(index));
-            };
-            current = closed.join()?;
-            entries.push(StepRequirementCertificate {
-                label: None,
-                proposition: surface,
-                proof: retained_have_body(&current.certificate_since(&checkpoint)?)?,
-            });
-        }
-        Ok(Ok((current, entries)))
-    }
-
     /// Every requirement's Surface spelling must lower back to that
     /// requirement, so that the expanded `requires` entry matches it.
     fn debug_assert_spelling_relowers(
         &self,
         requirement: &UnresolvedRequirement,
-        surface: &ClickProposition,
+        surface: &SyntaxProposition,
     ) {
         if !cfg!(debug_assertions) {
             return;
@@ -2270,318 +1722,6 @@ impl<'a> Proof<'a> {
                 }),
             ),
         }
-    }
-
-    pub(in crate::surface::proof) fn apply_close_invariants_body(
-        &self,
-        body: &[ProofTactic],
-    ) -> Result<Self, ClickError> {
-        self.require_execution_frontier("`close_invariants() by`")?;
-        if body.is_empty() {
-            return Err(self.step_error("`close_invariants() by` requires a nonempty proof body"));
-        }
-        if self
-            .execution()
-            .is_some_and(|execution| execution.core.frontier.loop_control.is_exit())
-        {
-            // A `break` leaves the loop with whatever the path established.
-            // There is no back edge here and the invariants are not owed, so
-            // closing them would certify an obligation the rule never asks
-            // for and report success for a path the loop exports as an exit.
-            return Err(self.step_error(
-                "`close_invariants` has no back edge on a `break` path: a `break` exits the loop",
-            ));
-        }
-        if !self.is_at_region_boundary() {
-            return Err(self.step_error("`close_invariants() by` requires the loop back edge"));
-        }
-        let ProofContext::Execution(context) = self.context.as_ref() else {
-            return Err(self.step_error("`close_invariants() by` requires a loop proof"));
-        };
-        let Some(bundle) = context.constants.invariant_body_context.as_deref() else {
-            return Err(
-                self.step_error("`close_invariants() by` requires a loop invariant context")
-            );
-        };
-        let execution = self
-            .execution()
-            .ok_or_else(|| self.step_error("missing loop execution state"))?;
-        if execution.core.region_invariants_close_requested {
-            return Err(
-                self.step_error("the invariant bundle was closed more than once on one path")
-            );
-        }
-        // The C branches this path took, recorded when it took them. They are
-        // read here, before the bundle scope opens, so the closer names this
-        // path's decisions and no sibling arm's.
-        //
-        // Each is named twice, exactly as a declared invariant is: once
-        // re-read at iteration entry, where it shares the invariants' own
-        // spelling so one arithmetic certificate can pair the two, and once
-        // at the statement that branched, which is the spelling that still
-        // holds when the body has since written the cells the condition read.
-        // The closer keeps whichever lowers exactly and cites the fact once.
-        let mut path_branch_premises = Vec::new();
-        for recorded in execution.presentation.path_branch_premises.iter() {
-            if let Some(selector) = bundle.iteration_entry_selector.as_ref()
-                && let Ok(at_iteration_entry) = surface_at_snapshot(recorded, selector)
-            {
-                path_branch_premises.push(at_iteration_entry);
-            }
-            path_branch_premises.push(recorded.clone());
-        }
-        let prepare_timing = crate::instrumentation::OperationTiming::new(
-            "surface",
-            "close invariants",
-            "close invariants: prepare checked bundle",
-        );
-        let (state, scope) = self
-            .state
-            .open_invariant_body(
-                &bundle.loop_entry_state,
-                &bundle.iteration_entry_state,
-                &bundle.checks,
-                &bundle.ranking_measures,
-                &bundle.binders,
-                context.function.composite_resource_definitions(),
-                |goal, introductions| {
-                    let both_children = if introductions.len() == 2
-                        && bundle.checks.len() == 2
-                        && bundle.declared_invariant_surfaces.len() == 2
-                    {
-                        match goal {
-                            Proposition::And(left, right) => Some(std::sync::Arc::new([
-                                BothChildPresentation {
-                                    kernel: left.as_ref().clone(),
-                                    surface: bundle.declared_invariant_surfaces.first().cloned(),
-                                    introductions: introductions[0]
-                                        .clone()
-                                        .unwrap_or_else(|| std::sync::Arc::new(Vec::new())),
-                                },
-                                BothChildPresentation {
-                                    kernel: right.as_ref().clone(),
-                                    surface: bundle.declared_invariant_surfaces.get(1).cloned(),
-                                    introductions: introductions[1]
-                                        .clone()
-                                        .unwrap_or_else(|| std::sync::Arc::new(Vec::new())),
-                                },
-                            ])),
-                            _ => None,
-                        }
-                    } else {
-                        None
-                    };
-                    // The whole bundle's spelling names each quantified
-                    // member's binder as its invariant wrote it; the surface
-                    // is validated by lowering wherever a proof relies on it.
-                    let presentation_timing = crate::instrumentation::OperationTiming::new(
-                        "surface", "close invariants", "close invariants: source presentation",
-                    );
-                    let presentation = PropositionPresentation {
-                        surface: crate::surface::proof::surface_synthesis::with_synthesis_binder_names(
-                            &bundle.binder_names,
-                            || crate::surface::proof::surface_synthesis::synthesize_surface_proposition_at_entry_post_and_snapshot(
-                                goal,
-                                context.parameter_binding(),
-                                context.old_reference_state(&execution.core.frontier, &execution.core.state),
-                                &execution.core.state,
-                                bundle
-                                    .iteration_entry_selector
-                                    .as_ref()
-                                    .map(|selector| (&bundle.iteration_entry_state, selector)),
-                            ),
-                        )
-                        .map(Arc::new),
-                        surface_bindings: PersistentMap::default(),
-                        both_children,
-                    ..PropositionPresentation::default()
-                    };
-                    drop(presentation_timing);
-                    presentation
-                },
-            )
-            .map_err(|message| self.step_error(message))?;
-        drop(prepare_timing);
-        let root = Self {
-            site: self.site.clone(),
-            context: self.context.clone(),
-            state,
-            node: Arc::new(ProofNode {
-                path_memo: Default::default(),
-                parent: None,
-                step: None,
-                focused_branch: BranchId::ROOT,
-                depth: 0,
-                split_branches: Vec::new(),
-            }),
-        };
-        if let Some(parent_lineage) = self.trace_lineage(self.claim_label()) {
-            // Diagnostics cross the scope boundary; certificates remain
-            // rooted here. Retain both chains after the lazy lineage is read
-            // so another attempt cannot recycle their pointer identities.
-            crate::surface::proof_trace::register_scope(
-                Arc::as_ptr(&root.node) as usize,
-                parent_lineage,
-                Box::new((root.node.clone(), self.node.clone())),
-            );
-        }
-        let mut search = attempt::search_scope("close invariants body");
-        let checkpoint = root.checkpoint();
-        let named_loop_surfaces = bundle.loop_head_premises.clone();
-        // This smart request owns two bounded strategies on the same root:
-        // ordinary simplification, then the loop-specific member planner.
-        // Explicit source bodies use the source driver exactly once.
-        let _ = take_unclosed_bundle_member();
-        // Catch errors from preparation and every strategy as well as the
-        // final fallback; `?` must not skip the obligation diagnostic below.
-        let attempted = (|| -> Result<Option<Self>, ClickError> {
-            if body == [ProofTactic::Simp] {
-                let direct = crate::instrumentation::measure_operation(
-                    "surface",
-                    "close invariants",
-                    "close invariants: direct members",
-                    || {
-                        root.try_direct_bundle_closure(
-                            bundle,
-                            context.function_block.requires(),
-                            &path_branch_premises,
-                        )
-                    },
-                )?;
-                if let Some(completed) = direct {
-                    Ok(Some(completed))
-                } else {
-                    // A single atomic invariant retains the ordinary small-bundle
-                    // simplifier. Compound and repeated declarations use selected
-                    // members before any ambient arithmetic search.
-                    let small = if bundle.declared_invariant_surfaces.len() == 1
-                        && !matches!(
-                            bundle.declared_invariant_surfaces.first(),
-                            Some(ClickProposition::And(_, _))
-                        ) {
-                        let _named =
-                            crate::surface::proof::smart_closures::NamedPremiseClosureScope::enter(
-                            );
-                        root.try_simp_closure()?
-                    } else {
-                        None
-                    };
-                    if let Some(completed) = small {
-                        Ok(Some(completed))
-                    } else {
-                        // Prefer the loop's selected, named premises before generic
-                        // whole-bundle simplification. The member planner still offers
-                        // ordinary simplification at a leaf its arithmetic cannot close.
-                        let (candidate, premises) = crate::instrumentation::measure_operation(
-                            "surface",
-                            "close invariants",
-                            "close invariants: named premises",
-                            || {
-                                root.named_arithmetic_premises(
-                                    bundle,
-                                    context.function_block.requires(),
-                                    &path_branch_premises,
-                                )
-                            },
-                        )?;
-                        match crate::instrumentation::measure_operation(
-                            "surface",
-                            "close invariants",
-                            "close invariants: member planner",
-                            || {
-                                candidate
-                                    .plan_invariant_bundle_closure(&premises, &named_loop_surfaces)
-                            },
-                        )? {
-                            Some(completed) => Ok(Some(completed)),
-                            None => crate::instrumentation::measure_operation(
-                                "surface",
-                                "close invariants",
-                                "close invariants: simp closure",
-                                || {
-                                    let _named_premises =
-                                crate::surface::proof::smart_closures::NamedPremiseClosureScope::enter();
-                                    root.try_simp_closure()
-                                },
-                            ),
-                        }
-                    }
-                }
-            } else {
-                // A written body that ran every step and still left a goal open
-                // names that goal, as the member planner names the member it
-                // stopped at.
-                let mut unfinished = None;
-                let attempted = crate::instrumentation::measure_operation(
-                    "surface",
-                    "close invariants",
-                    "close invariants: explicit body",
-                    || root.try_authoritative_linear_script_leaving_open(body, &mut unfinished),
-                );
-                if matches!(attempted, Ok(None))
-                    && let Some(unfinished) = unfinished
-                {
-                    record_unclosed_bundle_member(unfinished.bundle_member_spelling());
-                }
-                attempted
-            }
-        })();
-        let attempted = match attempted {
-            Ok(attempted) => attempted,
-            Err(error) => {
-                let error = describe_invariant_closure_error(error);
-                let detail = ranking_member_diagnostic(&bundle.ranking_measures);
-                let error = if detail.is_empty() {
-                    error
-                } else {
-                    error.with_context(detail)
-                };
-                return Err(error.with_search_failures(search.finish()));
-            }
-        };
-        let Some(completed) = attempted else {
-            // The member planner stops at the first bundle member it cannot
-            // close, so that member is the one to name.
-            let open_member = take_unclosed_bundle_member()
-                .map(|member| format!(": `{member}` remained open"))
-                .unwrap_or_default();
-            let joined_apart = if crate::surface::proof::automatic_body_joined_apart() {
-                ". The automatic loop closer joined the arms of a C `if` in this body and kept only what both arms agree on; if this invariant needs what each arm established, write the body in `preserve by { ... }` and join that `if` with `branch ensuring { fact ...; } then { ... } else { ... }`".to_string()
-            } else if let Some(cases) = crate::surface::proof::preservation_cases_rejoined() {
-                format!(
-                    ". This path left the `cases` at tactic {cases}, whose arms rejoined at the back edge, and the rejoined path is closed again with only the facts every arm proved, so a fact one arm established is gone here. To keep it, prove the same proposition in every arm, such as the invariants at the next iteration"
-                )
-            } else {
-                String::new()
-            };
-            let error = root.step_error(format!(
-                "closure body did not prove every invariant obligation{open_member}{}{joined_apart}",
-                ranking_member_diagnostic(&bundle.ranking_measures)
-            ));
-            return Err(error.with_search_failures(search.finish()));
-        };
-        search.succeed();
-        let retain_timing = crate::instrumentation::OperationTiming::new(
-            "surface",
-            "close invariants",
-            "close invariants: retain checked body",
-        );
-        let certificate = completed.certificate_since(&checkpoint)?;
-        let state = self
-            .state
-            .retain_invariant_body(scope, &completed.state)
-            .map_err(|message| self.step_error(message))?;
-        drop(retain_timing);
-        Ok(Self {
-            site: self.site.clone(),
-            context: self.context.clone(),
-            state,
-            node: ProofNode::step_child(
-                &self.node,
-                self.focused_branch_id(),
-                Arc::new(ProofStep::CloseInvariantsBy(Box::new(certificate))),
-            ),
-        })
     }
 
     pub(super) fn execution_update_error(
@@ -2628,70 +1768,65 @@ impl<'a> Proof<'a> {
 
     /// Checks the heap, resource, and counted-population components at this
     /// loop-state join using the Proof-owned state and facts.
-    pub(in crate::surface::proof) fn check_loop_state_join(
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::surface::proof) fn check_loop_boundary(
         &self,
-        loop_entry_state: &CState,
-        loop_head_state: &CState,
-        condition: &CExpression,
-        invariant_checks: &[CLoopInvariantCheck],
-        binders: &[crate::kernel::CLoopBinder],
+        loop_entry_state: &ExecutionState,
+        loop_head_state: &ExecutionState,
+        head_iterations: &crate::kernel::IntegerTerm,
+        condition: Option<&ProgramExpression>,
+        invariant_checks: &[LoopInvariantCheck],
+        binders: &[crate::kernel::LoopBinder],
         structural_measure: Option<&str>,
-        composite_resource_definitions: &[CCompositeResourceDefinition],
-    ) -> Result<(), ClickError> {
+        composite_resource_definitions: &[CompositeResourceDefinition],
+        prepare_bundle: bool,
+    ) -> Result<LoopBoundary, ClickError> {
         if !matches!(self.context.as_ref(), ProofContext::Execution(_)) {
             return Err(self.step_error("loop state join requires an execution proof"));
         }
         self.require_execution_frontier("loop state join")?;
-        let execution = self
-            .execution()
-            .ok_or_else(|| self.step_error("loop state join lost its execution state"))?;
-        if execution.core.frontier.region != ExecutionRegionKind::LoopBody {
-            return Err(self.step_error("loop state join requires a loop-region proof"));
-        }
-        let assumptions = self.back_edge_assumptions(execution);
-        // The back edge binds the loop's names again before anything reads
-        // them: whatever the body called the instance it ends holding, the
-        // binder names it, and a body that ends with no instance at those
-        // arguments fails here by name.
-        let back_edge_state = crate::kernel::c_loop_state_with_loop_binders_rebound(
-            loop_head_state,
-            &execution.core.state,
-            binders,
-            &assumptions,
-        )
-        .map_err(|message| self.step_error(format!("loop state join: {message}")))?;
-        // D6: a structural `decreases` is decided here, against the instance
-        // the binder held at the loop head. It is not a bundle member, so a
-        // back edge that does not descend is named at the join.
-        if let Some(measure) = structural_measure
+        let edge = self
+            .state
+            .prepare_loop_invariant_edge(
+                loop_entry_state,
+                loop_head_state,
+                head_iterations,
+                invariant_checks,
+                binders,
+                prepare_bundle.then_some(composite_resource_definitions),
+            )
+            .map_err(|reason| self.step_error(reason))?;
+        let boundary_state = edge.state();
+        let assumptions = edge.assumptions();
+        let guard_assumptions = edge
+            .obligations()
+            .iter()
+            .map(|obligation| obligation.proposition().clone())
+            .fold(assumptions.clone(), PureFactContext::assume_proposition);
+        let guard = match condition {
+            Some(condition) => crate::kernel::classify_loop_condition(
+                boundary_state,
+                condition,
+                &guard_assumptions,
+            )
+            .map_err(|message| {
+                self.step_error(format!("loop condition classification: {message}"))
+            })?,
+            None => crate::kernel::LoopConditionFeasibility::TrueOnly,
+        };
+        // Structural descent is owed only if another iteration can start.
+        if guard.may_continue()
+            && let Some(measure) = structural_measure
             && let Some(failure) = crate::kernel::loop_structural_descent_failure(
                 loop_head_state,
-                &back_edge_state,
+                boundary_state,
                 binders,
                 measure,
                 composite_resource_definitions,
-                &assumptions,
+                assumptions,
             )
         {
             return Err(self.step_error(format!("loop state join: {failure}")));
-        }
-        let invariant_obligations = crate::kernel::c_loop_invariant_obligations_at_back_edge(
-            &back_edge_state,
-            loop_entry_state,
-            invariant_checks,
-            &assumptions,
-        )
-        .map_err(|message| self.step_error(format!("loop invariant classification: {message}")))?;
-        let assumptions = invariant_obligations
-            .into_iter()
-            .map(|obligation| obligation.proposition().clone())
-            .fold(assumptions, PureFactContext::assume_proposition);
-        if !crate::kernel::c_loop_condition_may_continue(&back_edge_state, condition, &assumptions)
-            .map_err(|message| {
-                self.step_error(format!("loop condition classification: {message}"))
-            })?
-        {
-            return Ok(());
         }
         // Heap lifetime and resource ownership are compared against the head
         // the body actually started from. That is the loop entry context for
@@ -2699,88 +1834,34 @@ impl<'a> Proof<'a> {
         // the loop declares `owns` or `views` clauses of its own. A binder's
         // model is what its invariants constrain, so the ownership comparison
         // sets it aside; the invariant obligations above checked it.
-        crate::kernel::c_loop_binder_state_components_match_at_back_edge(
+        let head_join = crate::kernel::loop_binder_state_components_match_at_back_edge(
             loop_head_state,
-            &back_edge_state,
+            boundary_state,
             binders,
-            &assumptions,
+            &guard_assumptions,
             composite_resource_definitions,
-        )
-        .map_err(|message| self.step_error(format!("loop state join: {message}")))
-    }
-
-    /// Prepare complete back-edge lowering evidence for the loop planner.
-    /// `None` denotes a checked do-while exit with no continuing back edge.
-    ///
-    /// An exact completed closure body supplies both value and safety
-    /// evidence. Automatic preservation plans that body through checked
-    /// Surface operations; existing evidence is validated without discovery.
-    /// Ordinary value facts alone do not replace the lowering's safety evidence.
-    pub(in crate::surface::proof) fn prepare_loop_invariant_bundle(
-        &self,
-        loop_entry_state: &CState,
-        loop_head_state: &CState,
-        condition: &CExpression,
-        invariant_checks: &[CLoopInvariantCheck],
-        ranking_measures: &[crate::kernel::CRankingComponent],
-        structural_measure: Option<&str>,
-        invariant_surfaces: &[ClickProposition],
-        binders: &[crate::kernel::CLoopBinder],
-        composite_resource_definitions: &[CCompositeResourceDefinition],
-        do_while: bool,
-    ) -> Result<Option<Self>, ClickError> {
-        self.check_loop_state_join(
-            loop_entry_state,
-            loop_head_state,
-            condition,
-            invariant_checks,
-            binders,
-            structural_measure,
-            composite_resource_definitions,
-        )?;
-        if !matches!(self.context.as_ref(), ProofContext::Execution(_)) {
-            return Err(self.step_error("loop invariant closure requires an execution proof"));
-        }
-        self.require_execution_frontier("loop invariant closure")?;
-        let execution = self
-            .execution()
-            .ok_or_else(|| self.step_error("loop invariant closure lost its execution state"))?;
-        if execution.core.frontier.region != ExecutionRegionKind::LoopBody {
-            return Err(self.step_error("loop invariant closure requires a loop-region proof"));
-        }
-
-        if do_while {
-            let condition_may_continue = crate::kernel::c_loop_condition_may_continue(
-                &execution.core.state,
-                condition,
-                &self.back_edge_assumptions(execution),
-            )
-            .map_err(|message| {
-                self.step_error(format!("loop condition classification: {message}"))
-            })?;
-            if !condition_may_continue {
-                return Ok(None);
+        );
+        let head_compatible = match head_join {
+            Ok(()) => true,
+            Err(message) if guard.may_continue() => {
+                return Err(self.step_error(format!("loop state join: {message}")));
             }
-        }
-        if invariant_surfaces.len() != invariant_checks.len() {
-            return Err(self.step_error(
-                "explicit invariant evidence does not align with the invariant bundle",
-            ));
-        }
-        let proof = if execution.core.checked_invariant_lowerings.is_some() {
-            self.clone()
-        } else {
-            self.apply_close_invariants_body(&[ProofTactic::Simp])?
+            // The guard already establishes an exit. This comparison only
+            // selects its representation; it does not classify control flow.
+            Err(_) => false,
         };
-        proof.validate_loop_invariant_bundle(invariant_checks, ranking_measures)?;
-        Ok(Some(proof))
+        Ok(LoopBoundary {
+            edge,
+            guard,
+            head_compatible,
+        })
     }
 
     /// Consume the complete prepared bundle without lowering or proof search.
     pub(in crate::surface::proof) fn validate_loop_invariant_bundle(
         &self,
-        invariant_checks: &[CLoopInvariantCheck],
-        ranking_measures: &[crate::kernel::CRankingComponent],
+        invariant_checks: &[LoopInvariantCheck],
+        ranking_measures: &[crate::kernel::RankingComponent],
     ) -> Result<(), ClickError> {
         self.state
             .validate_checked_invariant_lowerings(invariant_checks, ranking_measures)
@@ -2797,8 +1878,8 @@ impl<'a> Proof<'a> {
     /// explicit proof could spell.
     pub(in crate::surface::proof) fn certify_loop_invariant_bundle(
         &self,
-        invariant_checks: &[CLoopInvariantCheck],
-        ranking_measures: &[crate::kernel::CRankingComponent],
+        invariant_checks: &[LoopInvariantCheck],
+        ranking_measures: &[crate::kernel::RankingComponent],
     ) -> Result<Self, ClickError> {
         self.validate_loop_invariant_bundle(invariant_checks, ranking_measures)?;
         let execution = self
@@ -2822,7 +1903,7 @@ impl<'a> Proof<'a> {
     /// the back edge — so no join consumes this split.
     pub(in crate::surface::proof) fn split_preservation_case(
         &self,
-        condition: &ClickProposition,
+        condition: &SyntaxProposition,
         tactic_index: usize,
     ) -> Result<(Self, [Option<BranchId>; 2]), ClickError> {
         let ProofContext::Execution(context) = self.context.as_ref() else {
@@ -2835,11 +1916,11 @@ impl<'a> Proof<'a> {
             .cloned()
             .ok_or_else(|| self.step_error("execution-frontier proof lost its semantic state"))?;
         // A mid-execution case condition may name the current statement's
-        // entry snapshot before any step has crossed it; record it so the
+        // entry state before any step has crossed it; record it so the
         // form lowers, exactly as the checked `if` did.
         record_current_statement_entry(
             &base_execution.core.frontier,
-            &mut base_execution.presentation.recorded_snapshots,
+            &mut base_execution.presentation.recorded_states,
             &base_execution.core.state,
             context.function_block,
             context.function,
@@ -2849,12 +1930,12 @@ impl<'a> Proof<'a> {
             "if",
         )?;
         // A split that is this statement's own C `if` records the decision the
-        // C program made, at the entry snapshot where it was made, so a later
+        // C program made, at the entry state where it was made, so a later
         // bundle closer can name it after the loop body has overwritten the
         // cells the condition read.
         let c_branch_condition =
-            c_branch_condition_at_frontier(&base_execution, context, condition)?;
-        let mut arms: [Option<(ProofFacts, ExecutionProofState, Vec<Proposition>)>; 2] =
+            program_branch_condition_at_frontier(&base_execution, context, condition)?;
+        let mut arms: [Option<(PureFactStore, ExecutionProofState, Vec<Proposition>)>; 2] =
             [None, None];
         let lowering_condition = self.substitute_fixed_state_locals_in_proposition(condition)?;
         for value in [true, false] {
@@ -2901,6 +1982,7 @@ impl<'a> Proof<'a> {
                         selector: SurfacePathSelector::Proposition(condition.clone()),
                         value,
                         tactic_offset,
+                        scope_end: None,
                     });
             }
             let added = added_fact.into_iter().collect::<Vec<_>>();
@@ -2959,224 +2041,6 @@ impl<'a> Proof<'a> {
         }
     }
 
-    /// The one mid-execution `transport` premise law, shared by the drivers:
-    /// the source and target are lowered at the frontier, the premise
-    /// planner names the premises, and this Proof applies the explicit
-    /// `transport using` transition. The planner's failure is the answer,
-    /// with its diagnostic. `source_refusal` is the refusal of the bare
-    /// form's source-only attempt, which that diagnostic reports when it
-    /// names a frame the source could not cross.
-    pub(in crate::surface::proof) fn apply_planned_fact_transport(
-        &self,
-        surface_source: &ClickProposition,
-        surface_target: &ClickProposition,
-        tactic_index: usize,
-        source_refusal: Option<&ClickError>,
-    ) -> Result<Self, ClickError> {
-        self.apply_planned_fact_transport_inner(
-            surface_source,
-            surface_target,
-            tactic_index,
-            source_refusal,
-        )
-        .map_err(|error| {
-            self.record_certification_failure_trace(self.claim_label(), 0);
-            self.attach_step_diagnostic(error)
-        })
-    }
-
-    fn apply_planned_fact_transport_inner(
-        &self,
-        surface_source: &ClickProposition,
-        surface_target: &ClickProposition,
-        tactic_index: usize,
-        source_refusal: Option<&ClickError>,
-    ) -> Result<Self, ClickError> {
-        let resolved_source = self.substitute_fixed_state_locals_in_proposition(surface_source)?;
-        let resolved_target = self.substitute_fixed_state_locals_in_proposition(surface_target)?;
-        let ProofContext::Execution(context) = self.context.as_ref() else {
-            return Err(self.step_error("`transport` requires an execution-frontier proof"));
-        };
-        let claim_label = context.claim_label;
-        if self.focused_outcome_data().is_some() {
-            return self.apply_planned_outcome_fact_transport(
-                surface_source,
-                surface_target,
-                tactic_index,
-                source_refusal,
-            );
-        }
-        let premises = {
-            let view = self.planning_execution_view()?;
-            let (state, frontier, facts) = (view.state, view.frontier, &view.facts.to_vec());
-            if frontier.is_at_function_entry() || frontier.is_at_function_exit() {
-                return Err(ClickError::new(format!(
-                    "`{claim_label}` tactic {tactic_index}: `transport` requires a current statement frontier after at least one completed execution step"
-                )));
-            }
-            let assumptions = assumptions_from_propositions(facts);
-            let pre_state = view.context.old_reference_state(frontier, state);
-            let source = lower_fixed_state_proposition(
-                &resolved_source,
-                facts,
-                context.parameter_binding(),
-                FixedStateFrame::new(pre_state, state, None, &view.execution.presentation.recorded_snapshots),
-                context.spec_definitions,
-            )
-            .map_err(|message| {
-                ClickError::new(format!(
-                    "`{claim_label}` tactic {tactic_index}: could not lower `transport` source: {message}"
-                ))
-            })?;
-            if assumptions.derive_proposition(&source).is_none() {
-                return Err(ClickError::new(format!(
-                    "`{claim_label}` tactic {tactic_index}: `transport` requires a source derivable from its ambient facts: {}",
-                    describe_missing_pure_fact(
-                        &source,
-                        facts,
-                        state.resources().facts(),
-                        context.parameter_binding(),
-                        &view.execution.core.effect_facts,
-                    )
-                )));
-            }
-            let target = lower_fixed_state_proposition(
-                &resolved_target,
-                facts,
-                context.parameter_binding(),
-                FixedStateFrame::new(pre_state, state, None, &view.execution.presentation.recorded_snapshots),
-                context.spec_definitions,
-            )
-            .map_err(|message| {
-                ClickError::new(format!(
-                    "`{claim_label}` tactic {tactic_index}: could not lower `transport` target: {message}"
-                ))
-            })?;
-            let transition_facts = super::super::cursor_execution::fact_transport_transition_facts(
-                &view.execution.core.effect_facts,
-                &source,
-            );
-            plan_explicit_fact_transport(
-                surface_source,
-                &source,
-                &target,
-                view.facts,
-                &transition_facts,
-                context.parameter_binding(),
-                view.execution.view(view.context),
-                state,
-                context.spec_definitions,
-            )
-            .map_err(|error| {
-                let mut reason = fact_transport_planning_failure(
-                    surface_source,
-                    surface_target,
-                    view.unfolded_predicates,
-                    &error,
-                    source_refusal,
-                );
-                if crate::instrumentation::deadline_exceeded() {
-                    // Lowering already produced these checked identities.
-                    // A stopped planner may print them without rechecking or
-                    // trying further proof routes after its budget expired.
-                    use crate::surface::proof_diagnostics::render;
-                    let _typed = render::TypedNotationScope::enter();
-                    let mut labels = render::SnapshotLabels::with_state(
-                        context.parameter_binding(), state,
-                    );
-                    let source = render::render_proposition_labeled(&source, &mut labels);
-                    let target = render::render_proposition_labeled(&target, &mut labels);
-                    reason.push_str(&format!(
-                        "\n  checked source (holds): {source}\n  checked target (wanted): {target}{}",
-                        labels.trace_legend(),
-                    ));
-                }
-                ClickError::new(format!("`{claim_label}` tactic {tactic_index}: {reason}"))
-            })?
-        };
-        self.apply_step(ProofStep::TransportUsing {
-            source: surface_source.clone(),
-            target: surface_target.clone(),
-            premises,
-        })
-    }
-
-    /// [`Self::apply_planned_fact_transport`] on a focused function outcome:
-    /// the same premise planner, reading the path's effects, the returned
-    /// state and the outcome's facts.
-    fn apply_planned_outcome_fact_transport(
-        &self,
-        surface_source: &ClickProposition,
-        surface_target: &ClickProposition,
-        tactic_index: usize,
-        source_refusal: Option<&ClickError>,
-    ) -> Result<Self, ClickError> {
-        let ProofContext::Execution(context) = self.context.as_ref() else {
-            return Err(self.step_error("`transport` requires an execution proof"));
-        };
-        let claim_label = context.claim_label;
-        let (Some(data), Some(execution)) = (self.focused_outcome_data(), self.execution()) else {
-            return Err(self.step_error("`transport` lost its focused function outcome"));
-        };
-        let source = self.lower_surface_proposition_direct(surface_source, "`transport` source")?;
-        if self
-            .facts()
-            .assumptions()
-            .derive_proposition(&source)
-            .is_none()
-        {
-            let facts = self.facts().to_vec();
-            return Err(ClickError::new(format!(
-                "`{claim_label}` tactic {tactic_index}: `transport` requires a source derivable from its ambient facts: {}",
-                describe_missing_pure_fact(
-                    &source,
-                    &facts,
-                    data.core.state.resources().facts(),
-                    context.parameter_binding(),
-                    &*data.core.effect_facts,
-                )
-            )));
-        }
-        let target = self.lower_surface_proposition_direct(surface_target, "`transport` target")?;
-        let transition_facts = super::super::cursor_execution::fact_transport_transition_facts(
-            &*data.core.effect_facts,
-            &source,
-        );
-        let view = ExecutionView::new(
-            &execution.core.frontier,
-            &data.core.effect_facts,
-            &data.recorded_snapshots,
-            &data.surface_propositions,
-            context.constants.function_entry_state.as_ref(),
-        );
-        let premises = plan_explicit_fact_transport(
-            surface_source,
-            &source,
-            &target,
-            self.facts(),
-            &transition_facts,
-            context.parameter_binding(),
-            view,
-            &data.core.state,
-            context.spec_definitions,
-        )
-        .map_err(|error| {
-            let reason = fact_transport_planning_failure(
-                surface_source,
-                surface_target,
-                &execution.core.unfolded_predicates,
-                &error,
-                source_refusal,
-            );
-            ClickError::new(format!("`{claim_label}` tactic {tactic_index}: {reason}"))
-        })?;
-        self.apply_step(ProofStep::TransportUsing {
-            source: surface_source.clone(),
-            target: surface_target.clone(),
-            premises,
-        })
-    }
-
     /// Records where the checked `close_invariants` tactic sat, so the
     /// kernel re-derivation its caller performs at the bundle check can be
     /// timed against that tactic's identity. Cursor metadata only.
@@ -3201,28 +2065,64 @@ impl<'a> Proof<'a> {
         Ok(proof.with_kernel_state(state))
     }
 
-    /// Records a region-level `simp` for the loop-invariant bundle. The
+    /// Records a region-level `close()` for the loop-invariant bundle. The
     /// tactic's semantic content is the bundle closer certified at the
     /// typed boundary, so only its identity is recorded here — cursor
     /// metadata for expansion capture and timing attribution, never a
     /// semantic transition.
-    pub(in crate::surface::proof) fn defer_region_simp(
+    pub(in crate::surface::proof) fn defer_region_solve(
         &self,
         tactic_index: usize,
         source_index: usize,
     ) -> Result<Self, ClickError> {
-        self.require_execution_frontier("`simp`")?;
+        self.require_execution_frontier("`close()`")?;
         let execution = self
             .execution()
             .ok_or_else(|| self.step_error("execution-frontier proof lost its semantic state"))?;
         if execution.core.frontier.region != ExecutionRegionKind::LoopBody {
-            return Err(self.step_error("a region `simp` is only available in a loop-region proof"));
+            return Err(
+                self.step_error("a region `close()` is only available in a loop-region proof")
+            );
         }
         let (proof, ()) = self.clone().edit_execution_presentation(|presentation| {
-            presentation.region_simp = Some((tactic_index, source_index));
+            presentation.region_solve = Some((tactic_index, source_index));
         })?;
         let state = proof.state.with_fact_deltas(Vec::new(), Vec::new());
         Ok(proof.with_kernel_state(state))
+    }
+
+    pub(in crate::surface::proof) fn reserve_maintenance_guard_identities(
+        &self,
+        leaves: &[Self],
+    ) -> Result<Self, ClickError> {
+        let mut execution = self.execution().cloned().ok_or_else(|| {
+            self.step_error("the continuing loop guard lost its checked frontier")
+        })?;
+        let mut next_variable = execution.core.kernel_variable_mark();
+        for leaf in leaves {
+            let leaf = leaf.execution().ok_or_else(|| {
+                self.step_error("the finishing loop guard lost its checked frontier")
+            })?;
+            next_variable = next_variable.max(leaf.core.kernel_variable_mark());
+            execution.core.next_opaque_call = execution
+                .core
+                .next_opaque_call
+                .max(leaf.core.next_opaque_call);
+        }
+        execution
+            .core
+            .advance_kernel_variable_mark(next_variable)
+            .map_err(|message| self.step_error(message))?;
+        let state = self
+            .state
+            .publish_checked_frontier_transition(
+                self.facts().clone(),
+                execution,
+                Vec::new(),
+                Vec::new(),
+            )
+            .map_err(|error| self.execution_update_error("`otherwise`", error))?;
+        Ok(self.with_kernel_state(state))
     }
 
     /// Applies a frontier-local `loop` tactic as one checked operation on
@@ -3234,10 +2134,66 @@ impl<'a> Proof<'a> {
     /// checked form recorded them.
     pub(in crate::surface::proof) fn apply_frontier_local_loop(
         &self,
+        expansion_capture: Option<&mut ExpansionCapture>,
+        loop_clause: &StructuralClause,
+        tactic_index: usize,
+        source_index: usize,
+    ) -> Result<Self, ClickError> {
+        self.apply_frontier_local_loop_routing(
+            expansion_capture,
+            loop_clause,
+            tactic_index,
+            source_index,
+            None,
+            None,
+        )
+    }
+
+    pub(in crate::surface::proof) fn apply_frontier_local_loop_in_branch(
+        &self,
+        expansion_capture: Option<&mut ExpansionCapture>,
+        loop_clause: &StructuralClause,
+        tactic_index: usize,
+        source_index: usize,
+        branch: &ExecutionSplit<'a>,
+    ) -> Result<Self, ClickError> {
+        self.apply_frontier_local_loop_routing(
+            expansion_capture,
+            loop_clause,
+            tactic_index,
+            source_index,
+            None,
+            Some(branch),
+        )
+    }
+
+    pub(in crate::surface::proof) fn apply_maintenance_loop(
+        &self,
+        expansion_capture: Option<&mut ExpansionCapture>,
+        loop_clause: &StructuralClause,
+        tactic_index: usize,
+        source_index: usize,
+    ) -> Result<(Self, Option<MaintenanceLoopGuard<'a>>), ClickError> {
+        let mut guard = None;
+        let next = self.apply_frontier_local_loop_routing(
+            expansion_capture,
+            loop_clause,
+            tactic_index,
+            source_index,
+            Some(&mut guard),
+            None,
+        )?;
+        Ok((next, guard))
+    }
+
+    fn apply_frontier_local_loop_routing(
+        &self,
         mut expansion_capture: Option<&mut ExpansionCapture>,
         loop_clause: &StructuralClause,
         tactic_index: usize,
         source_index: usize,
+        maintenance: Option<&mut Option<MaintenanceLoopGuard<'a>>>,
+        enclosing_branch: Option<&ExecutionSplit<'a>>,
     ) -> Result<Self, ClickError> {
         let ProofContext::Execution(context) = self.context.as_ref() else {
             return Err(self.step_error("`loop` requires an execution-frontier proof"));
@@ -3254,21 +2210,8 @@ impl<'a> Proof<'a> {
             .execution()
             .cloned()
             .ok_or_else(|| self.step_error("execution-frontier proof lost its semantic state"))?;
-        // The loop's executions copy these facts and transport them; the
-        // proof keeps their transport context from here on, so a later loop
-        // extends it by the facts added since instead of rebuilding it.
-        let source_facts = self.facts().with_direct_transport_assumptions();
-        let mut facts = execution
-            .presentation
-            .loop_fact_list
-            .as_ref()
-            .and_then(|base| PureFactList::extended_to_proof_facts(base, &source_facts))
-            .unwrap_or_else(|| PureFactList::from_proof_facts(&source_facts));
-        // The next loop extends this copy; the indexes it builds here are
-        // the ones every copy of it shares.
-        facts.prepare_indexes();
-        execution.presentation.loop_fact_list = Some(facts.clone());
-        let base_facts = facts.len();
+        let source_facts = self.facts().clone();
+        let mut facts = PureFactList::from_store(&source_facts);
         let capture_this_tactic = begin_tactic_expansion_capture(
             expansion_capture.as_deref_mut(),
             source_index,
@@ -3276,7 +2219,7 @@ impl<'a> Proof<'a> {
             context.constants.proof_site.as_ref(),
         );
         let _timing = TacticTiming::new(
-            context.claim_label,
+            context.claim_label.as_str(),
             tactic_index,
             source_index,
             &ProofTactic::Loop(loop_clause.clone()),
@@ -3286,12 +2229,18 @@ impl<'a> Proof<'a> {
         // this frontier; the re-annotation resolves that scope's locals
         // before lowering them, as a `have` goal at this point would.
         let proof_locals = self.proof_local_values();
+        let resolved_exit_interface = loop_clause
+            .ensuring
+            .as_deref()
+            .map(|assertions| self.resolve_interface_assertions(assertions, context))
+            .transpose()?;
         let trace_lineage = self.trace_lineage(context.claim_label);
-        let expanded_loop =
+        let (mut expanded_loop, mut added, guard) =
             crate::surface::proof_trace::with_loop_parent_lineage(trace_lineage, || {
                 execute_frontier_local_loop(
                     expansion_capture.as_deref_mut(),
                     loop_clause,
+                    resolved_exit_interface.as_deref(),
                     &proof_locals,
                     self.facts(),
                     &mut execution,
@@ -3299,8 +2248,182 @@ impl<'a> Proof<'a> {
                     &mut facts,
                     source_index,
                 )
-            })?;
-        if capture_this_tactic {
+            })
+            // The loop's phases and transitions are certified inside this
+            // operation. A refusal there keeps this proof's checked path
+            // and state, so its report has a trace like any other step's.
+            .map_err(|error| self.attach_step_diagnostic(error))?;
+        let mut maintenance_arm = None;
+        if let Some(guard) = guard {
+            let source = crate::surface::proof::execution_planning::FrontierLoopProofSource::new(
+                loop_clause,
+                context.constants.proof_site.clone(),
+                context.claim_label,
+                tactic_index,
+                source_index,
+            );
+            let otherwise = loop_clause
+                .otherwise_proof()
+                .and_then(SourceProof::tactics)
+                .ok_or_else(|| self.step_error("a finishing loop guard lost its source body"))?;
+            let (prefix, Some(suffix)) =
+                crate::surface::verification::split_loop_otherwise(otherwise)
+            else {
+                return Err(self.step_error("a finishing loop guard lost `finish()`"));
+            };
+            let finish = source.otherwise_source_index.expect("otherwise source")
+                + source_tactic_count(prefix);
+            let loop_index = match expanded_loop.region() {
+                CodeRegion::Loop(index) => *index,
+                _ => unreachable!("a checked loop has an index"),
+            };
+
+            let only = matches!(guard, FinishingLoopGuard::OnlyContinuation);
+            let (mut guard_execution, guard_added) = match guard {
+                FinishingLoopGuard::OnlyContinuation => (execution.clone(), added.clone()),
+                FinishingLoopGuard::Separate(private) => {
+                    (private.execution, private.introduced_facts)
+                }
+            };
+            let guard_core = guard_execution.core.clone();
+            guard_execution.presentation.post_execution_tactics = Default::default();
+            let mut guard_facts = source_facts.clone();
+            for fact in &guard_added {
+                guard_facts = guard_facts.with_kernel_checked_fact(fact.clone());
+            }
+            let root = self.with_kernel_state(
+                self.state
+                    .publish_checked_frontier_transition(
+                        guard_facts,
+                        guard_execution,
+                        guard_added,
+                        Vec::new(),
+                    )
+                    .map_err(|error| self.execution_update_error("`otherwise`", error))?,
+            );
+            if maintenance.is_some() {
+                maintenance_arm = Some((root, suffix, finish + 1, loop_index, !only));
+            } else {
+                let root = if let Some(branch) = enclosing_branch
+                    && root.execution().is_some_and(|execution| {
+                        execution.core.frontier.region == ExecutionRegionKind::BranchArm
+                    }) {
+                    root.at_source_tactic(finish)
+                        .finish_source_branch_arm(branch)?
+                } else {
+                    root
+                };
+                let finished = advance_finishing_loop_guard(
+                    root.clone(),
+                    suffix,
+                    finish + 1,
+                    expansion_capture.as_deref_mut(),
+                    context.constants.proof_site.as_ref(),
+                )?;
+                let mut tactics = expanded_loop
+                    .otherwise_proof()
+                    .and_then(SourceProof::tactics)
+                    .unwrap_or_default()
+                    .to_vec();
+                tactics.push(ProofTactic::Finish);
+                let body = finished.certificate_since(&root.checkpoint())?;
+                tactics.extend(body.to_proof_tactics());
+                expanded_loop.otherwise_proof = Some(SourceProof::Script(tactics));
+                let finished_execution = finished.execution().expect("checked finishing arm");
+                let outcomes = finished_execution
+                    .core
+                    .frontier
+                    .execution()
+                    .expect("function exit");
+                let direct = finished.finalization_view()?;
+                let retained = |path_index, ordinal| {
+                    let evidence = finished_execution.evidence_for_outcome(path_index);
+                    let facts = evidence
+                        .checked_leaf_facts
+                        .as_ref()
+                        .map_or_else(|| finished.facts().clone(), |cache| cache.1.clone());
+                    let branch_path = direct.surface_step_branch_path(path_index, body.steps());
+                    let mut owners = PersistentSequence::default();
+                    owners.push((loop_index, source_index));
+                    Arc::new(LoopReturnProof {
+                        source_occurrence: Some(source_index),
+                        otherwise: Some(Arc::new(FinishingLoopOutcome {
+                            evidence,
+                            facts,
+                            ordinal,
+                            branch_path,
+                        })),
+                        loop_index,
+                        owners,
+                        case_path: Vec::new(),
+                        tactics: finished_execution
+                            .presentation
+                            .post_execution_tactics
+                            .clone(),
+                        capture: finished_execution
+                            .presentation
+                            .expansion
+                            .deferred_tactic_capture
+                            .clone(),
+                        batch_captures: finished_execution
+                            .presentation
+                            .expansion
+                            .batch_deferred_captures
+                            .clone(),
+                    })
+                };
+                if only {
+                    execution = finished_execution.clone();
+                    execution.presentation.finished_by_loop_guard = true;
+                    let evidence = (0..outcomes.path_count())
+                        .map(|index| {
+                            let mut path = finished_execution.evidence_for_outcome(index);
+                            if path.loop_return.is_none() {
+                                path.loop_return = Some(retained(index, index));
+                            }
+                            path
+                        })
+                        .collect::<Vec<_>>();
+                    execution.presentation.outcome_evidence = evidence.into();
+                    added = finished
+                        .facts()
+                        .introduced_since(&source_facts)
+                        .ok_or_else(|| {
+                            self.step_error("finished loop guard lost its entry fact context")
+                        })?;
+                } else {
+                    let mut proofs = execution
+                        .presentation
+                        .loop_return_proofs
+                        .get(&loop_index)
+                        .expect("loop return record")
+                        .clone();
+                    for index in 0..outcomes.path_count() {
+                        let returned = retained(index, proofs.paths.len());
+                        let guard = returned.otherwise.as_ref().expect("checked guard outcome");
+                        execution
+                            .core
+                            .retain_finished_loop_guard(
+                                &guard_core,
+                                &finished_execution.core,
+                                index,
+                                guard.facts.clone(),
+                                loop_index,
+                                guard.ordinal,
+                            )
+                            .map_err(|refusal| {
+                                self.step_error(format!("`otherwise`: {refusal:?}"))
+                            })?;
+                        Arc::make_mut(&mut proofs.paths).push(returned);
+                    }
+                    execution
+                        .presentation
+                        .loop_return_proofs
+                        .insert(loop_index, proofs);
+                }
+            }
+        }
+        if capture_this_tactic && maintenance_arm.is_none() {
             // The tactic's expansion is the expanded loop itself.
             let expansion = ProofCertificateBuilder {
                 steps: ProofCertificate::from_proof_tactics(std::slice::from_ref(
@@ -3313,13 +2436,15 @@ impl<'a> Proof<'a> {
             };
             finish_tactic_expansion_capture(expansion_capture, &expansion, false);
         }
-        debug_assert!(facts.len() >= base_facts);
-        let added = facts.facts_after(base_facts);
         let mut proof_facts = source_facts;
         for fact in &added {
             proof_facts = proof_facts.with_kernel_checked_fact(fact.clone());
         }
-        // Retain the expanded loop clause as checked provenance so
+        // Later loops' facts load from states derived from this loop's exit
+        // state. Reserving it once here lets each of them reserve only what
+        // differs, instead of walking back through every earlier loop.
+        proof_facts = proof_facts.with_reserved_state_memory(&execution.core.state);
+        // Retain the expanded loop clause as checked evidence so
         // whole-claim expansion serializes it without consulting the
         // transitional builder record.
         let loop_step = ProofCertificate::from_proof_tactics(std::slice::from_ref(
@@ -3349,6 +2474,46 @@ impl<'a> Proof<'a> {
                 split_branches: Vec::new(),
             }),
         };
+        let loop_source_index = source_index;
+        let next = if let Some((mut guard, suffix, source_index, loop_index, continues)) =
+            maintenance_arm
+        {
+            let guard_case = |value| CaseAssumption {
+                loop_guard: Some(loop_index),
+                disjunction_arm: None,
+                tactic_index: loop_source_index,
+                condition: SyntaxProposition::Comparison {
+                    left: SyntaxTerm::IntegerLiteral("0".to_string()),
+                    operator: ComparisonOperator::Equal,
+                    right: SyntaxTerm::IntegerLiteral("0".to_string()),
+                },
+                value,
+                fact: None,
+                match_arm: None,
+            };
+            // Both cursors checked the same loop occurrence. Its phase
+            // certificate is shared; only the suffix follows a destination.
+            guard.node = next.node.clone();
+            let (guard, ()) = guard.edit_execution_presentation(|presentation| {
+                presentation.case_assumptions.push(guard_case(true));
+            })?;
+            *maintenance.expect("maintenance accepted a guard arm") = Some(MaintenanceLoopGuard {
+                proof: guard,
+                suffix: suffix.to_vec(),
+                source_index,
+                continues,
+            });
+            if continues {
+                next.edit_execution_presentation(|presentation| {
+                    presentation.case_assumptions.push(guard_case(false));
+                })?
+                .0
+            } else {
+                next
+            }
+        } else {
+            next
+        };
         if crate::surface::proof_trace::enabled_for(self.claim_label()) {
             // The loop's exported delta is the evidence available to its
             // continuation, including the exit disjunction. Do not truncate
@@ -3356,6 +2521,7 @@ impl<'a> Proof<'a> {
             self.record_checked_trace_step(
                 &next,
                 "loop",
+                None,
                 None,
                 usize::MAX,
                 read_checkpoint.as_ref(),
@@ -3378,12 +2544,14 @@ fn retained_have_body(certificate: &ProofCertificate) -> Result<ProofCertificate
         .ok_or_else(|| ClickError::new("a step obligation proof retained no `have`"))
 }
 
-/// Requirements up to alpha-equivalence, in the order first met.
+/// Requirements up to the comparison used by written obligation proofs, in
+/// the order first met. In particular, different closed true comparisons
+/// must not produce entries that replay matches to the same obligation.
 fn distinct_requirements(recorded: Vec<UnresolvedRequirement>) -> Vec<UnresolvedRequirement> {
     let mut distinct: Vec<UnresolvedRequirement> = Vec::new();
     for requirement in recorded {
         if !distinct.iter().any(|seen| {
-            crate::kernel::proof::propositions_are_alpha_equal(
+            super::super::smart_closures::propositions_match_after_canonical_loads(
                 &seen.proposition,
                 &requirement.proposition,
             )
@@ -3394,28 +2562,58 @@ fn distinct_requirements(recorded: Vec<UnresolvedRequirement>) -> Vec<Unresolved
     distinct
 }
 
+#[test]
+fn requirement_deduplication_uses_replay_truth_and_polarity() {
+    let requirement = |left: u32, right: u32| UnresolvedRequirement {
+        proposition: Proposition::condition_is(
+            crate::surface::tests::raw_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::LessEqual,
+                &left.into(),
+                &right.into(),
+            ),
+            true,
+        ),
+        context: None,
+        introductions: Default::default(),
+        call_site: None,
+        assertion_condition: None,
+        theorem_source: None,
+        statement_safety: false,
+        surface: None,
+    };
+    let first = requirement(0, 0);
+    let false_bound = requirement(2, 1);
+    let distinct =
+        distinct_requirements(vec![first.clone(), requirement(0, 1), false_bound.clone()]);
+    assert_eq!(distinct, vec![first, false_bound]);
+}
+
 thread_local! {
-    static IMPLICIT_AUTO_DISABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static IMPLICIT_SOLVE_DISABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-pub(super) fn implicit_auto_disabled() -> bool {
-    IMPLICIT_AUTO_DISABLED.with(std::cell::Cell::get)
+pub(in crate::surface::proof) fn implicit_solve_disabled() -> bool {
+    IMPLICIT_SOLVE_DISABLED.with(std::cell::Cell::get)
+        || super::super::implicit_solve_scope::selected_claim_is_strict()
 }
 
-/// Runs `operation` with the implicit `auto` off: a step gets only its fast
+/// Runs `operation` with the implicit closer off: a step gets only its fast
 /// path and its written obligation proofs, with no search, so an obligation
-/// nothing written proves is refused with its structured requirement. This
-/// is how an expanded proof is checked cold:
-/// `click expand --claim` and `click audit`'s whole-claim expansion check their
-/// output this way.
-pub fn without_implicit_auto<R>(operation: impl FnOnce() -> R) -> R {
+/// nothing written proves is refused with its structured requirement.
+/// The implicit tail is off with it: a script that leaves C to run, or a
+/// goal open, at its end is refused instead of finished by search. This is
+/// unconditional across all proof units. Audit uses
+/// [`crate::surface::without_implicit_solve_for_claim`] when untouched proof
+/// units are also visited during targeted verification.
+pub fn without_implicit_solve<R>(operation: impl FnOnce() -> R) -> R {
     struct Restore(bool);
     impl Drop for Restore {
         fn drop(&mut self) {
-            IMPLICIT_AUTO_DISABLED.with(|disabled| disabled.set(self.0));
+            IMPLICIT_SOLVE_DISABLED.with(|disabled| disabled.set(self.0));
         }
     }
-    let _restore = Restore(IMPLICIT_AUTO_DISABLED.with(|disabled| disabled.replace(true)));
+    let _restore = Restore(IMPLICIT_SOLVE_DISABLED.with(|disabled| disabled.replace(true)));
     operation()
 }
 
@@ -3423,12 +2621,84 @@ pub fn without_implicit_auto<R>(operation: impl FnOnce() -> R) -> R {
 /// name and argument expressions.
 struct FrontierCall {
     callee: String,
-    arguments: Vec<CExpression>,
+    dispatch: crate::kernel::CallDispatch,
+    reference_binding: Option<Arc<crate::kernel::ReferenceBindingOperation>>,
+    arguments: Vec<ProgramExpression>,
 }
 
-#[cfg(test)]
-mod scaling_tests {
-    include!(
-        "../../../scaling_tests/surface/proof/proof_object/execution_statements/loop_arithmetic_selection_tests.rs"
-    );
+/// The descent member of a ranked loop as its `decreases` clause writes it:
+/// `m < at(<iteration entry>, m)` for one component, and for a tuple the
+/// right-nested disjunction over pivots the kernel builds, each pivot strictly
+/// smaller with every earlier component tied, `m == at(<iteration entry>, m)`.
+/// The member reads its `pre` values at the iteration entry, as an `ensures`
+/// reads them through `old`, so it is spelled the way its author would write
+/// it, not reconstructed from the lowered goal.
+fn ranking_descent_surface(bundle: &InvariantBodyContext) -> Option<SyntaxProposition> {
+    let selector = bundle.iteration_entry_selector.as_ref()?;
+    let components = &bundle.ranking_surfaces;
+    if components.is_empty() || components.len() != bundle.ranking_measures.len() {
+        return None;
+    }
+    let compare =
+        |component: &SyntaxTerm, operator: ComparisonOperator| SyntaxProposition::Comparison {
+            left: component.clone(),
+            operator,
+            right: SyntaxTerm::At {
+                selector: selector.clone(),
+                expression: Box::new(component.clone()),
+            },
+        };
+    let arm = |pivot: usize| {
+        (0..pivot).rev().fold(
+            compare(&components[pivot], ComparisonOperator::LessThan),
+            |rest, index| {
+                SyntaxProposition::And(
+                    Box::new(compare(&components[index], ComparisonOperator::Equal)),
+                    Box::new(rest),
+                )
+            },
+        )
+    };
+    (0..components.len()).rev().fold(None, |rest, pivot| {
+        Some(match rest {
+            None => arm(pivot),
+            Some(rest) => SyntaxProposition::Or(Box::new(arm(pivot)), Box::new(rest)),
+        })
+    })
+}
+
+thread_local! {
+    /// Set while one invariant bundle member is proved in its own `have`, so
+    /// that proof closes the member itself rather than wrapping it again.
+    static IN_BUNDLE_MEMBER_HAVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[path = "../driver/obligations.rs"]
+mod driver;
+
+/// Where the statement at the frontier leaves the result a `step` binds.
+enum FrontierResult {
+    /// The local it assigns.
+    Local(crate::kernel::BindingName),
+    /// The typed result the step retained.
+    Retained(u32),
+}
+
+/// `state` with each instance a call map names recorded under the caller's
+/// name for it, unless a binder named it first: the names a refusal about
+/// those instances spells.
+fn with_call_map_source_names<'b>(
+    mut state: crate::kernel::ExecutionState,
+    entries: impl Iterator<Item = &'b crate::surface::CallBinderBinding>,
+) -> crate::kernel::ExecutionState {
+    for binding in entries {
+        crate::instrumentation::record_deterministic_work(1);
+        if let Some(identity) = binding
+            .resolve_identity(&state)
+            .and_then(|binder| binder.instance())
+        {
+            state = state.with_instance_source_name(identity, binding.instance());
+        }
+    }
+    state
 }

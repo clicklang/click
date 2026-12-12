@@ -2,10 +2,10 @@
 
 ```click
 theorem bad(a: Integer) {
-    ensures 0 * truncating_quotient(a, 0) == 0 by simp();
+    ensures 0 * truncating_quotient(a, 0) == 0 by close();
 }
 ```
 
 ```expect
-fail: 0 != 0
+fail: not established: `false`
 ```

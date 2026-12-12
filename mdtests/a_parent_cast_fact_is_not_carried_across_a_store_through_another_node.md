@@ -3,11 +3,11 @@
 `rb_parent(g)` recovers the parent from `g`'s parent-color word with an
 integer-to-pointer cast. The cast result is named by the read of
 `g->__rb_parent_color` it came from, and `node_at`'s fact
-`((struct rb_node*)(p->__rb_parent_color & ~3)) == parent` relates that read,
+`((p->__rb_parent_color & ~3) as (struct rb_node *)) == parent` relates that read,
 at the state where `n` was unfolded, to `parent`. Here `gp == xid`, so the
 parent is `up_at`'s frame node, whose cells the function holds.
 
-The store through `o` happens before the cast. A read is named by its snapshot
+The store through `o` happens before the cast. A read is named by its state
 and address without facts, so the cast's read after the store is a different
 read from the one the unfolded fact names. Relating them would be frame
 reasoning over the store, which term comparison does not do
@@ -74,7 +74,7 @@ resource node_at(p: struct rb_node*) {
             fact p == identity;
             fact aligned(parent, 8);
             fact p->__rb_parent_color == address(parent) + (p->__rb_parent_color & 1);
-            fact ((struct rb_node*)(p->__rb_parent_color & ~3)) == parent;
+            fact ((p->__rb_parent_color & ~3) as (struct rb_node *)) == parent;
         },
     }
 }
@@ -105,19 +105,19 @@ struct rb_node* peek(struct rb_node* g, struct rb_node* o) {
             match u.model {
                 Up::Frame(xid, xc) => {
                     have node_parent(Node::Inner(gid, gp)) == gp by {
-                        unfold(node_parent(Node::Inner(gid, gp)));
-                        normalize();
+                        reveal(node_parent(Node::Inner(gid, gp)));
+                        close();
                     }
                     have up_identity(Up::Frame(xid, xc)) == xid by {
-                        unfold(up_identity(Up::Frame(xid, xc)));
-                        normalize();
+                        reveal(up_identity(Up::Frame(xid, xc)));
+                        close();
                     }
                     have gp == xid by {
-                        rewrite(gp == node_parent(Node::Inner(gid, gp)));
-                        rewrite(Node::Inner(gid, gp) == n.model);
-                        rewrite(xid == up_identity(Up::Frame(xid, xc)));
-                        rewrite(Up::Frame(xid, xc) == u.model);
-                        assumption();
+                        rewrite(gp, node_parent(Node::Inner(gid, gp)));
+                        rewrite(Node::Inner(gid, gp), n.model);
+                        rewrite(xid, up_identity(Up::Frame(xid, xc)));
+                        rewrite(Up::Frame(xid, xc), u.model);
+                        close();
                     }
                     unfold(n);
                     unfold(u);
@@ -125,7 +125,8 @@ struct rb_node* peek(struct rb_node* g, struct rb_node* o) {
                     step();
                     step();
                     step();
-                    simp();
+                    step();
+                    close();
                 },
             }
         },

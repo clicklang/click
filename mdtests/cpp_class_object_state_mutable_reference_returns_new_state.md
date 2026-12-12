@@ -34,18 +34,18 @@ class Square : Shape {
     function size(this) -> int32 { this->side }
 }
 void Square::set(int half) {
-} by { execute(); simp(); }
+}
 void reset(Shape& shape, int half) {
     requires 0 <= half and half <= 50;
     ensures size(shape) == half + half;
-} by { execute(); simp(); }
+}
 int caller(Square& square, int half) {
     owns square;
     requires 0 <= half and half <= 50;
     ensures result == old(square.side);
-} by { execute(); simp(); }
+}
 ```
 
 ```expect
-fail: caller.ensures_0
+fail: cpp_class_object_state_mutable_reference_returns_new_state.md:46:1 (in caller)
 ```

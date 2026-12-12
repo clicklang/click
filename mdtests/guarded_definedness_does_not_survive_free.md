@@ -21,17 +21,10 @@ void dispose(int32 *data, int32 n) {
 } by {
     unfold(cell(data, n));
     step();
-    transport(
-        forall (k: int32) { 0 <= k and k < n implies defined(old(data[k])) },
-        forall (k: int32) { 0 <= k and k < n implies defined(data[k]) }
-    ) using {
-        forall (k: int32) { 0 <= k and k < n implies defined(old(data[k])) };
-    };
-    execute();
-    simp();
+    have forall (k: int32) { 0 <= k and k < n implies defined(data[k]) } by { close(); }
 }
 ```
 
 ```expect
-fail: quantified frame: a leaf was not carried
+fail: `close()` failed
 ```

@@ -1,8 +1,12 @@
 # Smart step carries prior call facts through a later opaque call
 
 A smart modular `step()` names statement-entry facts in its simple
-certificate. This lets a fact produced by one opaque call survive a later call
-whose disjoint footprint changes the memory snapshot.
+certificate, so the facts produced by one opaque call stay available after a
+later call. The later call's footprint is `*right`, which the caller keeps
+separate from `left->value`. The proof preserves that cell across the call
+explicitly: it restricts the separation to the call's published footprint
+and applies `preserve(...)`. The first call's ensures then carries the
+unchanged cell to the postcondition.
 
 ```c filename=initialize_box.c
 struct box {
@@ -33,6 +37,7 @@ resource box(owner: struct box*) {
     owns owner->value;
 }
 
+import click::separation;
 verifying "initialize_box.c";
 verifying "initialize_two_boxes.c";
 
@@ -41,10 +46,6 @@ int32 initialize_box(struct box* owner, int32 value) {
     produces box(owner);
     ensures result == value;
     ensures owner->value == value;
-} by {
-    execute();
-    fold(box(owner));
-    simp();
 }
 
 int32 initialize_two_boxes(struct box* left, struct box* right, int32 value) {
@@ -57,10 +58,16 @@ int32 initialize_two_boxes(struct box* left, struct box* right, int32 value) {
     ensures right->value == value;
     ensures result == value;
 } by {
-    execute_until(statement(2));
+    step_until(region(2).entry);
     step();
-    execute();
-    simp();
+    step();
+    have separate(memory(*right), memory(left->value)) by { close(); }
+    have contains(memory(*right), statement(2).call(initialize_box, 0).footprint) by { close(); }
+    apply(separation::contains_refl(memory(left->value)));
+    apply(separation::separate_restrict(memory(*right), memory(left->value), statement(2).call(initialize_box, 0).footprint, memory(left->value)));
+    have left->value == at(statement(2).call(initialize_box, 0).entry, left->value) by {
+        preserve(memory(left->value), statement(2).call(initialize_box, 0));
+    }
 }
 ```
 

@@ -1,4 +1,4 @@
-# An alias of a complete entry pointer read retains its scalar extent
+# An alias of a complete entry pointer read retains its scalar bounds
 
 ```c filename=probe.c
 struct Pair { int32 first; int32 second; };
@@ -16,7 +16,7 @@ int32 probe(struct Holder* first, struct Holder* alias, struct Pair* pair) {
     views first->link;
     views pair->first;
     views pair->second;
-} by { execute(); simp(); }
+}
 ```
 
 ```expect

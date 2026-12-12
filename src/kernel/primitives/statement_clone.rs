@@ -1,8 +1,8 @@
 //! Clone statement trees without recursing through nested branch bodies.
 
-use super::{CStatement, CSwitchCase};
+use super::{ProgramStatement, SwitchCase};
 
-impl Clone for CStatement {
+impl Clone for ProgramStatement {
     fn clone(&self) -> Self {
         let mut result = Self::Skip;
         let mut pending = vec![(self, &mut result)];
@@ -25,8 +25,7 @@ impl Clone for CStatement {
                     pending.push((else_branch, else_target));
                     pending.push((then_branch, then_target));
                 }
-                (Self::ForStep { step, .. }, Self::ForStep { step: target, .. })
-                | (Self::While { body: step, .. }, Self::While { body: target, .. }) => {
+                (Self::Loop { body: step, .. }, Self::Loop { body: target, .. }) => {
                     pending.push((step, target));
                 }
                 (
@@ -42,6 +41,16 @@ impl Clone for CStatement {
                     pending.push((handler, handler_target));
                     pending.push((try_body, try_target));
                 }
+                (
+                    Self::UnwindCleanup { body, cleanup },
+                    Self::UnwindCleanup {
+                        body: body_target,
+                        cleanup: cleanup_target,
+                    },
+                ) => {
+                    pending.push((cleanup, cleanup_target));
+                    pending.push((body, body_target));
+                }
                 (Self::Switch { cases, .. }, Self::Switch { cases: targets, .. }) => {
                     for (case, target) in cases.iter().zip(targets) {
                         pending.push((&case.body, &mut target.body));
@@ -54,29 +63,29 @@ impl Clone for CStatement {
     }
 }
 
-impl CStatement {
+impl ProgramStatement {
     // Sequence roots are persistent. Only the directly boxed children need
     // placeholders for the visitor; all other fields retain ordinary clone
-    // semantics, including source provenance, loop contracts and call data.
+    // semantics, including source origin, loop contracts and call data.
     fn clone_shell(&self) -> Self {
         match self {
             Self::Skip => Self::Skip,
+            Self::BuiltinConstantP { step } => Self::BuiltinConstantP { step: *step },
+            Self::ThrowOpaque(payload) => Self::ThrowOpaque(*payload),
             Self::Break => Self::Break,
             Self::Continue => Self::Continue,
-            Self::Goto { target } => Self::Goto { target: *target },
-            Self::ForStep {
-                step: _,
+            Self::Goto {
+                target,
                 exited_locals,
-                continue_after,
-            } => Self::ForStep {
-                step: Box::new(Self::Skip),
+            } => Self::Goto {
+                target: *target,
                 exited_locals: exited_locals.clone(),
-                continue_after: *continue_after,
             },
+
             Self::Declare {
                 initializer,
                 name,
-                c_type,
+                program_type,
                 volatile,
                 pointee_volatile,
                 constant,
@@ -86,7 +95,7 @@ impl CStatement {
             } => Self::Declare {
                 initializer: initializer.clone(),
                 name: name.clone(),
-                c_type: *c_type,
+                program_type: *program_type,
                 volatile: *volatile,
                 pointee_volatile: *pointee_volatile,
                 constant: *constant,
@@ -133,16 +142,18 @@ impl CStatement {
                 name,
                 expression,
                 source,
+                prior_result,
             } => Self::Assign {
                 name: name.clone(),
                 expression: expression.clone(),
                 source: source.clone(),
+                prior_result: *prior_result,
             },
-            Self::CallAssign {
+            Self::CallConstruct {
                 target,
                 function_name,
                 arguments,
-            } => Self::CallAssign {
+            } => Self::CallConstruct {
                 target: target.clone(),
                 function_name: function_name.clone(),
                 arguments: arguments.clone(),
@@ -150,9 +161,37 @@ impl CStatement {
             Self::Call {
                 function_name,
                 arguments,
+                callee,
+                dispatch,
+                reference_binding,
             } => Self::Call {
                 function_name: function_name.clone(),
                 arguments: arguments.clone(),
+                callee: callee.clone(),
+                dispatch: *dispatch,
+                reference_binding: reference_binding.clone(),
+            },
+            Self::CallResult {
+                aggregate_layout,
+                call,
+                function_name,
+                arguments,
+                result_type,
+                result_aggregate_layout,
+                result_pointee_constant,
+                dispatch,
+                callee,
+                ..
+            } => Self::CallResult {
+                aggregate_layout: aggregate_layout.clone(),
+                call: *call,
+                function_name: function_name.clone(),
+                arguments: arguments.clone(),
+                result_type: *result_type,
+                result_aggregate_layout: result_aggregate_layout.clone(),
+                result_pointee_constant: *result_pointee_constant,
+                dispatch: *dispatch,
+                callee: callee.clone(),
             },
             Self::HeapAllocate {
                 target,
@@ -174,6 +213,39 @@ impl CStatement {
                 condition: condition.clone(),
                 label: label.clone(),
             },
+            Self::CreateClosure {
+                step,
+                closure,
+                captures,
+                source,
+            } => Self::CreateClosure {
+                step: *step,
+                closure: closure.clone(),
+                captures: captures.clone(),
+                source: source.clone(),
+            },
+            Self::StepValue {
+                aggregate_layout,
+                steps,
+                expression,
+                value_type,
+                pointee_constant,
+                ..
+            } => Self::StepValue {
+                aggregate_layout: aggregate_layout.clone(),
+                steps: steps.clone(),
+                expression: expression.clone(),
+                value_type: *value_type,
+                pointee_constant: *pointee_constant,
+            },
+            Self::LoopTest {
+                aggregate_steps,
+                condition,
+                ..
+            } => Self::LoopTest {
+                aggregate_steps: aggregate_steps.clone(),
+                condition: condition.clone(),
+            },
             Self::Seq(value) => Self::Seq(value.clone()),
             Self::Return(value) => Self::Return(value.clone()),
             Self::Throw(value) => Self::Throw(value.clone()),
@@ -181,19 +253,19 @@ impl CStatement {
                 try_body: _,
                 binding,
                 handler: _,
-                cleanup_unwind,
             } => Self::TryCatchInt32 {
                 try_body: Box::new(Self::Skip),
                 binding: binding.clone(),
                 handler: Box::new(Self::Skip),
-                cleanup_unwind: *cleanup_unwind,
+            },
+            Self::UnwindCleanup { .. } => Self::UnwindCleanup {
+                body: Box::new(Self::Skip),
+                cleanup: Box::new(Self::Skip),
             },
             Self::Store { pointer, value } => Self::Store {
                 pointer: pointer.clone(),
                 value: value.clone(),
             },
-            Self::EndScalarReference(value) => Self::EndScalarReference(value.clone()),
-            Self::ScalarReferenceScope(value) => Self::ScalarReferenceScope(value.clone()),
             Self::TypedStore {
                 pointer,
                 value,
@@ -229,27 +301,27 @@ impl CStatement {
                 then_branch: Box::new(Self::Skip),
                 else_branch: Box::new(Self::Skip),
             },
-            Self::While {
-                condition,
+            Self::Loop {
+                test,
+                update,
                 invariant,
                 invariant_checks,
                 effect_checks,
                 resource_specs,
                 ranking_measures,
                 structural_measure,
-                do_while,
                 backedge_target,
                 natural_exit_target,
                 body: _,
-            } => Self::While {
-                condition: condition.clone(),
+            } => Self::Loop {
+                test: test.clone(),
+                update: update.clone(),
                 invariant: invariant.clone(),
                 invariant_checks: invariant_checks.clone(),
                 effect_checks: effect_checks.clone(),
                 resource_specs: resource_specs.clone(),
                 ranking_measures: ranking_measures.clone(),
                 structural_measure: structural_measure.clone(),
-                do_while: *do_while,
                 backedge_target: *backedge_target,
                 natural_exit_target: *natural_exit_target,
                 body: Box::new(Self::Skip),
@@ -258,13 +330,14 @@ impl CStatement {
                 expression: expression.clone(),
                 cases: cases
                     .iter()
-                    .map(|case| CSwitchCase {
+                    .map(|case| SwitchCase {
                         value: case.value,
                         body: Box::new(Self::Skip),
                     })
                     .collect(),
             },
-            Self::EndAutomaticLifetimes { names } => Self::EndAutomaticLifetimes {
+            Self::EndAutomaticLifetimes { names, steps } => Self::EndAutomaticLifetimes {
+                steps: steps.clone(),
                 names: names.clone(),
             },
         }

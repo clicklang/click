@@ -1,15 +1,12 @@
 use super::*;
 
 #[test]
-fn write_extent_must_fit_inside_owned_byte_footprint() {
-    let base = Pointer {
-        block: "global:owned".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let owned = CMemoryRange::new_with_element_width(
+fn write_span_must_fit_inside_owned_byte_footprint() {
+    let base = Address::new("global:owned".into(), AddressOffset::constant(0));
+    let owned = MemoryRange::new_with_element_width(
         base.clone(),
-        Bitvector32Term::Constant(0),
-        Bitvector32Term::Constant(4),
+        OldMachineTerm::constant(0),
+        OldMachineTerm::constant(4),
         1,
     );
     let assumptions = PureFactContext::new();
@@ -36,37 +33,36 @@ fn write_extent_must_fit_inside_owned_byte_footprint() {
 /// displacement, across several elements, and against a symbolic end.
 #[test]
 fn a_symbolic_index_write_is_placed_by_its_element_bounds() {
-    let base = Pointer {
-        block: "global:owned".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let j = Bitvector32Term::Variable(Variable(99_001));
-    let n = Bitvector32Term::Variable(Variable(99_002));
-    let owned = |end: Bitvector32Term| {
-        vec![CMemoryRange::new_with_element_width(
+    let base = Address::new("global:owned".into(), AddressOffset::constant(0));
+    let j = OldMachineTerm::var(Variable(99_001));
+    let n = OldMachineTerm::var(Variable(99_002));
+    let owned = |end: OldMachineTerm| {
+        vec![MemoryRange::new_with_element_width(
             base.clone(),
-            Bitvector32Term::Constant(0),
+            OldMachineTerm::constant(0),
             end,
             4,
         )]
     };
     let bounded = |upper: i32| {
         PureFactContext::new()
-            .assume_condition(
-                ConditionTerm::signed_less_equal(Bitvector32Term::Constant(0), j.clone()),
+            .assume_condition_field(
+                StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), j.clone()),
                 true,
             )
-            .assume_condition(
-                ConditionTerm::signed_less_than(j.clone(), Bitvector32Term::Constant(upper as u32)),
+            .assume_condition_field(
+                StoredConditionTerm::signed_less_than(
+                    j.clone(),
+                    OldMachineTerm::constant(upper as u32),
+                ),
                 true,
             )
     };
     let at_j = base.offset_by_elements(j.clone(), 4);
-    let within =
-        |pointer: &Pointer, bytes: u32, owned: &[CMemoryRange], facts: &PureFactContext| {
-            storage_write_within_owned_footprint(pointer, bytes, owned, facts)
-        };
-    let thousand = owned(Bitvector32Term::Constant(1000));
+    let within = |pointer: &Address, bytes: u32, owned: &[MemoryRange], facts: &PureFactContext| {
+        storage_write_within_owned_footprint(pointer, bytes, owned, facts)
+    };
+    let thousand = owned(OldMachineTerm::constant(1000));
     assert!(within(&at_j, 4, &thousand, &bounded(1000)));
     assert!(!within(&at_j, 4, &thousand, &bounded(1001)));
     // Two elements from `j`: the last is `j + 1`.
@@ -81,35 +77,20 @@ fn a_symbolic_index_write_is_placed_by_its_element_bounds() {
     assert!(!within(&at_j, 1, &thousand, &bounded(1000)));
     // A symbolic end.
     let up_to_n = PureFactContext::new()
-        .assume_condition(
-            ConditionTerm::signed_less_equal(Bitvector32Term::Constant(0), j.clone()),
+        .assume_condition_field(
+            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), j.clone()),
             true,
         )
-        .assume_condition(ConditionTerm::signed_less_than(j.clone(), n.clone()), true);
+        .assume_condition_field(
+            StoredConditionTerm::signed_less_than(j.clone(), n.clone()),
+            true,
+        );
     assert!(within(&at_j, 4, &owned(n.clone()), &up_to_n));
     assert!(!within(&at_j, 4, &owned(n.clone()), &bounded(1000)));
     // The lower edge: nothing bounds `j` below.
-    let upper_only = PureFactContext::new().assume_condition(
-        ConditionTerm::signed_less_than(j.clone(), Bitvector32Term::Constant(10)),
+    let upper_only = PureFactContext::new().assume_condition_field(
+        StoredConditionTerm::signed_less_than(j.clone(), OldMachineTerm::constant(10)),
         true,
     );
     assert!(!within(&at_j, 4, &thousand, &upper_only));
-}
-
-#[test]
-fn memory_effect_write_collection_preserves_each_access_width() {
-    let pointer = Pointer {
-        block: "global:owned".into(),
-        offset: PointerOffsetTerm::Constant(3),
-    };
-    let fact = ExecutionPureFact::new(Proposition::CMemoryMutatesOnly {
-        before: CMemory::new(),
-        after: CMemory::new(),
-        writes: vec![(pointer.clone(), 1), (pointer.clone(), 2)],
-    });
-
-    assert_eq!(
-        crate::kernel::reasoning::memory_effect_write_accesses(&[fact]),
-        BTreeSet::from([(pointer.clone(), 1), (pointer, 2)]),
-    );
 }

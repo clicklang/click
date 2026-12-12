@@ -1,32 +1,12 @@
 # An `int64` guarded postcondition closes from its operands' bounds
 
-This is the `int64` form of
-[`guarded_postcondition_closes_after_call.md`](guarded_postcondition_closes_after_call.md).
-`bump` promises `st.total == old(st.total) + result` over `int64`, so after
-the call the caller holds `defined(old(st.total) + got) implies st.total ==
-old(st.total) + got`. Under `result == 1` the operands are bounded
-(`old(st.total) < 100`, `got == 1`), so the sum cannot overflow.
+Arithmetic search expands to ordinary proof steps, with the selected premises
+stated explicitly in `deduce(...)`.
 
-The smart closer selects the guarded equality and proves its guard with a
-nested `simp`. For an `int64` sum that proof is the checked `int64_defined`
-rule of the `rules` arithmetic-certificate family: each operand's range is
-its width range narrowed by the constant bounds the context indexes under
-that operand, and the rule concludes definedness when the exact result range
-stays inside `int64`. Expansion renders the discharge as
-
-```text
-have defined((old(st.total) + at(statement(2).exit, got))) by {
-    arithmetic_certificate rules {
-        premise 0: old(st.total) < 100 => old(st.total) < 100;
-        premise 1: at(statement(2).exit, got) == 1 => at(statement(2).exit, got) == 1;
-        int64_defined bounds [0, 1] => defined((old(st.total) + at(statement(2).exit, got)));
-        conclusion 0;
-    }
-}
-```
-
-followed by the `extract` and `rewrite` of the consequent, and the expansion
-re-verifies (`src/surface/tests/expansion_tests.rs`). The explicit step on
+The expansion proves `defined((old(st.total) + at(region(2).exit, got)))`
+from the two operand bounds, `old(st.total) < 100` and
+`at(region(2).exit, got) == 1`, then states and rewrites the consequent; the
+expansion re-verifies (`src/surface/tests/expansion_tests.rs`). The explicit step on
 its own, a widened operand, and the refusal when the bounds do not exclude
 overflow are in [`int64_defined_from_bounds.md`](int64_defined_from_bounds.md)
 and
@@ -60,23 +40,19 @@ int64 bump(struct box* b) {
     owns st: counted(b);
     requires st.total < 100;
     ensures result == 1 or result == 2;
-    ensures st.total == old(st.total) + result;
+    ensures to_integer(st.total) == to_integer(old(st.total) + result);
 } by {
     let { total: n } = unfold(st);
     let st = fold(counted(b), { total: n + 1 });
-    execute();
-    simp();
 }
 
 int64 caller(struct box* b) {
     owns st: counted(b);
     requires st.total < 100;
-    ensures result == 1 implies st.total == old(st.total) + 1;
+    ensures result == 1 implies to_integer(st.total) == to_integer(old(st.total) + 1);
 } by {
     step();
     step(bump, { st: st });
-    execute();
-    simp();
 }
 ```
 

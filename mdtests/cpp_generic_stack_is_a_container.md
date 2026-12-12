@@ -107,15 +107,17 @@ function length<T>(xs: List<T>) -> Integer
 
 theorem length_nonnegative<T>(xs: List<T>) {
     ensures length(xs) >= 0 by {
-        induct(xs) as ih {
+        let ih = induct(xs);
+        match xs {
             List::Nil => {
-                unfold(length(List<T>::Nil));
-                simp();
+                reveal(length(List<T>::Nil));
+                close();
             }
             List::Cons(value, rest) => {
                 apply(ih(rest));
-                unfold(length(List<T>::Cons(value, rest)));
-                arithmetic() using { length(rest) >= 0; };
+                reveal(length(List<T>::Cons(value, rest)));
+                rewrite(length(List<T>::Cons(value, rest)), length(rest) + 1);
+                deduce(length(rest) >= 0);
             }
         }
     }
@@ -128,7 +130,7 @@ function first_or<T>(xs: List<T>, fallback: T) -> T {
     }
 }
 
-function is_cons<T>(xs: List<T>) -> bool {
+function is_cons<T>(xs: List<T>) -> Bool {
     match xs {
         List::Nil => false,
         List::Cons(value, rest) => true,
@@ -150,16 +152,17 @@ template<class T> void Stack<T>::push(T value) {
     ensures after.items == List::Cons(value, old(before.items));
     ensures to_integer(this->count) == length(after.items);
 } by {
-    execute();
-    let after = fold(nodes<T>(this->head), { items: List::Cons(value, old(before.items)) }, { tail: before });
-    unfold(length(List<T>::Cons(value, old(before.items))));
-    apply(uint64_add_to_integer(old(this->count), 1u64));
-    have to_integer(old(this->count) + 1u64) == length(List::Cons(value, old(before.items))) by arithmetic() using {
-        to_integer(old(this->count) + 1u64) == to_integer(old(this->count)) + to_integer(1u64);
-        to_integer(old(this->count)) == length(old(before.items));
-        length(List::Cons(value, old(before.items))) == length(old(before.items)) + 1;
-    };
-    simp();
+    step_until(function.exit);
+    let after = fold(nodes<T>(this->head), { items: List::Cons(value, old(before.items)), tail: before });
+    reveal(length(List<T>::Cons(value, old(before.items))));
+    have to_integer(old(this->count) + 1u64) == to_integer(old(this->count)) + to_integer(1u64);
+    have to_integer(old(this->count) + 1u64) == length(List::Cons(value, old(before.items))) by {
+        rewrite(to_integer(old(this->count) + 1u64), to_integer(old(this->count)) + to_integer(1u64));
+        rewrite(to_integer(old(this->count)), length(old(before.items)));
+        rewrite(length(List::Cons(value, old(before.items))), length(old(before.items)) + 1);
+        close();
+    }
+    close();
 }
 
 template<class T> bool Stack<T>::pop(T& out) {
@@ -175,51 +178,52 @@ template<class T> bool Stack<T>::pop(T& out) {
     match before.items {
         List::Nil => {
             unfold(before);
-            execute();
+            step_until(function.exit);
             let after = fold(nodes<T>(this->head), { items: List<T>::Nil });
-            unfold(length(List<T>::Nil));
-            unfold(is_cons(List<T>::Nil));
-            unfold(first_or(List<T>::Nil, old(out)));
-            unfold(rest(List<T>::Nil));
+            reveal(length(List<T>::Nil));
+            reveal(is_cons(List<T>::Nil));
+            reveal(first_or(List<T>::Nil, old(out)));
+            reveal(rest(List<T>::Nil));
         },
         List::Cons(value, tail_items) => {
             let { tail: tail } = unfold(before);
-            unfold(length(List::Cons(value, tail_items)));
+            reveal(length(List::Cons(value, tail_items)));
             apply(length_nonnegative(tail_items));
-            execute();
-            unfold(is_cons(List::Cons(value, tail_items)));
-            unfold(first_or(List::Cons(value, tail_items), old(out)));
-            unfold(rest(List::Cons(value, tail_items)));
+            step_until(function.exit);
+            reveal(is_cons(List::Cons(value, tail_items)));
+            reveal(first_or(List::Cons(value, tail_items), old(out)));
+            reveal(rest(List::Cons(value, tail_items)));
             match tail_items {
                 List::Nil => {
                     unfold(tail);
                     let after = fold(nodes<T>(this->head), { items: List<T>::Nil });
-                    unfold(length(List<T>::Nil));
-                    have length(tail_items) == 0 by simp();
-                    have to_integer(old(this->count)) == 1 by arithmetic() using {
-                        to_integer(old(this->count)) == length(List::Cons(value, tail_items));
-                        length(List::Cons(value, tail_items)) == length(tail_items) + 1;
-                        length(tail_items) == 0;
-                    };
-                    simp();
+                    reveal(length(List<T>::Nil));
+                    have length(tail_items) == 0 by close();
+                    have to_integer(old(this->count)) == 1 by deduce(
+                        to_integer(old(this->count)) == length(List::Cons(value, tail_items)),
+                        length(List::Cons(value, tail_items)) == length(tail_items) + 1,
+                        length(tail_items) == 0
+                    );
+                    close();
                 },
                 List::Cons(next_value, next_items) => {
                     let { tail: next } = unfold(tail);
-                    let after = fold(nodes<T>(this->head), { items: List::Cons(next_value, next_items) }, { tail: next });
-                    have to_integer(old(this->count)) == length(tail_items) + 1 by arithmetic() using {
-                        to_integer(old(this->count)) == length(List::Cons(value, tail_items));
-                        length(List::Cons(value, tail_items)) == length(tail_items) + 1;
-                    };
-                    have to_integer(1u64) <= to_integer(old(this->count)) by arithmetic() using {
-                        to_integer(old(this->count)) == length(tail_items) + 1;
-                        length(tail_items) >= 0;
-                    };
-                    apply(uint64_subtract_to_integer(old(this->count), 1u64));
-                    have to_integer(old(this->count) - 1u64) == length(tail_items) by arithmetic() using {
-                        to_integer(old(this->count) - 1u64) == to_integer(old(this->count)) - to_integer(1u64);
-                        to_integer(old(this->count)) == length(tail_items) + 1;
-                    };
-                    simp();
+                    have this->head == old(this->head->next) by close();
+                    let after = fold(nodes<T>(this->head), { items: List::Cons(next_value, next_items), tail: next });
+                    have to_integer(old(this->count)) == length(tail_items) + 1 by {
+                        rewrite(to_integer(old(this->count)), length(List::Cons(value, tail_items)));
+                        close();
+                    }
+                    have to_integer(1u64) <= to_integer(old(this->count)) by deduce(
+                        to_integer(old(this->count)) == length(tail_items) + 1,
+                        length(tail_items) >= 0
+                    );
+                    have to_integer(old(this->count) - 1u64) == to_integer(old(this->count)) - to_integer(1u64);
+                    have to_integer(old(this->count) - 1u64) == length(tail_items) by deduce(
+                        to_integer(old(this->count) - 1u64) == to_integer(old(this->count)) - to_integer(1u64),
+                        to_integer(old(this->count)) == length(tail_items) + 1
+                    );
+                    close();
                 },
             }
         },
@@ -235,49 +239,49 @@ template<class T> Stack<T>::~Stack() {
         owns list: nodes<T>(this->head);
         decreases length(list.items);
 
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             match list.items {
-                List::Nil => { contradiction(list.items == List<T>::Nil); },
+                List::Nil => { close(); },
                 List::Cons(value, rest) => {
                     let { tail: tail } = unfold(list);
-                    unfold(length(List::Cons(value, rest)));
+                    reveal(length(List::Cons(value, rest)));
                     apply(length_nonnegative(rest));
-                    have 0 <= length(tail.items) by simp();
-                    have length(tail.items) < length(List::Cons(value, rest)) by arithmetic() using {
-                        length(List::Cons(value, rest)) == length(rest) + 1;
-                        tail.items == rest;
-                    };
+                    have 0 <= length(tail.items) by close();
+                    have length(tail.items) < length(List::Cons(value, rest)) by deduce(
+                        length(List::Cons(value, rest)) == length(rest) + 1,
+                        tail.items == rest
+                    );
                     step();
                     step();
                     step();
-                    close_invariants();
                 },
             }
         }
     }
     unfold(list);
-    simp();
+    step_until(function.exit);
+    close();
 }
 
 theorem cons_is_cons<T>(v: T, xs: List<T>) {
     ensures is_cons(List::Cons(v, xs)) by {
-        unfold(is_cons(List::Cons(v, xs)));
-        simp();
+        reveal(is_cons(List::Cons(v, xs)));
+        close();
     }
 }
 
 theorem first_or_cons<T>(v: T, xs: List<T>, fallback: T) {
     ensures first_or(List::Cons(v, xs), fallback) == v by {
-        unfold(first_or(List::Cons(v, xs), fallback));
-        simp();
+        reveal(first_or(List::Cons(v, xs), fallback));
+        close();
     }
 }
 
 theorem rest_cons<T>(v: T, xs: List<T>) {
     ensures rest(List::Cons(v, xs)) == xs by {
-        unfold(rest(List::Cons(v, xs)));
-        simp();
+        reveal(rest(List::Cons(v, xs)));
+        close();
     }
 }
 
@@ -310,9 +314,9 @@ template<class T> class Stack<T> : Container<T> {
     function size(this) -> uint64 { this->count }
 }
 template<class T> void Stack<T>::put(T value) {
-} by { execute(); simp(); }
+}
 template<class T> bool Stack<T>::take(T& out) {
-} by { execute(); simp(); }
+}
 
 // Through any container of `int`: what is put is what is taken, and the
 // list is as it was.
@@ -322,11 +326,11 @@ int round_trip_virtual(Container<int>& container, int x) {
     ensures result == x;
     ensures items(container) == old(items(container));
 } by {
-    execute();
+    step_until(function.exit);
     apply(cons_is_cons(x, old(items(container))));
     apply(first_or_cons(x, old(items(container)), 0));
     apply(rest_cons(x, old(items(container))));
-    simp();
+    close();
 }
 
 // A new stack lent as a container returns what was put, and its
@@ -334,12 +338,19 @@ int round_trip_virtual(Container<int>& container, int x) {
 int through(int x) {
     ensures result == x;
 } by {
-    execute_until(statement(2));
+    step_until(region(2).entry);
     let state = fold(nodes<int>(stack.head), { items: List<int32>::Nil });
-    unfold(length(List<int32>::Nil));
-    have length(List<int32>::Nil) < 1000000 by arithmetic() using { length(List<int32>::Nil) == 0; };
-    execute();
-    simp();
+    reveal(length(List<int32>::Nil));
+    have length(List<int32>::Nil) < 1000000 by deduce(length(List<int32>::Nil) == 0);
+    step_until(region(5).entry);
+    // Name the object state produced when the stack is lent as a container.
+    let { object_resource(): packed } = step(call(round_trip_virtual, 0).argument(0).binding, { state: state });
+    have packed.items == List<int32>::Nil by { close(); }
+    have length(packed.items) < 1000000 by {
+        rewrite(packed.items, List<int32>::Nil);
+        close();
+    }
+    step();
 }
 ```
 

@@ -1,13 +1,11 @@
-# Every `using` list accepts a premise that holds without facts
+# Deduction accepts premises that hold without facts
 
 A listed premise that lowers to the ground constant it asserts (`0 <= 0`), or
 to a comparison of a term with itself (`n <= n`), holds with no fact behind
-it. The listed-premise check every `using` list shares accepts both, so
-the same premise is accepted by `peel ... using`, `apply ... using`,
-`instantiate ... using` and `arithmetic() using` alike, and a proof does not
-need a `have 0 <= 0` or `have n <= n` first.
+it. Both are valid arguments to `deduce` without a preceding `have`.
 
-The kernel's condition decision answers the same reflexive comparisons, so a
+Ordinary `unfold` likewise discharges reflexive range guards without a
+separate fact. The kernel's condition decision answers these comparisons, so a
 call whose precondition instantiates to `n <= n` needs no fact either. The
 false neighbours, `n < n` and `n != n`, are refused:
 `mdtests/using_lists_refuse_a_false_reflexive_premise.md`.
@@ -46,27 +44,24 @@ function icount(p: int32[], lo: int32, hi: int32) -> Integer {
 theorem start_below(lo: int32, n: int32) {
     requires 0 <= lo;
     requires lo <= n;
-    ensures 0 <= n by simp();
+    ensures 0 <= n by close();
 }
 
 theorem last_cell(a: int32[], n: int32) {
     requires forall (k: int32) { 0 <= k and k <= n implies a[k] == 0 };
     requires 0 <= n;
-    views a[0..n + 1];
     requires n < 100;
+    views a[0..n + 1];
     ensures a[n] == 0 by {
-        instantiate(forall (k: int32) { 0 <= k and k <= n implies a[k] == 0 }, n) using {
-            0 <= n;
-            n <= n;
-        };
-        assumption();
+        instantiate(forall (k: int32) { 0 <= k and k <= n implies a[k] == 0 }, n);
+        close();
     }
 }
 
 theorem listed_arithmetic(n: int32) {
     requires 0 <= n;
     ensures 0 <= n by {
-        arithmetic() using { 0 <= n; n <= n; 0 <= 0; };
+        deduce(0 <= n, n <= n, 0 <= 0);
     }
 }
 
@@ -76,11 +71,9 @@ void empty_prefix(int32 a[], int32 n) {
 } by {
     step();
     have icount(a, 0, 0) == 0 by {
-        peel(icount(a, 0, 0)) using { 0 <= 0; };
-        normalize();
+        reveal(icount(a, 0, 0));
+        close();
     }
-    execute();
-    simp();
 }
 
 void empty_suffix(int32 a[], int32 n) {
@@ -89,11 +82,9 @@ void empty_suffix(int32 a[], int32 n) {
 } by {
     step();
     have icount(a, n, n) == 0 by {
-        peel(icount(a, n, n)) using { n <= n; };
-        normalize();
+        reveal(icount(a, n, n));
+        close();
     }
-    execute();
-    simp();
 }
 
 int32 probe(int32 n) {
@@ -101,22 +92,19 @@ int32 probe(int32 n) {
     ensures result == 0;
 } by {
     step();
-    apply(start_below(n, n)) using {
-        0 <= n;
-        n <= n;
-    };
-    simp();
+    apply(start_below(n, n));
+    close();
 }
 
 int32 span(int32 lo, int32 hi) {
     requires lo <= hi;
     requires 0 <= lo;
-    ensures result == hi - lo by auto();
+    ensures result == hi - lo;
 }
 
 int32 call_span(int32 n) {
     requires 0 <= n;
-    ensures result == 0 by auto();
+    ensures result == 0;
 }
 ```
 

@@ -1,5 +1,3 @@
-arithmetic "integer";
-
 // The non-root, black-parent exit makes no writes and invokes no callback.
 verifying "rb_insert_augmented.c";
 verifying "rbtree_size_copy.c";
@@ -23,6 +21,14 @@ resource sized_black_parent_at(node: struct rb_node*) {
     }
 }
 
+// Keep the ancestor's packed word through the read-only C steps.
+resource black_parent_observation(ancestor: struct rb_node*) {
+    field tag: uint64;
+    owns ancestor->__rb_parent_color;
+    fact ancestor->__rb_parent_color == tag;
+    fact (ancestor->__rb_parent_color & 1) == 1;
+}
+
 void __rb_insert(struct rb_node* node, struct rb_root* root,
                   void (*augment_rotate)(struct rb_node*, struct rb_node*)) {
     owns state: sized_black_parent_at(node);
@@ -32,27 +38,33 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
     match state.model {
         SizedTree::Empty => {
             unfold(state);
-            contradiction(0 == 1);
+            close();
         },
         SizedTree::Node(identity, ancestor, shade, value, left_model, right_model) => {
-            let { tree: tree } = unfold(state);
+            let { tree: tree, parent_tag: parent_tag } = unfold(state);
             let { metadata: metadata, left: left, right: right } = unfold(tree);
-            have shade == Color::Red by simp();
+            have shade == Color::Red by close();
             have (node->__rb_parent_color & 1) == color_bit(Color::Red) by {
-                rewrite(Color::Red == shade); assumption();
+                rewrite(Color::Red, shade); close();
             }
-            unfold(color_bit(Color::Red));
+            reveal(color_bit(Color::Red));
             have (node->__rb_parent_color & 1) == 0 by {
-                rewrite((node->__rb_parent_color & 1) == color_bit(Color::Red));
-                rewrite(color_bit(Color::Red) == 0); normalize();
+                rewrite((node->__rb_parent_color & 1), color_bit(Color::Red));
+                rewrite(color_bit(Color::Red), 0); close();
             }
             have node->__rb_parent_color == address(ancestor) by {
-                rewrite(node->__rb_parent_color == address(ancestor) + (node->__rb_parent_color & 1));
-                rewrite((node->__rb_parent_color & 1) == 0); normalize();
+                rewrite(node->__rb_parent_color, address(ancestor) + (node->__rb_parent_color & 1));
+                rewrite((node->__rb_parent_color & 1), 0); close();
             }
+            have ancestor->__rb_parent_color == parent_tag by close();
+            let observation = fold(black_parent_observation(ancestor), { tag: parent_tag });
             step(); step(); step(); step();
-            let tree = fold(sized_at(node), { model: old(state.model) }, { metadata: metadata, left: left, right: right });
-            let state = fold(sized_black_parent_at(node), { model: old(state.model), parent_tag: old(state.parent_tag) }, { tree: tree });
+            unfold(observation);
+            have ancestor->__rb_parent_color == parent_tag by close();
+            have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == ancestor by close();
+            let tree = fold(sized_at(node), { model: old(state.model), metadata: metadata, left: left, right: right });
+            let state = fold(sized_black_parent_at(node), { model: old(state.model), parent_tag: parent_tag, tree: tree });
+            step(); // Declare tmp before the C loop.
             loop {
                 owns state: sized_black_parent_at(node);
                 decreases 0;
@@ -61,16 +73,20 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                 invariant state.model == SizedTree::Node(identity, ancestor, Color::Red, value, left_model, right_model);
                 invariant state.model == old(state.model);
                 invariant state.parent_tag == old(state.parent_tag);
-                initialize by simp();
-                preserve by {
-                    let { tree: tree } = unfold(state);
+                initialize by close();
+                maintain by {
+                    let { tree: tree, parent_tag: loop_tag } = unfold(state);
+                    have ancestor->__rb_parent_color == loop_tag by close();
+                    let observation = fold(black_parent_observation(ancestor), { tag: loop_tag });
                     step(); step();
-                    let state = fold(sized_black_parent_at(node), { model: old(state.model), parent_tag: old(state.parent_tag) }, { tree: tree });
+                    unfold(observation);
+                    have ancestor->__rb_parent_color == loop_tag by close();
+                    let state = fold(sized_black_parent_at(node), { model: old(state.model), parent_tag: loop_tag, tree: tree });
                     step(); step();
                 }
             }
-            have node == old(node) by { assumption(); }
-            execute(); simp();
+            have node == old(node) by { close(); }
+            step_until(function.exit);
         },
     }
 }
@@ -82,7 +98,6 @@ void __rb_insert_augmented(struct rb_node* node, struct rb_root* root,
     ensures state.parent_tag == old(state.parent_tag);
 } by {
     step(__rb_insert, { state: state });
-    execute(); simp();
 }
 
 void rb_insert_augmented(struct rb_node* node, struct rb_root* root,
@@ -92,6 +107,6 @@ void rb_insert_augmented(struct rb_node* node, struct rb_root* root,
     ensures state.model == old(state.model);
     ensures state.parent_tag == old(state.parent_tag);
 } by {
+    have separate(state, memory(augment->rotate)) by close();
     step(__rb_insert_augmented, { state: state });
-    execute(); simp();
 }

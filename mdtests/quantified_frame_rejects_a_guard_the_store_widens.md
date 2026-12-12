@@ -22,19 +22,21 @@ void clear(int32 *v, int32 *w, int32 n, int32 i) {
     requires forall (k: int32) { 0 <= k and k < n and v[k] == 0 implies w[k] == 1 };
     ensures forall (k: int32) { 0 <= k and k < n and v[k] == 0 implies w[k] == 1 };
 } by {
-    have forall (k: int32) { 0 <= k and k < n and old(v[k]) == 0 implies old(w[k]) == 1 } by assumption();
+    have forall (k: int32) { 0 <= k and k < n and old(v[k]) == 0 implies old(w[k]) == 1 } by close();
+    have contains(memory(v[0..n]), memory(v[i])) by {
+        apply(click::separation::contains_element(v, 0, n, i));
+    }
+    have contains(memory(w[0..n]), memory(w[0..n])) by {
+        apply(click::separation::contains_refl(memory(w[0..n])));
+    }
+    have separate(memory(v[i]), memory(w[0..n])) by {
+        apply(click::separation::separate_restrict(memory(v[0..n]), memory(w[0..n]), memory(v[i]), memory(w[0..n])));
+    }
     step();
-    transport(
-        forall (k: int32) { 0 <= k and k < n and old(v[k]) == 0 implies old(w[k]) == 1 },
-        forall (k: int32) { 0 <= k and k < n and v[k] == 0 implies w[k] == 1 }
-    ) using {
-        forall (k: int32) { 0 <= k and k < n and old(v[k]) == 0 implies old(w[k]) == 1 };
-    };
-    execute();
-    simp();
+    have forall (k: int32) { 0 <= k and k < n and v[k] == 0 implies w[k] == 1 } by { close(); }
 }
 ```
 
 ```expect
-fail: quantified frame: a leaf was not carried
+fail: `close()` failed
 ```

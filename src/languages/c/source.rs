@@ -1,10 +1,10 @@
-//! Source-bundle utilities for the C0 frontend.
+//! Source-bundle utilities for the C frontend.
 //!
 //! This is deliberately a small source expander, not a general C preprocessor.
 //! It expands supplied project-local headers, object-like replacement macros,
 //! a bounded function-like macro subset, a bounded
 //! conditional-compilation subset, and rejects all other preprocessor
-//! directives so the C0 parser never silently verifies a different program.
+//! directives so the C parser never silently verifies a different program.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -13,11 +13,18 @@ use std::sync::Arc;
 
 use crate::source::{SourceOrigin, SourcePosition};
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum CSourceErrorKind {
+    Syntax,
+    Unsupported,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CSourceError {
     path: String,
     line: usize,
     message: String,
+    pub(crate) kind: CSourceErrorKind,
 }
 
 impl CSourceError {
@@ -26,6 +33,14 @@ impl CSourceError {
             path: path.to_string(),
             line,
             message: message.into(),
+            kind: CSourceErrorKind::Syntax,
+        }
+    }
+
+    fn unsupported(path: &str, line: usize, message: impl Into<String>) -> Self {
+        Self {
+            kind: CSourceErrorKind::Unsupported,
+            ..Self::new(path, line, message)
         }
     }
 }
@@ -164,9 +179,12 @@ enum MacroDefinition {
 }
 
 /// Kernel-header macros whose semantics are modeled directly by the checked
-/// C0 lowering.  Keeping these as source-level operations is important: the
+/// C lowering.  Keeping these as source-level operations is important: the
 /// GNU replacement text commonly contains statement expressions and helper
-/// macros that are outside the ordinary C0 preprocessor subset.
+/// macros that are outside the source expander's supported subset. Only a
+/// definition whose body is one of the recognized forms in
+/// [`kernel_primitive_for_macro`] becomes a primitive; the body is the
+/// evidence that the modeled meaning is the macro's meaning.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum KernelPrimitive {
     ReadOnce,
@@ -428,7 +446,7 @@ fn unsupported_system_header(
             )
         })
         .unwrap_or_default();
-    CSourceError::new(
+    CSourceError::unsupported(
         source_path,
         line_number,
         format!(
@@ -508,7 +526,7 @@ fn expand_source<'a>(
                 if active != ConditionalTruth::False
                     && let Conditional::Unsupported(expression) = condition
                 {
-                    return Err(CSourceError::new(
+                    return Err(CSourceError::unsupported(
                         source_path,
                         line_number,
                         unsupported_condition_message(expression),
@@ -538,7 +556,7 @@ fn expand_source<'a>(
                 {
                     ConditionalTruth::False
                 } else if let Conditional::Unsupported(expression) = condition {
-                    return Err(CSourceError::new(
+                    return Err(CSourceError::unsupported(
                         source_path,
                         line_number,
                         unsupported_condition_message(expression),
@@ -620,17 +638,12 @@ fn expand_source<'a>(
                     }
                     (
                         super::target::CTarget::X86_64LinuxUserspace,
-                        "string.h" | "stdlib.h" | "stdarg.h" | "sys/types.h",
+                        "assert.h" | "errno.h" | "math.h" | "string.h" | "stdlib.h" | "stdio.h"
+                        | "stdarg.h" | "sys/types.h" | "unistd.h",
                     ) => {
-                        let (name, text) = match header.as_str() {
-                            "string.h" => ("<string.h>", include_str!("modeled_string.h")),
-                            "stdlib.h" => ("<stdlib.h>", include_str!("modeled_stdlib.h")),
-                            "stdarg.h" => ("<stdarg.h>", include_str!("modeled_stdarg.h")),
-                            _ => ("<sys/types.h>", include_str!("modeled_sys_types.h")),
-                        };
                         expand_source(
-                            name,
-                            text,
+                            &format!("<{header}>"),
+                            super::system_headers::declaration_header(header),
                             sources,
                             target,
                             stack,
@@ -717,7 +730,7 @@ fn expand_source<'a>(
             SourceDirective::MacroUndefine(_) => push_blank_line(expanded, line_map),
             SourceDirective::HeaderGuardDefine(name) if active != ConditionalTruth::False => {
                 if analysis.header_guard_define_line != Some(line_number) {
-                    return Err(CSourceError::new(
+                    return Err(CSourceError::unsupported(
                         source_path,
                         line_number,
                         "only whole-header guards are supported; valueless `#define` is not supported here",
@@ -739,7 +752,7 @@ fn expand_source<'a>(
             }
             SourceDirective::PragmaOnce => push_blank_line(expanded, line_map),
             SourceDirective::Unsupported(message) if active != ConditionalTruth::False => {
-                return Err(CSourceError::new(source_path, line_number, message));
+                return Err(CSourceError::unsupported(source_path, line_number, message));
             }
             SourceDirective::Unsupported(_) => push_blank_line(expanded, line_map),
         }
@@ -766,7 +779,7 @@ fn collect_local_include_paths(
                 if active != ConditionalTruth::False
                     && let Conditional::Unsupported(expression) = condition
                 {
-                    return Err(CSourceError::new(
+                    return Err(CSourceError::unsupported(
                         source_path,
                         line_number,
                         unsupported_condition_message(expression),
@@ -799,7 +812,7 @@ fn collect_local_include_paths(
                 {
                     ConditionalTruth::False
                 } else if let Conditional::Unsupported(expression) = condition {
-                    return Err(CSourceError::new(
+                    return Err(CSourceError::unsupported(
                         source_path,
                         line_number,
                         unsupported_condition_message(expression),
@@ -867,7 +880,33 @@ fn collect_local_include_paths(
                     }
                     (
                         super::target::CTarget::X86_64LinuxUserspace,
-                        "pthread.h" | "stdatomic.h" | "stdarg.h" | "sys/types.h",
+                        "assert.h" | "errno.h" | "math.h" | "unistd.h",
+                    ) => {
+                        if active == ConditionalTruth::True && !may_have_external_macros {
+                            // Discover the same macro definitions that the source expander uses.
+                            expand_source(
+                                &format!("<{header}>"),
+                                super::system_headers::declaration_header(header),
+                                &BTreeMap::new(),
+                                target,
+                                &mut Vec::new(),
+                                &mut BTreeSet::new(),
+                                &mut BTreeSet::new(),
+                                &mut macros,
+                                &mut defined_macros,
+                                Some((source_path, line_number)),
+                                false,
+                                &mut String::new(),
+                                &mut ExpandedLineMap::default(),
+                                &mut BTreeMap::new(),
+                            )?;
+                        } else {
+                            may_have_external_macros = true;
+                        }
+                    }
+                    (
+                        super::target::CTarget::X86_64LinuxUserspace,
+                        "pthread.h" | "stdatomic.h" | "stdarg.h" | "stdio.h" | "sys/types.h",
                     ) => {}
                     _ => {
                         return Err(unsupported_system_header(
@@ -901,7 +940,7 @@ fn collect_local_include_paths(
             SourceDirective::MacroUndefine(_) => {}
             SourceDirective::HeaderGuardDefine(name) if active == ConditionalTruth::True => {
                 if analysis.header_guard_define_line != Some(line_number) {
-                    return Err(CSourceError::new(
+                    return Err(CSourceError::unsupported(
                         source_path,
                         line_number,
                         "only whole-header guards are supported; valueless `#define` is not supported here",
@@ -912,7 +951,7 @@ fn collect_local_include_paths(
             SourceDirective::HeaderGuardDefine(_) => {}
             SourceDirective::PragmaOnce => {}
             SourceDirective::Unsupported(message) if active != ConditionalTruth::False => {
-                return Err(CSourceError::new(source_path, line_number, message));
+                return Err(CSourceError::unsupported(source_path, line_number, message));
             }
             SourceDirective::Unsupported(_) => {}
         }
@@ -1382,7 +1421,10 @@ fn parse_directive(
     };
     let directive = directive.trim_start();
     if let Some(rest) = directive.strip_prefix("include")
-        && (rest.is_empty() || rest.chars().next().is_some_and(char::is_whitespace))
+        && rest
+            .chars()
+            .next()
+            .is_none_or(|ch| !is_identifier_continue(ch))
     {
         let rest = rest.trim_start();
         let Some(rest) = rest.strip_prefix('"') else {
@@ -1430,7 +1472,10 @@ fn parse_directive(
         return Ok(Some(SourceDirective::Include(include.to_string())));
     }
     if let Some(rest) = directive.strip_prefix("ifndef")
-        && (rest.is_empty() || rest.chars().next().is_some_and(char::is_whitespace))
+        && rest
+            .chars()
+            .next()
+            .is_none_or(|ch| !is_identifier_continue(ch))
     {
         let (name, trailing) = split_identifier(rest.trim_start());
         if let Some(name) = name.filter(|_| trailing_comments_only(trailing)) {
@@ -1445,7 +1490,10 @@ fn parse_directive(
         ));
     }
     if let Some(rest) = directive.strip_prefix("ifdef")
-        && (rest.is_empty() || rest.chars().next().is_some_and(char::is_whitespace))
+        && rest
+            .chars()
+            .next()
+            .is_none_or(|ch| !is_identifier_continue(ch))
     {
         let (name, trailing) = split_identifier(rest.trim_start());
         if let Some(name) = name.filter(|_| trailing_comments_only(trailing)) {
@@ -1460,21 +1508,30 @@ fn parse_directive(
         ));
     }
     if let Some(rest) = directive.strip_prefix("if")
-        && (rest.is_empty() || rest.chars().next().is_some_and(char::is_whitespace))
+        && rest
+            .chars()
+            .next()
+            .is_none_or(|ch| !is_identifier_continue(ch))
     {
         return Ok(Some(SourceDirective::ConditionalStart(parse_condition(
             "if", rest,
         ))));
     }
     if let Some(rest) = directive.strip_prefix("elif")
-        && (rest.is_empty() || rest.chars().next().is_some_and(char::is_whitespace))
+        && rest
+            .chars()
+            .next()
+            .is_none_or(|ch| !is_identifier_continue(ch))
     {
         return Ok(Some(SourceDirective::ConditionalElif(parse_condition(
             "elif", rest,
         ))));
     }
     if let Some(rest) = directive.strip_prefix("define")
-        && (rest.is_empty() || rest.chars().next().is_some_and(char::is_whitespace))
+        && rest
+            .chars()
+            .next()
+            .is_none_or(|ch| !is_identifier_continue(ch))
     {
         let (name, trailing) = split_identifier(rest.trim_start());
         let Some(name) = name else {
@@ -1503,7 +1560,10 @@ fn parse_directive(
         }));
     }
     if let Some(rest) = directive.strip_prefix("undef")
-        && (rest.is_empty() || rest.chars().next().is_some_and(char::is_whitespace))
+        && rest
+            .chars()
+            .next()
+            .is_none_or(|ch| !is_identifier_continue(ch))
     {
         let (name, trailing) = split_identifier(rest.trim_start());
         if let Some(name) = name.filter(|_| trailing_comments_only(trailing)) {
@@ -1526,9 +1586,11 @@ fn parse_directive(
     {
         return Ok(Some(SourceDirective::ConditionalEnd));
     }
-    if directive == "pragma once"
-        || directive
-            .strip_prefix("pragma once")
+    if let Some(rest) = directive.strip_prefix("pragma")
+        && rest.chars().next().is_some_and(char::is_whitespace)
+        && rest
+            .trim_start()
+            .strip_prefix("once")
             .is_some_and(trailing_comments_only)
     {
         return Ok(Some(SourceDirective::PragmaOnce));
@@ -1591,7 +1653,7 @@ impl<'a> ConditionalParser<'a> {
 
     fn parse(&mut self) -> Result<Conditional, ()> {
         let condition = self.parse_or()?;
-        self.skip_whitespace();
+        self.skip_trivia();
         trailing_comments_only(&self.input[self.position..])
             .then_some(condition)
             .ok_or(())
@@ -1600,7 +1662,7 @@ impl<'a> ConditionalParser<'a> {
     fn parse_or(&mut self) -> Result<Conditional, ()> {
         let mut condition = self.parse_and()?;
         loop {
-            self.skip_whitespace();
+            self.skip_trivia();
             if !self.consume("||") {
                 return Ok(condition);
             }
@@ -1612,7 +1674,7 @@ impl<'a> ConditionalParser<'a> {
     fn parse_and(&mut self) -> Result<Conditional, ()> {
         let mut condition = self.parse_comparison()?;
         loop {
-            self.skip_whitespace();
+            self.skip_trivia();
             if !self.consume("&&") {
                 return Ok(condition);
             }
@@ -1623,7 +1685,7 @@ impl<'a> ConditionalParser<'a> {
 
     fn parse_comparison(&mut self) -> Result<Conditional, ()> {
         let left = self.parse_unary()?;
-        self.skip_whitespace();
+        self.skip_trivia();
         let operator = if self.consume("==") {
             ComparisonOperator::Equal
         } else if self.consume("!=") {
@@ -1643,7 +1705,7 @@ impl<'a> ConditionalParser<'a> {
     }
 
     fn parse_unary(&mut self) -> Result<Conditional, ()> {
-        self.skip_whitespace();
+        self.skip_trivia();
         if self.consume("!") {
             Ok(Conditional::Not(Box::new(self.parse_unary()?)))
         } else {
@@ -1652,10 +1714,10 @@ impl<'a> ConditionalParser<'a> {
     }
 
     fn parse_primary(&mut self) -> Result<Conditional, ()> {
-        self.skip_whitespace();
+        self.skip_trivia();
         if self.consume("(") {
             let condition = self.parse_or()?;
-            self.skip_whitespace();
+            self.skip_trivia();
             if !self.consume(")") {
                 return Err(());
             }
@@ -1666,7 +1728,7 @@ impl<'a> ConditionalParser<'a> {
     }
 
     fn parse_atom(&mut self) -> Result<Conditional, ()> {
-        self.skip_whitespace();
+        self.skip_trivia();
         if let Some(literal) = self.parse_literal() {
             return Ok(match literal.as_str() {
                 "0" => Conditional::Literal(false),
@@ -1678,14 +1740,15 @@ impl<'a> ConditionalParser<'a> {
         if name != "defined" {
             return Ok(Conditional::Macro(name));
         }
-        self.skip_whitespace();
-        if !self.consume("(") {
-            return Err(());
-        }
+        self.skip_trivia();
+        let parenthesized = self.consume("(");
+        self.skip_trivia();
         let name = self.parse_identifier().ok_or(())?;
-        self.skip_whitespace();
-        if !self.consume(")") {
-            return Err(());
+        if parenthesized {
+            self.skip_trivia();
+            if !self.consume(")") {
+                return Err(());
+            }
         }
         Ok(Conditional::Defined(name))
     }
@@ -1709,12 +1772,22 @@ impl<'a> ConditionalParser<'a> {
         Some(name)
     }
 
-    fn skip_whitespace(&mut self) {
-        while let Some(character) = self.input[self.position..].chars().next() {
-            if !character.is_ascii_whitespace() {
-                break;
+    fn skip_trivia(&mut self) {
+        loop {
+            let rest = &self.input[self.position..];
+            let trimmed = rest.trim_start_matches(|ch: char| ch.is_ascii_whitespace());
+            self.position += rest.len() - trimmed.len();
+            if trimmed.starts_with("//") {
+                self.position = self.input.len();
+                return;
             }
-            self.position += character.len_utf8();
+            if let Some(comment) = trimmed.strip_prefix("/*")
+                && let Some(end) = comment.find("*/")
+            {
+                self.position += 2 + end + 2;
+                continue;
+            }
+            return;
         }
     }
 
@@ -1852,50 +1925,131 @@ impl MacroDefinition {
     }
 }
 
+/// The macro bodies Click accepts as the sequential kernel access
+/// primitives. They are compared after [`normalized_macro_body`], so only
+/// whitespace between tokens may differ. A macro with one of these names and
+/// any other body is expanded as an ordinary macro, so its own body gives its
+/// meaning.
+const READ_ONCE_BODY: &str = "({ typeof(x) __value; __value = x; __value; })";
+const WRITE_ONCE_BODY: &str =
+    "({ typeof(x) __value = (value); (*(volatile typeof(x) *)&(x)) = __value; __value; })";
+const READ_ONCE_HELPER_CALL: &str = "__READ_ONCE(x)";
+const WRITE_ONCE_HELPER_CALL: &str = "__WRITE_ONCE(x, value)";
+const LIKELY_BODY: &str = "__builtin_expect(!!(x), 1)";
+const UNLIKELY_BODY: &str = "__builtin_expect(!!(x), 0)";
+const RCU_ASSIGN_POINTER_BODY: &str = "({ typeof(p) __value = (v); WRITE_ONCE(p, __value); })";
+
+/// Whether `replacement` is `form` up to whitespace between tokens.
+fn macro_body_is(replacement: &str, form: &str) -> bool {
+    normalized_macro_body(replacement) == normalized_macro_body(form)
+}
+
+/// Names whose recognized macro definition the C parser reads as a
+/// sequential access primitive. Outside such a definition a call spelled
+/// with one of them is refused, so the parser never sees one that a
+/// recognized macro did not produce.
+const KERNEL_PRIMITIVE_NAMES: [&str; 5] = [
+    "READ_ONCE",
+    "WRITE_ONCE",
+    "likely",
+    "unlikely",
+    "rcu_assign_pointer",
+];
+
+/// A macro body with its whitespace removed except between two identifier
+/// or number characters, where it separates tokens.
+fn normalized_macro_body(replacement: &str) -> String {
+    let mut normalized = String::with_capacity(replacement.len());
+    let mut pending_space = false;
+    for ch in replacement.trim().chars() {
+        if ch.is_whitespace() {
+            pending_space = true;
+            continue;
+        }
+        if pending_space
+            && normalized
+                .chars()
+                .last()
+                .is_some_and(is_identifier_continue)
+            && is_identifier_continue(ch)
+        {
+            normalized.push(' ');
+        }
+        pending_space = false;
+        normalized.push(ch);
+    }
+    normalized
+}
+
 fn kernel_primitive_for_macro(
     name: &str,
     parameters: &[String],
     replacement: &str,
 ) -> Option<KernelPrimitive> {
-    let has = |spelling: &str| replacement.contains(spelling);
+    let parameters_are = |expected: &[&str]| {
+        parameters
+            .iter()
+            .map(String::as_str)
+            .eq(expected.iter().copied())
+    };
+    let is = |form: &str| macro_body_is(replacement, form);
     match name {
         "READ_ONCE"
-            if parameters.len() == 1
-                && (has("typeof")
-                    || has("__typeof")
-                    || has("volatile")
-                    || has("READ_ONCE")
-                    || has("__READ_ONCE")) =>
+            if parameters_are(&["x"]) && (is(READ_ONCE_BODY) || is(READ_ONCE_HELPER_CALL)) =>
         {
             Some(KernelPrimitive::ReadOnce)
         }
         "WRITE_ONCE"
-            if parameters.len() == 2
-                && (has("typeof")
-                    || has("__typeof")
-                    || has("volatile")
-                    || has("WRITE_ONCE")
-                    || has("__WRITE_ONCE")) =>
+            if parameters_are(&["x", "value"])
+                && (is(WRITE_ONCE_BODY) || is(WRITE_ONCE_HELPER_CALL)) =>
         {
             Some(KernelPrimitive::WriteOnce)
         }
-        "likely" if parameters.len() == 1 && has("__builtin_expect") => {
-            Some(KernelPrimitive::Likely)
-        }
-        "unlikely" if parameters.len() == 1 && has("__builtin_expect") => {
+        "likely" if parameters_are(&["x"]) && is(LIKELY_BODY) => Some(KernelPrimitive::Likely),
+        "unlikely" if parameters_are(&["x"]) && is(UNLIKELY_BODY) => {
             Some(KernelPrimitive::Unlikely)
         }
-        "rcu_assign_pointer"
-            if parameters.len() == 2
-                && (has("rcu")
-                    || has("WRITE_ONCE")
-                    || has("smp_store_release")
-                    || has("volatile")) =>
-        {
+        "rcu_assign_pointer" if parameters_are(&["p", "v"]) && is(RCU_ASSIGN_POINTER_BODY) => {
             Some(KernelPrimitive::RcuAssignPointer)
         }
         _ => None,
     }
+}
+
+/// Whether the macros a recognized primitive definition delegates to are,
+/// where it is used, the recognized definitions too. `READ_ONCE(x)` spelled
+/// `__READ_ONCE(x)` needs the recognized `__READ_ONCE` body, and
+/// `rcu_assign_pointer` needs a recognized `WRITE_ONCE`. Otherwise the macro
+/// is expanded as written.
+fn kernel_primitive_is_grounded(
+    replacement: &str,
+    macros: &BTreeMap<String, MacroDefinition>,
+) -> bool {
+    let helper_has_body = |helper: &str, expected_parameters: &[&str], expected_body: &str| {
+        matches!(
+            macros.get(helper),
+            Some(MacroDefinition::FunctionLike { parameters, replacement, .. })
+                if parameters.iter().map(String::as_str).eq(expected_parameters.iter().copied())
+                    && macro_body_is(replacement, expected_body)
+        )
+    };
+    if macro_body_is(replacement, READ_ONCE_HELPER_CALL) {
+        return helper_has_body("__READ_ONCE", &["x"], READ_ONCE_BODY);
+    }
+    if macro_body_is(replacement, WRITE_ONCE_HELPER_CALL) {
+        return helper_has_body("__WRITE_ONCE", &["x", "value"], WRITE_ONCE_BODY);
+    }
+    if macro_body_is(replacement, RCU_ASSIGN_POINTER_BODY) {
+        return matches!(
+            macros.get("WRITE_ONCE"),
+            Some(MacroDefinition::FunctionLike {
+                primitive: Some(KernelPrimitive::WriteOnce),
+                replacement,
+                ..
+            }) if kernel_primitive_is_grounded(replacement, macros)
+        );
+    }
+    true
 }
 
 fn preprocessor_literal_value(literal: &str) -> Option<u64> {
@@ -1983,11 +2137,15 @@ fn macro_integer_literal_end(input: &str) -> Option<usize> {
     while bytes.get(end).is_some_and(u8::is_ascii_alphabetic) {
         end += 1;
     }
-    let suffix = input[suffix_start..end].to_ascii_lowercase();
-    if !matches!(
-        suffix.as_str(),
-        "" | "u" | "l" | "ll" | "ul" | "lu" | "ull" | "llu"
-    ) {
+    let suffix = &input[suffix_start..end];
+    let normalized_suffix = suffix.to_ascii_lowercase();
+    if suffix.contains("lL")
+        || suffix.contains("Ll")
+        || !matches!(
+            normalized_suffix.as_str(),
+            "" | "u" | "l" | "ll" | "ul" | "lu" | "ull" | "llu"
+        )
+    {
         return None;
     }
     if digit_end == 1 && input.starts_with('0') && end > 2 {
@@ -2088,20 +2246,9 @@ fn expand_macro_text(
             expanded.extend(chars[start..index].iter().copied());
             continue;
         }
-        if chars[index].is_ascii_digit()
-            || (chars[index] == '.' && chars.get(index + 1).is_some_and(char::is_ascii_digit))
-        {
-            let start = index;
-            index += 1;
-            while index < chars.len()
-                && (is_identifier_continue(chars[index])
-                    || chars[index] == '.'
-                    || (matches!(chars[index], '+' | '-')
-                        && matches!(chars[index - 1], 'e' | 'E' | 'p' | 'P')))
-            {
-                index += 1;
-            }
-            expanded.extend(chars[start..index].iter());
+        if let Some(end) = preprocessing_number_end(&chars, index) {
+            expanded.extend(chars[index..end].iter());
+            index = end;
             continue;
         }
         if is_identifier_start(chars[index]) {
@@ -2118,10 +2265,24 @@ fn expand_macro_text(
                 continue;
             }
             let Some(definition) = macros.get(&name).cloned() else {
+                if KERNEL_PRIMITIVE_NAMES.contains(&name.as_str())
+                    && macro_invocation_open(&chars, index).is_some()
+                {
+                    return Err(format!(
+                        "`{name}` is called here without a recognized `#define {name}`; \
+                         Click reads `{name}` as a sequential access primitive only through \
+                         one of the definitions in the C reference"
+                    ));
+                }
                 expanded.extend(chars[start..index].iter().copied());
                 continue;
             };
             match definition {
+                MacroDefinition::ObjectLike(_) if state.active.last() == Some(&name) => {
+                    // An object-like replacement can refer to the C name it
+                    // exposes. C11 6.10.3.4 suppresses that recursive expansion.
+                    expanded.push_str(&name);
+                }
                 MacroDefinition::ObjectLike(value) => {
                     let replacement = expand_macro_replacement(&name, &value, macros, state)?;
                     append_macro_tokens(&mut expanded, &replacement, chars.get(index).copied());
@@ -2129,9 +2290,11 @@ fn expand_macro_text(
                 MacroDefinition::FunctionLike {
                     parameters: _,
                     primitive: Some(primitive),
-                    ..
-                } if chars.get(index) == Some(&'(') => {
-                    let (arguments, end) = parse_macro_arguments(&chars, index, &name)?;
+                    ref replacement,
+                } if let Some(open) = macro_invocation_open(&chars, index)
+                    && kernel_primitive_is_grounded(replacement, macros) =>
+                {
+                    let (arguments, end) = parse_macro_arguments(&chars, open, &name)?;
                     let arguments = arguments
                         .iter()
                         .map(|argument| {
@@ -2156,8 +2319,8 @@ fn expand_macro_text(
                     parameters,
                     replacement,
                     ..
-                } if chars.get(index) == Some(&'(') => {
-                    let (arguments, end) = parse_macro_arguments(&chars, index, &name)?;
+                } if let Some(open) = macro_invocation_open(&chars, index) => {
+                    let (arguments, end) = parse_macro_arguments(&chars, open, &name)?;
                     let replacement = expand_function_macro(
                         &name,
                         &parameters,
@@ -2271,6 +2434,26 @@ fn enter_macro(name: &str, state: &mut MacroExpansionState) -> Result<(), String
     Ok(())
 }
 
+fn macro_invocation_open(chars: &[char], mut index: usize) -> Option<usize> {
+    loop {
+        while chars.get(index).is_some_and(char::is_ascii_whitespace) {
+            index += 1;
+        }
+        if chars.get(index) == Some(&'/') && chars.get(index + 1) == Some(&'*') {
+            index += 2;
+            while index + 1 < chars.len() && !(chars[index] == '*' && chars[index + 1] == '/') {
+                index += 1;
+            }
+            if index + 1 >= chars.len() {
+                return None;
+            }
+            index += 2;
+            continue;
+        }
+        return (chars.get(index) == Some(&'(')).then_some(index);
+    }
+}
+
 fn parse_macro_arguments(
     chars: &[char],
     open: usize,
@@ -2356,6 +2539,11 @@ fn substitute_macro_parameters(
             expanded.extend(chars[start..index].iter().copied());
             continue;
         }
+        if let Some(end) = preprocessing_number_end(&chars, index) {
+            expanded.extend(chars[index..end].iter());
+            index = end;
+            continue;
+        }
         if is_identifier_start(chars[index]) {
             let start = index;
             index += 1;
@@ -2363,10 +2551,20 @@ fn substitute_macro_parameters(
                 index += 1;
             }
             let name = chars[start..index].iter().collect::<String>();
+            if matches!(name.as_str(), "L" | "u" | "u8" | "U")
+                && matches!(chars.get(index), Some('\'' | '"'))
+            {
+                expanded.push_str(&name);
+                continue;
+            }
             if let Some(parameter_index) =
                 parameters.iter().position(|parameter| parameter == &name)
             {
-                expanded.push_str(&arguments[parameter_index]);
+                append_macro_tokens(
+                    &mut expanded,
+                    &arguments[parameter_index],
+                    chars.get(index).copied(),
+                );
             } else {
                 expanded.extend(chars[start..index].iter().copied());
             }
@@ -2376,6 +2574,26 @@ fn substitute_macro_parameters(
         index += 1;
     }
     expanded
+}
+
+// Preprocessing numbers are single tokens even when letters match macro names
+// or parameters. Their spelling is validated later by the C parser.
+fn preprocessing_number_end(chars: &[char], start: usize) -> Option<usize> {
+    if !chars[start].is_ascii_digit()
+        && !(chars[start] == '.' && chars.get(start + 1).is_some_and(char::is_ascii_digit))
+    {
+        return None;
+    }
+    let mut index = start + 1;
+    while index < chars.len()
+        && (is_identifier_continue(chars[index])
+            || chars[index] == '.'
+            || (matches!(chars[index], '+' | '-')
+                && matches!(chars[index - 1], 'e' | 'E' | 'p' | 'P')))
+    {
+        index += 1;
+    }
+    Some(index)
 }
 
 fn quoted_literal_end(chars: &[char], start: usize, quote: char) -> usize {
@@ -2625,17 +2843,42 @@ mod tests {
 
     #[test]
     fn pragma_once_headers_expand_only_once() {
-        let sources = BTreeMap::from([
-            ("main.c", "#include \"left.h\"\n#include \"right.h\"\n"),
-            ("left.h", "#include \"common.h\"\n"),
-            ("right.h", "#include \"common.h\"\n"),
-            ("common.h", "#pragma once\ntypedef int32 shared_t;\n"),
-        ]);
-        let expanded = expand_includes("main.c", &sources).unwrap();
-        assert_eq!(
-            expanded.source().matches("typedef int32 shared_t;").count(),
-            1
-        );
+        for separator in [" ", "\t", "  ", " \t ", "\x0b", "\x0c"] {
+            let header =
+                format!("#pragma{separator}once /* header guard */\ntypedef int32 shared_t;\n");
+            let sources = BTreeMap::from([
+                ("main.c", "#include \"left.h\"\n#include \"right.h\"\n"),
+                ("left.h", "#include \"common.h\"\n"),
+                ("right.h", "#include \"common.h\"\n"),
+                ("common.h", header.as_str()),
+            ]);
+            let expanded = expand_includes("main.c", &sources).expect(&header);
+            assert_eq!(
+                expanded.source().matches("typedef int32 shared_t;").count(),
+                1,
+                "{header}"
+            );
+        }
+    }
+
+    #[test]
+    fn pragma_once_requires_separate_words_and_no_extra_tokens() {
+        for directive in [
+            "pragmaonce",
+            "pragma onceX",
+            "pragma once more",
+            "pragma twice",
+        ] {
+            let source = format!("#{directive}\n");
+            let sources = BTreeMap::from([("main.c", source.as_str())]);
+            let error = expand_includes("main.c", &sources).expect_err(&source);
+            assert!(
+                error
+                    .to_string()
+                    .contains("unsupported preprocessor directive"),
+                "{error}"
+            );
+        }
     }
 
     #[test]
@@ -2703,6 +2946,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.7s in the parallel gate"]
     fn object_macro_recursion_and_amplification_are_bounded() {
         let source = "#define A B\n#define B A\nA\n";
@@ -2762,7 +3006,7 @@ mod tests {
 #define WRITE_ONCE(x, value) __WRITE_ONCE(x, value)
 #define likely(x) __builtin_expect(!!(x), 1)
 #define unlikely(x) __builtin_expect(!!(x), 0)
-#define rcu_assign_pointer(p, v) ({ typeof(*(p)) __value = (v); WRITE_ONCE(*(p), __value); })
+#define rcu_assign_pointer(p, v) ({ typeof(p) __value = (v); WRITE_ONCE(p, __value); })
 int32 run(int32 value) {
     value = WRITE_ONCE(value, likely(value) + 1);
     rcu_assign_pointer(value, value);
@@ -2854,6 +3098,136 @@ int32 run(int32 value) {
             let error = local_include_paths("main.c", source).unwrap_err();
             assert!(error.to_string().contains(expected));
         }
+    }
+
+    #[test]
+    fn macro_parameters_do_not_replace_literal_encoding_prefixes() {
+        for (prefix, literal) in [
+            ("L", "'a'"),
+            ("u", "'a'"),
+            ("U", "'a'"),
+            ("L", "\"text\""),
+            ("u", "\"text\""),
+            ("U", "\"text\""),
+            ("u8", "\"text\""),
+        ] {
+            let source =
+                format!("#define APPLY({prefix}) ({prefix}{literal} + {prefix})\nAPPLY(7)\n");
+            let sources = BTreeMap::from([("main.c", source.as_str())]);
+            let expanded = expand_includes("main.c", &sources).expect(&source);
+            assert_eq!(expanded.source().trim(), format!("({prefix}{literal} + 7)"));
+        }
+    }
+
+    #[test]
+    fn macro_literal_prefix_requires_adjacency_to_quote() {
+        let sources = BTreeMap::from([("main.c", "#define VALUE(L) L 'a'\nVALUE(-)\n")]);
+        let expanded = expand_includes("main.c", &sources).unwrap();
+        assert_eq!(expanded.source().trim(), "- 'a'");
+    }
+
+    #[test]
+    fn macro_wide_character_literal_does_not_become_negation() {
+        let sources = BTreeMap::from([(
+            "main.c",
+            "#define VALUE(L) L'a'\nint value(void) { return VALUE(-); }\n",
+        )]);
+        let expanded = expand_includes("main.c", &sources).unwrap();
+        assert_eq!(expanded.source().trim(), "int value(void) { return L'a'; }");
+    }
+
+    #[test]
+    fn function_macro_invocations_allow_whitespace_and_comments() {
+        for separator in [
+            "",
+            " ",
+            "\t",
+            " \t ",
+            "/**/",
+            " /* (ignored) */ ",
+            "/**//**/",
+        ] {
+            let source =
+                format!("#define ID(x) (x)\nint value(void) {{ return ID{separator}(1); }}\n");
+            let sources = BTreeMap::from([("main.c", source.as_str())]);
+            let expanded = expand_includes("main.c", &sources).expect(&source);
+            assert_eq!(expanded.source().trim(), "int value(void) { return (1); }");
+        }
+    }
+
+    #[test]
+    fn function_macro_names_without_an_open_parenthesis_are_preserved() {
+        for usage in ["ID", "ID + 1", "ID /* comment */ + 1", "ID // (1)"] {
+            let source = format!("#define ID(x) (x)\n{usage}\n");
+            let sources = BTreeMap::from([("main.c", source.as_str())]);
+            let expanded = expand_includes("main.c", &sources).expect(&source);
+            assert_eq!(expanded.source().trim(), usage);
+        }
+    }
+
+    #[test]
+    fn function_macro_arguments_preserve_adjacent_token_boundaries() {
+        for (replacement, argument, expected) in [
+            ("+x", "+n", "+ +n"),
+            ("-x", "-n", "- -n"),
+            ("x+2", "n+", "n+ +2"),
+            ("x-2", "n-", "n- -2"),
+            ("8/x", "*p", "8/ *p"),
+            ("x/2", "n/", "n/ /2"),
+            ("x.0", "1", "1 .0"),
+        ] {
+            let source = format!("#define APPLY(x) {replacement}\nAPPLY({argument})\n");
+            let sources = BTreeMap::from([("main.c", source.as_str())]);
+            let expanded = expand_includes("main.c", &sources).expect(&source);
+            assert_eq!(expanded.source().trim(), expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn macro_argument_does_not_turn_unary_plus_into_increment() {
+        let sources = BTreeMap::from([(
+            "main.c",
+            "#define PLUS(x) +x\nint value(void) { int n = 1; return PLUS(+n); }\n",
+        )]);
+        let expanded = expand_includes("main.c", &sources).unwrap();
+        assert_eq!(
+            expanded.source().trim(),
+            "int value(void) { int n = 1; return + +n; }"
+        );
+    }
+
+    #[test]
+    fn function_macro_parameters_do_not_replace_parts_of_numbers() {
+        for (parameter, number) in [
+            ("x1", "0x1"),
+            ("U", "1U"),
+            ("LL", "1LL"),
+            ("e3", "1e3"),
+            ("e", "1e+3"),
+            ("f", ".5f"),
+            ("x1p2", "0x1p2"),
+            ("p", "0x1p+2"),
+        ] {
+            let source = format!(
+                "#define VALUE({parameter}) {number}\n#define ADD({parameter}) ({number} + {parameter})\nVALUE(0)\nADD(2)\n"
+            );
+            let sources = BTreeMap::from([("main.c", source.as_str())]);
+            let expanded = expand_includes("main.c", &sources).expect(number);
+            assert_eq!(
+                expanded.source().trim(),
+                format!("{number}\n({number} + 2)")
+            );
+        }
+    }
+
+    #[test]
+    fn hexadecimal_macro_literal_keeps_its_value() {
+        let sources = BTreeMap::from([(
+            "main.c",
+            "#define VALUE(x1) 0x1\nint value(void) { return VALUE(0); }\n",
+        )]);
+        let expanded = expand_includes("main.c", &sources).unwrap();
+        assert_eq!(expanded.source().trim(), "int value(void) { return 0x1; }");
     }
 
     #[test]
@@ -3303,6 +3677,178 @@ int32 run(void) { return 3; }
     }
 
     #[test]
+    fn conditional_comments_are_whitespace_between_tokens() {
+        for condition in [
+            "1 /* enabled */ && !0",
+            "/* leading */ 1",
+            "1/**//**/&&/**/!/**/0",
+            "(/**/1/**/) /* operator */ == /**/ 1",
+            "defined/**/(/**/FEATURE/**/)",
+            "defined/**/FEATURE && !defined/**/MISSING",
+            "1 /* && 0 */ // || 0",
+            "'/' == '/' && '*' == '*'",
+        ] {
+            let source = format!(
+                "#define FEATURE 1\n#if 0\nint wrong_if;\n#elif {condition}\nint selected;\n#else\nint wrong_else;\n#endif\n"
+            );
+            let sources = BTreeMap::from([("main.c", source.as_str())]);
+            let expanded = expand_includes("main.c", &sources).expect(condition);
+            assert!(expanded.source().contains("int selected;"), "{condition}");
+            assert!(!expanded.source().contains("int wrong_"), "{condition}");
+        }
+    }
+
+    #[test]
+    fn conditional_comments_do_not_join_tokens_or_hide_missing_operands() {
+        for condition in [
+            "1/**/1",
+            "1 &/**/& 1",
+            "defined(FEA/**/TURE)",
+            "1 && // missing operand",
+            "1 && /**/",
+            "1 /* unterminated",
+        ] {
+            let source = format!("#if {condition}\nint selected;\n#endif\n");
+            let sources = BTreeMap::from([("main.c", source.as_str())]);
+            assert!(expand_includes("main.c", &sources).is_err(), "{condition}");
+        }
+    }
+
+    #[test]
+    fn defined_operands_accept_both_c_forms_and_whitespace() {
+        for condition in [
+            "defined(FEATURE)",
+            "defined( FEATURE )",
+            "defined \t( \tFEATURE\t )",
+            "defined FEATURE",
+            "defined\tFEATURE",
+            "!defined MISSING",
+            "defined FEATURE && !defined MISSING",
+            "defined MISSING || defined FEATURE",
+            "(defined FEATURE)",
+            "defined FEATURE == 1",
+            "defined FEATURE != defined MISSING",
+        ] {
+            let source = format!(
+                "#define FEATURE 1\n#if {condition}\nint selected;\n#else\nint wrong;\n#endif\n"
+            );
+            let sources = BTreeMap::from([("main.c", source.as_str())]);
+            let expanded = expand_includes("main.c", &sources).expect(condition);
+            assert!(expanded.source().contains("int selected;"), "{condition}");
+            assert!(!expanded.source().contains("int wrong;"), "{condition}");
+        }
+    }
+
+    #[test]
+    fn defined_operands_require_one_identifier_and_balanced_parentheses() {
+        for condition in [
+            "defined",
+            "defined()",
+            "defined( FEATURE",
+            "defined FEATURE)",
+            "defined 1",
+            "defined(1)",
+            "defined FEATURE EXTRA",
+            "defined(FEATURE EXTRA)",
+        ] {
+            let source = format!("#if {condition}\nint selected;\n#endif\n");
+            let sources = BTreeMap::from([("main.c", source.as_str())]);
+            let error = expand_includes("main.c", &sources).expect_err(condition);
+            assert!(
+                error
+                    .to_string()
+                    .contains("unsupported conditional expression"),
+                "{condition}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn directives_accept_adjacent_punctuation() {
+        let sources = BTreeMap::from([
+            (
+                "main.c",
+                r##"#include"config.h"
+#include<stdint.h>
+#if(0)
+int wrong_if;
+#elif(1)
+int selected_elif;
+#else
+int wrong_else;
+#endif
+#if!defined(MISSING)
+int selected_not;
+#endif
+#if(1)
+int selected_if;
+#endif
+"##,
+            ),
+            ("config.h", "int included;\n"),
+        ]);
+        assert_eq!(
+            local_include_paths("main.c", sources["main.c"]).unwrap(),
+            ["config.h"]
+        );
+        let expanded = expand_includes("main.c", &sources).unwrap();
+        for declaration in ["included", "selected_elif", "selected_not", "selected_if"] {
+            assert!(expanded.source().contains(&format!("int {declaration};")));
+        }
+        assert!(!expanded.source().contains("wrong_"));
+    }
+
+    #[test]
+    fn directive_keywords_require_identifier_boundaries() {
+        for keyword in [
+            "include", "ifndef", "ifdef", "if", "elif", "define", "undef",
+        ] {
+            for suffix in ["X", "1", "_"] {
+                let source = format!("#{keyword}{suffix} 1\n");
+                let sources = BTreeMap::from([("main.c", source.as_str())]);
+                let error = expand_includes("main.c", &sources).expect_err(&source);
+                assert!(
+                    error
+                        .to_string()
+                        .contains("unsupported preprocessor directive"),
+                    "{source}: {error}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn conditional_long_long_suffix_letters_must_match_case() {
+        for digits in ["1", "01", "0x1"] {
+            for suffix in [
+                "lL", "Ll", "ulL", "uLl", "UlL", "ULl", "lLu", "lLU", "Llu", "LlU",
+            ] {
+                let source = format!("#if {digits}{suffix} == 1\nint selected;\n#endif\n");
+                let sources = BTreeMap::from([("main.c", source.as_str())]);
+                let error = expand_includes("main.c", &sources).expect_err(&source);
+                assert!(
+                    error
+                        .to_string()
+                        .contains("unsupported conditional expression"),
+                    "{error}"
+                );
+            }
+            for suffix in [
+                "", "u", "U", "l", "L", "ll", "LL", "ul", "uL", "Ul", "UL", "lu", "lU", "Lu", "LU",
+                "ull", "uLL", "Ull", "ULL", "llu", "llU", "LLu", "LLU",
+            ] {
+                let source = format!(
+                    "#if {digits}{suffix} == 1\nint selected;\n#else\nint wrong;\n#endif\n"
+                );
+                let sources = BTreeMap::from([("main.c", source.as_str())]);
+                let expanded = expand_includes("main.c", &sources).expect(&source);
+                assert!(expanded.source().contains("int selected;"), "{source}");
+                assert!(!expanded.source().contains("int wrong;"), "{source}");
+            }
+        }
+    }
+
+    #[test]
     fn conditionals_require_balanced_structure_and_supported_active_conditions() {
         let cases = [
             ("#else\n", "unmatched `#else`"),
@@ -3361,8 +3907,8 @@ int32 run(void) { return 3; }
     #[test]
     fn unsupported_preprocessor_directives_are_rejected() {
         let cases = [(
-            "#include <stdio.h>\n",
-            "system header `<stdio.h>` is not supported",
+            "#include <ctype.h>\n",
+            "system header `<ctype.h>` is not supported",
         )];
         for (source, expected) in cases {
             let error = local_include_paths("main.c", source).unwrap_err();

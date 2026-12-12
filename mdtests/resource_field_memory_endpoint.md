@@ -31,8 +31,6 @@ void claim(int32* data, int32 capacity, int32 start) {
 ```
 
 ```click
-import click::machine_integer;
-
 resource suffix_after_prefix(buffer: struct buffer*) {
     field start: int32;
     owns buffer->data;
@@ -62,9 +60,9 @@ void keep(struct buffer* buffer) {
     ensures suffix.start == old(suffix.start);
 } by {
     unfold(suffix);
-    execute();
+    step_until(function.exit);
     let suffix = fold(suffix_after_prefix(buffer), { start: old(suffix.start) });
-    simp();
+    close();
 }
 
 void claim(int32* data, int32 capacity, int32 start) {
@@ -73,39 +71,29 @@ void claim(int32* data, int32 capacity, int32 start) {
     produces data[start..start + 1];
     requires before.start == start;
     requires start < capacity;
-    ensures after.start == start + 1;
+    ensures to_integer(after.start) == to_integer(start + 1);
     ensures data[start] == 7;
 } by {
     unfold(before);
     have old(before.start) == start;
     have old(before.start) < capacity;
     have forall (k: int32) {
-        old(before.start) + 1 <= k and k < capacity implies data[k] == 0
+        to_integer(old(before.start) + 1) <= to_integer(k) and k < capacity implies data[k] == 0
     } by {
-        intro();
-        intro();
-        extract(old(before.start) + 1 <= k);
-        apply(int32_increment_strictly_increases(old(before.start), capacity)) using {
-            old(before.start) < capacity;
-        };
-        apply(int32_increment_less_equal_implies_less_than(old(before.start), k)) using {
-            old(before.start) < old(before.start) + 1;
-            old(before.start) + 1 <= k;
-        };
-        apply(int32_less_than_implies_less_equal(old(before.start), k)) using {
-            old(before.start) < k;
-        };
-        instantiate(forall (k: int32) {
-            old(before.start) <= k and k < capacity implies data[k] == 0
-        }, k) using {
-            old(before.start) <= k;
-            k < capacity;
-        };
-        assumption();
+        intro() {
+            intro() {
+                have to_integer(old(before.start) + 1) <= to_integer(k);
+                have old(before.start) < old(before.start) + 1;
+                have old(before.start) < k;
+                have old(before.start) <= k;
+                instantiate(forall (k: int32) {
+                    old(before.start) <= k and k < capacity implies data[k] == 0
+                }, k);
+                close();
+            }
+        }
     }
     let after = fold(zero_suffix(data, capacity), { start: old(before.start) + 1 });
-    execute();
-    simp();
 }
 ```
 

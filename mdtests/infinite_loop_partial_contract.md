@@ -22,13 +22,12 @@ int32 spin() diverges {
 } by {
     loop diverges {
         invariant 0 == 0;
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             step();
-            close_invariants();
         }
     }
-    simp();
+    close();
 }
 ```
 

@@ -1,4 +1,8 @@
 use super::*;
+#[cfg(test)]
+use crate::kernel::CompareRelation;
+use crate::kernel::{MachineIntegerType, MachineOperandView, MachineUnaryOp, OverflowOperation};
+use crate::kernel::{OffsetTree, OffsetView};
 
 pub(in crate::surface::proof) fn explicit_loop_preservation_tactics(
     clause: &StructuralClause,
@@ -8,20 +12,24 @@ pub(in crate::surface::proof) fn explicit_loop_preservation_tactics(
     };
     (!tactics
         .iter()
-        .all(|tactic| matches!(tactic, ProofTactic::UnfoldPredicate(_))))
+        .all(|tactic| matches!(tactic, ProofTactic::Reveal(_))))
     .then_some(tactics)
 }
 
 pub(in crate::surface::proof) struct ExecutionProofEnvironment<'a> {
-    pub(in crate::surface::proof) initial_state: &'a CState,
+    pub(in crate::surface::proof) initial_state: &'a ExecutionState,
     pub(in crate::surface::proof) function_block: &'a FunctionBlock,
-    pub(in crate::surface::proof) parsed_function: &'a syntax::C0Function,
-    pub(in crate::surface::proof) function_environment: &'a CExecutionEnvironment,
+    pub(in crate::surface::proof) parsed_function:
+        &'a crate::languages::interface::ImportedFunction,
+    pub(in crate::surface::proof) function_environment: &'a ExecutionEnvironment,
     pub(in crate::surface::proof) spec_definitions: SpecDefinitions<'a>,
     pub(in crate::surface::proof) resource_environment: &'a ResourceEnvironment,
     pub(in crate::surface::proof) theorem_environment: &'a TheoremEnvironment,
-    pub(in crate::surface::proof) function: &'a CFunction,
-    pub(in crate::surface::proof) arguments: &'a [CExpression],
+    pub(in crate::surface::proof) function: &'a ProgramFunction,
+    pub(in crate::surface::proof) loop_source: &'a ProgramFunction,
+    pub(in crate::surface::proof) loop_owner: Option<&'a crate::kernel::WholeContractRoot>,
+    pub(in crate::surface::proof) arguments: &'a [ProgramExpression],
+    pub(in crate::surface::proof) parent_constants: &'a ExecutionProofConstants,
     pub(in crate::surface::proof) surface_propositions: &'a SurfacePropositionMap,
     pub(in crate::surface::proof) source_layout: &'a SourceExecutionLayout,
     pub(in crate::surface::proof) function_source_registry: Arc<FunctionSourceRegistry>,
@@ -32,7 +40,14 @@ pub(in crate::surface::proof) struct ExecutionProofEnvironment<'a> {
     /// `match` arm's bindings, `let { ... } = unfold(...)` names, call-result binders.
     /// The planners resolve them into the loop's written clauses before
     /// lowering, as a `have` goal at that point would.
-    pub(in crate::surface::proof) proof_locals: BTreeMap<String, ContractExpression>,
+    pub(in crate::surface::proof) proof_locals: BinderMap<SyntaxTerm>,
+}
+
+impl<'a> ExecutionProofEnvironment<'a> {
+    pub(in crate::surface::proof) fn parameter_binding(&self) -> ParameterBinding<'a> {
+        self.parent_constants
+            .parameter_binding(self.parsed_function.parameters(), self.arguments)
+    }
 }
 
 #[derive(Clone, Default)]
@@ -40,25 +55,30 @@ pub(in crate::surface::proof) struct LoopProofCertificates {
     pub(in crate::surface::proof) returns: Vec<Arc<LoopReturnProof>>,
     pub(in crate::surface::proof) initialize: Option<ProofCertificate>,
     pub(in crate::surface::proof) preserve: Option<ProofCertificate>,
+    pub(in crate::surface::proof) otherwise: Option<ProofCertificate>,
+    /// For each loop planned here, the points each path that left it
+    /// recorded during its pass.
+    pub(in crate::surface::proof) exit_points: BTreeMap<usize, Vec<RecordedRegionPoints>>,
 }
 
 #[derive(Clone)]
 pub(in crate::surface::proof) struct FrontierLoopProofSource {
     pub(in crate::surface::proof) proof_site: Option<ProofSite>,
-    pub(in crate::surface::proof) claim_label: String,
+    pub(in crate::surface::proof) claim_label: crate::surface::ClaimId,
     /// The `loop` tactic's position among its proof's tactics, as the
     /// claim's refusals number them.
     pub(in crate::surface::proof) loop_tactic_index: usize,
     pub(in crate::surface::proof) loop_source_index: usize,
     pub(in crate::surface::proof) initialize_source_index: Option<usize>,
     pub(in crate::surface::proof) preserve_source_index: Option<usize>,
+    pub(in crate::surface::proof) otherwise_source_index: Option<usize>,
 }
 
 impl FrontierLoopProofSource {
     pub(in crate::surface::proof) fn new(
         clause: &StructuralClause,
         proof_site: Option<ProofSite>,
-        claim_label: &str,
+        claim_label: &crate::surface::ClaimId,
         loop_tactic_index: usize,
         loop_source_index: usize,
     ) -> Self {
@@ -75,13 +95,15 @@ impl FrontierLoopProofSource {
             next_source_index += width;
             start
         });
+        let otherwise_source_index = clause.otherwise_proof().map(|_| next_source_index);
         Self {
             proof_site,
-            claim_label: claim_label.to_string(),
+            claim_label: claim_label.clone(),
             loop_tactic_index,
             loop_source_index,
             initialize_source_index,
             preserve_source_index,
+            otherwise_source_index,
         }
     }
 
@@ -91,13 +113,22 @@ impl FrontierLoopProofSource {
     /// the claim's first top-level tactic. The place is the `loop` tactic,
     /// then the phase: the written phase script's own tactic, or, for the
     /// steps Click plans itself, what those steps were doing.
+    /// The `loop` tactic as messages name it: the claim whose proof writes
+    /// it and its tactic index there.
+    pub(in crate::surface::proof) fn loop_place(&self) -> String {
+        format!(
+            "`{}` tactic {} (`loop`)",
+            self.claim_label, self.loop_tactic_index
+        )
+    }
+
     pub(in crate::surface::proof) fn locate_phase_error(
         &self,
         error: ClickError,
         phase: LoopPhasePlace,
     ) -> ClickError {
         let head = format!("`{}` tactic ", self.claim_label);
-        let loop_place = format!("{head}{} (`loop`)", self.loop_tactic_index);
+        let loop_place = self.loop_place();
         error.with_rewritten_place(|message| {
             let rest = message.strip_prefix(&head)?;
             let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
@@ -131,32 +162,52 @@ impl FrontierLoopProofSource {
 /// Which part of a `loop` tactic a phase proof is.
 #[derive(Clone, Copy)]
 pub(in crate::surface::proof) enum LoopPhasePlace {
-    /// The body steps Click plans for a loop without a written `preserve`.
+    /// The body steps Click plans for a loop without a written `maintain`.
     PlannedPreservation,
-    /// A written `initialize` or `preserve` script.
+    /// A written loop phase script.
     Script(&'static str),
 }
 
 #[derive(Clone)]
 pub(in crate::surface::proof) struct PlanningExecutionContext {
-    pub(in crate::surface::proof) state: CState,
+    pub(in crate::surface::proof) state: ExecutionState,
     pub(in crate::surface::proof) pure_facts: PureFactList,
     pub(in crate::surface::proof) surface_propositions: SurfacePropositionMap,
-    pub(in crate::surface::proof) recorded_snapshots: RecordedSnapshots,
+    pub(in crate::surface::proof) recorded_states: RecordedStates,
     pub(in crate::surface::proof) case_path: Vec<ProofCaseChoice>,
     pub(in crate::surface::proof) next_opaque_call: u64,
     pub(in crate::surface::proof) next_kernel_variable: u64,
+    /// The checked false-guard lane keeps its own continuation.
+    pub(in crate::surface::proof) finishes_loop_guard: bool,
     /// A direct forward `goto` suspends this path until traversal reaches its target.
     pub(in crate::surface::proof) resume_at_statement: Option<usize>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::surface::proof) struct ProofCaseChoice {
-    pub(in crate::surface::proof) condition: ClickProposition,
+    pub(in crate::surface::proof) loop_guard: Option<usize>,
+    pub(in crate::surface::proof) disjunction: bool,
+    pub(in crate::surface::proof) condition: SyntaxProposition,
     pub(in crate::surface::proof) value: bool,
     /// Set when the case is one arm of a proof `match`. Merging then groups
     /// the paths by arm and rebuilds the `match` instead of an `if`.
     pub(in crate::surface::proof) match_arm: Option<ProofMatchArmCase>,
+}
+
+impl From<&CaseAssumption> for ProofCaseChoice {
+    fn from(assumption: &CaseAssumption) -> Self {
+        let (condition, value) = assumption.disjunction_arm.as_deref().map_or(
+            (&assumption.condition, assumption.value),
+            |(condition, value)| (condition, *value),
+        );
+        Self {
+            loop_guard: assumption.loop_guard,
+            disjunction: assumption.disjunction_arm.is_some(),
+            condition: condition.clone(),
+            value,
+            match_arm: assumption.match_arm.clone(),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -229,7 +280,8 @@ fn merge_path_aligned_certificates_with_match_policy(
             )));
         }
         while let Some(first) = paths[0].choices().first() {
-            if retain_common_match_cases && first.match_arm.is_some() {
+            if first.loop_guard.is_some() || retain_common_match_cases && first.match_arm.is_some()
+            {
                 break;
             }
             crate::instrumentation::record_deterministic_work(paths.len());
@@ -276,9 +328,19 @@ fn merge_path_aligned_certificates_with_match_policy(
         }
 
         let choice = &paths[0].choices()[0];
+        let loop_guard = choice.loop_guard;
         let condition = choice.condition.clone();
+        let disjunction = choice.disjunction;
         let match_header = choice.match_arm.as_ref().map(|case| case.source.clone());
         crate::instrumentation::record_deterministic_work(paths.len());
+        if paths
+            .iter()
+            .any(|path| path.choices()[0].loop_guard != loop_guard)
+        {
+            return Err(ClickError::new(format!(
+                "`{claim_label}` path-aligned certificates disagree on the next loop exit"
+            )));
+        }
         if let Some(header) = &match_header {
             if paths.iter().any(|path| {
                 path.choices()[0]
@@ -291,7 +353,9 @@ fn merge_path_aligned_certificates_with_match_policy(
                 )));
             }
         } else if paths.iter().any(|path| {
-            path.choices()[0].condition != condition || path.choices()[0].match_arm.is_some()
+            path.choices()[0].condition != condition
+                || path.choices()[0].disjunction != disjunction
+                || path.choices()[0].match_arm.is_some()
         }) {
             return Err(ClickError::new(format!(
                 "`{claim_label}` path-aligned certificates have incompatible next branch conditions"
@@ -334,26 +398,94 @@ fn merge_path_aligned_certificates_with_match_policy(
         }
 
         crate::instrumentation::record_deterministic_work(paths.len() + 1);
-        if let Some(header) = match_header {
+        if let Some(loop_index) = loop_guard {
+            let common = paths[0].steps().first();
+            let Some(ProofStep::Loop(clause)) = common else {
+                return Err(ClickError::new(
+                    "finishing guard lost its checked loop certificate",
+                ));
+            };
+            let mut clause = clause.clone();
+            if clause.region != CodeRegion::Loop(loop_index) {
+                return Err(ClickError::new("finishing guard selected a different loop"));
+            }
+            if paths.iter().any(|path| path.steps().first() != common) {
+                return Err(ClickError::new(
+                    "loop exit paths disagree on their checked loop certificate",
+                ));
+            }
+            let mut finishing = Vec::new();
+            let mut continuing = Vec::new();
+            for mut path in paths {
+                let finishes = path.choices()[0].value;
+                path.step += 1;
+                path.case += 1;
+                if finishes {
+                    finishing.push(path);
+                } else {
+                    continuing.push(path);
+                }
+            }
+            let otherwise = clause
+                .otherwise_proof
+                .as_mut()
+                .ok_or_else(|| ClickError::new("finishing guard lost its checked prefix"))?;
+            otherwise.steps_mut().push(ProofStep::Finish);
+            otherwise
+                .steps_mut()
+                .extend(merge(claim_label, finishing, retain_common_match_cases)?.into_steps());
+            prefix.push(ProofStep::Loop(clause));
+            if !continuing.is_empty() {
+                prefix.extend(
+                    merge(claim_label, continuing, retain_common_match_cases)?.into_steps(),
+                );
+            }
+        } else if let Some(header) = match_header {
             let mut arm_paths: Vec<Vec<Cursor<'_>>> =
                 (0..header.arms.len()).map(|_| Vec::new()).collect();
+            let mut continuation_paths = Vec::new();
+            let mut continuing_prefixes = None;
             for mut path in paths {
-                let arm = path.choices()[0]
+                let destination = &path.path.case_path[path.case]
                     .match_arm
                     .as_ref()
-                    .expect("a match case names its arm")
-                    .arm;
+                    .expect("a match case names its destination")
+                    .destination;
                 path.case += 1;
-                let Some(slot) = arm_paths.get_mut(arm) else {
-                    return Err(ClickError::new(format!(
-                        "`{claim_label}` path-aligned certificate names an unknown proof `match` arm"
-                    )));
-                };
-                slot.push(path);
+                match destination {
+                    ProofMatchDestination::Constructor(arm) => {
+                        let Some(slot) = arm_paths.get_mut(*arm) else {
+                            return Err(ClickError::new(format!(
+                                "`{claim_label}` path-aligned certificate names an unknown proof `match` arm"
+                            )));
+                        };
+                        slot.push(path);
+                    }
+                    ProofMatchDestination::Continuation(prefixes) => {
+                        if continuing_prefixes
+                            .as_ref()
+                            .is_some_and(|old| !Arc::ptr_eq(old, prefixes))
+                        {
+                            return Err(ClickError::new(format!(
+                                "`{claim_label}` match continuation has inconsistent constructor prefixes"
+                            )));
+                        }
+                        continuing_prefixes = Some(prefixes.clone());
+                        continuation_paths.push(path);
+                    }
+                }
             }
+            let continuing = continuing_prefixes.as_deref().unwrap_or(&[]);
             let mut arms = Vec::with_capacity(header.arms.len());
-            for (arm, paths) in header.arms.iter().zip(arm_paths) {
-                let proof = if paths.is_empty() {
+            for (index, (arm, paths)) in header.arms.iter().zip(arm_paths).enumerate() {
+                let proof = if let Some(checked) = continuing.get(index).and_then(Option::as_ref) {
+                    if !paths.is_empty() {
+                        return Err(ClickError::new(format!(
+                            "`{claim_label}` match constructor both finishes and joins"
+                        )));
+                    }
+                    checked.clone()
+                } else if paths.is_empty() {
                     // No path means the written arm closed by contradiction;
                     // admit its source tactics exactly as the old merger did.
                     crate::instrumentation::record_deterministic_work(arm.tactics.len());
@@ -363,7 +495,14 @@ fn merge_path_aligned_certificates_with_match_policy(
                         ))
                     })?
                 } else {
-                    merge(claim_label, paths, retain_common_match_cases)?
+                    let checked = merge(claim_label, paths, retain_common_match_cases)?;
+                    if continuing_prefixes.is_some() {
+                        let mut steps = vec![ProofStep::Finish];
+                        steps.extend(checked.into_steps());
+                        ProofCertificate::from_steps(steps)?
+                    } else {
+                        checked
+                    }
                 };
                 arms.push(CertificateInductionArm {
                     type_name: arm.type_name.clone(),
@@ -372,10 +511,20 @@ fn merge_path_aligned_certificates_with_match_policy(
                     proof: Box::new(proof),
                 });
             }
+            let continuation = if continuation_paths.is_empty() {
+                None
+            } else {
+                Some(Box::new(merge(
+                    claim_label,
+                    continuation_paths,
+                    retain_common_match_cases,
+                )?))
+            };
             prefix.push(ProofStep::Match {
                 scrutinee: header.scrutinee.clone(),
                 ensuring: header.ensuring.clone(),
                 arms,
+                continuation,
             });
         } else {
             let (mut then_paths, mut else_paths) = (Vec::new(), Vec::new());
@@ -394,12 +543,16 @@ fn merge_path_aligned_certificates_with_match_policy(
                     describe_click_proposition(&condition)
                 )));
             }
-            prefix.push(ProofStep::If {
-                condition,
-                ensuring: None,
-                then_proof: Box::new(merge(claim_label, then_paths, retain_common_match_cases)?),
-                else_proof: Box::new(merge(claim_label, else_paths, retain_common_match_cases)?),
-            });
+            let split = if disjunction {
+                ProofCaseCondition::Cases(condition)
+            } else {
+                ProofCaseCondition::If(condition)
+            };
+            prefix.push(split.step(
+                None,
+                merge(claim_label, then_paths, retain_common_match_cases)?,
+                merge(claim_label, else_paths, retain_common_match_cases)?,
+            ));
         }
         // Every prefix came from a checked certificate and every new control
         // node contains checked children. Revalidating their whole subtrees
@@ -448,6 +601,16 @@ pub(in crate::surface::proof) fn certificate_leaf_for_case_path(
     ) -> Result<(), ClickError> {
         for tactic in tactics {
             match tactic {
+                ProofTactic::Loop(clause)
+                    if case_path
+                        .get(*next_case)
+                        .and_then(|case| case.loop_guard)
+                        .is_some_and(|index| clause.region() == &CodeRegion::Loop(index)) =>
+                {
+                    offsets.push(selected.len());
+                    *next_case += 1;
+                    selected.push(tactic.clone());
+                }
                 ProofTactic::If(proof_if) if proof_if.ensuring.is_some() => {
                     selected.push(tactic.clone());
                 }
@@ -457,10 +620,16 @@ pub(in crate::surface::proof) fn certificate_leaf_for_case_path(
                     // C `if` consumed on this one path, not a case the
                     // validation path split at. Keep it whole and charge no
                     // case (A26, gap 57a); without this a `branch` in a
-                    // `preserve` arm is refused as a certificate that
+                    // `maintain` arm is refused as a certificate that
                     // disagrees with its validation path.
                     let matched_case = case_path.get(*next_case).filter(|choice| {
-                        choice.match_arm.is_none() && choice.condition == proof_if.condition
+                        choice.loop_guard.is_none()
+                            && choice.match_arm.is_none()
+                            && !choice.disjunction
+                            && super::super::proof_object::same_branch_condition(
+                                &choice.condition,
+                                &proof_if.condition,
+                            )
                     });
                     //
                     // The same holds for a proof `if` whose arms rejoined:
@@ -479,6 +648,27 @@ pub(in crate::surface::proof) fn certificate_leaf_for_case_path(
                         } else {
                             &proof_if.else_tactics
                         },
+                        case_path,
+                        next_case,
+                        selected,
+                        offsets,
+                    )?;
+                }
+                ProofTactic::Cases(cases) if cases.ensuring.is_none() => {
+                    let (condition, left, right) = cases.binary();
+                    let Some(choice) = case_path.get(*next_case).filter(|choice| {
+                        choice.loop_guard.is_none()
+                            && choice.disjunction
+                            && choice.condition == condition
+                    }) else {
+                        selected.push(tactic.clone());
+                        continue;
+                    };
+                    offsets.push(selected.len());
+                    *next_case += 1;
+                    select(
+                        claim_label,
+                        if choice.value { &left } else { &right },
                         case_path,
                         next_case,
                         selected,
@@ -509,11 +699,14 @@ pub(in crate::surface::proof) fn certificate_leaf_for_case_path(
                         selected.push(tactic.clone());
                         continue;
                     };
+                    let ProofMatchDestination::Constructor(index) = arm_case.destination else {
+                        selected.push(tactic.clone());
+                        continue;
+                    };
                     offsets.push(selected.len());
-                    let arm = proof_match.arms.get(arm_case.arm).ok_or_else(|| {
+                    let arm = proof_match.arms.get(index).ok_or_else(|| {
                         ClickError::new(format!(
-                            "`{claim_label}` surface certificate proof `match` has no arm {}",
-                            arm_case.arm
+                            "`{claim_label}` surface certificate proof `match` has no arm {index}"
                         ))
                     })?;
                     *next_case += 1;
@@ -562,68 +755,113 @@ pub(in crate::surface::proof) struct CertifiedConditionTransition {
     pub(in crate::surface::proof) theorem: Theorem,
 }
 
-pub(in crate::surface::proof) fn surface_c_condition(
-    condition: &CExpression,
-    state: &CState,
-) -> ClickProposition {
-    pub(in crate::surface::proof) fn expression(expression: &CExpression) -> ContractExpression {
-        substitute_c_fragment_as_contract_with_numerals(expression, &BTreeMap::new(), true)
-            .expect("converting a C expression without substitutions cannot fail")
-    }
+/// The C condition as a proof proposition. A step result in it is spelled by
+/// its step, by the conversion every C fragment gets.
+pub(in crate::surface::proof) fn surface_program_condition(
+    condition: &ProgramExpression,
+    state: &ExecutionState,
+    points: Option<&RecordedStates>,
+) -> Result<SyntaxProposition, ClickError> {
+    Ok(surface_program_condition_unresolved(
+        condition, state, points,
+    ))
+}
 
-    let comparison = |left: &CExpression, operator: ComparisonOperator, right: &CExpression| {
-        let address_comparison = matches!(
-            operator,
-            ComparisonOperator::Equal | ComparisonOperator::NotEqual
-        ) && crate::kernel::c_expression_has_pointer_type(state, left)
-            && crate::kernel::c_expression_has_pointer_type(state, right);
-        let operand = |value: &CExpression| {
-            if address_comparison {
-                expression(&crate::kernel::c_cast(value.clone(), CType::UInt64))
-            } else {
-                expression(value)
+fn surface_program_condition_unresolved(
+    condition: &ProgramExpression,
+    state: &ExecutionState,
+    points: Option<&RecordedStates>,
+) -> SyntaxProposition {
+    let no_values = BTreeMap::new();
+    let source_names = crate::surface::lowering::ContractSubstitutions::with_source_names(
+        &no_values,
+        state.locals(),
+        points,
+    );
+    // A local is written by its name where the condition's state resolves
+    // that name to it, as a proof that writes the condition reads it.
+    let expression = |expression: &ProgramExpression| -> SyntaxTerm {
+        substitute_program_expression_as_contract_with_numerals(
+            expression,
+            source_names.clone(),
+            true,
+        )
+        .expect("converting a C expression without substitutions cannot fail")
+    };
+
+    let comparison =
+        |left: &ProgramExpression, operator: ComparisonOperator, right: &ProgramExpression| {
+            let address_comparison =
+                matches!(
+                    operator,
+                    ComparisonOperator::Equal | ComparisonOperator::NotEqual
+                ) && crate::kernel::program_expression_has_pointer_type(state, left)
+                    && crate::kernel::program_expression_has_pointer_type(state, right);
+            let operand = |value: &ProgramExpression| {
+                if address_comparison {
+                    expression(&crate::kernel::program_expression::cast(
+                        value.clone(),
+                        ProgramType::UInt64,
+                    ))
+                } else {
+                    expression(value)
+                }
+            };
+            SyntaxProposition::Comparison {
+                left: operand(left),
+                operator,
+                right: operand(right),
             }
         };
-        ClickProposition::Comparison {
-            left: operand(left),
-            operator,
-            right: operand(right),
-        }
-    };
     match condition {
         // Boolean conversion preserves truthiness. Retain the predicate's
         // ordinary source spelling rather than printing a value-level cast
         // around a comparison, which has no contract-expression syntax.
-        CExpression::Cast {
+        ProgramExpression::Cast {
             expression,
-            target_type: CType::Bool,
+            target_type: ProgramType::Bool,
             ..
-        } => surface_c_condition(expression, state),
-        CExpression::Equal(left, right) => comparison(left, ComparisonOperator::Equal, right),
-        CExpression::NotEqual(left, right) => comparison(left, ComparisonOperator::NotEqual, right),
-        CExpression::LessThan(left, right) => comparison(left, ComparisonOperator::LessThan, right),
-        CExpression::LessEqual(left, right) => {
+        } => surface_program_condition_unresolved(expression, state, points),
+        ProgramExpression::Equal(left, right) => comparison(left, ComparisonOperator::Equal, right),
+        ProgramExpression::NotEqual(left, right) => {
+            comparison(left, ComparisonOperator::NotEqual, right)
+        }
+        ProgramExpression::LessThan(left, right) => {
+            comparison(left, ComparisonOperator::LessThan, right)
+        }
+        ProgramExpression::LessEqual(left, right) => {
             comparison(left, ComparisonOperator::LessEqual, right)
         }
-        CExpression::GreaterThan(left, right) => {
+        ProgramExpression::GreaterThan(left, right) => {
             comparison(left, ComparisonOperator::GreaterThan, right)
         }
-        CExpression::GreaterEqual(left, right) => {
+        ProgramExpression::GreaterEqual(left, right) => {
             comparison(left, ComparisonOperator::GreaterEqual, right)
         }
-        CExpression::Not(body) => ClickProposition::Not(Box::new(surface_c_condition(body, state))),
-        CExpression::And(left, right) => ClickProposition::And(
-            Box::new(surface_c_condition(left, state)),
-            Box::new(surface_c_condition(right, state)),
+        ProgramExpression::Not(body) => SyntaxProposition::Not(Box::new(
+            surface_program_condition_unresolved(body, state, points),
+        )),
+        ProgramExpression::And(left, right) => SyntaxProposition::And(
+            Box::new(surface_program_condition_unresolved(left, state, points)),
+            Box::new(surface_program_condition_unresolved(right, state, points)),
         ),
-        CExpression::Or(left, right) => ClickProposition::Or(
-            Box::new(surface_c_condition(left, state)),
-            Box::new(surface_c_condition(right, state)),
+        ProgramExpression::Or(left, right) => SyntaxProposition::Or(
+            Box::new(surface_program_condition_unresolved(left, state, points)),
+            Box::new(surface_program_condition_unresolved(right, state, points)),
         ),
-        condition => ClickProposition::Comparison {
+        // A `bool` value is the claim on itself (Stage 5): `Bool` has no
+        // integer value to compare with zero.
+        condition if crate::kernel::program_expression_has_bool_type(state, condition) => {
+            SyntaxProposition::Comparison {
+                left: expression(condition),
+                operator: ComparisonOperator::NotEqual,
+                right: crate::surface::bool_literal(false),
+            }
+        }
+        condition => SyntaxProposition::Comparison {
             left: expression(condition),
             operator: ComparisonOperator::NotEqual,
-            right: expression(&CExpression::Value(int32(0))),
+            right: expression(&ProgramExpression::value(int32(0))),
         },
     }
 }
@@ -649,13 +887,16 @@ pub(in crate::surface) enum StatementPrerequisitePolicy {
 /// The source-backed retry admits pure condition/logical trees and the
 /// deliberately narrow quantified external-byte-range slice. Other
 /// stateful propositions remain on the compatibility route until their
-/// snapshot transport is defined.
+/// state transport is defined.
 const SOURCE_CAPABILITY_MAX_NODES: usize = 4096;
 
-fn is_one_byte_external_range(bytes: &Bitvector32Term) -> bool {
-    matches!(bytes, Bitvector32Term::Constant(1))
-        || matches!(bytes, Bitvector32Term::Subtract(end, start)
-            if end.as_ref() == &Bitvector32Term::add(start.as_ref().clone(), Bitvector32Term::Constant(1)))
+fn is_one_byte_external_range(bytes: MachineOperandView<'_>) -> bool {
+    let bytes = bytes.written_input_view();
+    matches!(
+        bytes.written_literal_bits(),
+        Some((MachineIntegerType::Int32 | MachineIntegerType::UInt32, 1))
+    ) || matches!(bytes.binary(), Some((MachineIntegerType::Int32, crate::kernel::MachineBinaryOp::Subtract, [end, start]))
+            if end.is_int32_successor_of(start))
 }
 
 /// Recognize only the direct kernel carrier shapes.  The main iterative walk
@@ -664,7 +905,7 @@ fn source_range_capability_is_supported(proposition: &Proposition) -> Option<boo
     let Proposition::ForAll { sort, .. } = proposition else {
         let Proposition::Exists {
             var,
-            sort: Sort::CInt32,
+            sort: Sort::ProgramInt32,
             body,
             ..
         } = proposition
@@ -682,10 +923,15 @@ fn source_range_capability_is_supported(proposition: &Proposition) -> Option<boo
             return None;
         };
         let guard = |p: &Proposition| {
-            matches!(p,
-            Proposition::ConditionIs(ConditionTerm::Bitvector32SignedAddOverflows(left, right), false)
-                if left.as_ref() == &Bitvector32Term::Variable(*var)
-                    && right.as_ref() == &Bitvector32Term::Constant(1))
+            let Proposition::ConditionIs(field, false) = p else {
+                return false;
+            };
+            matches!(
+                field.producer_view().overflow(),
+                Some((MachineIntegerType::Int32, OverflowOperation::Add, [left, right]))
+                    if left.variable() == Some(&**var)
+                        && right.literal() == Some(OldMachineTerm::constant(1))
+            )
         };
         let range = if guard(left) {
             right
@@ -696,7 +942,8 @@ fn source_range_capability_is_supported(proposition: &Proposition) -> Option<boo
         };
         return source_range_universal_is_supported(range).then_some(true);
     };
-    (*sort == Sort::CInt32 && source_range_universal_is_supported(proposition)).then_some(false)
+    (*sort == Sort::ProgramInt32 && source_range_universal_is_supported(proposition))
+        .then_some(false)
 }
 
 fn source_range_universal_is_supported(proposition: &Proposition) -> bool {
@@ -706,18 +953,18 @@ fn source_range_universal_is_supported(proposition: &Proposition) -> bool {
     let Proposition::Implies(_, consequent) = body.as_ref() else {
         return false;
     };
-    let Proposition::CMemoryLoadable { base, bytes, .. } = consequent.as_ref() else {
+    let Proposition::MemoryLoadable { base, bytes, .. } = consequent.as_ref() else {
         return false;
     };
-    *sort == Sort::CInt32
-        && matches!(base.block, crate::kernel::PointerBlock::ExternalArgument)
-        && is_one_byte_external_range(bytes)
+    *sort == Sort::ProgramInt32
+        && matches!(base.base, crate::kernel::AddressBase::ExternalArgument)
+        && is_one_byte_external_range(bytes.operand_view())
 }
 
 /// A whole written existential range can require a caller-witness projection
 /// even when lowering produced no implicit per-cell read obligations. This
 /// only enables proof search; the retained source projection and transport
-/// steps still check every premise and snapshot independently.
+/// steps still check every premise and state independently.
 fn has_explicit_existential_byte_range(proposition: &Proposition) -> bool {
     let proposition = match proposition {
         Proposition::Implies(_, body) => body.as_ref(),
@@ -725,17 +972,14 @@ fn has_explicit_existential_byte_range(proposition: &Proposition) -> bool {
     };
     let Proposition::Exists {
         var,
-        sort: Sort::CInt32,
+        sort: Sort::ProgramInt32,
         body,
         ..
     } = proposition
     else {
         return false;
     };
-    let width = Bitvector32Term::add(
-        Bitvector32Term::Variable(*var),
-        Bitvector32Term::Constant(1),
-    );
+    let index = OldMachineTerm::var(**var);
     let mut work = vec![body.as_ref()];
     let mut visited = 0;
     while let Some(part) = work.pop() {
@@ -749,9 +993,12 @@ fn has_explicit_existential_byte_range(proposition: &Proposition) -> bool {
                 work.push(left);
                 work.push(right);
             }
-            Proposition::CMemoryLoadable { base, bytes, .. }
-                if base.block == crate::kernel::PointerBlock::ExternalArgument
-                    && *bytes == width =>
+            Proposition::MemoryLoadable { base, bytes, .. }
+                if base.base == crate::kernel::AddressBase::ExternalArgument
+                    && bytes
+                        .operand_view()
+                        .written_input_view()
+                        .is_int32_successor_of(MachineOperandView::Old(&index)) =>
             {
                 return true;
             }
@@ -765,7 +1012,7 @@ pub(in crate::surface) fn source_backed_requirement_is_supported(
     proposition: &Proposition,
     source_requirement_ordinal: Option<usize>,
     source_requirement_is_state_independent: bool,
-    source_snapshot: Option<crate::kernel::CMemorySnapshotIdentity>,
+    source_memory_state: Option<crate::kernel::MemoryStateIdentity>,
 ) -> Result<bool, ClickError> {
     if source_requirement_ordinal.is_none() {
         return Ok(false);
@@ -801,171 +1048,233 @@ pub(in crate::surface) fn source_backed_requirement_is_supported(
     // propositions.  Static-array preconditions are the one deliberately
     // audited exception: their indexed loads are read at the call frontier,
     // so they may be retried only when every load variable is registered from
-    // that exact snapshot and names static storage below.
-    let static_snapshot = if source_requirement_is_state_independent || quantified_external_range {
+    // that exact state and names static storage below.
+    let static_state = if source_requirement_is_state_independent || quantified_external_range {
         None
     } else {
-        let Some(source_snapshot) = source_snapshot else {
+        let Some(source_memory_state) = source_memory_state else {
             return Ok(false);
         };
-        Some(source_snapshot)
+        Some(source_memory_state)
     };
     enum Work<'a> {
         Proposition(&'a Proposition, usize),
-        Condition(&'a ConditionTerm),
-        Bitvector(&'a Bitvector32Term),
-        PointerOffset(&'a PointerOffsetTerm),
+        Condition(crate::kernel::BooleanOperandView<'a>),
+        Machine(MachineOperandView<'a>),
+        PointerOffset(&'a AddressOffset),
     }
-    let mut work = vec![Work::Proposition(proposition, 0)];
-    let mut visited = 0;
-    let mut saw_static_load = false;
-    let mut saw_external_range = false;
-    while let Some(item) = work.pop() {
-        visited += 1;
-        crate::instrumentation::record_deterministic_work(1);
-        if visited > SOURCE_CAPABILITY_MAX_NODES {
-            return Err(ClickError::new(format!(
-                "source-backed requirement capability exceeded structural limit {SOURCE_CAPABILITY_MAX_NODES}"
-            )));
-        }
-        super::super::check_verification_deadline()?;
-        match item {
-            Work::Proposition(
-                Proposition::ConditionIs(ConditionTerm::Bitvector32SignedAddOverflows(_, _), true),
-                _,
-            ) if quantified_external_range => {
-                return Ok(false);
+    /// The walk's flags and its shared counters. A scaled index's operand
+    /// is walked by a nested walk over the same state, run where the
+    /// operand's item would have been popped, so it visits and counts as one
+    /// stack would.
+    struct Walk {
+        quantified_external_range: bool,
+        guarded_external_range: bool,
+        explicit_range: bool,
+        static_state: Option<crate::kernel::MemoryStateIdentity>,
+        visited: usize,
+        saw_static_load: bool,
+        saw_external_range: bool,
+    }
+    /// `Ok(false)` refuses the requirement; `Ok(true)` finishes the walk.
+    fn walk<'a>(
+        mut work: Vec<Work<'a>>,
+        state: &mut Walk,
+        inspect_written_arguments: bool,
+    ) -> Result<bool, ClickError> {
+        let quantified_external_range = state.quantified_external_range;
+        let guarded_external_range = state.guarded_external_range;
+        let explicit_range = state.explicit_range;
+        let static_state = state.static_state;
+        while let Some(item) = work.pop() {
+            state.visited += 1;
+            crate::instrumentation::record_deterministic_work(1);
+            if state.visited > SOURCE_CAPABILITY_MAX_NODES {
+                return Err(ClickError::new(format!(
+                    "source-backed requirement capability exceeded structural limit {SOURCE_CAPABILITY_MAX_NODES}"
+                )));
             }
-            Work::Proposition(Proposition::ConditionIs(condition, _), _) => {
-                work.push(Work::Condition(condition));
-            }
-            Work::Proposition(Proposition::And(left, right), depth)
-            | Work::Proposition(Proposition::Or(left, right), depth)
-            | Work::Proposition(Proposition::Implies(left, right), depth) => {
-                work.push(Work::Proposition(right, depth));
-                work.push(Work::Proposition(left, depth));
-            }
-            Work::Proposition(Proposition::Not(body), depth) => {
-                work.push(Work::Proposition(body, depth));
-            }
-            Work::Proposition(Proposition::ForAll { body, .. }, depth)
-            | Work::Proposition(Proposition::Exists { body, .. }, depth) => {
-                let maximum_depth = usize::from(guarded_external_range);
-                if depth > maximum_depth {
-                    return Ok(false);
-                }
-                work.push(Work::Proposition(body, depth + 1));
-            }
-            Work::Proposition(Proposition::CMemoryLoadable { base, bytes, .. }, _)
-                if quantified_external_range
-                    && matches!(base.block, crate::kernel::PointerBlock::ExternalArgument)
-                    && (is_one_byte_external_range(bytes) || explicit_range) =>
-            {
-                saw_external_range = true;
-                work.push(Work::Bitvector(bytes));
-                work.push(Work::PointerOffset(&base.offset));
-            }
-            Work::Proposition(
-                Proposition::CMemoryReadDefined {
-                    pointer,
-                    value_type: CType::UInt8,
-                    ..
-                },
-                _,
-            ) if explicit_range
-                && matches!(pointer.block, crate::kernel::PointerBlock::ExternalArgument) =>
-            {
-                work.push(Work::PointerOffset(&pointer.offset));
-            }
-            Work::Proposition(_, _) => return Ok(false),
-            Work::Condition(crate::kernel::binary_bitvector_condition!(left, right)) => {
-                work.push(Work::Bitvector(right));
-                work.push(Work::Bitvector(left));
-            }
-            Work::Condition(ConditionTerm::Constant(_)) => {}
-            Work::Condition(ConditionTerm::Variable(variable))
-                if !crate::kernel::is_load_variable(variable) => {}
-            Work::Condition(_) => return Ok(false),
-            Work::Bitvector(
-                Bitvector32Term::Constant(_)
-                | Bitvector32Term::Int64Constant(_)
-                | Bitvector32Term::UInt64Constant(_),
-            ) => {}
-            Work::Bitvector(term @ Bitvector32Term::MemoryLoad(_, _, _))
-                if static_snapshot.is_some_and(|_| {
-                    registered_static_memory_load_matches_snapshot(
-                        term,
-                        static_snapshot.expect("static capability has a source snapshot"),
-                    )
-                }) =>
-            {
-                saw_static_load = true;
-            }
-            Work::Bitvector(Bitvector32Term::Variable(variable))
-                if !crate::kernel::is_load_variable(variable) => {}
-            Work::Bitvector(Bitvector32Term::Variable(variable))
-                if quantified_external_range
-                    && crate::kernel::is_load_variable(variable)
-                    && crate::kernel::registered_load_for_variable(variable).is_some() => {}
-            Work::Bitvector(Bitvector32Term::Variable(variable))
-                if static_snapshot.is_some_and(|_| {
-                    registered_static_load_matches_snapshot(
-                        variable,
-                        static_snapshot.expect("static capability has a source snapshot"),
-                    )
-                }) =>
-            {
-                saw_static_load = true;
-            }
-            Work::Bitvector(crate::kernel::binary_bitvector32_term!(left, right)) => {
-                work.push(Work::Bitvector(right));
-                work.push(Work::Bitvector(left));
-            }
-            Work::Bitvector(Bitvector32Term::BitwiseNot(body)) => {
-                work.push(Work::Bitvector(body));
-            }
-            Work::Bitvector(_) => return Ok(false),
-            Work::PointerOffset(PointerOffsetTerm::Constant(_)) => {}
-            Work::PointerOffset(PointerOffsetTerm::Variable(variable)) => {
-                if crate::kernel::is_load_variable(variable)
-                    && crate::kernel::registered_load_for_variable(variable).is_none()
+            super::super::check_verification_deadline()?;
+            match item {
+                Work::Proposition(Proposition::ConditionIs(field, true), _)
+                    if quantified_external_range
+                        && matches!(
+                            field.producer_view().overflow(),
+                            Some((MachineIntegerType::Int32, OverflowOperation::Add, _))
+                        ) =>
                 {
                     return Ok(false);
                 }
-            }
-            Work::PointerOffset(PointerOffsetTerm::Add(left, right)) => {
-                work.push(Work::PointerOffset(right));
-                work.push(Work::PointerOffset(left));
-            }
-            Work::PointerOffset(PointerOffsetTerm::Int32Scaled { value, .. })
-            | Work::PointerOffset(PointerOffsetTerm::Int64Scaled { value, .. }) => {
-                work.push(Work::Bitvector(value));
+                Work::Proposition(Proposition::ConditionIs(condition, _), _) => {
+                    if condition.producer_view().constant().is_some() {
+                        continue;
+                    }
+                    if let Some(variable) = condition.producer_view().variable() {
+                        if crate::kernel::is_load_variable(variable) {
+                            return Ok(false);
+                        }
+                    } else {
+                        work.push(Work::Condition(condition.producer_view()));
+                    }
+                }
+                Work::Proposition(Proposition::And(left, right), depth)
+                | Work::Proposition(Proposition::Or(left, right), depth)
+                | Work::Proposition(Proposition::Implies(left, right), depth) => {
+                    work.push(Work::Proposition(right, depth));
+                    work.push(Work::Proposition(left, depth));
+                }
+                Work::Proposition(Proposition::Not(body), depth) => {
+                    work.push(Work::Proposition(body, depth));
+                }
+                Work::Proposition(Proposition::ForAll { body, .. }, depth)
+                | Work::Proposition(Proposition::Exists { body, .. }, depth) => {
+                    let maximum_depth = usize::from(guarded_external_range);
+                    if depth > maximum_depth {
+                        return Ok(false);
+                    }
+                    work.push(Work::Proposition(body, depth + 1));
+                }
+                Work::Proposition(Proposition::MemoryLoadable { base, bytes, .. }, _)
+                    if quantified_external_range
+                        && matches!(base.base, crate::kernel::AddressBase::ExternalArgument)
+                        && (is_one_byte_external_range(bytes.operand_view()) || explicit_range) =>
+                {
+                    state.saw_external_range = true;
+                    work.push(Work::Machine(bytes.operand_view()));
+                    work.push(Work::PointerOffset(&base.offset));
+                }
+                Work::Proposition(
+                    Proposition::MemoryReadDefined {
+                        pointer,
+                        value_type: ProgramType::UInt8,
+                        ..
+                    },
+                    _,
+                ) if explicit_range
+                    && matches!(pointer.base, crate::kernel::AddressBase::ExternalArgument) =>
+                {
+                    work.push(Work::PointerOffset(&pointer.offset));
+                }
+                Work::Proposition(_, _) => return Ok(false),
+                Work::Condition(view) => {
+                    let Some((_, operands)) = view.machine_arguments() else {
+                        return Ok(false);
+                    };
+                    work.extend(operands.into_iter().rev().map(Work::Machine));
+                }
+                Work::Machine(view) => {
+                    // Predicate and byte-count inputs expose their exact producer
+                    // arguments. A scaled pointer index has its own bounded syntax.
+                    let view = if inspect_written_arguments {
+                        view.written_input_view()
+                    } else {
+                        view
+                    };
+                    if let Some(variable) = view.variable() {
+                        if !crate::kernel::is_load_variable(variable)
+                            || (quantified_external_range
+                                && crate::kernel::registered_load_for_variable(variable).is_some())
+                        {
+                            continue;
+                        }
+                        if !static_state.is_some_and(|state| {
+                            registered_static_load_matches_state(variable, state)
+                        }) {
+                            return Ok(false);
+                        }
+                        state.saw_static_load = true;
+                    } else if view.read_kind().is_some() {
+                        if quantified_external_range {
+                            continue;
+                        }
+                        if !static_state.is_some_and(|state| {
+                            registered_static_memory_load_matches_state(view, state)
+                        }) {
+                            return Ok(false);
+                        }
+                        state.saw_static_load = true;
+                    } else if let Some((
+                        MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                        _,
+                        children,
+                    )) = view.binary()
+                    {
+                        work.extend(children.into_iter().rev().map(Work::Machine));
+                    } else if let Some((
+                        MachineIntegerType::Int32,
+                        MachineUnaryOp::BitwiseNot,
+                        child,
+                    )) = view.unary()
+                    {
+                        work.push(Work::Machine(child));
+                    } else if !view.is_written_word_literal() {
+                        return Ok(false);
+                    }
+                }
+                Work::PointerOffset(offset) => match offset.view() {
+                    OffsetView::Constant(_) => {}
+                    OffsetView::Variable(variable) => {
+                        if crate::kernel::is_load_variable(&variable)
+                            && crate::kernel::registered_load_for_variable(&variable).is_none()
+                        {
+                            return Ok(false);
+                        }
+                    }
+                    OffsetView::Add(left, right) => {
+                        work.push(Work::PointerOffset(right));
+                        work.push(Work::PointerOffset(left));
+                    }
+                    OffsetView::Int32Scaled { index, .. }
+                    | OffsetView::Int64Scaled { index, .. } => {
+                        if !walk(vec![Work::Machine(index.operand_view())], state, false)? {
+                            return Ok(false);
+                        }
+                    }
+                },
             }
         }
+        Ok(true)
     }
+    let mut state = Walk {
+        quantified_external_range,
+        guarded_external_range,
+        explicit_range,
+        static_state,
+        visited: 0,
+        saw_static_load: false,
+        saw_external_range: false,
+    };
+    if !walk(vec![Work::Proposition(proposition, 0)], &mut state, true)? {
+        return Ok(false);
+    }
+    let Walk {
+        saw_static_load,
+        saw_external_range,
+        ..
+    } = state;
     if quantified_external_range {
         return Ok(saw_external_range && !saw_static_load);
     }
-    Ok(static_snapshot.is_none() || saw_static_load)
+    Ok(static_state.is_none() || saw_static_load)
 }
 
 /// Stateful source-backed requirements are admitted only for the audited
 /// static-array and quantified external-range families.  A load variable is
 /// usable in the static-array family only if its defining load was registered
 /// and its pointer names a linked/static block.  The carrier's exact source
-/// snapshot is checked by the retained-have source lookup before any proof is
+/// state is checked by the retained-have source lookup before any proof is
 /// built; this classifier must not confuse the callee's entry projection with
 /// the caller's persistent memory node.  In particular, heap blocks and
 /// unregistered loads remain on the compatibility path.
-fn registered_static_load_matches_snapshot(
+fn registered_static_load_matches_state(
     variable: &Variable,
-    source_snapshot: crate::kernel::CMemorySnapshotIdentity,
+    source_memory_state: crate::kernel::MemoryStateIdentity,
 ) -> bool {
     let Some((_memory, pointer)) = crate::kernel::registered_load_for_variable(variable) else {
         return false;
     };
     let Some((origin, origin_pointer)) =
-        crate::kernel::registered_load_origin_for_variable(variable)
+        crate::kernel::registered_load_origin_point_for_variable(variable)
     else {
         return false;
     };
@@ -973,25 +1282,32 @@ fn registered_static_load_matches_snapshot(
     // must be the exact source carrier identity; equal contents or matching
     // static markers are not a transport relation.
     if pointer != origin_pointer
-        || crate::kernel::CMemorySnapshotIdentity::of(origin.memory()) != source_snapshot
+        || crate::kernel::MemoryStateIdentity::of(origin.seen_memory().memory())
+            != source_memory_state
     {
         return false;
     }
     matches!(
-        pointer.block,
-        crate::kernel::PointerBlock::Concrete(ref block)
-            if PointerBlock::is_static_name(block) || PointerBlock::is_global_name(block)
+        pointer.base,
+        crate::kernel::AddressBase::Concrete(ref block)
+            if AddressBase::is_static_name(block) || AddressBase::is_global_name(block)
     )
 }
 
-fn registered_static_memory_load_matches_snapshot(
-    term: &Bitvector32Term,
-    source_snapshot: crate::kernel::CMemorySnapshotIdentity,
+fn registered_static_memory_load_matches_state(
+    term: MachineOperandView<'_>,
+    source_memory_state: crate::kernel::MemoryStateIdentity,
 ) -> bool {
-    let Some((variable, _)) = crate::kernel::load_variable_for_term(term) else {
+    let Some(read) = crate::kernel::scalar_read_observation(term) else {
         return false;
     };
-    registered_static_load_matches_snapshot(&variable, source_snapshot)
+    let Some(origin) = read.origin else {
+        return false;
+    };
+    crate::kernel::MemoryStateIdentity::of(origin.seen_memory().memory()) == source_memory_state
+        && matches!(read.pointer.base,
+            AddressBase::Concrete(ref block)
+                if AddressBase::is_static_name(block) || AddressBase::is_global_name(block))
 }
 
 /// Whether this non-assumable call obligation is eligible for the
@@ -999,7 +1315,7 @@ fn registered_static_memory_load_matches_snapshot(
 /// this gate so neither route can silently derive the same source requirement.
 pub(in crate::surface) fn source_backed_requirement_should_intercept(
     obligation: &ProofObligation,
-    current_memory: &crate::kernel::CMemory,
+    current_memory: &crate::kernel::SymbolicMemory,
 ) -> Result<bool, ClickError> {
     if obligation.is_assumable() {
         return Ok(false);
@@ -1007,21 +1323,15 @@ pub(in crate::surface) fn source_backed_requirement_should_intercept(
     let Some(site) = obligation.call_requirement_site() else {
         return Ok(false);
     };
-    if crate::kernel::CMemorySnapshotIdentity::of(current_memory) != site.source_snapshot {
+    if crate::kernel::MemoryStateIdentity::of(current_memory) != site.source_memory_state {
         return Ok(false);
     }
     source_backed_requirement_is_supported(
         obligation.proposition(),
         site.source_requirement_ordinal,
         site.source_requirement_is_state_independent,
-        site.source_load_snapshot,
+        site.source_load_state,
     )
-}
-
-#[derive(Clone, Copy)]
-pub(in crate::surface) enum StatementFactTransportPolicy {
-    None,
-    Automatic,
 }
 
 #[derive(Clone, Copy)]
@@ -1039,6 +1349,7 @@ pub(in crate::surface::proof) enum LoopPreservationSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::surface::tests::raw_machine_comparison;
 
     fn balanced_path_certificates(leaves: usize, tail: usize) -> Vec<PathCertificate> {
         (0..leaves)
@@ -1052,10 +1363,12 @@ mod tests {
                     tactics.push(ProofTactic::Mark(format!("prefix-{low}-{high}")));
                     offsets.push(tactics.len());
                     case_path.push(ProofCaseChoice {
-                        condition: ClickProposition::Comparison {
-                            left: ContractExpression::Binding("k".into()),
+                        loop_guard: None,
+                        disjunction: false,
+                        condition: SyntaxProposition::Comparison {
+                            left: SyntaxTerm::Binding("k".into()),
                             operator: ComparisonOperator::LessThan,
-                            right: ContractExpression::IntegerLiteral(middle.to_string()),
+                            right: SyntaxTerm::IntegerLiteral(middle.to_string()),
                         },
                         value: leaf < middle,
                         match_arm: None,
@@ -1106,7 +1419,8 @@ mod tests {
 
     #[test]
     fn source_capability_walk_is_iterative_and_bounded() {
-        let leaf = Proposition::ConditionIs(ConditionTerm::Constant(true), true);
+        let leaf =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
         for depth in [1, 16, 128, 1024] {
             let supported =
                 (0..depth).fold(leaf.clone(), |body, _| Proposition::Not(Box::new(body)));
@@ -1120,10 +1434,12 @@ mod tests {
             .expect_err("the structural capability bound must be an actionable error");
         assert!(error.message().contains("structural limit"));
 
-        let load_variable = Proposition::ConditionIs(
-            ConditionTerm::Bitvector32Equal(
-                Box::new(Bitvector32Term::Variable(Variable(1 << 40))),
-                Box::new(Bitvector32Term::Constant(0)),
+        let load_variable = Proposition::condition_is(
+            raw_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                &OldMachineTerm::var(Variable(1 << 40)),
+                &OldMachineTerm::constant(0),
             ),
             true,
         );
@@ -1141,48 +1457,77 @@ mod tests {
 
     #[test]
     fn static_load_capability_requires_registered_origin_epoch() {
-        let memory = crate::kernel::intern_c_memory(
-            crate::kernel::CMemory::new().with_block("static:test:values#static0", 16),
+        let memory = crate::kernel::intern_memory(
+            crate::kernel::SymbolicMemory::new().with_block("static:test:values#static0", 16),
         );
-        let pointer = crate::kernel::Pointer {
-            block: crate::kernel::PointerBlock::Concrete("static:test:values#static0".into()),
-            offset: crate::kernel::PointerOffsetTerm::Constant(0),
-        };
+        let pointer = Address::new(
+            crate::kernel::AddressBase::Concrete("static:test:values#static0".into()),
+            AddressOffset::constant(0),
+        );
         // The named form has to be the same read as the spelled `MemoryLoad`
         // alternative below: its kind, and the width that term's naming
         // walks with.
         let variable = crate::kernel::load_variable_for_cell_with_origin(
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &pointer,
-            crate::kernel::LoadKind::Bits32,
-            crate::kernel::load_access_width_or_widest(&memory, &pointer),
-            &memory,
-        );
-        let proposition = Proposition::ConditionIs(
-            ConditionTerm::Bitvector32Equal(
-                Box::new(Bitvector32Term::Variable(variable)),
-                Box::new(Bitvector32Term::Constant(0)),
+            crate::kernel::LoadKind::Int32,
+            crate::kernel::load_term_access_width_at(
+                &crate::kernel::ProgramPoint::starting_at(memory.memory()),
+                &pointer,
+                crate::kernel::LoadKind::Int32,
             ),
-            true,
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
         );
-        let source_snapshot = crate::kernel::CMemorySnapshotIdentity::of(memory.memory());
+        use crate::kernel::{
+            KernelTerm, KernelTermExport, KernelTermImport, KernelTermNode, MachineBinaryOp,
+            PureFunctionArgument, SharedPureApplication, StoredConditionTerm,
+        };
+        let application = SharedPureApplication::intern(
+            "static_load_argument".into(),
+            vec![PureFunctionArgument::Value(crate::kernel::int32(
+                OldMachineTerm::var(variable),
+            ))],
+        );
+        let call = KernelTermImport::for_exact_field_inputs().boolean_call(&application);
+        let KernelTermNode::Call { arguments, .. } = call.node() else {
+            unreachable!()
+        };
+        let format = MachineIntegerType::Int32;
+        let sum = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Add,
+            [arguments[0].clone(), KernelTerm::int32_literal(1)],
+        );
+        let root = KernelTerm::boolean_comparison_raw(
+            format,
+            CompareRelation::Equal,
+            [sum, KernelTerm::int32_literal(0)],
+        );
+        let proposition =
+            Proposition::condition_is(StoredConditionTerm::from_root(root.clone()).unwrap(), true);
+        let exports = KernelTermExport::machine_export_count();
+        let source_memory_state = crate::kernel::MemoryStateIdentity::of(memory.memory());
         assert!(
             source_backed_requirement_is_supported(
                 &proposition,
                 Some(0),
                 false,
-                Some(source_snapshot),
+                Some(source_memory_state),
             )
             .unwrap()
         );
-        let memory_load = Proposition::ConditionIs(
-            ConditionTerm::Bitvector32Equal(
-                Box::new(Bitvector32Term::MemoryLoad(
-                    memory.clone(),
+
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        let memory_load = Proposition::condition_is(
+            raw_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                &OldMachineTerm::read_named(
+                    crate::kernel::ProgramPoint::at(&memory),
                     Box::new(pointer.clone()),
-                    crate::kernel::LoadKind::Bits32,
-                )),
-                Box::new(Bitvector32Term::Constant(0)),
+                    crate::kernel::LoadKind::Int32,
+                ),
+                &OldMachineTerm::constant(0),
             ),
             true,
         );
@@ -1191,26 +1536,32 @@ mod tests {
                 &memory_load,
                 Some(0),
                 false,
-                Some(source_snapshot),
+                Some(source_memory_state),
             )
             .unwrap()
         );
 
-        let dynamic_pointer = crate::kernel::Pointer {
-            block: crate::kernel::PointerBlock::Concrete("heap:test".into()),
-            offset: crate::kernel::PointerOffsetTerm::Constant(0),
-        };
-        let dynamic_variable = crate::kernel::load_variable_for_cell_with_origin(
-            &memory,
-            &dynamic_pointer,
-            crate::kernel::LoadKind::Bits32,
-            crate::kernel::load_access_width_or_widest(&memory, &dynamic_pointer),
-            &memory,
+        let dynamic_pointer = Address::new(
+            crate::kernel::AddressBase::Concrete("heap:test".into()),
+            AddressOffset::constant(0),
         );
-        let dynamic_load = Proposition::ConditionIs(
-            ConditionTerm::Bitvector32Equal(
-                Box::new(Bitvector32Term::Variable(dynamic_variable)),
-                Box::new(Bitvector32Term::Constant(0)),
+        let dynamic_variable = crate::kernel::load_variable_for_cell_with_origin(
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
+            &dynamic_pointer,
+            crate::kernel::LoadKind::Int32,
+            crate::kernel::load_term_access_width_at(
+                &crate::kernel::ProgramPoint::starting_at(memory.memory()),
+                &dynamic_pointer,
+                crate::kernel::LoadKind::Int32,
+            ),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
+        );
+        let dynamic_load = Proposition::condition_is(
+            raw_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                &OldMachineTerm::var(dynamic_variable),
+                &OldMachineTerm::constant(0),
             ),
             true,
         );
@@ -1219,7 +1570,7 @@ mod tests {
                 &dynamic_load,
                 Some(0),
                 false,
-                Some(source_snapshot),
+                Some(source_memory_state),
             )
             .unwrap()
         );
@@ -1229,118 +1580,116 @@ mod tests {
         // eligible for a retry at the wrong frontier. (A derivation would hand
         // back the arena's canonical storage, so build the roots directly.)
         let other = memory.memory().with_fresh_storage_roots();
-        let other_snapshot = crate::kernel::CMemorySnapshotIdentity::of(&other);
-        assert_ne!(source_snapshot, other_snapshot);
+        let other_memory_state = crate::kernel::MemoryStateIdentity::of(&other);
+        assert_ne!(source_memory_state, other_memory_state);
         assert!(
             !source_backed_requirement_is_supported(
                 &proposition,
                 Some(0),
                 false,
-                Some(other_snapshot),
+                Some(other_memory_state),
             )
             .unwrap(),
-            "a load registered in the old epoch must not cross an equal-content snapshot"
+            "a load registered in the old epoch must not cross an equal-content state"
         );
     }
 
     #[test]
     fn quantified_external_range_capability_is_frontier_exact() {
-        let memory = crate::kernel::CMemory::new();
-        let pointer = crate::kernel::Pointer {
-            block: crate::kernel::PointerBlock::ExternalArgument,
-            offset: crate::kernel::PointerOffsetTerm::Constant(0),
-        };
-        let range = Proposition::CMemoryLoadable {
-            memory: crate::kernel::CMemory::new(),
+        let memory = crate::kernel::SymbolicMemory::new();
+        let pointer = Address::new(
+            crate::kernel::AddressBase::ExternalArgument,
+            AddressOffset::constant(0),
+        );
+        let range = Proposition::MemoryLoadable {
+            point: Default::default(),
+            memory: crate::kernel::SymbolicMemory::new(),
             base: pointer,
-            bytes: Bitvector32Term::Constant(1),
+            bytes: (OldMachineTerm::constant(1)).into(),
             wide: false,
         };
-        let quantified = Proposition::ForAll {
-            name: Default::default(),
-            var: Variable(3_100_000),
-            sort: Sort::CInt32,
-            body: Box::new(Proposition::Implies(
-                Box::new(Proposition::ConditionIs(
-                    ConditionTerm::Constant(true),
+        let quantified = crate::kernel::quantifiers::test_forall(
+            Default::default(),
+            Variable(3_100_000),
+            Sort::ProgramInt32,
+            Proposition::Implies(
+                Box::new(Proposition::condition_is(
+                    crate::kernel::StoredConditionTerm::constant(true),
                     true,
                 )),
                 Box::new(range.clone()),
-            )),
-        };
+            ),
+        );
         assert!(
             source_backed_requirement_is_supported(&quantified, Some(0), false, None,).unwrap()
         );
         assert!(!source_backed_requirement_is_supported(&range, Some(0), false, None,).unwrap());
 
-        let guarded = Proposition::Exists {
-            name: "len".to_string(),
-            var: Variable(3_100_001),
-            sort: Sort::CInt32,
-            body: Box::new(Proposition::And(
-                Box::new(Proposition::ConditionIs(
-                    ConditionTerm::Bitvector32SignedAddOverflows(
-                        Box::new(Bitvector32Term::Variable(Variable(3_100_001))),
-                        Box::new(Bitvector32Term::Constant(1)),
-                    ),
+        let successor_overflows = |variable| {
+            crate::kernel::StoredConditionTerm::signed_add_overflows(
+                OldMachineTerm::var(variable),
+                OldMachineTerm::constant(1),
+            )
+        };
+        let guarded = crate::kernel::quantifiers::test_exists(
+            "len".to_string(),
+            Variable(3_100_001),
+            Sort::ProgramInt32,
+            Proposition::And(
+                Box::new(Proposition::condition_is(
+                    successor_overflows(Variable(3_100_001)),
                     false,
                 )),
                 Box::new(quantified.clone()),
-            )),
-        };
+            ),
+        );
         assert!(
             source_backed_requirement_is_supported(&guarded, Some(0), false, None,).unwrap(),
             "a checked successor guard belongs to the quantified external-range capability"
         );
 
-        let existential_range = Proposition::Exists {
-            name: "len".to_string(),
-            var: Variable(3_100_001),
-            sort: Sort::CInt32,
-            body: Box::new(quantified.clone()),
-        };
+        let existential_range = crate::kernel::quantifiers::test_exists(
+            "len".to_string(),
+            Variable(3_100_001),
+            Sort::ProgramInt32,
+            quantified.clone(),
+        );
         assert!(
             source_backed_requirement_is_supported(&existential_range, Some(0), false, None,)
                 .unwrap(),
             "an existential wrapper around the exact byte range remains supported"
         );
 
-        let unsupported_polarity = Proposition::Exists {
-            name: "len".to_string(),
-            var: Variable(3_100_001),
-            sort: Sort::CInt32,
-            body: Box::new(Proposition::And(
-                Box::new(Proposition::ConditionIs(
-                    ConditionTerm::Bitvector32SignedAddOverflows(
-                        Box::new(Bitvector32Term::Variable(Variable(3_100_001))),
-                        Box::new(Bitvector32Term::Constant(1)),
-                    ),
+        let unsupported_polarity = crate::kernel::quantifiers::test_exists(
+            "len".to_string(),
+            Variable(3_100_001),
+            Sort::ProgramInt32,
+            Proposition::And(
+                Box::new(Proposition::condition_is(
+                    successor_overflows(Variable(3_100_001)),
                     true,
                 )),
                 Box::new(quantified.clone()),
-            )),
-        };
+            ),
+        );
         assert!(
             !source_backed_requirement_is_supported(&unsupported_polarity, Some(0), false, None,)
                 .unwrap(),
             "an overflow condition rather than a definedness guard remains unsupported"
         );
 
-        let load_variable_guard = Proposition::Exists {
-            name: "len".to_string(),
-            var: Variable(3_100_001),
-            sort: Sort::CInt32,
-            body: Box::new(Proposition::And(
-                Box::new(Proposition::ConditionIs(
-                    ConditionTerm::Bitvector32SignedAddOverflows(
-                        Box::new(Bitvector32Term::Variable(Variable(1 << 40))),
-                        Box::new(Bitvector32Term::Constant(1)),
-                    ),
+        let load_variable_guard = crate::kernel::quantifiers::test_exists(
+            "len".to_string(),
+            Variable(3_100_001),
+            Sort::ProgramInt32,
+            *Box::new(Proposition::And(
+                Box::new(Proposition::condition_is(
+                    successor_overflows(Variable(1 << 40)),
                     false,
                 )),
                 Box::new(quantified.clone()),
             )),
-        };
+        );
         assert!(
             !source_backed_requirement_is_supported(&load_variable_guard, Some(0), false, None,)
                 .unwrap(),
@@ -1351,12 +1700,12 @@ mod tests {
             Proposition::Exists { body, .. } => body.clone(),
             _ => unreachable!(),
         };
-        let wrong_width = Proposition::Exists {
-            name: "len".to_string(),
-            var: Variable(3_100_001),
-            sort: Sort::CInt64,
-            body: guarded_body.clone(),
-        };
+        let wrong_width = crate::kernel::quantifiers::test_exists(
+            "len".to_string(),
+            Variable(3_100_001),
+            Sort::ProgramInt64,
+            *guarded_body.clone(),
+        );
         assert!(
             !source_backed_requirement_is_supported(&wrong_width, Some(0), false, None,).unwrap()
         );
@@ -1364,25 +1713,22 @@ mod tests {
         let mut wide_range = quantified.clone();
         if let Proposition::ForAll { body, .. } = &mut wide_range
             && let Proposition::Implies(_, consequent) = body.as_mut()
-            && let Proposition::CMemoryLoadable { bytes, .. } = consequent.as_mut()
+            && let Proposition::MemoryLoadable { bytes, .. } = consequent.as_mut()
         {
-            *bytes = Bitvector32Term::Constant(2);
+            *bytes = OldMachineTerm::constant(2).into();
         }
-        let wide_guarded = Proposition::Exists {
-            name: "len".to_string(),
-            var: Variable(3_100_001),
-            sort: Sort::CInt32,
-            body: Box::new(Proposition::And(
-                Box::new(Proposition::ConditionIs(
-                    ConditionTerm::Bitvector32SignedAddOverflows(
-                        Box::new(Bitvector32Term::Variable(Variable(3_100_001))),
-                        Box::new(Bitvector32Term::Constant(1)),
-                    ),
+        let wide_guarded = crate::kernel::quantifiers::test_exists(
+            "len".to_string(),
+            Variable(3_100_001),
+            Sort::ProgramInt32,
+            Proposition::And(
+                Box::new(Proposition::condition_is(
+                    successor_overflows(Variable(3_100_001)),
                     false,
                 )),
                 Box::new(wide_range),
-            )),
-        };
+            ),
+        );
         assert!(
             !source_backed_requirement_is_supported(&wide_guarded, Some(0), false, None,).unwrap()
         );
@@ -1390,54 +1736,48 @@ mod tests {
         let mut unregistered_range = quantified.clone();
         if let Proposition::ForAll { body, .. } = &mut unregistered_range
             && let Proposition::Implies(_, consequent) = body.as_mut()
-            && let Proposition::CMemoryLoadable { base, .. } = consequent.as_mut()
+            && let Proposition::MemoryLoadable { base, .. } = consequent.as_mut()
         {
-            base.offset = PointerOffsetTerm::Int32Scaled {
-                value: Box::new(Bitvector32Term::Variable(Variable(1 << 40))),
-                byte_width: 1,
-            };
+            base.set_offset(AddressOffset::scaled_int32_node(
+                OldMachineTerm::var(Variable(1 << 40)),
+                1,
+            ));
         }
-        let unregistered_guarded = Proposition::Exists {
-            name: "len".to_string(),
-            var: Variable(3_100_001),
-            sort: Sort::CInt32,
-            body: Box::new(Proposition::And(
-                Box::new(Proposition::ConditionIs(
-                    ConditionTerm::Bitvector32SignedAddOverflows(
-                        Box::new(Bitvector32Term::Variable(Variable(3_100_001))),
-                        Box::new(Bitvector32Term::Constant(1)),
-                    ),
+        let unregistered_guarded = crate::kernel::quantifiers::test_exists(
+            "len".to_string(),
+            Variable(3_100_001),
+            Sort::ProgramInt32,
+            Proposition::And(
+                Box::new(Proposition::condition_is(
+                    successor_overflows(Variable(3_100_001)),
                     false,
                 )),
                 Box::new(unregistered_range),
-            )),
-        };
+            ),
+        );
         assert!(
             !source_backed_requirement_is_supported(&unregistered_guarded, Some(0), false, None,)
                 .unwrap()
         );
 
-        let nested_guarded = Proposition::Exists {
-            name: "len".to_string(),
-            var: Variable(3_100_001),
-            sort: Sort::CInt32,
-            body: Box::new(Proposition::And(
-                Box::new(Proposition::ConditionIs(
-                    ConditionTerm::Bitvector32SignedAddOverflows(
-                        Box::new(Bitvector32Term::Variable(Variable(3_100_001))),
-                        Box::new(Bitvector32Term::Constant(1)),
-                    ),
+        let nested_guarded = crate::kernel::quantifiers::test_exists(
+            "len".to_string(),
+            Variable(3_100_001),
+            Sort::ProgramInt32,
+            Proposition::And(
+                Box::new(Proposition::condition_is(
+                    successor_overflows(Variable(3_100_001)),
                     false,
                 )),
                 Box::new(Proposition::And(
                     Box::new(quantified.clone()),
-                    Box::new(Proposition::ConditionIs(
-                        ConditionTerm::Constant(true),
+                    Box::new(Proposition::condition_is(
+                        crate::kernel::StoredConditionTerm::constant(true),
                         true,
                     )),
                 )),
-            )),
-        };
+            ),
+        );
         assert!(
             !source_backed_requirement_is_supported(&nested_guarded, Some(0), false, None,)
                 .unwrap()
@@ -1479,21 +1819,22 @@ mod boolean_guard_tests {
     #[test]
     fn boolean_cast_guards_retain_the_underlying_source_predicate() {
         for condition in [
-            crate::kernel::c_greater_than(
-                crate::kernel::c_variable("n"),
-                crate::kernel::c_int32_literal(0),
+            crate::kernel::program_expression::greater_than(
+                crate::kernel::program_expression::variable("n"),
+                crate::kernel::program_expression::int32_literal(0),
             ),
-            crate::kernel::c_variable("n"),
+            crate::kernel::program_expression::variable("n"),
         ] {
-            let converted = crate::kernel::c_cast(condition.clone(), CType::Bool);
+            let converted =
+                crate::kernel::program_expression::cast(condition.clone(), ProgramType::Bool);
             assert_eq!(
-                surface_c_condition(&converted, &CState::new()),
-                surface_c_condition(&condition, &CState::new())
+                surface_program_condition(&converted, &ExecutionState::new(), None).unwrap(),
+                surface_program_condition(&condition, &ExecutionState::new(), None).unwrap()
             );
-            let nested = crate::kernel::c_cast(converted, CType::Bool);
+            let nested = crate::kernel::program_expression::cast(converted, ProgramType::Bool);
             assert_eq!(
-                surface_c_condition(&nested, &CState::new()),
-                surface_c_condition(&condition, &CState::new())
+                surface_program_condition(&nested, &ExecutionState::new(), None).unwrap(),
+                surface_program_condition(&condition, &ExecutionState::new(), None).unwrap()
             );
         }
     }

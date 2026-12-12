@@ -9,27 +9,31 @@ fn construction_destination_binding_work_ignores_unrelated_caller_objects() {
     let mut work_by_size = Vec::new();
     for count in [4, 32, 256] {
         let _session = crate::kernel::VerificationSession::enter();
-        let mut caller =
-            allocate_destination(&CState::new().with_population_creation_tracking(), "node");
+        let mut caller = allocate_destination(
+            &ExecutionState::new().with_population_creation_tracking(),
+            "node",
+        );
         let at = caller.locals.slot("node").unwrap().clone();
         caller = caller.with_aggregate_return_destination(at, node_layout());
         for index in 0..count {
-            let unrelated = CMemory::frame_local_pointer(10, &format!("unrelated{index}"));
-            caller.memory = caller.memory.with_block(unrelated.block.clone(), 4);
+            let unrelated = SymbolicMemory::frame_local_pointer(10, format!("unrelated{index}"));
+            *caller.memory_mut() = caller
+                .memory()
+                .clone()
+                .with_block(unrelated.base.clone(), 4);
             caller.resources = caller
                 .resources
-                .unchecked_with_fact(CResourceFact::own_memory(CMemoryRange::new(
-                    unrelated,
-                    0u32.into(),
-                    1u32.into(),
-                )));
+                .unchecked_with_fact(ResourceFact::own_memory(
+                    crate::kernel::test_terms::int32_literal_range(unrelated, 0, 1),
+                ));
         }
         let function = construction_function("node", node_construction_body());
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             construction_return::bind(
                 &caller,
                 function.contract_interface(),
-                &mut CState::new().with_population_creation_tracking(),
+                &mut ExecutionState::new().with_population_creation_tracking(),
+                None,
             )
             .unwrap();
         });
@@ -65,55 +69,64 @@ fn construction_completion_work_scales_with_value_fields() {
             let _session = crate::kernel::VerificationSession::enter();
             // Leave padding between fields so initialization retains separate
             // runs instead of measuring only one contiguous initialized range.
-            let layout = CAggregateLayout::new(
+            let layout = AggregateLayout::new(
                 count * 8,
                 8,
                 (0..count)
                     .map(|index| {
-                        CAggregateField::new(format!("field{index}"), index * 8, CType::Int32)
+                        AggregateField::new(format!("field{index}"), index * 8, ProgramType::Int32)
                     })
                     .collect(),
             );
-            let at = Pointer::symbolic(Variable(873_004));
-            register_block_alignment(&at.block, 8);
+            let at = Address::symbolic(Variable(873_004));
+            register_block_alignment(&at.base, 8);
             // Native constructor contracts hold separate field owners; include
             // their growing index, rather than only one whole-object owner.
             let resources = if parameter {
                 (0..count).fold(ResourceContext::new(), |resources, index| {
-                    resources.unchecked_with_fact(CResourceFact::own_memory(CMemoryRange::new(
-                        at.offset_by_bytes(index * 8),
-                        0u32.into(),
-                        1u32.into(),
-                    )))
+                    resources.unchecked_with_fact(ResourceFact::own_memory(
+                        crate::kernel::test_terms::int32_literal_range(
+                            at.offset_by_bytes(index * 8),
+                            0,
+                            1,
+                        ),
+                    ))
                 })
             } else {
-                ResourceContext::new().unchecked_with_fact(CResourceFact::own_memory(
-                    CMemoryRange::new(at.clone(), 0u32.into(), (count * 2).into()),
+                ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
+                    crate::kernel::test_terms::int32_literal_range(at.clone(), 0, count * 2),
                 ))
             };
-            let caller = CState::new()
+            let caller = ExecutionState::new()
                 .with_population_creation_tracking()
-                .with_memory(CMemory::new().with_uninitialized_block(at.block.clone(), count * 8))
+                .with_memory(
+                    SymbolicMemory::new().with_uninitialized_block(at.base.clone(), count * 8),
+                )
                 .with_resource_context(resources)
                 .with_aggregate_return_destination(at.clone(), layout.clone());
             let function = if parameter {
-                c_function(
-                    CType::Void,
+                program_function(
+                    ProgramType::Void,
                     "wide_constructor",
-                    vec![c_parameter("destination", CType::Int32Pointer)],
-                    c_skip(),
+                    vec![program_parameter("destination", ProgramType::Int32Pointer)],
+                    program_skip(),
                 )
                 .with_construction_parameter(0, layout)
             } else {
-                c_function(CType::VoidPointer, "wide_result", vec![], c_skip())
-                    .with_construction_return(layout)
+                program_function(
+                    ProgramType::VoidPointer,
+                    "wide_result",
+                    vec![],
+                    program_skip(),
+                )
+                .with_construction_return(layout)
             };
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 let mut state = caller.clone().with_local(
                     "destination",
-                    CValue::typed_pointer(at.clone(), CType::Int32Pointer),
+                    ProgramValue::typed_pointer(at.clone(), ProgramType::Int32Pointer),
                 );
-                construction_return::bind(&caller, function.contract_interface(), &mut state)
+                construction_return::bind(&caller, function.contract_interface(), &mut state, None)
                     .unwrap();
                 construction_return::initialize_summary(&mut state, &caller);
                 if parameter {
@@ -128,7 +141,7 @@ fn construction_completion_work_scales_with_value_fields() {
                     construction_return::complete(
                         &state,
                         function.contract_interface(),
-                        CValue::typed_pointer(at.clone(), CType::VoidPointer),
+                        ProgramValue::typed_pointer(at.clone(), ProgramType::VoidPointer),
                     )
                     .unwrap();
                 }
@@ -149,8 +162,8 @@ fn construction_initialization_lookup_ignores_unrelated_caller_storage() {
     let mut work_by_size = Vec::new();
     for count in [16, 128, 1024] {
         let _session = crate::kernel::VerificationSession::enter();
-        let source = CMemory::frame_local_pointer(21, "construction");
-        let mut memory = CMemory::new().with_uninitialized_block(source.block.clone(), 4);
+        let source = SymbolicMemory::frame_local_pointer(21, "construction");
+        let mut memory = SymbolicMemory::new().with_uninitialized_block(source.base.clone(), 4);
         for index in 0..count {
             memory = memory.with_uninitialized_block(format!("local:unrelated:{index}"), 4);
         }
@@ -165,5 +178,89 @@ fn construction_initialization_lookup_ignores_unrelated_caller_storage() {
             .iter()
             .all(|work| *work <= work_by_size[0].max(1) * 2),
         "{work_by_size:?}"
+    );
+}
+
+#[test]
+fn aggregate_return_copy_permission_ignores_unrelated_storage() {
+    let mut samples = Vec::new();
+    for count in [4, 32, 256] {
+        let temporary = Address::verifier_temporary(Variable(870_201));
+        let mut memory = SymbolicMemory::new().with_block(temporary.base.clone(), 16);
+        for index in 0..count {
+            memory = memory.with_block(AddressBase::Heap(880_000 + index), 16);
+        }
+        let state = ExecutionState::new().with_memory(memory);
+        let source = Pointer::new(temporary, ProgramType::UInt8Pointer);
+        let layout = node_layout();
+        let assumptions = PureFactContext::new();
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert!(
+                crate::kernel::eval::missing_aggregate_copy_read_resource(
+                    &state,
+                    &source,
+                    &layout,
+                    &assumptions
+                )
+                .is_none()
+            );
+        });
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|work| *work <= samples[0] + 16),
+        "{samples:?}"
+    );
+}
+
+#[test]
+fn materialized_return_storage_ignores_unrelated_local_declarations() {
+    let mut samples = Vec::new();
+    for count in [4, 32, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let source = SymbolicMemory::frame_local_pointer(999, "source");
+        let mut state = ExecutionState::new().with_memory(
+            SymbolicMemory::new()
+                .with_block(source.base.clone(), 16)
+                .store(
+                    source.clone(),
+                    ProgramValue::typed_pointer(Address::null(), ProgramType::Int32Pointer),
+                )
+                .store(source.offset_by_bytes(8), int32(37)),
+        );
+        let owner = LocalFunctionId::new(None, "return_scaling".into());
+        for ordinal in 0..count {
+            let binding = LocalBindingId::new(
+                owner.clone(),
+                false,
+                ordinal,
+                Some(format!("unrelated_{ordinal}")),
+            );
+            state.locals.set(binding, int32(0));
+        }
+        let function = copy_function();
+        let (returned, work) = crate::instrumentation::measure_deterministic_work(|| {
+            complete_aggregate_return(
+                &mut state,
+                &function,
+                ProgramValue::typed_pointer(source.clone(), ProgramType::VoidPointer),
+            )
+            .unwrap()
+        });
+        assert_eq!(
+            pointer(&returned).base,
+            AddressBase::AggregateReturn { frame: 0 }
+        );
+        assert_eq!(
+            state
+                .memory()
+                .known_value(&pointer(&returned).offset_by_bytes(8)),
+            Some(int32(37))
+        );
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|work| *work == samples[0]),
+        "{samples:?}"
     );
 }

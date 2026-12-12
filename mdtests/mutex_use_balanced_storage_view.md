@@ -16,9 +16,9 @@ verifying "mutex_use_balanced_storage_view.c";
 void helper(struct holder *holder) {
     owns mutex_use(&holder->mu);
     views holder->mu;
-} by { execute(); simp(); }
+}
 ```
 
 ```expect
-fail: stable-view memory access conflicts with an active loan
+fail: pthread mutex storage write separation
 ```

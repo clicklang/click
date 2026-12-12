@@ -26,9 +26,9 @@ theorem preserving_used_bundles_preserves_available(
 ) {
     requires PreserveUsedBundles(callback);
     ensures PreserveAvailableBundles(callback) by {
-        unfold(PreserveUsedBundles);
-        unfold(PreserveAvailableBundles);
-        simp();
+        reveal(PreserveUsedBundles(callback));
+        reveal(PreserveAvailableBundles(callback));
+        close();
     }
 }
 ```

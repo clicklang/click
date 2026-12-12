@@ -46,25 +46,23 @@ void zero_walk_loop(struct node* node) {
         decreases 1 - i;
         invariant i >= 0;
         invariant i <= 1;
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             if node->next != 0 {
                 step();
                 step();
-                simp();
+                close();
                 step();
-                close_invariants();
             } else {
                 step();
                 step();
-                simp();
+                close();
                 step();
-                close_invariants();
             }
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 

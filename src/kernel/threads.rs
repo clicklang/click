@@ -10,6 +10,8 @@
 //! no escaping borrows, allocation, exceptions, cancellation, or detachment.
 //! Join assumes success only for this context's live, unique, terminating child.
 
+use crate::kernel::BindingName;
+use crate::kernel::{CompareRelation, MachineIntegerType, StoredConditionTerm, StoredMachineTerm};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
@@ -17,19 +19,19 @@ use std::sync::Arc;
 
 use crate::persistent::PersistentMap;
 
+#[cfg(test)]
+use super::OldMachineTerm;
+#[cfg(test)]
+use super::Proposition;
+use super::borrows::{BorrowBinding, BorrowBindings, BorrowLedger, StableViewTransferPlan};
 use super::functions::suspend_verified_worker;
-use super::loans::{LoanLedger, LoanViewBinding, LoanViewBindings, StableViewTransferPlan};
 use super::{
-    Bitvector32Term, CExecutionEnvironment, CMemory, CMemoryRange, CResourceFact, CRuntimeError,
-    CState, CValue, CVerifiedFunctionRule, CVerifiedFunctionTerminationRule, ConditionTerm,
-    ExecutionBudget, ExecutionPureFact, ExecutionResult, Pointer, PointerBlock, Proposition,
-    PureFactContext, ResourceContext,
+    Address, AddressBase, ExecutionBudget, ExecutionEnvironment, ExecutionResult, ExecutionState,
+    MemoryRange, ProgramValue, PureFactContext, ResourceContext, ResourceFact, RuntimeError,
+    SymbolicMemory, VerifiedFunctionRule, VerifiedFunctionTerminationRule,
 };
 
-/// A kernel identity, not the integer representation of `pthread_t`. The C
-/// binding writes an opaque value carrying this identity to a checked slot.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub(super) struct ThreadHandle(u64);
+pub(super) use super::ThreadHandleId as ThreadHandle;
 
 /// An explicit runtime assumption, scoped by `join` to a live child of this
 /// parent with matching termination evidence. It grants no right by itself.
@@ -42,12 +44,20 @@ pub(super) enum JoinRuntimeAssumption {
 /// recovery. The worker's output delta is separate from the caller's frame.
 #[derive(Clone, Debug)]
 pub(super) struct WorkerCompletion {
+    entry_partition: Option<super::functions::ReturnedEntryPartition>,
     plan: StableViewTransferPlan,
     outputs: ResourceContext,
-    memory: CMemory,
-    effects: Vec<CMemoryRange>,
+    memory: SymbolicMemory,
+    /// The point the worker's post state stood at, which `memory` is the
+    /// memory of: the creator continues from it on success.
+    point: crate::kernel::ProgramPoint,
+    effects: Vec<MemoryRange>,
     facts: crate::kernel::ExecutionFacts,
     mutex_ledger: Option<super::mutexes::MutexLedger>,
+    /// The worker post state's mints. Its protected instances in
+    /// `mutex_ledger` hold model fields those mints drew, so the creator
+    /// that installs the ledger adopts the log with it.
+    mint_log: crate::kernel::MintLog,
     creation: Option<WorkerCreation>,
 }
 
@@ -59,9 +69,9 @@ pub(super) struct WorkerCompletion {
 /// nothing. Join itself authorizes no population transition.
 #[derive(Clone, Debug)]
 pub(super) struct WorkerCreation {
-    pub(super) parent_after_create: super::population_authority::c_creation::CreationEvents,
-    pub(super) worker: super::population_authority::c_creation::CreationEvents,
-    pub(super) definitions: Vec<super::CCompositeResourceDefinition>,
+    pub(super) parent_after_create: super::population_authority::storage_creation::CreationEvents,
+    pub(super) worker: super::population_authority::storage_creation::CreationEvents,
+    pub(super) definitions: Vec<super::CompositeResourceDefinition>,
     pub(super) deferred: Vec<DeferredMemberExchange>,
 }
 
@@ -74,10 +84,10 @@ pub(super) struct WorkerCreation {
 /// Until then the parent cannot observe that population's total.
 #[derive(Clone, Debug)]
 pub(super) struct DeferredMemberExchange {
-    pub(super) block: PointerBlock,
+    pub(super) block: AddressBase,
     pub(super) description: super::ResourceDescription,
     pub(super) produce: bool,
-    pub(super) quantity: Bitvector32Term,
+    pub(super) quantity: crate::kernel::StoredMachineTerm,
     pub(super) exclusive: bool,
 }
 
@@ -85,21 +95,31 @@ impl WorkerCompletion {
     pub(super) fn checked(
         plan: StableViewTransferPlan,
         outputs: ResourceContext,
-        memory: CMemory,
-        effects: Vec<CMemoryRange>,
+        post_state: &ExecutionState,
+        effects: Vec<MemoryRange>,
         facts: crate::kernel::ExecutionFacts,
         mutex_ledger: Option<super::mutexes::MutexLedger>,
         creation: Option<WorkerCreation>,
     ) -> Self {
         Self {
+            entry_partition: None,
             plan,
             outputs,
-            memory,
+            memory: post_state.memory().clone(),
+            point: post_state.program_point(),
             effects,
             facts,
             mutex_ledger,
+            mint_log: post_state.mint_log().clone(),
             creation,
         }
+    }
+    pub(super) fn with_entry_partition(
+        mut self,
+        partition: Option<super::functions::ReturnedEntryPartition>,
+    ) -> Self {
+        self.entry_partition = partition;
+        self
     }
 }
 
@@ -118,8 +138,14 @@ pub(super) struct PendingThreadCreate {
 /// applies them to the worker's checked post-create memory in source order.
 #[derive(Clone, Debug)]
 pub(super) enum PendingThreadMemoryDelta {
-    Declare { block: PointerBlock, bytes: u32 },
-    Store { pointer: Pointer, value: CValue },
+    Declare {
+        block: AddressBase,
+        bytes: u32,
+    },
+    Store {
+        pointer: Address,
+        value: ProgramValue,
+    },
 }
 
 /// Only the authority changed by create is guarded. The visible C state keeps
@@ -127,22 +153,22 @@ pub(super) enum PendingThreadMemoryDelta {
 /// stores; selecting an outcome never restores a captured parent state.
 struct PendingCreateAuthority {
     resources: ResourceContext,
-    loan_ledger: Option<LoanLedger>,
-    loan_view_bindings: LoanViewBindings,
+    borrow_ledger: Option<BorrowLedger>,
+    borrow_bindings: BorrowBindings,
     thread_ledger: Option<ThreadLedger>,
     mutex_ledger: Option<super::mutexes::MutexLedger>,
     mutex_input_reservations: Option<super::mutexes::MutexInputReservations>,
     opaque_mutex_acquisitions: Option<super::mutexes::OpaqueMutexAcquisitions>,
     named_mutex_authorities: Option<Arc<super::named_authority::NamedMutexAuthorities>>,
-    creation: Option<super::population_authority::c_creation::CreationEvents>,
+    creation: Option<super::population_authority::storage_creation::CreationEvents>,
 }
 
 impl PendingCreateAuthority {
-    fn from_state(state: &CState) -> Self {
+    fn from_state(state: &ExecutionState) -> Self {
         Self {
             resources: state.resources.clone(),
-            loan_ledger: state.loan_ledger.clone(),
-            loan_view_bindings: state.loan_view_bindings.clone(),
+            borrow_ledger: state.borrow_ledger.clone(),
+            borrow_bindings: state.borrow_bindings.clone(),
             thread_ledger: state.thread_ledger.clone(),
             mutex_ledger: state.mutex_ledger.clone(),
             mutex_input_reservations: state.mutex_input_reservations.clone(),
@@ -152,10 +178,10 @@ impl PendingCreateAuthority {
         }
     }
 
-    fn install(&self, state: &mut CState) {
+    fn install(&self, state: &mut ExecutionState) {
         state.resources = self.resources.clone();
-        state.loan_ledger = self.loan_ledger.clone();
-        state.loan_view_bindings = self.loan_view_bindings.clone();
+        state.borrow_ledger = self.borrow_ledger.clone();
+        state.borrow_bindings = self.borrow_bindings.clone();
         state.thread_ledger = self.thread_ledger.clone();
         state.mutex_ledger = self.mutex_ledger.clone();
         state.mutex_input_reservations = self.mutex_input_reservations.clone();
@@ -167,10 +193,15 @@ impl PendingCreateAuthority {
 
 struct PendingThreadCreateStorage {
     identity: u64,
-    status: Bitvector32Term,
-    handle_slot: Pointer,
-    handle_value: CValue,
-    success_memory: CMemory,
+    /// The source call's step result number, shared by its status paths.
+    call: Option<u32>,
+    status: StoredMachineTerm,
+    handle_slot: Address,
+    handle_value: super::KernelTerm,
+    success_memory: SymbolicMemory,
+    /// Where the success memory was made: the point a created thread's
+    /// outcome continues from when the status is decided to be success.
+    success_point: crate::kernel::ProgramPoint,
     success: PendingCreateAuthority,
     failure: PendingCreateAuthority,
     deltas: PersistentMap<u64, PendingThreadMemoryDelta>,
@@ -183,7 +214,7 @@ impl PendingThreadCreate {
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     }
 
-    pub(super) fn protects_local(&self, state: &CState, name: &str) -> bool {
+    pub(super) fn protects_local(&self, state: &ExecutionState, name: &BindingName) -> bool {
         state
             .locals
             .slots
@@ -191,26 +222,29 @@ impl PendingThreadCreate {
             .is_some_and(|output| output == name)
     }
 
-    pub(super) fn has_local_handle_slot(&self, state: &CState) -> bool {
+    pub(super) fn has_local_handle_slot(&self, state: &ExecutionState) -> bool {
         state.locals.slots.contains_key(&self.storage.handle_slot)
     }
 
     pub(super) fn new(
-        status: Bitvector32Term,
-        handle_slot: Pointer,
-        handle_value: CValue,
-        success: &CState,
-        failure: &CState,
+        status: impl Into<StoredMachineTerm>,
+        handle_slot: Address,
+        handle_value: super::KernelTerm,
+        success: &ExecutionState,
+        failure: &ExecutionState,
+        call: Option<u32>,
     ) -> Self {
         debug_assert!(success.pending_thread_create.is_none());
         debug_assert!(failure.pending_thread_create.is_none());
         Self {
             storage: Arc::new(PendingThreadCreateStorage {
                 identity: Self::fresh_identity(),
-                status,
+                call,
+                status: status.into(),
                 handle_slot,
                 handle_value,
-                success_memory: success.memory.clone(),
+                success_memory: success.memory().clone(),
+                success_point: success.program_point(),
                 success: PendingCreateAuthority::from_state(success),
                 failure: PendingCreateAuthority::from_state(failure),
                 deltas: PersistentMap::default(),
@@ -224,14 +258,16 @@ impl PendingThreadCreate {
         Self {
             storage: Arc::new(PendingThreadCreateStorage {
                 identity: Self::fresh_identity(),
+                call: storage.call,
                 status: storage.status.clone(),
                 handle_slot: storage.handle_slot.clone(),
                 handle_value: storage.handle_value.clone(),
                 success_memory: storage.success_memory.clone(),
+                success_point: storage.success_point.clone(),
                 success: PendingCreateAuthority {
                     resources: storage.success.resources.clone(),
-                    loan_ledger: storage.success.loan_ledger.clone(),
-                    loan_view_bindings: storage.success.loan_view_bindings.clone(),
+                    borrow_ledger: storage.success.borrow_ledger.clone(),
+                    borrow_bindings: storage.success.borrow_bindings.clone(),
                     thread_ledger: storage.success.thread_ledger.clone(),
                     mutex_ledger: storage.success.mutex_ledger.clone(),
                     mutex_input_reservations: storage.success.mutex_input_reservations.clone(),
@@ -241,8 +277,8 @@ impl PendingThreadCreate {
                 },
                 failure: PendingCreateAuthority {
                     resources: storage.failure.resources.clone(),
-                    loan_ledger: storage.failure.loan_ledger.clone(),
-                    loan_view_bindings: storage.failure.loan_view_bindings.clone(),
+                    borrow_ledger: storage.failure.borrow_ledger.clone(),
+                    borrow_bindings: storage.failure.borrow_bindings.clone(),
                     thread_ledger: storage.failure.thread_ledger.clone(),
                     mutex_ledger: storage.failure.mutex_ledger.clone(),
                     mutex_input_reservations: storage.failure.mutex_input_reservations.clone(),
@@ -258,17 +294,18 @@ impl PendingThreadCreate {
 
     pub(super) fn map_terms(
         &self,
-        status: impl Fn(&Bitvector32Term) -> Bitvector32Term,
+        status: impl FnOnce(&StoredMachineTerm) -> StoredMachineTerm,
         resources: impl Fn(&ResourceContext) -> ResourceContext,
-        pointer: impl Fn(&Pointer) -> Pointer,
-        value: impl Fn(&CValue) -> CValue,
-        memory: impl Fn(&CMemory) -> CMemory,
+        pointer: impl Fn(&Address) -> Address,
+        value: impl Fn(&ProgramValue) -> ProgramValue,
+        memory: impl Fn(&SymbolicMemory) -> SymbolicMemory,
     ) -> Self {
         let storage = &self.storage;
+        let success_memory = memory(&storage.success_memory);
         let map_authority = |authority: &PendingCreateAuthority| PendingCreateAuthority {
             resources: resources(&authority.resources),
-            loan_ledger: authority.loan_ledger.clone(),
-            loan_view_bindings: authority.loan_view_bindings.clone(),
+            borrow_ledger: authority.borrow_ledger.clone(),
+            borrow_bindings: authority.borrow_bindings.clone(),
             thread_ledger: authority.thread_ledger.clone(),
             mutex_ledger: authority.mutex_ledger.clone(),
             mutex_input_reservations: authority.mutex_input_reservations.clone(),
@@ -298,10 +335,14 @@ impl PendingThreadCreate {
         Self {
             storage: Arc::new(PendingThreadCreateStorage {
                 identity: Self::fresh_identity(),
+                call: storage.call,
                 status: status(&storage.status),
                 handle_slot: pointer(&storage.handle_slot),
-                handle_value: value(&storage.handle_value),
-                success_memory: memory(&storage.success_memory),
+                handle_value: storage.handle_value.clone(),
+                success_memory: success_memory.clone(),
+                success_point: storage
+                    .success_point
+                    .with_renamed_memory(crate::kernel::intern_memory(success_memory)),
                 success: map_authority(&storage.success),
                 failure: map_authority(&storage.failure),
                 deltas,
@@ -312,14 +353,20 @@ impl PendingThreadCreate {
 
     pub(super) fn resolve(
         &self,
-        visible: &CState,
+        visible: &ExecutionState,
         assumptions: &PureFactContext,
-    ) -> Option<CState> {
-        let zero = ConditionTerm::Bitvector32Equal(
-            Box::new(self.storage.status.clone()),
-            Box::new(Bitvector32Term::Constant(0)),
+    ) -> Option<ExecutionState> {
+        let format = MachineIntegerType::Int32;
+        let zero = super::KernelTerm::machine_word(format, 0);
+        let condition = StoredConditionTerm::written_machine_comparison(
+            format,
+            CompareRelation::Equal,
+            [
+                self.storage.status.operand_view(),
+                super::MachineOperandView::Shared(&zero),
+            ],
         );
-        let success = assumptions.decide(&zero)?;
+        let success = assumptions.decide_boolean_operand(condition.producer_view())?;
         let mut selected = visible.clone();
         selected.pending_thread_create = None;
         if success {
@@ -332,11 +379,23 @@ impl PendingThreadCreate {
                         memory.with_block(block.clone(), *bytes)
                     }
                     PendingThreadMemoryDelta::Store { pointer, value } => memory
-                        .without_possible_aliasing_cells(pointer, value.byte_width(), assumptions)
-                        .store_with_context(pointer.clone(), value.clone(), assumptions),
+                        .store_invalidating_with_context(
+                            pointer.clone(),
+                            value.clone(),
+                            assumptions,
+                        ),
                 };
             }
-            selected.set_memory(memory);
+            // The success memory is the create's other outcome: continue from
+            // the point it was made at, through the steps replayed since.
+            // The visible path made every mint this one holds, the worker's
+            // among them; a bare point state carries none, so keep its log.
+            let mints = selected.mint_log().clone();
+            selected.set_memory_continuing(
+                &ExecutionState::at_point(&self.storage.success_point),
+                memory,
+            );
+            selected.carry_mint_log(&mints);
             if let Some(name) = selected
                 .locals
                 .slots
@@ -345,16 +404,16 @@ impl PendingThreadCreate {
             {
                 let binding = selected.locals.binding(&name).cloned();
                 if let Some(
-                    super::CLocalBinding::Object {
-                        c_type,
+                    super::LocalBinding::Object {
+                        program_type,
                         volatile,
                         pointee_volatile,
                         constant,
                         pointee_constant,
                         ..
                     }
-                    | super::CLocalBinding::UninitializedObject {
-                        c_type,
+                    | super::LocalBinding::UninitializedObject {
+                        program_type,
                         volatile,
                         pointee_volatile,
                         constant,
@@ -363,10 +422,10 @@ impl PendingThreadCreate {
                     },
                 ) = binding
                 {
-                    selected.locals.set_typed_with_all_qualifiers(
+                    selected.locals.set_retained_typed_with_all_qualifiers(
                         name,
-                        self.storage.handle_value.clone(),
-                        c_type,
+                        super::ExecutionValue::Shared(self.storage.handle_value.clone()),
+                        program_type,
                         volatile,
                         pointee_volatile,
                         constant,
@@ -378,6 +437,32 @@ impl PendingThreadCreate {
             self.storage.failure.install(&mut selected);
         }
         Some(selected)
+    }
+}
+
+impl ExecutionState {
+    pub(crate) fn pending_pthread_create_call(&self) -> Option<u32> {
+        self.pending_thread_create.as_ref()?.storage.call
+    }
+
+    /// The successful branch can name the worker's exact observation view
+    /// with the caller's locals and the create's checked parent partition.
+    /// The worker's completion facts and outputs remain behind its join right.
+    pub(crate) fn resolved_pthread_create_effect(
+        &self,
+        resolved: &Self,
+        entry: &Self,
+    ) -> Option<Self> {
+        if resolved.pending_thread_create.is_some() {
+            return None;
+        }
+        let pending = &self.pending_thread_create.as_ref()?.storage;
+        let handle = super::MachineOperandView::Shared(&pending.handle_value).thread_handle()?;
+        let completion = &resolved.thread_ledger.as_ref()?.right(handle)?.completion;
+        let mut effect = entry.clone();
+        pending.success.install(&mut effect);
+        effect.keep_memory_of(&Self::at_point(&completion.point));
+        Some(effect)
     }
 }
 
@@ -416,31 +501,53 @@ impl Ord for PendingThreadCreate {
 
 /// Path-local completion authority stored with ordinary C execution state.
 /// Clones share the root; an insertion or removal touches only one map path.
-/// Like the loan ledger, equality uses a fresh state identity so ordinary
+/// Like the borrow ledger, equality uses a fresh state identity so ordinary
 /// state comparisons never walk unrelated live children.
 #[derive(Clone)]
 pub(super) struct ThreadLedger {
     storage: Arc<ThreadLedgerStorage>,
 }
 
+/// Issued only after the ledger's current-parent receipt and the worker's
+/// constructed return evidence establish this particular framed output.
+pub(in crate::kernel) struct FramedWorkerOutputs(());
+
+#[derive(Clone)]
+struct ParentOwnershipPartition {
+    revision: Arc<()>,
+    registry: Arc<()>,
+}
+impl ParentOwnershipPartition {
+    fn of(resources: &ResourceContext) -> Self {
+        let (revision, registry) = resources.ownership_frame_revision();
+        Self { revision, registry }
+    }
+    fn matches(&self, resources: &ResourceContext) -> bool {
+        let (revision, registry) = resources.ownership_frame_revision();
+        Arc::ptr_eq(&self.revision, &revision) && Arc::ptr_eq(&self.registry, &registry)
+    }
+}
+
+#[derive(Clone)]
 struct ThreadLedgerStorage {
     state: u64,
     rights: PersistentMap<ThreadHandle, Arc<CompletionRight>>,
-    loan_trace: Option<ThreadLoanTrace>,
-    local_views: PersistentMap<CResourceFact, LoanViewBinding>,
-    mutex_workers: PersistentMap<Pointer, usize>,
+    borrow_trace: Option<ThreadBorrowTrace>,
+    local_views: PersistentMap<ResourceFact, BorrowBinding>,
+    mutex_workers: PersistentMap<Address, usize>,
+    parent_partition: Option<ParentOwnershipPartition>,
 }
 
-/// The checked loan root before the first outstanding create and the root
+/// The checked borrow root before the first outstanding create and the root
 /// reached by subsequent checked creates and joins on this path. This is
 /// retained beside the linear rights, so contract certification can check a
 /// view-bearing parent after every child has joined without reconstructing
 /// unrelated ledger history.
 #[derive(Clone)]
-struct ThreadLoanTrace {
-    origin: LoanLedger,
-    current: LoanLedger,
-    participant: super::loans::LoanParticipantId,
+struct ThreadBorrowTrace {
+    origin: BorrowLedger,
+    current: BorrowLedger,
+    participant: super::borrows::BorrowParticipantId,
 }
 
 impl ThreadLedger {
@@ -454,11 +561,25 @@ impl ThreadLedger {
             storage: Arc::new(ThreadLedgerStorage {
                 state: Self::fresh_state(),
                 rights: PersistentMap::default(),
-                loan_trace: None,
+                borrow_trace: None,
                 local_views: PersistentMap::default(),
                 mutex_workers: PersistentMap::default(),
+                parent_partition: None,
             }),
         }
+    }
+
+    fn preserves_parent_partition(&self, resources: &ResourceContext) -> bool {
+        self.storage
+            .parent_partition
+            .as_ref()
+            .is_some_and(|partition| partition.matches(resources))
+    }
+    fn with_parent_partition(mut self, resources: &ResourceContext, established: bool) -> Self {
+        let storage = Arc::make_mut(&mut self.storage);
+        storage.state = Self::fresh_state();
+        storage.parent_partition = established.then(|| ParentOwnershipPartition::of(resources));
+        self
     }
 
     fn right(&self, handle: ThreadHandle) -> Option<&Arc<CompletionRight>> {
@@ -478,7 +599,7 @@ impl ThreadLedger {
                 && right.completion.outputs.facts().iter().any(|fact| {
                     matches!(
                         fact,
-                        CResourceFact::Own(super::CResource::PopulationAuthority(lent), _)
+                        ResourceFact::Own(super::Resource::PopulationAuthority(lent), _)
                             if lent == description
                     )
                 })
@@ -502,7 +623,7 @@ impl ThreadLedger {
         })
     }
 
-    pub(super) fn has_mutex_workers(&self, mutex: &Pointer) -> bool {
+    pub(super) fn has_mutex_workers(&self, mutex: &Address) -> bool {
         self.storage.mutex_workers.contains_key(mutex)
     }
 
@@ -510,41 +631,42 @@ impl ThreadLedger {
         !self.storage.rights.is_empty()
     }
 
-    pub(super) fn local_view_binding(&self, fact: &CResourceFact) -> Option<&LoanViewBinding> {
+    pub(super) fn local_view_binding(&self, fact: &ResourceFact) -> Option<&BorrowBinding> {
         self.storage.local_views.get(fact)
     }
 
-    pub(super) fn witnesses_loan_recovery(
+    #[cfg(test)]
+    pub(super) fn witnesses_borrow_recovery(
         &self,
-        origin: &LoanLedger,
-        current: &LoanLedger,
-        participant: super::loans::LoanParticipantId,
+        origin: &BorrowLedger,
+        current: &BorrowLedger,
+        participant: super::borrows::BorrowParticipantId,
     ) -> bool {
         self.storage.rights.is_empty()
             && self.storage.local_views.is_empty()
             && self.storage.mutex_workers.is_empty()
-            && self.storage.loan_trace.as_ref().is_some_and(|trace| {
+            && self.storage.borrow_trace.as_ref().is_some_and(|trace| {
                 trace.origin == *origin
                     && trace.current == *current
                     && trace.participant == participant
             })
     }
 
-    fn advanced_loan_trace(
+    fn advanced_borrow_trace(
         &self,
-        before: &LoanLedger,
-        after: &LoanLedger,
-        participant: super::loans::LoanParticipantId,
-    ) -> Option<ThreadLoanTrace> {
-        match self.storage.loan_trace.as_ref() {
+        before: &BorrowLedger,
+        after: &BorrowLedger,
+        participant: super::borrows::BorrowParticipantId,
+    ) -> Option<ThreadBorrowTrace> {
+        match self.storage.borrow_trace.as_ref() {
             Some(trace) if trace.current == *before && trace.participant == participant => {
-                Some(ThreadLoanTrace {
+                Some(ThreadBorrowTrace {
                     origin: trace.origin.clone(),
                     current: after.clone(),
                     participant,
                 })
             }
-            _ if self.storage.rights.is_empty() => Some(ThreadLoanTrace {
+            _ if self.storage.rights.is_empty() => Some(ThreadBorrowTrace {
                 origin: before.clone(),
                 current: after.clone(),
                 participant,
@@ -557,15 +679,15 @@ impl ThreadLedger {
         &self,
         handle: ThreadHandle,
         right: CompletionRight,
-        before: &LoanLedger,
-        after: &LoanLedger,
-        participant: super::loans::LoanParticipantId,
+        before: &BorrowLedger,
+        after: &BorrowLedger,
+        participant: super::borrows::BorrowParticipantId,
     ) -> Self {
         let mut local_views = self.storage.local_views.clone();
         let mut mutex_workers = self.storage.mutex_workers.clone();
         for usage in &right.completion.plan.mutex_uses {
             let fact = usage.required_resource();
-            let super::CResource::MutexUse(identity) = fact.resource() else {
+            let super::Resource::MutexUse(identity) = fact.resource() else {
                 unreachable!()
             };
             let count = mutex_workers.get(&identity.mutex).copied().unwrap_or(0);
@@ -578,9 +700,10 @@ impl ThreadLedger {
             storage: Arc::new(ThreadLedgerStorage {
                 state: Self::fresh_state(),
                 rights: self.storage.rights.with_inserted(handle, Arc::new(right)),
-                loan_trace: self.advanced_loan_trace(before, after, participant),
+                borrow_trace: self.advanced_borrow_trace(before, after, participant),
                 local_views,
                 mutex_workers,
+                parent_partition: self.storage.parent_partition.clone(),
             }),
         }
     }
@@ -588,17 +711,17 @@ impl ThreadLedger {
     fn without_right(
         &self,
         handle: ThreadHandle,
-        before: &LoanLedger,
-        after: &LoanLedger,
-        participant: super::loans::LoanParticipantId,
-        local_updates: &BTreeMap<CResourceFact, Option<LoanViewBinding>>,
+        before: &BorrowLedger,
+        after: &BorrowLedger,
+        participant: super::borrows::BorrowParticipantId,
+        local_updates: &BTreeMap<ResourceFact, Option<BorrowBinding>>,
     ) -> Self {
         let mut local_views = self.storage.local_views.clone();
         let mut mutex_workers = self.storage.mutex_workers.clone();
         if let Some(right) = self.right(handle) {
             for usage in &right.completion.plan.mutex_uses {
                 let fact = usage.required_resource();
-                let super::CResource::MutexUse(identity) = fact.resource() else {
+                let super::Resource::MutexUse(identity) = fact.resource() else {
                     unreachable!()
                 };
                 let count = *mutex_workers
@@ -621,37 +744,55 @@ impl ThreadLedger {
             storage: Arc::new(ThreadLedgerStorage {
                 state: Self::fresh_state(),
                 rights: self.storage.rights.without_key(&handle),
-                loan_trace: self.advanced_loan_trace(before, after, participant),
+                borrow_trace: self.advanced_borrow_trace(before, after, participant),
                 local_views,
                 mutex_workers,
+                parent_partition: self.storage.parent_partition.clone(),
             }),
         }
     }
 }
 
 impl ThreadHandle {
-    pub(super) fn c_value(self) -> CValue {
-        CValue::UInt64(super::Bitvector32Term::PureFunctionApplication {
-            // This name cannot be spelled by C or Click source. The term is
-            // copied as an opaque pthread_t value, never derived from its
-            // machine integer representation.
-            name: format!("\0click.pthread.handle:{}", self.0),
-            arguments: vec![],
-        })
+    pub(super) fn machine_root(self) -> super::KernelTerm {
+        super::KernelTerm::thread_handle(self)
     }
 
-    pub(super) fn from_c_value(value: &CValue) -> Option<Self> {
-        match value {
-            CValue::UInt64(super::Bitvector32Term::PureFunctionApplication { name, arguments })
-                if arguments.is_empty() =>
-            {
-                name.strip_prefix("\0click.pthread.handle:")?
-                    .parse()
-                    .ok()
-                    .map(Self)
-            }
-            _ => None,
+    pub(super) fn resolve_value(
+        value: &super::ExecutionValue,
+        assumptions: &PureFactContext,
+    ) -> Option<Self> {
+        if let Some((crate::kernel::MachineIntegerType::UInt64, operand)) = value.machine()
+            && let Some(id) = operand.thread_handle()
+        {
+            return Some(id);
         }
+        // The graph selects exact reads before looking up an alias. Keep that
+        // preparation at the lookup boundary for an indirectly forwarded word.
+        Self::resolve_program_value(&value.native(), assumptions)
+    }
+
+    pub(super) fn resolve_program_value(
+        value: &ProgramValue,
+        assumptions: &PureFactContext,
+    ) -> Option<Self> {
+        let (crate::kernel::MachineIntegerType::UInt64, word) =
+            value.numeric_value().written_integer_operand()?
+        else {
+            return None;
+        };
+        word.thread_handle()
+            .or_else(|| assumptions.equality_graph.thread_handle_for_word(word))
+    }
+
+    #[cfg(test)]
+    pub(super) fn from_program_value(value: &ProgramValue) -> Option<Self> {
+        let (crate::kernel::MachineIntegerType::UInt64, word) =
+            value.numeric_value().written_integer_operand()?
+        else {
+            return None;
+        };
+        word.thread_handle()
     }
 }
 
@@ -660,17 +801,146 @@ mod handle_tests {
     use super::*;
 
     #[test]
+    fn handle_is_a_shared_opaque_word_without_numeric_or_join_authority() {
+        use super::super::{
+            KernelTermExport, KernelTermImport, KernelTermNode, MachineIntegerType,
+        };
+        let _session = super::super::VerificationSession::enter();
+        let id = ThreadHandle(42);
+        let shared = id.machine_root();
+        let native = shared.retained_machine_leaf().unwrap();
+        assert_eq!(
+            KernelTermImport::default().machine(MachineIntegerType::UInt64, &native),
+            shared
+        );
+        let observed = super::super::SharedMachineIntegerTerm::from_shared(
+            MachineIntegerType::UInt64,
+            shared.clone(),
+        )
+        .unwrap();
+        assert!(
+            matches!(observed.operand_view(), super::super::MachineOperandView::Shared(root) if root == &shared)
+        );
+        assert_eq!(observed.operand_view().thread_handle(), Some(id));
+        assert!(matches!(shared.node(), KernelTermNode::ThreadHandle(actual) if *actual == id));
+        assert_eq!(shared.written_machine_atom().as_ref(), Some(&native));
+        assert!(shared.children().is_empty());
+        assert!(shared.machine_conversion_leaf().is_none());
+        let exports = KernelTermExport::machine_export_count();
+        let stored = super::super::StoredProgramValue::from(super::super::ExecutionValue::from(
+            shared.clone(),
+        ));
+        let ProgramValue::UInt64(word) = stored.old_form() else {
+            panic!("uint64 handle")
+        };
+        assert!(
+            super::super::MachineOperandView::Shared(word.operand_root()).thread_handle()
+                == Some(id)
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!shared.has_cached_native_argument());
+        assert!(
+            super::super::shared_machine_syntax_variables(&shared, || true)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(shared.is_shared_machine_operand());
+        assert_eq!(KernelTermExport::machine(&shared).unwrap(), native);
+        assert_eq!(native.as_machine_constant(), None);
+        for number in [0, 42, 43] {
+            let equality = crate::kernel::StoredConditionTerm::uint64_equal(
+                native.clone(),
+                OldMachineTerm::uint64_constant(number),
+            );
+            assert_eq!(
+                PureFactContext::new().decide_boolean_operand(equality.producer_view()),
+                None
+            );
+            let stated = PureFactContext::new()
+                .assume_proposition(Proposition::condition_is(equality.clone(), true));
+            assert_eq!(
+                stated.decide_boolean_operand(equality.producer_view()),
+                Some(true)
+            );
+            assert_eq!(
+                ThreadHandle::from_program_value(&ProgramValue::UInt64(
+                    crate::kernel::RetainedUInt64::literal(number)
+                )),
+                None
+            );
+        }
+        let old_encoding = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
+            OldMachineTerm::PureFunctionApplication {
+                name: format!("\0click.pthread.handle:{}", id.0),
+                arguments: vec![],
+            },
+        ));
+        assert_eq!(ThreadHandle::from_program_value(&old_encoding), None);
+    }
+
+    #[test]
+    fn forwarded_handle_resolution_uses_equality_and_preserves_forks() {
+        use super::super::Variable;
+        let _session = super::super::VerificationSession::enter();
+        let alias = OldMachineTerm::var(Variable(1008891));
+        let value =
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(alias.clone()));
+        let equality = |handle| {
+            Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::uint64_equal(
+                    alias.clone(),
+                    crate::kernel::KernelTerm::thread_handle(handle)
+                        .retained_machine_leaf()
+                        .unwrap(),
+                ),
+                true,
+            )
+        };
+        let empty = PureFactContext::new();
+        assert_eq!(ThreadHandle::resolve_program_value(&value, &empty), None);
+        let first = empty
+            .clone()
+            .assume_proposition(equality(ThreadHandle(1008892)));
+        assert_eq!(
+            ThreadHandle::resolve_program_value(&value, &first),
+            Some(ThreadHandle(1008892))
+        );
+        assert_eq!(ThreadHandle::resolve_program_value(&value, &empty), None);
+        let sibling = empty
+            .clone()
+            .assume_proposition(equality(ThreadHandle(1008893)));
+        assert_eq!(
+            ThreadHandle::resolve_program_value(&value, &sibling),
+            Some(ThreadHandle(1008893))
+        );
+        assert_eq!(
+            ThreadHandle::resolve_program_value(&value, &first),
+            Some(ThreadHandle(1008892))
+        );
+        let ambiguous = first
+            .clone()
+            .assume_proposition(equality(ThreadHandle(1008893)));
+        assert_eq!(
+            ThreadHandle::resolve_program_value(&value, &ambiguous),
+            None
+        );
+    }
+
+    #[test]
     fn handle_identity_survives_symbolic_variable_substitution() {
         let handle = ThreadHandle(42);
-        let value = handle.c_value();
-        let substituted = super::super::reasoning::substitute_bitvector_variable_in_c_value(
+        let value = crate::kernel::ExecutionValue::Shared(handle.machine_root()).into_native();
+        let substituted = super::super::reasoning::substitute_bitvector_variable_in_program_value(
             &value,
             super::super::Variable(42),
-            &super::super::Bitvector32Term::Variable(super::super::Variable(43)),
+            &super::super::OldMachineTerm::var(super::super::Variable(43)),
         );
         assert_eq!(substituted, value);
-        assert_eq!(ThreadHandle::from_c_value(&substituted), Some(handle));
-        assert_ne!(substituted, ThreadHandle(43).c_value());
+        assert_eq!(ThreadHandle::from_program_value(&substituted), Some(handle));
+        assert_ne!(
+            substituted,
+            crate::kernel::ExecutionValue::Shared(ThreadHandle(43).machine_root()).into_native()
+        );
     }
 }
 
@@ -716,23 +986,26 @@ impl Ord for ThreadLedger {
 pub(super) struct PreparedThreadCreate<'a> {
     parent: &'a ThreadContext,
     completion: WorkerCompletion,
+    obligations: Vec<super::ProofObligation>,
     retained_names: Option<Arc<super::named_authority::NamedMutexAuthorities>>,
 }
 
 impl PreparedThreadCreate<'_> {
+    pub(super) fn take_obligations(&mut self) -> Vec<super::ProofObligation> {
+        std::mem::take(&mut self.obligations)
+    }
+
     pub(super) fn failure(&self) -> ThreadContext {
         self.parent.clone()
     }
 
-    pub(super) fn success(self) -> (ThreadContext, ThreadHandle, ExecutionPureFact) {
+    pub(super) fn success(self) -> (ThreadContext, ThreadHandle) {
+        assert!(
+            self.obligations.is_empty(),
+            "thread create obligations must be returned to its caller"
+        );
         static NEXT_HANDLE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let handle = ThreadHandle(NEXT_HANDLE.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
-        let effect = ExecutionPureFact::internal(Proposition::CMemoryEffectSummary {
-            before: self.parent.parent.memory().clone(),
-            after: self.completion.memory.clone(),
-            mutable_ranges: self.completion.effects.clone(),
-        })
-        .into_certified();
         let mut next = self.parent.clone();
         next.parent = next
             .parent
@@ -742,67 +1015,121 @@ impl PreparedThreadCreate<'_> {
                     .caller_resources_after_requirements
                     .clone(),
             )
-            .with_loan_ledger(Some(self.completion.plan.ledger.clone()))
-            .with_loan_view_bindings(
+            .with_borrow_ledger(Some(self.completion.plan.ledger.clone()))
+            .with_borrow_bindings(
                 self.completion
                     .plan
                     .caller_view_bindings_after_requirements()
                     .clone(),
             )
-            .with_memory(self.completion.memory.clone());
+            // The worker's memory came from its post state: continue that
+            // state's path rather than jump to its memory.
+            .with_memory_continuing(
+                &ExecutionState::at_point(&self.completion.point),
+                self.completion.memory.clone(),
+            );
+        // The worker's steps are its own path's, spelled in its terms; what
+        // it wrote of this thread's memory is recorded here, in this
+        // thread's terms, for every region through the create.
+        let parent_memory = crate::kernel::intern_memory(self.parent.parent.memory().clone());
+        next.parent
+            .record_point_writes(crate::kernel::program_point::PointWrites::unconditional(
+                Arc::new(crate::kernel::RecordedWrites {
+                    ranges: self
+                        .completion
+                        .effects
+                        .iter()
+                        .map(|range| (range.clone(), parent_memory.clone()))
+                        .collect(),
+                    ..Default::default()
+                }),
+            ));
         if let Some(creation) = &self.completion.creation {
             Arc::make_mut(&mut next.parent.population_effects).creation =
                 Some(creation.parent_after_create.clone());
         }
         next.parent.mutex_ledger = self.completion.mutex_ledger.clone();
+        next.parent.carry_mint_log(&self.completion.mint_log);
         next.parent.named_mutex_authorities = self.retained_names;
-        let before_loans = self.parent.parent.loan_ledger().expect("parent ledger");
-        let after_loans = next.parent.loan_ledger().expect("spawn ledger").clone();
-        let participant = next.parent.loan_participant().expect("parent participant");
+        let before_borrows = self.parent.parent.borrow_ledger().expect("parent ledger");
+        let after_borrows = next.parent.borrow_ledger().expect("spawn ledger").clone();
+        let participant = next
+            .parent
+            .borrow_participant()
+            .expect("parent participant");
         let ledger = next.parent.thread_ledger.as_ref().expect("thread ledger");
-        next.parent.thread_ledger = Some(ledger.with_right(
-            handle,
-            CompletionRight {
-                completion: self.completion,
-            },
-            before_loans,
-            &after_loans,
-            participant,
-        ));
-        (next, handle, effect)
+        let preserved_partition = ledger.storage.rights.is_empty()
+            || ledger.preserves_parent_partition(self.parent.parent.resources());
+        next.parent.thread_ledger = Some(
+            ledger
+                .with_right(
+                    handle,
+                    CompletionRight {
+                        completion: self.completion,
+                    },
+                    before_borrows,
+                    &after_borrows,
+                    participant,
+                )
+                .with_parent_partition(next.parent.resources(), preserved_partition),
+        );
+        (next, handle)
     }
+}
+
+#[cfg(test)]
+fn test_entry_evidence(assumptions: &PureFactContext, proposition: &Proposition) -> bool {
+    use super::Resource;
+
+    // The unit-test driver has no Surface proof script. Apply the
+    // separation-conjunction law to its explicit borrow footprint and use
+    // ordinary atomic checks for the leaves.
+    fn separates(assumptions: &PureFactContext, left: &Resource, right: &Resource) -> bool {
+        match right {
+            Resource::Star(parts) => {
+                separates(assumptions, left, &parts.0) && separates(assumptions, left, &parts.1)
+            }
+            _ => assumptions.proves_resource_separate(left, right),
+        }
+    }
+
+    assumptions.proves_atomic_without_search(proposition)
+        || matches!(
+            proposition,
+            Proposition::ResourceSeparate { left, right } if separates(assumptions, left, right)
+        )
 }
 
 /// One parent path. Clones share immutable roots, just like ordinary C state;
 /// a successful join consumes its entry in the successor path's registry.
 #[derive(Clone)]
 pub(super) struct ThreadContext {
-    parent: CState,
+    parent: ExecutionState,
 }
 
 impl ThreadContext {
-    pub(super) fn new(mut parent: CState) -> Result<Self, CRuntimeError> {
+    pub(super) fn new(mut parent: ExecutionState) -> Result<Self, RuntimeError> {
         if parent
             .mutex_ledger
             .as_ref()
             .is_some_and(super::mutexes::MutexLedger::has_locked_guard)
         {
-            return Err(CRuntimeError::UnsupportedConcurrentMutex);
+            return Err(RuntimeError::UnsupportedConcurrentMutex);
         }
-        match (parent.loan_ledger(), parent.loan_participant()) {
+        match (parent.borrow_ledger(), parent.borrow_participant()) {
             (None, None) => {
-                let ledger = LoanLedger::new();
+                let ledger = BorrowLedger::new();
                 let participant = ledger.fresh_participant().map_err(|_| {
-                    CRuntimeError::FunctionContract("invalid parent participant".to_string())
+                    RuntimeError::FunctionContract("invalid parent participant".to_string())
                 })?;
                 parent = parent
-                    .with_loan_ledger(Some(ledger))
-                    .with_loan_participant(Some(participant));
+                    .with_borrow_ledger(Some(ledger))
+                    .with_borrow_participant(Some(participant));
             }
             (Some(ledger), Some(participant)) if ledger.contains_participant(participant) => {}
             _ => {
-                return Err(CRuntimeError::FunctionContract(
-                    "inconsistent parent loan context".to_string(),
+                return Err(RuntimeError::FunctionContract(
+                    "inconsistent parent borrow context".to_string(),
                 ));
             }
         }
@@ -812,25 +1139,25 @@ impl ThreadContext {
         Ok(Self { parent })
     }
 
-    pub(super) fn parent(&self) -> &CState {
+    pub(super) fn parent(&self) -> &ExecutionState {
         &self.parent
     }
 
     pub(super) fn prepare_create<'a>(
         &'a self,
-        worker: &CVerifiedFunctionRule,
-        termination: Option<&CVerifiedFunctionTerminationRule>,
-        argument: CValue,
+        worker: &VerifiedFunctionRule,
+        termination: Option<&VerifiedFunctionTerminationRule>,
+        argument: ProgramValue,
         assumptions: &PureFactContext,
-        environment: &CExecutionEnvironment,
+        environment: &ExecutionEnvironment,
         budget: &mut ExecutionBudget,
-    ) -> ExecutionResult<Result<PreparedThreadCreate<'a>, String>> {
+    ) -> ExecutionResult<Result<PreparedThreadCreate<'a>, super::RuntimeError>> {
         if termination.is_none_or(|termination| termination.function != worker.function) {
-            return Ok(Err(
-                "spawn requires termination evidence for the exact worker".to_string(),
-            ));
+            return Ok(Err(super::RuntimeError::FunctionContract(
+                "spawn requires termination evidence for the exact worker".into(),
+            )));
         }
-        let completion = match suspend_verified_worker(
+        let (completion, obligations) = match suspend_verified_worker(
             &self.parent,
             worker,
             argument,
@@ -842,18 +1169,23 @@ impl ThreadContext {
             Err(error) => return Ok(Err(error)),
         };
         if completion.plan.caller_participant()
-            != self.parent.loan_participant().expect("parent participant")
+            != self
+                .parent
+                .borrow_participant()
+                .expect("parent participant")
         {
-            return Ok(Err(
-                "worker partition belongs to a different parent".to_string()
-            ));
+            return Ok(Err(super::RuntimeError::FunctionContract(
+                "worker partition belongs to a different parent".into(),
+            )));
         }
         if completion
             .plan
-            .recheck_entry(self.parent.loan_ledger().expect("parent ledger"))
+            .recheck_entry(self.parent.borrow_ledger().expect("parent ledger"))
             .is_err()
         {
-            return Ok(Err("invalid worker entry evidence".to_string()));
+            return Ok(Err(super::RuntimeError::FunctionContract(
+                "invalid worker entry evidence".into(),
+            )));
         }
         let retained_names = if let Some(named) = &self.parent.named_mutex_authorities {
             let target = self
@@ -869,9 +1201,9 @@ impl ThreadContext {
             match named.apply_checked_mutex_updates(&updates, &target) {
                 Ok(names) => Some(Arc::new(names)),
                 Err(_) => {
-                    return Ok(Err(
-                        "retained mutex authority cannot transport its proof name".to_string(),
-                    ));
+                    return Ok(Err(super::RuntimeError::FunctionContract(
+                        "retained mutex authority cannot transport its proof name".into(),
+                    )));
                 }
             }
         } else {
@@ -880,6 +1212,7 @@ impl ThreadContext {
         Ok(Ok(PreparedThreadCreate {
             parent: self,
             completion,
+            obligations,
             retained_names,
         }))
     }
@@ -887,13 +1220,13 @@ impl ThreadContext {
     #[cfg(test)]
     pub(super) fn spawn(
         &self,
-        worker: &CVerifiedFunctionRule,
-        termination: Option<&CVerifiedFunctionTerminationRule>,
-        argument: CValue,
+        worker: &VerifiedFunctionRule,
+        termination: Option<&VerifiedFunctionTerminationRule>,
+        argument: ProgramValue,
         assumptions: &PureFactContext,
-        environment: &CExecutionEnvironment,
+        environment: &ExecutionEnvironment,
         budget: &mut ExecutionBudget,
-    ) -> ExecutionResult<Result<(Self, ThreadHandle, ExecutionPureFact), String>> {
+    ) -> ExecutionResult<Result<(Self, ThreadHandle), String>> {
         Ok(self
             .prepare_create(
                 worker,
@@ -903,7 +1236,18 @@ impl ThreadContext {
                 environment,
                 budget,
             )?
-            .map(PreparedThreadCreate::success))
+            .map_err(|error| super::api::describe_certification_runtime_error(&error))
+            .and_then(|mut prepared| {
+                if prepared
+                    .take_obligations()
+                    .iter()
+                    .all(|obligation| test_entry_evidence(assumptions, obligation.proposition()))
+                {
+                    Ok(prepared.success())
+                } else {
+                    Err("worker create requires entry evidence".to_string())
+                }
+            }))
     }
 
     pub(super) fn join(
@@ -919,13 +1263,13 @@ impl ThreadContext {
             .and_then(|ledger| ledger.right(handle))
             .ok_or("no live completion right for this handle")?;
         let completion = &right.completion;
-        let ledger = self.parent.loan_ledger().expect("parent ledger");
-        if self.parent.loan_participant() != Some(completion.plan.caller_participant()) {
+        let ledger = self.parent.borrow_ledger().expect("parent ledger");
+        if self.parent.borrow_participant() != Some(completion.plan.caller_participant()) {
             return Err("completion right belongs to a different parent");
         }
-        // The worker's preserved `mutex_use` inputs are loans of the parent's
+        // The worker's preserved `mutex_use` inputs are borrows of the parent's
         // authority, not outputs. The sequential return strips them before
-        // loan recovery restores the lent source, and join does the same;
+        // borrow recovery restores the lent source, and join does the same;
         // otherwise the parent would hold the worker's use beside the
         // `mutex_live` or retained share that recovery returns.
         let mut outputs = completion.outputs.clone();
@@ -934,17 +1278,30 @@ impl ThreadContext {
                 .without_fact_delaying_normalization(fact, assumptions)
                 .ok_or("worker did not return its mutex use")?;
         }
-        // Compose only this worker's checked output delta into today's frame.
-        // No saved parent memory, ledger, bindings or resource frame is restored.
-        let resources = self
-            .parent
-            .resources()
-            .clone()
-            .try_compose_into_valid_context_delaying_normalization(
-                outputs.facts().iter().cloned(),
-                assumptions,
-            )
-            .map_err(|_| "worker outputs conflict with the current parent frame")?;
+        // The parent receipt advances only through checked create/join
+        // construction. A public ownership mutation invalidates it; private
+        // scalar bookkeeping and writes do not change the owned partition.
+        let framed = completion
+            .entry_partition
+            .is_some_and(|partition| partition.is_framed_transfer())
+            && self
+                .parent
+                .thread_ledger
+                .as_ref()
+                .expect("thread ledger")
+                .preserves_parent_partition(self.parent.resources());
+        let resources = if framed {
+            self.parent
+                .resources()
+                .clone()
+                .compose_framed_worker_outputs(&outputs, assumptions, FramedWorkerOutputs(()))
+        } else {
+            self.parent
+                .resources()
+                .clone()
+                .compose_checked_outputs(&outputs, assumptions)
+        }
+        .map_err(|_| "worker outputs conflict with the current parent frame")?;
         let local_bindings = completion
             .plan
             .suspended_local_parents()
@@ -960,22 +1317,27 @@ impl ThreadContext {
         let recovery = completion
             .plan
             .clone()
-            .recover_suspended_views(
+            .recover_suspended_views_with_entry_partition(
                 ledger.clone(),
                 resources,
-                self.parent.loan_view_bindings().clone(),
+                self.parent.borrow_bindings().clone(),
                 local_bindings,
+                if framed {
+                    completion.entry_partition
+                } else {
+                    None
+                },
                 assumptions,
             )
-            .map_err(|_| "worker loans cannot be recovered in the current parent context")?;
+            .map_err(|_| "worker borrows cannot be recovered in the current parent context")?;
         if recovery
             .recheck_transitions(ledger, completion.plan.caller_participant())
-            .map_err(|_| "worker loan recovery evidence is invalid")?
+            .map_err(|_| "worker borrow recovery evidence is invalid")?
             != recovery.terminal_ledger
         {
-            return Err("worker loan recovery evidence is invalid");
+            return Err("worker borrow recovery evidence is invalid");
         }
-        let after_loans = recovery.ledger.clone();
+        let after_borrows = recovery.ledger.clone();
         let mut next = self.clone();
         if let Some(creation) = &completion.creation {
             let current = self
@@ -994,7 +1356,7 @@ impl ThreadContext {
                         &deferred.block,
                         &deferred.description,
                         deferred.produce,
-                        &deferred.quantity,
+                        deferred.quantity.old_form(),
                         assumptions,
                     )
                 } else {
@@ -1002,7 +1364,7 @@ impl ThreadContext {
                         &deferred.block,
                         &deferred.description,
                         deferred.produce,
-                        &deferred.quantity,
+                        deferred.quantity.old_form(),
                         assumptions,
                     )
                 }
@@ -1040,8 +1402,8 @@ impl ThreadContext {
         next.parent = next
             .parent
             .with_resource_context(recovery.resources)
-            .with_loan_ledger(Some(recovery.ledger))
-            .with_loan_view_bindings(recovery.view_bindings);
+            .with_borrow_ledger(Some(recovery.ledger))
+            .with_borrow_bindings(recovery.view_bindings);
         if let Some(named) = &next.parent.named_mutex_authorities {
             next.parent.named_mutex_authorities = Some(Arc::new(
                 named
@@ -1057,11 +1419,46 @@ impl ThreadContext {
                 .without_right(
                     handle,
                     ledger,
-                    &after_loans,
+                    &after_borrows,
                     completion.plan.caller_participant(),
                     &recovery.local_view_updates,
-                ),
+                )
+                .with_parent_partition(next.parent.resources(), framed),
         );
         Ok((next, completion.facts.clone()))
+    }
+}
+
+#[cfg(test)]
+mod ownership_partition_tests {
+    use super::*;
+    use crate::kernel::AddressOffset;
+
+    #[test]
+    fn worker_partition_receipt_survives_private_slots_but_not_public_ownership_or_registry_changes()
+     {
+        crate::kernel::set_never_address_taken_locals(std::collections::BTreeSet::from([
+            "worker_private".into(),
+        ]));
+        let own = |block| {
+            ResourceFact::own_memory(super::super::MemoryRange::new(
+                Address::new(block, AddressOffset::constant(0)),
+                0u32.into(),
+                4u32.into(),
+            ))
+        };
+        let original =
+            ResourceContext::new().unchecked_with_fact(own(AddressBase::Heap(8_991_810)));
+        let ledger = ThreadLedger::new().with_parent_partition(&original, true);
+        let private = original
+            .clone()
+            .unchecked_with_fact(own(AddressBase::Concrete("local:worker_private".into())));
+        assert!(ledger.preserves_parent_partition(&private));
+        let public = private
+            .clone()
+            .unchecked_with_fact(own(AddressBase::Heap(8_991_811)));
+        assert!(!ledger.preserves_parent_partition(&public));
+        crate::kernel::set_never_address_taken_locals(std::collections::BTreeSet::new());
+        assert!(!ledger.preserves_parent_partition(&private));
     }
 }

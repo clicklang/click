@@ -25,7 +25,7 @@ void release_twice(struct child* obj) {
 ```
 
 ```click
-import click::machine_integer;
+import click::integer;
 
 authorized resource child_ref(obj: struct child*) {}
 
@@ -60,23 +60,19 @@ void child_release(struct child* obj) {
     if obj->refs == 1 {
         unfold(child_ref(obj));
         unfold(authority(child_ref(obj)));
-        execute();
-        simp();
+        step_until(function.exit);
+        close();
     } else {
         unfold(child_ref(obj));
         have 1 < obj->refs by {
-            arithmetic() using { 1 <= obj->refs; obj->refs != 1; };
+            deduce(1 <= obj->refs, obj->refs != 1);
         }
-        have obj->refs - 1 >= 1 by {
-            apply(int32_above_one_predecessor_is_at_least_one(obj->refs)) using {
-                1 < obj->refs;
-            };
-        }
+        have to_integer(obj->refs - 1) >= 1;
         step();
         step();
         fold(child_control(obj));
-        execute();
-        simp();
+        step_until(function.exit);
+        close();
     }
 }
 
@@ -85,10 +81,10 @@ void release_twice(struct child* obj) {
     consumes child_control(obj);
     consumes child_ref(obj);
 } by {
-    step(child_release, {});
-    step(child_release, {});
+    step(child_release);
+    step(child_release);
     step();
-    simp();
+    close();
 }
 ```
 

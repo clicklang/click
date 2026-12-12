@@ -1,12 +1,14 @@
 # Copied `unsigned char` bytes survive the terminator store
 
-The reduction of `label_copy` over `unsigned char` buffers with a constant
-count: `memcpy(dst, src, 4); dst[4] = 0;` and then the copied bytes. The
-`src[k]` reads under the postcondition's guard `k < 4u64` are an unsigned
-64-bit index into the 32-bit-bounded range `src[0..4]` of the `separate`
-requirement, so typed range membership places them by the exact guard fact
-before the separation keeps them apart from the store at `dst[4]`. Both the
-explicit `transport` and the smart `execute(); simp();` close it.
+The copy uses a `uint64` index to read the `uint8` bytes, while the
+contract uses 32-bit range bounds. The guard `k < 4u64` makes the source
+byte available within `src[0..4]` and distinguishes the destination byte
+from the terminator at `dst[4]`.
+
+Both proofs name the preserved reads across the call and store and
+instantiate the saved `memcpy` postcondition. `copy_u` composes the
+equalities with rewrites. `copy_u_smart` supplies the same byte facts to
+`close()` for the final equality.
 
 ```c filename=copy.c
 #include <string.h>
@@ -16,6 +18,7 @@ void copy_u_smart(unsigned char *dst, const unsigned char *src) { memcpy(dst, sr
 
 ```click
 import click::bytes;
+import click::separation;
 verifying "copy.c";
 void copy_u(uint8* dst, const uint8* src) {
     views src[0..4];
@@ -23,24 +26,100 @@ void copy_u(uint8* dst, const uint8* src) {
     requires separate(memory(dst[0..5]), memory(src[0..4]));
     ensures bytes::equal(dst, 0u64, src, 0u64, 4u64);
 } by {
-    unfold(bytes::equal);
+    reveal(bytes::equal(dst, 0u64, src, 0u64, 4u64));
     step();
-    mark copied;
     step();
     have bytes::equal(dst, 0u64, src, 0u64, 4u64) by {
-        transport(
-            at(copied, (0u64..4u64).all(|k| { dst[0u64 + k] == old(src[0u64 + k]) })),
-            (0u64..4u64).all(|k| { dst[0u64 + k] == src[0u64 + k] })
-        );
+        reveal(bytes::equal(dst, 0u64, src, 0u64, 4u64));
+        have (0u64..4u64).all(|k| { dst[0u64 + k] == src[0u64 + k] }) by {
+            intro() {
+                have separate(memory(dst[4u64]), memory(dst[k])) by {
+                    apply(separation::separate_elements(dst, 4u64, k));
+                }
+                have separate(statement(1).footprint, memory(dst[k])) by {
+                    deduce(separate(memory(dst[4u64]), memory(dst[k])));
+                }
+                have dst[k] == at(statement(1).entry, dst[k]) by {
+                    preserve(memory(dst[k]), statement(1));
+                }
+                instantiate(at(statement(1).entry, (0u64..4u64).all(|j| {
+                    dst[0u64 + j] == old(src[0u64 + j])
+                })), k);
+                have separate(memory(dst[0..4]), memory(src[k])) by { close(); }
+                have contains(memory(dst[0..4]), statement(0).footprint) by { close(); }
+                apply(separation::contains_refl(memory(src[k])));
+                apply(separation::separate_restrict(
+                    memory(dst[0..4]), memory(src[k]),
+                    statement(0).footprint, memory(src[k])
+                ));
+                have at(statement(1).entry, src[k]) == old(src[k]) by {
+                    preserve(memory(src[k]), statement(0));
+                }
+                have separate(memory(dst[4u64]), memory(src[k])) by { close(); }
+                have separate(statement(1).footprint, memory(src[k])) by {
+                    deduce(separate(memory(dst[4u64]), memory(src[k])));
+                }
+                have src[k] == at(statement(1).entry, src[k]) by {
+                    preserve(memory(src[k]), statement(1));
+                }
+                rewrite(src[k], at(statement(1).entry, src[k]));
+                rewrite(at(statement(1).entry, src[k]), old(src[k]));
+                rewrite(dst[k], at(statement(1).entry, dst[k]));
+                close();
+            }
+        }
+        close();
     }
-    execute();
 }
 void copy_u_smart(uint8* dst, const uint8* src) {
     views src[0..4];
     owns dst[0..5];
     requires separate(memory(dst[0..5]), memory(src[0..4]));
     ensures bytes::equal(dst, 0u64, src, 0u64, 4u64);
-} by { execute(); simp(); }
+} by {
+    reveal(bytes::equal(dst, 0u64, src, 0u64, 4u64));
+    step();
+    step();
+    have bytes::equal(dst, 0u64, src, 0u64, 4u64) by {
+        reveal(bytes::equal(dst, 0u64, src, 0u64, 4u64));
+        have (0u64..4u64).all(|k| { dst[0u64 + k] == src[0u64 + k] }) by {
+            intro() {
+                have separate(memory(dst[4u64]), memory(dst[k])) by {
+                    apply(separation::separate_elements(dst, 4u64, k));
+                }
+                have separate(statement(1).footprint, memory(dst[k])) by {
+                    deduce(separate(memory(dst[4u64]), memory(dst[k])));
+                }
+                have dst[k] == at(statement(1).entry, dst[k]) by {
+                    preserve(memory(dst[k]), statement(1));
+                }
+                instantiate(at(statement(1).entry, (0u64..4u64).all(|j| {
+                    dst[0u64 + j] == old(src[0u64 + j])
+                })), k);
+                have separate(memory(dst[0..4]), memory(src[k])) by { close(); }
+                have contains(memory(dst[0..4]), statement(0).footprint) by { close(); }
+                apply(separation::contains_refl(memory(src[k])));
+                apply(separation::separate_restrict(
+                    memory(dst[0..4]), memory(src[k]),
+                    statement(0).footprint, memory(src[k])
+                ));
+                have at(statement(1).entry, src[k]) == old(src[k]) by {
+                    preserve(memory(src[k]), statement(0));
+                }
+                have separate(memory(dst[4u64]), memory(src[k])) by { close(); }
+                have separate(statement(1).footprint, memory(src[k])) by {
+                    deduce(separate(memory(dst[4u64]), memory(src[k])));
+                }
+                have src[k] == at(statement(1).entry, src[k]) by {
+                    preserve(memory(src[k]), statement(1));
+                }
+                close();
+            }
+        }
+        close();
+    }
+}
+
 ```
 
 ```expect

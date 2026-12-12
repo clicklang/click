@@ -10,15 +10,27 @@ unsigned long remainder(unsigned long length, unsigned long mid) {
 ```
 
 ```click
+import click::integer;
 verifying "uint64_slice_remainder_bounds.c";
 uint64 remainder(uint64 length, uint64 mid) {
     requires mid < length;
     requires mid <= length;
-    ensures result == length - mid;
+    ensures to_integer(result) == to_integer(length - mid);
 } by {
-    have 0u64 < length - mid by { normalize() using { mid < length; }; }
-    have length - mid <= length by { normalize() using { mid <= length; }; }
-    execute(); simp();
+    have to_integer(0u64) < to_integer(length - mid) by {
+        have to_integer(mid) < to_integer(length) by deduce(mid < length);
+        have to_integer(mid) <= to_integer(length) by deduce(to_integer(mid) < to_integer(length));
+        apply(integer::uint64_subtract_to_integer(length, mid));
+        rewrite(to_integer(length - mid), to_integer(length) - to_integer(mid));
+        deduce(to_integer(mid) < to_integer(length));
+    }
+    have to_integer(length - mid) <= to_integer(length) by {
+        have to_integer(mid) <= to_integer(length) by deduce(mid <= length);
+        apply(integer::uint64_subtract_to_integer(length, mid));
+        rewrite(to_integer(length - mid), to_integer(length) - to_integer(mid));
+        have 0 <= to_integer(mid) by close();
+        deduce(0 <= to_integer(mid));
+    }
 }
 ```
 

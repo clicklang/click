@@ -1,7 +1,7 @@
 # A loop return closes in its preservation arm
 
 The returning arm owns its `result == 7` proof. The tail applies only to the
-normal exit, where `result == 5`. Neither list may be silently dropped.
+normal exit, where `result == 5`. That exit alone owes the loop's interface.
 
 ```c filename=loop_return_closes_in_preserve_arm.c
 int32 f(int32 n) {
@@ -25,16 +25,17 @@ int32 f(int32 n) {
 } by {
     step();
     step();
-    loop {
+    loop ensuring { fact i == 5; } {
         decreases n - i;
         invariant i >= 0;
         invariant i <= n;
-        preserve by {
+        otherwise { have i == 5; }
+        maintain by {
             if i == 2 {
                 step();
                 step();
                 have result == 7;
-                simp();
+                close();
             } else {
                 step();
                 step();
@@ -44,7 +45,7 @@ int32 f(int32 n) {
     }
     step();
     have result == 5;
-    simp();
+    close();
 }
 ```
 

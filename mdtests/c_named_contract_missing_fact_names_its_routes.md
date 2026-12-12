@@ -2,9 +2,8 @@
 
 `Hooked` claims that `clear_cell` satisfies `SetsZero`, so folding it needs a
 `SetsZero(&clear_cell)` fact. Nothing refused that claim here: `arm` simply
-never established it. The diagnostic says the fact is absent and names the two
-routes that establish it, instead of reporting the implementation as failing
-the contract, which is what a refused refinement means.
+never established it. The diagnostic reports that exact unproved obligation;
+it does not report a refused refinement of the implementation.
 
 ```c filename=named_contract_missing_fact.c
 void clear_cell(int32* cell) {
@@ -32,21 +31,25 @@ resource Hooked(cell: int32*) {
 void clear_cell(int32* cell) {
     owns cell[0..1];
     ensures cell[0] == 0;
-} by {
-    execute();
-    simp();
 }
 
 void arm(int32* cell) {
     owns cell[0..1];
     produces Hooked(cell);
 } by {
-    execute();
+    step_until(function.exit);
     fold(Hooked(cell));
-    simp();
+    close();
 }
 ```
 
 ```expect
-fail: missing pure fact: no `SetsZero(&clear_cell)` fact is available; apply a refinement theorem or pass `&clear_cell` where `SetsZero` is required
+fail: function `clear_cell` does not satisfy named contract `SetsZero` automatically;
+prove it explicitly:
+theorem clear_cell_is_sets_zero() {
+    ensures SetsZero(&clear_cell) by {
+        reveal(SetsZero(&clear_cell));
+        close();
+    }
+}
 ```

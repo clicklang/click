@@ -9,24 +9,24 @@ fn wide_borrow_alignment_retains_both_index_widths_without_alias_scans() {
     let mut samples = Vec::new();
     for size in [16_u64, 64, 256, 1024] {
         let mut graph = EqualityGraph::default();
-        let bytes = Pointer {
-            block: PointerBlock::ExternalArgument,
-            offset: PointerOffsetTerm::scale_int32(index(999_200), 1),
-        };
-        let base = Pointer {
-            block: PointerBlock::ExternalArgument,
-            offset: PointerOffsetTerm::scale_int32(index(999_201), 1),
-        };
+        let bytes = Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::scale_int32(index(999_200), 1),
+        );
+        let base = Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::scale_int32(index(999_201), 1),
+        );
         let computed = base.offset_by_elements(index(999_202), 1);
         let wide = bytes.offset_by_typed_elements(index(999_203), 1, true, true);
         assert!(graph.add_offset_equality(&computed.offset, &wide.offset));
         assert_eq!(graph.additive_address(&computed), Some(computed.clone()));
         assert_eq!(graph.wide_additive_address(&computed), Some(wide.clone()));
         for item in 0..size {
-            let alias = Pointer::symbolic(Variable(1_100_000 + item));
+            let alias = Address::symbolic(Variable(1_100_000 + item));
             assert!(graph.add_equality(&alias, &computed));
         }
-        let cursor = Pointer::symbolic(Variable(1_100_000 + size - 1));
+        let cursor = Address::symbolic(Variable(1_100_000 + size - 1));
         let (((aligned, lane), work), map_work) =
             crate::persistent::measure_persistent_work(|| {
                 crate::instrumentation::measure_deterministic_work(|| {
@@ -66,24 +66,15 @@ fn repeated_address_queries_reuse_registered_addresses() {
         // query reaches address registration, whose normal form of each
         // offset is a fresh flattened term.
         let offset = |first: u64| {
-            (0..size).fold(PointerOffsetTerm::Constant(0), |sum, item| {
-                PointerOffsetTerm::Add(
-                    Box::new(sum),
-                    Box::new(PointerOffsetTerm::Int32Scaled {
-                        value: Box::new(index(first + item)),
-                        byte_width: 4,
-                    }),
+            (0..size).fold(AddressOffset::constant(0), |sum, item| {
+                AddressOffset::raw_add(
+                    sum,
+                    AddressOffset::scaled_int32_node(index(first + item), 4),
                 )
             })
         };
-        let left = Pointer {
-            block: symbolic(1),
-            offset: offset(1_000),
-        };
-        let right = Pointer {
-            block: symbolic(2),
-            offset: offset(5_000),
-        };
+        let left = Address::new(symbolic(1), offset(1_000));
+        let right = Address::new(symbolic(2), offset(5_000));
         let (first, first_work) =
             crate::instrumentation::measure_deterministic_work(|| graph.are_equal(&left, &right));
         let nodes = graph
@@ -160,7 +151,7 @@ fn reading_one_class_merge_does_not_walk_the_shared_history() {
 fn same_block_pointer_premise_chains_have_indexed_work() {
     for size in [16u64, 64, 256, 1024] {
         let block = symbolic(11_030);
-        let offset = |i| PointerOffsetTerm::Variable(Variable(20_000 + i));
+        let offset = |i| AddressOffset::variable(Variable(20_000 + i));
         let mut graph = EqualityGraph::default();
         let (_, insertion_work) = crate::instrumentation::measure_deterministic_work(|| {
             for i in 0..size {
@@ -175,7 +166,7 @@ fn same_block_pointer_premise_chains_have_indexed_work() {
             "size={size}, insertion work={insertion_work}"
         );
         let (equal, query_work) = crate::instrumentation::measure_deterministic_work(|| {
-            graph.are_offsets_equal(&offset(0), &offset(size))
+            graph.are_offsets_equal(&offset(0).clone(), &offset(size).clone())
         });
         assert!(equal);
         assert!(query_work < 64, "size={size}, query work={query_work}");
@@ -185,13 +176,13 @@ fn same_block_pointer_premise_chains_have_indexed_work() {
 #[test]
 fn equal_base_offset_queries_ignore_unrelated_class_members() {
     for size in [16u64, 64, 256, 1024] {
-        let x = PointerOffsetTerm::Variable(Variable(11_050));
-        let y = PointerOffsetTerm::Variable(Variable(11_051));
+        let x = AddressOffset::variable(Variable(11_050));
+        let y = AddressOffset::variable(Variable(11_051));
         let mut graph = EqualityGraph::default();
         for i in 0..size {
             graph.add_equality(&at(symbolic(30_000 + i), 0), &at(symbolic(30_001 + i), 0));
         }
-        graph.add_offset_equality(&x, &y);
+        graph.add_offset_equality(&x.clone(), &y.clone());
         let left = at_offset(symbolic(30_000), x.clone());
         let right = at_offset(symbolic(30_000 + size), y.clone());
         let (equal, work) =
@@ -210,22 +201,19 @@ fn equal_base_offset_queries_ignore_unrelated_class_members() {
 
 #[test]
 fn pointer_transitivity_recovers_same_block_offsets() {
-    let offset = |id| PointerOffsetTerm::Int32Scaled {
-        value: Box::new(index(id)),
-        byte_width: 4,
-    };
+    let offset = |id| AddressOffset::scaled_int32_node(index(id), 4);
     for reverse in [false, true] {
         let mut samples = Vec::new();
         for size in [8u64, 32, 128, 512] {
-            let x = at_offset(PointerBlock::ExternalArgument, offset(960_000));
-            let y = at_offset(PointerBlock::ExternalArgument, offset(960_001));
+            let x = at_offset(AddressBase::ExternalArgument, offset(960_000));
+            let y = at_offset(AddressBase::ExternalArgument, offset(960_001));
             let z = at(symbolic(960_002), 0);
             let mut graph = EqualityGraph::default();
             for id in 0..size {
                 graph.add_equality(
                     &at_offset(
                         symbolic(961_000 + id),
-                        PointerOffsetTerm::Variable(Variable(963_000 + id)),
+                        AddressOffset::variable(Variable(963_000 + id)),
                     ),
                     &z,
                 );
@@ -264,41 +252,41 @@ fn pointer_transitivity_recovers_same_block_offsets() {
     let mut graph = EqualityGraph::default();
     graph.add_equality(&at(symbolic(962_000), 4), &at(symbolic(962_001), 8));
     assert!(!graph.are_offsets_equal(
-        &PointerOffsetTerm::Constant(4),
-        &PointerOffsetTerm::Constant(8)
+        &AddressOffset::constant(4).clone(),
+        &AddressOffset::constant(8).clone()
     ));
 }
 
 #[test]
 fn mixed_pointer_queries_do_not_walk_growing_offset_classes() {
     for size in [8u64, 32, 128, 512] {
-        let offset = |i| PointerOffsetTerm::Variable(Variable(940_000 + i));
-        let x = at_offset(PointerBlock::ExternalArgument, offset(0));
-        let y = at_offset(PointerBlock::ExternalArgument, offset(size));
+        let offset = |i| AddressOffset::variable(Variable(940_000 + i));
+        let x = at_offset(AddressBase::ExternalArgument, offset(0));
+        let y = at_offset(AddressBase::ExternalArgument, offset(size));
         let z = at(symbolic(950_000), 0);
         let mut graph = EqualityGraph::default();
         let (_, construction) = crate::instrumentation::measure_deterministic_work(|| {
             for i in 1..size {
-                graph.add_offset_equality(&offset(i), &offset(i + 1));
+                graph.add_offset_equality(&offset(i).clone(), &offset(i + 1).clone());
             }
             graph.add_equality(&y, &z);
-            graph.add_equality(&z, &Pointer::null());
+            graph.add_equality(&z, &Address::null());
         });
         assert!(
             construction < 128 * size as usize,
             "size={size}, work={construction}"
         );
-        assert!(!graph.are_equal(&x, &Pointer::null()));
+        assert!(!graph.are_equal(&x, &Address::null()));
         let sibling = graph.clone();
         let mut branch = graph.clone();
         let (_, query) = crate::instrumentation::measure_deterministic_work(|| {
-            branch.add_offset_equality(&offset(0), &offset(1));
-            assert!(branch.are_equal(&x, &Pointer::null()));
-            assert!(branch.are_equal(&Pointer::null(), &x));
+            branch.add_offset_equality(&offset(0).clone(), &offset(1).clone());
+            assert!(branch.are_equal(&x, &Address::null()));
+            assert!(branch.are_equal(&Address::null(), &x));
         });
         assert!(query < 128, "size={size}, work={query}");
-        assert!(!graph.are_equal(&x, &Pointer::null()));
-        assert!(!sibling.are_equal(&x, &Pointer::null()));
+        assert!(!graph.are_equal(&x, &Address::null()));
+        assert!(!sibling.are_equal(&x, &Address::null()));
     }
 }
 
@@ -307,16 +295,16 @@ fn constant_displacement_queries_ignore_unrelated_class_members() {
     for size in [16u64, 64, 256, 1024] {
         let a = symbolic(40_000);
         let b = symbolic(40_001);
-        let x = PointerOffsetTerm::Variable(Variable(11_070));
-        let y = PointerOffsetTerm::Variable(Variable(11_071));
+        let x = AddressOffset::variable(Variable(11_070));
+        let y = AddressOffset::variable(Variable(11_071));
         let mut graph = EqualityGraph::default();
         graph.add_equality(&at(a.clone(), 0), &at(b.clone(), 8));
         for i in 1..size {
             graph.add_equality(&at(symbolic(40_000 + i), 0), &at(symbolic(40_001 + i), 0));
         }
         graph.add_offset_equality(
-            &PointerOffsetTerm::add(x.clone(), PointerOffsetTerm::Constant(8)),
-            &y,
+            &(AddressOffset::add(x.clone(), AddressOffset::constant(8))).clone(),
+            &y.clone(),
         );
         let left = at_offset(a, x);
         let right = at_offset(symbolic(40_000 + size), y);
@@ -342,10 +330,10 @@ fn same_block_pointer_queries_scale_with_registered_offset_classes() {
         for id in 0..size {
             graph.add_int32_equality(&index(id), &index(id + 1));
         }
-        let first = at_offset(base.clone(), PointerOffsetTerm::scale_int32(index(0), 4));
+        let first = at_offset(base.clone(), AddressOffset::scale_int32(index(0), 4));
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             for id in 1..=size {
-                let other = at_offset(base.clone(), PointerOffsetTerm::scale_int32(index(id), 4));
+                let other = at_offset(base.clone(), AddressOffset::scale_int32(index(id), 4));
                 assert!(graph.are_equal(&first, &other));
             }
         });
@@ -358,7 +346,7 @@ fn local_slot_alias_lookup_skips_unrelated_opaque_class_members() {
     let mut work = Vec::new();
     for size in [4u64, 16, 64] {
         let mut graph = EqualityGraph::default();
-        let base = at(PointerBlock::ExternalArgument, 0);
+        let base = at(AddressBase::ExternalArgument, 0);
         for id in 0..size {
             graph.add_equality(&base, &at(symbolic(10_000 + id), 0));
         }
@@ -369,7 +357,7 @@ fn local_slot_alias_lookup_skips_unrelated_opaque_class_members() {
             let mut expected = graph
                 .pointer_spellings(&query)
                 .into_iter()
-                .map(|pointer| pointer.block)
+                .map(|pointer| pointer.base.clone())
                 .filter(|block| block.starts_with("local:"))
                 .collect::<Vec<_>>();
             let (mut actual, units) = crate::instrumentation::measure_deterministic_work(|| {
@@ -391,29 +379,30 @@ fn local_slot_alias_lookup_skips_unrelated_opaque_class_members() {
 // earlier misses.
 #[test]
 fn offset_queries_retain_typed_read_definitions_and_keep_blocks_distinct() {
-    let memory = crate::kernel::intern_c_memory(CMemory::new());
+    let memory = crate::kernel::intern_memory(SymbolicMemory::new());
     let p = at(symbolic(919_001), 0);
     let q = at(symbolic(919_002), 0);
-    let variable = |address: &Pointer| {
+    let site = crate::kernel::ProgramPoint::starting_at(memory.memory());
+    let variable = |address: &Address| {
         crate::kernel::load_variable_for_cell_with_origin(
-            &memory,
+            &site,
             address,
-            crate::kernel::LoadKind::Bits32,
+            crate::kernel::LoadKind::Int32,
             8,
-            &memory,
+            &site,
         )
     };
     let xv = variable(&p);
     let yv = variable(&q);
-    let x = Pointer::loaded(&Bitvector32Term::Variable(xv)).unwrap();
-    let y = Pointer::loaded(&Bitvector32Term::Variable(yv)).unwrap();
-    // A typed read is named by its defining snapshot and address, not by
+    let x = Address::loaded(&OldMachineTerm::var(xv)).unwrap();
+    let y = Address::loaded(&OldMachineTerm::var(yv)).unwrap();
+    // A typed read is named by its defining state and address, not by
     // its storage block or a scaled offset.
     for (value, address) in [(&x, &p), (&y, &q)] {
         let read = value.as_loaded_value().expect("a typed pointer read");
         assert_eq!(&read.defining_address, address);
-        assert_eq!(read.defining_memory.arena_id(), memory.arena_id());
-        assert_eq!(read.displacement, PointerOffsetTerm::Constant(0));
+        assert_eq!(read.point.seen_memory().arena_id(), memory.arena_id());
+        assert_eq!(read.displacement, AddressOffset::constant(0));
     }
     let mut graph = EqualityGraph::default();
     let sibling = graph.clone();
@@ -432,18 +421,18 @@ fn offset_queries_retain_typed_read_definitions_and_keep_blocks_distinct() {
     // A scalar-indexed address beside the same load is not the read.
     assert!(!graph.are_equal(
         &x,
-        &Pointer {
-            block: PointerBlock::ExternalArgument,
-            offset: PointerOffsetTerm::scale_int32(Bitvector32Term::Variable(yv), 4),
-        }
+        &Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::scale_int32(OldMachineTerm::var(yv), 4)
+        )
     ));
     // New unrelated definitions must not make rediscovery visit more than
     // these two selected operands.
     for size in [16u64, 64, 256, 1024] {
         for i in 0..size {
             let address = at(symbolic(920_000 + i), 0);
-            let value = Pointer::loaded_value(&memory, &address);
-            graph.register_pointer_read_definition(&value, &memory, &address);
+            let value = Address::loaded_value_at(&site, &address);
+            graph.register_pointer_read_definition_at(&value, &site, &address);
         }
         let ((equal, work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
@@ -459,42 +448,42 @@ fn offset_queries_retain_typed_read_definitions_and_keep_blocks_distinct() {
     }
     // The read's displacement does not transfer to unrelated blocks.
     assert!(!graph.are_equal(
-        &at_offset(symbolic(919_003), x.offset_by_bytes(8).offset),
-        &at_offset(symbolic(919_004), y.offset_by_bytes(8).offset)
+        &at_offset(symbolic(919_003), x.offset_by_bytes(8).offset.clone()),
+        &at_offset(symbolic(919_004), y.offset_by_bytes(8).offset.clone())
     ));
 }
 
 /// Load congruence for one query visits only the classed loads of the
-/// queried load's own snapshot: the work is the same beside 16 or 256
-/// classed loads read from other snapshots.
+/// queried load's own state: the work is the same beside 16 or 256
+/// classed loads read from other states.
 #[test]
-fn load_congruence_work_ignores_classed_loads_of_other_snapshots() {
-    let name = |memory: &crate::kernel::SharedCMemory, address: Pointer| {
-        PointerBlock::Symbolic(crate::kernel::load_variable_for_cell_with_origin(
-            memory,
+fn load_congruence_work_ignores_classed_loads_of_other_states() {
+    let name = |memory: &crate::kernel::SharedMemory, address: Address| {
+        AddressBase::Symbolic(crate::kernel::load_variable_for_cell_with_origin(
+            &crate::kernel::ProgramPoint::starting_at((memory).memory()),
             &address,
-            crate::kernel::LoadKind::Bits32,
+            crate::kernel::LoadKind::Int32,
             8,
-            memory,
+            &crate::kernel::ProgramPoint::starting_at((memory).memory()),
         ))
     };
     let mut costs = Vec::new();
     for unrelated in [16u64, 64, 256] {
         let mut classes = EqualityGraph::default();
         for index in 0..unrelated {
-            let memory = crate::kernel::intern_c_memory(
-                crate::kernel::CMemory::new()
+            let memory = crate::kernel::intern_memory(
+                crate::kernel::SymbolicMemory::new()
                     .with_block(symbolic(70_000 + index), 16)
                     .store(
                         at(symbolic(70_000 + index), 0),
-                        CValue::Int32(Bitvector32Term::Constant(index as u32)),
+                        crate::kernel::test_terms::int32_literal_value(index as u32),
                     ),
             );
             let loaded = name(&memory, at(symbolic(70_000 + index), 0));
             classes.add_equality(&at(loaded, 0), &at(symbolic(80_000 + index), 0));
         }
-        let memory = crate::kernel::intern_c_memory(
-            crate::kernel::CMemory::new().with_block(symbolic(90_000), 16),
+        let memory = crate::kernel::intern_memory(
+            crate::kernel::SymbolicMemory::new().with_block(symbolic(90_000), 16),
         );
         classes.add_equality(&at(symbolic(90_001), 0), &at(symbolic(90_002), 0));
         let left = name(&memory, at(symbolic(90_001), 0));
@@ -509,8 +498,8 @@ fn load_congruence_work_ignores_classed_loads_of_other_snapshots() {
 }
 
 #[test]
-fn same_snapshot_load_queries_ignore_unrelated_applications() {
-    let memory = crate::kernel::intern_c_memory(CMemory::new().with_block(symbolic(501), 16));
+fn same_state_load_queries_ignore_unrelated_applications() {
+    let memory = crate::kernel::intern_memory(SymbolicMemory::new().with_block(symbolic(501), 16));
     let p = at(symbolic(502), 0);
     let q = at(symbolic(503), 0);
     let left = named_load(&memory, &p);
@@ -540,7 +529,7 @@ fn same_snapshot_load_queries_ignore_unrelated_applications() {
 
 #[test]
 fn late_merges_and_repeated_queries_have_near_linear_total_work() {
-    let memory = crate::kernel::intern_c_memory(CMemory::new().with_block(symbolic(601), 16));
+    let memory = crate::kernel::intern_memory(SymbolicMemory::new().with_block(symbolic(601), 16));
     for size in [16u64, 64, 256, 1024] {
         let left = at(symbolic(602), 0);
         let right = at(symbolic(603), 0);
@@ -548,8 +537,8 @@ fn late_merges_and_repeated_queries_have_near_linear_total_work() {
         let mut pairs = Vec::new();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for i in 0..size {
-                let a = named_load(&memory, &at(left.block.clone(), i as i64 * 8));
-                let b = named_load(&memory, &at(right.block.clone(), i as i64 * 8));
+                let a = named_load(&memory, &at(left.base.clone(), i as i64 * 8));
+                let b = named_load(&memory, &at(right.base.clone(), i as i64 * 8));
                 assert!(!classes.are_equal(&a, &b));
                 pairs.push((a, b));
             }
@@ -566,9 +555,10 @@ fn late_merges_and_repeated_queries_have_near_linear_total_work() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.0s in the parallel gate"]
 fn late_typed_load_merges_scale_with_existing_storage_relative_bridges() {
-    let memory = crate::kernel::intern_c_memory(CMemory::new());
+    let point = crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new());
     let mut costs = Vec::new();
     for size in [4u64, 16, 64, 256] {
         let mut graph = EqualityGraph::default();
@@ -577,22 +567,22 @@ fn late_typed_load_merges_scale_with_existing_storage_relative_bridges() {
             for i in 0..size {
                 let p = at(symbolic(810_000 + i), 0);
                 let q = at(symbolic(820_000 + i), 0);
-                let old_value = |address: &Pointer| {
-                    Pointer::loaded(&Bitvector32Term::Variable(
+                let old_value = |address: &Address| {
+                    Address::loaded(&OldMachineTerm::var(
                         crate::kernel::load_variable_for_cell_with_origin(
-                            &memory,
+                            &point,
                             address,
-                            crate::kernel::LoadKind::Bits32,
+                            crate::kernel::LoadKind::Int32,
                             8,
-                            &memory,
+                            &point,
                         ),
                     ))
                     .unwrap()
                 };
                 let left = old_value(&p);
                 let right = old_value(&q);
-                graph.add_equality(&left, &Pointer::loaded_value(&memory, &p));
-                graph.add_equality(&right, &Pointer::loaded_value(&memory, &q));
+                graph.add_equality(&left, &Address::loaded_value_at(&point, &p));
+                graph.add_equality(&right, &Address::loaded_value_at(&point, &q));
                 graph.add_equality(&p, &q);
                 pairs.push((left, right));
             }
@@ -612,13 +602,13 @@ fn late_typed_load_merges_scale_with_existing_storage_relative_bridges() {
 
 #[test]
 fn branch_merges_do_not_reindex_the_large_shared_prefix() {
-    let memory = crate::kernel::intern_c_memory(CMemory::new().with_block(symbolic(701), 16));
+    let memory = crate::kernel::intern_memory(SymbolicMemory::new().with_block(symbolic(701), 16));
     let root = at(symbolic(702), 0);
     let mut costs = Vec::new();
     for size in [16u64, 64, 256, 1024] {
         let mut trunk = EqualityGraph::default();
         for i in 0..size {
-            let load = named_load(&memory, &at(root.block.clone(), i as i64 * 8));
+            let load = named_load(&memory, &at(root.base.clone(), i as i64 * 8));
             trunk.add_equality(&load, &at(symbolic(300_000 + i), 0));
         }
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -637,11 +627,11 @@ fn branch_merges_do_not_reindex_the_large_shared_prefix() {
 #[test]
 fn separation_equality_query_uses_offset_classes_without_walking_aliases() {
     for size in [16u64, 64, 256, 1024] {
-        let offset = |i| PointerOffsetTerm::Variable(Variable(500_000 + i));
+        let offset = |i| AddressOffset::variable(Variable(500_000 + i));
         let mut context = PureFactContext::new();
         for i in 0..size {
-            context = context.assume_condition(
-                ConditionTerm::pointer_offset_equal(offset(i), offset(i + 1)),
+            context = context.assume_condition_field(
+                StoredConditionTerm::address_offset_equal(&offset(i), &offset(i + 1)),
                 true,
             );
         }
@@ -658,12 +648,9 @@ fn separation_equality_query_uses_offset_classes_without_walking_aliases() {
 #[test]
 fn affine_input_normalization_is_linear_in_its_explicit_syntax() {
     for size in [16u64, 64, 256, 1024] {
-        let mut input = PointerOffsetTerm::Constant(0);
+        let mut input = AddressOffset::constant(0);
         for i in 0..size {
-            input = PointerOffsetTerm::Add(
-                Box::new(input),
-                Box::new(PointerOffsetTerm::Variable(Variable(900_000 + i))),
-            );
+            input = AddressOffset::raw_add(input, AddressOffset::variable(Variable(900_000 + i)));
         }
         let (form, work) = crate::instrumentation::measure_deterministic_work(|| {
             AffineOffset::of(&input).unwrap()
@@ -706,77 +693,28 @@ fn relabelling_work_is_n_log_n_across_sizes() {
 }
 
 #[test]
-fn shifted_raw_read_dependency_lookup_ignores_unrelated_definitions() {
-    let mut samples = Vec::new();
-    for size in [16_u64, 64, 256, 1024] {
-        let memory = crate::kernel::intern_c_memory(CMemory::new());
-        let mut graph = EqualityGraph::default();
-        for item in 0..size {
-            let address = Pointer::symbolic(Variable(1_200_000 + item));
-            let _ = memory
-                .memory()
-                .symbolic_pointer_load(&address, CType::Int32Pointer);
-            graph.add_equality(
-                &Pointer::symbolic(Variable(1_300_000 + item)),
-                &Pointer::symbolic(Variable(1_400_000 + item)),
-            );
-        }
-        let address = Pointer::symbolic(Variable(1_500_000));
-        let model = Pointer::symbolic(Variable(1_500_001));
-        let CValue::Pointer(raw) = memory
-            .memory()
-            .symbolic_pointer_load(&address, CType::Int32Pointer)
-        else {
-            panic!("typed pointer read");
-        };
-        graph.add_equality(&Pointer::loaded_value(&memory, &address), &model);
-        let read = |pointer: &Pointer| {
-            Bitvector32Term::Variable(crate::kernel::eval::load_variable_for_exact_cell(
-                &memory,
-                pointer,
-                crate::kernel::LoadKind::Bits32,
-                4,
-            ))
-        };
-        let source = read(&raw.pointer().offset_by_bytes(24));
-        let target = read(&model.offset_by_bytes(24));
-        let expected = Bitvector32Term::Constant(7);
-        let (equal, work) = crate::instrumentation::measure_deterministic_work(|| {
-            graph.add_int32_equality(&source, &expected);
-            graph.are_int32_equal(&target, &expected)
-        });
-        assert!(equal);
-        samples.push(work);
-    }
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
-}
-
-#[test]
 fn pointer_fact_source_order_queries_ignore_unrelated_admissions() {
     let mut observed = Vec::new();
     for size in [16, 64, 256, 1024] {
         let graph = EqualityGraph::default();
         let mut target = None;
         for id in 0..size {
-            let domain = crate::kernel::CPointerValue::new(
-                Pointer::symbolic(Variable(9_000_000 + id)),
-                crate::kernel::CType::Int32Pointer,
+            let domain = crate::kernel::Pointer::new(
+                Address::symbolic(Variable(9_000_000 + id)),
+                crate::kernel::ProgramType::Int32Pointer,
             );
             let fact = std::sync::Arc::new(crate::kernel::ExecutionPureFact::certified(
                 domain
-                    .opaque_coverage_fact(&crate::kernel::CMemoryRange::new(
+                    .opaque_coverage_fact(&crate::kernel::test_terms::int32_literal_range(
                         at(symbolic(987_100 + id), 0),
-                        Bitvector32Term::Constant(0),
-                        Bitvector32Term::Constant(1),
+                        0,
+                        1,
                     ))
                     .expect("coverage names the opaque domain"),
             ));
             graph.adjust_pointer_fact(&fact, true);
             if id == 0 {
-                target = Some((domain.opaque_extent().unwrap().clone(), fact));
+                target = Some((domain.bounds_owner().unwrap().clone(), fact));
             }
         }
         let (origin, fact) = target.unwrap();
@@ -800,4 +738,109 @@ fn pointer_fact_source_order_queries_ignore_unrelated_admissions() {
         observed.iter().all(|work| *work == observed[0]),
         "{observed:?}"
     );
+}
+
+/// A numeric operand keyed at the other signedness of its own width is the
+/// observation of its erased root: the same atom the typed twin keys to,
+/// built without the twin, and the typed reading only when its root is read.
+/// A conditional or match root retypes its arms and keeps the memoized twin,
+/// so its first keying is linear in its depth and its second is constant;
+/// an operator over a deep conditional is keyed in constant work.
+#[test]
+fn same_width_numeric_operands_key_their_erased_root_without_a_typed_reading() {
+    use crate::kernel::{
+        KernelMatchArm, KernelTermImport, MachineBinaryOp, MachineOperandView,
+        PureFunctionArgument, SharedMachineIntegerTerm,
+    };
+    let unsigned = MachineIntegerType::UInt32;
+    let signed = MachineIntegerType::Int32;
+    let program = KernelType::Program(unsigned.program_type());
+    for size in [8_usize, 32, 128] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let leaf = KernelTerm::variable(program.clone(), Variable(1_210_000));
+        let mut chain = leaf.clone();
+        for _ in 0..size {
+            chain = KernelTerm::arithmetic_binary(
+                unsigned,
+                MachineBinaryOp::Add,
+                [chain.clone(), chain],
+            )
+            .unwrap();
+        }
+        let guard = KernelTermImport::default().stored_condition(
+            &StoredConditionTerm::unsigned_less_equal(
+                OldMachineTerm::var(Variable(1_210_001)),
+                OldMachineTerm::var(Variable(1_210_002)),
+            ),
+        );
+        let mut conditional = leaf.clone();
+        for _ in 0..size {
+            conditional = KernelTerm::machine_if_shared(
+                unsigned,
+                [guard.clone(), conditional.clone(), conditional],
+            );
+        }
+        let scrutinee = KernelTermImport::default().argument(&PureFunctionArgument::algebraic(
+            crate::kernel::KernelMatch::test_scrutinee(vec![]),
+        ));
+        let mut matched = leaf.clone();
+        for _ in 0..size {
+            let arm = KernelMatchArm {
+                variant: "Arm".into(),
+                binding_names: Default::default(),
+                bindings: vec![],
+            };
+            matched = crate::kernel::KernelMatch::new(
+                program.clone(),
+                scrutinee.clone(),
+                vec![(arm, matched)],
+            )
+            .unwrap()
+            .into_term();
+        }
+        let over_conditional = KernelTerm::arithmetic_binary(
+            unsigned,
+            MachineBinaryOp::Add,
+            [conditional.clone(), leaf.clone()],
+        )
+        .unwrap();
+        for (root, erased) in [
+            (&chain, true),
+            (&over_conditional, true),
+            (&conditional, false),
+            (&matched, false),
+        ] {
+            let (first, first_work) = crate::instrumentation::measure_deterministic_work(|| {
+                MachineAtom::from_numeric_operand(signed, MachineOperandView::Shared(root))
+            });
+            let (second, second_work) = crate::instrumentation::measure_deterministic_work(|| {
+                MachineAtom::from_numeric_operand(signed, MachineOperandView::Shared(root))
+            });
+            assert_eq!(first, second);
+            assert!(second_work <= 16, "size={size}, work={second_work}");
+            if erased {
+                // Keyed in constant work, and no typed reading is built.
+                assert!(first_work <= 16, "size={size}, work={first_work}");
+                assert!(!first.0.built_same_width_reading());
+            } else {
+                assert!(
+                    first_work <= 4 * (size + 1),
+                    "size={size}, work={first_work}"
+                );
+            }
+            // The twin keys to the same observation, and reading the
+            // observation's root builds exactly that twin.
+            let twin = root.with_machine_observation_type(signed);
+            let typed = SharedMachineIntegerTerm::observe_shared(signed, twin.clone()).unwrap();
+            assert_eq!(first.0.id(), typed.id());
+            assert_eq!(first.0.shared_operand(), Some(&twin));
+            // Width-changing keys keep the twin path.
+            let wide = MachineAtom::from_numeric_operand(
+                MachineIntegerType::Int64,
+                MachineOperandView::Shared(root),
+            );
+            assert!(!wide.0.built_same_width_reading());
+            assert_ne!(wide.0.id(), first.0.id());
+        }
+    }
 }

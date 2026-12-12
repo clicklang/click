@@ -1,6 +1,7 @@
+import click::integer;
 verifying "nested.rs";
-fn array_len() -> usize { ensures result == 8u64; } by { execute(); simp(); }
-fn array_mut() -> u8 { ensures result == 9; } by { execute(); simp(); }
+fn array_len() -> usize { ensures result == 8u64; }
+fn array_mut() -> u8 { ensures result == 9; }
 
 fn nested(bytes: &[u8]) -> usize {
     requires bytes.len() == 8u64;
@@ -8,168 +9,110 @@ fn nested(bytes: &[u8]) -> usize {
     ensures result == 0u64;
     ensures forall (k: int32) { 0 <= k and k < 8 implies bytes[k] == old(bytes[k]) };
 } by {
-    execute_until(loop(0));
-    have viewable(bytes[0..8]) by {
-        transport(at(function.entry, viewable(bytes[0..8])), viewable(bytes[0..8])) using { at(function.entry, viewable(bytes[0..8])); };
-    }
-    have __rust_mir_8_remaining == 8u64;
-    have 8u64 - __rust_mir_8_remaining == 0u64 by { rewrite(__rust_mir_8_remaining == 8u64); simp(); }
-    have __rust_mir_8_cursor == bytes + (8u64 - __rust_mir_8_remaining) by { rewrite(8u64 - __rust_mir_8_remaining == 0u64); simp(); }
+    step_until(loop(0).entry);
     loop {
-        decreases __rust_mir_8_remaining;
-        views bytes[0..8];
-        invariant viewable(bytes[0..8]);
-        invariant __rust_mir_8_size == 4u64;
-        invariant __rust_mir_8_remaining <= 8u64;
-        invariant __rust_mir_8_remaining % 4u64 == 0u64;
-        invariant __rust_mir_8_cursor == bytes + (8u64 - __rust_mir_8_remaining);
-        invariant __rust_mir_14_live == 0;
-        invariant __rust_mir_15_live == 0;
-        invariant __rust_mir_17_live == 0;
-        preserve by {
-            have 4u64 <= __rust_mir_8_remaining;
-            have 8u64 - __rust_mir_8_remaining <= 4u64 by { arithmetic() using { 4u64 <= __rust_mir_8_remaining; __rust_mir_8_remaining <= 8u64; }; }
-            mark outer;
-            execute_until(loop(1));
-            have __rust_mir_8_remaining == at(outer, __rust_mir_8_remaining) - 4u64;
-            have __rust_mir_8_remaining <= 4u64 by {
-                arithmetic() using { __rust_mir_8_remaining == at(outer, __rust_mir_8_remaining) - 4u64; 4u64 <= at(outer, __rust_mir_8_remaining); at(outer, __rust_mir_8_remaining) <= 8u64; };
-            }
-            have (at(outer, __rust_mir_8_remaining) - 4u64) % 4u64 == at(outer, __rust_mir_8_remaining % 4u64) by {
-                normalize() using { 4u64 <= at(outer, __rust_mir_8_remaining); };
-            }
-            have __rust_mir_8_remaining % 4u64 == 0u64 by {
-                rewrite(__rust_mir_8_remaining == at(outer, __rust_mir_8_remaining) - 4u64);
-                rewrite((at(outer, __rust_mir_8_remaining) - 4u64) % 4u64 == at(outer, __rust_mir_8_remaining % 4u64)); simp();
-            }
-            have at(outer, __rust_mir_8_cursor) + 4 == bytes + ((8u64 - at(outer, __rust_mir_8_remaining)) + 4u64) by {
-                arithmetic() using {
-                    at(outer, __rust_mir_8_cursor) == bytes + (8u64 - at(outer, __rust_mir_8_remaining));
-                    8u64 - at(outer, __rust_mir_8_remaining) <= 4u64;
-                };
-            }
-            have 8u64 - __rust_mir_8_remaining == (8u64 - at(outer, __rust_mir_8_remaining)) + 4u64 by {
-                arithmetic() using { __rust_mir_8_remaining == at(outer, __rust_mir_8_remaining) - 4u64; 4u64 <= at(outer, __rust_mir_8_remaining); at(outer, __rust_mir_8_remaining) <= 8u64; };
-            }
-            have __rust_mir_8_cursor == bytes + (8u64 - __rust_mir_8_remaining) by {
-                rewrite(8u64 - __rust_mir_8_remaining == (8u64 - at(outer, __rust_mir_8_remaining)) + 4u64); simp();
-            }
-            have 4u64 <= 8u64 - __rust_mir_8_remaining by { arithmetic() using { __rust_mir_8_remaining <= 4u64; }; }
-            have __rust_mir_17_remaining == 4u64;
-            have (8u64 - __rust_mir_8_remaining) - __rust_mir_17_remaining == 8u64 - at(outer, __rust_mir_8_remaining) by {
-                arithmetic() using { __rust_mir_17_remaining == 4u64; __rust_mir_8_remaining == at(outer, __rust_mir_8_remaining) - 4u64; 4u64 <= at(outer, __rust_mir_8_remaining); at(outer, __rust_mir_8_remaining) <= 8u64; };
-            }
-            have __rust_mir_17_cursor == bytes + ((8u64 - __rust_mir_8_remaining) - __rust_mir_17_remaining) by {
-                rewrite((8u64 - __rust_mir_8_remaining) - __rust_mir_17_remaining == 8u64 - at(outer, __rust_mir_8_remaining)); simp();
-            }
-            have viewable(bytes[0..8]) by {
-                transport(at(outer, viewable(bytes[0..8])), viewable(bytes[0..8])) using { at(outer, viewable(bytes[0..8])); };
-            }
-            loop {
-                decreases __rust_mir_17_remaining;
-                views bytes[0..8];
-                invariant viewable(bytes[0..8]);
-                invariant __rust_mir_8_remaining <= 4u64;
-                invariant __rust_mir_8_remaining % 4u64 == 0u64;
-                invariant __rust_mir_8_cursor == bytes + (8u64 - __rust_mir_8_remaining);
-                invariant __rust_mir_17_size == 2u64;
-                invariant __rust_mir_17_remaining <= 4u64;
-                invariant __rust_mir_17_remaining % 2u64 == 0u64;
-                invariant __rust_mir_17_cursor == bytes + ((8u64 - __rust_mir_8_remaining) - __rust_mir_17_remaining);
-                invariant 4u64 <= 8u64 - __rust_mir_8_remaining;
-                preserve by {
-                    have 2u64 <= __rust_mir_17_remaining;
-                    have (8u64 - __rust_mir_8_remaining) - __rust_mir_17_remaining <= 6u64 by {
-                        arithmetic() using { 2u64 <= __rust_mir_17_remaining; __rust_mir_17_remaining <= 4u64; 4u64 <= 8u64 - __rust_mir_8_remaining; __rust_mir_8_remaining <= 4u64; };
+        decreases iter.v.len();
+        views bytes[0u64..8u64];
+        invariant bytes.len() == 8u64;
+        invariant tail.len() == 0u64;
+        invariant iter.chunk_size == 4u64;
+        invariant iter.v.len() <= 8u64;
+        invariant iter.v.as_ptr() == bytes.as_ptr() + (8u64 - iter.v.len());
+        maintain by {
+            if 4u64 <= iter.v.len() {
+                have to_integer(8u64 - iter.v.len()) + 4 <= 8;
+                have to_integer(8u64 - iter.v.len()) + 4 <= 18446744073709551615;
+                apply(integer::uint64_add_to_integer(8u64 - iter.v.len(), 4u64));
+                have to_integer((8u64 - iter.v.len()) + 4u64) <= 8 by deduce(
+                    to_integer((8u64 - iter.v.len()) + 4u64) == to_integer(8u64 - iter.v.len()) + 4,
+                    to_integer(8u64 - iter.v.len()) + 4 <= 8
+                );
+                have to_integer(8u64 - iter.v.len()) < 8;
+                have (bytes.as_ptr() + (8u64 - iter.v.len())) + 4u64 == bytes.as_ptr() + ((8u64 - iter.v.len()) + 4u64);
+                mark taken;
+                step_until(loop(1).entry);
+                have chunk.as_ptr() == bytes.as_ptr() + (8u64 - at(taken, iter.v.len()));
+                have chunk.len() == 4u64;
+                have 4u64 <= at(taken, iter.v.len());
+                have to_integer(loop(0).iter.v.len()) == to_integer(at(taken, iter.v.len())) - 4;
+                have 8u64 - at(taken, iter.v.len()) == 4u64 - loop(0).iter.v.len();
+                have chunk.as_ptr() == bytes.as_ptr() + (4u64 - loop(0).iter.v.len());
+                have loop(0).iter.v.len() <= 4u64;
+                have (4u64 - loop(0).iter.v.len()) + (4u64 - 4u64) == (4u64 - loop(0).iter.v.len());
+                loop {
+                    decreases iter.v.len();
+                    views bytes[0u64..8u64];
+                    invariant bytes.len() == 8u64;
+                    invariant chunk.len() == 4u64;
+                    invariant loop(0).iter.v.len() <= 4u64;
+                    invariant chunk.as_ptr() == bytes.as_ptr() + (4u64 - loop(0).iter.v.len());
+                    invariant iter.chunk_size == 2u64;
+                    invariant iter.v.len() <= 4u64;
+                    invariant iter.v.as_ptr() == bytes.as_ptr() + ((4u64 - loop(0).iter.v.len()) + (4u64 - iter.v.len()));
+                    maintain by {
+                        if 2u64 <= iter.v.len() {
+                            have to_integer((4u64 - loop(0).iter.v.len())) + to_integer(4u64 - iter.v.len()) + 2 <= 8;
+                            have to_integer(((4u64 - loop(0).iter.v.len()) + (4u64 - iter.v.len())) + 2u64) <= 8;
+                            have to_integer((4u64 - loop(0).iter.v.len()) + (4u64 - iter.v.len())) < 8;
+                            have to_integer((4u64 - loop(0).iter.v.len()) + (4u64 - iter.v.len())) + 2 <= 18446744073709551615;
+                            have (bytes.as_ptr() + ((4u64 - loop(0).iter.v.len()) + (4u64 - iter.v.len()))) + 2u64 == bytes.as_ptr() + (((4u64 - loop(0).iter.v.len()) + (4u64 - iter.v.len())) + 2u64);
+                            have to_integer((4u64 - loop(0).iter.v.len()) + (4u64 - iter.v.len())) + 1 < 8;
+                            have to_integer(((4u64 - loop(0).iter.v.len()) + (4u64 - iter.v.len())) + 1u64) < 8;
+                            have to_integer((4u64 - loop(0).iter.v.len()) + (4u64 - iter.v.len())) + 1 <= 18446744073709551615;
+                            have (bytes.as_ptr() + ((4u64 - loop(0).iter.v.len()) + (4u64 - iter.v.len()))) + 1u64 == bytes.as_ptr() + (((4u64 - loop(0).iter.v.len()) + (4u64 - iter.v.len())) + 1u64);
+                            mark took;
+                            step_until(loop(1).back_edge);
+                            have 2u64 <= at(took, iter.v.len());
+                            have to_integer(iter.v.len()) == to_integer(at(took, iter.v.len())) - 2;
+                            have to_integer(at(took, iter.v.len())) <= 4;
+                            have to_integer(iter.v.len()) <= 4 by deduce(
+                                to_integer(iter.v.len()) == to_integer(at(took, iter.v.len())) - 2,
+                                to_integer(at(took, iter.v.len())) <= 4
+                            );
+                            have iter.v.len() <= 4u64 by deduce(to_integer(iter.v.len()) <= 4);
+                            have iter.v.len() < at(took, iter.v.len()) by deduce(
+                                to_integer(iter.v.len()) == to_integer(at(took, iter.v.len())) - 2
+                            );
+                            have ((4u64 - loop(0).iter.v.len()) + (4u64 - at(took, iter.v.len()))) + 2u64 == (4u64 - loop(0).iter.v.len()) + (4u64 - iter.v.len());
+                            have iter.v.as_ptr() == bytes.as_ptr() + ((4u64 - loop(0).iter.v.len()) + (4u64 - iter.v.len()));
+                        } else {
+                            step(); step(); step();
+                        }
                     }
-                    have ((8u64 - __rust_mir_8_remaining) - __rust_mir_17_remaining) + 1u64 < 8u64 by {
-                        arithmetic() using { (8u64 - __rust_mir_8_remaining) - __rust_mir_17_remaining <= 6u64; };
-                    }
-                    have (8u64 - __rust_mir_8_remaining) - __rust_mir_17_remaining < 8u64 by {
-                        arithmetic() using { (8u64 - __rust_mir_8_remaining) - __rust_mir_17_remaining <= 6u64; };
-                    }
-                    mark inner;
-                    execute_until(back_edge());
-                    have viewable(bytes[0..8]) by {
-                        transport(at(inner, viewable(bytes[0..8])), viewable(bytes[0..8])) using { at(inner, viewable(bytes[0..8])); };
-                    }
-                    have __rust_mir_17_remaining == at(inner, __rust_mir_17_remaining) - 2u64;
-                    have (at(inner, __rust_mir_17_remaining) - 2u64) % 2u64 == at(inner, __rust_mir_17_remaining % 2u64) by {
-                        normalize() using { 2u64 <= at(inner, __rust_mir_17_remaining); };
-                    }
-                    have __rust_mir_17_remaining % 2u64 == 0u64 by {
-                        rewrite(__rust_mir_17_remaining == at(inner, __rust_mir_17_remaining) - 2u64);
-                        rewrite((at(inner, __rust_mir_17_remaining) - 2u64) % 2u64 == at(inner, __rust_mir_17_remaining % 2u64)); simp();
-                    }
-                    have __rust_mir_17_remaining <= 4u64 by {
-                        arithmetic() using { __rust_mir_17_remaining == at(inner, __rust_mir_17_remaining) - 2u64; 2u64 <= at(inner, __rust_mir_17_remaining); at(inner, __rust_mir_17_remaining) <= 4u64; };
-                    }
-                    have at(inner, __rust_mir_17_cursor) + 2 == bytes + (((8u64 - __rust_mir_8_remaining) - at(inner, __rust_mir_17_remaining)) + 2u64) by {
-                        arithmetic() using {
-                            at(inner, __rust_mir_17_cursor) == bytes + ((8u64 - __rust_mir_8_remaining) - at(inner, __rust_mir_17_remaining));
-                            (8u64 - __rust_mir_8_remaining) - at(inner, __rust_mir_17_remaining) <= 6u64;
-                        };
-                    }
-                    have (8u64 - __rust_mir_8_remaining) - __rust_mir_17_remaining == ((8u64 - __rust_mir_8_remaining) - at(inner, __rust_mir_17_remaining)) + 2u64 by {
-                        arithmetic() using {
-                            __rust_mir_17_remaining == at(inner, __rust_mir_17_remaining) - 2u64; 2u64 <= at(inner, __rust_mir_17_remaining); at(inner, __rust_mir_17_remaining) <= 4u64;
-                            4u64 <= 8u64 - __rust_mir_8_remaining; __rust_mir_8_remaining <= 4u64;
-                        };
-                    }
-                    have __rust_mir_17_cursor == bytes + ((8u64 - __rust_mir_8_remaining) - __rust_mir_17_remaining) by {
-                        rewrite((8u64 - __rust_mir_8_remaining) - __rust_mir_17_remaining == ((8u64 - __rust_mir_8_remaining) - at(inner, __rust_mir_17_remaining)) + 2u64); simp();
-                    }
-                    have __rust_mir_17_remaining < at(inner, __rust_mir_17_remaining) by {
-                        arithmetic() using { __rust_mir_17_remaining == at(inner, __rust_mir_17_remaining) - 2u64; 2u64 <= at(inner, __rust_mir_17_remaining); };
-                    }
-                    close_invariants();
                 }
+                step_until(loop(0).back_edge);
+                have to_integer(iter.v.len()) == to_integer(at(taken, iter.v.len())) - 4;
+                have to_integer(at(taken, iter.v.len())) <= 8;
+                have to_integer(iter.v.len()) <= 8 by deduce(
+                    to_integer(iter.v.len()) == to_integer(at(taken, iter.v.len())) - 4,
+                    to_integer(at(taken, iter.v.len())) <= 8
+                );
+                have iter.v.len() <= 8u64 by deduce(to_integer(iter.v.len()) <= 8);
+                have iter.v.len() < at(taken, iter.v.len()) by deduce(
+                    to_integer(iter.v.len()) == to_integer(at(taken, iter.v.len())) - 4
+                );
+                have (8u64 - at(taken, iter.v.len())) + 4u64 == 8u64 - iter.v.len();
+                have iter.v.as_ptr() == bytes.as_ptr() + (8u64 - iter.v.len());
+            } else {
+                step(); step(); step();
             }
-            have __rust_mir_17_remaining < 2u64 by {
-                cases {
-                    not (0u64 < __rust_mir_17_remaining) => {
-                        arithmetic() using { not 0u64 < __rust_mir_17_remaining; };
-                    }
-                    not (2u64 <= __rust_mir_17_remaining) => { assumption(); }
-                }
-            }
-            have __rust_mir_17_remaining % 2u64 == __rust_mir_17_remaining by { normalize() using { __rust_mir_17_remaining < 2u64; }; }
-            have __rust_mir_17_remaining == 0u64 by {
-                arithmetic() using { __rust_mir_17_remaining % 2u64 == __rust_mir_17_remaining; __rust_mir_17_remaining % 2u64 == 0u64; };
-            }
-            execute_until(back_edge());
-            have viewable(bytes[0..8]) by {
-                transport(at(outer, viewable(bytes[0..8])), viewable(bytes[0..8])) using { at(outer, viewable(bytes[0..8])); };
-            }
-            have __rust_mir_8_remaining == at(outer, __rust_mir_8_remaining) - 4u64;
-            have __rust_mir_8_remaining < at(outer, __rust_mir_8_remaining) by {
-                arithmetic() using { __rust_mir_8_remaining == at(outer, __rust_mir_8_remaining) - 4u64; 4u64 <= at(outer, __rust_mir_8_remaining); };
-            }
-            have __rust_mir_8_remaining <= 8u64 by { arithmetic() using { __rust_mir_8_remaining <= 4u64; }; }
-            close_invariants();
         }
     }
-    have __rust_mir_8_remaining < 4u64 by {
-        cases {
-            not (0u64 < __rust_mir_8_remaining) => {
-                arithmetic() using { not 0u64 < __rust_mir_8_remaining; };
-            }
-            not (4u64 <= __rust_mir_8_remaining) => { assumption(); }
-        }
-    }
-    have __rust_mir_8_remaining % 4u64 == __rust_mir_8_remaining by { normalize() using { __rust_mir_8_remaining < 4u64; }; }
-    have __rust_mir_8_remaining == 0u64;
-    execute();
+    step_until(function.exit);
     have forall (k: int32) { 0 <= k and k < 8 implies bytes[k] == old(bytes[k]) } by {
-        intro(); intro(); simp();
+        intro() {
+            intro() {
+                close();
+            }
+        }
     }
-    simp();
+    close();
 }
 
-fn empty_array_len() -> usize { ensures result == 0u64; } by { execute(); simp(); }
-fn medium_array_len() -> usize { ensures result == 1024u64; } by { execute(); simp(); }
-fn large_array_len() -> usize { ensures result == 1000000u64; } by { execute(); simp(); }
+fn empty_array_len() -> usize { ensures result == 0u64; }
+fn medium_array_len() -> usize { ensures result == 1024u64; }
+fn large_array_len() -> usize { ensures result == 1000000u64; }
 fn array_read(index: usize) -> u8 {
     requires index < 8u64;
     ensures result == 7;
-} by { execute(); simp(); }
+}

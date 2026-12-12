@@ -1,24 +1,50 @@
 //! Exact interface identity modulo lexical parameter names. This is not
 //! behavioral refinement: it neither executes nor proves implications.
 use super::*;
+use crate::kernel::GeneratedBinderId;
 
-pub(super) fn same_interface(contract: &CFunctionContract, function: &CFunction) -> bool {
+#[cfg(test)]
+fn same_interface(contract: &FunctionContract, function: &ProgramFunction) -> bool {
+    interface_difference(contract, function).is_none()
+}
+
+/// Where `function`'s interface first differs from `contract`'s; `None`
+/// exactly when the two are the same interface.
+pub(super) fn interface_difference(
+    contract: &FunctionContract,
+    function: &ProgramFunction,
+) -> Option<crate::kernel::primitives::InterfaceDifference> {
     // Proof binders are introduced by the named contract's explicit
     // application syntax and are checked by the binder judgment.  The
     // ordinary one-call refinement relation compares the shared behavioral
     // interface after that separate check, just as the previous template
     // comparison did.
-    let mut normalized_contract = normalize(contract.interface());
+    // Both copies use the same fresh IDs in traversal order. A free binding
+    // keeps its original identity, even when it is itself a generated ID.
+    let mut canonical_binders = Vec::new();
+    let mut normalized_contract = normalize(contract.interface(), &mut canonical_binders);
     normalized_contract.proof_parameters = Default::default();
-    let normalized_function = normalize(function.contract_interface());
-    normalized_contract.exactly_matches(&normalized_function)
+    let normalized_function = normalize(function.contract_interface(), &mut canonical_binders);
+    normalized_contract.first_difference(&normalized_function)
 }
 
-fn normalize(interface: &CFunctionContractInterface) -> CFunctionContractInterface {
+fn normalize(
+    interface: &FunctionContractInterface,
+    canonical_binders: &mut Vec<GeneratedBinderId>,
+) -> FunctionContractInterface {
     let mut interface = interface.clone();
-    let mut names = Names::default();
+    let mut names = Names::new(canonical_binders);
     for parameter in &mut interface.parameters {
-        names.bind(&mut parameter.name);
+        let original = parameter.name.binding().clone();
+        let source = parameter.name.source_name().into();
+        let canonical = names.next_binder();
+        // A typed parameter can be reached by its identity or by its
+        // spelling in a contract clause.
+        if !matches!(original, BindingName::Named(_)) {
+            names.bindings.insert(original, canonical.clone());
+        }
+        names.bindings.insert(source, canonical.clone());
+        parameter.name = canonical.into();
     }
     for proposition in interface
         .contract_requires
@@ -43,16 +69,16 @@ fn normalize(interface: &CFunctionContractInterface) -> CFunctionContractInterfa
     // what they call a parameter stay one interface.
     for measure in &mut interface.recursion_measure {
         match measure {
-            CRankingComponent::CExpression(expression) => names.c(expression),
+            RankingComponent::ProgramExpression(expression) => names.c(expression),
             // The declared spelling is what a diagnostic prints, not part of
             // the interface, exactly as a resource binder's spelling is not.
             // Erase it so two declarations that differ only in what they call
             // a parameter stay one interface.
-            CRankingComponent::Pure { source, expression } => {
+            RankingComponent::Pure { source, expression } => {
                 source.clear();
                 names.expression(expression);
             }
-            CRankingComponent::PureInteger { source, expression } => {
+            RankingComponent::PureInteger { source, expression } => {
                 source.clear();
                 names.integer(expression);
             }
@@ -61,178 +87,67 @@ fn normalize(interface: &CFunctionContractInterface) -> CFunctionContractInterfa
     interface
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn interface(parameter: &str, local: &str, body: &str) -> CFunction {
-        c_function(
-            CType::Void,
-            "interface",
-            vec![c_parameter(parameter, CType::Int32)],
-            CStatement::Skip,
-        )
-        .with_contract(
-            vec![],
-            vec![SpecProposition::Comparison {
-                left: SpecExpression::Let {
-                    name: local.to_string(),
-                    value: Box::new(SpecExpression::CExpression(c_variable(parameter))),
-                    body: Box::new(SpecExpression::CExpression(c_variable(body))),
-                },
-                operator: CComparisonOperator::Equal,
-                right: SpecExpression::CExpression(c_variable(parameter)),
-            }],
-            vec![],
-            vec![],
-            true,
-        )
-    }
-
-    #[test]
-    fn lexical_identity_preserves_shadowing_and_free_names() {
-        let target = CFunctionContract::new("Target", interface("x", "x", "x")).unwrap();
-        assert!(same_interface(&target, &interface("p", "q", "q")));
-        assert!(!same_interface(&target, &interface("p", "q", "p")));
-        assert!(!same_interface(&target, &interface("p", "q", "bound:1")));
-        let free = CFunctionContract::new("Free", interface("p", "q", "global")).unwrap();
-        assert!(same_interface(&free, &interface("x", "y", "global")));
-        assert!(!same_interface(&free, &interface("x", "y", "different")));
-    }
-
-    #[test]
-    fn integer_conversions_preserve_lexical_interface_identity() {
-        let interface = |parameter: &str, referenced: &str| {
-            let observation =
-                SpecIntegerExpression::FromMachine(Box::new(SpecExpression::IntegerToMachine {
-                    value: Box::new(SpecIntegerExpression::FromMachine(Box::new(
-                        SpecExpression::CExpression(c_variable(referenced)),
-                    ))),
-                    destination: MachineIntegerType::Int32,
-                }));
-            c_function(
-                CType::Void,
-                "interface",
-                vec![c_parameter(parameter, CType::Int32)],
-                CStatement::Skip,
-            )
-            .with_contract(
-                vec![],
-                vec![SpecProposition::IntegerComparison {
-                    left: observation,
-                    operator: IntegerComparisonOperator::Equal,
-                    right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(0)),
-                }],
-                vec![],
-                vec![],
-                true,
-            )
-        };
-        let target = CFunctionContract::new("Target", interface("x", "x")).unwrap();
-        assert!(same_interface(&target, &interface("y", "y")));
-        assert!(!same_interface(&target, &interface("y", "x")));
-    }
-
-    #[test]
-    fn interface_visits_scale_with_explicit_specification_nodes() {
-        for size in [1, 16, 64, 256] {
-            let mut names = Names::default();
-            for index in 0..size {
-                names.bind(&mut format!("argument{index}"));
-            }
-            for index in 0..size {
-                let mut proposition = SpecProposition::Comparison {
-                    left: SpecExpression::CountedResourceCount {
-                        name: "Token".into(),
-                        arguments: vec![Some(SpecExpression::CExpression(c_variable(format!(
-                            "argument{index}"
-                        ))))],
-                    },
-                    operator: CComparisonOperator::Equal,
-                    right: SpecExpression::Value(int32(1)),
-                };
-                names.proposition(&mut proposition);
-            }
-            assert_eq!(names.visits, 5 * size);
-        }
-    }
-
-    #[test]
-    fn lexical_identity_preserves_resource_projection_identity_and_snapshot() {
-        let interface = |identity, at_entry| {
-            c_function(CType::Void, "interface", vec![], CStatement::Skip).with_contract(
-                vec![],
-                vec![SpecProposition::Comparison {
-                    left: SpecExpression::ResourceField {
-                        projection: ResourceFieldProjection {
-                            identity: Variable(identity),
-                            children: vec![],
-                            field_index: 0,
-                            at_entry,
-                        },
-                        c_type: CType::Int32,
-                    },
-                    operator: CComparisonOperator::Equal,
-                    right: SpecExpression::Value(CValue::Int32(Bitvector32Term::Constant(0))),
-                }],
-                vec![],
-                vec![],
-                true,
-            )
-        };
-        let target = CFunctionContract::new("Target", interface(1, false)).unwrap();
-        assert!(same_interface(&target, &interface(1, false)));
-        assert!(!same_interface(&target, &interface(2, false)));
-        assert!(!same_interface(&target, &interface(1, true)));
-    }
-}
-
-#[derive(Default)]
-struct Names {
-    bindings: BTreeMap<String, Vec<String>>,
+struct Names<'a> {
+    canonical_binders: &'a mut Vec<GeneratedBinderId>,
+    bindings: BTreeMap<BindingName, BindingName>,
     next: usize,
     #[cfg(test)]
     visits: usize,
 }
 
-impl Names {
+impl<'a> Names<'a> {
+    fn new(canonical_binders: &'a mut Vec<GeneratedBinderId>) -> Self {
+        Self {
+            canonical_binders,
+            bindings: BTreeMap::new(),
+            next: 0,
+            #[cfg(test)]
+            visits: 0,
+        }
+    }
+
     fn visit(&mut self) {
         #[cfg(test)]
         {
             self.visits += 1;
         }
     }
-    fn reference(&self, name: &mut String) {
-        *name = self
-            .bindings
-            .get(name)
-            .and_then(|stack| stack.last())
-            .cloned()
-            .unwrap_or_else(|| format!("free:{name}"));
-    }
-    fn bind(&mut self, name: &mut String) -> String {
-        let original = name.clone();
-        *name = format!("bound:{}", self.next);
+
+    fn next_binder(&mut self) -> BindingName {
+        if self.next == self.canonical_binders.len() {
+            self.canonical_binders.push(GeneratedBinderId::fresh());
+        }
+        let binder = self.canonical_binders[self.next].binding_name();
         self.next += 1;
-        self.bindings
-            .entry(original.clone())
-            .or_default()
-            .push(name.clone());
-        original
+        binder
     }
-    fn unbind(&mut self, name: String) {
-        let stack = self.bindings.get_mut(&name).unwrap();
-        stack.pop();
-        if stack.is_empty() {
+
+    fn bind_program(&mut self, name: &mut BindingName) -> (BindingName, Option<BindingName>) {
+        let original = std::mem::replace(name, self.next_binder());
+        let previous = self.bindings.insert(original.clone(), name.clone());
+        (original, previous)
+    }
+
+    fn unbind_program(&mut self, (name, previous): (BindingName, Option<BindingName>)) {
+        if let Some(previous) = previous {
+            self.bindings.insert(name, previous);
+        } else {
             self.bindings.remove(&name);
         }
     }
-    fn c(&mut self, expression: &mut CExpression) {
+
+    fn program_reference(&self, name: &mut BindingName) {
+        if let Some(bound) = self.bindings.get(name) {
+            *name = bound.clone();
+        }
+    }
+
+    fn c(&mut self, expression: &mut ProgramExpression) {
         self.visit();
-        use CExpression::*;
+        use ProgramExpression::*;
         match expression {
-            Variable(name) => self.reference(name),
-            Value(_) | FunctionAddress(_) => {}
+            Variable(name) => self.program_reference(name),
+            StringLiteral(_) | Value(_) | FunctionAddress(_) | StepResult { .. } => {}
             Cast { expression, .. }
             | FloatClassification { expression, .. }
             | PointerOffsetBytes {
@@ -247,6 +162,7 @@ impl Names {
                 pointer: expression,
                 ..
             }
+            | Negate(expression)
             | FloatNegate(expression)
             | EnumField {
                 value: expression, ..
@@ -254,6 +170,8 @@ impl Names {
             | EnumIs {
                 value: expression, ..
             }
+            | SliceLength(expression)
+            | SliceData(expression)
             | AddressOf(expression)
             | CheckedObjectAddress(expression)
             | Not(expression)
@@ -264,7 +182,7 @@ impl Names {
                     self.c(field);
                 }
             }
-            Conditional {
+            Ternary {
                 condition,
                 then_branch,
                 else_branch,
@@ -287,11 +205,14 @@ impl Names {
             | Divide(a, b)
             | Remainder(a, b)
             | ShiftLeft(a, b)
+            | RustShiftLeft(a, b)
+            | RustShiftRight(a, b)
             | ShiftRight(a, b)
             | BitwiseAnd(a, b)
             | BitwiseOr(a, b)
             | BitwiseXor(a, b)
-            | Index(a, b) => {
+            | Index(a, b)
+            | SliceFromRawParts { data: a, count: b } => {
                 self.c(a);
                 self.c(b);
             }
@@ -311,6 +232,15 @@ impl Names {
                 for arm in arms {
                     self.integer(&mut arm.body);
                 }
+            }
+            SpecIntegerExpression::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                self.proposition(condition);
+                self.integer(then_branch);
+                self.integer(else_branch);
             }
             SpecIntegerExpression::FromMachine(machine) => self.expression(machine),
             SpecIntegerExpression::Negate(inner) => self.integer(inner),
@@ -344,14 +274,15 @@ impl Names {
         self.visit();
         use SpecExpression::*;
         match expression {
+            ObjectAddress(address) => self.expression(&mut address.base),
             // Instance identities are not lexical C parameter names.
             Value(_) | ResourceField { .. } => {}
             IntegerToMachine { value, .. } => self.integer(value),
-            CExpression(e) => self.c(e),
+            ProgramExpression(e) => self.c(e),
             AggregateFieldValue {
                 parameter, pointer, ..
             } => {
-                self.reference(parameter);
+                self.program_reference(parameter);
                 self.expression(pointer);
             }
             CountedResourceCount { arguments, .. } => {
@@ -365,6 +296,8 @@ impl Names {
             | Divide(a, b)
             | Remainder(a, b)
             | ShiftLeft(a, b)
+            | RustShiftLeft(a, b)
+            | RustShiftRight(a, b)
             | ShiftRight(a, b)
             | BitwiseAnd(a, b)
             | BitwiseOr(a, b)
@@ -373,16 +306,28 @@ impl Names {
                 self.expression(b);
             }
             Subobject { pointer: e, .. }
+            | Negate(e)
             | BitwiseNot(e)
+            | NarrowArithmetic(e, _)
             | Cast(e, _)
             | PointerCoercion(e, _)
-            | LoopEntrySnapshot(e)
+            | SliceLength(e)
+            | SliceData(e)
+            | LoopEntryState(e)
             | MemoryLoad { pointer: e, .. } => self.expression(e),
             PointerOffset {
                 pointer, elements, ..
             } => {
                 self.expression(pointer);
                 self.expression(elements);
+            }
+            SliceFromRawParts { data, count } => {
+                self.expression(data);
+                self.expression(count);
+            }
+            PointerWithAddress { pointer, address } => {
+                self.expression(pointer);
+                self.expression(address);
             }
             If {
                 condition,
@@ -393,11 +338,15 @@ impl Names {
                 self.expression(then_branch);
                 self.expression(else_branch);
             }
+            Requires { requirement, value } => {
+                self.proposition(requirement);
+                self.expression(value);
+            }
             Let { name, value, body } => {
                 self.expression(value);
-                let original = self.bind(name);
+                let original = self.bind_program(name);
                 self.expression(body);
-                self.unbind(original);
+                self.unbind_program(original);
             }
             RangeFold {
                 start,
@@ -410,11 +359,11 @@ impl Names {
                 self.expression(start);
                 self.expression(end);
                 self.expression(initial);
-                let a = self.bind(accumulator);
-                let b = self.bind(item);
+                let a = self.bind_program(accumulator);
+                let b = self.bind_program(item);
                 self.expression(body);
-                self.unbind(b);
-                self.unbind(a);
+                self.unbind_program(b);
+                self.unbind_program(a);
             }
             PureFunctionApplication { arguments, .. } => {
                 for a in arguments {
@@ -424,10 +373,14 @@ impl Names {
             AlgebraicMatch { scrutinee, arms } => {
                 self.algebraic(scrutinee);
                 for arm in arms {
-                    let bound: Vec<_> = arm.bindings.iter_mut().map(|n| self.bind(n)).collect();
+                    let bound: Vec<_> = arm
+                        .bindings
+                        .iter_mut()
+                        .map(|n| self.bind_program(n))
+                        .collect();
                     self.expression(&mut arm.body);
                     for n in bound.into_iter().rev() {
-                        self.unbind(n);
+                        self.unbind_program(n);
                     }
                 }
             }
@@ -437,12 +390,12 @@ impl Names {
         use SpecAlgebraicExpressionNode::*;
         match &mut expression.node {
             Variable(_) | ResourceField(_) => {}
-            Binding(name) => self.reference(name),
-            CValue(value) => self.expression(value),
+            Binding(name) => self.program_reference(name),
+            ProgramValue(value) => self.expression(value),
             Constructor { fields, .. } => {
                 for field in fields {
                     match field {
-                        SpecAlgebraicValue::C(e) => self.expression(e),
+                        SpecAlgebraicValue::Program(e) => self.expression(e),
                         SpecAlgebraicValue::Integer(_) => {}
                         SpecAlgebraicValue::Algebraic(e) => self.algebraic(e),
                     }
@@ -465,10 +418,14 @@ impl Names {
             Match { scrutinee, arms } => {
                 self.algebraic(scrutinee);
                 for arm in arms {
-                    let bound: Vec<_> = arm.bindings.iter_mut().map(|n| self.bind(n)).collect();
+                    let bound: Vec<_> = arm
+                        .bindings
+                        .iter_mut()
+                        .map(|n| self.bind_program(n))
+                        .collect();
                     self.algebraic(&mut arm.body);
                     for n in bound.into_iter().rev() {
-                        self.unbind(n);
+                        self.unbind_program(n);
                     }
                 }
             }
@@ -498,6 +455,11 @@ impl Names {
     }
     fn resource(&mut self, resource: &mut SpecResource) {
         match resource {
+            SpecResource::Star(a, b) => {
+                self.resource(a);
+                self.resource(b);
+            }
+            SpecResource::Instance { .. } | SpecResource::Value(_) => {}
             SpecResource::Memory {
                 base, start, end, ..
             } => {
@@ -505,17 +467,25 @@ impl Names {
                 self.expression(start);
                 self.expression(end);
             }
-            SpecResource::Composite { arguments, .. } | SpecResource::Token { arguments, .. } => {
+            SpecResource::Composite { arguments, .. }
+            | SpecResource::Token { arguments, .. }
+            | SpecResource::Iterated { arguments, .. } => {
                 for e in arguments {
                     self.expression(e);
                 }
             }
+            SpecResource::MutexGuard { mutex: anchor, .. }
+            | SpecResource::MutexLive { mutex: anchor, .. }
+            | SpecResource::PopulationAuthority { anchor, .. } => self.expression(anchor),
         }
     }
     fn proposition(&mut self, proposition: &mut SpecProposition) {
         self.visit();
         use SpecProposition::*;
         match proposition {
+            ResourceViewable { resource, .. } => self.resource(resource),
+            Truth(_) => {}
+
             IntegerComparison { left, right, .. } => {
                 self.integer(left);
                 self.integer(right);
@@ -536,7 +506,10 @@ impl Names {
                 self.expression(left);
                 self.expression(right);
             }
-            Defined(e) | FloatClassification { expression: e, .. } => self.expression(e),
+            MutexHeld(e) => self.expression(e),
+            Defined(e) | OperationDefined(e) | FloatClassification { expression: e, .. } => {
+                self.expression(e)
+            }
             And(a, b) | Or(a, b) | Implies(a, b) => {
                 self.proposition(a);
                 self.proposition(b);
@@ -552,9 +525,9 @@ impl Names {
             | ExistsAlgebraic { name, body, .. }
             | ForAllPointer { name, body, .. }
             | ExistsPointer { name, body, .. } => {
-                let original = self.bind(name);
+                let original = self.bind_program(name);
                 self.proposition(body);
-                self.unbind(original);
+                self.unbind_program(original);
             }
             Predicate { arguments, .. } => {
                 for a in arguments {
@@ -581,7 +554,7 @@ impl Names {
             }
         }
     }
-    fn segment(&mut self, segment: &mut CMemorySegment) {
+    fn segment(&mut self, segment: &mut MemorySegment) {
         self.c(&mut segment.base);
         self.c(&mut segment.start);
         self.c(&mut segment.end);
@@ -589,46 +562,46 @@ impl Names {
             self.proposition(guard);
         }
     }
-    fn resource_spec(&mut self, resource: &mut CResourceSpec) {
+    fn resource_spec(&mut self, resource: &mut ResourceSpec) {
         let mut term = resource.term().clone();
         self.resource_term(&mut term);
         let quantity = match resource.quantity() {
-            CResourceQuantity::One => CResourceQuantity::One,
-            CResourceQuantity::Count(quantity) => {
+            ResourceQuantity::One => ResourceQuantity::One,
+            ResourceQuantity::Count(quantity) => {
                 let mut quantity = quantity.clone();
                 self.c(&mut quantity);
-                CResourceQuantity::Count(quantity)
+                ResourceQuantity::Count(quantity)
             }
         };
-        *resource = CResourceSpec::new(
+        *resource = ResourceSpec::new(
             term,
             resource.access(),
             quantity,
             resource.role(),
-            resource.snapshot(),
+            resource.state_source(),
         )
         .expect("interface identity normalization preserves resource validity");
     }
 
-    fn resource_term(&mut self, resource: &mut CResourceTerm) {
+    fn resource_term(&mut self, resource: &mut ResourceTerm) {
         match resource {
             // A binder's spelling is a name, not part of the interface: the
             // identity beside it is the semantic key, exactly as a parameter's
             // type rather than its name is. Erase it so two declarations that
             // differ only in what they call an instance stay one interface.
-            CResourceTerm::Instance {
+            ResourceTerm::Instance {
                 binder, resource, ..
             } => {
                 binder.clear();
                 self.resource_term(resource);
             }
-            CResourceTerm::PopulationAuthority { protected, .. } => {
+            ResourceTerm::PopulationAuthority { protected, .. } => {
                 self.resource_spec(&mut protected.resource)
             }
-            CResourceTerm::MutexGuard { mutex, .. } | CResourceTerm::MutexLive { mutex, .. } => {
+            ResourceTerm::MutexGuard { mutex, .. } | ResourceTerm::MutexLive { mutex, .. } => {
                 self.c(mutex)
             }
-            CResourceTerm::MutexUse {
+            ResourceTerm::MutexUse {
                 mutex, protected, ..
             } => {
                 self.c(mutex);
@@ -636,21 +609,195 @@ impl Names {
                     self.resource_spec(&mut p.resource);
                 }
             }
-            CResourceTerm::Publication { flag, payload, .. } => {
+            ResourceTerm::Publication { flag, payload, .. } => {
                 self.c(flag);
                 self.resource_spec(&mut payload.resource);
             }
-            CResourceTerm::Memory(s) => self.segment(s),
-            CResourceTerm::Composite { arguments, .. } | CResourceTerm::Token { arguments, .. } => {
+            ResourceTerm::Memory(s) => self.segment(s),
+            ResourceTerm::Composite { arguments, .. } | ResourceTerm::Token { arguments, .. } => {
                 for e in arguments {
-                    self.c(e);
+                    self.expression(e);
                 }
             }
-            CResourceTerm::Iterated(spec) => {
+            ResourceTerm::Iterated(spec) => {
                 for e in spec.expressions_mut() {
                     self.c(e);
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn interface(
+        parameter: &str,
+        local: impl Into<BindingName>,
+        body: impl Into<BindingName>,
+    ) -> ProgramFunction {
+        program_function(
+            ProgramType::Void,
+            "interface",
+            vec![program_parameter(parameter, ProgramType::Int32)],
+            ProgramStatement::Skip,
+        )
+        .with_contract(
+            vec![],
+            vec![SpecProposition::Comparison {
+                left: SpecExpression::Let {
+                    name: local.into(),
+                    value: Box::new(SpecExpression::ProgramExpression(
+                        crate::kernel::program_expression::variable(parameter),
+                    )),
+                    body: Box::new(SpecExpression::ProgramExpression(
+                        crate::kernel::program_expression::variable(body),
+                    )),
+                },
+                operator: ComparisonOperator::Equal,
+                right: SpecExpression::ProgramExpression(
+                    crate::kernel::program_expression::variable(parameter),
+                ),
+            }],
+            vec![],
+            vec![],
+            true,
+        )
+    }
+
+    #[test]
+    fn lexical_identity_preserves_shadowing_and_free_names() {
+        let target = FunctionContract::new("Target", interface("x", "x", "x")).unwrap();
+        assert!(same_interface(&target, &interface("p", "q", "q")));
+        assert_eq!(
+            interface_difference(&target, &interface("p", "q", "p")),
+            Some(crate::kernel::primitives::InterfaceDifference {
+                part: crate::kernel::primitives::InterfacePart::Ensures,
+                clause: Some(0),
+            })
+        );
+        assert!(!same_interface(&target, &interface("p", "q", "bound:1")));
+        let free = FunctionContract::new("Free", interface("p", "q", "global")).unwrap();
+        assert!(same_interface(&free, &interface("x", "y", "global")));
+        assert!(!same_interface(&free, &interface("x", "y", "different")));
+    }
+
+    #[test]
+    fn lexical_identity_distinguishes_free_and_bound_generated_ids() {
+        let original = GeneratedBinderId::fresh().binding_name();
+        let renamed = GeneratedBinderId::fresh().binding_name();
+        let bound =
+            FunctionContract::new("Bound", interface("x", original.clone(), original.clone()))
+                .unwrap();
+        assert!(same_interface(
+            &bound,
+            &interface("y", renamed.clone(), renamed.clone())
+        ));
+        assert!(!same_interface(
+            &bound,
+            &interface("y", renamed.clone(), original.clone())
+        ));
+
+        let free =
+            FunctionContract::new("Free", interface("x", "local", original.clone())).unwrap();
+        assert!(same_interface(&free, &interface("y", "renamed", original)));
+        assert!(!same_interface(&free, &interface("y", "renamed", renamed)));
+    }
+
+    #[test]
+    fn integer_conversions_preserve_lexical_interface_identity() {
+        let interface = |parameter: &str, referenced: &str| {
+            let observation =
+                SpecIntegerExpression::FromMachine(Box::new(SpecExpression::IntegerToMachine {
+                    value: Box::new(SpecIntegerExpression::FromMachine(Box::new(
+                        SpecExpression::ProgramExpression(
+                            crate::kernel::program_expression::variable(referenced),
+                        ),
+                    ))),
+                    destination: MachineIntegerType::Int32,
+                }));
+            program_function(
+                ProgramType::Void,
+                "interface",
+                vec![program_parameter(parameter, ProgramType::Int32)],
+                ProgramStatement::Skip,
+            )
+            .with_contract(
+                vec![],
+                vec![SpecProposition::IntegerComparison {
+                    left: observation,
+                    operator: IntegerComparisonOperator::Equal,
+                    right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(0).into()),
+                }],
+                vec![],
+                vec![],
+                true,
+            )
+        };
+        let target = FunctionContract::new("Target", interface("x", "x")).unwrap();
+        assert!(same_interface(&target, &interface("y", "y")));
+        assert!(!same_interface(&target, &interface("y", "x")));
+    }
+
+    #[test]
+    fn interface_visits_scale_with_explicit_specification_nodes() {
+        for size in [1, 16, 64, 256] {
+            let mut canonical_binders = Vec::new();
+            let mut names = Names::new(&mut canonical_binders);
+            for index in 0..size {
+                names.bind_program(&mut BindingName::from(format!("argument{index}")));
+            }
+            for index in 0..size {
+                let mut proposition = SpecProposition::Comparison {
+                    left: SpecExpression::CountedResourceCount {
+                        name: "Token".into(),
+                        arguments: vec![Some(SpecExpression::ProgramExpression(
+                            crate::kernel::program_expression::variable(format!("argument{index}")),
+                        ))],
+                    },
+                    operator: ComparisonOperator::Equal,
+                    right: SpecExpression::value(int32(1)),
+                };
+                names.proposition(&mut proposition);
+            }
+            assert_eq!(names.visits, 5 * size);
+        }
+    }
+
+    #[test]
+    fn lexical_identity_preserves_resource_projection_identity_and_state() {
+        let interface = |identity, at_entry| {
+            program_function(
+                ProgramType::Void,
+                "interface",
+                vec![],
+                ProgramStatement::Skip,
+            )
+            .with_contract(
+                vec![],
+                vec![SpecProposition::Comparison {
+                    left: SpecExpression::ResourceField {
+                        projection: ResourceFieldProjection {
+                            identity: InstanceId::from_variable(Variable(identity)).into(),
+                            children: vec![],
+                            field_name: None,
+                            field_index: 0,
+                            at_entry,
+                        },
+                        program_type: ProgramType::Int32,
+                    },
+                    operator: ComparisonOperator::Equal,
+                    right: SpecExpression::value(crate::kernel::test_terms::int32_literal_value(0)),
+                }],
+                vec![],
+                vec![],
+                true,
+            )
+        };
+        let target = FunctionContract::new("Target", interface(1, false)).unwrap();
+        assert!(same_interface(&target, &interface(1, false)));
+        assert!(!same_interface(&target, &interface(2, false)));
+        assert!(!same_interface(&target, &interface(1, true)));
     }
 }

@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) fn is_construction_return(function: &CppFunction) -> bool {
     // An axiom returning a record constructs it into the caller's
     // destination; its contract describes the constructed value.
-    if function.axiom.is_some() {
+    if function.is_interface_only() {
         return matches!(function.return_type, super::CppType::Record { .. });
     }
     statements(&function.body).any(|statement| {
@@ -79,7 +79,64 @@ pub(super) fn validate_returns<'a>(
         let mut construction = false;
         let mut copying = false;
         for statement in statements(&function.body) {
-            crate::instrumentation::record_deterministic_work(1);
+            if let CppStatement::Call { arguments, .. } = statement {
+                let mut pending = vec![arguments.as_slice()];
+                while let Some(arguments) = pending.pop() {
+                    for argument in arguments {
+                        crate::instrumentation::record_deterministic_work(1);
+                        match argument {
+                            CppCallArgument::Construct {
+                                callee,
+                                arguments,
+                                opaque_copy,
+                                ..
+                            } => {
+                                let target = functions
+                                    .get(&callee.declaration_id)
+                                    .ok_or("unknown temporary constructor")?;
+                                let selected_span_constructor = target
+                                    .axiom
+                                    .as_ref()
+                                    .and_then(super::standard_library::library_generic)
+                                    .is_some_and(|generic| {
+                                        generic
+                                            == super::names::path_name(&[
+                                                "std",
+                                                "span<T>",
+                                                "span<T *>",
+                                            ])
+                                    });
+                                if !target.has_nonthrowing_interface()
+                                    || (!opaque_copy
+                                        && !selected_span_constructor
+                                        && !eligibility.function(callee)?)
+                                {
+                                    return Err("C++ temporary constructor must preserve argument values without observing its storage".into());
+                                }
+                                pending.push(arguments);
+                            }
+                            CppCallArgument::Call {
+                                callee,
+                                arguments,
+                                value_type: CppType::Record { .. },
+                                ..
+                            } => {
+                                let target = functions
+                                    .get(&callee.declaration_id)
+                                    .ok_or("unknown temporary factory")?;
+                                if !target.declared_noexcept
+                                    || !modes[callee.declaration_id.as_str()]
+                                {
+                                    return Err("C++ temporary factories require admitted nonthrowing construction returns".into());
+                                }
+                                pending.push(arguments);
+                            }
+                            CppCallArgument::Call { arguments, .. } => pending.push(arguments),
+                            _ => {}
+                        }
+                    }
+                }
+            }
             match statement {
                 CppStatement::ReturnConstruct { callee, .. } => {
                     construction = true;
@@ -233,7 +290,9 @@ impl Eligibility<'_, '_> {
                 CppCallArgument::Call {
                     callee, arguments, ..
                 } => self.arguments(arguments, values)? && self.function(callee)?,
-                CppCallArgument::Reference { .. } | CppCallArgument::RecordCopy { .. } => false,
+                CppCallArgument::Construct { .. }
+                | CppCallArgument::Reference { .. }
+                | CppCallArgument::RecordCopy { .. } => false,
             };
             if !valid {
                 return Ok(false);
@@ -256,13 +315,24 @@ impl Eligibility<'_, '_> {
             CppExpression::LogicalNot { value, .. }
             | CppExpression::IntegralCast { value, .. }
             | CppExpression::EnumCast { value, .. }
+            | CppExpression::PointerQualification { value, .. }
+            | CppExpression::VoidPointerCast { value, .. }
             | CppExpression::BytePointerCast { value, .. } => self.value(value, values)?,
             CppExpression::Binary { left, right, .. } => {
                 self.value(left, values)? && self.value(right, values)?
             }
             CppExpression::ObserverCall {
-                callee, arguments, ..
-            } => self.arguments(arguments, values)? && self.function(callee)?,
+                callee,
+                arguments,
+                returned_member,
+                reference_load,
+                ..
+            } => {
+                returned_member.is_none()
+                    && reference_load.is_none()
+                    && self.arguments(arguments, values)?
+                    && self.function(callee)?
+            }
             CppExpression::AddressOf { .. }
             | CppExpression::FunctionAddress { .. }
             | CppExpression::ClosureInstance { .. }

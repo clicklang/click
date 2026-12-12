@@ -18,7 +18,7 @@
 
 use super::*;
 use crate::surface::generics::{TypeSubstitution, unify_click_type};
-use crate::surface::scoped_names::{Scope, ScopedNames};
+use crate::surface::scoped_names::Scope;
 
 /// The signature of a pure function, predicate or theorem, as inference
 /// reads it.
@@ -44,6 +44,7 @@ impl Signature {
 /// Which signature table a call's name is read from.
 #[derive(Clone, Copy)]
 pub(super) enum CallKind {
+    Definition,
     Function,
     Predicate,
     Theorem,
@@ -57,7 +58,11 @@ pub(super) struct ConstructorTypes {
     functions: BTreeMap<String, Signature>,
     predicates: BTreeMap<String, Signature>,
     theorems: BTreeMap<String, Signature>,
-    variables: std::cell::RefCell<ScopedNames<Option<ClickType>>>,
+    /// Each library type's methods: the Click library functions over it,
+    /// by the type's name, the method's name and its argument count. A name
+    /// two library functions share is ambiguous and maps to `None`.
+    methods: BTreeMap<(String, String, usize), Option<String>>,
+    variables: std::cell::RefCell<ScopedBinders<Option<ClickType>>>,
     /// Whether any datatype takes type arguments; without one there is
     /// nothing to infer and every hook returns at once.
     active: bool,
@@ -80,17 +85,35 @@ impl ConstructorTypes {
         if !active {
             return Self::inactive();
         }
+        let functions = functions
+            .into_iter()
+            .map(|definition| {
+                let mut signature =
+                    Signature::new(definition.type_parameters(), definition.parameters());
+                signature.result = Some(definition.return_type_with_object_class());
+                (definition.name().to_string(), signature)
+            })
+            .collect::<BTreeMap<_, _>>();
+        let mut methods = BTreeMap::new();
+        for (name, signature) in &functions {
+            if let Some(module_function) = name.strip_prefix("click::")
+                && let Some((_, method)) = module_function.rsplit_once("::")
+                && let Some(ClickType::Algebraic(first)) = signature.parameters.first()
+            {
+                methods
+                    .entry((
+                        first.name.clone(),
+                        method.to_string(),
+                        signature.parameters.len() - 1,
+                    ))
+                    .and_modify(|function: &mut Option<String>| *function = None)
+                    .or_insert_with(|| Some(name.clone()));
+            }
+        }
         Self {
             datatypes,
-            functions: functions
-                .into_iter()
-                .map(|definition| {
-                    let mut signature =
-                        Signature::new(definition.type_parameters(), definition.parameters());
-                    signature.result = Some(definition.return_type_with_object_class());
-                    (definition.name().to_string(), signature)
-                })
-                .collect(),
+            functions,
+            methods,
             predicates: predicates
                 .into_iter()
                 .map(|definition| {
@@ -120,6 +143,7 @@ impl ConstructorTypes {
             functions: BTreeMap::new(),
             predicates: BTreeMap::new(),
             theorems: BTreeMap::new(),
+            methods: BTreeMap::new(),
             variables: Default::default(),
             active: false,
         }
@@ -142,7 +166,11 @@ impl ConstructorTypes {
 
     /// Bind `name` to `click_type` for a nested scope, `None` when its type
     /// is not known, returning the scope it ends with [`Self::restore`].
-    pub(super) fn bind(&self, name: &str, click_type: Option<ClickType>) -> Scope {
+    pub(super) fn bind(
+        &self,
+        name: impl Into<SurfaceBinder>,
+        click_type: Option<ClickType>,
+    ) -> Scope {
         let mut variables = self.variables.borrow_mut();
         let scope = variables.scope();
         if self.active {
@@ -169,22 +197,23 @@ impl ConstructorTypes {
 
     /// Whether `expression` still has an unapplied constructor in a
     /// position whose type is the expression's own.
-    fn pending(&self, expression: &ContractExpression) -> bool {
+    fn pending(&self, expression: &SyntaxTerm) -> bool {
         match expression {
-            ContractExpression::AlgebraicConstructor { algebraic_type, .. } => {
+            SyntaxTerm::AlgebraicConstructor { algebraic_type, .. } => {
                 self.unapplied(algebraic_type)
             }
-            ContractExpression::If {
+            SyntaxTerm::If {
                 then_branch,
                 else_branch,
                 ..
             } => self.pending(then_branch) || self.pending(else_branch),
-            ContractExpression::AlgebraicMatch { arms, .. } => {
+            SyntaxTerm::AlgebraicMatch { arms, .. } => {
                 arms.iter().any(|arm| self.pending(&arm.body))
             }
-            ContractExpression::Let { body, .. } => self.pending(body),
-            ContractExpression::Old(inner)
-            | ContractExpression::At {
+            SyntaxTerm::Let { body, .. } => self.pending(body),
+            SyntaxTerm::Old(inner)
+            | SyntaxTerm::Exact(inner)
+            | SyntaxTerm::At {
                 expression: inner, ..
             } => self.pending(inner),
             _ => false,
@@ -193,30 +222,43 @@ impl ConstructorTypes {
 
     /// The type `expression` has without looking at its surroundings, when
     /// inference can read it off directly.
-    fn known_type(&self, expression: &ContractExpression) -> Option<ClickType> {
+    fn known_type(&self, expression: &SyntaxTerm) -> Option<ClickType> {
+        if let Some(id) = expression.generated_binder() {
+            return self.variables.borrow().get(&id).cloned().flatten();
+        }
         match expression {
-            ContractExpression::AlgebraicConstructor { algebraic_type, .. }
-            | ContractExpression::AlgebraicVariable { algebraic_type, .. } => (!self
+            SyntaxTerm::IntegerContext(_) => Some(ClickType::Integer),
+            SyntaxTerm::AlgebraicConstructor { algebraic_type, .. }
+            | SyntaxTerm::AlgebraicVariable { algebraic_type, .. } => (!self
                 .unapplied(algebraic_type))
             .then(|| ClickType::Algebraic(algebraic_type.clone())),
-            ContractExpression::ResourceField(access) => access.click_type.clone(),
-            ContractExpression::Binding(name)
-            | ContractExpression::CBinding(name)
-            | ContractExpression::CFragment(CExpression::Variable(name)) => {
-                self.variables.borrow().get(name).cloned().flatten()
-            }
-            ContractExpression::Old(inner)
-            | ContractExpression::At {
+            SyntaxTerm::ResourceField(access) => access.click_type.clone(),
+            SyntaxTerm::Binding(name)
+            | SyntaxTerm::ProgramBinding(name)
+            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::BindingName::Named(name),
+            )) => self.variables.borrow().get(name).cloned().flatten(),
+            SyntaxTerm::Old(inner)
+            | SyntaxTerm::Exact(inner)
+            | SyntaxTerm::At {
                 expression: inner, ..
             } => self.known_type(inner),
-            ContractExpression::If {
+            SyntaxTerm::If {
                 then_branch,
                 else_branch,
                 ..
             } => self
                 .known_type(then_branch)
                 .or_else(|| self.known_type(else_branch)),
-            ContractExpression::Call { name, arguments } => {
+            // A tuple projection, `t.1`, has its component's type.
+            SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
+                let index = crate::surface::tuples::projected_index(arms)?;
+                crate::surface::tuples::application(&self.known_type(scrutinee)?)?
+                    .arguments
+                    .get(index)
+                    .cloned()
+            }
+            SyntaxTerm::Call { name, arguments } => {
                 let signature = self.functions.get(name)?;
                 let result = signature.result.as_ref()?;
                 if signature.type_parameters.is_empty() {
@@ -234,7 +276,7 @@ impl ConstructorTypes {
     fn call_substitution(
         &self,
         signature: &Signature,
-        arguments: &[ContractExpression],
+        arguments: &[SyntaxTerm],
     ) -> TypeSubstitution {
         let allowed = signature
             .type_parameters
@@ -255,11 +297,11 @@ impl ConstructorTypes {
     /// Fill in an unapplied constructor's type arguments from its own
     /// arguments, then push field types into arguments that are still
     /// unapplied. Called once per constructor, after its arguments.
-    pub(super) fn resolve_constructor(&self, expression: &mut ContractExpression) {
+    pub(super) fn resolve_constructor(&self, expression: &mut SyntaxTerm) {
         if !self.active {
             return;
         }
-        let ContractExpression::AlgebraicConstructor {
+        let SyntaxTerm::AlgebraicConstructor {
             algebraic_type,
             variant,
             arguments,
@@ -301,7 +343,12 @@ impl ConstructorTypes {
             }
             let Some(inferred) = parameters
                 .iter()
-                .map(|parameter| substitution.get(parameter).cloned())
+                .map(|parameter| {
+                    substitution
+                        .get(parameter)
+                        .and_then(|argument| argument.value())
+                        .cloned()
+                })
                 .collect::<Option<Vec<_>>>()
             else {
                 return;
@@ -315,7 +362,7 @@ impl ConstructorTypes {
         &self,
         application: &AlgebraicTypeApplication,
         variant: &str,
-        arguments: &mut [ContractExpression],
+        arguments: &mut [SyntaxTerm],
     ) {
         if !arguments.iter().any(|argument| self.pending(argument)) {
             return;
@@ -337,7 +384,7 @@ impl ConstructorTypes {
 
     /// Give the unapplied constructors in `expression`'s own result
     /// positions the type `expected`.
-    pub(super) fn push_expected(&self, expression: &mut ContractExpression, expected: &ClickType) {
+    pub(super) fn push_expected(&self, expression: &mut SyntaxTerm, expected: &ClickType) {
         if !self.active {
             return;
         }
@@ -345,7 +392,7 @@ impl ConstructorTypes {
             return;
         };
         match expression {
-            ContractExpression::AlgebraicConstructor {
+            SyntaxTerm::AlgebraicConstructor {
                 algebraic_type,
                 variant,
                 arguments,
@@ -367,7 +414,7 @@ impl ConstructorTypes {
                 }
                 self.push_into_fields(algebraic_type, variant, arguments);
             }
-            ContractExpression::If {
+            SyntaxTerm::If {
                 then_branch,
                 else_branch,
                 ..
@@ -375,14 +422,15 @@ impl ConstructorTypes {
                 self.push_expected(then_branch, expected);
                 self.push_expected(else_branch, expected);
             }
-            ContractExpression::AlgebraicMatch { arms, .. } => {
+            SyntaxTerm::AlgebraicMatch { arms, .. } => {
                 for arm in arms {
                     self.push_expected(&mut arm.body, expected);
                 }
             }
-            ContractExpression::Let { body, .. } => self.push_expected(body, expected),
-            ContractExpression::Old(inner)
-            | ContractExpression::At {
+            SyntaxTerm::Let { body, .. } => self.push_expected(body, expected),
+            SyntaxTerm::Old(inner)
+            | SyntaxTerm::Exact(inner)
+            | SyntaxTerm::At {
                 expression: inner, ..
             } => self.push_expected(inner, expected),
             _ => {}
@@ -391,21 +439,20 @@ impl ConstructorTypes {
 
     /// Push each parameter type of `name`'s signature into the call
     /// arguments still unapplied, once the other arguments fix it.
-    pub(super) fn resolve_call(
-        &self,
-        kind: CallKind,
-        name: &str,
-        arguments: &mut [ContractExpression],
-    ) {
+    pub(super) fn resolve_call(&self, kind: CallKind, name: &str, arguments: &mut [SyntaxTerm]) {
         if !self.active || !arguments.iter().any(|argument| self.pending(argument)) {
             return;
         }
-        let table = match kind {
-            CallKind::Function => &self.functions,
-            CallKind::Predicate => &self.predicates,
-            CallKind::Theorem => &self.theorems,
+        let signature = match kind {
+            CallKind::Definition => self
+                .predicates
+                .get(name)
+                .or_else(|| self.functions.get(name)),
+            CallKind::Function => self.functions.get(name),
+            CallKind::Predicate => self.predicates.get(name),
+            CallKind::Theorem => self.theorems.get(name),
         };
-        let Some(signature) = table.get(name) else {
+        let Some(signature) = signature else {
             return;
         };
         let substitution = if signature.type_parameters.is_empty() {
@@ -423,12 +470,138 @@ impl ConstructorTypes {
         }
     }
 
-    /// An unapplied side of a comparison takes the other side's type.
-    pub(super) fn resolve_comparison(
+    /// The library function a method of `type_name` names: the function of
+    /// the Click library called `method` whose first parameter is a
+    /// `type_name` and which takes `arguments` more. A library type's
+    /// methods are its library module's functions over it, so a new type
+    /// brings its methods with its functions, and a program's own pure
+    /// functions are not methods. One lookup in the index built with the
+    /// signatures.
+    fn library_method(&self, type_name: &str, method: &str, arguments: usize) -> Option<&str> {
+        self.methods
+            .get(&(type_name.to_string(), method.to_string(), arguments))?
+            .as_deref()
+    }
+
+    /// The method call `receiver.method(arguments)` as what it means for
+    /// the receiver's type (`design/typed-method-resolution.md`): a slice's
+    /// `len()` is `slice::len(receiver)`, its `[i]` a read through
+    /// `slice::as_ptr(receiver)`, and its `[a..b]` `slice::subslice(receiver,
+    /// a, b)`. A receiver
+    /// whose type has no such method is refused with the type and method.
+    pub(super) fn resolve_method(
         &self,
-        left: &mut ContractExpression,
-        right: &mut ContractExpression,
-    ) {
+        receiver: SyntaxTerm,
+        method: &str,
+        arguments: Vec<SyntaxTerm>,
+    ) -> Result<SyntaxTerm, ClickError> {
+        let receiver_type = self.known_type(&receiver);
+        // A tuple projection, `t.1` (`design/tuples.md`).
+        if let Some(index) = crate::surface::tuples::projection_method_index(method) {
+            let written = crate::surface::diagnostics::describe_contract_expression(&receiver);
+            let arity = receiver_type
+                .as_ref()
+                .and_then(crate::surface::tuples::application)
+                .and_then(|application| crate::surface::tuples::arity(&application.name));
+            return match &receiver_type {
+                Some(click_type) if arity.is_some() => {
+                    let arity = arity.expect("checked above");
+                    if index < arity {
+                        Ok(crate::surface::tuples::projection(receiver, arity, index))
+                    } else {
+                        Err(ClickError::new(format!(
+                            "`{written}{method}`: the tuple type `{}` has no component {index}",
+                            super::describe_click_type(click_type)
+                        )))
+                    }
+                }
+                Some(click_type) => Err(ClickError::new(format!(
+                    "`{written}{method}`: `{}` is not a tuple, so it has no component {index}",
+                    super::describe_click_type(click_type)
+                ))),
+                None => Err(ClickError::new(format!(
+                    "`{written}{method}`: the type of `{written}` is not known here, so its \
+                     component {index} cannot be selected; a projection applies to a tuple"
+                ))),
+            };
+        }
+        // A string slice's methods are `str`'s: its length, data pointer and
+        // bytes, and nothing else a byte slice has.
+        if receiver_type
+            == Some(ClickType::Program(InterfaceType::Slice(
+                crate::kernel::SliceElement::Str,
+            )))
+            && let Some(resolved) = str_method(receiver.clone(), method, &arguments)
+        {
+            return Ok(resolved);
+        }
+        // A slice, or a slice built from its parts whether or not its element
+        // type is known here.
+        let slice_type = matches!(
+            &receiver_type,
+            Some(ClickType::Program(InterfaceType::Slice(element)))
+                if *element != crate::kernel::SliceElement::Str
+        ) || slice_parts(&receiver).is_some();
+        if slice_type
+            && let Some(resolved) = slice_method(receiver.clone(), method, arguments.clone())
+        {
+            return Ok(resolved);
+        }
+        if let Some(ClickType::Algebraic(application)) = &receiver_type {
+            // A vector's index `v[i]` is `vec::get(v, i)`, as Rust's `Index`.
+            if application.name == "Vec"
+                && method == "[]"
+                && let [index] = arguments.as_slice()
+            {
+                return Ok(SyntaxTerm::Call {
+                    name: "click::rust::vec::get".to_string(),
+                    arguments: vec![receiver, index.clone()],
+                });
+            }
+            // Any other method is the library function of that name over
+            // the receiver's type: `v.len()` is `vec::len(v)`.
+            if let Some(function) = self.library_method(&application.name, method, arguments.len())
+            {
+                return Ok(SyntaxTerm::Call {
+                    name: function.to_string(),
+                    arguments: std::iter::once(receiver).chain(arguments).collect(),
+                });
+            }
+        }
+        // An index on a value of another type, such as a sequence, keeps
+        // the index it always was.
+        if method == "[]"
+            && let [index] = arguments.as_slice()
+            && !matches!(
+                &receiver_type,
+                Some(ClickType::Algebraic(_) | ClickType::Program(InterfaceType::Slice(_)))
+            )
+        {
+            return Ok(SyntaxTerm::Index(
+                Box::new(receiver),
+                Box::new(index.clone()),
+            ));
+        }
+        let written =
+            crate::surface::diagnostics::describe_contract_expression(&SyntaxTerm::MethodCall {
+                receiver: Box::new(receiver),
+                method: method.to_string(),
+                arguments,
+            });
+        Err(ClickError::new(match receiver_type {
+            Some(click_type) => format!(
+                "`{written}`: `{}` has no method `{method}`",
+                super::describe_click_type(&click_type)
+            ),
+            None => format!(
+                "`{written}`: the receiver's type is not known here, so its method `{method}` \
+                 cannot be resolved; a method applies to a value of a Click type, such as a slice"
+            ),
+        }))
+    }
+
+    /// An unapplied side of a comparison takes the other side's type.
+    pub(super) fn resolve_comparison(&self, left: &mut SyntaxTerm, right: &mut SyntaxTerm) {
         if !self.active {
             return;
         }
@@ -447,7 +620,7 @@ impl ConstructorTypes {
     /// known; an unknown binding shadows whatever the name meant outside.
     pub(super) fn arm_binding_types(
         &self,
-        scrutinee: &ContractExpression,
+        scrutinee: &SyntaxTerm,
         arm: &AlgebraicMatchArm,
     ) -> Vec<Option<ClickType>> {
         let scrutinee = if self.active {
@@ -468,19 +641,11 @@ impl ConstructorTypes {
     }
 
     /// The type of the scrutinee of a proof `match`.
-    pub(super) fn scrutinee_type(&self, scrutinee: &ContractExpression) -> Option<ClickType> {
+    pub(super) fn scrutinee_type(&self, scrutinee: &SyntaxTerm) -> Option<ClickType> {
         if !self.active {
             return None;
         }
         self.known_type(scrutinee)
-    }
-
-    /// The type of the name `name` in scope, for `induct(name)`.
-    pub(super) fn variable_type(&self, name: &str) -> Option<ClickType> {
-        if !self.active {
-            return None;
-        }
-        self.variables.borrow().get(name).cloned().flatten()
     }
 
     fn variant_binding_types(
@@ -507,15 +672,15 @@ impl ConstructorTypes {
 
     /// Bind each of `names` to its type for the scope `body` expands,
     /// then restore what the names meant outside.
-    pub(super) fn with_bindings<T>(
+    pub(super) fn with_bindings<T, N: Clone + Into<SurfaceBinder>>(
         &self,
-        names: &[String],
+        names: &[N],
         types: Vec<Option<ClickType>>,
         body: impl FnOnce() -> T,
     ) -> T {
         let scope = self.variables.borrow().scope();
         for (name, click_type) in names.iter().zip(types) {
-            let _ = self.bind(name, click_type);
+            let _ = self.bind(name.clone(), click_type);
         }
         let result = body();
         self.restore(scope);
@@ -523,7 +688,7 @@ impl ConstructorTypes {
     }
 
     /// The type of `expression` for a `let` binding it initializes.
-    pub(super) fn binding_type(&self, expression: &ContractExpression) -> Option<ClickType> {
+    pub(super) fn binding_type(&self, expression: &SyntaxTerm) -> Option<ClickType> {
         if !self.active {
             return None;
         }
@@ -553,7 +718,18 @@ fn instantiate(
     substitution: &TypeSubstitution,
 ) -> Option<ClickType> {
     match click_type {
-        ClickType::Parameter(name) if parameters.contains(name) => substitution.get(name).cloned(),
+        ClickType::Parameter(name) if parameters.contains(name) => substitution
+            .get(name)
+            .and_then(|argument| argument.value())
+            .cloned(),
+        // `Slice<T>` is the slice of `T`'s argument, as `subslice<T>`'s
+        // result is: never the declaration's own `Slice<T>`.
+        ClickType::Program(InterfaceType::Slice(crate::kernel::SliceElement::Parameter(name)))
+            if parameters.iter().any(|parameter| parameter == name.name()) =>
+        {
+            let element = substitution.get(name.name())?.value()?;
+            crate::surface::generics::slice_of_element(element).map(ClickType::Program)
+        }
         ClickType::Algebraic(application) => Some(ClickType::Algebraic(AlgebraicTypeApplication {
             rigid: application.rigid,
             name: application.name.clone(),
@@ -573,8 +749,109 @@ pub(in crate::surface) fn unapplied_constructor_message(
     variant: &str,
     type_parameters: &[String],
 ) -> String {
+    if crate::surface::tuples::arity(datatype).is_some() {
+        return "cannot infer the type of a tuple: neither its components nor the type its \
+                position expects fix every component's type; give it one, as in \
+                `let t: (int32, int32) = (1, 2); ...`"
+            .to_string();
+    }
     let parameters = type_parameters.join(", ");
     format!(
         "cannot infer the type arguments of `{datatype}::{variant}`: neither its arguments nor the type its position expects fix `{parameters}`; write them, as in `{datatype}<...>::{variant}`"
     )
+}
+
+/// The data pointer and length a slice built from its parts was built
+/// with: a `slice::from_raw_parts(p, n)` call.
+fn slice_parts(receiver: &SyntaxTerm) -> Option<(&SyntaxTerm, &SyntaxTerm)> {
+    match receiver {
+        SyntaxTerm::Call { name, arguments }
+            if matches!(
+                name.as_str(),
+                "slice::from_raw_parts" | crate::surface::RUST_SLICE_FROM_RAW_PARTS
+            ) =>
+        {
+            match arguments.as_slice() {
+                [pointer, length] => Some((pointer, length)),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// A `str` method on `receiver`, a string slice (`design/rust-slice-values.md`,
+/// "String slices"): `len()` and `as_ptr()` are its components and
+/// `as_bytes()` its bytes as a byte slice. `None` for any other method,
+/// including an index, which Rust's `str` has not.
+fn str_method(receiver: SyntaxTerm, method: &str, arguments: &[SyntaxTerm]) -> Option<SyntaxTerm> {
+    let name = match (method, arguments) {
+        ("len", []) => crate::surface::RUST_STR_LEN,
+        ("as_ptr", []) => crate::surface::RUST_STR_AS_PTR,
+        ("as_bytes", []) => crate::surface::RUST_STR_AS_BYTES,
+        _ => return None,
+    };
+    Some(SyntaxTerm::Call {
+        name: name.to_string(),
+        arguments: vec![receiver],
+    })
+}
+
+/// A slice method on `receiver`, a slice (`design/rust-slice-values.md`):
+/// `len()` and `as_ptr()` are its components, `[i]` a read through its data
+/// pointer, and a range index the subslice `slice::subslice(receiver, a,
+/// b)`.
+fn slice_method(
+    receiver: SyntaxTerm,
+    method: &str,
+    arguments: Vec<SyntaxTerm>,
+) -> Option<SyntaxTerm> {
+    let call = |name: &str, arguments| SyntaxTerm::Call {
+        name: name.to_string(),
+        arguments,
+    };
+    // A constructed slice's components are its data and its length, so a
+    // method on one reads them as written.
+    let (pointer, length) = match slice_parts(&receiver) {
+        Some((pointer, length)) => (pointer.clone(), length.clone()),
+        None => (
+            call(crate::surface::RUST_SLICE_AS_PTR, vec![receiver.clone()]),
+            call(crate::surface::RUST_SLICE_LEN, vec![receiver.clone()]),
+        ),
+    };
+    // A bound is a `usize`, as in Rust.
+    let usize_bound = |bound: SyntaxTerm| match &bound {
+        SyntaxTerm::IntegerLiteral(text) => text
+            .parse::<u64>()
+            .map(|value| {
+                SyntaxTerm::ProgramExpression(crate::kernel::program_expression::uint64_literal(
+                    value,
+                ))
+            })
+            .unwrap_or(bound),
+        _ => bound,
+    };
+    let (start, end) = match (method, arguments.as_slice()) {
+        ("len", []) => return Some(length),
+        ("as_ptr", []) => return Some(pointer),
+        ("[]", [index]) => {
+            return Some(SyntaxTerm::Index(
+                Box::new(pointer),
+                Box::new(index.clone()),
+            ));
+        }
+        ("[..]", []) => (None, None),
+        ("[a..]", [start]) => (Some(usize_bound(start.clone())), None),
+        ("[..b]", [end]) => (None, Some(usize_bound(end.clone()))),
+        ("[a..b]", [start, end]) => (
+            Some(usize_bound(start.clone())),
+            Some(usize_bound(end.clone())),
+        ),
+        _ => return None,
+    };
+    let zero = SyntaxTerm::ProgramExpression(crate::kernel::program_expression::uint64_literal(0));
+    Some(call(
+        crate::surface::RUST_SUBSLICE,
+        vec![receiver, start.unwrap_or(zero), end.unwrap_or(length)],
+    ))
 }

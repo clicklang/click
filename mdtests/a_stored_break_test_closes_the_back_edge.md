@@ -2,7 +2,7 @@
 
 A loop that stores its exit test in a local and breaks on it closes its back
 edge from that test's false branch: a negated comparison, `not (a >= b)`,
-which `arithmetic` reads as `a < b`
+which arithmetic reads as `a < b`
 ([`arithmetic_using_reads_a_negated_order_premise.md`](arithmetic_using_reads_a_negated_order_premise.md)).
 Rust lowers `if i >= n { break; }` this way.
 
@@ -32,13 +32,11 @@ int32 first_stop(int32 n, int32 limit) {
     requires 0 <= n and 0 <= limit;
     ensures result <= n and result <= limit;
 } by {
-    execute_until(loop(0));
+    step_until(loop(0).entry);
     loop {
         decreases n - i;
         invariant 0 <= i and i <= n and i <= limit;
     }
-    execute();
-    simp();
 }
 ```
 

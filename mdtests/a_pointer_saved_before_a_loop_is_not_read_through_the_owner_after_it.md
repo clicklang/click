@@ -58,18 +58,17 @@ int32 f(struct holder* h, struct holder* g) {
         invariant i >= 0;
         owns holder(h);
         owns holder(g);
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             unfold(holder(h));
             unfold(holder(g));
             step(); step(); step(); step();
             fold(holder(h));
             fold(holder(g));
-            close_invariants();
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 

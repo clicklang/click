@@ -57,9 +57,9 @@ void parent_attach(struct parent* p, struct child* kid) {
     ensures link.link == ParentLink::Linked(kid);
     ensures p->kid == kid;
 } by {
-    execute();
+    step_until(function.exit);
     let link = fold(parent(p), { link: ParentLink::Linked(kid) });
-    simp();
+    close();
 }
 
 void parent_detach(struct parent* p) {
@@ -68,12 +68,12 @@ void parent_detach(struct parent* p) {
 } by {
     match link.link {
         ParentLink::Empty => {
-            contradiction(link.link == ParentLink::Empty);
+            close();
         },
         ParentLink::Linked(kid) => {
             unfold(link);
-            execute();
-            simp();
+            step_until(function.exit);
+            close();
         },
     }
 }
@@ -82,10 +82,10 @@ void caller(struct parent* p, struct child* kid) {
     consumes p->kid;
     requires kid != 0;
 } by {
-    let { link: link } = step(parent_attach, {});
+    let { link: link } = step(parent_attach);
     step(parent_detach, { link: link });
     step();
-    simp();
+    close();
 }
 ```
 

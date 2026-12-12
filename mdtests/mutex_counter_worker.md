@@ -56,8 +56,8 @@ resource counter_state(counter: struct mutex_counter*) {
 
 void* increment_counter(void* argument) {
     owns access: mutex_use(
-        &((struct mutex_counter*)argument)->mutex,
-        counter_state((struct mutex_counter*)argument)
+        &(argument as (struct mutex_counter *))->mutex,
+        counter_state(argument as (struct mutex_counter *))
     );
     ensures result == 0;
 } by {
@@ -71,7 +71,7 @@ void* increment_counter(void* argument) {
         access: access, guard: guard, state: restored
     });
     step();
-    simp();
+    close();
 }
 
 int32 increment_twice(struct mutex_counter* counter) {
@@ -85,28 +85,34 @@ int32 increment_twice(struct mutex_counter* counter) {
     step();
     let state = fold(counter_state(counter), { value: counter->value });
     let { lifetime: lifetime } = step(pthread_mutex_init, { state: state });
-    branch { unfold(state); step(); simp(); } else {}
+    branch { true => { unfold(state); step(); close(); } false => {} }
     step();
     branch {
-        step(pthread_mutex_destroy, { lifetime: lifetime });
-        unfold(state);
-        step();
-        simp();
-    } else {}
+        true => {
+            step(pthread_mutex_destroy, { lifetime: lifetime });
+            unfold(state);
+            step();
+            close();
+        }
+        false => {}
+    }
     step();
     branch {
-        step();
-        step(pthread_mutex_destroy, { lifetime: lifetime });
-        unfold(state);
-        step();
-        simp();
-    } else {}
+        true => {
+            step();
+            step(pthread_mutex_destroy, { lifetime: lifetime });
+            unfold(state);
+            step();
+            close();
+        }
+        false => {}
+    }
     step();
     step();
     step(pthread_mutex_destroy, { lifetime: lifetime });
     unfold(state);
     step();
-    simp();
+    close();
 }
 ```
 

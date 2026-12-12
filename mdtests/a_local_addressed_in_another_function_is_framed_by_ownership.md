@@ -50,27 +50,38 @@ verifying "a_local_addressed_in_another_function_is_framed_by_ownership.c";
 int32* echo(int32* p) {
     views p[0..1];
     ensures result == p;
-} by { execute(); simp(); }
+}
 
 uint8* literal_source() {
     produces result[0..3];
     ensures result[0] == 'o';
     ensures result[1] == 'k';
     ensures result[2] == '\0';
-} by {
-    execute();
-    simp();
 }
 
 void taker() {
     ensures 1 == 1;
-} by { execute(); simp(); }
+}
 
 int32 read_literal() {
     ensures result == 'k' + 3;
 } by {
-    execute();
-    simp();
+    step(); step();
+    let { result: r } = step(literal_source);
+    step();
+    have r[1] == 'k' by { close(); }
+    have message == r by { close(); }
+    have message[1] == 'k' by { deduce(message == r, r[1] == 'k'); }
+    have separate(memory(guard), memory(message[1])) by { close(); }
+    step();
+    have separate(statement(3).footprint, memory(message[1])) by {
+        deduce(separate(memory(guard), memory(message[1])));
+    }
+    have message[1] == at(statement(3).entry, message[1]) by {
+        preserve(memory(message[1]), statement(3));
+    }
+    have message[1] == 'k' by { deduce(message[1] == at(statement(3).entry, message[1]), at(statement(3).entry, message[1]) == 'k'); }
+    step();
 }
 ```
 

@@ -21,14 +21,24 @@ verifying "bytes.c";
 uint8 set_global(uint8 value) {
     views global.data[1..2];
     owns global.data[2..3];
-    ensures global.data[2] == value by auto();
-    ensures result == old(global.data[1]) by auto();
+    ensures global.data[2] == value;
+    ensures result == old(global.data[1]);
 }
 uint8 set_pointer(struct bytes* p, uint8 value) {
     views p->data[1..2];
     owns p->data[2..3];
-    ensures p->data[2] == value by auto();
-    ensures result == old(p->data[1]) by auto();
+    ensures p->data[2] == value;
+    ensures result == old(p->data[1]);
+} by {
+    have contains(memory(p->data[2..3]), memory(p->data[2])) by { close(); }
+    have contains(memory(p->data[1..2]), memory(p->data[1..2])) by {
+        apply(click::separation::contains_refl(memory(p->data[1..2])));
+    }
+    have separate(memory(p->data[2]), memory(p->data[1..2])) by {
+        apply(click::separation::separate_restrict(memory(p->data[2..3]), memory(p->data[1..2]), memory(p->data[2]), memory(p->data[1..2])));
+    }
+    step() by { close(); }
+    step_until(function.exit);
 }
 ```
 

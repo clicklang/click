@@ -28,12 +28,12 @@ int32 wait_while_nonzero(int32 flag[]) diverges {
         invariant flag[0] == old(flag[0]);
     }
     step();
-    simp();
+    close();
 }
 
 int32 call_wait(int32 flag[]) {
     views flag[0..1];
-    ensures result == 0 by auto();
+    ensures result == 0;
 }
 ```
 

@@ -37,24 +37,15 @@ void preserve_pair(int32* p, int32* q) {
     owns b: cell_at(q);
     ensures a.model == old(a.model);
     ensures b.model == old(b.model);
-} by {
-    execute();
-    simp();
 }
 
 int32 accept(void (*step)(int32*, int32*)) {
     requires PreservePair(step);
     ensures result == 0;
-} by {
-    execute();
-    simp();
 }
 
 int32 caller() {
     ensures result == 0;
-} by {
-    execute();
-    simp();
 }
 ```
 
@@ -64,7 +55,7 @@ prove it explicitly:
 theorem preserve_pair_is_preserve_pair() executes preserve_pair(int32* p, int32* q) {
     ensures PreservePair(&preserve_pair) as { first: r1, second: r2 } by {
         step(preserve_pair, { a: r1, b: r2 });
-        simp();
+        close();
     }
 }
 ```

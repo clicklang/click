@@ -7,12 +7,19 @@
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-/// The tactic name under which the implicit `auto` proving a simple tactic's
+/// The tactic name under which the implicit closer proving a simple tactic's
 /// open requirement is profiled, at that tactic's site. A bare simple tactic
 /// is not a selectable expansion site, so its claim is expanded instead.
-pub const IMPLICIT_AUTO_TACTIC: &str = "implicit auto";
+pub const IMPLICIT_SOLVE_TACTIC: &str = "implicit closer";
+/// The closer at the end of a written loop maintenance phase. Its source
+/// index points inside that phase, so expansion can select it by location.
+pub const IMPLICIT_LOOP_CLOSER_TACTIC: &str = "implicit loop closer";
+/// The tactic name timing records for the implicit tail that ends every
+/// script: the C it runs and the goals it closes.
+pub const IMPLICIT_TAIL_TACTIC: &str = "implicit tail";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TacticEvent {
@@ -31,6 +38,8 @@ pub struct TacticEvent {
 pub struct TacticWorkSample {
     pub tactic: TacticEvent,
     pub work: usize,
+    /// Deterministic work between tactic entry and exit, including nested work.
+    pub inclusive_work: usize,
     pub failed: bool,
 }
 
@@ -56,6 +65,8 @@ pub enum VerificationEvent {
         work: usize,
     },
     TacticFailed(TacticEvent),
+    /// The active loop closer produced written member proofs for its phase.
+    LoopCloserProof,
     TacticWorkBudgetExceeded {
         tactic: TacticEvent,
         used: usize,
@@ -138,7 +149,7 @@ impl Default for TacticWorkLimits {
     ///   (a slow simple tactic is a Click engine bug), so it stays an order
     ///   of magnitude above the corpus and no higher.
     /// - smart: 12,200 tactics, p95 = 3,162, p99 = 21,899, second-largest =
-    ///   957,192, max = 1,069,444 (the `simp` of
+    ///   957,192, max = 1,069,444 (the `close()` of
     ///   an_unfolded_constant_composite_range_is_one_run_negative.md:29, and
     ///   the arena `have` at arena_cells.click:3846). 2,000,000 gives the
     ///   maximum 1.87x, down from 3.0x at the 2026-09-25 calibration (max
@@ -185,6 +196,7 @@ struct ActiveTactic {
     event: TacticEvent,
     started_at: TacticInstant,
     work_used: usize,
+    work_sample_start: Option<(usize, usize)>,
     work_limit: Option<usize>,
     work_exhausted: bool,
     /// Deterministic work by named operation span, populated only while
@@ -194,16 +206,26 @@ struct ActiveTactic {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum PendingLimitKind {
-    /// A tactic exhausted its per-class work budget.
-    Work,
-    /// A whole run exhausted its [`with_run_work_limit`] budget.
+pub(crate) enum VerificationStop {
+    Search,
+    Checking,
     RunWork,
+    WallClock,
+}
+
+impl VerificationStop {
+    fn for_tactic(class: &str) -> Self {
+        if class == "smart" {
+            Self::Search
+        } else {
+            Self::Checking
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
 struct PendingLimit {
-    kind: PendingLimitKind,
+    kind: VerificationStop,
     message: String,
 }
 
@@ -268,7 +290,7 @@ thread_local! {
     static PENDING_LIMIT: RefCell<Option<PendingLimit>> = const { RefCell::new(None) };
     /// Budget-calibration sinks: each ended tactic's charged work, without
     /// the cost of collecting every verification event.
-    static TACTIC_WORK_SINKS: RefCell<Vec<Vec<TacticWorkSample>>> = const { RefCell::new(Vec::new()) };
+    static TACTIC_WORK_SINKS: RefCell<Vec<TacticWorkSink>> = const { RefCell::new(Vec::new()) };
     /// Deterministic work consumed by nested measurements. Every unit that
     /// charges a tactic budget also lands here; unlike tactic work, this
     /// includes certification and driver phases outside any tactic, so
@@ -379,17 +401,8 @@ impl Drop for TacticWorkLimitGuard {
         TACTIC_WORK_LIMITS.with(|limits| {
             limits.borrow_mut().pop();
         });
-        clear_pending_limit(PendingLimitKind::Work);
+        PENDING_LIMIT.with(|pending| *pending.borrow_mut() = None);
     }
-}
-
-fn clear_pending_limit(kind: PendingLimitKind) {
-    PENDING_LIMIT.with(|pending| {
-        let mut pending = pending.borrow_mut();
-        if pending.as_ref().is_some_and(|pending| pending.kind == kind) {
-            *pending = None;
-        }
-    });
 }
 
 fn tactic_limit_guidance(class: &str) -> &'static str {
@@ -424,25 +437,21 @@ pub fn with_default_tactic_limits<R>(operation: impl FnOnce() -> R) -> R {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 struct RunWorkLimit {
     used: usize,
     limit: usize,
-    exhausted: bool,
+    /// The phase of a multi-phase command this budget belongs to, named in
+    /// its exhaustion message; `None` for a whole-run budget.
+    phase: Option<&'static str>,
+    stop_context: Option<String>,
 }
 
 struct RunWorkLimitGuard;
 
 impl Drop for RunWorkLimitGuard {
     fn drop(&mut self) {
-        let enclosing_exhausted = RUN_WORK_LIMITS.with(|limits| {
-            let mut limits = limits.borrow_mut();
-            limits.pop();
-            limits.iter().any(|limit| limit.exhausted)
-        });
-        if !enclosing_exhausted {
-            clear_pending_limit(PendingLimitKind::RunWork);
-        }
+        RUN_WORK_LIMITS.with(|limits| limits.borrow_mut().pop());
     }
 }
 
@@ -454,11 +463,32 @@ impl Drop for RunWorkLimitGuard {
 /// the same units on any machine under any load, so this verdict, unlike the
 /// crash-containment bound of [`with_deadline`], cannot change with load.
 pub fn with_run_work_limit<R>(limit: usize, operation: impl FnOnce() -> R) -> R {
+    push_run_work_limit(limit, None, operation)
+}
+
+/// Runs `operation` under its own deterministic work budget of `limit`
+/// units, as [`with_run_work_limit`] does for a whole run, for one phase of a
+/// command whose phases are budgeted separately (`click expand` generates a
+/// certificate, then checks it). The exhaustion message names `phase`.
+pub fn with_phase_work_limit<R>(
+    phase: &'static str,
+    limit: usize,
+    operation: impl FnOnce() -> R,
+) -> R {
+    push_run_work_limit(limit, Some(phase), operation)
+}
+
+fn push_run_work_limit<R>(
+    limit: usize,
+    phase: Option<&'static str>,
+    operation: impl FnOnce() -> R,
+) -> R {
     RUN_WORK_LIMITS.with(|limits| {
         limits.borrow_mut().push(RunWorkLimit {
             used: 0,
             limit,
-            exhausted: false,
+            phase,
+            stop_context: None,
         })
     });
     let _guard = RunWorkLimitGuard;
@@ -478,7 +508,7 @@ pub fn run_work_exhaustion() -> Option<(usize, usize)> {
         limits
             .borrow()
             .last()
-            .filter(|limit| limit.exhausted)
+            .filter(|limit| limit.stop_context.is_some())
             .map(|limit| (limit.used, limit.limit))
     })
 }
@@ -509,41 +539,38 @@ fn active_phase_description() -> Option<String> {
 }
 
 /// Charges `units` to every whole-run budget. Returns `false` when one is
-/// exhausted; the first exhaustion leaves a pending limit naming the budget
-/// and what was running.
+/// exhausted and saves the location where each budget first stopped.
 fn charge_run_work(units: usize) -> bool {
-    let exhausted = RUN_WORK_LIMITS.with(|limits| {
+    RUN_WORK_LIMITS.with(|limits| {
         let mut limits = limits.borrow_mut();
-        let mut first = None;
-        let mut any = false;
-        for limit in limits.iter_mut() {
-            limit.used = limit.used.saturating_add(units);
-            if limit.used > limit.limit {
-                any = true;
-                if !limit.exhausted {
-                    limit.exhausted = true;
-                    first.get_or_insert((limit.used, limit.limit));
-                }
-            }
-        }
-        (any, first)
-    });
-    let (any, first) = exhausted;
-    if let Some((used, limit)) = first {
-        let active = active_work_description();
-        PENDING_LIMIT.with(|pending| {
-            let mut pending = pending.borrow_mut();
-            if pending.is_none() {
-                *pending = Some(PendingLimit {
-                    kind: PendingLimitKind::RunWork,
-                    message: format!(
-                        "the run exhausted its deterministic whole-run work budget after {used} units ({limit} limit) while running {active}; no single tactic exhausted its own budget, so the units went to many tactics or to work outside them (`click profile` shows where)"
-                    ),
+        let mut can_continue = true;
+        for budget in limits.iter_mut() {
+            budget.used = budget.used.saturating_add(units);
+            if budget.used > budget.limit {
+                can_continue = false;
+                budget.stop_context.get_or_insert_with(|| {
+                    let owner = match budget.phase {
+                        Some(phase) => format!("the {phase} phase exhausted its deterministic"),
+                        None => "the run exhausted its deterministic whole-run".to_string(),
+                    };
+                    format!(
+                        "{owner} work budget after {} units ({} limit) while running {}. Use `click profile` to see where the run spent its work.",
+                        budget.used, budget.limit, active_work_description(),
+                    )
                 });
             }
-        });
-    }
-    !any
+        }
+        can_continue
+    })
+}
+
+pub(crate) fn exhausted_run_work_context() -> Option<String> {
+    RUN_WORK_LIMITS.with(|limits| {
+        limits
+            .borrow()
+            .iter()
+            .find_map(|budget| budget.stop_context.clone())
+    })
 }
 
 thread_local! {
@@ -566,9 +593,8 @@ pub(crate) fn without_charging<R>(operation: impl FnOnce() -> R) -> R {
 
 /// Records `units` of deterministic verifier work.
 ///
-/// This is the one accounting path: every unit charges each enclosing
-/// [`measure_deterministic_work`] counter and the innermost active tactic's
-/// work budget, whether it arrives here or through a cooperative checkpoint
+/// This is the common accounting path for deterministic work, whether it
+/// arrives here or through a cooperative checkpoint
 /// ([`deadline_exceeded`], [`deadline_exceeded_with_work`]). Recording does
 /// not interrupt the caller: an exhausted budget becomes a pending limit
 /// that the next checkpoint reports, and the verifier checks for one after
@@ -633,6 +659,147 @@ pub(crate) fn separation_candidate_cross_checks_enabled() -> bool {
     *ENABLED.get_or_init(|| std::env::var_os("CLICK_DEBUG_CHECK_SEPARATION_CANDIDATES").is_some())
 }
 
+/// The records file of one lowering audit (`click audit fact-stability`,
+/// `click audit raise-lower`). It starts as the file its environment
+/// variable names, and `click audit` points it at a file, or at none, for
+/// each audit it runs in turn. The audits are uncharged and never decide.
+pub(crate) struct AuditRecords {
+    variable: &'static str,
+    file: std::sync::OnceLock<std::sync::Mutex<Option<std::fs::File>>>,
+    on: std::sync::atomic::AtomicBool,
+    checked: std::sync::atomic::AtomicUsize,
+}
+
+impl AuditRecords {
+    const fn new(variable: &'static str) -> Self {
+        Self {
+            variable,
+            file: std::sync::OnceLock::new(),
+            on: std::sync::atomic::AtomicBool::new(false),
+            checked: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    fn open(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+        std::fs::File::options()
+            .create(true)
+            .append(true)
+            .open(path)
+    }
+
+    fn slot(&self) -> &std::sync::Mutex<Option<std::fs::File>> {
+        self.file.get_or_init(|| {
+            let file = std::env::var_os(self.variable)
+                .and_then(|path| Self::open(std::path::Path::new(&path)).ok());
+            self.on
+                .store(file.is_some(), std::sync::atomic::Ordering::Relaxed);
+            std::sync::Mutex::new(file)
+        })
+    }
+
+    /// Whether this audit is recording.
+    pub(crate) fn enabled(&self) -> bool {
+        self.slot();
+        self.on.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Appends one record.
+    pub(crate) fn write(&self, line: &str) {
+        use std::io::Write as _;
+        if let Ok(mut file) = self.slot().lock()
+            && let Some(file) = file.as_mut()
+        {
+            let _ = file.write_all(line.as_bytes());
+        }
+    }
+
+    /// Counts one fact, lowering or step the audit checked, recorded or not.
+    pub(crate) fn count_checked(&self) {
+        self.checked
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn redirect(&self, path: Option<&std::path::Path>) -> std::io::Result<()> {
+        let file = path.map(Self::open).transpose()?;
+        let mut slot = self
+            .slot()
+            .lock()
+            .map_err(|_| std::io::Error::other("audit records lock poisoned"))?;
+        self.on
+            .store(file.is_some(), std::sync::atomic::Ordering::Relaxed);
+        self.checked.store(0, std::sync::atomic::Ordering::Relaxed);
+        *slot = file;
+        Ok(())
+    }
+}
+
+/// The fact-stability audit's records: `CLICK_FACT_STABILITY`, which the
+/// kernel's fact-stability check (`kernel::fact_stability`) appends to. The
+/// variable is read here, outside the kernel.
+pub(crate) static FACT_STABILITY_RECORDS: AuditRecords = AuditRecords::new("CLICK_FACT_STABILITY");
+
+/// The raise-lower audit's records: `CLICK_RAISE_LOWER`.
+pub(crate) static RAISE_LOWER_RECORDS: AuditRecords = AuditRecords::new("CLICK_RAISE_LOWER");
+
+/// A lowering audit `click audit` can run.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LoweringAudit {
+    FactStability,
+    RaiseLower,
+}
+
+impl LoweringAudit {
+    fn records(self) -> &'static AuditRecords {
+        match self {
+            LoweringAudit::FactStability => &FACT_STABILITY_RECORDS,
+            LoweringAudit::RaiseLower => &RAISE_LOWER_RECORDS,
+        }
+    }
+
+    /// Records this audit to `path` from now on, or stops recording it, and
+    /// restarts its count of checked items.
+    pub fn record_to(self, path: Option<&std::path::Path>) -> std::io::Result<()> {
+        self.records().redirect(path)
+    }
+
+    /// How many lowerings (fact stability) or facts and goals (raise-lower)
+    /// the audit checked since it was last pointed at a file.
+    pub fn checked(self) -> usize {
+        self.records()
+            .checked
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+/// The file `CLICK_FORMAT_AUDIT` names, which the kernel's signedness audit
+/// (`kernel::machine_integer::format_audit`) appends to. The variable is read
+/// here, outside the kernel; the audit is uncharged and never decides.
+pub(crate) fn format_audit_sink() -> Option<&'static std::sync::Mutex<std::fs::File>> {
+    static SINK: std::sync::OnceLock<Option<std::sync::Mutex<std::fs::File>>> =
+        std::sync::OnceLock::new();
+    SINK.get_or_init(|| {
+        let path = std::env::var_os("CLICK_FORMAT_AUDIT")?;
+        std::fs::File::options()
+            .create(true)
+            .append(true)
+            .open(path)
+            .ok()
+            .map(std::sync::Mutex::new)
+    })
+    .as_ref()
+}
+
+/// The claim and tactic the running thread is checking, for a census line:
+/// the innermost active tactic's, or two empty strings outside any tactic.
+pub(crate) fn active_claim_and_tactic() -> (String, String) {
+    ACTIVE_TACTICS.with(|active| {
+        active.borrow().last().map_or_else(
+            || (String::new(), String::new()),
+            |tactic| (tactic.event.claim.clone(), tactic.event.tactic_name.clone()),
+        )
+    })
+}
+
 /// Opt-in debug-build cross-check: `CLICK_DEBUG_CHECK_LAZY_RESERVATIONS=1`
 /// collects every lazy reservation a kernel execution bound answered and
 /// checks the bound's answer against it, for corpus validation. The flag is
@@ -691,9 +858,126 @@ pub(crate) fn without_debug_checks<R>(operation: impl FnOnce() -> R) -> R {
     operation()
 }
 
-/// Charges `units` to every scaling counter, to the innermost active
-/// tactic's budget, and to every whole-run budget. Returns `false` when a
-/// budget is exhausted.
+thread_local! {
+    static REPLAY_DISCOVERY: RefCell<Option<ReplayDiscovery>> = const { RefCell::new(None) };
+}
+
+pub(crate) type ReplayDiscovery = Rc<RefCell<Option<String>>>;
+
+pub(crate) struct ReplayDiscoveryScope(Option<ReplayDiscovery>);
+
+impl ReplayDiscoveryScope {
+    pub(crate) fn enter(discovery: &ReplayDiscovery) -> Self {
+        Self(REPLAY_DISCOVERY.with(|active| active.borrow_mut().replace(Rc::clone(discovery))))
+    }
+}
+
+impl Drop for ReplayDiscoveryScope {
+    fn drop(&mut self) {
+        REPLAY_DISCOVERY.with(|active| *active.borrow_mut() = self.0.take());
+    }
+}
+
+/// Records the first attempt to use discovery during a selected claim's
+/// explicit replay. Search entry points that can refuse use the return value.
+pub(crate) fn replay_forbids_discovery(operation: &'static str) -> bool {
+    if in_uncharged_debug_check() {
+        return false;
+    }
+    REPLAY_DISCOVERY.with(|active| {
+        let active = active.borrow();
+        let Some(discovery) = active.as_ref() else {
+            return false;
+        };
+        let mut first = discovery.borrow_mut();
+        if first.is_none() {
+            let site = ACTIVE_TACTICS.with(|tactics| {
+                tactics.borrow().last().map_or_else(String::new, |active| {
+                    let tactic = &active.event;
+                    format!(
+                        " in `{}` at tactic {} (`{}`)",
+                        tactic.claim, tactic.source_index, tactic.tactic_name,
+                    )
+                })
+            });
+            *first = Some(format!("entered discovery `{operation}`{site}"));
+        }
+        true
+    })
+}
+
+/// A checked operation's own allowance, independent of any enclosing search.
+/// `input_units` counts the explicitly selected entries the operation processes;
+/// callers must not derive it from ambient context size. Nested scopes share
+/// charges for containment, while tactic/profile work is still recorded once.
+pub(crate) struct CheckingWorkScope;
+struct CheckingWorkFrame {
+    name: &'static str,
+    used: usize,
+    limit: usize,
+}
+thread_local! {
+    static CHECKING_WORK: RefCell<Vec<CheckingWorkFrame>> = const { RefCell::new(Vec::new()) };
+}
+impl CheckingWorkScope {
+    pub(crate) fn new(name: &'static str, input_units: usize) -> Self {
+        let limit = TACTIC_WORK_LIMITS.with(|limits| {
+            limits.borrow().last().map_or(usize::MAX, |limits| {
+                limits.simple.saturating_mul(input_units.max(1))
+            })
+        });
+        CHECKING_WORK.with(|frames| {
+            frames.borrow_mut().push(CheckingWorkFrame {
+                name,
+                used: 0,
+                limit,
+            })
+        });
+        Self
+    }
+}
+impl Drop for CheckingWorkScope {
+    fn drop(&mut self) {
+        CHECKING_WORK.with(|frames| {
+            frames.borrow_mut().pop().expect("checking scope");
+        });
+    }
+}
+fn charge_checking_work(units: usize) -> bool {
+    let exhausted = CHECKING_WORK.with(|frames| {
+        let mut frames = frames.borrow_mut();
+        for frame in frames.iter_mut() {
+            frame.used = frame.used.saturating_add(units);
+        }
+        frames
+            .iter()
+            .rev()
+            .find(|frame| frame.used > frame.limit)
+            .map(|frame| (frame.name, frame.used, frame.limit))
+    });
+    let Some((name, used, limit)) = exhausted else {
+        return true;
+    };
+    PENDING_LIMIT.with(|pending| {
+        let mut pending = pending.borrow_mut();
+        if pending.is_none() {
+            let site = ACTIVE_TACTICS.with(|active| active.borrow().last().map(|current| {
+                let tactic = &current.event;
+                format!(" inside tactic `{}` in `{}` (statement {}, source tactic {})",
+                    tactic.tactic_name, tactic.claim, tactic.statement_index, tactic.source_index)
+            })).unwrap_or_else(|| " outside a written tactic".into());
+            *pending = Some(PendingLimit {
+                kind: VerificationStop::Checking,
+                message: format!("checking operation `{name}` exhausted its deterministic work allowance after {used} units ({limit} limit){site}; expensive checking is a Click engine performance defect"),
+            });
+        }
+    });
+    false
+}
+
+/// Charges `units` to every scaling counter and whole-run budget. The
+/// innermost active tactic also pays for work within its allowance.
+/// Returns `false` when a budget is exhausted.
 fn charge_deterministic_work(units: usize) -> bool {
     spend_decision_fuel(units);
     WORK_COUNTERS.with(|counters| {
@@ -701,9 +985,10 @@ fn charge_deterministic_work(units: usize) -> bool {
             *counter = counter.saturating_add(units);
         }
     });
+    let checking = charge_checking_work(units);
     let tactic = charge_tactic_work(units);
     let run = charge_run_work(units);
-    tactic && run
+    checking && tactic && run
 }
 
 /// Charges `units` to the innermost active tactic's budget. Returns `false`
@@ -753,7 +1038,7 @@ fn charge_tactic_work(units: usize) -> bool {
             false
         } else {
             *pending = Some(PendingLimit {
-                kind: PendingLimitKind::Work,
+                kind: VerificationStop::for_tactic(&tactic.class),
                 message: format!(
                     "tactic `{}` in `{}` exhausted its deterministic {} work budget after {used} units ({limit} limit; statement {}, source tactic {})",
                     tactic.tactic_name,
@@ -925,6 +1210,108 @@ pub fn take_decision_fuel_peak() -> usize {
     DECISION_FUEL_PEAK.with(|peak| peak.replace(0))
 }
 
+/// What one entry of a memo that outlives a function's verification cost to
+/// compute: its own work, and the entries its computation consulted. A
+/// function pays for an entry as a fresh process verifying it alone would:
+/// the first use of an entry in a function's verification charges the entry
+/// and every dependency not yet used in that verification, and later uses in
+/// the same verification are free. Earlier functions' work therefore never
+/// changes a later function's work, while their entries still save time.
+pub(crate) struct MemoCharge {
+    own: usize,
+    generation: Cell<u64>,
+    dependencies: Vec<Rc<MemoCharge>>,
+}
+
+/// An entry's computation that is still running, collecting what it
+/// consults.
+#[derive(Default)]
+struct OpenMemoComputation {
+    dependencies: Vec<Rc<MemoCharge>>,
+    /// Work charged inside this computation for the entries it consulted,
+    /// which their own charges account for.
+    consulted: usize,
+}
+
+thread_local! {
+    static MEMO_GENERATION: Cell<u64> = const { Cell::new(0) };
+    static OPEN_MEMO_COMPUTATIONS: RefCell<Vec<OpenMemoComputation>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Starts charging memo entries afresh, at the start of each function's
+/// verification.
+pub(crate) fn advance_memo_generation() {
+    MEMO_GENERATION.with(|generation| generation.set(generation.get().wrapping_add(1)));
+}
+
+impl MemoCharge {
+    /// Computes a new entry with `compute`, recording its own work and the
+    /// entries it consults, beside the `consulted` entries the caller
+    /// already used to build it.
+    pub(crate) fn compute<T>(
+        consulted: impl IntoIterator<Item = Rc<MemoCharge>>,
+        compute: impl FnOnce() -> T,
+    ) -> (T, Rc<MemoCharge>) {
+        OPEN_MEMO_COMPUTATIONS.with(|open| open.borrow_mut().push(Default::default()));
+        let (value, work) = measure_deterministic_work(compute);
+        let open = OPEN_MEMO_COMPUTATIONS
+            .with(|open| open.borrow_mut().pop())
+            .expect("open memo computation");
+        let mut dependencies = open.dependencies;
+        dependencies.extend(consulted);
+        let charge = Rc::new(MemoCharge {
+            own: work.saturating_sub(open.consulted),
+            generation: Cell::new(MEMO_GENERATION.with(Cell::get)),
+            dependencies,
+        });
+        OPEN_MEMO_COMPUTATIONS.with(|open| {
+            if let Some(parent) = open.borrow_mut().last_mut() {
+                parent.dependencies.push(charge.clone());
+                parent.consulted += work;
+            }
+        });
+        (value, charge)
+    }
+
+    /// Uses an existing entry: the first use in a function's verification
+    /// charges it and its dependencies not yet used in that verification.
+    pub(crate) fn hit(charge: &Rc<MemoCharge>) {
+        let generation = MEMO_GENERATION.with(Cell::get);
+        let mut charged = 0usize;
+        let mut pending = vec![charge.clone()];
+        while let Some(entry) = pending.pop() {
+            if entry.generation.get() == generation {
+                continue;
+            }
+            entry.generation.set(generation);
+            charged = charged.saturating_add(entry.own);
+            pending.extend(entry.dependencies.iter().cloned());
+        }
+        if charged > 0 {
+            record_deterministic_work(charged);
+        }
+        OPEN_MEMO_COMPUTATIONS.with(|open| {
+            if let Some(parent) = open.borrow_mut().last_mut() {
+                parent.dependencies.push(charge.clone());
+                parent.consulted += charged;
+            }
+        });
+    }
+}
+
+impl Drop for MemoCharge {
+    // Dependency chains are as deep as the terms they key; release them
+    // without recursion.
+    fn drop(&mut self) {
+        let mut pending = std::mem::take(&mut self.dependencies);
+        while let Some(entry) = pending.pop() {
+            if let Ok(mut entry) = Rc::try_unwrap(entry) {
+                pending.append(&mut entry.dependencies);
+            }
+        }
+    }
+}
+
 pub fn measure_deterministic_work<R>(operation: impl FnOnce() -> R) -> (R, usize) {
     let counter = WorkCounterGuard::enter();
     let result = operation();
@@ -955,6 +1342,13 @@ pub(crate) fn numeric_operation_work_exceeded(units: usize) -> bool {
 /// must consume its allowance before multiplication, not just count a unit
 /// after the result has already been allocated.
 pub(crate) fn deadline_exceeded_with_work(units: usize) -> bool {
+    // Audit scopes suppress checkpoint charges as well as explicit records.
+    // Keep checking existing limits and wall-clock containment below.
+    let units = if UNCHARGED_WORK.with(Cell::get) {
+        0
+    } else {
+        units
+    };
     // A debug-build self-check's checkpoints charge nothing, exactly as its
     // direct records do not (`uncharged_debug_check`).
     #[cfg(debug_assertions)]
@@ -1023,15 +1417,8 @@ fn capture_active_deadline_work() {
 }
 
 pub fn deadline_context() -> String {
-    if let Some(pending) = PENDING_LIMIT.with(|pending| pending.borrow().clone()) {
-        return pending.message;
-    }
-    if let Some(limit) = expired_containment_bound() {
-        return format!(
-            "{}, stopped by {}",
-            active_work_description(),
-            containment_bound_description(limit)
-        );
+    if let Some((_, context)) = exceeded_verification_stop() {
+        return context;
     }
     if let Some(active) = ACTIVE_TACTICS.with(|active| active.borrow().last().cloned()) {
         return format!(
@@ -1065,20 +1452,37 @@ pub fn containment_bound_description(limit: Duration) -> String {
 /// bounded incompleteness (reasoning fuel, depth guards, and cycle cuts) does
 /// not appear here.
 pub fn exceeded_verification_limit_context() -> Option<String> {
-    if PENDING_LIMIT.with(|pending| pending.borrow().is_some())
-        || expired_containment_bound().is_some()
-        || ACTIVE_TACTICS.with(|active| {
-            active
-                .borrow()
-                .last()
-                .is_some_and(|active| active.work_exhausted)
-        })
-        || RUN_WORK_LIMITS.with(|limits| limits.borrow().iter().any(|limit| limit.exhausted))
-    {
-        Some(deadline_context())
-    } else {
-        None
+    exceeded_verification_stop().map(|(_, context)| context)
+}
+
+pub(crate) fn exceeded_verification_stop() -> Option<(VerificationStop, String)> {
+    if let Some(limit) = expired_containment_bound() {
+        return Some((
+            VerificationStop::WallClock,
+            format!(
+                "{}, stopped by {}",
+                active_work_description(),
+                containment_bound_description(limit)
+            ),
+        ));
     }
+    if let Some(context) = exhausted_run_work_context() {
+        return Some((VerificationStop::RunWork, context));
+    }
+    if let Some(pending) = PENDING_LIMIT.with(|pending| pending.borrow().clone()) {
+        return Some((pending.kind, pending.message));
+    }
+    ACTIVE_TACTICS.with(|active| {
+        let active = active.borrow();
+        let tactic = active.last().filter(|tactic| tactic.work_exhausted)?;
+        Some((
+            VerificationStop::for_tactic(&tactic.event.class),
+            format!(
+                "tactic `{}` in `{}` exhausted its deterministic {} work budget",
+                tactic.event.tactic_name, tactic.event.claim, tactic.event.class,
+            ),
+        ))
+    })
 }
 
 /// Runs `operation` while recording the charged work of every tactic that
@@ -1087,23 +1491,66 @@ pub fn exceeded_verification_limit_context() -> Option<String> {
 /// (`CLICK_DISABLE_TACTIC_BUDGETS`) so no cost is clipped, and read the work
 /// every tactic would have charged. Operation spans are not measured.
 pub fn collect_tactic_work<R>(operation: impl FnOnce() -> R) -> (R, Vec<TacticWorkSample>) {
-    TACTIC_WORK_SINKS.with(|sinks| sinks.borrow_mut().push(Vec::new()));
+    struct WorkSinkGuard;
+
+    impl Drop for WorkSinkGuard {
+        fn drop(&mut self) {
+            TACTIC_WORK_SINKS.with(|sinks| sinks.borrow_mut().pop());
+        }
+    }
+
+    let counter = WorkCounterGuard::enter();
+    let counter_index = WORK_COUNTERS.with(|counters| counters.borrow().len() - 1);
+    TACTIC_WORK_SINKS.with(|sinks| {
+        sinks.borrow_mut().push(TacticWorkSink {
+            counter_index,
+            samples: Vec::new(),
+        });
+    });
+    let sink_guard = WorkSinkGuard;
     let result = operation();
     let samples = TACTIC_WORK_SINKS.with(|sinks| {
-        sinks
-            .borrow_mut()
-            .pop()
-            .expect("tactic work sink should remain installed")
+        std::mem::take(
+            &mut sinks
+                .borrow_mut()
+                .last_mut()
+                .expect("tactic work sink should remain installed")
+                .samples,
+        )
     });
+    drop(sink_guard);
+    drop(counter);
     (result, samples)
 }
 
-fn record_tactic_work_sample(tactic: &TacticEvent, work: usize, failed: bool) {
+struct TacticWorkSink {
+    counter_index: usize,
+    samples: Vec<TacticWorkSample>,
+}
+
+fn tactic_work_sample_start() -> Option<(usize, usize)> {
     TACTIC_WORK_SINKS.with(|sinks| {
-        if let Some(sink) = sinks.borrow_mut().last_mut() {
-            sink.push(TacticWorkSample {
-                tactic: tactic.clone(),
-                work,
+        let index = sinks.borrow().last()?.counter_index;
+        Some((
+            index,
+            WORK_COUNTERS.with(|counters| counters.borrow()[index]),
+        ))
+    })
+}
+
+fn record_tactic_work_sample(active: &ActiveTactic, failed: bool) {
+    let Some((counter_index, start)) = active.work_sample_start else {
+        return;
+    };
+    TACTIC_WORK_SINKS.with(|sinks| {
+        if let Some(sink) = sinks.borrow_mut().last_mut()
+            && sink.counter_index == counter_index
+        {
+            let end = WORK_COUNTERS.with(|counters| counters.borrow()[counter_index]);
+            sink.samples.push(TacticWorkSample {
+                tactic: active.event.clone(),
+                work: active.work_used,
+                inclusive_work: end - start,
                 failed,
             });
         }
@@ -1329,6 +1776,7 @@ pub fn emit(mut event: VerificationEvent) {
                     event: tactic.clone(),
                     started_at: TacticInstant::now(),
                     work_used: 0,
+                    work_sample_start: tactic_work_sample_start(),
                     work_limit,
                     work_exhausted: false,
                     named_work: std::collections::BTreeMap::new(),
@@ -1350,7 +1798,7 @@ pub fn emit(mut event: VerificationEvent) {
                     let finished = active.remove(index);
                     *elapsed = now.duration_since(finished.started_at);
                     *work = finished.work_used;
-                    record_tactic_work_sample(&finished.event, finished.work_used, false);
+                    record_tactic_work_sample(&finished, false);
                 }
             });
         }
@@ -1362,7 +1810,7 @@ pub fn emit(mut event: VerificationEvent) {
                     .rposition(|candidate| &candidate.event == tactic)
                 {
                     let failed = active.remove(index);
-                    record_tactic_work_sample(&failed.event, failed.work_used, true);
+                    record_tactic_work_sample(&failed, true);
                 }
             });
         }
@@ -1472,6 +1920,7 @@ fn render_legacy(event: &VerificationEvent) -> String {
         VerificationEvent::DeadlineExceeded(active) => {
             format!("click timing: deadline exceeded in {active:?}")
         }
+        VerificationEvent::LoopCloserProof => "click timing: loop closer proof".to_string(),
         VerificationEvent::Diagnostic(message) => format!("click timing: {message}"),
     }
 }
@@ -1479,6 +1928,42 @@ fn render_legacy(event: &VerificationEvent) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A memo entry built by an earlier function costs the next function
+    /// what computing it there would: its first use charges it and its
+    /// dependencies once, and later uses in the same function are free.
+    #[test]
+    fn memo_entries_charge_each_function_as_if_computed_there() {
+        let (charges, work) = measure_deterministic_work(|| {
+            let (_, leaf) = MemoCharge::compute([], || record_deterministic_work(3));
+            let ((), parent) = MemoCharge::compute([leaf.clone()], || {
+                record_deterministic_work(5);
+            });
+            // An entry that computes another inside it does not count that
+            // work as its own.
+            let ((), outer) = MemoCharge::compute([], || {
+                record_deterministic_work(2);
+                MemoCharge::compute([], || record_deterministic_work(7));
+            });
+            let built = measure_deterministic_work(|| {
+                MemoCharge::hit(&parent);
+                MemoCharge::hit(&leaf);
+                MemoCharge::hit(&outer);
+            })
+            .1;
+            advance_memo_generation();
+            let next = measure_deterministic_work(|| {
+                MemoCharge::hit(&parent);
+                MemoCharge::hit(&leaf);
+                MemoCharge::hit(&parent);
+                MemoCharge::hit(&outer);
+            })
+            .1;
+            (built, next)
+        });
+        assert_eq!(charges, (0, 3 + 5 + 2 + 7));
+        assert_eq!(work, 3 + 5 + 2 + 7 + charges.1);
+    }
 
     #[test]
     fn nested_collectors_are_independent() {
@@ -1496,7 +1981,7 @@ mod tests {
     fn tactic(class: &str, index: usize) -> TacticEvent {
         TacticEvent {
             source_tactic_path: None,
-            claim: "deadline.contract".to_string(),
+            claim: "9:1".to_string(),
             tactic_index: index,
             tactic_name: format!("{class}_work"),
             class: class.to_string(),
@@ -1619,6 +2104,7 @@ mod tests {
                 vec![TacticWorkSample {
                     tactic: tactic.clone(),
                     work: 11,
+                    inclusive_work: 11,
                     failed: true,
                 }]
             );
@@ -1631,6 +2117,26 @@ mod tests {
                 }
             )));
         }
+    }
+
+    #[test]
+    fn tactic_work_samples_include_nested_work_on_each_tactic() {
+        let solve = tactic("smart", 0);
+        let check = tactic("simple", 1);
+        let (_, samples) = collect_tactic_work(|| {
+            record_deterministic_work(100);
+            emit(VerificationEvent::TacticStarted(solve.clone()));
+            record_deterministic_work(2);
+            emit(VerificationEvent::TacticStarted(check.clone()));
+            record_deterministic_work(5);
+            emit(VerificationEvent::TacticFailed(check));
+            record_deterministic_work(3);
+            emit(VerificationEvent::TacticFailed(solve));
+            record_deterministic_work(100);
+        });
+        assert_eq!(samples.len(), 2);
+        assert_eq!((samples[0].work, samples[0].inclusive_work), (5, 5));
+        assert_eq!((samples[1].work, samples[1].inclusive_work), (5, 10));
     }
 
     #[test]
@@ -1947,6 +2453,25 @@ mod tests {
     }
 
     #[test]
+    fn uncharged_scopes_suppress_checkpoint_work_and_restore_accounting() {
+        with_run_work_limit(3, || {
+            let ((), work) = measure_deterministic_work(|| {
+                record_deterministic_work(1);
+                without_charging(|| {
+                    record_deterministic_work(100);
+                    assert!(!deadline_exceeded_with_work(100));
+                    without_charging(|| assert!(!deadline_exceeded()));
+                });
+                assert_eq!(run_work_used(), Some(1));
+                assert!(!deadline_exceeded());
+            });
+            assert_eq!(work, 2);
+            assert!(deadline_exceeded_with_work(2));
+            without_charging(|| assert!(deadline_exceeded()));
+        });
+    }
+
+    #[test]
     fn deterministic_work_measurements_include_nested_and_driver_checkpoints() {
         let (((), inner), outer) = measure_deterministic_work(|| {
             assert!(!deadline_exceeded());
@@ -1986,50 +2511,6 @@ mod tests {
     }
 }
 
-/// Why opaque-contract certification could not reuse a checked artifact from
-/// claim finishing. It then produces no paths and the reason; certification
-/// never executes a body itself.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
-pub enum ArtifactReuseRejection {
-    /// No supplied artifact for this function had matching execution
-    /// metadata, or none was supplied.
-    NoMatchingArtifact,
-    /// An artifact at the contract entry state assumed a predicate identity
-    /// the reconstructed contract context cannot derive.
-    UnauthorizedPredicatePremise,
-    /// An artifact at the contract entry state assumed a resource containment
-    /// or separation fact the contract context cannot derive.
-    UnauthorizedResourcePremise,
-    /// An artifact at the contract entry state assumed some other fact the
-    /// contract context cannot derive.
-    UnauthorizedPremise,
-    /// Every metadata-matching artifact started at a different entry state.
-    EntryStateDelta,
-}
-
-/// The process-wide count of artifact reuse rejections by reason since the last take.
-pub type ArtifactReuseRejectionCensus = std::collections::BTreeMap<ArtifactReuseRejection, usize>;
-
-static ARTIFACT_REUSE_REJECTION_CENSUS: std::sync::Mutex<ArtifactReuseRejectionCensus> =
-    std::sync::Mutex::new(std::collections::BTreeMap::new());
-
-fn artifact_reuse_rejection_census() -> std::sync::MutexGuard<'static, ArtifactReuseRejectionCensus>
-{
-    ARTIFACT_REUSE_REJECTION_CENSUS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-pub fn record_artifact_reuse_rejection(cause: ArtifactReuseRejection) {
-    *artifact_reuse_rejection_census().entry(cause).or_default() += 1;
-}
-
-/// Takes and clears the census. Verification of one corpus runs serially in
-/// the fixture harnesses, so the census is theirs alone there.
-pub fn take_artifact_reuse_rejection_census() -> ArtifactReuseRejectionCensus {
-    std::mem::take(&mut *artifact_reuse_rejection_census())
-}
-
 /// Where checking derived a prerequisite that no fact states exactly, by a
 /// search whose result the proof does not retain. Simple tactics, `step()`
 /// and the `loop {}` walk included, never search; this census is the
@@ -2052,20 +2533,6 @@ static HIDDEN_PREREQUISITE_CENSUS: std::sync::Mutex<HiddenPrerequisiteCensus> =
 #[cfg(test)]
 thread_local! {
     static HIDDEN_PREREQUISITES_ON_THREAD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-pub(crate) fn record_hidden_prerequisite(route: HiddenPrerequisiteRoute, rule: &'static str) {
-    // A tactic search is not a statement's: it counts in the corpus census,
-    // not in a step's planning count.
-    #[cfg(test)]
-    if !matches!(route, HiddenPrerequisiteRoute::TacticSearch) {
-        HIDDEN_PREREQUISITES_ON_THREAD.with(|count| count.set(count.get() + 1));
-    }
-    *HIDDEN_PREREQUISITE_CENSUS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .entry((route, rule))
-        .or_default() += 1;
 }
 
 /// Hidden prerequisite derivations recorded on this thread so far. A caller
@@ -2124,11 +2591,11 @@ pub fn hidden_prerequisite_census_mismatch(
     Some(report.join("\n"))
 }
 
-/// How many derivation edges were dropped for pointing at a snapshot that is
+/// How many derivation edges were dropped for pointing at a state that is
 /// not younger than their result, by edge kind and by whether the result was
 /// its own base.
 ///
-/// A self edge (`"Store (self)"`) is the documented no-op: the snapshot did
+/// A self edge (`"Store (self)"`) is the documented no-op: the state did
 /// not change, so there is nothing to record. A *backwards* edge is not:
 /// the step ended on an older node, which keeps that node's history and
 /// leaves everything in between recorded nowhere. Counting the two apart is
@@ -2140,7 +2607,7 @@ static BACKWARDS_MEMORY_DERIVATION_CENSUS: std::sync::Mutex<BackwardsMemoryDeriv
 
 pub(crate) fn record_backwards_memory_derivation(kind: &'static str, onto_itself: bool) {
     // Only the genuinely backwards ones are counted. A self edge is the
-    // snapshot saying it did not change, which every store of an already
+    // state saying it did not change, which every store of an already
     // stored value produces and which loses no history.
     if onto_itself {
         return;
@@ -2161,92 +2628,6 @@ pub fn take_backwards_memory_derivation_census() -> BackwardsMemoryDerivationCen
     )
 }
 
-/// The ratchet: `None` when the census equals the pinned baseline exactly,
-/// otherwise a message listing every reason whose count rose (a new rejection,
-/// which must not land) or fell (lower the pin so it cannot rise back).
-pub fn artifact_reuse_rejection_census_mismatch(
-    census: &ArtifactReuseRejectionCensus,
-    expected_rejections: &[(ArtifactReuseRejection, usize)],
-) -> Option<String> {
-    fn diff<K: Copy + Ord + std::fmt::Debug>(
-        label: &str,
-        actual: &std::collections::BTreeMap<K, usize>,
-        expected: &[(K, usize)],
-        report: &mut Vec<String>,
-    ) {
-        let expected = expected
-            .iter()
-            .copied()
-            .collect::<std::collections::BTreeMap<_, _>>();
-        let keys = actual
-            .keys()
-            .chain(expected.keys())
-            .copied()
-            .collect::<std::collections::BTreeSet<_>>();
-        for key in keys {
-            let was = expected.get(&key).copied().unwrap_or(0);
-            let now = actual.get(&key).copied().unwrap_or(0);
-            if now > was {
-                report.push(format!(
-                    "{label} {key:?} rose from {was} to {now}: a checked execution artifact that used to be reused is now rejected"
-                ));
-            } else if now < was {
-                report.push(format!(
-                    "{label} {key:?} fell from {was} to {now}: lower its pin to {now}"
-                ));
-            }
-        }
-        if actual.iter().map(|(k, v)| (*k, *v)).collect::<Vec<_>>()
-            != expected.iter().map(|(k, v)| (*k, *v)).collect::<Vec<_>>()
-        {
-            report.push(format!("{label} census now: {actual:?}"));
-        }
-    }
-    let mut report = Vec::new();
-    diff(
-        "artifact reuse rejection",
-        census,
-        expected_rejections,
-        &mut report,
-    );
-    (!report.is_empty()).then(|| report.join("\n"))
-}
-
-#[cfg(test)]
-mod artifact_reuse_rejection_census_tests {
-    use super::*;
-
-    #[test]
-    fn ratchet_reports_rises_and_falls() {
-        let census: ArtifactReuseRejectionCensus = [(ArtifactReuseRejection::EntryStateDelta, 1)]
-            .into_iter()
-            .collect();
-        assert_eq!(
-            artifact_reuse_rejection_census_mismatch(
-                &census,
-                &[(ArtifactReuseRejection::EntryStateDelta, 1)]
-            ),
-            None
-        );
-        let rise =
-            artifact_reuse_rejection_census_mismatch(&census, &[]).expect("a rise is reported");
-        assert!(
-            rise.contains("artifact reuse rejection EntryStateDelta rose from 0 to 1"),
-            "{rise}"
-        );
-        assert!(
-            rise.contains("a checked execution artifact that used to be reused is now rejected"),
-            "{rise}"
-        );
-        let fall = artifact_reuse_rejection_census_mismatch(
-            &census,
-            &[(ArtifactReuseRejection::EntryStateDelta, 3)],
-        )
-        .expect("a fall is reported");
-        assert!(fall.contains("EntryStateDelta fell from 3 to 1"), "{fall}");
-    }
-}
-
 #[cfg(test)]
 mod hidden_prerequisite_census_tests {
     use super::*;
@@ -2263,5 +2644,104 @@ mod hidden_prerequisite_census_tests {
         let rose = hidden_prerequisite_census_mismatch(&census, &[(key, 2)], true)
             .expect("a shard above the whole-corpus pin is a rise");
         assert!(rose.contains("rose from 2 to 3"), "{rose}");
+    }
+}
+
+#[cfg(test)]
+mod checking_budget_tests {
+    use super::*;
+    fn search() -> TacticEvent {
+        TacticEvent {
+            source_tactic_path: None,
+            claim: "budget_probe".into(),
+            tactic_index: 0,
+            tactic_name: "solve".into(),
+            class: "smart".into(),
+            statement_index: 3,
+            source_index: 4,
+        }
+    }
+    fn limits() -> TacticWorkLimits {
+        TacticWorkLimits {
+            simple: 10,
+            smart: 100,
+            control: 100,
+        }
+    }
+    #[test]
+    fn one_expensive_check_inside_search_reports_engine_defect() {
+        with_tactic_work_limits(limits(), || {
+            let (_, events) = collect(|| {
+                let tactic = search();
+                emit(VerificationEvent::TacticStarted(tactic.clone()));
+                let (_, measured) = measure_deterministic_work(|| {
+                    let _outer = CheckingWorkScope::new("outer", 2);
+                    let _inner = CheckingWorkScope::new("selected lookup", 1);
+                    record_deterministic_work(11);
+                });
+                assert_eq!(measured, 11);
+                let message = deadline_context();
+                assert!(message.contains("selected lookup"), "{message}");
+                assert!(message.contains("engine performance defect"), "{message}");
+                assert!(
+                    message.contains("solve") && message.contains("source tactic 4"),
+                    "{message}"
+                );
+                emit(VerificationEvent::TacticFinished {
+                    tactic,
+                    elapsed: Duration::ZERO,
+                    work: 0,
+                });
+            });
+            assert!(
+                events.iter().any(|event| matches!(
+                    event,
+                    VerificationEvent::TacticFinished { work: 11, .. }
+                ))
+            );
+        });
+    }
+    #[test]
+    fn many_cheap_checks_exhaust_search_instead() {
+        with_tactic_work_limits(limits(), || {
+            let tactic = search();
+            emit(VerificationEvent::TacticStarted(tactic.clone()));
+            for _ in 0..21 {
+                let _scope = CheckingWorkScope::new("cheap check", 1);
+                record_deterministic_work(5);
+            }
+            let message = deadline_context();
+            assert!(message.contains("smart search is heuristic"), "{message}");
+            assert!(!message.contains("engine performance defect"), "{message}");
+            emit(VerificationEvent::TacticFailed(tactic));
+        });
+    }
+    #[test]
+    fn whole_run_stop_takes_precedence_over_search_exhaustion() {
+        with_tactic_work_limits(limits(), || {
+            with_run_work_limit(100, || {
+                let tactic = search();
+                emit(VerificationEvent::TacticStarted(tactic.clone()));
+                record_deterministic_work(101);
+                let (kind, context) = exceeded_verification_stop().unwrap();
+                assert_eq!(kind, VerificationStop::RunWork);
+                assert!(
+                    context.contains("whole-run work budget") && context.contains("solve"),
+                    "{context}"
+                );
+                emit(VerificationEvent::TacticFailed(tactic));
+            });
+        });
+    }
+
+    #[test]
+    fn checking_allowance_scales_with_selected_input_outside_tactics() {
+        with_tactic_work_limits(limits(), || {
+            let _scope = CheckingWorkScope::new("selected input", 4);
+            record_deterministic_work(35);
+            assert!(PENDING_LIMIT.with(|pending| pending.borrow().is_none()));
+            record_deterministic_work(6);
+            assert!(deadline_context().contains("outside a written tactic"));
+        });
     }
 }

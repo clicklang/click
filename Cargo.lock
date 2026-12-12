@@ -319,14 +319,17 @@ version = "0.1.0"
 dependencies = [
  "charon",
  "flate2",
+ "hashbrown 0.17.1",
  "imbl",
  "libc",
  "mimalloc",
  "num-bigint",
  "num-traits",
+ "proc-macro2",
  "serde",
  "serde_json",
  "sha2",
+ "syn 2.0.119",
  "tar",
  "tempfile",
 ]

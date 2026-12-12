@@ -1,40 +1,97 @@
 use super::*;
+use crate::kernel::{ExecutionValue, KernelTerm, MachineOperandView};
+
+enum SelectedLoadCell {
+    Stored(ExecutionValue),
+    Unwritten,
+}
+
+pub(in crate::kernel) enum ResolvedMemoryLoad {
+    Retained(KernelTerm),
+    Native(OldMachineTerm),
+}
+
+impl ResolvedMemoryLoad {
+    pub(super) fn operand(&self) -> MachineOperandView<'_> {
+        match self {
+            Self::Retained(root) => MachineOperandView::Shared(root),
+            Self::Native(word) => MachineOperandView::Old(word),
+        }
+    }
+
+    pub(in crate::kernel) fn into_compatibility_word(self) -> Option<OldMachineTerm> {
+        match self {
+            Self::Retained(root) => root.written_machine_atom(),
+            Self::Native(word) => Some(word),
+        }
+    }
+}
 
 impl PureFactContext {
     /// Decides whether two conditions are two forms of one fact that
-    /// differ only in the memory snapshots their load atoms carry.
+    /// differ only in the memory states their load atoms carry.
     ///
     /// Sound because it is exact everywhere except at load atoms, and a pair
     /// of load atoms is accepted only when `memory_loads_proven_equal`
     /// proves the two loads denote the same value under these assumptions —
-    /// which for differing snapshots means proving the snapshots agree at the
+    /// which for differing states means proving the states agree at the
     /// loaded pointer. Structurally different conditions never match.
-    pub fn conditions_equal_modulo_proven_snapshots(
+    pub fn conditions_equal_modulo_proven_states(
         &self,
-        left: &ConditionTerm,
-        right: &ConditionTerm,
+        left: &StoredConditionTerm,
+        right: &StoredConditionTerm,
     ) -> bool {
-        if let (ConditionTerm::PointerValueEqual(a, b), ConditionTerm::PointerValueEqual(c, d)) =
-            (left, right)
-        {
-            let same_value = |a: &CPointerValue, b: &CPointerValue| {
-                a.c_type() == b.c_type()
-                    && self.pointer_designations_match(a, b)
+        if let (Some([a, b]), Some([c, d])) = (
+            left.operand_view().written_pointer_values(),
+            right.operand_view().written_pointer_values(),
+        ) {
+            let same_value =
+                |a: &Pointer, b: &Pointer| {
+                    self.pointer_provenance_match(a, b)
                     && (crate::kernel::reasoning::pointers_proven_equal_for_memory_resolution(
-                        a.pointer(), b.pointer(), self,
-                    ) || crate::kernel::memory_provenance::complete_pointer_reads_equal_across_frame(
-                        a.pointer(), b.pointer(), self,
+                        a.address(), b.address(), self,
+                    ) || crate::kernel::memory_history::complete_pointer_reads_equal_across_frame(
+                        a.address(), b.address(), self,
                     ))
-            };
-            return same_value(a, c) && same_value(b, d);
+                };
+            return same_value(&a, &c) && same_value(&b, &d);
         }
         conditions_equal_with_load_atoms(left, right, &|left, right| {
-            left == right || self.memory_loads_proven_equal(left, right)
+            left.same_predicate_operand(right)
+                || self.memory_load_operands_proven_equal(left, right)
         })
     }
 
-    /// Like [`Self::conditions_equal_modulo_proven_snapshots`], additionally
-    /// accepting two loads of one pointer whose snapshots the recorded memory
+    pub(in crate::kernel) fn offsets_equal_modulo_proven_states(
+        &self,
+        a: &AddressOffset,
+        b: &AddressOffset,
+    ) -> bool {
+        offsets_equal_with_load_atoms(a, b, &|a, b| {
+            a.same_predicate_operand(b) || self.memory_load_operands_proven_equal(a, b)
+        })
+    }
+
+    pub(in crate::kernel) fn stored_conditions_equal_modulo_proven_states(
+        &self,
+        left: &StoredConditionTerm,
+        right: &StoredConditionTerm,
+    ) -> bool {
+        if let (Some(left), Some(right)) = (
+            left.is_pointer_equality().then_some(left),
+            right.is_pointer_equality().then_some(right),
+        ) {
+            return self.conditions_equal_modulo_proven_states(left, right);
+        }
+        boolean_operands_equal_with_load_atoms(
+            left.producer_view(),
+            right.producer_view(),
+            &|a, b| a.same_predicate_operand(b) || self.memory_load_operands_proven_equal(a, b),
+        )
+    }
+
+    /// Like [`Self::conditions_equal_modulo_proven_states`], additionally
+    /// accepting two loads of one pointer whose states the recorded memory
     /// DAG proves agree at that pointer under these assumptions, crossing
     /// call-havoc and store edges by the separation and ownership facts in
     /// this context. This is the checked replacement for load names that
@@ -42,69 +99,99 @@ impl PureFactContext {
     /// it is reserved for target-selected candidates, not broad matching.
     pub(crate) fn conditions_equal_modulo_origin_unchanged(
         &self,
-        left: &ConditionTerm,
-        right: &ConditionTerm,
+        left: &StoredConditionTerm,
+        right: &StoredConditionTerm,
     ) -> bool {
-        if let (ConditionTerm::PointerValueEqual(a, b), ConditionTerm::PointerValueEqual(c, d)) =
-            (left, right)
-        {
-            let same_value = |a: &CPointerValue, b: &CPointerValue| {
-                a.c_type() == b.c_type()
-                    && self.pointer_designations_match(a, b)
+        let (Some(left), Some(right)) = (
+            left.is_pointer_equality().then_some(left),
+            right.is_pointer_equality().then_some(right),
+        ) else {
+            return boolean_operands_equal_with_load_atoms(
+                left.producer_view(),
+                right.producer_view(),
+                &|left, right| self.load_atoms_equal_modulo_origin_unchanged(left, right),
+            );
+        };
+        if let (Some([a, b]), Some([c, d])) = (
+            left.operand_view().written_pointer_values(),
+            right.operand_view().written_pointer_values(),
+        ) {
+            let same_value =
+                |a: &Pointer, b: &Pointer| {
+                    self.pointer_provenance_match(a, b)
                     && (crate::kernel::reasoning::pointers_proven_equal_for_memory_resolution(
-                        a.pointer(), b.pointer(), self,
-                    ) || crate::kernel::memory_provenance::complete_pointer_reads_equal_across_frame(
-                        a.pointer(), b.pointer(), self,
+                        a.address(), b.address(), self,
+                    ) || crate::kernel::memory_history::complete_pointer_reads_equal_across_frame(
+                        a.address(), b.address(), self,
                     ))
-            };
-            return same_value(a, c) && same_value(b, d);
+                };
+            return same_value(&a, &c) && same_value(&b, &d);
         }
         conditions_equal_with_load_atoms(left, right, &|left, right| {
-            // The recorded-DAG check runs first: the broad fact-matching
-            // check below records generation-scoped negative answers for the
-            // same query, which would otherwise shadow this stronger one.
-            left == right
-                || match (left, right) {
-                    (
-                        Bitvector32Term::MemoryLoad(_, left_pointer, left_kind),
-                        Bitvector32Term::MemoryLoad(_, right_pointer, right_kind),
-                    ) => {
-                        left_pointer == right_pointer
-                            && left_kind == right_kind
-                            && crate::kernel::explicit_atomic_equality_from_memory_derivations(
-                                left, right, self,
-                            )
-                    }
-                    _ => false,
-                }
-                || self.memory_loads_proven_equal(left, right)
+            self.load_atoms_equal_modulo_origin_unchanged(left, right)
         })
     }
 
-    pub(crate) fn proves_condition_exact_or_snapshot(
+    pub(in crate::kernel) fn operands_equal_modulo_origin_unchanged(
         &self,
-        condition: &ConditionTerm,
+        format: MachineIntegerType,
+        left: MachineOperandView<'_>,
+        right: MachineOperandView<'_>,
+    ) -> bool {
+        operands_equal_with_load_atoms(format, left, right, &|left, right| {
+            self.load_atoms_equal_modulo_origin_unchanged(left, right)
+        })
+    }
+
+    fn load_atoms_equal_modulo_origin_unchanged(
+        &self,
+        left: MachineOperandView<'_>,
+        right: MachineOperandView<'_>,
+    ) -> bool {
+        // An explicitly held equality supplies authority for either reading.
+        let word_read = |operand| {
+            crate::kernel::eval::written_read_operand(operand)
+                .is_some_and(|read| read.borrowed_identity().1.is_word32())
+        };
+        if word_read(left) && word_read(right) && self.int32_values_known_equal_views(left, right) {
+            return true;
+        }
+        if left.same_predicate_operand(right) {
+            return true;
+        }
+        // Check recorded edges before the broader search can apply its cache.
+        if let (Some((_, left_pointer, left_kind)), Some((_, right_pointer, right_kind))) =
+            (left.written_read_parts(), right.written_read_parts())
+            && left_pointer == right_pointer
+            && left_kind == right_kind
+            && crate::kernel::memory_history::explicit_atomic_equality_from_memory_derivations_views(
+                left, right, self,
+            )
+        {
+            return true;
+        }
+        self.memory_load_operands_proven_equal(left, right)
+    }
+
+    pub(crate) fn proves_condition_exact(
+        &self,
+        condition: &StoredConditionTerm,
         value: bool,
     ) -> bool {
-        self.condition_facts.iter().any(|(fact, fact_value)| {
-            *fact_value == value
-                && (fact == condition
-                    || conditions_equal_ignoring_memories(fact, condition)
-                        && self.conditions_equal_modulo_proven_snapshots(fact, condition))
-        })
+        self.condition_facts.stored_value(condition) == Some(value)
     }
 
     /// Whether a fact proves `condition`, an equality of values of an
-    /// abstract type, up to the snapshots its loads read: a field the fact
-    /// read at one snapshot holds the same value at another that agrees at
+    /// abstract type, up to the states its loads read: a field the fact
+    /// read at one state holds the same value at another that agrees at
     /// its address. Only the facts mentioning a variable of a load's
     /// address are candidates, since a matching fact loads the same one.
-    pub(in crate::kernel) fn proves_algebraic_condition_modulo_snapshots(
+    pub(in crate::kernel) fn proves_algebraic_condition_modulo_states(
         &self,
-        condition: &ConditionTerm,
+        condition: &StoredConditionTerm,
         value: bool,
     ) -> bool {
-        let ConditionTerm::AlgebraicEqual(left, right) = condition else {
+        let Some([left, right]) = condition.producer_view().written_algebraic_equality() else {
             return false;
         };
         let mut variables = BTreeSet::new();
@@ -123,215 +210,210 @@ impl PureFactContext {
             .is_some_and(|mut facts| {
                 facts.any(|(fact, fact_value)| {
                     fact_value == value
-                        && conditions_equal_ignoring_memories(fact, condition)
-                        && self.conditions_equal_modulo_proven_snapshots(fact, condition)
+                        && boolean_operands_equal_with_load_atoms(
+                            fact.producer_view(),
+                            condition.producer_view(),
+                            &load_atoms_equal_ignoring_memories,
+                        )
+                        && boolean_operands_equal_with_load_atoms(
+                            fact.producer_view(),
+                            condition.producer_view(),
+                            &|a, b| {
+                                a.same_predicate_operand(b)
+                                    || self.memory_load_operands_proven_equal(a, b)
+                            },
+                        )
                 })
             })
     }
 
     pub(in crate::kernel) fn memory_loads_proven_equal(
         &self,
-        left: &Bitvector32Term,
-        right: &Bitvector32Term,
+        left: &OldMachineTerm,
+        right: &OldMachineTerm,
     ) -> bool {
-        let checked_load_equality = |left: &Bitvector32Term, right: &Bitvector32Term| {
-            let atomic = || {
-                let (Some(left), Some(right)) = (
-                    crate::kernel::eval::viewed_as_memory_load(left),
-                    crate::kernel::eval::viewed_as_memory_load(right),
-                ) else {
-                    return false;
+        self.memory_load_operands_proven_equal(left.into(), right.into())
+    }
+
+    pub(in crate::kernel) fn memory_load_operands_proven_equal(
+        &self,
+        left: MachineOperandView<'_>,
+        right: MachineOperandView<'_>,
+    ) -> bool {
+        let checked_load_equality =
+            |left: MachineOperandView<'_>, right: MachineOperandView<'_>| {
+                let atomic = || {
+                    let (Some(left), Some(right)) = (
+                        crate::kernel::eval::written_read_operand(left),
+                        crate::kernel::eval::written_read_operand(right),
+                    ) else {
+                        return false;
+                    };
+                    crate::kernel::memory_history::checked_recorded_atomic_load_equality(
+                        left, right,
+                    )
                 };
-                crate::kernel::memory_provenance::checked_recorded_atomic_load_equality(
-                    &left, &right, self,
-                )
+                crate::kernel::memory_history::checked_origin_load_equality_views(left, right, self)
+                    || atomic()
             };
-            crate::kernel::memory_provenance::checked_origin_load_equality(left, right, self)
-                || atomic()
-        };
         if checked_load_equality(left, right) {
             return true;
         }
-        // This resolver also handles 8-bit, 16-bit, and 64-bit loads. Only a
-        // four-byte integer read may use the int32 graph for its value.
-        let is_four_byte_load = |load: &Bitvector32Term| match load {
-            Bitvector32Term::Variable(variable) => {
-                crate::kernel::registered_load_kind_for_variable(variable) == Some(LoadKind::Bits32)
-            }
-            Bitvector32Term::MemoryLoad(_, _, kind) => *kind == LoadKind::Bits32,
-            _ => false,
-        };
-        let graph_proves_resolved_int32 =
-            |load: &Bitvector32Term, resolved: &Bitvector32Term, other: &Bitvector32Term| {
-                is_four_byte_load(load) && self.int32_values_known_equal(resolved, other)
+        // Four-byte integer reads may use the int32 graph. Other read kinds
+        // require checked load evidence or an exact resolved value.
+        let is_four_byte_load = |load: MachineOperandView<'_>| {
+            let kind = match load.variable() {
+                Some(variable) => crate::kernel::registered_load_kind_for_variable(variable),
+                None => load.read_kind(),
             };
-        if let Some(resolved_left) = self.resolve_memory_load_term(left) {
-            if resolved_left == *right || graph_proves_resolved_int32(left, &resolved_left, right) {
+            kind.is_some_and(LoadKind::is_word32)
+        };
+        let resolved_matches = |load: MachineOperandView<'_>,
+                                resolved: &ResolvedMemoryLoad,
+                                other: MachineOperandView<'_>| {
+            let operand = resolved.operand();
+            operand.same_predicate_operand(other)
+                || (is_four_byte_load(load) && self.int32_values_known_equal_views(operand, other))
+        };
+        if let Some(resolved_left) = self.resolve_memory_load_operand(left) {
+            if resolved_matches(left, &resolved_left, right) {
                 return true;
             }
-            // Two checked resolutions may reveal equal stored values even
-            // when neither value equals the other load's opaque name.
+            // Two checked resolutions can expose an equality between their
+            // values without equating either value to the other named read.
             if is_four_byte_load(left)
                 && is_four_byte_load(right)
-                && let Some(resolved_right) = self.resolve_memory_load_term(right)
-                && self.int32_values_known_equal(&resolved_left, &resolved_right)
+                && let Some(resolved_right) = self.resolve_memory_load_operand(right)
+                && self.int32_values_known_equal_views(
+                    resolved_left.operand(),
+                    resolved_right.operand(),
+                )
             {
                 return true;
             }
-            return checked_load_equality(&resolved_left, right);
+            return matches!(resolved_left, ResolvedMemoryLoad::Native(word) if checked_load_equality(MachineOperandView::Old(&word), right));
         }
-        if let Some(resolved_right) = self.resolve_memory_load_term(right) {
-            return *left == resolved_right
-                || graph_proves_resolved_int32(right, &resolved_right, left)
-                || checked_load_equality(left, &resolved_right);
+        if let Some(resolved_right) = self.resolve_memory_load_operand(right) {
+            return resolved_matches(right, &resolved_right, left)
+                || matches!(resolved_right, ResolvedMemoryLoad::Native(word) if checked_load_equality(left, MachineOperandView::Old(&word)));
         }
         false
     }
 
-    pub(in crate::kernel) fn memory_snapshots_directly_proven_equal_for_memory_resolution(
-        &self,
-        left: &CMemory,
-        right: &CMemory,
-        pointer: &Pointer,
-    ) -> bool {
-        self.prop_facts.iter().any(|proposition| match proposition {
-            Proposition::CMemoryMutatesOnly {
-                before,
-                after,
-                writes,
-            } => {
-                let matches = memories_match_for_pointer_load(before, left, pointer)
-                    && memories_match_for_pointer_load(after, right, pointer)
-                    || memories_match_for_pointer_load(before, right, pointer)
-                        && memories_match_for_pointer_load(after, left, pointer);
-                matches
-                    && writes.iter().all(|(write, bytes)| {
-                        crate::kernel::memory_provenance::write_access_is_disjoint_from_load(
-                            write,
-                            *bytes,
-                            pointer,
-                            crate::kernel::eval::load_access_width_at_address_or_widest(pointer),
-                            self,
-                        )
-                    })
-            }
-            Proposition::CMemoryEffectSummary {
-                before,
-                after,
-                mutable_ranges,
-            } => {
-                // Endpoint matching filters candidate effect facts inside a
-                // prop-facts scan, so it must stay bounded: the general
-                // composition-backed alias search per differing cell per
-                // candidate dominated a simple step's budget on bounded-pool
-                // (370k of 500k units).
-                let endpoint_matches = |expected: &CMemory, actual: &CMemory| {
-                    memory_matches_effect_summary_endpoint(expected, actual, pointer)
-                        || memories_match_for_pointer_load_bounded_alias(
-                            expected, actual, pointer, self,
-                        )
-                };
-                let matches = endpoint_matches(before, left) && endpoint_matches(after, right)
-                    || endpoint_matches(before, right) && endpoint_matches(after, left);
-                matches
-                    && (self.ranges_directly_disjoint_from_pointer(mutable_ranges, pointer)
-                        || crate::kernel::primitives::CallKeptRanges::recorded_on(after)
-                            .is_some_and(|kept| {
-                                kept.holds_access(
-                                    pointer,
-                                    crate::kernel::eval::load_access_width_at_address_or_widest(
-                                        pointer,
-                                    ),
-                                    self,
-                                )
-                            }))
-            }
-            Proposition::CHeapAllocationFreed {
-                before,
-                after,
-                allocation_base,
-                bytes,
-            } => {
-                // Bounded for the same reason as the effect-summary arm.
-                let endpoint_matches = |expected: &CMemory, actual: &CMemory| {
-                    memory_matches_effect_summary_endpoint(expected, actual, pointer)
-                        || memories_match_for_pointer_load_bounded_alias(
-                            expected, actual, pointer, self,
-                        )
-                };
-                let matches = endpoint_matches(before, left) && endpoint_matches(after, right)
-                    || endpoint_matches(before, right) && endpoint_matches(after, left);
-                matches
-                    && crate::kernel::api::heap_allocation_proven_separate_from_pointer(
-                        allocation_base,
-                        bytes,
-                        pointer,
-                        self,
-                    )
-            }
-            _ => false,
-        })
-    }
-
+    #[cfg(test)]
     pub(in crate::kernel) fn resolve_memory_load_term(
         &self,
-        term: &Bitvector32Term,
-    ) -> Option<Bitvector32Term> {
+        term: &OldMachineTerm,
+    ) -> Option<OldMachineTerm> {
+        self.resolve_memory_load_operand(term.into())?
+            .into_compatibility_word()
+    }
+
+    pub(in crate::kernel) fn resolve_memory_load_operand(
+        &self,
+        operand: MachineOperandView<'_>,
+    ) -> Option<ResolvedMemoryLoad> {
         // A load variable resolves as the load it represents: the cell it reads
         // may be decided by this context's facts (a bound index proven
         // distinct from every stored cell) even though the variable was
         // created without them. The result is canonical so a resolution
-        // to an earlier snapshot's load compares by canonical form.
-        let viewed = crate::kernel::eval::viewed_as_memory_load(term)?;
-        let Bitvector32Term::MemoryLoad(memory, pointer, kind) = &viewed else {
-            return None;
+        // to an earlier state's load compares by canonical form.
+        let named = operand
+            .variable()
+            .and_then(crate::kernel::eval::registered_load_read_for_variable);
+        let (point, pointer, kind) = match &named {
+            Some(read) => read.written_read_parts(),
+            None => operand.written_read_parts()?,
         };
-        let value = match self
-            .resolve_memory_load_value(memory, pointer, *kind)?
-            .numeric_value()
-            .clone()
-        {
-            CValue::PointerInteger(_) => unreachable!("numeric projection"),
-            CValue::Int8(value) => value,
-            CValue::Bool(value)
-            | CValue::Int16(value)
-            | CValue::Int32(value)
-            | CValue::UInt8(value)
-            | CValue::UInt16(value)
-            | CValue::UInt32(value)
-            | CValue::Int64(value)
-            | CValue::UInt64(value)
-            | CValue::Int128(value)
-            | CValue::UInt128(value) => value,
-            CValue::Void
-            | CValue::Pointer(_)
-            | CValue::Parameter(_)
-            | CValue::Float32(_)
-            | CValue::Float64(_) => {
+        let selected = self.select_memory_load_cell(point, pointer, kind)?;
+        let value = match selected {
+            SelectedLoadCell::Stored(stored) => {
+                if let Some(root) = kind.read_retained_integer_cell(&stored) {
+                    return (!MachineOperandView::Shared(&root).same_predicate_operand(operand))
+                        .then_some(ResolvedMemoryLoad::Retained(root));
+                }
+                kind.read_cell(&stored.into_native())?
+            }
+            SelectedLoadCell::Unwritten => Self::symbolic_memory_load_value(point, pointer, kind)?,
+        };
+        let value = match value.numeric_value().clone() {
+            ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
+            // A read decoded at an algebraic type resolves to the same
+            // decoding at the state's own point.
+            ProgramValue::Parameter(value) => match value.node {
+                AlgebraicTermNode::MemoryLoad { point, pointer } => {
+                    crate::kernel::KernelMemoryRead::at(point, &pointer).written_scalar(kind)
+                }
+                _ => return None,
+            },
+            ProgramValue::Bool(value) => value.old_form().clone(),
+            value @ (ProgramValue::Int32(_)
+            | ProgramValue::UInt32(_)
+            | ProgramValue::Int8(_)
+            | ProgramValue::UInt8(_)
+            | ProgramValue::Int16(_)
+            | ProgramValue::UInt16(_)
+            | ProgramValue::Int64(_)
+            | ProgramValue::UInt64(_)
+            | ProgramValue::Int128(_)
+            | ProgramValue::UInt128(_)) => value
+                .written_integer_operand()?
+                .1
+                .written_predicate_operand()
+                .into_owned(),
+            ProgramValue::Void
+            | ProgramValue::Pointer(_)
+            | ProgramValue::Float32(_)
+            | ProgramValue::Float64(_) => {
                 return None;
             }
         };
-        let value = if viewed == *term {
-            value
+        let value = if let Some(read) = named {
+            let canonical = crate::kernel::eval::canonical_term(&value);
+            if MachineOperandView::Old(&canonical)
+                .held_read_identity()
+                .as_ref()
+                .map(|(load, kind)| (load, *kind))
+                == Some(read.borrowed_identity())
+            {
+                return None;
+            }
+            canonical
         } else {
-            crate::kernel::eval::canonical_term(&value)
+            value
         };
-        (&value != term && value != viewed).then_some(value)
+        (!MachineOperandView::Old(&value).same_predicate_operand(operand))
+            .then_some(ResolvedMemoryLoad::Native(value))
     }
 
     /// The value a `kind` read at `pointer` returns in `memory`: the cell
     /// proven at that address when it is exactly that read
     /// ([`LoadKind::reads_value`]), or else the read itself as a load term of
     /// the same kind, when no cell may alias it.
+    #[cfg(test)]
     pub(in crate::kernel) fn resolve_memory_load_value(
         &self,
-        memory: &CMemory,
-        pointer: &Pointer,
+        point: &crate::kernel::ProgramPoint,
+        pointer: &Address,
         kind: LoadKind,
-    ) -> Option<CValue> {
+    ) -> Option<ProgramValue> {
+        match self.select_memory_load_cell(point, pointer, kind)? {
+            SelectedLoadCell::Stored(value) => kind.read_cell(&value.into_native()),
+            SelectedLoadCell::Unwritten => Self::symbolic_memory_load_value(point, pointer, kind),
+        }
+    }
+
+    fn select_memory_load_cell(
+        &self,
+        point: &crate::kernel::ProgramPoint,
+        pointer: &Address,
+        kind: LoadKind,
+    ) -> Option<SelectedLoadCell> {
+        let seen_memory = point.seen_memory();
+        let memory = seen_memory.memory();
         let byte_width = kind.byte_width();
-        if let Some(value) = memory.known_value(pointer) {
-            return kind.read_cell(&value);
+        if let Some(value) = memory.known_retained_value(pointer) {
+            return Some(SelectedLoadCell::Stored(value));
         }
 
         // The first cell, in pointer order, proven at `pointer` answers; short
@@ -339,31 +421,32 @@ impl PureFactContext {
         // load unresolved. Runs use compact slot selection even for symbolic
         // indexes: an unresolved alias is not a reason to enumerate the array.
         let mut unresolved_alias = false;
-        let mut first_equal: Option<(Pointer, CValue)> = None;
+        let mut first_equal = None;
         let normalized = std::cell::OnceCell::new();
-        let consider = |cell_pointer: &Pointer,
-                        value: &CValue,
-                        first_equal: &mut Option<(Pointer, CValue)>| {
-            if pointers_proven_distinct_for_memory_resolution(cell_pointer, pointer, self) {
-                return false;
-            }
-            if pointers_proven_equal_for_memory_resolution(cell_pointer, pointer, self) {
-                if first_equal
-                    .as_ref()
-                    .is_none_or(|(earlier, _)| cell_pointer < earlier)
-                {
-                    *first_equal = Some((cell_pointer.clone(), value.clone()));
+        let consider =
+            |cell_pointer: &Address,
+             value: &ExecutionValue,
+             first_equal: &mut Option<(Address, ExecutionValue)>| {
+                if pointers_proven_distinct_for_memory_resolution(cell_pointer, pointer, self) {
+                    return false;
                 }
-                return true;
-            }
-            true
-        };
+                if pointers_proven_equal_for_memory_resolution(cell_pointer, pointer, self) {
+                    if first_equal
+                        .as_ref()
+                        .is_none_or(|(earlier, _)| cell_pointer < earlier)
+                    {
+                        *first_equal = Some((cell_pointer.clone(), value.clone()));
+                    }
+                    return true;
+                }
+                true
+            };
         // A cell or run outside the load's alias candidates is in a block
         // proven distinct from it, which `consider` and
         // `run_slots_resolving_load` answer as elsewhere, so only the
         // candidates are asked. Each candidate asked, cell or run, is one
         // unit, independent of the run's logical element count.
-        let candidates = crate::kernel::primitives::AliasCandidates::of_block(&pointer.block);
+        let candidates = crate::kernel::primitives::AliasCandidates::of_block(&pointer.base);
         for run in memory.cells.candidate_runs(&candidates) {
             crate::instrumentation::record_deterministic_work(1);
             match crate::kernel::reasoning::memory_resolution::run_slots_resolving_load(
@@ -408,7 +491,7 @@ impl PureFactContext {
                             .as_ref()
                             .is_none_or(|(earlier, _)| cell_pointer < *earlier)
                         {
-                            first_equal = Some((cell_pointer, run.value(index)));
+                            first_equal = Some((cell_pointer, run.value(index).into()));
                         }
                     }
                 }
@@ -457,13 +540,13 @@ impl PureFactContext {
                             .as_ref()
                             .is_none_or(|(earlier, _)| cell_pointer < *earlier)
                         {
-                            first_equal = Some((cell_pointer, run.value(index)));
+                            first_equal = Some((cell_pointer, run.value(index).into()));
                         }
                     } else if !run.holes().covers_range(0, run.count()) {
                         // Keeping a possibly aliasing run unresolved is
                         // conservative. Only a whole-range separation proof
                         // permits falling through to an unrecorded load.
-                        unresolved_alias |= crate::kernel::memory_provenance::typed_ranges_disjoint_from_pointer_evidence(
+                        unresolved_alias |= crate::kernel::memory_history::typed_ranges_disjoint_from_pointer_evidence(
                             &[run.range()], pointer, byte_width, self,
                         ).is_none();
                     }
@@ -472,14 +555,14 @@ impl PureFactContext {
         }
         for (cell_pointer, value) in candidates.entries(memory.cells.concrete()) {
             crate::instrumentation::record_deterministic_work(1);
-            let met = consider(cell_pointer, value, &mut first_equal);
+            let met = consider(cell_pointer, value.value(), &mut first_equal);
             unresolved_alias |= met
                 && !first_equal
                     .as_ref()
                     .is_some_and(|(equal, _)| equal == cell_pointer);
         }
         if let Some((_, value)) = first_equal {
-            return kind.read_cell(&value);
+            return Some(SelectedLoadCell::Stored(value));
         }
 
         if unresolved_alias {
@@ -489,20 +572,202 @@ impl PureFactContext {
         if !memory.is_loadable_concretely(pointer, byte_width) {
             return None;
         }
+        Some(SelectedLoadCell::Unwritten)
+    }
+
+    fn symbolic_memory_load_value(
+        point: &crate::kernel::ProgramPoint,
+        pointer: &Address,
+        kind: LoadKind,
+    ) -> Option<ProgramValue> {
         match kind {
-            LoadKind::Int8 => Some(memory.symbolic_int8_load(pointer)),
-            LoadKind::UInt8 => Some(memory.symbolic_uint8_load(pointer)),
-            LoadKind::Int16 => Some(memory.symbolic_int16_load(pointer)),
-            LoadKind::UInt16 => Some(memory.symbolic_uint16_load(pointer)),
-            LoadKind::Bits32 => Some(memory.symbolic_int32_load(pointer)),
-            LoadKind::Bits64 => Some(memory.symbolic_int64_load(pointer)),
+            LoadKind::Int8 => Some(point.symbolic_int8_load(pointer)),
+            LoadKind::UInt8 => Some(point.symbolic_uint8_load(pointer)),
+            LoadKind::Int16 => Some(point.symbolic_int16_load(pointer)),
+            LoadKind::UInt16 => Some(point.symbolic_uint16_load(pointer)),
+            LoadKind::Int32 => Some(point.symbolic_int32_load(pointer)),
+            LoadKind::UInt32 => Some(point.symbolic_uint32_load(pointer)),
+            LoadKind::Bits64 => Some(point.symbolic_int64_load(pointer)),
+            // A slice's count is read only with its slice
+            // (`Pointer::slice_read`), never as a scalar of its own.
+            LoadKind::SliceCount => None,
+            // A value of algebraic type is its own decoding of the cell.
+            LoadKind::Algebraic(parameter) => {
+                Some(point.symbolic_algebraic_load(pointer, parameter))
+            }
             LoadKind::Int128 => {
-                memory.symbolic_wide_integer_load(pointer, MachineIntegerType::Int128)
+                point.symbolic_wide_integer_load(pointer, MachineIntegerType::Int128)
             }
             LoadKind::UInt128 => {
-                memory.symbolic_wide_integer_load(pointer, MachineIntegerType::UInt128)
+                point.symbolic_wide_integer_load(pointer, MachineIntegerType::UInt128)
             }
             LoadKind::Float32 | LoadKind::Float64 => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selected_alias_keeps_resolved_word_in_the_retained_arena() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::new("resolved-typed-alias".into(), AddressOffset::constant(0));
+        let alias = cell.with_offset(AddressOffset::scaled_int32_node(
+            OldMachineTerm::var(Variable(3_108_200)),
+            4,
+        ));
+        let value = KernelTerm::machine_word(MachineIntegerType::UInt32, u32::MAX.into());
+        let memory = SymbolicMemory::new()
+            .with_block("resolved-typed-alias", 8)
+            .store_retained(cell.clone(), value.into());
+        let point = ProgramPoint::starting_at(&memory).for_exact_read();
+        let read = OldMachineTerm::read_named(point.clone(), alias.clone(), LoadKind::Int32);
+        let empty = PureFactContext::new();
+        assert!(empty.resolve_memory_load_operand((&read).into()).is_none());
+        let facts =
+            empty.assume_condition_field(StoredConditionTerm::address_equal(&alias, &cell), true);
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
+        let shared = KernelTerm::scalar_read_descriptor(
+            MachineIntegerType::Int32,
+            &point,
+            &alias,
+            LoadKind::Int32,
+        )
+        .unwrap();
+        for operand in [
+            MachineOperandView::Old(&read),
+            MachineOperandView::Shared(&shared),
+        ] {
+            let Some(ResolvedMemoryLoad::Retained(resolved)) =
+                facts.resolve_memory_load_operand(operand)
+            else {
+                panic!("the exact alias should select a retained integer");
+            };
+            assert_eq!(
+                MachineOperandView::Shared(&resolved).written_literal_bits(),
+                Some((MachineIntegerType::Int32, u32::MAX.into()))
+            );
+        }
+        assert!(!shared.has_cached_machine_leaf());
+        assert!(facts.memory_loads_proven_equal(&read, &OldMachineTerm::constant(u32::MAX)));
+        let held = WrittenMachineRead::from_word(read.clone())
+            .expect("selected read")
+            .integer_operand()
+            .expect("integer read");
+        assert!(facts.memory_load_operands_proven_equal(
+            MachineOperandView::Shared(&held),
+            MachineOperandView::Old(&OldMachineTerm::constant(u32::MAX)),
+        ));
+        assert!(!held.has_cached_machine_leaf());
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
+        assert!(
+            facts
+                .resolve_memory_load_operand(MachineOperandView::Old(&OldMachineTerm::read_named(
+                    point,
+                    alias,
+                    LoadKind::UInt16,
+                )))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn resolved_terminal_narrow_reads_check_width_and_sign() {
+        use MachineIntegerType::{Int8, Int16, UInt8, UInt16};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::new("retained-narrow-read".into(), AddressOffset::constant(0));
+        let facts = PureFactContext::new();
+        for (source, target, kind, refused_kind, bits) in [
+            (Int8, UInt8, LoadKind::UInt8, LoadKind::UInt16, 255),
+            (UInt8, Int8, LoadKind::Int8, LoadKind::Int16, 255),
+            (Int16, UInt16, LoadKind::UInt16, LoadKind::UInt8, 65535),
+            (UInt16, Int16, LoadKind::Int16, LoadKind::Int8, 65535),
+        ] {
+            let stored = KernelTerm::machine_word(source, bits);
+            let memory = SymbolicMemory::new()
+                .with_block("retained-narrow-read", 8)
+                .store_retained(cell.clone(), stored.into());
+            let point = ProgramPoint::starting_at(&memory).for_exact_read();
+            let read = KernelTerm::scalar_read_descriptor(target, &point, &cell, kind).unwrap();
+            let exports = crate::kernel::KernelTermExport::machine_export_count();
+            let Some(ResolvedMemoryLoad::Retained(result)) =
+                facts.resolve_memory_load_operand(MachineOperandView::Shared(&read))
+            else {
+                panic!("the paired signedness must decode the same cell");
+            };
+            assert_eq!(
+                MachineOperandView::Shared(&result).written_literal_bits(),
+                Some((target, bits))
+            );
+            assert_eq!(
+                crate::kernel::KernelTermExport::machine_export_count(),
+                exports
+            );
+            assert!(!read.has_cached_machine_leaf());
+            let refused_format = refused_kind.written_integer_format().unwrap();
+            let wrong_width =
+                KernelTerm::scalar_read_descriptor(refused_format, &point, &cell, refused_kind)
+                    .unwrap();
+            assert!(
+                facts
+                    .resolve_memory_load_operand(MachineOperandView::Shared(&wrong_width))
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn held_word_read_equality_accepts_named_raw_and_mixed_atoms() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = ProgramPoint::starting_at(
+            &SymbolicMemory::new()
+                .with_block("held-read-left", 4)
+                .with_block("held-read-right", 4),
+        )
+        .for_exact_read();
+        let read = |block: &str| {
+            let pointer = Address::new(block.into(), AddressOffset::constant(0));
+            let raw = OldMachineTerm::read_named(point.clone(), pointer, LoadKind::Int32);
+            let (variable, _) = crate::kernel::eval::load_variable_for_term(&raw).unwrap();
+            (OldMachineTerm::var(variable), raw)
+        };
+        let (left_name, left_raw) = read("held-read-left");
+        let (right_name, right_raw) = read("held-read-right");
+        let empty = PureFactContext::new();
+        let held = empty.clone().assume_condition_field(
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [&left_name, &right_name],
+            ),
+            true,
+        );
+        // Distinct uninitialized cells have no store or frame evidence linking
+        // them. Every representation must consume the explicitly held equality.
+        for (label, left, right) in [
+            ("named", &left_name, &right_name),
+            ("raw", &left_raw, &right_raw),
+            ("named/raw", &left_name, &right_raw),
+            ("raw/named", &left_raw, &right_name),
+        ] {
+            assert!(
+                !empty.load_atoms_equal_modulo_origin_unchanged(left.into(), right.into()),
+                "unjustified equality for {label}",
+            );
+            assert!(
+                held.int32_values_known_equal(left, right),
+                "held graph authority missing for {label}",
+            );
+            assert!(
+                held.load_atoms_equal_modulo_origin_unchanged(left.into(), right.into()),
+                "held graph authority not consumed for {label}",
+            );
         }
     }
 }

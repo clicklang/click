@@ -1,51 +1,99 @@
 use super::*;
+use crate::kernel::{CompareRelation, MachineIntegerType};
 
 impl Theorem {
     pub(in crate::kernel) fn new(proposition: Proposition) -> Self {
         Self {
             proposition: std::sync::Arc::new(proposition),
+            deferred_premises: None,
+        }
+    }
+
+    /// Issue an execution theorem with its ambient context as shared
+    /// evidence. The caller has established the path under that exact context.
+    pub(in crate::kernel) fn with_ambient_premises(
+        proposition: Proposition,
+        assumptions: &PureFactContext,
+    ) -> Self {
+        Self {
+            proposition: std::sync::Arc::new(proposition),
+            deferred_premises: Some(std::sync::Arc::new(DeferredTheoremPremises {
+                propositions: assumptions.prop_facts.clone(),
+                conditions: assumptions.condition_facts.clone(),
+                standalone: OnceLock::new(),
+            })),
         }
     }
 
     pub fn proposition(&self) -> &Proposition {
-        self.proposition.as_ref()
+        match &self.deferred_premises {
+            None => &self.proposition,
+            Some(retained) => retained.standalone.get_or_init(|| {
+                crate::kernel::reasoning::path_facts::wrap_ambient_proof_facts(
+                    self.proposition.as_ref().clone(),
+                    &retained.propositions,
+                    &retained.conditions,
+                )
+            }),
+        }
+    }
+
+    /// Inspect the execution judgment, with its proof premises discharged by
+    /// the caller's existing evidence checks. This returns syntax only.
+    pub(crate) fn execution_conclusion(&self) -> &Proposition {
+        let mut conclusion = self.proposition.as_ref();
+        while let Proposition::Implies(_, body) = conclusion {
+            conclusion = body;
+        }
+        conclusion
+    }
+}
+
+impl std::fmt::Debug for Theorem {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Theorem")
+            .field("proposition", &self.proposition())
+            .finish()
+    }
+}
+
+impl PartialEq for Theorem {
+    fn eq(&self, other: &Self) -> bool {
+        // Both pieces are immutable and created together. Cloning a theorem
+        // retains its proof, including the exact ambient premises.
+        std::sync::Arc::ptr_eq(&self.proposition, &other.proposition)
+            || self.proposition() == other.proposition()
+    }
+}
+
+impl Eq for Theorem {}
+
+impl std::hash::Hash for Theorem {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.proposition().hash(state);
+    }
+}
+
+impl Ord for Theorem {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        if std::sync::Arc::ptr_eq(&self.proposition, &other.proposition) {
+            return std::cmp::Ordering::Equal;
+        }
+        self.proposition().cmp(other.proposition())
+    }
+}
+
+impl PartialOrd for Theorem {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
     }
 }
 
 impl PropositionDerivation {
-    /// The name of this derivation's top rule, for censuses.
-    pub fn rule_name(&self) -> &'static str {
-        match &self.rule {
-            PropositionDerivationRule::ContextFree => "ContextFree",
-            PropositionDerivationRule::ContextualAtomic { .. } => "ContextualAtomic",
-            PropositionDerivationRule::Explosion { .. } => "Explosion",
-            PropositionDerivationRule::And { .. } => "And",
-            PropositionDerivationRule::AlgebraicConstructorCongruence { .. } => {
-                "AlgebraicConstructorCongruence"
-            }
-            PropositionDerivationRule::AlgebraicConstructorInjectivity { .. } => {
-                "AlgebraicConstructorInjectivity"
-            }
-            PropositionDerivationRule::OrLeft(_) => "OrLeft",
-            PropositionDerivationRule::OrRight(_) => "OrRight",
-            PropositionDerivationRule::DoubleNegation(_) => "DoubleNegation",
-            PropositionDerivationRule::Implies { .. } => "Implies",
-            PropositionDerivationRule::ImpliesFalseAntecedent(_) => "ImpliesFalseAntecedent",
-            PropositionDerivationRule::ForAllBody(_) => "ForAllBody",
-            PropositionDerivationRule::ExistsFromFact { .. } => "ExistsFromFact",
-            PropositionDerivationRule::ExistsFromWitness { .. } => "ExistsFromWitness",
-            PropositionDerivationRule::ForAllLoadableRange { .. } => "ForAllLoadableRange",
-            PropositionDerivationRule::ExistsLoadableRange { .. } => "ExistsLoadableRange",
-            PropositionDerivationRule::FiniteForAll { .. } => "FiniteForAll",
-            PropositionDerivationRule::SingletonSubstitution { .. } => "SingletonSubstitution",
-            PropositionDerivationRule::DisjunctionCases { .. } => "DisjunctionCases",
-            PropositionDerivationRule::RefutedDisjunction { .. } => "RefutedDisjunction",
-        }
-    }
-
     /// Whether this equality retained exact constants and singleton bounds.
     /// Surface transcription uses only the retained context premises to emit
-    /// an independently checked signed arithmetic certificate.
+    /// an ordinary explicit arithmetic proof.
     pub fn is_int32_pinned_constant_equality(&self) -> bool {
         matches!(
             &self.rule,
@@ -82,7 +130,7 @@ impl PropositionDerivation {
     /// Return the exact ordered edges selected by an atomic signed-order
     /// decision. `None` means this derivation used another rule; an empty
     /// path is never recorded.
-    pub fn signed_order_path(&self) -> Option<&[SignedOrderDerivationStep]> {
+    pub fn signed_order_path(&self) -> Option<&[OrderDerivationStep]> {
         match &self.rule {
             PropositionDerivationRule::ContextualAtomic {
                 evidence: AtomicPropositionDerivationEvidence::SignedOrderPath(path),
@@ -92,14 +140,14 @@ impl PropositionDerivation {
         }
     }
 
-    /// Return the kind (`true` for `uint64`, `false` for `int64`) and the
-    /// exact ordered edges selected by an atomic 64-bit order decision.
-    pub fn wide_order_path(&self) -> Option<(bool, &[SignedOrderDerivationStep])> {
+    /// Return the format and the exact ordered edges selected by an atomic
+    /// 64-bit or `uint32` order decision.
+    pub fn wide_order_path(&self) -> Option<(MachineIntegerType, &[OrderDerivationStep])> {
         match &self.rule {
             PropositionDerivationRule::ContextualAtomic {
-                evidence: AtomicPropositionDerivationEvidence::WideOrderPath { unsigned, path },
+                evidence: AtomicPropositionDerivationEvidence::WideOrderPath { format, path },
                 ..
-            } => Some((*unsigned, path)),
+            } => Some((*format, path)),
             _ => None,
         }
     }
@@ -117,7 +165,7 @@ impl PropositionDerivation {
     }
 
     /// Return the exact equality paths used to establish that two registered
-    /// load variables address one cell in one memory epoch.
+    /// load variables address one cell in one memory version.
     pub fn load_address_congruence_paths(&self) -> Option<Vec<&[BitvectorEqualityDerivationStep]>> {
         let PropositionDerivationRule::ContextualAtomic {
             evidence: AtomicPropositionDerivationEvidence::LoadAddressCongruence(evidence),
@@ -133,14 +181,14 @@ impl PropositionDerivation {
     /// prover: the quantified fact, concrete argument, and guard premises.
     pub fn forall_int32_instantiation(
         &self,
-    ) -> Option<(&Proposition, &Bitvector32Term, &[Proposition])> {
+    ) -> Option<(&Proposition, &OldMachineTerm, &[Proposition])> {
         match &self.rule {
             PropositionDerivationRule::ContextualAtomic {
                 evidence: AtomicPropositionDerivationEvidence::ForallInt32Instantiation(evidence),
                 ..
             } => Some((
                 &evidence.quantified,
-                &evidence.argument,
+                evidence.argument.old_form(),
                 &evidence.guard_premises,
             )),
             _ => None,
@@ -210,7 +258,7 @@ impl PropositionDerivation {
 
     /// Return the exact `value < INT32_MAX` premise selected when the atomic
     /// prover established that `value + 1` is defined.
-    pub fn int32_increment_below_max_is_defined_step(&self) -> Option<&SignedOrderDerivationStep> {
+    pub fn int32_increment_below_max_is_defined_premise(&self) -> Option<&Proposition> {
         match &self.rule {
             PropositionDerivationRule::ContextualAtomic {
                 evidence: AtomicPropositionDerivationEvidence::Int32IncrementBelowMaxIsDefined(step),
@@ -221,7 +269,7 @@ impl PropositionDerivation {
     }
 
     /// Return the exact maximum bound selected for `defined(1 + value)`.
-    pub fn int32_one_plus_below_max_is_defined_step(&self) -> Option<&SignedOrderDerivationStep> {
+    pub fn int32_one_plus_below_max_is_defined_premise(&self) -> Option<&Proposition> {
         match &self.rule {
             PropositionDerivationRule::ContextualAtomic {
                 evidence: AtomicPropositionDerivationEvidence::Int32OnePlusBelowMaxIsDefined(step),
@@ -245,15 +293,15 @@ impl PropositionDerivation {
     /// Return the exact nonnegative-amount and remaining-headroom premises
     /// selected when the atomic prover established symbolic addition
     /// definedness through the named int32 theorem.
-    pub fn int32_nonnegative_add_within_max_steps(
+    pub fn int32_nonnegative_add_within_max_premises(
         &self,
-    ) -> Option<(&SignedOrderDerivationStep, &SignedOrderDerivationStep)> {
+    ) -> Option<(&Proposition, &Proposition)> {
         match &self.rule {
             PropositionDerivationRule::ContextualAtomic {
                 evidence:
                     AtomicPropositionDerivationEvidence::Int32NonnegativeAddWithinMaxIsDefined(evidence),
                 ..
-            } => Some((&evidence.amount_nonnegative, &evidence.within_headroom)),
+            } => Some((&evidence[0], &evidence[1])),
             _ => None,
         }
     }
@@ -261,9 +309,9 @@ impl PropositionDerivation {
     /// Return the exact nonnegative-amount and amount-within-value premises
     /// selected when the atomic prover established symbolic subtraction
     /// definedness through the named int32 theorem.
-    pub fn int32_nonnegative_subtract_within_value_steps(
+    pub fn int32_nonnegative_subtract_within_value_premises(
         &self,
-    ) -> Option<(&SignedOrderDerivationStep, &SignedOrderDerivationStep)> {
+    ) -> Option<(&Proposition, &Proposition)> {
         match &self.rule {
             PropositionDerivationRule::ContextualAtomic {
                 evidence:
@@ -271,7 +319,7 @@ impl PropositionDerivation {
                         evidence,
                     ),
                 ..
-            } => Some((&evidence.amount_nonnegative, &evidence.within_value)),
+            } => Some((&evidence[0], &evidence[1])),
             _ => None,
         }
     }
@@ -630,10 +678,14 @@ impl PropositionDerivation {
             | PropositionDerivationRule::OrRight(proof)
             | PropositionDerivationRule::DoubleNegation(proof)
             | PropositionDerivationRule::ImpliesFalseAntecedent(proof)
-            | PropositionDerivationRule::ForAllBody(proof) => {
+            | PropositionDerivationRule::ForAllBody { proof, .. } => {
                 proof.collect_context_premises(premises);
             }
-            PropositionDerivationRule::ExistsFromFact { source, body } => {
+            PropositionDerivationRule::ExistsFromFact {
+                source,
+                witness,
+                body,
+            } => {
                 premises.insert(source.as_ref().clone());
                 let mut body_premises = BTreeSet::new();
                 body.collect_context_premises(&mut body_premises);
@@ -643,16 +695,12 @@ impl PropositionDerivation {
                     body: source_body,
                     ..
                 } = source.as_ref()
-                    && let Some(renamed) =
-                        crate::kernel::api::substitute_quantified_body_capture_free(
-                            source_body,
-                            *source_var,
-                            match &self.conclusion {
-                                Proposition::Exists { var, .. } => *var,
-                                _ => *source_var,
-                            },
-                            sort,
-                        )
+                    && let Some(renamed) = crate::kernel::quantifiers::rename_quantified_variable(
+                        source_body,
+                        **source_var,
+                        *witness,
+                        sort,
+                    )
                 {
                     let mut conjuncts = BTreeSet::new();
                     collect_local_assumptions(&renamed, &mut conjuncts);
@@ -666,9 +714,6 @@ impl PropositionDerivation {
                 body.collect_context_premises(premises);
             }
             PropositionDerivationRule::ForAllLoadableRange { source } => {
-                premises.insert(source.as_ref().clone());
-            }
-            PropositionDerivationRule::ExistsLoadableRange { source, .. } => {
                 premises.insert(source.as_ref().clone());
             }
             PropositionDerivationRule::Implies { antecedent, body } => {
@@ -720,7 +765,7 @@ impl PropositionDerivation {
 impl AtomicPropositionDerivationEvidence {
     /// Exact sources already retained by these equality producers. Other
     /// evidence families keep their selected context until they expose a
-    /// complete dependency list too; partial provenance is never sufficient.
+    /// complete dependency list too; partial dependencies are never sufficient.
     pub(in crate::kernel) fn equality_premises(&self) -> Option<BTreeSet<Proposition>> {
         let mut premises = BTreeSet::new();
         match self {
@@ -798,8 +843,8 @@ impl PointerOffsetCongruenceEvidence {
 
     pub(in crate::kernel) fn checks(
         &self,
-        left: &PointerOffsetTerm,
-        right: &PointerOffsetTerm,
+        left: &AddressOffset,
+        right: &AddressOffset,
         assumptions: &PureFactContext,
     ) -> bool {
         match self {
@@ -828,59 +873,61 @@ impl PointerOffsetCongruenceEvidence {
                 second,
                 swapped,
             } => {
-                let (
-                    PointerOffsetTerm::Add(left_a, left_b),
-                    PointerOffsetTerm::Add(right_a, right_b),
-                ) = (left, right)
+                let (OffsetView::Add(left_a, left_b), OffsetView::Add(right_a, right_b)) =
+                    (left.view(), right.view())
                 else {
                     return false;
                 };
                 let (right_first, right_second) = if *swapped {
-                    (right_b.as_ref(), right_a.as_ref())
+                    (right_b, right_a)
                 } else {
-                    (right_a.as_ref(), right_b.as_ref())
+                    (right_a, right_b)
                 };
                 first.checks(left_a, right_first, assumptions)
                     && second.checks(left_b, right_second, assumptions)
             }
             Self::Int32Scaled { byte_width, path } => {
                 let (
-                    PointerOffsetTerm::Int32Scaled {
-                        value: left,
+                    OffsetView::Int32Scaled {
+                        index: left,
                         byte_width: left_width,
                     },
-                    PointerOffsetTerm::Int32Scaled {
-                        value: right,
+                    OffsetView::Int32Scaled {
+                        index: right,
                         byte_width: right_width,
                     },
-                ) = (left, right)
+                ) = (left.view(), right.view())
                 else {
                     return false;
                 };
-                left_width == byte_width
-                    && right_width == byte_width
-                    && assumptions.checks_exact_bitvector_equality_path(path, left, right)
+                left_width == *byte_width
+                    && right_width == *byte_width
+                    && assumptions.checks_exact_bitvector_equality_path_views(
+                        path,
+                        left.operand_view(),
+                        right.operand_view(),
+                    )
             }
             Self::Int32ScaledDerived {
                 byte_width,
                 equality,
             } => {
                 let (
-                    PointerOffsetTerm::Int32Scaled {
-                        value: left,
+                    OffsetView::Int32Scaled {
+                        index: left,
                         byte_width: left_width,
                     },
-                    PointerOffsetTerm::Int32Scaled {
-                        value: right,
+                    OffsetView::Int32Scaled {
+                        index: right,
                         byte_width: right_width,
                     },
-                ) = (left, right)
+                ) = (left.view(), right.view())
                 else {
                     return false;
                 };
-                left_width == byte_width
-                    && right_width == byte_width
-                    && equality.checks(left, right, assumptions)
+                left_width == *byte_width
+                    && right_width == *byte_width
+                    && equality.checks_views(left.operand_view(), right.operand_view(), assumptions)
             }
             Self::Int64Scaled {
                 byte_width,
@@ -888,25 +935,29 @@ impl PointerOffsetCongruenceEvidence {
                 path,
             } => {
                 let (
-                    PointerOffsetTerm::Int64Scaled {
-                        value: left,
+                    OffsetView::Int64Scaled {
+                        index: left,
                         byte_width: left_width,
                         unsigned: left_unsigned,
                     },
-                    PointerOffsetTerm::Int64Scaled {
-                        value: right,
+                    OffsetView::Int64Scaled {
+                        index: right,
                         byte_width: right_width,
                         unsigned: right_unsigned,
                     },
-                ) = (left, right)
+                ) = (left.view(), right.view())
                 else {
                     return false;
                 };
-                left_width == byte_width
-                    && right_width == byte_width
-                    && left_unsigned == unsigned
-                    && right_unsigned == unsigned
-                    && assumptions.checks_exact_bitvector_equality_path(path, left, right)
+                left_width == *byte_width
+                    && right_width == *byte_width
+                    && left_unsigned == *unsigned
+                    && right_unsigned == *unsigned
+                    && assumptions.checks_exact_bitvector_equality_path_views(
+                        path,
+                        left.operand_view(),
+                        right.operand_view(),
+                    )
             }
             Self::ElementIndex { byte_width, path } => {
                 if crate::kernel::reasoning::common_pointer_offset_element_width(left, right)
@@ -915,12 +966,16 @@ impl PointerOffsetCongruenceEvidence {
                     return false;
                 }
                 let (Some(left), Some(right)) = (
-                    crate::kernel::reasoning::element_index_from_offset(left, *byte_width),
-                    crate::kernel::reasoning::element_index_from_offset(right, *byte_width),
+                    crate::kernel::reasoning::shared_element_index_from_offset(left, *byte_width),
+                    crate::kernel::reasoning::shared_element_index_from_offset(right, *byte_width),
                 ) else {
                     return false;
                 };
-                assumptions.checks_exact_bitvector_equality_path(path, &left, &right)
+                assumptions.checks_exact_bitvector_equality_path_views(
+                    path,
+                    left.operand_view(),
+                    right.operand_view(),
+                )
             }
             Self::ElementIndexDerived {
                 byte_width,
@@ -932,41 +987,69 @@ impl PointerOffsetCongruenceEvidence {
                     return false;
                 }
                 let (Some(left), Some(right)) = (
-                    crate::kernel::reasoning::element_index_from_offset(left, *byte_width),
-                    crate::kernel::reasoning::element_index_from_offset(right, *byte_width),
+                    crate::kernel::reasoning::shared_element_index_from_offset(left, *byte_width),
+                    crate::kernel::reasoning::shared_element_index_from_offset(right, *byte_width),
                 ) else {
                     return false;
                 };
-                equality.checks(&left, &right, assumptions)
+                equality.checks_views(left.operand_view(), right.operand_view(), assumptions)
             }
         }
     }
 }
 
 impl SignedConstantEvidence {
-    pub(in crate::kernel) fn exact_equality_value(
-        term: &Bitvector32Term,
+    pub(in crate::kernel) fn exact_equality_value_view(
+        term: crate::kernel::MachineOperandView<'_>,
         source: &Proposition,
     ) -> Option<i64> {
-        let Proposition::ConditionIs(ConditionTerm::Bitvector32Equal(left, right), true) = source
-        else {
+        use crate::kernel::machine_integer::{Relation, comparison::comparison_field_view};
+        let Proposition::ConditionIs(condition, value) = source else {
             return None;
         };
-        if left.as_ref() == term {
-            signed_bitvector_constant(right)
-        } else if right.as_ref() == term {
-            signed_bitvector_constant(left)
-        } else {
-            None
+        let view = comparison_field_view(condition.producer_view(), *value)?;
+        if !matches!(
+            view.format,
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32
+        ) || view.relation != Relation::Equal
+        {
+            return None;
         }
+        use crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey;
+        let key = ScalarOperandKey::new(term);
+        let [left, right] = view
+            .operands
+            .each_ref()
+            .map(|operand| operand.operand_view());
+        let other = if ScalarOperandKey::new(left) == key {
+            right
+        } else if ScalarOperandKey::new(right) == key {
+            left
+        } else {
+            return None;
+        };
+        other.word32_constant().map(|bits| i64::from(bits as i32))
     }
 }
 
 impl DirectBitvectorEqualityEvidence {
     pub(in crate::kernel) fn checks(
         &self,
-        left: &Bitvector32Term,
-        right: &Bitvector32Term,
+        left: &OldMachineTerm,
+        right: &OldMachineTerm,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        self.checks_views(
+            crate::kernel::MachineOperandView::Old(left),
+            crate::kernel::MachineOperandView::Old(right),
+            assumptions,
+        )
+    }
+
+    pub(in crate::kernel) fn checks_views(
+        &self,
+        left: crate::kernel::MachineOperandView<'_>,
+        right: crate::kernel::MachineOperandView<'_>,
         assumptions: &PureFactContext,
     ) -> bool {
         match self {
@@ -975,24 +1058,28 @@ impl DirectBitvectorEqualityEvidence {
                 right: reduced_right,
                 equality,
             } => {
-                crate::kernel::reasoning::bitvector_equality_after_additive_cancellation(
-                    left, right,
-                ) == Some((reduced_left.clone(), reduced_right.clone()))
-                    && equality.checks(reduced_left, reduced_right, assumptions)
+                crate::kernel::reasoning::shared_bitvector_equality_cancellation(left, right)
+                    == Some((reduced_left.clone(), reduced_right.clone()))
+                    && equality.checks_views(
+                        reduced_left.operand_view(),
+                        reduced_right.operand_view(),
+                        assumptions,
+                    )
             }
             Self::EqualSignedConstants {
                 value,
                 left: left_evidence,
                 right: right_evidence,
             } => {
-                let checks =
-                    |term: &Bitvector32Term, evidence: &SignedConstantEvidence| match evidence {
+                let checks = |term: crate::kernel::MachineOperandView<'_>,
+                              evidence: &SignedConstantEvidence| {
+                    match evidence {
                         SignedConstantEvidence::Constant => {
-                            signed_bitvector_constant(term) == Some(*value)
+                            term.word32_constant().map(|n| i64::from(n as i32)) == Some(*value)
                         }
                         SignedConstantEvidence::ExactEquality(source) => {
                             assumptions.contains_assumed_exact(source)
-                                && SignedConstantEvidence::exact_equality_value(term, source)
+                                && SignedConstantEvidence::exact_equality_value_view(term, source)
                                     == Some(*value)
                         }
                         SignedConstantEvidence::SingletonBounds {
@@ -1002,41 +1089,30 @@ impl DirectBitvectorEqualityEvidence {
                         } => {
                             let bound =
                                 |evidence: &IndexedSignedOrderBoundEvidence, lower_bound: bool| {
-                                    let normalized = if evidence.forward {
-                                        (
-                                            evidence.endpoint.clone(),
-                                            evidence.other.clone(),
-                                            evidence.strict,
-                                        )
+                                    use crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey as Key;
+                                    let Proposition::ConditionIs(condition, truth) =
+                                        evidence.source.as_ref()
+                                    else {
+                                        return None;
+                                    };
+                                    let view = crate::kernel::assumptions::order_view_at_format(
+                                        condition.producer_view(),
+                                        *truth,
+                                        MachineIntegerType::Int32,
+                                    )?;
+                                    let strict = view.relation
+                                        == crate::kernel::machine_integer::Relation::Less;
+                                    let [left, right] = view
+                                        .operands
+                                        .each_ref()
+                                        .map(|operand| operand.operand_view());
+                                    let (endpoint, other) = if evidence.forward {
+                                        (left, right)
                                     } else {
-                                        (
-                                            evidence.other.clone(),
-                                            evidence.endpoint.clone(),
-                                            evidence.strict,
-                                        )
+                                        (right, left)
                                     };
-                                    let source_matches = match evidence.source.as_ref() {
-                                        Proposition::ConditionIs(condition, value) => {
-                                            crate::kernel::reasoning::condition_as_order_fact(
-                                                condition, *value,
-                                            ) == Some(normalized)
-                                                && assumptions
-                                                    .contains_assumed_exact(&evidence.source)
-                                        }
-                                        _ => false,
-                                    };
-                                    let recorded =
-                                        assumptions.signed_order_bound_entries(term).any(|entry| {
-                                            entry
-                                                == (
-                                                    evidence.endpoint.clone(),
-                                                    evidence.other.clone(),
-                                                    evidence.strict,
-                                                    evidence.forward,
-                                                )
-                                        });
-                                    if !source_matches
-                                        || !recorded
+                                    if !assumptions.contains_assumed_exact(&evidence.source)
+                                        || Key::new(endpoint) != Key::new(term)
                                         || lower_bound == evidence.forward
                                     {
                                         return None;
@@ -1045,39 +1121,49 @@ impl DirectBitvectorEqualityEvidence {
                                         if !assumptions.contains_assumed_exact(source) {
                                             return None;
                                         }
-                                        SignedConstantEvidence::exact_equality_value(
-                                            &evidence.other,
-                                            source,
+                                        SignedConstantEvidence::exact_equality_value_view(
+                                            other, source,
                                         )?
                                     } else {
-                                        signed_bitvector_constant(&evidence.other)?
+                                        other
+                                            .word32_constant()
+                                            .map(|bits| i64::from(bits as i32))?
                                     };
                                     if lower_bound {
-                                        if evidence.strict {
+                                        if strict {
                                             bound.checked_add(1)
                                         } else {
                                             Some(bound)
                                         }
-                                    } else if evidence.strict {
+                                    } else if strict {
                                         bound.checked_sub(1)
                                     } else {
                                         Some(bound)
                                     }
                                 };
-                            bitvector_variable(term) == Some(*variable)
+                            term.variable() == Some(variable)
                                 && bound(lower, true) == Some(*value)
                                 && bound(upper, false) == Some(*value)
                         }
-                    };
+                    }
+                };
                 checks(left, left_evidence) && checks(right, right_evidence)
             }
             Self::LeAndNotLt(evidence) => {
-                let less_equal = Proposition::ConditionIs(
-                    ConditionTerm::signed_less_equal(left.clone(), right.clone()),
+                let less_equal = Proposition::condition_is(
+                    crate::kernel::machine_integer::comparison::condition_for_operand_views(
+                        MachineIntegerType::Int32,
+                        CompareRelation::LessEqual,
+                        [left, right],
+                    ),
                     true,
                 );
-                let not_less_than = Proposition::ConditionIs(
-                    ConditionTerm::signed_less_than(left.clone(), right.clone()),
+                let not_less_than = Proposition::condition_is(
+                    crate::kernel::machine_integer::comparison::condition_for_operand_views(
+                        MachineIntegerType::Int32,
+                        CompareRelation::LessThan,
+                        [left, right],
+                    ),
                     false,
                 );
                 evidence.less_equal == less_equal
@@ -1086,12 +1172,20 @@ impl DirectBitvectorEqualityEvidence {
                     && assumptions.contains_assumed_exact(&evidence.not_less_than)
             }
             Self::GeAndNotGt(evidence) => {
-                let greater_equal = Proposition::ConditionIs(
-                    ConditionTerm::signed_greater_equal(left.clone(), right.clone()),
+                let greater_equal = Proposition::condition_is(
+                    crate::kernel::machine_integer::comparison::condition_for_operand_views(
+                        MachineIntegerType::Int32,
+                        CompareRelation::GreaterEqual,
+                        [left, right],
+                    ),
                     true,
                 );
-                let not_greater_than = Proposition::ConditionIs(
-                    ConditionTerm::signed_greater_than(left.clone(), right.clone()),
+                let not_greater_than = Proposition::condition_is(
+                    crate::kernel::machine_integer::comparison::condition_for_operand_views(
+                        MachineIntegerType::Int32,
+                        CompareRelation::GreaterThan,
+                        [left, right],
+                    ),
                     false,
                 );
                 evidence.greater_equal == greater_equal
@@ -1146,44 +1240,143 @@ impl LoadAddressCongruenceEvidence {
         proposition: &Proposition,
         assumptions: &PureFactContext,
     ) -> bool {
-        let Proposition::ConditionIs(ConditionTerm::Bitvector32Equal(left, right), true) =
-            proposition
-        else {
+        let Some([left, right]) = load_address_equality_operands(proposition) else {
             return false;
         };
-        let (Bitvector32Term::Variable(left), Bitvector32Term::Variable(right)) =
-            (left.as_ref(), right.as_ref())
-        else {
-            return false;
-        };
-        let (Some((left_memory, left_pointer)), Some((right_memory, right_pointer))) = (
-            crate::kernel::eval::registered_load_for_variable(left),
-            crate::kernel::eval::registered_load_for_variable(right),
+        let (Some(left), Some(right)) = (
+            load_address_read_coordinates(left),
+            load_address_read_coordinates(right),
         ) else {
             return false;
         };
-        // Congruent addresses in one snapshot name one value only when the two
-        // reads are one kind of read.
-        left_memory == right_memory
-            && crate::kernel::eval::registered_load_kind_for_variable(left).is_some()
-            && crate::kernel::eval::registered_load_kind_for_variable(left)
-                == crate::kernel::eval::registered_load_kind_for_variable(right)
+        let (left_point, left_pointer, left_kind) = left;
+        let (right_point, right_pointer, right_kind) = right;
+        left_point == right_point
+            && left_kind == right_kind
             && left_pointer == self.left_pointer
             && right_pointer == self.right_pointer
-            && left_pointer.block == right_pointer.block
+            && left_pointer.base == right_pointer.base
             && self
                 .offset
                 .checks(&left_pointer.offset, &right_pointer.offset, assumptions)
     }
 }
 
+pub(in crate::kernel) fn load_address_equality_operands(
+    proposition: &Proposition,
+) -> Option<[crate::kernel::MachineOperandView<'_>; 2]> {
+    let Proposition::ConditionIs(field, true) = proposition else {
+        return None;
+    };
+    let (MachineIntegerType::Int32 | MachineIntegerType::UInt32, CompareRelation::Equal, operands) =
+        field.producer_view().comparison()?
+    else {
+        return None;
+    };
+    Some(operands)
+}
+
+/// Read congruence uses only the selected point, written address and load
+/// kind. A registered variable still resolves through its existing read
+/// observation; an arbitrary symbolic word cannot supply these coordinates.
+pub(in crate::kernel) fn load_address_read_coordinates(
+    operand: crate::kernel::MachineOperandView<'_>,
+) -> Option<(ProgramPoint, Address, LoadKind)> {
+    if let Some((point, address, kind)) = crate::kernel::api::borrowed_named_atomic_read(operand) {
+        return Some((point.clone(), address.clone(), kind));
+    }
+    let word = operand.written_predicate_operand();
+    let observation = crate::kernel::eval::scalar_read_observation(
+        crate::kernel::MachineOperandView::Old(&word),
+    )?;
+    Some((observation.point, observation.pointer, observation.kind))
+}
+
+impl OrderDerivationStep {
+    /// The exact proposition supporting this oriented edge.
+    pub fn premise(&self) -> &Proposition {
+        &self.premise
+    }
+}
+
 impl SignedOrderDerivationStep {
-    pub fn lower(&self) -> &Bitvector32Term {
-        &self.lower
+    pub(in crate::kernel) fn from_views(
+        lower: MachineOperandView<'_>,
+        upper: MachineOperandView<'_>,
+        strict: bool,
+        premise: Proposition,
+    ) -> Self {
+        use super::super::assumptions::checked_scalar_facts::ScalarOperandKey as Key;
+        let retain = |operand| match operand {
+            MachineOperandView::Old(term) => Key::written(term),
+            MachineOperandView::Shared(_) => Key::for_format(MachineIntegerType::Int32, operand),
+        };
+        Self {
+            lower: retain(lower),
+            upper: retain(upper),
+            strict,
+            premise,
+        }
     }
 
-    pub fn upper(&self) -> &Bitvector32Term {
-        &self.upper
+    pub(in crate::kernel) fn lower_view(&self) -> MachineOperandView<'_> {
+        self.lower.operand_view()
+    }
+
+    pub(in crate::kernel) fn upper_view(&self) -> MachineOperandView<'_> {
+        self.upper.operand_view()
+    }
+
+    fn endpoint_matches(
+        endpoint: &super::super::assumptions::checked_scalar_facts::ScalarOperandKey,
+        value: MachineOperandView<'_>,
+    ) -> bool {
+        use super::super::assumptions::checked_scalar_facts::ScalarOperandKey as Key;
+        if let (Key::Written(left), MachineOperandView::Old(right)) = (endpoint, value) {
+            left.matches(right)
+        } else {
+            Key::for_format(MachineIntegerType::Int32, endpoint.operand_view())
+                == Key::for_format(MachineIntegerType::Int32, value)
+        }
+    }
+
+    pub(in crate::kernel) fn lower_matches_view(&self, value: MachineOperandView<'_>) -> bool {
+        Self::endpoint_matches(&self.lower, value)
+    }
+
+    pub(in crate::kernel) fn upper_matches_view(&self, value: MachineOperandView<'_>) -> bool {
+        Self::endpoint_matches(&self.upper, value)
+    }
+
+    pub(in crate::kernel) fn lower_is(&self, value: &OldMachineTerm) -> bool {
+        self.lower_matches_view(MachineOperandView::Old(value))
+    }
+
+    pub(in crate::kernel) fn upper_is(&self, value: &OldMachineTerm) -> bool {
+        self.upper_matches_view(MachineOperandView::Old(value))
+    }
+
+    /// Explicit compatibility output; checker consumers use `lower_view`.
+    pub fn lower(&self) -> &OldMachineTerm {
+        match &self.lower {
+            super::super::assumptions::checked_scalar_facts::ScalarOperandKey::Shared(term) => {
+                term.value()
+            }
+            super::super::assumptions::checked_scalar_facts::ScalarOperandKey::Written(term) => {
+                term.word()
+            }
+        }
+    }
+
+    pub fn upper(&self) -> &OldMachineTerm {
+        match &self.upper {
+            super::super::assumptions::checked_scalar_facts::ScalarOperandKey::Shared(term) => {
+                term.value()
+            }
+            super::super::assumptions::checked_scalar_facts::ScalarOperandKey::Written(term) => {
+                term.word()
+            }
+        }
     }
 
     pub fn is_strict(&self) -> bool {
@@ -1200,12 +1393,20 @@ impl SignedOrderDerivationStep {
 }
 
 impl BitvectorEqualityDerivationStep {
-    pub fn source(&self) -> &Bitvector32Term {
-        &self.source
+    pub(crate) fn source_view(&self) -> MachineOperandView<'_> {
+        self.source.operand_view()
+    }
+    pub(crate) fn target_view(&self) -> MachineOperandView<'_> {
+        self.target.operand_view()
     }
 
-    pub fn target(&self) -> &Bitvector32Term {
-        &self.target
+    /// Explicit compatibility output for surface certificate construction.
+    pub fn source(&self) -> &OldMachineTerm {
+        self.source.value()
+    }
+
+    pub fn target(&self) -> &OldMachineTerm {
+        self.target.value()
     }
 
     pub fn premise(&self) -> &Proposition {
@@ -1213,7 +1414,6 @@ impl BitvectorEqualityDerivationStep {
     }
 }
 
-#[cfg(test)]
 impl PureFactContext {
     pub(crate) fn shares_persistent_storage_with(&self, other: &Self) -> bool {
         self.condition_facts
@@ -1237,6 +1437,16 @@ impl PureFactContext {
                 .admitted
                 .bitvector64_equality_facts
                 .shares_root_with(&other.equality_graph.admitted.bitvector64_equality_facts)
+            && self
+                .equality_graph
+                .admitted
+                .wide_address_citations
+                .shares_root_with(&other.equality_graph.admitted.wide_address_citations)
+            && self
+                .equality_graph
+                .admitted
+                .wide_constant_sources
+                .shares_root_with(&other.equality_graph.admitted.wide_constant_sources)
             && self.prop_facts.ptr_eq(&other.prop_facts)
             && self
                 .resource_compositions
@@ -1270,131 +1480,83 @@ impl ExecutionBudget {
     /// The first identity a symbolic execution may invent.
     pub(in crate::kernel) const KERNEL_VARIABLE_BASE: u64 = 1_000_000;
 
-    /// The first identity a symbolic execution may not invent: the surface's
-    /// quantifier variables start here, algebraic binders at `4_000_000`,
-    /// and load and fold variables in separate higher bands beginning at
-    /// `1 << 40`. Those producers use bounded counters or a name hash in
+    /// The first identity a symbolic execution may not invent. Load variables
+    /// are in a separate higher band beginning at `1 << 40`. Those producers use bounded counters or a name hash in
     /// their own ranges, so they cannot avoid an execution
     /// that has counted into their range; the execution refuses instead.
     pub(in crate::kernel) const KERNEL_VARIABLE_CEILING: u64 = 2_000_000;
 
-    /// The first identity a lowered match arm's binder may use.
-    ///
-    /// A match binder is a *bound* variable of the term it is lowered into,
-    /// so its identity has to be distinguishable from every *free* identity
-    /// any state or term around it can carry. Reserving a range for it is
-    /// what makes that distinction structural: nothing else mints an
-    /// identity here, so an occurrence of one of these in an arm body is a
-    /// bound occurrence of that arm's binder and nothing else.
-    ///
-    /// The range overlaps none of the reserved ones: the execution counter
-    /// runs `1_000_000 .. 2_000_000`, quantifiers stop at `4_000_000`,
-    /// algebraic binders stop at `4_000_000_000`, symbolic pointer blocks span
-    /// `4_000_000_000 .. 8_000_000_000`, load variables span
-    /// `1 << 40 .. 1 << 41`, and spec fold binders span
-    /// `1 << 43 .. 1 << 44`. The kernel test
-    /// `the_match_binder_range_is_disjoint_from_every_other_producer` asserts
-    /// that rather than leaving it to this comment.
-    pub(in crate::kernel) const MATCH_BINDER_VARIABLE_BASE: u64 = 1 << 41;
-
-    /// The first identity past the match-binder range. One lowering that
-    /// needed more binders than this would start naming something else, so
-    /// it refuses here exactly as the execution counter refuses at
+    /// How many match-arm binders one lowering may allocate. A lowering that
+    /// needs more refuses here, as the execution counter refuses at
     /// [`Self::KERNEL_VARIABLE_CEILING`].
-    pub(in crate::kernel) const MATCH_BINDER_VARIABLE_CEILING: u64 = 1 << 42;
+    pub(in crate::kernel) const MATCH_BINDER_LIMIT: u64 = 1 << 40;
 
-    /// Whether `variable` is a match-arm binder identity.
+    /// Whether `variable` is a match-arm binder.
     ///
-    /// A rewrite that eliminates a binder asks this before substituting: an
-    /// identity outside the range is a free variable of some execution or
-    /// producer, and substituting it would be a capture rather than a
-    /// binder elimination.
+    /// A rewrite that eliminates a binder asks this before substituting: any
+    /// other variable is a free variable of some execution or producer, and
+    /// substituting it would be a capture rather than a binder elimination.
+    #[cfg(test)]
     pub(in crate::kernel) fn is_match_binder_variable(variable: Variable) -> bool {
-        (Self::MATCH_BINDER_VARIABLE_BASE..Self::MATCH_BINDER_VARIABLE_CEILING)
-            .contains(&variable.0)
+        variable.is_match_binder()
     }
 
-    /// The first identity a universal introduction or existential choice may use.
-    ///
-    /// `intro()` on `forall v. body` replaces `v` by a *free* identity that
-    /// stands for an arbitrary value, so it must name nothing the surrounding
-    /// state already names. The facts are only part of that state: a C proof
-    /// also carries program variables, a symbolic store, a memory snapshot and a
-    /// resource context, and an identity that occurs in none of the facts can
-    /// still be the identity of a live C variable. Picking the witness from a
-    /// shared by logical witnesses and no other producer makes the distinction structural instead
-    /// of leaving it to whichever variables happen to appear in a fact.
-    ///
-    /// The range overlaps none of the reserved ones: the C identities run
-    /// below `1_000_000`, the execution counter runs
-    /// `1_000_000 .. 2_000_000`, surface quantifiers run below `4_000_000`,
-    /// algebraic binders stop at `4_000_000_000`, symbolic pointer blocks span
-    /// `4_000_000_000 .. 8_000_000_000`, load variables span
-    /// `1 << 40 .. 1 << 41`, match binders span `1 << 41 .. 1 << 42`, and
-    /// spec fold binders span `1 << 43 .. 1 << 44`. The
-    /// kernel test
-    /// `the_universal_witness_range_is_disjoint_from_every_other_producer`
-    /// asserts that rather than leaving it to this comment.
-    pub(in crate::kernel) const UNIVERSAL_WITNESS_VARIABLE_BASE: u64 = 1 << 42;
+    /// How many witnesses one proof state may introduce. `intro()` on
+    /// `forall v. body` replaces `v` by a *free* variable that stands for an
+    /// arbitrary value, so it must name nothing the surrounding state names:
+    /// program variables, the store, the memory state and resources as well
+    /// as the facts. Witnesses have their own origin, which no other producer
+    /// mints, so that is structural; a proof that needs more than this many
+    /// refuses rather than reusing one.
+    pub(in crate::kernel) const UNIVERSAL_WITNESS_LIMIT: u64 = 1 << 40;
 
-    /// The first identity past the universal-witness range. A proof that
-    /// introduced more witnesses than this would start naming something else,
-    /// so freshening refuses here exactly as the execution counter refuses at
-    /// [`Self::KERNEL_VARIABLE_CEILING`].
-    pub(in crate::kernel) const UNIVERSAL_WITNESS_VARIABLE_CEILING: u64 = 1 << 43;
-
-    /// Whether `variable` is a universal-introduction or existential-choice witness identity.
+    /// Whether `variable` is a universal-introduction or choice witness.
+    #[cfg(test)]
     pub(in crate::kernel) fn is_universal_witness_variable(variable: Variable) -> bool {
-        (Self::UNIVERSAL_WITNESS_VARIABLE_BASE..Self::UNIVERSAL_WITNESS_VARIABLE_CEILING)
-            .contains(&variable.0)
+        variable.is_witness()
     }
 
     /// The first runtime error an evaluation under this budget dropped
     /// because every path of a sub-evaluation ended in one, for the message
     /// a caller writes when the evaluation produced no value path at all.
-    pub fn dropped_runtime_error(&self) -> Option<&CRuntimeError> {
+    pub fn dropped_runtime_error(&self) -> Option<&RuntimeError> {
         self.dropped_runtime_error.as_ref()
     }
 
+    /// The first undefined behavior an evaluation under this budget dropped
+    /// because every path of a sub-evaluation ended in it, for the message a
+    /// caller writes when the evaluation produced no value path at all.
+    pub fn dropped_undefined_behavior(&self) -> Option<&UndefinedBehavior> {
+        self.dropped_undefined_behavior.as_ref()
+    }
+
     /// The first constant element range this budget's lowering refused as a
-    /// 32-bit byte extent, for the message a caller writes when the lowering
+    /// 32-bit byte span, for the message a caller writes when the lowering
     /// produced no path at all.
-    pub fn dropped_range_extent(&self) -> Option<&super::DroppedRangeExtent> {
-        self.dropped_range_extent.as_ref()
-    }
-
-    /// Records such a refusal. Diagnostic only; it decides nothing.
-    /// Whether a stated resource relation was dropped because a memory range
-    /// it names is already proven not to be a valid byte extent.
-    pub fn dropped_relation_range_extent(&self) -> bool {
-        self.dropped_relation_range_extent
-    }
-
-    /// Records such a refusal. Diagnostic only; it decides nothing.
-    pub(in crate::kernel) fn record_dropped_relation_range_extent(&mut self) {
-        self.dropped_relation_range_extent = true;
+    pub fn dropped_range_span(&self) -> Option<&super::DroppedRangeSpan> {
+        self.dropped_range_span.as_ref()
     }
 
     /// Whether a stated memory range was dropped because this context
-    /// refutes one of its extent guards, and whether that guard ordered the
+    /// refutes one of its span guards, and whether that guard ordered the
     /// range's endpoints (`true`) or bounded its byte count (`false`).
-    pub fn dropped_refuted_range_extent(&self) -> Option<bool> {
-        self.dropped_refuted_range_extent
+    pub fn dropped_refuted_range_span(&self) -> Option<bool> {
+        self.dropped_refuted_range_span
     }
 
     /// Records such a refusal. Diagnostic only; it decides nothing.
-    pub(in crate::kernel) fn record_dropped_refuted_range_extent(&mut self, reversed: bool) {
-        self.dropped_refuted_range_extent.get_or_insert(reversed);
+    pub(in crate::kernel) fn record_dropped_refuted_range_span(&mut self, reversed: bool) {
+        self.dropped_refuted_range_span.get_or_insert(reversed);
     }
 
-    pub(in crate::kernel) fn record_dropped_range_extent(
+    pub(in crate::kernel) fn record_dropped_range_span(
         &mut self,
         element_count: i64,
         element_width: u32,
         byte_limit: u32,
     ) {
-        self.dropped_range_extent
-            .get_or_insert(super::DroppedRangeExtent {
+        self.dropped_range_span
+            .get_or_insert(super::DroppedRangeSpan {
                 element_count,
                 element_width,
                 byte_limit,
@@ -1423,6 +1585,24 @@ impl ExecutionBudget {
             });
     }
 
+    /// The object class of the first constructor field this budget's lowering
+    /// dropped for want of `is_a` evidence, for the message a caller writes
+    /// when the lowering produced no path at all.
+    pub(in crate::kernel) fn dropped_object_pointer_class(
+        &self,
+    ) -> Option<&crate::kernel::effective_type::CAccessClass> {
+        self.dropped_object_pointer_class.as_ref()
+    }
+
+    /// Records such a refusal. Diagnostic only; it decides nothing.
+    pub(in crate::kernel) fn record_dropped_object_pointer_class(
+        &mut self,
+        class: &crate::kernel::effective_type::CAccessClass,
+    ) {
+        self.dropped_object_pointer_class
+            .get_or_insert_with(|| class.clone());
+    }
+
     /// The fixed work allowances every budget starts from, beside the one
     /// field a caller must choose. Private, so "the other fields' defaults"
     /// stays a convenience and never becomes a way to leave the
@@ -1437,26 +1617,30 @@ impl ExecutionBudget {
             paths: 10_000,
             next_opaque_call: 0,
             next_kernel_variable,
-            next_match_binder_variable: Self::MATCH_BINDER_VARIABLE_BASE,
+            next_match_binder_variable: 0,
             refuses_execution_identities: false,
             dropped_runtime_error: None,
-            dropped_range_extent: None,
-            dropped_relation_range_extent: false,
-            dropped_refuted_range_extent: None,
+            dropped_undefined_behavior: None,
+            dropped_range_span: None,
+            dropped_refuted_range_span: None,
             dropped_fold_body: None,
-            c_byte_order: None,
+            dropped_object_pointer_class: None,
+            dropped_symbolic_pointer_conditional: false,
+            dropped_comparison: None,
+            program_byte_order: None,
+            binder_obligation_facts: None,
         }
     }
 
     /// Installs the byte order of the environment a C statement executes
     /// under, for the byte view of integer cells its loads and stores use.
-    pub(in crate::kernel) fn install_c_byte_order(&mut self, byte_order: ByteOrder) {
-        self.c_byte_order = Some(byte_order);
+    pub(in crate::kernel) fn install_program_byte_order(&mut self, byte_order: ByteOrder) {
+        self.program_byte_order = Some(byte_order);
     }
 
     /// The byte order installed by the executing statement, if any.
-    pub(in crate::kernel) fn c_byte_order(&self) -> Option<ByteOrder> {
-        self.c_byte_order
+    pub(in crate::kernel) fn program_byte_order(&self) -> Option<ByteOrder> {
+        self.program_byte_order
     }
 
     /// A budget for an execution that has issued nothing yet: the
@@ -1498,13 +1682,13 @@ impl ExecutionBudget {
     /// hazard greppable but left it live: the one site that did allocate
     /// handed match binders the identities a loop havoc had already given to
     /// a local, and the binder-elimination rewrite substituted the local
-    /// along with the binder. Match binders now come from
-    /// [`Self::MATCH_BINDER_VARIABLE_BASE`], a range no execution can reach,
-    /// so nothing these sites invent needs the execution counter — and asking
-    /// for one is a defect in the caller rather than a silent collision. The
+    /// along with the binder. Match binders now have their own origin
+    /// ([`Variable::match_binder`]), which no execution can mint, so nothing
+    /// these sites invent needs the execution counter — and asking for one is
+    /// a defect in the caller rather than a silent collision. The
     /// request refuses with
     /// [`ExecutionLimit::ExecutionIdentityBesideLiveState`], so the counter
-    /// this constructor still starts at the base is never read.
+    /// this constructor still starts at zero is never read.
     ///
     /// The users are the proof-side evaluation families reached from the
     /// surface's `have`, `fold`, `unfold` and theorem-application drivers,
@@ -1526,10 +1710,10 @@ impl ExecutionBudget {
 
     /// The work allowance of one selected C expression over a new execution,
     /// for tests. Production callers open the budget explicitly and add the
-    /// cost with [`Self::with_c_expression_cost`].
+    /// cost with [`Self::with_program_expression_cost`].
     #[cfg(test)]
-    pub(crate) fn for_c_expression(expression: &CExpression) -> Self {
-        Self::for_new_execution().with_c_expression_cost(expression)
+    pub(crate) fn for_program_expression(expression: &ProgramExpression) -> Self {
+        Self::for_new_execution().with_program_expression_cost(expression)
     }
 
     /// [`Self::continuing_from`] as a builder step, for tests that set the
@@ -1575,30 +1759,31 @@ impl ExecutionBudget {
     /// caller has already opened with [`Self::for_new_execution`] or
     /// [`Self::continuing_from`], so the choice between the two stays at the
     /// call site rather than hiding inside a constructor.
-    pub(crate) fn with_c_expression_cost(self, expression: &CExpression) -> Self {
-        self.with_c_source_cost(c_expression_source_cost(expression))
+    pub(crate) fn with_program_expression_cost(self, expression: &ProgramExpression) -> Self {
+        self.with_program_source_cost(program_expression_source_cost(expression))
     }
 
     /// Adds the evaluator work inherent in one selected C statement tree.
-    pub(crate) fn with_c_statement_cost(self, statement: &CStatement) -> Self {
-        self.with_c_source_cost(c_statement_source_cost(statement))
+    #[cfg(test)]
+    pub(crate) fn with_execution_statement_cost(self, statement: &ProgramStatement) -> Self {
+        self.with_program_source_cost(execution_statement_source_cost(statement))
     }
 
     /// Adds the evaluator work inherent in one selected whole-function
     /// judgment, including evaluation of its caller-side arguments.
-    pub(crate) fn with_c_function_cost(
+    pub(crate) fn with_program_function_cost(
         self,
-        function: &CFunction,
-        arguments: &[CExpression],
+        function: &ProgramFunction,
+        arguments: &[ProgramExpression],
     ) -> Self {
-        let mut cost = c_statement_source_cost(function.body());
+        let mut cost = execution_statement_source_cost(function.body());
         for argument in arguments {
-            cost.add_expression(c_expression_source_cost(argument).expression_steps);
+            cost.add_expression(program_expression_source_cost(argument).expression_steps);
         }
-        self.with_c_source_cost(cost)
+        self.with_program_source_cost(cost)
     }
 
-    fn with_c_source_cost(mut self, cost: CSourceCost) -> Self {
+    fn with_program_source_cost(mut self, cost: ProgramSourceCost) -> Self {
         self.expression_steps = self.expression_steps.saturating_add(cost.expression_steps);
         self.statement_steps = self.statement_steps.saturating_add(cost.statement_steps);
         self
@@ -1643,8 +1828,36 @@ impl ExecutionBudget {
     /// Moves the counter past `variable`, so nothing it hands out from now
     /// on is `variable` or below it. Identities it skips are never handed
     /// out; the counter only advances.
+    /// Continue from at least `mark` ([`Self::next_kernel_variable`]): every
+    /// identity below it was issued by an earlier part of this execution.
+    pub(in crate::kernel) fn continue_past_mark(&mut self, mark: u64) {
+        self.next_kernel_variable = self
+            .next_kernel_variable
+            .max(Self::KERNEL_VARIABLE_BASE + mark);
+    }
+
     pub(in crate::kernel) fn skip_kernel_variables_through(&mut self, variable: Variable) {
         self.next_kernel_variable = self.next_kernel_variable.max(variable.0 + 1);
+    }
+
+    /// Whether this budget evaluates beside a live state, where it may not
+    /// invent an execution identity ([`Self::beside_live_state`]).
+    pub(in crate::kernel) fn refuses_execution_identities(&self) -> bool {
+        self.refuses_execution_identities
+    }
+
+    /// A fresh identity for a resource instance this execution creates.
+    ///
+    /// An instance identity is its own sort: it is distinct from every other
+    /// instance identity, and is never compared with a value. It takes the
+    /// execution counter's next number, which no other instance this
+    /// execution created holds, and which is above every identity the
+    /// surface gives a binder (those count up from zero). Value freshness
+    /// therefore never has to reserve instance identities, nor instance
+    /// freshness values.
+    pub(in crate::kernel) fn allocate_instance_identity(&mut self) -> ExecutionResult<InstanceId> {
+        self.allocate_kernel_variable()
+            .map(InstanceId::from_variable)
     }
 
     pub(in crate::kernel) fn allocate_kernel_variable(&mut self) -> ExecutionResult<Variable> {
@@ -1663,15 +1876,14 @@ impl ExecutionBudget {
 
     /// One binder identity for a match arm this lowering is building.
     ///
-    /// The counter is this budget's own and counts through
-    /// [`Self::MATCH_BINDER_VARIABLE_BASE`], so two binders of one lowering
-    /// -- including a nested match's, whose arms are lowered while the
-    /// enclosing arm is being built -- are always distinct, and no binder can
-    /// equal a free identity of any execution, quantifier, fold, load or
-    /// pointer producer.
+    /// The counter is this budget's own, so two binders of one lowering --
+    /// including a nested match's, whose arms are lowered while the enclosing
+    /// arm is being built -- are always distinct, and the binder origin means
+    /// no binder can equal a free identity of any execution, quantifier,
+    /// fold, load or pointer producer.
     ///
     /// Two separately lowered terms do reuse these identities, because each
-    /// budget starts its binder counter at the base. That is safe exactly
+    /// budget starts its binder counter at zero. That is safe exactly
     /// because they are bound: substituting one term under the other's binder
     /// goes through `TermRewrite`, which alpha-renames a binder that would
     /// capture a free variable of the replacement and stops substituting
@@ -1681,32 +1893,45 @@ impl ExecutionBudget {
     pub(in crate::kernel) fn allocate_match_binder_variable(
         &mut self,
     ) -> ExecutionResult<Variable> {
-        if self.next_match_binder_variable >= Self::MATCH_BINDER_VARIABLE_CEILING {
+        if self.next_match_binder_variable >= Self::MATCH_BINDER_LIMIT {
             return Err(ExecutionLimit::MatchBinderVariables {
-                ceiling: Self::MATCH_BINDER_VARIABLE_CEILING,
+                ceiling: Self::MATCH_BINDER_LIMIT,
             });
         }
-        let variable = Variable(self.next_match_binder_variable);
+        let variable = Variable::match_binder(self.next_match_binder_variable);
         self.next_match_binder_variable += 1;
         Ok(variable)
     }
 
-    /// Runs `lower` with this budget's match binders counted from
-    /// [`Self::MATCH_BINDER_VARIABLE_BASE`] again, then resumes the count.
+    /// Runs `lower` with this budget's match binders counted from zero
+    /// again, then resumes the count.
     ///
     /// A lowering run this way is a separately lowered term in the sense of
     /// [`Self::allocate_match_binder_variable`]: its binders may reuse
     /// identities another term holds, which is safe because they are bound.
     /// One clause lowered twice this way is then one term, so a clause read
     /// in two contracts compares exactly rather than up to binder numbering.
+    /// How many match-arm binders the enclosing scopes hold.
+    ///
+    /// A match's arms number their binders from this level, and the match
+    /// gives it back once lowered: binders are de Bruijn levels, so one
+    /// written match lowers to one term wherever it occurs, and sibling
+    /// matches reuse the identities their scopes never share.
+    pub(in crate::kernel) fn match_binder_level(&self) -> u64 {
+        self.next_match_binder_variable
+    }
+
+    /// Returns binder numbering to `level`, as [`Self::match_binder_level`]
+    /// describes, once the match that read it no longer binds its arms.
+    pub(in crate::kernel) fn restore_match_binder_level(&mut self, level: u64) {
+        self.next_match_binder_variable = level;
+    }
+
     pub(in crate::kernel) fn with_match_binders_from_base<T>(
         &mut self,
         lower: impl FnOnce(&mut Self) -> T,
     ) -> T {
-        let resumed = std::mem::replace(
-            &mut self.next_match_binder_variable,
-            Self::MATCH_BINDER_VARIABLE_BASE,
-        );
+        let resumed = std::mem::replace(&mut self.next_match_binder_variable, 0);
         let lowered = lower(self);
         self.next_match_binder_variable = resumed;
         lowered
@@ -1753,12 +1978,12 @@ impl ExecutionBudget {
 /// to consume the fixed dynamic reserve and the independent call, loop, and
 /// path limits.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-struct CSourceCost {
+struct ProgramSourceCost {
     expression_steps: usize,
     statement_steps: usize,
 }
 
-impl CSourceCost {
+impl ProgramSourceCost {
     fn expression(expression_steps: usize) -> Self {
         Self {
             expression_steps,
@@ -1772,25 +1997,25 @@ impl CSourceCost {
 }
 
 /// Expression visits made by one non-amplified rvalue evaluation.
-fn c_expression_source_cost(expression: &CExpression) -> CSourceCost {
-    CSourceCost::expression(c_expression_steps_for_mode(expression, false))
+fn program_expression_source_cost(expression: &ProgramExpression) -> ProgramSourceCost {
+    ProgramSourceCost::expression(program_expression_steps_for_mode(expression, false))
 }
 
-fn c_expression_source_steps(expression: &CExpression) -> usize {
-    c_expression_source_cost(expression).expression_steps
+fn program_expression_source_steps(expression: &ProgramExpression) -> usize {
+    program_expression_source_cost(expression).expression_steps
 }
 
-fn c_expression_steps_for_mode(expression: &CExpression, lvalue: bool) -> usize {
+fn program_expression_steps_for_mode(expression: &ProgramExpression, lvalue: bool) -> usize {
     let mut steps = 0usize;
     let mut pending = vec![(expression, lvalue)];
     while let Some((expression, lvalue)) = pending.pop() {
         steps = steps.saturating_add(1);
         if lvalue {
             match expression {
-                CExpression::Load(pointer) | CExpression::TypedLoad { pointer, .. } => {
+                ProgramExpression::Load(pointer) | ProgramExpression::TypedLoad { pointer, .. } => {
                     pending.push((pointer, false));
                 }
-                CExpression::Index(base, index) => {
+                ProgramExpression::Index(base, index) => {
                     pending.push((base, false));
                     pending.push((index, false));
                 }
@@ -1801,9 +2026,12 @@ fn c_expression_steps_for_mode(expression: &CExpression, lvalue: bool) -> usize 
             continue;
         }
         match expression {
-            CExpression::Value(_) | CExpression::FunctionAddress(_) => {}
-            CExpression::Cast { expression, .. } => pending.push((expression, false)),
-            CExpression::Conditional {
+            ProgramExpression::StringLiteral(_)
+            | ProgramExpression::Value(_)
+            | ProgramExpression::FunctionAddress(_)
+            | ProgramExpression::StepResult { .. } => {}
+            ProgramExpression::Cast { expression, .. } => pending.push((expression, false)),
+            ProgramExpression::Ternary {
                 condition,
                 then_branch,
                 else_branch,
@@ -1812,139 +2040,177 @@ fn c_expression_steps_for_mode(expression: &CExpression, lvalue: bool) -> usize 
                 pending.push((then_branch, false));
                 pending.push((else_branch, false));
             }
-            CExpression::FloatNegate(expression)
-            | CExpression::FloatClassification { expression, .. }
-            | CExpression::EnumField {
+            ProgramExpression::Negate(expression)
+            | ProgramExpression::FloatNegate(expression)
+            | ProgramExpression::FloatClassification { expression, .. }
+            | ProgramExpression::EnumField {
                 value: expression, ..
             }
-            | CExpression::EnumIs {
+            | ProgramExpression::EnumIs {
                 value: expression, ..
-            } => pending.push((expression, false)),
-            CExpression::EnumConstruct { fields, .. } => {
+            }
+            | ProgramExpression::SliceLength(expression)
+            | ProgramExpression::SliceData(expression) => pending.push((expression, false)),
+            ProgramExpression::EnumConstruct { fields, .. } => {
                 pending.extend(fields.iter().map(|field| (field, false)))
             }
             // Scalar variables add an lvalue visit. Arrays skip it, so this is
             // a safe structural allowance without consulting an execution
             // state during budget construction.
-            CExpression::Variable(_) => pending.push((expression, true)),
-            CExpression::AddressOf(target) | CExpression::CheckedObjectAddress(target) => {
-                pending.push((target, true))
-            }
-            CExpression::PointerOffsetBytes { pointer, .. }
-            | CExpression::Subobject { pointer, .. }
-            | CExpression::Not(pointer)
-            | CExpression::BitwiseNot(pointer) => pending.push((pointer, false)),
-            crate::kernel::binary_c_operation!(left, right) => {
+            ProgramExpression::Variable(_) => pending.push((expression, true)),
+            ProgramExpression::AddressOf(target)
+            | ProgramExpression::CheckedObjectAddress(target) => pending.push((target, true)),
+            ProgramExpression::PointerOffsetBytes { pointer, .. }
+            | ProgramExpression::Subobject { pointer, .. }
+            | ProgramExpression::Not(pointer)
+            | ProgramExpression::BitwiseNot(pointer) => pending.push((pointer, false)),
+            crate::kernel::binary_c_operation!(left, right)
+            | ProgramExpression::SliceFromRawParts {
+                data: left,
+                count: right,
+            } => {
                 pending.push((left, false));
                 pending.push((right, false));
             }
-            CExpression::Load(_) | CExpression::TypedLoad { .. } | CExpression::Index(_, _) => {
-                pending.push((expression, true))
-            }
+            ProgramExpression::Load(_)
+            | ProgramExpression::TypedLoad { .. }
+            | ProgramExpression::Index(_, _) => pending.push((expression, true)),
         }
     }
     steps
 }
 
-fn c_statement_source_cost(statement: &CStatement) -> CSourceCost {
-    let mut cost = CSourceCost::default();
+fn execution_statement_source_cost(statement: &ProgramStatement) -> ProgramSourceCost {
+    let mut cost = ProgramSourceCost::default();
     let mut pending = vec![statement];
     while let Some(statement) = pending.pop() {
-        if !matches!(statement, CStatement::Seq(_)) {
+        if !matches!(statement, ProgramStatement::Seq(_)) {
             cost.statement_steps = cost.statement_steps.saturating_add(1);
         }
         match statement {
-            CStatement::ScalarReferenceScope(scope) => {
-                cost.statement_steps = cost
-                    .statement_steps
-                    .saturating_add(scope.cleared_locals().len());
-            }
-            CStatement::Skip
-            | CStatement::EndScalarReference(_)
-            | CStatement::EndAutomaticLifetimes { .. }
-            | CStatement::Break
-            | CStatement::Continue
-            | CStatement::Goto { .. }
-            | CStatement::Declare {
-                initializer: None, ..
-            }
-            | CStatement::DeclareAggregate { .. } => {}
-            CStatement::ForStep { step, .. } => pending.push(step),
-            CStatement::Declare {
-                initializer: Some(expression),
+            ProgramStatement::ThrowOpaque(_)
+            | ProgramStatement::BuiltinConstantP { .. }
+            | ProgramStatement::Skip
+            | ProgramStatement::EndAutomaticLifetimes { .. }
+            | ProgramStatement::Break
+            | ProgramStatement::Continue
+            | ProgramStatement::Goto { .. }
+            | ProgramStatement::DeclareAggregate { .. } => {}
+
+            ProgramStatement::Declare {
+                initializer,
+                zero_fill,
                 ..
-            }
-            | CStatement::Assign { expression, .. } => {
-                cost.add_expression(1); // assignment target lvalue
-                cost.add_expression(c_expression_source_steps(expression));
-            }
-            CStatement::CallAssign { arguments, .. } | CStatement::Call { arguments, .. } => {
-                for argument in arguments {
-                    cost.add_expression(c_expression_source_steps(argument));
+            } => {
+                if let Some(expression) = initializer {
+                    cost.add_expression(1); // assignment target lvalue
+                    cost.add_expression(program_expression_source_steps(expression));
+                }
+                for expression in zero_fill.iter().flat_map(ZeroFill::expressions) {
+                    cost.add_expression(program_expression_source_steps(expression));
                 }
             }
-            CStatement::HeapAllocate { bytes, .. } => {
-                cost.add_expression(c_expression_source_steps(bytes));
+            ProgramStatement::Assign { expression, .. } => {
+                cost.add_expression(1); // assignment target lvalue
+                cost.add_expression(program_expression_source_steps(expression));
+            }
+            ProgramStatement::CreateClosure {
+                captures: arguments,
+                ..
+            }
+            | ProgramStatement::CallConstruct { arguments, .. }
+            | ProgramStatement::Call { arguments, .. }
+            | ProgramStatement::CallResult { arguments, .. } => {
+                for argument in arguments {
+                    cost.add_expression(program_expression_source_steps(argument));
+                }
+            }
+            ProgramStatement::HeapAllocate { bytes, .. } => {
+                cost.add_expression(program_expression_source_steps(bytes));
                 // Successful allocation assigns a synthesized pointer value
                 // to a local: one lvalue and one value-expression visit.
                 cost.add_expression(2);
             }
-            CStatement::HeapFree { pointer } => {
-                cost.add_expression(c_expression_source_steps(pointer));
+            ProgramStatement::HeapFree { pointer } => {
+                cost.add_expression(program_expression_source_steps(pointer));
             }
-            CStatement::Assert { condition, .. } => {
-                cost.add_expression(c_expression_source_steps(condition));
+            ProgramStatement::Assert { condition, .. }
+            | ProgramStatement::LoopTest { condition, .. }
+            | ProgramStatement::StepValue {
+                expression: condition,
+                ..
+            } => {
+                cost.add_expression(program_expression_source_steps(condition));
             }
-            CStatement::Seq(statements) => {
+            ProgramStatement::Seq(statements) => {
                 for statement in statements.iter() {
                     pending.push(statement);
                 }
             }
-            CStatement::TryCatchInt32 {
+            ProgramStatement::TryCatchInt32 {
                 try_body, handler, ..
+            }
+            | ProgramStatement::UnwindCleanup {
+                body: try_body,
+                cleanup: handler,
             } => {
                 pending.push(try_body);
                 pending.push(handler);
             }
-            CStatement::Return(expression) | CStatement::Throw(expression) => {
-                cost.add_expression(c_expression_source_steps(expression));
+            ProgramStatement::Return(expression) | ProgramStatement::Throw(expression) => {
+                cost.add_expression(program_expression_source_steps(expression));
             }
-            CStatement::Store { pointer, value }
-            | CStatement::TypedStore { pointer, value, .. } => {
+            ProgramStatement::Store { pointer, value }
+            | ProgramStatement::TypedStore { pointer, value, .. } => {
                 // The store target is evaluated as a synthesized load lvalue.
-                cost.add_expression(1usize.saturating_add(c_expression_source_steps(pointer)));
-                cost.add_expression(c_expression_source_steps(value));
+                cost.add_expression(
+                    1usize.saturating_add(program_expression_source_steps(pointer)),
+                );
+                cost.add_expression(program_expression_source_steps(value));
             }
-            CStatement::CopyAggregate { target, source, .. }
-            | CStatement::InitializeScalarArray { target, source, .. } => {
-                cost.add_expression(c_expression_source_steps(target));
-                cost.add_expression(c_expression_source_steps(source));
+            ProgramStatement::CopyAggregate { target, source, .. }
+            | ProgramStatement::InitializeScalarArray { target, source, .. } => {
+                cost.add_expression(program_expression_source_steps(target));
+                cost.add_expression(program_expression_source_steps(source));
             }
-            CStatement::Update {
+            ProgramStatement::Update {
                 target, operand, ..
             } => {
-                cost.add_expression(c_expression_steps_for_mode(target, true));
+                cost.add_expression(program_expression_steps_for_mode(target, true));
                 cost.add_expression(1); // read the current lvalue value
-                cost.add_expression(c_expression_source_steps(operand));
+                cost.add_expression(program_expression_source_steps(operand));
                 cost.add_expression(1); // apply the update operator
             }
-            CStatement::If {
+            ProgramStatement::If {
                 condition,
                 then_branch,
                 else_branch,
             } => {
-                cost.add_expression(c_expression_source_steps(condition));
+                cost.add_expression(program_expression_source_steps(condition));
                 pending.push(then_branch);
                 pending.push(else_branch);
             }
-            CStatement::While {
-                condition, body, ..
+            ProgramStatement::Loop {
+                test: loop_test,
+                update,
+                body,
+                ..
             } => {
-                cost.add_expression(c_expression_source_steps(condition));
+                let condition = loop_test.source_condition();
+                let test = loop_test.source_region();
+                if let Some(condition) = condition {
+                    cost.add_expression(program_expression_source_steps(condition));
+                }
                 pending.push(body);
+                if let Some(test) = test {
+                    pending.push(&test.statement);
+                }
+                if let Some(update) = update {
+                    pending.push(update);
+                }
             }
-            CStatement::Switch { expression, cases } => {
-                cost.add_expression(c_expression_source_steps(expression));
+            ProgramStatement::Switch { expression, cases } => {
+                cost.add_expression(program_expression_source_steps(expression));
                 for case in cases {
                     pending.push(&case.body);
                 }

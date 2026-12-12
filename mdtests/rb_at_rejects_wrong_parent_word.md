@@ -87,17 +87,17 @@ void set_parent_elsewhere(struct rb_node* node, struct rb_node* old_parent,
     ensures u.model == old(t.model);
 } by {
     match t.model {
-        RbTree::Empty => { contradiction(t.model == RbTree::Empty); },
+        RbTree::Empty => { close(); },
         RbTree::Node(identity, model_parent, color, left_model, right_model) => {
             let { left: l, right: r } = unfold(t);
-            execute();
-            let u = fold(rb_at(node), { model: old(t.model) }, { left: l, right: r });
-            simp();
+            step_until(function.exit);
+            let u = fold(rb_at(node), { model: RbTree::Node(identity, model_parent, color, left_model, right_model), left: l, right: r });
+            close();
         },
     }
 }
 ```
 
 ```expect
-fail: fold requires the instance body facts for the proposed fields
+fail: unproved obligation: `node->__rb_parent_color == (address(model_parent) + (node->__rb_parent_color & 1))`
 ```

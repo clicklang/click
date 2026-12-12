@@ -2,7 +2,7 @@
 
 Running at a loop-body frontier changes where a proof `match` may appear, not
 what it must prove. The case split is exhaustive only if every constructor has
-an arm, so a `preserve` body that handles one of two constructors is refused
+an arm, so a `maintain` body that handles one of two constructors is refused
 the same way a function-entry `match` is.
 
 ```c filename=loop_body_proof_match_missing_arm.c
@@ -52,23 +52,22 @@ void spin(struct cell* node, int32 n) {
         invariant i <= n;
         invariant c.model == old(c.model);
 
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             match c.model {
                 Sign::Pos(value) => {
                     have Sign::Pos(value) == old(c.model) by {
-                        simp() using { c.model == Sign::Pos(value); c.model == old(c.model); };
+                        deduce(c.model == Sign::Pos(value), c.model == old(c.model));
                     }
                     unfold(c);
                     step();
                     let c = fold(cell(node), { model: Sign::Pos(value) });
-                    close_invariants();
                 },
             }
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 

@@ -41,47 +41,53 @@ int32 loop_sorted_range_invariant(int32 p[3]) {
     requires sorted(p, 3);
     ensures still_sorted: sorted(p, 3);
 } by {
-    unfold(sorted);
-    unfold(sorted_range);
+    reveal(sorted(p, 3));
+    reveal(sorted_range(p, 0, 3));
     step();
     step();
-    loop as carry_sorted {
+    loop carry_sorted {
         decreases 3 - i;
         invariant i >= 0 and i <= 3;
         invariant sorted(old(p), 3);
 
         initialize by {
-            unfold(sorted);
-            unfold(sorted_range);
+            reveal(sorted(old(p), 3));
+            reveal(sorted_range(p, 0, 3));
             have i >= 0 and i <= 3 by {
-                both { normalize(); } and { normalize(); }
+                all { i >= 0 => { close(); } i <= 3 => { close(); } }
             }
             have sorted(old(p), 3) by {
-                intro();
-                intro();
-                intro();
-                instantiate(forall (i: int32) {
-                    forall (j: int32) {
-                        0 <= i and 0 <= j and 0 <= i and i < j and j < 3 implies p[i] <= p[j]
+                reveal(sorted(old(p), 3));
+                reveal(sorted_range(old(p), 0, 3));
+                have forall (i: int32, j: int32) { 0 <= i and 0 <= j and 0 <= i and i < j and j < 3 implies old(p)[i] <= old(p)[j] } by {
+                    intro() {
+                        intro() {
+                            intro() {
+                                instantiate(forall (i: int32) {
+                                    forall (j: int32) {
+                                        0 <= i and 0 <= j and 0 <= i and i < j and j < 3 implies p[i] <= p[j]
+                                    }
+                                }, i);
+                                instantiate(forall (j: int32) {
+                                    0 <= i and 0 <= j and 0 <= i and i < j and j < 3 implies p[i] <= p[j]
+                                }, j);
+                                close();
+                            }
+                        }
                     }
-                }, i) using {};
-                instantiate(forall (j: int32) {
-                    0 <= i and 0 <= j and 0 <= i and i < j and j < 3 implies p[i] <= p[j]
-                }, j) using {
-                    0 <= i and 0 <= j and 0 <= i and i < j and j < 3;
-                };
-                assumption();
+                }
+                close();
             }
         }
-        preserve by {
-            unfold(sorted);
-            unfold(sorted_range);
+        maintain by {
+            reveal(sorted(old(p), 3));
+            reveal(sorted_range(p, 0, 3));
         }
     }
     step();
-    unfold(sorted);
-    unfold(sorted_range);
-    simp();
+    reveal(sorted(old(p), 3));
+    reveal(sorted_range(p, 0, 3));
+    close();
 }
 ```
 

@@ -19,8 +19,6 @@ int32 stuck_phase(int32 n) {
 ```
 
 ```click
-import click::machine_integer;
-
 verifying "c_decreases_rejects_non_decreasing_lexicographic_loop.c";
 
 int32 stuck_phase(int32 n) {
@@ -36,26 +34,24 @@ int32 stuck_phase(int32 n) {
         invariant i >= 0;
         invariant j >= 0;
         invariant j <= 2;
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             if j > 0 {
                 step();
                 step();
-                simp();
+                close();
             } else {
-                have 0 <= i - 1 by {
-                    apply(int32_positive_predecessor_is_nonnegative(i)) using { i > 0; };
-                }
+                have 0 <= to_integer(i - 1);
                 step();
                 step();
                 step();
-                have i >= 0 by { arithmetic() using { 0 <= i; }; }
-                simp();
+                have i >= 0 by { deduce(0 <= i); }
+                close();
             }
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 

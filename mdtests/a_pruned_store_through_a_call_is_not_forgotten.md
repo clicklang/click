@@ -2,7 +2,7 @@
 
 The pruning step is a call rather than a store: the callee's declared write set
 covers `a[0..8]`, so the havoc drops the `a[i]` cell the caller had cached. A
-call havoc leaves a marker block in the snapshot, so this shape was refused
+call havoc leaves a marker block in the state, so this shape was refused
 before forget marks existed; it is here so that the family covers the havoc
 producer as well as the store producer.
 
@@ -25,9 +25,6 @@ void clear_one(int32* a, int32 j) {
     owns a[0..8];
     requires 0 <= j;
     requires j < 8;
-} by {
-    execute();
-    simp();
 }
 
 int32 read_after_a_call(int32* a, int32 i, int32 j, int32 m) {
@@ -40,9 +37,6 @@ int32 read_after_a_call(int32* a, int32 i, int32 j, int32 m) {
     requires m < 8;
     requires m != j;
     ensures result == old(a[m]);
-} by {
-    execute();
-    simp();
 }
 ```
 

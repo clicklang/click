@@ -17,19 +17,14 @@ int64 next(uint8 byte) {
     requires byte < 255;
     ensures result <= 255i64;
 } by {
-    execute();
+    step_until(function.exit);
     have result <= 255i64 by {
-        simp() using { ((uint32)byte) <= 255u32; byte < 255; };
+        deduce((byte as uint32) <= 255u32, byte < 255);
     }
     have result <= 255i64 by {
-        arithmetic_certificate rules {
-            premise 0: ((uint32)byte) <= 255u32 => ((uint32)byte) <= 255u32;
-            premise 1: byte < 255 => byte < 255;
-            unsigned_sum_bound bounds [0, 1] => result <= 255i64;
-            conclusion 0;
-        }
+        deduce((byte as uint32) <= 255u32, byte < 255);
     }
-    simp();
+    close();
 }
 ```
 

@@ -45,7 +45,9 @@
 #include "clang/Tooling/JSONCompilationDatabase.h"
 #include "clang/Tooling/Tooling.h"
 #include "llvm/ADT/SmallString.h"
+#include "llvm/Support/FileSystem.h"
 #include "llvm/Support/JSON.h"
+#include "llvm/Support/Path.h"
 #include "llvm/Support/SaveAndRestore.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -58,12 +60,34 @@ constexpr unsigned kMaxLocalDeclarations = 1024;
 constexpr unsigned kMaxCleanupScopes = 256;
 constexpr std::size_t kMaxScalarConversions = 256;
 
-constexpr const char *kClangVersion = "19.1.7";
+#if !defined(CLICK_CPP_EXPORTER_VERSION) || !defined(CLICK_CPP_CLANG_VERSION) || \
+    !defined(CLICK_CPP_ARTIFACT_SCHEMA)
+#error "build with scripts/build-cpp-exporter.sh, which reads src/languages/cpp/frontend-profile.json"
+#endif
+// The pinned front end, from src/languages/cpp/frontend-profile.json.
+constexpr const char *kExporterVersion = CLICK_CPP_EXPORTER_VERSION;
+constexpr const char *kClangVersion = CLICK_CPP_CLANG_VERSION;
+constexpr int kArtifactSchema = CLICK_CPP_ARTIFACT_SCHEMA;
 #ifndef CLICK_CLANG_RESOURCE_DIR
 #error "build with scripts/build-cpp-exporter.sh, which defines CLICK_CLANG_RESOURCE_DIR"
 #endif
-// The pinned Clang's resource directory, recorded when the exporter is built.
+// The pinned Clang's resource directory, recorded when the exporter is built:
+// absolute for a development build, or relative to the exporter's own
+// directory for a release bundle, which ships the headers beside it.
 constexpr const char *kClangResourceDir = CLICK_CLANG_RESOURCE_DIR;
+
+std::string clang_resource_dir(const char *argv0) {
+  if (llvm::sys::path::is_absolute(kClangResourceDir)) {
+    return kClangResourceDir;
+  }
+  static int anchor;
+  llvm::SmallString<256> directory(
+      llvm::sys::path::parent_path(llvm::sys::fs::getMainExecutable(
+          argv0, reinterpret_cast<void *>(&anchor))));
+  llvm::sys::path::append(directory, kClangResourceDir);
+  return std::string(directory);
+}
+
 constexpr std::size_t kMaxPreprocessorFiles = 4096;
 
 struct GenericTemplate {
@@ -125,6 +149,7 @@ struct Options {
   std::string compilation_database;
   std::string exception_behavior = "normal_only";
   std::map<std::string, llvm::json::Value> library_assertions;
+  std::set<std::string> layout_free_library_records;
   std::string compilation_directory;
   std::string compilation_file;
   std::vector<std::string> compilation_command;
@@ -178,6 +203,12 @@ std::optional<Options> parse_options(int argc, const char **argv) {
       result.dependency_root = value;
     } else if (option == "--compilation-database") {
       result.compilation_database = value;
+    } else if (option == "--layout-free-library-record") {
+      if (value.empty() || result.layout_free_library_records.size() >= 64 ||
+          !result.layout_free_library_records.insert(value).second) {
+        llvm::errs() << "error: invalid or duplicate layout-free C++ library record\n";
+        return std::nullopt;
+      }
     } else if (option == "--library-assertions") {
       auto parsed = llvm::json::parse(value);
       if (!parsed || !parsed->getAsArray() || parsed->getAsArray()->size() > 64) {
@@ -191,14 +222,15 @@ std::optional<Options> parse_options(int argc, const char **argv) {
             !object->getString("header") || !object->getString("sha256") ||
             (object->getString("kind") != "checked_boolean_statement" &&
              object->getString("kind") != "checked_boolean_statement_with_consteval_metadata" &&
-             object->getString("kind") != "checked_boolean_statement_with_literal_metadata") ||
+             object->getString("kind") != "checked_boolean_statement_with_literal_metadata" &&
+             object->getString("kind") != "opaque_exception_constructor") ||
             !result.library_assertions.emplace(object->getString("function")->str(), std::move(entry)).second) {
           llvm::errs() << "error: invalid or duplicate library assertion contract\n";
           return std::nullopt;
         }
       }
     } else if (option == "--exception-behavior") {
-      if (value != "normal_only" && value != "scalar_int32") {
+      if (value != "normal_only" && value != "scalar_int32" && value != "ios_failure" && value != "typed") {
         llvm::errs() << "error: unsupported exception behavior `" << value << "`\n";
         return std::nullopt;
       }
@@ -246,6 +278,7 @@ public:
                    std::vector<std::string> compilation_command,
                    std::string exception_behavior,
                    const std::map<std::string, llvm::json::Value> &library_assertions,
+                   const std::set<std::string> &layout_free_library_records,
                    std::vector<GenericTemplate> generic_templates,
                    ExportState &state)
       : compiler_(compiler), context_(compiler.getASTContext()),
@@ -259,6 +292,7 @@ public:
         compilation_command_(std::move(compilation_command)),
         exception_behavior_(std::move(exception_behavior)),
         library_assertions_(library_assertions),
+        layout_free_library_records_(layout_free_library_records),
         generic_templates_(std::move(generic_templates)), state_(state) {}
 
   bool VisitClassTemplateDecl(clang::ClassTemplateDecl *declaration) {
@@ -301,9 +335,11 @@ public:
   }
 
   void finish() {
-    if (exception_behavior_ == "scalar_int32" &&
+    if (exception_behavior_ != "normal_only" &&
         !context_.getLangOpts().CXXExceptions) {
-      fail({}, "scalar int32 exception profile requires C++ exceptions enabled");
+      fail({}, exception_behavior_ == "ios_failure"
+                   ? "ios_failure exception profile requires C++ exceptions enabled"
+                   : "scalar int32 exception profile requires C++ exceptions enabled");
       return;
     }
     if (!resolve_generic_templates())
@@ -385,7 +421,9 @@ public:
 
     llvm::json::Object profile;
     profile["frontend"] = "clang";
-    profile["frontend_version"] = clang::getClangFullVersion();
+    // The pinned release, not this build's full version string, which names
+    // its packager or source checkout: equal inputs export equal artifacts.
+    profile["frontend_version"] = std::string("clang version ") + kClangVersion;
     profile["standard"] = clang::LangStandard::getLangStandardForKind(
                               context_.getLangOpts().LangStd)
                               .getName();
@@ -402,7 +440,7 @@ public:
     profile["compilation_command"] = std::move(compilation_command);
 
     llvm::json::Object artifact;
-    artifact["schema"] = 60;
+    artifact["schema"] = kArtifactSchema;
     artifact["language"] = "c++";
     artifact["profile"] = std::move(profile);
     artifact["exception_behavior"] = exception_behavior_;
@@ -448,6 +486,12 @@ private:
     Json field;
   };
 
+  struct LoweredReturnedMember {
+    LoweredCall call;
+    Json reference_type;
+    Json field;
+  };
+
   // These statements have no runtime operation. A concrete successful
   // static_assert was checked by pinned Clang; never erase a dependent or
   // failed assertion. Its source remains covered by the import closure.
@@ -465,6 +509,8 @@ private:
   std::optional<Json> lower_function(const clang::FunctionDecl *declaration) {
     if (is_axiom(declaration))
       return lower_axiom(declaration);
+    if (is_external(declaration))
+      return lower_axiom(declaration, /*external=*/true);
     if (!refuse_optimizer_promises(declaration))
       return std::nullopt;
     auto source = executable_source(declaration->getLocation());
@@ -535,12 +581,6 @@ private:
     if (prototype == nullptr) {
       fail(declaration->getLocation(),
            "the supported C++ function must have a prototype");
-      return std::nullopt;
-    }
-    if (exception_behavior_ == "scalar_int32" && prototype->isNothrow() &&
-        constructor == nullptr && destructor == nullptr) {
-      fail(declaration->getLocation(),
-           "scalar int32 exception profile does not model noexcept termination");
       return std::nullopt;
     }
     if (!prototype->isNothrow() &&
@@ -840,6 +880,7 @@ private:
                                                   : destructor_name(destructor))
                          : constructor_name(constructor);
     result["path"] = function_path(declaration);
+    result["parameter_type_spellings"] = parameter_type_spellings(declaration);
     result["function_kind"] = std::move(function_kind);
     result["return_type"] = std::move(*return_type);
     result["parameters"] = std::move(parameters);
@@ -997,7 +1038,61 @@ private:
     return record;
   }
 
-  std::optional<Json> lower_parameter(const clang::ParmVarDecl *parameter) {
+  bool is_layout_free_library_record(const clang::CXXRecordDecl *record) {
+    if (layout_free_library_records_.empty() ||
+        !source_manager_.isInSystemHeader(
+            source_manager_.getExpansionLoc(record->getLocation())))
+      return false;
+    std::string path;
+    for (const auto &part : record_path(record)) {
+      if (!path.empty()) path += "::";
+      path += part.getAsString()->str();
+    }
+    return layout_free_library_records_.count(path) != 0;
+  }
+
+  const clang::CXXRecordDecl *layout_free_referent(clang::QualType type) {
+    const auto *record = type->getAsCXXRecordDecl();
+    if (record == nullptr || record->isUnion() || record->getName().empty() ||
+        type.isVolatileQualified() || type.isRestrictQualified())
+      return nullptr;
+    if (is_layout_free_library_record(record) ||
+        (record->getDefinition() == nullptr &&
+         !llvm::isa<clang::ClassTemplateSpecializationDecl>(record)))
+      return record->getCanonicalDecl();
+    return nullptr;
+  }
+
+  bool remember_layout_free_record(const clang::CXXRecordDecl *record) {
+    if (known_records_.insert(record).second) {
+      if (known_records_.size() > kMaxRecordDeclarations) {
+        fail(record->getLocation(), "C++ artifact budget exhausted: record declarations (limit " +
+                 std::to_string(kMaxRecordDeclarations) + ")");
+        return false;
+      }
+      layout_free_records_.insert(record);
+      record_definitions_.push_back(record);
+    }
+    return true;
+  }
+
+  std::optional<Json> lower_parameter(
+      const clang::ParmVarDecl *parameter,
+      const clang::FunctionDecl *opaque = nullptr) {
+    // An unnamed opaque parameter has no Clang USR and cannot be used by a
+    // body. Its declaration and argument slot still give it a stable identity.
+    auto parameter_metadata = [&] {
+      llvm::json::Object result;
+      if (opaque != nullptr && parameter->getName().empty()) {
+        const std::string slot = std::to_string(parameter->getFunctionScopeIndex());
+        result["declaration_id"] = declaration_id(opaque) + "@argument" + slot;
+      } else {
+        result["declaration_id"] = declaration_id(parameter);
+      }
+      result["name"] = parameter->getNameAsString();
+      result["span"] = span(parameter->getSourceRange());
+      return result;
+    };
     if (std_function_prototype(parameter->getType()) != nullptr) {
       const auto *reference = parameter->getType()->getAs<clang::LValueReferenceType>();
       if (reference != nullptr && !reference->getPointeeType().isConstQualified()) {
@@ -1008,11 +1103,8 @@ private:
       auto value_type = lower_type(parameter->getType(), parameter->getLocation());
       if (!value_type)
         return std::nullopt;
-      llvm::json::Object result;
-      result["declaration_id"] = declaration_id(parameter);
-      result["name"] = parameter->getNameAsString();
+      auto result = parameter_metadata();
       result["value_type"] = std::move(*value_type);
-      result["span"] = span(parameter->getSourceRange());
       return Json(std::move(result));
     }
     const auto *reference =
@@ -1030,18 +1122,22 @@ private:
         !reference->getPointeeType().isVolatileQualified() &&
         !reference->getPointeeType().isRestrictQualified()) {
       if (reference->getPointeeType()->getAs<clang::RecordType>() != nullptr) {
-        record_reference = complete_record_type(reference->getPointeeType(),
-                                                parameter->getLocation());
+        record_reference = layout_free_referent(reference->getPointeeType());
+        if (record_reference == nullptr)
+          record_reference = complete_record_type(reference->getPointeeType(),
+                                                  parameter->getLocation());
         if (record_reference == nullptr) {
           return std::nullopt;
         }
       }
     }
     const auto *pointer = parameter->getType()->getAs<clang::PointerType>();
-    const bool mutable_int_pointer =
-        pointer != nullptr && !parameter->getType().hasQualifiers() &&
-        !pointer->getPointeeType().hasQualifiers() &&
-        supported_pointer_element(pointer->getPointeeType());
+    const bool native_pointer = pointer != nullptr &&
+        ((!parameter->getType().hasQualifiers() &&
+          supported_pointer_element(pointer->getPointeeType())) ||
+         (!parameter->getType().isConstQualified() &&
+          !parameter->getType().isVolatileQualified() &&
+          supported_void_pointee(pointer->getPointeeType())));
     const bool by_value_integer =
         !parameter->getType().hasQualifiers() &&
         supported_scalar_value_type(parameter->getType());
@@ -1059,40 +1155,43 @@ private:
     const bool function_pointer =
         !parameter->getType().hasQualifiers() &&
         function_pointer_prototype(parameter->getType()) != nullptr;
-    const auto *pointed_record = record_pointer_target(parameter->getType());
-    if (!int_reference && record_reference == nullptr && !mutable_int_pointer &&
+    const bool record_pointer =
+        (pointer != nullptr && !parameter->getType().hasQualifiers() &&
+         !pointer->getPointeeType().hasQualifiers() &&
+         layout_free_referent(pointer->getPointeeType()) != nullptr) ||
+        record_pointer_target(parameter->getType()) != nullptr;
+    if (!int_reference && record_reference == nullptr && !native_pointer &&
         !by_value_bool && !by_value_integer && !trivial_record_value &&
-        !function_pointer && pointed_record == nullptr) {
+        !function_pointer && !record_pointer) {
       fail(parameter->getLocation(),
            "the supported C++ parameter must be a by-value bool or "
            "signed/unsigned "
            "32/64/128-bit integer or unsigned char, a native element "
-           "reference (int, unsigned int, unsigned char or std::byte, possibly const), a const signed-64 reference, or mutable int* parameter, mutable unsigned int*/unsigned char* parameter, or a "
+           "reference (int, unsigned int, unsigned char or std::byte, possibly const), a const signed-64 reference, a native element pointer or void pointer (possibly const pointee), or a "
            "mutable or const simple-record reference parameter, a trivially copied simple-record value, "
-           "a mutable pointer to a simple record, or a pointer to a noexcept function");
-      return std::nullopt;
-    }
-    if (pointed_record != nullptr && !remember_record(pointed_record)) {
-      return std::nullopt;
-    }
-    if (record_reference != nullptr && !remember_record(record_reference)) {
+           "a mutable pointer to a simple record or layout-free record, or a pointer to a noexcept function");
       return std::nullopt;
     }
     if (trivial_record_value && !remember_record(by_value_record)) {
       return std::nullopt;
     }
-    const clang::TypedefNameDecl *source_alias =
-        direct_source_alias(parameter->getTypeSourceInfo());
-    auto value_type = lower_type(parameter->getType(), parameter->getLocation(),
-                                 source_alias);
+    // A layout-free library method or an axiom's off-root header alias exposes
+    // the canonical parameter type without importing the alias declaration.
+    const auto *method = llvm::dyn_cast_or_null<clang::CXXMethodDecl>(opaque);
+    const auto *source_alias = direct_source_alias(parameter->getTypeSourceInfo());
+    const bool canonical =
+        (method != nullptr && is_layout_free_library_record(method->getParent())) ||
+        (source_alias != nullptr && opaque != nullptr && is_axiom(opaque) &&
+         !executable_source(source_alias->getLocation()));
+    const clang::QualType type = canonical
+        ? parameter->getType().getCanonicalType() : parameter->getType();
+    auto value_type = lower_type(type, parameter->getLocation(),
+                                 canonical ? nullptr : source_alias);
     if (!value_type) {
       return std::nullopt;
     }
-    llvm::json::Object result;
-    result["declaration_id"] = declaration_id(parameter);
-    result["name"] = parameter->getNameAsString();
+    auto result = parameter_metadata();
     result["value_type"] = std::move(*value_type);
-    result["span"] = span(parameter->getSourceRange());
     if (!state_.error.empty()) {
       return std::nullopt;
     }
@@ -1140,6 +1239,32 @@ private:
          context_.hasSameType(unqualified, context_.UnsignedCharTy) ||
          (supported_byte_enum(type) &&
           type->getAs<clang::EnumType>()->getDecl()->getQualifiedNameAsString() == "std::byte"));
+  }
+
+  bool supported_pointer_qualification(const clang::CastExpr *cast) const {
+    const auto *source = cast->getSubExpr()->getType()->getAs<clang::PointerType>();
+    const auto *target = cast->getType()->getAs<clang::PointerType>();
+    return cast->getCastKind() == clang::CK_NoOp && source && target &&
+        supported_pointer_element(source->getPointeeType()) &&
+        supported_pointer_element(target->getPointeeType()) &&
+        !source->getPointeeType().isConstQualified() &&
+        target->getPointeeType().isConstQualified() &&
+        context_.hasSameUnqualifiedType(source->getPointeeType(), target->getPointeeType());
+  }
+
+  bool supported_void_pointee(clang::QualType type) const {
+    return type->isVoidType() && !type.isVolatileQualified() &&
+           !type.isRestrictQualified();
+  }
+
+  bool supported_void_pointer_cast(const clang::CastExpr *cast) const {
+    const auto *source = cast->getSubExpr()->getType()->getAs<clang::PointerType>();
+    const auto *target = cast->getType()->getAs<clang::PointerType>();
+    return cast->getCastKind() == clang::CK_BitCast && source && target &&
+           supported_pointer_element(source->getPointeeType()) &&
+           supported_void_pointee(target->getPointeeType()) &&
+           (!source->getPointeeType().isConstQualified() ||
+            target->getPointeeType().isConstQualified());
   }
 
   // A mutable pointer to a simple, complete, non-polymorphic record, such
@@ -1235,8 +1360,7 @@ private:
         supported_scalar_value_type(type))
       return true;
     const auto *pointer = type->getAs<clang::PointerType>();
-    return pointer != nullptr && !pointer->getPointeeType().hasQualifiers() &&
-           supported_pointer_element(pointer->getPointeeType());
+    return pointer != nullptr && supported_pointer_element(pointer->getPointeeType());
   }
 
   // A pointer to a non-throwing, non-variadic function whose parameters and
@@ -1285,6 +1409,22 @@ private:
     return Json(std::move(result));
   }
 
+  std::optional<Json> lower_referent(clang::QualType type,
+                                    clang::SourceLocation location,
+                                    const clang::TypedefNameDecl *source_alias) {
+    if (const auto *record = layout_free_referent(type)) {
+      if (!remember_layout_free_record(record))
+        return std::nullopt;
+      llvm::json::Object nominal;
+      nominal["kind"] = "record";
+      nominal["declaration_id"] = declaration_id(record);
+      nominal["name"] = record_name(record);
+      nominal["is_const"] = type.isConstQualified();
+      return Json(std::move(nominal));
+    }
+    return lower_type(type, location, source_alias);
+  }
+
   std::optional<Json>
   lower_type(clang::QualType type, clang::SourceLocation location,
              const clang::TypedefNameDecl *source_alias = nullptr) {
@@ -1292,12 +1432,11 @@ private:
       return lower_function_pointer_type(type, location);
     if (type->isVoidType()) {
       llvm::json::Object result;
-      result["kind"] = "void";
+      result["kind"] = type.isConstQualified() ? "const_void" : "void";
       return Json(std::move(result));
     }
     if (const auto *reference = type->getAs<clang::LValueReferenceType>()) {
-      auto pointee =
-          lower_type(reference->getPointeeType(), location, source_alias);
+      auto pointee = lower_referent(reference->getPointeeType(), location, source_alias);
       if (!pointee) {
         return std::nullopt;
       }
@@ -1322,7 +1461,7 @@ private:
     if (function_pointer_prototype(type) != nullptr)
       return lower_function_pointer_type(type, location);
     if (const auto *pointer = type->getAs<clang::PointerType>()) {
-      auto pointee = lower_type(pointer->getPointeeType(), location);
+      auto pointee = lower_referent(pointer->getPointeeType(), location, nullptr);
       if (!pointee) {
         return std::nullopt;
       }
@@ -1620,10 +1759,153 @@ private:
     return statement;
   }
 
+  std::optional<Json>
+  lower_ios_failure_throw(const clang::CXXThrowExpr *statement) {
+    const clang::Expr *value = statement->getSubExpr();
+    while (value != nullptr) {
+      value = value->IgnoreParenImpCasts();
+      if (const auto *cleanup = llvm::dyn_cast<clang::ExprWithCleanups>(value))
+        value = cleanup->getSubExpr();
+      else if (const auto *temporary =
+                   llvm::dyn_cast<clang::CXXBindTemporaryExpr>(value))
+        value = temporary->getSubExpr();
+      else if (const auto *temporary =
+                   llvm::dyn_cast<clang::MaterializeTemporaryExpr>(value))
+        value = temporary->getSubExpr();
+      else if (const auto *cast =
+                   llvm::dyn_cast<clang::CXXFunctionalCastExpr>(value))
+        value = cast->getSubExpr();
+      else
+        break;
+    }
+    const auto *construction =
+        llvm::dyn_cast_or_null<clang::CXXConstructExpr>(value);
+    const auto *constructor =
+        construction == nullptr ? nullptr : construction->getConstructor();
+    const auto *record =
+        constructor == nullptr ? nullptr : constructor->getParent();
+    const std::string name = "std::ios_base::failure::failure";
+    auto configured = library_assertions_.find(name);
+    const auto *contract = configured == library_assertions_.end()
+                               ? nullptr
+                               : configured->second.getAsObject();
+    const auto *literal = construction && construction->getNumArgs() == 2
+        ? llvm::dyn_cast<clang::StringLiteral>(
+              construction->getArg(0)->IgnoreParenImpCasts())
+        : nullptr;
+    if (!construction || !constructor || !record ||
+        record->getQualifiedNameAsString() != "std::ios_base::failure" ||
+        constructor->isVariadic() || constructor->getNumParams() != 2 ||
+        !literal || !literal->isOrdinary() || literal->getBytes().size() > 4096 ||
+        !std::all_of(literal->getBytes().begin(), literal->getBytes().end(),
+                     [](unsigned char byte) { return byte > 0 && byte < 128; }) ||
+        !llvm::isa<clang::CXXDefaultArgExpr>(construction->getArg(1)) ||
+        !contract ||
+        contract->getString("kind") != "opaque_exception_constructor") {
+      fail(statement->getThrowLoc(),
+           "ios_failure throws require the pinned std::ios_base::failure "
+           "narrow-literal constructor and its default error code");
+      return std::nullopt;
+    }
+    const auto first = constructor->getParamDecl(0)->getType();
+    const auto second = constructor->getParamDecl(1)->getType();
+    const auto *error_type = second.getNonReferenceType()->getAsCXXRecordDecl();
+    if (!first->isPointerType() || !first->getPointeeType().isConstQualified() ||
+        !context_.hasSameUnqualifiedType(first->getPointeeType(), context_.CharTy) ||
+        !second->isLValueReferenceType() ||
+        !second.getNonReferenceType().isConstQualified() || !error_type ||
+        error_type->getQualifiedNameAsString() != "std::error_code") {
+      fail(statement->getThrowLoc(),
+           "ios_failure constructor has an unsupported signature");
+      return std::nullopt;
+    }
+    auto header = dependency_source(constructor->getLocation());
+    if (!header || *header != contract->getString("header") ||
+        constructor->getDefinition() != nullptr) {
+      fail(statement->getThrowLoc(),
+           "ios_failure constructor must be an external declaration in its "
+           "pinned header");
+      return std::nullopt;
+    }
+    std::filesystem::path file(source_manager_.getFilename(
+        source_manager_.getSpellingLoc(constructor->getLocation())).str());
+    if (file.is_relative())
+      file = std::filesystem::path(compilation_directory_) / file;
+    std::error_code error;
+    file = std::filesystem::canonical(file, error);
+    if (error) {
+      fail(statement->getThrowLoc(),
+           "could not resolve the exception constructor header");
+      return std::nullopt;
+    }
+    dependency_sources_.insert(*header);
+    llvm::json::Object result;
+    result["kind"] = "throw_ios_failure";
+    result["constructor"] = Json(llvm::json::Object(*contract));
+    result["declaration_file"] = file.generic_string();
+    result["message"] = literal->getBytes().str();
+    result["span"] = span(statement->getSourceRange());
+    return Json(std::move(result));
+  }
+
+  std::optional<Json> lower_typed_throw(const clang::CXXThrowExpr *statement,
+                                      const clang::FunctionDecl *function,
+                                      bool cleanup_effects = false) {
+    const clang::Expr *value = statement->getSubExpr();
+    if (!value) { fail(statement->getThrowLoc(), "rethrow is outside the typed exception profile"); return std::nullopt; }
+    const auto *record = value->getType()->getAsCXXRecordDecl();
+    if (record && record->getQualifiedNameAsString() == "std::ios_base::failure")
+      return lower_ios_failure_throw(statement);
+    if (!record || !value->isPRValue() || !record->isAggregate() ||
+        !record->isTriviallyCopyable() || !record->hasTrivialDestructor() ||
+        record->getNumBases() != 0 || record->isPolymorphic() || cleanup_effects) {
+      fail(statement->getThrowLoc(), "typed class throws require an aggregate prvalue with trivial copying/destruction and no cleanup effects");
+      return std::nullopt;
+    }
+    value = value->IgnoreParenImpCasts();
+    if (const auto *cast = llvm::dyn_cast<clang::CXXFunctionalCastExpr>(value))
+      value = cast->getSubExpr()->IgnoreParenImpCasts();
+    const auto *list = llvm::dyn_cast<clang::InitListExpr>(value);
+    const auto *written = list && list->getSyntacticForm() ? list->getSyntacticForm() : list;
+    const unsigned count = std::distance(record->field_begin(), record->field_end());
+    if (!list || !written || written->getNumInits() != count || has_stateless_field(record)) {
+      fail(statement->getThrowLoc(), "aggregate throws require one explicit initializer per field");
+      return std::nullopt;
+    }
+    auto type = lower_type(statement->getSubExpr()->getType().getUnqualifiedType(), statement->getThrowLoc());
+    if (!type) return std::nullopt;
+    llvm::json::Array fields;
+    unsigned index = 0;
+    for (const auto *field : record->fields()) {
+      if (field->getType()->isRecordType() || field->getType()->isArrayType() || field->getType()->isReferenceType()) {
+        fail(field->getLocation(), "opaque aggregate exception fields require supported scalar values"); return std::nullopt;
+      }
+      auto expression = lower_expression(list->getInit(index), function);
+      if (!expression) return std::nullopt;
+      llvm::json::Object reference;
+      reference["record_declaration_id"] = declaration_id(record);
+      reference["declaration_id"] = declaration_id(field);
+      reference["name"] = field->getNameAsString();
+      reference["span"] = span(field->getSourceRange());
+      llvm::json::Object initializer;
+      initializer["field"] = std::move(reference);
+      initializer["value"] = std::move(*expression);
+      initializer["span"] = span(written->getInit(index++)->getSourceRange());
+      fields.push_back(std::move(initializer));
+    }
+    llvm::json::Object result;
+    result["kind"] = "throw_aggregate";
+    result["value_type"] = std::move(*type);
+    result["fields"] = std::move(fields);
+    result["span"] = span(statement->getSourceRange());
+    return Json(std::move(result));
+  }
+
   std::optional<Json> lower_statement(const clang::Stmt *statement,
                                       const clang::FunctionDecl *function,
                                       bool allow_local_declaration,
-                                      bool allow_nested_scope) {
+                                      bool allow_nested_scope,
+                                      bool allow_loop_handler = false) {
     statement = without_branch_weights(statement);
     if (!statement) return std::nullopt;
     if (const auto *loop = llvm::dyn_cast<clang::DoStmt>(statement)) {
@@ -1650,6 +1932,10 @@ private:
       return Json(std::move(result));
     }
     if (const auto *cleanups = llvm::dyn_cast<clang::ExprWithCleanups>(statement)) {
+      if (const auto *throwing = llvm::dyn_cast<clang::CXXThrowExpr>(cleanups->getSubExpr())) {
+        if (exception_behavior_ == "typed") return lower_typed_throw(throwing, function, cleanups->cleanupsHaveSideEffects());
+        if (exception_behavior_ == "ios_failure") return lower_ios_failure_throw(throwing);
+      }
       const auto *call = llvm::dyn_cast<clang::CallExpr>(cleanups->getSubExpr());
       const auto *callee = call == nullptr ? nullptr : call->getDirectCallee();
       // A trivial record assignment still materializes the RHS temporary. Its
@@ -1673,7 +1959,13 @@ private:
     }
     if (const auto *throw_expression =
             llvm::dyn_cast<clang::CXXThrowExpr>(statement)) {
-      if (exception_behavior_ != "scalar_int32") {
+      if (exception_behavior_ == "typed" && throw_expression->getSubExpr() != nullptr &&
+          !throw_expression->getSubExpr()->getType()->isSpecificBuiltinType(clang::BuiltinType::Int))
+        return lower_typed_throw(throw_expression, function);
+      if (exception_behavior_ == "ios_failure" && throw_expression->getSubExpr() != nullptr &&
+          !throw_expression->getSubExpr()->getType()->isSpecificBuiltinType(clang::BuiltinType::Int))
+        return lower_ios_failure_throw(throw_expression);
+      if (exception_behavior_ != "scalar_int32" && exception_behavior_ != "ios_failure" && exception_behavior_ != "typed") {
         fail(throw_expression->getThrowLoc(),
              "throw expressions are outside the normal-only C++ profile");
         return std::nullopt;
@@ -1705,7 +1997,7 @@ private:
              "try/catch is outside the normal-only C++ profile");
         return std::nullopt;
       }
-      if (!allow_nested_scope) {
+      if (!allow_nested_scope && !allow_loop_handler) {
         fail(try_statement->getTryLoc(),
              "nested try/catch is outside the scalar int32 exception profile");
         return std::nullopt;
@@ -1745,6 +2037,13 @@ private:
         // lifetime evidence while stripping only implicit qualification casts.
         while (const auto *cast = llvm::dyn_cast_or_null<clang::ImplicitCastExpr>(assignment_rhs))
           assignment_rhs = cast->getSubExpr()->IgnoreParens();
+        if (method != nullptr && method->isCopyAssignmentOperator() &&
+            !method->isDeleted() && !method->isVirtual() &&
+            (is_axiom(method) || is_external(method)) &&
+            operation->getNumArgs() == 2 && operation->getArg(0)->isLValue() &&
+            operation->getArg(1)->isLValue() &&
+            !llvm::isa_and_nonnull<clang::MaterializeTemporaryExpr>(assignment_rhs))
+          return lower_call(operation, function);
         if (method != nullptr && method->isCopyAssignmentOperator() &&
             method->isTrivial() && !method->isDeleted() && !method->isVirtual() &&
             method->getParent()->hasTrivialDestructor() && operation->getNumArgs() == 2 &&
@@ -1869,11 +2168,12 @@ private:
       }
       llvm::json::Object result;
       const clang::Expr *left = binary->getLHS()->IgnoreParens();
+      const auto *member = llvm::dyn_cast<clang::MemberExpr>(left);
+      const char *compound_operator = nullptr;
       if (binary->getOpcode() == clang::BO_AddAssign ||
           binary->getOpcode() == clang::BO_SubAssign) {
         const auto *compound =
             llvm::cast<clang::CompoundAssignOperator>(binary);
-        const auto *member = llvm::dyn_cast<clang::MemberExpr>(left);
         if (member == nullptr ||
             !context_.hasSameType(compound->getComputationLHSType(),
                                   left->getType()) ||
@@ -1888,26 +2188,8 @@ private:
                                          "same-width operands");
           return std::nullopt;
         }
-        auto loaded = lower_member(member, function);
-        auto value_type = lower_type(left->getType(), left->getExprLoc());
-        auto sum_type = lower_type(left->getType(), left->getExprLoc());
-        if (!loaded || !value_type || !sum_type)
-          return std::nullopt;
-        llvm::json::Object load;
-        load["kind"] = "member_load";
-        load["object"] = std::move(loaded->object);
-        load["field"] = std::move(loaded->field);
-        load["value_type"] = std::move(*value_type);
-        load["span"] = span(left->getSourceRange());
-        llvm::json::Object sum;
-        sum["kind"] = "binary";
-        sum["operator"] =
+        compound_operator =
             binary->getOpcode() == clang::BO_AddAssign ? "add" : "subtract";
-        sum["left"] = std::move(load);
-        sum["right"] = std::move(*value);
-        sum["value_type"] = std::move(*sum_type);
-        sum["span"] = span(binary->getSourceRange());
-        value = Json(std::move(sum));
       }
       if (const auto *call = llvm::dyn_cast<clang::CallExpr>(left);
           call != nullptr && binary->getOpcode() == clang::BO_Assign) {
@@ -1931,14 +2213,49 @@ private:
         result["callee"] = std::move(operation->callee);
         result["arguments"] = std::move(operation->arguments);
         result["value_type"] = std::move(*value_type);
-      } else if (const auto *member = llvm::dyn_cast<clang::MemberExpr>(left)) {
-        auto lowered = lower_member(member, function);
-        if (!lowered) {
-          return std::nullopt;
+      } else if (member != nullptr) {
+        const auto *call = llvm::dyn_cast<clang::CallExpr>(member->getBase()->IgnoreParens());
+        if (call != nullptr && !member->isArrow()) {
+          auto lowered = lower_returned_member(member, call, function);
+          if (!lowered) return std::nullopt;
+          result["kind"] = "call_store";
+          result["callee"] = std::move(lowered->call.callee);
+          result["arguments"] = std::move(lowered->call.arguments);
+          result["value_type"] = std::move(lowered->reference_type);
+          result["field"] = std::move(lowered->field);
+          if (compound_operator != nullptr)
+            result["compound_operator"] = compound_operator;
+        } else {
+          auto lowered = lower_member(member, function);
+          if (!lowered) return std::nullopt;
+          if (compound_operator != nullptr) {
+            auto value_type = lower_type(left->getType(), left->getExprLoc());
+            if (!value_type) return std::nullopt;
+            llvm::json::Object load;
+            load["kind"] = "member_load";
+            load["object"] = lowered->object;
+            load["field"] = lowered->field;
+            load["value_type"] = *value_type;
+            load["span"] = span(left->getSourceRange());
+            llvm::json::Object sum;
+            sum["kind"] = "binary";
+            sum["operator"] = compound_operator;
+            sum["left"] = std::move(load);
+            sum["right"] = std::move(*value);
+            sum["value_type"] = std::move(*value_type);
+            sum["span"] = span(binary->getSourceRange());
+            value = Json(std::move(sum));
+          }
+          result["kind"] = "member_store";
+          result["object"] = std::move(lowered->object);
+          result["field"] = std::move(lowered->field);
         }
-        result["kind"] = "member_store";
-        result["object"] = std::move(lowered->object);
-        result["field"] = std::move(lowered->field);
+      } else if (const auto *subscript =
+                     llvm::dyn_cast<clang::ArraySubscriptExpr>(left)) {
+        auto pointer = lower_subscript_pointer(subscript, function);
+        if (!pointer) return std::nullopt;
+        result["kind"] = "store";
+        result["pointer"] = std::move(*pointer);
       } else if (const auto *dereference =
                      llvm::dyn_cast<clang::UnaryOperator>(left);
           dereference != nullptr && dereference->getOpcode() == clang::UO_Deref) {
@@ -1961,14 +2278,15 @@ private:
       return Json(std::move(result));
     }
     if (const auto *returned = llvm::dyn_cast<clang::ReturnStmt>(statement)) {
-      if (returned->getRetValue() == nullptr) {
-        fail(returned->getReturnLoc(),
-             "the first C++ slice requires an int return value");
-        return std::nullopt;
-      }
       llvm::json::Object result;
-      const auto *reference_return = function->getReturnType()->getAs<clang::LValueReferenceType>();
-      if (function->getReturnType()->isRecordType() &&
+      if (returned->getRetValue() == nullptr) {
+        if (!function->getReturnType()->isVoidType() ||
+            llvm::isa<clang::CXXConstructorDecl, clang::CXXDestructorDecl>(function)) {
+          fail(returned->getReturnLoc(), "C++ value-free returns require an ordinary void function");
+          return std::nullopt;
+        }
+        result["kind"] = "return_void";
+      } else if (function->getReturnType()->isRecordType() &&
           archetype_name(function->getReturnType()) == nullptr) {
         const auto *operand = returned->getRetValue()->IgnoreParenImpCasts();
         if (const auto *cast = llvm::dyn_cast<clang::CXXFunctionalCastExpr>(operand);
@@ -2053,6 +2371,7 @@ private:
         }
         result["value_type"] = std::move(*value_type);
       } else {
+        const auto *reference_return = function->getReturnType()->getAs<clang::LValueReferenceType>();
         auto scalar_call = lower_scalar_call_source(returned->getRetValue());
         if (!scalar_call) return std::nullopt;
         const auto *call = scalar_call->call;
@@ -2065,7 +2384,9 @@ private:
                                      "and caller return types");
             return std::nullopt;
           }
-          auto lowered = lower_call_operation(call, function, true);
+          auto lowered = lower_call_operation(
+              call, function, true, {}, reference_return == nullptr &&
+                  !call->getCallReturnType(context_)->isReferenceType());
           auto value_type = lower_type(reference_return != nullptr ? function->getReturnType() : returned->getRetValue()->getType(),
                                        returned->getRetValue()->getExprLoc(),
                                        direct_source_alias(function->getTypeSourceInfo()));
@@ -2134,7 +2455,8 @@ private:
         members.push_back(loop->getBody());
       for (const clang::Stmt *member : members) {
         if (is_checked_runtime_noop(member)) continue;
-        auto lowered = lower_statement(member, function, true, false);
+        auto lowered = lower_statement(member, function, true, false,
+                                       allow_nested_scope);
         if (!lowered) {
           --loop_depth_;
           return std::nullopt;
@@ -2210,7 +2532,7 @@ private:
 
   std::optional<Json> lower_call(const clang::CallExpr *call,
                                  const clang::FunctionDecl *caller) {
-    auto lowered = lower_call_operation(call, caller, true);
+    auto lowered = lower_call_operation(call, caller, true, {}, true);
     if (!lowered) {
       return std::nullopt;
     }
@@ -2354,6 +2676,11 @@ private:
 
   bool remember_local_declaration(const clang::FunctionDecl *function,
                                   const clang::VarDecl *local) {
+    if (local->isImplicit() || local->getIdentifier() == nullptr) {
+      fail(local->getLocation(),
+           "unsupported C++ construct: a compiler local has no written declaration");
+      return false;
+    }
     unsigned &count = local_declaration_counts_[function->getCanonicalDecl()];
     if (count == kMaxLocalDeclarations) {
       fail(local->getLocation(),
@@ -2397,6 +2724,10 @@ private:
         std::string kind;
         switch (cast->getCastKind()) {
         case clang::CK_NoOp:
+          if (supported_pointer_qualification(cast)) {
+            kind = "pointer_qualification";
+            break;
+          }
           if (!context_.hasSameType(cast->getType(), cast->getSubExpr()->getType())) {
             fail(cast->getExprLoc(), "unsupported C++ call-result no-op conversion");
             return std::nullopt;
@@ -2493,7 +2824,7 @@ private:
     const auto *local_pointer = local->getType()->getAs<clang::PointerType>();
     const auto *pointed_record = record_pointer_target(local->getType());
     const bool mutable_pointer = (local_pointer && !local->getType().hasQualifiers() &&
-        !local_pointer->getPointeeType().hasQualifiers() && supported_pointer_element(local_pointer->getPointeeType())) ||
+        supported_pointer_element(local_pointer->getPointeeType())) ||
         pointed_record != nullptr;
     if (pointed_record != nullptr && !remember_record(pointed_record)) {
       return std::nullopt;
@@ -2501,6 +2832,12 @@ private:
     const auto *local_reference = local->getType()->getAs<clang::LValueReferenceType>();
     const bool int_reference = local_reference != nullptr &&
         supported_pointer_element(local_reference->getPointeeType());
+    const auto *reference_record = local_reference == nullptr ? nullptr :
+        local_reference->getPointeeType()->getAsCXXRecordDecl();
+    const bool record_reference = reference_record != nullptr &&
+        !local_reference->getPointeeType().isVolatileQualified() &&
+        !local_reference->getPointeeType().isRestrictQualified();
+    if (record_reference && !remember_record(reference_record)) return std::nullopt;
     const auto *record_type = local->getType()->getAs<clang::RecordType>();
     const auto *record =
         record_type == nullptr
@@ -2525,12 +2862,12 @@ private:
            "exception-enabled normal-only C++ local objects require trivial destruction");
       return std::nullopt;
     }
-    if (!scalar_int && !mutable_pointer && !record_object && !int_reference &&
+    if (!scalar_int && !mutable_pointer && !record_object && !int_reference && !record_reference &&
         !function_pointer_local) {
       fail(local->getLocation(),
            "the supported automatic C++ local must resolve to "
            "signed/unsigned "
-           "32/64/128-bit integer or unsigned char, an initialized native object or simple record pointer, a native element lvalue reference, a function pointer, or one simple record object");
+           "32/64/128-bit integer or unsigned char, an initialized native object or simple record pointer, a native element or record lvalue reference, a function pointer, or one simple record object");
       return std::nullopt;
     }
     if (!local->hasInit() && !mutable_int) {
@@ -2700,7 +3037,16 @@ private:
                                    ? nullptr
                                    : llvm::dyn_cast_or_null<clang::CXXConstructorDecl>(
                                          constructor->getDefinition());
-      if (local->getInitStyle() != clang::VarDecl::CallInit ||
+      // Copy initialization of an opaque object invokes the resolved copy
+      // constructor. Preserve that call so its contract can establish the
+      // destination's logical state.
+      const bool opaque_copy =
+          local->getInitStyle() == clang::VarDecl::CInit &&
+          constructor != nullptr && constructor->isCopyConstructor() &&
+          constructor->isTrivial() && !constructor->isDeleted() &&
+          is_axiom(constructor) && construction->getNumArgs() == 1 &&
+          construction->getArg(0)->isLValue();
+      if ((local->getInitStyle() != clang::VarDecl::CallInit && !opaque_copy) ||
           construction == nullptr || definition == nullptr ||
           construction->getConstructionKind() != clang::CXXConstructionKind::Complete ||
           definition->getParent()->getCanonicalDecl() !=
@@ -2733,7 +3079,7 @@ private:
       initializer["span"] = span(source_initializer->getSourceRange());
     } else if (const auto *call = initializer_call;
                call != nullptr && !is_numeric_limits_max_call(call)) {
-      if (!(int_reference
+      if (!((int_reference || record_reference)
               ? source_initializer->isLValue() && scalar_call->conversions.empty() &&
                 context_.hasSameType(call->getCallReturnType(context_), local->getType())
               : context_.hasSameType(source_initializer->getType().getUnqualifiedType(), local->getType().getUnqualifiedType()))) {
@@ -2741,7 +3087,8 @@ private:
              "C++ call capture requires matching final initializer and local types");
         return std::nullopt;
       }
-      auto lowered = lower_call_operation(call, function, true);
+      auto lowered = lower_call_operation(
+          call, function, true, {}, !call->getCallReturnType(context_)->isReferenceType());
       if (!lowered) {
         return std::nullopt;
       }
@@ -2752,7 +3099,7 @@ private:
       initializer["arguments"] = std::move(lowered->arguments);
       initializer["span"] = std::move(lowered->span);
     } else {
-      auto value = int_reference
+      auto value = (int_reference || record_reference)
           ? lower_reference_binding(source_initializer, local->getType(), function)
           : lower_expression(source_initializer, function);
       if (!value) {
@@ -2972,6 +3319,26 @@ private:
     return false;
   }
 
+  const clang::CallExpr *nested_argument_call(const clang::Expr *argument) const {
+    argument = argument->IgnoreParens();
+    const auto *defaulted = llvm::dyn_cast<clang::CXXDefaultArgExpr>(argument);
+    if (defaulted == nullptr) return llvm::dyn_cast<clang::CallExpr>(argument);
+
+    // Keep constant defaults on the existing constant-evaluation path.
+    // Select only a direct runtime call with no argument subexpressions.
+    const auto *call = llvm::dyn_cast<clang::CallExpr>(defaulted->getExpr()->IgnoreParens());
+    if (call == nullptr || call->getNumArgs() != 0) return nullptr;
+    const auto *callee = call->getDirectCallee();
+    const auto *prototype = callee == nullptr ? nullptr :
+        callee->getType()->getAs<clang::FunctionProtoType>();
+    if (prototype == nullptr || !prototype->isNothrow() ||
+        callee->isConstexpr() || callee->getBuiltinID() != 0 ||
+        !supported_integer_type(call->getType()))
+      return nullptr;
+    const auto *method = llvm::dyn_cast<clang::CXXMethodDecl>(callee);
+    return method == nullptr || method->isStatic() ? call : nullptr;
+  }
+
   bool scalar_only_call(const clang::CallExpr *call) const {
     const auto *callee = call->getDirectCallee();
     if (callee == nullptr) return false;
@@ -2981,10 +3348,32 @@ private:
       if (!parameter->getType()->isIntegerType()) return false;
     for (const auto *argument : call->arguments()) {
       if (!argument->getType()->isIntegerType()) return false;
-      if (const auto *nested = llvm::dyn_cast<clang::CallExpr>(argument->IgnoreParens()))
+      if (const auto *nested = nested_argument_call(argument))
         if (!is_numeric_limits_max_call(nested)) return false;
     }
     return true;
+  }
+
+  // Capture directly resolved getters as expression observers. Click checks
+  // their read-only contracts before verifying the surrounding call.
+  bool observer_argument(const clang::Expr *argument,
+                         clang::QualType parameter_type) const {
+    if (!context_.hasSameUnqualifiedType(argument->getType(), parameter_type))
+      return false;
+    argument = argument->IgnoreParens();
+    if (const auto *cast = llvm::dyn_cast<clang::ImplicitCastExpr>(argument);
+        cast != nullptr && supported_void_pointer_cast(cast))
+      argument = cast->getSubExpr()->IgnoreParens();
+    const auto *call =
+        llvm::dyn_cast<clang::CXXMemberCallExpr>(argument);
+    const auto *method = call == nullptr ? nullptr : call->getMethodDecl();
+    const auto *prototype = method == nullptr ? nullptr :
+        method->getType()->getAs<clang::FunctionProtoType>();
+    return method != nullptr && method->isConst() && !method->isVirtual() &&
+           prototype != nullptr && prototype->isNothrow() &&
+           call->getNumArgs() == 0 && call->isPRValue() &&
+           !call->getType()->isRecordType() &&
+           !parameter_type->isReferenceType();
   }
 
   bool field_scalar_argument(const clang::Expr *expression) const {
@@ -3171,7 +3560,9 @@ private:
   std::optional<LoweredCall>
   lower_call_operation(const clang::CallExpr *call,
                        const clang::FunctionDecl *caller,
-                       bool allow_nested = false) {
+                       bool allow_nested = false,
+                       clang::SourceLocation default_use = {},
+                       bool prepare_opaque_copies = false) {
     const clang::FunctionDecl *callee = call->getDirectCallee();
     // A value of an abstract type argument is passed only to a method of a
     // template at abstract arguments, which is that template's method at
@@ -3236,7 +3627,7 @@ private:
       }
     }
     const clang::FunctionDecl *definition = callee->getDefinition();
-    if (definition == nullptr && is_axiom(callee))
+    if (definition == nullptr && (is_axiom(callee) || is_external(callee)))
       definition = callee;
     if (method != nullptr && method->isPureVirtual())
       definition = method->getCanonicalDecl();
@@ -3247,7 +3638,8 @@ private:
     }
     const clang::SourceLocation definition_location =
         source_manager_.getSpellingLoc(definition->getLocation());
-    if (!is_axiom(definition) && !executable_source(definition_location)) {
+    if (!is_axiom(definition) && !is_external(definition) &&
+        !executable_source(definition_location)) {
       fail(call->getExprLoc(),
            "the supported C++ call graph requires definitions in selected or dependency sources");
       return std::nullopt;
@@ -3258,12 +3650,22 @@ private:
       return std::nullopt;
     }
 
+    // A direct record lvalue receiver has a fixed object identity. Evaluating
+    // one argument first cannot rebind it, unlike a receiver loaded through
+    // a pointer or a member access.
+    const auto *receiver_name = receiver == nullptr ? nullptr :
+        llvm::dyn_cast<clang::DeclRefExpr>(receiver->IgnoreParenImpCasts());
+    const bool stable_receiver = receiver_name != nullptr &&
+        llvm::isa<clang::VarDecl>(receiver_name->getDecl()) &&
+        receiver->getType()->isRecordType();
+    bool observe_arguments = false;
     if (allow_nested) {
       unsigned nested_calls = 0;
+      bool converted_observer = false;
       for (unsigned index = argument_offset; index < call->getNumArgs();
            ++index) {
-        const auto *nested = llvm::dyn_cast<clang::CallExpr>(
-            call->getArg(index)->IgnoreParens());
+        const auto *argument = call->getArg(index);
+        const auto *nested = nested_argument_call(argument);
         if (nested != nullptr && nested->getDirectCallee() == nullptr) {
           fail(nested->getExprLoc(),
                "a call through a function pointer is not admitted as a call argument");
@@ -3271,25 +3673,45 @@ private:
         }
         if (nested != nullptr && !is_numeric_limits_max_call(nested))
           ++nested_calls;
+        const auto *cast = llvm::dyn_cast<clang::ImplicitCastExpr>(argument->IgnoreParens());
+        converted_observer = converted_observer ||
+            (cast != nullptr && supported_void_pointer_cast(cast) &&
+             observer_argument(argument, definition->getParamDecl(index - argument_offset)->getType()));
       }
-      if (nested_calls > 1 || (nested_calls != 0 && has_receiver)) {
-        fail(call->getExprLoc(),
-             "nested C++ call arguments require one call and order-independent scalar "
-             "siblings to preserve evaluation order");
-        return std::nullopt;
+      if (converted_observer || nested_calls > 1 ||
+          (nested_calls != 0 && has_receiver && !stable_receiver)) {
+        observe_arguments = true;
+        for (unsigned index = argument_offset; index < call->getNumArgs(); ++index) {
+          const auto *argument = call->getArg(index);
+          const auto *defaulted = llvm::dyn_cast<clang::CXXDefaultArgExpr>(argument);
+          const auto parameter = definition->getParamDecl(index - argument_offset)->getType();
+          if (observer_argument(argument, parameter) ||
+              (!parameter->isReferenceType() &&
+               (stable_scalar_argument(argument, caller) ||
+                (defaulted != nullptr && defaulted->getExpr()->getType()->isIntegerType() &&
+                 defaulted->getExpr()->isCXX11ConstantExpr(context_)))))
+            continue;
+          observe_arguments = false;
+          break;
+        }
+        if (!observe_arguments) {
+          fail(call->getExprLoc(),
+               "nested C++ call arguments require one call and order-independent scalar "
+               "siblings to preserve evaluation order");
+          return std::nullopt;
+        }
       }
-      if (nested_calls == 1) {
+      if (nested_calls == 1 && !observe_arguments) {
         bool isolated = false;
         for (unsigned index = argument_offset; index < call->getNumArgs(); ++index) {
-          const auto *nested = llvm::dyn_cast<clang::CallExpr>(call->getArg(index)->IgnoreParens());
+          const auto *nested = nested_argument_call(call->getArg(index));
           if (nested != nullptr && !is_numeric_limits_max_call(nested))
             isolated = scalar_only_call(nested);
         }
         for (unsigned index = argument_offset; index < call->getNumArgs();
              ++index) {
           const auto *argument = call->getArg(index);
-          const auto *nested =
-              llvm::dyn_cast<clang::CallExpr>(argument->IgnoreParens());
+          const auto *nested = nested_argument_call(argument);
           if (nested != nullptr && !is_numeric_limits_max_call(nested))
             continue;
           if (!stable_scalar_argument(argument, caller) &&
@@ -3315,12 +3737,11 @@ private:
     }
     for (unsigned index = 0; index < definition->getNumParams(); ++index) {
       const auto *source_argument = call->getArg(index + argument_offset);
-      const auto *nested =
-          llvm::dyn_cast<clang::CallExpr>(source_argument->IgnoreParens());
+      const auto *nested = nested_argument_call(source_argument);
       std::optional<Json> argument;
-      if (allow_nested && nested != nullptr &&
+      if (allow_nested && !observe_arguments && nested != nullptr &&
           !is_numeric_limits_max_call(nested)) {
-        if (has_receiver ||
+        if ((has_receiver && !stable_receiver) ||
             definition->getParamDecl(index)->getType()->isReferenceType() ||
             !context_.hasSameType(source_argument->getType(),
                                   definition->getParamDecl(index)->getType())) {
@@ -3329,8 +3750,21 @@ private:
                "argument to preserve evaluation order");
           return std::nullopt;
         }
-        auto operation = lower_call_operation(nested, caller, true);
-        auto value_type = lower_type(nested->getType(), nested->getExprLoc());
+        clang::SourceLocation use_location;
+        if (const auto *defaulted = llvm::dyn_cast<clang::CXXDefaultArgExpr>(
+                source_argument->IgnoreParens())) {
+          use_location = defaulted->getUsedLocation();
+          const auto source = executable_source(
+              source_manager_.getSpellingLoc(nested->getExprLoc()));
+          if (!source) {
+            fail(use_location, "C++ runtime default arguments require a selected or dependency source");
+            return std::nullopt;
+          }
+          if (*source != logical_source_) dependency_sources_.insert(*source);
+        }
+        auto operation = lower_call_operation(nested, caller, true, use_location);
+        auto value_type = lower_type(nested->getType(),
+                                     use_location.isValid() ? use_location : nested->getExprLoc());
         if (!operation || !value_type)
           return std::nullopt;
         llvm::json::Object value;
@@ -3341,8 +3775,9 @@ private:
         value["span"] = std::move(operation->span);
         argument = Json(std::move(value));
       } else {
-        argument = lower_call_argument(source_argument,
-                                       definition->getParamDecl(index), caller);
+        const auto *parameter = definition->getParamDecl(index);
+        argument = lower_call_argument(source_argument, parameter->getType(),
+                                       parameter->getLocation(), caller, prepare_opaque_copies);
       }
       if (!argument) {
         return std::nullopt;
@@ -3358,13 +3793,15 @@ private:
     reference["declaration_id"] = declaration_id(definition);
     reference["name"] =
         method != nullptr ? method_name(method) : function_name(definition);
-    reference["span"] = span(call->getCallee()->getSourceRange());
+    reference["span"] = span(default_use.isValid() ? clang::SourceRange(default_use)
+                                                   : call->getCallee()->getSourceRange());
     // A qualified call of a virtual method runs that method, whatever the
     // receiver's dynamic type.
     if (qualified && method != nullptr && method->isVirtual())
       reference["qualified"] = true;
 
-    Json call_span = span(call->getSourceRange());
+    Json call_span = span(default_use.isValid() ? clang::SourceRange(default_use)
+                                                : call->getSourceRange());
     if (!state_.error.empty()) {
       return std::nullopt;
     }
@@ -3377,8 +3814,9 @@ private:
                           const clang::FunctionDecl *function) {
     const auto *reference = reference_type->getAs<clang::LValueReferenceType>();
     if (reference == nullptr || !expression->isLValue() ||
-        !supported_pointer_element(reference->getPointeeType())) {
-      fail(expression->getExprLoc(), "C++ reference results require a native element lvalue");
+        (!supported_pointer_element(reference->getPointeeType()) &&
+         reference->getPointeeType()->getAsCXXRecordDecl() == nullptr)) {
+      fail(expression->getExprLoc(), "C++ reference bindings require a native element or record lvalue");
       return std::nullopt;
     }
     const auto *source = expression->IgnoreParenImpCasts();
@@ -3394,7 +3832,8 @@ private:
           parameter->getType()->getAs<clang::LValueReferenceType>();
       const bool member = llvm::isa<clang::MemberExpr>(source);
       const bool scalar_object = parameter != nullptr && parameter->hasLocalStorage() &&
-          supported_pointer_element(parameter->getType());
+          (supported_pointer_element(parameter->getType()) ||
+           parameter->getType()->getAsCXXRecordDecl() != nullptr);
       if (!member && (parameter == nullptr || parameter->getDeclContext() != function ||
           (parameter_reference == nullptr && !scalar_object))) {
         fail(expression->getExprLoc(), "C++ references currently bind existing references, automatic native element objects, native element fields, or pointer dereferences");
@@ -3432,15 +3871,61 @@ private:
   std::optional<Json>
   lower_call_argument(const clang::Expr *argument, clang::QualType parameter_type,
                       clang::SourceLocation parameter_location,
-                      const clang::FunctionDecl *caller) {
+                      const clang::FunctionDecl *caller, bool prepare_opaque_copies = false) {
     if (std_function_prototype(parameter_type) != nullptr)
       return lower_std_function_argument(argument, parameter_type, parameter_location,
                                          caller);
     llvm::json::Object result;
     if (parameter_type->getAsCXXRecordDecl() != nullptr) {
-      const auto *construction = llvm::dyn_cast<clang::CXXConstructExpr>(argument->IgnoreParenImpCasts());
+      const auto *operand = argument->IgnoreParenImpCasts();
+      if (const auto *cast = llvm::dyn_cast<clang::CXXFunctionalCastExpr>(operand);
+          cast != nullptr && cast->getCastKind() == clang::CK_ConstructorConversion &&
+          context_.hasSameUnqualifiedType(cast->getType(), parameter_type))
+        operand = cast->getSubExpr()->IgnoreParenImpCasts();
+      const auto *construction = llvm::dyn_cast<clang::CXXConstructExpr>(operand);
       const auto *constructor = construction == nullptr ? nullptr : construction->getConstructor();
       const auto *record = parameter_type->getAsCXXRecordDecl();
+      const bool opaque_copy =
+          prepare_opaque_copies && constructor != nullptr && constructor->isCopyConstructor() &&
+          constructor->isTrivial() && is_axiom(constructor) &&
+          archetype_name(parameter_type) == nullptr && construction->getNumArgs() == 1 &&
+          construction->getArg(0)->isLValue();
+      if (constructor != nullptr &&
+          (!constructor->isCopyOrMoveConstructor() || opaque_copy) &&
+          construction->isPRValue() && !constructor->isDeleted() &&
+          record->isTriviallyCopyable() && record->hasTrivialDestructor() &&
+          context_.hasSameUnqualifiedType(construction->getType(), parameter_type)) {
+        const auto *definition = constructor->getDefinition();
+        if (definition == nullptr && is_axiom(constructor)) definition = constructor;
+        if (definition == nullptr || construction->getNumArgs() != definition->getNumParams()) {
+          fail(argument->getExprLoc(), "C++ temporary constructor requires a resolved exact argument list");
+          return std::nullopt;
+        }
+        llvm::json::Array arguments;
+        for (unsigned index = 0; index < construction->getNumArgs(); ++index) {
+          auto value = lower_call_argument(construction->getArg(index), definition->getParamDecl(index), caller);
+          if (!value) return std::nullopt;
+          if (!opaque_copy && value->getAsObject()->getString("kind") != "value") {
+            fail(argument->getExprLoc(), "C++ temporary constructor arguments require pure values");
+            return std::nullopt;
+          }
+          arguments.push_back(std::move(*value));
+        }
+        if (!remember_function(definition)) return std::nullopt;
+        auto value_type = lower_type(parameter_type, parameter_location);
+        if (!value_type) return std::nullopt;
+        llvm::json::Object callee;
+        callee["declaration_id"] = declaration_id(definition);
+        callee["name"] = constructor_name(constructor);
+        callee["span"] = span(construction->getSourceRange());
+        result["kind"] = "construct";
+        if (opaque_copy) result["opaque_copy"] = true;
+        result["callee"] = std::move(callee);
+        result["arguments"] = std::move(arguments);
+        result["value_type"] = std::move(*value_type);
+        result["span"] = span(argument->getSourceRange());
+        return Json(std::move(result));
+      }
       if (constructor == nullptr || !constructor->isCopyConstructor() ||
           !constructor->isTrivial() || constructor->isDeleted() ||
           construction->getNumArgs() != 1 || !construction->getArg(0)->isLValue() ||
@@ -4347,6 +4832,19 @@ private:
     return segment;
   }
 
+  // Declaration spelling is separate from the width-based execution types.
+  // In particular, LP64 overloads on long and long long remain distinct.
+  llvm::json::Array parameter_type_spellings(const clang::FunctionDecl *declaration) {
+    clang::PrintingPolicy policy = context_.getPrintingPolicy();
+    policy.SuppressTagKeyword = true;
+    llvm::json::Array types;
+    for (const auto *parameter : declaration->parameters()) {
+      auto type = parameter->getType().getCanonicalType().getUnqualifiedType();
+      types.push_back(without_archetypes(type.getAsString(policy)));
+    }
+    return types;
+  }
+
   // Template arguments as Clang prints them against their parameters,
   // `<long long, true>`: a trailing argument equal to its default is left
   // out and an integer is printed without a suffix, so `std::span<int>` and
@@ -4468,6 +4966,38 @@ private:
     return Json(std::move(result));
   }
 
+  // Builtin scalar p[i] has the existing *(p + i) representation. Preserve
+  // the written operand order, including the reversed spelling i[p].
+  std::optional<Json> lower_subscript_pointer(
+      const clang::ArraySubscriptExpr *subscript,
+      const clang::FunctionDecl *function) {
+    const auto *pointer_type =
+        subscript->getBase()->getType()->getAs<clang::PointerType>();
+    const auto index_type = subscript->getIdx()->getType();
+    if (pointer_type == nullptr ||
+        !supported_pointer_element(pointer_type->getPointeeType()) ||
+        !index_type->isIntegerType() ||
+        (context_.getTypeSize(index_type) != 32 &&
+         context_.getTypeSize(index_type) != 64)) {
+      fail(subscript->getExprLoc(),
+           "C++ builtin subscripts require a supported native scalar pointer and a 32/64-bit index");
+      return std::nullopt;
+    }
+    auto left = lower_expression(subscript->getLHS(), function);
+    auto right = lower_expression(subscript->getRHS(), function);
+    auto value_type =
+        lower_type(subscript->getBase()->getType(), subscript->getExprLoc());
+    if (!left || !right || !value_type) return std::nullopt;
+    llvm::json::Object result;
+    result["kind"] = "binary";
+    result["operator"] = "add";
+    result["left"] = std::move(*left);
+    result["right"] = std::move(*right);
+    result["value_type"] = std::move(*value_type);
+    result["span"] = span(subscript->getSourceRange());
+    return Json(std::move(result));
+  }
+
   // A read of the value `source`, an lvalue of `type`: a field, a
   // dereference, or a named place.
   std::optional<Json> lower_load(const clang::Expr *source, clang::QualType type,
@@ -4479,13 +5009,30 @@ private:
     }
     llvm::json::Object result;
     if (const auto *member = llvm::dyn_cast<clang::MemberExpr>(source)) {
-      auto lowered = lower_member(member, function);
-      if (!lowered) {
-        return std::nullopt;
+      if (const auto *call = llvm::dyn_cast<clang::CallExpr>(member->getBase()->IgnoreParens());
+          call != nullptr && !member->isArrow()) {
+        auto lowered = lower_returned_member(member, call, function);
+        if (!lowered) return std::nullopt;
+        llvm::json::Object projection;
+        projection["reference_type"] = std::move(lowered->reference_type);
+        projection["field"] = std::move(lowered->field);
+        result["kind"] = "observer_call";
+        result["callee"] = std::move(lowered->call.callee);
+        result["arguments"] = std::move(lowered->call.arguments);
+        result["returned_member"] = std::move(projection);
+      } else {
+        auto lowered = lower_member(member, function);
+        if (!lowered) return std::nullopt;
+        result["kind"] = "member_load";
+        result["object"] = std::move(lowered->object);
+        result["field"] = std::move(lowered->field);
       }
-      result["kind"] = "member_load";
-      result["object"] = std::move(lowered->object);
-      result["field"] = std::move(lowered->field);
+    } else if (const auto *subscript =
+                   llvm::dyn_cast<clang::ArraySubscriptExpr>(source)) {
+      auto pointer = lower_subscript_pointer(subscript, function);
+      if (!pointer) return std::nullopt;
+      result["kind"] = "dereference";
+      result["pointer"] = std::move(*pointer);
     } else if (const auto *dereference =
             llvm::dyn_cast<clang::UnaryOperator>(source);
         dereference != nullptr && dereference->getOpcode() == clang::UO_Deref) {
@@ -4495,6 +5042,23 @@ private:
       }
       result["kind"] = "dereference";
       result["pointer"] = std::move(*pointer);
+    } else if (const auto *call = llvm::dyn_cast<clang::CallExpr>(source);
+               call != nullptr && source->isLValue()) {
+      const auto *callee = call->getDirectCallee();
+      const auto *reference = callee == nullptr ? nullptr :
+          callee->getReturnType()->getAs<clang::LValueReferenceType>();
+      if (reference == nullptr || !supported_pointer_element(reference->getPointeeType())) {
+        fail(source->getExprLoc(),
+             "C++ expression reference reads require a direct call returning a supported scalar lvalue reference");
+        return std::nullopt;
+      }
+      auto operation = lower_call_operation(call, function, true);
+      auto reference_type = lower_type(callee->getReturnType(), call->getExprLoc());
+      if (!operation || !reference_type) return std::nullopt;
+      result["kind"] = "observer_call";
+      result["callee"] = std::move(operation->callee);
+      result["arguments"] = std::move(operation->arguments);
+      result["reference_load"] = std::move(*reference_type);
     } else {
       auto place = lower_place_reference(source, function);
       if (!place) {
@@ -4579,6 +5143,30 @@ private:
       return boolean_constant(boolean->getValue(), boolean->getSourceRange(),
                               false);
     }
+    if (const auto *cast = llvm::dyn_cast<clang::CastExpr>(expression);
+        cast != nullptr && supported_void_pointer_cast(cast)) {
+      auto value = lower_expression(cast->getSubExpr(), function);
+      auto value_type = lower_type(cast->getType(), cast->getExprLoc());
+      if (!value || !value_type) return std::nullopt;
+      llvm::json::Object result;
+      result["kind"] = "void_pointer_cast";
+      result["value"] = std::move(*value);
+      result["value_type"] = std::move(*value_type);
+      result["span"] = span(cast->getSourceRange());
+      return Json(std::move(result));
+    }
+    if (const auto *cast = llvm::dyn_cast<clang::CastExpr>(expression);
+        cast != nullptr && supported_pointer_qualification(cast)) {
+      auto value = lower_expression(cast->getSubExpr(), function);
+      auto value_type = lower_type(cast->getType(), cast->getExprLoc());
+      if (!value || !value_type) return std::nullopt;
+      llvm::json::Object result;
+      result["kind"] = "pointer_qualification";
+      result["value"] = std::move(*value);
+      result["value_type"] = std::move(*value_type);
+      result["span"] = span(cast->getSourceRange());
+      return Json(std::move(result));
+    }
     // Only literal null conversions are total, effect-free pointer values.
     // A nullptr_t call or variable still has evaluation behavior and is not
     // silently folded to a literal by this boundary.
@@ -4592,10 +5180,9 @@ private:
         return std::nullopt;
       }
       const auto *pointer = cast->getType()->getAs<clang::PointerType>();
-      if ((pointer == nullptr || pointer->getPointeeType().hasQualifiers() ||
-           !supported_pointer_element(pointer->getPointeeType())) &&
+      if ((pointer == nullptr || !supported_pointer_element(pointer->getPointeeType())) &&
           record_pointer_target(cast->getType()) == nullptr) {
-        fail(cast->getExprLoc(), "C++ null pointer literal requires a mutable int32 pointer, uint32 pointer, unsigned-byte pointer or simple record pointer");
+        fail(cast->getExprLoc(), "C++ null pointer literal requires a native element pointer or simple record pointer");
         return std::nullopt;
       }
       auto value_type = lower_type(cast->getType().getUnqualifiedType(), cast->getExprLoc());
@@ -4615,6 +5202,11 @@ private:
         llvm::dyn_cast<clang::UnaryExprOrTypeTraitExpr>(candidate);
     const auto *constant_call = llvm::dyn_cast<clang::CallExpr>(candidate);
     const bool limits_max = is_numeric_limits_max_call(constant_call);
+    if (trait != nullptr && trait->getKind() == clang::UETT_SizeOf &&
+        layout_free_referent(trait->getTypeOfArgument()) != nullptr) {
+      fail(trait->getExprLoc(), "sizeof requires a modeled C++ record layout");
+      return std::nullopt;
+    }
     if ((trait != nullptr && trait->getKind() == clang::UETT_SizeOf) ||
         limits_max) {
       if (expression->getType()->isIntegerType() &&
@@ -4847,13 +5439,15 @@ private:
               ? nullptr
               : parameter->getType()->getAs<clang::LValueReferenceType>();
       const bool integer_field = llvm::isa<clang::MemberExpr>(operand) &&
-          operand->isLValue() && supported_pointer_element(operand->getType());
+          operand->isLValue() && (supported_pointer_element(operand->getType()) ||
+                                 operand->getType()->getAsCXXRecordDecl() != nullptr);
       const bool automatic_scalar = parameter != nullptr &&
           parameter->hasLocalStorage() &&
-          supported_pointer_element(parameter->getType());
+          (supported_pointer_element(parameter->getType()) ||
+           parameter->getType()->getAsCXXRecordDecl() != nullptr);
       const bool integer_reference = reference_type != nullptr &&
-          context_.hasSameType(reference_type->getPointeeType().getUnqualifiedType(),
-                               context_.IntTy);
+          (supported_pointer_element(reference_type->getPointeeType()) ||
+           reference_type->getPointeeType()->getAsCXXRecordDecl() != nullptr);
       if (!integer_field && (parameter == nullptr || parameter->getDeclContext() != function ||
           (!automatic_scalar && !integer_reference))) {
         fail(address->getOperatorLoc(),
@@ -5016,8 +5610,12 @@ private:
       fail({}, "the supported C++ record type must be complete");
       return false;
     }
+    if (is_layout_free_library_record(definition)) {
+      fail(definition->getLocation(), "layout-free C++ records have no modeled object storage for this operation");
+      return false;
+    }
     if (context_.getLangOpts().CXXExceptions &&
-        exception_behavior_ != "scalar_int32" &&
+        exception_behavior_ == "normal_only" &&
         !definition->hasTrivialDestructor()) {
       fail(definition->getLocation(),
            "the exception-enabled C++ profile is limited to an object-free "
@@ -5183,9 +5781,11 @@ private:
     bool has_state = false;
     for (const clang::FieldDecl *field : record->fields())
       has_state = has_state || !stateless_field(field);
-    // `field_empty` is kept as the first test: it is what refuses a record
-    // Clang has not completed, as it did before stateless members existed.
-    if ((record->field_empty() || !has_state) && record->getNumBases() == 0) {
+    // Complete empty records are usable as opaque exception tags. A record
+    // whose only fields were erased still has no supported storage layout.
+    if ((!record->isCompleteDefinition() ||
+         (record->field_empty() && exception_behavior_ != "typed") ||
+         (!record->field_empty() && !has_state)) && record->getNumBases() == 0) {
       fail(record->getLocation(),
            "the supported C++ record must contain at least one field");
       return false;
@@ -5552,6 +6152,21 @@ private:
   }
 
   std::optional<Json> lower_record(const clang::CXXRecordDecl *record) {
+    if (layout_free_records_.count(record->getCanonicalDecl())) {
+      llvm::json::Object nominal;
+      nominal["declaration_id"] = declaration_id(record);
+      nominal["name"] = record_name(record);
+      nominal["path"] = record_path(record);
+      nominal["fields"] = llvm::json::Array();
+      nominal["destructor"] = nullptr;
+      if (is_layout_free_library_record(record)) {
+        llvm::SaveAndRestore<bool> system_span(system_spans_, true);
+        nominal["span"] = span(record->getSourceRange());
+      } else {
+        nominal["span"] = declaration_span(record->getSourceRange());
+      }
+      return Json(std::move(nominal));
+    }
     const clang::ASTRecordLayout &layout = context_.getASTRecordLayout(record);
     const std::uint64_t size = layout.getSize().getQuantity();
     const std::uint64_t alignment = layout.getAlignment().getQuantity();
@@ -5814,6 +6429,29 @@ private:
     result["name"] = field->getNameAsString();
     result["span"] = span(member->getMemberNameInfo().getSourceRange());
     return Json(std::move(result));
+  }
+
+  std::optional<LoweredReturnedMember>
+  lower_returned_member(const clang::MemberExpr *member, const clang::CallExpr *call,
+                        const clang::FunctionDecl *function) {
+    const auto *field = llvm::dyn_cast<clang::FieldDecl>(member->getMemberDecl());
+    const auto *owner = field == nullptr ? nullptr :
+        llvm::dyn_cast_or_null<clang::CXXRecordDecl>(field->getParent()->getDefinition());
+    const auto *callee = call->getDirectCallee();
+    const auto *reference = callee == nullptr ? nullptr :
+        callee->getReturnType()->getAs<clang::LValueReferenceType>();
+    if (owner == nullptr || member->isArrow() || !call->isLValue() ||
+        reference == nullptr || !reference->getPointeeType()->isRecordType()) {
+      fail(member->getMemberLoc(),
+           "C++ call member access requires a direct field of a returned record lvalue reference");
+      return std::nullopt;
+    }
+    if (!validate_member_object(member, owner)) return std::nullopt;
+    auto operation = lower_call_operation(call, function, true);
+    auto reference_type = lower_type(callee->getReturnType(), call->getExprLoc());
+    if (!operation || !reference_type) return std::nullopt;
+    return LoweredReturnedMember{
+        std::move(*operation), std::move(*reference_type), field_reference(member, field)};
   }
 
   std::optional<LoweredMember>
@@ -6100,6 +6738,31 @@ private:
             continue;
           }
         }
+        // A selected function-template instance may use a concrete stream
+        // record. Its body and layout retain the ordinary record checks;
+        // this is monomorphization, not a generic record assumption.
+        if (name == nullptr && !allow_tags) {
+          const auto *record = type->getAsCXXRecordDecl();
+          record = record == nullptr ? nullptr : record->getDefinition();
+          if (record != nullptr &&
+              !llvm::isa<clang::ClassTemplateSpecializationDecl>(record) &&
+              !record->getName().empty() && record->getNumBases() == 0 &&
+              record->isStandardLayout() && record->isTriviallyCopyable() &&
+              record->hasTrivialDestructor() &&
+              (is_in_logical_source(record->getLocation()) ||
+               dependency_source(record->getLocation()))) {
+            if (!remember_record(record)) return {};
+            // Preserve nominal identity even for equal layouts and names
+            // that differ only by namespace/underscore boundaries.
+            suffix += "__record_";
+            constexpr char hex[] = "0123456789abcdef";
+            for (unsigned char byte : declaration_id(record)) {
+              suffix += hex[byte >> 4];
+              suffix += hex[byte & 15];
+            }
+            continue;
+          }
+        }
         if (name == nullptr && allow_tags) {
           const auto *tag = type->getAsCXXRecordDecl();
           if (tag != nullptr && tag->getDefinition() != nullptr) {
@@ -6126,7 +6789,7 @@ private:
         }
         if (name == nullptr) {
           fail(location, "C++ template type arguments require "
-                         "bool or 32/64-bit builtin integers");
+                         "bool, 32/64-bit builtin integers, or named trivial records");
           return {};
         }
         suffix += "__" + qualifier + std::string(name);
@@ -6148,6 +6811,15 @@ private:
   }
 
   std::string record_name(const clang::CXXRecordDecl *record) {
+    if (is_layout_free_library_record(record)) {
+      std::string name = "layout_free_";
+      constexpr char hex[] = "0123456789abcdef";
+      for (unsigned char byte : declaration_id(record)) {
+        name += hex[byte >> 4];
+        name += hex[byte & 15];
+      }
+      return name;
+    }
     std::string name = record->getNameAsString();
     if (const auto *instance =
             llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(record)) {
@@ -6171,6 +6843,9 @@ private:
     std::string name = method->getNameAsString();
     if (method->isOverloadedOperator()) {
       switch (method->getOverloadedOperator()) {
+      case clang::OO_Equal:
+        name = "operator_assign";
+        break;
       case clang::OO_PlusEqual:
         name = "operator_add_assign";
         break;
@@ -6182,7 +6857,7 @@ private:
         break;
       default:
         fail(method->getLocation(), "the supported C++ operator methods are "
-                                    "operator+=, operator-= and operator[] only");
+                                    "operator=, operator+=, operator-= and operator[] only");
         return {};
       }
     }
@@ -6261,11 +6936,41 @@ private:
                source_manager_.getExpansionLoc(function->getLocation()));
   }
 
-  // The interface of a system-header function: its kind, receiver,
-  // parameters and return type, but no body. The standard name and
-  // canonical signature key the contract Click supplies for it.
-  std::optional<Json> lower_axiom(const clang::FunctionDecl *declaration) {
-    llvm::SaveAndRestore<bool> spans(system_spans_, true);
+  // A project function this translation unit declares but does not define:
+  // its definition is in another translation unit of the project. Only its
+  // interface is exported; a call is checked against its contract, which a
+  // sidecar that also verifies the defining source proves.
+  bool is_external(const clang::FunctionDecl *function) const {
+    // A compiler builtin is declared implicitly where it is used; it is
+    // never another translation unit's function. A virtual method keeps
+    // dispatch's own rules: a pure one is only its interface.
+    return function->getDefinition() == nullptr && !is_axiom(function) &&
+           function->getBuiltinID() == 0 && !function->isImplicit() &&
+           !(llvm::isa<clang::CXXMethodDecl>(function) &&
+             llvm::cast<clang::CXXMethodDecl>(function)->isVirtual()) &&
+           function->isExternallyVisible() &&
+           executable_source(source_manager_.getSpellingLoc(
+               function->getLocation())).has_value();
+  }
+
+  // The interface of a system-header function, or of an external project
+  // function: its kind, receiver, parameters and return type, but no body.
+  // For a system-header function, the standard name and canonical signature
+  // key the contract Click supplies for it.
+  std::optional<Json> lower_axiom(const clang::FunctionDecl *declaration,
+                                  bool external = false) {
+    llvm::SaveAndRestore<bool> spans(system_spans_, !external);
+    // An external declaration's spans are in its own source, as a reachable
+    // definition's are.
+    const std::optional<std::string> declaration_source =
+        external ? executable_source(declaration->getLocation()) : std::nullopt;
+    llvm::SaveAndRestore<std::string> interface_source(
+        function_source_,
+        declaration_source ? *declaration_source : function_source_);
+    if (declaration_source && *declaration_source != logical_source_)
+      dependency_sources_.insert(*declaration_source);
+    const std::string kind =
+        external ? "external C++ function" : "standard-library function";
     const auto *constructor =
         llvm::dyn_cast<clang::CXXConstructorDecl>(declaration);
     const auto *destructor =
@@ -6278,17 +6983,17 @@ private:
     if (declaration->isDependentContext() || prototype == nullptr ||
         declaration->isVariadic() ||
         (method != nullptr && (method->isVirtual() || method->isVolatile() ||
-                               method->getRefQualifier() != clang::RQ_None))) {
+                               method->getRefQualifier() != clang::RQ_None)) ||
+        (external && (constructor != nullptr || destructor != nullptr))) {
       fail(declaration->getLocation(),
-           "standard-library function `" +
-               declaration->getQualifiedNameAsString() +
-               "` has an interface outside the supported axiomatic slice");
+           kind + " `" + declaration->getQualifiedNameAsString() +
+               "` has an interface outside the supported " +
+               (external ? "external" : "axiomatic") + " slice");
       return std::nullopt;
     }
-    if (!prototype->isNothrow()) {
+    if (external && !prototype->isNothrow()) {
       fail(declaration->getLocation(),
-           "standard-library function `" +
-               declaration->getQualifiedNameAsString() +
+           kind + " `" + declaration->getQualifiedNameAsString() +
                "` must be noexcept; throwing contracts are not modeled");
       return std::nullopt;
     }
@@ -6296,8 +7001,16 @@ private:
     llvm::json::Object function_kind;
     const clang::CXXRecordDecl *record =
         method == nullptr ? nullptr : method->getParent()->getDefinition();
-    if (method != nullptr && (record == nullptr || !remember_record(record)))
-      return std::nullopt;
+    if (method != nullptr) {
+      if (record == nullptr)
+        return std::nullopt;
+      if (ordinary_method && !method->isStatic() && is_layout_free_library_record(record)) {
+        if (!remember_layout_free_record(record->getCanonicalDecl()))
+          return std::nullopt;
+      } else if (!remember_record(record)) {
+        return std::nullopt;
+      }
+    }
     if (constructor != nullptr || destructor != nullptr) {
       llvm::json::Object void_type;
       void_type["kind"] = "void";
@@ -6339,12 +7052,20 @@ private:
       parameters.push_back(std::move(self));
     }
     for (const clang::ParmVarDecl *parameter : declaration->parameters()) {
+      // A sidecar states an external function's contract over its
+      // parameters by name.
+      if (external && parameter->getName().empty()) {
+        fail(parameter->getLocation(),
+             kind + " `" + declaration->getQualifiedNameAsString() +
+                 "` must name every parameter in its declaration");
+        return std::nullopt;
+      }
       if (parameter->hasDefaultArg() && constructor != nullptr) {
         fail(parameter->getLocation(),
              "default arguments of standard-library constructors are not modeled");
         return std::nullopt;
       }
-      auto lowered = lower_parameter(parameter);
+      auto lowered = lower_parameter(parameter, declaration);
       if (!lowered)
         return std::nullopt;
       parameters.push_back(std::move(*lowered));
@@ -6361,13 +7082,17 @@ private:
                                                   : destructor_name(destructor))
                          : constructor_name(constructor);
     result["path"] = function_path(declaration);
+    result["parameter_type_spellings"] = parameter_type_spellings(declaration);
     result["function_kind"] = std::move(function_kind);
     result["return_type"] = std::move(*return_type);
     result["parameters"] = std::move(parameters);
-    result["declared_noexcept"] = true;
+    result["declared_noexcept"] = prototype->isNothrow();
     result["span"] = span(declaration->getSourceRange());
     result["body"] = llvm::json::Array();
-    result["axiom"] = std::move(axiom);
+    if (external)
+      result["external"] = true;
+    else
+      result["axiom"] = std::move(axiom);
     if (!state_.error.empty())
       return std::nullopt;
     return Json(std::move(result));
@@ -6523,6 +7248,7 @@ private:
   std::vector<std::string> compilation_command_;
   std::string exception_behavior_;
   const std::map<std::string, llvm::json::Value> &library_assertions_;
+  const std::set<std::string> &layout_free_library_records_;
   std::vector<GenericTemplate> generic_templates_;
   // Every class template of the translation unit, by qualified name.
   std::map<std::string, const clang::ClassTemplateDecl *> class_templates_;
@@ -6545,6 +7271,7 @@ private:
   std::vector<const clang::FunctionDecl *> reachable_definitions_;
   std::unordered_set<const clang::CXXRecordDecl *> known_records_;
   std::vector<const clang::CXXRecordDecl *> record_definitions_;
+  std::unordered_set<const clang::CXXRecordDecl *> layout_free_records_;
   std::set<std::string> dependency_sources_;
   std::unordered_set<const clang::VarDecl *> known_constants_;
   std::vector<const clang::VarDecl *> constant_definitions_;
@@ -6570,7 +7297,8 @@ public:
                   options.functions, options.dependency_root,
                   options.compilation_directory, options.compilation_file,
                   options.compilation_command, options.exception_behavior,
-                  options.library_assertions, options.generic_templates, state) {}
+                  options.library_assertions, options.layout_free_library_records,
+                  options.generic_templates, state) {}
 
   void HandleTranslationUnit(clang::ASTContext &context) override {
     exporter_.TraverseDecl(context.getTranslationUnitDecl());
@@ -6637,6 +7365,12 @@ public:
   // Each generic class template's abstract type arguments are declared
   // ahead of the translation unit, in the predefines, which no file holds.
   bool BeginSourceFileAction(clang::CompilerInstance &compiler) override {
+    if (options_.exception_behavior != "normal_only") {
+      // The checked nonthrowing contract, rather than a syntactic warning,
+      // must prove that a noexcept body's explicit throw cannot escape.
+      compiler.getDiagnostics().setSeverity(clang::diag::warn_throw_in_noexcept_func,
+          clang::diag::Severity::Ignored, clang::SourceLocation());
+    }
     std::set<std::string> names;
     for (const GenericTemplate &generic : options_.generic_templates)
       names.insert(generic.parameters.begin(), generic.parameters.end());
@@ -6685,8 +7419,15 @@ int main(int argc, const char **argv) {
   // The pinned Clang's resource directory, which Click labels in a lock so
   // the builtin headers read from it are not named by this installation's
   // path.
+  // Click compares this line with its own pin before running an export.
+  if (argc == 2 && std::string(argv[1]) == "--identity") {
+    llvm::outs() << "click-cpp-exporter " << kExporterVersion << "; schema "
+                 << kArtifactSchema << "; clang " << clang::getClangFullVersion()
+                 << "\n";
+    return 0;
+  }
   if (argc == 2 && std::string(argv[1]) == "--print-resource-dir") {
-    llvm::outs() << kClangResourceDir << "\n";
+    llvm::outs() << clang_resource_dir(argv[0]) << "\n";
     return 0;
   }
   auto options = parse_options(argc, argv);
@@ -6747,7 +7488,7 @@ int main(int argc, const char **argv) {
   options->compilation_command = command.CommandLine;
   clang::tooling::ClangTool tool(*database, {options->source});
   // A command that names no resource directory gets the pinned Clang's, not
-  // one derived from where this executable happens to be installed.
+  // the `../lib/clang/19` Clang would derive from this executable's path.
   const bool names_resource_dir = std::any_of(
       command.CommandLine.begin(), command.CommandLine.end(),
       [](const std::string &argument) {
@@ -6756,7 +7497,7 @@ int main(int argc, const char **argv) {
       });
   if (!names_resource_dir) {
     tool.appendArgumentsAdjuster(clang::tooling::getInsertArgumentAdjuster(
-        (std::string("-resource-dir=") + kClangResourceDir).c_str(),
+        (std::string("-resource-dir=") + clang_resource_dir(argv[0])).c_str(),
         clang::tooling::ArgumentInsertPosition::END));
   }
   ExportState state;

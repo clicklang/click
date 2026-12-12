@@ -42,10 +42,10 @@ int32 chase(struct box* box) {
         invariant 0 <= i and i <= box->len and box->len <= 1000;
     }
     step();
-    simp();
+    close();
 }
 ```
 
 ```expect
-fail: `*(box) - i` decreases at the back edge
+fail: `(to_integer(box->len) - to_integer(i))` decreases at the back edge
 ```

@@ -8,17 +8,43 @@ choice. The persistent proof boundary is enforced: the
 entering `PureFactContext` over the example projects and require zero.
 Vocabulary follows the
 [glossary](../reference/glossary.md):
-*term*, *kernel variable*, *load variable*, *snapshot*, *fact*.
+*term*, *kernel variable*, *load variable*, *state*, *fact*.
 
 ## Why canonicalization exists
 
-Symbolic execution produces a new snapshot at every statement. A read of a
-memory cell is a term, `load(snapshot, pointer)`, that embeds the snapshot
+Symbolic execution produces a new state at every statement. A read of a
+memory cell is a term, `load(retained_state, pointer)`, that embeds the state
 it was read from — so one unchanged cell is read through many different
 terms over a proof. Canonicalization collapses those reads onto *which
 write* of the cell they observe: every read between one write and the next
 maps to the same term, and a new term appears only when the cell actually
 gets a new value.
+
+## Exact read descriptors and comparison identities
+
+Read construction and comparison identity selection have separate APIs:
+
+- `OldMachineTerm::memory_read(memory, pointer, kind)` constructs the exact
+  descriptor. It retains the supplied memory state and performs no version
+  selection, stored-value lookup, or observation publication.
+- `ScalarReadDescriptor` borrows that exact descriptor. The memory-load
+  module's `select_comparison_identity` selects a
+  `ScalarReadComparisonIdentity` by the existing assumption-free rules,
+  without replacing the input descriptor.
+- `record_comparison_observation` publishes the selected identity's access
+  width and live origin. `scalar_read_for_exact_cell` instead publishes a
+  typed observation for the exact descriptor it constructs.
+- `canonical_scalar_read` is the compatibility adapter. It keeps the
+  existing identity cache and observation order, then explicitly converts
+  the selected identity into the legacy retained read. `canonical_form_of_load`
+  and `canonical_cell_load` still use this policy.
+
+This separation prepares exact-state logical reads; it does not yet change
+`at(point, expression)` lowering or introduce a new exact-state retention
+policy for proof states. Current callers still retain version-selected reads. The cold
+identity-selection helper still contains the legacy memory/version work; it
+is not a new constant-time equality lookup and must not be added to checking
+hot paths without the indexed-cost migration.
 
 ## Two proof authorities
 
@@ -27,32 +53,32 @@ authorities. The distinction is load-bearing and must stay explicit.
 
 **Definitional equality** needs no evidence. Two terms are equal by
 definition when their difference is bookkeeping that symbolic memory
-introduced: a cell whose value the snapshot already records, a snapshot
+introduced: a cell whose value the state already records, a state
 carrying cells or blocks the load cannot observe, or a chain of recorded
-snapshot derivations that provably left the loaded cell alone. Proof checking
+state derivations that provably left the loaded cell alone. Proof checking
 accepts equality of canonical forms directly.
 
 **Proved equality** covers everything else: an assignment such as
 `index == old(owner->len)`, a store crossing justified by pointer
 distinctness, an arithmetic bound. These require a fact in the proof context,
 and any use of one in a derivation must occur through a checked proof
-operation with retained provenance. No comparator, tactic, or search may
+operation with retained evidence. No comparator, tactic, or search may
 silently consume a proved equality while answering a question that should be
 definitional.
 
-Return proposition certification permits an exact snapshot to differ only by
+Return proposition certification permits an exact state to differ only by
 recorded `CellsSeeded` steps that cache its own typed reads. Each step must use
 load mode, match the element and value widths, and read bytes with the base's
 producer-recorded read identity. The comparison walks only those added cache
-steps to an identical snapshot. Writes, havoc, forgotten knowledge, and
+steps to an identical state. Writes, havoc, forgotten knowledge, and
 allocation changes remain barriers; read identity by itself does not establish
-snapshot equality or access authority. The end-to-end regression is
+state equality or access authority. The end-to-end regression is
 `mdtests/cached_read_return_completion.md`.
 The same comparison preserves a selected resource body's identical readability
-fact across cached snapshots. Address, byte extent, and wide/narrow kind must
+fact across cached states. Address, byte span, and wide/narrow kind must
 match exactly. Return-trace certification rechecks that body fact before
-retaining its cached-snapshot form; it never imports an arbitrary caller fact
-context. Repeated comparisons of one snapshot pair share a local result, so
+retaining its cached-state form; it never imports an arbitrary caller fact
+context. Repeated comparisons of one state pair share a local result, so
 checking multiple body facts does not repeatedly walk the same cache delta.
 
 ## The canonical form
@@ -63,19 +89,27 @@ operand order, and the proof context are never consulted. It is a fixed
 two-stage composition:
 
 1. **Resolve or shrink each load** (`canonicalize_atomic_loads`): a load
-   whose snapshot records a value for its pointer becomes that value; every
-   other load keeps only the part of its snapshot the load can observe —
+   whose state records a value for its pointer becomes that value; every
+   other load keeps only the part of its state the load can observe —
    the pointer's block plus the havoc markers. Loads inside the pointer's
    own offset are treated the same way. When every observable cell is a
    materialization — it holds exactly the value a load of that cell reads
-   from one common source snapshot — the load is shrunk against that source
-   instead, since such cells write nothing. A pointer cell counts when its
+   from one common source state — the load is shrunk against that source
+   instead, since such cells write nothing. The shrunk state keeps only the
+   source cells the load's own state still holds: a source cell it lacks
+   was erased since, by a havoc or a write, and carrying it across would make
+   the named state record a value the cell no longer holds
+   (`a_load_projection_jump_does_not_restore_a_havocked_cell`). A pointer cell counts when its
    value is the pointer a typed load of the same cell produces: the cell's
    block offset by that load's variable at the pointee's width. So owning a
    second descriptor, which materializes its pointer fields, does not rename
    a load of the first (`mdtests/unfold_region_then_write_a_descriptor_of_its_type.md`).
+   A logical read of an integer cell (a Click expression, not C evaluation)
+   does not take a recorded value, except a cell holding its own read: it
+   keeps its version name, and the read-over-write authority relates it to
+   the stored value ([raise-lower principle](raise-lower-principle.md#a-read-names-its-version-point)).
 2. **Replace each remaining load with its load variable**: the kernel
-   variable identified by the cell and the snapshot of its last write, found
+   variable identified by the cell and the state of its last write, found
    by walking the memory derivation DAG.
 
 The composition is deterministic, idempotent, and complete over its explicit
@@ -97,28 +131,25 @@ a load may mention bound variables; the first stage still applies there.
 
 Creation sites do not rewrite a term to a preferred member of an equality
 class. In particular, a verified call records its owned ranges in
-assumption-free canonical form in both the call-memory derivation and its
-`CMemoryEffectSummary`. If a caller's effect or frame proof uses another
-spelling for a bound, smart frame planning selects the exact equality premises
+assumption-free canonical form on its call-memory derivation (`CallHavoc`).
+If a caller's effect or frame proof uses another
+form for a bound, smart frame planning selects the exact equality premises
 outside the kernel and emits an ordinary `frame using` certificate. The exact
 frame checker consumes that proof-local range view without replacing the
-stored summary.
+recorded ranges.
 
 The same rule applies to loads at propositionally equal addresses. Their load
 variables remain distinct context-free forms. A target-directed congruence
-derivation checks that both registered origins have the same memory epoch and
-pointer block, and retains exact ground-equality paths for the differing
+derivation checks that both registered origins have the same memory version and
+address base, and retains exact ground-equality paths for the differing
 offset leaves. Smart proof expansion renders those paths as ordinary
 `rewrite` steps followed by `normalize`.
 
 Likewise, theory-aware normalization used only to group candidates in an index
-is named for that purpose. Context-inconsistency checking uses a complete
-order-endpoint index key plus necessary-condition residue keys: it follows the
-entire finite endpoint and context-resolved load chain, while only comparing
-theory-sensitive pairs whose residues intersect. These keys may admit extra
-candidates but may not omit a pair accepted by the checked theory. They remain
-context-local indexing, not canonical identity, because they consult proved
-facts and do not satisfy the assumption-free contract above.
+is named for that purpose. Context-inconsistency checking files order
+endpoints under an index key (`order_endpoint_key`) that folds constants and
+sorts addends. The key is context-free, but it is an index key, not
+canonical identity: it groups candidates and is not the canonical form above.
 
 Context-local ground equality is answered by the trusted equality graph
 (`src/kernel/equality_graph.rs`): a congruence closure over pointer, offset,
@@ -131,18 +162,30 @@ preferred class member. Both are contextual indexes, not a replacement for
 canonical form.
 
 A theorem's written premise can carry more checked guards than its instantiated
-requirement. `defined(a + b + c)` includes both additions' overflow guards;
-`int32_add_to_integer(a + b, c)` needs only the outer guard because its first
-argument is already a bound value. Smart `apply` retains the whole written
+requirement. `defined(a + b) and defined(a + b + c)` includes both additions'
+overflow guards; `integer::int32_add_to_integer(a + b, c)` needs only the outer
+guard, `defined(a + b + c)`, because its first argument is already a bound
+value. Smart `apply` retains the whole written
 premise and uses the explicit checker's shared listed-premise rule to select
 its checked conjunct. It does not demand identical proposition structure or
 import omitted evidence from ambient facts.
 
-## Load variables are the canonical form of a load
+## Transitional load variables and shared reads
+
+Scalar execution still introduces registered load variables for consumers that
+have not migrated. Shared checker operands import those names as structural
+`KernelTerm` reads. Address-index producers now retain shared machine operands:
+a read index contains its state, address and read kind, rather than the
+reserved variable. Offset hashing compares the shared child identity without
+walking its read history. Canonicalizing an outer read preserves that child;
+it must not resolve the index read to its cached value. Width/origin metadata
+and scalar producers outside this boundary still use the registry.
+
+The following describes the remaining registered-variable interface.
 
 A load variable is the canonical form of the load it represents, not an
-alias for it. The load term carries an entire interned snapshot; the
-variable is small, stable across snapshots that leave the cell alone, and
+alias for it. The load term carries an entire interned state; the
+variable is small, stable across states that leave the cell alone, and
 content-addressed so that independent producers (symbolic execution,
 contract lowering, spec evaluation) introduce the same variable without
 shared allocator state. Comparison and indexing therefore work over load
@@ -151,20 +194,20 @@ variables.
 Two consequences:
 
 - **Every load variable carries a defining fact.** Introducing one pushes
-  the kernel-certified fact `v == load(snapshot, pointer)` into the path's
+  the kernel-certified fact `v == load(retained_state, pointer)` into the path's
   facts. The defining fact is the only bridge from the variable back to
   memory content, and it is an ambient truth, not a premise a proof must
   re-derive.
 - **Comparison never expands a load variable back into its load.** Doing so
-  would reinflate terms with snapshots and make identity depend on snapshot
+  would reinflate terms with states and make identity depend on state
   size. A target-directed checked rewrite may inspect the two registered
-  origins to establish address congruence, but it preserves the epoch and
+  origins to establish address congruence, but it preserves the version and
   block and retains every equality premise. Registry membership alone is
   never proof that two terms are equal.
 
 Load variables are ordinary kernel variables distinguished only by a
 reserved id range, not by type. Their ids are opaque hashes; an expanded proof
-refers to one through a snapshot form such as `at(statement(3).entry, x)` or
+refers to one through a state form such as `at(region(3).entry, x)` or
 `old(x)`, and diagnostics print one by looking up the load it stands for.
 
 ## What is enforced today
@@ -184,6 +227,15 @@ refers to one through a snapshot form such as `at(statement(3).entry, x)` or
   load variable for it are therefore one vertex, one affine atom, one bound
   entry, and one fact. This keying is deterministic and assumption-free, so
   exact checking is unaffected.
+- Surface lowering numbers a proposition's quantifier, fold and `match`
+  binders by binding depth (`binder_scope` in
+  `src/surface/lowering/annotations.rs`): a nested scope hands its level back
+  when it ends, so sibling scopes reuse identities and one written term lowers
+  to one interned term at the same depth. The equality graph keeps a fold or
+  match by that identity, so `close()` proves such a term equal to its copy
+  (`mdtests/a_written_term_with_a_fold_or_match_equals_its_copy.md`). The
+  outermost scope, a whole clause, ends at the highest level it reached, so
+  a context's later clauses bind above every identity an earlier clause used.
 - The quantified-fact index uses an alpha-canonical structural key: logical
   binder identities and the accumulator/item binders inside a `range_fold`
   body are assigned deterministic ordinals while the key is built. Universal
@@ -206,30 +258,25 @@ refers to one through a snapshot form such as `at(statement(3).entry, x)` or
 - Symbolic execution introduces load variables for loaded **pointers**
   (`canonicalized_pointer_value_from_int_cell`,
   `canonicalized_symbolic_load_value_with_identity`), so a pointer loaded from an opaque
-  cell never enters offset arithmetic as a load term, and its defining fact
-  is emitted beside it. The same function names every **integer scalar** it
+  cell receives a registered observation and its defining fact. Address-index
+  producers import that observation into a shared structural read. The same function names every **integer scalar** it
   loads, one to eight bytes wide, signed or unsigned. Contract lowering
   already materializes a cell of any of those widths with
   `canonical_form_of_load`, so a width execution left unnamed would give one
-  cell two terms — a load variable and a load term — that only the snapshot
-  relates, and a snapshot the execution has since written no longer relates
+  cell two terms — a load variable and a load term — that only the state
+  relates, and a state the execution has since written no longer relates
   them. That is how a resource body fact about a cell an execution did not
   write survives a write to a sibling cell of the same node.
-- **An `unfold` names the cells it exposes**, for the same reason and through
-  the same projection contract lowering runs
-  (`materialize_unfolded_instance_arm_cells` in
-  `src/surface/proof/resources.rs`, which calls
-  `project_selected_instance_arm_cells`). Contract lowering materializes the
-  cells of the arm a section selects for a held instance; an unfold exposes
-  the same cells one layer deeper and must adopt the same names, so the cell
-  layout and element types are the ones already chosen there rather than a
-  second convention. Arm selection uses the facts published by the rewrite.
-  Pointer spelling uses the entry context plus the kernel's checked opening
+- **An `unfold` names the cells it exposes**. The definition retains the
+  typed storage layout of each memory clause. The kernel pairs each clause
+  of the selected instance body with its evaluated range and names those
+  cells at the input program point. Contract lowering uses the same layout
+  and cell constructors when it projects a held instance.
+  Pointer naming uses the entry context plus the kernel's checked opening
   delta. For a parent with named children, that delta includes its direct
   pointer equalities between bare local names, established before naming the
   memory body and child arguments. Pure body facts retain their model bindings.
-  The surface materializer uses the same delta; facts introduced later must
-  not rename a scalar cell after its body equation was recorded. A fold still
+  This fixes each cell name before later body facts are introduced. A fold still
   has to prove its proposed body facts
   (`mdtests/unfold_parent_alias_before_child_read.md` and
   `mdtests/unfold_parent_alias_does_not_assume_fold_facts.md`).
@@ -239,22 +286,19 @@ refers to one through a snapshot form such as `at(statement(3).entry, x)` or
   read authority nor transport across a write
   (`mdtests/unfold_child_preserves_scalar_cell_identity.md`).
   Left unnamed, the unfolded body's facts keep the
-  unfold-time epoch while a later C read of one of those cells walks its own
-  epoch, and the two differ as soon as a store the assumption-free walk cannot
+  unfold-time version while a later C read of one of those cells walks its own
+  version, and the two differ as soon as a store the assumption-free walk cannot
   cross lies between them — a write to a *separate* object, whose separation is
   a resource fact and not a DAG edge. The rbtree refold after
   `*new = *victim; rb_set_parent(victim->rb_left, new);` is exactly that shape:
   the child's word is read after the copy, and the fold's exact body-fact check
   needs it to be the variable the child's own arm spoke about
-  (`mdtests/rb_replace_node_with_children.md`). Certification
-  checks this without re-running the projection: an instance rewrite may change
-  memory only by adding cells, and each added cell must hold the canonical load
-  form of its own pointer at the pre-rewrite snapshot
-  (`memory_only_adds_named_cells` in `src/kernel/proof/execution.rs`), which is
-  definitional and needs no search.
+  (`mdtests/rb_replace_node_with_children.md`). Each newly exposed cell holds its canonical read from
+  the input point. The kernel installs these cells as it constructs the
+  successor in `src/kernel/primitives/resource_cells.rs`.
 - **A checked guarded unfold names its exposed cells** through the same
-  projection as an unconditional unmatched body. The kernel returns the guard
-  case it checked; only an active body is materialized. Initial projection
+  operation as an unconditional unmatched body. The kernel materializes
+  the memory clauses of the active body. Initial projection
   still leaves guarded bodies opaque, and an unknown guard cannot authorize
   an unfold. Naming adds the cell's canonical pre-rewrite load, not its model
   value, so a later write to that cell still invalidates the old field fact
@@ -274,18 +318,18 @@ refers to one through a snapshot form such as `at(statement(3).entry, x)` or
   is the printer's job, distinct from the forbidden comparison-side
   expansion.
 - **Naming cells makes terms a DAG, so rewriting must follow identity.** A
-  load term carries a whole snapshot and a snapshot's cells hold further load
-  terms, so one named cell per unfolded child nests snapshots one level per
-  child. Rewriting a variable therefore visits each *interned* snapshot once,
-  not once per path that reaches it: snapshots are interned, so the rewrite of
+  load term carries a whole state and a state's cells hold further load
+  terms, so one named cell per unfolded child nests states one level per
+  child. Rewriting a variable therefore visits each *interned* state once,
+  not once per path that reaches it: states are interned, so the rewrite of
   one is a pure function of its arena id and the substituted pair, and
   `substitute_bitvector_variable_in_shared_memory` keys this substitution's
   answers on that id. The curve is pinned by
-  `variable_substitution_visits_each_snapshot_once_per_rewrite`, and
+  `variable_substitution_visits_each_state_once_per_rewrite`, and
   `click profile` charges the work to the named operation
-  `substitution: snapshot rewrite`.
+  `substitution: state rewrite`.
 
-Deep memory canonicalization preserves numeric seeded and snapshot-copy runs
+Deep memory canonicalization preserves numeric seeded and state-copy runs
 whose bases already have canonical form. Each numeric slot is minted as an
 atomic load variable, which this normalization leaves unchanged; the source
 need not be uniform. View adjacency likewise reads live run intervals as
@@ -315,20 +359,19 @@ viewability witnesses, and the quantified-fact index — see through the
 variable. None of these creation paths chooses a member of a proved equality
 class.
 
-A load variable is identified by its cell and the cell's *epoch*: the
-snapshot the epoch walk (`resource_tracker::last_same_point`, through
-`cell_last_same_point`, called from `load_variable_for_cell_with_origin`) reaches from
-the load's snapshot by crossing only edges proven, without assumptions, not
-to write the cell — block declarations, cells forgotten, stores and call
-havocs at constant-disjoint offsets or in distinct blocks. The walk runs on
-the live snapshot before the canonical form restricts it, since the
-restricted snapshot is a fresh intern with no derivation. Two snapshots
-that reach one epoch produce the same load variable, and the frame checks'
+A load variable is identified by its cell and the cell's *version*: the
+version point the touch index names for the read
+(`ProgramPoint::unchanged_since`, through
+`resource_tracker::last_same_version_point`), the last step on the read's
+path that could have written the cell's bytes. The index is assumption-free:
+a step whose separation from the cell needs facts is not crossed, and the
+proof carries the read across it with an explicit `preserve`. Two reads that
+name one version produce the same load variable, and the frame checks'
 endpoint matching (`memories_directly_match_for_pointer_load`) accepts
 that identity, so a fact carried unchanged through several steps still
 meets a later effect summary.
 
-Before the epoch walk runs, the load resolves against the snapshot's own
+Before the version walk runs, the load resolves against the state's own
 materialized cells, and a cell holding a load variable answers the naming
 query outright: that variable already names this value, so the load takes
 it. This is what carries a materialized cell across an effect the walk
@@ -346,11 +389,11 @@ Two consequences are worth knowing when reading proofs. Where crossing a
 write needs evidence and no cell was materialized before it (a havoc of
 `*other` against a pointer that is only separate by a `requires`),
 the read before the call and the read after it are different variables
-unless a step's frame check or an explicit `transport` carries the fact
+unless a step's frame check or a later frame proof carries the fact
 across; facts never match across such an effect structurally, and a step
 keeps the pre-step form of a carried fact beside the carried one, since
 both stay true. And `old(x)` denotes the entry value: it is the
-entry-epoch load variable, equal to the current value only where that
+entry-version load variable, equal to the current value only where that
 frame fact is established.
 
 Checked algebraic model equalities also participate in the shared equality

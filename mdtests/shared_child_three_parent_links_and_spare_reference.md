@@ -38,11 +38,11 @@ authorized resource child_ref(obj: struct child*) {}
 resource child_control(obj: struct child*) {
     owns *obj;
     owns authority(child_ref(obj));
-    fact obj->refs == count(child_ref(obj));
+    fact to_integer(obj->refs) == to_integer(count(child_ref(obj)));
 }
 verifying "shared_child_links.c";
 void child_retain(struct child* obj) {
-    requires count(child_ref(obj)) < 2147483647;
+    requires to_integer(count(child_ref(obj))) < 2147483647;
     owns child_control(obj);
     produces child_ref(obj);
 } by {
@@ -50,17 +50,17 @@ void child_retain(struct child* obj) {
     step();
     fold(child_ref(obj));
     fold(child_control(obj));
-    execute();
-    simp();
+    step_until(function.exit);
+    close();
 }
 void share(struct child* obj) {
-    requires count(child_ref(obj)) < 2147483646;
+    requires to_integer(count(child_ref(obj))) < 2147483646;
     owns child_control(obj);
     produces child_ref(obj);
 } by {
-    step(child_retain, {});
+    step(child_retain);
     step();
-    simp();
+    close();
 }
 struct child* last_kid(struct parent* a, struct parent* b, struct parent* c) {
     consumes c_link: parent(c);
@@ -75,19 +75,19 @@ struct child* last_kid(struct parent* a, struct parent* b, struct parent* c) {
     ensures result == c->kid;
 } by {
     match c_link.link {
-        ParentLink::Empty => { contradiction(c_link.link == ParentLink::Empty); },
+        ParentLink::Empty => { close(); },
         ParentLink::Linked(ck) => {
             unfold(c_link);
             match b_link.link {
-                ParentLink::Empty => { contradiction(b_link.link == ParentLink::Empty); },
+                ParentLink::Empty => { close(); },
                 ParentLink::Linked(bk) => {
                     unfold(b_link);
                     match a_link.link {
-                        ParentLink::Empty => { contradiction(a_link.link == ParentLink::Empty); },
+                        ParentLink::Empty => { close(); },
                         ParentLink::Linked(ak) => {
                             unfold(a_link);
-                            execute();
-                            simp();
+                            step_until(function.exit);
+                            close();
                         },
                     }
                 },

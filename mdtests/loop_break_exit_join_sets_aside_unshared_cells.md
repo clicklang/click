@@ -77,8 +77,8 @@ int32 inspect(struct node* p) {
         owns x: cell_at(p);
         invariant seen == 0;
 
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             match x.model {
                 Cell::Missing => {
                     unfold(x);
@@ -106,7 +106,7 @@ int32 inspect(struct node* p) {
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 

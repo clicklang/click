@@ -29,21 +29,19 @@ void release(int32* pool, int32* p) {
     ensures count(slot(pool, _)) == old(count(slot(pool, _))) - 1;
 } by {
     unfold(slot(pool, p + 1));
-    execute(); simp();
 }
 int32 lifecycle() { ensures result == 0 or result == 2; } by {
     step(); step(); step(); step();
-    branch { execute(); simp(); } else {}
+    branch { true => { } false => {} }
     step(); step();
     fold(authority(slot(&pool, _)));
     fold(slot(&pool, p));
     fold(slot(&pool, p + 1));
     step();
-    have count(slot(&pool, _)) == 1 by simp();
-    open(slot(&pool, p + 1)) { step(); step(); }
+    have count(slot(&pool, _)) == 1 by close();
+    with(slot(&pool, p + 1)) { step(); step(); }
     unfold(slot(&pool, p + 1));
     unfold(authority(slot(&pool, _)));
-    execute(); simp();
 }
 ```
 

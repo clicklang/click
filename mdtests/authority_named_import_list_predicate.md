@@ -19,12 +19,12 @@ void preserve(int32* pool) {
     ensures member.model == old(member.model);
     ensures population(pool) == old(population(pool));
     ensures count(ticket(pool)) == old(count(ticket(pool)));
-} by { execute(); simp(); }
+}
 int32 run() { ensures result == 0; } by {
     step(); step();
     fold(authority(ticket(&pool)));
     let first = fold(ticket(&pool), { model: List<int32>::Cons(7, List<int32>::Nil) });
-    unfold(population(&pool));
+    reveal(population(&pool));
     have count(ticket(&pool)) == 1;
     have population(&pool) == List<int32>::Cons(1, List<int32>::Nil);
     step(preserve, { member: first });
@@ -32,7 +32,6 @@ int32 run() { ensures result == 0; } by {
     have count(ticket(&pool)) == 1;
     unfold(first);
     unfold(authority(ticket(&pool)));
-    execute(); simp();
 }
 ```
 

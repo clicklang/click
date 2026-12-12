@@ -14,6 +14,6 @@ extracted memory operations and functional claims.
 Build `scripts/build-charon.sh --install-toolchain`, then run:
 
 ```sh
-cargo run --bin click -- import lock examples/rust-field-borrow/guard.click
+cargo run --bin click -- capture examples/rust-field-borrow/guard.click
 cargo run --bin click -- verify examples/rust-field-borrow/guard.click
 ```

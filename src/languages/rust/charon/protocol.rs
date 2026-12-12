@@ -21,10 +21,15 @@ impl Adapter<'_> {
         }
     }
     fn protocol_type(&self, ty: &a::Ty) -> bool {
-        self.chunk_type(ty) || self.shared_iterator_element(ty, false).is_some()
+        self.chunk_type(ty)
+            || self.shared_iterator_element(ty, false).is_some()
+            || self.range_element(ty, false).is_some()
+            || self.enumerate_element(ty).is_some()
     }
     pub(super) fn protocol_option(&self, ty: &a::Ty) -> bool {
-        self.chunk_option_type(ty) || self.shared_option_element(ty, false).is_some()
+        self.chunk_option_type(ty)
+            || self.shared_option_element(ty, false).is_some()
+            || self.enumerate_option_element(ty).is_some()
     }
 }
 pub(super) fn bindings(
@@ -165,7 +170,7 @@ pub(super) fn operand_place(op: &a::Operand) -> Result<&a::Place, String> {
     }
 }
 impl BodyAdapter<'_, '_> {
-    pub(super) fn iterator_root(&self, place: &a::Place) -> Result<String, String> {
+    pub(super) fn iterator_root(&self, place: &a::Place) -> Result<MirLocalId, String> {
         let mut id = local(place)?;
         let mut seen = BTreeSet::new();
         while let Some(source) = self.iterator_refs.get(&id) {
@@ -197,7 +202,9 @@ impl BodyAdapter<'_, '_> {
                 left: Box::new(E::Local { name }),
                 right: Box::new(E::NoneBox),
             }
-        } else if self.adapter.shared_option_element(ty, false).is_some() {
+        } else if self.adapter.shared_option_element(ty, false).is_some()
+            || self.adapter.enumerate_option_element(ty).is_some()
+        {
             E::SharedArrayOptionTag { option: name }
         } else {
             E::ChunkOptionTag { option: name }
@@ -234,6 +241,12 @@ impl BodyAdapter<'_, '_> {
                 }
                 let target_name = self.local(local(target)?)?;
                 let source_name = self.local(local(source)?)?;
+                if self.adapter.enumerate_element(&target.ty).is_some() {
+                    return Ok(Some(Some(S::EnumerateMove {
+                        target: target_name,
+                        source: source_name,
+                    })));
+                }
                 Ok(Some(Some(
                     if self
                         .adapter
@@ -264,8 +277,22 @@ impl BodyAdapter<'_, '_> {
             && self.adapter.protocol_option(&base.ty)
         {
             let shared_element = self.adapter.shared_option_element(&base.ty, false);
+            let enumerated = self.adapter.enumerate_option_element(&base.ty);
             let valid_payload = if let Some(element) = shared_element {
                 matches!(place.ty.kind(), a::TyKind::Ref(_, p, a::RefKind::Shared) if p == element)
+            } else if let Some(element) = enumerated {
+                // An enumeration's `(index, &x)`, a tuple value whose
+                // components a `TupleField` reads.
+                self.adapter.ty(&place.ty)?
+                    == Type::Tuple {
+                        components: vec![
+                            Type::Usize,
+                            Type::Reference {
+                                mutable: false,
+                                pointee: Box::new(self.adapter.ty(element)?),
+                            },
+                        ],
+                    }
             } else {
                 matches!(place.ty.kind(), a::TyKind::Ref(_, p, a::RefKind::Shared) if byte_slice(p))
             };
@@ -273,7 +300,7 @@ impl BodyAdapter<'_, '_> {
                 return Err(unsupported("iterator Option projection"));
             }
             let option = self.local(local(base)?)?;
-            return Ok(Some(if shared_element.is_some() {
+            return Ok(Some(if shared_element.is_some() || enumerated.is_some() {
                 E::SharedArrayOptionElement { option }
             } else {
                 E::ChunkOptionSlice { option }
@@ -343,14 +370,24 @@ pub(super) fn split_next_branches(blocks: &mut Vec<out::MirBlock>) -> Result<(),
     let mut predecessors = vec![Vec::new(); original_len];
     for (index, block) in blocks.iter().enumerate() {
         crate::instrumentation::record_deterministic_work(1);
-        let targets = match block.terminator {
-            T::Goto { target } | T::Call { target, .. } | T::Drop { target, .. } => vec![target],
+        let targets = match &block.terminator {
+            T::Goto { target }
+            | T::Call { target, .. }
+            | T::Drop { target, .. }
+            | T::BoxFree { target, .. } => vec![*target],
             T::If {
                 then_target,
                 else_target,
                 ..
-            } => vec![then_target, else_target],
-            _ => Vec::new(),
+            } => vec![*then_target, *else_target],
+            T::Switch {
+                cases, otherwise, ..
+            } => cases
+                .iter()
+                .map(|case| case.target)
+                .chain(*otherwise)
+                .collect(),
+            T::Return | T::ReturnValue { .. } | T::Unreachable | T::Panic { .. } => Vec::new(),
         };
         for target in targets {
             crate::instrumentation::record_deterministic_work(1);
@@ -366,8 +403,29 @@ pub(super) fn split_next_branches(blocks: &mut Vec<out::MirBlock>) -> Result<(),
             continue;
         };
         let (iterator, option, shared) = match &next {
-            S::ChunkNext { iterator, option } => (iterator.clone(), option.clone(), false),
-            S::SharedArrayNext { iterator, option } => (iterator.clone(), option.clone(), true),
+            S::ChunkNext {
+                iterator,
+                option: Some(option),
+                ..
+            } => (iterator.clone(), option.clone(), false),
+            S::SharedArrayNext {
+                iterator,
+                option: Some(option),
+                ..
+            } => (iterator.clone(), option.clone(), true),
+            S::EnumerateNext {
+                iterator,
+                option: Some(option),
+                ..
+            } => (iterator.clone(), option.clone(), true),
+            S::RangeNext {
+                iterator,
+                option: Some(option),
+                ..
+            } => {
+                split_range_next(blocks, &predecessors, header, iterator, option, &next)?;
+                continue;
+            }
             _ => continue,
         };
         let T::Goto { target: dispatch } = blocks[header].terminator else {
@@ -386,20 +444,27 @@ pub(super) fn split_next_branches(blocks: &mut Vec<out::MirBlock>) -> Result<(),
             E::SharedArrayOptionTag { option } if shared => option,
             _ => return Err(unsupported("iterator Option kind")),
         };
-        if dispatched != &option || !blocks[dispatch].statements.iter().all(|s| matches!(s, S::Assign { target: E::Local { .. }, value: E::ChunkOptionTag { option: value } | E::SharedArrayOptionTag { option: value } } if value == &option)) { return Err(unsupported("iterator next dispatch effects")) }
+        if dispatched != &option || !blocks[dispatch].statements.iter().all(|s| matches!(s, S::Site { .. }) || matches!(s, S::Assign { target: E::Local { .. }, value: E::ChunkOptionTag { option: value } | E::SharedArrayOptionTag { option: value } } if value == &option)) { return Err(unsupported("iterator next dispatch effects")) }
         // Reject external entry into the dispatch; it must denote this call.
         if predecessors[dispatch].as_slice() != [header] {
             return Err(unsupported("shared iterator next dispatch"));
         }
-        let targets = [*then_target, *else_target];
+        let targets = [(*then_target, true), (*else_target, false)];
         let first = blocks.len();
-        for target in targets {
-            blocks.push(out::MirBlock {
-                statements: vec![next.clone()],
-                terminator: T::Goto { target },
-            });
+        let site = next_site(&blocks[header]);
+        for (target, yields) in targets {
+            // The header's test decides whether a slice iterator yields.
+            let mut next = next.clone();
+            if let S::SharedArrayNext { taken, .. }
+            | S::EnumerateNext { taken, .. }
+            | S::ChunkNext { taken, .. } = &mut next
+            {
+                *taken = Some(yields);
+            }
+            blocks.push(sited_next_block(site, next, target));
         }
         blocks[header].statements.pop();
+        blocks[header].terminator_site = site;
         blocks[header].terminator = T::If {
             condition: if shared {
                 E::SharedArrayHasNext { iterator }
@@ -413,19 +478,116 @@ pub(super) fn split_next_branches(blocks: &mut Vec<out::MirBlock>) -> Result<(),
     Ok(())
 }
 
+/// [`split_next_branches`] for a range's `next`, whose `Option` is an
+/// ordinary enum value its `match` reads: the dispatch is that `match` of
+/// `Some` and `None`, and the guard is the range's `start < end`.
+fn split_range_next(
+    blocks: &mut Vec<out::MirBlock>,
+    predecessors: &[Vec<usize>],
+    header: usize,
+    iterator: &MirLocalId,
+    option: &MirLocalId,
+    next: &S,
+) -> Result<(), String> {
+    let T::Goto { target: dispatch } = blocks[header].terminator else {
+        return Err(unsupported("range next continuation"));
+    };
+    let T::Switch {
+        scrutinee: E::Local { name },
+        cases,
+        otherwise: None,
+    } = &blocks[dispatch].terminator
+    else {
+        return Err(unsupported("range next requires an Option match"));
+    };
+    let target = |variant: &str| {
+        cases.iter().find_map(|case| match &case.label {
+            out::SwitchLabel::Variant { name } if name == variant => Some(case.target),
+            _ => None,
+        })
+    };
+    let (Some(then_target), Some(else_target)) = (target("Some"), target("None")) else {
+        return Err(unsupported("range next Option match"));
+    };
+    if name != option
+        || cases.len() != 2
+        || !blocks[dispatch]
+            .statements
+            .iter()
+            .all(|s| matches!(s, S::Site { .. }))
+    {
+        return Err(unsupported("range next dispatch effects"));
+    }
+    // Reject external entry into the dispatch; it must denote this call.
+    if predecessors[dispatch].as_slice() != [header] {
+        return Err(unsupported("range next dispatch"));
+    }
+    let first = blocks.len();
+    let site = next_site(&blocks[header]);
+    for (target, taken) in [(then_target, true), (else_target, false)] {
+        let mut next = next.clone();
+        if let S::RangeNext { taken: decided, .. } = &mut next {
+            *decided = Some(taken);
+        }
+        blocks.push(sited_next_block(site, next, target));
+    }
+    blocks[header].statements.pop();
+    blocks[header].terminator_site = site;
+    blocks[header].terminator = T::If {
+        condition: E::RangeHasNext {
+            iterator: iterator.clone(),
+        },
+        then_target: first,
+        else_target: first + 1,
+    };
+    Ok(())
+}
+
+/// The source statement `header`'s `next` call comes from, its `for` loop:
+/// the last source site before it.
+fn next_site(header: &out::MirBlock) -> Option<u32> {
+    header
+        .statements
+        .iter()
+        .rev()
+        .find_map(|statement| match statement {
+            S::Site { site } => Some(*site),
+            _ => None,
+        })
+}
+
+/// A block that runs one outcome of a `next` call and goes on to `target`,
+/// in the source statement the call comes from.
+fn sited_next_block(site: Option<u32>, next: S, target: usize) -> out::MirBlock {
+    let mut statements = Vec::with_capacity(2);
+    if let Some(site) = site {
+        statements.push(S::Site { site });
+    }
+    statements.push(next);
+    out::MirBlock {
+        terminator_site: site,
+        statements,
+        terminator: T::Goto { target },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     fn protocol() -> Vec<out::MirBlock> {
         vec![
             out::MirBlock {
+                terminator_site: None,
                 statements: vec![S::ChunkNext {
                     iterator: "iter".into(),
-                    option: "option".into(),
+                    option: Some("option".into()),
+                    payload: None,
+                    taken: None,
                 }],
                 terminator: T::Goto { target: 1 },
             },
             out::MirBlock {
+                terminator_site: None,
                 statements: vec![],
                 terminator: T::If {
                     condition: E::ChunkOptionTag {
@@ -436,15 +598,34 @@ mod tests {
                 },
             },
             out::MirBlock {
+                terminator_site: None,
                 statements: vec![],
                 terminator: T::Goto { target: 0 },
             },
             out::MirBlock {
+                terminator_site: None,
                 statements: vec![],
                 terminator: T::Return,
             },
         ]
     }
+    #[test]
+    fn a_next_call_s_outcomes_come_from_its_for_loop() {
+        // The header's `next` comes from source statement 4; both outcome
+        // blocks and the header's test do too.
+        let mut blocks = protocol();
+        blocks[0].statements.insert(0, S::Site { site: 4 });
+        split_next_branches(&mut blocks).unwrap();
+        assert_eq!(blocks[0].terminator_site, Some(4));
+        for index in [4, 5] {
+            assert_eq!(blocks[index].terminator_site, Some(4));
+            assert!(matches!(
+                blocks[index].statements.as_slice(),
+                [S::Site { site: 4 }, S::ChunkNext { .. }]
+            ));
+        }
+    }
+
     #[test]
     fn next_dispatch_retains_both_transitions_and_rejects_extra_effects_or_entries() {
         let mut blocks = protocol();

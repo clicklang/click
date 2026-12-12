@@ -2,9 +2,15 @@
 
 This directory pins the inputs of one real compilation: `lib/rbtree.c` from
 Linux v6.8.12, `x86_64_defconfig`, GCC 13.3.0, and the compiler-import lock
-for it. The lock and artifact load offline. No proof runs against the imported
-bodies yet, so nothing here is a verification claim; the gate pins the
-frontier so that progress shows up as a changed expectation.
+for it. The lock and artifact load offline. Verified contracts against the
+pinned translation unit live beside `rbtree.click`, covering all 26 projected
+functions (`rbtree_helpers.click`, `rbtree_postorder.click`,
+`rbtree_replace.click`, `rbtree_rotate.click`, `rbtree_traversal.click`,
+`rbtree_insert_helpers.click`, `rbtree_insert.click`,
+`rbtree_erase_callbacks.click`, `rbtree_change_child.click`,
+`rbtree_erase_augmented.click`, `rbtree_erase_color.click`, and
+`rbtree_erase.click`); the gate pins both the import frontier and those
+proofs.
 
 It is sized for this one translation unit. It is not a strategy for importing
 a whole kernel tree.
@@ -15,16 +21,38 @@ a whole kernel tree.
   compilation reads (`lib/rbtree.c`, 216 headers from the release archive, and
   7 headers that the kernel build generates), plus the kernel's `COPYING` and
   the two license texts those files name. It is 345 KB.
-- [`provenance.json`](provenance.json): the release archive URL and SHA-256,
+- [`manifest.json`](manifest.json): the release archive URL and SHA-256,
   the tag and commit, the compiler and `cc1` hashes, the preprocessing
   argument vector and environment, the size and SHA-256 of the preprocessed
   output, and the size and SHA-256 of every closure file.
 - [`rbtree.click`](rbtree.click) and [`click.project.json`](click.project.json):
-  the sidecar and the project, whose `linux` C unit is the recorded
-  invocation with `inputs/` as its root. The sidecar has no contracts yet.
-- [`click.project.lock.json`](click.project.lock.json) and
-  [`.click/linux/lib/rbtree.c.i`](.click/linux/lib/rbtree.c.i): the lock and
-  the preprocessed artifact that `click import lock` produced. The artifact is
+  the base sidecar and the project, whose `linux` C unit is the recorded
+  invocation with `inputs/` as its root.
+- [`rbtree_base.click`](rbtree_base.click), [`rbtree_model.click`](rbtree_model.click),
+  [`rbtree_helpers.click`](rbtree_helpers.click),
+  [`rbtree_postorder.click`](rbtree_postorder.click), [`rbtree_replace.click`](rbtree_replace.click),
+  [`rbtree_rotate.click`](rbtree_rotate.click), [`rbtree_traversal.click`](rbtree_traversal.click),
+  [`rbtree_insert_helpers.click`](rbtree_insert_helpers.click), and
+  [`rbtree_insert.click`](rbtree_insert.click):
+  shared models/resources and verified Click contracts directly against the
+  pinned `inputs/lib/rbtree.c` translation unit:
+  - `rbtree_helpers.click`: `rb_red_parent`, `rb_set_black`, `rb_set_parent`,
+    `rb_set_parent_color`, `dummy_copy`, `dummy_propagate`, `dummy_rotate`,
+    `__rb_change_child`, and `__rb_change_child_rcu`.
+  - `rbtree_postorder.click`: `rb_left_deepest_node`, `rb_first_postorder`,
+    and `rb_next_postorder`.
+  - `rbtree_replace.click`: `rb_replace_node` and `rb_replace_node_rcu`.
+  - `rbtree_rotate.click`: `__rb_rotate_set_parents`.
+  - `rbtree_traversal.click`: `rb_first`, `rb_last`, `rb_next`, and `rb_prev`.
+  - `rbtree_insert_helpers.click` and `rbtree_insert.click`: `__rb_insert`,
+    `rb_insert_color`, and `__rb_insert_augmented`.
+  - `rbtree_erase_callbacks.click`, `rbtree_change_child.click`,
+    `rbtree_erase_augmented.click`, `rbtree_erase_color.click`, and
+    `rbtree_erase.click`: `__rb_erase_augmented`, `____rb_erase_color`,
+    `__rb_erase_color`, and `rb_erase`.
+- [`.click/captures/manifest.json`](.click/captures/manifest.json) and
+  [`.click/captures/linux/lib/rbtree.c.i`](.click/captures/linux/lib/rbtree.c.i): the lock and
+  the preprocessed artifact that `click capture` produced. The artifact is
   the recorded 637,604 bytes.
 - [`make-closure.py`](make-closure.py): rebuilds the archive from a configured
   tree.
@@ -36,7 +64,7 @@ closure there first:
 ```sh
 mkdir -p integrations/linux-rbtree/inputs
 tar -xzf integrations/linux-rbtree/input-closure.tar.gz -C integrations/linux-rbtree/inputs
-click import lock integrations/linux-rbtree
+click capture integrations/linux-rbtree
 ```
 
 Refreshing needs the recorded compiler; loading does not.
@@ -52,13 +80,13 @@ which Kbuild removes `include/generated/autoconf.h`, and it does not list
 `src/languages/c/linux_rbtree_tests.rs`. None uses the network or a kernel
 build.
 
-`linux_rbtree_closure_matches_its_provenance` runs everywhere. It checks the
+`linux_rbtree_closure_matches_its_manifest` runs everywhere. It checks the
 archive hash, every member's size and hash, that no recorded file is missing
 and no unrecorded file is present, and that the project's unit carries
 every recorded argument except `-E` and the source operand, which the
 importer supplies. The unit selects the `linux-6.8-x86_64-kbuild`
 option profile, which accepts every recorded option; the classification and
-reasons are in [`docs/reference/cli/import.md`](../../docs/reference/cli/import.md).
+reasons are in [`docs/reference/cli/capture.md`](../../docs/reference/cli/capture.md).
 The options are not removed to make the import fit.
 
 `linux_rbtree_locked_import_loads_offline` runs everywhere. It extracts the
@@ -76,7 +104,7 @@ declarations of 2,575.
 
 `linux_rbtree_pinned_translation_unit_locks_and_reproduces_its_frontier` needs
 the recorded compiler, identified by the SHA-256 of the driver and of `cc1`.
-With it, `click import lock` locks the project in a fresh copy; the
+With it, `click capture` locks the project in a fresh copy; the
 artifact is the recorded output and the lock agrees with the committed one in
 everything but the paths of the preparing checkout. The recorded
 preprocessing, run directly in the extracted closure, also yields exactly the
@@ -109,12 +137,12 @@ excerpt. A rejected declaration is blanked before the next one is tried, so
 a declaration that needs it is rejected as well, and each declaration reports
 only its first rejection. The measurement parses a growing prefix once per
 declaration, so it is quadratic and is not part of the gate. The current
-summary is in `roadmap/kernel-scale-preprocessing.md`.
+summary is in `design/kernel-preprocessing-inventory.md`.
 
 ## Rebuilding the closure
 
 Download nothing inside the gate. To rebuild the archive, obtain the release
-archive named in `provenance.json`, check its SHA-256, extract it, and build
+archive named in `manifest.json`, check its SHA-256, extract it, and build
 the one object with the recorded compiler in a cleared environment:
 
 ```sh
@@ -124,10 +152,10 @@ python3 integrations/linux-rbtree/make-closure.py --linux-tree <tree>
 ```
 
 The kernel build needs `flex`, `bison`, and the libelf development headers on
-the host. The script checks every file against `provenance.json` before it
+the host. The script checks every file against `manifest.json` before it
 writes anything, and the archive is deterministic: sorted members, zero
 timestamps and owners, fixed modes. A changed archive needs its new hash in
-`provenance.json`.
+`manifest.json`.
 
 One discrepancy is unresolved. The reproduced `.config` hashes to
 `1d9edddb…bf1a90`, not the `75c6fd00…3797a` that the original capture

@@ -35,15 +35,31 @@ void mark_all(struct arena* arena) {
 } by {
     step();
     step();
+    have separate(memory(arena->data[0..arena->capacity]), memory(*arena)) by { close(); }
     loop {
         decreases (arena->capacity - i);
         owns arena->data[0..arena->capacity];
         invariant 0 <= i and i <= arena->capacity;
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
+            have separate(memory(*arena), memory(arena->data[0..arena->capacity])) by close();
+            have contains(memory(arena->data[0..arena->capacity]), memory(arena->data[i])) by {
+                apply(click::separation::contains_element(arena->data, 0, arena->capacity, i));
+            }
+            have separate(memory(arena->data[i]), memory(*arena)) by { close(); }
+            have contains(memory(*arena), memory(arena->capacity)) by { close(); }
+            have contains(memory(arena->data[i]), memory(arena->data[i])) by {
+                apply(click::separation::contains_refl(memory(arena->data[i])));
+            }
+            have separate(memory(arena->data[i]), memory(arena->capacity)) by {
+                apply(click::separation::separate_restrict(memory(arena->data[i]), memory(*arena), memory(arena->data[i]), memory(arena->capacity)));
+            }
             step();
+            have arena->capacity == at(statement(2).statement(0).entry, arena->capacity) by {
+                close();
+            }
             step();
-            simp();
+            close();
         }
     }
     step();

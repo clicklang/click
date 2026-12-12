@@ -29,12 +29,12 @@ int32 f(int32 n) {
         decreases n - i;
         invariant i >= 0;
         invariant i <= n;
-        preserve by {
+        maintain by {
             if i == 2 {
                 step();
                 step();
-                have result == 5 by simp();
-                simp();
+                have result == 5 by close();
+                close();
             } else {
                 step();
                 step();
@@ -43,8 +43,8 @@ int32 f(int32 n) {
         }
     }
     step();
-    have result == 5 by simp();
-    simp();
+    have result == 5 by close();
+    close();
 }
 ```
 

@@ -36,22 +36,26 @@ int32 f(int32 c) {
     step();
     branch ensuring {
         fact 1 == 1;
-    } then {
-        step();
-        simp();
-    } else {
+    } {
+        true => {
+            step();
+            close();
+        }
+        false => {
+        }
     }
     branch ensuring {
         fact 1 == 1;
-    } then {
-        step();
-    } else {
+    } {
+        true => {
+            step();
+        }
+        false => {
+        }
     }
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: left side evaluated to at(statement(9).exit, first), right side evaluated to 0
+fail: left side evaluated to at(statement(4).exit, p[0]), right side evaluated to 0
 ```

@@ -25,51 +25,51 @@ function capture(b: Box, n: Integer) -> Pair {
 theorem preserves(b: Box, n: Integer) {
     requires b == Box::Box(n);
     ensures identity(b) == Box::Box(n) by {
-        unfold(identity(b));
-        rewrite(b == Box::Box(n));
-        normalize();
+        reveal(identity(b)); rewrite(identity(b), match b { Box::Box(n) => Box::Box(n) });
+        rewrite(b, Box::Box(n));
+        close();
     }
 }
 theorem concrete(n: Integer) {
     ensures identity(Box::Box(n)) == Box::Box(n) by {
-        unfold(identity(Box::Box(n)));
-        normalize();
+        reveal(identity(Box::Box(n)));
+        close();
     }
 }
 theorem nested_fields(b: Box, other: Box, n: Integer, m: Integer) {
     requires b == Box::Box(n);
     requires other == Box::Box(m);
     ensures nested(b, other) == Pair::Pair(n, m) by {
-        unfold(nested(b, other));
-        rewrite(b == Box::Box(n));
-        rewrite(other == Box::Box(m));
-        normalize();
+        reveal(nested(b, other)); rewrite(nested(b, other), match b { Box::Box(n) => match other { Box::Box(m) => Pair::Pair(n, m) } });
+        rewrite(b, Box::Box(n));
+        rewrite(other, Box::Box(m));
+        close();
     }
 }
 theorem shadows(b: Box, other: Box, n: Integer, m: Integer, ambient: Integer) {
     requires b == Box::Box(n);
     requires other == Box::Box(m);
     ensures shadow(b, other, ambient) == Box::Box(m) by {
-        unfold(shadow(b, other, ambient));
-        rewrite(b == Box::Box(n));
-        rewrite(other == Box::Box(m));
-        normalize();
+        reveal(shadow(b, other, ambient)); rewrite(shadow(b, other, ambient), match b { Box::Box(n) => match other { Box::Box(n) => Box::Box(n) } });
+        rewrite(b, Box::Box(n));
+        rewrite(other, Box::Box(m));
+        close();
     }
 }
 theorem swaps(p: Pair, a: Integer, b: Integer) {
     requires p == Pair::Pair(a, b);
     ensures swap(p) == Pair::Pair(b, a) by {
-        unfold(swap(p));
-        rewrite(p == Pair::Pair(a, b));
-        normalize();
+        reveal(swap(p)); rewrite(swap(p), match p { Pair::Pair(a, b) => Pair::Pair(b, a) });
+        rewrite(p, Pair::Pair(a, b));
+        close();
     }
 }
 theorem captures(b: Box, payload: Integer, ambient: Integer) {
     requires b == Box::Box(payload);
     ensures capture(b, ambient) == Pair::Pair(payload, ambient) by {
-        unfold(capture(b, ambient));
-        rewrite(b == Box::Box(payload));
-        normalize();
+        reveal(capture(b, ambient)); rewrite(capture(b, ambient), match b { Box::Box(x) => Pair::Pair(x, ambient) });
+        rewrite(b, Box::Box(payload));
+        close();
     }
 }
 ```

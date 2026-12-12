@@ -30,7 +30,7 @@ int32 spent_count() {
 } by {
     step();
     step();
-    branch { step(); simp(); } else {}
+    branch { true => { step(); close(); } false => {} }
     step();
     fold(authority(reference(obj)));
     fold(control(obj));
@@ -39,8 +39,6 @@ int32 spent_count() {
     have count(reference(obj)) == 0;
     step();
     have count(reference(obj)) == 0;
-    execute();
-    simp();
 }
 ```
 

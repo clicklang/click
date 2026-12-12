@@ -2,7 +2,7 @@
 
 The loop body's C `if` tests `a[i] == 0`, which the precondition refutes, so
 the kernel decides the branch: only the `else` arm is feasible. The proof
-spells that with `branch { contradiction(...) } else { step(); }`.
+spells that with `branch { true => { close(); } false => { step(); } }`.
 The checked certificate records a decided branch as a logical `if` over the
 C condition whose infeasible arm is empty, and whole-claim expansion prints
 it that way.
@@ -34,8 +34,6 @@ int32 count_zero_run(int32* a, int32 n) {
 ```
 
 ```click
-import click::machine_integer;
-
 verifying "loop_preserve_decided_branch_expands.c";
 
 int32 count_zero_run(int32* a, int32 n) {
@@ -52,41 +50,41 @@ int32 count_zero_run(int32* a, int32 n) {
         decreases n - i;
         invariant 0 <= i and i <= n;
         invariant c == 0;
-        initialize by simp();
-        preserve by {
-            mark iteration;
+        initialize by close();
+        maintain by {
+            let iteration = statement(4).statement(0).entry;
             have a[i] == 1 by {
                 instantiate(forall (k: int32) { 0 <= k and k < n implies a[k] == 1 }, i);
-                assumption();
+                close();
             }
-            have i + 1 <= n by {
-                apply(int32_increment_upper_bound(i, n)) using { i < n; };
-            }
-            branch { contradiction(a[i] == 0); } else {
-                step();
+            have to_integer(i + 1) <= to_integer(n);
+            branch {
+                true => { close(); }
+                false => {
+                    step();
+                }
             }
             step();
             have 0 <= i and i <= n;
             have c == 0;
-            have 0 <= 0 - at(iteration, i) + n - 1 by {
-                arithmetic() using {
-                    0 <= at(iteration, i);
-                    at(iteration, i) < n;
-                    0 <= n;
-                };
+            have 0 <= to_integer(0 - at(iteration, i) + n - 1) by {
+                deduce(
+                    0 <= at(iteration, i),
+                    at(iteration, i) < n,
+                    0 <= n
+                );
             }
-            have 0 - at(iteration, i) + n - 1 < 0 - at(iteration, i) + n by {
-                arithmetic() using {
-                    0 <= at(iteration, i);
-                    at(iteration, i) < n;
-                    0 <= n;
-                };
+            have to_integer(0 - at(iteration, i) + n - 1) < to_integer(0 - at(iteration, i) + n) by {
+                deduce(
+                    0 <= at(iteration, i),
+                    at(iteration, i) < n,
+                    0 <= n
+                );
             }
-            close_invariants();
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 

@@ -12,27 +12,30 @@ use super::*;
 #[test]
 fn facts_over_one_memory_reserve_its_variables_once() {
     let samples = [16u64, 64, 256].map(|size| {
-        let pointer = |index: u64| Pointer {
-            block: PointerBlock::ExternalObject(Variable(7_100_000 + index)),
-            offset: PointerOffsetTerm::Constant(0),
+        let pointer = |index: u64| {
+            Address::new(
+                AddressBase::ExternalObject(Variable(7_100_000 + index)),
+                AddressOffset::constant(0),
+            )
         };
-        let memory = (0..size).fold(CMemory::new(), |memory, index| {
+        let memory = (0..size).fold(SymbolicMemory::new(), |memory, index| {
             memory.store(
                 pointer(index),
-                CValue::Int32(Bitvector32Term::Variable(Variable(7_200_000 + index))),
+                crate::kernel::test_terms::int32_variable_value(7_200_000 + index),
             )
         });
-        crate::kernel::intern_c_memory(memory.clone());
+        crate::kernel::intern_memory(memory.clone());
         let facts = (0..size)
-            .map(|index| Proposition::CMemoryLoadable {
+            .map(|index| Proposition::MemoryLoadable {
+                point: Default::default(),
                 memory: memory.clone(),
                 base: pointer(index),
-                bytes: Bitvector32Term::Constant(4),
+                bytes: (OldMachineTerm::constant(4)).into(),
                 wide: false,
             })
             .collect::<Vec<_>>();
         let (built, work) =
-            crate::persistent::measure_persistent_work(|| ProofFacts::from_ordered(&facts));
+            crate::persistent::measure_persistent_work(|| PureFactStore::from_ordered(&facts));
         assert!((0..size).all(|index| {
             built.reserves_variable(Variable(7_100_000 + index))
                 && built.reserves_variable(Variable(7_200_000 + index))
@@ -50,27 +53,30 @@ fn facts_over_one_memory_reserve_its_variables_once() {
 #[test]
 fn facts_over_one_memory_walk_its_bound_variables_once() {
     let samples = [16u64, 64, 256].map(|size| {
-        let pointer = |index: u64| Pointer {
-            block: PointerBlock::ExternalObject(Variable(7_300_000 + index)),
-            offset: PointerOffsetTerm::Constant(0),
+        let pointer = |index: u64| {
+            Address::new(
+                AddressBase::ExternalObject(Variable(7_300_000 + index)),
+                AddressOffset::constant(0),
+            )
         };
-        let memory = (0..size).fold(CMemory::new(), |memory, index| {
+        let memory = (0..size).fold(SymbolicMemory::new(), |memory, index| {
             memory.store(
                 pointer(index),
-                CValue::Int32(Bitvector32Term::Variable(Variable(7_400_000 + index))),
+                crate::kernel::test_terms::int32_variable_value(7_400_000 + index),
             )
         });
-        crate::kernel::intern_c_memory(memory.clone());
+        crate::kernel::intern_memory(memory.clone());
         let facts = (0..size)
-            .map(|index| Proposition::CMemoryLoadable {
+            .map(|index| Proposition::MemoryLoadable {
+                point: Default::default(),
                 memory: memory.clone(),
                 base: pointer(index),
-                bytes: Bitvector32Term::Constant(4),
+                bytes: (OldMachineTerm::constant(4)).into(),
                 wide: false,
             })
             .collect::<Vec<_>>();
         let before = crate::kernel::reasoning::memory_bound_cell_visits();
-        let built = ProofFacts::from_ordered(&facts);
+        let built = PureFactStore::from_ordered(&facts);
         let visits = crate::kernel::reasoning::memory_bound_cell_visits() - before;
         assert!((0..size).all(|index| {
             built.reserves_variable(Variable(7_300_000 + index))
@@ -78,10 +84,11 @@ fn facts_over_one_memory_walk_its_bound_variables_once() {
         }));
         // Adding one more fact over the same memory walks none of it again.
         let before = crate::kernel::reasoning::memory_bound_cell_visits();
-        let extended = built.with_fact(Proposition::CMemoryLoadable {
+        let extended = built.with_fact(Proposition::MemoryLoadable {
+            point: Default::default(),
             memory: memory.clone(),
             base: pointer(0),
-            bytes: Bitvector32Term::Constant(8),
+            bytes: (OldMachineTerm::constant(8)).into(),
             wide: false,
         });
         assert_eq!(

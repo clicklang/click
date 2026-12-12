@@ -16,9 +16,9 @@ pub(super) fn record_context(context: &ResourceContext) {
 }
 
 fn projection_context(
-    head: &CResourceFact,
-    definition: &CCompositeResourceDefinition,
-    memory: &CMemory,
+    head: &ResourceFact,
+    definition: &CompositeResourceDefinition,
+    memory: &SymbolicMemory,
     facts: &PureFactContext,
 ) -> ResourceContext {
     capture_context(|| {
@@ -26,7 +26,7 @@ fn projection_context(
             crate::kernel::functions::checked_composite_projection_evidence(
                 head,
                 std::slice::from_ref(definition),
-                memory,
+                &ProgramPoint::of_memory(memory),
                 facts,
             )
             .is_some(),
@@ -48,9 +48,9 @@ fn capture_context(operation: impl FnOnce()) -> ResourceContext {
 }
 
 fn owned_frontier_context(
-    head: &CResourceFact,
-    definition: &CCompositeResourceDefinition,
-    state: &CState,
+    head: &ResourceFact,
+    definition: &CompositeResourceDefinition,
+    state: &ExecutionState,
     facts: &PureFactContext,
 ) -> ResourceContext {
     capture_context(|| {
@@ -62,15 +62,15 @@ fn owned_frontier_context(
         )
         .expect("the owned body must expand");
         assert_eq!(frontier.len(), 2);
-        assert!(frontier.iter().all(CResourceFact::is_own));
+        assert!(frontier.iter().all(ResourceFact::is_own));
     })
 }
 
-fn prior_child(context: ResourceContext, head: &CResourceFact) -> ResourceContext {
-    let child = CResourceFact::own_memory(CMemoryRange::new(
-        Pointer::symbolic(Variable(881_000)),
-        Bitvector32Term::Constant(0),
-        Bitvector32Term::Constant(1),
+fn prior_child(context: ResourceContext, head: &ResourceFact) -> ResourceContext {
+    let child = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+        Address::symbolic(Variable(881_000)),
+        0,
+        1,
     ));
     context
         .without_exact_representation(head)
@@ -79,16 +79,16 @@ fn prior_child(context: ResourceContext, head: &CResourceFact) -> ResourceContex
 }
 
 fn fixture() -> (
-    CResourceFact,
-    CCompositeResourceDefinition,
-    CMemory,
+    ResourceFact,
+    CompositeResourceDefinition,
+    SymbolicMemory,
     PureFactContext,
     PureFactContext,
 ) {
-    let at = |id| Pointer::symbolic(Variable(id));
+    let at = |id| Address::symbolic(Variable(id));
     let (slot, middle, alias, target) = (at(881_000), at(881_001), at(881_002), at(881_003));
-    let typed = |pointer| CValue::typed_pointer(pointer, CType::Int32Pointer);
-    let head = CResourceFact::view_composite(
+    let typed = |pointer| ProgramValue::typed_pointer(pointer, ProgramType::Int32Pointer);
+    let head = ResourceFact::view_composite(
         "dependent_projection".into(),
         vec![
             typed(slot.clone()),
@@ -96,45 +96,50 @@ fn fixture() -> (
             typed(target.clone()),
         ],
     );
-    let definition = CCompositeResourceDefinition::new(
+    let definition = CompositeResourceDefinition::new(
         "dependent_projection",
         vec![
-            c_parameter("slot", CType::Int32Pointer),
-            c_parameter("alias", CType::Int32Pointer),
-            c_parameter("target", CType::Int32Pointer),
+            program_parameter("slot", ProgramType::Int32Pointer),
+            program_parameter("alias", ProgramType::Int32Pointer),
+            program_parameter("target", ProgramType::Int32Pointer),
         ],
         None,
         false,
         vec![
-            CResourceSpec::owned_memory(CMemorySegment::new(
-                c_variable("slot"),
-                c_int32_literal(0),
-                c_int32_literal(1),
+            ResourceSpec::owned_memory(MemorySegment::new(
+                crate::kernel::program_expression::variable("slot"),
+                crate::kernel::program_expression::int32_literal(0),
+                crate::kernel::program_expression::int32_literal(1),
             )),
-            CResourceSpec::owned_memory(CMemorySegment::new(
-                c_variable("target"),
-                c_int32_literal(0),
-                c_load(c_variable("alias")),
+            ResourceSpec::owned_memory(MemorySegment::new(
+                crate::kernel::program_expression::variable("target"),
+                crate::kernel::program_expression::int32_literal(0),
+                crate::kernel::program_expression::load(
+                    crate::kernel::program_expression::variable("alias"),
+                ),
             )),
         ],
         Vec::new(),
     );
-    let memory = CMemory::new()
-        .with_block(slot.block.clone(), 4)
-        .with_block(target.block, 8)
+    let memory = SymbolicMemory::new()
+        .with_block(slot.base.clone(), 4)
+        .with_block(target.base.clone(), 8)
         .store(slot.clone(), int32(2u32));
     let sibling = PureFactContext::new()
-        .assume_condition(
-            ConditionTerm::equal(
-                Bitvector32Term::Variable(Variable(882_000)),
-                Bitvector32Term::Variable(Variable(882_001)),
+        .assume_condition_field(
+            StoredConditionTerm::int32_equal(
+                OldMachineTerm::var(Variable(882_000)),
+                OldMachineTerm::var(Variable(882_001)),
             ),
             true,
         )
-        .assume_condition(ConditionTerm::pointer_equal(slot, middle.clone()), true);
+        .assume_condition_field(
+            StoredConditionTerm::address_equal(&slot, &middle.clone()),
+            true,
+        );
     let branch = sibling
         .clone()
-        .assume_condition(ConditionTerm::pointer_equal(middle, alias), true);
+        .assume_condition_field(StoredConditionTerm::address_equal(&middle, &alias), true);
     (head, definition, memory, branch, sibling)
 }
 
@@ -145,7 +150,7 @@ fn dependent_composite_projection_selects_the_prior_child_by_graph_address() {
     // alone cannot establish that its resource index follows the graph.
     let context = projection_context(&head, &definition, &memory, &branch);
     let children = prior_child(context, &head);
-    let alias = Pointer::symbolic(Variable(881_002));
+    let alias = Address::symbolic(Variable(881_002));
     let entries = children.concrete_read_entries(&alias, 4, &branch);
     assert!(
         entries.is_some_and(|entries| entries.exact()),
@@ -162,18 +167,18 @@ fn dependent_composite_projection_selects_the_prior_child_by_graph_address() {
     assert!(!sibling_children.permits_memory_read(&alias, 4, &sibling));
     // Querying another fork cannot contaminate either branch's payload.
     assert!(children.permits_memory_read(&alias, 4, &branch));
-    assert!(sibling_children.facts().iter().all(CResourceFact::is_own));
+    assert!(sibling_children.facts().iter().all(ResourceFact::is_own));
 }
 
 #[test]
 fn projection_evidence_still_requires_a_viewed_head_and_matching_definition() {
     let (head, definition, memory, facts, _) = fixture();
-    let owned = CResourceFact::own(head.resource().clone());
+    let owned = ResourceFact::own(head.resource().clone());
     assert!(
         crate::kernel::functions::checked_composite_projection_evidence(
             &owned,
             std::slice::from_ref(&definition),
-            &memory,
+            &ProgramPoint::of_memory(&memory),
             &facts,
         )
         .is_none()
@@ -182,7 +187,7 @@ fn projection_evidence_still_requires_a_viewed_head_and_matching_definition() {
         crate::kernel::functions::checked_composite_projection_evidence(
             &head,
             &[],
-            &memory,
+            &ProgramPoint::of_memory(&memory),
             &facts,
         )
         .is_none()
@@ -192,11 +197,11 @@ fn projection_evidence_still_requires_a_viewed_head_and_matching_definition() {
 #[test]
 fn owned_composite_frontier_selects_the_prior_child_by_graph_address() {
     let (viewed, definition, memory, branch, sibling) = fixture();
-    let head = CResourceFact::own(viewed.resource().clone());
-    let state = CState::new().with_memory(memory);
+    let head = ResourceFact::own(viewed.resource().clone());
+    let state = ExecutionState::new().with_memory(memory);
     let context = owned_frontier_context(&head, &definition, &state, &branch);
     let children = prior_child(context, &head);
-    let alias = Pointer::symbolic(Variable(881_002));
+    let alias = Address::symbolic(Variable(881_002));
     assert!(
         children
             .concrete_read_entries(&alias, 4, &branch)
@@ -216,8 +221,8 @@ fn owned_composite_frontier_selects_the_prior_child_by_graph_address() {
 }
 
 fn coverage_context(
-    available: Vec<CResourceFact>,
-    required: &[CResourceFact],
+    available: Vec<ResourceFact>,
+    required: &[ResourceFact],
     facts: &PureFactContext,
 ) -> (ResourceContext, Option<ResourceContext>) {
     let mut residual = None;
@@ -227,11 +232,11 @@ fn coverage_context(
     (input, residual)
 }
 
-fn coverage_piece(id: u64, start: u32, end: u32) -> CResourceFact {
-    CResourceFact::own_memory(CMemoryRange::new(
-        Pointer::symbolic(Variable(id)),
-        Bitvector32Term::Constant(start),
-        Bitvector32Term::Constant(end),
+fn coverage_piece(id: u64, start: u32, end: u32) -> ResourceFact {
+    ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+        Address::symbolic(Variable(id)),
+        start,
+        end,
     ))
 }
 
@@ -244,7 +249,7 @@ fn frontier_coverage_selects_and_consumes_through_transitive_address_equality() 
         coverage_context(vec![owner.clone()], std::slice::from_ref(&wanted), &branch);
     assert!(
         input
-            .concrete_write_entries(&Pointer::symbolic(Variable(881_002)), 4, &branch)
+            .concrete_write_entries(&Address::symbolic(Variable(881_002)), 4, &branch)
             .is_some_and(|entries| entries.exact()),
         "frontier coverage bypassed the graph's whole-cell ownership payload"
     );
@@ -275,7 +280,7 @@ fn frontier_coverage_selects_and_consumes_through_transitive_address_equality() 
     );
     assert!(
         coverage_context(
-            vec![CResourceFact::View(owner.resource().clone())],
+            vec![ResourceFact::View(owner.resource().clone())],
             &[coverage_piece(881_002, 0, 1)],
             &branch
         )
@@ -291,7 +296,7 @@ fn frontier_coverage_selects_and_consumes_through_transitive_address_equality() 
 }
 
 #[test]
-fn frontier_coverage_splits_ownership_and_preserves_the_input_snapshot() {
+fn frontier_coverage_splits_ownership_and_preserves_the_input_state() {
     let (_, _, _, facts, _) = fixture();
     let wanted = coverage_piece(881_002, 0, 1);
     let (input, residual) = coverage_context(
@@ -316,7 +321,7 @@ fn frontier_coverage_splits_ownership_and_preserves_the_input_snapshot() {
     assert_eq!(
         input.facts(),
         &[coverage_piece(881_000, 0, 3)],
-        "proof-local consumption must preserve the input snapshot"
+        "proof-local consumption must preserve the input state"
     );
 }
 
@@ -335,29 +340,29 @@ fn resource_satisfaction_uses_transitive_addresses_without_restoring_consumed_ow
     assert!(!residual.satisfies_fact(&wanted, &sibling));
     assert!(!residual.satisfies_fact(&coverage_piece(881_002, 0, 1), &facts));
     assert!(!residual.satisfies_fact(&coverage_piece(881_002, 1, 4), &facts));
-    let alias = Pointer::symbolic(Variable(881_002));
-    let shifted = CResourceFact::own_memory(CMemoryRange::new(
-        alias.offset_by_elements(Bitvector32Term::Constant(1), 4),
-        Bitvector32Term::Constant(0),
-        Bitvector32Term::Constant(2),
+    let alias = Address::symbolic(Variable(881_002));
+    let shifted = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+        alias.offset_by_elements(OldMachineTerm::constant(1), 4),
+        0,
+        2,
     ));
     assert!(residual.satisfies_fact(&shifted, &facts));
     let bytes = |end| {
-        CResourceFact::own_memory(CMemoryRange::new_with_element_width(
+        ResourceFact::own_memory(MemoryRange::new_with_element_width(
             alias.clone(),
-            Bitvector32Term::Constant(4),
-            Bitvector32Term::Constant(end),
+            OldMachineTerm::constant(4),
+            OldMachineTerm::constant(end),
             1,
         ))
     };
     assert!(residual.satisfies_fact(&bytes(12), &facts));
     assert!(!residual.satisfies_fact(&bytes(13), &facts));
-    assert!(residual.satisfies_fact(&CResourceFact::View(wanted.resource().clone()), &facts));
+    assert!(residual.satisfies_fact(&ResourceFact::View(wanted.resource().clone()), &facts));
     assert!(original.satisfies_fact(&coverage_piece(881_002, 0, 3), &facts));
     assert_eq!(residual.facts(), &[coverage_piece(881_000, 1, 3)]);
     let viewed = ResourceContext::new()
         .try_compose_with_fact(
-            CResourceFact::View(coverage_piece(881_000, 1, 3).resource().clone()),
+            ResourceFact::View(coverage_piece(881_000, 1, 3).resource().clone()),
             &facts,
         )
         .unwrap();
@@ -365,30 +370,20 @@ fn resource_satisfaction_uses_transitive_addresses_without_restoring_consumed_ow
 }
 
 #[test]
-fn framing_producer_publishes_opened_ownership_before_alias_lookup() {
-    let (head, definition, memory, facts, sibling) = fixture();
-    let head = CResourceFact::own(head.resource().clone());
+fn framing_producer_leaves_non_direct_ownership_opaque() {
+    let (head, definition, _, facts, sibling) = fixture();
+    let head = ResourceFact::own(head.resource().clone());
     let residual = ResourceContext::new()
         .try_compose_with_fact(head, &facts)
         .unwrap();
-    let state = CState::new()
-        .with_memory(memory)
-        .with_resource_context(residual.clone());
-    let kept = crate::kernel::functions::call_kept_ownership(
-        &residual,
-        std::slice::from_ref(&definition),
-        &state,
-        &facts,
-    );
+    let kept =
+        crate::kernel::functions::call_kept_ownership(&residual, &[definition].into(), &facts);
     let opened = kept.opened_resources_for_test();
-    let alias = Pointer::symbolic(Variable(881_002));
     assert!(
-        opened
-            .concrete_write_entries(&alias, 4, &facts)
-            .is_some_and(|entries| entries.exact()),
-        "the framing producer did not publish its selected owned ranges"
+        opened.is_empty(),
+        "call framing must not open the retained body"
     );
-    assert!(opened.satisfies_fact(&coverage_piece(881_002, 0, 1), &facts));
+    assert!(!opened.satisfies_fact(&coverage_piece(881_002, 0, 1), &facts));
     assert!(!opened.satisfies_fact(&coverage_piece(881_002, 0, 1), &sibling));
     assert_eq!(residual.facts().len(), 1);
 }
@@ -398,7 +393,7 @@ fn fresh_resource_publication_tracks_late_equalities_and_persistent_deltas() {
     let (_, _, _, branch, sibling) = fixture();
     let original = ResourceContext::new_with_equalities(&sibling)
         .unchecked_with_fact(coverage_piece(881_000, 0, 1));
-    let alias = Pointer::symbolic(Variable(881_002));
+    let alias = Address::symbolic(Variable(881_002));
     assert!(!original.satisfies_fact(&coverage_piece(881_002, 0, 1), &sibling));
     assert!(
         original
@@ -420,4 +415,76 @@ fn fresh_resource_publication_tracks_late_equalities_and_persistent_deltas() {
 #[cfg(test)]
 mod scaling_tests {
     include!("../../../scaling_tests/kernel/primitives/memory_equality_index/projection_tests.rs");
+}
+
+#[test]
+fn checked_composite_projection_keeps_the_point_of_a_bound_read() {
+    use crate::kernel::borrows::CompositeProjectionEvidence;
+
+    let _session = VerificationSession::enter();
+    let slot = SymbolicMemory::global_pointer("projection_bound");
+    let target = Address::symbolic(Variable(881_010));
+    let typed = |pointer| ProgramValue::typed_pointer(pointer, ProgramType::Int32Pointer);
+    let head = ResourceFact::view_composite(
+        "point_projection".into(),
+        vec![typed(slot.clone()), typed(target)],
+    );
+    let definition = CompositeResourceDefinition::new(
+        "point_projection",
+        vec![
+            program_parameter("slot", ProgramType::Int32Pointer),
+            program_parameter("target", ProgramType::Int32Pointer),
+        ],
+        None,
+        false,
+        vec![
+            ResourceSpec::owned_memory(MemorySegment::new(
+                crate::kernel::program_expression::variable("slot"),
+                crate::kernel::program_expression::int32_literal(0),
+                crate::kernel::program_expression::int32_literal(1),
+            )),
+            ResourceSpec::owned_memory(MemorySegment::new(
+                crate::kernel::program_expression::variable("target"),
+                crate::kernel::program_expression::int32_literal(0),
+                crate::kernel::program_expression::load(
+                    crate::kernel::program_expression::variable("slot"),
+                ),
+            )),
+        ],
+        Vec::new(),
+    );
+    let state = ExecutionState::new().begin_function_entry_memory();
+    let state = state
+        .clone()
+        .with_function_entry_memory(state.memory().clone().with_block(slot.base.clone(), 4));
+    let point = state.program_point();
+    let assumptions = PureFactContext::new();
+    let definitions = std::slice::from_ref(&definition);
+    let context = ResourceContext::new()
+        .try_compose_with_fact(head.clone(), &assumptions)
+        .expect("a single viewed composite");
+    let (_, children, _) = crate::kernel::functions::expand_composite_resource_fact_with_children(
+        &context,
+        &head,
+        definitions,
+        Some(&point),
+        &assumptions,
+    )
+    .expect("the viewed body expands at the recorded point");
+    assert!(children.iter().any(|child| {
+        child.memory_range().is_some_and(|range| {
+            matches!(range.end(), OldMachineTerm::MemoryLoad(at, address, LoadKind::Int32)
+                if **address == slot && at.read_version_id() == point.id())
+        })
+    }));
+    let expected = CompositeProjectionEvidence::from_checked_expansion(head.clone(), children)
+        .expect("all checked children are views");
+    let evidence = crate::kernel::functions::checked_composite_projection_evidence(
+        &head,
+        definitions,
+        &point,
+        &assumptions,
+    )
+    .expect("the projection recomputes the viewed body");
+    assert_eq!(evidence, expected);
 }

@@ -14,13 +14,13 @@ void init(struct buffer* owner, int32* data) {
     consumes *owner;
     produces buffer(owner);
     ensures owner->data == data;
-} by { execute(); fold(buffer(owner)); simp(); }
+} by { step_until(function.exit); fold(buffer(owner)); close(); }
 void probe(struct buffer* owner, int32* data) {
     consumes *owner;
     produces buffer(owner);
     ensures owner->data == data;
-} by { execute(); simp(); }
+}
 ```
 ```expect
-fail: missing resource fact `owns data[0]`
+fail: missing resource fact `owns owner->data[0..1]`
 ```

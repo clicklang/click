@@ -2,7 +2,7 @@
 
 The positive twin of
 [`a_pruned_store_is_not_forgotten.md`](a_pruned_store_is_not_forgotten.md).
-Marking the snapshot the dropped cell came from must not cost the proof that
+Marking the state the dropped cell came from must not cost the proof that
 does hold: with `m` stated distinct from both written indexes, the walk crosses
 the store to `a[j]`, crosses the forget, crosses the store to `a[i]`, and
 reaches function entry.
@@ -29,9 +29,6 @@ int32 read_beside_a_pruned_store(int32* a, int32 i, int32 j, int32 m) {
     requires m != i;
     requires m != j;
     ensures result == old(a[m]);
-} by {
-    execute();
-    simp();
 }
 ```
 

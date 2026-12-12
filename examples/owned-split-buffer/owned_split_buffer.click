@@ -1,13 +1,13 @@
-arithmetic "integer";
+import click::separation;
 
 theorem incremented_one_is_two(before: int32, after: int32) {
     requires before == 1;
     requires after == before + 1;
 
     ensures after == 2 by {
-        rewrite(after == before + 1);
-        rewrite(before == 1);
-        simp();
+        rewrite(after, before + 1);
+        rewrite(before, 1);
+        close();
     }
 }
 
@@ -16,7 +16,7 @@ theorem int32_equality_transitive(first: int32, second: int32, third: int32) {
     requires second == third;
 
     ensures first == third by {
-        simp();
+        close();
     }
 }
 
@@ -55,9 +55,9 @@ int32 owned_split_buffer_init(
     ensures owner->len == length;
     ensures owner->data == data;
 } by {
-    execute();
+    step_until(function.exit);
     fold(owned_split_buffer(owner));
-    simp();
+    close();
 }
 
 int32 owned_split_buffer_set_left(
@@ -81,8 +81,55 @@ int32 owned_split_buffer_set_left(
     ensures owner->len == old(owner->len);
     ensures owner->data == old(owner->data);
 } by {
-    execute();
-    simp();
+    have index < owner->len by { close(); }
+    have contains(memory(owner->data[0..owner->len]), memory(owner->data[index])) by {
+        apply(separation::contains_element(owner->data, 0, owner->len, index));
+    }
+    have contains(memory(*owner), memory(owner->data)) by { close(); }
+    have separate(memory(owner->data), memory(owner->data[index])) by {
+        apply(separation::separate_restrict(memory(*owner), memory(owner->data[0..owner->len]),
+            memory(owner->data), memory(owner->data[index])));
+    }
+    apply(separation::contains_refl(memory(*owner)));
+    have separate(memory(owner->data[index]), memory(*owner)) by {
+        apply(separation::separate_restrict(memory(*owner), memory(owner->data[0..owner->len]),
+            memory(*owner), memory(owner->data[index])));
+        apply(separation::separate_symm(memory(*owner), memory(owner->data[index])));
+    }
+    apply(separation::contains_refl(memory(owner->data[index])));
+    have contains(memory(*owner), memory(owner->split)) by { close(); }
+    have separate(memory(owner->data[index]), memory(owner->split)) by {
+        apply(separation::separate_restrict(memory(owner->data[index]), memory(*owner),
+            memory(owner->data[index]), memory(owner->split)));
+    }
+    have contains(memory(*owner), memory(owner->len)) by { close(); }
+    have separate(memory(owner->data[index]), memory(owner->len)) by {
+        apply(separation::separate_restrict(memory(owner->data[index]), memory(*owner),
+            memory(owner->data[index]), memory(owner->len)));
+    }
+    step();
+    have separate(statement(0).footprint, memory(owner->data)) by {
+        deduce(
+            at(statement(0).entry, separate(memory(owner->data), memory(owner->data[index])))
+        );
+    }
+    have owner->data == at(statement(0).entry, owner->data) by {
+        preserve(memory(owner->data), statement(0));
+    }
+    have separate(statement(0).footprint, memory(owner->split)) by {
+        deduce(at(statement(0).entry, separate(memory(owner->data[index]), memory(owner->split))));
+    }
+    have owner->split == old(owner->split) by {
+        preserve(memory(owner->split), statement(0));
+    }
+    have separate(statement(0).footprint, memory(owner->len)) by {
+        deduce(at(statement(0).entry, separate(memory(owner->data[index]), memory(owner->len))));
+    }
+    have owner->len == old(owner->len) by {
+        preserve(memory(owner->len), statement(0));
+    }
+    step();
+    close();
 }
 
 int32 owned_split_buffer_set_right(
@@ -106,9 +153,56 @@ int32 owned_split_buffer_set_right(
     ensures owner->len == old(owner->len);
     ensures owner->data == old(owner->data);
 } by {
+    have 0 <= index;
+    have index < owner->len by { close(); }
+    have contains(memory(owner->data[0..owner->len]), memory(owner->data[index])) by {
+        apply(separation::contains_element(owner->data, 0, owner->len, index));
+    }
+    have contains(memory(*owner), memory(owner->data)) by { close(); }
+    have separate(memory(owner->data), memory(owner->data[index])) by {
+        apply(separation::separate_restrict(memory(*owner), memory(owner->data[0..owner->len]),
+            memory(owner->data), memory(owner->data[index])));
+    }
+    apply(separation::contains_refl(memory(*owner)));
+    have separate(memory(owner->data[index]), memory(*owner)) by {
+        apply(separation::separate_restrict(memory(*owner), memory(owner->data[0..owner->len]),
+            memory(*owner), memory(owner->data[index])));
+        apply(separation::separate_symm(memory(*owner), memory(owner->data[index])));
+    }
+    apply(separation::contains_refl(memory(owner->data[index])));
+    have contains(memory(*owner), memory(owner->split)) by { close(); }
+    have separate(memory(owner->data[index]), memory(owner->split)) by {
+        apply(separation::separate_restrict(memory(owner->data[index]), memory(*owner),
+            memory(owner->data[index]), memory(owner->split)));
+    }
+    have contains(memory(*owner), memory(owner->len)) by { close(); }
+    have separate(memory(owner->data[index]), memory(owner->len)) by {
+        apply(separation::separate_restrict(memory(owner->data[index]), memory(*owner),
+            memory(owner->data[index]), memory(owner->len)));
+    }
     step();
+    have separate(statement(0).footprint, memory(owner->data)) by {
+        deduce(
+            at(statement(0).entry, separate(memory(owner->data), memory(owner->data[index])))
+        );
+    }
+    have owner->data == at(statement(0).entry, owner->data) by {
+        preserve(memory(owner->data), statement(0));
+    }
+    have separate(statement(0).footprint, memory(owner->split)) by {
+        deduce(at(statement(0).entry, separate(memory(owner->data[index]), memory(owner->split))));
+    }
+    have owner->split == old(owner->split) by {
+        preserve(memory(owner->split), statement(0));
+    }
+    have separate(statement(0).footprint, memory(owner->len)) by {
+        deduce(at(statement(0).entry, separate(memory(owner->data[index]), memory(owner->len))));
+    }
+    have owner->len == old(owner->len) by {
+        preserve(memory(owner->len), statement(0));
+    }
     step();
-    simp();
+    close();
 }
 
 int32 owned_split_buffer_move_right(struct owned_split_buffer* owner) {
@@ -123,7 +217,7 @@ int32 owned_split_buffer_move_right(struct owned_split_buffer* owner) {
 } by {
     step();
     step();
-    simp();
+    close();
 }
 
 int32 owned_split_buffer_get_left(
@@ -134,7 +228,7 @@ int32 owned_split_buffer_get_left(
     requires index < owner->split;
     views owned_split_buffer(owner);
 
-    ensures result == owner->data[index] by auto();
+    ensures result == owner->data[index];
 }
 
 int32 owned_split_buffer_pipeline(
@@ -158,56 +252,99 @@ int32 owned_split_buffer_pipeline(
     step();
     step();
     step();
+    step();
     unfold(owned_split_buffer(owner));
     step();
-    transport(at(statement(3).entry, owner->split) == 1, owner->split == 1) using {
-        at(statement(3).entry, owner->split) == 1;
-        2 <= length;
-        at(statement(3).entry, owner->data) == data;
-    };
-    transport(at(statement(3).entry, owner->len) == length, owner->len == length) using {
-        at(statement(3).entry, owner->len) == length;
-        2 <= length;
-        at(statement(3).entry, owner->data) == data;
-    };
-    transport(at(statement(3).entry, owner->data) == data, owner->data == data) using {
-        at(statement(3).entry, owner->data) == data;
-        2 <= length;
-    };
-    have 1 < length by auto();
-    have 1 < owner->len by auto();
     step();
-    transport(at(statement(4).entry, owner->data) == data, owner->data == data) using {
-        at(statement(4).entry, owner->data) == data;
-        2 <= length;
-    };
-    transport(at(statement(4).entry, 1) < at(statement(4).entry, owner->len), 1 < owner->len) using {
-        at(statement(4).entry, 1) < at(statement(4).entry, owner->len);
-        owner->data == data;
-        2 <= length;
-    };
+    have owner->split == 1 by { close(); }
+    have owner->len == length by { close(); }
+    have owner->data == data by { close(); }
+    have 1 < length by {
+        deduce(at(function.entry, 2 <= length));
+    }
+    have 1 < owner->len by {
+        close();
+    }
+    step();
+    step();
+    have owner->data == data by { close(); }
+    have 1 < owner->len by { close(); }
     have data[1] == right_value by {
-        simp() using {
-            at(statement(5).entry, *(owner->data + 1)) == at(statement(5).entry, right_value);
-            owner->data == data;
-        };
+        rewrite(at(statement(5).entry, right_value), at(statement(5).entry, *(load<int32*>(byte_offset(owner, 8)) + 1)));
+        rewrite(data, owner->data);
+        close();
+    }
+    have separate(memory(owner->data[1]), memory(data[0])) by { close(); }
+    have separate(statement(4).call(0).footprint, memory(data[0])) by {
+        deduce(separate(memory(owner->data[1]), memory(data[0])));
+    }
+    have at(statement(4).call(0).exit, data[0]) == at(statement(4).call(0).entry, data[0]) by {
+        preserve(memory(data[0]), statement(4).call(0));
     }
     step();
-    have at(statement(5).exit, owner->split) ==
-        at(statement(5).entry, owner->split) + 1 by {
-        simp();
+    step();
+    have separate(memory(owner->split), memory(data[0])) by { close(); }
+    have separate(statement(5).call(0).footprint, memory(data[0])) by {
+        deduce(separate(memory(owner->split), memory(data[0])));
     }
-    apply(incremented_one_is_two(
-        at(statement(5).entry, owner->split),
-        at(statement(5).exit, owner->split)
-    ));
+    have at(statement(5).call(0).exit, data[0]) == at(statement(5).call(0).entry, data[0]) by {
+        preserve(memory(data[0]), statement(5).call(0));
+    }
+    have separate(memory(owner->split), memory(data[1])) by { close(); }
+    have separate(statement(5).call(0).footprint, memory(data[1])) by {
+        deduce(separate(memory(owner->split), memory(data[1])));
+    }
+    have at(statement(5).call(0).exit, data[1]) == at(statement(5).call(0).entry, data[1]) by {
+        preserve(memory(data[1]), statement(5).call(0));
+    }
+    have separate(memory(ignored), memory(data[1])) by { close(); }
+    have separate(statement(5).assignment(ignored, 0).footprint, memory(data[1])) by {
+        deduce(separate(memory(ignored), memory(data[1])));
+    }
+    have at(statement(5).assignment(ignored, 0).exit, data[1]) == at(statement(5).assignment(ignored, 0).entry, data[1]) by {
+        preserve(memory(data[1]), statement(5).assignment(ignored, 0));
+    }
+    have to_integer(at(statement(5).exit, owner->split)) == (to_integer(at(statement(5).entry, owner->split)) + 1) by {
+        close();
+    }
+    apply(incremented_one_is_two(at(statement(5).entry, owner->split), at(statement(5).exit, owner->split)));
     fold(owned_split_buffer(owner));
     step();
-    apply(int32_equality_transitive(
-        c(result),
-        data[1],
-        right_value
-    ));
     step();
-    simp();
+    have separate(memory(result), memory(data[1])) by { close(); }
+    have separate(statement(6).assignment(result, 0).footprint, memory(data[1])) by {
+        deduce(separate(memory(result), memory(data[1])));
+    }
+    have at(statement(6).assignment(result, 0).exit, data[1]) == at(statement(6).assignment(result, 0).entry, data[1]) by {
+        preserve(memory(data[1]), statement(6).assignment(result, 0));
+    }
+    have data[1] == right_value by { close(); }
+    apply(int32_equality_transitive(program::result, data[1], right_value));
+    step();
+    close();
+    have owner->split == 2 by {
+        close();
+    }
+    have owner->len == length by {
+        close();
+    }
+    have owner->data == data by {
+        close();
+    }
+    have data[0] == left_value by {
+        rewrite(data, at(statement(3).entry, owner->data));
+        close();
+    }
+    have data[1] == right_value by {
+        close();
+    }
+    have result == right_value by {
+        close();
+    }
+    close();
+    close();
+    close();
+    close();
+    close();
+    close();
 }

@@ -29,18 +29,17 @@ void fill(int32 *p, int32 n) {
     consumes cell(p, n);
     ensures 1 == 1;
 } by {
-    execute_until(loop(0));
+    step_until(loop(0).entry);
     loop {
         owns cell(p, n);
         decreases 0;
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             unfold(cell(p, n));
             step();
             step();
         }
     }
-    execute(); simp();
 }
 ```
 

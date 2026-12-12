@@ -9,12 +9,8 @@ int32 caller() {
 ```
 
 ```click
+import "external_identity.interface.click";
 verifying "caller.c";
-
-extern int32 external_identity(int32 x) {
-    requires x >= 0;
-    ensures result == x;
-}
 
 int32 caller() {
     ensures result == -1;
@@ -22,5 +18,5 @@ int32 caller() {
 ```
 
 ```expect
-fail: precondition clause 1 of `external_identity`
+fail: unproved obligation: `-1 >= 0`
 ```

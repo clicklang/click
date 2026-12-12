@@ -14,15 +14,19 @@ function countdown(n: int32) -> int32
 theorem countdown_is_zero(n: int32) {
     requires n >= 0;
     ensures countdown(n) == 0 by {
-        induct(n) as ih;
+        let ih = induct(n);
         if n <= 0 {
-            unfold(countdown(n));
-            normalize() using { n <= 0; };
+            reveal(countdown(n));
+            rewrite(countdown(n), if n <= 0 { 0 } else { countdown(n - 1) });
+            deduce(n <= 0);
         } else {
+            have 0 <= to_integer(n - 1);
+            have to_integer(n - 1) < to_integer(n);
             apply(ih(n - 1));
-            unfold(countdown(n));
-            rewrite(countdown(n - 1) == 0);
-            normalize();
+            reveal(countdown(n));
+            rewrite(countdown(n), if n <= 0 { 0 } else { countdown(n - 1) });
+            rewrite(countdown(n - 1), 0);
+            close();
         }
     }
 }

@@ -44,24 +44,19 @@ int32 through_parameter(int32* a, int32 u) {
 ```
 
 ```click
+import click::separation;
 verifying "order_bounds_place_a_store_off_a_constant_element.c";
 
 int32 below(int32 u) {
     requires 1 <= u;
     requires u < 2;
     ensures result == 5;
-} by {
-    execute();
-    simp();
 }
 
 int32 above(int32 u) {
     requires 0 <= u;
     requires u < 2;
     ensures result == 5;
-} by {
-    execute();
-    simp();
 }
 
 int32 through_parameter(int32* a, int32 u) {
@@ -70,8 +65,21 @@ int32 through_parameter(int32* a, int32 u) {
     consumes a[0..2];
     ensures result == 5;
 } by {
-    execute();
-    simp();
+    step(); step();
+    have a[0] == 5 by { close(); }
+    have u != 0 by { close(); }
+    have separate(memory(a[u]), memory(a[0])) by {
+        apply(separation::separate_elements(a, u, 0));
+    }
+    step();
+    have separate(statement(2).footprint, memory(a[0])) by {
+        deduce(separate(memory(a[u]), memory(a[0])));
+    }
+    have a[0] == at(statement(2).entry, a[0]) by {
+        preserve(memory(a[0]), statement(2));
+    }
+    have a[0] == 5 by { deduce(a[0] == at(statement(2).entry, a[0]), at(statement(2).entry, a[0]) == 5); }
+    step();
 }
 ```
 

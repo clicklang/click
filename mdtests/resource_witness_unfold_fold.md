@@ -29,16 +29,17 @@ struct node* unpack(struct node* node) {
     owns packed(node);
     ensures address(result) == (node->word & ~1);
 } by {
-    unfold(packed(node));
-    execute();
-    have address(result) == (node->word & ~1) by {
-        arithmetic() using {
-            aligned(result, 8);
-            node->word == address(result) + (node->word & 1);
-        }
+    let { next: saved_next } = unfold(packed(node));
+    step_until(function.exit);
+    have address(saved_next) == (node->word & ~1) by {
+        deduce(
+            aligned(saved_next, 8),
+            node->word == address(saved_next) + (node->word & 1)
+        );
     }
+    have address(result) == (node->word & ~1) by close();
     fold(packed(node));
-    simp();
+    close();
 }
 ```
 

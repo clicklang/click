@@ -8,12 +8,13 @@ spec enum TestList<T> {
 
 theorem rejected(xs: TestList<int32>) {
     ensures xs == xs by {
-        induct(xs) as ih {
+        let ih = induct(xs);
+        match xs {
             TestList::Nil => {
-                simp();
+                close();
             }
             TestList::Cons(tail) => {
-                simp();
+                close();
             }
         }
     }
@@ -21,5 +22,5 @@ theorem rejected(xs: TestList<int32>) {
 ```
 
 ```expect
-fail: pattern `TestList::Cons` expects 2 binding(s), got 1
+fail: proof `match` pattern has the wrong number of fields
 ```

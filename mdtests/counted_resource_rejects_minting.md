@@ -18,12 +18,10 @@ int32 duplicate_ref(int32 object) {
     owns object_ref(object);
     produces object_ref(object);
 
-    ensures result == object by {
-        execute();
-    }
+    ensures result == object;
 }
 ```
 
 ```expect
-fail: did not establish every contract claim
+fail: must return `object_ref(object)` to satisfy `7:5 (in duplicate_ref)`
 ```

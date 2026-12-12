@@ -2,9 +2,9 @@
 
 The refusal beside `memcpy_then_terminator_keeps_copied_bytes.md`: the
 terminator is stored at `dst[n - 1]`, which the guard `k < n` does not keep
-apart from the read `dst[n - 1]`. The quantified frame finds no evidence for
-that read, so the copied-bytes fact is not carried past the store, with the
-frame evidence listed explicitly.
+apart from the read `dst[k]`. Explicit containment and separation establish
+that the store leaves the source array alone. Preservation of the destination
+cells is refused at the requested separation from the store's footprint.
 
 ```c filename=copy.c
 #include <string.h>
@@ -22,27 +22,37 @@ void copy_n(char* dst, const char* src, uint64 n) {
     requires separate(memory(dst[0u64..n + 1u64]), memory(src[0u64..n]));
     ensures bytes::equal(dst, 0u64, src, 0u64, n);
 } by {
-    unfold(bytes::equal);
+    reveal(bytes::equal(dst, 0u64, src, 0u64, n));
     step();
+    have 0 <= to_integer(n - 1u64) by { close(); }
+    have to_integer(n - 1u64) < to_integer(n + 1u64) by { close(); }
+    have contains(memory(dst[0u64..n + 1u64]), memory(dst[n - 1u64])) by {
+        apply(click::separation::contains_element(dst, 0u64, n + 1u64, n - 1u64));
+    }
+    have contains(memory(src[0u64..n]), memory(src[0u64..n])) by {
+        apply(click::separation::contains_refl(memory(src[0u64..n])));
+    }
+    have separate(memory(dst[n - 1u64]), memory(src[0u64..n])) by {
+        apply(click::separation::separate_restrict(memory(dst[0u64..n + 1u64]), memory(src[0u64..n]), memory(dst[n - 1u64]), memory(src[0u64..n])));
+    }
     mark copied;
     step();
     have bytes::equal(dst, 0u64, src, 0u64, n) by {
-        transport(
-            at(copied, (0u64..n).all(|k| {
-                ((uint8*)dst)[0u64 + k] == old(((uint8*)src)[0u64 + k])
-            })),
-            (0u64..n).all(|k| { ((uint8*)dst)[0u64 + k] == ((uint8*)src)[0u64 + k] })
-        ) using {
-            at(copied, (0u64..n).all(|k| {
-                ((uint8*)dst)[0u64 + k] == old(((uint8*)src)[0u64 + k])
-            }));
-            separate(memory(dst[0u64..n + 1u64]), memory(src[0u64..n]));
-        };
+        have forall (k: uint64) { k < n implies
+            (dst as (uint8 *))[k] == at(copied, (dst as (uint8 *))[k])
+        } by {
+            intro() {
+                intro() {
+                    have separate(statement(1).footprint, memory((dst as (uint8 *))[k])) by { close(); }
+                    preserve(memory((dst as (uint8 *))[k]), statement(1));
+                }
+            }
+        }
+        close();
     }
-    execute();
 }
 ```
 
 ```expect
-fail: `transport using` found no frame evidence carrying its source fact to the target's state
+fail: goal: separate(region(1).footprint, memory(dst[k]))
 ```

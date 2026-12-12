@@ -2,463 +2,475 @@
 # IDs are stable review keys; paths are relative to docs/.
 
 [[item]]
-id = "c0.type.void"
+id = "cpp.resource.class-object"
+path = "reference/cli/capture.md#class-templates-verified-once"
+
+[[item]]
+id = "c.type.void"
 path = "reference/language/c.md#supported-types"
 
 [[item]]
-id = "c0.type.int32"
+id = "c.type.int32"
 path = "reference/language/c.md#supported-types"
 
 [[item]]
-id = "c0.type.uint8"
+id = "c.type.uint8"
 path = "reference/language/c.md#supported-types"
 
 [[item]]
-id = "c0.type.uint32"
+id = "c.type.uint32"
 path = "reference/language/c.md#supported-types"
 
 [[item]]
-id = "c0.type.standard-spellings"
+id = "c.type.standard-spellings"
 path = "reference/language/c.md#supported-types"
 
 [[item]]
-id = "c0.type.typedef"
+id = "c.type.typedef"
 path = "reference/language/c.md#supported-types"
 
 [[item]]
-id = "c0.type.enum"
+id = "c.type.enum"
 path = "reference/language/c.md#supported-types"
 
 [[item]]
-id = "c0.type.union"
+id = "c.type.union"
 path = "reference/language/c.md#struct-subset"
 
 [[item]]
-id = "c0.type.pointer"
+id = "c.type.pointer"
 path = "reference/language/c.md#supported-types"
 
 [[item]]
-id = "c0.type.pointer-to-pointer"
+id = "c.type.pointer-to-pointer"
 path = "reference/language/c.md#supported-types"
 
 [[item]]
-id = "c0.type.array-parameter"
+id = "c.type.array-parameter"
 path = "reference/language/c.md#supported-types"
 
 [[item]]
-id = "c0.type.local-array"
+id = "c.type.local-array"
 path = "reference/language/c.md#supported-types"
 
 [[item]]
-id = "c0.type.struct-array-parameter"
+id = "c.type.struct-array-parameter"
 path = "reference/language/c.md#struct-subset"
 
 [[item]]
-id = "c0.type.struct-value"
+id = "c.type.struct-value"
 path = "reference/language/c.md#struct-subset"
 
 [[item]]
-id = "c0.type.function-pointer"
+id = "c.type.local-integer-bit-field-record"
+path = "reference/language/c.md#local-integer-bit-fields"
+
+[[item]]
+id = "c.type.function-pointer"
 path = "reference/language/c.md#supported-types"
 
 [[item]]
-id = "c0.type.struct-pointer"
+id = "c.type.struct-pointer"
 path = "reference/language/c.md#supported-types"
 
 [[item]]
-id = "c0.type.typeof"
+id = "c.type.typeof"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.declaration.function"
+id = "c.declaration.function"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.declaration.struct"
+id = "c.declaration.struct"
 path = "reference/language/c.md#struct-subset"
 
 [[item]]
-id = "c0.declaration.struct-field-list"
+id = "c.declaration.struct-field-list"
 path = "reference/language/c.md#struct-subset"
 
 [[item]]
-id = "c0.declaration.enum"
+id = "c.declaration.enum"
 path = "reference/language/c.md#struct-subset"
 
 [[item]]
-id = "c0.declaration.union"
+id = "c.declaration.union"
 path = "reference/language/c.md#struct-subset"
 
 [[item]]
-id = "c0.declaration.union-field-list"
+id = "c.declaration.union-field-list"
 path = "reference/language/c.md#struct-subset"
 
 [[item]]
-id = "c0.declaration.local"
+id = "c.declaration.local"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.declaration.static-local"
+id = "c.declaration.static-local"
 path = "reference/language/c.md#function-local-scalar-statics"
 
 [[item]]
-id = "c0.declaration.global-array"
+id = "c.declaration.global-array"
 path = "reference/language/c.md#file-scope-scalar-globals"
 
 [[item]]
-id = "c0.statement.struct-value-declaration"
+id = "c.statement.struct-value-declaration"
 path = "reference/language/c.md#struct-subset"
 
 [[item]]
-id = "c0.statement.empty"
+id = "c.statement.empty"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.statement.block"
+id = "c.statement.block"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.statement.assignment"
+id = "c.statement.assignment"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.statement.initializer"
+id = "c.statement.initializer"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.statement.declaration-list"
+id = "c.statement.declaration-list"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.statement.call"
+id = "c.statement.call"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.statement.call-assignment"
+id = "c.statement.call-assignment"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.statement.return"
+id = "c.statement.return"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.statement.if"
+id = "c.statement.if"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.statement.else-if"
+id = "c.statement.else-if"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.statement.unbraced-body"
+id = "c.statement.unbraced-body"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.statement.switch"
+id = "c.statement.switch"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.statement.while"
+id = "c.statement.while"
 path = "reference/language/c.md#loops"
 
 [[item]]
-id = "c0.statement.break"
+id = "c.statement.break"
 path = "reference/language/c.md#loops"
 
 [[item]]
-id = "c0.statement.continue"
+id = "c.statement.continue"
 path = "reference/language/c.md#loops"
 
 [[item]]
-id = "c0.statement.do-while"
+id = "c.statement.do-while"
 path = "reference/language/c.md#loops"
 
 [[item]]
-id = "c0.statement.for"
+id = "c.statement.for"
 path = "reference/language/c.md#loops"
 
 [[item]]
-id = "c0.statement.for-step-list"
+id = "c.statement.for-step-list"
 path = "reference/language/c.md#loops"
 
 [[item]]
-id = "c0.statement.for-omitted-clause"
+id = "c.statement.for-omitted-clause"
 path = "reference/language/c.md#loops"
 
 [[item]]
-id = "c0.statement.for-init-list"
+id = "c.statement.for-init-list"
 path = "reference/language/c.md#loops"
 
 [[item]]
-id = "c0.statement.for-declaration-list"
+id = "c.statement.for-declaration-list"
 path = "reference/language/c.md#loops"
 
 [[item]]
-id = "c0.statement.store"
+id = "c.statement.store"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.statement.sequential-kernel-store"
+id = "c.statement.sequential-kernel-store"
 path = "reference/language/c.md#checked-sequential-kernel-access-primitives"
 
 [[item]]
-id = "c0.statement.memory-lvalue-update"
+id = "c.statement.memory-lvalue-update"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.statement.malloc"
+id = "c.statement.malloc"
 path = "reference/language/c.md#heap-allocation"
 
 [[item]]
-id = "c0.statement.calloc"
+id = "c.statement.calloc"
 path = "reference/language/c.md#heap-allocation"
 
 [[item]]
-id = "c0.statement.realloc"
+id = "c.statement.realloc"
 path = "reference/language/c.md#heap-allocation"
 
 [[item]]
-id = "c0.statement.free"
+id = "c.statement.free"
 path = "reference/language/c.md#heap-allocation"
 
 [[item]]
-id = "c0.statement.increment"
+id = "c.statement.increment"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.statement.decrement"
+id = "c.statement.decrement"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.statement.prefix-increment"
+id = "c.statement.prefix-increment"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.statement.prefix-decrement"
+id = "c.statement.prefix-decrement"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.statement.add-assign"
+id = "c.statement.add-assign"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.statement.subtract-assign"
+id = "c.statement.subtract-assign"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.statement.multiply-assign"
+id = "c.statement.multiply-assign"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.statement.xor-assign"
+id = "c.statement.xor-assign"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.statement.divide-assign"
+id = "c.statement.divide-assign"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.statement.remainder-assign"
+id = "c.statement.remainder-assign"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.statement.shift-left-assign"
+id = "c.statement.shift-left-assign"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.statement.shift-right-assign"
+id = "c.statement.shift-right-assign"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.statement.bitwise-and-assign"
+id = "c.statement.bitwise-and-assign"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.statement.bitwise-or-assign"
+id = "c.statement.bitwise-or-assign"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.expression.variable"
+id = "c.expression.variable"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.expression.int-literal"
+id = "c.expression.int-literal"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.expression.hex-literal"
+id = "c.expression.hex-literal"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.expression.octal-literal"
+id = "c.expression.octal-literal"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.expression.integer-literal-suffix"
+id = "c.expression.integer-literal-suffix"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.expression.char-literal"
+id = "c.expression.char-literal"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.expression.string-literal"
+id = "c.expression.string-literal"
 path = "reference/language/c.md#string-literals"
 
 [[item]]
-id = "c0.expression.null-pointer"
+id = "c.expression.null-pointer"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.expression.address-of"
+id = "c.expression.address-of"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.expression.cast"
+id = "c.expression.cast"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.expression.pointer-integer-cast"
+id = "c.expression.pointer-integer-cast"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.expression.assignment"
+id = "c.expression.assignment"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.expression.sequential-kernel-read"
+id = "c.expression.sequential-kernel-read"
 path = "reference/language/c.md#checked-sequential-kernel-access-primitives"
 
 [[item]]
-id = "c0.expression.sequential-kernel-write"
+id = "c.expression.sequential-kernel-write"
 path = "reference/language/c.md#checked-sequential-kernel-access-primitives"
 
 [[item]]
-id = "c0.expression.conditional"
+id = "c.expression.conditional"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.expression.statement-expression"
+id = "c.expression.statement-expression"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.expression.builtin-types-compatible"
+id = "c.expression.struct-compound-literal"
+path = "reference/language/c.md#block-scope-struct-compound-literals"
+
+[[item]]
+id = "c.expression.builtin-types-compatible"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.expression.builtin-expect"
+id = "c.expression.builtin-expect"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.expression.sizeof-struct"
+id = "c.expression.sizeof-struct"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.expression.sizeof-type"
+id = "c.expression.sizeof-type"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.expression.call"
+id = "c.expression.call"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.expression.index"
+id = "c.expression.index"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.expression.field"
+id = "c.expression.field"
 path = "reference/language/c.md#struct-subset"
 
 [[item]]
-id = "c0.expression.dereference"
+id = "c.expression.dereference"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.expression.pointer-arithmetic"
+id = "c.expression.pointer-arithmetic"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.operator.logical-not"
+id = "c.operator.logical-not"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.operator.unary-plus"
+id = "c.operator.unary-plus"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.operator.logical-and"
+id = "c.operator.logical-and"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.operator.logical-or"
+id = "c.operator.logical-or"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.operator.equal"
+id = "c.operator.equal"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.operator.not-equal"
+id = "c.operator.not-equal"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.operator.less-than"
+id = "c.operator.less-than"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.operator.less-equal"
+id = "c.operator.less-equal"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.operator.greater-than"
+id = "c.operator.greater-than"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.operator.greater-equal"
+id = "c.operator.greater-equal"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.operator.add"
+id = "c.operator.add"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.operator.subtract"
+id = "c.operator.subtract"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.operator.multiply"
+id = "c.operator.multiply"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.operator.divide"
+id = "c.operator.divide"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.operator.remainder"
+id = "c.operator.remainder"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.operator.shift-left"
+id = "c.operator.shift-left"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.operator.shift-right"
+id = "c.operator.shift-right"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.operator.bitwise-and"
+id = "c.operator.bitwise-and"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.operator.bitwise-or"
+id = "c.operator.bitwise-or"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.operator.bitwise-xor"
+id = "c.operator.bitwise-xor"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.operator.bitwise-not"
+id = "c.operator.bitwise-not"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 
@@ -479,71 +491,19 @@ id = "language.word.import"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
-id = "language.word.add"
+id = "language.word.program"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
-id = "language.word.conclusion"
+id = "language.word.region"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
-id = "language.word.equal_from_bounds"
-path = "reference/language/grammar.md#word-index"
-
-[[item]]
-id = "language.word.less_than_from_not_equal"
-path = "reference/language/grammar.md#word-index"
-
-[[item]]
-id = "language.word.int32_range"
-path = "reference/language/grammar.md#word-index"
-
-[[item]]
-id = "language.word.less_equal_from_equal"
-path = "reference/language/grammar.md#word-index"
-
-[[item]]
-id = "language.word.negated_goal"
-path = "reference/language/grammar.md#word-index"
-
-[[item]]
-id = "language.word.divide"
-path = "reference/language/grammar.md#word-index"
-
-[[item]]
-id = "language.word.arithmetic_certificate"
-path = "reference/language/grammar.md#word-index"
-
-[[item]]
-id = "language.word.peel"
-path = "reference/language/grammar.md#word-index"
-
-[[item]]
-id = "language.word.signed_int32"
-path = "reference/language/grammar.md#word-index"
-
-[[item]]
-id = "language.word.rules"
-path = "reference/language/grammar.md#word-index"
-
-[[item]]
-id = "language.word.premise"
-path = "reference/language/grammar.md#word-index"
-
-[[item]]
-id = "language.word.reverse"
-path = "reference/language/grammar.md#word-index"
-
-[[item]]
-id = "language.word.scale"
+id = "language.word.solve"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
 id = "language.word.sorry"
-path = "reference/language/grammar.md#word-index"
-
-[[item]]
-id = "language.word.trivial"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
@@ -599,7 +559,7 @@ id = "language.word.byte_offset"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
-id = "language.word.c"
+id = "language.word.call"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
@@ -607,11 +567,15 @@ id = "language.word.cases"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
-id = "language.word.close_invariants"
+id = "language.word.close"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
-id = "language.word.construct"
+id = "language.word.deduce"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
+id = "language.word.close_invariants"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
@@ -631,11 +595,55 @@ id = "language.word.contract"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
-id = "language.word.contradiction"
+id = "language.word.count"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
-id = "language.word.count"
+id = "language.word.termination"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
+id = "language.word.termination_local"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
+id = "language.word.termination_strict"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
+id = "language.word.termination_body"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
+id = "language.word.termination_returns"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
+id = "language.word.termination_divergence"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
+id = "language.word.termination_callbacks"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
+id = "language.word.strict"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
+id = "language.word.normal"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
+id = "language.word.check_termination_local"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
+id = "language.word.check_termination_component"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
+id = "language.word.check_termination_callbacks"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
@@ -691,10 +699,6 @@ id = "language.word.exit"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
-id = "language.word.extract"
-path = "reference/language/grammar.md#word-index"
-
-[[item]]
 id = "language.word.fact"
 path = "reference/language/grammar.md#word-index"
 
@@ -707,23 +711,11 @@ id = "language.word.false"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
+id = "language.word.finish"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
 id = "language.word.fold"
-path = "reference/language/grammar.md#word-index"
-
-[[item]]
-id = "language.word.gather"
-path = "reference/language/grammar.md#word-index"
-
-[[item]]
-id = "language.word.give"
-path = "reference/language/grammar.md#word-index"
-
-[[item]]
-id = "language.word.scatter"
-path = "reference/language/grammar.md#word-index"
-
-[[item]]
-id = "language.word.take"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
@@ -777,27 +769,23 @@ id = "language.word.invariant"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
+id = "language.word.known"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
 id = "language.word.let"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
-id = "language.word.load_int32"
-path = "reference/language/grammar.md#word-index"
-
-[[item]]
-id = "language.word.load_int32_pointer"
-path = "reference/language/grammar.md#word-index"
-
-[[item]]
-id = "language.word.load_uint8"
-path = "reference/language/grammar.md#word-index"
-
-[[item]]
-id = "language.word.load_uint8_pointer"
+id = "language.word.load"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
 id = "language.word.loop"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
+id = "language.word.maintain"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
@@ -838,7 +826,15 @@ id = "language.word.old"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
-id = "language.word.open"
+id = "language.word.exact"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
+id = "language.word.with"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
+id = "language.word.with_address"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
@@ -878,7 +874,7 @@ id = "language.word.rewrite"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
-id = "language.word.same_object"
+id = "language.word.same_allocation"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
@@ -890,7 +886,7 @@ id = "language.word.separate"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
-id = "language.word.simp"
+id = "language.word.shadowed"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
@@ -911,6 +907,10 @@ path = "reference/language/grammar.md#word-index"
 
 [[item]]
 id = "language.word.step"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
+id = "language.word.step_until"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
@@ -942,15 +942,15 @@ id = "language.word.then"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
-id = "language.word.transport"
-path = "reference/language/grammar.md#word-index"
-
-[[item]]
 id = "language.word.true"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
 id = "language.word.uint8"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
+id = "language.word.uninitialized"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
@@ -995,12 +995,12 @@ path = "reference/language/grammar.md#word-index"
 
 
 [[item]]
-id = "library.resource.allocation"
-path = "reference/library/index.md#allocation"
+id = "primitive.resource.allocation"
+path = "reference/language/index.md#allocation"
 
 [[item]]
-id = "library.resource.authority"
-path = "reference/library/index.md#authority"
+id = "primitive.resource.authority"
+path = "reference/language/index.md#authority"
 
 [[item]]
 id = "language.target"
@@ -1050,6 +1050,14 @@ path = "reference/language/index.md#file-shape"
 [[item]]
 id = "language.tactic"
 path = "reference/language/index.md#user-defined-tactics"
+
+[[item]]
+id = "language.termination"
+path = "reference/language/index.md#program-termination-proofs"
+
+[[item]]
+id = "language.termination-goals"
+path = "reference/language/index.md#program-termination-proofs"
 
 [[item]]
 id = "language.decreases"
@@ -1167,15 +1175,23 @@ path = "reference/language/index.md#old"
 
 [[item]]
 id = "language.c-fragment"
-path = "reference/language/index.md#c"
+path = "reference/language/index.md#program-and-qualified-names"
 
 [[item]]
 id = "language.at-expression"
 path = "reference/language/index.md#at"
 
 [[item]]
+id = "language.exact-expression"
+path = "reference/language/index.md#exact"
+
+[[item]]
+id = "language.shadowed-expression"
+path = "reference/language/index.md#shadowed"
+
+[[item]]
 id = "language.fold"
-path = "reference/language/index.md#pure-click-functions"
+path = "reference/language/grammar.md#range-folds"
 
 [[item]]
 id = "language.if-expression"
@@ -1278,19 +1294,19 @@ id = "tactic.mark"
 path = "reference/tactics/index.md#execution"
 
 [[item]]
+id = "tactic.let"
+path = "reference/tactics/index.md#execution"
+
+[[item]]
 id = "tactic.tactic"
-path = "reference/tactics/index.md#resources-and-snapshots"
+path = "reference/tactics/index.md#resources-and-transport"
 
 [[item]]
 id = "tactic.step"
 path = "reference/tactics/index.md#execution"
 
 [[item]]
-id = "tactic.execute"
-path = "reference/tactics/index.md#execution"
-
-[[item]]
-id = "tactic.execute_until"
+id = "tactic.step_until"
 path = "reference/tactics/index.md#execution"
 
 [[item]]
@@ -1298,35 +1314,35 @@ id = "tactic.branch"
 path = "reference/tactics/index.md#execution"
 
 [[item]]
+id = "tactic.finish"
+path = "reference/tactics/index.md#source-branches"
+
+[[item]]
 id = "tactic.loop"
 path = "reference/tactics/index.md#execution"
 
 [[item]]
-id = "tactic.simp"
+id = "tactic.check_termination_local"
+path = "reference/tactics/index.md#termination-checks"
+
+[[item]]
+id = "tactic.check_termination_component"
+path = "reference/tactics/index.md#termination-checks"
+
+[[item]]
+id = "tactic.check_termination_callbacks"
+path = "reference/tactics/index.md#termination-checks"
+
+[[item]]
+id = "tactic.close"
 path = "reference/tactics/index.md#proposition-reasoning"
 
 [[item]]
-id = "tactic.assumption"
+id = "tactic.deduce"
 path = "reference/tactics/index.md#proposition-reasoning"
 
 [[item]]
 id = "tactic.outcomes"
-path = "reference/tactics/index.md#proposition-reasoning"
-
-[[item]]
-id = "tactic.extract"
-path = "reference/tactics/index.md#proposition-reasoning"
-
-[[item]]
-id = "tactic.normalize"
-path = "reference/tactics/index.md#proposition-reasoning"
-
-[[item]]
-id = "tactic.arithmetic"
-path = "reference/tactics/index.md#proposition-reasoning"
-
-[[item]]
-id = "tactic.arithmetic_certificate"
 path = "reference/tactics/index.md#proposition-reasoning"
 
 [[item]]
@@ -1338,15 +1354,11 @@ id = "tactic.intro"
 path = "reference/tactics/index.md#proposition-reasoning"
 
 [[item]]
-id = "tactic.both"
+id = "tactic.all"
 path = "reference/tactics/index.md#proposition-reasoning"
 
 [[item]]
 id = "tactic.enumerate"
-path = "reference/tactics/index.md#proposition-reasoning"
-
-[[item]]
-id = "tactic.contradiction"
 path = "reference/tactics/index.md#proposition-reasoning"
 
 [[item]]
@@ -1366,7 +1378,7 @@ id = "tactic.have"
 path = "reference/tactics/index.md#proposition-reasoning"
 
 [[item]]
-id = "tactic.open"
+id = "tactic.with"
 path = "reference/tactics/index.md#proposition-reasoning"
 
 [[item]]
@@ -1391,47 +1403,30 @@ path = "reference/tactics/index.md#proposition-reasoning"
 
 
 [[item]]
-id = "tactic.transport"
-path = "reference/tactics/index.md#resources-and-snapshots"
+id = "tactic.reveal"
+path = "reference/tactics/index.md#revealing-definitions"
 
 [[item]]
 id = "tactic.unfold"
-path = "reference/tactics/index.md#resources-and-snapshots"
+path = "reference/tactics/index.md#resources-and-transport"
 
 [[item]]
 id = "tactic.fold"
-path = "reference/tactics/index.md#resources-and-snapshots"
+path = "reference/tactics/index.md#resources-and-transport"
 
 [[item]]
-id = "tactic.construct"
-path = "reference/tactics/index.md#resources-and-snapshots"
-
-[[item]]
-id = "tactic.take"
-path = "reference/tactics/index.md#resources-and-snapshots"
-
-[[item]]
-id = "tactic.give"
-path = "reference/tactics/index.md#resources-and-snapshots"
-
-[[item]]
-id = "tactic.gather"
-path = "reference/tactics/index.md#resources-and-snapshots"
-
-[[item]]
-id = "tactic.scatter"
-path = "reference/tactics/index.md#resources-and-snapshots"
+id = "tactic.release_view"
+path = "reference/tactics/index.md#releasing-a-view"
 
 [[item]]
 id = "tactic.observe"
-path = "reference/tactics/index.md#resources-and-snapshots"
-
-[[item]]
-id = "tactic.close_invariants"
-path = "reference/tactics/index.md#resources-and-snapshots"
+path = "reference/tactics/index.md#resources-and-transport"
 
 [[item]]
 id = "tactic-form.mark"
+path = "reference/tactics/index.md#execution"
+[[item]]
+id = "tactic-form.point-let"
 path = "reference/tactics/index.md#execution"
 [[item]]
 id = "tactic-form.step"
@@ -1462,48 +1457,39 @@ path = "reference/tactics/index.md#execution"
 
 [[item]]
 id = "tactic-form.user-tactic"
-path = "reference/tactics/index.md#resources-and-snapshots"
+path = "reference/tactics/index.md#resources-and-transport"
 [[item]]
-id = "tactic-form.execute"
+id = "tactic-form.step-until"
 path = "reference/tactics/index.md#execution"
 [[item]]
-id = "tactic-form.execute-until"
-path = "reference/tactics/index.md#execution"
+id = "tactic-form.reveal-function"
+path = "reference/tactics/index.md#revealing-definitions"
 [[item]]
-id = "tactic-form.unfold-predicate"
-path = "reference/tactics/index.md#resources-and-snapshots"
-[[item]]
-id = "tactic-form.unfold-function"
-path = "reference/tactics/index.md#proposition-reasoning"
-[[item]]
-id = "tactic-form.peel-function"
-path = "reference/tactics/index.md#proposition-reasoning"
+id = "tactic-form.reveal-predicate"
+path = "reference/tactics/index.md#revealing-definitions"
 [[item]]
 id = "tactic-form.unfold-resource"
-path = "reference/tactics/index.md#resources-and-snapshots"
+path = "reference/tactics/index.md#resources-and-transport"
 [[item]]
 id = "tactic-form.fold-resource"
-path = "reference/tactics/index.md#resources-and-snapshots"
+path = "reference/tactics/index.md#resources-and-transport"
 [[item]]
-id = "tactic-form.take-element"
-path = "reference/tactics/index.md#resources-and-snapshots"
+id = "tactic-form.release-view"
+path = "reference/tactics/index.md#releasing-a-view"
 [[item]]
-id = "tactic-form.give-element"
-path = "reference/tactics/index.md#resources-and-snapshots"
+id = "tactic-form.unfold-slot"
+path = "reference/tactics/index.md#resources-and-transport"
 [[item]]
-id = "tactic-form.gather-resource"
-path = "reference/tactics/index.md#resources-and-snapshots"
+id = "tactic-form.fold-slot"
+path = "reference/tactics/index.md#resources-and-transport"
 [[item]]
-id = "tactic-form.scatter-resource"
-path = "reference/tactics/index.md#resources-and-snapshots"
+id = "tactic-form.fold-iterated-clause"
+path = "reference/tactics/index.md#resources-and-transport"
 [[item]]
-id = "tactic-form.construct-resource"
-path = "reference/tactics/index.md#resources-and-snapshots"
+id = "tactic-form.unfold-iterated-clause"
+path = "reference/tactics/index.md#resources-and-transport"
 [[item]]
 id = "tactic-form.induct"
-path = "reference/tactics/index.md#proposition-reasoning"
-[[item]]
-id = "tactic-form.structural-induct"
 path = "reference/tactics/index.md#proposition-reasoning"
 [[item]]
 id = "tactic-form.proof-match"
@@ -1512,19 +1498,16 @@ path = "reference/tactics/index.md#proposition-reasoning"
 id = "tactic-form.apply-induction"
 path = "reference/tactics/index.md#proposition-reasoning"
 [[item]]
-id = "tactic-form.apply-induction-using"
-path = "reference/tactics/index.md#proposition-reasoning"
+id = "tactic-form.apply-fact"
+path = "reference/tactics/index.md#fact-application"
 [[item]]
 id = "tactic-form.apply-theorem"
-path = "reference/tactics/index.md#proposition-reasoning"
-[[item]]
-id = "tactic-form.apply-theorem-using"
 path = "reference/tactics/index.md#proposition-reasoning"
 [[item]]
 id = "tactic-form.have"
 path = "reference/tactics/index.md#proposition-reasoning"
 [[item]]
-id = "tactic-form.open"
+id = "tactic-form.with"
 path = "reference/tactics/index.md#proposition-reasoning"
 [[item]]
 id = "tactic-form.if"
@@ -1536,11 +1519,14 @@ path = "reference/tactics/index.md#proposition-reasoning"
 id = "tactic-form.branch"
 path = "reference/tactics/index.md#execution"
 [[item]]
+id = "tactic-form.finish"
+path = "reference/tactics/index.md#source-branches"
+[[item]]
 id = "tactic-form.loop"
 path = "reference/tactics/index.md#execution"
 [[item]]
 id = "tactic-form.observe-resource"
-path = "reference/tactics/index.md#resources-and-snapshots"
+path = "reference/tactics/index.md#resources-and-transport"
 [[item]]
 id = "tactic-form.witness"
 path = "reference/tactics/index.md#proposition-reasoning"
@@ -1548,31 +1534,23 @@ path = "reference/tactics/index.md#proposition-reasoning"
 id = "tactic-form.obtain"
 path = "reference/tactics/index.md#proposition-reasoning"
 [[item]]
-id = "tactic-form.assumption"
+id = "tactic-form.check-termination-local"
+path = "reference/tactics/index.md#termination-checks"
+
+[[item]]
+id = "tactic-form.check-termination-component"
+path = "reference/tactics/index.md#termination-checks"
+
+[[item]]
+id = "tactic-form.check-termination-callbacks"
+path = "reference/tactics/index.md#termination-checks"
+
+[[item]]
+id = "tactic-form.close"
 path = "reference/tactics/index.md#proposition-reasoning"
+
 [[item]]
 id = "tactic-form.outcomes"
-path = "reference/tactics/index.md#proposition-reasoning"
-[[item]]
-id = "tactic-form.extract"
-path = "reference/tactics/index.md#proposition-reasoning"
-[[item]]
-id = "tactic-form.normalize"
-path = "reference/tactics/index.md#proposition-reasoning"
-[[item]]
-id = "tactic-form.normalize-using"
-path = "reference/tactics/index.md#proposition-reasoning"
-[[item]]
-id = "tactic-form.arithmetic"
-path = "reference/tactics/index.md#proposition-reasoning"
-[[item]]
-id = "tactic-form.arithmetic-using"
-path = "reference/tactics/index.md#proposition-reasoning"
-[[item]]
-id = "tactic-form.arithmetic-certificate"
-path = "reference/tactics/index.md#proposition-reasoning"
-[[item]]
-id = "tactic-form.arithmetic-certificate-signed-int32"
 path = "reference/tactics/index.md#proposition-reasoning"
 [[item]]
 id = "tactic-form.intro"
@@ -1581,40 +1559,19 @@ path = "reference/tactics/index.md#proposition-reasoning"
 id = "tactic-form.intro-as"
 path = "reference/tactics/index.md#proposition-reasoning"
 [[item]]
-id = "tactic-form.both"
+id = "tactic-form.all"
 path = "reference/tactics/index.md#proposition-reasoning"
 [[item]]
 id = "tactic-form.enumerate"
 path = "reference/tactics/index.md#proposition-reasoning"
 [[item]]
-id = "tactic-form.contradiction"
-path = "reference/tactics/index.md#proposition-reasoning"
-[[item]]
-id = "tactic-form.close-invariants"
-path = "reference/tactics/index.md#resources-and-snapshots"
-[[item]]
-id = "tactic-form.close-invariants-by"
-path = "reference/tactics/index.md#resources-and-snapshots"
-[[item]]
 id = "tactic-form.rewrite"
 path = "reference/tactics/index.md#proposition-reasoning"
-[[item]]
-id = "tactic-form.transport"
-path = "reference/tactics/index.md#resources-and-snapshots"
-[[item]]
-id = "tactic-form.transport-using"
-path = "reference/tactics/index.md#resources-and-snapshots"
 [[item]]
 id = "tactic-form.instantiate"
 path = "reference/tactics/index.md#proposition-reasoning"
 [[item]]
-id = "tactic-form.instantiate-using"
-path = "reference/tactics/index.md#proposition-reasoning"
-[[item]]
-id = "tactic-form.simp"
-path = "reference/tactics/index.md#proposition-reasoning"
-[[item]]
-id = "tactic-form.simp-using"
+id = "tactic-form.deduce"
 path = "reference/tactics/index.md#proposition-reasoning"
 
 [[item]]
@@ -1623,6 +1580,14 @@ path = "reference/cli/verify.md#click-verify-command"
 
 [[item]]
 id = "cli.verify.--time-limit"
+path = "reference/cli/verify.md#options"
+
+[[item]]
+id = "cli.verify.--locked"
+path = "reference/cli/verify.md#options"
+
+[[item]]
+id = "cli.verify.--checked-only"
 path = "reference/cli/verify.md#options"
 
 [[item]]
@@ -1815,6 +1780,10 @@ path = "reference/cli/audit.md#options-and-defaults"
 
 [[item]]
 id = "cli.audit.--max-sites"
+path = "reference/cli/audit.md#options-and-defaults"
+
+[[item]]
+id = "cli.audit.--jobs"
 path = "reference/cli/audit.md#options-and-defaults"
 
 [[item]]
@@ -2082,256 +2051,116 @@ id = "cli.behavior.audit.check.performance"
 path = "reference/cli/audit.md#checks"
 
 [[item]]
-id = "library.function.uint32_wrapping_add"
-path = "reference/library/index.md#uint32_wrapping_add"
+id = "library.function.integer::uint32_wrapping_add"
+path = "reference/library/index.md#integeruint32_wrapping_add"
 
 [[item]]
-id = "library.function.uint32_wrapping_sub"
-path = "reference/library/index.md#uint32_wrapping_sub"
+id = "library.function.integer::uint32_wrapping_sub"
+path = "reference/library/index.md#integeruint32_wrapping_sub"
 
 [[item]]
-id = "library.function.uint32_wrapping_mul"
-path = "reference/library/index.md#uint32_wrapping_mul"
+id = "library.function.integer::uint32_wrapping_mul"
+path = "reference/library/index.md#integeruint32_wrapping_mul"
 
 [[item]]
-id = "library.function.uint64_wrapping_add"
-path = "reference/library/index.md#uint64_wrapping_add"
+id = "library.function.integer::uint64_wrapping_add"
+path = "reference/library/index.md#integeruint64_wrapping_add"
 
 [[item]]
-id = "library.function.uint64_wrapping_sub"
-path = "reference/library/index.md#uint64_wrapping_sub"
+id = "library.function.integer::uint64_wrapping_sub"
+path = "reference/library/index.md#integeruint64_wrapping_sub"
 
 [[item]]
-id = "library.function.uint64_wrapping_mul"
-path = "reference/library/index.md#uint64_wrapping_mul"
+id = "library.function.integer::uint64_wrapping_mul"
+path = "reference/library/index.md#integeruint64_wrapping_mul"
 
 [[item]]
-id = "library.theorem.int32_increment_upper_bound"
-path = "reference/library/index.md#int32_increment_upper_bound"
+id = "library.theorem.integer::int32_increment_upper_bound"
+path = "reference/library/index.md#integerint32_increment_upper_bound"
 
 [[item]]
-id = "library.theorem.int32_increment_strictly_increases"
-path = "reference/library/index.md#int32_increment_strictly_increases"
+id = "library.theorem.integer::int32_increment_strictly_increases"
+path = "reference/library/index.md#integerint32_increment_strictly_increases"
 
 [[item]]
-id = "library.theorem.int32_increment_lower_bound"
-path = "reference/library/index.md#int32_increment_lower_bound"
+id = "library.theorem.integer::int32_increment_lower_bound"
+path = "reference/library/index.md#integerint32_increment_lower_bound"
 
 [[item]]
-id = "library.theorem.int32_increment_greater_equal_lower_bound"
-path = "reference/library/index.md#int32_increment_greater_equal_lower_bound"
+id = "library.theorem.integer::int32_positive_is_nonnegative"
+path = "reference/library/index.md#integerint32_positive_is_nonnegative"
 
 [[item]]
-id = "library.theorem.int32_increment_greater_than_lower_bound"
-path = "reference/library/index.md#int32_increment_greater_than_lower_bound"
+id = "library.theorem.integer::int32_increment_below_max_is_defined"
+path = "reference/library/index.md#integerint32_increment_below_max_is_defined"
 
 [[item]]
-id = "library.theorem.int32_increment_preserves_order"
-path = "reference/library/index.md#int32_increment_preserves_order"
+id = "library.theorem.integer::int32_nonnegative_add_within_max_is_defined"
+path = "reference/library/index.md#integerint32_nonnegative_add_within_max_is_defined"
 
 [[item]]
-id = "library.theorem.int32_increment_less_equal_implies_less_than"
-path = "reference/library/index.md#int32_increment_less_equal_implies_less_than"
+id = "library.theorem.integer::int32_nonnegative_subtract_within_value_is_defined"
+path = "reference/library/index.md#integerint32_nonnegative_subtract_within_value_is_defined"
 
 [[item]]
-id = "library.theorem.int32_less_than_increment_implies_less_equal"
-path = "reference/library/index.md#int32_less_than_increment_implies_less_equal"
+id = "library.theorem.integer::int32_positive_predecessor_is_nonnegative"
+path = "reference/library/index.md#integerint32_positive_predecessor_is_nonnegative"
 
 [[item]]
-id = "library.theorem.int32_positive_is_nonnegative"
-path = "reference/library/index.md#int32_positive_is_nonnegative"
+id = "library.theorem.integer::int32_positive_predecessor_strictly_decreases"
+path = "reference/library/index.md#integerint32_positive_predecessor_strictly_decreases"
 
 [[item]]
-id = "library.theorem.int32_less_than_implies_less_equal"
-path = "reference/library/index.md#int32_less_than_implies_less_equal"
+id = "library.theorem.integer::uint32_positive_predecessor_strictly_decreases"
+path = "reference/library/index.md#integeruint32_positive_predecessor_strictly_decreases"
 
 [[item]]
-id = "library.theorem.int32_less_than_implies_not_equal"
-path = "reference/library/index.md#int32_less_than_implies_not_equal"
+id = "library.theorem.integer::uint32_increment_upper_bound"
+path = "reference/library/index.md#integeruint32_increment_upper_bound"
 
 [[item]]
-id = "library.theorem.int32_not_less_than_implies_greater_equal"
-path = "reference/library/index.md#int32_not_less_than_implies_greater_equal"
+id = "library.theorem.integer::uint32_less_than_implies_positive_difference"
+path = "reference/library/index.md#integeruint32_less_than_implies_positive_difference"
 
 [[item]]
-id = "library.theorem.int32_increment_below_max_is_defined"
-path = "reference/library/index.md#int32_increment_below_max_is_defined"
+id = "library.theorem.integer::uint32_difference_decreases_after_increment"
+path = "reference/library/index.md#integeruint32_difference_decreases_after_increment"
 
 [[item]]
-id = "library.theorem.int32_increment_left_below_max_is_defined"
-path = "reference/library/index.md#int32_increment_left_below_max_is_defined"
+id = "library.theorem.integer::uint64_less_than_less_equal_transitive"
+path = "reference/library/index.md#integeruint64_less_than_less_equal_transitive"
 
 [[item]]
-id = "library.theorem.int32_increment_left_strictly_increases"
-path = "reference/library/index.md#int32_increment_left_strictly_increases"
+id = "library.theorem.integer::uint64_less_equal_transitive"
+path = "reference/library/index.md#integeruint64_less_equal_transitive"
 
 [[item]]
-id = "library.theorem.int32_nonnegative_add_within_max_is_defined"
-path = "reference/library/index.md#int32_nonnegative_add_within_max_is_defined"
+id = "library.theorem.integer::int32_nonnegative_predecessor_upper_bound"
+path = "reference/library/index.md#integerint32_nonnegative_predecessor_upper_bound"
 
 [[item]]
-id = "library.theorem.int32_nonnegative_subtract_within_value_is_defined"
-path = "reference/library/index.md#int32_nonnegative_subtract_within_value_is_defined"
+id = "library.theorem.integer::int32_less_than_implies_less_equal"
+path = "reference/library/index.md#integerint32_less_than_implies_less_equal"
 
 [[item]]
-id = "library.theorem.int32_move_one_from_right_to_left_preserves_sum"
-path = "reference/library/index.md#int32_move_one_from_right_to_left_preserves_sum"
+id = "library.theorem.integer::int32_less_than_less_equal_transitive"
+path = "reference/library/index.md#integerint32_less_than_less_equal_transitive"
 
 [[item]]
-id = "library.theorem.int32_subtract_equal_sum_right_cancels"
-path = "reference/library/index.md#int32_subtract_equal_sum_right_cancels"
+id = "library.theorem.integer::int32_less_equal_less_than_transitive"
+path = "reference/library/index.md#integerint32_less_equal_less_than_transitive"
 
 [[item]]
-id = "library.theorem.int32_add_nonnegative_right_is_at_least_left"
-path = "reference/library/index.md#int32_add_nonnegative_right_is_at_least_left"
+id = "library.theorem.integer::int32_less_equal_transitive"
+path = "reference/library/index.md#integerint32_less_equal_transitive"
 
 [[item]]
-id = "library.theorem.int32_add_nonnegative_left_is_at_least_right"
-path = "reference/library/index.md#int32_add_nonnegative_left_is_at_least_right"
+id = "library.theorem.integer::int32_less_equal_and_not_less_than_implies_equal"
+path = "reference/library/index.md#integerint32_less_equal_and_not_less_than_implies_equal"
 
 [[item]]
-id = "library.theorem.int32_positive_predecessor_is_nonnegative"
-path = "reference/library/index.md#int32_positive_predecessor_is_nonnegative"
-
-[[item]]
-id = "library.theorem.int32_above_one_predecessor_is_at_least_one"
-path = "reference/library/index.md#int32_above_one_predecessor_is_at_least_one"
-
-[[item]]
-id = "library.theorem.int32_positive_predecessor_strictly_decreases"
-path = "reference/library/index.md#int32_positive_predecessor_strictly_decreases"
-
-[[item]]
-id = "library.theorem.uint32_positive_predecessor_strictly_decreases"
-path = "reference/library/index.md#uint32_positive_predecessor_strictly_decreases"
-
-[[item]]
-id = "library.theorem.uint32_increment_upper_bound"
-path = "reference/library/index.md#uint32_increment_upper_bound"
-
-[[item]]
-id = "library.theorem.uint32_increment_strictly_increases"
-path = "reference/library/index.md#uint32_increment_strictly_increases"
-
-[[item]]
-id = "library.theorem.uint32_less_than_implies_positive_difference"
-path = "reference/library/index.md#uint32_less_than_implies_positive_difference"
-
-[[item]]
-id = "library.theorem.uint32_difference_decreases_after_increment"
-path = "reference/library/index.md#uint32_difference_decreases_after_increment"
-
-[[item]]
-id = "library.theorem.uint32_less_than_less_equal_transitive"
-path = "reference/library/index.md#uint32_less_than_less_equal_transitive"
-
-[[item]]
-id = "library.theorem.uint32_less_equal_less_than_transitive"
-path = "reference/library/index.md#uint32_less_equal_less_than_transitive"
-
-[[item]]
-id = "library.theorem.uint32_less_than_transitive"
-path = "reference/library/index.md#uint32_less_than_transitive"
-
-[[item]]
-id = "library.theorem.uint32_less_equal_transitive"
-path = "reference/library/index.md#uint32_less_equal_transitive"
-
-[[item]]
-id = "library.theorem.uint64_less_than_less_equal_transitive"
-path = "reference/library/index.md#uint64_less_than_less_equal_transitive"
-
-[[item]]
-id = "library.theorem.uint64_less_equal_less_than_transitive"
-path = "reference/library/index.md#uint64_less_equal_less_than_transitive"
-
-[[item]]
-id = "library.theorem.uint64_less_than_transitive"
-path = "reference/library/index.md#uint64_less_than_transitive"
-
-[[item]]
-id = "library.theorem.uint64_less_equal_transitive"
-path = "reference/library/index.md#uint64_less_equal_transitive"
-
-[[item]]
-id = "library.theorem.uint64_less_equal_and_not_less_than_implies_equal"
-path = "reference/library/index.md#uint64_less_equal_and_not_less_than_implies_equal"
-
-[[item]]
-id = "library.theorem.int64_less_than_less_equal_transitive"
-path = "reference/library/index.md#int64_less_than_less_equal_transitive"
-
-[[item]]
-id = "library.theorem.int64_less_equal_less_than_transitive"
-path = "reference/library/index.md#int64_less_equal_less_than_transitive"
-
-[[item]]
-id = "library.theorem.int64_less_than_transitive"
-path = "reference/library/index.md#int64_less_than_transitive"
-
-[[item]]
-id = "library.theorem.int64_less_equal_transitive"
-path = "reference/library/index.md#int64_less_equal_transitive"
-
-[[item]]
-id = "library.theorem.uint32_greater_than_implies_reversed_less_than"
-path = "reference/library/index.md#uint32_greater_than_implies_reversed_less_than"
-
-[[item]]
-id = "library.theorem.uint32_less_than_implies_reversed_greater_than"
-path = "reference/library/index.md#uint32_less_than_implies_reversed_greater_than"
-
-[[item]]
-id = "library.theorem.uint32_greater_equal_implies_reversed_less_equal"
-path = "reference/library/index.md#uint32_greater_equal_implies_reversed_less_equal"
-
-[[item]]
-id = "library.theorem.uint32_less_equal_implies_reversed_greater_equal"
-path = "reference/library/index.md#uint32_less_equal_implies_reversed_greater_equal"
-
-[[item]]
-id = "library.theorem.int32_nonnegative_predecessor_upper_bound"
-path = "reference/library/index.md#int32_nonnegative_predecessor_upper_bound"
-
-[[item]]
-id = "library.theorem.int32_less_equal_less_than_transitive"
-path = "reference/library/index.md#int32_less_equal_less_than_transitive"
-
-[[item]]
-id = "library.theorem.int32_less_equal_transitive"
-path = "reference/library/index.md#int32_less_equal_transitive"
-
-[[item]]
-id = "library.theorem.int32_less_than_transitive"
-path = "reference/library/index.md#int32_less_than_transitive"
-
-[[item]]
-id = "library.theorem.int32_less_than_less_equal_transitive"
-path = "reference/library/index.md#int32_less_than_less_equal_transitive"
-
-[[item]]
-id = "library.theorem.int32_greater_equal_transitive"
-path = "reference/library/index.md#int32_greater_equal_transitive"
-
-[[item]]
-id = "library.theorem.int32_greater_equal_implies_reversed_less_equal"
-path = "reference/library/index.md#int32_greater_equal_implies_reversed_less_equal"
-
-[[item]]
-id = "library.theorem.int32_less_equal_implies_reversed_greater_equal"
-path = "reference/library/index.md#int32_less_equal_implies_reversed_greater_equal"
-
-[[item]]
-id = "library.theorem.int32_less_equal_and_not_less_than_implies_equal"
-path = "reference/library/index.md#int32_less_equal_and_not_less_than_implies_equal"
-
-[[item]]
-id = "library.theorem.int32_less_equal_and_not_equal_implies_less_than"
-path = "reference/library/index.md#int32_less_equal_and_not_equal_implies_less_than"
-
-[[item]]
-id = "library.theorem.int32_greater_equal_and_not_greater_than_implies_equal"
-path = "reference/library/index.md#int32_greater_equal_and_not_greater_than_implies_equal"
+id = "library.theorem.integer::int32_less_equal_and_not_equal_implies_less_than"
+path = "reference/library/index.md#integerint32_less_equal_and_not_equal_implies_less_than"
 
 [[item]]
 id = "library.type.Nat"
@@ -2390,6 +2219,10 @@ id = "library.type.Option"
 path = "reference/library/index.md#option"
 
 [[item]]
+id = "library.type.Result"
+path = "reference/library/index.md#result"
+
+[[item]]
 id = "library.function.list::append"
 path = "reference/library/index.md#listappend"
 
@@ -2430,6 +2263,10 @@ id = "library.function.permutation::count"
 path = "reference/library/index.md#permutationcount"
 
 [[item]]
+id = "library.theorem.permutation::two_indicator_counts_commute"
+path = "reference/library/index.md#permutationtwo_indicator_counts_commute"
+
+[[item]]
 id = "library.predicate.permutation::permutation"
 path = "reference/library/index.md#permutationpermutation"
 
@@ -2458,52 +2295,76 @@ id = "library.predicate.bytes::all_not_equal"
 path = "reference/library/index.md#bytesall_not_equal"
 
 [[item]]
-id = "library.predicate.cstr::prefix"
-path = "reference/library/index.md#cstrprefix"
+id = "library.predicate.bytes::comparison"
+path = "reference/library/index.md#bytescomparison"
 
 [[item]]
-id = "library.predicate.cstr::len"
-path = "reference/library/index.md#cstrlen"
+id = "library.theorem.bytes::comparison_negative_after_prefix"
+path = "reference/library/index.md#bytescomparison_negative_after_prefix"
 
 [[item]]
-id = "library.predicate.cstr::cstr"
-path = "reference/library/index.md#cstrcstr"
+id = "library.theorem.bytes::comparison_positive_after_prefix"
+path = "reference/library/index.md#bytescomparison_positive_after_prefix"
 
 [[item]]
-id = "library.predicate.cstr::readable_len"
-path = "reference/library/index.md#cstrreadable_len"
+id = "library.theorem.bytes::comparison_zero_when_equal"
+path = "reference/library/index.md#bytescomparison_zero_when_equal"
 
 [[item]]
-id = "library.theorem.cstr::readable_len_unique"
-path = "reference/library/index.md#cstrreadable_len_unique"
+id = "library.predicate.string::prefix"
+path = "reference/library/index.md#stringprefix"
 
 [[item]]
-id = "library.predicate.cstr::readable"
-path = "reference/library/index.md#cstrreadable"
+id = "library.predicate.string::len"
+path = "reference/library/index.md#stringlen"
+
+[[item]]
+id = "library.predicate.string::cstr"
+path = "reference/library/index.md#stringcstr"
+
+[[item]]
+id = "library.predicate.string::readable_len"
+path = "reference/library/index.md#stringreadable_len"
+
+[[item]]
+id = "library.theorem.string::readable_len_unique"
+path = "reference/library/index.md#stringreadable_len_unique"
+
+[[item]]
+id = "library.predicate.string::readable"
+path = "reference/library/index.md#stringreadable"
 
 [[item]]
 id = "library.resource.cstr_at"
 path = "reference/library/index.md#cstr_at"
 
 [[item]]
-id = "library.predicate.cstr::bounded"
-path = "reference/library/index.md#cstrbounded"
+id = "library.predicate.string::bounded"
+path = "reference/library/index.md#stringbounded"
 
 [[item]]
-id = "library.theorem.cstr::len_is_viewable"
-path = "reference/library/index.md#cstrlen_is_viewable"
+id = "library.theorem.string::len_is_viewable"
+path = "reference/library/index.md#stringlen_is_viewable"
 
 [[item]]
-id = "library.theorem.cstr::len_has_prefix"
-path = "reference/library/index.md#cstrlen_has_prefix"
+id = "library.theorem.string::len_has_prefix"
+path = "reference/library/index.md#stringlen_has_prefix"
 
 [[item]]
-id = "library.theorem.cstr::len_has_terminator"
-path = "reference/library/index.md#cstrlen_has_terminator"
+id = "library.theorem.string::len_has_terminator"
+path = "reference/library/index.md#stringlen_has_terminator"
 
 [[item]]
-id = "library.extern.__click_constant_p_unknown"
-path = "reference/library/index.md#__click_constant_p_unknown"
+id = "library.theorem.stdout_non_null"
+path = "reference/library/index.md#stdout"
+
+[[item]]
+id = "library.extern.fprintf"
+path = "reference/library/index.md#fprintf"
+
+[[item]]
+id = "library.extern.printf"
+path = "reference/library/index.md#printf"
 
 [[item]]
 id = "library.extern.memcpy"
@@ -2520,6 +2381,658 @@ path = "reference/library/index.md#memset"
 [[item]]
 id = "library.extern.strlen"
 path = "reference/library/index.md#strlen"
+
+[[item]]
+id = "library.extern.__errno_location"
+path = "reference/library/index.md#__errno_location"
+
+[[item]]
+id = "library.extern.__builtin_abort"
+path = "reference/library/index.md#__builtin_abort"
+
+[[item]]
+id = "library.extern.fabs"
+path = "reference/library/index.md#fabs-and-fabsf"
+
+[[item]]
+id = "library.extern.fabsf"
+path = "reference/library/index.md#fabs-and-fabsf"
+
+[[item]]
+id = "library.extern.__builtin_isinf_sign"
+path = "reference/library/index.md#__builtin_isinf_sign"
+
+[[item]]
+id = "library.cpp.memcpy"
+path = "reference/library/index.md#c-memcpy"
+
+[[item]]
+id = "library.cpp.std::array<T, N>::back"
+path = "reference/library/index.md#stdarrayt-n"
+
+[[item]]
+id = "library.cpp.std::array<T, N>::data"
+path = "reference/library/index.md#stdarrayt-n"
+
+[[item]]
+id = "library.cpp.std::array<T, N>::front"
+path = "reference/library/index.md#stdarrayt-n"
+
+[[item]]
+id = "library.cpp.std::array<T, N>::operator[]"
+path = "reference/library/index.md#stdarrayt-n"
+
+[[item]]
+id = "library.cpp.std::array<T, N>::size"
+path = "reference/library/index.md#stdarrayt-n"
+
+[[item]]
+id = "library.cpp.std::as_writable_bytes<T, N>"
+path = "reference/library/index.md#stdas_writable_bytest-n"
+
+[[item]]
+id = "library.cpp.std::span<T, N>::back"
+path = "reference/library/index.md#stdspant-n"
+
+[[item]]
+id = "library.cpp.std::span<T, N>::data"
+path = "reference/library/index.md#stdspant-n"
+
+[[item]]
+id = "library.cpp.std::span<T, N>::first"
+path = "reference/library/index.md#stdspant-n"
+
+[[item]]
+id = "library.cpp.std::span<T, N>::front"
+path = "reference/library/index.md#stdspant-n"
+
+[[item]]
+id = "library.cpp.std::span<T, N>::last"
+path = "reference/library/index.md#stdspant-n"
+
+[[item]]
+id = "library.cpp.std::span<T, N>::operator[]"
+path = "reference/library/index.md#stdspant-n"
+
+[[item]]
+id = "library.cpp.std::span<T, N>::size"
+path = "reference/library/index.md#stdspant-n"
+
+[[item]]
+id = "library.cpp.std::span<T, N>::size_bytes"
+path = "reference/library/index.md#stdspant-n"
+
+[[item]]
+id = "library.cpp.std::span<T, N>::subspan"
+path = "reference/library/index.md#stdspant-n"
+
+[[item]]
+id = "library.cpp.std::span<T>::back"
+path = "reference/library/index.md#stdspant"
+
+[[item]]
+id = "library.cpp.std::span<T>::data"
+path = "reference/library/index.md#stdspant"
+
+[[item]]
+id = "library.cpp.std::vector<unsigned char>::data"
+path = "reference/library/index.md#stdvectorunsigned-char"
+
+[[item]]
+id = "library.cpp.std::vector<unsigned char>::empty"
+path = "reference/library/index.md#stdvectorunsigned-char"
+
+[[item]]
+id = "library.cpp.std::vector<unsigned char>::operator[]"
+path = "reference/library/index.md#stdvectorunsigned-char"
+
+[[item]]
+id = "library.cpp.std::vector<unsigned char>::size"
+path = "reference/library/index.md#stdvectorunsigned-char"
+
+[[item]]
+id = "library.cpp.std::span<T>::empty"
+path = "reference/library/index.md#stdspant"
+
+[[item]]
+id = "library.cpp.std::span<T>::first"
+path = "reference/library/index.md#stdspant"
+
+[[item]]
+id = "library.cpp.std::span<T>::front"
+path = "reference/library/index.md#stdspant"
+
+[[item]]
+id = "library.cpp.std::span<T>::last"
+path = "reference/library/index.md#stdspant"
+
+[[item]]
+id = "library.cpp.std::span<T>::operator[]"
+path = "reference/library/index.md#stdspant"
+
+[[item]]
+id = "library.cpp.std::span<T>::size"
+path = "reference/library/index.md#stdspant"
+
+[[item]]
+id = "library.cpp.std::span<T>::size_bytes"
+path = "reference/library/index.md#stdspant"
+
+[[item]]
+id = "library.cpp.std::span<T>::span"
+path = "reference/library/index.md#stdspant"
+
+[[item]]
+id = "library.cpp.std::span<T>::span<T *>"
+path = "reference/library/index.md#stdspant"
+
+[[item]]
+id = "library.cpp.std::span<T>::subspan"
+path = "reference/library/index.md#stdspant"
+
+[[item]]
+id = "library.rust.Box::drop"
+path = "reference/library/index.md#boxt"
+
+[[item]]
+id = "library.rust.Box::new"
+path = "reference/library/index.md#boxt"
+
+[[item]]
+id = "library.rust.mem::drop"
+path = "reference/library/index.md#memdropt"
+
+[[item]]
+id = "library.rust.Option::expect"
+path = "reference/library/index.md#optiont-and-resultt-e-unwrapping"
+
+[[item]]
+id = "library.rust.Option::unwrap"
+path = "reference/library/index.md#optiont-and-resultt-e-unwrapping"
+
+[[item]]
+id = "library.rust.Option::take"
+path = "reference/library/index.md#optiontaket"
+
+[[item]]
+id = "library.rust.Option::unwrap_or"
+path = "reference/library/index.md#optiont-and-resultt-e-unwrapping"
+
+[[item]]
+id = "library.rust.Result::expect"
+path = "reference/library/index.md#optiont-and-resultt-e-unwrapping"
+
+[[item]]
+id = "library.rust.Result::unwrap"
+path = "reference/library/index.md#optiont-and-resultt-e-unwrapping"
+
+[[item]]
+id = "library.rust.Result::unwrap_or"
+path = "reference/library/index.md#optiont-and-resultt-e-unwrapping"
+
+[[item]]
+id = "library.rust.Vec::index"
+path = "reference/library/index.md#vect-methods"
+
+[[item]]
+id = "library.rust.Vec::len"
+path = "reference/library/index.md#vect-methods"
+
+[[item]]
+id = "library.rust.Vec::new"
+path = "reference/library/index.md#vect-methods"
+
+[[item]]
+id = "library.rust.Vec::push"
+path = "reference/library/index.md#vect-methods"
+
+[[item]]
+id = "library.rust.Vec::with_capacity"
+path = "reference/library/index.md#vect-methods"
+
+[[item]]
+id = "library.rust.i16::abs_diff"
+path = "reference/library/index.md#integer-abs_diff-and-unsigned_abs"
+
+[[item]]
+id = "library.rust.i16::checked_add"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
+id = "library.rust.i16::checked_sub"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
+id = "library.rust.i16::max"
+path = "reference/library/index.md#integer-min-and-max"
+
+[[item]]
+id = "library.rust.i16::min"
+path = "reference/library/index.md#integer-min-and-max"
+
+[[item]]
+id = "library.rust.i16::saturating_add"
+path = "reference/library/index.md#integer-saturating-arithmetic"
+
+[[item]]
+id = "library.rust.i16::saturating_sub"
+path = "reference/library/index.md#integer-saturating-arithmetic"
+
+[[item]]
+id = "library.rust.i16::unsigned_abs"
+path = "reference/library/index.md#integer-abs_diff-and-unsigned_abs"
+
+[[item]]
+id = "library.rust.i16::wrapping_add"
+path = "reference/library/index.md#integer-wrapping-arithmetic"
+
+[[item]]
+id = "library.rust.i16::wrapping_mul"
+path = "reference/library/index.md#integer-wrapping-arithmetic"
+
+[[item]]
+id = "library.rust.i16::wrapping_sub"
+path = "reference/library/index.md#integer-wrapping-arithmetic"
+
+[[item]]
+id = "library.rust.i32::abs_diff"
+path = "reference/library/index.md#integer-abs_diff-and-unsigned_abs"
+
+[[item]]
+id = "library.rust.i32::checked_add"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
+id = "library.rust.i32::checked_sub"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
+id = "library.rust.i32::max"
+path = "reference/library/index.md#integer-min-and-max"
+
+[[item]]
+id = "library.rust.i32::min"
+path = "reference/library/index.md#integer-min-and-max"
+
+[[item]]
+id = "library.rust.i32::saturating_add"
+path = "reference/library/index.md#integer-saturating-arithmetic"
+
+[[item]]
+id = "library.rust.i32::saturating_sub"
+path = "reference/library/index.md#integer-saturating-arithmetic"
+
+[[item]]
+id = "library.rust.i32::unsigned_abs"
+path = "reference/library/index.md#integer-abs_diff-and-unsigned_abs"
+
+[[item]]
+id = "library.rust.i32::wrapping_add"
+path = "reference/library/index.md#integer-wrapping-arithmetic"
+
+[[item]]
+id = "library.rust.i32::wrapping_mul"
+path = "reference/library/index.md#integer-wrapping-arithmetic"
+
+[[item]]
+id = "library.rust.i32::wrapping_sub"
+path = "reference/library/index.md#integer-wrapping-arithmetic"
+
+[[item]]
+id = "library.rust.i64::abs_diff"
+path = "reference/library/index.md#integer-abs_diff-and-unsigned_abs"
+
+[[item]]
+id = "library.rust.i64::checked_add"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
+id = "library.rust.i64::checked_sub"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
+id = "library.rust.i64::max"
+path = "reference/library/index.md#integer-min-and-max"
+
+[[item]]
+id = "library.rust.i64::min"
+path = "reference/library/index.md#integer-min-and-max"
+
+[[item]]
+id = "library.rust.i64::saturating_add"
+path = "reference/library/index.md#integer-saturating-arithmetic"
+
+[[item]]
+id = "library.rust.i64::saturating_sub"
+path = "reference/library/index.md#integer-saturating-arithmetic"
+
+[[item]]
+id = "library.rust.i64::unsigned_abs"
+path = "reference/library/index.md#integer-abs_diff-and-unsigned_abs"
+
+[[item]]
+id = "library.rust.i64::wrapping_add"
+path = "reference/library/index.md#integer-wrapping-arithmetic"
+
+[[item]]
+id = "library.rust.i64::wrapping_mul"
+path = "reference/library/index.md#integer-wrapping-arithmetic"
+
+[[item]]
+id = "library.rust.i64::wrapping_sub"
+path = "reference/library/index.md#integer-wrapping-arithmetic"
+
+[[item]]
+id = "library.rust.i8::abs_diff"
+path = "reference/library/index.md#integer-abs_diff-and-unsigned_abs"
+
+[[item]]
+id = "library.rust.i8::checked_add"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
+id = "library.rust.i8::checked_sub"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
+id = "library.rust.i8::max"
+path = "reference/library/index.md#integer-min-and-max"
+
+[[item]]
+id = "library.rust.i8::min"
+path = "reference/library/index.md#integer-min-and-max"
+
+[[item]]
+id = "library.rust.i8::saturating_add"
+path = "reference/library/index.md#integer-saturating-arithmetic"
+
+[[item]]
+id = "library.rust.i8::saturating_sub"
+path = "reference/library/index.md#integer-saturating-arithmetic"
+
+[[item]]
+id = "library.rust.i8::unsigned_abs"
+path = "reference/library/index.md#integer-abs_diff-and-unsigned_abs"
+
+[[item]]
+id = "library.rust.i8::wrapping_add"
+path = "reference/library/index.md#integer-wrapping-arithmetic"
+
+[[item]]
+id = "library.rust.i8::wrapping_mul"
+path = "reference/library/index.md#integer-wrapping-arithmetic"
+
+[[item]]
+id = "library.rust.i8::wrapping_sub"
+path = "reference/library/index.md#integer-wrapping-arithmetic"
+
+[[item]]
+id = "library.rust.isize::abs_diff"
+path = "reference/library/index.md#integer-abs_diff-and-unsigned_abs"
+
+[[item]]
+id = "library.rust.isize::checked_add"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
+id = "library.rust.isize::checked_sub"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
+id = "library.rust.isize::max"
+path = "reference/library/index.md#integer-min-and-max"
+
+[[item]]
+id = "library.rust.isize::min"
+path = "reference/library/index.md#integer-min-and-max"
+
+[[item]]
+id = "library.rust.isize::saturating_add"
+path = "reference/library/index.md#integer-saturating-arithmetic"
+
+[[item]]
+id = "library.rust.isize::saturating_sub"
+path = "reference/library/index.md#integer-saturating-arithmetic"
+
+[[item]]
+id = "library.rust.isize::unsigned_abs"
+path = "reference/library/index.md#integer-abs_diff-and-unsigned_abs"
+
+[[item]]
+id = "library.rust.isize::wrapping_add"
+path = "reference/library/index.md#integer-wrapping-arithmetic"
+
+[[item]]
+id = "library.rust.isize::wrapping_mul"
+path = "reference/library/index.md#integer-wrapping-arithmetic"
+
+[[item]]
+id = "library.rust.isize::wrapping_sub"
+path = "reference/library/index.md#integer-wrapping-arithmetic"
+
+[[item]]
+id = "library.rust.slice::split_at"
+path = "reference/library/index.md#slicesplit_att"
+
+[[item]]
+id = "library.rust.slice::split_at_mut"
+path = "reference/library/index.md#slicesplit_at_mutt"
+
+[[item]]
+id = "library.rust.slice::swap"
+path = "reference/library/index.md#sliceswapt"
+
+[[item]]
+id = "library.rust.u16::abs_diff"
+path = "reference/library/index.md#integer-abs_diff-and-unsigned_abs"
+
+[[item]]
+id = "library.rust.u16::checked_add"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
+id = "library.rust.u16::checked_sub"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
+id = "library.rust.u16::max"
+path = "reference/library/index.md#integer-min-and-max"
+
+[[item]]
+id = "library.rust.u16::min"
+path = "reference/library/index.md#integer-min-and-max"
+
+[[item]]
+id = "library.rust.u16::saturating_add"
+path = "reference/library/index.md#integer-saturating-arithmetic"
+
+[[item]]
+id = "library.rust.u16::saturating_sub"
+path = "reference/library/index.md#integer-saturating-arithmetic"
+
+[[item]]
+id = "library.rust.u16::wrapping_add"
+path = "reference/library/index.md#integer-wrapping-arithmetic"
+
+[[item]]
+id = "library.rust.u16::wrapping_mul"
+path = "reference/library/index.md#integer-wrapping-arithmetic"
+
+[[item]]
+id = "library.rust.u16::wrapping_sub"
+path = "reference/library/index.md#integer-wrapping-arithmetic"
+
+[[item]]
+id = "library.rust.u32::abs_diff"
+path = "reference/library/index.md#integer-abs_diff-and-unsigned_abs"
+
+[[item]]
+id = "library.rust.u32::checked_add"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
+id = "library.rust.u32::checked_sub"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
+id = "library.rust.u32::max"
+path = "reference/library/index.md#integer-min-and-max"
+
+[[item]]
+id = "library.rust.str::as_bytes"
+path = "reference/library/index.md#rust-string-slice-methods"
+
+[[item]]
+id = "library.rust.str::is_empty"
+path = "reference/library/index.md#rust-string-slice-methods"
+
+[[item]]
+id = "library.rust.str::len"
+path = "reference/library/index.md#rust-string-slice-methods"
+
+[[item]]
+id = "library.rust.u32::min"
+path = "reference/library/index.md#integer-min-and-max"
+
+[[item]]
+id = "library.rust.u32::saturating_add"
+path = "reference/library/index.md#integer-saturating-arithmetic"
+
+[[item]]
+id = "library.rust.u32::saturating_sub"
+path = "reference/library/index.md#integer-saturating-arithmetic"
+
+[[item]]
+id = "library.rust.u32::wrapping_add"
+path = "reference/library/index.md#integer-wrapping-arithmetic"
+
+[[item]]
+id = "library.rust.u32::wrapping_mul"
+path = "reference/library/index.md#integer-wrapping-arithmetic"
+
+[[item]]
+id = "library.rust.u32::wrapping_sub"
+path = "reference/library/index.md#integer-wrapping-arithmetic"
+
+[[item]]
+id = "library.rust.u64::abs_diff"
+path = "reference/library/index.md#integer-abs_diff-and-unsigned_abs"
+
+[[item]]
+id = "library.rust.u64::checked_add"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
+id = "library.rust.u64::checked_sub"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
+id = "library.rust.u64::max"
+path = "reference/library/index.md#integer-min-and-max"
+
+[[item]]
+id = "library.rust.u64::min"
+path = "reference/library/index.md#integer-min-and-max"
+
+[[item]]
+id = "library.rust.u64::saturating_add"
+path = "reference/library/index.md#integer-saturating-arithmetic"
+
+[[item]]
+id = "library.rust.u64::saturating_sub"
+path = "reference/library/index.md#integer-saturating-arithmetic"
+
+[[item]]
+id = "library.rust.u64::wrapping_add"
+path = "reference/library/index.md#integer-wrapping-arithmetic"
+
+[[item]]
+id = "library.rust.u64::wrapping_mul"
+path = "reference/library/index.md#integer-wrapping-arithmetic"
+
+[[item]]
+id = "library.rust.u64::wrapping_sub"
+path = "reference/library/index.md#integer-wrapping-arithmetic"
+
+[[item]]
+id = "library.rust.u8::abs_diff"
+path = "reference/library/index.md#integer-abs_diff-and-unsigned_abs"
+
+[[item]]
+id = "library.rust.u8::checked_add"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
+id = "library.rust.u8::checked_sub"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
+id = "library.rust.u8::max"
+path = "reference/library/index.md#integer-min-and-max"
+
+[[item]]
+id = "library.rust.u8::min"
+path = "reference/library/index.md#integer-min-and-max"
+
+[[item]]
+id = "library.rust.u8::saturating_add"
+path = "reference/library/index.md#integer-saturating-arithmetic"
+
+[[item]]
+id = "library.rust.u8::saturating_sub"
+path = "reference/library/index.md#integer-saturating-arithmetic"
+
+[[item]]
+id = "library.rust.u8::wrapping_add"
+path = "reference/library/index.md#integer-wrapping-arithmetic"
+
+[[item]]
+id = "library.rust.u8::wrapping_mul"
+path = "reference/library/index.md#integer-wrapping-arithmetic"
+
+[[item]]
+id = "library.rust.u8::wrapping_sub"
+path = "reference/library/index.md#integer-wrapping-arithmetic"
+
+[[item]]
+id = "library.rust.usize::abs_diff"
+path = "reference/library/index.md#integer-abs_diff-and-unsigned_abs"
+
+[[item]]
+id = "library.rust.usize::checked_add"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
+id = "library.rust.usize::checked_sub"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
+id = "library.rust.usize::max"
+path = "reference/library/index.md#integer-min-and-max"
+
+[[item]]
+id = "library.rust.usize::min"
+path = "reference/library/index.md#integer-min-and-max"
+
+[[item]]
+id = "library.rust.usize::saturating_add"
+path = "reference/library/index.md#integer-saturating-arithmetic"
+
+[[item]]
+id = "library.rust.usize::saturating_sub"
+path = "reference/library/index.md#integer-saturating-arithmetic"
+
+[[item]]
+id = "library.rust.usize::wrapping_add"
+path = "reference/library/index.md#integer-wrapping-arithmetic"
+
+[[item]]
+id = "library.rust.usize::wrapping_mul"
+path = "reference/library/index.md#integer-wrapping-arithmetic"
+
+[[item]]
+id = "library.rust.usize::wrapping_sub"
+path = "reference/library/index.md#integer-wrapping-arithmetic"
 
 [[item]]
 id = "glossary.alias"
@@ -2548,10 +3061,6 @@ path = "reference/glossary.md#branch"
 [[item]]
 id = "glossary.c-fragment"
 path = "reference/glossary.md#c-fragment"
-
-[[item]]
-id = "glossary.c0"
-path = "reference/glossary.md#c0"
 
 [[item]]
 id = "glossary.certificate"
@@ -2686,6 +3195,18 @@ id = "glossary.proof"
 path = "reference/glossary.md#proof"
 
 [[item]]
+id = "glossary.point"
+path = "reference/glossary.md#point"
+
+[[item]]
+id = "glossary.version-point"
+path = "reference/glossary.md#version-point"
+
+[[item]]
+id = "glossary.location"
+path = "reference/glossary.md#location"
+
+[[item]]
 id = "glossary.proof-mark"
 path = "reference/glossary.md#proof-mark"
 
@@ -2734,14 +3255,6 @@ id = "glossary.smart-tactic"
 path = "reference/glossary.md#smart-tactic"
 
 [[item]]
-id = "glossary.snapshot"
-path = "reference/glossary.md#snapshot"
-
-[[item]]
-id = "glossary.snapshot-selector"
-path = "reference/glossary.md#snapshot-selector"
-
-[[item]]
 id = "glossary.soundness"
 path = "reference/glossary.md#soundness"
 
@@ -2782,16 +3295,24 @@ id = "glossary.view"
 path = "reference/glossary.md#view"
 
 [[item]]
-id = "glossary.visit"
-path = "reference/glossary.md#visit"
-
-[[item]]
 id = "glossary.witness"
 path = "reference/glossary.md#witness"
 
 [[item]]
 id = "glossary.at"
 path = "reference/glossary.md#at"
+
+[[item]]
+id = "glossary.defined"
+path = "reference/glossary.md#defined"
+
+[[item]]
+id = "glossary.exact"
+path = "reference/glossary.md#exact"
+
+[[item]]
+id = "glossary.shadowed"
+path = "reference/glossary.md#shadowed"
 
 [[item]]
 id = "glossary.abstract-resource"
@@ -2902,10 +3423,6 @@ id = "glossary.memory-range"
 path = "reference/glossary.md#memory-range"
 
 [[item]]
-id = "glossary.memory-snapshot"
-path = "reference/glossary.md#memory-snapshot"
-
-[[item]]
 id = "glossary.obligation"
 path = "reference/glossary.md#obligation"
 
@@ -2924,10 +3441,6 @@ path = "reference/glossary.md#fixed-state-proof"
 [[item]]
 id = "glossary.predicate"
 path = "reference/glossary.md#predicate"
-
-[[item]]
-id = "glossary.program-point"
-path = "reference/glossary.md#program-point"
 
 [[item]]
 id = "glossary.specification-language"
@@ -3004,10 +3517,6 @@ path = "reference/glossary.md#bitvector"
 [[item]]
 id = "glossary.borrow"
 path = "reference/glossary.md#borrow"
-
-[[item]]
-id = "glossary.cell-epoch"
-path = "reference/glossary.md#cell-epoch"
 
 [[item]]
 id = "glossary.consumption"
@@ -3122,6 +3631,18 @@ id = "glossary.implication"
 path = "reference/glossary.md#implication"
 
 [[item]]
+id = "glossary.contract-closing"
+path = "reference/glossary.md#contract-closing"
+
+[[item]]
+id = "glossary.implicit-solver"
+path = "reference/glossary.md#implicit-solver"
+
+[[item]]
+id = "glossary.implicit-tail"
+path = "reference/glossary.md#implicit-tail"
+
+[[item]]
 id = "glossary.modus-ponens"
 path = "reference/glossary.md#modus-ponens"
 
@@ -3134,6 +3655,10 @@ id = "glossary.satisfiable"
 path = "reference/glossary.md#satisfiable"
 
 [[item]]
+id = "glossary.search-miss"
+path = "reference/glossary.md#search-miss"
+
+[[item]]
 id = "glossary.sort"
 path = "reference/glossary.md#sort"
 
@@ -3144,6 +3669,10 @@ path = "reference/glossary.md#availability"
 [[item]]
 id = "glossary.certification"
 path = "reference/glossary.md#certification"
+
+[[item]]
+id = "glossary.magic-variable"
+path = "reference/glossary.md#magic-variable"
 
 [[item]]
 id = "glossary.materialization"
@@ -3166,16 +3695,16 @@ id = "glossary.observe"
 path = "reference/glossary.md#observe"
 
 [[item]]
-id = "glossary.open"
-path = "reference/glossary.md#open"
+id = "glossary.resource-scope"
+path = "reference/glossary.md#resource-scope"
 
 [[item]]
 id = "glossary.proof-branch"
 path = "reference/glossary.md#proof-branch"
 
 [[item]]
-id = "glossary.proof-provenance"
-path = "reference/glossary.md#proof-provenance"
+id = "glossary.proof-lineage"
+path = "reference/glossary.md#proof-lineage"
 
 [[item]]
 id = "glossary.resource-projection"
@@ -3186,237 +3715,261 @@ id = "cli.docs.command"
 path = "reference/cli/docs.md#click-docs-command"
 
 [[item]]
-id = "cli.import.command"
-path = "reference/cli/import.md#click-import"
+id = "cli.capture.command"
+path = "reference/cli/capture.md#click-capture"
 
 [[item]]
-id = "cli.import.--help"
-path = "reference/cli/import.md#options-and-exit-status"
+id = "cli.capture.--help"
+path = "reference/cli/capture.md#options-and-exit-status"
 
 [[item]]
-id = "cli.import.-h"
-path = "reference/cli/import.md#options-and-exit-status"
+id = "cli.capture.-h"
+path = "reference/cli/capture.md#options-and-exit-status"
 
 [[item]]
-id = "cli.import.--"
-path = "reference/cli/import.md#options-and-exit-status"
+id = "cli.capture.--"
+path = "reference/cli/capture.md#options-and-exit-status"
 
 [[item]]
-id = "cli.install.command"
-path = "reference/cli/versions.md#click-install"
+id = "cli.upgrade.command"
+path = "reference/cli/versions.md#click-upgrade"
 
 [[item]]
-id = "cli.install.--help"
+id = "cli.upgrade.--help"
 path = "reference/cli/versions.md#synopsis"
 
 [[item]]
-id = "cli.install.-h"
+id = "cli.upgrade.-h"
 path = "reference/cli/versions.md#synopsis"
 
 [[item]]
-id = "cli.use.command"
-path = "reference/cli/versions.md#click-use"
+id = "cli.add.command"
+path = "reference/cli/versions.md#languages"
 
 [[item]]
-id = "cli.use.--help"
+id = "cli.add.--help"
 path = "reference/cli/versions.md#synopsis"
 
 [[item]]
-id = "cli.use.-h"
+id = "cli.add.-h"
 path = "reference/cli/versions.md#synopsis"
 
 [[item]]
-id = "cli.use.--unset"
-path = "reference/cli/versions.md#click-use"
+id = "cli.remove.command"
+path = "reference/cli/versions.md#languages"
 
 [[item]]
-id = "cli.default.command"
-path = "reference/cli/versions.md#click-default"
-
-[[item]]
-id = "cli.default.--help"
+id = "cli.remove.--help"
 path = "reference/cli/versions.md#synopsis"
 
 [[item]]
-id = "cli.default.-h"
+id = "cli.remove.-h"
 path = "reference/cli/versions.md#synopsis"
 
 [[item]]
-id = "cli.versions.command"
-path = "reference/cli/versions.md#click-versions"
+id = "cli.languages.command"
+path = "reference/cli/versions.md#languages"
 
 [[item]]
-id = "cli.versions.--help"
+id = "cli.languages.--help"
 path = "reference/cli/versions.md#synopsis"
 
 [[item]]
-id = "cli.versions.-h"
+id = "cli.languages.-h"
+path = "reference/cli/versions.md#synopsis"
+
+[[item]]
+id = "cli.version.add.command"
+path = "reference/cli/versions.md#click-version-add"
+
+[[item]]
+id = "cli.version.add.--help"
+path = "reference/cli/versions.md#synopsis"
+
+[[item]]
+id = "cli.version.add.-h"
+path = "reference/cli/versions.md#synopsis"
+
+[[item]]
+id = "cli.version.use.command"
+path = "reference/cli/versions.md#click-version-use"
+
+[[item]]
+id = "cli.version.use.--help"
+path = "reference/cli/versions.md#synopsis"
+
+[[item]]
+id = "cli.version.use.-h"
+path = "reference/cli/versions.md#synopsis"
+
+[[item]]
+id = "cli.version.use.--unset"
+path = "reference/cli/versions.md#click-version-use"
+
+[[item]]
+id = "cli.version.default.command"
+path = "reference/cli/versions.md#click-version-default"
+
+[[item]]
+id = "cli.version.default.--help"
+path = "reference/cli/versions.md#synopsis"
+
+[[item]]
+id = "cli.version.default.-h"
+path = "reference/cli/versions.md#synopsis"
+
+[[item]]
+id = "cli.version.list.command"
+path = "reference/cli/versions.md#click-version-list"
+
+[[item]]
+id = "cli.version.list.--help"
+path = "reference/cli/versions.md#synopsis"
+
+[[item]]
+id = "cli.version.list.-h"
+path = "reference/cli/versions.md#synopsis"
+
+[[item]]
+id = "cli.version.remove.command"
+path = "reference/cli/versions.md#click-version-remove"
+
+[[item]]
+id = "cli.version.remove.--help"
+path = "reference/cli/versions.md#synopsis"
+
+[[item]]
+id = "cli.version.remove.-h"
 path = "reference/cli/versions.md#synopsis"
 
 
 [[item]]
 id = "cli.behavior.import.lock"
-path = "reference/cli/import.md#project-units"
+path = "reference/cli/capture.md#project-units"
 
 [[item]]
 id = "cli.behavior.import.source-selection"
-path = "reference/cli/import.md#project-units"
+path = "reference/cli/capture.md#project-units"
 
 [[item]]
 id = "cli.behavior.import.validation"
-path = "reference/cli/import.md#validation-and-supported-profile"
+path = "reference/cli/capture.md#validation-and-supported-profile"
 
 [[item]]
 id = "cli.behavior.import.trust-boundary"
-path = "reference/cli/import.md#locations-and-trust-boundary"
+path = "reference/cli/capture.md#locations-and-trust-boundary"
 
 [[item]]
-id = "library.theorem.uint32_widened_add_guard_by_integer_bound"
-path = "reference/library/index.md#uint32_widened_add_guard_by_integer_bound"
+id = "library.theorem.integer::uint32_add_to_integer"
+path = "reference/library/index.md#integeruint32_add_to_integer"
 
 [[item]]
-id = "library.theorem.uint32_add_guard_by_integer_bound"
-path = "reference/library/index.md#uint32_add_guard_by_integer_bound"
+id = "library.theorem.integer::uint32_subtract_to_integer"
+path = "reference/library/index.md#integeruint32_subtract_to_integer"
 
 [[item]]
-id = "library.theorem.uint32_add_to_integer"
-path = "reference/library/index.md#uint32_add_to_integer"
+id = "library.theorem.integer::uint32_multiply_to_integer"
+path = "reference/library/index.md#integeruint32_multiply_to_integer"
 
 [[item]]
-id = "library.theorem.uint32_subtract_to_integer"
-path = "reference/library/index.md#uint32_subtract_to_integer"
+id = "library.theorem.integer::uint32_multiply_guard_by_integer_bound"
+path = "reference/library/index.md#integeruint32_multiply_guard_by_integer_bound"
 
 [[item]]
-id = "library.theorem.uint32_multiply_to_integer"
-path = "reference/library/index.md#uint32_multiply_to_integer"
+id = "library.theorem.integer::uint64_add_to_integer"
+path = "reference/library/index.md#integeruint64_add_to_integer"
 
 [[item]]
-id = "library.theorem.uint32_multiply_guard_by_integer_bound"
-path = "reference/library/index.md#uint32_multiply_guard_by_integer_bound"
+id = "library.theorem.integer::uint64_increment_upper_bound"
+path = "reference/library/index.md#integeruint64_increment_upper_bound"
 
 [[item]]
-id = "library.theorem.uint64_add_to_integer"
-path = "reference/library/index.md#uint64_add_to_integer"
+id = "library.theorem.integer::uint64_multiply_to_integer"
+path = "reference/library/index.md#integeruint64_multiply_to_integer"
 
 [[item]]
-id = "library.theorem.uint64_multiply_to_integer"
-path = "reference/library/index.md#uint64_multiply_to_integer"
+id = "library.theorem.integer::uint64_product_bound_from_division"
+path = "reference/library/index.md#integeruint64_product_bound_from_division"
 
 [[item]]
-id = "library.theorem.uint64_product_bound_from_division"
-path = "reference/library/index.md#uint64_product_bound_from_division"
+id = "library.theorem.integer::uint64_subtract_to_integer"
+path = "reference/library/index.md#integeruint64_subtract_to_integer"
 
 [[item]]
-id = "library.theorem.uint64_subtract_to_integer"
-path = "reference/library/index.md#uint64_subtract_to_integer"
+id = "library.theorem.integer::uint64_divide_to_integer"
+path = "reference/library/index.md#integeruint64_divide_to_integer"
 
 [[item]]
-id = "library.theorem.uint64_divide_to_integer"
-path = "reference/library/index.md#uint64_divide_to_integer"
+id = "library.theorem.integer::uint64_remainder_to_integer"
+path = "reference/library/index.md#integeruint64_remainder_to_integer"
 
 [[item]]
-id = "library.theorem.uint64_remainder_to_integer"
-path = "reference/library/index.md#uint64_remainder_to_integer"
+id = "library.theorem.integer::uint64_to_integer_less_equal_implies_less_equal"
+path = "reference/library/index.md#integeruint64_to_integer_less_equal_implies_less_equal"
 
 [[item]]
-id = "library.theorem.uint64_less_equal_to_integer"
-path = "reference/library/index.md#uint64_less_equal_to_integer"
+id = "library.theorem.integer::uint32_less_equal_to_integer"
+path = "reference/library/index.md#integeruint32_less_equal_to_integer"
 
 [[item]]
-id = "library.theorem.uint64_to_integer_less_equal_implies_less_equal"
-path = "reference/library/index.md#uint64_to_integer_less_equal_implies_less_equal"
+id = "library.theorem.integer::uint32_to_integer_less_equal_implies_less_equal"
+path = "reference/library/index.md#integeruint32_to_integer_less_equal_implies_less_equal"
 
 [[item]]
-id = "library.theorem.uint64_less_than_to_integer"
-path = "reference/library/index.md#uint64_less_than_to_integer"
+id = "library.theorem.integer::uint32_to_integer_equal_implies_equal"
+path = "reference/library/index.md#integeruint32_to_integer_equal_implies_equal"
 
 [[item]]
-id = "library.theorem.uint64_to_integer_less_than_implies_less_than"
-path = "reference/library/index.md#uint64_to_integer_less_than_implies_less_than"
+id = "library.theorem.integer::uint32_to_integer_bounds"
+path = "reference/library/index.md#integeruint32_to_integer_bounds"
 
 [[item]]
-id = "library.theorem.uint32_less_equal_to_integer"
-path = "reference/library/index.md#uint32_less_equal_to_integer"
+id = "library.theorem.integer::int32_add_to_integer"
+path = "reference/library/index.md#integerint32_add_to_integer"
 
 [[item]]
-id = "library.theorem.uint32_to_integer_less_equal_implies_less_equal"
-path = "reference/library/index.md#uint32_to_integer_less_equal_implies_less_equal"
+id = "library.theorem.integer::int32_less_equal_to_integer"
+path = "reference/library/index.md#integerint32_less_equal_to_integer"
 
 [[item]]
-id = "library.theorem.uint32_to_integer_equal_implies_equal"
-path = "reference/library/index.md#uint32_to_integer_equal_implies_equal"
+id = "library.theorem.integer::int32_subtract_to_integer"
+path = "reference/library/index.md#integerint32_subtract_to_integer"
 
 [[item]]
-id = "library.theorem.uint32_to_integer_bounds"
-path = "reference/library/index.md#uint32_to_integer_bounds"
+id = "library.theorem.integer::int32_add_defined_by_integer_bounds"
+path = "reference/library/index.md#integerint32_add_defined_by_integer_bounds"
 
 [[item]]
-id = "library.theorem.uint64_to_integer_bounds"
-path = "reference/library/index.md#uint64_to_integer_bounds"
+id = "library.theorem.integer::to_int8_round_trip"
+path = "reference/library/index.md#integerto_int8_round_trip"
 
 [[item]]
-id = "library.theorem.int32_to_integer_bounds"
-path = "reference/library/index.md#int32_to_integer_bounds"
+id = "library.theorem.integer::to_int16_round_trip"
+path = "reference/library/index.md#integerto_int16_round_trip"
 
 [[item]]
-id = "library.theorem.int64_to_integer_bounds"
-path = "reference/library/index.md#int64_to_integer_bounds"
+id = "library.theorem.integer::to_int32_round_trip"
+path = "reference/library/index.md#integerto_int32_round_trip"
 
 [[item]]
-id = "library.theorem.int32_add_to_integer"
-path = "reference/library/index.md#int32_add_to_integer"
+id = "library.theorem.integer::to_uint8_round_trip"
+path = "reference/library/index.md#integerto_uint8_round_trip"
 
 [[item]]
-id = "library.theorem.int32_to_integer_equal_implies_equal"
-path = "reference/library/index.md#int32_to_integer_equal_implies_equal"
+id = "library.theorem.integer::to_uint16_round_trip"
+path = "reference/library/index.md#integerto_uint16_round_trip"
 
 [[item]]
-id = "library.theorem.int32_less_equal_to_integer"
-path = "reference/library/index.md#int32_less_equal_to_integer"
+id = "library.theorem.integer::to_uint32_round_trip"
+path = "reference/library/index.md#integerto_uint32_round_trip"
 
 [[item]]
-id = "library.theorem.int32_subtract_to_integer"
-path = "reference/library/index.md#int32_subtract_to_integer"
+id = "library.theorem.integer::to_int64_round_trip"
+path = "reference/library/index.md#integerto_int64_round_trip"
 
 [[item]]
-id = "library.theorem.int32_add_defined_by_integer_bounds"
-path = "reference/library/index.md#int32_add_defined_by_integer_bounds"
-
-[[item]]
-id = "library.theorem.int32_subtract_defined_by_integer_bounds"
-path = "reference/library/index.md#int32_subtract_defined_by_integer_bounds"
-
-[[item]]
-id = "library.theorem.integer_to_int8_round_trip"
-path = "reference/library/index.md#integer_to_int8_round_trip"
-
-[[item]]
-id = "library.theorem.integer_to_int16_round_trip"
-path = "reference/library/index.md#integer_to_int16_round_trip"
-
-[[item]]
-id = "library.theorem.integer_to_int32_round_trip"
-path = "reference/library/index.md#integer_to_int32_round_trip"
-
-[[item]]
-id = "library.theorem.integer_to_uint8_round_trip"
-path = "reference/library/index.md#integer_to_uint8_round_trip"
-
-[[item]]
-id = "library.theorem.integer_to_uint16_round_trip"
-path = "reference/library/index.md#integer_to_uint16_round_trip"
-
-[[item]]
-id = "library.theorem.integer_to_uint32_round_trip"
-path = "reference/library/index.md#integer_to_uint32_round_trip"
-
-[[item]]
-id = "library.theorem.integer_to_int64_round_trip"
-path = "reference/library/index.md#integer_to_int64_round_trip"
-
-[[item]]
-id = "library.theorem.integer_to_uint64_round_trip"
-path = "reference/library/index.md#integer_to_uint64_round_trip"
+id = "library.theorem.integer::to_uint64_round_trip"
+path = "reference/library/index.md#integerto_uint64_round_trip"
 
 [[item]]
 id = "library.theorem.nat::to_integer_zero"
@@ -3447,160 +4000,116 @@ id = "library.theorem.nat::to_integer_add"
 path = "reference/library/index.md#natto_integer_add"
 
 [[item]]
-id = "library.resource.mutex_guard"
-path = "reference/library/index.md#mutex_guard"
+id = "primitive.resource.mutex_guard"
+path = "reference/language/index.md#mutex_guard"
 
 [[item]]
-id = "library.resource.mutex_live"
-path = "reference/library/index.md#mutex_live"
+id = "primitive.resource.mutex_live"
+path = "reference/language/index.md#mutex_live"
 
 [[item]]
-id = "library.resource.mutex_use"
-path = "reference/library/index.md#mutex_use"
+id = "primitive.resource.mutex_use"
+path = "reference/language/index.md#mutex_use"
 
 [[item]]
-id = "library.resource.publisher"
-path = "reference/library/index.md#publisher"
+id = "primitive.resource.publisher"
+path = "reference/language/index.md#publisher"
 
 [[item]]
-id = "library.resource.subscriber"
-path = "reference/library/index.md#subscriber"
+id = "primitive.resource.subscriber"
+path = "reference/language/index.md#subscriber"
 
 [[item]]
-id = "library.theorem.int32_to_integer_less_equal_implies_less_equal"
-path = "reference/library/index.md#int32_to_integer_less_equal_implies_less_equal"
+id = "library.theorem.integer::int32_to_integer_less_equal_implies_less_equal"
+path = "reference/library/index.md#integerint32_to_integer_less_equal_implies_less_equal"
 
 [[item]]
-id = "library.theorem.int64_less_equal_to_integer"
-path = "reference/library/index.md#int64_less_equal_to_integer"
+id = "library.theorem.integer::int64_to_integer_less_equal_implies_less_equal"
+path = "reference/library/index.md#integerint64_to_integer_less_equal_implies_less_equal"
 
 [[item]]
-id = "library.theorem.int64_to_integer_less_equal_implies_less_equal"
-path = "reference/library/index.md#int64_to_integer_less_equal_implies_less_equal"
+id = "library.theorem.integer::int64_subtract_to_integer"
+path = "reference/library/index.md#integerint64_subtract_to_integer"
 
 [[item]]
-id = "library.theorem.uint64_to_integer_equal_implies_equal"
-path = "reference/library/index.md#uint64_to_integer_equal_implies_equal"
+id = "library.theorem.integer::truncation_identity"
+path = "reference/library/index.md#integertruncation_identity"
 
 [[item]]
-id = "library.theorem.int64_to_integer_equal_implies_equal"
-path = "reference/library/index.md#int64_to_integer_equal_implies_equal"
+id = "library.theorem.integer::positive_divisor_remainder_lower"
+path = "reference/library/index.md#integerpositive_divisor_remainder_lower"
 
 [[item]]
-id = "library.theorem.int64_add_defined_by_integer_bounds"
-path = "reference/library/index.md#int64_add_defined_by_integer_bounds"
+id = "library.theorem.integer::positive_divisor_remainder_upper"
+path = "reference/library/index.md#integerpositive_divisor_remainder_upper"
 
 [[item]]
-id = "library.theorem.int64_subtract_defined_by_integer_bounds"
-path = "reference/library/index.md#int64_subtract_defined_by_integer_bounds"
+id = "library.theorem.integer::nonnegative_dividend_remainder"
+path = "reference/library/index.md#integernonnegative_dividend_remainder"
 
 [[item]]
-id = "library.theorem.int64_to_integer_less_than_implies_less_than"
-path = "reference/library/index.md#int64_to_integer_less_than_implies_less_than"
+id = "library.theorem.integer::nonpositive_dividend_remainder"
+path = "reference/library/index.md#integernonpositive_dividend_remainder"
 
 [[item]]
-id = "library.theorem.int64_add_to_integer"
-path = "reference/library/index.md#int64_add_to_integer"
+id = "library.theorem.integer::uint32_remainder_less_than_divisor"
+path = "reference/library/index.md#integeruint32_remainder_less_than_divisor"
 
 [[item]]
-id = "library.theorem.int64_subtract_to_integer"
-path = "reference/library/index.md#int64_subtract_to_integer"
+id = "library.theorem.integer::uint32_less_than_divisor_implies_remainder_is_value"
+path = "reference/library/index.md#integeruint32_less_than_divisor_implies_remainder_is_value"
 
 [[item]]
-id = "library.theorem.integer_truncation_identity"
-path = "reference/library/index.md#integer_truncation_identity"
+id = "library.theorem.integer::multiply_add"
+path = "reference/library/index.md#integermultiply_add"
 
 [[item]]
-id = "library.theorem.integer_positive_divisor_remainder_lower"
-path = "reference/library/index.md#integer_positive_divisor_remainder_lower"
+id = "library.theorem.integer::floor_from_remainder"
+path = "reference/library/index.md#integerfloor_from_remainder"
 
 [[item]]
-id = "library.theorem.integer_positive_divisor_remainder_upper"
-path = "reference/library/index.md#integer_positive_divisor_remainder_upper"
+id = "library.theorem.integer::ceiling_from_remainder"
+path = "reference/library/index.md#integerceiling_from_remainder"
 
 [[item]]
-id = "library.theorem.integer_nonnegative_dividend_remainder"
-path = "reference/library/index.md#integer_nonnegative_dividend_remainder"
+id = "library.theorem.integer::positive_divisor_quotient_lower"
+path = "reference/library/index.md#integerpositive_divisor_quotient_lower"
 
 [[item]]
-id = "library.theorem.integer_nonpositive_dividend_remainder"
-path = "reference/library/index.md#integer_nonpositive_dividend_remainder"
+id = "library.theorem.integer::positive_divisor_quotient_upper"
+path = "reference/library/index.md#integerpositive_divisor_quotient_upper"
 
 [[item]]
-id = "library.theorem.int32_less_than_to_integer"
-path = "reference/library/index.md#int32_less_than_to_integer"
+id = "library.theorem.integer::positive_divisor_quotient_strict_lower"
+path = "reference/library/index.md#integerpositive_divisor_quotient_strict_lower"
 
 [[item]]
-id = "library.theorem.uint32_less_than_to_integer"
-path = "reference/library/index.md#uint32_less_than_to_integer"
+id = "library.theorem.integer::positive_divisor_quotient_strict_upper"
+path = "reference/library/index.md#integerpositive_divisor_quotient_strict_upper"
 
 [[item]]
-id = "library.theorem.uint32_remainder_less_than_divisor"
-path = "reference/library/index.md#uint32_remainder_less_than_divisor"
+id = "library.theorem.integer::lower_correction_bound"
+path = "reference/library/index.md#integerlower_correction_bound"
 
 [[item]]
-id = "library.theorem.uint32_less_than_divisor_implies_remainder_is_value"
-path = "reference/library/index.md#uint32_less_than_divisor_implies_remainder_is_value"
+id = "library.theorem.integer::upper_correction_bound"
+path = "reference/library/index.md#integerupper_correction_bound"
 
 [[item]]
-id = "library.theorem.integer_multiply_add"
-path = "reference/library/index.md#integer_multiply_add"
+id = "library.theorem.integer::multiply_order_nonnegative"
+path = "reference/library/index.md#integermultiply_order_nonnegative"
 
 [[item]]
-id = "library.theorem.integer_floor_from_remainder"
-path = "reference/library/index.md#integer_floor_from_remainder"
+id = "library.theorem.integer::multiply_order_nonpositive"
+path = "reference/library/index.md#integermultiply_order_nonpositive"
 
 [[item]]
-id = "library.theorem.integer_ceiling_from_remainder"
-path = "reference/library/index.md#integer_ceiling_from_remainder"
+id = "library.theorem.integer::scaled_product_bounds"
+path = "reference/library/index.md#integerscaled_product_bounds"
 
 [[item]]
-id = "library.theorem.integer_positive_divisor_quotient_lower"
-path = "reference/library/index.md#integer_positive_divisor_quotient_lower"
-
-[[item]]
-id = "library.theorem.integer_positive_divisor_quotient_upper"
-path = "reference/library/index.md#integer_positive_divisor_quotient_upper"
-
-[[item]]
-id = "library.theorem.integer_positive_divisor_quotient_strict_lower"
-path = "reference/library/index.md#integer_positive_divisor_quotient_strict_lower"
-
-[[item]]
-id = "library.theorem.integer_positive_divisor_quotient_strict_upper"
-path = "reference/library/index.md#integer_positive_divisor_quotient_strict_upper"
-
-[[item]]
-id = "library.theorem.integer_lower_correction_bound"
-path = "reference/library/index.md#integer_lower_correction_bound"
-
-[[item]]
-id = "library.theorem.integer_upper_correction_bound"
-path = "reference/library/index.md#integer_upper_correction_bound"
-
-[[item]]
-id = "library.theorem.integer_multiply_order_nonnegative"
-path = "reference/library/index.md#integer_multiply_order_nonnegative"
-
-[[item]]
-id = "library.theorem.integer_multiply_order_nonpositive"
-path = "reference/library/index.md#integer_multiply_order_nonpositive"
-
-[[item]]
-id = "library.theorem.integer_scaled_product_bounds"
-path = "reference/library/index.md#integer_scaled_product_bounds"
-
-[[item]]
-id = "library.theorem.int64_less_than_to_integer"
-path = "reference/library/index.md#int64_less_than_to_integer"
-
-[[item]]
-id = "library.theorem.int64_greater_equal_to_integer"
-path = "reference/library/index.md#int64_greater_equal_to_integer"
-
-[[item]]
-id = "library.theorem.int32_remainder_to_integer"
-path = "reference/library/index.md#int32_remainder_to_integer"
+id = "library.theorem.integer::int32_remainder_to_integer"
+path = "reference/library/index.md#integerint32_remainder_to_integer"
 
 [[item]]
 id = "glossary.authorized-resource"
@@ -3623,169 +4132,1950 @@ id = "glossary.protected-resource"
 path = "reference/glossary.md#protected-resource"
 
 [[item]]
-id = "library.theorem.uint32_nonzero_to_integer"
-path = "reference/library/index.md#uint32_nonzero_to_integer"
+id = "library.theorem.integer::uint32_divide_to_integer"
+path = "reference/library/index.md#integeruint32_divide_to_integer"
 
 [[item]]
-id = "library.theorem.uint32_divide_to_integer"
-path = "reference/library/index.md#uint32_divide_to_integer"
+id = "library.theorem.integer::uint32_remainder_to_integer"
+path = "reference/library/index.md#integeruint32_remainder_to_integer"
 
 [[item]]
-id = "library.theorem.uint32_remainder_to_integer"
-path = "reference/library/index.md#uint32_remainder_to_integer"
+id = "library.theorem.integer::uint32_pack_uint16_to_integer"
+path = "reference/library/index.md#integeruint32_pack_uint16_to_integer"
 
 [[item]]
-id = "library.theorem.uint32_pack_uint16_to_integer"
-path = "reference/library/index.md#uint32_pack_uint16_to_integer"
+id = "library.theorem.integer::uint32_pack_uint16_high_first_to_integer"
+path = "reference/library/index.md#integeruint32_pack_uint16_high_first_to_integer"
 
 [[item]]
-id = "library.theorem.uint32_pack_uint16_high_first_to_integer"
-path = "reference/library/index.md#uint32_pack_uint16_high_first_to_integer"
+id = "library.theorem.integer::uint32_unpack_uint16_low"
+path = "reference/library/index.md#integeruint32_unpack_uint16_low"
 
 [[item]]
-id = "library.theorem.uint32_unpack_uint16_low"
-path = "reference/library/index.md#uint32_unpack_uint16_low"
+id = "library.theorem.integer::uint32_unpack_uint16_high"
+path = "reference/library/index.md#integeruint32_unpack_uint16_high"
 
 [[item]]
-id = "library.theorem.uint32_unpack_uint16_high"
-path = "reference/library/index.md#uint32_unpack_uint16_high"
+id = "library.theorem.integer::uint64_pack_uint16_to_integer"
+path = "reference/library/index.md#integeruint64_pack_uint16_to_integer"
 
 [[item]]
-id = "library.theorem.uint64_pack_uint16_to_integer"
-path = "reference/library/index.md#uint64_pack_uint16_to_integer"
+id = "library.theorem.integer::uint64_unpack_uint16_low"
+path = "reference/library/index.md#integeruint64_unpack_uint16_low"
 
 [[item]]
-id = "library.theorem.uint64_unpack_uint16_low"
-path = "reference/library/index.md#uint64_unpack_uint16_low"
+id = "library.theorem.integer::uint64_unpack_uint16_high"
+path = "reference/library/index.md#integeruint64_unpack_uint16_high"
 
 [[item]]
-id = "library.theorem.uint64_unpack_uint16_high"
-path = "reference/library/index.md#uint64_unpack_uint16_high"
+id = "library.theorem.integer::uint64_less_than_implies_not_greater_equal"
+path = "reference/library/index.md#integeruint64_less_than_implies_not_greater_equal"
 
 [[item]]
-id = "library.theorem.uint64_less_than_implies_not_greater_equal"
-path = "reference/library/index.md#uint64_less_than_implies_not_greater_equal"
+id = "library.function.stdio::pow10"
+path = "reference/library/index.md#stdiopow10"
 
 [[item]]
-id = "library.function.format::pow10"
-path = "reference/library/index.md#formatpow10"
+id = "library.function.stdio::decimal_length"
+path = "reference/library/index.md#stdiodecimal_length"
 
 [[item]]
-id = "library.function.format::decimal_length"
-path = "reference/library/index.md#formatdecimal_length"
+id = "library.function.stdio::decimal_digit"
+path = "reference/library/index.md#stdiodecimal_digit"
 
 [[item]]
-id = "library.function.format::decimal_digit"
-path = "reference/library/index.md#formatdecimal_digit"
+id = "library.function.stdio::padded_length"
+path = "reference/library/index.md#stdiopadded_length"
 
 [[item]]
-id = "library.function.format::padded_length"
-path = "reference/library/index.md#formatpadded_length"
+id = "library.function.stdio::padded_digit"
+path = "reference/library/index.md#stdiopadded_digit"
 
 [[item]]
-id = "library.function.format::padded_digit"
-path = "reference/library/index.md#formatpadded_digit"
+id = "library.function.stdio::magnitude"
+path = "reference/library/index.md#stdiomagnitude"
 
 [[item]]
-id = "library.function.format::magnitude"
-path = "reference/library/index.md#formatmagnitude"
+id = "library.function.stdio::signed_length"
+path = "reference/library/index.md#stdiosigned_length"
 
 [[item]]
-id = "library.function.format::signed_length"
-path = "reference/library/index.md#formatsigned_length"
+id = "library.function.stdio::signed_digit"
+path = "reference/library/index.md#stdiosigned_digit"
 
 [[item]]
-id = "library.function.format::signed_digit"
-path = "reference/library/index.md#formatsigned_digit"
+id = "library.theorem.stdio::pow10_0"
+path = "reference/library/index.md#stdiopow10_0"
 
 [[item]]
-id = "library.theorem.format::pow10_0"
-path = "reference/library/index.md#formatpow10_0"
+id = "library.theorem.stdio::pow10_1"
+path = "reference/library/index.md#stdiopow10_1"
 
 [[item]]
-id = "library.theorem.format::pow10_1"
-path = "reference/library/index.md#formatpow10_1"
+id = "library.theorem.stdio::pow10_2"
+path = "reference/library/index.md#stdiopow10_2"
 
 [[item]]
-id = "library.theorem.format::pow10_2"
-path = "reference/library/index.md#formatpow10_2"
+id = "library.theorem.stdio::pow10_3"
+path = "reference/library/index.md#stdiopow10_3"
 
 [[item]]
-id = "library.theorem.format::pow10_3"
-path = "reference/library/index.md#formatpow10_3"
+id = "library.theorem.stdio::pow10_4"
+path = "reference/library/index.md#stdiopow10_4"
 
 [[item]]
-id = "library.theorem.format::pow10_4"
-path = "reference/library/index.md#formatpow10_4"
+id = "library.theorem.stdio::pow10_5"
+path = "reference/library/index.md#stdiopow10_5"
 
 [[item]]
-id = "library.theorem.format::pow10_5"
-path = "reference/library/index.md#formatpow10_5"
+id = "library.theorem.stdio::pow10_6"
+path = "reference/library/index.md#stdiopow10_6"
 
 [[item]]
-id = "library.theorem.format::pow10_6"
-path = "reference/library/index.md#formatpow10_6"
+id = "library.theorem.stdio::pow10_7"
+path = "reference/library/index.md#stdiopow10_7"
 
 [[item]]
-id = "library.theorem.format::pow10_7"
-path = "reference/library/index.md#formatpow10_7"
+id = "library.theorem.stdio::pow10_8"
+path = "reference/library/index.md#stdiopow10_8"
 
 [[item]]
-id = "library.theorem.format::pow10_8"
-path = "reference/library/index.md#formatpow10_8"
+id = "library.theorem.stdio::pow10_9"
+path = "reference/library/index.md#stdiopow10_9"
 
 [[item]]
-id = "library.theorem.format::pow10_9"
-path = "reference/library/index.md#formatpow10_9"
+id = "library.theorem.stdio::pow10_nonzero"
+path = "reference/library/index.md#stdiopow10_nonzero"
 
 [[item]]
-id = "library.theorem.format::decimal_length_1"
-path = "reference/library/index.md#formatdecimal_length_1"
+id = "library.theorem.stdio::decimal_length_1"
+path = "reference/library/index.md#stdiodecimal_length_1"
 
 [[item]]
-id = "library.theorem.format::decimal_length_2"
-path = "reference/library/index.md#formatdecimal_length_2"
+id = "library.theorem.stdio::decimal_length_2"
+path = "reference/library/index.md#stdiodecimal_length_2"
 
 [[item]]
-id = "library.theorem.format::decimal_length_3"
-path = "reference/library/index.md#formatdecimal_length_3"
+id = "library.theorem.stdio::decimal_length_3"
+path = "reference/library/index.md#stdiodecimal_length_3"
 
 [[item]]
-id = "library.theorem.format::decimal_length_4"
-path = "reference/library/index.md#formatdecimal_length_4"
+id = "library.theorem.stdio::decimal_length_4"
+path = "reference/library/index.md#stdiodecimal_length_4"
 
 [[item]]
-id = "library.theorem.format::decimal_length_5"
-path = "reference/library/index.md#formatdecimal_length_5"
+id = "library.theorem.stdio::decimal_length_5"
+path = "reference/library/index.md#stdiodecimal_length_5"
 
 [[item]]
-id = "library.theorem.format::decimal_length_6"
-path = "reference/library/index.md#formatdecimal_length_6"
+id = "library.theorem.stdio::decimal_length_6"
+path = "reference/library/index.md#stdiodecimal_length_6"
 
 [[item]]
-id = "library.theorem.format::decimal_length_7"
-path = "reference/library/index.md#formatdecimal_length_7"
+id = "library.theorem.stdio::decimal_length_7"
+path = "reference/library/index.md#stdiodecimal_length_7"
 
 [[item]]
-id = "library.theorem.format::decimal_length_8"
-path = "reference/library/index.md#formatdecimal_length_8"
+id = "library.theorem.stdio::decimal_length_8"
+path = "reference/library/index.md#stdiodecimal_length_8"
 
 [[item]]
-id = "library.theorem.format::decimal_length_9"
-path = "reference/library/index.md#formatdecimal_length_9"
+id = "library.theorem.stdio::decimal_length_9"
+path = "reference/library/index.md#stdiodecimal_length_9"
 
 [[item]]
-id = "library.theorem.format::decimal_length_10"
-path = "reference/library/index.md#formatdecimal_length_10"
+id = "library.theorem.stdio::decimal_length_10"
+path = "reference/library/index.md#stdiodecimal_length_10"
 
 [[item]]
-id = "library.theorem.format::decimal_digit_of_length"
-path = "reference/library/index.md#formatdecimal_digit_of_length"
+id = "library.theorem.stdio::decimal_digit_power_nonzero"
+path = "reference/library/index.md#stdiodecimal_digit_power_nonzero"
 
 [[item]]
-id = "c0.expression.builtin-offsetof"
+id = "library.theorem.stdio::decimal_digit_of_length"
+path = "reference/library/index.md#stdiodecimal_digit_of_length"
+
+[[item]]
+id = "library.theorem.stdio::decimal_remainder_byte_lower_bound"
+path = "reference/library/index.md#stdiodecimal_remainder_byte_lower_bound"
+
+[[item]]
+id = "library.theorem.stdio::decimal_digit_lower_bound"
+path = "reference/library/index.md#stdiodecimal_digit_lower_bound"
+
+[[item]]
+id = "library.theorem.stdio::padded_digit_lower_bound"
+path = "reference/library/index.md#stdiopadded_digit_lower_bound"
+
+[[item]]
+id = "c.expression.builtin-offsetof"
 path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
-id = "c0.declaration.static-assert"
+id = "c.declaration.static-assert"
 path = "reference/language/c.md#supported-expressions-and-statements"
+
+[[item]]
+id = "language.region-allocation"
+path = "reference/program-points.md#values-a-region-names"
+
+[[item]]
+id = "language.region-parameter"
+path = "reference/program-points.md#values-a-region-names"
+
+[[item]]
+id = "library.theorem.separation::separate_restrict"
+path = "reference/library/index.md#separationseparate_restrict"
+
+[[item]]
+id = "language.region-footprint"
+path = "reference/program-points.md#values-a-region-names"
+
+[[item]]
+id = "library.theorem.separation::contains_subrange"
+path = "reference/library/index.md#separationcontains_subrange"
+
+[[item]]
+id = "library.theorem.separation::contains_element"
+path = "reference/library/index.md#separationcontains_element"
+
+[[item]]
+id = "resource.hidden-child-field-selector"
+path = "reference/language/index.md#composite-resources"
+
+[[item]]
+id = "library.theorem.separation::separate_elements"
+path = "reference/library/index.md#separationseparate_elements"
+
+[[item]]
+id = "library.theorem.separation::distinct_elements"
+path = "reference/library/index.md#separationdistinct_elements"
+
+[[item]]
+id = "library.function.i8::min"
+path = "reference/library/index.md#i8min"
+
+[[item]]
+id = "library.function.i8::max"
+path = "reference/library/index.md#i8max"
+
+[[item]]
+id = "library.function.i8::wrapping_add"
+path = "reference/library/index.md#i8wrapping_add"
+
+[[item]]
+id = "library.function.i8::wrapping_sub"
+path = "reference/library/index.md#i8wrapping_sub"
+
+[[item]]
+id = "library.function.i8::wrapping_mul"
+path = "reference/library/index.md#i8wrapping_mul"
+
+[[item]]
+id = "library.function.i8::saturating_add"
+path = "reference/library/index.md#i8saturating_add"
+
+[[item]]
+id = "library.function.i8::saturating_sub"
+path = "reference/library/index.md#i8saturating_sub"
+
+[[item]]
+id = "library.function.i8::checked_add"
+path = "reference/library/index.md#i8checked_add"
+
+[[item]]
+id = "library.function.i8::checked_sub"
+path = "reference/library/index.md#i8checked_sub"
+
+[[item]]
+id = "library.function.i8::abs_diff"
+path = "reference/library/index.md#i8abs_diff"
+
+[[item]]
+id = "library.function.i8::unsigned_abs"
+path = "reference/library/index.md#i8unsigned_abs"
+
+[[item]]
+id = "library.function.i16::min"
+path = "reference/library/index.md#i16min"
+
+[[item]]
+id = "library.function.i16::max"
+path = "reference/library/index.md#i16max"
+
+[[item]]
+id = "library.function.i16::wrapping_add"
+path = "reference/library/index.md#i16wrapping_add"
+
+[[item]]
+id = "library.function.i16::wrapping_sub"
+path = "reference/library/index.md#i16wrapping_sub"
+
+[[item]]
+id = "library.function.i16::wrapping_mul"
+path = "reference/library/index.md#i16wrapping_mul"
+
+[[item]]
+id = "library.function.i16::saturating_add"
+path = "reference/library/index.md#i16saturating_add"
+
+[[item]]
+id = "library.function.i16::saturating_sub"
+path = "reference/library/index.md#i16saturating_sub"
+
+[[item]]
+id = "library.function.i16::checked_add"
+path = "reference/library/index.md#i16checked_add"
+
+[[item]]
+id = "library.function.i16::checked_sub"
+path = "reference/library/index.md#i16checked_sub"
+
+[[item]]
+id = "library.function.i16::abs_diff"
+path = "reference/library/index.md#i16abs_diff"
+
+[[item]]
+id = "library.function.i16::unsigned_abs"
+path = "reference/library/index.md#i16unsigned_abs"
+
+[[item]]
+id = "library.function.i32::min"
+path = "reference/library/index.md#i32min"
+
+[[item]]
+id = "library.function.i32::max"
+path = "reference/library/index.md#i32max"
+
+[[item]]
+id = "library.function.i32::wrapping_add"
+path = "reference/library/index.md#i32wrapping_add"
+
+[[item]]
+id = "library.function.i32::wrapping_sub"
+path = "reference/library/index.md#i32wrapping_sub"
+
+[[item]]
+id = "library.function.i32::wrapping_mul"
+path = "reference/library/index.md#i32wrapping_mul"
+
+[[item]]
+id = "library.function.i32::saturating_add"
+path = "reference/library/index.md#i32saturating_add"
+
+[[item]]
+id = "library.function.i32::saturating_sub"
+path = "reference/library/index.md#i32saturating_sub"
+
+[[item]]
+id = "library.function.i32::checked_add"
+path = "reference/library/index.md#i32checked_add"
+
+[[item]]
+id = "library.function.i32::checked_sub"
+path = "reference/library/index.md#i32checked_sub"
+
+[[item]]
+id = "library.function.i32::abs_diff"
+path = "reference/library/index.md#i32abs_diff"
+
+[[item]]
+id = "library.function.i32::unsigned_abs"
+path = "reference/library/index.md#i32unsigned_abs"
+
+[[item]]
+id = "library.function.i64::min"
+path = "reference/library/index.md#i64min"
+
+[[item]]
+id = "library.function.i64::max"
+path = "reference/library/index.md#i64max"
+
+[[item]]
+id = "library.function.i64::wrapping_add"
+path = "reference/library/index.md#i64wrapping_add"
+
+[[item]]
+id = "library.function.i64::wrapping_sub"
+path = "reference/library/index.md#i64wrapping_sub"
+
+[[item]]
+id = "library.function.i64::wrapping_mul"
+path = "reference/library/index.md#i64wrapping_mul"
+
+[[item]]
+id = "library.function.i64::saturating_add"
+path = "reference/library/index.md#i64saturating_add"
+
+[[item]]
+id = "library.function.i64::saturating_sub"
+path = "reference/library/index.md#i64saturating_sub"
+
+[[item]]
+id = "library.function.i64::checked_add"
+path = "reference/library/index.md#i64checked_add"
+
+[[item]]
+id = "library.function.i64::checked_sub"
+path = "reference/library/index.md#i64checked_sub"
+
+[[item]]
+id = "library.function.i64::abs_diff"
+path = "reference/library/index.md#i64abs_diff"
+
+[[item]]
+id = "library.function.i64::unsigned_abs"
+path = "reference/library/index.md#i64unsigned_abs"
+
+[[item]]
+id = "library.function.isize::min"
+path = "reference/library/index.md#isizemin"
+
+[[item]]
+id = "library.function.isize::max"
+path = "reference/library/index.md#isizemax"
+
+[[item]]
+id = "library.function.isize::wrapping_add"
+path = "reference/library/index.md#isizewrapping_add"
+
+[[item]]
+id = "library.function.isize::wrapping_sub"
+path = "reference/library/index.md#isizewrapping_sub"
+
+[[item]]
+id = "library.function.isize::wrapping_mul"
+path = "reference/library/index.md#isizewrapping_mul"
+
+[[item]]
+id = "library.function.isize::saturating_add"
+path = "reference/library/index.md#isizesaturating_add"
+
+[[item]]
+id = "library.function.isize::saturating_sub"
+path = "reference/library/index.md#isizesaturating_sub"
+
+[[item]]
+id = "library.function.isize::checked_add"
+path = "reference/library/index.md#isizechecked_add"
+
+[[item]]
+id = "library.function.isize::checked_sub"
+path = "reference/library/index.md#isizechecked_sub"
+
+[[item]]
+id = "library.function.isize::abs_diff"
+path = "reference/library/index.md#isizeabs_diff"
+
+[[item]]
+id = "library.function.isize::unsigned_abs"
+path = "reference/library/index.md#isizeunsigned_abs"
+
+[[item]]
+id = "library.function.u8::min"
+path = "reference/library/index.md#u8min"
+
+[[item]]
+id = "library.function.u8::max"
+path = "reference/library/index.md#u8max"
+
+[[item]]
+id = "library.function.u8::wrapping_add"
+path = "reference/library/index.md#u8wrapping_add"
+
+[[item]]
+id = "library.function.u8::wrapping_sub"
+path = "reference/library/index.md#u8wrapping_sub"
+
+[[item]]
+id = "library.function.u8::wrapping_mul"
+path = "reference/library/index.md#u8wrapping_mul"
+
+[[item]]
+id = "library.function.u8::saturating_add"
+path = "reference/library/index.md#u8saturating_add"
+
+[[item]]
+id = "library.function.u8::saturating_sub"
+path = "reference/library/index.md#u8saturating_sub"
+
+[[item]]
+id = "library.function.u8::checked_add"
+path = "reference/library/index.md#u8checked_add"
+
+[[item]]
+id = "library.function.u8::checked_sub"
+path = "reference/library/index.md#u8checked_sub"
+
+[[item]]
+id = "library.function.u8::abs_diff"
+path = "reference/library/index.md#u8abs_diff"
+
+[[item]]
+id = "library.function.u16::min"
+path = "reference/library/index.md#u16min"
+
+[[item]]
+id = "library.function.u16::max"
+path = "reference/library/index.md#u16max"
+
+[[item]]
+id = "library.function.u16::wrapping_add"
+path = "reference/library/index.md#u16wrapping_add"
+
+[[item]]
+id = "library.function.u16::wrapping_sub"
+path = "reference/library/index.md#u16wrapping_sub"
+
+[[item]]
+id = "library.function.u16::wrapping_mul"
+path = "reference/library/index.md#u16wrapping_mul"
+
+[[item]]
+id = "library.function.u16::saturating_add"
+path = "reference/library/index.md#u16saturating_add"
+
+[[item]]
+id = "library.function.u16::saturating_sub"
+path = "reference/library/index.md#u16saturating_sub"
+
+[[item]]
+id = "library.function.u16::checked_add"
+path = "reference/library/index.md#u16checked_add"
+
+[[item]]
+id = "library.function.u16::checked_sub"
+path = "reference/library/index.md#u16checked_sub"
+
+[[item]]
+id = "library.function.u16::abs_diff"
+path = "reference/library/index.md#u16abs_diff"
+
+[[item]]
+id = "library.function.u32::min"
+path = "reference/library/index.md#u32min"
+
+[[item]]
+id = "library.function.u32::max"
+path = "reference/library/index.md#u32max"
+
+[[item]]
+id = "library.function.u32::wrapping_add"
+path = "reference/library/index.md#u32wrapping_add"
+
+[[item]]
+id = "library.function.u32::wrapping_sub"
+path = "reference/library/index.md#u32wrapping_sub"
+
+[[item]]
+id = "library.function.u32::wrapping_mul"
+path = "reference/library/index.md#u32wrapping_mul"
+
+[[item]]
+id = "library.function.u32::saturating_add"
+path = "reference/library/index.md#u32saturating_add"
+
+[[item]]
+id = "library.function.u32::saturating_sub"
+path = "reference/library/index.md#u32saturating_sub"
+
+[[item]]
+id = "library.function.u32::checked_add"
+path = "reference/library/index.md#u32checked_add"
+
+[[item]]
+id = "library.function.u32::checked_sub"
+path = "reference/library/index.md#u32checked_sub"
+
+[[item]]
+id = "library.function.u32::abs_diff"
+path = "reference/library/index.md#u32abs_diff"
+
+[[item]]
+id = "library.theorem.u32::multiply_to_integer"
+path = "reference/library/index.md#u32multiply_to_integer"
+
+[[item]]
+id = "library.function.u64::min"
+path = "reference/library/index.md#u64min"
+
+[[item]]
+id = "library.function.u64::max"
+path = "reference/library/index.md#u64max"
+
+[[item]]
+id = "library.function.u64::wrapping_add"
+path = "reference/library/index.md#u64wrapping_add"
+
+[[item]]
+id = "library.function.u64::wrapping_sub"
+path = "reference/library/index.md#u64wrapping_sub"
+
+[[item]]
+id = "library.function.u64::wrapping_mul"
+path = "reference/library/index.md#u64wrapping_mul"
+
+[[item]]
+id = "library.function.u64::saturating_add"
+path = "reference/library/index.md#u64saturating_add"
+
+[[item]]
+id = "library.function.u64::saturating_sub"
+path = "reference/library/index.md#u64saturating_sub"
+
+[[item]]
+id = "library.function.u64::checked_add"
+path = "reference/library/index.md#u64checked_add"
+
+[[item]]
+id = "library.function.u64::checked_sub"
+path = "reference/library/index.md#u64checked_sub"
+
+[[item]]
+id = "library.function.u64::abs_diff"
+path = "reference/library/index.md#u64abs_diff"
+
+[[item]]
+id = "library.function.usize::min"
+path = "reference/library/index.md#usizemin"
+
+[[item]]
+id = "library.function.usize::max"
+path = "reference/library/index.md#usizemax"
+
+[[item]]
+id = "library.function.usize::wrapping_add"
+path = "reference/library/index.md#usizewrapping_add"
+
+[[item]]
+id = "library.function.usize::wrapping_sub"
+path = "reference/library/index.md#usizewrapping_sub"
+
+[[item]]
+id = "library.function.usize::wrapping_mul"
+path = "reference/library/index.md#usizewrapping_mul"
+
+[[item]]
+id = "library.function.usize::saturating_add"
+path = "reference/library/index.md#usizesaturating_add"
+
+[[item]]
+id = "library.function.usize::saturating_sub"
+path = "reference/library/index.md#usizesaturating_sub"
+
+[[item]]
+id = "library.function.usize::checked_add"
+path = "reference/library/index.md#usizechecked_add"
+
+[[item]]
+id = "library.function.usize::checked_sub"
+path = "reference/library/index.md#usizechecked_sub"
+
+[[item]]
+id = "library.function.usize::abs_diff"
+path = "reference/library/index.md#usizeabs_diff"
+
+[[item]]
+id = "library.theorem.usize::product_bound_from_division"
+path = "reference/library/index.md#usizeproduct_bound_from_division"
+
+[[item]]
+id = "library.theorem.usize::multiply_to_integer"
+path = "reference/library/index.md#usizemultiply_to_integer"
+
+[[item]]
+id = "library.function.slice::len"
+path = "reference/library/index.md#slicelen"
+
+[[item]]
+id = "library.function.slice::as_ptr"
+path = "reference/library/index.md#sliceas_ptr"
+
+[[item]]
+id = "library.function.slice::from_raw_parts"
+path = "reference/library/index.md#slicefrom_raw_parts"
+
+[[item]]
+id = "library.function.slice::subslice"
+path = "reference/library/index.md#slicesubslice"
+
+[[item]]
+id = "library.function.str::len"
+path = "reference/library/index.md#strlen"
+
+[[item]]
+id = "library.function.str::as_ptr"
+path = "reference/library/index.md#stras_ptr"
+
+[[item]]
+id = "library.function.str::as_bytes"
+path = "reference/library/index.md#stras_bytes"
+
+[[item]]
+id = "library.function.str::from_utf8_unchecked"
+path = "reference/library/index.md#strfrom_utf8_unchecked"
+
+[[item]]
+id = "library.type.Vec"
+path = "reference/library/index.md#vec"
+
+[[item]]
+id = "library.function.vec::len"
+path = "reference/library/index.md#veclen"
+
+[[item]]
+id = "library.function.vec::get"
+path = "reference/library/index.md#vecget"
+
+[[item]]
+id = "library.function.vec::push"
+path = "reference/library/index.md#vecpush"
+
+[[item]]
+id = "library.function.vec::set"
+path = "reference/library/index.md#vecset"
+
+[[item]]
+id = "library.theorem.vec::len_push"
+path = "reference/library/index.md#veclen_push"
+
+[[item]]
+id = "library.theorem.vec::get_push_last"
+path = "reference/library/index.md#vecget_push_last"
+
+[[item]]
+id = "library.theorem.vec::get_push_kept"
+path = "reference/library/index.md#vecget_push_kept"
+
+[[item]]
+id = "library.theorem.vec::len_set"
+path = "reference/library/index.md#veclen_set"
+
+[[item]]
+id = "library.theorem.vec::get_set_same"
+path = "reference/library/index.md#vecget_set_same"
+
+[[item]]
+id = "library.theorem.vec::get_set_other"
+path = "reference/library/index.md#vecget_set_other"
+
+[[item]]
+id = "library.theorem.vec::extensionality"
+path = "reference/library/index.md#vecextensionality"
+
+[[item]]
+id = "library.function.option::unwrap_or"
+path = "reference/library/index.md#optionunwrap_or"
+
+[[item]]
+id = "library.function.result::unwrap_or"
+path = "reference/library/index.md#resultunwrap_or"
+
+[[item]]
+id = "library.theorem.integer::uint32_from_le_bytes"
+path = "reference/library/index.md#integeruint32_from_le_bytes"
+
+[[item]]
+id = "language.word.little_endian"
+path = "reference/language/index.md#target-byte-order"
+
+[[item]]
+id = "library.theorem.separation::contains_refl"
+path = "reference/library/index.md#separationcontains_refl"
+
+[[item]]
+id = "library.theorem.separation::contains_trans"
+path = "reference/library/index.md#separationcontains_trans"
+
+[[item]]
+id = "library.theorem.separation::contains_left"
+path = "reference/library/index.md#separationcontains_left"
+
+[[item]]
+id = "library.theorem.separation::contains_joined_ranges"
+path = "reference/library/index.md#separationcontains_joined_ranges"
+
+[[item]]
+id = "library.theorem.separation::contains_right"
+path = "reference/library/index.md#separationcontains_right"
+
+[[item]]
+id = "library.theorem.separation::separate_symm"
+path = "reference/library/index.md#separationseparate_symm"
+
+[[item]]
+id = "library.theorem.separation::separate_star"
+path = "reference/library/index.md#separationseparate_star"
+
+[[item]]
+id = "library.theorem.separation::separate_emp"
+path = "reference/library/index.md#separationseparate_emp"
+
+[[item]]
+id = "tactic.preserve"
+path = "reference/tactics/index.md#preservation"
+
+[[item]]
+id = "tactic-form.preserve"
+path = "reference/tactics/index.md#preservation"
+
+[[item]]
+id = "library.theorem.separation::viewable_restrict"
+path = "reference/library/index.md#separationviewable_restrict"
+
+[[item]]
+id = "library.theorem.separation::viewable_star"
+path = "reference/library/index.md#separationviewable_star"
+
+[[item]]
+id = "library.theorem.separation::viewable_offset_nonnull"
+path = "reference/library/index.md#separationviewable_offset_nonnull"
+
+[[item]]
+id = "language.read-event-result"
+path = "reference/program-points.md#values-a-region-names"
+
+[[item]]
+id = "language.word.read_event"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
+id = "library.theorem.separation::contains_rebase"
+path = "reference/library/index.md#separationcontains_rebase"
+
+[[item]]
+id = "library.theorem.separation::separate_adjacent_ranges"
+path = "reference/library/index.md#separationseparate_adjacent_ranges"
+
+[[item]]
+id = "library.theorem.integer::add_le"
+path = "reference/library/index.md#integeradd_le"
+
+[[item]]
+id = "library.theorem.integer::round_down_le"
+path = "reference/library/index.md#integerround_down_le"
+
+[[item]]
+id = "language.string-literal-reference"
+path = "reference/language/c.md#string-literals"
+
+[[item]]
+id = "library.theorem.integer::le_antisymmetric"
+path = "reference/library/index.md#integerle_antisymmetric"
+
+[[item]]
+id = "library.theorem.integer::le_substitute"
+path = "reference/library/index.md#integerle_substitute"
+
+[[item]]
+id = "library.theorem.integer::equal_substitute"
+path = "reference/library/index.md#integerequal_substitute"
+
+[[item]]
+id = "library.theorem.integer::equal_difference"
+path = "reference/library/index.md#integerequal_difference"
+
+[[item]]
+id = "library.theorem.integer::equal_add"
+path = "reference/library/index.md#integerequal_add"
+
+[[item]]
+id = "library.theorem.integer::equal_multiply"
+path = "reference/library/index.md#integerequal_multiply"
+
+[[item]]
+id = "library.theorem.integer::equal_le"
+path = "reference/library/index.md#integerequal_le"
+
+[[item]]
+id = "library.theorem.integer::equal_ge"
+path = "reference/library/index.md#integerequal_ge"
+
+[[item]]
+id = "language.word.float32_from_bits"
+path = "reference/language/grammar.md#exact-float-bit-literals"
+
+[[item]]
+id = "language.word.float64_from_bits"
+path = "reference/language/grammar.md#exact-float-bit-literals"
+
+[[item]]
+id = "library.theorem.integer::lt_step_le"
+path = "reference/library/index.md#integerlt_step_le"
+
+[[item]]
+id = "library.theorem.integer::step_le_lt"
+path = "reference/library/index.md#integerstep_le_lt"
+
+[[item]]
+id = "library.theorem.integer::le_ne_lt"
+path = "reference/library/index.md#integerle_ne_lt"
+
+[[item]]
+id = "language.lambda"
+path = "reference/language/grammar.md#specification-lambdas"
+
+[[item]]
+id = "language.lambda-application"
+path = "reference/language/grammar.md#specification-lambdas"
+
+[[item]]
+id = "language.word.fn"
+path = "reference/language/grammar.md#specification-lambdas"
+
+[[item]]
+id = "library.theorem.integer::le_difference"
+path = "reference/library/index.md#integerle_difference"
+
+[[item]]
+id = "library.theorem.integer::difference_le"
+path = "reference/library/index.md#integerdifference_le"
+
+[[item]]
+id = "library.theorem.integer::le_rearrange"
+path = "reference/library/index.md#integerle_rearrange"
+
+[[item]]
+id = "language.word.prop"
+path = "reference/language/grammar.md#proposition-valued-lambdas"
+
+[[item]]
+id = "language.proposition-value"
+path = "reference/language/grammar.md#proposition-valued-lambdas"
+
+[[item]]
+id = "library.theorem.integer::multiply_commutative"
+path = "reference/library/index.md#integermultiply_commutative"
+
+[[item]]
+id = "library.theorem.integer::multiply_negate"
+path = "reference/library/index.md#integermultiply_negate"
+
+[[item]]
+id = "library.theorem.integer::negate_order"
+path = "reference/library/index.md#integernegate_order"
+
+[[item]]
+id = "library.theorem.integer::le_transitive"
+path = "reference/library/index.md#integerle_transitive"
+
+[[item]]
+id = "library.theorem.integer::product_lower_bound"
+path = "reference/library/index.md#integerproduct_lower_bound"
+
+[[item]]
+id = "library.theorem.integer::product_upper_bound"
+path = "reference/library/index.md#integerproduct_upper_bound"
+
+
+[[item]]
+id = "library.theorem.integer::lt_le"
+path = "reference/library/index.md#integerlt_le"
+
+[[item]]
+id = "library.theorem.integer::add_right_order"
+path = "reference/library/index.md#integeradd_right_order"
+
+[[item]]
+id = "library.theorem.integer::subtract_right_order"
+path = "reference/library/index.md#integersubtract_right_order"
+
+[[item]]
+id = "library.theorem.integer::lt_le_predecessor"
+path = "reference/library/index.md#integerlt_le_predecessor"
+
+[[item]]
+id = "library.theorem.integer::subtract_left_order"
+path = "reference/library/index.md#integersubtract_left_order"
+
+[[item]]
+id = "library.theorem.integer::subtract_le"
+path = "reference/library/index.md#integersubtract_le"
+
+[[item]]
+id = "library.theorem.integer::negate_multiply"
+path = "reference/library/index.md#integernegate_multiply"
+
+[[item]]
+id = "library.theorem.integer::equal_negate"
+path = "reference/library/index.md#integerequal_negate"
+
+[[item]]
+id = "library.theorem.integer::sum_commute"
+path = "reference/library/index.md#integersum_commute"
+
+[[item]]
+id = "library.theorem.integer::sum_difference"
+path = "reference/library/index.md#integersum_difference"
+
+[[item]]
+id = "library.theorem.integer::positive_divisor_quotient_upper_rounded"
+path = "reference/library/index.md#integerpositive_divisor_quotient_upper_rounded"
+
+[[item]]
+id = "library.theorem.integer::positive_divisor_quotient_lower_rounded"
+path = "reference/library/index.md#integerpositive_divisor_quotient_lower_rounded"
+
+[[item]]
+id = "library.theorem.integer::nonnegative_dividend_remainder_upper"
+path = "reference/library/index.md#integernonnegative_dividend_remainder_upper"
+
+[[item]]
+id = "library.theorem.integer::nonpositive_dividend_remainder_lower"
+path = "reference/library/index.md#integernonpositive_dividend_remainder_lower"
+
+[[item]]
+id = "library.theorem.integer::quotient_upper_interval_nonnegative"
+path = "reference/library/index.md#integerquotient_upper_interval_nonnegative"
+
+[[item]]
+id = "library.theorem.integer::quotient_lower_interval_nonpositive"
+path = "reference/library/index.md#integerquotient_lower_interval_nonpositive"
+
+[[item]]
+id = "library.theorem.integer::quotient_upper_interval_negative"
+path = "reference/library/index.md#integerquotient_upper_interval_negative"
+
+[[item]]
+id = "library.theorem.integer::quotient_lower_interval_positive"
+path = "reference/library/index.md#integerquotient_lower_interval_positive"
+
+[[item]]
+id = "library.theorem.integer::remainder_lower_from_dividend"
+path = "reference/library/index.md#integerremainder_lower_from_dividend"
+
+[[item]]
+id = "library.theorem.integer::remainder_lower_from_divisor"
+path = "reference/library/index.md#integerremainder_lower_from_divisor"
+
+[[item]]
+id = "library.theorem.integer::remainder_upper_from_dividend"
+path = "reference/library/index.md#integerremainder_upper_from_dividend"
+
+[[item]]
+id = "library.theorem.integer::remainder_upper_from_divisor"
+path = "reference/library/index.md#integerremainder_upper_from_divisor"
+
+[[item]]
+id = "library.theorem.integer::small_remainder_interval"
+path = "reference/library/index.md#integersmall_remainder_interval"
+
+[[item]]
+id = "library.theorem.integer::nonzero_from_one"
+path = "reference/library/index.md#integernonzero_from_one"
+
+[[item]]
+id = "library.theorem.integer::nonzero_from_negative_one"
+path = "reference/library/index.md#integernonzero_from_negative_one"
+
+[[item]]
+id = "library.theorem.integer::quotient_negate_divisor"
+path = "reference/library/index.md#integerquotient_negate_divisor"
+
+[[item]]
+id = "library.theorem.integer::remainder_negate_divisor"
+path = "reference/library/index.md#integerremainder_negate_divisor"
+
+[[item]]
+id = "library.theorem.integer::multiply_associative"
+path = "reference/library/index.md#integermultiply_associative"
+
+[[item]]
+id = "library.theorem.integer::multiply_add_left"
+path = "reference/library/index.md#integermultiply_add_left"
+
+[[item]]
+id = "library.theorem.integer::negate_as_product"
+path = "reference/library/index.md#integernegate_as_product"
+
+[[item]]
+id = "library.theorem.integer::multiply_swap_front"
+path = "reference/library/index.md#integermultiply_swap_front"
+
+[[item]]
+id = "library.theorem.integer::nonnegative_quotient_from_remainder"
+path = "reference/library/index.md#integernonnegative_quotient_from_remainder"
+
+[[item]]
+id = "library.theorem.integer::nonnegative_quotient_shift"
+path = "reference/library/index.md#integernonnegative_quotient_shift"
+
+[[item]]
+id = "library.theorem.integer::uint64_and_commute"
+path = "reference/library/index.md#integeruint64_and_commute"
+
+[[item]]
+id = "library.theorem.integer::uint64_and_associate"
+path = "reference/library/index.md#integeruint64_and_associate"
+
+[[item]]
+id = "library.theorem.integer::uint64_or_commute"
+path = "reference/library/index.md#integeruint64_or_commute"
+
+[[item]]
+id = "library.theorem.integer::uint64_and_or"
+path = "reference/library/index.md#integeruint64_and_or"
+
+[[item]]
+id = "library.theorem.integer::uint64_and_zero"
+path = "reference/library/index.md#integeruint64_and_zero"
+
+[[item]]
+id = "library.theorem.integer::uint64_or_zero"
+path = "reference/library/index.md#integeruint64_or_zero"
+
+[[item]]
+id = "library.theorem.integer::uint64_or_disjoint"
+path = "reference/library/index.md#integeruint64_or_disjoint"
+
+[[item]]
+id = "library.theorem.integer::uint64_mask_add_low"
+path = "reference/library/index.md#integeruint64_mask_add_low"
+
+[[item]]
+id = "library.theorem.integer::uint64_mask_add_high"
+path = "reference/library/index.md#integeruint64_mask_add_high"
+
+[[item]]
+id = "library.theorem.integer::uint64_mask_multiple"
+path = "reference/library/index.md#integeruint64_mask_multiple"
+
+[[item]]
+id = "library.theorem.integer::uint64_mask_keep"
+path = "reference/library/index.md#integeruint64_mask_keep"
+
+[[item]]
+id = "library.theorem.integer::uint64_mask_add_clear"
+path = "reference/library/index.md#integeruint64_mask_add_clear"
+
+[[item]]
+id = "library.theorem.integer::uint64_add_distinct"
+path = "reference/library/index.md#integeruint64_add_distinct"
+
+[[item]]
+id = "library.theorem.integer::uint64_add_subtract_cancel"
+path = "reference/library/index.md#integeruint64_add_subtract_cancel"
+
+[[item]]
+id = "library.theorem.integer::uint64_or_add_low"
+path = "reference/library/index.md#integeruint64_or_add_low"
+
+[[item]]
+id = "library.theorem.integer::uint64_mask_subset"
+path = "reference/library/index.md#integeruint64_mask_subset"
+
+[[item]]
+id = "library.theorem.integer::uint64_or_masked"
+path = "reference/library/index.md#integeruint64_or_masked"
+
+[[item]]
+id = "library.theorem.integer::uint8_pointer_add_address_int32"
+path = "reference/library/index.md#integeruint8_pointer_add_address_int32"
+
+[[item]]
+id = "library.theorem.integer::uint8_pointer_add_address_int64"
+path = "reference/library/index.md#integeruint8_pointer_add_address_int64"
+
+[[item]]
+id = "library.theorem.integer::uint8_pointer_add_address_uint64"
+path = "reference/library/index.md#integeruint8_pointer_add_address_uint64"
+
+[[item]]
+id = "library.theorem.integer::uint8_pointer_distance_of_offset_uint64"
+path = "reference/library/index.md#integeruint8_pointer_distance_of_offset_uint64"
+
+[[item]]
+id = "library.theorem.integer::int8_pointer_add_address_int32"
+path = "reference/library/index.md#integerint8_pointer_add_address_int32"
+
+[[item]]
+id = "library.theorem.integer::int8_pointer_add_address_int64"
+path = "reference/library/index.md#integerint8_pointer_add_address_int64"
+
+[[item]]
+id = "library.theorem.integer::int8_pointer_add_address_uint64"
+path = "reference/library/index.md#integerint8_pointer_add_address_uint64"
+
+[[item]]
+id = "library.theorem.integer::uint16_pointer_add_address_int32"
+path = "reference/library/index.md#integeruint16_pointer_add_address_int32"
+
+[[item]]
+id = "library.theorem.integer::uint16_pointer_add_address_int64"
+path = "reference/library/index.md#integeruint16_pointer_add_address_int64"
+
+[[item]]
+id = "library.theorem.integer::uint16_pointer_add_address_uint64"
+path = "reference/library/index.md#integeruint16_pointer_add_address_uint64"
+
+[[item]]
+id = "library.theorem.integer::int16_pointer_add_address_int32"
+path = "reference/library/index.md#integerint16_pointer_add_address_int32"
+
+[[item]]
+id = "library.theorem.integer::int16_pointer_add_address_int64"
+path = "reference/library/index.md#integerint16_pointer_add_address_int64"
+
+[[item]]
+id = "library.theorem.integer::int16_pointer_add_address_uint64"
+path = "reference/library/index.md#integerint16_pointer_add_address_uint64"
+
+[[item]]
+id = "library.theorem.integer::uint32_pointer_add_address_int32"
+path = "reference/library/index.md#integeruint32_pointer_add_address_int32"
+
+[[item]]
+id = "library.theorem.integer::uint32_pointer_add_address_int64"
+path = "reference/library/index.md#integeruint32_pointer_add_address_int64"
+
+[[item]]
+id = "library.theorem.integer::uint32_pointer_add_address_uint64"
+path = "reference/library/index.md#integeruint32_pointer_add_address_uint64"
+
+[[item]]
+id = "library.theorem.integer::int32_pointer_add_address_int32"
+path = "reference/library/index.md#integerint32_pointer_add_address_int32"
+
+[[item]]
+id = "library.theorem.integer::int32_pointer_add_address_int64"
+path = "reference/library/index.md#integerint32_pointer_add_address_int64"
+
+[[item]]
+id = "library.theorem.integer::int32_pointer_add_address_uint64"
+path = "reference/library/index.md#integerint32_pointer_add_address_uint64"
+
+[[item]]
+id = "library.theorem.integer::uint64_pointer_add_address_int32"
+path = "reference/library/index.md#integeruint64_pointer_add_address_int32"
+
+[[item]]
+id = "library.theorem.integer::uint64_pointer_add_address_int64"
+path = "reference/library/index.md#integeruint64_pointer_add_address_int64"
+
+[[item]]
+id = "library.theorem.integer::uint64_pointer_add_address_uint64"
+path = "reference/library/index.md#integeruint64_pointer_add_address_uint64"
+
+[[item]]
+id = "library.theorem.integer::int64_pointer_add_address_int32"
+path = "reference/library/index.md#integerint64_pointer_add_address_int32"
+
+[[item]]
+id = "library.theorem.integer::int64_pointer_add_address_int64"
+path = "reference/library/index.md#integerint64_pointer_add_address_int64"
+
+[[item]]
+id = "library.theorem.integer::int64_pointer_add_address_uint64"
+path = "reference/library/index.md#integerint64_pointer_add_address_uint64"
+
+[[item]]
+id = "library.theorem.integer::float32_pointer_add_address_int32"
+path = "reference/library/index.md#integerfloat32_pointer_add_address_int32"
+
+[[item]]
+id = "library.theorem.integer::float32_pointer_add_address_int64"
+path = "reference/library/index.md#integerfloat32_pointer_add_address_int64"
+
+[[item]]
+id = "library.theorem.integer::float32_pointer_add_address_uint64"
+path = "reference/library/index.md#integerfloat32_pointer_add_address_uint64"
+
+[[item]]
+id = "library.theorem.integer::float64_pointer_add_address_int32"
+path = "reference/library/index.md#integerfloat64_pointer_add_address_int32"
+
+[[item]]
+id = "library.theorem.integer::float64_pointer_add_address_int64"
+path = "reference/library/index.md#integerfloat64_pointer_add_address_int64"
+
+[[item]]
+id = "library.theorem.integer::float64_pointer_add_address_uint64"
+path = "reference/library/index.md#integerfloat64_pointer_add_address_uint64"
+
+[[item]]
+id = "library.theorem.integer::nonnegative_remainder_from_reconstruction"
+path = "reference/library/index.md#integernonnegative_remainder_from_reconstruction"
+
+[[item]]
+id = "library.theorem.integer::uint8_pointer_translate_int32"
+path = "reference/library/index.md#integeruint8_pointer_translate_int32"
+
+[[item]]
+id = "library.theorem.integer::uint8_pointer_add_associate_int32"
+path = "reference/library/index.md#integeruint8_pointer_add_associate_int32"
+
+[[item]]
+id = "library.theorem.integer::uint8_pointer_translate_uint64"
+path = "reference/library/index.md#integeruint8_pointer_translate_uint64"
+
+[[item]]
+id = "library.theorem.integer::uint8_pointer_add_associate_uint64"
+path = "reference/library/index.md#integeruint8_pointer_add_associate_uint64"
+
+[[item]]
+id = "library.theorem.integer::int8_pointer_translate_int32"
+path = "reference/library/index.md#integerint8_pointer_translate_int32"
+
+[[item]]
+id = "library.theorem.integer::int8_pointer_add_associate_int32"
+path = "reference/library/index.md#integerint8_pointer_add_associate_int32"
+
+[[item]]
+id = "library.theorem.integer::int8_pointer_translate_uint64"
+path = "reference/library/index.md#integerint8_pointer_translate_uint64"
+
+[[item]]
+id = "library.theorem.integer::int8_pointer_add_associate_uint64"
+path = "reference/library/index.md#integerint8_pointer_add_associate_uint64"
+
+[[item]]
+id = "library.theorem.integer::uint16_pointer_translate_int32"
+path = "reference/library/index.md#integeruint16_pointer_translate_int32"
+
+[[item]]
+id = "library.theorem.integer::uint16_pointer_add_associate_int32"
+path = "reference/library/index.md#integeruint16_pointer_add_associate_int32"
+
+[[item]]
+id = "library.theorem.integer::uint16_pointer_translate_uint64"
+path = "reference/library/index.md#integeruint16_pointer_translate_uint64"
+
+[[item]]
+id = "library.theorem.integer::uint16_pointer_add_associate_uint64"
+path = "reference/library/index.md#integeruint16_pointer_add_associate_uint64"
+
+[[item]]
+id = "library.theorem.integer::int16_pointer_translate_int32"
+path = "reference/library/index.md#integerint16_pointer_translate_int32"
+
+[[item]]
+id = "library.theorem.integer::int16_pointer_add_associate_int32"
+path = "reference/library/index.md#integerint16_pointer_add_associate_int32"
+
+[[item]]
+id = "library.theorem.integer::int16_pointer_translate_uint64"
+path = "reference/library/index.md#integerint16_pointer_translate_uint64"
+
+[[item]]
+id = "library.theorem.integer::int16_pointer_add_associate_uint64"
+path = "reference/library/index.md#integerint16_pointer_add_associate_uint64"
+
+[[item]]
+id = "library.theorem.integer::uint32_pointer_translate_int32"
+path = "reference/library/index.md#integeruint32_pointer_translate_int32"
+
+[[item]]
+id = "library.theorem.integer::uint32_pointer_add_associate_int32"
+path = "reference/library/index.md#integeruint32_pointer_add_associate_int32"
+
+[[item]]
+id = "library.theorem.integer::uint32_pointer_translate_uint64"
+path = "reference/library/index.md#integeruint32_pointer_translate_uint64"
+
+[[item]]
+id = "library.theorem.integer::uint32_pointer_add_associate_uint64"
+path = "reference/library/index.md#integeruint32_pointer_add_associate_uint64"
+
+[[item]]
+id = "library.theorem.integer::int32_pointer_translate_int32"
+path = "reference/library/index.md#integerint32_pointer_translate_int32"
+
+[[item]]
+id = "library.theorem.integer::int32_pointer_add_associate_int32"
+path = "reference/library/index.md#integerint32_pointer_add_associate_int32"
+
+[[item]]
+id = "library.theorem.integer::int32_pointer_translate_uint64"
+path = "reference/library/index.md#integerint32_pointer_translate_uint64"
+
+[[item]]
+id = "library.theorem.integer::int32_pointer_add_associate_uint64"
+path = "reference/library/index.md#integerint32_pointer_add_associate_uint64"
+
+[[item]]
+id = "library.theorem.integer::uint64_pointer_translate_int32"
+path = "reference/library/index.md#integeruint64_pointer_translate_int32"
+
+[[item]]
+id = "library.theorem.integer::uint64_pointer_add_associate_int32"
+path = "reference/library/index.md#integeruint64_pointer_add_associate_int32"
+
+[[item]]
+id = "library.theorem.integer::uint64_pointer_translate_uint64"
+path = "reference/library/index.md#integeruint64_pointer_translate_uint64"
+
+[[item]]
+id = "library.theorem.integer::uint64_pointer_add_associate_uint64"
+path = "reference/library/index.md#integeruint64_pointer_add_associate_uint64"
+
+[[item]]
+id = "library.theorem.integer::int64_pointer_translate_int32"
+path = "reference/library/index.md#integerint64_pointer_translate_int32"
+
+[[item]]
+id = "library.theorem.integer::int64_pointer_add_associate_int32"
+path = "reference/library/index.md#integerint64_pointer_add_associate_int32"
+
+[[item]]
+id = "library.theorem.integer::int64_pointer_translate_uint64"
+path = "reference/library/index.md#integerint64_pointer_translate_uint64"
+
+[[item]]
+id = "library.theorem.integer::int64_pointer_add_associate_uint64"
+path = "reference/library/index.md#integerint64_pointer_add_associate_uint64"
+
+[[item]]
+id = "library.theorem.integer::float32_pointer_translate_int32"
+path = "reference/library/index.md#integerfloat32_pointer_translate_int32"
+
+[[item]]
+id = "library.theorem.integer::float32_pointer_add_associate_int32"
+path = "reference/library/index.md#integerfloat32_pointer_add_associate_int32"
+
+[[item]]
+id = "library.theorem.integer::float32_pointer_translate_uint64"
+path = "reference/library/index.md#integerfloat32_pointer_translate_uint64"
+
+[[item]]
+id = "library.theorem.integer::float32_pointer_add_associate_uint64"
+path = "reference/library/index.md#integerfloat32_pointer_add_associate_uint64"
+
+[[item]]
+id = "library.theorem.integer::float64_pointer_translate_int32"
+path = "reference/library/index.md#integerfloat64_pointer_translate_int32"
+
+[[item]]
+id = "library.theorem.integer::float64_pointer_add_associate_int32"
+path = "reference/library/index.md#integerfloat64_pointer_add_associate_int32"
+
+[[item]]
+id = "library.theorem.integer::float64_pointer_translate_uint64"
+path = "reference/library/index.md#integerfloat64_pointer_translate_uint64"
+
+[[item]]
+id = "library.theorem.integer::float64_pointer_add_associate_uint64"
+path = "reference/library/index.md#integerfloat64_pointer_add_associate_uint64"
+
+[[item]]
+id = "library.theorem.integer::uint64_and_bits"
+path = "reference/library/index.md#integeruint64_and_bits"
+
+[[item]]
+id = "library.function.integer::power_of_two"
+path = "reference/library/index.md#integerpower_of_two"
+
+[[item]]
+id = "library.function.integer::uint64_shift_down"
+path = "reference/library/index.md#integeruint64_shift_down"
+
+[[item]]
+id = "library.theorem.integer::power_of_two_positive"
+path = "reference/library/index.md#integerpower_of_two_positive"
+
+[[item]]
+id = "library.theorem.integer::uint64_and_low_mask_reassemble"
+path = "reference/library/index.md#integeruint64_and_low_mask_reassemble"
+
+[[item]]
+id = "library.theorem.integer::uint64_and_low_mask_bound"
+path = "reference/library/index.md#integeruint64_and_low_mask_bound"
+
+[[item]]
+id = "library.theorem.integer::uint64_and_low_mask_bit"
+path = "reference/library/index.md#integeruint64_and_low_mask_bit"
+
+[[item]]
+id = "library.theorem.integer::uint64_and_low_mask_step"
+path = "reference/library/index.md#integeruint64_and_low_mask_step"
+
+[[item]]
+id = "library.theorem.integer::uint64_and_low_mask_base"
+path = "reference/library/index.md#integeruint64_and_low_mask_base"
+
+[[item]]
+id = "library.theorem.integer::uint64_and_low_mask_split"
+path = "reference/library/index.md#integeruint64_and_low_mask_split"
+
+[[item]]
+id = "library.theorem.integer::uint64_and_low_mask"
+path = "reference/library/index.md#integeruint64_and_low_mask"
+
+[[item]]
+id = "library.theorem.integer::uint64_and_low_mask_keep"
+path = "reference/library/index.md#integeruint64_and_low_mask_keep"
+
+[[item]]
+id = "library.theorem.integer::uint64_or_bits"
+path = "reference/library/index.md#integeruint64_or_bits"
+
+[[item]]
+id = "library.theorem.integer::uint64_or_low_bits_bit"
+path = "reference/library/index.md#integeruint64_or_low_bits_bit"
+
+[[item]]
+id = "library.theorem.integer::uint64_or_low_bits_step"
+path = "reference/library/index.md#integeruint64_or_low_bits_step"
+
+[[item]]
+id = "library.theorem.integer::uint64_or_low_bits_base"
+path = "reference/library/index.md#integeruint64_or_low_bits_base"
+
+[[item]]
+id = "library.theorem.integer::uint64_or_low_bits_split"
+path = "reference/library/index.md#integeruint64_or_low_bits_split"
+
+[[item]]
+id = "library.theorem.integer::uint64_or_low_bits"
+path = "reference/library/index.md#integeruint64_or_low_bits"
+
+[[item]]
+id = "library.theorem.integer::uint32_and_widen"
+path = "reference/library/index.md#integeruint32_and_widen"
+
+[[item]]
+id = "library.theorem.integer::uint32_and_low_mask"
+path = "reference/library/index.md#integeruint32_and_low_mask"
+
+[[item]]
+id = "library.theorem.integer::uint32_or_widen"
+path = "reference/library/index.md#integeruint32_or_widen"
+
+[[item]]
+id = "library.theorem.integer::uint32_or_low_bits"
+path = "reference/library/index.md#integeruint32_or_low_bits"
+
+[[item]]
+id = "library.theorem.integer::uint32_shift_left_bits"
+path = "reference/library/index.md#integeruint32_shift_left_bits"
+
+[[item]]
+id = "library.theorem.integer::uint32_shift_right_bits"
+path = "reference/library/index.md#integeruint32_shift_right_bits"
+
+[[item]]
+id = "library.theorem.integer::uint64_shift_left_bits"
+path = "reference/library/index.md#integeruint64_shift_left_bits"
+
+[[item]]
+id = "library.theorem.integer::uint64_shift_right_bits"
+path = "reference/library/index.md#integeruint64_shift_right_bits"
+
+[[item]]
+id = "library.theorem.integer::uint32_shift_left_exact"
+path = "reference/library/index.md#integeruint32_shift_left_exact"
+
+[[item]]
+id = "library.theorem.integer::uint64_shift_left_exact"
+path = "reference/library/index.md#integeruint64_shift_left_exact"
+
+[[item]]
+id = "library.type.VarArg"
+path = "reference/library/index.md#vararg"
+
+[[item]]
+id = "library.type.WriteAttempt"
+path = "reference/library/index.md#writeattempt-and-stream"
+
+[[item]]
+id = "library.resource.stream"
+path = "reference/library/index.md#writeattempt-and-stream"
+
+[[item]]
+id = "library.type.FormatState"
+path = "reference/library/index.md#formatstate"
+
+[[item]]
+id = "library.function.stdio::field_width"
+path = "reference/library/index.md#stdiofield_width"
+
+[[item]]
+id = "library.function.stdio::argument_negative"
+path = "reference/library/index.md#stdioargument_negative"
+
+[[item]]
+id = "library.function.stdio::argument_magnitude"
+path = "reference/library/index.md#stdioargument_magnitude"
+
+[[item]]
+id = "library.function.stdio::number_length"
+path = "reference/library/index.md#stdionumber_length"
+
+[[item]]
+id = "library.function.stdio::field_length"
+path = "reference/library/index.md#stdiofield_length"
+
+[[item]]
+id = "library.function.stdio::field_char"
+path = "reference/library/index.md#stdiofield_char"
+
+[[item]]
+id = "library.function.stdio::field_output"
+path = "reference/library/index.md#stdiofield_output"
+
+[[item]]
+id = "library.function.stdio::argument_output"
+path = "reference/library/index.md#stdioargument_output"
+
+[[item]]
+id = "library.function.stdio::argument_length"
+path = "reference/library/index.md#stdioargument_length"
+
+[[item]]
+id = "library.function.stdio::format_accepts"
+path = "reference/library/index.md#stdioformat_accepts"
+
+[[item]]
+id = "library.function.stdio::format_output"
+path = "reference/library/index.md#stdioformat_output"
+
+[[item]]
+id = "library.function.stdio::format_length"
+path = "reference/library/index.md#stdioformat_length"
+
+[[item]]
+id = "library.function.stdio::write_requests"
+path = "reference/library/index.md#stdiowrite_requests"
+
+[[item]]
+id = "library.theorem.float_order::float32_le_le"
+path = "reference/library/index.md#float_orderfloat32_le_le"
+
+[[item]]
+id = "library.theorem.float_order::float32_le_lt"
+path = "reference/library/index.md#float_orderfloat32_le_lt"
+
+[[item]]
+id = "library.theorem.float_order::float32_lt_le"
+path = "reference/library/index.md#float_orderfloat32_lt_le"
+
+[[item]]
+id = "library.theorem.float_order::float64_le_le"
+path = "reference/library/index.md#float_orderfloat64_le_le"
+
+[[item]]
+id = "library.theorem.float_order::float64_le_lt"
+path = "reference/library/index.md#float_orderfloat64_le_lt"
+
+[[item]]
+id = "library.theorem.float_order::float64_lt_le"
+path = "reference/library/index.md#float_orderfloat64_lt_le"
+
+[[item]]
+id = "library.theorem.float_order::float32_add_lower"
+path = "reference/library/index.md#float_orderfloat32_add_lower"
+
+[[item]]
+id = "library.theorem.float_order::float32_add_upper"
+path = "reference/library/index.md#float_orderfloat32_add_upper"
+
+[[item]]
+id = "library.theorem.float_order::float64_add_lower"
+path = "reference/library/index.md#float_orderfloat64_add_lower"
+
+[[item]]
+id = "library.theorem.float_order::float64_add_upper"
+path = "reference/library/index.md#float_orderfloat64_add_upper"
+
+[[item]]
+id = "library.theorem.float_order::float32_scale_lower"
+path = "reference/library/index.md#float_orderfloat32_scale_lower"
+
+[[item]]
+id = "library.theorem.float_order::float32_scale_upper"
+path = "reference/library/index.md#float_orderfloat32_scale_upper"
+
+[[item]]
+id = "library.theorem.float_order::float32_sub_lower"
+path = "reference/library/index.md#float_orderfloat32_sub_lower"
+
+[[item]]
+id = "library.theorem.float_order::float32_sub_upper"
+path = "reference/library/index.md#float_orderfloat32_sub_upper"
+
+[[item]]
+id = "library.theorem.float_order::float64_sub_lower"
+path = "reference/library/index.md#float_orderfloat64_sub_lower"
+
+[[item]]
+id = "library.theorem.float_order::float64_sub_upper"
+path = "reference/library/index.md#float_orderfloat64_sub_upper"
+
+[[item]]
+id = "library.theorem.float_order::float64_narrow_le"
+path = "reference/library/index.md#float_orderfloat64_narrow_le"
+
+[[item]]
+id = "library.theorem.float_order::float64_narrow_lt"
+path = "reference/library/index.md#float_orderfloat64_narrow_lt"
+
+[[item]]
+id = "library.theorem.float_order::float32_lt_to_le"
+path = "reference/library/index.md#float_orderfloat32_lt_to_le"
+
+[[item]]
+id = "library.theorem.float_order::float64_lt_to_le"
+path = "reference/library/index.md#float_orderfloat64_lt_to_le"
+
+[[item]]
+id = "library.theorem.float_order::float32_positive_product_lower"
+path = "reference/library/index.md#float_orderfloat32_positive_product_lower"
+
+[[item]]
+id = "library.theorem.float_order::float32_product_lower"
+path = "reference/library/index.md#float_orderfloat32_product_lower"
+
+[[item]]
+id = "library.theorem.float_order::float32_product_upper"
+path = "reference/library/index.md#float_orderfloat32_product_upper"
+
+[[item]]
+id = "library.theorem.float_order::float64_positive_product_lower"
+path = "reference/library/index.md#float_orderfloat64_positive_product_lower"
+
+[[item]]
+id = "library.theorem.float_order::float64_product_lower"
+path = "reference/library/index.md#float_orderfloat64_product_lower"
+
+[[item]]
+id = "library.theorem.float_order::float64_product_upper"
+path = "reference/library/index.md#float_orderfloat64_product_upper"
+
+[[item]]
+id = "library.theorem.float_order::float32_reciprocal_lower"
+path = "reference/library/index.md#float_orderfloat32_reciprocal_lower"
+
+[[item]]
+id = "library.theorem.float_order::float32_reciprocal_upper"
+path = "reference/library/index.md#float_orderfloat32_reciprocal_upper"
+
+[[item]]
+id = "library.theorem.float_order::float32_quotient_lower"
+path = "reference/library/index.md#float_orderfloat32_quotient_lower"
+
+[[item]]
+id = "library.theorem.float_order::float32_quotient_upper"
+path = "reference/library/index.md#float_orderfloat32_quotient_upper"
+
+[[item]]
+id = "library.theorem.float_order::float64_reciprocal_lower"
+path = "reference/library/index.md#float_orderfloat64_reciprocal_lower"
+
+[[item]]
+id = "library.theorem.float_order::float64_reciprocal_upper"
+path = "reference/library/index.md#float_orderfloat64_reciprocal_upper"
+
+[[item]]
+id = "library.theorem.float_order::float64_quotient_lower"
+path = "reference/library/index.md#float_orderfloat64_quotient_lower"
+
+[[item]]
+id = "library.theorem.float_order::float64_quotient_upper"
+path = "reference/library/index.md#float_orderfloat64_quotient_upper"
+
+[[item]]
+id = "library.theorem.float_order::float32_scale_right_lower"
+path = "reference/library/index.md#float_orderfloat32_scale_right_lower"
+
+[[item]]
+id = "library.theorem.float_order::float32_scale_right_upper"
+path = "reference/library/index.md#float_orderfloat32_scale_right_upper"
+
+[[item]]
+id = "library.theorem.float_order::float32_bounded_reciprocal_lower"
+path = "reference/library/index.md#float_orderfloat32_bounded_reciprocal_lower"
+
+[[item]]
+id = "library.theorem.float_order::float32_bounded_reciprocal_upper"
+path = "reference/library/index.md#float_orderfloat32_bounded_reciprocal_upper"
+
+[[item]]
+id = "library.theorem.float_order::float32_strictly_positive_minimum"
+path = "reference/library/index.md#float_orderfloat32_strictly_positive_minimum"
+
+[[item]]
+id = "library.theorem.float_order::float64_bounded_reciprocal_lower"
+path = "reference/library/index.md#float_orderfloat64_bounded_reciprocal_lower"
+
+[[item]]
+id = "library.theorem.float_order::float64_bounded_reciprocal_upper"
+path = "reference/library/index.md#float_orderfloat64_bounded_reciprocal_upper"
+
+[[item]]
+id = "library.theorem.float_order::float64_strictly_positive_minimum"
+path = "reference/library/index.md#float_orderfloat64_strictly_positive_minimum"
+
+[[item]]
+id = "library.theorem.float_order::float32_finite_between"
+path = "reference/library/index.md#float_orderfloat32_finite_between"
+
+[[item]]
+id = "library.theorem.float_order::float32_square_interval"
+path = "reference/library/index.md#float_orderfloat32_square_interval"
+
+[[item]]
+id = "library.theorem.float_order::float64_finite_between"
+path = "reference/library/index.md#float_orderfloat64_finite_between"
+
+[[item]]
+id = "library.theorem.float_order::float64_square_interval"
+path = "reference/library/index.md#float_orderfloat64_square_interval"
+
+[[item]]
+id = "library.theorem.float_order::int32_to_float32_le"
+path = "reference/library/index.md#float_orderint32_to_float32_le"
+
+[[item]]
+id = "library.theorem.float_order::int8_to_float32_le"
+path = "reference/library/index.md#float_orderint8_to_float32_le"
+
+[[item]]
+id = "library.theorem.float_order::int8_to_float64_le"
+path = "reference/library/index.md#float_orderint8_to_float64_le"
+
+[[item]]
+id = "library.theorem.float_order::uint8_to_float32_le"
+path = "reference/library/index.md#float_orderuint8_to_float32_le"
+
+[[item]]
+id = "library.theorem.float_order::uint8_to_float64_le"
+path = "reference/library/index.md#float_orderuint8_to_float64_le"
+
+[[item]]
+id = "library.theorem.float_order::int16_to_float32_le"
+path = "reference/library/index.md#float_orderint16_to_float32_le"
+
+[[item]]
+id = "library.theorem.float_order::int16_to_float64_le"
+path = "reference/library/index.md#float_orderint16_to_float64_le"
+
+[[item]]
+id = "library.theorem.float_order::uint16_to_float32_le"
+path = "reference/library/index.md#float_orderuint16_to_float32_le"
+
+[[item]]
+id = "library.theorem.float_order::uint16_to_float64_le"
+path = "reference/library/index.md#float_orderuint16_to_float64_le"
+
+[[item]]
+id = "library.theorem.float_order::int32_to_float64_le"
+path = "reference/library/index.md#float_orderint32_to_float64_le"
+
+[[item]]
+id = "library.theorem.float_order::uint32_to_float32_le"
+path = "reference/library/index.md#float_orderuint32_to_float32_le"
+
+[[item]]
+id = "library.theorem.float_order::uint32_to_float64_le"
+path = "reference/library/index.md#float_orderuint32_to_float64_le"
+
+[[item]]
+id = "library.theorem.float_order::int64_to_float32_le"
+path = "reference/library/index.md#float_orderint64_to_float32_le"
+
+[[item]]
+id = "library.theorem.float_order::int64_to_float64_le"
+path = "reference/library/index.md#float_orderint64_to_float64_le"
+
+[[item]]
+id = "library.theorem.float_order::uint64_to_float32_le"
+path = "reference/library/index.md#float_orderuint64_to_float32_le"
+
+[[item]]
+id = "library.theorem.float_order::uint64_to_float64_le"
+path = "reference/library/index.md#float_orderuint64_to_float64_le"
+
+[[item]]
+id = "library.theorem.float_order::float32_divide_positive_lower"
+path = "reference/library/index.md#float_orderfloat32_divide_positive_lower"
+
+[[item]]
+id = "library.theorem.float_order::float32_divide_positive_upper"
+path = "reference/library/index.md#float_orderfloat32_divide_positive_upper"
+
+[[item]]
+id = "library.theorem.float_order::float32_divide_negative_lower"
+path = "reference/library/index.md#float_orderfloat32_divide_negative_lower"
+
+[[item]]
+id = "library.theorem.float_order::float32_divide_negative_upper"
+path = "reference/library/index.md#float_orderfloat32_divide_negative_upper"
+
+[[item]]
+id = "library.theorem.float_order::float64_divide_positive_lower"
+path = "reference/library/index.md#float_orderfloat64_divide_positive_lower"
+
+[[item]]
+id = "library.theorem.float_order::float64_divide_positive_upper"
+path = "reference/library/index.md#float_orderfloat64_divide_positive_upper"
+
+[[item]]
+id = "library.theorem.float_order::float64_divide_negative_lower"
+path = "reference/library/index.md#float_orderfloat64_divide_negative_lower"
+
+[[item]]
+id = "library.theorem.float_order::float64_divide_negative_upper"
+path = "reference/library/index.md#float_orderfloat64_divide_negative_upper"
+
+[[item]]
+id = "library.theorem.float_order::float32_scale_negative_lower"
+path = "reference/library/index.md#float_orderfloat32_scale_negative_lower"
+
+[[item]]
+id = "library.theorem.float_order::float32_scale_negative_upper"
+path = "reference/library/index.md#float_orderfloat32_scale_negative_upper"
+
+[[item]]
+id = "library.theorem.float_order::float32_scale_negative_right_lower"
+path = "reference/library/index.md#float_orderfloat32_scale_negative_right_lower"
+
+[[item]]
+id = "library.theorem.float_order::float32_scale_negative_right_upper"
+path = "reference/library/index.md#float_orderfloat32_scale_negative_right_upper"
+
+[[item]]
+id = "library.theorem.float_order::float64_scale_lower"
+path = "reference/library/index.md#float_orderfloat64_scale_lower"
+
+[[item]]
+id = "library.theorem.float_order::float64_scale_upper"
+path = "reference/library/index.md#float_orderfloat64_scale_upper"
+
+[[item]]
+id = "library.theorem.float_order::float64_scale_right_lower"
+path = "reference/library/index.md#float_orderfloat64_scale_right_lower"
+
+[[item]]
+id = "library.theorem.float_order::float64_scale_right_upper"
+path = "reference/library/index.md#float_orderfloat64_scale_right_upper"
+
+[[item]]
+id = "library.theorem.float_order::float64_scale_negative_lower"
+path = "reference/library/index.md#float_orderfloat64_scale_negative_lower"
+
+[[item]]
+id = "library.theorem.float_order::float64_scale_negative_upper"
+path = "reference/library/index.md#float_orderfloat64_scale_negative_upper"
+
+[[item]]
+id = "library.theorem.float_order::float64_scale_negative_right_lower"
+path = "reference/library/index.md#float_orderfloat64_scale_negative_right_lower"
+
+[[item]]
+id = "library.theorem.float_order::float64_scale_negative_right_upper"
+path = "reference/library/index.md#float_orderfloat64_scale_negative_right_upper"
+
+[[item]]
+id = "library.theorem.float_order::float32_add_finite_monotone"
+path = "reference/library/index.md#float_orderfloat32_add_finite_monotone"
+
+[[item]]
+id = "library.theorem.float_order::float64_add_finite_monotone"
+path = "reference/library/index.md#float_orderfloat64_add_finite_monotone"
+
+[[item]]
+id = "library.theorem.float_order::float32_subtract_finite_monotone"
+path = "reference/library/index.md#float_orderfloat32_subtract_finite_monotone"
+
+[[item]]
+id = "library.theorem.float_order::float64_subtract_finite_monotone"
+path = "reference/library/index.md#float_orderfloat64_subtract_finite_monotone"

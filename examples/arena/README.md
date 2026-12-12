@@ -55,11 +55,11 @@ the separations of the arena object and the two backing ranges.
 `region->start == start`, `region->end == end`, and `0 <= start < end`.
 Nothing mentions a prefix.
 
-- `arena_init` zeroes the map, forms the iterated fact with `gather`, and
+- `arena_init` zeroes the map, forms the iterated clause with `fold(...[..])`, and
   returns `arena_init_outcome`: the untouched descriptor on failure, the
   state at `live == 0` on success, with every occupancy cell `0`.
 - `arena_destroy` requires every occupancy cell `0`, dissolves the fact with
-  `scatter`, and frees both allocations. The state cannot count occupied
+  `unfold(...[..])`, and frees both allocations. The state cannot count occupied
   cells, so this all-free precondition, not `live == 0`, is what makes the
   free safe.
 - `arena_alloc` places the region anywhere: failure returns the state at
@@ -114,7 +114,7 @@ residual resources holds
 rule for a kept region beside the one a call lends).
 
 The proof carries an occupancy invariant: every cell outside the live regions
-is free, spelled against the snapshots at which the regions were allocated
+is free, spelled against the states at which the regions were allocated
 (`k < at(z1, first->start) or at(z1, first->end) <= k`). Each allocation
 extends it from the callee's per-cell frame, each read and write preserves it
 through the callee's clause that every occupancy cell is unchanged, and each
@@ -126,16 +126,16 @@ the state's fields, one `have` per carried fact across each call.
 
 The value written through `first` is carried across the write through
 `second` with an explicit `transport` whose frame evidence is the kept range;
-`simp` does not find that step. The combined region's index `3` is in range by its
+`close()` does not find that step. The combined region's index `3` is in range by its
 fields: `r3.end == r3.start + 4` follows from the allocation's postcondition
 once `defined(r3.start + 4)` is proved on the field, and the cell written and
 read back is named through `r3.start`.
 
-Where `simp` was slow or did not close, the proof uses explicit steps and
-`simp() using` with listed premises. Already-instantiated facts close with
-`assumption`; equality chains normalize with their two stated equations.
+Where `close()` was slow or did not close, the proof uses explicit steps and
+`deduce` with listed premises. Already-instantiated facts close with
+`known`; equality chains normalize with their two stated equations.
 `arena_write` transports the unchanged occupancy read across the separated
-data store explicitly. `click expand --claim arena_pipeline.contract`
+data store explicitly. `click expand --claim examples/arena/arena_cells.click:3487`
 replaces the remaining smart steps with checked simple ones.
 
 ## Reuse after a free out of order
@@ -148,7 +148,7 @@ the new region is one of the freed cells. The proof shows that after the free
 the only free cells are `2` and `3`, and `arena_alloc`'s postcondition that
 the allocated cells were free before the call places the new region among
 them. With the allocation's length that is the freed interval itself, but the
-contract states only the containment: `simp` did not use a definedness fact
+contract states only the containment: `close()` did not use a definedness fact
 proved about the loaded `reused->start` to discharge the guard of the
 allocation's `reused->end == reused->start + 2`, as it does for one proved
 about a region field in the pipeline, and this fixture does not pin that.
@@ -182,6 +182,6 @@ holds an occupied cell).
   the cells it keeps owning.
 
 A guarded equality over `int64` terms no longer needs its bounds restated in
-the guard's own spelling: `simp` discharges an `int64` sum's or difference's
+the guard's own spelling: `close()` discharges an `int64` sum's or difference's
 definedness guard from the bounds in scope
 (`mdtests/guarded_postcondition_int64_bounds.md`).

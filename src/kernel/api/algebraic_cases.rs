@@ -9,24 +9,26 @@ use super::*;
 /// Payloads currently support signed 32/64-bit integers, pointers, and ADTs.
 pub fn algebraic_constructor_cases(value: &AlgebraicTerm) -> Option<Theorem> {
     let equality = Proposition::Equal(
-        Term::Algebraic(value.clone()),
-        Term::Algebraic(value.clone()),
+        Term::Algebraic(value.clone().into()),
+        Term::Algebraic(value.clone().into()),
     );
     let mut variables = KernelVariableGenerator::fresh_for(0, proposition_variables(&equality));
-    let cases = algebraic_constructor_case_equations(value, &mut || variables.next())?;
+    let cases = algebraic_constructor_case_equations(value, false, &mut || variables.next())?;
     let mut alternatives = cases
         .into_iter()
         .map(|(mut equation, binders)| {
             for (variable, sort) in binders.into_iter().rev() {
-                equation = Proposition::Exists {
-                    name: format!("case_field_{}", variable.0),
-                    var: variable,
+                equation = crate::kernel::quantifiers::close_exists(
+                    format!("case_field_{}", variable.0),
+                    variable,
                     sort,
-                    body: Box::new(equation),
-                };
+                    &equation,
+                )?;
             }
-            equation
+            Some(equation)
         })
+        .collect::<Option<Vec<_>>>()?
+        .into_iter()
         .rev();
     let last = alternatives.next()?;
     Some(Theorem::new(alternatives.fold(last, |right, left| {
@@ -39,13 +41,17 @@ pub fn algebraic_constructor_cases(value: &AlgebraicTerm) -> Option<Theorem> {
 /// the equations alone are not theorems.
 pub(in crate::kernel) fn algebraic_constructor_case_equations(
     value: &AlgebraicTerm,
+    reuse_concrete_pointers: bool,
     fresh: &mut impl FnMut() -> Variable,
 ) -> Option<Vec<(Proposition, Vec<(Variable, Sort)>)>> {
     if value.algebraic_type.rigid || !value.is_well_formed() {
         return None;
     }
-    let equality = |constructor| {
-        Proposition::Equal(Term::Algebraic(value.clone()), Term::Algebraic(constructor))
+    let equality = |constructor: AlgebraicTerm| {
+        Proposition::Equal(
+            Term::Algebraic(value.clone().into()),
+            Term::Algebraic(constructor.into()),
+        )
     };
     let mut alternatives = Vec::with_capacity(value.algebraic_type.variants.len());
     let mut seen = BTreeSet::new();
@@ -53,36 +59,53 @@ pub(in crate::kernel) fn algebraic_constructor_case_equations(
         if !seen.insert(&variant.name) {
             return None;
         }
+        let known_fields = match &value.node {
+            AlgebraicTermNode::Constructor {
+                variant: known,
+                fields,
+            } if reuse_concrete_pointers && known == &variant.name => Some(fields),
+            _ => None,
+        };
         let mut fields = Vec::with_capacity(variant.fields.len());
         let mut binders = Vec::with_capacity(variant.fields.len());
         for (index, field_type) in variant.fields.iter().enumerate() {
             let variable = fresh();
             let (sort, field) = match field_type {
-                AlgebraicValueType::C(c_type) | AlgebraicValueType::ObjectPointer(c_type, _) => {
-                    let sort = match c_type {
-                        CType::Int32 => Sort::CInt32,
-                        CType::Int64 => Sort::CInt64,
+                AlgebraicValueType::Program(program_type)
+                | AlgebraicValueType::ObjectPointer(program_type, _) => {
+                    let sort = match program_type {
+                        ProgramType::Int32 => Sort::ProgramInt32,
+                        ProgramType::Int64 => Sort::ProgramInt64,
                         ty if ty.is_pointer() => match field_type.object_class() {
-                            Some(class) => Sort::CObjectPointer(*ty, class),
-                            None => Sort::CPointer(*ty),
+                            Some(class) => Sort::ProgramObjectPointer(*ty, class),
+                            None => Sort::ProgramPointer(*ty),
                         },
                         // A Rust enum's narrower or unsigned integer field,
                         // or its `bool`, a byte.
-                        CType::Bool => Sort::CMachineInteger(MachineIntegerType::UInt8),
+                        ProgramType::Bool => Sort::ProgramInteger(MachineIntegerType::UInt8),
                         // A value of a Rust type parameter, or of a crate
                         // enum, is a term of its type.
-                        CType::Parameter(name) => Sort::Algebraic(name.algebraic_type()),
-                        ty => Sort::CMachineInteger(MachineIntegerType::from_c_type(*ty)?),
+                        ProgramType::Parameter(name) => Sort::Algebraic(name.algebraic_type()),
+                        ty => Sort::ProgramInteger(MachineIntegerType::from_program_type(*ty)?),
                     };
-                    (
-                        sort,
-                        AlgebraicValue::C(
-                            value
-                                .algebraic_type
-                                .symbolic_c_field_value(&variant.name, index, *c_type, variable)
-                                .with_pointer_object_class(field_type.object_class()),
-                        ),
-                    )
+                    // A match over a concrete model binds the pointer the
+                    // constructor carries. Reserve the binder's ordinal as
+                    // usual so later fields keep their identities.
+                    let field = match known_fields.and_then(|fields| fields.get(index)) {
+                        Some(AlgebraicValue::Program(value @ ProgramValue::Pointer(_))) => {
+                            value.clone()
+                        }
+                        _ => value
+                            .algebraic_type
+                            .symbolic_program_field_value(
+                                &variant.name,
+                                index,
+                                *program_type,
+                                variable,
+                            )
+                            .with_pointer_object_class(field_type.object_class()),
+                    };
+                    (sort, AlgebraicValue::Program(field))
                 }
                 AlgebraicValueType::Integer => (
                     Sort::Integer,
@@ -155,8 +178,8 @@ mod tests {
                 AlgebraicVariantType {
                     name: "Node".into(),
                     fields: vec![
-                        AlgebraicValueType::C(CType::Int32Pointer),
-                        AlgebraicValueType::C(CType::Int32),
+                        AlgebraicValueType::Program(ProgramType::Int32Pointer),
+                        AlgebraicValueType::Program(ProgramType::Int32),
                         AlgebraicValueType::Parameter("T".into()),
                         recursive.clone(),
                         recursive,
@@ -181,14 +204,14 @@ mod tests {
             panic!("two constructors")
         };
         assert!(
-            matches!(empty.as_ref(), Proposition::Equal(_, Term::Algebraic(AlgebraicTerm { node: AlgebraicTermNode::Constructor { variant, fields }, .. })) if variant == "Empty" && fields.is_empty())
+            matches!(&(empty.as_ref()), Proposition::Equal(_, term_source_0 @ Term::Algebraic(_)) if matches!((term_source_0.algebraic_native(),), (Some(AlgebraicTerm { node: AlgebraicTermNode::Constructor { variant, fields }, .. }),) if variant == "Empty" && fields.is_empty()))
         );
         let mut body = node.as_ref();
         let mut binders = BTreeSet::new();
         let mut ordered_binders = Vec::new();
         let expected_sorts = [
-            Sort::CPointer(CType::Int32Pointer),
-            Sort::CInt32,
+            Sort::ProgramPointer(ProgramType::Int32Pointer),
+            Sort::ProgramInt32,
             Sort::Algebraic(AlgebraicType::parameter("T".into())),
             Sort::Algebraic(value.algebraic_type.clone()),
             Sort::Algebraic(value.algebraic_type.clone()),
@@ -204,8 +227,8 @@ mod tests {
                 panic!("field witness")
             };
             assert_eq!(sort, &expected);
-            assert_ne!(*var, Variable(0));
-            assert!(binders.insert(*var));
+            assert!(var.is_bound());
+            assert!(binders.insert(**var));
             ordered_binders.push(*var);
             body = inner.as_ref();
         }
@@ -213,27 +236,35 @@ mod tests {
         else {
             panic!("constructor equation")
         };
-        assert_eq!(scrutinee, &value);
-        assert!(constructor.checked_constructor_fields().is_some());
+        assert_eq!(scrutinee.old_form(), &value);
+        assert!(
+            constructor
+                .old_form()
+                .checked_constructor_fields()
+                .is_some()
+        );
         assert_eq!(
-            constructor.checked_constructor_fields().unwrap(),
+            constructor.old_form().checked_constructor_fields().unwrap(),
             &[
-                AlgebraicValue::C(symbolic_call_result(
-                    CType::Int32Pointer,
-                    ordered_binders[0]
+                AlgebraicValue::Program(symbolic_call_result(
+                    ProgramType::Int32Pointer,
+                    *ordered_binders[0]
                 )),
-                AlgebraicValue::C(symbolic_call_result(CType::Int32, ordered_binders[1])),
+                AlgebraicValue::Program(symbolic_call_result(
+                    ProgramType::Int32,
+                    *ordered_binders[1]
+                )),
                 AlgebraicValue::Algebraic(AlgebraicTerm {
                     algebraic_type: AlgebraicType::parameter("T".into()),
-                    node: AlgebraicTermNode::Variable(ordered_binders[2])
+                    node: AlgebraicTermNode::Variable(*ordered_binders[2])
                 }),
                 AlgebraicValue::Algebraic(AlgebraicTerm {
                     algebraic_type: value.algebraic_type.clone(),
-                    node: AlgebraicTermNode::Variable(ordered_binders[3])
+                    node: AlgebraicTermNode::Variable(*ordered_binders[3])
                 }),
                 AlgebraicValue::Algebraic(AlgebraicTerm {
                     algebraic_type: value.algebraic_type.clone(),
-                    node: AlgebraicTermNode::Variable(ordered_binders[4])
+                    node: AlgebraicTermNode::Variable(*ordered_binders[4])
                 }),
             ]
         );
@@ -257,7 +288,7 @@ mod tests {
                 },
                 AlgebraicVariantType {
                     name: "Some".into(),
-                    fields: vec![AlgebraicValueType::C(CType::Int32)],
+                    fields: vec![AlgebraicValueType::Program(ProgramType::Int32)],
                 },
             ],
         );
@@ -279,8 +310,8 @@ mod tests {
                     AlgebraicResultMatchArm {
                         binding_names: Default::default(),
                         variant: "Some".into(),
-                        bindings: vec![AlgebraicValue::C(symbolic_call_result(
-                            CType::Int32,
+                        bindings: vec![AlgebraicValue::Program(symbolic_call_result(
+                            ProgramType::Int32,
                             Variable(2),
                         ))],
                         body: AlgebraicTerm {
@@ -288,13 +319,13 @@ mod tests {
                             node: AlgebraicTermNode::PureFunctionApplication {
                                 name: "opaque".into(),
                                 arguments: vec![
-                                    PureFunctionArgument::Algebraic(variable(3)),
+                                    PureFunctionArgument::algebraic(variable(3)),
                                     PureFunctionArgument::Value(symbolic_call_result(
-                                        CType::Int32Pointer,
+                                        ProgramType::Int32Pointer,
                                         Variable(4),
                                     )),
                                     PureFunctionArgument::Value(symbolic_call_result(
-                                        CType::Int32,
+                                        ProgramType::Int32,
                                         Variable(5),
                                     )),
                                 ],
@@ -305,8 +336,8 @@ mod tests {
             },
         };
         let equality = Proposition::Equal(
-            Term::Algebraic(value.clone()),
-            Term::Algebraic(value.clone()),
+            Term::Algebraic(value.clone().into()),
+            Term::Algebraic(value.clone().into()),
         );
         assert_eq!(
             proposition_variables(&equality),
@@ -319,12 +350,12 @@ mod tests {
         let Proposition::Exists { var, body, .. } = some.as_ref() else {
             panic!("bound payload")
         };
-        assert_eq!(*var, Variable(6));
+        assert!(var.is_bound());
         let Proposition::Equal(Term::Algebraic(original), _) = body.as_ref() else {
             panic!("equation")
         };
         // Exhaustion preserves the expression, including its unknown match.
-        assert_eq!(original, &value);
+        assert_eq!(original.old_form(), &value);
         let mut incomplete_match = value.clone();
         let AlgebraicTermNode::Match { arms, .. } = &mut incomplete_match.node else {
             unreachable!()
@@ -373,7 +404,7 @@ mod tests {
                 "Unsupported",
                 vec![AlgebraicVariantType {
                     name: "Value".into(),
-                    fields: vec![AlgebraicValueType::C(CType::Void)],
+                    fields: vec![AlgebraicValueType::Program(ProgramType::Void)],
                 }],
             ),
         ] {
@@ -417,21 +448,24 @@ mod tests {
             "Cell",
             vec![AlgebraicVariantType {
                 name: "Cell".into(),
-                fields: vec![AlgebraicValueType::C(CType::Int32)],
+                fields: vec![AlgebraicValueType::Program(ProgramType::Int32)],
             }],
         );
         for (variant, fields) in [
             (
                 "Cell",
-                vec![AlgebraicValue::C(symbolic_call_result(
-                    CType::Int32Pointer,
+                vec![AlgebraicValue::Program(symbolic_call_result(
+                    ProgramType::Int32Pointer,
                     Variable(0),
                 ))],
             ),
-            ("Other", vec![AlgebraicValue::C(int32(0))]),
+            ("Other", vec![AlgebraicValue::Program(int32(0))]),
             (
                 "Cell",
-                vec![AlgebraicValue::C(int32(0)), AlgebraicValue::C(int32(1))],
+                vec![
+                    AlgebraicValue::Program(int32(0)),
+                    AlgebraicValue::Program(int32(1)),
+                ],
             ),
         ] {
             assert!(
@@ -472,7 +506,7 @@ mod tests {
                     left
                 };
                 assert!(
-                    matches!(arm, Proposition::Equal(_, Term::Algebraic(AlgebraicTerm { node: AlgebraicTermNode::Constructor { variant, fields }, .. })) if variant == &format!("V{i}") && fields.is_empty())
+                    matches!(&(arm), Proposition::Equal(_, term_source_0 @ Term::Algebraic(_)) if matches!((term_source_0.algebraic_native(),), (Some(AlgebraicTerm { node: AlgebraicTermNode::Constructor { variant, fields }, .. }),) if variant == &format!("V{i}") && fields.is_empty()))
                 );
             }
         }
@@ -482,9 +516,9 @@ mod tests {
     fn constructor_cases_preserve_generic_instantiation_in_recursive_tails() {
         for item in [
             AlgebraicValueType::Parameter("T".into()),
-            AlgebraicValueType::C(CType::Int32),
-            AlgebraicValueType::C(CType::Int64),
-            AlgebraicValueType::C(CType::VoidPointer),
+            AlgebraicValueType::Program(ProgramType::Int32),
+            AlgebraicValueType::Program(ProgramType::Int64),
+            AlgebraicValueType::Program(ProgramType::VoidPointer),
         ] {
             let key = AlgebraicValueType::Algebraic {
                 name: "List".into(),
@@ -526,9 +560,11 @@ mod tests {
                 AlgebraicValueType::Parameter(name) => {
                     Sort::Algebraic(AlgebraicType::parameter(name))
                 }
-                AlgebraicValueType::C(CType::Int32) => Sort::CInt32,
-                AlgebraicValueType::C(CType::Int64) => Sort::CInt64,
-                AlgebraicValueType::C(CType::VoidPointer) => Sort::CPointer(CType::VoidPointer),
+                AlgebraicValueType::Program(ProgramType::Int32) => Sort::ProgramInt32,
+                AlgebraicValueType::Program(ProgramType::Int64) => Sort::ProgramInt64,
+                AlgebraicValueType::Program(ProgramType::VoidPointer) => {
+                    Sort::ProgramPointer(ProgramType::VoidPointer)
+                }
                 _ => unreachable!(),
             };
             assert_eq!(head_sort, &expected);
@@ -544,7 +580,12 @@ mod tests {
             let Proposition::Equal(_, Term::Algebraic(constructor)) = body.as_ref() else {
                 panic!("constructor")
             };
-            assert!(constructor.checked_constructor_fields().is_some());
+            assert!(
+                constructor
+                    .old_form()
+                    .checked_constructor_fields()
+                    .is_some()
+            );
         }
     }
 }

@@ -1,0 +1,17 @@
+{
+  "units": {
+    "borrow": {
+      "language": "rust",
+      "sources": {
+        "borrow.rs": {}
+      },
+      "crate": {
+        "name": "borrow",
+        "edition": "2021",
+        "features": [],
+        "roots": ["borrow::caller"],
+        "files": ["borrow.rs"]
+      }
+    }
+  }
+}

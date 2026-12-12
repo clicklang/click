@@ -5,6 +5,32 @@
 use super::*;
 
 #[test]
+fn proof_mutex_live_lookup_ignores_unrelated_initializations() {
+    let kind = crate::kernel::SpecMutexResourceKind::Live;
+    let address = mutex(0);
+    let missing = mutex(1024);
+    let mut samples = Vec::new();
+    for size in [16, 64, 256] {
+        let mut context = MutexContext::new(ExecutionState::new());
+        for index in 0..size {
+            context = context.initialize_empty(mutex(index), 40).unwrap();
+        }
+        let ((present, absent), work) = crate::persistent::measure_persistent_work(|| {
+            (
+                kind.resource_at(context.state(), &address),
+                kind.resource_at(context.state(), &missing),
+            )
+        });
+        assert!(present.is_some());
+        assert!(absent.is_none());
+        samples.push(work);
+    }
+    for pair in samples.windows(2) {
+        assert!(pair[1] <= pair[0] + 16, "{samples:?}");
+    }
+}
+
+#[test]
 fn assumed_guard_lookup_does_not_scan_unrelated_resources() {
     let assumptions = PureFactContext::new();
     let address = mutex(0);
@@ -17,7 +43,7 @@ fn assumed_guard_lookup_does_not_scan_unrelated_resources() {
             state.resources =
                 state
                     .resources
-                    .unchecked_with_fact(CResourceFact::own(CResource::Token {
+                    .unchecked_with_fact(ResourceFact::own(Resource::Token {
                         name: format!("unrelated{index}"),
                         arguments: vec![].into(),
                     }));
@@ -39,25 +65,31 @@ fn assumed_guard_lookup_does_not_scan_unrelated_resources() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2s in the parallel gate"]
 fn symbolic_guard_lookup_and_exchange_use_indexed_paths() {
-    use super::super::super::CResourceSnapshot;
+    use super::super::super::ResourceStateSource;
     let assumptions = PureFactContext::new();
     let mut samples = Vec::new();
     for size in [16usize, 64, 256, 1024] {
-        let mut state = CState::new();
+        let mut state = ExecutionState::new();
         state.preserves_mutex_protocols = true;
         // Every input is a distinct opaque guard over the same empty memory.
         // Assemble and validate that frame once; the measured exchange below
         // still consumes and reinstalls its selected guard through checked APIs.
         let guards = (0..size)
-            .map(|index| evaluate_guard(&state, &state, mutex(index), CResourceSnapshot::Current))
+            .map(|index| evaluate_guard(&state, &state, mutex(index), ResourceStateSource::Current))
             .collect::<Vec<_>>();
         state.resources = ResourceContext::new()
             .try_compose_with_facts(guards, &assumptions)
             .unwrap();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let fact = evaluate_guard(&state, &state, mutex(size / 2), CResourceSnapshot::Current);
+            let fact = evaluate_guard(
+                &state,
+                &state,
+                mutex(size / 2),
+                ResourceStateSource::Current,
+            );
             assert!(state.resources.satisfies_fact(&fact, &assumptions));
             let removed = state
                 .resources
@@ -79,12 +111,13 @@ fn symbolic_guard_lookup_and_exchange_use_indexed_paths() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn guard_transitions_touch_only_logarithmic_index_paths() {
     let assumptions = PureFactContext::new();
     let mut samples = Vec::new();
     for size in [16usize, 64, 256, 1024] {
-        let mut context = MutexContext::new(CState::new());
+        let mut context = MutexContext::new(ExecutionState::new());
         for index in 0..size {
             context = context.initialize_empty(mutex(index), 40).unwrap();
             context = context
@@ -113,12 +146,13 @@ fn guard_transitions_touch_only_logarithmic_index_paths() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn lifetime_transitions_do_not_scan_unrelated_owners() {
     let assumptions = PureFactContext::new();
     let mut samples = Vec::new();
     for size in [16usize, 64, 256, 1024] {
-        let mut context = MutexContext::new(CState::new());
+        let mut context = MutexContext::new(ExecutionState::new());
         for index in 0..size {
             context = context.initialize_empty(mutex(index), 40).unwrap();
         }
@@ -143,6 +177,7 @@ fn lifetime_transitions_do_not_scan_unrelated_owners() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn automatic_storage_query_does_not_scan_unrelated_initializations() {
     let mut samples = Vec::new();
@@ -153,12 +188,12 @@ fn automatic_storage_query_does_not_scan_unrelated_initializations() {
             context = context.initialize_empty(mutex(index), 40).unwrap();
         }
         let (result, unrelated_work) = crate::instrumentation::measure_deterministic_work(|| {
-            automatic_storage_refusal(context.state(), "holder", &address.block)
+            automatic_storage_refusal(context.state(), "holder", &address.base)
         });
         assert!(result.is_none());
         context = context.initialize_empty(address.clone(), 40).unwrap();
         let (result, overlapping_work) = crate::instrumentation::measure_deterministic_work(|| {
-            automatic_storage_refusal(context.state(), "holder", &address.block)
+            automatic_storage_refusal(context.state(), "holder", &address.base)
         });
         assert!(result.is_some());
         samples.push((size, unrelated_work, overlapping_work));
@@ -174,6 +209,7 @@ fn automatic_storage_query_does_not_scan_unrelated_initializations() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn abstract_reservation_queries_do_not_scan_other_mutexes_in_one_object() {
     use super::super::super::*;
@@ -181,7 +217,7 @@ fn abstract_reservation_queries_do_not_scan_other_mutexes_in_one_object() {
     let assumptions = PureFactContext::new();
     let mut samples = Vec::new();
     for size in [16, 64, 256, 1024] {
-        let mut state = CState::new();
+        let mut state = ExecutionState::new();
         state.mutex_input_reservations = MutexInputReservations::from_ranges(
             (0..size).map(|index| storage_range(&base.offset_by_bytes(index * 64), 40)),
         );
@@ -216,6 +252,7 @@ fn abstract_reservation_queries_do_not_scan_other_mutexes_in_one_object() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn reservation_index_queries_same_object_in_logarithmic_work() {
     use super::super::super::*;
@@ -223,7 +260,7 @@ fn reservation_index_queries_same_object_in_logarithmic_work() {
     let base = mutex(91_104);
     let mut samples = Vec::new();
     for size in [16, 64, 256, 1024] {
-        let mut context = MutexContext::new(CState::new());
+        let mut context = MutexContext::new(ExecutionState::new());
         for index in 0..size {
             context = context
                 .initialize_empty(base.offset_by_bytes(index * 64), 40)
@@ -266,13 +303,11 @@ fn reservation_index_queries_same_object_in_logarithmic_work() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn initialization_storage_lookup_is_indexed_within_one_object() {
     use super::super::super::*;
-    let base = Pointer {
-        block: PointerBlock::Heap(91_001),
-        offset: PointerOffsetTerm::Constant(0),
-    };
+    let base = Address::new(AddressBase::Heap(91_001), AddressOffset::constant(0));
     let mut samples = vec![];
     for size in [16usize, 64, 256, 1024] {
         let assumptions = PureFactContext::new();
@@ -280,8 +315,8 @@ fn initialization_storage_lookup_is_indexed_within_one_object() {
         for index in 0..size {
             // Alternate units, so the index must compare bytes, not element indices.
             let width = if index % 2 == 0 { 1 } else { 8 };
-            resources = resources.unchecked_with_fact(CResourceFact::own_memory(
-                CMemoryRange::new_with_element_width(
+            resources = resources.unchecked_with_fact(ResourceFact::own_memory(
+                MemoryRange::new_with_element_width(
                     base.clone(),
                     ((index * 64) as u32 / width).into(),
                     ((index * 64 + 40) as u32 / width).into(),
@@ -289,7 +324,7 @@ fn initialization_storage_lookup_is_indexed_within_one_object() {
                 ),
             ));
         }
-        let state = CState::new().with_resource_context(resources);
+        let state = ExecutionState::new().with_resource_context(resources);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for index in [0, size / 2, size - 1] {
                 let pointer = base.offset_by_bytes((index * 64) as u32);
@@ -326,58 +361,42 @@ fn initialization_storage_lookup_is_indexed_within_one_object() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.2s in the parallel gate"]
 fn retirement_alias_index_skips_unrelated_objects_at_multiple_sizes() {
     use super::super::super::*;
     let mut samples = vec![];
     let assumptions = PureFactContext::new();
     for size in [16usize, 64, 256, 1024] {
-        let mut context = MutexContext::new(CState::new());
+        let mut context = MutexContext::new(ExecutionState::new());
         for index in 0..size {
             for block in [
-                PointerBlock::Heap(index as u64),
-                PointerBlock::Concrete(format!("local:{index}")),
+                AddressBase::Heap(index as u64),
+                AddressBase::Concrete(format!("local:{index}")),
             ] {
                 context = context
-                    .initialize_empty(
-                        Pointer {
-                            block,
-                            offset: PointerOffsetTerm::constant(0),
-                        },
-                        40,
-                    )
+                    .initialize_empty(Address::new(block, AddressOffset::constant(0)), 40)
                     .unwrap();
             }
         }
-        let queries = [PointerBlock::Heap(90_000), PointerBlock::ExternalArgument];
+        let queries = [AddressBase::Heap(90_000), AddressBase::ExternalArgument];
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for block in &queries {
-                let range = allocation_range(
-                    Pointer {
-                        block: block.clone(),
-                        offset: PointerOffsetTerm::constant(0),
-                    },
-                    48,
-                );
+                let range =
+                    allocation_range(Address::new(block.clone(), AddressOffset::constant(0)), 48);
                 assert!(
                     storage_retirement_refusal(context.state(), &range, &assumptions).is_none()
                 );
             }
         });
-        let symbolic = Pointer::symbolic(Variable(90_001));
+        let symbolic = Address::symbolic(Variable(90_001));
         let context = context.initialize_empty(symbolic, 40).unwrap();
         let (_, ambiguous_work) = crate::instrumentation::measure_deterministic_work(|| {
             for block in queries {
-                let range = allocation_range(
-                    Pointer {
-                        block,
-                        offset: PointerOffsetTerm::constant(0),
-                    },
-                    48,
-                );
+                let range = allocation_range(Address::new(block, AddressOffset::constant(0)), 48);
                 assert!(matches!(
                     storage_retirement_refusal(context.state(), &range, &assumptions),
-                    Some(CRuntimeError::MutexStorageSeparationRequired { .. })
+                    Some(RuntimeError::MutexStorageSeparationRequired { .. })
                 ));
             }
         });
@@ -394,12 +413,13 @@ fn retirement_alias_index_skips_unrelated_objects_at_multiple_sizes() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn storage_retirement_lookup_ignores_unrelated_mutex_blocks() {
     let mut samples = Vec::new();
     let assumptions = PureFactContext::new();
     for size in [16, 64, 256, 1024] {
-        let mut state = MutexContext::new(CState::new());
+        let mut state = MutexContext::new(ExecutionState::new());
         for index in 0..size {
             state = state.initialize_empty(mutex(index), 40).unwrap();
         }
@@ -429,7 +449,7 @@ fn loop_mutex_join_work_tracks_changed_keys_not_unrelated_mutexes() {
     let mut work = Vec::new();
     let mut replacement_work = Vec::new();
     for size in [32, 128, 512] {
-        let mut head = MutexContext::new(CState::new());
+        let mut head = MutexContext::new(ExecutionState::new());
         for index in 0..size {
             head = head.initialize_empty(mutex(index), 40).unwrap();
         }
@@ -478,7 +498,7 @@ fn automatic_use_acquisition_does_not_scan_the_resource_frame() {
     let assumptions = PureFactContext::new();
     let mut samples = Vec::new();
     for size in [16, 64, 256] {
-        let mut context = MutexContext::new(CState::new())
+        let mut context = MutexContext::new(ExecutionState::new())
             .initialize_empty(mutex(0), 40)
             .unwrap();
         let (lent, _) = context.lend_use(&mutex(0), &assumptions).unwrap();
@@ -488,7 +508,7 @@ fn automatic_use_acquisition_does_not_scan_the_resource_frame() {
                 context
                     .state
                     .resources
-                    .unchecked_with_fact(CResourceFact::own(CResource::Token {
+                    .unchecked_with_fact(ResourceFact::own(Resource::Token {
                         name: format!("frame{index}"),
                         arguments: vec![].into(),
                     }));
@@ -512,24 +532,24 @@ fn automatic_use_acquisition_does_not_scan_the_resource_frame() {
 }
 
 #[test]
-fn use_loan_round_trip_does_not_scan_unrelated_mutexes() {
+fn use_borrow_round_trip_does_not_scan_unrelated_mutexes() {
     let mut samples = Vec::new();
     for size in [16, 64, 256] {
         let assumptions = PureFactContext::new();
-        let mut initialized = MutexContext::new(CState::new());
+        let mut initialized = MutexContext::new(ExecutionState::new());
         for index in 0..size {
             initialized = initialized.initialize_empty(mutex(index), 40).unwrap();
         }
         let ((recovered, work), persistent_work) =
             crate::persistent::measure_persistent_work(|| {
                 crate::instrumentation::measure_deterministic_work(|| {
-                    let (lent, loan) = initialized.lend_use(&mutex(0), &assumptions).unwrap();
+                    let (lent, borrow) = initialized.lend_use(&mutex(0), &assumptions).unwrap();
                     let (held, _) = lent
-                        .acquire_using(&mutex(0), loan.usage, &assumptions)
+                        .acquire_using(&mutex(0), borrow.usage, &assumptions)
                         .unwrap();
                     held.release_current(&mutex(0), &assumptions)
                         .unwrap()
-                        .recover_use(&loan, &assumptions)
+                        .recover_use(&borrow, &assumptions)
                         .unwrap()
                 })
             });
@@ -539,7 +559,7 @@ fn use_loan_round_trip_does_not_scan_unrelated_mutexes() {
     for pair in samples.windows(2) {
         assert!(
             pair[1].1 <= pair[0].1 * 2 && pair[1].2 <= pair[0].2 * 2,
-            "one mutex loan scans unrelated initializations: {samples:?}"
+            "one mutex borrow scans unrelated initializations: {samples:?}"
         );
     }
 }

@@ -7,10 +7,12 @@ use click::surface::ProgramInputs;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+#[path = "support/claims.rs"]
+mod claims;
 
 use click::languages::c::compiler_import::PreparedCImport;
 use click::surface::{
-    expand_c0_prepared_tactic_source_at, verify_c0_prepared_sources, verify_sources_at,
+    expand_c_prepared_tactic_source_at, verify_c_prepared_sources, verify_sources_at,
 };
 use serde_json::json;
 
@@ -27,8 +29,10 @@ fn describe_project(description: &Path) -> Result<PathBuf, String> {
     let mut sources = serde_json::Map::new();
     for source in config["sources"].as_array().unwrap() {
         let mut entry = json!({"args": source["args"]});
-        if let Some(projection) = source.get("projection") {
-            entry["projection"] = projection.clone();
+        for field in ["projection", "functions"] {
+            if let Some(value) = source.get(field) {
+                entry[field] = value.clone();
+            }
         }
         sources.insert(source["path"].as_str().unwrap().to_string(), entry);
     }
@@ -175,6 +179,7 @@ impl Drop for Project {
 /// project prepared at two paths writes the same lock, so each copy's import
 /// has the same identity.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5.4s in the parallel gate"]
 fn compiler_import_project_locks_are_portable() {
     let first = Project::new();
@@ -195,13 +200,14 @@ fn compiler_import_project_locks_are_portable() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn compiler_import_fixture_verifies_targets_and_checked_expansion() {
     let project = Project::new();
     create_lock(&project.config()).expect("lock real compiler input");
     let imports = load_imports(&project.config()).expect("offline locked import");
     let proof = project.proof();
-    let verified = verify_c0_prepared_sources(&proof, &imports).expect("compiler-backed proof");
+    let verified = verify_c_prepared_sources(&proof, &imports).expect("compiler-backed proof");
     assert!(!verified.is_empty());
     for theorem in verified {
         assert_eq!(
@@ -209,7 +215,7 @@ fn compiler_import_fixture_verifies_targets_and_checked_expansion() {
             Some(imports[0].identity())
         );
     }
-    let offset = proof.rfind("execute();").unwrap();
+    let offset = proof.rfind("ensures result == 15;").unwrap();
     let line = proof[..offset]
         .bytes()
         .filter(|byte| *byte == b'\n')
@@ -218,10 +224,10 @@ fn compiler_import_fixture_verifies_targets_and_checked_expansion() {
     let column = offset - proof[..offset].rfind('\n').unwrap();
     verify_sources_at(&proof, &ProgramInputs::Prepared(&imports), line, column)
         .expect("targeted imported proof");
-    let expanded = expand_c0_prepared_tactic_source_at(&proof, &imports, line, column)
+    let expanded = expand_c_prepared_tactic_source_at(&proof, &imports, line, column)
         .expect("checked compiler-backed tactic expansion");
     assert_ne!(expanded, proof);
-    verify_c0_prepared_sources(&expanded, &imports).expect("expanded certificate verifies");
+    verify_c_prepared_sources(&expanded, &imports).expect("expanded certificate verifies");
     let sites =
         click::surface::smart_tactic_source_sites(&proof, &ProgramInputs::Prepared(&imports))
             .unwrap();
@@ -237,7 +243,7 @@ fn compiler_import_fixture_verifies_targets_and_checked_expansion() {
         &positions,
     )
     .unwrap();
-    verify_c0_prepared_sources(&batch.source, &imports).expect("batch compiler-backed expansion");
+    verify_c_prepared_sources(&batch.source, &imports).expect("batch compiler-backed expansion");
     let scoped = click::surface::ClickProject::new(
         "main.click",
         [click::surface::ClickModuleSource::new(
@@ -252,14 +258,15 @@ fn compiler_import_fixture_verifies_targets_and_checked_expansion() {
         &positions,
     )
     .unwrap();
-    click::surface::verify_c0_prepared_project(&scoped.with_entry_source(batch.source), &imports)
+    click::surface::verify_c_prepared_project(&scoped.with_entry_source(batch.source), &imports)
         .expect("batch project compiler-backed expansion");
     fs::write(project.0.join("main.click"), &expanded).unwrap();
     let reloaded = load_imports(&project.config()).expect("proof edits do not invalidate C input");
-    verify_c0_prepared_sources(&expanded, &reloaded).expect("offline imported expanded proof");
+    verify_c_prepared_sources(&expanded, &reloaded).expect("offline imported expanded proof");
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn compiler_import_define_changes_require_refresh_and_change_the_proof() {
     let project = Project::new();
@@ -270,35 +277,37 @@ fn compiler_import_define_changes_require_refresh_and_change_the_proof() {
     create_lock(&project.config()).unwrap();
     let second = load_imports(&project.config()).unwrap();
     assert_ne!(first[0].identity(), second[0].identity());
-    assert!(verify_c0_prepared_sources(&project.proof(), &second).is_err());
+    assert!(verify_c_prepared_sources(&project.proof(), &second).is_err());
     let corrected = project.proof().replace("15", "7");
-    verify_c0_prepared_sources(&corrected, &second).expect("changed compiler-selected branch");
+    verify_c_prepared_sources(&corrected, &second).expect("changed compiler-selected branch");
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn compiler_import_identity_binds_invocation_even_when_c_bytes_match() {
     let project = Project::new();
     create_lock(&project.config()).unwrap();
     let first = load_imports(&project.config()).unwrap();
-    let original = fs::read(project.0.join(".click/main/main.c.i")).unwrap();
+    let original = fs::read(project.0.join(".click/captures/main/main.c.i")).unwrap();
     project.configure(1, &["-DUNUSED_CONFIGURATION_VALUE=123"]);
     assert!(load_imports(&project.config()).is_err());
     create_lock(&project.config()).unwrap();
     let second = load_imports(&project.config()).unwrap();
     assert_eq!(
         original,
-        fs::read(project.0.join(".click/main/main.c.i")).unwrap()
+        fs::read(project.0.join(".click/captures/main/main.c.i")).unwrap()
     );
     assert_ne!(first[0].identity(), second[0].identity());
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn compiler_import_header_and_artifact_changes_cannot_reuse_a_lock() {
     let project = Project::new();
     create_lock(&project.config()).unwrap();
-    let artifact = project.0.join(".click/main/main.c.i");
+    let artifact = project.0.join(".click/captures/main/main.c.i");
     let original = fs::read(&artifact).unwrap();
     fs::write(&artifact, "int answer(void) { return 999; }\n").unwrap();
     assert!(load_imports(&project.config()).is_err());
@@ -311,11 +320,12 @@ fn compiler_import_header_and_artifact_changes_cannot_reuse_a_lock() {
     assert!(load_imports(&project.config()).is_err());
     create_lock(&project.config()).unwrap();
     let imports = load_imports(&project.config()).unwrap();
-    verify_c0_prepared_sources(&project.proof().replace("15", "16"), &imports)
+    verify_c_prepared_sources(&project.proof().replace("15", "16"), &imports)
         .expect("changed configured system header has checked behavior");
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn compiler_import_lowering_error_points_to_original_header() {
     let project = Project::new();
@@ -326,7 +336,7 @@ fn compiler_import_lowering_error_points_to_original_header() {
     .unwrap();
     create_lock(&project.config()).unwrap();
     let imports = load_imports(&project.config()).unwrap();
-    let error = verify_c0_prepared_sources(&project.proof(), &imports).unwrap_err();
+    let error = verify_c_prepared_sources(&project.proof(), &imports).unwrap_err();
     assert!(
         error.message().contains("context.h:2"),
         "{}",
@@ -335,6 +345,7 @@ fn compiler_import_lowering_error_points_to_original_header() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 8s in the parallel gate"]
 fn compiler_import_reproduces_header_existence_and_preserves_unsupported_bodies() {
     let project = Project::new();
@@ -344,18 +355,18 @@ fn compiler_import_reproduces_header_existence_and_preserves_unsupported_bodies(
     ).unwrap();
     create_lock(&project.config()).unwrap();
     let imports = load_imports(&project.config()).unwrap();
-    verify_c0_prepared_sources(&project.proof(), &imports).unwrap();
+    verify_c_prepared_sources(&project.proof(), &imports).unwrap();
     let original_identity = imports[0].identity().to_string();
     fs::write(project.0.join("optional.h"), "#define OPTIONAL_VALUE 16\n").unwrap();
-    // A locked import means the prepared snapshot, including the absence of
+    // A locked import means the prepared state, including the absence of
     // this header. Only an explicit refresh selects the newly added header.
     let still_locked = load_imports(&project.config()).unwrap();
     assert_eq!(still_locked[0].identity(), original_identity);
-    verify_c0_prepared_sources(&project.proof(), &still_locked).unwrap();
+    verify_c_prepared_sources(&project.proof(), &still_locked).unwrap();
     create_lock(&project.config()).unwrap();
     let imports = load_imports(&project.config()).unwrap();
     assert_ne!(imports[0].identity(), original_identity);
-    verify_c0_prepared_sources(&project.proof().replace("15", "16"), &imports).unwrap();
+    verify_c_prepared_sources(&project.proof().replace("15", "16"), &imports).unwrap();
 
     // The sidecar does not mention this function. Its effects still must reach
     // the C frontend and be rejected, rather than be removed as metadata.
@@ -365,10 +376,11 @@ fn compiler_import_reproduces_header_existence_and_preserves_unsupported_bodies(
     create_lock(&project.config()).unwrap();
     let imports = load_imports(&project.config()).unwrap();
     assert!(imports[0].source().contains("unmentioned"));
-    assert!(verify_c0_prepared_sources(&project.proof().replace("15", "16"), &imports).is_err());
+    assert!(verify_c_prepared_sources(&project.proof().replace("15", "16"), &imports).is_err());
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn compiler_import_rejects_semantic_directives_and_target_options() {
     let project = Project::new();
@@ -390,6 +402,7 @@ fn compiler_import_rejects_semantic_directives_and_target_options() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn compiler_import_results_bind_helpers_in_other_translation_units() {
     let project = Project::new();
@@ -416,7 +429,7 @@ fn compiler_import_results_bind_helpers_in_other_translation_units() {
     let proof = format!("verifying \"helper.c\";\n{}", project.proof());
     create_lock(&project.config()).unwrap();
     let first = load_imports(&project.config()).unwrap();
-    let verified = verify_c0_prepared_sources(&proof, &first).unwrap();
+    let verified = verify_c_prepared_sources(&proof, &first).unwrap();
     let identity = verified[0].import_identity.clone().unwrap();
     assert_eq!(
         identity.len(),
@@ -430,14 +443,14 @@ fn compiler_import_results_bind_helpers_in_other_translation_units() {
     );
     let reversed = first.iter().rev().cloned().collect::<Vec<_>>();
     assert_eq!(
-        verify_c0_prepared_sources(&proof, &reversed).unwrap()[0]
+        verify_c_prepared_sources(&proof, &reversed).unwrap()[0]
             .import_identity
             .as_deref(),
         Some(identity.as_str())
     );
     let duplicate = [first[0].clone(), first[0].clone(), first[1].clone()];
     assert!(
-        verify_c0_prepared_sources(&proof, &duplicate)
+        verify_c_prepared_sources(&proof, &duplicate)
             .unwrap_err()
             .message()
             .contains("duplicate")
@@ -455,7 +468,7 @@ fn compiler_import_results_bind_helpers_in_other_translation_units() {
         second[0].identity(),
         "the calling C unit itself did not change"
     );
-    let changed = verify_c0_prepared_sources(&proof.replace("15", "16"), &second).unwrap();
+    let changed = verify_c_prepared_sources(&proof.replace("15", "16"), &second).unwrap();
     assert_ne!(
         changed[0].import_identity.as_deref(),
         Some(identity.as_str())
@@ -463,6 +476,7 @@ fn compiler_import_results_bind_helpers_in_other_translation_units() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn compiler_import_preserves_explicit_external_assumption_reporting() {
     let project = Project::new();
@@ -474,12 +488,12 @@ fn compiler_import_preserves_explicit_external_assumption_reporting() {
     let proof = "target \"x86_64-unknown-linux-gnu\";\nmode \"kernel\";\nverifying \"main.c\";\nextern int32 external_identity(int32 x) { requires x >= 0; ensures result == x; }\nint32 caller(int32 x) { requires x >= 0; ensures result == x; }\n";
     create_lock(&project.config()).unwrap();
     let imports = load_imports(&project.config()).unwrap();
-    let assumptions = click::surface::c0_prepared_external_dependencies(proof, &imports).unwrap();
+    let assumptions = click::surface::c_prepared_external_dependencies(proof, &imports).unwrap();
     assert_eq!(
         assumptions.get("caller"),
         Some(&vec!["external_identity".to_string()])
     );
-    verify_c0_prepared_sources(proof, &imports).unwrap();
+    verify_c_prepared_sources(proof, &imports).unwrap();
 }
 
 fn configure_userspace(project: &Project) {
@@ -495,6 +509,7 @@ fn configure_userspace(project: &Project) {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn userspace_compiler_import_verifies_profile_and_expansion() {
     let project = Project::new();
@@ -517,27 +532,27 @@ int answer(void) { return ANSWER; }
 "#,
     )
     .unwrap();
-    let proof = "target \"x86_64-unknown-linux-gnu\"; verifying \"main.c\"; int answer() { ensures result == 42; } by { execute(); simp(); }";
+    let proof = "target \"x86_64-unknown-linux-gnu\"; verifying \"main.c\"; int answer() { ensures result == 42; }";
     create_lock(&project.config()).unwrap();
     let imports = load_imports(&project.config()).unwrap();
-    let verified = verify_c0_prepared_sources(proof, &imports).unwrap();
+    let verified = verify_c_prepared_sources(proof, &imports).unwrap();
     assert!(verified.iter().all(|theorem| {
         theorem.target() == click::languages::c::target::CTarget::X86_64LinuxUserspace
             && theorem.import_identity.as_deref() == Some(imports[0].identity())
     }));
-    let column = proof.find("execute();").unwrap() + 1;
-    let expanded = expand_c0_prepared_tactic_source_at(proof, &imports, 1, column).unwrap();
-    verify_c0_prepared_sources(&expanded, &imports).unwrap();
+    let column = proof.find("ensures result == 42;").unwrap() + 1;
+    let expanded = expand_c_prepared_tactic_source_at(proof, &imports, 1, column).unwrap();
+    verify_c_prepared_sources(&expanded, &imports).unwrap();
     // Both whole-file and selected-site checking must reject a target mismatch.
     let wrong = proof.replace("verifying", "mode \"kernel\"; verifying");
-    let error = verify_c0_prepared_sources(&wrong, &imports).unwrap_err();
+    let error = verify_c_prepared_sources(&wrong, &imports).unwrap_err();
     assert!(
         error.message().contains("but the sidecar selects"),
         "{error:?}"
     );
-    let column = wrong.find("execute();").unwrap() + 1;
+    let column = wrong.find("ensures result == 42;").unwrap() + 1;
     assert!(verify_sources_at(&wrong, &ProgramInputs::Prepared(&imports), 1, column).is_err());
-    assert!(expand_c0_prepared_tactic_source_at(&wrong, &imports, 1, column).is_err());
+    assert!(expand_c_prepared_tactic_source_at(&wrong, &imports, 1, column).is_err());
     // Opened headers remain lock dependencies even when their bytes do not
     // affect the selected function.
     fs::write(project.0.join("profile.h"), "/* changed header */\n").unwrap();
@@ -545,6 +560,7 @@ int answer(void) { return ANSWER; }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn userspace_and_kernel_imports_have_distinct_identity_for_identical_c() {
     let project = Project::new();
@@ -555,22 +571,42 @@ fn userspace_and_kernel_imports_have_distinct_identity_for_identical_c() {
     .unwrap();
     create_lock(&project.config()).unwrap();
     let kernel = load_imports(&project.config()).unwrap();
-    let original = fs::read(project.0.join(".click/main/main.c.i")).unwrap();
+    let original = fs::read(project.0.join(".click/captures/main/main.c.i")).unwrap();
     configure_userspace(&project);
     assert!(load_imports(&project.config()).is_err());
     create_lock(&project.config()).unwrap();
     let userspace = load_imports(&project.config()).unwrap();
     assert_eq!(
         original,
-        fs::read(project.0.join(".click/main/main.c.i")).unwrap()
+        fs::read(project.0.join(".click/captures/main/main.c.i")).unwrap()
     );
     assert_ne!(kernel[0].identity(), userspace[0].identity());
-    let proof = "target \"x86_64-unknown-linux-gnu\"; verifying \"main.c\"; int answer() { ensures result == 42; } by { execute(); simp(); }";
-    assert!(verify_c0_prepared_sources(proof, &kernel).is_err());
-    verify_c0_prepared_sources(proof, &userspace).unwrap();
+    let proof = "target \"x86_64-unknown-linux-gnu\"; verifying \"main.c\"; int answer() { ensures result == 42; }";
+    assert!(verify_c_prepared_sources(proof, &kernel).is_err());
+    verify_c_prepared_sources(proof, &userspace).unwrap();
 }
 
 #[test]
+fn userspace_string_header_skips_the_legacy_fallback() {
+    let project = Project::new();
+    configure_userspace(&project);
+    fs::write(
+        project.0.join("main.c"),
+        r#"
+#include <string.h>
+#define HAVE_STRINGS_H 1
+#if defined(HAVE_STRINGS_H) && !defined(_STRING_H) && !defined(__USE_BSD)
+#include <strings.h>
+#endif
+size_t answer(void) { return strlen("hello"); }
+"#,
+    )
+    .unwrap();
+    create_lock(&project.config()).unwrap();
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.5s in the parallel gate"]
 fn userspace_compiler_import_refuses_profile_overrides_and_ambient_headers() {
     let project = Project::new();
@@ -598,10 +634,11 @@ fn userspace_compiler_import_refuses_profile_overrides_and_ambient_headers() {
     fs::write(project.0.join("main.c"), "#include <pthread.h>\n").unwrap();
     let error = create_lock(&project.config()).unwrap_err();
     assert!(error.contains("pthread.h"), "{error}");
-    assert!(!project.0.join(".click/main/main.c.i").exists());
+    assert!(!project.0.join(".click/captures/main/main.c.i").exists());
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn compiler_import_dependency_closure_projection_is_an_explicit_checked_option() {
     let project = Project::new();
@@ -633,19 +670,73 @@ fn compiler_import_dependency_closure_projection_is_an_explicit_checked_option()
     let imports = load_imports(&project.config()).expect("load the projected import");
     assert!(!imports[0].source().contains("unused_stray"));
     assert!(imports[0].source().contains("from_header"));
-    verify_c0_prepared_sources(&project.proof(), &imports).expect("the kept proof verifies");
+    verify_c_prepared_sources(&project.proof(), &imports).expect("the kept proof verifies");
 
     // Without the projection the same artifact is refused at the stray
     // assembly, and the configuration change is a different lock.
     fs::write(project.config(), &original_config).unwrap();
     create_lock(&project.config()).expect("lock the whole import");
     let imports = load_imports(&project.config()).expect("load the whole import");
-    let error = verify_c0_prepared_sources(&project.proof(), &imports)
+    let error = verify_c_prepared_sources(&project.proof(), &imports)
         .expect_err("the whole unit includes the stray assembly");
     assert!(
         error.message().contains("inline assembly"),
         "{}",
         error.message()
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 1s focused; locks and checks both dependency cases"]
+fn compiler_import_projects_only_selected_functions_and_their_dependencies() {
+    let project = Project::new();
+    configure_userspace(&project);
+    let mut config: serde_json::Value =
+        serde_json::from_slice(&fs::read(project.config()).unwrap()).unwrap();
+    let set_roots = |config: &mut serde_json::Value, roots: &[&str]| {
+        config["sources"][0]["projection"] = json!("dependency-closure");
+        config["sources"][0]["functions"] = json!(roots);
+        fs::write(project.config(), serde_json::to_vec_pretty(config).unwrap()).unwrap();
+    };
+    let source = "struct slot { int payload; };\n\
+                  static int sibling(struct slot *obj) { return (*(&obj->payload) = 1); }\n\
+                  int selected(void) { return 42; }\n";
+    fs::write(project.0.join("main.c"), source).unwrap();
+    let proof = r#"verifying "main.c"; int selected() { ensures result == 42; }"#;
+    set_roots(&mut config, &["selected"]);
+    create_lock(&project.config()).unwrap();
+    let lock: serde_json::Value =
+        serde_json::from_slice(&fs::read(project.0.join(".click/captures/manifest.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        unit_lock(&lock)["sources"][0]["functions"],
+        json!(["selected"])
+    );
+    let imports = load_imports(&project.config()).unwrap();
+    assert!(!imports[0].source().contains("sibling"));
+    verify_c_prepared_sources(proof, &imports).unwrap();
+
+    set_roots(&mut config, &["sibling"]);
+    let error = load_imports(&project.config()).expect_err("the root list is locked");
+    assert!(error.contains("does not match its description"), "{error}");
+    assert!(error.contains("click capture"), "{error}");
+    set_roots(&mut config, &["selected"]);
+
+    let caller = source.replace("return 42;", "struct slot value; return sibling(&value);");
+    fs::write(project.0.join("main.c"), caller).unwrap();
+    create_lock(&project.config()).unwrap();
+    let imports = load_imports(&project.config()).unwrap();
+    assert!(imports[0].source().contains("static int sibling"));
+    let error =
+        verify_c_prepared_sources(proof, &imports).expect_err("the called body is required");
+    let diagnostic = error.to_string();
+    assert!(diagnostic.contains("main.c:2"), "{diagnostic}");
+    assert!(
+        diagnostic.contains(
+            "assignment expressions require a supported scalar variable or struct field target"
+        ),
+        "{diagnostic}"
     );
 }
 
@@ -719,30 +810,31 @@ fn zlib_imports(root: &Path, source: &str) -> Result<Vec<PreparedCImport>, Strin
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 1.4s in the parallel gate"]
 fn pinned_zlib_empty_contract_verifies_offline_and_relocates() {
     let root = zlib_project();
     let imports =
         zlib_imports(root.path(), ZLIB_ADLER32).expect("offline locked zlib source closure");
     let proof = fs::read_to_string(root.path().join("empty.click")).unwrap();
-    let verified =
-        verify_c0_prepared_sources(&proof, &imports).expect("unchanged zlib empty input");
+    let verified = verify_c_prepared_sources(&proof, &imports).expect("unchanged zlib empty input");
     assert_eq!(verified.len(), 1);
     assert_eq!(
         verified[0].import_identity.as_deref(),
         Some(imports[0].identity())
     );
-    let offset = proof.find("execute();").unwrap();
+    let offset = proof.find("ensures").unwrap();
     let line = proof[..offset]
         .bytes()
         .filter(|byte| *byte == b'\n')
         .count()
         + 1;
     let column = offset - proof[..offset].rfind('\n').unwrap();
-    let expanded = expand_c0_prepared_tactic_source_at(&proof, &imports, line, column)
+    let expanded = expand_c_prepared_tactic_source_at(&proof, &imports, line, column)
         .expect("checked zlib execution expansion");
-    verify_c0_prepared_sources(&expanded, &imports).expect("expanded zlib contract");
+    verify_c_prepared_sources(&expanded, &imports).expect("expanded zlib contract");
     let false_claim = proof.replace("ensures result == 1u64", "ensures result == 2u64");
-    assert!(verify_c0_prepared_sources(&false_claim, &imports).is_err());
+    assert!(verify_c_prepared_sources(&false_claim, &imports).is_err());
     let header = root.path().join("../../vendor/zlib-1.3.1/zutil.h");
     fs::write(
         &header,
@@ -756,6 +848,7 @@ fn pinned_zlib_empty_contract_verifies_offline_and_relocates() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s shared specification, expansion, and negative contracts"]
 fn pinned_zlib_one_byte_matches_checked_shared_specification_offline() {
     let root = zlib_project();
@@ -772,7 +865,7 @@ fn pinned_zlib_one_byte_matches_checked_shared_specification_offline() {
             "import \"byte.click\";",
             include_str!("../design/adler32/project/zlib/byte.click"),
         );
-    let verified = verify_c0_prepared_sources(&proof, &imports).expect("shared one-byte checksum");
+    let verified = verify_c_prepared_sources(&proof, &imports).expect("shared one-byte checksum");
     let implementation = verified
         .iter()
         .find(|claim| claim.function_block.signature().name() == "adler32_z")
@@ -781,16 +874,16 @@ fn pinned_zlib_one_byte_matches_checked_shared_specification_offline() {
         implementation.import_identity.as_deref(),
         Some(imports[0].identity())
     );
-    let offset = proof.rfind("execute();").unwrap();
+    let offset = proof.rfind("step_until(function.exit);").unwrap();
     let line = proof[..offset]
         .bytes()
         .filter(|byte| *byte == b'\n')
         .count()
         + 1;
     let column = offset - proof[..offset].rfind('\n').unwrap();
-    let expanded = expand_c0_prepared_tactic_source_at(&proof, &imports, line, column)
+    let expanded = expand_c_prepared_tactic_source_at(&proof, &imports, line, column)
         .expect("checked original return expansion");
-    verify_c0_prepared_sources(&expanded, &imports).expect("expanded shared checksum proof");
+    verify_c_prepared_sources(&expanded, &imports).expect("expanded shared checksum proof");
     for invalid in [
         proof.replace(
             "ensures to_integer(result) == adler_spec_checksum_u64(old(buf), 1u64, 1, 0);",
@@ -807,6 +900,7 @@ fn pinned_zlib_one_byte_matches_checked_shared_specification_offline() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: original short loop, expansion, and authority mutations"]
 fn pinned_zlib_short_loop_matches_checked_shared_specification_offline() {
     let root = zlib_project();
@@ -833,7 +927,7 @@ fn pinned_zlib_short_loop_matches_checked_shared_specification_offline() {
             1,
         )
         .replace("import \"../adler32-spec-bridge.click\";", "");
-    let checked = verify_c0_prepared_sources(&proof, &imports)
+    let checked = verify_c_prepared_sources(&proof, &imports)
         .expect("short-loop shared checksum, termination, and input preservation");
     assert_eq!(
         checked
@@ -852,16 +946,16 @@ fn pinned_zlib_short_loop_matches_checked_shared_specification_offline() {
             Some(imports[0].identity())
         );
     }
-    let offset = proof.find("execute_until(loop(0));").unwrap();
+    let offset = proof.find("step_until(loop(0).entry);").unwrap();
     let line = proof[..offset]
         .bytes()
         .filter(|byte| *byte == b'\n')
         .count()
         + 1;
     let column = offset - proof[..offset].rfind('\n').unwrap();
-    let expanded = expand_c0_prepared_tactic_source_at(&proof, &imports, line, column)
+    let expanded = expand_c_prepared_tactic_source_at(&proof, &imports, line, column)
         .expect("checked original loop-entry expansion");
-    verify_c0_prepared_sources(&expanded, &imports).expect("expanded short-loop checksum proof");
+    verify_c_prepared_sources(&expanded, &imports).expect("expanded short-loop checksum proof");
     for invalid in [
         proof.replace("views buf[0u64..len];", "views buf[0u64..len - 1u64];"),
         proof.replacen("views buf[0u64..len];", "", 1),
@@ -890,19 +984,21 @@ fn pinned_zlib_short_loop_matches_checked_shared_specification_offline() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.9s in the parallel gate"]
 fn pinned_zlib_null_reset_is_independent_of_seed_and_nonunit_length() {
     let root = zlib_project();
     let imports = zlib_imports(root.path(), ZLIB_ADLER32).unwrap();
     let proof = include_str!("../design/adler32/project/zlib/reset.click");
-    verify_c0_prepared_sources(proof, &imports).expect("unchanged C null reset path");
+    verify_c_prepared_sources(proof, &imports).expect("unchanged C null reset path");
     assert!(
-        verify_c0_prepared_sources(&proof.replace("result == 1u64", "result == 2u64"), &imports)
+        verify_c_prepared_sources(&proof.replace("result == 1u64", "result == 2u64"), &imports)
             .is_err()
     );
     // The original source's one-byte fast path precedes its null check.
     // That path needs byte-read authority and is outside the reset contract.
     assert!(
-        verify_c0_prepared_sources(
+        verify_c_prepared_sources(
             &proof.replace("requires len != 1u64;", "requires len == 1u64;"),
             &imports
         )
@@ -911,6 +1007,8 @@ fn pinned_zlib_null_reset_is_independent_of_seed_and_nonunit_length() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 5.1s in the parallel gate"]
 fn adler_c_rust_correspondence_requires_matched_inputs() {
     let source = include_str!("../design/adler32/project/adler2/correspondence.click").replace(
         "import \"../adler32-spec-u64.click\";",
@@ -942,8 +1040,8 @@ fn adler_c_rust_correspondence_requires_matched_inputs() {
             "requires to_integer(rust_result) == adler_spec_checksum_u64(rust_bytes, length, initial_a + 1, initial_b);",
         ),
         (
-            "ensures c_result == (uint64)rust_result by",
-            "ensures c_result == (uint64)rust_result + 1u64 by",
+            "ensures c_result == rust_result as uint64 by",
+            "ensures c_result == rust_result as uint64 + 1u64 by",
         ),
         ("requires rust_a == 1u32;", "requires rust_a == 2u32;"),
     ] {
@@ -959,6 +1057,7 @@ fn adler_c_rust_correspondence_requires_matched_inputs() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: correspondence expansion and every shared-specification body"]
 fn adler_c_rust_correspondence_expands_with_checked_dependencies() {
     let source = include_str!("../design/adler32/project/adler2/correspondence.click").replace(
@@ -968,12 +1067,17 @@ fn adler_c_rust_correspondence_expands_with_checked_dependencies() {
     click::surface::verify_click_theorems(&source)
         .expect("result correspondence and every shared-specification dependency body");
     let mut expanded = source.clone();
-    for label in [
-        "adler_result_widen.ensures_0",
-        "adler_c_rust_results.ensures_0",
-        "adler_c_rust_reset.ensures_0",
+    for clause in [
+        "‸ensures to_integer(word",
+        "‸ensures c_result == rust_result",
+        "‸ensures c_result == (",
     ] {
-        expanded = click::surface::expand_c0_claim_source_by_label(&expanded, &[], label)
+        let label = &claims::claim(
+            &expanded,
+            &click::surface::ProgramInputs::Bundle(vec![]),
+            clause,
+        );
+        expanded = click::surface::expand_c_claim_source_by_label(&expanded, &[], label)
             .expect("checked C/Rust correspondence expansion");
     }
     click::surface::verify_click_theorems(&expanded)
@@ -985,13 +1089,14 @@ fn adler_c_rust_correspondence_expands_with_checked_dependencies() {
 /// the old spec's probe that the first 2^32 bytes sum to zero no longer goes
 /// through, because a `uint64` length does not wrap to 0.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 20s full-width specification, its int32 bridge, and a wrap probe"]
 fn adler_uint64_specification_agrees_with_the_int32_one_and_does_not_narrow() {
     let source = adler_specifications();
     let past_int32 = "theorem adler_byte_past_four_gib(bytes: uint8[]) {
  ensures adler_byte_sum_u64(bytes, 4294967297u64) == adler_byte_sum_u64(bytes, 4294967296u64) + to_integer(bytes[4294967296u64]) by {
-  apply(adler_sum_append_u64(bytes, 4294967297u64)) using { 0u64 < 4294967297u64; };
-  simp();
+  apply(adler_sum_append_u64(bytes, 4294967297u64));
+  close();
  }
 }";
     click::surface::verify_click_theorems(&format!("{source}\n{past_int32}"))
@@ -999,10 +1104,10 @@ fn adler_uint64_specification_agrees_with_the_int32_one_and_does_not_narrow() {
     let wrapped = "theorem adler_four_gib_wraps(bytes: uint8[], length: uint64) {
  requires length == 4294967296u64;
  ensures adler_byte_sum_u64(bytes, length) == 0 by {
-  have length == 0u64 by simp();
-  rewrite(length == 0u64);
+  have length == 0u64 by close();
+  rewrite(length, 0u64);
   apply(adler_sum_empty_u64(bytes, 0));
-  simp();
+  close();
  }
 }";
     assert!(
@@ -1012,6 +1117,7 @@ fn adler_uint64_specification_agrees_with_the_int32_one_and_does_not_narrow() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: unchanged DO16 checksum proof, checked helpers, and mutations"]
 fn pinned_zlib_sixteen_block_matches_checked_shared_specification_offline() {
     let root = zlib_project();
@@ -1038,7 +1144,7 @@ fn pinned_zlib_sixteen_block_matches_checked_shared_specification_offline() {
             "import \"../adler32-spec-bridge.click\";",
             &adler_specifications(),
         );
-    let checked = verify_c0_prepared_sources(&proof, &imports)
+    let checked = verify_c_prepared_sources(&proof, &imports)
         .expect("DO16 shared checksum, termination, byte preservation, and all helper bodies");
     let contracts: Vec<_> = checked
         .iter()
@@ -1051,16 +1157,16 @@ fn pinned_zlib_sixteen_block_matches_checked_shared_specification_offline() {
             Some(imports[0].identity())
         );
     }
-    let offset = proof.find("execute_until(loop(3));").unwrap();
+    let offset = proof.find("step_until(loop(3).entry);").unwrap();
     let line = proof[..offset]
         .bytes()
         .filter(|byte| *byte == b'\n')
         .count()
         + 1;
     let column = offset - proof[..offset].rfind('\n').unwrap();
-    let expanded = expand_c0_prepared_tactic_source_at(&proof, &imports, line, column)
+    let expanded = expand_c_prepared_tactic_source_at(&proof, &imports, line, column)
         .expect("checked original DO16 loop-entry expansion");
-    verify_c0_prepared_sources(&expanded, &imports).expect("expanded DO16 checksum proof");
+    verify_c_prepared_sources(&expanded, &imports).expect("expanded DO16 checksum proof");
     for invalid in [
         proof.replacen("views buf[0u64..len];", "", 1),
         proof.replacen("views buf[0u64..len];", "views buf[0u64..len - 1u64];", 1),
@@ -1080,11 +1186,12 @@ fn pinned_zlib_sixteen_block_matches_checked_shared_specification_offline() {
         ),
     ] {
         assert_ne!(proof, invalid);
-        assert!(verify_c0_prepared_sources(&invalid, &imports).is_err());
+        assert!(verify_c_prepared_sources(&invalid, &imports).is_err());
     }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: repeated DO16 checksum, checked helpers, expansion, and mutations"]
 fn pinned_zlib_repeated_blocks_match_checked_shared_specification_offline() {
     let root = zlib_project();
@@ -1115,7 +1222,7 @@ fn pinned_zlib_repeated_blocks_match_checked_shared_specification_offline() {
             "import \"../adler32-spec-bridge.click\";",
             &adler_specifications(),
         );
-    let checked = verify_c0_prepared_sources(&proof, &imports)
+    let checked = verify_c_prepared_sources(&proof, &imports)
         .expect("repeated-block checksum, termination, byte preservation, and all helper bodies");
     let contracts: Vec<_> = checked
         .iter()
@@ -1128,13 +1235,13 @@ fn pinned_zlib_repeated_blocks_match_checked_shared_specification_offline() {
             Some(imports[0].identity())
         );
     }
-    let expanded = click::surface::expand_c0_prepared_claim_source_by_label(
+    let expanded = click::surface::expand_c_prepared_claim_source_by_label(
         &proof,
         &imports,
-        "adler32_z.contract",
+        &claims::claim(&proof, &click::surface::ProgramInputs::Prepared(&imports), "ensures forall (k: uint64) { k < old(len) implies old(buf)[k] == old(buf[k]) };\n} ‸by"),
     )
     .expect("checked complete repeated-block certificate expansion");
-    verify_c0_prepared_sources(&expanded, &imports)
+    verify_c_prepared_sources(&expanded, &imports)
         .expect("expanded repeated-block checksum and every helper body");
     for invalid in [
         proof.replacen("views buf[0u64..len];", "", 1),
@@ -1155,11 +1262,12 @@ fn pinned_zlib_repeated_blocks_match_checked_shared_specification_offline() {
         ),
     ] {
         assert_ne!(proof, invalid);
-        assert!(verify_c0_prepared_sources(&invalid, &imports).is_err());
+        assert!(verify_c_prepared_sources(&invalid, &imports).is_err());
     }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: NMAX batch checksum, checked helpers, expansion, and mutations"]
 fn pinned_zlib_nmax_batch_matches_checked_shared_specification_offline() {
     let root = zlib_project();
@@ -1194,7 +1302,7 @@ fn pinned_zlib_nmax_batch_matches_checked_shared_specification_offline() {
             "import \"../adler32-spec-bridge.click\";",
             &adler_specifications(),
         );
-    let checked = verify_c0_prepared_sources(&proof, &imports)
+    let checked = verify_c_prepared_sources(&proof, &imports)
         .expect("NMAX batch checksum, termination, byte preservation, and all helper bodies");
     let contracts: Vec<_> = checked
         .iter()
@@ -1207,13 +1315,13 @@ fn pinned_zlib_nmax_batch_matches_checked_shared_specification_offline() {
             Some(imports[0].identity())
         );
     }
-    let expanded = click::surface::expand_c0_prepared_claim_source_by_label(
+    let expanded = click::surface::expand_c_prepared_claim_source_by_label(
         &proof,
         &imports,
-        "adler32_z.contract",
+        &claims::claim(&proof, &click::surface::ProgramInputs::Prepared(&imports), "ensures forall (k: uint64) { k < old(len) implies old(buf)[k] == old(buf[k]) };\n } ‸by"),
     )
     .expect("checked complete NMAX batch certificate expansion");
-    verify_c0_prepared_sources(&expanded, &imports)
+    verify_c_prepared_sources(&expanded, &imports)
         .expect("expanded NMAX batch checksum and every helper body");
     for invalid in [
         proof.replacen("views buf[0u64..len];", "", 1),
@@ -1234,11 +1342,12 @@ fn pinned_zlib_nmax_batch_matches_checked_shared_specification_offline() {
         ),
     ] {
         assert_ne!(proof, invalid);
-        assert!(verify_c0_prepared_sources(&invalid, &imports).is_err());
+        assert!(verify_c_prepared_sources(&invalid, &imports).is_err());
     }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: symbolic DO16 count, lane, and read-bound theorem bodies"]
 fn pinned_zlib_window_lemmas_have_checked_bodies() {
     let source = include_str!("../design/adler32/project/zlib/window.click")
@@ -1267,6 +1376,7 @@ fn pinned_zlib_window_lemmas_have_checked_bodies() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: shared checksum library and native block recurrence bodies"]
 fn pinned_zlib_block_lemmas_have_checked_bodies() {
     let source = include_str!("../design/adler32/project/zlib/block.click")
@@ -1291,6 +1401,7 @@ fn pinned_zlib_block_lemmas_have_checked_bodies() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: seeded NMAX arithmetic, reduction, prefix composition, and expansion"]
 fn pinned_zlib_seeded_batch_lemmas_have_checked_bodies() {
     let source = include_str!("../design/adler32/project/zlib/seeded-batch.click")
@@ -1325,50 +1436,55 @@ fn pinned_zlib_seeded_batch_lemmas_have_checked_bodies() {
     click::surface::verify_click_theorems(&source)
         .expect("seeded native recurrence, reductions, prefix composition, and all dependencies");
     let mut expanded = source.clone();
-    for label in [
-        "zlib_seeded_component_step.ensures_0",
-        "zlib_seeded_reduced_components.ensures_0",
-        "zlib_seeded_reduced_components.ensures_1",
-        "zlib_seeded_reduced_components.ensures_2",
-        "zlib_seeded_batch_concat.ensures_0",
-        "zlib_seeded_batch_concat.ensures_1",
-        "zlib_stream_batch_read_bound.ensures_0",
-        "zlib_stream_batch_read_bound.ensures_1",
-        "zlib_stream_batch_read_bound.ensures_2",
-        "zlib_stream_batch_read_bound.ensures_3",
-        "zlib_stream_batch_read_bound.ensures_4",
-        "zlib_native_cursor_join.ensures_0",
-        "zlib_stream_batch_lane_bound.ensures_0",
-        "zlib_stream_remaining_step.ensures_0",
-        "zlib_stream_remaining_step.ensures_1",
-        "zlib_stream_remaining_step.ensures_2",
-        "zlib_stream_remaining_step.ensures_3",
-        "zlib_stream_prefix_step.ensures_0",
-        "zlib_stream_capacity_step.ensures_0",
-        "zlib_stream_tail_read_bound.ensures_0",
-        "zlib_stream_tail_read_bound.ensures_1",
-        "zlib_scalar_seeded_component_step.ensures_0",
-        "zlib_stream_split_count.ensures_0",
-        "zlib_raw_seeded_batch_concat.ensures_0",
-        "zlib_raw_seeded_batch_concat.ensures_1",
-        "zlib_components_pack.ensures_0",
-        "zlib_stream_scalar_read_bound.ensures_0",
-        "zlib_stream_scalar_read_bound.ensures_1",
-        "zlib_stream_concat_bound.ensures_0",
+    for clause in [
+        "requires to_integer(b) <= 65520 + 1481280 * to_integer(n);\n ‸ensures",
+        "‸ensures to_integer(a % 65521u64) == adler_spec_a(bytes, length",
+        "‸ensures to_integer(b % 65521u64) == adler_spec_b(bytes, length",
+        "‸ensures a ",
+        "requires to_integer(b0) == adler_spec_b(bytes, prefix, 1, 0);\n requires to_integer(a) == to_integer(a0) + adler_byte_sum(bytes + prefix, length);\n requires to_integer(b) == to_integer(b0) + to_integer(length) * to_integer(a0) + adler_weighted_sum(bytes + prefix, length, length);\n ‸ensures",
+        "‸ensures to_integer(b % 65521u64) == adler_spec_b(bytes, prefix + length, 1, 0) by {\n  apply(zlib_seeded_reduced_components(bytes + prefix, length, a, b, a0, b0));\n  apply(adler_spec_b_concat(",
+        "‸ensures remaining",
+        "‸ensures to_integer(5552u64)",
+        "‸ensures to_integer((total - remaining - 5552u64) + (5552u64 - zlib_batch_remaining(n))) <=",
+        "‸ensures to_integer((total - remaining - 5552u64) + (5552u64 - zlib_batch_remaining(n))) < ",
+        "‸ensures to_integer((total - remaining - 5552u64) + (5552u64 - zlib_batch_remaining(n)) + 16u64",
+        "‸ensures base + first",
+        "‸ensures to_integer((total - remaining - 5552u64) + (5552u64 - zlib_batch_remaining(n)) + lane",
+        "theorem zlib_stream_remaining_step(total: uint64, remaining: uint64, amount: uint64) {\n requires remaining <= total;\n requires total <= 22208u64;\n requires amount <= remaining;\n ‸ensures",
+        "‸ensures to_integer(total - (remaining - amount)) <= to_integer(22208u64",
+        "‸ensures to_integer(remaining - amount) == to_integer(remaining) - to_integer(amount) by {\n  have to_integer(remaining - amount) == to_integer(remaining) - to_integer(amount); close();\n }\n ensures to_integer(zlib_prefix_count(total, remaining - amount)) == to_integer(zlib_prefix_count(total, remaining)) + to_integer(amount) by {\n  apply(zlib_uint64_difference_bound(total, remaining, 22208u64));",
+        "‸ensures to_integer(zlib_prefix_count(total, remaining - amount)) == to_integer(zlib_prefix_count(total, remaining)) + to_integer(amount) by {\n  apply(zlib_uint64_difference_bound(total, remaining, 22208u64));",
+        "‸ensures to_integer(zlib_prefix_count(total, remaining - amount)) == to_integer(zlib_prefix_count(total, remaining) ",
+        "‸ensures to_integer(16u64 * n as uint64 ",
+        "‸ensures to_integer(total - remaining) <= to_integer(22192u64",
+        "‸ensures to_integer(total - remaining + lane) < to_integer(total) by deduce(remaining <= total, total <= 22208u64",
+        "requires to_integer(b) <= 10000000000 + 1504080 * to_integer(n);\n ‸ensures",
+        "‸ensures to_integer(zlib_prefix_count(total, remaining)) == to_integer(zlib_prefix_count",
+        "requires to_integer(b0 % 65521u64) == adler_spec_b(bytes, prefix, 1, 0);\n requires to_integer(a) == to_integer(a0) + adler_byte_sum(bytes + prefix, length);\n requires to_integer(b) == to_integer(b0) + to_integer(length) * to_integer(a0) + adler_weighted_sum(bytes + prefix, length, length);\n ‸ensures",
+        "‸ensures to_integer(b % 65521u64) == adler_spec_b(bytes, prefix + length, 1, 0) by {\n  apply(zlib_seeded_reduced_components(bytes + prefix, length, a, b, a0, b0));\n  apply(integer::uint64_remainder_to_integer(a0, 65521u64)); apply(integer::uint64_remainder_to_integer(b0, 65521u64));",
+        "requires to_integer(b % 65521u64) == adler_spec_b(bytes, length, 1, 0);\n ‸ensures",
+        "‸ensures to_integer(total - remaining) < ",
+        "‸ensures to_integer(total - remaining) <= to_integer(22207u64",
+        "‸ensures to_integer(prefix",
     ] {
-        expanded = click::surface::expand_c0_claim_source_by_label(&expanded, &[], label)
+        let label = &claims::claim(
+            &expanded,
+            &click::surface::ProgramInputs::Bundle(vec![]),
+            clause,
+        );
+        expanded = click::surface::expand_c_claim_source_by_label(&expanded, &[], label)
             .expect("checked seeded batch certificate expansion");
     }
     click::surface::verify_click_theorems(&expanded)
         .expect("expanded seeded batch lemmas and every dependency");
     for (correct, incorrect) in [
         (
-            "ensures to_integer(a + (uint64)(uint32)value) == to_integer(a0) + adler_byte_sum(bytes, n + 1)",
-            "ensures to_integer(a + (uint64)(uint32)value) == to_integer(a0) + adler_byte_sum(bytes, n + 1) + 1",
+            "ensures to_integer(a + value as uint32 as uint64) == to_integer(a0) + adler_byte_sum(bytes, n + 1)",
+            "ensures to_integer(a + value as uint32 as uint64) == to_integer(a0) + adler_byte_sum(bytes, n + 1) + 1",
         ),
         (
-            "and to_integer(b + (a + (uint64)(uint32)value)) == to_integer(b0) + to_integer(n + 1) * to_integer(a0)",
-            "and to_integer(b + (a + (uint64)(uint32)value)) == to_integer(n + 1) * to_integer(a0)",
+            "and to_integer(b + (a + value as uint32 as uint64)) == to_integer(b0) + to_integer(n + 1) * to_integer(a0)",
+            "and to_integer(b + (a + value as uint32 as uint64)) == to_integer(n + 1) * to_integer(a0)",
         ),
         (
             "ensures to_integer(b % 65521u64) == adler_spec_b(bytes, prefix + length, 1, 0)",
@@ -1428,20 +1544,171 @@ int32_t label_fits(const char *label) {
 }
 "#;
 
+#[test]
+fn hosted_errno_and_math_bind_to_their_library_interfaces() {
+    use click::surface::{
+        ClickModuleSource, ClickProject, ModelFamily, verify_project_with_summary,
+    };
+
+    let source = r#"
+#include <errno.h>
+#include <math.h>
+#ifndef errno
+#error errno must be declared by its header
+#endif
+#if EINVAL != 22
+#error unexpected EINVAL value
+#endif
+#ifndef INFINITY
+#error INFINITY must be declared by its header
+#endif
+
+int *error_address(void) { return &errno; }
+int error_number(void) { return EINVAL; }
+int read_error(void) { return errno; }
+
+double magnitude(double x) { return fabs(x); }
+float zero_magnitude(void) { return fabsf(-0.0f); }
+int negative_infinity(void) { return isinf(-INFINITY); }
+int classifications(void) { return isnan(NAN) && !isfinite(HUGE_VAL); }
+"#;
+    let proof = r#"verifying "main.c";
+int32* error_address() { ensures result != 0; }
+int32 error_number() { ensures result == 22; }
+double magnitude(double x) {
+    requires x < float64_from_bits(0u64);
+    ensures result == -x;
+}
+float zero_magnitude() { ensures result == float32_from_bits(0u32); }
+int32 negative_infinity() { ensures result == -1; }
+int32 classifications() { ensures result == 1; }
+"#;
+    assert!(
+        click::languages::c::source::local_include_paths("main.c", source)
+            .expect("discover the modeled header macros in direct C")
+            .is_empty()
+    );
+    let project = userspace_import(&[("main.c", source)], &[]);
+    let config = project.path().join("main.import-description.json");
+    create_lock(&config).expect("preprocess the modeled errno and math headers");
+    let imports = load_imports(&config).expect("load both locked headers offline");
+    let sidecar = ClickProject::new(
+        "main.click",
+        [ClickModuleSource::new("main.click", proof, [])],
+    );
+    for inputs in [
+        ProgramInputs::Bundle(vec![("main.c", source)]),
+        ProgramInputs::Prepared(&imports),
+    ] {
+        let (summary, proofs) = verify_project_with_summary(&sidecar, &inputs).unwrap();
+        assert_eq!(proofs.expect("both headers verify").len(), 6);
+        for (caller, callee) in [
+            ("error_address", "__errno_location"),
+            ("magnitude", "fabs"),
+            ("zero_magnitude", "fabsf"),
+            ("negative_infinity", "__builtin_isinf_sign"),
+        ] {
+            assert!(summary.assumptions[caller].iter().any(|assumption| {
+                assumption.family == ModelFamily::CLibrary && assumption.name == callee
+            }));
+        }
+    }
+    let unauthorized = r#"verifying "main.c";
+int32 read_error() { ensures true; }
+"#;
+    let error = verify_c_prepared_sources(unauthorized, &imports).unwrap_err();
+    assert!(
+        error.message().contains("missing resource fact"),
+        "{error:?}"
+    );
+    let incorrect = proof.replace("ensures result == -1;", "ensures result == 1;");
+    assert!(verify_c_prepared_sources(&incorrect, &imports).is_err());
+}
+
 const LABEL_PROOF: &str = r#"target "x86_64-unknown-linux-gnu";
 verifying "main.c";
 
 int32 label_fits(const char* label) {
     let n: uint64;
-    views click::cstr::cstr_at(label, n);
+    views click::c::string::cstr_at(label, n);
     ensures result == 0 or result == 1;
-} by {
-    execute();
-    simp();
 }
 "#;
 
 #[test]
+fn hosted_assert_and_unistd_work_with_direct_and_captured_sources() {
+    use click::surface::{
+        ClickModuleSource, ClickProject, ModelFamily, verify_project_with_summary,
+    };
+
+    let source = r#"
+#include <assert.h>
+#include <unistd.h>
+
+typedef struct object object;
+typedef void (release_fn)(struct object *item);
+typedef struct object *(*lookup_fn)(void);
+struct object { release_fn *release; int value; };
+
+int require_positive(struct object *item) {
+    assert(item->value > 0);
+    return item->value;
+}
+
+#define NDEBUG 1
+#include <assert.h>
+
+int disabled_assertion(int x) {
+    assert(++x);
+    return x;
+}
+
+int standard_descriptors(void) {
+    ssize_t in = STDIN_FILENO;
+    off_t out = STDOUT_FILENO;
+    pid_t err = STDERR_FILENO;
+    return in == 0 && out == 1 && err == 2;
+}
+"#;
+    let proof = r#"verifying "main.c";
+int32 require_positive(struct object *item) {
+    views item->value;
+    requires item->value > 0;
+    ensures result == item->value;
+}
+int32 disabled_assertion(int32 x) { ensures result == x; }
+int32 standard_descriptors() { ensures result == 1; }
+"#;
+    let project = userspace_import(&[("main.c", source)], &[]);
+    let config = project.path().join("main.import-description.json");
+    create_lock(&config).expect("preprocess assert.h and unistd.h");
+    let imports = load_imports(&config).expect("load both locked headers offline");
+    let sidecar = ClickProject::new(
+        "main.click",
+        [ClickModuleSource::new("main.click", proof, [])],
+    );
+    for inputs in [
+        ProgramInputs::Bundle(vec![("main.c", source)]),
+        ProgramInputs::Prepared(&imports),
+    ] {
+        let (summary, proofs) = verify_project_with_summary(&sidecar, &inputs).unwrap();
+        assert_eq!(proofs.expect("the three callers verify").len(), 3);
+        assert!(
+            summary.assumptions["require_positive"]
+                .iter()
+                .any(|assumption| {
+                    assumption.family == ModelFamily::CLibrary
+                        && assumption.name == "__builtin_abort"
+                })
+        );
+    }
+    let unchecked = proof.replace("    requires item->value > 0;\n", "");
+    let error = verify_c_prepared_sources(&unchecked, &imports).unwrap_err();
+    assert!(error.message().contains("false"), "{error:?}");
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s serial; the examples gate locks a modeled-header import"]
 fn compiler_import_supplies_clicks_modeled_headers_beside_project_flags() {
     let project = userspace_import(
@@ -1453,15 +1720,17 @@ fn compiler_import_supplies_clicks_modeled_headers_beside_project_flags() {
     );
     let config = project.path().join("main.import-description.json");
     create_lock(&config).expect("lock a user-space import that includes libc headers");
-    let artifact = fs::read_to_string(project.path().join(".click/main/main.c.i")).unwrap();
+    let artifact =
+        fs::read_to_string(project.path().join(".click/captures/main/main.c.i")).unwrap();
     // The artifact names Click's headers, not the private directory GCC
     // read them from, so a refresh reproduces it byte for byte.
     assert!(artifact.contains("# 1 \"<string.h>\" 1 3 4"), "{artifact}");
     assert!(!artifact.contains("click-import-headers"), "{artifact}");
     assert!(artifact.contains("size_t strlen(const char *s);"));
-    let lock: serde_json::Value =
-        serde_json::from_slice(&fs::read(project.path().join("click.project.lock.json")).unwrap())
-            .unwrap();
+    let lock: serde_json::Value = serde_json::from_slice(
+        &fs::read(project.path().join(".click/captures/manifest.json")).unwrap(),
+    )
+    .unwrap();
     assert_eq!(unit_lock(&lock)["schema"], 3);
     let opened = unit_lock(&lock)["sources"][0]["click_headers"]
         .as_object()
@@ -1485,37 +1754,43 @@ fn compiler_import_supplies_clicks_modeled_headers_beside_project_flags() {
         "{lock}"
     );
     let imports = load_imports(&config).expect("offline import");
-    verify_c0_prepared_sources(LABEL_PROOF, &imports).expect("strlen binds to Click's contract");
+    verify_c_prepared_sources(LABEL_PROOF, &imports).expect("strlen binds to Click's contract");
     // The call is checked against the contract: without its precondition
     // the proof fails, and so does a claim the length does not decide.
     let unreadable = LABEL_PROOF.replace(
-        "    let n: uint64;\n    views click::cstr::cstr_at(label, n);\n",
+        "    let n: uint64;\n    views click::c::string::cstr_at(label, n);\n",
         "",
     );
-    assert!(verify_c0_prepared_sources(&unreadable, &imports).is_err());
+    assert!(verify_c_prepared_sources(&unreadable, &imports).is_err());
     let false_claim = LABEL_PROOF.replace("result == 0 or result == 1", "result == 1");
-    assert!(verify_c0_prepared_sources(&false_claim, &imports).is_err());
+    assert!(verify_c_prepared_sources(&false_claim, &imports).is_err());
     create_lock(&config).unwrap();
     assert_eq!(
         artifact,
-        fs::read_to_string(project.path().join(".click/main/main.c.i")).unwrap(),
+        fs::read_to_string(project.path().join(".click/captures/main/main.c.i")).unwrap(),
         "a refresh reproduces the artifact"
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 9s serial; the examples gate locks a modeled-header import"]
 fn compiler_import_refuses_unmodeled_system_headers_by_name() {
-    let project = userspace_import(&[("main.c", "#include <stdio.h>\nint x;\n")], &[]);
+    let project = userspace_import(&[("main.c", "#include <ctype.h>\nint x;\n")], &[]);
     let config = project.path().join("main.import-description.json");
     let error = create_lock(&config).unwrap_err();
     assert!(
-        error.contains("<stdio.h> is not one of Click's modeled system headers")
+        error.contains("<ctype.h> is not one of Click's modeled system headers")
             && error.contains("docs/reference/language/c.md#system-headers")
             && !error.contains("click-import-headers"),
         "{error}"
     );
-    assert!(!project.path().join(".click/main/main.c.i").exists());
+    assert!(
+        !project
+            .path()
+            .join(".click/captures/main/main.c.i")
+            .exists()
+    );
 
     // `__has_include` finds a hosted header Click refuses, as it finds the C
     // library's, so the program cannot silently take the other branch.
@@ -1535,7 +1810,7 @@ fn compiler_import_refuses_unmodeled_system_headers_by_name() {
     let error = create_lock(&config).unwrap_err();
     assert!(
         error.contains("openssl/ssl.h: No such file or directory")
-            && error.contains("the system headers Click supplies for x86_64-unknown-linux-gnu (userspace) are <inttypes.h>, <limits.h>"),
+            && error.contains("the system headers Click supplies for x86_64-unknown-linux-gnu (userspace) are <assert.h>, <errno.h>, <inttypes.h>, <limits.h>, <math.h>"),
         "{error}"
     );
 
@@ -1574,6 +1849,7 @@ fn compiler_import_refuses_unmodeled_system_headers_by_name() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 10s serial; the examples gate locks a modeled-header import"]
 fn compiler_import_project_headers_precede_clicks_in_gcc_search_order() {
     let source = "#include <limits.h>\n#ifdef PROJECT_LIMITS\nint which(void) { return PROJECT_LIMITS; }\n#else\nint which(void) { return CHAR_MAX; }\n#endif\n";
@@ -1590,7 +1866,8 @@ fn compiler_import_project_headers_precede_clicks_in_gcc_search_order() {
         write_userspace_config(project.path(), args);
         create_lock(&config).unwrap();
         let imports = load_imports(&config).unwrap();
-        let lock = fs::read_to_string(project.path().join("click.project.lock.json")).unwrap();
+        let lock =
+            fs::read_to_string(project.path().join(".click/captures/manifest.json")).unwrap();
         // GCC splits an expansion from a system header across line markers,
         // so compare the C without whitespace.
         let source = imports[0].source().split_whitespace().collect::<String>();
@@ -1620,6 +1897,7 @@ fn compiler_import_project_headers_precede_clicks_in_gcc_search_order() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s serial; the examples gate locks a modeled-header import"]
 fn compiler_import_lock_binds_clicks_header_text_and_catalog() {
     let project = userspace_import(
@@ -1630,7 +1908,7 @@ fn compiler_import_lock_binds_clicks_header_text_and_catalog() {
         &["-Iinclude"],
     );
     let config = project.path().join("main.import-description.json");
-    let lock_path = project.path().join("click.project.lock.json");
+    let lock_path = project.path().join(".click/captures/manifest.json");
     create_lock(&config).unwrap();
     let original = fs::read_to_string(&lock_path).unwrap();
     load_imports(&config).unwrap();
@@ -1674,6 +1952,7 @@ fn compiler_import_lock_binds_clicks_header_text_and_catalog() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: unchanged zlib multiple NMAX batches, DO16 and scalar tails, and expansion"]
 fn pinned_zlib_stream_matches_checked_shared_specification_offline() {
     let root = zlib_project();
@@ -1712,7 +1991,7 @@ fn pinned_zlib_stream_matches_checked_shared_specification_offline() {
             "import \"../adler32-spec-bridge.click\";",
             &adler_specifications(),
         );
-    let checked = verify_c0_prepared_sources(&proof, &imports).expect(
+    let checked = verify_c_prepared_sources(&proof, &imports).expect(
         "multi-batch and tail checksum, termination, byte preservation, and all helper bodies",
     );
     let contracts: Vec<_> = checked
@@ -1730,13 +2009,13 @@ fn pinned_zlib_stream_matches_checked_shared_specification_offline() {
             Some(imports[0].identity())
         );
     }
-    let expanded = click::surface::expand_c0_prepared_claim_source_by_label(
+    let expanded = click::surface::expand_c_prepared_claim_source_by_label(
         &proof,
         &imports,
-        "adler32_z.contract",
+        &claims::claim(&proof, &click::surface::ProgramInputs::Prepared(&imports), "ensures forall (k: uint64) { k < old(len) implies old(buf)[k] == old(buf[k]) };\n } ‸by"),
     )
     .expect("checked complete multi-batch and tail certificate expansion");
-    verify_c0_prepared_sources(&expanded, &imports)
+    verify_c_prepared_sources(&expanded, &imports)
         .expect("expanded multi-batch and tail checksum and every helper body");
     for invalid in [
         proof.replacen("views buf[0u64..len];", "", 1),
@@ -1758,17 +2037,22 @@ fn pinned_zlib_stream_matches_checked_shared_specification_offline() {
         ),
     ] {
         assert_ne!(proof, invalid);
-        assert!(verify_c0_prepared_sources(&invalid, &imports).is_err());
+        assert!(verify_c_prepared_sources(&invalid, &imports).is_err());
     }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: full-range original zlib checksum, all paths, dependency bodies and complete expansion"]
 fn pinned_zlib_full_stream_matches_checked_shared_specification_offline() {
     let root = zlib_project();
     let imports =
         zlib_imports(root.path(), ZLIB_ADLER32).expect("offline locked unchanged zlib source");
     let proof = include_str!("../design/adler32/project/zlib/full-stream.click")
+        .replace(
+            "import \"canonical-helpers.click\";",
+            include_str!("../design/adler32/project/zlib/canonical-helpers.click"),
+        )
         .replace(
             "import \"full-stream-helpers.click\";",
             include_str!("../design/adler32/project/zlib/full-stream-helpers.click"),
@@ -1809,7 +2093,7 @@ fn pinned_zlib_full_stream_matches_checked_shared_specification_offline() {
             "import \"../adler32-spec-bridge.click\";",
             &adler_specifications(),
         );
-    let checked = verify_c0_prepared_sources(&proof, &imports).expect(
+    let checked = verify_c_prepared_sources(&proof, &imports).expect(
         "full signed-range checksum, termination, byte preservation, and all helper bodies",
     );
     let contracts: Vec<_> = checked
@@ -1827,13 +2111,13 @@ fn pinned_zlib_full_stream_matches_checked_shared_specification_offline() {
             Some(imports[0].identity())
         );
     }
-    let expanded = click::surface::expand_c0_prepared_claim_source_by_label(
+    let expanded = click::surface::expand_c_prepared_claim_source_by_label(
         &proof,
         &imports,
-        "adler32_z.contract",
+        &claims::claim(&proof, &click::surface::ProgramInputs::Prepared(&imports), "ensures forall (k: uint64) { k < old(len) implies old(buf)[k] == old(buf[k]) };\n  } ‸by"),
     )
     .expect("checked complete full-range certificate expansion");
-    verify_c0_prepared_sources(&expanded, &imports)
+    verify_c_prepared_sources(&expanded, &imports)
         .expect("expanded full-range checksum and every helper body");
     for invalid in [
         proof.replacen("views buf[0u64..len];", "", 1),
@@ -1855,11 +2139,12 @@ fn pinned_zlib_full_stream_matches_checked_shared_specification_offline() {
         ),
     ] {
         assert_ne!(proof, invalid);
-        assert!(verify_c0_prepared_sources(&invalid, &imports).is_err());
+        assert!(verify_c_prepared_sources(&invalid, &imports).is_err());
     }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: full-range native count, cursor, capacity, concatenation guards and expansion"]
 fn pinned_zlib_full_stream_lemmas_have_checked_bodies() {
     let source = include_str!("../design/adler32/project/zlib/full-stream-helpers.click")
@@ -1903,52 +2188,58 @@ fn pinned_zlib_full_stream_lemmas_have_checked_bodies() {
     click::surface::verify_click_theorems(&source)
         .expect("full-range helpers and every dependency body");
     let mut expanded = source.clone();
-    for label in [
-        "zlib_full_prefix_observation.ensures_0",
-        "zlib_full_prefix_observation.ensures_1",
-        "zlib_full_prefix_pointer.ensures_0",
-        "zlib_full_stream_remaining_step.ensures_0",
-        "zlib_full_stream_remaining_step.ensures_1",
-        "zlib_full_stream_remaining_step.ensures_2",
-        "zlib_full_stream_remaining_step.ensures_3",
-        "zlib_full_stream_prefix_step.ensures_0",
-        "zlib_full_stream_split_count.ensures_0",
-        "zlib_full_stream_scalar_read_bound.ensures_0",
-        "zlib_full_stream_scalar_read_bound.ensures_1",
-        "zlib_full_concat_bound.ensures_0",
-        "zlib_full_chunk_bound.ensures_0",
-        "zlib_full_pack_order.ensures_0",
+    for clause in [
+        "theorem zlib_full_prefix_observation(total: uint64, remaining: uint64) {\n requires to_integer(total - remaining) <= to_integer(2147483647u64);\n ‸ensures",
+        "‸ensures 0 <= zlib_prefix_count(total, remaining) and zlib_prefix_count(total, remaining) <= 2147483647",
+        "theorem zlib_full_prefix_pointer(base: const uint8*, total: uint64, remaining: uint64) {\n requires to_integer(total - remaining) <= to_integer(2147483647u64);\n ‸ensures",
+        "theorem zlib_full_stream_remaining_step(total: uint64, remaining: uint64, amount: uint64) {\n requires remaining <= total;\n requires total <= 2147483647u64;\n requires amount <= remaining;\n ‸ensures",
+        "‸ensures to_integer(total - (remaining - amount)) <= to_integer(2147483647u64",
+        "‸ensures to_integer(remaining - amount) == to_integer(remaining) - to_integer(amount) by {\n  have to_integer(remaining - amount) == to_integer(remaining) - to_integer(amount); close();\n }\n ensures to_integer(zlib_prefix_count(total, remaining - amount)) == to_integer(zlib_prefix_count(total, remaining)) + to_integer(amount) by {\n  apply(zlib_uint64_difference_bound(total, remaining, 2147483647u64));",
+        "‸ensures to_integer(zlib_prefix_count(total, remaining - amount)) == to_integer(zlib_prefix_count(total, remaining)) + to_integer(amount) by {\n  apply(zlib_uint64_difference_bound(total, remaining, 2147483647u64));",
+        "theorem zlib_full_stream_prefix_step(total: uint64, remaining: uint64, amount: uint64) {\n requires remaining <= total;\n requires total <= 2147483647u64;\n requires amount <= remaining;\n ‸ensures",
+        "requires middle <= total;\n requires total <= 2147483647u64;\n ‸ensures",
+        "‸ensures to_integer(total - remaining) < to_integer(total) by deduce(1u64 <= remaining, remaining <= total, total <= 2147483647u64",
+        "‸ensures to_integer(total - remaining) <= to_integer(2147483646u64",
+        "‸ensures defined(2147483647 - zlib_prefix_count",
+        "‸ensures defined(2147483647 - amount",
+        "‸ensures value +",
     ] {
-        expanded = click::surface::expand_c0_claim_source_by_label(&expanded, &[], label)
+        let label = &claims::claim(
+            &expanded,
+            &click::surface::ProgramInputs::Bundle(vec![]),
+            clause,
+        );
+        expanded = click::surface::expand_c_claim_source_by_label(&expanded, &[], label)
             .expect("checked full-range helper certificate expansion");
     }
     click::surface::verify_click_theorems(&expanded)
         .expect("expanded full-range helpers and dependencies");
     for (correct, incorrect) in [
         (
-            "requires total - remaining <= 2147483647u64;",
-            "requires total - remaining <= 2147483648u64;",
+            "requires to_integer(total - remaining) <= to_integer(2147483647u64);",
+            "requires to_integer(total - remaining) <= to_integer(2147483648u64);",
         ),
         (
             "requires to_integer(first) + to_integer(second) <= 18446744073709551615;",
             "requires to_integer(first) + to_integer(second) <= 18446744073709551616;",
         ),
         (
-            "ensures total - remaining < total by",
-            "ensures total - remaining > total by",
+            "ensures to_integer(total - remaining) < to_integer(total) by",
+            "ensures to_integer(total - remaining) > to_integer(total) by",
         ),
         (
-            "ensures zlib_prefix_count(total, middle) <= 2147483647 - zlib_prefix_count(middle, remaining) and defined",
-            "ensures zlib_prefix_count(total, middle) < 2147483647 - zlib_prefix_count(middle, remaining) and defined",
+            "and to_integer(zlib_prefix_count(total, middle)) <= to_integer(2147483647 - zlib_prefix_count(middle, remaining))",
+            "and to_integer(zlib_prefix_count(total, middle)) < to_integer(2147483647 - zlib_prefix_count(middle, remaining))",
         ),
     ] {
         let invalid = source.replacen(correct, incorrect, 1);
-        assert_ne!(source, invalid);
+        assert_ne!(source, invalid, "missing mutation anchor `{correct}`");
         assert!(click::surface::verify_click_theorems(&invalid).is_err());
     }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: full-range original zlib checksum, all seeds and paths, dependency bodies and complete expansion"]
 fn pinned_zlib_canonical_seed_matches_checked_shared_specification_offline() {
     let root = zlib_project();
@@ -1999,7 +2290,7 @@ fn pinned_zlib_canonical_seed_matches_checked_shared_specification_offline() {
             "import \"../adler32-spec-bridge.click\";",
             &adler_specifications(),
         );
-    let checked = verify_c0_prepared_sources(&proof, &imports).expect(
+    let checked = verify_c_prepared_sources(&proof, &imports).expect(
         "canonical-seed signed-range checksum, termination, byte preservation, and all helper bodies",
     );
     let contracts: Vec<_> = checked
@@ -2017,13 +2308,13 @@ fn pinned_zlib_canonical_seed_matches_checked_shared_specification_offline() {
             Some(imports[0].identity())
         );
     }
-    let expanded = click::surface::expand_c0_prepared_claim_source_by_label(
+    let expanded = click::surface::expand_c_prepared_claim_source_by_label(
         &proof,
         &imports,
-        "adler32_z.contract",
+        &claims::claim(&proof, &click::surface::ProgramInputs::Prepared(&imports), "ensures forall (k: uint64) { k < old(len) implies old(buf)[k] == old(buf[k]) };\n } ‸by"),
     )
     .expect("checked complete canonical-seed full-range certificate expansion");
-    verify_c0_prepared_sources(&expanded, &imports)
+    verify_c_prepared_sources(&expanded, &imports)
         .expect("expanded canonical-seed full-range checksum and every helper body");
     for invalid in [
         proof.replacen("views buf[0u64..len];", "", 1),
@@ -2045,11 +2336,12 @@ fn pinned_zlib_canonical_seed_matches_checked_shared_specification_offline() {
         ),
     ] {
         assert_ne!(proof, invalid);
-        assert!(verify_c0_prepared_sources(&invalid, &imports).is_err());
+        assert!(verify_c_prepared_sources(&invalid, &imports).is_err());
     }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: canonical seed, reduction, unpacking and composition and expansion"]
 fn pinned_zlib_canonical_seed_lemmas_have_checked_bodies() {
     let source = include_str!("../design/adler32/project/zlib/canonical-helpers.click")
@@ -2097,20 +2389,25 @@ fn pinned_zlib_canonical_seed_lemmas_have_checked_bodies() {
     click::surface::verify_click_theorems(&source)
         .expect("full-range helpers and every dependency body");
     let mut expanded = source.clone();
-    for label in [
-        "zlib_general_raw_seeded_batch_concat.ensures_0",
-        "zlib_general_raw_seeded_batch_concat.ensures_1",
-        "zlib_general_components_pack.ensures_0",
-        "zlib_reduce_once_below.ensures_0",
-        "zlib_reduce_once_above.ensures_0",
-        "zlib_seed_bounds.ensures_0",
-        "zlib_one_seeded_components.ensures_0",
-        "zlib_short_count_limit.ensures_0",
-        "zlib_canonical_pack.ensures_0",
-        "zlib_canonical_pack.ensures_1",
-        "zlib_packed_integer_seed.ensures_0",
+    for clause in [
+        "‸ensures to_integer(a % 65521u64) == adler_spec_a(bytes, prefix + length, initial_a",
+        "‸ensures to_integer(b % 65521u64) == adler_spec_b(bytes, prefix + length, initial_a",
+        "‸ensures to_integer((a % 65521u64) | ((b % 65521u64) << 16)) == adler_spec_checksum(bytes, length, initial_a",
+        "‸ensures value <",
+        "‸ensures to_integer(value -",
+        "‸ensures 0 <= to_integer(zlib_seed_a",
+        "‸ensures to_integer(a | (b",
+        "‸ensures n",
+        "‸ensures zlib_seed_a(a | (b << 16)) =",
+        "‸ensures zlib_seed_a(a | (b << 16)) <",
+        "requires to_integer(word) == a + 65536 * b;\n ‸ensures",
     ] {
-        expanded = click::surface::expand_c0_claim_source_by_label(&expanded, &[], label)
+        let label = &claims::claim(
+            &expanded,
+            &click::surface::ProgramInputs::Bundle(vec![]),
+            clause,
+        );
+        expanded = click::surface::expand_c_claim_source_by_label(&expanded, &[], label)
             .expect("checked full-range helper certificate expansion");
     }
     click::surface::verify_click_theorems(&expanded)
@@ -2137,6 +2434,7 @@ fn pinned_zlib_canonical_seed_lemmas_have_checked_bodies() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: two actual zlib C updates, all callee and helper bodies, complete expansion"]
 fn pinned_zlib_incremental_c_matches_checked_shared_specification_offline() {
     let root = zlib_project();
@@ -2195,7 +2493,7 @@ fn pinned_zlib_incremental_c_matches_checked_shared_specification_offline() {
             "import \"../adler32-spec-bridge.click\";",
             &adler_specifications(),
         );
-    let checked = verify_c0_prepared_sources(&proof, &imports).expect(
+    let checked = verify_c_prepared_sources(&proof, &imports).expect(
         "canonical-seed signed-range checksum, termination, byte preservation, and all helper bodies",
     );
     let contracts: Vec<_> = checked
@@ -2213,13 +2511,13 @@ fn pinned_zlib_incremental_c_matches_checked_shared_specification_offline() {
             Some(imports[0].identity())
         );
     }
-    let expanded = click::surface::expand_c0_prepared_claim_source_by_label(
+    let expanded = click::surface::expand_c_prepared_claim_source_by_label(
         &proof,
         &imports,
-        "click_zlib_incremental.contract",
+        &claims::claim(&proof, &click::surface::ProgramInputs::Prepared(&imports), "ensures forall (k: uint64) { k < old(len) implies old(buf)[k] == old(buf[k]) };\n} ‸by"),
     )
     .expect("checked complete canonical-seed full-range certificate expansion");
-    verify_c0_prepared_sources(&expanded, &imports)
+    verify_c_prepared_sources(&expanded, &imports)
         .expect("expanded canonical-seed full-range checksum and every helper body");
     for invalid in [
         proof.replacen("requires split <= len;", "requires split <= len + 1u64;", 1),
@@ -2233,7 +2531,7 @@ fn pinned_zlib_incremental_c_matches_checked_shared_specification_offline() {
         ),
     ] {
         assert_ne!(proof, invalid);
-        assert!(verify_c0_prepared_sources(&invalid, &imports).is_err());
+        assert!(verify_c_prepared_sources(&invalid, &imports).is_err());
     }
 }
 
@@ -2242,6 +2540,7 @@ fn pinned_zlib_incremental_c_matches_checked_shared_specification_offline() {
 /// tree gains no files, the committed lock still loads after the whole
 /// checkout moves, and changed inputs are refused.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4s in the parallel gate"]
 fn project_unit_verifies_an_external_tree_in_place() {
     assert!(
@@ -2319,8 +2618,8 @@ fn project_unit_verifies_an_external_tree_in_place() {
         .lock()
         .expect("lock the external unit");
     assert_eq!(tree(&upstream), before, "the external tree gains no files");
-    let load = |sidecar: &Path| match click::cli::read_c_inputs(sidecar, &proof)? {
-        click::cli::CInput::Prepared(imports) => Ok(imports),
+    let load = |sidecar: &Path| match click::cli::read_verification_inputs(sidecar, &proof)? {
+        click::cli::VerificationInput::Prepared(imports) => Ok(imports),
         _ => Err("expected the unit's prepared sources".to_string()),
     };
     let imports = load(&sidecar).expect("load the locked unit");
@@ -2334,7 +2633,7 @@ fn project_unit_verifies_an_external_tree_in_place() {
             "../../vendor/label-1.0/src/label_copy.c"
         ]
     );
-    verify_c0_prepared_sources(&proof, &imports).expect("the external unit verifies");
+    verify_c_prepared_sources(&proof, &imports).expect("the external unit verifies");
 
     let moved = base.join("moved");
     fs::rename(&root, &moved).unwrap();
@@ -2363,6 +2662,7 @@ fn project_unit_verifies_an_external_tree_in_place() {
 
 /// The files and directories under `root`, by relative path, with each file's
 /// bytes: the inventory a run must leave unchanged.
+#[cfg(not(feature = "fast-gate"))]
 fn tree_inventory(root: &Path) -> std::collections::BTreeMap<PathBuf, Option<Vec<u8>>> {
     let mut inventory = std::collections::BTreeMap::new();
     let mut pending = vec![root.to_path_buf()];
@@ -2382,6 +2682,7 @@ fn tree_inventory(root: &Path) -> std::collections::BTreeMap<PathBuf, Option<Vec
 }
 
 /// Sets every file and directory under `root` read-only, or writable again.
+#[cfg(not(feature = "fast-gate"))]
 fn set_tree_writable(root: &Path, writable: bool) {
     use std::os::unix::fs::PermissionsExt;
     let mut pending = vec![root.to_path_buf()];
@@ -2400,6 +2701,7 @@ fn set_tree_writable(root: &Path, writable: bool) {
     }
 }
 
+#[cfg(not(feature = "fast-gate"))]
 /// The foreign-layout example reads an upstream tree whose paths and names
 /// Click did not choose, with its generated configuration header in an
 /// out-of-tree build directory in the project. Locking and verifying a copy
@@ -2417,8 +2719,8 @@ fn foreign_layout_tree_is_read_in_place_and_never_written() {
     );
     let project = example.join("project");
     let upstream = example.join("upstream/RingQ-1.2");
-    let committed = fs::read(project.join("click.project.lock.json")).unwrap();
-    fs::remove_file(project.join("click.project.lock.json")).unwrap();
+    let committed = fs::read(project.join(".click/captures/manifest.json")).unwrap();
+    fs::remove_file(project.join(".click/captures/manifest.json")).unwrap();
     fs::remove_dir_all(project.join(".click")).unwrap();
     let before = tree_inventory(&upstream);
     set_tree_writable(&upstream, false);
@@ -2429,7 +2731,7 @@ fn foreign_layout_tree_is_read_in_place_and_never_written() {
             .output()
             .unwrap()
     };
-    let locked = click(&["import", "lock"]);
+    let locked = click(&["capture"]);
     let verified = click(&["verify", "ringq.click"]);
     let after = tree_inventory(&upstream);
     set_tree_writable(&upstream, true);
@@ -2448,7 +2750,7 @@ fn foreign_layout_tree_is_read_in_place_and_never_written() {
         "locking and verifying changed the upstream tree"
     );
     assert_eq!(
-        fs::read(project.join("click.project.lock.json")).unwrap(),
+        fs::read(project.join(".click/captures/manifest.json")).unwrap(),
         committed,
         "a fresh lock of the copy differs from the committed one"
     );
@@ -2456,8 +2758,131 @@ fn foreign_layout_tree_is_read_in_place_and_never_written() {
     let mut bytes = fs::read(&header).unwrap();
     bytes[0] = b'#';
     fs::write(&header, bytes).unwrap();
-    let stale = click(&["verify", "ringq.click"]);
+    let stale = click(&["verify", "--locked", "ringq.click"]);
     let error = String::from_utf8_lossy(&stale.stderr);
     assert!(!stale.status.success());
     assert!(error.contains("RingQ.h"), "{error}");
+}
+
+#[cfg(not(feature = "fast-gate"))]
+#[test]
+#[ignore = "nightly: live CLI captures of two configured sources"]
+fn capture_selects_sources_and_reuses_them_across_proof_layouts() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::create_dir(root.join("proofs")).unwrap();
+    fs::write(
+        root.join("click.project.json"),
+        r#"{"units":{"app":{"language":"c","compiler":"/usr/bin/gcc",
+          "env":{"PATH":"/usr/bin:/bin","LC_ALL":"C"},
+          "sources":{"src/first.c":{},"src/second.c":{}}}}}"#,
+    )
+    .unwrap();
+    fs::write(root.join("src/first.c"), "int first(void) { return 42; }").unwrap();
+    fs::write(root.join("src/second.c"), "int second(void) { return 7; }").unwrap();
+    fs::write(
+        root.join("proofs/first.click"),
+        r#"verifying "../src/first.c"; int first() { ensures result == 42; }"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/second.click"),
+        r#"verifying "second.c"; int second() { ensures result == 7; }"#,
+    )
+    .unwrap();
+    let click = |args: &[&str]| {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_click"))
+            .args(args)
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    let captures = root.join(click::project::ARTIFACT_DIRECTORY);
+    click(&["capture", "proofs/first.click"]);
+    assert!(root.join(click::project::LOCK_NAME).is_file());
+    assert!(captures.join("app/src/first.c.i").is_file());
+    assert!(!captures.join("app/src/second.c.i").exists());
+    click(&["capture", "src/second.c"]);
+    click(&["verify", "proofs/first.click"]);
+    click(&["verify", "src/second.click"]);
+    fs::write(root.join("src/second.c"), "int second(void) { return 8; }").unwrap();
+    click(&["verify", "proofs/first.click"]);
+}
+
+#[cfg(not(feature = "fast-gate"))]
+#[test]
+#[ignore = "nightly: live capture and verification with source and header edits"]
+fn verify_refreshes_only_the_captures_it_uses() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    fs::write(
+        root.join("click.project.json"),
+        r#"{"units":{"app":{"language":"c","compiler":"/usr/bin/gcc",
+           "env":{"PATH":"/usr/bin:/bin","LC_ALL":"C"},
+           "sources":{"first.c":{},"second.c":{}}}}}"#,
+    )
+    .unwrap();
+    fs::write(root.join("value.h"), "#define VALUE 42\n").unwrap();
+    for name in ["first", "second"] {
+        fs::write(
+            root.join(format!("{name}.c")),
+            format!("#include \"value.h\"\nint {name}(void) {{ return VALUE; }}\n"),
+        )
+        .unwrap();
+        fs::write(
+            root.join(format!("{name}.click")),
+            format!("verifying \"{name}.c\"; int {name}() {{ ensures result >= 42; }}"),
+        )
+        .unwrap();
+    }
+    let verify = |args: &[&str], expected_success: bool| {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_click"))
+            .arg("verify")
+            .args(args)
+            .current_dir(root)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert_eq!(
+            output.status.success(),
+            expected_success,
+            "{args:?}: {stderr}"
+        );
+        stderr
+    };
+    let manifest = root.join(click::project::LOCK_NAME);
+    let captures = root.join(click::project::ARTIFACT_DIRECTORY).join("app");
+    verify(&["--locked", "first.click"], false);
+    assert!(!manifest.exists());
+    assert!(verify(&["first.click"], true).contains("refreshing capture for `first.c`"));
+    assert!(!captures.join("second.c.i").exists());
+    verify(&["second.click"], true);
+
+    fs::write(
+        root.join("first.click"),
+        "verifying \"first.c\"; int first() { ensures result > 41; }",
+    )
+    .unwrap();
+    assert!(!verify(&["first.click"], true).contains("refreshing capture"));
+
+    fs::write(
+        root.join("first.c"),
+        "#include \"value.h\"\nint first(void) { return VALUE + 1; }",
+    )
+    .unwrap();
+    verify(&["--locked", "first.click"], false);
+    assert!(verify(&["first.click"], true).contains("refreshing capture for `first.c`"));
+    verify(&["--locked", "second.click"], true);
+
+    fs::write(root.join("value.h"), "#define VALUE 43\n").unwrap();
+    assert!(verify(&["first.click"], true).contains("refreshing capture for `first.c`"));
+    verify(&["--locked", "second.click"], false);
+    assert!(verify(&["second.click"], true).contains("refreshing capture for `second.c`"));
+    verify(&["--locked", "first.click"], true);
 }

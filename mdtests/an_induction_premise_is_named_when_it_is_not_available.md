@@ -1,7 +1,7 @@
-# An induction premise is named when it is not available
+# Induction application proves missing descent premises
 
-A listed induction premise that is not a fact is spelled with the measure's
-name.
+In the positive branch, the ordinary solver proves the nonnegativity and
+strict descent of the predecessor before applying the hypothesis.
 
 ```c filename=an_induction_premise_is_named_when_it_is_not_available.c
 void unused(void) {}
@@ -19,17 +19,20 @@ function cd(n: int32) -> int32
 theorem t(n: int32) {
     requires n >= 0;
     ensures cd(n) == 0 by {
-        induct(n) as ih;
+        let ih = induct(n);
         if n <= 0 {
-            unfold(cd(n));
-            normalize() using { n <= 0; };
+            reveal(cd(n)); rewrite(cd(n), ((if n <= 0 { 0 } else { cd((n - 1)) }) as int32));
+            deduce(n <= 0);
         } else {
-            apply(ih(n - 1)) using { n - 2 < n; };
+            apply(ih(n - 1));
+            reveal(cd(n)); rewrite(cd(n), ((if n <= 0 { 0 } else { cd((n - 1)) }) as int32));
+            rewrite(cd(n - 1), 0);
+            close();
         }
     }
 }
 ```
 
 ```expect
-fail: induction premise is not exactly available: n - 2 < n
+pass
 ```

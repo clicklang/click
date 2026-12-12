@@ -41,11 +41,11 @@ theorem lift(acquire: int32* (*)()) executes acquire() {
             unfold(MaybeRaw(result));
             fold(Cell(result));
             fold(MaybeCell(result));
-            simp();
+            close();
         } else {
             unfold(MaybeRaw(result));
             fold(MaybeCell(result));
-            simp();
+            close();
         }
     }
 }
@@ -59,19 +59,22 @@ int32* read_acquired(int32* (*acquire)(), int32* value) {
 } by {
     apply(lift(acquire));
     step();
-    step(Boxed);
-    if c(cell) != 0 {
-        unfold(MaybeCell(c(cell)));
-        unfold(Cell(c(cell)));
-        execute();
+    step(Boxed); step();
+    if program::cell != 0 {
+        unfold(MaybeCell(program::cell));
+        unfold(Cell(program::cell));
+        step_until(function.exit);
         fold(Cell(result));
         fold(MaybeCell(result));
-        simp();
+        have result == 0 implies value[0] == old(value[0]) by {
+            intro() { close(); }
+        }
+        close();
     } else {
-        unfold(MaybeCell(c(cell)));
-        execute();
+        unfold(MaybeCell(program::cell));
+        step_until(function.exit);
         fold(MaybeCell(result));
-        simp();
+        close();
     }
 }
 ```

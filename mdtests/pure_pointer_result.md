@@ -8,8 +8,8 @@ all work without converting a pointer result to an integer address.
 function identity(p: int32*) -> int32* { p }
 function holds(p: int32*) -> int32 { 1 }
 theorem use_identity(p: int32*) {
-    ensures holds(identity(p)) == 1 by { unfold(holds(identity(p))); normalize(); }
-    ensures identity(p) == p by { unfold(identity(p)); normalize(); }
+    ensures holds(identity(p)) == 1 by { reveal(holds(identity(p))); close(); }
+    ensures identity(p) == p by { reveal(identity(p)); close(); }
 }
 spec enum Link { Empty, Node(int32*, Link), }
 function last(link: Link) -> int32* decreases link {
@@ -22,37 +22,37 @@ function last(link: Link) -> int32* decreases link {
     }
 }
 theorem selector(p: int32*, q: int32*) {
-    ensures last(Link::Empty) == 0 by { unfold(last(Link::Empty)); normalize(); }
+    ensures last(Link::Empty) == 0 by { reveal(last(Link::Empty)); close(); }
     ensures last(Link::Node(p, Link::Empty)) == p by {
-        unfold(last(Link::Node(p, Link::Empty))); normalize();
+        reveal(last(Link::Node(p, Link::Empty))); close();
     }
     ensures last(Link::Node(p, Link::Node(q, Link::Empty))) == q by {
-        unfold(last(Link::Node(p, Link::Node(q, Link::Empty))));
-        unfold(last(Link::Node(q, Link::Empty))); normalize();
+        reveal(last(Link::Node(p, Link::Node(q, Link::Empty))));
+        reveal(last(Link::Node(q, Link::Empty))); close();
     }
 }
 theorem nested(p: int32*, q: int32*) {
     requires p == q;
-    ensures identity(p) == identity(q) by { rewrite(p == q); normalize(); }
+    ensures identity(p) == identity(q) by { rewrite(p, q); close(); }
     ensures identity(identity(p)) == p by {
-        unfold(identity(identity(p))); unfold(identity(p)); normalize();
+        reveal(identity(identity(p))); reveal(identity(p)); close();
     }
     ensures holds(identity(p)) == holds(p) by {
-        unfold(identity(p)); normalize();
+        reveal(identity(p)); close();
     }
 }
 theorem rewrite_application(p: int32*, q: int32*) {
     requires identity(p) == q;
     ensures holds(identity(p)) == holds(q) by {
-        rewrite(identity(p) == q); normalize();
+        rewrite(identity(p), q); close();
     }
 }
 theorem applied_identity(p: int32*) {
-    ensures identity(p) == p by { apply(use_identity(p)); assumption(); }
+    ensures identity(p) == p by { apply(use_identity(p)); close(); }
 }
 theorem opaque_assumption(p: int32*, q: int32*) {
     requires identity(p) == q;
-    ensures identity(p) == q by simp();
+    ensures identity(p) == q by close();
 }
 ```
 

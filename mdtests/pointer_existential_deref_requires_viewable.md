@@ -16,14 +16,14 @@ verifying "pointer_existential_deref_requires_loadable.c";
 int32 pointer_existential_deref_requires_loadable(int32* p) {
     requires exists (q: int32*) { q == 0 };
     ensures dereference_is_not_implied: exists (r: int32*) { defined(r[0]) } by {
-        execute();
-        obtain (q: int32*) { q == 0 }
-        witness { r: q };
-        simp();
+        step_until(function.exit);
+        let q = obtain(exists (q: int32*) { q == 0 });
+        witness(q);
+        close();
     }
 }
 ```
 
 ```expect
-fail: did not complete the retained existential Proof
+fail: failed for `5:5 (dereference_is_not_implied in pointer_existential_deref_requires_loadable)`
 ```

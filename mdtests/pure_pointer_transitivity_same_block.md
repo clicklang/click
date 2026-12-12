@@ -16,9 +16,8 @@ void probe(struct node *p, struct node *q) {
     requires p == identity(q);
     ensures p == q;
 } by {
-    have identity(q) == q by { unfold(identity(q)); normalize(); }
-    have p == q by { normalize() using { }; }
-    execute(); simp();
+    have identity(q) == q by { reveal(identity(q)); close(); }
+    have p == q by { close(); }
 }
 ```
 

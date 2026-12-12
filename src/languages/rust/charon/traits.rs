@@ -238,7 +238,7 @@ impl Adapter<'_> {
                     ));
                 }
                 let mut parameters = vec![out::Place {
-                    name: "__rust_arg_0".into(),
+                    name: MirLocalId::PositionalParameter { position: 0 },
                     value_type: Type::Reference {
                         mutable: *kind == a::RefKind::Mut,
                         pointee: Box::new(Type::TraitObject),
@@ -253,7 +253,9 @@ impl Adapter<'_> {
                         return Err(unsupported("trait method parameter other than a scalar"));
                     }
                     parameters.push(out::Place {
-                        name: format!("__rust_arg_{}", index + 1),
+                        name: MirLocalId::PositionalParameter {
+                            position: index + 1,
+                        },
                         value_type,
                         span: span(binder.item_meta.span),
                     });
@@ -278,6 +280,7 @@ impl Adapter<'_> {
                 let mut name = instance.clone();
                 super::super::names::push_path_segment(&mut name, &binder.name.0);
                 functions.push(out::Function {
+                    sites: Vec::new(),
                     name,
                     return_type,
                     parameters,
@@ -287,6 +290,7 @@ impl Adapter<'_> {
                     captures: 0,
                     implements: None,
                     instance_of: None,
+                    core_method: None,
                     span: span(binder.item_meta.span),
                 });
             }
@@ -493,12 +497,12 @@ impl BodyAdapter<'_, '_> {
             .map(|argument| self.operand(argument))
             .collect::<Result<_, String>>()?;
         Ok(T::Call {
-            function,
+            function: function.into(),
             arguments,
             owned_arguments: Vec::new(),
-            destination: self.local(dest)?,
+            destination: Some(self.local(dest)?),
             target: target.index(),
-            through_pointer: false,
+            result: None,
         })
     }
 
@@ -581,68 +585,6 @@ impl Adapter<'_> {
             _ => None,
         }
     }
-
-    /// The external functions that turn a crate struct's memory into a crate
-    /// trait's object and back, where a reference to the struct becomes the
-    /// trait's object: `<S as Trait>::__pack` and `<S as Trait>::__unpack`.
-    /// The sidecar's definitions of the trait's functions for the struct give
-    /// them their contracts.
-    pub(super) fn object_coercion_names(
-        &self,
-        record_name: &str,
-        trait_name: &str,
-        shared: bool,
-    ) -> Result<(String, String), String> {
-        let (pack, unpack) = if shared {
-            (
-                super::super::names::SHARED_PACK,
-                super::super::names::SHARED_UNPACK,
-            )
-        } else {
-            ("__pack", "__unpack")
-        };
-        Ok((
-            super::super::names::trait_method_name(record_name, trait_name, pack),
-            super::super::names::trait_method_name(record_name, trait_name, unpack),
-        ))
-    }
-
-    /// The pack and unpack functions of `record` as the object of
-    /// `trait_id`'s instance `instance`.
-    pub(super) fn object_coercion_functions(
-        &self,
-        record: &str,
-        trait_id: a::TraitDeclId,
-        instance: &str,
-    ) -> Result<Vec<out::Function>, String> {
-        let (pack, unpack) = self.object_coercion_names(record, instance, false)?;
-        let (shared_pack, shared_unpack) = self.object_coercion_names(record, instance, true)?;
-        let span = span(self.krate.trait_decls[trait_id].item_meta.span);
-        Ok([pack, unpack, shared_pack, shared_unpack]
-            .into_iter()
-            .map(|name| out::Function {
-                name,
-                return_type: Type::Unit,
-                parameters: vec![out::Place {
-                    name: "__rust_arg_0".into(),
-                    value_type: Type::Reference {
-                        mutable: false,
-                        pointee: Box::new(Type::Record {
-                            name: record.to_string(),
-                        }),
-                    },
-                    span: span.clone(),
-                }],
-                body: vec![],
-                mir: None,
-                external: true,
-                captures: 0,
-                implements: None,
-                instance_of: None,
-                span: span.clone(),
-            })
-            .collect())
-    }
 }
 
 /// The locals of `body` a crate struct reference is unsized into a `&dyn`
@@ -681,6 +623,12 @@ pub(super) fn unsized_objects(
     objects
 }
 
+pub(super) struct ObjectCoercion {
+    pub(super) argument: usize,
+    pub(super) binding: crate::kernel::RustBindingContract,
+    pub(super) value: E,
+}
+
 /// Wraps each call that passes a crate struct reference as a crate trait's
 /// object: before it, the struct's memory becomes the object, and after it,
 /// the object becomes the memory again. Each wrapped call's block keeps its
@@ -688,46 +636,57 @@ pub(super) fn unsized_objects(
 /// itself, and the unpacks, then go where the call went.
 pub(super) fn wrap_object_coercions(
     blocks: &mut Vec<out::MirBlock>,
-    coercions: Vec<(usize, Vec<(String, String, E)>)>,
-) -> Result<(), String> {
-    for (block, wraps) in coercions {
+    coercions: Vec<(usize, bool, Vec<ObjectCoercion>)>,
+) -> Result<Vec<out::MirObjectBinding>, String> {
+    let mut bindings = Vec::new();
+    for (block, method, wraps) in coercions {
         if wraps.is_empty() {
             continue;
         }
-        let T::Call {
-            target,
-            destination,
-            ..
-        } = blocks[block].terminator.clone()
-        else {
+        let T::Call { target, .. } = blocks[block].terminator.clone() else {
             return Err(unsupported("trait object coercion outside a call"));
         };
         let call = std::mem::replace(
             &mut blocks[block].terminator,
             T::Goto { target: usize::MAX },
         );
-        let call_with = |function: &str, argument: &E, target: usize| T::Call {
-            function: function.to_string(),
-            arguments: vec![argument.clone()],
-            owned_arguments: Vec::new(),
-            destination: destination.clone(),
-            target,
-            through_pointer: false,
+        let transfer = |coercion: &ObjectCoercion, release: bool, target| {
+            let mut binding = coercion.binding.clone();
+            if release {
+                binding.kind = binding.kind.release();
+            }
+            T::Call {
+                function: out::MirCallee::Binding { binding },
+                arguments: vec![coercion.value.clone()],
+                owned_arguments: Vec::new(),
+                destination: None,
+                target,
+                result: None,
+            }
         };
         // Blocks in order: packs after the first, the call, the unpacks.
         let first = blocks.len();
         let packs = wraps.len() - 1;
         let call_block = first + packs;
         let first_unpack = call_block + 1;
-        for (index, (pack, _, argument)) in wraps.iter().enumerate().skip(1) {
+        for (index, coercion) in wraps.iter().enumerate() {
+            bindings.push(out::MirObjectBinding {
+                argument: coercion.argument.checked_sub(usize::from(method)),
+                call: call_block,
+                acquire: if index == 0 { block } else { first + index - 1 },
+                release: first_unpack + index,
+            });
+        }
+        for (index, coercion) in wraps.iter().enumerate().skip(1) {
             let next = if index == wraps.len() - 1 {
                 call_block
             } else {
                 first + index
             };
             blocks.push(out::MirBlock {
+                terminator_site: None,
                 statements: Vec::new(),
-                terminator: call_with(pack, argument, next),
+                terminator: transfer(coercion, false, next),
             });
         }
         let mut call = call;
@@ -738,36 +697,38 @@ pub(super) fn wrap_object_coercions(
         {
             *call_target = first_unpack;
         }
+        let terminator_site = blocks[block].terminator_site.take();
         blocks.push(out::MirBlock {
+            terminator_site,
             statements: Vec::new(),
             terminator: call,
         });
-        for (index, (_, unpack, argument)) in wraps.iter().enumerate() {
+        for (index, coercion) in wraps.iter().enumerate() {
             let next = if index == wraps.len() - 1 {
                 target
             } else {
                 first_unpack + index + 1
             };
             blocks.push(out::MirBlock {
+                terminator_site: None,
                 statements: Vec::new(),
-                terminator: call_with(unpack, argument, next),
+                terminator: transfer(coercion, true, next),
             });
         }
-        let (first_pack, _, argument) = &wraps[0];
-        blocks[block].terminator = call_with(
-            first_pack,
-            argument,
+        blocks[block].terminator = transfer(
+            &wraps[0],
+            false,
             if packs == 0 { call_block } else { first },
         );
     }
-    Ok(())
+    Ok(bindings)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     const ARTIFACT: &[u8] = include_bytes!(
-        "../../../../design/charon-trial/trait-methods/.click/trait_methods/shapes.rs.ullbc"
+        "../../../../design/charon-trial/trait-methods/.click/captures/trait_methods/shapes.rs.ullbc"
     );
     const SOURCE: &[u8] = include_bytes!("../../../../design/charon-trial/trait-methods/shapes.rs");
     const INTERFACE: &str = "__rust_q_I13_trait_methods_I5_Shape_I4_area";
@@ -791,7 +752,7 @@ mod tests {
             .iter()
             .flat_map(|mir| &mir.blocks)
             .filter_map(|block| match &block.terminator {
-                T::Call { function, .. } => Some(function.as_str()),
+                T::Call { function, .. } => function.source_name(),
                 _ => None,
             })
             .collect()
@@ -807,6 +768,9 @@ mod tests {
         let function = |name: &str| export.functions.iter().find(|f| f.name == name).unwrap();
         let interface = function(INTERFACE);
         assert!(interface.external && interface.mir.is_none());
+        for (position, parameter) in interface.parameters.iter().enumerate() {
+            assert_eq!(parameter.name, MirLocalId::PositionalParameter { position });
+        }
         assert_eq!(
             interface.parameters[0].value_type,
             Type::Reference {
@@ -840,7 +804,7 @@ mod tests {
     }
 
     const OBJECT_ARTIFACT: &[u8] = include_bytes!(
-        "../../../../design/charon-trial/trait-objects/.click/trait_objects/shapes.rs.ullbc"
+        "../../../../design/charon-trial/trait-objects/.click/captures/trait_objects/shapes.rs.ullbc"
     );
     const OBJECT_SOURCE: &[u8] =
         include_bytes!("../../../../design/charon-trial/trait-objects/shapes.rs");
@@ -849,7 +813,7 @@ mod tests {
     // or unsized to `&dyn`, becomes the trait's object for the call: the call
     // is between the struct's pack and unpack, which the import declares.
     #[test]
-    fn charon_trait_objects_wrap_coercions_in_pack_and_unpack() {
+    fn charon_trait_objects_wrap_coercions_in_typed_bindings() {
         let artifact: ExtractionArtifact = serde_json::from_slice(OBJECT_ARTIFACT).unwrap();
         let sources = [("shapes.rs".into(), OBJECT_SOURCE.to_vec())]
             .into_iter()
@@ -862,61 +826,84 @@ mod tests {
             Some(&sources),
         )
         .unwrap();
-        let display = |name: &str| super::super::super::names::rust_display_name(name).unwrap();
-        let function = |name: &str| export.functions.iter().find(|f| f.name == name).unwrap();
-        // The calls in block order from the entry, following each call.
-        let path = |name: &str| {
-            let blocks = &function(name).mir.as_ref().unwrap().blocks;
-            let mut block = 0;
-            let mut calls = Vec::new();
-            loop {
-                match &blocks[block].terminator {
-                    T::Call {
-                        function, target, ..
-                    } => {
-                        calls.push(display(function));
-                        block = *target;
-                    }
-                    T::Goto { target } => block = *target,
-                    _ => break,
-                }
-            }
-            calls
-        };
-        assert_eq!(
-            path("__rust_q_I13_trait_objects_I13_through_bound"),
-            [
-                "<trait_objects::Square as trait_objects::Shape>::__pack_shared",
-                "trait_objects::total",
-                "<trait_objects::Square as trait_objects::Shape>::__unpack_shared",
-            ]
-        );
-        assert_eq!(
-            path("__rust_q_I13_trait_objects_I11_through_dyn"),
-            [
-                "<trait_objects::Circle as trait_objects::Shape>::__pack_shared",
-                "trait_objects::dynamic",
-                "<trait_objects::Circle as trait_objects::Shape>::__unpack_shared",
-            ]
-        );
-        for name in [
-            "<trait_objects::Square as trait_objects::Shape>::__pack",
-            "<trait_objects::Circle as trait_objects::Shape>::__unpack",
-            "<trait_objects::Square as trait_objects::Shape>::__pack_shared",
-            "<trait_objects::Circle as trait_objects::Shape>::__unpack_shared",
-        ] {
-            let coercion = export
+        use crate::kernel::{ReferenceBindingKind, RustBindingContract, RustObjectConversion};
+        let named = |path: &str| {
+            export
                 .functions
                 .iter()
-                .find(|f| {
-                    super::super::super::names::rust_display_name(&f.name).as_deref() == Some(name)
+                .find(|function| {
+                    super::super::super::names::rust_display_name(&function.name).as_deref()
+                        == Some(path)
                 })
-                .unwrap();
-            assert!(coercion.external && coercion.return_type == Type::Unit);
-            assert!(super::super::super::names::is_object_coercion(
-                &coercion.name
-            ));
+                .unwrap()
+        };
+        for (caller, record, callee, shared) in [
+            (
+                "trait_objects::through_bound",
+                "Square",
+                "trait_objects::total",
+                true,
+            ),
+            (
+                "trait_objects::through_dyn",
+                "Circle",
+                "trait_objects::dynamic",
+                true,
+            ),
+            (
+                "trait_objects::reset_square",
+                "Square",
+                "trait_objects::reset",
+                false,
+            ),
+        ] {
+            let mir = named(caller).mir.as_ref().unwrap();
+            let [site] = mir.object_bindings.as_slice() else {
+                panic!("expected one binding at {caller}");
+            };
+            let call_at = |index: usize| match &mir.blocks[index].terminator {
+                T::Call { function, .. } => function,
+                _ => panic!("expected a call or binding transition at {caller}"),
+            };
+            let expected = RustBindingContract {
+                conversion: RustObjectConversion {
+                    record: export
+                        .records
+                        .iter()
+                        .find(|r| {
+                            super::super::super::names::rust_display_name(&r.name).as_deref()
+                                == Some(&format!("trait_objects::{record}"))
+                        })
+                        .unwrap()
+                        .name
+                        .clone(),
+                    trait_name: "__rust_q_I13_trait_objects_I5_Shape".into(),
+                },
+                kind: ReferenceBindingKind::acquire(shared),
+            };
+            assert_eq!(
+                call_at(site.acquire),
+                &out::MirCallee::Binding {
+                    binding: expected.clone()
+                }
+            );
+            assert_eq!(
+                call_at(site.call).source_name(),
+                Some(named(callee).name.as_str())
+            );
+            assert_eq!(
+                call_at(site.release),
+                &out::MirCallee::Binding {
+                    binding: RustBindingContract {
+                        kind: expected.kind.release(),
+                        ..expected
+                    }
+                }
+            );
         }
+        assert!(export.functions.iter().all(|function| {
+            !function.name.contains("__pack") && !function.name.contains("__unpack")
+        }));
     }
 
     // A generic implementation is imported once, at its type parameter, an
@@ -925,7 +912,7 @@ mod tests {
     #[test]
     fn charon_generic_implementations_import_once_with_an_instance_per_call() {
         const GENERIC: &[u8] = include_bytes!(
-            "../../../../design/charon-trial/generic-impls/.click/generic_impls/shapes.rs.ullbc"
+            "../../../../design/charon-trial/generic-impls/.click/captures/generic_impls/shapes.rs.ullbc"
         );
         const GENERIC_SOURCE: &[u8] =
             include_bytes!("../../../../design/charon-trial/generic-impls/shapes.rs");
@@ -960,7 +947,10 @@ mod tests {
             generic.implements.as_deref().map(display).as_deref(),
             Some("generic_impls::Keep<T>::keep")
         );
-        assert_eq!(named("generic_impls::pick").return_type, abstract_type);
+        assert_eq!(
+            named("generic_impls::pick").return_type,
+            Type::Parameter { name: "U".into() }
+        );
         for (instance, generic, scalar) in [
             (
                 "<generic_impls::Echo as generic_impls::Keep<i32>>::keep",
@@ -990,7 +980,7 @@ mod tests {
     #[test]
     fn charon_generic_traits_import_an_interface_per_instance() {
         const GENERIC: &[u8] = include_bytes!(
-            "../../../../design/charon-trial/generic-traits/.click/generic_traits/shapes.rs.ullbc"
+            "../../../../design/charon-trial/generic-traits/.click/captures/generic_traits/shapes.rs.ullbc"
         );
         const GENERIC_SOURCE: &[u8] =
             include_bytes!("../../../../design/charon-trial/generic-traits/shapes.rs");

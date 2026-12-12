@@ -16,26 +16,25 @@ int32 before(int32 n) {
     ensures result <= 1;
 } by {
     have 0 <= n by {
-        cases { n == 0 => { simp(); } n == 1 => { simp(); } }
+        cases { n == 0 => { close(); } n == 1 => { close(); } }
     }
     have n <= 1 by {
-        cases { n == 0 => { simp(); } n == 1 => { simp(); } }
+        cases { n == 0 => { close(); } n == 1 => { close(); } }
     }
-    execute(); simp();
 }
 int32 after(int32 n) {
     requires n == 0 or n == 1;
     ensures 0 <= result;
     ensures result <= 1;
 } by {
-    execute();
+    step_until(function.exit);
     have 0 <= result by {
-        cases { n == 0 => { simp(); } n == 1 => { simp(); } }
+        cases { n == 0 => { close(); } n == 1 => { close(); } }
     }
     have result <= 1 by {
-        cases { n == 0 => { simp(); } n == 1 => { simp(); } }
+        cases { n == 0 => { close(); } n == 1 => { close(); } }
     }
-    simp();
+    close();
 }
 ```
 

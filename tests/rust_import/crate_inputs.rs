@@ -25,6 +25,7 @@ fn crate_project() -> Project {
     p
 }
 
+#[cfg(not(feature = "fast-gate"))]
 #[test]
 #[ignore = "nightly: live compiler/extraction checks measured at 10–20 s"]
 fn rust_crate_locks_all_compiler_inputs_and_preserves_qualified_calls() {
@@ -36,8 +37,8 @@ fn rust_crate_locks_all_compiler_inputs_and_preserves_qualified_calls() {
     let names: std::collections::BTreeSet<_> = functions.iter().map(|f| &f.name).collect();
     assert_eq!(names.len(), 5);
     assert!(functions.iter().any(|f| f.name.contains("_T25_")));
-    let proof = "verifying \"src/lib.rs\";\nfn demo::left::read(x: u32) -> u32 { ensures result == x; } by { execute(); simp(); }\nfn demo::right::read(x: u32) -> u32 { ensures result == 7; } by { execute(); simp(); }\nfn demo::left_read() -> u32 { ensures result == 99; } by { execute(); simp(); }\nimpl demo::Value { fn read(&self) -> u32 { views self.n; ensures result == self.n; } by { execute(); simp(); } }\nfn demo::entry(v: &demo::Value) -> u32 { views v.n; ensures result == v.n; } by { execute(); simp(); }";
-    C0VerificationSession::new_program_prepared(proof, &prepared).unwrap();
+    let proof = "verifying \"src/lib.rs\";\nfn demo::left::read(x: u32) -> u32 { ensures result == x; }\nfn demo::right::read(x: u32) -> u32 { ensures result == 7; }\nfn demo::left_read() -> u32 { ensures result == 99; }\nimpl demo::Value { fn read(&self) -> u32 { views self.n; ensures result == self.n; } }\nfn demo::entry(v: &demo::Value) -> u32 { views v.n; ensures result == v.n; }";
+    ProgramVerificationSession::new_program_prepared(proof, &prepared).unwrap();
     fs::write(p.root.join("borrow.click"), proof).unwrap();
     let cli = p.cli(&["verify"]);
     assert!(
@@ -46,7 +47,7 @@ fn rust_crate_locks_all_compiler_inputs_and_preserves_qualified_calls() {
         String::from_utf8_lossy(&cli.stderr)
     );
     assert!(
-        C0VerificationSession::new_program_prepared(
+        ProgramVerificationSession::new_program_prepared(
             &proof.replace("result == 7", "result == x"),
             &prepared
         )
@@ -108,6 +109,7 @@ fn rust_crate_locks_all_compiler_inputs_and_preserves_qualified_calls() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 15s in the parallel gate"]
 fn rust_crate_rejects_escape_symlink_and_changed_configuration() {
     let p = crate_project();
@@ -183,7 +185,7 @@ fn charon_adler2_locked_crate_imports_compute_and_proves_constants() {
                 .any(|f| f.name.ends_with(&format!("_I7_compute{suffix}")))
         );
         proof.push_str(&format!(
-            "fn compute::{name}() -> {ty} {{ ensures result == {value}; }} by {{ execute(); simp(); }}\n"
+            "fn compute::{name}() -> {ty} {{ ensures result == {value}; }}\n"
         ));
     }
     proof.push_str("}\n");
@@ -194,9 +196,9 @@ fn charon_adler2_locked_crate_imports_compute_and_proves_constants() {
             .iter()
             .any(|f| f.name.ends_with("_I7_compute") && f.mir.is_some())
     );
-    C0VerificationSession::new_program_prepared(&proof, &prepared).unwrap();
+    ProgramVerificationSession::new_program_prepared(&proof, &prepared).unwrap();
     assert!(
-        C0VerificationSession::new_program_prepared(
+        ProgramVerificationSession::new_program_prepared(
             &proof.replace("65521u32", "65520u32"),
             &prepared
         )
@@ -206,6 +208,7 @@ fn charon_adler2_locked_crate_imports_compute_and_proves_constants() {
     assert!(p.lock_file().exists());
 }
 
+#[cfg(not(feature = "fast-gate"))]
 #[test]
 #[ignore = "nightly: live compiler/extraction checks measured at 10–20 s"]
 fn rust_crate_constructor_bodies_return_owned_field_values() {
@@ -238,29 +241,32 @@ fn rust_crate_constructor_bodies_return_owned_field_values() {
     p.refresh().unwrap();
     let prepared = p.prepared().unwrap();
     let constructors = "verifying \"lib.rs\";
-        impl Default for demo::inner::Value { fn default() -> demo::inner::Value { ensures result.a == 1u32; ensures result.b == 0u32; } by { execute(); simp(); } }
-        impl demo::inner::Value { fn new() -> demo::inner::Value { ensures result.a == 1u32; ensures result.b == 0u32; } by { execute(); simp(); } }
-        fn demo::make(x: u32) -> demo::inner::Value { ensures result.a == x; ensures result.b == 7u32; } by { execute(); simp(); }";
+        impl Default for demo::inner::Value { fn default() -> demo::inner::Value { ensures result.a == 1u32; ensures result.b == 0u32; } }
+        impl demo::inner::Value { fn new() -> demo::inner::Value { ensures result.a == 1u32; ensures result.b == 0u32; } }
+        fn demo::make(x: u32) -> demo::inner::Value { ensures result.a == x; ensures result.b == 7u32; }";
     let proof = r#"
-        impl Drop for demo::Token { fn drop(&mut self) { owns self.n; ensures self.n == 9u32; } by { execute(); simp(); } }
-        fn demo::token() -> demo::Token { ensures result.n == 4u32; } by { execute(); simp(); }
-        fn demo::token_entry() -> u32 { ensures result == 4u32; } by { execute(); simp(); }
-        fn demo::packet(x: u32) -> demo::Packet { ensures result.words[3] == x; } by { execute(); simp(); }
-        fn demo::packet_entry(x: u32) -> u32 { ensures result == x; } by { execute(); simp(); }
-        fn demo::entry() -> u32 { ensures result == 1u32; } by { execute(); simp(); }
-        fn demo::second() -> u32 { ensures result == 0u32; } by { execute(); simp(); }
-        fn demo::argument(x: u32) -> u32 { ensures result == x; } by { execute(); simp(); }
+        impl Drop for demo::Token { fn drop(&mut self) { owns self.n; ensures self.n == 9u32; } }
+        fn demo::token() -> demo::Token { ensures result.n == 4u32; }
+        fn demo::token_entry() -> u32 { ensures result == 4u32; }
+        fn demo::packet(x: u32) -> demo::Packet { ensures result.words[3] == x; }
+        fn demo::packet_entry(x: u32) -> u32 { ensures result == x; }
+        fn demo::entry() -> u32 { ensures result == 1u32; }
+        fn demo::second() -> u32 { ensures result == 0u32; }
+        fn demo::argument(x: u32) -> u32 { ensures result == x; }
     "#;
     let proof = format!("{constructors}\n{proof}");
-    C0VerificationSession::new_program_prepared(&proof, &prepared).unwrap();
+    ProgramVerificationSession::new_program_prepared(&proof, &prepared).unwrap();
     for (before, after) in [
         ("result == 1u32", "result == 0u32"),
         ("result == 0u32", "result == 1u32"),
         ("result == x", "result != x"),
     ] {
         assert!(
-            C0VerificationSession::new_program_prepared(&proof.replace(before, after), &prepared)
-                .is_err()
+            ProgramVerificationSession::new_program_prepared(
+                &proof.replace(before, after),
+                &prepared
+            )
+            .is_err()
         );
     }
     fs::write(p.root.join("borrow.click"), &proof).unwrap();
@@ -277,8 +283,8 @@ fn rust_crate_constructor_bodies_return_owned_field_values() {
     .unwrap();
     p.refresh().unwrap();
     let changed = p.prepared().unwrap();
-    assert!(C0VerificationSession::new_program_prepared(&proof, &changed).is_err());
-    C0VerificationSession::new_program_prepared(
+    assert!(ProgramVerificationSession::new_program_prepared(&proof, &changed).is_err());
+    ProgramVerificationSession::new_program_prepared(
         &proof
             .replace("result == 1u32", "result == 9u32")
             .replace("result.a == 1u32", "result.a == 9u32"),
@@ -287,6 +293,7 @@ fn rust_crate_constructor_bodies_return_owned_field_values() {
     .unwrap();
 }
 
+#[cfg(not(feature = "fast-gate"))]
 #[test]
 #[ignore = "requires the pinned live Charon extractor"]
 fn charon_adler2_unchanged_constructor_returns_initialized_state() {
@@ -313,10 +320,10 @@ fn charon_adler2_unchanged_constructor_returns_initialized_state() {
         prepared.export().records[0].name,
         "__rust_q_I6_adler2_I7_Adler32"
     );
-    let proof = "verifying \"lib.rs\"; impl Default for adler2::Adler32 { fn default() -> adler2::Adler32 { ensures result.a == 1; ensures result.b == 0; } by { execute(); simp(); } } impl adler2::Adler32 { fn new() -> adler2::Adler32 { ensures result.a == 1; ensures result.b == 0; } by { execute(); simp(); } }";
-    C0VerificationSession::new_program_prepared(proof, &prepared).unwrap();
+    let proof = "verifying \"lib.rs\"; impl Default for adler2::Adler32 { fn default() -> adler2::Adler32 { ensures result.a == 1; ensures result.b == 0; } } impl adler2::Adler32 { fn new() -> adler2::Adler32 { ensures result.a == 1; ensures result.b == 0; } }";
+    ProgramVerificationSession::new_program_prepared(proof, &prepared).unwrap();
     assert!(
-        C0VerificationSession::new_program_prepared(
+        ProgramVerificationSession::new_program_prepared(
             &proof.replace("result.a == 1", "result.a == 0"),
             &prepared
         )
@@ -331,6 +338,7 @@ fn charon_adler2_unchanged_constructor_returns_initialized_state() {
     );
 }
 
+#[cfg(not(feature = "fast-gate"))]
 #[test]
 #[ignore = "nightly: 20s in the parallel gate"]
 fn rust_crate_owned_operator_operands_copy_and_move_independently() {
@@ -390,20 +398,20 @@ fn rust_crate_owned_operator_operands_copy_and_move_independently() {
     }
     let proof = format!(
         r#"verifying "lib.rs";
-        impl AddAssign<Self> for demo::Packet {{ fn add_assign(&mut self, other: demo::Packet) {{ {clauses} }} by {{ execute(); simp(); }} }}
-        fn demo::entry(x: u32) -> u32 {{ requires x <= 1000u32; ensures result == x; }} by {{ execute(); simp(); }}
-        fn demo::consume(value: demo::Value) -> u32 {{ ensures result == 9u32; }} by {{ execute(); simp(); }}
-        fn demo::moving(x: u32) -> u32 {{ ensures result == 9u32; }} by {{ execute(); simp(); }}
-        fn demo::copy_parameter(packet: demo::Packet) -> u32 {{ ensures result == 9u32; }} by {{ execute(); simp(); }}
-        fn demo::independent(x: u32) -> u32 {{ ensures result == x; }} by {{ execute(); simp(); }}
-        impl Drop for demo::Token {{ fn drop(&mut self) {{ owns self.n; ensures self.n == 9u32; }} by {{ execute(); simp(); }} }}
-        fn demo::consume_token(token: demo::Token) -> u32 {{ ensures result == old(token.n); }} by {{ execute(); simp(); }}
-        fn demo::drop_argument(x: u32) -> u32 {{ ensures result == x; }} by {{ execute(); simp(); }}
+        impl AddAssign<Self> for demo::Packet {{ fn add_assign(&mut self, other: demo::Packet) {{ {clauses} }} }}
+        fn demo::entry(x: u32) -> u32 {{ requires x <= 1000u32; ensures result == x; }}
+        fn demo::consume(value: demo::Value) -> u32 {{ ensures result == 9u32; }}
+        fn demo::moving(x: u32) -> u32 {{ ensures result == 9u32; }}
+        fn demo::copy_parameter(packet: demo::Packet) -> u32 {{ ensures result == 9u32; }}
+        fn demo::independent(x: u32) -> u32 {{ ensures result == x; }}
+        impl Drop for demo::Token {{ fn drop(&mut self) {{ owns self.n; ensures self.n == 9u32; }} }}
+        fn demo::consume_token(token: demo::Token) -> u32 {{ ensures result == old(token.n); }}
+        fn demo::drop_argument(x: u32) -> u32 {{ ensures result == x; }}
     "#
     );
-    C0VerificationSession::new_program_prepared(&proof, &prepared).unwrap();
+    ProgramVerificationSession::new_program_prepared(&proof, &prepared).unwrap();
     assert!(
-        C0VerificationSession::new_program_prepared(
+        ProgramVerificationSession::new_program_prepared(
             &proof.replace("result == x", "result != x"),
             &prepared
         )
@@ -418,6 +426,7 @@ fn rust_crate_owned_operator_operands_copy_and_move_independently() {
     );
 }
 
+#[cfg(not(feature = "fast-gate"))]
 #[test]
 #[ignore = "nightly: 15s in the parallel gate"]
 fn rust_crate_scalar_constants_execute_checked_initializers() {
@@ -453,19 +462,19 @@ fn rust_crate_scalar_constants_execute_checked_initializers() {
         } else if function.name.contains("_I5_small") {
             ("u8", "20u8")
         } else if function.name.contains("_I4_flag") {
-            ("bool", "1")
+            ("bool", "true")
         } else {
             panic!("unexpected imported function {}", function.name);
         };
         proof.push_str(&format!(
-            "fn {}() -> {ty} {{ ensures result == {value}; }} by {{ execute(); simp(); }}\n",
+            "fn {}() -> {ty} {{ ensures result == {value}; }}\n",
             click::surface::source_display_name(&function.name).unwrap()
         ));
     }
     assert_eq!(prepared.export().functions.len(), 12);
-    C0VerificationSession::new_program_prepared(&proof, &prepared).unwrap();
+    ProgramVerificationSession::new_program_prepared(&proof, &prepared).unwrap();
     assert!(
-        C0VerificationSession::new_program_prepared(
+        ProgramVerificationSession::new_program_prepared(
             &proof.replace("result == 22208u64", "result == 22209u64"),
             &prepared
         )
@@ -505,4 +514,62 @@ fn rust_crate_scalar_constants_execute_checked_initializers() {
     )
     .unwrap();
     assert!(p.prepared().is_err());
+}
+
+/// A method passes `self` on to another method as the reborrow `&mut *self`.
+/// Beside a slice (Adler's `write_slice` calling `compute`), the call stages
+/// both in regions of their own, and the caller's expansion states the
+/// callee's requirements on `self`'s fields as reads through the reborrow's
+/// `.result`: a field read through a pointer result lowers to the load it was
+/// raised from. Alone, the reborrow is `self` cast twice to the same pointer
+/// type, which is `self`, and the expansion states the requirement on `self`.
+#[cfg(not(feature = "fast-gate"))]
+#[test]
+#[ignore = "nightly: live compiler extraction"]
+fn charon_reborrowed_self_field_requirements_expand_and_verify() {
+    let p = Project::isolated("");
+    fs::create_dir(p.root.join("src")).unwrap();
+    fs::write(
+        p.root.join("src/lib.rs"),
+        "pub struct Pair { a: u16, b: u16 }\nimpl Pair {\n    pub fn need(&mut self, bytes: &[u8]) {}\n    pub fn caller(&mut self, bytes: &[u8]) { self.need(bytes); }\n    pub fn want(&mut self) {}\n    pub fn alone(&mut self) { self.want(); }\n}\n",
+    )
+    .unwrap();
+    fs::write(p.config(), serde_json::to_vec(&serde_json::json!({
+        "schema":4,"language":"rust","target":"x86_64-unknown-linux-gnu",
+        "source":"src/lib.rs","exporter":std::env::var("CLICK_CHARON").unwrap(),"artifact":"crate.ullbc",
+        "crate":{"name":"pair","edition":"2021","features":[],
+            "roots":["pair::Pair::caller","pair::Pair::need","pair::Pair::alone","pair::Pair::want"],
+            "files":["src/lib.rs"]}
+    })).unwrap()).unwrap();
+    p.adopt_config();
+    let fields = "requires self.a == 1; requires self.b == 2; views self.a; views self.b;";
+    fs::write(
+        p.root.join("borrow.click"),
+        format!(
+            "verifying \"src/lib.rs\";\nimpl pair::Pair {{\n    fn need(&mut self, bytes: &[u8]) {{ requires bytes.len() == 0u64; {fields} }}\n    fn caller(&mut self, bytes: &[u8]) {{ requires bytes.len() == 0u64; {fields} }}\n    fn want(&mut self) {{ {fields} }}\n    fn alone(&mut self) {{ {fields} }}\n}}\n"
+        ),
+    )
+    .unwrap();
+    p.refresh().unwrap();
+    assert_cli(
+        &p,
+        &[
+            "expand",
+            "--claim",
+            &p.claim("fn ‸caller(&mut self"),
+            "--in-place",
+        ],
+    );
+    assert_cli(
+        &p,
+        &[
+            "expand",
+            "--claim",
+            &p.claim("fn ‸alone(&mut self)"),
+            "--in-place",
+        ],
+    );
+    let expanded = fs::read_to_string(p.root.join("borrow.click")).unwrap();
+    assert!(expanded.contains("region(2).result.a == 1"), "{expanded}");
+    assert!(expanded.contains("requires self.a == 1 by"), "{expanded}");
 }

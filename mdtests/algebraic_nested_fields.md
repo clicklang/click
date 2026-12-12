@@ -59,29 +59,29 @@ function release_maybe(holder: Holder<Maybe<int32>>) -> Maybe<int32> {
 
 theorem nested_constructors_reduce(value: int32, fallback: int32) {
     ensures flatten_nested(wrap_nested(value)) == Maybe<int32>::Some(value) by {
-        unfold(flatten_nested(wrap_nested(value)));
-        unfold(wrap_nested(value));
-        simp();
+        reveal(flatten_nested(wrap_nested(value))); rewrite(flatten_nested(wrap_nested(value)), match wrap_nested(value) { Envelope::Missing() => Maybe<int32>::None(), Envelope::Present(maybe) => maybe });
+        reveal(wrap_nested(value)); rewrite(wrap_nested(value), Envelope<int32>::Present(Maybe<int32>::Some(value)));
+        close();
     }
     ensures value_or_nested(wrap_nested(value), fallback) == value by {
-        unfold(value_or_nested(wrap_nested(value), fallback));
-        unfold(wrap_nested(value));
-        simp();
+        reveal(value_or_nested(wrap_nested(value), fallback)); rewrite(value_or_nested(wrap_nested(value), fallback), ((match wrap_nested(value) { Envelope::Missing() => fallback, Envelope::Present(maybe) => match maybe { Maybe::None() => fallback, Maybe::Some(value) => value } }) as int32));
+        reveal(wrap_nested(value)); rewrite(wrap_nested(value), Envelope<int32>::Present(Maybe<int32>::Some(value)));
+        close();
     }
 }
 
 theorem nested_symbolic_reconstruction(envelope: Envelope<int32>) {
     ensures rebuild_nested(envelope) == envelope by {
-        unfold(rebuild_nested(envelope));
-        simp();
+        reveal(rebuild_nested(envelope)); rewrite(rebuild_nested(envelope), match envelope { Envelope::Missing() => Envelope<int32>::Missing(), Envelope::Present(maybe) => Envelope<int32>::Present(maybe) });
+        close();
     }
 }
 
 theorem algebraic_type_argument_round_trip(maybe: Maybe<int32>) {
     ensures release_maybe(hold_maybe(maybe)) == maybe by {
-        unfold(release_maybe(hold_maybe(maybe)));
-        unfold(hold_maybe(maybe));
-        simp();
+        reveal(release_maybe(hold_maybe(maybe))); rewrite(release_maybe(hold_maybe(maybe)), match hold_maybe(maybe) { Holder::Hold(maybe) => maybe });
+        reveal(hold_maybe(maybe)); rewrite(hold_maybe(maybe), Holder<Maybe<int32>>::Hold(maybe));
+        close();
     }
 }
 ```

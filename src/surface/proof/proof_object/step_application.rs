@@ -1,89 +1,58 @@
 //! Simple-step dispatch (`apply_step`) and checked frame application.
 
 use super::*;
-use crate::kernel::LoweringIntroduction;
-use num_traits::ToPrimitive;
+use crate::kernel::binary_term;
+use crate::kernel::{CompareRelation, MachineIntegerType};
+use crate::kernel::{LoweringIntroduction, MachineOperandView, StoredConditionTerm};
+use crate::kernel::{constant_i64, constant_u32, constant_u64};
 
-fn signed_constant_expression(expression: &ContractExpression) -> Option<num_bigint::BigInt> {
-    match expression {
-        ContractExpression::IntegerLiteral(value) => value.parse().ok(),
-        ContractExpression::Negate(inner) => signed_constant_expression(inner).map(|value| -value),
-        _ => None,
+/// Shift the existing aliases for this one name by one lexical level.
+fn shift_intro_outer_bindings<T: Clone>(
+    bindings: &mut PersistentBinderMap<T>,
+    aliases: &[String],
+    previous: Option<T>,
+) {
+    for pair in aliases.windows(2).rev() {
+        if let Some(value) = bindings.get(&pair[0]).cloned() {
+            bindings.insert(&pair[1], value);
+        } else {
+            bindings.remove(&pair[1]);
+        }
     }
-}
-
-fn lower_signed_constant_comparison(
-    proposition: &ClickProposition,
-) -> Option<crate::kernel::Proposition> {
-    let ClickProposition::Comparison {
-        left,
-        operator,
-        right,
-    } = proposition
-    else {
-        return None;
-    };
-    let left = signed_constant_expression(left)?.to_i32()? as u32;
-    let right = signed_constant_expression(right)?.to_i32()? as u32;
-    let left = crate::kernel::Bitvector32Term::Constant(left);
-    let right = crate::kernel::Bitvector32Term::Constant(right);
-    let condition = match operator {
-        ComparisonOperator::LessEqual => crate::kernel::ConditionTerm::Bitvector32SignedLessEqual(
-            Box::new(left),
-            Box::new(right),
-        ),
-        ComparisonOperator::LessThan => {
-            crate::kernel::ConditionTerm::Bitvector32SignedLessThan(Box::new(left), Box::new(right))
-        }
-        ComparisonOperator::Equal => {
-            crate::kernel::ConditionTerm::Bitvector32Equal(Box::new(left), Box::new(right))
-        }
-        ComparisonOperator::NotEqual => {
-            crate::kernel::ConditionTerm::Bitvector32Equal(Box::new(left), Box::new(right))
-        }
-        ComparisonOperator::GreaterThan
-        | ComparisonOperator::GreaterEqual
-        | ComparisonOperator::In => return None,
-    };
-    let value = !matches!(operator, ComparisonOperator::NotEqual);
-    Some(crate::kernel::Proposition::ConditionIs(condition, value))
-}
-
-fn signed_step_result_surface(step: &SignedArithmeticStep) -> Option<&ClickProposition> {
-    match step {
-        SignedArithmeticStep::Premise { result, .. }
-        | SignedArithmeticStep::AffinePremise { result, .. }
-        | SignedArithmeticStep::Scale { result, .. }
-        | SignedArithmeticStep::Add { result, .. }
-        | SignedArithmeticStep::EqualityToLessEqual { result, .. }
-        | SignedArithmeticStep::EqualityFromBounds { result, .. }
-        | SignedArithmeticStep::StrictFromDisequal { result, .. }
-        | SignedArithmeticStep::Trivial { result }
-        | SignedArithmeticStep::Int32Range { result }
-        | SignedArithmeticStep::IntervalCompare { result, .. }
-        | SignedArithmeticStep::AffineConclusion { result, .. } => Some(result),
-        _ => None,
+    if let Some(value) = previous {
+        bindings.insert(&aliases[0], value);
+    } else {
+        bindings.remove(&aliases[0]);
     }
 }
 
 fn is_positive_predecessor_goal(proposition: &crate::kernel::Proposition) -> bool {
-    let crate::kernel::Proposition::ConditionIs(
-        crate::kernel::ConditionTerm::Bitvector32SignedLessThan(left, right),
+    let Some((
+        crate::kernel::MachineIntegerType::Int32,
+        crate::kernel::CompareRelation::LessThan,
+        [left, right],
         true,
-    ) = proposition
+    )) = proposition.written_machine_comparison()
     else {
         return false;
     };
-    let crate::kernel::Bitvector32Term::Subtract(value, amount) = left.as_ref() else {
+    let binary_term!(Int32, Subtract, value, amount) = left else {
         return false;
     };
     signed_atom_matches(value, right)
-        && matches!(amount.as_ref(), crate::kernel::Bitvector32Term::Constant(1))
+        && matches!(
+            amount.as_ref().written_literal_bits(),
+            Some((
+                crate::kernel::MachineIntegerType::Int32
+                    | crate::kernel::MachineIntegerType::UInt32,
+                1
+            ))
+        )
 }
 
 fn signed_atom_matches(
-    left: &crate::kernel::Bitvector32Term,
-    right: &crate::kernel::Bitvector32Term,
+    left: &crate::kernel::OldMachineTerm,
+    right: &crate::kernel::OldMachineTerm,
 ) -> bool {
     let left = crate::kernel::canonical_term(left);
     let right = crate::kernel::canonical_term(right);
@@ -95,22 +64,28 @@ fn signed_atom_matches(
             return false;
         }
         match (left, right) {
+            (left_word, right_word)
+                if let Some((crate::kernel::MachineIntegerType::Int32, left)) =
+                    &left_word.written_literal_bits()
+                    && let Some((crate::kernel::MachineIntegerType::Int32, right)) =
+                        &right_word.written_literal_bits()
+                    && constant_u32(*left) == constant_u32(*right) => {}
+            (left_word, right_word)
+                if let Some((crate::kernel::MachineIntegerType::Int64, left)) =
+                    &left_word.written_literal_bits()
+                    && let Some((crate::kernel::MachineIntegerType::Int64, right)) =
+                        &right_word.written_literal_bits()
+                    && constant_i64(*left) == constant_i64(*right) => {}
+            (left_word, right_word)
+                if let Some((crate::kernel::MachineIntegerType::UInt64, left)) =
+                    &left_word.written_literal_bits()
+                    && let Some((crate::kernel::MachineIntegerType::UInt64, right)) =
+                        &right_word.written_literal_bits()
+                    && constant_u64(*left) == constant_u64(*right) => {}
             (
-                crate::kernel::Bitvector32Term::Constant(left),
-                crate::kernel::Bitvector32Term::Constant(right),
-            ) if left == right => {}
-            (
-                crate::kernel::Bitvector32Term::Int64Constant(left),
-                crate::kernel::Bitvector32Term::Int64Constant(right),
-            ) if left == right => {}
-            (
-                crate::kernel::Bitvector32Term::UInt64Constant(left),
-                crate::kernel::Bitvector32Term::UInt64Constant(right),
-            ) if left == right => {}
-            (
-                crate::kernel::Bitvector32Term::Variable(left),
-                crate::kernel::Bitvector32Term::Variable(right),
-            ) if left == right => {}
+                crate::kernel::OldMachineTerm::RetainedVariable(left),
+                crate::kernel::OldMachineTerm::RetainedVariable(right),
+            ) if left.variable() == right.variable() => {}
             (left, right)
                 if let (Some(left), Some(right)) = (
                     crate::kernel::proof::signed_arithmetic::SignedArithmeticAtom::from_term(left),
@@ -122,20 +97,20 @@ fn signed_atom_matches(
                 }
             }
             (
-                crate::kernel::Bitvector32Term::Add(left, right),
-                crate::kernel::Bitvector32Term::Add(other_left, other_right),
+                binary_term!(Int32, Add, left, right),
+                binary_term!(Int32, Add, other_left, other_right),
             )
             | (
-                crate::kernel::Bitvector32Term::Subtract(left, right),
-                crate::kernel::Bitvector32Term::Subtract(other_left, other_right),
+                binary_term!(Int32, Subtract, left, right),
+                binary_term!(Int32, Subtract, other_left, other_right),
             )
             | (
-                crate::kernel::Bitvector32Term::Multiply(left, right),
-                crate::kernel::Bitvector32Term::Multiply(other_left, other_right),
+                binary_term!(Int32, Multiply, left, right),
+                binary_term!(Int32, Multiply, other_left, other_right),
             )
             | (
-                crate::kernel::Bitvector32Term::Remainder(left, right),
-                crate::kernel::Bitvector32Term::Remainder(other_left, other_right),
+                binary_term!(Int32, Remainder, left, right),
+                binary_term!(Int32, Remainder, other_left, other_right),
             ) => {
                 pending.push((left, other_left));
                 pending.push((right, other_right));
@@ -146,207 +121,9 @@ fn signed_atom_matches(
     true
 }
 
-fn signed_scaled_term_matches(
-    target: &crate::kernel::Bitvector32Term,
-    source: &crate::kernel::Bitvector32Term,
-    coefficient: &num_bigint::BigInt,
-) -> bool {
-    if let (
-        crate::kernel::Bitvector32Term::Constant(value),
-        crate::kernel::Bitvector32Term::Constant(source_value),
-        Some(coefficient),
-    ) = (target, source, coefficient.to_i32())
-        && (*source_value as i64).saturating_mul(i64::from(coefficient)) == i64::from(*value as i32)
-    {
-        return true;
-    }
-    let crate::kernel::Bitvector32Term::Multiply(left, right) = target else {
-        return false;
-    };
-    let coefficient_i32 = coefficient.to_i32();
-    match (left.as_ref(), right.as_ref(), coefficient_i32) {
-        (crate::kernel::Bitvector32Term::Constant(value), term, Some(expected))
-            if *value as i32 == expected =>
-        {
-            signed_atom_matches(term, source)
-        }
-        (term, crate::kernel::Bitvector32Term::Constant(value), Some(expected))
-            if *value as i32 == expected =>
-        {
-            signed_atom_matches(term, source)
-        }
-        (crate::kernel::Bitvector32Term::Constant(value), _, Some(expected))
-            if matches!(
-                source,
-                crate::kernel::Bitvector32Term::Constant(source_value)
-                    if (*source_value as i64).saturating_mul(i64::from(expected))
-                        == i64::from(*value as i32)
-            ) =>
-        {
-            true
-        }
-        _ => false,
-    }
-}
-
-fn signed_scaled_surface_shape(
-    source: &crate::kernel::Proposition,
-    target: &crate::kernel::Proposition,
-    coefficient: &num_bigint::BigInt,
-) -> bool {
-    let (source_condition, source_value, target_condition, target_value) = match (source, target) {
-        (
-            crate::kernel::Proposition::ConditionIs(source_condition, source_value),
-            crate::kernel::Proposition::ConditionIs(target_condition, target_value),
-        ) => (
-            source_condition,
-            source_value,
-            target_condition,
-            target_value,
-        ),
-        _ => return false,
-    };
-    if source_value != target_value {
-        return false;
-    }
-    let (source_left, source_right, target_left, target_right) =
-        match (source_condition, target_condition) {
-            (
-                crate::kernel::ConditionTerm::Bitvector32SignedLessThan(source_left, source_right),
-                crate::kernel::ConditionTerm::Bitvector32SignedLessThan(target_left, target_right),
-            )
-            | (
-                crate::kernel::ConditionTerm::Bitvector32SignedLessEqual(source_left, source_right),
-                crate::kernel::ConditionTerm::Bitvector32SignedLessEqual(target_left, target_right),
-            )
-            | (
-                crate::kernel::ConditionTerm::Bitvector32Equal(source_left, source_right),
-                crate::kernel::ConditionTerm::Bitvector32Equal(target_left, target_right),
-            ) => (source_left, source_right, target_left, target_right),
-            _ => return false,
-        };
-    signed_scaled_term_matches(target_left, source_left, coefficient)
-        && signed_scaled_term_matches(target_right, source_right, coefficient)
-}
-
-fn signed_add_surface_shape(
-    left: &crate::kernel::Proposition,
-    right: &crate::kernel::Proposition,
-    target: &crate::kernel::Proposition,
-) -> bool {
-    let Some((left_left, left_right, left_strict)) = signed_ordered_surface_parts(left) else {
-        return false;
-    };
-    let Some((right_left, right_right, right_strict)) = signed_ordered_surface_parts(right) else {
-        return false;
-    };
-    let Some((target_left, target_right, target_strict)) = signed_ordered_surface_parts(target)
-    else {
-        return false;
-    };
-    if target_strict != (left_strict || right_strict) {
-        return false;
-    }
-    let matches_sum = |target: &crate::kernel::Bitvector32Term,
-                       first: &crate::kernel::Bitvector32Term,
-                       second: &crate::kernel::Bitvector32Term| {
-        if signed_term_constant_value(second) == Some(0) && signed_atom_matches(target, first) {
-            return true;
-        }
-        // A zero on either side folds away in lowering: `(0 + u)` is read as
-        // `u`, so the sum of `0 <= u` and `u <= v` never reaches the `Add`
-        // arm below and a plain transitivity was refused as not encoding
-        // its child sum.
-        if signed_term_constant_value(first) == Some(0) && signed_atom_matches(target, second) {
-            return true;
-        }
-        if let crate::kernel::Bitvector32Term::Add(target_first, target_second) = target {
-            // Lowering may combine two trailing, signed-representable
-            // constants. Recognize that encoding of this same child sum;
-            // the emitted kernel node still uses the children's exact
-            // mathematical claim, not the lowered machine-value claim.
-            if let crate::kernel::Bitvector32Term::Add(base, trailing) = first
-                && let crate::kernel::Bitvector32Term::Constant(trailing) = trailing.as_ref()
-                && let crate::kernel::Bitvector32Term::Constant(second) = second
-                && let Some(offset) = (*trailing as i32).checked_add(*second as i32)
-                && matches!(target_second.as_ref(), crate::kernel::Bitvector32Term::Constant(value) if *value == offset as u32)
-                && signed_atom_matches(target_first, base)
-            {
-                return true;
-            }
-            return signed_atom_matches(target_first, first)
-                && (signed_atom_matches(target_second, second)
-                    || matches!(
-                        (
-                            signed_term_constant_value(target_second),
-                            signed_term_constant_value(second)
-                        ),
-                        (Some(left), Some(right)) if left == right
-                    ));
-        }
-        if let crate::kernel::Bitvector32Term::Subtract(target_first, target_second) = target {
-            return signed_atom_matches(target_first, first)
-                && matches!(
-                    (
-                        signed_term_constant_value(target_second),
-                        signed_term_constant_value(second)
-                    ),
-                    (Some(left), Some(right)) if left.saturating_neg() == right
-                );
-        }
-        if let (Some(target), Some(first), Some(second)) = (
-            signed_term_constant_value(target),
-            signed_term_constant_value(first),
-            signed_term_constant_value(second),
-        ) {
-            return first.saturating_add(second) == target;
-        }
-        false
-    };
-    let left_matches = matches_sum(target_left, left_left, right_left);
-    let right_matches = matches_sum(target_right, left_right, right_right);
-    left_matches && right_matches
-}
-
-fn signed_ordered_surface_parts(
-    proposition: &crate::kernel::Proposition,
-) -> Option<(
-    &crate::kernel::Bitvector32Term,
-    &crate::kernel::Bitvector32Term,
-    bool,
-)> {
-    let crate::kernel::Proposition::ConditionIs(condition, value) = proposition else {
-        return None;
-    };
-    // A premise written `i >= 0` is the same ordered pair as `0 <= i`, and
-    // one written `not (i >= n)` the same as `i < n`; the planner adds them
-    // alike, so the printed sum is read alike.
-    let (left, right, strict) = match condition {
-        crate::kernel::ConditionTerm::Bitvector32SignedLessEqual(left, right) => {
-            (left.as_ref(), right.as_ref(), false)
-        }
-        crate::kernel::ConditionTerm::Bitvector32SignedLessThan(left, right) => {
-            (left.as_ref(), right.as_ref(), true)
-        }
-        crate::kernel::ConditionTerm::Bitvector32SignedGreaterEqual(left, right) => {
-            (right.as_ref(), left.as_ref(), false)
-        }
-        crate::kernel::ConditionTerm::Bitvector32SignedGreaterThan(left, right) => {
-            (right.as_ref(), left.as_ref(), true)
-        }
-        _ => return None,
-    };
-    // A false comparison is the reverse comparison of the other strictness.
-    Some(if *value {
-        (left, right, strict)
-    } else {
-        (right, left, !strict)
-    })
-}
-
-fn signed_term_constant_value(term: &crate::kernel::Bitvector32Term) -> Option<i64> {
+fn signed_term_constant_value(term: &crate::kernel::OldMachineTerm) -> Option<i64> {
     enum Task<'a> {
-        Visit(&'a crate::kernel::Bitvector32Term),
+        Visit(&'a crate::kernel::OldMachineTerm),
         Combine(bool),
     }
     let mut pending = vec![Task::Visit(term)];
@@ -354,15 +131,15 @@ fn signed_term_constant_value(term: &crate::kernel::Bitvector32Term) -> Option<i
     while let Some(task) = pending.pop() {
         match task {
             Task::Visit(term) => match term {
-                crate::kernel::Bitvector32Term::Constant(value) => {
-                    values.push(Some(*value as i32 as i64));
+                literal_word if let Some(value) = &literal_word.written_word32_bits() => {
+                    values.push(Some(constant_u32(*value) as i32 as i64));
                 }
-                crate::kernel::Bitvector32Term::Add(left, right) => {
+                binary_term!(Int32, Add, left, right) => {
                     pending.push(Task::Combine(true));
                     pending.push(Task::Visit(right));
                     pending.push(Task::Visit(left));
                 }
-                crate::kernel::Bitvector32Term::Subtract(left, right) => {
+                binary_term!(Int32, Subtract, left, right) => {
                     if signed_atom_matches(left, right) {
                         values.push(Some(0));
                     } else {
@@ -386,9 +163,10 @@ fn signed_term_constant_value(term: &crate::kernel::Bitvector32Term) -> Option<i
     }
     values.pop().flatten()
 }
-/// What a failing bare `arithmetic()` says in place of "the listed premises":
-/// it listed none, and it never reads the context for them.
-const BARE_ARITHMETIC_HINT: &str = "`arithmetic()` without `using` reads no facts from the context, so list the facts the goal depends on with `using { ... }`";
+/// What arithmetic over the empty list of `deduce()` says in place of
+/// "the listed premises": it listed none, and it never reads the context for
+/// them.
+const BARE_ARITHMETIC_HINT: &str = "`deduce()` reads no facts from the context, so pass the facts the goal depends on as arguments";
 
 /// How `arithmetic` read each listed premise while planning over the Integer
 /// linear fragment, written in the reader's own spelling.
@@ -398,7 +176,7 @@ const BARE_ARITHMETIC_HINT: &str = "`arithmetic()` without `using` reads no fact
 /// The two lists are the whole story: no ambient fact participates.
 fn describe_integer_premise_reading(
     premises: &[crate::kernel::Proposition],
-    surface_premises: &[ClickProposition],
+    surface_premises: &[SyntaxProposition],
 ) -> String {
     use crate::kernel::proof::integer_arithmetic::integer_affine_claim;
     let spelled = |index: usize| match surface_premises.get(index) {
@@ -445,51 +223,31 @@ fn describe_integer_premise_reading(
 /// unsupported nonlinear products and for goals whose machine operations lack
 /// enough definedness evidence.
 fn signed_goal_shape_flags(goal: &crate::kernel::Proposition) -> Option<(bool, bool)> {
-    let (condition, value) = match goal {
-        crate::kernel::Proposition::ConditionIs(condition, value) => (condition, *value),
-        crate::kernel::Proposition::Not(body) => match body.as_ref() {
-            crate::kernel::Proposition::ConditionIs(condition, value) => (condition, !*value),
-            _ => return None,
-        },
-        _ => return None,
+    // Both polarities have the same operand shape.
+    let inner = match goal {
+        Proposition::Not(body) => body.as_ref(),
+        other => other,
     };
-    let (left, right) = match condition {
-        crate::kernel::ConditionTerm::Bitvector32SignedLessThan(left, right)
-        | crate::kernel::ConditionTerm::Bitvector32SignedLessEqual(left, right)
-        | crate::kernel::ConditionTerm::Bitvector32SignedGreaterThan(left, right)
-        | crate::kernel::ConditionTerm::Bitvector32SignedGreaterEqual(left, right)
-        | crate::kernel::ConditionTerm::Bitvector32Equal(left, right)
-            if value =>
-        {
-            (left.as_ref(), right.as_ref())
-        }
-        crate::kernel::ConditionTerm::Bitvector32SignedLessThan(left, right)
-        | crate::kernel::ConditionTerm::Bitvector32SignedLessEqual(left, right)
-        | crate::kernel::ConditionTerm::Bitvector32SignedGreaterThan(left, right)
-        | crate::kernel::ConditionTerm::Bitvector32SignedGreaterEqual(left, right)
-        | crate::kernel::ConditionTerm::Bitvector32Equal(left, right) => {
-            (left.as_ref(), right.as_ref())
-        }
-        _ => return None,
+    let (MachineIntegerType::Int32 | MachineIntegerType::UInt32, _, [left, right], _) =
+        inner.written_machine_comparison()?
+    else {
+        return None;
     };
     let mut machine_operation = false;
     let mut nonlinear = false;
     let mut pending = vec![left, right];
     while let Some(term) = pending.pop() {
         match term {
-            crate::kernel::Bitvector32Term::Add(left, right)
-            | crate::kernel::Bitvector32Term::Subtract(left, right)
-            | crate::kernel::Bitvector32Term::Multiply(left, right)
-            | crate::kernel::Bitvector32Term::Divide(left, right)
-            | crate::kernel::Bitvector32Term::Remainder(left, right)
-            | crate::kernel::Bitvector32Term::ShiftLeft(left, right)
-            | crate::kernel::Bitvector32Term::ArithmeticShiftRight(left, right)
-            | crate::kernel::Bitvector32Term::LogicalShiftRight(left, right)
-            | crate::kernel::Bitvector32Term::BitwiseAnd(left, right)
-            | crate::kernel::Bitvector32Term::BitwiseOr(left, right)
-            | crate::kernel::Bitvector32Term::BitwiseXor(left, right) => {
+            binary_term!(Int32, Add, left, right)
+            | binary_term!(Int32, Subtract, left, right)
+            | binary_term!(Int32, Multiply, left, right)
+            | binary_term!(Int32, Divide, left, right)
+            | binary_term!(Int32, Remainder, left, right)
+            | binary_term!(Int32, ShiftLeft, left, right)
+            | binary_term!(Int32, ShiftRight, left, right)
+            | binary_term!(UInt32, ShiftRight, left, right) => {
                 machine_operation = true;
-                if matches!(term, crate::kernel::Bitvector32Term::Multiply(_, _))
+                if matches!(term, binary_term!(Int32, Multiply, _, _))
                     && signed_term_constant_value(left).is_none()
                     && signed_term_constant_value(right).is_none()
                 {
@@ -498,11 +256,22 @@ fn signed_goal_shape_flags(goal: &crate::kernel::Proposition) -> Option<(bool, b
                 pending.push(left);
                 pending.push(right);
             }
-            crate::kernel::Bitvector32Term::BitwiseNot(inner) => {
-                machine_operation = true;
+            // Bitwise operations are total. Inspect their operands for
+            // partial arithmetic, but do not invent an overflow obligation
+            // for the mask or the unsigned-order sign-bit xor itself.
+            binary_term!(Int32, BitwiseAnd, left, right)
+            | binary_term!(Int32, BitwiseOr, left, right)
+            | binary_term!(Int32, BitwiseXor, left, right) => {
+                pending.push(left);
+                pending.push(right);
+            }
+            crate::kernel::OldMachineTerm::RetainedUnary(unary)
+                if unary.parts().0 == crate::kernel::MachineIntegerType::Int32 =>
+            {
+                let inner = unary.written_child();
                 pending.push(inner);
             }
-            crate::kernel::Bitvector32Term::PureFunctionApplication { arguments, .. } => {
+            crate::kernel::OldMachineTerm::PureFunctionApplication { arguments, .. } => {
                 pending.extend(arguments.iter());
             }
             _ => {}
@@ -511,157 +280,30 @@ fn signed_goal_shape_flags(goal: &crate::kernel::Proposition) -> Option<(bool, b
     Some((nonlinear, machine_operation))
 }
 
-/// Unsigned order is lowered to signed order by xoring an int32 value with
-/// the sign bit.  That xor is total; when the planner cannot prove the
-/// resulting bound, the useful failure is missing premises rather than an
-/// overflow/definedness failure for a machine operation.
-fn signed_goal_is_unsigned_signbit_bound(goal: &crate::kernel::Proposition) -> bool {
-    let crate::kernel::Proposition::ConditionIs(condition, true) = goal else {
-        return false;
-    };
-    let (left, right) = match condition {
-        crate::kernel::ConditionTerm::Bitvector32SignedLessThan(left, right)
-        | crate::kernel::ConditionTerm::Bitvector32SignedLessEqual(left, right)
-        | crate::kernel::ConditionTerm::Bitvector32SignedGreaterThan(left, right)
-        | crate::kernel::ConditionTerm::Bitvector32SignedGreaterEqual(left, right) => {
-            (left.as_ref(), right.as_ref())
-        }
-        _ => return false,
-    };
-    let is_signbit_xor = |term: &crate::kernel::Bitvector32Term| {
-        let crate::kernel::Bitvector32Term::BitwiseXor(first, second) = term else {
-            return false;
-        };
-        matches!(
-            (first.as_ref(), second.as_ref()),
-            (
-                crate::kernel::Bitvector32Term::Constant(value),
-                crate::kernel::Bitvector32Term::Variable(_)
-            )
-            | (
-                crate::kernel::Bitvector32Term::Variable(_),
-                crate::kernel::Bitvector32Term::Constant(value)
-            ) if *value == 0x8000_0000
-        )
-    };
-    is_signbit_xor(left) || is_signbit_xor(right)
+/// Whether a held `uint32` order goal has a plain variable as an operand.
+fn unsigned_order_names_a_variable(goal: &crate::kernel::Proposition) -> bool {
+    matches!(goal.written_machine_comparison(), Some((MachineIntegerType::UInt32, relation, operands, true)) if
+        relation != CompareRelation::Equal && operands.iter().any(|operand| matches!(operand, OldMachineTerm::RetainedVariable(_))))
 }
 
-fn signed_interval(
-    interval: SignedInt32Interval,
-) -> crate::kernel::proof::signed_arithmetic::SignedArithmeticInterval {
-    crate::kernel::proof::signed_arithmetic::SignedArithmeticInterval {
-        carrier: crate::kernel::proof::signed_arithmetic::SignedArithmeticCarrier::SignedInt32,
-        lower: interval.lower,
-        upper: interval.upper,
+/// The bare application that a planned theorem step proposes for expansion.
+fn chosen_step_text(step: &ProofStep) -> Option<String> {
+    if !matches!(step, ProofStep::ApplyPlannedTheorem { .. }) {
+        return None;
     }
-}
-
-fn signed_comparison(
-    comparison: SignedInt32Comparison,
-) -> crate::kernel::proof::signed_arithmetic::SignedArithmeticComparison {
-    match comparison {
-        SignedInt32Comparison::LessThan => {
-            crate::kernel::proof::signed_arithmetic::SignedArithmeticComparison::LessThan
-        }
-        SignedInt32Comparison::LessEqual => {
-            crate::kernel::proof::signed_arithmetic::SignedArithmeticComparison::LessEqual
-        }
-        SignedInt32Comparison::Equal => {
-            crate::kernel::proof::signed_arithmetic::SignedArithmeticComparison::Equal
-        }
-        SignedInt32Comparison::Disequal => {
-            crate::kernel::proof::signed_arithmetic::SignedArithmeticComparison::Disequal
-        }
-    }
+    let certificate = ProofCertificate::from_steps(vec![step.clone()]).ok()?;
+    let text =
+        crate::surface::printing::format_partial_tactic_sequence(&certificate.to_proof_tactics());
+    Some(text.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
 impl<'a> Proof<'a> {
-    /// Checks one explicit proof step and atomically returns the checked
-    /// successor with that exact step retained as provenance.
-    ///
-    /// Failure allocates no reachable successor: `self` and all of its other
-    /// descendants continue to share the unchanged ancestor state.
-    pub(in crate::surface::proof) fn apply_step(
-        &self,
-        step: ProofStep,
-    ) -> Result<Self, ClickError> {
-        self.apply_step_with_origin(step, None)
-    }
-
-    /// Applies a step while retaining its source occurrence for any ordered
-    /// terminal work the checked transition has to schedule. The source site
-    /// affects diagnostics and finalization order only; the certificate node
-    /// remains exactly the supplied `ProofStep`.
-    pub(super) fn apply_step_with_origin(
-        &self,
-        step: ProofStep,
-        origin: Option<ProofStepOrigin>,
-    ) -> Result<Self, ClickError> {
-        let read_checkpoint = crate::surface::proof_trace::enabled_for(self.claim_label())
-            .then(|| {
-                self.focused_branch()
-                    .map(|branch| branch.state.facts.assumptions().read_equality_checkpoint())
-            })
-            .flatten();
-        if let Some(execution) = self.execution() {
-            execution
-                .core
-                .state
-                .resources()
-                .synchronize_memory_equalities(self.facts().assumptions());
-        }
-        let tactic = proof_step_source_name(&step);
-        let call_source = crate::surface::proof_trace::enabled_for(self.claim_label())
-            .then(|| self.trace_call_source(&step))
-            .flatten();
-        let result = self
-            .apply_step_with_origin_inner(step, origin)
-            .map_err(|error| {
-                self.attach_step_diagnostic(error)
-                    .with_failed_tactic(tactic)
-            });
-        if let Ok(next) = &result
-            && let Some(execution) = next.execution()
-        {
-            execution
-                .core
-                .state
-                .resources()
-                .synchronize_memory_equalities(next.facts().assumptions());
-        }
-        let result = result.and_then(|next| {
-            // Fact admission or memory synchronization can consume the last
-            // unit after the transport checker returned. Its checked delta
-            // still carries the exact goal; do not report the outer C goal.
-            if tactic == "transport"
-                && let Err(error) = check_verification_deadline()
-            {
-                return Err(self.attach_transport_budget_diagnostic(error, &next));
-            }
-            Ok(next)
-        });
-        if let Ok(next) = &result
-            && crate::surface::proof_trace::enabled_for(self.claim_label())
-            && !Arc::ptr_eq(&self.node, &next.node)
-        {
-            self.record_checked_trace_step(next, tactic, call_source, 8, read_checkpoint.as_ref());
-        }
-        if let Ok(next) = &result
-            && crate::surface::proof::spellability_census::enabled()
-            && !Arc::ptr_eq(&self.node, &next.node)
-        {
-            self.record_spellability_census(next, tactic);
-        }
-        result
-    }
-
-    /// Under `CLICK_SPELLABILITY_CENSUS`, records whether each fact this step
-    /// added, and the goal it leaves focused, has a checked Click spelling.
-    fn record_spellability_census(&self, next: &Self, tactic: &str) {
-        use crate::surface::proof::spellability_census as census;
+    /// Under `CLICK_RAISE_LOWER_CENSUS`, records whether each fact this step
+    /// added, and the goal it leaves focused, raises to a checked Surface form.
+    fn record_raise_lower_census(&self, next: &Self, tactic: &str, written: bool) {
+        use crate::surface::proof::raise_lower_census as census;
         // A step that closes its goal leaves no proof state to hold its
-        // facts, and spelling reads the focused goal's facts.
+        // facts, and raising reads the focused goal's facts.
         if next.focused_branch().is_none() || next.focused_discharged() {
             return;
         }
@@ -680,19 +322,24 @@ impl<'a> Proof<'a> {
         {
             // The census charges no tactic budget and keeps no search note,
             // so the proof and its report are the run's without it.
-            let scope = crate::surface::proof::attempt::search_scope("spellability census");
+            let scope = crate::surface::proof::attempt::search_scope("raise-lower census");
             let spelled = crate::instrumentation::without_charging(|| {
-                next.resolve_simp_premises(std::slice::from_ref(fact), &[])
-                    .is_some_and(|spelled| spelled.len() == 1)
+                crate::kernel::search::ProofSearch::resolve_solve_premises(
+                    next,
+                    std::slice::from_ref(fact),
+                    &[],
+                )
+                .is_some_and(|spelled| spelled.len() == 1)
             });
             drop(scope.finish());
             census::record(
                 spelled,
                 "fact",
                 &census::kind(fact),
-                self.claim_label(),
+                self.claim_label().as_str(),
                 tactic,
-                &next.render_diagnostic_proposition(fact),
+                written,
+                &next.render_kernel_proposition(fact),
             );
         }
         if let Some(goal) = next.goal() {
@@ -700,11 +347,121 @@ impl<'a> Proof<'a> {
                 next.surface_goal().is_some(),
                 "goal",
                 &census::kind(goal),
-                self.claim_label(),
+                self.claim_label().as_str(),
                 tactic,
-                &next.render_diagnostic_proposition(goal),
+                written,
+                &next.render_kernel_proposition(goal),
             );
         }
+    }
+
+    /// Under `CLICK_RAISE_LOWER`, raises each fact this step added, and the
+    /// goal it leaves focused, at the step's fixed state, lowers the spelling
+    /// again, and records how the round trip ended.
+    fn record_raise_lower_audit(&self, next: &Self, tactic: &str) {
+        if next.focused_branch().is_none() || next.focused_discharged() {
+            return;
+        }
+        let added = self
+            .focused_branch()
+            .zip(next.focused_branch())
+            .and_then(|(before, after)| after.state.facts.introduced_since(&before.state.facts));
+        let added = added
+            .as_deref()
+            .unwrap_or_else(|| next.state().added_facts());
+        let facts = added
+            .iter()
+            .filter(|fact| !fact.is_kernel_authority())
+            .take(64)
+            .map(|fact| ("fact", fact));
+        let goal = next.goal().map(|goal| ("goal", goal));
+        for (role, original) in facts.chain(goal) {
+            next.record_raise_lower_proposition(role, original, tactic);
+        }
+    }
+
+    /// Audits one whole proposition in the proof that holds it.
+    pub(super) fn record_raise_lower_proposition(
+        &self,
+        role: &str,
+        original: &Proposition,
+        tactic: &str,
+    ) {
+        use crate::surface::proof::raise_lower_audit::{self as audit, RoundTrip};
+        use crate::surface::proof::raise_lower_census::kind;
+        let scope = crate::surface::proof::attempt::search_scope("raise-lower audit");
+        let ((outcome, raised, lowered, owes), reasons) = audit::collecting_reasons(|| {
+            crate::instrumentation::without_charging(|| {
+                // A pure proof (a theorem, a lemma, a termination check) raises
+                // and lowers in its own context; only a program proof needs a
+                // fixed state to raise at.
+                if !matches!(self.context.as_ref(), super::ProofContext::Pure(_))
+                    && self.premise_fixed_state_view().is_none()
+                {
+                    return (
+                        RoundTrip::NoState,
+                        String::new(),
+                        String::new(),
+                        String::new(),
+                    );
+                }
+                // Raise as goal presentation does: with the path's recorded
+                // points and its entry state, so `at(point, ..)`, `old(..)`
+                // and `<call>.result` forms are available.
+                let Some(surface) = self.structural_proposition_candidate(original) else {
+                    audit::note_unspelled_reason();
+                    return (
+                        RoundTrip::Unraised,
+                        String::new(),
+                        String::new(),
+                        String::new(),
+                    );
+                };
+                audit::discard_raising_reasons();
+                let raised = crate::surface::printing::source_click_proposition(&surface);
+                // Definedness is an obligation: a raised form whose
+                // evaluation conditions are not premises here still lowers,
+                // and owes them.
+                let lowered = self.lower_proposition_spelling_owing(&surface);
+                match lowered {
+                    Err(error) => {
+                        audit::note_reason(|| audit::lowering_reason(error.message()));
+                        (RoundTrip::Unlowered, raised, String::new(), String::new())
+                    }
+                    Ok((lowered, owed)) => {
+                        let owes = owed
+                            .iter()
+                            .map(|obligation| {
+                                self.render_kernel_proposition(obligation.proposition())
+                            })
+                            .collect::<Vec<_>>()
+                            .join("; ");
+                        match audit::classify(original, &lowered) {
+                            RoundTrip::Differs => (
+                                RoundTrip::Differs,
+                                raised,
+                                self.render_kernel_proposition(&lowered),
+                                owes,
+                            ),
+                            outcome => (outcome, raised, String::new(), owes),
+                        }
+                    }
+                }
+            })
+        });
+        drop(scope.finish());
+        audit::record(
+            outcome,
+            role,
+            &kind(original),
+            self.claim_label(),
+            tactic,
+            &self.render_kernel_proposition(original),
+            &raised,
+            &lowered,
+            &reasons,
+            &owes,
+        );
     }
 
     /// Retain the call spelling for a checked call in the proof trace.
@@ -718,21 +475,22 @@ impl<'a> Proof<'a> {
         let call = match step {
             ProofStep::StepCall(transport) => transport.to_string(),
             ProofStep::StepContract(application) => format!("step({})", application.name),
-            ProofStep::Step => {
+            ProofStep::Step | ProofStep::StepBind(_) => {
                 let execution = self.execution()?;
                 let (_, _, statement, _) = next_top_level_statement_from_frontier_position(
-                    execution.view(context),
+                    execution.view(),
                     &execution.core.state,
                     context.function,
                     context.arguments,
-                    context.claim_label,
+                    context.claim_label.printed(),
                     context.tactic_index,
                     "step",
                 )
                 .ok()?;
                 let callee = match statement {
-                    CStatement::CallAssign { function_name, .. }
-                    | CStatement::Call { function_name, .. } => function_name,
+                    ProgramStatement::CallConstruct { function_name, .. }
+                    | ProgramStatement::Call { function_name, .. }
+                    | ProgramStatement::CallResult { function_name, .. } => function_name,
                     _ => return None,
                 };
                 format!("step({callee}(...))")
@@ -749,6 +507,7 @@ impl<'a> Proof<'a> {
         next: &Self,
         tactic: &str,
         call_source: Option<crate::surface::proof_trace::TraceCallSource>,
+        chosen: Option<String>,
         fact_limit: usize,
         read_checkpoint: Option<&crate::kernel::ReadEqualityCheckpoint>,
     ) {
@@ -774,6 +533,9 @@ impl<'a> Proof<'a> {
             transport: None,
             resources: Vec::new(),
             more_resources: 0,
+            origin: crate::surface::proof_trace::smart_origin(),
+            chosen,
+            forgotten_cells: Vec::new(),
         };
         if tactic == "transport"
             && let [source, target] = next.state().checked_facts()
@@ -813,6 +575,30 @@ impl<'a> Proof<'a> {
         }
         detail.more_facts = visible.count().saturating_sub(fact_limit);
         if let (Some(before), Some(after)) = (self.branch_execution(), next.branch_execution()) {
+            // The cells this step dropped beside its own stores: the diff of
+            // the two memories visits only the changed cells, and at most
+            // `TRACE_FORGOTTEN_CELL_LIMIT` pairs are kept.
+            detail.forgotten_cells =
+                crate::kernel::search::store_separation::cells_forgotten_beside_stores(
+                    before.core.state.memory(),
+                    after.core.state.memory(),
+                    TRACE_FORGOTTEN_CELL_LIMIT,
+                )
+                .into_iter()
+                .map(
+                    |forgotten| crate::surface::proof_trace::TraceForgottenCell {
+                        spelled: [&forgotten.cell, &forgotten.store].map(|pointer| {
+                            crate::surface::diagnostics::describe_source_cell_at_state(
+                                pointer,
+                                &before.core.state,
+                            )
+                        }),
+                        cell: forgotten.cell,
+                        store: forgotten.store,
+                        indices_differ: forgotten.indices_differ,
+                    },
+                )
+                .collect();
             let before_frontier = &before.core.frontier;
             let after_frontier = &after.core.frontier;
             let before_position = trace_frontier(before_frontier);
@@ -822,11 +608,11 @@ impl<'a> Proof<'a> {
                     match self.context.as_ref() {
                         ProofContext::Execution(context) => {
                             next_top_level_statement_from_frontier_position(
-                                before.view(context),
+                                before.view(),
                                 &before.core.state,
                                 context.function,
                                 context.arguments,
-                                context.claim_label,
+                                context.claim_label.printed(),
                                 context.tactic_index,
                                 "step",
                             )
@@ -864,6 +650,7 @@ impl<'a> Proof<'a> {
                     break;
                 }
             }
+            let reached_state = after.core.reached_state();
             let before = before.core.reached_state().resources();
             let after = after.core.reached_state().resources();
             if let Some(changed) = after.changed_facts_since(before) {
@@ -872,7 +659,9 @@ impl<'a> Proof<'a> {
                     let new = after.exact_count(fact);
                     if old != new {
                         let description = match self.context.as_ref() {
-                            ProofContext::Execution(context) => trace_resource_fact(fact, context),
+                            ProofContext::Execution(context) => {
+                                trace_resource_fact(fact, context, reached_state)
+                            }
                             _ => crate::surface::proof_diagnostics::render::render_resource_fact_diagnostic(
                                 fact,
                                 ParameterBinding::default(),
@@ -892,744 +681,123 @@ impl<'a> Proof<'a> {
                 }
             }
         }
-        crate::surface::proof_trace::record(Arc::as_ptr(&next.node) as usize, detail);
+        crate::surface::proof_trace::record(
+            crate::surface::proof_trace::trace_node_key(&next.node),
+            detail,
+        );
     }
 
-    fn apply_step_with_origin_inner(
-        &self,
-        step: ProofStep,
-        origin: Option<ProofStepOrigin>,
-    ) -> Result<Self, ClickError> {
-        #[cfg(test)]
-        CHECKED_HAVE_OPERATIONS.with(|count| count.set(count.get() + 1));
-        // Diagnostics from this step, and from every scope it opens, name the
-        // source occurrence the driver is checking rather than a tree depth.
-        // A generated tactic has no source occurrence (`usize::MAX`) and is
-        // addressed by nothing, so there is no site to move to for it.
-        if let Some(origin) = origin
-            && origin.source_index != usize::MAX
-            && !self.site().addresses_source_tactic(origin.source_index)
-        {
-            return self
-                .at_source_tactic(origin.source_index)
-                .apply_step_with_origin(step, Some(origin));
-        }
-        if self.focused_discharged() {
-            return Err(self.step_error(format!(
-                "the goal was already proved by the previous step, so this `{}` has nothing left to prove; you can delete this line",
-                proof_step_source_name(&step)
-            )));
-        }
-
-        // A witness for several binders instantiates them in the order
-        // written and is recorded as the one step that was written.
-        if let ProofStep::Witness(witness) = &step
-            && !witness.is_single()
-        {
-            let mut current = self.clone();
-            for single in witness.singles() {
-                current = current.apply_step_with_origin_inner(ProofStep::Witness(single), None)?;
-            }
-            return Ok(Self {
-                site: self.site.clone(),
-                context: self.context.clone(),
-                state: current.state.clone(),
-                node: ProofNode::step_child(
-                    &self.node,
-                    current.focused_branch_id(),
-                    Arc::new(step),
-                ),
-            });
-        }
-        if let ProofStep::CloseInvariantsBy(body) = &step {
-            return self.apply_close_invariants_body(&body.to_proof_tactics());
-        }
-        if let ProofStep::Have { proposition, proof } = &step {
-            return self.apply_have_step(proposition, proof);
-        }
-        // A certificate checked step by step, such as an obligation proof in
-        // a `step` or `fold` `by` body, carries `both` as its checked arms.
-        if let ProofStep::Both {
-            left_proof,
-            right_proof,
-        } = &step
-        {
-            return self.apply_both_source(&ProofBoth {
-                left_tactics: left_proof.to_proof_tactics(),
-                right_tactics: right_proof.to_proof_tactics(),
-            });
-        }
-        // A bare `fold` is checked as a bare step is: its fast path, then the
-        // implicit `auto` for each body fact it leaves open.
-        if matches!(step, ProofStep::FoldResource(_))
-            && !super::execution_statements::implicit_auto_disabled()
-        {
-            return self.apply_bare_statement_step(step);
-        }
-        if let ProofStep::StepProved { step: inner, proof } = &step {
-            return match proof {
-                StepProofCertificate::By(body) => self.apply_step_with_obligation_proofs(
-                    inner.as_ref().clone(),
-                    None,
-                    &mut |proof, proposition, _| proof.apply_have_step(&proposition, body),
-                ),
-                StepProofCertificate::Requires(certificates) => {
-                    let entries = certificates
-                        .iter()
-                        .map(|entry| (entry.label.clone(), entry.proposition.clone()))
-                        .collect::<Vec<_>>();
-                    self.apply_step_with_obligation_proofs(
-                        inner.as_ref().clone(),
-                        Some(&entries),
-                        &mut |proof, proposition, index| {
-                            let body = &certificates[index.expect("a `requires` entry")].proof;
-                            proof.apply_have_step(&proposition, body)
-                        },
-                    )
-                }
-            };
-        }
-        if let ProofStep::ApplyTheoremUsing { application, .. } = &step
-            && matches!(
-                self.focused_obligation(),
-                Some(Obligation::FunctionOutcome(_))
-            )
-        {
-            let application = application.clone();
-            return self.apply_theorem_at_returned_outcome(step, &application);
-        }
-        self.apply_step_without_outcome_wrapping(step)
-    }
-
-    /// Checks a theorem application at a returned function outcome.
-    ///
-    /// Steps after a C return are checked against that return, and a later
-    /// return fold accepts only facts the returning path justifies: the
-    /// path's own facts and each checked return proposition (a `have` closed
-    /// at the outcome, recorded with the facts it was proved under). An
-    /// application's conclusion is such a checked fact, so it is recorded the
-    /// same way: each spelled conclusion `C` is first proved as
-    /// `have C by { <this application> }` from the facts before the
-    /// application. That `have` is the ordinary checked scope, and return
-    /// certification checks its completion as it checks a written one: the
-    /// facts it was proved under must be justified on the returning path.
-    /// This therefore grants nothing a written proof could not. The
-    /// application is then checked once more as an ordinary step, publishing
-    /// any applied fact no conclusion spells; such a fact has no return
-    /// proposition and a later fold relying on it is still refused. A
-    /// conclusion whose `have` does not close is left to that ordinary step.
-    /// The proof node is the one written application, so an expansion writes
-    /// the `apply` alone.
-    fn apply_theorem_at_returned_outcome(
-        &self,
-        step: ProofStep,
-        application: &TheoremApplication,
-    ) -> Result<Self, ClickError> {
-        let body = ProofCertificate::from_validated_steps(vec![step.clone()]);
-        let mut current = self.clone();
-        for conclusion in self.theorem_application_surface_conclusions(application) {
-            check_verification_deadline()?;
-            if current
-                .lower_surface_proposition(&conclusion, "`apply` conclusion")
-                .is_ok_and(|lowered| current.facts().contains(&lowered))
-            {
-                continue;
-            }
-            match current.apply_have_step(&conclusion, &body) {
-                Ok(next) => current = next,
-                Err(error) if crate::instrumentation::deadline_exceeded() => return Err(error),
-                Err(_) => {}
-            }
-        }
-        let applied = current.apply_step_without_outcome_wrapping(step.clone())?;
-        let branch = applied.focused_branch_id();
-        Ok(Self {
-            site: self.site.clone(),
-            context: self.context.clone(),
-            state: applied.state,
-            node: ProofNode::step_child(&self.node, branch, Arc::new(step)),
-        })
-    }
-
-    fn apply_step_without_outcome_wrapping(&self, step: ProofStep) -> Result<Self, ClickError> {
-        // An unsigned order is the signed order of sign-flipped operands,
-        // which the arithmetic certificates treat as opaque atoms. A goal
-        // one uint32 lemma away from a listed premise is closed by that
-        // lemma, recorded as the `apply` steps it is.
-        if let ProofStep::ArithmeticUsing(premises) = &step
-            && let Some(proof) = self.try_unsigned_order_lemma_using(premises)
-        {
-            return Ok(proof);
-        }
-        // A 64-bit order or equality is proved through its Integer
-        // observations, by the bridge steps a proof would write.
-        // A comparison of exact observations is its native comparison, so
-        // the ordinary certificates read 64-bit premises as Integer facts
-        // too; the bridge route's reason is reported only when they fail.
-        if let ProofStep::ArithmeticUsing(premises) = &step {
-            match self.try_wide_arithmetic_using(premises) {
-                Ok(proof) => return Ok(proof),
-                Err(Some(reason)) => {
-                    return self
-                        .apply_step_without_outcome_wrapping_after_wide(step)
-                        .map_err(|_| {
-                            self.step_error(format!(
-                                "`arithmetic` read the current goal as a 64-bit comparison: {reason}"
-                            ))
-                        });
-                }
-                Err(None) => {}
-            }
-        }
-        self.apply_step_without_outcome_wrapping_after_wide(step)
-    }
-
-    fn apply_step_without_outcome_wrapping_after_wide(
-        &self,
-        step: ProofStep,
-    ) -> Result<Self, ClickError> {
-        if matches!(
-            &step,
-            ProofStep::Step
-                | ProofStep::StepBind(_)
-                | ProofStep::StepContract(_)
-                | ProofStep::StepCall(_)
-        ) {
-            return self.apply_execution_statement_step(step);
-        }
-        if matches!(&step, ProofStep::UserTactic(_)) {
-            return self.apply_execution_user_tactic(step);
-        }
-
-        let mut provenance_step = step.clone();
-        let checked_proposition_successor = match &step {
-            ProofStep::Assumption => Some(self.apply_assumption()),
-            ProofStep::Normalize => Some(self.apply_normalize()),
-            ProofStep::NormalizeUsing(premises) => Some(self.apply_normalize_using(premises)),
-            ProofStep::ArithmeticUsing(premises) => {
-                Some(self.apply_arithmetic_using_with_certificate(premises).map(
-                    |(handle, certificate)| {
-                        if let Some(certificate) = certificate {
-                            provenance_step = ProofStep::ArithmeticCertificate(certificate);
-                        }
-                        handle
-                    },
-                ))
-            }
-            ProofStep::ArithmeticCertificate(certificate) => {
-                Some(self.apply_arithmetic_certificate(certificate))
-            }
-            ProofStep::Intro => Some(self.apply_intro(None)),
-            ProofStep::IntroAs(name) => Some(self.apply_intro(Some(name))),
-            ProofStep::Enumerate => Some(self.apply_enumerate()),
-            ProofStep::Contradiction(surface) => Some(self.apply_contradiction(surface)),
-            ProofStep::Extract(proposition) => Some(self.apply_extract(proposition)),
-            ProofStep::InstantiateUsing {
-                quantified,
-                argument,
-                premises,
-            } => Some(self.apply_fixed_state_instantiate_using(
-                quantified,
-                argument,
-                premises.as_deref(),
-            )),
-            ProofStep::Mark(name) => Some(self.apply_execution_mark(name)),
-            _ => None,
-        };
-        if let Some(successor) = checked_proposition_successor {
-            let successor = successor?;
-            let successor = if matches!(step, ProofStep::InstantiateUsing { .. }) {
-                close_goal_from_added_fact(successor)
-            } else {
-                successor
-            };
-            return Ok(Self {
-                site: self.site.clone(),
-                context: self.context.clone(),
-                state: successor,
-                node: ProofNode::step_child(
-                    &self.node,
-                    self.focused_branch_id(),
-                    Arc::new(provenance_step),
-                ),
-            });
-        }
-
-        let mut transition = match &step {
-            ProofStep::Induct {
-                parameter,
-                hypothesis,
-            } => self.apply_induct(parameter, hypothesis),
-            ProofStep::ApplyInductionUsing {
-                hypothesis,
-                arguments,
-                premises,
-            } => self.apply_induction(hypothesis, arguments, premises),
-            ProofStep::ApplyTheoremUsing {
-                application,
-                premises,
-            } => self.apply_theorem_using(application, premises),
-            ProofStep::TransportUsing {
-                source,
-                target,
-                premises,
-            } => self.apply_transport_using(source, target, premises),
-            ProofStep::UnfoldPredicate(name) => self.apply_predicate_unfold(name),
-            ProofStep::UnfoldFunction(application) => self.apply_function_unfold(application, None),
-            ProofStep::PeelFunction {
-                application,
-                premises,
-            } => self.apply_function_unfold(application, Some(premises)),
-            ProofStep::UnfoldResource(resource) => {
-                // Resolve proof bindings before either the execution or
-                // outcome path interprets ordinary resource arguments.
-                let resource = &self.resolve_proof_resource_arguments(resource)?;
-                if self.focused_outcome_data().is_some() {
-                    self.apply_outcome_resource_unfold(resource)
-                } else {
-                    self.apply_execution_resource_unfold(resource)
-                }
-            }
-            ProofStep::UnfoldWitnesses { resource, names } => {
-                let resource = &self.resolve_proof_resource_arguments(resource)?;
-                self.apply_execution_resource_unfold_naming_witnesses(resource, names)
-            }
-            ProofStep::FoldResource(resource) => {
-                // Resolve proof bindings before either the execution or
-                // outcome path interprets ordinary resource arguments.
-                let source_resource = resource;
-                let resource = &self.resolve_proof_resource_arguments(resource)?;
-                // A body fact over a witness an unfold named is spelled with
-                // that name.
-                let named_values = self
-                    .state()
-                    .locals()
-                    .values
-                    .iter()
-                    .filter_map(|(name, value)| match value {
-                        ContractExpression::CFragment(CExpression::Value(value)) => {
-                            Some((value.clone(), name.clone()))
-                        }
-                        _ => None,
-                    })
-                    .collect();
-                crate::surface::proof::surface_synthesis::with_proof_local_value_names(
-                    named_values,
-                    || {
-                        if self.focused_outcome_data().is_some() {
-                            self.apply_outcome_resource_fold(resource)
-                        } else {
-                            self.apply_execution_resource_fold(resource, source_resource)
-                        }
-                    },
-                )
-            }
-            ProofStep::ConstructResource(resource) => {
-                if self.focused_outcome_data().is_some() {
-                    self.apply_outcome_resource_construction(resource)
-                } else {
-                    Err(self.step_error("resource `construct` requires a function-outcome proof"))
-                }
-            }
-            ProofStep::ObserveResource(resource) => {
-                self.apply_execution_resource_observation(resource)
-            }
-            ProofStep::Iterated(tactic) => self.apply_execution_iterated_step(tactic),
-            ProofStep::Choose(choice) => self.apply_fixed_state_choose(choice),
-            ProofStep::LetSatisfy(binding) => self.apply_let_satisfy(binding),
-            ProofStep::Witness(witness) => self.apply_fixed_state_witness(witness),
-            ProofStep::Rewrite(equality) => self.apply_rewrite(equality),
-            _ => {
-                Err(self
-                    .step_error("this proof step has not yet migrated to the checked `Proof` API"))
-            }
-        }?;
-
-        // A rewrite or transport changes the cited proposition's snapshot
-        // context. Do not let a source-epoch projection survive that
-        // boundary and accidentally make a later citation look current.
-        if matches!(
-            step,
-            ProofStep::Rewrite(_) | ProofStep::TransportUsing { .. }
-        ) {
-            transition.clear_chosen_projection();
-        }
-
-        let state = self.publish_checked_transition(transition)?;
-        let state = if matches!(
-            step,
-            ProofStep::ApplyTheoremUsing { .. }
-                | ProofStep::TransportUsing { .. }
-                | ProofStep::LetSatisfy(_)
-        ) {
-            close_goal_from_added_fact(state)
-        } else {
-            state
-        };
-        let application = match &step {
-            ProofStep::ApplyTheoremUsing { application, .. } => Some(application.clone()),
-            _ => None,
-        };
-        let applied = Self {
-            site: self.site.clone(),
-            context: self.context.clone(),
-            state,
-            node: ProofNode::step_child(&self.node, self.focused_branch_id(), Arc::new(step)),
-        };
-        Ok(match application {
-            Some(application) => self.spell_applied_conclusions(&application, applied),
-            None => applied,
-        })
-    }
-
-    /// An `apply` that leaves its goal open adds its theorem's conclusions
-    /// as facts with no source spelling, so a later rewrite or `auto` could
-    /// not cite them. Spell each conclusion the way the caller would write it
-    /// and record it as a checked `have` closed by `assumption`, which finds
-    /// the fact the application just added. The `apply` keeps its own proof
-    /// node: the spelling is an index entry for later premise lookups, not a
-    /// step of the proof, and an expansion writes the `apply` alone. A
-    /// conclusion that does not spell, or whose spelling does not lower to an
-    /// available fact, is left unspelled.
-    fn spell_applied_conclusions(&self, application: &TheoremApplication, applied: Self) -> Self {
-        if applied.is_complete() || applied.focused_discharged() {
-            return applied;
-        }
-        // An applied fact that is the goal under another spelling of the
-        // same order claim (`0 <= e` for `e >= 0`) is closed next from the
-        // facts this step checked; a spelling step here would hide them.
-        if applied.goal().is_some_and(|goal| {
-            applied.checked_facts().iter().any(|fact| {
-                crate::kernel::proof::fact_reasoning::order_claim_equivalent(fact, goal)
-            })
-        }) {
-            return applied;
-        }
-        let conclusions = self.theorem_application_surface_conclusions(application);
-        let node = applied.node.clone();
-        let mut spelled = applied;
-        for conclusion in conclusions {
-            let Ok(next) = spelled.apply_step(ProofStep::Have {
-                proposition: conclusion,
-                proof: Box::new(ProofCertificate::from_validated_steps(vec![
-                    ProofStep::Assumption,
-                ])),
-            }) else {
-                continue;
-            };
-            spelled = Self {
-                node: node.clone(),
-                ..next
-            };
-        }
-        spelled
-    }
-
-    /// Applies one explicit `Have` through the same owned scope operations as
-    /// a source `have` block. Each body step advances the scope's persistent
-    /// child `Proof`; joining publishes only the checked proposition and
-    /// retains the body's exact surface operations as provenance. A failed
-    /// body leaves this immutable root untouched.
-    pub(super) fn apply_have_step(
-        &self,
-        proposition: &ClickProposition,
-        proof: &ProofCertificate,
-    ) -> Result<Self, ClickError> {
-        let observe_goal = !matches!(proof.steps(), [ProofStep::TransportUsing { .. }]);
-        let mut scope =
-            self.begin_have_with_goal_observations(proposition.clone(), observe_goal)?;
-        for step in proof.steps() {
-            scope = scope.apply_step(step.clone())?;
-        }
-        scope.join()
-    }
-
-    pub(in crate::surface::proof) fn apply_step_at(
-        &self,
-        step: ProofStep,
-        source_index: usize,
-    ) -> Result<Self, ClickError> {
-        self.apply_step_with_origin(step, Some(ProofStepOrigin { source_index }))
-    }
-
-    /// Searches for a terminal frame candidate and submits the selected
-    /// Surface-operation plan directly to this Proof. Successful search returns
-    /// the already-checked descendant; it does not export outcomes or check
-    /// the candidate through a second semantic representation.
-    pub(super) fn apply_assumption(&self) -> Result<KernelProofHandle, ClickError> {
+    /// Apply exact facts and the selected live-partition separation rule.
+    /// No ambient compositions or candidate resources are enumerated.
+    pub(super) fn apply_close_by_fact(&self) -> Result<KernelProofHandle, ClickError> {
         let context = match self.context.as_ref() {
-            ProofContext::FixedState(_) => PropositionAssumptionContext::Pure,
-            ProofContext::Execution(_) => PropositionAssumptionContext::Materialized,
-            ProofContext::Pure(_) => PropositionAssumptionContext::Exact,
+            ProofContext::FixedState(_) => PropositionKnownContext::Pure,
+            ProofContext::Execution(_) => PropositionKnownContext::Materialized,
+            ProofContext::Pure(_) => PropositionKnownContext::Exact,
         };
-        self.state
-            .apply_assumption(context)
+        // A completed outcome owns its post-state; the execution branch may
+        // still retain an earlier frontier. Never use that stale partition.
+        let resources = match self.context.as_ref() {
+            ProofContext::Pure(_) => None,
+            ProofContext::FixedState(context) => Some(context.fixed_state.state.resources()),
+            ProofContext::Execution(_) => match self.focused_outcome_data() {
+                Some(outcome) => Some(outcome.core.state.resources()),
+                None => self
+                    .execution()
+                    .map(|execution| execution.core.state.resources()),
+            },
+        };
+        let state = if let (Some(goal), Some(resources)) = (self.goal(), resources) {
+            let facts = self
+                .facts()
+                .with_exact_partition_separation(goal, resources);
+            self.state
+                .replace_focused_obligation_and_facts(
+                    self.focused_obligation()
+                        .expect("a proposition goal is focused")
+                        .clone(),
+                    facts,
+                )
+                .map_err(|_| self.step_error("known requires an open goal"))?
+        } else {
+            self.state.clone()
+        };
+        state
+            .apply_close_by_fact(context)
             .map_err(|error| match error {
                 PropositionCloseError::NotProposition => {
-                    self.step_error("`assumption` requires a proposition goal")
+                    self.step_error("`close()` requires a proposition goal")
                 }
                 PropositionCloseError::Unavailable => {
-                    // A goal that substitution already evaluated is closed by
-                    // evaluation, not looked up among the facts.
-                    if self.goal().is_some_and(|goal| {
-                        crate::kernel::proof::fact_reasoning::normalizes_context_free_leaf(goal)
-                    }) {
-                        return self.step_error(
-                            "`assumption` closes a goal from available facts, but this goal is true by evaluation alone; close it with `normalize()`",
-                        );
-                    }
                     let detail = self
                         .goal()
-                        .map(|goal| format!(": current goal is {}", describe_assumption_goal(goal)))
+                        .map(|goal| format!(": current goal is {}", describe_known_goal(goal)))
                         .unwrap_or_default();
                     self.step_error(format!(
-                        "`assumption` requires the current goal as an available semantic fact{detail}"
+                        "`close()` requires the current goal as an available semantic fact{detail}"
                     ))
                 }
                 PropositionCloseError::UnavailableSide(side) => {
                     self.step_error_with_requirement(
-                        "`assumption` closes a conjunction when every side is an available fact and a disjunction when one side is; a required side is not available",
+                        "`close()` closes a conjunction when every side is an available fact and a disjunction when one side is; a required side is not available",
                         None,
                         Some(("missing exact fact", Box::new(side), None)),
                     )
                 }
-                _ => unreachable!("kernel returned an unrelated assumption error"),
+                _ => unreachable!("kernel returned an unrelated known error"),
             })
     }
 
-    // Preserve the rule/dispatcher frame boundary described above.
-    #[inline(never)]
-    pub(super) fn apply_normalize(&self) -> Result<KernelProofHandle, ClickError> {
-        self.state.apply_normalize().map_err(|error| match error {
-            PropositionCloseError::NotProposition => {
-                self.step_error("`normalize` requires a proposition goal")
-            }
-            PropositionCloseError::DoesNotNormalize => {
-                self.step_error("`normalize` goal did not normalize to true")
-            }
-            _ => unreachable!("kernel returned an unrelated normalize error"),
-        })
-    }
-
-    #[inline(never)]
-    pub(super) fn apply_normalize_using(
+    pub(in crate::surface::proof) fn arithmetic_refusal(
         &self,
-        surface_premises: &[ClickProposition],
-    ) -> Result<KernelProofHandle, ClickError> {
-        use crate::kernel::proof::fact_reasoning::ConditionalNormalizationError;
-        let premises = surface_premises
-            .iter()
-            .map(|premise| {
-                self.lower_cited_surface_proposition(premise, "`normalize using` premise")
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let (result, read_resolutions) =
-            crate::kernel::capture_read_resolutions(|| self.state.apply_normalize_using(&premises));
-        result.map_err(|error| match error {
-            PropositionCloseError::NotProposition => {
-                self.step_error("`normalize` requires a proposition goal")
-            }
-            PropositionCloseError::ConditionalNormalization(
-                ConditionalNormalizationError::UnavailablePremise(index),
-            ) => self.step_error(format!(
-                "`normalize using` premise {index} is not exactly available"
-            )),
-            PropositionCloseError::ConditionalNormalization(
-                ConditionalNormalizationError::UnsupportedPremise(index),
-            ) => self.step_error(format!(
-                "`normalize using` premise {index} must be a consistent single condition"
-            )),
-            PropositionCloseError::ConditionalNormalization(
-                ConditionalNormalizationError::DoesNotNormalize,
-            ) => self.step_error_with_details(
-                "`normalize using` goal did not normalize to true using the listed conditions",
-                None,
-                None,
-                None,
-                read_resolutions,
-            ),
-            _ => unreachable!("kernel returned an unrelated normalize-using error"),
-        })
-    }
-
-    #[inline(never)]
-    fn apply_arithmetic_using_with_certificate(
-        &self,
-        surface_premises: &[ClickProposition],
-    ) -> Result<(KernelProofHandle, Option<ArithmeticCertificate>), ClickError> {
+        surface_premises: &[crate::surface::proof::smart_closures::CitedPremise],
+    ) -> Result<Proof<'a>, ClickError> {
         // A ranking decrease compares the loop-head value with its checked
         // predecessor.  At the back edge the ordinary spelling of a loop
         // invariant re-lowers against the post-body state, whereas this
         // obligation's `n` is the retained iteration-entry value.  Preserve
         // that distinction in the certificate's source premises; the
-        // snapshot annotation is checked by the normal direct lowering path.
+        // state annotation is checked by the normal direct lowering path.
         let anchored_surface_premises = if self.goal().is_some_and(is_positive_predecessor_goal)
             && let ProofContext::Execution(context) = self.context.as_ref()
             && let Some(bundle) = context.constants.invariant_body_context.as_deref()
             && let Some(selector) = bundle.iteration_entry_selector.as_ref()
         {
-            surface_premises
+            // The anchored spellings state other facts than the cited ones,
+            // so each is lowered at its anchor.
+            let spellings = surface_premises
                 .iter()
                 .map(|premise| {
-                    surface_at_snapshot(premise, selector).unwrap_or_else(|_| premise.clone())
+                    surface_at_program_point(&premise.spelling, selector)
+                        .unwrap_or_else(|_| premise.spelling.clone())
                 })
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>();
+            let premises = spellings
+                .iter()
+                .map(|premise| self.lower_cited_surface_proposition(premise, "`deduce` premise"))
+                .collect::<Result<Vec<_>, _>>()?;
+            crate::surface::proof::smart_closures::CitedPremise::pairs(premises, spellings)
         } else {
             surface_premises.to_vec()
         };
         let premises = anchored_surface_premises
             .iter()
-            .map(|premise| {
-                self.lower_cited_surface_proposition(premise, "`arithmetic using` premise")
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+            .map(|premise| premise.kernel.clone())
+            .collect::<Vec<_>>();
+        let anchored_surface_premises =
+            crate::surface::proof::smart_closures::CitedPremise::spellings(
+                &anchored_surface_premises,
+            );
         for (index, premise) in premises.iter().enumerate() {
             if !self.facts().listed_premise_available(premise, &[], false) {
-                return Err(self.step_error(format!(
-                    "`arithmetic using` premise {index} is not exactly available"
-                )));
+                return Err(
+                    self.step_error(format!("`deduce` premise {index} is not exactly available"))
+                );
             }
         }
         // A checked rewrite can outlive its syntactic goal template. Recover
         // the arithmetic claim from the actual goal and the root's indexed
         // parameter values, without scanning parameters at every step.
-        let synthesized_goal = self.surface_goal().is_none().then(|| {
-            let ProofContext::Pure(context) = self.context.as_ref() else {
-                return None;
-            };
-            crate::surface::proof::surface_synthesis::synthesize_surface_proposition_with_bound_variable_names(
-                self.goal()?,
-                ParameterBinding::new(&[], &[]),
-                &context.source_state,
-                &context.source_names,
-            )
-        }).flatten();
-        let surface_goal = self.surface_goal().or(synthesized_goal.as_ref());
-        use crate::kernel::proof::integer_arithmetic::written_integer_affine_claim;
-        use crate::surface::checking::{ArithmeticPlan, arithmetic_plans};
-        use crate::surface::proof::smart_closures::integer_plan_to_surface_certificate;
-        if let Some(goal) = self.goal() {
-            for plan in arithmetic_plans(goal, &premises, true) {
-                match plan {
-                    ArithmeticPlan::Special(plan) => {
-                        let Some(surface_goal) = surface_goal else {
-                            continue;
-                        };
-                        let pairs = premises
-                            .iter()
-                            .cloned()
-                            .zip(anchored_surface_premises.iter().cloned())
-                            .collect::<Vec<_>>();
-                        let certificate =
-                            crate::surface::checking::special_plan_to_surface_certificate(
-                                &plan,
-                                &pairs.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>(),
-                                surface_goal,
-                            );
-                        let handle = self.apply_special_certificate(match &certificate.family {
-                            ArithmeticCertificateFamily::Special(c) => c,
-                            _ => unreachable!(),
-                        });
-                        if let Ok(handle) = handle {
-                            return Ok((handle, Some(certificate)));
-                        }
-                    }
-                    ArithmeticPlan::IntegerAffine(plan) => {
-                        // An execution proof's goal can outlive its source
-                        // template after a rewrite or unfold, as a pure one's
-                        // can; spell it from the checked state and the proof's
-                        // own locals, such as a match arm's binders.
-                        let execution_goal = surface_goal
-                            .is_none()
-                            .then(|| self.synthesize_execution_surface_goal(goal))
-                            .flatten();
-                        let Some(surface_goal) = surface_goal.or(execution_goal.as_ref()) else {
-                            continue;
-                        };
-                        let pairs = premises
-                            .iter()
-                            .cloned()
-                            .zip(anchored_surface_premises.iter().cloned())
-                            .collect::<Vec<_>>();
-                        if let Some(certificate) =
-                            integer_plan_to_surface_certificate(&plan, &pairs, surface_goal)
-                        {
-                            // A native goal the Integer certificate cannot spell exactly,
-                            // a read named two ways, is still the signed planner's.
-                            match self.apply_integer_certificate(&certificate) {
-                                Ok(handle) => {
-                                    return Ok((
-                                        handle,
-                                        Some(ArithmeticCertificate::integer(certificate)),
-                                    ));
-                                }
-                                Err(error) if written_integer_affine_claim(goal) => {
-                                    return Err(error);
-                                }
-                                Err(_) => {}
-                            }
-                        }
-                    }
-                    ArithmeticPlan::SignedInt32(plan) => {
-                        let surface_goal = surface_goal.cloned().or_else(|| {
-                        let context = self.execution_context()?;
-                        let execution = self.execution()?;
-                        crate::surface::proof::surface_synthesis::synthesize_surface_proposition(
-                            goal,
-                            context.parameter_binding(),
-                            &execution.core.state,
-                        )
-                    });
-                        if let Some(surface_goal) = surface_goal.as_ref() {
-                            let converted = self.signed_plan_to_surface_certificate(
-                                &plan,
-                                &premises
-                                    .iter()
-                                    .cloned()
-                                    .zip(anchored_surface_premises.iter().cloned())
-                                    .collect::<Vec<_>>(),
-                                surface_goal,
-                            );
-                            if let Some(certificate) = converted {
-                                let cited_premise = certificate.nodes.iter().find_map(|node| {
-                                    let SignedArithmeticStep::Premise { index, .. } = node else {
-                                        return None;
-                                    };
-                                    Some(*index)
-                                });
-                                let handle =
-                                self.apply_signed_int32_certificate(&certificate)
-                                    .map_err(|error| {
-                                        if let Some(index) = cited_premise
-                                            && error.message().contains("not exactly available")
-                                        {
-                                            return self.step_error(format!(
-                                            "`arithmetic using` premise {index} is not exactly available"
-                                        ));
-                                        }
-                                        error
-                                    })?;
-                                return Ok((
-                                    handle,
-                                    Some(ArithmeticCertificate {
-                                        family: ArithmeticCertificateFamily::SignedInt32(
-                                            certificate,
-                                        ),
-                                    }),
-                                ));
-                            }
-                            // The plan exists, so the premises were sufficient; what
-                            // failed is spelling one of its steps in source form. Say
-                            // so, rather than reporting the premises as insufficient.
-                            return Err(self.step_error(format!(
-                            "`arithmetic` proved the goal from the listed premises with a {}-node signed_int32 certificate, but one of its steps cannot be printed in source form; this is a Click rendering gap, not a missing premise",
-                            plan.nodes.len()
-                        )));
-                        }
-                    }
-                }
-            }
-        }
         // A goal in the mathematical `Integer` linear fragment never reaches
         // the signed int32 planner, so reporting that planner's precondition
         // for it names a fragment the goal is not in and sends the reader
@@ -1646,40 +814,46 @@ impl<'a> Proof<'a> {
             .and_then(crate::surface::checking::ArithmeticPlan::integer_affine)
             {
                 return Err(self.step_error(format!(
-                    "`arithmetic` proved the goal from the listed premises with a {}-node Integer certificate, but one of its steps cannot be printed in source form; this is a Click rendering gap, not a missing premise",
+                    "arithmetic found a {}-node Integer composition, but could not emit its ordinary proof; this is a Click rendering gap, not a missing premise",
                     plan.nodes.len()
                 )));
             }
             if premises.is_empty() {
                 return Err(self.step_error(format!(
-                    "`arithmetic` read the current goal as an Integer linear claim, which does not hold on its own; {BARE_ARITHMETIC_HINT}"
+                    "arithmetic read the current goal as an Integer linear claim, which does not hold on its own; {BARE_ARITHMETIC_HINT}"
                 )));
             }
             return Err(self.step_error(format!(
-                "`arithmetic` read the current goal as an Integer linear claim; no combination of the listed premises proves it{}",
+                "arithmetic read the current goal as an Integer linear claim; no combination of the listed premises proves it{}",
                 describe_integer_premise_reading(&premises, &anchored_surface_premises)
             )));
         }
         if let Some(goal) = self.goal() {
-            if crate::kernel::proof::signed_arithmetic::signed_arithmetic_claim(goal).is_none() {
+            let unsigned_order = crate::surface::checking::is_unsigned_order_goal(goal);
+            if crate::kernel::proof::signed_arithmetic::signed_arithmetic_claim(goal).is_none()
+                && !unsigned_order
+            {
                 return Err(self.step_error(
-                    "`arithmetic` requires a supported signed int32 comparison or equality goal",
+                    "arithmetic requires a supported signed int32 comparison or equality goal",
                 ));
             }
             if let Some((nonlinear, machine_operation)) = signed_goal_shape_flags(goal) {
                 if nonlinear {
                     return Err(self.step_error(
-                        "`arithmetic` requires a supported signed int32 comparison or equality goal",
+                        "arithmetic requires a supported signed int32 comparison or equality goal",
                     ));
                 }
-                if machine_operation && !signed_goal_is_unsigned_signbit_bound(goal) {
+                // A `uint32` order over a plain variable is decided from the
+                // operands' signed intervals, which owe no definedness; the
+                // useful failure is then the premises, not an operation.
+                if machine_operation && !(unsigned_order && unsigned_order_names_a_variable(goal)) {
                     if premises.is_empty() {
                         return Err(self.step_error(format!(
-                            "`arithmetic` cannot establish that every int32 operation in the current goal is defined without overflow from the goal alone; {BARE_ARITHMETIC_HINT}"
+                            "arithmetic cannot establish that every int32 operation in the current goal is defined without overflow from the goal alone; {BARE_ARITHMETIC_HINT}"
                         )));
                     }
                     return Err(self.step_error(
-                        "`arithmetic` cannot establish that every int32 operation in the current goal is defined without overflow from exactly the listed premises",
+                        "arithmetic cannot establish that every int32 operation in the current goal is defined without overflow from exactly the listed premises",
                     ));
                 }
             }
@@ -1699,1377 +873,36 @@ impl<'a> Proof<'a> {
         }
         if premises.is_empty() {
             return Err(self.step_error(format!(
-                "`arithmetic` could not construct a checked arithmetic certificate from the goal alone; {BARE_ARITHMETIC_HINT}"
+                "arithmetic could not construct an ordinary arithmetic proof from the goal alone; {BARE_ARITHMETIC_HINT}"
             )));
         }
         Err(self.step_error(
-            "`arithmetic` could not construct a checked arithmetic certificate from exactly the listed premises",
+            "arithmetic could not construct an ordinary arithmetic proof from exactly the listed premises",
         ))
     }
 
-    pub(super) fn apply_arithmetic_certificate(
+    /// One explicit footprint-preservation operation. No premise discovery.
+    fn apply_preserve(
         &self,
-        certificate: &ArithmeticCertificate,
+        separation: &SyntaxProposition,
     ) -> Result<KernelProofHandle, ClickError> {
-        match &certificate.family {
-            ArithmeticCertificateFamily::Integer(certificate) => {
-                self.apply_integer_certificate(certificate)
-            }
-            ArithmeticCertificateFamily::SignedInt32(certificate) => {
-                self.apply_signed_int32_certificate(certificate)
-            }
-            ArithmeticCertificateFamily::Special(certificate) => {
-                self.apply_special_certificate(certificate)
-            }
-        }
-    }
-
-    fn apply_special_certificate(
-        &self,
-        certificate: &SpecialArithmeticCertificate,
-    ) -> Result<KernelProofHandle, ClickError> {
-        use crate::kernel::proof::arithmetic_special::{
-            SpecialArithmeticCertificate as KernelCertificate, SpecialArithmeticCheckError,
-            SpecialArithmeticNode as KernelNode,
-        };
-        let has_integer_nodes = certificate.nodes.iter().any(|node| {
-            matches!(
-                node,
-                SpecialArithmeticNode::IntegerProductBounds { .. }
-                    | SpecialArithmeticNode::IntegerDivisionBounds { .. }
-                    | SpecialArithmeticNode::IntegerMultiplyOrder { .. }
-                    | SpecialArithmeticNode::IntegerQuotientBound { .. }
-                    | SpecialArithmeticNode::IntegerBoundExclusion { .. }
-                    | SpecialArithmeticNode::IntegerRelationTransport { .. }
-                    | SpecialArithmeticNode::IntegerPolynomialIdentity { .. }
-                    | SpecialArithmeticNode::IntegerQuotientShift { .. }
-                    | SpecialArithmeticNode::IntegerCastIdentity { .. }
-                    | SpecialArithmeticNode::IntegerOperationIdentity { .. }
-            )
-        });
-        let mut premises = Vec::with_capacity(certificate.premises.len());
-        for premise in &certificate.premises {
-            let lowered = if has_integer_nodes {
-                self.lower_integer_surface_proposition(
-                    premise,
-                    "`rules` arithmetic certificate premise",
-                )?
-            } else {
-                self.lower_surface_proposition_direct(
-                    premise,
-                    "`rules` arithmetic certificate premise",
-                )?
-            };
-            premises.push(lowered);
-        }
-        let lower_result = |result: &ClickProposition| {
-            self.lower_surface_proposition_direct(result, "`rules` arithmetic certificate result")
-        };
-        let premise_ref = |index: usize| {
-            if index < premises.len() {
-                Ok(index)
-            } else {
-                Err(self.step_error(format!(
-                    "`rules` arithmetic premise {index} is out of range"
-                )))
-            }
-        };
-        let mut nodes = Vec::with_capacity(certificate.nodes.len());
-        for node in &certificate.nodes {
-            let lowered = match node {
-                SpecialArithmeticNode::IntegerCastIdentity { bounds, result } => {
-                    KernelNode::IntegerCastIdentity {
-                        bounds: bounds
-                            .iter()
-                            .map(|i| premise_ref(*i))
-                            .collect::<Result<_, _>>()?,
-                        result: self.lower_integer_surface_proposition(
-                            result,
-                            "integer cast identity result",
-                        )?,
-                    }
-                }
-                SpecialArithmeticNode::IntegerOperationIdentity { bounds, result } => {
-                    KernelNode::IntegerOperationIdentity {
-                        bounds: bounds
-                            .iter()
-                            .map(|i| premise_ref(*i))
-                            .collect::<Result<_, _>>()?,
-                        result: self.lower_integer_surface_proposition(
-                            result,
-                            "integer operation identity result",
-                        )?,
-                    }
-                }
-                SpecialArithmeticNode::IntegerProductBounds { bounds, result } => {
-                    KernelNode::IntegerProductBounds {
-                        bounds: bounds
-                            .iter()
-                            .map(|i| premise_ref(*i))
-                            .collect::<Result<_, _>>()?,
-                        result: self.lower_integer_surface_proposition(
-                            result,
-                            "integer product bound result",
-                        )?,
-                    }
-                }
-                SpecialArithmeticNode::IntegerDivisionBounds { bounds, result } => {
-                    KernelNode::IntegerDivisionBounds {
-                        bounds: bounds
-                            .iter()
-                            .map(|i| premise_ref(*i))
-                            .collect::<Result<_, _>>()?,
-                        result: self.lower_integer_surface_proposition(
-                            result,
-                            "integer division bound result",
-                        )?,
-                    }
-                }
-                SpecialArithmeticNode::IntegerMultiplyOrder { bounds, result } => {
-                    KernelNode::IntegerMultiplyOrder {
-                        bounds: bounds
-                            .iter()
-                            .map(|i| premise_ref(*i))
-                            .collect::<Result<_, _>>()?,
-                        result: self.lower_integer_surface_proposition(
-                            result,
-                            "integer multiply order result",
-                        )?,
-                    }
-                }
-                SpecialArithmeticNode::IntegerQuotientBound { bounds, result } => {
-                    KernelNode::IntegerQuotientBound {
-                        bounds: bounds
-                            .iter()
-                            .map(|i| premise_ref(*i))
-                            .collect::<Result<_, _>>()?,
-                        result: self.lower_integer_surface_proposition(
-                            result,
-                            "integer quotient bound result",
-                        )?,
-                    }
-                }
-                SpecialArithmeticNode::IntegerBoundExclusion { bounds, result } => {
-                    KernelNode::IntegerBoundExclusion {
-                        bounds: bounds
-                            .iter()
-                            .map(|i| premise_ref(*i))
-                            .collect::<Result<_, _>>()?,
-                        result: self.lower_integer_surface_proposition(
-                            result,
-                            "integer bound exclusion result",
-                        )?,
-                    }
-                }
-                SpecialArithmeticNode::IntegerRelationTransport { bounds, result } => {
-                    KernelNode::IntegerRelationTransport {
-                        bounds: bounds
-                            .iter()
-                            .map(|i| premise_ref(*i))
-                            .collect::<Result<_, _>>()?,
-                        result: self.lower_integer_surface_proposition(
-                            result,
-                            "integer relation transport bound result",
-                        )?,
-                    }
-                }
-                SpecialArithmeticNode::IntegerPolynomialIdentity { bounds, result } => {
-                    KernelNode::IntegerPolynomialIdentity {
-                        bounds: bounds
-                            .iter()
-                            .map(|i| premise_ref(*i))
-                            .collect::<Result<_, _>>()?,
-                        result: self.lower_integer_surface_proposition(
-                            result,
-                            "integer polynomial identity result",
-                        )?,
-                    }
-                }
-                SpecialArithmeticNode::IntegerQuotientShift { bounds, result } => {
-                    KernelNode::IntegerQuotientShift {
-                        bounds: bounds
-                            .iter()
-                            .map(|i| premise_ref(*i))
-                            .collect::<Result<_, _>>()?,
-                        result: self.lower_integer_surface_proposition(
-                            result,
-                            "integer quotient shift result",
-                        )?,
-                    }
-                }
-                SpecialArithmeticNode::PointerTranslation {
-                    relation,
-                    bounds,
-                    result,
-                } => KernelNode::PointerTranslation {
-                    relation: premise_ref(*relation)?,
-                    bounds: bounds
-                        .iter()
-                        .map(|i| premise_ref(*i))
-                        .collect::<Result<_, _>>()?,
-                    result: lower_result(result)?,
-                },
-                SpecialArithmeticNode::PointerAlignment { premise, result } => {
-                    KernelNode::PointerAlignment {
-                        premise: premise.map(premise_ref).transpose()?,
-                        result: lower_result(result)?,
-                    }
-                }
-                SpecialArithmeticNode::PointerWordEquality {
-                    relation,
-                    alignments,
-                    result,
-                } => KernelNode::PointerWordEquality {
-                    relation: premise_ref(*relation)?,
-                    alignments: alignments
-                        .iter()
-                        .map(|i| premise_ref(*i))
-                        .collect::<Result<_, _>>()?,
-                    result: lower_result(result)?,
-                },
-                SpecialArithmeticNode::PointerWordFromAlignment { alignments, result } => {
-                    KernelNode::PointerWordFromAlignment {
-                        alignments: alignments
-                            .iter()
-                            .map(|i| premise_ref(*i))
-                            .collect::<Result<_, _>>()?,
-                        result: lower_result(result)?,
-                    }
-                }
-                SpecialArithmeticNode::FloatReflexive { finite, result } => {
-                    KernelNode::FloatReflexive {
-                        finite: premise_ref(*finite)?,
-                        result: lower_result(result)?,
-                    }
-                }
-                SpecialArithmeticNode::UnsignedSumBound { bounds, result } => {
-                    KernelNode::UnsignedSumBound {
-                        bounds: bounds
-                            .iter()
-                            .map(|i| premise_ref(*i))
-                            .collect::<Result<_, _>>()?,
-                        result: lower_result(result)?,
-                    }
-                }
-                SpecialArithmeticNode::SignedDefined {
-                    width,
-                    bounds,
-                    result,
-                } => KernelNode::SignedDefined {
-                    width: *width,
-                    bounds: bounds
-                        .iter()
-                        .map(|i| premise_ref(*i))
-                        .collect::<Result<_, _>>()?,
-                    result: lower_result(result)?,
-                },
-            };
-            nodes.push(lowered);
-        }
-        if certificate.conclusion >= nodes.len() {
-            return Err(self.step_error(format!(
-                "`rules` arithmetic conclusion {} is out of range",
-                certificate.conclusion
-            )));
-        }
+        let separation =
+            self.lower_surface_proposition_direct(separation, "preserve separation")?;
+        let _reads = crate::kernel::TransportReadScope::enter();
+        let fields = crate::kernel::TransportFieldScope::enter();
+        let goal = self.surface_goal().ok_or_else(|| {
+            self.step_error("preserve requires a spelled read-equality or definedness goal")
+        })?;
+        self.lower_surface_proposition_direct(goal, "preserve goal")?;
+        let field = fields.selected().map_err(|e| self.step_error(e))?;
         self.state
-            .apply_special_arithmetic(
-                &KernelCertificate {
-                    nodes,
-                    conclusion: certificate.conclusion,
-                },
-                &premises,
-            )
-            .map_err(|error| match error {
-                PropositionCloseError::NotProposition => {
-                    self.step_error("`rules` arithmetic certificate requires a proposition goal")
-                }
-                PropositionCloseError::SpecialArithmeticPremiseUnavailable(index) => self
-                    .step_error(format!(
-                        "`rules` arithmetic premise {index} is not exactly available: {}",
-                        self.render_diagnostic_proposition(&premises[index])
-                    )),
-                PropositionCloseError::SpecialArithmetic(
-                    SpecialArithmeticCheckError::SignedDefinedRangeExceeded {
-                        width,
-                        lower,
-                        upper,
-                        ..
-                    },
-                ) => {
-                    let (minimum, maximum) = width.range();
-                    let name = width.name();
-                    self.step_error(format!(
-                        "`{name}_defined` does not follow: the listed bounds and the operands' \
-                         widths put the exact result in [{lower}, {upper}], which leaves {name} \
-                         [{minimum}, {maximum}]; list a bound on each operand that keeps the \
-                         result in range"
-                    ))
-                }
-                PropositionCloseError::SpecialArithmetic(
-                    SpecialArithmeticCheckError::SignedDefinedBoundUnrelated {
-                        width, premise, ..
-                    },
-                ) => {
-                    let name = width.name();
-                    self.step_error(format!(
-                        "`{name}_defined` premise {premise} is not a constant {name} order or \
-                         equality fact on an operand of the claimed operation"
-                    ))
-                }
-                PropositionCloseError::SpecialArithmetic(error) => self.step_error(format!(
-                    "`rules` arithmetic certificate rejected: {}",
-                    describe_special_arithmetic_check_error(&error)
-                )),
-                _ => self.step_error("`rules` arithmetic certificate could not be applied"),
-            })
-    }
-
-    fn apply_signed_int32_certificate(
-        &self,
-        certificate: &SignedInt32Certificate,
-    ) -> Result<KernelProofHandle, ClickError> {
-        use crate::kernel::proof::signed_arithmetic::{
-            SignedArithmeticAtom, SignedArithmeticCarrier,
-            SignedArithmeticCertificate as KernelCertificate, SignedArithmeticNode,
-            SignedArithmeticRelation, scale_claim, signed_arithmetic_claim,
-            signed_arithmetic_source_matches,
-        };
-        let mut source_premises = std::collections::BTreeMap::new();
-        let same_signed_claim =
-            |left: &crate::kernel::Proposition, right: &crate::kernel::Proposition| {
-                signed_arithmetic_source_matches(left, right)
-            };
-        for node in &certificate.nodes {
-            let (index, lowered) = match node {
-                SignedArithmeticStep::Premise {
-                    index, proposition, ..
-                } => (
-                    *index,
-                    self.lower_surface_proposition_direct(
-                        proposition,
-                        "signed_int32 certificate premise",
-                    )?,
-                ),
-                SignedArithmeticStep::DefinedPremise { index, term } => (
-                    *index,
-                    self.lower_surface_proposition_direct(
-                        &ClickProposition::Defined {
-                            expression: term.clone(),
-                        },
-                        "signed_int32 definedness premise",
-                    )?,
-                ),
-                _ => continue,
-            };
-            match source_premises.entry(index) {
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(lowered);
-                }
-                std::collections::btree_map::Entry::Occupied(_entry) => {
-                    return Err(self.step_error(format!(
-                        "signed_int32 premise {index} is declared more than once"
-                    )));
-                }
-            }
-        }
-        let mut premises = Vec::with_capacity(source_premises.len());
-        for index in 0..source_premises.len() {
-            let Some(premise) = source_premises.remove(&index) else {
-                return Err(self.step_error(format!(
-                    "signed_int32 premise indices must be contiguous; missing {index}"
-                )));
-            };
-            premises.push(premise);
-        }
-        let lower_term = |proof: &Self,
-                          expression: &ContractExpression|
-         -> Result<crate::kernel::Bitvector32Term, ClickError> {
-            if let ContractExpression::IntegerLiteral(literal) = expression
-                && let Ok(value) = literal.parse::<i64>()
-                && (i32::MIN as i64..=i32::MAX as i64).contains(&value)
-            {
-                return Ok(crate::kernel::Bitvector32Term::Constant(
-                    value as i32 as u32,
-                ));
-            }
-            if let Some(value) =
-                signed_constant_expression(expression).and_then(|value| value.to_i32())
-            {
-                return Ok(crate::kernel::Bitvector32Term::Constant(value as u32));
-            }
-            if let ContractExpression::CFragment(crate::kernel::CExpression::Value(
-                crate::kernel::CValue::Int32(crate::kernel::Bitvector32Term::Constant(value)),
-            )) = expression
-            {
-                return Ok(crate::kernel::Bitvector32Term::Constant(*value));
-            }
-            let zero = ContractExpression::IntegerLiteral("0".into());
-            let surface = ClickProposition::Comparison {
-                left: expression.clone(),
-                operator: ComparisonOperator::Equal,
-                right: zero,
-            };
-            let lowered = proof
-                .lower_surface_proposition_direct(&surface, "signed_int32 certificate term")?;
-            let Proposition::ConditionIs(condition, true) = &lowered else {
-                return Err(proof
-                    .step_error("signed_int32 certificate term did not lower to a proposition"));
-            };
-            let term = match condition {
-                crate::kernel::ConditionTerm::Bitvector32Equal(left, right)
-                    if matches!(right.as_ref(), crate::kernel::Bitvector32Term::Constant(0)) =>
-                {
-                    left.as_ref().clone()
-                }
-                crate::kernel::ConditionTerm::Bitvector32Equal(left, right)
-                    if matches!(left.as_ref(), crate::kernel::Bitvector32Term::Constant(0)) =>
-                {
-                    right.as_ref().clone()
-                }
-                _ => {
-                    return Err(proof
-                        .step_error("signed_int32 certificate term must be an int32 expression"));
-                }
-            };
-            let term = crate::kernel::canonical_term(&term);
-            if SignedArithmeticAtom::from_term(&term).is_none() {
-                return Err(proof.step_error(
-                    "signed_int32 certificate term is unsupported or exceeds the verification budget",
-                ));
-            }
-            Ok(term)
-        };
-        let lower_prop = |proof: &Self, proposition: &ClickProposition, description: &str| {
-            proof.lower_surface_proposition_direct(proposition, description)
-        };
-        let claim = |proposition: &Proposition, description: &str| {
-            signed_arithmetic_claim(proposition).ok_or_else(|| {
-                self.step_error(format!(
-                    "{description} must be a supported signed_int32 arithmetic proposition"
-                ))
-            })
-        };
-        let node_claim = |node: &SignedArithmeticNode| match node {
-            SignedArithmeticNode::Premise { result, .. }
-            | SignedArithmeticNode::AffinePremise { result, .. }
-            | SignedArithmeticNode::Scale { result, .. }
-            | SignedArithmeticNode::Add { result, .. }
-            | SignedArithmeticNode::EqualityToLessEqual { result, .. }
-            | SignedArithmeticNode::EqualityFromBounds { result, .. }
-            | SignedArithmeticNode::StrictFromDisequal { result, .. }
-            | SignedArithmeticNode::Trivial { result }
-            | SignedArithmeticNode::Int32Range { result } => Some(result.clone()),
-            _ => None,
-        };
-        let mut nodes = Vec::with_capacity(certificate.nodes.len());
-        for (node_index, node) in certificate.nodes.iter().enumerate() {
-            let lowered = match node {
-                SignedArithmeticStep::Premise {
-                    index,
-                    proposition,
-                    result,
-                } => {
-                    let supplied = premises.get(*index).ok_or_else(|| {
-                        self.step_error(format!("signed_int32 premise {index} is out of range"))
-                    })?;
-                    let declared = lower_prop(self, proposition, "signed_int32 premise")?;
-                    if !same_signed_claim(supplied, &declared) {
-                        return Err(self.step_error(format!(
-                            "signed_int32 premise {index} does not match its source proposition"
-                        )));
-                    }
-                    let declared_result = lower_prop(self, result, "signed_int32 premise result")?;
-                    SignedArithmeticNode::Premise {
-                        index: *index,
-                        result: claim(&declared_result, "signed_int32 premise result")?,
-                    }
-                }
-                SignedArithmeticStep::AffinePremise {
-                    source,
-                    left_evidence,
-                    right_evidence,
-                    result,
-                } => {
-                    let proposition = lower_prop(self, result, "signed_int32 affine premise")?;
-                    let result =
-                        crate::surface::decomposed_signed_claim(&proposition).ok_or_else(|| {
-                            self.step_error("unsupported signed_int32 affine premise")
-                        })?;
-                    SignedArithmeticNode::AffinePremise {
-                        source: *source,
-                        left_evidence: *left_evidence,
-                        right_evidence: *right_evidence,
-                        result,
-                    }
-                }
-                SignedArithmeticStep::Scale {
-                    source,
-                    coefficient,
-                    result,
-                } => {
-                    let coefficient = signed_constant_expression(coefficient).ok_or_else(|| {
-                        self.step_error(
-                            "signed_int32 scale coefficient must be a constant int32 expression",
-                        )
-                    })?;
-                    let source_result = signed_step_result_surface(
-                        certificate.nodes.get(*source).ok_or_else(|| {
-                            self.step_error("signed_int32 scale source is out of range")
-                        })?,
-                    )
-                    .ok_or_else(|| {
-                        self.step_error("signed_int32 scale source must produce an affine result")
-                    })?;
-                    let source_proposition =
-                        lower_prop(self, source_result, "signed_int32 scale source")?;
-                    let source_claim =
-                        nodes.get(*source).and_then(&node_claim).ok_or_else(|| {
-                            self.step_error(
-                                "signed_int32 scale source must be an earlier affine node",
-                            )
-                        })?;
-                    let expected = scale_claim(&source_claim, &coefficient).ok_or_else(|| {
-                        self.step_error("signed_int32 scale exceeds the verification budget")
-                    })?;
-                    let result_proposition = lower_prop(self, result, "signed_int32 scale result")?;
-                    let actual = claim(&result_proposition, "signed_int32 scale result")?;
-                    let claims_match =
-                        crate::kernel::proof::signed_arithmetic::charge_claim_pair_work(
-                            &actual, &expected,
-                        ) && actual == expected;
-                    if !claims_match
-                        && !signed_scaled_surface_shape(
-                            &source_proposition,
-                            &result_proposition,
-                            &coefficient,
-                        )
-                    {
-                        return Err(self.step_error(
-                            "signed_int32 scale result does not encode the selected coefficient",
-                        ));
-                    }
-                    SignedArithmeticNode::Scale {
-                        source: *source,
-                        coefficient,
-                        result: expected,
-                    }
-                }
-                SignedArithmeticStep::Add {
-                    left,
-                    right,
-                    result,
-                } => {
-                    let left_result = signed_step_result_surface(
-                        certificate.nodes.get(*left).ok_or_else(|| {
-                            self.step_error("signed_int32 addition left is out of range")
-                        })?,
-                    )
-                    .ok_or_else(|| {
-                        self.step_error("signed_int32 addition left must produce an affine result")
-                    })?;
-                    let right_result = signed_step_result_surface(
-                        certificate.nodes.get(*right).ok_or_else(|| {
-                            self.step_error("signed_int32 addition right is out of range")
-                        })?,
-                    )
-                    .ok_or_else(|| {
-                        self.step_error("signed_int32 addition right must produce an affine result")
-                    })?;
-                    let lower_addend = |surface: &ClickProposition, description: &str| {
-                        let lowered = match lower_signed_constant_comparison(surface) {
-                            Some(lowered) => lowered,
-                            None => lower_prop(self, surface, description)?,
-                        };
-                        Ok::<_, ClickError>(lowered)
-                    };
-                    let left_proposition = lower_addend(left_result, "signed_int32 addition left")?;
-                    let right_proposition =
-                        lower_addend(right_result, "signed_int32 addition right")?;
-                    let left_claim = nodes.get(*left).and_then(&node_claim).ok_or_else(|| {
-                        self.step_error("signed_int32 addition left must be an earlier affine node")
-                    })?;
-                    let right_claim = nodes.get(*right).and_then(&node_claim).ok_or_else(|| {
-                        self.step_error(
-                            "signed_int32 addition right must be an earlier affine node",
-                        )
-                    })?;
-                    let expected = crate::kernel::proof::signed_arithmetic::add_claim(
-                        &left_claim,
-                        &right_claim,
-                    )
-                    .ok_or_else(|| {
-                        self.step_error("signed_int32 addition exceeds the verification budget")
-                    })?;
-                    // Keep the exact affine slack and comparison relation.
-                    // Ordinary lowering folds a true literal comparison to
-                    // truth, losing the sum this node must independently check.
-                    let lowered_result = lower_addend(result, "signed_int32 addition result")?;
-                    let actual = claim(&lowered_result, "signed_int32 addition result")?;
-                    if !(crate::kernel::proof::signed_arithmetic::charge_claim_pair_work(
-                        &actual, &expected,
-                    ) && actual == expected)
-                        && !signed_add_surface_shape(
-                            &left_proposition,
-                            &right_proposition,
-                            &lowered_result,
-                        )
-                    {
-                        return Err(self.step_error(
-                            "signed_int32 addition result does not encode the child sum",
-                        ));
-                    }
-                    SignedArithmeticNode::Add {
-                        left: *left,
-                        right: *right,
-                        result: expected,
-                    }
-                }
-                SignedArithmeticStep::EqualityToLessEqual {
-                    source,
-                    reverse,
-                    result,
-                } => {
-                    SignedArithmeticNode::EqualityToLessEqual {
-                        source: *source,
-                        reverse: *reverse,
-                        result: {
-                            let proposition =
-                                lower_prop(self, result, "signed_int32 equality bound")?;
-                            let opaque = claim(&proposition, "signed_int32 equality bound")?;
-                            let mut expected = nodes.get(*source).and_then(&node_claim)
-                            .ok_or_else(|| self.step_error("signed_int32 equality source must be an earlier affine node"))?;
-                            expected.relation = SignedArithmeticRelation::LessEqual;
-                            if *reverse {
-                                for coefficient in expected.terms.values_mut() {
-                                    *coefficient = -coefficient.clone();
-                                }
-                                expected.constant = -expected.constant;
-                            }
-                            if crate::kernel::proof::signed_arithmetic::charge_claim_pair_work(
-                                &opaque, &expected,
-                            ) && opaque == expected
-                            {
-                                opaque
-                            } else {
-                                crate::surface::decomposed_signed_claim(&proposition).ok_or_else(
-                                    || self.step_error("unsupported signed_int32 equality bound"),
-                                )?
-                            }
-                        },
-                    }
-                }
-                SignedArithmeticStep::EqualityFromBounds {
-                    lower,
-                    upper,
-                    result,
-                } => SignedArithmeticNode::EqualityFromBounds {
-                    lower: *lower,
-                    upper: *upper,
-                    result: {
-                        // The equality its lower bound states. The written
-                        // result may spell it over opaque atoms, or over the
-                        // atoms of its machine operations, as a sum of
-                        // affine bounds is spelled.
-                        let proposition = lower_prop(self, result, "signed_int32 equality")?;
-                        let opaque = claim(&proposition, "signed_int32 equality")?;
-                        let mut expected =
-                            nodes.get(*lower).and_then(&node_claim).ok_or_else(|| {
-                                self.step_error(
-                                    "signed_int32 equality bound must be an earlier affine node",
-                                )
-                            })?;
-                        expected.relation = SignedArithmeticRelation::Equal;
-                        if (crate::kernel::proof::signed_arithmetic::charge_claim_pair_work(
-                            &opaque, &expected,
-                        ) && opaque == expected)
-                            || crate::surface::decomposed_signed_claim(&proposition)
-                                .is_some_and(|decomposed| decomposed == expected)
-                        {
-                            expected
-                        } else {
-                            opaque
-                        }
-                    },
-                },
-                SignedArithmeticStep::StrictFromDisequal {
-                    bound,
-                    disequal,
-                    result,
-                } => SignedArithmeticNode::StrictFromDisequal {
-                    bound: *bound,
-                    disequal: *disequal,
-                    result: claim(
-                        &lower_prop(self, result, "signed_int32 strict bound")?,
-                        "signed_int32 strict bound",
-                    )?,
-                },
-                SignedArithmeticStep::Trivial { result } => {
-                    let lowered = if node_index != certificate.conclusion {
-                        match lower_signed_constant_comparison(result) {
-                            Some(lowered) => lowered,
-                            None => lower_prop(self, result, "signed_int32 trivial result")?,
-                        }
-                    } else {
-                        lower_prop(self, result, "signed_int32 trivial result")?
-                    };
-                    SignedArithmeticNode::Trivial {
-                        result: claim(&lowered, "signed_int32 trivial result")?,
-                    }
-                }
-                SignedArithmeticStep::Int32Range { result } => SignedArithmeticNode::Int32Range {
-                    result: claim(
-                        &lower_prop(self, result, "signed_int32 int32 range bound")?,
-                        "signed_int32 int32 range bound",
-                    )?,
-                },
-                SignedArithmeticStep::IntervalFromAffine {
-                    source,
-                    term,
-                    lower,
-                    upper,
-                } => SignedArithmeticNode::IntervalFromAffine {
-                    source: *source,
-                    term: lower_term(self, term)?,
-                    lower: *lower,
-                    upper: *upper,
-                },
-                SignedArithmeticStep::IntervalFromAffineDirect {
-                    source,
-                    term,
-                    lower,
-                    upper,
-                } => SignedArithmeticNode::IntervalFromAffineDirect {
-                    source: *source,
-                    term: lower_term(self, term)?,
-                    lower: *lower,
-                    upper: *upper,
-                },
-                SignedArithmeticStep::IntervalAtom { term, lower, upper } => {
-                    SignedArithmeticNode::IntervalAtom {
-                        carrier: SignedArithmeticCarrier::SignedInt32,
-                        term: lower_term(self, term)?,
-                        lower: *lower,
-                        upper: *upper,
-                    }
-                }
-                SignedArithmeticStep::DefinedPremise { index, term } => {
-                    SignedArithmeticNode::DefinedPremise {
-                        index: *index,
-                        carrier: SignedArithmeticCarrier::SignedInt32,
-                        term: lower_term(self, term)?,
-                    }
-                }
-                SignedArithmeticStep::IntervalIntersect {
-                    left,
-                    right,
-                    result,
-                } => SignedArithmeticNode::IntervalIntersect {
-                    left: *left,
-                    right: *right,
-                    result: signed_interval(*result),
-                },
-                SignedArithmeticStep::IntervalAdd {
-                    left,
-                    right,
-                    defined,
-                    result,
-                } => SignedArithmeticNode::IntervalAdd {
-                    left: *left,
-                    right: *right,
-                    defined: *defined,
-                    result: signed_interval(*result),
-                },
-                SignedArithmeticStep::IntervalAddBounded {
-                    left,
-                    right,
-                    result,
-                } => SignedArithmeticNode::IntervalAddBounded {
-                    left: *left,
-                    right: *right,
-                    result: signed_interval(*result),
-                },
-                SignedArithmeticStep::IntervalSubtract {
-                    left,
-                    right,
-                    defined,
-                    result,
-                } => SignedArithmeticNode::IntervalSubtract {
-                    left: *left,
-                    right: *right,
-                    defined: *defined,
-                    result: signed_interval(*result),
-                },
-                SignedArithmeticStep::IntervalMultiply {
-                    left,
-                    right,
-                    defined,
-                    result,
-                } => SignedArithmeticNode::IntervalMultiply {
-                    left: *left,
-                    right: *right,
-                    defined: *defined,
-                    result: signed_interval(*result),
-                },
-                SignedArithmeticStep::IntervalRemainderAdd {
-                    operand,
-                    remainder,
-                    addend,
-                    divisor,
-                    result,
-                } => SignedArithmeticNode::IntervalRemainderAdd {
-                    operand: *operand,
-                    remainder: *remainder,
-                    addend: *addend,
-                    divisor: *divisor,
-                    result: signed_interval(*result),
-                },
-                SignedArithmeticStep::IntervalRemainder {
-                    operand,
-                    divisor,
-                    defined,
-                    result,
-                } => SignedArithmeticNode::IntervalRemainder {
-                    operand: *operand,
-                    divisor: *divisor,
-                    defined: *defined,
-                    result: signed_interval(*result),
-                },
-                SignedArithmeticStep::IntervalShiftLeft {
-                    operand,
-                    shift,
-                    defined,
-                    result,
-                } => SignedArithmeticNode::IntervalShiftLeft {
-                    operand: *operand,
-                    shift: *shift,
-                    defined: *defined,
-                    result: signed_interval(*result),
-                },
-                SignedArithmeticStep::IntervalArithmeticShiftRight {
-                    operand,
-                    shift,
-                    result,
-                } => SignedArithmeticNode::IntervalArithmeticShiftRight {
-                    operand: *operand,
-                    shift: *shift,
-                    result: signed_interval(*result),
-                },
-                SignedArithmeticStep::IntervalBitwiseAnd {
-                    operand,
-                    mask,
-                    result,
-                } => SignedArithmeticNode::IntervalBitwiseAnd {
-                    operand: *operand,
-                    mask: *mask,
-                    result: signed_interval(*result),
-                },
-                SignedArithmeticStep::IntervalSignBitFlip { operand, result } => {
-                    SignedArithmeticNode::IntervalSignBitFlip {
-                        operand: *operand,
-                        result: signed_interval(*result),
-                    }
-                }
-                SignedArithmeticStep::IntervalNarrowedCast {
-                    operand,
-                    source,
-                    destination,
-                    result,
-                } => SignedArithmeticNode::IntervalNarrowedCast {
-                    operand: *operand,
-                    source: *source,
-                    destination: *destination,
-                    result: signed_interval(*result),
-                },
-                SignedArithmeticStep::IntervalCompare {
-                    left,
-                    right,
-                    comparison,
-                    result,
-                } => SignedArithmeticNode::IntervalCompare {
-                    left: *left,
-                    right: *right,
-                    comparison: signed_comparison(*comparison),
-                    result: lower_prop(self, result, "signed_int32 comparison")?,
-                },
-                SignedArithmeticStep::AffineConclusion {
-                    source,
-                    evidence,
-                    result,
-                } => SignedArithmeticNode::AffineConclusion {
-                    source: *source,
-                    evidence: *evidence,
-                    result: lower_prop(self, result, "signed_int32 conclusion")?,
-                },
-                SignedArithmeticStep::AffineConclusionWithEvidence {
-                    source,
-                    left_evidence,
-                    right_evidence,
-                    result,
-                } => SignedArithmeticNode::AffineConclusionWithEvidence {
-                    source: *source,
-                    left_evidence: *left_evidence,
-                    right_evidence: *right_evidence,
-                    result: lower_prop(self, result, "signed_int32 conclusion")?,
-                },
-            };
-            if nodes.len() != node_index {
-                return Err(
-                    self.step_error("signed_int32 certificate node indexing is not contiguous")
-                );
-            }
-            nodes.push(lowered);
-        }
-        let kernel_certificate = KernelCertificate {
-            nodes,
-            conclusion: certificate.conclusion,
-        };
-        self.state
-            .apply_signed_arithmetic(&kernel_certificate, &premises)
-            .map_err(|error| match error {
-                PropositionCloseError::NotProposition => {
-                    self.step_error("signed_int32 certificate requires a proposition goal")
-                }
-                PropositionCloseError::SignedArithmeticPremiseUnavailable(index) => self
-                    .step_error(format!(
-                        "signed_int32 premise {index} is not exactly available"
-                    )),
-                PropositionCloseError::SignedArithmetic(error) => self.step_error(format!(
-                    "signed_int32 arithmetic certificate rejected: {}",
-                    describe_signed_arithmetic_check_error(&error)
-                )),
-                _ => self.step_error("signed_int32 certificate could not be applied"),
-            })
-    }
-
-    /// The source spelling of an execution proof's current goal when no
-    /// written template survives: from the checked state, with the proof's
-    /// own locals (a match arm's binders, a `let` result) named as written.
-    /// Diagnostics and certificates only; the spelled goal is checked again
-    /// by the certificate that uses it.
-    fn synthesize_execution_surface_goal(&self, goal: &Proposition) -> Option<ClickProposition> {
-        let context = self.execution_context()?;
-        let execution = self.execution()?;
-        let names = self
-            .state()
-            .locals()
-            .values
-            .iter()
-            .filter_map(|(name, expression)| {
-                let variable = match expression {
-                    ContractExpression::CFragment(CExpression::Value(CValue::Pointer(pointer))) => {
-                        match (&pointer.pointer().block, &pointer.pointer().offset) {
-                            (
-                                crate::kernel::PointerBlock::Symbolic(variable),
-                                crate::kernel::PointerOffsetTerm::Constant(0),
-                            ) => Some(*variable),
-                            _ => None,
-                        }
-                    }
-                    ContractExpression::CFragment(CExpression::Value(value)) => {
-                        super::diagnostic_value_variable(value)
-                    }
-                    ContractExpression::AlgebraicVariable { binder_index, .. } => {
-                        crate::surface::lowering::algebraic_binder_variable(*binder_index).ok()
-                    }
-                    _ => None,
-                }?;
-                Some((variable, name.clone()))
-            })
-            .collect::<std::collections::BTreeMap<_, _>>();
-        crate::surface::proof::surface_synthesis::synthesize_surface_proposition_with_bound_variable_names(
-            goal,
-            context.parameter_binding(),
-            &execution.core.state,
-            &names,
-        )
-    }
-
-    fn apply_integer_certificate(
-        &self,
-        certificate: &IntegerCertificate,
-    ) -> Result<KernelProofHandle, ClickError> {
-        crate::kernel::with_preserved_integer_comparisons(|| {
-            self.apply_integer_certificate_with_preserved_observations(certificate)
-        })
-    }
-
-    fn apply_integer_certificate_with_preserved_observations(
-        &self,
-        certificate: &IntegerCertificate,
-    ) -> Result<KernelProofHandle, ClickError> {
-        use crate::kernel::proof::integer_arithmetic::{
-            IntegerArithmeticCertificate, IntegerArithmeticNode, integer_affine_claim,
-        };
-
-        // Source premise nodes are the only way a certificate imports facts.
-        // Keep their explicit indices and reject holes or conflicting duplicate
-        // declarations before handing anything to the kernel checker.
-        let mut source_premises = std::collections::BTreeMap::new();
-        let same_integer_claim =
-            |left: &crate::kernel::Proposition, right: &crate::kernel::Proposition| match (
-                integer_affine_claim(left),
-                integer_affine_claim(right),
-            ) {
-                (Some(left), Some(right)) => {
-                    !crate::instrumentation::deadline_exceeded_with_work(
-                        left.terms
-                            .len()
-                            .saturating_add(right.terms.len())
-                            .saturating_add(left.constant.bits() as usize + 1)
-                            .saturating_add(right.constant.bits() as usize + 1),
-                    ) && left == right
-                }
-                _ => false,
-            };
-        // A disequality an excluded bound cites is a premise too; it has no
-        // affine claim, so two declarations of it agree by the bound.
-        let same_premise = |left: &crate::kernel::Proposition,
-                            right: &crate::kernel::Proposition| {
-            same_integer_claim(left, right) || {
-                let bound = crate::kernel::proof::integer_arithmetic::excluded_type_bound(left);
-                bound.is_some()
-                    && bound == crate::kernel::proof::integer_arithmetic::excluded_type_bound(right)
-            }
-        };
-        for node in &certificate.nodes {
-            let (IntegerCertificateNode::Premise {
-                index, proposition, ..
-            }
-            | IntegerCertificateNode::ExcludedTypeBound {
-                index, proposition, ..
-            }) = node
-            else {
-                continue;
-            };
-            let lowered =
-                self.lower_integer_surface_proposition(proposition, "integer certificate premise")?;
-            match source_premises.entry(*index) {
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(lowered);
-                }
-                std::collections::btree_map::Entry::Occupied(entry) => {
-                    if !same_premise(entry.get(), &lowered) {
-                        return Err(self.step_error(format!(
-                            "integer certificate premise {index} is declared with two different propositions"
-                        )));
-                    }
-                }
-            }
-        }
-        let mut premises = Vec::with_capacity(source_premises.len());
-        for index in 0..source_premises.len() {
-            let Some(premise) = source_premises.remove(&index) else {
-                return Err(self.step_error(format!(
-                    "integer certificate premise indices must be contiguous; missing {index}"
-                )));
-            };
-            premises.push(premise);
-        }
-
-        // A lowered native equality has a signed and an unsigned reading; a
-        // node's result is the reading whose observations the certificate
-        // already names (the goal's, a premise's, or an earlier node's).
-        // Only a proposition with one reading says which observations it
-        // names.
-        let known = std::cell::RefCell::new(
-            self.goal()
-                .into_iter()
-                .chain(premises.iter())
-                .map(crate::kernel::proof::integer_arithmetic::integer_affine_claims)
-                .filter(|claims| claims.len() == 1)
-                .flatten()
-                .flat_map(|claim| claim.terms.into_keys())
-                .collect::<std::collections::BTreeSet<_>>(),
-        );
-        let pick =
-            |candidates: Vec<crate::kernel::proof::integer_arithmetic::IntegerAffineClaim>| {
-                let chosen = {
-                    let known = known.borrow();
-                    candidates
-                        .iter()
-                        .find(|claim| claim.terms.keys().all(|atom| known.contains(atom)))
-                        .unwrap_or(&candidates[0])
-                        .clone()
-                };
-                known.borrow_mut().extend(chosen.terms.keys().cloned());
-                chosen
-            };
-        let claim = |proof: &Self,
-                     proposition: &ClickProposition,
-                     description: &str,
-                     preserve_constant_relation: bool| {
-            let proposition = if preserve_constant_relation {
-                if let Some(raw) = lower_integer_constant_comparison(proposition) {
-                    raw
-                } else {
-                    proof.lower_integer_surface_proposition(proposition, description)?
-                }
-            } else {
-                proof.lower_integer_surface_proposition(proposition, description)?
-            };
-            let candidates =
-                crate::kernel::proof::integer_arithmetic::integer_affine_claims(&proposition);
-            if candidates.is_empty() {
-                return Err(proof.step_error(format!(
-                    "{description} must be a supported mathematical Integer affine proposition"
-                )));
-            }
-            Ok(pick(candidates))
-        };
-        let mut nodes = Vec::with_capacity(certificate.nodes.len());
-        for (node_index, node) in certificate.nodes.iter().enumerate() {
-            let lowered = match node {
-                IntegerCertificateNode::Premise {
-                    index,
-                    proposition,
-                    result,
-                } => {
-                    let supplied = premises.get(*index).ok_or_else(|| {
-                        self.step_error(format!("integer certificate premise {index} is out of range"))
-                    })?;
-                    let declared = self.lower_integer_surface_proposition(
-                        proposition,
-                        "integer certificate premise",
-                    )?;
-                    if !same_integer_claim(supplied, &declared) {
-                        return Err(self.step_error(format!(
-                            "integer certificate premise {index} does not match its declared source proposition"
-                        )));
-                    }
-                    IntegerArithmeticNode::Premise {
-                        index: *index,
-                        result: claim(
-                            self,
-                            result,
-                            "integer certificate premise result",
-                            false,
-                        )?,
-                    }
-                }
-                IntegerCertificateNode::Scale {
-                    source,
-                    coefficient,
-                    result,
-                } => IntegerArithmeticNode::Scale {
-                    source: *source,
-                    coefficient: integer_constant_expression(coefficient).ok_or_else(|| {
-                        self.step_error(
-                            "integer certificate scale coefficient must be a constant Integer expression",
-                        )
-                    })?,
-                    result: claim(self, result, "integer certificate scale result", false)?,
-                },
-                IntegerCertificateNode::Add { left, right, result } => {
-                    IntegerArithmeticNode::Add {
-                        left: *left,
-                        right: *right,
-                        result: claim(self, result, "integer certificate addition result", false)?,
-                    }
-                }
-                IntegerCertificateNode::EqualityToLessEqual {
-                    source,
-                    reverse,
-                    result,
-                } => IntegerArithmeticNode::EqualityToLessEqual {
-                    source: *source,
-                    reverse: *reverse,
-                    result: claim(self, result, "integer certificate equality bound", false)?,
-                },
-                IntegerCertificateNode::EqualityFromBounds {
-                    lower,
-                    upper,
-                    result,
-                } => IntegerArithmeticNode::EqualityFromBounds {
-                    lower: *lower,
-                    upper: *upper,
-                    result: claim(self, result, "integer certificate equality", false)?,
-                },
-                IntegerCertificateNode::Trivial { result } => IntegerArithmeticNode::Trivial {
-                    result: claim(
-                        self,
-                        result,
-                        "integer certificate trivial result",
-                        node_index != certificate.conclusion
-                            // Peeling can retain an Integer order obligation
-                            // whose written constant comparison ordinarily
-                            // lowers to `true`. Keep its relation only when it
-                            // matches the actual kernel conclusion exactly.
-                            || lower_integer_constant_comparison(result)
-                                .as_ref()
-                                .and_then(integer_affine_claim)
-                                .is_some_and(|written| {
-                                    self.goal().and_then(integer_affine_claim)
-                                        == Some(written)
-                                }),
-                    )?,
-                },
-                IntegerCertificateNode::NegatedGoal { result } => {
-                    IntegerArithmeticNode::NegatedGoal {
-                        result: claim(self, result, "integer certificate negated goal", false)?,
-                    }
-                }
-                IntegerCertificateNode::TypeRange { result } => {
-                    let lowered = self.lower_integer_surface_proposition(
-                        result,
-                        "integer certificate type range",
-                    )?;
-                    // A bound of an exact observation lowers to its native
-                    // comparison; the range is its Integer reading.
-                    let lowered =
-                        crate::kernel::assumptions::integer_observations_of_native_comparison(
-                            &lowered,
-                        )
-                        .into_iter()
-                        .next()
-                        .unwrap_or(lowered);
-                    let range = match &lowered {
-                        Proposition::ConditionIs(
-                            crate::kernel::ConditionTerm::IntegerLessEqual(left, right),
-                            true,
-                        ) => match (left.as_ref(), right.as_ref()) {
-                            (_, value @ crate::kernel::IntegerTerm::Machine(_)) => {
-                                Some((value.clone(), false))
-                            }
-                            (value @ crate::kernel::IntegerTerm::Machine(_), _) => {
-                                Some((value.clone(), true))
-                            }
-                            _ => None,
-                        },
-                        _ => None,
-                    };
-                    let Some((value, upper)) = range else {
-                        return Err(self.step_error(
-                            "integer certificate type range must be `MIN <= to_integer(v)` or `to_integer(v) <= MAX` for a machine value `v`",
-                        ));
-                    };
-                    let result = integer_affine_claim(&lowered).ok_or_else(|| {
-                        self.step_error(
-                            "integer certificate type range must be a supported mathematical Integer affine proposition",
-                        )
-                    })?;
-                    IntegerArithmeticNode::TypeRange {
-                        value,
-                        upper,
-                        result,
-                    }
-                }
-                IntegerCertificateNode::OperationBound { result } => {
-                    let lowered = self.lower_integer_surface_proposition(
-                        result,
-                        "integer certificate operation bound",
-                    )?;
-                    let lowered =
-                        crate::kernel::assumptions::integer_observations_of_native_comparison(
-                            &lowered,
-                        )
-                        .into_iter()
-                        .next()
-                        .unwrap_or(lowered);
-                    let result = integer_affine_claim(&lowered).ok_or_else(|| {
-                        self.step_error(
-                            "integer certificate operation bound must be a supported mathematical Integer affine proposition",
-                        )
-                    })?;
-                    // The bound names its quotient or remainder among its own
-                    // machine observations: one candidate per observation and
-                    // direction, each a constant-size check.
-                    let bound = crate::kernel::proof::integer_arithmetic::integer_affine_machine_values(
-                        &lowered,
-                    )
-                    .into_iter()
-                    .flat_map(|value| [(value.clone(), false), (value, true)])
-                    .find(|(value, upper)| {
-                        crate::kernel::proof::integer_arithmetic::operation_bound(value, *upper)
-                            .as_ref()
-                            .and_then(integer_affine_claim)
-                            .as_ref()
-                            == Some(&result)
-                    });
-                    let Some((value, upper)) = bound else {
-                        return Err(self.step_error(
-                            "integer certificate operation bound must be `c * to_integer(x / c) <= to_integer(x)`, `to_integer(x) <= c * to_integer(x / c) + (c - 1)`, or `to_integer(x % c) <= c - 1` for an unsigned `x` and constant `c`, with `x >> k` as `x / 2^k`",
-                        ));
-                    };
-                    IntegerArithmeticNode::OperationBound {
-                        value: crate::kernel::IntegerTerm::Machine(value),
-                        upper,
-                        result,
-                    }
-                }
-                IntegerCertificateNode::ExcludedTypeBound {
-                    index,
-                    proposition,
-                    result,
-                } => {
-                    let supplied = premises.get(*index).ok_or_else(|| {
-                        self.step_error(format!(
-                            "integer certificate premise {index} is out of range"
-                        ))
-                    })?;
-                    let declared = self.lower_integer_surface_proposition(
-                        proposition,
-                        "integer certificate excluded bound premise",
-                    )?;
-                    let declared_bound =
-                        crate::kernel::proof::integer_arithmetic::excluded_type_bound(&declared);
-                    if declared_bound.is_none()
-                        || crate::kernel::proof::integer_arithmetic::excluded_type_bound(supplied)
-                            != declared_bound
-                    {
-                        return Err(self.step_error(format!(
-                            "integer certificate premise {index} does not match its declared disequality"
-                        )));
-                    }
-                    IntegerArithmeticNode::ExcludedTypeBound {
-                        index: *index,
-                        result: claim(self, result, "integer certificate excluded bound", false)?,
-                    }
-                }
-                IntegerCertificateNode::Divide {
-                    source,
-                    divisor,
-                    result,
-                } => IntegerArithmeticNode::Divide {
-                    source: *source,
-                    divisor: integer_constant_expression(divisor).ok_or_else(|| {
-                        self.step_error(
-                            "integer certificate divisor must be a constant Integer expression",
-                        )
-                    })?,
-                    result: claim(self, result, "integer certificate division result", false)?,
-                },
-            };
-            if nodes.len() != node_index {
-                return Err(self.step_error("integer certificate node indexing is not contiguous"));
-            }
-            nodes.push(lowered);
-        }
-        let kernel_certificate = IntegerArithmeticCertificate {
-            nodes,
-            conclusion: certificate.conclusion,
-        };
-        self.state
-            .apply_integer_arithmetic(&kernel_certificate, &premises)
-            .map_err(|error| match error {
-                PropositionCloseError::NotProposition => {
-                    self.step_error("integer certificate requires a proposition goal")
-                }
-                PropositionCloseError::IntegerArithmeticPremiseUnavailable(index) => self
-                    .step_error(format!(
-                        "integer certificate premise {index} is not exactly available"
-                    )),
-                PropositionCloseError::IntegerArithmetic(error) => self.step_error(format!(
-                    "integer arithmetic certificate rejected: {}",
-                    describe_integer_arithmetic_check_error(&error)
-                )),
-                _ => unreachable!("kernel returned an unrelated integer arithmetic error"),
-            })
+            .apply_preserve(&separation, field)
+            .map_err(|e| self.step_error(e))
     }
 
     pub(in crate::surface::proof) fn lower_integer_surface_proposition(
         &self,
-        surface: &ClickProposition,
+        surface: &SyntaxProposition,
         description: &str,
     ) -> Result<Proposition, ClickError> {
         match self.context.as_ref() {
@@ -3093,10 +926,9 @@ impl<'a> Proof<'a> {
                         )
                     },
                 );
-                if let Ok(proposition) = crate::surface::lower_integer_certificate_proposition(
-                    &promoted,
-                    &integer_values,
-                ) {
+                if let Ok(proposition) =
+                    crate::surface::lower_integer_arithmetic_proposition(&promoted, &integer_values)
+                {
                     return Ok(proposition);
                 }
                 // Read the written observations directly: a recorded native
@@ -3109,71 +941,220 @@ impl<'a> Proof<'a> {
         }
     }
 
+    /// The value that a scoped introduction hides under a written name.
+    fn intro_outer_surface_value(&self, name: &str) -> Option<SyntaxTerm> {
+        if let Some(value) = self.local_binding(name) {
+            return Some(value.clone());
+        }
+        let argument = match self.context.as_ref() {
+            ProofContext::Pure(context) => {
+                return context
+                    .theorem_context
+                    .values
+                    .get(name)
+                    .cloned()
+                    .map(ProgramExpression::value)
+                    .map(SyntaxTerm::ProgramExpression)
+                    .or_else(|| {
+                        let mut binding = context
+                            .theorem_context
+                            .declaration_bindings
+                            .get(name)?
+                            .clone();
+                        if let SyntaxTerm::AlgebraicVariable { name, .. } = &mut binding {
+                            // Keep the declaration's binder index. Its source
+                            // spelling would select the new algebraic local.
+                            *name = SurfaceBinder::fresh();
+                        }
+                        Some(binding)
+                    });
+            }
+            ProofContext::FixedState(context) => {
+                if let Some(value) = context.fixed_state.state.locals().get(name) {
+                    return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                        value.native().as_ref().clone(),
+                    )));
+                }
+                context
+                    .parameter_binding
+                    .parameters
+                    .iter()
+                    .zip(context.parameter_binding.arguments)
+                    .find(|(parameter, _)| parameter.name() == name)
+                    .map(|(_, argument)| argument.clone())
+            }
+            ProofContext::Execution(context) => {
+                if let Some(value) = self
+                    .execution()
+                    .and_then(|execution| execution.core.state.locals().get(name))
+                {
+                    return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                        value.native().as_ref().clone(),
+                    )));
+                }
+                context
+                    .parsed_function
+                    .parameters()
+                    .iter()
+                    .zip(context.arguments)
+                    .find(|(parameter, _)| parameter.name() == name)
+                    .map(|(_, argument)| argument.clone())
+            }
+        };
+        argument.map(SyntaxTerm::ProgramExpression)
+    }
+
+    /// Keep a hidden value and its older aliases in the same sorts they
+    /// had before the introduction, even if the new binder has another sort.
+    fn retain_intro_outer_bindings(
+        &self,
+        name: &str,
+        locals: &mut ProofLocals,
+        surface_bindings: &mut PersistentBinderMap<SyntaxTerm>,
+    ) {
+        let algebraic = locals.algebraic_values.get(name).cloned();
+        let mut integer = locals.integer_values.get(name).cloned();
+        let surface = if algebraic.is_none() && integer.is_none() {
+            surface_bindings
+                .get(name)
+                .cloned()
+                .or_else(|| self.intro_outer_surface_value(name))
+        } else {
+            None
+        };
+        if algebraic.is_none()
+            && integer.is_none()
+            && surface.is_none()
+            && let ProofContext::Pure(context) = self.context.as_ref()
+        {
+            integer = context.theorem_context.integer_values.get(name).cloned();
+        }
+        if surface.is_none() && integer.is_none() && algebraic.is_none() {
+            return;
+        }
+        let mut aliases = vec![format!("outer.{name}")];
+        while let Some(alias) = aliases.last()
+            && (surface_bindings.contains_key(alias)
+                || locals.integer_values.contains_key(alias)
+                || locals.algebraic_values.contains_key(alias))
+        {
+            aliases.push(format!("outer.{alias}"));
+        }
+        shift_intro_outer_bindings(surface_bindings, &aliases, surface);
+        surface_bindings.remove(name);
+        let mut integers = locals.integer_values.without_key(name);
+        shift_intro_outer_bindings(&mut integers, &aliases, integer);
+        locals.set_integer_values(integers);
+        let mut algebraics = locals.algebraic_values.without_key(name);
+        shift_intro_outer_bindings(&mut algebraics, &aliases, algebraic);
+        locals.set_algebraic_values(algebraics);
+        locals.set_values(locals.values.without_key(name));
+    }
+
     /// The focused universal goal with its binder respelled `name`, for
-    /// `intro() as name`. The name must be new here: nothing is shadowed.
-    fn universal_goal_renamed_for_intro(&self, name: &str) -> Result<ClickProposition, ClickError> {
+    /// a named introduction. Keep free occurrences of the chosen name
+    /// bound to the previous value through its outer alias.
+    fn universal_goal_renamed_for_intro(
+        &self,
+        name: &SurfaceBinder,
+    ) -> Result<SyntaxProposition, ClickError> {
         if !matches!(self.goal(), Some(Proposition::ForAll { .. })) {
             return Err(self.step_error(format!(
-                "`intro() as {name}` names the variable of a `forall` goal; this goal introduces a fact, which has no name, so write `intro();`"
+                "use `intro({name}) {{ ... }}` for a `forall` goal. To introduce an implication premise, write `intro() {{ ... }}`"
             )));
         }
         // A range quantifier keeps its variable in the lambda:
         // `(lo..hi).all(|k| { ... })`.
         let (binder, body, c_typed) = match self.surface_goal() {
-            Some(ClickProposition::ForAll {
+            Some(SyntaxProposition::ForAll {
                 click_type,
                 name: binder,
                 body,
                 ..
-            }) => (binder, body, matches!(click_type, ClickType::C(_))),
-            Some(ClickProposition::RangeAll { item, body, .. }) => (item, body, false),
+            }) => (binder, body, matches!(click_type, ClickType::Program(_))),
+            Some(SyntaxProposition::RangeAll { item, body, .. }) => (item, body, false),
             _ => {
                 return Err(self.step_error(format!(
-                    "`intro() as {name}` requires a goal written as `forall (x: T) {{ ... }}` or `(lo..hi).all(|x| {{ ... }})`; write `intro();` to keep the name this goal's quantifier has"
+                    "`intro({name}) {{ ... }}` requires a goal written as `forall (x: T) {{ ... }}` or `(lo..hi).all(|x| {{ ... }})`. Use `intro() {{ ... }}` to keep the quantifier's name"
                 )));
             }
         };
-        if binder == name {
-            return Ok(self.surface_goal().expect("matched above").clone());
+        // Generated identities denote one introduction, rather than a source
+        // spelling that can shadow another value under an `outer.` alias.
+        if matches!(name, SurfaceBinder::Generated(_)) {
+            let locals = self.state.locals();
+            let bound = locals.values.get(name).is_some()
+                || locals.integer_values.get(name).is_some()
+                || locals.algebraic_values.get(name).is_some()
+                || self
+                    .proposition_obligation()
+                    .is_some_and(|goal| goal.surface_bindings.get(name).is_some());
+            if bound {
+                return Err(self.step_error(format!(
+                    "`{name}` is already introduced here; use a fresh generated binder identity"
+                )));
+            }
         }
-        let mut referenced = BTreeSet::new();
-        crate::surface::lowering::collect_click_proposition_referenced_names(body, &mut referenced);
-        let (names, _) = self.diagnostic_naming_tables();
-        let locals = self.state.locals();
-        let in_scope = referenced.contains(name)
-            || names.iter().any(|parameter| parameter.name() == name)
-            || locals.integer_values.get(name).is_some()
-            || locals.algebraic_values.get(name).is_some()
-            || self
-                .focused_obligation()
-                .is_some_and(|obligation| match obligation {
-                    Obligation::Proposition(goal) => goal.surface_bindings.get(name).is_some(),
-                    _ => false,
-                });
-        if in_scope {
-            return Err(self.step_error(format!(
-                "`intro() as {name}`: `{name}` is already in scope here; choose a name that is not"
-            )));
+        let mut shadowing = BTreeMap::new();
+        if let Some(name) = name.written() {
+            let mut referenced = BinderSet::new();
+            crate::surface::lowering::collect_click_proposition_referenced_binders(
+                self.surface_goal().expect("matched above"),
+                &mut referenced,
+            );
+            for reference in referenced {
+                let Some(written) = reference.written() else {
+                    continue;
+                };
+                let mut base = written;
+                while let Some(outer) = base.strip_prefix("outer.") {
+                    base = outer;
+                }
+                if base == name {
+                    shadowing.insert(
+                        reference.clone(),
+                        SyntaxTerm::Binding(format!("outer.{written}")),
+                    );
+                }
+            }
         }
-        let replacement = if c_typed {
-            ContractExpression::CBinding(name.to_string())
-        } else {
-            ContractExpression::Binding(name.to_string())
+        let range_bounds = match self.surface_goal() {
+            Some(SyntaxProposition::RangeAll { start, end, .. }) => Some((
+                crate::surface::lowering::substitute_contract_expression(start, &shadowing)
+                    .map_err(|message| self.step_error(message))?,
+                crate::surface::lowering::substitute_contract_expression(end, &shadowing)
+                    .map_err(|message| self.step_error(message))?,
+            )),
+            _ => None,
         };
-        let renaming = BTreeMap::from([(binder.clone(), replacement)]);
-        let body = crate::surface::lowering::substitute_click_proposition(body, &renaming)
+        if binder != name {
+            let replacement = match (c_typed, name.written()) {
+                (true, Some(name)) => {
+                    SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.into()))
+                }
+                _ => name.reference(),
+            };
+            shadowing.insert(binder.clone(), replacement);
+        } else {
+            // A range endpoint can use the outer spelling of its own binder.
+            shadowing.remove(binder);
+        }
+        let body = crate::surface::lowering::substitute_click_proposition(body, &shadowing)
             .map_err(|message| self.step_error(message))?;
         Ok(match self.surface_goal() {
-            Some(ClickProposition::RangeAll { start, end, .. }) => ClickProposition::RangeAll {
-                start: start.clone(),
-                end: end.clone(),
-                item: name.to_string(),
-                written_item: None,
-                body: Box::new(body),
-            },
-            Some(ClickProposition::ForAll { click_type, .. }) => ClickProposition::ForAll {
+            Some(SyntaxProposition::RangeAll { .. }) => {
+                let (start, end) = range_bounds.expect("matched range bounds");
+                SyntaxProposition::RangeAll {
+                    start,
+                    end,
+                    item: name.clone(),
+                    written_item: None,
+                    body: Box::new(body),
+                }
+            }
+            Some(SyntaxProposition::ForAll { click_type, .. }) => SyntaxProposition::ForAll {
                 click_type: click_type.clone(),
-                name: name.to_string(),
+                name: name.clone(),
                 written_name: None,
                 body: Box::new(body),
             },
@@ -3186,24 +1167,58 @@ impl<'a> Proof<'a> {
     #[inline(never)]
     pub(super) fn apply_intro(
         &self,
-        rename: Option<&str>,
+        rename: Option<SurfaceBinder>,
     ) -> Result<KernelProofHandle, ClickError> {
-        // `intro() as name` respells the universal goal's binder before the
+        // A named introduction respells the universal goal's binder before the
         // ordinary introduction runs, so every binding below is made under
         // the chosen name and the remaining goal is written in terms of it.
-        let renamed_surface = rename
+        let inherited_name = if rename.is_none()
+            && matches!(self.goal(), Some(Proposition::ForAll { .. }))
+        {
+            match self.surface_goal() {
+                Some(SyntaxProposition::ForAll {
+                    name, written_name, ..
+                })
+                | Some(SyntaxProposition::RangeAll {
+                    item: name,
+                    written_item: written_name,
+                    ..
+                }) => {
+                    if let Some(written) = written_name {
+                        // A capture-avoiding substitution may have freshened this
+                        // binder while preserving the name the author wrote.
+                        Some(SurfaceBinder::from(written))
+                    } else {
+                        name.written().filter(|written| {
+                            self.proposition_obligation().is_some_and(|goal| goal.surface_bindings.contains_key(name))
+                                || self.state.locals().integer_values.contains_key(name)
+                                || self.state.locals().algebraic_values.contains_key(name)
+                                || matches!(self.context.as_ref(), ProofContext::Pure(context) if context.theorem_context.integer_values.contains_key(name))
+                                || self.intro_outer_surface_value(written).is_some()
+                        }).map(SurfaceBinder::from)
+                    }
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let surface_name = rename.as_ref().or(inherited_name.as_ref());
+        let renamed_surface = surface_name
             .map(|name| self.universal_goal_renamed_for_intro(name))
             .transpose()?;
+        let mut locals = self.state.locals().clone();
+        let mut shadowed = false;
         let mut integer_binding = None;
+        let mut machine_binding = None;
         let mut algebraic_binding = None;
         let mut antecedent_spelling = None;
-        let written_negation = matches!(self.surface_goal(), Some(ClickProposition::Not(_)));
         let state = self
             .state
-            .apply_intro_opening(|current, introduction, introduced| {
+            .apply_intro(|current, introduction, introduced| {
                 let mut surface_bindings = current.surface_bindings.clone();
                 let mut introduced_antecedents = current.introduced_antecedents.clone();
-                let renamed_recorded = match (rename, current.introductions.head()) {
+                let renamed_recorded = match (surface_name, current.introductions.head()) {
                     (
                         Some(name),
                         Some(LoweringIntroduction::WrittenUniversal {
@@ -3213,7 +1228,7 @@ impl<'a> Proof<'a> {
                             ..
                         }),
                     ) => Some(LoweringIntroduction::WrittenUniversal {
-                        name: name.to_string(),
+                        name: name.into(),
                         variable: *variable,
                         pointer: *pointer,
                         integer: *integer,
@@ -3231,56 +1246,32 @@ impl<'a> Proof<'a> {
                         PropositionIntroduction::Universal { .. },
                         Some(LoweringIntroduction::WrittenUniversal { name, .. }),
                         _,
-                    ) => Some(name),
+                    ) => Some(SurfaceBinder::from(name)),
                     (
                         PropositionIntroduction::Universal { .. },
                         _,
-                        Some(ClickProposition::ForAll { name, .. }),
-                    ) => Some(name),
+                        Some(SyntaxProposition::ForAll { name, .. }),
+                    ) => Some(SurfaceBinder::from(name)),
                     (
                         PropositionIntroduction::Universal { .. },
                         None,
-                        Some(ClickProposition::RangeAll { item, .. }),
-                    ) => Some(item),
+                        Some(SyntaxProposition::RangeAll { item, .. }),
+                    ) => Some(item.clone()),
                     _ => None,
                 };
                 if let Some(name) = introduced_name {
-                    let previous = current.surface_bindings.get(name).cloned().or_else(|| {
-                        let value = match self.context.as_ref() {
-                            ProofContext::Pure(context) => {
-                                context.theorem_context.values.get(name).cloned().map(CExpression::Value)
-                            }
-                            ProofContext::FixedState(context) => context
-                                .parameter_binding.parameters
-                                .iter()
-                                .zip(context.parameter_binding.arguments)
-                                .find(|(parameter, _)| parameter.name() == name)
-                                .map(|(_, argument)| argument.clone()),
-                            ProofContext::Execution(context) => context
-                                .parsed_function
-                                .parameters()
-                                .iter()
-                                .zip(context.arguments)
-                                .find(|(parameter, _)| parameter.name() == name)
-                                .map(|(_, argument)| argument.clone()),
-                        };
-                        value.map(ContractExpression::CFragment)
-                    });
-                    if let Some(previous) = previous {
-                        let mut depth = 1;
-                        loop {
-                            let alias = format!("{}{}", "outer.".repeat(depth), name);
-                            let Some(older) = current.surface_bindings.get(&alias) else {
-                                break;
-                            };
-                            surface_bindings = surface_bindings.with_inserted(
-                                format!("{}{}", "outer.".repeat(depth + 1), name),
-                                older.clone(),
-                            );
-                            depth += 1;
+                    if let PropositionIntroduction::Universal { variable, .. } = &introduction
+                        && let Some(Proposition::ForAll { sort, .. }) = self.goal()
+                        && let Some(ty) = sort.machine_integer_type()
+                    {
+                        let value = ty.symbolic_value(*variable);
+                        if crate::kernel::program_narrow_integer_range(&value).is_some() {
+                            machine_binding = Some((name.clone(), *variable, value));
                         }
-                        surface_bindings =
-                            surface_bindings.with_inserted(format!("outer.{name}"), previous);
+                    }
+                    if let Some(name) = name.written() {
+                        self.retain_intro_outer_bindings(name, &mut locals, &mut surface_bindings);
+                        shadowed = true;
                     }
                 }
                 let surface = match (recorded, introduction, current_surface) {
@@ -3346,35 +1337,35 @@ impl<'a> Proof<'a> {
                             integer_binding = Some((name.clone(), variable));
                         } else if let Some(ref algebraic_type) = algebraic {
                             algebraic_binding =
-                                Some((name.clone(), variable, algebraic_type.clone()));
+                                Some((SurfaceBinder::from(name), variable, algebraic_type.clone()));
                         }
                         // The binding names the exact variable the kernel
                         // bound the body to, not the one lowering first
                         // chose: `intro` freshens the binder away from
                         // ambient facts.
                         let value = match (pointer, introduced_pointer) {
-                            (true, Some(c_type)) => {
-                                CValue::typed_pointer(Pointer::symbolic(variable), c_type).with_pointer_object_class(object_class)
+                            (true, Some(interface_type)) => {
+                                ProgramValue::typed_pointer(Address::symbolic(variable), interface_type).with_pointer_object_class(object_class)
                             }
                             _ => match self.proposition_goal("`intro` requires a proposition goal").expect("intro checked its goal") {
                                 Proposition::ForAll { sort, .. } if sort.machine_integer_type().is_some() => sort.machine_integer_type().unwrap().symbolic_value(variable),
-                                _ => CValue::Int32(Bitvector32Term::Variable(variable)),
+                                _ => MachineIntegerType::Int32.symbolic_value(variable),
                             },
                         };
                         if algebraic.is_some() {
                             surface_bindings = surface_bindings.with_inserted(
                                 name.clone(),
-                                ContractExpression::Binding(name.clone()),
+                                SurfaceBinder::from(name).reference(),
                             );
                         } else if !*integer {
                             surface_bindings = surface_bindings.with_inserted(
                                 name.clone(),
-                                ContractExpression::CFragment(CExpression::Value(value)),
+                                SyntaxTerm::ProgramExpression(ProgramExpression::value(value)),
                             );
                         }
                         surface.and_then(written_universal_body).map(Arc::new)
                     }
-                    // No lowering provenance was recorded for this goal, so
+                    // No lowering head chain was recorded for this goal, so
                     // refine the written form structurally, as before.
                     (None, PropositionIntroduction::Implication, Some(surface)) => {
                         surface_implication_parts(surface)
@@ -3388,29 +1379,37 @@ impl<'a> Proof<'a> {
                             algebraic,
                             ..
                         },
-                        Some(ClickProposition::ForAll { name, body, .. }),
+                        Some(SyntaxProposition::ForAll { name, body, .. }),
                     ) => {
                         if let Some(algebraic_type) = algebraic {
                             algebraic_binding =
-                                Some((name.clone(), variable, algebraic_type.clone()));
+                                Some((SurfaceBinder::from(name), variable, algebraic_type.clone()));
                             surface_bindings = surface_bindings.with_inserted(
                                 name.clone(),
-                                ContractExpression::Binding(name.clone()),
+                                SurfaceBinder::from(name).reference(),
                             );
+                        } else if matches!(
+                            self.goal(),
+                            Some(Proposition::ForAll {
+                                sort: crate::kernel::Sort::Integer,
+                                ..
+                            })
+                        ) {
+                            integer_binding = Some((name.kernel_name(), variable));
                         } else {
                             surface_bindings = surface_bindings.with_inserted(
                                 name.clone(),
-                                ContractExpression::CFragment(CExpression::Value(
+                                SyntaxTerm::ProgramExpression(ProgramExpression::value(
                                     match self.proposition_goal("`intro` requires a proposition goal").expect("intro checked its goal") {
                                         Proposition::ForAll { sort, .. } if sort.machine_integer_type().is_some() => sort.machine_integer_type().unwrap().symbolic_value(variable),
-                                        _ => CValue::Int32(Bitvector32Term::Variable(variable)),
+                                        _ => MachineIntegerType::Int32.symbolic_value(variable),
                                     },
                                 )),
                             );
                         }
                         Some(Arc::new(body.as_ref().clone()))
                     }
-                    // A range quantifier stated where no lowering provenance
+                    // A range quantifier stated where no lowering head chain
                     // was recorded (a `have` at an execution frontier) names
                     // its variable like a written `forall`. Its range guard
                     // is the next introduction, so the remaining written goal
@@ -3423,7 +1422,7 @@ impl<'a> Proof<'a> {
                             algebraic: None,
                             ..
                         },
-                        Some(ClickProposition::RangeAll {
+                        Some(SyntaxProposition::RangeAll {
                             start,
                             end,
                             item,
@@ -3433,36 +1432,31 @@ impl<'a> Proof<'a> {
                     ) => {
                         surface_bindings = surface_bindings.with_inserted(
                             item.clone(),
-                            ContractExpression::CFragment(CExpression::Value(
+                            SyntaxTerm::ProgramExpression(ProgramExpression::value(
                                 match self.proposition_goal("`intro` requires a proposition goal").expect("intro checked its goal") {
                                     Proposition::ForAll { sort, .. } if sort.machine_integer_type().is_some() => sort.machine_integer_type().unwrap().symbolic_value(variable),
-                                    _ => CValue::Int32(Bitvector32Term::Variable(variable)),
+                                    _ => MachineIntegerType::Int32.symbolic_value(variable),
                                 },
                             )),
                         );
-                        let bound = ContractExpression::Binding(item.clone());
-                        let guard = ClickProposition::And(
-                            Box::new(ClickProposition::Comparison {
+                        let bound = item.reference();
+                        let guard = SyntaxProposition::And(
+                            Box::new(SyntaxProposition::Comparison {
                                 left: start.clone(),
                                 operator: ComparisonOperator::LessEqual,
                                 right: bound.clone(),
                             }),
-                            Box::new(ClickProposition::Comparison {
+                            Box::new(SyntaxProposition::Comparison {
                                 left: bound,
                                 operator: ComparisonOperator::LessThan,
                                 right: end.clone(),
                             }),
                         );
-                        Some(Arc::new(ClickProposition::Implies(
+                        Some(Arc::new(SyntaxProposition::Implies(
                             Box::new(guard),
                             body.clone(),
                         )))
                     }
-                    // A negation's body becomes a fact and the goal `false`,
-                    // spelled so a later step that closes it can be retained.
-                    (_, PropositionIntroduction::Negation, _) => Some(Arc::new(
-                        crate::surface::bool_truth(crate::surface::bool_literal(false)),
-                    )),
                     _ => None,
                 };
                 PropositionPresentation {
@@ -3474,14 +1468,14 @@ impl<'a> Proof<'a> {
                     witness_refinement_kernel: current.witness_refinement_kernel.clone(),
                     generated_surface: current.generated_surface,
                 }
-            }, written_negation)
+            })
             .map_err(|error| match error {
                 PropositionCloseError::NotProposition => {
                     self.step_error("`intro` requires a proposition goal")
                 }
                 PropositionCloseError::ExpectedIntroduction(goal) => self.step_error(format!(
-                    "`intro` requires an implication, negation, or universal goal, got {}",
-                    describe_assumption_goal(&goal)
+                    "`intro` requires an implication or universal goal, got {}",
+                    describe_known_goal(&goal)
                 )),
                 PropositionCloseError::IntegerFresheningExhausted => {
                     self.step_error("`intro` requires a fresh Integer binder variable")
@@ -3491,26 +1485,55 @@ impl<'a> Proof<'a> {
                 ),
                 _ => unreachable!("kernel returned an unrelated intro error"),
             })?;
-        if algebraic_binding.is_none() && integer_binding.is_none() && antecedent_spelling.is_none()
+        if !shadowed
+            && algebraic_binding.is_none()
+            && integer_binding.is_none()
+            && antecedent_spelling.is_none()
+            && machine_binding.is_none()
         {
             return Ok(state);
         }
-        let mut locals = state.locals().clone();
         if let Some((name, variable, algebraic_type)) = algebraic_binding {
-            locals.algebraic_values = locals.algebraic_values.with_inserted(
+            locals.set_algebraic_values(locals.algebraic_values.with_inserted(
                 name,
                 crate::kernel::SpecAlgebraicExpression {
                     algebraic_type,
                     node: crate::kernel::SpecAlgebraicExpressionNode::Variable(variable),
                 },
-            );
+            ));
         } else if let Some((name, variable)) = integer_binding {
-            locals.integer_values = locals.integer_values.with_inserted(
+            locals.set_integer_values(locals.integer_values.with_inserted(
                 name,
-                crate::kernel::SpecIntegerExpression::Term(crate::kernel::IntegerTerm::var(
+                crate::kernel::SpecIntegerExpression::Term(
+                    crate::kernel::IntegerTerm::var(variable).into(),
+                ),
+            ));
+        }
+        // The kernel's type bounds are born with the introduced name. Record
+        // their spellings with this bounded delta, without searching ambient
+        // facts or asking individual premise consumers to recover the name.
+        if let Some((name, variable, value)) = machine_binding {
+            let _name_scope = super::super::surface_synthesis::folds::Binding::enter(
+                (
+                    super::super::surface_synthesis::folds::BinderCarrier::Program,
                     variable,
-                )),
+                ),
+                name.clone(),
             );
+            let names = BTreeMap::new();
+            let source_state = ExecutionState::new();
+            let _ = value;
+            for fact in state.state().added_facts() {
+                let surface = super::super::surface_synthesis::synthesize_surface_proposition_with_bound_variable_names(
+                    fact, ParameterBinding::default(), &source_state, &names,
+                ).ok_or_else(|| self.step_error("an introduced type bound has no Surface form"))?;
+                locals
+                    .surface_facts
+                    .record_lowering(&surface, fact)
+                    .map_err(|error| {
+                        self.step_error(format!("could not record introduced type bound: {error}"))
+                    })?;
+            }
         }
         // The introduced antecedent is spelled for premise lookups, as a
         // pure `have` is; see `ProofLocals::surface_facts`. A spelling is an
@@ -3543,21 +1566,46 @@ impl<'a> Proof<'a> {
         let expected_goal =
             self.lower_surface_proposition(&setup.surface_goal, "induction theorem goal")?;
         if self.goal() != Some(&expected_goal) {
-            return Err(
-                self.step_error("`induct` must be the first step of the pure theorem proof")
-            );
+            return Err(self.step_error("`induct` requires the original theorem goal"));
+        }
+        if setup.structural_parameters.is_some() {
+            if self.state().locals().induction_active {
+                return Err(self.step_error("induction hypothesis was already introduced"));
+            }
+            let value = setup
+                .structural_root
+                .as_ref()
+                .expect("checked structural parameter");
+            if value.algebraic_type.rigid {
+                return Err(self.step_error("structural induction requires a datatype; this is a Click library primitive type with no constructors"));
+            }
+            let mut locals = self.state().locals().clone();
+            locals.induction_active = true;
+            return Ok(self.checked_fact_transition(
+                locals,
+                self.facts().clone(),
+                false,
+                Vec::new(),
+                Vec::new(),
+            ));
         }
         match context.theorem_context.values.get(parameter) {
-            Some(CValue::Int32(current)) => {
-                let nonnegative = Proposition::ConditionIs(
-                    ConditionTerm::Bitvector32SignedGreaterEqual(
-                        Box::new(current.clone()),
-                        Box::new(Bitvector32Term::Constant(0)),
+            Some(ProgramValue::Int32(current)) => {
+                let nonnegative = Proposition::condition_is(
+                    StoredConditionTerm::written_machine_comparison(
+                        MachineIntegerType::Int32,
+                        CompareRelation::GreaterEqual,
+                        [
+                            current.operand_view(),
+                            MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                        ],
                     ),
                     true,
                 );
                 if !self.facts().contains(&nonnegative)
-                    && !self.facts().has_nonnegative_induction_domain(current)
+                    && !current
+                        .export_written_word()
+                        .is_some_and(|word| self.facts().has_nonnegative_induction_domain(&word))
                 {
                     return Err(self.step_error(format!(
                         "`induct({parameter})` requires a proof that `{parameter}` is nonnegative"
@@ -3565,7 +1613,7 @@ impl<'a> Proof<'a> {
                 }
             }
             // Every native unsigned value is in the well-founded domain.
-            Some(CValue::UInt64(_)) => {}
+            Some(ProgramValue::UInt64(_)) => {}
             _ => return Err(self.step_error("induction parameter must have type int32 or uint64")),
         }
         let quantified = super::super::pure_theorems::pure_induction_hypothesis(
@@ -3590,20 +1638,17 @@ impl<'a> Proof<'a> {
     fn apply_induction(
         &self,
         hypothesis: &str,
-        arguments: &[ContractExpression],
-        surface_premises: &[ClickProposition],
+        arguments: &[SyntaxTerm],
     ) -> Result<CheckedFocusedTransition, ClickError> {
         let ProofContext::Pure(context) = self.context.as_ref() else {
             return Err(self.step_error("induction application requires a pure theorem proof"));
         };
-        if let Some(setup) = context.structural_induction_setup.as_ref() {
-            return self.apply_structural_induction_hypothesis(
-                context,
-                setup,
-                hypothesis,
-                arguments,
-                surface_premises,
-            );
+        if context
+            .induction_setup
+            .as_ref()
+            .is_some_and(|setup| setup.structural_parameters.is_some())
+        {
+            return self.apply_structural_induction_hypothesis(hypothesis, arguments);
         }
         let Some(setup) = context.induction_setup.as_ref() else {
             return Err(self.step_error("induction hypothesis is not active"));
@@ -3618,26 +1663,48 @@ impl<'a> Proof<'a> {
                 "induction hypothesis `{hypothesis}` expects one argument"
             )));
         };
-        let lowered_premises = surface_premises
-            .iter()
-            .map(|premise| self.lower_surface_proposition(premise, "induction premise"))
-            .collect::<Result<Vec<_>, _>>()?;
-        // The hypothesis is the theorem's own statement, so a range premise
-        // owes its extent halves beside it. Citing a stated range cites both
-        // halves, by the one rule every `apply using` shares.
-        let mut explicit_premises = Vec::with_capacity(lowered_premises.len());
-        for premise in lowered_premises {
-            crate::surface::proof::theorem_application::cite_range_extent_guards(
-                &premise,
+        let premises =
+            super::super::pure_theorems::induction_application_surface_premises(setup, argument)?;
+        let mut explicit_premises = Vec::with_capacity(premises.len());
+        for premise in premises {
+            let lowered = self.lower_cited_surface_proposition(&premise, "induction premise")?;
+            if matches!(
+                crate::surface::checking::normalize_proposition(&lowered),
+                crate::surface::checking::NormalizedProposition::True
+            ) {
+                continue;
+            }
+            let cited = if crate::kernel::proof::fact_reasoning::order_claim_forms(&lowered)
+                .iter()
+                .chain(std::iter::once(&lowered))
+                .any(|form| self.facts().contains(form))
+            {
+                lowered
+            } else {
+                // Native arithmetic can be stated using its Integer observations.
+                let observed =
+                    super::super::smart_closures::observed_native_arithmetic(&lowered, &premise);
+                let cited = self.lower_cited_surface_proposition(&observed, "induction premise")?;
+                if !self.facts().contains(&cited) {
+                    return Err(self.step_error(format!(
+                        "induction hypothesis `{hypothesis}` found no available fact for premise `{}`",
+                        crate::surface::diagnostics::describe_click_proposition(&observed),
+                    ))
+                    .with_spelled_requirement(cited, observed, format!("induction hypothesis `{hypothesis}` premise")));
+                }
+                cited
+            };
+            crate::surface::proof::theorem_application::cite_range_span_guards(
+                &cited,
                 &mut explicit_premises,
                 |guard| self.facts().exact_available_across_effects(guard, &[]),
             );
-            if !explicit_premises.contains(&premise) {
-                explicit_premises.push(premise);
+            if !explicit_premises.contains(&cited) {
+                explicit_premises.push(cited);
             }
         }
 
-        let state = CState::new().with_memory(context.theorem_context.memory.clone());
+        let state = ExecutionState::at_point(&context.theorem_context.point);
         let mut active_functions = BTreeSet::new();
         let value = evaluate_contract_expression_with_environment(
             &context.theorem_context.values,
@@ -3648,30 +1715,40 @@ impl<'a> Proof<'a> {
             self.facts().assumptions(),
             argument,
             context.spec_definitions,
-            &RecordedSnapshots::new(),
+            &RecordedStates::new(),
             &mut active_functions,
         )
         .map_err(|message| {
             self.step_error(format!("could not evaluate induction argument: {message}"))
         })?;
-        let argument = match (context.theorem_context.values.get(&setup.parameter), value) {
-            (Some(CValue::Int32(_)), CValue::Int32(argument))
-            | (Some(CValue::UInt64(_)), CValue::UInt64(argument)) => argument,
-            _ => return Err(self.step_error("induction argument must have the measure's type")),
-        };
+        if !matches!(
+            (
+                context.theorem_context.values.get(&setup.parameter),
+                value.written_machine()
+            ),
+            (
+                Some(ProgramValue::Int32(_)),
+                Some((MachineIntegerType::Int32, _))
+            ) | (
+                Some(ProgramValue::UInt64(_)),
+                Some((MachineIntegerType::UInt64, _))
+            )
+        ) {
+            return Err(self.step_error("induction argument must have the measure's type"));
+        }
         let quantified = super::super::pure_theorems::pure_induction_hypothesis(
             setup,
             context.theorem_context,
             context.spec_definitions,
         )?;
         self.state
-            .apply_instantiate(
+            .apply_induction_instance(
                 quantified,
-                crate::kernel::proof::fact_reasoning::InstanceArgument::Machine(argument),
-                Some(&explicit_premises),
+                crate::kernel::proof::fact_reasoning::InstanceArgument::Machine(value.into()),
+                &explicit_premises,
             )
             .map(|state| {
-                // `apply_instantiate` has performed the complete kernel
+                // `apply_induction_instance` has performed the complete kernel
                 // premise/order/conclusion check. Publish its exact fact
                 // delta through the same Proof transition used by ordinary
                 // quantified instantiation.
@@ -3680,11 +1757,10 @@ impl<'a> Proof<'a> {
                 for fact in &added_facts {
                     facts = facts.with_kernel_checked_fact(fact.clone());
                 }
-                let complete = self.goal().is_some_and(|goal| facts.contains(goal));
                 self.checked_fact_transition(
                     self.state().locals().clone(),
                     facts,
-                    complete,
+                    false,
                     added_facts.clone(),
                     added_facts,
                 )
@@ -3693,27 +1769,34 @@ impl<'a> Proof<'a> {
                 PropositionCloseError::NotProposition => {
                     self.step_error("induction application requires a proposition goal")
                 }
-                PropositionCloseError::InstantiatePremiseUnavailable(_, premise) => self
-                    .step_error(format!(
+                PropositionCloseError::InductionPremiseUnavailable(premise) => {
+                    self.step_error(format!(
                         "induction premise is not exactly available: {}",
                         self.render_diagnostic_proposition(&premise)
-                    )),
+                    ))
+                }
                 PropositionCloseError::InstantiateQuantifiedUnavailable => {
                     self.step_error("induction hypothesis is not exactly available")
                 }
                 PropositionCloseError::InstantiateInvalid(error) => {
-                    // The kernel says which premise of the hypothesis it could
-                    // not discharge. Dropping that left "kernel rejected
-                    // induction application", which names nothing a reader can
-                    // act on — and a hypothesis premise is exactly what they
-                    // have to supply.
-                    self.step_error(format!(
+                    use crate::kernel::proof::fact_reasoning::ForallInstantiationError;
+                    let obligation = match &error {
+                        ForallInstantiationError::MissingGuard(guard) => {
+                            Some(ProofObligation::verification_condition(guard.clone()))
+                        }
+                        _ => None,
+                    };
+                    let error = self.step_error(format!(
                         "`apply` of the induction hypothesis failed: {}",
                         crate::surface::proof::format_forall_instantiation_error(
                             error,
                             &|missing| self.render_diagnostic_proposition(missing),
                         )
-                    ))
+                    ));
+                    match obligation {
+                        Some(obligation) => error.with_unresolved_requirement(&obligation),
+                        None => error,
+                    }
                 }
                 _ => unreachable!("kernel returned an unrelated induction error"),
             })
@@ -3721,70 +1804,52 @@ impl<'a> Proof<'a> {
 
     fn apply_structural_induction_hypothesis(
         &self,
-        _context: &PureProofContext<'_>,
-        setup: &PureStructuralInductionBranchSetup,
         hypothesis: &str,
-        arguments: &[ContractExpression],
-        surface_premises: &[ClickProposition],
+        arguments: &[SyntaxTerm],
     ) -> Result<CheckedFocusedTransition, ClickError> {
-        if hypothesis != setup.hypothesis {
-            return Err(self.step_error(format!("unknown induction hypothesis `{hypothesis}`")));
-        }
-        // The inducted position must name a field this arm's pattern bound,
-        // whatever the remaining positions instantiate. This is a bounded
-        // test against the arm's own bindings.
-        if !super::super::pure_theorems::structural_induction_descends(setup, arguments) {
-            return Err(self.step_error(
-                "structural induction hypothesis expects an immediate recursive field",
-            ));
-        }
-        let Some(application) = setup
-            .applications
+        let application = self.structural_induction_instance(hypothesis, arguments)?;
+        let explicit_premises = &application.kernel_premises;
+        if let Some((missing, surface)) = explicit_premises
             .iter()
-            .find(|candidate| candidate.arguments == *arguments)
-        else {
-            return Err(self.step_error(
-                "structural induction hypothesis expects an immediate recursive field",
-            ));
-        };
-        if surface_premises != application.surface_premises {
-            return Err(self.step_error(
-                "structural induction application changed its exact requirement premises",
-            ));
-        }
-        let explicit_premises = surface_premises
-            .iter()
-            .map(|premise| self.lower_surface_proposition(premise, "induction premise"))
-            .collect::<Result<Vec<_>, _>>()?;
-        if explicit_premises != application.kernel_premises {
-            return Err(self.step_error(
-                "structural induction application lowered different requirement premises",
-            ));
-        }
-        if !self.facts().contains(&application.implication) {
-            return Err(self.step_error("structural induction hypothesis is not active"));
-        }
-        if let Some(missing) = explicit_premises
-            .iter()
-            .find(|premise| !self.facts().listed_premise_available(premise, &[], true))
+            .zip(&application.surface_premises)
+            .find(|(premise, _)| !self.facts().listed_premise_available(premise, &[], true))
         {
-            return Err(self.step_error(format!(
-                "induction premise is not exactly available: {}",
-                self.render_diagnostic_proposition(missing)
-            )));
+            return Err(self
+                .step_error(format!(
+                    "induction premise is not exactly available: {}",
+                    self.render_diagnostic_proposition(missing)
+                ))
+                .with_spelled_requirement(
+                    missing.clone(),
+                    surface.clone(),
+                    format!("induction hypothesis `{hypothesis}` premise"),
+                ));
         }
-        if !self.facts().contains(&application.conclusion)
-            && !self
-                .facts()
-                .contains_discharged_implication_consequent(&application.conclusion)
+        let instantiated = self
+            .facts()
+            .with_kernel_checked_fact(application.implication.clone());
+        if !instantiated.contains(&application.conclusion)
+            && !instantiated.contains_discharged_implication_consequent(&application.conclusion)
         {
+            if let Some(guard) = explicit_premises
+                .iter()
+                .flat_map(crate::kernel::stated_loadable_span_guards)
+                .find(|guard| !self.facts().listed_premise_available(guard, &[], true))
+            {
+                return Err(self
+                    .step_error(format!(
+                        "induction range needs an established span: {}",
+                        self.render_diagnostic_proposition(&guard),
+                    ))
+                    .with_unresolved_requirement(&ProofObligation::verification_condition(guard)));
+            }
             return Err(self.step_error("kernel rejected structural induction application"));
         }
         let added = (!self.facts().contains_top_level(&application.conclusion))
             .then(|| application.conclusion.clone())
             .into_iter()
             .collect::<Vec<_>>();
-        let mut facts = self.facts().clone();
+        let mut facts = instantiated;
         for fact in &added {
             facts = facts.with_kernel_checked_fact(fact.clone());
         }
@@ -3809,9 +1874,12 @@ impl<'a> Proof<'a> {
             PropositionCloseError::ExpectedFiniteUniversal => {
                 self.step_error("`enumerate` requires a universal goal with constant bounds")
             }
-            PropositionCloseError::MissingFiniteInstance => self.step_error(
-                "`enumerate` requires each in-range instance as an exact available fact",
-            ),
+            PropositionCloseError::MissingFiniteInstance(missing) => self
+                .step_error(format!(
+                    "`enumerate()` could not prove `{}`",
+                    self.render_diagnostic_proposition(&missing)
+                ))
+                .with_unresolved_requirement(&ProofObligation::verification_condition(missing)),
             _ => unreachable!("kernel returned an unrelated enumerate error"),
         })
     }
@@ -3829,16 +1897,16 @@ fn trace_frontier(frontier: &ExecutionFrontier) -> String {
     }
 }
 
-fn trace_statement_head(statement: &CStatement) -> String {
-    if let CStatement::Store { pointer, value } | CStatement::TypedStore { pointer, value, .. } =
-        statement
-        && let CExpression::Add(base, index) = pointer
+fn trace_statement_head(statement: &ProgramStatement) -> String {
+    if let ProgramStatement::Store { pointer, value }
+    | ProgramStatement::TypedStore { pointer, value, .. } = statement
+        && let ProgramExpression::Add(base, index) = pointer
     {
         return format!(
             "{}[{}] = {}",
-            crate::surface::diagnostics::describe_c_expression(base),
-            crate::surface::diagnostics::describe_c_expression(index),
-            crate::surface::diagnostics::describe_c_expression(value),
+            crate::surface::diagnostics::describe_program_expression(base),
+            crate::surface::diagnostics::describe_program_expression(index),
+            crate::surface::diagnostics::describe_program_expression(value),
         );
     }
     describe_statement_head(statement)
@@ -3847,7 +1915,11 @@ fn trace_statement_head(statement: &CStatement) -> String {
 /// Prefer an exact parameter base for a trace. The general diagnostic range
 /// printer accepts an offset from any parameter, which can turn a `visited`
 /// view into `left[(v100002-v100000)..]` even though `visited` is available.
-fn trace_resource_fact(fact: &CResourceFact, context: &ExecutionProofContext<'_>) -> String {
+fn trace_resource_fact(
+    fact: &ResourceFact,
+    context: &ExecutionProofContext<'_>,
+    reached: &ExecutionState,
+) -> String {
     if let Some(range) = fact.memory_range() {
         for (parameter, argument) in context
             .parsed_function
@@ -3855,8 +1927,8 @@ fn trace_resource_fact(fact: &CResourceFact, context: &ExecutionProofContext<'_>
             .iter()
             .zip(context.arguments)
         {
-            if let CExpression::Value(CValue::Pointer(base)) = argument
-                && base.pointer() == range.base()
+            if let Some(base) = argument.pointer_literal()
+                && base.address() == range.base()
             {
                 return crate::surface::proof_diagnostics::render::render_resource_fact_diagnostic(
                     fact,
@@ -3868,13 +1940,19 @@ fn trace_resource_fact(fact: &CResourceFact, context: &ExecutionProofContext<'_>
             }
         }
     }
-    crate::surface::proof_diagnostics::render::render_resource_fact_diagnostic(
-        fact,
+    // The reached state's locals name what the step introduced, a call's
+    // result temporary as `<region>.result` among them.
+    let mut labels = crate::surface::proof_diagnostics::render::MemoryStateLabels::with_state(
         context.parameter_binding(),
-    )
+        reached,
+    );
+    let mut text =
+        crate::surface::proof_diagnostics::render::render_resource_fact_spelled(fact, &mut labels);
+    text.push_str(&labels.trace_legend());
+    text
 }
 
-fn describe_assumption_goal(goal: &Proposition) -> &'static str {
+fn describe_known_goal(goal: &Proposition) -> &'static str {
     match goal {
         Proposition::And(..) => "a conjunction",
         Proposition::Or(..) => "a disjunction",
@@ -3882,224 +1960,32 @@ fn describe_assumption_goal(goal: &Proposition) -> &'static str {
         Proposition::Not(..) => "a negation",
         Proposition::ForAll { .. } => "a universal proposition",
         Proposition::Exists { .. } => "an existential proposition",
-        Proposition::CMemoryLoadable { .. } => "a memory-viewability fact",
-        Proposition::ConditionIs(condition, _) => match condition {
-            ConditionTerm::IntegerLessThan(..) => "an Integer less-than fact",
-            ConditionTerm::IntegerLessEqual(..) => "an Integer less-or-equal fact",
-            ConditionTerm::IntegerGreaterThan(..) => "an Integer greater-than fact",
-            ConditionTerm::IntegerGreaterEqual(..) => "an Integer greater-or-equal fact",
-            ConditionTerm::IntegerEqual(..) => "an Integer equality fact",
-            ConditionTerm::IntegerNotEqual(..) => "an Integer disequality fact",
-            _ => "a condition fact",
+        Proposition::MemoryLoadable { .. } => "a memory-viewability fact",
+        Proposition::ConditionIs(..) => match goal.written_integer_comparison() {
+            Some((crate::kernel::IntegerComparisonOperator::LessThan, _, _)) => {
+                "an Integer less-than fact"
+            }
+            Some((crate::kernel::IntegerComparisonOperator::LessEqual, _, _)) => {
+                "an Integer less-or-equal fact"
+            }
+            Some((crate::kernel::IntegerComparisonOperator::GreaterThan, _, _)) => {
+                "an Integer greater-than fact"
+            }
+            Some((crate::kernel::IntegerComparisonOperator::GreaterEqual, _, _)) => {
+                "an Integer greater-or-equal fact"
+            }
+            Some((crate::kernel::IntegerComparisonOperator::Equal, _, _)) => {
+                "an Integer equality fact"
+            }
+            Some((crate::kernel::IntegerComparisonOperator::NotEqual, _, _)) => {
+                "an Integer disequality fact"
+            }
+            None => "a condition fact",
         },
         Proposition::Equal(Term::Integer(_), Term::Integer(_)) => "an Integer equality fact",
         Proposition::Equal(..) => "an equality fact",
         _ => "a proposition fact",
     }
-}
-
-/// Preserve the relation shape of an intermediate constant certificate node.
-///
-/// The ordinary Integer condition constructors intentionally evaluate two
-/// constants immediately.  That is correct for a goal (whose checked claim
-/// is then the canonical `Equal(0)` truth claim), but an intermediate
-/// weakening node carries a nonzero affine constant that the arithmetic
-/// certificate must validate before it is added to another claim.  Construct
-/// the raw checked condition only at this certificate boundary; source
-/// premise lowering continues to use the ordinary contextual lowerer.
-fn lower_integer_constant_comparison(
-    proposition: &ClickProposition,
-) -> Option<crate::kernel::Proposition> {
-    let ClickProposition::Comparison {
-        left,
-        operator,
-        right,
-    } = proposition
-    else {
-        return None;
-    };
-    let left = crate::kernel::IntegerTerm::constant(integer_constant_expression(left)?).into();
-    let right = crate::kernel::IntegerTerm::constant(integer_constant_expression(right)?).into();
-    let condition = match operator {
-        ComparisonOperator::Equal => crate::kernel::ConditionTerm::IntegerEqual(left, right),
-        ComparisonOperator::NotEqual => crate::kernel::ConditionTerm::IntegerNotEqual(left, right),
-        ComparisonOperator::LessThan => crate::kernel::ConditionTerm::IntegerLessThan(left, right),
-        ComparisonOperator::LessEqual => {
-            crate::kernel::ConditionTerm::IntegerLessEqual(left, right)
-        }
-        ComparisonOperator::GreaterThan => {
-            crate::kernel::ConditionTerm::IntegerGreaterThan(left, right)
-        }
-        ComparisonOperator::GreaterEqual => {
-            crate::kernel::ConditionTerm::IntegerGreaterEqual(left, right)
-        }
-        ComparisonOperator::In => return None,
-    };
-    Some(crate::kernel::Proposition::ConditionIs(condition, true))
-}
-
-fn integer_constant_expression(expression: &ContractExpression) -> Option<num_bigint::BigInt> {
-    let literal = match expression {
-        ContractExpression::IntegerLiteral(value) => value,
-        ContractExpression::Negate(inner) => match inner.as_ref() {
-            ContractExpression::IntegerLiteral(value) => value,
-            _ => return None,
-        },
-        _ => return None,
-    };
-    if crate::instrumentation::deadline_exceeded_with_work(
-        literal
-            .len()
-            .saturating_mul(literal.len().saturating_add(4))
-            .max(1),
-    ) {
-        return None;
-    }
-    match expression {
-        ContractExpression::IntegerLiteral(value) => value.parse::<num_bigint::BigInt>().ok(),
-        // Keep the source coefficient grammar deliberately narrow.  Parsing
-        // arbitrary arithmetic here would create a second unbounded evaluator
-        // outside the checked certificate kernel.
-        ContractExpression::Negate(inner) => match inner.as_ref() {
-            ContractExpression::IntegerLiteral(value) => {
-                value.parse::<num_bigint::BigInt>().ok().map(|value| -value)
-            }
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
-/// An `Integer` certificate refusal in the certificate's own terms: premises
-/// and nodes by the zero-based indices the certificate cites them with.
-fn describe_integer_arithmetic_check_error(
-    error: &crate::kernel::proof::integer_arithmetic::IntegerArithmeticCheckError,
-) -> String {
-    use crate::kernel::proof::integer_arithmetic::IntegerArithmeticCheckError as Error;
-    match error {
-        Error::InvalidPremise(index) => format!("premise {index} is not a listed premise"),
-        Error::InvalidNodeReference(index) => {
-            format!("node {index} is referenced but is not an earlier node")
-        }
-        Error::UnsupportedPremise(index) => {
-            format!("premise {index} is not a linear `Integer` claim")
-        }
-        Error::UnsupportedGoal => "the goal is not a linear `Integer` claim".to_string(),
-        Error::NodeResultMismatch(index) => {
-            format!("node {index} does not state what its rule derives from its inputs")
-        }
-        Error::InvalidCoefficient(index) => format!("node {index} uses an invalid coefficient"),
-        Error::InvalidRelation(index) => {
-            format!("node {index} combines relations its rule does not accept")
-        }
-        Error::InvalidDivisor(index) => format!(
-            "node {index} divides by a value that is not positive or does not divide every coefficient"
-        ),
-        Error::NegatedGoalUnsupported(index) => {
-            format!("node {index} negates an equality goal; prove each direction as its own bound")
-        }
-        Error::WorkLimitExceeded => "checking exceeded the work limit".to_string(),
-        Error::DoesNotFollow => {
-            "the conclusion node neither establishes the goal nor is a contradiction".to_string()
-        }
-    }
-}
-
-/// As [`describe_integer_arithmetic_check_error`], for `signed_int32`.
-fn describe_signed_arithmetic_check_error(
-    error: &crate::kernel::proof::signed_arithmetic::SignedArithmeticCheckError,
-) -> String {
-    use crate::kernel::proof::signed_arithmetic::SignedArithmeticCheckError as Error;
-    match error {
-        Error::InvalidPremise(index) => format!("premise {index} is not a listed premise"),
-        Error::InvalidNodeReference(index) => {
-            format!("node {index} is referenced but is not an earlier node")
-        }
-        Error::UnsupportedCarrier => "a term is not a signed `int32` value".to_string(),
-        Error::UnsupportedPremise(index) => {
-            format!("premise {index} is not a signed `int32` claim")
-        }
-        Error::InvalidDefinedness(index) => {
-            format!("node {index} lacks the definedness evidence its rule needs")
-        }
-        Error::InvalidOperator(index) => {
-            format!("node {index} applies its rule to an operator it does not accept")
-        }
-        Error::InvalidCoefficient(index) => format!("node {index} uses an invalid coefficient"),
-        Error::InvalidEndpoint(index) => format!("node {index} has an invalid interval endpoint"),
-        Error::InvalidRelation(index) => {
-            format!("node {index} combines relations its rule does not accept")
-        }
-        Error::NodeResultMismatch(index) => {
-            format!("node {index} does not state what its rule derives from its inputs")
-        }
-        Error::Overflow(index) => format!("node {index} may overflow `int32`"),
-        Error::DoesNotFollow => "the conclusion node does not establish the goal".to_string(),
-    }
-}
-
-/// As [`describe_integer_arithmetic_check_error`], for the `rules` family.
-fn describe_special_arithmetic_check_error(
-    error: &crate::kernel::proof::arithmetic_special::SpecialArithmeticCheckError,
-) -> String {
-    use crate::kernel::proof::arithmetic_special::SpecialArithmeticCheckError as Error;
-    match error {
-        Error::InvalidIntegerCastIdentity(index) => format!(
-            "node {index} requires an exact typed cast observation and two non-strict constant bounds on its source value, in lower/upper order, within the destination range"
-        ),
-        Error::InvalidIntegerOperationIdentity(index) => format!(
-            "node {index} requires `to_integer(a + b) == to_integer(a) + to_integer(b)` (or `-`) for an `int`, `unsigned int`, `int64` or `uint64` operation, and two non-strict constant bounds on the mathematical result, in lower/upper order, within that type's range"
-        ),
-        Error::InvalidIntegerProductBounds(index) => format!(
-            "node {index} requires four non-strict bounds with constant endpoints on the product operands, in left-lower/upper then right-lower/upper order"
-        ),
-        Error::InvalidIntegerDivisionBounds(index) => format!(
-            "node {index} requires four non-strict bounds with constant endpoints on the truncating quotient/remainder operands, in numerator-lower/upper then divisor-lower/upper order, with the divisor interval excluding zero"
-        ),
-        Error::InvalidIntegerMultiplyOrder(index) => format!(
-            "node {index} requires exactly a <= b followed by 0 <= factor (preserving order) or factor <= 0 (reversing order), with exact Integer product operands"
-        ),
-        Error::InvalidIntegerQuotientBound(index) => format!(
-            "node {index} requires an exact scaled numerator bound (bound * d <= n or n <= bound * d), followed by 1 <= d, for the claimed truncating quotient bound"
-        ),
-        Error::InvalidIntegerBoundExclusion(index) => format!(
-            "node {index} requires one non-strict Integer bound with a constant endpoint strictly excluding the claimed unequal constant"
-        ),
-        Error::InvalidIntegerRelationTransport(index) => format!(
-            "node {index} requires exactly an Integer equality and an equality or non-strict bound, then replaces one relation operand with its exact equal"
-        ),
-        Error::IntegerPolynomialLimitExceeded => "Integer polynomial identity exceeds its structural limits: 256 ring DAG nodes, 256 monomials, degree 16, or 4096-bit coefficients".to_string(),
-        Error::InvalidIntegerPolynomialIdentity(index) => format!(
-            "node {index} requires a true Integer polynomial identity and an empty bounds list (at most 256 ring DAG nodes, 256 monomials, degree 16, and 4096-bit coefficients)"
-        ),
-        Error::InvalidIntegerQuotientShift(index) => format!(
-            "node {index} requires quotient(x + d * k, d) == quotient(x, d) + k, a positive constant d, and exactly the named bounds 0 <= x and 0 <= k"
-        ),
-        Error::InvalidPremise(index) => format!("premise {index} is not a listed premise"),
-        Error::InvalidNodeReference(index) => {
-            format!("node {index} is referenced but is not an earlier node")
-        }
-        Error::InvalidOperator(index) => {
-            format!("node {index} applies its rule to an operator it does not accept")
-        }
-        Error::NodeResultMismatch(index) => {
-            format!("node {index} does not state what its rule derives from its inputs")
-        }
-        Error::WorkLimitExceeded => "checking exceeded the work limit".to_string(),
-        Error::DoesNotFollow => "the conclusion node does not establish the goal".to_string(),
-        Error::SignedDefinedBoundUnrelated { node, premise, .. } => format!(
-            "node {node}: premise {premise} is not a constant order or equality fact on an operand"
-        ),
-        Error::SignedDefinedRangeExceeded {
-            node, lower, upper, ..
-        } => format!("node {node} puts the exact result in [{lower}, {upper}], outside its width"),
-    }
-}
-
-/// A step that adds a fact closes a proposition goal it added, as `extract`
-/// does. A goal that was already available before the step stays open.
-fn close_goal_from_added_fact(state: KernelProofHandle) -> KernelProofHandle {
-    state.closed_if_goal_was_added().unwrap_or(state)
 }
 
 /// Recover one load's presentation from its accepted statement theorem.
@@ -4109,25 +1995,20 @@ fn trace_function_pointer_load(
     conclusion: &Proposition,
     assumptions: &crate::kernel::PureFactContext,
 ) -> Option<crate::surface::proof_trace::TraceLoad> {
-    let (Proposition::CStatementExecutes {
+    let Proposition::ProgramStatementVerifies {
         state,
         statement,
         outcome,
-    }
-    | Proposition::CStatementVerifies {
-        state,
-        statement,
-        outcome,
-    }) = conclusion
+    } = conclusion
     else {
         return None;
     };
-    let CStatement::Assign {
+    let ProgramStatement::Assign {
         name,
         expression:
-            CExpression::TypedLoad {
+            ProgramExpression::TypedLoad {
                 pointer,
-                value_type: CType::FunctionPointer(_),
+                value_type: ProgramType::FunctionPointer(_),
                 ..
             },
         ..
@@ -4135,21 +2016,27 @@ fn trace_function_pointer_load(
     else {
         return None;
     };
-    let CStatementOutcome::Normal(after) = outcome else {
+    let StatementOutcome::Normal(after) = outcome else {
         return None;
     };
-    let value = after.scalar_local_value(name)?;
-    let (address, _) = crate::kernel::c_evaluate_spec_expression_at_state(
+    let value = after.retained_scalar_local_value(name)?;
+    let path = crate::kernel::evaluate_speprogram_expression_path(
         state,
-        &crate::kernel::SpecExpression::CExpression(pointer.as_ref().clone()),
+        &crate::kernel::SpecExpression::ProgramExpression(pointer.as_ref().clone()),
         None,
         assumptions,
     )
     .ok()?;
     Some(crate::surface::proof_trace::TraceLoad {
-        target: name.clone(),
-        value,
-        address,
-        memory: crate::kernel::intern_c_memory_ref(state.memory()),
+        target: name.to_string(),
+        value: value.into(),
+        address: path.value.into(),
+        memory: crate::kernel::intern_memory_ref(state.memory()),
     })
 }
+
+#[path = "../driver/steps.rs"]
+mod driver;
+
+/// How many dropped cached cells one traced step lists.
+const TRACE_FORGOTTEN_CELL_LIMIT: usize = 4;

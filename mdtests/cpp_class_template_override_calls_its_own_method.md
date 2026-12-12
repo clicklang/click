@@ -52,35 +52,35 @@ template<class T> class Wrap<T> : Holder<T> {
 }
 template<class T> void Wrap<T>::assign(T x) {
     ensures this->value == x;
-} by { execute(); simp(); }
+}
 template<class T> void Wrap<T>::put(T x) {
-} by { execute(); simp(); }
+}
 template<class T> T Wrap<T>::get() const {
-} by { execute(); simp(); }
+}
 template<class T> Wrap<T>::~Wrap() {
     owns *this;
     ensures this->puts == 0;
-} by { execute(); simp(); }
+}
 
 theorem stored_value(v: int32, x: int32) {
     requires v == x;
-    ensures x == v by { simp(); }
+    ensures x == v by { rewrite(v, x); close(); }
 }
 
 int store(Holder<int>& holder, int x) {
     ensures result == x;
     ensures held(holder) == x;
 } by {
-    execute();
+    step_until(function.exit);
     apply(stored_value(held(holder), x));
-    simp();
+    close();
 }
 
 int through(Wrap<int>& wrap, int x) {
     owns wrap;
     ensures result == x;
     ensures wrap.value == x;
-} by { execute(); simp(); }
+}
 ```
 
 ```expect

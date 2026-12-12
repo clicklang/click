@@ -1,13 +1,15 @@
 use super::*;
-use crate::surface::C0VerificationSession;
+#[cfg(not(feature = "fast-gate"))]
+use crate::surface::ProgramVerificationSession;
 
 const ARTIFACT: &[u8] = include_bytes!(
-    "../../../../design/charon-trial/into-slices/.click/iteration/iteration.rs.ullbc"
+    "../../../../design/charon-trial/into-slices/.click/captures/iteration/iteration.rs.ullbc"
 );
 const SOURCE: &[u8] = include_bytes!("../../../../design/charon-trial/into-slices/iteration.rs");
 const CLAIM: &str = include_str!("../../../../design/charon-trial/into-slices/iteration.click");
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.7s in the parallel gate"]
 fn charon_slice_into_iter_preserves_actual_typed_state_and_checked_reads() {
     let export = decode(ARTIFACT, "iteration.rs", SOURCE).unwrap();
@@ -30,11 +32,12 @@ fn charon_slice_into_iter_preserves_actual_typed_state_and_checked_reads() {
                 .iter()
                 .any(|local| matches!(local.value_type, Type::SharedArrayIterator { .. }))
         );
-        assert!(
-            !mir.locals
-                .iter()
-                .any(|local| local.name.contains("processed"))
-        );
+        assert!(!mir.locals.iter().any(|local| {
+            local
+                .name
+                .source_name()
+                .is_some_and(|name| name.contains("processed"))
+        }));
         assert!(mir.blocks.iter().any(|b| matches!(
             &b.terminator,
             T::If {
@@ -44,11 +47,11 @@ fn charon_slice_into_iter_preserves_actual_typed_state_and_checked_reads() {
         )));
     }
     let prepared = super::super::import::prepared_for_test(export).unwrap();
-    C0VerificationSession::new_program_prepared(CLAIM, &prepared).unwrap();
+    ProgramVerificationSession::new_program_prepared(CLAIM, &prepared).unwrap();
     let empty = include_str!("../../../../design/charon-trial/into-slices/empty.click");
-    C0VerificationSession::new_program_prepared(empty, &prepared).unwrap();
+    ProgramVerificationSession::new_program_prepared(empty, &prepared).unwrap();
     assert!(
-        C0VerificationSession::new_program_prepared(
+        ProgramVerificationSession::new_program_prepared(
             &empty.replace("result == 0u32", "result == 1u32"),
             &prepared
         )
@@ -59,15 +62,16 @@ fn charon_slice_into_iter_preserves_actual_typed_state_and_checked_reads() {
             "ensures result == old(bytes[0]);",
             "ensures result != old(bytes[0]);",
         ),
-        CLAIM.replace("views bytes[0..1];", ""),
-        CLAIM.replace("views values[0..1];", ""),
+        CLAIM.replace("views bytes[0..1];", "views bytes[0..0];"),
+        CLAIM.replace("views values[0..1];", "views values[0..0];"),
     ] {
         assert_ne!(bad, CLAIM);
-        assert!(C0VerificationSession::new_program_prepared(&bad, &prepared).is_err());
+        assert!(ProgramVerificationSession::new_program_prepared(&bad, &prepared).is_err());
     }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn charon_slice_into_iter_rejects_forged_identity_mutability_and_instantiation() {
     for mutation in 0..12 {

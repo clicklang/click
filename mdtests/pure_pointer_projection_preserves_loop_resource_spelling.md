@@ -40,24 +40,22 @@ void round_trip(struct Box* p, int32 n) {
         owns b: box(p);
         decreases n;
         invariant n >= 0;
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             match b.model {
                 Shape::Node(identity) => {
                     unfold(b);
                     have select(Shape::Node(identity)) == identity by {
-                        unfold(select(Shape::Node(identity))); normalize();
+                        reveal(select(Shape::Node(identity))); close();
                     }
                     let f = fold(frame(p->next), { model: Shape::Node(identity) });
                     unfold(f);
                     let b = fold(box(p), { model: Shape::Node(identity) });
                     step(); step();
-                    close_invariants();
                 },
             }
         }
     }
-    execute(); simp();
 }
 ```
 ```expect

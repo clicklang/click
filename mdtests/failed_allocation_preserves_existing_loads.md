@@ -28,8 +28,42 @@ int32 failed_allocation_preserves_existing_loads(int32 data[], int32 length) {
         0 <= k and k < length implies data[k] == old(data[k])
     };
 } by {
-    execute();
-    simp();
+    step_until(statement(2).entry);
+    have forall (k: int32) { 0 <= k and k < length implies data[k] == old(data[k]) } by {
+        intro() {
+            intro() {
+                have separate(statement(1).footprint, memory(data[k])) by { deduce(); }
+                have data[k] == at(statement(1).entry, data[k]) by {
+                    preserve(memory(data[k]), statement(1));
+                }
+                rewrite(data[k], at(statement(1).entry, data[k]));
+                close();
+            }
+        }
+    }
+    if fresh == 0 {
+        step_until(function.exit);
+    } else {
+        step_until(statement(3).entry);
+        have separate(memory(fresh[0..length]), memory(data[0..length])) by close();
+        step();
+        have forall (k: int32) { 0 <= k and k < length implies data[k] == old(data[k]) } by {
+            intro() {
+                intro() {
+                    have separate(statement(3).footprint, memory(data[k])) by {
+                        deduce(separate(memory(fresh[0..length]), memory(data[0..length])), 0 <= k, k < length);
+                    }
+                    have data[k] == at(statement(3).entry, data[k]) by {
+                        preserve(memory(data[k]), statement(3));
+                    }
+                    instantiate(forall (k: int32) { 0 <= k and k < length implies at(statement(3).entry, data[k]) == old(data[k]) }, k);
+                    rewrite(data[k], at(statement(3).entry, data[k]));
+                    close();
+                }
+            }
+        }
+        step_until(function.exit);
+    }
 }
 ```
 

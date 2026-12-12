@@ -14,9 +14,9 @@ contract void Target(int32* cells) {
 theorem transport(callback: void (*)(int32*)) {
     requires Source(callback);
     ensures Target(callback) by {
-        unfold(Source);
-        unfold(Target);
-        simp();
+        reveal(Source(callback));
+        reveal(Target(callback));
+        close();
     }
 }
 ```

@@ -14,8 +14,8 @@ verifying "global.c";
 int bumpg() {
     requires g < 1000;
     owns g;
-    ensures result == 0 by auto();
-    ensures g == old(g) + 1 by auto();
+    ensures result == 0;
+    ensures g == old(g) + 1;
 }
 int h() {
     requires g == 10;
@@ -23,8 +23,8 @@ int h() {
     ensures result == 0;
 } by {
     step(); step(); step();
+    step();
     have g < 1000;
-    execute(); simp();
 }
 ```
 

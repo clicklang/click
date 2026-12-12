@@ -24,11 +24,11 @@ struct object* retain(struct object* obj) {
     produces reference(obj);
     ensures result == obj;
 } by {
-    open(control(obj)) { fold(reference(obj)); execute(); }
-    simp();
+    with(control(obj)) { fold(reference(obj)); }
+    close();
 }
 ```
 
 ```expect
-fail: Requires obj->refs == count(reference(obj))
+fail: Requires to_integer(obj->refs) == to_integer(count(reference(obj)))
 ```

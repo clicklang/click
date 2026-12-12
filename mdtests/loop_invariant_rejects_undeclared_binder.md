@@ -36,14 +36,13 @@ int32 spin(int32 n) {
         invariant i <= n;
         invariant b.mark == old(b.mark);
 
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             step();
-            close_invariants();
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 

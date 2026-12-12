@@ -345,19 +345,19 @@ fold; the passing walk is the example itself.
 
 One iteration is five steps, and each is an ordinary tactic:
 
-1. `match t.model` inside `preserve` supplies the constructor. The binder's
+1. `match t.model` inside `maintain` supplies the constructor. The binder's
    model at an arbitrary loop head is a fresh symbolic value, so nothing can
    `unfold` it until a proof `match` names the arm; the `HeapTree::Empty` arm
-   closes by `contradiction` on the first invariant.
+   closes by `close()` on the first invariant.
 2. `let { left: l, right: rt } = unfold(t)` takes the node apart into its three
    cells and its two child instances.
-3. `fold(ctx_at(root->left), { model: Context::Left(...) }, { sibling: rt, up:
+3. `fold(ctx_at(root->left), { model: Context::Left(...), sibling: rt, up:
    ctx })` builds the new frame from the parent's cells, the untaken sibling,
    and the old frame. Those children are consumed by the fold, which is what
    keeps the frame stack linear — a body that folds a second frame from the
    same children is refused by name.
 4. `step()` runs `root = root->left`.
-5. `close_invariants()` rebinds `ctx` and `t` by proved argument equality: the
+5. The back edge rebinds `ctx` and `t` by proved argument equality: the
    binder arguments are read in the state the body reached, so `tree_at(root)`
    is now the left child's instance, and the structural measure sees a direct
    contained child of what the head held.
@@ -406,6 +406,6 @@ example is under `examples/`, it should verify.
 
 Some larger sidecars retain exact explicit proofs produced by `click expand`
 so their verification cost stays predictable and the expansion boundary
-remains covered. Their READMEs identify those regions. Treat long `using`
+remains covered. Their READMEs identify those regions. Treat long `deduce`
 blocks as maintained expansion output; begin new proofs with the default prover
 or a clear smart tactic, then profile before expanding.

@@ -1,6 +1,6 @@
 # A returned C pointer does not escape a caller's independent ownership
 
-Returning a raw pointer value does not return a stable loan. The caller keeps
+Returning a raw pointer value does not return a stable borrow. The caller keeps
 its own ownership, so it may use the returned pointer for a later write after
 the read-only helper returns.
 
@@ -23,17 +23,11 @@ verifying "stable_view_returned_pointer.c";
 const int32 *stable_view_returned_pointer(int32 *p) {
     requires viewable(p[0..1]);
     ensures result == p;
-} by {
-    execute();
-    simp();
 }
 
 int32 stable_view_returned_pointer_caller(int32 *p) {
     owns p[0..1];
     ensures result == 7;
-} by {
-    execute();
-    simp();
 }
 ```
 

@@ -13,30 +13,30 @@ theorem derived_floor_from_remainder(n: Integer, d: Integer, q: Integer, r: Inte
     ensures value * d <= n by {
         if r < 0 {
             have value == q + -1;
-            apply(integer_multiply_add(q, -1, d));
-            rewrite(value == q + -1);
-            rewrite((q + -1) * d == q * d + -1 * d);
-            arithmetic() using { n == q * d + r; 1 - d <= r; };
+            apply(integer::multiply_add(q, -1, d));
+            rewrite(value, q + -1);
+            rewrite((q + -1) * d, q * d + -1 * d);
+            deduce(n == q * d + r, 1 - d <= r);
         } else {
-            have 0 <= r by { arithmetic() using { not (r < 0); }; }
+            have 0 <= r by { deduce(not (r < 0)); }
             have value == q;
-            rewrite(value == q);
-            arithmetic() using { n == q * d + r; 0 <= r; };
+            rewrite(value, q);
+            deduce(n == q * d + r, 0 <= r);
         }
     }
     ensures n < (value + 1) * d by {
         if r < 0 {
             have value == q + -1;
-            have value + 1 == q by { arithmetic() using { value == q + -1; }; }
-            rewrite(value + 1 == q);
-            arithmetic() using { n == q * d + r; r < 0; };
+            have value + 1 == q by { deduce(value == q + -1); }
+            rewrite(value + 1, q);
+            deduce(n == q * d + r, r < 0);
         } else {
-            have 0 <= r by { arithmetic() using { not (r < 0); }; }
+            have 0 <= r by { deduce(not (r < 0)); }
             have value == q;
-            apply(integer_multiply_add(q, 1, d));
-            rewrite(value == q);
-            rewrite((q + 1) * d == q * d + 1 * d);
-            arithmetic() using { n == q * d + r; r <= d - 1; };
+            apply(integer::multiply_add(q, 1, d));
+            rewrite(value, q);
+            rewrite((q + 1) * d, q * d + 1 * d);
+            deduce(n == q * d + r, r <= d - 1);
         }
     }
 }
@@ -51,30 +51,30 @@ theorem derived_ceiling_from_remainder(n: Integer, d: Integer, q: Integer, r: In
     ensures n <= value * d by {
         if 0 < r {
             have value == q + 1;
-            apply(integer_multiply_add(q, 1, d));
-            rewrite(value == q + 1);
-            rewrite((q + 1) * d == q * d + 1 * d);
-            arithmetic() using { n == q * d + r; r <= d - 1; };
+            apply(integer::multiply_add(q, 1, d));
+            rewrite(value, q + 1);
+            rewrite((q + 1) * d, q * d + 1 * d);
+            deduce(n == q * d + r, r <= d - 1);
         } else {
-            have r <= 0 by { arithmetic() using { not (0 < r); }; }
+            have r <= 0 by { deduce(not (0 < r)); }
             have value == q;
-            rewrite(value == q);
-            arithmetic() using { n == q * d + r; r <= 0; };
+            rewrite(value, q);
+            deduce(n == q * d + r, r <= 0);
         }
     }
     ensures (value + -1) * d < n by {
         if 0 < r {
             have value == q + 1;
-            have value + -1 == q by { arithmetic() using { value == q + 1; }; }
-            rewrite(value + -1 == q);
-            arithmetic() using { n == q * d + r; 0 < r; };
+            have value + -1 == q by { deduce(value == q + 1); }
+            rewrite(value + -1, q);
+            deduce(n == q * d + r, 0 < r);
         } else {
-            have r <= 0 by { arithmetic() using { not (0 < r); }; }
+            have r <= 0 by { deduce(not (0 < r)); }
             have value == q;
-            apply(integer_multiply_add(q, -1, d));
-            rewrite(value == q);
-            rewrite((q + -1) * d == q * d + -1 * d);
-            arithmetic() using { n == q * d + r; 1 - d <= r; };
+            apply(integer::multiply_add(q, -1, d));
+            rewrite(value, q);
+            rewrite((q + -1) * d, q * d + -1 * d);
+            deduce(n == q * d + r, 1 - d <= r);
         }
     }
 }
@@ -85,8 +85,8 @@ theorem use_floor_from_remainder(n: Integer, d: Integer, q: Integer, r: Integer,
     requires r <= d - 1;
     requires r < 0 implies value == q + -1;
     requires 0 <= r implies value == q;
-    ensures value * d <= n by apply(integer_floor_from_remainder(n, d, q, r, value));
-    ensures n < (value + 1) * d by apply(integer_floor_from_remainder(n, d, q, r, value));
+    ensures value * d <= n by apply(integer::floor_from_remainder(n, d, q, r, value));
+    ensures n < (value + 1) * d by apply(integer::floor_from_remainder(n, d, q, r, value));
 }
 theorem use_ceiling_from_remainder(n: Integer, d: Integer, q: Integer, r: Integer, value: Integer) {
     requires 0 < d;
@@ -95,8 +95,8 @@ theorem use_ceiling_from_remainder(n: Integer, d: Integer, q: Integer, r: Intege
     requires r <= d - 1;
     requires 0 < r implies value == q + 1;
     requires r <= 0 implies value == q;
-    ensures n <= value * d by apply(integer_ceiling_from_remainder(n, d, q, r, value));
-    ensures (value + -1) * d < n by apply(integer_ceiling_from_remainder(n, d, q, r, value));
+    ensures n <= value * d by apply(integer::ceiling_from_remainder(n, d, q, r, value));
+    ensures (value + -1) * d < n by apply(integer::ceiling_from_remainder(n, d, q, r, value));
 }
 ```
 

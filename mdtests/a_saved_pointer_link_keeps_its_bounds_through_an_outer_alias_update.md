@@ -24,7 +24,7 @@ resource right_link(p: struct node*, q: struct node*) {
 void put(struct node *p, struct node *q) {
     owns p->right;
     ensures p->right == q;
-} by { execute(); simp(); }
+}
 void caller(struct node *root, struct node *p, struct node *q) {
     owns root->left;
     requires root->left == p;
@@ -32,14 +32,16 @@ void caller(struct node *root, struct node *p, struct node *q) {
     owns p->right;
     ensures p->left == old(root->left->left);
 } by {
-    let s = fold(saved(&p->left), { model: Link::Link(root->left->left) });
+    let s = fold(saved(&p->left), { model: Link::Link(p->left) });
     step();
     step();
     fold(right_link(p, q));
     unfold(s);
     unfold(right_link(p, q));
-    have p->left == old(root->left->left) by assumption();
-    execute(); simp();
+    have p->left == old(root->left->left) by {
+        rewrite(old(root->left), p);
+        close();
+    }
 }
 ```
 

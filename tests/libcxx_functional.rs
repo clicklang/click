@@ -10,6 +10,8 @@ use std::process::Command;
 
 use click::cli::read_click_project;
 use click::languages::cpp::PreparedCppImport;
+#[path = "support/claims.rs"]
+mod claims;
 #[path = "support/cpp_description.rs"]
 mod cpp_description;
 use click::surface::{
@@ -96,6 +98,7 @@ fn verify(
     root: &std::path::Path,
     import: &PreparedCppImport,
     sidecar: &str,
+    // Text that points at each claim to expand.
     claims: &[&str],
 ) -> Result<(), String> {
     let path = root.join("callback.click");
@@ -103,7 +106,8 @@ fn verify(
     let parsed = read_click_project(&path, sidecar).unwrap();
     verify_program_prepared_project(&parsed, import)
         .map_err(|error| display_source_names(error.message()).into_owned())?;
-    for claim in claims {
+    for text in claims {
+        let claim = &claims::claim_in_project(&parsed, &ProgramInputs::program(import), text);
         let expanded =
             expand_project_claim_source_by_label(&parsed, &ProgramInputs::program(import), claim)
                 .map_err(|error| display_source_names(error.message()).into_owned())?;
@@ -129,23 +133,24 @@ int apply(const std::function<int(int)>& f, int x, int k) {
     requires 0 <= x and x <= 1000;
     requires 0 <= k and k <= 1000;
     ensures result == x + k;
-} by { execute(); simp(); }
-int caller::(lambda#0)(int y) {
+}
+int caller.statement(0).call(0).argument(0)(int y) {
     requires 0 <= y and y <= 1000;
     requires 0 <= k and k <= 1000;
     ensures result == y + k;
-} by { execute(); simp(); }
+}
 int caller(int k, int x) {
     requires 0 <= k and k <= 1000;
     requires 0 <= x and x <= 1000;
     ensures result == x + k;
-} by { execute(); simp(); }
+}
 "#;
 
 // A lambda passed for a `std::function` parameter is made from the value it
 // captures, and its contract, which reads the capture by name, is fixed to
 // that value; the callee's parameterized contract is met by refinement.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4.5s in the parallel gate"]
 fn libcxx_std_function_holds_a_capturing_lambda() {
     let (root, import) = import("capturing", CAPTURING_SOURCE, "caller").unwrap();
@@ -153,19 +158,23 @@ fn libcxx_std_function_holds_a_capturing_lambda() {
         &root,
         &import,
         CAPTURING_SIDECAR,
-        &["caller::(lambda#0).contract", "caller.contract"],
+        &[
+            "‸ensures result == y + k",
+            "int caller(int k, int x) {\n    requires 0 <= k and k <= 1000;\n    \
+             requires 0 <= x and x <= 1000;\n    ‸ensures",
+        ],
     )
     .unwrap_or_else(|error| panic!("{error}"));
     for (before, after, expected) in [
         (
             "    ensures result == y + k;\n",
             "    ensures result >= y;\n",
-            "is missing prerequisite (precondition clause 1 of `apply`)",
+            "`step()` requires an explicit prerequisite proof (precondition clause 1 of `apply`)",
         ),
         (
             "    ensures result == y + k;\n",
             "    ensures result == y + k + 1;\n",
-            "caller::(lambda#0).ensures_0",
+            "(in caller.statement(0).call(0).argument(0))`",
         ),
         (
             "    requires Adds(f, { amount: k });\n",
@@ -185,6 +194,7 @@ fn libcxx_std_function_holds_a_capturing_lambda() {
 // `std::function` parameter, by value or by const reference, can be passed
 // on, carrying the contract its callee requires.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 7.1s in the parallel gate"]
 fn libcxx_std_function_holds_a_function_and_is_passed_on() {
     for parameter in [
@@ -201,10 +211,10 @@ fn libcxx_std_function_holds_a_function_and_is_passed_on() {
         let sidecar = format!(
             r#"verifying "callback.cpp";
 contract int Doubling(int x) {{ requires 0 <= x and x <= 1000; ensures result == x + x; }}
-int apply({parameter}, int x) {{ requires Doubling(f); requires 0 <= x and x <= 1000; ensures result == x + x; }} by {{ execute(); simp(); }}
-int relay({parameter}, int x) {{ requires Doubling(f); requires 0 <= x and x <= 1000; ensures result == x + x; }} by {{ execute(); simp(); }}
-int twice(int y) {{ requires 0 <= y and y <= 1000; ensures result == y + y; }} by {{ execute(); simp(); }}
-int caller(int x) {{ requires 0 <= x and x <= 1000; ensures result == x + x; }} by {{ execute(); simp(); }}
+int apply({parameter}, int x) {{ requires Doubling(f); requires 0 <= x and x <= 1000; ensures result == x + x; }}
+int relay({parameter}, int x) {{ requires Doubling(f); requires 0 <= x and x <= 1000; ensures result == x + x; }}
+int twice(int y) {{ requires 0 <= y and y <= 1000; ensures result == y + y; }}
+int caller(int x) {{ requires 0 <= x and x <= 1000; ensures result == x + x; }}
 "#
         );
         let (root, import) = import("function", &source, "caller").unwrap();

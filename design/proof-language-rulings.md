@@ -19,9 +19,8 @@ only by the tests that read them.
   after `.` and a resource tactic in statement position; `function` starts
   a pure function at top level and is the `function` region selector in a
   proof; `as` names what a structural form binds, and in a Rust sidecar it
-  is Rust's cast. Arithmetic-certificate step names are words only inside
-  `arithmetic_certificate { ... }` and are listed apart from the general
-  word index.
+  is Rust's cast. Arithmetic search now expands to ordinary tactics and
+  library laws; its former public certificate syntax has been removed.
 - No certificate cache (closed 2026-10-15, launch review W4 and W5). The
   review proposed keeping `by auto` in sidecars and caching each claim's
   reconstructed certificate beside them, so verification would not search.
@@ -29,25 +28,18 @@ only by the tests that read them.
   the simple steps it found, which check without search, and the expansion
   is committed. A cache would be a second, hidden copy of the same proof.
 - Expansion output stays as it is (closed 2026-10-17, launch review W4).
-  `click expand` already writes each repeated certificate derivation once,
-  drops derivations a conclusion does not use, and shortens grouped closers
-  `normalize();` proves. Certificate steps stay numbered: a certificate is a
-  short list of local steps read mostly by the checker, and names would add
-  syntax for text people rarely read. Marks name program points, not derived
-  facts, so they are not reused for this. Sibling certificates under one
-  `both` may repeat the same premise and interval steps.
-- Diagnostics keep `<unnamed A>` for a callee's result that no local ever
-  held, as in `return value() + 1;` (closed 2026-10-17, launch review W6).
-  The C call `value()` is not a Click expression, and re-evaluating it would
-  be another call, so its only spelling is a translation temporary. The rest
-  of W6 is done: facts, goals, refusals and memory-history sentences print
-  in Click or C syntax, naming locals at recorded points, struct fields,
-  addresses inside allocations and quantifier binders; `--trace-proof`
-  keeps its typed notation by design.
+  `click expand` writes the ordinary steps selected by smart search,
+  drops unused derivations, and shortens groups that `normalize();` proves.
+  Marks name program points. Arithmetic derivations use `have` and library
+  applications, with no separate numbered arithmetic-certificate language.
+- A recorded non-void call has a source name, `R.result`, even when the
+  program discards its result. The name selects the value retained at
+  that call's exit. See the [call-result reference](../docs/reference/language/index.md#at)
+  and the [discarded-result regression](../mdtests/a_discarded_call_result_keeps_its_call_name.md).
 - `owns p` for a pointer is the pointer's own slot. `owns *p` is what it
   points at.
 - A separate tactic for conjunction and disjunction goals was dropped;
-  `assumption()` closes them.
+  `close()` closes them.
 - `requires`, `ensures`, `fact` and `invariant` stay four words: each says
   where its proposition holds.
 - `requires` takes no label. Requirement labels were removed on 2026-09-23
@@ -61,7 +53,7 @@ only by the tests that read them.
   `memcpy` on a wider object, about 48 files) and the kernel's byte view
   handles it (`docs/internals/byte-representation.md`). A specification that
   must state one byte of a wider cell writes the explicit load,
-  `load_uint8(byte_offset(p, n))`.
+  `load<uint8>(byte_offset(p, n))`.
 - Holding a resource, viewed or owned, lets C read the memory it owns
   directly; a write needs `unfold`, and a child's memory is not read
   through. The views are attached to the owner and retire with it. The
@@ -96,10 +88,10 @@ only by the tests that read them.
   caller may rely on; a default that writers must opt out of cost more
   than it saved. `owns X` replaced `consumes X; produces X;` and `owns *s`
   covers a whole struct; a cell a contract only views needs no frame.
-- Program points stay named by source position (`statement(N)`, `read(N)`,
+- Program points stay named by source position (`region(N)`, `read(N)`,
   `loop(N)`). Closed 2026-10-14: neither source-named points nor a
-  `click migrate` renumbering tool is planned; `execute()` and `step()`
-  already avoid positions in most proofs.
+  `click migrate` renumbering tool is planned; the implicit tail and `step()`
+  avoid positions in most proofs.
 - The repository root keeps `design/`, `roadmap/` and `bugs/` beside the
   product. Closed 2026-10-14: the maintainer judged the mix not a real
   problem.

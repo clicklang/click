@@ -3,8 +3,11 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+#[cfg(not(feature = "fast-gate"))]
+use crate::kernel::binary_node;
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.3s in the parallel gate"]
 fn unsigned_congruence_registration_and_late_merges_scale_with_touched_uses() {
     for size in [16u64, 64, 256, 1024] {
@@ -38,16 +41,16 @@ fn fact_transport_graph_queries_scale_without_building_the_legacy_index() {
         let _session = VerificationSession::enter();
         let mut context = PureFactContext::new();
         for index in 0..size {
-            context = context.assume_condition(eq(&var(index), &var(index + 1)), true);
+            context = context.assume_condition_field(eq(&var(index), &var(index + 1)), true);
         }
-        let sum = |value| Bitvector32Term::add(value, Bitvector32Term::Constant(1));
-        let source = ConditionTerm::signed_less_than(sum(var(0)), var(size + 2));
+        let sum = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
+        let source = StoredConditionTerm::signed_less_than(sum(var(0)), var(size + 2));
         let _scope = context.enter_id_scope();
         PureFactContext::reset_bitvector_equality_index_fact_visits();
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             for index in 1..=size {
-                let target = ConditionTerm::signed_less_than(sum(var(index)), var(size + 2));
-                assert!(context.condition_matches(&source, &target));
+                let target = StoredConditionTerm::signed_less_than(sum(var(index)), var(size + 2));
+                assert!(context.stored_condition_matches(&source, target.producer_view()));
             }
         });
         assert_eq!(PureFactContext::bitvector_equality_index_fact_visits(), 0);
@@ -59,26 +62,23 @@ fn fact_transport_graph_queries_scale_without_building_the_legacy_index() {
 fn resolved_four_byte_load_graph_queries_scale_without_fact_index() {
     for size in [16u64, 64, 256, 512] {
         let _session = VerificationSession::enter();
-        let pointer = Pointer {
-            block: "resolved-int32-scale".into(),
-            offset: PointerOffsetTerm::Constant(0),
-        };
-        let sum = |value| Bitvector32Term::add(value, Bitvector32Term::Constant(1));
-        let memory = intern_c_memory(
-            CMemory::new()
+        let pointer = Address::new("resolved-int32-scale".into(), AddressOffset::constant(0));
+        let sum = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
+        let memory = intern_memory(
+            SymbolicMemory::new()
                 .with_block("resolved-int32-scale", 4)
-                .store(pointer.clone(), CValue::Int32(sum(var(0)))),
+                .store(pointer.clone(), crate::kernel::int32(sum(var(0)))),
         );
-        let load = Bitvector32Term::Variable(load_variable_for_cell_with_origin(
-            &memory,
+        let load = OldMachineTerm::var(load_variable_for_cell_with_origin(
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &pointer,
-            crate::kernel::LoadKind::Bits32,
+            crate::kernel::LoadKind::Int32,
             4,
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
         ));
         let mut context = PureFactContext::new();
         for index in 0..size {
-            context = context.assume_condition(eq(&var(index), &var(index + 1)), true);
+            context = context.assume_condition_field(eq(&var(index), &var(index + 1)), true);
         }
         let _scope = context.enter_id_scope();
         PureFactContext::reset_bitvector_equality_index_fact_visits();
@@ -96,30 +96,32 @@ fn resolved_four_byte_load_graph_queries_scale_without_fact_index() {
 fn two_resolved_four_byte_load_queries_scale_without_fact_index() {
     for size in [16u64, 64, 256, 512] {
         let _session = VerificationSession::enter();
-        let pointer = |offset| Pointer {
-            block: "two-resolved-int32-scale".into(),
-            offset: PointerOffsetTerm::Constant(offset),
+        let pointer = |offset| {
+            Address::new(
+                "two-resolved-int32-scale".into(),
+                AddressOffset::constant(offset),
+            )
         };
-        let sum = |value| Bitvector32Term::add(value, Bitvector32Term::Constant(1));
-        let memory = intern_c_memory(
-            CMemory::new()
+        let sum = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
+        let memory = intern_memory(
+            SymbolicMemory::new()
                 .with_block("two-resolved-int32-scale", 8)
-                .store(pointer(0), CValue::Int32(sum(var(0))))
-                .store(pointer(4), CValue::Int32(sum(var(size)))),
+                .store(pointer(0), crate::kernel::int32(sum(var(0))))
+                .store(pointer(4), crate::kernel::int32(sum(var(size)))),
         );
         let load = |offset| {
-            Bitvector32Term::Variable(load_variable_for_cell_with_origin(
-                &memory,
+            OldMachineTerm::var(load_variable_for_cell_with_origin(
+                &crate::kernel::ProgramPoint::starting_at(memory.memory()),
                 &pointer(offset),
-                crate::kernel::LoadKind::Bits32,
+                crate::kernel::LoadKind::Int32,
                 4,
-                &memory,
+                &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             ))
         };
         let (left, right) = (load(0), load(4));
         let mut context = PureFactContext::new();
         for index in 0..size {
-            context = context.assume_condition(eq(&var(index), &var(index + 1)), true);
+            context = context.assume_condition_field(eq(&var(index), &var(index + 1)), true);
         }
         let _scope = context.enter_id_scope();
         PureFactContext::reset_bitvector_equality_index_fact_visits();
@@ -134,30 +136,30 @@ fn two_resolved_four_byte_load_queries_scale_without_fact_index() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.5s in the parallel gate"]
 fn direct_composite_int32_argument_graph_queries_scale_without_fact_index() {
     for size in [16u64, 64, 256, 512] {
         let _session = VerificationSession::enter();
-        let sum = |value| Bitvector32Term::add(value, Bitvector32Term::Constant(1));
-        let resource = |value| CResource::Composite {
+        let sum = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
+        let resource = |value| Resource::Composite {
             name: "indexed-value-scale".into(),
-            arguments: vec![CValue::Int32(sum(value)).into()].into(),
+            arguments: vec![crate::kernel::int32(sum(value)).into()].into(),
         };
         let left = resource(var(0));
         let mut context = PureFactContext::new();
         for index in 0..size {
-            context = context.assume_condition(eq(&var(index), &var(index + 1)), true);
+            context = context.assume_condition_field(eq(&var(index), &var(index + 1)), true);
         }
         let _scope = context.enter_id_scope();
         PureFactContext::reset_bitvector_equality_index_fact_visits();
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             for index in 1..=size {
-                assert!(
-                    crate::kernel::memory_provenance::c_resources_directly_match(
-                        &left,
-                        &resource(var(index)),
-                        &context,
-                    )
-                );
+                assert!(crate::kernel::memory_history::resources_directly_match(
+                    &left,
+                    &resource(var(index)),
+                    &context,
+                ));
             }
         });
         assert_eq!(PureFactContext::bitvector_equality_index_fact_visits(), 0);
@@ -169,18 +171,20 @@ fn direct_composite_int32_argument_graph_queries_scale_without_fact_index() {
 fn resource_instance_int32_argument_graph_queries_scale_without_fact_index() {
     for size in [16u64, 64, 256, 512] {
         let _session = VerificationSession::enter();
-        let schema =
-            ResourceFieldSchema::new(vec![("stamp".into(), ResourceFieldType::C(CType::Int32))])
-                .unwrap();
-        let sum = |value| Bitvector32Term::add(value, Bitvector32Term::Constant(1));
+        let schema = ResourceFieldSchema::new(vec![(
+            "stamp".into(),
+            ResourceFieldType::Program(ProgramType::Int32),
+        )])
+        .unwrap();
+        let sum = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
         let instance = |value| {
-            CResource::Instance(
+            Resource::Instance(
                 ResourceInstance::new(
-                    Variable(6200),
+                    InstanceId::from_variable(Variable(6200)),
                     "instance-value-scale".into(),
-                    vec![CValue::Int32(sum(value)).into()].into(),
+                    vec![crate::kernel::int32(sum(value)).into()].into(),
                     schema.clone(),
-                    vec![CValue::Int32(Bitvector32Term::Constant(3)).into()].into(),
+                    vec![crate::kernel::test_terms::int32_literal_value(3).into()].into(),
                 )
                 .unwrap(),
             )
@@ -188,19 +192,17 @@ fn resource_instance_int32_argument_graph_queries_scale_without_fact_index() {
         let left = instance(var(0));
         let mut context = PureFactContext::new();
         for index in 0..size {
-            context = context.assume_condition(eq(&var(index), &var(index + 1)), true);
+            context = context.assume_condition_field(eq(&var(index), &var(index + 1)), true);
         }
         let _scope = context.enter_id_scope();
         PureFactContext::reset_bitvector_equality_index_fact_visits();
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             for index in 1..=size {
-                assert!(
-                    crate::kernel::memory_provenance::c_resources_directly_match(
-                        &left,
-                        &instance(var(index)),
-                        &context,
-                    )
-                );
+                assert!(crate::kernel::memory_history::resources_directly_match(
+                    &left,
+                    &instance(var(index)),
+                    &context,
+                ));
             }
         });
         assert_eq!(PureFactContext::bitvector_equality_index_fact_visits(), 0);
@@ -212,18 +214,18 @@ fn resource_instance_int32_argument_graph_queries_scale_without_fact_index() {
 fn typed_int32_value_graph_queries_scale_without_fact_index() {
     for size in [16u64, 64, 256, 512] {
         let _session = VerificationSession::enter();
-        let sum = |value| Bitvector32Term::add(value, Bitvector32Term::Constant(1));
-        let left = CValue::Int32(sum(var(0)));
+        let sum = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
+        let left = crate::kernel::int32(sum(var(0)));
         let mut context = PureFactContext::new();
         for index in 0..size {
-            context = context.assume_condition(eq(&var(index), &var(index + 1)), true);
+            context = context.assume_condition_field(eq(&var(index), &var(index + 1)), true);
         }
         let _scope = context.enter_id_scope();
         PureFactContext::reset_bitvector_equality_index_fact_visits();
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             for index in 1..=size {
-                let right = CValue::Int32(sum(var(index)));
-                assert!(crate::kernel::reasoning::memory_resolution::c_values_proven_equal_for_memory_resolution(
+                let right = crate::kernel::int32(sum(var(index)));
+                assert!(crate::kernel::reasoning::memory_resolution::program_values_proven_equal_for_memory_resolution(
                     &left, &right, &context,
                 ));
             }
@@ -234,20 +236,22 @@ fn typed_int32_value_graph_queries_scale_without_fact_index() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.5s in the parallel gate"]
 fn certified_int32_graph_queries_scale_without_fact_index() {
     for size in [16u64, 64, 256, 512] {
         let _session = VerificationSession::enter();
-        let sum = |value| Bitvector32Term::add(value, Bitvector32Term::Constant(1));
+        let sum = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
         let left = sum(var(0));
         let mut context = PureFactContext::new();
         for index in 0..size {
-            context = context.assume_condition(eq(&var(index), &var(index + 1)), true);
+            context = context.assume_condition_field(eq(&var(index), &var(index + 1)), true);
         }
         let _scope = context.enter_id_scope();
         PureFactContext::reset_bitvector_equality_index_fact_visits();
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             for index in 1..=size {
-                let goal = Proposition::ConditionIs(eq(&left, &sum(var(index))), true);
+                let goal = Proposition::condition_is(eq(&left, &sum(var(index))), true);
                 assert!(crate::kernel::PureFactContext::settles_exactly(
                     &context, &goal,
                 ));
@@ -264,18 +268,18 @@ fn graph_equal_addend_matching_scales_without_the_legacy_index() {
         let _session = VerificationSession::enter();
         let mut context = PureFactContext::new();
         for index in 0..size {
-            context = context.assume_condition(eq(&var(index), &var(index + 1)), true);
+            context = context.assume_condition_field(eq(&var(index), &var(index + 1)), true);
         }
         let fixed = var(size + 2);
         let last = var(size + 3);
-        let left = Bitvector32Term::add(Bitvector32Term::add(var(0), fixed.clone()), last.clone());
+        let left = OldMachineTerm::add(OldMachineTerm::add(var(0), fixed.clone()), last.clone());
         let _scope = context.enter_id_scope();
         PureFactContext::reset_bitvector_equality_index_fact_visits();
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             for index in 1..=size {
-                let right = Bitvector32Term::add(
+                let right = OldMachineTerm::add(
                     var(index),
-                    Bitvector32Term::add(fixed.clone(), last.clone()),
+                    OldMachineTerm::add(fixed.clone(), last.clone()),
                 );
                 assert!(context.bitvector_add_terms_proven_equal(&left, &right));
             }
@@ -286,6 +290,8 @@ fn graph_equal_addend_matching_scales_without_the_legacy_index() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.7s in the parallel gate"]
 fn int32_context_insertion_and_forks_scale_with_indexed_work() {
     for size in [16u64, 64, 256, 1024] {
         let _session = VerificationSession::enter();
@@ -293,7 +299,7 @@ fn int32_context_insertion_and_forks_scale_with_indexed_work() {
             crate::instrumentation::measure_deterministic_work(|| {
                 let mut context = PureFactContext::new();
                 for i in 0..size {
-                    context = context.assume_condition(eq(&var(i), &var(i + 1)), true);
+                    context = context.assume_condition_field(eq(&var(i), &var(i + 1)), true);
                     assert!(context.equality_graph.are_int32_equal(&var(0), &var(i + 1)));
                 }
                 context
@@ -309,7 +315,7 @@ fn int32_context_insertion_and_forks_scale_with_indexed_work() {
             crate::instrumentation::measure_deterministic_work(|| {
                 let branch = context
                     .clone()
-                    .assume_condition(eq(&var(size), &var(size + 1)), true);
+                    .assume_condition_field(eq(&var(size), &var(size + 1)), true);
                 assert!(
                     branch
                         .equality_graph
@@ -331,49 +337,53 @@ fn int32_context_insertion_and_forks_scale_with_indexed_work() {
 }
 
 #[test]
-fn scalar_support_tracking_does_not_compare_unrelated_snapshot_contents_across_arenas() {
+fn scalar_support_tracking_does_not_compare_unrelated_state_contents_across_arenas() {
     fn sample(size: usize) -> (PureFactContext, usize) {
         std::thread::spawn(move || {
             let _session = VerificationSession::enter();
-            let address = Pointer {
-                block: "selected".into(),
-                offset: PointerOffsetTerm::Constant(0),
-            };
-            let mut memory = CMemory::new().with_block("selected", 4);
+            let address = Address::new("selected".into(), AddressOffset::constant(0));
+            let mut memory = SymbolicMemory::new().with_block("selected", 4);
             for i in 0..size {
                 memory = memory.with_block(format!("unrelated-{i}"), 4);
             }
-            let memory = intern_c_memory(
-                memory.store(address.clone(), CValue::Int32(Bitvector32Term::Constant(7))),
-            );
-            let load = Bitvector32Term::MemoryLoad(
-                memory,
+            let memory = intern_memory(memory.store(
+                address.clone(),
+                crate::kernel::test_terms::int32_literal_value(7),
+            ));
+            let load = OldMachineTerm::read_named(
+                ProgramPoint::at(&memory),
                 Box::new(address),
-                crate::kernel::LoadKind::Bits32,
+                crate::kernel::LoadKind::Int32,
             );
             crate::instrumentation::measure_deterministic_work(|| {
                 PureFactContext::new()
-                    .assume_condition(eq(&load, &Bitvector32Term::Constant(7)), true)
+                    .assume_condition_field(eq(&load, &OldMachineTerm::constant(7)), true)
             })
         })
         .join()
         .expect("independent verification arena")
     }
-    for size in [16, 64, 256, 1024] {
+    let work = [16, 64, 256, 1024].map(|size| {
         // Retain the first context while admitting the same raw load shape in
         // another arena. Global raw-term interning used to compare the two
-        // complete, independently allocated snapshots during the second insert.
+        // complete, independently allocated states during the second insert.
         let (held, _) = sample(size);
         let (_, work) = sample(size);
-        assert!(work < 100, "size={size}, second-arena work={work}");
         drop(held);
-    }
+        work
+    });
+    assert!(
+        work.iter()
+            .all(|sample| sample.abs_diff(work[0]) <= 4 && *sample < 160),
+        "second-arena work at sizes 16, 64, 256, 1024: {work:?}"
+    );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn offset_premise_shallow_decision_and_forks_scale() {
-    let add = |v| Bitvector32Term::Add(Box::new(v), Box::new(Bitvector32Term::Constant(1)));
+    let add = |v| binary_node!(Int32, Add, v, OldMachineTerm::constant(1));
     for size in [16u64, 64, 256, 512] {
         let _session = VerificationSession::enter();
         let mut parent = PureFactContext::new();
@@ -381,10 +391,10 @@ fn offset_premise_shallow_decision_and_forks_scale() {
         let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
                 for i in 0..size {
-                    parent = parent.clone().assume_condition(
-                        ConditionTerm::pointer_offset_equal(
-                            PointerOffsetTerm::scale_int32(var(i), 4),
-                            PointerOffsetTerm::scale_int32(var(i + 1), 4),
+                    parent = parent.clone().assume_condition_field(
+                        StoredConditionTerm::address_offset_equal(
+                            &AddressOffset::scale_int32(var(i), 4),
+                            &AddressOffset::scale_int32(var(i + 1), 4),
                         ),
                         true,
                     );
@@ -394,11 +404,14 @@ fn offset_premise_shallow_decision_and_forks_scale() {
                         parent.decide_bitvector_equality_shallow(&add(var(0)), &add(var(i))),
                         Some(true)
                     );
-                    assert_eq!(parent.decide(&eq(&var(0), &var(i))), Some(true));
+                    assert_eq!(
+                        parent.decide_boolean_operand(eq(&var(0), &var(i)).producer_view()),
+                        Some(true)
+                    );
                 }
                 let branch = parent
                     .clone()
-                    .assume_condition(eq(&var(size), &var(size + 1)), true);
+                    .assume_condition_field(eq(&var(size), &var(size + 1)), true);
                 assert_eq!(
                     branch.decide_bitvector_equality_shallow(&add(var(0)), &add(var(size + 1))),
                     Some(true)
@@ -419,6 +432,8 @@ fn offset_premise_shallow_decision_and_forks_scale() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.7s in the parallel gate"]
 fn shared_constant_discovery_scales_with_the_admitted_chain() {
     for size in [16u64, 64, 256, 1024] {
         let _session = VerificationSession::enter();
@@ -427,11 +442,11 @@ fn shared_constant_discovery_scales_with_the_admitted_chain() {
             for i in 0..size {
                 context = context
                     .clone()
-                    .assume_condition(eq(&var(i), &var(i + 1)), true);
+                    .assume_condition_field(eq(&var(i), &var(i + 1)), true);
             }
             context = context
                 .clone()
-                .assume_condition(eq(&var(size), &Bitvector32Term::Constant(37)), true);
+                .assume_condition_field(eq(&var(size), &OldMachineTerm::constant(37)), true);
             assert_eq!(
                 context.known_signed_constant_after_normalization(&var(0)),
                 Some(37)
@@ -446,15 +461,17 @@ fn exact_alias_enumeration_ignores_unrelated_sources() {
     let mut previous = None;
     for size in [16u64, 64, 256] {
         let _session = VerificationSession::enter();
-        let a = Pointer::symbolic(Variable(960_000));
-        let b = Pointer::symbolic(Variable(960_001));
-        let mut context = PureFactContext::new()
-            .assume_condition(ConditionTerm::pointer_equal(a.clone(), b.clone()), true);
+        let a = Address::symbolic(Variable(960_000));
+        let b = Address::symbolic(Variable(960_001));
+        let mut context = PureFactContext::new().assume_condition_field(
+            StoredConditionTerm::address_equal(&a.clone(), &b.clone()),
+            true,
+        );
         for i in 0..size {
-            context = context.assume_condition(
-                ConditionTerm::pointer_equal(
-                    Pointer::symbolic(Variable(970_000 + 2 * i)),
-                    Pointer::symbolic(Variable(970_001 + 2 * i)),
+            context = context.assume_condition_field(
+                StoredConditionTerm::address_equal(
+                    &Address::symbolic(Variable(970_000 + 2 * i)),
+                    &Address::symbolic(Variable(970_001 + 2 * i)),
                 ),
                 true,
             );
@@ -474,23 +491,104 @@ fn exact_alias_enumeration_ignores_unrelated_sources() {
 }
 
 #[test]
+fn string_literal_alias_lookup_ignores_other_aliases_of_the_pointer_and_unrelated_ones() {
+    let mut previous = None;
+    for size in [1u64, 8, 64] {
+        let _session = VerificationSession::enter();
+        let literal = |ordinal: u32, bytes: &[u8]| {
+            let identity = crate::kernel::StringLiteralId::new("literal_alias_work", ordinal);
+            crate::kernel::SymbolicMemory::string_literal_pointer(&identity, bytes)
+        };
+        let k = literal(0, b"k\0");
+        let m = literal(1, b"M\0");
+        let p = Address::symbolic(Variable(980_000));
+        let missing = Address::symbolic(Variable(980_001));
+        let mut context = PureFactContext::new();
+        for i in 0..size {
+            // Other pointers stated equal to `p`, and unrelated pairs.
+            context = context
+                .assume_condition_field(
+                    StoredConditionTerm::address_equal(
+                        &p.clone(),
+                        &Address::symbolic(Variable(981_000 + i)),
+                    ),
+                    true,
+                )
+                .assume_condition_field(
+                    StoredConditionTerm::address_equal(
+                        &Address::symbolic(Variable(990_000 + 2 * i)),
+                        &Address::symbolic(Variable(990_001 + 2 * i)),
+                    ),
+                    true,
+                );
+        }
+        let filed = StoredConditionTerm::address_equal(&p.clone(), &k.clone());
+        let (context, admission) = crate::instrumentation::measure_deterministic_work(move || {
+            context.assume_condition_field(filed, true)
+        });
+        let ((hit, miss), query) = crate::instrumentation::measure_deterministic_work(|| {
+            (
+                context
+                    .equality_graph
+                    .unique_string_literal_alias(&p)
+                    .cloned(),
+                context
+                    .equality_graph
+                    .unique_string_literal_alias(&missing)
+                    .cloned(),
+            )
+        });
+        assert_eq!(hit, Some(k.clone()));
+        assert_eq!(miss, None);
+        // Filing the same literal again changes nothing; a second literal
+        // leaves the pointer naming neither.
+        let again = context.clone().assume_condition_field(
+            StoredConditionTerm::address_equal(&k.clone(), &p.clone()),
+            true,
+        );
+        assert_eq!(
+            again.equality_graph.unique_string_literal_alias(&p),
+            Some(&k)
+        );
+        let (ambiguous, refusal) = crate::instrumentation::measure_deterministic_work(|| {
+            let context = context.clone().assume_condition_field(
+                StoredConditionTerm::address_equal(&p.clone(), &m.clone()),
+                true,
+            );
+            context
+                .equality_graph
+                .unique_string_literal_alias(&p)
+                .cloned()
+        });
+        assert_eq!(ambiguous, None);
+        let work = (admission, query, refusal);
+        if let Some(previous) = previous {
+            assert_eq!(work, previous, "size={size}");
+        }
+        previous = Some(work);
+    }
+}
+
+#[test]
 fn unrelated_wide_inputs_do_not_disable_selected_atomic_matching() {
     let mut baseline = None;
     for size in [16u64, 64, 256] {
         let _session = VerificationSession::enter();
         let mut context = PureFactContext::new()
-            .assume_condition(eq(&var(980_000), &var(980_001)), true)
-            .assume_condition(
-                ConditionTerm::signed_less_than(var(980_001), var(980_002)),
+            .assume_condition_field(eq(&var(980_000), &var(980_001)), true)
+            .assume_condition_field(
+                StoredConditionTerm::signed_less_than(var(980_001), var(980_002)),
                 true,
             );
         for i in 0..size {
-            context = context
-                .assume_condition(ConditionTerm::uint64_equal(var(i), var(i + 10_000)), true);
+            context = context.assume_condition_field(
+                StoredConditionTerm::uint64_equal(var(i), var(i + 10_000)),
+                true,
+            );
         }
         let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
-            context.has_matching_condition_fact_for_memory_resolution(
-                &ConditionTerm::signed_less_than(var(980_000), var(980_002)),
+            context.has_matching_stored_condition_fact_for_memory_resolution(
+                &StoredConditionTerm::signed_less_than(var(980_000), var(980_002)),
                 true,
             )
         });
@@ -504,25 +602,27 @@ fn unrelated_wide_inputs_do_not_disable_selected_atomic_matching() {
 
 #[test]
 fn unrelated_offset_inputs_preserve_the_selected_parameter_partition() {
-    use crate::kernel::{CMemoryRange, CResourceFact, ResourceContext};
+    use crate::kernel::{ResourceContext, ResourceFact};
     let mut baseline = None;
     for size in [4u64, 16, 64, 256] {
         let _session = VerificationSession::enter();
-        let parameter = |i| Pointer {
-            block: PointerBlock::ExternalArgument,
-            offset: PointerOffsetTerm::scale_int32(var(i), 4),
+        let parameter = |i| {
+            Address::new(
+                AddressBase::ExternalArgument,
+                AddressOffset::scale_int32(var(i), 4),
+            )
         };
         let write = parameter(990_000);
-        let resources = ResourceContext::new().unchecked_with_fact(CResourceFact::own_memory(
-            CMemoryRange::new(write.clone(), 0u32.into(), 1u32.into()),
+        let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
+            crate::kernel::test_terms::int32_literal_range(write.clone(), 0, 1),
         ));
         let mut context =
-            PureFactContext::new().assume_proposition(Proposition::CResourceComposition(resources));
+            PureFactContext::new().assume_proposition(Proposition::ResourceComposition(resources));
         for i in 0..size {
-            context = context.assume_condition(
-                ConditionTerm::pointer_offset_equal(
-                    PointerOffsetTerm::scale_int32(var(i), 4),
-                    PointerOffsetTerm::scale_int32(var(i + 10_000), 4),
+            context = context.assume_condition_field(
+                StoredConditionTerm::address_offset_equal(
+                    &AddressOffset::scale_int32(var(i), 4),
+                    &AddressOffset::scale_int32(var(i + 10_000), 4),
                 ),
                 true,
             );
@@ -535,31 +635,34 @@ fn unrelated_offset_inputs_preserve_the_selected_parameter_partition() {
             assert_eq!(work, baseline, "size={size}");
         }
         baseline = Some(work);
-        let relevant = context.assume_condition(eq(&var(990_000), &var(990_001)), true);
+        let relevant = context.assume_condition_field(eq(&var(990_000), &var(990_001)), true);
         assert!(relevant.parameter_store_partition(&write, 4).is_none());
     }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.8s in the parallel gate"]
 fn complete_pointer_scalar_evidence_ignores_unrelated_inputs() {
     for size in [16u64, 64, 256, 1024] {
         let _session = VerificationSession::enter();
         let mut context = PureFactContext::new();
         for index in 0..size {
-            context = context.assume_condition(eq(&var(index * 2), &var(index * 2 + 1)), true);
+            context =
+                context.assume_condition_field(eq(&var(index * 2), &var(index * 2 + 1)), true);
         }
         let pointer = |id| {
-            CPointerValue::new(
-                Pointer {
-                    block: PointerBlock::ExternalArgument,
-                    offset: PointerOffsetTerm::scale_int32(var(id), 4),
-                },
-                CType::Int32Pointer,
+            Pointer::new(
+                Address::new(
+                    AddressBase::ExternalArgument,
+                    AddressOffset::scale_int32(var(id), 4),
+                ),
+                ProgramType::Int32Pointer,
             )
         };
         for (a, b) in [(941_010, 941_011), (941_011, 941_012)] {
-            context = context.assume_condition(
-                ConditionTerm::pointer_value_equal(pointer(a), pointer(b)),
+            context = context.assume_condition_field(
+                StoredConditionTerm::reduced_pointer_equal(&pointer(a), &pointer(b)),
                 true,
             );
         }
@@ -569,4 +672,138 @@ fn complete_pointer_scalar_evidence_ignores_unrelated_inputs() {
         assert_eq!(class, BTreeSet::from([var(941_011), var(941_012)]));
         assert!(work <= 32, "size={size}, work={work}");
     }
+}
+
+/// Unknown-class reads must not be paired with settled reads at other
+/// states. With N reads in each group, one refused query used to allocate
+/// N squared pairs and cost 95*N*N + 1 units (97,281 at N=32).
+#[test]
+fn constant_queries_ignore_other_state_candidates() {
+    for same_address in [true, false] {
+        let mut samples = Vec::new();
+        for size in [4u64, 8, 16, 32] {
+            let _session = VerificationSession::enter();
+            let pointer = Address::new("constant-bridge-scale".into(), AddressOffset::constant(0));
+            let query = var(880_000);
+            let mut context = PureFactContext::new();
+            let mut memory =
+                SymbolicMemory::new().with_block("constant-bridge-scale", 4 * (size as u32 + 1));
+            let mut unknown_reads = Vec::new();
+            // Every state is separated by a call that may write the cell.
+            // The postconditions can consistently equate the first N reads to
+            // an unknown value and the later reads to different constants.
+            for index in 0..2 * size {
+                let mut address = pointer.clone();
+                if !same_address && index >= size {
+                    address.set_offset(AddressOffset::constant(4 * (index - size + 1) as i64));
+                }
+                memory = memory.with_call_memory_havoc(
+                    Variable(881_000 + index),
+                    &[crate::kernel::test_terms::int32_literal_range(
+                        address.clone(),
+                        0,
+                        1,
+                    )],
+                    &PureFactContext::new(),
+                    None,
+                );
+                let load = OldMachineTerm::read_named(
+                    ProgramPoint::at(&(intern_memory(memory.clone()))),
+                    Box::new(address),
+                    LoadKind::Int32,
+                );
+                if index < size {
+                    context = context.assume_condition_field(eq(&load, &query), true);
+                    unknown_reads.push(load);
+                } else {
+                    context = context.assume_condition_field(
+                        eq(&load, &OldMachineTerm::constant((index - size + 1) as u32)),
+                        true,
+                    );
+                }
+            }
+            let (answer, miss_work) = crate::instrumentation::measure_deterministic_work(|| {
+                context.known_signed_constant_after_normalization(&query)
+            });
+            assert_eq!(answer, None, "havocs separate the states");
+            // Distinct queries, not repeated hits in one query's memo.
+            let ((), repeated_work) = crate::instrumentation::measure_deterministic_work(|| {
+                for load in &unknown_reads {
+                    assert_eq!(
+                        context.known_signed_constant_after_normalization(load),
+                        None
+                    );
+                }
+            });
+            let explicit = context.assume_condition_field(eq(&query, &37u32.into()), true);
+            let (answer, hit_work) = crate::instrumentation::measure_deterministic_work(|| {
+                explicit.known_signed_constant_after_normalization(&query)
+            });
+            assert_eq!(
+                answer,
+                Some(37),
+                "an explicit equality supplies the constant"
+            );
+            samples.push((size, miss_work, repeated_work, hit_work));
+            assert!(miss_work <= 8 && hit_work <= 8, "{samples:?}");
+            assert!(repeated_work <= 8 * size as usize, "{samples:?}");
+        }
+        eprintln!(
+            "constant queries (same_address={same_address}; size, miss, repeated, hit): {samples:?}"
+        );
+    }
+}
+
+#[test]
+fn unrelated_read_inputs_preserve_the_selected_parameter_partition() {
+    use crate::kernel::{ResourceContext, ResourceFact};
+    let mut samples = Vec::new();
+    for size in [4u64, 16, 64, 256] {
+        let _session = VerificationSession::enter();
+        let write = Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::scale_int32(var(990_000), 4),
+        );
+        let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
+            crate::kernel::test_terms::int32_literal_range(write.clone(), 0, 1),
+        ));
+        let memory = intern_memory(SymbolicMemory::new());
+        let mut context =
+            PureFactContext::new().assume_proposition(Proposition::ResourceComposition(resources));
+        for i in 0..size {
+            let read = OldMachineTerm::read_named(
+                ProgramPoint::at(&memory),
+                Box::new(Address::symbolic(Variable(920_000 + i))),
+                LoadKind::Int32,
+            );
+            context = context.assume_condition_field(eq(&read, &var(930_000 + i)), true);
+        }
+        let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
+            context.parameter_store_partition(&write, 4).is_some()
+        });
+        samples.push((size, found, work));
+        // The selected coordinate must still be rejected when a read equality
+        // explicitly mentions it, even though unrelated reads are harmless.
+        let read = OldMachineTerm::read_named(
+            ProgramPoint::at(&memory),
+            Box::new(Address::symbolic(Variable(940_000))),
+            LoadKind::Int32,
+        );
+        let relevant = context
+            .clone()
+            .assume_condition_field(eq(&read, &var(990_000)), true);
+        assert!(relevant.parameter_store_partition(&write, 4).is_none());
+        assert!(context.parameter_store_partition(&write, 4).is_some());
+        assert!(
+            context
+                .equality_graph
+                .offset_has_source_dependencies(&AddressOffset::scale_int32(read, 4).clone())
+        );
+    }
+    eprintln!("read-fact count, shortcut available, query work: {samples:?}");
+    assert!(samples.iter().all(|(_, found, _)| *found), "{samples:?}");
+    assert!(
+        samples.iter().all(|(_, _, work)| *work == samples[0].2),
+        "{samples:?}"
+    );
 }

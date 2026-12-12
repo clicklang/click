@@ -24,13 +24,22 @@ int32 parent_value(struct node* node, struct node* next) {
     requires next != 0;
     requires aligned(next, 8);
     requires node->word == address(next) + 1;
-    requires ((struct node*)(node->word & ~3)) == next;
+    requires ((node->word & ~3) as (struct node *)) == next;
     views node->word;
     views next->value;
     ensures result == next->value;
 } by {
-    execute();
-    simp();
+    step();
+    have separate(statement(0).region(0).footprint, memory(node->word)) by {
+        deduce();
+    }
+    have *((&node->word) as (int32 **)) == at(statement(0).entry, *((&node->word) as (int32 **))) by {
+        preserve(memory(node->word), statement(0).region(0));
+    }
+    have ((node->word & ~3) as (struct node *)) == next by { close(); }
+    step();
+    have parent == next by { close(); }
+    step();
 }
 ```
 

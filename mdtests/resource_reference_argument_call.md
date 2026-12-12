@@ -17,7 +17,7 @@ void preserve(int32* p) {
     owns r: revision_record(p, c);
     ensures c.revision == old(c.revision);
     ensures r.revision == old(r.revision);
-} by { execute(); simp(); }
+}
 void remember(int32* p) {
     owns target: cell(p);
     ensures target.revision == old(target.revision);
@@ -25,8 +25,6 @@ void remember(int32* p) {
     let record = fold(revision_record(p, target), { revision: target.revision });
     step(preserve, { c: target, r: record });
     unfold(record);
-    execute();
-    simp();
 }
 ```
 

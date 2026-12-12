@@ -3,6 +3,89 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+#[cfg(not(feature = "fast-gate"))]
+use crate::kernel::binary_node;
+use crate::kernel::{CompareRelation, MachineIntegerType};
+
+#[test]
+fn checked_loadability_ignores_unrelated_free_history() {
+    let external = |id| {
+        Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(id)), 4),
+        )
+    };
+    let heap = |id| Address::new(AddressBase::Heap(id), AddressOffset::constant(0));
+    let target = external(93_504);
+    let extra = heap(94_000);
+    for shared in [true, false] {
+        let samples = [4, 16, 64].map(|count| {
+            let _session = crate::kernel::VerificationSession::enter();
+            let assumptions = PureFactContext::new();
+            let mut before = SymbolicMemory::new()
+                .with_heap_allocation_claim(target.clone(), AllocationSize::int32(8))
+                .unwrap()
+                .with_heap_allocation_claim(extra.clone(), AllocationSize::int32(8))
+                .unwrap();
+            for i in 0..count {
+                let unrelated = if shared {
+                    external(95_000 + i)
+                } else {
+                    heap(i)
+                };
+                before = before
+                    .with_heap_allocation_claim(unrelated.clone(), AllocationSize::int32(8))
+                    .unwrap()
+                    .free_heap_block(&unrelated, &assumptions)
+                    .unwrap();
+            }
+            let after = if shared {
+                before.clone().with_block(extra.base.clone(), 8)
+            } else {
+                before
+                    .clone()
+                    .free_heap_block(&extra, &assumptions)
+                    .unwrap()
+            };
+            assert_ne!(before, after);
+            assert_eq!(before.shares_heap_deallocations_with(&after), shared);
+            let facts = assumptions
+                .clone()
+                .assume_proposition(Proposition::MemoryLoadable {
+                    point: Default::default(),
+                    memory: before.clone(),
+                    base: target.clone(),
+                    bytes: 8u32.into(),
+                    wide: false,
+                });
+            let proves = |memory: &SymbolicMemory| {
+                facts.proves_memory_loadable_for_memory_resolution(
+                    memory,
+                    &Default::default(),
+                    &target,
+                    &4u32.into(),
+                )
+            };
+            SymbolicMemory::take_heap_containment_checks();
+            let (valid, work) =
+                crate::instrumentation::measure_deterministic_work(|| proves(&after));
+            let checked = SymbolicMemory::take_heap_containment_checks();
+            assert!(valid);
+            let freed = after.free_heap_block(&target, &assumptions).unwrap();
+            assert!(!proves(&freed));
+            (work, checked)
+        });
+        eprintln!("loadability work and heap checks, shared={shared}: {samples:?}");
+        assert!(
+            samples.iter().all(|&(_, checked)| checked == 0),
+            "{samples:?}"
+        );
+        assert!(
+            samples.iter().all(|&(work, _)| work <= samples[0].0 + 4),
+            "{samples:?}"
+        );
+    }
+}
 
 /// Unaddressable scalar declarations keep their permissions without growing
 /// the observable pointer frame. Addressable locals must remain observable.
@@ -10,34 +93,41 @@ use super::*;
 fn unaddressable_scalar_owners_do_not_restate_observable_memory_frames() {
     let saved = crate::kernel::capture_block_registries();
     let base = ResourceContext::new()
-        .unchecked_with_fact(CResourceFact::own_memory(CMemoryRange::new(
-            Pointer {
-                block: PointerBlock::ExternalArgument,
-                offset: PointerOffsetTerm::Variable(Variable(93_600)),
-            },
-            0u32.into(),
-            1u32.into(),
-        )))
-        .unchecked_with_fact(CResourceFact::own_memory(CMemoryRange::new(
-            Pointer {
-                block: PointerBlock::ExternalArgument,
-                offset: PointerOffsetTerm::Variable(Variable(93_601)),
-            },
-            0u32.into(),
-            1u32.into(),
-        )));
+        .unchecked_with_fact(ResourceFact::own_memory(
+            crate::kernel::test_terms::int32_literal_range(
+                Address::new(
+                    AddressBase::ExternalArgument,
+                    AddressOffset::variable(Variable(93_600)),
+                ),
+                0,
+                1,
+            ),
+        ))
+        .unchecked_with_fact(ResourceFact::own_memory(
+            crate::kernel::test_terms::int32_literal_range(
+                Address::new(
+                    AddressBase::ExternalArgument,
+                    AddressOffset::variable(Variable(93_601)),
+                ),
+                0,
+                1,
+            ),
+        ));
     let assumptions = PureFactContext::new();
     let expected = base.observable_facts_assuming_valid(&assumptions);
     let mut measured_work = Vec::new();
     for count in [0, 16, 64, 256] {
         crate::kernel::set_never_address_taken_locals(
-            (0..count).map(|i| format!("hidden_{i}")).collect(),
+            (0..count)
+                .map(|i| format!("hidden_{i}"))
+                .map(Into::into)
+                .collect(),
         );
         let mut resources = base.clone();
         for i in 0..count {
-            resources = resources.unchecked_with_fact(CResourceFact::own_memory(
-                CMemoryRange::new_with_element_width(
-                    CMemory::local_pointer(&format!("hidden_{i}")),
+            resources = resources.unchecked_with_fact(ResourceFact::own_memory(
+                MemoryRange::new_with_element_width(
+                    SymbolicMemory::local_pointer(format!("hidden_{i}")),
                     0u32.into(),
                     4u32.into(),
                     1,
@@ -50,15 +140,15 @@ fn unaddressable_scalar_owners_do_not_restate_observable_memory_frames() {
         assert_eq!(observed, expected);
         measured_work.push((count, work));
         assert_eq!(resources.facts().len(), count + 2);
-        let addressed = CResourceFact::own_memory(CMemoryRange::new(
-            CMemory::local_pointer("addressed"),
-            0u32.into(),
-            1u32.into(),
+        let addressed = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+            SymbolicMemory::local_pointer("addressed"),
+            0,
+            1,
         ));
         let observable = resources
             .unchecked_with_fact(addressed.clone())
             .observable_facts_assuming_valid(&assumptions);
-        assert!(observable.iter().any(|fact| matches!(fact, Proposition::CResourceComposition(context) if context.facts().contains(&addressed))));
+        assert!(observable.iter().any(|fact| matches!(fact, Proposition::ResourceComposition(context) if context.facts().contains(&addressed))));
     }
     crate::kernel::restore_block_registries(&saved);
     assert!(
@@ -70,22 +160,24 @@ fn unaddressable_scalar_owners_do_not_restate_observable_memory_frames() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.6s in the parallel gate"]
 fn memory_range_endpoint_graph_matching_scales_without_fact_index() {
     for size in [16u64, 64, 256, 512] {
         let _session = crate::kernel::VerificationSession::enter();
-        let variable = |id| Bitvector32Term::Variable(Variable(42_000 + id));
+        let variable = |id| OldMachineTerm::var(Variable(42_000 + id));
         let mut assumptions = PureFactContext::new();
         for index in 0..size {
-            assumptions = assumptions.assume_condition(
-                ConditionTerm::equal(variable(index), variable(index + 1)),
+            assumptions = assumptions.assume_condition_field(
+                StoredConditionTerm::int32_equal(variable(index), variable(index + 1)),
                 true,
             );
         }
         let resource = |index| {
-            CResource::Memory(CMemoryRange::new(
-                Pointer::symbolic(Variable(43_000)),
-                Bitvector32Term::Constant(0),
-                Bitvector32Term::add(variable(index), Bitvector32Term::Constant(1)),
+            Resource::Memory(MemoryRange::new(
+                Address::symbolic(Variable(43_000)),
+                OldMachineTerm::constant(0),
+                OldMachineTerm::add(variable(index), OldMachineTerm::constant(1)),
             ))
         };
         let left = resource(0);
@@ -93,7 +185,7 @@ fn memory_range_endpoint_graph_matching_scales_without_fact_index() {
         PureFactContext::reset_bitvector_equality_index_fact_visits();
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             for index in 1..=size {
-                assert!(c_resources_directly_match(
+                assert!(resources_directly_match(
                     &left,
                     &resource(index),
                     &assumptions,
@@ -107,65 +199,68 @@ fn memory_range_endpoint_graph_matching_scales_without_fact_index() {
 
 #[test]
 fn loadability_transports_checked_aliases_without_scanning_unrelated_facts() {
-    let memory = CMemory::new();
-    let storage = Pointer {
-        block: "viewed-storage".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let result = Pointer {
-        block: PointerBlock::Symbolic(Variable(9_300_100)),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let equality = Proposition::ConditionIs(
-        ConditionTerm::pointer_equal(result.clone(), storage.clone()),
+    let memory = SymbolicMemory::new();
+    let storage = Address::new("viewed-storage".into(), AddressOffset::constant(0));
+    let result = Address::new(
+        AddressBase::Symbolic(Variable(9_300_100)),
+        AddressOffset::constant(0),
+    );
+    let equality = Proposition::condition_is(
+        StoredConditionTerm::address_equal(&result.clone(), &storage.clone()),
         true,
     );
-    let view = Proposition::CMemoryLoadable {
+    let view = Proposition::MemoryLoadable {
+        point: Default::default(),
         memory: memory.clone(),
         base: storage.clone(),
-        bytes: Bitvector32Term::Constant(4),
+        bytes: (OldMachineTerm::constant(4)).into(),
         wide: false,
     };
-    let goal = Proposition::CMemoryLoadable {
+    let goal = Proposition::MemoryLoadable {
+        point: Default::default(),
         memory: memory.clone(),
         base: result.clone(),
-        bytes: Bitvector32Term::Constant(4),
+        bytes: (OldMachineTerm::constant(4)).into(),
         wide: false,
     };
-    assert!(
-        !PureFactContext::new()
-            .assume_proposition(equality.clone())
-            .proves(&goal)
-    );
-    assert!(
-        !PureFactContext::new()
-            .assume_proposition(view.clone())
-            .proves(&goal)
-    );
+    assert!(!crate::kernel::search::ProofSearch::proves(
+        &(PureFactContext::new().assume_proposition(equality.clone())),
+        &goal
+    ));
+    assert!(!crate::kernel::search::ProofSearch::proves(
+        &(PureFactContext::new().assume_proposition(view.clone())),
+        &goal
+    ));
     let samples = [8, 32, 128].map(|size| {
         let mut context = PureFactContext::new()
             .assume_proposition(equality.clone())
             .assume_proposition(view.clone());
         for index in 0..size {
-            context = context.assume_proposition(Proposition::CMemoryLoadable {
+            context = context.assume_proposition(Proposition::MemoryLoadable {
+                point: Default::default(),
                 memory: memory.clone(),
-                base: Pointer {
-                    block: format!("unrelated-view-{index}").into(),
-                    offset: PointerOffsetTerm::Constant(0),
-                },
-                bytes: Bitvector32Term::Constant(4),
+                base: Address::new(
+                    format!("unrelated-view-{index}").into(),
+                    AddressOffset::constant(0),
+                ),
+                bytes: (OldMachineTerm::constant(4)).into(),
                 wide: false,
             });
         }
-        let (proved, work) =
-            crate::instrumentation::measure_deterministic_work(|| context.proves(&goal));
+        let (proved, work) = crate::instrumentation::measure_deterministic_work(|| {
+            crate::kernel::search::ProofSearch::proves(&(context), &goal)
+        });
         assert!(proved);
-        assert!(!context.proves(&Proposition::CMemoryLoadable {
-            memory: memory.clone(),
-            base: result.offset_by_bytes(4),
-            bytes: Bitvector32Term::Constant(4),
-            wide: false,
-        }));
+        assert!(!crate::kernel::search::ProofSearch::proves(
+            &(context),
+            &Proposition::MemoryLoadable {
+                point: Default::default(),
+                memory: memory.clone(),
+                base: result.offset_by_bytes(4),
+                bytes: (OldMachineTerm::constant(4)).into(),
+                wide: false,
+            }
+        ));
         work
     });
     assert!(
@@ -173,63 +268,71 @@ fn loadability_transports_checked_aliases_without_scanning_unrelated_facts() {
         "alias transport work: {samples:?}"
     );
 
-    let local = CMemory::local_pointer("expired-view");
-    let before = CMemory::new().with_block("local:expired-view", 4);
-    let after = before.without_local_block(&local.block);
+    let local = SymbolicMemory::local_pointer("expired-view");
+    let before = SymbolicMemory::new().with_block("local:expired-view", 4);
+    let after = before.without_local_block(&local.base);
     let context = PureFactContext::new()
-        .assume_proposition(Proposition::ConditionIs(
-            ConditionTerm::pointer_equal(result.clone(), local.clone()),
+        .assume_proposition(Proposition::condition_is(
+            StoredConditionTerm::address_equal(&result.clone(), &local.clone()),
             true,
         ))
-        .assume_proposition(Proposition::CMemoryLoadable {
+        .assume_proposition(Proposition::MemoryLoadable {
+            point: Default::default(),
             memory: before,
             base: local,
-            bytes: Bitvector32Term::Constant(4),
+            bytes: (OldMachineTerm::constant(4)).into(),
             wide: false,
         });
-    assert!(!context.proves(&Proposition::CMemoryLoadable {
-        memory: after,
-        base: result,
-        bytes: Bitvector32Term::Constant(4),
-        wide: false,
-    }));
+    assert!(!crate::kernel::search::ProofSearch::proves(
+        &(context),
+        &Proposition::MemoryLoadable {
+            point: Default::default(),
+            memory: after,
+            base: result,
+            bytes: (OldMachineTerm::constant(4)).into(),
+            wide: false,
+        }
+    ));
 }
 
 #[test]
 fn memory_loadable_query_ignores_same_block_unrelated_pointer_shapes() {
-    let memory = CMemory::new();
-    let target = Pointer {
-        block: "indexed-viewable-shapes".into(),
-        offset: PointerOffsetTerm::Constant(10_000),
-    };
+    let memory = SymbolicMemory::new();
+    let target = Address::new(
+        "indexed-viewable-shapes".into(),
+        AddressOffset::constant(10_000),
+    );
     let samples = [16, 32, 64, 128]
         .into_iter()
         .map(|size| {
             let mut assumptions =
-                PureFactContext::new().assume_proposition(Proposition::CMemoryLoadable {
+                PureFactContext::new().assume_proposition(Proposition::MemoryLoadable {
+                    point: Default::default(),
                     memory: memory.clone(),
                     base: target.clone(),
-                    bytes: Bitvector32Term::Constant(8),
+                    bytes: (OldMachineTerm::constant(8)).into(),
                     wide: false,
                 });
             for index in 0..size {
-                assumptions = assumptions.assume_proposition(Proposition::CMemoryLoadable {
+                assumptions = assumptions.assume_proposition(Proposition::MemoryLoadable {
+                    point: Default::default(),
                     memory: memory.clone(),
-                    base: Pointer {
-                        block: target.block.clone(),
-                        offset: PointerOffsetTerm::Constant(index as i64),
-                    },
-                    bytes: Bitvector32Term::Constant(4),
+                    base: target.with_offset(AddressOffset::constant(index as i64)),
+                    bytes: (OldMachineTerm::constant(4)).into(),
                     wide: false,
                 });
             }
             let (proved, work) = crate::instrumentation::measure_deterministic_work(|| {
-                assumptions.proves(&Proposition::CMemoryLoadable {
-                    memory: memory.clone(),
-                    base: target.clone(),
-                    bytes: Bitvector32Term::Constant(4),
-                    wide: false,
-                })
+                crate::kernel::search::ProofSearch::proves(
+                    &(assumptions),
+                    &Proposition::MemoryLoadable {
+                        point: Default::default(),
+                        memory: memory.clone(),
+                        base: target.clone(),
+                        bytes: (OldMachineTerm::constant(4)).into(),
+                        wide: false,
+                    },
+                )
             });
             assert!(proved);
             (size, work)
@@ -244,16 +347,18 @@ fn memory_loadable_query_ignores_same_block_unrelated_pointer_shapes() {
 
 #[test]
 fn composition_store_separation_uses_checked_aliases_without_scanning_other_owners() {
-    use crate::kernel::memory_provenance::owned_composition_store_separated_evidence;
+    use crate::kernel::memory_history::owned_composition_store_separated_evidence;
 
-    let parameter = |id| Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::scale_int32(Bitvector32Term::Variable(Variable(id)), 4),
+    let parameter = |id| {
+        Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(id)), 4),
+        )
     };
     let write_base = parameter(95_001);
     let read = parameter(95_002);
-    let owner = Pointer::symbolic(Variable(95_003));
-    let alias = ConditionTerm::pointer_equal(write_base.clone(), owner.clone());
+    let owner = Address::symbolic(Variable(95_003));
+    let alias = StoredConditionTerm::address_equal(&write_base.clone(), &owner.clone());
     for offset in [0, 8] {
         let write = write_base.offset_by_bytes(offset);
         let mut samples = Vec::new();
@@ -267,20 +372,17 @@ fn composition_store_separation_uses_checked_aliases_without_scanning_other_owne
                 ])
                 .fold(ResourceContext::new(), ResourceContext::unchecked_with_fact);
             let without_alias = PureFactContext::new()
-                .assume_proposition(Proposition::CResourceComposition(resources));
-            let assumptions = without_alias.clone().assume_condition(alias.clone(), true);
+                .assume_proposition(Proposition::ResourceComposition(resources));
+            let assumptions = without_alias
+                .clone()
+                .assume_condition_field(alias.clone(), true);
             let (hop, work) = crate::instrumentation::measure_deterministic_work(|| {
                 owned_composition_store_separated_evidence(&write, 4, &read, 4, &assumptions)
             });
-            let hop = hop.expect("the store's exact alias names its owned member");
-            let store = CMemoryDerivation::Store {
-                base: crate::kernel::intern_c_memory(CMemory::new()),
-                pointer: write.clone(),
-                value: int32(7),
-            };
-            assert!(hop.checks(&store, &read, 4, &assumptions));
-            assert!(!hop.checks(&store, &read, 4, &without_alias));
-            assert!(!hop.checks(&store, &read, 8, &assumptions));
+            assert!(
+                hop.is_some(),
+                "the store's exact alias names its owned member"
+            );
             assert!(
                 owned_composition_store_separated_evidence(&write, 4, &read, 4, &without_alias)
                     .is_none()
@@ -293,14 +395,8 @@ fn composition_store_separation_uses_checked_aliases_without_scanning_other_owne
                 owned_composition_store_separated_evidence(&write, 4, &read, 8, &assumptions)
                     .is_none()
             );
-            let wider_store = CMemoryDerivation::Store {
-                base: crate::kernel::intern_c_memory(CMemory::new()),
-                pointer: write.clone(),
-                value: int64(7),
-            };
-            assert!(!hop.checks(&wider_store, &read, 4, &assumptions));
-            let equal = assumptions.assume_condition(
-                ConditionTerm::pointer_equal(write.clone(), read.clone()),
+            let equal = assumptions.assume_condition_field(
+                StoredConditionTerm::address_equal(&write.clone(), &read.clone()),
                 true,
             );
             assert!(
@@ -322,32 +418,31 @@ fn composition_store_separation_uses_checked_aliases_without_scanning_other_owne
 /// refused every chain past it.
 #[test]
 fn load_equality_resolves_through_stored_cell_chains_of_any_length() {
-    let base = Pointer {
-        block: "chain".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let cell = |index: usize| base.offset_by_elements(Bitvector32Term::Constant(index as u32), 4);
+    let base = Address::new("chain".into(), AddressOffset::constant(0));
+    let cell = |index: usize| base.offset_by_elements(OldMachineTerm::constant(index as u32), 4);
     let mut samples = Vec::new();
     for length in [32usize, 64, 96, 128] {
-        let mut memory =
-            CMemory::new().store(cell(length), CValue::Int32(Bitvector32Term::Constant(42)));
+        let mut memory = SymbolicMemory::new().store(
+            cell(length),
+            crate::kernel::test_terms::int32_literal_value(42),
+        );
         for index in (0..length).rev() {
-            let next = Bitvector32Term::MemoryLoad(
-                crate::kernel::intern_c_memory(memory),
+            let next = OldMachineTerm::read_named(
+                ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
                 Box::new(cell(index + 1)),
-                crate::kernel::LoadKind::Bits32,
+                crate::kernel::LoadKind::Int32,
             );
-            memory = CMemory::new().store(cell(index), CValue::Int32(next));
+            memory = SymbolicMemory::new().store(cell(index), crate::kernel::int32(next));
         }
-        let load = Bitvector32Term::MemoryLoad(
-            crate::kernel::intern_c_memory(memory),
+        let load = OldMachineTerm::read_named(
+            ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
             Box::new(cell(0)),
-            crate::kernel::LoadKind::Bits32,
+            crate::kernel::LoadKind::Int32,
         );
         let (proven, work) = crate::instrumentation::measure_deterministic_work(|| {
             crate::kernel::reasoning::bitvector_terms_proven_equal_for_memory_resolution(
                 &load,
-                &Bitvector32Term::Constant(42),
+                &OldMachineTerm::constant(42),
                 &PureFactContext::new(),
             )
         });
@@ -366,44 +461,42 @@ fn load_equality_resolves_through_stored_cell_chains_of_any_length() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.4s in the parallel gate"]
-fn shifted_constant_view_extents_match_without_ambient_search() {
+fn shifted_constant_view_spans_match_without_ambient_search() {
     let _session = crate::kernel::VerificationSession::enter();
-    let memory = CMemory::new();
-    let base = Pointer::symbolic(Variable(9_319_000));
-    let index = Bitvector32Term::Variable(Variable(9_319_001));
+    let memory = SymbolicMemory::new();
+    let base = Address::symbolic(Variable(9_319_000));
+    let index = OldMachineTerm::var(Variable(9_319_001));
     let count = |length| {
-        Bitvector32Term::Subtract(
-            Box::new(Bitvector32Term::Add(
-                Box::new(index.clone()),
-                Box::new(Bitvector32Term::Constant(length)),
-            )),
-            Box::new(index.clone()),
+        binary_node!(
+            Int32,
+            Subtract,
+            binary_node!(Int32, Add, index.clone(), OldMachineTerm::constant(length),),
+            index.clone(),
         )
     };
-    let source = |bytes| Proposition::CMemoryLoadable {
+    let source = |bytes: OldMachineTerm| Proposition::MemoryLoadable {
+        point: Default::default(),
         memory: memory.clone(),
         base: base.clone(),
-        bytes,
+        bytes: (bytes).into(),
         wide: false,
     };
     for width in [1, 2, 4, 8, 16] {
         let bytes = if width == 1 {
             count(4)
         } else {
-            Bitvector32Term::Multiply(
-                Box::new(count(4)),
-                Box::new(Bitvector32Term::Constant(width)),
-            )
+            binary_node!(Int32, Multiply, count(4), OldMachineTerm::constant(width),)
         };
         let mut costs = Vec::new();
         for size in [0, 16, 64, 256, 1024] {
             let mut context = PureFactContext::new().assume_proposition(source(bytes.clone()));
             for offset in 0..size {
-                context = context.assume_condition(
-                    ConditionTerm::equal(
-                        Bitvector32Term::Variable(Variable(9_319_100 + offset)),
-                        Bitvector32Term::Constant(offset as u32),
+                context = context.assume_condition_field(
+                    StoredConditionTerm::int32_equal(
+                        OldMachineTerm::var(Variable(9_319_100 + offset)),
+                        OldMachineTerm::constant(offset as u32),
                     ),
                     true,
                 );
@@ -411,8 +504,9 @@ fn shifted_constant_view_extents_match_without_ambient_search() {
             let (proved, work) = crate::instrumentation::measure_deterministic_work(|| {
                 context.proves_memory_loadable(
                     &memory,
+                    &Default::default(),
                     &base,
-                    &Bitvector32Term::Constant(4 * width),
+                    &OldMachineTerm::constant(4 * width),
                 )
             });
             assert!(proved);
@@ -422,86 +516,108 @@ fn shifted_constant_view_extents_match_without_ambient_search() {
         let context = PureFactContext::new().assume_proposition(source(bytes));
         assert!(!context.proves_memory_loadable(
             &memory,
+            &Default::default(),
             &base,
-            &Bitvector32Term::Constant(4 * width + 1),
+            &OldMachineTerm::constant(4 * width + 1),
         ));
         assert!(!context.proves_memory_loadable(
             &memory,
-            &Pointer::symbolic(Variable(9_319_002)),
-            &Bitvector32Term::Constant(4 * width),
+            &Default::default(),
+            &Address::symbolic(Variable(9_319_002)),
+            &OldMachineTerm::constant(4 * width),
         ));
     }
     assert!(!PureFactContext::new().proves_memory_loadable(
         &memory,
+        &Default::default(),
         &base,
-        &Bitvector32Term::Constant(4),
+        &OldMachineTerm::constant(4),
     ));
-    let wrapped = Bitvector32Term::Multiply(
-        Box::new(count(0x4000_0000)),
-        Box::new(Bitvector32Term::Constant(4)),
+    let wrapped = binary_node!(
+        Int32,
+        Multiply,
+        count(0x4000_0000),
+        OldMachineTerm::constant(4),
     );
     assert!(
         !PureFactContext::new()
             .assume_proposition(source(wrapped))
-            .proves_memory_loadable(&memory, &base, &Bitvector32Term::Constant(4))
+            .proves_memory_loadable(
+                &memory,
+                &Default::default(),
+                &base,
+                &OldMachineTerm::constant(4)
+            )
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.7s in the parallel gate"]
 fn bounded_unsigned_native_indices_project_only_with_full_width_evidence() {
-    let native = Bitvector32Term::Variable(Variable(983_110));
-    let alias = Bitvector32Term::Variable(Variable(983_111));
-    let last = |n| Bitvector32Term::uint64_subtract(n, Bitvector32Term::UInt64Constant(1));
-    let wide = |n| PointerOffsetTerm::Int64Scaled {
-        value: Box::new(n),
-        byte_width: 4,
-        unsigned: true,
-    };
-    let projected = Bitvector32Term::uint32_from_64(last(native.clone()));
+    let native = OldMachineTerm::var(Variable(983_110));
+    let alias = OldMachineTerm::var(Variable(983_111));
+    let last = |n| OldMachineTerm::uint64_subtract(n, OldMachineTerm::uint64_constant(1));
+    let wide = |n| AddressOffset::scaled_int64_node(n, 4, true);
+    let projected = OldMachineTerm::uint32_from_64(last(native.clone()));
     let query = wide(last(alias.clone()));
-    let bound = ConditionTerm::uint64_less_equal(
+    let bound = StoredConditionTerm::uint64_less_equal(
         last(native.clone()),
-        Bitvector32Term::UInt64Constant(1_073_741_822),
+        OldMachineTerm::uint64_constant(1_073_741_822),
     );
-    let equality = ConditionTerm::uint64_equal(alias.clone(), native.clone());
+    let equality = StoredConditionTerm::uint64_equal(alias.clone(), native.clone());
     let project = |facts: &PureFactContext| {
         crate::kernel::reasoning::element_index_from_offset_with_facts(&query, 4, facts)
     };
     assert_eq!(project(&PureFactContext::new()), None);
-    let bounded = PureFactContext::new().assume_condition(bound.clone(), true);
+    let bounded = PureFactContext::new().assume_condition_field(bound.clone(), true);
     assert_eq!(project(&bounded), None);
-    let equal_only = PureFactContext::new().assume_condition(equality.clone(), true);
+    let equal_only = PureFactContext::new().assume_condition_field(equality.clone(), true);
     assert_eq!(project(&equal_only), None);
-    let low_bound = ConditionTerm::signed_less_equal(
+    let low_bound = StoredConditionTerm::signed_less_equal(
         projected.clone(),
-        Bitvector32Term::Constant(1_073_741_822),
+        OldMachineTerm::constant(1_073_741_822),
     );
     assert_eq!(
-        project(&equal_only.clone().assume_condition(low_bound, true)),
+        project(&equal_only.clone().assume_condition_field(low_bound, true)),
         None
     );
-    let signed_bound = ConditionTerm::int64_signed_less_equal(
+    let signed_bound = crate::kernel::StoredConditionTerm::int64_signed_less_equal(
         last(native.clone()),
-        Bitvector32Term::Int64Constant(1_073_741_822),
+        OldMachineTerm::int64_constant(1_073_741_822),
     );
     assert_eq!(
-        project(&equal_only.clone().assume_condition(signed_bound, true)),
+        project(
+            &equal_only
+                .clone()
+                .assume_condition_field(signed_bound, true)
+        ),
         None
     );
     let mut measured = Vec::new();
     for count in [0, 2, 16, 128] {
-        let mut facts = bounded.clone().assume_condition(equality.clone(), true);
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut facts = bounded
+            .clone()
+            .assume_condition_field(equality.clone(), true);
         for i in 0..count {
-            facts = facts.assume_condition(
-                ConditionTerm::uint64_less_equal(
-                    Bitvector32Term::Variable(Variable(984_000 + i)),
-                    Bitvector32Term::UInt64Constant(7),
+            facts = facts.assume_condition_field(
+                StoredConditionTerm::uint64_less_equal(
+                    OldMachineTerm::var(Variable(984_000 + i)),
+                    OldMachineTerm::uint64_constant(7),
                 ),
                 true,
             );
         }
-        let (answer, work) = crate::instrumentation::measure_deterministic_work(|| project(&facts));
-        assert_eq!(answer, Some(projected.clone()));
+        // Measure the retained checking service. Native output export has a
+        // process-wide memo, independent of the per-session syntax caches.
+        let (answer, work) = crate::instrumentation::measure_deterministic_work(|| {
+            crate::kernel::reasoning::shared_element_index_from_offset_with_facts(&query, 4, &facts)
+        });
+        assert_eq!(
+            answer.map(|index| index.structural_value().clone()),
+            Some(projected.clone())
+        );
         measured.push(work);
         assert!(facts.element_index_rebuild_is_exact_for_width(&query, 4));
         // Element projection is exact even though scaling the largest index
@@ -514,7 +630,7 @@ fn bounded_unsigned_native_indices_project_only_with_full_width_evidence() {
     );
     for value in [0, 1_073_741_823, 1u64 << 32, u64::MAX] {
         let actual = value.wrapping_sub(1);
-        let offset = wide(last(Bitvector32Term::UInt64Constant(value)));
+        let offset = wide(last(OldMachineTerm::uint64_constant(value)));
         let answer = crate::kernel::reasoning::element_index_from_offset_with_facts(
             &offset,
             4,
@@ -524,20 +640,20 @@ fn bounded_unsigned_native_indices_project_only_with_full_width_evidence() {
             answer,
             i32::try_from(actual)
                 .ok()
-                .map(|x| Bitvector32Term::Constant(x as u32))
+                .map(|x| OldMachineTerm::constant(x as u32))
         );
     }
 }
 
-/// Ordering two snapshots of one path, which share all but one of `size`
+/// Ordering two states of one path, which share all but one of `size`
 /// entries, reads their cached content hashes and never walks the shared
 /// entries, for memories and for resource contexts alike: sets of facts and
-/// of stated compositions compare such snapshots at every lookup.
+/// of stated compositions compare such states at every lookup.
 #[test]
-fn ordering_snapshots_of_one_path_does_not_walk_their_shared_entries() {
-    let object = |index: u32| Pointer::symbolic(Variable(99_400 + u64::from(index)));
+fn ordering_states_of_one_path_does_not_walk_their_shared_entries() {
+    let object = |index: u32| Address::symbolic(Variable(99_400 + u64::from(index)));
     for size in [16u32, 64, 256] {
-        let mut memory = CMemory::new();
+        let mut memory = SymbolicMemory::new();
         let mut resources = ResourceContext::new();
         for index in 0..size {
             memory = memory.store(object(index), int32(index));
@@ -560,13 +676,13 @@ fn ordering_snapshots_of_one_path_does_not_walk_their_shared_entries() {
         assert_ne!(orders.1, std::cmp::Ordering::Equal, "size={size}");
         assert_eq!(orders.2, std::cmp::Ordering::Equal, "size={size}");
         assert_eq!(orders.3, std::cmp::Ordering::Equal, "size={size}");
-        assert_eq!(walked, 0, "size={size}: ordering walked a snapshot");
+        assert_eq!(walked, 0, "size={size}: ordering walked a state");
     }
 }
 
 /// Without a store owner, separation by ownership reads only the stated
 /// compositions listed under the two objects' members
-/// (`CompositionMemberIndex`). A path states, per object, a snapshot of the
+/// (`CompositionMemberIndex`). A path states, per object, a state of the
 /// one context that holds them all and a separately built composition of
 /// that object alone, as a call and an unfolding do. Admitting the last
 /// composition, separating the newest object from the oldest, and failing to
@@ -574,8 +690,8 @@ fn ordering_snapshots_of_one_path_does_not_walk_their_shared_entries() {
 /// every size.
 #[test]
 fn store_separation_without_an_owner_reads_only_listed_compositions() {
-    let object = |index: u32| Pointer::symbolic(Variable(98_900 + u64::from(index)));
-    let unowned = Pointer::symbolic(Variable(98_899));
+    let object = |index: u32| Address::symbolic(Variable(98_900 + u64::from(index)));
+    let unowned = Address::symbolic(Variable(98_899));
     let mut admitted = Vec::new();
     let mut proved = Vec::new();
     let mut refused = Vec::new();
@@ -590,8 +706,8 @@ fn store_separation_without_an_owner_reads_only_listed_compositions() {
             let (next, used) = crate::instrumentation::measure_deterministic_work(|| {
                 context
                     .clone()
-                    .assume_proposition(Proposition::CResourceComposition(resources.clone()))
-                    .assume_proposition(Proposition::CResourceComposition(alone))
+                    .assume_proposition(Proposition::ResourceComposition(resources.clone()))
+                    .assume_proposition(Proposition::ResourceComposition(alone))
             });
             context = next;
             last = used;
@@ -599,7 +715,7 @@ fn store_separation_without_an_owner_reads_only_listed_compositions() {
         admitted.push(last);
         let (newest, oldest) = (object(size - 1), object(0));
         let (separated, used) = crate::instrumentation::measure_deterministic_work(|| {
-            crate::kernel::memory_provenance::owned_composition_store_separated_evidence(
+            crate::kernel::memory_history::owned_composition_store_separated_evidence(
                 &newest, 4, &oldest, 4, &context,
             )
             .is_some()
@@ -607,7 +723,7 @@ fn store_separation_without_an_owner_reads_only_listed_compositions() {
         assert!(separated, "size={size}");
         proved.push(used);
         let (separated, used) = crate::instrumentation::measure_deterministic_work(|| {
-            crate::kernel::memory_provenance::owned_composition_store_separated_evidence(
+            crate::kernel::memory_history::owned_composition_store_separated_evidence(
                 &newest, 4, &unowned, 4, &context,
             )
             .is_some()
@@ -634,7 +750,7 @@ fn store_separation_without_an_owner_reads_only_listed_compositions() {
 /// object from the oldest costs the same at every size, and still succeeds.
 #[test]
 fn store_separation_work_is_independent_of_earlier_compositions() {
-    let object = |index: u32| Pointer::symbolic(Variable(98_300 + u64::from(index)));
+    let object = |index: u32| Address::symbolic(Variable(98_300 + u64::from(index)));
     let mut work = Vec::new();
     for size in [8u32, 32, 128] {
         let mut resources = ResourceContext::new();
@@ -642,7 +758,7 @@ fn store_separation_work_is_independent_of_earlier_compositions() {
         for index in 0..size {
             resources = resources.unchecked_with_fact(own_memory_fact(object(index), 0, 1));
             context =
-                context.assume_proposition(Proposition::CResourceComposition(resources.clone()));
+                context.assume_proposition(Proposition::ResourceComposition(resources.clone()));
         }
         let context = context.with_store_owner(Some(resources));
         let (first, last) = (object(0), object(size - 1));
@@ -650,7 +766,7 @@ fn store_separation_work_is_independent_of_earlier_compositions() {
             let footprint = context.owned_store_footprint(&last, 4);
             (
                 context.access_owned_apart_from_store(&footprint, &last, &first, 4),
-                crate::kernel::memory_provenance::owned_composition_store_separated_evidence(
+                crate::kernel::memory_history::owned_composition_store_separated_evidence(
                     &last, 4, &first, 4, &context,
                 )
                 .is_some(),
@@ -665,24 +781,81 @@ fn store_separation_work_is_independent_of_earlier_compositions() {
     );
 }
 
+/// Ownership lookup declines an aliased access and accepts the written owned
+/// address. Neither query visits aliases of unrelated owned objects. The
+/// corresponding C proof supplies separation and transports the read explicitly.
 #[test]
+fn written_store_separation_and_alias_refusal_ignore_unrelated_objects() {
+    let pointer = |index: u64| Address::symbolic(Variable(97_100 + index));
+    let equal = |left: &Address, right: &Address| {
+        Proposition::condition_is(
+            StoredConditionTerm::address_equal(&left.clone(), &right.clone()),
+            true,
+        )
+    };
+    let (q, identity, marker) = (pointer(0), pointer(1), pointer(2));
+    let write = q.offset_by_bytes(8);
+    for explicit_owners in [false, true] {
+        let mut work = Vec::new();
+        for size in [8u64, 32, 128] {
+            let mut resources = ResourceContext::new()
+                .unchecked_with_fact(own_memory_fact(identity.clone(), 2, 4))
+                .unchecked_with_fact(own_memory_fact(marker.clone(), 0, 1));
+            let mut context = PureFactContext::new().assume_proposition(equal(&q, &identity));
+            for index in 0..size {
+                let (object, alias) = (pointer(10 + 2 * index), pointer(11 + 2 * index));
+                resources = resources.unchecked_with_fact(own_memory_fact(object.clone(), 0, 4));
+                context = context.assume_proposition(equal(&alias, &object));
+            }
+            let context =
+                context.assume_proposition(Proposition::ResourceComposition(resources.clone()));
+            let context = if explicit_owners {
+                context.with_store_owner(Some(resources))
+            } else {
+                context
+            };
+            let (separated, used) = crate::instrumentation::measure_deterministic_work(|| {
+                let footprint = context.owned_store_footprint(&write, 8);
+                let aliased = context.access_owned_apart_from_store(&footprint, &write, &marker, 4);
+                let written = identity.offset_by_bytes(8);
+                let footprint = context.owned_store_footprint(&written, 8);
+                (
+                    aliased,
+                    context.access_owned_apart_from_store(&footprint, &written, &marker, 4),
+                )
+            });
+            assert_eq!(separated, (false, true), "size={size}");
+            work.push(used);
+        }
+        assert!(
+            work.windows(2).all(|pair| pair[1] <= pair[0] + 8),
+            "aliased store separation work grows with unrelated objects (explicit owners={explicit_owners}): {work:?}"
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 3.8s in the parallel gate"]
 fn stated_pointer_separation_lookup_visits_only_its_anchor_index() {
     for cross_block in [false, true] {
-        let pointer = |id, right| Pointer {
-            block: if right && cross_block {
-                PointerBlock::Symbolic(Variable(941_000))
-            } else {
-                PointerBlock::ExternalArgument
-            },
-            offset: PointerOffsetTerm::Variable(Variable(id)),
+        let pointer = |id, right| {
+            Address::new(
+                if right && cross_block {
+                    AddressBase::Symbolic(Variable(941_000))
+                } else {
+                    AddressBase::ExternalArgument
+                },
+                AddressOffset::variable(Variable(id)),
+            )
         };
-        let fact = |id| Proposition::CResourceSeparate {
-            left: Box::new(CResource::Memory(memory_range(pointer(id, false), 0, 1))),
-            right: Box::new(CResource::Memory(memory_range(pointer(id + 1, true), 0, 1))),
+        let fact = |id| Proposition::ResourceSeparate {
+            left: Box::new(Resource::Memory(memory_range(pointer(id, false), 0, 1))),
+            right: Box::new(Resource::Memory(memory_range(pointer(id + 1, true), 0, 1))),
         };
         let left = pointer(1, false);
         let right = pointer(2, true);
-        let comparison = ConditionTerm::pointer_equal(left.clone(), right.clone());
+        let comparison = StoredConditionTerm::address_equal(&left.clone(), &right.clone());
         let mut overhead = Vec::new();
         let mut proof_overhead = Vec::new();
         for size in [16u64, 64, 256, 1024] {
@@ -710,7 +883,7 @@ fn stated_pointer_separation_lookup_visits_only_its_anchor_index() {
             assert_eq!(result, Some(false));
             assert!(work >= comparisons);
             overhead.push(work - comparisons);
-            let goal = Proposition::ConditionIs(comparison.clone(), false);
+            let goal = Proposition::condition_is(comparison.clone(), false);
             let (known, proof_work) =
                 crate::persistent::measure_persistent_work(|| context.contains_known(&goal));
             assert!(known);
@@ -735,21 +908,26 @@ fn stated_pointer_separation_lookup_visits_only_its_anchor_index() {
 
 #[test]
 fn kept_frame_class_lookup_adds_only_selected_physical_coverage() {
-    let pointer = |id| Pointer {
-        block: PointerBlock::Symbolic(Variable(id)),
-        offset: PointerOffsetTerm::Constant(0),
+    let pointer = |id| {
+        Address::new(
+            AddressBase::Symbolic(Variable(id)),
+            AddressOffset::constant(0),
+        )
     };
     let queried = pointer(951_001);
     let middle = pointer(951_002);
     let owner = pointer(951_003);
     let assumptions = PureFactContext::new()
-        .assume_condition(
-            ConditionTerm::pointer_equal(queried.clone(), middle.clone()),
+        .assume_condition_field(
+            StoredConditionTerm::address_equal(&queried.clone(), &middle.clone()),
             true,
         )
-        .assume_condition(ConditionTerm::pointer_equal(middle, owner.clone()), true);
+        .assume_condition_field(
+            StoredConditionTerm::address_equal(&middle, &owner.clone()),
+            true,
+        );
     let fact = |base| {
-        CResourceFact::own_memory(CMemoryRange::new_with_element_width(
+        ResourceFact::own_memory(MemoryRange::new_with_element_width(
             base,
             0u32.into(),
             1u32.into(),
@@ -790,27 +968,29 @@ fn kept_frame_class_lookup_adds_only_selected_physical_coverage() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.7s in the parallel gate"]
 fn rechecked_kept_frame_checks_selected_equality_without_rebuilding_foreign_inputs() {
-    let pointer = |id| Pointer::symbolic(Variable(id));
+    let pointer = |id| Address::symbolic(Variable(id));
     let queried = pointer(954_001);
     let middle = pointer(954_002);
     let owner = pointer(954_003);
     for size in [4u64, 16, 64, 256] {
         let inputs = || {
             let mut facts = PureFactContext::new()
-                .assume_condition(
-                    ConditionTerm::pointer_equal(queried.clone(), middle.clone()),
+                .assume_condition_field(
+                    StoredConditionTerm::address_equal(&queried.clone(), &middle.clone()),
                     true,
                 )
-                .assume_condition(
-                    ConditionTerm::pointer_equal(middle.clone(), owner.clone()),
+                .assume_condition_field(
+                    StoredConditionTerm::address_equal(&middle.clone(), &owner.clone()),
                     true,
                 );
             for index in 0..size {
-                facts = facts.assume_condition(
-                    ConditionTerm::pointer_equal(
-                        pointer(955_000 + index),
-                        pointer(957_000 + index),
+                facts = facts.assume_condition_field(
+                    StoredConditionTerm::address_equal(
+                        &pointer(955_000 + index),
+                        &pointer(957_000 + index),
                     ),
                     true,
                 );
@@ -821,14 +1001,16 @@ fn rechecked_kept_frame_checks_selected_equality_without_rebuilding_foreign_inpu
         let recheck = inputs();
         let control = inputs();
         let mut ranges = ResourceContext::new_with_equalities(&first).unchecked_with_fact(
-            CResourceFact::own_memory(CMemoryRange::new(owner.clone(), 2u32.into(), 4u32.into())),
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+                owner.clone(),
+                2,
+                4,
+            )),
         );
         for index in 0..size {
-            ranges = ranges.unchecked_with_fact(CResourceFact::own_memory(CMemoryRange::new(
-                pointer(955_000 + index),
-                0u32.into(),
-                1u32.into(),
-            )));
+            ranges = ranges.unchecked_with_fact(ResourceFact::own_memory(
+                crate::kernel::test_terms::int32_literal_range(pointer(955_000 + index), 0, 1),
+            ));
         }
         let kept = crate::kernel::primitives::CallKeptRanges::new(ranges, Vec::new(), None);
         let access = queried.offset_by_bytes(8);
@@ -859,15 +1041,15 @@ fn rechecked_kept_frame_checks_selected_equality_without_rebuilding_foreign_inpu
 
 #[test]
 fn one_owned_member_does_not_trigger_store_alias_reasoning() {
-    use crate::kernel::memory_provenance::{
+    use crate::kernel::memory_history::{
         count_composition_store_alias_queries, owned_composition_store_separated_evidence,
     };
 
-    let base = Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::scale_int32(Bitvector32Term::Variable(Variable(99_700)), 4),
-    };
-    let index = Bitvector32Term::Variable(Variable(99_701));
+    let base = Address::new(
+        AddressBase::ExternalArgument,
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(99_700)), 4),
+    );
+    let index = OldMachineTerm::var(Variable(99_701));
     let write = base.offset_by_bytes(12);
     let read = base.offset_by_int32_elements(index.clone());
     let mut samples = Vec::new();
@@ -875,26 +1057,32 @@ fn one_owned_member_does_not_trigger_store_alias_reasoning() {
         let resources =
             ResourceContext::new().unchecked_with_fact(own_memory_fact(base.clone(), 0, 64));
         let mut context = PureFactContext::new()
-            .assume_proposition(Proposition::CResourceComposition(resources))
-            .assume_condition(
-                ConditionTerm::Bitvector32SignedLessEqual(
-                    Box::new(0.into()),
-                    Box::new(index.clone()),
+            .assume_proposition(Proposition::ResourceComposition(resources))
+            .assume_condition_field(
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::LessEqual,
+                    [&0.into(), &index],
                 ),
                 true,
             )
-            .assume_condition(
-                ConditionTerm::Bitvector32SignedLessThan(
-                    Box::new(index.clone()),
-                    Box::new(64.into()),
+            .assume_condition_field(
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::LessThan,
+                    [&index, &64.into()],
                 ),
                 true,
             );
         for unrelated in 0..size {
-            context = context.assume_condition(
-                ConditionTerm::Bitvector32SignedLessThan(
-                    Box::new(Bitvector32Term::Variable(Variable(100_000 + unrelated))),
-                    Box::new(1000.into()),
+            context = context.assume_condition_field(
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::LessThan,
+                    [
+                        &OldMachineTerm::var(Variable(100_000 + unrelated)),
+                        &1000.into(),
+                    ],
                 ),
                 true,
             );
@@ -926,42 +1114,29 @@ fn one_owned_member_does_not_trigger_store_alias_reasoning() {
 fn fixed_overlapping_ranges_ignore_unrelated_separation_facts() {
     let samples = [4u64, 8, 16, 32].map(|size| {
         let _session = crate::kernel::VerificationSession::enter();
-        let base = Pointer {
-            block: PointerBlock::ExternalArgument,
-            offset: PointerOffsetTerm::scale_int32(
-                Bitvector32Term::Variable(Variable(9_893_000)),
-                4,
-            ),
-        };
-        let outer = CMemoryRange::new(base.clone(), 0u32.into(), 6u32.into());
-        let inner = CMemoryRange::new(base, 2u32.into(), 4u32.into());
+        let base = Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(9_893_000)), 4),
+        );
+        let outer = crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 6);
+        let inner = crate::kernel::test_terms::int32_literal_range(base, 2, 4);
         let mut facts = PureFactContext::new();
         for index in 0..size {
-            let a = Pointer {
-                block: PointerBlock::ExternalArgument,
-                offset: PointerOffsetTerm::scale_int32(
-                    Bitvector32Term::Variable(Variable(9_894_000 + index * 2)),
-                    4,
-                ),
-            };
-            let b = Pointer {
-                block: PointerBlock::ExternalArgument,
-                offset: PointerOffsetTerm::scale_int32(
-                    Bitvector32Term::Variable(Variable(9_894_001 + index * 2)),
-                    4,
-                ),
-            };
-            facts = facts.assume_proposition(Proposition::CResourceSeparate {
-                left: Box::new(CResource::Memory(CMemoryRange::new(
-                    a,
-                    0u32.into(),
-                    1u32.into(),
-                ))),
-                right: Box::new(CResource::Memory(CMemoryRange::new(
-                    b,
-                    0u32.into(),
-                    1u32.into(),
-                ))),
+            let a = Address::new(
+                AddressBase::ExternalArgument,
+                AddressOffset::scale_int32(OldMachineTerm::var(Variable(9_894_000 + index * 2)), 4),
+            );
+            let b = Address::new(
+                AddressBase::ExternalArgument,
+                AddressOffset::scale_int32(OldMachineTerm::var(Variable(9_894_001 + index * 2)), 4),
+            );
+            facts = facts.assume_proposition(Proposition::ResourceSeparate {
+                left: Box::new(Resource::Memory(
+                    crate::kernel::test_terms::int32_literal_range(a, 0, 1),
+                )),
+                right: Box::new(Resource::Memory(
+                    crate::kernel::test_terms::int32_literal_range(b, 0, 1),
+                )),
             });
         }
         let (separate, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -979,4 +1154,54 @@ fn fixed_overlapping_ranges_ignore_unrelated_separation_facts() {
         samples.iter().all(|work| *work <= samples[0] + 64),
         "fixed overlap must not scan unrelated separation authority: {samples:?}"
     );
+}
+
+/// Without explicit store owners, history still supplies separation, but a
+/// store must select compositions by both accesses rather than scan history.
+#[test]
+fn ownerless_store_separation_ignores_unrelated_composition_history() {
+    let object = |index| {
+        Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::variable(Variable(950_000 + index)),
+        )
+    };
+    for growing_partition in [false, true] {
+        let mut samples = Vec::new();
+        for size in [8u64, 32, 128] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let mut resources =
+                ResourceContext::new().unchecked_with_fact(own_memory_fact(object(0), 0, 1));
+            let mut context = PureFactContext::new()
+                .assume_proposition(Proposition::ResourceComposition(resources.clone()));
+            for index in 1..=size {
+                if !growing_partition {
+                    resources = ResourceContext::new();
+                }
+                resources = resources.unchecked_with_fact(own_memory_fact(object(index), 0, 1));
+                context =
+                    context.assume_proposition(Proposition::ResourceComposition(resources.clone()));
+            }
+            // Only this last composition holds the pair. In the growing
+            // partition it adds the read, not the write: querying only the
+            // write's index bucket would miss it.
+            let write = object(if growing_partition { 0 } else { size });
+            let read = object(size + 1);
+            resources = resources.unchecked_with_fact(own_memory_fact(read.clone(), 0, 1));
+            context = context.assume_proposition(Proposition::ResourceComposition(resources));
+            let (answers, work) = crate::instrumentation::measure_deterministic_work(|| {
+                let footprint = context.owned_store_footprint(&write, 4);
+                (
+                    context.access_owned_apart_from_store(&footprint, &write, &read, 4),
+                    context.access_owned_apart_from_store(&footprint, &write, &object(size + 2), 4),
+                )
+            });
+            assert_eq!(answers, (true, false));
+            samples.push(work);
+        }
+        assert!(
+            samples.windows(2).all(|pair| pair[1] <= pair[0] + 8),
+            "ownerless store separation scans history (growing partition={growing_partition}): {samples:?}"
+        );
+    }
 }

@@ -26,8 +26,6 @@ int32 walk(int32 n) {
 ```
 
 ```click
-import click::machine_integer;
-
 verifying "c_decreases_pure_expression_recursion_in_havocked_loop.c";
 
 function level(n: int32) -> int32 {
@@ -46,27 +44,24 @@ int32 walk(int32 n) {
         invariant n >= 0;
         invariant n <= old(n);
         invariant result == 0;
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             have 0 <= level(n - 1) by {
-                unfold(level(n - 1));
-                simp();
+                reveal(level(n - 1));
+                close();
             }
             have level(n - 1) < level(old(n)) by {
-                unfold(level(n - 1));
-                unfold(level(old(n)));
-                apply(int32_positive_predecessor_strictly_decreases(n)) using {
-                    n > 0;
-                };
-                simp();
+                reveal(level(n - 1));
+                reveal(level(old(n)));
+                have n - 1 < n;
+                close();
             }
             step();
             step();
-            close_invariants();
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 

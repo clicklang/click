@@ -12,10 +12,10 @@ int caller(void) { return invoke(&table); }
 ```click
 verifying "inline_wrong.c";
 contract int32 One() { ensures result == 1; }
-int32 one() { ensures result == 1; } by { execute(); normalize(); }
-int32 two() { ensures result == 2; } by { execute(); normalize(); }
+int32 one() { ensures result == 1; } by { step_until(function.exit); close(); }
+int32 two() { ensures result == 2; } by { step_until(function.exit); close(); }
 theorem one_contract() {
-    ensures One(&one) by { unfold(One); simp(); }
+    ensures One(&one) by { reveal(One(&one)); close(); }
 }
 resource callback_table(p: const struct callbacks*) {
     views p->run;
@@ -24,17 +24,16 @@ resource callback_table(p: const struct callbacks*) {
 int32 invoke(const struct callbacks* p) {
     views callback_table(p);
     ensures result == 1;
-} by { open(callback_table(p)) { execute(); simp(); } }
+} by { with(callback_table(p)) { } }
 int32 caller() {
     views table.run;
     ensures result == 1;
 } by {
     apply(one_contract());
     fold(callback_table(&table));
-    execute(); simp();
 }
 ```
 
 ```expect
-fail: no `One(&two#inline:inline_wrong.c)` fact is available
+fail: unproved obligation: `One(table.run)`
 ```

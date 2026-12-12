@@ -19,8 +19,11 @@ the tactics with their classes, then the topics with their titles.
 - A tactic, such as `normalize`, `step`, or `apply`, prints every form of that
   tactic from the [tactic reference](../tactics/index.md), each with its
   class (simple, smart, or control) and what a refusal by that class means,
-  followed by the reference sections for those forms. `auto` prints the
-  automation section.
+  followed by the reference sections for those forms. `implicit` prints the
+  automation section, which describes the implicit tail that ends every
+  script. The names `known`, `solve`, `assumption`, and `arithmetic` all print
+  the reference for `close`. The name `execute_until` prints `step_until`.
+  Both `auto` and `execute` print `implicit`.
 - A topic prints one page. A page is named by its file name, such as
   `tracing` or `verify`; an `index.md` page by its directory, such as
   `tactics`; and the start page is `start`. A name two pages share, such as
@@ -34,21 +37,27 @@ closest names.
 
 ## Use in refusals
 
-A proof error from [`click verify`](verify.md) that Click can attribute to a
+A tactic refusal from [`click verify`](verify.md) that Click can attribute to a
 written tactic ends with what refused it and the entry that documents it:
 
 ```text
-refused by: `normalize` (simple: a refusal within its documented behavior is a bug)
-see: click docs normalize
+refused by: `rewrite` (simple: a refusal within its documented behavior is a bug)
+see: click docs rewrite
 ```
 
 The class comes from the written tactic's form in the tactic table: written
-`apply(t(x))` is smart and `apply(t(x)) using { ... }` is simple. A C
-statement's open requirement is proved by `auto`: the written smart tactic
-that reached the statement, or else the implicit `auto` of a written step. Its
-refusal names that `auto`, which is smart, and the implicit one points at
-`click docs tracing`. A control tactic such as `have` prints only its
+`apply(t(x))` is a simple named theorem application. A C
+statement's open requirement is proved by the written smart tactic that
+reached the statement, such as `step_until`, or else by the implicit closer of
+a written step. That closer is smart,
+and its refusal points at `click docs tracing`. A control tactic such as `have` prints only its
 entry, since its refusal comes from a tactic it contains.
+
+A failed search in `close()` reports:
+
+```text
+refused by: `close` (smart: it may miss; if the goal holds, prove it through smaller steps)
+```
 
 ## Exit status
 

@@ -19,20 +19,20 @@ int32 f(int32 n) {
     ensures result == 0;
 } by {
     if n > 0 {
-        have n > 0 by simp();
-        have n >= 0 by { arithmetic() using { n > 0; }; }
+        have n > 0 by close();
+        have n >= 0 by { deduce(n > 0); }
         loop {
             invariant n >= 0;
         }
-        execute();
-        simp();
+        step_until(function.exit);
+        close();
     } else {
         loop {
             decreases 0;
             invariant n <= 0;
         }
-        execute();
-        simp();
+        step_until(function.exit);
+        close();
     }
 }
 ```

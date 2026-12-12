@@ -1,7 +1,7 @@
 # Grouped post-execution tactics respect source order
 
-`simp()` closes only claims provable at its position. A fact established by a
-later `have` does not retroactively affect that earlier `simp()` tactic.
+`close()` closes only claims provable at its position. A fact established by a
+later `have` does not retroactively affect that earlier `close()` tactic.
 
 ```c filename=grouped_post_order.c
 int32 identity(int32 x) {
@@ -15,11 +15,11 @@ verifying "grouped_post_order.c";
 int32 identity(int32 x) {
     ensures exists (k: int32) { k + 1 == result + 1 };
 } by {
-    execute();
-    simp();
+    step_until(function.exit);
+    close();
     have exists (k: int32) { k + 1 == result + 1 } by {
-        witness { k: result };
-        simp();
+        witness(result);
+        close();
     }
 }
 ```

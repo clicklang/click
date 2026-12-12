@@ -13,18 +13,17 @@ void repair() {
     produces tag: marker();
     ensures tag.value == 1;
 } by {
-    execute();
+    step_until(function.exit);
     let tag = fold(marker(), { value: 1 });
-    simp();
+    close();
 }
 void finish(int32* p) {
     views viewed(p);
     produces tag: marker();
     ensures tag.value == 2;
 } by {
-    open(viewed(p)) {
-        let { tag: tag } = step(repair, {});
-        execute(); simp();
+    with(viewed(p)) {
+        let { tag: tag } = step(repair);
     }
 }
 ```

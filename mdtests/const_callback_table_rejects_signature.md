@@ -27,5 +27,5 @@ verifying "mismatched_callback_table.c";
 ```
 
 ```expect
-fail:callback signature mismatch: expected Int32 (Int32, Int32), got Int32 (Int32)
+fail:callback signature mismatch: expected int (int, int), got int (int)
 ```

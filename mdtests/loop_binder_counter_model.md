@@ -26,8 +26,6 @@ void bump_n(struct cell* p, int32 n) {
 ```
 
 ```click
-import click::machine_integer;
-
 verifying "loop_binder_counter_model.c";
 
 resource counter(p: struct cell*) {
@@ -52,73 +50,20 @@ void bump_n(struct cell* p, int32 n) {
         invariant i <= n;
         invariant c.count == old(c.count) + i;
 
-        initialize by simp();
-        preserve by {
-            have c.count == i by { simp() using { c.count == old(c.count) + i; old(c.count) == 0; }; }
+        initialize by close();
+        maintain by {
+            have c.count == i by {
+                rewrite(to_integer(c.count), to_integer((old(c.count) + i)));
+                rewrite(at(function.entry, c.count), at(function.entry, 0));
+                close();
+            }
             unfold(c);
             step();
             step();
-            let c = fold(counter(p), { count: old(c.count) + i });
-            close_invariants() by {
-                both {
-                    apply(int32_increment_greater_equal_lower_bound(at(statement(3).entry, i), at(statement(3).entry, 0), at(statement(3).entry, n))) using {
-                        at(statement(3).entry, i) >= at(statement(3).entry, 0);
-                        at(statement(3).entry, i) < at(statement(3).entry, n);
-                    };
-                } and {
-                    both {
-                        intro();
-                        apply(int32_increment_upper_bound(at(statement(3).entry, i), at(statement(3).entry, n))) using {
-                            at(statement(3).entry, i) < at(statement(3).entry, n);
-                        };
-                    } and {
-                        both {
-                            intro();
-                            intro();
-                            simp();
-                        } and {
-                            both {
-                                arithmetic_certificate signed_int32 {
-                                    premise 0: n >= 0 => n >= 0;
-                                    premise 1: at(statement(3).entry, i) >= at(statement(3).entry, 0) => at(statement(3).entry, i) >= at(statement(3).entry, 0);
-                                    premise 2: at(statement(3).entry, i) < at(statement(3).entry, n) => at(statement(3).entry, i) < at(statement(3).entry, n);
-                                    premise 3: n <= 1000 => n <= 1000;
-                                    interval_from_affine 0 (n) (0) (2147483647);
-                                    interval_from_affine 3 (n) (-2147483648) (1000);
-                                    interval_intersect 4, 5 (0) (1000);
-                                    interval_from_affine 1 (at(statement(3).entry, i)) (0) (2147483647);
-                                    interval_subtract 6, 7 6 (-2147483647) (1000);
-                                    interval_atom (1) (1) (1);
-                                    interval_subtract 8, 9 8 (-2147483648) (999);
-                                    affine_conclusion 2 10 => 0 <= ((n - at(statement(3).entry, i)) - 1);
-                                    conclusion 11;
-                                }
-                            } and {
-                                arithmetic_certificate signed_int32 {
-                                    premise 0: n >= 0 => n >= 0;
-                                    premise 1: at(statement(3).entry, i) >= at(statement(3).entry, 0) => at(statement(3).entry, i) >= at(statement(3).entry, 0);
-                                    premise 2: n <= 1000 => n <= 1000;
-                                    interval_from_affine 0 (n) (0) (2147483647);
-                                    interval_from_affine 2 (n) (-2147483648) (1000);
-                                    interval_intersect 3, 4 (0) (1000);
-                                    interval_from_affine 1 (at(statement(3).entry, i)) (0) (2147483647);
-                                    interval_subtract 5, 6 5 (-2147483647) (1000);
-                                    interval_atom (1) (1) (1);
-                                    interval_subtract 7, 8 7 (-2147483648) (999);
-                                    trivial => 0 <= 0;
-                                    affine_conclusion_pair 10 9 7 => ((n - at(statement(3).entry, i)) - 1) < (n - at(statement(3).entry, i));
-                                    conclusion 11;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            let c = fold(counter(p), { count: (old(c.count) + i) });
         }
     }
     have i == n;
-    execute();
-    simp();
 }
 ```
 

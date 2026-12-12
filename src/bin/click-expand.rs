@@ -4,19 +4,19 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use click::cli::{
-    self, CInput, RunLimits, containing_directory, looks_like_mdtest, parse_duration,
-    parse_source_line_location, prepare_mdtest_inputs, read_c_inputs, read_click_project,
-    read_lone_sidecar_inputs, read_mdtest, read_mdtest_project_if_needed, source_refs,
+    self, RunLimits, VerificationInput, containing_directory, looks_like_mdtest, parse_duration,
+    parse_source_line_location, prepare_mdtest_inputs, read_lone_sidecar_inputs, read_mdtest,
+    read_mdtest_click_project, source_refs,
 };
 use click::surface::{
     ClickProject, SmartTacticCandidate, SmartTacticSelectionError,
-    expand_c0_prepared_tactic_source_at, expand_c0_tactic_source_at,
+    expand_c_prepared_tactic_source_at, expand_c_tactic_source_at,
     expand_program_prepared_tactic_source_at, expand_project_tactic_source_at,
-    map_verifying_source_paths, project_select_smart_tactic, project_tactic_source_position,
-    tactic_source_position, verify_project_at, verify_sources_at,
+    project_select_smart_tactic, project_tactic_source_position, tactic_source_position,
+    verify_project_at, verify_sources_at,
 };
 
-const USAGE: &str = "usage: click expand [--work-limit <UNITS>] [--time-limit <DURATION>] [--output <PATH> | --in-place] <sidecar.click|mdtest.md>:<line>[:<column>]\n       click expand --claim <LABEL|PATH:LINE[:COLUMN]> [--work-limit <UNITS>] [--time-limit <DURATION>] [--output <PATH> | --in-place] <sidecar.click|mdtest.md>\n\n--claim selects a claim by its label or by a line its clause or proof covers. Expansion is checked before output; a --claim expansion is checked with the implicit `auto` off, so it is self-contained. With --in-place, the original is atomically replaced only after targeted verification succeeds.\n\nThe whole command, generating the expansion and checking it, has a deterministic budget of --work-limit units (default 50000000), beside every tactic's own work budget. --time-limit (default 10m) is only a wall-clock crash-containment bound for a hung or CPU-starved run, not a verdict about the proof.";
+const USAGE: &str = "usage: click expand [--work-limit <UNITS>] [--time-limit <DURATION>] [--output <PATH> | --in-place] <sidecar.click|mdtest.md>:<line>[:<column>]\n       click expand --claim <PATH:LINE[:COLUMN]|program.termination> [--work-limit <UNITS>] [--time-limit <DURATION>] [--output <PATH> | --in-place] <sidecar.click|mdtest.md>\n\n--claim selects a claim by its name, the position its keyword is written at, or by any line its clause or proof covers. Expansion is checked before output. Whole-claim expansions are checked with proof search disabled. With --output, write the rewrite beside the input. With --in-place, atomically replace the input after targeted verification succeeds.\n\nGenerating the expansion and checking it each have their own deterministic budget of --work-limit units (default 50000000, `click verify`'s), beside every tactic's own work budget; a budget that runs out names its phase. --time-limit (default 10m) is only a wall-clock crash-containment bound for a hung or CPU-starved run, not a verdict about the proof.";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Arguments {
@@ -45,15 +45,18 @@ pub(crate) fn entry_with(arguments: impl IntoIterator<Item = String>) -> Result<
         return Ok(());
     }
     let arguments = parse_arguments(raw)?;
-    cli::with_run_limits("click expand", arguments.limits, || {
-        let artifact = run_bounded(&arguments)?;
+    cli::with_phased_run_limits("click expand", arguments.limits, || {
+        let expanded = run_bounded(&arguments)?;
         check_expansion_deadline("writing the verified expansion")?;
-        if arguments.in_place {
-            atomic_replace(&arguments.click_path, artifact.source.as_bytes())
-        } else if let Some(output) = &arguments.output {
-            write_context_preserved(&arguments, output, &artifact)
+        let destination = if arguments.in_place {
+            Some(arguments.click_path.as_path())
         } else {
-            print!("{}", artifact.source);
+            arguments.output.as_deref()
+        };
+        if let Some(destination) = destination {
+            atomic_replace(destination, expanded.as_bytes())
+        } else {
+            print!("{expanded}");
             Ok(())
         }
     })
@@ -106,7 +109,8 @@ fn parse_arguments(arguments: impl IntoIterator<Item = String>) -> Result<Argume
             claim = Some(
                 arguments
                     .next()
-                    .ok_or_else(|| format!("missing label after `--claim`\n{USAGE}"))?,
+                    .map(|claim| click::surface::strip_printed_owner(&claim).to_string())
+                    .ok_or_else(|| format!("missing claim after `--claim`\n{USAGE}"))?,
             );
         } else if argument.starts_with('-') {
             return Err(format!("unknown option `{argument}`\n{USAGE}"));
@@ -139,19 +143,13 @@ fn parse_arguments(arguments: impl IntoIterator<Item = String>) -> Result<Argume
 
 #[cfg(test)]
 fn run(arguments: &Arguments) -> Result<String, String> {
-    cli::with_run_limits("click expand", arguments.limits, || {
-        run_bounded(arguments).map(|artifact| artifact.source)
-    })
+    cli::with_phased_run_limits("click expand", arguments.limits, || run_bounded(arguments))
 }
 
-/// One verified artifact. `claim` is the proof unit label whose expansion the
-/// output-context check re-verifies.
-struct ExpandedArtifact {
-    source: String,
-    claim: String,
-}
-
-fn run_bounded(arguments: &Arguments) -> Result<ExpandedArtifact, String> {
+fn run_bounded(arguments: &Arguments) -> Result<String, String> {
+    if let Some(output) = &arguments.output {
+        check_output_directory(&arguments.click_path, output)?;
+    }
     if looks_like_mdtest(&arguments.click_path) {
         return run_mdtest(arguments);
     }
@@ -161,9 +159,12 @@ fn run_bounded(arguments: &Arguments) -> Result<ExpandedArtifact, String> {
             arguments.click_path.display()
         )
     })?;
-    let (project, inputs) = read_lone_sidecar_inputs(&arguments.click_path, &click_source)?;
-    let (claim, expanded) = generate_expansion(|| {
-        expand_selection(
+    let (project, inputs, selected) = generate_expansion(arguments.limits.work, || {
+        let (project, inputs) = read_lone_sidecar_inputs(&arguments.click_path, &click_source)?;
+        if let Some(output) = &arguments.output {
+            check_sidecar_output(&arguments.click_path, output, &inputs)?;
+        }
+        let selected = expand_selection(
             Some(&project),
             &click_source,
             &inputs,
@@ -172,189 +173,60 @@ fn run_bounded(arguments: &Arguments) -> Result<ExpandedArtifact, String> {
                 path: &arguments.click_path,
                 line_offset: 0,
             },
-        )
+        )?;
+        Ok((project, inputs, selected))
     })?;
-    let expanded = verified_expansion(
-        Some(&project),
-        &click_source,
-        expanded,
-        &inputs,
-        &claim,
-        matches!(arguments.selection, Selection::Claim(_)),
-    )?;
-    Ok(ExpandedArtifact {
-        source: expanded,
-        claim,
-    })
+    verified_expansion(Some(&project), &click_source, selected, &inputs, arguments)
 }
 
-/// Prepares the exact bytes that `--output` may write.
-///
-/// A source-bundle sidecar relocated into another directory keeps its
-/// `verifying` declarations' meaning through one consistent rebasing: each
-/// relative declaration is respelled relative to the output directory so it
-/// selects the same file, and the rebased artifact is re-verified through the
-/// output path's own loading rules before anything is written. A prepared
-/// import anchors its manifest, roots, and locked artifacts next to the
-/// sidecar, so a `--output` that moves or renames it cannot preserve that
-/// identity and is rejected before writing. In-place output and mdtest output
-/// keep context unchanged.
-fn write_context_preserved(
-    arguments: &Arguments,
-    output: &Path,
-    artifact: &ExpandedArtifact,
-) -> Result<(), String> {
-    let write_artifact = |content: &str| {
-        fs::write(output, content.as_bytes())
-            .map_err(|error| format!("failed to write `{}`: {error}", output.display()))
-    };
-    if looks_like_mdtest(&arguments.click_path) {
-        return write_artifact(&artifact.source);
-    }
-    let source_dir = containing_directory(&arguments.click_path).to_path_buf();
+fn check_output_directory(input: &Path, output: &Path) -> Result<(), String> {
+    let input_dir = containing_directory(input);
     let output_dir = containing_directory(output);
-    let original_inputs = read_c_inputs(&arguments.click_path, &artifact.source)?;
-    let same_directory = same_path(&source_dir, output_dir);
-    let same_name = output.file_name() == arguments.click_path.file_name();
-    if original_inputs.is_prepared() {
-        if same_directory && same_name {
-            return write_artifact(&artifact.source);
-        }
-        let what = if same_name { "location" } else { "name" };
+    let canonical_directory = |directory: &Path| {
+        fs::canonicalize(directory).map_err(|error| {
+            format!(
+                "failed to resolve directory `{}`: {error}",
+                directory.display()
+            )
+        })
+    };
+    if canonical_directory(input_dir)? != canonical_directory(output_dir)? {
         return Err(format!(
-            "`--output` would relocate the prepared import sidecar's {what}; its import manifest and locked artifacts are anchored beside the sidecar, so an expansion must be written in place"
-        ));
-    }
-    if same_directory {
-        return write_artifact(&artifact.source);
-    }
-    if !output_dir.is_dir() {
-        return Err(format!(
-            "`--output` directory `{}` does not exist; an relocated sidecar cannot resolve its sources without it",
-            output_dir.display()
-        ));
-    }
-    let rebased = map_verifying_source_paths(&artifact.source, |declared| {
-        rebase_verifying_declaration(&source_dir, output_dir, declared)
-    })
-    .map_err(|error| error.report())?;
-    // The rebased artifact is verified through the rules the requested path
-    // will actually use, including a manifest hijacking the destination name,
-    // before the final bytes are promoted. The staged entry shares the output
-    // directory so `verifying` resolution and project rooting match exactly.
-    let hijacking_manifest = output.with_file_name(format!(
-        "{}.import.json",
-        output
-            .file_name()
-            .and_then(|name| name.to_str())
-            .ok_or_else(|| format!("output path `{}` has no valid filename", output.display()))?
-    ));
-    if fs::symlink_metadata(&hijacking_manifest).is_ok() {
-        return Err(format!(
-            "`--output` destination `{}` would be loaded as a prepared import through its adjacent import manifest; relocating a source-bundle sidecar there is refused",
-            output.display()
-        ));
-    }
-    let staged = temp_entry_for(output);
-    fs::write(&staged, rebased.as_bytes())
-        .map_err(|error| format!("failed to stage `{}`: {error}", staged.display()))?;
-    let verification = (|| -> Result<(), String> {
-        let (verified_project, verified_inputs) = read_lone_sidecar_inputs(&staged, &rebased)?;
-        let original_project = read_click_project(&arguments.click_path, &artifact.source)?;
-        if original_project.c_profile() != verified_project.c_profile() {
-            return Err("`--output` would change the Click project C configuration; place the output in the same project directory".to_string());
-        }
-        verify_expansion(
-            Some(&verified_project),
-            &rebased,
-            &verified_inputs,
-            &artifact.claim,
-            matches!(arguments.selection, Selection::Claim(_)),
-        )
-    })();
-    if let Err(verification) = verification {
-        let _ = fs::remove_file(&staged);
-        return Err(verification);
-    }
-    if let Err(error) = fs::rename(&staged, output) {
-        let _ = fs::remove_file(&staged);
-        return Err(format!(
-            "failed to promote the verified expansion to `{}`: {error}",
+            "`--output` must be in the input's directory `{}`, got `{}`",
+            input_dir.display(),
             output.display()
         ));
     }
     Ok(())
 }
 
-fn temp_entry_for(output: &Path) -> PathBuf {
+fn check_sidecar_output(
+    input: &Path,
+    output: &Path,
+    inputs: &VerificationInput,
+) -> Result<(), String> {
+    if inputs.is_prepared() && output.file_name() != input.file_name() {
+        return Err(
+            "use `--in-place` to write an expansion of a prepared import sidecar".to_string(),
+        );
+    }
     let name = output
         .file_name()
         .and_then(|name| name.to_str())
-        .unwrap_or("expanded.click");
-    output.with_file_name(format!(
-        ".click-expand-{}-{}",
-        TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed),
-        name
-    ))
-}
-
-/// Rebases one relative `verifying` declaration from the source directory to
-/// the output directory, keeping the same selected file. Absolute declarations
-/// need no rebasing.
-fn rebase_verifying_declaration(
-    source_dir: &Path,
-    output_dir: &Path,
-    declared: &str,
-) -> Option<String> {
-    let declared_path = Path::new(declared);
-    if declared_path.is_absolute() {
-        return None;
+        .ok_or_else(|| format!("output path `{}` has no valid filename", output.display()))?;
+    let config = output.with_file_name(format!("{name}.import.json"));
+    match fs::symlink_metadata(&config) {
+        Ok(_) => Err(cli::per_sidecar_config_refusal(&config)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("failed to inspect `{}`: {error}", config.display())),
     }
-    let selected = fs::canonicalize(source_dir.join(declared_path)).ok()?;
-    if !selected.is_file() {
-        return None;
-    }
-    let output_root = fs::canonicalize(output_dir).ok()?;
-    let selected = selected.components().collect::<Vec<_>>();
-    let output = output_root.components().collect::<Vec<_>>();
-    let shared = selected
-        .iter()
-        .zip(output.iter())
-        .take_while(|(left, right)| left == right)
-        .count();
-    let mut rebased = std::path::PathBuf::new();
-    for component in &output[shared..] {
-        if let std::path::Component::Normal(_) = component {
-            rebased.push("..");
-        }
-    }
-    for component in &selected[shared..] {
-        if let std::path::Component::Normal(component) = component {
-            rebased.push(component);
-        }
-    }
-    let rebased = rebased.to_string_lossy().into_owned();
-    (rebased != declared).then_some(rebased)
-}
-
-fn same_path(left: &Path, right: &Path) -> bool {
-    absolute_lexical(left) == absolute_lexical(right)
-}
-
-fn absolute_lexical(path: &Path) -> PathBuf {
-    if path.is_absolute() {
-        return path.to_path_buf();
-    }
-    std::env::current_dir()
-        .map(|current| current.join(path))
-        .unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// Expands a tactic inside an mdtest's ```click block. The location is given
 /// in `.md` file coordinates — the same coordinates `click profile` reports —
 /// and the output is the whole markdown file with the block's body replaced,
 /// so the same redirect workflow as sidecar expansion applies.
-fn run_mdtest(arguments: &Arguments) -> Result<ExpandedArtifact, String> {
+fn run_mdtest(arguments: &Arguments) -> Result<String, String> {
     let markdown = fs::read_to_string(&arguments.click_path).map_err(|error| {
         format!(
             "failed to read `{}`: {error}",
@@ -368,9 +240,13 @@ fn run_mdtest(arguments: &Arguments) -> Result<ExpandedArtifact, String> {
             arguments.click_path.display()
         )
     })?;
-    let inputs = prepare_mdtest_inputs(&mdtest)?;
-    let project = read_mdtest_project_if_needed(&arguments.click_path, click_source, &inputs)?;
-    let (claim, expanded) = generate_expansion(|| {
+    let (project, inputs, selected) = generate_expansion(arguments.limits.work, || {
+        let inputs = prepare_mdtest_inputs(&mdtest)?;
+        let project = Some(read_mdtest_click_project(
+            &arguments.click_path,
+            &mdtest,
+            click_source,
+        )?);
         let selection = match &arguments.selection {
             Selection::Tactic { line, column } => Selection::Tactic {
                 line: mdtest.click_line(*line)?,
@@ -382,24 +258,18 @@ fn run_mdtest(arguments: &Arguments) -> Result<ExpandedArtifact, String> {
             path: &arguments.click_path,
             line_offset: mdtest.click_start_line.saturating_sub(1),
         };
-        expand_selection(
+        let selected = expand_selection(
             project.as_ref(),
             click_source,
             &inputs,
             &selection,
             &location,
-        )
+        )?;
+        Ok((project, inputs, selected))
     })?;
-    let expanded = verified_expansion(
-        project.as_ref(),
-        click_source,
-        expanded,
-        &inputs,
-        &claim,
-        matches!(arguments.selection, Selection::Claim(_)),
-    )?;
-    let source = mdtest.replace_click_source(&markdown, &expanded)?;
-    Ok(ExpandedArtifact { source, claim })
+    let expanded =
+        verified_expansion(project.as_ref(), click_source, selected, &inputs, arguments)?;
+    mdtest.replace_click_source(&markdown, &expanded)
 }
 
 /// How a selection failure names file positions: the input path, and the
@@ -436,13 +306,19 @@ impl SelectionReport<'_> {
     }
 }
 
+struct SelectedExpansion {
+    claim: String,
+    source: String,
+    whole_claim: bool,
+}
+
 fn expand_selection(
     project: Option<&ClickProject>,
     click_source: &str,
-    inputs: &CInput,
+    inputs: &VerificationInput,
     selection: &Selection,
     report: &SelectionReport<'_>,
-) -> Result<(String, String), String> {
+) -> Result<SelectedExpansion, String> {
     match selection {
         Selection::Tactic { line, column } => {
             let selected = select_smart_tactic(project, click_source, inputs, *line, *column)
@@ -456,23 +332,37 @@ fn expand_selection(
                     *line,
                     *column,
                 ),
-                (None, CInput::Bundle(sources)) => {
-                    expand_c0_tactic_source_at(click_source, &source_refs(sources), *line, *column)
+                (None, VerificationInput::Bundle(sources)) => {
+                    expand_c_tactic_source_at(click_source, &source_refs(sources), *line, *column)
                 }
-                (None, CInput::Prepared(imports)) => {
-                    expand_c0_prepared_tactic_source_at(click_source, imports, *line, *column)
+                (None, VerificationInput::Prepared(imports)) => {
+                    expand_c_prepared_tactic_source_at(click_source, imports, *line, *column)
                 }
-                (None, CInput::PreparedProgram(import)) => {
+                (None, VerificationInput::PreparedProgram(import)) => {
                     expand_program_prepared_tactic_source_at(click_source, import, *line, *column)
                 }
             }
-            .map_err(|error| error.report())?;
-            Ok((claim, expanded))
+            .map_err(|error| {
+                format!(
+                    "{}\nOriginal tactic `{}` at {}:{}:{}",
+                    error.report(),
+                    selected.tactic_name,
+                    report.path.display(),
+                    line + report.line_offset,
+                    column,
+                )
+            })?;
+            Ok(SelectedExpansion {
+                claim,
+                source: expanded,
+                whole_claim: false,
+            })
         }
+
         Selection::Claim(requested) => {
-            // `--claim FILE:LINE[:COLUMN]` names the claim covering that line.
-            // Its position tells apart `loop` tactics proving one loop phase.
-            let (claim, at) = match cli::claim_at_argument(
+            // `--claim FILE:LINE[:COLUMN]` names the claim covering that line;
+            // a claim's printed name is the position of its keyword.
+            let claim = match cli::claim_at_argument(
                 requested,
                 report.path,
                 report.line_offset,
@@ -481,11 +371,8 @@ fn expand_selection(
                 inputs,
                 click::surface::ClaimLocationScope::Innermost,
             ) {
-                Some(selected) => {
-                    let selected = selected?;
-                    (selected.label, Some(selected.position))
-                }
-                None => (requested.clone(), None),
+                Some(selected) => selected?.label.as_str().to_string(),
+                None => requested.clone(),
             };
             // A loop phase proved inside a claim's proof script is checked
             // by verifying that claim.
@@ -494,24 +381,61 @@ fn expand_selection(
                 click_source,
                 &inputs.program_inputs(),
                 &claim,
-                at,
             )
-            .map_err(|error| error.report())?;
-            Ok((expansion.proof_unit, expansion.source))
+            .map_err(|error| {
+                format!(
+                    "{}\nOriginal selection `{requested}` in `{}`",
+                    error.report(),
+                    report.path.display()
+                )
+            })?;
+            // A loop phase inside its owner's proof rewrites only part of
+            // that proof. Compare resolved labels even for FILE:LINE input.
+            Ok(SelectedExpansion {
+                whole_claim: claim == expansion.proof_unit,
+                claim: expansion.proof_unit,
+                source: expansion.source,
+            })
         }
     }
 }
 
-fn generate_expansion<R>(operation: impl FnOnce() -> Result<R, String>) -> Result<R, String> {
-    let (result, events) = click::instrumentation::collect(operation);
-    if click::instrumentation::deadline_exceeded() {
-        return Err(expansion_limit_error(
-            "generating the selected tactic certificate",
-            &events,
-        ));
-    }
-    result
+/// The generation phase: reading the inputs, selecting the tactic and
+/// generating its certificate, under its own work budget
+/// ([`cli::within_phase_work_limit`]).
+fn generate_expansion<R>(
+    work: usize,
+    operation: impl FnOnce() -> Result<R, String>,
+) -> Result<R, String> {
+    cli::within_phase_work_limit(GENERATION_PHASE, work, || {
+        let (result, events) = click::instrumentation::collect(operation);
+        if click::instrumentation::deadline_exceeded() {
+            return phase_verdict(Err(expansion_limit_error(
+                "generating the selected tactic certificate",
+                &events,
+            )));
+        }
+        result
+    })
 }
+
+/// A phase's result, read inside the phase: a failure after its own work
+/// budget ran out is a work-limit verdict, as `click verify` reports one.
+fn phase_verdict<R>(result: Result<R, String>) -> Result<R, String> {
+    match result {
+        Err(message)
+            if click::instrumentation::run_work_exhaustion().is_some()
+                && !message.starts_with("work limit reached:") =>
+        {
+            Err(format!("work limit reached:\n  {message}"))
+        }
+        result => result,
+    }
+}
+
+/// The phases of `click expand`, each with its own `--work-limit` budget.
+const GENERATION_PHASE: &str = "expansion generation";
+const CHECKING_PHASE: &str = "expansion check";
 
 fn check_expansion_deadline(stage: &str) -> Result<(), String> {
     if click::instrumentation::deadline_exceeded() {
@@ -566,7 +490,7 @@ fn expansion_limit_error(
 fn select_smart_tactic(
     project: Option<&ClickProject>,
     click_source: &str,
-    inputs: &CInput,
+    inputs: &VerificationInput,
     line: usize,
     column: Option<usize>,
 ) -> Result<SmartTacticCandidate, SmartTacticSelectionError> {
@@ -583,81 +507,67 @@ fn select_smart_tactic(
     }
 }
 
-/// The expansion to write, verified: its grouped closers shortened
-/// (`tidy_expansion_closers`) when that form verifies, and as generated
-/// otherwise.
 fn verified_expansion(
     project: Option<&ClickProject>,
     click_source: &str,
-    expanded: String,
-    inputs: &CInput,
-    claim: &str,
-    whole_claim: bool,
+    selected: SelectedExpansion,
+    inputs: &VerificationInput,
+    arguments: &Arguments,
 ) -> Result<String, String> {
-    if let Some(tidied) = click::surface::tidy_expansion_closers(click_source, &expanded)
-        && verify_expansion(project, &tidied, inputs, claim, whole_claim).is_ok()
-    {
-        return Ok(tidied);
-    }
-    verify_expansion(project, &expanded, inputs, claim, whole_claim)?;
+    let SelectedExpansion {
+        claim,
+        source: expanded,
+        whole_claim,
+    } = selected;
+    // The checking phase: the generated proof must verify within its own
+    // budget, whatever generating it cost.
+    cli::within_phase_work_limit(CHECKING_PHASE, arguments.limits.work, || {
+        phase_verdict(verify_expansion(
+            project,
+            click_source,
+            &expanded,
+            inputs,
+            &claim,
+            whole_claim,
+        ))
+    })
+    .map_err(|error| {
+        let path = arguments.click_path.display();
+        let selection = match &arguments.selection {
+            Selection::Claim(label) => format!("`{label}` in `{path}`"),
+            Selection::Tactic { line, column } => match column {
+                Some(column) => format!("`{path}:{line}:{column}` in `{claim}`"),
+                None => format!("`{path}:{line}` in `{claim}`"),
+            },
+        };
+        format!("{error}\nOriginal selection {selection}")
+    })?;
     Ok(expanded)
 }
 
 /// Checks the expansion before it is written. A whole claim's expansion has
-/// nothing smart left, so it is checked with the implicit `auto` off and so
-/// shown self-contained; a single site's leaves
-/// the claim's other steps and smart tactics, which still use it.
+/// nothing smart left, so that claim is checked with proof search disabled
+/// and so shown self-contained, while the proofs around it keep the closer
+/// they were written against, as in `click audit`. A single site's
+/// expansion leaves the claim's other steps and smart tactics, which still
+/// use it.
 fn verify_expansion(
     project: Option<&ClickProject>,
+    original: &str,
     expanded: &str,
-    inputs: &CInput,
+    inputs: &VerificationInput,
     claim: &str,
     whole_claim: bool,
 ) -> Result<(), String> {
-    let check = || {
-        if whole_claim {
-            click::surface::without_implicit_auto(|| {
-                verify_expansion_now(project, expanded, inputs, claim)
-            })
-        } else {
-            verify_expansion_now(project, expanded, inputs, claim)
-        }
-    };
-    check()
-}
-
-fn verify_expansion_now(
-    project: Option<&ClickProject>,
-    expanded: &str,
-    inputs: &CInput,
-    claim: &str,
-) -> Result<(), String> {
-    let (result, events) = click::instrumentation::collect(|| {
-        let rewritten = project.map(|project| project.with_entry_source(expanded.to_string()));
-        let position = match (&rewritten, inputs) {
-            (Some(project), _) => {
-                project_tactic_source_position(project, &inputs.program_inputs(), claim, 0)
-            }
-            (None, inputs) => tactic_source_position(expanded, &inputs.program_inputs(), claim, 0),
-        }
-        .map_err(|error| error.report())?;
-        let result = match (&rewritten, inputs) {
-            (Some(project), _) => verify_project_at(
-                project,
-                &inputs.program_inputs(),
-                position.line,
-                position.column,
-            ),
-            (None, inputs) => verify_sources_at(
-                expanded,
-                &inputs.program_inputs(),
-                position.line,
-                position.column,
-            ),
-        };
-        result
-            .map(|_| ())
-            .map_err(|error| format!("expanded proof did not verify: {}", error.report()))
+    // The rewrite keeps the claim but may move where it is written.
+    let (claim, events) = click::instrumentation::collect(|| {
+        click::surface::claim_in_rewritten_source(
+            project,
+            original,
+            expanded,
+            &inputs.program_inputs(),
+            claim,
+        )
     });
     if click::instrumentation::deadline_exceeded() {
         return Err(expansion_limit_error(
@@ -665,7 +575,83 @@ fn verify_expansion_now(
             &events,
         ));
     }
-    result
+    let claim = claim.map_err(|error| expansion_failure(original, expanded, error))?;
+    let claim = claim.as_str();
+    if whole_claim {
+        click::surface::without_proof_search_for_claim(claim, || {
+            verify_expansion_now(project, original, expanded, inputs, claim)
+        })
+    } else {
+        verify_expansion_now(project, original, expanded, inputs, claim)
+    }
+}
+
+fn verify_expansion_now(
+    project: Option<&ClickProject>,
+    original: &str,
+    expanded: &str,
+    inputs: &VerificationInput,
+    claim: &str,
+) -> Result<(), String> {
+    let (result, events) =
+        click::instrumentation::collect(|| verify_proof_unit(project, expanded, inputs, claim));
+    if click::instrumentation::deadline_exceeded() {
+        return Err(expansion_limit_error(
+            "checking the generated certificate",
+            &events,
+        ));
+    }
+    result.map_err(|error| expansion_failure(original, expanded, error))
+}
+
+/// The message for an expansion whose generated proof does not check: a
+/// stopped run as it stopped, otherwise a bug report naming where the
+/// generated proof starts.
+fn expansion_failure(original: &str, expanded: &str, error: click::surface::ClickError) -> String {
+    if error.verification_stopped() {
+        return error.report();
+    }
+    let start: usize = original
+        .split_inclusive('\n')
+        .zip(expanded.split_inclusive('\n'))
+        .take_while(|(before, after)| before == after)
+        .map(|(_, line)| line.len())
+        .sum();
+    let fragment: String = expanded[start..].chars().take(400).collect();
+    format!(
+        "expanded proof did not verify (report this as a bug)\nGenerated fragment starts with {fragment:?}\n{}",
+        error.report()
+    )
+}
+
+fn verify_proof_unit(
+    project: Option<&ClickProject>,
+    source: &str,
+    inputs: &VerificationInput,
+    claim: &str,
+) -> Result<(), click::surface::ClickError> {
+    let rewritten = project.map(|project| project.with_entry_source(source.to_string()));
+    let position = match (&rewritten, inputs) {
+        (Some(project), _) => {
+            project_tactic_source_position(project, &inputs.program_inputs(), claim, 0)
+        }
+        (None, inputs) => tactic_source_position(source, &inputs.program_inputs(), claim, 0),
+    }?;
+    let result = match (&rewritten, inputs) {
+        (Some(project), _) => verify_project_at(
+            project,
+            &inputs.program_inputs(),
+            position.line,
+            position.column,
+        ),
+        (None, inputs) => verify_sources_at(
+            source,
+            &inputs.program_inputs(),
+            position.line,
+            position.column,
+        ),
+    };
+    result.map(|_| ())
 }
 
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -707,37 +693,140 @@ fn atomic_replace(path: &Path, contents: &[u8]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use click::surface::c0_tactic_source_position;
+    use click::surface::c_tactic_source_position;
     use std::env;
     use std::time::Duration;
+
+    /// The line and column of `text`, which must occur exactly once in
+    /// `source`.
+    #[track_caller]
+    fn unique_position(source: &str, text: &str) -> (usize, usize) {
+        let mut found = source.match_indices(text);
+        let (offset, _) = found
+            .next()
+            .unwrap_or_else(|| panic!("`{text}` does not occur in the source"));
+        assert!(
+            found.next().is_none(),
+            "`{text}` occurs more than once in the source; point at unique text"
+        );
+        let prefix = &source[..offset];
+        let line = prefix.matches('\n').count() + 1;
+        let column = prefix.rsplit('\n').next().unwrap().chars().count() + 1;
+        (line, column)
+    }
+
+    /// `FILE:LINE:COLUMN` at `text`, unique in the file at `path`: the
+    /// `--claim` argument that selects the claim written there.
+    #[track_caller]
+    pub(super) fn claim_location(path: &Path, text: &str) -> String {
+        let source = fs::read_to_string(path).unwrap();
+        let (line, column) = unique_position(&source, text);
+        format!("{}:{line}:{column}", path.display())
+    }
+
+    /// The claim written at `text`, unique in `source`, selected as
+    /// `--claim FILE:LINE:COLUMN` selects it.
+    #[track_caller]
+    fn claim(source: &str, c_sources: &[(&str, &str)], text: &str) -> String {
+        let (line, column) = unique_position(source, text);
+        click::surface::claim_at(
+            None,
+            source,
+            &click::surface::ProgramInputs::Bundle(c_sources.to_vec()),
+            line,
+            Some(column),
+            click::surface::ClaimLocationScope::Innermost,
+        )
+        .unwrap_or_else(|error| panic!("`{text}`: {}", error.reason))
+        .label
+        .as_str()
+        .to_string()
+    }
+
+    #[test]
+    fn program_termination_claim_expands_and_rechecks() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("mdtests/termination_ordinary_proof_steps.md");
+        let arguments = parse_arguments(
+            ["--claim", "program.termination", path.to_str().unwrap()].map(str::to_string),
+        )
+        .unwrap();
+        let expanded = run(&arguments)
+            .expect("ordinary termination certificate replays with implicit solving disabled");
+        assert!(expanded.contains("termination by {"));
+        assert!(expanded.contains("check_termination_component(\"caller\", normal)"));
+    }
+
+    #[test]
+    fn implicit_program_termination_claim_expands_and_rechecks() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("mdtests/point_aliases_in_have_and_step_until.md");
+        let arguments = parse_arguments(
+            ["--claim", "program.termination", path.to_str().unwrap()].map(str::to_string),
+        )
+        .unwrap();
+        let expanded = run(&arguments).expect("implicit termination expands and replays");
+        assert!(expanded.contains("termination by {"));
+        assert!(expanded.contains("check_termination_component(\"same\", normal)"));
+    }
 
     #[test]
     #[ignore = "nightly: 1.2s in the parallel gate"]
     fn symbolic_borrowed_range_expansion_rechecks_without_serializing_graph_ids() {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("mdtests/views_a_byte_range_makes_an_index_readable.md");
-        for label in [
-            "read_byte.contract",
-            "read_byte_from.contract",
-            "read_half.contract",
+        // Each function states no claim, so its body-safety claim is named
+        // at the function's name in the Click block.
+        for text in [
+            "read_byte(uint8 s[], int32 i, int32 n) {\n    requires",
+            "read_byte_from(uint8 s[], int32 a, int32 b, int32 i) {\n    requires",
+            "read_half(uint16 s[], int32 i, int32 n) {\n    requires",
         ] {
+            let claim = claim_location(&path, text);
             let arguments =
-                parse_arguments(["--claim", label, path.to_str().unwrap()].map(str::to_string))
+                parse_arguments(["--claim", &claim, path.to_str().unwrap()].map(str::to_string))
                     .unwrap();
             let expanded =
                 run(&arguments).expect("symbolic supplier evidence must expand and recheck");
             let parsed = click::cli::parse_mdtest(&path, &expanded).unwrap();
             let sources = source_refs(&parsed.c_sources);
-            click::surface::verify_c0_sources(parsed.click_source.as_deref().unwrap(), &sources)
+            click::surface::verify_c_sources(parsed.click_source.as_deref().unwrap(), &sources)
                 .expect("fresh ordinary verification must reconstruct supplier evidence");
         }
+    }
+
+    /// Generating this certificate and checking it each spend most of one
+    /// verification's budget, so the expansion fits only because each phase
+    /// has its own budget.
+    #[test]
+    #[ignore = "nightly: about 7.5 minutes in the test profile (66s in release); a 15,000-line certificate"]
+    fn a_large_certificate_expands_within_separate_phase_budgets() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("examples/string-get-size/string_get_size.click");
+        let arguments = parse_arguments(
+            [
+                "--claim",
+                "string_get_size.click:104:3",
+                path.to_str().unwrap(),
+            ]
+            .map(str::to_string),
+        )
+        .unwrap();
+        assert_eq!(arguments.limits, RunLimits::expand());
+        let expanded = run(&arguments).expect("generation and checking each fit their budget");
+        assert!(expanded.lines().count() > 10_000);
     }
 
     #[test]
     fn cpp_mdtest_expansion_rechecks_the_imported_source() {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("mdtests/cpp_scalar_catch.md");
         let arguments = parse_arguments(
-            ["--claim", "caller.ensures_0", path.to_str().unwrap()].map(str::to_string),
+            [
+                "--claim",
+                &claim_location(&path, "ensures result == 7;\n}"),
+                path.to_str().unwrap(),
+            ]
+            .map(str::to_string),
         )
         .unwrap();
         let expanded = run(&arguments).expect("expand and reverify C++ mdtest");
@@ -751,17 +840,26 @@ mod tests {
     fn c_mdtest_expansion_sees_an_imported_local_module() {
         // `unmarked` is declared only in the imported `unmarked_count_lemmas.click`.
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("mdtests/sweep_prefix_survives_its_endpoint_store_by_simp.md");
+            .join("mdtests/sweep_prefix_survives_its_endpoint_store.md");
         let arguments = parse_arguments(
-            ["--claim", "sweep.contract", path.to_str().unwrap()].map(str::to_string),
+            [
+                "--claim",
+                &claim_location(&path, "step();\n    step();\n    have 0 <= 0;"),
+                path.to_str().unwrap(),
+            ]
+            .map(str::to_string),
         )
         .unwrap();
         let expanded = run(&arguments).expect("expand and reverify an importing C mdtest");
-        assert!(expanded.contains("transport("), "{expanded}");
+        assert!(
+            expanded.contains("preserve(memory(visited[k])"),
+            "{expanded}"
+        );
+        assert!(expanded.contains("unmarked_frame("), "{expanded}");
     }
 
     #[test]
-    fn resource_pattern_exit_simp_expansion_checks() {
+    fn resource_pattern_exit_solve_expansion_checks() {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("mdtests/resource_pattern_counts_cross_contracts.md");
         let mdtest = read_mdtest(&path).expect("fixture should parse");
@@ -772,15 +870,15 @@ mod tests {
         let (line_index, line) = click_source
             .lines()
             .enumerate()
-            .find(|(_, line)| *line == "    simp();")
-            .expect("fixture should contain an exit simp");
+            .find(|(_, line)| *line == "    close();")
+            .expect("fixture should contain an exit solve");
         let markdown_line = mdtest.click_start_line + line_index;
-        let column = line.find("simp()").unwrap() + 1;
+        let column = line.find("close()").unwrap() + 1;
         let selection = format!("{}:{markdown_line}:{column}", path.display());
         let arguments = parse_arguments([selection]).expect("fixture selection should parse");
         // Use the artifact loader so the C inputs survive both expansion and
         // certificate verification.
-        let expanded = run(&arguments).expect("exit simp should generate a checked certificate");
+        let expanded = run(&arguments).expect("exit solve should generate a checked certificate");
         cli::parse_mdtest(&path, &expanded).expect("the expanded mdtest should parse");
     }
 
@@ -834,17 +932,17 @@ mod tests {
         let c_source = "int32 identity(int32 x) { return x; }";
         let click_source = r#"verifying "identity.c";
 int32 identity(int32 x) {
-    ensures result == x by { execute(); simp(); }
+    ensures result == x;
 }
 "#;
         let click_path = directory.join("project.click");
         let output_path = directory.join("expanded.click");
         fs::write(directory.join("identity.c"), c_source).unwrap();
         fs::write(&click_path, click_source).unwrap();
-        let position = c0_tactic_source_position(
+        let position = c_tactic_source_position(
             click_source,
             &[("identity.c", c_source)],
-            "identity.ensures_0",
+            &claim(click_source, &[("identity.c", c_source)], "ensures"),
             0,
         )
         .unwrap();
@@ -865,7 +963,7 @@ int32 identity(int32 x) {
         .expect_err("an exhausted command deadline must fail before output");
 
         assert!(
-            error.starts_with("click expand was stopped after")
+            error.starts_with("timed out:\n  click expand was stopped after")
                 && error.contains("1ms wall-clock crash-containment bound")
                 && error.contains("not a verdict about the proof"),
             "{error}"
@@ -925,6 +1023,501 @@ int32 identity(int32 x) {
     }
 
     #[test]
+    fn claim_expansion_replays_checked_bounds_and_nested_conditionals() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("mdtests/arithmetic_expression_float_bound_composition.md");
+        let check = |path: &Path, claim: &str| {
+            run(&parse_arguments([
+                "--claim".to_string(),
+                claim_location(path, claim),
+                path.display().to_string(),
+            ])?)
+        };
+
+        check(&fixture, "ensures true;\n}\n\nint32 double_twice(float").unwrap();
+        let negative = check(
+            &fixture,
+            "ensures x / float32_from_bits(0xc0000000) <= float32_from_bits(0x40a00000)",
+        )
+        .unwrap();
+        assert!(
+            negative.contains("float32_divide_negative_upper"),
+            "{negative}"
+        );
+        let negative_fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("mdtests/float_division_by_negative_literal.md");
+        let negative_cast = check(&negative_fixture, "ensures true").unwrap();
+        for law in [
+            "float32_divide_negative_lower",
+            "float32_divide_negative_upper",
+        ] {
+            assert!(negative_cast.contains(law), "{negative_cast}");
+        }
+        let division = check(
+            &fixture,
+            "ensures true;\n}\n\ntheorem negative_divisor_bound(x:",
+        )
+        .unwrap();
+        for law in [
+            "float32_divide_positive_lower",
+            "float32_divide_positive_upper",
+        ] {
+            assert!(division.contains(law), "{division}");
+        }
+        check(&fixture, "ensures true;\n}\n\nint32 subtract_two(float").unwrap();
+
+        let directory = tempfile::tempdir().unwrap();
+        let written_normalize = directory.path().join("written_normalize.click");
+        fs::write(
+            &written_normalize,
+            "theorem written() { ensures 1 == 1 by normalize(); }",
+        )
+        .unwrap();
+        let written = check(&written_normalize, "ensures").unwrap_err();
+        assert!(written.contains("`normalize()` was removed"), "{written}");
+
+        let double_division = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("mdtests/float64_division_by_literal.md");
+        check(
+            &double_division,
+            "ensures x / float64_from_bits(0xc000000000000000u64)\n        <=",
+        )
+        .unwrap();
+        for (claim, sign) in [
+            ("ensures true;\n}\n\nint32", "positive"),
+            ("ensures true;\n}\n\ntheorem", "negative"),
+        ] {
+            let expanded = check(&double_division, claim).unwrap();
+            for bound in ["lower", "upper"] {
+                assert!(
+                    expanded.contains(&format!("float64_divide_{sign}_{bound}")),
+                    "{claim}: {expanded}"
+                );
+            }
+        }
+
+        let negative_multiplication = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("mdtests/float32_negative_literal_multiplication.md");
+        check(
+            &negative_multiplication,
+            "ensures x * float32_from_bits(0xc0000000) <= float32_from_bits(0x41a00000)",
+        )
+        .unwrap();
+        for (claim, side) in [
+            ("ensures true;\n}\n\nint32", ""),
+            ("ensures true;\n}\n\ntheorem", "right_"),
+        ] {
+            let expanded = check(&negative_multiplication, claim).unwrap();
+            for bound in ["lower", "upper"] {
+                assert!(
+                    expanded.contains(&format!("float32_scale_negative_{side}{bound}")),
+                    "{claim}: {expanded}"
+                );
+            }
+        }
+
+        let double_scaling = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("mdtests/float64_multiplication_by_literal.md");
+        check(
+            &double_scaling,
+            "ensures x * float64_from_bits(0x4000000000000000u64)\n        <=",
+        )
+        .unwrap();
+        for (claim, law) in [
+            ("ensures true;\n}\n\nint32 positive_right(double", "scale_"),
+            (
+                "ensures true;\n}\n\nint32 negative_left(double",
+                "scale_right_",
+            ),
+            (
+                "ensures true;\n}\n\nint32 negative_right(double",
+                "scale_negative_",
+            ),
+            ("ensures true;\n}\n\ntheorem", "scale_negative_right_"),
+        ] {
+            let expanded = check(&double_scaling, claim).unwrap();
+            for bound in ["lower", "upper"] {
+                assert!(
+                    expanded.contains(&format!("float64_{law}{bound}")),
+                    "{claim}: {expanded}"
+                );
+            }
+        }
+
+        let nonzero = directory.path().join("nonzero.click");
+        fs::write(
+            &nonzero,
+            r#"theorem unsigned_nonzero(x: uint64) {
+    requires 0u64 < x;
+    ensures x != 0u64 by close();
+}
+theorem signed_nonzero(x: int64) {
+    requires x > 0i64;
+    ensures 0i64 != x by close();
+}
+"#,
+        )
+        .unwrap();
+        for claim in ["ensures x != 0u64", "ensures 0i64 != x"] {
+            let expanded = check(&nonzero, claim).unwrap();
+            assert!(expanded.contains("rewrite("), "{claim}: {expanded}");
+            assert!(!expanded.contains("contradiction("), "{claim}: {expanded}");
+        }
+
+        let strict_scale = directory.path().join("strict_scale.click");
+        fs::write(
+            &strict_scale,
+            r#"theorem strict_double_product(x: double) {
+    requires x > float64_from_bits(0xc024000000000000u64);
+    ensures x * float64_from_bits(0x4000000000000000u64)
+        >= float64_from_bits(0xc034000000000000u64) by close();
+}
+theorem strict_float_quotient(x: float) {
+    requires x < float32_from_bits(0x41200000);
+    ensures x / float32_from_bits(0xc0000000) >= float32_from_bits(0xc0a00000) by close();
+}
+"#,
+        )
+        .unwrap();
+        for (claim, weakening, scaling) in [
+            (
+                "ensures x * float64_from_bits(0x4000000000000000u64)",
+                "float64_lt_to_le",
+                "float64_scale_right_lower",
+            ),
+            (
+                "ensures x / float32_from_bits(0xc0000000) >= float32_from_bits(0xc0a00000)",
+                "float32_lt_to_le",
+                "float32_divide_negative_lower",
+            ),
+        ] {
+            let expanded = check(&strict_scale, claim).unwrap();
+            assert!(
+                expanded.contains(weakening) && expanded.contains(scaling),
+                "{claim}: {expanded}"
+            );
+        }
+
+        let strict_sum = directory.path().join("strict_sum.click");
+        fs::write(
+            &strict_sum,
+            r#"theorem strict_sum(x: double) {
+    requires x > float64_from_bits(0xc024000000000000u64);
+    ensures x + float64_from_bits(0x4000000000000000u64)
+        >= float64_from_bits(0xc020000000000000u64) by close();
+}
+theorem mixed_sum(x: float, y: float) {
+    requires x < float32_from_bits(0x3f800000);
+    requires y <= float32_from_bits(0x40000000);
+    ensures x + y <= float32_from_bits(0x40400000) by close();
+}
+theorem two_strict_bounds(x: double, y: double) {
+    requires x > float64_from_bits(0xc024000000000000u64);
+    requires y > float64_from_bits(0x4000000000000000u64);
+    ensures x + y >= float64_from_bits(0xc020000000000000u64) by close();
+}
+theorem adjacent_needed(x: float, y: float) {
+    requires x > float32_from_bits(0x3f800000);
+    requires y >= float32_from_bits(0);
+    ensures x + y > float32_from_bits(0x3f800000) by close();
+}
+theorem rounding_can_merge(x: float) {
+    requires x > float32_from_bits(0);
+    ensures x + float32_from_bits(0x3f800000) > float32_from_bits(0x3f800000) by close();
+}
+"#,
+        )
+        .unwrap();
+        for (claim, weakening, addition, weakened_bounds) in [
+            (
+                "ensures x + float64_from_bits(0x4000000000000000u64)",
+                "float64_lt_to_le",
+                "float64_add_lower",
+                1,
+            ),
+            (
+                "ensures x + y <= float32_from_bits(0x40400000)",
+                "float32_lt_to_le",
+                "float32_add_upper",
+                1,
+            ),
+            (
+                "ensures x + y >= float64_from_bits(0xc020000000000000u64)",
+                "float64_lt_to_le",
+                "float64_add_lower",
+                2,
+            ),
+        ] {
+            let expanded = check(&strict_sum, claim).unwrap();
+            assert_eq!(
+                expanded.matches(weakening).count(),
+                weakened_bounds,
+                "{claim}: {expanded}"
+            );
+            assert!(expanded.contains(addition), "{claim}: {expanded}");
+        }
+        let adjacent = check(&strict_sum, "ensures x + y > float32_from_bits(0x3f800000)").unwrap();
+        assert!(adjacent.contains("0x3f800001"), "{adjacent}");
+        assert!(adjacent.contains("float32_add_lower"), "{adjacent}");
+        let rounded = check(
+            &strict_sum,
+            "ensures x + float32_from_bits(0x3f800000) > float32_from_bits(0x3f800000)",
+        )
+        .unwrap_err();
+        assert!(rounded.contains("unsuccessful search"), "{rounded}");
+
+        let strict_cast = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("mdtests/float_addition_with_strict_input_bounds.md");
+        let expanded = check(&strict_cast, "ensures").unwrap();
+        for name in ["float64_add_lower", "float64_add_upper"] {
+            assert!(expanded.contains(name), "{expanded}");
+        }
+
+        let strict_products = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("mdtests/float_interval_proofs_from_strict_bounds.md");
+        for (claim, law) in [
+            (
+                "ensures x * x < float64_from_bits(0x4010000000000000u64)",
+                "float64_square_interval",
+            ),
+            (
+                "ensures x * y > float64_from_bits(0x3ff0000000000000u64)",
+                "float64_positive_product_lower",
+            ),
+            (
+                "ensures x * y <= float32_from_bits(0x40c00000)",
+                "float32_product_upper",
+            ),
+            (
+                "ensures x / y < float64_from_bits(0x4020000000000000u64)",
+                "float64_quotient_upper",
+            ),
+            (
+                "ensures x / y > float32_from_bits(0xc1000000)",
+                "float32_quotient_lower",
+            ),
+            (
+                "ensures x * float32_from_bits(0) >= float32_from_bits(0)",
+                "float32_finite_between",
+            ),
+        ] {
+            let expanded = check(&strict_products, claim).unwrap();
+            assert!(expanded.contains(law), "{claim}: {expanded}");
+        }
+
+        let expanded = check(&strict_products, "ensures true").unwrap();
+        for law in ["float64_product_lower", "float64_product_upper"] {
+            assert!(expanded.contains(law), "{expanded}");
+        }
+
+        let finiteness = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("mdtests/float_finiteness_from_interval.md");
+        for (claim, law) in [
+            ("ensures isfinite(result)", "float64_finite_between"),
+            (
+                "ensures isfinite(x) by close();\n}\n\ntheorem strict_infinities(x:",
+                "float32_finite_between",
+            ),
+            (
+                "ensures isfinite(x) by close();\n}\n\ntheorem inclusive_bounds(x:",
+                "float64_finite_between",
+            ),
+            (
+                "ensures isfinite(x) by close();\n}\n\ntheorem finite_negated(x:",
+                "float32_finite_between",
+            ),
+            ("ensures isfinite(-x)", "float64_finite_between"),
+            ("ensures isfinite(x as double)", "float32_finite_between"),
+            (
+                "ensures x * float64_from_bits(0u64) >= float64_from_bits(0u64)",
+                "float64_finite_between",
+            ),
+        ] {
+            let expanded = check(&finiteness, claim).unwrap();
+            assert!(expanded.contains(law), "{claim}: {expanded}");
+        }
+
+        let infinite_sum = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("mdtests/float_addition_at_infinite_bounds.md");
+        for (claim, law) in [
+            (
+                "ensures result >= float64_from_bits(0x7ff0000000000000u64)",
+                "float64_add_finite_monotone",
+            ),
+            (
+                "ensures x + float32_from_bits(0x3f800000)",
+                "float32_add_finite_monotone",
+            ),
+            (
+                "ensures float32_from_bits(0x3f800000) + x",
+                "float32_add_finite_monotone",
+            ),
+            (
+                "ensures float64_from_bits(0xbff0000000000000u64) + x",
+                "float64_add_finite_monotone",
+            ),
+            (
+                "ensures x + float64_from_bits(0x3ff0000000000000u64)",
+                "float64_add_finite_monotone",
+            ),
+        ] {
+            let expanded = check(&infinite_sum, claim).unwrap();
+            assert!(expanded.contains(law), "{claim}: {expanded}");
+        }
+
+        let infinite_difference = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("mdtests/float_subtraction_at_infinite_bounds.md");
+        for (claim, law) in [
+            (
+                "ensures result >= float64_from_bits(0x7ff0000000000000u64)",
+                "float64_subtract_finite_monotone",
+            ),
+            (
+                "ensures x - float32_from_bits(0x3f800000)",
+                "float32_subtract_finite_monotone",
+            ),
+            (
+                "ensures float32_from_bits(0x3f800000) - x",
+                "float32_subtract_finite_monotone",
+            ),
+            (
+                "ensures float64_from_bits(0xbff0000000000000u64) - x",
+                "float64_subtract_finite_monotone",
+            ),
+            (
+                "ensures x - float64_from_bits(0x3ff0000000000000u64)",
+                "float64_subtract_finite_monotone",
+            ),
+        ] {
+            let expanded = check(&infinite_difference, claim).unwrap();
+            assert!(expanded.contains(law), "{claim}: {expanded}");
+        }
+
+        let infinity = directory.path().join("infinity.click");
+        fs::write(
+            &infinity,
+            r#"theorem may_be_infinite(x: double) {
+    requires x >= float64_from_bits(0xfff0000000000000u64);
+    requires x < float64_from_bits(0x7ff0000000000000u64);
+    ensures isfinite(x) by close();
+}
+theorem opposite_infinities(x: double) {
+    requires x >= float64_from_bits(0x7ff0000000000000u64);
+    ensures x + float64_from_bits(0xfff0000000000000u64)
+        >= float64_from_bits(0x7ff0000000000000u64) by close();
+}
+theorem indeterminate_difference(x: double) {
+    requires x >= float64_from_bits(0x7ff0000000000000u64);
+    ensures x - float64_from_bits(0x7ff0000000000000u64)
+        >= float64_from_bits(0x7ff0000000000000u64) by close();
+}
+theorem rejects_nan_subtrahend(a: float, b: float) {
+    requires a <= b;
+    ensures a - float32_from_bits(0x7fc00000)
+        <= b - float32_from_bits(0x7fc00000) by {
+        apply(click::float_order::float32_subtract_finite_monotone(
+            float32_from_bits(0x7fc00000), a, b));
+    }
+}
+theorem rounded_uint64_cast(x: uint64) {
+    requires x <= 1024u64;
+    ensures (x as float) <= float32_from_bits(0x44800000) by close();
+}
+theorem unchecked_cast_bound(x: uint64) {
+    requires x <= 2048u64;
+    ensures (x as float) <= float32_from_bits(0x44800000) by {
+        apply(click::float_order::uint64_to_float32_le(x, 1024u64));
+    }
+}
+"#,
+        )
+        .unwrap();
+        let missing_bound = check(&infinity, "ensures isfinite(x)").unwrap_err();
+        assert!(
+            missing_bound.contains("unsuccessful search"),
+            "{missing_bound}"
+        );
+        let opposite = check(
+            &infinity,
+            "ensures x + float64_from_bits(0xfff0000000000000u64)",
+        )
+        .unwrap_err();
+        assert!(opposite.contains("unsuccessful search"), "{opposite}");
+        let difference = check(
+            &infinity,
+            "ensures x - float64_from_bits(0x7ff0000000000000u64)",
+        )
+        .unwrap_err();
+        assert!(difference.contains("unsuccessful search"), "{difference}");
+        let nan = check(&infinity, "ensures a - float32_from_bits(0x7fc00000)").unwrap_err();
+        assert!(
+            nan.contains("unproved obligation: `isfinite(float32_from_bits(0x7fc00000))`"),
+            "{nan}"
+        );
+        let rounded = check(
+            &infinity,
+            "ensures (x as float) <= float32_from_bits(0x44800000) by close();",
+        )
+        .unwrap();
+        let (cast_proof, _) = rounded.split_once("theorem unchecked_cast_bound").unwrap();
+        assert!(
+            cast_proof.contains("float_order::uint64_to_float32_le"),
+            "{rounded}"
+        );
+        let returning =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("mdtests/close_with_checked_bounds.md");
+        let expanded = check(
+            &returning,
+            "ensures result <= float64_from_bits(0x4090000000000000u64)",
+        )
+        .unwrap();
+        let (return_proof, _) = expanded.split_once("theorem rounded_upper").unwrap();
+        assert!(
+            return_proof.contains("float_order::uint64_to_float64_le"),
+            "{expanded}"
+        );
+        let missing = check(
+            &infinity,
+            "ensures (x as float) <= float32_from_bits(0x44800000) by {",
+        )
+        .unwrap_err();
+        assert!(missing.contains("unproved obligation"), "{missing}");
+
+        let range = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("mdtests/viewable_restrict_transport_expansion.md");
+        let expanded = check(&range, "have viewable(p[a..b]) by {").unwrap();
+        assert!(
+            expanded.contains("separation::viewable_restrict"),
+            "{expanded}"
+        );
+        let expanded = check(&range, "ensures viewable((p as (uint8 *))[0..4])").unwrap();
+        assert!(
+            expanded.contains("separation::viewable_restrict"),
+            "{expanded}"
+        );
+
+        let guard_spellings = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("mdtests/normalize_using_reads_every_spelling_of_a_cited_premise.md");
+        check(&guard_spellings, "ensures (if j > i { 1 } else { 2 }) == 1").unwrap();
+
+        let nested_source = directory.path().join("nested.click");
+        fs::write(
+            &nested_source,
+            r#"theorem nested(x: int32, y: int32) {
+    requires x < y;
+    requires y == 5;
+    ensures (if x < y { if y == 5 { 8 } else { 3 } } else { 0 }) == 8 by {
+        deduce(x < y, y == 5);
+    }
+}
+"#,
+        )
+        .unwrap();
+        let nested = check(&nested_source, "ensures").unwrap();
+        assert!(nested.contains("rewrite("), "{nested}");
+    }
+
+    #[test]
     fn claim_expansion_proves_its_normalized_claims_in_goal_order() {
         let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let directory = env::temp_dir().join(format!(
@@ -934,7 +1527,7 @@ int32 identity(int32 x) {
         fs::create_dir(&directory).unwrap();
         let example = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/vector-push");
         let sidecar = fs::read_to_string(example.join("vector_push.click")).unwrap();
-        // The contract without its proof, left to the implicit `auto`.
+        // The contract without its proof, left to the implicit closer.
         let unproved = format!("{}}}\n", &sidecar[..sidecar.find("} by {").unwrap()]);
         fs::copy(
             example.join("vector_push.c"),
@@ -943,9 +1536,13 @@ int32 identity(int32 x) {
         .unwrap();
         let click_path = directory.join("vector_push.click");
         fs::write(&click_path, &unproved).unwrap();
+        let selection = Selection::Claim(claim_location(
+            &click_path,
+            "ensures result == old(owner->len) + 1;",
+        ));
         let expanded = run(&Arguments {
             click_path,
-            selection: Selection::Claim("vector_push.contract".to_string()),
+            selection,
             limits: RunLimits::expand(),
             output: None,
             in_place: false,
@@ -953,27 +1550,34 @@ int32 identity(int32 x) {
         .expect("the contract should expand and recheck");
         let _ = fs::remove_dir_all(&directory);
 
-        // The two Integer length claims need the `+ 1` identity and are
-        // restated; the rest close in goal order with one closer each.
-        assert!(
-            expanded.ends_with(
-                "    }\n    assumption();\n    assumption();\n    assumption();\n    normalize();\n    normalize();\n    normalize();\n}\n"
-            ),
-            "{expanded}"
+        // These top-level facts establish the postconditions in declaration
+        // order. The tactics used to close the resulting goals may vary.
+        let proved_claims = expanded
+            .lines()
+            .filter_map(|line| line.strip_prefix("    have ")?.strip_suffix(" by {"))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            proved_claims,
+            [
+                "to_integer(result) == (to_integer(old(owner->len)) + 1)",
+                "to_integer(owner->len) == (to_integer(old(owner->len)) + 1)",
+                "owner->data[old(owner->len)] == value",
+                "owner->cap == old(owner->cap)",
+                "owner->data == old(owner->data)",
+            ]
         );
-        assert!(!expanded.contains("have owner->cap =="), "{expanded}");
     }
 
     #[test]
     fn parses_claim_selection_with_a_plain_path() {
         let arguments =
-            parse_arguments(["--claim", "identity.contract", "example.click"].map(str::to_string))
+            parse_arguments(["--claim", "example.click:3:5", "example.click"].map(str::to_string))
                 .expect("claim selection should parse");
 
         assert_eq!(arguments.click_path, PathBuf::from("example.click"));
         assert_eq!(
             arguments.selection,
-            Selection::Claim("identity.contract".to_string())
+            Selection::Claim("example.click:3:5".to_string())
         );
     }
 
@@ -996,10 +1600,10 @@ int32 identity(int32 x) {
         let click_source = r#"verifying "good.c";
 verifying "bad.c";
 int32 good(int32 x) {
-    ensures result == x by { execute(); simp(); }
+    ensures result == x;
 }
 int32 bad(int32 x) {
-    ensures result == x + 1 by simp();
+    ensures result == x + 1 by close();
 }
 "#;
         let click_path = directory.join("project.click");
@@ -1007,8 +1611,13 @@ int32 bad(int32 x) {
         fs::write(directory.join("bad.c"), bad_c).unwrap();
         fs::write(&click_path, click_source).unwrap();
         let sources = [("good.c", good_c), ("bad.c", bad_c)];
-        let position = c0_tactic_source_position(click_source, &sources, "good.ensures_0", 0)
-            .expect("selected tactic should have a source position");
+        let position = c_tactic_source_position(
+            click_source,
+            &sources,
+            &claim(click_source, &sources, "ensures result == x;"),
+            0,
+        )
+        .expect("selected tactic should have a source position");
         let arguments = Arguments {
             click_path,
             selection: Selection::Tactic {
@@ -1025,13 +1634,14 @@ int32 bad(int32 x) {
 
         assert_ne!(expanded, click_source);
         assert!(
-            expanded.ends_with("int32 bad(int32 x) {\n    ensures result == x + 1 by simp();\n}\n")
+            expanded
+                .ends_with("int32 bad(int32 x) {\n    ensures result == x + 1 by close();\n}\n")
         );
         fs::remove_dir_all(directory).unwrap();
     }
 
     /// A smart `have` nested in a proof `branch` arm is one site, selected by
-    /// its `have` keyword or by the `simp` written in its body; both select
+    /// its `have` keyword or by the `close()` written in its body; both select
     /// the same checked expansion.
     #[test]
     #[ignore = "nightly: 0.7s in the parallel gate"]
@@ -1041,11 +1651,11 @@ int32 bad(int32 x) {
         let markdown = fs::read_to_string(&path).unwrap();
         let have_line = markdown
             .lines()
-            .position(|line| line == "        have st.live == 1 by {")
+            .position(|line| line == "            have st.live == 1 by {")
             .expect("fixture should contain the nested smart have")
             + 1;
-        let simp = markdown.lines().nth(have_line).unwrap();
-        assert_eq!(simp.trim(), "simp() using {", "{simp}");
+        let solve = markdown.lines().nth(have_line).unwrap();
+        assert_eq!(solve.trim(), "deduce(", "{solve}");
         let run_at = |line: usize, column: usize| {
             run(&Arguments {
                 click_path: path.clone(),
@@ -1059,18 +1669,31 @@ int32 bad(int32 x) {
             })
         };
 
-        let from_simp = run_at(have_line + 1, simp.find("simp").unwrap() + 1)
-            .expect("the nested simp should select its smart have");
-        let from_have = run_at(have_line, 9).expect("the have keyword should select it");
+        let from_solve = run_at(have_line + 1, solve.find("deduce").unwrap() + 1)
+            .expect("the nested solve should select its smart have");
+        let from_have = run_at(have_line, 13).expect("the have keyword should select it");
 
-        assert_eq!(from_simp, from_have);
+        assert_eq!(from_solve, from_have);
+        // The selected have's `deduce` becomes an explicit closer.
         assert!(
-            from_simp.contains("extract(st.live == (at(m, st.live) + got));"),
-            "{from_simp}"
+            from_solve
+                .lines()
+                .zip(from_solve.lines().skip(1))
+                .any(|(have, body)| have.trim() == "have st.live == 1 by {"
+                    && body.trim() == "close();"),
+            "{from_solve}"
         );
+        // The written `deduce` is replaced, at whatever indentation.
         assert!(
-            !from_simp.contains("simp() using {\n                    defined(1 + got)"),
-            "{from_simp}"
+            !from_solve
+                .lines()
+                .zip(from_solve.lines().skip(1))
+                .any(|(solve, premise)| {
+                    solve.trim() == "deduce("
+                        && premise.trim()
+                            == "to_integer(st.live) == to_integer(at(m, st.live) + got)"
+                }),
+            "{from_solve}"
         );
     }
 
@@ -1115,7 +1738,7 @@ int32 bad(int32 x) {
         assert!(parse_arguments(["example.click:0".to_string()]).is_err());
     }
 
-    /// Inside a proof `branch` arm: the line of the `simp` in a smart
+    /// Inside a proof `branch` arm: the line of the `close()` in a smart
     /// `have` body selects that `have`, as its keyword and any column
     /// inside it do; a line that starts no smart tactic selects nothing.
     #[test]
@@ -1125,18 +1748,22 @@ int32 bad(int32 x) {
         let markdown = fs::read_to_string(&path).unwrap();
         let have_line = markdown
             .lines()
-            .position(|line| line == "        have st.live == 1 by {")
+            .position(|line| line == "            have st.live == 1 by {")
             .unwrap()
             + 1;
-        let from_have = run_location(&path, &format!("{have_line}:9")).unwrap();
+        let from_have = run_location(&path, &format!("{have_line}:13")).unwrap();
         assert_eq!(
             run_location(&path, &format!("{}", have_line + 1)).unwrap(),
             from_have
         );
         let premise_line = have_line + 2;
-        assert!(markdown_line(&path, premise_line).contains("defined(1 + got)"));
+        assert!(
+            markdown_line(&path, premise_line).contains(
+                "to_integer(st.live) == to_integer(at(statement(1).entry, st.live) + got)"
+            )
+        );
         assert_eq!(
-            run_location(&path, &format!("{premise_line}:20")).unwrap(),
+            run_location(&path, &format!("{premise_line}:24")).unwrap(),
             from_have
         );
         let error = run_location(&path, &format!("{premise_line}"))
@@ -1150,18 +1777,40 @@ int32 bad(int32 x) {
         );
     }
 
-    /// A proof `if` arm, the continuation after a `have`, and each arm of a
-    /// `cases` written inside a `have` body are addressed by line: the
-    /// expansion rewrites exactly the selected tactic's lines.
+    /// A tactic in a `cases` arm and one inside a nested smart `have` are
+    /// addressed by line: expansion rewrites only the selected tactic's lines.
     #[test]
     #[ignore = "nightly: 0.7s in the parallel gate"]
-    fn lines_in_proof_if_arms_and_in_cases_arms_inside_a_have_body_select() {
-        let path = mdtest_path("proof_cases_after_c_branch_expands.md");
-        let original = fs::read_to_string(&path).unwrap();
+    fn lines_in_cases_arms_inside_a_have_body_select() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("cases.md");
+        let original = fs::read_to_string(mdtest_path("proof_cases_after_c_branch_expands.md"))
+            .unwrap()
+            .replace(
+                "result == 18 => {\n                close();",
+                "result == 18 => {\n                deduce(result == 18);",
+            )
+            .replace(
+                "have result < 0 by {\n                    close();",
+                "have result < 0 by {\n                    deduce(result == -1);",
+            );
+        fs::write(&path, &original).unwrap();
         let original_lines = original.lines().collect::<Vec<_>>();
-        // (selected line, first and last line of the rewritten tactic): the
-        // `simp` in the smart `have` on line 61 selects that `have`.
-        for (line, first, last) in [(53, 53, 53), (68, 68, 68), (58, 58, 58), (62, 61, 63)] {
+        let line_of = |text: &str| {
+            original_lines
+                .iter()
+                .position(|line| line.trim() == text)
+                .unwrap()
+                + 1
+        };
+        let direct = line_of("result == 18 => {") + 1;
+        let have = line_of("have result < 0 by {");
+        assert_eq!(original_lines[direct - 1].trim(), "deduce(result == 18);");
+        assert_eq!(original_lines[have].trim(), "deduce(result == -1);");
+        assert_eq!(original_lines[have + 1].trim(), "}");
+        // (selected line, first and last rewritten line): selecting the
+        // closer in the nested `have` selects that whole `have`.
+        for (line, first, last) in [(direct, direct, direct), (have + 1, have, have + 2)] {
             let expanded = run_location(&path, &line.to_string())
                 .unwrap_or_else(|error| panic!("line {line}: {error}"));
             assert_ne!(expanded, original);
@@ -1181,47 +1830,56 @@ int32 bad(int32 x) {
         }
     }
 
-    /// Loop phases: the smart `initialize by simp()` and the smart
-    /// `close_invariants()` of a frontier-local loop are selected by line.
+    /// Loop phases: the smart `initialize by close()` of a frontier-local
+    /// loop is selected by line.
     #[test]
     #[ignore = "nightly: 0.6s in the parallel gate"]
     fn lines_in_loop_phases_select_their_smart_tactics() {
         let path = mdtest_path("c_decreases_count_up.md");
-        for (line, text) in [(27, "initialize by simp();"), (30, "close_invariants();")] {
-            assert_eq!(markdown_line(&path, line).trim(), text);
-            let expanded = run_location(&path, &line.to_string())
-                .unwrap_or_else(|error| panic!("line {line}: {error}"));
-            assert!(!expanded.contains(text), "{expanded}");
-        }
+        let (line, text) = (27, "initialize by close();");
+        assert_eq!(markdown_line(&path, line).trim(), text);
+        let expanded = run_location(&path, &line.to_string())
+            .unwrap_or_else(|error| panic!("line {line}: {error}"));
+        assert!(!expanded.contains(text), "{expanded}");
     }
 
-    /// A close bundle is one smart site: a column on the `simp` written in
-    /// one of its `both` arms selects the whole bundle.
-    #[test]
-    #[ignore = "nightly: 0.6s in the parallel gate"]
-    fn a_column_inside_a_close_bundle_selects_the_bundle() {
-        let path = mdtest_path("loop_invariant_body.md");
-        assert_eq!(markdown_line(&path, 35).trim(), "both { simp(); }");
-        let from_simp = run_location(&path, "35:24").unwrap();
-        let from_bundle = run_location(&path, "34:13").unwrap();
-        assert_eq!(from_simp, from_bundle);
-        assert!(!from_simp.contains("both { simp(); }"), "{from_simp}");
-    }
-
-    /// Call outcomes: the `simp` closing the `returned` arm is selected by
-    /// its line, and only that arm is rewritten.
+    /// Select the execution step in the threw arm by its source line.
     #[test]
     #[ignore = "nightly: 1.1s in the parallel gate"]
     fn a_line_in_a_call_outcome_arm_selects_its_smart_tactic() {
         let path = mdtest_path("cpp_single_guard_throw_step.md");
-        assert_eq!(markdown_line(&path, 81).trim(), "simp();");
-        let expanded = run_location(&path, "81").unwrap();
+        assert_eq!(
+            markdown_line(&path, 84).trim(),
+            "step_until(function.exit);"
+        );
+        let expanded = run_location(&path, "84").unwrap();
         let tail = expanded
-            .split_once("        threw => {\n")
+            .split_once("        threw(error) => {\n")
             .expect("the threw arm is kept")
             .1;
+        // The arm keeps its written `have`, and the selected `step_until`
+        // becomes the explicit steps to the exit.
+        let arm = tail
+            .lines()
+            .map(str::trim)
+            .take_while(|line| !line.is_empty() && *line != "outcomes {")
+            .collect::<Vec<_>>();
+        assert_eq!(
+            arm[..6],
+            [
+                "have error == 7 by close();",
+                "step() by {",
+                "close();",
+                "}",
+                "step();",
+                "step();",
+            ],
+            "{expanded}"
+        );
         assert!(
-            tail.starts_with("            step();\n            execute();\n            simp();\n"),
+            !arm.iter()
+                .take(8)
+                .any(|line| line.starts_with("step_until(")),
             "{expanded}"
         );
     }
@@ -1248,33 +1906,38 @@ int32 bad(int32 x) {
             \x20   ensures result == x;\n\
             } by {\n\
             \x20   have x <= x by {\n\
-            \x20       have x == x by { simp(); }\n\
-            \x20       simp();\n\
+            \x20       have x == x by { close(); }\n\
+            \x20       deduce();\n\
             \x20   }\n\
-            \x20   have x >= x by { have x == x by simp(); simp(); }\n\
-            \x20   execute();\n\
-            \x20   simp();\n\
+            \x20   have x >= x by { have x == x by close(); deduce(); }\n\
+            \x20   step_until(function.exit);\n\
+            \x20   close();\n\
             }\n";
         fs::write(&click_path, click_source).unwrap();
 
+        // Selection controls the rewritten span, not the closer's strategy.
+        let assert_selected_closer_changed = |expanded: &str, offset: usize| {
+            let suffix = &click_source[offset + "deduce();".len()..];
+            assert!(expanded.starts_with(&click_source[..offset]), "{expanded}");
+            assert!(expanded.ends_with(suffix), "{expanded}");
+            let replacement = &expanded[offset..expanded.len() - suffix.len()];
+            assert!(replacement.contains("close();"), "{expanded}");
+            assert_ne!(expanded, click_source);
+        };
         let expanded = run_location(&click_path, "7").unwrap();
-        assert!(
-            expanded.contains("        have x == x by { simp(); }\n        normalize();\n    }\n"),
-            "{expanded}"
-        );
+        let selected = click_source.find("        deduce();\n").unwrap() + 8;
+        assert_selected_closer_changed(&expanded, selected);
         let ambiguous = run_location(&click_path, "9").expect_err("line 9 is ambiguous");
         let path = click_path.display();
         assert!(
             ambiguous.contains(&format!(
-                "{path}:9: 2 smart tactics start on this line; add the column of one of them:\n  {path}:9:22 `have` in `identity.contract`\n  {path}:9:45 `simp` in `identity.contract`"
+                "{path}:9: 2 smart tactics start on this line; add the column of one of them:\n  {path}:9:37 `close` in `identity.click:4:3`\n  {path}:9:46 `deduce` in `identity.click:4:3`"
             )),
             "{ambiguous}"
         );
-        let expanded = run_location(&click_path, "9:45").unwrap();
-        assert!(
-            expanded.contains("    have x >= x by { have x == x by simp(); normalize(); }\n"),
-            "{expanded}"
-        );
+        let expanded = run_location(&click_path, "9:46").unwrap();
+        let selected = click_source.rfind("deduce(); }").unwrap();
+        assert_selected_closer_changed(&expanded, selected);
         let between =
             run_location(&click_path, "8:5").expect_err("a closing brace selects nothing");
         assert!(
@@ -1298,17 +1961,15 @@ int32 bad(int32 x) {
         let click_source = r#"verifying "identity.c";
 int32 identity(int32 x) {
     ensures result == x;
-} by {
-    execute();
-    simp();
 }
 "#;
         let click_path = directory.join("project.click");
         fs::write(directory.join("identity.c"), c_source).unwrap();
         fs::write(&click_path, click_source).unwrap();
+        let selection = Selection::Claim(claim_location(&click_path, "ensures"));
         let arguments = Arguments {
             click_path,
-            selection: Selection::Claim("identity.contract".to_string()),
+            selection,
             limits: RunLimits::expand(),
             output: None,
             in_place: false,
@@ -1317,9 +1978,27 @@ int32 identity(int32 x) {
         let expanded = run(&arguments).expect("the whole claim should expand and check");
 
         assert_ne!(expanded, click_source);
-        assert!(!expanded.contains("execute();"));
-        assert!(!expanded.contains("simp();"));
+        assert!(!expanded.contains("step_until(function.exit);"));
+        assert!(!expanded.contains("solve();"));
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn expands_memory_with_a_current_pointer_and_saved_index() {
+        let click_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("mdtests/borrowed_window_returns_what_was_lent.md");
+        let selection = Selection::Claim(claim_location(
+            &click_path,
+            "have separate(memory(owner->data[owner->len]), memory(owner->data)) by { close(); }",
+        ));
+        run(&Arguments {
+            click_path,
+            selection,
+            limits: RunLimits::expand(),
+            output: None,
+            in_place: false,
+        })
+        .expect("the generated preservation proof should parse and verify");
     }
 
     #[test]
@@ -1332,13 +2011,14 @@ int32 identity(int32 x) {
         fs::create_dir(&directory).unwrap();
         let click_path = directory.join("project.click");
         let click_source = r#"theorem successor(x: int32) {
-    ensures x == x by { simp(); }
+    ensures x == x by { close(); }
 }
 "#;
         fs::write(&click_path, click_source).unwrap();
+        let selection = Selection::Claim(claim_location(&click_path, "ensures"));
         let arguments = Arguments {
             click_path,
-            selection: Selection::Claim("successor.ensures_0".to_string()),
+            selection,
             limits: RunLimits::expand(),
             output: None,
             in_place: false,
@@ -1347,7 +2027,21 @@ int32 identity(int32 x) {
         let expanded = run(&arguments).expect("pure theorem claims should expand by label");
 
         assert_ne!(expanded, click_source);
-        assert!(!expanded.contains("simp();"));
+        assert!(!expanded.contains("solve();"));
+        let by_location = Selection::Claim(format!("{}:2:5", arguments.click_path.display()));
+        let selection = expand_selection(
+            None,
+            click_source,
+            &VerificationInput::Bundle(Vec::new()),
+            &by_location,
+            &SelectionReport {
+                path: &arguments.click_path,
+                line_offset: 0,
+            },
+        )
+        .unwrap();
+        assert_eq!(selection.claim, claim(click_source, &[], "ensures"));
+        assert!(selection.whole_claim);
         fs::remove_dir_all(directory).unwrap();
     }
 
@@ -1380,10 +2074,10 @@ int32 f(int32 a, int32 b) {
     loop {
         decreases a + 1;
         invariant a <= 0;
-        initialize by simp();
+        initialize by close();
     }
     step();
-    simp();
+    close();
 }
 "#;
         let click_path = directory.join("project.click");
@@ -1399,28 +2093,36 @@ int32 f(int32 a, int32 b) {
             })
         };
 
-        let written = "initialize by simp();";
+        let written = "initialize by close();";
         let start = click_source.find(written).unwrap();
         let end = start + written.len();
-        let by_label = expand("f.loop(0).initialize".to_string())
+        let by_label = expand(claim_location(&click_path, written))
             .expect("the written phase should expand and check");
         assert!(by_label.starts_with(&click_source[..start]), "{by_label}");
         assert!(by_label.ends_with(&click_source[end..]), "{by_label}");
         let phase = &by_label[start..by_label.len() - (click_source.len() - end)];
         assert!(phase.starts_with("initialize by {"), "{phase}");
-        assert!(!phase.contains("simp"), "{phase}");
+        assert!(!phase.contains("solve"), "{phase}");
         let line = click_source[..start].lines().count();
-        let by_line = expand(format!("{}:{line}", click_path.display()))
-            .expect("a line of the phase should select it");
-        assert_eq!(by_line, by_label);
+        let output = directory.join("project.expanded.click");
+        entry_with([
+            "--claim".to_string(),
+            format!("{}:{line}", click_path.display()),
+            "--output".to_string(),
+            output.display().to_string(),
+            click_path.display().to_string(),
+        ])
+        .expect("a loop phase selected by line can be written beside the input");
+        assert_eq!(fs::read_to_string(output).unwrap(), by_label);
 
         let insertion = click_source.find("}\n    step();").unwrap();
-        let omitted = expand("f.loop(0).preserve".to_string())
+        // The omitted phase is named at its `loop`.
+        let omitted = expand(claim_location(&click_path, "loop {"))
             .expect("the omitted phase should expand and check");
         assert!(omitted.starts_with(&click_source[..insertion]), "{omitted}");
         assert!(omitted.ends_with(&click_source[insertion..]), "{omitted}");
         assert!(
-            omitted[insertion..].starts_with("    preserve by {\n"),
+            omitted[insertion..].starts_with("    maintain by {\n"),
             "{omitted}"
         );
         fs::remove_dir_all(directory).unwrap();
@@ -1437,7 +2139,7 @@ int32 f(int32 a, int32 b) {
         let click_path = directory.join("project.click");
         let click_source = r#"theorem add_one(x: Integer) {
     requires x == x;
-    ensures x + 1 > x by { simp(); }
+    ensures x + 1 > x by { close(); }
 }
 
 theorem use_add_one(x: Integer) {
@@ -1446,9 +2148,13 @@ theorem use_add_one(x: Integer) {
 }
 "#;
         fs::write(&click_path, click_source).unwrap();
+        let selection = Selection::Claim(claim_location(
+            &click_path,
+            "ensures x + 1 > x by { apply(add_one(x)); }",
+        ));
         let arguments = Arguments {
             click_path,
-            selection: Selection::Claim("use_add_one.ensures_0".to_string()),
+            selection,
             limits: RunLimits::expand(),
             output: None,
             in_place: false,
@@ -1458,38 +2164,143 @@ theorem use_add_one(x: Integer) {
             .expect("Integer theorem applications should expand and independently recheck");
 
         assert_ne!(expanded, click_source);
-        assert!(!expanded.contains("apply(add_one(x));"));
+        // Bare application is itself a checked step with these premises.
+        assert!(expanded.contains("apply(add_one(x));"));
         fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
-    fn generated_proof_check_stops_at_the_whole_run_work_budget() {
+    fn invalid_generated_proof_replay_asks_for_a_bug_report() {
+        let original = "theorem reflexive(x: Integer) { ensures x == x by close(); }";
+        let inputs = VerificationInput::Bundle(Vec::new());
+        let claim = &claim(original, &[], "ensures");
+        verify_expansion(None, original, original, &inputs, claim, false).unwrap();
+
+        for generated in [
+            "theorem reflexive(x: Integer) { ensures x == x by { have x == x + 1 by close(); } }",
+            "theorem reflexive(x: Integer) { ensures x == x by { ??? } }",
+        ] {
+            let error =
+                verify_expansion(None, original, generated, &inputs, claim, false).unwrap_err();
+            assert!(
+                error.contains("report this as a bug") && error.contains(generated),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn close_replays_direct_hits_and_expands_its_search() {
+        let source = r#"
+theorem written(x: int32) {
+    requires x == 0;
+    ensures x == 0 by close();
+}
+theorem direct(x: int32) {
+    requires x == 0;
+    ensures x == 0 by close();
+}
+theorem fallback(x: int32) {
+    ensures x == 0 implies x == 0 by close();
+}
+"#;
+        let inputs = VerificationInput::Bundle(Vec::new());
+        let direct = claim(
+            source,
+            &[],
+            "ensures x == 0 by close();\n}\ntheorem fallback(x:",
+        );
+        verify_expansion(None, source, source, &inputs, &direct, true).unwrap();
+
+        let claim = &claim(source, &[], "ensures x == 0 implies x == 0");
+        verify_expansion(None, source, source, &inputs, claim, false).unwrap();
+        assert!(verify_expansion(None, source, source, &inputs, claim, true).is_err());
+        let expanded = generate_expansion(RunLimits::expand().work, || {
+            click::surface::expand_c_claim_source_by_label(source, &[], claim)
+                .map_err(|error| error.report())
+        })
+        .unwrap();
+        assert!(expanded.contains("ensures x == 0 by close();"));
+        let fallback = expanded.split("theorem fallback").nth(1).unwrap();
+        assert!(fallback.contains("intro() {") && fallback.contains("close();"));
+        assert!(!fallback.contains("known();") && !fallback.contains("solve();"));
+        verify_expansion(None, source, &expanded, &inputs, claim, true).unwrap();
+    }
+
+    #[test]
+    fn whole_claim_replay_refuses_search_even_in_nested_proofs() {
+        let source = r#"
+theorem neighbor(x: int32) {
+    ensures x == 0 implies x == 0 by close();
+}
+theorem selected(x: int32) {
+    ensures x == 0 implies x == 0 by {
+        intro() {
+            have x == 0 by { close(); }
+            close();
+        }
+    }
+}
+"#;
+        let inputs = VerificationInput::Bundle(Vec::new());
+        let claim = &claim(source, &[], "ensures x == 0 implies x == 0 by {");
+        verify_expansion(None, source, source, &inputs, claim, true).unwrap();
+        for body in [
+            "close();",
+            "intro() { have forall (k: int32) { k == k } by { close(); } close(); }",
+            "intro() {}",
+        ] {
+            let incomplete = source.replace(
+                "intro() {\n            have x == 0 by { close(); }\n            close();\n        }",
+                body,
+            );
+            assert_ne!(source, incomplete);
+            verify_expansion(None, source, &incomplete, &inputs, claim, false).unwrap();
+            let error =
+                verify_expansion(None, source, &incomplete, &inputs, claim, true).unwrap_err();
+            assert!(error.contains(claim), "{error}");
+        }
+    }
+
+    #[test]
+    fn generated_proof_check_stops_at_its_phase_work_budget() {
         let c_source = "int32 identity(int32 x) { return x; }";
         let click_source = r#"verifying "identity.c";
 int32 identity(int32 x) {
-    ensures result == x by auto();
+    ensures result == x;
 }
 "#;
-        let inputs = CInput::Bundle(vec![("identity.c".to_string(), c_source.to_string())]);
-        let check = || verify_expansion(None, click_source, &inputs, "identity.ensures_0", false);
+        let inputs =
+            VerificationInput::Bundle(vec![("identity.c".to_string(), c_source.to_string())]);
+        let check = || {
+            verify_expansion(
+                None,
+                click_source,
+                click_source,
+                &inputs,
+                &claim(click_source, &[("identity.c", c_source)], "ensures"),
+                false,
+            )
+        };
 
         check().expect("the generated proof verifies within the default budgets");
-        let first = click::instrumentation::with_run_work_limit(10, check)
-            .expect_err("ten units cannot check a generated proof");
-        let second = click::instrumentation::with_run_work_limit(10, check)
-            .expect_err("ten units cannot check a generated proof");
+        let bounded = || cli::within_phase_work_limit(CHECKING_PHASE, 10, check);
+        let first = bounded().expect_err("ten units cannot check a generated proof");
+        let second = bounded().expect_err("ten units cannot check a generated proof");
         assert!(
             first.starts_with("expansion stopped while checking the generated certificate:")
                 && first.contains(
-                    "exhausted its deterministic whole-run work budget after 11 units (10 limit)"
+                    "the expansion check phase exhausted its deterministic work budget after 11 units (10 limit)"
                 ),
             "{first}"
         );
         assert_eq!(first, second, "a work-budget verdict is deterministic");
+        assert!(!first.contains("report this as a bug"), "{first}");
     }
 
-    #[test]
-    fn an_exhausted_whole_run_work_budget_writes_no_artifact() {
+    /// A directory holding the identity sidecar, its expansion's output
+    /// path, and the location of its `ensures` tactic.
+    fn identity_expansion_target() -> (PathBuf, PathBuf, PathBuf, String, &'static str) {
         let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let directory = env::temp_dir().join(format!(
             "click-expand-work-limit-{}-{sequence}",
@@ -1499,17 +2310,17 @@ int32 identity(int32 x) {
         let c_source = "int32 identity(int32 x) { return x; }";
         let click_source = r#"verifying "identity.c";
 int32 identity(int32 x) {
-    ensures result == x by { execute(); simp(); }
+    ensures result == x;
 }
 "#;
         let click_path = directory.join("project.click");
         let output_path = directory.join("expanded.click");
         fs::write(directory.join("identity.c"), c_source).unwrap();
         fs::write(&click_path, click_source).unwrap();
-        let position = c0_tactic_source_position(
+        let position = c_tactic_source_position(
             click_source,
             &[("identity.c", c_source)],
-            "identity.ensures_0",
+            &claim(click_source, &[("identity.c", c_source)], "ensures"),
             0,
         )
         .unwrap();
@@ -1519,18 +2330,32 @@ int32 identity(int32 x) {
             position.line,
             position.column
         );
+        (directory, click_path, output_path, location, click_source)
+    }
 
-        let error = entry_with([
+    fn expand_identity(work_limit: usize, output: &Path, location: &str) -> Result<(), String> {
+        entry_with([
             "--work-limit".to_string(),
-            "20".to_string(),
+            work_limit.to_string(),
             "--output".to_string(),
-            output_path.display().to_string(),
-            location,
+            output.display().to_string(),
+            location.to_string(),
         ])
-        .expect_err("an exhausted work budget must fail before output");
+    }
+
+    #[test]
+    fn an_exhausted_phase_work_budget_writes_no_artifact() {
+        let (directory, click_path, output_path, location, click_source) =
+            identity_expansion_target();
+
+        let error = expand_identity(20, &output_path, &location)
+            .expect_err("an exhausted work budget must fail before output");
 
         assert!(
-            error.contains("exhausted its deterministic whole-run work budget")
+            error.starts_with("work limit reached:")
+                && error.contains(
+                    "the expansion generation phase exhausted its deterministic work budget"
+                )
                 && error.contains("(20 limit)")
                 && !error.contains("crash-containment"),
             "{error}"
@@ -1542,13 +2367,34 @@ int32 identity(int32 x) {
         assert_eq!(fs::read_to_string(&click_path).unwrap(), click_source);
         fs::remove_dir_all(directory).unwrap();
     }
+
+    /// Generation and checking each get `--work-limit`: an expansion whose
+    /// two phases together spend more than the limit, while each spends less,
+    /// is written.
+    #[test]
+    fn generation_and_checking_each_have_their_own_work_budget() {
+        let (directory, _, output_path, location, _) = identity_expansion_target();
+        let total = click::instrumentation::with_phase_work_limit("measure", usize::MAX, || {
+            expand_identity(cli::DEFAULT_EXPANSION_WORK_LIMIT, &output_path, &location)
+                .expect("the identity expansion fits the default budgets");
+            click::instrumentation::run_work_used().unwrap()
+        });
+        fs::remove_file(&output_path).unwrap();
+
+        expand_identity(total - 1, &output_path, &location)
+            .expect("neither phase alone spends the two phases' total");
+
+        assert!(output_path.exists());
+        fs::remove_dir_all(directory).unwrap();
+    }
 }
 
 #[cfg(test)]
 mod output_context_tests {
+    use super::tests::claim_location;
     use super::*;
-    use click::cli::CInput;
-    use click::surface::verify_c0_sources;
+    use click::cli::read_verification_inputs;
+    use click::surface::verify_c_sources;
     use std::env;
 
     fn setup_source_bundle(sequence: u64) -> (PathBuf, PathBuf, PathBuf) {
@@ -1564,7 +2410,7 @@ mod output_context_tests {
         let c_source = "int32 identity(int32 x) { return x; }";
         let click_source = r#"verifying "identity.c";
 int32 identity(int32 x) {
-    ensures result == x by { execute(); simp(); }
+    ensures result == x;
 }
 "#;
         fs::write(directory.join("source/identity.c"), c_source).unwrap();
@@ -1576,61 +2422,75 @@ int32 identity(int32 x) {
 
     fn assert_emitted_verifies(output: &Path) {
         let emitted = fs::read_to_string(output).expect("the expansion artifact exists");
-        let inputs = read_c_inputs(output, &emitted)
+        let inputs = read_verification_inputs(output, &emitted)
             .expect("the emitted artifact must load its inputs at the output path");
         let sources = match inputs {
-            CInput::Bundle(sources) => sources,
+            VerificationInput::Bundle(sources) => sources,
             _ => panic!("a source-bundle expansion must select a source bundle"),
         };
-        verify_c0_sources(&emitted, &[(&sources[0].0, sources[0].1.as_str())])
+        verify_c_sources(&emitted, &[(&sources[0].0, sources[0].1.as_str())])
             .expect("the emitted artifact must verify through the output-path loading rules");
     }
 
     #[test]
-    fn output_in_another_directory_rebases_declared_sources_and_verifies_there() {
+    fn output_in_another_directory_is_rejected_before_writing() {
         let (directory, click_path, _) =
             setup_source_bundle(TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed));
-        // An unrelated C file with the same name in the output directory must
-        // not silently become the selected input.
-        fs::write(
-            directory.join("out/identity.c"),
-            "int32 decoy() { return 7; }",
-        )
-        .unwrap();
         let output = directory.join("out/identity.click");
 
-        entry_with([
+        let error = entry_with([
             "--claim".to_string(),
-            "identity.ensures_0".to_string(),
+            claim_location(&click_path, "ensures"),
             "--output".to_string(),
             output.display().to_string(),
             click_path.display().to_string(),
         ])
-        .expect("expansion into another directory rebases and verifies the artifact");
+        .expect_err("output must stay beside the input");
 
-        let emitted = fs::read_to_string(&output).unwrap();
         assert!(
-            emitted.starts_with("verifying \"../source/identity.c\";\n"),
-            "relocated declarations must select the original source: {emitted}"
+            error.contains("must be in the input's directory"),
+            "{error}"
         );
-        assert_emitted_verifies(&output);
+        assert_eq!(fs::read_dir(directory.join("out")).unwrap().count(), 0);
         fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
-    fn output_in_the_same_directory_keeps_declared_sources_unrebased() {
+    fn markdown_output_in_another_directory_is_rejected() {
+        let input = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("mdtests/termination_ordinary_proof_steps.md");
+        let directory = tempfile::tempdir().unwrap();
+        let output = directory.path().join("expanded.md");
+        let error = entry_with([
+            "--claim".to_string(),
+            "program.termination".to_string(),
+            "--output".to_string(),
+            output.display().to_string(),
+            input.display().to_string(),
+        ])
+        .expect_err("Markdown output must stay beside the input");
+
+        assert!(
+            error.contains("must be in the input's directory"),
+            "{error}"
+        );
+        assert!(!output.exists());
+    }
+
+    #[test]
+    fn output_in_the_same_directory_preserves_declared_sources() {
         let (directory, click_path, _) =
             setup_source_bundle(TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed));
-        let output = directory.join("source/expanded.click");
+        let output = directory.join("source/../source/expanded.click");
 
         entry_with([
             "--claim".to_string(),
-            "identity.ensures_0".to_string(),
+            claim_location(&click_path, "ensures"),
             "--output".to_string(),
             output.display().to_string(),
             click_path.display().to_string(),
         ])
-        .expect("expansion within the source directory needs no rebasing");
+        .expect("equivalent paths name the same source directory");
 
         let emitted = fs::read_to_string(&output).unwrap();
         assert!(
@@ -1647,6 +2507,7 @@ int32 identity(int32 x) {
 #[cfg(all(test, not(target_os = "macos")))]
 mod prepared_output_tests {
     use super::*;
+    use click::cli::read_verification_inputs;
     use std::env;
 
     fn setup_prepared(sequence: u64) -> PathBuf {
@@ -1708,40 +2569,17 @@ mod prepared_output_tests {
 
     #[test]
     #[ignore = "nightly: 3s in the parallel gate"]
-    fn a_relocated_prepared_import_sidecar_refuses_output_and_writes_nothing() {
+    fn a_prepared_import_sidecar_refuses_a_renamed_output() {
         let directory = setup_prepared(TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed));
-        let output_directory = directory.join("out");
-        fs::create_dir(&output_directory).unwrap();
-        let output = output_directory.join("main.click");
-
-        let error = entry_with([
-            "--claim".to_string(),
-            "from_header.ensures_0".to_string(),
-            "--output".to_string(),
-            output.display().to_string(),
-            directory.join("main.click").display().to_string(),
-        ])
-        .expect_err("a relocated prepared sidecar cannot preserve its context");
-
-        assert!(error.contains("prepared import"), "{error}");
-        assert!(
-            !output.exists(),
-            "a rejected relocation must not write the artifact"
-        );
-        assert!(
-            fs::read_dir(&output_directory).unwrap().count() == 0,
-            "a rejected relocation must not leave staged artifacts"
-        );
-        // A renamed sidecar beside its manifest loses manifest identity too.
         let renamed = directory.join("renamed.click");
         let rename_error = entry_with([
             "--claim".to_string(),
-            "from_header.ensures_0".to_string(),
+            "ensures result == 15;\n}\n\nint32".to_string(),
             "--output".to_string(),
             renamed.display().to_string(),
             directory.join("main.click").display().to_string(),
         ])
-        .expect_err("renaming a prepared sidecar cannot preserve its manifest identity");
+        .expect_err("prepared sidecars use in-place expansion");
         assert!(rename_error.contains("prepared import"), "{rename_error}");
         assert!(
             !renamed.exists(),
@@ -1756,8 +2594,9 @@ mod prepared_output_tests {
     fn the_prepared_fixture_selects_the_prepared_input_route() {
         let directory = setup_prepared(TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed));
         let click_path = directory.join("main.click");
-        let inputs = read_c_inputs(&click_path, &fs::read_to_string(&click_path).unwrap())
-            .expect("a locked manifest must select the prepared route");
+        let inputs =
+            read_verification_inputs(&click_path, &fs::read_to_string(&click_path).unwrap())
+                .expect("a locked manifest must select the prepared route");
         assert!(inputs.is_prepared(), "the fixture must be prepared");
         fs::remove_dir_all(directory).unwrap();
     }

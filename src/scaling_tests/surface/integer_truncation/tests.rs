@@ -13,10 +13,10 @@ fn integer_truncation_pure_aliases_preserve_shared_scaling() {
             source.push_str(&format!("let a{index}: Integer = truncating_quotient(a{}, 3) + truncating_remainder(a{}, 3);\n", index - 1, index - 1));
         }
         source.push_str(&format!(
-            "requires a{depth} == a{depth}; ensures a{depth} == a{depth} by {{ assumption(); }} }}"
+            "requires a{depth} == a{depth}; ensures a{depth} == a{depth} by {{ close(); }} }}"
         ));
         let (result, work) =
-            crate::instrumentation::measure_deterministic_work(|| verify_c0_sources(&source, &[]));
+            crate::instrumentation::measure_deterministic_work(|| verify_c_sources(&source, &[]));
         result.unwrap_or_else(|error| panic!("depth {depth}: {}", error.message()));
         measured.push(work);
     }

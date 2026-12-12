@@ -17,26 +17,26 @@ contract int32 Adds(int32 x) {
     let amount: int32;
     requires 0 <= x and x <= 1000;
     requires 0 <= amount and amount <= 1000;
-    ensures result == x + amount;
+    ensures to_integer(result) == to_integer(x + amount);
 }
 
 contract int32 Shifts(int32 x) {
     let offset: int32;
     requires 0 <= x and x <= 1000;
     requires 0 <= offset and offset <= 1000;
-    ensures result == x + offset;
+    ensures to_integer(result) == to_integer(x + offset);
 }
 
 theorem adds_three_shifts_two(f: int32 (*)(int32)) {
     requires Adds(f, { amount: 3 });
     ensures Shifts(f, { offset: 2 }) by {
-        unfold(Adds);
-        unfold(Shifts);
-        simp();
+        reveal(Adds(f, { amount: 3 }));
+        reveal(Shifts(f, { offset: 2 }));
+        close();
     }
 }
 ```
 
 ```expect
-fail: could not establish `0 <= x and x <= 1000 and (0 == 0 and 0 == 0) implies 0 <= x and x <= 1000 and (0 == 0 and 0 == 0) and (result == (x + 3) implies result == (x + 2))`
+fail: could not establish `0 <= x and x <= 1000 and (0 <= 2 and 2 <= 1000) implies 0 <= x and x <= 1000 and (0 <= 3 and 3 <= 1000) and ((to_integer((x as int32)) + 3) <= 2147483647 and (to_integer((x as int32)) + 3) >= -2147483648 and to_integer(result) == to_integer((x + 3)) implies (to_integer((x as int32)) + 2) <= 2147483647 and (to_integer((x as int32)) + 2) >= -2147483648 and to_integer(result) == to_integer((x + 2)))`
 ```

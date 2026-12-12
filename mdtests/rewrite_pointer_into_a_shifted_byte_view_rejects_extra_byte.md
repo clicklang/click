@@ -17,8 +17,8 @@ resource Cell(p: const uint8*, n: int32, i: int32) {
         Link::Node(q) => {
             owns p[0..n];
             fact 0 <= i;
-            fact i <= i + 4;
-            fact i + 4 <= n;
+            fact to_integer(i) <= to_integer(i + 4);
+            fact to_integer(i + 4) <= to_integer(n);
             fact q == p + i;
         },
     }
@@ -34,26 +34,22 @@ void keep(const uint8* p, int32 n, int32 i) {
     match h.model {
         Link::Node(q) => {
             unfold(h);
+            have contains(memory(p[0..n]), memory(p[i..i + 4])) by {
+                apply(click::separation::contains_subrange(p, 0, n, i, i + 4));
+            }
             have viewable(p[i..i + 4]) by {
-                transport(viewable(p[0..n]), viewable(p[i..i + 4])) using {
-                    viewable(p[0..n]);
-                    0 <= i;
-                    i <= i + 4;
-                    i + 4 <= n;
-                };
+                apply(click::separation::viewable_restrict(memory(p[0..n]), memory(p[i..i + 4])));
             }
             have viewable(q[0..5]) by {
-                rewrite(q == p + i);
-                simp() using { viewable(p[i..i + 4]); };
+                rewrite(q, p + i);
+                deduce(viewable(p[i..i + 4]));
             }
             let h = fold(Cell(p, n, i), { model: Link::Node(q) });
-            execute();
-            simp();
         },
     }
 }
 ```
 
 ```expect
-fail: `simp() using` could not prove the current goal from only its listed premises
+fail: `deduce` could not prove the current goal from only its listed premises
 ```

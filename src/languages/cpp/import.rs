@@ -123,7 +123,7 @@ struct Config {
 struct Lock {
     schema: u32,
     config_sha256: String,
-    exporter_sha256: String,
+    frontend_identity: String,
     compilation_database_sha256: String,
     source_sha256: String,
     logical_source_sha256: String,
@@ -184,7 +184,8 @@ fn lock_entry(
 ) -> Result<Entry, String> {
     let first = locks.values().next().ok_or("a C++ unit lists a source")?;
     if locks.values().any(|lock| {
-        lock.config_sha256 != first.config_sha256 || lock.exporter_sha256 != first.exporter_sha256
+        lock.config_sha256 != first.config_sha256
+            || lock.frontend_identity != first.frontend_identity
     }) {
         return Err(
             "the sources of a C++ unit were prepared from different descriptions or exporters"
@@ -239,7 +240,7 @@ fn lock_entry(
         first.config_sha256.clone(),
         envelope::Frontend {
             name: "clang".into(),
-            identity: first.exporter_sha256.clone(),
+            identity: first.frontend_identity.clone(),
         },
         sources,
         serde_json::to_value(section).expect("a C++ lock section serializes"),
@@ -251,15 +252,15 @@ fn entry_lock(entry: &Entry, logical: &str) -> Result<Lock, String> {
     let mut section = Section::deserialize(entry.section(LANGUAGE_NAME).expect("parsed for C++"))
         .map_err(|error| format!("parse the C++ lock section: {error}"))?;
     let part = section.sources.remove(logical).ok_or_else(|| {
-        format!("the project lock has no source `{logical}`; run `click import lock`")
+        format!("the project lock has no source `{logical}`; run `click capture`")
     })?;
     let recorded = entry.sources.get(logical).ok_or_else(|| {
-        format!("the project lock has no source `{logical}`; run `click import lock`")
+        format!("the project lock has no source `{logical}`; run `click capture`")
     })?;
     Ok(Lock {
         schema: part.schema,
         config_sha256: entry.unit.clone(),
-        exporter_sha256: entry.frontend.identity.clone(),
+        frontend_identity: entry.frontend.identity.clone(),
         compilation_database_sha256: part.compilation_database_sha256,
         source_sha256: part.source_sha256,
         logical_source_sha256: part.logical_source_sha256,
@@ -344,6 +345,9 @@ fn export(
     for template in &config.templates {
         arguments.extend(["--generic-template".into(), template.clone()]);
     }
+    for record in super::standard_library::LAYOUT_FREE_RECORDS {
+        arguments.extend(["--layout-free-library-record".into(), (*record).into()]);
+    }
     arguments.extend([
         "--source".into(),
         source.to_string_lossy().into_owned(),
@@ -382,6 +386,7 @@ fn export(
         }
         Ok(())
     };
+    check_cpp_exporter_identity(exporter, working_directory)?;
     let artifact = run_cpp_exporter(
         exporter,
         &arguments,
@@ -417,7 +422,10 @@ fn export(
             .values()
             .map(|file| ("preprocessor", Path::new(&file.canonical_path))),
     )?;
-    let exporter_sha256 = hex_digest(&exporter_bytes);
+    // The pinned front end, not this build of it: every exporter that passed
+    // the identity handshake exports for the same profile, so equal inputs
+    // give equal locks on every machine.
+    let frontend_identity = super::schema::frontend_profile_identity();
     let compilation_database_sha256 = hex_digest(&compilation_database_before);
     let source_sha256 = hex_digest(&source_before);
     let logical_source_sha256 = hex_digest(&logical_source_before);
@@ -429,7 +437,7 @@ fn export(
     let lock = Lock {
         schema: CONFIG_SCHEMA,
         config_sha256,
-        exporter_sha256,
+        frontend_identity,
         compilation_database_sha256,
         source_sha256,
         logical_source_sha256,
@@ -441,6 +449,36 @@ fn export(
         prepared_roots: Vec::new(),
     };
     Ok((lock, artifact))
+}
+
+/// Ask the exporter at `exporter` for its identity and refuse one that is not
+/// the pinned front end, before it exports anything.
+fn check_cpp_exporter_identity(exporter: &Path, working_directory: &Path) -> Result<(), String> {
+    let output = run_compiler(
+        exporter,
+        &["--identity".to_string()],
+        working_directory,
+        &BTreeMap::new(),
+        CompilerLimits {
+            timeout: Duration::from_secs(10),
+            max_stdout_bytes: 4096,
+            max_stderr_bytes: MAX_DIAGNOSTIC_BYTES,
+        },
+    )
+    .map_err(|error| {
+        format!(
+            "C++ exporter `{}` did not report its identity ({error}); rebuild it with scripts/build-cpp-exporter.sh",
+            exporter.display()
+        )
+    })?;
+    super::schema::check_exporter_identity(&String::from_utf8_lossy(&output.stdout)).map_err(
+        |error| {
+            format!(
+                "{error}; rebuild `{}` with scripts/build-cpp-exporter.sh",
+                exporter.display()
+            )
+        },
+    )
 }
 
 fn run_cpp_exporter(
@@ -599,7 +637,7 @@ fn check_rooted_preprocessor_files(
                 .map_err(|error| format!("resolve C++ input `{}`: {error}", accessed.display()))?;
             if resolved != fs::canonicalize(&path).unwrap_or_else(|_| path.clone()) {
                 return Err(format!(
-                    "C++ input `{}` changed its resolved target since the import lock; run `click import lock`",
+                    "C++ input `{}` changed its resolved target since the import lock; run `click capture`",
                     accessed.display()
                 ));
             }
@@ -615,7 +653,7 @@ fn check_rooted_preprocessor_files(
         )?;
         if hex_digest(&bytes) != entry.sha256 {
             return Err(format!(
-                "C++ input `{}` differs from its import lock; run `click import lock`",
+                "C++ input `{}` differs from its import lock; run `click capture`",
                 path.display()
             ));
         }
@@ -636,8 +674,24 @@ fn decode_artifact(
     dependencies: &[(String, PathBuf)],
 ) -> Result<CppExport, String> {
     super::budget::check_serialized(bytes)?;
-    let export: CppExport = serde_json::from_slice(bytes)
+    let mut export: CppExport = serde_json::from_slice(bytes)
         .map_err(|error| format!("parse C++ semantic artifact: {error}"))?;
+    // Older captures may give an unnamed axiom parameter an artificial
+    // spelling. The exporter's declaration identity already marks its slot.
+    for function in &mut export.reachable_functions {
+        if function.axiom.is_none() {
+            continue;
+        }
+        for parameter in &mut function.parameters {
+            let slot = parameter
+                .declaration_id
+                .strip_prefix(&function.declaration_id)
+                .and_then(|suffix| suffix.strip_prefix("@argument"));
+            if slot.is_some_and(|slot| slot.parse::<u32>().is_ok()) {
+                parameter.name.clear();
+            }
+        }
+    }
     export.validate(
         &config.logical_source,
         &config.functions,
@@ -677,6 +731,21 @@ fn decode_artifact(
         for statement in statements {
             crate::instrumentation::record_deterministic_work(1);
             match statement {
+                CppStatement::ThrowIosFailure {
+                    constructor,
+                    declaration_file,
+                    ..
+                } => {
+                    if contracts.get(constructor.function.as_str()).copied() != Some(constructor)
+                        || dependency_files
+                            .get(constructor.header.as_str())
+                            .map(|path| path.as_ref())
+                            != Some(declaration_file.as_str())
+                        || !metadata_files.contains(declaration_file.as_str())
+                    {
+                        return Err("opaque exception constructor differs from its pinned locked declaration".into());
+                    }
+                }
                 CppStatement::LibraryAssert {
                     contract, metadata, ..
                 } => {
@@ -964,9 +1033,9 @@ fn validate_config(config: &Config) -> Result<(), String> {
             "C++ import config must use schema {CONFIG_SCHEMA}, Clang {STANDARD} for {TARGET}"
         ));
     }
-    if matches!(config.exception_behavior, CppExceptionBehavior::ScalarInt32) && !config.exceptions
+    if !matches!(config.exception_behavior, CppExceptionBehavior::NormalOnly) && !config.exceptions
     {
-        return Err("scalar int32 exception import requires C++ exceptions enabled".into());
+        return Err("exception import requires C++ exceptions enabled".into());
     }
     for (label, value) in [
         ("exporter", config.exporter.as_str()),
@@ -1041,10 +1110,13 @@ fn validate_config(config: &Config) -> Result<(), String> {
         let mut components = function.rsplit("::");
         let member = components.next().unwrap_or_default();
         let valid_selector = (is_identifier(member)
-            || matches!(member, "operator+=" | "operator-=" | "operator[]"))
+            || matches!(
+                member,
+                "operator=" | "operator+=" | "operator-=" | "operator[]"
+            ))
             && components.all(is_identifier);
         if !valid_selector {
-            return Err("C++ function selector requires a function name or Class::method (including operator+=, operator-= and operator[])".into());
+            return Err("C++ function selector requires a function name or Class::method (including operator=, operator+=, operator-= and operator[])".into());
         }
         if config.functions[..index].contains(function) {
             return Err(format!("C++ function `{function}` is selected twice"));
@@ -1386,7 +1458,7 @@ const FIXED_ARGUMENT_PREFIXES: &[&str] = &[
 
 /// Spellings that are a preprocessor input, a semantic setting the exporter
 /// observes from Clang, or affect only code generation and diagnostics
-/// (`docs/reference/cli/import.md#c-unit-arguments`).
+/// (`docs/reference/cli/capture.md#c-unit-arguments`).
 const ACCEPTED_ARGUMENTS: &[&str] = &[
     "-nostdinc",
     "-nostdinc++",
@@ -1466,7 +1538,7 @@ fn validate_unit_args(args: &[String], optimization: COptimization) -> Result<()
                 "unsupported C++ argument {position} `{argument}`; a unit accepts preprocessor \
                  inputs, `-funsigned-char`, `-fsigned-char`, `-ffreestanding`, and options \
                  affecting only code generation or diagnostics \
-                 (`docs/reference/cli/import.md#c-unit-arguments`)"
+                 (`docs/reference/cli/capture.md#c-unit-arguments`)"
             ));
         };
         let value = if argument.len() == option.len() {
@@ -1516,6 +1588,7 @@ pub(crate) fn prepare_unit(
         .map_err(|error| format!("C++ exporter `{}`: {error}", exporter.display()))?;
     let working_directory = unit.working_directory()?;
     let roots = unit.roots()?;
+    check_cpp_exporter_identity(&exporter, &working_directory)?;
     let resources = exporter_resource_directory(&exporter, &working_directory)?;
     let labels = PathLabels::new(&[
         ("$unit", roots[0].as_path()),
@@ -1584,7 +1657,7 @@ pub(crate) fn load_unit(
     let lock = entry_lock(&entry, &source.logical_source)?;
     if lock.config_sha256 != unit.unit_digest {
         return Err(format!(
-            "the project lock for unit `{}` does not match its description in `click.project.json`; run `click import lock` to prepare it again",
+            "the project lock for unit `{}` does not match its description in `click.project.json`; run `click capture` to prepare it again",
             unit.unit_name
         ));
     }

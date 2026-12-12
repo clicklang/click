@@ -2,7 +2,8 @@
 
 Here the `Node` arm states only `p != 0`, so nothing ties `p` to the typed
 `identity` field: a held `tree(q->left)` says nothing about the original object
-class of `q->left`, and `Ref::At(q->left)` has no reading. The positive is
+class of `q->left`. Constructing `Ref::At(q->left)` therefore owes the
+unproved `is_a<struct node>` condition. The positive is
 [`a_held_matched_instance_types_its_pointer_argument.md`](a_held_matched_instance_types_its_pointer_argument.md).
 
 ```c filename=a_held_matched_instance_without_a_typed_arm_does_not_type_its_argument.c
@@ -34,11 +35,10 @@ int32 peek(struct node* q) {
     owns t: tree(q->left);
     ensures result == 0;
 } by {
-    have keep(Ref::At(q->left)) == 1 by { unfold(keep(Ref::At(q->left))); normalize(); }
-    execute();
+    have keep(Ref::At(q->left)) == 1 by { reveal(keep(Ref::At(q->left))); close(); }
 }
 ```
 
 ```expect
-fail: could not lower `have` proposition
+fail: is_a<struct node>
 ```

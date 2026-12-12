@@ -4,38 +4,47 @@
 
 use super::*;
 use crate::kernel::VerificationSession;
+use crate::kernel::{
+    CompareRelation, ExecutionValue, KernelTerm, MachineBinaryOp, MachineIntegerType,
+};
+
+fn enter_fold_read_test() -> VerificationSession {
+    clear_fold_read_summaries();
+    VerificationSession::enter()
+}
 
 const ACCUMULATOR: Variable = Variable(3_200_000);
 const ITEM: Variable = Variable(3_200_001);
 
 fn name(text: &str) -> SpecExpression {
-    SpecExpression::CExpression(CExpression::Variable(text.to_string()))
+    SpecExpression::ProgramExpression(ProgramExpression::Variable((text.to_string()).into()))
 }
 
 fn int(value: u32) -> SpecExpression {
-    SpecExpression::Value(CValue::Int32(Bitvector32Term::Constant(value)))
+    SpecExpression::value(crate::kernel::test_terms::int32_literal_value(value))
 }
 
 fn item() -> SpecExpression {
-    SpecExpression::Value(CValue::Int32(Bitvector32Term::Variable(ITEM)))
+    SpecExpression::value(crate::kernel::int32(OldMachineTerm::var(ITEM)))
 }
 
 fn read_at(elements: SpecExpression) -> SpecExpression {
     SpecExpression::MemoryLoad {
-        memory: SpecMemory::Current,
+        point: SpecPoint::Current,
         pointer: Box::new(SpecExpression::PointerOffset {
             pointer: Box::new(name("v")),
             elements: Box::new(elements),
             byte_width: 4,
         }),
-        value_type: CType::Int32,
+        value_type: ProgramType::Int32,
+        exact: false,
     }
 }
 
 fn is_zero(value: SpecExpression) -> SpecProposition {
     SpecProposition::Comparison {
         left: value,
-        operator: CComparisonOperator::Equal,
+        operator: ComparisonOperator::Equal,
         right: int(0),
     }
 }
@@ -60,6 +69,7 @@ fn fold(
     step: SpecIntegerExpression,
 ) -> SpecIntegerExpression {
     SpecIntegerExpression::RangeFold {
+        names: Default::default(),
         index: SpecIntegerRangeFoldIndex::Int32 {
             start: Box::new(start),
             end: Box::new(end),
@@ -68,16 +78,16 @@ fn fold(
         accumulator: ACCUMULATOR,
         item: ITEM,
         body: Box::new(SpecIntegerExpression::Add(
-            Box::new(SpecIntegerExpression::Term(IntegerTerm::Variable(
-                ACCUMULATOR,
-            ))),
+            Box::new(SpecIntegerExpression::Term(
+                IntegerTerm::Variable(ACCUMULATOR).into(),
+            )),
             Box::new(step),
         )),
     }
 }
 
 fn zero() -> SpecIntegerExpression {
-    SpecIntegerExpression::Term(IntegerTerm::constant_i64(0))
+    SpecIntegerExpression::Term(IntegerTerm::constant_i64(0).into())
 }
 
 /// The DFS example's `unmarked(v, lo, hi)`.
@@ -90,16 +100,16 @@ fn unmarked_body() -> SpecIntegerExpression {
     )
 }
 
-fn parameters() -> Vec<(String, CType)> {
+fn parameters() -> Vec<(String, ProgramType)> {
     vec![
-        ("v".to_string(), CType::Int32Pointer),
-        ("lo".to_string(), CType::Int32),
-        ("hi".to_string(), CType::Int32),
+        ("v".to_string(), ProgramType::Int32Pointer),
+        ("lo".to_string(), ProgramType::Int32),
+        ("hi".to_string(), ProgramType::Int32),
     ]
 }
 
-fn definition(body: SpecIntegerExpression) -> CFoldReadDefinition {
-    CFoldReadDefinition::new("unmarked", parameters(), body)
+fn definition(body: SpecIntegerExpression) -> FoldReadDefinition {
+    FoldReadDefinition::new("unmarked", parameters(), body)
 }
 
 fn check(body: SpecIntegerExpression) -> Result<CheckedFoldReadSummary, FoldReadDecline> {
@@ -131,7 +141,7 @@ fn literal_endpoints_and_scalar_parameters_in_the_body_are_allowed() {
     let body = fold(
         int(0),
         name("hi"),
-        SpecIntegerExpression::Term(IntegerTerm::constant_i64(7)),
+        SpecIntegerExpression::Term(IntegerTerm::constant_i64(7).into()),
         counted(read_at(item()), name("lo"), int(0)),
     );
     let summary = check(body).expect("literals and scalar parameters read no memory");
@@ -182,9 +192,9 @@ fn each_unsupported_read_pattern_declines_the_whole_definition() {
                 SpecIntegerExpression::PureFunctionApplication {
                     name: "helper".into(),
                     arguments: vec![SpecPureFunctionArgument::ArrayRef {
-                        memory: SpecMemory::Current,
+                        point: Some(SpecPoint::Current),
                         pointer: name("v"),
-                        element_type: CType::Int32,
+                        element_type: ProgramType::Int32,
                     }],
                 },
             ),
@@ -207,6 +217,20 @@ fn each_unsupported_read_pattern_declines_the_whole_definition() {
             "a nested fold",
             fold(name("lo"), name("hi"), zero(), unmarked_body()),
             FoldReadDecline::UnsupportedConstruct("a nested fold".into()),
+        ),
+        (
+            "a computed constant in an endpoint",
+            fold(
+                name("lo"),
+                SpecExpression::value(ExecutionValue::Shared(KernelTerm::machine_binary_shared(
+                    MachineIntegerType::Int32,
+                    MachineBinaryOp::Add,
+                    [KernelTerm::int32_literal(0), KernelTerm::int32_literal(1)],
+                ))),
+                zero(),
+                counted(read_at(item()), int(1), int(0)),
+            ),
+            FoldReadDecline::UnsupportedEndpoint,
         ),
         (
             "a read in an endpoint",
@@ -246,13 +270,14 @@ fn each_unsupported_read_pattern_declines_the_whole_definition() {
                 zero(),
                 counted(
                     SpecExpression::MemoryLoad {
-                        memory: SpecMemory::FunctionEntry,
+                        point: SpecPoint::FunctionEntry,
                         pointer: Box::new(SpecExpression::PointerOffset {
                             pointer: Box::new(name("v")),
                             elements: Box::new(item()),
                             byte_width: 4,
                         }),
-                        value_type: CType::Int32,
+                        value_type: ProgramType::Int32,
+                        exact: false,
                     },
                     int(1),
                     int(0),
@@ -268,13 +293,14 @@ fn each_unsupported_read_pattern_declines_the_whole_definition() {
                 zero(),
                 counted(
                     SpecExpression::MemoryLoad {
-                        memory: SpecMemory::Current,
+                        point: SpecPoint::Current,
                         pointer: Box::new(SpecExpression::PointerOffset {
                             pointer: Box::new(name("v")),
                             elements: Box::new(item()),
                             byte_width: 1,
                         }),
-                        value_type: CType::UInt8,
+                        value_type: ProgramType::UInt8,
+                        exact: false,
                     },
                     int(1),
                     int(0),
@@ -287,7 +313,7 @@ fn each_unsupported_read_pattern_declines_the_whole_definition() {
             fold(
                 name("lo"),
                 name("hi"),
-                SpecIntegerExpression::Term(IntegerTerm::Variable(ACCUMULATOR)),
+                SpecIntegerExpression::Term(IntegerTerm::Variable(ACCUMULATOR).into()),
                 counted(read_at(item()), int(1), int(0)),
             ),
             FoldReadDecline::UnsupportedInitialValue("a free Integer variable".into()),
@@ -306,9 +332,9 @@ fn each_unsupported_read_pattern_declines_the_whole_definition() {
 #[test]
 fn a_second_array_or_a_non_int32_parameter_declines() {
     let mut two_arrays = parameters();
-    two_arrays.push(("w".to_string(), CType::Int32Pointer));
+    two_arrays.push(("w".to_string(), ProgramType::Int32Pointer));
     assert!(matches!(
-        CheckedFoldReadSummary::check(&CFoldReadDefinition::new(
+        CheckedFoldReadSummary::check(&FoldReadDefinition::new(
             "unmarked",
             two_arrays,
             unmarked_body()
@@ -316,17 +342,17 @@ fn a_second_array_or_a_non_int32_parameter_declines() {
         Err(FoldReadDecline::UnsupportedParameters(_))
     ));
     let mut wide = parameters();
-    wide.push(("x".to_string(), CType::Int64));
+    wide.push(("x".to_string(), ProgramType::Int64));
     assert!(matches!(
-        CheckedFoldReadSummary::check(&CFoldReadDefinition::new("unmarked", wide, unmarked_body())),
+        CheckedFoldReadSummary::check(&FoldReadDefinition::new("unmarked", wide, unmarked_body())),
         Err(FoldReadDecline::UnsupportedParameters(_))
     ));
 }
 
 #[test]
-fn a_changed_body_under_one_name_poisons_the_session_and_a_new_session_rechecks() {
+fn a_changed_body_under_one_name_poisons_the_registry_until_reset() {
     {
-        let _session = VerificationSession::enter();
+        let _session = enter_fold_read_test();
         register_fold_read_definition(definition(unmarked_body()));
         assert!(registered_fold_read_summary("unmarked").is_ok());
         // Re-registering the same body is idempotent.
@@ -345,9 +371,9 @@ fn a_changed_body_under_one_name_poisons_the_session_and_a_new_session_rechecks(
         );
     }
     {
-        // A fresh session forgets the old body, and a body that reads outside
+        // A fresh registry forgets the old body, and a body that reads outside
         // its interval gets no summary under the same name.
-        let _session = VerificationSession::enter();
+        let _session = enter_fold_read_test();
         assert_eq!(
             registered_fold_read_summary("unmarked"),
             Err(FoldReadUnavailable::NotRegistered)
@@ -372,75 +398,81 @@ fn a_changed_body_under_one_name_poisons_the_session_and_a_new_session_rechecks(
 // Framing
 // ---------------------------------------------------------------------------
 
-fn bv(variable: u32) -> Bitvector32Term {
-    Bitvector32Term::Variable(Variable(u64::from(variable)))
+fn bv(variable: u32) -> OldMachineTerm {
+    OldMachineTerm::var(Variable(u64::from(variable)))
 }
 
 /// An `int32` array parameter's base, spelled as the kernel spells one.
-fn parameter_base(variable: u32) -> Pointer {
-    Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::scale_int32(bv(variable), 4),
-    }
+fn parameter_base(variable: u32) -> Address {
+    Address::new(
+        AddressBase::ExternalArgument,
+        AddressOffset::scale_int32(bv(variable), 4),
+    )
 }
 
-fn element(base: &Pointer, index: Bitvector32Term) -> Pointer {
-    Pointer {
-        block: base.block.clone(),
-        offset: PointerOffsetTerm::add(
-            base.offset.clone(),
-            PointerOffsetTerm::scale_int32(index, 4),
-        ),
-    }
+fn element(base: &Address, index: OldMachineTerm) -> Address {
+    base.with_offset(AddressOffset::add(
+        base.offset.clone(),
+        AddressOffset::scale_int32(index, 4),
+    ))
 }
 
-fn byte_offset(pointer: &Pointer, bytes: i64) -> Pointer {
-    Pointer {
-        block: pointer.block.clone(),
-        offset: PointerOffsetTerm::add(pointer.offset.clone(), PointerOffsetTerm::Constant(bytes)),
-    }
+fn byte_offset(pointer: &Address, bytes: i64) -> Address {
+    pointer.with_offset(AddressOffset::add(
+        pointer.offset.clone(),
+        AddressOffset::constant(bytes),
+    ))
 }
 
-fn one() -> CValue {
-    CValue::Int32(Bitvector32Term::Constant(1))
+fn one() -> ProgramValue {
+    crate::kernel::test_terms::int32_literal_value(1)
 }
 
 fn application(
-    memory: &CMemory,
-    base: &Pointer,
-    start: Bitvector32Term,
-    end: Bitvector32Term,
+    memory: &SymbolicMemory,
+    base: &Address,
+    start: OldMachineTerm,
+    end: OldMachineTerm,
 ) -> SharedPureApplication {
     SharedPureApplication::intern(
         "unmarked".into(),
         vec![
             PureFunctionArgument::ArrayRef {
-                memory: memory.clone(),
-                pointer: CValue::Pointer(CPointerValue::new(base.clone(), CType::Int32Pointer)),
-                element_type: CType::Int32,
+                point: Some(crate::kernel::ProgramPoint::of_memory(memory)),
+                pointer: ProgramValue::Pointer(Pointer::new(
+                    base.clone(),
+                    ProgramType::Int32Pointer,
+                )),
+                element_type: ProgramType::Int32,
             },
-            PureFunctionArgument::Value(CValue::Int32(start)),
-            PureFunctionArgument::Value(CValue::Int32(end)),
+            PureFunctionArgument::Value(crate::kernel::int32(start)),
+            PureFunctionArgument::Value(crate::kernel::int32(end)),
         ],
     )
 }
 
-fn fact(condition: ConditionTerm) -> Proposition {
-    Proposition::ConditionIs(condition, true)
+fn fact(condition: impl Into<crate::kernel::StoredConditionTerm>) -> Proposition {
+    Proposition::condition_is(condition, true)
 }
 
-fn le(left: Bitvector32Term, right: Bitvector32Term) -> Proposition {
-    fact(ConditionTerm::Bitvector32SignedLessEqual(
-        Box::new(left),
-        Box::new(right),
-    ))
+fn le(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
+    fact(
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::LessEqual,
+            [&left, &right],
+        ),
+    )
 }
 
-fn lt(left: Bitvector32Term, right: Bitvector32Term) -> Proposition {
-    fact(ConditionTerm::Bitvector32SignedLessThan(
-        Box::new(left),
-        Box::new(right),
-    ))
+fn lt(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
+    fact(
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::LessThan,
+            [&left, &right],
+        ),
+    )
 }
 
 fn context(facts: &[Proposition]) -> PureFactContext {
@@ -478,13 +510,13 @@ fn is_store_refusal(result: &Result<usize, FoldFrameRefusal>) -> bool {
 
 #[test]
 fn a_store_at_the_exact_upper_endpoint_misses_the_prefix() {
-    let _session = VerificationSession::enter();
+    let _session = enter_fold_read_test();
     register_unmarked();
     let v = parameter_base(V);
-    let before = CMemory::new();
+    let before = SymbolicMemory::new();
     let after = before.clone().store(element(&v, bv(HI)), one());
-    let old = application(&before, &v, Bitvector32Term::Constant(0), bv(HI));
-    let new = application(&after, &v, Bitvector32Term::Constant(0), bv(HI));
+    let old = application(&before, &v, OldMachineTerm::constant(0), bv(HI));
+    let new = application(&after, &v, OldMachineTerm::constant(0), bv(HI));
     assert_eq!(frame(&old, &new, &[]), Ok(1));
     // Symmetric: the rule proves an equality.
     assert_eq!(frame(&new, &old, &[]), Ok(1));
@@ -492,12 +524,12 @@ fn a_store_at_the_exact_upper_endpoint_misses_the_prefix() {
 
 #[test]
 fn a_store_inside_the_range_is_refused() {
-    let _session = VerificationSession::enter();
+    let _session = enter_fold_read_test();
     register_unmarked();
     let v = parameter_base(V);
-    let before = CMemory::new();
+    let before = SymbolicMemory::new();
     // `v[hi - 1]`, the last cell of `[lo, hi)`.
-    let last = Bitvector32Term::subtract(bv(HI), Bitvector32Term::Constant(1));
+    let last = OldMachineTerm::subtract(bv(HI), OldMachineTerm::constant(1));
     let after = before.clone().store(element(&v, last.clone()), one());
     let old = application(&before, &v, bv(LO), bv(HI));
     let new = application(&after, &v, bv(LO), bv(HI));
@@ -506,14 +538,21 @@ fn a_store_inside_the_range_is_refused() {
     let after = before.clone().store(element(&v, bv(LO)), one());
     let new = application(&after, &v, bv(LO), bv(HI));
     assert!(is_store_refusal(&frame(&old, &new, &[lt(bv(LO), bv(HI))])));
+
+    // The same symbolic store crosses the fold only with an outside bound.
+    let after = before.clone().store(element(&v, bv(J)), one());
+    let new = application(&after, &v, bv(LO), bv(HI));
+    let inside = [le(bv(LO), bv(J)), lt(bv(J), bv(HI))];
+    assert!(is_store_refusal(&frame(&old, &new, &inside)));
+    assert_eq!(frame(&old, &new, &[le(bv(HI), bv(J))]), Ok(1));
 }
 
 #[test]
 fn a_store_below_a_nonzero_lower_endpoint_needs_its_order_fact() {
-    let _session = VerificationSession::enter();
+    let _session = enter_fold_read_test();
     register_unmarked();
     let v = parameter_base(V);
-    let before = CMemory::new();
+    let before = SymbolicMemory::new();
     let after = before.clone().store(element(&v, bv(J)), one());
     let old = application(&before, &v, bv(LO), bv(HI));
     let new = application(&after, &v, bv(LO), bv(HI));
@@ -528,13 +567,13 @@ fn a_store_below_a_nonzero_lower_endpoint_needs_its_order_fact() {
 
 #[test]
 fn byte_widths_decide_partial_overlap_of_the_boundary_cells() {
-    let _session = VerificationSession::enter();
+    let _session = enter_fold_read_test();
     register_unmarked();
     let v = parameter_base(V);
-    let before = CMemory::new();
+    let before = SymbolicMemory::new();
     let old = application(&before, &v, bv(LO), bv(HI));
-    let last = Bitvector32Term::subtract(bv(HI), Bitvector32Term::Constant(1));
-    let wide = CValue::Int64(Bitvector32Term::Int64Constant(0));
+    let last = OldMachineTerm::subtract(bv(HI), OldMachineTerm::constant(1));
+    let wide = ProgramValue::int64_literal(0);
     // An eight-byte store at `v + 4*(hi - 1)` covers the last cell and the
     // endpoint cell. Nothing may separate it, even with `hi - 1 >= lo`.
     let after = before
@@ -553,7 +592,7 @@ fn byte_widths_decide_partial_overlap_of_the_boundary_cells() {
     // One byte just below the endpoint cell is the last cell's top byte.
     let after = before.clone().store(
         byte_offset(&element(&v, bv(HI)), -1),
-        CValue::UInt8(Bitvector32Term::Constant(7)),
+        crate::kernel::uint8(7),
     );
     let new = application(&after, &v, bv(LO), bv(HI));
     assert!(is_store_refusal(&frame(&old, &new, &[])));
@@ -563,10 +602,10 @@ fn byte_widths_decide_partial_overlap_of_the_boundary_cells() {
     let new = application(&after, &v, bv(LO), bv(HI));
     assert!(is_store_refusal(&frame(&old, &new, &[lt(bv(J), bv(LO))])));
     // A two-byte store in the top half of the cell below the start misses it.
-    let below = Bitvector32Term::subtract(bv(LO), Bitvector32Term::Constant(1));
+    let below = OldMachineTerm::subtract(bv(LO), OldMachineTerm::constant(1));
     let after = before.clone().store(
         byte_offset(&element(&v, below.clone()), 2),
-        CValue::Int16(Bitvector32Term::Constant(7)),
+        crate::kernel::int16(7),
     );
     let new = application(&after, &v, bv(LO), bv(HI));
     assert_eq!(frame(&old, &new, &[lt(below, bv(LO))]), Ok(1));
@@ -574,30 +613,30 @@ fn byte_widths_decide_partial_overlap_of_the_boundary_cells() {
 
 #[test]
 fn an_alias_needs_a_stated_separation_with_checked_membership() {
-    let _session = VerificationSession::enter();
+    let _session = enter_fold_read_test();
     register_unmarked();
     let a = parameter_base(V);
     let b = parameter_base(W);
-    let before = CMemory::new();
+    let before = SymbolicMemory::new();
     let after = before.clone().store(element(&b, bv(J)), one());
-    let old = application(&before, &a, Bitvector32Term::Constant(0), bv(N));
-    let new = application(&after, &a, Bitvector32Term::Constant(0), bv(N));
+    let old = application(&before, &a, OldMachineTerm::constant(0), bv(N));
+    let new = application(&after, &a, OldMachineTerm::constant(0), bv(N));
     // Distinct parameter names establish nothing: `a` and `b` may be one
     // object.
     assert!(is_store_refusal(&frame(&old, &new, &[])));
-    let separate = Proposition::CResourceSeparate {
-        left: Box::new(CResource::Memory(CMemoryRange::new(
+    let separate = Proposition::ResourceSeparate {
+        left: Box::new(Resource::Memory(MemoryRange::new(
             a.clone(),
-            Bitvector32Term::Constant(0),
+            OldMachineTerm::constant(0),
             bv(N),
         ))),
-        right: Box::new(CResource::Memory(CMemoryRange::new(
+        right: Box::new(Resource::Memory(MemoryRange::new(
             b.clone(),
-            Bitvector32Term::Constant(0),
+            OldMachineTerm::constant(0),
             bv(N),
         ))),
     };
-    let in_b = [le(Bitvector32Term::Constant(0), bv(J)), lt(bv(J), bv(N))];
+    let in_b = [le(OldMachineTerm::constant(0), bv(J)), lt(bv(J), bv(N))];
     let mut facts = vec![separate.clone()];
     facts.extend(in_b.iter().cloned());
     assert_eq!(frame(&old, &new, &facts), Ok(1));
@@ -608,22 +647,22 @@ fn an_alias_needs_a_stated_separation_with_checked_membership() {
         std::slice::from_ref(&separate)
     )));
     // And the interval inside the other: `[0, n + 1)` is not inside `[0, n)`.
-    let longer = Bitvector32Term::add(bv(N), Bitvector32Term::Constant(1));
-    let old_longer = application(&before, &a, Bitvector32Term::Constant(0), longer.clone());
-    let new_longer = application(&after, &a, Bitvector32Term::Constant(0), longer);
+    let longer = OldMachineTerm::add(bv(N), OldMachineTerm::constant(1));
+    let old_longer = application(&before, &a, OldMachineTerm::constant(0), longer.clone());
+    let new_longer = application(&after, &a, OldMachineTerm::constant(0), longer);
     assert!(is_store_refusal(&frame(&old_longer, &new_longer, &facts)));
 }
 
 #[test]
 fn changed_endpoints_or_base_pointers_are_not_framed() {
-    let _session = VerificationSession::enter();
+    let _session = enter_fold_read_test();
     register_unmarked();
     let v = parameter_base(V);
-    let before = CMemory::new();
+    let before = SymbolicMemory::new();
     let after = before.clone().store(element(&v, bv(HI)), one());
-    let old = application(&before, &v, Bitvector32Term::Constant(0), bv(HI));
-    let longer = Bitvector32Term::add(bv(HI), Bitvector32Term::Constant(1));
-    let changed_end = application(&after, &v, Bitvector32Term::Constant(0), longer);
+    let old = application(&before, &v, OldMachineTerm::constant(0), bv(HI));
+    let longer = OldMachineTerm::add(bv(HI), OldMachineTerm::constant(1));
+    let changed_end = application(&after, &v, OldMachineTerm::constant(0), longer);
     assert!(matches!(
         frame(&old, &changed_end, &[]),
         Err(FoldFrameRefusal::ApplicationsDiffer { .. })
@@ -631,7 +670,7 @@ fn changed_endpoints_or_base_pointers_are_not_framed() {
     let changed_base = application(
         &after,
         &parameter_base(W),
-        Bitvector32Term::Constant(0),
+        OldMachineTerm::constant(0),
         bv(HI),
     );
     assert!(matches!(
@@ -642,10 +681,10 @@ fn changed_endpoints_or_base_pointers_are_not_framed() {
 
 #[test]
 fn an_empty_fold_crosses_any_store_only_when_emptiness_is_checked() {
-    let _session = VerificationSession::enter();
+    let _session = enter_fold_read_test();
     register_unmarked();
     let v = parameter_base(V);
-    let before = CMemory::new();
+    let before = SymbolicMemory::new();
     let after = before.clone().store(element(&v, bv(J)), one());
     let old = application(&before, &v, bv(LO), bv(HI));
     let new = application(&after, &v, bv(LO), bv(HI));
@@ -658,26 +697,23 @@ fn an_empty_fold_crosses_any_store_only_when_emptiness_is_checked() {
 
 #[test]
 fn a_lifetime_end_of_the_array_is_never_crossed() {
-    let _session = VerificationSession::enter();
+    let _session = enter_fold_read_test();
     register_unmarked();
-    let block = PointerBlock::from("local:f:buffer");
-    let base = Pointer {
-        block: block.clone(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let declared = CMemory::new().with_block(block.clone(), 16);
+    let block = AddressBase::from("local:f:buffer");
+    let base = Address::new(block.clone(), AddressOffset::constant(0));
+    let declared = SymbolicMemory::new().with_block(block.clone(), 16);
     let ended = declared.without_local_block(&block);
     let old = application(
         &declared,
         &base,
-        Bitvector32Term::Constant(0),
-        Bitvector32Term::Constant(0),
+        OldMachineTerm::constant(0),
+        OldMachineTerm::constant(0),
     );
     let new = application(
         &ended,
         &base,
-        Bitvector32Term::Constant(0),
-        Bitvector32Term::Constant(0),
+        OldMachineTerm::constant(0),
+        OldMachineTerm::constant(0),
     );
     // Even an empty fold keeps the conservative lifetime rule.
     assert!(matches!(
@@ -688,42 +724,42 @@ fn a_lifetime_end_of_the_array_is_never_crossed() {
         })
     ));
     // Another object's lifetime end is the block rule's to cross.
-    let other = PointerBlock::from("local:f:other");
+    let other = AddressBase::from("local:f:other");
     let both = declared.clone().with_block(other.clone(), 4);
     let other_ended = both.without_local_block(&other);
     let old = application(
         &both,
         &base,
-        Bitvector32Term::Constant(0),
-        Bitvector32Term::Constant(2),
+        OldMachineTerm::constant(0),
+        OldMachineTerm::constant(2),
     );
     let new = application(
         &other_ended,
         &base,
-        Bitvector32Term::Constant(0),
-        Bitvector32Term::Constant(2),
+        OldMachineTerm::constant(0),
+        OldMachineTerm::constant(2),
     );
     assert_eq!(frame(&old, &new, &[]), Ok(1));
 }
 
 #[test]
 fn a_call_is_framed_only_by_its_checked_write_set() {
-    let _session = VerificationSession::enter();
+    let _session = enter_fold_read_test();
     register_unmarked();
     let v = parameter_base(V);
-    let before = CMemory::new();
-    let havoc = |start: Bitvector32Term, end: Bitvector32Term| {
+    let before = SymbolicMemory::new();
+    let havoc = |start: OldMachineTerm, end: OldMachineTerm| {
         before.clone().with_call_memory_havoc(
             Variable(2_000),
-            &[CMemoryRange::new(v.clone(), start, end)],
+            &[MemoryRange::new(v.clone(), start, end)],
             &PureFactContext::new(),
             None,
         )
     };
-    let old = application(&before, &v, Bitvector32Term::Constant(0), bv(HI));
+    let old = application(&before, &v, OldMachineTerm::constant(0), bv(HI));
     // The callee may write `[hi, n)`: outside the prefix, once `hi <= n`.
     let after = havoc(bv(HI), bv(N));
-    let new = application(&after, &v, Bitvector32Term::Constant(0), bv(HI));
+    let new = application(&after, &v, OldMachineTerm::constant(0), bv(HI));
     assert_eq!(frame(&old, &new, &[le(bv(HI), bv(N))]), Ok(1));
     // A reversed write set is not read as empty.
     assert!(matches!(
@@ -732,10 +768,10 @@ fn a_call_is_framed_only_by_its_checked_write_set() {
     ));
     // `[hi - 1, n)` writes the last cell.
     let after = havoc(
-        Bitvector32Term::subtract(bv(HI), Bitvector32Term::Constant(1)),
+        OldMachineTerm::subtract(bv(HI), OldMachineTerm::constant(1)),
         bv(N),
     );
-    let new = application(&after, &v, Bitvector32Term::Constant(0), bv(HI));
+    let new = application(&after, &v, OldMachineTerm::constant(0), bv(HI));
     assert!(matches!(
         frame(&old, &new, &[le(bv(HI), bv(N))]),
         Err(FoldFrameRefusal::StepNotShownOutside { step: "call", .. })
@@ -745,26 +781,26 @@ fn a_call_is_framed_only_by_its_checked_write_set() {
 #[test]
 fn sibling_and_unrelated_histories_and_unsummarized_functions() {
     let v = parameter_base(V);
-    // A snapshot built in an earlier session carries no derivation here.
+    // A state built in an earlier session carries no derivation here.
     let foreign = {
-        let _session = VerificationSession::enter();
-        CMemory::new().store(
+        let _session = enter_fold_read_test();
+        SymbolicMemory::new().store(
             element(&v, bv(HI)),
-            CValue::Int32(Bitvector32Term::Constant(2)),
+            crate::kernel::test_terms::int32_literal_value(2),
         )
     };
-    let _session = VerificationSession::enter();
-    let base = CMemory::new();
+    let _session = enter_fold_read_test();
+    let base = SymbolicMemory::new();
     let left = base.clone().store(element(&v, bv(HI)), one());
     let right = base.clone().store(
-        Pointer {
-            block: PointerBlock::from("local:f:other"),
-            offset: PointerOffsetTerm::Constant(0),
-        },
+        Address::new(
+            AddressBase::from("local:f:other"),
+            AddressOffset::constant(0),
+        ),
         one(),
     );
-    let old = application(&left, &v, Bitvector32Term::Constant(0), bv(HI));
-    let new = application(&right, &v, Bitvector32Term::Constant(0), bv(HI));
+    let old = application(&left, &v, OldMachineTerm::constant(0), bv(HI));
+    let new = application(&right, &v, OldMachineTerm::constant(0), bv(HI));
     assert!(matches!(
         frame(&old, &new, &[]),
         Err(FoldFrameRefusal::NoSummary {
@@ -773,30 +809,30 @@ fn sibling_and_unrelated_histories_and_unsummarized_functions() {
         })
     ));
     register_unmarked();
-    // Two siblings of one snapshot agree on the prefix when both steps back
-    // to their common snapshot miss it.
+    // Two siblings of one state agree on the prefix when both steps back
+    // to their common state miss it.
     assert_eq!(frame(&old, &new, &[]), Ok(2));
     // A sibling that wrote inside the prefix does not.
     let inside = base
         .clone()
-        .store(element(&v, Bitvector32Term::Constant(0)), one());
-    let inside = application(&inside, &v, Bitvector32Term::Constant(0), bv(HI));
+        .store(element(&v, OldMachineTerm::constant(0)), one());
+    let inside = application(&inside, &v, OldMachineTerm::constant(0), bv(HI));
     assert!(is_store_refusal(&frame(
         &old,
         &inside,
-        &[lt(Bitvector32Term::Constant(0), bv(HI))]
+        &[lt(OldMachineTerm::constant(0), bv(HI))]
     )));
-    // A snapshot with no recorded history reaches no common snapshot.
-    let foreign = application(&foreign, &v, Bitvector32Term::Constant(0), bv(HI));
+    // A state with no recorded history reaches no common state.
+    let foreign = application(&foreign, &v, OldMachineTerm::constant(0), bv(HI));
     assert!(matches!(
         frame(&old, &foreign, &[]),
-        Err(FoldFrameRefusal::UnrelatedSnapshots { .. })
+        Err(FoldFrameRefusal::UnrelatedStates { .. })
     ));
 }
 
 #[test]
 fn a_declined_definition_frames_nothing_even_across_an_unrelated_store() {
-    let _session = VerificationSession::enter();
+    let _session = enter_fold_read_test();
     // `peek` reads `v[hi]` in its body: exactly the cell a store at the
     // endpoint writes. Its support is not narrowed to the fold's range.
     let peek = fold(
@@ -807,10 +843,10 @@ fn a_declined_definition_frames_nothing_even_across_an_unrelated_store() {
     );
     register_fold_read_definition(definition(peek));
     let v = parameter_base(V);
-    let before = CMemory::new();
+    let before = SymbolicMemory::new();
     let after = before.clone().store(element(&v, bv(HI)), one());
-    let old = application(&before, &v, Bitvector32Term::Constant(0), bv(HI));
-    let new = application(&after, &v, Bitvector32Term::Constant(0), bv(HI));
+    let old = application(&before, &v, OldMachineTerm::constant(0), bv(HI));
+    let new = application(&after, &v, OldMachineTerm::constant(0), bv(HI));
     assert!(matches!(
         frame(&old, &new, &[]),
         Err(FoldFrameRefusal::NoSummary {
@@ -821,29 +857,29 @@ fn a_declined_definition_frames_nothing_even_across_an_unrelated_store() {
 }
 
 #[test]
-fn a_transport_rewrites_only_fold_application_snapshots() {
-    let _session = VerificationSession::enter();
+fn a_transport_rewrites_only_fold_application_states() {
+    let _session = enter_fold_read_test();
     register_unmarked();
     let v = parameter_base(V);
-    let before = CMemory::new();
+    let before = SymbolicMemory::new();
     let after = before.clone().store(element(&v, bv(HI)), one());
     let old = IntegerTerm::PureFunctionApplication(application(
         &before,
         &v,
-        Bitvector32Term::Constant(0),
+        OldMachineTerm::constant(0),
         bv(HI),
     ));
     let new = IntegerTerm::PureFunctionApplication(application(
         &after,
         &v,
-        Bitvector32Term::Constant(0),
+        OldMachineTerm::constant(0),
         bv(HI),
     ));
     let equals = |term: &IntegerTerm, value: i64| {
-        fact(ConditionTerm::IntegerEqual(
-            term.clone().into(),
-            IntegerTerm::constant_i64(value).into(),
-        ))
+        fact(
+            crate::kernel::IntegerComparisonOperator::Equal
+                .written(term.clone().into(), IntegerTerm::constant_i64(value).into()),
+        )
     };
     let facts = PureFactContext::new();
     let checked = frame_fold_application_transport(&equals(&old, 0), &equals(&new, 0), &facts)
@@ -860,14 +896,14 @@ fn a_transport_rewrites_only_fold_application_snapshots() {
         Err(FoldFrameRefusal::NothingToFrame)
     );
     // The equality form: `old == old` carries to `old == new`.
-    let reflexive = fact(ConditionTerm::IntegerEqual(
-        old.clone().into(),
-        old.clone().into(),
-    ));
-    let bridged = fact(ConditionTerm::IntegerEqual(
-        old.clone().into(),
-        new.clone().into(),
-    ));
+    let reflexive = fact(
+        crate::kernel::IntegerComparisonOperator::Equal
+            .written(old.clone().into(), old.clone().into()),
+    );
+    let bridged = fact(
+        crate::kernel::IntegerComparisonOperator::Equal
+            .written(old.clone().into(), new.clone().into()),
+    );
     frame_fold_application_transport(&reflexive, &bridged, &facts)
         .expect("the application equality is the checked bridge");
 }
@@ -893,17 +929,17 @@ fn assert_linear(axis: &str, samples: &[(usize, usize)]) {
 
 #[test]
 fn an_offset_pointer_is_read_by_its_exact_byte_offset() {
-    let _session = VerificationSession::enter();
+    let _session = enter_fold_read_test();
     register_unmarked();
     let v = parameter_base(V);
     // `w = v + 1`, so `w[i - 2]` is `v + 4 + 4*(i - 2)`: the last cell of
     // `[0, i)`. The offset is read exactly, constant included.
     let w = byte_offset(&v, 4);
-    let index = Bitvector32Term::subtract(bv(HI), Bitvector32Term::Constant(2));
-    let before = CMemory::new();
+    let index = OldMachineTerm::subtract(bv(HI), OldMachineTerm::constant(2));
+    let before = SymbolicMemory::new();
     let after = before.clone().store(element(&w, index.clone()), one());
-    let old = application(&before, &v, Bitvector32Term::Constant(0), bv(HI));
-    let new = application(&after, &v, Bitvector32Term::Constant(0), bv(HI));
+    let old = application(&before, &v, OldMachineTerm::constant(0), bv(HI));
+    let new = application(&after, &v, OldMachineTerm::constant(0), bv(HI));
     // With the index at or past the end, the write starts past the range.
     assert_eq!(frame(&old, &new, &[le(bv(HI), index.clone())]), Ok(1));
     // Without a fact the write is not placed at all.
@@ -918,20 +954,21 @@ fn an_offset_pointer_is_read_by_its_exact_byte_offset() {
 #[test]
 fn byte_fold_summary_checks_the_read_type_and_stride() {
     let mut parameters = parameters();
-    parameters[0].1 = CType::UInt8Pointer;
+    parameters[0].1 = ProgramType::UInt8Pointer;
     let read = |width, value_type| SpecExpression::MemoryLoad {
-        memory: SpecMemory::Current,
+        point: SpecPoint::Current,
         pointer: Box::new(SpecExpression::PointerOffset {
             pointer: Box::new(name("v")),
             elements: Box::new(item()),
             byte_width: width,
         }),
         value_type,
+        exact: false,
     };
     for (width, value_type, accepted) in [
-        (1, CType::UInt8, true),
-        (4, CType::UInt8, false),
-        (1, CType::Int32, false),
+        (1, ProgramType::UInt8, true),
+        (4, ProgramType::UInt8, false),
+        (1, ProgramType::Int32, false),
     ] {
         let body = fold(
             name("lo"),
@@ -939,10 +976,10 @@ fn byte_fold_summary_checks_the_read_type_and_stride() {
             zero(),
             SpecIntegerExpression::FromMachine(Box::new(SpecExpression::Cast(
                 Box::new(read(width, value_type)),
-                CType::Int32,
+                ProgramType::Int32,
             ))),
         );
-        let result = CheckedFoldReadSummary::check(&CFoldReadDefinition::new(
+        let result = CheckedFoldReadSummary::check(&FoldReadDefinition::new(
             "byte_sum",
             parameters.clone(),
             body,
@@ -956,19 +993,20 @@ fn byte_fold_summary_checks_the_read_type_and_stride() {
 
 #[test]
 fn byte_fold_framing_refuses_overlap_and_counts_byte_endpoints() {
-    let _session = VerificationSession::enter();
+    let _session = enter_fold_read_test();
     let mut parameters = parameters();
-    parameters[0].1 = CType::UInt8Pointer;
+    parameters[0].1 = ProgramType::UInt8Pointer;
     let read = SpecExpression::MemoryLoad {
-        memory: SpecMemory::Current,
+        point: SpecPoint::Current,
         pointer: Box::new(SpecExpression::PointerOffset {
             pointer: Box::new(name("v")),
             elements: Box::new(item()),
             byte_width: 1,
         }),
-        value_type: CType::UInt8,
+        value_type: ProgramType::UInt8,
+        exact: false,
     };
-    register_fold_read_definition(CFoldReadDefinition::new(
+    register_fold_read_definition(FoldReadDefinition::new(
         "byte_sum",
         parameters,
         fold(
@@ -978,34 +1016,37 @@ fn byte_fold_framing_refuses_overlap_and_counts_byte_endpoints() {
             SpecIntegerExpression::FromMachine(Box::new(read)),
         ),
     ));
-    let base = Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::scale_int32(bv(V), 1),
-    };
-    let at = |memory: &CMemory, element_type| {
+    let base = Address::new(
+        AddressBase::ExternalArgument,
+        AddressOffset::scale_int32(bv(V), 1),
+    );
+    let at = |memory: &SymbolicMemory, element_type| {
         SharedPureApplication::intern(
             "byte_sum".into(),
             vec![
                 PureFunctionArgument::ArrayRef {
-                    memory: memory.clone(),
-                    pointer: CValue::typed_pointer(base.clone(), CType::UInt8Pointer),
+                    point: Some(crate::kernel::ProgramPoint::of_memory(memory)),
+                    pointer: ProgramValue::typed_pointer(base.clone(), ProgramType::UInt8Pointer),
                     element_type,
                 },
-                PureFunctionArgument::Value(CValue::Int32(Bitvector32Term::Constant(0))),
-                PureFunctionArgument::Value(CValue::Int32(Bitvector32Term::Constant(2))),
+                PureFunctionArgument::Value(crate::kernel::test_terms::int32_literal_value(0)),
+                PureFunctionArgument::Value(crate::kernel::test_terms::int32_literal_value(2)),
             ],
         )
     };
-    let before = CMemory::new();
-    let old = at(&before, CType::UInt8);
+    let before = SymbolicMemory::new();
+    let old = at(&before, ProgramType::UInt8);
     let summary = registered_fold_read_summary("byte_sum").unwrap();
-    assert!(summary.instantiate(&at(&before, CType::Int32)).is_none());
+    assert!(
+        summary
+            .instantiate(&at(&before, ProgramType::Int32))
+            .is_none()
+    );
     for (offset, outside) in [(0, false), (1, false), (2, true)] {
-        let after = before.clone().store(
-            byte_offset(&base, offset),
-            CValue::UInt8(Bitvector32Term::Constant(7)),
-        );
-        let result = frame(&old, &at(&after, CType::UInt8), &[]);
+        let after = before
+            .clone()
+            .store(byte_offset(&base, offset), crate::kernel::uint8(7));
+        let result = frame(&old, &at(&after, ProgramType::UInt8), &[]);
         if outside {
             assert_eq!(result, Ok(1));
         } else {
@@ -1019,7 +1060,7 @@ fn truncating_integer_terms_require_native_guards_before_fold_admission() {
     let checker = BodyChecker {
         parameters: &[],
         array_name: "v",
-        element_type: CType::Int32,
+        element_type: ProgramType::Int32,
         accumulator: ACCUMULATOR,
         item: ITEM,
     };
@@ -1036,7 +1077,7 @@ fn truncating_integer_terms_require_native_guards_before_fold_admission() {
     }
     for divisor in [IntegerTerm::var(ITEM), IntegerTerm::constant_i64(3)] {
         let left = Box::new(SpecIntegerExpression::FromMachine(Box::new(item())));
-        let right = Box::new(SpecIntegerExpression::Term(divisor));
+        let right = Box::new(SpecIntegerExpression::Term(divisor.into()));
         for expression in [
             SpecIntegerExpression::TruncatingQuotient(left.clone(), right.clone()),
             SpecIntegerExpression::TruncatingRemainder(left, right),
@@ -1054,19 +1095,19 @@ fn truncating_integer_terms_require_native_guards_before_fold_admission() {
 // Native write sets and separation ranges must not enter signed fold arithmetic.
 #[test]
 fn wide_ranges_refuse_signed_fold_framing_rules() {
-    let base = Pointer::symbolic(Variable(984_100));
-    let wide = CMemoryRange::new_wide(
+    let base = Address::symbolic(Variable(984_100));
+    let wide = MemoryRange::new_wide(
         base.clone(),
-        Bitvector32Term::UInt64Constant(0),
-        Bitvector32Term::UInt64Constant(1 << 33),
+        OldMachineTerm::uint64_constant(0),
+        OldMachineTerm::uint64_constant(1 << 33),
         4,
     );
-    let narrow = CMemoryRange::new(base.clone(), 0u32.into(), 1u32.into());
+    let narrow = crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 1);
     let interval = FoldReadInterval {
-        memory: CMemory::new(),
+        memory: SymbolicMemory::new(),
         base: base.clone(),
-        start: 0u32.into(),
-        end: 1u32.into(),
+        start: SharedMachineIntegerTerm::index(MachineIntegerType::Int32, 0u32.into()),
+        end: SharedMachineIntegerTerm::index(MachineIntegerType::Int32, 1u32.into()),
         element_width: 4,
     };
     let facts = PureFactContext::new();
@@ -1080,4 +1121,75 @@ fn wide_ranges_refuse_signed_fold_framing_rules() {
 #[cfg(test)]
 mod scaling_tests {
     include!("../../scaling_tests/kernel/fold_read_summary/tests.rs");
+}
+
+#[test]
+fn fold_transport_crosses_unconditional_cache_forgetting_but_not_an_overlapping_store() {
+    let _session = enter_fold_read_test();
+    register_unmarked();
+    let v = parameter_base(V);
+    let before = SymbolicMemory::new().with_seeded_cells(
+        v.clone(),
+        4,
+        ProgramType::Int32,
+        0,
+        8,
+        crate::kernel::intern_memory(SymbolicMemory::new()),
+    );
+    let forgotten =
+        before.without_possible_aliasing_cells(&parameter_base(W), 4, &PureFactContext::new());
+    assert!(matches!(
+        crate::kernel::intern_memory_ref(&forgotten)
+            .derivation()
+            .as_deref(),
+        Some(MemoryDerivation::CellsForgotten { .. })
+    ));
+    let old = application(&before, &v, 0u32.into(), 4u32.into());
+    let new = application(&forgotten, &v, 0u32.into(), 4u32.into());
+    assert_eq!(frame(&old, &new, &[]), Ok(1));
+    let written = forgotten.store(v.clone(), one());
+    assert!(is_store_refusal(&frame(
+        &old,
+        &application(&written, &v, 0u32.into(), 4u32.into()),
+        &[]
+    )));
+}
+
+#[test]
+fn shared_fold_indices_require_exact_bounds_without_export() {
+    use crate::kernel::{KernelTerm, KernelTermExport, KernelType, MachineBinaryOp};
+    let _session = enter_fold_read_test();
+    let native = OldMachineTerm::add(OldMachineTerm::var(ITEM), OldMachineTerm::var(ITEM));
+    let x = KernelTerm::variable(KernelType::Program(ProgramType::Int32), ITEM);
+    let root = KernelTerm::machine_binary_shared(
+        MachineIntegerType::Int32,
+        MachineBinaryOp::Add,
+        [x.clone(), x],
+    );
+    let index = MachineOperandView::Shared(&root).retain(MachineIntegerType::Int32);
+    let base = Address::new("retained_fold_indices".into(), AddressOffset::constant(0));
+    let pointer = base.offset_by_shared_elements(index, 4);
+    let interval = FoldReadInterval {
+        memory: SymbolicMemory::new(),
+        base,
+        start: SharedMachineIntegerTerm::index(
+            MachineIntegerType::Int32,
+            OldMachineTerm::constant(0),
+        ),
+        end: SharedMachineIntegerTerm::index(
+            MachineIntegerType::Int32,
+            OldMachineTerm::constant(4),
+        ),
+        element_width: 4,
+    };
+    let bound = Proposition::condition_is(
+        StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(4), native),
+        true,
+    );
+    let empty = PureFactContext::new();
+    let facts = empty.clone().assume_proposition(bound);
+    let exports = KernelTermExport::machine_export_count();
+    assert!(access_misses_interval(&pointer, 4, &interval, &facts));
+    assert!(!access_misses_interval(&pointer, 4, &interval, &empty));
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }

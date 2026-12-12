@@ -34,18 +34,18 @@ class Square : Shape {
     function size(this) -> int32 { this->side }
 }
 void Square::set(int half) {
-} by { execute(); simp(); }
+}
 void reset(Shape& shape, int half) {
     requires 0 <= half and half <= 50;
     ensures size(shape) == half + half;
-} by { execute(); simp(); }
+}
 int caller(Square& square, int half) {
     owns square;
     requires 0 <= half and half <= 50;
     ensures result == half + half;
-} by { execute(); simp(); }
+}
 ```
 
 ```expect
-fail: Square::set.interface_ensures_0
+fail: inherited ensures clause from `Shape::set`
 ```

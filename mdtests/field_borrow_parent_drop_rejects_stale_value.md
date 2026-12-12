@@ -2,7 +2,7 @@
 
 This isolates the shared memory checker used by Rust field borrows. Updating a guard's
 saved field to 42 must be observed by its cleanup through the stored pointer.
-This pins the alias/snapshot part of the checker gap; call-havoc cache
+This pins the alias/state part of the checker gap; call-havoc cache
 invalidation has a separate kernel regression. The ordinary nested Rust Guard
 source remains covered by the Rust import integration regression.
 
@@ -29,7 +29,7 @@ Guard::Guard(int32& value) {
     owns this->saved;
     ensures this->slot == &value;
     ensures this->saved == 1;
-} by { execute(); simp(); }
+}
 Guard::~Guard() {
     owns this->slot;
     owns this->saved;
@@ -37,11 +37,11 @@ Guard::~Guard() {
     ensures this->slot == old(this->slot);
     ensures this->saved == old(this->saved);
     ensures this->slot[0] == old(this->saved);
-} by { execute(); simp(); }
+}
 int32 cleanup(int32& value) {
     owns value;
     ensures value == 1;
-} by { execute(); simp(); }
+}
 ```
 
 ```expect

@@ -1,5 +1,4 @@
 import click::integer;
-
 verifying "chunks.rs";
 
 fn cover(bytes: &[u8]) -> usize {
@@ -9,81 +8,54 @@ fn cover(bytes: &[u8]) -> usize {
         k < bytes.len() implies bytes[k] == old(bytes[k])
     };
 } by {
-    have to_integer(bytes.len() % 4u64) <= to_integer(bytes.len()) by normalize();
-    execute_until(loop(0));
-    have to_integer(iter_remaining) == to_integer(bytes.len() - bytes.len() % 4u64);
-    have to_integer((bytes.len() - bytes.len() % 4u64) % 4u64) == to_integer(0u64);
-    have to_integer(iter_remaining % 4u64) == to_integer(0u64) by {
-        rewrite(to_integer(iter_remaining) == to_integer(bytes.len() - bytes.len() % 4u64)); simp();
-    }
-    have to_integer((bytes.len() - bytes.len() % 4u64) - iter_remaining) == to_integer(0u64) by auto();
-    have iter_cursor == bytes + ((bytes.len() - bytes.len() % 4u64) - iter_remaining) by {
-        rewrite(to_integer((bytes.len() - bytes.len() % 4u64) - iter_remaining) == to_integer(0u64)); simp();
-    }
+    step_until(loop(0).entry);
     loop {
-        decreases iter_remaining;
+        decreases iter.v.len();
         views bytes[0..bytes.len()];
-        invariant iter_size == 4u64;
-        invariant iter_tail_len == bytes.len() % 4u64;
-        invariant tail_len == iter_tail_len;
-        invariant iter_tail == bytes + (bytes.len() - bytes.len() % 4u64);
-        invariant tail == iter_tail;
-        invariant to_integer(iter_remaining) <= to_integer(bytes.len() - bytes.len() % 4u64);
-        invariant to_integer(iter_remaining % 4u64) == to_integer(0u64);
-        invariant iter_cursor == bytes + ((bytes.len() - bytes.len() % 4u64) - iter_remaining);
-        preserve by {
-            have 4u64 <= iter_remaining;
-            mark iteration;
-            have to_integer((bytes.len() - bytes.len() % 4u64) - iter_remaining) < to_integer(bytes.len()) by auto();
-            have to_integer(((bytes.len() - bytes.len() % 4u64) - iter_remaining) + 3u64) < to_integer(bytes.len()) by auto();
-            have 4 + to_integer((bytes.len() - bytes.len() % 4u64) - iter_remaining) <= to_integer(bytes.len()) by auto();
-            have 3 + to_integer((bytes.len() - bytes.len() % 4u64) - iter_remaining) <= to_integer(bytes.len()) by auto();
-            have 3 + to_integer((bytes.len() - bytes.len() % 4u64) - iter_remaining) < to_integer(bytes.len()) by auto();
-            execute_until(read(1)); step();
-            have to_integer(iter_remaining) == to_integer(at(iteration, iter_remaining) - 4u64);
-            have to_integer((at(iteration, iter_remaining) - 4u64) % 4u64) == to_integer(at(iteration, iter_remaining % 4u64)) by {
-                normalize() using { 4u64 <= at(iteration, iter_remaining); };
+        invariant tail.len() == bytes.len() % 4u64;
+        invariant iter.chunk_size == 4u64;
+        invariant iter.v.len() <= bytes.len() - bytes.len() % 4u64;
+        invariant iter.v.as_ptr() == bytes.as_ptr() + (bytes.len() - bytes.len() % 4u64 - iter.v.len());
+        initialize by {
+            have bytes.len() % 4u64 <= bytes.len();
+            close();
+        }
+        maintain by {
+            if 4u64 <= iter.v.len() {
+                have bytes.len() % 4u64 <= bytes.len();
+                have to_integer(bytes.len() - bytes.len() % 4u64 - iter.v.len()) + 4 <= to_integer(bytes.len());
+                have to_integer((bytes.len() - bytes.len() % 4u64 - iter.v.len()) + 4u64) <= to_integer(bytes.len());
+                have to_integer(bytes.len() - bytes.len() % 4u64 - iter.v.len()) < to_integer(bytes.len());
+                have to_integer(bytes.len() - bytes.len() % 4u64 - iter.v.len()) + 4 <= 18446744073709551615;
+                have (bytes.as_ptr() + (bytes.len() - bytes.len() % 4u64 - iter.v.len())) + 4u64 == bytes.as_ptr() + ((bytes.len() - bytes.len() % 4u64 - iter.v.len()) + 4u64);
+                step_until(loop(0).back_edge);
+                have (bytes.len() - bytes.len() % 4u64 - at(region(38).entry, iter.v.len())) + 4u64 == bytes.len() - bytes.len() % 4u64 - iter.v.len();
+                have iter.v.as_ptr() == bytes.as_ptr() + (bytes.len() - bytes.len() % 4u64 - iter.v.len());
+                have iter.v.len() < at(region(38).entry, iter.v.len()) by {
+                    have iter.v.len() == at(region(38).entry, iter.v.len()) - 4u64;
+                    have 4 <= to_integer(at(region(38).entry, iter.v.len()));
+                    apply(click::integer::uint64_subtract_to_integer(at(region(38).entry, iter.v.len()), 4u64));
+                    have to_integer(iter.v.len()) == to_integer(at(region(38).entry, iter.v.len()) - 4u64);
+                    have to_integer(iter.v.len()) < to_integer(at(region(38).entry, iter.v.len())) by {
+                        deduce(
+                            to_integer(iter.v.len()) == to_integer(at(region(38).entry, iter.v.len()) - 4u64),
+                            to_integer(at(region(38).entry, iter.v.len()) - 4u64) == to_integer(at(region(38).entry, iter.v.len())) - to_integer(4u64)
+                        );
+                    }
+                    close();
+                }
+                have tail.len() == bytes.len() % 4u64 implies iter.chunk_size == 4u64 implies
+                    iter.v.as_ptr() == bytes.as_ptr() + (bytes.len() - bytes.len() % 4u64 - iter.v.len()) by {
+                    intro() { intro() { close(); } }
+                }
+            } else {
+                step(); step(); step();
             }
-            have to_integer(iter_remaining % 4u64) == to_integer(0u64) by {
-                rewrite(to_integer(iter_remaining) == to_integer(at(iteration, iter_remaining) - 4u64));
-                rewrite(to_integer((at(iteration, iter_remaining) - 4u64) % 4u64) == to_integer(at(iteration, iter_remaining % 4u64)));
-                simp();
-            }
-            have to_integer(iter_remaining) <= to_integer((bytes.len() - bytes.len() % 4u64)) by auto();
-            have to_integer((bytes.len() - bytes.len() % 4u64) - at(iteration, iter_remaining)) <= to_integer(18446744073709551611u64) by auto();
-            have at(iteration, iter_cursor) == bytes + ((bytes.len() - bytes.len() % 4u64) - at(iteration, iter_remaining)) by auto();
-            have at(iteration, iter_cursor) + 4 == bytes + (((bytes.len() - bytes.len() % 4u64) - at(iteration, iter_remaining)) + 4u64) by {
-                arithmetic() using {
-                    at(iteration, iter_cursor) == bytes + ((bytes.len() - bytes.len() % 4u64) - at(iteration, iter_remaining));
-                    to_integer((bytes.len() - bytes.len() % 4u64) - at(iteration, iter_remaining)) <= to_integer(18446744073709551611u64);
-                };
-            }
-            have to_integer((bytes.len() - bytes.len() % 4u64) - iter_remaining) == to_integer(((bytes.len() - bytes.len() % 4u64) - at(iteration, iter_remaining)) + 4u64) by auto();
-            have iter_cursor == bytes + ((bytes.len() - bytes.len() % 4u64) - iter_remaining) by {
-                rewrite(to_integer((bytes.len() - bytes.len() % 4u64) - iter_remaining) == to_integer(((bytes.len() - bytes.len() % 4u64) - at(iteration, iter_remaining)) + 4u64));
-                simp();
-            }
-            have iter_remaining < at(iteration, iter_remaining) by auto();
         }
     }
-    have iter_remaining < 4u64 by {
-        cases {
-            not (0u64 < iter_remaining) => {
-                arithmetic() using { not 0u64 < iter_remaining; };
-            }
-            not (4u64 <= iter_remaining) => { assumption(); }
-        }
-    }
-    have to_integer(iter_remaining % 4u64) == to_integer(iter_remaining) by {
-        normalize() using { iter_remaining < 4u64; };
-    }
-    have iter_remaining == 0u64;
-    have iter_cursor == iter_tail;
-    execute();
+    step_until(function.exit);
     have forall (k: usize) {
         k < bytes.len() implies bytes[k] == old(bytes[k])
-    } by { intro(); intro(); simp(); }
-    simp();
+    } by { intro() { intro() { close(); } } }
+    close();
 }
-
-arithmetic "integer";

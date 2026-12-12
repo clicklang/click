@@ -105,7 +105,8 @@ int32 run_second_destroyed(int32 payload) {
 ```
 
 ```click
-import click::machine_integer;
+import click::separation;
+import click::integer;
 
 spec enum ParentLink {
     Empty,
@@ -137,7 +138,7 @@ resource child_control(obj: struct child*) {
     owns authority(child_ref(obj));
     fact defined(obj->refs);
     fact defined(obj->payload);
-    fact obj->refs == count(child_ref(obj));
+    fact to_integer(obj->refs) == to_integer(count(child_ref(obj)));
 }
 
 resource child_storage(obj: struct child*) {
@@ -149,7 +150,7 @@ resource child_storage(obj: struct child*) {
 verifying "shared_parent.c";
 
 void child_init(struct child* obj, int32 payload) {
-    requires count(child_ref(obj)) == 0;
+    requires to_integer(count(child_ref(obj))) == 0;
     owns child_storage(obj);
     produces child_ref(obj);
     ensures obj->refs == 1;
@@ -162,12 +163,10 @@ void child_init(struct child* obj, int32 payload) {
     step();
     fold(child_ref(obj));
     fold(child_storage(obj));
-    execute();
-    simp();
 }
 
 void child_retain(struct child* obj) {
-    requires count(child_ref(obj)) < 2147483647;
+    requires to_integer(count(child_ref(obj))) < 2147483647;
     owns child_control(obj);
     owns child_ref(obj);
     produces child_ref(obj);
@@ -177,8 +176,6 @@ void child_retain(struct child* obj) {
     step();
     fold(child_ref(obj));
     fold(child_control(obj));
-    execute();
-    simp();
 }
 
 void child_release(struct child* obj) {
@@ -188,35 +185,31 @@ void child_release(struct child* obj) {
     if old(obj->refs) > 1 {
         produces child_control(obj);
     }
-    ensures count(child_ref(obj)) == old(count(child_ref(obj))) - 1;
-    ensures old(count(child_ref(obj))) > 1 implies obj->payload == old(obj->payload);
+    ensures to_integer(count(child_ref(obj))) == to_integer(old(count(child_ref(obj))) - 1);
+    ensures to_integer(old(count(child_ref(obj)))) > 1 implies obj->payload == old(obj->payload);
 } by {
     unfold(child_control(obj));
     if obj->refs == 1 {
         unfold(child_ref(obj));
         unfold(authority(child_ref(obj)));
-        execute();
-        simp();
+        step_until(function.exit);
+        close();
     } else {
         unfold(child_ref(obj));
         have 1 < obj->refs by {
-            arithmetic() using { 1 <= obj->refs; obj->refs != 1; };
+            apply(click::integer::int32_less_equal_and_not_equal_implies_less_than(1, obj->refs));
         }
-        have obj->refs - 1 >= 1 by {
-            apply(int32_above_one_predecessor_is_at_least_one(obj->refs)) using {
-                1 < obj->refs;
-            };
-        }
+        have to_integer(obj->refs - 1) >= 1;
         step();
         step();
         fold(child_control(obj));
-        execute();
-        simp();
+        step_until(function.exit);
+        close();
     }
 }
 
 void parent_attach(struct parent* p, struct child* kid) {
-    requires count(child_ref(kid)) < 2147483647;
+    requires to_integer(count(child_ref(kid))) < 2147483647;
     requires kid != 0;
     requires separate(memory(p->kid), memory(kid->payload));
     consumes p->kid;
@@ -227,9 +220,44 @@ void parent_attach(struct parent* p, struct child* kid) {
     ensures link.link == ParentLink::Linked(kid);
     ensures kid->payload == old(kid->payload);
 } by {
-    execute();
-    let link = fold(parent(p), { link: ParentLink::Linked(kid) });
-    simp();
+    step();
+    have p->kid == kid by close();
+    have separate(statement(0).footprint, memory(kid->payload)) by {
+        deduce(separate(memory(p->kid), memory(kid->payload)));
+    }
+    have kid->payload == old(kid->payload) by {
+        preserve(memory(kid->payload), statement(0));
+    }
+    step_until(function.exit);
+    have separate(at(statement(1).entry, child_control(kid)), memory(p->kid)) by close();
+    have contains(at(statement(1).entry, child_control(kid)), statement(1).footprint) by close();
+    apply(separation::contains_refl(memory(p->kid)));
+    apply(separation::separate_restrict(at(statement(1).entry, child_control(kid)), memory(p->kid),
+        statement(1).footprint, memory(p->kid)));
+    have p->kid == at(statement(1).entry, p->kid) by {
+        preserve(memory(p->kid), statement(1));
+    }
+    have p->kid == kid by {
+        rewrite(p->kid, at(statement(1).entry, p->kid));
+        close();
+    }
+    have kid->payload == old(kid->payload) by {
+        rewrite(kid->payload, at(statement(1).entry, kid->payload));
+        close();
+    }
+    let link = fold(parent(p), { link: ParentLink::Linked(kid) }) {
+        requires defined(p->kid) by {
+            close();
+        }
+        requires p->kid == kid by {
+            rewrite(kid, at(region(1).entry, p->kid));
+            close();
+        }
+        requires kid != 0 by {
+            close();
+        }
+    }
+    close();
 }
 
 int32 parent_read_payload(struct parent* p) {
@@ -245,14 +273,14 @@ int32 parent_read_payload(struct parent* p) {
 } by {
     match link.link {
         ParentLink::Empty => {
-            contradiction(link.link == ParentLink::Empty);
+            close();
         },
         ParentLink::Linked(linked_child) => {
             unfold(link);
             have old(p->kid) == linked_child;
-            open(child_control(p->kid)) { execute(); }
+            with(child_control(p->kid)) { step_until(function.exit); }
             let link = fold(parent(p), { link: ParentLink::Linked(linked_child) });
-            simp();
+            close();
         },
     }
 }
@@ -263,7 +291,7 @@ void parent_detach(struct parent* p) {
     requires 1 <= p->kid->refs;
     consumes child_control(p->kid);
     consumes child_ref(p->kid);
-    if old(count(child_ref(p->kid))) > 1 {
+    if to_integer(old(count(child_ref(p->kid)))) > 1 {
         produces child_control(old(p->kid));
     }
     produces p->kid;
@@ -271,18 +299,26 @@ void parent_detach(struct parent* p) {
 } by {
     match link.link {
         ParentLink::Empty => {
-            contradiction(link.link == ParentLink::Empty);
+            close();
         },
         ParentLink::Linked(linked_child) => {
             unfold(link);
             have old(p->kid) == linked_child;
+            have to_integer(old(p->kid->refs)) == to_integer(old(count(child_ref(p->kid))));
             step();
+            have linked_child->refs == old(p->kid->refs);
             if linked_child->refs > 1 {
-                execute();
-                simp();
+                have to_integer(old(count(child_ref(p->kid)))) > 1;
+                step_until(function.exit);
+                close();
             } else {
-                execute();
-                simp();
+                have to_integer(old(count(child_ref(p->kid)))) == to_integer(linked_child->refs);
+                have to_integer(old(count(child_ref(p->kid)))) <= 1 by {
+                    rewrite(to_integer(old(count(child_ref(p->kid)))), to_integer(linked_child->refs));
+                    close();
+                }
+                step_until(function.exit);
+                close();
             }
         },
     }

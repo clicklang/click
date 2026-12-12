@@ -37,12 +37,9 @@ int32 spin_past_a_switch(struct node* node, int32 k) {
     decreases zero_list(node);
     requires node != 0;
     views zero_list(node);
-} by {
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: does not pass a direct contained child of its structural resource measure
+fail: must receive a retained child witness of the entry resource
 ```

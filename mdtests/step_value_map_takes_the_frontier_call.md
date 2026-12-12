@@ -23,26 +23,30 @@ int f(char *buf, int len, unsigned int flags)
 ```
 
 ```click
-import click::cstr;
+import click::c::string;
 target "x86_64-unknown-linux-gnu";
 mode "kernel";
 verifying "step_value_map_takes_the_frontier_call.c";
 
 int32 f(char buf[], int32 len, uint32 flags) {
     requires 9 <= len;
-    owns buf[0..(uint64) len];
+    owns buf[0..len as uint64];
     ensures result <= 1;
 } by {
+    have 0 <= len and len <= 2147483647 by close();
+    have to_integer(len as uint64) == to_integer(len) by {
+        deduce(0 <= to_integer(len), to_integer(len) <= 2147483647);
+    }
     step();
     step();
     if (flags & 1u32) != 0u32 {
         step(snprintf, { n0: 0u64 });
-        execute();
-        simp();
+        step_until(function.exit);
+        close();
     } else {
         let { result: count } = step(snprintf, { n0: 0u64 });
-        execute();
-        simp();
+        step_until(function.exit);
+        close();
     }
 }
 ```

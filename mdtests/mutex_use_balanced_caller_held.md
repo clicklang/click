@@ -28,7 +28,7 @@ void helper(struct holder *holder) {
     step();
     step();
     step();
-    simp();
+    close();
 }
 int32 run(struct holder *holder) {
     owns holder->mu;
@@ -37,11 +37,11 @@ int32 run(struct holder *holder) {
 } by {
     step();
     step();
-    step(helper, {});
+    step(helper);
     step();
     step();
     step();
-    simp();
+    close();
 }
 ```
 

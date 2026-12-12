@@ -22,12 +22,10 @@ verifying "assumed_zero.c";
 void assumed_zero(struct object* obj) {
     owns control(obj);
 } by {
-    have count(reference(obj)) == 0 by simp();
-    execute();
-    simp();
+    have count(reference(obj)) == 0 by close();
 }
 ```
 
 ```expect
-fail: could not establish `count(reference(obj)) == 0`
+fail: could not establish `to_integer(count(reference(obj))) == 0`
 ```

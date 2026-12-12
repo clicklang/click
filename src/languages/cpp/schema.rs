@@ -56,12 +56,70 @@ impl<'a> ValidationPlaces<'a> {
     }
 }
 
-pub(crate) const EXPORT_SCHEMA: u32 = 60;
 pub(crate) const MAX_PREPROCESSOR_FILES: usize = 4096;
 pub(crate) const LANGUAGE: &str = "c++";
 pub(crate) const STANDARD: &str = "c++20";
 pub(crate) const TARGET: &str = "x86_64-unknown-linux-gnu";
-pub(crate) const CLANG_VERSION: &str = "19.1.7";
+
+/// The pinned C++ front end: the exporter's own version, the Clang it links,
+/// and the artifact schema it emits. `scripts/build-cpp-exporter.sh` compiles
+/// the same file into the exporter, so both sides read one definition.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FrontendProfile {
+    pub(crate) exporter_version: String,
+    pub(crate) clang_version: String,
+    pub(crate) artifact_schema: u32,
+}
+
+/// The front-end identity a C++ lock records: the SHA-256 of the pinned
+/// profile, as the Rust front end records its pinned Charon profile.
+pub(crate) fn frontend_profile_identity() -> String {
+    let profile = frontend_profile();
+    let canonical = serde_json::json!({
+        "artifact_schema": profile.artifact_schema,
+        "clang_version": profile.clang_version,
+        "exporter_version": profile.exporter_version,
+    });
+    crate::languages::inputs::hex_digest(canonical.to_string().as_bytes())
+}
+
+pub(crate) fn frontend_profile() -> &'static FrontendProfile {
+    static PROFILE: std::sync::OnceLock<FrontendProfile> = std::sync::OnceLock::new();
+    PROFILE.get_or_init(|| {
+        serde_json::from_str(include_str!("frontend-profile.json"))
+            .expect("the C++ front-end profile is valid JSON")
+    })
+}
+
+/// The identity line the pinned exporter prints for `--identity`.
+pub(crate) fn expected_exporter_identity_prefix() -> String {
+    let profile = frontend_profile();
+    format!(
+        "click-cpp-exporter {}; schema {}; clang ",
+        profile.exporter_version, profile.artifact_schema
+    )
+}
+
+/// Check what an exporter reported for `--identity` against the pin.
+pub(crate) fn check_exporter_identity(reported: &str) -> Result<(), String> {
+    let profile = frontend_profile();
+    let reported = reported.trim();
+    let expected = expected_exporter_identity_prefix();
+    let matches = reported
+        .strip_prefix(&expected)
+        .is_some_and(|clang| clang.contains(&profile.clang_version));
+    if matches {
+        return Ok(());
+    }
+    Err(format!(
+        "C++ exporter version mismatch; expected click-cpp-exporter {} (schema {}, Clang {}), got {:?}",
+        profile.exporter_version,
+        profile.artifact_schema,
+        profile.clang_version,
+        reported.chars().take(160).collect::<String>()
+    ))
+}
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -98,6 +156,7 @@ pub enum CppLibraryAssertionKind {
     CheckedBooleanStatement,
     CheckedBooleanStatementWithConstevalMetadata,
     CheckedBooleanStatementWithLiteralMetadata,
+    OpaqueExceptionConstructor,
 }
 
 /// Assumes defined, normally returning construction from a narrow string literal,
@@ -170,7 +229,7 @@ impl CppLibraryMetadata {
                     || !metadata.literal.is_ascii()
                     || metadata.literal.as_bytes().contains(&0)
                 {
-                    return Err("invalid C++ literal metadata contract or provenance".into());
+                    return Err("invalid C++ literal metadata contract or origin".into());
                 }
                 Ok(())
             }
@@ -196,7 +255,7 @@ impl CppConstevalMetadata {
             || self.function.len() > 256
             || !valid_metadata_file(&self.declaration_file)
         {
-            return Err("invalid C++ consteval metadata provenance".into());
+            return Err("invalid C++ consteval metadata origin".into());
         }
         Ok(())
     }
@@ -208,7 +267,8 @@ pub(super) fn validate_library_assertion_metadata(
     specialization: &Option<String>,
 ) -> Result<(), String> {
     contract.validate()?;
-    if metadata.len() > 8
+    if contract.kind == CppLibraryAssertionKind::OpaqueExceptionConstructor
+        || metadata.len() > 8
         || specialization
             .as_ref()
             .is_some_and(|name| name.len() > 512 || !super::import::is_identifier(name))
@@ -224,6 +284,8 @@ pub(super) fn validate_library_assertion_metadata(
     }
     Ok(())
 }
+
+pub(super) const IOS_FAILURE_CONSTRUCTOR: &str = "std::ios_base::failure::failure";
 
 impl CppLibraryAssertion {
     pub(crate) fn pins(&self) -> impl Iterator<Item = (&str, &str, &str)> {
@@ -242,6 +304,11 @@ impl CppLibraryAssertion {
     }
 
     pub(crate) fn validate(&self) -> Result<(), String> {
+        if self.kind == CppLibraryAssertionKind::OpaqueExceptionConstructor
+            && self.function != IOS_FAILURE_CONSTRUCTOR
+        {
+            return Err("only the pinned std::ios_base::failure constructor is supported".into());
+        }
         if (self.kind == CppLibraryAssertionKind::CheckedBooleanStatementWithLiteralMetadata)
             != self.literal_constructor.is_some()
         {
@@ -282,6 +349,8 @@ pub enum CppExceptionBehavior {
     #[default]
     NormalOnly,
     ScalarInt32,
+    IosFailure,
+    Typed,
 }
 
 impl CppExceptionBehavior {
@@ -289,6 +358,8 @@ impl CppExceptionBehavior {
         match self {
             Self::NormalOnly => "normal_only",
             Self::ScalarInt32 => "scalar_int32",
+            Self::IosFailure => "ios_failure",
+            Self::Typed => "typed",
         }
     }
 }
@@ -301,7 +372,9 @@ pub struct CppRecord {
     /// Its C++ path, `["Stored<long long>"]`, as a sidecar writes it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub path: Vec<String>,
+    #[serde(default, skip_serializing_if = "record_dimension_is_absent")]
     pub size_bytes: u32,
+    #[serde(default, skip_serializing_if = "record_dimension_is_absent")]
     pub alignment_bytes: u32,
     pub fields: Vec<CppField>,
     /// Nominal standard-byte arguments, including those absent from fields.
@@ -315,6 +388,16 @@ pub struct CppRecord {
     pub polymorphic: bool,
     pub destructor: Option<CppFunctionReference>,
     pub span: CppSpan,
+}
+
+fn record_dimension_is_absent(dimension: &u32) -> bool {
+    *dimension == 0
+}
+
+impl CppRecord {
+    pub(super) fn is_layout_free(&self) -> bool {
+        self.size_bytes == 0 && self.alignment_bytes == 0
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -372,6 +455,9 @@ pub struct CppFunction {
     pub return_type: CppType,
     pub parameters: Vec<CppPlace>,
     pub declared_noexcept: bool,
+    /// Canonical C++ parameter types, retaining overload distinctions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parameter_type_spellings: Option<Vec<String>>,
     /// A lambda's call operator's leading parameters that are its by-copy
     /// captures; zero for any other function.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -383,6 +469,11 @@ pub struct CppFunction {
     /// Click supplies the contract the call is checked against.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub axiom: Option<CppAxiom>,
+    /// A project function this translation unit declares but does not
+    /// define: its definition is in another translation unit. Only its
+    /// interface is exported, and a call is checked against its contract.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub external: bool,
     /// Present for a virtual method: a call through it is checked against
     /// its contract, which each of its overrides must refine.
     #[serde(default, rename = "virtual", skip_serializing_if = "Option::is_none")]
@@ -409,6 +500,36 @@ pub struct CppVirtual {
 }
 
 impl CppFunction {
+    /// The implicit object parameter exported with the declaration's `@this` identity.
+    pub(super) fn receiver(&self) -> Option<&CppPlace> {
+        if matches!(
+            self.function_kind,
+            CppFunctionKind::Free | CppFunctionKind::StaticMethod { .. }
+        ) {
+            return None;
+        }
+        self.parameters.first().filter(|parameter| {
+            parameter
+                .declaration_id
+                .strip_prefix(self.declaration_id.as_str())
+                == Some("@this")
+        })
+    }
+
+    /// Whether the function is only an interface, checked against its
+    /// contract: a standard-library axiom or an external project function.
+    pub(crate) fn is_interface_only(&self) -> bool {
+        self.axiom.is_some() || self.external
+    }
+
+    pub(super) fn has_nonthrowing_interface(&self) -> bool {
+        self.declared_noexcept
+            || self
+                .axiom
+                .as_ref()
+                .is_some_and(super::standard_library::has_nonthrowing_contract)
+    }
+
     pub(crate) fn is_pure_virtual(&self) -> bool {
         self.virtual_method
             .as_ref()
@@ -455,6 +576,7 @@ pub enum CppFunctionKind {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CppType {
     Void,
+    ConstVoid,
     Boolean {
         bits: u32,
         is_const: bool,
@@ -538,6 +660,7 @@ pub struct CppConstantReference {
 #[serde(deny_unknown_fields)]
 pub struct CppPlace {
     pub declaration_id: String,
+    /// Written spelling, empty for an unnamed standard-library parameter.
     pub name: String,
     pub value_type: CppType,
     pub span: CppSpan,
@@ -560,6 +683,13 @@ pub enum CppBinaryOperator {
     LogicalAnd,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CppCompoundAssignment {
+    Add,
+    Subtract,
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CppExpression {
@@ -578,6 +708,11 @@ pub enum CppExpression {
         callee: CppFunctionReference,
         arguments: Vec<CppCallArgument>,
         value_type: CppType,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        returned_member: Option<Box<CppReturnedMember>>,
+        /// Read the scalar at the address returned by this call.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reference_load: Option<Box<CppType>>,
         span: CppSpan,
     },
     IntegerLiteral {
@@ -633,6 +768,17 @@ pub enum CppExpression {
     },
     /// An explicit numeric conversion involving an admitted scoped enum.
     EnumCast {
+        value: Box<CppExpression>,
+        value_type: CppType,
+        span: CppSpan,
+    },
+    /// Add native pointee const, preserving element identity and address.
+    PointerQualification {
+        value: Box<CppExpression>,
+        value_type: CppType,
+        span: CppSpan,
+    },
+    VoidPointerCast {
         value: Box<CppExpression>,
         value_type: CppType,
         span: CppSpan,
@@ -703,6 +849,14 @@ pub struct CppFieldReference {
     pub declaration_id: String,
     pub name: String,
     pub span: CppSpan,
+}
+
+/// A direct field read through the address yielded by an observer.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CppReturnedMember {
+    pub reference_type: CppType,
+    pub field: CppFieldReference,
 }
 
 /// Preserve the original field-reference encoding; a base edge has a distinct
@@ -796,6 +950,16 @@ pub enum CppCallArgument {
         arguments: Vec<CppCallArgument>,
         value_type: CppType,
         span: CppSpan,
+    },
+    /// A resolved constructor for a trivially destructible by-value argument.
+    Construct {
+        callee: CppFunctionReference,
+        arguments: Vec<CppCallArgument>,
+        value_type: CppType,
+        span: CppSpan,
+        /// Bind the parameter to the object initialized by an opaque copy contract.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        opaque_copy: bool,
     },
 }
 
@@ -899,6 +1063,7 @@ pub struct CppScalarConversion {
 #[serde(rename_all = "snake_case")]
 pub enum CppScalarCastKind {
     NoOp,
+    PointerQualification,
     IntegralCast,
     IntegralToEnumeration,
     IntegralToBoolean,
@@ -909,6 +1074,19 @@ pub enum CppScalarCastKind {
     ReferenceLoad,
 }
 
+fn validate_reference_load(reference_type: &CppType, value_type: &CppType) -> Result<(), String> {
+    let CppType::LvalueReference { pointee } = reference_type else {
+        return Err("C++ reference load requires a returned reference".into());
+    };
+    if Scalar::pointer_element(pointee, true).is_some()
+        && same_scalar_type(&super::scalar::scalar_value_type(pointee), value_type)
+    {
+        Ok(())
+    } else {
+        Err("C++ reference load must read the referent's native type".into())
+    }
+}
+
 impl CppScalarConversion {
     fn validate(&self, source: &CppType, logical_source: &str) -> Result<(), String> {
         self.span.validate(logical_source)?;
@@ -916,20 +1094,20 @@ impl CppScalarConversion {
             return Err("C++ call conversion chain has a mismatched source type".into());
         }
         if self.cast_kind == CppScalarCastKind::ReferenceLoad {
-            let CppType::LvalueReference { pointee } = &self.source_type else {
-                return Err("C++ reference load requires a returned reference".into());
-            };
-            return if !self.explicit
-                && Scalar::pointer_element(pointee, true).is_some()
-                && same_scalar_type(&super::scalar::scalar_value_type(pointee), &self.value_type)
-            {
-                Ok(())
-            } else {
-                Err("C++ reference load must read the referent's native type".into())
-            };
+            if self.explicit {
+                return Err("C++ reference load must read the referent's native type".into());
+            }
+            return validate_reference_load(&self.source_type, &self.value_type);
         }
         if matches!(source, CppType::LvalueReference { .. }) {
             return Err("C++ call conversion of a reference must first load it".into());
+        }
+        if self.cast_kind == CppScalarCastKind::PointerQualification {
+            return if super::scalar::pointer_qualification(&self.source_type, &self.value_type) {
+                Ok(())
+            } else {
+                Err("C++ pointer qualification must only add pointee const".into())
+            };
         }
         if self.cast_kind == CppScalarCastKind::BytePointerCast {
             return if self.explicit
@@ -954,7 +1132,9 @@ impl CppScalarConversion {
         let to = Scalar::mutable_kind(&self.value_type)
             .ok_or("unsupported C++ call conversion result")?;
         let valid = match self.cast_kind {
-            CppScalarCastKind::BytePointerCast | CppScalarCastKind::ReferenceLoad => {
+            CppScalarCastKind::PointerQualification
+            | CppScalarCastKind::BytePointerCast
+            | CppScalarCastKind::ReferenceLoad => {
                 unreachable!("checked before scalar conversions")
             }
             CppScalarCastKind::NoOp => same_scalar_type(&self.source_type, &self.value_type),
@@ -1092,13 +1272,16 @@ pub enum CppStatement {
         pointer: CppExpression,
         span: CppSpan,
     },
-    /// `call(...) = value` through a returned native reference. C++17
-    /// sequences an assignment's right operand first, so the value is read
-    /// before the call yields the referent's address and is stored there.
+    /// An assignment through a returned reference or one of its fields.
+    /// C++17 sequences the right operand before evaluating the call.
     CallStore {
         callee: CppFunctionReference,
         arguments: Vec<CppCallArgument>,
         value_type: CppType,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        field: Option<Box<CppFieldReference>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        compound_operator: Option<CppCompoundAssignment>,
         value: CppExpression,
         span: CppSpan,
     },
@@ -1163,6 +1346,10 @@ pub enum CppStatement {
         cleanups: Vec<CppCleanup>,
         span: CppSpan,
     },
+    ReturnVoid {
+        cleanups: Vec<CppCleanup>,
+        span: CppSpan,
+    },
     ReturnCall {
         callee: CppFunctionReference,
         arguments: Vec<CppCallArgument>,
@@ -1174,6 +1361,21 @@ pub enum CppStatement {
     },
     Throw {
         value: CppExpression,
+        span: CppSpan,
+    },
+    /// A checked aggregate prvalue, erased to an opaque nominal payload only
+    /// after every initializer has been evaluated. Runtime storage is private.
+    ThrowAggregate {
+        value_type: CppType,
+        fields: Vec<CppFieldInitializer>,
+        span: CppSpan,
+    },
+    /// The exact pinned standard constructor with its default error code.
+    /// The runtime owns the opaque exception object and its destruction.
+    ThrowIosFailure {
+        constructor: CppLibraryAssertion,
+        declaration_file: String,
+        message: String,
         span: CppSpan,
     },
     Unreachable {
@@ -1244,9 +1446,10 @@ impl CppExport {
         expected_dependencies: &[String],
     ) -> Result<(), String> {
         super::budget::check_inventories(self)?;
-        if self.schema != EXPORT_SCHEMA {
+        let expected_schema = frontend_profile().artifact_schema;
+        if self.schema != expected_schema {
             return Err(format!(
-                "unsupported C++ exporter schema {}; expected {EXPORT_SCHEMA}",
+                "unsupported C++ exporter schema {}; expected {expected_schema}",
                 self.schema
             ));
         }
@@ -1262,16 +1465,21 @@ impl CppExport {
             ));
         }
         if self.exception_behavior != expected_exception_behavior
-            || (matches!(self.exception_behavior, CppExceptionBehavior::ScalarInt32)
+            || (!matches!(self.exception_behavior, CppExceptionBehavior::NormalOnly)
                 && !self.profile.exceptions)
         {
             return Err(
                 "C++ exception behavior differs from the configured compiler profile".into(),
             );
         }
-        if !self.profile.frontend_version.contains(CLANG_VERSION) {
+        let clang_version = &frontend_profile().clang_version;
+        if !self
+            .profile
+            .frontend_version
+            .contains(clang_version.as_str())
+        {
             return Err(format!(
-                "C++ export used `{}`; expected Clang {CLANG_VERSION}",
+                "C++ export used `{}`; expected Clang {clang_version}",
                 self.profile.frontend_version
             ));
         }
@@ -1357,7 +1565,9 @@ impl CppExport {
                     })?;
                     format!(
                         "{record_name}_{}",
-                        if member == "operator+=" {
+                        if member == "operator=" {
+                            "operator_assign"
+                        } else if member == "operator+=" {
                             "operator_add_assign"
                         } else if member == "operator-=" {
                             "operator_subtract_assign"
@@ -1399,6 +1609,17 @@ impl CppExport {
                     .into(),
             );
         }
+        if self.exception_behavior != CppExceptionBehavior::Typed
+            && self.records.iter().any(|record| {
+                crate::instrumentation::record_deterministic_work(1);
+                !record.is_layout_free()
+                    && record.fields.is_empty()
+                    && record.base.is_none()
+                    && !record.polymorphic
+            })
+        {
+            return Err("empty C++ record tags require the typed exception profile".into());
+        }
         let records =
             validate_record_inventory(&self.records, logical_source, &declaration_sources)?;
 
@@ -1410,6 +1631,9 @@ impl CppExport {
         for function in &self.functions {
             if function.axiom.is_some() {
                 return Err("the selected C++ function cannot be a standard-library axiom".into());
+            }
+            if function.external {
+                return Err("the selected C++ function must be defined in its source".into());
             }
             function.span.validate(logical_source)?;
         }
@@ -1450,6 +1674,26 @@ impl CppExport {
                         source.name
                     ));
                 }
+                if functions
+                    .insert(source.declaration_id.clone(), source)
+                    .is_some()
+                {
+                    return Err(format!(
+                        "duplicate C++ function declaration identity `{}`",
+                        source.declaration_id
+                    ));
+                }
+                continue;
+            }
+            if source.external {
+                if source.axiom.is_some() {
+                    return Err(format!(
+                        "C++ function `{}` cannot be both external and a standard-library axiom",
+                        source.name
+                    ));
+                }
+                source.span.validate_in(&declaration_sources)?;
+                source.validate_external(&records)?;
                 if functions
                     .insert(source.declaration_id.clone(), source)
                     .is_some()
@@ -1558,6 +1802,7 @@ impl CppExport {
                 &function.declaration_id,
                 &functions,
                 &records,
+                self.exception_behavior,
                 &mut visiting,
                 &mut visited,
             )?;
@@ -1573,6 +1818,7 @@ impl CppExport {
                 &destructor.declaration_id,
                 &functions,
                 &records,
+                self.exception_behavior,
                 &mut visiting,
                 &mut visited,
             )?;
@@ -1595,6 +1841,7 @@ impl CppExport {
                         &overridden.declaration_id,
                         &functions,
                         &records,
+                        self.exception_behavior,
                         &mut visiting,
                         &mut visited,
                     )?;
@@ -1619,6 +1866,9 @@ pub(super) struct RecordIndex<'a> {
     declarations: BTreeMap<String, &'a CppRecord>,
     fields: BTreeMap<(&'a str, &'a str), &'a CppField>,
     has_destructors: bool,
+    /// The class template instances that hold a value of an abstract type
+    /// argument, whose fields are at their `offsetof` terms.
+    symbolic: BTreeMap<String, crate::kernel::SymbolicLayoutName>,
 }
 
 impl<'a> RecordIndex<'a> {
@@ -1642,23 +1892,82 @@ impl<'a> RecordIndex<'a> {
             declarations,
             fields,
             has_destructors,
+            symbolic: BTreeMap::new(),
         }
+    }
+
+    /// Where `field` of `record` starts: its `offsetof` term in a symbolic
+    /// record, else its byte offset.
+    pub(super) fn field_offset(
+        &self,
+        record: &CppRecord,
+        field: &CppField,
+    ) -> Result<crate::kernel::LayoutOffset, String> {
+        match self.symbolic.get(&record.name) {
+            Some(layout) => layout
+                .field_index(&field.name)
+                .map(|index| layout.field_offset(index))
+                .ok_or_else(|| {
+                    format!(
+                        "C++ symbolic record `{}` has no field `{}`",
+                        record.name, field.name
+                    )
+                }),
+            None => Ok(crate::kernel::LayoutOffset::Bytes(field.offset_bytes)),
+        }
+    }
+
+    /// This index with the symbolic layouts of `layouts`, so a projection
+    /// through a field of such a record is that field's `offsetof` term.
+    pub(super) fn with_symbolic_layouts(
+        mut self,
+        layouts: &BTreeMap<String, crate::languages::interface::RecordLayout>,
+    ) -> Self {
+        self.symbolic = layouts
+            .iter()
+            .filter_map(|(name, layout)| {
+                crate::instrumentation::record_deterministic_work(1);
+                Some((name.clone(), layout.symbolic_layout()?))
+            })
+            .collect();
+        self
     }
 
     pub(super) fn has_destructors(&self) -> bool {
         self.has_destructors
     }
 
+    pub(super) fn resolve_returned_field<'s>(
+        &'s self,
+        reference_type: &'s CppType,
+        field: &CppFieldReference,
+    ) -> Result<(&'s CppType, crate::kernel::LayoutOffset), String> {
+        if !matches!(reference_type, CppType::LvalueReference { pointee }
+            if matches!(pointee.as_ref(), CppType::Record { .. }))
+        {
+            return Err("C++ returned field requires a record lvalue reference".into());
+        }
+        let (field_type, offset) =
+            self.resolve_path(reference_type, [ProjectionRef::Field(field)])?;
+        if Scalar::of(field_type).is_none() {
+            return Err("C++ returned field requires a supported scalar type".into());
+        }
+        Ok((field_type, offset))
+    }
+
     pub(super) fn resolve_path<'b, 's, P: Into<ProjectionRef<'b>>>(
         &'s self,
         root_type: &'s CppType,
         path: impl IntoIterator<Item = P>,
-    ) -> Result<(&'s CppType, u32), String> {
+    ) -> Result<(&'s CppType, crate::kernel::LayoutOffset), String> {
         let mut value_type = match root_type {
             CppType::LvalueReference { pointee } => pointee.as_ref(),
             value => value,
         };
         let mut offset = 0u32;
+        // A field of a symbolic record is at its `offsetof` term, which ends
+        // the path: its fields are scalars, pointers and abstract values.
+        let mut symbolic_field = None;
         let mut root = true;
         for reference in path {
             crate::instrumentation::record_deterministic_work(1);
@@ -1678,7 +1987,11 @@ impl<'a> RecordIndex<'a> {
             else {
                 return Err("C++ field projection requires a record object".into());
             };
-            validate_record_reference(self, declaration_id, name)?;
+            if validate_record_reference(self, declaration_id, name)?.is_layout_free() {
+                return Err(format!(
+                    "C++ record `{name}` has no layout for a field or base projection"
+                ));
+            }
             let reference = match reference.into() {
                 ProjectionRef::Field(field) => field,
                 ProjectionRef::Base(base) => {
@@ -1701,6 +2014,9 @@ impl<'a> RecordIndex<'a> {
                     };
                     if &base.base_declaration_id != target_id || &base.base_name != target_name {
                         return Err("C++ base projection has the wrong nominal base target".into());
+                    }
+                    if symbolic_field.is_some() {
+                        return Err("C++ projection continues past a symbolic field".into());
                     }
                     offset = offset
                         .checked_add(owner.offset_bytes)
@@ -1730,12 +2046,31 @@ impl<'a> RecordIndex<'a> {
                     reference.declaration_id, field.name, reference.name
                 ));
             }
-            offset = offset
-                .checked_add(field.offset_bytes)
-                .ok_or("C++ field projection offset overflows")?;
+            if symbolic_field.is_some() {
+                return Err("C++ projection continues past a symbolic field".into());
+            }
+            if let Some(layout) = self.symbolic.get(name)
+                && let Some(index) = layout.field_index(&field.name)
+                && layout.field_offset(index).bytes().is_none()
+            {
+                if offset != 0 {
+                    return Err(format!(
+                        "C++ field `{}` of a symbolic record is reached at a byte offset",
+                        field.name
+                    ));
+                }
+                symbolic_field = Some(layout.field_offset(index));
+            } else {
+                offset = offset
+                    .checked_add(field.offset_bytes)
+                    .ok_or("C++ field projection offset overflows")?;
+            }
             value_type = &field.value_type;
         }
-        Ok((value_type, offset))
+        Ok((
+            value_type,
+            symbolic_field.unwrap_or(crate::kernel::LayoutOffset::Bytes(offset)),
+        ))
     }
 }
 
@@ -1815,7 +2150,10 @@ pub(super) fn record_layout_order<'a>(
                 // A polymorphic base's destructor runs from the class's own.
                 let destroyed_by_owner =
                     is_base && record.polymorphic && record.destructor.is_some();
-                if *is_const || (child.destructor.is_some() && !destroyed_by_owner) {
+                if child.is_layout_free()
+                    || *is_const
+                    || (child.destructor.is_some() && !destroyed_by_owner)
+                {
                     return Err("embedded C++ record fields require mutable, trivially destructible records".into());
                 }
                 count += 1;
@@ -1896,6 +2234,9 @@ fn validate_reachable_records(
             for statement in body {
                 crate::instrumentation::record_deterministic_work(1);
                 match statement {
+                    CppStatement::ThrowAggregate { value_type, .. } => {
+                        reference(value_type, &mut referenced)
+                    }
                     CppStatement::Declare { local, .. } => {
                         reference(&local.value_type, &mut referenced)
                     }
@@ -1953,6 +2294,12 @@ fn validate_reachable_records(
 
 impl CppRecord {
     fn require_constructor_local_layout(&self) -> Result<(), String> {
+        if self.is_layout_free() {
+            return Err(format!(
+                "C++ record `{}` has no layout for automatic storage",
+                self.name
+            ));
+        }
         if self.polymorphic {
             return Err("automatic polymorphic C++ objects remain unsupported".into());
         }
@@ -2077,18 +2424,56 @@ impl CppRecord {
         if self.declaration_id.is_empty() || self.name.is_empty() {
             return Err("C++ record is missing declaration identity".into());
         }
-        self.span.validate_in(sources)?;
+        if self.is_layout_free() && self.span.file == "<system>" {
+            if !super::standard_library::LAYOUT_FREE_RECORDS
+                .contains(&self.path.join("::").as_str())
+                || self.span.start_line != 0
+                || self.span.start_column != 0
+                || self.span.end_line != 0
+                || self.span.end_column != 0
+            {
+                return Err(format!(
+                    "unrecognized layout-free C++ library record `{}`",
+                    self.name
+                ));
+            }
+        } else {
+            self.span.validate_in(sources)?;
+        }
+        if self.is_layout_free() {
+            if !self.fields.is_empty()
+                || self.base.is_some()
+                || self.polymorphic
+                || self.destructor.is_some()
+                || !self.byte_template_arguments.is_empty()
+            {
+                return Err(format!(
+                    "layout-free C++ record `{}` supplies storage or lifetime metadata",
+                    self.name
+                ));
+            }
+            return Ok(());
+        }
         if self.byte_template_arguments.len() > 32
             || !self
                 .name
                 .split("__")
                 .skip(1)
                 .enumerate()
-                .filter_map(|(index, part)| (part == "std_byte").then_some(index as u32))
-                .eq(self
-                    .byte_template_arguments
-                    .iter()
-                    .map(|argument| argument.index))
+                .filter_map(|(index, part)| match part {
+                    "std_byte" => Some((index as u32, false)),
+                    "const_std_byte" => Some((index as u32, true)),
+                    _ => None,
+                })
+                .eq(self.byte_template_arguments.iter().map(|argument| {
+                    (
+                        argument.index,
+                        matches!(
+                            argument.value_type,
+                            CppType::Enumeration { is_const: true, .. }
+                        ),
+                    )
+                }))
         {
             return Err("C++ standard-byte template identity is incomplete".into());
         }
@@ -2098,10 +2483,6 @@ impl CppRecord {
             if argument.index >= 32
                 || previous_index.is_some_and(|previous| previous >= argument.index)
                 || !super::scalar::is_standard_byte(&argument.value_type)
-                || matches!(
-                    argument.value_type,
-                    CppType::Enumeration { is_const: true, .. }
-                )
             {
                 return Err("C++ standard-byte template argument is invalid".into());
             }
@@ -2117,8 +2498,7 @@ impl CppRecord {
             }
             destructor.span.validate(logical_source)?;
         }
-        if (self.fields.is_empty() && self.base.is_none() && !self.polymorphic)
-            || self.alignment_bytes == 0
+        if self.alignment_bytes == 0
             || !self.alignment_bytes.is_power_of_two()
             || self.size_bytes == 0
             || !self.size_bytes.is_multiple_of(self.alignment_bytes)
@@ -2428,11 +2808,45 @@ impl CppFunction {
 
     /// An axiom has an interface and no body; its record references must
     /// still name checked records.
-    fn validate_axiom(&self, records: &RecordIndex<'_>) -> Result<(), String> {
-        if !self.body.is_empty() || !self.declared_noexcept {
+    fn validate_external(&self, records: &RecordIndex<'_>) -> Result<(), String> {
+        if !self.body.is_empty()
+            || !self.declared_noexcept
+            || self.virtual_method.is_some()
+            || self.generic_instance.is_some()
+            || !matches!(
+                self.function_kind,
+                CppFunctionKind::Free
+                    | CppFunctionKind::StaticMethod { .. }
+                    | CppFunctionKind::Method { .. }
+            )
+        {
             return Err(format!(
-                "C++ standard-library axiom `{}` must be a noexcept interface without a body",
+                "external C++ function `{}` must be a noexcept free function or ordinary method without a body",
                 self.name
+            ));
+        }
+        if self.return_type == CppType::Void {
+            Ok(())
+        } else {
+            require_function_return_type(&self.return_type, records, "function return type")
+        }
+    }
+
+    fn validate_axiom(&self, records: &RecordIndex<'_>) -> Result<(), String> {
+        if !self.body.is_empty() {
+            return Err(format!(
+                "C++ standard-library axiom `{}` must be an interface without a body",
+                self.name
+            ));
+        }
+        if !self.has_nonthrowing_interface() {
+            let name = &self
+                .axiom
+                .as_ref()
+                .expect("validated as an axiom")
+                .qualified_name;
+            return Err(format!(
+                "C++ standard-library function `{name}` must be noexcept or have a nonthrowing catalog contract"
             ));
         }
         match &self.function_kind {
@@ -2530,21 +2944,8 @@ impl CppFunction {
                 self.name
             ));
         }
-        if matches!(exception_behavior, CppExceptionBehavior::ScalarInt32)
-            && self.declared_noexcept
-            && matches!(
-                self.function_kind,
-                CppFunctionKind::Free
-                    | CppFunctionKind::StaticMethod { .. }
-                    | CppFunctionKind::Method { .. }
-            )
-        {
-            return Err(format!(
-                "C++ function `{}` declares noexcept, whose termination behavior is outside the scalar int32 exception profile",
-                self.name
-            ));
-        }
         let mut places = ValidationPlaces::new();
+        let receiver = self.receiver();
         for parameter in &self.parameters {
             match &parameter.value_type {
                 CppType::Boolean { .. } => {
@@ -2582,8 +2983,8 @@ impl CppFunction {
                 {
                     validate_record_reference(records, declaration_id, name)?;
                 }
-                CppType::Pointer { pointee } => {
-                    require_native_pointer_element(pointee, false, "pointer pointee")?;
+                CppType::Pointer { .. } => {
+                    require_native_object_pointer(&parameter.value_type, "pointer parameter")?;
                 }
                 CppType::FunctionPointer { .. } => {
                     require_function_pointer(&parameter.value_type, "function-pointer parameter")?;
@@ -2611,7 +3012,9 @@ impl CppFunction {
                     parameter.declaration_id
                 ));
             }
-            if !places.insert_name(parameter.name.clone()) {
+            if !receiver.is_some_and(|receiver| std::ptr::eq(receiver, parameter))
+                && !places.insert_name(parameter.name.clone())
+            {
                 return Err(format!("duplicate C++ parameter name `{}`", parameter.name));
             }
         }
@@ -2621,11 +3024,10 @@ impl CppFunction {
             is_const,
         } = &self.function_kind
         {
-            let Some(receiver) = self.parameters.first() else {
-                return Err("C++ method is missing its receiver".into());
+            let Some(receiver) = receiver else {
+                return Err("C++ method is missing its receiver declaration".into());
             };
-            if receiver.name != "self"
-                || !matches!(&receiver.value_type,
+            if !matches!(&receiver.value_type,
                 CppType::LvalueReference { pointee } if matches!(pointee.as_ref(),
                     CppType::Record { declaration_id, name, is_const: actual_const }
                     if declaration_id == record_declaration_id && name == record_name && actual_const == is_const))
@@ -2644,23 +3046,21 @@ impl CppFunction {
             record_name,
         } = &self.function_kind
         {
-            let Some(self_parameter) = self.parameters.first() else {
+            let Some(self_parameter) = receiver else {
                 return Err(format!(
                     "C++ object operation `{}` is missing its explicit object parameter",
                     self.name
                 ));
             };
-            if self_parameter.name != "self"
-                || !matches!(
-                    &self_parameter.value_type,
-                    CppType::LvalueReference { pointee }
-                        if matches!(
-                            pointee.as_ref(),
-                            CppType::Record { declaration_id, name, is_const: false }
-                                if declaration_id == record_declaration_id && name == record_name
-                        )
-                )
-            {
+            if !matches!(
+                &self_parameter.value_type,
+                CppType::LvalueReference { pointee }
+                    if matches!(
+                        pointee.as_ref(),
+                        CppType::Record { declaration_id, name, is_const: false }
+                            if declaration_id == record_declaration_id && name == record_name
+                    )
+            ) {
                 return Err(format!(
                     "C++ object operation `{}` has an invalid explicit object parameter",
                     self.name
@@ -2900,25 +3300,53 @@ impl CppFunction {
             return Err("supported C++ function has no executable statements".into());
         }
         validate_return_types(&self.body, &self.return_type)?;
+        let mut pending_exception_bodies = vec![self.body.as_slice()];
+        while let Some(body) = pending_exception_bodies.pop() {
+            for statement in body {
+                crate::instrumentation::record_deterministic_work(1);
+                match statement {
+                    CppStatement::ThrowAggregate { .. }
+                        if exception_behavior != CppExceptionBehavior::Typed =>
+                    {
+                        return Err(
+                            "aggregate exceptions require the typed exception profile".into()
+                        );
+                    }
+                    CppStatement::ThrowIosFailure { .. }
+                        if !matches!(
+                            exception_behavior,
+                            CppExceptionBehavior::IosFailure | CppExceptionBehavior::Typed
+                        ) =>
+                    {
+                        return Err(
+                            "opaque ios failure requires the ios_failure exception profile".into(),
+                        );
+                    }
+                    CppStatement::If {
+                        then_branch,
+                        else_branch,
+                        ..
+                    } => {
+                        pending_exception_bodies.push(then_branch);
+                        pending_exception_bodies.push(else_branch);
+                    }
+                    CppStatement::Scope { body, .. } | CppStatement::While { body, .. } => {
+                        pending_exception_bodies.push(body)
+                    }
+                    CppStatement::TryCatchInt32 {
+                        try_body, handler, ..
+                    } => {
+                        pending_exception_bodies.push(try_body);
+                        pending_exception_bodies.push(handler);
+                    }
+                    _ => {}
+                }
+            }
+        }
         if matches!(exception_behavior, CppExceptionBehavior::NormalOnly)
             && sequence_contains_throw(&self.body)
         {
             return Err("throw expressions are outside the normal-only C++ profile".into());
-        }
-        if matches!(exception_behavior, CppExceptionBehavior::ScalarInt32)
-            && !matches!(
-                self.function_kind,
-                CppFunctionKind::Free | CppFunctionKind::StaticMethod { .. }
-            )
-        {
-            let mut calls = Vec::new();
-            collect_calls(&self.body, &mut calls);
-            if sequence_contains_throw(&self.body) || !calls.is_empty() {
-                return Err(format!(
-                    "noexcept C++ object operation `{}` may not throw or call another function in the scalar int32 exception profile",
-                    self.name
-                ));
-            }
         }
         let mut aggregate_locals = 0;
         let mut destructible_locals = 0usize;
@@ -2953,7 +3381,20 @@ impl CppFunction {
                         require_object_pointer_value(&local.value_type, "automatic pointer local")?;
                     }
                     CppType::LvalueReference { pointee } => {
-                        require_native_pointer_element(pointee, true, "automatic reference local")?;
+                        if let CppType::Record {
+                            declaration_id,
+                            name,
+                            ..
+                        } = pointee.as_ref()
+                        {
+                            validate_record_reference(records, declaration_id, name)?;
+                        } else {
+                            require_native_pointer_element(
+                                pointee,
+                                true,
+                                "automatic reference local",
+                            )?;
+                        }
                     }
                     CppType::FunctionPointer { .. } => {
                         require_function_pointer(&local.value_type, "function-pointer local")?;
@@ -3315,6 +3756,22 @@ impl CppFunction {
                     logical_source,
                     &self.name,
                 )?;
+            } else if let CppStatement::While {
+                condition,
+                body,
+                span,
+            } = statement
+                && exception_behavior == CppExceptionBehavior::ScalarInt32
+                && matches!(
+                    self.function_kind,
+                    CppFunctionKind::Free | CppFunctionKind::StaticMethod { .. }
+                )
+                && destructible_locals == 0
+            {
+                span.validate(logical_source)?;
+                condition.validate(&places, records, logical_source)?;
+                require_bool(condition.value_type(), false, "while condition")?;
+                validate_loop_body(body, &places, records, logical_source, true)?;
             } else {
                 if matches!(
                     statement,
@@ -3356,6 +3813,7 @@ impl CppFunction {
                 | CppStatement::ReturnAggregateCall { .. }
                 | CppStatement::ReturnRecord { .. }
                 | CppStatement::Return { .. }
+                | CppStatement::ReturnVoid { .. }
                 | CppStatement::ReturnCall { .. },
             ) = self.body.last()
             else {
@@ -3365,8 +3823,18 @@ impl CppFunction {
                 ));
             };
         }
-        super::lifetime::LifetimePlan::new(&self.body, |id| records.get(id).copied())?
-            .validate(&self.body, &self.name)?;
+        let lifetimes =
+            super::lifetime::LifetimePlan::new(&self.body, |id| records.get(id).copied())?;
+        if !self.declared_noexcept
+            && matches!(
+                exception_behavior,
+                CppExceptionBehavior::IosFailure | CppExceptionBehavior::Typed
+            )
+            && lifetimes.has_destructors()
+        {
+            return Err("opaque exception profiles require noexcept for functions with automatic destruction; class unwinding remains unsupported".into());
+        }
+        lifetimes.validate(&self.body, &self.name)?;
         match &self.function_kind {
             CppFunctionKind::Free
             | CppFunctionKind::StaticMethod { .. }
@@ -3566,9 +4034,11 @@ impl CppStatement {
             } => {
                 span.validate(logical_source)?;
                 pointer.validate(places, records, logical_source)?;
-                require_native_object_pointer(pointer.value_type(), "store pointer")?;
+                let CppType::Pointer { pointee } = pointer.value_type() else {
+                    return Err("C++ store requires a native pointer".into());
+                };
+                require_native_pointer_element(pointee, false, "store pointer")?;
                 value.validate(places, records, logical_source)?;
-                let CppType::Pointer { pointee } = pointer.value_type() else { unreachable!("validated native pointer") };
                 if !same_scalar_type(pointee, value.value_type()) {
                     return Err("C++ store must preserve the native pointee type".into());
                 }
@@ -3578,6 +4048,8 @@ impl CppStatement {
                 callee,
                 arguments,
                 value_type,
+                field,
+                compound_operator,
                 value,
                 span,
             } => {
@@ -3585,9 +4057,27 @@ impl CppStatement {
                 let CppType::LvalueReference { pointee } = value_type else {
                     return Err("C++ call store requires a returned reference".into());
                 };
-                require_native_pointer_element(pointee, false, "call store referent")?;
+                let stored_type = if let Some(field) = field {
+                    field.span.validate(logical_source)?;
+                    let (field_type, _) = records.resolve_returned_field(value_type, field)?;
+                    if matches!(pointee.as_ref(), CppType::Record { is_const: true, .. })
+                        || Scalar::of(field_type).is_some_and(|scalar| scalar.is_const)
+                    {
+                        return Err("C++ call store cannot write through a const field or record reference".into());
+                    }
+                    field_type
+                } else {
+                    require_native_pointer_element(pointee, false, "call store referent")?;
+                    pointee
+                };
+                if compound_operator.is_some()
+                    && (field.is_none()
+                        || !matches!(Scalar::mutable_kind(stored_type), Some(ScalarKind::Int32 | ScalarKind::Int64)))
+                {
+                    return Err("C++ compound call store requires a mutable signed integer field".into());
+                }
                 value.validate(places, records, logical_source)?;
-                if !same_scalar_type(&super::scalar::scalar_value_type(pointee), value.value_type()) {
+                if !same_scalar_type(&super::scalar::scalar_value_type(stored_type), value.value_type()) {
                     return Err("C++ call store must preserve the referent's native type".into());
                 }
                 Ok(())
@@ -3621,7 +4111,7 @@ impl CppStatement {
             Self::ReturnConstruct { callee, arguments, value_type, cleanups, span }
             | Self::ReturnAggregateCall { callee, arguments, value_type, cleanups, span } => {
                 validate_call_in_context(callee, arguments, span, places, records, logical_source,
-                    matches!(self, Self::ReturnConstruct { .. }))?;
+                    matches!(self, Self::ReturnConstruct { .. }), false)?;
                 if !matches!(value_type, CppType::Record { is_const: false, .. }) || !cleanups.is_empty() {
                     return Err("C++ construction returns require a mutable record result and no exit cleanup".into());
                 }
@@ -3668,6 +4158,13 @@ impl CppStatement {
                 }
                 Ok(())
             }
+            Self::ReturnVoid { cleanups, span } => {
+                span.validate(logical_source)?;
+                for cleanup in cleanups {
+                    cleanup.validate(places, records, logical_source)?;
+                }
+                Ok(())
+            }
             Self::ReturnCall {
                 callee,
                 arguments,
@@ -3676,7 +4173,10 @@ impl CppStatement {
                 cleanups,
                 span,
             } => {
-                validate_call(callee, arguments, span, places, records, logical_source)?;
+                validate_call_in_context(
+                    callee, arguments, span, places, records, logical_source, false,
+                    arguments.iter().any(CppCallArgument::is_opaque_copy),
+                )?;
                 validate_scalar_conversions(conversions, value_type, logical_source)?;
                 require_return_value_type(value_type, "return-call value")?;
                 for cleanup in cleanups {
@@ -3706,6 +4206,34 @@ impl CppStatement {
                 require_bool(condition.value_type(), false, "library assertion condition")?;
                 if !checked_boolean_condition(condition, places, true) {
                     return Err("C++ library assertion requires a supported scalar condition without side effects or partial arithmetic; field reads require normal memory authority".into());
+                }
+                Ok(())
+            }
+            Self::ThrowAggregate { value_type, fields, span } => {
+                span.validate(logical_source)?;
+                let CppType::Record { declaration_id, name, is_const: false } = value_type else {
+                    return Err("aggregate exception requires an unqualified record value".into());
+                };
+                let record = validate_record_reference(records, declaration_id, name)?;
+                record.require_flat_local_layout()?;
+                if record.destructor.is_some() || record.polymorphic || record.base.is_some() {
+                    return Err("aggregate exceptions require trivial destruction and no bases".into());
+                }
+                if record.fields.iter().any(|field| Scalar::of(&field.value_type).is_none()) {
+                    return Err("aggregate exception fields must have supported scalar value types".into());
+                }
+                validate_aggregate_fields(fields, declaration_id, name, places, records, logical_source)
+            }
+            Self::ThrowIosFailure { constructor, declaration_file, message, span } => {
+                constructor.validate()?;
+                span.validate(logical_source)?;
+                if constructor.kind != CppLibraryAssertionKind::OpaqueExceptionConstructor
+                    || declaration_file.is_empty()
+                    || declaration_file.len() > 4096
+                    || message.len() > 4096
+                    || !message.bytes().all(|b| b.is_ascii() && b != 0)
+                {
+                    return Err("invalid pinned opaque ios failure construction".into());
                 }
                 Ok(())
             }
@@ -3743,13 +4271,11 @@ impl CppStatement {
                 span.validate(logical_source)?;
                 condition.validate(places, records, logical_source)?;
                 require_bool(condition.value_type(), false, "while condition")?;
-                validate_loop_body(body, places, records, logical_source)
+                validate_loop_body(body, places, records, logical_source, false)
             }
-            Self::Call {
-                callee,
-                arguments,
-                span,
-            } => validate_call(callee, arguments, span, places, records, logical_source),
+            Self::Call { callee, arguments, span } => validate_call_in_context(
+                callee, arguments, span, places, records, logical_source, false, true,
+            ),
         }
     }
 }
@@ -3917,7 +4443,16 @@ impl CppInitializer {
                 },
                 CppType::Integer { .. } | CppType::Enumeration { .. } | CppType::Pointer { .. },
             ) => {
-                validate_call(callee, arguments, span, places, records, logical_source)?;
+                validate_call_in_context(
+                    callee,
+                    arguments,
+                    span,
+                    places,
+                    records,
+                    logical_source,
+                    false,
+                    arguments.iter().any(CppCallArgument::is_opaque_copy),
+                )?;
                 validate_scalar_conversions(conversions, local_type, logical_source)
             }
             (
@@ -3986,12 +4521,13 @@ fn validate_call(
         records,
         logical_source,
         false,
+        false,
     )
 }
 
-// Returned construction can evaluate composed read-only observers before the
-// constructor runs. All siblings must be value expressions: mixing an ordinary
-// nested call or reference argument would need additional ordering evidence.
+// Observer contracts make their evaluations invariant across sibling reads.
+// Ordinary calls admit direct observers beside stable scalar values and a
+// receiver place. Returned construction also admits composed observer values.
 fn validate_call_in_context(
     callee: &CppFunctionReference,
     arguments: &[CppCallArgument],
@@ -4000,21 +4536,46 @@ fn validate_call_in_context(
     records: &RecordIndex<'_>,
     logical_source: &str,
     returned_construction: bool,
+    record_temporaries: bool,
 ) -> Result<(), String> {
-    let observer_values = returned_construction && arguments.iter().any(|argument|
-        matches!(argument, CppCallArgument::Value { value } if value.contains_observer()));
+    let has_record_temporaries = arguments.iter().any(CppCallArgument::is_record_temporary);
+    if has_record_temporaries && !record_temporaries {
+        return Err(
+            "C++ record temporaries require one nonthrowing statement call full expression".into(),
+        );
+    }
+    let observer_values = arguments.iter().any(|argument| match argument {
+        CppCallArgument::Value { value } if returned_construction => value.contains_observer(),
+        CppCallArgument::Value { value } => observer_argument(value),
+        _ => false,
+    });
     if observer_values
         && arguments
             .iter()
-            .any(|argument| !matches!(argument, CppCallArgument::Value { .. }))
+            .enumerate()
+            .any(|(index, argument)| match argument {
+                CppCallArgument::Value { .. } if returned_construction => false,
+                CppCallArgument::Value { value } => {
+                    !observer_argument(value) && !stable_scalar_argument(value, places)
+                }
+                CppCallArgument::Reference { .. } => returned_construction || index != 0,
+                _ => true,
+            })
     {
-        return Err(
-            "C++ returned-constructor expression observers require value-only arguments".into(),
-        );
+        return Err(if returned_construction {
+            "C++ returned-constructor expression observers require value-only arguments".into()
+        } else {
+            "C++ observer arguments require direct observers and stable siblings".into()
+        });
     }
     let nested_calls = arguments
         .iter()
-        .filter(|argument| matches!(argument, CppCallArgument::Call { .. }))
+        .filter(|argument| {
+            matches!(
+                argument,
+                CppCallArgument::Call { .. } | CppCallArgument::Construct { .. }
+            )
+        })
         .count();
     let isolated = arguments
         .iter()
@@ -4025,15 +4586,20 @@ fn validate_call_in_context(
         .unwrap_or(false);
     if nested_calls > 1
         || (nested_calls == 1
-            && arguments.iter().any(|argument| match argument {
-                CppCallArgument::Call { .. } => false,
-                CppCallArgument::Value { value } => {
-                    !stable_scalar_argument(value, places)
-                        && !(isolated && field_scalar_argument(value))
-                }
-                CppCallArgument::Reference { .. } => true,
-                CppCallArgument::RecordCopy { .. } => false,
-            }))
+            && arguments
+                .iter()
+                .enumerate()
+                .any(|(index, argument)| match argument {
+                    CppCallArgument::Call { .. } | CppCallArgument::Construct { .. } => false,
+                    CppCallArgument::Value { value } => {
+                        !stable_scalar_argument(value, places)
+                            && !(isolated && field_scalar_argument(value))
+                    }
+                    CppCallArgument::Reference { place } => {
+                        !has_record_temporaries || index != 0 || !place.projections.is_empty()
+                    }
+                    CppCallArgument::RecordCopy { .. } => has_record_temporaries,
+                }))
     {
         return Err("nested C++ call arguments require one call and order-independent scalar siblings to preserve evaluation order".into());
     }
@@ -4052,6 +4618,21 @@ fn validate_call_in_context(
     Ok(())
 }
 
+fn observer_argument(value: &CppExpression) -> bool {
+    let value = match value {
+        CppExpression::VoidPointerCast { value, .. } => value.as_ref(),
+        _ => value,
+    };
+    matches!(
+        value,
+        CppExpression::ObserverCall {
+            returned_member: None,
+            reference_load: None,
+            ..
+        }
+    )
+}
+
 // No pointer or reference crosses this call boundary, and no input is another
 // call. Mutable globals and external calls are not admitted by
 // this profile, so reachable code cannot acquire an alias to caller storage.
@@ -4061,6 +4642,7 @@ fn scalar_only_arguments(arguments: &[CppCallArgument]) -> bool {
         match argument {
             CppCallArgument::Value { value } => Scalar::of(value.value_type()).is_some(),
             CppCallArgument::Call { .. }
+            | CppCallArgument::Construct { .. }
             | CppCallArgument::Reference { .. }
             | CppCallArgument::RecordCopy { .. } => false,
         }
@@ -4074,6 +4656,7 @@ pub(super) fn field_scalar_argument(expression: &CppExpression) -> bool {
         CppExpression::LogicalNot { value, .. }
         | CppExpression::IntegralCast { value, .. }
         | CppExpression::EnumCast { value, .. }
+        | CppExpression::PointerQualification { value, .. }
         | CppExpression::BytePointerCast { value, .. } => field_scalar_argument(value),
         _ => false,
     }
@@ -4099,6 +4682,7 @@ fn stable_scalar_argument(expression: &CppExpression, places: &ValidationPlaces<
         CppExpression::LogicalNot { value, .. }
         | CppExpression::IntegralCast { value, .. }
         | CppExpression::EnumCast { value, .. }
+        | CppExpression::PointerQualification { value, .. }
         | CppExpression::BytePointerCast { value, .. } => stable_scalar_argument(value, places),
         _ => false,
     }
@@ -4152,6 +4736,27 @@ fn checked_boolean_condition(
 }
 
 impl CppCallArgument {
+    pub(super) fn is_opaque_copy(&self) -> bool {
+        matches!(
+            self,
+            Self::Construct {
+                opaque_copy: true,
+                ..
+            }
+        )
+    }
+
+    pub(super) fn is_record_temporary(&self) -> bool {
+        matches!(
+            self,
+            Self::Construct { .. }
+                | Self::Call {
+                    value_type: CppType::Record { .. },
+                    ..
+                }
+        )
+    }
+
     fn validate(
         &self,
         places: &ValidationPlaces<'_>,
@@ -4198,10 +4803,58 @@ impl CppCallArgument {
                 value_type,
                 span,
             } => {
+                if let CppType::Record {
+                    declaration_id,
+                    name,
+                    is_const: false,
+                } = value_type
+                {
+                    validate_trivial_record_value(records, declaration_id, name)?;
+                    return validate_call_in_context(
+                        callee,
+                        arguments,
+                        span,
+                        places,
+                        records,
+                        logical_source,
+                        false,
+                        true,
+                    );
+                }
                 if require_scalar_integer(value_type, "nested-call value").is_err()
                     && require_object_pointer_value(value_type, "nested-call value").is_err()
                 {
                     require_bool(value_type, false, "nested-call value")?;
+                }
+                validate_call(callee, arguments, span, places, records, logical_source)
+            }
+            Self::Construct {
+                callee,
+                arguments,
+                value_type,
+                span,
+                opaque_copy,
+            } => {
+                let CppType::Record {
+                    declaration_id,
+                    name,
+                    is_const: false,
+                } = value_type
+                else {
+                    return Err(
+                        "C++ temporary construction requires a mutable trivial record".into(),
+                    );
+                };
+                validate_trivial_record_value(records, declaration_id, name)?;
+                if *opaque_copy {
+                    if !matches!(arguments.as_slice(), [Self::Reference { .. }]) {
+                        return Err("C++ opaque copy construction requires a single lvalue reference argument".into());
+                    }
+                } else if arguments
+                    .iter()
+                    .any(|argument| !matches!(argument, Self::Value { .. }))
+                {
+                    return Err("C++ temporary constructor arguments require pure values".into());
                 }
                 validate_call(callee, arguments, span, places, records, logical_source)
             }
@@ -4249,6 +4902,8 @@ impl CppExpression {
             Self::LogicalNot { value, .. }
             | Self::IntegralCast { value, .. }
             | Self::EnumCast { value, .. }
+            | Self::PointerQualification { value, .. }
+            | Self::VoidPointerCast { value, .. }
             | Self::BytePointerCast { value, .. }
             | Self::ReferenceBinding { address: value, .. }
             | Self::Dereference { pointer: value, .. } => value.contains_observer(),
@@ -4307,6 +4962,8 @@ impl CppExpression {
             | Self::MemberLoad { value_type, .. }
             | Self::IntegralCast { value_type, .. }
             | Self::EnumCast { value_type, .. }
+            | Self::PointerQualification { value_type, .. }
+            | Self::VoidPointerCast { value_type, .. }
             | Self::BytePointerCast { value_type, .. }
             | Self::FunctionAddress { value_type, .. }
             | Self::ClosureInstance { value_type, .. }
@@ -4338,6 +4995,8 @@ impl CppExpression {
             | Self::LogicalNot { value: pointer, .. }
             | Self::IntegralCast { value: pointer, .. }
             | Self::EnumCast { value: pointer, .. }
+            | Self::PointerQualification { value: pointer, .. }
+            | Self::VoidPointerCast { value: pointer, .. }
             | Self::BytePointerCast { value: pointer, .. } => {
                 pointer.references_place(declaration_id)
             }
@@ -4418,11 +5077,35 @@ impl CppExpression {
                 callee,
                 arguments,
                 value_type,
+                returned_member,
+                reference_load,
                 span,
             } => {
+                if let Some(reference_type) = reference_load {
+                    if returned_member.is_some() {
+                        return Err("C++ observer cannot both load a scalar reference and read a returned member".into());
+                    }
+                    validate_reference_load(reference_type, value_type)?;
+                }
+                if let Some(member) = returned_member {
+                    member.field.span.validate(logical_source)?;
+                    let (field_type, _) =
+                        records.resolve_returned_field(&member.reference_type, &member.field)?;
+                    if !same_scalar_type(&super::scalar::scalar_value_type(field_type), value_type)
+                    {
+                        return Err(
+                            "C++ record-reference field read must preserve the field value type"
+                                .into(),
+                        );
+                    }
+                }
                 require_return_value_type(value_type, "expression observer result")?;
-                if matches!(value_type, CppType::Void | CppType::LvalueReference { .. }) {
-                    return Err("C++ expression observers require a scalar value result".into());
+                if callee.through_pointer
+                    || matches!(value_type, CppType::Void | CppType::LvalueReference { .. })
+                {
+                    return Err(
+                        "C++ expression observers require a direct scalar value call".into(),
+                    );
                 }
                 validate_call(callee, arguments, span, places, records, logical_source)
             }
@@ -4535,7 +5218,9 @@ impl CppExpression {
                     CppType::Record { .. } => {
                         Err("C++ record values cannot be loaded or copied".into())
                     }
-                    CppType::Void => Err("C++ void values cannot be loaded".into()),
+                    CppType::Void | CppType::ConstVoid => {
+                        Err("C++ void values cannot be loaded".into())
+                    }
                 }
             }
             Self::AddressOf {
@@ -4550,10 +5235,24 @@ impl CppExpression {
                         projection.span().validate(logical_source)?;
                     }
                     let (field_type, root_const) = resolve_reference_type(root, place, records)?;
-                    require_native_pointer_element(field_type, false, "addressed record field")?;
+                    if let CppType::Record {
+                        declaration_id,
+                        name,
+                        ..
+                    } = field_type
+                    {
+                        validate_record_reference(records, declaration_id, name)?;
+                    } else {
+                        require_native_pointer_element(
+                            field_type,
+                            false,
+                            "addressed record field",
+                        )?;
+                    }
                     let mut effective_type = field_type.clone();
                     if let CppType::Integer { is_const, .. }
-                    | CppType::Enumeration { is_const, .. } = &mut effective_type
+                    | CppType::Enumeration { is_const, .. }
+                    | CppType::Record { is_const, .. } = &mut effective_type
                     {
                         *is_const |= root_const;
                     }
@@ -4568,10 +5267,21 @@ impl CppExpression {
                 let object_type = validate_place_reference(place, places, logical_source)?;
                 let pointee = match object_type {
                     CppType::LvalueReference { pointee } => pointee.as_ref(),
-                    CppType::Integer { .. } | CppType::Enumeration { .. } => object_type,
+                    CppType::Integer { .. }
+                    | CppType::Enumeration { .. }
+                    | CppType::Record { .. } => object_type,
                     _ => return Err("C++ address-of requires a native scalar object".into()),
                 };
-                require_native_pointer_element(pointee, true, "addressed object type")?;
+                if let CppType::Record {
+                    declaration_id,
+                    name,
+                    ..
+                } = pointee
+                {
+                    validate_record_reference(records, declaration_id, name)?;
+                } else {
+                    require_native_pointer_element(pointee, true, "addressed object type")?;
+                }
                 let CppType::Pointer { pointee: result } = value_type else {
                     return Err("C++ address-of result must be a pointer".into());
                 };
@@ -4590,13 +5300,35 @@ impl CppExpression {
                 let CppType::LvalueReference { pointee } = value_type else {
                     return Err("C++ reference binding requires a reference result type".into());
                 };
-                require_native_pointer_element(pointee, true, "reference result pointee")?;
+                if let CppType::Record {
+                    declaration_id,
+                    name,
+                    ..
+                } = pointee.as_ref()
+                {
+                    validate_record_reference(records, declaration_id, name)?;
+                } else {
+                    require_native_pointer_element(pointee, true, "reference result pointee")?;
+                }
                 let CppType::Pointer { pointee: source } = address.value_type() else {
                     return Err(
                         "C++ reference binding requires an address, not a scalar value".into(),
                     );
                 };
-                require_native_pointer_element(source, true, "reference binding address pointee")?;
+                if let CppType::Record {
+                    declaration_id,
+                    name,
+                    ..
+                } = source.as_ref()
+                {
+                    validate_record_reference(records, declaration_id, name)?;
+                } else {
+                    require_native_pointer_element(
+                        source,
+                        true,
+                        "reference binding address pointee",
+                    )?;
+                }
                 // Qualification may be added, never removed; widths remain exact.
                 if !super::scalar::reference_binds(source, pointee) {
                     return Err(
@@ -4612,11 +5344,11 @@ impl CppExpression {
             } => {
                 span.validate(logical_source)?;
                 pointer.validate(places, records, logical_source)?;
-                require_native_object_pointer(pointer.value_type(), "dereference operand")?;
                 let CppType::Pointer { pointee } = pointer.value_type() else {
-                    unreachable!("validated native pointer")
+                    return Err("C++ dereference requires a native object pointer".into());
                 };
-                if !same_scalar_type(pointee, value_type) {
+                require_native_pointer_element(pointee, true, "dereference operand")?;
+                if !same_scalar_type(&super::scalar::scalar_value_type(pointee), value_type) {
                     return Err("C++ dereference must preserve the native pointee type".into());
                 }
                 Ok(())
@@ -4669,6 +5401,35 @@ impl CppExpression {
                 require_integral_scalar(value.value_type(), "enum cast operand")?;
                 require_integral_scalar(value_type, "enum cast result")
             }
+            Self::PointerQualification {
+                value,
+                value_type,
+                span,
+            } => {
+                span.validate(logical_source)?;
+                value.validate(places, records, logical_source)?;
+                if !super::scalar::pointer_qualification(value.value_type(), value_type) {
+                    return Err("C++ pointer qualification must only add pointee const".into());
+                }
+                Ok(())
+            }
+            Self::VoidPointerCast {
+                value,
+                value_type,
+                span,
+            } => {
+                span.validate(logical_source)?;
+                value.validate(places, records, logical_source)?;
+                if !matches!(value.value_type(), CppType::Pointer { pointee }
+                    if Scalar::pointer_element(pointee, true).is_some())
+                    || !super::scalar::void_pointer(value_type).is_some_and(|is_const| {
+                        is_const || !super::scalar::returns_constant_element(value.value_type())
+                    })
+                {
+                    return Err("C++ void pointer conversion requires a native object pointer and preserves pointee const".into());
+                }
+                Ok(())
+            }
             Self::BytePointerCast {
                 value,
                 value_type,
@@ -4689,7 +5450,7 @@ impl CppExpression {
                 span,
             } => {
                 span.validate(logical_source)?;
-                require_native_pointer_element(pointee, false, "pointer arithmetic pointee")?;
+                require_native_pointer_element(pointee, true, "pointer arithmetic pointee")?;
                 left.validate(places, records, logical_source)?;
                 right.validate(places, records, logical_source)?;
                 let result_type = self.value_type();
@@ -4978,6 +5739,7 @@ fn sequence_contains_return(statements: &[CppStatement]) -> bool {
         | CppStatement::ReturnAggregateCall { .. }
         | CppStatement::ReturnRecord { .. }
         | CppStatement::Return { .. }
+        | CppStatement::ReturnVoid { .. }
         | CppStatement::ReturnCall { .. } => true,
         CppStatement::If {
             then_branch,
@@ -5001,10 +5763,47 @@ fn validate_loop_body(
     places: &ValidationPlaces<'_>,
     records: &RecordIndex<'_>,
     logical_source: &str,
+    allow_scalar_handler: bool,
 ) -> Result<(), String> {
     let mut scope = places.child();
     for statement in body {
         crate::instrumentation::record_deterministic_work(1);
+        if allow_scalar_handler
+            && let CppStatement::TryCatchInt32 {
+                try_body,
+                binding,
+                handler,
+                span,
+            } = statement
+        {
+            span.validate(logical_source)?;
+            binding.span.validate(logical_source)?;
+            if binding.declaration_id.is_empty() || binding.name.is_empty() {
+                return Err("C++ catch binding is missing declaration identity".into());
+            }
+            require_int32(&binding.value_type, false, "catch binding")?;
+            if scope.contains_key(&binding.declaration_id) || scope.contains_name(&binding.name) {
+                return Err(format!(
+                    "C++ catch binding `{}` shadows another supported place",
+                    binding.name
+                ));
+            }
+            for statement in try_body {
+                statement.validate(&scope, records, logical_source)?;
+            }
+            let mut handler_scope = scope.child();
+            handler_scope.insert_name(binding.name.clone());
+            handler_scope
+                .insert(
+                    binding.declaration_id.clone(),
+                    (binding.name.clone(), binding.value_type.clone()),
+                )
+                .map_err(|()| "duplicate C++ catch binding identity")?;
+            for statement in handler {
+                statement.validate(&handler_scope, records, logical_source)?;
+            }
+            continue;
+        }
         let CppStatement::Declare {
             local,
             initializer,
@@ -5055,7 +5854,9 @@ fn validate_loop_body(
 
 fn sequence_contains_throw(statements: &[CppStatement]) -> bool {
     statements.iter().any(|statement| match statement {
-        CppStatement::Throw { .. } => true,
+        CppStatement::Throw { .. }
+        | CppStatement::ThrowIosFailure { .. }
+        | CppStatement::ThrowAggregate { .. } => true,
         CppStatement::If {
             then_branch,
             else_branch,
@@ -5078,8 +5879,11 @@ impl CppStatement {
             | Self::ReturnAggregateCall { .. }
             | Self::ReturnRecord { .. }
             | Self::Return { .. }
+            | Self::ReturnVoid { .. }
             | Self::ReturnCall { .. }
             | Self::Throw { .. }
+            | Self::ThrowIosFailure { .. }
+            | Self::ThrowAggregate { .. }
             | Self::Unreachable { .. } => true,
             Self::If {
                 condition,
@@ -5122,6 +5926,7 @@ fn validate_reachable_calls(
     declaration_id: &str,
     functions: &BTreeMap<String, &CppFunction>,
     records: &RecordIndex<'_>,
+    exception_behavior: CppExceptionBehavior,
     visiting: &mut Vec<String>,
     visited: &mut BTreeMap<String, (usize, bool)>,
 ) -> Result<(usize, bool), String> {
@@ -5161,7 +5966,14 @@ fn validate_reachable_calls(
     let mut addresses = Vec::new();
     collect_local_function_addresses(&function.body, &mut addresses);
     for address in addresses {
-        validate_function_address(address, functions, records, visiting, visited)?;
+        validate_function_address(
+            address,
+            functions,
+            records,
+            exception_behavior,
+            visiting,
+            visited,
+        )?;
     }
     let mut calls = Vec::new();
     collect_calls(&function.body, &mut calls);
@@ -5213,7 +6025,14 @@ fn validate_reachable_calls(
         };
         callee.span.validate(&function.span.file)?;
         for address in function_addresses(arguments) {
-            validate_function_address(address, functions, records, visiting, visited)?;
+            validate_function_address(
+                address,
+                functions,
+                records,
+                exception_behavior,
+                visiting,
+                visited,
+            )?;
         }
         if callee.through_pointer {
             validate_pointer_call(&places, function, &call, records)?;
@@ -5237,6 +6056,25 @@ fn validate_reachable_calls(
                 observer,
                 ..
             } => {
+                if arguments.iter().any(CppCallArgument::is_record_temporary) {
+                    // These arguments have already passed trivial-record validation.
+                    // The opaque ios_failure profile propagates out of the frame,
+                    // where callable completion retires its automatic storage.
+                    if !target.declared_noexcept
+                        && exception_behavior != CppExceptionBehavior::IosFailure
+                    {
+                        return Err(
+                            "C++ record temporary calls require a nonthrowing callee or the ios_failure propagation profile".into()
+                        );
+                    }
+                    if arguments
+                        .iter()
+                        .any(|argument| matches!(argument, CppCallArgument::Reference { .. }))
+                        && !matches!(target.function_kind, CppFunctionKind::Method { .. })
+                    {
+                        return Err("C++ record temporary calls permit only a direct method receiver reference".into());
+                    }
+                }
                 if observer && !target.declared_noexcept {
                     return Err("C++ expression observers require nonthrowing callees".into());
                 }
@@ -5303,7 +6141,14 @@ fn validate_reachable_calls(
                     records,
                 )?;
             }
-            CollectedCall::ReturnedConstructor { value_type, .. } => {
+            CollectedCall::ReturnedConstructor {
+                value_type,
+                opaque_copy,
+                ..
+            } => {
+                if opaque_copy && (target.axiom.is_none() || !target.has_nonthrowing_interface()) {
+                    return Err("C++ opaque copy construction requires a nonthrowing opaque constructor interface".into());
+                }
                 let CppFunctionKind::Constructor {
                     record_declaration_id,
                     record_name,
@@ -5321,6 +6166,17 @@ fn validate_reachable_calls(
                 let Some((_, explicit_parameters)) = target.parameters.split_first() else {
                     return Err("C++ returned constructor is missing its object parameter".into());
                 };
+                if opaque_copy
+                    && !matches!(explicit_parameters, [CppPlace {
+                        value_type: CppType::LvalueReference { pointee }, ..
+                    }] if matches!(pointee.as_ref(), CppType::Record { declaration_id, name, .. }
+                        if declaration_id == record_declaration_id && name == record_name))
+                {
+                    return Err(
+                        "C++ opaque copy constructor must take a reference to its own record type"
+                            .into(),
+                    );
+                }
                 validate_call_arguments(
                     &places,
                     &target.name,
@@ -5430,6 +6286,7 @@ fn validate_reachable_calls(
             &callee.declaration_id,
             functions,
             records,
+            exception_behavior,
             visiting,
             visited,
         )?;
@@ -5456,6 +6313,7 @@ fn validate_reachable_calls(
             &overrider.declaration_id,
             functions,
             records,
+            exception_behavior,
             visiting,
             visited,
         )?;
@@ -5491,6 +6349,7 @@ enum CollectedCall<'a> {
         value_type: &'a CppType,
         callee: &'a CppFunctionReference,
         arguments: &'a [CppCallArgument],
+        opaque_copy: bool,
     },
     MemberConstructor {
         object: &'a CppPlaceReference,
@@ -5550,6 +6409,14 @@ fn collect_local_function_addresses<'a>(
 }
 
 fn collect_calls<'a>(statements: &'a [CppStatement], calls: &mut Vec<CollectedCall<'a>>) {
+    collect_calls_in(statements, calls, &mut collect_calls);
+}
+
+fn collect_calls_in<'a>(
+    statements: &'a [CppStatement],
+    calls: &mut Vec<CollectedCall<'a>>,
+    children: &mut impl FnMut(&'a [CppStatement], &mut Vec<CollectedCall<'a>>),
+) {
     for statement in statements {
         let first = calls.len();
         collect_statement_expression_calls(statement, calls);
@@ -5562,6 +6429,7 @@ fn collect_calls<'a>(statements: &'a [CppStatement], calls: &mut Vec<CollectedCa
             } => {
                 calls.push(CollectedCall::ReturnedConstructor {
                     value_type,
+                    opaque_copy: false,
                     callee,
                     arguments,
                 });
@@ -5673,12 +6541,12 @@ fn collect_calls<'a>(statements: &'a [CppStatement], calls: &mut Vec<CollectedCa
                         calls,
                     );
                 }
-                collect_calls(then_branch, calls);
-                collect_calls(else_branch, calls);
+                children(then_branch, calls);
+                children(else_branch, calls);
             }
-            CppStatement::While { body, .. } => collect_calls(body, calls),
+            CppStatement::While { body, .. } => children(body, calls),
             CppStatement::Scope { body, cleanups, .. } => {
-                collect_calls(body, calls);
+                children(body, calls);
                 for cleanup in cleanups {
                     let CppCleanup::Destructor { object, callee, .. } = cleanup;
                     calls.push(CollectedCall::Destructor { object, callee });
@@ -5687,8 +6555,8 @@ fn collect_calls<'a>(statements: &'a [CppStatement], calls: &mut Vec<CollectedCa
             CppStatement::TryCatchInt32 {
                 try_body, handler, ..
             } => {
-                collect_calls(try_body, calls);
-                collect_calls(handler, calls);
+                children(try_body, calls);
+                children(handler, calls);
             }
             CppStatement::ReturnCall {
                 callee,
@@ -5714,7 +6582,9 @@ fn collect_calls<'a>(statements: &'a [CppStatement], calls: &mut Vec<CollectedCa
                     calls.push(CollectedCall::Destructor { object, callee });
                 }
             }
-            CppStatement::ReturnRecord { cleanups, .. } | CppStatement::Return { cleanups, .. } => {
+            CppStatement::ReturnRecord { cleanups, .. }
+            | CppStatement::Return { cleanups, .. }
+            | CppStatement::ReturnVoid { cleanups, .. } => {
                 for cleanup in cleanups {
                     let CppCleanup::Destructor { object, callee, .. } = cleanup;
                     calls.push(CollectedCall::Destructor { object, callee });
@@ -5722,6 +6592,8 @@ fn collect_calls<'a>(statements: &'a [CppStatement], calls: &mut Vec<CollectedCa
             }
             CppStatement::Unreachable { .. }
             | CppStatement::Throw { .. }
+            | CppStatement::ThrowIosFailure { .. }
+            | CppStatement::ThrowAggregate { .. }
             | CppStatement::Assume { .. }
             | CppStatement::LibraryAssert { .. }
             | CppStatement::Assign { .. }
@@ -5779,7 +6651,7 @@ fn collect_statement_expression_calls<'a>(
             collect_expression_calls(pointer, calls);
             collect_expression_calls(value, calls);
         }
-        CppStatement::NewObject { fields, .. } => {
+        CppStatement::NewObject { fields, .. } | CppStatement::ThrowAggregate { fields, .. } => {
             for field in fields {
                 collect_expression_calls(&field.value, calls);
             }
@@ -5815,12 +6687,20 @@ fn collect_expression_calls<'a>(value: &'a CppExpression, calls: &mut Vec<Collec
             callee,
             arguments,
             value_type,
+            returned_member,
+            reference_load,
             ..
         } => {
             calls.push(CollectedCall::Ordinary {
                 callee,
                 arguments,
-                destination: Some(value_type),
+                destination: Some(
+                    returned_member
+                        .as_ref()
+                        .map_or(reference_load.as_deref().unwrap_or(value_type), |member| {
+                            &member.reference_type
+                        }),
+                ),
                 observer: true,
                 scalar_initialization: false,
                 pointer_admitted: false,
@@ -5838,6 +6718,8 @@ fn collect_expression_calls<'a>(value: &'a CppExpression, calls: &mut Vec<Collec
         | CppExpression::LogicalNot { value, .. }
         | CppExpression::IntegralCast { value, .. }
         | CppExpression::EnumCast { value, .. }
+        | CppExpression::PointerQualification { value, .. }
+        | CppExpression::VoidPointerCast { value, .. }
         | CppExpression::BytePointerCast { value, .. } => collect_expression_calls(value, calls),
         CppExpression::Binary { left, right, .. } => {
             collect_expression_calls(left, calls);
@@ -5900,6 +6782,22 @@ fn collect_ordinary_call<'a>(
 
 fn collect_nested_calls<'a>(arguments: &'a [CppCallArgument], calls: &mut Vec<CollectedCall<'a>>) {
     for argument in arguments {
+        if let CppCallArgument::Construct {
+            callee,
+            arguments,
+            value_type,
+            opaque_copy,
+            ..
+        } = argument
+        {
+            calls.push(CollectedCall::ReturnedConstructor {
+                callee,
+                arguments,
+                value_type,
+                opaque_copy: *opaque_copy,
+            });
+            collect_nested_calls(arguments, calls);
+        }
         if let CppCallArgument::Value { value } = argument {
             collect_expression_calls(value, calls);
         }
@@ -5961,8 +6859,13 @@ fn validate_argument_types(
             (CppCallArgument::RecordCopy { value_type, .. }, CppType::Record { .. }) => {
                 value_type == parameter_type
             }
-            (CppCallArgument::Call { value_type, .. }, expected) => {
+            (
+                CppCallArgument::Call { value_type, .. }
+                | CppCallArgument::Construct { value_type, .. },
+                expected,
+            ) => {
                 same_scalar_type(value_type, expected)
+                    || matches!((value_type, expected), (CppType::Record { .. }, CppType::Record { .. }) if value_type == expected)
             }
             (
                 CppCallArgument::Value { value },
@@ -6032,9 +6935,8 @@ fn validate_argument_types(
                     false
                 }
             }
-            (CppCallArgument::Value { value }, CppType::Pointer { pointee }) => {
-                (require_native_pointer_element(pointee, false, "call pointer parameter").is_ok()
-                    || super::scalar::record_pointee(parameter_type).is_some())
+            (CppCallArgument::Value { value }, CppType::Pointer { .. }) => {
+                require_object_pointer_value(parameter_type, "call pointer parameter").is_ok()
                     && require_object_pointer_value(value.value_type(), "call pointer argument")
                         .is_ok()
                     && same_scalar_type(parameter_type, value.value_type())
@@ -6066,12 +6968,16 @@ fn validate_argument_types(
             _ => false,
         };
         if !compatible {
+            let parameter = if parameter_name.is_empty() {
+                String::new()
+            } else {
+                format!(" for parameter `{parameter_name}`")
+            };
             return Err(format!(
-                "C++ call from `{}` to `{}` has unsupported argument {} for parameter `{}`",
+                "C++ call from `{}` to `{}` has unsupported argument {}{parameter}",
                 caller.function.name,
                 callee_name,
                 index + 1,
-                parameter_name
             ));
         }
     }
@@ -6362,9 +7268,11 @@ fn validate_statement_constant_references(
     for statement in statements {
         match statement {
             CppStatement::Unreachable { .. }
+            | CppStatement::ThrowIosFailure { .. }
             | CppStatement::TrivialCopy { .. }
             | CppStatement::BaseDestruct { .. }
-            | CppStatement::ReturnRecord { .. } => {}
+            | CppStatement::ReturnRecord { .. }
+            | CppStatement::ReturnVoid { .. } => {}
             CppStatement::Declare { initializer, .. } => {
                 initializer.validate_constant_references(
                     logical_source,
@@ -6388,7 +7296,8 @@ fn validate_statement_constant_references(
                     referenced_constants,
                 )?;
             }
-            CppStatement::NewObject { fields, .. } => {
+            CppStatement::NewObject { fields, .. }
+            | CppStatement::ThrowAggregate { fields, .. } => {
                 for field in fields {
                     field.value.validate_constant_references(
                         logical_source,
@@ -6560,7 +7469,7 @@ impl CppCallArgument {
             Self::Reference { place } | Self::RecordCopy { place, .. } => {
                 place.declaration_id == declaration_id
             }
-            Self::Call { arguments, .. } => arguments
+            Self::Call { arguments, .. } | Self::Construct { arguments, .. } => arguments
                 .iter()
                 .any(|argument| argument.references_place(declaration_id)),
         }
@@ -6575,7 +7484,7 @@ impl CppCallArgument {
             Self::Value { value } => {
                 value.validate_constant_references(logical_source, constants, referenced_constants)
             }
-            Self::Call { arguments, .. } => {
+            Self::Call { arguments, .. } | Self::Construct { arguments, .. } => {
                 for argument in arguments {
                     argument.validate_constant_references(
                         logical_source,
@@ -6657,6 +7566,8 @@ impl CppExpression {
             Self::LogicalNot { value, .. }
             | Self::IntegralCast { value, .. }
             | Self::EnumCast { value, .. }
+            | Self::PointerQualification { value, .. }
+            | Self::VoidPointerCast { value, .. }
             | Self::BytePointerCast { value, .. } => {
                 value.validate_constant_references(logical_source, constants, referenced_constants)
             }
@@ -6895,6 +7806,9 @@ fn validate_return_types(statements: &[CppStatement], return_type: &CppType) -> 
             {
                 return Err("C++ record return does not match the function return type".into());
             }
+            CppStatement::ReturnVoid { .. } if *return_type != CppType::Void => {
+                return Err("C++ value-free return requires a void function".into());
+            }
             CppStatement::Return { value, .. }
                 if !same_scalar_type(value.value_type(), return_type) =>
             {
@@ -6939,6 +7853,12 @@ fn validate_trivial_record_value(
             continue;
         }
         crate::instrumentation::record_deterministic_work(1);
+        if record.is_layout_free() {
+            return Err(format!(
+                "C++ record `{}` has no layout for a by-value operation",
+                record.name
+            ));
+        }
         if record.base.is_some() || record.destructor.is_some() {
             return Err("C++ trivial copies require records without base subobjects or nontrivial destruction".into());
         }
@@ -6969,8 +7889,17 @@ fn require_function_return_type(
     } = value
     {
         validate_trivial_record_value(records, declaration_id, name)
-    } else if let Some((declaration_id, name)) = super::scalar::record_pointee(value) {
-        validate_record_reference(records, declaration_id, name).map(|_| ())
+    } else if let Some((declaration_id, name, _)) = super::scalar::record_referent(value)
+        && (matches!(value, CppType::LvalueReference { .. })
+            || super::scalar::record_pointee(value).is_some())
+    {
+        let record = validate_record_reference(records, declaration_id, name)?;
+        if record.is_layout_free() {
+            return Err(format!(
+                "C++ record `{name}` has no layout for a return value"
+            ));
+        }
+        Ok(())
     } else {
         require_return_value_type(value, label)
     }
@@ -6981,6 +7910,8 @@ fn require_return_value_type(value: &CppType, label: &str) -> Result<(), String>
         || require_native_object_pointer(value, label).is_ok()
         || super::scalar::record_pointee(value).is_some()
         || super::scalar::reference_element(value).is_some()
+        || (matches!(value, CppType::LvalueReference { .. })
+            && super::scalar::record_referent(value).is_some())
         || matches!(value, CppType::Pointer { pointee } if Scalar::pointer_element(pointee, true).is_some())
         || matches!(
             value,
@@ -7021,9 +7952,10 @@ fn require_object_pointer_value(value: &CppType, label: &str) -> Result<(), Stri
 
 fn require_native_object_pointer(value: &CppType, label: &str) -> Result<(), String> {
     match value {
-        CppType::Pointer { pointee } => require_native_pointer_element(pointee, false, label),
+        _ if super::scalar::void_pointer(value).is_some() => Ok(()),
+        CppType::Pointer { pointee } => require_native_pointer_element(pointee, true, label),
         _ => Err(format!(
-            "{label} requires a supported mutable native object pointer"
+            "{label} requires a supported native object pointer"
         )),
     }
 }
@@ -7054,7 +7986,7 @@ pub(super) fn require_function_pointer(value_type: &CppType, context: &str) -> R
     let callback_value = |value_type: &CppType| {
         Scalar::of(value_type).is_some_and(|scalar| !scalar.is_const)
             || matches!(value_type, CppType::Pointer { pointee }
-                if require_native_pointer_element(pointee, false, context).is_ok())
+                if require_native_pointer_element(pointee, true, context).is_ok())
     };
     if !(matches!(return_type.as_ref(), CppType::Void) || callback_value(return_type))
         || !parameters.iter().all(callback_value)
@@ -7095,6 +8027,193 @@ fn same_function_pointer_type(left: &CppType, right: &CppType) -> bool {
             .all(|(left, right)| same(left, right))
 }
 
+/// Written lambda sites from the compiler's checked call references. Frozen
+/// captures still tag call operators with an ordinal path segment. Use that
+/// tag only to identify lambda declarations, and join by declaration ID.
+pub(super) fn lambda_paths(export: &CppExport) -> Result<BTreeMap<&str, String>, String> {
+    let functions = export.functions.iter().chain(&export.reachable_functions);
+    let lambdas = functions
+        .clone()
+        .filter(|function| {
+            function
+                .path
+                .last()
+                .is_some_and(|segment| segment.starts_with("(lambda#"))
+        })
+        .map(|function| function.declaration_id.as_str())
+        .collect::<BTreeSet<_>>();
+    if lambdas.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let receivers = functions
+        .clone()
+        .filter(|function| {
+            matches!(function.function_kind, CppFunctionKind::Method { .. })
+                && function.receiver().is_some()
+        })
+        .map(|function| function.declaration_id.as_str())
+        .collect::<BTreeSet<_>>();
+    let owners = functions
+        .clone()
+        .filter(|function| lambdas.contains(function.declaration_id.as_str()))
+        .filter_map(|function| function.path.split_last().map(|(_, owner)| owner))
+        .collect::<BTreeSet<_>>();
+    let mut paths = BTreeMap::new();
+    for function in functions.filter(|function| owners.contains(function.path.as_slice())) {
+        collect_lambda_sites(
+            function.body.iter(),
+            &function.path.join("::"),
+            &lambdas,
+            &receivers,
+            &mut Vec::new(),
+            &mut paths,
+        )?;
+    }
+    if let Some(id) = lambdas.into_iter().find(|id| !paths.contains_key(id)) {
+        return Err(format!(
+            "C++ capture does not identify a written expression for lambda declaration `{id}`"
+        ));
+    }
+    Ok(paths)
+}
+
+fn collect_lambda_sites<'a>(
+    statements: impl IntoIterator<Item = &'a CppStatement>,
+    owner: &str,
+    lambdas: &BTreeSet<&str>,
+    receivers: &BTreeSet<&str>,
+    path: &mut Vec<usize>,
+    sites: &mut BTreeMap<&'a str, String>,
+) -> Result<(), String> {
+    for (statement_index, statement) in statements.into_iter().enumerate() {
+        crate::instrumentation::record_deterministic_work(1);
+        path.push(statement_index);
+        let mut calls = Vec::new();
+        let mut children = Vec::new();
+        collect_calls_in(
+            std::slice::from_ref(statement),
+            &mut calls,
+            &mut |body, _| children.extend(body),
+        );
+        let mut calls = calls
+            .into_iter()
+            .filter_map(|call| match call {
+                CollectedCall::Ordinary {
+                    callee, arguments, ..
+                }
+                | CollectedCall::Constructor {
+                    callee, arguments, ..
+                }
+                | CollectedCall::ReturnedConstructor {
+                    callee, arguments, ..
+                }
+                | CollectedCall::MemberConstructor {
+                    callee, arguments, ..
+                }
+                | CollectedCall::BaseConstructor {
+                    callee, arguments, ..
+                } => Some((callee, arguments)),
+                _ => None,
+            })
+            .map(|(callee, arguments)| {
+                // Inner calls finish before their enclosing call. Sibling calls
+                // use the capture's written order.
+                let end = std::iter::once(&callee.span)
+                    .chain(arguments.iter().map(lambda_argument_span))
+                    .map(|span| (span.end_line, span.end_column))
+                    .max()
+                    .expect("a written call has a callee");
+                let start = (callee.span.start_line, callee.span.start_column);
+                ((end, std::cmp::Reverse(start)), callee, arguments)
+            })
+            .collect::<Vec<_>>();
+        calls.sort_by_key(|(position, _, _)| *position);
+        for (index, (_, callee, arguments)) in calls.into_iter().enumerate() {
+            let offset = usize::from(receivers.contains(callee.declaration_id.as_str()));
+            for (argument, value) in arguments.iter().skip(offset).enumerate() {
+                if let CppCallArgument::Value { value } = value {
+                    record_lambda_site(
+                        value,
+                        owner,
+                        path,
+                        Some((index, argument)),
+                        lambdas,
+                        sites,
+                    )?;
+                }
+            }
+        }
+        if let CppStatement::Declare {
+            initializer: CppInitializer::Value { value },
+            ..
+        } = statement
+        {
+            record_lambda_site(value, owner, path, None, lambdas, sites)?;
+        }
+        collect_lambda_sites(children, owner, lambdas, receivers, path, sites)?;
+        path.pop();
+    }
+    Ok(())
+}
+
+fn lambda_argument_span(argument: &CppCallArgument) -> &CppSpan {
+    match argument {
+        CppCallArgument::Value { value } => match value {
+            CppExpression::RuntimeConstantEvaluation { span, .. }
+            | CppExpression::LogicalNot { span, .. }
+            | CppExpression::ObserverCall { span, .. }
+            | CppExpression::IntegerLiteral { span, .. }
+            | CppExpression::NullPointer { span, .. }
+            | CppExpression::CompilerConstant { span, .. }
+            | CppExpression::ConstantReference { span, .. }
+            | CppExpression::Load { span, .. }
+            | CppExpression::AddressOf { span, .. }
+            | CppExpression::ReferenceBinding { span, .. }
+            | CppExpression::Dereference { span, .. }
+            | CppExpression::MemberLoad { span, .. }
+            | CppExpression::IntegralCast { span, .. }
+            | CppExpression::EnumCast { span, .. }
+            | CppExpression::PointerQualification { span, .. }
+            | CppExpression::VoidPointerCast { span, .. }
+            | CppExpression::BytePointerCast { span, .. }
+            | CppExpression::Binary { span, .. }
+            | CppExpression::FunctionAddress { span, .. }
+            | CppExpression::ClosureInstance { span, .. } => span,
+        },
+        CppCallArgument::Reference { place } => &place.span,
+        CppCallArgument::RecordCopy { span, .. }
+        | CppCallArgument::Call { span, .. }
+        | CppCallArgument::Construct { span, .. } => span,
+    }
+}
+
+fn record_lambda_site<'a>(
+    value: &'a CppExpression,
+    owner: &str,
+    statements: &[usize],
+    argument: Option<(usize, usize)>,
+    lambdas: &BTreeSet<&str>,
+    sites: &mut BTreeMap<&'a str, String>,
+) -> Result<(), String> {
+    let function = match value {
+        CppExpression::FunctionAddress { function, .. }
+        | CppExpression::ClosureInstance { function, .. } => function,
+        _ => return Ok(()),
+    };
+    let id = function.declaration_id.as_str();
+    if lambdas.contains(id) {
+        let path = super::names::lambda_name(owner, statements, argument);
+        if let Some(previous) = sites.insert(id, path.clone())
+            && previous != path
+        {
+            return Err(format!(
+                "C++ lambda declaration `{id}` has two written expression paths"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The `&f` values a call passes.
 fn function_addresses(arguments: &[CppCallArgument]) -> impl Iterator<Item = &CppExpression> {
     arguments.iter().filter_map(|argument| match argument {
@@ -7112,6 +8231,7 @@ fn validate_function_address(
     address: &CppExpression,
     functions: &BTreeMap<String, &CppFunction>,
     records: &RecordIndex<'_>,
+    exception_behavior: CppExceptionBehavior,
     visiting: &mut Vec<String>,
     visited: &mut BTreeMap<String, (usize, bool)>,
 ) -> Result<(), String> {
@@ -7148,7 +8268,7 @@ fn validate_function_address(
         target.function_kind,
         CppFunctionKind::Free | CppFunctionKind::StaticMethod { .. }
     ) || !target.declared_noexcept
-        || target.axiom.is_some()
+        || target.is_interface_only()
     {
         return Err(format!(
             "C++ function address `&{}` requires a noexcept free or static member function \
@@ -7190,6 +8310,7 @@ fn validate_function_address(
             &reference.declaration_id,
             functions,
             records,
+            exception_behavior,
             visiting,
             visited,
         )?;
@@ -7294,11 +8415,14 @@ mod tests {
             })
             .is_ok()
         );
+        assert!(
+            validate(CppType::Pointer {
+                pointee: Box::new(signed_integer(32, true))
+            })
+            .is_ok()
+        );
         for value_type in [
             signed_integer(32, false),
-            CppType::Pointer {
-                pointee: Box::new(signed_integer(32, true)),
-            },
             CppType::Pointer {
                 pointee: Box::new(signed_integer(64, false)),
             },
@@ -7425,6 +8549,7 @@ mod tests {
         };
         let mut function = CppFunction {
             axiom: None,
+            external: false,
             virtual_method: None,
             generic_instance: None,
             declaration_id: "root".into(),
@@ -7434,6 +8559,7 @@ mod tests {
             return_type: signed_integer(32, false),
             parameters: vec![],
             declared_noexcept: true,
+            parameter_type_spellings: None,
             closure_captures: 0,
             span: span.clone(),
             body: vec![CppStatement::If {
@@ -7585,6 +8711,7 @@ mod tests {
     fn static_helper_artifacts_require_class_identity_and_scalar_signature() {
         let mut function = CppFunction {
             axiom: None,
+            external: false,
             virtual_method: None,
             generic_instance: None,
             declaration_id: "static_function".into(),
@@ -7602,6 +8729,7 @@ mod tests {
                 span: cleanup_span(),
             }],
             declared_noexcept: true,
+            parameter_type_spellings: None,
             closure_captures: 0,
             span: cleanup_span(),
             body: vec![CppStatement::Return {
@@ -7912,6 +9040,7 @@ mod tests {
         );
         let function = |name: &str, body, parameters| CppFunction {
             axiom: None,
+            external: false,
             virtual_method: None,
             generic_instance: None,
             declaration_id: name.into(),
@@ -7921,6 +9050,7 @@ mod tests {
             return_type: signed_integer(32, false),
             parameters,
             declared_noexcept: true,
+            parameter_type_spellings: None,
             closure_captures: 0,
             span: cleanup_span(),
             body,
@@ -7946,6 +9076,7 @@ mod tests {
                     ("inner".into(), inner),
                 ]),
                 &RecordIndex::default(),
+                CppExceptionBehavior::NormalOnly,
                 &mut Vec::new(),
                 &mut BTreeMap::new(),
             )
@@ -7991,6 +9122,7 @@ mod tests {
         };
         let function = |name: &str, body, parameters| CppFunction {
             axiom: None,
+            external: false,
             virtual_method: None,
             generic_instance: None,
             declaration_id: name.into(),
@@ -8000,6 +9132,7 @@ mod tests {
             return_type: signed_integer(32, false),
             parameters,
             declared_noexcept: true,
+            parameter_type_spellings: None,
             closure_captures: 0,
             span: cleanup_span(),
             body,
@@ -8033,6 +9166,7 @@ mod tests {
                         ("inner".into(), inner),
                     ]),
                     &RecordIndex::default(),
+                    CppExceptionBehavior::NormalOnly,
                     &mut Vec::new(),
                     &mut BTreeMap::new(),
                 )
@@ -8103,6 +9237,7 @@ mod tests {
     fn return_call_graphs_check_callee_identity_destination_arguments_and_cycles() {
         let function = |name: &str, body| CppFunction {
             axiom: None,
+            external: false,
             virtual_method: None,
             generic_instance: None,
             declaration_id: name.into(),
@@ -8112,6 +9247,7 @@ mod tests {
             return_type: signed_integer(32, false),
             parameters: vec![],
             declared_noexcept: true,
+            parameter_type_spellings: None,
             closure_captures: 0,
             span: cleanup_span(),
             body,
@@ -8123,6 +9259,7 @@ mod tests {
                 "caller",
                 &BTreeMap::from([("caller".into(), caller), ("callee".into(), callee)]),
                 &RecordIndex::default(),
+                CppExceptionBehavior::NormalOnly,
                 &mut Vec::new(),
                 &mut BTreeMap::new(),
             )
@@ -8218,7 +9355,7 @@ mod tests {
         };
         let records = RecordIndex::new(BTreeMap::from([("record".into(), &record)]));
         let mut receiver = CppPlace {
-            declaration_id: "self".into(),
+            declaration_id: "method@this".into(),
             name: "self".into(),
             value_type: CppType::LvalueReference {
                 pointee: Box::new(CppType::Record {
@@ -8237,7 +9374,7 @@ mod tests {
         };
         let object = CppPlaceReference {
             projections: Vec::new(),
-            declaration_id: "self".into(),
+            declaration_id: "method@this".into(),
             name: "self".into(),
             span: cleanup_span(),
         };
@@ -8254,6 +9391,7 @@ mod tests {
         };
         let mut function = CppFunction {
             axiom: None,
+            external: false,
             virtual_method: None,
             generic_instance: None,
             declaration_id: "method".into(),
@@ -8267,6 +9405,7 @@ mod tests {
             return_type: CppType::Void,
             parameters: vec![receiver.clone()],
             declared_noexcept: true,
+            parameter_type_spellings: None,
             closure_captures: 0,
             span: cleanup_span(),
             body: vec![store],
@@ -8319,7 +9458,7 @@ mod tests {
         let arguments = vec![CppCallArgument::Reference {
             place: CppPlaceReference {
                 projections: Vec::new(),
-                declaration_id: "self".into(),
+                declaration_id: "method@this".into(),
                 name: "self".into(),
                 span: cleanup_span(),
             },
@@ -8390,6 +9529,7 @@ mod tests {
         let sources = BTreeSet::from(["fixture.cpp".into()]);
         let mut function = CppFunction {
             axiom: None,
+            external: false,
             virtual_method: None,
             generic_instance: None,
             declaration_id: "root".into(),
@@ -8399,6 +9539,7 @@ mod tests {
             return_type: signed_integer(64, false),
             parameters: vec![],
             declared_noexcept: true,
+            parameter_type_spellings: None,
             closure_captures: 0,
             span: cleanup_span(),
             body: vec![CppStatement::Return {
@@ -8776,6 +9917,7 @@ mod tests {
         };
         let mut function = CppFunction {
             axiom: None,
+            external: false,
             virtual_method: None,
             generic_instance: None,
             declaration_id: "root".into(),
@@ -8785,6 +9927,7 @@ mod tests {
             return_type: signed_integer(32, false),
             parameters: vec![place("parameter")],
             declared_noexcept: false,
+            parameter_type_spellings: None,
             closure_captures: 0,
             span: cleanup_span(),
             body: vec![
@@ -8835,6 +9978,7 @@ mod tests {
                 "root",
                 &functions,
                 &RecordIndex::default(),
+                CppExceptionBehavior::NormalOnly,
                 &mut Vec::new(),
                 &mut BTreeMap::new(),
             )
@@ -9018,5 +10162,34 @@ mod tests {
     #[cfg(test)]
     mod scaling_tests {
         include!("../../scaling_tests/languages/cpp/schema/tests.rs");
+    }
+}
+
+#[cfg(test)]
+mod frontend_identity_tests {
+    use super::*;
+
+    #[test]
+    fn the_pinned_exporter_identity_is_accepted_and_others_are_named() {
+        let profile = frontend_profile();
+        let pinned = format!(
+            "{}clang version {} (https://github.com/llvm/llvm-project)\n",
+            expected_exporter_identity_prefix(),
+            profile.clang_version
+        );
+        assert_eq!(check_exporter_identity(&pinned), Ok(()));
+        for wrong in [
+            pinned.replace(&format!("schema {}", profile.artifact_schema), "schema 1"),
+            pinned.replace(
+                &format!("click-cpp-exporter {}", profile.exporter_version),
+                "click-cpp-exporter 0",
+            ),
+            pinned.replace(&profile.clang_version, "18.1.8"),
+            String::new(),
+        ] {
+            let error = check_exporter_identity(&wrong).unwrap_err();
+            assert!(error.contains("C++ exporter version mismatch"), "{error}");
+            assert!(error.contains(&profile.clang_version), "{error}");
+        }
     }
 }

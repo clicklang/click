@@ -34,11 +34,14 @@ int32 note(int32 x) {
     step();
     step();
     branch {
-        step();
-    } else {
+        true => {
+            step();
+        }
+        false => {
+        }
     }
     step();
-    simp();
+    close();
 }
 ```
 

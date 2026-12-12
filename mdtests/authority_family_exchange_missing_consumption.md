@@ -30,7 +30,6 @@ void checkout(int32* pool, struct payload* p) {
     ensures count(item(pool, _)) == old(count(item(pool, _))) + 1;
 } by {
     fold(item(pool, p));
-    execute(); simp();
 }
 int32 lifecycle(struct payload* first, struct payload* second) {
     owns *first;
@@ -44,15 +43,14 @@ int32 lifecycle(struct payload* first, struct payload* second) {
     fold(capacity(&pool));
     fold(item(&pool, second));
     step();
-    have count(capacity(&pool)) == 1 by simp();
-    have count(item(&pool, _)) == 2 by simp();
-    open(item(&pool, first)) { open(item(&pool, second)) { step(); step(); } }
+    have count(capacity(&pool)) == 1 by close();
+    have count(item(&pool, _)) == 2 by close();
+    with(item(&pool, first)) { with(item(&pool, second)) { step(); step(); } }
     unfold(capacity(&pool));
     unfold(item(&pool, first));
     unfold(item(&pool, second));
     unfold(authority(capacity(&pool)));
     unfold(authority(item(&pool, _)));
-    execute(); simp();
 }
 ```
 

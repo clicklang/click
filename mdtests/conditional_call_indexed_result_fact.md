@@ -1,8 +1,8 @@
 # A framed graph index in a conditional call fact
 
-C evaluation reuses the graph cell from before the separated store. An explicit
-transport equality lets the caller rewrite its post-store historical index to
-that evaluated value, including inside another memory read.
+C evaluation names the graph cell at the state where the call argument is
+read. The post-store historical index therefore matches the call fact directly.
+Explicit preservation also proves its equality to the entry value.
 
 ```c filename=conditional_call_indexed_result_fact.c
 extern int32 visit(int32 *next, int32 *visited, int32 n, int32 from);
@@ -29,20 +29,33 @@ int32 caller(int32 *next, int32 *visited, int32 n, int32 cur) {
     requires separate(memory(next[0..n]), memory(visited[0..n]));
     ensures result == result;
 } by {
-    step();
-    mark entry;
-    have at(entry, next[cur]) == old(next[cur]) by {
-        have old(next[cur]) == old(next[cur]) by normalize();
-        transport(old(next[cur]) == old(next[cur]), at(entry, next[cur]) == old(next[cur])) using {
-            old(next[cur]) == old(next[cur]); 0 <= cur; cur < n;
-            separate(memory(next[0..n]), memory(visited[0..n]));
-        };
-        assumption();
+    have contains(memory(visited[0..n]), memory(visited[cur])) by {
+        apply(click::separation::contains_element(visited, 0, n, cur));
     }
-    let { result: r } = step(visit, {});
-    have r == 0 implies visited[at(entry, next[cur])] != 0 by { rewrite(at(entry, next[cur]) == old(next[cur])); assumption(); }
-    branch { step(); simp(); } else {}
-    step(); simp();
+    have contains(memory(next[0..n]), memory(next[0..n])) by {
+        apply(click::separation::contains_refl(memory(next[0..n])));
+    }
+    have separate(memory(visited[cur]), memory(next[0..n])) by {
+        apply(click::separation::separate_restrict(memory(visited[0..n]), memory(next[0..n]), memory(visited[cur]), memory(next[0..n])));
+    }
+    step();
+    have at(statement(1).entry, next[cur]) == old(next[cur]) by {
+        have contains(memory(next[0..n]), memory(next[cur])) by {
+            apply(click::separation::contains_element(next, 0, n, cur));
+        }
+        have contains(memory(visited[cur]), memory(visited[cur])) by { apply(click::separation::contains_refl(memory(visited[cur]))); }
+        have separate(memory(visited[cur]), memory(next[cur])) by {
+            apply(click::separation::separate_restrict(memory(visited[cur]), memory(next[0..n]), memory(visited[cur]), memory(next[cur])));
+        }
+        have separate(statement(0).footprint, memory(next[cur])) by {
+            deduce(separate(memory(visited[cur]), memory(next[cur])));
+        }
+        preserve(memory(next[cur]), statement(0));
+    }
+    let { result: r } = step(visit);
+    have r == 0 implies visited[at(statement(1).entry, next[cur])] != 0 by { close(); }
+    branch { true => { step(); close(); } false => {} }
+    step(); close();
 }
 ```
 

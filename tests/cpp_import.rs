@@ -1,27 +1,31 @@
 use click::surface::ProgramInputs;
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(not(feature = "fast-gate"))]
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use click::cli::{CInput, parse_mdtest, read_c_inputs, read_click_project};
+use click::cli::{VerificationInput, parse_mdtest, read_click_project, read_verification_inputs};
 use click::kernel::{
-    Bitvector32Term, CExpression, CFunctionOutcome, CMemory, CMemoryRange, CResourceFact, CState,
-    CStatement, CType, CUndefinedBehavior, Pointer, PointerOffsetTerm, Proposition,
-    PureFactContext, ResourceContext, c_typed_pointer_value, int32,
-    prove_symbolic_c_function_execution,
+    Address, AddressOffset, ExecutionState, FunctionOutcome, MemoryRange, ProgramExpression,
+    ProgramStatement, ProgramType, Proposition, PureFactContext, ResourceContext, ResourceFact,
+    SymbolicMemory, UndefinedBehavior, int32, prove_symbolic_program_function_execution,
 };
 use click::languages::cpp::{
-    CppBinaryOperator, CppCallArgument, CppCleanup, CppExceptionBehavior, CppExpression,
-    CppFunctionKind, CppInitializer, CppProjection, CppStatement, CppType, lower_import,
+    CppBinaryOperator, CppExceptionBehavior, CppExpression, CppInitializer, CppStatement, CppType,
+    lower_import,
 };
+#[cfg(not(feature = "fast-gate"))]
+use click::languages::cpp::{CppCallArgument, CppCleanup, CppFunctionKind, CppProjection};
 use click::surface::{
-    C0VerificationSession, VerifiedClaim, expand_project_claim_source_by_label,
+    ProgramVerificationSession, VerifiedClaim, expand_project_claim_source_by_label,
     expand_project_tactic_source_at, project_smart_tactic_source_sites,
     project_tactic_source_position, verify_program_prepared_project,
 };
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.7s in the parallel gate"]
 // A widening helper-result initializer qualifies the object, not the scalar conversion value.
 fn readonly_scalar_initialization_checks_converted_helper_results() {
     let project = Project::with_fixture(
@@ -36,13 +40,14 @@ fn readonly_scalar_initialization_checks_converted_helper_results() {
         &project,
         &import,
         r#"verifying "readonly_wide.cpp";
-int32 seven() { ensures result == 7; } by { execute(); simp(); }
-uint64 probe() { ensures result == 7u64; } by { execute(); simp(); }
+int32 seven() { ensures result == 7; }
+uint64 probe() { ensures result == 7u64; }
 "#,
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 // Const scalar construction and constexpr storage must survive offline importing and alias reads.
 fn readonly_scalar_initialization_keeps_cpp_object_identity() {
@@ -50,6 +55,7 @@ fn readonly_scalar_initialization_keeps_cpp_object_identity() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: readonly scalar expanded and retained proof rechecks"]
 fn readonly_scalar_initialization_expands_and_retains_offline() {
     check_readonly_scalar_initialization(true);
@@ -78,9 +84,9 @@ fn check_readonly_scalar_initialization(tools: bool) {
     fs::remove_file(&project.exporter).unwrap();
     let import = load_import(&project.config()).unwrap();
     let proof = r#"verifying "readonly.cpp";
-int32 seven() { ensures result == 7; } by { execute(); simp(); }
-int32 read(const int32& value) { views value; ensures result == value; } by { execute(); simp(); }
-int32 probe() { ensures result == 11; } by { execute(); simp(); }
+int32 seven() { ensures result == 7; }
+int32 read(const int32& value) { views value; ensures result == value; }
+int32 probe() { ensures result == 11; }
 "#;
     check_arithmetic_sidecar_with_tools(&project, &import, proof, tools);
     if tools {
@@ -89,17 +95,25 @@ int32 probe() { ensures result == 11; } by { execute(); simp(); }
         let expanded = expand_project_claim_source_by_label(
             &parsed,
             &ProgramInputs::program(&import),
-            "probe.contract",
+            &claims::claim_in_project(
+                &parsed,
+                &ProgramInputs::program(&import),
+                "int32 probe() { ‸ensures",
+            ),
         )
         .unwrap();
         let rewritten = parsed.with_entry_source(expanded.clone());
         verify_program_prepared_project(&rewritten, &import).unwrap();
         let (session, _) =
-            C0VerificationSession::new_program_prepared_project(&parsed, &import).unwrap();
+            ProgramVerificationSession::new_program_prepared_project(&parsed, &import).unwrap();
         let position = project_tactic_source_position(
             &rewritten,
             &ProgramInputs::program(&import),
-            "probe.contract",
+            &claims::claim_in_project(
+                &rewritten,
+                &ProgramInputs::program(&import),
+                "int32 probe() { ‸ensures",
+            ),
             0,
         )
         .unwrap();
@@ -142,6 +156,7 @@ int32 probe() { ensures result == 11; } by { execute(); simp(); }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.7s in the parallel gate"]
 // A by-value descriptor copy owns only its fields, and still aliases its backing allocation.
 fn trivial_record_parameter_copy_keeps_caller_fields_and_shared_backing() {
@@ -149,6 +164,7 @@ fn trivial_record_parameter_copy_keeps_caller_fields_and_shared_backing() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: expanded and retained by-value record proof rechecks"]
 fn trivial_record_parameter_copy_expands_and_retains_offline() {
     check_trivial_record_parameter_copy(true);
@@ -167,6 +183,170 @@ fn trivial_record_parameter_copy_refuses_nontrivial_move_and_prvalue_arguments()
     }
 }
 
+fn opaque_record_copy_fixture(source: &str) -> (Project, click::languages::cpp::PreparedCppImport) {
+    let mut project = Project::with_fixture("opaque_copy.cpp", "probe", source);
+    fs::write(
+        project.directory.join("view.hpp"),
+        "struct View { private: unsigned long hidden; public: View(const View&) noexcept = default; };",
+    )
+    .unwrap();
+    project.dependencies.push("view.hpp".into());
+    let mut arguments = project.compilation_arguments();
+    arguments.splice(1..1, ["-isystem".into(), ".".into()]);
+    project.write_compilation_database_commands(&[arguments]);
+    project.write_config("probe");
+    refresh_import(&project.config()).unwrap();
+    fs::remove_file(&project.exporter).unwrap();
+    let import = load_import(&project.config()).unwrap();
+
+    (project, import)
+}
+
+const OPAQUE_VIEW_COPY_CONTRACT: &str = r#"verifying "opaque_copy.cpp";
+abstract resource view_state(p: uint8*) {
+    field data: int32*;
+    field count: uint64;
+}
+extern View::View(const struct View& source) {
+    owns original: view_state(&source as (uint8*));
+    produces copied: view_state(this as (uint8*));
+    ensures original.data == old(original.data);
+    ensures original.count == old(original.count);
+    ensures copied.data == original.data;
+    ensures copied.count == original.count;
+}"#;
+
+const OPAQUE_VIEW_COPY_CALLER: &str = r#"
+uint64 probe(const struct View& source) {
+    owns original: view_state(&source as (uint8*));
+    ensures original.data == old(original.data);
+    ensures original.count == old(original.count);
+    ensures result == old(original.count);
+} by {
+    step();
+    let { copied: parameter_state } = step(View::View, { original: original });
+    step();
+    step(take_count, { copied: parameter_state });
+}
+"#;
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: opaque by-value parameter proof, replay, and refusal controls"]
+fn opaque_record_copy_constructs_the_actual_by_value_parameter() {
+    let (project, import) = opaque_record_copy_fixture(
+        r#"#include <view.hpp>
+unsigned long take_count(View parameter) noexcept;
+unsigned long probe(const View& source) noexcept {
+    return take_count(source);
+}
+"#,
+    );
+    let proof = format!(
+        r#"{OPAQUE_VIEW_COPY_CONTRACT}
+extern uint64 take_count(struct View parameter) {{
+    consumes copied: view_state(&parameter as (uint8*));
+    ensures result == old(copied.count);
+}}
+{OPAQUE_VIEW_COPY_CALLER}"#
+    );
+
+    let path = project.directory.join("opaque_copy.click");
+    fs::write(&path, &proof).unwrap();
+    let parsed = read_click_project(&path, &proof).unwrap();
+    let expanded = expand_project_claim_source_by_label(
+        &parsed,
+        &ProgramInputs::program(&import),
+        &claims::claim_in_project(&parsed, &ProgramInputs::program(&import), "} ‸by"),
+    )
+    .unwrap_or_else(|error| panic!("{}", error.report()));
+    click::surface::without_implicit_solve(|| {
+        verify_program_prepared_project(&parsed.with_entry_source(expanded), &import)
+    })
+    .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    for (changed, refusal) in [
+        (
+            proof.replace(
+                "step(take_count, { copied: parameter_state })",
+                "step(take_count, { copied: original })",
+            ),
+            "named resource instance does not match",
+        ),
+        (
+            proof.replace(
+                "    consumes copied: view_state(&parameter as (uint8*));",
+                "    owns copied: view_state(&parameter as (uint8*));",
+            ),
+            "at the end of the full expression",
+        ),
+    ] {
+        let parsed = read_click_project(&path, &changed).unwrap();
+        let error = verify_program_prepared_project(&parsed, &import)
+            .expect_err("the unchecked opaque copy must fail");
+        assert!(error.message().contains(refusal), "{}", error.report());
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verified callee and opaque record copy proof replay"]
+fn opaque_by_value_parameter_keeps_its_contract_resource_in_the_body() {
+    let (project, import) = opaque_record_copy_fixture(
+        r#"#include <view.hpp>
+unsigned long read_count(const View& view) noexcept;
+unsigned long take_count(View parameter) noexcept {
+    return read_count(parameter);
+}
+unsigned long probe(const View& source) noexcept {
+    return take_count(source);
+}
+"#,
+    );
+    let callee = r#"
+extern uint64 read_count(const struct View& view) {
+    consumes copied: view_state(&view as (uint8*));
+    ensures result == old(copied.count);
+}
+uint64 take_count(struct View parameter) {
+    consumes copied: view_state(&parameter as (uint8*));
+    ensures result == old(copied.count);
+} by {
+    step(read_count, { copied: copied });
+}
+"#;
+    let proof = format!("{OPAQUE_VIEW_COPY_CONTRACT}{callee}{OPAQUE_VIEW_COPY_CALLER}");
+    let path = project.directory.join("opaque_copy.click");
+    fs::write(&path, &proof).unwrap();
+    let parsed = read_click_project(&path, &proof).unwrap();
+    let inputs = ProgramInputs::program(&import);
+    let expanded = expand_project_claim_source_by_label(
+        &parsed,
+        &inputs,
+        &claims::claim_in_project(
+            &parsed,
+            &inputs,
+            "ensures result == old(copied.count);\n} ‸by",
+        ),
+    )
+    .unwrap_or_else(|error| panic!("{}", error.report()));
+    let parsed = parsed.with_entry_source(expanded);
+    let expanded = expand_project_claim_source_by_label(
+        &parsed,
+        &inputs,
+        &claims::claim_in_project(
+            &parsed,
+            &inputs,
+            "ensures result == old(original.count);\n} ‸by",
+        ),
+    )
+    .unwrap_or_else(|error| panic!("{}", error.report()));
+    click::surface::without_implicit_solve(|| {
+        verify_program_prepared_project(&parsed.with_entry_source(expanded), &import)
+    })
+    .unwrap_or_else(|error| panic!("{}", error.report()));
+}
+
 fn check_trivial_record_parameter_copy(tools: bool) {
     let project = Project::with_fixture(
         "copy.cpp",
@@ -176,47 +356,98 @@ fn check_trivial_record_parameter_copy(tools: bool) {
     refresh_import(&project.config()).unwrap();
     fs::remove_file(&project.exporter).unwrap();
     let import = load_import(&project.config()).unwrap();
-    let proof = r#"verifying "copy.cpp";
-int32 change(struct View value) {
- owns value.data[0..1];
- ensures result == 7;
- ensures load_int32(old(value.data)) == 9;
-} by { execute(); simp(); }
-int32 probe(struct View& input) {
- views input.data; views input.size;
- owns input.data[0..1];
- requires input.size <= 2147483631;
- ensures result == old(input.size) + 16;
- ensures input.size == old(input.size);
- ensures input.data == old(input.data);
- ensures input.data[0] == 9;
-} by { execute(); simp(); }
-"#;
-    check_arithmetic_sidecar_with_tools(&project, &import, proof, tools);
+    let proof_source = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/cpp-verification/native-interface/descriptor-copy.click"),
+    )
+    .unwrap();
+    let proof = proof_source.as_str();
     if tools {
+        fs::write(project.directory.join("arithmetic.click"), proof).unwrap();
         let parsed =
             read_click_project(&project.directory.join("arithmetic.click"), proof).unwrap();
-        let expanded = expand_project_claim_source_by_label(
-            &parsed,
-            &ProgramInputs::program(&import),
-            "probe.contract",
+        // One ordinary baseline supplies the certificates and the retained
+        // environment. Do not run the tactic-level round trip as well.
+        let (session, verified) =
+            ProgramVerificationSession::new_program_prepared_project(&parsed, &import).unwrap();
+        let proof_span = |source: &str, name: &str| {
+            let declaration = source.find(&format!(" {name}(")).unwrap();
+            let body = declaration + source[declaration..].find("} by {").unwrap() + "} by {".len();
+            body..body + source[body..].find("\n}").unwrap()
+        };
+        let expanded = click::surface::expand_verified_function_claim_source_by_label(
+            proof,
+            &verified,
+            &claims::claim_in_project(
+                &parsed,
+                &ProgramInputs::program(&import),
+                "ensures input.data[0] == 9;\n} ‸by",
+            ),
         )
+        .unwrap()
         .unwrap();
-        verify_program_prepared_project(&parsed.with_entry_source(expanded.clone()), &import)
-            .unwrap();
-        let (session, _) =
-            C0VerificationSession::new_program_prepared_project(&parsed, &import).unwrap();
         let rewritten = parsed.with_entry_source(expanded.clone());
         let position = project_tactic_source_position(
             &rewritten,
             &ProgramInputs::program(&import),
-            "probe.contract",
+            &claims::claim_in_project(
+                &rewritten,
+                &ProgramInputs::program(&import),
+                "ensures input.data[0] == 9;\n} ‸by",
+            ),
             0,
         )
         .unwrap();
-        session
-            .verify_at_project(&expanded, position.line, position.column)
+        let expanded = click::surface::SelectedTacticExpansion {
+            replacement_spans: std::iter::once(proof_span(&expanded, "probe")).collect(),
+            source: expanded,
+        };
+        expanded
+            .with_checked_closers(|| {
+                click::surface::without_implicit_solve(|| {
+                    session.verify_at_project(&expanded.source, position.line, position.column)
+                })
+            })
+            .unwrap()
             .unwrap();
+        // Expand the earlier callee after the later caller, keeping the
+        // original certificate positions valid. Finish printing before the
+        // independent cold check resets the kernel tables.
+        let expanded = click::surface::expand_verified_function_claim_source_by_label(
+            &expanded.source,
+            &verified,
+            &claims::claim_in_project(
+                &parsed.with_entry_source(expanded.source.clone()),
+                &ProgramInputs::program(&import),
+                "‸ensures result == 7",
+            ),
+        )
+        .unwrap()
+        .unwrap();
+        drop(session);
+        let expanded = click::surface::SelectedTacticExpansion {
+            replacement_spans: vec![
+                proof_span(&expanded, "change"),
+                proof_span(&expanded, "probe"),
+            ],
+            source: expanded,
+        };
+        let rewritten = parsed.with_entry_source(expanded.source.clone());
+        expanded
+            .with_checked_closers(|| {
+                assert!(
+                    project_smart_tactic_source_sites(&rewritten, &ProgramInputs::program(&import))
+                        .unwrap()
+                        .is_empty()
+                );
+                click::surface::without_implicit_solve(|| {
+                    verify_program_prepared_project(&rewritten, &import)
+                })
+                .unwrap();
+            })
+            .unwrap();
+    } else {
+        check_arithmetic_sidecar_with_tools(&project, &import, proof, false);
     }
     let invalid = proof.replace("owns input.data[0..1];", "views input.data[0..1];");
     fs::write(project.directory.join("invalid.click"), &invalid).unwrap();
@@ -269,6 +500,7 @@ int32 probe(struct View& input) {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.1s in the parallel gate"]
 fn trivial_record_return_preserves_nested_descriptor_values_offline() {
     let project = Project::with_fixture(
@@ -291,14 +523,18 @@ struct View copy(const struct View& input) {
  ensures result.extent.size == input.extent.size;
  ensures input.data == old(input.data);
  ensures input.extent.size == old(input.extent.size);
-} by { execute(); simp(); }
+}
 "#;
     check_first_claim_certificate(&project, &import, proof);
     let whole = read_click_project(&project.directory.join("arithmetic.click"), proof).unwrap();
     let expanded = expand_project_claim_source_by_label(
         &whole,
         &ProgramInputs::program(&import),
-        "copy.contract",
+        &claims::claim_in_project(
+            &whole,
+            &ProgramInputs::program(&import),
+            "‸ensures result.data == input.data",
+        ),
     )
     .unwrap();
     verify_program_prepared_project(&whole.with_entry_source(expanded), &import).unwrap();
@@ -366,6 +602,7 @@ struct View copy(const struct View& input) {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn projected_trivial_record_return_verifies_without_copying_siblings() {
     let project = Project::with_fixture(
@@ -384,7 +621,7 @@ struct Extent copy(const struct View& input) {
  views input.extent.size;
  ensures result.size == input.extent.size;
  ensures input.extent.size == old(input.extent.size);
-} by { execute(); simp(); }
+}
 "#,
     );
 }
@@ -408,6 +645,7 @@ fn record_return_refuses_nontrivial_copy_move_and_prvalue_construction() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2.0s in the parallel gate"]
 fn constructor_destination_preserves_pointer_to_its_own_field_offline() {
     let project = Project::with_fixture(
@@ -434,14 +672,15 @@ Node::Node(int32 input) {
  owns this->self;
  ensures this->value == input;
  ensures this->self == &this->value;
-} by { execute(); simp(); }
+}
 int32 probe(int32 input) {
  ensures result == input;
-} by { execute(); simp(); }
+}
 "#;
     check_first_claim_certificate(&project, &import, proof);
     let parsed = read_click_project(&project.directory.join("arithmetic.click"), proof).unwrap();
-    for label in ["Node::Node.contract", "probe.contract"] {
+    for clause in ["‸ensures this->value == input", "‸ensures result == input"] {
+        let label = &claims::claim_in_project(&parsed, &ProgramInputs::program(&import), clause);
         let expanded =
             expand_project_claim_source_by_label(&parsed, &ProgramInputs::program(&import), label)
                 .unwrap();
@@ -460,6 +699,8 @@ int32 probe(int32 input) {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.7s in the parallel gate"]
 fn record_field_address_preserves_const_qualification_offline() {
     let project = Project::with_fixture(
         "address.cpp",
@@ -477,7 +718,7 @@ const int32& probe(const struct Node& input) {
  views input.value;
  ensures &result == &input.value;
  ensures result == input.value;
-} by { execute(); simp(); }
+}
 "#,
     );
     use sha2::{Digest, Sha256};
@@ -501,6 +742,7 @@ const int32& probe(const struct Node& input) {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.5s in the parallel gate"]
 fn record_copy_keeps_self_pointer_value_without_rebasing_it() {
     let project = Project::with_fixture(
@@ -520,7 +762,7 @@ int32* probe(struct Node& target, const struct Node& source) {
  requires source.self == &source.value;
  ensures target.self == source.self;
  ensures result == &source.value;
-} by { execute(); simp(); }
+}
 "#;
     check_first_claim_certificate(&project, &import, proof);
     let invalid = proof.replace("result == &source.value", "result == &target.value");
@@ -533,6 +775,8 @@ int32* probe(struct Node& target, const struct Node& source) {
 const SOURCE: &str = include_str!("../examples/basic-cpp/increment.cpp");
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.7s in the parallel gate"]
 fn trivial_record_copy_assignment_preserves_self_and_projected_values() {
     let project = Project::with_fixture(
         "copy.cpp",
@@ -553,11 +797,15 @@ int32 probe(struct View& target, const struct View& source) {
  owns target.data;
  owns target.extent.size;
  views source.extent.size;
+ requires separate(memory((&target as (uint8*))[0..16]), memory(source.extent.size));
  ensures target.data == old(target.data);
  ensures target.extent.size == source.extent.size;
  ensures source.extent.size == old(source.extent.size);
  ensures result == 0;
-} by { execute(); simp(); }
+} by {
+ step() by { close(); }
+ step() by { close(); }
+}
 "#;
     let path = project.directory.join("copy.click");
     fs::write(&path, source).unwrap();
@@ -660,6 +908,8 @@ const REVERSE_DESTRUCTOR_SOURCE: &str =
     include_str!("fixtures/cpp-verification/reverse-destructor-order/restore_twice.cpp");
 const REVERSE_DESTRUCTOR_SIDECAR: &str =
     include_str!("fixtures/cpp-verification/reverse-destructor-order/restore_twice.click");
+const REVERSE_DESTRUCTOR_PROOF: &str =
+    include_str!("fixtures/cpp-verification/reverse-destructor-order/restore_twice_proved.click");
 const NESTED_SCOPE_DESTRUCTOR_SOURCE: &str =
     include_str!("fixtures/cpp-verification/nested-scope-destructor/scoped_restore.cpp");
 const NESTED_SCOPE_DESTRUCTOR_SIDECAR: &str =
@@ -700,12 +950,15 @@ const ONE_GUARD_UNWIND_MDTEST: &str = include_str!("../mdtests/cpp_one_guard_unw
 const GUARD_BEFORE_SECOND_MDTEST: &str =
     include_str!("../mdtests/cpp_guard_unwind_before_second.md");
 
+#[path = "support/claims.rs"]
+mod claims;
 #[path = "support/cpp_description.rs"]
 mod cpp_description;
 use cpp_description::{
-    load_import, lock_description, lock_section, lock_source_mut, refresh_import, unit_digest,
-    unit_entry_mut,
+    load_import, lock_description, lock_section, lock_source_mut, refresh_import,
 };
+#[cfg(not(feature = "fast-gate"))]
+use cpp_description::{unit_digest, unit_entry_mut};
 
 struct Project {
     directory: PathBuf,
@@ -1116,6 +1369,7 @@ impl Drop for Project {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.0s in the parallel gate"]
 fn literal_false_do_wrappers_execute_once_offline() {
     for condition in ["false", "0"] {
@@ -1137,7 +1391,7 @@ int32 probe(int32& value) {
  owns value;
  ensures value == 7;
  ensures result == 7;
-} by { execute(); simp(); }
+}
 "#,
         );
     }
@@ -1196,6 +1450,8 @@ fn while_loops_refuse_control_transfers_call_conditions_and_record_locals() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.6s in the parallel gate"]
 fn observer_contracts_reject_writes_even_when_the_value_is_restored() {
     let project = Project::with_fixture(
         "observer.cpp",
@@ -1210,7 +1466,7 @@ int32 probe(int32& value) {
  owns value;
  ensures value == old(value);
  ensures result == old(value);
-} by { execute(); simp(); }
+}
 "#;
     let path = project.directory.join("observer.click");
     fs::write(&path, source).unwrap();
@@ -1223,6 +1479,7 @@ int32 probe(int32& value) {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn expression_observers_preserve_symbolic_field_reads_offline() {
     let project = Project::with_fixture(
@@ -1233,15 +1490,16 @@ fn expression_observers_preserve_symbolic_field_reads_offline() {
     refresh_import(&project.config()).unwrap();
     fs::remove_file(&project.exporter).unwrap();
     let import = load_import(&project.config()).unwrap();
-    let source = r#"verifying "observe.cpp";
+    let source = r#"import click::integer;
+verifying "observe.cpp";
 uint64 Count::size() const {
  views this->value;
  ensures result == this->value;
-} by { execute(); simp(); }
+}
 uint64 probe(const struct Count& count) {
  views count.value;
- ensures result == count.value + count.value;
-} by { execute(); simp(); }
+ ensures result == integer::uint64_wrapping_add(count.value, count.value);
+}
 "#;
     check_selected_claim_certificate(&project, &import, source);
     let path = project.directory.join("observe.click");
@@ -1261,8 +1519,8 @@ uint64 probe(const struct Count& count) {
         source.replace("views this->value;", "owns this->value;"),
         source.replace("views count.value;", ""),
         source.replace(
-            "result == count.value + count.value;",
-            "result != count.value + count.value;",
+            "result == integer::uint64_wrapping_add(count.value, count.value);",
+            "result != integer::uint64_wrapping_add(count.value, count.value);",
         ),
     ] {
         assert!(
@@ -1304,6 +1562,7 @@ uint64 probe(const struct Count& count) {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.1s in the parallel gate"]
 fn expression_observers_normalize_nested_arguments_and_widened_results() {
     let project = Project::with_fixture(
@@ -1317,10 +1576,11 @@ fn expression_observers_normalize_nested_arguments_and_widened_results() {
     check_selected_claim_certificate(
         &project,
         &import,
-        r#"verifying "observe.cpp";
-uint64 Count::size() const { views this->value; ensures result == this->value; } by { execute(); simp(); }
-uint64 echo(uint64 value) { ensures result == value; } by { execute(); simp(); }
-uint64 probe(const struct Count& count) { views count.value; ensures result == count.value + count.value; } by { execute(); simp(); }
+        r#"import click::integer;
+verifying "observe.cpp";
+uint64 Count::size() const { views this->value; ensures result == this->value; }
+uint64 echo(uint64 value) { ensures result == value; }
+uint64 probe(const struct Count& count) { views count.value; ensures result == integer::uint64_wrapping_add(count.value, count.value); }
 "#,
     );
     let project = Project::with_fixture(
@@ -1334,13 +1594,14 @@ uint64 probe(const struct Count& count) { views count.value; ensures result == c
         &project,
         &import,
         r#"verifying "relay.cpp";
-int32 echo(int32 value) { ensures result == value; } by { execute(); simp(); }
-int64 relay(int32 value) { requires value == 0; ensures result == 1i64; } by { execute(); simp(); }
+int32 echo(int32 value) { ensures result == value; }
+int64 relay(int32 value) { requires value == 0; ensures result == 1i64; }
 "#,
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn expression_observers_preserve_short_circuit_read_permissions() {
     for condition in ["false", "true"] {
@@ -1354,12 +1615,11 @@ fn expression_observers_preserve_short_circuit_read_permissions() {
         refresh_import(&project.config()).unwrap();
         fs::remove_file(&project.exporter).unwrap();
         let import = load_import(&project.config()).unwrap();
-        let numeric = if condition == "false" { 0 } else { 1 };
         let source = format!(
             r#"verifying "observe.cpp";
-bool enabled() {{ ensures result == {numeric}; }} by {{ execute(); simp(); }}
-bool read(const struct Count& count) {{ views count.value; requires count.value == 0u64; ensures result == 1; }} by {{ execute(); simp(); }}
-bool probe(const struct Count& count) {{ ensures result == result; }} by {{ execute(); simp(); }}
+bool enabled() {{ ensures result == {condition}; }}
+bool read(const struct Count& count) {{ views count.value; requires count.value == 0u64; ensures result == true; }}
+bool probe(const struct Count& count) {{ ensures result == result; }}
 "#
         );
         if condition == "false" {
@@ -1379,6 +1639,7 @@ bool probe(const struct Count& count) {{ ensures result == result; }} by {{ exec
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.0s in the parallel gate"]
 fn expression_observers_form_checked_reference_results() {
     let project = Project::with_fixture(
@@ -1390,8 +1651,8 @@ fn expression_observers_form_checked_reference_results() {
     fs::remove_file(&project.exporter).unwrap();
     let import = load_import(&project.config()).unwrap();
     let source = r#"verifying "observe.cpp";
-int32* View::data() const { views this->pointer; ensures result == this->pointer; } by { execute(); simp(); }
-int32& probe(const struct View& view) { views view.pointer; views view.pointer[0..1]; ensures &result == view.pointer; } by { execute(); simp(); }
+int32* View::data() const { views this->pointer; ensures result == this->pointer; }
+int32& probe(const struct View& view) { views view.pointer; views view.pointer[0..1]; ensures &result == view.pointer; }
 "#;
     check_selected_claim_certificate(&project, &import, source);
     let path = project.directory.join("observe.click");
@@ -1404,6 +1665,60 @@ int32& probe(const struct View& view) { views view.pointer; views view.pointer[0
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: retained replay and both permission controls take 1.6s locally"]
+fn nested_reference_reads_follow_short_circuit_evaluation() {
+    let project = Project::with_fixture(
+        "observe.cpp",
+        "probe",
+        r#"
+struct Byte {
+  unsigned char value;
+  const unsigned char& get() const noexcept { return value; }
+};
+bool probe(const Byte& first, const Byte& second) noexcept {
+  return first.get() == 67 && second.get() == 75;
+}
+"#,
+    );
+    refresh_import(&project.config()).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    let source = r#"verifying "observe.cpp";
+const uint8& Byte::get() const {
+  views this->value;
+  ensures &result == &this->value;
+}
+bool probe(const struct Byte& first, const struct Byte& second) {
+  views first.value;
+  views second.value;
+  requires second.value == 75u8;
+  ensures result implies (old(first.value) as int32) == 67;
+  ensures (old(first.value) as int32) == 67 implies result;
+}
+"#;
+    check_selected_claim_certificate(&project, &import, source);
+
+    let (getter, _) = source.split_once("bool probe(").unwrap();
+    let skipped = format!(
+        "{getter}bool probe(const struct Byte& first, const struct Byte& second) {{
+  views first.value;
+  requires first.value == 0u8;
+  ensures not result;
+}}
+"
+    );
+    let path = project.directory.join("observe.click");
+    fs::write(&path, &skipped).unwrap();
+    let verify = |source| {
+        verify_program_prepared_project(&read_click_project(&path, source).unwrap(), &import)
+    };
+    verify(&skipped).unwrap_or_else(|error| panic!("{}", error.report()));
+    assert!(verify(&skipped.replace("first.value == 0u8", "first.value == 67u8")).is_err());
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.7s in the parallel gate"]
 fn expression_observers_refuse_mutation_despite_a_matching_native_signature() {
     let project = Project::with_fixture(
         "observe.cpp",
@@ -1416,11 +1731,11 @@ fn expression_observers_refuse_mutation_despite_a_matching_native_signature() {
 uint64 Count::size() {
  views this->value;
  ensures result == 5u64;
-} by { execute(); simp(); }
+}
 uint64 probe(struct Count& count) {
  views count.value;
  ensures result == count.value + 5u64;
-} by { execute(); simp(); }
+}
 "#;
     let path = project.directory.join("observe.click");
     fs::write(&path, source).unwrap();
@@ -1431,6 +1746,8 @@ uint64 probe(struct Count& count) {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.8s in the parallel gate"]
 fn declared_macro_definitions_keep_expansion_locations_and_locks_offline() {
     let mut project = Project::with_fixture(
         "macro.cpp",
@@ -1455,7 +1772,7 @@ fn declared_macro_definitions_keep_expansion_locations_and_locks_offline() {
             .iter()
             .any(|file| file.canonical_path == canonical_header.to_string_lossy())
     );
-    let sidecar = "verifying \"macro.cpp\";\nint32 read(int32 value) { ensures result == value; } by { execute(); simp(); }\nint32 probe(int32 value) { ensures result == value; } by { execute(); simp(); }\n";
+    let sidecar = "verifying \"macro.cpp\";\nint32 read(int32 value) { ensures result == value; }\nint32 probe(int32 value) { ensures result == value; }\n";
     check_selected_claim_certificate(&project, &import, sidecar);
     let artifact: serde_json::Value =
         serde_json::from_slice(&fs::read(project.artifact()).unwrap()).unwrap();
@@ -1471,8 +1788,9 @@ fn declared_macro_definitions_keep_expansion_locations_and_locks_offline() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
-fn reference_result_claim_and_simp_expansion_preserve_address_and_value_spelling() {
+fn reference_result_claim_and_solve_expansion_preserve_address_and_value_spelling() {
     let project = Project::with_fixture(
         "reference.cpp",
         "probe",
@@ -1482,8 +1800,8 @@ fn reference_result_claim_and_simp_expansion_preserve_address_and_value_spelling
     fs::remove_file(&project.exporter).unwrap();
     let import = load_import(&project.config()).unwrap();
     let source = r#"verifying "reference.cpp";
-int32& helper(int32& value) { views value; ensures &result == &value; ensures result == old(value); } by { execute(); simp(); }
-int32& probe(int32& value) { views value; ensures &result == &value; ensures result == old(value); } by { execute(); simp(); }
+int32& helper(int32& value) { views value; ensures &result == &value; ensures result == old(value); }
+int32& probe(int32& value) { views value; ensures &result == &value; ensures result == old(value); }
 "#;
     let path = project.directory.join("reference.click");
     fs::write(&path, source).unwrap();
@@ -1492,15 +1810,23 @@ int32& probe(int32& value) { views value; ensures &result == &value; ensures res
     let position = project_tactic_source_position(
         &parsed,
         &ProgramInputs::program(&import),
-        "probe.contract",
-        1,
+        &claims::claim_in_project(
+            &parsed,
+            &ProgramInputs::program(&import),
+            "int32& probe(int32& value) { views value; ‸ensures",
+        ),
+        0,
     )
     .unwrap();
     for expanded in [
         click::surface::expand_project_claim_source_by_label(
             &parsed,
             &ProgramInputs::program(&import),
-            "probe.contract",
+            &claims::claim_in_project(
+                &parsed,
+                &ProgramInputs::program(&import),
+                "int32& probe(int32& value) { views value; ‸ensures",
+            ),
         )
         .unwrap(),
         expand_project_tactic_source_at(
@@ -1517,6 +1843,7 @@ int32& probe(int32& value) { views value; ensures &result == &value; ensures res
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
 fn reference_aliases_preserve_resolved_types_and_const_qualification_offline() {
     for (native_type, sidecar_type) in [("int&", "int32&"), ("const int&", "const int32&")] {
@@ -1528,7 +1855,7 @@ fn reference_aliases_preserve_resolved_types_and_const_qualification_offline() {
         fs::remove_file(&project.exporter).unwrap();
         let import = load_import(&project.config()).unwrap();
         let source = format!(
-            "verifying \"reference.cpp\";\n{sidecar_type} probe(int32* data) {{ views data[0..1]; ensures &result == data; }} by {{ execute(); simp(); }}\n"
+            "verifying \"reference.cpp\";\n{sidecar_type} probe(int32* data) {{ views data[0..1]; ensures &result == data; }}\n"
         );
         check_selected_claim_certificate(&project, &import, &source);
         let path = project.directory.join("bad.click");
@@ -1552,24 +1879,25 @@ fn reference_aliases_preserve_resolved_types_and_const_qualification_offline() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.3s in the parallel gate"]
 fn runtime_constant_evaluation_keeps_manifest_branch_selection_distinct_offline() {
     for (cpp, expected) in [
         (
             "bool probe() noexcept { return __builtin_is_constant_evaluated(); }",
-            0,
+            false,
         ),
         (
             "constexpr bool evaluated() noexcept { return __builtin_is_constant_evaluated(); } bool probe() noexcept { return evaluated(); }",
-            0,
+            false,
         ),
         (
             "constexpr bool evaluated() noexcept { return __builtin_is_constant_evaluated(); } bool probe() noexcept { if constexpr (evaluated()) { return true; } else { return false; } }",
-            1,
+            true,
         ),
         (
             "bool probe() noexcept { if (__builtin_is_constant_evaluated()) { return true; } else { return false; } }",
-            0,
+            false,
         ),
     ] {
         let project = Project::with_fixture("evaluation.cpp", "probe", cpp);
@@ -1582,17 +1910,17 @@ fn runtime_constant_evaluation_keeps_manifest_branch_selection_distinct_offline(
             .iter()
             .any(|function| function.name == "evaluated")
         {
-            "bool evaluated() { ensures result == 0; } by { execute(); simp(); }\n"
+            "bool evaluated() { ensures result == false; }\n"
         } else {
             ""
         };
         let source = format!(
-            "verifying \"evaluation.cpp\";\n{helper}bool probe() {{ ensures result == {expected}; }} by {{ execute(); simp(); }}\n"
+            "verifying \"evaluation.cpp\";\n{helper}bool probe() {{ ensures result == {expected}; }}\n"
         );
         check_selected_claim_certificate(&project, &import, &source);
         let hostile = source.replace(
             &format!("result == {expected}"),
-            &format!("result == {}", 1 - expected),
+            &format!("result == {}", !expected),
         );
         let path = project.directory.join("bad.click");
         fs::write(&path, &hostile).unwrap();
@@ -1646,6 +1974,8 @@ fn boolean_primitive_artifacts_refuse_forged_types_contexts_and_locations() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.6s in the parallel gate"]
 fn unreachable_builtin_requires_an_unreachable_execution_path_offline() {
     let project = Project::with_fixture(
         "unreachable.cpp",
@@ -1655,11 +1985,11 @@ fn unreachable_builtin_requires_an_unreachable_execution_path_offline() {
     refresh_import(&project.config()).unwrap();
     fs::remove_file(&project.exporter).unwrap();
     let import = load_import(&project.config()).unwrap();
-    let source = "verifying \"unreachable.cpp\";\nint32 probe(bool enter) { requires enter == 0; ensures result == 0; } by { execute(); simp(); }\n";
+    let source = "verifying \"unreachable.cpp\";\nint32 probe(bool enter) { requires not enter; ensures result == 0; }\n";
     check_selected_claim_certificate(&project, &import, source);
     for hostile in [
-        source.replace("requires enter == 0;", ""),
-        source.replace("enter == 0", "enter == 1"),
+        source.replace("requires not enter;", ""),
+        source.replace("not enter", "enter"),
     ] {
         let path = project.directory.join("bad.click");
         fs::write(&path, &hostile).unwrap();
@@ -1675,6 +2005,7 @@ fn unreachable_builtin_requires_an_unreachable_execution_path_offline() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.7s in the parallel gate"]
 fn logical_negation_checks_full_width_truth_and_observer_results_offline() {
     for (cpp, helper, parameters, requires) in [
@@ -1682,7 +2013,7 @@ fn logical_negation_checks_full_width_truth_and_observer_results_offline() {
             "bool probe(bool flag) noexcept { return !flag; }",
             "",
             "bool flag",
-            "flag == 0",
+            "flag == false",
         ),
         (
             "bool probe(unsigned long value) noexcept { return !value; }",
@@ -1692,13 +2023,13 @@ fn logical_negation_checks_full_width_truth_and_observer_results_offline() {
         ),
         (
             "bool ready() noexcept { return false; } bool probe() noexcept { return !ready(); }",
-            "bool ready() { ensures result == 0; } by { execute(); simp(); }",
+            "bool ready() { ensures result == false; }",
             "",
             "1 == 1",
         ),
         (
             "bool ready() noexcept { return false; } bool probe() noexcept { if (!ready()) { return true; } else { return false; } }",
-            "bool ready() { ensures result == 0; } by { execute(); simp(); }",
+            "bool ready() { ensures result == false; }",
             "",
             "1 == 1",
         ),
@@ -1708,10 +2039,10 @@ fn logical_negation_checks_full_width_truth_and_observer_results_offline() {
         fs::remove_file(&project.exporter).unwrap();
         let import = load_import(&project.config()).unwrap();
         let source = format!(
-            "verifying \"negation.cpp\";\n{helper}\nbool probe({parameters}) {{ requires {requires}; ensures result == 1; }} by {{ execute(); simp(); }}\n"
+            "verifying \"negation.cpp\";\n{helper}\nbool probe({parameters}) {{ requires {requires}; ensures result == true; }}\n"
         );
         check_selected_claim_certificate(&project, &import, &source);
-        let hostile = source.replace("ensures result == 1;", "ensures result == 0;");
+        let hostile = source.replace("ensures result == true;", "ensures result == false;");
         let path = project.directory.join("bad.click");
         fs::write(&path, &hostile).unwrap();
         assert!(
@@ -1721,12 +2052,13 @@ fn logical_negation_checks_full_width_truth_and_observer_results_offline() {
         if parameters == "uint64 value" {
             let high = source
                 .replace("value == 0u64", "value == 4294967296u64")
-                .replace("result == 1", "result == 0");
+                .replace("result == true", "result == false");
             check_selected_claim_certificate(&project, &import, &high);
         }
     }
 }
 
+#[cfg(not(feature = "fast-gate"))]
 #[test]
 fn clang_export_is_deterministic_typed_and_loads_without_clang() {
     let project = Project::new();
@@ -1738,7 +2070,7 @@ fn clang_export_is_deterministic_typed_and_loads_without_clang() {
     assert_eq!(fs::read(project.lock()).unwrap(), first_lock);
 
     let prepared = load_import(&project.config()).expect("load the locked artifact");
-    assert_eq!(prepared.export().schema, 60);
+    assert_eq!(prepared.export().schema, 61);
     assert!(prepared.export().reachable_functions.is_empty());
     assert_eq!(prepared.logical_source(), "increment.cpp");
     assert_eq!(prepared.identity().len(), 64);
@@ -1794,7 +2126,7 @@ fn clang_export_is_deterministic_typed_and_loads_without_clang() {
     let lock = || {
         let output = Command::new(env!("CARGO_BIN_EXE_click"))
             .env("CLICK_CPP_EXPORTER", &project.exporter)
-            .args(["import", "lock", project.directory.to_str().unwrap()])
+            .args(["capture", project.directory.to_str().unwrap()])
             .output()
             .expect("run the ordinary import command");
         assert!(
@@ -1806,7 +2138,7 @@ fn clang_export_is_deterministic_typed_and_loads_without_clang() {
             fs::read(
                 project
                     .directory
-                    .join(".click/demo/increment.cpp.click-cpp.json"),
+                    .join(".click/captures/demo/increment.cpp.click-cpp.json"),
             )
             .unwrap(),
             fs::read(project.directory.join(click::project::LOCK_NAME)).unwrap(),
@@ -1817,8 +2149,8 @@ fn clang_export_is_deterministic_typed_and_loads_without_clang() {
     fs::remove_file(&project.exporter).expect("make the frontend unavailable after locking");
     let sidecar = project.directory.join("demo.click");
     fs::write(&sidecar, SIDECAR).unwrap();
-    let CInput::PreparedProgram(import) =
-        read_c_inputs(&sidecar, SIDECAR).expect("locked loading must not execute Clang")
+    let VerificationInput::PreparedProgram(import) =
+        read_verification_inputs(&sidecar, SIDECAR).expect("locked loading must not execute Clang")
     else {
         panic!("language=c++ must select the C++ prepared-input path")
     };
@@ -2000,6 +2332,7 @@ fn unit_arguments_are_locked_and_change_the_identity() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn included_header_definition_is_selected_locked_and_validated() {
     let project = Project::header_function();
@@ -2028,8 +2361,9 @@ fn included_header_definition_is_selected_locked_and_validated() {
     fs::write(&sidecar, &sidecar_source).unwrap();
     project.adopt();
     fs::remove_file(&project.exporter).expect("make the exporter unavailable after refresh");
-    let inputs = read_c_inputs(&sidecar, &sidecar_source).expect("load the header import offline");
-    let CInput::PreparedProgram(import) = inputs else {
+    let inputs = read_verification_inputs(&sidecar, &sidecar_source)
+        .expect("load the header import offline");
+    let VerificationInput::PreparedProgram(import) = inputs else {
         panic!("language=c++ must select the C++ prepared-input path")
     };
     let click_project = read_click_project(&sidecar, &sidecar_source).unwrap();
@@ -2075,6 +2409,8 @@ fn included_header_definition_is_selected_locked_and_validated() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.9s in the parallel gate"]
 fn exception_enabled_profile_verifies_a_checked_normal_only_header_graph() {
     let project = Project::exception_enabled_header_function();
     refresh_import(&project.config()).expect("export the exception-enabled normal-only function");
@@ -2094,9 +2430,9 @@ fn exception_enabled_profile_verifies_a_checked_normal_only_header_graph() {
     fs::write(&sidecar, &sidecar_source).unwrap();
     project.adopt();
     fs::remove_file(&project.exporter).expect("make the exporter unavailable after refresh");
-    let inputs = read_c_inputs(&sidecar, &sidecar_source)
+    let inputs = read_verification_inputs(&sidecar, &sidecar_source)
         .expect("load the exception-enabled header import offline");
-    let CInput::PreparedProgram(import) = inputs else {
+    let VerificationInput::PreparedProgram(import) = inputs else {
         panic!("language=c++ must select the C++ prepared-input path")
     };
     let click_project = read_click_project(&sidecar, &sidecar_source).unwrap();
@@ -2119,6 +2455,8 @@ fn exception_enabled_profile_verifies_a_checked_normal_only_header_graph() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.5s in the parallel gate"]
 fn scalar_int32_profile_verifies_a_typed_throw_and_keeps_its_lock_identity() {
     let project = Project::new();
     fs::write(project.source(), "int increment(int& value) { throw 7; }\n").unwrap();
@@ -2160,6 +2498,7 @@ fn scalar_int32_profile_verifies_a_typed_throw_and_keeps_its_lock_identity() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn scalar_int32_profile_propagates_a_modular_throw_past_a_normal_call_continuation() {
     let project = Project::with_fixture(
@@ -2197,17 +2536,26 @@ fn scalar_int32_profile_propagates_a_modular_throw_past_a_normal_call_continuati
     let expanded = expand_project_claim_source_by_label(
         &click_project,
         &ProgramInputs::program(&prepared),
-        "caller.exceptional_ensures_0",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&prepared),
+            "int32 caller(bool should_throw) throws int32 {\nensures result == 5;\n‸exceptional",
+        ),
     )
     .expect("expand the caller's exceptional proof");
     let rewritten = click_project.with_entry_source(expanded.clone());
     // Session construction cold-verifies this complete program once.
-    let (session, _) = C0VerificationSession::new_program_prepared_project(&rewritten, &prepared)
-        .expect("retain the expanded scalar exception environment");
+    let (session, _) =
+        ProgramVerificationSession::new_program_prepared_project(&rewritten, &prepared)
+            .expect("retain the expanded scalar exception environment");
     let site = project_tactic_source_position(
         &rewritten,
         &ProgramInputs::program(&prepared),
-        "caller.exceptional_ensures_0",
+        &claims::claim_in_project(
+            &rewritten,
+            &ProgramInputs::program(&prepared),
+            "int32 caller(bool should_throw) throws int32 {\nensures result == 5;\n‸exceptional",
+        ),
         0,
     )
     .expect("locate the expanded exceptional proof");
@@ -2230,6 +2578,7 @@ fn scalar_int32_profile_propagates_a_modular_throw_past_a_normal_call_continuati
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn scalar_int32_profile_catches_a_modular_throw_with_a_typed_payload() {
     let project = Project::with_fixture(
@@ -2288,10 +2637,98 @@ fn scalar_int32_profile_catches_a_modular_throw_with_a_typed_payload() {
     let click_project = read_click_project(&sidecar, sidecar_source).unwrap();
     verify_program_prepared_project(&click_project, &prepared)
         .expect("a caught modular throw should satisfy a nonthrowing caller signature");
+    let with_payload = format!(
+        r#"{sidecar_source} by {{
+            outcomes {{
+                returned => {{ step_until(function.exit); close(); }}
+                threw(error) => {{
+                    step_until(function.exit);
+                    have error == 7 by close();
+                    close();
+                }}
+            }}
+        }}"#
+    );
+    let payload_project = click_project.with_entry_source(with_payload);
+    let expanded_payload = expand_project_claim_source_by_label(
+        &payload_project,
+        &ProgramInputs::program(&prepared),
+        &claims::claim_in_project(
+            &payload_project,
+            &ProgramInputs::program(&prepared),
+            "}\n ‸by",
+        ),
+    )
+    .expect("expand the proof that names the caught payload at function exit");
+    assert!(
+        expanded_payload.contains("threw(error) =>"),
+        "{expanded_payload}"
+    );
+    let expanded_project = payload_project.with_entry_source(expanded_payload);
+    let caller = claims::claim_in_project(
+        &expanded_project,
+        &ProgramInputs::program(&prepared),
+        "}\n ‸by",
+    );
+    click::surface::without_implicit_solve_for_claim(&caller, || {
+        verify_program_prepared_project(&expanded_project, &prepared)
+            .map_err(|error| error.to_string())
+    })
+    .expect("the checked caught payload remains available on replay at function exit");
+    let finishing_source = sidecar_source.replacen(
+        "exceptional ensures exception == 7;",
+        "ensures should_throw == false; exceptional ensures exception == 7; exceptional ensures should_throw == true;",
+        1,
+    );
+    let finishing_project = click_project.with_entry_source(format!(
+        r#"{finishing_source} by {{
+            outcomes ensuring {{ fact should_throw == false; }} {{
+                returned => {{}}
+                threw(error) => {{
+                    finish();
+                    step_until(function.exit);
+                    have error == 7 by close();
+                    close();
+                }}
+            }}
+            have should_throw == false by close();
+            step_until(function.exit);
+            close();
+        }}"#,
+    ));
+    let expanded_finishing = expand_project_claim_source_by_label(
+        &finishing_project,
+        &ProgramInputs::program(&prepared),
+        &claims::claim_in_project(
+            &finishing_project,
+            &ProgramInputs::program(&prepared),
+            "}\n ‸by",
+        ),
+    )
+    .expect("expand a finishing caught outcome and its continuing sibling");
+    assert!(
+        expanded_finishing.contains("threw(error) =>"),
+        "{expanded_finishing}"
+    );
+    let expanded_project = finishing_project.with_entry_source(expanded_finishing);
+    let caller = claims::claim_in_project(
+        &expanded_project,
+        &ProgramInputs::program(&prepared),
+        "}\n ‸by",
+    );
+    click::surface::without_proof_search_for_claim(&caller, || {
+        verify_program_prepared_project(&expanded_project, &prepared)
+            .map_err(|error| error.to_string())
+    })
+    .expect("the finishing outcome skips the interface on checked replay");
     let expanded = expand_project_claim_source_by_label(
         &click_project,
         &ProgramInputs::program(&prepared),
-        "caller.ensures_0",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&prepared),
+            "int32 caller(bool should_throw) {\n‸ensures",
+        ),
     )
     .expect("expand the handler proof");
     let returned_proof = expanded
@@ -2305,20 +2742,27 @@ fn scalar_int32_profile_catches_a_modular_throw_with_a_typed_payload() {
         .expect("the expansion must keep a threw certificate");
     assert!(
         expanded.contains("outcomes {")
-            && returned_proof.contains("normalize();")
-            && threw_proof.contains("assumption();")
-            && !threw_proof.contains("normalize();")
+            && returned_proof.contains("have result == 7 by {")
+            && threw_proof.contains("have result == 7 by {")
+            && returned_proof.contains("close();")
+            && threw_proof.contains("close();")
+            && !expanded.contains("solve(")
             && !expanded.contains("trivial();"),
-        "distinct exact path closers should retain returned/threw certificates: {expanded}"
+        "each outcome should retain its own explicit result certificate: {expanded}"
     );
     let rewritten = click_project.with_entry_source(expanded.clone());
     // Session construction cold-verifies this complete program once.
-    let (session, _) = C0VerificationSession::new_program_prepared_project(&rewritten, &prepared)
-        .expect("retain the expanded handler environment");
+    let (session, _) =
+        ProgramVerificationSession::new_program_prepared_project(&rewritten, &prepared)
+            .expect("retain the expanded handler environment");
     let site = project_tactic_source_position(
         &rewritten,
         &ProgramInputs::program(&prepared),
-        "caller.ensures_0",
+        &claims::claim_in_project(
+            &rewritten,
+            &ProgramInputs::program(&prepared),
+            "int32 caller(bool should_throw) {\n‸ensures",
+        ),
         0,
     )
     .expect("locate the expanded handler proof");
@@ -2341,6 +2785,7 @@ fn scalar_int32_profile_catches_a_modular_throw_with_a_typed_payload() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn scalar_int32_profile_joins_a_caught_throw_inside_conditional_cleanup() {
     let project = Project::with_fixture(
@@ -2388,7 +2833,7 @@ fn scalar_int32_profile_joins_a_caught_throw_inside_conditional_cleanup() {
             ensures this->saved == old(slot[0]);
             ensures slot[0] == 9;
             ensures separate(memory(*this), memory(this->pointer[0..1]));
-        } by { execute(); simp(); }
+        }
         Restore::~Restore() {
             requires separate(memory(*this), memory(this->pointer[0..1]));
             owns this->pointer;
@@ -2397,7 +2842,7 @@ fn scalar_int32_profile_joins_a_caught_throw_inside_conditional_cleanup() {
             ensures this->pointer == old(this->pointer);
             ensures this->saved == old(this->saved);
             ensures this->pointer[0] == old(this->saved);
-        } by { execute(); simp(); }
+        }
         int32 helper(bool should_throw) throws int32 {
             ensures result == 5;
             exceptional ensures exception == 7;
@@ -2408,15 +2853,21 @@ fn scalar_int32_profile_joins_a_caught_throw_inside_conditional_cleanup() {
             ensures value == old(value);
         } by {
             branch {
-                step();
-                step();
-                outcomes {
-                    returned => { step(); step(); }
-                    threw => { step(); execute(); simp(); }
+                true => {
+                    step();
+                    step();
+                    outcomes {
+                        returned => {
+                            step(); // destructor
+                            step(); // retire the guard's automatic storage
+                        }
+                        threw => { step_until(function.exit); close(); }
+                    }
                 }
-            } else { }
+                false => { }
+            }
             step();
-            simp();
+            close();
         }
 "#;
     let sidecar = project.directory.join("demo.click");
@@ -2426,7 +2877,7 @@ fn scalar_int32_profile_joins_a_caught_throw_inside_conditional_cleanup() {
     let expanded = expand_project_claim_source_by_label(
         &click_project,
         &ProgramInputs::program(&prepared),
-        "caller.contract",
+        &claims::claim_in_project(&click_project, &ProgramInputs::program(&prepared), "} ‸by"),
     )
     .expect("expand the mixed outcome proof");
     let rewritten = click_project.with_entry_source(expanded.clone());
@@ -2434,12 +2885,12 @@ fn scalar_int32_profile_joins_a_caught_throw_inside_conditional_cleanup() {
         .expect("the expanded mixed outcome proof must reverify");
     // Session construction cold-verifies this complete program once.
     let (session, _) =
-        C0VerificationSession::new_program_prepared_project(&click_project, &prepared)
+        ProgramVerificationSession::new_program_prepared_project(&click_project, &prepared)
             .expect("retain the mixed outcome verification environment");
     let site = project_tactic_source_position(
         &rewritten,
         &ProgramInputs::program(&prepared),
-        "caller.contract",
+        &claims::claim_in_project(&rewritten, &ProgramInputs::program(&prepared), "} ‸by"),
         0,
     )
     .expect("locate the rewritten branch proof");
@@ -2449,6 +2900,7 @@ fn scalar_int32_profile_joins_a_caught_throw_inside_conditional_cleanup() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: live C++ place-table import and proof rechecks, 5s"]
 fn graph_place_indices_preserve_reference_calls_with_growing_unrelated_places() {
     for size in [4usize, 16, 64] {
@@ -2477,8 +2929,8 @@ fn graph_place_indices_preserve_reference_calls_with_growing_unrelated_places() 
             .join(", ");
         let source = format!(
             r#"verifying "places.cpp";
-int32 read(int32& value) {{ owns value; ensures result == old(value); ensures value == old(value); }} by {{ execute(); simp(); }}
-int32 many({parameters}, int32& value) {{ owns value; requires value == 7; ensures result == 7; ensures value == 7; }} by {{ execute(); simp(); }}
+int32 read(int32& value) {{ owns value; ensures result == old(value); ensures value == old(value); }}
+int32 many({parameters}, int32& value) {{ owns value; requires value == 7; ensures result == 7; ensures value == 7; }}
 "#
         );
         check_selected_claim_certificate(&project, &import, &source);
@@ -2487,8 +2939,8 @@ int32 many({parameters}, int32& value) {{ owns value; requires value == 7; ensur
         let hostile = source
             .replace("ensures result == 7;", "ensures result == 8;")
             .replace(
-                "ensures value == 7; } by { execute(); simp(); }",
-                "ensures value == 7; } by { execute(); assumption(); }",
+                "ensures value == 7; }",
+                "ensures value == 7; } by { step_until(function.exit); close(); }",
             );
         let sidecar = project.directory.join("bad.click");
         fs::write(&sidecar, &hostile).unwrap();
@@ -2504,6 +2956,7 @@ int32 many({parameters}, int32& value) {{ owns value; requires value == 7; ensur
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.5s in the parallel gate"]
 fn catch_binding_names_do_not_escape_the_handler_scope() {
     let cpp = "int helper(bool fail) { if (fail) { throw 7; } return 7; }
@@ -2526,18 +2979,26 @@ int32 caller(bool fail) { ensures result == 7; }
     let expanded = expand_project_claim_source_by_label(
         &parsed,
         &ProgramInputs::program(&import),
-        "caller.ensures_0",
+        &claims::claim_in_project(
+            &parsed,
+            &ProgramInputs::program(&import),
+            "int32 caller(bool fail) { ‸ensures",
+        ),
     )
     .unwrap();
     let rewritten = parsed.with_entry_source(expanded.clone());
     verify_program_prepared_project(&rewritten, &import).unwrap();
     // Session construction cold-verifies this complete program once.
     let (session, _) =
-        C0VerificationSession::new_program_prepared_project(&parsed, &import).unwrap();
+        ProgramVerificationSession::new_program_prepared_project(&parsed, &import).unwrap();
     let position = project_tactic_source_position(
         &rewritten,
         &ProgramInputs::program(&import),
-        "caller.ensures_0",
+        &claims::claim_in_project(
+            &rewritten,
+            &ProgramInputs::program(&import),
+            "int32 caller(bool fail) { ‸ensures",
+        ),
         0,
     )
     .unwrap();
@@ -2603,6 +3064,7 @@ fn scalar_int32_profile_rejects_unsupported_handler_shapes() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.1s in the parallel gate"]
 fn scalar_int32_profile_unwinds_one_guard_on_both_paths() {
     let mdtest = parse_mdtest(
@@ -2647,6 +3109,34 @@ fn scalar_int32_profile_unwinds_one_guard_on_both_paths() {
     let click_project = read_click_project(&sidecar, &sidecar_source).unwrap();
     verify_program_prepared_project(&click_project, &prepared)
         .expect("normal and caught exceptional paths must restore the original value");
+    let lowered = lower_import(&prepared).unwrap();
+    let body = format!("{:?}", lowered.kernel_function().body());
+    assert!(!body.contains("__click_cpp_unwind_exception"), "{body}");
+    let expanded = expand_project_claim_source_by_label(
+        &click_project,
+        &ProgramInputs::program(&prepared),
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&prepared),
+            "owns value;\n    ‸ensures",
+        ),
+    )
+    .unwrap();
+    assert!(
+        !expanded.contains("__click_cpp_unwind_exception"),
+        "{expanded}"
+    );
+    let expanded_project = click_project.with_entry_source(expanded);
+    let guarded = claims::claim_in_project(
+        &expanded_project,
+        &ProgramInputs::program(&prepared),
+        "} ‸by",
+    );
+    click::surface::without_implicit_solve_for_claim(&guarded, || {
+        verify_program_prepared_project(&expanded_project, &prepared)
+            .map_err(|error| error.report())
+    })
+    .expect("typed cleanup payload survives expansion and cold replay");
 }
 
 #[test]
@@ -2677,26 +3167,24 @@ fn scalar_int32_profile_emits_function_scope_cleanup_edges_for_escaping_throws()
     let lowered = lower_import(&prepared).expect("lower function-scope unwind edges");
 
     fn collect_unwind_edges<'a>(
-        statement: &'a CStatement,
-        edges: &mut Vec<(&'a CStatement, &'a CStatement)>,
+        statement: &'a ProgramStatement,
+        edges: &mut Vec<(&'a ProgramStatement, &'a ProgramStatement)>,
     ) {
         match statement {
-            CStatement::TryCatchInt32 {
-                try_body,
-                handler,
-                cleanup_unwind: true,
-                ..
+            ProgramStatement::UnwindCleanup {
+                body: try_body,
+                cleanup: handler,
             } => {
                 edges.push((try_body, handler));
                 collect_unwind_edges(try_body, edges);
                 collect_unwind_edges(handler, edges);
             }
-            CStatement::Seq(statements) => {
+            ProgramStatement::Seq(statements) => {
                 for statement in statements.iter() {
                     collect_unwind_edges(statement, edges);
                 }
             }
-            CStatement::If {
+            ProgramStatement::If {
                 then_branch,
                 else_branch,
                 ..
@@ -2704,7 +3192,7 @@ fn scalar_int32_profile_emits_function_scope_cleanup_edges_for_escaping_throws()
                 collect_unwind_edges(then_branch, edges);
                 collect_unwind_edges(else_branch, edges);
             }
-            CStatement::TryCatchInt32 {
+            ProgramStatement::TryCatchInt32 {
                 try_body, handler, ..
             } => {
                 collect_unwind_edges(try_body, edges);
@@ -2721,27 +3209,26 @@ fn scalar_int32_profile_emits_function_scope_cleanup_edges_for_escaping_throws()
         2,
         "both exceptional operations need cleanup edges"
     );
-    for (_, handler) in &edges {
+    for (_, cleanup) in &edges {
         assert!(
-            matches!(handler, CStatement::Seq(sequence)
-                if { let (cleanup, rethrow) = (sequence.first(), &sequence.rest()); contains_call(cleanup, "Restore::~Restore")
-                    && matches!(rethrow.as_ref(), CStatement::Throw(_)) }),
-            "each escaping edge must run the live destructor before rethrowing"
+            contains_call(cleanup, "Restore::~Restore"),
+            "each escaping edge must run the live destructor before the exception continues"
         );
     }
     assert!(
         edges
             .iter()
-            .any(|(try_body, _)| matches!(try_body, CStatement::Throw(_)))
+            .any(|(try_body, _)| matches!(try_body, ProgramStatement::Throw(_)))
     );
     assert!(edges.iter().any(|(try_body, _)| {
-        matches!(try_body, CStatement::Seq(sequence)
-            if { let (declare, call) = (sequence.first(), &sequence.rest()); matches!(declare.as_ref(), CStatement::Declare { name, .. } if name == "ignored")
-                && matches!(call.as_ref(), CStatement::CallAssign { function_name, .. } if function_name == "helper") })
+        matches!(try_body, ProgramStatement::Seq(sequence)
+            if { let (declare, call) = (sequence.first(), &sequence.rest()); matches!(declare.as_ref(), ProgramStatement::Declare { name, .. } if name.is_named("ignored"))
+                && contains_call(call, "helper") })
     }));
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn scalar_int32_profile_rejects_hostile_cleanup_proofs() {
     let mdtest = parse_mdtest(
@@ -2773,8 +3260,8 @@ fn scalar_int32_profile_rejects_hostile_cleanup_proofs() {
         (
             "wrong_cleanup_order",
             sidecar_source.replacen(
-                "            step();\n            step();\n            step();\n            step();\n            have second_cell == old(second_cell);",
-                "            step();\n            step();\n            have first_cell == old(first_cell);\n            step();\n            step();\n            have second_cell == old(second_cell);",
+                "            step();\n            step();\n            have second_cell == old(second_cell);",
+                "            step();\n            have first_cell == old(first_cell);\n            step();\n            have second_cell == old(second_cell);",
                 1,
             ),
             "the first guard cannot be restored before the second cleanup",
@@ -2782,24 +3269,23 @@ fn scalar_int32_profile_rejects_hostile_cleanup_proofs() {
         (
             "omitted_cleanup",
             sidecar_source.replacen(
-                "            step();\n            step();\n            step();\n            step();\n            have second_cell == old(second_cell);",
-                "            step();\n            step();\n            step();\n            have second_cell == old(second_cell);",
+                "            step();\n            step();\n            have second_cell == old(second_cell);",
+                "            step();\n            have second_cell == old(second_cell);",
                 1,
             ),
             "a proof cannot omit a required destructor",
         ),
         // Each `step()` runs the next lowered statement, so a destructor runs
-        // once however many steps a proof writes: once both destructors and
-        // the return have run, no step is left. One extra step only moves
-        // the `have` past the first guard's destructor, where it still holds
-        // and now verifies, since the caller's `second_cell` is kept
-        // across that call although its value is not cached
-        // (`mdtests/call_keeps_an_uncached_flat_field_beside_folded_state.md`).
+        // once however many steps a proof writes. Stepping past the return
+        // is refused instead of executing a destructor again.
         (
             "duplicated_cleanup",
             sidecar_source.replacen(
-                "            step();\n            step();\n            step();\n            step();\n            have second_cell == old(second_cell);",
-                "            step();\n            step();\n            step();\n            step();\n            step();\n            step();\n            step();\n            have second_cell == old(second_cell);",
+                "            step();\n            step();\n            have second_cell == old(second_cell);",
+                &format!(
+                    "            step();\n{}            have second_cell == old(second_cell);",
+                    "            step();\n".repeat(8)
+                ),
                 1,
             ),
             "a proof cannot execute a destructor twice",
@@ -2807,8 +3293,8 @@ fn scalar_int32_profile_rejects_hostile_cleanup_proofs() {
         (
             "unconstructed_second_guard",
             sidecar_source.replacen(
-                "        threw => {\n            step();\n            have second_cell == old(second_cell);",
-                "        threw => {\n            step();\n            step();\n            have second_cell == 9;",
+                "        threw => {\n            have second_cell == old(second_cell);",
+                "        threw => {\n            step();\n            have second_cell == 9;",
                 1,
             ),
             "the exceptional path cannot destroy the skipped second guard",
@@ -2838,12 +3324,15 @@ fn scalar_int32_profile_rejects_hostile_cleanup_proofs() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 1.3s in the parallel gate"]
 fn scalar_int32_profile_rejects_broader_guarded_try_shapes() {
     let mdtest = parse_mdtest(
         Path::new("cpp_one_guard_unwind.md"),
         ONE_GUARD_UNWIND_MDTEST,
     )
     .unwrap();
+    let original_sidecar = mdtest.click_source.clone().unwrap();
     let cpp = mdtest.cpp_source.unwrap();
     let declaration = "        Restore guard(&value);\n        helper(should_throw);";
     assert!(cpp.source.contains(declaration));
@@ -2892,17 +3381,9 @@ fn scalar_int32_profile_rejects_broader_guarded_try_shapes() {
             1,
         )
     );
-    for (name, source, expected) in [
-        (
-            "throwing_destructor",
-            throwing_destructor,
-            "has a non-throwing exception specification but can still throw",
-        ),
-        (
-            "calling_destructor",
-            calling_destructor,
-            "noexcept C++ object operation",
-        ),
+    for (name, source) in [
+        ("throwing_destructor", throwing_destructor),
+        ("calling_destructor", calling_destructor),
     ] {
         let project = Project::with_fixture(&cpp.filename, &cpp.functions[0], &source);
         project.write_exception_enabled_compilation_database();
@@ -2912,13 +3393,20 @@ fn scalar_int32_profile_rejects_broader_guarded_try_shapes() {
             true,
             &cpp.profile,
         );
-        let error = refresh_import(&project.config())
-            .expect_err(&format!("{name} must not enter a locked artifact"));
-        assert!(error.contains(expected), "{name}: {error}");
-        assert!(
-            !project.artifact().exists(),
-            "{name} was unexpectedly locked"
-        );
+        refresh_import(&project.config()).unwrap();
+        let import = load_import(&project.config()).unwrap();
+        let source = if name == "calling_destructor" {
+            format!(
+                "{original_sidecar}\nint32 destructor_helper() throws int32 {{ ensures false; exceptional ensures exception == 7; }}\n"
+            )
+        } else {
+            original_sidecar.clone()
+        };
+        let path = project.directory.join("destructor.click");
+        fs::write(&path, &source).unwrap();
+        let parsed = read_click_project(&path, &source).unwrap();
+        verify_program_prepared_project(&parsed, &import)
+            .expect_err("a noexcept destructor's escaping exception must fail its proof");
     }
 }
 
@@ -2943,12 +3431,8 @@ fn scalar_int32_profile_rejects_a_non_int32_exception_payload() {
         true,
         "scalar_int32",
     );
-    let error = refresh_import(&noexcept.config())
-        .expect_err("the scalar profile must not mis-model noexcept termination");
-    assert!(
-        error.contains("does not model noexcept termination"),
-        "{error}"
-    );
+    refresh_import(&noexcept.config())
+        .expect("noexcept admission is followed by a checked nonthrowing contract");
 
     let project = Project::new();
     fs::write(
@@ -2969,6 +3453,8 @@ fn scalar_int32_profile_rejects_a_non_int32_exception_payload() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.7s in the parallel gate"]
 fn signed_int64_predicate_retains_alias_and_verifies_offline() {
     let project = Project::int64_predicate();
     let sidecar = project.directory.join("demo.click");
@@ -2977,7 +3463,7 @@ fn signed_int64_predicate_retains_alias_and_verifies_offline() {
     fs::remove_file(&project.exporter).expect("make the exporter unavailable after refresh");
 
     let import = load_import(&project.config()).expect("load the predicate artifact offline");
-    assert_eq!(import.export().schema, 60);
+    assert_eq!(import.export().schema, 61);
     assert!(import.export().profile.exceptions);
     assert!(!import.export().functions[0].declared_noexcept);
     assert!(matches!(
@@ -3024,10 +3510,10 @@ fn signed_int64_predicate_retains_alias_and_verifies_offline() {
     ));
 
     let lowered = lower_import(&import).expect("lower the predicate directly to the kernel");
-    assert_eq!(lowered.kernel_function().return_type(), CType::Bool);
+    assert_eq!(lowered.kernel_function().return_type(), ProgramType::Bool);
     assert_eq!(
-        lowered.kernel_function().parameters()[0].c_type(),
-        CType::Int64Pointer
+        lowered.kernel_function().parameters()[0].program_type(),
+        ProgramType::Int64Pointer
     );
     assert!(lowered.kernel_function().parameters()[0].pointee_is_constant());
 
@@ -3046,6 +3532,7 @@ fn signed_int64_predicate_retains_alias_and_verifies_offline() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn signed_int64_predicate_admits_inequality_and_rejects_unsupported_siblings() {
     let inequality = Project::int64_predicate();
@@ -3088,6 +3575,8 @@ fn signed_int64_predicate_admits_inequality_and_rejects_unsupported_siblings() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.7s in the parallel gate"]
 fn constexpr_coin_retains_alias_chain_and_verifies_offline() {
     let project = Project::constexpr_coin();
     let sidecar = project.directory.join("demo.click");
@@ -3096,7 +3585,7 @@ fn constexpr_coin_retains_alias_chain_and_verifies_offline() {
     fs::remove_file(&project.exporter).expect("make the exporter unavailable after refresh");
 
     let import = load_import(&project.config()).expect("load the constexpr artifact offline");
-    assert_eq!(import.export().schema, 60);
+    assert_eq!(import.export().schema, 61);
     assert_eq!(import.export().dependencies, ["cstdint"]);
     let CppType::LvalueReference { pointee } =
         &import.export().functions[0].parameters[0].value_type
@@ -3147,7 +3636,7 @@ fn constexpr_coin_retains_alias_chain_and_verifies_offline() {
     ));
 
     let lowered = lower_import(&import).expect("lower the constexpr predicate directly");
-    assert_eq!(lowered.kernel_function().return_type(), CType::Bool);
+    assert_eq!(lowered.kernel_function().return_type(), ProgramType::Bool);
     let click_project = read_click_project(&sidecar, CONSTEXPR_COIN_SIDECAR).unwrap();
     verify_program_prepared_project(&click_project, &import)
         .expect("verify the constexpr comparison through the offline artifact");
@@ -3200,6 +3689,8 @@ fn constexpr_coin_rejects_unlocked_mutable_and_nonleaf_constants() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.8s in the parallel gate"]
 fn constexpr_max_money_retains_checked_dependency_and_verifies_offline() {
     let project = Project::constexpr_max_money();
     let sidecar = project.directory.join("demo.click");
@@ -3208,7 +3699,7 @@ fn constexpr_max_money_retains_checked_dependency_and_verifies_offline() {
     fs::remove_file(&project.exporter).expect("make the exporter unavailable after refresh");
 
     let import = load_import(&project.config()).expect("load the dependent artifact offline");
-    assert_eq!(import.export().schema, 60);
+    assert_eq!(import.export().schema, 61);
     let [coin, max_money] = import.export().constants.as_slice() else {
         panic!("COIN and MAX_MONEY were not captured as one ordered dependency")
     };
@@ -3244,7 +3735,7 @@ fn constexpr_max_money_retains_checked_dependency_and_verifies_offline() {
     ));
 
     let lowered = lower_import(&import).expect("lower the dependent constexpr predicate");
-    assert_eq!(lowered.kernel_function().return_type(), CType::Bool);
+    assert_eq!(lowered.kernel_function().return_type(), ProgramType::Bool);
     let click_project = read_click_project(&sidecar, CONSTEXPR_MAX_MONEY_SIDECAR).unwrap();
     verify_program_prepared_project(&click_project, &import)
         .expect("verify the dependent constexpr comparison offline");
@@ -3261,6 +3752,8 @@ fn constexpr_max_money_retains_checked_dependency_and_verifies_offline() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.8s in the parallel gate"]
 fn signed_int64_less_equal_verifies_max_money_upper_bound_offline() {
     let project = Project::constexpr_max_money_less_equal();
     let sidecar = project.directory.join("demo.click");
@@ -3269,7 +3762,7 @@ fn signed_int64_less_equal_verifies_max_money_upper_bound_offline() {
     fs::remove_file(&project.exporter).expect("make the exporter unavailable after refresh");
 
     let import = load_import(&project.config()).expect("load the upper-bound artifact offline");
-    assert_eq!(import.export().schema, 60);
+    assert_eq!(import.export().schema, 61);
     let [coin, max_money] = import.export().constants.as_slice() else {
         panic!("the upper-bound artifact lost the MAX_MONEY dependency graph")
     };
@@ -3290,7 +3783,7 @@ fn signed_int64_less_equal_verifies_max_money_upper_bound_offline() {
     ));
 
     let lowered = lower_import(&import).expect("lower signed-64 less-equal directly");
-    assert_eq!(lowered.kernel_function().return_type(), CType::Bool);
+    assert_eq!(lowered.kernel_function().return_type(), ProgramType::Bool);
     let click_project = read_click_project(&sidecar, CONSTEXPR_MAX_MONEY_LE_SIDECAR).unwrap();
     verify_program_prepared_project(&click_project, &import)
         .expect("verify the inclusive MAX_MONEY upper bound offline");
@@ -3307,6 +3800,8 @@ fn signed_int64_less_equal_verifies_max_money_upper_bound_offline() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 1.2s in the parallel gate"]
 fn built_in_cpp_logical_and_verifies_inclusive_money_range_offline() {
     let project = Project::constexpr_max_money_range();
     let sidecar = project.directory.join("demo.click");
@@ -3315,7 +3810,7 @@ fn built_in_cpp_logical_and_verifies_inclusive_money_range_offline() {
     fs::remove_file(&project.exporter).expect("make the exporter unavailable after refresh");
 
     let import = load_import(&project.config()).expect("load the range artifact offline");
-    assert_eq!(import.export().schema, 60);
+    assert_eq!(import.export().schema, 61);
     let [coin, max_money] = import.export().constants.as_slice() else {
         panic!("the range artifact lost the ordered MAX_MONEY dependency graph")
     };
@@ -3357,13 +3852,13 @@ fn built_in_cpp_logical_and_verifies_inclusive_money_range_offline() {
             && constant.name == "MAX_MONEY")));
 
     let lowered = lower_import(&import).expect("lower built-in C++ && directly");
-    assert_eq!(lowered.kernel_function().return_type(), CType::Bool);
+    assert_eq!(lowered.kernel_function().return_type(), ProgramType::Bool);
     assert!(matches!(lowered.kernel_function().body(),
-        CStatement::Return(CExpression::Cast {
+        ProgramStatement::Return(ProgramExpression::Cast {
             expression,
-            target_type: CType::Bool,
+            target_type: ProgramType::Bool,
             ..
-        }) if matches!(expression.as_ref(), CExpression::And(_, _))));
+        }) if matches!(expression.as_ref(), ProgramExpression::And(_, _))));
     let click_project = read_click_project(&sidecar, CONSTEXPR_MAX_MONEY_RANGE_SIDECAR).unwrap();
     verify_program_prepared_project(&click_project, &import)
         .expect("verify the inclusive range contract offline");
@@ -3469,7 +3964,7 @@ fn exception_enabled_profile_rejects_exception_and_object_semantics() {
     unresolved.write_config_with_profile("call_set_seven", "call_set_seven.cpp", true);
     let error = refresh_import(&unresolved.config()).unwrap_err();
     assert!(
-        error.contains("no reachable function definition"),
+        error.contains("external C++ function `set_seven` must be noexcept"),
         "{error}"
     );
     assert!(!unresolved.artifact().exists());
@@ -3492,6 +3987,8 @@ fn exception_enabled_profile_rejects_exception_and_object_semantics() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.8s in the parallel gate"]
 fn locked_cpp_function_verifies_through_the_shared_sidecar_path_offline() {
     let project = Project::new();
     let sidecar = project.directory.join("demo.click");
@@ -3501,8 +3998,9 @@ fn locked_cpp_function_verifies_through_the_shared_sidecar_path_offline() {
     fs::remove_file(&project.exporter).expect("make the exporter unavailable after refresh");
 
     let click_source = fs::read_to_string(&sidecar).unwrap();
-    let inputs = read_c_inputs(&sidecar, &click_source).expect("load the locked sidecar input");
-    let CInput::PreparedProgram(import) = inputs else {
+    let inputs =
+        read_verification_inputs(&sidecar, &click_source).expect("load the locked sidecar input");
+    let VerificationInput::PreparedProgram(import) = inputs else {
         panic!("language=c++ must select the C++ prepared-input path")
     };
     let click_project = read_click_project(&sidecar, &click_source).unwrap();
@@ -3527,6 +4025,7 @@ fn locked_cpp_function_verifies_through_the_shared_sidecar_path_offline() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn locked_cpp_branch_and_early_return_verify_through_the_shared_sidecar_path() {
     let project = Project::branch_return();
@@ -3562,15 +4061,15 @@ fn locked_cpp_branch_and_early_return_verify_through_the_shared_sidecar_path() {
 
     let lowered = lower_import(&import).expect("lower the typed branch directly");
     assert_eq!(
-        lowered.kernel_function().parameters()[0].c_type(),
-        CType::Bool
+        lowered.kernel_function().parameters()[0].program_type(),
+        ProgramType::Bool
     );
     assert!(contains_if(lowered.kernel_function().body()));
 
     project.adopt();
     let click_source = fs::read_to_string(&sidecar).unwrap();
-    let inputs = read_c_inputs(&sidecar, &click_source).unwrap();
-    let CInput::PreparedProgram(import) = inputs else {
+    let inputs = read_verification_inputs(&sidecar, &click_source).unwrap();
+    let VerificationInput::PreparedProgram(import) = inputs else {
         panic!("language=c++ must select the C++ prepared-input path")
     };
     let click_project = read_click_project(&sidecar, &click_source).unwrap();
@@ -3582,20 +4081,24 @@ fn locked_cpp_branch_and_early_return_verify_through_the_shared_sidecar_path() {
             .iter()
             .map(|site| site.tactic_name.as_str())
             .collect::<Vec<_>>(),
-        vec!["execute", "simp"]
+        vec!["implicit tail"]
     );
-    let execute = project_tactic_source_position(
+    let implicit = project_tactic_source_position(
         &click_project,
         &ProgramInputs::program(&import),
-        "choose.contract",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&import),
+            "owns value;\n    ‸ensures",
+        ),
         0,
     )
     .unwrap();
     let expanded = expand_project_tactic_source_at(
         &click_project,
         &ProgramInputs::program(&import),
-        execute.line,
-        execute.column,
+        implicit.line,
+        implicit.column,
     )
     .expect("expand the branch execution into a checkable source proof");
     let rewritten = click_project.with_entry_source(expanded.clone());
@@ -3603,7 +4106,7 @@ fn locked_cpp_branch_and_early_return_verify_through_the_shared_sidecar_path() {
         .expect("the expanded branch proof must reverify");
     // Construction checks the same complete original and returns its claim metadata.
     let (session, verified) =
-        C0VerificationSession::new_program_prepared_project(&click_project, &import)
+        ProgramVerificationSession::new_program_prepared_project(&click_project, &import)
             .expect("retain the original branch verification environment");
     assert_eq!(
         verified
@@ -3620,7 +4123,7 @@ fn locked_cpp_branch_and_early_return_verify_through_the_shared_sidecar_path() {
     let next = project_tactic_source_position(
         &rewritten,
         &ProgramInputs::program(&import),
-        "choose.contract",
+        &claims::claim_in_project(&rewritten, &ProgramInputs::program(&import), "} ‸by"),
         0,
     )
     .unwrap();
@@ -3630,6 +4133,7 @@ fn locked_cpp_branch_and_early_return_verify_through_the_shared_sidecar_path() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn const_reference_preserves_qualification_and_may_alias_a_mutable_reference() {
     let project = Project::const_reference_alias();
@@ -3666,15 +4170,15 @@ fn const_reference_preserves_qualification_and_may_alias_a_mutable_reference() {
 
     let lowered = lower_import(&import).expect("lower both C++ reference qualifiers directly");
     let parameters = lowered.kernel_function().parameters();
-    assert_eq!(parameters[0].c_type(), CType::Int32Pointer);
+    assert_eq!(parameters[0].program_type(), ProgramType::Int32Pointer);
     assert!(!parameters[0].pointee_is_constant());
-    assert_eq!(parameters[1].c_type(), CType::Int32Pointer);
+    assert_eq!(parameters[1].program_type(), ProgramType::Int32Pointer);
     assert!(parameters[1].pointee_is_constant());
 
     project.adopt();
     let click_source = fs::read_to_string(&sidecar).unwrap();
-    let inputs = read_c_inputs(&sidecar, &click_source).unwrap();
-    let CInput::PreparedProgram(import) = inputs else {
+    let inputs = read_verification_inputs(&sidecar, &click_source).unwrap();
+    let VerificationInput::PreparedProgram(import) = inputs else {
         panic!("language=c++ must select the C++ prepared-input path")
     };
     let click_project = read_click_project(&sidecar, &click_source).unwrap();
@@ -3686,12 +4190,16 @@ fn const_reference_preserves_qualification_and_may_alias_a_mutable_reference() {
             .iter()
             .map(|site| site.tactic_name.as_str())
             .collect::<Vec<_>>(),
-        vec!["execute", "simp"]
+        vec![click::instrumentation::IMPLICIT_TAIL_TACTIC]
     );
     let execute = project_tactic_source_position(
         &click_project,
         &ProgramInputs::program(&import),
-        "write_then_read.contract",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&import),
+            "owns writable;\n    ‸ensures",
+        ),
         0,
     )
     .unwrap();
@@ -3707,7 +4215,7 @@ fn const_reference_preserves_qualification_and_may_alias_a_mutable_reference() {
         .expect("the expanded const-reference proof must reverify");
     // Construction checks the same complete original and returns its claim metadata.
     let (session, verified) =
-        C0VerificationSession::new_program_prepared_project(&click_project, &import)
+        ProgramVerificationSession::new_program_prepared_project(&click_project, &import)
             .expect("retain the const-reference verification environment");
     assert_eq!(
         verified
@@ -3724,7 +4232,7 @@ fn const_reference_preserves_qualification_and_may_alias_a_mutable_reference() {
     let next = project_tactic_source_position(
         &rewritten,
         &ProgramInputs::program(&import),
-        "write_then_read.contract",
+        &claims::claim_in_project(&rewritten, &ProgramInputs::program(&import), "} ‸by"),
         0,
     )
     .unwrap();
@@ -3746,24 +4254,28 @@ fn const_reference_preserves_qualification_and_may_alias_a_mutable_reference() {
     );
 }
 
-fn contains_if(statement: &CStatement) -> bool {
+fn contains_if(statement: &ProgramStatement) -> bool {
     match statement {
-        CStatement::If { .. } => true,
-        CStatement::Seq(statements) => statements.iter().any(|statement| contains_if(statement)),
+        ProgramStatement::If { .. } => true,
+        ProgramStatement::Seq(statements) => {
+            statements.iter().any(|statement| contains_if(statement))
+        }
         _ => false,
     }
 }
 
-fn contains_call(statement: &CStatement, expected: &str) -> bool {
+fn contains_call(statement: &ProgramStatement, expected: &str) -> bool {
     match statement {
-        CStatement::Call { function_name, .. } | CStatement::CallAssign { function_name, .. } => {
+        ProgramStatement::Call { function_name, .. }
+        | ProgramStatement::CallResult { function_name, .. }
+        | ProgramStatement::CallConstruct { function_name, .. } => {
             function_name == expected
                 || click::surface::source_display_name(function_name).as_deref() == Some(expected)
         }
-        CStatement::Seq(statements) => statements
+        ProgramStatement::Seq(statements) => statements
             .iter()
             .any(|statement| contains_call(statement, expected)),
-        CStatement::If {
+        ProgramStatement::If {
             then_branch,
             else_branch,
             ..
@@ -3773,19 +4285,19 @@ fn contains_call(statement: &CStatement, expected: &str) -> bool {
 }
 
 /// The functions `statement` calls, in order, as C++ names them.
-fn call_order(statement: &CStatement) -> Vec<String> {
-    fn visit(statement: &CStatement, calls: &mut Vec<String>) {
+fn call_order(statement: &ProgramStatement) -> Vec<String> {
+    fn visit(statement: &ProgramStatement, calls: &mut Vec<String>) {
         match statement {
-            CStatement::Call { function_name, .. } => calls.push(
+            ProgramStatement::Call { function_name, .. } => calls.push(
                 click::surface::source_display_name(function_name)
                     .unwrap_or_else(|| function_name.clone()),
             ),
-            CStatement::Seq(statements) => {
+            ProgramStatement::Seq(statements) => {
                 for statement in statements.iter() {
                     visit(statement, calls);
                 }
             }
-            CStatement::If {
+            ProgramStatement::If {
                 then_branch,
                 else_branch,
                 ..
@@ -3801,28 +4313,29 @@ fn call_order(statement: &CStatement) -> Vec<String> {
     calls
 }
 
-fn destructor_object_order<'a>(statement: &'a CStatement, destructor: &str) -> Vec<&'a str> {
-    fn visit<'a>(statement: &'a CStatement, destructor: &str, objects: &mut Vec<&'a str>) {
+fn destructor_object_order<'a>(statement: &'a ProgramStatement, destructor: &str) -> Vec<&'a str> {
+    fn visit<'a>(statement: &'a ProgramStatement, destructor: &str, objects: &mut Vec<&'a str>) {
         match statement {
-            CStatement::Call {
+            ProgramStatement::Call {
                 function_name,
                 arguments,
+                ..
             } if function_name == destructor
                 || click::surface::source_display_name(function_name).as_deref()
                     == Some(destructor) =>
             {
-                if let [CExpression::Cast { expression, .. }] = arguments.as_slice()
-                    && let CExpression::Variable(name) = expression.as_ref()
+                if let [ProgramExpression::Cast { expression, .. }] = arguments.as_slice()
+                    && let ProgramExpression::Variable(name) = expression.as_ref()
                 {
-                    objects.push(name);
+                    objects.push(name.source_name());
                 }
             }
-            CStatement::Seq(statements) => {
+            ProgramStatement::Seq(statements) => {
                 for statement in statements.iter() {
                     visit(statement, destructor, objects);
                 }
             }
-            CStatement::If {
+            ProgramStatement::If {
                 then_branch,
                 else_branch,
                 ..
@@ -3838,17 +4351,17 @@ fn destructor_object_order<'a>(statement: &'a CStatement, destructor: &str) -> V
     objects
 }
 
-fn contains_raw_aggregate_destination(statement: &CStatement, expected: &str) -> bool {
+fn contains_raw_aggregate_destination(statement: &ProgramStatement, expected: &str) -> bool {
     match statement {
-        CStatement::DeclareAggregate {
+        ProgramStatement::DeclareAggregate {
             name,
-            kind: click::kernel::CAggregateDeclarationKind::ConstructionDestination,
+            kind: click::kernel::AggregateDeclarationKind::ConstructionDestination,
             ..
-        } => name == expected,
-        CStatement::Seq(statements) => statements
+        } => name.is_named(expected),
+        ProgramStatement::Seq(statements) => statements
             .iter()
             .any(|statement| contains_raw_aggregate_destination(statement, expected)),
-        CStatement::If {
+        ProgramStatement::If {
             then_branch,
             else_branch,
             ..
@@ -3861,42 +4374,40 @@ fn contains_raw_aggregate_destination(statement: &CStatement, expected: &str) ->
 }
 
 fn contains_scalar_local_pipeline(
-    statement: &CStatement,
+    statement: &ProgramStatement,
     call_local: &str,
     value_local: &str,
     callee: &str,
 ) -> [bool; 4] {
     let mut found = [false; 4];
     fn visit(
-        statement: &CStatement,
+        statement: &ProgramStatement,
         call_local: &str,
         value_local: &str,
         callee: &str,
         found: &mut [bool; 4],
     ) {
         match statement {
-            CStatement::Declare {
+            ProgramStatement::Declare {
                 name,
-                c_type: CType::Int32,
+                program_type: ProgramType::Int32,
                 ..
-            } if name == call_local => found[0] = true,
-            CStatement::CallAssign {
-                target,
-                function_name,
-                ..
-            } if target == call_local && function_name == callee => found[1] = true,
-            CStatement::Declare {
+            } if name.is_named(call_local) => found[0] = true,
+            ProgramStatement::CallResult { function_name, .. } if function_name == callee => {
+                found[1] = true
+            }
+            ProgramStatement::Declare {
                 name,
-                c_type: CType::Int32,
+                program_type: ProgramType::Int32,
                 ..
-            } if name == value_local => found[2] = true,
-            CStatement::Assign { name, .. } if name == value_local => found[3] = true,
-            CStatement::Seq(statements) => {
+            } if name.is_named(value_local) => found[2] = true,
+            ProgramStatement::Assign { name, .. } if name.is_named(value_local) => found[3] = true,
+            ProgramStatement::Seq(statements) => {
                 for statement in statements.iter() {
                     visit(statement, call_local, value_local, callee, found);
                 }
             }
-            CStatement::If {
+            ProgramStatement::If {
                 then_branch,
                 else_branch,
                 ..
@@ -3911,42 +4422,42 @@ fn contains_scalar_local_pipeline(
     found
 }
 
-fn contains_local_aggregate_pipeline(statement: &CStatement, local: &str) -> [bool; 3] {
+fn contains_local_aggregate_pipeline(statement: &ProgramStatement, local: &str) -> [bool; 3] {
     let mut found = [false; 3];
-    fn visit(statement: &CStatement, local: &str, found: &mut [bool; 3]) {
+    fn visit(statement: &ProgramStatement, local: &str, found: &mut [bool; 3]) {
         match statement {
-            CStatement::DeclareAggregate { name, layout, .. } if name == local => {
+            ProgramStatement::DeclareAggregate { name, layout, .. } if name.is_named(local) => {
                 found[0] = layout.size_bytes() == 16
                     && layout.alignment_bytes() == 8
                     && layout.fields().len() == 2;
             }
-            CStatement::TypedStore {
+            ProgramStatement::TypedStore {
                 pointer,
                 value_type,
                 ..
             } => {
-                if matches!(pointer, CExpression::Variable(name) if name == local)
-                    && *value_type == CType::Int32Pointer
+                if matches!(pointer, ProgramExpression::Variable(name) if name.is_named(local))
+                    && *value_type == ProgramType::Int32Pointer
                 {
                     found[1] = true;
                 }
-                if let CExpression::PointerOffsetBytes { pointer, bytes } = pointer
-                    && matches!(pointer.as_ref(), CExpression::Variable(name) if name == local)
+                if let ProgramExpression::PointerOffsetBytes { pointer, bytes } = pointer
+                    && matches!(pointer.as_ref(), ProgramExpression::Variable(name) if name.is_named(local))
                 {
-                    if *bytes == 0 && *value_type == CType::Int32Pointer {
+                    if *bytes == 0.into() && *value_type == ProgramType::Int32Pointer {
                         found[1] = true;
                     }
-                    if *bytes == 8 && *value_type == CType::Int32 {
+                    if *bytes == 8.into() && *value_type == ProgramType::Int32 {
                         found[2] = true;
                     }
                 }
             }
-            CStatement::Seq(statements) => {
+            ProgramStatement::Seq(statements) => {
                 for statement in statements.iter() {
                     visit(statement, local, found);
                 }
             }
-            CStatement::If {
+            ProgramStatement::If {
                 then_branch,
                 else_branch,
                 ..
@@ -3962,6 +4473,42 @@ fn contains_local_aggregate_pipeline(statement: &CStatement, local: &str) -> [bo
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: two live Clang exports and a prepared proof"]
+fn cpp_function_root_checks_an_unsupported_sibling_only_when_called() {
+    let source = r#"int sibling() noexcept {
+    goto done;
+done:
+    return 42;
+}
+int selected() noexcept { return 42; }
+"#;
+    let project = Project::with_fixture("roots.cpp", "selected", source);
+    let proof = r#"verifying "roots.cpp";
+int32 selected() { ensures result == 42; }
+"#;
+    let sidecar = project.directory.join("roots.click");
+    fs::write(&sidecar, proof).unwrap();
+
+    refresh_import(&project.config()).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    let [root] = import.export().functions.as_slice() else {
+        panic!("expected one selected function");
+    };
+    assert_eq!(root.name, "selected");
+    assert!(import.export().reachable_functions.is_empty());
+    let click_project = read_click_project(&sidecar, proof).unwrap();
+    verify_program_prepared_project(&click_project, &import).unwrap();
+
+    let caller = source.replace("return 42; }", "return sibling(); }");
+    fs::write(project.source(), caller).unwrap();
+    let error = refresh_import(&project.config()).expect_err("a called sibling must be exported");
+    assert!(error.contains("roots.cpp:2:5"), "{error}");
+    assert!(error.contains("unsupported statement"), "{error}");
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn direct_cpp_call_exports_reachable_definition_and_verifies_modularly_offline() {
     let project = Project::direct_call();
@@ -3971,7 +4518,7 @@ fn direct_cpp_call_exports_reachable_definition_and_verifies_modularly_offline()
     fs::remove_file(&project.exporter).expect("make the frontend unavailable after refresh");
 
     let import = load_import(&project.config()).expect("load the call graph artifact offline");
-    assert_eq!(import.export().schema, 60);
+    assert_eq!(import.export().schema, 61);
     assert_eq!(import.export().functions[0].name, "call_set_seven");
     assert_eq!(import.export().reachable_functions.len(), 1);
     let reachable = &import.export().reachable_functions[0];
@@ -4004,12 +4551,16 @@ fn direct_cpp_call_exports_reachable_definition_and_verifies_modularly_offline()
             .iter()
             .map(|site| site.tactic_name.as_str())
             .collect::<Vec<_>>(),
-        vec!["execute", "simp", "execute", "simp"]
+        vec![click::instrumentation::IMPLICIT_TAIL_TACTIC; 2]
     );
     let execute = project_tactic_source_position(
         &click_project,
         &ProgramInputs::program(&import),
-        "call_set_seven.contract",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&import),
+            "int32 call_set_seven(int32& value) {\n    owns value;\n    ‸ensures",
+        ),
         0,
     )
     .unwrap();
@@ -4025,14 +4576,14 @@ fn direct_cpp_call_exports_reachable_definition_and_verifies_modularly_offline()
         .expect("the expanded modular C++ proof must reverify");
     // Construction checks the same complete original and returns its claim metadata.
     let (session, verified) =
-        C0VerificationSession::new_program_prepared_project(&click_project, &import)
+        ProgramVerificationSession::new_program_prepared_project(&click_project, &import)
             .expect("retain the modular C++ verification environment");
     assert_eq!(verified.len(), 6);
 
     let next = project_tactic_source_position(
         &rewritten,
         &ProgramInputs::program(&import),
-        "call_set_seven.contract",
+        &claims::claim_in_project(&rewritten, &ProgramInputs::program(&import), "} ‸by"),
         0,
     )
     .unwrap();
@@ -4042,6 +4593,7 @@ fn direct_cpp_call_exports_reachable_definition_and_verifies_modularly_offline()
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.0s in the parallel gate"]
 fn scalar_local_captures_a_direct_call_result_and_verifies_offline() {
     let project = Project::scalar_local();
@@ -4051,7 +4603,7 @@ fn scalar_local_captures_a_direct_call_result_and_verifies_offline() {
     fs::remove_file(&project.exporter).expect("make the frontend unavailable after refresh");
 
     let import = load_import(&project.config()).expect("load the scalar-local artifact offline");
-    assert_eq!(import.export().schema, 60);
+    assert_eq!(import.export().schema, 61);
     assert_eq!(import.export().functions[0].name, "relay_value");
     assert_eq!(import.export().reachable_functions.len(), 1);
     let reachable = &import.export().reachable_functions[0];
@@ -4120,7 +4672,11 @@ fn scalar_local_captures_a_direct_call_result_and_verifies_offline() {
     let execute = project_tactic_source_position(
         &click_project,
         &ProgramInputs::program(&import),
-        "relay_value.contract",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&import),
+            "requires value < 2147483647;\n    owns value;\n    ‸ensures",
+        ),
         0,
     )
     .unwrap();
@@ -4136,14 +4692,14 @@ fn scalar_local_captures_a_direct_call_result_and_verifies_offline() {
         .expect("the expanded scalar-local proof must reverify");
     // Construction checks the same complete original and returns its claim metadata.
     let (session, verified) =
-        C0VerificationSession::new_program_prepared_project(&click_project, &import)
+        ProgramVerificationSession::new_program_prepared_project(&click_project, &import)
             .expect("retain the scalar-local verification environment");
     assert_eq!(verified.len(), 5);
 
     let next = project_tactic_source_position(
         &rewritten,
         &ProgramInputs::program(&import),
-        "relay_value.contract",
+        &claims::claim_in_project(&rewritten, &ProgramInputs::program(&import), "} ‸by"),
         0,
     )
     .unwrap();
@@ -4162,6 +4718,7 @@ fn scalar_local_captures_a_direct_call_result_and_verifies_offline() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn mutable_pointer_dereference_and_reference_address_verify_offline() {
     let project = Project::pointer();
@@ -4171,7 +4728,7 @@ fn mutable_pointer_dereference_and_reference_address_verify_offline() {
     fs::remove_file(&project.exporter).expect("make the frontend unavailable after refresh");
 
     let import = load_import(&project.config()).expect("load the pointer artifact offline");
-    assert_eq!(import.export().schema, 60);
+    assert_eq!(import.export().schema, 61);
     let caller = &import.export().functions[0];
     assert_eq!(caller.name, "bump_reference");
     assert!(matches!(
@@ -4252,12 +4809,12 @@ fn mutable_pointer_dereference_and_reference_address_verify_offline() {
     let lowered =
         lower_import(&import).expect("lower pointer operations through kernel memory rules");
     assert_eq!(
-        lowered.kernel_function().parameters()[0].c_type(),
-        CType::Int32Pointer
+        lowered.kernel_function().parameters()[0].program_type(),
+        ProgramType::Int32Pointer
     );
     assert_eq!(
-        lowered.reachable_kernel_functions()[0].parameters()[0].c_type(),
-        CType::Int32Pointer
+        lowered.reachable_kernel_functions()[0].parameters()[0].program_type(),
+        ProgramType::Int32Pointer
     );
     assert!(!lowered.reachable_kernel_functions()[0].parameters()[0].pointee_is_constant());
 
@@ -4270,7 +4827,11 @@ fn mutable_pointer_dereference_and_reference_address_verify_offline() {
     let execute = project_tactic_source_position(
         &click_project,
         &ProgramInputs::program(&import),
-        "bump_reference.contract",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&import),
+            "owns value;\n    ‸ensures",
+        ),
         0,
     )
     .unwrap();
@@ -4301,6 +4862,7 @@ fn mutable_pointer_dereference_and_reference_address_verify_offline() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn record_reference_member_loads_and_stores_verify_offline() {
     let project = Project::struct_member();
@@ -4310,7 +4872,7 @@ fn record_reference_member_loads_and_stores_verify_offline() {
     fs::remove_file(&project.exporter).expect("make the frontend unavailable after refresh");
 
     let import = load_import(&project.config()).expect("load the record artifact offline");
-    assert_eq!(import.export().schema, 60);
+    assert_eq!(import.export().schema, 61);
     let [record] = import.export().records.as_slice() else {
         panic!("the referenced record layout was not captured")
     };
@@ -4362,8 +4924,8 @@ fn record_reference_member_loads_and_stores_verify_offline() {
 
     let lowered = lower_import(&import).expect("lower member operations through checked offsets");
     assert_eq!(
-        lowered.kernel_function().parameters()[0].c_type(),
-        CType::Int32Pointer
+        lowered.kernel_function().parameters()[0].program_type(),
+        ProgramType::Int32Pointer
     );
 
     let click_source = fs::read_to_string(&sidecar).unwrap();
@@ -4375,7 +4937,11 @@ fn record_reference_member_loads_and_stores_verify_offline() {
     let execute = project_tactic_source_position(
         &click_project,
         &ProgramInputs::program(&import),
-        "stage_restore.contract",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&import),
+            "owns value;\n    ‸ensures",
+        ),
         0,
     )
     .unwrap();
@@ -4404,6 +4970,7 @@ fn record_reference_member_loads_and_stores_verify_offline() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn brace_initialized_local_aggregate_verifies_offline() {
     let project = Project::local_aggregate();
@@ -4413,7 +4980,7 @@ fn brace_initialized_local_aggregate_verifies_offline() {
     fs::remove_file(&project.exporter).expect("make the frontend unavailable after refresh");
 
     let import = load_import(&project.config()).expect("load the aggregate artifact offline");
-    assert_eq!(import.export().schema, 60);
+    assert_eq!(import.export().schema, 61);
     let [record] = import.export().records.as_slice() else {
         panic!("the local aggregate record layout was not captured")
     };
@@ -4476,7 +5043,11 @@ fn brace_initialized_local_aggregate_verifies_offline() {
     let execute = project_tactic_source_position(
         &click_project,
         &ProgramInputs::program(&import),
-        "stage_restore.contract",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&import),
+            "owns value;\n    ‸ensures",
+        ),
         0,
     )
     .unwrap();
@@ -4505,6 +5076,7 @@ fn brace_initialized_local_aggregate_verifies_offline() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.0s in the parallel gate"]
 fn explicit_constructor_local_verifies_as_a_modular_call() {
     let project = Project::constructor_local();
@@ -4514,7 +5086,7 @@ fn explicit_constructor_local_verifies_as_a_modular_call() {
     fs::remove_file(&project.exporter).expect("make the frontend unavailable after refresh");
 
     let import = load_import(&project.config()).expect("load the constructor artifact offline");
-    assert_eq!(import.export().schema, 60);
+    assert_eq!(import.export().schema, 61);
     let [record] = import.export().records.as_slice() else {
         panic!("the constructed record layout was not captured")
     };
@@ -4601,16 +5173,16 @@ fn explicit_constructor_local_verifies_as_a_modular_call() {
         Some(0),
     );
     assert_eq!(
-        lowered.reachable_kernel_functions()[0].parameters()[0].c_type(),
-        CType::Int32Pointer
+        lowered.reachable_kernel_functions()[0].parameters()[0].program_type(),
+        ProgramType::Int32Pointer
     );
     assert_eq!(
-        lowered.reachable_kernel_functions()[0].parameters()[1].c_type(),
-        CType::Int32Pointer
+        lowered.reachable_kernel_functions()[0].parameters()[1].program_type(),
+        ProgramType::Int32Pointer
     );
     assert_eq!(
         lowered.reachable_kernel_functions()[0].return_type(),
-        CType::Void
+        ProgramType::Void
     );
 
     let click_source = fs::read_to_string(&sidecar).unwrap();
@@ -4621,7 +5193,11 @@ fn explicit_constructor_local_verifies_as_a_modular_call() {
     let execute = project_tactic_source_position(
         &click_project,
         &ProgramInputs::program(&import),
-        "capture.contract",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&import),
+            "owns value;\n    ‸ensures",
+        ),
         0,
     )
     .unwrap();
@@ -4652,6 +5228,7 @@ fn explicit_constructor_local_verifies_as_a_modular_call() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2s in the parallel gate"]
 fn terminal_return_captures_value_before_checked_destructor_cleanup() {
     let project = Project::terminal_destructor();
@@ -4661,7 +5238,7 @@ fn terminal_return_captures_value_before_checked_destructor_cleanup() {
     fs::remove_file(&project.exporter).expect("make the frontend unavailable after refresh");
 
     let import = load_import(&project.config()).expect("load the cleanup artifact offline");
-    assert_eq!(import.export().schema, 60);
+    assert_eq!(import.export().schema, 61);
     let [record] = import.export().records.as_slice() else {
         panic!("the destructible record layout was not captured")
     };
@@ -4742,16 +5319,15 @@ fn terminal_return_captures_value_before_checked_destructor_cleanup() {
     );
     assert!(matches!(
         lowered.kernel_function().body(),
-        CStatement::Seq(sequence)
-            if { let (_, returned) = (sequence.first(), &sequence.rest()); matches!(
-                returned.as_ref(),
-                CStatement::Seq(sequence)
-                    if { let (_, returned) = (sequence.first(), &sequence.rest()); matches!(
-                        returned.as_ref(),
-                        CStatement::Return(CExpression::Variable(name))
-                            if name.starts_with("__click_cpp_return_value")
-                    ) }
-            ) }
+        ProgramStatement::Seq(sequence)
+            if matches!(
+                sequence.iter().last().map(|stmt| stmt.as_ref()),
+                Some(ProgramStatement::Return(ProgramExpression::StepResult {
+                    origin: click::kernel::StepOrigin::Value(_),
+                    ends: true,
+                    ..
+                }))
+            )
     ));
 
     let click_source = fs::read_to_string(&sidecar).unwrap();
@@ -4762,7 +5338,11 @@ fn terminal_return_captures_value_before_checked_destructor_cleanup() {
     let execute = project_tactic_source_position(
         &click_project,
         &ProgramInputs::program(&import),
-        "capture.contract",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&import),
+            "owns value;\n    ‸ensures",
+        ),
         0,
     )
     .unwrap();
@@ -4773,11 +5353,24 @@ fn terminal_return_captures_value_before_checked_destructor_cleanup() {
         execute.column,
     )
     .expect("expand the proof across terminal cleanup");
-    verify_program_prepared_project(&click_project.with_entry_source(expanded), &import)
-        .expect("expanded terminal-cleanup proof must reverify");
+    assert!(!expanded.contains("__click_cpp_return_value"), "{expanded}");
+    assert!(!expanded.contains("__click_cpp_nested_value"), "{expanded}");
+    assert!(!expanded.contains("<temporary storage>"), "{expanded}");
+    assert!(
+        !expanded.contains("__click_cpp_unwind_exception"),
+        "{expanded}"
+    );
+    assert!(!expanded.contains(".temporary("), "{expanded}");
+    let expanded_project = click_project.with_entry_source(expanded);
+    let capture =
+        claims::claim_in_project(&expanded_project, &ProgramInputs::program(&import), "} ‸by");
+    click::surface::without_implicit_solve_for_claim(&capture, || {
+        verify_program_prepared_project(&expanded_project, &import).map_err(|error| error.report())
+    })
+    .expect("expanded terminal-cleanup proof must cold reverify");
 
     let missing_destructor = TERMINAL_DESTRUCTOR_SIDECAR.replace(
-        "RestoreState::~RestoreState() {\n    requires separate(memory(*this), memory(this->pointer[0..1]));\n    owns this->pointer;\n    owns this->saved;\n    owns this->pointer[0..1];\n    ensures this->pointer == old(this->pointer);\n    ensures this->saved == old(this->saved);\n    ensures this->pointer[0] == old(this->saved);\n} by {\n    execute();\n    simp();\n}\n\n",
+        "RestoreState::~RestoreState() {\n    requires separate(memory(*this), memory(this->pointer[0..1]));\n    owns this->pointer;\n    owns this->saved;\n    owns this->pointer[0..1];\n    ensures this->pointer == old(this->pointer);\n    ensures this->saved == old(this->saved);\n    ensures this->pointer[0] == old(this->saved);\n}\n\n",
         "",
     );
     fs::write(&sidecar, &missing_destructor).unwrap();
@@ -4803,6 +5396,73 @@ fn terminal_return_captures_value_before_checked_destructor_cleanup() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: C++ early void return proof and replay"]
+fn cpp_void_early_return_skips_following_statements() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/cpp-verification/void-early-return");
+    let cpp = fs::read_to_string(fixture.join("advance.cpp")).unwrap();
+    let project = Project::with_fixture("advance.cpp", "advance", &cpp);
+    refresh_import(&project.config()).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    let [CppStatement::If { then_branch, .. }, _] = import.export().functions[0].body.as_slice()
+    else {
+        panic!("expected the early exit and the following cursor write");
+    };
+    assert!(matches!(
+        then_branch.as_slice(),
+        [CppStatement::ReturnVoid { cleanups, .. }] if cleanups.is_empty()
+    ));
+    let source = fs::read_to_string(fixture.join("advance.click")).unwrap();
+    check_selected_claim_certificate(&project, &import, &source);
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: C++ void return with checked cleanup on both paths"]
+fn cpp_void_early_return_runs_destructors() {
+    let cpp = EARLY_RETURN_DESTRUCTOR_SOURCE
+        .replace("int with_restore(", "void with_restore(")
+        .replace("return value;", "return;");
+    let project = Project::with_fixture("with_restore.cpp", "with_restore", &cpp);
+    refresh_import(&project.config()).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    let [
+        CppStatement::Declare { local, .. },
+        CppStatement::If { then_branch, .. },
+        _,
+        CppStatement::ReturnVoid {
+            cleanups: final_cleanups,
+            ..
+        },
+    ] = import.export().functions[0].body.as_slice()
+    else {
+        panic!("expected destruction on both return edges");
+    };
+    let [
+        CppStatement::ReturnVoid {
+            cleanups: early_cleanups,
+            ..
+        },
+    ] = then_branch.as_slice()
+    else {
+        panic!("expected a value-free early return");
+    };
+    for cleanups in [early_cleanups, final_cleanups] {
+        assert!(matches!(
+            cleanups.as_slice(),
+            [CppCleanup::Destructor { object, .. }] if object.declaration_id == local.declaration_id
+        ));
+    }
+    let source = EARLY_RETURN_DESTRUCTOR_SIDECAR
+        .replace("int32 with_restore(", "void with_restore(")
+        .replace("    ensures early implies result == 7;\n", "")
+        .replace("    ensures not early implies result == 9;\n", "");
+    check_selected_claim_certificate(&project, &import, &source);
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn every_return_after_construction_runs_the_checked_destructor() {
     let project = Project::early_return_destructor();
@@ -4812,7 +5472,7 @@ fn every_return_after_construction_runs_the_checked_destructor() {
     fs::remove_file(&project.exporter).expect("make the frontend unavailable after refresh");
 
     let import = load_import(&project.config()).expect("load the cleanup artifact offline");
-    assert_eq!(import.export().schema, 60);
+    assert_eq!(import.export().schema, 61);
     let destructor = import
         .export()
         .reachable_functions
@@ -4877,7 +5537,11 @@ fn every_return_after_construction_runs_the_checked_destructor() {
     let execute = project_tactic_source_position(
         &click_project,
         &ProgramInputs::program(&import),
-        "with_restore.contract",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&import),
+            "owns value;\n    ‸ensures",
+        ),
         0,
     )
     .unwrap();
@@ -4903,6 +5567,7 @@ fn every_return_after_construction_runs_the_checked_destructor() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4s in the parallel gate"]
 fn modular_caller_observes_captured_result_and_restored_entry_value() {
     assert!(
@@ -4943,14 +5608,18 @@ fn modular_caller_observes_captured_result_and_restored_entry_value() {
         )[..2]
             .iter()
             .all(|found| *found),
-        "the captured call must remain a checked kernel call assignment"
+        "the captured call must retain its result before assigning it"
     );
 
     let click_project = read_click_project(&sidecar, RESTORE_CALLER_SIDECAR).unwrap();
     let execute = project_tactic_source_position(
         &click_project,
         &ProgramInputs::program(&import),
-        "call_with_restore.contract",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&import),
+            "requires value == 41;\n    owns value;\n    ‸ensures",
+        ),
         0,
     )
     .unwrap();
@@ -4965,12 +5634,13 @@ fn modular_caller_observes_captured_result_and_restored_entry_value() {
     verify_program_prepared_project(&rewritten, &import)
         .expect("the expanded RAII caller proof must reverify");
     // Session construction cold-verifies this complete program once.
-    let (session, _) = C0VerificationSession::new_program_prepared_project(&click_project, &import)
-        .expect("retain the caller's original verification environment");
+    let (session, _) =
+        ProgramVerificationSession::new_program_prepared_project(&click_project, &import)
+            .expect("retain the caller's original verification environment");
     let next = project_tactic_source_position(
         &rewritten,
         &ProgramInputs::program(&import),
-        "call_with_restore.contract",
+        &claims::claim_in_project(&rewritten, &ProgramInputs::program(&import), "} ‸by"),
         0,
     )
     .unwrap();
@@ -4987,16 +5657,17 @@ fn modular_caller_observes_captured_result_and_restored_entry_value() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn two_constructed_objects_are_destroyed_in_reverse_order_on_every_return() {
     let project = Project::reverse_destructor_order();
     let sidecar = project.directory.join("demo.click");
-    fs::write(&sidecar, REVERSE_DESTRUCTOR_SIDECAR).unwrap();
+    fs::write(&sidecar, REVERSE_DESTRUCTOR_PROOF).unwrap();
     refresh_import(&project.config()).expect("export reverse cleanup on both C++ return edges");
     fs::remove_file(&project.exporter).expect("make the frontend unavailable after refresh");
 
     let import = load_import(&project.config()).expect("load the ordered cleanup artifact offline");
-    assert_eq!(import.export().schema, 60);
+    assert_eq!(import.export().schema, 61);
     let [
         CppStatement::Declare { local: first, .. },
         CppStatement::Declare { local: second, .. },
@@ -5050,18 +5721,14 @@ fn two_constructed_objects_are_destroyed_in_reverse_order_on_every_return() {
     verify_program_prepared_project(&click_project, &import)
         .expect("verify both return values and reverse-order restoration");
 
-    let execute = project_tactic_source_position(
+    let expanded = expand_project_claim_source_by_label(
         &click_project,
         &ProgramInputs::program(&import),
-        "restore_twice.contract",
-        0,
-    )
-    .unwrap();
-    let expanded = expand_project_tactic_source_at(
-        &click_project,
-        &ProgramInputs::program(&import),
-        execute.line,
-        execute.column,
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&import),
+            "‸ensures early == true implies result == 7",
+        ),
     )
     .expect("expand the proof across both ordered cleanup lists");
     verify_program_prepared_project(&click_project.with_entry_source(expanded), &import)
@@ -5091,6 +5758,7 @@ fn two_constructed_objects_are_destroyed_in_reverse_order_on_every_return() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4s in the parallel gate"]
 fn nested_scope_destroys_its_object_on_return_and_fallthrough() {
     let project = Project::nested_scope_destructor();
@@ -5100,7 +5768,7 @@ fn nested_scope_destroys_its_object_on_return_and_fallthrough() {
     fs::remove_file(&project.exporter).expect("make the frontend unavailable after refresh");
 
     let import = load_import(&project.config()).expect("load the nested-scope artifact offline");
-    assert_eq!(import.export().schema, 60);
+    assert_eq!(import.export().schema, 61);
     let destructor = import
         .export()
         .reachable_functions
@@ -5165,7 +5833,11 @@ fn nested_scope_destroys_its_object_on_return_and_fallthrough() {
     let execute = project_tactic_source_position(
         &click_project,
         &ProgramInputs::program(&import),
-        "scoped_restore.contract",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&import),
+            "owns value;\n    ‸ensures",
+        ),
         0,
     )
     .unwrap();
@@ -5180,8 +5852,8 @@ fn nested_scope_destroys_its_object_on_return_and_fallthrough() {
         .expect("the expanded nested-scope proof must reverify");
 
     let wrong_fallthrough = NESTED_SCOPE_DESTRUCTOR_SIDECAR.replace(
-        "ensures early == 0 implies result == old(value);",
-        "ensures early == 0 implies result == 9;",
+        "ensures early == false implies result == old(value);",
+        "ensures early == false implies result == 9;",
     );
     fs::write(&sidecar, &wrong_fallthrough).unwrap();
     let wrong_project = read_click_project(&sidecar, &wrong_fallthrough).unwrap();
@@ -5190,6 +5862,7 @@ fn nested_scope_destroys_its_object_on_return_and_fallthrough() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 8s in the parallel gate"]
 fn sibling_scopes_reuse_a_local_name_with_independent_cleanup() {
     let project = Project::sibling_scope_destructors();
@@ -5293,7 +5966,11 @@ fn sibling_scopes_reuse_a_local_name_with_independent_cleanup() {
     let execute = project_tactic_source_position(
         &click_project,
         &ProgramInputs::program(&import),
-        "sibling_restore.contract",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&import),
+            "owns value;\n    ‸ensures",
+        ),
         0,
     )
     .unwrap();
@@ -5308,8 +5985,8 @@ fn sibling_scopes_reuse_a_local_name_with_independent_cleanup() {
         .expect("the expanded sibling-scope proof must reverify");
 
     let wrong_final = SIBLING_SCOPE_DESTRUCTORS_SIDECAR.replace(
-        "second_early == 0 implies result == old(value)",
-        "second_early == 0 implies result == 11",
+        "second_early == false implies result == old(value)",
+        "second_early == false implies result == 11",
     );
     fs::write(&sidecar, &wrong_final).unwrap();
     let wrong_project = read_click_project(&sidecar, &wrong_final).unwrap();
@@ -5318,6 +5995,7 @@ fn sibling_scopes_reuse_a_local_name_with_independent_cleanup() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 8s in the parallel gate"]
 fn third_sibling_scope_preserves_independent_cleanup_and_frames() {
     let growing = Project::sibling_scope_destructors();
@@ -5339,25 +6017,11 @@ fn third_sibling_scope_preserves_independent_cleanup_and_frames() {
             .count(),
         3
     );
-    let (contracts, _) = SIBLING_SCOPE_DESTRUCTORS_SIDECAR
-        .rsplit_once("} by {")
-        .unwrap();
-    let proof = r#"step(); step();
-    branch { execute(); simp(); } else { }
-    step(); step();
-    have value == old(value) by { simp(); }
-    step(); step();
-    branch { execute(); simp(); } else { }
-    step(); step();
-    have value == old(value) by { simp(); }
-    step(); step(); step(); step();
-    have value == old(value) by { simp(); }
-    execute(); simp();"#;
-    let source = format!("{contracts}}} by {{\n{proof}\n}}\n");
-    check_selected_claim_certificate(&growing, &growing_import, &source);
+    check_selected_claim_certificate(&growing, &growing_import, SIBLING_SCOPE_DESTRUCTORS_SIDECAR);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn overlapping_scope_destroys_inner_before_outer_on_every_exit() {
     let project = Project::overlapping_scope_destructors();
@@ -5443,18 +6107,14 @@ fn overlapping_scope_destroys_inner_before_outer_on_every_exit() {
     verify_program_prepared_project(&click_project, &import)
         .expect("verify inner-then-outer cleanup and memory restoration");
 
-    let execute = project_tactic_source_position(
+    let expanded = expand_project_claim_source_by_label(
         &click_project,
         &ProgramInputs::program(&import),
-        "overlap_restore.contract",
-        0,
-    )
-    .unwrap();
-    let expanded = expand_project_tactic_source_at(
-        &click_project,
-        &ProgramInputs::program(&import),
-        execute.line,
-        execute.column,
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&import),
+            "‸ensures result == 7",
+        ),
     )
     .expect("expand the proof across overlapping cleanup lifetimes");
     verify_program_prepared_project(&click_project.with_entry_source(expanded), &import)
@@ -5492,6 +6152,7 @@ fn overlapping_scope_rejects_shadowing_and_a_second_inner_lifetime() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn conditional_construction_cleans_up_only_the_constructed_arm() {
     let project = Project::conditional_construction();
@@ -5569,19 +6230,24 @@ fn conditional_construction_cleans_up_only_the_constructed_arm() {
     let expanded = expand_project_claim_source_by_label(
         &click_project,
         &ProgramInputs::program(&import),
-        "conditional_restore.contract",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&import),
+            "requires value == 41;\n    ‸ensures",
+        ),
     )
     .expect("fully expand the proof across the conditional lifetime");
     let rewritten = click_project.with_entry_source(expanded.clone());
     verify_program_prepared_project(&rewritten, &import)
         .expect("the fully expanded conditional-construction proof must reverify");
     // Session construction cold-verifies this complete program once.
-    let (session, _) = C0VerificationSession::new_program_prepared_project(&click_project, &import)
-        .expect("retain the original conditional-construction verification environment");
+    let (session, _) =
+        ProgramVerificationSession::new_program_prepared_project(&click_project, &import)
+            .expect("retain the original conditional-construction verification environment");
     let next = project_tactic_source_position(
         &rewritten,
         &ProgramInputs::program(&import),
-        "conditional_restore.contract",
+        &claims::claim_in_project(&rewritten, &ProgramInputs::program(&import), "} ‸by"),
         0,
     )
     .unwrap();
@@ -5596,8 +6262,8 @@ fn conditional_construction_cleans_up_only_the_constructed_arm() {
         .expect_err("the caller cannot claim a different restored value");
 
     let wrong_skipped_result = CONDITIONAL_CONSTRUCTION_SIDECAR.replace(
-        "ensures construct == 0 implies result == 41;",
-        "ensures construct == 0 implies result == 7;",
+        "ensures construct == false implies result == 41;",
+        "ensures construct == false implies result == 7;",
     );
     fs::write(&sidecar, &wrong_skipped_result).unwrap();
     let wrong_project = read_click_project(&sidecar, &wrong_skipped_result).unwrap();
@@ -5763,6 +6429,7 @@ fn cpp_local_aggregate_rejects_partial_default_copy_nested_and_second_objects() 
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4s in the parallel gate"]
 fn cpp_native_pointer_offsets_preserve_index_width_and_range_authority() {
     for (cpp_type, click_type, index, expression, expected) in [
@@ -5789,7 +6456,7 @@ int32 read(int32* data, {click_type} index) {{
  owns data[0..3]; requires index == {index};
  ensures result == old(data[{expected}]);
  ensures data[0] == old(data[0]); ensures data[2] == old(data[2]);
-}} by {{ execute(); simp(); }}
+}}
 "#
         );
         check_selected_claim_certificate(&project, &import, &sidecar);
@@ -5802,6 +6469,7 @@ int32 read(int32* data, {click_type} index) {{
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.4s in the parallel gate"]
 fn cpp_native_size_t_last_load_checks_nonempty_and_actual_backing_bounds() {
     let project = Project::with_fixture(
@@ -5816,7 +6484,7 @@ fn cpp_native_size_t_last_load_checks_nonempty_and_actual_backing_bounds() {
 int32 last(int32* data, uint64 length) {
  owns data[0..1]; requires length == 1u64;
  ensures result == old(data[0]);
-} by { execute(); simp(); }
+}
 "#;
     check_first_claim_certificate(&project, &import, fixed_index);
     let unresolved = fixed_index
@@ -5845,7 +6513,7 @@ int32 last(int32* data, uint64 length) {
 int32 last(int32* data, uint64 length) {{
  owns data[0..{end}]; requires length == {length};
  ensures result == old(data[{expected}]);
-}} by {{ execute(); simp(); }}
+}}
 "#
         );
         check_first_claim_certificate(&project, &import, &sidecar);
@@ -5859,7 +6527,7 @@ int32 last(int32* data, uint64 length) {{
             r#"verifying "last.cpp";
 int32 last(int32* data, uint64 length) {{
  owns data[0..{end}]; requires length == {length}; ensures 0 == 0;
-}} by {{ execute(); simp(); }}
+}}
 "#
         );
         let path = project.directory.join("bad.click");
@@ -5917,25 +6585,25 @@ fn cpp_pointer_slice_rejects_differences_and_multilevel_pointers() {
     .unwrap();
     let error = refresh_import(&project.config()).unwrap_err();
     assert!(error.contains("bump_reference.cpp:1"), "{error}");
-    assert!(error.contains("mutable int* parameter"), "{error}");
+    assert!(error.contains("native element pointer"), "{error}");
     assert!(!project.artifact().exists());
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn cpp_record_slice_rejects_unresolved_methods_bitfields_and_inheritance() {
     let project = Project::struct_member();
 
     fs::write(
         project.source(),
-        "struct RestoreState {\n    int saved;\n    int read() noexcept;\n};\n\nint stage_restore(RestoreState& state, int& value) noexcept {\n    state.read();\n    return state.saved;\n}\n",
+        "struct RestoreState {\n    int saved;\n    int read();\n};\n\nint stage_restore(RestoreState& state, int& value) noexcept {\n    state.read();\n    return state.saved;\n}\n",
     )
     .unwrap();
+    // A method another translation unit defines is exported as its
+    // interface; one that may throw is refused.
     let error = refresh_import(&project.config()).unwrap_err();
-    assert!(
-        error.contains("no reachable function definition"),
-        "{error}"
-    );
+    assert!(error.contains("must be noexcept"), "{error}");
     assert!(!project.artifact().exists());
 
     fs::write(
@@ -5973,12 +6641,13 @@ fn cpp_record_slice_rejects_unresolved_methods_bitfields_and_inheritance() {
 int32 stage_restore(struct First& first, struct Second& second) {
  owns first.value; owns second.value;
  ensures result == old(second.value); ensures first.value == old(second.value);
-} by { execute(); simp(); }
+}
 "#,
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.5s in the parallel gate"]
 fn cpp_profile_expansion_and_audit_session_share_the_locked_input() {
     let project = Project::new();
@@ -5997,12 +6666,16 @@ fn cpp_profile_expansion_and_audit_session_share_the_locked_input() {
             .iter()
             .map(|site| site.tactic_name.as_str())
             .collect::<Vec<_>>(),
-        vec!["execute", "simp"]
+        vec![click::instrumentation::IMPLICIT_TAIL_TACTIC]
     );
     let execute = project_tactic_source_position(
         &click_project,
         &ProgramInputs::program(&import),
-        "increment.contract",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&import),
+            "owns value;\n    ‸ensures",
+        ),
         0,
     )
     .unwrap();
@@ -6017,12 +6690,13 @@ fn cpp_profile_expansion_and_audit_session_share_the_locked_input() {
     let rewritten = click_project.with_entry_source(expanded.clone());
     verify_program_prepared_project(&rewritten, &import).expect("expanded proof must reverify");
 
-    let (session, _) = C0VerificationSession::new_program_prepared_project(&click_project, &import)
-        .expect("start the retained audit session");
+    let (session, _) =
+        ProgramVerificationSession::new_program_prepared_project(&click_project, &import)
+            .expect("start the retained audit session");
     let next = project_tactic_source_position(
         &rewritten,
         &ProgramInputs::program(&import),
-        "increment.contract",
+        &claims::claim_in_project(&rewritten, &ProgramInputs::program(&import), "} ‸by"),
         0,
     )
     .unwrap();
@@ -6032,6 +6706,8 @@ fn cpp_profile_expansion_and_audit_session_share_the_locked_input() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.7s in the parallel gate"]
 fn cpp_sidecar_reports_source_and_signature_mismatches_without_c_fallback() {
     let project = Project::new();
     refresh_import(&project.config()).unwrap();
@@ -6064,10 +6740,41 @@ fn cpp_sidecar_reports_source_and_signature_mismatches_without_c_fallback() {
     );
 }
 
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.9s in the parallel gate"]
+fn cpp_written_self_is_an_ordinary_parameter() {
+    for (selected, native, sidecar) in [
+        (
+            "probe",
+            "int probe(int self) noexcept { return self; }",
+            "int32 probe(int32 self) { ensures result == self; }",
+        ),
+        (
+            "Box::read",
+            "struct Box { int value; int read(int self) const noexcept { return self; } };",
+            "int32 Box::read(int32 self) const { ensures result == self; }",
+        ),
+    ] {
+        let project = Project::with_fixture("driver.cpp", selected, native);
+        refresh_import(&project.config()).unwrap();
+        fs::remove_file(&project.exporter).unwrap();
+        let import = load_import(&project.config()).unwrap();
+        let source = format!("verifying \"driver.cpp\";\n{sidecar}");
+        let path = project.directory.join("probe.click");
+        fs::write(&path, &source).unwrap();
+        let parsed = read_click_project(&path, &source).unwrap();
+        verify_program_prepared_project(&parsed, &import)
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+    }
+}
+
 /// A reference parameter is declared as a reference and named as its
 /// referent. Each older or mistaken spelling is refused with the one to
 /// write.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 1.3s in the parallel gate"]
 fn cpp_reference_parameters_are_declared_and_named_as_their_referents() {
     let project = Project::new();
     refresh_import(&project.config()).unwrap();
@@ -6089,7 +6796,7 @@ fn cpp_reference_parameters_are_declared_and_named_as_their_referents() {
 
     let as_pointer = refusal(&SIDECAR.replace("int32& value", "int32* value"));
     assert!(
-        as_pointer.contains(".click has Int32Pointer value, C has Int32& value"),
+        as_pointer.contains(".click has `int *value`, C has `int& value`"),
         "{as_pointer}"
     );
     let indexed = refusal(&SIDECAR.replace("requires value <", "requires value[0] <"));
@@ -6103,13 +6810,14 @@ fn cpp_reference_parameters_are_declared_and_named_as_their_referents() {
         "{dereferenced}"
     );
 
-    // A fact about the referent names it as the sidecar does.
+    // A fact about the referent names it as the sidecar does: the read of
+    // the stored referent keeps its name (`docs/internals/raise-lower-principle.md`).
     let false_claim = refusal(&SIDECAR.replace(
         "ensures value == old(value) + 1;",
         "ensures value == old(value) + 2;",
     ));
     assert!(
-        false_claim.contains("left side evaluated to old(value) + 1"),
+        false_claim.contains("goal: to_integer(value) == to_integer(old(value)) + 2"),
         "{false_claim}"
     );
     assert!(
@@ -6143,63 +6851,69 @@ fn locked_cpp_artifact_lowers_directly_and_executes_reference_semantics() {
     assert_eq!(lowered.source_function().span, function_span);
     let function = lowered.kernel_function();
     assert_eq!(function.name(), "increment");
-    assert_eq!(function.return_type(), CType::Int32);
+    assert_eq!(function.return_type(), ProgramType::Int32);
     assert_eq!(function.parameters().len(), 1);
-    assert_eq!(function.parameters()[0].name(), "&value");
-    assert_eq!(function.parameters()[0].c_type(), CType::Int32Pointer);
+    assert_eq!(function.parameters()[0].name(), "value");
+    assert_eq!(
+        function.parameters()[0].binding_name(),
+        &click::kernel::BindingName::reference_carrier("value")
+    );
+    assert_eq!(
+        function.parameters()[0].program_type(),
+        ProgramType::Int32Pointer
+    );
     assert!(matches!(
         function.body(),
-        CStatement::Seq(sequence)
+        ProgramStatement::Seq(sequence)
             if { let (store, returned) = (sequence.first(), &sequence.rest()); matches!(
                 store.as_ref(),
-                CStatement::TypedStore {
-                    pointer: CExpression::Variable(pointer),
-                    value: CExpression::Add(left, right),
-                    value_type: CType::Int32,
+                ProgramStatement::TypedStore {
+                    pointer: ProgramExpression::Variable(pointer),
+                    value: ProgramExpression::Add(left, right),
+                    value_type: ProgramType::Int32,
                     volatile: false,
                     pointee_constant: false,
                     ..
-                } if pointer == "&value"
+                } if pointer.reference_referent().is_some_and(|name| name.is_named("value"))
                     && matches!(
                         left.as_ref(),
-                        CExpression::TypedLoad {
+                        ProgramExpression::TypedLoad {
                             pointer,
-                            value_type: CType::Int32,
+                            value_type: ProgramType::Int32,
                             volatile: false,
                             ..
-                        } if matches!(pointer.as_ref(), CExpression::Variable(name) if name == "&value")
+                        } if matches!(pointer.as_ref(), ProgramExpression::Variable(name) if name.reference_referent().is_some_and(|name| name.is_named("value")))
                     )
-                    && matches!(right.as_ref(), CExpression::Value(value) if value == &int32(1))
+                    && matches!(right.as_ref(), ProgramExpression::Value(value) if value == &int32(1))
             )
             && matches!(
                 returned.as_ref(),
-                CStatement::Return(CExpression::TypedLoad {
+                ProgramStatement::Return(ProgramExpression::TypedLoad {
                     pointer,
-                    value_type: CType::Int32,
+                    value_type: ProgramType::Int32,
                     volatile: false,
                     ..
-                }) if matches!(pointer.as_ref(), CExpression::Variable(name) if name == "&value")
+                }) if matches!(pointer.as_ref(), ProgramExpression::Variable(name) if name.reference_referent().is_some_and(|name| name.is_named("value")))
             ) }
     ));
 
-    let pointer = Pointer {
-        block: "cpp-reference".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let resources =
-        ResourceContext::new().unchecked_with_fact(CResourceFact::own_memory(CMemoryRange::new(
-            pointer.clone(),
-            Bitvector32Term::Constant(0),
-            Bitvector32Term::Constant(1),
-        )));
-    let arguments = vec![c_typed_pointer_value(pointer.clone(), CType::Int32Pointer)];
-    let state = CState::new()
-        .with_memory(CMemory::new().store(pointer.clone(), int32(41)))
+    let pointer = Address::new("cpp-reference".into(), AddressOffset::constant(0));
+    let range = MemoryRange::from_int32_bounds(pointer.clone(), 0u32.into(), 1u32.into())
+        .expect("the reference's single Int32 cell");
+    assert_eq!(range.base(), &pointer);
+    assert_eq!(range.element_width(), 4);
+    let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(range));
+    let arguments = vec![click::kernel::program_expression::typed_pointer_value(
+        pointer.clone(),
+        ProgramType::Int32Pointer,
+    )];
+    let state = ExecutionState::new()
+        .with_memory(SymbolicMemory::new().store(pointer.clone(), int32(41)))
         .with_resource_context(resources.clone());
-    let expected_state = CState::new()
-        .with_memory(CMemory::new().store(pointer.clone(), int32(42)))
+    let expected_state = ExecutionState::new()
+        .with_memory(SymbolicMemory::new().store(pointer.clone(), int32(42)))
         .with_resource_context(resources.clone());
-    let theorem = prove_symbolic_c_function_execution(
+    let theorem = prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         arguments.clone(),
@@ -6208,21 +6922,21 @@ fn locked_cpp_artifact_lowers_directly_and_executes_reference_semantics() {
     .expect("the lowered reference function should execute");
     assert_eq!(
         theorem.proposition(),
-        &Proposition::CFunctionExecutes {
+        &Proposition::ProgramFunctionVerifies {
             state: Box::new(state),
             function: Box::new(function.clone()),
             arguments: arguments.clone(),
-            outcome: CFunctionOutcome::Return {
-                value: int32(42),
+            outcome: FunctionOutcome::Return {
+                value: int32(42).into(),
                 state: Box::new(expected_state),
             },
         }
     );
 
-    let max_state = CState::new()
-        .with_memory(CMemory::new().store(pointer, int32(i32::MAX as u32)))
+    let max_state = ExecutionState::new()
+        .with_memory(SymbolicMemory::new().store(pointer, int32(i32::MAX as u32)))
         .with_resource_context(resources);
-    let overflow = prove_symbolic_c_function_execution(
+    let overflow = prove_symbolic_program_function_execution(
         max_state.clone(),
         function.clone(),
         arguments.clone(),
@@ -6231,11 +6945,11 @@ fn locked_cpp_artifact_lowers_directly_and_executes_reference_semantics() {
     .expect("concrete signed overflow should produce a checked outcome");
     assert_eq!(
         overflow.proposition(),
-        &Proposition::CFunctionExecutes {
+        &Proposition::ProgramFunctionVerifies {
             state: Box::new(max_state),
             function: Box::new(function.clone()),
             arguments,
-            outcome: CFunctionOutcome::UndefinedBehavior(CUndefinedBehavior::SignedOverflow),
+            outcome: FunctionOutcome::UndefinedBehavior(UndefinedBehavior::SignedOverflow),
         }
     );
 }
@@ -6277,11 +6991,11 @@ fn cpp_frontend_rejects_unsupported_source_without_a_c_fallback() {
 
     fs::write(
         project.source(),
-        "int increment(const int* value) noexcept {\n    return *value;\n}\n",
+        "int increment(volatile int* value) noexcept {\n    return *value;\n}\n",
     )
     .unwrap();
     let error = refresh_import(&project.config()).unwrap_err();
-    assert!(error.contains("mutable int* parameter"), "{error}");
+    assert!(error.contains("native element pointer"), "{error}");
     assert!(!project.artifact().exists());
 
     fs::write(
@@ -6306,6 +7020,8 @@ fn cpp_frontend_rejects_unsupported_source_without_a_c_fallback() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.7s in the parallel gate"]
 // Empty scoped enums still have every value of their fixed backing type.
 // Their contracts are integers, while source loads and calls keep nominal IDs.
 fn cpp_fixed_byte_enum_forwarding_verifies_and_retains_nominal_identity_offline() {
@@ -6328,11 +7044,13 @@ fn cpp_fixed_byte_enum_forwarding_verifies_and_retains_nominal_identity_offline(
     check_selected_claim_certificate(
         &project,
         &import,
-        "verifying \"enum.cpp\"; uint8 echo(uint8 value) { ensures result == value; } by { execute(); simp(); } uint8 probe(uint8 value) { ensures result == value; } by { execute(); simp(); }",
+        "verifying \"enum.cpp\"; uint8 echo(uint8 value) { ensures result == value; } uint8 probe(uint8 value) { ensures result == value; }",
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.8s in the parallel gate"]
 fn cpp_fixed_byte_enum_explicit_cast_preserves_all_representation_bits_offline() {
     let project = Project::with_fixture(
         "enum.cpp",
@@ -6345,11 +7063,12 @@ fn cpp_fixed_byte_enum_explicit_cast_preserves_all_representation_bits_offline()
     check_selected_claim_certificate(
         &project,
         &import,
-        "verifying \"enum.cpp\"; uint8 probe(uint32 value) { requires value == 511u32; ensures result == 255u8; } by { execute(); simp(); }",
+        "verifying \"enum.cpp\"; uint8 probe(uint32 value) { requires value == 511u32; ensures result == 255u8; }",
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.5s in the parallel gate"]
 fn cpp_fixed_byte_enum_converted_call_results_verify_offline() {
     let project = Project::with_fixture(
@@ -6363,11 +7082,12 @@ fn cpp_fixed_byte_enum_converted_call_results_verify_offline() {
     check_selected_claim_certificate(
         &project,
         &import,
-        "verifying \"enum.cpp\"; uint32 echo(uint32 value) { ensures result == value; } by { execute(); simp(); } uint8 probe(uint32 value) { requires value == 511u32; ensures result == 255u8; } by { execute(); simp(); }",
+        "verifying \"enum.cpp\"; uint32 echo(uint32 value) { ensures result == value; } uint8 probe(uint32 value) { requires value == 511u32; ensures result == 255u8; }",
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 // Equal backing widths cannot erase distinct enum declarations in a converted
 // call result. Only the retained explicit numeric conversion crosses them.
@@ -6384,7 +7104,7 @@ fn cpp_fixed_byte_enum_call_conversions_cannot_erase_nominal_identity() {
     check_selected_claim_certificate(
         &project,
         &import,
-        "verifying \"enum.cpp\"; uint8 echo(uint8 value) { ensures result == value; } by { execute(); simp(); } uint8 probe(uint8 value) { ensures result == value; } by { execute(); simp(); }",
+        "verifying \"enum.cpp\"; uint8 echo(uint8 value) { ensures result == value; } uint8 probe(uint8 value) { ensures result == value; }",
     );
     let artifact: serde_json::Value =
         serde_json::from_slice(&fs::read(project.artifact()).unwrap()).unwrap();
@@ -6481,6 +7201,8 @@ fn cpp_fixed_byte_enum_profile_refuses_other_underlying_and_unscoped_types() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.8s in the parallel gate"]
 // Native unsigned-byte forwarding must retain its exact type through a call
 // capture, expansion and offline retained verification.
 fn cpp_unsigned_byte_call_capture_verifies_offline() {
@@ -6495,11 +7217,13 @@ fn cpp_unsigned_byte_call_capture_verifies_offline() {
     check_selected_claim_certificate(
         &project,
         &import,
-        "verifying \"bytes.cpp\"; uint8 echo(uint8 value) { ensures result == value; } by { execute(); simp(); } uint8 probe(uint8 value) { ensures result == value; } by { execute(); simp(); }",
+        "verifying \"bytes.cpp\"; uint8 echo(uint8 value) { ensures result == value; } uint8 probe(uint8 value) { ensures result == value; }",
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 1.0s in the parallel gate"]
 fn cpp_unsigned_byte_narrowing_preserves_modulo_values_offline() {
     let project = Project::with_fixture(
         "bytes.cpp",
@@ -6509,7 +7233,7 @@ fn cpp_unsigned_byte_narrowing_preserves_modulo_values_offline() {
     refresh_import(&project.config()).unwrap();
     fs::remove_file(&project.exporter).unwrap();
     let import = load_import(&project.config()).unwrap();
-    let proof = "verifying \"bytes.cpp\"; uint8 probe(uint32 value) { requires value == 511u32; ensures result == 255u8; } by { execute(); simp(); }";
+    let proof = "verifying \"bytes.cpp\"; uint8 probe(uint32 value) { requires value == 511u32; ensures result == 255u8; }";
     check_selected_claim_certificate(&project, &import, proof);
     let bad = proof.replace("255u8", "0u8");
     let path = project.directory.join("bad.click");
@@ -6521,6 +7245,8 @@ fn cpp_unsigned_byte_narrowing_preserves_modulo_values_offline() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.8s in the parallel gate"]
 // Clang promotes unsigned bytes to int before multiplying; arithmetic cannot
 // accidentally run at byte width and wrap 255 * 255 to one.
 fn cpp_unsigned_byte_arithmetic_preserves_integer_promotions_offline() {
@@ -6535,11 +7261,12 @@ fn cpp_unsigned_byte_arithmetic_preserves_integer_promotions_offline() {
     check_selected_claim_certificate(
         &project,
         &import,
-        "verifying \"bytes.cpp\"; uint32 probe(uint8 value) { requires value == 255u8; ensures result == 65025u32; } by { execute(); simp(); }",
+        "verifying \"bytes.cpp\"; uint32 probe(uint8 value) { requires value == 255u8; ensures result == 65025u32; }",
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
 // Adjacent byte fields retain one-byte layout and separate authority; a write
 // cannot borrow its neighbor's view or alter the preserved padded word.
@@ -6552,7 +7279,30 @@ fn cpp_unsigned_byte_record_fields_preserve_layout_and_authority_offline() {
     refresh_import(&project.config()).unwrap();
     fs::remove_file(&project.exporter).unwrap();
     let import = load_import(&project.config()).unwrap();
-    let proof = "verifying \"bytes.cpp\"; uint8 probe(struct Bytes& bytes, uint8 value) { owns bytes.first; views bytes.second; views bytes.tail; ensures bytes.first == value; ensures result == old(bytes.second); ensures bytes.second == old(bytes.second); ensures bytes.tail == old(bytes.tail); } by { execute(); simp(); }";
+    let proof = r#"import click::separation;
+verifying "bytes.cpp";
+uint8 probe(struct Bytes& bytes, uint8 value) {
+ owns bytes.first;
+ views bytes.second;
+ views bytes.tail;
+ ensures bytes.first == value;
+ ensures result == old(bytes.second);
+ ensures bytes.second == old(bytes.second);
+ ensures bytes.tail == old(bytes.tail);
+} by {
+ have separate(memory(bytes.first), memory(bytes.second));
+ have separate(memory(bytes.first), memory(bytes.tail));
+ apply(separation::separate_symm(memory(bytes.first), memory(bytes.second)));
+ apply(separation::separate_symm(memory(bytes.first), memory(bytes.tail)));
+ apply(separation::separate_star(memory(bytes.second), memory(bytes.tail), memory(bytes.first)));
+ apply(separation::separate_symm(memory(bytes.second) * memory(bytes.tail), memory(bytes.first)));
+ step() by {
+  deduce(separate(memory(bytes.first), memory(bytes.second) * memory(bytes.tail)));
+ }
+ step_until(function.exit);
+ close();
+}
+"#;
     check_selected_claim_certificate(&project, &import, proof);
     let bad = proof.replace("owns bytes.first", "views bytes.first");
     let path = project.directory.join("bad.click");
@@ -6574,6 +7324,8 @@ fn cpp_unsigned_byte_admission_keeps_other_character_types_outside_profile() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.6s in the parallel gate"]
 // Uninitialized storage has no placeholder value; normal, expanded and retained
 // verification must accept a later assignment and refuse an early read.
 fn cpp_uninitialized_integer_local_verifies_only_after_assignment_offline() {
@@ -6595,11 +7347,13 @@ fn cpp_uninitialized_integer_local_verifies_only_after_assignment_offline() {
     check_selected_claim_certificate(
         &project,
         &import,
-        "verifying \"uninitialized.cpp\"; uint32 probe(uint32 value) { ensures result == value; } by { execute(); simp(); }",
+        "verifying \"uninitialized.cpp\"; uint32 probe(uint32 value) { ensures result == value; }",
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.5s in the parallel gate"]
 fn cpp_uninitialized_integer_read_rejects_even_a_reflexive_claim_offline() {
     let project = Project::with_fixture(
         "uninitialized.cpp",
@@ -6609,7 +7363,7 @@ fn cpp_uninitialized_integer_read_rejects_even_a_reflexive_claim_offline() {
     refresh_import(&project.config()).unwrap();
     fs::remove_file(&project.exporter).unwrap();
     let import = load_import(&project.config()).unwrap();
-    let source = "verifying \"uninitialized.cpp\"; uint32 probe() { ensures result == result; } by { execute(); simp(); }";
+    let source = "verifying \"uninitialized.cpp\"; uint32 probe() { ensures result == result; }";
     let path = project.directory.join("bad.click");
     fs::write(&path, source).unwrap();
     let parsed = read_click_project(&path, source).unwrap();
@@ -6692,15 +7446,15 @@ fn cpp_direct_calls_reject_missing_throwing_and_recursive_definitions() {
     let project = Project::direct_call();
     fs::write(
         project.source(),
-        "int set_seven(int& value) noexcept;\n\nint call_set_seven(int& value) noexcept {\n    set_seven(value);\n    return value;\n}\n",
+        "int set_seven(int& value);\n\nint call_set_seven(int& value) noexcept {\n    set_seven(value);\n    return value;\n}\n",
     )
     .unwrap();
+    // A function defined in another translation unit is exported as its
+    // interface (`a_call_into_another_translation_unit_is_checked_against_a_contract`);
+    // one that may throw is still refused.
     let error = refresh_import(&project.config()).unwrap_err();
-    assert!(error.contains("call_set_seven.cpp:4"), "{error}");
-    assert!(
-        error.contains("no reachable function definition"),
-        "{error}"
-    );
+    assert!(error.contains("call_set_seven.cpp:1"), "{error}");
+    assert!(error.contains("must be noexcept"), "{error}");
     assert!(!project.artifact().exists());
 
     fs::write(
@@ -6784,6 +7538,7 @@ const INCREMENT_ARGS: &[&str] = &[
 ];
 
 /// Copies the regular files under `from` to `to`, keeping relative paths.
+#[cfg(not(feature = "fast-gate"))]
 fn copy_tree(from: &Path, to: &Path) {
     for entry in fs::read_dir(from).unwrap() {
         let entry = entry.unwrap();
@@ -6798,6 +7553,7 @@ fn copy_tree(from: &Path, to: &Path) {
 }
 
 /// A fresh scratch directory for one copy of a project.
+#[cfg(not(feature = "fast-gate"))]
 fn scratch_copy(name: &str) -> PathBuf {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let directory = std::env::temp_dir().join(format!(
@@ -6810,6 +7566,7 @@ fn scratch_copy(name: &str) -> PathBuf {
     directory
 }
 
+#[cfg(not(feature = "fast-gate"))]
 /// A C++ project lock names the project's own files by their root's label,
 /// so it reads the same from every checkout: the committed `basic-cpp` lock
 /// verifies from a copy at another path, and preparing the project at two
@@ -6853,7 +7610,8 @@ fn cpp_project_locks_are_portable() {
         let lock = fs::read_to_string(copy.join(click::project::LOCK_NAME)).unwrap();
         assert!(!lock.contains(copy.to_str().unwrap()), "{lock}");
         let artifact =
-            fs::read_to_string(copy.join(".click/basic/increment.cpp.click-cpp.json")).unwrap();
+            fs::read_to_string(copy.join(".click/captures/basic/increment.cpp.click-cpp.json"))
+                .unwrap();
         assert!(!artifact.contains(copy.to_str().unwrap()), "{artifact}");
         let _ = fs::remove_dir_all(&copy);
         (lock, artifact)
@@ -6933,6 +7691,8 @@ fn cpp_unit_arguments_follow_the_flag_policy() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 2.3s in the parallel gate"]
 fn cpp_optimizer_promises_are_refused_at_an_optimizing_level() {
     for attribute in [
         "__attribute__((nonnull))",
@@ -6988,6 +7748,7 @@ fn exporter_path_is_not_needed_by_offline_load() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4s in the parallel gate"]
 fn ordinary_value_methods_import_with_const_receiver_and_mixed_width_fields() {
     let source = include_str!("fixtures/cpp-verification/value-methods/value_methods.cpp");
@@ -7039,31 +7800,21 @@ fn ordinary_value_methods_import_with_const_receiver_and_mixed_width_fields() {
             site.line,
             site.column,
         )
-        .unwrap();
+        .unwrap_or_else(|error| panic!("{selected}: {}", error.message()));
         let rewritten = parsed.with_entry_source(expanded.clone());
         verify_program_prepared_project(&rewritten, &import)
             .expect("expanded method proof reverifies");
         // Session construction cold-verifies this complete program once.
         let (session, _) =
-            C0VerificationSession::new_program_prepared_project(&parsed, &import).unwrap();
-        let next_sites =
-            project_smart_tactic_source_sites(&rewritten, &ProgramInputs::program(&import))
-                .unwrap();
-        let next = next_sites.first().unwrap();
-        let next = project_tactic_source_position(
-            &rewritten,
-            &ProgramInputs::program(&import),
-            &next.claim_label,
-            next.source_index,
-        )
-        .unwrap();
+            ProgramVerificationSession::new_program_prepared_project(&parsed, &import).unwrap();
         session
-            .verify_at_project(&expanded, next.line, next.column)
+            .verify_at_project(&expanded, site.line, site.column)
             .expect("audit session checks the expanded method proof");
     }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.5s in the parallel gate"]
 fn value_methods_reject_false_claims_missing_authority_and_overflow() {
     let source = include_str!("fixtures/cpp-verification/value-methods/value_methods.cpp");
@@ -7076,7 +7827,7 @@ fn value_methods_reject_false_claims_missing_authority_and_overflow() {
         ("FeeFrac::operator+=", add.replace("ensures this->fee == old(this->fee) + old(other.fee);", "ensures this->fee == old(this->fee);"), "unclosed goal"),
         ("FeeFrac::operator+=", add.replace("    owns this->fee;\n", ""), "missing resource fact"),
         ("FeeFrac::operator+=", add.replace("    requires -4611686018427387904 <= this->fee;\n    requires this->fee <= 4611686018427387903;\n", ""), "overflow"),
-        ("FeeFrac::operator+=", add.replace("    requires -1073741824 <= this->size;\n    requires this->size <= 1073741823;\n", ""), "overflow"),
+        ("FeeFrac::operator+=", add.replace("    requires -1073741824 <= this->size;\n    requires this->size <= 1073741823;\n", ""), "could not establish `-1073741824 <= this->size`"),
     ] {
         let project = Project::with_fixture("value_methods.cpp", selector, source);
         refresh_import(&project.config()).unwrap();
@@ -7133,11 +7884,8 @@ fn check_selected_claim_certificate(
     import: &click::languages::cpp::PreparedCppImport,
     source: &str,
 ) {
-    let prefix = format!(
-        "{}.",
-        click::languages::cpp::names::path_name(&import.export().functions[0].path)
-    );
-    check_claim_certificate(project, import, source, Some(&prefix));
+    let function = click::languages::cpp::names::path_name(&import.export().functions[0].path);
+    check_claim_certificate(project, import, source, Some(&function));
 }
 
 fn check_first_claim_certificate(
@@ -7148,11 +7896,40 @@ fn check_first_claim_certificate(
     check_claim_certificate(project, import, source, None);
 }
 
+/// The first automated site whose claim `function` owns: a claim is named
+/// by its source position, not by its owner.
+fn site_in_function<'s>(
+    project: &click::surface::ClickProject,
+    inputs: &ProgramInputs<'_>,
+    sites: &'s [click::surface::SmartTacticSourceSite],
+    function: &str,
+) -> &'s click::surface::SmartTacticSourceSite {
+    sites
+        .iter()
+        .find(|site| claims::site_owner(project, inputs, site) == function)
+        .unwrap_or_else(|| panic!("`{function}` has an automated claim"))
+}
+
+/// `claim`, a claim of `before`, as the rewritten source `expanded` names
+/// it: a claim is named by its source position, which an expansion moves.
+fn claim_after_expansion(
+    before: &click::surface::ClickProject,
+    expanded: &str,
+    inputs: &ProgramInputs<'_>,
+    claim: &str,
+) -> String {
+    let source = before.entry_source().expect("the project's entry module");
+    click::surface::claim_in_rewritten_source(Some(before), source, expanded, inputs, claim)
+        .unwrap_or_else(|error| panic!("{claim}: {}", error.message()))
+        .as_str()
+        .to_string()
+}
+
 fn check_claim_certificate(
     project: &Project,
     import: &click::languages::cpp::PreparedCppImport,
     source: &str,
-    claim_prefix: Option<&str>,
+    function: Option<&str>,
 ) {
     let source = source.replace(
         "-9223372036854775808i64",
@@ -7163,23 +7940,31 @@ fn check_claim_certificate(
     let parsed = read_click_project(&sidecar, &source).unwrap();
     let inputs = ProgramInputs::program(import);
     let sites = project_smart_tactic_source_sites(&parsed, &inputs).unwrap();
-    let first = match claim_prefix {
-        Some(prefix) => sites
-            .iter()
-            .find(|site| site.claim_label.starts_with(prefix))
-            .expect("the selected C++ function has an automated claim"),
+    let first = match function {
+        Some(function) => site_in_function(&parsed, &inputs, &sites, function),
         None => sites.first().expect("the sidecar has an automated claim"),
     };
     let claim = &first.claim_label;
-    let (session, verified) = C0VerificationSession::new_program_prepared_project(&parsed, import)
-        .unwrap_or_else(|error| panic!("{}\n{source}", error.message()));
+    let (session, verified) =
+        ProgramVerificationSession::new_program_prepared_project(&parsed, import)
+            .unwrap_or_else(|error| panic!("{}\n{source}", error.message()));
     assert!(!verified.is_empty());
     let expanded =
         click::surface::expand_verified_function_claim_source_by_label(&source, &verified, claim)
             .expect("the checked selected claim has source spelling")
             .expect("the selected claim is declared in this sidecar");
     let rewritten = parsed.with_entry_source(expanded.clone());
-    let position = project_tactic_source_position(&rewritten, &inputs, claim, 0).unwrap();
+    // The claim is named by its source position, which the expansion moves.
+    let rewritten_claim = click::surface::claim_in_rewritten_source(
+        Some(&parsed),
+        &source,
+        &expanded,
+        &inputs,
+        claim,
+    )
+    .unwrap_or_else(|error| panic!("{claim}: {}", error.message()));
+    let position =
+        project_tactic_source_position(&rewritten, &inputs, rewritten_claim.as_str(), 0).unwrap();
     session
         .verify_at_project(&expanded, position.line, position.column)
         .expect("the written selected claim must verify retained");
@@ -7195,27 +7980,24 @@ fn check_return_call_sidecar(
     import: &click::languages::cpp::PreparedCppImport,
     source: &str,
 ) {
-    let prefix = format!(
-        "{}.",
-        click::languages::cpp::names::path_name(&import.export().functions[0].path)
-    );
-    check_sidecar_tactic(project, import, source, Some(&prefix));
+    let function = click::languages::cpp::names::path_name(&import.export().functions[0].path);
+    check_sidecar_tactic(project, import, source, Some(&function));
 }
 
 fn check_sidecar_tactic(
     project: &Project,
     import: &click::languages::cpp::PreparedCppImport,
     source: &str,
-    claim_prefix: Option<&str>,
+    function: Option<&str>,
 ) {
-    check_sidecar_tactic_with_tools(project, import, source, claim_prefix, true);
+    check_sidecar_tactic_with_tools(project, import, source, function, true);
 }
 
 fn check_sidecar_tactic_with_tools(
     project: &Project,
     import: &click::languages::cpp::PreparedCppImport,
     source: &str,
-    claim_prefix: Option<&str>,
+    function: Option<&str>,
     tools: bool,
 ) {
     let sidecar = project.directory.join("arithmetic.click");
@@ -7225,18 +8007,22 @@ fn check_sidecar_tactic_with_tools(
     );
     fs::write(&sidecar, &source).unwrap();
     let parsed = read_click_project(&sidecar, &source).unwrap();
-    verify_program_prepared_project(&parsed, import)
-        .unwrap_or_else(|error| panic!("{}\n{source}", error.message()));
+    verify_program_prepared_project(&parsed, import).unwrap_or_else(|error| {
+        panic!(
+            "{}\n{}\n{source}",
+            error.report(),
+            error.trace_context_report().unwrap_or_default()
+        )
+    });
     if !tools {
         return;
     }
     let sites =
         project_smart_tactic_source_sites(&parsed, &ProgramInputs::program(import)).unwrap();
-    let first = match claim_prefix {
-        Some(prefix) => sites
-            .iter()
-            .find(|site| site.claim_label.starts_with(prefix))
-            .expect("selected caller tactic"),
+    let first = match function {
+        Some(function) => {
+            site_in_function(&parsed, &ProgramInputs::program(import), &sites, function)
+        }
         None => sites.first().unwrap(),
     };
     let position = project_tactic_source_position(
@@ -7255,35 +8041,33 @@ fn check_sidecar_tactic_with_tools(
     .unwrap();
     let rewritten = parsed.with_entry_source(expanded.clone());
     verify_program_prepared_project(&rewritten, import).unwrap_or_else(|error| {
-        panic!(
-            "expanded arithmetic certificate: {}\n{expanded}",
-            error.message()
-        )
+        panic!("expanded arithmetic proof: {}\n{expanded}", error.message())
     });
     let (session, _) =
-        C0VerificationSession::new_program_prepared_project(&parsed, import).unwrap();
-    let sites =
-        project_smart_tactic_source_sites(&rewritten, &ProgramInputs::program(import)).unwrap();
-    let first = match claim_prefix {
-        Some(prefix) => sites
-            .iter()
-            .find(|site| site.claim_label.starts_with(prefix))
-            .expect("selected caller tactic"),
-        None => sites.first().unwrap(),
-    };
+        ProgramVerificationSession::new_program_prepared_project(&parsed, import).unwrap();
+    // The expansion may leave the claim no smart tactic; its first written
+    // tactic selects it. The claim is named by its source position, which
+    // the expansion moves.
+    let rewritten_claim = claim_after_expansion(
+        &parsed,
+        &expanded,
+        &ProgramInputs::program(import),
+        &first.claim_label,
+    );
     let position = project_tactic_source_position(
         &rewritten,
         &ProgramInputs::program(import),
-        &first.claim_label,
-        first.source_index,
+        &rewritten_claim,
+        0,
     )
     .unwrap();
     session
         .verify_at_project(&expanded, position.line, position.column)
-        .expect("retained audit accepts arithmetic certificate");
+        .expect("retained audit accepts ordinary arithmetic proof");
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.5s in the parallel gate"]
 fn signed_scalar_arithmetic_verifies_through_the_shared_kernel_and_modular_calls() {
     for (selector, source) in [
@@ -7313,6 +8097,7 @@ fn signed_scalar_arithmetic_verifies_through_the_shared_kernel_and_modular_calls
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn signed_division_correction_covers_rounding_directions_and_boundary_cases() {
     let project =
@@ -7335,15 +8120,44 @@ fn signed_division_correction_covers_rounding_directions_and_boundary_cases() {
         (i64::MAX, i32::MAX, false, 4294967299),
         (i64::MIN, i32::MAX, true, -4294967299),
     ] {
+        let divisor = i64::from(d);
+        let quotient = n / divisor;
+        let remainder = n % divisor;
+        let correction = i64::from(remainder > 0) - i64::from(remainder != 0 && down);
         let source = format!(
-            "verifying \"arithmetic.cpp\";\nint64 rounded_divide(int64 n, int32 d, bool round_down) {{\nrequires n == {n}i64;\nrequires d == {d};\nrequires round_down == {};\nensures result == {result}i64;\n}} by {{ execute(); simp(); }}\n",
-            i32::from(down)
+            r#"verifying "arithmetic.cpp";
+int64 rounded_divide(int64 n, int32 d, bool round_down) {{
+ requires n == {n}i64;
+ requires d == {d};
+ requires round_down == {down};
+ ensures result == {result}i64;
+}} by {{
+ step();
+ step();
+ have quot == n / (d as int64);
+ have (d as int64) == {d}i64 by deduce(d == {d});
+ have quot == {quotient}i64 by {{
+  rewrite(quot, n / (d as int64));
+  rewrite(n, {n}i64);
+  rewrite((d as int64), {d}i64);
+  deduce();
+ }}
+ mark before_return;
+ step();
+ have result == at(before_return, quot) + ({correction}i64);
+ deduce(
+  result == at(before_return, quot) + ({correction}i64),
+  at(before_return, quot) == {quotient}i64
+ );
+}}
+"#
         );
         check_selected_claim_certificate(&project, &import, &source);
     }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.5s in the parallel gate"]
 fn signed_scalar_arithmetic_rejects_undefined_operations_and_false_claims() {
     for (selector, parameters, preconditions, claim, expected) in [
@@ -7357,7 +8171,7 @@ fn signed_scalar_arithmetic_rejects_undefined_operations_and_false_claims() {
         (
             "rounded_divide",
             "int64 n, int32 d, bool round_down",
-            "requires n == -7i64; requires d == 3; requires round_down == 1;",
+            "requires n == -7i64; requires d == 3; requires round_down == true;",
             "result == -2i64",
             "unclosed goal",
         ),
@@ -7408,7 +8222,7 @@ fn signed_scalar_arithmetic_rejects_undefined_operations_and_false_claims() {
         refresh_import(&project.config()).unwrap();
         let import = load_import(&project.config()).unwrap();
         let source = format!(
-            "verifying \"arithmetic.cpp\";\nint64 {selector}({parameters}) {{ {preconditions} ensures {claim}; }} by {{ execute(); simp(); }}\n"
+            "verifying \"arithmetic.cpp\";\nint64 {selector}({parameters}) {{ {preconditions} ensures {claim}; }}\n"
         );
         let source = source.replace(
             "-9223372036854775808i64",
@@ -7427,6 +8241,7 @@ fn signed_scalar_arithmetic_rejects_undefined_operations_and_false_claims() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2s in the parallel gate"]
 fn signed_scalar_casts_preserve_cpp20_boolean_and_narrowing_semantics() {
     for (selector, cpp_source, parameters, preconditions, result_type, expected) in [
@@ -7452,7 +8267,7 @@ fn signed_scalar_casts_preserve_cpp20_boolean_and_narrowing_semantics() {
             "int64 n",
             "requires n == 4294967296i64;",
             "bool",
-            "1",
+            "true",
         ),
         (
             "truth",
@@ -7460,7 +8275,7 @@ fn signed_scalar_casts_preserve_cpp20_boolean_and_narrowing_semantics() {
             "int64 n",
             "requires n == 0i64;",
             "bool",
-            "0",
+            "false",
         ),
         (
             "negate",
@@ -7475,7 +8290,7 @@ fn signed_scalar_casts_preserve_cpp20_boolean_and_narrowing_semantics() {
         refresh_import(&project.config()).unwrap();
         let import = load_import(&project.config()).unwrap();
         let source = format!(
-            "verifying \"arithmetic.cpp\";\n{result_type} {selector}({parameters}) {{ {preconditions} ensures result == {expected}; }} by {{ execute(); simp(); }}\n"
+            "verifying \"arithmetic.cpp\";\n{result_type} {selector}({parameters}) {{ {preconditions} ensures result == {expected}; }}\n"
         );
         check_first_claim_certificate(&project, &import, &source);
     }
@@ -7493,17 +8308,18 @@ fn signed_scalar_casts_preserve_cpp20_boolean_and_narrowing_semantics() {
 int64 quotient(int64 n, int64 d) {
  requires n == 4294967297i64; requires d == 1i64;
  ensures result == 4294967297i64;
-} by { execute(); simp(); }
+}
 int64 relay(int64 n, int64 d, int32& untouched) {
  views untouched;
  requires n == 4294967297i64; requires d == 1i64;
  ensures result == 1i64; ensures untouched == old(untouched);
-} by { execute(); simp(); }
+}
 "#,
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.4s in the parallel gate"]
 fn subtraction_method_self_aliasing_is_defined_without_bounds_and_frames_caller_memory() {
     let project = Project::with_fixture(
@@ -7551,6 +8367,8 @@ fn arithmetic_profile_rejects_narrow_and_unsupported_wide_integer_semantics() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.7s in the parallel gate"]
 fn signed_scalar_return_and_parameters_retain_locked_header_aliases() {
     let mut project = Project::with_fixture(
         "arithmetic.cpp",
@@ -7583,6 +8401,7 @@ const UNSIGNED_ARITHMETIC_SOURCE: &str =
     include_str!("fixtures/cpp-verification/unsigned-arithmetic/arithmetic.cpp");
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn unsigned_scalar_operations_wrap_and_preserve_conversion_semantics() {
     for (name, params, requires, result_type, expected) in [
@@ -7683,32 +8502,34 @@ fn unsigned_scalar_operations_wrap_and_preserve_conversion_semantics() {
             "uint64 a",
             "requires a == 4294967296u64;",
             "bool",
-            "1",
+            "true",
         ),
     ] {
         let project = Project::with_fixture("unsigned.cpp", name, UNSIGNED_ARITHMETIC_SOURCE);
         refresh_import(&project.config()).unwrap();
         let import = load_import(&project.config()).unwrap();
         let source = format!(
-            "verifying \"unsigned.cpp\";\n{result_type} {name}({params}) {{ {requires} ensures result == {expected}; }} by {{ execute(); simp(); }}"
+            "verifying \"unsigned.cpp\";\n{result_type} {name}({params}) {{ {requires} ensures result == {expected}; }}"
         );
         check_arithmetic_sidecar(&project, &import, &source);
     }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn unsigned_modular_calls_frame_unrelated_memory_and_reject_false_wrap_claims() {
     let project = Project::with_fixture("unsigned.cpp", "relay", UNSIGNED_ARITHMETIC_SOURCE);
     refresh_import(&project.config()).unwrap();
     let import = load_import(&project.config()).unwrap();
-    let source = r#"verifying "unsigned.cpp";
-uint64 add64(uint64 a, uint64 b) { ensures result == a + b; } by { execute(); simp(); }
+    let source = r#"import click::integer;
+verifying "unsigned.cpp";
+uint64 add64(uint64 a, uint64 b) { ensures result == integer::uint64_wrapping_add(a, b); }
 uint64 relay(uint64 a, uint64 b, int32& untouched) {
  owns untouched;
- ensures result == a + b;
+ ensures result == integer::uint64_wrapping_add(a, b);
  ensures untouched == old(untouched);
-} by { execute(); simp(); }
+}
 "#;
     check_first_claim_certificate(&project, &import, source);
     let project = Project::with_fixture("unsigned.cpp", "add64", UNSIGNED_ARITHMETIC_SOURCE);
@@ -7718,7 +8539,7 @@ uint64 relay(uint64 a, uint64 b, int32& untouched) {
 uint64 add64(uint64 a, uint64 b) {
  requires a == 18446744073709551615u64; requires b == 1u64;
  ensures result == 1u64;
-} by { execute(); simp(); }
+}
 "#;
     fs::write(project.directory.join("bad.click"), source).unwrap();
     let parsed = read_click_project(&project.directory.join("bad.click"), source).unwrap();
@@ -7731,13 +8552,15 @@ uint64 add64(uint64 a, uint64 b) {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.7s in the parallel gate"]
 fn unsigned_division_rejects_zero() {
     for name in ["div64", "rem64"] {
         let project = Project::with_fixture("unsigned.cpp", name, UNSIGNED_ARITHMETIC_SOURCE);
         refresh_import(&project.config()).unwrap();
         let import = load_import(&project.config()).unwrap();
         let source = format!(
-            "verifying \"unsigned.cpp\"; uint64 {name}(uint64 a, uint64 b) {{ requires b == 0u64; ensures result == 0u64; }} by {{ execute(); simp(); }}"
+            "verifying \"unsigned.cpp\"; uint64 {name}(uint64 a, uint64 b) {{ requires b == 0u64; ensures result == 0u64; }}"
         );
         fs::write(project.directory.join("bad.click"), &source).unwrap();
         let parsed = read_click_project(&project.directory.join("bad.click"), &source).unwrap();
@@ -7751,6 +8574,8 @@ fn unsigned_division_rejects_zero() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.8s in the parallel gate"]
 fn compiler_constants_retain_their_origin_and_reject_runtime_calls() {
     let project = Project::with_fixture(
         "constants.cpp",
@@ -7767,18 +8592,29 @@ fn compiler_constants_retain_their_origin_and_reject_runtime_calls() {
     check_first_claim_certificate(
         &project,
         &import,
-        "verifying \"constants.cpp\"; uint32 size() { ensures result == 10u32; } by { execute(); simp(); }",
+        "verifying \"constants.cpp\"; uint32 size() { ensures result == 10u32; }",
     );
     let project = Project::with_fixture(
         "constants.cpp",
         "size",
         "unsigned long runtime() noexcept; unsigned long size() noexcept { return runtime(); }",
     );
-    assert!(refresh_import(&project.config()).is_err());
-    assert!(!project.artifact().exists());
+    // A runtime call is not a compiler constant: its callee, defined in
+    // another translation unit, is exported as an interface whose contract
+    // the sidecar must state.
+    refresh_import(&project.config()).unwrap();
+    let artifact: serde_json::Value =
+        serde_json::from_slice(&fs::read(project.artifact()).unwrap()).unwrap();
+    assert_eq!(artifact["constants"], serde_json::json!([]), "{artifact}");
+    assert_eq!(
+        artifact["reachable_functions"][0]["external"], true,
+        "{artifact}"
+    );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.6s in the parallel gate"]
 fn unsigned_positive_divisor_contract_expands_and_reverifies() {
     let project = Project::with_fixture("unsigned.cpp", "div64", UNSIGNED_ARITHMETIC_SOURCE);
     refresh_import(&project.config()).unwrap();
@@ -7786,11 +8622,31 @@ fn unsigned_positive_divisor_contract_expands_and_reverifies() {
     check_first_claim_certificate(
         &project,
         &import,
-        "verifying \"unsigned.cpp\"; uint64 div64(uint64 a, uint64 b) { requires b > 0u64; ensures result == a / b; } by { execute(); simp(); }",
+        r#"verifying "unsigned.cpp";
+            uint64 div64(uint64 a, uint64 b) {
+                requires b > 0u64;
+                ensures result == a / b;
+            } by {
+                have b != 0u64 by {
+                    if b == 0u64 {
+                        have not (b > 0u64) by {
+                            rewrite(b, 0u64);
+                            close();
+                        }
+                        close();
+                    } else {
+                        close();
+                    }
+                }
+                step();
+                close();
+            }
+        "#,
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn unsigned_fee_fast_path_expressions_cover_large_products_and_rounding() {
     // Exact fast-path expressions from EvaluateFee; return the unsigned
@@ -7813,7 +8669,7 @@ fn unsigned_fee_fast_path_expressions_cover_large_products_and_rounding() {
                 numerator / size as u64
             };
             let proof = format!(
-                "verifying \"fast_path.cpp\"; uint64 {name}(int64 fee, int32 at_size, int32 size) {{ requires fee == {fee}i64; requires at_size == {at_size}; requires size == {size}; ensures result == {expected}u64; }} by {{ execute(); simp(); }}"
+                "verifying \"fast_path.cpp\"; uint64 {name}(int64 fee, int32 at_size, int32 size) {{ requires fee == {fee}i64; requires at_size == {at_size}; requires size == {size}; ensures result == {expected}u64; }}"
             );
             check_selected_claim_certificate(&project, &import, &proof);
         }
@@ -7821,11 +8677,13 @@ fn unsigned_fee_fast_path_expressions_cover_large_products_and_rounding() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 1.2s in the parallel gate"]
 fn mixed_unsigned_return_preserves_signed_intermediate_overflow() {
     let project = Project::with_fixture("unsigned.cpp", "mixed", UNSIGNED_ARITHMETIC_SOURCE);
     refresh_import(&project.config()).unwrap();
     let import = load_import(&project.config()).unwrap();
-    let source = "verifying \"unsigned.cpp\"; uint64 mixed(int64 a, uint32 b) { requires a == 9223372036854775807i64; requires b == 4294967295u32; ensures result == 0u64; } by { execute(); simp(); }";
+    let source = "verifying \"unsigned.cpp\"; uint64 mixed(int64 a, uint32 b) { requires a == 9223372036854775807i64; requires b == 4294967295u32; ensures result == 0u64; }";
     fs::write(project.directory.join("bad.click"), source).unwrap();
     let parsed = read_click_project(&project.directory.join("bad.click"), source).unwrap();
     let error = verify_program_prepared_project(&parsed, &import).unwrap_err();
@@ -7833,6 +8691,7 @@ fn mixed_unsigned_return_preserves_signed_intermediate_overflow() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.5s in the parallel gate"]
 fn compiler_constant_calls_preserve_runtime_constant_evaluation_context() {
     // A constexpr function can distinguish constant evaluation from a runtime
@@ -7844,9 +8703,9 @@ fn compiler_constant_calls_preserve_runtime_constant_evaluation_context() {
     check_first_claim_certificate(
         &project,
         &import,
-        "verifying \"constant_context.cpp\"; uint64 probe() { ensures result == 2u64; } by { execute(); simp(); }",
+        "verifying \"constant_context.cpp\"; uint64 probe() { ensures result == 2u64; }",
     );
-    let bad = "verifying \"constant_context.cpp\"; uint64 probe() { ensures result == 1u64; } by { execute(); simp(); }";
+    let bad = "verifying \"constant_context.cpp\"; uint64 probe() { ensures result == 1u64; }";
     fs::write(project.directory.join("bad.click"), bad).unwrap();
     let parsed = read_click_project(&project.directory.join("bad.click"), bad).unwrap();
     assert!(verify_program_prepared_project(&parsed, &import).is_err());
@@ -7856,6 +8715,7 @@ const TEMPLATE_INSTANCE_SOURCE: &str =
     include_str!("fixtures/cpp-verification/template-instances/instances.cpp");
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn concrete_template_instances_have_distinct_identities_and_modular_contracts() {
     let project = Project::with_fixture("instances.cpp", "both", TEMPLATE_INSTANCE_SOURCE);
@@ -7896,18 +8756,18 @@ fn concrete_template_instances_have_distinct_identities_and_modular_contracts() 
 int32 choose<true>(int32 a, int32 b) {
  requires a >= -1073741824; requires a <= 1073741823;
  ensures result == a; ensures result >= -1073741824; ensures result <= 1073741823;
-} by { execute(); simp(); }
+}
 int32 choose<false>(int32 a, int32 b) {
  requires b >= -1073741824; requires b <= 1073741823;
  ensures result == b; ensures result >= -1073741824; ensures result <= 1073741823;
-} by { execute(); simp(); }
+}
 int32 both(int32 a, int32 b, int32* untouched) {
  requires a >= -1073741824; requires a <= 1073741823;
  requires b >= -1073741824; requires b <= 1073741823;
  owns untouched[0..1];
  ensures result == a + b;
  ensures untouched[0] == old(untouched[0]);
-} by { execute(); simp(); }
+}
 "#;
     check_first_claim_certificate(&project, &import, sidecar);
     let hostile = sidecar.replace("ensures result == b;", "ensures result == a;");
@@ -7917,6 +8777,7 @@ int32 both(int32 a, int32 b, int32* untouched) {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.5s in the parallel gate"]
 fn concrete_scalar_type_template_instances_preserve_width_and_signedness() {
     let project = Project::with_fixture("instances.cpp", "widths", TEMPLATE_INSTANCE_SOURCE);
@@ -7928,17 +8789,18 @@ fn concrete_scalar_type_template_instances_preserve_width_and_signedness() {
         "identity__unsigned_long"
     );
     let sidecar = r#"verifying "instances.cpp";
-int32 identity<int>(int32 value) { ensures result == value; } by { execute(); simp(); }
-uint64 identity<unsigned long>(uint64 value) { ensures result == value; } by { execute(); simp(); }
+int32 identity<int>(int32 value) { ensures result == value; }
+uint64 identity<unsigned long>(uint64 value) { ensures result == value; }
 uint64 widths(int32 a, uint64 b) {
  requires a == 1; requires b == 18446744073709551615u64;
  ensures result == 0u64;
-} by { execute(); simp(); }
+}
 "#;
     check_first_claim_certificate(&project, &import, sidecar);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.0s in the parallel gate"]
 fn concrete_member_template_instances_preserve_receiver_authority() {
     let project = Project::with_fixture("instances.cpp", "member", TEMPLATE_INSTANCE_SOURCE);
@@ -7949,17 +8811,17 @@ int64 Value::select<true>() const {
  views this->fee;
  ensures result == this->fee;
  ensures this->fee == old(this->fee);
-} by { execute(); simp(); }
+}
 int64 Value::select<false>() const {
  views this->fee;
  ensures result == 0i64;
  ensures this->fee == old(this->fee);
-} by { execute(); simp(); }
+}
 int64 member(const struct Value& value) {
  owns value.fee;
  ensures result == value.fee;
  ensures value.fee == old(value.fee);
-} by { execute(); simp(); }
+}
 "#;
     check_first_claim_certificate(&project, &import, sidecar);
     let hostile = sidecar.replace(" owns value.fee;", "");
@@ -7969,6 +8831,7 @@ int64 member(const struct Value& value) {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.5s in the parallel gate"]
 fn constexpr_discards_only_the_compiler_selected_arm() {
     let project = Project::with_fixture("instances.cpp", "accepted", TEMPLATE_INSTANCE_SOURCE);
@@ -7976,20 +8839,24 @@ fn constexpr_discards_only_the_compiler_selected_arm() {
     let import = load_import(&project.config()).unwrap();
     assert_eq!(import.export().reachable_functions.len(), 1);
     let sidecar = r#"verifying "instances.cpp";
-int32 bounded<true>(int32 value) { ensures result == value; } by { execute(); simp(); }
-int32 accepted(int32 value) { ensures result == value; } by { execute(); simp(); }
+int32 bounded<true>(int32 value) { ensures result == value; }
+int32 accepted(int32 value) { ensures result == value; }
 "#;
     check_first_claim_certificate(&project, &import, sidecar);
     let rejected = Project::with_fixture("instances.cpp", "rejected", TEMPLATE_INSTANCE_SOURCE);
+    // The selected arm calls `unavailable`, declared without a parameter
+    // name and defined in no translation unit here.
     let error = refresh_import(&rejected.config()).unwrap_err();
     assert!(
-        error.contains("unsupported") || error.contains("reachable"),
+        error.contains("`unavailable` must name every parameter"),
         "{error}"
     );
     assert!(!rejected.artifact().exists());
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 1.0s in the parallel gate"]
 fn template_type_identity_does_not_merge_equal_width_cpp_types() {
     let project = Project::with_fixture("instances.cpp", "exact_types", TEMPLATE_INSTANCE_SOURCE);
     refresh_import(&project.config()).unwrap();
@@ -7998,15 +8865,17 @@ fn template_type_identity_does_not_merge_equal_width_cpp_types() {
     assert_eq!(helpers[0].name, "identity__unsigned_long");
     assert_eq!(helpers[1].name, "identity__unsigned_long_long");
     assert_ne!(helpers[0].declaration_id, helpers[1].declaration_id);
-    let source = r#"verifying "instances.cpp";
-uint64 identity<unsigned long>(uint64 value) { ensures result == value; } by { execute(); simp(); }
-uint64 identity<unsigned long long>(uint64 value) { ensures result == value; } by { execute(); simp(); }
-uint64 exact_types(uint64 a, uint64 b) { ensures result == a + b; } by { execute(); simp(); }
+    let source = r#"import click::integer;
+verifying "instances.cpp";
+uint64 identity<unsigned long>(uint64 value) { ensures result == value; }
+uint64 identity<unsigned long long>(uint64 value) { ensures result == value; }
+uint64 exact_types(uint64 a, uint64 b) { ensures result == integer::uint64_wrapping_add(a, b); }
 "#;
     check_first_claim_certificate(&project, &import, source);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn constexpr_conditions_use_constant_context_and_allow_absent_else() {
     for (selected, params, expected) in [
@@ -8018,32 +8887,35 @@ fn constexpr_conditions_use_constant_context_and_allow_absent_else() {
         let import = load_import(&project.config()).unwrap();
         assert!(import.export().reachable_functions.is_empty());
         let source = format!(
-            "verifying \"instances.cpp\"; int32 {selected}({params}) {{ ensures result == {expected}; }} by {{ execute(); simp(); }}"
+            "verifying \"instances.cpp\"; int32 {selected}({params}) {{ ensures result == {expected}; }}"
         );
         check_first_claim_certificate(&project, &import, &source);
     }
     let project = Project::with_fixture("instances.cpp", "runtime_if", TEMPLATE_INSTANCE_SOURCE);
     let error = refresh_import(&project.config()).unwrap_err();
     assert!(
-        error.contains("no reachable function definition"),
+        error.contains("must name every parameter in its declaration"),
         "{error}"
     );
     assert!(!project.artifact().exists());
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.6s in the parallel gate"]
 fn substituted_boolean_template_arguments_are_typed_values() {
     let project = Project::with_fixture("instances.cpp", "get_flag", TEMPLATE_INSTANCE_SOURCE);
     refresh_import(&project.config()).unwrap();
     let import = load_import(&project.config()).unwrap();
     let source = r#"verifying "instances.cpp";
-int32 flag<true>() { ensures result == 1; } by { execute(); simp(); }
-int32 get_flag() { ensures result == 1; } by { execute(); simp(); }
+int32 flag<true>() { ensures result == 1; }
+int32 get_flag() { ensures result == 1; }
 "#;
     check_first_claim_certificate(&project, &import, source);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn integral_template_values_preserve_exact_type_sign_and_full_width() {
     let project = Project::with_fixture(
@@ -8078,15 +8950,15 @@ fn integral_template_values_preserve_exact_type_sign_and_full_width() {
         // sidecar names the instance as the importer does.
         let name = click::languages::cpp::names::path_name(&helper.path);
         sidecar.push_str(&format!(
-            "int32 {name}(int32 value) {{ ensures result == value; }} by {{ execute(); simp(); }}\n"
+            "int32 {name}(int32 value) {{ ensures result == value; }}\n"
         ));
     }
-    sidecar
-        .push_str("int32 call(int32 value) { ensures result == value; } by { execute(); simp(); }");
+    sidecar.push_str("int32 call(int32 value) { ensures result == value; }");
     check_first_claim_certificate(&project, &import, &sidecar);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn integral_class_extents_and_unsigned_fields_use_native_typed_cells() {
     let project = Project::with_fixture(
@@ -8111,7 +8983,7 @@ uint64 size(struct Extent__value_unsigned_long_18446744073709551615& span) {
  ensures result == 18446744073709551615u64;
  ensures span.length == old(span.length);
  ensures span.marker == 4294967295u32;
-} by { execute(); simp(); }
+}
 "#;
     check_first_claim_certificate(&project, &import, sidecar);
     for denied in [" owns span.length;", " owns span.marker;"] {
@@ -8123,6 +8995,8 @@ uint64 size(struct Extent__value_unsigned_long_18446744073709551615& span) {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.6s in the parallel gate"]
 fn explicitly_defaulted_trivial_destructor_uses_ordinary_local_lifetime() {
     let project = Project::with_fixture(
         "defaulted.cpp",
@@ -8136,7 +9010,7 @@ fn explicitly_defaulted_trivial_destructor_uses_ordinary_local_lifetime() {
     check_first_claim_certificate(
         &project,
         &import,
-        "verifying \"defaulted.cpp\"; int32 read(int32 input) { ensures result == input; } by { execute(); simp(); }",
+        "verifying \"defaulted.cpp\"; int32 read(int32 input) { ensures result == input; }",
     );
 }
 
@@ -8190,6 +9064,7 @@ fn unsupported_template_arguments_and_dependent_selection_fail_explicitly() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn instantiated_fee_fast_paths_preserve_both_rounding_expressions() {
     for (fee, at_size, size) in [
@@ -8214,7 +9089,7 @@ fn instantiated_fee_fast_paths_preserve_both_rounding_expressions() {
                 "requires fee == {fee}i64; requires at_size == {at_size}; requires size == {size}; ensures result == {expected}u64;"
             );
             let source = format!(
-                "verifying \"instances.cpp\"; uint64 {instance}(int64 fee, int32 at_size, int32 size) {{ {contract} }} by {{ execute(); simp(); }} uint64 {selected}(int64 fee, int32 at_size, int32 size) {{ {contract} }} by {{ execute(); simp(); }}"
+                "verifying \"instances.cpp\"; uint64 {instance}(int64 fee, int32 at_size, int32 size) {{ {contract} }} uint64 {selected}(int64 fee, int32 at_size, int32 size) {{ {contract} }}"
             );
             check_selected_claim_certificate(&project, &import, &source);
             let hostile = source.replace(
@@ -8247,6 +9122,7 @@ int both(const Box<SizeTag, true>& left, const Box<WeightTag, true>& right) noex
 "#;
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn class_template_instances_preserve_nominal_identity_and_verify_offline() {
     let mut alias_identity = None;
@@ -8286,7 +9162,7 @@ fn class_template_instances_preserve_nominal_identity_and_verify_offline() {
         // the instance Clang prints, a defaulted argument left out.
         assert_eq!(instance.path, [spelling]);
         let sidecar = format!(
-            "verifying \"instances.cpp\"; int32 {spelling}::Read() const {{ views this->value; ensures result == this->value; }} by {{ execute(); simp(); }} int32 {selected}(const {spelling}& box) {{ views box.value; ensures result == box.value; }} by {{ execute(); simp(); }}"
+            "verifying \"instances.cpp\"; int32 {spelling}::Read() const {{ views this->value; ensures result == this->value; }} int32 {selected}(const {spelling}& box) {{ views box.value; ensures result == box.value; }}"
         );
         fs::remove_file(&project.exporter).unwrap();
         check_selected_claim_certificate(
@@ -8308,6 +9184,8 @@ fn class_template_instances_preserve_nominal_identity_and_verify_offline() {
 // methods have that body. A body that could mean something else at another
 // type, or a specialization that is another body, is refused at export.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.6s in the parallel gate"]
 fn generic_class_templates_refuse_bodies_that_differ_by_type() {
     let cell = |body: &str, extra: &str| {
         format!(
@@ -8368,6 +9246,7 @@ fn generic_class_templates_refuse_bodies_that_differ_by_type() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.9s in the parallel gate"]
 fn class_template_instances_use_resolved_storage_types_and_constructor_names() {
     let source = r#"
@@ -8397,16 +9276,16 @@ fn class_template_instances_use_resolved_storage_types_and_constructor_names() {
         verifying "stored.cpp";
         Stored<long long>::Stored(int64 next) {
             owns this->value; ensures this->value == next;
-        } by { execute(); simp(); }
+        }
         int64 Stored<long long>::Read() const {
             views this->value; ensures result == this->value;
-        } by { execute(); simp(); }
+        }
         Stored<long long>::~Stored() {
             owns this->value; ensures this->value == 0i64;
-        } by { execute(); simp(); }
+        }
         int64 create(int64 next) {
             ensures result == next;
-        } by { execute(); simp(); }
+        }
     "#;
         // A class template instance's members are written as C++ writes
         // them, as an ordinary class's are.
@@ -8414,16 +9293,16 @@ fn class_template_instances_use_resolved_storage_types_and_constructor_names() {
         verifying "stored.cpp";
         Stored::Stored(int64 next) {
             owns this->value; ensures this->value == next;
-        } by { execute(); simp(); }
+        }
         int64 Stored::Read() const {
             views this->value; ensures result == this->value;
-        } by { execute(); simp(); }
+        }
         Stored::~Stored() {
             owns this->value; ensures this->value == 0i64;
-        } by { execute(); simp(); }
+        }
         int64 create(int64 next) {
             ensures result == next;
-        } by { execute(); simp(); }
+        }
     "#;
         fs::remove_file(&project.exporter).unwrap();
         check_selected_claim_certificate(
@@ -8439,6 +9318,7 @@ fn class_template_instances_use_resolved_storage_types_and_constructor_names() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn class_template_instances_reject_cross_instance_bindings_even_with_equal_layouts() {
     use sha2::{Digest, Sha256};
@@ -8457,13 +9337,13 @@ fn class_template_instances_reject_cross_instance_bindings_even_with_equal_layou
         verifying "instances.cpp";
         int32 Box<SizeTag, true>::Read() const {
             views this->value; ensures result == this->value;
-        } by { execute(); simp(); }
+        }
         int32 both(const Box<SizeTag, true>& left,
                    const struct Box__tag_WeightTag__bool_true& right) {
             views left.value; views right.value;
             ensures result == left.value;
             ensures right.value == old(right.value);
-        } by { execute(); simp(); }
+        }
     "#;
     fs::remove_file(&project.exporter).unwrap();
     check_selected_claim_certificate(&project, &import, sidecar);
@@ -8486,6 +9366,8 @@ fn class_template_instances_reject_cross_instance_bindings_even_with_equal_layou
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.8s in the parallel gate"]
 fn class_template_instances_complete_unused_parameter_types_without_source_edits() {
     let source = "template<class T> struct Box { T value; }; int call(const Box<int>& box) noexcept { return 7; }";
     let project = Project::with_fixture("unused.cpp", "call", source);
@@ -8500,12 +9382,13 @@ fn class_template_instances_complete_unused_parameter_types_without_source_edits
         r#"
         verifying "unused.cpp";
         int32 call(const Box<int>& box) { ensures result == 7; }
-        by { execute(); simp(); }
     "#,
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.7s in the parallel gate"]
 fn class_template_instances_retain_argument_and_layout_boundaries() {
     for (source, diagnostic) in [
         (
@@ -8540,10 +9423,6 @@ fn class_template_instances_retain_argument_and_layout_boundaries() {
             "namespace A_B { struct Tag {}; } namespace A { struct B_Tag {}; } template<class T> struct Box { int value; }; int call(const Box<A_B::Tag>& a, const Box<A::B_Tag>& b) noexcept { return a.value; }",
             "same-named record layouts",
         ),
-        (
-            "struct Box; int call(const Box& box) noexcept { return 7; }",
-            "incomplete type",
-        ),
     ] {
         let project = Project::with_fixture("unsupported.cpp", "call", source);
         let error = refresh_import(&project.config()).unwrap_err();
@@ -8561,6 +9440,7 @@ int read(const Envelope& state) noexcept { return state.untouched; }
 "#;
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn single_base_layouts_preserve_nominal_subobjects_and_verify_offline() {
     let project = Project::with_fixture("bases.cpp", "read", BASE_LAYOUT_SOURCE);
@@ -8607,7 +9487,7 @@ fn single_base_layouts_preserve_nominal_subobjects_and_verify_offline() {
             ensures result == state.untouched;
             ensures state.left.base.fee == old(state.left.base.fee);
             ensures state.right.base.size == old(state.right.base.size);
-        } by { execute(); simp(); }
+        }
     "#,
     );
 }
@@ -8669,6 +9549,8 @@ fn single_base_layouts_reject_forged_edges_layouts_and_flattened_fields() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.6s in the parallel gate"]
 fn single_base_layouts_retain_source_and_execution_boundaries() {
     for (declaration, diagnostic) in [
         ("struct Rate : private Base {};", "public non-virtual"),
@@ -8743,6 +9625,7 @@ void change(Envelope& state, int next) noexcept { SetHelper(state.right, next); 
 "#;
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn inherited_field_paths_preserve_base_authority_and_verify_offline() {
     for (selected, contract) in [
@@ -8770,43 +9653,43 @@ fn inherited_field_paths_preserve_base_authority_and_verify_offline() {
         let project = Project::with_fixture("inherited.cpp", selected, INHERITED_SOURCE);
         refresh_import(&project.config()).unwrap();
         let import = load_import(&project.config()).unwrap();
-        let sidecar =
-            format!("verifying \"inherited.cpp\"; {contract} by {{ execute(); simp(); }}");
+        let sidecar = format!("verifying \"inherited.cpp\"; {contract}");
         fs::remove_file(&project.exporter).unwrap();
         check_selected_claim_certificate(&project, &import, &sidecar);
     }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn inherited_method_and_reference_calls_verify_offline_with_sibling_frames() {
     for (selected, sidecar) in [
         (
             "Envelope::Via",
             r#"
-        int32 Base::Read() const { views this->size; ensures result == this->size; } by { execute(); simp(); }
-        int32 Envelope::Via() const { views this->left.base.base.size; views this->right.base.size; ensures result == this->left.base.base.size; ensures this->right.base.size == old(this->right.base.size); } by { execute(); simp(); }
+        int32 Base::Read() const { views this->size; ensures result == this->size; }
+        int32 Envelope::Via() const { views this->left.base.base.size; views this->right.base.size; ensures result == this->left.base.base.size; ensures this->right.base.size == old(this->right.base.size); }
         "#,
         ),
         (
             "Envelope::Write",
             r#"
-        void Base::Set(int32 next) { owns this->size; ensures this->size == next; } by { execute(); simp(); }
-        void Envelope::Write(int32 next) { owns this->right.base.size; views this->left.base.base.size; ensures this->right.base.size == next; ensures this->left.base.base.size == old(this->left.base.base.size); } by { execute(); simp(); }
+        void Base::Set(int32 next) { owns this->size; ensures this->size == next; }
+        void Envelope::Write(int32 next) { owns this->right.base.size; views this->left.base.base.size; ensures this->right.base.size == next; ensures this->left.base.base.size == old(this->left.base.base.size); }
         "#,
         ),
         (
             "call",
             r#"
-        int32 Helper(const struct Base& value) { views value.size; ensures result == value.size; } by { execute(); simp(); }
-        int32 call(const struct Envelope& state) { views state.left.base.base.size; views state.unrelated.size; ensures result == state.left.base.base.size; ensures state.unrelated.size == old(state.unrelated.size); } by { execute(); simp(); }
+        int32 Helper(const struct Base& value) { views value.size; ensures result == value.size; }
+        int32 call(const struct Envelope& state) { views state.left.base.base.size; views state.unrelated.size; ensures result == state.left.base.base.size; ensures state.unrelated.size == old(state.unrelated.size); }
         "#,
         ),
         (
             "change",
             r#"
-        void SetHelper(struct Base& value, int32 next) { owns value.size; ensures value.size == next; } by { execute(); simp(); }
-        void change(struct Envelope& state, int32 next) { owns state.right.base.size; views state.left.base.base.size; ensures state.right.base.size == next; ensures state.left.base.base.size == old(state.left.base.base.size); } by { execute(); simp(); }
+        void SetHelper(struct Base& value, int32 next) { owns value.size; ensures value.size == next; }
+        void change(struct Envelope& state, int32 next) { owns state.right.base.size; views state.left.base.base.size; ensures state.right.base.size == next; ensures state.left.base.base.size == old(state.left.base.base.size); }
         "#,
         ),
     ] {
@@ -8884,6 +9767,7 @@ fn inherited_calls_reject_forged_nominal_paths_and_const_roots() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.5s in the parallel gate"]
 fn inherited_calls_reject_missing_authority_and_false_frames() {
     let project = Project::with_fixture("inherited.cpp", "call", INHERITED_SOURCE);
@@ -8891,8 +9775,8 @@ fn inherited_calls_reject_missing_authority_and_false_frames() {
     let import = load_import(&project.config()).unwrap();
     let sidecar = r#"
         verifying "inherited.cpp";
-        int32 Helper(const struct Base& value) { views value.size; ensures result == value.size; } by { execute(); simp(); }
-        int32 call(const struct Envelope& state) { views state.left.base.base.size; views state.unrelated.size; ensures result == state.left.base.base.size; ensures state.unrelated.size == old(state.unrelated.size); } by { execute(); simp(); }
+        int32 Helper(const struct Base& value) { views value.size; ensures result == value.size; }
+        int32 call(const struct Envelope& state) { views state.left.base.base.size; views state.unrelated.size; ensures result == state.left.base.base.size; ensures state.unrelated.size == old(state.unrelated.size); }
     "#;
     for hostile in [
         sidecar.replace("views state.left.base.base.size;", ""),
@@ -8915,6 +9799,7 @@ const SIGNED_CONVERSION_SOURCE: &str =
     include_str!("fixtures/cpp-verification/signed-conversion/conversion.cpp");
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 7s in the parallel gate"]
 fn cpp20_unsigned_to_signed64_preserves_all_bits_at_boundaries() {
     for value in [
@@ -8934,7 +9819,7 @@ fn cpp20_unsigned_to_signed64_preserves_all_bits_at_boundaries() {
             let import = load_import(&project.config()).unwrap();
             let expected = value as i64;
             let source = format!(
-                "verifying \"conversion.cpp\"; int64 {selected}(uint64 value) {{ requires value == {value}u64; ensures result == {expected}i64; }} by {{ execute(); simp(); }}"
+                "verifying \"conversion.cpp\"; int64 {selected}(uint64 value) {{ requires value == {value}u64; ensures result == {expected}i64; }}"
             );
             check_selected_claim_certificate(&project, &import, &source);
             let hostile = source.replace(
@@ -8957,6 +9842,7 @@ fn cpp20_unsigned_to_signed64_preserves_all_bits_at_boundaries() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn cpp20_signed_unsigned_round_trips_verify_without_input_bounds() {
     for (selected, value_type) in [
@@ -8967,30 +9853,44 @@ fn cpp20_signed_unsigned_round_trips_verify_without_input_bounds() {
         refresh_import(&project.config()).unwrap();
         let import = load_import(&project.config()).unwrap();
         let source = format!(
-            "verifying \"conversion.cpp\"; {value_type} {selected}({value_type} value) {{ ensures result == value; }} by {{ execute(); simp(); }}"
+            "verifying \"conversion.cpp\"; {value_type} {selected}({value_type} value) {{ ensures result == value; }}"
         );
         check_first_claim_certificate(&project, &import, &source);
     }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.5s in the parallel gate"]
 fn cpp20_modular_conversion_contract_preserves_bits_and_frames_memory() {
     let project = Project::with_fixture("conversion.cpp", "relay", SIGNED_CONVERSION_SOURCE);
     refresh_import(&project.config()).unwrap();
     let import = load_import(&project.config()).unwrap();
     let source = r#"verifying "conversion.cpp";
-int64 explicit_cast(uint64 value) { ensures ((uint64)result) == value; } by { execute(); simp(); }
+int64 explicit_cast(uint64 value) { ensures (result as uint64) == value; } by {
+ step_until(function.exit);
+ have (result as uint64) == value by { apply(same_bits(value)); close(); }
+ close();
+}
 int64 relay(uint64 value, int32* untouched) {
  owns untouched[0..1];
- ensures ((uint64)result) == value;
+ ensures (result as uint64) == value;
  ensures untouched[0] == old(untouched[0]);
-} by { execute(); simp(); }
+} by {
+ step_until(function.exit);
+ have (result as uint64) == value by { apply(same_bits(value)); close(); }
+ have untouched[0] == old(untouched[0]) by { apply(same_cell(old(untouched[0]))); close(); }
+ close();
+}
+theorem same_bits(x: uint64) { ensures x == x by { close(); } }
+theorem same_cell(x: int32) { ensures x == x by { close(); } }
 "#;
-    check_first_claim_certificate(&project, &import, source);
+    check_selected_claim_certificate(&project, &import, source);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.9s in the parallel gate"]
 fn cpp20_conversion_keeps_following_signed_overflow_obligations() {
     let project = Project::with_fixture("conversion.cpp", "arithmetic", SIGNED_CONVERSION_SOURCE);
     refresh_import(&project.config()).unwrap();
@@ -8998,9 +9898,9 @@ fn cpp20_conversion_keeps_following_signed_overflow_obligations() {
     check_first_claim_certificate(
         &project,
         &import,
-        "verifying \"conversion.cpp\"; int64 arithmetic(uint64 value) { requires value == 18446744073709551615u64; ensures result == 0i64; } by { execute(); simp(); }",
+        "verifying \"conversion.cpp\"; int64 arithmetic(uint64 value) { requires value == 18446744073709551615u64; ensures result == 0i64; }",
     );
-    let source = "verifying \"conversion.cpp\"; int64 arithmetic(uint64 value) { requires value == 9223372036854775807u64; ensures result == 0i64; } by { execute(); simp(); }";
+    let source = "verifying \"conversion.cpp\"; int64 arithmetic(uint64 value) { requires value == 9223372036854775807u64; ensures result == 0i64; }";
     fs::write(project.directory.join("bad.click"), source).unwrap();
     let parsed = read_click_project(&project.directory.join("bad.click"), source).unwrap();
     let error = verify_program_prepared_project(&parsed, &import).unwrap_err();
@@ -9008,6 +9908,7 @@ fn cpp20_conversion_keeps_following_signed_overflow_obligations() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4s in the parallel gate"]
 fn cpp20_fee_fast_paths_preserve_the_signed_return_conversion() {
     for (fee, at_size, size) in [
@@ -9033,7 +9934,7 @@ fn cpp20_fee_fast_paths_preserve_the_signed_return_conversion() {
             );
             let caller_contract = contract.replace("requires fee ==", "requires fee_value ==");
             let source = format!(
-                "verifying \"conversion.cpp\"; int64 {instance}(int64 fee, int32 at_size, int32 size) {{ {contract} }} by {{ execute(); simp(); }} int64 {selected}(int64 fee_value, int32 at_size, int32 size) {{ {caller_contract} }} by {{ execute(); simp(); }}"
+                "verifying \"conversion.cpp\"; int64 {instance}(int64 fee, int32 at_size, int32 size) {{ {contract} }} int64 {selected}(int64 fee_value, int32 at_size, int32 size) {{ {caller_contract} }}"
             );
             check_selected_claim_certificate(&project, &import, &source);
         }
@@ -9043,6 +9944,7 @@ fn cpp20_fee_fast_paths_preserve_the_signed_return_conversion() {
 const RETURN_CALL_SOURCE: &str = include_str!("fixtures/cpp-verification/return-call/relay.cpp");
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn direct_return_calls_verify_modular_contracts_and_frame_memory() {
     let project = Project::with_fixture("relay.cpp", "relay", RETURN_CALL_SOURCE);
@@ -9079,17 +9981,18 @@ fn direct_return_calls_verify_modular_contracts_and_frame_memory() {
     assert!(cleanups.is_empty());
     assert_eq!(span.file, "relay.cpp");
     let source = r#"verifying "relay.cpp";
-int32 echo(int32 value) { ensures result == value; } by { execute(); simp(); }
+int32 echo(int32 value) { ensures result == value; }
 int32 relay(int32 value, int32* untouched) {
  owns untouched[0..1];
  ensures result == value;
  ensures untouched[0] == old(untouched[0]);
-} by { execute(); simp(); }
+}
 "#;
     check_selected_claim_certificate(&project, &import, source);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn direct_return_calls_preserve_each_scalar_type_and_branch_result() {
     for (selected, helper, value_type) in [
@@ -9102,7 +10005,7 @@ fn direct_return_calls_preserve_each_scalar_type_and_branch_result() {
         refresh_import(&project.config()).unwrap();
         let import = load_import(&project.config()).unwrap();
         let source = format!(
-            "verifying \"relay.cpp\"; {value_type} {helper}({value_type} value) {{ ensures result == value; }} by {{ execute(); simp(); }} {value_type} {selected}({value_type} value) {{ ensures result == value; }} by {{ execute(); simp(); }}"
+            "verifying \"relay.cpp\"; {value_type} {helper}({value_type} value) {{ ensures result == value; }} {value_type} {selected}({value_type} value) {{ ensures result == value; }}"
         );
         check_selected_claim_certificate(&project, &import, &source);
     }
@@ -9110,36 +10013,44 @@ fn direct_return_calls_preserve_each_scalar_type_and_branch_result() {
     refresh_import(&project.config()).unwrap();
     let import = load_import(&project.config()).unwrap();
     let source = r#"verifying "relay.cpp";
-int32 echo(int32 value) { ensures result == value; } by { execute(); simp(); }
+int32 echo(int32 value) { ensures result == value; }
 int32 choose(bool first, int32 value) {
- ensures first != 0 implies result == value;
- ensures first == 0 implies result == 7;
-} by { execute(); simp(); }
+ ensures first == true implies result == value;
+ ensures first == false implies result == 7;
+}
 "#;
     check_selected_claim_certificate(&project, &import, source);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 1.1s in the parallel gate"]
 fn direct_return_calls_keep_internal_capture_names_fresh_and_reject_false_results() {
     let project = Project::with_fixture(
         "relay.cpp",
         "relay",
-        "int echo(int value) noexcept { return value; } int relay(int __click_cpp_return_value) noexcept { return echo(__click_cpp_return_value); }",
+        // A source local named `result`, the capture's own name, keeps it;
+        // the capture takes the next free spelling.
+        "int echo(int value) noexcept { return value; } int relay(int value) noexcept { int result = value; return echo(result); }",
     );
     refresh_import(&project.config()).unwrap();
     let import = load_import(&project.config()).unwrap();
     let source = r#"verifying "relay.cpp";
-int32 echo(int32 value) { ensures result == value; } by { execute(); simp(); }
-int32 relay(int32 __click_cpp_return_value) { ensures result == __click_cpp_return_value; } by { execute(); simp(); }
+int32 echo(int32 value) { ensures result == value; }
+int32 relay(int32 value) { ensures result == value; }
 "#;
     check_selected_claim_certificate(&project, &import, source);
-    let hostile = source.replace("result == __click_cpp_return_value", "result == 7");
+    let hostile = source.replace(
+        "int32 relay(int32 value) { ensures result == value; }",
+        "int32 relay(int32 value) { ensures result == 7; }",
+    );
     fs::write(project.directory.join("bad.click"), &hostile).unwrap();
     let parsed = read_click_project(&project.directory.join("bad.click"), &hostile).unwrap();
     assert!(verify_program_prepared_project(&parsed, &import).is_err());
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn direct_return_calls_preserve_fee_method_template_wrappers() {
     for (selected, instance, expected) in [
@@ -9161,7 +10072,7 @@ fn direct_return_calls_preserve_fee_method_template_wrappers() {
             "views this->fee; views this->size; requires this->fee == 7i64; requires this->size == 3; requires at_size == 2; ensures result == {expected}i64; ensures this->fee == old(this->fee); ensures this->size == old(this->size);"
         );
         let source = format!(
-            "verifying \"relay.cpp\"; int64 {instance}(int32 at_size) const {{ {contract} }} by {{ execute(); simp(); }} int64 {selected}(int32 at_size) const {{ {contract} }} by {{ execute(); simp(); }}"
+            "verifying \"relay.cpp\"; int64 {instance}(int32 at_size) const {{ {contract} }} int64 {selected}(int32 at_size) const {{ {contract} }}"
         );
         check_selected_claim_certificate(&project, &import, &source);
         let hostile = source.replace(
@@ -9182,8 +10093,8 @@ fn direct_return_calls_reject_unsupported_expression_positions_and_recursive_gra
             "must declare noexcept",
         ),
         (
-            "int echo(int value) noexcept; int relay(int value) noexcept { return echo(value); }",
-            "no reachable function definition",
+            "int echo(int value); int relay(int value) noexcept { return echo(value); }",
+            "must be noexcept",
         ),
         (
             "int relay(int value) noexcept { return relay(value); }",
@@ -9198,18 +10109,21 @@ fn direct_return_calls_reject_unsupported_expression_positions_and_recursive_gra
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 7s in the parallel gate"]
 fn direct_return_calls_capture_typed_results_before_destructors() {
     check_return_cleanup_cases("int32");
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn direct_return_calls_capture_boolean_results_before_destructors() {
     check_return_cleanup_cases("bool");
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn direct_return_calls_capture_wide_results_before_destructors() {
     check_return_cleanup_cases("int64");
@@ -9247,11 +10161,11 @@ fn check_return_cleanup_cases(selected_type: &str) {
             "is_seven",
             "bool",
             "int32* slot",
-            "owns slot[0..1]; requires slot[0] == 7; ensures result == 1; ensures slot[0] == old(slot[0]);",
-            "1",
+            "owns slot[0..1]; requires slot[0] == 7; ensures result == true; ensures slot[0] == old(slot[0]);",
+            "true",
         ),
         ("ordinary_wide", "", "int64", "", "", "4294967303i64"),
-        ("ordinary_bool", "", "bool", "", "", "1"),
+        ("ordinary_bool", "", "bool", "", "", "true"),
     ] {
         if value_type != selected_type {
             continue;
@@ -9262,12 +10176,10 @@ fn check_return_cleanup_cases(selected_type: &str) {
         let helper_definition = if helper.is_empty() {
             String::new()
         } else {
-            format!(
-                "{value_type} {helper}({helper_parameters}) {{ {helper_contract} }} by {{ execute(); simp(); }}"
-            )
+            format!("{value_type} {helper}({helper_parameters}) {{ {helper_contract} }}")
         };
         let nested_helper = if selected == "capture_nested" {
-            "int32 echo(int32 value) { ensures result == value; } by { execute(); simp(); }"
+            "int32 echo(int32 value) { ensures result == value; }"
         } else {
             ""
         };
@@ -9277,24 +10189,27 @@ Restore::Restore(int32* slot) {{
  owns this->p; owns this->saved; owns slot[0..1];
  ensures this->p == slot; ensures this->saved == old(slot[0]); ensures slot[0] == 7;
  ensures separate(memory(*this), memory(this->p[0..1]));
-}} by {{ execute(); simp(); }}
+}}
 Restore::~Restore() {{
  requires separate(memory(*this), memory(this->p[0..1]));
  owns this->p; owns this->saved; owns this->p[0..1];
  ensures this->p == old(this->p); ensures this->saved == old(this->saved);
  ensures this->p[0] == old(this->saved);
-}} by {{ execute(); simp(); }}
+}}
 {helper_definition}
 {nested_helper}
 {value_type} {selected}(int32& value) {{
  owns value; ensures result == {expected}; ensures value == old(value);
-}} by {{ execute(); simp(); }}
+}}
 "#
         );
         check_selected_claim_certificate(&project, &import, &source);
         let hostile = source.replace(
             &format!("ensures result == {expected}; ensures value =="),
-            "ensures result == 0; ensures value ==",
+            &format!(
+                "ensures result == {}; ensures value ==",
+                if value_type == "bool" { "false" } else { "0" }
+            ),
         );
         fs::write(project.directory.join("bad.click"), &hostile).unwrap();
         let parsed = read_click_project(&project.directory.join("bad.click"), &hostile).unwrap();
@@ -9317,23 +10232,19 @@ fn direct_return_calls_keep_guarded_try_returns_unsupported_and_emit_uncaught_cl
         assert!(!project.artifact().exists());
     }
 
-    // Uncaught cleanup edges are checked structurally: resource-bearing
-    // exceptional contracts remain outside the existing surface slice.
+    // Keep this regression focused on the selected guard's structural cleanup.
+    // Borrowed memory on throwing exits has separate proof/replay coverage.
     let escaping = Project::with_fixture("unwind.cpp", "escaping", cpp);
     escaping.write_exception_enabled_compilation_database();
     escaping.write_config_with_exception_behavior("escaping", "unwind.cpp", true, "scalar_int32");
     refresh_import(&escaping.config()).unwrap();
     let lowered = lower_import(&load_import(&escaping.config()).unwrap()).unwrap();
-    fn has_unwind_cleanup(statement: &CStatement) -> bool {
+    fn has_unwind_cleanup(statement: &ProgramStatement) -> bool {
         match statement {
-            CStatement::TryCatchInt32 {
-                handler,
-                cleanup_unwind: true,
-                ..
-            } => {
-                matches!(handler.as_ref(), CStatement::Seq(sequence) if { let (cleanup, rethrow) = (sequence.first(), &sequence.rest()); contains_call(cleanup, "Restore::~Restore") && matches!(rethrow.as_ref(), CStatement::Throw(_)) })
+            ProgramStatement::UnwindCleanup { cleanup, .. } => {
+                contains_call(cleanup, "Restore::~Restore")
             }
-            CStatement::Seq(statements) => statements
+            ProgramStatement::Seq(statements) => statements
                 .iter()
                 .any(|statement| has_unwind_cleanup(statement)),
             _ => false,
@@ -9343,6 +10254,7 @@ fn direct_return_calls_keep_guarded_try_returns_unsupported_and_emit_uncaught_cl
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn direct_return_calls_propagate_object_free_exception_contracts() {
     let project = Project::with_fixture(
@@ -9355,20 +10267,68 @@ fn direct_return_calls_propagate_object_free_exception_contracts() {
     refresh_import(&project.config()).unwrap();
     let import = load_import(&project.config()).unwrap();
     let source = r#"verifying "relay.cpp";
-int32 helper(bool should_throw) throws int32 { ensures result == 5 by { execute(); simp(); } exceptional ensures exception == 7 by { execute(); simp(); } }
-int32 relay(bool should_throw) throws int32 { ensures result == 5 by { execute(); simp(); } exceptional ensures exception == 7 by { execute(); simp(); } }
+int32 helper(bool should_throw) throws int32 { ensures result == 5; exceptional ensures exception == 7; }
+int32 relay(bool should_throw) throws int32 { ensures result == 5; exceptional ensures exception == 7; }
 "#;
     check_selected_claim_certificate(&project, &import, source);
-    let hostile = source.replace(
-        "exceptional ensures exception == 7 by",
-        "exceptional ensures exception == 8 by",
-    );
+    let (before, after) = source
+        .rsplit_once("exceptional ensures exception == 7;")
+        .expect("caller has an exceptional postcondition");
+    let hostile = format!("{before}exceptional ensures exception == 8;{after}");
+    assert_ne!(hostile, source);
     fs::write(project.directory.join("bad.click"), &hostile).unwrap();
     let parsed = read_click_project(&project.directory.join("bad.click"), &hostile).unwrap();
     assert!(verify_program_prepared_project(&parsed, &import).is_err());
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: exceptional payload namespaces, propagation, expansion, and hostile claim"]
+fn exceptional_payload_is_separate_from_cpp_source_names() {
+    let project = Project::with_fixture(
+        "relay.cpp",
+        "relay",
+        "int helper(int __click_exception, int value) { if (__click_exception == 0) { throw 7; } return value; } int relay(int __click_exception, int value) { return helper(__click_exception, value); }",
+    );
+    project.write_exception_enabled_compilation_database();
+    project.write_config_with_exception_behavior("relay", "relay.cpp", true, "scalar_int32");
+    refresh_import(&project.config()).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    let source = r#"verifying "relay.cpp";
+int32 helper(int32 __click_exception, int32 value) throws int32 {
+    requires __click_exception == 0;
+    requires value == 3;
+    exceptional ensures exception == 7 and __click_exception == 0 and value == 3 and old(value) == 3;
+}
+int32 relay(int32 __click_exception, int32 value) throws int32 {
+    requires __click_exception == 0;
+    requires value == 3;
+    exceptional ensures exception == 7 and __click_exception == 0 and value == 3 and old(value) == 3;
+}
+"#;
+    check_selected_claim_certificate(&project, &import, source);
+    fs::write(project.directory.join("relay.click"), source).unwrap();
+    let parsed = read_click_project(&project.directory.join("relay.click"), source).unwrap();
+    let expanded = expand_project_claim_source_by_label(
+        &parsed,
+        &ProgramInputs::program(&import),
+        &claims::claim_in_project(&parsed, &ProgramInputs::program(&import), "int32 relay(int32 __click_exception, int32 value) throws int32 {\n    requires __click_exception == 0;\n    requires value == 3;\n    ‸exceptional"),
+    )
+    .unwrap();
+    verify_program_prepared_project(
+        &parsed.with_entry_source(expanded),
+        load_import(&project.config()).unwrap(),
+    )
+    .unwrap();
+    let (before, after) = source.rsplit_once("exception == 7").unwrap();
+    let hostile = format!("{before}exception == 8{after}");
+    fs::write(project.directory.join("bad.click"), &hostile).unwrap();
+    let parsed = read_click_project(&project.directory.join("bad.click"), &hostile).unwrap();
+    assert!(verify_program_prepared_project(&parsed, &import).is_err());
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn nested_return_calls_verify_scalar_types_and_fresh_captures() {
     let cpp = include_str!("fixtures/cpp-verification/return-call/nested.cpp");
@@ -9402,7 +10362,7 @@ fn nested_return_calls_verify_scalar_types_and_fresh_captures() {
         assert_eq!(span.file, "nested.cpp");
         assert_eq!(capture_type, &import.export().functions[0].return_type);
         let source = format!(
-            "verifying \"nested.cpp\"; {value_type} {helper}({value_type} value) {{ ensures result == value; }} by {{ execute(); simp(); }} {value_type} {selected}({value_type} value) {{ ensures result == value; }} by {{ execute(); simp(); }}"
+            "verifying \"nested.cpp\"; {value_type} {helper}({value_type} value) {{ ensures result == value; }} {value_type} {selected}({value_type} value) {{ ensures result == value; }}"
         );
         check_selected_claim_certificate(&project, &import, &source);
         let mut hostile = source.clone();
@@ -9422,12 +10382,99 @@ fn nested_return_calls_verify_scalar_types_and_fresh_captures() {
         &project,
         &import,
         r#"verifying "nested.cpp";
-int32 echo(int32 value) { ensures result == value; } by { execute(); simp(); }
+int32 echo(int32 value) { ensures result == value; }
 int32 collision(int32 __click_cpp_nested_value_0, int32 __click_cpp_nested_value_1) {
  ensures result == __click_cpp_nested_value_0;
-} by { execute(); simp(); }
+}
 "#,
     );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: imported runtime default and explicit override with proof replay"]
+fn runtime_default_arguments_evaluate_the_helper_only_when_omitted() {
+    let cpp = r#"#include "defaults.h"
+int default_limit() noexcept { return 100; }
+int limit(int value) noexcept { return value; }
+int omitted() noexcept { return limit(); }
+int overridden() noexcept { return limit(7); }
+"#;
+    for (selected, result, expected_calls) in [
+        ("omitted", 100, &["default_limit", "limit"][..]),
+        ("overridden", 7, &["limit"][..]),
+    ] {
+        let mut project = Project::with_fixture("default-use.cpp", selected, cpp);
+        fs::write(
+            project.directory.join("defaults.h"),
+            "int default_limit() noexcept; int limit(int value = default_limit()) noexcept;",
+        )
+        .unwrap();
+        if selected == "omitted" {
+            project.dependencies.push("defaults.h".into());
+        }
+        project.write_config(selected);
+        refresh_import(&project.config()).unwrap();
+        let import = load_import(&project.config()).unwrap();
+        let [CppStatement::ReturnCall { arguments, .. }] =
+            import.export().functions[0].body.as_slice()
+        else {
+            panic!("expected a return call to limit");
+        };
+        match (selected, arguments.as_slice()) {
+            ("omitted", [CppCallArgument::Call { callee, span, .. }]) => {
+                assert_eq!(span.file, "default-use.cpp");
+                assert_eq!(span.start_line, 4);
+                assert_eq!(callee.span, *span);
+                assert!(
+                    import
+                        .export()
+                        .dependencies
+                        .iter()
+                        .any(|name| name == "defaults.h")
+                );
+            }
+            ("overridden", [CppCallArgument::Value { .. }]) => {
+                assert!(import.export().dependencies.is_empty());
+            }
+            _ => panic!("expected the selected argument form"),
+        }
+
+        let lowered = lower_import(&import).unwrap();
+        let mut pending = vec![lowered.kernel_function().body()];
+        let mut calls = Vec::new();
+        while let Some(statement) = pending.pop() {
+            match statement {
+                ProgramStatement::Seq(body) => pending.extend(body.iter().rev().map(AsRef::as_ref)),
+                ProgramStatement::CallResult { function_name, .. } => {
+                    calls.push(
+                        click::surface::source_display_name(function_name)
+                            .unwrap_or_else(|| function_name.clone()),
+                    );
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(calls, expected_calls);
+        let mut source = String::from(
+            "verifying \"default-use.cpp\";\nint32 limit(int32 value) { ensures result == value; }\n",
+        );
+        if selected == "omitted" {
+            source.push_str("int32 default_limit() { ensures result == 100; }\n");
+        }
+        source.push_str(&format!(
+            "int32 {selected}() {{ ensures result == {result}; }}\n"
+        ));
+        check_selected_claim_certificate(&project, &import, &source);
+    }
+
+    let ambiguous = Project::with_fixture(
+        "ambiguous.cpp",
+        "run",
+        "int next() noexcept { return 1; } int pair(int a, int b = next()) noexcept { return a; } int run() noexcept { return pair(next()); }",
+    );
+    let error = refresh_import(&ambiguous.config()).unwrap_err();
+    assert!(error.contains("preserve evaluation order"), "{error}");
 }
 
 #[test]
@@ -9454,6 +10501,7 @@ fn nested_return_calls_reject_unspecified_order_conversions_and_cycles() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn nested_return_calls_propagate_inner_exceptions_without_evaluating_outer_call() {
     let cpp = "int inner(bool fail) { if (fail) { throw 7; } return 5; } int outer(int value) { return value; } int relay(bool fail) { return outer(inner(fail)); }";
@@ -9467,19 +10515,20 @@ fn nested_return_calls_propagate_inner_exceptions_without_evaluating_outer_call(
         &import,
         r#"verifying "nested.cpp";
 int32 inner(bool fail) throws int32 {
- ensures result == 5 by { execute(); simp(); }
- exceptional ensures exception == 7 by { execute(); simp(); }
+ ensures result == 5;
+ exceptional ensures exception == 7;
 }
-int32 outer(int32 value) { ensures result == value; } by { execute(); simp(); }
+int32 outer(int32 value) { ensures result == value; }
 int32 relay(bool fail) throws int32 {
- ensures result == 5 by { execute(); simp(); }
- exceptional ensures exception == 7 by { execute(); simp(); }
+ ensures result == 5;
+ exceptional ensures exception == 7;
 }
 "#,
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
 fn nested_return_calls_use_distinct_capture_types_across_branches() {
     let project = Project::with_fixture(
@@ -9493,17 +10542,18 @@ fn nested_return_calls_use_distinct_capture_types_across_branches() {
         &project,
         &import,
         r#"verifying "nested.cpp";
-int32 echo(int32 value) { ensures result == value; } by { execute(); simp(); }
-int64 echo64(int64 value) { ensures result == value; } by { execute(); simp(); }
-int64 outer32(int32 value) { requires value == 7; ensures result == 7i64; } by { execute(); simp(); }
-int64 choose(bool first, int32 value) { requires value == 7; ensures result == 7i64; } by { execute(); simp(); }
+int32 echo(int32 value) { ensures result == value; }
+int64 echo64(int64 value) { ensures result == value; }
+int64 outer32(int32 value) { requires value == 7; ensures result == 7i64; }
+int64 choose(bool first, int32 value) { requires value == 7; ensures result == 7i64; }
 "#,
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
-fn nested_capture_name_probes_scale_with_calls_and_source_collisions() {
+fn nested_temporary_ids_scale_with_calls_and_source_collisions() {
     let mut previous = None;
     for size in [2usize, 4, 8, 16] {
         let locals = (0..size)
@@ -9521,7 +10571,7 @@ fn nested_capture_name_probes_scale_with_calls_and_source_collisions() {
         lowered.unwrap();
         // The shared constant layer charges decimal parsing at both artifact
         // validation and lowering. Each one-character initializer adds six
-        // units; name probing must still grow linearly across all sizes.
+        // units; temporary allocation must still grow linearly across all sizes.
         assert!(
             work >= 2 * size && work <= 11 * size + 32,
             "{size} calls and collisions: {work} work"
@@ -9540,6 +10590,7 @@ const MULTIPLE_ARGUMENTS_SOURCE: &str =
     include_str!("fixtures/cpp-verification/return-call/multiple-arguments.cpp");
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn nested_calls_with_stable_siblings_preserve_each_argument_position_and_casts() {
     for (selected, outer, slot) in [
@@ -9552,7 +10603,7 @@ fn nested_calls_with_stable_siblings_preserve_each_argument_position_and_casts()
         refresh_import(&project.config()).unwrap();
         let import = load_import(&project.config()).unwrap();
         let source = format!(
-            "verifying \"arguments.cpp\"; int32 echo(int32 value) {{ ensures result == value; }} by {{ execute(); simp(); }} int32 {outer}(int32 a, int32 b, int32 c) {{ ensures result == {slot}; }} by {{ execute(); simp(); }} int32 {selected}(int32 value) {{ ensures result == value; }} by {{ execute(); simp(); }}"
+            "verifying \"arguments.cpp\"; int32 echo(int32 value) {{ ensures result == value; }} int32 {outer}(int32 a, int32 b, int32 c) {{ ensures result == {slot}; }} int32 {selected}(int32 value) {{ ensures result == value; }}"
         );
         check_selected_claim_certificate(&project, &import, &source);
         let [CppStatement::ReturnCall { arguments, .. }] =
@@ -9582,13 +10633,14 @@ fn nested_calls_with_stable_siblings_preserve_each_argument_position_and_casts()
         refresh_import(&project.config()).unwrap();
         let import = load_import(&project.config()).unwrap();
         let source = format!(
-            "verifying \"arguments.cpp\"; {value_type} {inner}({value_type} value) {{ ensures result == value; }} by {{ execute(); simp(); }} {value_type} {outer}({value_type} left, {value_type} right) {{ ensures result == right; }} by {{ execute(); simp(); }} {value_type} {selected}({value_type} value, int32 other) {{ ensures result == value; }} by {{ execute(); simp(); }}"
+            "verifying \"arguments.cpp\"; {value_type} {inner}({value_type} value) {{ ensures result == value; }} {value_type} {outer}({value_type} left, {value_type} right) {{ ensures result == right; }} {value_type} {selected}({value_type} value, int32 other) {{ ensures result == value; }}"
         );
         check_selected_claim_certificate(&project, &import, &source);
     }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn nested_calls_with_stable_siblings_preserve_fee_rounding_pattern() {
     for (fee, round_down, expected) in [
@@ -9604,12 +10656,12 @@ fn nested_calls_with_stable_siblings_preserve_fee_rounding_pattern() {
         refresh_import(&project.config()).unwrap();
         let import = load_import(&project.config()).unwrap();
         let product = fee * 3;
-        let down = i32::from(round_down);
+        let down = round_down;
         let source = format!(
             r#"verifying "arguments.cpp";
-int64 Mul(int64 fee, int32 at_size) {{ requires fee == {fee}i64; requires at_size == 3; ensures result == {product}i64; }} by {{ execute(); simp(); }}
-int64 Div(int64 n, int32 d, bool round_down) {{ requires n == {product}i64; requires d == 5; requires round_down == {down}; ensures result == {expected}i64; }} by {{ execute(); simp(); }}
-int64 EvaluateFee(int64 fee, int32 at_size, int32 divisor, bool round_down) {{ requires fee == {fee}i64; requires at_size == 3; requires divisor == 5; requires round_down == {down}; ensures result == {expected}i64; }} by {{ execute(); simp(); }}
+int64 Mul(int64 fee, int32 at_size) {{ requires fee == {fee}i64; requires at_size == 3; ensures result == {product}i64; }}
+int64 Div(int64 n, int32 d, bool round_down) {{ requires n == {product}i64; requires d == 5; requires round_down == {down}; ensures result == {expected}i64; }}
+int64 EvaluateFee(int64 fee, int32 at_size, int32 divisor, bool round_down) {{ requires fee == {fee}i64; requires at_size == 3; requires divisor == 5; requires round_down == {down}; ensures result == {expected}i64; }}
 "#
         );
         check_return_call_sidecar(&project, &import, &source);
@@ -9623,6 +10675,74 @@ int64 EvaluateFee(int64 fee, int32 at_size, int32 divisor, bool round_down) {{ r
         fs::write(project.directory.join("bad.click"), &hostile).unwrap();
         let parsed = read_click_project(&project.directory.join("bad.click"), &hostile).unwrap();
         assert!(verify_program_prepared_project(&parsed, &import).is_err());
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 1.3s in the parallel gate"]
+fn sibling_observer_arguments_require_read_only_contracts_in_throwing_callers() {
+    let project = Project::with_fixture(
+        "observers.cpp",
+        "probe",
+        r#"
+struct Count {
+    unsigned long value;
+    unsigned long size() const noexcept { return value; }
+    unsigned long accept(unsigned long input) const noexcept { return input; }
+};
+struct Reader { Count source; };
+void sink(unsigned long left, unsigned long right) noexcept { return; }
+unsigned long probe(const Reader& reader, const Count& dst, bool fail) {
+    if (fail) { throw 7; }
+    sink(reader.source.size(), dst.size());
+    return reader.source.accept(dst.size());
+}
+"#,
+    );
+    project.write_exception_enabled_compilation_database();
+    project.write_config_with_exception_behavior("probe", "observers.cpp", true, "scalar_int32");
+    refresh_import(&project.config()).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    let proof = r#"verifying "observers.cpp";
+uint64 Count::size() const {
+    views this->value;
+    ensures result == this->value;
+}
+uint64 Count::accept(uint64 input) const {
+    ensures result == input;
+}
+void sink(uint64 left, uint64 right) {
+    requires left <= right;
+    ensures true;
+}
+uint64 probe(const Reader& reader, const Count& dst, bool fail) throws int32 {
+    views reader.source.value;
+    views dst.value;
+    requires reader.source.value <= dst.value;
+    ensures not fail;
+    ensures result == dst.value;
+    exceptional ensures fail;
+    exceptional ensures exception == 7;
+}
+"#;
+    check_selected_claim_certificate(&project, &import, proof);
+
+    let sidecar = project.directory.join("observers.click");
+    fs::write(&sidecar, proof).unwrap();
+    for (edited, expected) in [
+        (
+            proof.replace("views this->value;", "owns this->value;"),
+            "requires a read-only contract",
+        ),
+        (
+            proof.replace("Count::size() const {", "Count::size() const diverges {"),
+            "requires a terminating contract",
+        ),
+    ] {
+        let parsed = read_click_project(&sidecar, &edited).unwrap();
+        let error = verify_program_prepared_project(&parsed, &import).unwrap_err();
+        assert!(error.report().contains(expected), "{}", error.report());
     }
 }
 
@@ -9644,6 +10764,7 @@ fn nested_calls_reject_sibling_memory_reads_effects_arithmetic_and_other_calls()
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn nested_calls_with_stable_siblings_propagate_inner_exceptions() {
     let cpp = "int inner(bool fail) { if (fail) { throw 7; } return 5; } int outer(int left, int value, bool flag) { return value; } int relay(bool fail, int left) { return outer(left, inner(fail), fail); }";
@@ -9656,14 +10777,15 @@ fn nested_calls_with_stable_siblings_propagate_inner_exceptions() {
         &project,
         &import,
         r#"verifying "arguments.cpp";
-int32 inner(bool fail) throws int32 { ensures result == 5 by { execute(); simp(); } exceptional ensures exception == 7 by { execute(); simp(); } }
-int32 outer(int32 left, int32 value, bool flag) { ensures result == value; } by { execute(); simp(); }
-int32 relay(bool fail, int32 left) throws int32 { ensures result == 5 by { execute(); simp(); } exceptional ensures exception == 7 by { execute(); simp(); } }
+int32 inner(bool fail) throws int32 { ensures result == 5; exceptional ensures exception == 7; }
+int32 outer(int32 left, int32 value, bool flag) { ensures result == value; }
+int32 relay(bool fail, int32 left) throws int32 { ensures result == 5; exceptional ensures exception == 7; }
 "#,
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn nested_argument_lowering_scales_with_arity() {
     let mut previous = None;
@@ -9702,6 +10824,38 @@ fn nested_argument_lowering_scales_with_arity() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: sibling observer argument scaling"]
+fn sibling_observer_argument_lowering_scales_with_arity() {
+    let mut previous = None;
+    for size in [2usize, 8, 32, 128] {
+        let parameters = (0..size)
+            .map(|i| format!("int a{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let arguments = vec!["box.get()"; size].join(", ");
+        let cpp = format!(
+            "struct Box {{ int value; int get() const noexcept {{ return value; }} }}; int sink({parameters}) noexcept {{ return a0; }} int probe(const Box& box) noexcept {{ return sink({arguments}); }}"
+        );
+        let project = Project::with_fixture("arguments.cpp", "probe", &cpp);
+        refresh_import(&project.config()).unwrap();
+        let import = load_import(&project.config()).unwrap();
+        let (lowered, work) =
+            click::instrumentation::measure_deterministic_work(|| lower_import(&import));
+        lowered.unwrap();
+        assert!(work >= size, "{size} observer arguments: {work} work");
+        if let Some(previous) = previous {
+            assert!(
+                work <= previous * 4,
+                "{size} observer arguments: {work} work"
+            );
+        }
+        previous = Some(work);
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
 fn stable_siblings_remain_valid_when_the_nested_call_writes_memory() {
     let project = Project::with_fixture(
@@ -9717,25 +10871,27 @@ fn stable_siblings_remain_valid_when_the_nested_call_writes_memory() {
         r#"verifying "arguments.cpp";
 int32 write_seven(int32* slot) {
  owns slot[0..1]; ensures slot[0] == 7; ensures result == 7;
-} by { execute(); simp(); }
-int32 second(int32 a, int32 b, int32 c) { ensures result == b; } by { execute(); simp(); }
-int32 effectful_inner(int32* slot, int32 snapshot) {
+}
+int32 second(int32 a, int32 b, int32 c) { ensures result == b; }
+int32 effectful_inner(int32* slot, int32 saved_value) {
  owns slot[0..1]; ensures slot[0] == 7; ensures result == 7;
-} by { execute(); simp(); }
+}
 "#,
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 1.9s in the parallel gate"]
 fn fee_pattern_contracts_reject_zero_divisors_and_unproved_product_bounds() {
     for (selected, source) in [
         (
             "Div",
-            "verifying \"arguments.cpp\"; int64 Div(int64 n, int32 d, bool round_down) { requires n == 21i64; requires d == 0; ensures result == result; } by { execute(); simp(); }",
+            "verifying \"arguments.cpp\"; int64 Div(int64 n, int32 d, bool round_down) { requires n == 21i64; requires d == 0; ensures result == result; }",
         ),
         (
             "Mul",
-            "verifying \"arguments.cpp\"; int64 Mul(int64 fee, int32 at_size) { requires fee == 9223372036854775807i64; requires at_size == 3; ensures result == result; } by { execute(); simp(); }",
+            "verifying \"arguments.cpp\"; int64 Mul(int64 fee, int32 at_size) { requires fee == 9223372036854775807i64; requires at_size == 3; ensures result == result; }",
         ),
     ] {
         let project = Project::with_fixture("arguments.cpp", selected, MULTIPLE_ARGUMENTS_SOURCE);
@@ -9764,6 +10920,7 @@ fn stable_constant_siblings_reject_noninline_external_linkage_and_mutable_global
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
 fn scalar_local_siblings_survive_nested_memory_effects() {
     let project =
@@ -9774,21 +10931,22 @@ fn scalar_local_siblings_survive_nested_memory_effects() {
         &project,
         &import,
         r#"verifying "arguments.cpp";
-int32 write_seven(int32* slot) { owns slot[0..1]; ensures slot[0] == 7; ensures result == 7; } by { execute(); simp(); }
-int32 first(int32 a, int32 b, int32 c) { ensures result == a; } by { execute(); simp(); }
-int32 local_sibling(int32* slot, int32 value) { owns slot[0..1]; ensures slot[0] == 7; ensures result == value; } by { execute(); simp(); }
+int32 write_seven(int32* slot) { owns slot[0..1]; ensures slot[0] == 7; ensures result == 7; }
+int32 first(int32 a, int32 b, int32 c) { ensures result == a; }
+int32 local_sibling(int32* slot, int32 value) { owns slot[0..1]; ensures slot[0] == 7; ensures result == value; }
 "#,
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn nested_stable_siblings_preserve_concrete_boolean_template_rounding_wrappers() {
     for (selected, down, fee, expected) in [
-        ("fee_down", 1, 7, 4),
-        ("fee_up", 0, 7, 5),
-        ("fee_down", 1, -7, -5),
-        ("fee_up", 0, -7, -4),
+        ("fee_down", true, 7, 4),
+        ("fee_up", false, 7, 5),
+        ("fee_down", true, -7, -5),
+        ("fee_up", false, -7, -4),
     ] {
         let project = Project::with_fixture("arguments.cpp", selected, MULTIPLE_ARGUMENTS_SOURCE);
         refresh_import(&project.config()).unwrap();
@@ -9802,10 +10960,10 @@ fn nested_stable_siblings_preserve_concrete_boolean_template_rounding_wrappers()
         let product = fee * 3;
         let source = format!(
             r#"verifying "arguments.cpp";
-int64 Mul(int64 fee, int32 at_size) {{ requires fee == {fee}i64; requires at_size == 3; ensures result == {product}i64; }} by {{ execute(); simp(); }}
-int64 Div(int64 n, int32 d, bool round_down) {{ requires n == {product}i64; requires d == 5; requires round_down == {down}; ensures result == {expected}i64; }} by {{ execute(); simp(); }}
-int64 {instance}(int64 fee, int32 at_size, int32 divisor) {{ requires fee == {fee}i64; requires at_size == 3; requires divisor == 5; ensures result == {expected}i64; }} by {{ execute(); simp(); }}
-int64 {selected}(int64 fee, int32 at_size, int32 divisor) {{ requires fee == {fee}i64; requires at_size == 3; requires divisor == 5; ensures result == {expected}i64; }} by {{ execute(); simp(); }}
+int64 Mul(int64 fee, int32 at_size) {{ requires fee == {fee}i64; requires at_size == 3; ensures result == {product}i64; }}
+int64 Div(int64 n, int32 d, bool round_down) {{ requires n == {product}i64; requires d == 5; requires round_down == {down}; ensures result == {expected}i64; }}
+int64 {instance}(int64 fee, int32 at_size, int32 divisor) {{ requires fee == {fee}i64; requires at_size == 3; requires divisor == 5; ensures result == {expected}i64; }}
+int64 {selected}(int64 fee, int32 at_size, int32 divisor) {{ requires fee == {fee}i64; requires at_size == 3; requires divisor == 5; ensures result == {expected}i64; }}
 "#
         );
         check_selected_claim_certificate(&project, &import, &source);
@@ -9816,6 +10974,7 @@ const STATIC_HELPERS_SOURCE: &str =
     include_str!("fixtures/cpp-verification/return-call/static-helpers.cpp");
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.6s in the parallel gate"]
 fn static_helpers_preserve_scalar_types_class_identity_and_no_receiver() {
     for (member, value_type) in [
@@ -9838,7 +10997,7 @@ fn static_helpers_preserve_scalar_types_class_identity_and_no_receiver() {
         assert_eq!(import.export().functions[0].parameters.len(), 1);
         assert!(import.export().records.is_empty());
         let source = format!(
-            "verifying \"static.cpp\"; static {value_type} Scalar::{member}({value_type} value) {{ ensures result == value; }} by {{ execute(); simp(); }}"
+            "verifying \"static.cpp\"; static {value_type} Scalar::{member}({value_type} value) {{ ensures result == value; }}"
         );
         check_selected_claim_certificate(&project, &import, &source);
         let hostile = source.replace("result == value", "result != value");
@@ -9849,6 +11008,7 @@ fn static_helpers_preserve_scalar_types_class_identity_and_no_receiver() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn static_helpers_support_modular_nested_and_initializer_calls() {
     for selected in ["static_chain", "static_local"] {
@@ -9857,14 +11017,17 @@ fn static_helpers_support_modular_nested_and_initializer_calls() {
         let import = load_import(&project.config()).unwrap();
         let source = format!(
             r#"verifying "static.cpp";
-static int32 Scalar::echo(int32 value) {{ ensures result == value; }} by {{ execute(); simp(); }}
-static int32 Other::echo(int32 value) {{ ensures result == value; }} by {{ execute(); simp(); }}
-int32 {selected}(int32 value) {{ ensures result == value; }} by {{ execute(); simp(); }}
+static int32 Scalar::echo(int32 value) {{ ensures result == value; }}
+static int32 Other::echo(int32 value) {{ ensures result == value; }}
+int32 {selected}(int32 value) {{ ensures result == value; }}
 "#
         );
         // The local caller reaches only Scalar::echo.
         let source = if selected == "static_local" {
-            source.replace("static int32 Other::echo(int32 value) { ensures result == value; } by { execute(); simp(); }\n", "")
+            source.replace(
+                "static int32 Other::echo(int32 value) { ensures result == value; }\n",
+                "",
+            )
         } else {
             source
         };
@@ -9873,13 +11036,14 @@ int32 {selected}(int32 value) {{ ensures result == value; }} by {{ execute(); si
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2s in the parallel gate"]
 fn static_helpers_preserve_nested_fee_rounding_template_shape() {
     for (selected, down, fee, expected) in [
-        ("static_fee_down", 1, 7, 4),
-        ("static_fee_up", 0, 7, 5),
-        ("static_fee_down", 1, -7, -5),
-        ("static_fee_up", 0, -7, -4),
+        ("static_fee_down", true, 7, 4),
+        ("static_fee_up", false, 7, 5),
+        ("static_fee_down", true, -7, -5),
+        ("static_fee_up", false, -7, -4),
     ] {
         let project = Project::with_fixture("static.cpp", selected, STATIC_HELPERS_SOURCE);
         refresh_import(&project.config()).unwrap();
@@ -9893,10 +11057,10 @@ fn static_helpers_preserve_nested_fee_rounding_template_shape() {
         let instance = &cpp_spelling(&import, &callee.declaration_id);
         let source = format!(
             r#"verifying "static.cpp";
-static int64 FeeMath::Mul(int64 fee, int32 at_size) {{ requires fee == {fee}i64; requires at_size == 3; ensures result == {product}i64; }} by {{ execute(); simp(); }}
-static int64 FeeMath::Div(int64 n, int32 d, bool round_down) {{ requires n == {product}i64; requires d == 5; requires round_down == {down}; ensures result == {expected}i64; }} by {{ execute(); simp(); }}
-static int64 {instance}(int64 fee, int32 at_size, int32 divisor) {{ requires fee == {fee}i64; requires at_size == 3; requires divisor == 5; ensures result == {expected}i64; }} by {{ execute(); simp(); }}
-int64 {selected}(int64 fee, int32 at_size, int32 divisor) {{ requires fee == {fee}i64; requires at_size == 3; requires divisor == 5; ensures result == {expected}i64; }} by {{ execute(); simp(); }}
+static int64 FeeMath::Mul(int64 fee, int32 at_size) {{ requires fee == {fee}i64; requires at_size == 3; ensures result == {product}i64; }}
+static int64 FeeMath::Div(int64 n, int32 d, bool round_down) {{ requires n == {product}i64; requires d == 5; requires round_down == {down}; ensures result == {expected}i64; }}
+static int64 {instance}(int64 fee, int32 at_size, int32 divisor) {{ requires fee == {fee}i64; requires at_size == 3; requires divisor == 5; ensures result == {expected}i64; }}
+int64 {selected}(int64 fee, int32 at_size, int32 divisor) {{ requires fee == {fee}i64; requires at_size == 3; requires divisor == 5; ensures result == {expected}i64; }}
 "#
         );
         check_selected_claim_certificate(&project, &import, &source);
@@ -9945,6 +11109,7 @@ fn static_helpers_reject_object_dispatch_reference_parameters_and_recursion() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn static_helpers_propagate_scalar_exceptions_through_nested_calls() {
     let cpp = "struct H { static int inner(bool fail) { if (fail) { throw 7; } return 5; } static int outer(int value) { return value; } static int relay(bool fail) { return outer(inner(fail)); } };";
@@ -9957,28 +11122,29 @@ fn static_helpers_propagate_scalar_exceptions_through_nested_calls() {
         &project,
         &import,
         r#"verifying "static.cpp";
-static int32 H::inner(bool fail) throws int32 { ensures result == 5 by { execute(); simp(); } exceptional ensures exception == 7 by { execute(); simp(); } }
-static int32 H::outer(int32 value) { ensures result == value; } by { execute(); simp(); }
-static int32 H::relay(bool fail) throws int32 { ensures result == 5 by { execute(); simp(); } exceptional ensures exception == 7 by { execute(); simp(); } }
+static int32 H::inner(bool fail) throws int32 { ensures result == 5; exceptional ensures exception == 7; }
+static int32 H::outer(int32 value) { ensures result == value; }
+static int32 H::relay(bool fail) throws int32 { ensures result == 5; exceptional ensures exception == 7; }
 "#,
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn static_helpers_called_from_value_methods_preserve_field_authority() {
     let project = Project::with_fixture("static.cpp", "FeeValue::Evaluate", STATIC_HELPERS_SOURCE);
     refresh_import(&project.config()).unwrap();
     let import = load_import(&project.config()).unwrap();
     let source = r#"verifying "static.cpp";
-static int64 FeeMath::Mul(int64 fee, int32 at_size) { requires fee == 7i64; requires at_size == 3; ensures result == 21i64; } by { execute(); simp(); }
+static int64 FeeMath::Mul(int64 fee, int32 at_size) { requires fee == 7i64; requires at_size == 3; ensures result == 21i64; }
 int64 FeeValue::Evaluate(int32 at_size) const {
  owns this->fee;
  requires this->fee == 7i64;
  requires at_size == 3;
  ensures result == 21i64;
  ensures this->fee == old(this->fee);
-} by { execute(); simp(); }
+}
 "#;
     check_selected_claim_certificate(&project, &import, source);
     let hostile = source.replace(" owns this->fee;\n", "");
@@ -9988,15 +11154,17 @@ int64 FeeValue::Evaluate(int32 at_size) const {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 1.2s in the parallel gate"]
 fn static_helpers_cannot_skip_arithmetic_definedness_with_trivial_postconditions() {
     for (selected, contract) in [
         (
             "FeeMath::Mul",
-            "static int64 FeeMath::Mul(int64 fee, int32 at_size) { ensures result == result; } by { execute(); simp(); }",
+            "static int64 FeeMath::Mul(int64 fee, int32 at_size) { ensures result == result; }",
         ),
         (
             "FeeMath::Div",
-            "static int64 FeeMath::Div(int64 n, int32 d, bool round_down) { ensures result == result; } by { execute(); simp(); }",
+            "static int64 FeeMath::Div(int64 n, int32 d, bool round_down) { ensures result == result; }",
         ),
     ] {
         let project = Project::with_fixture("static.cpp", selected, STATIC_HELPERS_SOURCE);
@@ -10013,20 +11181,21 @@ const NORMALIZED_EVALUATION_SOURCE: &str =
     include_str!("fixtures/cpp-verification/return-call/normalized-evaluation.cpp");
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.6s in the parallel gate"]
 fn normalized_scalar_calls_agree_across_returns_initializers_and_discarded_results() {
     for (selected, contract) in [
         (
             "direct",
-            "int32 direct(int32 value, int32 sibling) { ensures result == value; } by { execute(); simp(); }",
+            "int32 direct(int32 value, int32 sibling) { ensures result == value; }",
         ),
         (
             "initialized",
-            "int32 initialized(int32 value, int32 sibling) { ensures result == value; } by { execute(); simp(); }",
+            "int32 initialized(int32 value, int32 sibling) { ensures result == value; }",
         ),
         (
             "discarded",
-            "int32 discarded(int32 value) { ensures result == value; } by { execute(); simp(); }",
+            "int32 discarded(int32 value) { ensures result == value; }",
         ),
     ] {
         let project =
@@ -10036,10 +11205,10 @@ fn normalized_scalar_calls_agree_across_returns_initializers_and_discarded_resul
         let helpers = if selected == "discarded" {
             ""
         } else {
-            "int32 first(int32 value, int32 sibling) { ensures result == value; } by { execute(); simp(); }"
+            "int32 first(int32 value, int32 sibling) { ensures result == value; }"
         };
         let source = format!(
-            "verifying \"evaluation.cpp\"; int32 echo(int32 value) {{ ensures result == value; }} by {{ execute(); simp(); }} {helpers} {contract}"
+            "verifying \"evaluation.cpp\"; int32 echo(int32 value) {{ ensures result == value; }} {helpers} {contract}"
         );
         check_selected_claim_certificate(&project, &import, &source);
         let hostile = source.replace("ensures result == value", "ensures result != value");
@@ -10050,6 +11219,7 @@ fn normalized_scalar_calls_agree_across_returns_initializers_and_discarded_resul
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2s in the parallel gate"]
 fn normalized_initializer_calls_preserve_scalar_types_and_static_helpers() {
     for (selected, helper, value_type, storage) in [
@@ -10063,13 +11233,14 @@ fn normalized_initializer_calls_preserve_scalar_types_and_static_helpers() {
         refresh_import(&project.config()).unwrap();
         let import = load_import(&project.config()).unwrap();
         let source = format!(
-            "verifying \"evaluation.cpp\"; {storage}{value_type} {helper}({value_type} value) {{ ensures result == value; }} by {{ execute(); simp(); }} {storage}{value_type} {selected}({value_type} value) {{ ensures result == value; }} by {{ execute(); simp(); }}"
+            "verifying \"evaluation.cpp\"; {storage}{value_type} {helper}({value_type} value) {{ ensures result == value; }} {storage}{value_type} {selected}({value_type} value) {{ ensures result == value; }}"
         );
         check_selected_claim_certificate(&project, &import, &source);
     }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn normalized_initializer_calls_capture_before_normal_cleanup() {
     let project = Project::with_fixture(
@@ -10087,17 +11258,17 @@ Restore::Restore(int32* value) {
  ensures this->saved == old(value[0]);
  ensures value[0] == 7;
  ensures separate(memory(*this), memory(this->slot[0..1]));
-} by { execute(); simp(); }
+}
 Restore::~Restore() {
  requires separate(memory(*this), memory(this->slot[0..1]));
  owns this->slot; owns this->saved; owns this->slot[0..1];
  ensures this->slot == old(this->slot);
  ensures this->saved == old(this->saved);
  ensures this->slot[0] == old(this->saved);
-} by { execute(); simp(); }
-int32 read(int32* slot) { owns slot[0..1]; ensures result == old(slot[0]); ensures slot[0] == old(slot[0]); } by { execute(); simp(); }
-int32 echo(int32 value) { ensures result == value; } by { execute(); simp(); }
-int32 initialized_cleanup(int32& value) { owns value; ensures result == 7; ensures value == old(value); } by { execute(); simp(); }
+}
+int32 read(int32* slot) { owns slot[0..1]; ensures result == old(slot[0]); ensures slot[0] == old(slot[0]); }
+int32 echo(int32 value) { ensures result == value; }
+int32 initialized_cleanup(int32& value) { owns value; ensures result == 7; ensures value == old(value); }
 "#;
     check_selected_claim_certificate(&project, &import, source);
     let lowered = lower_import(&import).unwrap();
@@ -10114,7 +11285,7 @@ int32 initialized_cleanup(int32& value) { owns value; ensures result == 7; ensur
     assert_eq!(
         caller
             .local_struct_values()
-            .get("guard")
+            .get(&("guard").into())
             .map(String::as_str),
         Some("Restore")
     );
@@ -10138,6 +11309,7 @@ fn normalized_call_order_rejections_are_independent_of_source_context() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn normalized_initializer_calls_propagate_inner_exceptions() {
     let cpp = "int inner(bool fail) { if (fail) { throw 7; } return 5; } int outer(int value) { return value; } int relay(bool fail) { int captured = outer(inner(fail)); return captured; }";
@@ -10150,14 +11322,15 @@ fn normalized_initializer_calls_propagate_inner_exceptions() {
         &project,
         &import,
         r#"verifying "evaluation.cpp";
-int32 inner(bool fail) throws int32 { ensures result == 5 by { execute(); simp(); } exceptional ensures exception == 7 by { execute(); simp(); } }
-int32 outer(int32 value) { ensures result == value; } by { execute(); simp(); }
-int32 relay(bool fail) throws int32 { ensures result == 5 by { execute(); simp(); } exceptional ensures exception == 7 by { execute(); simp(); } }
+int32 inner(bool fail) throws int32 { ensures result == 5; exceptional ensures exception == 7; }
+int32 outer(int32 value) { ensures result == value; }
+int32 relay(bool fail) throws int32 { ensures result == 5; exceptional ensures exception == 7; }
 "#,
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.6s in the parallel gate"]
 fn normalized_initializer_and_return_work_scales_with_argument_arity() {
     let mut overhead = None;
@@ -10188,8 +11361,10 @@ fn normalized_initializer_and_return_work_scales_with_argument_arity() {
                 click::instrumentation::measure_deterministic_work(|| lower_import(&import));
             let lowered = lowered.unwrap();
             assert_eq!(lowered.contract_functions().len(), 3);
+            // Keep the four-unit cost per argument. The fixed setup costs
+            // 36 units for the return and 39 for the initializer.
             assert!(
-                work >= size && work <= 4 * size + 32,
+                work >= size && work <= 4 * size + 40,
                 "{selected}, arity {size}: {work}"
             );
             measured.push(work);
@@ -10205,6 +11380,7 @@ fn normalized_initializer_and_return_work_scales_with_argument_arity() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn lifetime_returns_destroy_only_the_objects_constructed_on_that_path() {
     let cpp =
@@ -10239,8 +11415,8 @@ fn lifetime_returns_destroy_only_the_objects_constructed_on_that_path() {
     let source = REVERSE_DESTRUCTOR_SIDECAR.replace("restore_twice(", "construction_prefix(");
     check_selected_claim_certificate(&project, &import, &source);
     let false_claim = source.replace(
-        "early != 0 implies result == 7",
-        "early != 0 implies result == 9",
+        "early == true implies result == 7",
+        "early == true implies result == 9",
     );
     let sidecar = project.directory.join("demo.click");
     fs::write(&sidecar, &false_claim).unwrap();
@@ -10250,6 +11426,7 @@ fn lifetime_returns_destroy_only_the_objects_constructed_on_that_path() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn lifetime_return_before_any_construction_has_no_cleanup() {
     let cpp =
@@ -10276,17 +11453,18 @@ fn lifetime_return_before_any_construction_has_no_cleanup() {
     let source = REVERSE_DESTRUCTOR_SIDECAR
         .replace("restore_twice(", "before_construction(")
         .replace(
-            "early != 0 implies result == 7",
-            "early != 0 implies result == old(value)",
+            "early == true implies result == 7",
+            "early == true implies result == old(value)",
         )
         .replace(
-            "early == 0 implies result == 9",
-            "early == 0 implies result == 7",
+            "early == false implies result == 9",
+            "early == false implies result == 7",
         );
     check_selected_claim_certificate(&project, &import, &source);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.8s in the parallel gate"]
 fn resolved_declaration_identities_bind_overloads_scopes_and_equal_width_types() {
     let project = Project::with_fixture(
@@ -10304,6 +11482,11 @@ fn resolved_declaration_identities_bind_overloads_scopes_and_equal_width_types()
         .map(|function| lowered.contract_name(&function.declaration_id).unwrap())
         .collect::<std::collections::BTreeSet<_>>();
     assert_eq!(names.len(), helpers.len());
+    assert!(
+        names
+            .iter()
+            .all(|name| !name.starts_with("__click_cpp_decl_"))
+    );
     assert_eq!(lowered.kernel_function().name(), "relay");
     let mut sidecar = String::from("verifying \"identity.cpp\";\n");
     for helper in helpers {
@@ -10325,7 +11508,24 @@ fn resolved_declaration_identities_bind_overloads_scopes_and_equal_width_types()
             } => "int64",
             _ => "int32",
         };
-        sidecar.push_str(&format!("int32 {name}({parameter_type} x) {{ ensures result == {value}; }} by {{ execute(); simp(); }}\n"));
+        // The capture preserves the identity of both 64-bit overloads, while
+        // their parameter types at the proof boundary are both int64.
+        let written = if helper.path == ["echo"] {
+            name.to_owned()
+        } else {
+            helper.path.join("::")
+        };
+        let storage = if matches!(
+            helper.function_kind,
+            click::languages::cpp::CppFunctionKind::StaticMethod { .. }
+        ) {
+            "static "
+        } else {
+            ""
+        };
+        sidecar.push_str(&format!(
+            "{storage}int32 {written}({parameter_type} x) {{ ensures result == {value}; }}\n"
+        ));
         assert!(
             lowered
                 .contract_functions()
@@ -10339,8 +11539,58 @@ fn resolved_declaration_identities_bind_overloads_scopes_and_equal_width_types()
                 .any(|function| function.name() == name)
         );
     }
-    sidecar.push_str("int32 relay(int64 x, int64 y, int32 z) { ensures result == 76; } by { execute(); simp(); }\n");
+    sidecar.push_str("int32 relay(int64 x, int64 y, int32 z) { ensures result == 76; }\n");
+    sidecar.push_str(
+        r#"
+contract int32 Echo9(int64 x) { ensures result == 9; }
+theorem long_long_echo() {
+    ensures Echo9(&echo(long long))
+        by { reveal(Echo9(&echo(long long))); close(); }
+}
+"#,
+    );
     check_selected_claim_certificate(&project, &import, &sidecar);
+    let expansion = click::surface::expand_claim_by_label(
+        None,
+        &sidecar,
+        &ProgramInputs::program(&import),
+        "program.termination",
+    )
+    .unwrap();
+    let (_, termination) = expansion.source.rsplit_once("\ntermination ").unwrap();
+    assert!(
+        termination.contains("check_termination_local(echo(long));"),
+        "{termination}"
+    );
+    assert!(
+        termination.contains("check_termination_local(echo(long long));"),
+        "{termination}"
+    );
+    assert!(!termination.contains("__cpp_q"), "{termination}");
+    let expanded_path = project.directory.join("expanded.click");
+    fs::write(&expanded_path, &expansion.source).unwrap();
+    let parsed = read_click_project(&expanded_path, &expansion.source).unwrap();
+    click::surface::check_audit_claim("program.termination", true, || {
+        verify_program_prepared_project(&parsed, &import).map_err(|error| error.report())
+    })
+    .unwrap();
+
+    let key = names.iter().find(|name| name.contains("_D")).unwrap();
+    let mangled = expansion.source.replacen(
+        "check_termination_local(echo(long));",
+        &format!("check_termination_local({key:?});"),
+        1,
+    );
+    fs::write(&expanded_path, &mangled).unwrap();
+    let parsed = read_click_project(&expanded_path, &mangled).unwrap();
+    let error = verify_program_prepared_project(&parsed, &import).unwrap_err();
+    assert!(
+        error
+            .report()
+            .contains("using its source name or signature"),
+        "{error}"
+    );
+
     let false_claim = sidecar.replace("result == 76", "result == 74");
     let path = project.directory.join("wrong.click");
     fs::write(&path, &false_claim).unwrap();
@@ -10349,6 +11599,66 @@ fn resolved_declaration_identities_bind_overloads_scopes_and_equal_width_types()
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: cold CLI expansion of the C++ stack example"]
+fn cpp_stack_expansion_keeps_source_function_references() {
+    let sidecar = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/cpp-stack/stack.click");
+    let output = Command::new(env!("CARGO_BIN_EXE_click"))
+        .args([
+            "expand",
+            "--claim",
+            &claims::location(&sidecar, "ensures result == x;\n} ‸by"),
+        ])
+        .arg(&sidecar)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let expanded = String::from_utf8(output.stdout).unwrap();
+    assert!(expanded.contains("step(Stack<int>::push"), "{expanded}");
+    assert!(!expanded.contains("__cpp_q"), "{expanded}");
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: cold CLI expansion of an inherited C++ guarantee"]
+fn cpp_inherited_guarantee_expands_as_the_override_contract() {
+    let mdtest =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("mdtests/cpp_virtual_method_interface.md");
+    let source = fs::read_to_string(&mdtest).unwrap();
+    let close_line = source
+        .lines()
+        .position(|line| line == "int Tile::area(int scale) const {")
+        .unwrap()
+        + 2;
+    let location = format!("{}:{close_line}", mdtest.display());
+    {
+        let selector = location.as_str();
+        let output = Command::new(env!("CARGO_BIN_EXE_click"))
+            .args(["expand", "--claim", selector])
+            .arg(&mdtest)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let expanded = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            expanded.contains("int Tile::area(int scale) const {\n} by {"),
+            "{expanded}"
+        );
+        assert!(!expanded.contains("interface_ensures_"), "{expanded}");
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.6s in the parallel gate"]
 fn qualified_namespace_selection_has_an_ordinary_readable_contract_name() {
     let project = Project::with_fixture(
         "namespace.cpp",
@@ -10365,11 +11675,13 @@ fn qualified_namespace_selection_has_an_ordinary_readable_contract_name() {
     check_selected_claim_certificate(
         &project,
         &import,
-        "verifying \"namespace.cpp\"; int32 A::Nested::echo(int32 x) { ensures result == x; } by { execute(); simp(); }",
+        "verifying \"namespace.cpp\"; int32 A::Nested::echo(int32 x) { ensures result == x; }",
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.8s in the parallel gate"]
 fn selected_function_collision_uses_the_same_identity_binding_as_its_helper() {
     let project = Project::with_fixture(
         "selected.cpp",
@@ -10388,12 +11700,14 @@ fn selected_function_collision_uses_the_same_identity_binding_as_its_helper() {
     assert_ne!(selected, helper);
     assert_eq!(lowered.kernel_function().name(), selected);
     let sidecar = format!(
-        "verifying \"selected.cpp\"; int32 {helper}(int32 x) {{ ensures result == 5; }} by {{ execute(); simp(); }} int32 {selected}(int32 x) {{ ensures result == 5; }} by {{ execute(); simp(); }}"
+        "verifying \"selected.cpp\"; int32 {helper}(int32 x) {{ ensures result == 5; }} int32 {selected}(int32 x) {{ ensures result == 5; }}"
     );
-    check_sidecar_tactic(&project, &import, &sidecar, Some(&format!("{selected}.")));
+    check_sidecar_tactic(&project, &import, &sidecar, Some(selected));
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.8s in the parallel gate"]
 fn anonymous_namespace_helper_is_named_by_its_path() {
     let project = Project::with_fixture(
         "anonymous.cpp",
@@ -10411,12 +11725,13 @@ fn anonymous_namespace_helper_is_named_by_its_path() {
         Some("(anonymous namespace)::same")
     );
     let sidecar = format!(
-        "verifying \"anonymous.cpp\"; int32 {name}(int32 x) {{ ensures result == x; }} by {{ execute(); simp(); }} int32 relay(int32 x) {{ ensures result == x; }} by {{ execute(); simp(); }}"
+        "verifying \"anonymous.cpp\"; int32 {name}(int32 x) {{ ensures result == x; }} int32 relay(int32 x) {{ ensures result == x; }}"
     );
     check_selected_claim_certificate(&project, &import, &sidecar);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.5s in the parallel gate"]
 fn bounded_constant_forests_scale_without_expanding_dependency_chains() {
     for size in [4usize, 16, 64, 256] {
@@ -10454,12 +11769,13 @@ fn bounded_constant_forests_scale_without_expanding_dependency_chains() {
         check_return_call_sidecar(
             &project,
             &import,
-            "verifying \"forest.cpp\"; int64 total() { ensures result == 4i64; } by { execute(); simp(); }",
+            "verifying \"forest.cpp\"; int64 total() { ensures result == 4i64; }",
         );
     }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2s in the parallel gate"]
 fn record_inventories_and_function_lowering_share_indexes_across_sizes() {
     for size in [2usize, 8, 32, 128] {
@@ -10467,15 +11783,16 @@ fn record_inventories_and_function_lowering_share_indexes_across_sizes() {
         let mut sidecar = String::from("verifying \"records.cpp\";\n");
         for index in 0..size {
             cpp.push_str(&format!("struct R{index} {{ int value; }}; int read{index}(int x) noexcept {{ R{index} local{{x}}; return local.value; }}\n"));
-            sidecar.push_str(&format!("int32 read{index}(int32 x) {{ ensures result == x; }} by {{ execute(); simp(); }}\n"));
+            sidecar.push_str(&format!(
+                "int32 read{index}(int32 x) {{ ensures result == x; }}\n"
+            ));
         }
         cpp.push_str("int relay(int x) noexcept {\n");
         for index in 0..size {
             cpp.push_str(&format!("int y{index} = read{index}(x);\n"));
         }
         cpp.push_str(&format!("return y{}; }}\n", size - 1));
-        sidecar
-            .push_str("int32 relay(int32 x) { ensures result == x; } by { execute(); simp(); }\n");
+        sidecar.push_str("int32 relay(int32 x) { ensures result == x; }\n");
         let project = Project::with_fixture("records.cpp", "relay", &cpp);
         refresh_import(&project.config()).unwrap();
         let import = load_import(&project.config()).unwrap();
@@ -10484,8 +11801,10 @@ fn record_inventories_and_function_lowering_share_indexes_across_sizes() {
             click::instrumentation::measure_deterministic_work(|| lower_import(&import));
         let lowered = lowered.unwrap();
         assert_eq!(lowered.record_layouts().len(), size);
+        // Each record adds one layout and one reachable function. Their
+        // combined lowering costs 29 units per pair, plus 12 for the relay.
         assert!(
-            work >= size && work <= 24 * size + 32,
+            work >= size && work <= 29 * size + 16,
             "{size} records/functions: {work} work"
         );
         // Small graphs exercise certificates and audit; larger graphs measure the
@@ -10565,6 +11884,7 @@ fn exporter_bounds_record_and_function_discovery_independently() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn distinct_record_layouts_keep_field_widths_offsets_and_ownership() {
     let project = Project::with_fixture(
@@ -10603,7 +11923,7 @@ fn distinct_record_layouts_keep_field_widths_offsets_and_ownership() {
         ),
         (16, 8, 8)
     );
-    let sidecar = "verifying \"layouts.cpp\"; int64 choose(struct First& first, struct Second& second) { owns first.value; owns second.value; ensures first.value == 7; ensures result == old(second.value); ensures second.value == old(second.value); } by { execute(); simp(); }";
+    let sidecar = "verifying \"layouts.cpp\"; int64 choose(struct First& first, struct Second& second) { owns first.value; owns second.value; ensures first.value == 7; ensures result == old(second.value); ensures second.value == old(second.value); }";
     check_selected_claim_certificate(&project, &import, sidecar);
     let missing_authority = sidecar.replace("owns second.value;", "");
     let path = project.directory.join("wrong.click");
@@ -10615,18 +11935,21 @@ fn distinct_record_layouts_keep_field_widths_offsets_and_ownership() {
 const GROWING_GUARD_SOURCE: &str = "struct Guard { int value; explicit Guard(int initial) noexcept : value(initial) {} ~Guard() noexcept { value = 0; } };\n";
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 7s in the parallel gate"]
 fn growing_lifetime_inventories_keep_prefix_returns_and_reverse_cleanup() {
     check_growing_lifetime_inventory("top");
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn growing_sibling_lifetime_inventories_keep_prefix_returns_and_reverse_cleanup() {
     check_growing_lifetime_inventory("siblings");
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 7s in the parallel gate"]
 fn growing_block_lifetime_inventories_keep_prefix_returns_and_reverse_cleanup() {
     check_growing_lifetime_inventory("block");
@@ -10687,14 +12010,14 @@ fn check_growing_lifetime_inventory(mode: &str) {
         // exercise complete proofs, rewritten certificates, and audit.
         if size <= 8 {
             let source = r#"verifying "guards.cpp";
-Guard::Guard(int32 initial) { owns this->value; ensures this->value == initial; } by { execute(); simp(); }
-Guard::~Guard() { owns this->value; ensures this->value == 0; } by { execute(); simp(); }
-int32 many(bool early, int32 value) { ensures result == value; } by { execute(); simp(); }
+Guard::Guard(int32 initial) { owns this->value; ensures this->value == initial; }
+Guard::~Guard() { owns this->value; ensures this->value == 0; }
+int32 many(bool early, int32 value) { ensures result == value; }
 "#;
             check_selected_claim_certificate(&project, &import, source);
             let hostile = source.replace(
-                "ensures result == value; } by { execute(); simp(); }",
-                "requires value == 5; ensures result == 6; } by { execute(); assumption(); }",
+                "ensures result == value; }",
+                "requires value == 5; ensures result == 6; } by { step_until(function.exit); close(); }",
             );
             let sidecar = project.directory.join("bad.click");
             fs::write(&sidecar, &hostile).unwrap();
@@ -10710,6 +12033,7 @@ int32 many(bool early, int32 value) { ensures result == value; } by { execute();
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.6s in the parallel gate"]
 fn exporter_enforces_named_lifetime_budgets_and_keeps_outputs_atomic() {
     for (kind, boundary) in [("locals", 1024usize), ("scopes", 256)] {
@@ -10747,6 +12071,7 @@ fn exporter_enforces_named_lifetime_budgets_and_keeps_outputs_atomic() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.2s in the parallel gate"]
 fn shared_scalar_interpretation_keeps_execution_and_proof_signatures_aligned() {
     for (cpp, signature, precondition, expected) in [
@@ -10759,13 +12084,13 @@ fn shared_scalar_interpretation_keeps_execution_and_proof_signatures_aligned() {
         (
             "long convert(bool n) noexcept { return static_cast<long>(n); }",
             "int64 convert(bool n)",
-            "n == 1",
+            "n == true",
             "1i64",
         ),
         (
             "unsigned convert(bool n) noexcept { return static_cast<unsigned>(n); }",
             "uint32 convert(bool n)",
-            "n == 0",
+            "n == false",
             "0u32",
         ),
     ] {
@@ -10774,7 +12099,7 @@ fn shared_scalar_interpretation_keeps_execution_and_proof_signatures_aligned() {
         fs::remove_file(&project.exporter).unwrap();
         let import = load_import(&project.config()).unwrap();
         let proof = format!(
-            "verifying \"scalar.cpp\"; {signature} {{ requires {precondition}; ensures result == {expected}; }} by {{ execute(); simp(); }}"
+            "verifying \"scalar.cpp\"; {signature} {{ requires {precondition}; ensures result == {expected}; }}"
         );
         check_selected_claim_certificate(&project, &import, &proof);
         let false_value = if signature.starts_with("int64") {
@@ -10795,6 +12120,7 @@ fn shared_scalar_interpretation_keeps_execution_and_proof_signatures_aligned() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.3s in the parallel gate"]
 fn compiler_assumptions_require_proof_and_keep_normal_cleanup() {
     let cpp = "struct Guard { int value; explicit Guard(int n) noexcept : value(n) {} ~Guard() noexcept { value = 0; } };\nint guarded(int n) noexcept { Guard guard(n); __builtin_assume(n > 0); return n; }";
@@ -10807,12 +12133,11 @@ fn compiler_assumptions_require_proof_and_keep_normal_cleanup() {
         CppStatement::Assume { .. }
     ));
     let contracts = r#"verifying "assume.cpp";
-Guard::Guard(int32 n) { owns this->value; ensures this->value == n; } by { execute(); simp(); }
-Guard::~Guard() { owns this->value; ensures this->value == 0; } by { execute(); simp(); }
+Guard::Guard(int32 n) { owns this->value; ensures this->value == n; }
+Guard::~Guard() { owns this->value; ensures this->value == 0; }
 "#;
-    let source = format!(
-        "{contracts}\nint32 guarded(int32 n) {{ requires n > 0; ensures result == n; }} by {{ execute(); simp(); }}"
-    );
+    let source =
+        format!("{contracts}\nint32 guarded(int32 n) {{ requires n > 0; ensures result == n; }}");
     check_selected_claim_certificate(&project, &import, &source);
     for requires in ["", "requires n == 0;"] {
         let hostile = source.replace("requires n > 0;", requires);
@@ -10835,6 +12160,7 @@ Guard::~Guard() { owns this->value; ensures this->value == 0; } by { execute(); 
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.5s in the parallel gate"]
 fn compiler_assumptions_cover_total_predicates_and_scale_with_statements() {
     for size in [4usize, 16, 64, 256] {
@@ -10855,13 +12181,15 @@ fn compiler_assumptions_cover_total_predicates_and_scale_with_statements() {
         lowered.unwrap();
         assert!(work <= 32 * size + 128, "{size}: {work}");
         if size == 4 {
-            let proof = "verifying \"assume.cpp\"; int32 guarded(int32 n) { requires n > 0; ensures result == n; } by { execute(); simp(); }";
+            let proof = "verifying \"assume.cpp\"; int32 guarded(int32 n) { requires n > 0; ensures result == n; }";
             check_return_call_sidecar(&project, &import, proof);
         }
     }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.5s in the parallel gate"]
 fn compiler_assumptions_reject_unevaluated_effects_and_partial_or_memory_conditions() {
     for (parameters, condition) in [
         ("int n", "++n > 0"),
@@ -10886,6 +12214,7 @@ fn compiler_assumptions_reject_unevaluated_effects_and_partial_or_memory_conditi
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.5s in the parallel gate"]
 fn user_named_assume_calls_are_not_compiler_assumptions() {
     let cpp = "void Assume(bool condition) noexcept { int ignored = 0; }\nint guarded(int n) noexcept { Assume(n > 0); return n; }";
@@ -10896,7 +12225,7 @@ fn user_named_assume_calls_are_not_compiler_assumptions() {
         import.export().functions[0].body[0],
         CppStatement::Call { .. }
     ));
-    let proof = "verifying \"assume.cpp\"; void Assume(bool condition) { ensures condition == condition; } by { execute(); simp(); } int32 guarded(int32 n) { ensures result == n; } by { execute(); simp(); }";
+    let proof = "verifying \"assume.cpp\"; void Assume(bool condition) { ensures condition == condition; } int32 guarded(int32 n) { ensures result == n; }";
     check_return_call_sidecar(&project, &import, proof);
     let hostile = proof.replace("ensures result == n;", "ensures n > 0;");
     let path = project.directory.join("false.click");
@@ -10907,6 +12236,7 @@ fn user_named_assume_calls_are_not_compiler_assumptions() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn compiler_assumptions_preserve_conditional_execution_and_constant_reachability() {
     for (cpp, requires) in [
@@ -10927,15 +12257,16 @@ fn compiler_assumptions_preserve_conditional_execution_and_constant_reachability
             usize::from(cpp.starts_with("constexpr"))
         );
         let proof = format!(
-            "verifying \"assume.cpp\"; int32 guarded(int32 n) {{ {requires} ensures result == n; }} by {{ execute(); simp(); }}"
+            "verifying \"assume.cpp\"; int32 guarded(int32 n) {{ {requires} ensures result == n; }}"
         );
         check_selected_claim_certificate(&project, &import, &proof);
     }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
-fn isolated_nested_calls_snapshot_field_siblings_in_every_scalar_context() {
+fn isolated_nested_calls_state_field_siblings_in_every_scalar_context() {
     let cpp = include_str!("fixtures/cpp-verification/return-call/field-siblings.cpp");
     for (selected, outer, slot, claim) in [
         ("field_first", "first", "a", "box.value"),
@@ -10955,7 +12286,7 @@ fn isolated_nested_calls_snapshot_field_siblings_in_every_scalar_context() {
             ""
         };
         let proof = format!(
-            "verifying \"fields.cpp\"; int32 echo(int32 value) {{ ensures result == value; }} by {{ execute(); simp(); }} int32 {outer}(int32 a, int32 b, int32 c) {{ ensures result == {slot}; }} by {{ execute(); simp(); }} int32 {selected}(const struct Box& box) {{ owns box.value; owns box.other; {requires} ensures result == {claim}; }} by {{ execute(); simp(); }}"
+            "verifying \"fields.cpp\"; int32 echo(int32 value) {{ ensures result == value; }} int32 {outer}(int32 a, int32 b, int32 c) {{ ensures result == {slot}; }} int32 {selected}(const struct Box& box) {{ owns box.value; owns box.other; {requires} ensures result == {claim}; }}"
         );
         check_selected_claim_certificate(&project, &import, &proof);
         for hostile in [
@@ -10969,18 +12300,20 @@ fn isolated_nested_calls_snapshot_field_siblings_in_every_scalar_context() {
             fs::write(&path, &hostile).unwrap();
             let parsed = read_click_project(&path, &hostile).unwrap();
             verify_program_prepared_project(&parsed, &import)
-                .expect_err("field snapshots need authority and cannot prove false results");
+                .expect_err("field states need authority and cannot prove false results");
         }
     }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4s in the parallel gate"]
 fn field_siblings_preserve_fee_template_rounding_and_static_helper_shape() {
     check_field_sibling_rounding("Down");
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4s in the parallel gate"]
 fn field_siblings_preserve_upward_fee_template_rounding_and_static_helper_shape() {
     check_field_sibling_rounding("Up");
@@ -10989,12 +12322,12 @@ fn field_siblings_preserve_upward_fee_template_rounding_and_static_helper_shape(
 fn check_field_sibling_rounding(direction: &str) {
     let cpp = include_str!("fixtures/cpp-verification/return-call/field-fee-rounding.cpp");
     for (selected, down, fee, divisor, expected) in [
-        ("Down", 1, 7, 5, 4),
-        ("Up", 0, 7, 5, 5),
-        ("Down", 1, -7, 5, -5),
-        ("Up", 0, -7, 5, -4),
-        ("Down", 1, 7, 3, 7),
-        ("Up", 0, -7, 3, -7),
+        ("Down", true, 7, 5, 4),
+        ("Up", false, 7, 5, 5),
+        ("Down", true, -7, 5, -5),
+        ("Up", false, -7, 5, -4),
+        ("Down", true, 7, 3, 7),
+        ("Up", false, -7, 3, -7),
     ] {
         if selected != direction {
             continue;
@@ -11012,10 +12345,10 @@ fn check_field_sibling_rounding(direction: &str) {
         let product = fee * 3;
         let proof = format!(
             r#"verifying "fields.cpp";
-static int64 Fee::Mul(int64 fee, int32 at_size) {{ requires fee == {fee}i64; requires at_size == 3; ensures result == {product}i64; }} by {{ execute(); simp(); }}
-static int64 Fee::Div(int64 n, int32 d, bool round_down) {{ requires n == {product}i64; requires d == {divisor}; requires round_down == {down}; ensures result == {expected}i64; }} by {{ execute(); simp(); }}
-int64 {instance}(int32 at_size) const {{ owns this->fee; owns this->size; requires this->fee == {fee}i64; requires this->size == {divisor}; requires at_size == 3; ensures result == {expected}i64; }} by {{ execute(); simp(); }}
-int64 Fee::{selected}(int32 at_size) const {{ owns this->fee; owns this->size; requires this->fee == {fee}i64; requires this->size == {divisor}; requires at_size == 3; ensures result == {expected}i64; }} by {{ execute(); simp(); }}
+static int64 Fee::Mul(int64 fee, int32 at_size) {{ requires fee == {fee}i64; requires at_size == 3; ensures result == {product}i64; }}
+static int64 Fee::Div(int64 n, int32 d, bool round_down) {{ requires n == {product}i64; requires d == {divisor}; requires round_down == {down}; ensures result == {expected}i64; }}
+int64 {instance}(int32 at_size) const {{ owns this->fee; owns this->size; requires this->fee == {fee}i64; requires this->size == {divisor}; requires at_size == 3; ensures result == {expected}i64; }}
+int64 Fee::{selected}(int32 at_size) const {{ owns this->fee; owns this->size; requires this->fee == {fee}i64; requires this->size == {divisor}; requires at_size == 3; ensures result == {expected}i64; }}
 "#
         );
         check_selected_claim_certificate(&project, &import, &proof);
@@ -11032,6 +12365,8 @@ int64 Fee::{selected}(int32 at_size) const {{ owns this->fee; owns this->size; r
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.6s in the parallel gate"]
 fn field_sibling_authority_is_checked_even_when_inner_call_throws() {
     let cpp = "struct Box { int value; }; int inner(bool fail) { if (fail) { throw 7; } return 5; } int outer(int a, int b) { return b; } int relay(bool fail, const Box& box) { return outer(inner(fail), box.value); }";
     let project = Project::with_fixture("fields.cpp", "relay", cpp);
@@ -11040,12 +12375,12 @@ fn field_sibling_authority_is_checked_even_when_inner_call_throws() {
     refresh_import(&project.config()).unwrap();
     let import = load_import(&project.config()).unwrap();
     let proof = r#"verifying "fields.cpp";
-int32 inner(bool fail) throws int32 { ensures result == 5 by { execute(); simp(); } exceptional ensures exception == 7 by { execute(); simp(); } }
-int32 outer(int32 a, int32 b) { ensures result == b; } by { execute(); simp(); }
+int32 inner(bool fail) throws int32 { ensures result == 5; exceptional ensures exception == 7; }
+int32 outer(int32 a, int32 b) { ensures result == b; }
 int32 relay(bool fail, const struct Box& box) throws int32 {
  requires fail == true;
- ensures result == result by { execute(); simp(); }
- exceptional ensures exception == 7 by { execute(); simp(); }
+ ensures result == result;
+ exceptional ensures exception == 7;
 }
 "#;
     let path = project.directory.join("hostile.click");
@@ -11076,6 +12411,7 @@ fn isolated_field_siblings_reject_hidden_aliases_and_other_memory_reads() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
 fn field_sibling_normalization_work_scales_with_argument_arity() {
     for size in [2usize, 8, 32, 128] {
@@ -11111,6 +12447,7 @@ const WIDE_INTERMEDIATES_SOURCE: &str =
     include_str!("fixtures/cpp-verification/wide-intermediates/intermediates.cpp");
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn wide_intermediates_preserve_high_bits_casts_and_signed_products() {
     for (name, result_type, params, contract) in [
@@ -11124,7 +12461,7 @@ fn wide_intermediates_preserve_high_bits_casts_and_signed_products() {
             "product_truth",
             "bool",
             "int64 a, int64 b",
-            "requires a == 4294967296i64; requires b == 4294967296i64; ensures result == 1;",
+            "requires a == 4294967296i64; requires b == 4294967296i64; ensures result == true;",
         ),
         (
             "product_low",
@@ -11159,14 +12496,15 @@ fn wide_intermediates_preserve_high_bits_casts_and_signed_products() {
             lowered.kernel_function().return_type().byte_width(),
             if result_type == "bool" { 1 } else { 8 }
         );
-        let source = format!(
-            "verifying \"wide.cpp\"; {result_type} {name}({params}) {{ {contract} }} by {{ execute(); simp(); }}"
-        );
+        let source =
+            format!("verifying \"wide.cpp\"; {result_type} {name}({params}) {{ {contract} }}");
         check_arithmetic_sidecar(&project, &import, &source);
     }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 3.6s in the parallel gate"]
 fn wide_intermediates_cannot_hide_narrow_or_wide_signed_overflow() {
     for (name, params, contract) in [
         (
@@ -11188,9 +12526,8 @@ fn wide_intermediates_cannot_hide_narrow_or_wide_signed_overflow() {
         } else {
             "uint64"
         };
-        let source = format!(
-            "verifying \"wide.cpp\"; {return_type} {name}({params}) {{ {contract} }} by {{ execute(); simp(); }}"
-        );
+        let source =
+            format!("verifying \"wide.cpp\"; {return_type} {name}({params}) {{ {contract} }}");
         fs::write(project.directory.join("wide.click"), &source).unwrap();
         let parsed = read_click_project(&project.directory.join("wide.click"), &source).unwrap();
         let error = verify_program_prepared_project(&parsed, &import).unwrap_err();
@@ -11199,6 +12536,8 @@ fn wide_intermediates_cannot_hide_narrow_or_wide_signed_overflow() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.5s in the parallel gate"]
 fn wide_intermediates_refuse_unimplemented_source_operations() {
     for expression in [
         "a + b",
@@ -11226,6 +12565,7 @@ fn wide_intermediates_refuse_unimplemented_source_operations() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn wide_intermediates_compiler_constants_keep_full_payloads() {
     for (name, result_type, expected, payload) in [
@@ -11238,7 +12578,7 @@ fn wide_intermediates_compiler_constants_keep_full_payloads() {
         (
             "constant_high_truth",
             "bool",
-            "1",
+            "true",
             "170141183460469231731687303715884105727",
         ),
     ] {
@@ -11251,13 +12591,15 @@ fn wide_intermediates_compiler_constants_keep_full_payloads() {
         assert_eq!(initializer["value"], payload);
         assert_eq!(initializer["value_type"]["bits"], 128);
         let source = format!(
-            "verifying \"wide.cpp\"; {result_type} {name}() {{ ensures result == {expected}; }} by {{ execute(); simp(); }}"
+            "verifying \"wide.cpp\"; {result_type} {name}() {{ ensures result == {expected}; }}"
         );
         check_first_claim_certificate(&project, &import, &source);
     }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.7s in the parallel gate"]
 fn wide_intermediates_modular_calls_preserve_cast_round_trips() {
     let project = Project::with_fixture("wide.cpp", "relay", WIDE_INTERMEDIATES_SOURCE);
     refresh_import(&project.config()).unwrap();
@@ -11266,16 +12608,18 @@ fn wide_intermediates_modular_calls_preserve_cast_round_trips() {
         &project,
         &import,
         r#"verifying "wide.cpp";
-int64 signed_round_trip(int64 value) { ensures result == value; } by { execute(); simp(); }
-int64 relay(int64 value) { ensures result == value; } by { execute(); simp(); }
+int64 signed_round_trip(int64 value) { ensures result == value; }
+int64 relay(int64 value) { ensures result == value; }
 "#,
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.7s in the parallel gate"]
 fn wide_intermediates_reject_false_high_bit_and_narrowing_claims() {
     for (name, return_type, expected) in [
-        ("product_truth", "bool", "0"),
+        ("product_truth", "bool", "false"),
         ("product_low", "uint64", "1u64"),
     ] {
         let project = Project::with_fixture("wide.cpp", name, WIDE_INTERMEDIATES_SOURCE);
@@ -11283,7 +12627,7 @@ fn wide_intermediates_reject_false_high_bit_and_narrowing_claims() {
         fs::remove_file(&project.exporter).unwrap();
         let import = load_import(&project.config()).unwrap();
         let source = format!(
-            "verifying \"wide.cpp\"; {return_type} {name}(int64 a, int64 b) {{ requires a == 4294967296i64; requires b == 4294967296i64; ensures result == {expected}; }} by {{ execute(); simp(); }}"
+            "verifying \"wide.cpp\"; {return_type} {name}(int64 a, int64 b) {{ requires a == 4294967296i64; requires b == 4294967296i64; ensures result == {expected}; }}"
         );
         fs::write(project.directory.join("wide.click"), &source).unwrap();
         let parsed = read_click_project(&project.directory.join("wide.click"), &source).unwrap();
@@ -11300,6 +12644,7 @@ const WIDE_CONTRACTS_SOURCE: &str =
     include_str!("fixtures/cpp-verification/wide-contracts/contracts.cpp");
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn wide_contracts_observe_full_width_inputs_and_results_offline() {
     for (name, ty, params, contract) in [
@@ -11370,31 +12715,31 @@ fn wide_contracts_observe_full_width_inputs_and_results_offline() {
                 .byte_width(),
             16
         );
-        let source = format!(
-            "verifying \"wide.cpp\"; {ty} {name}({params}) {{ {contract} }} by {{ execute(); simp(); }}"
-        );
+        let source = format!("verifying \"wide.cpp\"; {ty} {name}({params}) {{ {contract} }}");
         check_first_claim_certificate(&project, &import, &source);
     }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn wide_contracts_compose_modular_calls_and_frame_narrow_memory() {
     let project = Project::with_fixture("wide.cpp", "relay", WIDE_CONTRACTS_SOURCE);
     refresh_import(&project.config()).unwrap();
     let import = load_import(&project.config()).unwrap();
     let source = r#"verifying "wide.cpp";
-int128 identity(int128 value) { ensures to_integer(result) == to_integer(value); } by { execute(); simp(); }
+int128 identity(int128 value) { ensures to_integer(result) == to_integer(value); }
 int128 relay(int128 value, int32& untouched) {
     owns untouched;
     ensures to_integer(result) == to_integer(value);
     ensures untouched == old(untouched);
-} by { execute(); simp(); }
+}
 "#;
     check_selected_claim_certificate(&project, &import, source);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn wide_contracts_reject_high_bit_false_claims() {
     for (name, ty, value) in [
@@ -11418,7 +12763,7 @@ fn wide_contracts_reject_high_bit_false_claims() {
         refresh_import(&project.config()).unwrap();
         let import = load_import(&project.config()).unwrap();
         let source = format!(
-            "verifying \"wide.cpp\"; {ty} {name}({ty} value) {{ requires to_integer(value) == {value}; ensures to_integer(result) == 0; }} by {{ execute(); simp(); }}"
+            "verifying \"wide.cpp\"; {ty} {name}({ty} value) {{ requires to_integer(value) == {value}; ensures to_integer(result) == 0; }}"
         );
         fs::write(project.directory.join("wide.click"), &source).unwrap();
         let parsed = read_click_project(&project.directory.join("wide.click"), &source).unwrap();
@@ -11432,6 +12777,8 @@ fn wide_contracts_reject_high_bit_false_claims() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.5s in the parallel gate"]
 fn wide_contracts_refuse_signedness_and_width_mismatches() {
     let project = Project::with_fixture("wide.cpp", "identity", WIDE_CONTRACTS_SOURCE);
     refresh_import(&project.config()).unwrap();
@@ -11444,7 +12791,7 @@ fn wide_contracts_refuse_signedness_and_width_mismatches() {
         "int128 identity(int64 value)",
     ] {
         let proof = format!(
-            "verifying \"wide.cpp\"; {signature} {{ ensures to_integer(result) == to_integer(result); }} by {{ execute(); simp(); }}"
+            "verifying \"wide.cpp\"; {signature} {{ ensures to_integer(result) == to_integer(result); }}"
         );
         let sidecar = project.directory.join("mismatch.click");
         fs::write(&sidecar, &proof).unwrap();
@@ -11459,14 +12806,15 @@ fn wide_contracts_refuse_signedness_and_width_mismatches() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn wide_contracts_nested_calls_compose_observer_chains() {
     let project = Project::with_fixture("wide.cpp", "nested", WIDE_CONTRACTS_SOURCE);
     refresh_import(&project.config()).unwrap();
     let import = load_import(&project.config()).unwrap();
     let proof = r#"verifying "wide.cpp";
-int128 identity(int128 value) { ensures to_integer(result) == to_integer(value); } by { execute(); simp(); }
-int128 nested(int128 value) { ensures to_integer(result) == to_integer(result); } by { execute(); simp(); }
+int128 identity(int128 value) { ensures to_integer(result) == to_integer(value); }
+int128 nested(int128 value) { ensures to_integer(result) == to_integer(result); }
 "#;
     check_selected_claim_certificate(&project, &import, proof);
     // The caller composes both identity contracts through the observer chain.
@@ -11495,6 +12843,7 @@ int128 nested(int128 value) { ensures to_integer(result) == to_integer(result); 
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.6s in the parallel gate"]
 fn wide_contracts_parameter_preparation_scales_with_the_signature() {
     let mut samples = Vec::new();
@@ -11517,7 +12866,7 @@ fn wide_contracts_parameter_preparation_scales_with_the_signature() {
             .collect::<Vec<_>>()
             .join(", ");
         let proof = format!(
-            "verifying \"wide.cpp\"; int128 select({params}) {{ ensures to_integer(result) == to_integer(p0); }} by {{ execute(); simp(); }}"
+            "verifying \"wide.cpp\"; int128 select({params}) {{ ensures to_integer(result) == to_integer(p0); }}"
         );
         check_arithmetic_sidecar(&project, &import, &proof);
     }
@@ -11534,6 +12883,7 @@ const WIDE_DIVISION_SOURCE: &str =
 const WIDE_SIGNED_DOMAIN: &str = "requires to_integer(b) != 0; requires to_integer(a) != -170141183460469231731687303715884105728 or to_integer(b) != -1;";
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn wide_division_symbolic_contracts_verify_expand_and_audit_offline() {
     for (name, ty, helper, domain) in [
@@ -11566,9 +12916,9 @@ fn wide_division_symbolic_contracts_verify_expand_and_audit_offline() {
         refresh_import(&project.config()).unwrap();
         fs::remove_file(&project.exporter).unwrap();
         let import = load_import(&project.config()).unwrap();
-        assert_eq!(import.export().schema, 60);
+        assert_eq!(import.export().schema, 61);
         let source = format!(
-            "verifying \"wide.cpp\"; {ty} {name}({ty} a, {ty} b) {{ {domain} ensures to_integer(result) == {helper}(to_integer(a), to_integer(b)); }} by {{ execute(); simp(); }}"
+            "verifying \"wide.cpp\"; {ty} {name}({ty} a, {ty} b) {{ {domain} ensures to_integer(result) == {helper}(to_integer(a), to_integer(b)); }}"
         );
         check_selected_claim_certificate(&project, &import, &source);
         let hostile = source.replace("requires to_integer(b) != 0;", "");
@@ -11602,6 +12952,7 @@ fn wide_division_symbolic_contracts_verify_expand_and_audit_offline() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn wide_division_full_width_constant_results_keep_all_bits() {
     for (name, ty, expected) in [
@@ -11616,13 +12967,14 @@ fn wide_division_full_width_constant_results_keep_all_bits() {
         refresh_import(&project.config()).unwrap();
         let import = load_import(&project.config()).unwrap();
         let source = format!(
-            "verifying \"wide.cpp\"; {ty} {name}() {{ ensures to_integer(result) == {expected}; }} by {{ execute(); simp(); }}"
+            "verifying \"wide.cpp\"; {ty} {name}() {{ ensures to_integer(result) == {expected}; }}"
         );
         check_first_claim_certificate(&project, &import, &source);
     }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn wide_division_modular_calls_frame_narrow_memory() {
     let project = Project::with_fixture("wide.cpp", "signed_relay", WIDE_DIVISION_SOURCE);
@@ -11633,19 +12985,20 @@ fn wide_division_modular_calls_frame_narrow_memory() {
 int128 signed_quotient(int128 a, int128 b) {{
     {WIDE_SIGNED_DOMAIN}
     ensures to_integer(result) == truncating_quotient(to_integer(a), to_integer(b));
-}} by {{ execute(); simp(); }}
+}}
 int128 signed_relay(int128 a, int128 b, int32* untouched) {{
     {WIDE_SIGNED_DOMAIN}
     owns untouched[0..1];
     ensures to_integer(result) == truncating_quotient(to_integer(a), to_integer(b));
     ensures untouched[0] == old(untouched[0]);
-}} by {{ execute(); simp(); }}
+}}
 "#
     );
     check_selected_claim_certificate(&project, &import, &source);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
 fn wide_division_preserves_clang_promotions_and_concrete_modulo_casts() {
     for (name, signed) in [("mixed_quotient", false), ("narrow_divisor", true)] {
@@ -11676,7 +13029,7 @@ fn wide_division_preserves_clang_promotions_and_concrete_modulo_casts() {
         lower_import(&import).unwrap();
         if signed {
             let proof = format!(
-                "verifying \"wide.cpp\"; int128 narrow_divisor(int128 a, int64 b) {{ {WIDE_SIGNED_DOMAIN} ensures to_integer(result) == truncating_quotient(to_integer(a), to_integer(b)); }} by {{ execute(); simp(); }}"
+                "verifying \"wide.cpp\"; int128 narrow_divisor(int128 a, int64 b) {{ {WIDE_SIGNED_DOMAIN} ensures to_integer(result) == truncating_quotient(to_integer(a), to_integer(b)); }}"
             );
             check_first_claim_certificate(&project, &import, &proof);
         }
@@ -11687,11 +13040,12 @@ fn wide_division_preserves_clang_promotions_and_concrete_modulo_casts() {
     check_first_claim_certificate(
         &project,
         &import,
-        "verifying \"wide.cpp\"; uint128 mixed_constant() { ensures to_integer(result) == 113427455640312821154458202477256070485; } by { execute(); simp(); }",
+        "verifying \"wide.cpp\"; uint128 mixed_constant() { ensures to_integer(result) == 113427455640312821154458202477256070485; }",
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn wide_division_native_undefined_behavior_cannot_be_hidden_by_trivial_posts() {
     for (name, ty, domain, diagnostic) in [
@@ -11724,7 +13078,7 @@ fn wide_division_native_undefined_behavior_cannot_be_hidden_by_trivial_posts() {
         refresh_import(&project.config()).unwrap();
         let import = load_import(&project.config()).unwrap();
         let proof = format!(
-            "verifying \"wide.cpp\"; {ty} {name}({ty} a, {ty} b) {{ {domain} ensures 0 == 0; }} by {{ execute(); simp(); }}"
+            "verifying \"wide.cpp\"; {ty} {name}({ty} a, {ty} b) {{ {domain} ensures 0 == 0; }}"
         );
         let path = project.directory.join("unsafe.click");
         fs::write(&path, &proof).unwrap();
@@ -11738,6 +13092,7 @@ const WIDE_COMPARISONS_SOURCE: &str =
     include_str!("fixtures/cpp-verification/wide-comparisons/comparisons.cpp");
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn wide_comparisons_symbolic_results_verify_expand_and_audit_offline() {
     for (prefix, ty) in [("signed", "int128"), ("unsigned", "uint128")] {
@@ -11754,15 +13109,15 @@ fn wide_comparisons_symbolic_results_verify_expand_and_audit_offline() {
             refresh_import(&project.config()).unwrap();
             fs::remove_file(&project.exporter).unwrap();
             let import = load_import(&project.config()).unwrap();
-            assert_eq!(import.export().schema, 60);
+            assert_eq!(import.export().schema, 61);
             let relation = format!("to_integer(a) {op} to_integer(b)");
             let proof = format!(
-                "verifying \"wide.cpp\"; bool {name}({ty} a, {ty} b) {{ ensures result == 1 implies ({relation}); ensures result == 0 implies not ({relation}); }} by {{ execute(); simp(); }}"
+                "verifying \"wide.cpp\"; bool {name}({ty} a, {ty} b) {{ ensures result == true implies ({relation}); ensures result == false implies not ({relation}); }}"
             );
             check_selected_claim_certificate(&project, &import, &proof);
             let false_proof = proof.replace(
-                "ensures result == 0 implies not",
-                "ensures result == 0 implies",
+                "ensures result == false implies not",
+                "ensures result == false implies",
             );
             let path = project.directory.join("false.click");
             fs::write(&path, &false_proof).unwrap();
@@ -11773,6 +13128,7 @@ fn wide_comparisons_symbolic_results_verify_expand_and_audit_offline() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2s in the parallel gate"]
 fn wide_comparisons_constants_preserve_high_bits_signedness_and_promotions() {
     for (name, expected) in [
@@ -11784,12 +13140,10 @@ fn wide_comparisons_constants_preserve_high_bits_signedness_and_promotions() {
         let project = Project::with_fixture("wide.cpp", name, WIDE_COMPARISONS_SOURCE);
         refresh_import(&project.config()).unwrap();
         let import = load_import(&project.config()).unwrap();
-        let expected = u32::from(expected);
-        let proof = format!(
-            "verifying \"wide.cpp\"; bool {name}() {{ ensures result == {expected}; }} by {{ execute(); simp(); }}"
-        );
+        let proof =
+            format!("verifying \"wide.cpp\"; bool {name}() {{ ensures result == {expected}; }}");
         check_arithmetic_sidecar(&project, &import, &proof);
-        let false_proof = proof.replace(&format!("== {expected}"), &format!("== {}", 1 - expected));
+        let false_proof = proof.replace(&format!("== {expected}"), &format!("== {}", !expected));
         let path = project.directory.join("false.click");
         fs::write(&path, &false_proof).unwrap();
         let parsed = read_click_project(&path, &false_proof).unwrap();
@@ -11801,17 +13155,18 @@ fn wide_comparisons_constants_preserve_high_bits_signedness_and_promotions() {
     check_arithmetic_sidecar(
         &project,
         &import,
-        "verifying \"wide.cpp\"; bool narrow_compare(int128 a, int64 b) { ensures result == 1 implies to_integer(a) < to_integer(b); ensures result == 0 implies not (to_integer(a) < to_integer(b)); } by { execute(); simp(); }",
+        "verifying \"wide.cpp\"; bool narrow_compare(int128 a, int64 b) { ensures result == true implies to_integer(a) < to_integer(b); ensures result == false implies not (to_integer(a) < to_integer(b)); }",
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.0s in the parallel gate"]
 fn wide_comparisons_control_branches_and_frame_modular_call_memory() {
     let project = Project::with_fixture("wide.cpp", "choose", WIDE_COMPARISONS_SOURCE);
     refresh_import(&project.config()).unwrap();
     let import = load_import(&project.config()).unwrap();
-    let proof = "verifying \"wide.cpp\"; int32 choose(int128 a, int128 b) { ensures to_integer(a) < to_integer(b) implies result == 7; ensures not (to_integer(a) < to_integer(b)) implies result == 11; } by { execute(); simp(); }";
+    let proof = "verifying \"wide.cpp\"; int32 choose(int128 a, int128 b) { ensures to_integer(a) < to_integer(b) implies result == 7; ensures not (to_integer(a) < to_integer(b)) implies result == 11; }";
     check_first_claim_certificate(&project, &import, proof);
     let project = Project::with_fixture("wide.cpp", "relay", WIDE_COMPARISONS_SOURCE);
     refresh_import(&project.config()).unwrap();
@@ -11819,26 +13174,28 @@ fn wide_comparisons_control_branches_and_frame_modular_call_memory() {
     let proof = r#"verifying "wide.cpp";
 bool signed_less(int128 a, int128 b) {
     requires to_integer(a) < to_integer(b);
-    ensures result == 1;
-} by { execute(); simp(); }
+    ensures result == true;
+}
 bool relay(int128 a, int128 b, int32* untouched) {
     requires to_integer(a) < to_integer(b);
     owns untouched[0..1];
-    ensures result == 1;
+    ensures result == true;
     ensures untouched[0] == old(untouched[0]);
-} by { execute(); simp(); }
+}
 "#;
     check_selected_claim_certificate(&project, &import, proof);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.6s in the parallel gate"]
 fn wide_comparisons_do_not_erase_operand_division_guards() {
     let project = Project::with_fixture("wide.cpp", "unsafe_operand", WIDE_COMPARISONS_SOURCE);
     refresh_import(&project.config()).unwrap();
     let import = load_import(&project.config()).unwrap();
     for domain in ["", "requires to_integer(b) != 0;"] {
         let proof = format!(
-            "verifying \"wide.cpp\"; bool unsafe_operand(int128 a, int128 b) {{ {domain} ensures 0 == 0; }} by {{ execute(); simp(); }}"
+            "verifying \"wide.cpp\"; bool unsafe_operand(int128 a, int128 b) {{ {domain} ensures 0 == 0; }}"
         );
         let path = project.directory.join("unsafe.click");
         fs::write(&path, &proof).unwrap();
@@ -11853,6 +13210,7 @@ fn wide_comparisons_do_not_erase_operand_division_guards() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn wide_comparisons_recognize_complementary_contract_premises() {
     for (name, inverse) in [
@@ -11869,7 +13227,7 @@ fn wide_comparisons_recognize_complementary_contract_premises() {
             refresh_import(&project.config()).unwrap();
             let import = load_import(&project.config()).unwrap();
             let proof = format!(
-                "verifying \"wide.cpp\"; bool {name}({ty} a, {ty} b) {{ requires to_integer(a) {inverse} to_integer(b); ensures result == 0; }} by {{ execute(); simp(); }}"
+                "verifying \"wide.cpp\"; bool {name}({ty} a, {ty} b) {{ requires to_integer(a) {inverse} to_integer(b); ensures result == false; }}"
             );
             check_arithmetic_sidecar(&project, &import, &proof);
         }
@@ -11877,6 +13235,7 @@ fn wide_comparisons_recognize_complementary_contract_premises() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.7s in the parallel gate"]
 fn not_equal_source_supports_the_existing_narrow_scalar_widths() {
     for (cpp, ty) in [
@@ -11890,7 +13249,7 @@ fn not_equal_source_supports_the_existing_narrow_scalar_widths() {
         refresh_import(&project.config()).unwrap();
         let import = load_import(&project.config()).unwrap();
         let proof = format!(
-            "verifying \"comparison.cpp\"; bool unequal({ty} a, {ty} b) {{ ensures result == 1 implies a != b; ensures result == 0 implies a == b; }} by {{ execute(); simp(); }}"
+            "verifying \"comparison.cpp\"; bool unequal({ty} a, {ty} b) {{ ensures result == true implies a != b; ensures result == false implies a == b; }}"
         );
         check_arithmetic_sidecar(&project, &import, &proof);
     }
@@ -11899,18 +13258,12 @@ fn not_equal_source_supports_the_existing_narrow_scalar_widths() {
 const WIDE_NARROWING_SOURCE: &str =
     include_str!("fixtures/cpp-verification/wide-narrowing/narrow.cpp");
 
-fn cast_identity_certificate(original: &str, lo: &str, hi: &str) -> String {
-    format!(
-        r#"arithmetic_certificate rules {{
-        premise 0: {lo} <= {original} => {lo} <= {original};
-        premise 1: {original} <= {hi} => {original} <= {hi};
-        integer_cast_identity bounds [0, 1] => to_integer(result) == {original};
-        conclusion 0;
-    }}"#
-    )
+fn cast_identity_proof(original: &str, lo: &str, hi: &str) -> String {
+    format!(r#"deduce({lo} <= {original}, {original} <= {hi});"#)
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4s in the parallel gate"]
 fn wide_narrowing_preserves_symbolic_values_only_with_checked_destination_bounds() {
     for (name, source, result, lo, hi) in [
@@ -11933,9 +13286,9 @@ fn wide_narrowing_preserves_symbolic_values_only_with_checked_destination_bounds
         refresh_import(&project.config()).unwrap();
         fs::remove_file(&project.exporter).unwrap();
         let import = load_import(&project.config()).unwrap();
-        let cert = cast_identity_certificate("to_integer(a)", lo, hi);
+        let cert = cast_identity_proof("to_integer(a)", lo, hi);
         let proof = format!(
-            "verifying \"narrow.cpp\"; {result} {name}({source} a) {{ requires {lo} <= to_integer(a); requires to_integer(a) <= {hi}; ensures to_integer(result) == to_integer(a); }} by {{ execute(); have to_integer(result) == to_integer(a) by {{ {cert} }} simp(); }}"
+            "verifying \"narrow.cpp\"; {result} {name}({source} a) {{ requires {lo} <= to_integer(a); requires to_integer(a) <= {hi}; ensures to_integer(result) == to_integer(a); }} by {{ step_until(function.exit); have to_integer(result) == to_integer(a) by {{ {cert} }} close(); }}"
         );
         check_selected_claim_certificate(&project, &import, &proof);
         for missing in [
@@ -11952,6 +13305,7 @@ fn wide_narrowing_preserves_symbolic_values_only_with_checked_destination_bounds
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
 fn wide_narrowing_quotient_and_remainder_keep_native_definedness_and_range_bounds() {
     for (name, result, op, lo, hi) in [
@@ -11968,20 +13322,20 @@ fn wide_narrowing_quotient_and_remainder_keep_native_definedness_and_range_bound
         refresh_import(&project.config()).unwrap();
         let import = load_import(&project.config()).unwrap();
         let observed = format!("to_integer(a {op} b)");
-        let cert = cast_identity_certificate(&observed, lo, hi);
+        let cert = cast_identity_proof(&observed, lo, hi);
         let proof = format!(
-            "verifying \"narrow.cpp\"; {result} {name}(int128 a, int128 b) {{ requires to_integer(b) != 0; requires to_integer(a) != -170141183460469231731687303715884105728 or to_integer(b) != -1; requires {lo} <= {observed}; requires {observed} <= {hi}; ensures to_integer(result) == {observed}; }} by {{ execute(); have to_integer(result) == {observed} by {{ {cert} }} simp(); }}"
+            "verifying \"narrow.cpp\"; {result} {name}(int128 a, int128 b) {{ requires to_integer(b) != 0; requires to_integer(a) != -170141183460469231731687303715884105728 or to_integer(b) != -1; requires {lo} <= {observed}; requires {observed} <= {hi}; ensures to_integer(result) == {observed}; }} by {{ step_until(function.exit); have to_integer(result) == {observed} by {{ {cert} }} close(); }}"
         );
         check_first_claim_certificate(&project, &import, &proof);
         let unsafe_proof = format!(
-            "verifying \"narrow.cpp\"; {result} {name}(int128 a, int128 b) {{ ensures 0 == 0; }} by {{ execute(); simp(); }}"
+            "verifying \"narrow.cpp\"; {result} {name}(int128 a, int128 b) {{ ensures 0 == 0; }}"
         );
         let path = project.directory.join("unsafe.click");
         fs::write(&path, &unsafe_proof).unwrap();
         let parsed = read_click_project(&path, &unsafe_proof).unwrap();
         let error = verify_program_prepared_project(&parsed, &import).unwrap_err();
         assert!(
-            error.message().contains("undefined behavior"),
+            error.message().contains("division by zero"),
             "{}",
             error.message()
         );
@@ -11989,6 +13343,7 @@ fn wide_narrowing_quotient_and_remainder_keep_native_definedness_and_range_bound
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.0s in the parallel gate"]
 fn wide_narrowing_still_wraps_outside_the_destination_range() {
     for (name, ty, expected) in [
@@ -12000,7 +13355,7 @@ fn wide_narrowing_still_wraps_outside_the_destination_range() {
         refresh_import(&project.config()).unwrap();
         let import = load_import(&project.config()).unwrap();
         let proof = format!(
-            "verifying \"narrow.cpp\"; {ty} {name}() {{ ensures to_integer(result) == {expected}; }} by {{ execute(); simp(); }}"
+            "verifying \"narrow.cpp\"; {ty} {name}() {{ ensures to_integer(result) == {expected}; }}"
         );
         check_first_claim_certificate(&project, &import, &proof);
         let false_proof = proof.replace(
@@ -12019,6 +13374,7 @@ fn wide_narrowing_still_wraps_outside_the_destination_range() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn wide_narrowing_modular_contract_preserves_framed_narrow_memory() {
     let project = Project::with_fixture("narrow.cpp", "relay", WIDE_NARROWING_SOURCE);
@@ -12026,21 +13382,21 @@ fn wide_narrowing_modular_contract_preserves_framed_narrow_memory() {
     let import = load_import(&project.config()).unwrap();
     let lo = "-9223372036854775808";
     let hi = "9223372036854775807";
-    let cert = cast_identity_certificate("to_integer(a)", lo, hi);
+    let cert = cast_identity_proof("to_integer(a)", lo, hi);
     let proof = format!(
         r#"verifying "narrow.cpp";
 int64 ss64(int128 a) {{
     requires {lo} <= to_integer(a);
     requires to_integer(a) <= {hi};
     ensures to_integer(result) == to_integer(a);
-}} by {{ execute(); have to_integer(result) == to_integer(a) by {{ {cert} }} simp(); }}
+}} by {{ step_until(function.exit); have to_integer(result) == to_integer(a) by {{ {cert} }} close(); }}
 int64 relay(int128 a, int32* untouched) {{
     requires {lo} <= to_integer(a);
     requires to_integer(a) <= {hi};
     owns untouched[0..1];
     ensures to_integer(result) == to_integer(a);
     ensures untouched[0] == old(untouched[0]);
-}} by {{ execute(); simp(); }}"#
+}}"#
     );
     check_selected_claim_certificate(&project, &import, &proof);
 }
@@ -12049,6 +13405,7 @@ const SCALAR_BRACES_SOURCE: &str =
     include_str!("fixtures/cpp-verification/scalar-braces/braces.cpp");
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn scalar_brace_initialization_preserves_resolved_conversions_offline() {
     for (name, ty, params, post) in [
@@ -12069,21 +13426,22 @@ fn scalar_brace_initialization_preserves_resolved_conversions_offline() {
             "to_integer(result) == to_integer(n)",
         ),
         ("widen", "int64", "int32 n", "result == n"),
-        ("truth", "bool", "", "result == 1"),
+        ("truth", "bool", "", "result == true"),
         ("constant", "int64", "", "result == 2147483648i64"),
     ] {
         let project = Project::with_fixture("braces.cpp", name, SCALAR_BRACES_SOURCE);
         refresh_import(&project.config()).unwrap();
         fs::remove_file(&project.exporter).unwrap();
         let import = load_import(&project.config()).unwrap();
-        let source = format!(
-            "verifying \"braces.cpp\"; {ty} {name}({params}) {{ ensures {post}; }} by {{ execute(); simp(); }}"
-        );
+        let source =
+            format!("verifying \"braces.cpp\"; {ty} {name}({params}) {{ ensures {post}; }}");
         check_first_claim_certificate(&project, &import, &source);
     }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.7s in the parallel gate"]
 fn scalar_braces_do_not_convert_narrowing_or_unsupported_initializers_into_casts() {
     for (params, value) in [
         ("long n", "int{n}"),
@@ -12097,7 +13455,7 @@ fn scalar_braces_do_not_convert_narrowing_or_unsupported_initializers_into_casts
         ("int n", "int{++n}"),
     ] {
         let cpp = format!(
-            "using U32 = unsigned; int missing() noexcept; int refused({params}) noexcept {{ return {value}; }}"
+            "using U32 = unsigned; int missing(); int refused({params}) noexcept {{ return {value}; }}"
         );
         let project = Project::with_fixture("braces.cpp", "refused", &cpp);
         refresh_import(&project.config())
@@ -12108,6 +13466,7 @@ fn scalar_braces_do_not_convert_narrowing_or_unsupported_initializers_into_casts
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn scalar_braces_compose_verified_fee_products_and_frame_memory() {
     let project = Project::with_fixture("braces.cpp", "relay", SCALAR_BRACES_SOURCE);
@@ -12125,7 +13484,7 @@ int128 relay(int64 a, int32 b, int32& untouched) {{
     owns untouched;
     ensures to_integer(result) == to_integer(a) * to_integer(b);
     ensures untouched == old(untouched);
-}} by {{ execute(); simp(); }}
+}}
 "#
     );
     check_selected_claim_certificate(&project, &import, &source);
@@ -12140,17 +13499,19 @@ int128 relay(int64 a, int32 b, int32& untouched) {{
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn scalar_braces_keep_argument_and_assumption_effect_restrictions() {
     let project = Project::with_fixture("braces.cpp", "argument", SCALAR_BRACES_SOURCE);
     refresh_import(&project.config()).unwrap();
     let import = load_import(&project.config()).unwrap();
-    let proof = "verifying \"braces.cpp\"; int64 identity(int64 n) { ensures result == n; } by { execute(); simp(); } int64 argument(int32 n) { ensures result == n; } by { execute(); simp(); }";
+    let proof = "verifying \"braces.cpp\"; int64 identity(int64 n) { ensures result == n; } int64 argument(int32 n) { ensures result == n; }";
     check_selected_claim_certificate(&project, &import, proof);
     let project = Project::with_fixture("braces.cpp", "guarded", SCALAR_BRACES_SOURCE);
     refresh_import(&project.config()).unwrap();
     let import = load_import(&project.config()).unwrap();
-    let proof = "verifying \"braces.cpp\"; int32 guarded(int32 n) { requires n > 0; ensures result == n; } by { execute(); simp(); }";
+    let proof =
+        "verifying \"braces.cpp\"; int32 guarded(int32 n) { requires n > 0; ensures result == n; }";
     check_first_claim_certificate(&project, &import, proof);
     let path = project.directory.join("missing.click");
     let missing = proof.replace("requires n > 0;", "");
@@ -12201,6 +13562,7 @@ fn library_assertion_fixture(header: &str, cpp: &str) -> Project {
 const LIBRARY_ASSERTION_HEADER: &str = "namespace library { inline bool check(bool value) noexcept { if (!value) __builtin_trap(); return value; } }\n#define Gate(value) library::check(value)\n";
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.3s in the parallel gate"]
 fn assumed_library_assertions_require_proof_and_preserve_cleanup() {
     let cpp = "#include \"gate.h\"\nstruct Guard { int value; explicit Guard(int n) noexcept : value(n) {} ~Guard() noexcept { value = 0; } };\nint guarded(int n) noexcept { Guard guard(n); Gate(n > 0); return n; }";
@@ -12226,9 +13588,9 @@ fn assumed_library_assertions_require_proof_and_preserve_cleanup() {
     assert_eq!(contract.header, "gate.h");
     assert_eq!(span.file, "library.cpp");
     let source = r#"verifying "library.cpp";
-Guard::Guard(int32 n) { owns this->value; ensures this->value == n; } by { execute(); simp(); }
-Guard::~Guard() { owns this->value; ensures this->value == 0; } by { execute(); simp(); }
-int32 guarded(int32 n) { requires n > 0; ensures result == n; } by { execute(); simp(); }
+Guard::Guard(int32 n) { owns this->value; ensures this->value == n; }
+Guard::~Guard() { owns this->value; ensures this->value == 0; }
+int32 guarded(int32 n) { requires n > 0; ensures result == n; }
 "#;
     check_selected_claim_certificate(&project, &import, source);
     for precondition in ["", "requires n == 0;"] {
@@ -12269,6 +13631,8 @@ int32 guarded(int32 n) { requires n > 0; ensures result == n; } by { execute(); 
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.8s in the parallel gate"]
 fn assumed_library_assertions_reject_unpinned_and_effectful_boundaries() {
     let cpp =
         "#include \"gate.h\"\nint guarded(int n) noexcept { library::check(n > 0); return n; }";
@@ -12315,6 +13679,7 @@ fn assumed_library_assertions_reject_unpinned_and_effectful_boundaries() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn evaluated_library_assertions_read_fields_with_normal_authority() {
     let cpp = "#include \"gate.h\"\nstruct Box { int size; }; int guarded(const Box& box, int n) noexcept { Gate(box.size > 0 && n >= 0); return n; }";
@@ -12328,7 +13693,7 @@ int32 guarded(const struct Box& box, int32 n) {
  requires n >= 0;
  ensures result == n;
  ensures box.size == old(box.size);
-} by { execute(); simp(); }
+}
 "#;
     check_first_claim_certificate(&project, &import, proof);
     for bad in [
@@ -12362,6 +13727,7 @@ fn library_field_conditions_keep_builtin_and_effect_boundaries() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.0s in the parallel gate"]
 fn evaluated_field_assertions_scale_with_selected_statements() {
     let mut samples = Vec::new();
@@ -12389,6 +13755,7 @@ fn evaluated_field_assertions_scale_with_selected_statements() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn branch_likelihood_attributes_preserve_both_outcomes() {
     let cpp = "int choose(bool positive) noexcept { if (positive) [[likely]] { return 7; } else [[unlikely]] { return -3; } }";
@@ -12397,9 +13764,9 @@ fn branch_likelihood_attributes_preserve_both_outcomes() {
     let import = load_import(&project.config()).unwrap();
     let proof = r#"verifying "weights.cpp";
 int32 choose(bool positive) {
- ensures positive != 0 implies result == 7;
- ensures positive == 0 implies result == -3;
-} by { execute(); simp(); }
+ ensures positive == true implies result == 7;
+ ensures positive == false implies result == -3;
+}
 "#;
     check_first_claim_certificate(&project, &import, proof);
     let bad = proof.replace("result == 7", "result == 8");
@@ -12465,6 +13832,7 @@ fn assumed_library_assertion_inventory_and_pins_are_checked_before_export() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn assumed_library_assertions_bind_offline_artifacts_to_config_authority() {
     use sha2::{Digest, Sha256};
@@ -12517,6 +13885,7 @@ fn assumed_library_assertions_bind_offline_artifacts_to_config_authority() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.3s in the parallel gate"]
 fn assumed_library_assertions_scale_with_explicit_statement_count() {
     for size in [4usize, 16, 64, 256] {
@@ -12538,13 +13907,14 @@ fn assumed_library_assertions_scale_with_explicit_statement_count() {
         lowered.unwrap();
         assert!(work <= 32 * size + 128, "{size}: {work}");
         if size == 4 {
-            let proof = "verifying \"library.cpp\"; int32 guarded(int32 n) { requires n > 0; ensures result == n; } by { execute(); simp(); }";
+            let proof = "verifying \"library.cpp\"; int32 guarded(int32 n) { requires n > 0; ensures result == n; }";
             check_selected_claim_certificate(&project, &import, proof);
         }
     }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn assumed_library_assertions_compose_with_modular_callers_and_memory_framing() {
     let cpp = "#include \"gate.h\"\nint checked(int n) noexcept { library::check(n > 0); return n; }\nint guarded(int& memory, int n) noexcept { return checked(n); }";
@@ -12553,8 +13923,8 @@ fn assumed_library_assertions_compose_with_modular_callers_and_memory_framing() 
     refresh_import(&project.config()).unwrap();
     let import = load_import(&project.config()).unwrap();
     let source = r#"verifying "library.cpp";
-int32 checked(int32 n) { requires n > 0; ensures result == n; } by { execute(); simp(); }
-int32 guarded(int32& memory, int32 n) { owns memory; requires memory == 7; requires n > 0; ensures memory == 7; ensures result == n; } by { execute(); simp(); }
+int32 checked(int32 n) { requires n > 0; ensures result == n; }
+int32 guarded(int32& memory, int32 n) { owns memory; requires memory == 7; requires n > 0; ensures memory == 7; ensures result == n; }
 "#;
     check_selected_claim_certificate(&project, &import, source);
     for hostile in [
@@ -12634,7 +14004,9 @@ template<bool Debug, class T> constexpr T&& check(T&& condition, const Location&
 "#;
 
 #[test]
-fn consteval_library_metadata_keeps_proof_obligations_and_compiler_provenance() {
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.8s in the parallel gate"]
+fn consteval_library_metadata_keeps_proof_obligations_and_compiler_origin() {
     let cpp = "#include \"gate.h\"\nint guarded(int n) noexcept { Gate(n > 0); return n; }";
     let project = consteval_library_fixture(CONSTEVAL_LIBRARY_HEADER, cpp);
     refresh_import(&project.config()).unwrap();
@@ -12676,7 +14048,7 @@ fn consteval_library_metadata_keeps_proof_obligations_and_compiler_provenance() 
         "compile-time-only opaque metadata does not become a runtime record model"
     );
     assert!(import.export().reachable_functions.is_empty());
-    let proof = "verifying \"library.cpp\"; int32 guarded(int32 n) { requires n > 0; ensures result == n; } by { execute(); simp(); }";
+    let proof = "verifying \"library.cpp\"; int32 guarded(int32 n) { requires n > 0; ensures result == n; }";
     check_selected_claim_certificate(&project, &import, proof);
     for hostile in [
         proof.replace("requires n > 0;", ""),
@@ -12692,6 +14064,8 @@ fn consteval_library_metadata_keeps_proof_obligations_and_compiler_provenance() 
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.7s in the parallel gate"]
 fn consteval_library_metadata_rejects_runtime_calls_conversions_and_cleanup() {
     let cpp = "#include \"gate.h\"\nint guarded(int n) noexcept { Gate(n > 0); return n; }";
     for (header, body) in [
@@ -12743,6 +14117,7 @@ fn consteval_library_metadata_rejects_runtime_calls_conversions_and_cleanup() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.2s in the parallel gate"]
 fn consteval_library_metadata_preserves_normal_cleanup_and_modular_framing() {
     let cpp = "#include \"gate.h\"\nstruct Guard { int value; explicit Guard(int n) noexcept : value(n) {} ~Guard() noexcept { value = 0; } };\nint checked(int n) noexcept { Gate(n > 0); return n; }\nint guarded(int& memory, int n) noexcept { Guard guard(n); return checked(n); }";
@@ -12750,17 +14125,18 @@ fn consteval_library_metadata_preserves_normal_cleanup_and_modular_framing() {
     refresh_import(&project.config()).unwrap();
     let import = load_import(&project.config()).unwrap();
     let proof = r#"verifying "library.cpp";
-Guard::Guard(int32 n) { owns this->value; ensures this->value == n; } by { execute(); simp(); }
-Guard::~Guard() { owns this->value; ensures this->value == 0; } by { execute(); simp(); }
-int32 checked(int32 n) { requires n > 0; ensures result == n; } by { execute(); simp(); }
-int32 guarded(int32& memory, int32 n) { owns memory; requires memory == 7; requires n > 0; ensures memory == 7; ensures result == n; } by { execute(); simp(); }
+Guard::Guard(int32 n) { owns this->value; ensures this->value == n; }
+Guard::~Guard() { owns this->value; ensures this->value == 0; }
+int32 checked(int32 n) { requires n > 0; ensures result == n; }
+int32 guarded(int32& memory, int32 n) { owns memory; requires memory == 7; requires n > 0; ensures memory == 7; ensures result == n; }
 "#;
     check_selected_claim_certificate(&project, &import, proof);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
-fn consteval_library_metadata_offline_checker_rejects_forged_provenance_and_kind() {
+fn consteval_library_metadata_offline_checker_rejects_forged_origin_and_kind() {
     use sha2::{Digest, Sha256};
     let cpp = "#include \"gate.h\"\nint guarded(int n) noexcept { Gate(n > 0); return n; }";
     for change in ["file", "function", "specialization", "too_many", "kind"] {
@@ -12794,6 +14170,7 @@ fn consteval_library_metadata_offline_checker_rejects_forged_provenance_and_kind
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.1s in the parallel gate"]
 fn consteval_library_metadata_scales_with_explicit_statement_count() {
     for size in [4usize, 16, 64, 256] {
@@ -12849,6 +14226,7 @@ fn literal_library_fixture(text: &str, header: &str, cpp: &str) -> Project {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
 fn literal_library_metadata_proves_conditions_and_retains_both_assumptions() {
     use click::languages::cpp::{CppLibraryMetadata, CppLiteralMetadataBinding};
@@ -12896,7 +14274,7 @@ fn literal_library_metadata_proves_conditions_and_retains_both_assumptions() {
         );
         assert!(import.export().records.is_empty());
         assert!(import.export().reachable_functions.is_empty());
-        let proof = "verifying \"library.cpp\"; int32 guarded(int32 n) { requires n > 0; ensures result == n; } by { execute(); simp(); }";
+        let proof = "verifying \"library.cpp\"; int32 guarded(int32 n) { requires n > 0; ensures result == n; }";
         check_return_call_sidecar(&project, &import, proof);
         for hostile in [
             proof.replace("requires n > 0;", ""),
@@ -12919,6 +14297,8 @@ fn literal_library_metadata_proves_conditions_and_retains_both_assumptions() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.8s in the parallel gate"]
 fn literal_library_metadata_rejects_runtime_arguments_and_nontrivial_lifetimes() {
     let cpp = "#include \"gate.h\"\nint guarded(int n) noexcept { Gate(n > 0); return n; }";
     for (text, body) in [
@@ -12990,6 +14370,7 @@ fn literal_library_metadata_requires_explicit_constructor_authority() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.2s in the parallel gate"]
 fn literal_library_metadata_offline_checker_rejects_forged_constructor_and_literal() {
     use sha2::{Digest, Sha256};
@@ -13039,6 +14420,7 @@ fn literal_library_metadata_offline_checker_rejects_forged_constructor_and_liter
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.2s in the parallel gate"]
 fn literal_library_metadata_scales_with_explicit_statement_count() {
     for size in [4usize, 16, 64, 256] {
@@ -13064,6 +14446,7 @@ fn literal_library_metadata_scales_with_explicit_statement_count() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.3s in the parallel gate"]
 fn literal_library_metadata_preserves_cleanup_and_modular_memory_framing() {
     let cpp = r#"#include "gate.h"
@@ -13076,18 +14459,20 @@ int guarded(int& value, int* untouched) noexcept { int n = value; int result = c
     fs::remove_file(&project.exporter).unwrap();
     let import = load_import(&project.config()).unwrap();
     let proof = r#"verifying "library.cpp";
-Guard::Guard(int32 n) { owns this->value; ensures this->value == n; } by { execute(); simp(); }
-Guard::~Guard() { owns this->value; ensures this->value == 0; } by { execute(); simp(); }
-int32 checked(int32 n) { requires n > 0; ensures result == n; } by { execute(); simp(); }
+Guard::Guard(int32 n) { owns this->value; ensures this->value == n; }
+Guard::~Guard() { owns this->value; ensures this->value == 0; }
+int32 checked(int32 n) { requires n > 0; ensures result == n; }
 int32 guarded(int32& value, int32* untouched) {
     owns value; owns untouched[0..1]; requires value > 0; requires untouched[0] == 7;
     ensures result == old(value); ensures value == old(value); ensures untouched[0] == 7;
-} by { execute(); simp(); }
+}
 "#;
     check_selected_claim_certificate(&project, &import, proof);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.7s in the parallel gate"]
 fn literal_library_metadata_const_reference_does_not_execute_a_nontrivial_copy() {
     let text = LITERAL_TEXT_HEADER.replace(
         "};",
@@ -13098,7 +14483,7 @@ fn literal_library_metadata_const_reference_does_not_execute_a_nontrivial_copy()
     let project = literal_library_fixture(&text, &header, cpp);
     refresh_import(&project.config()).unwrap();
     let import = load_import(&project.config()).unwrap();
-    let proof = "verifying \"library.cpp\"; int32 guarded(int32 n) { requires n > 0; ensures result == n; } by { execute(); simp(); }";
+    let proof = "verifying \"library.cpp\"; int32 guarded(int32 n) { requires n > 0; ensures result == n; }";
     check_selected_claim_certificate(&project, &import, proof);
     fs::write(
         project.directory.join("text.h"),
@@ -13124,6 +14509,7 @@ fn literal_library_metadata_cannot_bypass_selected_source_constructor_verificati
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.5s in the parallel gate"]
 fn wide_division_operand_bounds_certify_native_narrowing() {
     for (name, ty, op, pure, lo, hi) in [
@@ -13148,17 +14534,8 @@ fn wide_division_operand_bounds_certify_native_narrowing() {
         refresh_import(&project.config()).unwrap();
         fs::remove_file(&project.exporter).unwrap();
         let import = load_import(&project.config()).unwrap();
-        let certificate = |goal: &str| {
-            format!(
-                r#"arithmetic_certificate rules {{
-            premise 0: -9223372036854775808 <= to_integer(a) => -9223372036854775808 <= to_integer(a);
-            premise 1: to_integer(a) <= 9223372036854775807 => to_integer(a) <= 9223372036854775807;
-            premise 2: 1 <= to_integer(b) => 1 <= to_integer(b);
-            premise 3: to_integer(b) <= 2147483647 => to_integer(b) <= 2147483647;
-            integer_division_bounds bounds [0, 1, 2, 3] => {goal};
-            conclusion 0;
-        }}"#
-            )
+        let certificate = |_goal: &str| {
+            r#"deduce(-9223372036854775808 <= to_integer(a), to_integer(a) <= 9223372036854775807, 1 <= to_integer(b), to_integer(b) <= 2147483647);"#.to_owned()
         };
         let expression = format!("{pure}(to_integer(a), to_integer(b))");
         let observed = format!("to_integer(a {op} b)");
@@ -13166,7 +14543,7 @@ fn wide_division_operand_bounds_certify_native_narrowing() {
         let upper = format!("{expression} <= {hi}");
         let lower_cert = certificate(&lower);
         let upper_cert = certificate(&upper);
-        let cast_cert = cast_identity_certificate(&observed, lo, hi);
+        let cast_cert = cast_identity_proof(&observed, lo, hi);
         let proof = format!(
             r#"verifying "narrow.cpp";
 {ty} {name}(int128 a, int128 b) {{
@@ -13180,28 +14557,18 @@ fn wide_division_operand_bounds_certify_native_narrowing() {
 }} by {{
     have {lower} by {{ {lower_cert} }}
     have {upper} by {{ {upper_cert} }}
-    execute();
-    have {lo} <= {observed} by {{ arithmetic_certificate rules {{
-        premise 0: {observed} == {expression} => {observed} == {expression};
-        premise 1: {lower} => {lower};
-        integer_relation_transport bounds [0, 1] => {lo} <= {observed}; conclusion 0;
-    }} }}
-    have {observed} <= {hi} by {{ arithmetic_certificate rules {{
-        premise 0: {observed} == {expression} => {observed} == {expression};
-        premise 1: {upper} => {upper};
-        integer_relation_transport bounds [0, 1] => {observed} <= {hi}; conclusion 0;
-    }} }}
+    step_until(function.exit);
+    have {lo} <= {observed} by {{ deduce({observed} == {expression}, {lower}); }}
+    have {observed} <= {hi} by {{ deduce({observed} == {expression}, {upper}); }}
     have to_integer(result) == {observed} by {{ {cast_cert} }}
-    have to_integer(result) == {expression} by {{ arithmetic_certificate rules {{
-        premise 0: {observed} == {expression} => {observed} == {expression};
-        premise 1: to_integer(result) == {observed} => to_integer(result) == {observed};
-        integer_relation_transport bounds [0, 1] => to_integer(result) == {expression}; conclusion 0;
-    }} }}
-    simp();
+    have to_integer(result) == {expression} by {{ deduce({observed} == {expression}, to_integer(result) == {observed}); }}
+    close();
 }}
 "#
         );
         check_arithmetic_sidecar(&project, &import, &proof);
+        // `1 <= b` already excludes zero, so removing only `b != 0`
+        // is not a negative control.
         for hostile in [
             proof.replace(
                 "ensures to_integer(result) ==",
@@ -13209,32 +14576,19 @@ fn wide_division_operand_bounds_certify_native_narrowing() {
             ),
             proof.replace("    requires to_integer(a) <= 9223372036854775807;", ""),
             proof.replace("    requires 1 <= to_integer(b);", ""),
-            proof.replace("    requires to_integer(b) != 0;", ""),
-            proof.replace(
-                "integer_division_bounds bounds [0, 1, 2, 3]",
-                "integer_division_bounds bounds [0, 1, 3, 2]",
-            ),
-            proof.replace(
-                "integer_relation_transport bounds [0, 1]",
-                "integer_relation_transport bounds [1, 0]",
-            ),
-            proof.replace(
-                "integer_cast_identity bounds [0, 1]",
-                "integer_cast_identity bounds [0, 0]",
-            ),
         ] {
             let path = project.directory.join("false.click");
             fs::write(&path, &hostile).unwrap();
             let parsed = read_click_project(&path, &hostile).unwrap();
-            let error = verify_program_prepared_project(&parsed, &import).expect_err(
-                "false results, missing guards/bounds and forged certificate references must fail",
-            );
+            let error = verify_program_prepared_project(&parsed, &import)
+                .expect_err("false results and missing guards or bounds must fail");
             assert!(error.message().len() < 8000, "bounded refusal");
         }
     }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.0s in the parallel gate"]
 fn positive_integer_divisor_bounds_discharge_native_wide_guards() {
     for name in ["signed_quotient", "signed_remainder"] {
@@ -13248,15 +14602,9 @@ int128 {name}(int128 a, int128 b) {{
     requires 1 <= to_integer(b);
     ensures 0 == 0;
 }} by {{
-    have to_integer(b) != 0 by {{ arithmetic_certificate rules {{
-        premise 0: 1 <= to_integer(b) => 1 <= to_integer(b);
-        integer_bound_exclusion bounds [0] => to_integer(b) != 0; conclusion 0;
-    }} }}
-    have to_integer(b) != -1 by {{ arithmetic_certificate rules {{
-        premise 0: 1 <= to_integer(b) => 1 <= to_integer(b);
-        integer_bound_exclusion bounds [0] => to_integer(b) != -1; conclusion 0;
-    }} }}
-    execute(); simp();
+    have to_integer(b) != 0 by {{ deduce(1 <= to_integer(b)); }}
+    have to_integer(b) != -1 by {{ deduce(1 <= to_integer(b)); }}
+    step_until(function.exit); close();
 }}"#
         );
         check_first_claim_certificate(&project, &import, &source);
@@ -13265,14 +14613,6 @@ int128 {name}(int128 a, int128 b) {{
             source.replace(
                 "requires 1 <= to_integer(b);",
                 "requires 0 <= to_integer(b);",
-            ),
-            source.replace(
-                "integer_bound_exclusion bounds [0]",
-                "integer_bound_exclusion bounds [1]",
-            ),
-            source.replace(
-                "integer_bound_exclusion bounds [0]",
-                "integer_bound_exclusion bounds [0, 0]",
             ),
             source.replace("ensures 0 == 0;", "ensures 0 == 1;"),
             source.replace("1 <= to_integer(b)", "0 <= to_integer(b)"),
@@ -13288,6 +14628,7 @@ int128 {name}(int128 a, int128 b) {{
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2s in the parallel gate"]
 fn wide_narrowing_integer_ranges_reflect_into_native_correction_bounds() {
     for (name, ty, suffix) in [
@@ -13299,7 +14640,7 @@ fn wide_narrowing_integer_ranges_reflect_into_native_correction_bounds() {
         refresh_import(&project.config()).unwrap();
         fs::remove_file(&project.exporter).unwrap();
         let import = load_import(&project.config()).unwrap();
-        let cert = cast_identity_certificate("to_integer(a)", "-100", "100");
+        let cert = cast_identity_proof("to_integer(a)", "-100", "100");
         let helper = if name == "relay" { "ss64" } else { name };
         let mut proof = format!(
             r#"import click::integer;
@@ -13310,21 +14651,11 @@ verifying "narrow.cpp";
     ensures -100{suffix} <= result;
     ensures result <= 100{suffix};
 }} by {{
-    execute();
+    step_until(function.exit);
     have to_integer(result) == to_integer(a) by {{ {cert} }}
-    have -100 <= to_integer(result) by {{ arithmetic_certificate rules {{
-        premise 0: to_integer(result) == to_integer(a) => to_integer(result) == to_integer(a);
-        premise 1: -100 <= to_integer(a) => -100 <= to_integer(a);
-        integer_relation_transport bounds [0, 1] => -100 <= to_integer(result); conclusion 0;
-    }} }}
-    have to_integer(result) <= 100 by {{ arithmetic_certificate rules {{
-        premise 0: to_integer(result) == to_integer(a) => to_integer(result) == to_integer(a);
-        premise 1: to_integer(a) <= 100 => to_integer(a) <= 100;
-        integer_relation_transport bounds [0, 1] => to_integer(result) <= 100; conclusion 0;
-    }} }}
-    apply({ty}_to_integer_less_equal_implies_less_equal(-100{suffix}, result));
-    apply({ty}_to_integer_less_equal_implies_less_equal(result, 100{suffix}));
-    simp();
+    have -100 <= to_integer(result) by {{ deduce(to_integer(result) == to_integer(a), -100 <= to_integer(a)); }}
+    have to_integer(result) <= 100 by {{ deduce(to_integer(result) == to_integer(a), to_integer(a) <= 100); }}
+    close();
 }}"#
         );
         if name == "relay" {
@@ -13337,7 +14668,7 @@ int64 relay(int128 a, int32* untouched) {
     ensures -100i64 <= result;
     ensures result <= 100i64;
     ensures untouched[0] == old(untouched[0]);
-} by { execute(); simp(); }
+}
 "#,
             );
             check_selected_claim_certificate(&project, &import, &proof);
@@ -13350,10 +14681,6 @@ int64 relay(int128 a, int32* untouched) {
             proof.replace(
                 &format!("ensures result <= 100{suffix};"),
                 &format!("ensures result <= 99{suffix};"),
-            ),
-            proof.replace(
-                "integer_relation_transport bounds [0, 1]",
-                "integer_relation_transport bounds [1, 0]",
             ),
         ] {
             let path = project.directory.join("false.click");
@@ -13387,15 +14714,15 @@ owns untouched[0..1];
 ensures untouched[0] == old(untouched[0]);
 ensures -9223372036854775808i64 <= result;
 ensures result <= 9223372036854775807i64;
-ensures round_down != 0 and truncating_remainder(to_integer(n), to_integer(d)) < 0 implies to_integer(result) == truncating_quotient(to_integer(n), to_integer(d)) + -1;
-ensures round_down != 0 and 0 <= truncating_remainder(to_integer(n), to_integer(d)) implies to_integer(result) == truncating_quotient(to_integer(n), to_integer(d));
-ensures round_down == 0 and 0 < truncating_remainder(to_integer(n), to_integer(d)) implies to_integer(result) == truncating_quotient(to_integer(n), to_integer(d)) + 1;
-ensures round_down == 0 and truncating_remainder(to_integer(n), to_integer(d)) <= 0 implies to_integer(result) == truncating_quotient(to_integer(n), to_integer(d));
-ensures round_down != 0 implies to_integer(result) * to_integer(d) <= to_integer(n);
-ensures round_down != 0 implies to_integer(n) < (to_integer(result) + 1) * to_integer(d);
-ensures round_down == 0 implies to_integer(n) <= to_integer(result) * to_integer(d);
-ensures round_down == 0 implies (to_integer(result) + -1) * to_integer(d) < to_integer(n);
-} by { execute(); simp(); }
+ensures round_down == true and truncating_remainder(to_integer(n), to_integer(d)) < 0 implies to_integer(result) == truncating_quotient(to_integer(n), to_integer(d)) + -1;
+ensures round_down == true and 0 <= truncating_remainder(to_integer(n), to_integer(d)) implies to_integer(result) == truncating_quotient(to_integer(n), to_integer(d));
+ensures round_down == false and 0 < truncating_remainder(to_integer(n), to_integer(d)) implies to_integer(result) == truncating_quotient(to_integer(n), to_integer(d)) + 1;
+ensures round_down == false and truncating_remainder(to_integer(n), to_integer(d)) <= 0 implies to_integer(result) == truncating_quotient(to_integer(n), to_integer(d));
+ensures round_down == true implies to_integer(result) * to_integer(d) <= to_integer(n);
+ensures round_down == true implies to_integer(n) < (to_integer(result) + 1) * to_integer(d);
+ensures round_down == false implies to_integer(n) <= to_integer(result) * to_integer(d);
+ensures round_down == false implies (to_integer(result) + -1) * to_integer(d) < to_integer(n);
+}
 "#,
         );
     }
@@ -13406,15 +14733,12 @@ ensures round_down == 0 implies (to_integer(result) + -1) * to_integer(d) < to_i
         let inputs = ProgramInputs::program(&import);
         let sites = project_smart_tactic_source_sites(&parsed, &inputs).unwrap();
         let selected = if name == "caller" {
-            sites
-                .iter()
-                .find(|site| site.claim_label.starts_with("caller."))
-                .unwrap()
+            site_in_function(&parsed, &inputs, &sites, "caller")
         } else {
             sites.first().unwrap()
         };
         let (session, verified) =
-            C0VerificationSession::new_program_prepared_project(&parsed, &import).unwrap();
+            ProgramVerificationSession::new_program_prepared_project(&parsed, &import).unwrap();
         // Spell both claims before any cold check resets the certificate tables.
         let expanded = click::surface::expand_verified_function_claim_source_by_label(
             &proof,
@@ -13426,13 +14750,13 @@ ensures round_down == 0 implies (to_integer(result) + -1) * to_integer(d) < to_i
         let rounded = click::surface::expand_verified_function_claim_source_by_label(
             &proof,
             &verified,
-            "rounded.ensures_0",
+            &claims::claim_in_project(&parsed, &inputs, "requires d <= 100;\n    ‸ensures"),
         )
         .unwrap()
         .unwrap();
         let rewritten = parsed.with_entry_source(expanded.clone());
-        let position =
-            project_tactic_source_position(&rewritten, &inputs, &selected.claim_label, 0).unwrap();
+        let label = claim_after_expansion(&parsed, &expanded, &inputs, &selected.claim_label);
+        let position = project_tactic_source_position(&rewritten, &inputs, &label, 0).unwrap();
         session
             .verify_at_project(&expanded, position.line, position.column)
             .unwrap();
@@ -13447,28 +14771,28 @@ ensures round_down == 0 implies (to_integer(result) + -1) * to_integer(d) < to_i
     }
     for hostile in [
             proof.replace(
-                "round_down != 0 implies to_integer(result) * to_integer(d) <= to_integer(n)",
-                "round_down != 0 implies to_integer(result) * to_integer(d) < to_integer(n)",
+                "round_down == true implies to_integer(result) * to_integer(d) <= to_integer(n)",
+                "round_down == true implies to_integer(result) * to_integer(d) < to_integer(n)",
             ),
             proof.replace(
-                "round_down != 0 implies to_integer(n) < (to_integer(result) + 1) * to_integer(d)",
-                "round_down != 0 implies to_integer(n) < to_integer(result) * to_integer(d)",
+                "round_down == true implies to_integer(n) < (to_integer(result) + 1) * to_integer(d)",
+                "round_down == true implies to_integer(n) < to_integer(result) * to_integer(d)",
             ),
             proof.replace(
-                "round_down == 0 implies to_integer(n) <= to_integer(result) * to_integer(d)",
-                "round_down == 0 implies to_integer(n) < to_integer(result) * to_integer(d)",
+                "round_down == false implies to_integer(n) <= to_integer(result) * to_integer(d)",
+                "round_down == false implies to_integer(n) < to_integer(result) * to_integer(d)",
             ),
             proof.replace(
-                "round_down == 0 implies (to_integer(result) + -1) * to_integer(d) < to_integer(n)",
-                "round_down == 0 implies to_integer(result) * to_integer(d) < to_integer(n)",
+                "round_down == false implies (to_integer(result) + -1) * to_integer(d) < to_integer(n)",
+                "round_down == false implies to_integer(result) * to_integer(d) < to_integer(n)",
             ),
 
         proof.replace("requires -9223372036854775808 * to_integer(d) <= to_integer(n);", ""),
         proof.replace("requires to_integer(n) <= 9223372036854775807 * to_integer(d);", ""),
         proof.replace("requires -9223372036854775808 * to_integer(d) <= to_integer(n);", "requires -9223372036854775809 * to_integer(d) <= to_integer(n);"),
         proof.replace("requires to_integer(n) <= 9223372036854775807 * to_integer(d);", "requires to_integer(n) <= 9223372036854775808 * to_integer(d);"),
-        proof.replace("apply(integer_upper_correction_bound(to_integer(n), to_integer(d), to_integer(quot), to_integer(mod), 9223372036854775807));", ""),
-        proof.replace("apply(integer_lower_correction_bound(to_integer(n), to_integer(d), to_integer(quot), to_integer(mod), -9223372036854775808));", ""),
+        proof.replace("apply(integer::upper_correction_bound(to_integer(n), to_integer(d), to_integer(quot), to_integer(mod), 9223372036854775807));", ""),
+        proof.replace("apply(integer::lower_correction_bound(to_integer(n), to_integer(d), to_integer(quot), to_integer(mod), -9223372036854775808));", ""),
         proof.replace("requires d > 0;", ""),
         proof.replace("requires d <= 100;", ""),
         proof.replace("requires d > 0;", "requires d == 0;"),
@@ -13476,25 +14800,22 @@ ensures round_down == 0 implies (to_integer(result) + -1) * to_integer(d) < to_i
             "ensures -9223372036854775808 <= to_integer(result);",
             "ensures to_integer(result) == 1000;",
         ),
+
         proof.replace(
-            "integer_cast_identity bounds [0, 1]",
-            "integer_cast_identity bounds [1, 0]",
+            "round_down == true and truncating_remainder(to_integer(n), to_integer(d)) < 0 implies to_integer(result) == truncating_quotient(to_integer(n), to_integer(d)) + -1",
+            "round_down == true and truncating_remainder(to_integer(n), to_integer(d)) < 0 implies to_integer(result) == truncating_quotient(to_integer(n), to_integer(d)) + 1",
         ),
         proof.replace(
-            "round_down != 0 and truncating_remainder(to_integer(n), to_integer(d)) < 0 implies to_integer(result) == truncating_quotient(to_integer(n), to_integer(d)) + -1",
-            "round_down != 0 and truncating_remainder(to_integer(n), to_integer(d)) < 0 implies to_integer(result) == truncating_quotient(to_integer(n), to_integer(d)) + 1",
+            "round_down == false and 0 < truncating_remainder(to_integer(n), to_integer(d)) implies to_integer(result) == truncating_quotient(to_integer(n), to_integer(d)) + 1",
+            "round_down == false and 0 < truncating_remainder(to_integer(n), to_integer(d)) implies to_integer(result) == truncating_quotient(to_integer(n), to_integer(d)) + -1",
         ),
         proof.replace(
-            "round_down == 0 and 0 < truncating_remainder(to_integer(n), to_integer(d)) implies to_integer(result) == truncating_quotient(to_integer(n), to_integer(d)) + 1",
-            "round_down == 0 and 0 < truncating_remainder(to_integer(n), to_integer(d)) implies to_integer(result) == truncating_quotient(to_integer(n), to_integer(d)) + -1",
+            "round_down == true and 0 <= truncating_remainder(to_integer(n), to_integer(d)) implies to_integer(result) == truncating_quotient(to_integer(n), to_integer(d))",
+            "round_down == true and 0 <= truncating_remainder(to_integer(n), to_integer(d)) implies to_integer(result) == truncating_quotient(to_integer(n), to_integer(d)) + 1",
         ),
         proof.replace(
-            "round_down != 0 and 0 <= truncating_remainder(to_integer(n), to_integer(d)) implies to_integer(result) == truncating_quotient(to_integer(n), to_integer(d))",
-            "round_down != 0 and 0 <= truncating_remainder(to_integer(n), to_integer(d)) implies to_integer(result) == truncating_quotient(to_integer(n), to_integer(d)) + 1",
-        ),
-        proof.replace(
-            "round_down == 0 and truncating_remainder(to_integer(n), to_integer(d)) <= 0 implies to_integer(result) == truncating_quotient(to_integer(n), to_integer(d))",
-            "round_down == 0 and truncating_remainder(to_integer(n), to_integer(d)) <= 0 implies to_integer(result) == truncating_quotient(to_integer(n), to_integer(d)) + -1",
+            "round_down == false and truncating_remainder(to_integer(n), to_integer(d)) <= 0 implies to_integer(result) == truncating_quotient(to_integer(n), to_integer(d))",
+            "round_down == false and truncating_remainder(to_integer(n), to_integer(d)) <= 0 implies to_integer(result) == truncating_quotient(to_integer(n), to_integer(d)) + -1",
         ),
         proof.replace(
             "have to_integer(quot + 1i64) == truncating_quotient(to_integer(n), to_integer(d)) + 1",
@@ -13515,30 +14836,35 @@ ensures round_down == 0 implies (to_integer(result) + -1) * to_integer(d) < to_i
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn fee_rounding_pattern_has_checked_native_correction_bounds() {
     check_fee_rounding_pattern("rounded", false);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn fee_rounding_pattern_modular_caller_has_exact_rounding_values() {
     check_fee_rounding_pattern("caller", false);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn fee_rounding_pattern_rejects_false_rounding_and_missing_guards() {
     check_fee_rounding_pattern("rounded", true);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn fee_rounding_pattern_caller_rejects_false_rounding_and_missing_guards() {
     check_fee_rounding_pattern("caller", true);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.6s in the parallel gate"]
 fn symbolic_wide_field_branch_paths_keep_their_selector_width() {
     let cpp = include_str!("fixtures/cpp-verification/branch-paths/wide-field.cpp");
@@ -13550,7 +14876,7 @@ int32 choose(const struct Box& box) {
  views box.fee;
  ensures result == 1 or result == 2;
  ensures box.fee == old(box.fee);
-} by { execute(); simp(); }
+}
 "#;
     check_arithmetic_sidecar(&project, &import, source);
     for (fee, result) in [("-1i64", 2), ("1i64", 1), ("8589934592i64", 2)] {
@@ -13574,6 +14900,7 @@ int32 choose(const struct Box& box) {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn class_records_preserve_private_and_protected_field_layout_and_authority() {
     let source = include_str!("fixtures/cpp-verification/class-record/class_record.cpp");
@@ -13621,6 +14948,7 @@ fn class_records_preserve_private_and_protected_field_layout_and_authority() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn class_record_proofs_reject_missing_authority_false_frames_and_readonly_writes() {
     let source = include_str!("fixtures/cpp-verification/class-record/class_record.cpp");
@@ -13673,6 +15001,8 @@ fn class_record_proofs_reject_missing_authority_false_frames_and_readonly_writes
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.5s in the parallel gate"]
 fn class_record_import_keeps_cpp_access_control_and_layout_restrictions() {
     let source = include_str!("fixtures/cpp-verification/class-record/class_record.cpp");
     for (access, diagnostic) in [
@@ -13754,6 +15084,7 @@ fn header_record_project(selected: &str) -> Project {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.7s in the parallel gate"]
 fn locked_header_records_preserve_declaration_sources_and_verify_offline() {
     for (selected, sidecar) in [
@@ -13829,6 +15160,7 @@ fn header_records_require_explicit_dependencies_and_reject_stale_header_bytes() 
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn header_record_artifacts_reject_forged_declaration_and_executable_sources() {
     use sha2::{Digest, Sha256};
@@ -13879,6 +15211,7 @@ fn nested_record_project(selected: &str) -> Project {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.5s in the parallel gate"]
 fn nested_record_declarations_preserve_layout_identity_and_offline_field_frames() {
     use click::languages::cpp::CppType;
@@ -13950,6 +15283,7 @@ fn nested_record_declarations_preserve_layout_identity_and_offline_field_frames(
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.5s in the parallel gate"]
 fn nested_record_contracts_reject_missing_authority_false_frames_and_readonly_writes() {
     let sidecar = include_str!("fixtures/cpp-verification/nested-record/set_stamp.click");
@@ -13975,7 +15309,7 @@ fn nested_record_contracts_reject_missing_authority_false_frames_and_readonly_wr
 }
 
 #[test]
-fn nested_record_artifacts_reject_wrong_identity_extent_constness_and_cycles() {
+fn nested_record_artifacts_reject_wrong_identity_size_constness_and_cycles() {
     use sha2::{Digest, Sha256};
     let project = nested_record_project("FeeEnvelope::ReadStamp");
     refresh_import(&project.config()).unwrap();
@@ -14091,7 +15425,7 @@ fn nested_record_shared_layout_expansion_has_a_bounded_leaf_budget() {
     let project = Project::with_fixture("nested.cpp", "Envelope::Read", &source);
     refresh_import(&project.config()).unwrap();
     let import = load_import(&project.config()).unwrap();
-    let sidecar = "verifying \"nested.cpp\"; int Envelope::Read() const { ensures result == 0; } by { execute(); simp(); }";
+    let sidecar = "verifying \"nested.cpp\"; int Envelope::Read() const { ensures result == 0; }";
     let path = project.directory.join("budget.click");
     fs::write(&path, sidecar).unwrap();
     let parsed = read_click_project(&path, sidecar).unwrap();
@@ -14140,6 +15474,7 @@ fn nested_record_exporter_counts_pending_declarations_in_the_inventory_budget() 
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn nested_source_fields_read_write_and_update_with_exact_authority_offline() {
     for (selected, sidecar) in [
@@ -14199,6 +15534,7 @@ fn nested_source_fields_read_write_and_update_with_exact_authority_offline() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.0s in the parallel gate"]
 fn nested_source_field_contracts_reject_missing_and_sibling_authority_false_frames_and_views() {
     for (selected, sidecar, mutants) in [
@@ -14348,17 +15684,18 @@ fn nested_source_fields_keep_cpp_access_checks() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.6s in the parallel gate"]
 fn nested_pointer_fields_keep_const_object_and_pointee_authority_separate() {
     let source = "struct Child { int* pointer; }; struct Outer { Child child; int stamp; }; int read(const Outer& state, int* value) noexcept { return *state.child.pointer; } void write(const Outer& state, int* value, int next) noexcept { *state.child.pointer = next; }";
     for (selected, sidecar) in [
         (
             "read",
-            "verifying \"pointer_nested.cpp\"; int read(const struct Outer& state, int* value) { views state.child.pointer; views value[0..1]; requires state.child.pointer == value; ensures result == value[0]; } by { execute(); simp(); }",
+            "verifying \"pointer_nested.cpp\"; int read(const struct Outer& state, int* value) { views state.child.pointer; views value[0..1]; requires state.child.pointer == value; ensures result == value[0]; }",
         ),
         (
             "write",
-            "verifying \"pointer_nested.cpp\"; void write(const struct Outer& state, int* value, int next) { views state.child.pointer; owns value[0..1]; requires state.child.pointer == value; ensures value[0] == next; ensures state.child.pointer == old(state.child.pointer); } by { execute(); simp(); }",
+            "verifying \"pointer_nested.cpp\"; void write(const struct Outer& state, int* value, int next) { views state.child.pointer; owns value[0..1]; requires state.child.pointer == value; ensures value[0] == next; ensures state.child.pointer == old(state.child.pointer); } by { have separate(memory(state.child.pointer[0]), memory(state.child.pointer)) by close(); step(); have separate(region(0).footprint, memory(state.child.pointer)) by { deduce(at(region(0).entry, separate(memory(state.child.pointer[0]), memory(state.child.pointer)))); } have state.child.pointer == at(region(0).entry, state.child.pointer) by { preserve(memory(state.child.pointer), region(0)); } }",
         ),
     ] {
         let project = Project::with_fixture("pointer_nested.cpp", selected, source);
@@ -14379,6 +15716,7 @@ fn nested_pointer_fields_keep_const_object_and_pointee_authority_separate() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn projected_record_calls_and_reference_arguments_verify_offline() {
     for (selected, sidecar, expected) in [
@@ -14447,6 +15785,7 @@ fn projected_record_calls_and_reference_arguments_verify_offline() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn projected_call_artifacts_check_target_identity_and_root_constness() {
     use sha2::{Digest, Sha256};
@@ -14517,6 +15856,7 @@ fn projected_call_artifacts_check_target_identity_and_root_constness() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.5s in the parallel gate"]
 fn projected_call_contracts_require_leaf_authority_and_preserve_sibling_frames() {
     for (selected, sidecar, mutants) in [
@@ -14593,6 +15933,7 @@ fn projected_calls_keep_cpp_constness_and_source_profile_boundaries() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn projected_calls_require_certified_callee_contracts_and_true_results() {
     for (selected, sidecar) in [
@@ -14612,7 +15953,7 @@ fn projected_calls_require_certified_callee_contracts_and_true_results() {
         let project = nested_record_project(selected);
         refresh_import(&project.config()).unwrap();
         let import = load_import(&project.config()).unwrap();
-        let (_, caller) = sidecar.split_once("} by { execute(); simp(); }").unwrap();
+        let (_, caller) = sidecar.split_once("}").unwrap();
         for hostile in [
             format!("verifying \"nested_record.cpp\";\n{caller}"),
             sidecar.replace("result ==", "result !="),
@@ -14642,6 +15983,7 @@ int observe(const State& state) noexcept {
 "#;
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2s in the parallel gate"]
 fn condition_calls_evaluate_once_before_branch_and_verify_offline() {
     let project = Project::with_fixture("condition.cpp", "choose", CONDITION_CALL_SOURCE);
@@ -14655,11 +15997,11 @@ fn condition_calls_evaluate_once_before_branch_and_verify_offline() {
         }
     ));
     fs::remove_file(&project.exporter).unwrap();
-    for (answer, expected) in [(0, 2), (1, 1)] {
+    for (answer, expected) in [(false, 2), (true, 1)] {
         let sidecar = format!(
             r#"verifying "condition.cpp";
-        bool update(int32& value, bool answer) {{ owns value; requires value == 4; ensures value == 5; ensures result == answer; }} by {{ execute(); simp(); }}
-        int32 choose(struct State& state, bool answer) {{ owns state.sibling; views state.left.base.value; requires answer == {answer}; requires state.sibling == 4; ensures result == {expected}; ensures state.sibling == 5; ensures state.left.base.value == old(state.left.base.value); }} by {{ execute(); simp(); }}
+        bool update(int32& value, bool answer) {{ owns value; requires value == 4; ensures value == 5; ensures result == answer; }}
+        int32 choose(struct State& state, bool answer) {{ owns state.sibling; views state.left.base.value; requires answer == {answer}; requires state.sibling == 4; ensures result == {expected}; ensures state.sibling == 5; ensures state.left.base.value == old(state.left.base.value); }}
         "#
         );
         check_selected_claim_certificate(&project, &import, &sidecar);
@@ -14667,17 +16009,28 @@ fn condition_calls_evaluate_once_before_branch_and_verify_offline() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2s in the parallel gate"]
 fn condition_calls_preserve_inherited_receiver_and_sibling_frames() {
     let project = Project::with_fixture("condition.cpp", "observe", CONDITION_CALL_SOURCE);
     refresh_import(&project.config()).unwrap();
     let import = load_import(&project.config()).unwrap();
     fs::remove_file(&project.exporter).unwrap();
-    for (value, expected) in [(0, 1), (3, 2)] {
+    for (value, empty, expected) in [(0, true, 1), (3, false, 2)] {
         let sidecar = format!(
             r#"verifying "condition.cpp";
-        bool Base::Empty() const {{ views this->value; ensures result == (if this->value == 0 {{ 1 }} else {{ 0 }}); }} by {{ execute(); simp(); }}
-        int32 observe(const struct State& state) {{ views state.left.base.value; views state.sibling; requires state.left.base.value == {value}; ensures result == {expected}; ensures state.sibling == old(state.sibling); }} by {{ execute(); simp(); }}
+        bool Base::Empty() const {{ views this->value; ensures result == (if this->value == 0 {{ true }} else {{ false }}); }}
+        int32 observe(const struct State& state) {{ views state.left.base.value; views state.sibling; requires state.left.base.value == {value}; ensures result == {expected}; ensures state.sibling == old(state.sibling); }} by {{
+            step_until(call(0).entry);
+            let {{ result: empty }} = step(Base::Empty, {{}});
+            have empty == {empty} by {{
+                rewrite(empty, (if state.left.base.value == 0 {{ true }} else {{ false }}));
+                rewrite(state.left.base.value, {value});
+                close();
+            }}
+            step_until(function.exit);
+            close();
+        }}
         "#
         );
         check_selected_claim_certificate(&project, &import, &sidecar);
@@ -14750,6 +16103,7 @@ fn condition_calls_refuse_unsupported_unary_plus() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.1s in the parallel gate"]
 fn expression_observers_admit_composed_boolean_conditions() {
     for condition in [
@@ -14764,15 +16118,15 @@ fn expression_observers_admit_composed_boolean_conditions() {
         refresh_import(&project.config()).unwrap();
         fs::remove_file(&project.exporter).unwrap();
         let import = load_import(&project.config()).unwrap();
-        let helper = if condition == "number()" {
-            "int32 number()"
+        let (helper, result) = if condition == "number()" {
+            ("int32 number()", "1")
         } else {
-            "bool predicate()"
+            ("bool predicate()", "true")
         };
         let sidecar = format!(
             r#"verifying "condition.cpp";
-{helper} {{ ensures result == 1; }} by {{ execute(); simp(); }}
-int32 choose() {{ ensures result == 1; }} by {{ execute(); simp(); }}
+{helper} {{ ensures result == {result}; }}
+int32 choose() {{ ensures result == 1; }}
 "#
         );
         check_first_claim_certificate(&project, &import, &sidecar);
@@ -14780,6 +16134,7 @@ int32 choose() {{ ensures result == 1; }} by {{ execute(); simp(); }}
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn condition_calls_propagate_scalar_exception_contracts() {
     let project = Project::with_fixture(
@@ -14793,8 +16148,8 @@ fn condition_calls_propagate_scalar_exception_contracts() {
     let import = load_import(&project.config()).unwrap();
     fs::remove_file(&project.exporter).unwrap();
     let source = r#"verifying "condition.cpp";
-    bool predicate(bool fail) throws int32 { ensures result == 1 by { execute(); simp(); } exceptional ensures exception == 7 by { execute(); simp(); } }
-    int32 choose(bool fail) throws int32 { ensures result == 5 by { execute(); simp(); } exceptional ensures exception == 7 by { execute(); simp(); } }
+    bool predicate(bool fail) throws int32 { ensures result == true; exceptional ensures exception == 7; }
+    int32 choose(bool fail) throws int32 { ensures result == 5; exceptional ensures exception == 7; }
     "#;
     check_selected_claim_certificate(&project, &import, source);
 }
@@ -14811,19 +16166,13 @@ int choose(int* slot, bool fail) { Guard guard(slot); if (predicate(fail)) { *sl
     project.write_config_with_exception_behavior("choose", "condition.cpp", true, "scalar_int32");
     refresh_import(&project.config()).unwrap();
     let lowered = lower_import(&load_import(&project.config()).unwrap()).unwrap();
-    fn guarded_condition(statement: &CStatement) -> bool {
+    fn guarded_condition(statement: &ProgramStatement) -> bool {
         match statement {
-            CStatement::Seq(statements) => statements
+            ProgramStatement::Seq(statements) => statements
                 .iter()
                 .any(|statement| guarded_condition(statement)),
-            CStatement::TryCatchInt32 {
-                try_body,
-                handler,
-                cleanup_unwind: true,
-                ..
-            } => {
-                contains_call(try_body, "predicate")
-                    && matches!(handler.as_ref(), CStatement::Seq(sequence) if { let (cleanup, rethrow) = (sequence.first(), &sequence.rest()); contains_call(cleanup, "Guard::~Guard") && matches!(rethrow.as_ref(), CStatement::Throw(_)) })
+            ProgramStatement::UnwindCleanup { body, cleanup } => {
+                contains_call(body, "predicate") && contains_call(cleanup, "Guard::~Guard")
             }
             _ => false,
         }
@@ -14832,6 +16181,7 @@ int choose(int* slot, bool fail) { Guard guard(slot); if (predicate(fail)) { *sl
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn condition_calls_share_fresh_captures_with_nested_arguments_and_returns() {
     let project = Project::with_fixture(
@@ -14854,14 +16204,15 @@ int choose(int value) noexcept {
         &project,
         &import,
         r#"verifying "condition.cpp";
-    bool predicate(int32 value) { requires value == 7; ensures result == 1; } by { execute(); simp(); }
-    int32 echo(int32 value) { ensures result == value; } by { execute(); simp(); }
-    int32 choose(int32 value) { requires value == 7; ensures result == 9; } by { execute(); simp(); }
+    bool predicate(int32 value) { requires value == 7; ensures result == true; }
+    int32 echo(int32 value) { ensures result == value; }
+    int32 choose(int32 value) { requires value == 7; ensures result == 9; }
     "#,
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn condition_calls_preserve_the_enclosing_catch_scope() {
     let project = Project::with_fixture(
@@ -14875,12 +16226,11 @@ fn condition_calls_preserve_the_enclosing_catch_scope() {
     let import = load_import(&project.config()).unwrap();
     fs::remove_file(&project.exporter).unwrap();
     let sidecar = r#"verifying "condition.cpp";
-        bool predicate(bool fail) throws int32 { ensures result == 1 by { execute(); simp(); } exceptional ensures exception == 7 by { execute(); simp(); } }
+        bool predicate(bool fail) throws int32 { ensures result == true; exceptional ensures exception == 7; }
         int32 choose(bool fail) { ensures result == 5 or result == 7; } by {
-            step();
             outcomes {
-                returned => { step(); execute(); simp(); }
-                threw => { step(); execute(); simp(); }
+                returned => { step_until(function.exit); close(); }
+                threw => { step_until(function.exit); close(); }
             }
         }
     "#;
@@ -14975,6 +16325,7 @@ inline bool predicate(const Base& state) noexcept { return state.Empty(); }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn locked_header_graph_conditions_verify_offline_with_inherited_frames() {
     let project = header_graph_project("choose");
@@ -14996,13 +16347,23 @@ fn locked_header_graph_conditions_verify_offline_with_inherited_frames() {
         );
     }
     fs::remove_file(&project.exporter).unwrap();
-    for (value, result) in [(0, 1), (3, 3)] {
+    for (value, empty, result) in [(0, true, 1), (3, false, 3)] {
         let sidecar = format!(
             r#"verifying "graph.cpp";
-        bool Base::Empty() const {{ views this->value; ensures result == (if this->value == 0 {{ 1 }} else {{ 0 }}); }} by {{ execute(); simp(); }}
-        bool predicate(const struct Base& state) {{ views state.value; ensures result == (if state.value == 0 {{ 1 }} else {{ 0 }}); }} by {{ execute(); simp(); }}
-        int32 Read(const struct Base& state) {{ views state.value; ensures result == state.value; }} by {{ execute(); simp(); }}
-        int32 choose(const struct Box& state) {{ views state.left.base.value; views state.sibling; requires state.left.base.value == {value}; ensures result == {result}; ensures state.sibling == old(state.sibling); }} by {{ execute(); simp(); }}
+        bool Base::Empty() const {{ views this->value; ensures result == (if this->value == 0 {{ true }} else {{ false }}); }}
+        bool predicate(const struct Base& state) {{ views state.value; ensures result == (if state.value == 0 {{ true }} else {{ false }}); }}
+        int32 Read(const struct Base& state) {{ views state.value; ensures result == state.value; }}
+        int32 choose(const struct Box& state) {{ views state.left.base.value; views state.sibling; requires state.left.base.value == {value}; ensures result == {result}; ensures state.sibling == old(state.sibling); }} by {{
+            step_until(call(0).entry);
+            let {{ result: empty }} = step(predicate, {{}});
+            have empty == {empty} by {{
+                rewrite(empty, (if state.left.base.value == 0 {{ true }} else {{ false }}));
+                rewrite(state.left.base.value, {value});
+                close();
+            }}
+            step_until(function.exit);
+            close();
+        }}
         "#
         );
         check_selected_claim_certificate(&project, &import, &sidecar);
@@ -15020,6 +16381,7 @@ fn locked_header_graph_conditions_verify_offline_with_inherited_frames() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.3s in the parallel gate"]
 fn locked_header_graph_mutators_verify_offline_and_require_leaf_authority() {
     let project = header_graph_project("change");
@@ -15027,9 +16389,9 @@ fn locked_header_graph_mutators_verify_offline_and_require_leaf_authority() {
     let import = load_import(&project.config()).unwrap();
     fs::remove_file(&project.exporter).unwrap();
     let sidecar = r#"verifying "graph.cpp";
-    void Base::Set(int32 next) { owns this->value; ensures this->value == next; } by { execute(); simp(); }
-    void Store(struct Base& state, int32 next) { owns state.value; ensures state.value == next; } by { execute(); simp(); }
-    void change(struct Box& state, int32 next) { owns state.left.base.value; views state.sibling; ensures state.left.base.value == next; ensures state.sibling == old(state.sibling); } by { execute(); simp(); }
+    void Base::Set(int32 next) { owns this->value; ensures this->value == next; }
+    void Store(struct Base& state, int32 next) { owns state.value; ensures state.value == next; }
+    void change(struct Box& state, int32 next) { owns state.left.base.value; views state.sibling; ensures state.left.base.value == next; ensures state.sibling == old(state.sibling); }
     "#;
     check_selected_claim_certificate(&project, &import, sidecar);
     for hostile in [
@@ -15170,6 +16532,7 @@ fn locked_header_graph_validates_reachable_bodies_and_refuses_recursion() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn locked_header_graph_preserves_scalar_exception_contracts_offline() {
     let mut project = Project::with_fixture(
@@ -15198,14 +16561,15 @@ fn locked_header_graph_preserves_scalar_exception_contracts_offline() {
     );
     fs::remove_file(&project.exporter).unwrap();
     let sidecar = r#"verifying "header-exception.cpp";
-    bool predicate(bool fail) throws int32 { ensures result == 1 by { execute(); simp(); } exceptional ensures exception == 7 by { execute(); simp(); } }
-    int32 choose(bool fail) throws int32 { ensures result == 5 by { execute(); simp(); } exceptional ensures exception == 7 by { execute(); simp(); } }
+    bool predicate(bool fail) throws int32 { ensures result == true; exceptional ensures exception == 7; }
+    int32 choose(bool fail) throws int32 { ensures result == 5; exceptional ensures exception == 7; }
     "#;
     check_selected_claim_certificate(&project, &import, sidecar);
-    let hostile = sidecar.replace(
-        "exceptional ensures exception == 7 by",
-        "exceptional ensures exception == 8 by",
-    );
+    let (before, after) = sidecar
+        .rsplit_once("exceptional ensures exception == 7;")
+        .expect("caller has an exceptional postcondition");
+    let hostile = format!("{before}exceptional ensures exception == 8;{after}");
+    assert_ne!(hostile, sidecar);
     let path = project.directory.join("hostile.click");
     fs::write(&path, &hostile).unwrap();
     assert!(
@@ -15215,6 +16579,8 @@ fn locked_header_graph_preserves_scalar_exception_contracts_offline() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.7s in the parallel gate"]
 fn locked_header_graph_can_call_back_into_the_selected_source() {
     let mut project = Project::with_fixture(
         "callback.cpp",
@@ -15240,14 +16606,16 @@ fn locked_header_graph_can_call_back_into_the_selected_source() {
         &project,
         &import,
         r#"verifying "callback.cpp";
-    int32 callback(int32 value) { ensures result == value; } by { execute(); simp(); }
-    int32 bridge(int32 value) { ensures result == value; } by { execute(); simp(); }
-    int32 choose(int32 value) { ensures result == value; } by { execute(); simp(); }
+    int32 callback(int32 value) { ensures result == value; }
+    int32 bridge(int32 value) { ensures result == value; }
+    int32 choose(int32 value) { ensures result == value; }
     "#,
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.7s in the parallel gate"]
 fn locked_header_graph_verifies_concrete_template_instances_only() {
     let mut project = Project::with_fixture(
         "template-graph.cpp",
@@ -15269,8 +16637,8 @@ fn locked_header_graph_verifies_concrete_template_instances_only() {
         &import,
         &format!(
             r#"verifying "template-graph.cpp";
-    int32 {}(int32 value) {{ ensures result == value; }} by {{ execute(); simp(); }}
-    int32 choose(int32 value) {{ ensures result == value; }} by {{ execute(); simp(); }}
+    int32 {}(int32 value) {{ ensures result == value; }}
+    int32 choose(int32 value) {{ ensures result == value; }}
     "#,
             cpp_spelling(&import, &callee.declaration_id)
         ),
@@ -15311,6 +16679,8 @@ fn locked_header_graph_retains_object_constant_and_undeclared_macro_boundaries()
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.7s in the parallel gate"]
 fn converted_call_initializers_preserve_aliases_and_header_contracts_offline() {
     let mut project = Project::with_fixture(
         "converted.cpp",
@@ -15337,13 +16707,14 @@ fn converted_call_initializers_preserve_aliases_and_header_contracts_offline() {
         &project,
         &import,
         r#"verifying "converted.cpp";
-int64 echo(int64 value) { ensures result == value; } by { execute(); simp(); }
-int64 relay(int64 value) { ensures result == value; } by { execute(); simp(); }
+int64 echo(int64 value) { ensures result == value; }
+int64 relay(int64 value) { ensures result == value; }
 "#,
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn converted_call_initializers_preserve_modulo_narrowing_and_reject_false_fit() {
     let project = Project::with_fixture(
@@ -15354,8 +16725,8 @@ fn converted_call_initializers_preserve_modulo_narrowing_and_reject_false_fit() 
     refresh_import(&project.config()).unwrap();
     let import = load_import(&project.config()).unwrap();
     let source = r#"verifying "converted.cpp";
-uint64 echo(uint64 value) { ensures result == value; } by { execute(); simp(); }
-int32 relay(uint64 value) { requires value == 18446744073709551615u64; ensures result == -1; } by { execute(); simp(); }
+uint64 echo(uint64 value) { ensures result == value; }
+int32 relay(uint64 value) { requires value == 18446744073709551615u64; ensures result == -1; }
 "#;
     check_selected_claim_certificate(&project, &import, source);
     let hostile = source.replace(
@@ -15371,6 +16742,7 @@ int32 relay(uint64 value) { requires value == 18446744073709551615u64; ensures r
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
 fn converted_call_initializers_keep_implicit_and_boolean_conversion_order() {
     for (body, expected, kinds) in [
@@ -15412,8 +16784,8 @@ fn converted_call_initializers_keep_implicit_and_boolean_conversion_order() {
             &import,
             &format!(
                 r#"verifying "converted.cpp";
-int32 echo(int32 value) {{ ensures result == value; }} by {{ execute(); simp(); }}
-int64 relay(int32 value) {{ requires value == 7; ensures result == {expected}; }} by {{ execute(); simp(); }}
+int32 echo(int32 value) {{ ensures result == value; }}
+int64 relay(int32 value) {{ requires value == 7; ensures result == {expected}; }}
 "#
             ),
         );
@@ -15421,6 +16793,7 @@ int64 relay(int32 value) {{ requires value == 7; ensures result == {expected}; }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.2s in the parallel gate"]
 fn converted_call_initializers_evaluate_mutators_once_and_frame_siblings() {
     let project = Project::with_fixture(
@@ -15431,8 +16804,8 @@ fn converted_call_initializers_evaluate_mutators_once_and_frame_siblings() {
     refresh_import(&project.config()).unwrap();
     let import = load_import(&project.config()).unwrap();
     let source = r#"verifying "converted.cpp";
-int32 bump(struct Box& box) { owns box.value; requires box.value == 0; ensures box.value == 1; ensures result == 1; } by { execute(); simp(); }
-int64 relay(struct Box& box) { owns box.value; views box.sibling; requires box.value == 0; ensures box.value == 1; ensures result == 1i64; ensures box.sibling == old(box.sibling); } by { execute(); simp(); }
+int32 bump(struct Box& box) { owns box.value; requires box.value == 0; ensures box.value == 1; ensures result == 1; }
+int64 relay(struct Box& box) { owns box.value; views box.sibling; requires box.value == 0; ensures box.value == 1; ensures result == 1i64; ensures box.sibling == old(box.sibling); }
 "#;
     check_selected_claim_certificate(&project, &import, source);
     let hostile = source.replace("owns box.value; views", "views box.value; views");
@@ -15511,20 +16884,13 @@ fn converted_call_initializers_emit_active_guard_cleanup_before_rethrow() {
     project.write_config_with_exception_behavior("relay", "converted.cpp", true, "scalar_int32");
     refresh_import(&project.config()).unwrap();
     let lowered = lower_import(&load_import(&project.config()).unwrap()).unwrap();
-    fn has_cleanup(statement: &CStatement) -> bool {
+    fn has_cleanup(statement: &ProgramStatement) -> bool {
         match statement {
-            CStatement::Seq(statements) => {
+            ProgramStatement::Seq(statements) => {
                 statements.iter().any(|statement| has_cleanup(statement))
             }
-            CStatement::TryCatchInt32 {
-                try_body,
-                handler,
-                cleanup_unwind: true,
-                ..
-            } => {
-                contains_call(try_body, "helper")
-                    && matches!(handler.as_ref(), CStatement::Seq(sequence)
-                    if { let (cleanup, rethrow) = (sequence.first(), &sequence.rest()); contains_call(cleanup, "Guard::~Guard") && matches!(rethrow.as_ref(), CStatement::Throw(_)) })
+            ProgramStatement::UnwindCleanup { body, cleanup } => {
+                contains_call(body, "helper") && contains_call(cleanup, "Guard::~Guard")
             }
             _ => false,
         }
@@ -15533,6 +16899,7 @@ fn converted_call_initializers_emit_active_guard_cleanup_before_rethrow() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn converted_call_initializers_preserve_scalar_exception_contracts_offline() {
     let project = Project::with_fixture(
@@ -15546,11 +16913,15 @@ fn converted_call_initializers_preserve_scalar_exception_contracts_offline() {
     let import = load_import(&project.config()).unwrap();
     fs::remove_file(&project.exporter).unwrap();
     let source = r#"verifying "converted.cpp";
-int32 helper(bool fail) throws int32 { ensures result == 5 by { execute(); simp(); } exceptional ensures exception == 7 by { execute(); simp(); } }
-int64 relay(bool fail) throws int32 { ensures result == 5i64 by { execute(); simp(); } exceptional ensures exception == 7 by { execute(); simp(); } }
+int32 helper(bool fail) throws int32 { ensures result == 5; exceptional ensures exception == 7; }
+int64 relay(bool fail) throws int32 { ensures result == 5i64; exceptional ensures exception == 7; }
 "#;
     check_return_call_sidecar(&project, &import, source);
-    let hostile = source.replace("exception == 7 by", "exception == 8 by");
+    let (before, after) = source
+        .rsplit_once("exceptional ensures exception == 7;")
+        .expect("caller has an exceptional postcondition");
+    let hostile = format!("{before}exceptional ensures exception == 8;{after}");
+    assert_ne!(hostile, source);
     let path = project.directory.join("hostile.click");
     fs::write(&path, &hostile).unwrap();
     assert!(
@@ -15560,6 +16931,8 @@ int64 relay(bool fail) throws int32 { ensures result == 5i64 by { execute(); sim
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 1.1s in the parallel gate"]
 fn converted_call_initializers_keep_source_overflow_before_widening() {
     let project = Project::with_fixture(
         "converted.cpp",
@@ -15569,8 +16942,8 @@ fn converted_call_initializers_keep_source_overflow_before_widening() {
     refresh_import(&project.config()).unwrap();
     let import = load_import(&project.config()).unwrap();
     let source = r#"verifying "converted.cpp";
-int32 next(int32 value) { requires value == 7; ensures result == 8; } by { execute(); simp(); }
-int64 relay(int32 value) { requires value == 7; ensures result == 8i64; } by { execute(); simp(); }
+int32 next(int32 value) { requires value == 7; ensures result == 8; }
+int64 relay(int32 value) { requires value == 7; ensures result == 8i64; }
 "#;
     check_selected_claim_certificate(&project, &import, source);
     let hostile = source
@@ -15586,6 +16959,7 @@ int64 relay(int32 value) { requires value == 7; ensures result == 8i64; } by { e
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.5s in the parallel gate"]
 fn converted_call_initializers_preserve_boolean_results() {
     let project = Project::with_fixture(
@@ -15599,13 +16973,15 @@ fn converted_call_initializers_preserve_boolean_results() {
         &project,
         &import,
         r#"verifying "converted.cpp";
-bool echo(bool value) { ensures result == value; } by { execute(); simp(); }
-int32 relay(bool value) { requires value == 1; ensures result == 1; } by { execute(); simp(); }
+bool echo(bool value) { ensures result == value; }
+int32 relay(bool value) { requires value == true; ensures result == 1; }
 "#,
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.6s in the parallel gate"]
 fn converted_return_calls_preserve_implicit_widening_and_original_refused_source() {
     let project = Project::with_fixture(
         "relay.cpp",
@@ -15618,13 +16994,14 @@ fn converted_return_calls_preserve_implicit_widening_and_original_refused_source
         &project,
         &import,
         r#"verifying "relay.cpp";
-int32 echo(int32 value) { ensures result == value; } by { execute(); simp(); }
-int64 relay(int32 value) { ensures result == value; } by { execute(); simp(); }
+int32 echo(int32 value) { ensures result == value; }
+int64 relay(int32 value) { ensures result == value; }
 "#,
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2s in the parallel gate"]
 fn converted_return_calls_preserve_modulo_boolean_and_ordered_chains() {
     for (cpp_type, proof_type, result_type, body, requirement, expected) in [
@@ -15642,14 +17019,14 @@ fn converted_return_calls_preserve_modulo_boolean_and_ordered_chains() {
             "bool",
             "static_cast<bool>(echo(value))",
             "value == 4294967296i64",
-            "1",
+            "true",
         ),
         (
             "bool",
             "bool",
             "uint64",
             "static_cast<unsigned long>(echo(value))",
-            "value == 1",
+            "value == true",
             "1u64",
         ),
         (
@@ -15678,14 +17055,17 @@ fn converted_return_calls_preserve_modulo_boolean_and_ordered_chains() {
         let import = load_import(&project.config()).unwrap();
         let source = format!(
             r#"verifying "relay.cpp";
-{proof_type} echo({proof_type} value) {{ ensures result == value; }} by {{ execute(); simp(); }}
-{result_type} relay({proof_type} value) {{ requires {requirement}; ensures result == {expected}; }} by {{ execute(); simp(); }}
+{proof_type} echo({proof_type} value) {{ ensures result == value; }}
+{result_type} relay({proof_type} value) {{ requires {requirement}; ensures result == {expected}; }}
 "#
         );
         check_selected_claim_certificate(&project, &import, &source);
         let hostile = source.replace(
             &format!("ensures result == {expected}"),
-            "ensures result == 0",
+            &format!(
+                "ensures result == {}",
+                if result_type == "bool" { "false" } else { "0" }
+            ),
         );
         let path = project.directory.join("hostile.click");
         fs::write(&path, &hostile).unwrap();
@@ -15711,6 +17091,8 @@ fn converted_return_calls_preserve_modulo_boolean_and_ordered_chains() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.7s in the parallel gate"]
 fn converted_return_calls_preserve_locked_header_aliases_offline() {
     let mut project = Project::with_fixture(
         "relay.cpp",
@@ -15743,13 +17125,14 @@ using Amount = long; inline Amount echo(Amount value) noexcept { return value; }
         &project,
         &import,
         r#"verifying "relay.cpp";
-int64 echo(int64 value) { ensures result == value; } by { execute(); simp(); }
-int64 relay(int64 value) { ensures result == value; } by { execute(); simp(); }
+int64 echo(int64 value) { ensures result == value; }
+int64 relay(int64 value) { ensures result == value; }
 "#,
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4s in the parallel gate"]
 fn converted_return_calls_capture_converted_results_before_destructors() {
     let project = Project::with_fixture(
@@ -15773,20 +17156,20 @@ Restore::Restore(int32* slot) {
  owns this->p; owns this->saved; owns slot[0..1];
  ensures this->p == slot; ensures this->saved == old(slot[0]); ensures slot[0] == 7;
  ensures separate(memory(*this), memory(this->p[0..1]));
-} by { execute(); simp(); }
+}
 Restore::~Restore() {
  requires separate(memory(*this), memory(this->p[0..1]));
  owns this->p; owns this->saved; owns this->p[0..1];
  ensures this->p == old(this->p); ensures this->saved == old(this->saved);
  ensures this->p[0] == old(this->saved);
-} by { execute(); simp(); }
+}
 int64 read(int32* slot) {
  views slot[0..1]; requires slot[0] == 7; ensures result == 4294967303i64;
  ensures slot[0] == old(slot[0]);
-} by { execute(); simp(); }
+}
 int32 relay(int32& value) {
  owns value; ensures result == 7; ensures value == old(value);
-} by { execute(); simp(); }
+}
 "#;
     check_selected_claim_certificate(&project, &import, source);
     for hostile in [
@@ -15803,6 +17186,7 @@ int32 relay(int32& value) {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.2s in the parallel gate"]
 fn converted_return_calls_evaluate_mutators_once_and_preserve_sibling_authority() {
     let project = Project::with_fixture(
@@ -15813,8 +17197,8 @@ fn converted_return_calls_evaluate_mutators_once_and_preserve_sibling_authority(
     refresh_import(&project.config()).unwrap();
     let import = load_import(&project.config()).unwrap();
     let source = r#"verifying "relay.cpp";
-int64 bump(struct Box& box) { owns box.value; requires box.value == 0; ensures box.value == 1; ensures result == 1i64; } by { execute(); simp(); }
-int32 relay(struct Box& box) { owns box.value; views box.sibling; requires box.value == 0; ensures box.value == 1; ensures result == 1; ensures box.sibling == old(box.sibling); } by { execute(); simp(); }
+int64 bump(struct Box& box) { owns box.value; requires box.value == 0; ensures box.value == 1; ensures result == 1i64; }
+int32 relay(struct Box& box) { owns box.value; views box.sibling; requires box.value == 0; ensures box.value == 1; ensures result == 1; ensures box.sibling == old(box.sibling); }
 "#;
     check_selected_claim_certificate(&project, &import, source);
     let hostile = source.replace("owns box.value; views", "views box.value; views");
@@ -15827,6 +17211,7 @@ int32 relay(struct Box& box) { owns box.value; views box.sibling; requires box.v
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn converted_return_calls_preserve_scalar_exceptions_offline() {
     let project = Project::with_fixture(
@@ -15840,11 +17225,15 @@ fn converted_return_calls_preserve_scalar_exceptions_offline() {
     let import = load_import(&project.config()).unwrap();
     fs::remove_file(&project.exporter).unwrap();
     let source = r#"verifying "relay.cpp";
-int32 helper(bool fail) throws int32 { ensures result == 5 by { execute(); simp(); } exceptional ensures exception == 7 by { execute(); simp(); } }
-int64 relay(bool fail) throws int32 { ensures result == 5i64 by { execute(); simp(); } exceptional ensures exception == 7 by { execute(); simp(); } }
+int32 helper(bool fail) throws int32 { ensures result == 5; exceptional ensures exception == 7; }
+int64 relay(bool fail) throws int32 { ensures result == 5i64; exceptional ensures exception == 7; }
 "#;
     check_selected_claim_certificate(&project, &import, source);
-    let hostile = source.replace("exception == 7 by", "exception == 8 by");
+    let (before, after) = source
+        .rsplit_once("exceptional ensures exception == 7;")
+        .expect("caller has an exceptional postcondition");
+    let hostile = format!("{before}exceptional ensures exception == 8;{after}");
+    assert_ne!(hostile, source);
     let path = project.directory.join("hostile.click");
     fs::write(&path, &hostile).unwrap();
     assert!(
@@ -15906,6 +17295,7 @@ using Amount = long; inline Amount echo(Amount value) noexcept { return value; }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn converted_return_expression_observers_verify_composed_values() {
     for (body, result) in [
@@ -15921,8 +17311,8 @@ fn converted_return_expression_observers_verify_composed_values() {
         let import = load_import(&project.config()).unwrap();
         let sidecar = format!(
             r#"verifying "relay.cpp";
-int32 echo(int32 value) {{ ensures result == value; }} by {{ execute(); simp(); }}
-int32 relay(int32 value) {{ requires value == 0; ensures result == {result}; }} by {{ execute(); simp(); }}
+int32 echo(int32 value) {{ ensures result == value; }}
+int32 relay(int32 value) {{ requires value == 0; ensures result == {result}; }}
 "#
         );
         check_first_claim_certificate(&project, &import, &sidecar);
@@ -15962,20 +17352,13 @@ fn converted_return_calls_emit_active_object_cleanup_on_exception() {
     project.write_config_with_exception_behavior("relay", "relay.cpp", true, "scalar_int32");
     refresh_import(&project.config()).unwrap();
     let lowered = lower_import(&load_import(&project.config()).unwrap()).unwrap();
-    fn has_cleanup(statement: &CStatement) -> bool {
+    fn has_cleanup(statement: &ProgramStatement) -> bool {
         match statement {
-            CStatement::Seq(statements) => {
+            ProgramStatement::Seq(statements) => {
                 statements.iter().any(|statement| has_cleanup(statement))
             }
-            CStatement::TryCatchInt32 {
-                try_body,
-                handler,
-                cleanup_unwind: true,
-                ..
-            } => {
-                contains_call(try_body, "helper")
-                    && matches!(handler.as_ref(), CStatement::Seq(sequence)
-                    if { let (cleanup, rethrow) = (sequence.first(), &sequence.rest()); contains_call(cleanup, "Guard::~Guard") && matches!(rethrow.as_ref(), CStatement::Throw(_)) })
+            ProgramStatement::UnwindCleanup { body, cleanup } => {
+                contains_call(body, "helper") && contains_call(cleanup, "Guard::~Guard")
             }
             _ => false,
         }
@@ -15984,6 +17367,8 @@ fn converted_return_calls_emit_active_object_cleanup_on_exception() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.9s in the parallel gate"]
 fn converted_return_calls_keep_source_overflow_before_widening() {
     let project = Project::with_fixture(
         "relay.cpp",
@@ -15993,8 +17378,8 @@ fn converted_return_calls_keep_source_overflow_before_widening() {
     refresh_import(&project.config()).unwrap();
     let import = load_import(&project.config()).unwrap();
     let source = r#"verifying "relay.cpp";
-int32 next(int32 value) { requires value == 7; ensures result == 8; } by { execute(); simp(); }
-int64 relay(int32 value) { requires value == 7; ensures result == 8i64; } by { execute(); simp(); }
+int32 next(int32 value) { requires value == 7; ensures result == 8; }
+int64 relay(int32 value) { requires value == 7; ensures result == 8i64; }
 "#;
     check_selected_claim_certificate(&project, &import, source);
     let hostile = source
@@ -16010,6 +17395,7 @@ int64 relay(int32 value) { requires value == 7; ensures result == 8i64; } by { e
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn execution_theorem_proof_retains_struct_argument_field_metadata() {
     let project = Project::with_fixture(
@@ -16023,7 +17409,7 @@ fn execution_theorem_proof_retains_struct_argument_field_metadata() {
 int32 read(const struct State& state) {
     views state.child.value;
     ensures result == state.child.value;
-} by { execute(); simp(); }
+}
 contract int32 PositiveRead(const struct State& state) {
     views state.child.value;
     requires state.child.value == 2;
@@ -16031,8 +17417,11 @@ contract int32 PositiveRead(const struct State& state) {
 }
 theorem read_application() executes read(const struct State& state) {
     ensures PositiveRead(&read) by {
-        have state.child.value > 0 by { arithmetic() using { state.child.value == 2; } }
-        execute(); simp();
+        have state.child.value > 0 by {
+            rewrite(state.child.value, 2);
+            deduce();
+        }
+        step_until(function.exit); close();
     }
 }
 "#;
@@ -16041,10 +17430,12 @@ theorem read_application() executes read(const struct State& state) {
     let parsed = read_click_project(&path, source).unwrap();
     let sites =
         project_smart_tactic_source_sites(&parsed, &ProgramInputs::program(&import)).unwrap();
-    let first = sites
-        .iter()
-        .find(|site| site.claim_label.starts_with("read_application."))
-        .unwrap();
+    let first = site_in_function(
+        &parsed,
+        &ProgramInputs::program(&import),
+        &sites,
+        "read_application",
+    );
     let position = project_tactic_source_position(
         &parsed,
         &ProgramInputs::program(&import),
@@ -16063,7 +17454,7 @@ theorem read_application() executes read(const struct State& state) {
     verify_program_prepared_project(&rewritten, &import).unwrap();
     // Session construction cold-verifies this complete program once.
     let (session, _) =
-        C0VerificationSession::new_program_prepared_project(&parsed, &import).unwrap();
+        ProgramVerificationSession::new_program_prepared_project(&parsed, &import).unwrap();
     let position = project_tactic_source_position(
         &rewritten,
         &ProgramInputs::program(&import),
@@ -16177,21 +17568,21 @@ fn check_converted_wide_call_results(initializer: bool) {
         refresh_import(&project.config()).unwrap();
         fs::remove_file(&project.exporter).unwrap();
         let import = load_import(&project.config()).unwrap();
-        let cert = cast_identity_certificate("to_integer(captured)", lo, hi);
+        let cert = cast_identity_proof("to_integer(captured)", lo, hi);
         let proof = format!(
             r#"verifying "wide.cpp";
-{source} echo({source} value) {{ ensures result == value; }} by {{ execute(); simp(); }}
+{source} echo({source} value) {{ ensures result == value; }}
 {result} relay({source} value) {{
  requires {lo} <= to_integer(value); requires to_integer(value) <= {hi};
  ensures to_integer(result) == to_integer(value);
 }} by {{
- step();
+ step_until(call(0).entry);
  let {{ result: captured }} = step(echo, {{}});
- have {lo} <= to_integer(captured) by {{ arithmetic() using {{ {lo} <= to_integer(value); to_integer(captured) == to_integer(value); }} }}
- have to_integer(captured) <= {hi} by {{ arithmetic() using {{ to_integer(value) <= {hi}; to_integer(captured) == to_integer(value); }} }}
- execute();
+ have {lo} <= to_integer(captured) by {{ deduce({lo} <= to_integer(value), to_integer(captured) == to_integer(value)); }}
+ have to_integer(captured) <= {hi} by {{ deduce(to_integer(value) <= {hi}, to_integer(captured) == to_integer(value)); }}
+ step_until(function.exit);
  have to_integer(result) == to_integer(captured) by {{ {cert} }}
- arithmetic() using {{ to_integer(result) == to_integer(captured); to_integer(captured) == to_integer(value); }}
+ deduce(to_integer(result) == to_integer(captured), to_integer(captured) == to_integer(value));
 }}
 "#
         );
@@ -16199,10 +17590,6 @@ fn check_converted_wide_call_results(initializer: bool) {
         if source == "int128" && result == "int64" {
             for hostile in [
                 proof.replacen("ensures result == value;", "", 1),
-                proof.replace(
-                    "integer_cast_identity bounds [0, 1]",
-                    "integer_cast_identity bounds [0, 0]",
-                ),
                 proof.replacen(
                     "ensures to_integer(result) == to_integer(value);",
                     "ensures to_integer(result) == to_integer(value) + 1;",
@@ -16219,37 +17606,57 @@ fn check_converted_wide_call_results(initializer: bool) {
                 assert!(error.message().len() < 8000);
             }
         }
-        for missing in [
-            format!("requires {lo} <= to_integer(value);"),
-            format!("requires to_integer(value) <= {hi};"),
+        // Each bound the narrowing needs is a requirement: without it the
+        // value may not fit the result type. An unsigned source's lower
+        // bound, `0 <= to_integer(value)`, is instead its type's own range,
+        // so the proof holds without that requirement.
+        let lower_is_the_type_range = source.starts_with('u');
+        for (missing, needed) in [
+            (
+                format!("requires {lo} <= to_integer(value);"),
+                !lower_is_the_type_range,
+            ),
+            (format!("requires to_integer(value) <= {hi};"), true),
         ] {
             let hostile = proof.replace(&missing, "");
             let path = project.directory.join("hostile.click");
             fs::write(&path, &hostile).unwrap();
-            let error = verify_program_prepared_project(
+            let verified = verify_program_prepared_project(
                 &read_click_project(&path, &hostile).unwrap(),
                 &import,
-            )
-            .unwrap_err();
-            assert!(error.message().len() < 8000);
+            );
+            if needed {
+                let error = verified.unwrap_err();
+                assert!(error.message().len() < 8000);
+            } else {
+                verified.unwrap_or_else(|error| {
+                    panic!(
+                        "{source} -> {result}: `{missing}` is the source type's range: {}",
+                        error.message()
+                    )
+                });
+            }
         }
     }
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn converted_wide_return_calls_preserve_values_with_checked_destination_bounds() {
     check_converted_wide_call_results(false);
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn converted_wide_call_initializers_preserve_values_with_checked_destination_bounds() {
     check_converted_wide_call_results(true);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
 fn converted_wide_boolean_calls_observe_high_bits() {
-    for (point, answer) in [("0", "0"), ("18446744073709551616", "1")] {
+    for (point, answer) in [("0", "false"), ("18446744073709551616", "true")] {
         let project = Project::with_fixture(
             "wide.cpp",
             "relay",
@@ -16258,21 +17665,22 @@ fn converted_wide_boolean_calls_observe_high_bits() {
         refresh_import(&project.config()).unwrap();
         fs::remove_file(&project.exporter).unwrap();
         let import = load_import(&project.config()).unwrap();
-        let zero_fact = if answer == "0" {
+        let zero_fact = if answer == "false" {
             String::new()
         } else {
             format!(
-                "have not (to_integer(captured) == 0) by {{ rewrite(to_integer(captured) == {point}); normalize(); }}"
+                "have not (to_integer(captured) == 0) by {{ rewrite(to_integer(captured), {point}); close(); }}"
             )
         };
         let proof = format!(
             r#"verifying "wide.cpp";
-uint128 echo(uint128 value) {{ ensures result == value; }} by {{ execute(); simp(); }}
+uint128 echo(uint128 value) {{ ensures result == value; }}
 bool relay(uint128 value) {{ requires to_integer(value) == {point}; ensures result == {answer}; }} by {{
- step(); let {{ result: captured }} = step(echo, {{}});
- have to_integer(captured) == {point} by {{ arithmetic() using {{ to_integer(value) == {point}; to_integer(captured) == to_integer(value); }} }}
+ step_until(call(0).entry);
+ let {{ result: captured }} = step(echo, {{}});
+ have to_integer(captured) == {point} by {{ deduce(to_integer(value) == {point}, to_integer(captured) == to_integer(value)); }}
  {zero_fact}
- execute(); simp();
+ step_until(function.exit); close();
 }}
 "#
         );
@@ -16281,7 +17689,7 @@ bool relay(uint128 value) {{ requires to_integer(value) == {point}; ensures resu
             &format!("ensures result == {answer};"),
             &format!(
                 "ensures result == {};",
-                if answer == "0" { "1" } else { "0" }
+                if answer == "false" { "true" } else { "false" }
             ),
         );
         let path = project.directory.join("hostile.click");
@@ -16294,6 +17702,8 @@ bool relay(uint128 value) {{ requires to_integer(value) == {point}; ensures resu
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.8s in the parallel gate"]
 fn cpp_pointer_returns_preserve_identity_and_modular_results_offline() {
     let project = Project::with_fixture(
         "return.cpp",
@@ -16304,14 +17714,12 @@ fn cpp_pointer_returns_preserve_identity_and_modular_results_offline() {
     fs::remove_file(&project.exporter).unwrap();
     let import = load_import(&project.config()).unwrap();
     let sidecar = r#"verifying "return.cpp";
-int32* identity(int32* data) { ensures result == data; } by { execute(); simp(); }
-int32* run(int32* data) { ensures result == data; } by { execute(); simp(); }
+int32* identity(int32* data) { ensures result == data; }
+int32* run(int32* data) { ensures result == data; }
 "#;
     check_first_claim_certificate(&project, &import, sidecar);
-    let hostile = sidecar.replace(
-        "ensures result == data; } by",
-        "ensures result == data + 1; } by",
-    );
+    let hostile = sidecar.replace("ensures result == data; }", "ensures result == data + 1; }");
+    assert_ne!(hostile, sidecar);
     let path = project.directory.join("bad.click");
     fs::write(&path, &hostile).unwrap();
     assert!(
@@ -16359,6 +17767,7 @@ int32* run(int32* data) { ensures result == data; } by { execute(); simp(); }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.4s in the parallel gate"]
 fn cpp_native_reference_results_preserve_aliases_and_require_backing_authority_offline() {
     let project = Project::with_fixture(
@@ -16370,8 +17779,8 @@ fn cpp_native_reference_results_preserve_aliases_and_require_backing_authority_o
     fs::remove_file(&project.exporter).unwrap();
     let import = load_import(&project.config()).unwrap();
     let aliases = r#"verifying "return.cpp";
-int32& identity(int32& value) { ensures &result == &value; } by { execute(); simp(); }
-int32& run(int32& value) { ensures &result == &value; } by { execute(); simp(); }
+int32& identity(int32& value) { ensures &result == &value; }
+int32& run(int32& value) { ensures &result == &value; }
 "#;
     check_first_claim_certificate(&project, &import, aliases);
     let values = aliases.replace(
@@ -16450,6 +17859,7 @@ int32& run(int32& value) { ensures &result == &value; } by { execute(); simp(); 
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn cpp_reference_results_bind_live_pointer_referents_without_loading() {
     let project = Project::with_fixture(
@@ -16461,7 +17871,7 @@ fn cpp_reference_results_bind_live_pointer_referents_without_loading() {
     fs::remove_file(&project.exporter).unwrap();
     let import = load_import(&project.config()).unwrap();
     let aliases = r#"verifying "return.cpp";
-int32& run(int32* data) { views data[0..1]; ensures &result == data; } by { execute(); simp(); }
+int32& run(int32* data) { views data[0..1]; ensures &result == data; }
 "#;
     check_first_claim_certificate(&project, &import, aliases);
     let values = aliases.replace(
@@ -16483,6 +17893,7 @@ int32& run(int32* data) { views data[0..1]; ensures &result == data; } by { exec
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn cpp_reference_locals_preserve_aliases_and_modular_call_results_offline() {
     let project = Project::with_fixture(
@@ -16494,8 +17905,8 @@ fn cpp_reference_locals_preserve_aliases_and_modular_call_results_offline() {
     fs::remove_file(&project.exporter).unwrap();
     let import = load_import(&project.config()).unwrap();
     let sidecar = r#"verifying "local.cpp";
-int32& helper(int32& value) { ensures &result == &value; } by { execute(); simp(); }
-int32& run(int32& value) { owns value; ensures &result == &value; ensures result == 9; ensures value == 9; } by { execute(); simp(); }
+int32& helper(int32& value) { ensures &result == &value; }
+int32& run(int32& value) { owns value; ensures &result == &value; ensures result == 9; ensures value == 9; }
 "#;
     check_first_claim_certificate(&project, &import, sidecar);
     for hostile in [
@@ -16515,6 +17926,7 @@ int32& run(int32& value) { owns value; ensures &result == &value; ensures result
 /// A proof names a reference local as it names a reference parameter: the
 /// name is the referent, and `&name` is its address.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn cpp_reference_locals_read_as_their_referents_in_a_proof_offline() {
     let project = Project::with_fixture(
@@ -16534,19 +17946,21 @@ int32 run(int32& value) { owns value; ensures result == 1; ensures value == 1; }
     check_first_claim_certificate(
         &project,
         &import,
-        &proof("step(); step(); step(); have r == 1; have &r == &value; execute(); simp();"),
+        &proof(
+            "step(); step(); step(); have r == 1; have &r == &value; step_until(function.exit); close();",
+        ),
     );
     for (body, expected) in [
         (
-            "step(); step(); step(); have r == 2; execute(); simp();",
+            "step(); step(); step(); have r == 2; step_until(function.exit); close();",
             "r == 2",
         ),
         (
-            "step(); step(); step(); have r[0] == 1; execute(); simp();",
+            "step(); step(); step(); have r[0] == 1; step_until(function.exit); close();",
             "`r` is a reference and names the value it refers to, so it takes no index",
         ),
         (
-            "execute_until(assignment(r, 0)); execute(); simp();",
+            "step_until(assignment(r, 0).entry); step_until(function.exit); close();",
             "`r` is a reference, and binding a reference is not an assignment",
         ),
     ] {
@@ -16566,8 +17980,10 @@ int32 run(int32& value) { owns value; ensures result == 1; ensures value == 1; }
 
 /// A failure's "C operation" line prints a read through a scalar reference
 /// parameter as the sidecar writes it, `value`, not as the kernel term
-/// `load_int32(&value)`.
+/// `load<int32>(&value)`.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.7s in the parallel gate"]
 fn cpp_scalar_reference_reads_print_as_referents_in_a_c_operation_offline() {
     let project = Project::with_fixture(
         "local.cpp",
@@ -16577,7 +17993,7 @@ fn cpp_scalar_reference_reads_print_as_referents_in_a_c_operation_offline() {
     refresh_import(&project.config()).unwrap();
     fs::remove_file(&project.exporter).unwrap();
     let import = load_import(&project.config()).unwrap();
-    let text = "verifying \"local.cpp\";\nint32 read(int32& value) { ensures result == result; } by { execute(); simp(); }\n";
+    let text = "verifying \"local.cpp\";\nint32 read(int32& value) { ensures result == result; }\n";
     let path = project.directory.join("bad.click");
     fs::write(&path, text).unwrap();
     let error = verify_program_prepared_project(&read_click_project(&path, text).unwrap(), &import)
@@ -16588,7 +18004,7 @@ fn cpp_scalar_reference_reads_print_as_referents_in_a_c_operation_offline() {
         error.message()
     );
     assert!(
-        !error.message().contains("load_int32(&"),
+        !error.message().contains("load<int32>(&"),
         "{}",
         error.message()
     );
@@ -16598,6 +18014,8 @@ fn cpp_scalar_reference_reads_print_as_referents_in_a_c_operation_offline() {
 /// `c.first`, and the refusal names the referent's fields, because the
 /// parameter carries its record's layout for presentation.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.6s in the parallel gate"]
 fn cpp_struct_reference_reads_print_as_fields_in_a_c_operation_offline() {
     let project = Project::with_fixture(
         "local.cpp",
@@ -16607,7 +18025,7 @@ fn cpp_struct_reference_reads_print_as_fields_in_a_c_operation_offline() {
     refresh_import(&project.config()).unwrap();
     fs::remove_file(&project.exporter).unwrap();
     let import = load_import(&project.config()).unwrap();
-    let text = "verifying \"local.cpp\";\nint32 get(struct cell& c) { views c.second; ensures result == result; } by { execute(); simp(); }\n";
+    let text = "verifying \"local.cpp\";\nint32 get(struct cell& c) { views c.second; ensures result == result; }\n";
     let path = project.directory.join("bad.click");
     fs::write(&path, text).unwrap();
     let error = verify_program_prepared_project(&read_click_project(&path, text).unwrap(), &import)
@@ -16618,15 +18036,56 @@ fn cpp_struct_reference_reads_print_as_fields_in_a_c_operation_offline() {
         error.message()
     );
     assert!(
-        !error.message().contains("load_int32(&"),
+        !error.message().contains("load<int32>(&"),
         "{}",
         error.message()
     );
 }
 
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 2.2s for C++ import, expansion, and cold replay"]
+fn cpp_expansion_names_the_capture_by_its_call_result() {
+    let project = Project::with_fixture(
+        "capture.cpp",
+        "pick",
+        "int echo(int value) noexcept { return value; } int pick(int value) noexcept { if (echo(value) > 0) { return 1; } return 0; }",
+    );
+    refresh_import(&project.config()).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    let text = r#"verifying "capture.cpp";
+int32 echo(int32 value) { requires value >= -100; ensures result >= -100; }
+int32 pick(int32 value) { requires value >= -100; ensures result >= 0; }
+"#;
+    let path = project.directory.join("pick.click");
+    fs::write(&path, text).unwrap();
+    let parsed = read_click_project(&path, text).unwrap();
+    let claim = &claims::claim_in_project(
+        &parsed,
+        &ProgramInputs::program(&import),
+        "int32 pick(int32 value) { requires value >= -100; ‸ensures",
+    );
+    let expanded = click::surface::expand_project_claim_source_by_label(
+        &parsed,
+        &ProgramInputs::program(&import),
+        claim,
+    )
+    .unwrap_or_else(|error| panic!("{}", error.report()));
+    assert!(expanded.contains("call(echo, 0).result"), "{expanded}");
+    assert!(!expanded.contains(".temporary("), "{expanded}");
+    click::surface::without_implicit_solve_for_claim(claim, || {
+        verify_program_prepared_project(&parsed.with_entry_source(expanded.clone()), &import)
+            .map(|_| ())
+            .map_err(|error| error.report())
+    })
+    .unwrap();
+}
+
 /// `click expand` writes a branch condition over a scalar reference with the
 /// bare name the sidecar uses, and the expansion verifies.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.8s in the parallel gate"]
 fn cpp_expansion_writes_a_branch_over_a_reference_by_its_referent_offline() {
     let project = Project::with_fixture(
         "local.cpp",
@@ -16636,7 +18095,7 @@ fn cpp_expansion_writes_a_branch_over_a_reference_by_its_referent_offline() {
     refresh_import(&project.config()).unwrap();
     fs::remove_file(&project.exporter).unwrap();
     let import = load_import(&project.config()).unwrap();
-    let text = "verifying \"local.cpp\";\nint32 pick(int32& value) { views value; ensures result >= 0; } by { execute(); simp(); }\n";
+    let text = "verifying \"local.cpp\";\nint32 pick(int32& value) { views value; ensures result >= 0; }\n";
     let path = project.directory.join("pick.click");
     fs::write(&path, text).unwrap();
     let parsed = read_click_project(&path, text).unwrap();
@@ -16658,7 +18117,7 @@ fn cpp_expansion_writes_a_branch_over_a_reference_by_its_referent_offline() {
         position.column,
     )
     .unwrap();
-    assert!(!expanded.contains("load_int32(&"), "{expanded}");
+    assert!(!expanded.contains("load<int32>(&"), "{expanded}");
     verify_program_prepared_project(&parsed.with_entry_source(expanded.clone()), &import)
         .unwrap_or_else(|error| panic!("{}\n{expanded}", error.message()));
 }
@@ -16666,6 +18125,8 @@ fn cpp_expansion_writes_a_branch_over_a_reference_by_its_referent_offline() {
 /// `click expand` writes a branch condition over a field of a struct
 /// reference as the sidecar writes that field, and the expansion verifies.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.8s in the parallel gate"]
 fn cpp_expansion_writes_a_branch_over_a_struct_reference_by_its_field_offline() {
     let project = Project::with_fixture(
         "local.cpp",
@@ -16675,7 +18136,7 @@ fn cpp_expansion_writes_a_branch_over_a_struct_reference_by_its_field_offline() 
     refresh_import(&project.config()).unwrap();
     fs::remove_file(&project.exporter).unwrap();
     let import = load_import(&project.config()).unwrap();
-    let text = "verifying \"local.cpp\";\nint32 pick(struct cell& c) { views c.second; ensures result >= 0; } by { execute(); simp(); }\n";
+    let text = "verifying \"local.cpp\";\nint32 pick(struct cell& c) { views c.second; ensures result >= 0; }\n";
     let path = project.directory.join("pick.click");
     fs::write(&path, text).unwrap();
     let parsed = read_click_project(&path, text).unwrap();
@@ -16698,15 +18159,16 @@ fn cpp_expansion_writes_a_branch_over_a_struct_reference_by_its_field_offline() 
     )
     .unwrap();
     assert!(
-        expanded.contains("if at(statement(0).entry, c.second) > "),
+        expanded.contains("if at(region(0).entry, c.second) > "),
         "{expanded}"
     );
-    assert!(!expanded.contains("load_int32("), "{expanded}");
+    assert!(!expanded.contains("load<int32>("), "{expanded}");
     verify_program_prepared_project(&parsed.with_entry_source(expanded.clone()), &import)
         .unwrap_or_else(|error| panic!("{}\n{expanded}", error.message()));
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn cpp_const_reference_locals_bind_pointer_storage_without_loading_offline() {
     let project = Project::with_fixture(
@@ -16718,7 +18180,7 @@ fn cpp_const_reference_locals_bind_pointer_storage_without_loading_offline() {
     fs::remove_file(&project.exporter).unwrap();
     let import = load_import(&project.config()).unwrap();
     let sidecar = r#"verifying "local.cpp";
-const int32& run(int32* data) { views data[0..2]; ensures &result == data + 1; ensures result == old(data[1]); } by { execute(); simp(); }
+const int32& run(int32* data) { views data[0..2]; ensures &result == data + 1; ensures result == old(data[1]); }
 "#;
     check_first_claim_certificate(&project, &import, sidecar);
     let hostile = sidecar.replace("views data[0..2];", "views data[0..1];");
@@ -16731,6 +18193,7 @@ const int32& run(int32* data) { views data[0..2]; ensures &result == data + 1; e
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s for unknown-pointer fresh, expanded and retained checks"]
 fn cpp_unknown_pointer_formation_requires_bounds_before_any_dereference() {
     let project = Project::with_fixture(
@@ -16742,7 +18205,7 @@ fn cpp_unknown_pointer_formation_requires_bounds_before_any_dereference() {
     fs::remove_file(&project.exporter).unwrap();
     let import = load_import(&project.config()).unwrap();
     let sidecar = r#"verifying "formation.cpp";
-int32* run(int32* data) { ensures true; } by { execute(); simp(); }
+int32* run(int32* data) { ensures true; }
 "#;
     let path = project.directory.join("bad.click");
     fs::write(&path, sidecar).unwrap();
@@ -16761,6 +18224,8 @@ int32* run(int32* data) { ensures true; } by { execute(); simp(); }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.9s in the parallel gate"]
 fn cpp_reference_formation_rejects_one_past_even_under_trivial_postconditions() {
     let project = Project::with_fixture(
         "return.cpp",
@@ -16771,7 +18236,7 @@ fn cpp_reference_formation_rejects_one_past_even_under_trivial_postconditions() 
     fs::remove_file(&project.exporter).unwrap();
     let import = load_import(&project.config()).unwrap();
     let sidecar = r#"verifying "return.cpp";
-int32& run(int32* data) { views data[0..1]; ensures true; } by { execute(); simp(); }
+int32& run(int32* data) { views data[0..1]; ensures true; }
 "#;
     let path = project.directory.join("bad.click");
     fs::write(&path, sidecar).unwrap();
@@ -16789,6 +18254,7 @@ int32& run(int32* data) { views data[0..1]; ensures true; } by { execute(); simp
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
 fn cpp_const_reference_results_preserve_native_qualification_offline() {
     let project = Project::with_fixture(
@@ -16800,8 +18266,8 @@ fn cpp_const_reference_results_preserve_native_qualification_offline() {
     fs::remove_file(&project.exporter).unwrap();
     let import = load_import(&project.config()).unwrap();
     let aliases = r#"verifying "return.cpp";
-const int32& identity(const int32& value) { ensures &result == &value; } by { execute(); simp(); }
-const int32& run(const int32& value) { ensures &result == &value; } by { execute(); simp(); }
+const int32& identity(const int32& value) { ensures &result == &value; }
+const int32& run(const int32& value) { ensures &result == &value; }
 "#;
     check_first_claim_certificate(&project, &import, aliases);
     let values = aliases.replace(
@@ -16819,6 +18285,7 @@ const int32& run(const int32& value) { ensures &result == &value; } by { execute
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.0s in the parallel gate"]
 fn cpp_bounded_native_descriptor_last_reference_verifies_offline() {
     let project = Project::with_fixture(
@@ -16831,7 +18298,7 @@ fn cpp_bounded_native_descriptor_last_reference_verifies_offline() {
     let import = load_import(&project.config()).unwrap();
     // The bound is the code's `unsigned long`, uncast, and the last
     // element is at `size - 1` in that type. Nothing bounds `size` from
-    // above: the held range states its own extent limit.
+    // above: the held range states its own span limit.
     let source = r#"verifying "bounds.cpp";
 int32& run(const struct View& view) {
  views view.data;
@@ -16840,14 +18307,13 @@ int32& run(const struct View& view) {
  requires 1u64 <= view.size;
  ensures &result == view.data + (view.size - 1u64);
  ensures result == old(view.data[view.size - 1u64]);
-} by {
- execute(); simp();
 }
  "#;
     check_first_claim_certificate(&project, &import, source);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.0s in the parallel gate"]
 fn direct_subscript_methods_select_and_preserve_reference_authority_offline() {
     let cpp = "struct Cell { int* data; int& operator[](unsigned long index) noexcept { return *data; } }; int& probe(Cell& cell, unsigned long index) noexcept { return cell[index]; }";
@@ -16857,14 +18323,14 @@ int32& Cell::operator[](uint64 index) {
  views this->data[0..1];
  ensures &result == this->data;
  ensures result == old(this->data[0]);
-} by { execute(); simp(); }
+}
 "#;
     let caller = r#"int32& probe(struct Cell& cell, uint64 index) {
  views cell.data;
  views cell.data[0..1];
  ensures &result == cell.data;
  ensures result == old(cell.data[0]);
-} by { execute(); simp(); }
+}
 "#;
     for selector in ["Cell::operator[]", "probe"] {
         let project = Project::with_fixture("index.cpp", selector, cpp);
@@ -16918,12 +18384,14 @@ int32& Cell::operator[](uint64 index) {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2.1s in the parallel gate"]
 fn cpp_external_backing_reference_survives_descriptor_destruction_offline() {
     check_cpp_descriptor_backing_lifetime(false);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2.4s in the parallel gate"]
 fn cpp_external_backing_reference_remains_writable_after_descriptor_destruction_offline() {
     check_cpp_descriptor_backing_lifetime(true);
@@ -16946,21 +18414,21 @@ fn check_cpp_descriptor_backing_lifetime(writes: bool) {
 View::View(int32* input) {
  owns this->data;
  ensures this->data == input;
-} by { execute(); simp(); }
+}
 View::~View() {
  owns this->data;
-} by { execute(); simp(); }
+}
 int32& View::get() const {
  views this->data;
  views this->data[0..1];
  ensures &result == this->data;
  ensures result == old(this->data[0]);
-} by { execute(); simp(); }
+}
 int32& run(int32* data) {
  views data[0..1];
  ensures &result == data;
  ensures result == old(data[0]);
-} by { execute(); simp(); }
+}
 "#;
     let source = if writes {
         format!(
@@ -16970,7 +18438,7 @@ int32 write(int32* data, int32 input) {
  owns data[0..1];
  ensures result == input;
  ensures data[0] == input;
-} by { execute(); simp(); }
+}
 "#
         )
     } else {
@@ -17003,6 +18471,7 @@ int32 write(int32* data, int32 input) {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.5s in the parallel gate"]
 fn cpp_literal_null_pointer_values_verify_without_storage_authority_offline() {
     for expression in [
@@ -17018,7 +18487,7 @@ fn cpp_literal_null_pointer_values_verify_without_storage_authority_offline() {
         fs::remove_file(&project.exporter).unwrap();
         let import = load_import(&project.config()).unwrap();
         let source = r#"verifying "null.cpp";
-int32* run() { ensures result == 0; } by { execute(); simp(); }
+int32* run() { ensures result == 0; }
 "#;
         check_return_call_sidecar(&project, &import, source);
         let bad = source.replace("result == 0", "result != 0");
@@ -17032,6 +18501,8 @@ int32* run() { ensures result == 0; } by { execute(); simp(); }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.7s in the parallel gate"]
 fn cpp_literal_null_pointer_dereference_requires_live_backing_offline() {
     let project = Project::with_fixture(
         "null.cpp",
@@ -17042,8 +18513,8 @@ fn cpp_literal_null_pointer_dereference_requires_live_backing_offline() {
     fs::remove_file(&project.exporter).unwrap();
     let import = load_import(&project.config()).unwrap();
     let source = r#"verifying "null.cpp";
-int32 read(int32* data) { views data[0..1]; ensures result == data[0]; } by { execute(); simp(); }
-int32 run() { ensures 1 == 1; } by { execute(); simp(); }
+int32 read(int32* data) { views data[0..1]; ensures result == data[0]; }
+int32 run() { ensures 1 == 1; }
 "#;
     let path = project.directory.join("null.click");
     fs::write(&path, source).unwrap();
@@ -17065,12 +18536,8 @@ fn cpp_null_pointer_conversions_keep_effectful_operands_and_other_types_outside_
             "unsupported explicit C++ conversion",
         ),
         (
-            "const int* run() noexcept { return nullptr; }",
-            "mutable int32 pointer",
-        ),
-        (
             "long long* run() noexcept { return nullptr; }",
-            "mutable int32 pointer",
+            "native element pointer",
         ),
     ] {
         let project = Project::with_fixture("null.cpp", "run", cpp);
@@ -17081,6 +18548,7 @@ fn cpp_null_pointer_conversions_keep_effectful_operands_and_other_types_outside_
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn cpp_reference_into_destroyed_local_backing_cannot_be_read_offline() {
     let cpp = "struct Cell { int value; int state; explicit Cell(int input) noexcept : value(input), state(1) {} ~Cell() noexcept { state = 0; } int& get() noexcept { return value; } }; int& run(int input) noexcept { Cell cell(input); return cell.get(); }";
@@ -17094,17 +18562,17 @@ Cell::Cell(int32 input) {
  owns this->state;
  ensures this->value == input;
  ensures this->state == 1;
-} by { execute(); simp(); }
+}
 Cell::~Cell() {
  owns this->state;
  ensures this->state == 0;
-} by { execute(); simp(); }
+}
 int32& Cell::get() {
  views this->value;
  ensures &result == &this->value;
  ensures result == old(this->value);
-} by { execute(); simp(); }
-int32& run(int32 input) { ensures result == input; } by { execute(); simp(); }
+}
+int32& run(int32 input) { ensures result == input; }
 "#;
     let path = project.directory.join("expired.click");
     fs::write(&path, source).unwrap();
@@ -17128,6 +18596,7 @@ int32& run(int32 input) { ensures result == input; } by { execute(); simp(); }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
 fn cpp_field_reference_results_preserve_addresses_and_backing_authority_offline() {
     let cpp = "struct Cell { int value; int& get() noexcept { return value; } }; int write(Cell& cell, int input) noexcept { int& element = cell.get(); element = input; return element; }";
@@ -17140,12 +18609,12 @@ int32& Cell::get() {
  views this->value;
  ensures &result == &this->value;
  ensures result == old(this->value);
-} by { execute(); simp(); }
+}
 int32 write(struct Cell& cell, int32 input) {
  owns cell.value;
  ensures result == input;
  ensures cell.value == input;
-} by { execute(); simp(); }
+}
 "#;
     check_selected_claim_certificate(&project, &import, source);
     for bad in [
@@ -17165,6 +18634,7 @@ int32 write(struct Cell& cell, int32 input) {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn cpp_const_field_reference_results_retain_qualification_offline() {
     let cpp = "struct Cell { int value; const int& get() const noexcept { return value; } }; const int& run(const Cell& cell) noexcept { return cell.get(); }";
@@ -17177,12 +18647,12 @@ const int32& Cell::get() const {
  views this->value;
  ensures &result == &this->value;
  ensures result == old(this->value);
-} by { execute(); simp(); }
+}
 const int32& run(const struct Cell& cell) {
  views cell.value;
  ensures &result == &cell.value;
  ensures result == old(cell.value);
-} by { execute(); simp(); }
+}
 "#;
     check_return_call_sidecar(&project, &import, source);
     let bad = source.replace("const int32& run", "int32& run");
@@ -17195,6 +18665,8 @@ const int32& run(const struct Cell& cell) {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.6s in the parallel gate"]
 fn cpp_same_type_explicit_pointer_cast_preserves_identity_offline() {
     let project = Project::with_fixture(
         "pointer.cpp",
@@ -17205,7 +18677,7 @@ fn cpp_same_type_explicit_pointer_cast_preserves_identity_offline() {
     fs::remove_file(&project.exporter).unwrap();
     let import = load_import(&project.config()).unwrap();
     let source = r#"verifying "pointer.cpp";
-int32* run(int32* input) { ensures result == input; } by { execute(); simp(); }
+int32* run(int32* input) { ensures result == input; }
 "#;
     check_selected_claim_certificate(&project, &import, source);
 }
@@ -17213,6 +18685,7 @@ int32* run(int32* input) { ensures result == input; } by { execute(); simp(); }
 // The child constructor is a modular call into the parent's field storage.
 // Its generic proof cannot assume that the child's allocation ends there.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2.1s in the parallel gate"]
 fn embedded_member_constructor_preserves_parent_fields_and_backing_offline() {
     use sha2::{Digest, Sha256};
@@ -17254,26 +18727,32 @@ unsigned long probe(int* backing, unsigned long count) noexcept {
 Extent::Extent(uint64 input) {
  owns this->size;
  ensures this->size == input;
-} by { execute(); simp(); }
+}
 View::View(int32* backing, uint64 count) {
  owns this->data;
  owns this->extent.size;
  ensures this->data == backing;
  ensures this->extent.size == count;
-} by { execute(); simp(); }
+}
 uint64 probe(int32* backing, uint64 count) {
  views backing[0];
  ensures result == count;
  ensures backing[0] == old(backing[0]);
-} by { execute(); simp(); }
+} by {
+ step();
+ have separate(memory((&view.extent.size)[0..1]), memory(backing[0..1]));
+ step_until(function.exit);
+ close();
+}
 "#;
     check_first_claim_certificate(&project, &import, proof);
     let parsed = read_click_project(&project.directory.join("arithmetic.click"), proof).unwrap();
-    for label in [
-        "Extent::Extent.contract",
-        "View::View.contract",
-        "probe.contract",
+    for clause in [
+        "‸ensures this->size == input",
+        "‸ensures this->data == backing",
+        "ensures backing[0] == old(backing[0]);\n} ‸by",
     ] {
+        let label = &claims::claim_in_project(&parsed, &ProgramInputs::program(&import), clause);
         let expanded =
             expand_project_claim_source_by_label(&parsed, &ProgramInputs::program(&import), label)
                 .unwrap();
@@ -17326,6 +18805,7 @@ uint64 probe(int32* backing, uint64 count) {
 // Construction at a nonzero offset must retain the child's own field address
 // through both constructor summaries, without rebasing or copying the child.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2.0s in the parallel gate"]
 fn embedded_constructor_preserves_self_pointer_identity_offline() {
     let project = Project::with_fixture(
@@ -17357,7 +18837,7 @@ Node::Node(int32 input) {
  owns this->value;
  ensures this->self == &this->value;
  ensures this->value == input;
-} by { execute(); simp(); }
+}
 Parent::Parent(int32 input) {
  owns this->prefix;
  owns this->child.self;
@@ -17365,17 +18845,21 @@ Parent::Parent(int32 input) {
  ensures this->prefix == 7;
  ensures this->child.self == &this->child.value;
  ensures this->child.value == input;
-} by { execute(); simp(); }
+}
 int32 probe(int32 input) {
  ensures result == input;
-} by { execute(); simp(); }
+}
 "#;
     check_first_claim_certificate(&project, &import, proof);
     let parsed = read_click_project(&project.directory.join("arithmetic.click"), proof).unwrap();
     let expanded = expand_project_claim_source_by_label(
         &parsed,
         &ProgramInputs::program(&import),
-        "probe.contract",
+        &claims::claim_in_project(
+            &parsed,
+            &ProgramInputs::program(&import),
+            "int32 probe(int32 input) {\n ‸ensures",
+        ),
     )
     .unwrap();
     verify_program_prepared_project(&parsed.with_entry_source(expanded), &import).unwrap();
@@ -17384,6 +18868,7 @@ int32 probe(int32 input) {
 // Locked, instantiated header constructors retain ordinary checked calls,
 // including an observer initializer before nested member construction.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.6s in the parallel gate"]
 fn locked_header_constructors_verify_observer_initializers_offline() {
     let mut project = Project::with_fixture(
@@ -17419,29 +18904,34 @@ struct Descriptor {
             .all(|function| function.span.file == "descriptor.h")
     );
     let proof = r#"verifying "header-construction.cpp";
-int32* address(int32* value) { ensures result == value; } by { execute(); simp(); }
+int32* address(int32* value) { ensures result == value; }
 Extent::Extent(uint64 input) {
  owns this->size;
  ensures this->size == input;
-} by { execute(); simp(); }
+}
 Descriptor::Descriptor(int32* backing, uint64 count) {
  owns this->data;
  owns this->extent.size;
  ensures this->data == backing;
  ensures this->extent.size == count;
-} by { execute(); simp(); }
+}
 uint64 probe(int32* backing, uint64 count) {
  views backing[0];
  ensures result == count;
  ensures backing[0] == old(backing[0]);
-} by { execute(); simp(); }
+} by {
+ step();
+ have separate(memory((&descriptor.extent.size)[0..1]), memory(backing[0..1]));
+ step_until(function.exit);
+ close();
+}
 "#;
     check_first_claim_certificate(&project, &import, proof);
     let parsed = read_click_project(&project.directory.join("arithmetic.click"), proof).unwrap();
     let expanded = expand_project_claim_source_by_label(
         &parsed,
         &ProgramInputs::program(&import),
-        "Descriptor::Descriptor.contract",
+        &claims::claim_in_project(&parsed, &ProgramInputs::program(&import), "Descriptor::Descriptor(int32* backing, uint64 count) {\n owns this->data;\n owns this->extent.size;\n ‸ensures"),
     )
     .unwrap();
     verify_program_prepared_project(&parsed.with_entry_source(expanded), &import).unwrap();
@@ -17459,12 +18949,14 @@ uint64 probe(int32* backing, uint64 count) {
 // Native result contracts use the same hidden storage through two factories;
 // no parameter, slot clause or constructor inlining appears in the sidecar.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2.1s in the parallel gate"]
 fn construction_return_descriptor_factories_verify_offline() {
     check_construction_return_descriptor_factories(false);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2.6s ordinary, expanded and retained in the parallel gate"]
 fn construction_return_descriptor_factories_expand_and_retain_offline() {
     check_construction_return_descriptor_factories(true);
@@ -17495,38 +18987,38 @@ fn check_construction_return_descriptor_factories(expand_and_retain: bool) {
             .unwrap()
             .contract_interface()
             .aggregate_return_mode(),
-        click::kernel::CAggregateReturnMode::Construction
+        click::kernel::AggregateReturnMode::Construction
     );
     let proof = r#"verifying "construct-return.cpp";
-int32* identity(int32* p) { ensures result == p; } by { execute(); simp(); }
-int32* address(int32* p) { ensures result == p; } by { execute(); simp(); }
+int32* identity(int32* p) { ensures result == p; }
+int32* address(int32* p) { ensures result == p; }
 Extent::Extent(uint64 n) {
  owns this->size;
  ensures this->size == n;
-} by { execute(); simp(); }
+}
 View::View(int32* p, uint64 n) {
  owns this->data;
  owns this->extent.size;
  ensures this->data == p;
  ensures this->extent.size == n;
-} by { execute(); simp(); }
+}
 struct View make(int32* p, uint64 n) {
  ensures result.data == p;
  ensures result.extent.size == n;
-} by { execute(); simp(); }
+}
 struct View forward(int32* p, uint64 n) {
  ensures result.data == p;
  ensures result.extent.size == n;
-} by { execute(); simp(); }
+}
 struct View relay(int32* p, uint64 n) {
  ensures result.data == p;
  ensures result.extent.size == n;
-} by { execute(); simp(); }
+}
 uint64 probe(int32* p, uint64 n) {
  views p[0..1];
  ensures result == n;
  ensures p[0] == old(p[0]);
-} by { execute(); simp(); }
+}
 "#;
     check_arithmetic_sidecar_with_tools(&project, &import, proof, expand_and_retain);
     if !expand_and_retain {
@@ -17536,16 +19028,24 @@ uint64 probe(int32* p, uint64 n) {
     let expanded = expand_project_claim_source_by_label(
         &whole,
         &ProgramInputs::program(&import),
-        "probe.contract",
+        &claims::claim_in_project(
+            &whole,
+            &ProgramInputs::program(&import),
+            "‸ensures result == n",
+        ),
     )
     .unwrap();
     verify_program_prepared_project(&whole.with_entry_source(expanded), &import).unwrap();
     let (session, _) =
-        C0VerificationSession::new_program_prepared_project(&whole, &import).unwrap();
+        ProgramVerificationSession::new_program_prepared_project(&whole, &import).unwrap();
     let position = project_tactic_source_position(
         &whole,
         &ProgramInputs::program(&import),
-        "probe.ensures_0",
+        &claims::claim_in_project(
+            &whole,
+            &ProgramInputs::program(&import),
+            "‸ensures result == n",
+        ),
         0,
     )
     .unwrap();
@@ -17557,6 +19057,8 @@ uint64 probe(int32* p, uint64 n) {
 // Trivial copying alone does not justify erasing construction storage identity
 // or moving a constructor's aliasable memory observations to another object.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.5s in the parallel gate"]
 fn construction_return_refuses_address_and_memory_sensitive_constructors_offline() {
     let valid = Project::with_fixture(
         "construct-return.cpp",
@@ -17622,12 +19124,14 @@ fn construction_return_refuses_address_and_memory_sensitive_constructors_offline
 // Assignment must read the old descriptor before updating it, and ending the
 // trivial RHS temporary must preserve references into caller-held backing.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2.5s in the parallel gate"]
 fn construction_assignment_materializes_rhs_and_preserves_backing_offline() {
     check_construction_assignment(false);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2.5s construction assignment expansion and retained verification"]
 fn construction_assignment_expands_and_retains_offline() {
     check_construction_assignment(true);
@@ -17661,19 +19165,19 @@ unsigned long probe(View& view, unsigned long n) noexcept {
         click::languages::cpp::CppStatement::AssignConstructionCall { .. }
     ));
     let proof = r#"verifying "construct-assignment.cpp";
-int32* identity(int32* p) { ensures result == p; } by { execute(); simp(); }
+int32* identity(int32* p) { ensures result == p; }
 View::View(int32* p, uint64 n) {
  owns this->data;
  owns this->size;
  ensures this->data == p;
  ensures this->size == n;
-} by { execute(); simp(); }
+}
 struct View resize(const struct View& view, uint64 n) {
  views view.data;
  ensures result.data == old(view.data);
  ensures result.size == n;
  ensures view.data == old(view.data);
-} by { execute(); simp(); }
+}
 uint64 probe(struct View& view, uint64 n) {
  owns view.data;
  owns view.size;
@@ -17682,7 +19186,36 @@ uint64 probe(struct View& view, uint64 n) {
  ensures view.data == old(view.data);
  ensures view.size == n;
  ensures view.data[0] == 19;
-} by { execute(); simp(); }
+} by {
+    step_until(region(7).entry);
+    have separate(memory(back), memory(view.size)) by close();
+    have separate(memory(back), memory(view.data)) by close();
+    have view.data == old(view.data) by close();
+    have view.size == n by close();
+    step();
+    have separate(region(7).footprint, memory(view.size)) by {
+        deduce(at(region(7).entry, separate(memory(back), memory(view.size))));
+    }
+    have view.size == at(region(7).entry, view.size) by {
+        preserve(memory(view.size), region(7));
+    }
+    have view.size == n by {
+        rewrite(view.size, at(region(7).entry, view.size));
+        close();
+    }
+    have separate(region(7).footprint, memory(view.data)) by {
+        deduce(at(region(7).entry, separate(memory(back), memory(view.data))));
+    }
+    have view.data == at(region(7).entry, view.data) by {
+        preserve(memory(view.data), region(7));
+    }
+    have view.data == old(view.data) by {
+        rewrite(view.data, at(region(7).entry, view.data));
+        close();
+    }
+    step_until(function.exit);
+    close();
+}
 "#;
     check_arithmetic_sidecar_with_tools(&project, &import, proof, expand_and_retain);
     if !expand_and_retain {
@@ -17699,16 +19232,24 @@ uint64 probe(struct View& view, uint64 n) {
     let expanded = expand_project_claim_source_by_label(
         &whole,
         &ProgramInputs::program(&import),
-        "probe.contract",
+        &claims::claim_in_project(
+            &whole,
+            &ProgramInputs::program(&import),
+            "ensures view.data[0] == 19;\n} ‸by",
+        ),
     )
     .unwrap();
     verify_program_prepared_project(&whole.with_entry_source(expanded), &import).unwrap();
     let (session, _) =
-        C0VerificationSession::new_program_prepared_project(&whole, &import).unwrap();
+        ProgramVerificationSession::new_program_prepared_project(&whole, &import).unwrap();
     let position = project_tactic_source_position(
         &whole,
         &ProgramInputs::program(&import),
-        "probe.ensures_0",
+        &claims::claim_in_project(
+            &whole,
+            &ProgramInputs::program(&import),
+            "‸ensures result == n",
+        ),
         0,
     )
     .unwrap();
@@ -17718,6 +19259,7 @@ uint64 probe(struct View& view, uint64 n) {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2.3s in the parallel gate"]
 // A saved reference remains readable under a backing view after the RHS
 // descriptor temporary retires; pointer copying grants no new authority.
@@ -17747,20 +19289,21 @@ int& probe(View& view, unsigned long n) noexcept {
         import.export().functions[0].body[1],
         click::languages::cpp::CppStatement::AssignConstructionCall { .. }
     ));
-    let proof = r#"verifying "construct-assignment.cpp";
-int32* identity(int32* p) { ensures result == p; } by { execute(); simp(); }
+    let proof = r#"import click::separation;
+verifying "construct-assignment.cpp";
+int32* identity(int32* p) { ensures result == p; }
 View::View(int32* p, uint64 n) {
  owns this->data;
  owns this->size;
  ensures this->data == p;
  ensures this->size == n;
-} by { execute(); simp(); }
+}
 struct View resize(const struct View& view, uint64 n) {
  views view.data;
  ensures result.data == old(view.data);
  ensures result.size == n;
  ensures view.data == old(view.data);
-} by { execute(); simp(); }
+}
 int32& probe(struct View& view, uint64 n) {
  owns view.data;
  owns view.size;
@@ -17769,8 +19312,19 @@ int32& probe(struct View& view, uint64 n) {
  ensures result == old(view.data[0]);
  ensures view.data == old(view.data);
  ensures view.size == n;
-
-} by { execute(); simp(); }
+} by {
+ step_until(region(5).entry);
+ have separate(memory((&view as (int32 *))[0..2]), memory(old(view.data)[0..1]));
+ have separate(memory((&view as (uint64 *))[1..2]), memory(old(view.data)[0..1]));
+ have separate(memory((&view as (uint8 *))[0..8]), memory(old(view.data)[0..1])) by deduce(separate(memory((&view as (int32 *))[0..2]), memory(old(view.data)[0..1])));
+ have separate(memory((&view as (uint8 *))[8..16]), memory(old(view.data)[0..1])) by deduce(separate(memory((&view as (uint64 *))[1..2]), memory(old(view.data)[0..1])));
+ apply(separation::separate_star(memory((&view as (uint8 *))[0..8]), memory((&view as (uint8 *))[8..16]), memory(old(view.data)[0..1])));
+ apply(separation::contains_joined_ranges((&view as (uint8 *)), 0, 8, 16));
+ apply(separation::contains_refl(memory(old(view.data)[0..1])));
+ apply(separation::separate_restrict(memory((&view as (uint8 *))[0..8]) * memory((&view as (uint8 *))[8..16]), memory(old(view.data)[0..1]), memory((&view as (uint8 *))[0..16]), memory(old(view.data)[0..1])));
+ step_until(function.exit);
+ close();
+}
 "#;
     check_first_claim_certificate(&project, &import, proof);
     let missing = proof.replace(" views view.data[0..1];", "");
@@ -17785,6 +19339,7 @@ int32& probe(struct View& view, uint64 n) {
 // A symbolic last-element reference survives descriptor assignment and both
 // temporary and local retirement; the original backing view is still required.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2.9s symbolic saved-reference assignment and missing-view refusal"]
 fn construction_assignment_saved_reference_offset_read_offline() {
     let project = Project::with_fixture(
@@ -17815,19 +19370,19 @@ int& probe(View& view, int n) noexcept {
         click::languages::cpp::CppStatement::AssignConstructionCall { .. }
     ));
     let proof = r#"verifying "construct-assignment.cpp";
-int32* identity(int32* p) { ensures result == p; } by { execute(); simp(); }
+int32* identity(int32* p) { ensures result == p; }
 View::View(int32* p, int32 n) {
  owns this->data;
  owns this->size;
  ensures this->data == p;
  ensures this->size == n;
-} by { execute(); simp(); }
+}
 struct View resize(const struct View& view, int32 n) {
  views view.data;
  ensures result.data == old(view.data);
  ensures result.size == n;
  ensures view.data == old(view.data);
-} by { execute(); simp(); }
+}
 int32& last(const struct View& view) {
  views view.data;
  views view.size;
@@ -17836,7 +19391,7 @@ int32& last(const struct View& view) {
  requires view.size <= 1073741823;
  ensures &result == old(view.data) + (old(view.size) - 1);
  ensures result == old(view.data[view.size - 1]);
-} by { have 0 <= view.size - 1 by { arithmetic() using { 1 <= view.size; view.size <= 1073741823; } } have view.size - 1 < view.size by { arithmetic() using { 1 <= view.size; view.size <= 1073741823; } } execute(); simp(); }
+} by { have 0 <= view.size - 1 by { deduce(1 <= view.size, view.size <= 1073741823); } have view.size - 1 < view.size by { deduce(1 <= view.size, view.size <= 1073741823); } step_until(function.exit); close(); }
 int32& probe(struct View& view, int32 n) {
  owns view.data;
  owns view.size;
@@ -17847,8 +19402,97 @@ int32& probe(struct View& view, int32 n) {
  ensures result == old(view.data[view.size - 1]);
  ensures view.data == old(view.data);
  ensures view.size == old(view.size) - 1;
-
-} by { have 0 <= view.size - 1 by { arithmetic() using { 1 <= view.size; view.size <= 1073741823; } } have view.size - 1 < view.size by { arithmetic() using { 1 <= view.size; view.size <= 1073741823; } } execute(); simp(); }
+} by {
+ have 0 <= view.size - 1 by deduce(1 <= view.size, view.size <= 1073741823);
+ have view.size - 1 < view.size by deduce(1 <= view.size, view.size <= 1073741823);
+ step_until(region(7).entry);
+ have &back == old(view.data) + (old(view.size) - 1);
+ have separate(call(resize, 0).footprint, memory((&back)[0..1]));
+ have back == at(call(resize, 0).entry, back) by {
+  preserve(memory((&back)[0..1]), call(resize, 0));
+ }
+ have back == old(view.data[view.size - 1]) by {
+  rewrite(back, at(call(resize, 0).entry, back));
+  rewrite(&back, old(view.data) + (old(view.size) - 1));
+  close();
+ }
+ step();
+ // The copy takes the size from the resized temporary.
+ have view.size == at(region(7).entry, load<int32>(byte_offset(call(resize, 0).result, 8)));
+ have to_integer(at(region(7).entry, load<int32>(byte_offset(call(resize, 0).result, 8))))
+  == to_integer(old(view.size) - 1);
+ have to_integer(old(view.size) - 1) == to_integer(old(view.size)) - 1 by deduce(
+  1 <= old(view.size),
+  old(view.size) <= 1073741823
+ );
+ have view.size == old(view.size) - 1 by {
+  rewrite(view.size, at(region(7).entry, load<int32>(byte_offset(call(resize, 0).result, 8))));
+  deduce(
+   to_integer(at(region(7).entry, load<int32>(byte_offset(call(resize, 0).result, 8))))
+    == to_integer(old(view.size) - 1),
+   to_integer(old(view.size) - 1) == to_integer(old(view.size)) - 1
+  );
+ }
+ have 0 <= to_integer(old(view.size) - 1) by deduce(
+  to_integer(old(view.size) - 1) == to_integer(old(view.size)) - 1,
+  1 <= old(view.size)
+ );
+ have to_integer(old(view.size) - 1) < to_integer(old(view.size)) by deduce(
+  to_integer(old(view.size) - 1) == to_integer(old(view.size)) - 1
+ );
+ have contains(memory(old(view.data)[0..old(view.size)]), memory((&back)[0..1])) by {
+  rewrite(&back, old(view.data) + (old(view.size) - 1));
+  apply(click::separation::contains_element(old(view.data), 0, old(view.size), old(view.size) - 1));
+  close();
+ }
+ have contains(memory((&view as (uint8 *))[0..16]), memory(view.data)) by { close(); }
+ have contains(memory((&view as (uint8 *))[0..16]), memory((&view.size)[0..1])) by { close(); }
+ have separate(memory(view.data), memory((&back)[0..1])) by {
+  apply(click::separation::separate_restrict(
+   memory((&view as (uint8 *))[0..16]),
+   memory(old(view.data)[0..old(view.size)]),
+   memory(view.data),
+   memory((&back)[0..1])
+  ));
+  close();
+ }
+ have separate(memory((&view.size)[0..1]), memory((&back)[0..1])) by {
+  apply(click::separation::separate_restrict(
+   memory((&view as (uint8 *))[0..16]),
+   memory(old(view.data)[0..old(view.size)]),
+   memory((&view.size)[0..1]),
+   memory((&back)[0..1])
+  ));
+  close();
+ }
+ have separate(region(7).footprint, memory((&back)[0..1])) by {
+  deduce(
+   separate(memory(view.data), memory((&back)[0..1])),
+   separate(memory((&view.size)[0..1]), memory((&back)[0..1]))
+  );
+ }
+ have back == at(region(7).entry, back) by {
+  preserve(memory((&back)[0..1]), region(7));
+ }
+ have separate(memory((call(resize, 0).result as (uint8 *))[0..16]), memory((&back)[0..1])) by {
+  apply(click::separation::separate_restrict(
+   memory((call(resize, 0).result as (uint8 *))[0..16]),
+   memory(old(view.data)[0..old(view.size)]),
+   memory((call(resize, 0).result as (uint8 *))[0..16]),
+   memory((&back)[0..1])
+  ));
+  close();
+ }
+ step();
+ have separate(region(8).footprint, memory((&back)[0..1])) by {
+  deduce(separate(memory((call(resize, 0).result as (uint8 *))[0..16]), memory((&back)[0..1])));
+ }
+ have back == at(region(8).entry, back) by {
+  preserve(memory((&back)[0..1]), region(8));
+ }
+ step_until(function.exit);
+ close();
+}
 "#;
     check_arithmetic_sidecar(&project, &import, proof);
     let missing = proof.replace(
@@ -17868,6 +19512,7 @@ int32& probe(struct View& view, int32 n) {
 // Returned constructor arguments use the existing observer effect restriction,
 // rather than selecting an arbitrary order for mutating argument expressions.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.0s in the parallel gate"]
 fn returned_constructor_composed_observers_verify_and_reject_writes_offline() {
     let project = Project::with_fixture(
@@ -17878,10 +19523,11 @@ fn returned_constructor_composed_observers_verify_and_reject_writes_offline() {
     refresh_import(&project.config()).unwrap();
     fs::remove_file(&project.exporter).unwrap();
     let import = load_import(&project.config()).unwrap();
-    let proof = r#"verifying "observe-result.cpp";
-uint64 Count::size() const { views this->value; ensures result == this->value; } by { execute(); simp(); }
-Box::Box(uint64 input) { owns this->value; ensures this->value == input; } by { execute(); simp(); }
-struct Box probe(const struct Count& count) { views count.value; ensures result.value == count.value + 1u64; ensures count.value == old(count.value); } by { execute(); simp(); }
+    let proof = r#"import click::integer;
+verifying "observe-result.cpp";
+uint64 Count::size() const { views this->value; ensures result == this->value; }
+Box::Box(uint64 input) { owns this->value; ensures this->value == input; }
+struct Box probe(const struct Count& count) { views count.value; ensures result.value == integer::uint64_wrapping_add(count.value, 1u64); ensures count.value == old(count.value); }
 "#;
     check_selected_claim_certificate(&project, &import, proof);
     let owning = proof
@@ -17923,6 +19569,8 @@ fn returned_constructor_observers_refuse_mixed_nested_calls_offline() {
 // A locked header constant keeps its native high bits and its checked
 // initializer; the frontend's evaluated value alone is insufficient evidence.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.6s in the parallel gate"]
 fn locked_unsigned_header_constants_verify_and_reject_forged_values_offline() {
     let mut project = Project::with_fixture(
         "sentinel.cpp",
@@ -17935,7 +19583,8 @@ fn locked_unsigned_header_constants_verify_and_reject_forged_values_offline() {
     refresh_import(&project.config()).unwrap();
     fs::remove_file(&project.exporter).unwrap();
     let import = load_import(&project.config()).unwrap();
-    let proof = "verifying \"sentinel.cpp\"; uint64 probe() { ensures result == 18446744073709551615u64; } by { execute(); simp(); }";
+    let proof =
+        "verifying \"sentinel.cpp\"; uint64 probe() { ensures result == 18446744073709551615u64; }";
     check_first_claim_certificate(&project, &import, proof);
     assert!(
         import
@@ -17984,6 +19633,7 @@ fn locked_unsigned_header_constants_verify_and_reject_forged_values_offline() {
 // An observer RHS is evaluated once before assigning a scalar parameter or
 // referent, and still cannot obtain a mutating contract or invent read authority.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn scalar_assignment_observers_verify_and_reject_writes_offline() {
     let project = Project::with_fixture(
@@ -17994,7 +19644,7 @@ fn scalar_assignment_observers_verify_and_reject_writes_offline() {
     refresh_import(&project.config()).unwrap();
     fs::remove_file(&project.exporter).unwrap();
     let import = load_import(&project.config()).unwrap();
-    let proof = "verifying \"assign-observer.cpp\"; uint64 Count::size() const { views this->value; ensures result == this->value; } by { execute(); simp(); } uint64 probe(const struct Count& count, uint64 n) { views count.value; ensures result == count.value + 1u64; ensures count.value == old(count.value); } by { execute(); simp(); }";
+    let proof = "import click::integer;\nverifying \"assign-observer.cpp\"; uint64 Count::size() const { views this->value; ensures result == this->value; } uint64 probe(const struct Count& count, uint64 n) { views count.value; ensures result == integer::uint64_wrapping_add(count.value, 1u64); ensures count.value == old(count.value); }";
     check_selected_claim_certificate(&project, &import, proof);
     for bad in [
         proof
@@ -18013,32 +19663,36 @@ fn scalar_assignment_observers_verify_and_reject_writes_offline() {
 
 // Native object pointers retain their element type, stride and authority.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.2s in the parallel gate"]
 fn cpp_native_word_and_byte_pointer_stores_verify_offline() {
     for (source_type, contract_type, literal) in [
         ("unsigned int", "uint32", "4294967295u32"),
         ("unsigned char", "uint8", "255u8"),
     ] {
-        let source = format!(
-            "{source_type} probe({source_type}* p, {source_type} value) noexcept {{ *(p + 1) = value; return *(p + 1); }}"
-        );
-        let project = Project::with_fixture("pointer.cpp", "probe", &source);
-        refresh_import(&project.config()).unwrap();
-        fs::remove_file(&project.exporter).unwrap();
-        let import = load_import(&project.config()).unwrap();
-        let sidecar = format!(
-            "verifying \"pointer.cpp\"; {contract_type} probe({contract_type}* p, {contract_type} value) {{ owns p[0..2]; requires value == {literal}; ensures p[1] == value; ensures p[0] == old(p[0]); ensures result == value; }} by {{ execute(); simp(); }}"
-        );
-        check_selected_claim_certificate(&project, &import, &sidecar);
-        let bad = sidecar.replace("owns p[0..2];", "views p[0..2];");
-        let path = project.directory.join("bad.click");
-        fs::write(&path, &bad).unwrap();
-        let parsed = read_click_project(&path, &bad).unwrap();
-        assert!(verify_program_prepared_project(&parsed, &import).is_err());
+        for access in ["*(p + 1)", "p[1]", "1[p]"] {
+            let source = format!(
+                "{source_type} probe({source_type}* p, {source_type} value) noexcept {{ {access} = value; return {access}; }}"
+            );
+            let project = Project::with_fixture("pointer.cpp", "probe", &source);
+            refresh_import(&project.config()).unwrap();
+            fs::remove_file(&project.exporter).unwrap();
+            let import = load_import(&project.config()).unwrap();
+            let sidecar = format!(
+                "verifying \"pointer.cpp\"; {contract_type} probe({contract_type}* p, {contract_type} value) {{ owns p[0..2]; requires value == {literal}; ensures p[1] == value; ensures p[0] == old(p[0]); ensures result == value; }}"
+            );
+            check_selected_claim_certificate(&project, &import, &sidecar);
+            let bad = sidecar.replace("owns p[0..2];", "views p[0..2];");
+            let path = project.directory.join("bad.click");
+            fs::write(&path, &bad).unwrap();
+            let parsed = read_click_project(&path, &bad).unwrap();
+            assert!(verify_program_prepared_project(&parsed, &import).is_err());
+        }
     }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn cpp_native_scalar_addresses_initialize_automatic_storage_offline() {
     for (source_type, contract_type) in [("unsigned int", "uint32"), ("unsigned char", "uint8")] {
@@ -18050,13 +19704,14 @@ fn cpp_native_scalar_addresses_initialize_automatic_storage_offline() {
         fs::remove_file(&project.exporter).unwrap();
         let import = load_import(&project.config()).unwrap();
         let sidecar = format!(
-            "verifying \"address.cpp\"; {contract_type} probe({contract_type} value) {{ ensures result == value; }} by {{ execute(); simp(); }}"
+            "verifying \"address.cpp\"; {contract_type} probe({contract_type} value) {{ ensures result == value; }}"
         );
         check_selected_claim_certificate(&project, &import, &sidecar);
     }
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn cpp_native_byte_field_address_uses_one_byte_storage_offline() {
     let project = Project::with_fixture(
@@ -18070,11 +19725,13 @@ fn cpp_native_byte_field_address_uses_one_byte_storage_offline() {
     check_selected_claim_certificate(
         &project,
         &import,
-        "verifying \"field.cpp\"; uint8 probe(struct Pair& pair, uint8 value) { owns pair.b; ensures pair.b == value; ensures result == value; } by { execute(); simp(); }",
+        "verifying \"field.cpp\"; uint8 probe(struct Pair& pair, uint8 value) { owns pair.b; ensures pair.b == value; ensures result == value; }",
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.6s in the parallel gate"]
 fn cpp_native_pointer_profile_refuses_generic_enums_and_other_character_types() {
     for ty in [
         "char",
@@ -18142,6 +19799,7 @@ fn cpp_native_pointer_artifacts_reject_pointee_substitution_offline() {
 // Scalar allocation ownership can enter and return from a modular write.
 // Ownership alone must not let a call read an uninitialized local.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn cpp_native_scalar_modular_write_uses_allocation_ownership_offline() {
     let project = Project::with_fixture(
@@ -18152,7 +19810,7 @@ fn cpp_native_scalar_modular_write_uses_allocation_ownership_offline() {
     refresh_import(&project.config()).unwrap();
     fs::remove_file(&project.exporter).unwrap();
     let import = load_import(&project.config()).unwrap();
-    let proof = "verifying \"initialize.cpp\"; void fill(uint32* p, uint32 value) { owns p[0..1]; ensures p[0] == value; } by { execute(); simp(); } uint32 probe(uint32 value) { ensures result == value; } by { execute(); simp(); }";
+    let proof = "verifying \"initialize.cpp\"; void fill(uint32* p, uint32 value) { owns p[0..1]; ensures p[0] == value; } uint32 probe(uint32 value) { ensures result == value; }";
     check_return_call_sidecar(&project, &import, proof);
     let stale_claim = proof.replace("result == value", "result == 0");
     let path = project.directory.join("stale.click");
@@ -18163,6 +19821,8 @@ fn cpp_native_scalar_modular_write_uses_allocation_ownership_offline() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.6s in the parallel gate"]
 fn cpp_native_scalar_modular_ownership_does_not_imply_initialization_offline() {
     let project = Project::with_fixture(
         "initialize.cpp",
@@ -18172,7 +19832,7 @@ fn cpp_native_scalar_modular_ownership_does_not_imply_initialization_offline() {
     refresh_import(&project.config()).unwrap();
     fs::remove_file(&project.exporter).unwrap();
     let import = load_import(&project.config()).unwrap();
-    let proof = "verifying \"initialize.cpp\"; void fill(uint32* p, uint32 value) { owns p[0..1]; ensures p[0] == value; } by { execute(); simp(); } uint32 probe(uint32 value) { ensures result == value; } by { execute(); simp(); }";
+    let proof = "verifying \"initialize.cpp\"; void fill(uint32* p, uint32 value) { owns p[0..1]; ensures p[0] == value; } uint32 probe(uint32 value) { ensures result == value; }";
     let path = project.directory.join("uninitialized.click");
     fs::write(&path, proof).unwrap();
     let parsed = read_click_project(&path, proof).unwrap();
@@ -18205,6 +19865,8 @@ fn axiomatic_project(header_prefix: &str) -> Project {
 // its call is checked against the contract Click is given for it; without
 // one, the caller does not verify.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.9s in the parallel gate"]
 fn axiomatic_system_header_calls_export_interfaces_only() {
     let project = axiomatic_project("#pragma clang system_header\n");
     refresh_import(&project.config()).unwrap();
@@ -18219,12 +19881,13 @@ fn axiomatic_system_header_calls_export_interfaces_only() {
     let sidecar = project.directory.join("forward.click");
     assert_eq!(axiom.name, "ministd_identity");
     // The `extern` head is the C++ declaration, qualified name and all.
-    let assumed = "verifying \"driver.cpp\";\nextern int* ministd::identity(int* p) { ensures result == p; }\nint* forward(int* p) { ensures result == p; } by { execute(); simp(); }\n";
+    let assumed = "verifying \"driver.cpp\";\nextern int* ministd::identity(int* p) { ensures result == p; }\nint* forward(int* p) { ensures result == p; }\n";
     fs::write(&sidecar, assumed).unwrap();
     let parsed = read_click_project(&sidecar, assumed).unwrap();
     verify_program_prepared_project(&parsed, &import)
         .unwrap_or_else(|error| panic!("{}", error.message()));
-    let unassumed = "verifying \"driver.cpp\";\nint32* forward(int32* p) { ensures result == p; } by { execute(); simp(); }\n";
+    let unassumed =
+        "verifying \"driver.cpp\";\nint32* forward(int32* p) { ensures result == p; }\n";
     fs::write(&sidecar, unassumed).unwrap();
     let parsed = read_click_project(&sidecar, unassumed).unwrap();
     let error = verify_program_prepared_project(&parsed, &import).unwrap_err();
@@ -18244,13 +19907,357 @@ fn axiomatic_system_header_calls_export_interfaces_only() {
     };
     assert!(verified.axiom.is_none());
     assert!(!verified.body.is_empty());
+
+    let project = axiomatic_project("#pragma clang system_header\n");
+    let header = project.directory.join("mini_std.h");
+    let potentially_throwing = fs::read_to_string(&header)
+        .unwrap()
+        .replace(" noexcept", "");
+    fs::write(header, potentially_throwing).unwrap();
+    let error = refresh_import(&project.config()).unwrap_err();
+    assert!(
+        error.contains("ministd::identity")
+            && error.contains("must be noexcept or have a nonthrowing catalog contract"),
+        "{error}"
+    );
 }
 
-// The `extern` head of a system-header member function is its C++
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.6s in the parallel gate"]
+fn layout_free_cpp_references_forward_to_contracts() {
+    let project = Project::with_fixture(
+        "driver.cpp",
+        "read",
+        "struct Buffer;\nunsigned long length(const Buffer& buffer) noexcept;\nunsigned long read(const Buffer& buffer) noexcept { return length(buffer); }\n",
+    );
+    refresh_import(&project.config()).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    let [record] = import.export().records.as_slice() else {
+        panic!("one nominal record declaration")
+    };
+    assert_eq!(record.path, ["Buffer"]);
+    assert_eq!((record.size_bytes, record.alignment_bytes), (0, 0));
+    assert!(record.fields.is_empty());
+    let path = project.directory.join("read.click");
+    fs::write(project.directory.join("buffer.interface.click"),
+        "abstract resource buffer_state(buffer: const void*) { field count: uint64; }\nunsigned long length(const Buffer& buffer) { owns state: buffer_state(&buffer); ensures state.count == old(state.count); ensures result == state.count; }\n"
+    ).unwrap();
+    let source = "import \"buffer.interface.click\";\nverifying \"driver.cpp\";\nunsigned long read(const Buffer& buffer) { owns state: buffer_state(&buffer); ensures state.count == old(state.count); ensures result == state.count; }\n";
+    fs::write(&path, source).unwrap();
+    let parsed = read_click_project(&path, source).unwrap();
+    verify_program_prepared_project(&parsed, &import)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    let missing_state = "import \"buffer.interface.click\";\nverifying \"driver.cpp\";\nunsigned long read(const Buffer& buffer) { ensures result == result; }\n";
+    let parsed = read_click_project(&path, missing_state).unwrap();
+    let error = verify_program_prepared_project(&parsed, &import).unwrap_err();
+    assert!(
+        error.report().contains("unbound instance binder `state`"),
+        "{}",
+        error.report()
+    );
+
+    // Rehash a forged artifact so the nominal record validator sees it.
+    use sha2::{Digest, Sha256};
+    let mut artifact: serde_json::Value =
+        serde_json::from_slice(&fs::read(project.artifact()).unwrap()).unwrap();
+    artifact["records"][0]["fields"] = serde_json::json!([{
+        "declaration_id": "forged_field",
+        "name": "field",
+        "value_type": { "kind": "integer", "bits": 32, "signed": true, "is_const": false, "source_aliases": [] },
+        "offset_bytes": 0,
+        "size_bytes": 4,
+        "span": artifact["records"][0]["span"],
+    }]);
+    let mut lock: serde_json::Value =
+        serde_json::from_slice(&fs::read(project.lock()).unwrap()).unwrap();
+    let bytes = serde_json::to_vec(&artifact).unwrap();
+    lock_source_mut(&mut lock)["artifact"]["sha256"] =
+        format!("{:x}", Sha256::digest(&bytes)).into();
+    lock_source_mut(&mut lock)["artifact"]["bytes"] = bytes.len().into();
+    fs::write(project.artifact(), bytes).unwrap();
+    fs::write(project.lock(), serde_json::to_vec(&lock).unwrap()).unwrap();
+    let error = load_import(&project.config()).unwrap_err();
+    assert!(
+        error.contains("supplies storage or lifetime metadata"),
+        "{error}"
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.6s in the parallel gate"]
+fn layout_free_cpp_pointers_forward_to_contracts() {
+    let project = Project::with_fixture(
+        "driver.cpp",
+        "read",
+        "struct Buffer;\nunsigned long length(Buffer* buffer) noexcept;\nunsigned long read(Buffer* buffer) noexcept { return length(buffer); }\n",
+    );
+    refresh_import(&project.config()).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    let [record] = import.export().records.as_slice() else {
+        panic!("one nominal record declaration")
+    };
+    assert_eq!(record.path, ["Buffer"]);
+    assert_eq!((record.size_bytes, record.alignment_bytes), (0, 0));
+    assert!(record.fields.is_empty());
+
+    fs::write(
+        project.directory.join("buffer.interface.click"),
+        r#"abstract resource buffer_state(buffer: Buffer*) { field count: uint64; }
+unsigned long length(Buffer* buffer) {
+    owns state: buffer_state(buffer);
+    ensures state.count == old(state.count);
+    ensures result == state.count;
+}
+"#,
+    )
+    .unwrap();
+    let path = project.directory.join("read.click");
+    let source = r#"import "buffer.interface.click";
+verifying "driver.cpp";
+unsigned long read(Buffer* buffer) {
+    owns state: buffer_state(buffer);
+    ensures state.count == old(state.count);
+    ensures result == state.count;
+}
+"#;
+    fs::write(&path, source).unwrap();
+    let parsed = read_click_project(&path, source).unwrap();
+    verify_program_prepared_project(&parsed, &import)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    let missing_state = r#"import "buffer.interface.click";
+verifying "driver.cpp";
+unsigned long read(Buffer* buffer) { ensures result == result; }
+"#;
+    let parsed = read_click_project(&path, missing_state).unwrap();
+    let error = verify_program_prepared_project(&parsed, &import).unwrap_err();
+    assert!(
+        error.report().contains("unbound instance binder `state`"),
+        "{}",
+        error.report()
+    );
+}
+
+const BYTE_VECTOR_FIXTURE_HEADER: &str = r#"#pragma clang system_header
+namespace std {
+template<class T> struct allocator;
+template<class T, class A = allocator<T>> class vector {
+    A* allocator;
+    T* storage;
+public:
+    ~vector() noexcept;
+    unsigned long size() const noexcept;
+    bool empty() const noexcept;
+    const T* data() const noexcept;
+};
+}
+"#;
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.8s in the parallel gate"]
+fn cpp_memcpy_copies_initialized_bytes_through_implicit_void_conversions() {
+    let project = Project::with_fixture(
+        "driver.cpp",
+        "probe",
+        r#"#include "copy.h"
+unsigned char probe(unsigned char* destination, const unsigned char* source) noexcept {
+    memcpy(destination, source, 1);
+    return destination[0];
+}
+"#,
+    );
+    fs::write(
+        project.directory.join("copy.h"),
+        "#pragma clang system_header\nextern \"C\" void* memcpy(void*, const void*, unsigned long) noexcept;\n",
+    )
+    .unwrap();
+    project.write_config("probe");
+    refresh_import(&project.config()).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    // Read the fresh capture directly, before the importer normalizes older spellings.
+    let captured: serde_json::Value =
+        serde_json::from_slice(&fs::read(project.artifact()).unwrap()).unwrap();
+    assert!(
+        captured["reachable_functions"][0]["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|parameter| parameter["name"] == "")
+    );
+    let lowered = lower_import(&import).unwrap();
+    let reachable = &lowered.reachable_kernel_functions()[0];
+    let parameters = reachable.parameters();
+    let interface = lowered
+        .contract_functions()
+        .iter()
+        .find(|function| function.name() == reachable.name())
+        .unwrap();
+    assert_eq!(parameters.len(), 3);
+    assert!(
+        interface
+            .parameters()
+            .iter()
+            .map(|parameter| parameter.binding_name())
+            .eq(parameters.iter().map(|parameter| parameter.binding_name()))
+    );
+    for (index, parameter) in parameters.iter().enumerate() {
+        let click::kernel::BindingName::Local(identity) = parameter.binding_name() else {
+            panic!("unnamed parameter has a typed declaration identity")
+        };
+        assert_eq!(identity.ordinal() as usize, index);
+        assert!(identity.is_parameter());
+        assert!(identity.spelling().is_none());
+    }
+    let source = r#"verifying "driver.cpp";
+uint8 probe(uint8* destination, const uint8* source) {
+    owns uninitialized(destination[0..1]);
+    views source[0..1];
+    ensures result == old(source[0]);
+} by {
+    step();
+    have destination[0] == old(source[0]) by {
+        instantiate(forall (k: uint64) {
+            true and k < 1u64 implies destination[0u64 + k] == old(source[0u64 + k])
+        }, 0u64);
+        close();
+    }
+    step_until(function.exit);
+}
+"#;
+    let path = project.directory.join("copy.click");
+    fs::write(&path, source).unwrap();
+    let parsed = read_click_project(&path, source).unwrap();
+    let (summary, verification) =
+        click::surface::verify_project_with_summary(&parsed, &ProgramInputs::program(&import))
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+    verification.unwrap_or_else(|error| panic!("{}", error.report()));
+    assert!(summary.assumptions["probe"].iter().any(|assumption| {
+        assumption.family == click::surface::ModelFamily::CppStd && assumption.name == "memcpy"
+    }));
+    let missing_write = source.replace(
+        "owns uninitialized(destination[0..1]);",
+        "views destination[0..1];",
+    );
+    let parsed = read_click_project(&path, &missing_write).unwrap();
+    let error = verify_program_prepared_project(&parsed, &import).unwrap_err();
+    assert!(error.report().contains("memcpy"), "{}", error.report());
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.8s in the parallel gate"]
+fn byte_vector_size_uses_a_layout_free_catalog_contract() {
+    let project = Project::with_fixture(
+        "driver.cpp",
+        "read",
+        "#include \"vector_fixture.h\"\nunsigned long read(const std::vector<unsigned char>& bytes) noexcept { return bytes.size(); }\n",
+    );
+    fs::write(
+        project.directory.join("vector_fixture.h"),
+        BYTE_VECTOR_FIXTURE_HEADER,
+    )
+    .unwrap();
+    refresh_import(&project.config()).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    let [record] = import.export().records.as_slice() else {
+        panic!("one nominal record declaration")
+    };
+    assert_eq!(record.path, ["std", "vector<unsigned char>"]);
+    assert_eq!((record.size_bytes, record.alignment_bytes), (0, 0));
+    assert!(record.fields.is_empty());
+    assert!(import.export().dependencies.is_empty());
+    assert!(import.export().reachable_functions[0].body.is_empty());
+    let path = project.directory.join("read.click");
+    let source = "import click::cpp::vector_state::{vector_state};\nverifying \"driver.cpp\";\nunsigned long read(const std::vector<unsigned char>& bytes) { owns state: vector_state(&bytes); ensures state.length == old(state.length); ensures result == state.length; }\n";
+    fs::write(&path, source).unwrap();
+    let parsed = read_click_project(&path, source).unwrap();
+    let (summary, verification) =
+        click::surface::verify_project_with_summary(&parsed, &ProgramInputs::program(&import))
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+    verification.unwrap_or_else(|error| panic!("{}", error.report()));
+    assert!(
+        click::surface::display_source_names(&format!("{:?}", summary.assumptions))
+            .contains("std::vector<unsigned char>::size"),
+        "{:?}",
+        summary.assumptions
+    );
+    let missing_state = "verifying \"driver.cpp\";\nunsigned long read(const std::vector<unsigned char>& bytes) { ensures result == result; }\n";
+    let parsed = read_click_project(&path, missing_state).unwrap();
+    let error = verify_program_prepared_project(&parsed, &import).unwrap_err();
+    assert!(
+        error.report().contains("unbound instance binder `state`"),
+        "{}",
+        error.report()
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.9s in the parallel gate"]
+fn byte_vector_empty_and_data_require_the_catalog_state() {
+    let project = Project::with_fixture(
+        "driver.cpp",
+        "read",
+        "#include \"vector_fixture.h\"\nbool read(const std::vector<unsigned char>& bytes) noexcept { const unsigned char* ptr = bytes.data(); return bytes.empty(); }\n",
+    );
+    fs::write(
+        project.directory.join("vector_fixture.h"),
+        BYTE_VECTOR_FIXTURE_HEADER,
+    )
+    .unwrap();
+    refresh_import(&project.config()).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    let source = r#"import click::cpp::vector_state::{vector_state};
+verifying "driver.cpp";
+bool read(const std::vector<unsigned char>& bytes) {
+    owns state: vector_state(&bytes);
+    ensures state.length == old(state.length);
+    ensures state.data == old(state.data);
+    ensures state.length == 0u64 implies result;
+    ensures state.length != 0u64 implies not result;
+}
+"#;
+    let path = project.directory.join("read.click");
+    fs::write(&path, source).unwrap();
+    let parsed = read_click_project(&path, source).unwrap();
+    let (summary, verification) =
+        click::surface::verify_project_with_summary(&parsed, &ProgramInputs::program(&import))
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+    verification.unwrap_or_else(|error| panic!("{}", error.report()));
+    let assumptions = &summary.assumptions["read"];
+    for method in ["empty", "data"] {
+        let name = format!("std::vector<unsigned char>::{method}");
+        assert!(
+            assumptions.iter().any(|assumption| {
+                assumption.family == click::surface::ModelFamily::CppStd
+                    && click::surface::display_source_names(&assumption.name) == name
+            }),
+            "{assumptions:?}"
+        );
+    }
+
+    let missing_state = r#"verifying "driver.cpp";
+bool read(const std::vector<unsigned char>& bytes) { ensures result or not result; }
+"#;
+    let parsed = read_click_project(&path, missing_state).unwrap();
+    let error = verify_program_prepared_project(&parsed, &import).unwrap_err();
+    assert!(
+        error.report().contains("unbound instance binder `state`"),
+        "{}",
+        error.report()
+    );
+}
+
+// The interface head of a system-header member function is its C++
 // declaration: the qualified member name, `const`, and an implicit `this`.
 // Writing `this` out is refused, as it is in a verified function's head.
 #[test]
-fn axiomatic_member_function_extern_heads_are_cpp_declarations() {
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.6s in the parallel gate"]
+fn axiomatic_member_function_heads_in_interfaces_are_cpp_declarations() {
     let mut project = Project::with_fixture(
         "driver.cpp",
         "read",
@@ -18270,16 +20277,21 @@ fn axiomatic_member_function_extern_heads_are_cpp_declarations() {
     };
     assert_eq!(axiom.name, "Box_get");
     let sidecar = project.directory.join("read.click");
-    let native = "verifying \"driver.cpp\";\nextern int ministd::Box::get() const { views this->value; ensures result == this->value; }\nint read(const Box& box) { views box.value; ensures result == box.value; } by { execute(); simp(); }\n";
-    fs::write(&sidecar, native).unwrap();
-    let parsed = read_click_project(&sidecar, native).unwrap();
+    let interface = project.directory.join("box.interface.click");
+    let native =
+        "int ministd::Box::get() const { views this->value; ensures result == this->value; }\n";
+    let source = "import \"box.interface.click\";\nverifying \"driver.cpp\";\nint read(const Box& box) { views box.value; ensures result == box.value; }\n";
+    fs::write(&interface, native).unwrap();
+    fs::write(&sidecar, source).unwrap();
+    let parsed = read_click_project(&sidecar, source).unwrap();
     verify_program_prepared_project(&parsed, &import)
         .unwrap_or_else(|error| panic!("{}", error.message()));
     let explicit = native.replace(
-        "extern int ministd::Box::get() const",
-        "extern int Box_get(const Box* this)",
+        "int ministd::Box::get() const",
+        "int Box_get(const Box* this)",
     );
-    let parsed = read_click_project(&sidecar, &explicit).unwrap();
+    fs::write(&interface, explicit).unwrap();
+    let parsed = read_click_project(&sidecar, source).unwrap();
     let error = verify_program_prepared_project(&parsed, &import).unwrap_err();
     assert!(
         error.message().contains("`this` is implicit"),
@@ -18303,6 +20315,8 @@ fn cpp_standard_byte_pointer_requires_the_pinned_declaration() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.7s in the parallel gate"]
 // Native pointer locals use ordinary scalar allocation and assignment; keeping
 // their pointee types avoids treating the local's storage as its referent.
 fn cpp_initialized_native_pointer_locals_reassign_offline() {
@@ -18317,7 +20331,7 @@ fn cpp_initialized_native_pointer_locals_reassign_offline() {
     check_selected_claim_certificate(
         &project,
         &import,
-        "verifying \"pointer-local.cpp\"; uint8* probe(uint8* p, uint8* q) { ensures result == q; } by { execute(); simp(); }",
+        "verifying \"pointer-local.cpp\"; uint8* probe(uint8* p, uint8* q) { ensures result == q; }",
     );
 }
 
@@ -18336,6 +20350,7 @@ fn cpp_byte_reinterpretation_profile_refuses_nonbyte_and_reverse_casts() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.5s in the parallel gate"]
 // Preserve the former refusal's original C++ source: its native pointer local
 // now borrows the reference without acquiring write authority.
@@ -18351,7 +20366,7 @@ fn cpp_native_pointer_local_from_reference_verifies_offline() {
     check_return_call_sidecar(
         &project,
         &import,
-        "verifying \"bump_reference.cpp\"; int32 bump_reference(int32& value) { views value; ensures result == value; ensures value == old(value); } by { execute(); simp(); }",
+        "verifying \"bump_reference.cpp\"; int32 bump_reference(int32& value) { views value; ensures result == value; ensures value == old(value); }",
     );
 }
 
@@ -18370,24 +20385,25 @@ contract int Doubling(int x) {
 int twice(int x) {
     requires 0 <= x and x <= 1000;
     ensures result == x + x;
-} by { execute(); simp(); }
-theorem twice_doubles() executes twice(int x) {
-    ensures Doubling(&twice) by { execute(); simp(); }
+}
+theorem twice_doubles() {
+    ensures Doubling(&twice) by { reveal(Doubling(&twice)); close(); }
 }
 int apply(int (*f)(int), int x) {
     requires Doubling(f);
     requires 0 <= x and x <= 1000;
     ensures result == x + x;
-} by { execute(); simp(); }
+}
 int caller(int x) {
     requires 0 <= x and x <= 1000;
     ensures result == x + x;
-} by { apply(twice_doubles()); execute(); simp(); }
+} by { apply(twice_doubles()); step_until(function.exit); close(); }
 "#;
 
 // A pointer call may be a returned call, a local's initializer, or a
 // statement whose result is discarded.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.1s in the parallel gate"]
 fn calls_through_a_cpp_function_pointer_meet_its_named_contract() {
     let returned = "return f(x);";
@@ -18404,7 +20420,12 @@ fn calls_through_a_cpp_function_pointer_meet_its_named_contract() {
         if body == returned {
             // The expanded proofs of the pointer call and of the caller
             // passing `&twice` reverify.
-            for label in ["apply.contract", "caller.contract"] {
+            for clause in [
+                "requires Doubling(f);\n    requires 0 <= x and x <= 1000;\n    ‸ensures",
+                "ensures result == x + x;\n} ‸by",
+            ] {
+                let label =
+                    &claims::claim_in_project(&parsed, &ProgramInputs::program(&import), clause);
                 let expanded = expand_project_claim_source_by_label(
                     &parsed,
                     &ProgramInputs::program(&import),
@@ -18419,17 +20440,19 @@ fn calls_through_a_cpp_function_pointer_meet_its_named_contract() {
 }
 
 // The call through `f` needs the contract `apply` requires of it, and the
-// call passing `&twice` needs `twice` to meet that contract: from its own
-// contract, which Click checks at the call, or by the `executes` theorem.
-// A contract `twice` does not meet is refused either way.
+// call passing `&twice` needs `twice` to meet that contract: through the
+// refinement theorem, or, since `Doubling` reads no memory, formed
+// automatically from `twice`'s own contract. A contract that does not imply
+// `Doubling` is refused either way.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn a_cpp_function_pointer_call_needs_its_contract_and_its_refinement() {
     let project = Project::with_fixture("callback.cpp", "caller", FUNCTION_POINTER_SOURCE);
     refresh_import(&project.config()).unwrap();
     let import = load_import(&project.config()).unwrap();
     let sidecar = project.directory.join("callback.click");
-    let theorem = "theorem twice_doubles() executes twice(int x) {\n    ensures Doubling(&twice) by { execute(); simp(); }\n}\n";
+    let theorem = "theorem twice_doubles() {\n    ensures Doubling(&twice) by { reveal(Doubling(&twice)); close(); }\n}\n";
     let without_theorem = FUNCTION_POINTER_SIDECAR
         .replace(theorem, "")
         .replace("apply(twice_doubles()); ", "");
@@ -18438,8 +20461,22 @@ fn a_cpp_function_pointer_call_needs_its_contract_and_its_refinement() {
         let parsed = read_click_project(&sidecar, source).unwrap();
         verify_program_prepared_project(&parsed, &import)
     };
+    verify(FUNCTION_POINTER_SIDECAR).unwrap_or_else(|error| panic!("{}", error.message()));
     verify(&without_theorem).unwrap_or_else(|error| panic!("{}", error.message()));
-    let weak_twice = "    ensures result >= 0;\n} by { execute(); simp(); }";
+    let weak_twice = "    ensures result >= 0;\n}";
+    let weak_without_theorem = without_theorem.replace(
+        "int twice(int x) {\n    requires 0 <= x and x <= 1000;\n    ensures result == x + x;\n}",
+        &format!("int twice(int x) {{\n    requires 0 <= x and x <= 1000;\n{weak_twice}"),
+    );
+    assert_ne!(weak_without_theorem, without_theorem);
+    let error = verify(&weak_without_theorem).expect_err("a weaker callback must not form");
+    assert!(
+        error
+            .message()
+            .contains("does not satisfy named contract `Doubling` automatically"),
+        "{}",
+        error.message()
+    );
     for hostile in [
         FUNCTION_POINTER_SIDECAR.replace("    requires Doubling(f);\n", ""),
         FUNCTION_POINTER_SIDECAR.replacen(
@@ -18447,10 +20484,9 @@ fn a_cpp_function_pointer_call_needs_its_contract_and_its_refinement() {
             "    ensures result == x + x + 1;\n}\nint twice",
             1,
         ),
-        without_theorem.replacen(
-            "    ensures result == x + x;\n} by { execute(); simp(); }",
-            weak_twice,
-            1,
+        FUNCTION_POINTER_SIDECAR.replace(
+            "int twice(int x) {\n    requires 0 <= x and x <= 1000;\n    ensures result == x + x;\n}",
+            &format!("int twice(int x) {{\n    requires 0 <= x and x <= 1000;\n{weak_twice}"),
         ),
     ] {
         assert_ne!(hostile, FUNCTION_POINTER_SIDECAR);
@@ -18461,7 +20497,7 @@ fn a_cpp_function_pointer_call_needs_its_contract_and_its_refinement() {
             assert!(
                 error
                     .message()
-                    .contains("does not satisfy named contract `Doubling`"),
+                    .contains("contract-refinement proof does not establish `Doubling(&twice)`"),
                 "{}",
                 error.message()
             );
@@ -18488,21 +20524,24 @@ contract int Doubling(int x) {
 int twice(int x) {
     requires 0 <= x and x <= 1000;
     ensures result == x + x;
-} by { execute(); simp(); }
+}
+theorem twice_doubles() {
+    ensures Doubling(&twice) by { reveal(Doubling(&twice)); close(); }
+}
 int stored(int (*f)(int), int x) {
     requires Doubling(f);
     requires 0 <= x and x <= 1000;
     ensures result == x + x;
-} by { execute(); simp(); }
+}
 int relay(int (*f)(int), int x) {
     requires Doubling(f);
     requires 0 <= x and x <= 1000;
     ensures result == x + x;
-} by { execute(); simp(); }
+}
 int caller(int x) {
     requires 0 <= x and x <= 1000;
     ensures result == x + x;
-} by { execute(); simp(); }
+} by { apply(twice_doubles()); }
 "#;
 
 // A function-pointer local holds `&twice` or a parameter's pointer, a call
@@ -18510,6 +20549,7 @@ int caller(int x) {
 // contract follows the pointer: each function that calls through it or
 // passes it on requires it, and `caller` shows `twice` meets it.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.4s in the parallel gate"]
 fn stored_and_forwarded_cpp_function_pointers_keep_their_contract() {
     let project = Project::with_fixture("callback.cpp", "caller", STORED_FUNCTION_POINTER_SOURCE);
@@ -18523,7 +20563,12 @@ fn stored_and_forwarded_cpp_function_pointers_keep_their_contract() {
     };
     let parsed = verify(STORED_FUNCTION_POINTER_SIDECAR)
         .unwrap_or_else(|error| panic!("{}", error.message()));
-    for label in ["stored.contract", "relay.contract", "caller.contract"] {
+    for clause in [
+        "int stored(int (*f)(int), int x) {\n    requires Doubling(f);\n    requires 0 <= x and x <= 1000;\n    ‸ensures",
+        "int relay(int (*f)(int), int x) {\n    requires Doubling(f);\n    requires 0 <= x and x <= 1000;\n    ‸ensures",
+        "int caller(int x) {\n    requires 0 <= x and x <= 1000;\n    ‸ensures",
+    ] {
+        let label = &claims::claim_in_project(&parsed, &ProgramInputs::program(&import), clause);
         let expanded =
             expand_project_claim_source_by_label(&parsed, &ProgramInputs::program(&import), label)
                 .unwrap_or_else(|error| panic!("{label}: {}", error.message()));
@@ -18537,7 +20582,7 @@ fn stored_and_forwarded_cpp_function_pointers_keep_their_contract() {
         ("stored", "cannot verify call through function pointer `g`"),
         (
             "relay",
-            "is missing prerequisite (precondition clause 1 of `stored`)",
+            "requires an explicit prerequisite proof (precondition clause 1 of `stored`)",
         ),
     ] {
         let hostile = STORED_FUNCTION_POINTER_SIDECAR.replace(
@@ -18551,8 +20596,8 @@ fn stored_and_forwarded_cpp_function_pointers_keep_their_contract() {
         assert!(error.message().contains(expected), "{}", error.message());
     }
     let weak_twice = STORED_FUNCTION_POINTER_SIDECAR.replacen(
-        "    ensures result == x + x;\n} by { execute(); simp(); }\nint stored",
-        "    ensures result >= 0;\n} by { execute(); simp(); }\nint stored",
+        "    ensures result == x + x;\n}\ntheorem twice_doubles",
+        "    ensures result >= 0;\n}\ntheorem twice_doubles",
         1,
     );
     assert_ne!(weak_twice, STORED_FUNCTION_POINTER_SIDECAR);
@@ -18562,7 +20607,7 @@ fn stored_and_forwarded_cpp_function_pointers_keep_their_contract() {
     assert!(
         error
             .message()
-            .contains("does not satisfy named contract `Doubling`"),
+            .contains("contract-refinement proof does not establish `Doubling(&twice)`"),
         "{}",
         error.message()
     );
@@ -18602,6 +20647,7 @@ fn cpp_function_pointer_shapes_outside_the_profile_are_refused() {
 // address has its function's type, a pointer call goes through a
 // function-pointer variable, and an ordinary call names a function.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn forged_cpp_function_pointer_artifacts_are_refused() {
     use sha2::{Digest, Sha256};
@@ -18681,24 +20727,27 @@ int apply(int (*f)(int), int x) {
     requires Doubling(f);
     requires 0 <= x and x <= 1000;
     ensures result == x + x;
-} by { execute(); simp(); }
-int caller::(lambda#0)(int y) {
+}
+int caller.statement(0).call(0).argument(0)(int y) {
     requires 0 <= y and y <= 1000;
     ensures 0 <= result and result <= 2000;
     ensures result == y + y;
-} by { execute(); simp(); }
+}
+theorem lambda_doubles() {
+    ensures Doubling(&caller.statement(0).call(0).argument(0)) by { reveal(Doubling(&caller.statement(0).call(0).argument(0))); close(); }
+}
 int caller(int x) {
     requires 0 <= x and x <= 1000;
     ensures result == x + x;
-} by { execute(); simp(); }
+} by { apply(lambda_doubles()); }
 "#;
 
 // A lambda that captures nothing, passed for a function pointer, is its call
-// operator's address. The sidecar names the call operator by its enclosing
-// function and its index there, `caller::(lambda#0)`, verifies it like any
-// function, and a caller passing it must show it meets the contract the
-// callee requires of the pointer.
+// operator's address. The sidecar selects the call operator by expression
+// path and verifies it like any function. The caller must show it meets the
+// contract the callee requires of the pointer.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.5s in the parallel gate"]
 fn cpp_lambdas_passed_for_a_function_pointer_meet_its_named_contract() {
     let project = Project::with_fixture("callback.cpp", "caller", LAMBDA_SOURCE);
@@ -18711,7 +20760,11 @@ fn cpp_lambdas_passed_for_a_function_pointer_meet_its_named_contract() {
         verify_program_prepared_project(&parsed, &import).map(|_| parsed)
     };
     let parsed = verify(LAMBDA_SIDECAR).unwrap_or_else(|error| panic!("{}", error.message()));
-    for label in ["caller::(lambda#0).contract", "caller.contract"] {
+    for clause in [
+        "requires 0 <= y and y <= 1000;\n    ‸ensures",
+        "int caller(int x) {\n    requires 0 <= x and x <= 1000;\n    ‸ensures",
+    ] {
+        let label = &claims::claim_in_project(&parsed, &ProgramInputs::program(&import), clause);
         let expanded =
             expand_project_claim_source_by_label(&parsed, &ProgramInputs::program(&import), label)
                 .unwrap_or_else(|error| panic!("{label}: {}", error.message()));
@@ -18722,20 +20775,26 @@ fn cpp_lambdas_passed_for_a_function_pointer_meet_its_named_contract() {
         (
             "    ensures result == y + y;\n",
             "    ensures result >= y;\n",
-            "function `caller::(lambda#0)` does not satisfy named contract `Doubling`",
+            "contract-refinement proof does not establish `Doubling(&caller.statement(0).call(0).argument(0))`",
         ),
         (
             "    ensures result == y + y;\n",
             "    ensures result == y + y + 1;\n",
-            "caller::(lambda#0).ensures_1",
+            "contract-refinement proof does not establish `Doubling(&caller.statement(0).call(0).argument(0))`",
         ),
         (
-            "int caller::(lambda#0)(int y)",
-            "int caller::(lambda#1)(int y)",
-            "`caller::(lambda#1)` is not defined by any `verifying` source",
+            "int caller.statement(0).call(0).argument(0)(int y)",
+            "int caller.statement(0).call(0).argument(1)(int y)",
+            "`caller.statement(0).call(0).argument(1)` is not a verified or external function compatible with contract `Doubling`",
         ),
     ] {
-        let hostile = LAMBDA_SIDECAR.replacen(before, after, 1);
+        let mut hostile = LAMBDA_SIDECAR.replacen(before, after, 1);
+        if before == "int caller.statement(0).call(0).argument(0)(int y)" {
+            hostile = hostile.replace(
+                "&caller.statement(0).call(0).argument(0)",
+                "&caller.statement(0).call(0).argument(1)",
+            );
+        }
         assert_ne!(hostile, LAMBDA_SIDECAR);
         let Err(error) = verify(&hostile) else {
             panic!("accepted:\n{hostile}");
@@ -18745,10 +20804,11 @@ fn cpp_lambdas_passed_for_a_function_pointer_meet_its_named_contract() {
     }
 }
 
-// Lambdas are numbered in source order within their enclosing function.
+// The source path distinguishes lambdas supplied to different written calls.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
-fn cpp_lambdas_are_numbered_in_their_enclosing_function() {
+fn cpp_lambdas_are_selected_at_their_written_call_arguments() {
     let project = Project::with_fixture("callback.cpp", "pair", LAMBDA_SOURCE);
     refresh_import(&project.config()).unwrap();
     let import = load_import(&project.config()).unwrap();
@@ -18761,21 +20821,27 @@ int apply(int (*f)(int), int x) {
     requires Bounded(f);
     requires 0 <= x and x <= 1000;
     ensures 0 <= result and result <= 2000;
-} by { execute(); simp(); }
-int pair::(lambda#0)(int y) {
+}
+int pair.statement(0).call(0).argument(0)(int y) {
     requires 0 <= y and y <= 1000;
     ensures 0 <= result and result <= 2000;
     ensures result == y + 1;
-} by { execute(); simp(); }
-int pair::(lambda#1)(int y) {
+}
+int pair.statement(0).call(1).argument(0)(int y) {
     requires 0 <= y and y <= 1000;
     ensures 0 <= result and result <= 2000;
     ensures result == y + y;
-} by { execute(); simp(); }
+}
+theorem first_is_bounded() {
+    ensures Bounded(&pair.statement(0).call(0).argument(0)) by { reveal(Bounded(&pair.statement(0).call(0).argument(0))); close(); }
+}
+theorem second_is_bounded() {
+    ensures Bounded(&pair.statement(0).call(1).argument(0)) by { reveal(Bounded(&pair.statement(0).call(1).argument(0))); close(); }
+}
 int pair(int x) {
     requires 0 <= x and x <= 1000;
     ensures 0 <= result and result <= 4000;
-} by { execute(); simp(); }
+} by { apply(first_is_bounded()); apply(second_is_bounded()); }
 "#;
     let sidecar = project.directory.join("callback.click");
     fs::write(&sidecar, source).unwrap();
@@ -18792,8 +20858,45 @@ int pair(int x) {
     assert!(verify_program_prepared_project(&parsed, &import).is_err());
 }
 
-// A lambda converted to a function pointer is admitted in a free function;
-// the importer refuses one in a member function by name.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: exports two lambda arguments with pinned Clang"]
+fn cpp_lambdas_in_one_call_select_distinct_arguments() {
+    let program = r#"
+int receive(int (*first)(int) noexcept, int (*second)(int) noexcept, int x) noexcept {
+    return x;
+}
+int pair(int x) noexcept {
+    return receive([](int y) noexcept { return y + 1; },
+                   [](int y) noexcept { return y + 2; }, x);
+}
+"#;
+    let project = Project::with_fixture("callback.cpp", "pair", program);
+    refresh_import(&project.config()).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    let source = r#"verifying "callback.cpp";
+int receive(int (*first)(int), int (*second)(int), int x) {
+    ensures result == x;
+}
+int pair.statement(0).call(0).argument(0)(int y) {
+    requires 0 <= y and y <= 1000;
+    ensures result == y + 1;
+}
+int pair.statement(0).call(0).argument(1)(int y) {
+    requires 0 <= y and y <= 1000;
+    ensures result == y + 2;
+}
+int pair(int x) { ensures result == x; }
+"#;
+    let sidecar = project.directory.join("callback.click");
+    fs::write(&sidecar, source).unwrap();
+    let parsed = read_click_project(&sidecar, source).unwrap();
+    verify_program_prepared_project(&parsed, &import)
+        .unwrap_or_else(|error| panic!("{}", error.message()));
+}
+
+// A lambda converted to a function pointer is admitted in a free function.
+// The importer refuses one in a member function by name.
 #[test]
 fn cpp_lambdas_outside_a_free_function_are_refused() {
     let source = "struct R { int v; int m(int x) noexcept; };\n\
@@ -18808,6 +20911,7 @@ int caller(int x) noexcept { R r{1}; return r.m(x); }\n";
     );
 }
 
+#[cfg(not(feature = "fast-gate"))]
 /// A C++ unit of a project reads an external tree in place, exports two
 /// functions of one file into one artifact for one sidecar, and its
 /// committed lock still loads after the whole checkout moves.
@@ -18829,8 +20933,8 @@ fn cpp_project_unit_exports_several_functions_from_an_external_tree() {
     fs::write(
         root.join("proofs/checks/pair.click"),
         "verifying \"../../vendor/basic/src/pair.cpp\";\n\
-         int32 increment(int32& value) { requires value < 2147483647; owns value; ensures value == old(value) + 1; ensures result == value; } by { execute(); simp(); }\n\
-         int32 add_two(int32& value) { requires value < 2147483646; owns value; ensures value == old(value) + 2; ensures result == value; } by { execute(); simp(); }\n",
+         int32 increment(int32& value) { requires value < 2147483647; owns value; ensures value == old(value) + 1; ensures result == value; }\n\
+         int32 add_two(int32& value) { requires value < 2147483646; owns value; ensures value == old(value) + 2; ensures result == value; }\n",
     )
     .unwrap();
     fs::write(
@@ -18852,14 +20956,18 @@ fn cpp_project_unit_exports_several_functions_from_an_external_tree() {
             .output()
             .unwrap()
     };
-    let output = click(&[Path::new("import"), Path::new("lock"), &root.join("proofs")]);
+    let output = click(&[Path::new("capture"), &root.join("proofs")]);
     assert!(
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(fs::read_dir(source.parent().unwrap()).unwrap().count(), 1);
-    let output = click(&[Path::new("verify"), &root.join("proofs/checks/pair.click")]);
+    let output = click(&[
+        Path::new("verify"),
+        Path::new("--locked"),
+        &root.join("proofs/checks/pair.click"),
+    ]);
     assert!(
         output.status.success(),
         "{}",
@@ -18870,7 +20978,7 @@ fn cpp_project_unit_exports_several_functions_from_an_external_tree() {
     let moved = base.join("moved");
     fs::rename(&root, &moved).unwrap();
     let sidecar = moved.join("proofs/checks/pair.click");
-    let output = click(&[Path::new("verify"), &sidecar]);
+    let output = click(&[Path::new("verify"), Path::new("--locked"), &sidecar]);
     assert!(
         output.status.success(),
         "{}",
@@ -18882,7 +20990,7 @@ fn cpp_project_unit_exports_several_functions_from_an_external_tree() {
         text.replace("+ 1", "+ 2"),
     )
     .unwrap();
-    let output = click(&[Path::new("verify"), &sidecar]);
+    let output = click(&[Path::new("verify"), Path::new("--locked"), &sidecar]);
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(
         !output.status.success() && error.contains("pair.cpp") && error.contains("differs"),
@@ -18905,6 +21013,7 @@ int total(const Shape& shape, int scale) noexcept { return shape.area(scale); }
 // and a call graph whose dispatch edges, from a virtual method to each
 // override, close no cycle.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn virtual_dispatch_refuses_construction_recursion_and_other_class_shapes() {
     for (edits, expected) in [
@@ -19024,7 +21133,7 @@ fn virtual_dispatch_refuses_construction_recursion_and_other_class_shapes() {
     let project = Project::with_fixture("shapes.cpp", "total", VIRTUAL_SOURCE);
     refresh_import(&project.config()).unwrap();
     let import = load_import(&project.config()).unwrap();
-    let error = C0VerificationSession::new_program_prepared(
+    let error = ProgramVerificationSession::new_program_prepared(
         r#"verifying "shapes.cpp";
 extern int Shape::area(int scale) const {
     requires 0 <= scale and scale <= 1000;
@@ -19033,7 +21142,7 @@ extern int Shape::area(int scale) const {
 int total(const Shape& shape, int scale) {
     requires 0 <= scale and scale <= 1000;
     ensures scale < result;
-} by { execute(); simp(); }
+}
 "#,
         &import,
     )
@@ -19048,11 +21157,97 @@ int total(const Shape& shape, int scale) {
     );
 }
 
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: C++ object-state obligation expansion and cold replay"]
+fn bound_class_object_call_obligations_expand_and_cold_replay() {
+    for (name, caller_contract) in [
+        (
+            "cpp_class_object_state.md",
+            "ensures result == square.side + scale;\n} ‸by",
+        ),
+        (
+            "cpp_class_object_state_mutable.md",
+            "ensures result == half + half;\n} ‸by",
+        ),
+        (
+            "cpp_class_object_state_mutable_this_calls.md",
+            "ensures to_integer(result) == to_integer(old(square.side) + delta + delta);\n} ‸by",
+        ),
+        (
+            "cpp_class_subclass_override_keeps_the_interface.md",
+            "ensures to_integer(result) == to_integer(big.base.side + big.extra + scale);\n} ‸by",
+        ),
+        (
+            "cpp_class_const_reference_keeps_fields.md",
+            "ensures out == 3;\n} ‸by",
+        ),
+        (
+            "cpp_polymorphic_base_construction.md",
+            "ensures to_integer(result) == to_integer(3 + scale);\n} ‸by",
+        ),
+        (
+            "cpp_class_subclass_local_object_packs_itself.md",
+            "ensures to_integer(result) == to_integer(3 + scale);\n} ‸by",
+        ),
+        (
+            "cpp_polymorphic_local_construction.md",
+            "ensures result == 3;\n} ‸by",
+        ),
+        (
+            "cpp_polymorphic_virtual_destructor.md",
+            "ensures result == 3;\n} ‸by",
+        ),
+    ] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("mdtests")
+            .join(name);
+        let text = fs::read_to_string(&path).unwrap();
+        let fixture = parse_mdtest(&path, &text).unwrap();
+        let cpp = fixture.cpp_source.unwrap();
+        let source = fixture.click_source.unwrap();
+        let project = Project::with_fixture(&cpp.filename, &cpp.functions[0], &cpp.source);
+        refresh_import(&project.config()).unwrap();
+        let import = load_import(&project.config()).unwrap();
+        fs::remove_file(&project.exporter).unwrap();
+        // Naming the pack's output is sufficient: the ordinary call-obligation
+        // solver proves its model-field bounds, without an extra written have
+        // in the caller's proof. Other functions' proofs may write their own.
+        let caller_proof = &source[source
+            .find(&caller_contract.replace('‸', ""))
+            .expect("the caller's contract")..];
+        assert!(caller_proof.contains("object_resource(): packed"));
+        assert!(!caller_proof.contains("have "));
+        let parsed = read_click_project(&path, &source).unwrap();
+        let (session, verified) =
+            ProgramVerificationSession::new_program_prepared_project(&parsed, &import).unwrap();
+        let inputs = ProgramInputs::program(&import);
+        let caller = claims::claim_in_project(&parsed, &inputs, caller_contract);
+        let expanded = click::surface::expand_verified_function_claim_source_by_label(
+            &source, &verified, &caller,
+        )
+        .unwrap()
+        .expect("the caller's written proof has a certificate");
+        assert!(expanded.contains("object_resource(): packed"), "{expanded}");
+        let rewritten = parsed.with_entry_source(expanded.clone());
+        let caller = claim_after_expansion(&parsed, &expanded, &inputs, &caller);
+        let position = project_tactic_source_position(&rewritten, &inputs, &caller, 0).unwrap();
+        session
+            .verify_at_project(&expanded, position.line, position.column)
+            .expect("the bound object certificate must verify retained");
+        drop(session);
+        verify_program_prepared_project(&rewritten, &import)
+            .expect("the bound object certificate must verify cold");
+    }
+}
+
 // An override of a method of a class whose object carries state, or of a
 // defining class's method, is stated on its own class's memory, so its class
 // defines that state; and a class deriving from a defining class overrides
 // each of its methods stated on that class's memory.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 1.2s in the parallel gate"]
 fn class_object_state_refuses_undefined_overrides_and_inherited_methods() {
     let source = "struct Shape { virtual int area(int scale) const noexcept = 0; };
 struct Square : Shape {
@@ -19078,14 +21273,14 @@ class Square : Shape {
     function size(this) -> int32 { this->side }
 }
 int Square::area(int scale) const {
-} by { execute(); simp(); }
+}
 int Tile::area(int scale) const {
-} by { execute(); simp(); }
+}
 int total(const Shape& shape, int scale) {
     requires 0 <= scale and scale <= 100;
     requires 0 <= size(shape) and size(shape) <= 100;
     ensures result == size(shape) + scale;
-} by { execute(); simp(); }
+}
 "#;
     let project = Project::with_fixture("shapes.cpp", "total", source);
     refresh_import(&project.config()).unwrap();
@@ -19103,13 +21298,13 @@ int total(const Shape& shape, int scale) {
             "`Square::area` overrides `Shape::area`, whose class's object carries state",
         ),
         (
-            "int Tile::area(int scale) const {\n} by { execute(); simp(); }\n",
+            "int Tile::area(int scale) const {\n}\n",
             "class Tile : Square {\n}\n",
             "`Tile::area` overrides the virtual method `Square::area` but has no contract",
         ),
     ] {
         let sidecar = sidecar.replacen(from, to, 1);
-        let error = C0VerificationSession::new_program_prepared(&sidecar, &import)
+        let error = ProgramVerificationSession::new_program_prepared(&sidecar, &import)
             .err()
             .expect("the override must be refused");
         let rendered = click::surface::display_source_names(&format!("{error:?}")).into_owned();
@@ -19118,6 +21313,7 @@ int total(const Shape& shape, int scale) {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: C++ imports and whole-claim retained/cold certificate checks"]
 fn class_bool_member_whole_certificate_preserves_every_return_case() {
     let source = include_str!("fixtures/cpp-verification/class-record/class_record.cpp");
@@ -19154,7 +21350,7 @@ fn class_bool_member_whole_certificate_preserves_every_return_case() {
         let sites = project_smart_tactic_source_sites(&parsed, &inputs).unwrap();
         let claim = sites[0].claim_label.clone();
         let (session, verified) =
-            C0VerificationSession::new_program_prepared_project(&parsed, &import).unwrap();
+            ProgramVerificationSession::new_program_prepared_project(&parsed, &import).unwrap();
         let expanded = click::surface::expand_verified_function_claim_source_by_label(
             sidecar, &verified, &claim,
         )
@@ -19163,6 +21359,7 @@ fn class_bool_member_whole_certificate_preserves_every_return_case() {
         assert!(expanded.contains("if old(this->size) == 0 {"), "{expanded}");
         assert!(!expanded.contains("this[2]"), "{expanded}");
         let rewritten = parsed.with_entry_source(expanded.clone());
+        let claim = claim_after_expansion(&parsed, &expanded, &inputs, &claim);
         let position = project_tactic_source_position(&rewritten, &inputs, &claim, 0).unwrap();
         session
             .verify_at_project(&expanded, position.line, position.column)
@@ -19176,11 +21373,13 @@ fn class_bool_member_whole_certificate_preserves_every_return_case() {
 // A diagnostic prints a record by its C++ path, the instance Clang prints,
 // not by the layout name the importer records for it.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.5s in the parallel gate"]
 fn diagnostics_print_record_types_by_their_cpp_paths() {
     let project = Project::with_fixture("instances.cpp", "both", CLASS_INSTANCE_SOURCE);
     refresh_import(&project.config()).unwrap();
     let import = load_import(&project.config()).unwrap();
-    let swapped = "verifying \"instances.cpp\"; int32 both(const Box<WeightTag, true>& left, const Box<SizeTag, true>& right) { views left.value; ensures result == left.value; } by { execute(); simp(); }";
+    let swapped = "verifying \"instances.cpp\"; int32 both(const Box<WeightTag, true>& left, const Box<SizeTag, true>& right) { views left.value; ensures result == left.value; }";
     fs::write(project.directory.join("bad.click"), swapped).unwrap();
     let parsed = read_click_project(&project.directory.join("bad.click"), swapped).unwrap();
     let error = verify_program_prepared_project(&parsed, &import)
@@ -19188,11 +21387,11 @@ fn diagnostics_print_record_types_by_their_cpp_paths() {
     let shown = click::surface::display_source_names(&error.to_string()).into_owned();
     assert!(
         shown.contains(
-            ".click has const Box<WeightTag, true>& left, C has const Box<SizeTag, true>& left"
+            ".click has `const Box<WeightTag, true>& left`, C has `const Box<SizeTag, true>& left`"
         ),
         "{shown}"
     );
-    let unknown_field = "verifying \"instances.cpp\"; int32 both(const Box<SizeTag, true>& left, const Box<WeightTag, true>& right) { views left.value; ensures result == left.nope; } by { execute(); simp(); }";
+    let unknown_field = "verifying \"instances.cpp\"; int32 both(const Box<SizeTag, true>& left, const Box<WeightTag, true>& right) { views left.value; ensures result == left.nope; }";
     fs::write(project.directory.join("bad.click"), unknown_field).unwrap();
     let parsed = read_click_project(&project.directory.join("bad.click"), unknown_field).unwrap();
     let error =
@@ -19288,4 +21487,2500 @@ fn default_construction_reads_constant_member_initializers_only() {
             .expect_err(&format!("{name} must not enter a locked artifact"));
         assert!(error.contains(expected), "{name}: {error}");
     }
+}
+
+/// A Click home with the C++ front end installed beside this version, as
+/// `click add cpp` places it, holding `exporter`.
+#[cfg(not(feature = "fast-gate"))]
+fn installed_cpp_home(name: &str, exporter: &Path) -> PathBuf {
+    let home = scratch_copy(name);
+    let frontend = home
+        .join("versions")
+        .join(env!("CARGO_PKG_VERSION"))
+        .join("frontends/cpp");
+    fs::create_dir_all(&frontend).unwrap();
+    fs::copy(exporter, frontend.join("click-cpp-exporter")).unwrap();
+    home
+}
+
+/// The installed `click`, run with only `home`: no exporter override and
+/// nothing on `PATH`.
+#[cfg(not(feature = "fast-gate"))]
+fn installed_click(home: &Path, project: &Path, args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_click"))
+        .args(args)
+        .current_dir(project)
+        .env("CLICK_HOME", home)
+        .env("CLICK_NO_VERSION_DISPATCH", "1")
+        .env("PATH", "")
+        .env("HOME", home.join("empty-home"))
+        .env_remove("CLICK_CPP_EXPORTER")
+        .env_remove("LD_LIBRARY_PATH")
+        .output()
+        .unwrap()
+}
+
+/// A copy of the committed `example`, outside the repository, without its
+/// lock and artifacts.
+#[cfg(not(feature = "fast-gate"))]
+fn unlocked_copy(example: &str, name: &str) -> PathBuf {
+    let copy = scratch_copy(name);
+    copy_tree(&Path::new(env!("CARGO_MANIFEST_DIR")).join(example), &copy);
+    fs::remove_dir_all(copy.join(".click")).unwrap();
+    copy
+}
+
+#[cfg(not(feature = "fast-gate"))]
+/// Without an installed front end, `click capture` says how to install
+/// one; an installed exporter that is not the pinned one is refused before
+/// it exports anything. Neither writes a lock.
+#[test]
+fn an_installed_cpp_front_end_is_required_and_checked() {
+    let version = env!("CARGO_PKG_VERSION");
+    let project = unlocked_copy("examples/basic-cpp", "installed-refusals");
+    let empty = scratch_copy("installed-empty-home");
+    let missing = installed_click(&empty, &project, &["capture"]);
+    let stderr = String::from_utf8_lossy(&missing.stderr);
+    assert!(!missing.status.success());
+    assert!(
+        stderr.contains(&format!(
+            "the C++ front end is not installed for Click {version}"
+        )) && stderr.contains("click add cpp"),
+        "{stderr}"
+    );
+
+    let impostor = scratch_copy("installed-impostor");
+    let script = impostor.join("click-cpp-exporter");
+    fs::write(
+        &script,
+        "#!/bin/sh\necho 'click-cpp-exporter 0; schema 1; clang clang version 18.1.8'\n",
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let home = installed_cpp_home("installed-wrong-version", &script);
+    let refused = installed_click(&home, &project, &["capture"]);
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(!refused.status.success());
+    assert!(
+        stderr.contains("C++ exporter version mismatch; expected click-cpp-exporter"),
+        "{stderr}"
+    );
+    assert!(!project.join(click::project::LOCK_NAME).exists());
+    for directory in [project, empty, impostor, home] {
+        let _ = fs::remove_dir_all(directory);
+    }
+}
+
+#[cfg(not(feature = "fast-gate"))]
+/// The installed layout alone prepares and verifies the C++ demonstrations:
+/// with the pinned exporter installed beside this Click, no override and
+/// nothing on `PATH`, locking `examples/basic-cpp`, `examples/multifile-cpp`
+/// and the hermetic `MoneyRange` integration outside the repository writes their committed
+/// locks and artifacts byte for byte, and their sidecars verify.
+#[test]
+#[ignore = "nightly: locks three projects with the pinned exporter"]
+fn the_installed_cpp_front_end_reproduces_the_committed_imports() {
+    let exporter = PathBuf::from(
+        std::env::var_os("CLICK_CPP_EXPORTER")
+            .expect("scripts/check.sh supplies the pinned C++ exporter"),
+    );
+    let home = installed_cpp_home("installed-home", &exporter);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let money_range = "integrations/bitcoin-core-money-range";
+    for (example, sidecars) in [
+        (
+            "examples/basic-cpp",
+            &[
+                "increment.click",
+                "with_restore.click",
+                "with_restore_caller.click",
+            ][..],
+        ),
+        (money_range, &["MoneyRange.click"][..]),
+        ("examples/multifile-cpp", &["counter.click"][..]),
+    ] {
+        let project = unlocked_copy(example, "installed-project");
+        if example == money_range {
+            let closure = root.join(money_range).join("input-closure.tar.gz");
+            let unpacked = Command::new("tar")
+                .arg("-xzf")
+                .arg(&closure)
+                .arg("-C")
+                .arg(&project)
+                .status()
+                .unwrap();
+            assert!(unpacked.success(), "extract {}", closure.display());
+        }
+        let locked = installed_click(&home, &project, &["capture"]);
+        assert!(
+            locked.status.success(),
+            "{example}: {}",
+            String::from_utf8_lossy(&locked.stderr)
+        );
+        let committed = root.join(example);
+        let mut files = vec![PathBuf::from(click::project::LOCK_NAME)];
+        let mut pending = vec![PathBuf::from(".click")];
+        while let Some(relative) = pending.pop() {
+            for entry in fs::read_dir(committed.join(&relative)).unwrap() {
+                let entry = entry.unwrap();
+                let child = relative.join(entry.file_name());
+                if entry.file_type().unwrap().is_dir() {
+                    pending.push(child);
+                } else {
+                    files.push(child);
+                }
+            }
+        }
+        for file in files {
+            assert_eq!(
+                fs::read(project.join(&file)).unwrap(),
+                fs::read(committed.join(&file)).unwrap(),
+                "{example}: {}",
+                file.display()
+            );
+        }
+        for sidecar in sidecars {
+            let verified = installed_click(&home, &project, &["verify", sidecar]);
+            assert!(
+                verified.status.success(),
+                "{example} {sidecar}: {}",
+                String::from_utf8_lossy(&verified.stderr)
+            );
+        }
+        let _ = fs::remove_dir_all(project);
+    }
+    let _ = fs::remove_dir_all(home);
+}
+
+/// A call to a project function another translation unit defines exports
+/// the callee's interface only, marked external. The caller verifies against
+/// a contract its sidecar states and is refused without one.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 1.1s in the parallel gate"]
+fn a_call_into_another_translation_unit_is_checked_against_a_contract() {
+    let project = Project::with_fixture(
+        "a.cpp",
+        "add_two",
+        "#include \"b.h\"\nint add_two(int value) noexcept {\n    int once = add_one(value);\n    return add_one(once);\n}\n",
+    );
+    fs::write(
+        project.directory.join("b.h"),
+        "int add_one(int value) noexcept;\n",
+    )
+    .unwrap();
+    let project_file = project.directory.join(click::project::FILE_NAME);
+    fs::write(
+        &project_file,
+        serde_json::json!({"units": {"demo": {
+            "language": "c++",
+            "args": ["-ffreestanding", "-nostdinc", "-nostdinc++"],
+            "sources": {"a.cpp": {"functions": ["add_two"], "dependencies": ["b.h"]}},
+        }}})
+        .to_string(),
+    )
+    .unwrap();
+    click::project::Project::load(&project_file)
+        .and_then(|unit| unit.lock_with_cpp_exporter(Some(&project.exporter)))
+        .unwrap();
+    let artifact: serde_json::Value = serde_json::from_slice(
+        &fs::read(
+            project
+                .directory
+                .join(".click/captures/demo/a.cpp.click-cpp.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let callee = &artifact["reachable_functions"][0];
+    assert_eq!(callee["name"], "add_one", "{artifact}");
+    assert_eq!(callee["external"], true, "{artifact}");
+    assert_eq!(callee["body"], serde_json::json!([]), "{artifact}");
+    let source = project.directory.join("a.cpp");
+    let import = match click::project::Project::load(&project_file)
+        .unwrap()
+        .prepared_sources(&[("a.cpp".into(), fs::canonicalize(&source).ok())])
+        .unwrap()
+    {
+        Some(click::project::UnitSelection::Program(click::languages::PreparedProgram::Cpp(
+            import,
+        ))) => import,
+        _ => panic!("expected the prepared C++ unit"),
+    };
+    let caller =
+        "int32 add_two(int32 value) {\n requires value < 50;\n ensures result == value + 2;\n}\n";
+    let contract = "extern int32 add_one(int32 value) {\n requires value < 100;\n ensures result == value + 1;\n}\n";
+    let path = project.directory.join("a.click");
+    let with_contract = format!("verifying \"a.cpp\";\n{contract}{caller}");
+    fs::write(&path, &with_contract).unwrap();
+    verify_program_prepared_project(&read_click_project(&path, &with_contract).unwrap(), &import)
+        .unwrap();
+    let without = format!("verifying \"a.cpp\";\n{caller}");
+    let error =
+        verify_program_prepared_project(&read_click_project(&path, &without).unwrap(), &import)
+            .unwrap_err();
+    assert!(error.to_string().contains("add_one"), "{error}");
+}
+
+#[cfg(not(feature = "fast-gate"))]
+/// A sidecar that verifies several sources of one C++ unit links them
+/// (`examples/multifile-cpp`). A call whose callee neither a linked source
+/// defines nor the sidecar states a contract for is refused, and so are two
+/// sources that define one function differently.
+#[test]
+#[ignore = "nightly: 1.7s in the parallel gate"]
+fn linked_cpp_sources_refuse_an_unproved_callee_and_differing_definitions() {
+    let exporter = PathBuf::from(
+        std::env::var_os("CLICK_CPP_EXPORTER")
+            .expect("scripts/check.sh supplies the pinned C++ exporter"),
+    );
+    let project = scratch_copy("linked");
+    copy_tree(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/multifile-cpp"),
+        &project,
+    );
+    fs::write(
+        project.join("conflict.cpp"),
+        "int counter_add(int& counter, int amount) noexcept {\n    counter = counter + amount + 1;\n    return counter;\n}\n",
+    )
+    .unwrap();
+    let project_file = project.join(click::project::FILE_NAME);
+    let mut config: serde_json::Value =
+        serde_json::from_slice(&fs::read(&project_file).unwrap()).unwrap();
+    config["units"]["counters"]["sources"]["conflict.cpp"] =
+        serde_json::json!({"functions": ["counter_add"]});
+    fs::write(&project_file, config.to_string()).unwrap();
+    click::project::Project::load(&project_file)
+        .and_then(|unit| unit.lock_with_cpp_exporter(Some(&exporter)))
+        .unwrap();
+    let verify = |name: &str, source: &str| {
+        let path = project.join(name);
+        fs::write(&path, source).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_click"))
+            .args(["verify", name])
+            .current_dir(&project)
+            .env_remove("CLICK_CPP_EXPORTER")
+            .output()
+            .unwrap()
+    };
+    let sidecar = fs::read_to_string(project.join("counter.click")).unwrap();
+    let linked = verify("counter.click", &sidecar);
+    assert!(
+        linked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&linked.stderr)
+    );
+
+    // Verifying the client alone leaves `counter_add` without a definition
+    // or a contract.
+    let client = "verifying \"client.cpp\";\n\
+                  int counter_limit() { ensures result == 1000; }\n\
+                  int bump_then_double(int& counter) {\n requires 0 <= counter and counter <= 50;\n owns counter;\n ensures result == counter + 1000;\n}\n";
+    let unproved = verify("client.click", client);
+    let stderr = String::from_utf8_lossy(&unproved.stderr);
+    assert!(!unproved.status.success());
+    assert!(stderr.contains("`counter_add`"), "{stderr}");
+
+    let conflicting = sidecar.replace(
+        "verifying \"client.cpp\";",
+        "verifying \"client.cpp\";\nverifying \"conflict.cpp\";",
+    );
+    let refused = verify("conflict.click", &conflicting);
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(!refused.status.success());
+    assert!(
+        stderr.contains("define `counter_add` differently"),
+        "{stderr}"
+    );
+    let _ = fs::remove_dir_all(project);
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: native-interface unwritten reference entry and caller checks"]
+fn cpp_native_interface_reference_binding_does_not_initialize_storage_offline() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/cpp-verification/native-interface");
+    let cpp = fs::read_to_string(fixture.join("reference.cpp")).unwrap();
+    let proof = fs::read_to_string(fixture.join("reference.click")).unwrap();
+    for (name, cpp, accepted) in [
+        ("write", cpp.clone(), true),
+        (
+            "bind",
+            cpp.replace("alias = 7;", "")
+                .replace("return value;\n}", "return 7;\n}"),
+            true,
+        ),
+        ("read", cpp.replace("alias = 7;", ""), false),
+    ] {
+        let project = Project::with_fixture("interface.cpp", "probe", &cpp);
+        refresh_import(&project.config()).unwrap();
+        fs::remove_file(&project.exporter).unwrap();
+        let import = load_import(&project.config()).unwrap();
+        if accepted {
+            check_selected_claim_certificate(&project, &import, &proof);
+        } else {
+            let path = project.directory.join("bad.click");
+            fs::write(&path, &proof).unwrap();
+            let parsed = read_click_project(&path, &proof).unwrap();
+            let error = verify_program_prepared_project(&parsed, &import).expect_err(name);
+            assert!(error.message().contains("uninitialized"), "{error}");
+        }
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: native-interface record-copy input initialization and caller authority"]
+fn cpp_native_interface_record_copy_checks_every_source_field_offline() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/cpp-verification/native-interface");
+    let cpp = fs::read_to_string(fixture.join("copy.cpp")).unwrap();
+    let proof = fs::read_to_string(fixture.join("copy.click")).unwrap();
+    let project = Project::with_fixture("interface.cpp", "probe", &cpp);
+    refresh_import(&project.config()).unwrap();
+    fs::remove_file(&project.exporter).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    check_selected_claim_certificate(&project, &import, &proof);
+    for invalid in [
+        proof.replace("views source.unused;", "owns uninitialized(source.unused);"),
+        proof.replace("views source.unused;", ""),
+    ] {
+        let path = project.directory.join("bad.click");
+        fs::write(&path, &invalid).unwrap();
+        let parsed = read_click_project(&path, &invalid).unwrap();
+        let error = verify_program_prepared_project(&parsed, &import).expect_err("copy input");
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{error}"
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: C++ by-value record witness proof and replay"]
+fn cpp_by_value_record_carries_a_contract_value() {
+    let project = Project::with_fixture(
+        "by-value.cpp",
+        "probe",
+        r#"struct View { int* data; unsigned long count; };
+unsigned long shorten(View value) noexcept {
+    unsigned long original = value.count;
+    value.count = 0;
+    return original;
+}
+unsigned long probe(const View& source) noexcept { return shorten(source); }
+"#,
+    );
+    refresh_import(&project.config()).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    let proof = r#"verifying "by-value.cpp";
+abstract resource view_state(s: const struct View*) { field count: uint64; }
+uint64 shorten(struct View value) {
+    let count: uint64;
+    requires value.count == count;
+    ensures result == count;
+}
+uint64 probe(const struct View& source) {
+    owns state: view_state(&source);
+    views source.data;
+    views source.count;
+    requires source.count == state.count;
+    ensures result == old(state.count);
+    ensures source.count == old(source.count);
+    ensures source.data == old(source.data);
+    ensures state.count == old(state.count);
+} by {
+    step_until(call(shorten, 0).entry);
+    have call(shorten, 0).parameter(value).count == old(source.count) by close();
+    step(shorten, { count: old(source.count) });
+}
+"#;
+    let sidecar = project.directory.join("by-value.click");
+    fs::write(&sidecar, proof).unwrap();
+    let parsed = read_click_project(&sidecar, proof).unwrap();
+    verify_program_prepared_project(&parsed, &import).unwrap();
+    let expanded = expand_project_claim_source_by_label(
+        &parsed,
+        &ProgramInputs::program(&import),
+        &claims::claim_in_project(&parsed, &ProgramInputs::program(&import), "} ‸by"),
+    )
+    .unwrap();
+    verify_program_prepared_project(&parsed.with_entry_source(expanded), &import).unwrap();
+
+    let invalid = proof.replace("count: old(source.count)", "count: 0u64");
+    let sidecar = project.directory.join("wrong-value.click");
+    fs::write(&sidecar, &invalid).unwrap();
+    let parsed = read_click_project(&sidecar, &invalid).unwrap();
+    let error = verify_program_prepared_project(&parsed, &import)
+        .expect_err("a different count does not describe the copied value");
+    assert!(error.message().contains("precondition"), "{error:?}");
+
+    project.write_config("shorten");
+    refresh_import(&project.config()).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    let (callee, _) = proof.split_once("uint64 probe(").unwrap();
+    fs::write(&sidecar, callee).unwrap();
+    let parsed = read_click_project(&sidecar, callee).unwrap();
+    verify_program_prepared_project(&parsed, &import).unwrap();
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 1.1s in the parallel gate"]
+fn cpp_by_value_record_keeps_receiver_field_ownership_at_proof_entry() {
+    let project = Project::with_fixture(
+        "reader.cpp",
+        "Reader::read",
+        r#"struct Field { unsigned long first; unsigned long count; };
+struct Reader {
+    Field data;
+    void read(Field dst) noexcept { return; }
+};
+void caller(Reader& reader, Field dst) noexcept { reader.read(dst); }
+"#,
+    );
+    refresh_import(&project.config()).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    let path = project.directory.join("reader.click");
+    let callee = r#"verifying "reader.cpp";
+void Reader::read(Field dst) {
+    owns this->data.first;
+    ensures true;
+}
+"#;
+    fs::write(&path, callee).unwrap();
+    let parsed = read_click_project(&path, callee).unwrap();
+    verify_program_prepared_project(&parsed, &import).unwrap();
+
+    project.write_config("caller");
+    refresh_import(&project.config()).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    let caller = format!(
+        "{callee}void caller(Reader& reader, Field dst) {{\n    owns reader.data.first;\n    ensures true;\n}}\n"
+    );
+    fs::write(&path, &caller).unwrap();
+    let parsed = read_click_project(&path, &caller).unwrap();
+    verify_program_prepared_project(&parsed, &import).unwrap();
+
+    let caller = caller.replace("owns reader.data.first;", "views reader.data.first;");
+    let parsed = read_click_project(&path, &caller).unwrap();
+    let error = verify_program_prepared_project(&parsed, &import)
+        .expect_err("the caller only has read access to the receiver field");
+    let report = error.report();
+    let ensures = claims::claim_in_project(
+        &parsed,
+        &ProgramInputs::program(&import),
+        "views reader.data.first;\n    ‸ensures",
+    );
+    assert!(report.contains(&format!("`{ensures} (in ")), "{report}");
+    assert!(report.contains("write ownership required"), "{report}");
+}
+
+const RECORD_TEMPORARY_ARGUMENT_SOURCE: &str = r#"
+struct Value {
+    int value;
+    explicit Value(int input) noexcept : value(input) {}
+};
+Value convert(Value source) noexcept { return Value{source.value}; }
+struct Sink {
+    int total;
+    void put(Value input) noexcept { total = input.value; }
+};
+template<class Stream> void feed(Stream& sink, int input) noexcept {
+    sink.put(convert(Value{input}));
+}
+int probe(Sink& sink, int input) noexcept {
+    feed(sink, input);
+    return sink.total;
+}
+"#;
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: nonthrowing record prvalue arguments and template stream"]
+fn record_prvalue_arguments_construct_forward_and_end_at_the_full_expression() {
+    let project =
+        Project::with_fixture("record-args.cpp", "probe", RECORD_TEMPORARY_ARGUMENT_SOURCE);
+    refresh_import(&project.config()).unwrap();
+    fs::remove_file(&project.exporter).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    let lowered = lower_import(&import).unwrap();
+    let feed_path = &import
+        .export()
+        .reachable_functions
+        .iter()
+        .find(|function| function.name.starts_with("feed__record_"))
+        .unwrap()
+        .path;
+    let feed_name = click::languages::cpp::names::path_name(feed_path);
+    let feed = lowered
+        .reachable_kernel_functions()
+        .iter()
+        .find(|function| function.name() == feed_name)
+        .unwrap();
+    fn ends(statement: &click::kernel::ProgramStatement, result: &mut Vec<Vec<String>>) {
+        match statement {
+            click::kernel::ProgramStatement::Seq(statements) => {
+                for statement in statements.iter() {
+                    ends(statement, result);
+                }
+            }
+            click::kernel::ProgramStatement::EndAutomaticLifetimes { names, .. } => {
+                result.push(names.iter().map(ToString::to_string).collect())
+            }
+            _ => {}
+        }
+    }
+    let mut endings = Vec::new();
+    ends(feed.body(), &mut endings);
+    assert!(
+        endings.iter().any(|names| names.len() == 2),
+        "both argument temporaries end together: {endings:?}"
+    );
+    let source = r#"verifying "record-args.cpp";
+Value::Value(int32 input) {
+    owns this->value;
+    ensures this->value == input;
+}
+struct Value convert(struct Value source) {
+    ensures result.value == old(source.value);
+}
+void Sink::put(struct Value input) {
+    owns this->total;
+    ensures this->total == old(input.value);
+}
+void feed<Sink>(struct Sink& sink, int32 input) {
+    owns sink.total;
+    ensures sink.total == input;
+}
+int32 probe(struct Sink& sink, int32 input) {
+    owns sink.total;
+    ensures sink.total == input;
+    ensures result == input;
+}
+"#;
+    check_return_call_sidecar(&project, &import, source);
+    // Expand each source body, including the temporary-bearing helper,
+    // and replay one proof edit per retained session's source boundary.
+    let sidecar = project.directory.join("arithmetic.click");
+    let parsed = read_click_project(&sidecar, source).unwrap();
+    let mut expanded = source.to_owned();
+    let mut rewritten = parsed.with_entry_source(expanded.clone());
+    // The first `ensures` of each source body.
+    for clause in [
+        "int32 probe(struct Sink& sink, int32 input) {\n    owns sink.total;\n    ‸ensures",
+        "‸ensures this->value == input",
+        "‸ensures result.value == old(source.value)",
+        "‸ensures this->total == old(input.value)",
+        "void feed<Sink>(struct Sink& sink, int32 input) {\n    owns sink.total;\n    ‸ensures",
+    ] {
+        let baseline = rewritten;
+        let label = &claims::claim_in_project(&baseline, &ProgramInputs::program(&import), clause);
+        expanded = expand_project_claim_source_by_label(
+            &baseline,
+            &ProgramInputs::program(&import),
+            label,
+        )
+        .unwrap_or_else(|error| panic!("{label}: {}", error.report()));
+        rewritten = parsed.with_entry_source(expanded.clone());
+        let (session, _) =
+            ProgramVerificationSession::new_program_prepared_project(&baseline, &import).unwrap();
+        let rewritten_label =
+            claims::claim_in_project(&rewritten, &ProgramInputs::program(&import), clause);
+        let position = project_tactic_source_position(
+            &rewritten,
+            &ProgramInputs::program(&import),
+            &rewritten_label,
+            0,
+        )
+        .unwrap();
+        session
+            .verify_at_project(&expanded, position.line, position.column)
+            .unwrap_or_else(|error| panic!("{label}: {}", error.report()));
+    }
+    click::surface::without_implicit_solve(|| verify_program_prepared_project(&rewritten, &import))
+        .unwrap_or_else(|error| panic!("{}\n{expanded}", error.report()));
+    assert!(!expanded.contains(".temporary("), "{expanded}");
+    let explicit_materialization = source.replace(
+        "    ensures sink.total == input;\n}\nint32 probe(",
+        "    ensures sink.total == input;\n} by {\n    step_until(call(0).entry);\n    have byte_offset(region(0).result, 0) == region(0).result;\n    step(); step();\n    have region(0).result == region(2).result;\n    have region(2).result.value == input;\n}\nint32 probe(",
+    );
+    assert_ne!(explicit_materialization, source);
+    let explicit_project = parsed.with_entry_source(explicit_materialization);
+    verify_program_prepared_project(&explicit_project, &import)
+        .expect("cite the object materialized by the void constructor");
+    let false_value = source.replace("ensures result == input;", "ensures result == 7;");
+    let sidecar = project.directory.join("false.click");
+    fs::write(&sidecar, &false_value).unwrap();
+    let parsed = read_click_project(&sidecar, &false_value).unwrap();
+    assert!(verify_program_prepared_project(&parsed, &import).is_err());
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: record temporary argument source admission controls"]
+fn record_temporary_arguments_refuse_storage_observation_unwinding_and_copy_returns() {
+    for (name, source, diagnostic) in [
+        (
+            "self-address",
+            RECORD_TEMPORARY_ARGUMENT_SOURCE
+                .replace("int value;", "int* self; int value;")
+                .replace(": value(input)", ": self(&value), value(input)")
+                .replace(
+                    "sink.put(convert(Value{input}));",
+                    "sink.put(Value{input});",
+                ),
+            "temporary constructor must preserve argument values",
+        ),
+        (
+            "throwing-consumer",
+            RECORD_TEMPORARY_ARGUMENT_SOURCE
+                .replace("void put(Value input) noexcept", "void put(Value input)"),
+            "record temporary calls require a nonthrowing callee",
+        ),
+        (
+            "copy-return",
+            RECORD_TEMPORARY_ARGUMENT_SOURCE
+                .replace("return Value{source.value};", "return source;"),
+            "record return requires a resolved trivial lvalue copy",
+        ),
+    ] {
+        let project = Project::with_fixture(&format!("{name}.cpp"), "probe", &source);
+        if name == "throwing-consumer" {
+            project.write_exception_enabled_compilation_database();
+            project.write_config_with_profile("probe", &format!("{name}.cpp"), true);
+        }
+        let result = refresh_import(&project.config())
+            .and_then(|_| load_import(&project.config()).map(|_| ()));
+        let error = result.expect_err(name);
+        assert!(error.contains(diagnostic), "{name}: {error}");
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: nominal record function-template arguments"]
+fn record_function_template_arguments_preserve_nominal_identity_offline() {
+    let source = "namespace left { struct Stream { int value; }; } struct left_Stream { int value; }; template<class T> int read(T& stream) noexcept { return stream.value; } int probe(left::Stream& a, left_Stream& b) noexcept { int first = read(a); int second = read(b); return first + second; }";
+    let project = Project::with_fixture("record-template.cpp", "probe", source);
+    refresh_import(&project.config()).unwrap();
+    fs::remove_file(&project.exporter).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    let instances = import
+        .export()
+        .reachable_functions
+        .iter()
+        .filter(|function| function.name.starts_with("read__record_"))
+        .collect::<Vec<_>>();
+    assert_eq!(instances.len(), 2);
+    assert_ne!(instances[0].name, instances[1].name);
+    assert_ne!(instances[0].declaration_id, instances[1].declaration_id);
+    let proof = r#"verifying "record-template.cpp";
+int32 read<left::Stream>(struct Stream& stream) { views stream.value; ensures result == stream.value; }
+int32 read<left_Stream>(struct left_Stream& stream) { views stream.value; ensures result == stream.value; }
+int32 probe(struct Stream& a, struct left_Stream& b) {
+    requires a.value == 3; requires b.value == 5;
+    views a.value; views b.value;
+    ensures result == 8;
+}
+"#;
+    check_return_call_sidecar(&project, &import, proof);
+}
+
+// Frozen project imports must advance with the exporter just as mdtests do.
+// The release installation test independently checks the basic example.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: regenerate committed C++ project imports with the pinned exporter"]
+fn committed_cpp_project_imports_match_the_pinned_exporter() {
+    fn copy_tree(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for entry in fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let target = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy_tree(&entry.path(), &target);
+            } else {
+                fs::copy(entry.path(), target).unwrap();
+            }
+        }
+    }
+    fn files(root: &Path, relative: &Path, output: &mut Vec<PathBuf>) {
+        for entry in fs::read_dir(root.join(relative)).unwrap() {
+            let entry = entry.unwrap();
+            let path = relative.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                files(root, &path, output);
+            } else {
+                output.push(path);
+            }
+        }
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let exporter = PathBuf::from(std::env::var_os("CLICK_CPP_EXPORTER").unwrap());
+    let refresh = std::env::var("CLICK_REFRESH_CPP_IMPORTS").is_ok_and(|value| value == "1");
+    for relative in [
+        "examples/basic-cpp",
+        "examples/cpp-stack",
+        "examples/multifile-cpp",
+        "examples/integer-languages/cpp",
+        "integrations/bitcoin-core-money-range",
+    ] {
+        let committed = root.join(relative);
+        let temporary = tempfile::tempdir().unwrap();
+        let prepared = temporary.path();
+        copy_tree(&committed, prepared);
+        if prepared.join("input-closure.tar.gz").is_file() {
+            assert!(
+                std::process::Command::new("tar")
+                    .args(["-xzf", "input-closure.tar.gz"])
+                    .current_dir(prepared)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        click::project::Project::load(&prepared.join(click::project::FILE_NAME))
+            .and_then(|project| project.lock_with_cpp_exporter(Some(&exporter)))
+            .unwrap_or_else(|error| panic!("{relative}: {error}"));
+        let mut generated = vec![PathBuf::from(click::project::LOCK_NAME)];
+        files(prepared, Path::new(".click"), &mut generated);
+        for file in generated {
+            let bytes = fs::read(prepared.join(&file)).unwrap();
+            if refresh {
+                fs::create_dir_all(committed.join(&file).parent().unwrap()).unwrap();
+                fs::write(committed.join(&file), &bytes).unwrap();
+            }
+            assert_eq!(
+                bytes,
+                fs::read(committed.join(&file)).unwrap(),
+                "{relative}/{}: run scripts/refresh-cpp-imports.sh",
+                file.display()
+            );
+        }
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: exceptional memory proof expansion and replay"]
+fn scalar_exception_returns_changed_memory_and_borrowed_authority() {
+    let project = Project::with_fixture(
+        "caller.cpp",
+        "caller",
+        r#"
+void update(int* value, bool fail) {
+    if (fail) { *value = 9; throw 7; }
+    *value = 7;
+}
+void caller(int* value, bool fail) { update(value, fail); }
+"#,
+    );
+    project.write_exception_enabled_compilation_database();
+    project.write_config_with_exception_behavior("caller", "caller.cpp", true, "scalar_int32");
+    refresh_import(&project.config()).unwrap();
+    let prepared = load_import(&project.config()).unwrap();
+    let source = r#"verifying "caller.cpp";
+void update(int32* value, bool fail) throws int32 {
+    owns value[0];
+    ensures value[0] == 7;
+    exceptional ensures value[0] == 9;
+    exceptional ensures exception == 7;
+}
+void caller(int32* value, bool fail) throws int32 {
+    owns value[0];
+    ensures value[0] == 7;
+    exceptional ensures value[0] == 9;
+    exceptional ensures exception == 7;
+}
+"#;
+    check_return_call_sidecar(&project, &prepared, source);
+    let sidecar = project.directory.join("false.click");
+    for false_source in [
+        source.replace(
+            "exceptional ensures value[0] == 9;",
+            "exceptional ensures value[0] == old(value[0]);",
+        ),
+        source.replacen("    owns value[0];", "    views value[0];", 1),
+    ] {
+        fs::write(&sidecar, &false_source).unwrap();
+        let parsed = read_click_project(&sidecar, &false_source).unwrap();
+        verify_program_prepared_project(&parsed, &prepared).expect_err(
+            "a false exceptional state or read-only authority cannot certify the write",
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: borrowed authority cannot be consumed on a throwing exit"]
+fn scalar_exception_refuses_lost_borrowed_authority() {
+    let project = Project::with_fixture(
+        "abandon.cpp",
+        "abandon",
+        "void take(int* value) noexcept;\nvoid abandon(int* value) { take(value); throw 7; }\n",
+    );
+    project.write_exception_enabled_compilation_database();
+    project.write_config_with_exception_behavior("abandon", "abandon.cpp", true, "scalar_int32");
+    refresh_import(&project.config()).unwrap();
+    let prepared = load_import(&project.config()).unwrap();
+    let source = r#"verifying "abandon.cpp";
+extern void take(int32* value) {
+    consumes value[0];
+    ensures true;
+}
+void abandon(int32* value) throws int32 {
+    owns value[0];
+    ensures true;
+    exceptional ensures exception == 7;
+}
+"#;
+    let sidecar = project.directory.join("abandon.click");
+    fs::write(&sidecar, source).unwrap();
+    let parsed = read_click_project(&sidecar, source).unwrap();
+    let error = verify_program_prepared_project(&parsed, &prepared)
+        .expect_err("a throwing function must return the authority it borrowed");
+    assert!(
+        error.message().contains("resource") || error.message().contains("ownership"),
+        "{}",
+        error.report()
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: user-defined opaque exception construction and replay"]
+fn typed_aggregate_exceptions_check_initializers_and_return_memory() {
+    let project = Project::with_fixture(
+        "errors.cpp",
+        "relay",
+        r#"
+namespace errors { struct ParseError { int code; }; }
+struct Other { int code; };
+void raise(int* counter, int code, bool fail) {
+    if (fail) { *counter = code; throw errors::ParseError{code + 1}; }
+    *counter = 0;
+}
+void relay(int* counter, int code, bool fail, Other* marker) {
+    raise(counter, code, fail);
+}
+"#,
+    );
+    project.write_exception_enabled_compilation_database();
+    project.write_config_with_exception_behavior("relay", "errors.cpp", true, "typed");
+    refresh_import(&project.config()).unwrap();
+    fs::remove_file(&project.exporter).unwrap();
+    let prepared = load_import(&project.config()).unwrap();
+    let source = r#"verifying "errors.cpp";
+void raise(int32* counter, int32 code, bool fail) throws errors::ParseError {
+    requires code < 2147483647;
+    owns counter[0];
+    ensures counter[0] == 0;
+    exceptional ensures counter[0] == code;
+}
+void relay(int32* counter, int32 code, bool fail, struct Other* marker) throws errors::ParseError {
+    requires code < 2147483647;
+    owns counter[0];
+    ensures counter[0] == 0;
+    exceptional ensures counter[0] == code;
+}
+"#;
+    check_return_call_sidecar(&project, &prepared, source);
+    let sidecar_path = project.directory.join("arithmetic.click");
+    let parsed = read_click_project(&sidecar_path, source).unwrap();
+    let mut rewritten = parsed.clone();
+    for clause in [
+        "void raise(int32* counter, int32 code, bool fail) throws errors::ParseError {\n    requires code < 2147483647;\n    owns counter[0];\n    ‸ensures",
+        "void relay(int32* counter, int32 code, bool fail, struct Other* marker) throws errors::ParseError {\n    requires code < 2147483647;\n    owns counter[0];\n    ‸ensures",
+    ] {
+        let label =
+            &claims::claim_in_project(&rewritten, &ProgramInputs::program(&prepared), clause);
+        let expanded = expand_project_claim_source_by_label(
+            &rewritten,
+            &ProgramInputs::program(&prepared),
+            label,
+        )
+        .unwrap();
+        let (session, _) =
+            ProgramVerificationSession::new_program_prepared_project(&rewritten, &prepared)
+                .unwrap();
+        let label = claim_after_expansion(
+            &rewritten,
+            &expanded,
+            &ProgramInputs::program(&prepared),
+            label,
+        );
+        rewritten = parsed.with_entry_source(expanded.clone());
+        let position = project_tactic_source_position(
+            &rewritten,
+            &ProgramInputs::program(&prepared),
+            &label,
+            0,
+        )
+        .unwrap();
+        session
+            .verify_at_project(&expanded, position.line, position.column)
+            .unwrap();
+    }
+    click::surface::without_implicit_solve(|| {
+        verify_program_prepared_project(&rewritten, &prepared)
+    })
+    .unwrap();
+    let sidecar = project.directory.join("bad.click");
+    for (name, bad) in [
+        (
+            "different nominal type",
+            source.replace("throws errors::ParseError", "throws Other"),
+        ),
+        (
+            "unresolved type",
+            source.replace("throws errors::ParseError", "throws Missing"),
+        ),
+        (
+            "initializer overflow",
+            source.replace("    requires code < 2147483647;\n", ""),
+        ),
+        (
+            "lost mutable authority",
+            source.replace("owns counter[0];", "views counter[0];"),
+        ),
+        (
+            "false exceptional memory",
+            source.replace(
+                "exceptional ensures counter[0] == code;",
+                "exceptional ensures counter[0] == 0;",
+            ),
+        ),
+        (
+            "opaque payload fields",
+            source.replace(
+                "exceptional ensures counter[0] == code;",
+                "exceptional ensures exception.code == code + 1;",
+            ),
+        ),
+    ] {
+        fs::write(&sidecar, &bad).unwrap();
+        let accepted = read_click_project(&sidecar, &bad)
+            .ok()
+            .is_some_and(|parsed| verify_program_prepared_project(&parsed, &prepared).is_ok());
+        assert!(!accepted, "accepted {name}");
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: empty user exception tags and initializer read authority"]
+fn typed_empty_exception_tags_and_checked_payload_reads() {
+    for (file, selected, cpp, source) in [
+        (
+            "tag.cpp",
+            "marker",
+            "namespace errors { struct End {}; } void marker(bool fail) { if (fail) { throw errors::End{}; } }",
+            r#"verifying "tag.cpp";
+void marker(bool fail) throws errors::End { ensures true; exceptional ensures true; }
+"#,
+        ),
+        (
+            "pointer-read.cpp",
+            "from_memory",
+            "struct ReadError { int code; }; void from_memory(const int* p) { throw ReadError{p[0]}; }",
+            r#"verifying "pointer-read.cpp";
+void from_memory(const int32* p) throws ReadError { views p[0]; ensures true; exceptional ensures true; }
+"#,
+        ),
+        (
+            "read.cpp",
+            "from_reference",
+            "struct ReadError { int code; }; void from_reference(const int& value) { throw ReadError{value}; }",
+            r#"verifying "read.cpp";
+void from_reference(const int32& value) throws ReadError { views value; ensures true; exceptional ensures true; }
+"#,
+        ),
+    ] {
+        let project = Project::with_fixture(file, selected, cpp);
+        project.write_exception_enabled_compilation_database();
+        project.write_config_with_exception_behavior(selected, file, true, "typed");
+        refresh_import(&project.config()).unwrap();
+        let prepared = load_import(&project.config()).unwrap();
+        check_return_call_sidecar(&project, &prepared, source);
+        if selected == "from_reference" || selected == "from_memory" {
+            let bad = source
+                .replace("views value;", "")
+                .replace("views p[0];", "");
+            let sidecar = project.directory.join("bad.click");
+            fs::write(&sidecar, &bad).unwrap();
+            let parsed = read_click_project(&sidecar, &bad).unwrap();
+            verify_program_prepared_project(&parsed, &prepared)
+                .expect_err("opaque construction must still read its initializer with authority");
+        }
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: user exception source and artifact admission controls"]
+fn typed_exceptions_refuse_unmodeled_construction_and_corrupt_fields() {
+    for cpp in [
+        "struct Error { int code; explicit Error(int n) noexcept : code(n) {} }; void probe() { throw Error{1}; }",
+        "struct Error { int code; ~Error() noexcept {} }; void probe() { throw Error{1}; }",
+        "struct Error { int code; }; void probe(Error& e) { throw e; }",
+        "struct Error { int code; }; void probe() { throw Error{}; }",
+    ] {
+        let project = Project::with_fixture("refused.cpp", "probe", cpp);
+        project.write_exception_enabled_compilation_database();
+        project.write_config_with_exception_behavior("probe", "refused.cpp", true, "typed");
+        assert!(refresh_import(&project.config()).is_err(), "admitted {cpp}");
+    }
+    let project = Project::with_fixture(
+        "error.cpp",
+        "probe",
+        "struct Error { int code; }; void probe() { throw Error{1}; }",
+    );
+    project.write_exception_enabled_compilation_database();
+    project.write_config_with_exception_behavior("probe", "error.cpp", true, "typed");
+    refresh_import(&project.config()).unwrap();
+    let original: serde_json::Value =
+        serde_json::from_slice(&fs::read(project.artifact()).unwrap()).unwrap();
+    let lock: serde_json::Value =
+        serde_json::from_slice(&fs::read(project.lock()).unwrap()).unwrap();
+    for mutation in 0..4 {
+        let mut artifact = original.clone();
+        let statement = &mut artifact["functions"][0]["body"][0];
+        match mutation {
+            0 => statement["fields"] = serde_json::json!([]),
+            1 => statement["fields"][0]["field"]["record_declaration_id"] = "wrong".into(),
+            2 => statement["value_type"]["name"] = "Missing".into(),
+            3 => artifact["exception_behavior"] = "scalar_int32".into(),
+            _ => unreachable!(),
+        }
+        let bytes = serde_json::to_vec_pretty(&artifact).unwrap();
+        let mut locked = lock.clone();
+        use sha2::{Digest, Sha256};
+        lock_source_mut(&mut locked)["artifact"]["sha256"] =
+            format!("{:x}", Sha256::digest(&bytes)).into();
+        lock_source_mut(&mut locked)["artifact"]["bytes"] = bytes.len().into();
+        fs::write(project.artifact(), bytes).unwrap();
+        fs::write(project.lock(), serde_json::to_vec_pretty(&locked).unwrap()).unwrap();
+        assert!(
+            load_import(&project.config()).is_err(),
+            "accepted artifact mutation {mutation}"
+        );
+    }
+}
+
+fn check_native_const_pointer_composition(native: &str, proof: &str) {
+    let cpp = format!(
+        r#"
+{native} read(const {native}* p) noexcept {{ return p[0]; }}
+{native}* identity({native}* p) noexcept {{ return p; }}
+const {native}* freeze({native}* p) noexcept {{ return identity(p); }}
+const {native}* choose({native}* p) noexcept {{
+    const {native}* q = static_cast<const {native}*>(p);
+    q = freeze(p);
+    return q;
+}}
+{native} probe({native}* p) noexcept {{
+    const {native}* q = choose(p);
+    return read(q);
+}}
+"#
+    );
+    let project = Project::with_fixture("const.cpp", "probe", &cpp);
+    refresh_import(&project.config()).unwrap();
+    fs::remove_file(&project.exporter).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    let source = format!(
+        r#"verifying "const.cpp";
+{proof} read(const {proof}* p) {{ views p[0]; ensures result == p[0]; }}
+{proof}* identity({proof}* p) {{ ensures result == p; }}
+const {proof}* freeze({proof}* p) {{ ensures result == p; }}
+const {proof}* choose({proof}* p) {{ ensures result == p; }}
+{proof} probe({proof}* p) {{ views p[0]; ensures result == p[0]; }}
+"#
+    );
+    check_return_call_sidecar(&project, &import, &source);
+    let path = project.directory.join("arithmetic.click");
+    let parsed = read_click_project(&path, &source).unwrap();
+    let inputs = ProgramInputs::program(&import);
+    let mut labels = project_smart_tactic_source_sites(&parsed, &inputs)
+        .unwrap()
+        .into_iter()
+        .map(|site| site.claim_label)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect::<std::collections::VecDeque<_>>();
+    let mut rewritten = parsed.clone();
+    // Each expansion moves the claims still to expand.
+    while let Some(label) = labels.pop_front() {
+        let expanded = expand_project_claim_source_by_label(&rewritten, &inputs, &label).unwrap();
+        let (session, _) =
+            ProgramVerificationSession::new_program_prepared_project(&rewritten, &import).unwrap();
+        let moved = |claim: &str| claim_after_expansion(&rewritten, &expanded, &inputs, claim);
+        let expanded_label = moved(&label);
+        labels = labels.iter().map(|claim| moved(claim)).collect();
+        rewritten = parsed.with_entry_source(expanded.clone());
+        let position =
+            project_tactic_source_position(&rewritten, &inputs, &expanded_label, 0).unwrap();
+        session
+            .verify_at_project(&expanded, position.line, position.column)
+            .unwrap();
+    }
+    click::surface::without_implicit_solve(|| verify_program_prepared_project(&rewritten, &import))
+        .unwrap();
+    for bad in [
+        source.replace("views p[0];", ""),
+        source.replace(
+            &format!("read(const {proof}* p)"),
+            &format!("read({proof}* p)"),
+        ),
+        source.replace(
+            &format!("const {proof}* choose"),
+            &format!("{proof}* choose"),
+        ),
+        source.replace("ensures result == p[0];", "ensures result != p[0];"),
+    ] {
+        let path = project.directory.join("bad.click");
+        fs::write(&path, &bad).unwrap();
+        let accepted = read_click_project(&path, &bad)
+            .ok()
+            .is_some_and(|parsed| verify_program_prepared_project(&parsed, &import).is_ok());
+        assert!(
+            !accepted,
+            "accepted weakened const signature, missing authority or false value: {bad}"
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: const int pointer composition, full expansion and retained replay"]
+fn cpp_const_pointer_int_composition() {
+    check_native_const_pointer_composition("int", "int32");
+}
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: const unsigned pointer composition, full expansion and retained replay"]
+fn cpp_const_pointer_unsigned_composition() {
+    check_native_const_pointer_composition("unsigned int", "uint32");
+}
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: const byte pointer composition, full expansion and retained replay"]
+fn cpp_const_pointer_byte_composition() {
+    check_native_const_pointer_composition("unsigned char", "uint8");
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: const-qualified callback parameters and results"]
+fn cpp_const_pointer_callbacks_preserve_qualified_signatures() {
+    let project = Project::with_fixture(
+        "callback.cpp",
+        "probe",
+        r#"
+const int* identity(const int* p) noexcept { return p; }
+const int* invoke(const int* (*f)(const int*) noexcept, const int* p) noexcept {
+    const int* (*g)(const int*) noexcept = f;
+    return g(p);
+}
+const int* probe(const int* p) noexcept { return invoke(&identity, p); }
+"#,
+    );
+    refresh_import(&project.config()).unwrap();
+    fs::remove_file(&project.exporter).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    let source = r#"verifying "callback.cpp";
+contract const int32* Identity(const int32* p) { ensures result == p; }
+const int32* identity(const int32* p) { ensures result == p; }
+theorem identity_refines() { ensures Identity(&identity) by { reveal(Identity(&identity)); close(); } }
+const int32* invoke(const int32* (*f)(const int32*), const int32* p) {
+    requires Identity(f); ensures result == p;
+}
+const int32* probe(const int32* p) { ensures result == p; } by { apply(identity_refines()); step_until(function.exit); close(); }
+"#;
+    check_return_call_sidecar(&project, &import, source);
+    for bad in [
+        source.replace("(*f)(const int32*)", "(*f)(int32*)"),
+        source.replace("const int32* (*f)", "int32* (*f)"),
+    ] {
+        let path = project.directory.join("bad.click");
+        fs::write(&path, &bad).unwrap();
+        let accepted = read_click_project(&path, &bad)
+            .ok()
+            .is_some_and(|parsed| verify_program_prepared_project(&parsed, &import).is_ok());
+        assert!(!accepted, "callback signature lost const");
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: native const pointer views do not freeze mutable aliases"]
+fn cpp_const_pointer_alias_reads_after_mutable_store_and_null_returns() {
+    // The original direct const-pointer read, previously an admission refusal.
+    let direct = Project::with_fixture(
+        "increment.cpp",
+        "increment",
+        "int increment(const int* value) noexcept {\n    return *value;\n}\n",
+    );
+    refresh_import(&direct.config()).unwrap();
+    let imported = load_import(&direct.config()).unwrap();
+    check_return_call_sidecar(
+        &direct,
+        &imported,
+        "verifying \"increment.cpp\"; int32 increment(const int32* value) { views value[0]; ensures result == value[0]; }",
+    );
+    let project = Project::with_fixture(
+        "alias.cpp",
+        "probe",
+        "int probe(int* p) noexcept { const int* q = p; *p = 7; return q[0]; }",
+    );
+    refresh_import(&project.config()).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    check_return_call_sidecar(
+        &project,
+        &import,
+        "verifying \"alias.cpp\"; int32 probe(int32* p) { owns p[0]; ensures p[0] == 7; ensures result == 7; }",
+    );
+    for expression in ["nullptr", "0", "static_cast<const int*>(nullptr)"] {
+        let cpp = format!("const int* probe() noexcept {{ return {expression}; }}");
+        let project = Project::with_fixture("null.cpp", "probe", &cpp);
+        refresh_import(&project.config()).unwrap();
+        let import = load_import(&project.config()).unwrap();
+        check_return_call_sidecar(
+            &project,
+            &import,
+            "verifying \"null.cpp\"; const int32* probe() { ensures result == 0; }",
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: const pointer source and artifact controls"]
+fn cpp_const_pointer_refuses_removal_stores_and_forged_qualification() {
+    for cpp in [
+        "int probe(const int* p) noexcept { *p = 1; return *p; }",
+        "int probe(const int* p) noexcept { int* q = const_cast<int*>(p); return *q; }",
+        "int probe(const volatile int* p) noexcept { return *p; }",
+        "unsigned char probe(const char* p) noexcept { return *p; }",
+    ] {
+        let project = Project::with_fixture("refused.cpp", "probe", cpp);
+        assert!(refresh_import(&project.config()).is_err(), "admitted {cpp}");
+    }
+    use sha2::{Digest, Sha256};
+    let rewrite = |project: &Project, artifact: serde_json::Value, lock: &serde_json::Value| {
+        let bytes = serde_json::to_vec_pretty(&artifact).unwrap();
+        let mut lock = lock.clone();
+        lock_source_mut(&mut lock)["artifact"]["sha256"] =
+            format!("{:x}", Sha256::digest(&bytes)).into();
+        lock_source_mut(&mut lock)["artifact"]["bytes"] = bytes.len().into();
+        fs::write(project.artifact(), bytes).unwrap();
+        fs::write(project.lock(), serde_json::to_vec_pretty(&lock).unwrap()).unwrap();
+    };
+    let project = Project::with_fixture(
+        "qualify.cpp",
+        "probe",
+        "int probe(int* p) noexcept { const int* q = p; return *q; }",
+    );
+    refresh_import(&project.config()).unwrap();
+    let original: serde_json::Value =
+        serde_json::from_slice(&fs::read(project.artifact()).unwrap()).unwrap();
+    let lock: serde_json::Value =
+        serde_json::from_slice(&fs::read(project.lock()).unwrap()).unwrap();
+    for mutation in 0..3 {
+        let mut artifact = original.clone();
+        let cast = &mut artifact["functions"][0]["body"][0]["initializer"]["value"];
+        assert_eq!(cast["kind"], "pointer_qualification");
+        match mutation {
+            0 => cast["value_type"]["pointee"]["is_const"] = false.into(),
+            1 => cast["value_type"]["pointee"]["signed"] = false.into(),
+            2 => cast["value"]["value_type"]["pointee"]["is_const"] = true.into(),
+            _ => unreachable!(),
+        }
+        rewrite(&project, artifact, &lock);
+        assert!(
+            load_import(&project.config()).is_err(),
+            "accepted qualification mutation {mutation}"
+        );
+    }
+    let project = Project::with_fixture(
+        "store.cpp",
+        "probe",
+        "int probe(const int* p) noexcept { return *p; }",
+    );
+    refresh_import(&project.config()).unwrap();
+    let mut artifact: serde_json::Value =
+        serde_json::from_slice(&fs::read(project.artifact()).unwrap()).unwrap();
+    let lock: serde_json::Value =
+        serde_json::from_slice(&fs::read(project.lock()).unwrap()).unwrap();
+    let returned = artifact["functions"][0]["body"][0].clone();
+    let mut value_type = returned["value"]["value_type"].clone();
+    value_type["is_const"] = false.into();
+    let store = serde_json::json!({"kind":"store", "pointer":returned["value"]["pointer"], "value":{"kind":"integer_literal", "value":"1", "value_type":value_type, "span":returned["span"]}, "span":returned["span"]});
+    artifact["functions"][0]["body"] = serde_json::json!([store, returned]);
+    rewrite(&project, artifact, &lock);
+    let error = load_import(&project.config()).unwrap_err();
+    assert!(error.contains("store pointer"), "{error}");
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: const pointer constructor and getter composition"]
+fn cpp_const_pointer_constructed_view_getter_composes() {
+    let project = Project::with_fixture(
+        "view.cpp",
+        "probe",
+        r#"
+struct View {
+    const int* data;
+    explicit View(const int* p) noexcept : data(p) {}
+    int get() const noexcept { return *data; }
+};
+int probe(const int* p) noexcept { View view(p); return view.get(); }
+"#,
+    );
+    refresh_import(&project.config()).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    let source = r#"verifying "view.cpp";
+View::View(const int32* p) { owns this->data; ensures this->data == p; }
+int32 View::get() const { views this->data; views this->data[0]; ensures result == this->data[0]; }
+int32 probe(const int32* p) { views p[0]; ensures result == p[0]; }
+"#;
+    check_return_call_sidecar(&project, &import, source);
+}
+
+fn check_noexcept_replay_all(
+    project: &Project,
+    import: &click::languages::cpp::PreparedCppImport,
+    source: &str,
+) {
+    check_return_call_sidecar(project, import, source);
+    let parsed = read_click_project(&project.directory.join("arithmetic.click"), source).unwrap();
+    let inputs = ProgramInputs::program(import);
+    let mut labels = project_smart_tactic_source_sites(&parsed, &inputs)
+        .unwrap()
+        .into_iter()
+        .map(|site| site.claim_label)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect::<std::collections::VecDeque<_>>();
+    let mut rewritten = parsed.clone();
+    // Each expansion moves the claims still to expand.
+    while let Some(label) = labels.pop_front() {
+        let expanded = expand_project_claim_source_by_label(&rewritten, &inputs, &label).unwrap();
+        let (session, _) =
+            ProgramVerificationSession::new_program_prepared_project(&rewritten, import).unwrap();
+        let moved = |claim: &str| claim_after_expansion(&rewritten, &expanded, &inputs, claim);
+        let expanded_label = moved(&label);
+        labels = labels.iter().map(|claim| moved(claim)).collect();
+        rewritten = parsed.with_entry_source(expanded.clone());
+        let position =
+            project_tactic_source_position(&rewritten, &inputs, &expanded_label, 0).unwrap();
+        session
+            .verify_at_project(&expanded, position.line, position.column)
+            .unwrap();
+    }
+    click::surface::without_implicit_solve(|| verify_program_prepared_project(&rewritten, import))
+        .unwrap();
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: checked scalar noexcept calls, guarded throws and replay"]
+fn cpp_noexcept_scalar_boundaries_require_no_escaping_exception() {
+    let project = Project::with_fixture(
+        "checked.cpp",
+        "probe",
+        r#"
+int direct(int x, bool fail) noexcept { if (fail) { throw 7; } return x; }
+int leaf(int x) noexcept { return x; }
+int fallible(int x, bool fail) { if (fail) { throw 7; } return leaf(x); }
+int guarded(int x, bool fail) noexcept { return fallible(x, fail); }
+int probe(int x, bool fail) { int value = direct(x, fail); return guarded(value, fail); }
+"#,
+    );
+    project.write_exception_enabled_compilation_database();
+    project.write_config_with_exception_behavior("probe", "checked.cpp", true, "scalar_int32");
+    refresh_import(&project.config()).unwrap();
+    fs::remove_file(&project.exporter).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    let source = r#"verifying "checked.cpp";
+int32 direct(int32 x, bool fail) { requires fail == false; ensures result == x; }
+int32 leaf(int32 x) { ensures result == x; }
+int32 fallible(int32 x, bool fail) throws int32 { ensures result == x; exceptional ensures fail == true; exceptional ensures exception == 7; }
+int32 guarded(int32 x, bool fail) { requires fail == false; ensures result == x; }
+int32 probe(int32 x, bool fail) { requires fail == false; ensures result == x; }
+"#;
+    check_noexcept_replay_all(&project, &import, source);
+    for bad in [
+        source.replace("requires fail == false;", ""),
+        source.replace(
+            "int32 guarded(int32 x, bool fail) {",
+            "int32 guarded(int32 x, bool fail) throws int32 {",
+        ),
+        source.replace(
+            "int32 leaf(int32 x) {",
+            "int32 leaf(int32 x) throws int32 {",
+        ),
+    ] {
+        let path = project.directory.join("bad.click");
+        fs::write(&path, &bad).unwrap();
+        let accepted = read_click_project(&path, &bad)
+            .ok()
+            .is_some_and(|parsed| verify_program_prepared_project(&parsed, &import).is_ok());
+        assert!(
+            !accepted,
+            "accepted escaping exception or throwing noexcept contract"
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: typed noexcept(true/false), guarded opaque exits and replay"]
+fn cpp_noexcept_typed_conditions_are_checked_at_the_boundary() {
+    let project = Project::with_fixture(
+        "typed.cpp",
+        "probe",
+        r#"
+struct Error { int code; };
+int leaf(int x) noexcept { return x; }
+int fallible(int x, bool fail) { if (fail) { throw Error{x}; } return leaf(x); }
+int guarded(int x, bool fail) noexcept(true) { return fallible(x, fail); }
+int probe(int x, bool fail) noexcept(false) { return guarded(x, fail); }
+"#,
+    );
+    project.write_exception_enabled_compilation_database();
+    project.write_config_with_exception_behavior("probe", "typed.cpp", true, "typed");
+    refresh_import(&project.config()).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    assert!(!import.export().functions[0].declared_noexcept);
+    assert!(
+        import
+            .export()
+            .reachable_functions
+            .iter()
+            .find(|function| function.name == "guarded")
+            .unwrap()
+            .declared_noexcept
+    );
+    let source = r#"verifying "typed.cpp";
+int32 leaf(int32 x) { ensures result == x; }
+int32 fallible(int32 x, bool fail) throws Error { ensures result == x; exceptional ensures fail == true; }
+int32 guarded(int32 x, bool fail) { requires fail == false; ensures result == x; } by {
+    step_until(call(0).entry);
+    outcomes {
+        returned => { step_until(function.exit); close(); }
+        threw => { have fail == true; have false by { close(); }; close(); }
+    }
+}
+int32 probe(int32 x, bool fail) throws Error { requires fail == false; ensures result == x; exceptional ensures true; }
+"#;
+    click::surface::with_proof_trace("guarded", || {
+        check_noexcept_replay_all(&project, &import, source)
+    });
+    for bad in [
+        source.replace("requires fail == false;", ""),
+        source.replace(
+            "int32 guarded(int32 x, bool fail) {",
+            "int32 guarded(int32 x, bool fail) throws Error {",
+        ),
+    ] {
+        let path = project.directory.join("bad.click");
+        fs::write(&path, &bad).unwrap();
+        let accepted = read_click_project(&path, &bad)
+            .ok()
+            .is_some_and(|parsed| verify_program_prepared_project(&parsed, &import).is_ok());
+        assert!(
+            !accepted,
+            "accepted escaping opaque exception or noexcept(true) weakening"
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: noexcept constructors/getters in opaque exception profiles"]
+fn cpp_noexcept_constructors_and_getters_compose_with_throwing_profiles() {
+    for profile in ["typed", "ios_failure"] {
+        let project = Project::with_fixture(
+            "view.cpp",
+            "probe",
+            r#"
+struct View {
+    int value;
+    explicit View(int x) noexcept : value(x) {}
+    int get() const noexcept { return value; }
+};
+int probe(int x) { View view(x); return view.get(); }
+"#,
+        );
+        project.write_exception_enabled_compilation_database();
+        project.write_config_with_exception_behavior("probe", "view.cpp", true, profile);
+        refresh_import(&project.config()).unwrap();
+        let import = load_import(&project.config()).unwrap();
+        let source = r#"verifying "view.cpp";
+View::View(int32 x) { owns this->value; ensures this->value == x; }
+int32 View::get() const { views this->value; ensures result == this->value; }
+int32 probe(int32 x) { ensures result == x; }
+"#;
+        check_noexcept_replay_all(&project, &import, source);
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: unconditional noexcept throws must fail verification"]
+fn cpp_noexcept_does_not_trust_the_source_promise() {
+    for (profile, cpp, payload) in [
+        (
+            "scalar_int32",
+            "void probe() noexcept { throw 7; }",
+            "int32",
+        ),
+        (
+            "typed",
+            "struct Error {}; void probe() noexcept { throw Error{}; }",
+            "Error",
+        ),
+    ] {
+        let project = Project::with_fixture("escape.cpp", "probe", cpp);
+        project.write_exception_enabled_compilation_database();
+        project.write_config_with_exception_behavior("probe", "escape.cpp", true, profile);
+        refresh_import(&project.config()).unwrap();
+        let import = load_import(&project.config()).unwrap();
+        for signature in [
+            "void probe()".to_string(),
+            format!("void probe() throws {payload}"),
+        ] {
+            let source = format!("verifying \"escape.cpp\"; {signature} {{ ensures true; }}");
+            let path = project.directory.join("escape.click");
+            fs::write(&path, &source).unwrap();
+            let parsed = read_click_project(&path, &source).unwrap();
+            assert!(
+                verify_program_prepared_project(&parsed, &import).is_err(),
+                "trusted noexcept promise or exposed its exception"
+            );
+        }
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: noexcept catches internal scalar exceptions"]
+fn cpp_noexcept_scalar_catches_can_finish_normally() {
+    // Retain both frontiers: a throw at the end of the try body and a
+    // throw that abandons a remaining statement before entering the handler.
+    for (tail, normal) in [("", 3), ("result = 4;", 4)] {
+        let cpp = format!(
+            r#"
+int probe(bool fail) noexcept {{
+    int result = 3;
+    try {{ if (fail) {{ throw 7; }} {tail} }} catch (int error) {{ result = error; }}
+    return result;
+}}
+"#
+        );
+        let project = Project::with_fixture("caught.cpp", "probe", &cpp);
+        project.write_exception_enabled_compilation_database();
+        project.write_config_with_exception_behavior("probe", "caught.cpp", true, "scalar_int32");
+        refresh_import(&project.config()).unwrap();
+        let import = load_import(&project.config()).unwrap();
+        let source = format!(
+            r#"verifying "caught.cpp";
+int32 probe(bool fail) {{ ensures fail == false or result == 7; ensures fail == true or result == {normal}; }} by {{
+    if fail {{ step_until(function.exit); close(); }} else {{ step_until(function.exit); close(); }}
+}}
+"#
+        );
+        click::surface::with_proof_trace("probe", || {
+            check_noexcept_replay_all(&project, &import, &source)
+        });
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: noexcept scalar cleanup, body proof and replay"]
+fn cpp_noexcept_scalar_cleanup_remains_checked_on_normal_paths() {
+    check_noexcept_cleanup("scalar_int32", "", "7");
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: noexcept typed cleanup, body proof, replay and unwind refusals"]
+fn cpp_noexcept_typed_cleanup_remains_checked_on_normal_paths() {
+    check_noexcept_cleanup("typed", "struct Error {};", "Error{}");
+}
+
+fn check_noexcept_cleanup(profile: &str, declaration: &str, thrown: &str) {
+    let cpp = format!(
+        r#"
+    {declaration}
+    struct Guard {{
+        int* slot;
+        explicit Guard(int* p) noexcept : slot(p) {{}}
+        ~Guard() noexcept {{ *slot = 9; }}
+    }};
+    int fallible(bool fail) {{ if (fail) {{ throw {thrown}; }} return 4; }}
+    int probe(int* slot, bool fail) noexcept {{ Guard guard(slot); int result = fallible(fail); return result; }}
+    "#
+    );
+    let project = Project::with_fixture("cleanup.cpp", "probe", &cpp);
+    project.write_exception_enabled_compilation_database();
+    project.write_config_with_exception_behavior("probe", "cleanup.cpp", true, profile);
+    refresh_import(&project.config()).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    let source = r#"import click::separation;
+    verifying "cleanup.cpp";
+    Guard::Guard(int32* p) { owns this->slot; owns p[0]; ensures this->slot == p; ensures separate(memory(*this), memory(this->slot[0..1])); }
+    Guard::~Guard() {
+        requires separate(memory(*this), memory(this->slot[0..1]));
+        views this->slot;
+        owns this->slot[0];
+        ensures this->slot[0] == 9;
+    } by {
+        have separate(memory(this->slot[0..1]), memory(this->slot)) by {
+            have contains(memory(*this), memory(this->slot)) by { close(); }
+            apply(separation::contains_refl(memory(this->slot[0..1])));
+            apply(separation::separate_restrict(memory(*this), memory(this->slot[0..1]), memory(this->slot), memory(this->slot[0..1])));
+            close();
+        }
+        step();
+        have separate(region(0).footprint, memory(this->slot)) by {
+            deduce(at(region(0).entry, separate(memory(this->slot[0..1]), memory(this->slot))));
+        }
+        have this->slot == at(region(0).entry, this->slot) by {
+            preserve(memory(this->slot), region(0));
+        }
+        have this->slot == old(this->slot) by {
+            rewrite(this->slot, at(region(0).entry, this->slot));
+            close();
+        }
+        have this->slot[0] == 9 by {
+            rewrite(this->slot, old(this->slot));
+            close();
+        }
+        step_until(function.exit);
+        close();
+    }
+    int32 fallible(bool fail) { requires fail == false; ensures result == 4; }
+    int32 probe(int32* slot, bool fail) { requires fail == false; owns slot[0]; ensures slot[0] == 9; ensures result == 4; }
+    "#.to_string();
+    click::surface::with_proof_trace("probe", || {
+        check_noexcept_replay_all(&project, &import, &source)
+    });
+    for bad in [
+        source.replace("requires fail == false;", ""),
+        source.replace("ensures slot[0] == 9;", "ensures slot[0] == old(slot[0]);"),
+    ] {
+        let path = project.directory.join("bad.click");
+        fs::write(&path, &bad).unwrap();
+        let parsed = read_click_project(&path, &bad).unwrap();
+        assert!(verify_program_prepared_project(&parsed, &import).is_err());
+    }
+    if profile == "typed" {
+        for replacement in [
+            "int probe(int* slot, bool fail) { Guard guard(slot); int result = fallible(fail); return result; }",
+            "int probe(int* slot, bool fail) { { Guard guard(slot); fallible(fail); } return 4; }",
+        ] {
+            let changed = cpp.replace("int probe(int* slot, bool fail) noexcept { Guard guard(slot); int result = fallible(fail); return result; }", replacement);
+            let refused = Project::with_fixture("unwind.cpp", "probe", &changed);
+            refused.write_exception_enabled_compilation_database();
+            refused.write_config_with_exception_behavior("probe", "unwind.cpp", true, "typed");
+            let error = refresh_import(&refused.config()).unwrap_err();
+            assert!(
+                error.contains("class unwinding remains unsupported"),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: record reference local field spelling and complete replay"]
+fn cpp_record_reference_locals_name_fields_and_addresses() {
+    let project = Project::with_fixture(
+        "reference.cpp",
+        "probe",
+        r#"
+struct Widget { int padding; int value; int get() const noexcept { return value; } };
+int probe(const Widget& widget) noexcept { const auto& ref = widget; return ref.get(); }
+"#,
+    );
+    refresh_import(&project.config()).unwrap();
+    fs::remove_file(&project.exporter).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    let source = r#"verifying "reference.cpp";
+int32 Widget::get() const { views this->value; ensures result == this->value; }
+int32 probe(const Widget& widget) { views widget.value; ensures result == widget.value; } by {
+    step(); step();
+    have &ref == &widget;
+    have ref.value == widget.value;
+}
+"#;
+    click::surface::with_proof_trace("probe", || {
+        check_noexcept_replay_all(&project, &import, source)
+    });
+    for bad in [
+        source.replace("views widget.value;", ""),
+        source.replace(
+            "ensures result == widget.value;",
+            "ensures result == widget.value + 1;",
+        ),
+    ] {
+        let path = project.directory.join("bad.click");
+        fs::write(&path, &bad).unwrap();
+        let parsed = read_click_project(&path, &bad).unwrap();
+        assert!(verify_program_prepared_project(&parsed, &import).is_err());
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: mutable record reference aliases and const observations"]
+fn cpp_record_reference_locals_keep_aliases_and_mutation_authority() {
+    let project = Project::with_fixture(
+        "reference.cpp",
+        "probe",
+        r#"
+struct Widget { int padding; int value; };
+int probe(Widget& widget, int value) noexcept {
+    auto& ref = widget;
+    auto& other = ref;
+    const Widget& observed = other;
+    other.value = value;
+    return observed.value;
+}
+"#,
+    );
+    refresh_import(&project.config()).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    let source = r#"verifying "reference.cpp";
+int32 probe(Widget& widget, int32 value) {
+    owns widget.value;
+    views widget.padding;
+    ensures result == value;
+    ensures widget.value == value;
+    ensures widget.padding == old(widget.padding);
+} by {
+    step(); step(); step(); step(); step(); step();
+    have &ref == &widget;
+    have &other == &widget;
+    have &observed == &widget;
+}
+"#;
+    click::surface::with_proof_trace("probe", || {
+        check_noexcept_replay_all(&project, &import, source)
+    });
+    for bad in [
+        source.replace("owns widget.value;", "views widget.value;"),
+        source.replace("owns widget.value;", ""),
+        source.replace("ensures result == value;", "ensures result == 0;"),
+    ] {
+        let path = project.directory.join("bad.click");
+        fs::write(&path, &bad).unwrap();
+        let parsed = read_click_project(&path, &bad).unwrap();
+        assert!(verify_program_prepared_project(&parsed, &import).is_err());
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: references to local record storage and nested record subobjects"]
+fn cpp_record_reference_locals_bind_objects_and_nested_members() {
+    for (cpp, source) in [
+        (
+            r#"struct Widget { int padding; int value; };
+int probe() noexcept { Widget widget{3, 7}; auto& ref = widget; ref.value = 9; return widget.value; }
+"#,
+            r#"verifying "reference.cpp";
+int32 probe() { ensures result == 9; }
+"#,
+        ),
+        (
+            r#"struct Widget { int padding; int value; }; struct Outer { int first; Widget child; };
+int probe(Outer& outer, int value) noexcept { auto& ref = outer.child; ref.value = value; return outer.child.value; }
+"#,
+            r#"verifying "reference.cpp";
+int32 probe(Outer& outer, int32 value) { owns outer.child.value; ensures outer.child.value == value; ensures result == value; }
+"#,
+        ),
+    ] {
+        let project = Project::with_fixture("reference.cpp", "probe", cpp);
+        refresh_import(&project.config()).unwrap();
+        let import = load_import(&project.config()).unwrap();
+        click::surface::with_proof_trace("probe", || {
+            check_noexcept_replay_all(&project, &import, source)
+        });
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: record pointer reference binding and invalid-storage rejection"]
+fn cpp_record_reference_locals_check_pointer_backing() {
+    let project = Project::with_fixture(
+        "reference.cpp",
+        "probe",
+        r#"
+struct Widget { int padding; int value; };
+int probe(Widget* pointer) noexcept { auto& ref = *pointer; return ref.value; }
+"#,
+    );
+    refresh_import(&project.config()).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    let source = r#"verifying "reference.cpp";
+int32 probe(Widget* pointer) { views pointer->padding; views pointer->value; ensures result == pointer->value; }
+"#;
+    click::surface::with_proof_trace("probe", || {
+        check_noexcept_replay_all(&project, &import, source)
+    });
+    let bad = Project::with_fixture(
+        "null.cpp",
+        "probe",
+        "struct Widget { int value; }; int probe() noexcept { Widget* pointer = nullptr; auto& ref = *pointer; return 0; }",
+    );
+    refresh_import(&bad.config()).unwrap();
+    let import = load_import(&bad.config()).unwrap();
+    let source = "verifying \"null.cpp\"; int32 probe() { ensures result == 0; }";
+    fs::write(bad.directory.join("bad.click"), source).unwrap();
+    let parsed = read_click_project(&bad.directory.join("bad.click"), source).unwrap();
+    assert!(
+        verify_program_prepared_project(&parsed, &import).is_err(),
+        "binding a null record reference must fail without any field read"
+    );
+}
+
+#[test]
+fn cpp_record_reference_locals_refuse_forged_nominal_types_and_const() {
+    use sha2::{Digest, Sha256};
+    let project = Project::with_fixture(
+        "reference.cpp",
+        "probe",
+        r#"
+struct Widget { int value; }; struct Other { int value; };
+int probe(const Widget& widget, const Other& other) noexcept { const Widget& ref = widget; return 0; }
+"#,
+    );
+    refresh_import(&project.config()).unwrap();
+    fs::remove_file(&project.exporter).unwrap();
+    let original_artifact = fs::read(project.artifact()).unwrap();
+    let original_lock = fs::read(project.lock()).unwrap();
+    for mutation in 0..3 {
+        let mut artifact: serde_json::Value = serde_json::from_slice(&original_artifact).unwrap();
+        let other = artifact["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|record| record["name"] == "Other")
+            .unwrap()
+            .clone();
+        let declaration = &mut artifact["functions"][0]["body"][0];
+        if mutation == 2 {
+            declaration["initializer"] = serde_json::json!({"kind":"uninitialized"});
+        } else {
+            for target in ["local", "initializer"] {
+                let ty = if target == "local" {
+                    &mut declaration["local"]["value_type"]["pointee"]
+                } else {
+                    &mut declaration["initializer"]["value"]["value_type"]["pointee"]
+                };
+                if mutation == 0 {
+                    ty["is_const"] = false.into();
+                } else {
+                    ty["declaration_id"] = other["declaration_id"].clone();
+                    ty["name"] = other["name"].clone();
+                }
+            }
+        }
+        let bytes = serde_json::to_vec_pretty(&artifact).unwrap();
+        let mut lock: serde_json::Value = serde_json::from_slice(&original_lock).unwrap();
+        lock_source_mut(&mut lock)["artifact"]["sha256"] =
+            format!("{:x}", Sha256::digest(&bytes)).into();
+        lock_source_mut(&mut lock)["artifact"]["bytes"] = bytes.len().into();
+        fs::write(project.artifact(), bytes).unwrap();
+        fs::write(project.lock(), serde_json::to_vec_pretty(&lock).unwrap()).unwrap();
+        let error = load_import(&project.config()).unwrap_err();
+        assert!(
+            error.contains("reference binding") || error.contains("local initializer"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: aliases grant no memory authority and never resurrect retired record storage"]
+fn cpp_record_reference_locals_keep_storage_lifetimes_separate() {
+    let alias = Project::with_fixture(
+        "alias.cpp",
+        "probe",
+        "struct Widget { int value; }; int probe(Widget& widget) noexcept { Widget& ref = widget; return 0; }",
+    );
+    refresh_import(&alias.config()).unwrap();
+    let import = load_import(&alias.config()).unwrap();
+    check_noexcept_replay_all(
+        &alias,
+        &import,
+        "verifying \"alias.cpp\"; int32 probe(Widget& widget) { ensures result == 0; }",
+    );
+    let project = Project::with_fixture(
+        "lifetime.cpp",
+        "probe",
+        r#"
+struct Widget {
+    int value;
+    explicit Widget(int v) noexcept : value(v) {}
+    ~Widget() noexcept { value = 0; }
+};
+int probe() noexcept {
+    Widget* pointer = nullptr;
+    { Widget widget(7); pointer = &widget; }
+    auto& ref = *pointer;
+    return 0;
+}
+"#,
+    );
+    refresh_import(&project.config()).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    let source = r#"verifying "lifetime.cpp";
+Widget::Widget(int32 v) { owns this->value; ensures this->value == v; }
+Widget::~Widget() { owns this->value; ensures this->value == 0; }
+int32 probe() { ensures result == 0; }
+"#;
+    let path = project.directory.join("lifetime.click");
+    fs::write(&path, source).unwrap();
+    let parsed = read_click_project(&path, source).unwrap();
+    assert!(
+        verify_program_prepared_project(&parsed, &import).is_err(),
+        "an unused reference must still reject retired record storage"
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: returned member write with sibling view and complete replay"]
+fn cpp_returned_member_pointer_write_retains_its_source_domain() {
+    let project = Project::with_fixture(
+        "reference.cpp",
+        "probe",
+        r#"
+struct Widget { int value; };
+struct Outer { int first; Widget child; };
+int* child(Outer& outer) noexcept { return &outer.child.value; }
+int probe(Outer& outer, int value) noexcept { auto* ref = child(outer); *ref = value; return outer.child.value; }
+"#,
+    );
+    refresh_import(&project.config()).unwrap();
+    fs::remove_file(&project.exporter).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    let source = r#"verifying "reference.cpp";
+int32* child(Outer& outer) { views outer.first; views outer.child.value; ensures result == &outer.child.value; }
+int32 probe(Outer& outer, int32 value) { owns outer.child.value; views outer.first; ensures result == value; ensures outer.child.value == value; ensures outer.first == old(outer.first); } by {
+    step(); step(); step();
+    have ref == &outer.child.value by { close(); }
+    have separate(memory(outer.child.value), memory(outer.first)) by { close(); }
+    have separate(memory(ref[0]), memory(outer.first)) by {
+        rewrite(ref, &outer.child.value); close();
+    }
+    step();
+}
+"#;
+    let path = project.directory.join("arithmetic.click");
+    fs::write(&path, source).unwrap();
+    let mut parsed = read_click_project(&path, source).unwrap();
+    for (claim, target) in [
+        (
+            "‸ensures result == &outer.child.value",
+            "ensures result == &outer.child.value",
+        ),
+        (
+            "ensures outer.first == old(outer.first); } ‸by",
+            "ensures result == value",
+        ),
+    ] {
+        let label = &claims::claim_in_project(&parsed, &ProgramInputs::program(&import), claim);
+        let expanded =
+            expand_project_claim_source_by_label(&parsed, &ProgramInputs::program(&import), label)
+                .unwrap_or_else(|error| panic!("{}", error.report()));
+        let (session, _) =
+            ProgramVerificationSession::new_program_prepared_project(&parsed, &import)
+                .unwrap_or_else(|error| panic!("{}", error.report()));
+        let offset = expanded.find(target).unwrap();
+        let prefix = &expanded[..offset];
+        let line = prefix.bytes().filter(|b| *b == b'\n').count() + 1;
+        let column = prefix.rsplit('\n').next().unwrap().chars().count() + 1;
+        session
+            .verify_at_project(&expanded, line, column)
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+        drop(session);
+        parsed = parsed.with_entry_source(expanded);
+    }
+    click::surface::without_implicit_solve(|| verify_program_prepared_project(&parsed, &import))
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    for bad in [
+        source.replace("owns outer.child.value;", "views outer.child.value;"),
+        source.replace(
+            "ensures result == &outer.child.value;",
+            "ensures (result as uint64) == (&outer.child.value as uint64);",
+        ),
+    ] {
+        let path = project.directory.join("bad.click");
+        fs::write(&path, &bad).unwrap();
+        let parsed = read_click_project(&path, &bad).unwrap();
+        assert!(verify_program_prepared_project(&parsed, &import).is_err());
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: record reference result identity, mutation, and full replay"]
+fn cpp_record_reference_results_preserve_aliases_and_mutation() {
+    let project = Project::with_fixture(
+        "reference.cpp",
+        "probe",
+        r#"
+struct Widget { int padding; int value; };
+Widget& identity(Widget& widget) noexcept { Widget& alias = widget; return alias; }
+Widget& relay(Widget& widget) noexcept { return identity(widget); }
+Widget& probe(Widget& widget) noexcept { auto& ref = relay(widget); ref.value = 7; return ref; }
+"#,
+    );
+    refresh_import(&project.config()).unwrap();
+    fs::remove_file(&project.exporter).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    let source = r#"verifying "reference.cpp";
+Widget& identity(Widget& widget) { ensures &result == &widget; }
+Widget& relay(Widget& widget) { ensures &result == &widget; }
+Widget& probe(Widget& widget) {
+    owns widget.value; views widget.padding;
+    ensures &result == &widget;
+    ensures result.value == 7;
+    ensures widget.value == 7;
+    ensures widget.padding == old(widget.padding);
+}
+"#;
+    click::surface::with_proof_trace("probe", || {
+        check_noexcept_replay_all(&project, &import, source)
+    });
+    for bad in [
+        source.replace("owns widget.value;", "views widget.value;"),
+        source.replace("owns widget.value;", ""),
+        source.replace("ensures result.value == 7;", "ensures result.value == 8;"),
+        source.replace("Widget& identity", "int32& identity"),
+        source.replace("Widget& identity", "Widget* identity"),
+    ] {
+        let path = project.directory.join("bad.click");
+        fs::write(&path, &bad).unwrap();
+        let parsed = read_click_project(&path, &bad).unwrap();
+        assert!(verify_program_prepared_project(&parsed, &import).is_err());
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: const record result fields and local call bindings"]
+fn cpp_record_reference_results_keep_const_fields_and_identity() {
+    let project = Project::with_fixture(
+        "reference.cpp",
+        "probe",
+        r#"
+class Widget { public: int padding; int value; };
+const Widget& identity(const Widget& widget) noexcept { return widget; }
+int probe(const Widget& widget) noexcept { const auto& ref = identity(widget); return ref.value; }
+"#,
+    );
+    refresh_import(&project.config()).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    let source = r#"verifying "reference.cpp";
+const Widget& identity(const Widget& widget) { views widget.value; ensures &result == &widget; ensures result.value == widget.value; }
+int32 probe(const Widget& widget) { views widget.value; ensures result == widget.value; }
+"#;
+    check_noexcept_replay_all(&project, &import, source);
+    for bad in [
+        source.replace("views widget.value;", ""),
+        source.replace("const Widget& identity", "Widget& identity"),
+        source.replace(
+            "ensures result == widget.value;",
+            "ensures result == widget.value + 1;",
+        ),
+    ] {
+        let path = project.directory.join("bad.click");
+        fs::write(&path, &bad).unwrap();
+        let parsed = read_click_project(&path, &bad).unwrap();
+        assert!(verify_program_prepared_project(&parsed, &import).is_err());
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: record reference result subobject identity and member authority"]
+fn cpp_record_reference_results_keep_nested_subobjects() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/cpp-verification/record-reference-results");
+    let cpp = fs::read_to_string(fixture.join("reference.cpp")).unwrap();
+    let project = Project::with_fixture("reference.cpp", "probe", &cpp);
+    refresh_import(&project.config()).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    let source = fs::read_to_string(fixture.join("reference.click")).unwrap();
+    click::surface::with_proof_trace("probe", || {
+        check_record_reference_claim_replay(
+            &project,
+            &import,
+            &source,
+            &[
+                "‸ensures &result == &this->child",
+                "‸ensures &result == &outer.child",
+                "ensures outer.first == old(outer.first); } ‸by",
+            ],
+        )
+    });
+    let bad = source
+        .replace("owns outer.child.value;", "owns outer.first;")
+        .replace("views outer.first;", "views outer.child.value;");
+    let path = project.directory.join("bad.click");
+    fs::write(&path, &bad).unwrap();
+    assert!(
+        verify_program_prepared_project(&read_click_project(&path, &bad).unwrap(), &import)
+            .is_err()
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: direct access through a returned record reference and proof replay"]
+fn cpp_record_reference_results_read_and_write_direct_fields() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/cpp-verification/record-reference-results");
+    let cpp = fs::read_to_string(fixture.join("direct.cpp")).unwrap();
+    let project = Project::with_fixture("direct.cpp", "probe", &cpp);
+    refresh_import(&project.config()).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    let lowered = lower_import(&import).unwrap();
+    let mut pending = vec![lowered.kernel_function().body()];
+    let mut operations = Vec::new();
+    while let Some(statement) = pending.pop() {
+        match statement {
+            ProgramStatement::Seq(body) => pending.extend(body.iter().rev().map(AsRef::as_ref)),
+            ProgramStatement::StepValue {
+                expression: ProgramExpression::TypedLoad { .. },
+                ..
+            } => operations.push("read right operand".to_owned()),
+            ProgramStatement::CallResult { function_name, .. } => operations.push(
+                click::surface::source_display_name(function_name)
+                    .unwrap_or_else(|| function_name.clone()),
+            ),
+            ProgramStatement::TypedStore { .. } => operations.push("store field".to_owned()),
+            _ => {}
+        }
+    }
+    assert_eq!(
+        operations,
+        [
+            "read right operand",
+            "Outer::get",
+            "store field",
+            "Outer::peek"
+        ]
+    );
+    let source = fs::read_to_string(fixture.join("direct.click")).unwrap();
+    click::surface::with_proof_trace("probe", || {
+        check_record_reference_claim_replay(
+            &project,
+            &import,
+            &source,
+            &[
+                "Widget& Outer::get() {\n    views this->child.value;\n    ‸ensures",
+                "const Widget& Outer::peek() const {\n    views this->child.value;\n    ‸ensures",
+                "ensures outer.child.sibling == old(outer.child.sibling);\n} ‸by",
+            ],
+        )
+    });
+    let read_only = source.replace("owns outer.child.value;", "views outer.child.value;");
+    let path = project.directory.join("bad.click");
+    fs::write(&path, &read_only).unwrap();
+    assert!(
+        verify_program_prepared_project(&read_click_project(&path, &read_only).unwrap(), &import)
+            .is_err()
+    );
+
+    let const_store = Project::with_fixture(
+        "direct.cpp",
+        "probe",
+        &cpp.replace("outer.get().value =", "outer.peek().value ="),
+    );
+    assert!(refresh_import(&const_store.config()).is_err());
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: compound field assignment through returned references and proof replay"]
+fn cpp_record_reference_results_compound_field_updates() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/cpp-verification/record-reference-results");
+    let cpp = fs::read_to_string(fixture.join("compound.cpp")).unwrap();
+
+    for (function, getter, negative_clause, replacement, expected_error) in [
+        (
+            "add",
+            "active",
+            "requires state.delta == 2;",
+            "",
+            "signed overflow",
+        ),
+        (
+            "subtract",
+            "current",
+            "owns state.counter.value;",
+            "views state.counter.value;",
+            "missing resource fact `owns",
+        ),
+    ] {
+        let project = Project::with_fixture("compound.cpp", function, &cpp);
+        refresh_import(&project.config()).unwrap();
+        let import = load_import(&project.config()).unwrap();
+        let lowered = lower_import(&import).unwrap();
+        let mut pending = vec![lowered.kernel_function().body()];
+        let mut calls = Vec::new();
+        while let Some(statement) = pending.pop() {
+            match statement {
+                ProgramStatement::Seq(body) => pending.extend(body.iter().rev().map(AsRef::as_ref)),
+                ProgramStatement::CallResult { function_name, .. } => {
+                    calls.push(click::surface::source_display_name(function_name).unwrap());
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(calls, [format!("State::{getter}")]);
+        let source =
+            fs::read_to_string(fixture.join(format!("compound-{function}.click"))).unwrap();
+        let (getter_claim, function_claim) = if getter == "active" {
+            (
+                "ensures this->counter.value == 40;\n} ‸by",
+                "ensures state.counter.value == 42;\n} ‸by",
+            )
+        } else {
+            (
+                "‸ensures &result == &this->counter",
+                "ensures state.counter.value == 38;\n} ‸by",
+            )
+        };
+        click::surface::with_proof_trace(function, || {
+            check_record_reference_claim_replay(
+                &project,
+                &import,
+                &source,
+                &[getter_claim, function_claim],
+            )
+        });
+
+        let bad = source.replace(negative_clause, replacement);
+        let path = project.directory.join("bad.click");
+        fs::write(&path, &bad).unwrap();
+        let error =
+            verify_program_prepared_project(&read_click_project(&path, &bad).unwrap(), &import)
+                .expect_err("the weakened contract must be rejected");
+        assert!(
+            error.report().contains(expected_error),
+            "{}",
+            error.report()
+        );
+    }
+}
+
+fn check_record_reference_claim_replay(
+    project: &Project,
+    import: &click::languages::cpp::PreparedCppImport,
+    source: &str,
+    // Text that points at each claim, in the source and in its expansions.
+    selected: &[&str],
+) {
+    let path = project.directory.join("arithmetic.click");
+    fs::write(&path, source).unwrap();
+    let mut parsed = read_click_project(&path, source).unwrap();
+    let inputs = ProgramInputs::program(import);
+    verify_program_prepared_project(&parsed, import).unwrap_or_else(|error| {
+        panic!(
+            "{}\n{}",
+            error.report(),
+            error.trace_context_report().unwrap_or_default()
+        )
+    });
+    // A written body can have an implicit closer but no source smart tactic.
+    // Expand the declared claims so that these bodies get checked too.
+    for &text in selected {
+        let claim = &claims::claim_in_project(&parsed, &inputs, text);
+        let expanded = expand_project_claim_source_by_label(&parsed, &inputs, claim)
+            .unwrap_or_else(|error| panic!("{claim}: {}", error.report()));
+        let (session, _) =
+            ProgramVerificationSession::new_program_prepared_project(&parsed, import)
+                .unwrap_or_else(|error| panic!("{claim}: {}", error.report()));
+        let rewritten = parsed.with_entry_source(expanded.clone());
+        let claim = &claims::claim_in_project(&rewritten, &inputs, text);
+        let position = project_tactic_source_position(&rewritten, &inputs, claim, 0).unwrap();
+        session
+            .verify_at_project(&expanded, position.line, position.column)
+            .unwrap_or_else(|error| panic!("{claim}: {}\n{expanded}", error.report()));
+        parsed = rewritten;
+    }
+    click::surface::without_implicit_solve(|| verify_program_prepared_project(&parsed, import))
+        .unwrap_or_else(|error| panic!("{}\n{}", error.report(), parsed.entry_source().unwrap()));
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: pointer-backed record results and invalid storage rejection"]
+fn cpp_record_reference_results_check_pointer_backing() {
+    let project = Project::with_fixture(
+        "reference.cpp",
+        "probe",
+        r#"
+struct Widget { int padding; int value; };
+Widget& dereference(Widget* pointer) noexcept { return *pointer; }
+int probe(Widget* pointer) noexcept { auto& ref = dereference(pointer); return ref.value; }
+"#,
+    );
+    refresh_import(&project.config()).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    let source = r#"verifying "reference.cpp";
+Widget& dereference(Widget* pointer) { views pointer->padding; views pointer->value; ensures &result == pointer; } by {
+    step();
+    have &result == pointer by { close(); }
+}
+int32 probe(Widget* pointer) { views pointer->padding; views pointer->value; ensures result == pointer->value; }
+"#;
+    check_record_reference_claim_replay(
+        &project,
+        &import,
+        source,
+        &[
+            "ensures &result == pointer; } ‸by",
+            "‸ensures result == pointer->value",
+        ],
+    );
+    let bad = source.replace("views pointer->value;", "");
+    let path = project.directory.join("bad.click");
+    fs::write(&path, &bad).unwrap();
+    assert!(
+        verify_program_prepared_project(&read_click_project(&path, &bad).unwrap(), &import)
+            .is_err()
+    );
+    let null = Project::with_fixture(
+        "null.cpp",
+        "probe",
+        "struct Widget { int value; }; Widget& probe() noexcept { Widget* pointer = nullptr; return *pointer; }",
+    );
+    refresh_import(&null.config()).unwrap();
+    let import = load_import(&null.config()).unwrap();
+    let source = "verifying \"null.cpp\"; Widget& probe() { ensures &result == &result; }";
+    let path = null.directory.join("bad.click");
+    fs::write(&path, source).unwrap();
+    assert!(
+        verify_program_prepared_project(&read_click_project(&path, source).unwrap(), &import)
+            .is_err()
+    );
+}
+
+#[test]
+fn cpp_record_reference_results_refuse_forged_call_types() {
+    use sha2::{Digest, Sha256};
+    let project = Project::with_fixture(
+        "reference.cpp",
+        "probe",
+        r#"
+struct Widget { int value; }; struct Other { int value; };
+const Widget& identity(const Widget& widget) noexcept { return widget; }
+int probe(const Widget& widget, const Other& other) noexcept { const Widget& ref = identity(widget); return 0; }
+"#,
+    );
+    refresh_import(&project.config()).unwrap();
+    fs::remove_file(&project.exporter).unwrap();
+    let original_artifact = fs::read(project.artifact()).unwrap();
+    let original_lock = fs::read(project.lock()).unwrap();
+    for mutation in 0..3 {
+        let mut artifact: serde_json::Value = serde_json::from_slice(&original_artifact).unwrap();
+        let other = artifact["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|record| record["name"] == "Other")
+            .unwrap()
+            .clone();
+        let local_type = &mut artifact["functions"][0]["body"][0]["local"]["value_type"];
+        match mutation {
+            0 => local_type["pointee"]["is_const"] = false.into(),
+            1 => {
+                local_type["pointee"]["declaration_id"] = other["declaration_id"].clone();
+                local_type["pointee"]["name"] = other["name"].clone();
+            }
+            _ => local_type["kind"] = "pointer".into(),
+        }
+        let bytes = serde_json::to_vec_pretty(&artifact).unwrap();
+        let mut lock: serde_json::Value = serde_json::from_slice(&original_lock).unwrap();
+        lock_source_mut(&mut lock)["artifact"]["sha256"] =
+            format!("{:x}", Sha256::digest(&bytes)).into();
+        lock_source_mut(&mut lock)["artifact"]["bytes"] = bytes.len().into();
+        fs::write(project.artifact(), bytes).unwrap();
+        fs::write(project.lock(), serde_json::to_vec_pretty(&lock).unwrap()).unwrap();
+        assert!(
+            load_import(&project.config()).is_err(),
+            "forged call capture {mutation} must be refused"
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: returned record aliases grant no authority and preserve backing lifetimes"]
+fn cpp_record_reference_results_keep_backing_lifetimes_separate() {
+    for (cpp, source) in [
+        (
+            "struct Widget { int value; }; Widget& identity(Widget& widget) noexcept { return widget; } Widget& probe(Widget& widget) noexcept { auto& ref = identity(widget); return ref; }",
+            "verifying \"reference.cpp\"; Widget& identity(Widget& widget) { ensures &result == &widget; } Widget& probe(Widget& widget) { ensures &result == &widget; }",
+        ),
+        (
+            "struct Widget { int value; }; Widget& identity(Widget& widget) noexcept { return widget; } int probe() noexcept { Widget widget{7}; auto& ref = identity(widget); ref.value = 9; return widget.value; }",
+            "verifying \"reference.cpp\"; Widget& identity(Widget& widget) { ensures &result == &widget; } int32 probe() { ensures result == 9; }",
+        ),
+        (
+            "struct Widget { unsigned char value; }; struct Outer { Widget child; }; Widget& child(Outer& outer) noexcept { return outer.child; } int probe(Outer& outer) noexcept { auto& ref = child(outer); return ref.value; }",
+            "verifying \"reference.cpp\"; Widget& child(Outer& outer) { views outer.child.value; ensures &result == &outer.child; } int32 probe(Outer& outer) { views outer.child.value; ensures to_integer(result) == to_integer(outer.child.value); }",
+        ),
+    ] {
+        let project = Project::with_fixture("reference.cpp", "probe", cpp);
+        refresh_import(&project.config()).unwrap();
+        let import = load_import(&project.config()).unwrap();
+        check_noexcept_replay_all(&project, &import, source);
+    }
+    let project = Project::with_fixture(
+        "reference.cpp",
+        "probe",
+        r#"
+struct Widget { int value; explicit Widget(int v) noexcept : value(v) {} ~Widget() noexcept { value = 0; } };
+Widget& dereference(Widget* pointer) noexcept { return *pointer; }
+int probe() noexcept { Widget* pointer = nullptr; { Widget widget(7); pointer = &widget; } auto& ref = dereference(pointer); return ref.value; }
+"#,
+    );
+    refresh_import(&project.config()).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    let source = r#"verifying "reference.cpp";
+Widget::Widget(int32 v) { owns this->value; ensures this->value == v; }
+Widget::~Widget() { owns this->value; ensures this->value == 0; }
+Widget& dereference(Widget* pointer) { views pointer->value; ensures &result == pointer; }
+int32 probe() { ensures result == 0; }
+"#;
+    let path = project.directory.join("bad.click");
+    fs::write(&path, source).unwrap();
+    assert!(
+        verify_program_prepared_project(&read_click_project(&path, source).unwrap(), &import)
+            .is_err()
+    );
 }

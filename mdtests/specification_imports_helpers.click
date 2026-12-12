@@ -5,13 +5,13 @@ contract int32 ImportedIdentity(int32 x) {
 }
 
 int32 imported_helper(int32 x) {
-    ensures result == x by { execute(); simp(); }
+    ensures result == x;
 }
 
 tactic retain_equal(x: int32, y: int32) {
     requires x == y;
     ensures x == y;
-} by { have x == y by assumption(); }
+} by { have x == y by close(); }
 
 resource imported_cell(p: int32*) {
     field value: int32;
@@ -25,9 +25,9 @@ void imported_keep(int32* p) {
     ensures after.value == old(before.value);
 } by {
     unfold(before);
-    execute();
+    step_until(function.exit);
     let after = fold(imported_cell(p), { value: *p });
-    simp();
+    close();
 }
 
 tactic imported_rename(p: int32*) {

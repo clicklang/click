@@ -39,24 +39,15 @@ void needs_two(int32* p, int32* q) {
     owns u: other_at(q);
     ensures t.model == old(t.model);
     ensures u.model == old(u.model);
-} by {
-    execute();
-    simp();
 }
 
 int32 accept(void (*step)(int32*, int32*)) {
     requires PreserveOne(step);
     ensures result == 0;
-} by {
-    execute();
-    simp();
 }
 
 int32 caller() {
     ensures result == 0;
-} by {
-    execute();
-    simp();
 }
 ```
 
@@ -66,7 +57,7 @@ prove it explicitly:
 theorem needs_two_is_preserve_one() executes needs_two(int32* p, int32* q) {
     ensures PreserveOne(&needs_two) as { root: r1 } by {
         step(needs_two, { t: r1, u: r2 });
-        simp();
+        close();
     }
 }
 ```

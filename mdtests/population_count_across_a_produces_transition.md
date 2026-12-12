@@ -25,11 +25,9 @@ void object_retain(int32* obj) {
     ensures count(object_ref(obj)) == 1;
 } by {
     fold(object_ref(obj));
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: ensures count(object_ref(obj)) == 1
+fail: ensures to_integer(count(object_ref(obj))) == 1
 ```

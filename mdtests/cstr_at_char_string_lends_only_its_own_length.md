@@ -17,7 +17,7 @@ uint64 measure(const char *src, uint64 n)
 ```
 
 ```click
-import click::cstr;
+import click::c::string;
 
 verifying "cstr_at_char_string_lends_only_its_own_length.c";
 
@@ -29,12 +29,9 @@ extern uint64 string_length(const char* s, uint64 n) {
 uint64 measure(const char* src, uint64 n) {
     views cstr_at(src, n);
     ensures result == n + 1u64;
-} by {
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: selected resource `views cstr_at(src, n + 1u64)`
+fail: `views cstr_at(src, n + 1u64)`
 ```

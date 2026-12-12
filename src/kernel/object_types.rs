@@ -20,12 +20,67 @@ pub(super) fn nominal_class(class: &effective_type::CAccessClass) -> bool {
 /// is indexed like other admitted pointer evidence; opaque application nodes
 /// supply no evidence. The class is visible in the ordinary fact printer.
 pub(super) fn checked_call_type_fact(
-    value: &CValue,
+    value: &ProgramValue,
     class: &effective_type::CAccessClass,
 ) -> Proposition {
     Proposition::Predicate {
-        name: format!("object_type[{class}]"),
-        arguments: vec![Term::CValue(value.clone())],
+        name: object_type_predicate_name(class),
+        arguments: vec![Term::ProgramValue((value.clone()).into())],
+    }
+}
+
+/// The predicate name of the fact that the object `p` points to is of
+/// `class`: `object_type[T]` for the C type `T` of `class`, written
+/// `is_a<T>(p)` in Surface.
+pub(crate) fn object_type_predicate_name(class: &effective_type::CAccessClass) -> String {
+    format!("object_type[{}]", object_class_spelling(class))
+}
+
+/// Whether `name` is an [`object_type_predicate_name`].
+pub(crate) fn is_object_type_predicate_name(name: &str) -> bool {
+    object_type_predicate_spelling(name).is_some()
+}
+
+/// The C type an [`object_type_predicate_name`] names.
+pub(crate) fn object_type_predicate_spelling(name: &str) -> Option<&str> {
+    name.strip_prefix("object_type[")?.strip_suffix(']')
+}
+
+/// The object class an [`object_type_predicate_name`] names, when it is
+/// one `is_a<T>(p)` can write: `struct S`, or a pointer to one, `struct
+/// S*`. The struct's identity is its tag, so the class is known without its
+/// layout.
+pub(crate) fn object_type_predicate_class(name: &str) -> Option<effective_type::CAccessClass> {
+    use effective_type::{CAccessClass, CPointeeBase, CStructClass};
+    let spelling = object_type_predicate_spelling(name)?;
+    let without_stars = spelling.trim_end_matches('*');
+    let depth = u8::try_from(spelling.len() - without_stars.len()).ok()?;
+    let tag = without_stars.strip_prefix("struct ")?;
+    if tag.is_empty() || !tag.chars().all(|c| c == '_' || c.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let class = CStructClass::opaque(tag);
+    Some(if depth == 0 {
+        CAccessClass::Struct(class)
+    } else {
+        CAccessClass::Pointer {
+            base: CPointeeBase::Struct(class),
+            depth,
+        }
+    })
+}
+
+/// The C type of an object class: `struct S`, or a pointer to one,
+/// `struct S*`. A class with no C spelling keeps the kernel's.
+pub(crate) fn object_class_spelling(class: &effective_type::CAccessClass) -> String {
+    use effective_type::{CAccessClass, CPointeeBase};
+    match class {
+        CAccessClass::Struct(class) => format!("struct {}", class.tag()),
+        CAccessClass::Pointer {
+            base: CPointeeBase::Struct(class),
+            depth,
+        } => format!("struct {}{}", class.tag(), "*".repeat(usize::from(*depth))),
+        other => other.to_string(),
     }
 }
 
@@ -34,7 +89,7 @@ pub(crate) fn is_checked_call_type_fact(fact: &Proposition) -> bool {
     matches!(
         fact,
         Proposition::Predicate { name, arguments }
-            if arguments.len() == 1 && name.starts_with("object_type[")
+            if arguments.len() == 1 && is_object_type_predicate_name(name)
     )
 }
 
@@ -130,49 +185,42 @@ impl std::hash::Hash for ObjectTypeEvidence {
     }
 }
 
-pub(super) fn merge_pointer_results<'a>(
-    results: impl Iterator<Item = Option<&'a PurePointerResult>>,
+/// Native function proofs retain their producer's outcomes. Reading them
+/// does not parse or re-check the theorem that the same producer emitted.
+pub(in crate::kernel) fn published_execution_pointer_result<'a>(
+    executions: impl IntoIterator<Item = &'a super::CheckedFunctionExecution>,
 ) -> Option<Arc<PurePointerResult>> {
-    let mut merged = PurePointerResult {
-        classes: BTreeSet::new(),
-        arguments: BTreeSet::new(),
-    };
-    let mut seen = std::collections::HashSet::new();
-    for result in results {
-        let result = result?;
-        if !seen.insert(result as *const PurePointerResult) {
-            continue;
-        }
-        merged.classes.extend(result.classes.iter().cloned());
-        merged.arguments.extend(&result.arguments);
-    }
-    Some(Arc::new(merged))
+    pointer_result_from_outcomes(
+        executions
+            .into_iter()
+            .flat_map(|execution| execution.published_outcomes.iter())
+            .map(|publication| Some(publication.specification().outcome())),
+    )
 }
 
-pub(super) fn execution_pointer_result(
-    cases: &[Vec<CContractPathSet>],
+fn pointer_result_from_outcomes<'a>(
+    outcomes: impl IntoIterator<Item = Option<&'a FunctionOutcome>>,
 ) -> Option<Arc<PurePointerResult>> {
     let mut result = PurePointerResult {
         classes: BTreeSet::new(),
         arguments: BTreeSet::new(),
     };
-    for path in cases.iter().flatten().flat_map(|set| &set.paths) {
-        let CFunctionOutcome::Return {
-            value: CValue::Pointer(pointer),
-            state,
-        } = super::api::path_function_outcome(path)?
-        else {
+    for outcome in outcomes {
+        let FunctionOutcome::Return { value, state } = outcome? else {
+            continue;
+        };
+        let Some(pointer) = value.pointer() else {
             continue;
         };
         if pointer.is_null() {
             continue;
         }
         let evidence = pointer.object_origin_evidence().cloned().or_else(|| {
-            (pointer.offset == PointerOffsetTerm::Constant(0))
+            matches!(pointer.offset.view(), OffsetView::Constant(0))
                 .then(|| {
                     state
                         .memory()
-                        .declared_class(pointer.pointer())
+                        .declared_class(pointer.address())
                         .map(ObjectTypeEvidence::from)
                 })
                 .flatten()
@@ -193,63 +241,67 @@ pub(super) fn execution_pointer_result(
 
 pub(super) fn check_requirements(
     name: &str,
-    parameters: &[CParameter],
+    parameters: &[ProgramParameter],
     requirements: &ObjectTypeRequirements,
-    values: &mut [CValue],
-    memory: &CMemory,
+    values: &mut [ProgramValue],
+    memory: &SymbolicMemory,
     assumptions: &PureFactContext,
-) -> Option<CRuntimeError> {
-    check_requirement_slice(
-        name,
-        parameters,
-        requirements,
-        values,
-        memory,
-        assumptions,
-        0,
-    )
+) -> Option<RuntimeError> {
+    check_requirement_slice(name, parameters, requirements, values, 0, |value, class| {
+        refine_object_pointer_argument(value, class, memory, assumptions)
+    })
 }
 
 pub(super) fn check_value_requirements(
     name: &str,
-    interface: &CFunctionContractInterface,
-    values: &mut [CValue],
-    memory: &CMemory,
+    interface: &FunctionContractInterface,
+    values: &mut [crate::kernel::StoredProgramValue],
+    memory: &SymbolicMemory,
     assumptions: &PureFactContext,
-) -> Option<CRuntimeError> {
+) -> Option<RuntimeError> {
     check_requirement_slice(
         name,
         interface.value_parameters(),
         interface.object_type_requirements(),
         values,
-        memory,
-        assumptions,
         interface.parameters().len(),
+        |value, class| {
+            let Some(pointer) = value.value().pointer() else {
+                return false;
+            };
+            let mut refined = ProgramValue::Pointer(pointer.clone());
+            if !refine_object_pointer_argument(&mut refined, class, memory, assumptions) {
+                return false;
+            }
+            if !matches!(&refined, ProgramValue::Pointer(result) if result == pointer) {
+                *value = refined.into();
+            }
+            true
+        },
     )
 }
 
-fn check_requirement_slice(
+fn check_requirement_slice<V>(
     name: &str,
-    parameters: &[CParameter],
+    parameters: &[ProgramParameter],
     requirements: &ObjectTypeRequirements,
-    values: &mut [CValue],
-    memory: &CMemory,
-    assumptions: &PureFactContext,
+    values: &mut [V],
     offset: usize,
-) -> Option<CRuntimeError> {
+    mut refine: impl FnMut(&mut V, &crate::kernel::effective_type::CAccessClass) -> bool,
+) -> Option<RuntimeError> {
     requirements
         .range(offset..offset + parameters.len())
         .find_map(|(index, class)| {
             crate::instrumentation::record_deterministic_work(1);
             let local = index - offset;
             let Some(value) = values.get_mut(local) else {
-                return Some(CRuntimeError::FunctionContract(format!(
+                return Some(RuntimeError::FunctionContract(format!(
                     "call to `{name}` lacks value for typed parameter `{}`",
                     parameters[local].name()
                 )));
             };
-            (!refine_object_pointer_argument(value, class, memory, assumptions)).then(|| {
-            CRuntimeError::FunctionContract(format!(
+            (!refine(value, class)).then(|| {
+            RuntimeError::FunctionContract(format!(
                 "call to `{name}` parameter `{}` requires original object class `{class}` or null",
                 parameters[local].name()
             ))
@@ -258,7 +310,9 @@ fn check_requirement_slice(
 }
 
 mod contract_requirements;
-pub(super) use contract_requirements::{declared_requirements, declared_return_class};
+pub(super) use contract_requirements::{
+    declared_requirements, declared_return_class, result_nonnull,
+};
 
 #[cfg(test)]
 mod tests {
@@ -268,19 +322,18 @@ mod tests {
         CAccessClass::Struct(CStructClass::opaque("node"))
     }
     #[test]
-    fn declared_designations_supply_type_evidence_without_changing_pointer_views() {
-        let object = Pointer {
-            block: "declared_node".into(),
-            offset: PointerOffsetTerm::Constant(0),
-        };
-        let memory = CMemory::new().with_classed_block(object.block.clone(), Some(class()), 8);
-        let make = |designation| {
-            let CValue::Pointer(pointer) =
-                CValue::typed_pointer(Pointer::symbolic(Variable(900_010)), CType::Int32Pointer)
-            else {
+    fn declared_provenance_supply_type_evidence_without_changing_pointer_views() {
+        let object = Address::new("declared_node".into(), AddressOffset::constant(0));
+        let memory =
+            SymbolicMemory::new().with_classed_block(object.base.clone(), Some(class()), 8);
+        let make = |provenance| {
+            let ProgramValue::Pointer(pointer) = ProgramValue::typed_pointer(
+                Address::symbolic(Variable(900_010)),
+                ProgramType::Int32Pointer,
+            ) else {
                 unreachable!()
             };
-            CValue::Pointer(pointer.with_designation(Arc::new(designation)))
+            ProgramValue::Pointer(pointer.with_provenance(provenance))
         };
         let original = make(object.clone());
         let mut refined = original.clone();
@@ -290,24 +343,22 @@ mod tests {
             &memory,
             &PureFactContext::new(),
         ));
-        let (CValue::Pointer(before), CValue::Pointer(after)) = (&original, &refined) else {
+        let (ProgramValue::Pointer(before), ProgramValue::Pointer(after)) = (&original, &refined)
+        else {
             unreachable!()
         };
         assert!(after.supports_object_class(&class()));
-        assert_eq!(after.pointer(), before.pointer());
-        assert_eq!(after.designation(), before.designation());
-        assert_eq!(after.extent(), before.extent());
-        assert_eq!(after.extent_is_known(), before.extent_is_known());
-        assert_eq!(after.opaque_extent(), before.opaque_extent());
+        assert_eq!(after.address(), before.address());
+        assert_eq!(after.provenance(), before.provenance());
+        assert_eq!(after.bounds(), before.bounds());
+        assert_eq!(after.bounds_are_known(), before.bounds_are_known());
+        assert_eq!(after.bounds_owner(), before.bounds_owner());
 
         let other = CAccessClass::Struct(CStructClass::opaque("other"));
         for (mut value, declared) in [
-            (original.clone(), CMemory::new()),
+            (original.clone(), SymbolicMemory::new()),
             (
-                make(Pointer {
-                    offset: PointerOffsetTerm::Constant(4),
-                    ..object
-                }),
+                make(object.with_offset(AddressOffset::constant(4))),
                 memory.clone(),
             ),
             (
@@ -326,32 +377,34 @@ mod tests {
 
     #[test]
     fn unrequired_formal_origins_survive_pointer_words_without_becoming_type_evidence() {
-        let value =
-            CValue::typed_pointer(Pointer::symbolic(Variable(900_001)), CType::Int32Pointer)
-                .with_contract_pointer_object_class(Some(class()), None, 0, 42);
-        let CValue::Pointer(pointer) = value else {
+        let value = ProgramValue::typed_pointer(
+            Address::symbolic(Variable(900_001)),
+            ProgramType::Int32Pointer,
+        )
+        .with_contract_pointer_object_class(Some(class()), None, 0, 42);
+        let ProgramValue::Pointer(pointer) = value else {
             unreachable!()
         };
         assert!(!pointer.supports_object_class(&class()));
         let context = PureFactContext::new();
-        let word = super::super::eval::cast_c_value_to_type(
-            CValue::Pointer(pointer.clone()),
-            CType::UInt64,
+        let word = super::super::eval::cast_program_value_to_type(
+            ProgramValue::Pointer(pointer.clone()),
+            ProgramType::UInt64,
             super::super::eval::IntegerConversion::Modular,
             &mut Vec::new(),
             &context,
         )
         .unwrap();
-        assert!(matches!(word, CValue::PointerInteger(_)));
-        let decoded = super::super::eval::cast_c_value_to_type(
+        assert!(matches!(word, ProgramValue::PointerInteger(_)));
+        let decoded = super::super::eval::cast_program_value_to_type(
             word,
-            CType::Int32Pointer,
+            ProgramType::Int32Pointer,
             super::super::eval::IntegerConversion::Modular,
             &mut Vec::new(),
             &context,
         )
         .unwrap();
-        let CValue::Pointer(decoded) = decoded else {
+        let ProgramValue::Pointer(decoded) = decoded else {
             unreachable!()
         };
         assert!(!decoded.supports_object_class(&class()));
@@ -363,55 +416,55 @@ mod tests {
     #[test]
     fn numeric_address_annotations_cannot_manufacture_nominal_type_evidence() {
         let _session = crate::kernel::VerificationSession::enter();
-        let original =
-            CValue::typed_pointer(Pointer::symbolic(Variable(900_002)), CType::Int32Pointer)
-                .with_pointer_object_class(Some(class()));
-        let CValue::Pointer(source) = &original else {
+        let original = ProgramValue::typed_pointer(
+            Address::symbolic(Variable(900_002)),
+            ProgramType::Int32Pointer,
+        )
+        .with_pointer_object_class(Some(class()));
+        let ProgramValue::Pointer(source) = &original else {
             unreachable!()
         };
-        let bits = Bitvector32Term::object_pointer_address(
-            source.pointer().clone(),
-            source.object_class(),
-        );
+        let bits =
+            OldMachineTerm::object_pointer_address(source.address().clone(), source.object_class());
         let decoded = super::super::eval::pointer_tags::cast_tagged_address_to_pointer(
             &bits,
             &PureFactContext::new(),
             &mut Vec::new(),
-            CType::Int32Pointer,
+            ProgramType::Int32Pointer,
         )
         .unwrap()
         .unwrap();
         assert_eq!(decoded.object_class(), Some(class()));
         assert!(!decoded.supports_object_class(&class()));
-        let mut decoded = CValue::Pointer(decoded);
+        let mut decoded = ProgramValue::Pointer(decoded);
         let facts = PureFactContext::new().assume_proposition(Proposition::Predicate {
             name: "checked_source".into(),
-            arguments: vec![Term::CValue(original.clone())],
+            arguments: vec![Term::ProgramValue((original.clone()).into())],
         });
         assert!(refine_object_pointer_argument(
             &mut decoded,
             &class(),
-            &CMemory::new(),
+            &SymbolicMemory::new(),
             &facts
         ));
-        let word = super::super::eval::cast_c_value_to_type(
+        let word = super::super::eval::cast_program_value_to_type(
             original,
-            CType::UInt64,
+            ProgramType::UInt64,
             super::super::eval::IntegerConversion::Modular,
             &mut Vec::new(),
             &PureFactContext::new(),
         )
         .unwrap();
-        let decoded = super::super::eval::cast_c_value_to_type(
+        let decoded = super::super::eval::cast_program_value_to_type(
             word,
-            CType::Int32Pointer,
+            ProgramType::Int32Pointer,
             super::super::eval::IntegerConversion::Modular,
             &mut Vec::new(),
             &PureFactContext::new(),
         )
         .unwrap();
         assert!(
-            matches!(decoded, CValue::Pointer(pointer) if pointer.supports_object_class(&class()))
+            matches!(decoded, ProgramValue::Pointer(pointer) if pointer.supports_object_class(&class()))
         );
     }
 
@@ -420,9 +473,9 @@ mod tests {
         let values: Vec<_> = (0..2)
             .map(|index| {
                 PureFunctionArgument::Value(
-                    CValue::typed_pointer(
-                        Pointer::symbolic(Variable(900_002 + index as u64)),
-                        CType::Int32Pointer,
+                    ProgramValue::typed_pointer(
+                        Address::symbolic(Variable(900_002 + index as u64)),
+                        ProgramType::Int32Pointer,
                     )
                     .with_contract_pointer_object_class(
                         Some(class()),

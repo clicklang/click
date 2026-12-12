@@ -18,16 +18,17 @@ function nat_zero(n: Nat) -> int32 decreases n {
 theorem binding_in_have(n: Nat) {
     requires forall (k: int32) { k == k };
     ensures n == n by {
-        induct(n) as ih {
-            Nat::Zero => { normalize(); }
+        let ih = induct(n);
+        match n {
+            Nat::Zero => { close(); }
             Nat::Succ(previous) => {
-                have previous == previous by normalize();
-                have nat_id(previous) == nat_id(previous) by normalize();
+                have previous == previous by close();
+                have nat_id(previous) == nat_id(previous) by close();
                 have 0 == 0 by {
                     instantiate(forall (k: int32) { k == k }, nat_zero(previous));
-                    normalize();
+                    close();
                 }
-                normalize();
+                close();
             }
         }
     }

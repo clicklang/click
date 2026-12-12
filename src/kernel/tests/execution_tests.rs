@@ -1,74 +1,89 @@
 use super::*;
-use crate::kernel::loans::LoanLedger;
+use crate::kernel::borrows::BorrowLedger;
+use crate::kernel::constant_u32;
+use crate::kernel::{CompareRelation, MachineIntegerType};
 use std::sync::Arc;
 
 #[test]
 // Const construction must initialize once, freeze aliases, and retain declared storage identity.
 fn scalar_initialization_freezes_storage_and_preserves_lifetime() {
     let _session = crate::kernel::VerificationSession::enter();
-    crate::kernel::set_never_address_taken_locals(BTreeSet::from(["x".to_string()]));
-    let execute = |state: &CState, statement: &CStatement| {
-        execute_c_statement_paths(
+    crate::kernel::set_never_address_taken_locals(BTreeSet::from(["x".into()]));
+    let execute = |state: &ExecutionState, statement: &ProgramStatement| {
+        execute_execution_statement_paths(
             state,
             statement,
             &PureFactContext::new(),
-            CExecutionContext::execute_bodies(&CExecutionEnvironment::new()),
+            ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
             &mut ExecutionBudget::default(),
         )
         .unwrap()
     };
-    let declaration = c_declare_initialized(
+    let declaration = program_declare_initialized(
         "x",
-        CType::Int32,
-        c_int32_literal(7),
+        ProgramType::Int32,
+        crate::kernel::program_expression::int32_literal(7),
         false,
         false,
         true,
         false,
     );
-    let state = normal_state(&execute(&CState::new(), &declaration));
+    let state = normal_state(&execute(&ExecutionState::new(), &declaration));
     let pointer = state.locals.slot("x").unwrap().clone();
-    assert!(state.memory.is_read_only_block(&pointer.block));
-    assert!(state.memory.requires_explicit_scalar_ownership(&pointer));
-    assert_eq!(state.locals.get("x"), Some(&int32(7)));
+    assert!(state.memory().is_read_only_block(&pointer.base));
+    assert!(state.memory().requires_explicit_scalar_ownership(&pointer));
+    assert_eq!(state.locals.get_native("x").as_deref(), Some(&int32(7)));
     assert!(matches!(
-        execute(&state, &c_assign("x", c_int32_literal(9)))[0].outcome,
-        CStatementOutcome::UndefinedBehavior(_)
+        execute(
+            &state,
+            &program_assign("x", crate::kernel::program_expression::int32_literal(9))
+        )[0]
+        .outcome,
+        StatementOutcome::UndefinedBehavior(_)
     ));
     // Even an unqualified forged pointer cannot write the read-only allocation.
     assert!(matches!(
         execute(
             &state,
-            &c_typed_store(
-                c_typed_pointer_value(pointer.clone(), CType::Int32Pointer),
-                c_int32_literal(9),
-                CType::Int32
+            &program_typed_store(
+                crate::kernel::program_expression::typed_pointer_value(
+                    pointer.clone(),
+                    ProgramType::Int32Pointer
+                ),
+                crate::kernel::program_expression::int32_literal(9),
+                ProgramType::Int32
             )
         )[0]
         .outcome,
-        CStatementOutcome::UndefinedBehavior(_)
+        StatementOutcome::UndefinedBehavior(_)
     ));
     let replaced = normal_state(&execute(&state, &declaration));
     assert_ne!(pointer, *replaced.locals.slot("x").unwrap());
     assert!(matches!(
         execute(
             &replaced,
-            &c_return(c_typed_load(
-                c_typed_pointer_value(pointer, CType::Int32Pointer),
-                CType::Int32
+            &program_return(crate::kernel::program_expression::typed_load(
+                crate::kernel::program_expression::typed_pointer_value(
+                    pointer,
+                    ProgramType::Int32Pointer
+                ),
+                ProgramType::Int32
             ))
         )[0]
         .outcome,
-        CStatementOutcome::UndefinedBehavior(_)
+        StatementOutcome::UndefinedBehavior(_)
     ));
-    let unwritten = normal_state(&execute(&CState::new(), &c_declare("u", CType::Int32)));
+    let unwritten = normal_state(&execute(
+        &ExecutionState::new(),
+        &program_declare("u", ProgramType::Int32),
+    ));
     assert!(!matches!(
         execute(
             &unwritten,
-            &c_declare_initialized(
+            &program_declare_initialized(
                 "x",
-                CType::Int32,
-                c_variable("u"),
+                ProgramType::Int32,
+                crate::kernel::program_expression::variable("u"),
                 false,
                 false,
                 true,
@@ -76,75 +91,78 @@ fn scalar_initialization_freezes_storage_and_preserves_lifetime() {
             )
         )[0]
         .outcome,
-        CStatementOutcome::Normal(_)
+        StatementOutcome::Normal(_)
     ));
 }
 
 #[test]
 fn whole_function_execution_resumes_a_direct_forward_goto_target() {
-    let target = CControlTargetId(0);
-    let target_statement = c_return(c_variable("x"));
-    let function = c_function(
-        CType::Int32,
+    let target = ControlTargetId(0);
+    let target_statement = program_return(crate::kernel::program_expression::variable("x"));
+    let function = program_function(
+        ProgramType::Int32,
         "forward",
-        vec![c_parameter("x", CType::Int32)],
-        c_seq(
-            c_goto(target),
-            c_seq(c_return(c_int32_literal(99)), target_statement.clone()),
+        vec![program_parameter("x", ProgramType::Int32)],
+        program_seq(
+            program_goto(target),
+            program_seq(
+                program_return(crate::kernel::program_expression::int32_literal(99)),
+                target_statement.clone(),
+            ),
         ),
     )
     .with_control_targets(BTreeMap::from([(
         target,
-        CControlTarget {
+        ControlTarget {
             statement_index: 2,
             remaining: Arc::new(target_statement),
         },
     )]));
-    let theorem = prove_symbolic_c_function_execution(
-        CState::new(),
+    let theorem = prove_symbolic_program_function_execution(
+        ExecutionState::new(),
         function,
-        vec![c_int32_literal(1)],
+        vec![crate::kernel::program_expression::int32_literal(1)],
         PureFactContext::new(),
     )
     .expect("forward goto should resume at its target");
     assert!(
         matches!(
             theorem.proposition(),
-            Proposition::CFunctionExecutes {
-                outcome: CFunctionOutcome::Return {
-                    value: CValue::Int32(Bitvector32Term::Constant(1)),
+            Proposition::ProgramFunctionVerifies {
+                outcome: FunctionOutcome::Return {
+                    value,
                     ..
                 },
                 ..
-            }
+            } if matches!(value.native().as_ref(), ProgramValue::Int32(word) if word.operand_view().written_literal_bits() == Some((crate::kernel::MachineIntegerType::Int32, 1)))
         ),
         "{:?}",
         theorem.proposition()
     );
 }
 
-fn active_memory_loan(range: CMemoryRange) -> LoanLedger {
-    let fact = CResourceFact::own_memory(range);
+fn active_memory_borrow(range: MemoryRange) -> BorrowLedger {
+    let fact = ResourceFact::own_memory(range);
     let support = ResourceContext::new()
         .unchecked_with_fact(fact.clone())
         .unique_owned_occurrence_for_fact(&fact)
         .expect("memory backing")
         .0;
-    let ledger = LoanLedger::new();
+    let ledger = BorrowLedger::new();
     let owner = ledger.fresh_participant().expect("owner identity");
     let reader = ledger.fresh_participant().expect("reader identity");
     let opening = ledger
         .lend(owner, reader, support, fact)
-        .expect("memory loan");
+        .expect("memory borrow");
     ledger
         .apply(&opening.transition)
-        .expect("memory loan apply")
+        .expect("memory borrow apply")
 }
 
-fn normal_state(paths: &[CStatementExecutionPath]) -> CState {
+fn normal_state(paths: &[StatementExecutionPath]) -> ExecutionState {
     let [
-        CStatementExecutionPath {
-            outcome: CStatementOutcome::Normal(state),
+        StatementExecutionPath {
+            outcome: StatementOutcome::Normal(state),
             ..
         },
     ] = paths
@@ -154,152 +172,158 @@ fn normal_state(paths: &[CStatementExecutionPath]) -> CState {
     *state.clone()
 }
 
-fn assert_loan_write_rejected(outcome: &CStatementOutcome) {
-    let CStatementOutcome::RuntimeError(CRuntimeError::LoanRefusal(diagnostic)) = outcome else {
-        panic!("expected a loan refusal, got {outcome:?}");
+fn assert_borrow_write_rejected(outcome: &StatementOutcome) {
+    let StatementOutcome::RuntimeError(RuntimeError::BorrowRefusal(diagnostic)) = outcome else {
+        panic!("expected a borrow refusal, got {outcome:?}");
     };
     assert_eq!(
         diagnostic.category(),
-        crate::kernel::LoanRefusalCategory::ActiveDependency
+        crate::kernel::BorrowRefusalCategory::ActiveDependency
     );
     assert_eq!(
         diagnostic.operation(),
-        crate::kernel::LoanRefusalOperation::MemoryAccess
+        crate::kernel::BorrowRefusalOperation::MemoryAccess
     );
     assert!(diagnostic.subject().conflicting_resource_fact().is_some());
 }
 
-#[test]
-fn active_stable_loan_rejects_direct_local_assignment_and_alias_store() {
-    let _session = crate::kernel::VerificationSession::enter();
-    crate::kernel::set_never_address_taken_locals(BTreeSet::from(["x".to_string()]));
-    let declared = execute_c_statement_paths(
-        &CState::new(),
-        &CStatement::Declare {
-            name: "x".to_string(),
-            c_type: CType::Int32,
-            volatile: false,
-            pointee_volatile: false,
-            constant: false,
-            pointee_constant: false,
-            initializer: None,
-            zero_fill: None,
-            declared_class: None,
-        },
-        &PureFactContext::new(),
-        CExecutionContext::execute_bodies(&CExecutionEnvironment::new()),
-        &mut ExecutionBudget::default(),
-    )
-    .expect("local declaration should execute");
-    let state = normal_state(&declared);
-    let pointer = state.locals().slot("x").cloned().expect("local pointer");
-    let loan = active_memory_loan(CMemoryRange::new(
-        pointer.clone(),
-        Bitvector32Term::Constant(0),
-        Bitvector32Term::Constant(1),
-    ));
-    let state = state.with_loan_ledger(Some(loan));
-
-    let direct = execute_c_statement_paths(
-        &state,
-        &CStatement::Assign {
-            source: Default::default(),
-            name: "x".to_string(),
-            expression: c_int32_literal(1),
-        },
-        &PureFactContext::new(),
-        CExecutionContext::execute_bodies(&CExecutionEnvironment::new()),
-        &mut ExecutionBudget::default(),
-    )
-    .expect("direct assignment should return a checked refusal");
-    assert_loan_write_rejected(&direct[0].outcome);
-
-    let reused = execute_c_statement_paths(
-        &state,
-        &CStatement::Declare {
-            name: "x".to_string(),
-            c_type: CType::Int32,
-            volatile: false,
-            pointee_volatile: false,
-            constant: false,
-            pointee_constant: false,
-            initializer: None,
-            zero_fill: None,
-            declared_class: None,
-        },
-        &PureFactContext::new(),
-        CExecutionContext::execute_bodies(&CExecutionEnvironment::new()),
-        &mut ExecutionBudget::default(),
-    )
-    .expect("name reuse should return a checked refusal");
-    assert_loan_write_rejected(&reused[0].outcome);
-
-    let alias_state = state.with_local("p", CValue::typed_pointer(pointer, CType::Int32Pointer));
-    let indirect = execute_c_statement_paths(
-        &alias_state,
-        &c_store(c_variable("p"), c_int32_literal(2)),
-        &PureFactContext::new(),
-        CExecutionContext::execute_bodies(&CExecutionEnvironment::new()),
-        &mut ExecutionBudget::default(),
-    )
-    .expect("alias store should return a checked refusal");
-    assert_loan_write_rejected(&indirect[0].outcome);
+fn borrow_write_separation(path: &StatementExecutionPath) -> (&Resource, &Resource) {
+    assert!(matches!(path.outcome, StatementOutcome::Normal(_)));
+    let [obligation] = path.obligations.as_slice() else {
+        panic!(
+            "expected one scalar write obligation, got {:?}",
+            path.obligations
+        );
+    };
+    let Proposition::ResourceSeparate { left, right } = obligation.proposition() else {
+        panic!(
+            "expected borrow separation, got {:?}",
+            obligation.proposition()
+        );
+    };
+    (left, right)
 }
 
 #[test]
-fn private_pointer_copy_retains_qualifier_ownership_and_loan_refusals() {
+fn active_stable_borrow_requires_separation_for_local_assignment_and_alias_store() {
     let _session = crate::kernel::VerificationSession::enter();
-    crate::kernel::set_never_address_taken_locals(BTreeSet::from(["p".to_string()]));
-    let execute = |state: &CState, statement: &CStatement| {
-        execute_c_statement_paths(
+    let declaration = program_declare("x", ProgramType::Int32);
+    let execute = |state: &ExecutionState, statement: &ProgramStatement| {
+        execute_execution_statement_paths(
             state,
             statement,
             &PureFactContext::new(),
-            CExecutionContext::execute_bodies(&CExecutionEnvironment::new()),
+            ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
+            &mut ExecutionBudget::default(),
+        )
+        .unwrap()
+    };
+    let state = normal_state(&execute(&ExecutionState::new(), &declaration));
+    let state = normal_state(&execute(&state, &program_declare("y", ProgramType::Int32)));
+    let pointer = state.locals().slot("x").unwrap().clone();
+    let write = program_assign("x", crate::kernel::program_expression::int32_literal(1));
+    let store = program_store(
+        crate::kernel::program_expression::addr_of("x"),
+        crate::kernel::program_expression::int32_literal(1),
+    );
+    assert!(execute(&state, &write)[0].obligations.is_empty());
+
+    let overlapping = active_memory_borrow(crate::kernel::test_terms::int32_literal_range(
+        pointer.clone(),
+        0,
+        1,
+    ));
+    let with_active_borrow = state.clone().with_borrow_ledger(Some(overlapping));
+    let direct = execute(&with_active_borrow, &write);
+    let indirect = execute(&with_active_borrow, &store);
+    let (written, protected) = borrow_write_separation(&direct[0]);
+    assert_eq!((written, protected), borrow_write_separation(&indirect[0]));
+    assert_eq!(
+        written,
+        &Resource::Memory(MemoryRange::from_pointer_value(
+            &Pointer::new(pointer, ProgramType::Int32Pointer),
+            0u32.into(),
+            1u32.into(),
+            4,
+        )),
+    );
+    assert!(!PureFactContext::new().proves_resource_separate(written, protected));
+    assert_borrow_write_rejected(&execute(&with_active_borrow, &declaration)[0].outcome);
+
+    let disjoint = active_memory_borrow(crate::kernel::test_terms::int32_literal_range(
+        state.locals().slot("y").unwrap().clone(),
+        0,
+        1,
+    ));
+    let with_active_borrow = state.with_borrow_ledger(Some(disjoint));
+    let unowned = with_active_borrow
+        .clone()
+        .with_resource_context(ResourceContext::new());
+    assert!(matches!(
+        execute(&unowned, &write)[0].outcome,
+        StatementOutcome::RuntimeError(RuntimeError::MissingResource { .. })
+    ));
+    let direct = execute(&with_active_borrow, &write);
+    let (written, protected) = borrow_write_separation(&direct[0]);
+    assert!(PureFactContext::new().proves_resource_separate(written, protected));
+    assert_eq!(
+        normal_state(&direct).locals().get_native("x").as_deref(),
+        Some(&int32(1))
+    );
+}
+
+#[test]
+fn private_pointer_copy_retains_qualifier_ownership_and_borrow_refusals() {
+    let _session = crate::kernel::VerificationSession::enter();
+    crate::kernel::set_never_address_taken_locals(BTreeSet::from(["p".into()]));
+    let execute = |state: &ExecutionState, statement: &ProgramStatement| {
+        execute_execution_statement_paths(
+            state,
+            statement,
+            &PureFactContext::new(),
+            ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
             &mut ExecutionBudget::default(),
         )
         .unwrap()
     };
     let state = normal_state(&execute(
-        &CState::new(),
-        &c_declare("p", CType::UInt8Pointer),
+        &ExecutionState::new(),
+        &program_declare("p", ProgramType::UInt8Pointer),
     ));
-    let value = CValue::typed_pointer(Pointer::symbolic(Variable(93_700)), CType::UInt8Pointer);
-    let copy = c_assign("p", CExpression::Value(value.clone()));
+    let value = ProgramValue::typed_pointer(
+        Address::symbolic(Variable(93_700)),
+        ProgramType::UInt8Pointer,
+    );
+    let copy = program_assign("p", ProgramExpression::value(value.clone()));
     assert_eq!(
-        normal_state(&execute(&state, &copy)).locals().get("p"),
+        normal_state(&execute(&state, &copy))
+            .locals()
+            .get_native("p")
+            .as_deref(),
         Some(&value)
     );
-    let discard_const = c_assign(
-        "p",
-        CExpression::Value(value.clone().with_pointer_pointee_constant(true)),
-    );
-    assert!(matches!(
-        execute(&state, &discard_const)[0].outcome,
-        CStatementOutcome::RuntimeError(CRuntimeError::TypeMismatch)
-    ));
     let unowned = state.clone().with_resource_context(ResourceContext::new());
     assert!(matches!(
         execute(&unowned, &copy)[0].outcome,
-        CStatementOutcome::RuntimeError(CRuntimeError::MissingResource { .. })
+        StatementOutcome::RuntimeError(RuntimeError::MissingResource { .. })
     ));
-    let protected = CMemoryRange::new_with_element_width(
+    let protected = MemoryRange::new_with_element_width(
         state.locals().slot("p").unwrap().clone(),
         0u32.into(),
         1u32.into(),
         value.byte_width(),
     );
-    let loaned = state.with_loan_ledger(Some(active_memory_loan(protected)));
-    assert_loan_write_rejected(&execute(&loaned, &copy)[0].outcome);
+    let with_active_borrow = state.with_borrow_ledger(Some(active_memory_borrow(protected)));
+    assert_borrow_write_rejected(&execute(&with_active_borrow, &copy)[0].outcome);
 }
 
 #[test]
-fn active_stable_loan_allows_a_disjoint_local_store() {
-    let declared = execute_c_statement_paths(
-        &CState::new(),
-        &CStatement::Declare {
-            name: "a".to_string(),
-            c_type: CType::Int32Array(2),
+fn active_stable_borrow_allows_a_disjoint_local_store() {
+    let declared = execute_execution_statement_paths(
+        &ExecutionState::new(),
+        &ProgramStatement::Declare {
+            name: ("a".to_string()).into(),
+            program_type: ProgramType::Int32Array(2),
             volatile: false,
             pointee_volatile: false,
             constant: false,
@@ -309,31 +333,34 @@ fn active_stable_loan_allows_a_disjoint_local_store() {
             declared_class: None,
         },
         &PureFactContext::new(),
-        CExecutionContext::execute_bodies(&CExecutionEnvironment::new()),
+        ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
         &mut ExecutionBudget::default(),
     )
     .expect("array declaration should execute");
     let state = normal_state(&declared);
     let base = state.locals().slot("a").cloned().expect("array pointer");
-    let loan = active_memory_loan(CMemoryRange::new(
+    let borrow = active_memory_borrow(crate::kernel::test_terms::int32_literal_range(
         base.clone(),
-        Bitvector32Term::Constant(0),
-        Bitvector32Term::Constant(1),
+        0,
+        1,
     ));
-    let state = state.with_loan_ledger(Some(loan)).with_local(
+    let state = state.with_borrow_ledger(Some(borrow)).with_local(
         "p",
-        CValue::typed_pointer(base.offset_by_bytes(4), CType::Int32Pointer),
+        ProgramValue::typed_pointer(base.offset_by_bytes(4), ProgramType::Int32Pointer),
     );
-    let paths = execute_c_statement_paths(
+    let paths = execute_execution_statement_paths(
         &state,
-        &c_store(c_variable("p"), c_int32_literal(3)),
+        &program_store(
+            crate::kernel::program_expression::variable("p"),
+            crate::kernel::program_expression::int32_literal(3),
+        ),
         &PureFactContext::new(),
-        CExecutionContext::execute_bodies(&CExecutionEnvironment::new()),
+        ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
         &mut ExecutionBudget::default(),
     )
     .expect("disjoint store should execute");
     assert!(
-        matches!(&paths[0].outcome, CStatementOutcome::Normal(_)),
+        matches!(&paths[0].outcome, StatementOutcome::Normal(_)),
         "disjoint store outcome: {:?}",
         paths[0].outcome
     );
@@ -341,26 +368,29 @@ fn active_stable_loan_allows_a_disjoint_local_store() {
 
 #[test]
 fn volatile_parameter_accesses_emit_ordered_facts() {
-    let function = c_function(
-        CType::Int32,
+    let function = program_function(
+        ProgramType::Int32,
         "volatile_read",
-        vec![c_parameter("value", CType::Int32).with_volatile(true)],
-        CStatement::seq(
-            std::sync::Arc::new(CStatement::Assign {
+        vec![program_parameter("value", ProgramType::Int32).with_volatile(true)],
+        ProgramStatement::seq(
+            std::sync::Arc::new(ProgramStatement::Assign {
                 source: Default::default(),
-                name: "value".to_string(),
-                expression: c_int32_literal(8),
+                name: ("value".to_string()).into(),
+                expression: crate::kernel::program_expression::int32_literal(8),
+                prior_result: None,
             }),
-            std::sync::Arc::new(CStatement::Return(c_variable("value"))),
+            std::sync::Arc::new(ProgramStatement::Return(
+                crate::kernel::program_expression::variable("value"),
+            )),
         ),
     );
-    let bound = bind_c_function_arguments(&CState::new(), &function, &[int32(7)])
+    let bound = bind_program_function_arguments(&ExecutionState::new(), &function, &[int32(7)])
         .expect("volatile parameter should bind");
-    let paths = execute_c_statement_paths(
+    let paths = execute_execution_statement_paths(
         &bound,
         function.body(),
         &PureFactContext::new(),
-        CExecutionContext::execute_bodies(&CExecutionEnvironment::new()),
+        ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
         &mut ExecutionBudget::default(),
     )
     .expect("volatile parameter body should execute");
@@ -368,15 +398,13 @@ fn volatile_parameter_accesses_emit_ordered_facts() {
         .facts
         .iter()
         .filter_map(|fact| match fact.proposition() {
-            Proposition::Predicate { name, .. } if name.starts_with("__click_volatile_") => {
-                Some(name.clone())
-            }
+            crate::kernel::Proposition::VolatileAccess(event) => Some(event.clone()),
             _ => None,
         })
         .collect::<Vec<_>>();
     assert_eq!(accesses.len(), 2);
-    assert!(accesses[0].starts_with("__click_volatile_write_"));
-    assert!(accesses[1].starts_with("__click_volatile_read_"));
+    assert_eq!(accesses[0].kind, crate::kernel::VolatileAccessKind::Write);
+    assert_eq!(accesses[1].kind, crate::kernel::VolatileAccessKind::Read);
     assert_ne!(accesses[0], accesses[1]);
 
     // A volatile event id is one allocation from the execution's counter like
@@ -387,11 +415,11 @@ fn volatile_parameter_accesses_emit_ordered_facts() {
     let span = ExecutionBudget::KERNEL_VARIABLE_CEILING - ExecutionBudget::KERNEL_VARIABLE_BASE;
     let mut exhausted = ExecutionBudget::default().with_next_kernel_variable(span);
     assert_eq!(
-        execute_c_statement_paths(
+        execute_execution_statement_paths(
             &bound,
             function.body(),
             &PureFactContext::new(),
-            CExecutionContext::execute_bodies(&CExecutionEnvironment::new()),
+            ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
             &mut exhausted,
         ),
         Err(ExecutionLimit::KernelVariables {
@@ -407,14 +435,14 @@ fn volatile_parameter_accesses_emit_ordered_facts() {
 /// caller that must avoid what a state already mentions sees them.
 #[test]
 fn a_state_scan_reserves_memory_havoc_marker_identities() {
-    let state = CState::new().with_memory(
-        CMemory::new()
+    let state = ExecutionState::new().with_memory(
+        SymbolicMemory::new()
             .with_block("havoc:1000004", 0)
             .with_block("call-havoc:1000009", 0)
             .with_block("local:x", 4),
     );
     let mut reserved = BTreeSet::new();
-    crate::kernel::reasoning::collect_c_state_bitvector_variables(&state, &mut reserved);
+    crate::kernel::reasoning::collect_execution_state_bitvector_variables(&state, &mut reserved);
     assert!(reserved.contains(&Variable(1_000_004)));
     assert!(reserved.contains(&Variable(1_000_009)));
 
@@ -433,59 +461,54 @@ fn a_state_scan_reserves_memory_havoc_marker_identities() {
 
 #[test]
 fn scalar_local_updates_share_memory_and_resource_state() {
-    let before = CState::new();
+    let before = ExecutionState::new();
     let after = before.clone().with_local("x", int32(1));
     assert!(before.shares_nonlocal_storage_with(&after));
 }
 
 #[test]
 fn loop_back_edge_rejects_heap_and_resource_state_changes() {
-    let allocation = Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let memory = CMemory::new()
-        .with_heap_allocation_claim(allocation.clone(), 16)
+    let allocation = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+    let memory = SymbolicMemory::new()
+        .with_heap_allocation_claim(allocation.clone(), AllocationSize::int32(16))
         .expect("test allocation claim should be fresh");
-    let top = CState::new().with_memory(memory).with_resource_context(
-        ResourceContext::new()
-            .unchecked_with_fact(CResourceFact::own_allocation(allocation.clone(), 16))
-            .unchecked_with_fact(CResourceFact::own_memory(CMemoryRange::new(
-                allocation,
-                Bitvector32Term::Constant(0),
-                Bitvector32Term::Constant(4),
-            ))),
-    );
-    let freed = execute_c_statement_paths(
+    let top = ExecutionState::new()
+        .with_memory(memory)
+        .with_resource_context(
+            ResourceContext::new()
+                .unchecked_with_fact(ResourceFact::own_allocation(allocation.clone(), 16))
+                .unchecked_with_fact(ResourceFact::own_memory(
+                    crate::kernel::test_terms::int32_literal_range(allocation, 0, 4),
+                )),
+        );
+    let freed = execute_execution_statement_paths(
         &top,
-        &c_heap_free(CExpression::Value(CValue::pointer(Pointer {
-            block: PointerBlock::ExternalArgument,
-            offset: PointerOffsetTerm::Constant(0),
-        }))),
+        &program_heap_free(ProgramExpression::value(ProgramValue::pointer(
+            Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0)),
+        ))),
         &PureFactContext::new(),
-        CExecutionContext::execute_bodies(&CExecutionEnvironment::new()),
+        ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
         &mut ExecutionBudget::default(),
     )
     .expect("test free should execute");
-    let CStatementOutcome::Normal(freed) = &freed[0].outcome else {
+    let StatementOutcome::Normal(freed) = &freed[0].outcome else {
         panic!("test free should have a normal outcome");
     };
-    let error =
-        c_loop_state_components_match_at_back_edge(&top, freed, &PureFactContext::new(), &[])
-            .expect_err("a freed allocation must not cross a loop back edge");
+    let error = loop_state_components_match_at_back_edge(&top, freed, &PureFactContext::new(), &[])
+        .expect_err("a freed allocation must not cross a loop back edge");
     assert!(error.contains("heap allocation lifetime"));
 
     let consumed = top.clone().with_resource_context(ResourceContext::new());
     let error =
-        c_loop_state_components_match_at_back_edge(&top, &consumed, &PureFactContext::new(), &[])
+        loop_state_components_match_at_back_edge(&top, &consumed, &PureFactContext::new(), &[])
             .expect_err("consumed resources must not cross a loop back edge");
     assert!(error.contains("resource ownership"));
 
-    let token = CResourceFact::own_token("can_complete".to_string(), Vec::new());
-    let token_top =
-        CState::new().with_resource_context(ResourceContext::new().unchecked_with_fact(token));
-    let token_consumed = CState::new();
-    let error = c_loop_state_components_match_at_back_edge(
+    let token = ResourceFact::own_token("can_complete".to_string(), Vec::new());
+    let token_top = ExecutionState::new()
+        .with_resource_context(ResourceContext::new().unchecked_with_fact(token));
+    let token_consumed = ExecutionState::new();
+    let error = loop_state_components_match_at_back_edge(
         &token_top,
         &token_consumed,
         &PureFactContext::new(),
@@ -498,143 +521,147 @@ fn loop_back_edge_rejects_heap_and_resource_state_changes() {
 #[test]
 fn final_iteration_condition_can_use_the_pre_body_bound() {
     let original = Variable(91_001);
-    let original_bits = Bitvector32Term::Variable(original);
-    let state = CState::new().with_local(
+    let original_bits = OldMachineTerm::var(original);
+    let state = ExecutionState::new().with_local(
         "i",
-        int32(Bitvector32Term::add(
+        int32(OldMachineTerm::add(
             original_bits.clone(),
-            Bitvector32Term::Constant(1),
+            OldMachineTerm::constant(1),
         )),
     );
     let assumptions = PureFactContext::new()
-        .assume_condition(
-            ConditionTerm::signed_greater_equal(
+        .assume_condition_field(
+            StoredConditionTerm::signed_greater_equal(
                 original_bits.clone(),
-                Bitvector32Term::Constant(0),
+                OldMachineTerm::constant(0),
             ),
             true,
         )
-        .assume_condition(
-            ConditionTerm::signed_less_than(original_bits, Bitvector32Term::Constant(1)),
+        .assume_condition_field(
+            StoredConditionTerm::signed_less_than(original_bits, OldMachineTerm::constant(1)),
             true,
         );
 
     assert!(
-        !c_loop_condition_may_continue(
+        !classify_loop_condition(
             &state,
-            &c_less_than(c_variable("i"), c_int32_literal(1)),
+            &crate::kernel::program_expression::less_than(
+                crate::kernel::program_expression::variable("i"),
+                crate::kernel::program_expression::int32_literal(1)
+            ),
             &assumptions,
         )
         .expect("condition classification should stay within its expression budget")
+        .may_continue()
     );
 }
 
 #[test]
 fn join_state_forgets_changed_scalars_and_memory() {
-    let stable_x = int32(Bitvector32Term::Variable(Variable(7)));
-    let pointer = Pointer {
-        block: "heap".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let state_zero = CState::new()
+    let stable_x = crate::kernel::test_terms::int32_variable_value(7);
+    let pointer = Address::new("heap".into(), AddressOffset::constant(0));
+    let state_zero = ExecutionState::new()
         .with_local("x", stable_x.clone())
         .with_local("y", int32(0))
         .with_memory(
-            CMemory::new()
+            SymbolicMemory::new()
                 .with_block("heap", 4)
                 .store(pointer.clone(), int32(0)),
         )
         .with_resource_context(own_memory_context(pointer.clone(), 0, 1));
-    let state_one = CState::new()
+    let state_one = ExecutionState::new()
         .with_local("x", stable_x.clone())
         .with_local("y", int32(1))
         .with_memory(
-            CMemory::new()
+            SymbolicMemory::new()
                 .with_block("heap", 4)
                 .store(pointer, int32(1)),
         );
-    let stable = BTreeMap::from([("x".to_string(), stable_x.clone())]);
+    let stable = BTreeMap::from([("x".into(), stable_x.clone())]);
 
     let abstract_zero =
-        abstract_c_state_for_join(&state_zero, &stable, 0).expect("join abstraction");
-    let abstract_one = abstract_c_state_for_join(&state_one, &stable, 0).expect("join abstraction");
+        abstract_execution_state_for_join(&state_zero, &stable, 0).expect("join abstraction");
+    let abstract_one =
+        abstract_execution_state_for_join(&state_one, &stable, 0).expect("join abstraction");
 
     assert_eq!(abstract_zero, abstract_one);
     // The abstraction issued an identity, and it says so: the joined
     // execution continues above everything the join spent.
     assert!(abstract_zero.next_kernel_variable > 0);
     let abstract_zero = abstract_zero.state;
-    assert_eq!(abstract_zero.locals().get("x"), Some(&stable_x));
-    assert_ne!(abstract_zero.locals().get("y"), Some(&int32(0)));
+    assert_eq!(
+        abstract_zero.locals().get_native("x").as_deref(),
+        Some(&stable_x)
+    );
+    assert_ne!(
+        abstract_zero.locals().get_native("y").as_deref(),
+        Some(&int32(0))
+    );
     assert!(abstract_zero.resources().is_empty());
 }
 
 #[test]
 fn join_state_abstracts_changed_pointer_locals() {
-    let left = Pointer {
-        block: "left".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let right = Pointer {
-        block: "right".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let abstract_left = abstract_c_state_for_join(
-        &CState::new().with_local("selected", CValue::pointer(left)),
+    let left = Address::new("left".into(), AddressOffset::constant(0));
+    let right = Address::new("right".into(), AddressOffset::constant(0));
+    let abstract_left = abstract_execution_state_for_join(
+        &ExecutionState::new().with_local("selected", ProgramValue::pointer(left)),
         &BTreeMap::new(),
         0,
     )
     .expect("pointer join abstraction");
-    let abstract_right = abstract_c_state_for_join(
-        &CState::new().with_local("selected", CValue::pointer(right)),
+    let abstract_right = abstract_execution_state_for_join(
+        &ExecutionState::new().with_local("selected", ProgramValue::pointer(right)),
         &BTreeMap::new(),
         0,
     )
     .expect("pointer join abstraction");
 
     assert_eq!(abstract_left, abstract_right);
-    let Some(CValue::Pointer(selected)) = abstract_left.state.locals().get("selected") else {
+    let local_native_output_596 = abstract_left.state.locals().get_native("selected");
+    let Some(ProgramValue::Pointer(selected)) = local_native_output_596.as_deref() else {
         panic!("selected should remain a pointer local");
     };
     assert!(selected.has_symbolic_block());
 }
 
 #[test]
-fn join_state_fresh_variables_do_not_collide_with_symbolic_pointer_blocks() {
-    let state = CState::new().with_local(
+fn join_state_fresh_variables_do_not_collide_with_symbolic_address_bases() {
+    let state = ExecutionState::new().with_local(
         "selected",
-        CValue::pointer(Pointer::symbolic(Variable(1_000_000))),
+        ProgramValue::pointer(Address::symbolic(Variable(1_000_000))),
     );
-    let abstract_state =
-        abstract_c_state_for_join(&state, &BTreeMap::new(), 0).expect("pointer join abstraction");
+    let abstract_state = abstract_execution_state_for_join(&state, &BTreeMap::new(), 0)
+        .expect("pointer join abstraction");
     // `v1000000` was reserved by the state, so the abstraction issued
     // `v1000001` for the local and `v1000002` for its memory-havoc marker.
     // The counter it returns is above both, and the joined execution
     // continues from there.
     assert_eq!(abstract_state.next_kernel_variable, 3);
-    let Some(CValue::Pointer(selected)) = abstract_state.state.locals().get("selected") else {
+    let local_native_output_615 = abstract_state.state.locals().get_native("selected");
+    let Some(ProgramValue::Pointer(selected)) = local_native_output_615.as_deref() else {
         panic!("selected should remain a pointer local");
     };
 
-    assert_eq!(selected.block, PointerBlock::Symbolic(Variable(1_000_001)));
+    assert_eq!(selected.base, AddressBase::Symbolic(Variable(1_000_001)));
 }
 
 #[test]
 fn sibling_join_abstraction_is_deterministic_after_a_nested_join() {
-    let nested_source = CState::new().with_local("y", int32(0));
-    let nested = abstract_c_state_for_join(&nested_source, &BTreeMap::new(), 0)
+    let nested_source = ExecutionState::new().with_local("y", int32(0));
+    let nested = abstract_execution_state_for_join(&nested_source, &BTreeMap::new(), 0)
         .expect("nested join abstraction");
-    let sibling = CState::new().with_local("y", int32(1));
+    let sibling = ExecutionState::new().with_local("y", int32(1));
     let states = [&nested.state, &sibling];
 
-    let abstract_nested = abstract_c_state_for_join_across(
+    let abstract_nested = abstract_execution_state_for_join_across(
         &nested.state,
         &states,
         &BTreeMap::new(),
         nested.next_kernel_variable,
     )
     .expect("outer nested-arm abstraction");
-    let abstract_sibling = abstract_c_state_for_join_across(
+    let abstract_sibling = abstract_execution_state_for_join_across(
         &sibling,
         &states,
         &BTreeMap::new(),
@@ -644,18 +671,19 @@ fn sibling_join_abstraction_is_deterministic_after_a_nested_join() {
 
     assert_eq!(abstract_nested, abstract_sibling);
 
-    let inner_empty = abstract_c_state_for_join(&CState::new(), &BTreeMap::new(), 0)
-        .expect("inner empty-state abstraction");
-    let raw_empty = CState::new();
+    let inner_empty =
+        abstract_execution_state_for_join(&ExecutionState::new(), &BTreeMap::new(), 0)
+            .expect("inner empty-state abstraction");
+    let raw_empty = ExecutionState::new();
     let empty_states = [&inner_empty.state, &raw_empty];
-    let outer_nested = abstract_c_state_for_join_across(
+    let outer_nested = abstract_execution_state_for_join_across(
         &inner_empty.state,
         &empty_states,
         &BTreeMap::new(),
         inner_empty.next_kernel_variable,
     )
     .expect("outer nested empty-state abstraction");
-    let outer_raw = abstract_c_state_for_join_across(
+    let outer_raw = abstract_execution_state_for_join_across(
         &raw_empty,
         &empty_states,
         &BTreeMap::new(),
@@ -667,29 +695,22 @@ fn sibling_join_abstraction_is_deterministic_after_a_nested_join() {
 }
 
 #[test]
-fn symbolic_pointer_blocks_do_not_imply_non_aliasing() {
-    let symbolic = Pointer::symbolic(Variable(21_000));
-    let concrete = Pointer {
-        block: "heap".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
+fn symbolic_address_bases_do_not_imply_non_aliasing() {
+    let symbolic = Address::symbolic(Variable(21_000));
+    let concrete = Address::new("heap".into(), AddressOffset::constant(0));
 
     assert_eq!(
-        PureFactContext::new().decide(&ConditionTerm::pointer_equal(symbolic, concrete)),
+        PureFactContext::new().decide_boolean_operand(
+            StoredConditionTerm::address_equal(&symbolic, &concrete).producer_view()
+        ),
         None
     );
 }
 
 #[test]
-fn concrete_pointer_block_names_cannot_create_symbolic_identity() {
-    let misleading_name = Pointer {
-        block: "symbolic-pointer:21000".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let heap = Pointer {
-        block: "heap".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
+fn concrete_address_base_names_cannot_create_symbolic_identity() {
+    let misleading_name = Address::new("symbolic-pointer:21000".into(), AddressOffset::constant(0));
+    let heap = Address::new("heap".into(), AddressOffset::constant(0));
 
     assert!(!misleading_name.has_symbolic_block());
     assert!(misleading_name.blocks_proven_distinct(&heap));
@@ -697,17 +718,17 @@ fn concrete_pointer_block_names_cannot_create_symbolic_identity() {
 
 #[test]
 fn concrete_max_executes_without_list_encoding() {
-    let state = c_max_state(int32(0), int32(1));
-    let theorem =
-        prove_c_statement_execution(state.clone(), c_max_body()).expect("max should execute");
+    let state = program_max_state(int32(0), int32(1));
+    let theorem = prove_execution_statement_execution(state.clone(), program_max_body())
+        .expect("max should execute");
 
     assert_eq!(
         theorem.proposition(),
-        &Proposition::CStatementExecutes {
+        &Proposition::ProgramStatementVerifies {
             state: Box::new(state.clone()),
-            statement: Box::new(c_max_body()),
-            outcome: CStatementOutcome::Return {
-                value: int32(1),
+            statement: Box::new(program_max_body()),
+            outcome: StatementOutcome::Return {
+                value: int32(1).into(),
                 state: Box::new(state),
             },
         }
@@ -716,10 +737,13 @@ fn concrete_max_executes_without_list_encoding() {
 
 #[test]
 fn concrete_max_function_call_preserves_caller_locals() {
-    let state = CState::new().with_local("caller", int32(99));
-    let function = c_max_function();
-    let arguments = vec![c_int32_literal(0), c_int32_literal(1)];
-    let theorem = prove_symbolic_c_function_execution(
+    let state = ExecutionState::new().with_local("caller", int32(99));
+    let function = program_max_function();
+    let arguments = vec![
+        crate::kernel::program_expression::int32_literal(0),
+        crate::kernel::program_expression::int32_literal(1),
+    ];
+    let theorem = prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         arguments.clone(),
@@ -729,12 +753,12 @@ fn concrete_max_function_call_preserves_caller_locals() {
 
     assert_eq!(
         theorem.proposition(),
-        &Proposition::CFunctionExecutes {
+        &Proposition::ProgramFunctionVerifies {
             state: Box::new(state.clone()),
             function: Box::new(function),
             arguments,
-            outcome: CFunctionOutcome::Return {
-                value: int32(1),
+            outcome: FunctionOutcome::Return {
+                value: int32(1).into(),
                 state: Box::new(state),
             },
         }
@@ -745,16 +769,16 @@ fn concrete_max_function_call_preserves_caller_locals() {
 fn symbolic_max_function_call_reports_branch_facts() {
     let a = Variable(14);
     let b = Variable(15);
-    let a_bits = Bitvector32Term::Variable(a);
-    let b_bits = Bitvector32Term::Variable(b);
-    let condition = c_max_lt_condition(a_bits.clone(), b_bits.clone());
-    let state = CState::new();
-    let function = c_max_function();
+    let a_bits = OldMachineTerm::var(a);
+    let b_bits = OldMachineTerm::var(b);
+    let condition = program_max_lt_condition(a_bits.clone(), b_bits.clone());
+    let state = ExecutionState::new();
+    let function = program_max_function();
     let arguments = vec![
-        CExpression::Value(int32(a_bits.clone())),
-        CExpression::Value(int32(b_bits.clone())),
+        ProgramExpression::value(int32(a_bits.clone())),
+        ProgramExpression::value(int32(b_bits.clone())),
     ];
-    let execution = prove_symbolic_c_function_execution_paths(
+    let execution = prove_symbolic_program_function_execution_paths(
         state.clone(),
         function.clone(),
         arguments.clone(),
@@ -773,13 +797,13 @@ fn symbolic_max_function_call_reports_branch_facts() {
     assert_eq!(
         execution.paths()[0].theorem().proposition(),
         &Proposition::Implies(
-            Box::new(Proposition::ConditionIs(condition.clone(), true)),
-            Box::new(Proposition::CFunctionExecutes {
+            Box::new(Proposition::condition_is(condition.clone(), true)),
+            Box::new(Proposition::ProgramFunctionVerifies {
                 state: Box::new(state.clone()),
                 function: Box::new(function.clone()),
                 arguments: arguments.clone(),
-                outcome: CFunctionOutcome::Return {
-                    value: int32(b_bits),
+                outcome: FunctionOutcome::Return {
+                    value: int32(b_bits).into(),
                     state: Box::new(state.clone()),
                 },
             }),
@@ -797,13 +821,13 @@ fn symbolic_max_function_call_reports_branch_facts() {
     assert_eq!(
         execution.paths()[1].theorem().proposition(),
         &Proposition::Implies(
-            Box::new(Proposition::ConditionIs(condition, false)),
-            Box::new(Proposition::CFunctionExecutes {
+            Box::new(Proposition::condition_is(condition, false)),
+            Box::new(Proposition::ProgramFunctionVerifies {
                 state: Box::new(state.clone()),
                 function: Box::new(function),
                 arguments,
-                outcome: CFunctionOutcome::Return {
-                    value: int32(a_bits),
+                outcome: FunctionOutcome::Return {
+                    value: int32(a_bits).into(),
                     state: Box::new(state),
                 },
             }),
@@ -812,15 +836,15 @@ fn symbolic_max_function_call_reports_branch_facts() {
 }
 
 #[test]
-fn execution_provenance_matches_only_equivalent_call_havoc() {
+fn execution_derivation_matches_only_equivalent_call_havoc() {
     let assumptions = PureFactContext::new();
-    let base = CMemory::new().with_block("arc", 16);
+    let base = SymbolicMemory::new().with_block("arc", 16);
     let first_range = memory_range(arc_pointer(0), 0, 1);
     let other_range = memory_range(arc_pointer(4), 0, 1);
-    let left = CFunctionOutcome::Return {
-        value: int32(0),
+    let left = FunctionOutcome::Return {
+        value: int32(0).into(),
         state: Box::new(
-            CState::new().with_memory(base.clone().with_call_memory_havoc(
+            ExecutionState::new().with_memory(base.clone().with_call_memory_havoc(
                 Variable(41),
                 std::slice::from_ref(&first_range),
                 &assumptions,
@@ -828,10 +852,10 @@ fn execution_provenance_matches_only_equivalent_call_havoc() {
             )),
         ),
     };
-    let equivalent = CFunctionOutcome::Return {
-        value: int32(0),
+    let equivalent = FunctionOutcome::Return {
+        value: int32(0).into(),
         state: Box::new(
-            CState::new().with_memory(base.clone().with_call_memory_havoc(
+            ExecutionState::new().with_memory(base.clone().with_call_memory_havoc(
                 Variable(42),
                 std::slice::from_ref(&first_range),
                 &assumptions,
@@ -839,18 +863,20 @@ fn execution_provenance_matches_only_equivalent_call_havoc() {
             )),
         ),
     };
-    let different = CFunctionOutcome::Return {
-        value: int32(0),
-        state: Box::new(CState::new().with_memory(base.with_call_memory_havoc(
-            Variable(43),
-            &[other_range],
-            &assumptions,
-            None,
-        ))),
+    let different = FunctionOutcome::Return {
+        value: int32(0).into(),
+        state: Box::new(
+            ExecutionState::new().with_memory(base.with_call_memory_havoc(
+                Variable(43),
+                &[other_range],
+                &assumptions,
+                None,
+            )),
+        ),
     };
 
     assert!(
-        c_function_outcomes_program_state_equal_by_execution_provenance(
+        program_function_outcomes_program_state_equal_by_derivation(
             &left,
             &[],
             &equivalent,
@@ -860,7 +886,7 @@ fn execution_provenance_matches_only_equivalent_call_havoc() {
         "fresh marker names should not distinguish the same call havoc"
     );
     assert!(
-        !c_function_outcomes_program_state_equal_by_execution_provenance(
+        !program_function_outcomes_program_state_equal_by_derivation(
             &left,
             &[],
             &different,
@@ -873,29 +899,33 @@ fn execution_provenance_matches_only_equivalent_call_havoc() {
 
 #[test]
 fn function_call_threads_memory_but_discards_callee_locals() {
-    let pointer = Pointer {
-        block: "block".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
+    let pointer = Address::new("block".into(), AddressOffset::constant(0));
     let resources = own_memory_context(pointer.clone(), 0, 1);
-    let state = CState::new()
+    let state = ExecutionState::new()
         .with_local("caller", int32(42))
         .with_resource_context(resources.clone());
-    let function = c_function(
-        CType::Int32,
+    let function = program_function(
+        ProgramType::Int32,
         "store_and_load",
-        vec![c_parameter("p", CType::Int32Pointer)],
-        c_seq(
-            c_store(c_variable("p"), c_int32_literal(9)),
-            c_return(c_load(c_variable("p"))),
+        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        program_seq(
+            program_store(
+                crate::kernel::program_expression::variable("p"),
+                crate::kernel::program_expression::int32_literal(9),
+            ),
+            program_return(crate::kernel::program_expression::load(
+                crate::kernel::program_expression::variable("p"),
+            )),
         ),
     );
-    let arguments = vec![c_pointer_value(pointer.clone())];
-    let final_state = CState::new()
+    let arguments = vec![crate::kernel::program_expression::pointer_value(
+        pointer.clone(),
+    )];
+    let final_state = ExecutionState::new()
         .with_local("caller", int32(42))
-        .with_memory(CMemory::new().store(pointer.clone(), int32(9)))
+        .with_memory(SymbolicMemory::new().store(pointer.clone(), int32(9)))
         .with_resource_context(resources);
-    let theorem = prove_symbolic_c_function_execution(
+    let theorem = prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         arguments.clone(),
@@ -905,12 +935,12 @@ fn function_call_threads_memory_but_discards_callee_locals() {
 
     assert_eq!(
         theorem.proposition(),
-        &Proposition::CFunctionExecutes {
+        &Proposition::ProgramFunctionVerifies {
             state: Box::new(state),
             function: Box::new(function),
             arguments,
-            outcome: CFunctionOutcome::Return {
-                value: int32(9),
+            outcome: FunctionOutcome::Return {
+                value: int32(9).into(),
                 state: Box::new(final_state),
             },
         }
@@ -918,174 +948,44 @@ fn function_call_threads_memory_but_discards_callee_locals() {
 }
 
 #[test]
-fn function_call_does_not_inherit_undeclared_resources() {
-    let pointer = Pointer {
-        block: "block".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let resources = own_memory_context(pointer.clone(), 0, 1);
-    let state = CState::new().with_resource_context(resources);
-    let helper = c_function(
-        CType::Int32,
-        "store_and_load",
-        vec![c_parameter("p", CType::Int32Pointer)],
-        c_seq(
-            c_store(c_variable("p"), c_int32_literal(9)),
-            c_return(c_load(c_variable("p"))),
-        ),
-    );
-    let caller = c_function(
-        CType::Int32,
-        "caller",
-        vec![c_parameter("p", CType::Int32Pointer)],
-        c_call_assign("result", "store_and_load", vec![c_variable("p")]),
-    );
-    let arguments = vec![c_pointer_value(pointer.clone())];
-    let theorem = prove_symbolic_c_function_execution_with_environment(
-        state.clone(),
-        caller.clone(),
-        arguments.clone(),
-        PureFactContext::new(),
-        CExecutionEnvironment::new().with_function(helper),
-        CExecutionSemantics::EXECUTE_BODIES,
-    )
-    .expect("call should report missing callee permission");
-
-    assert_eq!(
-        theorem.proposition(),
-        &Proposition::CFunctionExecutes {
-            state: Box::new(state),
-            function: Box::new(caller),
-            arguments,
-            outcome: CFunctionOutcome::RuntimeError(CRuntimeError::MissingResource {
-                resource: Box::new(own_memory_fact(pointer, 0, 1)),
-            }),
-        }
-    );
-}
-
-#[test]
-fn concrete_function_specification_is_native_theorem() {
-    let function = c_max_function();
-    let specification = c_function_specification(
-        CState::new(),
-        vec![c_int32_literal(0), c_int32_literal(1)],
-        Vec::new(),
-        CFunctionOutcome::Return {
-            value: int32(1),
-            state: Box::new(CState::new()),
-        },
-    );
-    let theorem = prove_c_function_satisfies_specification(
-        function.clone(),
-        specification.clone(),
-        PureFactContext::new(),
-    )
-    .expect("concrete max specification should prove");
-
-    assert_eq!(
-        theorem.proposition(),
-        &Proposition::CFunctionSatisfiesSpecification {
-            function: Box::new(function),
-            specification: Box::new(specification)
-        }
-    );
-}
-
-#[test]
-fn symbolic_function_specification_uses_requirements_as_execution_pure_facts() {
-    let a = Variable(16);
-    let b = Variable(17);
-    let a_bits = Bitvector32Term::Variable(a);
-    let b_bits = Bitvector32Term::Variable(b);
-    let condition = c_max_lt_condition(a_bits.clone(), b_bits.clone());
-    let function = c_max_function();
-    let specification = c_function_specification(
-        CState::new(),
-        vec![
-            CExpression::Value(int32(a_bits)),
-            CExpression::Value(int32(b_bits)),
-        ],
-        vec![Proposition::ConditionIs(condition.clone(), true)],
-        CFunctionOutcome::Return {
-            value: int32(Bitvector32Term::Variable(b)),
-            state: Box::new(CState::new()),
-        },
-    );
-    let theorem = prove_c_function_satisfies_specification(
-        function.clone(),
-        specification.clone(),
-        PureFactContext::new(),
-    )
-    .expect("symbolic branch specification should prove under condition");
-
-    assert_eq!(
-        theorem.proposition(),
-        &Proposition::Implies(
-            Box::new(Proposition::ConditionIs(condition, true)),
-            Box::new(Proposition::CFunctionSatisfiesSpecification {
-                function: Box::new(function),
-                specification: Box::new(specification)
-            }),
-        )
-    );
-}
-
-#[test]
-fn incomplete_symbolic_function_specification_does_not_prove() {
-    let a = Variable(18);
-    let b = Variable(19);
-    let function = c_max_function();
-    let specification = c_function_specification(
-        CState::new(),
-        vec![
-            CExpression::Value(int32(Bitvector32Term::Variable(a))),
-            CExpression::Value(int32(Bitvector32Term::Variable(b))),
-        ],
-        Vec::new(),
-        CFunctionOutcome::Return {
-            value: int32(Bitvector32Term::Variable(b)),
-            state: Box::new(CState::new()),
-        },
-    );
-
-    assert!(
-        prove_c_function_satisfies_specification(function, specification, PureFactContext::new())
-            .is_none()
-    );
-}
-
-#[test]
-fn call_assign_uses_function_environment() {
-    let increment = c_function(
-        CType::Int32,
+fn call_result_then_assignment_uses_function_environment() {
+    let increment = program_function(
+        ProgramType::Int32,
         "increment",
-        vec![c_parameter("x", CType::Int32)],
-        c_return(c_add(c_variable("x"), c_int32_literal(1))),
+        vec![program_parameter("x", ProgramType::Int32)],
+        program_return(crate::kernel::program_expression::add(
+            crate::kernel::program_expression::variable("x"),
+            crate::kernel::program_expression::int32_literal(1),
+        )),
     );
-    let environment = CExecutionEnvironment::new().with_function(increment);
-    let state = CState::new();
-    let statement = c_seq(
-        c_call_assign("result", "increment", vec![c_int32_literal(41)]),
-        c_return(c_variable("result")),
+    let environment = ExecutionEnvironment::new().with_function((increment).with_inline_body());
+    let state = ExecutionState::new().with_local("result", int32(0));
+    let statement = program_seq(
+        program_call_then_assign(
+            1,
+            "result",
+            "increment",
+            vec![crate::kernel::program_expression::int32_literal(41)],
+        ),
+        program_return(crate::kernel::program_expression::variable("result")),
     );
-    let final_state = CState::new().with_local("result", int32(42));
-    let theorem = prove_symbolic_c_execution_with_environment(
+    let final_state = ExecutionState::new().with_local("result", int32(42));
+    let theorem = prove_symbolic_program_execution_with_environment(
         state.clone(),
         statement.clone(),
         PureFactContext::new(),
         environment,
-        CExecutionSemantics::EXECUTE_BODIES,
+        ExecutionSemantics::APPLY_CALL_RULES_AND_VERIFY_LOOPS,
     )
     .expect("known function call should execute");
 
     assert_eq!(
         theorem.proposition(),
-        &Proposition::CStatementExecutes {
+        &Proposition::ProgramStatementVerifies {
             state: Box::new(state),
             statement: Box::new(statement),
-            outcome: CStatementOutcome::Return {
-                value: int32(42),
+            outcome: StatementOutcome::Return {
+                value: int32(42).into(),
                 state: Box::new(final_state),
             },
         }
@@ -1094,35 +994,35 @@ fn call_assign_uses_function_environment() {
 
 #[test]
 fn direct_call_propagates_internal_throw_and_skips_its_suffix() {
-    let thrower = c_function(
-        CType::Int32,
+    let thrower = program_function(
+        ProgramType::Int32,
         "thrower",
         Vec::new(),
-        CStatement::Throw(c_int32_literal(7)),
+        ProgramStatement::Throw(crate::kernel::program_expression::int32_literal(7)),
     )
     .with_int32_exceptional_outcome();
-    let environment = CExecutionEnvironment::new().with_function(thrower);
-    let state = CState::new().with_local("result", int32(1));
-    let statement = c_seq(
-        c_call_assign("result", "thrower", Vec::new()),
-        c_return(c_variable("result")),
+    let environment = ExecutionEnvironment::new().with_function((thrower).with_inline_body());
+    let state = ExecutionState::new().with_local("result", int32(1));
+    let statement = program_seq(
+        program_call_then_assign(2, "result", "thrower", Vec::new()),
+        program_return(crate::kernel::program_expression::variable("result")),
     );
-    let theorem = prove_symbolic_c_execution_with_environment(
+    let theorem = prove_symbolic_program_execution_with_environment(
         state.clone(),
         statement.clone(),
         PureFactContext::new(),
         environment,
-        CExecutionSemantics::EXECUTE_BODIES,
+        ExecutionSemantics::APPLY_CALL_RULES_AND_VERIFY_LOOPS,
     )
-    .expect("an internal throw should cross a body-executed call");
+    .expect("an internal throw should cross an inline helper call");
 
     assert_eq!(
         theorem.proposition(),
-        &Proposition::CStatementExecutes {
+        &Proposition::ProgramStatementVerifies {
             state: Box::new(state.clone()),
             statement: Box::new(statement),
-            outcome: CStatementOutcome::Throw {
-                value: int32(7),
+            outcome: StatementOutcome::Throw {
+                value: int32(7).into(),
                 state: Box::new(state),
             },
         }
@@ -1131,123 +1031,130 @@ fn direct_call_propagates_internal_throw_and_skips_its_suffix() {
 
 #[test]
 fn int32_handler_receives_payload_and_thrown_state_across_a_call() {
-    let thrower = c_function(
-        CType::Int32,
+    let thrower = program_function(
+        ProgramType::Int32,
         "thrower",
         Vec::new(),
-        CStatement::Throw(c_int32_literal(7)),
+        ProgramStatement::Throw(crate::kernel::program_expression::int32_literal(7)),
     )
     .with_int32_exceptional_outcome();
-    let environment = CExecutionEnvironment::new().with_function(thrower);
-    let state = CState::new().with_local("x", int32(1));
-    let statement = c_try_catch_int32(
-        c_seq(
-            c_assign("x", c_int32_literal(9)),
-            c_seq(c_call("thrower", Vec::new()), c_return(c_int32_literal(99))),
+    let environment = ExecutionEnvironment::new().with_function((thrower).with_inline_body());
+    let state = ExecutionState::new().with_local("x", int32(1));
+    let statement = program_try_catch_int32(
+        program_seq(
+            program_assign("x", crate::kernel::program_expression::int32_literal(9)),
+            program_seq(
+                program_call("thrower", Vec::new()),
+                program_return(crate::kernel::program_expression::int32_literal(99)),
+            ),
         ),
         "caught",
-        c_return(c_variable("caught")),
+        program_return(crate::kernel::program_expression::variable("caught")),
     );
-    let theorem = prove_symbolic_c_execution_with_environment(
+    let theorem = prove_symbolic_program_execution_with_environment(
         state,
         statement,
         PureFactContext::new(),
         environment,
-        CExecutionSemantics::EXECUTE_BODIES,
+        ExecutionSemantics::APPLY_CALL_RULES_AND_VERIFY_LOOPS,
     )
     .expect("the checked handler should execute from the thrown state");
-    let Proposition::CStatementExecutes {
-        outcome: CStatementOutcome::Return { value, state },
+    let Proposition::ProgramStatementVerifies {
+        outcome: StatementOutcome::Return { value, state },
         ..
     } = theorem.proposition()
     else {
         panic!("expected a caught return: {:?}", theorem.proposition());
     };
-    assert_eq!(value, &int32(7));
-    assert_eq!(state.locals.get("x"), Some(&int32(9)));
-    assert_eq!(state.locals.get("caught"), Some(&int32(7)));
+    assert_eq!(value.native().as_ref(), &int32(7));
+    assert_eq!(state.locals.get_native("x").as_deref(), Some(&int32(9)));
+    assert_eq!(
+        state.locals.get_native("caught").as_deref(),
+        Some(&int32(7))
+    );
 }
 
 #[test]
 fn int32_handler_does_not_run_on_normal_or_return_paths() {
-    let initial = CState::new().with_local("x", int32(1));
-    let normal = c_seq(
-        c_try_catch_int32(
-            c_assign("x", c_int32_literal(9)),
+    let initial = ExecutionState::new().with_local("x", int32(1));
+    let normal = program_seq(
+        program_try_catch_int32(
+            program_assign("x", crate::kernel::program_expression::int32_literal(9)),
             "caught",
-            c_return(c_int32_literal(99)),
+            program_return(crate::kernel::program_expression::int32_literal(99)),
         ),
-        c_return(c_variable("x")),
+        program_return(crate::kernel::program_expression::variable("x")),
     );
-    let theorem = prove_symbolic_c_execution(initial.clone(), normal, PureFactContext::new())
+    let theorem = prove_symbolic_program_execution(initial.clone(), normal, PureFactContext::new())
         .expect("a normal try body should bypass the handler");
     assert!(matches!(
         theorem.proposition(),
-        Proposition::CStatementExecutes {
-            outcome: CStatementOutcome::Return {
-                value: CValue::Int32(Bitvector32Term::Constant(9)),
+        Proposition::ProgramStatementVerifies {
+            outcome: StatementOutcome::Return {
+                value,
                 ..
             },
             ..
-        }
+        } if matches!(value.native().as_ref(), ProgramValue::Int32(word) if word.operand_view().written_literal_bits() == Some((crate::kernel::MachineIntegerType::Int32, 9)))
     ));
-    let returning = c_try_catch_int32(
-        c_return(c_int32_literal(3)),
+    let returning = program_try_catch_int32(
+        program_return(crate::kernel::program_expression::int32_literal(3)),
         "caught",
-        c_return(c_int32_literal(99)),
+        program_return(crate::kernel::program_expression::int32_literal(99)),
     );
-    let theorem = prove_symbolic_c_execution(initial, returning, PureFactContext::new())
+    let theorem = prove_symbolic_program_execution(initial, returning, PureFactContext::new())
         .expect("a return from the try body should bypass the handler");
     assert!(matches!(
         theorem.proposition(),
-        Proposition::CStatementExecutes {
-            outcome: CStatementOutcome::Return {
-                value: CValue::Int32(Bitvector32Term::Constant(3)),
+        Proposition::ProgramStatementVerifies {
+            outcome: StatementOutcome::Return {
+                value,
                 ..
             },
             ..
-        }
+        } if matches!(value.native().as_ref(), ProgramValue::Int32(word) if word.operand_view().written_literal_bits() == Some((crate::kernel::MachineIntegerType::Int32, 3)))
     ));
 }
 
 #[test]
 fn throw_from_int32_handler_escapes_instead_of_being_recaught() {
-    let statement = c_try_catch_int32(
-        CStatement::Throw(c_int32_literal(7)),
+    let statement = program_try_catch_int32(
+        ProgramStatement::Throw(crate::kernel::program_expression::int32_literal(7)),
         "caught",
-        CStatement::Throw(c_variable("caught")),
+        ProgramStatement::Throw(crate::kernel::program_expression::variable("caught")),
     );
-    let theorem = prove_symbolic_c_execution(CState::new(), statement, PureFactContext::new())
-        .expect("a handler throw should escape the same handler");
+    let theorem =
+        prove_symbolic_program_execution(ExecutionState::new(), statement, PureFactContext::new())
+            .expect("a handler throw should escape the same handler");
     assert!(matches!(
         theorem.proposition(),
-        Proposition::CStatementExecutes {
-            outcome: CStatementOutcome::Throw {
-                value: CValue::Int32(Bitvector32Term::Constant(7)),
+        Proposition::ProgramStatementVerifies {
+            outcome: StatementOutcome::Throw {
+                value,
                 ..
             },
             ..
-        }
+        } if matches!(value.native().as_ref(), ProgramValue::Int32(word) if word.operand_view().written_literal_bits() == Some((crate::kernel::MachineIntegerType::Int32, 7)))
     ));
 }
 
 #[test]
 fn int32_handler_rejects_a_binding_that_would_replace_a_live_local() {
-    let statement = c_try_catch_int32(
-        CStatement::Throw(c_int32_literal(7)),
+    let statement = program_try_catch_int32(
+        ProgramStatement::Throw(crate::kernel::program_expression::int32_literal(7)),
         "live",
-        c_return(c_variable("live")),
+        program_return(crate::kernel::program_expression::variable("live")),
     );
-    let theorem = prove_symbolic_c_execution(
-        CState::new().with_local("live", int32(11)),
+    let theorem = prove_symbolic_program_execution(
+        ExecutionState::new().with_local("live", int32(11)),
         statement,
         PureFactContext::new(),
     )
     .expect("a colliding catch binding must be rejected, not overwrite the local");
     assert!(matches!(
         theorem.proposition(),
-        Proposition::CStatementExecutes {
-            outcome: CStatementOutcome::RuntimeError(CRuntimeError::FunctionContract(message)),
+        Proposition::ProgramStatementVerifies {
+            outcome: StatementOutcome::RuntimeError(RuntimeError::FunctionContract(message)),
             ..
         } if message.contains("handler binding `live` is not fresh")
     ));
@@ -1255,18 +1162,18 @@ fn int32_handler_rejects_a_binding_that_would_replace_a_live_local() {
 
 #[test]
 fn caught_throw_satisfies_a_nonthrowing_function_signature() {
-    let function = c_function(
-        CType::Int32,
+    let function = program_function(
+        ProgramType::Int32,
         "fully_handled",
         Vec::new(),
-        c_try_catch_int32(
-            CStatement::Throw(c_int32_literal(7)),
+        program_try_catch_int32(
+            ProgramStatement::Throw(crate::kernel::program_expression::int32_literal(7)),
             "caught",
-            c_return(c_variable("caught")),
+            program_return(crate::kernel::program_expression::variable("caught")),
         ),
     );
-    let theorem = prove_symbolic_c_function_execution(
-        CState::new(),
+    let theorem = prove_symbolic_program_function_execution(
+        ExecutionState::new(),
         function,
         Vec::new(),
         PureFactContext::new(),
@@ -1274,59 +1181,62 @@ fn caught_throw_satisfies_a_nonthrowing_function_signature() {
     .expect("a fully caught body should be a nonthrowing function");
     assert!(matches!(
         theorem.proposition(),
-        Proposition::CFunctionExecutes {
-            outcome: CFunctionOutcome::Return {
-                value: CValue::Int32(Bitvector32Term::Constant(7)),
+        Proposition::ProgramFunctionVerifies {
+            outcome: FunctionOutcome::Return {
+                value,
                 ..
             },
             ..
-        }
+        } if matches!(value.native().as_ref(), ProgramValue::Int32(word) if word.operand_view().written_literal_bits() == Some((crate::kernel::MachineIntegerType::Int32, 7)))
     ));
 }
 
 #[test]
 fn conditional_catch_has_a_continuing_call_outcome_and_a_terminal_one() {
-    let helper = c_function(
-        CType::Int32,
+    let helper = program_function(
+        ProgramType::Int32,
         "helper",
-        vec![c_parameter("should_throw", CType::Bool)],
-        c_if(
-            c_variable("should_throw"),
-            CStatement::Throw(c_int32_literal(7)),
-            c_return(c_int32_literal(5)),
+        vec![program_parameter("should_throw", ProgramType::Bool)],
+        program_if(
+            crate::kernel::program_expression::variable("should_throw"),
+            ProgramStatement::Throw(crate::kernel::program_expression::int32_literal(7)),
+            program_return(crate::kernel::program_expression::int32_literal(5)),
         ),
     )
     .with_int32_exceptional_outcome();
-    let caller = c_function(
-        CType::Int32,
+    let caller = program_function(
+        ProgramType::Int32,
         "caller",
         vec![
-            c_parameter("construct", CType::Bool),
-            c_parameter("should_throw", CType::Bool),
+            program_parameter("construct", ProgramType::Bool),
+            program_parameter("should_throw", ProgramType::Bool),
         ],
-        c_seq(
-            c_if(
-                c_variable("construct"),
-                c_try_catch_int32(
-                    c_call("helper", vec![c_variable("should_throw")]),
+        program_seq(
+            program_if(
+                crate::kernel::program_expression::variable("construct"),
+                program_try_catch_int32(
+                    program_call(
+                        "helper",
+                        vec![crate::kernel::program_expression::variable("should_throw")],
+                    ),
                     "caught",
-                    c_return(c_variable("caught")),
+                    program_return(crate::kernel::program_expression::variable("caught")),
                 ),
-                c_skip(),
+                program_skip(),
             ),
-            c_return(c_int32_literal(5)),
+            program_return(crate::kernel::program_expression::int32_literal(5)),
         ),
     );
-    let execution = prove_symbolic_c_function_execution_paths_with_environment(
-        CState::new(),
+    let execution = prove_symbolic_program_function_execution_paths_with_environment(
+        ExecutionState::new(),
         caller,
         vec![
-            CExpression::Value(bool_value(Bitvector32Term::Variable(Variable(80_001)))),
-            CExpression::Value(bool_value(Bitvector32Term::Variable(Variable(80_002)))),
+            ProgramExpression::value(bool_value(OldMachineTerm::var(Variable(80_001)))),
+            ProgramExpression::value(bool_value(OldMachineTerm::var(Variable(80_002)))),
         ],
         PureFactContext::new(),
-        CExecutionEnvironment::new().with_function(helper),
-        CExecutionSemantics::EXECUTE_BODIES,
+        ExecutionEnvironment::new().with_function((helper).with_inline_body()),
+        ExecutionSemantics::APPLY_CALL_RULES_AND_VERIFY_LOOPS,
     );
     assert!(execution.limit().is_none());
     assert_eq!(execution.paths().len(), 3);
@@ -1340,14 +1250,21 @@ fn conditional_catch_has_a_continuing_call_outcome_and_a_terminal_one() {
                 proposition = body;
             }
             match proposition {
-                Proposition::CFunctionExecutes {
-                    outcome:
-                        CFunctionOutcome::Return {
-                            value: CValue::Int32(Bitvector32Term::Constant(value)),
-                            ..
-                        },
+                Proposition::ProgramFunctionVerifies {
+                    outcome: FunctionOutcome::Return { value, .. },
                     ..
-                } => *value,
+                } => {
+                    let native = value.native();
+                    let ProgramValue::Int32(word) = native.as_ref() else {
+                        panic!("constant return");
+                    };
+                    let Some((crate::kernel::MachineIntegerType::Int32, bits)) =
+                        &word.operand_view().written_literal_bits()
+                    else {
+                        panic!("expected int32 literal")
+                    };
+                    constant_u32(*bits)
+                }
                 other => panic!("conditional catch produced a non-return outcome: {other:?}"),
             }
         })
@@ -1358,46 +1275,46 @@ fn conditional_catch_has_a_continuing_call_outcome_and_a_terminal_one() {
 
 #[test]
 fn internal_throw_is_int32_only_and_requires_a_verified_direct_rule() {
-    let throwing = c_function(
-        CType::Int32,
+    let throwing = program_function(
+        ProgramType::Int32,
         "throwing",
         Vec::new(),
-        CStatement::Throw(c_int32_literal(7)),
+        ProgramStatement::Throw(crate::kernel::program_expression::int32_literal(7)),
     )
     .with_int32_exceptional_outcome();
     assert!(!throwing.opaque_contract_supported());
     assert!(throwing.verified_direct_contract_supported());
     // A throwing interface is a named contract too; the throw is part of it.
     assert!(
-        CFunctionContract::new("Throwing", throwing.clone()).is_some_and(|contract| {
-            contract.interface().exceptional_signature() == CExceptionalSignature::Int32
+        FunctionContract::new("Throwing", throwing.clone()).is_some_and(|contract| {
+            contract.interface().exceptional_signature() == ExceptionalSignature::Int32
         })
     );
 
-    let declared_without_throw = c_function(
-        CType::Int32,
+    let declared_without_throw = program_function(
+        ProgramType::Int32,
         "declared_without_throw",
         Vec::new(),
-        c_return(c_int32_literal(0)),
+        program_return(crate::kernel::program_expression::int32_literal(0)),
     )
     .with_int32_exceptional_outcome();
     assert!(!declared_without_throw.opaque_contract_supported());
     assert!(declared_without_throw.verified_direct_contract_supported());
-    assert!(CFunctionContract::new("DeclaredWithoutThrow", declared_without_throw).is_some());
+    assert!(FunctionContract::new("DeclaredWithoutThrow", declared_without_throw).is_some());
 
-    let modular = prove_symbolic_c_execution_with_environment(
-        CState::new(),
-        c_call("throwing", Vec::new()),
+    let modular = prove_symbolic_program_execution_with_environment(
+        ExecutionState::new(),
+        program_call("throwing", Vec::new()),
         PureFactContext::new(),
-        CExecutionEnvironment::new().with_function(throwing),
-        CExecutionSemantics::APPLY_VERIFIED_RULES,
+        ExecutionEnvironment::new().with_function(throwing),
+        ExecutionSemantics::APPLY_VERIFIED_RULES,
     )
     .expect("a throwing function should produce an explicit modular refusal");
     assert!(
         matches!(
             modular.proposition(),
-            Proposition::CStatementVerifies {
-                outcome: CStatementOutcome::RuntimeError(CRuntimeError::MissingVerifiedFunctionRule(name)),
+            Proposition::ProgramStatementVerifies {
+                outcome: StatementOutcome::RuntimeError(RuntimeError::MissingVerifiedFunctionRule(name)),
                 ..
             } if name == "throwing"
         ),
@@ -1405,16 +1322,18 @@ fn internal_throw_is_int32_only_and_requires_a_verified_direct_rule() {
         modular.proposition()
     );
 
-    let theorem = prove_symbolic_c_execution(
-        CState::new(),
-        CStatement::Throw(c_pointer_value(Pointer::null())),
+    let theorem = prove_symbolic_program_execution(
+        ExecutionState::new(),
+        ProgramStatement::Throw(crate::kernel::program_expression::pointer_value(
+            Address::null(),
+        )),
         PureFactContext::new(),
     )
     .expect("a non-int32 throw should produce a checked type mismatch");
     assert!(matches!(
         theorem.proposition(),
-        Proposition::CStatementExecutes {
-            outcome: CStatementOutcome::RuntimeError(CRuntimeError::TypeMismatch),
+        Proposition::ProgramStatementVerifies {
+            outcome: StatementOutcome::RuntimeError(RuntimeError::TypeMismatch),
             ..
         }
     ));
@@ -1422,14 +1341,14 @@ fn internal_throw_is_int32_only_and_requires_a_verified_direct_rule() {
 
 #[test]
 fn function_execution_rejects_an_undeclared_exceptional_outcome() {
-    let function = c_function(
-        CType::Int32,
+    let function = program_function(
+        ProgramType::Int32,
         "undeclared_throw",
         Vec::new(),
-        CStatement::Throw(c_int32_literal(7)),
+        ProgramStatement::Throw(crate::kernel::program_expression::int32_literal(7)),
     );
-    let theorem = prove_symbolic_c_function_execution(
-        CState::new(),
+    let theorem = prove_symbolic_program_function_execution(
+        ExecutionState::new(),
         function,
         Vec::new(),
         PureFactContext::new(),
@@ -1437,8 +1356,8 @@ fn function_execution_rejects_an_undeclared_exceptional_outcome() {
     .expect("an undeclared throw should produce a checked contract error");
     assert!(matches!(
         theorem.proposition(),
-        Proposition::CFunctionExecutes {
-            outcome: CFunctionOutcome::RuntimeError(CRuntimeError::FunctionContract(message)),
+        Proposition::ProgramFunctionVerifies {
+            outcome: FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(message)),
             ..
         } if message == "undeclared_throw produced an exceptional outcome not declared by its signature"
     ));
@@ -1446,29 +1365,40 @@ fn function_execution_rejects_an_undeclared_exceptional_outcome() {
 
 #[test]
 fn loop_semantics_explicitly_select_verification_or_verified_rules() {
-    let state = CState::new().with_local("i", int32(0));
-    let statement = c_while_with_invariant_checks(
-        c_less_than(c_variable("i"), c_int32_literal(1)),
+    let state = ExecutionState::new().with_local("i", int32(0));
+    let statement = program_while_with_invariant_checks(
+        crate::kernel::program_expression::less_than(
+            crate::kernel::program_expression::variable("i"),
+            crate::kernel::program_expression::int32_literal(1),
+        ),
         Vec::new(),
-        vec![CLoopInvariantCheck::new(
+        vec![LoopInvariantCheck::new(
             SpecProposition::Comparison {
-                left: SpecExpression::Value(int32(0)),
-                operator: CComparisonOperator::LessEqual,
-                right: SpecExpression::CExpression(c_variable("i")),
+                left: SpecExpression::value(int32(0)),
+                operator: ComparisonOperator::LessEqual,
+                right: SpecExpression::ProgramExpression(
+                    crate::kernel::program_expression::variable("i"),
+                ),
             },
             Some("loop entry".to_string()),
             Some("loop preservation".to_string()),
         )],
-        c_assign("i", c_add(c_variable("i"), c_int32_literal(1))),
+        program_assign(
+            "i",
+            crate::kernel::program_expression::add(
+                crate::kernel::program_expression::variable("i"),
+                crate::kernel::program_expression::int32_literal(1),
+            ),
+        ),
     );
     let assumptions = PureFactContext::new();
     let (certified, loop_rule) =
-        prove_symbolic_c_statement_verification_paths_with_environment_and_loop_rule(
+        prove_symbolic_execution_statement_verification_paths_with_environment_and_loop_rule(
             state.clone(),
             statement.clone(),
             assumptions.clone(),
-            CExecutionEnvironment::new(),
-            CExecutionSemantics::EXECUTE_BODIES,
+            ExecutionEnvironment::new(),
+            ExecutionSemantics::APPLY_CALL_RULES_AND_VERIFY_LOOPS,
         );
     let loop_rule = loop_rule.expect("loop verification should produce a rule");
     assert!(certified.paths().iter().all(|path| {
@@ -1476,42 +1406,42 @@ fn loop_semantics_explicitly_select_verification_or_verified_rules() {
         while let Proposition::Implies(_, body) = proposition {
             proposition = body;
         }
-        matches!(proposition, Proposition::CStatementVerifies { .. })
+        matches!(proposition, Proposition::ProgramStatementVerifies { .. })
     }));
 
-    let missing = prove_symbolic_c_statement_verification_paths_with_environment(
+    let missing = prove_symbolic_execution_statement_verification_paths_with_environment(
         state.clone(),
         statement.clone(),
         assumptions.clone(),
-        CExecutionEnvironment::new(),
-        CExecutionSemantics::APPLY_VERIFIED_RULES,
+        ExecutionEnvironment::new(),
+        ExecutionSemantics::APPLY_VERIFIED_RULES,
     );
     assert!(missing.paths().is_empty());
 
     let mut ignored_rule = loop_rule.clone();
     ignored_rule.paths.clear();
-    let base_environment = CExecutionEnvironment::new();
+    let base_environment = ExecutionEnvironment::new();
     let cloned_environment = base_environment.clone();
     assert!(base_environment.shares_all_storage_with(&cloned_environment));
     let loop_environment = cloned_environment.with_verified_loop_rules([ignored_rule]);
     assert!(base_environment.shares_project_storage_with(&loop_environment));
-    let verified_directly = prove_symbolic_c_statement_verification_paths_with_environment(
+    let verified_directly = prove_symbolic_execution_statement_verification_paths_with_environment(
         state.clone(),
         statement.clone(),
         assumptions.clone(),
         loop_environment,
-        CExecutionSemantics::EXECUTE_BODIES,
+        ExecutionSemantics::APPLY_CALL_RULES_AND_VERIFY_LOOPS,
     );
     assert!(!verified_directly.paths().is_empty());
 
-    let reused = prove_symbolic_c_statement_verification_paths_with_environment(
+    let reused = prove_symbolic_execution_statement_verification_paths_with_environment(
         state.clone(),
         statement.clone(),
         assumptions
             .clone()
-            .assume_condition(ConditionTerm::Constant(true), true),
-        CExecutionEnvironment::new().with_verified_loop_rules([loop_rule.clone()]),
-        CExecutionSemantics::APPLY_VERIFIED_RULES,
+            .assume_condition_field(crate::kernel::StoredConditionTerm::constant(true), true),
+        ExecutionEnvironment::new().with_verified_loop_rules([loop_rule.clone()]),
+        ExecutionSemantics::APPLY_VERIFIED_RULES,
     );
     assert_eq!(reused.paths().len(), certified.paths().len());
     assert!(reused.paths().iter().all(|path| {
@@ -1519,15 +1449,15 @@ fn loop_semantics_explicitly_select_verification_or_verified_rules() {
         while let Proposition::Implies(_, body) = proposition {
             proposition = body;
         }
-        matches!(proposition, Proposition::CStatementVerifies { .. })
+        matches!(proposition, Proposition::ProgramStatementVerifies { .. })
     }));
 
-    let mismatched = prove_symbolic_c_statement_verification_paths_with_environment(
+    let mismatched = prove_symbolic_execution_statement_verification_paths_with_environment(
         state.with_local("unrelated", int32(0)),
         statement,
         assumptions,
-        CExecutionEnvironment::new().with_verified_loop_rules([loop_rule]),
-        CExecutionSemantics::APPLY_VERIFIED_RULES,
+        ExecutionEnvironment::new().with_verified_loop_rules([loop_rule]),
+        ExecutionSemantics::APPLY_VERIFIED_RULES,
     );
     assert!(mismatched.paths().is_empty());
 }
@@ -1535,25 +1465,25 @@ fn loop_semantics_explicitly_select_verification_or_verified_rules() {
 #[test]
 fn statement_checks_share_one_execution_environment_variable_index() {
     let reserved = Variable(1_000_000);
-    let indexed_function = c_function(
-        CType::Int32,
+    let indexed_function = program_function(
+        ProgramType::Int32,
         "indexed",
         Vec::new(),
-        c_return(CExpression::Value(CValue::Int32(
-            Bitvector32Term::Variable(reserved),
+        program_return(ProgramExpression::value(crate::kernel::int32(
+            OldMachineTerm::var(reserved),
         ))),
     );
-    let environment = CExecutionEnvironment::new().with_function(indexed_function);
+    let environment = ExecutionEnvironment::new().with_function(indexed_function);
     let cloned_before_initialization = environment.clone();
     assert_eq!(environment.variable_index.build_count(), 0);
 
     for candidate in [environment.clone(), cloned_before_initialization] {
-        let execution = prove_symbolic_c_statement_verification_paths_with_environment(
-            CState::new(),
-            c_skip(),
+        let execution = prove_symbolic_execution_statement_verification_paths_with_environment(
+            ExecutionState::new(),
+            program_skip(),
             PureFactContext::new(),
             candidate,
-            CExecutionSemantics::EXECUTE_BODIES,
+            ExecutionSemantics::APPLY_CALL_RULES_AND_VERIFY_LOOPS,
         );
         assert_eq!(execution.paths().len(), 1);
     }
@@ -1577,13 +1507,13 @@ fn statement_checks_share_one_execution_environment_variable_index() {
         "fresh variables must avoid both shared environment and local reservations"
     );
 
-    let changed = environment.with_function(c_function(
-        CType::Int32,
+    let changed = environment.with_function(program_function(
+        ProgramType::Int32,
         "changed",
         Vec::new(),
-        c_return(CExpression::Value(CValue::Int32(
-            Bitvector32Term::Variable(Variable(1_000_001)),
-        ))),
+        program_return(ProgramExpression::value(
+            crate::kernel::test_terms::int32_variable_value(1_000_001),
+        )),
     ));
     assert_eq!(changed.variable_index.build_count(), 0);
     let changed_index = execution_environment_variable_index(&changed);
@@ -1599,18 +1529,18 @@ fn statement_checks_share_one_execution_environment_variable_index() {
 /// loops before it and the proof quadratic.
 #[test]
 fn adding_a_loop_rule_collects_only_that_rules_variables() {
-    let rule = |index: u64| CVerifiedLoopRule {
-        symbolic_entry_state: CState::default(),
-        loop_statement: c_skip(),
-        loop_index: Some(index as usize),
+    let rule = |index: u64| VerifiedLoopRule {
+        symbolic_entry_state: ExecutionState::new(),
+        loop_statement: program_skip(),
+        loop_evidence: None,
         required_assumptions: PureFactContext::new()
             .assume_proposition(guard_operand_fact(1_000_000 + index, true)),
         paths: Vec::new(),
-        composite_resource_definitions: Vec::new(),
+        composite_resource_definitions: Default::default(),
         recursion_anchor: None,
         variable_index: Default::default(),
     };
-    let base = CExecutionEnvironment::new();
+    let base = ExecutionEnvironment::new();
     execution_environment_variable_index(&base);
     let mut environment = base.clone();
     for index in 0..8 {
@@ -1637,32 +1567,32 @@ fn adding_a_loop_rule_collects_only_that_rules_variables() {
 #[test]
 fn environment_variable_scans_do_not_multiply_by_statement_count() {
     for size in [8, 32, 128, 512] {
-        let mut body = c_return(CExpression::Value(int32(0)));
+        let mut body = program_return(ProgramExpression::value(int32(0)));
         for index in (0..size).rev() {
-            body = c_seq(
-                c_assign(
+            body = program_seq(
+                program_assign(
                     "symbolic",
-                    CExpression::Value(CValue::Int32(Bitvector32Term::Variable(Variable(
+                    ProgramExpression::value(crate::kernel::test_terms::int32_variable_value(
                         1_000_000 + index,
-                    )))),
+                    )),
                 ),
                 body,
             );
         }
-        let environment = CExecutionEnvironment::new().with_function(c_function(
-            CType::Int32,
+        let environment = ExecutionEnvironment::new().with_function(program_function(
+            ProgramType::Int32,
             format!("indexed_{size}"),
             Vec::new(),
             body,
         ));
 
         for _ in 0..size {
-            let execution = prove_symbolic_c_statement_verification_paths_with_environment(
-                CState::new(),
-                c_skip(),
+            let execution = prove_symbolic_execution_statement_verification_paths_with_environment(
+                ExecutionState::new(),
+                program_skip(),
                 PureFactContext::new(),
                 environment.clone(),
-                CExecutionSemantics::EXECUTE_BODIES,
+                ExecutionSemantics::APPLY_CALL_RULES_AND_VERIFY_LOOPS,
             );
             assert_eq!(execution.paths().len(), 1);
         }
@@ -1676,28 +1606,28 @@ fn environment_variable_scans_do_not_multiply_by_statement_count() {
 
 #[test]
 fn perpetual_loop_verifies_safety_without_minting_a_concrete_exit() {
-    let state = CState::new();
-    let statement = c_while_with_invariant_checks(
-        c_int32_literal(1),
+    let state = ExecutionState::new();
+    let statement = program_while_with_invariant_checks(
+        crate::kernel::program_expression::int32_literal(1),
         Vec::new(),
-        vec![CLoopInvariantCheck::new(
+        vec![LoopInvariantCheck::new(
             SpecProposition::Comparison {
-                left: SpecExpression::Value(int32(0)),
-                operator: CComparisonOperator::Equal,
-                right: SpecExpression::Value(int32(0)),
+                left: SpecExpression::value(int32(0)),
+                operator: ComparisonOperator::Equal,
+                right: SpecExpression::value(int32(0)),
             },
             Some("perpetual loop entry".to_string()),
             Some("perpetual loop preservation".to_string()),
         )],
-        c_skip(),
+        program_skip(),
     );
     let (verification, rule) =
-        prove_symbolic_c_statement_verification_paths_with_environment_and_loop_rule(
+        prove_symbolic_execution_statement_verification_paths_with_environment_and_loop_rule(
             state.clone(),
             statement.clone(),
             PureFactContext::new(),
-            CExecutionEnvironment::new(),
-            CExecutionSemantics::EXECUTE_BODIES,
+            ExecutionEnvironment::new(),
+            ExecutionSemantics::APPLY_CALL_RULES_AND_VERIFY_LOOPS,
         );
     assert!(rule.is_some());
     assert_eq!(verification.paths().len(), 1);
@@ -1707,55 +1637,104 @@ fn perpetual_loop_verifies_safety_without_minting_a_concrete_exit() {
     }
     assert!(matches!(
         proposition,
-        Proposition::CStatementVerifies {
-            outcome: CStatementOutcome::VerificationDiverges,
+        Proposition::ProgramStatementVerifies {
+            outcome: StatementOutcome::VerificationDiverges,
             ..
         }
     ));
 
-    let concrete = prove_symbolic_c_execution_paths(state, statement, PureFactContext::new());
+    let concrete = prove_symbolic_program_execution_paths(state, statement, PureFactContext::new());
     assert!(concrete.paths().is_empty());
     assert!(concrete.limit().is_some());
 }
 
 #[test]
+fn loop_head_preserves_sparse_body_field_view_reservations() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let base = ExecutionBudget::KERNEL_VARIABLE_BASE;
+    let mut state = ExecutionState::new().with_local("i", int32(0));
+    let view = ResourceInstance::field_view(
+        "parent".to_string(),
+        std::iter::empty().collect(),
+        ResourceFieldSchema::new(vec![(
+            "rank".to_string(),
+            ResourceFieldType::Program(ProgramType::Int32),
+        )])
+        .unwrap(),
+        [crate::kernel::AlgebraicValue::Program(
+            crate::kernel::test_terms::int32_variable_value(base + 1),
+        )]
+        .into_iter()
+        .collect(),
+    )
+    .unwrap();
+    state.body_field_view = Some(Arc::new(view));
+    let body = program_assign("i", crate::kernel::program_expression::int32_literal(1));
+    let head = crate::kernel::api::loop_phase_preservation_contexts(
+        &state,
+        None,
+        &[],
+        &[],
+        &[],
+        &[],
+        &body,
+        &PureFactContext::new(),
+        0,
+    )
+    .expect("preservation context");
+
+    // The iteration uses the free candidate before the field's identity. The
+    // havoc of i must skip over the field and take the next free identity.
+    assert_eq!(head[0].iterations(), &IntegerTerm::var(Variable(base)));
+    assert_eq!(head[0].next_kernel_variable(), 3);
+}
+
+#[test]
 fn loop_exit_rule_with_proven_preservation_does_not_reverify_the_body() {
-    let state = CState::new().with_local("i", int32(0));
-    let statement = c_while_with_invariant_checks(
-        c_less_than(c_variable("i"), c_int32_literal(1)),
+    let state = ExecutionState::new().with_local("i", int32(0));
+    let statement = program_while_with_invariant_checks(
+        crate::kernel::program_expression::less_than(
+            crate::kernel::program_expression::variable("i"),
+            crate::kernel::program_expression::int32_literal(1),
+        ),
         Vec::new(),
-        vec![CLoopInvariantCheck::new(
+        vec![LoopInvariantCheck::new(
             SpecProposition::Comparison {
-                left: SpecExpression::Value(int32(0)),
-                operator: CComparisonOperator::LessEqual,
-                right: SpecExpression::CExpression(c_variable("i")),
+                left: SpecExpression::value(int32(0)),
+                operator: ComparisonOperator::LessEqual,
+                right: SpecExpression::ProgramExpression(
+                    crate::kernel::program_expression::variable("i"),
+                ),
             },
             Some("loop entry".to_string()),
             Some("loop preservation".to_string()),
         )],
-        c_assign("i", c_int32_literal(u32::MAX)),
+        program_assign(
+            "i",
+            crate::kernel::program_expression::int32_literal(u32::MAX),
+        ),
     );
     let assumptions = PureFactContext::new();
-    let automatic = prove_symbolic_c_statement_verification_paths_with_environment(
+    let automatic = prove_symbolic_execution_statement_verification_paths_with_environment(
         state.clone(),
         statement.clone(),
         assumptions.clone(),
-        CExecutionEnvironment::new(),
-        CExecutionSemantics::EXECUTE_BODIES,
+        ExecutionEnvironment::new(),
+        ExecutionSemantics::APPLY_CALL_RULES_AND_VERIFY_LOOPS,
     );
     assert!(
         automatic
             .paths()
             .iter()
-            .flat_map(SymbolicCExecutionPath::obligations)
+            .flat_map(SymbolicExecutionPath::obligations)
             .any(|obligation| obligation.context() == Some("loop preservation"))
     );
 
-    let (after_proof, loop_rule) = prove_symbolic_c_loop_exit_with_proven_phases(
+    let (after_proof, loop_rule) = prove_symbolic_loop_exit_with_proven_phases(
         state,
         statement,
         assumptions,
-        CExecutionEnvironment::new(),
+        ExecutionEnvironment::new(),
         false,
         true,
         Vec::new(),
@@ -1771,27 +1750,84 @@ fn loop_exit_rule_with_proven_preservation_does_not_reverify_the_body() {
 }
 
 #[test]
-fn loop_exit_with_unproven_preservation_does_not_produce_rule() {
-    let state = CState::new().with_local("i", int32(u32::MAX));
-    let statement = c_while_with_invariant_checks(
-        c_int32_literal(1),
+fn false_guard_can_keep_a_checked_successor_separate_from_break() {
+    let state = ExecutionState::new()
+        .with_local("flag", crate::kernel::test_terms::int32_variable_value(1));
+    let statement = program_while_with_invariant_checks(
+        crate::kernel::program_expression::variable("flag"),
         Vec::new(),
-        vec![CLoopInvariantCheck::new(
+        Vec::new(),
+        program_seq(
+            program_assign("flag", crate::kernel::program_expression::int32_literal(0)),
+            ProgramStatement::Break,
+        ),
+    );
+    let checked_interfaces = std::cell::RefCell::new(Vec::new());
+    let (execution, rule) = prove_symbolic_loop_exit_with_proven_phases_using_budget(
+        state.clone(),
+        statement.clone(),
+        PureFactContext::new(),
+        ExecutionEnvironment::new(),
+        false,
+        false,
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        &[],
+        Some(&mut |_, _, _, _| Some(LoopOtherwiseExit::Finishing(ExecutionFacts::default()))),
+        Some(&|_, _, _, facts, check_interface| {
+            checked_interfaces.borrow_mut().push(check_interface);
+            (vec![true; facts.iter().count()], Vec::new())
+        }),
+        &mut ExecutionBudget::default(),
+    );
+    let rule = rule.expect("the checked loop rule keeps both exits");
+    assert_eq!(checked_interfaces.into_inner(), [false, true]);
+    let reapplied = prove_symbolic_execution_statement_verification_paths_with_environment(
+        state,
+        statement,
+        PureFactContext::new(),
+        ExecutionEnvironment::new().with_verified_loop_rules([rule]),
+        ExecutionSemantics::APPLY_VERIFIED_RULES,
+    );
+    for paths in [execution.paths(), reapplied.paths()] {
+        assert_eq!(
+            paths
+                .iter()
+                .map(SymbolicExecutionPath::finishes_loop_guard)
+                .collect::<Vec<_>>(),
+            [true, false]
+        );
+    }
+}
+
+#[test]
+fn loop_exit_with_unproven_preservation_does_not_produce_rule() {
+    let state = ExecutionState::new().with_local("i", int32(u32::MAX));
+    let statement = program_while_with_invariant_checks(
+        crate::kernel::program_expression::int32_literal(1),
+        Vec::new(),
+        vec![LoopInvariantCheck::new(
             SpecProposition::Comparison {
-                left: SpecExpression::Value(int32(0)),
-                operator: CComparisonOperator::LessEqual,
-                right: SpecExpression::CExpression(c_variable("i")),
+                left: SpecExpression::value(int32(0)),
+                operator: ComparisonOperator::LessEqual,
+                right: SpecExpression::ProgramExpression(
+                    crate::kernel::program_expression::variable("i"),
+                ),
             },
             Some("loop entry".to_string()),
             Some("loop preservation".to_string()),
         )],
-        c_assign("i", c_int32_literal(u32::MAX)),
+        program_assign(
+            "i",
+            crate::kernel::program_expression::int32_literal(u32::MAX),
+        ),
     );
-    let (execution, loop_rule) = prove_symbolic_c_loop_exit_with_proven_phases(
+    let (execution, loop_rule) = prove_symbolic_loop_exit_with_proven_phases(
         state,
         statement,
         PureFactContext::new(),
-        CExecutionEnvironment::new(),
+        ExecutionEnvironment::new(),
         true,
         false,
         Vec::new(),
@@ -1803,7 +1839,7 @@ fn loop_exit_with_unproven_preservation_does_not_produce_rule() {
     let obligations = execution
         .paths()
         .iter()
-        .flat_map(SymbolicCExecutionPath::obligations)
+        .flat_map(SymbolicExecutionPath::obligations)
         .collect::<Vec<_>>();
     assert!(
         obligations
@@ -1819,23 +1855,23 @@ fn loop_exit_with_unproven_preservation_does_not_produce_rule() {
 
 #[test]
 fn unknown_call_assign_is_runtime_error() {
-    let state = CState::new();
-    let statement = c_call_assign("result", "missing", Vec::new());
-    let theorem = prove_symbolic_c_execution_with_environment(
+    let state = ExecutionState::new();
+    let statement = program_call_then_assign(3, "result", "missing", Vec::new());
+    let theorem = prove_symbolic_program_execution_with_environment(
         state.clone(),
         statement.clone(),
         PureFactContext::new(),
-        CExecutionEnvironment::new(),
-        CExecutionSemantics::EXECUTE_BODIES,
+        ExecutionEnvironment::new(),
+        ExecutionSemantics::APPLY_CALL_RULES_AND_VERIFY_LOOPS,
     )
     .expect("unknown function should produce a single runtime-error path");
 
     assert_eq!(
         theorem.proposition(),
-        &Proposition::CStatementExecutes {
+        &Proposition::ProgramStatementVerifies {
             state: Box::new(state),
             statement: Box::new(statement),
-            outcome: CStatementOutcome::RuntimeError(CRuntimeError::UnknownFunction(
+            outcome: StatementOutcome::RuntimeError(RuntimeError::UnknownFunction(
                 "missing".to_string(),
             )),
         }
@@ -1849,22 +1885,30 @@ fn unknown_call_assign_is_runtime_error() {
 /// `result == 0` for a function that can return a nonzero `a`.
 #[test]
 fn unreadable_guard_operand_leaves_the_condition_undecided() {
-    let pointer = Pointer {
-        block: "external".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let state = CState::new()
-        .with_local("a", int32(Bitvector32Term::Variable(Variable(1))))
-        .with_local("p", CValue::typed_pointer(pointer, CType::Int32Pointer));
-    let condition = c_and(
-        c_not_equal(c_variable("a"), c_int32_literal(0)),
-        c_not_equal(c_load(c_variable("p")), c_int32_literal(0)),
+    let pointer = Address::new("external".into(), AddressOffset::constant(0));
+    let state = ExecutionState::new()
+        .with_local("a", crate::kernel::test_terms::int32_variable_value(1))
+        .with_local(
+            "p",
+            ProgramValue::typed_pointer(pointer, ProgramType::Int32Pointer),
+        );
+    let condition = crate::kernel::program_expression::and(
+        crate::kernel::program_expression::not_equal(
+            crate::kernel::program_expression::variable("a"),
+            crate::kernel::program_expression::int32_literal(0),
+        ),
+        crate::kernel::program_expression::not_equal(
+            crate::kernel::program_expression::load(crate::kernel::program_expression::variable(
+                "p",
+            )),
+            crate::kernel::program_expression::int32_literal(0),
+        ),
     );
-    let mut budget = ExecutionBudget::for_c_expression(&condition);
+    let mut budget = ExecutionBudget::for_program_expression(&condition);
     for desired_truthiness in [false, true] {
-        let assumptions = crate::kernel::loops::assume_condition_truthiness(
+        let assumptions = crate::kernel::loops::assume_loop_entry_truthiness(
             &state,
-            &condition,
+            Some(&condition),
             &[],
             &PureFactContext::new(),
             &[],
@@ -1876,8 +1920,8 @@ fn unreadable_guard_operand_leaves_the_condition_undecided() {
         assert!(
             assumptions.iter().any(|assumption| matches!(
                 assumption.undecided_outcome(),
-                Some(CStatementOutcome::RuntimeError(
-                    CRuntimeError::MissingResource { .. }
+                Some(StatementOutcome::RuntimeError(
+                    RuntimeError::MissingResource { .. }
                 ))
             )),
             "the unreadable operand must be reported, not dropped (truthiness {desired_truthiness})"
@@ -1887,25 +1931,37 @@ fn unreadable_guard_operand_leaves_the_condition_undecided() {
 
 #[test]
 fn while_loop_executes_concrete_countdown() {
-    let state = CState::new().with_local("x", int32(3));
-    let loop_statement = c_while(
-        c_greater_than(c_variable("x"), c_int32_literal(0)),
+    let state = ExecutionState::new().with_local("x", int32(3));
+    let loop_statement = program_while(
+        crate::kernel::program_expression::greater_than(
+            crate::kernel::program_expression::variable("x"),
+            crate::kernel::program_expression::int32_literal(0),
+        ),
         Vec::new(),
-        c_assign("x", c_subtract(c_variable("x"), c_int32_literal(1))),
+        program_assign(
+            "x",
+            crate::kernel::program_expression::subtract(
+                crate::kernel::program_expression::variable("x"),
+                crate::kernel::program_expression::int32_literal(1),
+            ),
+        ),
     );
-    let statement = c_seq(loop_statement, c_return(c_variable("x")));
-    let final_state = CState::new().with_local("x", int32(0));
+    let statement = program_seq(
+        loop_statement,
+        program_return(crate::kernel::program_expression::variable("x")),
+    );
+    let final_state = ExecutionState::new().with_local("x", int32(0));
     let theorem =
-        prove_symbolic_c_execution(state.clone(), statement.clone(), PureFactContext::new())
+        prove_symbolic_program_execution(state.clone(), statement.clone(), PureFactContext::new())
             .expect("concrete countdown loop should execute");
 
     assert_eq!(
         theorem.proposition(),
-        &Proposition::CStatementExecutes {
+        &Proposition::ProgramStatementVerifies {
             state: Box::new(state),
             statement: Box::new(statement),
-            outcome: CStatementOutcome::Return {
-                value: int32(0),
+            outcome: StatementOutcome::Return {
+                value: int32(0).into(),
                 state: Box::new(final_state),
             },
         }
@@ -1914,14 +1970,14 @@ fn while_loop_executes_concrete_countdown() {
 
 #[test]
 fn loop_budget_exhaustion_is_executor_failure_not_c_runtime_error() {
-    let state = CState::new().with_local("x", int32(0));
-    let statement = c_while(
-        c_int32_literal(1),
+    let state = ExecutionState::new().with_local("x", int32(0));
+    let statement = program_while(
+        crate::kernel::program_expression::int32_literal(1),
         Vec::new(),
-        c_assign("x", c_variable("x")),
+        program_assign("x", crate::kernel::program_expression::variable("x")),
     );
     let budget = ExecutionBudget::new().with_loop_unrolls(2);
-    let execution = prove_symbolic_c_execution_paths_with_budget(
+    let execution = prove_symbolic_program_execution_paths_with_budget(
         state.clone(),
         statement.clone(),
         PureFactContext::new(),
@@ -1929,20 +1985,25 @@ fn loop_budget_exhaustion_is_executor_failure_not_c_runtime_error() {
     );
 
     assert_eq!(execution.limit(), Some(ExecutionLimit::LoopUnrolls));
-    assert_eq!(execution.paths(), &[] as &[SymbolicCExecutionPath]);
+    assert_eq!(execution.paths(), &[] as &[SymbolicExecutionPath]);
     assert!(
-        prove_symbolic_c_execution_with_budget(state, statement, PureFactContext::new(), budget,)
-            .is_none()
+        prove_symbolic_program_execution_with_budget(
+            state,
+            statement,
+            PureFactContext::new(),
+            budget,
+        )
+        .is_none()
     );
 }
 
 #[test]
 fn executor_budgets_cap_steps_calls_and_paths() {
-    let state = CState::new();
-    let statement = c_return(c_int32_literal(1));
+    let state = ExecutionState::new();
+    let statement = program_return(crate::kernel::program_expression::int32_literal(1));
 
     assert_eq!(
-        prove_symbolic_c_execution_paths_with_budget(
+        prove_symbolic_program_execution_paths_with_budget(
             state.clone(),
             statement.clone(),
             PureFactContext::new(),
@@ -1952,7 +2013,7 @@ fn executor_budgets_cap_steps_calls_and_paths() {
         Some(ExecutionLimit::StatementSteps)
     );
     assert_eq!(
-        prove_symbolic_c_execution_paths_with_budget(
+        prove_symbolic_program_execution_paths_with_budget(
             state.clone(),
             statement,
             PureFactContext::new(),
@@ -1962,17 +2023,17 @@ fn executor_budgets_cap_steps_calls_and_paths() {
         Some(ExecutionLimit::ExpressionSteps)
     );
 
-    let function = c_function(
-        CType::Int32,
+    let function = program_function(
+        ProgramType::Int32,
         "id",
-        vec![c_parameter("x", CType::Int32)],
-        c_return(c_variable("x")),
+        vec![program_parameter("x", ProgramType::Int32)],
+        program_return(crate::kernel::program_expression::variable("x")),
     );
     assert_eq!(
-        prove_symbolic_c_function_execution_paths_with_budget(
-            CState::new(),
+        prove_symbolic_program_function_execution_paths_with_budget(
+            ExecutionState::new(),
             function,
-            vec![c_int32_literal(1)],
+            vec![crate::kernel::program_expression::int32_literal(1)],
             PureFactContext::new(),
             ExecutionBudget::new().with_function_calls(0),
         )
@@ -1980,11 +2041,12 @@ fn executor_budgets_cap_steps_calls_and_paths() {
         Some(ExecutionLimit::FunctionCalls)
     );
 
-    let straight_line = (0..128).fold(c_return(c_int32_literal(1)), |tail, _| {
-        c_seq(CStatement::Skip, tail)
-    });
+    let straight_line = (0..128).fold(
+        program_return(crate::kernel::program_expression::int32_literal(1)),
+        |tail, _| program_seq(ProgramStatement::Skip, tail),
+    );
     assert_eq!(
-        prove_symbolic_c_execution_paths_with_budget(
+        prove_symbolic_program_execution_paths_with_budget(
             state.clone(),
             straight_line,
             PureFactContext::new(),
@@ -1997,13 +2059,13 @@ fn executor_budgets_cap_steps_calls_and_paths() {
         "a path budget is not a source-length budget; singleton continuations are free"
     );
 
-    let branchy_statement = c_if(
-        CExpression::Value(int32(Bitvector32Term::Variable(Variable(75)))),
-        c_return(c_int32_literal(1)),
-        c_return(c_int32_literal(0)),
+    let branchy_statement = program_if(
+        ProgramExpression::value(crate::kernel::test_terms::int32_variable_value(75)),
+        program_return(crate::kernel::program_expression::int32_literal(1)),
+        program_return(crate::kernel::program_expression::int32_literal(0)),
     );
     assert_eq!(
-        prove_symbolic_c_execution_paths_with_budget(
+        prove_symbolic_program_execution_paths_with_budget(
             state,
             branchy_statement,
             PureFactContext::new(),
@@ -2019,36 +2081,38 @@ fn whole_function_default_budget_scales_with_selected_source() {
     const ASSIGNMENTS: usize = 3_334;
 
     let mut statements = (0..ASSIGNMENTS)
-        .map(|_| c_assign("x", c_variable("x")))
-        .chain(std::iter::once(c_return(c_variable("x"))))
+        .map(|_| program_assign("x", crate::kernel::program_expression::variable("x")))
+        .chain(std::iter::once(program_return(
+            crate::kernel::program_expression::variable("x"),
+        )))
         .collect::<Vec<_>>();
     while statements.len() > 1 {
         let mut next = Vec::with_capacity(statements.len().div_ceil(2));
         let mut pairs = statements.into_iter();
         while let Some(first) = pairs.next() {
             next.push(match pairs.next() {
-                Some(second) => c_seq(first, second),
+                Some(second) => program_seq(first, second),
                 None => first,
             });
         }
         statements = next;
     }
-    let function = c_function(
-        CType::Int32,
+    let function = program_function(
+        ProgramType::Int32,
         "large_identity",
-        vec![c_parameter("x", CType::Int32)],
+        vec![program_parameter("x", ProgramType::Int32)],
         statements.pop().expect("nonempty function body"),
     );
-    let arguments = vec![c_int32_literal(1)];
+    let arguments = vec![crate::kernel::program_expression::int32_literal(1)];
 
     let fixed_budget_execution =
-        prove_symbolic_c_function_verification_paths_with_environment_and_budget(
-            CState::new(),
+        prove_symbolic_program_function_verification_paths_with_environment_and_budget(
+            ExecutionState::new(),
             function.clone(),
             arguments.clone(),
             PureFactContext::new(),
-            CExecutionEnvironment::new(),
-            CExecutionSemantics::EXECUTE_BODIES,
+            ExecutionEnvironment::new(),
+            ExecutionSemantics::APPLY_CALL_RULES_AND_VERIFY_LOOPS,
             ExecutionBudget::default(),
         );
     assert_eq!(
@@ -2057,14 +2121,15 @@ fn whole_function_default_budget_scales_with_selected_source() {
         "explicit budgets remain exact and still bound evaluator work"
     );
 
-    let source_sized_execution = prove_symbolic_c_function_verification_paths_with_environment(
-        CState::new(),
-        function,
-        arguments,
-        PureFactContext::new(),
-        CExecutionEnvironment::new(),
-        CExecutionSemantics::EXECUTE_BODIES,
-    );
+    let source_sized_execution =
+        prove_symbolic_program_function_verification_paths_with_environment(
+            ExecutionState::new(),
+            function,
+            arguments,
+            PureFactContext::new(),
+            ExecutionEnvironment::new(),
+            ExecutionSemantics::APPLY_CALL_RULES_AND_VERIFY_LOOPS,
+        );
     assert_eq!(
         source_sized_execution.limit(),
         None,
@@ -2075,34 +2140,41 @@ fn whole_function_default_budget_scales_with_selected_source() {
 
 #[test]
 fn while_invariant_is_proof_obligation() {
-    let pointer = Pointer {
-        block: "block".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let invariant = Proposition::CMemoryLoadable {
-        memory: CMemory::new(),
+    let pointer = Address::new("block".into(), AddressOffset::constant(0));
+    let invariant = Proposition::MemoryLoadable {
+        point: Default::default(),
+        memory: SymbolicMemory::new(),
         base: pointer,
-        bytes: Bitvector32Term::Constant(4),
+        bytes: (OldMachineTerm::constant(4)).into(),
         wide: false,
     };
-    let state = CState::new().with_local("x", int32(0));
-    let statement = c_while(
-        c_greater_than(c_variable("x"), c_int32_literal(0)),
+    let state = ExecutionState::new().with_local("x", int32(0));
+    let statement = program_while(
+        crate::kernel::program_expression::greater_than(
+            crate::kernel::program_expression::variable("x"),
+            crate::kernel::program_expression::int32_literal(0),
+        ),
         vec![invariant.clone()],
-        c_assign("x", c_subtract(c_variable("x"), c_int32_literal(1))),
+        program_assign(
+            "x",
+            crate::kernel::program_expression::subtract(
+                crate::kernel::program_expression::variable("x"),
+                crate::kernel::program_expression::int32_literal(1),
+            ),
+        ),
     );
     let theorem =
-        prove_symbolic_c_execution(state.clone(), statement.clone(), PureFactContext::new())
+        prove_symbolic_program_execution(state.clone(), statement.clone(), PureFactContext::new())
             .expect("false loop should execute under invariant obligation");
 
     assert_eq!(
         theorem.proposition(),
         &Proposition::Implies(
             Box::new(invariant),
-            Box::new(Proposition::CStatementExecutes {
+            Box::new(Proposition::ProgramStatementVerifies {
                 state: Box::new(state.clone()),
                 statement: Box::new(statement),
-                outcome: CStatementOutcome::Normal(Box::new(state)),
+                outcome: StatementOutcome::Normal(Box::new(state)),
             }),
         )
     );
@@ -2114,67 +2186,68 @@ fn while_invariant_is_proof_obligation() {
 /// so applying a rule has to check them against the facts available at the
 /// application site. This is the case no fixture reaches through the surface:
 /// a source loop's invariant checks carry its loop index, so two source loops
-/// are never the same `CStatement`, and one source loop is planned once per
+/// are never the same `ProgramStatement`, and one source loop is planned once per
 /// proof path.
 #[test]
 fn verified_loop_rules_are_selected_by_their_exact_prerequisites() {
     let (statement, base_rule) = prerequisite_loop_rule_fixture();
-    let state = CState::new().with_local("i", int32(0));
+    let state = ExecutionState::new().with_local("i", int32(0));
     let first_guard = loop_rule_guard(1);
     let second_guard = loop_rule_guard(2);
 
     let mut first = base_rule.clone();
-    first.required_assumptions = PureFactContext::new().assume_condition(first_guard.clone(), true);
+    first.required_assumptions =
+        PureFactContext::new().assume_condition_field(first_guard.clone(), true);
     let mut second = base_rule.clone();
     second.required_assumptions =
-        PureFactContext::new().assume_condition(second_guard.clone(), true);
+        PureFactContext::new().assume_condition_field(second_guard.clone(), true);
     // The second rule's path set is distinguishable, so the applied paths name
     // which rule the kernel selected.
     second.paths.extend(base_rule.paths.iter().cloned());
     let environment =
-        CExecutionEnvironment::new().with_verified_loop_rules([first.clone(), second.clone()]);
+        ExecutionEnvironment::new().with_verified_loop_rules([first.clone(), second.clone()]);
 
-    let applied_first = prove_symbolic_c_statement_verification_paths_with_environment(
+    let applied_first = prove_symbolic_execution_statement_verification_paths_with_environment(
         state.clone(),
         statement.clone(),
-        PureFactContext::new().assume_condition(first_guard.clone(), true),
+        PureFactContext::new().assume_condition_field(first_guard.clone(), true),
         environment.clone(),
-        CExecutionSemantics::APPLY_VERIFIED_RULES,
+        ExecutionSemantics::APPLY_VERIFIED_RULES,
     );
     assert_eq!(applied_first.paths().len(), first.paths.len());
 
     // The first rule is rejected here because its prerequisite is not
     // available, so the second rule is the one that applies.
-    let applied_second = prove_symbolic_c_statement_verification_paths_with_environment(
+    let applied_second = prove_symbolic_execution_statement_verification_paths_with_environment(
         state.clone(),
         statement.clone(),
-        PureFactContext::new().assume_condition(second_guard.clone(), true),
+        PureFactContext::new().assume_condition_field(second_guard.clone(), true),
         environment.clone(),
-        CExecutionSemantics::APPLY_VERIFIED_RULES,
+        ExecutionSemantics::APPLY_VERIFIED_RULES,
     );
     assert_eq!(applied_second.paths().len(), second.paths.len());
     assert_ne!(first.paths.len(), second.paths.len());
 
     // Neither prerequisite is available, so no rule applies at all.
-    let applied_none = prove_symbolic_c_statement_verification_paths_with_environment(
+    let applied_none = prove_symbolic_execution_statement_verification_paths_with_environment(
         state.clone(),
         statement.clone(),
-        PureFactContext::new().assume_condition(loop_rule_guard(3), true),
+        PureFactContext::new().assume_condition_field(loop_rule_guard(3), true),
         environment.clone(),
-        CExecutionSemantics::APPLY_VERIFIED_RULES,
+        ExecutionSemantics::APPLY_VERIFIED_RULES,
     );
     assert!(applied_none.paths().is_empty());
 
     // A prerequisite that the ambient facts refute, rather than merely omit,
     // is also rejected: the check is exact availability, not consistency.
-    let applied_refuted = prove_symbolic_c_statement_verification_paths_with_environment(
+    let applied_refuted = prove_symbolic_execution_statement_verification_paths_with_environment(
         state,
         statement,
         PureFactContext::new()
-            .assume_condition(first_guard, false)
-            .assume_condition(second_guard, false),
+            .assume_condition_field(first_guard, false)
+            .assume_condition_field(second_guard, false),
         environment,
-        CExecutionSemantics::APPLY_VERIFIED_RULES,
+        ExecutionSemantics::APPLY_VERIFIED_RULES,
     );
     assert!(applied_refuted.paths().is_empty());
 }
@@ -2186,78 +2259,95 @@ fn verified_loop_rules_are_selected_by_their_exact_prerequisites() {
 #[test]
 fn verified_loop_rule_prerequisites_are_not_reproved_from_ambient_facts() {
     let (statement, base_rule) = prerequisite_loop_rule_fixture();
-    let state = CState::new().with_local("i", int32(0));
-    let bound = Bitvector32Term::Variable(Variable(900_001));
-    let required = ConditionTerm::signed_greater_equal(bound.clone(), Bitvector32Term::Constant(0));
-    let stronger = ConditionTerm::signed_greater_equal(bound, Bitvector32Term::Constant(1));
+    let state = ExecutionState::new().with_local("i", int32(0));
+    let bound = OldMachineTerm::var(Variable(900_001));
+    let required =
+        StoredConditionTerm::signed_greater_equal(bound.clone(), OldMachineTerm::constant(0));
+    let stronger = StoredConditionTerm::signed_greater_equal(bound, OldMachineTerm::constant(1));
     let mut rule = base_rule;
-    rule.required_assumptions = PureFactContext::new().assume_condition(required.clone(), true);
-    let environment = CExecutionEnvironment::new().with_verified_loop_rules([rule]);
+    rule.required_assumptions =
+        PureFactContext::new().assume_condition_field(required.clone(), true);
+    let environment = ExecutionEnvironment::new().with_verified_loop_rules([rule]);
 
-    let stronger_facts = PureFactContext::new().assume_condition(stronger, true);
+    let stronger_facts = PureFactContext::new().assume_condition_field(stronger, true);
     // The retained condition checker still decides the implication; the rule
     // is rejected anyway, because deciding a prerequisite is not the same as
     // the rule's prerequisite being available.
-    assert_eq!(stronger_facts.decide(&required), Some(true));
-    let applied = prove_symbolic_c_statement_verification_paths_with_environment(
+    assert_eq!(
+        stronger_facts.decide_boolean_operand(required.producer_view()),
+        Some(true)
+    );
+    let applied = prove_symbolic_execution_statement_verification_paths_with_environment(
         state.clone(),
         statement.clone(),
         stronger_facts,
         environment.clone(),
-        CExecutionSemantics::APPLY_VERIFIED_RULES,
+        ExecutionSemantics::APPLY_VERIFIED_RULES,
     );
     assert!(applied.paths().is_empty());
 
-    let exact = prove_symbolic_c_statement_verification_paths_with_environment(
+    let exact = prove_symbolic_execution_statement_verification_paths_with_environment(
         state,
         statement,
-        PureFactContext::new().assume_condition(required, true),
+        PureFactContext::new().assume_condition_field(required, true),
         environment,
-        CExecutionSemantics::APPLY_VERIFIED_RULES,
+        ExecutionSemantics::APPLY_VERIFIED_RULES,
     );
     assert!(!exact.paths().is_empty());
 }
 
-fn loop_rule_guard(value: u32) -> ConditionTerm {
-    ConditionTerm::equal(
-        Bitvector32Term::Variable(Variable(900_000)),
-        Bitvector32Term::Constant(value),
+fn loop_rule_guard(value: u32) -> crate::kernel::StoredConditionTerm {
+    StoredConditionTerm::int32_equal(
+        OldMachineTerm::var(Variable(900_000)),
+        OldMachineTerm::constant(value),
     )
 }
 
 /// One verified `while` rule, built by ordinary loop verification, that the
 /// prerequisite regressions above re-issue under different required
 /// assumptions.
-fn prerequisite_loop_rule_fixture() -> (CStatement, CVerifiedLoopRule) {
-    let state = CState::new().with_local("i", int32(0));
-    let statement = c_while_with_invariant_checks(
-        c_less_than(c_variable("i"), c_int32_literal(1)),
+fn prerequisite_loop_rule_fixture() -> (ProgramStatement, VerifiedLoopRule) {
+    let state = ExecutionState::new().with_local("i", int32(0));
+    let statement = program_while_with_invariant_checks(
+        crate::kernel::program_expression::less_than(
+            crate::kernel::program_expression::variable("i"),
+            crate::kernel::program_expression::int32_literal(1),
+        ),
         Vec::new(),
-        vec![CLoopInvariantCheck::new(
+        vec![LoopInvariantCheck::new(
             SpecProposition::Comparison {
-                left: SpecExpression::Value(int32(0)),
-                operator: CComparisonOperator::LessEqual,
-                right: SpecExpression::CExpression(c_variable("i")),
+                left: SpecExpression::value(int32(0)),
+                operator: ComparisonOperator::LessEqual,
+                right: SpecExpression::ProgramExpression(
+                    crate::kernel::program_expression::variable("i"),
+                ),
             },
             Some("loop entry".to_string()),
             Some("loop preservation".to_string()),
         )],
-        c_assign("i", c_add(c_variable("i"), c_int32_literal(1))),
+        program_assign(
+            "i",
+            crate::kernel::program_expression::add(
+                crate::kernel::program_expression::variable("i"),
+                crate::kernel::program_expression::int32_literal(1),
+            ),
+        ),
     );
-    let (_, rule) = prove_symbolic_c_statement_verification_paths_with_environment_and_loop_rule(
-        state,
-        statement.clone(),
-        PureFactContext::new(),
-        CExecutionEnvironment::new(),
-        CExecutionSemantics::EXECUTE_BODIES,
-    );
+    let (_, rule) =
+        prove_symbolic_execution_statement_verification_paths_with_environment_and_loop_rule(
+            state,
+            statement.clone(),
+            PureFactContext::new(),
+            ExecutionEnvironment::new(),
+            ExecutionSemantics::APPLY_CALL_RULES_AND_VERIFY_LOOPS,
+        );
     let rule = rule.expect("loop verification should produce a rule");
     assert!(!rule.paths.is_empty());
     (statement, rule)
 }
 
 /// R23's back-edge case. A loop head that holds a stable-view root can only
-/// close its back edge at the *same* loan authority. Two body paths that a
+/// close its back edge at the *same* borrow authority. Two body paths that a
 /// term-level comparison would call equal are refused here: one that handed
 /// the live share away, and one that built a fresh root over the same support
 /// occurrence instead of carrying the head's. The resource context, the
@@ -2266,15 +2356,12 @@ fn prerequisite_loop_rule_fixture() -> (CStatement, CVerifiedLoopRule) {
 /// (laws 4 and 5; docs/internals/stable-views.md).
 #[test]
 fn loop_back_edge_refuses_a_dropped_share_or_a_regenerated_root() {
-    let pointer = Pointer {
-        block: "block".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
+    let pointer = Address::new("block".into(), AddressOffset::constant(0));
     let viewed = view_memory_fact(pointer, 0, 1);
     let resources = ResourceContext::new().unchecked_with_fact(viewed.clone());
     let support = resources.occurrences_for_fact(&viewed)[0];
 
-    let rooted = |ledger: LoanLedger| {
+    let rooted = |ledger: BorrowLedger| {
         let participant = ledger.fresh_participant().expect("a participant");
         let opening = ledger
             .borrowed_contract_input(participant, support, viewed.clone(), None)
@@ -2283,11 +2370,11 @@ fn loop_back_edge_refuses_a_dropped_share_or_a_regenerated_root() {
         (ledger, participant, opening)
     };
 
-    let (head_ledger, participant, opening) = rooted(LoanLedger::new());
-    let bindings = crate::kernel::loans::LoanViewBindings::default().with_inserted(
+    let (head_ledger, participant, opening) = rooted(BorrowLedger::new());
+    let bindings = crate::kernel::borrows::BorrowBindings::default().with_inserted(
         support,
-        crate::kernel::loans::LoanViewBinding {
-            loan: opening.loan,
+        crate::kernel::borrows::BorrowBinding {
+            borrow: opening.borrow,
             scope: opening.scope,
             share: opening.root_share,
             support,
@@ -2295,20 +2382,20 @@ fn loop_back_edge_refuses_a_dropped_share_or_a_regenerated_root() {
             hold: None,
         },
     );
-    let at = |ledger: LoanLedger, participant| {
-        CState::new()
+    let at = |ledger: BorrowLedger, participant| {
+        ExecutionState::new()
             .with_resource_context(resources.clone())
-            .with_loan_ledger(Some(ledger))
-            .with_loan_participant(Some(participant))
-            .with_loan_view_bindings(bindings.clone())
+            .with_borrow_ledger(Some(ledger))
+            .with_borrow_participant(Some(participant))
+            .with_borrow_bindings(bindings.clone())
     };
     let head = at(head_ledger.clone(), participant);
     let assumptions = PureFactContext::new();
-    let definitions: &[CCompositeResourceDefinition] = &[];
+    let definitions: &[CompositeResourceDefinition] = &[];
 
     // The head state closes its own back edge.
     assert_eq!(
-        crate::kernel::c_loop_state_components_match_at_back_edge(
+        crate::kernel::loop_state_components_match_at_back_edge(
             &head,
             &head,
             &assumptions,
@@ -2333,21 +2420,24 @@ fn loop_back_edge_refuses_a_dropped_share_or_a_regenerated_root() {
         regenerated.description.support(),
         opening.description.support()
     );
-    assert_ne!(regenerated.loan, opening.loan);
+    assert_ne!(regenerated.borrow, opening.borrow);
     let regenerated_state = at(
         head_ledger
             .apply(&regenerated.transition)
             .expect("the regenerated root applies"),
         participant,
     );
-    let refusal = crate::kernel::c_loop_state_components_match_at_back_edge(
+    let refusal = crate::kernel::loop_state_components_match_at_back_edge(
         &head,
         &regenerated_state,
         &assumptions,
         definitions,
     )
     .expect_err("a back edge cannot regenerate the head's root");
-    assert!(refusal.contains("stable-view loan authority"), "{refusal}");
+    assert!(
+        refusal.contains("stable-view borrow authority"),
+        "{refusal}"
+    );
 
     // A body path that handed the live share to someone else.
     let reader = head_ledger
@@ -2360,27 +2450,30 @@ fn loop_back_edge_refuses_a_dropped_share_or_a_regenerated_root() {
         head_ledger.apply(&transfer).expect("the transfer applies"),
         participant,
     );
-    let refusal = crate::kernel::c_loop_state_components_match_at_back_edge(
+    let refusal = crate::kernel::loop_state_components_match_at_back_edge(
         &head,
         &dropped,
         &assumptions,
         definitions,
     )
     .expect_err("a back edge cannot discard the share the head holds");
-    assert!(refusal.contains("stable-view loan authority"), "{refusal}");
+    assert!(
+        refusal.contains("stable-view borrow authority"),
+        "{refusal}"
+    );
 }
 
 #[test]
 fn loop_entry_goals_retain_satisfied_duplicate_declarations() {
-    let state = CState::new().with_local("i", int32(0));
+    let state = ExecutionState::new().with_local("i", int32(0));
     let proposition = SpecProposition::Comparison {
-        left: SpecExpression::Value(int32(0)),
-        operator: CComparisonOperator::LessEqual,
-        right: SpecExpression::CExpression(c_variable("i")),
+        left: SpecExpression::value(int32(0)),
+        operator: ComparisonOperator::LessEqual,
+        right: SpecExpression::ProgramExpression(crate::kernel::program_expression::variable("i")),
     };
     let checks = (0..2)
         .map(|index| {
-            CLoopInvariantCheck::new(
+            LoopInvariantCheck::new(
                 proposition.clone(),
                 Some(format!("invariant {index}")),
                 None,
@@ -2388,7 +2481,7 @@ fn loop_entry_goals_retain_satisfied_duplicate_declarations() {
         })
         .collect::<Vec<_>>();
     let assumptions = PureFactContext::new();
-    let goals = c_loop_entry_goals(&state, &checks, &assumptions).unwrap();
+    let goals = loop_entry_goals(&state, &checks, &assumptions).unwrap();
     assert_eq!(goals.declarations().len(), 2);
     for (index, declaration) in goals.declarations().iter().enumerate() {
         assert_eq!(declaration.len(), 1);
@@ -2403,7 +2496,10 @@ fn loop_entry_goals_retain_satisfied_duplicate_declarations() {
         goals.declarations()[1][0].proposition()
     );
     assert!(
-        c_loop_invariant_obligations_at_entry(&state, &checks, &assumptions)
+        matches!(&goals.declarations()[0][0].proposition(), condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.written_machine_comparison(), Some((_, _, [_, _], _))))
+    );
+    assert!(
+        loop_invariant_obligations_at_entry(&state, &checks, &assumptions)
             .unwrap()
             .is_empty()
     );
@@ -2411,15 +2507,16 @@ fn loop_entry_goals_retain_satisfied_duplicate_declarations() {
 
 #[test]
 fn loop_entry_goals_preserve_guarded_judgments() {
-    let state = CState::new().with_local("i", int32(Bitvector32Term::Variable(Variable(600))));
+    let state =
+        ExecutionState::new().with_local("i", crate::kernel::test_terms::int32_variable_value(600));
     let proposition = SpecProposition::Comparison {
-        left: SpecExpression::Value(int32(0)),
-        operator: CComparisonOperator::LessEqual,
-        right: SpecExpression::CExpression(c_variable("i")),
+        left: SpecExpression::value(int32(0)),
+        operator: ComparisonOperator::LessEqual,
+        right: SpecExpression::ProgramExpression(crate::kernel::program_expression::variable("i")),
     };
     let checks = (0..2)
         .map(|index| {
-            CLoopInvariantCheck::new(
+            LoopInvariantCheck::new(
                 proposition.clone(),
                 Some(format!("invariant {index}")),
                 None,
@@ -2427,7 +2524,7 @@ fn loop_entry_goals_preserve_guarded_judgments() {
         })
         .collect::<Vec<_>>();
     let assumptions = PureFactContext::new();
-    let goals = c_loop_entry_goals(&state, &checks, &assumptions).unwrap();
+    let goals = loop_entry_goals(&state, &checks, &assumptions).unwrap();
     assert_eq!(goals.declarations().len(), 2);
     assert!(goals.declarations().iter().all(|goals| goals.len() == 1));
     let first = &goals.declarations()[0][0];
@@ -2436,7 +2533,7 @@ fn loop_entry_goals_preserve_guarded_judgments() {
         matches!(second.proposition(), Proposition::Implies(guard, body)
         if guard.as_ref() == first.proposition() && body.as_ref() == first.proposition())
     );
-    let outstanding = c_loop_invariant_obligations_at_entry(&state, &checks, &assumptions).unwrap();
+    let outstanding = loop_invariant_obligations_at_entry(&state, &checks, &assumptions).unwrap();
     assert_eq!(
         goals
             .declarations()
@@ -2450,10 +2547,14 @@ fn loop_entry_goals_preserve_guarded_judgments() {
 
 /// `a != 0` as the kernel spells a short-circuit guard operand's fact.
 fn guard_operand_fact(variable: u64, nonzero: bool) -> Proposition {
-    Proposition::ConditionIs(
-        ConditionTerm::Bitvector32Equal(
-            Box::new(Bitvector32Term::Variable(Variable(variable))),
-            Box::new(Bitvector32Term::Constant(0)),
+    Proposition::condition_is(
+        StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [
+                &OldMachineTerm::var(Variable(variable)),
+                &OldMachineTerm::constant(0),
+            ],
         ),
         !nonzero,
     )
@@ -2465,20 +2566,31 @@ fn guard_operand_fact(variable: u64, nonzero: bool) -> Proposition {
 /// what a proof writes is `a != 0 or b != 0`.
 #[test]
 fn guard_path_disjunction_reads_in_short_circuit_order() {
-    let (a_nonzero, a_zero) = (guard_operand_fact(0, true), guard_operand_fact(0, false));
-    let b_nonzero = guard_operand_fact(1, true);
-    let expected = Proposition::Or(Box::new(a_nonzero.clone()), Box::new(b_nonzero.clone()));
-    let short_circuit_first = vec![
-        vec![a_nonzero.clone()],
-        vec![a_zero.clone(), b_nonzero.clone()],
-    ];
-    let short_circuit_last = vec![vec![a_zero, b_nonzero], vec![a_nonzero]];
-    for paths in [short_circuit_first, short_circuit_last] {
-        assert_eq!(
-            crate::kernel::loops::guard_path_disjunction(&paths),
-            Some(expected.clone()),
-            "the disjunction must not depend on the order the paths were enumerated in"
-        );
+    let equality = crate::kernel::StoredConditionTerm::boolean_equal_raw(
+        crate::kernel::StoredConditionTerm::variable(Variable(2)),
+        crate::kernel::StoredConditionTerm::variable(Variable(3)),
+    );
+    for (a_nonzero, a_zero) in [
+        (guard_operand_fact(0, true), guard_operand_fact(0, false)),
+        (
+            Proposition::condition_is(equality.clone(), true),
+            Proposition::condition_is(equality, false),
+        ),
+    ] {
+        let b_nonzero = guard_operand_fact(1, true);
+        let expected = Proposition::Or(Box::new(a_nonzero.clone()), Box::new(b_nonzero.clone()));
+        let short_circuit_first = vec![
+            vec![a_nonzero.clone()],
+            vec![a_zero.clone(), b_nonzero.clone()],
+        ];
+        let short_circuit_last = vec![vec![a_zero, b_nonzero], vec![a_nonzero]];
+        for paths in [short_circuit_first, short_circuit_last] {
+            assert_eq!(
+                crate::kernel::loops::guard_path_disjunction(&paths),
+                Some(expected.clone()),
+                "the disjunction must not depend on the order the paths were enumerated in"
+            );
+        }
     }
 }
 
@@ -2510,14 +2622,14 @@ fn guard_path_disjunction_has_nothing_to_export_without_two_stating_paths() {
 /// consult a reserved set -- a heap identity, a re-bound loop binder's model
 /// fields, an arbitrary algebraic binding, an aggregate field -- was handed
 /// an identity a live abstracted local was still using. With `malloc` after
-/// a `branch`, `have fresh == picked by { simp(); }` closed outright
+/// a `branch`, `have fresh == picked by { close(); }` closed outright
 /// (mdtest `branch_join_variable_is_not_a_later_allocation`).
 ///
 /// The join now counts from the arms' counter and reports where it left it,
 /// so the continuation cannot start below what the join spent.
 #[test]
 fn a_post_join_allocation_never_reuses_a_join_abstracted_variable() {
-    let then_state = CState::new()
+    let then_state = ExecutionState::new()
         .with_local("kept", int32(7))
         .with_local("picked", int32(1));
     let else_state = then_state.clone().with_local("picked", int32(2));
@@ -2526,17 +2638,20 @@ fn a_post_join_allocation_never_reuses_a_join_abstracted_variable() {
     // The arms have issued nothing of their own, which is the case the old
     // code shared a starting point with.
     let arms_next_kernel_variable = 0;
-    let abstraction = abstract_c_state_for_interface_join_across(
+    let abstraction = abstract_execution_state_for_interface_join_across(
         &then_state,
         &siblings,
         arms_next_kernel_variable,
     )
     .expect("the arms have one deterministic abstraction");
-    let Some(CValue::Int32(Bitvector32Term::Variable(abstracted))) =
-        abstraction.state.locals().get("picked")
-    else {
+    let local_native_output_2533 = abstraction.state.locals().get_native("picked");
+    let Some(ProgramValue::Int32(word)) = local_native_output_2533.as_deref() else {
         panic!("a local the arms disagree on abstracts to one symbolic int32");
     };
+    let abstracted = word
+        .operand_view()
+        .variable()
+        .expect("written machine variable");
 
     // Keeping the arms' counter is exactly the bug: the first identity a
     // budget built from it hands out is the one the join just issued.
@@ -2575,14 +2690,14 @@ fn a_post_join_allocation_never_reuses_a_join_abstracted_variable() {
 fn a_join_successor_cannot_continue_from_a_rewound_counter() {
     use crate::kernel::proof::{ExecutionFrontier, ExecutionProofCore};
 
-    let then_state = CState::new()
+    let then_state = ExecutionState::new()
         .with_local("kept", int32(7))
         .with_local("picked", int32(1));
     let else_state = then_state.clone().with_local("picked", int32(2));
     let siblings = [&then_state, &else_state];
 
     let arms_next_kernel_variable = 0;
-    let abstraction = abstract_c_state_for_interface_join_across(
+    let abstraction = abstract_execution_state_for_interface_join_across(
         &then_state,
         &siblings,
         arms_next_kernel_variable,
@@ -2616,8 +2731,7 @@ fn a_join_successor_cannot_continue_from_a_rewound_counter() {
 
 /// Every kernel allocation counts up from one base, and the ranges above it
 /// belong to producers that pick identities by a constant base and a hash:
-/// the surface's quantifier variables, the spec fold binders, the algebraic
-/// binders. Those producers cannot avoid an execution that has counted into
+/// the surface's quantifier variables and the algebraic binders. Those producers cannot avoid an execution that has counted into
 /// their range, so the execution refuses at the lowest of them instead --
 /// promptly, by name, and without a panic.
 #[test]
@@ -2639,15 +2753,14 @@ fn the_execution_identity_counter_refuses_at_the_first_reserved_range() {
     let mut variables = KernelVariableGenerator::fresh_for_execution(BTreeSet::new());
     assert_eq!(variables.next_in(&mut budget), refusal);
 
-    // The ceiling is below the first range it protects. The spec fold
-    // binders are checked here against the constant they are built from; the
-    // surface's quantifier base (`2_000_000`) and algebraic base
-    // (`4_000_000`) are above it by the same reasoning.
+    // The ceiling is below the first range it protects: the surface's
+    // quantifier base (`2_000_000`) and algebraic base (`4_000_000`). Spec
+    // fold binders have their own origin, so no execution identity is one.
     for name in ["index", "accumulator", "item"] {
+        let binder = crate::kernel::spec::spec_fold_bound_variable(&name.into(), 0);
         assert!(
-            crate::kernel::spec::spec_fold_bound_variable(name, 0).0
-                >= ExecutionBudget::KERNEL_VARIABLE_CEILING,
-            "a spec fold binder must lie above everything an execution can issue"
+            binder.is_spec_fold_binder() && binder != Variable(binder.0),
+            "a spec fold binder must be no identity an execution can issue"
         );
     }
 }
@@ -2658,7 +2771,7 @@ fn the_execution_identity_counter_refuses_at_the_first_reserved_range() {
 /// from the execution budget. Those are one allocator. When they were two
 /// streams over the same range they both started at `v1000000`, so the
 /// havocked `i` and the re-bound binder's `c.rank` were literally the same
-/// kernel variable and `have c.rank == i by { simp(); }` closed with nothing
+/// kernel variable and `have c.rank == i by { close(); }` closed with nothing
 /// relating them (mdtest `loop_resource_binder_field_is_not_a_local`).
 #[test]
 fn a_rebound_binder_field_never_reuses_a_havocked_local_variable() {
@@ -2668,7 +2781,7 @@ fn a_rebound_binder_field_never_reuses_a_havocked_local_variable() {
     let mut variables = KernelVariableGenerator::fresh_for_execution(BTreeSet::new());
     let schema = ResourceFieldSchema::new(vec![(
         "rank".to_string(),
-        ResourceFieldType::C(CType::Int32),
+        ResourceFieldType::Program(ProgramType::Int32),
     )])
     .expect("one int32 model field");
 
@@ -2681,19 +2794,24 @@ fn a_rebound_binder_field_never_reuses_a_havocked_local_variable() {
             issued.insert(local),
             "the loop-local havoc stream reissued {local:?}"
         );
-        let fields = arbitrary_resource_instance_fields(
+        let (fields, _) = arbitrary_resource_instance_fields(
             &schema,
             crate::kernel::functions::ModelFieldMintSite {
-                identity: Variable(1),
+                identity: InstanceId::from_variable(Variable(1)),
                 minted_by: &crate::kernel::model_fields::ModelMint::Refinement,
+                minted_at: None,
+                mint_id: crate::kernel::model_fields::MintId::next(),
             },
             &mut budget,
         )
         .expect("the execution's counter is nowhere near its ceiling");
-        let [AlgebraicValue::C(CValue::Int32(Bitvector32Term::Variable(field)))] = fields.as_ref()
-        else {
+        let Some(ResourceFieldValue::Program(ProgramValue::Int32(word))) = fields.get(0) else {
             panic!("an int32 model field is one symbolic int32: {fields:?}");
         };
+        let field = word
+            .operand_view()
+            .variable()
+            .expect("written machine variable");
         assert_ne!(
             local, *field,
             "a re-bound binder's model field took the same kernel variable as a havocked local"
@@ -2718,14 +2836,23 @@ fn a_rebound_binder_field_never_reuses_a_havocked_local_variable() {
 /// proof that runs inside it can start below what the head spent.
 #[test]
 fn loop_preservation_contexts_allocate_above_the_executions_counter() {
-    let loop_entry_state = CState::new()
+    let loop_entry_state = ExecutionState::new()
         .with_local("i", int32(0))
-        .with_local("n", int32(Bitvector32Term::Variable(Variable(7))));
-    let condition = c_less_than(c_variable("i"), c_variable("n"));
-    let body = c_assign("i", c_add(c_variable("i"), c_int32_literal(1)));
+        .with_local("n", crate::kernel::test_terms::int32_variable_value(7));
+    let condition = crate::kernel::program_expression::less_than(
+        crate::kernel::program_expression::variable("i"),
+        crate::kernel::program_expression::variable("n"),
+    );
+    let body = program_assign(
+        "i",
+        crate::kernel::program_expression::add(
+            crate::kernel::program_expression::variable("i"),
+            crate::kernel::program_expression::int32_literal(1),
+        ),
+    );
 
     let head_identities = |spent: u64| -> (BTreeSet<Variable>, u64) {
-        let contexts = c_loop_preservation_contexts(
+        let contexts = loop_preservation_contexts(
             &loop_entry_state,
             &condition,
             &[],
@@ -2741,7 +2868,7 @@ fn loop_preservation_contexts_allocate_above_the_executions_counter() {
             panic!("a single-guard loop has one preservation context");
         };
         let mut identities = BTreeSet::new();
-        crate::kernel::reasoning::collect_c_state_bitvector_variables(
+        crate::kernel::reasoning::collect_execution_state_bitvector_variables(
             context.state(),
             &mut identities,
         );
@@ -2826,7 +2953,7 @@ fn a_budget_starts_an_execution_or_continues_one() {
 /// The mark is execution-relative, and reading it out of one budget and into
 /// the next must not lose the base.
 ///
-/// `CFunctionContractRefinementContext` carried the counter as a raw absolute
+/// `FunctionContractRefinementContext` carried the counter as a raw absolute
 /// field and rebuilt its obligations' budget from that field directly. It now
 /// reads the mark through `next_kernel_variable` and rebuilds with
 /// `continuing_from`, which is correct exactly while the two agree on the
@@ -2858,7 +2985,7 @@ fn a_reached_mark_round_trips_into_the_next_budget() {
 /// to an execution whose mark the caller does not carry, so an
 /// identity counted from the base would name a havocked local, a join
 /// abstraction or a heap block that state already holds. Nothing those sites
-/// invent needs one: a match binder comes from the reserved binder range, and
+/// invent needs one: a match binder has its own origin, and
 /// anything else has to be given the execution's mark. The request is a defect
 /// in the caller and refuses as one.
 #[test]
@@ -2871,99 +2998,36 @@ fn a_budget_beside_a_live_state_refuses_an_execution_identity() {
     );
     assert_eq!(
         beside.allocate_match_binder_variable(),
-        Ok(Variable(ExecutionBudget::MATCH_BINDER_VARIABLE_BASE)),
+        Ok(Variable::match_binder(0)),
         "a bound variable is not an execution identity and stays available"
     );
 }
 
-/// Fold binders must occupy their own range, disjoint from every identity
-/// producer that can contribute free variables to a fold body.
+/// Spec fold binders have their own origin, so none equals an identity any
+/// other producer that can contribute free variables to a fold body mints.
 #[test]
-fn the_spec_fold_binder_range_is_disjoint_from_every_other_producer() {
-    let fold_binders = crate::kernel::spec::SPEC_FOLD_BINDER_VARIABLE_BASE
-        ..crate::kernel::spec::SPEC_FOLD_BINDER_VARIABLE_CEILING;
-    let reserved: [(&str, std::ops::Range<u64>); 9] = [
-        ("C identities", 0..1_000_000),
-        ("execution identities", 1_000_000..2_000_000),
-        ("surface quantifiers", 2_000_000..4_000_000),
-        ("surface algebraic binders", 4_000_000..4_000_000_000),
-        ("symbolic pointer blocks", 4_000_000_000..8_000_000_000),
-        ("load variables", (1 << 40)..(1 << 41)),
-        (
-            "match binders",
-            ExecutionBudget::MATCH_BINDER_VARIABLE_BASE
-                ..ExecutionBudget::MATCH_BINDER_VARIABLE_CEILING,
-        ),
-        (
-            "universal witnesses",
-            ExecutionBudget::UNIVERSAL_WITNESS_VARIABLE_BASE
-                ..ExecutionBudget::UNIVERSAL_WITNESS_VARIABLE_CEILING,
-        ),
-        ("arm refutations", (1 << 56)..(1 << 57)),
-    ];
-    for (name, range) in reserved {
-        assert!(
-            fold_binders.end <= range.start || range.end <= fold_binders.start,
-            "fold binders {fold_binders:?} overlap {name} at {range:?}"
-        );
-    }
-    assert!(
-        fold_binders.end <= (1 << 60),
-        "structural induction begins at 1 << 60"
-    );
+fn a_spec_fold_binder_is_no_other_producer_s_identity() {
+    let mut allocated = std::collections::BTreeSet::new();
     for name in ["accumulator", "item", "index", "sum", "nested"] {
         for salt in [0, 1] {
-            let variable = crate::kernel::spec::spec_fold_bound_variable(name, salt);
+            let variable = crate::kernel::spec::spec_fold_bound_variable(&name.into(), salt);
             assert!(
-                fold_binders.contains(&variable.0),
+                variable.is_spec_fold_binder(),
                 "{name} salt {salt}: {variable:?}"
             );
+            assert_ne!(variable, Variable(variable.0), "{name} salt {salt}");
+            assert!(!variable.is_match_binder(), "{name} salt {salt}");
+            assert!(allocated.insert(variable), "{name} salt {salt} aliases");
         }
     }
 }
 
-/// Match binders are bound variables, and their range overlaps nothing that
-/// can appear free beside them.
-///
-/// The execution counter runs `1_000_000 .. 2_000_000`; quantifier variables
-/// run `2_000_000 .. 4_000_000`; algebraic binders run
-/// `4_000_000 .. 4_000_000_000`; symbolic pointer blocks run
-/// `4_000_000_000 .. 8_000_000_000`. Load, witness, and fold binders have
-/// separate higher ranges.
-/// The match-binder range has to miss all of them, because a binder that
-/// equals a free identity is exactly the capture the binder-elimination
+/// Match binders are bound variables with their own origin, so no binder
+/// equals an identity any other producer mints, whatever its number: a binder
+/// that equals a free identity is exactly the capture the binder-elimination
 /// rewrite cannot see.
 #[test]
-fn the_match_binder_range_is_disjoint_from_every_other_producer() {
-    let binders =
-        ExecutionBudget::MATCH_BINDER_VARIABLE_BASE..ExecutionBudget::MATCH_BINDER_VARIABLE_CEILING;
-    let reserved: [(&str, std::ops::Range<u64>); 7] = [
-        (
-            "the execution counter",
-            ExecutionBudget::KERNEL_VARIABLE_BASE..ExecutionBudget::KERNEL_VARIABLE_CEILING,
-        ),
-        ("surface quantifiers", 2_000_000..4_000_000),
-        ("surface algebraic binders", 4_000_000..4_000_000_000),
-        (
-            "spec fold binders",
-            crate::kernel::spec::SPEC_FOLD_BINDER_VARIABLE_BASE
-                ..crate::kernel::spec::SPEC_FOLD_BINDER_VARIABLE_CEILING,
-        ),
-        ("symbolic pointer blocks", 4_000_000_000..8_000_000_000),
-        ("load variables", (1 << 40)..(1 << 41)),
-        ("the C identities below every reserved base", 0..1_000_000),
-    ];
-    for (name, range) in reserved {
-        assert!(
-            binders.end <= range.start || range.end <= binders.start,
-            "the match-binder range {binders:?} overlaps {name} at {range:?}"
-        );
-    }
-    assert!(
-        binders.end <= ExecutionBudget::UNIVERSAL_WITNESS_VARIABLE_BASE,
-        "the match-binder range {binders:?} overlaps the universal-witness range"
-    );
-
+fn a_match_binder_is_no_other_producer_s_identity() {
     let mut budget = ExecutionBudget::for_new_execution();
     let first = budget
         .allocate_match_binder_variable()
@@ -2981,63 +3045,80 @@ fn the_match_binder_range_is_disjoint_from_every_other_producer() {
             "{binder:?} is not recognized as a binder, so a rewrite would refuse it"
         );
     }
+    for binder in [first, second] {
+        assert_ne!(
+            binder,
+            Variable(binder.0),
+            "{binder:?} equals the C or execution identity with its number"
+        );
+        assert!(
+            !ExecutionBudget::is_match_binder_variable(Variable(binder.0)),
+            "an identity with a binder's number must never pass as a binder"
+        );
+    }
     assert!(
         !ExecutionBudget::is_match_binder_variable(Variable(ExecutionBudget::KERNEL_VARIABLE_BASE)),
         "the first identity a loop havoc issues must never pass as a binder"
     );
 }
 
-/// A universal introduction's witness is a free identity standing for an
-/// arbitrary value, and its range has to miss every producer that can appear
-/// free beside it — starting with the C identities, which the freshener used
-/// to count into from `Variable(0)`.
+/// Variables order by origin first: every ordinary variable, whatever its
+/// number, before `Variable::FIRST_NON_ORDINARY`, and every other origin at
+/// or after it, so a query for the greatest ordinary variable bounds itself
+/// by the sentinel and a producer's variables are one contiguous run.
 #[test]
-fn the_universal_witness_range_is_disjoint_from_every_other_producer() {
-    let witnesses = ExecutionBudget::UNIVERSAL_WITNESS_VARIABLE_BASE
-        ..ExecutionBudget::UNIVERSAL_WITNESS_VARIABLE_CEILING;
-    let reserved: [(&str, std::ops::Range<u64>); 8] = [
-        ("the C identities below every reserved base", 0..1_000_000),
-        (
-            "the execution counter",
-            ExecutionBudget::KERNEL_VARIABLE_BASE..ExecutionBudget::KERNEL_VARIABLE_CEILING,
-        ),
-        ("surface quantifiers", 2_000_000..4_000_000),
-        ("surface algebraic binders", 4_000_000..4_000_000_000),
-        (
-            "spec fold binders",
-            crate::kernel::spec::SPEC_FOLD_BINDER_VARIABLE_BASE
-                ..crate::kernel::spec::SPEC_FOLD_BINDER_VARIABLE_CEILING,
-        ),
-        ("symbolic pointer blocks", 4_000_000_000..8_000_000_000),
-        ("load variables", (1 << 40)..(1 << 41)),
-        (
-            "match binders",
-            ExecutionBudget::MATCH_BINDER_VARIABLE_BASE
-                ..ExecutionBudget::MATCH_BINDER_VARIABLE_CEILING,
-        ),
+fn variables_order_by_origin_before_number() {
+    let others = [
+        Variable::FIRST_NON_ORDINARY,
+        Variable::match_binder(0),
+        Variable::spec_fold_binder(3),
+        Variable::witness(0),
+        Variable::produced(crate::kernel::Producer::ProofQuantifier, 0),
     ];
-    for (name, range) in reserved {
-        assert!(
-            witnesses.end <= range.start || range.end <= witnesses.start,
-            "the universal-witness range {witnesses:?} overlaps {name} at {range:?}"
-        );
+    for other in others {
+        assert!(Variable(u64::MAX) < other, "{other:?}");
+        assert!(Variable::FIRST_NON_ORDINARY <= other, "{other:?}");
+        assert!(!other.is_ordinary() || other == Variable::FIRST_NON_ORDINARY);
     }
-    assert!(
-        !ExecutionBudget::is_universal_witness_variable(Variable(0)),
-        "a C identity must never pass as a universal witness"
+    assert!(Variable(0).is_ordinary() && !Variable::FIRST_NON_ORDINARY.is_ordinary());
+    let set: std::collections::BTreeSet<_> = [
+        Variable(7),
+        Variable::witness(1),
+        Variable(u64::MAX - 1),
+        Variable::match_binder(2),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(
+        set.range(..Variable::FIRST_NON_ORDINARY).next_back(),
+        Some(&Variable(u64::MAX - 1))
     );
-    assert!(
-        !ExecutionBudget::is_universal_witness_variable(Variable(
-            ExecutionBudget::KERNEL_VARIABLE_BASE
-        )),
-        "an execution identity must never pass as a universal witness"
-    );
-    assert!(
-        ExecutionBudget::is_universal_witness_variable(Variable(
-            ExecutionBudget::UNIVERSAL_WITNESS_VARIABLE_BASE
-        )),
-        "the first witness identity must be recognized as one"
-    );
+    let witnesses: Vec<_> = set
+        .range(Variable::witness(0)..=Variable::witness(u64::MAX))
+        .collect();
+    assert_eq!(witnesses, [&Variable::witness(1)]);
+}
+
+/// A universal introduction's witness is a free identity standing for an
+/// arbitrary value, and it has to miss every producer that can appear free
+/// beside it — starting with the C identities, which the freshener used to
+/// count into from `Variable(0)`. Witnesses have their own origin, so no
+/// identity another producer mints is one, whatever its number.
+#[test]
+fn a_universal_witness_is_no_other_producer_s_identity() {
+    for number in [0, 1, ExecutionBudget::KERNEL_VARIABLE_BASE, 1 << 42] {
+        assert!(
+            !ExecutionBudget::is_universal_witness_variable(Variable(number)),
+            "an ordinary identity numbered {number} must never pass as a witness"
+        );
+        assert!(ExecutionBudget::is_universal_witness_variable(
+            Variable::witness(number)
+        ));
+        assert_ne!(Variable::witness(number), Variable(number));
+    }
+    assert!(!ExecutionBudget::is_universal_witness_variable(
+        Variable::match_binder(0)
+    ));
 }
 
 /// A loop invariant the entry lowering cannot evaluate names where it
@@ -3045,27 +3126,28 @@ fn the_universal_witness_range_is_disjoint_from_every_other_producer() {
 /// `could not lower entry invariants: ResourceFieldInstanceUnavailable`.
 #[test]
 fn loop_entry_lowering_limit_is_spelled_in_words() {
-    let state = CState::new().with_local("i", int32(0));
+    let state = ExecutionState::new().with_local("i", int32(0));
     let proposition = SpecProposition::Comparison {
-        left: SpecExpression::Value(int32(0)),
-        operator: CComparisonOperator::LessEqual,
+        left: SpecExpression::value(int32(0)),
+        operator: ComparisonOperator::LessEqual,
         right: SpecExpression::ResourceField {
             projection: ResourceFieldProjection {
-                identity: Variable(10),
+                identity: InstanceId::from_variable(Variable(10)).into(),
                 children: vec![],
+                field_name: None,
                 field_index: 0,
                 at_entry: false,
             },
-            c_type: CType::Int32,
+            program_type: ProgramType::Int32,
         },
     };
-    let checks = vec![CLoopInvariantCheck::new(
+    let checks = vec![LoopInvariantCheck::new(
         proposition,
         Some("invariant 0".to_string()),
         None,
     )];
     let assumptions = PureFactContext::new();
-    let refusal = c_loop_entry_goals(&state, &checks, &assumptions).unwrap_err();
+    let refusal = loop_entry_goals(&state, &checks, &assumptions).unwrap_err();
     assert_eq!(
         refusal,
         "could not lower entry invariants: they stopped at a model field of a resource instance this state does not hold"
@@ -3076,20 +3158,23 @@ fn loop_entry_lowering_limit_is_spelled_in_words() {
 /// lowers it when the declaration zero-fills: a 16-byte struct whose
 /// element zero stores are an int32 key, a byte tag and a pointer, then
 /// the stores of the fields the initializer writes.
-fn zero_filled_node_array(length: u32, written: &[(u32, CValue, CType)]) -> CStatement {
-    let fill = CZeroFill::new(
+fn zero_filled_node_array(
+    length: u32,
+    written: &[(u32, ProgramValue, ProgramType)],
+) -> ProgramStatement {
+    let fill = ZeroFill::new(
         16,
         length,
         vec![
-            CZeroCell::new(0, CType::Int32, false, int32(0)),
-            CZeroCell::new(4, CType::UInt8, false, int32(0)),
-            CZeroCell::new(8, CType::Int32Pointer, false, int32(0)),
+            ZeroCell::new(0, ProgramType::Int32, false, int32(0)),
+            ZeroCell::new(4, ProgramType::UInt8, false, int32(0)),
+            ZeroCell::new(8, ProgramType::Int32Pointer, false, int32(0)),
         ],
     );
     written.iter().fold(
-        c_declare_with_zero_fill(
+        program_declare_with_zero_fill(
             "items",
-            CType::UInt8Array(length * 16),
+            ProgramType::UInt8Array(length * 16),
             false,
             false,
             false,
@@ -3097,11 +3182,14 @@ fn zero_filled_node_array(length: u32, written: &[(u32, CValue, CType)]) -> CSta
             Some(fill),
         ),
         |statement, (offset, value, value_type)| {
-            c_seq(
+            program_seq(
                 statement,
-                c_typed_store(
-                    c_pointer_offset_bytes(c_variable("items"), *offset),
-                    CExpression::Value(value.clone()),
+                program_typed_store(
+                    crate::kernel::program_expression::pointer_offset_bytes(
+                        crate::kernel::program_expression::variable("items"),
+                        *offset,
+                    ),
+                    ProgramExpression::value(value.clone()),
                     *value_type,
                 ),
             )
@@ -3111,22 +3199,34 @@ fn zero_filled_node_array(length: u32, written: &[(u32, CValue, CType)]) -> CSta
 
 /// `statements` in order as a balanced sequence, so executing a long one
 /// does not recurse once per statement.
-fn balanced_c_seq(statements: &[CStatement]) -> CStatement {
+fn balanced_c_seq(statements: &[ProgramStatement]) -> ProgramStatement {
     match statements {
-        [] => CStatement::Skip,
+        [] => ProgramStatement::Skip,
         [statement] => statement.clone(),
         _ => {
             let (first, second) = statements.split_at(statements.len() / 2);
-            c_seq(balanced_c_seq(first), balanced_c_seq(second))
+            program_seq(balanced_c_seq(first), balanced_c_seq(second))
         }
     }
 }
 
-fn load_items_field(state: &CState, offset: u32, value_type: CType) -> CExpressionOutcome {
-    let paths = evaluate_c_expression_paths(
+fn load_items_field(
+    state: &ExecutionState,
+    offset: u32,
+    value_type: ProgramType,
+) -> ExpressionOutcome {
+    load_items_path(state, offset, value_type).outcome
+}
+
+/// The one path of a field load, with the obligations it owes.
+fn load_items_path(state: &ExecutionState, offset: u32, value_type: ProgramType) -> ExpressionPath {
+    let paths = evaluate_program_expression_paths(
         state,
-        &c_typed_load(
-            c_pointer_offset_bytes(c_variable("items"), offset),
+        &crate::kernel::program_expression::typed_load(
+            crate::kernel::program_expression::pointer_offset_bytes(
+                crate::kernel::program_expression::variable("items"),
+                offset,
+            ),
             value_type,
         ),
         &PureFactContext::new(),
@@ -3136,16 +3236,16 @@ fn load_items_field(state: &CState, offset: u32, value_type: CType) -> CExpressi
     let [path] = paths.as_slice() else {
         panic!("one load path: {paths:?}");
     };
-    path.outcome.clone()
+    path.clone()
 }
 
-fn execute_declaration(state: &CState, statement: &CStatement) -> CState {
+fn execute_declaration(state: &ExecutionState, statement: &ProgramStatement) -> ExecutionState {
     normal_state(
-        &execute_c_statement_paths(
+        &execute_execution_statement_paths(
             state,
             statement,
             &PureFactContext::new(),
-            CExecutionContext::execute_bodies(&CExecutionEnvironment::new()),
+            ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
             &mut ExecutionBudget::default(),
         )
         .expect("the declaration executes"),
@@ -3157,36 +3257,43 @@ fn execute_declaration(state: &CState, statement: &CStatement) -> CState {
 /// an array declared without an initializer holds no cell, so reading one
 /// of its elements stays an uninitialized read.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2.3s in the parallel gate"]
 fn a_zero_filled_automatic_array_holds_exactly_the_per_element_stores() {
     for length in [1u32, 2, 5, 64, 65] {
         let written = [
-            (16 * (length - 1), int32(7), CType::Int32),
-            (4, uint8(9), CType::UInt8),
+            (16 * (length - 1), int32(7), ProgramType::Int32),
+            (4, uint8(9), ProgramType::UInt8),
         ];
-        let filled = execute_declaration(&CState::new(), &zero_filled_node_array(length, &written));
+        let filled = execute_declaration(
+            &ExecutionState::new(),
+            &zero_filled_node_array(length, &written),
+        );
         let stores = (0..length)
             .flat_map(|element| {
                 [
-                    (16 * element, int32(0), CType::Int32),
-                    (16 * element + 4, int32(0), CType::UInt8),
-                    (16 * element + 8, int32(0), CType::Int32Pointer),
+                    (16 * element, int32(0), ProgramType::Int32),
+                    (16 * element + 4, int32(0), ProgramType::UInt8),
+                    (16 * element + 8, int32(0), ProgramType::Int32Pointer),
                 ]
             })
             .chain(written.iter().cloned())
             .map(|(offset, value, value_type)| {
-                c_typed_store(
-                    c_pointer_offset_bytes(c_variable("items"), offset),
-                    CExpression::Value(value),
+                program_typed_store(
+                    crate::kernel::program_expression::pointer_offset_bytes(
+                        crate::kernel::program_expression::variable("items"),
+                        offset,
+                    ),
+                    ProgramExpression::value(value),
                     value_type,
                 )
             })
             .collect::<Vec<_>>();
-        let per_element = c_seq(
-            c_declare("items", CType::UInt8Array(length * 16)),
+        let per_element = program_seq(
+            program_declare("items", ProgramType::UInt8Array(length * 16)),
             balanced_c_seq(&stores),
         );
-        let stored = execute_declaration(&CState::new(), &per_element);
+        let stored = execute_declaration(&ExecutionState::new(), &per_element);
         assert_eq!(
             filled.memory().cells.logical(),
             stored.memory().cells.logical(),
@@ -3197,13 +3304,18 @@ fn a_zero_filled_automatic_array_holds_exactly_the_per_element_stores() {
             "[{length}] is three runs and two written cells"
         );
         let declared = execute_declaration(
-            &CState::new(),
-            &c_declare("items", CType::UInt8Array(length * 16)),
+            &ExecutionState::new(),
+            &program_declare("items", ProgramType::UInt8Array(length * 16)),
         );
-        assert_eq!(
-            load_items_field(&declared, 16 * (length - 1), CType::Int32),
-            CExpressionOutcome::UndefinedBehavior(CUndefinedBehavior::UninitializedRead),
-            "[{length}] an array declared without an initializer is uninitialized"
+        // A read the facts do not show initialized owes its definedness to
+        // checking, which no fact discharges for unwritten storage.
+        assert!(
+            crate::kernel::tests::owes_initialized_read(&load_items_path(
+                &declared,
+                16 * (length - 1),
+                ProgramType::Int32
+            )),
+            "[{length}] an array declared without an initializer is read only through an owed definedness obligation"
         );
     }
 }
@@ -3212,14 +3324,26 @@ fn assert_statement_reserves_application_integer_argument(
     invariant: SpecProposition,
     held: Variable,
 ) {
-    let statement = c_while_with_invariant_checks(
-        c_less_than(c_variable("i"), c_int32_literal(1)),
+    let statement = program_while_with_invariant_checks(
+        crate::kernel::program_expression::less_than(
+            crate::kernel::program_expression::variable("i"),
+            crate::kernel::program_expression::int32_literal(1),
+        ),
         Vec::new(),
-        vec![CLoopInvariantCheck::new(invariant, None, None)],
-        c_assign("i", c_add(c_variable("i"), c_int32_literal(1))),
+        vec![LoopInvariantCheck::new(invariant, None, None)],
+        program_assign(
+            "i",
+            crate::kernel::program_expression::add(
+                crate::kernel::program_expression::variable("i"),
+                crate::kernel::program_expression::int32_literal(1),
+            ),
+        ),
     );
     let mut reserved = BTreeSet::new();
-    crate::kernel::reasoning::collect_c_statement_bitvector_variables(&statement, &mut reserved);
+    crate::kernel::reasoning::collect_execution_statement_bitvector_variables(
+        &statement,
+        &mut reserved,
+    );
     let mut budget = ExecutionBudget::for_new_execution();
     let mut variables = KernelVariableGenerator::fresh_for_execution(reserved);
     assert_ne!(variables.next_in(&mut budget).unwrap(), held);
@@ -3231,17 +3355,19 @@ fn statement_reservations_cover_integer_arguments_of_machine_applications() {
     let call = SpecExpression::PureFunctionApplication {
         name: "f".into(),
         arguments: vec![SpecPureFunctionArgument::Integer(
-            SpecIntegerExpression::Term(IntegerTerm::var(held)),
+            SpecIntegerExpression::Term(IntegerTerm::var(held).into()),
         )],
-        result_type: CType::Int32,
+        result_type: ProgramType::Int32,
         pointer_result: None,
         result_object_class: None,
     };
     assert_statement_reserves_application_integer_argument(
         SpecProposition::Comparison {
             left: call,
-            operator: CComparisonOperator::LessEqual,
-            right: SpecExpression::CExpression(c_variable("i")),
+            operator: ComparisonOperator::LessEqual,
+            right: SpecExpression::ProgramExpression(crate::kernel::program_expression::variable(
+                "i",
+            )),
         },
         held,
     );
@@ -3256,7 +3382,7 @@ fn statement_reservations_cover_integer_arguments_of_algebraic_applications() {
         node: SpecAlgebraicExpressionNode::PureFunctionApplication {
             name: "g".into(),
             arguments: vec![SpecPureFunctionArgument::Integer(
-                SpecIntegerExpression::Term(IntegerTerm::var(held)),
+                SpecIntegerExpression::Term(IntegerTerm::var(held).into()),
             )],
         },
     };
@@ -3308,56 +3434,99 @@ mod scaling_tests {
 fn loop_join_reports_the_local_and_both_object_classes() {
     use crate::kernel::effective_type::{CAccessClass, CStructClass};
     let pointer = |class| {
-        CValue::Pointer(
-            CPointerValue::new(Pointer::symbolic(Variable(987_001)), CType::Int32Pointer)
-                .with_object_class(class),
+        ProgramValue::Pointer(
+            Pointer::new(
+                Address::symbolic(Variable(987_001)),
+                ProgramType::Int32Pointer,
+            )
+            .with_object_class(class),
         )
     };
     let node = CAccessClass::Struct(CStructClass::opaque("node"));
     let other = CAccessClass::Struct(CStructClass::opaque("other"));
-    let head = CState::new().with_local("parent", pointer(Some(node.clone())));
+    let head = ExecutionState::new().with_local("parent", pointer(Some(node.clone())));
     let assumptions = PureFactContext::new();
     for (class, expected) in [
         (Some(other), "struct other"),
         (None, "unknown (no retained object class)"),
     ] {
-        let back = CState::new().with_local("parent", pointer(class));
-        let error = c_loop_state_components_match_at_back_edge(&head, &back, &assumptions, &[])
-            .unwrap_err();
+        let back = ExecutionState::new().with_local("parent", pointer(class));
+        let error =
+            loop_state_components_match_at_back_edge(&head, &back, &assumptions, &[]).unwrap_err();
         assert!(error.contains("pointer local `parent`: loop-head object class: struct node; back-edge object class: "), "{error}");
         assert!(error.ends_with(expected), "{error}");
     }
-    let back = CState::new().with_local("parent", pointer(Some(node)));
-    assert!(c_loop_state_components_match_at_back_edge(&head, &back, &assumptions, &[]).is_ok());
+    let back = ExecutionState::new().with_local("parent", pointer(Some(node)));
+    assert!(loop_state_components_match_at_back_edge(&head, &back, &assumptions, &[]).is_ok());
 }
 
 #[test]
 fn loop_join_accepts_null_without_restoring_an_object_class() {
     use crate::kernel::effective_type::{CAccessClass, CStructClass};
     let node = CAccessClass::Struct(CStructClass::opaque("node"));
-    let head_pointer =
-        CPointerValue::new(Pointer::symbolic(Variable(987_010)), CType::Int32Pointer)
-            .with_object_class(Some(node));
-    let head = CState::new().with_local("parent", CValue::Pointer(head_pointer));
-    let unknown = CPointerValue::new(Pointer::symbolic(Variable(987_011)), CType::Int32Pointer);
-    let null = CPointerValue::new(Pointer::null(), CType::Int32Pointer);
+    let head_pointer = Pointer::new(
+        Address::symbolic(Variable(987_010)),
+        ProgramType::Int32Pointer,
+    )
+    .with_object_class(Some(node));
+    let head = ExecutionState::new().with_local("parent", ProgramValue::Pointer(head_pointer));
+    let unknown = Pointer::new(
+        Address::symbolic(Variable(987_011)),
+        ProgramType::Int32Pointer,
+    );
+    let null = Pointer::new(Address::null(), ProgramType::Int32Pointer);
     let empty = PureFactContext::new();
-    let known_null = empty.clone().assume_condition(
-        ConditionTerm::pointer_equal(unknown.pointer().clone(), Pointer::null()),
+    let known_null = empty.clone().assume_condition_field(
+        StoredConditionTerm::address_equal(&unknown.address().clone(), &Address::null()),
         true,
     );
     for (pointer, facts) in [(null, &empty), (unknown.clone(), &known_null)] {
-        let back = CState::new().with_local("parent", CValue::Pointer(pointer));
-        assert!(c_loop_state_components_match_at_back_edge(&head, &back, facts, &[]).is_ok());
+        let back = ExecutionState::new().with_local("parent", ProgramValue::Pointer(pointer));
+        assert!(loop_state_components_match_at_back_edge(&head, &back, facts, &[]).is_ok());
         assert!(
-            matches!(back.locals().get("parent"), Some(CValue::Pointer(p)) if p.object_class().is_none())
+            matches!(back.locals().get_native("parent").as_deref(), Some(ProgramValue::Pointer(p)) if p.object_class().is_none())
         );
     }
-    let back = CState::new().with_local("parent", CValue::Pointer(unknown.clone()));
-    assert!(c_loop_state_components_match_at_back_edge(&head, &back, &empty, &[]).is_err());
-    let nonnull = empty.assume_condition(
-        ConditionTerm::pointer_equal(unknown.pointer().clone(), Pointer::null()),
+    let back = ExecutionState::new().with_local("parent", ProgramValue::Pointer(unknown.clone()));
+    assert!(loop_state_components_match_at_back_edge(&head, &back, &empty, &[]).is_err());
+    let nonnull = empty.assume_condition_field(
+        StoredConditionTerm::address_equal(&unknown.address().clone(), &Address::null()),
         false,
     );
-    assert!(c_loop_state_components_match_at_back_edge(&head, &back, &nonnull, &[]).is_err());
+    assert!(loop_state_components_match_at_back_edge(&head, &back, &nonnull, &[]).is_err());
+}
+
+#[test]
+fn numeric_descent_is_owed_only_on_a_continuing_loop_edge() {
+    use crate::kernel::program_expression::{less_than, subtract, uint32_literal, variable};
+    for (next, expect_descent) in [(4, false), (3, true)] {
+        let statement = program_while(
+            less_than(variable("x"), uint32_literal(4)),
+            vec![],
+            program_assign("x", uint32_literal(next)),
+        )
+        .with_loop_ranking_measures(vec![RankingComponent::ProgramExpression(subtract(
+            uint32_literal(3),
+            variable("x"),
+        ))]);
+        let execution = prove_symbolic_execution_statement_verification_paths_with_environment(
+            ExecutionState::new().with_local("x", uint32(3)),
+            statement,
+            PureFactContext::new(),
+            ExecutionEnvironment::new(),
+            ExecutionSemantics::APPLY_CALL_RULES_AND_VERIFY_LOOPS,
+        );
+        assert!(execution.limit.is_none());
+        assert!(!execution.paths.is_empty());
+        let owes_descent = execution
+            .paths
+            .iter()
+            .flat_map(|path| &path.obligations)
+            .any(|obligation| {
+                obligation
+                    .context()
+                    .is_some_and(|context| context.contains("decreases at the back edge"))
+            });
+        assert_eq!(owes_descent, expect_descent, "next x = {next}");
+    }
 }

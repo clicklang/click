@@ -1,0 +1,61 @@
+name: site-preview
+
+# Build documentation for validation only. Public hosting is paused until
+# the guide and reference are ready to publish.
+on:
+  pull_request:
+    paths:
+      - 'guide/**'
+      - 'site/**'
+      - 'scripts/build-site.sh'
+      - '.github/workflows/site-preview.yml'
+      - 'docs/**'
+      - 'book.toml'
+      - 'scripts/build-ai-reference.sh'
+      - 'scripts/mdbook-build.sh'
+      - 'scripts/tools.sh'
+      - 'tests/support/ai_reference.rs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/click/tools
+          key: ${{ runner.os }}-click-tools-${{ hashFiles('scripts/tools.sh') }}
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-nextest
+          key: ${{ runner.os }}-click-nextest-${{ hashFiles('scripts/setup-environment.sh') }}
+      - name: Set up documentation environment
+        run: scripts/setup-environment.sh --docs-only
+      # The reference's generated files come from a Rust test. Reuse the test
+      # workflow's latest build cache; this job never saves one.
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/debug
+            target/charon
+          key: ${{ runner.os }}-${{ runner.arch }}-click-build-v2-${{ hashFiles('rust-toolchain.toml', '**/Cargo.lock', '**/Cargo.toml', '.cargo/config.toml', 'scripts/charon-toolchain.sh', 'scripts/build-charon.sh', 'src/languages/rust/charon-profile.json') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-click-build-v2-${{ hashFiles('rust-toolchain.toml', '**/Cargo.lock', '**/Cargo.toml', '.cargo/config.toml', 'scripts/charon-toolchain.sh', 'scripts/build-charon.sh', 'src/languages/rust/charon-profile.json') }}-
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - name: Build the site
+        run: scripts/build-site.sh "$RUNNER_TEMP/click-pages"

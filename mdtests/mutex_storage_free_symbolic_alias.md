@@ -24,10 +24,10 @@ runtime "modeled-pthread";
 verifying "mutex_storage_free_symbolic_alias.c";
 struct holder* identity(struct holder* p) {
     ensures result == p;
-} by { execute(); simp(); }
-int32 run() { ensures result == 0; } by { execute(); simp(); }
+}
+int32 run() { ensures result == 0; }
 ```
 
 ```expect
-fail: Requires separate(*holder, alias->mu)
+fail: Requires separate(memory(*holder), memory(alias->mu))
 ```

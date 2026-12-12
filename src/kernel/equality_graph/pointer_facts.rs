@@ -33,22 +33,28 @@ impl EqualityGraph {
 
     /// Checked values retained directly by an admitted, unconditional atom.
     /// Opaque call arguments may carry annotations from another interning
-    /// context; they are not evidence here. Binders and snapshots stay opaque.
-    fn object_type_keys(proposition: &Proposition) -> BTreeSet<(Pointer, terms::PointerFactKey)> {
+    /// context; they are not evidence here. Binders and states stay opaque.
+    fn object_type_keys(proposition: &Proposition) -> BTreeSet<(Address, terms::PointerFactKey)> {
         enum Work<'a> {
             Term(&'a Term),
             Model(&'a AlgebraicTerm),
-            Value(&'a CValue),
-            Pointer(&'a CPointerValue),
+            Value(&'a ProgramValue),
+            Pointer(&'a Pointer),
         }
+        let pointers;
         let mut pending = match proposition {
             Proposition::Equal(a, b) => vec![Work::Term(a), Work::Term(b)],
             Proposition::Predicate { arguments, .. } => arguments.iter().map(Work::Term).collect(),
-            Proposition::ConditionIs(ConditionTerm::PointerValueEqual(a, b), true) => {
-                vec![Work::Pointer(a), Work::Pointer(b)]
-            }
-            Proposition::ConditionIs(ConditionTerm::AlgebraicEqual(a, b), true) => {
+            Proposition::ConditionIs(field, true)
+                if let Some([a, b]) = field.operand_view().written_algebraic_equality() =>
+            {
                 vec![Work::Model(a), Work::Model(b)]
+            }
+            Proposition::ConditionIs(condition, true)
+                if let Some(pair) = condition.producer_view().written_pointer_values() =>
+            {
+                pointers = pair;
+                pointers.iter().map(Work::Pointer).collect()
             }
             _ => return BTreeSet::new(),
         };
@@ -56,25 +62,29 @@ impl EqualityGraph {
         while let Some(work) = pending.pop() {
             crate::instrumentation::record_deterministic_work(1);
             match work {
-                Work::Term(Term::CValue(value)) => pending.push(Work::Value(value)),
-                Work::Term(Term::Algebraic(model)) => pending.push(Work::Model(model)),
+                Work::Term(Term::ProgramValue(value)) => {
+                    pending.push(Work::Value(value.old_form()));
+                }
+                Work::Term(Term::Algebraic(model)) => {
+                    pending.push(Work::Model(model.old_form()));
+                }
                 Work::Model(AlgebraicTerm {
                     node: AlgebraicTermNode::Constructor { fields, .. },
                     ..
                 }) => {
                     for field in fields {
                         match field {
-                            AlgebraicValue::C(value) => pending.push(Work::Value(value)),
+                            AlgebraicValue::Program(value) => pending.push(Work::Value(value)),
                             AlgebraicValue::Algebraic(model) => pending.push(Work::Model(model)),
                             AlgebraicValue::Integer(_) => {}
                         }
                     }
                 }
-                Work::Value(CValue::Pointer(pointer)) => pending.push(Work::Pointer(pointer)),
+                Work::Value(ProgramValue::Pointer(pointer)) => pending.push(Work::Pointer(pointer)),
                 Work::Pointer(pointer) => {
                     if let Some(evidence) = pointer.object_type_evidence() {
                         keys.insert((
-                            pointer.pointer().clone(),
+                            pointer.address().clone(),
                             terms::PointerFactKey::ObjectType(evidence.class.clone()),
                         ));
                     }
@@ -87,7 +97,7 @@ impl EqualityGraph {
 
     pub(in crate::kernel) fn has_object_type(
         &self,
-        pointer: &Pointer,
+        pointer: &Address,
         class: &crate::kernel::effective_type::CAccessClass,
     ) -> bool {
         self.pointer_fact_candidates(pointer, &terms::PointerFactKey::ObjectType(class.clone()))
@@ -97,8 +107,8 @@ impl EqualityGraph {
 
     fn pointer_predicate_key(
         proposition: &crate::kernel::Proposition,
-    ) -> Option<(Pointer, terms::PointerFactKey)> {
-        use crate::kernel::{CValue, Proposition, Term};
+    ) -> Option<(Address, terms::PointerFactKey)> {
+        use crate::kernel::{ProgramValue, Proposition, Term};
         let Proposition::Predicate { name, arguments } = proposition else {
             return None;
         };
@@ -107,22 +117,25 @@ impl EqualityGraph {
                 .iter()
                 .enumerate()
                 .find_map(|(position, argument)| {
-                    if let Term::CValue(CValue::Pointer(pointer)) = argument {
+                    if let term_source_0 @ Term::ProgramValue(_) = argument
+                        && let Some(ProgramValue::Pointer(pointer)) =
+                            term_source_0.program_value_native()
+                    {
                         Some((position, pointer))
                     } else {
                         None
                     }
                 })?;
-        // Every coverage fact of one opaque extent shares a bucket, whatever
-        // its element width, so a lookup by extent finds them all.
+        // Every coverage fact of one opaque bounds owner shares a bucket, whatever
+        // its element width, so a lookup by bounds finds them all.
         if name.starts_with(crate::kernel::SUBOBJECT_COVERS_PREDICATE_PREFIX) {
             return Some((
-                pointer.pointer().clone(),
+                pointer.address().clone(),
                 terms::PointerFactKey::PredicateShape(
                     crate::kernel::SUBOBJECT_COVERS_PREDICATE_PREFIX.to_string(),
                     arguments.len(),
                     position,
-                    pointer.c_type(),
+                    pointer.program_type(),
                 ),
             ));
         }
@@ -133,14 +146,14 @@ impl EqualityGraph {
                     name.clone(),
                     arguments.len(),
                     position,
-                    pointer.c_type(),
+                    pointer.program_type(),
                 )
             });
-        Some((pointer.pointer().clone(), key))
+        Some((pointer.address().clone(), key))
     }
 
     /// Retain an exact source proposition in the selected pointer's checked
-    /// class. This adds no equality, read permission, or snapshot transport.
+    /// class. This adds no equality, read permission, or state transport.
     pub(in crate::kernel) fn adjust_pointer_fact(
         &self,
         source: &std::sync::Arc<crate::kernel::ExecutionPureFact>,
@@ -155,7 +168,7 @@ impl EqualityGraph {
         source: &std::sync::Arc<dyn terms::PointerFactSource>,
         insert: bool,
     ) {
-        use crate::kernel::{CFunctionContract, CValue, Proposition, Term};
+        use crate::kernel::{FunctionContract, ProgramValue, Proposition, Term};
         let proposition = source.proposition();
         if self.adjust_address_separation_source(source, insert) {
             return;
@@ -195,12 +208,9 @@ impl EqualityGraph {
         // A contract fact names its function value first; the values after
         // it fix the contract's value parameters.
         if let Proposition::Predicate { name, arguments } = proposition
-            && CFunctionContract::surface_name_from_predicate(name).is_some()
-            && matches!(
-                arguments.as_slice(),
-                [Term::CState(_), Term::CValue(CValue::Pointer(_)), values @ ..]
-                    if values.iter().all(|value| matches!(value, Term::CValue(_)))
-            )
+            && FunctionContract::surface_name_from_predicate(name).is_some()
+            && matches!(&(
+                arguments.as_slice()), [Term::ExecutionState(_), term_source_0 @ Term::ProgramValue(_), values @ ..] if matches!((term_source_0.program_value_native(),), (Some(ProgramValue::Pointer(_)),) if values.iter().all(|value| matches!(value, Term::ProgramValue(_)))))
         {
             let address = state.register_pointer_address(&predicate.expect("contract pointer").0);
             state.terms.adjust_pointer_fact(
@@ -215,7 +225,7 @@ impl EqualityGraph {
 
     fn pointer_fact_candidates(
         &self,
-        pointer: &Pointer,
+        pointer: &Address,
         key: &terms::PointerFactKey,
     ) -> terms::PointerFactBucket {
         let address = self
@@ -232,7 +242,7 @@ impl EqualityGraph {
         &self,
         proposition: &crate::kernel::Proposition,
     ) -> bool {
-        use crate::kernel::{CValue, Proposition, Term};
+        use crate::kernel::{ProgramValue, Proposition, Term};
         let Some((pointer, key)) = Self::pointer_predicate_key(proposition) else {
             return false;
         };
@@ -259,18 +269,17 @@ impl EqualityGraph {
                         crate::instrumentation::record_deterministic_work(1);
                         match (left, right) {
                             (
-                                Term::CValue(CValue::Pointer(left)),
-                                Term::CValue(CValue::Pointer(right)),
-                            ) => {
-                                left.c_type() == right.c_type()
-                                    && left.pointee_volatile() == right.pointee_volatile()
-                                    && self.knows_condition(
-                                        &crate::kernel::ConditionTerm::PointerValueEqual(
-                                            Box::new(left.clone()),
-                                            Box::new(right.clone()),
-                                        ),
-                                        true,
-                                    )
+                                term_source_0 @ Term::ProgramValue(_),
+                                term_source_1 @ Term::ProgramValue(_),
+                            ) if let Some(ProgramValue::Pointer(left)) =
+                                term_source_0.program_value_native()
+                                && let Some(ProgramValue::Pointer(right)) =
+                                    term_source_1.program_value_native() =>
+                            {
+                                self.knows_pointer_equation(
+                                    WrittenPointerEquality::Pointer([left, right]),
+                                    true,
+                                )
                             }
                             _ => left == right,
                         }
@@ -278,13 +287,13 @@ impl EqualityGraph {
             })
     }
 
-    /// The coverage facts of the opaque extent whose start is `start`, and of
-    /// every extent a pointer equality has identified with it.
+    /// The coverage facts of the opaque bounds whose start is `start`, and of
+    /// every bounds owner a pointer equality has identified with it.
     pub(in crate::kernel) fn subobject_coverage_facts(
         &self,
-        start: &Pointer,
+        start: &Address,
     ) -> Vec<crate::kernel::Proposition> {
-        use crate::kernel::{CPointerValue, CType, SUBOBJECT_COVERS_PREDICATE_PREFIX};
+        use crate::kernel::{Pointer, ProgramType, SUBOBJECT_COVERS_PREDICATE_PREFIX};
         [3, 4]
             .into_iter()
             .flat_map(|arity| {
@@ -292,7 +301,7 @@ impl EqualityGraph {
                     SUBOBJECT_COVERS_PREDICATE_PREFIX.to_string(),
                     arity,
                     0,
-                    CPointerValue::new(start.clone(), CType::VoidPointer).c_type(),
+                    Pointer::new(start.clone(), ProgramType::VoidPointer).program_type(),
                 );
                 self.pointer_fact_candidates(start, &key)
                     .iter()
@@ -312,7 +321,7 @@ impl EqualityGraph {
     /// fix for its value parameters: once for a contract with none.
     pub(in crate::kernel) fn pointer_function_contracts(
         &self,
-        pointer: &Pointer,
+        pointer: &Address,
     ) -> impl Iterator<Item = (String, crate::kernel::Proposition)> {
         self.pointer_fact_candidates(pointer, &terms::PointerFactKey::FunctionContracts)
             .iter()

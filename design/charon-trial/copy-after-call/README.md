@@ -7,7 +7,7 @@ initialized storage. Those missing caches must not prevent a copy.
 
 `copy.rs` replaces the first lane with 5, copies the array, and subsequently
 changes the original lane to 9. The checked result is 5: the copy captures the
-post-call memory snapshot and remains independent of later source writes.
+post-call memory state and remains independent of later source writes.
 Both Rust function bodies are checked, including the helper's postcondition.
 The crate root, source file, edition, extraction artifact, and hashes are locked.
 
@@ -18,4 +18,5 @@ tests cover partial call writes, preservation of known lanes, uninitialized or
 incompatible source storage, and compact copies up to a million elements.
 
 This fixes the copy prerequisite of `adler2`'s first nonempty vector path. The
-complete four-byte checksum contract remains subsequent work.
+complete checksum proof has since landed; see the
+[adler2 result](../../adler32/project/adler2/README.md).

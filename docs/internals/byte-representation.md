@@ -19,12 +19,12 @@ four padding bytes, `target` at offset 8, and size 16. Nothing in a proof
 names an offset.
 
 The only copy primitive is `memcpy` as declared in the embedded Click
-library (`library/c/string.click`):
+library (`library/c/string.interface.click`):
 
 ```text
 extern uint8* memcpy(uint8 destination[], const uint8 source[], uint64 bytes) {
     views source[0..bytes];
-    owns destination[0..bytes];
+    owns uninitialized(destination[0..bytes]);
     ensures result == destination;
     ensures click::bytes::equal(destination, 0u64, old(source), 0u64, bytes);
 }
@@ -38,7 +38,7 @@ lends its ranges (`mdtests/byte_representation_overlapping_copy_rejected.md`).
 
 The contract is a trusted specification of the client's view of `memcpy`,
 not a proof of libc. Every sidecar that calls it reports
-`external assumptions: <caller> -> memcpy`. The standard library is part of
+`assumptions: <caller> -> C library: memcpy`. The standard library is part of
 the verifier executable, so it is part of the executable identity that
 incremental baselines compare (see [Testing](testing.md)).
 
@@ -67,7 +67,7 @@ things stay separate:
 After the external `memcpy` contract havocs the destination range, the kernel
 plants each source cell whose complete representation lies in the copied
 range at the mapped destination offset. The effect is attached to the exact
-standard-library declaration, never to the name: a user function spelled
+standard-library declaration, never to the name: a user function named
 `memcpy` with a different declaration keeps only its plain external contract
 (`is_recognized_representation_copy_block` in `src/surface/verification.rs`).
 The transfer is `transfer_representation_copy_cells` in
@@ -113,7 +113,7 @@ its source as a view while lending the overlapping destination as owned. A desti
 reader (`mdtests/byte_representation_borrowed_destination_rejected.md`, a
 modeled-pthread worker viewing heap bytes, with the after-join control
 `mdtests/byte_representation_borrowed_destination_after_join.md`) fails
-`owns destination[0..bytes]`. A loan escrows the owner's write authority, as
+`owns uninitialized(destination[0..bytes])`. A borrow escrows the owner's write authority, as
 described in [Stable views](stable-views.md). A `static const` destination
 never reaches the call: the C frontend refuses discarding its `const`
 qualification (`mdtests/byte_representation_const_destination_rejected.md`).
@@ -148,7 +148,7 @@ What stays opaque:
 - **Assembling bytes outside declared uint32 storage.** Untyped allocations,
   arrays, wider integers and other scalar kinds do not acquire a wider typed
   value from separate byte cells.
-- **Specification loads** read a snapshot's cells without the byte view; the
+- **Specification loads** read a state's cells without the byte view; the
   view applies to C execution only.
 
 ## Initializing a declared uint32 through bytes
@@ -180,6 +180,39 @@ counterpart refuses the typed read. `byte_view_tests` also checks out-of-order
 and signed byte stores, symbolic masking, later byte updates, profile refusals
 and deterministic work beside unrelated memory.
 
+A modular output contract uses the existing `consumes uninitialized(p[0..4])`
+and `produces p[0..4]` transfer. Its body must write every byte; ownership and
+value postconditions alone do not initialize storage. When the selected output
+clause returns all four bytes initialized, the shared call transition supplies
+an equation between the declared uint32 observation and its four little-endian
+unsigned byte reads at that state. The equation keeps load terms unchanged
+and adds no initialization or authority of its own. Four byte postconditions
+can then establish the exact word without inlining the callee.
+
+The rule runs only for an explicit complete four-byte output clause with byte
+stride, no partial value runs, the declared uint32 layout and an installed
+little-endian target. It selects the declaration and five read identities
+(one word, four bytes), with no fact search or unrelated memory scan. Ordinary
+scalar reads produce no extra byte facts and retain their shared expression
+roots. Other scalar types, layouts, untyped storage and ended objects stay
+outside this rule.
+
+`pinned_std_byte_modular_output_initializes_uint32_offline` retains the C++
+`p[i]` stores and the caller's `reinterpret_cast<std::byte*>(&obj)`. It checks
+the modular contract and exact `0x12345678` result, including proof replay and
+missing-byte, permission and stale-word controls. Existing artifact controls
+check authenticated `std::byte` declarations independently.
+
+The writable-span witness in `tests/fixtures/cpp-byte-output/span.cpp` uses
+that same transfer through a copied `std::span<std::byte>`. A produced range
+can name a loaded descriptor pointer instead of the declared object's address.
+After transfer checking establishes authority and bounds, initialization uses
+the selected address class's unique concrete storage anchor. The representation
+rule then selects the original uint32 declaration. Empty external-footprint
+checking uses the same indexed anchor to recognize writes to function-local
+storage; external storage still needs its declared footprint. Neither lookup
+walks the alias class or changes a lowered term from facts.
+
 ## Typed and byte views never contradict
 
 Memory keeps one description of any byte. A one-byte store either rewrites
@@ -193,12 +226,12 @@ values, and no byte write can leave an old scalar value provable.
 ## Character reads of one-byte cells
 
 C11 6.5p7 lets any character type read an object's bytes. A byte has one
-name, its unsigned read (`Bitvector32Term::memory_read`): an `unsigned char`
+name, its unsigned read (`OldMachineTerm::memory_read`): an `unsigned char`
 load of a `signed char` cell holding `t` reads `t mod 256`, a `signed char`
 load of an `unsigned char` cell holding `u` reads the two's-complement value
 of `u`'s eight bits, and a symbolic `signed char` read is the conversion of
 the byte's unsigned read rather than an unknown of its own. This is
-`CType::read_cell` and `LoadKind::read_cell`, used by every execution and
+`ProgramType::read_cell` and `LoadKind::read_cell`, used by every execution and
 specification route that answers a load from a cell. It is what lets a
 user-space C string, whose plain `char` is signed, be read as `uint8` bytes by
 `strlen` and the C-string predicates
@@ -281,20 +314,21 @@ whole-struct byte equality.
 ## Bounded lookup and scaling
 
 The copied source cells are found with one range query over the copied
-block and extent (`representation_copy_cell_moves`), and the byte view's
+block and span (`representation_copy_cell_moves`), and the byte view's
 containing cell with a query over the at most seven constant offsets below
 the access (`containing_integer_cell`). Neither scans memory, other blocks,
-or old snapshots. Each planted cell pays the ordinary `CMemory::store` cost.
+or old states. Each planted cell pays the ordinary `SymbolicMemory::store` cost.
 The regressions measure deterministic work at four or more sizes, under the
 [efficiency contract](verification-efficiency.md):
 
 - `src/scaling_tests/kernel/tests/representation_copy_tests.rs`:
-  `representation_copy_lookup_work_is_linear_in_the_copied_extent` (4 to 64
+  `representation_copy_lookup_work_is_linear_in_the_copied_span` (4 to 64
   cells) and
   `fixed_representation_copy_lookup_work_is_independent_of_unrelated_memory`
   (8 to 512 unrelated cells, constant work);
 - `src/scaling_tests/kernel/tests/byte_view_tests.rs`:
-  `containing_cell_lookup_work_is_independent_of_unrelated_cells`;
+  `containing_cell_lookup_work_is_independent_of_unrelated_cells` and
+  `declared_word_read_representation_ignores_unrelated_memory`;
 - `src/scaling_tests/surface/tests/scaling_tests.rs` (all nightly): the frozen round trip
   with the marginal work of one extra copy beside 2, 4, 8, and 16 unrelated
   live allocations

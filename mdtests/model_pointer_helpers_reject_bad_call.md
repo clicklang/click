@@ -15,11 +15,11 @@ void wrong(struct other_node* p) {
     produces held: token();
     ensures true;
 } by {
-    execute();
-    let held = fold(token(), { model: wrapped((struct model_node*)(void*)p) });
+    step_until(function.exit);
+    let held = fold(token(), { model: wrapped(p as (void *) as (struct model_node *)) });
 }
 ```
 
 ```expect
-fail: algebraic initializer must denote one symbolic value
+fail: algebraic initializer passes a pointer argument not shown to satisfy `is_a<struct model_node>`
 ```

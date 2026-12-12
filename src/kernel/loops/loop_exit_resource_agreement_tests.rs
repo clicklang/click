@@ -1,36 +1,37 @@
 use super::*;
 
-fn range(block: &str) -> CMemoryRange {
-    CMemoryRange::new_with_element_width(
-        Pointer {
-            block: PointerBlock::Concrete(block.to_string()),
-            offset: PointerOffsetTerm::Constant(0),
-        },
-        Bitvector32Term::Constant(0),
-        Bitvector32Term::Constant(1),
-        4,
+fn range(block: &str) -> MemoryRange {
+    crate::kernel::test_terms::int32_literal_range(
+        Address::new(
+            AddressBase::Concrete(block.to_string()),
+            AddressOffset::constant(0),
+        ),
+        0,
+        1,
     )
 }
 
-fn view(block: &str) -> CResourceFact {
-    CResourceFact::View(CResource::Memory(range(block)))
+fn view(block: &str) -> ResourceFact {
+    ResourceFact::View(Resource::Memory(range(block)))
 }
 
-fn own(block: &str) -> CResourceFact {
-    CResourceFact::own(CResource::Memory(range(block)))
+fn own(block: &str) -> ResourceFact {
+    ResourceFact::own(Resource::Memory(range(block)))
 }
 
-fn token(quantity: u32) -> CResourceFact {
-    CResourceFact::Own(
-        CResource::Token {
+fn token(quantity: u32) -> ResourceFact {
+    ResourceFact::Own(
+        Resource::Token {
             name: "ticket".to_string(),
             arguments: Vec::new().into(),
         },
-        Box::new(Bitvector32Term::Constant(quantity)),
+        Box::new(crate::kernel::test_terms::stored(
+            crate::kernel::test_terms::int32_literal(quantity),
+        )),
     )
 }
 
-fn context(facts: impl IntoIterator<Item = CResourceFact>) -> ResourceContext {
+fn context(facts: impl IntoIterator<Item = ResourceFact>) -> ResourceContext {
     ResourceContext::new().unchecked_with_facts(facts)
 }
 

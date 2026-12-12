@@ -32,5 +32,5 @@ contract void AugmentRotate(struct node* old, struct node* new) {
 ```
 
 ```expect
-fail: missing pure fact: viewable(old[0..2])
+fail: missing pure fact: viewable((old as (uint8 *))[0..8])
 ```

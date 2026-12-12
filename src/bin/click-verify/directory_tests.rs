@@ -39,9 +39,6 @@ extern int32 g(int32 x) {
 }
 int32 f(int32 x) {
     ensures result == 42;
-} by {
-    execute();
-    simp();
 }
 "#;
 
@@ -56,7 +53,7 @@ fn directory_refuses_an_extern_contract_for_a_function_a_sibling_sidecar_verifie
     directory.write("b.c", "int32 g(int32 x) { return x; }\n");
     directory.write(
         "callee.click",
-        "verifying \"b.c\";\nint32 g(int32 x) {\n    ensures result == x by auto();\n}\n",
+        "verifying \"b.c\";\nint32 g(int32 x) {\n    ensures result == x;\n}\n",
     );
     directory.write("caller.click", CALLER_CLICK);
 
@@ -88,9 +85,6 @@ extern int32 f(int32 x) {
 }
 int32 g(int32 x) {
     ensures result == 42;
-} by {
-    execute();
-    simp();
 }
 "#,
     );
@@ -121,16 +115,13 @@ extern int32 h(int32 x) {
 }
 int32 f(int32 x) {
     ensures result == 42;
-} by {
-    execute();
-    simp();
 }
 "#,
     );
     directory.write("b.c", "int32 g(int32 x) { return x; }\n");
     directory.write(
         "b.click",
-        "verifying \"b.c\";\nint32 g(int32 x) {\n    ensures result == x by auto();\n}\n",
+        "verifying \"b.c\";\nint32 g(int32 x) {\n    ensures result == x;\n}\n",
     );
 
     directory.verify().unwrap();
@@ -148,19 +139,16 @@ fn directory_accepts_sidecars_that_verify_the_same_source() {
         r#"verifying "a.c";
 verifying "b.c" as callee;
 int32 g(int32 x) {
-    ensures result == 42 by auto();
+    ensures result == 42;
 }
 int32 f(int32 x) {
     ensures result == 42;
-} by {
-    execute();
-    simp();
 }
 "#,
     );
     directory.write(
         "b.click",
-        "verifying \"b.c\";\nint32 g(int32 x) {\n    ensures result == 42 by auto();\n}\n",
+        "verifying \"b.c\";\nint32 g(int32 x) {\n    ensures result == 42;\n}\n",
     );
 
     directory.verify().unwrap();

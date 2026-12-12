@@ -1,12 +1,11 @@
-# A `branch` decides a body `if` inside `preserve`
+# A `branch` decides a body `if` inside `maintain`
 
-A ranked loop's `preserve` runs one certified iteration. When the body contains
+A ranked loop's `maintain` runs one certified iteration. When the body contains
 an `if`, `branch` is the spelling that consumes it: each arm runs the source the
 guard selects and the two rejoin at the statement after the `if`, so the back
-edge sees one path and the measure is compared once. The proof-level `if` is the
-other spelling, and it is the one to use when the arms must stay apart — an arm
-that `break`s, or one whose resource state differs from its sibling's
-([`loop_body_break_in_branch_arm_rejected.md`](loop_body_break_in_branch_arm_rejected.md)).
+edge sees one path and the measure is compared once. If one arm leaves
+through `break`, only its sibling reaches the branch continuation
+([`loop_body_break_in_branch_arm_leaves_join.md`](loop_body_break_in_branch_arm_leaves_join.md)).
 
 `loop_branch_body` is the plain case: both arms are feasible and the join is
 described by the `branch`'s own `ensuring` interface.
@@ -105,18 +104,20 @@ int32 loop_branch_body(int32 n) {
         invariant t >= 0;
         invariant t <= 100;
 
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             branch ensuring {
                 fact t >= 0;
                 fact t <= 100;
-            } then { step(); } else { step(); }
+            } {
+                true => { step(); }
+                false => { step(); }
+            }
             step();
-            close_invariants();
         }
     }
     step();
-    simp();
+    close();
 }
 
 void chain_countdown(int32 n) {
@@ -129,14 +130,13 @@ void chain_countdown(int32 n) {
         decreases c;
         invariant n >= 0;
 
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             match c.model {
-                Chain::Nil => { contradiction(c.model == Chain::Nil); },
+                Chain::Nil => { close(); },
                 Chain::Link(rest_model) => {
                     let { rest: r } = unfold(c);
-                    branch { step(); } else { step(); }
-                    close_invariants();
+                    branch { true => { step(); } false => { step(); } }
                 },
             }
         }
@@ -144,7 +144,7 @@ void chain_countdown(int32 n) {
     have n == 0;
     unfold(c);
     step();
-    simp();
+    close();
 }
 
 void chain_countdown_decided(int32 n) {
@@ -157,25 +157,23 @@ void chain_countdown_decided(int32 n) {
         decreases c;
         invariant n >= 0;
 
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             match c.model {
-                Chain::Nil => { contradiction(c.model == Chain::Nil); },
+                Chain::Nil => { close(); },
                 Chain::Link(rest_model) => {
                     let { rest: r } = unfold(c);
                     match r.model {
                         Chain::Nil => {
                             unfold(r);
                             step();
-                            branch { step(); } else { step(); }
+                            branch { true => { step(); } false => { step(); } }
                             let c = fold(chain(n), { model: Chain::Nil });
-                            close_invariants();
                         },
                         Chain::Link(rest2_model) => {
                             let { rest: r2 } = unfold(r);
                             step();
-                            branch { step(); } else { step(); }
-                            close_invariants();
+                            branch { true => { step(); } false => { step(); } }
                         },
                     }
                 },
@@ -185,7 +183,7 @@ void chain_countdown_decided(int32 n) {
     have n == 0;
     unfold(c);
     step();
-    simp();
+    close();
 }
 ```
 

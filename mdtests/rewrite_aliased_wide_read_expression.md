@@ -1,7 +1,7 @@
 # Rewrite transports a 64-bit read inside a mask through a checked alias
 
 The cited mask equality is already known through the shared equality graph.
-Rewriting it into the goal must preserve its read kind and snapshot while
+Rewriting it into the goal must preserve its read kind and state while
 matching the pointer obtained from nested resources with the parameter alias.
 
 ```c filename=nested_model_read_alias.c
@@ -39,15 +39,14 @@ uint64 lowbit(struct item* root, struct item* parent, struct item* node) {
     let { child: child } = unfold(state);
     let { child: leaf } = unfold(child);
     unfold(leaf);
-    unfold(color_bit(Color::Red));
-    have (node->word & 1) == color_bit(Color::Red) by { assumption(); }
-    have color_bit(Color::Red) == 0 by { assumption(); }
+    reveal(color_bit(Color::Red));
+    have (node->word & 1) == color_bit(Color::Red) by { close(); }
+    have color_bit(Color::Red) == 0 by { close(); }
     have (node->word & 1) == 0 by {
-        rewrite((node->word & 1) == color_bit(Color::Red));
-        rewrite(color_bit(Color::Red) == 0);
-        normalize();
+        rewrite((node->word & 1), color_bit(Color::Red));
+        rewrite(color_bit(Color::Red), 0);
+        close();
     }
-    execute(); simp();
 }
 ```
 ```expect

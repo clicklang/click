@@ -1,0 +1,36 @@
+# Copy a word while retaining its explicit pointer relationship
+
+Preserve the complete eight-byte observation through a pointer-typed view.
+A numeric word equality alone does not connect the casts' provenance. The
+certificate crosses the local declaration; assignment then copies that value.
+
+```c filename=saved.c
+void copy(unsigned long* slot, int32* p) {
+    unsigned long saved = *slot;
+}
+```
+
+```click
+verifying "saved.c";
+void copy(unsigned long* slot, int32* p) {
+    views *slot;
+    requires ((*slot & ~1) as (int32 *)) == p;
+} by {
+    step();
+    have separate(statement(0).region(0).footprint, memory(*slot)) by {
+        deduce();
+    }
+    have *(slot as (int32 **)) == at(statement(0).entry, *(slot as (int32 **))) by {
+        preserve(memory(*slot), statement(0).region(0));
+    }
+    have ((*slot & ~1) as (int32 *)) == p by {
+        close();
+    }
+    step();
+    have ((saved & ~1) as (int32 *)) == p by { close(); }
+}
+```
+
+```expect
+pass
+```

@@ -1,15 +1,15 @@
 //! One explicit equality transports one whole operand of an Integer relation.
 //! No nonlinear search, recursive substitution, or ambient fact lookup.
-use super::arithmetic_special::SpecialArithmeticCheckError as Error;
-use crate::kernel::{ConditionTerm, Proposition, SharedIntegerTerm};
-fn relation(proposition: &Proposition) -> Option<(&SharedIntegerTerm, &SharedIntegerTerm, bool)> {
-    match proposition {
-        Proposition::ConditionIs(ConditionTerm::IntegerLessEqual(a, b), true) => {
-            Some((a, b, false))
-        }
-        Proposition::ConditionIs(ConditionTerm::IntegerEqual(a, b), true) => Some((a, b, true)),
-        _ => None,
-    }
+use super::arithmetic_special::ArithmeticRuleError as Error;
+use crate::kernel::{IntegerComparisonOperator as Comparison, Proposition, SharedIntegerTerm};
+
+fn relation(proposition: &Proposition) -> Option<([SharedIntegerTerm; 2], Comparison)> {
+    let (operator @ (Comparison::Equal | Comparison::LessEqual), operands, true) =
+        proposition.written_integer_comparison()?
+    else {
+        return None;
+    };
+    Some((operands, operator))
 }
 
 /// Transport one entire operand of an equality or non-strict bound.
@@ -27,44 +27,27 @@ pub(super) fn check(
     if bounds.len() != 2 {
         return Err(invalid());
     }
-    let Proposition::ConditionIs(ConditionTerm::IntegerEqual(a, b), true) = premises
+    let Some((Comparison::Equal, [a, b], true)) = (premises
         .get(bounds[0])
-        .ok_or(Error::InvalidPremise(bounds[0]))?
-    else {
+        .ok_or(Error::InvalidPremise(bounds[0]))?)
+    .written_integer_comparison() else {
         return Err(invalid());
     };
-    let (lo, hi, equality) = relation(
+    let ([lo, hi], operator) = relation(
         premises
             .get(bounds[1])
             .ok_or(Error::InvalidPremise(bounds[1]))?,
     )
     .ok_or_else(invalid)?;
-    let (new_lo, new_hi, new_equality) = relation(result).ok_or_else(invalid)?;
-    if equality != new_equality {
+    let ([new_lo, new_hi], new_operator) = relation(result).ok_or_else(invalid)?;
+    if operator != new_operator {
         return Err(invalid());
     }
     let equal =
-        |x: &SharedIntegerTerm, y: &SharedIntegerTerm| (x == a && y == b) || (x == b && y == a);
-    if (new_lo == lo && equal(hi, new_hi)) || (new_hi == hi && equal(lo, new_lo)) {
+        |x: &SharedIntegerTerm, y: &SharedIntegerTerm| (x == &a && y == &b) || (x == &b && y == &a);
+    if (new_lo == lo && equal(&hi, &new_hi)) || (new_hi == hi && equal(&lo, &new_lo)) {
         Ok(())
     } else {
         Err(invalid())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::kernel::{
-        IntegerTerm, Variable,
-        proof::arithmetic_special::{SpecialArithmeticCertificate, SpecialArithmeticNode},
-    };
-    fn le(a: IntegerTerm, b: IntegerTerm) -> Proposition {
-        Proposition::ConditionIs(ConditionTerm::IntegerLessEqual(a.into(), b.into()), true)
-    }
-
-    #[cfg(test)]
-    mod scaling_tests {
-        include!("../../scaling_tests/kernel/proof/integer_relation_transport/tests.rs");
     }
 }

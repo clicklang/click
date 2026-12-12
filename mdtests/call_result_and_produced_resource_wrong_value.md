@@ -21,9 +21,9 @@ int32 set(int32* p) {
     ensures result == 1;
 } by {
     unfold(input);
-    execute();
+    step_until(function.exit);
     let output = fold(Cell(p), { value: 1 });
-    simp();
+    close();
 }
 void caller(int32* p) {
     consumes input: Cell(p);
@@ -31,11 +31,9 @@ void caller(int32* p) {
     ensures checked.value == 1;
 } by {
     let { result: status, output: checked } = step(set, { input: input });
-    have status == 2 by { assumption(); }
-    execute();
-    simp();
+    have status == 2 by { close(); }
 }
 ```
 ```expect
-fail: `assumption` requires the current goal as an available semantic fact
+fail: could not establish `status == 2`
 ```

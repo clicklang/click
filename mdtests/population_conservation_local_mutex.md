@@ -54,17 +54,15 @@ void contribute(struct counter* p) {
     let { lifetime: lifetime } = step(pthread_mutex_init, { state: state });
     step();
     unfold(state);
-    have (3 - count(remaining(p))) + 1 == 3 - (count(remaining(p)) - 1) by {
-        arithmetic() using { count(remaining(p)) > 1; count(remaining(p)) <= 3; };
-    }
     unfold(remaining(p));
     step();
+    have p->value == 3 - count(remaining(p));
     let state = fold(control(p), { value: p->value });
     step();
     step(pthread_mutex_destroy, { lifetime: lifetime });
     unfold(state);
     step();
-    simp();
+    close();
 }
 uint32 twice(struct counter* p) {
     owns authority(remaining(p));
@@ -76,11 +74,12 @@ uint32 twice(struct counter* p) {
 } by {
     step();
     fold(3 of remaining(p));
+    have p->value == 3 - count(remaining(p));
     step();
     step();
     unfold(remaining(p));
     step();
-    simp();
+    close();
 }
 ```
 

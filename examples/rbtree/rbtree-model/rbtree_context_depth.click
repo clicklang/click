@@ -1,5 +1,3 @@
-arithmetic "integer";
-
 import "rbtree_model.click";
 
 // A shared termination measure for context reconstruction.
@@ -17,20 +15,24 @@ decreases ctx
 
 theorem ctx_depth_is_nonnegative(ctx: Context) {
     ensures 0 <= ctx_depth(ctx) by {
-        induct(ctx) as ih {
+        let ih = induct(ctx);
+        match ctx {
             Context::Top => {
-                unfold(ctx_depth(Context::Top));
-                normalize();
+                reveal(ctx_depth(Context::Top));
+                rewrite(ctx_depth(Context::Top), (0 : Integer));
+                close();
             }
             Context::Left(identity, grandparent, color, sibling_model, up_model) => {
                 apply(ih(up_model));
-                unfold(ctx_depth(Context::Left(identity, grandparent, color, sibling_model, up_model)));
-                arithmetic() using { 0 <= ctx_depth(up_model); };
+                reveal(ctx_depth(Context::Left(identity, grandparent, color, sibling_model, up_model)));
+                rewrite(ctx_depth(Context::Left(identity, grandparent, color, sibling_model, up_model)), ((ctx_depth(up_model) + 1) : Integer));
+                deduce(0 <= ctx_depth(up_model));
             }
             Context::Right(identity, grandparent, color, sibling_model, up_model) => {
                 apply(ih(up_model));
-                unfold(ctx_depth(Context::Right(identity, grandparent, color, sibling_model, up_model)));
-                arithmetic() using { 0 <= ctx_depth(up_model); };
+                reveal(ctx_depth(Context::Right(identity, grandparent, color, sibling_model, up_model)));
+                rewrite(ctx_depth(Context::Right(identity, grandparent, color, sibling_model, up_model)), ((ctx_depth(up_model) + 1) : Integer));
+                deduce(0 <= ctx_depth(up_model));
             }
         }
     }

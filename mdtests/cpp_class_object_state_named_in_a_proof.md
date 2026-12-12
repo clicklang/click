@@ -67,7 +67,7 @@ function first_or<T>(xs: List<T>, fallback: T) -> T {
         List::Cons(value, rest) => value,
     }
 }
-function is_cons<T>(xs: List<T>) -> bool {
+function is_cons<T>(xs: List<T>) -> Bool {
     match xs {
         List::Nil => false,
         List::Cons(value, rest) => true,
@@ -100,15 +100,17 @@ template<class T> void Stack<T>::push(T value) {
     match state.items {
         List::Nil => {
             unfold(state);
-            execute();
+            step_until(function.exit);
             let tail = fold(nodes<T>(this->head->next), { items: List<T>::Nil });
-            let state = fold(nodes<T>(this->head), { items: List::Cons(value, List<T>::Nil) }, { tail: tail });
+            let state = fold(nodes<T>(this->head), { items: List::Cons(value, List<T>::Nil), tail: tail });
         },
         List::Cons(top, below) => {
             let { tail: rest } = unfold(state);
-            execute();
-            let tail = fold(nodes<T>(this->head->next), { items: List::Cons(top, below) }, { tail: rest });
-            let state = fold(nodes<T>(this->head), { items: List::Cons(value, List::Cons(top, below)) }, { tail: tail });
+            // Keep the old list folded through the allocation and head update.
+            let prior = fold(nodes<T>(this->head), { items: List::Cons(top, below), tail: rest });
+            step_until(function.exit);
+            have this->head->next == old(this->head);
+            let state = fold(nodes<T>(this->head), { items: List::Cons(value, List::Cons(top, below)), tail: prior });
         },
     }
 }
@@ -117,28 +119,29 @@ template<class T> bool Stack<T>::pop(T& out) {
     match state.items {
         List::Nil => {
             unfold(state);
-            execute();
+            step_until(function.exit);
             let state = fold(nodes<T>(this->head), { items: List<T>::Nil });
-            unfold(is_cons(List<T>::Nil));
-            unfold(first_or(List<T>::Nil, old(out)));
-            unfold(rest(List<T>::Nil));
+            reveal(is_cons(List<T>::Nil));
+            reveal(first_or(List<T>::Nil, old(out)));
+            reveal(rest(List<T>::Nil));
         },
         List::Cons(value, tail_items) => {
             let { tail: tail } = unfold(state);
-            execute();
-            unfold(is_cons(List::Cons(value, tail_items)));
-            unfold(first_or(List::Cons(value, tail_items), old(out)));
-            unfold(rest(List::Cons(value, tail_items)));
+            step_until(function.exit);
+            reveal(is_cons(List::Cons(value, tail_items)));
+            reveal(first_or(List::Cons(value, tail_items), old(out)));
+            reveal(rest(List::Cons(value, tail_items)));
             match tail_items {
                 List::Nil => {
                     unfold(tail);
                     let state = fold(nodes<T>(this->head), { items: List<T>::Nil });
-                    simp();
+                    close();
                 },
                 List::Cons(next_value, next_items) => {
                     let { tail: next } = unfold(tail);
-                    let state = fold(nodes<T>(this->head), { items: List::Cons(next_value, next_items) }, { tail: next });
-                    simp();
+                    have this->head == old(this->head->next) by close();
+                    let state = fold(nodes<T>(this->head), { items: List::Cons(next_value, next_items), tail: next });
+                    close();
                 },
             }
         },
@@ -146,31 +149,31 @@ template<class T> bool Stack<T>::pop(T& out) {
 }
 theorem first_or_cons<T>(v: T, xs: List<T>, fallback: T) {
     ensures first_or(List::Cons(v, xs), fallback) == v by {
-        unfold(first_or(List::Cons(v, xs), fallback));
-        simp();
+        reveal(first_or(List::Cons(v, xs), fallback));
+        close();
     }
 }
 theorem rest_cons<T>(v: T, xs: List<T>) {
     ensures rest(List::Cons(v, xs)) == xs by {
-        unfold(rest(List::Cons(v, xs)));
-        simp();
+        reveal(rest(List::Cons(v, xs)));
+        close();
     }
 }
 int round_trip(Container<int>& container, int x) {
     ensures result == x;
     ensures items(container) == old(items(container));
 } by {
-    execute();
+    step_until(function.exit);
     apply(first_or_cons(x, old(items(container)), 0));
     apply(rest_cons(x, old(items(container))));
-    simp();
+    close();
 }
 int caller(Stack<int>& stack, int x) {
     owns stack;
     owns state: nodes<int>(stack.head);
     ensures result == x;
     ensures state.items == old(state.items);
-} by { execute(); simp(); }
+}
 ```
 
 ```expect

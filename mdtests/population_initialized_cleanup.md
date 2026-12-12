@@ -27,7 +27,7 @@ int32 cleanup(int32 payload) {
 ```
 
 ```click
-import click::machine_integer;
+import click::integer;
 
 authorized resource child_ref(obj: struct child*) {}
 
@@ -43,13 +43,13 @@ resource child_control(obj: struct child*) {
     owns authority(child_ref(obj));
     fact defined(obj->refs);
     fact defined(obj->payload);
-    fact obj->refs == count(child_ref(obj));
+    fact to_integer(obj->refs) == to_integer(count(child_ref(obj)));
 }
 
 verifying "cleanup.c";
 
 void child_init(struct child* obj, int32 payload) {
-    requires count(child_ref(obj)) == 0;
+    requires to_integer(count(child_ref(obj))) == 0;
     owns child_storage(obj);
     produces child_ref(obj);
     ensures obj->refs == 1;
@@ -62,8 +62,8 @@ void child_init(struct child* obj, int32 payload) {
     step();
     fold(child_ref(obj));
     fold(child_storage(obj));
-    execute();
-    simp();
+    step_until(function.exit);
+    close();
 }
 
 void child_release(struct child* obj) {
@@ -73,30 +73,26 @@ void child_release(struct child* obj) {
     if old(obj->refs) > 1 {
         produces child_control(obj);
     }
-    ensures count(child_ref(obj)) == old(count(child_ref(obj))) - 1;
-    ensures old(count(child_ref(obj))) > 1 implies obj->payload == old(obj->payload);
+    ensures to_integer(count(child_ref(obj))) == to_integer(old(count(child_ref(obj))) - 1);
+    ensures to_integer(old(count(child_ref(obj)))) > 1 implies obj->payload == old(obj->payload);
 } by {
     unfold(child_control(obj));
     if obj->refs == 1 {
         unfold(child_ref(obj));
         unfold(authority(child_ref(obj)));
-        execute();
-        simp();
+        step_until(function.exit);
+        close();
     } else {
         unfold(child_ref(obj));
         have 1 < obj->refs by {
-            arithmetic() using { 1 <= obj->refs; obj->refs != 1; };
+            apply(click::integer::int32_less_equal_and_not_equal_implies_less_than(1, obj->refs));
         }
-        have obj->refs - 1 >= 1 by {
-            apply(int32_above_one_predecessor_is_at_least_one(obj->refs)) using {
-                1 < obj->refs;
-            };
-        }
+        have to_integer(obj->refs - 1) >= 1;
         step();
         step();
         fold(child_control(obj));
-        execute();
-        simp();
+        step_until(function.exit);
+        close();
     }
 }
 
@@ -105,7 +101,7 @@ int32 cleanup(int32 payload) {
 } by {
     step();
     step();
-    branch { step(); simp(); } else {}
+    branch { true => { step(); close(); } false => {} }
     fold(authority(child_ref(kid)));
     fold(child_storage(kid));
     step();
@@ -113,11 +109,11 @@ int32 cleanup(int32 payload) {
     fold(child_control(kid));
     step();
     step();
-    branch { step(); step(); simp(); } else {}
+    branch { true => { step(); step(); close(); } false => {} }
     step();
     step();
     step();
-    simp();
+    close();
 }
 ```
 

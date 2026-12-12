@@ -66,15 +66,16 @@ int32 probe_present(struct node* root) {
     ensures t.model == old(t.model);
 } by {
     match t.model {
-        HeapTree::Empty => { contradiction(t.model == HeapTree::Empty); },
+        HeapTree::Empty => { close(); },
         HeapTree::Node(identity, value, left_model, right_model) => {
             let { left: l, right: rt } = unfold(t);
-            have left_model != HeapTree::Empty by assumption();
-            execute();
+            have left_model != HeapTree::Empty by close();
+            step_until(function.exit);
             let t = fold(tree_at(root), {
-                model: HeapTree::Node(identity, value, left_model, right_model)
-            }, { left: l, right: rt });
-            simp();
+                model: HeapTree::Node(identity, value, left_model, right_model),
+                left: l, right: rt
+            });
+            close();
         },
     }
 }
@@ -86,15 +87,16 @@ int32 probe_absent(struct node* root) {
     ensures t.model == old(t.model);
 } by {
     match t.model {
-        HeapTree::Empty => { contradiction(t.model == HeapTree::Empty); },
+        HeapTree::Empty => { close(); },
         HeapTree::Node(identity, value, left_model, right_model) => {
             let { left: l, right: rt } = unfold(t);
-            have left_model == HeapTree::Empty by assumption();
-            execute();
+            have left_model == HeapTree::Empty by close();
+            step_until(function.exit);
             let t = fold(tree_at(root), {
-                model: HeapTree::Node(identity, value, left_model, right_model)
-            }, { left: l, right: rt });
-            simp();
+                model: HeapTree::Node(identity, value, left_model, right_model),
+                left: l, right: rt
+            });
+            close();
         },
     }
 }

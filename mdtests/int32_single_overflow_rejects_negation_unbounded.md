@@ -9,9 +9,9 @@ verifying "unsafe.c";
 int32 f(int32 x) {
 
     ensures 0 == 0;
-} by { execute(); simp(); }
+}
 ```
 
 ```expect
-fail: undefined behavior: signed overflow
+fail: requires proof excluding signed overflow
 ```

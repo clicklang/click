@@ -30,8 +30,8 @@ theorem nonnegative_is_acceptable(x: int32) {
     requires x >= 0;
 
     ensures acceptable(x) by {
-        unfold(acceptable);
-        simp();
+        reveal(acceptable(x));
+        close();
     }
 }
 
@@ -44,18 +44,18 @@ int32 loop_explicit_initialize_and_preserve(int32 x) diverges {
 
         initialize by {
             apply(nonnegative_is_acceptable(x));
-            simp();
+            close();
         }
 
-        preserve by {
+        maintain by {
             step();
             apply(nonnegative_is_acceptable(x));
-            simp();
+            close();
         }
     }
     step();
-    unfold(acceptable);
-    simp();
+    reveal(acceptable(x));
+    close();
 }
 ```
 

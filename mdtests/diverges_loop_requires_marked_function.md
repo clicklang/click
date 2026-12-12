@@ -19,14 +19,13 @@ int32 wait_for_zero(int32 x) {
 } by {
     loop diverges {
         invariant x == x;
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             step();
-            close_invariants() by { simp(); }
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 

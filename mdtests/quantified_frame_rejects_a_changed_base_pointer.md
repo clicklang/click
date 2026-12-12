@@ -22,17 +22,10 @@ void retarget(int32 *a, int32 *b, int32 n) {
 } by {
     step();
     step();
-    transport(
-        forall (k: int32) { 0 <= k and k < n implies old(b[k]) == old(b[k]) },
-        forall (k: int32) { 0 <= k and k < n implies b[k] == old(b[k]) }
-    ) using {
-        forall (k: int32) { 0 <= k and k < n implies old(b[k]) == old(b[k]) };
-    };
-    execute();
-    simp();
+    have forall (k: int32) { 0 <= k and k < n implies b[k] == old(b[k]) } by { close(); }
 }
 ```
 
 ```expect
-fail: quantified frame: a leaf was not carried
+fail: `close()` failed
 ```

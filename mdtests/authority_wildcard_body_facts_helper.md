@@ -25,10 +25,10 @@ int32 update(int32* pool, int32* p) {
     owns slot(pool, p);
     ensures result == 7;
     ensures p[0] == 7;
-} by { open(slot(pool, p)) { step(); have 0 <= p[0]; } execute(); simp(); }
+} by { with(slot(pool, p)) { step(); have 0 <= p[0]; } }
 int32 lifecycle() { ensures result == 0 or result == 9; } by {
     step(); step(); step(); step();
-    branch { execute(); simp(); } else {}
+    branch { true => { step_until(function.exit); close(); } false => {} }
     step(); step();
     fold(authority(slot(&pool, _)));
     have 0 <= p[0];
@@ -37,13 +37,12 @@ int32 lifecycle() { ensures result == 0 or result == 9; } by {
     fold(slot(&pool, p + 1));
     step();
     have count(slot(&pool, _)) == 2;
-    open(slot(&pool, p)) {
-        open(slot(&pool, p + 1)) { step(); step(); }
+    with(slot(&pool, p)) {
+        with(slot(&pool, p + 1)) { step(); step(); }
     }
     unfold(slot(&pool, p));
     unfold(slot(&pool, p + 1));
     unfold(authority(slot(&pool, _)));
-    execute(); simp();
 }
 ```
 

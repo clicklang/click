@@ -1,7 +1,26 @@
 use super::*;
+use crate::kernel::{CompareRelation, MachineIntegerType};
+use crate::surface::tests::raw_machine_comparison;
 
 #[test]
-fn proof_step_supports_explicit_fact_transport() {
+fn pure_proofs_can_rewrite_from_a_known_equality() {
+    let source = r#"
+        theorem transfer(a: int32, b: int32) {
+            requires a == 1;
+            requires a == b;
+            ensures b == 1 by {
+                rewrite(b, a);
+                close();
+            }
+        }
+    "#;
+    verify_c_sources(source, &[]).unwrap();
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.5s in the parallel gate"]
+fn proof_step_supports_explicit_preservation() {
     let c_source = r#"
             int32 set_second_return_first(int32 p[2]) {
                 p[1] = 9;
@@ -20,52 +39,39 @@ fn proof_step_supports_explicit_fact_transport() {
                 owns p[0..2];
                 ensures result == 7;
             } by {
-                unfold(first_is_seven);
+                reveal(first_is_seven(p));
                 step();
-                transport(old(p[0]) == 7, p[0] == 7) using {
-                    old(p[0]) == 7;
+                have separate(statement(0).footprint, memory(p[0])) by { close(); }
+                have p[0] == old(p[0]) by { preserve(memory(p[0]), statement(0)); }
+                have p[0] == 7 by {
+                    rewrite(p[0], old(p[0]));
+                    close();
                 }
                 step();
-                simp();
+                close();
             }
         "#;
 
-    verify_c0_sources(click_source, &[("transport.c", c_source)])
-        .expect("explicit fact transport should verify");
-
-    let missing_source = click_source.replace(
-        "transport(old(p[0]) == 7, p[0] == 7) using {
-                    old(p[0]) == 7;
-                }",
-        "transport(old(p[0]) == 7, p[0] == 7) using {}",
+    verify_c_sources(click_source, &[("transport.c", c_source)])
+        .expect("explicit field preservation should verify");
+    let missing_separation = click_source.replace(
+        "have separate(statement(0).footprint, memory(p[0])) by { close(); }",
+        "",
     );
-    let error = verify_c0_sources(&missing_source, &[("transport.c", c_source)])
-        .expect_err("explicit transport must not borrow its logical source from ambient facts");
+    let error = verify_c_sources(&missing_separation, &[("transport.c", c_source)])
+        .expect_err("preserve requires its exact footprint separation");
     assert!(
         error
             .message()
-            .contains("requires a source derivable from its explicit facts"),
-        "{}",
-        error.message()
-    );
-    // The source is available, only unlisted: the refusal names it as
-    // written and does not print it as missing beside the facts holding it.
-    assert!(
-        error.message().contains(
-            "its source `old(p[0]) == 7` is an available fact, but this check reads only the facts listed in `using`"
-        ),
-        "{}",
-        error.message()
-    );
-    assert!(
-        !error.message().contains("available pure facts"),
+            .contains("preserve separation is not exactly available"),
         "{}",
         error.message()
     );
 }
 
 #[test]
-fn explicit_fact_transport_can_certify_a_derived_source() {
+#[cfg_attr(feature = "fast-gate", ignore = "covered by statement_steps_batch_00")]
+fn explicit_preservation_can_use_a_derived_source() {
     let c_source = r#"
             int32 set_third_return_second(int32 p[3]) {
                 p[2] = 9;
@@ -84,27 +90,33 @@ fn explicit_fact_transport_can_certify_a_derived_source() {
                 owns p[0..3];
                 ensures result >= 0;
             } by {
-                unfold(ordered);
+                reveal(ordered(p));
                 step();
-                transport(0 <= old(p[1]), 0 <= p[1]);
+                have 0 <= old(p[1]) by {
+                    deduce(0 <= old(p[0]), old(p[0]) <= old(p[1]));
+                }
+                have separate(statement(0).footprint, memory(p[1])) by { close(); }
+                have p[1] == old(p[1]) by { preserve(memory(p[1]), statement(0)); }
+                have 0 <= p[1] by {
+                    rewrite(p[1], old(p[1]));
+                    close();
+                }
                 step();
-                simp();
+                close();
             }
         "#;
 
     let (verified, planning_transitions) = collect_planning_statement_transitions(|| {
-        verify_c0_sources(click_source, &[("transport.c", c_source)])
+        verify_c_sources(click_source, &[("transport.c", c_source)])
     });
     let verified =
-        verified.expect("transport should certify a source derived from exact snapshot facts");
+        verified.expect("preservation should carry a source derived from exact state facts");
     assert!(
         planning_transitions
             .iter()
-            .all(
-                |(claim, tactic, name)| claim != "set_third_return_second.contract"
-                    || *tactic != 1
-                    || name != "step"
-            ),
+            .all(|(claim, tactic, name)| claim != "reveal(ordered(p));"
+                || *tactic != 1
+                || name != "step"),
         "the selected raw-memory step must search on a checked Proof descendant: \
          {planning_transitions:#?}"
     );
@@ -118,7 +130,7 @@ fn explicit_fact_transport_can_certify_a_derived_source() {
         .find("step();")
         .expect("the smart store step should be present");
     let position = expansion::position_at_offset(click_source, step_offset);
-    let rewritten = expand_c0_tactic_source_at(
+    let rewritten = expand_c_tactic_source_at(
         click_source,
         &[("transport.c", c_source)],
         position.line,
@@ -126,14 +138,12 @@ fn explicit_fact_transport_can_certify_a_derived_source() {
     )
     .expect("the checked raw-memory step should expand");
     assert!(rewritten.contains("step();"), "{rewritten}");
-    verify_c0_sources(&rewritten, &[("transport.c", c_source)])
+    verify_c_sources(&rewritten, &[("transport.c", c_source)])
         .expect("the rewritten raw-memory step should verify normally");
-
-    // A bare step names no premise list to corrupt; the transport's own
-    // explicit premise remains the independently checked evidence.
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by statement_steps_batch_00")]
 fn smart_step_starts_each_source_tactic_with_an_empty_step_delta() {
     // The broader smart-step selector treats the most recent checked
     // transition's added facts as premise candidates. That delta belongs to
@@ -158,14 +168,14 @@ fn smart_step_starts_each_source_tactic_with_an_empty_step_delta() {
                 owns p[0..3];
                 ensures result >= 0;
             } by {
-                unfold(ordered);
+                reveal(ordered(p));
                 step();
                 step();
-                simp();
+                close();
             }
         "#;
 
-    let verified = { verify_c0_sources(click_source, &[("delta.c", c_source)]) };
+    let verified = { verify_c_sources(click_source, &[("delta.c", c_source)]) };
     let verified = verified.expect("the flat proof should verify");
     let expanded = verified[0]
         .expanded_proof_tactics()
@@ -178,6 +188,7 @@ fn smart_step_starts_each_source_tactic_with_an_empty_step_delta() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
 fn clone_field_stores_with_observed_source_resource_verify() {
     let c_source = r#"
@@ -226,66 +237,95 @@ fn clone_field_stores_with_observed_source_resource_verify() {
             ensures result == source->pos;
         } by {
             observe(cursor(source));
+            have contains(memory(*target), memory(target->pos)) by close();
+            have contains(memory(*target), memory(target->len)) by close();
+            have contains(memory(*target), memory(target->data)) by close();
+            have contains(memory(*source), memory(source->pos)) by close();
+            apply(click::separation::separate_restrict(
+                memory(*target), memory(*source), memory(target->pos), memory(source->pos)));
+            apply(click::separation::separate_restrict(
+                memory(*target), memory(*source), memory(target->len), memory(source->pos)));
+            apply(click::separation::separate_restrict(
+                memory(*target), memory(*source), memory(target->data), memory(source->pos)));
             step();
+            have separate(statement(0).footprint, memory(source->pos)) by {
+                deduce(separate(memory(target->pos), memory(source->pos)));
+            }
+            have source->pos == old(source->pos) by {
+                preserve(memory(source->pos), statement(0));
+            }
+            mark before_len;
             step();
+            have separate(statement(1).footprint, memory(source->pos)) by {
+                deduce(separate(memory(target->len), memory(source->pos)));
+            }
+            have source->pos == at(before_len, source->pos) by {
+                preserve(memory(source->pos), statement(1));
+            }
+            mark before_data;
             step();
+            have separate(statement(2).footprint, memory(source->pos)) by {
+                deduce(separate(memory(target->data), memory(source->pos)));
+            }
+            have source->pos == at(before_data, source->pos) by {
+                preserve(memory(source->pos), statement(2));
+            }
             step();
-            simp();
+            close();
         }
     "#;
 
-    verify_c0_sources(click_source, &[("clone_cursor.c", c_source)])
+    verify_c_sources(click_source, &[("clone_cursor.c", c_source)])
         .expect("clone field stores should verify");
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by statement_steps_batch_00")]
 fn simple_statement_transition_does_not_transport_facts_automatically() {
-    let base_memory = CMemory::new();
-    let first = Pointer {
-        block: "arg-memory".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let second = Pointer {
-        block: "arg-memory".into(),
-        offset: PointerOffsetTerm::Constant(4),
-    };
-    let first_value = Bitvector32Term::MemoryLoad(
-        crate::kernel::intern_c_memory(base_memory.clone()),
+    let base_memory = SymbolicMemory::new();
+    let first = Address::new("arg-memory".into(), AddressOffset::constant(0));
+    let second = Address::new("arg-memory".into(), AddressOffset::constant(4));
+    let first_value = OldMachineTerm::read_named(
+        crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory(base_memory.clone()))),
         Box::new(first.clone()),
-        crate::kernel::LoadKind::Bits32,
+        crate::kernel::LoadKind::Int32,
     );
     let before_memory = base_memory
         .clone()
         .store(first.clone(), int32(first_value.clone()))
         .store(
             second.clone(),
-            int32(Bitvector32Term::MemoryLoad(
-                crate::kernel::intern_c_memory(base_memory.clone()),
+            int32(OldMachineTerm::read_named(
+                crate::kernel::ProgramPoint::at(
+                    &(crate::kernel::intern_memory(base_memory.clone())),
+                ),
                 Box::new(second.clone()),
-                crate::kernel::LoadKind::Bits32,
+                crate::kernel::LoadKind::Int32,
             )),
         );
-    let state = CState::new()
+    let state = ExecutionState::new()
         .with_memory(before_memory)
         .with_resource_context(ResourceContext::new().unchecked_with_fact(
-            CResourceFact::own_memory(CMemoryRange::new(
+            ResourceFact::own_memory(MemoryRange::new(
                 first.clone(),
-                Bitvector32Term::Constant(0),
-                Bitvector32Term::Constant(2),
+                OldMachineTerm::constant(0),
+                OldMachineTerm::constant(2),
             )),
         ));
-    let fact = Proposition::ConditionIs(
-        ConditionTerm::Bitvector32Equal(
-            Box::new(first_value),
-            Box::new(Bitvector32Term::Constant(7)),
+    let fact = Proposition::condition_is(
+        raw_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            &first_value,
+            &OldMachineTerm::constant(7),
         ),
         true,
     );
-    let statement = CStatement::TypedStore {
+    let statement = ProgramStatement::TypedStore {
         access_class: None,
-        pointer: CExpression::Value(CValue::pointer(second)),
-        value: CExpression::Value(int32(9)),
-        value_type: CType::Int32,
+        pointer: ProgramExpression::value(ProgramValue::pointer(second)),
+        value: ProgramExpression::value(int32(9)),
+        value_type: ProgramType::Int32,
         volatile: false,
         pointee_constant: false,
         source: Default::default(),
@@ -296,14 +336,13 @@ fn simple_statement_transition_does_not_transport_facts_automatically() {
         &state,
         &crate::surface::PureFactList::from(vec![fact.clone()]),
         &statement,
-        &CExecutionEnvironment::new(),
+        &ExecutionEnvironment::new(),
         None,
-        CExecutionSemantics::APPLY_VERIFIED_RULES,
+        ExecutionSemantics::APPLY_VERIFIED_RULES,
         "simple transition test",
         &mut next_opaque_call,
         &mut next_kernel_variable,
         StatementPrerequisitePolicy::Fast,
-        StatementFactTransportPolicy::None,
         None,
     )
     .expect("simple transition should execute");
@@ -312,17 +351,21 @@ fn simple_statement_transition_does_not_transport_facts_automatically() {
     };
 
     assert!(transition.pure_facts.contains(&fact));
-    let CStatementOutcome::Normal(post_state) = &transition.outcome else {
+    let StatementOutcome::Normal(post_state) = &transition.outcome else {
         panic!("expected a normal transition")
     };
-    let transported = Proposition::ConditionIs(
-        ConditionTerm::Bitvector32Equal(
-            Box::new(Bitvector32Term::MemoryLoad(
-                crate::kernel::intern_c_memory(post_state.memory().clone()),
+    let transported = Proposition::condition_is(
+        raw_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            &OldMachineTerm::read_named(
+                crate::kernel::ProgramPoint::at(
+                    &(crate::kernel::intern_memory(post_state.memory().clone())),
+                ),
                 Box::new(first),
-                crate::kernel::LoadKind::Bits32,
-            )),
-            Box::new(Bitvector32Term::Constant(7)),
+                crate::kernel::LoadKind::Int32,
+            ),
+            &OldMachineTerm::constant(7),
         ),
         true,
     );
@@ -330,6 +373,7 @@ fn simple_statement_transition_does_not_transport_facts_automatically() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by statement_steps_batch_01")]
 fn failed_call_step_reports_its_unresolved_required_precondition() {
     let c_source = r#"
             int32 caller(int32 x, int32 y) {
@@ -354,11 +398,11 @@ fn failed_call_step_reports_its_unresolved_required_precondition() {
             }
         "#;
 
-    let error = verify_c0_sources(click_source, &[("caller.c", c_source)])
+    let error = verify_c_sources(click_source, &[("caller.c", c_source)])
         .expect_err("the caller establishes neither arm of the call requirement");
     let requirement = error
         .unresolved_requirement()
-        .expect("the refused call requirement should survive proof error wrapping");
+        .expect("the refused call requirement should survive verification-error wrapping");
     assert_eq!(
         requirement.context.as_deref(),
         Some("precondition clause 1 of `either_positive`")
@@ -376,8 +420,24 @@ fn failed_call_step_reports_its_unresolved_required_precondition() {
     assert_eq!(
         call_site.source_arguments.as_slice(),
         [
-            CExpression::Variable("x".to_string()),
-            CExpression::Variable("y".to_string())
+            ProgramExpression::Variable(
+                crate::kernel::LocalBindingId::new(
+                    crate::kernel::LocalFunctionId::new(Some("caller.c".into()), "caller".into()),
+                    true,
+                    0,
+                    Some("x".into())
+                )
+                .into()
+            ),
+            ProgramExpression::Variable(
+                crate::kernel::LocalBindingId::new(
+                    crate::kernel::LocalFunctionId::new(Some("caller.c".into()), "caller".into()),
+                    true,
+                    1,
+                    Some("y".into())
+                )
+                .into()
+            )
         ]
     );
 
@@ -389,13 +449,16 @@ fn failed_call_step_reports_its_unresolved_required_precondition() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by statement_steps_batch_01")]
 fn ordinary_requirement_errors_have_no_call_site_metadata() {
     let obligation = ProofObligation::verification_condition(Proposition::Predicate {
         name: "ordinary_requirement".to_string(),
         arguments: Vec::new(),
     });
-    let error = ClickError::new("ordinary requirement").with_unresolved_requirement(&obligation);
-    assert!(error.report().contains("error kind: proof error"));
+    let error = ClickError::new("ordinary requirement")
+        .with_unresolved_requirement(&obligation)
+        .with_proof_refusal(ProofRefusal::UnsuccessfulSearch);
+    assert!(error.report().contains("error kind: unsuccessful search"));
     assert!(
         error.report().contains("goal: ordinary_requirement()"),
         "{}",
@@ -411,6 +474,7 @@ fn ordinary_requirement_errors_have_no_call_site_metadata() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by statement_steps_batch_01")]
 fn execute_step_records_a_state_checked_surface_expansion() {
     let c_source = r#"
             int32 increment(int32 x) {
@@ -422,15 +486,15 @@ fn execute_step_records_a_state_checked_surface_expansion() {
 
             int32 increment(int32 x) {
                 requires x < 2147483647;
-                ensures result == x + 1;
+                ensures to_integer(result) == to_integer(x + 1);
             } by {
                 step();
-                normalize();
+                close();
             }
         "#;
 
     let (verified, planning_transitions) = count_planning_statement_transitions(|| {
-        verify_c0_sources(click_source, &[("increment.c", c_source)])
+        verify_c_sources(click_source, &[("increment.c", c_source)])
     });
     let verified = verified.expect("the smart execution step should verify");
     assert_eq!(
@@ -442,7 +506,7 @@ fn execute_step_records_a_state_checked_surface_expansion() {
         .expect("the linear smart step should have a surface expansion");
 
     assert_eq!(expanded[0], ProofTactic::Step);
-    assert_eq!(expanded[1], ProofTactic::Normalize);
+    assert_eq!(expanded[1], ProofTactic::CloseByFact);
     assert_eq!(verified[0].expansion_blocker(), None);
     ProofCertificate::from_proof_tactics(&expanded)
         .expect("the recorded expansion should be a surface certificate");
@@ -450,7 +514,7 @@ fn execute_step_records_a_state_checked_surface_expansion() {
         .expanded_proof_source()
         .expect("checked expansion should have canonical source");
     assert!(source.contains("step();"));
-    assert!(source.contains("normalize();"));
+    assert!(source.contains("close();"));
 
     let execute_offset = click_source
         .find("step()")
@@ -467,14 +531,15 @@ fn execute_step_records_a_state_checked_surface_expansion() {
             .unwrap_or(0)
         + 1;
     let rewritten =
-        expand_c0_tactic_source_at(click_source, &[("increment.c", c_source)], line, column)
+        expand_c_tactic_source_at(click_source, &[("increment.c", c_source)], line, column)
             .expect("the overflow-safe step should expand");
     assert!(rewritten.contains("x < 2147483647;"), "{rewritten}");
-    verify_c0_sources(&rewritten, &[("increment.c", c_source)])
+    verify_c_sources(&rewritten, &[("increment.c", c_source)])
         .expect("the emitted numeric prerequisite should check");
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by statement_steps_batch_01")]
 fn no_premise_smart_step_searches_directly_on_proof() {
     let c_source = r#"
             int32 zero() {
@@ -488,12 +553,12 @@ fn no_premise_smart_step_searches_directly_on_proof() {
                 ensures result == 0;
             } by {
                 step();
-                normalize();
+                close();
             }
         "#;
 
     let (verified, planning_transitions) = count_planning_statement_transitions(|| {
-        verify_c0_sources(click_source, &[("zero.c", c_source)])
+        verify_c_sources(click_source, &[("zero.c", c_source)])
     });
     let verified = verified.expect("a no-premise smart step should verify on its Proof successor");
     assert_eq!(
@@ -504,20 +569,21 @@ fn no_premise_smart_step_searches_directly_on_proof() {
         .expanded_proof_tactics()
         .expect("the checked smart step should retain its expansion");
     assert_eq!(expanded[0], ProofTactic::Step);
-    assert_eq!(expanded[1], ProofTactic::Normalize);
+    assert_eq!(expanded[1], ProofTactic::CloseByFact);
 
-    let expanded_source = expand_c0_claim_source(
+    let expanded_source = expand_c_claim_source(
         click_source,
         &[("zero.c", c_source)],
         "zero",
-        CProofClaim::Grouped,
+        ContractProofClaim::Grouped,
     )
     .expect("the direct smart step should expand into source");
-    verify_c0_sources(&expanded_source, &[("zero.c", c_source)])
+    verify_c_sources(&expanded_source, &[("zero.c", c_source)])
         .expect("the retained no-premise step should independently reverify");
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by statement_steps_batch_02")]
 fn scalar_root_facts_do_not_force_smart_step_planning() {
     let c_source = r#"
             int32 zero(int32 x) {
@@ -532,12 +598,12 @@ fn scalar_root_facts_do_not_force_smart_step_planning() {
                 ensures result == 0;
             } by {
                 step();
-                normalize();
+                close();
             }
         "#;
 
     let (verified, planning_transitions) = count_planning_statement_transitions(|| {
-        verify_c0_sources(click_source, &[("zero.c", c_source)])
+        verify_c_sources(click_source, &[("zero.c", c_source)])
     });
     let verified = verified.expect("the unrelated scalar fact should remain shared by Proof");
     assert_eq!(
@@ -548,20 +614,21 @@ fn scalar_root_facts_do_not_force_smart_step_planning() {
         .expanded_proof_tactics()
         .expect("the checked smart step should retain its expansion");
     assert_eq!(expanded[0], ProofTactic::Step);
-    assert_eq!(expanded[1], ProofTactic::Normalize);
+    assert_eq!(expanded[1], ProofTactic::CloseByFact);
 
-    let expanded_source = expand_c0_claim_source(
+    let expanded_source = expand_c_claim_source(
         click_source,
         &[("zero.c", c_source)],
         "zero",
-        CProofClaim::Grouped,
+        ContractProofClaim::Grouped,
     )
     .expect("the checked smart step should expand");
-    verify_c0_sources(&expanded_source, &[("zero.c", c_source)])
+    verify_c_sources(&expanded_source, &[("zero.c", c_source)])
         .expect("the retained step should independently reverify");
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by statement_steps_batch_02")]
 fn fact_free_linear_smart_steps_search_directly_on_proof() {
     let c_source = r#"
             int32 set_one(int32 x) {
@@ -577,12 +644,12 @@ fn fact_free_linear_smart_steps_search_directly_on_proof() {
             } by {
                 step();
                 step();
-                normalize();
+                close();
             }
         "#;
 
     let (verified, planning_transitions) = count_planning_statement_transitions(|| {
-        verify_c0_sources(click_source, &[("set_one.c", c_source)])
+        verify_c_sources(click_source, &[("set_one.c", c_source)])
     });
     let verified = verified.expect("fact-free linear smart steps should verify through Proof");
     assert_eq!(
@@ -594,21 +661,26 @@ fn fact_free_linear_smart_steps_search_directly_on_proof() {
         .expect("the checked linear path should retain its expansion");
     assert!(matches!(
         expanded.as_slice(),
-        [ProofTactic::Step, ProofTactic::Step, ProofTactic::Normalize]
+        [
+            ProofTactic::Step,
+            ProofTactic::Step,
+            ProofTactic::CloseByFact
+        ]
     ));
 
-    let expanded_source = expand_c0_claim_source(
+    let expanded_source = expand_c_claim_source(
         click_source,
         &[("set_one.c", c_source)],
         "set_one",
-        CProofClaim::Grouped,
+        ContractProofClaim::Grouped,
     )
     .expect("the direct linear smart steps should expand into source");
-    verify_c0_sources(&expanded_source, &[("set_one.c", c_source)])
+    verify_c_sources(&expanded_source, &[("set_one.c", c_source)])
         .expect("the retained linear steps should independently reverify");
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by statement_steps_batch_02")]
 fn local_assignment_smart_step_selects_only_local_surface_dependencies() {
     let c_source = r#"
             int32 set_one(int32 x) {
@@ -625,12 +697,12 @@ fn local_assignment_smart_step_selects_only_local_surface_dependencies() {
             } by {
                 step();
                 step();
-                normalize();
+                close();
             }
         "#;
 
     let (verified, planning_transitions) = count_planning_statement_transitions(|| {
-        verify_c0_sources(click_source, &[("set_one.c", c_source)])
+        verify_c_sources(click_source, &[("set_one.c", c_source)])
     });
     let verified = verified.expect("the local assignment dependency should be selected by Proof");
     assert_eq!(
@@ -645,24 +717,29 @@ fn local_assignment_smart_step_selects_only_local_surface_dependencies() {
     assert!(
         matches!(
             expanded.as_slice(),
-            [ProofTactic::Step, ProofTactic::Step, ProofTactic::Normalize]
+            [
+                ProofTactic::Step,
+                ProofTactic::Step,
+                ProofTactic::CloseByFact
+            ]
         ),
         "{expanded:#?}"
     );
 
-    let expanded_source = expand_c0_claim_source(
+    let expanded_source = expand_c_claim_source(
         click_source,
         &[("set_one.c", c_source)],
         "set_one",
-        CProofClaim::Grouped,
+        ContractProofClaim::Grouped,
     )
     .expect("the selected local dependency should expand into source");
     assert!(expanded_source.contains("x >= 0;"), "{expanded_source}");
-    verify_c0_sources(&expanded_source, &[("set_one.c", c_source)])
+    verify_c_sources(&expanded_source, &[("set_one.c", c_source)])
         .expect("the retained assignment dependency should independently reverify");
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by statement_steps_batch_02")]
 fn execute_rest_return_certificate_omits_unused_ambient_facts() {
     let c_source = r#"
             int32 return_x(int32 x) {
@@ -676,25 +753,30 @@ fn execute_rest_return_certificate_omits_unused_ambient_facts() {
                 requires x < 100;
                 ensures result == x;
             } by {
-                execute();
-                simp();
+                step_until(function.exit);
+                close();
             }
         "#;
 
-    let verified = verify_c0_sources(click_source, &[("return_x.c", c_source)])
+    let verified = verify_c_sources(click_source, &[("return_x.c", c_source)])
         .expect("the return proof should verify");
     let expanded = verified[0]
         .expanded_proof_tactics()
         .expect("the return proof should have a surface expansion");
-    assert_eq!(expanded[0], ProofTactic::Step);
-    assert!(matches!(expanded[1], ProofTactic::Have(_)));
-    assert_eq!(expanded[2], ProofTactic::Assumption);
+    let [ProofTactic::Step, ProofTactic::CloseByFact, remaining @ ..] = expanded.as_slice() else {
+        panic!("expected a return step and direct closures: {expanded:?}");
+    };
+    assert!(
+        remaining
+            .iter()
+            .all(|tactic| *tactic == ProofTactic::CloseByFact)
+    );
 
     let execute_offset = click_source
-        .find("execute()")
-        .expect("proof should contain execute_rest");
+        .find("step_until(function.exit)")
+        .expect("proof should contain step_until");
     let position = expansion::position_at_offset(click_source, execute_offset);
-    let rewritten = expand_c0_tactic_source_at(
+    let rewritten = expand_c_tactic_source_at(
         click_source,
         &[("return_x.c", c_source)],
         position.line,
@@ -702,11 +784,12 @@ fn execute_rest_return_certificate_omits_unused_ambient_facts() {
     )
     .expect("the return execution should expand");
     assert!(rewritten.contains("    step();"), "{rewritten}");
-    verify_c0_sources(&rewritten, &[("return_x.c", c_source)])
+    verify_c_sources(&rewritten, &[("return_x.c", c_source)])
         .expect("the minimal return certificate should check");
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by statement_steps_batch_03")]
 fn linear_execute_retains_its_checked_execution_proof() {
     let c_source = r#"
             int32 zero() {
@@ -719,13 +802,13 @@ fn linear_execute_retains_its_checked_execution_proof() {
             int32 zero() {
                 ensures result == 0;
             } by {
-                execute();
-                normalize();
+                step_until(function.exit);
+                close();
             }
         "#;
 
     let (verified, planning_transitions) = count_planning_statement_transitions(|| {
-        verify_c0_sources(click_source, &[("zero.c", c_source)])
+        verify_c_sources(click_source, &[("zero.c", c_source)])
     });
     let verified = verified.expect("linear execute should verify through its checked Proof");
     assert_eq!(
@@ -736,10 +819,11 @@ fn linear_execute_retains_its_checked_execution_proof() {
         .expanded_proof_tactics()
         .expect("linear execute should retain an expansion");
     assert_eq!(expanded[0], ProofTactic::Step);
-    assert_eq!(expanded[1], ProofTactic::Normalize);
+    assert_eq!(expanded[1], ProofTactic::CloseByFact);
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by statement_steps_batch_03")]
 fn linear_execute_until_retains_its_checked_execution_proof() {
     let c_source = r#"
             int32 zero() {
@@ -753,14 +837,14 @@ fn linear_execute_until_retains_its_checked_execution_proof() {
             int32 zero() {
                 ensures result == 0;
             } by {
-                execute_until(statement(2));
-                execute();
-                normalize();
+                step_until(region(2).entry);
+                step_until(function.exit);
+                close();
             }
         "#;
 
     let (verified, planning_transitions) = count_planning_statement_transitions(|| {
-        verify_c0_sources(click_source, &[("zero.c", c_source)])
+        verify_c_sources(click_source, &[("zero.c", c_source)])
     });
     let verified = verified.expect("linear execute_until should verify through its checked Proof");
     assert_eq!(
@@ -775,10 +859,11 @@ fn linear_execute_until_retains_its_checked_execution_proof() {
             .iter()
             .all(|tactic| matches!(tactic, ProofTactic::Step))
     );
-    assert_eq!(expanded.last(), Some(&ProofTactic::Normalize));
+    assert_eq!(expanded.last(), Some(&ProofTactic::CloseByFact));
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by statement_steps_batch_03")]
 fn execute_step_omits_materialization_only_transport() {
     let c_source = r#"
             int32 set_second_return_first(int32 p[2]) {
@@ -797,24 +882,24 @@ fn execute_step_omits_materialization_only_transport() {
                 requires first_is_seven(p);
                 owns p[0..2];
             } by {
-                unfold(first_is_seven);
+                reveal(first_is_seven(p));
                 have p[0] == 7 by {
-                    assumption();
+                    close();
                 }
                 step();
                 step();
-                simp();
+                close();
             }
         "#;
 
     let (verified, planning_transitions) = collect_planning_statement_transitions(|| {
-        verify_c0_sources(click_source, &[("transport.c", c_source)])
+        verify_c_sources(click_source, &[("transport.c", c_source)])
     });
-    let verified = verified.expect("automatic snapshot transport should verify");
+    let verified = verified.expect("automatic state transport should verify");
     assert!(
-        planning_transitions.iter().all(|(claim, _, tactic)| claim
-            != "set_second_return_first.contract"
-            || tactic != "step"),
+        planning_transitions
+            .iter()
+            .all(|(claim, _, tactic)| claim != "reveal(first_is_seven(p));" || tactic != "step"),
         "resource-sensitive smart steps must search only on checked Proof descendants: \
          {planning_transitions:#?}"
     );
@@ -825,12 +910,6 @@ fn execute_step_omits_materialization_only_transport() {
         )
     });
 
-    assert!(
-        !expanded
-            .iter()
-            .any(|tactic| matches!(tactic, ProofTactic::TransportUsing { .. })),
-        "{expanded:#?}"
-    );
     ProofCertificate::from_proof_tactics(&expanded)
         .expect("the materialization-free expansion should be a surface certificate");
     let execute_offset = click_source
@@ -848,15 +927,16 @@ fn execute_step_omits_materialization_only_transport() {
             .unwrap_or(0)
         + 1;
     let expanded_source =
-        expand_c0_tactic_source_at(click_source, &[("transport.c", c_source)], line, column)
+        expand_c_tactic_source_at(click_source, &[("transport.c", c_source)], line, column)
             .expect("the statement expansion should print as surface Click");
     assert!(!expanded_source.contains("transport("), "{expanded_source}");
-    verify_c0_sources(&expanded_source, &[("transport.c", c_source)])
+    verify_c_sources(&expanded_source, &[("transport.c", c_source)])
         .expect("the statement expansion should check without representational transport");
 }
 
 #[test]
-fn execute_step_omits_materialized_mixed_snapshot_transport() {
+#[cfg_attr(feature = "fast-gate", ignore = "covered by statement_steps_batch_03")]
+fn execute_step_omits_materialized_mixed_state_transport() {
     let c_source = r#"
             int32 replace_first(int32 p[2]) {
                 p[0] = 9;
@@ -874,30 +954,24 @@ fn execute_step_omits_materialized_mixed_snapshot_transport() {
                 requires first_less_than_second(p);
                 owns p[0..2];
             } by {
-                unfold(first_less_than_second);
+                reveal(first_less_than_second(p));
                 step();
                 step();
-                simp();
+                close();
             }
         "#;
 
-    let verified = verify_c0_sources(click_source, &[("transport.c", c_source)])
-        .expect("mixed snapshot transport should verify");
+    let verified = verify_c_sources(click_source, &[("transport.c", c_source)])
+        .expect("mixed state transport should verify");
     let expanded = verified[0].expanded_proof_tactics().unwrap_or_else(|| {
         panic!(
-            "mixed snapshot transport should have a surface expansion: {:?}",
+            "mixed state transport should have a surface expansion: {:?}",
             verified[0].expansion_blocker()
         )
     });
 
-    assert!(
-        !expanded
-            .iter()
-            .any(|tactic| matches!(tactic, ProofTactic::TransportUsing { .. })),
-        "{expanded:#?}"
-    );
     ProofCertificate::from_proof_tactics(&expanded)
-        .expect("the mixed-snapshot expansion should be a surface certificate");
+        .expect("the mixed-state expansion should be a surface certificate");
     let execute_offset = click_source
         .find("step()")
         .expect("proof should contain execute_step");
@@ -913,13 +987,15 @@ fn execute_step_omits_materialized_mixed_snapshot_transport() {
             .unwrap_or(0)
         + 1;
     let expanded_source =
-        expand_c0_tactic_source_at(click_source, &[("transport.c", c_source)], line, column)
-            .expect("the mixed-snapshot statement should expand");
-    verify_c0_sources(&expanded_source, &[("transport.c", c_source)])
-        .expect("the mixed-snapshot expansion should check without representational transport");
+        expand_c_tactic_source_at(click_source, &[("transport.c", c_source)], line, column)
+            .expect("the mixed-state statement should expand");
+    verify_c_sources(&expanded_source, &[("transport.c", c_source)])
+        .expect("the mixed-state expansion should check without representational transport");
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.5s in the parallel gate"]
 fn execute_step_omits_materialization_transport_across_statements() {
     let c_source = r#"
             int32 replace_first_then_touch_other(int32 p[2], int32 q[1]) {
@@ -941,16 +1017,16 @@ fn execute_step_omits_materialization_transport_across_statements() {
                 owns p[0..2];
                 owns q[0..1];
             } by {
-                unfold(first_less_than_second);
+                reveal(first_less_than_second(p));
                 step();
                 step();
                 step();
-                simp();
+                close();
             }
         "#;
 
-    let verified = verify_c0_sources(click_source, &[("transport.c", c_source)])
-        .expect("multi-statement snapshot transport should verify");
+    let verified = verify_c_sources(click_source, &[("transport.c", c_source)])
+        .expect("multi-statement state transport should verify");
     let expanded = verified[0].expanded_proof_tactics().unwrap_or_else(|| {
         panic!(
             "multi-statement transport should have a surface expansion: {:?}",
@@ -958,14 +1034,6 @@ fn execute_step_omits_materialization_transport_across_statements() {
         )
     });
 
-    assert_eq!(
-        expanded
-            .iter()
-            .filter(|tactic| matches!(tactic, ProofTactic::TransportUsing { .. }))
-            .count(),
-        0,
-        "{expanded:#?}"
-    );
     ProofCertificate::from_proof_tactics(&expanded)
         .expect("the multi-statement expansion should be a surface certificate");
     let execute_offset = click_source
@@ -983,14 +1051,15 @@ fn execute_step_omits_materialization_transport_across_statements() {
             .unwrap_or(0)
         + 1;
     let expanded_source =
-        expand_c0_tactic_source_at(click_source, &[("transport.c", c_source)], line, column)
+        expand_c_tactic_source_at(click_source, &[("transport.c", c_source)], line, column)
             .expect("the first multi-statement step should expand");
-    verify_c0_sources(&expanded_source, &[("transport.c", c_source)])
+    verify_c_sources(&expanded_source, &[("transport.c", c_source)])
         .expect("the multi-statement expansion should check without representational transport");
 }
 
 #[test]
-fn execute_step_expands_call_assign_fact_from_internal_snapshot() {
+#[cfg_attr(feature = "fast-gate", ignore = "covered by statement_steps_batch_04")]
+fn execute_step_expands_call_assign_fact_from_internal_state() {
     let increment_c_source = r#"
             int32 set_seven(int32 p[1]) {
                 p[0] = 7;
@@ -1015,7 +1084,7 @@ fn execute_step_expands_call_assign_fact_from_internal_snapshot() {
             } by {
                 step();
                 step();
-                simp();
+                close();
             }
 
             int32 call_set_seven(int32 p[1]) {
@@ -1025,7 +1094,7 @@ fn execute_step_expands_call_assign_fact_from_internal_snapshot() {
             } by {
                 step();
                 step();
-                simp();
+                close();
             }
         "#;
 
@@ -1048,7 +1117,7 @@ fn execute_step_expands_call_assign_fact_from_internal_snapshot() {
             .unwrap_or(0)
         + 1;
 
-    let expanded = expand_c0_tactic_source_at(
+    let expanded = expand_c_tactic_source_at(
         click_source,
         &[
             ("set_seven.c", increment_c_source),
@@ -1062,125 +1131,185 @@ fn execute_step_expands_call_assign_fact_from_internal_snapshot() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by statement_steps_batch_04")]
 fn synthesizes_loaded_pointer_equality_as_pointer_comparison() {
-    let owner = Pointer {
-        block: "arg-memory".into(),
-        offset: PointerOffsetTerm::Int32Scaled {
-            value: Box::new(Bitvector32Term::Variable(Variable(41))),
-            byte_width: 4,
-        },
-    };
-    let data = Pointer {
-        block: "arg-memory".into(),
-        offset: PointerOffsetTerm::Int32Scaled {
-            value: Box::new(Bitvector32Term::Variable(Variable(42))),
-            byte_width: 4,
-        },
-    };
-    let read = Pointer::loaded_value(&crate::kernel::intern_c_memory(CMemory::new()), &owner);
-    let proposition = Proposition::ConditionIs(
-        ConditionTerm::pointer_value_equal(
-            crate::kernel::CPointerValue::new(read, CType::Int32Pointer),
-            crate::kernel::CPointerValue::new(data.clone(), CType::Int32Pointer),
+    let owner = Address::new(
+        "arg-memory".into(),
+        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(41)), 4),
+    );
+    let data = Address::new(
+        "arg-memory".into(),
+        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(42)), 4),
+    );
+    let state = ExecutionState::new();
+    let read = Address::loaded_value_at(&state.program_point(), &owner);
+    let proposition = Proposition::condition_is(
+        StoredConditionTerm::reduced_pointer_equal(
+            &crate::kernel::Pointer::new(read, ProgramType::Int32Pointer),
+            &crate::kernel::Pointer::new(data.clone(), ProgramType::Int32Pointer),
         ),
         true,
     );
     let parameters = [
-        syntax::C0Parameter::new(C0Type::Int32Pointer, "owner".to_string(), None),
-        syntax::C0Parameter::new(C0Type::Int32Pointer, "data".to_string(), None),
+        crate::languages::interface::ImportedParameter::new(
+            InterfaceType::Int32Pointer,
+            "owner".to_string(),
+            None,
+        ),
+        crate::languages::interface::ImportedParameter::new(
+            InterfaceType::Int32Pointer,
+            "data".to_string(),
+            None,
+        ),
     ];
     let arguments = [
-        CExpression::Value(CValue::pointer(owner)),
-        CExpression::Value(CValue::pointer(data)),
+        ProgramExpression::value(ProgramValue::pointer(owner)),
+        ProgramExpression::value(ProgramValue::pointer(data)),
     ];
 
     let surface = super::proof::synthesize_surface_proposition(
         &proposition,
         ParameterBinding::new(&parameters, &arguments),
-        &CState::new(),
+        &state,
     )
     .expect("pointer-offset equality should have a surface form");
 
-    assert!(matches!(
-        surface,
-        ClickProposition::Comparison {
-            left: ContractExpression::CFragment(CExpression::TypedLoad {
-                value_type: CType::Int32Pointer,
-                ..
-            }),
-            operator: ComparisonOperator::Equal,
-            right: ContractExpression::CFragment(CExpression::Variable(name)),
-        } if name == "data"
-    ));
+    // No field or declaration names the loaded cell and a load carries no
+    // pointee type, so it spells at Click's untyped `Pointer`
+    // (`design/loads.md`, "Raising"), never at a guessed `int32 *`.
+    assert!(
+        matches!(
+            &surface,
+            SyntaxProposition::Comparison {
+                left: SyntaxTerm::MemoryLoad {
+                    value_type: ProgramType::Pointer,
+                    ..
+                } | SyntaxTerm::ProgramExpression(ProgramExpression::TypedLoad {
+                    value_type: ProgramType::Pointer,
+                    ..
+                }),
+                operator: ComparisonOperator::Equal,
+                right: SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)),
+            } if *name == ("data").into()
+        ),
+        "{surface:?}"
+    );
+}
+
+/// A pointer parameter the function has reassigned names its new value; the
+/// value it was passed is `old(p)`. Spelling the passed value as `p` wrote
+/// `p == p` for a fact relating the two, which lowers to `true`.
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by statement_steps_batch_04")]
+fn synthesizes_a_reassigned_pointer_parameter_at_entry() {
+    let passed = Address::new(
+        "arg-memory".into(),
+        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(43)), 4),
+    );
+    let current = Address::symbolic(Variable(44));
+    let proposition = Proposition::condition_is(
+        StoredConditionTerm::reduced_pointer_equal(
+            &crate::kernel::Pointer::new(passed.clone(), ProgramType::Int32Pointer),
+            &crate::kernel::Pointer::new(current.clone(), ProgramType::Int32Pointer),
+        ),
+        true,
+    );
+    let parameters = [crate::languages::interface::ImportedParameter::new(
+        InterfaceType::Int32Pointer,
+        "p".to_string(),
+        None,
+    )];
+    let arguments = [ProgramExpression::value(ProgramValue::pointer(
+        passed.clone(),
+    ))];
+    let entry = ExecutionState::new().with_local("p", ProgramValue::pointer(passed));
+    let post = ExecutionState::new().with_local("p", ProgramValue::pointer(current));
+
+    let surface = super::proof::synthesize_surface_proposition_at_entry_and_post(
+        &proposition,
+        ParameterBinding::new(&parameters, &arguments),
+        &entry,
+        &post,
+    )
+    .expect("the entry and current values of `p` both have names");
+
+    assert_eq!(
+        crate::surface::printing::source_click_proposition(&surface),
+        "old(p) == p"
+    );
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by statement_steps_batch_05")]
 fn synthesizes_dynamically_indexed_pointer_offset_equality() {
-    let owner_offset = PointerOffsetTerm::Int32Scaled {
-        value: Box::new(Bitvector32Term::Variable(Variable(41))),
-        byte_width: 4,
-    };
-    let data_offset = PointerOffsetTerm::Int32Scaled {
-        value: Box::new(Bitvector32Term::Variable(Variable(42))),
-        byte_width: 4,
-    };
-    let index = Bitvector32Term::Variable(Variable(43));
-    let proposition = Proposition::ConditionIs(
-        ConditionTerm::PointerOffsetEqual(
-            Box::new(PointerOffsetTerm::Add(
-                Box::new(data_offset.clone()),
-                Box::new(PointerOffsetTerm::Int32Scaled {
-                    value: Box::new(index.clone()),
-                    byte_width: 4,
-                }),
-            )),
-            Box::new(PointerOffsetTerm::Add(
-                Box::new(owner_offset.clone()),
-                Box::new(PointerOffsetTerm::Constant(4)),
-            )),
+    use crate::kernel::OffsetTree;
+    let owner_offset = AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(41)), 4);
+    let data_offset = AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(42)), 4);
+    let index = OldMachineTerm::var(Variable(43));
+    let proposition = Proposition::condition_is(
+        StoredConditionTerm::written_offset_equal(
+            &AddressOffset::raw_add(
+                data_offset.clone(),
+                AddressOffset::scaled_int32_node(index.clone(), 4),
+            ),
+            &AddressOffset::raw_add(owner_offset.clone(), AddressOffset::constant(4)),
         ),
         true,
     );
     let parameters = [
-        syntax::C0Parameter::new(C0Type::Int32Pointer, "owner".to_string(), None),
-        syntax::C0Parameter::new(C0Type::Int32Pointer, "data".to_string(), None),
-        syntax::C0Parameter::new(C0Type::Int32, "index".to_string(), None),
+        crate::languages::interface::ImportedParameter::new(
+            InterfaceType::Int32Pointer,
+            "owner".to_string(),
+            None,
+        ),
+        crate::languages::interface::ImportedParameter::new(
+            InterfaceType::Int32Pointer,
+            "data".to_string(),
+            None,
+        ),
+        crate::languages::interface::ImportedParameter::new(
+            InterfaceType::Int32,
+            "index".to_string(),
+            None,
+        ),
     ];
     let arguments = [
-        CExpression::Value(CValue::pointer(Pointer {
-            block: "arg-memory".into(),
-            offset: owner_offset,
-        })),
-        CExpression::Value(CValue::pointer(Pointer {
-            block: "arg-memory".into(),
-            offset: data_offset,
-        })),
-        CExpression::Value(CValue::Int32(index)),
+        ProgramExpression::value(ProgramValue::pointer(Address::new(
+            "arg-memory".into(),
+            owner_offset,
+        ))),
+        ProgramExpression::value(ProgramValue::pointer(Address::new(
+            "arg-memory".into(),
+            data_offset,
+        ))),
+        ProgramExpression::value(crate::kernel::int32(index)),
     ];
 
     let surface = super::proof::synthesize_surface_proposition(
         &proposition,
         ParameterBinding::new(&parameters, &arguments),
-        &CState::new(),
+        &ExecutionState::new(),
     )
     .expect("dynamically indexed pointer equality should have a surface form");
 
     assert!(matches!(
         surface,
-        ClickProposition::Comparison {
-            left: ContractExpression::CFragment(CExpression::Add(left, right)),
+        SyntaxProposition::Comparison {
+            left: SyntaxTerm::ProgramExpression(ProgramExpression::Add(left, right)),
             operator: ComparisonOperator::Equal,
             ..
-        } if matches!(left.as_ref(), CExpression::Variable(name) if name == "data")
-            && matches!(right.as_ref(), CExpression::Variable(name) if name == "index")
+        } if matches!(left.as_ref(), ProgramExpression::Variable(name) if name.is_named("data"))
+            && matches!(right.as_ref(), ProgramExpression::Variable(name) if name.is_named("index"))
     ));
 }
 
 /// A bare `step()` whose call precondition no fact states exactly
 /// (`memcmp`'s per-byte `defined` requirement, from the caller's viewed
-/// range) proves it by the implicit `auto` and records no hidden derivation.
+/// range) proves it by the implicit closer and records no hidden derivation.
 #[test]
-fn bare_step_proves_an_open_obligation_by_implicit_auto() {
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.7s in the parallel gate"]
+fn bare_step_proves_an_open_obligation_by_implicit_solve() {
     let c_source = r#"
             int32 compare_self(uint8 bytes[]) {
                 return memcmp(bytes, bytes, 2);
@@ -1191,25 +1320,26 @@ fn bare_step_proves_an_open_obligation_by_implicit_auto() {
 
             int32 compare_self(uint8 bytes[]) {
                 views bytes[0..2];
-                ensures 1 == 1 by { step(); step(); simp(); }
+                ensures 1 == 1 by { step(); step(); close(); }
             }
         "#;
     let (verified, planning_transitions) = collect_planning_statement_transitions(|| {
-        verify_c0_sources(click_source, &[("compare.c", c_source)])
+        verify_c_sources(click_source, &[("compare.c", c_source)])
     });
     verified.expect("the catalog memcmp call should verify");
     assert_eq!(planning_transitions, vec![]);
-    crate::surface::proof::without_implicit_auto(|| {
-        verify_c0_sources(click_source, &[("compare.c", c_source)])
+    crate::surface::proof::without_implicit_solve(|| {
+        verify_c_sources(click_source, &[("compare.c", c_source)])
     })
-    .expect_err("with the implicit `auto` off, the open obligation is refused");
+    .expect_err("with the implicit closer off, the open obligation is refused");
 }
 
 #[test]
-fn explicit_transport_keeps_evaluated_tagged_pointer_sources_after_a_join() {
-    // The pointer comes from a tagged integer, as in rbtree insertion. After
-    // joining the cases, the stored pointer equality evaluates to true.
-    // Re-lowering only the source symbolically used to lose its cited fact.
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 2.7s in the parallel gate"]
+fn explicit_preservation_keeps_a_tagged_pointer_after_a_join() {
+    // Both arms store the pointer decoded from the tag, as in rbtree
+    // insertion. Preserve that joined observation across the tag write.
     let c_source = r#"struct node { unsigned long tag; struct node *left; struct node *right; };
 void change(struct node *g, struct node *source, struct node *t) {
     struct node *p = (struct node *)(source->tag & ~3UL);
@@ -1230,78 +1360,206 @@ resource child(p: struct node*) {
 void change(struct node *g, struct node *source, struct node *t) {
     owns g->right;
     owns source->tag;
-    owns ((struct node *)(source->tag & ~3))->tag;
+    owns ((source->tag & ~3) as (struct node *))->tag;
     owns c: child(t);
     ensures c.model == old(c.model);
-    ensures g->right == old((struct node *)(source->tag & ~3));
+    ensures g->right == old((source->tag & ~3) as (struct node *));
 } by {
     step(); step();
     match c.model ensuring { owns c: child(t); fact c.model == old(c.model); fact g->right == p; } {
         Model::Empty => {
             unfold(c); step(); step();
-            have g->right == p by { normalize(); }
+            have g->right == p by { close(); }
             let c = fold(child(t), { model: Model::Empty });
-            have c.model == old(c.model) by { simp(); }
+            have c.model == old(c.model) by { close(); }
         },
         Model::Nonempty => {
             unfold(c); step(); step(); step();
-            have g->right == p by { normalize(); }
+            have g->right == p by { close(); }
             let c = fold(child(t), { model: Model::Nonempty });
-            have c.model == old(c.model) by { simp(); }
+            have c.model == old(c.model) by { close(); }
         },
     }
     mark before_tag;
-    have at(before_tag, g->right == p) by { assumption(); }
-    have separate(memory(g->right), memory(p->tag)) by { assumption(); }
+    have at(before_tag, g->right == p) by { close(); }
+    have separate(memory(g->right), memory(p->tag)) by { close(); }
     step();
-    transport(at(before_tag, g->right == p), g->right == p) using {
-        at(before_tag, g->right == p);
-    };
-    step(); simp();
+    have separate(statement(2).footprint, memory(g->right)) by {
+        deduce(separate(memory(g->right), memory(p->tag)));
+    }
+    have g->right == at(before_tag, g->right) by {
+        preserve(memory(g->right), statement(2));
+    }
+    have g->right == p by {
+        rewrite(g->right, at(before_tag, g->right));
+        close();
+    }
+    step(); close();
 }
 "#;
-    verify_c0_sources(click_source, &[("join.c", c_source)])
-        .expect("an evaluated pointer store remains a valid transport source");
-    let expanded = expand_c0_claim_source(
+    verify_c_sources(click_source, &[("join.c", c_source)])
+        .expect("the joined pointer value survives the disjoint tag write");
+    let expanded = expand_c_claim_source(
         click_source,
         &[("join.c", c_source)],
         "change",
-        CProofClaim::Grouped,
+        ContractProofClaim::Grouped,
     )
     .expect("the tagged-pointer proof should expand");
-    crate::surface::proof::without_implicit_auto(|| {
-        verify_c0_sources(&expanded, &[("join.c", c_source)])
+    assert!(!expanded.contains("transport("), "{expanded}");
+    crate::surface::proof::without_implicit_solve(|| {
+        verify_c_sources(&expanded, &[("join.c", c_source)])
     })
     .expect("the expanded proof should check independently");
 
     let false_source = click_source.replace(
-        "transport(at(before_tag, g->right == p),",
-        "transport(false,",
+        "at(before_tag, g->right == p)",
+        "at(before_tag, g->right != p)",
     );
-    let error = verify_c0_sources(&false_source, &[("join.c", c_source)])
+    let error = verify_c_sources(&false_source, &[("join.c", c_source)])
         .expect_err("an available target must not bypass a false source");
     assert!(
-        error.message().contains("requires a source"),
+        error
+            .message()
+            .contains("requires the current goal as an available semantic fact"),
         "{}",
         error.message()
     );
 
-    let absent_premise =
-        click_source.replace("        at(before_tag, g->right == p);", "        false;");
-    let error = verify_c0_sources(&absent_premise, &[("join.c", c_source)])
+    let absent_premise = click_source.replace(
+        "deduce(separate(memory(g->right), memory(p->tag)));",
+        "deduce(false);",
+    );
+    let error = verify_c_sources(&absent_premise, &[("join.c", c_source)])
         .expect_err("an available target must not bypass an unavailable premise");
     assert!(
-        error.message().contains("requires an exact premise"),
+        error
+            .message()
+            .contains("premise 0 is not exactly available"),
         "{}",
         error.message()
     );
 
     let overwritten_c = c_source.replace("    p->tag = 1;", "    g->right = 0;\n    p->tag = 1;");
     let overwritten_proof = click_source.replace(
-        "    step();\n    transport(at(before_tag,",
-        "    step(); step();\n    transport(at(before_tag,",
+        "    step();\n    have separate(statement(2)",
+        "    step(); step();\n    have separate(statement(2)",
     );
-    let error = verify_c0_sources(&overwritten_proof, &[("join.c", &overwritten_c)])
-        .expect_err("transport must refuse a pointer overwritten after its source snapshot");
-    assert!(error.message().contains("transport"), "{}", error.message());
+    let error = verify_c_sources(&overwritten_proof, &[("join.c", &overwritten_c)])
+        .expect_err("separation must refuse the store that overwrites the pointer");
+    assert!(
+        error
+            .message()
+            .contains("could not prove the current goal from only its listed premises"),
+        "{}",
+        error.message()
+    );
+}
+
+#[path = "../../../scaling_tests/surface/tests/tactic_tests/statement_steps.rs"]
+mod scaling_tests;
+
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by statement_steps_batch_05")]
+fn prepared_call_cannot_use_its_postcondition_to_prove_its_precondition() {
+    let c = "int32 caller(int32 a) { return callee(a); }";
+    for step in [
+        "step();",
+        "step() by close();",
+        "step() { requires positive(a) == 1 by close(); }",
+    ] {
+        let source = format!(
+            r#"
+verifying "call.c";
+function positive(x: int32) -> int32 {{ if x > 0 {{ 1 }} else {{ 0 }} }}
+extern int32 callee(int32 x) {{
+    requires positive(x) == 1;
+    ensures positive(x) == 1;
+    ensures result == x;
+}}
+int32 caller(int32 a) {{
+    requires a < 0;
+    ensures result == a;
+}} by {{ {step} step(); close(); }}
+"#
+        );
+        verify_c_sources(&source, &[("call.c", c)])
+            .expect_err("a conditional successor must not supply its own prerequisite");
+    }
+}
+
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by statement_steps_batch_05")]
+fn prepared_call_refuses_an_unproved_omitted_requirement() {
+    let source = r#"
+verifying "call.c";
+function positive(x: int32) -> int32 { if x > 0 { 1 } else { 0 } }
+extern int32 callee(int32 x, int32 y) {
+    requires positive(x) == 1;
+    requires positive(y) == 1;
+    ensures positive(y) == 1;
+    ensures result == x;
+}
+int32 caller(int32 a, int32 b) {
+    requires a > 0;
+    requires b < 0;
+    ensures result == a;
+} by {
+    step() {
+        requires positive(a) == 1 by {
+            reveal(positive(a)); deduce(a > 0);
+        }
+    }
+    step(); close();
+}
+"#;
+    let c = "int32 caller(int32 a, int32 b) { return callee(a, b); }";
+    for implicit in [true, false] {
+        let check = || verify_c_sources(source, &[("call.c", c)]);
+        let result = if implicit {
+            check()
+        } else {
+            crate::surface::without_implicit_solve(check)
+        };
+        result.expect_err("every omitted slot must be discharged before publication");
+    }
+}
+
+#[cfg(feature = "fast-gate")]
+test_batches! {
+    file: "statement_steps.rs",
+    marker: "statement_steps_batch_",
+    statement_steps_batch_00: [
+        explicit_preservation_can_use_a_derived_source,
+        smart_step_starts_each_source_tactic_with_an_empty_step_delta,
+        simple_statement_transition_does_not_transport_facts_automatically,
+    ],
+    statement_steps_batch_01: [
+        failed_call_step_reports_its_unresolved_required_precondition,
+        ordinary_requirement_errors_have_no_call_site_metadata,
+        execute_step_records_a_state_checked_surface_expansion,
+        no_premise_smart_step_searches_directly_on_proof,
+    ],
+    statement_steps_batch_02: [
+        scalar_root_facts_do_not_force_smart_step_planning,
+        fact_free_linear_smart_steps_search_directly_on_proof,
+        local_assignment_smart_step_selects_only_local_surface_dependencies,
+        execute_rest_return_certificate_omits_unused_ambient_facts,
+    ],
+    statement_steps_batch_03: [
+        linear_execute_retains_its_checked_execution_proof,
+        linear_execute_until_retains_its_checked_execution_proof,
+        execute_step_omits_materialization_only_transport,
+        execute_step_omits_materialized_mixed_state_transport,
+    ],
+    statement_steps_batch_04: [
+        execute_step_expands_call_assign_fact_from_internal_state,
+        synthesizes_loaded_pointer_equality_as_pointer_comparison,
+        synthesizes_a_reassigned_pointer_parameter_at_entry,
+    ],
+    statement_steps_batch_05: [
+        synthesizes_dynamically_indexed_pointer_offset_equality,
+        prepared_call_cannot_use_its_postcondition_to_prove_its_precondition,
+        prepared_call_refuses_an_unproved_omitted_requirement,
+    ],
 }

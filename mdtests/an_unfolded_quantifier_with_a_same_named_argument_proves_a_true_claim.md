@@ -28,13 +28,8 @@ int32 f(int32 p[2], int32 m) {
     requires p[0] > 0;
     requires p[1] > 0;
     requires m == 2;
-    ensures allpos(p, m);
-    ensures allpos_range(p, m);
-} by {
-    execute();
-    unfold(allpos);
-    unfold(allpos_range);
-    simp();
+    ensures allpos(p, m) by { step_until(function.exit); reveal(allpos(p, m)); close(); }
+    ensures allpos_range(p, m) by { step_until(function.exit); reveal(allpos_range(p, m)); close(); }
 }
 ```
 

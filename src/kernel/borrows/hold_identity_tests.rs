@@ -1,0 +1,39 @@
+use super::*;
+use crate::kernel::{Address, AddressBase, AddressOffset};
+
+/// A hold must not compare equal to the state it restricts.
+#[test]
+fn holding_a_scope_mints_a_distinct_ledger_identity() {
+    let base = Address::new(
+        AddressBase::Concrete("global:g".to_string()),
+        AddressOffset::constant(0),
+    );
+    let fact = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(base, 0, 8));
+    let context = ResourceContext::new().unchecked_with_fact(fact.clone());
+    let ledger = BorrowLedger::new();
+    let owner = ledger.fresh_participant().expect("owner identity");
+    let reader = ledger.fresh_participant().expect("reader identity");
+    let (support, _) = context
+        .unique_owned_occurrence_for_fact(&fact)
+        .expect("memory backing");
+    let opening = ledger
+        .lend(owner, reader, support, fact.clone())
+        .expect("the borrow opens");
+    let ledger = ledger
+        .apply(&opening.transition)
+        .expect("the borrow applies");
+    let binding = BorrowBinding {
+        borrow: opening.borrow,
+        scope: opening.scope,
+        share: opening.root_share,
+        support,
+        viewed: ResourceFact::View(fact.resource().clone()),
+        hold: None,
+    };
+    let (with_hold, _) = ledger.hold(&binding, reader).expect("the hold opens");
+    let without_hold = ledger.clone();
+    assert_ne!(
+        with_hold, without_hold,
+        "a ledger with an active hold must differ from its hold-free predecessor"
+    );
+}

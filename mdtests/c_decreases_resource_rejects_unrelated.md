@@ -36,12 +36,9 @@ int32 swap_repeat(struct node* node, struct node* other) {
     views zero_list(other);
 
     ensures result == 0;
-} by {
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: does not pass a direct contained child
+fail: must receive a retained child witness of the entry resource
 ```

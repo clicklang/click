@@ -33,27 +33,63 @@ verifying "refining_step_caller.c";
 contract int32 PositiveStep(int32 input) {
     requires 0 <= input;
     requires input <= 100;
-    ensures result == input + 1;
+    ensures to_integer(result) == to_integer(input + 1);
     ensures 0 < result;
 }
 
 int32 increment(int32 value) {
-    requires -100 <= value;
+    requires -100 <= to_integer(value);
     requires value <= 1000;
-    ensures result == value + 1 by auto();
-    ensures value < result by auto();
+    ensures to_integer(result) == to_integer(value + 1);
+    ensures value < result;
 }
 
 int32 apply_step(int32 (*callback)(int32), int32 input) {
     requires PositiveStep(callback);
     requires 0 <= input;
     requires input <= 100;
-    ensures result == input + 1 by auto();
-    ensures 0 < result by auto();
+    ensures to_integer(result) == to_integer(input + 1);
+    ensures 0 < result;
+}
+
+theorem increment_is_positive_step() {
+    ensures PositiveStep(&increment) by {
+        reveal(PositiveStep(&increment));
+        intro() {
+            have -100 <= to_integer(input) by {
+                deduce(0 <= input);
+            }
+            have input <= 1000 by {
+                deduce(input <= 100);
+            }
+            all {
+                -100 <= to_integer(input) => { close(); }
+                input <= 1000 => { close(); }
+                (
+                    (to_integer(input) + 1 <= 2147483647 and
+                     to_integer(input) + 1 >= -2147483648 and
+                     to_integer(result) == to_integer(input + 1) and input < result)
+                    implies
+                    (to_integer(input) + 1 <= 2147483647 and
+                     to_integer(input) + 1 >= -2147483648 and
+                     to_integer(result) == to_integer(input + 1) and 0 < result)
+                ) => {
+                    intro() {
+                        have 0 < result by {
+                            deduce(0 <= input, input < result);
+                        }
+                        close();
+                    }
+                }
+            }
+        }
+    }
 }
 
 int32 refining_step_caller() {
-    ensures result == 42 by auto();
+    ensures result == 42;
+} by {
+    apply(increment_is_positive_step());
 }
 ```
 

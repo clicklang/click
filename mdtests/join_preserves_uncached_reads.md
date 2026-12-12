@@ -20,7 +20,7 @@ void touch(struct pair* p) {
     owns p->count;
     ensures p->tag == 42;
     ensures p->count == 17;
-} by { execute(); simp(); }
+}
 void keep(struct pair* p, int32 x) {
     requires p != 0;
     owns p->tag;
@@ -28,20 +28,21 @@ void keep(struct pair* p, int32 x) {
     owns p->left;
 } by {
     step();
-    have p->tag == 42 by { assumption(); }
-    have p->count == 17 by { assumption(); }
-    mark before_join;
-    branch ensuring { fact 1 == 1; } then { step(); } else { step(); }
-    have p->tag == 42 by { assumption(); }
-    have p->count == 17 by { assumption(); }
+    have p->tag == 42 by { close(); }
+    have p->count == 17 by { close(); }
+    branch ensuring { fact 1 == 1; } { true => { step(); } false => { step(); } }
+    have p->tag == 42 by { close(); }
+    have p->count == 17 by { close(); }
     have p->tag == 42 by {
-        transport(at(before_join, p->tag) == 42, p->tag == 42) using {
-            at(before_join, p->tag) == 42;
-        };
-        assumption();
+        have p->tag == 42 by {
+            deduce(
+                at(statement(1).entry, p->tag) == 42
+            );
+        }
+        close();
     }
     step();
-    simp();
+    close();
 }
 ```
 

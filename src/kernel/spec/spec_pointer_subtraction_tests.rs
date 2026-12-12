@@ -1,22 +1,25 @@
 use super::*;
 
 #[test]
-fn specification_subtraction_retains_pointer_provenance_and_overflow_guards() {
-    let external = |variable| Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::Int32Scaled {
-            value: Box::new(Bitvector32Term::Variable(Variable(variable))),
-            byte_width: 4,
-        },
+fn specification_subtraction_widens_coordinates_and_retains_pointer_provenance() {
+    let external = |variable| {
+        Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(variable)), 4),
+        )
     };
     let left = external(32_000);
     let right = external(32_001);
-    let state = CState::new()
-        .with_local("left", CValue::pointer(left.clone()))
-        .with_local("right", CValue::pointer(right.clone()));
+    let state = ExecutionState::new()
+        .with_local("left", ProgramValue::pointer(left.clone()))
+        .with_local("right", ProgramValue::pointer(right.clone()));
     let expression = SpecExpression::Subtract(
-        Box::new(SpecExpression::CExpression(c_variable("right"))),
-        Box::new(SpecExpression::CExpression(c_variable("left"))),
+        Box::new(SpecExpression::ProgramExpression(
+            crate::kernel::program_expression::variable("right"),
+        )),
+        Box::new(SpecExpression::ProgramExpression(
+            crate::kernel::program_expression::variable("left"),
+        )),
     );
 
     let paths = evaluate_spec_expression_paths_with_loop_entry_in(
@@ -29,10 +32,12 @@ fn specification_subtraction_retains_pointer_provenance_and_overflow_guards() {
     .expect("pointer subtraction should stay within its specification budget");
     assert_eq!(paths.len(), 1);
     assert_eq!(
-        paths[0].value,
-        int32(Bitvector32Term::subtract(
-            Bitvector32Term::Variable(Variable(32_001)),
-            Bitvector32Term::Variable(Variable(32_000)),
+        paths[0].value.clone().into_native(),
+        ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(
+            OldMachineTerm::int64_subtract(
+                OldMachineTerm::int64_from_32(OldMachineTerm::var(Variable(32_001))),
+                OldMachineTerm::int64_from_32(OldMachineTerm::var(Variable(32_000))),
+            )
         ))
     );
     assert!(paths[0].facts.contains(&ExecutionPureFact::condition(
@@ -43,15 +48,10 @@ fn specification_subtraction_retains_pointer_provenance_and_overflow_guards() {
         pointer_object_is_null_condition(&left),
         false,
     )));
-    assert!(paths[0].facts.contains(&ExecutionPureFact::condition(
-        pointer_object_identity_condition(&right, &left),
-        true,
-    )));
-    assert!(paths[0].facts.contains(&ExecutionPureFact::condition(
-        ConditionTerm::signed_subtract_overflows(
-            Bitvector32Term::Variable(Variable(32_001)),
-            Bitvector32Term::Variable(Variable(32_000)),
-        ),
-        false,
-    )));
+    // The precondition is one `same_allocation(right, left)` fact, which
+    // raises as written (`design/pointer-model.md`).
+    assert!(paths[0].facts.iter().any(|fact| {
+        crate::kernel::assumptions::same_allocation_pointers(fact.proposition())
+            .is_some_and(|(r, l)| r.address() == &right && l.address() == &left)
+    }));
 }

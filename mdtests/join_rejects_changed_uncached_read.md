@@ -19,7 +19,7 @@ void touch(struct pair* p) {
     owns p->count;
     ensures p->tag == 42;
     ensures p->count == 17;
-} by { execute(); simp(); }
+}
 void keep(struct pair* p, int32 x) {
     requires p != 0;
     owns p->tag;
@@ -27,17 +27,17 @@ void keep(struct pair* p, int32 x) {
     owns p->left;
 } by {
     step();
-    have p->tag == 42 by { assumption(); }
-    have p->count == 17 by { assumption(); }
+    have p->tag == 42 by { close(); }
+    have p->count == 17 by { close(); }
     mark before_join;
-    branch ensuring { fact 1 == 1; } then { step(); } else { step(); }
-    have p->tag == 42 by { assumption(); }
-    have p->count == 17 by { assumption(); }
+    branch ensuring { fact 1 == 1; } { true => { step(); } false => { step(); } }
+    have p->tag == 42 by { close(); }
+    have p->count == 17 by { close(); }
     step();
-    simp();
+    close();
 }
 ```
 
 ```expect
-fail: `assumption` requires the current goal as an available semantic fact
+fail: could not establish `p->tag == 42`
 ```

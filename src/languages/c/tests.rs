@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::{MachineIntegerConstant, MachineIntegerType, StoredProgramValue};
 
 #[test]
 fn struct_pointer_arrays_keep_element_types_layout_and_incomplete_tags() {
@@ -25,9 +26,9 @@ fn struct_pointer_arrays_keep_element_types_layout_and_incomplete_tags() {
     );
     assert_eq!(layout.field("tail").unwrap().offset_bytes(), 56);
     assert!(matches!(
-        layout.field("values").unwrap().c_type(),
-        syntax::C0Type::PointerArray(
-            crate::kernel::CPointerArrayElement::Int32,
+        layout.field("values").unwrap().interface_type(),
+        crate::languages::interface::InterfaceType::PointerArray(
+            crate::kernel::PointerArrayElement::Int32,
             syntax::LongRank::Long,
             2
         )
@@ -78,9 +79,11 @@ fn global_and_static_pointer_arrays_preserve_address_initializers() {
         function.static_arrays()[0].initial_values().dense_values(),
     ] {
         assert!(
-            matches!(&values[0], crate::kernel::CValue::Pointer(pointer) if !pointer.is_null())
+            matches!(&values[0], crate::kernel::ProgramValue::Pointer(pointer) if !pointer.is_null())
         );
-        assert!(matches!(&values[1], crate::kernel::CValue::Pointer(pointer) if pointer.is_null()));
+        assert!(
+            matches!(&values[1], crate::kernel::ProgramValue::Pointer(pointer) if pointer.is_null())
+        );
     }
 }
 
@@ -149,21 +152,27 @@ fn modeled_userspace_pthread_declarations_parse_the_frozen_probe() {
     )
     .expect("the unchanged pthread probe should parse");
     let create = &unit.function_declarations["pthread_create"];
-    assert_eq!(create.return_type(), syntax::C0Type::Int32);
+    assert_eq!(
+        create.return_type(),
+        crate::languages::interface::InterfaceType::Int32
+    );
     assert_eq!(create.parameters().len(), 4);
     assert_eq!(
-        create.parameters()[0].c_type(),
-        syntax::C0Type::UInt64Pointer(syntax::LongRank::Long)
+        create.parameters()[0].interface_type(),
+        crate::languages::interface::InterfaceType::UInt64Pointer(syntax::LongRank::Long)
     );
     assert_eq!(
-        create.parameters()[1].c_type(),
-        syntax::C0Type::Int32Pointer
+        create.parameters()[1].interface_type(),
+        crate::languages::interface::InterfaceType::Int32Pointer
     );
     assert!(matches!(
-        create.parameters()[2].c_type(),
-        syntax::C0Type::FunctionPointer(_)
+        create.parameters()[2].interface_type(),
+        crate::languages::interface::InterfaceType::FunctionPointer(_)
     ));
-    assert_eq!(create.parameters()[3].c_type(), syntax::C0Type::VoidPointer);
+    assert_eq!(
+        create.parameters()[3].interface_type(),
+        crate::languages::interface::InterfaceType::VoidPointer
+    );
     assert_eq!(
         create.parameters()[1].struct_name(),
         Some("__click_pthread_attr")
@@ -172,22 +181,28 @@ fn modeled_userspace_pthread_declarations_parse_the_frozen_probe() {
     let callback = create.parameters()[2]
         .function_pointer_signature()
         .expect("pthread start routine signature");
-    assert_eq!(callback.return_type(), syntax::C0Type::VoidPointer);
+    assert_eq!(
+        callback.return_type(),
+        crate::languages::interface::InterfaceType::VoidPointer
+    );
     assert_eq!(callback.parameters().len(), 1);
     assert_eq!(
-        callback.parameters()[0].c_type(),
-        syntax::C0Type::VoidPointer
+        callback.parameters()[0].interface_type(),
+        crate::languages::interface::InterfaceType::VoidPointer
     );
     let join = &unit.function_declarations["pthread_join"];
-    assert_eq!(join.return_type(), syntax::C0Type::Int32);
+    assert_eq!(
+        join.return_type(),
+        crate::languages::interface::InterfaceType::Int32
+    );
     assert_eq!(
         join.parameters()
             .iter()
-            .map(|p| p.c_type())
+            .map(|p| p.interface_type())
             .collect::<Vec<_>>(),
         vec![
-            syntax::C0Type::UInt64(syntax::LongRank::Long),
-            syntax::C0Type::VoidPointerPointer
+            crate::languages::interface::InterfaceType::UInt64(syntax::LongRank::Long),
+            crate::languages::interface::InterfaceType::VoidPointerPointer
         ]
     );
     assert_eq!(unit.functions.len(), 2);
@@ -265,11 +280,11 @@ fn direct_forward_goto_lowers_to_an_indexed_kernel_target() {
             .unwrap();
     let kernel = function.to_kernel_function();
     fn goto_target(
-        statement: &crate::kernel::CStatement,
-    ) -> Option<crate::kernel::CControlTargetId> {
+        statement: &crate::kernel::ProgramStatement,
+    ) -> Option<crate::kernel::ControlTargetId> {
         match statement {
-            crate::kernel::CStatement::Goto { target } => Some(*target),
-            crate::kernel::CStatement::Seq(statements) => statements
+            crate::kernel::ProgramStatement::Goto { target, .. } => Some(*target),
+            crate::kernel::ProgramStatement::Seq(statements) => statements
                 .iter()
                 .find_map(|statement| goto_target(statement)),
             _ => None,
@@ -281,7 +296,7 @@ fn direct_forward_goto_lowers_to_an_indexed_kernel_target() {
         .expect("goto target should be indexed");
     assert!(matches!(
         target.remaining.as_ref(),
-        crate::kernel::CStatement::Return(_)
+        crate::kernel::ProgramStatement::Return(_)
     ));
 }
 
@@ -293,14 +308,14 @@ fn conditional_forward_goto_uses_the_preorder_source_target_index() {
     .unwrap();
     let kernel = function.to_kernel_function();
     fn goto_target(
-        statement: &crate::kernel::CStatement,
-    ) -> Option<crate::kernel::CControlTargetId> {
+        statement: &crate::kernel::ProgramStatement,
+    ) -> Option<crate::kernel::ControlTargetId> {
         match statement {
-            crate::kernel::CStatement::Goto { target } => Some(*target),
-            crate::kernel::CStatement::Seq(statements) => statements
+            crate::kernel::ProgramStatement::Goto { target, .. } => Some(*target),
+            crate::kernel::ProgramStatement::Seq(statements) => statements
                 .iter()
                 .find_map(|statement| goto_target(statement)),
-            crate::kernel::CStatement::If {
+            crate::kernel::ProgramStatement::If {
                 then_branch,
                 else_branch,
                 ..
@@ -316,7 +331,7 @@ fn conditional_forward_goto_uses_the_preorder_source_target_index() {
     assert_eq!(target.statement_index, 5);
     assert!(matches!(
         target.remaining.as_ref(),
-        crate::kernel::CStatement::Return(_)
+        crate::kernel::ProgramStatement::Return(_)
     ));
 }
 
@@ -395,8 +410,8 @@ fn a_goto_past_loops_targets_the_preorder_index_of_a_labeled_if() {
         .expect("labeled if is a target");
     assert!(matches!(
         out.remaining.as_ref(),
-        crate::kernel::CStatement::Seq(statements)
-            if matches!(statements.first().as_ref(), crate::kernel::CStatement::If { .. })
+        crate::kernel::ProgramStatement::Seq(statements)
+            if matches!(statements.first().as_ref(), crate::kernel::ProgramStatement::If { .. })
     ));
 }
 
@@ -420,8 +435,8 @@ fn goto_slice_rejects_unknown_backward_duplicate_and_unsupported_targets() {
             "labels must be direct function-body",
         ),
         (
-            "int32 f(int32 x) { while (x) { goto done; } done: return 0; }",
-            "jumps inside loops or switches",
+            "int32 f(int32 x) { goto inside; while (x) { inside: return x; } return 0; }",
+            "labels must be direct function-body",
         ),
         (
             "int32 f(int32 x) { if (x) goto done; x = 1; done: x = 2; while (x) x--; return x; }",
@@ -450,10 +465,10 @@ fn goto_slice_rejects_unknown_backward_duplicate_and_unsupported_targets() {
 }
 
 #[test]
-fn imported_variadic_prototype_is_retained_without_becoming_callable() {
+fn imported_variadic_prototype_is_retained_and_refuses_an_unmodeled_variable_argument() {
     let prototype = "# 1 \"include/linux/report.h\" 1\nvoid report(const char *format, ...);\n# 1 \"lib/tu.c\" 2\n";
-    let (source, map) = provenance::CSourceMap::decode(&format!(
-        "{prototype}int32 keep(int32 x) {{ return x; }}\n"
+    let (source, map) = source_map::CSourceMap::decode(&format!(
+        "{prototype}void keep(void) {{ report(\"x\", \"y\"); }}\n"
     ))
     .expect("line markers should decode");
     let unit = match syntax::parse_translation_unit_for_import(
@@ -468,8 +483,8 @@ fn imported_variadic_prototype_is_retained_without_becoming_callable() {
     assert!(unit.function_declarations.contains_key("report"));
     assert_eq!(unit.functions.len(), 1);
 
-    let (source, map) = provenance::CSourceMap::decode(&format!(
-        "{prototype}void run(void) {{\n    report(\"x\");\n}}\n"
+    let (source, map) = source_map::CSourceMap::decode(&format!(
+        "{prototype}void run(unsigned char *p) {{\n    report(\"x\", p);\n}}\n"
     ))
     .expect("line markers should decode");
     let error = match syntax::parse_translation_unit_for_import(
@@ -478,20 +493,20 @@ fn imported_variadic_prototype_is_retained_without_becoming_callable() {
         &map,
         syntax::PromiseAttributes::Accept,
     ) {
-        Ok(_) => panic!("a variadic call has no model"),
+        Ok(_) => panic!("unsigned char pointers are distinct from plain char pointers"),
         Err(error) => error,
     };
     let rendered = error.to_string();
     assert!(rendered.contains("lib/tu.c:2"), "{rendered}");
     assert!(
-        rendered.contains("calls to variadic function `report`"),
+        rendered.contains("argument 2 of `report` has type"),
         "{rendered}"
     );
 }
 
 #[test]
 fn imported_parser_errors_keep_original_header_location() {
-    let (source, map) = provenance::CSourceMap::decode(
+    let (source, map) = source_map::CSourceMap::decode(
         "# 1 \"generated/header.h\" 1\nint32 broken(int32 x) { return x + ...; }\n",
     )
     .expect("line marker should decode");
@@ -509,7 +524,7 @@ fn imported_parser_errors_keep_original_header_location() {
 
 #[test]
 fn imported_parser_does_not_apply_legacy_macro_name_shortcuts() {
-    let (source, map) = provenance::CSourceMap::decode(
+    let (source, map) = source_map::CSourceMap::decode(
         "# 1 \"tu.c\" 1\nint32 READ_ONCE(int32 x) { return x + 1; }\nint32 use(int32 x) { return READ_ONCE(x); }\n",
     )
     .unwrap();
@@ -530,7 +545,7 @@ fn imported_statement_calls_do_not_apply_legacy_store_shortcuts() {
         let input = format!(
             "# 1 \"tu.c\" 1\nint {name}(int x, int y) {{ return x + y; }}\nint use(int x) {{ {name}(x, 1); return x; }}\n"
         );
-        let (source, map) = provenance::CSourceMap::decode(&input).unwrap();
+        let (source, map) = source_map::CSourceMap::decode(&input).unwrap();
         let unit = syntax::parse_translation_unit_for_import(
             &source,
             "tu.c",
@@ -546,7 +561,7 @@ fn imported_statement_calls_do_not_apply_legacy_store_shortcuts() {
 
 #[test]
 fn imported_static_inline_helpers_use_tu_identity_and_shared_origin() {
-    let (source, map) = provenance::CSourceMap::decode(
+    let (source, map) = source_map::CSourceMap::decode(
         "# 1 \"include/helper.h\" 1\nstatic inline int32 add_one(int32 value) { return value + 1; }\nint32 run(int32 value) { return add_one(value); }\n",
     )
     .unwrap();
@@ -566,7 +581,7 @@ fn imported_static_inline_helpers_use_tu_identity_and_shared_origin() {
     .unwrap();
     assert_ne!(alpha.functions[0].name(), beta.functions[0].name());
 
-    let (bad_source, bad_map) = provenance::CSourceMap::decode(
+    let (bad_source, bad_map) = source_map::CSourceMap::decode(
         "# 1 \"include/helper.h\" 1\nint32 broken(int32 value) { return value + ...; }\n",
     )
     .unwrap();
@@ -583,13 +598,13 @@ fn imported_static_inline_helpers_use_tu_identity_and_shared_origin() {
 }
 
 #[test]
-fn c0_linux_sequential_access_primitives_lower_to_ordered_kernel_accesses() {
+fn c_linux_sequential_access_primitives_lower_to_ordered_kernel_accesses() {
     let source = r#"
 #define READ_ONCE(x) ({ typeof(x) __value; __value = x; __value; })
 #define WRITE_ONCE(x, value) ({ typeof(x) __value = (value); (*(volatile typeof(x) *)&(x)) = __value; __value; })
 #define likely(x) __builtin_expect(!!(x), 1)
 #define unlikely(x) __builtin_expect(!!(x), 0)
-#define rcu_assign_pointer(p, v) ({ typeof(*(p)) __value = (v); WRITE_ONCE(*(p), __value); })
+#define rcu_assign_pointer(p, v) ({ typeof(p) __value = (v); WRITE_ONCE(p, __value); })
 int32 run(int32 value) {
     value = WRITE_ONCE(value, likely(value) + 1);
     rcu_assign_pointer(value, value);
@@ -610,10 +625,10 @@ int32 run(int32 value) {
     assert!(rendered.contains("SequentialRead"));
     let kernel_rendered = format!("{:?}", functions[0].body_kernel_statement());
     assert!(kernel_rendered.contains("volatile: true"));
-    let execution = crate::kernel::prove_symbolic_c_function_execution_paths(
-        crate::kernel::CState::new(),
+    let execution = crate::kernel::prove_symbolic_program_function_execution_paths(
+        crate::kernel::ExecutionState::new(),
         functions[0].to_kernel_function(),
-        vec![crate::kernel::c_int32_literal(1)],
+        vec![crate::kernel::program_expression::int32_literal(1)],
         crate::kernel::PureFactContext::new(),
     );
     assert_eq!(execution.paths().len(), 1);
@@ -621,22 +636,18 @@ int32 run(int32 value) {
         .facts()
         .iter()
         .filter_map(|fact| match fact.proposition() {
-            crate::kernel::Proposition::Predicate { name, .. }
-                if name.starts_with("__click_volatile_") =>
-            {
-                Some(name.as_str())
-            }
+            crate::kernel::Proposition::VolatileAccess(event) => Some(event.clone()),
             _ => None,
         })
         .collect::<Vec<_>>();
     assert_eq!(accesses.len(), 3);
-    assert!(accesses[0].starts_with("__click_volatile_write_"));
-    assert!(accesses[1].starts_with("__click_volatile_write_"));
-    assert!(accesses[2].starts_with("__click_volatile_read_"));
+    assert_eq!(accesses[0].kind, crate::kernel::VolatileAccessKind::Write);
+    assert_eq!(accesses[1].kind, crate::kernel::VolatileAccessKind::Write);
+    assert_eq!(accesses[2].kind, crate::kernel::VolatileAccessKind::Read);
 }
 
 #[test]
-fn c0_sequential_pointer_primitives_preserve_struct_pointer_identity() {
+fn c_sequential_pointer_primitives_preserve_struct_pointer_identity() {
     let functions = syntax::parse_functions(
         r#"
         struct node { int32 value; struct node *next; };
@@ -659,7 +670,7 @@ fn c0_sequential_pointer_primitives_preserve_struct_pointer_identity() {
 }
 
 #[test]
-fn c0_sequential_profile_rejects_concurrency_builtins() {
+fn c_sequential_profile_rejects_concurrency_builtins() {
     for source in [
         "int32 bad(int32 value) { return __atomic_load_n(&value, 0); }",
         "int32 bad(int32 value) { __atomic_store_n(&value, 1, 0); return value; }",
@@ -679,9 +690,24 @@ fn c0_sequential_profile_rejects_concurrency_builtins() {
     }
 }
 
+fn assert_retained_integer_initializer(
+    initializer: &StoredProgramValue,
+    format: MachineIntegerType,
+    bits: u128,
+) {
+    let expected = MachineIntegerConstant::from_bits(format.format(), bits).unwrap();
+    let output_was_cached = initializer.retained().has_written_machine_output();
+    assert_eq!(initializer.program_type(), format.program_type());
+    assert_eq!(initializer.machine_literal(), Some(expected));
+    assert_eq!(
+        initializer.retained().has_written_machine_output(),
+        output_was_cached
+    );
+}
+
 #[test]
-fn c0_wide_static_initializers_use_checked_wide_values() {
-    use crate::kernel::{Bitvector32Term, CValue};
+fn c_wide_static_initializers_use_checked_wide_values() {
+    use MachineIntegerType::{Int64, UInt32, UInt64};
     let unit = syntax::parse_translation_unit_for_source(
         r#"
         static long low = -9223372036854775807L - 1;
@@ -698,41 +724,20 @@ fn c0_wide_static_initializers_use_checked_wide_values() {
         &source::ExpandedLineMap::empty(),
     )
     .unwrap();
-    for (name, expected) in [
-        (
-            "low",
-            CValue::Int64(Bitvector32Term::Int64Constant(i64::MIN)),
-        ),
-        (
-            "high",
-            CValue::UInt64(Bitvector32Term::UInt64Constant(u64::MAX)),
-        ),
-        (
-            "wrapped",
-            CValue::UInt64(Bitvector32Term::UInt64Constant(u64::MAX)),
-        ),
-        ("mixed", CValue::UInt32(Bitvector32Term::Constant(0))),
-        (
-            "conditional",
-            CValue::UInt32(Bitvector32Term::Constant(u32::MAX)),
-        ),
-        (
-            "shifted",
-            CValue::UInt32(Bitvector32Term::Constant(u32::MAX - 1)),
-        ),
-        ("zero", CValue::UInt64(Bitvector32Term::UInt64Constant(0))),
-        (
-            "promoted",
-            CValue::Int64(Bitvector32Term::Int64Constant(i64::from(u32::MAX))),
-        ),
+    for (name, format, bits) in [
+        ("low", Int64, u128::from(i64::MIN as u64)),
+        ("high", UInt64, u128::from(u64::MAX)),
+        ("wrapped", UInt64, u128::from(u64::MAX)),
+        ("mixed", UInt32, 0),
+        ("conditional", UInt32, u128::from(u32::MAX)),
+        ("shifted", UInt32, u128::from(u32::MAX - 1)),
+        ("zero", UInt64, 0),
+        ("promoted", Int64, u128::from(u32::MAX)),
         // GCC converts an out-of-range constant modulo 2^64.
-        (
-            "converted",
-            CValue::Int64(Bitvector32Term::Int64Constant(i64::MIN)),
-        ),
+        ("converted", Int64, u128::from(i64::MIN as u64)),
     ] {
         let global = unit.globals[name].to_kernel_global().unwrap();
-        assert_eq!(global.initial_value(), &expected, "{name}");
+        assert_retained_integer_initializer(global.retained_initializer(), format, bits);
     }
     // Signed overflow inside the expression is undefined, not a conversion.
     assert!(
@@ -746,8 +751,8 @@ fn c0_wide_static_initializers_use_checked_wide_values() {
 }
 
 #[test]
-fn c0_plain_char_retains_source_types_and_unsigned_byte_lowering() {
-    use syntax::C0Type;
+fn c_plain_char_retains_source_types_and_unsigned_byte_lowering() {
+    use crate::languages::interface::InterfaceType;
     let functions = syntax::parse_functions_for_target(
         r#"
         typedef char byte;
@@ -768,36 +773,40 @@ fn c0_plain_char_retains_source_types_and_unsigned_byte_lowering() {
     let function = &functions[0];
     assert_eq!(
         function.return_type(),
-        C0Type::Char(crate::languages::c::syntax::PlainChar::Unsigned)
+        InterfaceType::Char(crate::languages::c::syntax::PlainChar::Unsigned)
     );
     assert_eq!(
-        function.parameters()[0].c_type(),
-        C0Type::Char(crate::languages::c::syntax::PlainChar::Unsigned)
-    );
-    assert_eq!(function.parameters()[1].c_type(), C0Type::UInt8);
-    assert_eq!(
-        function.parameters()[2].c_type(),
-        C0Type::CharPointer(crate::languages::c::syntax::PlainChar::Unsigned)
+        function.parameters()[0].interface_type(),
+        InterfaceType::Char(crate::languages::c::syntax::PlainChar::Unsigned)
     );
     assert_eq!(
-        function.parameters()[3].c_type(),
-        C0Type::CharPointerPointer(crate::languages::c::syntax::PlainChar::Unsigned)
+        function.parameters()[1].interface_type(),
+        InterfaceType::UInt8
+    );
+    assert_eq!(
+        function.parameters()[2].interface_type(),
+        InterfaceType::CharPointer(crate::languages::c::syntax::PlainChar::Unsigned)
+    );
+    assert_eq!(
+        function.parameters()[3].interface_type(),
+        InterfaceType::CharPointerPointer(crate::languages::c::syntax::PlainChar::Unsigned)
     );
     assert_eq!(
         function.global_arrays()["global"].element_type(),
-        C0Type::Char(crate::languages::c::syntax::PlainChar::Unsigned)
+        InterfaceType::Char(crate::languages::c::syntax::PlainChar::Unsigned)
     );
     assert_eq!(
-        C0Type::Char(crate::languages::c::syntax::PlainChar::Unsigned).to_kernel_type(),
-        crate::kernel::CType::UInt8
+        InterfaceType::Char(crate::languages::c::syntax::PlainChar::Unsigned).to_kernel_type(),
+        crate::kernel::ProgramType::UInt8
     );
     assert_eq!(
-        C0Type::CharArray(crate::languages::c::syntax::PlainChar::Unsigned, 2).to_kernel_type(),
-        crate::kernel::CType::UInt8Array(2)
+        InterfaceType::CharArray(crate::languages::c::syntax::PlainChar::Unsigned, 2)
+            .to_kernel_type(),
+        crate::kernel::ProgramType::UInt8Array(2)
     );
     assert_ne!(
-        C0Type::CharPointer(crate::languages::c::syntax::PlainChar::Unsigned),
-        C0Type::UInt8Pointer
+        InterfaceType::CharPointer(crate::languages::c::syntax::PlainChar::Unsigned),
+        InterfaceType::UInt8Pointer
     );
     assert_eq!(
         functions[2].to_kernel_function().string_literals()[0].bytes(),
@@ -806,7 +815,7 @@ fn c0_plain_char_retains_source_types_and_unsigned_byte_lowering() {
 }
 
 #[test]
-fn c0_plain_char_rejects_unsigned_char_pointer_aliasing() {
+fn c_plain_char_rejects_unsigned_char_pointer_aliasing() {
     // GCC and Clang refuse these by default: pointers to character pointers,
     // a retyping pointer-to-pointer cast, `?:` arms whose common type would
     // be `void *`, a subtraction of distinct pointer types, and a character
@@ -831,9 +840,9 @@ fn c0_plain_char_rejects_unsigned_char_pointer_aliasing() {
 }
 
 #[test]
-fn c0_character_pointer_conversions_lower_as_explicit_casts() {
+fn c_character_pointer_conversions_lower_as_explicit_casts() {
     use crate::languages::c::target::CTarget;
-    use syntax::{C0Expression, C0Type, PlainChar};
+    use syntax::{CExpression, InterfaceType, PlainChar};
     // GCC and Clang accept each of these with only a `-Wpointer-sign` (or,
     // for a comparison, `-Wcompare-distinct-pointer-types`) warning.
     for source in [
@@ -863,29 +872,29 @@ fn c0_character_pointer_conversions_lower_as_explicit_casts() {
     }
     // The conversion is the cast to the destination type, which keeps the
     // source's const view.
-    for (source, target, c_type, pointee_constant) in [
+    for (source, target, interface_type, pointee_constant) in [
         (
             "char *f(unsigned char *q) { return q; }",
             CTarget::X86_64LinuxUserspace,
-            C0Type::CharPointer(PlainChar::Signed),
+            InterfaceType::CharPointer(PlainChar::Signed),
             false,
         ),
         (
             "char *f(unsigned char *q) { return q; }",
             CTarget::X86_64LinuxKernel,
-            C0Type::CharPointer(PlainChar::Unsigned),
+            InterfaceType::CharPointer(PlainChar::Unsigned),
             false,
         ),
         (
             "uint8 *f() { return \"ok\"; }",
             CTarget::X86_64LinuxUserspace,
-            C0Type::UInt8Pointer,
+            InterfaceType::UInt8Pointer,
             false,
         ),
         (
             "const signed char *f(const unsigned char *q) { return q; }",
             CTarget::X86_64LinuxUserspace,
-            C0Type::Int8Pointer,
+            InterfaceType::Int8Pointer,
             true,
         ),
     ] {
@@ -896,14 +905,14 @@ fn c0_character_pointer_conversions_lower_as_explicit_casts() {
         assert!(
             matches!(
                 returned,
-                C0Expression::Cast {
-                    c_type: actual,
+                CExpression::Cast {
+                    interface_type: actual,
                     struct_name: None,
                     pointee_volatile: false,
                     pointee_constant: actual_constant,
                     explicit_qualification: false,
                     ..
-                } if *actual == c_type && *actual_constant == pointee_constant
+                } if *actual == interface_type && *actual_constant == pointee_constant
             ),
             "{source}: {returned:?}"
         );
@@ -915,7 +924,7 @@ fn c0_character_pointer_conversions_lower_as_explicit_casts() {
 }
 
 #[test]
-fn c0_plain_char_declaration_signatures_remain_distinct() {
+fn c_plain_char_declaration_signatures_remain_distinct() {
     for source in [
         "void f(char *p); void f(unsigned char *p);",
         "char *f(); unsigned char *f();",
@@ -928,8 +937,8 @@ fn c0_plain_char_declaration_signatures_remain_distinct() {
 }
 
 #[test]
-fn c0_plain_char_inline_call_assignments_preserve_source_compatibility() {
-    // A mangled inline call keeps its source return type, so assigning its
+fn c_plain_char_inline_call_assignments_preserve_source_compatibility() {
+    // A translation-unit-local call keeps its source return type, so assigning its
     // `char *` result to an `unsigned char *` converts it as by a cast.
     for body in [
         "unsigned char *q = identity(p);",
@@ -945,7 +954,7 @@ fn c0_plain_char_inline_call_assignments_preserve_source_compatibility() {
         "static inline char **identity(char **p) { return p; } void use(char **p) { unsigned char **q = identity(p); }",
         "inline.c",
     )
-    .expect_err("mangled inline calls must retain source return types");
+    .expect_err("translation-unit-local calls must retain source return types");
     assert!(
         error.message().contains("incompatible C pointer types"),
         "{}",
@@ -955,12 +964,12 @@ fn c0_plain_char_inline_call_assignments_preserve_source_compatibility() {
         "static inline char *identity(char *p) { return p; } char *use(char *p) { char *q = identity(p); q = identity(p); return q; }",
         "inline.c",
     ).expect("matching inline call assignments should remain supported");
-    assert!(functions[0].name().contains("#inline:"));
+    assert_eq!(functions[0].name(), r#""inline.c"::identity"#);
 }
 
 #[test]
-fn c0_plain_char_qualified_pointee_casts_preserve_read_only_views() {
-    use syntax::{C0Expression, C0Statement, C0Type};
+fn c_plain_char_qualified_pointee_casts_preserve_read_only_views() {
+    use syntax::{CExpression, CStatement, InterfaceType};
     let functions = syntax::parse_functions_for_target(
         "const char *view(char *p) { return (const char *)p; }",
         crate::languages::c::target::CTarget::X86_64LinuxKernel,
@@ -968,9 +977,11 @@ fn c0_plain_char_qualified_pointee_casts_preserve_read_only_views() {
     .expect("a const-qualified pointee cast should parse");
     assert!(matches!(
         functions[0].body(),
-        C0Statement::Return(
-            C0Expression::Cast {
-                c_type: C0Type::CharPointer(crate::languages::c::syntax::PlainChar::Unsigned),
+        CStatement::Return(
+            CExpression::Cast {
+                interface_type: InterfaceType::CharPointer(
+                    crate::languages::c::syntax::PlainChar::Unsigned
+                ),
                 pointee_constant: true,
                 ..
             },
@@ -978,7 +989,7 @@ fn c0_plain_char_qualified_pointee_casts_preserve_read_only_views() {
         )
     ));
 
-    crate::surface::verify_c0_sources(
+    crate::surface::verify_c_sources(
         r#"
         target "x86_64-unknown-linux-gnu";
         mode "kernel";
@@ -998,7 +1009,7 @@ fn c0_plain_char_qualified_pointee_casts_preserve_read_only_views() {
 }
 
 #[test]
-fn c0_plain_char_qualified_pointer_casts_reject_unsupported_qualifiers_and_writes() {
+fn c_plain_char_qualified_pointer_casts_reject_unsupported_qualifiers_and_writes() {
     for source in [
         "char *f(char *p) { return (char * const)p; }",
         "char *f(char *p) { return (volatile char *)p; }",
@@ -1029,7 +1040,7 @@ fn c0_plain_char_qualified_pointer_casts_reject_unsupported_qualifiers_and_write
 }
 
 #[test]
-fn c0_function_declarations_reject_conflicting_pointee_const_parameters() {
+fn c_function_declarations_reject_conflicting_pointee_const_parameters() {
     let error = syntax::parse_functions(
         "int32 read(const int32 *p); int32 read(int32 *p) { return p[0]; }",
     )
@@ -1043,53 +1054,53 @@ fn c0_function_declarations_reject_conflicting_pointee_const_parameters() {
 }
 
 #[test]
-fn c0_plain_char_unsigned_promotion_verifies() {
-    crate::surface::verify_c0_sources(
+fn c_plain_char_unsigned_promotion_verifies() {
+    crate::surface::verify_c_sources(
         r#"
         target "x86_64-unknown-linux-gnu";
         mode "kernel";
         verifying "char.c";
-        int promote() { ensures result == 256 by auto(); }
-        int compare() { ensures result == 1 by auto(); }
+        int promote() { ensures result == 256; }
+        int compare() { ensures result == 1; }
         "#,
         &[("char.c", "int promote() { char c = 255; return c + 1; } int compare() { char c = 255; return c > 0; }")],
     ).expect("plain char must promote as an unsigned byte to int");
 }
 
 #[test]
-fn c0_plain_char_explicit_byte_pointer_casts_preserve_source_identity() {
-    use syntax::{C0Expression, C0Statement, C0Type};
+fn c_plain_char_explicit_byte_pointer_casts_preserve_source_identity() {
+    use syntax::{CExpression, CStatement, InterfaceType};
     let functions = syntax::parse_functions_for_target(
         "char *to_char(unsigned char *q) { return (char *)q; } unsigned char *to_byte(char *p) { return (unsigned char *)p; }",
         crate::languages::c::target::CTarget::X86_64LinuxKernel,
     ).expect("explicit casts between one-level byte pointers are valid C");
     for (function, expected) in functions.iter().zip([
-        C0Type::CharPointer(crate::languages::c::syntax::PlainChar::Unsigned),
-        C0Type::UInt8Pointer,
+        InterfaceType::CharPointer(crate::languages::c::syntax::PlainChar::Unsigned),
+        InterfaceType::UInt8Pointer,
     ]) {
         assert!(
-            matches!(function.body(), C0Statement::Return(C0Expression::Cast { c_type, .. }, _) if *c_type == expected)
+            matches!(function.body(), CStatement::Return(CExpression::Cast { interface_type, .. }, _) if *interface_type == expected)
         );
     }
-    crate::surface::verify_c0_sources(
+    crate::surface::verify_c_sources(
         r#"
         target "x86_64-unknown-linux-gnu";
         mode "kernel";
         verifying "cast.c";
-        int to_char() { ensures result == 255 by auto(); }
-        int to_byte() { ensures result == 255 by auto(); }
+        int to_char() { ensures result == 255; }
+        int to_byte() { ensures result == 255; }
         "#,
         &[("cast.c", "int to_char() { unsigned char b = 255; char *p = (char *)&b; return *p; } int to_byte() { char b = 255; unsigned char *p = (unsigned char *)&b; return *p; }")],
     ).expect("explicit byte pointer casts preserve byte memory semantics");
 }
 
 #[test]
-fn c0_plain_char_cross_file_signatures_remain_distinct() {
-    crate::surface::verify_c0_sources(
+fn c_plain_char_cross_file_signatures_remain_distinct() {
+    crate::surface::verify_c_sources(
         r#"
         verifying "a.c";
         verifying "b.c";
-        int f(char *p) { ensures result == 0 by auto(); }
+        int f(char *p) { ensures result == 0; }
         "#,
         &[
             ("a.c", "int f(char *p) { return 0; }"),
@@ -1103,7 +1114,7 @@ fn c0_plain_char_cross_file_signatures_remain_distinct() {
 }
 
 #[test]
-fn c0_small_volatile_model_preserves_metadata_and_access_facts() {
+fn c_small_volatile_model_preserves_metadata_and_access_facts() {
     let functions = syntax::parse_functions(
         r#"
         volatile int32 global_value = 3;
@@ -1132,33 +1143,33 @@ fn c0_small_volatile_model_preserves_metadata_and_access_facts() {
     assert!(read_twice.parameters()[0].is_volatile());
     let kernel = read_twice.to_kernel_function();
     assert!(kernel.parameters()[0].is_volatile());
-    let volatile_read_names = |execution: &crate::kernel::SymbolicCExecution| {
+    let volatile_read_ids = |execution: &crate::kernel::SymbolicExecution| {
         execution.paths()[0]
             .facts()
             .iter()
             .filter_map(|fact| match fact.proposition() {
-                crate::kernel::Proposition::Predicate { name, .. }
-                    if name.starts_with("__click_volatile_read_") =>
+                crate::kernel::Proposition::VolatileAccess(event)
+                    if event.kind == crate::kernel::VolatileAccessKind::Read =>
                 {
-                    Some(name.clone())
+                    Some(event.id)
                 }
                 _ => None,
             })
             .collect::<Vec<_>>()
     };
-    let execution = crate::kernel::prove_symbolic_c_function_execution_paths(
-        crate::kernel::CState::new(),
+    let execution = crate::kernel::prove_symbolic_program_function_execution_paths(
+        crate::kernel::ExecutionState::new(),
         kernel,
-        vec![crate::kernel::c_int32_literal(7)],
+        vec![crate::kernel::program_expression::int32_literal(7)],
         crate::kernel::PureFactContext::new(),
     );
     assert_eq!(execution.paths().len(), 1);
-    let accesses = volatile_read_names(&execution);
+    let accesses = volatile_read_ids(&execution);
     assert_eq!(accesses.len(), 2);
     assert_ne!(accesses[0], accesses[1]);
 
-    let global_execution = crate::kernel::prove_symbolic_c_function_execution_paths(
-        crate::kernel::CState::new(),
+    let global_execution = crate::kernel::prove_symbolic_program_function_execution_paths(
+        crate::kernel::ExecutionState::new(),
         functions[1].to_kernel_function(),
         Vec::new(),
         crate::kernel::PureFactContext::new(),
@@ -1166,7 +1177,7 @@ fn c0_small_volatile_model_preserves_metadata_and_access_facts() {
     // A mutable volatile global is current state at ordinary entry, so two
     // reads may observe distinct values and produce two symbolic paths.
     assert_eq!(global_execution.paths().len(), 2);
-    assert_eq!(volatile_read_names(&global_execution).len(), 2);
+    assert_eq!(volatile_read_ids(&global_execution).len(), 2);
 
     let static_function = &functions[2];
     assert!(
@@ -1178,18 +1189,18 @@ fn c0_small_volatile_model_preserves_metadata_and_access_facts() {
             .is_volatile()
     );
     assert!(static_function.to_kernel_function().static_variables()[0].is_volatile());
-    let static_execution = crate::kernel::prove_symbolic_c_function_execution_paths(
-        crate::kernel::CState::new(),
+    let static_execution = crate::kernel::prove_symbolic_program_function_execution_paths(
+        crate::kernel::ExecutionState::new(),
         static_function.to_kernel_function(),
         Vec::new(),
         crate::kernel::PureFactContext::new(),
     );
     assert_eq!(static_execution.paths().len(), 1);
-    assert_eq!(volatile_read_names(&static_execution).len(), 1);
+    assert_eq!(volatile_read_ids(&static_execution).len(), 1);
 }
 
 #[test]
-fn c0_small_volatile_model_rejects_unsupported_pointer_depth() {
+fn c_small_volatile_model_rejects_unsupported_pointer_depth() {
     for (source, expected) in [
         (
             r#"
@@ -1240,7 +1251,7 @@ fn c0_small_volatile_model_rejects_unsupported_pointer_depth() {
 }
 
 #[test]
-fn c0_pointer_volatile_accesses_preserve_pointee_metadata_and_order() {
+fn c_pointer_volatile_accesses_preserve_pointee_metadata_and_order() {
     let functions = syntax::parse_functions(
         r#"
         int32 pointer_access() {
@@ -1264,8 +1275,8 @@ fn c0_pointer_volatile_accesses_preserve_pointee_metadata_and_order() {
     assert!(!kernel_parameter.is_volatile());
     assert!(kernel_parameter.pointee_is_volatile());
 
-    let execution = crate::kernel::prove_symbolic_c_function_execution_paths(
-        crate::kernel::CState::new(),
+    let execution = crate::kernel::prove_symbolic_program_function_execution_paths(
+        crate::kernel::ExecutionState::new(),
         functions[0].to_kernel_function(),
         Vec::new(),
         crate::kernel::PureFactContext::new(),
@@ -1275,23 +1286,19 @@ fn c0_pointer_volatile_accesses_preserve_pointee_metadata_and_order() {
         .facts()
         .iter()
         .filter_map(|fact| match fact.proposition() {
-            crate::kernel::Proposition::Predicate { name, .. }
-                if name.starts_with("__click_volatile_") =>
-            {
-                Some(name.as_str())
-            }
+            crate::kernel::Proposition::VolatileAccess(event) => Some(event.clone()),
             _ => None,
         })
         .collect::<Vec<_>>();
     assert_eq!(accesses.len(), 4);
-    assert!(accesses[0].starts_with("__click_volatile_write_"));
-    assert!(accesses[1].starts_with("__click_volatile_read_"));
-    assert!(accesses[2].starts_with("__click_volatile_write_"));
-    assert!(accesses[3].starts_with("__click_volatile_read_"));
+    assert_eq!(accesses[0].kind, crate::kernel::VolatileAccessKind::Write);
+    assert_eq!(accesses[1].kind, crate::kernel::VolatileAccessKind::Read);
+    assert_eq!(accesses[2].kind, crate::kernel::VolatileAccessKind::Write);
+    assert_eq!(accesses[3].kind, crate::kernel::VolatileAccessKind::Read);
 }
 
 #[test]
-fn c0_pointer_object_volatile_accesses_preserve_pointer_provenance() {
+fn c_pointer_object_volatile_accesses_preserve_pointer_provenance() {
     let functions = syntax::parse_functions(
         r#"
         struct node { int32 value; };
@@ -1318,18 +1325,18 @@ fn c0_pointer_object_volatile_accesses_preserve_pointer_provenance() {
     let indirect_body = format!("{:?}", functions[1].body());
     assert!(indirect_body.matches("pointee_volatile: true").count() >= 2);
 
-    let node_pointer = crate::kernel::Pointer {
-        block: crate::kernel::PointerBlock::ExternalArgument,
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
-    let node = crate::kernel::CValue::typed_pointer(
-        node_pointer.clone(),
-        crate::kernel::CType::Int32Pointer,
+    let node_pointer = crate::kernel::Address::new(
+        crate::kernel::AddressBase::ExternalArgument,
+        crate::kernel::AddressOffset::constant(0),
     );
-    let direct_execution = crate::kernel::prove_symbolic_c_function_execution_paths(
-        crate::kernel::CState::new(),
+    let node = crate::kernel::ProgramValue::typed_pointer(
+        node_pointer.clone(),
+        crate::kernel::ProgramType::Int32Pointer,
+    );
+    let direct_execution = crate::kernel::prove_symbolic_program_function_execution_paths(
+        crate::kernel::ExecutionState::new(),
         functions[0].to_kernel_function(),
-        vec![crate::kernel::CExpression::Value(
+        vec![crate::kernel::ProgramExpression::value(
             node.clone().with_pointer_object_class(
                 functions[0].to_kernel_function().parameters()[0].pointee_class(),
             ),
@@ -1343,17 +1350,16 @@ fn c0_pointer_object_volatile_accesses_preserve_pointer_provenance() {
         .filter(|fact| {
             matches!(
                 fact.proposition(),
-                crate::kernel::Proposition::Predicate { name, .. }
-                    if name.starts_with("__click_volatile_")
+                crate::kernel::Proposition::VolatileAccess(_)
             )
         })
         .count();
     assert_eq!(direct_accesses, 2);
 
-    let indirect_execution = crate::kernel::prove_symbolic_c_function_execution_paths(
-        crate::kernel::CState::new(),
+    let indirect_execution = crate::kernel::prove_symbolic_program_function_execution_paths(
+        crate::kernel::ExecutionState::new(),
         functions[1].to_kernel_function(),
-        vec![crate::kernel::CExpression::Value(node)],
+        vec![crate::kernel::ProgramExpression::value(node)],
         crate::kernel::PureFactContext::new(),
     );
     assert_eq!(indirect_execution.paths().len(), 1);
@@ -1361,29 +1367,25 @@ fn c0_pointer_object_volatile_accesses_preserve_pointer_provenance() {
         .facts()
         .iter()
         .filter_map(|fact| match fact.proposition() {
-            crate::kernel::Proposition::Predicate { name, .. }
-                if name.starts_with("__click_volatile_") =>
-            {
-                Some(name.as_str())
-            }
+            crate::kernel::Proposition::VolatileAccess(event) => Some(event.clone()),
             _ => None,
         })
         .collect::<Vec<_>>();
     assert_eq!(accesses.len(), 5);
-    assert!(accesses[0].starts_with("__click_volatile_write_"));
-    assert!(accesses[1].starts_with("__click_volatile_write_"));
-    assert!(accesses[2].starts_with("__click_volatile_read_"));
-    assert!(accesses[3].starts_with("__click_volatile_write_"));
-    assert!(accesses[4].starts_with("__click_volatile_read_"));
+    assert_eq!(accesses[0].kind, crate::kernel::VolatileAccessKind::Write);
+    assert_eq!(accesses[1].kind, crate::kernel::VolatileAccessKind::Write);
+    assert_eq!(accesses[2].kind, crate::kernel::VolatileAccessKind::Read);
+    assert_eq!(accesses[3].kind, crate::kernel::VolatileAccessKind::Write);
+    assert_eq!(accesses[4].kind, crate::kernel::VolatileAccessKind::Read);
 
     let mut proposition = indirect_execution.paths()[0].theorem().proposition();
     while let crate::kernel::Proposition::Implies(_, body) = proposition {
         proposition = body;
     }
-    let crate::kernel::Proposition::CFunctionExecutes {
+    let crate::kernel::Proposition::ProgramFunctionVerifies {
         outcome:
-            crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::CValue::Pointer(pointer),
+            crate::kernel::FunctionOutcome::Return {
+                value: retained_result,
                 ..
             },
         ..
@@ -1391,12 +1393,21 @@ fn c0_pointer_object_volatile_accesses_preserve_pointer_provenance() {
     else {
         panic!("pointer-valued volatile accesses should preserve the return pointer")
     };
-    assert_eq!(pointer.pointer(), &node_pointer);
-    assert_eq!(pointer.c_type(), crate::kernel::CType::Int32Pointer);
+    let crate::kernel::ProgramValue::Pointer(pointer) = retained_result
+        .native_payload()
+        .expect("native Pointer payload")
+    else {
+        panic!("expected Pointer result");
+    };
+    assert_eq!(pointer.address(), &node_pointer);
+    assert_eq!(
+        pointer.program_type(),
+        crate::kernel::ProgramType::Int32Pointer
+    );
 }
 
 #[test]
-fn c0_collects_scalar_file_scope_globals() {
+fn c_collects_scalar_file_scope_globals() {
     let functions = syntax::parse_functions(
         r#"
         int32 counter = 3;
@@ -1416,19 +1427,24 @@ fn c0_collects_scalar_file_scope_globals() {
     let global = &functions[0].globals()["counter"];
     assert!(global.is_defined());
     assert!(!global.is_tentative());
-    assert_eq!(global.c_type(), syntax::C0Type::Int32);
     assert_eq!(
-        functions[1].to_kernel_function().global_variables()[0].initial_value(),
-        &crate::kernel::int32(3)
+        global.interface_type(),
+        crate::languages::interface::InterfaceType::Int32
     );
-    assert_eq!(
-        functions[0].to_kernel_function().global_variables()[1].initial_value(),
-        &crate::kernel::uint16(0)
+    assert_retained_integer_initializer(
+        functions[1].to_kernel_function().global_variables()[0].retained_initializer(),
+        MachineIntegerType::Int32,
+        3,
+    );
+    assert_retained_integer_initializer(
+        functions[0].to_kernel_function().global_variables()[1].retained_initializer(),
+        MachineIntegerType::UInt16,
+        0,
     );
 }
 
 #[test]
-fn c0_coalesces_tentative_scalar_declarations_before_initialization() {
+fn c_coalesces_tentative_scalar_declarations_before_initialization() {
     let functions = syntax::parse_functions_for_source(
         r#"
         extern int32 counter;
@@ -1446,9 +1462,10 @@ fn c0_coalesces_tentative_scalar_declarations_before_initialization() {
     let counter = &functions[0].globals()["counter"];
     assert!(counter.is_defined());
     assert!(counter.is_tentative());
-    assert_eq!(
-        functions[0].to_kernel_function().global_variables()[0].initial_value(),
-        &crate::kernel::int32(0)
+    assert_retained_integer_initializer(
+        functions[0].to_kernel_function().global_variables()[0].retained_initializer(),
+        MachineIntegerType::Int32,
+        0,
     );
 
     let initialized = syntax::parse_functions_for_source(
@@ -1467,14 +1484,15 @@ fn c0_coalesces_tentative_scalar_declarations_before_initialization() {
     let counter = &initialized[0].globals()["counter"];
     assert!(counter.is_defined());
     assert!(!counter.is_tentative());
-    assert_eq!(
-        initialized[0].to_kernel_function().global_variables()[0].initial_value(),
-        &crate::kernel::int32(7)
+    assert_retained_integer_initializer(
+        initialized[0].to_kernel_function().global_variables()[0].retained_initializer(),
+        MachineIntegerType::Int32,
+        7,
     );
 }
 
 #[test]
-fn c0_lowers_static_address_initializers_with_pointer_provenance() {
+fn c_lowers_static_address_initializers_with_pointer_provenance() {
     let functions = syntax::parse_functions_for_source(
         r#"
         int32 target = 3;
@@ -1506,20 +1524,22 @@ fn c0_lowers_static_address_initializers_with_pointer_provenance() {
             .pointee_is_constant()
     );
 
-    let expected_pointer = crate::kernel::CMemory::global_pointer("target");
+    let expected_pointer = crate::kernel::SymbolicMemory::global_pointer("target");
     let kernel = function.to_kernel_function();
     let global = kernel
         .global_variables()
         .iter()
         .find(|global| global.name() == "alias")
         .expect("kernel global address initializer");
-    let global_value = global.initial_value();
-    let crate::kernel::CValue::Pointer(global_pointer) = global_value else {
-        panic!("global address initializer should lower to a pointer value");
-    };
-    assert_eq!(global_pointer.pointer(), &expected_pointer);
-    assert_eq!(global_pointer.c_type(), crate::kernel::CType::Int32Pointer);
-    assert!(global_pointer.pointee_constant());
+    let global_pointer = global
+        .retained_initializer()
+        .pointer()
+        .expect("global address initializer should lower to a pointer value");
+    assert_eq!(global_pointer.address(), &expected_pointer);
+    assert_eq!(
+        global_pointer.program_type(),
+        crate::kernel::ProgramType::Int32Pointer
+    );
 
     let private_target = &function.globals()["private_target"];
     let private_alias = kernel
@@ -1527,32 +1547,37 @@ fn c0_lowers_static_address_initializers_with_pointer_provenance() {
         .iter()
         .find(|global| global.name() == "private_alias")
         .expect("kernel file-static pointer initializer");
-    let crate::kernel::CValue::Pointer(private_pointer) = private_alias.initial_value() else {
-        panic!("file-static address initializer should lower to a pointer value");
-    };
+    let private_pointer = private_alias
+        .retained_initializer()
+        .pointer()
+        .expect("file-static address initializer should lower to a pointer value");
     assert_eq!(
-        private_pointer.pointer(),
-        &crate::kernel::CMemory::global_pointer(private_target.kernel_name())
+        private_pointer.address(),
+        &crate::kernel::SymbolicMemory::global_pointer(private_target.kernel_name())
     );
-    assert_eq!(private_pointer.c_type(), crate::kernel::CType::Int32Pointer);
-    assert!(!private_pointer.pointee_constant());
+    assert_eq!(
+        private_pointer.program_type(),
+        crate::kernel::ProgramType::Int32Pointer
+    );
 
     let static_local = kernel
         .static_variables()
         .iter()
         .find(|static_local| static_local.source_name() == "local_alias")
         .expect("kernel static address initializer");
-    let static_value = static_local.initial_value();
-    let crate::kernel::CValue::Pointer(static_pointer) = static_value else {
-        panic!("static address initializer should lower to a pointer value");
-    };
-    assert_eq!(static_pointer.pointer(), &expected_pointer);
-    assert_eq!(static_pointer.c_type(), crate::kernel::CType::Int32Pointer);
-    assert!(static_pointer.pointee_constant());
+    let static_pointer = static_local
+        .retained_initializer()
+        .pointer()
+        .expect("static address initializer should lower to a pointer value");
+    assert_eq!(static_pointer.address(), &expected_pointer);
+    assert_eq!(
+        static_pointer.program_type(),
+        crate::kernel::ProgramType::Int32Pointer
+    );
 }
 
 #[test]
-fn c0_links_static_address_dependencies_after_later_definitions() {
+fn c_links_static_address_dependencies_after_later_definitions() {
     let functions = syntax::parse_functions(
         r#"
         extern int32 target;
@@ -1582,12 +1607,13 @@ fn c0_links_static_address_dependencies_after_later_definitions() {
         .iter()
         .find(|global| global.name() == "alias")
         .expect("linked alias definition");
-    let crate::kernel::CValue::Pointer(alias_pointer) = alias.initial_value() else {
-        panic!("alias should have an address initializer");
-    };
+    let alias_pointer = alias
+        .retained_initializer()
+        .pointer()
+        .expect("alias should have an address initializer");
     assert_eq!(
-        alias_pointer.pointer(),
-        &crate::kernel::CMemory::global_pointer("target")
+        alias_pointer.address(),
+        &crate::kernel::SymbolicMemory::global_pointer("target")
     );
 
     let alias_ref = kernel
@@ -1595,26 +1621,28 @@ fn c0_links_static_address_dependencies_after_later_definitions() {
         .iter()
         .find(|global| global.name() == "alias_ref")
         .expect("linked alias_ref definition");
-    let crate::kernel::CValue::Pointer(alias_ref_pointer) = alias_ref.initial_value() else {
-        panic!("alias_ref should have an address initializer");
-    };
+    let alias_ref_pointer = alias_ref
+        .retained_initializer()
+        .pointer()
+        .expect("alias_ref should have an address initializer");
     assert_eq!(
-        alias_ref_pointer.pointer(),
-        &crate::kernel::CMemory::global_pointer("alias")
+        alias_ref_pointer.address(),
+        &crate::kernel::SymbolicMemory::global_pointer("alias")
     );
-    assert_eq!(
+    assert_retained_integer_initializer(
         kernel
             .global_variables()
             .iter()
             .find(|global| global.name() == "target")
             .expect("linked target definition")
-            .initial_value(),
-        &crate::kernel::int32(7)
+            .retained_initializer(),
+        MachineIntegerType::Int32,
+        7,
     );
 }
 
 #[test]
-fn c0_rejects_static_address_initializers_that_discard_const() {
+fn c_rejects_static_address_initializers_that_discard_const() {
     let error = syntax::parse_functions(
         "const int32 target = 3; int32 *alias = &target; int32 read() { return *alias; }",
     )
@@ -1627,7 +1655,7 @@ fn c0_rejects_static_address_initializers_that_discard_const() {
 }
 
 #[test]
-fn c0_lowers_static_subobject_address_initializers_with_byte_offsets() {
+fn c_lowers_static_subobject_address_initializers_with_byte_offsets() {
     let functions = syntax::parse_functions_for_source(
         r#"
         struct state {
@@ -1660,12 +1688,13 @@ fn c0_lowers_static_subobject_address_initializers_with_byte_offsets() {
         .iter()
         .find(|global| global.name() == "table_middle")
         .expect("array-element address initializer");
-    let crate::kernel::CValue::Pointer(table_middle_pointer) = table_middle.initial_value() else {
-        panic!("array-element address initializer should lower to a pointer value");
-    };
+    let table_middle_pointer = table_middle
+        .retained_initializer()
+        .pointer()
+        .expect("array-element address initializer should lower to a pointer value");
     assert_eq!(
-        table_middle_pointer.pointer(),
-        &crate::kernel::CMemory::global_pointer("table").offset_by_bytes(4)
+        table_middle_pointer.address(),
+        &crate::kernel::SymbolicMemory::global_pointer("table").offset_by_bytes(4)
     );
 
     let shared_layout = function.structs()["state"].clone();
@@ -1686,12 +1715,13 @@ fn c0_lowers_static_subobject_address_initializers_with_byte_offsets() {
             .iter()
             .find(|global| global.name() == name)
             .expect("struct-field address initializer");
-        let crate::kernel::CValue::Pointer(pointer) = global.initial_value() else {
-            panic!("struct-field address initializer should lower to a pointer value");
-        };
+        let pointer = global
+            .retained_initializer()
+            .pointer()
+            .expect("struct-field address initializer should lower to a pointer value");
         assert_eq!(
-            pointer.pointer(),
-            &crate::kernel::CMemory::global_pointer("shared").offset_by_bytes(offset)
+            pointer.address(),
+            &crate::kernel::SymbolicMemory::global_pointer("shared").offset_by_bytes(offset)
         );
     }
 
@@ -1700,17 +1730,18 @@ fn c0_lowers_static_subobject_address_initializers_with_byte_offsets() {
         .iter()
         .find(|static_local| static_local.source_name() == "local_value")
         .expect("static struct-field address initializer");
-    let crate::kernel::CValue::Pointer(pointer) = local_value.initial_value() else {
-        panic!("static struct-field address initializer should lower to a pointer value");
-    };
+    let pointer = local_value
+        .retained_initializer()
+        .pointer()
+        .expect("static struct-field address initializer should lower to a pointer value");
     assert_eq!(
-        pointer.pointer(),
-        &crate::kernel::CMemory::global_pointer("shared").offset_by_bytes(value_offset)
+        pointer.address(),
+        &crate::kernel::SymbolicMemory::global_pointer("shared").offset_by_bytes(value_offset)
     );
 }
 
 #[test]
-fn c0_rejects_static_subobject_address_initializers_that_discard_const() {
+fn c_rejects_static_subobject_address_initializers_that_discard_const() {
     let error = syntax::parse_functions(
         r#"
         const int32 table[2] = {1, 2};
@@ -1727,7 +1758,7 @@ fn c0_rejects_static_subobject_address_initializers_that_discard_const() {
 }
 
 #[test]
-fn c0_rejects_dynamic_static_subobject_address_initializers() {
+fn c_rejects_dynamic_static_subobject_address_initializers() {
     let error = syntax::parse_functions(
         r#"
         int32 table[2] = {1, 2};
@@ -1746,17 +1777,17 @@ fn c0_rejects_dynamic_static_subobject_address_initializers() {
 
 /// The statements a function body holds, apart from the sequencing nodes
 /// that join them.
-fn c0_statement_count(statement: &syntax::C0Statement) -> usize {
+fn c_statement_count(statement: &syntax::CStatement) -> usize {
     match statement {
-        syntax::C0Statement::Seq(first, second) => {
-            c0_statement_count(first) + c0_statement_count(second)
+        syntax::CStatement::Seq(first, second) => {
+            c_statement_count(first) + c_statement_count(second)
         }
         _ => 1,
     }
 }
 
 #[test]
-fn c0_collects_file_scope_scalar_arrays() {
+fn c_collects_file_scope_scalar_arrays() {
     let functions = syntax::parse_functions(
         r#"
         int32 table[3] = {1, 2};
@@ -1771,7 +1802,10 @@ fn c0_collects_file_scope_scalar_arrays() {
     assert_eq!(functions[0].global_arrays().len(), 2);
     let table = &functions[0].global_arrays()["table"];
     assert!(!table.is_tentative());
-    assert_eq!(table.element_type(), syntax::C0Type::Int32);
+    assert_eq!(
+        table.element_type(),
+        crate::languages::interface::InterfaceType::Int32
+    );
     assert_eq!(table.length(), 3);
     assert_eq!(
         table
@@ -1780,9 +1814,9 @@ fn c0_collects_file_scope_scalar_arrays() {
             .as_deref(),
         Some(
             [
-                syntax::C0Expression::Int32Literal(1),
-                syntax::C0Expression::Int32Literal(2),
-                syntax::C0Expression::Int32Literal(0),
+                syntax::CExpression::Int32Literal(1),
+                syntax::CExpression::Int32Literal(2),
+                syntax::CExpression::Int32Literal(0),
             ]
             .as_slice()
         )
@@ -1794,7 +1828,10 @@ fn c0_collects_file_scope_scalar_arrays() {
         .find(|array| array.name() == "table")
         .expect("kernel table metadata");
     assert_eq!(kernel_table.name(), "table");
-    assert_eq!(kernel_table.element_type(), crate::kernel::CType::Int32);
+    assert_eq!(
+        kernel_table.element_type(),
+        crate::kernel::ProgramType::Int32
+    );
     assert_eq!(kernel_table.length(), 3);
     assert_eq!(
         kernel_table.initial_values().dense_values(),
@@ -1807,7 +1844,7 @@ fn c0_collects_file_scope_scalar_arrays() {
 }
 
 #[test]
-fn c0_collects_multidimensional_file_scope_scalar_arrays() {
+fn c_collects_multidimensional_file_scope_scalar_arrays() {
     let functions = syntax::parse_functions(
         r#"
         int32 values[2][3] = {{1, 2}, {3, 4}};
@@ -1830,12 +1867,12 @@ fn c0_collects_multidimensional_file_scope_scalar_arrays() {
             .as_deref(),
         Some(
             [
-                syntax::C0Expression::Int32Literal(1),
-                syntax::C0Expression::Int32Literal(2),
-                syntax::C0Expression::Int32Literal(0),
-                syntax::C0Expression::Int32Literal(3),
-                syntax::C0Expression::Int32Literal(4),
-                syntax::C0Expression::Int32Literal(0),
+                syntax::CExpression::Int32Literal(1),
+                syntax::CExpression::Int32Literal(2),
+                syntax::CExpression::Int32Literal(0),
+                syntax::CExpression::Int32Literal(3),
+                syntax::CExpression::Int32Literal(4),
+                syntax::CExpression::Int32Literal(0),
             ]
             .as_slice()
         )
@@ -1860,7 +1897,7 @@ fn c0_collects_multidimensional_file_scope_scalar_arrays() {
 }
 
 #[test]
-fn c0_rejects_wrong_number_of_global_array_indices() {
+fn c_rejects_wrong_number_of_global_array_indices() {
     let error =
         syntax::parse_functions("int32 values[2][3]; int32 read_values() { return values[1]; }")
             .expect_err("multidimensional global arrays require every index");
@@ -1874,7 +1911,7 @@ fn c0_rejects_wrong_number_of_global_array_indices() {
 }
 
 #[test]
-fn c0_infers_file_scope_scalar_array_bounds() {
+fn c_infers_file_scope_scalar_array_bounds() {
     let functions = syntax::parse_functions_for_source(
         r#"
         int32 values[] = {1, 2, 3};
@@ -1901,9 +1938,9 @@ fn c0_infers_file_scope_scalar_array_bounds() {
             .as_deref(),
         Some(
             [
-                syntax::C0Expression::Int32Literal(1),
-                syntax::C0Expression::Int32Literal(2),
-                syntax::C0Expression::Int32Literal(3),
+                syntax::CExpression::Int32Literal(1),
+                syntax::CExpression::Int32Literal(2),
+                syntax::CExpression::Int32Literal(3),
             ]
             .as_slice()
         )
@@ -1912,11 +1949,14 @@ fn c0_infers_file_scope_scalar_array_bounds() {
     let flags = &functions[0].global_arrays()["flags"];
     assert!(flags.is_file_static());
     assert_eq!(flags.length(), 3);
-    assert_eq!(flags.element_type(), syntax::C0Type::UInt8);
+    assert_eq!(
+        flags.element_type(),
+        crate::languages::interface::InterfaceType::UInt8
+    );
 }
 
 #[test]
-fn c0_coalesces_tentative_scalar_array_declarations_before_initialization() {
+fn c_coalesces_tentative_scalar_array_declarations_before_initialization() {
     let functions = syntax::parse_functions_for_source(
         r#"
         extern int32 table[3];
@@ -1974,7 +2014,7 @@ fn c0_coalesces_tentative_scalar_array_declarations_before_initialization() {
 }
 
 #[test]
-fn c0_rejects_conflicting_tentative_scalar_array_declarations() {
+fn c_rejects_conflicting_tentative_scalar_array_declarations() {
     for (source, expected) in [
         (
             r#"
@@ -2000,7 +2040,7 @@ fn c0_rejects_conflicting_tentative_scalar_array_declarations() {
 }
 
 #[test]
-fn c0_preserves_const_global_tables_and_pointer_views() {
+fn c_preserves_const_global_tables_and_pointer_views() {
     let functions = syntax::parse_functions(
         r#"
         const int32 table[3] = {2, 4, 6};
@@ -2032,7 +2072,7 @@ fn c0_preserves_const_global_tables_and_pointer_views() {
 }
 
 #[test]
-fn c0_headers_accept_const_global_table_declarations() {
+fn c_headers_accept_const_global_table_declarations() {
     syntax::validate_header(
         "extern const int32 table[3]; int32 read_table(const int32 *values);",
         &source::ExpandedLineMap::empty(),
@@ -2041,7 +2081,7 @@ fn c0_headers_accept_const_global_table_declarations() {
 }
 
 #[test]
-fn c0_rejects_const_global_and_pointer_view_writes() {
+fn c_rejects_const_global_and_pointer_view_writes() {
     for source in [
         r#"
         const int32 value = 1;
@@ -2068,7 +2108,7 @@ fn c0_rejects_const_global_and_pointer_view_writes() {
 }
 
 #[test]
-fn c0_preserves_const_aggregate_global_and_static_objects() {
+fn c_preserves_const_aggregate_global_and_static_objects() {
     let functions = syntax::parse_functions(
         r#"
         struct state {
@@ -2116,16 +2156,16 @@ fn c0_preserves_const_aggregate_global_and_static_objects() {
 }
 
 #[test]
-fn c0_const_aggregate_extern_declarations_must_match_definitions() {
-    let error = crate::surface::verify_c0_sources(
+fn c_const_aggregate_extern_declarations_must_match_definitions() {
+    let error = crate::surface::verify_c_sources(
         r#"
         verifying "state.c";
         verifying "reader.c";
         int32 state_value() {
-            ensures result == 7 by auto();
+            ensures result == 7;
         }
         int32 read() {
-            ensures result == 7 by auto();
+            ensures result == 7;
         }
         "#,
         &[
@@ -2152,7 +2192,7 @@ fn c0_const_aggregate_extern_declarations_must_match_definitions() {
 }
 
 #[test]
-fn c0_collects_file_scope_struct_aggregates() {
+fn c_collects_file_scope_struct_aggregates() {
     let functions = syntax::parse_functions(
         r#"
         struct state {
@@ -2188,7 +2228,7 @@ fn c0_collects_file_scope_struct_aggregates() {
         .iter()
         .find(|aggregate| aggregate.source_name() == "shared")
         .expect("kernel aggregate metadata");
-    assert_eq!(kernel_aggregate.kernel_name(), "shared");
+    assert_eq!(kernel_aggregate.kernel_name().named(), Some("shared"));
     assert_eq!(
         kernel_aggregate.layout().size_bytes(),
         aggregate.layout().size_bytes()
@@ -2197,7 +2237,7 @@ fn c0_collects_file_scope_struct_aggregates() {
 }
 
 #[test]
-fn c0_collects_static_struct_aggregates_with_stable_kernel_names() {
+fn c_collects_static_struct_aggregates_with_stable_kernel_names() {
     let functions = syntax::parse_functions(
         r#"
         struct state {
@@ -2221,7 +2261,7 @@ fn c0_collects_static_struct_aggregates_with_stable_kernel_names() {
         .expect("static aggregate metadata");
     assert_eq!(aggregate.name(), "state");
     assert_eq!(aggregate.struct_name(), "state");
-    assert_ne!(aggregate.kernel_name(), aggregate.name());
+    assert!(aggregate.kernel_name().static_id().is_some());
 
     let kernel_function = function.to_kernel_function();
     let kernel_aggregate = kernel_function
@@ -2235,7 +2275,7 @@ fn c0_collects_static_struct_aggregates_with_stable_kernel_names() {
 }
 
 #[test]
-fn c0_collects_aggregate_static_initializers() {
+fn c_collects_aggregate_static_initializers() {
     let functions = syntax::parse_functions(
         r#"
         struct state {
@@ -2258,15 +2298,18 @@ fn c0_collects_aggregate_static_initializers() {
     let global_initializers = global.initializer().expect("global initializer");
     assert_eq!(global_initializers.len(), 2);
     assert_eq!(global_initializers[0].offset_bytes(), 0);
-    assert_eq!(global_initializers[0].c_type(), syntax::C0Type::Int32);
+    assert_eq!(
+        global_initializers[0].interface_type(),
+        crate::languages::interface::InterfaceType::Int32
+    );
     assert!(matches!(
         global_initializers[0].value(),
-        syntax::C0Expression::Int32Literal(7)
+        syntax::CExpression::Int32Literal(7)
     ));
     assert_eq!(global_initializers[1].offset_bytes(), 4);
     assert!(matches!(
         global_initializers[1].value(),
-        syntax::C0Expression::Int32Literal(1)
+        syntax::CExpression::Int32Literal(1)
     ));
 
     let static_aggregate = function
@@ -2278,7 +2321,7 @@ fn c0_collects_aggregate_static_initializers() {
     assert_eq!(static_aggregate.initializer()[0].offset_bytes(), 0);
     assert!(matches!(
         static_aggregate.initializer()[0].value(),
-        syntax::C0Expression::Int32Literal(3)
+        syntax::CExpression::Int32Literal(3)
     ));
 
     let kernel_function = function.to_kernel_function();
@@ -2300,7 +2343,7 @@ fn c0_collects_aggregate_static_initializers() {
 }
 
 #[test]
-fn c0_collects_aggregate_arrays() {
+fn c_collects_aggregate_arrays() {
     let functions = syntax::parse_functions_for_source(
         r#"
         struct entry {
@@ -2331,7 +2374,10 @@ fn c0_collects_aggregate_arrays() {
     assert!(!global.is_tentative());
     assert!(!global.is_file_static());
     assert_eq!(global.length(), 2);
-    assert_eq!(global.c_type(), syntax::C0Type::UInt8Array(16));
+    assert_eq!(
+        global.interface_type(),
+        crate::languages::interface::InterfaceType::UInt8Array(16)
+    );
     let global_initializers = global.initializer().expect("global array initializer");
     assert_eq!(global_initializers.len(), 3);
     assert_eq!(global_initializers[0].offset_bytes(), 0);
@@ -2340,7 +2386,7 @@ fn c0_collects_aggregate_arrays() {
 
     let private = &function.global_aggregate_arrays()["private_table"];
     assert!(private.is_file_static());
-    assert_ne!(private.kernel_name(), private.name());
+    assert!(private.kernel_name().static_id().is_some());
     assert_eq!(private.initializer().unwrap().len(), 3);
 
     let local = function
@@ -2350,7 +2396,10 @@ fn c0_collects_aggregate_arrays() {
         .expect("local aggregate array metadata");
     assert_eq!(local.name(), "local_table");
     assert_eq!(local.length(), 2);
-    assert_eq!(local.c_type(), syntax::C0Type::UInt8Array(16));
+    assert_eq!(
+        local.interface_type(),
+        crate::languages::interface::InterfaceType::UInt8Array(16)
+    );
     assert_eq!(local.initializer().len(), 3);
 
     let kernel_function = function.to_kernel_function();
@@ -2359,7 +2408,7 @@ fn c0_collects_aggregate_arrays() {
         .iter()
         .find(|array| array.source_name() == "shared_table")
         .expect("kernel global aggregate array metadata");
-    assert_eq!(kernel_global.kernel_name(), "shared_table");
+    assert_eq!(kernel_global.kernel_name().named(), Some("shared_table"));
     assert_eq!(kernel_global.length(), 2);
     assert_eq!(kernel_global.initializers().len(), 3);
     let kernel_local = kernel_function
@@ -2373,7 +2422,7 @@ fn c0_collects_aggregate_arrays() {
 }
 
 #[test]
-fn c0_coalesces_tentative_aggregate_declarations_before_initialization() {
+fn c_coalesces_tentative_aggregate_declarations_before_initialization() {
     let functions = syntax::parse_functions_for_source(
         r#"
         struct state {
@@ -2449,7 +2498,7 @@ fn c0_coalesces_tentative_aggregate_declarations_before_initialization() {
 }
 
 #[test]
-fn c0_rejects_conflicting_tentative_aggregate_declarations() {
+fn c_rejects_conflicting_tentative_aggregate_declarations() {
     for (source, expected) in [
         (
             r#"
@@ -2486,7 +2535,7 @@ fn c0_rejects_conflicting_tentative_aggregate_declarations() {
 }
 
 #[test]
-fn c0_collects_designated_static_aggregate_initializers() {
+fn c_collects_designated_static_aggregate_initializers() {
     let functions = syntax::parse_functions(
         r#"
         struct state {
@@ -2544,7 +2593,7 @@ fn c0_collects_designated_static_aggregate_initializers() {
 }
 
 #[test]
-fn c0_rejects_unsupported_static_aggregate_designators() {
+fn c_rejects_unsupported_static_aggregate_designators() {
     for (source, expected) in [
         (
             "struct state { int32 value; }; struct state shared = {.missing = 1}; int32 read() { return 0; }",
@@ -2570,7 +2619,7 @@ fn c0_rejects_unsupported_static_aggregate_designators() {
 }
 
 #[test]
-fn c0_rejects_unsupported_aggregate_array_initializers() {
+fn c_rejects_unsupported_aggregate_array_initializers() {
     for (source, expected) in [
         (
             "struct state { int32 value; }; struct state shared[2][2];",
@@ -2592,7 +2641,7 @@ fn c0_rejects_unsupported_aggregate_array_initializers() {
 }
 
 #[test]
-fn c0_struct_designated_initializers_reject_unsupported_designators() {
+fn c_struct_designated_initializers_reject_unsupported_designators() {
     for (source, expected) in [
         (
             "struct state { int32 value; }; int32 f() { struct state state = {[0] = 1}; return 0; }",
@@ -2614,7 +2663,7 @@ fn c0_struct_designated_initializers_reject_unsupported_designators() {
 }
 
 #[test]
-fn c0_file_static_arrays_are_qualified_by_translation_unit() {
+fn c_file_static_arrays_are_qualified_by_translation_unit() {
     let alpha = syntax::parse_functions_for_source(
         "static int32 values[2] = {1, 2}; int32 read_alpha() { return values[0]; }",
         "alpha.c",
@@ -2638,7 +2687,7 @@ fn c0_file_static_arrays_are_qualified_by_translation_unit() {
 }
 
 #[test]
-fn c0_headers_accept_extern_scalar_arrays() {
+fn c_headers_accept_extern_scalar_arrays() {
     syntax::validate_header("extern int32 table[3];", &source::ExpandedLineMap::empty())
         .expect("headers should accept extern scalar arrays");
     let error = syntax::validate_header("int32 table[3];", &source::ExpandedLineMap::empty())
@@ -2647,7 +2696,7 @@ fn c0_headers_accept_extern_scalar_arrays() {
 }
 
 #[test]
-fn c0_accepts_incomplete_extern_scalar_and_aggregate_arrays() {
+fn c_accepts_incomplete_extern_scalar_and_aggregate_arrays() {
     let functions = syntax::parse_functions_for_source(
         r#"
         extern int32 values[];
@@ -2680,7 +2729,7 @@ fn c0_accepts_incomplete_extern_scalar_and_aggregate_arrays() {
 }
 
 #[test]
-fn c0_accepts_incomplete_outer_dimension_extern_scalar_arrays() {
+fn c_accepts_incomplete_outer_dimension_extern_scalar_arrays() {
     let functions = syntax::parse_functions_for_source(
         r#"
         extern int32 values[][3];
@@ -2703,19 +2752,19 @@ fn c0_accepts_incomplete_outer_dimension_extern_scalar_arrays() {
     assert_eq!(values.incomplete_shape(), Some(&[3][..]));
     assert!(matches!(
         function.body(),
-        syntax::C0Statement::Return(syntax::C0Expression::Index(base, index, _), _)
-            if matches!(base.as_ref(), syntax::C0Expression::Variable(name) if name == "values")
-                && matches!(index.as_ref(), syntax::C0Expression::Add(left, right)
-                    if matches!(left.as_ref(), syntax::C0Expression::Multiply(multiplier, stride)
-                        if matches!(multiplier.as_ref(), syntax::C0Expression::Int32Literal(1))
-                            && matches!(stride.as_ref(), syntax::C0Expression::Int32Literal(3)))
-                    && matches!(right.as_ref(), syntax::C0Expression::Int32Literal(2))
+        syntax::CStatement::Return(syntax::CExpression::Index(base, index, _), _)
+            if matches!(base.as_ref(), syntax::CExpression::Variable(name) if name.source_name() == "values")
+                && matches!(index.as_ref(), syntax::CExpression::Add(left, right)
+                    if matches!(left.as_ref(), syntax::CExpression::Multiply(multiplier, stride)
+                        if matches!(multiplier.as_ref(), syntax::CExpression::Int32Literal(1))
+                            && matches!(stride.as_ref(), syntax::CExpression::Int32Literal(3)))
+                    && matches!(right.as_ref(), syntax::CExpression::Int32Literal(2))
                 )
     ));
 }
 
 #[test]
-fn c0_accepts_incomplete_outer_dimension_tentative_scalar_arrays() {
+fn c_accepts_incomplete_outer_dimension_tentative_scalar_arrays() {
     let functions = syntax::parse_functions_for_source(
         r#"
         int32 values[][3];
@@ -2741,7 +2790,7 @@ fn c0_accepts_incomplete_outer_dimension_tentative_scalar_arrays() {
 }
 
 #[test]
-fn c0_rejects_incomplete_multidimensional_static_arrays() {
+fn c_rejects_incomplete_multidimensional_static_arrays() {
     let error =
         syntax::parse_functions("static int32 values[][3]; int32 read() { return values[1][2]; }")
             .expect_err("file-scope static multidimensional arrays need a complete shape");
@@ -2755,7 +2804,7 @@ fn c0_rejects_incomplete_multidimensional_static_arrays() {
 }
 
 #[test]
-fn c0_infers_incomplete_outer_dimension_from_multidimensional_initializer() {
+fn c_infers_incomplete_outer_dimension_from_multidimensional_initializer() {
     let functions = syntax::parse_functions_for_source(
         r#"
         int32 values[][3] = {{1, 2}, {4, 5, 6}};
@@ -2789,7 +2838,7 @@ fn c0_infers_incomplete_outer_dimension_from_multidimensional_initializer() {
 }
 
 #[test]
-fn c0_infers_incomplete_outer_dimension_for_static_multidimensional_initializer() {
+fn c_infers_incomplete_outer_dimension_for_static_multidimensional_initializer() {
     let functions = syntax::parse_functions_for_source(
         r#"
         static int32 values[][3] = {{1, 2}, {4, 5, 6}};
@@ -2824,7 +2873,7 @@ fn c0_infers_incomplete_outer_dimension_for_static_multidimensional_initializer(
 }
 
 #[test]
-fn c0_accepts_incomplete_tentative_scalar_array_declarations() {
+fn c_accepts_incomplete_tentative_scalar_array_declarations() {
     let functions = syntax::parse_functions_for_source(
         r#"
         int32 values[];
@@ -2845,7 +2894,7 @@ fn c0_accepts_incomplete_tentative_scalar_array_declarations() {
 }
 
 #[test]
-fn c0_resolves_incomplete_file_static_scalar_arrays_within_one_translation_unit() {
+fn c_resolves_incomplete_file_static_scalar_arrays_within_one_translation_unit() {
     let functions = syntax::parse_functions_for_source(
         r#"
         static int32 values[];
@@ -2878,7 +2927,7 @@ fn c0_resolves_incomplete_file_static_scalar_arrays_within_one_translation_unit(
 }
 
 #[test]
-fn c0_resolves_incomplete_tentative_scalar_arrays_to_complete_definitions() {
+fn c_resolves_incomplete_tentative_scalar_arrays_to_complete_definitions() {
     let functions = syntax::parse_functions_for_source(
         r#"
         int32 values[];
@@ -2909,7 +2958,7 @@ fn c0_resolves_incomplete_tentative_scalar_arrays_to_complete_definitions() {
 }
 
 #[test]
-fn c0_rejects_unsupported_inferred_file_scope_array_forms() {
+fn c_rejects_unsupported_inferred_file_scope_array_forms() {
     for source in [
         "int32 values[] = {}; int32 read() { return values[0]; }",
         "int32 values[][3] = {1, 2, 3}; int32 read() { return values[0][0]; }",
@@ -2930,21 +2979,21 @@ fn c0_rejects_unsupported_inferred_file_scope_array_forms() {
 }
 
 #[test]
-fn c0_links_incomplete_extern_arrays_to_complete_definitions() {
-    crate::surface::verify_c0_sources(
+fn c_links_incomplete_extern_arrays_to_complete_definitions() {
+    crate::surface::verify_c_sources(
         r#"
         verifying "reader.c";
         verifying "definitions.c";
 
         int32 definitions_anchor() {
             requires values[0] == 2;
-            ensures result == 2 by auto();
+            ensures result == 2;
         }
 
         int32 run() {
             requires values[1] == 6;
             requires entries[0].value == 4;
-            ensures result == 10 by auto();
+            ensures result == 10;
         }
         "#,
         &[
@@ -2973,20 +3022,20 @@ fn c0_links_incomplete_extern_arrays_to_complete_definitions() {
 }
 
 #[test]
-fn c0_links_incomplete_tentative_array_to_complete_tentative_definition() {
-    crate::surface::verify_c0_sources(
+fn c_links_incomplete_tentative_array_to_complete_tentative_definition() {
+    crate::surface::verify_c_sources(
         r#"
         verifying "reader.c";
         verifying "definitions.c";
 
         int32 read() {
             requires values[1] == 0;
-            ensures result == 0 by auto();
+            ensures result == 0;
         }
 
         int32 definition_anchor() {
             requires values[0] == 0;
-            ensures result == 0 by auto();
+            ensures result == 0;
         }
         "#,
         &[
@@ -3004,7 +3053,7 @@ fn c0_links_incomplete_tentative_array_to_complete_tentative_definition() {
 }
 
 #[test]
-fn c0_file_static_globals_are_qualified_by_translation_unit() {
+fn c_file_static_globals_are_qualified_by_translation_unit() {
     let alpha = syntax::parse_functions_for_source(
         "static int32 counter = 1; int32 read_alpha() { return counter; }",
         "alpha.c",
@@ -3022,8 +3071,8 @@ fn c0_file_static_globals_are_qualified_by_translation_unit() {
     assert!(beta_global.is_file_static());
     assert_eq!(alpha_global.name(), "counter");
     assert_eq!(beta_global.name(), "counter");
-    assert_ne!(alpha_global.kernel_name(), alpha_global.name());
-    assert_ne!(beta_global.kernel_name(), beta_global.name());
+    assert!(alpha_global.kernel_name().static_id().is_some());
+    assert!(beta_global.kernel_name().static_id().is_some());
     assert_ne!(alpha_global.kernel_name(), beta_global.kernel_name());
     assert_eq!(
         alpha[0].to_kernel_function().global_variables()[0].name(),
@@ -3036,7 +3085,7 @@ fn c0_file_static_globals_are_qualified_by_translation_unit() {
 }
 
 #[test]
-fn c0_file_static_struct_aggregates_are_qualified_by_translation_unit() {
+fn c_file_static_struct_aggregates_are_qualified_by_translation_unit() {
     let alpha = syntax::parse_functions_for_source(
         "struct state { int32 value; }; static struct state state; int32 read_alpha() { return state.value; }",
         "alpha.c",
@@ -3060,7 +3109,7 @@ fn c0_file_static_struct_aggregates_are_qualified_by_translation_unit() {
 }
 
 #[test]
-fn c0_headers_accept_extern_scalar_globals_only() {
+fn c_headers_accept_extern_scalar_globals_only() {
     syntax::validate_header("extern int32 counter;", &source::ExpandedLineMap::empty())
         .expect("headers should accept extern scalar globals");
     let error = syntax::validate_header("int32 counter;", &source::ExpandedLineMap::empty())
@@ -3072,7 +3121,7 @@ fn c0_headers_accept_extern_scalar_globals_only() {
 }
 
 #[test]
-fn c0_collects_static_scalar_locals_with_stable_kernel_names() {
+fn c_collects_static_scalar_locals_with_stable_kernel_names() {
     let functions = syntax::parse_functions(
         r#"
         int32 increment() {
@@ -3092,17 +3141,79 @@ fn c0_collects_static_scalar_locals_with_stable_kernel_names() {
         .next()
         .expect("static local metadata");
     assert_eq!(local.name(), "calls");
-    assert_ne!(local.kernel_name(), local.name());
-    assert_eq!(local.c_type(), syntax::C0Type::Int32);
-    assert_eq!(local.initializer(), &syntax::C0Expression::Int32Literal(5));
+    assert!(local.kernel_name().static_id().is_some());
     assert_eq!(
-        function.to_kernel_function().static_variables()[0].initial_value(),
-        &crate::kernel::int32(5)
+        local.interface_type(),
+        crate::languages::interface::InterfaceType::Int32
+    );
+    assert_eq!(local.initializer(), &syntax::CExpression::Int32Literal(5));
+    assert_retained_integer_initializer(
+        function.to_kernel_function().static_variables()[0].retained_initializer(),
+        MachineIntegerType::Int32,
+        5,
     );
 }
 
 #[test]
-fn c0_collects_static_scalar_arrays_with_stable_kernel_names() {
+fn c_scalar_declarations_retain_typed_initializer_operands() {
+    use crate::kernel::{FloatOperandView, ProgramType};
+
+    let unit = syntax::parse_translation_unit_for_source(
+        r#"
+        static signed char mark = -93;
+        static unsigned long mask = -62113;
+        int read(void) {
+            static float ratio = 173.625f;
+            static double scale = -8321.75;
+            return mark;
+        }
+        "#,
+        "initializer.c",
+        &source::ExpandedLineMap::empty(),
+    )
+    .unwrap();
+    for (name, ty, bits) in [
+        ("mark", ProgramType::Int8, u128::from((-93_i8) as u8)),
+        ("mask", ProgramType::UInt64, u128::from((-62113_i64) as u64)),
+    ] {
+        let declaration = &unit.globals[name];
+        let global = declaration.to_kernel_global().unwrap();
+        assert_eq!(global.kernel_name(), declaration.kernel_name());
+        assert_eq!(global.program_type(), ty);
+        let initializer = global.retained_initializer();
+        assert_eq!(initializer.machine_literal().unwrap().bits(), bits);
+        assert!(!initializer.root().unwrap().has_cached_native_argument());
+    }
+    let function = &unit.functions[0];
+    for (name, ty, bits) in [
+        (
+            "ratio",
+            ProgramType::Float32,
+            u64::from(173.625_f32.to_bits()),
+        ),
+        ("scale", ProgramType::Float64, (-8321.75_f64).to_bits()),
+    ] {
+        let declaration = function
+            .static_locals()
+            .values()
+            .find(|local| local.name() == name)
+            .unwrap();
+        let local = declaration.to_kernel_static().unwrap();
+        assert_eq!(local.kernel_name(), declaration.kernel_name());
+        assert_eq!(local.program_type(), ty);
+        let operand = local.retained_initializer().root().unwrap();
+        assert_eq!(
+            FloatOperandView::from_shared(operand)
+                .unwrap()
+                .literal_bits(),
+            Some(bits)
+        );
+        assert!(!operand.has_cached_native_argument());
+    }
+}
+
+#[test]
+fn c_collects_static_scalar_arrays_with_stable_kernel_names() {
     let functions = syntax::parse_functions(
         r#"
         int32 lookup() {
@@ -3121,15 +3232,18 @@ fn c0_collects_static_scalar_arrays_with_stable_kernel_names() {
         .next()
         .expect("static array metadata");
     assert_eq!(array.name(), "values");
-    assert_ne!(array.kernel_name(), array.name());
-    assert_eq!(array.element_type(), syntax::C0Type::Int32);
+    assert!(array.kernel_name().static_id().is_some());
+    assert_eq!(
+        array.element_type(),
+        crate::languages::interface::InterfaceType::Int32
+    );
     assert_eq!(array.length(), 3);
     assert_eq!(
         array.initializer().dense_values(),
         &[
-            syntax::C0Expression::Int32Literal(5),
-            syntax::C0Expression::Int32Literal(7),
-            syntax::C0Expression::Int32Literal(0),
+            syntax::CExpression::Int32Literal(5),
+            syntax::CExpression::Int32Literal(7),
+            syntax::CExpression::Int32Literal(0),
         ]
     );
     let kernel_function = function.to_kernel_function();
@@ -3147,7 +3261,7 @@ fn c0_collects_static_scalar_arrays_with_stable_kernel_names() {
 }
 
 #[test]
-fn c0_folds_integer_constant_static_initializers() {
+fn c_folds_integer_constant_static_initializers() {
     let functions = syntax::parse_functions(
         r#"
         int32 global = 1 + 2 * 3;
@@ -3170,15 +3284,15 @@ fn c0_folds_integer_constant_static_initializers() {
         .expect("reader function");
     assert_eq!(
         function.globals()["global"].initializer(),
-        Some(&syntax::C0Expression::Int32Literal(7))
+        Some(&syntax::CExpression::Int32Literal(7))
     );
     assert_eq!(
         function.globals()["flags"].initializer(),
-        Some(&syntax::C0Expression::UInt32Literal(19))
+        Some(&syntax::CExpression::UInt32Literal(19))
     );
     assert_eq!(
         function.globals()["private"].initializer(),
-        Some(&syntax::C0Expression::UInt32Literal(5))
+        Some(&syntax::CExpression::UInt32Literal(5))
     );
     assert_eq!(
         function
@@ -3187,7 +3301,7 @@ fn c0_folds_integer_constant_static_initializers() {
             .find(|local| local.name() == "local")
             .expect("folded static local")
             .initializer(),
-        &syntax::C0Expression::Int32Literal(7)
+        &syntax::CExpression::Int32Literal(7)
     );
     assert_eq!(
         function
@@ -3198,15 +3312,15 @@ fn c0_folds_integer_constant_static_initializers() {
             .initializer()
             .dense_values(),
         &[
-            syntax::C0Expression::Int32Literal(2),
-            syntax::C0Expression::Int32Literal(4),
-            syntax::C0Expression::Int32Literal(3),
+            syntax::CExpression::Int32Literal(2),
+            syntax::CExpression::Int32Literal(4),
+            syntax::CExpression::Int32Literal(3),
         ]
     );
 }
 
 #[test]
-fn c0_folds_comparison_logical_conditional_and_cast_static_initializers() {
+fn c_folds_comparison_logical_conditional_and_cast_static_initializers() {
     let functions = syntax::parse_functions(
         r#"
         int32 values[5] = {
@@ -3239,21 +3353,21 @@ fn c0_folds_comparison_logical_conditional_and_cast_static_initializers() {
             .as_deref(),
         Some(
             &[
-                syntax::C0Expression::Int32Literal(1),
-                syntax::C0Expression::Int32Literal(20),
-                syntax::C0Expression::Int32Literal(30),
-                syntax::C0Expression::Int32Literal(255),
-                syntax::C0Expression::Int32Literal(42),
+                syntax::CExpression::Int32Literal(1),
+                syntax::CExpression::Int32Literal(20),
+                syntax::CExpression::Int32Literal(30),
+                syntax::CExpression::Int32Literal(255),
+                syntax::CExpression::Int32Literal(42),
             ][..]
         )
     );
     assert_eq!(
         function.globals()["private_value"].initializer(),
-        Some(&syntax::C0Expression::Int32Literal(3))
+        Some(&syntax::CExpression::Int32Literal(3))
     );
     assert_eq!(
         function.globals()["mixed_value"].initializer(),
-        Some(&syntax::C0Expression::Int32Literal(1))
+        Some(&syntax::CExpression::Int32Literal(1))
     );
     assert_eq!(
         function
@@ -3262,12 +3376,12 @@ fn c0_folds_comparison_logical_conditional_and_cast_static_initializers() {
             .find(|local| local.name() == "local_value")
             .expect("folded static local")
             .initializer(),
-        &syntax::C0Expression::UInt32Literal(9)
+        &syntax::CExpression::UInt32Literal(9)
     );
 }
 
 #[test]
-fn c0_rejects_invalid_static_integer_constant_initializers() {
+fn c_rejects_invalid_static_integer_constant_initializers() {
     for (source, expected) in [
         (
             "int32 seed = 1; int32 value = seed + 1; int32 read() { return value; }",
@@ -3301,7 +3415,7 @@ fn c0_rejects_invalid_static_integer_constant_initializers() {
 }
 
 #[test]
-fn c0_collects_designated_static_scalar_array_initializers() {
+fn c_collects_designated_static_scalar_array_initializers() {
     let functions = syntax::parse_functions(
         r#"
         int32 shared[5] = {[4] = 9, [1] = 3, 6};
@@ -3323,11 +3437,11 @@ fn c0_collects_designated_static_scalar_array_initializers() {
             .as_deref(),
         Some(
             [
-                syntax::C0Expression::Int32Literal(0),
-                syntax::C0Expression::Int32Literal(3),
-                syntax::C0Expression::Int32Literal(6),
-                syntax::C0Expression::Int32Literal(0),
-                syntax::C0Expression::Int32Literal(9),
+                syntax::CExpression::Int32Literal(0),
+                syntax::CExpression::Int32Literal(3),
+                syntax::CExpression::Int32Literal(6),
+                syntax::CExpression::Int32Literal(0),
+                syntax::CExpression::Int32Literal(9),
             ]
             .as_slice()
         )
@@ -3341,10 +3455,10 @@ fn c0_collects_designated_static_scalar_array_initializers() {
             .initializer()
             .dense_values(),
         &[
-            syntax::C0Expression::Int32Literal(0),
-            syntax::C0Expression::Int32Literal(2),
-            syntax::C0Expression::Int32Literal(0),
-            syntax::C0Expression::Int32Literal(4),
+            syntax::CExpression::Int32Literal(0),
+            syntax::CExpression::Int32Literal(2),
+            syntax::CExpression::Int32Literal(0),
+            syntax::CExpression::Int32Literal(4),
         ]
     );
 
@@ -3383,7 +3497,7 @@ fn c0_collects_designated_static_scalar_array_initializers() {
 }
 
 #[test]
-fn c0_rejects_unsupported_static_scalar_array_designators() {
+fn c_rejects_unsupported_static_scalar_array_designators() {
     for (source, expected) in [
         (
             "int32 values[3] = {[1] = 2, [1] = 4}; int32 read() { return values[0]; }",
@@ -3413,7 +3527,7 @@ fn c0_rejects_unsupported_static_scalar_array_designators() {
 }
 
 #[test]
-fn c0_collects_string_literals_with_terminators() {
+fn c_collects_string_literals_with_terminators() {
     let functions = syntax::parse_functions(
         r#"
         uint8* literal() {
@@ -3431,11 +3545,11 @@ fn c0_collects_string_literals_with_terminators() {
         function.to_kernel_function().string_literals()[0].bytes(),
         b"ok\n\0"
     );
-    assert!(matches!(function.body(), syntax::C0Statement::Return(_, _)));
+    assert!(matches!(function.body(), syntax::CStatement::Return(_, _)));
 }
 
 #[test]
-fn c0_concatenates_adjacent_string_literals_before_lowering() {
+fn c_concatenates_adjacent_string_literals_before_lowering() {
     let functions = syntax::parse_functions(
         r#"
         uint8* literal() {
@@ -3451,7 +3565,7 @@ fn c0_concatenates_adjacent_string_literals_before_lowering() {
 }
 
 #[test]
-fn c0_rejects_unsupported_string_literal_escapes_in_concatenated_sequences() {
+fn c_rejects_unsupported_string_literal_escapes_in_concatenated_sequences() {
     let error = syntax::parse_functions(
         r#"
         uint8* literal() {
@@ -3467,7 +3581,7 @@ fn c0_rejects_unsupported_string_literal_escapes_in_concatenated_sequences() {
 }
 
 #[test]
-fn c0_accepts_zero_initialized_static_local_multidimensional_arrays() {
+fn c_accepts_zero_initialized_static_local_multidimensional_arrays() {
     syntax::parse_functions(
         r#"
         int32 invalid() {
@@ -3480,7 +3594,7 @@ fn c0_accepts_zero_initialized_static_local_multidimensional_arrays() {
 }
 
 #[test]
-fn c0_static_array_parity_rejects_invalid_initializers() {
+fn c_static_array_parity_rejects_invalid_initializers() {
     for source in [
         "int32 f() { static int32 a[]; return 0; }",
         "int32 f() { static int32 a[] = {}; return 0; }",
@@ -3498,35 +3612,35 @@ fn c0_static_array_parity_rejects_invalid_initializers() {
 }
 
 fn memory_range(
-    base: crate::kernel::Pointer,
-    start: impl Into<crate::kernel::Bitvector32Term>,
-    end: impl Into<crate::kernel::Bitvector32Term>,
-) -> crate::kernel::CMemoryRange {
-    crate::kernel::CMemoryRange::new(base, start.into(), end.into())
+    base: crate::kernel::Address,
+    start: impl Into<crate::kernel::OldMachineTerm>,
+    end: impl Into<crate::kernel::OldMachineTerm>,
+) -> crate::kernel::MemoryRange {
+    crate::kernel::MemoryRange::new(base, start.into(), end.into())
 }
 
 fn view_memory_context(
-    base: crate::kernel::Pointer,
-    start: impl Into<crate::kernel::Bitvector32Term>,
-    end: impl Into<crate::kernel::Bitvector32Term>,
+    base: crate::kernel::Address,
+    start: impl Into<crate::kernel::OldMachineTerm>,
+    end: impl Into<crate::kernel::OldMachineTerm>,
 ) -> crate::kernel::ResourceContext {
     crate::kernel::ResourceContext::new().unchecked_with_fact(
-        crate::kernel::CResourceFact::view_memory(memory_range(base, start, end)),
+        crate::kernel::ResourceFact::view_memory(memory_range(base, start, end)),
     )
 }
 
 fn own_memory_context(
-    base: crate::kernel::Pointer,
-    start: impl Into<crate::kernel::Bitvector32Term>,
-    end: impl Into<crate::kernel::Bitvector32Term>,
+    base: crate::kernel::Address,
+    start: impl Into<crate::kernel::OldMachineTerm>,
+    end: impl Into<crate::kernel::OldMachineTerm>,
 ) -> crate::kernel::ResourceContext {
     crate::kernel::ResourceContext::new().unchecked_with_fact(
-        crate::kernel::CResourceFact::own_memory(memory_range(base, start, end)),
+        crate::kernel::ResourceFact::own_memory(memory_range(base, start, end)),
     )
 }
 
 #[test]
-fn c0_array_parameter_syntax_lowers_to_pointer_parameter() {
+fn c_array_parameter_syntax_lowers_to_pointer_parameter() {
     let function = syntax::parse_function(
         r#"
         int32 first(int32 p[3]) {
@@ -3537,17 +3651,17 @@ fn c0_array_parameter_syntax_lowers_to_pointer_parameter() {
     .expect("array parameter should parse");
 
     assert_eq!(
-        function.parameters()[0].c_type(),
-        syntax::C0Type::Int32Pointer
+        function.parameters()[0].interface_type(),
+        crate::languages::interface::InterfaceType::Int32Pointer
     );
     assert_eq!(
-        function.to_kernel_function().parameters()[0].c_type(),
-        crate::kernel::CType::Int32Pointer
+        function.to_kernel_function().parameters()[0].program_type(),
+        crate::kernel::ProgramType::Int32Pointer
     );
 }
 
 #[test]
-fn c0_accepts_standard_integer_spellings_and_struct_typedefs() {
+fn c_accepts_standard_integer_spellings_and_struct_typedefs() {
     let function = syntax::parse_function(
         r#"
         struct record {
@@ -3568,31 +3682,46 @@ fn c0_accepts_standard_integer_spellings_and_struct_typedefs() {
     )
     .expect("standard C spellings and typedefs should parse");
 
-    assert_eq!(function.return_type(), syntax::C0Type::Int32);
     assert_eq!(
-        function.parameters()[0].c_type(),
-        syntax::C0Type::Int32Pointer
+        function.return_type(),
+        crate::languages::interface::InterfaceType::Int32
+    );
+    assert_eq!(
+        function.parameters()[0].interface_type(),
+        crate::languages::interface::InterfaceType::Int32Pointer
     );
     assert_eq!(function.parameters()[0].struct_name(), Some("record"));
-    assert_eq!(function.parameters()[1].c_type(), syntax::C0Type::Int32);
     assert_eq!(
-        function.structs()["record"].field("tag").unwrap().c_type(),
-        syntax::C0Type::UInt8
+        function.parameters()[1].interface_type(),
+        crate::languages::interface::InterfaceType::Int32
+    );
+    assert_eq!(
+        function.structs()["record"]
+            .field("tag")
+            .unwrap()
+            .interface_type(),
+        crate::languages::interface::InterfaceType::UInt8
     );
 }
 
 #[test]
-fn c0_models_signed_char_as_distinct_signed_byte() {
+fn c_models_signed_char_as_distinct_signed_byte() {
     for spelling in ["signed char", "int8", "int8_t"] {
         let source = format!("{spelling} identity({spelling} value) {{ return value; }}");
         let function = syntax::parse_function(&source).unwrap();
-        assert_eq!(function.return_type(), syntax::C0Type::Int8);
-        assert_eq!(function.parameters()[0].c_type(), syntax::C0Type::Int8);
+        assert_eq!(
+            function.return_type(),
+            crate::languages::interface::InterfaceType::Int8
+        );
+        assert_eq!(
+            function.parameters()[0].interface_type(),
+            crate::languages::interface::InterfaceType::Int8
+        );
     }
 }
 
 #[test]
-fn c0_syntax_ignores_line_and_block_comments() {
+fn c_syntax_ignores_line_and_block_comments() {
     let function = syntax::parse_function(
         r#"
         /* the imported source may retain its documentation */
@@ -3629,22 +3758,28 @@ fn large_straight_line_block_parses_and_lowers_on_a_small_stack() {
 }
 
 #[test]
-fn c0_void_functions_accept_return_and_fallthrough() {
+fn c_void_functions_accept_return_and_fallthrough() {
     let explicit = syntax::parse_function("void stop() { return; }")
         .expect("a void function may return without a value");
     let fallthrough = syntax::parse_function("void stop() { int32 value = 0; }")
         .expect("a void function may fall through");
 
-    assert_eq!(explicit.return_type(), syntax::C0Type::Void);
-    assert_eq!(fallthrough.return_type(), syntax::C0Type::Void);
+    assert_eq!(
+        explicit.return_type(),
+        crate::languages::interface::InterfaceType::Void
+    );
+    assert_eq!(
+        fallthrough.return_type(),
+        crate::languages::interface::InterfaceType::Void
+    );
     assert_eq!(
         explicit.to_kernel_function().return_type(),
-        crate::kernel::CType::Void
+        crate::kernel::ProgramType::Void
     );
 }
 
 #[test]
-fn c0_void_and_nonvoid_returns_do_not_mix() {
+fn c_void_and_nonvoid_returns_do_not_mix() {
     let void_error = syntax::parse_function("void bad() { return 1; }")
         .expect_err("a void function cannot return a value");
     assert_eq!(void_error.message(), "void functions cannot return a value");
@@ -3658,24 +3793,23 @@ fn c0_void_and_nonvoid_returns_do_not_mix() {
 }
 
 #[test]
-fn c0_parses_standalone_calls() {
+fn c_parses_standalone_calls() {
     let function =
         syntax::parse_function("int32 caller(int32 value) { observe(value); return 0; }")
             .expect("a function result may be discarded");
 
-    fn contains_call(statement: &syntax::C0Statement) -> bool {
+    fn contains_call(statement: &syntax::CStatement) -> bool {
         match statement {
-            syntax::C0Statement::Call { function_name, .. } => function_name == "observe",
-            syntax::C0Statement::Seq(first, second) => {
-                contains_call(first) || contains_call(second)
-            }
-            syntax::C0Statement::If {
+            syntax::CStatement::Call { function_name, .. } => function_name == "observe",
+            syntax::CStatement::Seq(first, second) => contains_call(first) || contains_call(second),
+            syntax::CStatement::If {
                 then_branch,
                 else_branch,
                 ..
             } => contains_call(then_branch) || contains_call(else_branch),
-            syntax::C0Statement::While { body, .. } | syntax::C0Statement::DoWhile { body, .. } => {
-                contains_call(body)
+            syntax::CStatement::While { test, body, .. }
+            | syntax::CStatement::DoWhile { test, body, .. } => {
+                contains_call(body) || test.as_ref().is_some_and(|test| contains_call(test))
             }
             _ => false,
         }
@@ -3685,7 +3819,7 @@ fn c0_parses_standalone_calls() {
 }
 
 #[test]
-fn c0_parses_multiple_definitions_and_forward_prototypes() {
+fn c_parses_multiple_definitions_and_forward_prototypes() {
     let functions = syntax::parse_functions(
         r#"
         int32 helper(int32 value);
@@ -3706,14 +3840,14 @@ fn c0_parses_multiple_definitions_and_forward_prototypes() {
     assert_eq!(
         functions
             .iter()
-            .map(syntax::C0Function::name)
+            .map(crate::languages::interface::ImportedFunction::name)
             .collect::<Vec<_>>(),
         vec!["caller", "helper"]
     );
 }
 
 #[test]
-fn c0_rejects_conflicting_inline_linkage_declarations() {
+fn c_rejects_conflicting_inline_linkage_declarations() {
     for source in [
         "static inline int32 helper(int32 value); int32 helper(int32 value) { return value; }",
         "int32 helper(int32 value); static inline int32 helper(int32 value) { return value; }",
@@ -3733,7 +3867,7 @@ fn c0_rejects_conflicting_inline_linkage_declarations() {
 }
 
 #[test]
-fn c0_static_inline_prototypes_select_the_internal_body() {
+fn c_static_inline_prototypes_select_the_internal_body() {
     let functions = syntax::parse_functions_for_source(
         "static inline int32 helper(int32 value);\n\
          static inline int32 helper(int32 value) { return value + 1; }\n\
@@ -3742,12 +3876,12 @@ fn c0_static_inline_prototypes_select_the_internal_body() {
     )
     .expect("matching static inline declarations should select the inline body");
 
-    assert_eq!(functions[0].name(), "helper#inline:inline-prototype.c");
+    assert_eq!(functions[0].name(), r#""inline-prototype.c"::helper"#);
     assert_eq!(functions[1].name(), "run");
 }
 
 #[test]
-fn c0_rejects_conflicting_function_prototypes() {
+fn c_rejects_conflicting_function_prototypes() {
     let error = syntax::parse_functions(
         r#"
         int32 helper(int32 value);
@@ -3765,7 +3899,7 @@ fn c0_rejects_conflicting_function_prototypes() {
 }
 
 #[test]
-fn c0_headers_accept_declarations_and_static_inline_function_bodies() {
+fn c_headers_accept_declarations_and_static_inline_function_bodies() {
     syntax::validate_header(
         r#"
         typedef int32 index_t;
@@ -3797,7 +3931,7 @@ fn c0_headers_accept_declarations_and_static_inline_function_bodies() {
 }
 
 #[test]
-fn c0_rejects_unknown_gnu_function_attributes() {
+fn c_rejects_unknown_gnu_function_attributes() {
     let error = syntax::validate_header(
         "static inline int32 helper(int32 value) __attribute__((aligned(8))) { return value; }",
         &source::ExpandedLineMap::empty(),
@@ -3811,7 +3945,7 @@ fn c0_rejects_unknown_gnu_function_attributes() {
 }
 
 #[test]
-fn c0_typeof_preserves_pointer_tags_and_const_qualification() {
+fn c_typeof_preserves_pointer_tags_and_const_qualification() {
     let functions = syntax::parse_functions(
         r#"
         struct node { int32 value; };
@@ -3825,38 +3959,40 @@ fn c0_typeof_preserves_pointer_tags_and_const_qualification() {
     .expect("GNU typeof should preserve modeled struct-pointer metadata");
 
     fn find_declaration(
-        statement: &syntax::C0Statement,
+        statement: &syntax::CStatement,
         name: &str,
-    ) -> Option<(syntax::C0Type, bool)> {
+    ) -> Option<(crate::languages::interface::InterfaceType, bool)> {
         match statement {
-            syntax::C0Statement::Declare {
-                c_type,
+            syntax::CStatement::Declare {
+                interface_type,
                 name: declared_name,
                 pointee_constant,
                 ..
-            } if declared_name == name => Some((*c_type, *pointee_constant)),
-            syntax::C0Statement::Seq(first, second) => {
+            } if declared_name.source_name() == name => Some((*interface_type, *pointee_constant)),
+            syntax::CStatement::Seq(first, second) => {
                 find_declaration(first, name).or_else(|| find_declaration(second, name))
             }
-            syntax::C0Statement::If {
+            syntax::CStatement::If {
                 then_branch,
                 else_branch,
                 ..
             } => {
                 find_declaration(then_branch, name).or_else(|| find_declaration(else_branch, name))
             }
-            syntax::C0Statement::While { body, .. } | syntax::C0Statement::DoWhile { body, .. } => {
-                find_declaration(body, name)
-            }
-            syntax::C0Statement::For {
+            syntax::CStatement::While { test, body, .. }
+            | syntax::CStatement::DoWhile { test, body, .. } => find_declaration(body, name)
+                .or_else(|| test.as_ref().and_then(|test| find_declaration(test, name))),
+            syntax::CStatement::For {
+                test,
                 initializer,
                 step,
                 body,
                 ..
             } => find_declaration(initializer, name)
                 .or_else(|| find_declaration(step, name))
-                .or_else(|| find_declaration(body, name)),
-            syntax::C0Statement::Switch { cases, .. } => cases
+                .or_else(|| find_declaration(body, name))
+                .or_else(|| test.as_ref().and_then(|test| find_declaration(test, name))),
+            syntax::CStatement::Switch { cases, .. } => cases
                 .iter()
                 .find_map(|case| find_declaration(case.body(), name)),
             _ => None,
@@ -3865,28 +4001,34 @@ fn c0_typeof_preserves_pointer_tags_and_const_qualification() {
 
     assert_eq!(
         find_declaration(functions[0].body(), "copy"),
-        Some((syntax::C0Type::Int32Pointer, false))
+        Some((
+            crate::languages::interface::InterfaceType::Int32Pointer,
+            false
+        ))
     );
     assert_eq!(
         find_declaration(functions[0].body(), "view"),
-        Some((syntax::C0Type::Int32Pointer, true))
+        Some((
+            crate::languages::interface::InterfaceType::Int32Pointer,
+            true
+        ))
     );
 }
 
 #[test]
-fn c0_statement_expressions_preserve_order_and_value() {
+fn c_statement_expressions_preserve_order_and_value() {
     let functions = syntax::parse_functions(
         "int32 run(int32 value) { return ({ value = value + 1; value * 2; }); }",
     )
-    .expect("GNU statement expressions should lower to sequenced C0 statements");
+    .expect("GNU statement expressions should lower to sequenced C statements");
     let debug_body = format!("{:?}", functions[0].body());
     assert!(debug_body.contains("Assign"), "{debug_body}");
     assert!(debug_body.contains("value"), "{debug_body}");
 
-    crate::surface::verify_c0_sources(
+    crate::surface::verify_c_sources(
         r#"
         verifying "statement-expression.c";
-        int32 run() { ensures result == 4 by auto(); }
+        int32 run() { ensures result == 4; }
         "#,
         &[(
             "statement-expression.c",
@@ -3897,13 +4039,13 @@ fn c0_statement_expressions_preserve_order_and_value() {
 }
 
 #[test]
-fn c0_builtin_expect_is_an_identity_and_unknown_builtins_fail() {
+fn c_builtin_expect_is_an_identity_and_unknown_builtins_fail() {
     let functions =
         syntax::parse_functions("int32 run(int32 value) { return __builtin_expect(value, 1); }")
             .expect("__builtin_expect should preserve the first operand");
     assert!(matches!(
         functions[0].body(),
-        syntax::C0Statement::Return(syntax::C0Expression::Variable(name), _) if name == "value"
+        syntax::CStatement::Return(syntax::CExpression::Variable(name), _) if name.source_name() == "value"
     ));
 
     let error = syntax::parse_functions(
@@ -3934,7 +4076,7 @@ fn c0_builtin_expect_is_an_identity_and_unknown_builtins_fail() {
 }
 
 #[test]
-fn c0_always_inline_header_helpers_parse_as_translation_unit_local_functions() {
+fn c_always_inline_header_helpers_parse_as_translation_unit_local_functions() {
     let functions = syntax::parse_functions_for_source(
         "static __always_inline int32 add_one(int32 value) { return value + 1; }\n\
          int32 run(int32 value) { return add_one(value); }",
@@ -3942,12 +4084,12 @@ fn c0_always_inline_header_helpers_parse_as_translation_unit_local_functions() {
     )
     .expect("GNU always-inline spelling should use the static inline body path");
 
-    assert_eq!(functions[0].name(), "add_one#inline:always-inline.c");
+    assert_eq!(functions[0].name(), r#""always-inline.c"::add_one"#);
     assert_eq!(functions[1].name(), "run");
 }
 
 #[test]
-fn c0_static_inline_header_helpers_are_translation_unit_local() {
+fn c_static_inline_header_helpers_are_translation_unit_local() {
     let expanded = source::expand_includes(
         "alpha.c",
         &std::collections::BTreeMap::from([
@@ -3967,9 +4109,9 @@ fn c0_static_inline_header_helpers_are_translation_unit_local() {
     assert_eq!(
         functions
             .iter()
-            .map(syntax::C0Function::name)
+            .map(crate::languages::interface::ImportedFunction::name)
             .collect::<Vec<_>>(),
-        vec!["add_one#inline:alpha.c", "run"]
+        vec![r#""alpha.c"::add_one"#, "run"]
     );
 
     let beta = syntax::parse_functions_for_source(
@@ -3991,12 +4133,12 @@ fn c0_static_inline_header_helpers_are_translation_unit_local() {
         "beta.c",
     )
     .expect("second expanded static inline helper should parse");
-    assert_eq!(beta[0].name(), "add_one#inline:beta.c");
+    assert_eq!(beta[0].name(), r#""beta.c"::add_one"#);
     assert_ne!(functions[0].name(), beta[0].name());
 }
 
 #[test]
-fn c0_bundle_header_origins_locate_parse_errors() {
+fn c_bundle_header_origins_locate_parse_errors() {
     let expanded = source::expand_includes(
         "alpha.c",
         &std::collections::BTreeMap::from([
@@ -4026,7 +4168,7 @@ fn c0_bundle_header_origins_locate_parse_errors() {
 }
 
 #[test]
-fn c0_bundle_duplicate_inline_helpers_across_headers_are_rejected() {
+fn c_bundle_duplicate_inline_helpers_across_headers_are_rejected() {
     let expanded = source::expand_includes(
         "main.c",
         &std::collections::BTreeMap::from([
@@ -4072,7 +4214,7 @@ fn c0_bundle_duplicate_inline_helpers_across_headers_are_rejected() {
 }
 
 #[test]
-fn c0_bundle_conflicting_inline_helpers_across_headers_are_rejected() {
+fn c_bundle_conflicting_inline_helpers_across_headers_are_rejected() {
     let expanded = source::expand_includes(
         "main.c",
         &std::collections::BTreeMap::from([
@@ -4118,15 +4260,64 @@ fn c0_bundle_conflicting_inline_helpers_across_headers_are_rejected() {
 }
 
 #[test]
-fn c0_syntax_reports_unterminated_block_comments() {
-    let error = syntax::parse_function("/* never closed")
-        .expect_err("an unterminated block comment should be rejected");
+fn c_syntax_reports_unterminated_block_comments() {
+    for (prefix, line) in [("", 1), ("int32 value(void) { return 1; }\n", 2)] {
+        for comment in ["/*", "/**", "/*x", "/* never closed"] {
+            let source = format!("{prefix}{comment}");
+            let errors = [
+                syntax::parse_function(&source).expect_err(&source),
+                syntax::parse_functions(&source).expect_err(&source),
+            ];
+            for error in errors {
+                assert_eq!(error.message(), "unterminated block comment", "{source:?}");
+                assert_eq!(
+                    error.position(),
+                    Some(crate::source::SourcePosition::new(line, 1)),
+                    "{source:?}"
+                );
+            }
+        }
+    }
 
-    assert_eq!(error.message(), "unterminated block comment");
+    for comment in ["/**/", "/*x*/", "/* closed */"] {
+        let source = format!("int32 value(void) {{ return 1; }}{comment}");
+        syntax::parse_function(&source).expect(&source);
+        assert_eq!(syntax::parse_functions(&source).unwrap().len(), 1);
+    }
 }
 
 #[test]
-fn c0_syntax_errors_carry_source_positions() {
+fn c_syntax_rejects_unescaped_character_literal_delimiters() {
+    for (literal, message) in [
+        ("'''", "character literals must contain exactly one byte"),
+        ("''", "character literals must contain exactly one byte"),
+        (
+            "'\n'",
+            "character literals may not contain an unescaped newline",
+        ),
+        (
+            "'\r'",
+            "character literals may not contain an unescaped newline",
+        ),
+    ] {
+        let source = format!("int32 value(void) {{ return {literal}; }}");
+        let error = syntax::parse_function(&source).expect_err(&source);
+        assert_eq!(error.message(), message, "{source:?}");
+        assert_eq!(
+            error.position(),
+            Some(crate::source::SourcePosition::new(1, 28)),
+            "{source:?}"
+        );
+    }
+
+    for literal in [r"'\''", r"'\n'", r"'\r'", "'a'"] {
+        let source = format!("int32 value(void) {{ return {literal}; }}");
+        syntax::parse_function(&source).expect(&source);
+    }
+}
+
+#[test]
+fn c_syntax_errors_carry_source_positions() {
     let error = syntax::parse_function("int32 broken(int32 x) {\n    return x\n}\n")
         .expect_err("a missing semicolon should be rejected");
 
@@ -4139,7 +4330,7 @@ fn c0_syntax_errors_carry_source_positions() {
 }
 
 #[test]
-fn c0_syntax_positions_point_at_the_offending_token() {
+fn c_syntax_positions_point_at_the_offending_token() {
     let error =
         syntax::parse_function("int32 broken() {\n    int32 x;\n    x = $;\n    return x;\n}\n")
             .expect_err("an unexpected character should be rejected");
@@ -4152,7 +4343,7 @@ fn c0_syntax_positions_point_at_the_offending_token() {
 }
 
 #[test]
-fn c0_call_lowering_diagnostics_preserve_original_call_positions() {
+fn c_call_lowering_diagnostics_preserve_original_call_positions() {
     for (source, expected_message, expected_position) in [
         (
             "int32 caller() {\n    return malloc(1);\n}\n",
@@ -4183,7 +4374,7 @@ fn c0_call_lowering_diagnostics_preserve_original_call_positions() {
 }
 
 #[test]
-fn c0_call_lowering_rejects_potentially_aliased_operand_and_argument_reads() {
+fn c_call_lowering_rejects_potentially_aliased_operand_and_argument_reads() {
     let cases = [
         (
             "x + set(&x)",
@@ -4256,7 +4447,7 @@ fn c0_call_lowering_rejects_potentially_aliased_operand_and_argument_reads() {
 }
 
 #[test]
-fn c0_call_lowering_rejects_a_call_that_can_change_a_function_designator() {
+fn c_call_lowering_rejects_a_call_that_can_change_a_function_designator() {
     let source = r#"
 struct callbacks { int (*apply)(int); };
 int replacement(int value) { return value; }
@@ -4282,7 +4473,7 @@ int probe(struct callbacks *table) {
 
 #[test]
 fn imported_call_lowering_diagnostics_use_original_header_line() {
-    let (source, map) = provenance::CSourceMap::decode(
+    let (source, map) = source_map::CSourceMap::decode(
         "# 1 \"include/alloc.h\" 1\nint32 caller() { return malloc(1); }\n",
     )
     .unwrap();
@@ -4303,7 +4494,7 @@ fn imported_call_lowering_diagnostics_use_original_header_line() {
 }
 
 #[test]
-fn c0_syntax_lowers_scalar_declaration_initializers_in_source_order() {
+fn c_syntax_lowers_scalar_declaration_initializers_in_source_order() {
     let function = syntax::parse_function(
         r#"
         int32 initialized() {
@@ -4316,31 +4507,31 @@ fn c0_syntax_lowers_scalar_declaration_initializers_in_source_order() {
 
     assert!(matches!(
         function.body(),
-        syntax::C0Statement::Seq(first, _)
+        syntax::CStatement::Seq(first, _)
             if matches!(
                 first.as_ref(),
-                syntax::C0Statement::Seq(declaration, assignment)
+                syntax::CStatement::Seq(declaration, assignment)
                     if matches!(
                         declaration.as_ref(),
-                        syntax::C0Statement::Declare {
-                            c_type: syntax::C0Type::Int32,
+                        syntax::CStatement::Declare {
+                            interface_type: crate::languages::interface::InterfaceType::Int32,
                             name,
                             ..
-                        } if name == "value"
+                        } if name.source_name() == "value"
                     )
                     && matches!(
                         assignment.as_ref(),
-                        syntax::C0Statement::Assign {
+                        syntax::CStatement::Assign {
                             name,
-                            expression: syntax::C0Expression::Int32Literal(7), ..
-                        } if name == "value"
+                            expression: syntax::CExpression::Int32Literal(7), ..
+                        } if name.source_name() == "value"
                     )
             )
     ));
 }
 
 #[test]
-fn c0_syntax_accepts_declaration_initializer_in_for_loop() {
+fn c_syntax_accepts_declaration_initializer_in_for_loop() {
     syntax::parse_function(
         r#"
         int32 count() {
@@ -4356,7 +4547,7 @@ fn c0_syntax_accepts_declaration_initializer_in_for_loop() {
 }
 
 #[test]
-fn c0_syntax_accepts_continue_in_for_loop() {
+fn c_syntax_accepts_continue_in_for_loop() {
     let function = syntax::parse_function(
         r#"
         int32 count() {
@@ -4373,19 +4564,20 @@ fn c0_syntax_accepts_continue_in_for_loop() {
     )
     .expect("continue should parse in a for loop");
 
-    fn contains_for(statement: &syntax::C0Statement) -> bool {
+    fn contains_for(statement: &syntax::CStatement) -> bool {
         match statement {
-            syntax::C0Statement::For { .. } => true,
-            syntax::C0Statement::Seq(first, second) => contains_for(first) || contains_for(second),
-            syntax::C0Statement::If {
+            syntax::CStatement::For { .. } => true,
+            syntax::CStatement::Seq(first, second) => contains_for(first) || contains_for(second),
+            syntax::CStatement::If {
                 then_branch,
                 else_branch,
                 ..
             } => contains_for(then_branch) || contains_for(else_branch),
-            syntax::C0Statement::While { body, .. } | syntax::C0Statement::DoWhile { body, .. } => {
-                contains_for(body)
+            syntax::CStatement::While { test, body, .. }
+            | syntax::CStatement::DoWhile { test, body, .. } => {
+                contains_for(body) || test.as_ref().is_some_and(|test| contains_for(test))
             }
-            syntax::C0Statement::Switch { cases, .. } => {
+            syntax::CStatement::Switch { cases, .. } => {
                 cases.iter().any(|case| contains_for(case.body()))
             }
             _ => false,
@@ -4396,7 +4588,7 @@ fn c0_syntax_accepts_continue_in_for_loop() {
 }
 
 #[test]
-fn c0_syntax_accepts_omitted_for_initializer_and_step() {
+fn c_syntax_accepts_omitted_for_initializer_and_step() {
     syntax::parse_function(
         r#"
         int32 count() {
@@ -4412,13 +4604,13 @@ fn c0_syntax_accepts_omitted_for_initializer_and_step() {
 }
 
 #[test]
-fn c0_syntax_accepts_omitted_for_condition() {
+fn c_syntax_accepts_omitted_for_condition() {
     syntax::parse_function("int once(void) { for (;;) { return 7; } }")
         .expect("an omitted for condition is true");
 }
 
 #[test]
-fn c0_global_struct_addresses_retain_nominal_type_for_calls() {
+fn c_global_struct_addresses_retain_nominal_type_for_calls() {
     let source = "struct counter { int value; }; static struct counter state = {7}; int bump(struct counter *p) { p->value += 1; return p->value; } int twice(void) { bump(&state); return bump(&state); }";
     let functions =
         syntax::parse_functions(source).expect("global struct address should retain its tag");
@@ -4434,7 +4626,7 @@ fn c0_global_struct_addresses_retain_nominal_type_for_calls() {
 }
 
 #[test]
-fn c0_syntax_accepts_unary_plus_and_a_for_initializer_list() {
+fn c_syntax_accepts_unary_plus_and_a_for_initializer_list() {
     syntax::parse_function(
         r#"
         int32 count() {
@@ -4451,7 +4643,7 @@ fn c0_syntax_accepts_unary_plus_and_a_for_initializer_list() {
 }
 
 #[test]
-fn c0_syntax_accepts_multiple_declarations_in_a_for_initializer() {
+fn c_syntax_accepts_multiple_declarations_in_a_for_initializer() {
     syntax::parse_function(
         r#"
         int32 count() {
@@ -4467,7 +4659,7 @@ fn c0_syntax_accepts_multiple_declarations_in_a_for_initializer() {
 }
 
 #[test]
-fn c0_syntax_accepts_a_do_while_loop_with_an_unbraced_body() {
+fn c_syntax_accepts_a_do_while_loop_with_an_unbraced_body() {
     let function = syntax::parse_function(
         r#"
         int32 count() {
@@ -4481,19 +4673,21 @@ fn c0_syntax_accepts_a_do_while_loop_with_an_unbraced_body() {
     )
     .expect("a do-while loop may control one statement without braces");
 
-    fn contains_do_while(statement: &syntax::C0Statement) -> bool {
+    fn contains_do_while(statement: &syntax::CStatement) -> bool {
         match statement {
-            syntax::C0Statement::DoWhile { .. } => true,
-            syntax::C0Statement::Seq(first, second) => {
+            syntax::CStatement::DoWhile { .. } => true,
+            syntax::CStatement::Seq(first, second) => {
                 contains_do_while(first) || contains_do_while(second)
             }
-            syntax::C0Statement::If {
+            syntax::CStatement::If {
                 then_branch,
                 else_branch,
                 ..
             } => contains_do_while(then_branch) || contains_do_while(else_branch),
-            syntax::C0Statement::While { body, .. } => contains_do_while(body),
-            syntax::C0Statement::Switch { cases, .. } => {
+            syntax::CStatement::While { test, body, .. } => {
+                contains_do_while(body) || test.as_ref().is_some_and(|test| contains_do_while(test))
+            }
+            syntax::CStatement::Switch { cases, .. } => {
                 cases.iter().any(|case| contains_do_while(case.body()))
             }
             _ => false,
@@ -4504,7 +4698,7 @@ fn c0_syntax_accepts_a_do_while_loop_with_an_unbraced_body() {
 }
 
 #[test]
-fn c0_syntax_accepts_break_and_continue_in_while_bodies() {
+fn c_syntax_accepts_break_and_continue_in_while_bodies() {
     let function = syntax::parse_function(
         r#"
         int32 control() {
@@ -4524,16 +4718,16 @@ fn c0_syntax_accepts_break_and_continue_in_while_bodies() {
     )
     .expect("break and continue should parse in a while body");
 
-    fn count_controls(statement: &syntax::C0Statement) -> (usize, usize) {
+    fn count_controls(statement: &syntax::CStatement) -> (usize, usize) {
         match statement {
-            syntax::C0Statement::Break => (1, 0),
-            syntax::C0Statement::Continue => (0, 1),
-            syntax::C0Statement::Seq(first, second) => {
+            syntax::CStatement::Break => (1, 0),
+            syntax::CStatement::Continue => (0, 1),
+            syntax::CStatement::Seq(first, second) => {
                 let (breaks, continues) = count_controls(first);
                 let (more_breaks, more_continues) = count_controls(second);
                 (breaks + more_breaks, continues + more_continues)
             }
-            syntax::C0Statement::If {
+            syntax::CStatement::If {
                 then_branch,
                 else_branch,
                 ..
@@ -4542,10 +4736,14 @@ fn c0_syntax_accepts_break_and_continue_in_while_bodies() {
                 let (more_breaks, more_continues) = count_controls(else_branch);
                 (breaks + more_breaks, continues + more_continues)
             }
-            syntax::C0Statement::While { body, .. } | syntax::C0Statement::DoWhile { body, .. } => {
-                count_controls(body)
+            syntax::CStatement::While { test, body, .. }
+            | syntax::CStatement::DoWhile { test, body, .. } => {
+                let (breaks, continues) = count_controls(body);
+                let (test_breaks, test_continues) =
+                    test.as_ref().map_or((0, 0), |test| count_controls(test));
+                (breaks + test_breaks, continues + test_continues)
             }
-            syntax::C0Statement::Switch { cases, .. } => {
+            syntax::CStatement::Switch { cases, .. } => {
                 cases.iter().map(|case| count_controls(case.body())).fold(
                     (0, 0),
                     |(breaks, continues), (more_breaks, more_continues)| {
@@ -4561,7 +4759,7 @@ fn c0_syntax_accepts_break_and_continue_in_while_bodies() {
 }
 
 #[test]
-fn c0_syntax_accepts_break_and_continue_in_do_while_bodies() {
+fn c_syntax_accepts_break_and_continue_in_do_while_bodies() {
     let function = syntax::parse_function(
         r#"
         int32 control() {
@@ -4579,16 +4777,16 @@ fn c0_syntax_accepts_break_and_continue_in_do_while_bodies() {
     )
     .expect("break and continue should parse in a do-while body");
 
-    fn count_controls(statement: &syntax::C0Statement) -> (usize, usize) {
+    fn count_controls(statement: &syntax::CStatement) -> (usize, usize) {
         match statement {
-            syntax::C0Statement::Break => (1, 0),
-            syntax::C0Statement::Continue => (0, 1),
-            syntax::C0Statement::Seq(first, second) => {
+            syntax::CStatement::Break => (1, 0),
+            syntax::CStatement::Continue => (0, 1),
+            syntax::CStatement::Seq(first, second) => {
                 let (breaks, continues) = count_controls(first);
                 let (more_breaks, more_continues) = count_controls(second);
                 (breaks + more_breaks, continues + more_continues)
             }
-            syntax::C0Statement::If {
+            syntax::CStatement::If {
                 then_branch,
                 else_branch,
                 ..
@@ -4597,7 +4795,12 @@ fn c0_syntax_accepts_break_and_continue_in_do_while_bodies() {
                 let (more_breaks, more_continues) = count_controls(else_branch);
                 (breaks + more_breaks, continues + more_continues)
             }
-            syntax::C0Statement::DoWhile { body, .. } => count_controls(body),
+            syntax::CStatement::DoWhile { test, body, .. } => {
+                let (breaks, continues) = count_controls(body);
+                let (test_breaks, test_continues) =
+                    test.as_ref().map_or((0, 0), |test| count_controls(test));
+                (breaks + test_breaks, continues + test_continues)
+            }
             _ => (0, 0),
         }
     }
@@ -4606,7 +4809,7 @@ fn c0_syntax_accepts_break_and_continue_in_do_while_bodies() {
 }
 
 #[test]
-fn c0_syntax_accepts_switch_cases_and_nested_loop_control() {
+fn c_syntax_accepts_switch_cases_and_nested_loop_control() {
     let function = syntax::parse_function(
         r#"
         int32 choose(int32 kind) {
@@ -4630,31 +4833,34 @@ fn c0_syntax_accepts_switch_cases_and_nested_loop_control() {
     )
     .expect("switch cases should parse inside a while body");
 
-    fn find_switch(statement: &syntax::C0Statement) -> Option<&syntax::C0Statement> {
+    fn find_switch(statement: &syntax::CStatement) -> Option<&syntax::CStatement> {
         match statement {
-            syntax::C0Statement::Switch { .. } => Some(statement),
-            syntax::C0Statement::Seq(first, second) => {
+            syntax::CStatement::Switch { .. } => Some(statement),
+            syntax::CStatement::Seq(first, second) => {
                 find_switch(first).or_else(|| find_switch(second))
             }
-            syntax::C0Statement::If {
+            syntax::CStatement::If {
                 then_branch,
                 else_branch,
                 ..
             } => find_switch(then_branch).or_else(|| find_switch(else_branch)),
-            syntax::C0Statement::While { body, .. } | syntax::C0Statement::DoWhile { body, .. } => {
-                find_switch(body)
+            syntax::CStatement::While { test, body, .. }
+            | syntax::CStatement::DoWhile { test, body, .. } => {
+                find_switch(body).or_else(|| test.as_ref().and_then(|test| find_switch(test)))
             }
             _ => None,
         }
     }
 
-    let Some(syntax::C0Statement::Switch {
+    let Some(syntax::CStatement::Switch {
         expression, cases, ..
     }) = find_switch(function.body())
     else {
         panic!("expected native switch statement");
     };
-    assert!(matches!(expression, syntax::C0Expression::Variable(name) if name == "kind"));
+    assert!(
+        matches!(expression, syntax::CExpression::Variable(name) if name.source_name() == "kind")
+    );
     assert_eq!(cases.len(), 3);
     assert_eq!(cases[0].value(), Some(0));
     assert_eq!(cases[1].value(), Some(u32::from(b'1')));
@@ -4662,7 +4868,7 @@ fn c0_syntax_accepts_switch_cases_and_nested_loop_control() {
 }
 
 #[test]
-fn c0_syntax_accepts_integer_constant_switch_case_labels() {
+fn c_syntax_accepts_integer_constant_switch_case_labels() {
     let function = syntax::parse_function(
         r#"
         int32 choose(int32 kind) {
@@ -4683,7 +4889,7 @@ fn c0_syntax_accepts_integer_constant_switch_case_labels() {
     )
     .expect("integer constant expressions should be accepted as switch labels");
 
-    let syntax::C0Statement::Switch { cases, .. } = function.body() else {
+    let syntax::CStatement::Switch { cases, .. } = function.body() else {
         panic!("expected native switch statement");
     };
     assert_eq!(
@@ -4693,7 +4899,7 @@ fn c0_syntax_accepts_integer_constant_switch_case_labels() {
 }
 
 #[test]
-fn c0_syntax_rejects_unsupported_switch_shapes() {
+fn c_syntax_rejects_unsupported_switch_shapes() {
     for (source, expected) in [
         (
             "int32 bad(int32 kind) { switch (kind) { case 1 + 1: break; case 2: break; } return 0; }",
@@ -4739,7 +4945,7 @@ fn c0_syntax_rejects_unsupported_switch_shapes() {
 }
 
 #[test]
-fn c0_syntax_rejects_loop_control_outside_its_supported_loop() {
+fn c_syntax_rejects_loop_control_outside_its_supported_loop() {
     for (source, expected) in [
         (
             "int32 bad() { break; return 0; }",
@@ -4761,7 +4967,7 @@ fn c0_syntax_rejects_loop_control_outside_its_supported_loop() {
 }
 
 #[test]
-fn c0_syntax_accepts_prefix_scalar_updates() {
+fn c_syntax_accepts_prefix_scalar_updates() {
     syntax::parse_function(
         r#"
         int32 count() {
@@ -4778,7 +4984,7 @@ fn c0_syntax_accepts_prefix_scalar_updates() {
 }
 
 #[test]
-fn c0_syntax_accepts_a_local_declaration_list() {
+fn c_syntax_accepts_a_local_declaration_list() {
     syntax::parse_function(
         r#"
         int32 count() {
@@ -4791,7 +4997,7 @@ fn c0_syntax_accepts_a_local_declaration_list() {
 }
 
 #[test]
-fn c0_syntax_accepts_a_struct_field_declaration_list() {
+fn c_syntax_accepts_a_struct_field_declaration_list() {
     syntax::parse_function(
         r#"
         struct pair {
@@ -4808,7 +5014,7 @@ fn c0_syntax_accepts_a_struct_field_declaration_list() {
 }
 
 #[test]
-fn c0_syntax_accepts_the_remaining_scalar_compound_assignments() {
+fn c_syntax_accepts_the_remaining_scalar_compound_assignments() {
     syntax::parse_function(
         r#"
         int32 updates() {
@@ -4827,7 +5033,7 @@ fn c0_syntax_accepts_the_remaining_scalar_compound_assignments() {
 }
 
 #[test]
-fn c0_syntax_accepts_memory_lvalue_updates() {
+fn c_syntax_accepts_memory_lvalue_updates() {
     let function = syntax::parse_function(
         r#"
         struct counter {
@@ -4845,16 +5051,16 @@ fn c0_syntax_accepts_memory_lvalue_updates() {
     .expect("indexed and field compound updates should parse");
 
     fn update_targets<'a>(
-        statement: &'a syntax::C0Statement,
-        targets: &mut Vec<&'a syntax::C0Expression>,
+        statement: &'a syntax::CStatement,
+        targets: &mut Vec<&'a syntax::CExpression>,
     ) {
         match statement {
-            syntax::C0Statement::Update { target, .. } => targets.push(target),
-            syntax::C0Statement::Seq(first, second) => {
+            syntax::CStatement::Update { target, .. } => targets.push(target),
+            syntax::CStatement::Seq(first, second) => {
                 update_targets(first, targets);
                 update_targets(second, targets);
             }
-            syntax::C0Statement::If {
+            syntax::CStatement::If {
                 then_branch,
                 else_branch,
                 ..
@@ -4862,8 +5068,12 @@ fn c0_syntax_accepts_memory_lvalue_updates() {
                 update_targets(then_branch, targets);
                 update_targets(else_branch, targets);
             }
-            syntax::C0Statement::While { body, .. } | syntax::C0Statement::DoWhile { body, .. } => {
-                update_targets(body, targets)
+            syntax::CStatement::While { test, body, .. }
+            | syntax::CStatement::DoWhile { test, body, .. } => {
+                update_targets(body, targets);
+                if let Some(test) = test {
+                    update_targets(test, targets);
+                }
             }
             _ => {}
         }
@@ -4872,25 +5082,25 @@ fn c0_syntax_accepts_memory_lvalue_updates() {
     let mut targets = Vec::new();
     update_targets(function.body(), &mut targets);
     assert_eq!(targets.len(), 3);
-    assert!(matches!(targets[0], syntax::C0Expression::Index(_, _, _)));
+    assert!(matches!(targets[0], syntax::CExpression::Index(_, _, _)));
     assert!(matches!(
         targets[1],
-        syntax::C0Expression::Field {
-            field_type: syntax::C0Type::Int32,
+        syntax::CExpression::Field {
+            field_type: crate::languages::interface::InterfaceType::Int32,
             ..
         }
     ));
     assert!(matches!(
         targets[2],
-        syntax::C0Expression::Field {
-            field_type: syntax::C0Type::Int32,
+        syntax::CExpression::Field {
+            field_type: crate::languages::interface::InterfaceType::Int32,
             ..
         }
     ));
 }
 
 #[test]
-fn c0_syntax_accepts_scalar_casts_and_conditional_expressions() {
+fn c_syntax_accepts_scalar_casts_and_conditional_expressions() {
     let function = syntax::parse_function(
         r#"
         int32 choose(int32 condition, uint8 left, int32 right) {
@@ -4902,30 +5112,30 @@ fn c0_syntax_accepts_scalar_casts_and_conditional_expressions() {
 
     assert!(matches!(
         function.body(),
-        syntax::C0Statement::Return(syntax::C0Expression::Conditional {
+        syntax::CStatement::Return(syntax::CExpression::Ternary {
             condition,
             then_branch,
             else_branch,
-        }, _) if matches!(condition.as_ref(), syntax::C0Expression::Variable(name) if name == "condition")
+        }, _) if matches!(condition.as_ref(), syntax::CExpression::Variable(name) if name.source_name() == "condition")
             && matches!(
                 then_branch.as_ref(),
-                syntax::C0Expression::Cast {
-                    c_type: syntax::C0Type::Int32,
+                syntax::CExpression::Cast {
+                    interface_type: crate::languages::interface::InterfaceType::Int32,
                     expression,
                     ..
-                } if matches!(expression.as_ref(), syntax::C0Expression::Variable(name) if name == "left")
+                } if matches!(expression.as_ref(), syntax::CExpression::Variable(name) if name.source_name() == "left")
             )
             && matches!(
                 else_branch.as_ref(),
-                syntax::C0Expression::Add(left, right)
-                    if matches!(left.as_ref(), syntax::C0Expression::Variable(name) if name == "right")
-                        && matches!(right.as_ref(), syntax::C0Expression::Int32Literal(1))
+                syntax::CExpression::Add(left, right)
+                    if matches!(left.as_ref(), syntax::CExpression::Variable(name) if name.source_name() == "right")
+                        && matches!(right.as_ref(), syntax::CExpression::Int32Literal(1))
             )
     ));
 }
 
 #[test]
-fn c0_syntax_rejects_non_scalar_casts() {
+fn c_syntax_rejects_non_scalar_casts() {
     let error = syntax::parse_function(
         r#"
         struct node {
@@ -4946,7 +5156,7 @@ fn c0_syntax_rejects_non_scalar_casts() {
 }
 
 #[test]
-fn c0_syntax_rejects_retyped_object_pointer_casts() {
+fn c_syntax_rejects_retyped_object_pointer_casts() {
     for source in [
         "uint8 *as_bytes(int32 *value) { return (uint8 *)value; }",
         "int32 *as_words(uint8 *value) { return (int32 *)value; }",
@@ -4968,7 +5178,7 @@ fn c0_syntax_rejects_retyped_object_pointer_casts() {
 }
 
 #[test]
-fn c0_syntax_retyped_pointer_cast_diagnostics_name_source_types() {
+fn c_syntax_retyped_pointer_cast_diagnostics_name_source_types() {
     for (source, expected, actual) in [
         (
             "struct a { int32 x; }; struct b { int32 y; }; struct b **as_b(struct a **p) { return (struct b **)p; }",
@@ -5020,7 +5230,7 @@ fn c0_syntax_retyped_pointer_cast_diagnostics_name_source_types() {
 }
 
 #[test]
-fn c0_syntax_parses_object_pointer_casts_with_struct_tags() {
+fn c_syntax_parses_object_pointer_casts_with_struct_tags() {
     let function = syntax::parse_function(
         r#"
         struct node {
@@ -5035,17 +5245,17 @@ fn c0_syntax_parses_object_pointer_casts_with_struct_tags() {
         "#,
     )
     .expect("pointer casts to and from `unsigned long` should parse");
-    let syntax::C0Statement::Seq(store, _) = function.body() else {
+    let syntax::CStatement::Seq(store, _) = function.body() else {
         panic!("expected a store followed by a return");
     };
     assert!(
         matches!(
             store.as_ref(),
-            syntax::C0Statement::Store { value, .. }
+            syntax::CStatement::Store { value, .. }
                 if matches!(
                     value,
-                    syntax::C0Expression::Cast {
-                        c_type: syntax::C0Type::UInt64(_),
+                    syntax::CExpression::Cast {
+                        interface_type: crate::languages::interface::InterfaceType::UInt64(_),
                         struct_name: None,
                         ..
                     }
@@ -5056,7 +5266,7 @@ fn c0_syntax_parses_object_pointer_casts_with_struct_tags() {
 }
 
 #[test]
-fn c0_syntax_rejects_overlong_local_array_initializers() {
+fn c_syntax_rejects_overlong_local_array_initializers() {
     let error = syntax::parse_function(
         r#"
         int32 unsupported() {
@@ -5071,7 +5281,7 @@ fn c0_syntax_rejects_overlong_local_array_initializers() {
 }
 
 #[test]
-fn c0_syntax_models_missing_else_and_empty_statements_as_skip() {
+fn c_syntax_models_missing_else_and_empty_statements_as_skip() {
     let function = syntax::parse_function(
         r#"
         int32 nonnegative(int32 value) {
@@ -5087,47 +5297,57 @@ fn c0_syntax_models_missing_else_and_empty_statements_as_skip() {
     )
     .expect("if statements should not require artificial else branches");
 
-    fn contains_skip(statement: &syntax::C0Statement) -> bool {
+    fn contains_skip(statement: &syntax::CStatement) -> bool {
         match statement {
-            syntax::C0Statement::Skip => true,
-            syntax::C0Statement::Seq(first, second) => {
-                contains_skip(first) || contains_skip(second)
-            }
-            syntax::C0Statement::If {
+            syntax::CStatement::Skip => true,
+            syntax::CStatement::Seq(first, second) => contains_skip(first) || contains_skip(second),
+            syntax::CStatement::If {
                 then_branch,
                 else_branch,
                 ..
             } => contains_skip(then_branch) || contains_skip(else_branch),
-            syntax::C0Statement::While { body, .. } | syntax::C0Statement::DoWhile { body, .. } => {
-                contains_skip(body)
+            syntax::CStatement::While { test, body, .. }
+            | syntax::CStatement::DoWhile { test, body, .. } => {
+                contains_skip(body) || test.as_ref().is_some_and(|test| contains_skip(test))
             }
-            syntax::C0Statement::For {
+            syntax::CStatement::For {
+                test,
                 initializer,
                 body,
                 step,
                 ..
-            } => contains_skip(initializer) || contains_skip(body) || contains_skip(step),
-            syntax::C0Statement::Switch { cases, .. } => {
+            } => {
+                contains_skip(initializer)
+                    || contains_skip(body)
+                    || contains_skip(step)
+                    || test.as_ref().is_some_and(|test| contains_skip(test))
+            }
+            syntax::CStatement::Switch { cases, .. } => {
                 cases.iter().any(|case| contains_skip(case.body()))
             }
-            syntax::C0Statement::Label { statement, .. } => contains_skip(statement),
-            syntax::C0Statement::Break
-            | syntax::C0Statement::Continue
-            | syntax::C0Statement::Goto { .. }
-            | syntax::C0Statement::Declare { .. }
-            | syntax::C0Statement::DeclareStructValue { .. }
-            | syntax::C0Statement::Assign { .. }
-            | syntax::C0Statement::Call { .. }
-            | syntax::C0Statement::CallAssign { .. }
-            | syntax::C0Statement::IndirectCall { .. }
-            | syntax::C0Statement::HeapAllocate { .. }
-            | syntax::C0Statement::HeapFree { .. }
-            | syntax::C0Statement::Return(_, _)
-            | syntax::C0Statement::Store { .. }
-            | syntax::C0Statement::SequentialStore { .. }
-            | syntax::C0Statement::AggregateCopy { .. }
-            | syntax::C0Statement::Update { .. }
-            | syntax::C0Statement::Assert { .. } => false,
+            syntax::CStatement::Label { statement, .. } => contains_skip(statement),
+            syntax::CStatement::EndAggregateLifetimes { .. }
+            | syntax::CStatement::FillArrayTail { .. }
+            | syntax::CStatement::Break
+            | syntax::CStatement::Continue
+            | syntax::CStatement::Goto { .. }
+            | syntax::CStatement::Declare { .. }
+            | syntax::CStatement::DeclareStructValue { .. }
+            | syntax::CStatement::Assign { .. }
+            | syntax::CStatement::Call { .. }
+            | syntax::CStatement::CallResult { .. }
+            | syntax::CStatement::IndirectCall { .. }
+            | syntax::CStatement::HeapAllocate { .. }
+            | syntax::CStatement::HeapFree { .. }
+            | syntax::CStatement::Return(_, _)
+            | syntax::CStatement::Store { .. }
+            | syntax::CStatement::SequentialStore { .. }
+            | syntax::CStatement::AggregateCopy { .. }
+            | syntax::CStatement::Update { .. }
+            | syntax::CStatement::Assert { .. }
+            | syntax::CStatement::StepValue { .. }
+            | syntax::CStatement::BuiltinConstantP { .. }
+            | syntax::CStatement::LoopTest { .. } => false,
         }
     }
 
@@ -5136,26 +5356,26 @@ fn c0_syntax_models_missing_else_and_empty_statements_as_skip() {
 
 #[test]
 fn kernel_skip_preserves_state_without_facts_or_obligations() {
-    let state = crate::kernel::CState::new();
-    let theorem = crate::kernel::prove_symbolic_c_execution(
+    let state = crate::kernel::ExecutionState::new();
+    let theorem = crate::kernel::prove_symbolic_program_execution(
         state.clone(),
-        crate::kernel::c_skip(),
+        crate::kernel::program_skip(),
         crate::kernel::PureFactContext::new(),
     )
     .expect("skip should execute");
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CStatementExecutes {
+        &crate::kernel::Proposition::ProgramStatementVerifies {
             state: Box::new(state.clone()),
-            statement: Box::new(crate::kernel::c_skip()),
-            outcome: crate::kernel::CStatementOutcome::Normal(Box::new(state)),
+            statement: Box::new(crate::kernel::program_skip()),
+            outcome: crate::kernel::StatementOutcome::Normal(Box::new(state)),
         }
     );
 }
 
 #[test]
-fn c0_syntax_parses_negative_literals_and_unary_minus() {
+fn c_syntax_parses_negative_literals_and_unary_minus() {
     let literal = syntax::parse_function(
         r#"
         int32 negative_one() {
@@ -5166,7 +5386,7 @@ fn c0_syntax_parses_negative_literals_and_unary_minus() {
     .expect("negative literals should parse");
     assert!(matches!(
         literal.body(),
-        syntax::C0Statement::Return(syntax::C0Expression::Int32Literal(value), _)
+        syntax::CStatement::Return(syntax::CExpression::Int32Literal(value), _)
             if *value == (-1i32) as u32
     ));
 
@@ -5180,11 +5400,11 @@ fn c0_syntax_parses_negative_literals_and_unary_minus() {
     .expect("the minimum int32 literal should parse");
     assert!(matches!(
         minimum.body(),
-        syntax::C0Statement::Return(syntax::C0Expression::Cast {
+        syntax::CStatement::Return(syntax::CExpression::Cast {
             expression,
-            c_type: syntax::C0Type::Int32,
+            interface_type: crate::languages::interface::InterfaceType::Int32,
             ..
-        }, _) if matches!(expression.as_ref(), syntax::C0Expression::Int64Literal(-2147483648))
+        }, _) if matches!(expression.as_ref(), syntax::CExpression::Int64Literal(-2147483648))
     ));
 
     let negation = syntax::parse_function(
@@ -5197,19 +5417,44 @@ fn c0_syntax_parses_negative_literals_and_unary_minus() {
     .expect("general unary minus should parse");
     assert!(matches!(
         negation.body(),
-        syntax::C0Statement::Return(syntax::C0Expression::Subtract(left, right), _)
+        syntax::CStatement::Return(syntax::CExpression::Subtract(left, right), _)
             if matches!(
                 left.as_ref(),
-                syntax::C0Expression::Int32Literal(0)
+                syntax::CExpression::Int32Literal(0)
             ) && matches!(
                 right.as_ref(),
-                syntax::C0Expression::Variable(name) if name == "value"
+                syntax::CExpression::Variable(name) if name.source_name() == "value"
             )
     ));
 }
 
 #[test]
-fn c0_syntax_parses_c_integer_literal_radices_and_suffixes() {
+fn c_syntax_long_long_suffix_letters_must_match_case() {
+    for digits in ["1", "01", "0x1"] {
+        for suffix in [
+            "lL", "Ll", "ulL", "uLl", "UlL", "ULl", "lLu", "lLU", "Llu", "LlU",
+        ] {
+            let source = format!("long long value() {{ return {digits}{suffix}; }}");
+            let error = syntax::parse_function(&source).expect_err(&source);
+            assert!(
+                error
+                    .message()
+                    .contains("unsupported integer-literal suffix"),
+                "{error}"
+            );
+        }
+        for suffix in [
+            "", "u", "U", "l", "L", "ll", "LL", "ul", "uL", "Ul", "UL", "lu", "lU", "Lu", "LU",
+            "ull", "uLL", "Ull", "ULL", "llu", "llU", "LLu", "LLU",
+        ] {
+            let source = format!("unsigned long long value() {{ return {digits}{suffix}; }}");
+            syntax::parse_function(&source).expect(&source);
+        }
+    }
+}
+
+#[test]
+fn c_syntax_parses_c_integer_literal_radices_and_suffixes() {
     let literals = syntax::parse_function(
         r#"
         int32 literals() {
@@ -5220,9 +5465,9 @@ fn c0_syntax_parses_c_integer_literal_radices_and_suffixes() {
     .expect("C integer literal radices and suffixes should parse");
     assert!(matches!(
         literals.body(),
-        syntax::C0Statement::Return(syntax::C0Expression::BitwiseOr(left, right), _)
-            if matches!(left.as_ref(), syntax::C0Expression::UInt32Literal(15))
-                && matches!(right.as_ref(), syntax::C0Expression::UInt32Literal(8))
+        syntax::CStatement::Return(syntax::CExpression::BitwiseOr(left, right), _)
+            if matches!(left.as_ref(), syntax::CExpression::UInt32Literal(15))
+                && matches!(right.as_ref(), syntax::CExpression::UInt32Literal(8))
     ));
 
     let octal = syntax::parse_function(
@@ -5235,7 +5480,7 @@ fn c0_syntax_parses_c_integer_literal_radices_and_suffixes() {
     .expect("large octal literals should consider unsigned int before long");
     assert!(matches!(
         octal.body(),
-        syntax::C0Statement::Return(syntax::C0Expression::UInt32Literal(0xffff_ffff), _)
+        syntax::CStatement::Return(syntax::CExpression::UInt32Literal(0xffff_ffff), _)
     ));
 
     let minimum = syntax::parse_function(
@@ -5248,11 +5493,11 @@ fn c0_syntax_parses_c_integer_literal_radices_and_suffixes() {
     .expect("negative hexadecimal literals should preserve int32 minimum");
     assert!(matches!(
         minimum.body(),
-        syntax::C0Statement::Return(syntax::C0Expression::Cast {
+        syntax::CStatement::Return(syntax::CExpression::Cast {
             expression,
-            c_type: syntax::C0Type::Int32,
+            interface_type: crate::languages::interface::InterfaceType::Int32,
             ..
-        }, _) if matches!(expression.as_ref(), syntax::C0Expression::Int64Literal(-0x8000_0000))
+        }, _) if matches!(expression.as_ref(), syntax::CExpression::Int64Literal(-0x8000_0000))
     ));
 
     let conditional = syntax::parse_function(
@@ -5265,29 +5510,29 @@ fn c0_syntax_parses_c_integer_literal_radices_and_suffixes() {
     .expect("conditional operands should use their common C type");
     assert!(matches!(
         conditional.body(),
-        syntax::C0Statement::Return(syntax::C0Expression::LessThan(left, right), _)
-            if matches!(right.as_ref(), syntax::C0Expression::Int32Literal(0))
+        syntax::CStatement::Return(syntax::CExpression::LessThan(left, right), _)
+            if matches!(right.as_ref(), syntax::CExpression::Int32Literal(0))
                 && matches!(
                     left.as_ref(),
-                    syntax::C0Expression::Conditional { then_branch, else_branch, .. }
+                    syntax::CExpression::Ternary { then_branch, else_branch, .. }
                         if matches!(
                             then_branch.as_ref(),
-                            syntax::C0Expression::Cast {
+                            syntax::CExpression::Cast {
                                 expression,
-                                c_type: syntax::C0Type::UInt32,
+                                interface_type: crate::languages::interface::InterfaceType::UInt32,
                                 ..
-                            } if matches!(expression.as_ref(), syntax::C0Expression::Int32Literal(0xffff_ffff))
+                            } if matches!(expression.as_ref(), syntax::CExpression::Int32Literal(0xffff_ffff))
                         )
                         && matches!(
                             else_branch.as_ref(),
-                            syntax::C0Expression::UInt32Literal(1)
+                            syntax::CExpression::UInt32Literal(1)
                         )
                 )
     ));
 }
 
 #[test]
-fn c0_syntax_rejects_invalid_octal_literals() {
+fn c_syntax_rejects_invalid_octal_literals() {
     let error = syntax::parse_function(
         r#"
         int32 invalid() {
@@ -5304,7 +5549,7 @@ fn c0_syntax_rejects_invalid_octal_literals() {
 }
 
 #[test]
-fn c0_syntax_rejects_incompatible_conditional_types() {
+fn c_syntax_rejects_incompatible_conditional_types() {
     let error = syntax::parse_function(
         r#"
         int32 bad(int32* left, uint8* right) {
@@ -5322,7 +5567,7 @@ fn c0_syntax_rejects_incompatible_conditional_types() {
 }
 
 #[test]
-fn c0_unary_minus_preserves_signed_overflow_semantics() {
+fn c_unary_minus_preserves_signed_overflow_semantics() {
     let function = syntax::parse_function(
         r#"
         int32 negate(int32 value) {
@@ -5331,11 +5576,16 @@ fn c0_unary_minus_preserves_signed_overflow_semantics() {
         "#,
     )
     .expect("unary minus function should parse");
-    let state = crate::kernel::CState::new().with_local(
-        "value",
-        crate::kernel::int32(crate::kernel::Bitvector32Term::Constant(0x8000_0000)),
+    let state = crate::kernel::ExecutionState::new().with_local(
+        function
+            .parameters()
+            .iter()
+            .find(|parameter| parameter.name() == "value")
+            .unwrap()
+            .binding_name(),
+        crate::kernel::test_terms::int32_literal_value(0x8000_0000),
     );
-    let theorem = crate::kernel::prove_symbolic_c_execution(
+    let theorem = crate::kernel::prove_symbolic_program_execution(
         state.clone(),
         function.body_kernel_statement(),
         crate::kernel::PureFactContext::new(),
@@ -5347,9 +5597,9 @@ fn c0_unary_minus_preserves_signed_overflow_semantics() {
     }
     assert!(matches!(
         proposition,
-        crate::kernel::Proposition::CStatementExecutes {
-            outcome: crate::kernel::CStatementOutcome::UndefinedBehavior(
-                crate::kernel::CUndefinedBehavior::SignedOverflow
+        crate::kernel::Proposition::ProgramStatementVerifies {
+            outcome: crate::kernel::StatementOutcome::UndefinedBehavior(
+                crate::kernel::UndefinedBehavior::SignedOverflow
             ),
             ..
         }
@@ -5357,7 +5607,7 @@ fn c0_unary_minus_preserves_signed_overflow_semantics() {
 }
 
 #[test]
-fn c0_syntax_retains_struct_pointee_types_across_chained_fields() {
+fn c_syntax_retains_struct_pointee_types_across_chained_fields() {
     let function = syntax::parse_function(
         r#"
         struct leaf {
@@ -5381,10 +5631,10 @@ fn c0_syntax_retains_struct_pointee_types_across_chained_fields() {
         .expect("node child field");
     assert_eq!(child.struct_name(), Some("leaf"));
 
-    let syntax::C0Statement::Return(
-        syntax::C0Expression::Field {
+    let syntax::CStatement::Return(
+        syntax::CExpression::Field {
             pointer,
-            field_type: syntax::C0Type::Int32,
+            field_type: crate::languages::interface::InterfaceType::Int32,
             field_struct_name: None,
             ..
         },
@@ -5394,13 +5644,13 @@ fn c0_syntax_retains_struct_pointee_types_across_chained_fields() {
         panic!("the terminal scalar field should retain its resolved type")
     };
     // `value` designates its own four bytes of the loaded `child` pointer.
-    let syntax::C0Expression::Subobject { pointer, width: 4 } = pointer.as_ref() else {
+    let syntax::CExpression::Subobject { pointer, width: 4 } = pointer.as_ref() else {
         panic!("the terminal field should designate its member")
     };
     assert!(matches!(
         pointer.as_ref(),
-        syntax::C0Expression::Field {
-            field_type: syntax::C0Type::Int32Pointer,
+        syntax::CExpression::Field {
+            field_type: crate::languages::interface::InterfaceType::Int32Pointer,
             field_struct_name: Some(name),
             ..
         } if name == "leaf"
@@ -5408,7 +5658,7 @@ fn c0_syntax_retains_struct_pointee_types_across_chained_fields() {
 }
 
 #[test]
-fn c0_struct_layout_preserves_embedded_struct_shape() {
+fn c_struct_layout_preserves_embedded_struct_shape() {
     #[repr(C)]
     struct HostInner {
         flag: u8,
@@ -5475,7 +5725,7 @@ fn c0_struct_layout_preserves_embedded_struct_shape() {
 }
 
 #[test]
-fn c0_embedded_struct_field_access_lowers_to_nested_scalar_offset() {
+fn c_embedded_struct_field_access_lowers_to_nested_scalar_offset() {
     let function = syntax::parse_function(
         r#"
         struct inner {
@@ -5494,33 +5744,31 @@ fn c0_embedded_struct_field_access_lowers_to_nested_scalar_offset() {
     )
     .expect("nested embedded field access should parse")
     .to_kernel_function();
-    let packet = crate::kernel::Pointer {
-        block: "packet".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
+    let packet =
+        crate::kernel::Address::new("packet".into(), crate::kernel::AddressOffset::constant(0));
     let resources = own_memory_context(packet.clone(), 0, 4);
-    let state = crate::kernel::CState::new()
-        .with_memory(crate::kernel::CMemory::new().with_classed_block(
+    let state = crate::kernel::ExecutionState::new()
+        .with_memory(crate::kernel::SymbolicMemory::new().with_classed_block(
             "packet".into(),
             function.parameters()[0].pointee_class(),
             8,
         ))
         .with_resource_context(resources.clone());
-    let final_state = crate::kernel::CState::new()
+    let final_state = crate::kernel::ExecutionState::new()
         .with_memory(
-            crate::kernel::CMemory::new()
+            crate::kernel::SymbolicMemory::new()
                 .with_classed_block("packet".into(), function.parameters()[0].pointee_class(), 8)
                 .store(
-                    crate::kernel::Pointer {
-                        block: "packet".into(),
-                        offset: crate::kernel::PointerOffsetTerm::Constant(4),
-                    },
+                    crate::kernel::Address::new(
+                        "packet".into(),
+                        crate::kernel::AddressOffset::constant(4),
+                    ),
                     crate::kernel::int32(7),
                 ),
         )
         .with_resource_context(resources);
-    let arguments = vec![crate::kernel::c_pointer_value(packet)];
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let arguments = vec![crate::kernel::program_expression::pointer_value(packet)];
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         arguments.clone(),
@@ -5530,12 +5778,12 @@ fn c0_embedded_struct_field_access_lowers_to_nested_scalar_offset() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CFunctionExecutes {
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
             state: Box::new(state),
             function: Box::new(function),
             arguments,
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::int32(7),
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value: crate::kernel::int32(7).into(),
                 state: Box::new(final_state),
             },
         }
@@ -5543,7 +5791,7 @@ fn c0_embedded_struct_field_access_lowers_to_nested_scalar_offset() {
 }
 
 #[test]
-fn c0_tagged_union_layout_overlaps_members_and_preserves_member_types() {
+fn c_tagged_union_layout_overlaps_members_and_preserves_member_types() {
     #[repr(C)]
     union HostPayload {
         number: i32,
@@ -5611,8 +5859,8 @@ fn c0_tagged_union_layout_overlaps_members_and_preserves_member_types() {
 
     assert!(matches!(
         function.body(),
-        syntax::C0Statement::Return(syntax::C0Expression::UnionField {
-            field_type: syntax::C0Type::Int32,
+        syntax::CStatement::Return(syntax::CExpression::UnionField {
+            field_type: crate::languages::interface::InterfaceType::Int32,
             union_name,
             ..
         }, _) if union_name == "payload"
@@ -5620,7 +5868,7 @@ fn c0_tagged_union_layout_overlaps_members_and_preserves_member_types() {
 }
 
 #[test]
-fn c0_anonymous_union_typedef_preserves_embedded_struct_and_array_abi() {
+fn c_anonymous_union_typedef_preserves_embedded_struct_and_array_abi() {
     let source = r#"
         typedef union {
             __extension__ unsigned long long int word;
@@ -5657,12 +5905,12 @@ fn c0_anonymous_union_typedef_preserves_embedded_struct_and_array_abi() {
 }
 
 #[test]
-fn c0_scalar_array_typedef_retains_length_and_struct_layout() {
+fn c_scalar_array_typedef_retains_length_and_struct_layout() {
     let function = syntax::parse_function(
         "typedef long int words[8]; struct holder { words data; int tail; }; \
          int tail(struct holder *p) { return p->tail; }",
     )
-    .expect("scalar array typedef should retain its declared ABI extent");
+    .expect("scalar array typedef should retain its declared ABI size");
     let holder = function.structs().get("holder").unwrap();
     assert_eq!(holder.field("data").unwrap().byte_width(), 64);
     assert_eq!(holder.field("tail").unwrap().offset_bytes(), 64);
@@ -5671,7 +5919,7 @@ fn c0_scalar_array_typedef_retains_length_and_struct_layout() {
 }
 
 #[test]
-fn c0_anonymous_enum_constants_support_aliases_and_arithmetic() {
+fn c_anonymous_enum_constants_support_aliases_and_arithmetic() {
     let function = syntax::parse_function(
         "enum { FIRST = 2, SECOND = FIRST, THIRD = SECOND + 1 }; \
          int result(void) { return THIRD; }",
@@ -5689,7 +5937,7 @@ fn c0_anonymous_enum_constants_support_aliases_and_arithmetic() {
 }
 
 #[test]
-fn c0_compound_union_access_and_by_value_copy_refuse_until_modeled() {
+fn c_compound_union_access_and_by_value_copy_refuse_until_modeled() {
     let declarations = r#"
         typedef union {
             unsigned long long int word;
@@ -5713,7 +5961,7 @@ fn c0_compound_union_access_and_by_value_copy_refuse_until_modeled() {
 }
 
 #[test]
-fn c0_uninitialized_compound_union_storage_does_not_authorize_typed_copy() {
+fn c_uninitialized_compound_union_storage_does_not_authorize_typed_copy() {
     let declarations = r#"
         union payload { int word; struct { int low; int high; } halves; };
         struct holder { union payload value; };
@@ -5736,7 +5984,7 @@ fn c0_uninitialized_compound_union_storage_does_not_authorize_typed_copy() {
 }
 
 #[test]
-fn c0_union_pointer_parameters_keep_nominal_declaration_identity() {
+fn c_union_pointer_parameters_keep_nominal_declaration_identity() {
     let declarations = r#"
         typedef union { int value; char bytes[4]; } first;
         typedef union { int value; char bytes[4]; } second;
@@ -5750,8 +5998,8 @@ fn c0_union_pointer_parameters_keep_nominal_declaration_identity() {
         .find(|function| function.name() == "use")
         .unwrap();
     assert_eq!(
-        function.parameters()[0].c_type(),
-        syntax::C0Type::VoidPointer
+        function.parameters()[0].interface_type(),
+        crate::languages::interface::InterfaceType::VoidPointer
     );
     assert!(function.parameters()[0].union_name().is_some());
     let error = syntax::parse_functions(&format!(
@@ -5763,7 +6011,7 @@ fn c0_union_pointer_parameters_keep_nominal_declaration_identity() {
 }
 
 #[test]
-fn c0_tagged_union_member_writes_are_rejected() {
+fn c_tagged_union_member_writes_are_rejected() {
     let error = syntax::parse_function(
         r#"
         union payload { int32 number; int32* pointer; };
@@ -5784,7 +6032,7 @@ fn c0_tagged_union_member_writes_are_rejected() {
 }
 
 #[test]
-fn c0_tagged_union_values_remain_rejected_but_containers_are_copyable() {
+fn c_tagged_union_values_remain_rejected_but_containers_are_copyable() {
     let value_error = syntax::parse_function(
         r#"
         union payload { int32 number; int32* pointer; };
@@ -5812,7 +6060,7 @@ fn c0_tagged_union_values_remain_rejected_but_containers_are_copyable() {
 }
 
 #[test]
-fn c0_tagged_union_member_addresses_preserve_member_type_and_offset() {
+fn c_tagged_union_member_addresses_preserve_member_type_and_offset() {
     #[repr(C)]
     union HostPayload {
         number: i32,
@@ -5845,14 +6093,14 @@ fn c0_tagged_union_member_addresses_preserve_member_type_and_offset() {
         .iter()
         .find(|function| function.name() == "address_number")
         .expect("scalar member address function");
-    let syntax::C0Statement::Return(syntax::C0Expression::AddressOf(target), _) =
+    let syntax::CStatement::Return(syntax::CExpression::AddressOf(target), _) =
         address_number.body()
     else {
         panic!("scalar union member address should remain an address-of lvalue")
     };
-    let syntax::C0Expression::UnionField {
+    let syntax::CExpression::UnionField {
         pointer,
-        field_type: syntax::C0Type::Int32,
+        field_type: crate::languages::interface::InterfaceType::Int32,
         union_name,
         ..
     } = target.as_ref()
@@ -5862,25 +6110,26 @@ fn c0_tagged_union_member_addresses_preserve_member_type_and_offset() {
     assert_eq!(union_name, "payload");
     assert!(matches!(
         pointer.as_ref(),
-        syntax::C0Expression::UnionAddress {
+        syntax::CExpression::UnionAddress {
             pointer,
             union_name,
         } if union_name == "payload"
             && matches!(
                 pointer.as_ref(),
-                syntax::C0Expression::PointerOffsetBytes { bytes, .. }
+                syntax::CExpression::PointerOffsetBytes { bytes, .. }
                     if *bytes == payload_offset
             )
     ));
 
-    let crate::kernel::CStatement::Return(crate::kernel::CExpression::AddressOf(target)) =
-        address_number.body_kernel_statement()
+    let crate::kernel::ProgramStatement::Return(crate::kernel::ProgramExpression::AddressOf(
+        target,
+    )) = address_number.body_kernel_statement()
     else {
         panic!("scalar union member address should lower to kernel address-of")
     };
-    let crate::kernel::CExpression::TypedLoad {
+    let crate::kernel::ProgramExpression::TypedLoad {
         pointer,
-        value_type: crate::kernel::CType::Int32,
+        value_type: crate::kernel::ProgramType::Int32,
         ..
     } = target.as_ref()
     else {
@@ -5888,7 +6137,7 @@ fn c0_tagged_union_member_addresses_preserve_member_type_and_offset() {
     };
     assert!(matches!(
         pointer.as_ref(),
-        crate::kernel::CExpression::PointerOffsetBytes { bytes, .. } if *bytes == payload_offset
+        crate::kernel::ProgramExpression::PointerOffsetBytes { bytes, .. } if *bytes == payload_offset.into()
     ));
 
     let address_pointer = functions
@@ -5896,33 +6145,36 @@ fn c0_tagged_union_member_addresses_preserve_member_type_and_offset() {
         .find(|function| function.name() == "address_pointer")
         .expect("pointer member address function")
         .to_kernel_function();
-    let packet = crate::kernel::Pointer {
-        block: "packet".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
-        crate::kernel::CState::new().with_memory(crate::kernel::CMemory::new().with_classed_block(
-            "packet".into(),
-            address_number.to_kernel_function().parameters()[0].pointee_class(),
-            16,
-        )),
+    let packet =
+        crate::kernel::Address::new("packet".into(), crate::kernel::AddressOffset::constant(0));
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
+        crate::kernel::ExecutionState::new().with_memory(
+            crate::kernel::SymbolicMemory::new().with_classed_block(
+                "packet".into(),
+                address_number.to_kernel_function().parameters()[0].pointee_class(),
+                16,
+            ),
+        ),
         address_pointer,
-        vec![crate::kernel::c_pointer_value(packet)],
+        vec![crate::kernel::program_expression::pointer_value(packet)],
         Default::default(),
     )
     .expect("pointer-valued union member address should execute");
-    let crate::kernel::Proposition::CFunctionExecutes {
-        outcome: crate::kernel::CFunctionOutcome::Return { value, .. },
+    let crate::kernel::Proposition::ProgramFunctionVerifies {
+        outcome: crate::kernel::FunctionOutcome::Return { value, .. },
         ..
     } = theorem.proposition()
     else {
         panic!("pointer union member address should return a typed pointer")
     };
-    assert_eq!(value.c_type(), crate::kernel::CType::Int32PointerPointer);
+    assert_eq!(
+        value.program_type(),
+        crate::kernel::ProgramType::Int32PointerPointer
+    );
 }
 
 #[test]
-fn c0_rejects_embedded_struct_values_outside_member_access() {
+fn c_rejects_embedded_struct_values_outside_member_access() {
     let error = syntax::parse_function(
         r#"
         struct inner {
@@ -5947,7 +6199,7 @@ fn c0_rejects_embedded_struct_values_outside_member_access() {
 }
 
 #[test]
-fn c0_struct_aggregate_lvalues_support_load_copy_argument_and_return() {
+fn c_struct_aggregate_lvalues_support_load_copy_argument_and_return() {
     let functions = syntax::parse_functions(
         r#"
         struct inner {
@@ -5989,7 +6241,7 @@ fn c0_struct_aggregate_lvalues_support_load_copy_argument_and_return() {
         .expect("clone function");
     assert!(matches!(
         clone.body(),
-        syntax::C0Statement::Return(syntax::C0Expression::AggregateAddress {
+        syntax::CStatement::Return(syntax::CExpression::AggregateAddress {
             struct_name,
             ..
         }, _) if struct_name == "outer"
@@ -6010,7 +6262,7 @@ fn c0_struct_aggregate_lvalues_support_load_copy_argument_and_return() {
 }
 
 #[test]
-fn c0_enum_metadata_preserves_named_values_and_field_shape() {
+fn c_enum_metadata_preserves_named_values_and_field_shape() {
     #[repr(C)]
     struct HostPacket {
         tag: u8,
@@ -6047,7 +6299,10 @@ fn c0_enum_metadata_preserves_named_values_and_field_shape() {
     let layout = function.structs().get("packet").expect("packet layout");
     let state = layout.field("state").expect("enum field");
     // `PACKET_IDLE` is negative, so the enumeration's compatible type is `int`.
-    assert_eq!(state.c_type(), syntax::C0Type::Int32);
+    assert_eq!(
+        state.interface_type(),
+        crate::languages::interface::InterfaceType::Int32
+    );
     assert_eq!(state.enum_name(), Some("packet_state"));
     assert_eq!(
         state.offset_bytes() as usize,
@@ -6065,7 +6320,7 @@ fn c0_enum_metadata_preserves_named_values_and_field_shape() {
 }
 
 #[test]
-fn c0_enum_field_comparison_lowers_named_constant() {
+fn c_enum_field_comparison_lowers_named_constant() {
     let function = syntax::parse_function(
         r#"
         enum packet_state {
@@ -6084,25 +6339,21 @@ fn c0_enum_field_comparison_lowers_named_constant() {
     )
     .expect("enum comparison should parse")
     .to_kernel_function();
-    let packet = crate::kernel::Pointer {
-        block: "packet".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
+    let packet =
+        crate::kernel::Address::new("packet".into(), crate::kernel::AddressOffset::constant(0));
     let resources = own_memory_context(packet.clone(), 1, 2);
-    let state_pointer = crate::kernel::Pointer {
-        block: "packet".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(4),
-    };
-    let state = crate::kernel::CState::new()
+    let state_pointer =
+        crate::kernel::Address::new("packet".into(), crate::kernel::AddressOffset::constant(4));
+    let state = crate::kernel::ExecutionState::new()
         .with_memory(
-            crate::kernel::CMemory::new()
+            crate::kernel::SymbolicMemory::new()
                 .with_classed_block("packet".into(), function.parameters()[0].pointee_class(), 8)
                 .store(state_pointer, crate::kernel::int32(7)),
         )
         .with_resource_context(resources.clone());
     let final_state = state.clone();
-    let arguments = vec![crate::kernel::c_pointer_value(packet)];
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let arguments = vec![crate::kernel::program_expression::pointer_value(packet)];
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         arguments.clone(),
@@ -6112,12 +6363,12 @@ fn c0_enum_field_comparison_lowers_named_constant() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CFunctionExecutes {
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
             state: Box::new(state),
             function: Box::new(function),
             arguments,
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::int32(1),
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value: crate::kernel::int32(1).into(),
                 state: Box::new(final_state),
             },
         }
@@ -6125,7 +6376,7 @@ fn c0_enum_field_comparison_lowers_named_constant() {
 }
 
 #[test]
-fn c0_rejects_unsupported_enum_shapes() {
+fn c_rejects_unsupported_enum_shapes() {
     let error = syntax::parse_function(
         r#"
         enum packet_state { PACKET_IDLE, PACKET_READY };
@@ -6179,31 +6430,33 @@ fn c0_rejects_unsupported_enum_shapes() {
 }
 
 #[test]
-fn c0_syntax_lowers_struct_malloc_sizeof_and_free() {
-    fn contains_heap_operations(statement: &syntax::C0Statement) -> (bool, bool) {
+fn c_syntax_lowers_struct_malloc_sizeof_and_free() {
+    fn contains_heap_operations(statement: &syntax::CStatement) -> (bool, bool) {
         match statement {
-            syntax::C0Statement::HeapAllocate {
+            syntax::CStatement::HeapAllocate {
                 target,
                 bytes,
                 zeroed,
                 ..
             } => {
-                assert_eq!(target, "item");
+                assert_eq!(target.source_name(), "item");
                 assert!(!zeroed);
                 assert_eq!(
                     *bytes,
-                    syntax::C0Expression::SizeOfStruct {
+                    syntax::CExpression::SizeOfStruct {
                         name: "item".to_string(),
                         bytes: 16,
                     }
                 );
                 (true, false)
             }
-            syntax::C0Statement::HeapFree { pointer, .. } => {
-                assert_eq!(pointer, &syntax::C0Expression::Variable("item".to_string()));
+            syntax::CStatement::HeapFree { pointer, .. } => {
+                assert!(
+                    matches!(pointer, syntax::CExpression::Variable(name) if name.source_name() == "item")
+                );
                 (false, true)
             }
-            syntax::C0Statement::Seq(first, second) => {
+            syntax::CStatement::Seq(first, second) => {
                 let first = contains_heap_operations(first);
                 let second = contains_heap_operations(second);
                 (first.0 || second.0, first.1 || second.1)
@@ -6232,7 +6485,7 @@ fn c0_syntax_lowers_struct_malloc_sizeof_and_free() {
 }
 
 #[test]
-fn c0_syntax_accepts_malloc_size_that_does_not_match_its_target() {
+fn c_syntax_accepts_malloc_size_that_does_not_match_its_target() {
     let function = syntax::parse_function(
         r#"
         struct left { int32 value; };
@@ -6243,12 +6496,12 @@ fn c0_syntax_accepts_malloc_size_that_does_not_match_its_target() {
         }
         "#,
     )
-    .expect("malloc should accept a raw byte extent independent of target type");
-    assert!(matches!(function.body(), syntax::C0Statement::Seq(_, _)));
+    .expect("malloc should accept a raw byte size independent of target type");
+    assert!(matches!(function.body(), syntax::CStatement::Seq(_, _)));
 }
 
 #[test]
-fn c0_syntax_accepts_runtime_sized_int32_allocation() {
+fn c_syntax_accepts_runtime_sized_int32_allocation() {
     let function = syntax::parse_function(
         r#"
         int32 allocate(int32 count) {
@@ -6260,11 +6513,11 @@ fn c0_syntax_accepts_runtime_sized_int32_allocation() {
     )
     .expect("runtime-sized scalar allocation should parse");
 
-    assert!(matches!(function.body(), syntax::C0Statement::Seq(_, _)));
+    assert!(matches!(function.body(), syntax::CStatement::Seq(_, _)));
 }
 
 #[test]
-fn c0_syntax_accepts_realloc_with_two_arguments() {
+fn c_syntax_accepts_realloc_with_two_arguments() {
     let function = syntax::parse_function(
         r#"
         int32* resize(int32* data, int32 bytes) {
@@ -6275,14 +6528,14 @@ fn c0_syntax_accepts_realloc_with_two_arguments() {
     )
     .expect("realloc should parse as a two-argument pointer call");
 
-    fn find_realloc(statement: &syntax::C0Statement) -> Option<usize> {
+    fn find_realloc(statement: &syntax::CStatement) -> Option<usize> {
         match statement {
-            syntax::C0Statement::CallAssign {
+            syntax::CStatement::CallResult {
                 function_name,
                 arguments,
                 ..
             } if function_name == "realloc" => Some(arguments.len()),
-            syntax::C0Statement::Seq(first, second) => {
+            syntax::CStatement::Seq(first, second) => {
                 find_realloc(first).or_else(|| find_realloc(second))
             }
             _ => None,
@@ -6299,28 +6552,28 @@ fn c0_syntax_accepts_realloc_with_two_arguments() {
 }
 
 #[test]
-fn c0_syntax_lowers_calloc_to_zeroed_runtime_allocation() {
+fn c_syntax_lowers_calloc_to_zeroed_runtime_allocation() {
     fn find_allocation(
-        statement: &syntax::C0Statement,
-    ) -> Option<(&str, &syntax::C0Expression, bool)> {
+        statement: &syntax::CStatement,
+    ) -> Option<(&str, &syntax::CExpression, bool)> {
         match statement {
-            syntax::C0Statement::HeapAllocate {
+            syntax::CStatement::HeapAllocate {
                 target,
                 bytes,
                 zeroed,
                 ..
-            } => Some((target, bytes, *zeroed)),
-            syntax::C0Statement::Seq(first, second) => {
+            } => Some((target.source_name(), bytes, *zeroed)),
+            syntax::CStatement::Seq(first, second) => {
                 find_allocation(first).or_else(|| find_allocation(second))
             }
-            syntax::C0Statement::If {
+            syntax::CStatement::If {
                 then_branch,
                 else_branch,
                 ..
             } => find_allocation(then_branch).or_else(|| find_allocation(else_branch)),
-            syntax::C0Statement::While { body, .. } | syntax::C0Statement::DoWhile { body, .. } => {
-                find_allocation(body)
-            }
+            syntax::CStatement::While { test, body, .. }
+            | syntax::CStatement::DoWhile { test, body, .. } => find_allocation(body)
+                .or_else(|| test.as_ref().and_then(|test| find_allocation(test))),
             _ => None,
         }
     }
@@ -6339,10 +6592,12 @@ fn c0_syntax_lowers_calloc_to_zeroed_runtime_allocation() {
     assert!(zeroed);
     assert_eq!(
         bytes,
-        &syntax::C0Expression::Multiply(
-            Box::new(syntax::C0Expression::Variable("count".to_string())),
-            Box::new(syntax::C0Expression::SizeOfType {
-                c_type: syntax::C0Type::Int32,
+        &syntax::CExpression::Multiply(
+            Box::new(syntax::CExpression::Variable(
+                function.parameters()[0].binding_name().clone()
+            )),
+            Box::new(syntax::CExpression::SizeOfType {
+                interface_type: crate::languages::interface::InterfaceType::Int32,
                 struct_name: None,
                 bytes: 4,
             }),
@@ -6351,7 +6606,7 @@ fn c0_syntax_lowers_calloc_to_zeroed_runtime_allocation() {
 }
 
 #[test]
-fn c0_syntax_accepts_matching_struct_calloc() {
+fn c_syntax_accepts_matching_struct_calloc() {
     let function = syntax::parse_function(
         r#"
         struct item { int32 value; };
@@ -6364,16 +6619,16 @@ fn c0_syntax_accepts_matching_struct_calloc() {
     .expect("calloc should accept a matching struct element size");
 
     fn find_allocation(
-        statement: &syntax::C0Statement,
-    ) -> Option<(&str, &syntax::C0Expression, bool)> {
+        statement: &syntax::CStatement,
+    ) -> Option<(&str, &syntax::CExpression, bool)> {
         match statement {
-            syntax::C0Statement::HeapAllocate {
+            syntax::CStatement::HeapAllocate {
                 target,
                 bytes,
                 zeroed,
                 ..
-            } => Some((target, bytes, *zeroed)),
-            syntax::C0Statement::Seq(first, second) => {
+            } => Some((target.source_name(), bytes, *zeroed)),
+            syntax::CStatement::Seq(first, second) => {
                 find_allocation(first).or_else(|| find_allocation(second))
             }
             _ => None,
@@ -6386,9 +6641,11 @@ fn c0_syntax_accepts_matching_struct_calloc() {
     assert!(zeroed);
     assert_eq!(
         bytes,
-        &syntax::C0Expression::Multiply(
-            Box::new(syntax::C0Expression::Variable("count".to_string())),
-            Box::new(syntax::C0Expression::SizeOfStruct {
+        &syntax::CExpression::Multiply(
+            Box::new(syntax::CExpression::Variable(
+                function.parameters()[0].binding_name().clone()
+            )),
+            Box::new(syntax::CExpression::SizeOfStruct {
                 name: "item".to_string(),
                 bytes: 4,
             }),
@@ -6397,26 +6654,26 @@ fn c0_syntax_accepts_matching_struct_calloc() {
 }
 
 #[test]
-fn c0_syntax_accepts_matching_pointer_array_calloc() {
+fn c_syntax_accepts_matching_pointer_array_calloc() {
     fn assert_pointer_array_calloc(source: &str) {
         let function = syntax::parse_function(source)
             .expect("calloc should accept matching pointer-array element sizes");
 
         fn find_allocation<'a>(
-            statement: &'a syntax::C0Statement,
+            statement: &'a syntax::CStatement,
             target: &str,
-        ) -> Option<&'a syntax::C0Expression> {
+        ) -> Option<&'a syntax::CExpression> {
             match statement {
-                syntax::C0Statement::HeapAllocate {
+                syntax::CStatement::HeapAllocate {
                     target: allocation_target,
                     bytes,
                     zeroed,
                     ..
-                } if allocation_target == target => {
+                } if allocation_target.source_name() == target => {
                     assert!(*zeroed);
                     Some(bytes)
                 }
-                syntax::C0Statement::Seq(first, second) => {
+                syntax::CStatement::Seq(first, second) => {
                     find_allocation(first, target).or_else(|| find_allocation(second, target))
                 }
                 _ => None,
@@ -6425,7 +6682,7 @@ fn c0_syntax_accepts_matching_pointer_array_calloc() {
 
         assert!(matches!(
             find_allocation(function.body(), "slots"),
-            Some(syntax::C0Expression::Multiply(_, _))
+            Some(syntax::CExpression::Multiply(_, _))
         ));
     }
 
@@ -6448,7 +6705,7 @@ fn c0_syntax_accepts_matching_pointer_array_calloc() {
 }
 
 #[test]
-fn c0_syntax_rejects_mismatched_pointer_array_calloc_element_size() {
+fn c_syntax_rejects_mismatched_pointer_array_calloc_element_size() {
     let error = syntax::parse_function(
         r#"
         int32* bad(int32 count) {
@@ -6462,7 +6719,7 @@ fn c0_syntax_rejects_mismatched_pointer_array_calloc_element_size() {
 }
 
 #[test]
-fn c0_syntax_accepts_sizeof_for_scalar_and_pointer_types() {
+fn c_syntax_accepts_sizeof_for_scalar_and_pointer_types() {
     let function = syntax::parse_function(
         r#"
         int32 sizes() {
@@ -6472,30 +6729,32 @@ fn c0_syntax_accepts_sizeof_for_scalar_and_pointer_types() {
     )
     .expect("sizeof should accept every supported scalar and pointer type");
 
-    let syntax::C0Statement::Return(expression, _) = function.body() else {
+    let syntax::CStatement::Return(expression, _) = function.body() else {
         panic!("sizeof expression should remain in the return statement");
     };
     let kernel_expression = expression.to_kernel_expression();
     assert_eq!(
         kernel_expression,
-        crate::kernel::c_source_integer_conversion(crate::kernel::c_cast(
-            crate::kernel::c_add(
-                crate::kernel::c_add(
-                    crate::kernel::c_add(
-                        crate::kernel::c_uint64_literal(4),
-                        crate::kernel::c_uint64_literal(1),
+        crate::kernel::program_expression::c_source_integer_conversion(
+            crate::kernel::program_expression::cast(
+                crate::kernel::program_expression::add(
+                    crate::kernel::program_expression::add(
+                        crate::kernel::program_expression::add(
+                            crate::kernel::program_expression::uint64_literal(4),
+                            crate::kernel::program_expression::uint64_literal(1),
+                        ),
+                        crate::kernel::program_expression::uint64_literal(8),
                     ),
-                    crate::kernel::c_uint64_literal(8),
+                    crate::kernel::program_expression::uint64_literal(8),
                 ),
-                crate::kernel::c_uint64_literal(8),
-            ),
-            crate::kernel::CType::Int32,
-        ))
+                crate::kernel::ProgramType::Int32,
+            )
+        )
     );
 }
 
 #[test]
-fn c0_syntax_rejects_wrong_free_arity() {
+fn c_syntax_rejects_wrong_free_arity() {
     let free_error = syntax::parse_function(
         r#"
         int32 bad_free(int32* value) {
@@ -6513,7 +6772,7 @@ fn c0_syntax_rejects_wrong_free_arity() {
 }
 
 #[test]
-fn c0_chained_field_load_executes_through_typed_pointer_memory() {
+fn c_chained_field_load_executes_through_typed_pointer_memory() {
     let function = syntax::parse_function(
         r#"
         struct leaf {
@@ -6529,31 +6788,38 @@ fn c0_chained_field_load_executes_through_typed_pointer_memory() {
         "#,
     )
     .expect("chained struct-pointer fields should parse");
-    let root = crate::kernel::Pointer {
-        block: "root".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
-    let leaf = crate::kernel::Pointer {
-        block: "leaf".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
-    let memory = crate::kernel::CMemory::new()
-        .store(root.clone(), crate::kernel::CValue::pointer(leaf.clone()))
+    let root =
+        crate::kernel::Address::new("root".into(), crate::kernel::AddressOffset::constant(0));
+    let leaf =
+        crate::kernel::Address::new("leaf".into(), crate::kernel::AddressOffset::constant(0));
+    let memory = crate::kernel::SymbolicMemory::new()
+        .store(
+            root.clone(),
+            crate::kernel::ProgramValue::pointer(leaf.clone()),
+        )
         .store(leaf.clone(), crate::kernel::int32(9));
     let resources = crate::kernel::ResourceContext::new()
-        .unchecked_with_fact(crate::kernel::CResourceFact::view_memory(memory_range(
+        .unchecked_with_fact(crate::kernel::ResourceFact::view_memory(memory_range(
             root.clone(),
             0,
             2,
         )))
-        .unchecked_with_fact(crate::kernel::CResourceFact::view_memory(memory_range(
+        .unchecked_with_fact(crate::kernel::ResourceFact::view_memory(memory_range(
             leaf, 0, 1,
         )));
-    let state = crate::kernel::CState::new()
-        .with_local("root", crate::kernel::CValue::pointer(root))
+    let state = crate::kernel::ExecutionState::new()
+        .with_local(
+            function
+                .parameters()
+                .iter()
+                .find(|parameter| parameter.name() == "root")
+                .unwrap()
+                .binding_name(),
+            crate::kernel::ProgramValue::pointer(root),
+        )
         .with_memory(memory)
         .with_resource_context(resources);
-    let theorem = crate::kernel::prove_symbolic_c_execution(
+    let theorem = crate::kernel::prove_symbolic_program_execution(
         state,
         function.body_kernel_statement(),
         crate::kernel::PureFactContext::new(),
@@ -6565,18 +6831,18 @@ fn c0_chained_field_load_executes_through_typed_pointer_memory() {
     }
     assert!(matches!(
         proposition,
-        crate::kernel::Proposition::CStatementExecutes {
-            outcome: crate::kernel::CStatementOutcome::Return {
-                value: crate::kernel::CValue::Int32(crate::kernel::Bitvector32Term::Constant(9)),
+        crate::kernel::Proposition::ProgramStatementVerifies {
+            outcome: crate::kernel::StatementOutcome::Return {
+                value,
                 ..
             },
             ..
-        }
+        } if value.same_native_value(&crate::kernel::int32(9).into())
     ));
 }
 
 #[test]
-fn c0_syntax_parses_chained_field_store_targets() {
+fn c_syntax_parses_chained_field_store_targets() {
     let function = syntax::parse_function(
         r#"
         struct leaf {
@@ -6596,17 +6862,17 @@ fn c0_syntax_parses_chained_field_store_targets() {
 
     assert!(matches!(
         function.body(),
-        syntax::C0Statement::Seq(first, _)
+        syntax::CStatement::Seq(first, _)
             if matches!(
                 first.as_ref(),
-                syntax::C0Statement::Store {
-                    pointer: syntax::C0Expression::Subobject { pointer, width: 4 },
-                    value_type: Some(syntax::C0Type::Int32),
+                syntax::CStatement::Store {
+                    pointer: syntax::CExpression::Subobject { pointer, width: 4 },
+                    value_type: Some(crate::languages::interface::InterfaceType::Int32),
                     ..
                 } if matches!(
                     pointer.as_ref(),
-                    syntax::C0Expression::Field {
-                        field_type: syntax::C0Type::Int32Pointer,
+                    syntax::CExpression::Field {
+                        field_type: crate::languages::interface::InterfaceType::Int32Pointer,
                         field_struct_name: Some(name),
                         ..
                     } if name == "leaf"
@@ -6616,7 +6882,7 @@ fn c0_syntax_parses_chained_field_store_targets() {
 }
 
 #[test]
-fn c0_syntax_names_invalid_field_chains() {
+fn c_syntax_names_invalid_field_chains() {
     let error = syntax::parse_function(
         r#"
         struct leaf {
@@ -6637,7 +6903,7 @@ fn c0_syntax_names_invalid_field_chains() {
 }
 
 #[test]
-fn c0_syntax_targets_kernel_max_body() {
+fn c_syntax_targets_kernel_max_body() {
     let function = syntax::parse_function(
         r#"
         int32 max(int32 a, int32 b) {
@@ -6652,30 +6918,55 @@ fn c0_syntax_targets_kernel_max_body() {
     .expect("max should parse");
     let statement = function.body_kernel_statement();
 
-    assert_eq!(statement, crate::kernel::c_max_body());
+    let parameter = |index: usize| {
+        crate::kernel::ProgramExpression::Variable(
+            function.parameters()[index].binding_name().clone(),
+        )
+    };
+    assert_eq!(
+        statement,
+        crate::kernel::ProgramStatement::If {
+            condition: crate::kernel::ProgramExpression::LessThan(
+                Box::new(parameter(0)),
+                Box::new(parameter(1))
+            ),
+            then_branch: Box::new(crate::kernel::ProgramStatement::Return(parameter(1))),
+            else_branch: Box::new(crate::kernel::ProgramStatement::Return(parameter(0))),
+        }
+    );
 
     let a = crate::kernel::Variable(30);
     let b = crate::kernel::Variable(31);
-    let a_bits = crate::kernel::Bitvector32Term::Variable(a);
-    let b_bits = crate::kernel::Bitvector32Term::Variable(b);
-    let condition = crate::kernel::c_max_lt_condition(a_bits.clone(), b_bits.clone());
-    let state =
-        crate::kernel::c_max_state(crate::kernel::int32(a_bits), crate::kernel::int32(b_bits));
+    let a_bits = crate::kernel::OldMachineTerm::var(a);
+    let b_bits = crate::kernel::OldMachineTerm::var(b);
+    let condition = crate::kernel::program_max_lt_condition(a_bits.clone(), b_bits.clone());
+    let state = crate::kernel::ExecutionState::new()
+        .with_local(
+            function.parameters()[0].binding_name(),
+            crate::kernel::int32(a_bits),
+        )
+        .with_local(
+            function.parameters()[1].binding_name(),
+            crate::kernel::int32(b_bits),
+        );
     let assumptions =
-        crate::kernel::PureFactContext::new().assume_condition(condition.clone(), true);
-    let theorem =
-        crate::kernel::prove_symbolic_c_execution(state.clone(), statement.clone(), assumptions)
-            .expect("parsed max should symbolically execute");
+        crate::kernel::PureFactContext::new().assume_condition_field(condition.clone(), true);
+    let theorem = crate::kernel::prove_symbolic_program_execution(
+        state.clone(),
+        statement.clone(),
+        assumptions,
+    )
+    .expect("parsed max should symbolically execute");
 
     assert_eq!(
         theorem.proposition(),
         &crate::kernel::Proposition::Implies(
-            Box::new(crate::kernel::Proposition::ConditionIs(condition, true)),
-            Box::new(crate::kernel::Proposition::CStatementExecutes {
+            Box::new(crate::kernel::Proposition::condition_is(condition, true)),
+            Box::new(crate::kernel::Proposition::ProgramStatementVerifies {
                 state: Box::new(state.clone()),
                 statement: Box::new(statement),
-                outcome: crate::kernel::CStatementOutcome::Return {
-                    value: crate::kernel::int32(crate::kernel::Bitvector32Term::Variable(b)),
+                outcome: crate::kernel::StatementOutcome::Return {
+                    value: crate::kernel::int32(crate::kernel::OldMachineTerm::var(b)).into(),
                     state: Box::new(state),
                 },
             }),
@@ -6684,7 +6975,7 @@ fn c0_syntax_targets_kernel_max_body() {
 }
 
 #[test]
-fn c0_syntax_targets_kernel_max_function_call() {
+fn c_syntax_targets_kernel_max_function_call() {
     let function = syntax::parse_function(
         r#"
         int32 max(int32 a, int32 b) {
@@ -6699,14 +6990,20 @@ fn c0_syntax_targets_kernel_max_function_call() {
     .expect("max should parse");
     let function = function.to_kernel_function();
 
-    assert_eq!(function, crate::kernel::c_max_function());
+    assert_eq!(function.name(), "max");
+    assert!(
+        function
+            .parameters()
+            .iter()
+            .all(|parameter| parameter.binding_name().local_id().is_some())
+    );
 
-    let state = crate::kernel::CState::new();
+    let state = crate::kernel::ExecutionState::new();
     let arguments = vec![
-        crate::kernel::c_int32_literal(0),
-        crate::kernel::c_int32_literal(1),
+        crate::kernel::program_expression::int32_literal(0),
+        crate::kernel::program_expression::int32_literal(1),
     ];
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         arguments.clone(),
@@ -6716,12 +7013,12 @@ fn c0_syntax_targets_kernel_max_function_call() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CFunctionExecutes {
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
             state: Box::new(state.clone()),
             function: Box::new(function),
             arguments,
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::int32(1),
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value: crate::kernel::int32(1).into(),
                 state: Box::new(state),
             },
         }
@@ -6729,7 +7026,7 @@ fn c0_syntax_targets_kernel_max_function_call() {
 }
 
 #[test]
-fn c0_syntax_targets_kernel_assignment_and_sequence() {
+fn c_syntax_targets_kernel_assignment_and_sequence() {
     let function = syntax::parse_function(
         r#"
         int32 inc(int32 x) {
@@ -6740,9 +7037,25 @@ fn c0_syntax_targets_kernel_assignment_and_sequence() {
     )
     .expect("assignment function should parse");
     let statement = function.body_kernel_statement();
-    let initial = crate::kernel::CState::new().with_local("x", crate::kernel::int32(1));
-    let final_state = crate::kernel::CState::new().with_local("x", crate::kernel::int32(2));
-    let theorem = crate::kernel::prove_symbolic_c_execution(
+    let initial = crate::kernel::ExecutionState::new().with_local(
+        function
+            .parameters()
+            .iter()
+            .find(|parameter| parameter.name() == "x")
+            .unwrap()
+            .binding_name(),
+        crate::kernel::int32(1),
+    );
+    let final_state = crate::kernel::ExecutionState::new().with_local(
+        function
+            .parameters()
+            .iter()
+            .find(|parameter| parameter.name() == "x")
+            .unwrap()
+            .binding_name(),
+        crate::kernel::int32(2),
+    );
+    let theorem = crate::kernel::prove_symbolic_program_execution(
         initial.clone(),
         statement.clone(),
         Default::default(),
@@ -6751,11 +7064,11 @@ fn c0_syntax_targets_kernel_assignment_and_sequence() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CStatementExecutes {
+        &crate::kernel::Proposition::ProgramStatementVerifies {
             state: Box::new(initial),
             statement: Box::new(statement),
-            outcome: crate::kernel::CStatementOutcome::Return {
-                value: crate::kernel::int32(2),
+            outcome: crate::kernel::StatementOutcome::Return {
+                value: crate::kernel::int32(2).into(),
                 state: Box::new(final_state),
             },
         }
@@ -6763,7 +7076,7 @@ fn c0_syntax_targets_kernel_assignment_and_sequence() {
 }
 
 #[test]
-fn c0_syntax_targets_kernel_assignment_function_call() {
+fn c_syntax_targets_kernel_assignment_function_call() {
     let function = syntax::parse_function(
         r#"
         int32 inc(int32 x) {
@@ -6774,9 +7087,9 @@ fn c0_syntax_targets_kernel_assignment_function_call() {
     )
     .expect("assignment function should parse");
     let function = function.to_kernel_function();
-    let state = crate::kernel::CState::new().with_local("caller", crate::kernel::int32(5));
-    let arguments = vec![crate::kernel::c_int32_literal(1)];
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let state = crate::kernel::ExecutionState::new().with_local("caller", crate::kernel::int32(5));
+    let arguments = vec![crate::kernel::program_expression::int32_literal(1)];
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         arguments.clone(),
@@ -6786,12 +7099,12 @@ fn c0_syntax_targets_kernel_assignment_function_call() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CFunctionExecutes {
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
             state: Box::new(state.clone()),
             function: Box::new(function),
             arguments,
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::int32(2),
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value: crate::kernel::int32(2).into(),
                 state: Box::new(state),
             },
         }
@@ -6799,7 +7112,7 @@ fn c0_syntax_targets_kernel_assignment_function_call() {
 }
 
 #[test]
-fn c0_syntax_targets_kernel_store_and_load() {
+fn c_syntax_targets_kernel_store_and_load() {
     let function = syntax::parse_function(
         r#"
         int32 load_after_store(int32* p) {
@@ -6811,24 +7124,40 @@ fn c0_syntax_targets_kernel_store_and_load() {
     .expect("store/load function should parse");
 
     assert_eq!(
-        function.parameters()[0].c_type(),
-        syntax::C0Type::Int32Pointer
+        function.parameters()[0].interface_type(),
+        crate::languages::interface::InterfaceType::Int32Pointer
     );
 
-    let pointer = crate::kernel::Pointer {
-        block: "block".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
+    let pointer =
+        crate::kernel::Address::new("block".into(), crate::kernel::AddressOffset::constant(0));
     let statement = function.body_kernel_statement();
     let resources = own_memory_context(pointer.clone(), 0, 1);
-    let initial = crate::kernel::CState::new()
-        .with_local("p", crate::kernel::CValue::pointer(pointer.clone()))
+    let initial = crate::kernel::ExecutionState::new()
+        .with_local(
+            function
+                .parameters()
+                .iter()
+                .find(|parameter| parameter.name() == "p")
+                .unwrap()
+                .binding_name(),
+            crate::kernel::ProgramValue::pointer(pointer.clone()),
+        )
         .with_resource_context(resources.clone());
-    let final_state = crate::kernel::CState::new()
-        .with_local("p", crate::kernel::CValue::pointer(pointer.clone()))
-        .with_memory(crate::kernel::CMemory::new().store(pointer.clone(), crate::kernel::int32(9)))
+    let final_state = crate::kernel::ExecutionState::new()
+        .with_local(
+            function
+                .parameters()
+                .iter()
+                .find(|parameter| parameter.name() == "p")
+                .unwrap()
+                .binding_name(),
+            crate::kernel::ProgramValue::pointer(pointer.clone()),
+        )
+        .with_memory(
+            crate::kernel::SymbolicMemory::new().store(pointer.clone(), crate::kernel::int32(9)),
+        )
         .with_resource_context(resources);
-    let theorem = crate::kernel::prove_symbolic_c_execution(
+    let theorem = crate::kernel::prove_symbolic_program_execution(
         initial.clone(),
         statement.clone(),
         Default::default(),
@@ -6837,11 +7166,11 @@ fn c0_syntax_targets_kernel_store_and_load() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CStatementExecutes {
+        &crate::kernel::Proposition::ProgramStatementVerifies {
             state: Box::new(initial),
             statement: Box::new(statement),
-            outcome: crate::kernel::CStatementOutcome::Return {
-                value: crate::kernel::int32(9),
+            outcome: crate::kernel::StatementOutcome::Return {
+                value: crate::kernel::int32(9).into(),
                 state: Box::new(final_state),
             },
         }
@@ -6849,7 +7178,7 @@ fn c0_syntax_targets_kernel_store_and_load() {
 }
 
 #[test]
-fn c0_syntax_targets_kernel_struct_field_load() {
+fn c_syntax_targets_kernel_struct_field_load() {
     let function = syntax::parse_function(
         r#"
         struct json_object {
@@ -6864,24 +7193,30 @@ fn c0_syntax_targets_kernel_struct_field_load() {
     .expect("pilot struct getter should parse");
 
     assert_eq!(
-        function.parameters()[0].c_type(),
-        syntax::C0Type::Int32Pointer
+        function.parameters()[0].interface_type(),
+        crate::languages::interface::InterfaceType::Int32Pointer
     );
     assert_eq!(function.parameters()[0].struct_name(), Some("json_object"));
 
-    let pointer = crate::kernel::Pointer {
-        block: "object".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
+    let pointer =
+        crate::kernel::Address::new("object".into(), crate::kernel::AddressOffset::constant(0));
     let statement = function.body_kernel_statement();
-    let memory = crate::kernel::CMemory::new()
+    let memory = crate::kernel::SymbolicMemory::new()
         .with_block("object", 4)
         .store(pointer.clone(), crate::kernel::int32(3));
-    let initial = crate::kernel::CState::new()
-        .with_local("obj", crate::kernel::CValue::pointer(pointer.clone()))
+    let initial = crate::kernel::ExecutionState::new()
+        .with_local(
+            function
+                .parameters()
+                .iter()
+                .find(|parameter| parameter.name() == "obj")
+                .unwrap()
+                .binding_name(),
+            crate::kernel::ProgramValue::pointer(pointer.clone()),
+        )
         .with_memory(memory)
         .with_resource_context(view_memory_context(pointer, 0, 1));
-    let theorem = crate::kernel::prove_symbolic_c_execution(
+    let theorem = crate::kernel::prove_symbolic_program_execution(
         initial.clone(),
         statement.clone(),
         Default::default(),
@@ -6890,11 +7225,11 @@ fn c0_syntax_targets_kernel_struct_field_load() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CStatementExecutes {
+        &crate::kernel::Proposition::ProgramStatementVerifies {
             state: Box::new(initial.clone()),
             statement: Box::new(statement),
-            outcome: crate::kernel::CStatementOutcome::Return {
-                value: crate::kernel::int32(3),
+            outcome: crate::kernel::StatementOutcome::Return {
+                value: crate::kernel::int32(3).into(),
                 state: Box::new(initial),
             },
         }
@@ -6902,7 +7237,7 @@ fn c0_syntax_targets_kernel_struct_field_load() {
 }
 
 #[test]
-fn c0_syntax_targets_kernel_float64_struct_field_load() {
+fn c_syntax_targets_kernel_float64_struct_field_load() {
     let function = syntax::parse_function(
         r#"
         struct json_object {
@@ -6916,22 +7251,28 @@ fn c0_syntax_targets_kernel_float64_struct_field_load() {
     )
     .expect("float64 struct getter should parse");
 
-    let pointer = crate::kernel::Pointer {
-        block: "object".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
-    let value = crate::kernel::float64(crate::kernel::Bitvector32Term::UInt64Constant(
+    let pointer =
+        crate::kernel::Address::new("object".into(), crate::kernel::AddressOffset::constant(0));
+    let value = crate::kernel::float64(crate::kernel::OldMachineTerm::uint64_constant(
         1.25f64.to_bits(),
     ));
     let statement = function.body_kernel_statement();
-    let memory = crate::kernel::CMemory::new()
+    let memory = crate::kernel::SymbolicMemory::new()
         .with_block("object", 8)
         .store(pointer.clone(), value.clone());
-    let initial = crate::kernel::CState::new()
-        .with_local("obj", crate::kernel::CValue::pointer(pointer.clone()))
+    let initial = crate::kernel::ExecutionState::new()
+        .with_local(
+            function
+                .parameters()
+                .iter()
+                .find(|parameter| parameter.name() == "obj")
+                .unwrap()
+                .binding_name(),
+            crate::kernel::ProgramValue::pointer(pointer.clone()),
+        )
         .with_memory(memory)
         .with_resource_context(view_memory_context(pointer, 0, 2));
-    let theorem = crate::kernel::prove_symbolic_c_execution(
+    let theorem = crate::kernel::prove_symbolic_program_execution(
         initial.clone(),
         statement.clone(),
         Default::default(),
@@ -6940,11 +7281,11 @@ fn c0_syntax_targets_kernel_float64_struct_field_load() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CStatementExecutes {
+        &crate::kernel::Proposition::ProgramStatementVerifies {
             state: Box::new(initial.clone()),
             statement: Box::new(statement),
-            outcome: crate::kernel::CStatementOutcome::Return {
-                value,
+            outcome: crate::kernel::StatementOutcome::Return {
+                value: value.into(),
                 state: Box::new(initial),
             },
         }
@@ -6952,7 +7293,7 @@ fn c0_syntax_targets_kernel_float64_struct_field_load() {
 }
 
 #[test]
-fn c0_syntax_targets_kernel_struct_field_store() {
+fn c_syntax_targets_kernel_struct_field_store() {
     let function = syntax::parse_function(
         r#"
         struct json_object {
@@ -6968,30 +7309,28 @@ fn c0_syntax_targets_kernel_struct_field_store() {
     .expect("pilot struct setter should parse")
     .to_kernel_function();
 
-    let pointer = crate::kernel::Pointer {
-        block: "object".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
+    let pointer =
+        crate::kernel::Address::new("object".into(), crate::kernel::AddressOffset::constant(0));
     let resources = own_memory_context(pointer.clone(), 0, 1);
-    let state = crate::kernel::CState::new()
-        .with_memory(crate::kernel::CMemory::new().with_classed_block(
+    let state = crate::kernel::ExecutionState::new()
+        .with_memory(crate::kernel::SymbolicMemory::new().with_classed_block(
             "object".into(),
             function.parameters()[0].pointee_class(),
             4,
         ))
         .with_resource_context(resources.clone());
     let arguments = vec![
-        crate::kernel::c_pointer_value(pointer.clone()),
-        crate::kernel::c_int32_literal(5),
+        crate::kernel::program_expression::pointer_value(pointer.clone()),
+        crate::kernel::program_expression::int32_literal(5),
     ];
-    let final_state = crate::kernel::CState::new()
+    let final_state = crate::kernel::ExecutionState::new()
         .with_memory(
-            crate::kernel::CMemory::new()
+            crate::kernel::SymbolicMemory::new()
                 .with_classed_block("object".into(), function.parameters()[0].pointee_class(), 4)
                 .store(pointer, crate::kernel::int32(5)),
         )
         .with_resource_context(resources);
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         arguments.clone(),
@@ -7001,12 +7340,12 @@ fn c0_syntax_targets_kernel_struct_field_store() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CFunctionExecutes {
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
             state: Box::new(state),
             function: Box::new(function),
             arguments,
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::int32(5),
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value: crate::kernel::int32(5).into(),
                 state: Box::new(final_state),
             },
         }
@@ -7014,7 +7353,7 @@ fn c0_syntax_targets_kernel_struct_field_store() {
 }
 
 #[test]
-fn c0_syntax_accepts_indexed_store_through_struct_pointer_field() {
+fn c_syntax_accepts_indexed_store_through_struct_pointer_field() {
     syntax::parse_function(
         r#"
         struct vector {
@@ -7034,7 +7373,7 @@ fn c0_syntax_accepts_indexed_store_through_struct_pointer_field() {
 }
 
 #[test]
-fn c0_syntax_targets_kernel_multifield_struct_offset_load() {
+fn c_syntax_targets_kernel_multifield_struct_offset_load() {
     let function = syntax::parse_function(
         r#"
         struct pair {
@@ -7050,22 +7389,18 @@ fn c0_syntax_targets_kernel_multifield_struct_offset_load() {
     .expect("multi-field struct getter should parse")
     .to_kernel_function();
 
-    let base = crate::kernel::Pointer {
-        block: "pair".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
-    let second = crate::kernel::Pointer {
-        block: "pair".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(4),
-    };
-    let memory = crate::kernel::CMemory::new()
+    let base =
+        crate::kernel::Address::new("pair".into(), crate::kernel::AddressOffset::constant(0));
+    let second =
+        crate::kernel::Address::new("pair".into(), crate::kernel::AddressOffset::constant(4));
+    let memory = crate::kernel::SymbolicMemory::new()
         .with_classed_block("pair".into(), function.parameters()[0].pointee_class(), 8)
         .store(second, crate::kernel::int32(7));
-    let state = crate::kernel::CState::new()
+    let state = crate::kernel::ExecutionState::new()
         .with_memory(memory)
         .with_resource_context(view_memory_context(base.clone(), 1, 2));
-    let arguments = vec![crate::kernel::c_pointer_value(base)];
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let arguments = vec![crate::kernel::program_expression::pointer_value(base)];
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         arguments.clone(),
@@ -7075,12 +7410,12 @@ fn c0_syntax_targets_kernel_multifield_struct_offset_load() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CFunctionExecutes {
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
             state: Box::new(state.clone()),
             function: Box::new(function),
             arguments,
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::int32(7),
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value: crate::kernel::int32(7).into(),
                 state: Box::new(state),
             },
         }
@@ -7088,7 +7423,7 @@ fn c0_syntax_targets_kernel_multifield_struct_offset_load() {
 }
 
 #[test]
-fn c0_syntax_targets_kernel_struct_pointer_field_roundtrip() {
+fn c_syntax_targets_kernel_struct_pointer_field_roundtrip() {
     let function = syntax::parse_function(
         r#"
         struct owner {
@@ -7109,34 +7444,28 @@ fn c0_syntax_targets_kernel_struct_pointer_field_roundtrip() {
     .expect("struct pointer field roundtrip should parse")
     .to_kernel_function();
 
-    let owner = crate::kernel::Pointer {
-        block: "owner".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
-    let owner_data = crate::kernel::Pointer {
-        block: "owner".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(8),
-    };
-    let data = crate::kernel::Pointer {
-        block: "data".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
+    let owner =
+        crate::kernel::Address::new("owner".into(), crate::kernel::AddressOffset::constant(0));
+    let owner_data =
+        crate::kernel::Address::new("owner".into(), crate::kernel::AddressOffset::constant(8));
+    let data =
+        crate::kernel::Address::new("data".into(), crate::kernel::AddressOffset::constant(0));
     let resources = crate::kernel::ResourceContext::new().unchecked_with_facts(vec![
-        crate::kernel::CResourceFact::own_memory(memory_range(owner.clone(), 0, 4)),
-        crate::kernel::CResourceFact::own_memory(memory_range(data.clone(), 0, 1)),
+        crate::kernel::ResourceFact::own_memory(memory_range(owner.clone(), 0, 4)),
+        crate::kernel::ResourceFact::own_memory(memory_range(data.clone(), 0, 1)),
     ]);
-    let state = crate::kernel::CState::new()
+    let state = crate::kernel::ExecutionState::new()
         .with_memory(
-            crate::kernel::CMemory::new()
+            crate::kernel::SymbolicMemory::new()
                 .with_classed_block("owner".into(), function.parameters()[0].pointee_class(), 16)
                 .with_block("data", 4),
         )
         .with_resource_context(resources);
     let arguments = vec![
-        crate::kernel::c_pointer_value(owner.clone()),
-        crate::kernel::c_pointer_value(data.clone()),
+        crate::kernel::program_expression::pointer_value(owner.clone()),
+        crate::kernel::program_expression::pointer_value(data.clone()),
     ];
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         arguments.clone(),
@@ -7144,9 +7473,9 @@ fn c0_syntax_targets_kernel_struct_pointer_field_roundtrip() {
     )
     .expect("parsed struct pointer field roundtrip should execute");
 
-    let crate::kernel::Proposition::CFunctionExecutes {
+    let crate::kernel::Proposition::ProgramFunctionVerifies {
         outcome:
-            crate::kernel::CFunctionOutcome::Return {
+            crate::kernel::FunctionOutcome::Return {
                 value,
                 state: final_state,
             },
@@ -7156,23 +7485,23 @@ fn c0_syntax_targets_kernel_struct_pointer_field_roundtrip() {
         panic!("expected function execution theorem, got {:#?}", theorem);
     };
 
-    assert_eq!(value, &crate::kernel::int32(1));
+    assert!(value.same_native_value(&crate::kernel::int32(1).into()));
     assert_eq!(
         final_state.memory().load(&owner),
-        crate::kernel::CExpressionOutcome::Value(crate::kernel::int32(1))
+        crate::kernel::ExpressionOutcome::Value(crate::kernel::int32(1))
     );
     assert_eq!(
         final_state.memory().load(&owner_data),
-        crate::kernel::CExpressionOutcome::Value(crate::kernel::CValue::pointer(data.clone()))
+        crate::kernel::ExpressionOutcome::Value(crate::kernel::ProgramValue::pointer(data.clone()))
     );
     assert_eq!(
         final_state.memory().load(&data),
-        crate::kernel::CExpressionOutcome::Value(crate::kernel::int32(1))
+        crate::kernel::ExpressionOutcome::Value(crate::kernel::int32(1))
     );
 }
 
 #[test]
-fn c0_syntax_targets_kernel_store_and_load_function_call() {
+fn c_syntax_targets_kernel_store_and_load_function_call() {
     let function = syntax::parse_function(
         r#"
         int32 load_after_store(int32* p) {
@@ -7184,20 +7513,22 @@ fn c0_syntax_targets_kernel_store_and_load_function_call() {
     .expect("store/load function should parse")
     .to_kernel_function();
 
-    let pointer = crate::kernel::Pointer {
-        block: "block".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
+    let pointer =
+        crate::kernel::Address::new("block".into(), crate::kernel::AddressOffset::constant(0));
     let resources = own_memory_context(pointer.clone(), 0, 1);
-    let state = crate::kernel::CState::new()
+    let state = crate::kernel::ExecutionState::new()
         .with_local("caller", crate::kernel::int32(7))
         .with_resource_context(resources.clone());
-    let arguments = vec![crate::kernel::c_pointer_value(pointer.clone())];
-    let final_state = crate::kernel::CState::new()
+    let arguments = vec![crate::kernel::program_expression::pointer_value(
+        pointer.clone(),
+    )];
+    let final_state = crate::kernel::ExecutionState::new()
         .with_local("caller", crate::kernel::int32(7))
-        .with_memory(crate::kernel::CMemory::new().store(pointer.clone(), crate::kernel::int32(9)))
+        .with_memory(
+            crate::kernel::SymbolicMemory::new().store(pointer.clone(), crate::kernel::int32(9)),
+        )
         .with_resource_context(resources);
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         arguments.clone(),
@@ -7207,12 +7538,12 @@ fn c0_syntax_targets_kernel_store_and_load_function_call() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CFunctionExecutes {
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
             state: Box::new(state),
             function: Box::new(function),
             arguments,
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::int32(9),
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value: crate::kernel::int32(9).into(),
                 state: Box::new(final_state),
             },
         }
@@ -7220,7 +7551,7 @@ fn c0_syntax_targets_kernel_store_and_load_function_call() {
 }
 
 #[test]
-fn c0_syntax_targets_kernel_pointer_addition_load() {
+fn c_syntax_targets_kernel_pointer_addition_load() {
     let function = syntax::parse_function(
         r#"
         int32 load_second(int32* p) {
@@ -7231,23 +7562,19 @@ fn c0_syntax_targets_kernel_pointer_addition_load() {
     .expect("pointer-add load function should parse")
     .to_kernel_function();
 
-    let base = crate::kernel::Pointer {
-        block: "block".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
-    let second = crate::kernel::Pointer {
-        block: "block".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(4),
-    };
-    let memory = crate::kernel::CMemory::new()
+    let base =
+        crate::kernel::Address::new("block".into(), crate::kernel::AddressOffset::constant(0));
+    let second =
+        crate::kernel::Address::new("block".into(), crate::kernel::AddressOffset::constant(4));
+    let memory = crate::kernel::SymbolicMemory::new()
         .with_block("block", 16)
         .store(second.clone(), crate::kernel::int32(23));
     let resources = view_memory_context(base.clone(), 1, 2);
-    let state = crate::kernel::CState::new()
+    let state = crate::kernel::ExecutionState::new()
         .with_memory(memory.clone())
         .with_resource_context(resources);
-    let arguments = vec![crate::kernel::c_pointer_value(base)];
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let arguments = vec![crate::kernel::program_expression::pointer_value(base)];
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         arguments.clone(),
@@ -7257,12 +7584,12 @@ fn c0_syntax_targets_kernel_pointer_addition_load() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CFunctionExecutes {
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
             state: Box::new(state.clone()),
             function: Box::new(function),
             arguments,
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::int32(23),
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value: crate::kernel::int32(23).into(),
                 state: Box::new(state),
             },
         }
@@ -7270,7 +7597,7 @@ fn c0_syntax_targets_kernel_pointer_addition_load() {
 }
 
 #[test]
-fn c0_syntax_targets_kernel_array_index_load() {
+fn c_syntax_targets_kernel_array_index_load() {
     let function = syntax::parse_function(
         r#"
         int32 load_second(int32* p) {
@@ -7281,23 +7608,19 @@ fn c0_syntax_targets_kernel_array_index_load() {
     .expect("array-index load function should parse")
     .to_kernel_function();
 
-    let base = crate::kernel::Pointer {
-        block: "block".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
-    let second = crate::kernel::Pointer {
-        block: "block".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(4),
-    };
-    let memory = crate::kernel::CMemory::new()
+    let base =
+        crate::kernel::Address::new("block".into(), crate::kernel::AddressOffset::constant(0));
+    let second =
+        crate::kernel::Address::new("block".into(), crate::kernel::AddressOffset::constant(4));
+    let memory = crate::kernel::SymbolicMemory::new()
         .with_block("block", 16)
         .store(second.clone(), crate::kernel::int32(23));
     let resources = view_memory_context(base.clone(), 1, 2);
-    let state = crate::kernel::CState::new()
+    let state = crate::kernel::ExecutionState::new()
         .with_memory(memory.clone())
         .with_resource_context(resources);
-    let arguments = vec![crate::kernel::c_pointer_value(base)];
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let arguments = vec![crate::kernel::program_expression::pointer_value(base)];
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         arguments.clone(),
@@ -7307,12 +7630,12 @@ fn c0_syntax_targets_kernel_array_index_load() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CFunctionExecutes {
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
             state: Box::new(state.clone()),
             function: Box::new(function),
             arguments,
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::int32(23),
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value: crate::kernel::int32(23).into(),
                 state: Box::new(state),
             },
         }
@@ -7320,7 +7643,7 @@ fn c0_syntax_targets_kernel_array_index_load() {
 }
 
 #[test]
-fn c0_syntax_targets_kernel_array_index_store() {
+fn c_syntax_targets_kernel_array_index_store() {
     let function = syntax::parse_function(
         r#"
         int32 store_second(int32* p) {
@@ -7332,28 +7655,24 @@ fn c0_syntax_targets_kernel_array_index_store() {
     .expect("array-index store function should parse")
     .to_kernel_function();
 
-    let base = crate::kernel::Pointer {
-        block: "block".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
-    let second = crate::kernel::Pointer {
-        block: "block".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(4),
-    };
-    let memory = crate::kernel::CMemory::new().with_block("block", 16);
+    let base =
+        crate::kernel::Address::new("block".into(), crate::kernel::AddressOffset::constant(0));
+    let second =
+        crate::kernel::Address::new("block".into(), crate::kernel::AddressOffset::constant(4));
+    let memory = crate::kernel::SymbolicMemory::new().with_block("block", 16);
     let resources = own_memory_context(base.clone(), 1, 2);
-    let state = crate::kernel::CState::new()
+    let state = crate::kernel::ExecutionState::new()
         .with_memory(memory)
         .with_resource_context(resources.clone());
-    let final_state = crate::kernel::CState::new()
+    let final_state = crate::kernel::ExecutionState::new()
         .with_memory(
-            crate::kernel::CMemory::new()
+            crate::kernel::SymbolicMemory::new()
                 .with_block("block", 16)
                 .store(second, crate::kernel::int32(7)),
         )
         .with_resource_context(resources);
-    let arguments = vec![crate::kernel::c_pointer_value(base)];
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let arguments = vec![crate::kernel::program_expression::pointer_value(base)];
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         arguments.clone(),
@@ -7363,12 +7682,12 @@ fn c0_syntax_targets_kernel_array_index_store() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CFunctionExecutes {
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
             state: Box::new(state),
             function: Box::new(function),
             arguments,
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::int32(7),
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value: crate::kernel::int32(7).into(),
                 state: Box::new(final_state),
             },
         }
@@ -7376,7 +7695,7 @@ fn c0_syntax_targets_kernel_array_index_store() {
 }
 
 #[test]
-fn c0_syntax_targets_kernel_address_of_array_index() {
+fn c_syntax_targets_kernel_address_of_array_index() {
     let function = syntax::parse_function(
         r#"
         int32 load_second_through_address(int32* p) {
@@ -7389,42 +7708,42 @@ fn c0_syntax_targets_kernel_address_of_array_index() {
     .expect("address-of array-index function should parse")
     .to_kernel_function();
 
-    let base = crate::kernel::Pointer {
-        block: "block".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
-    let second = crate::kernel::Pointer {
-        block: "block".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(4),
-    };
-    let local_q = crate::kernel::Pointer {
-        block: "local:q".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
-    let memory = crate::kernel::CMemory::new()
+    let base =
+        crate::kernel::Address::new("block".into(), crate::kernel::AddressOffset::constant(0));
+    let second =
+        crate::kernel::Address::new("block".into(), crate::kernel::AddressOffset::constant(4));
+    let local_q_block = automatic_test_block(function.name(), 0);
+    let local_q = crate::kernel::Address::new(
+        local_q_block.clone(),
+        crate::kernel::AddressOffset::constant(0),
+    );
+    let memory = crate::kernel::SymbolicMemory::new()
         .with_block("block", 16)
         .store(second.clone(), crate::kernel::int32(23));
     let resources = view_memory_context(base.clone(), 1, 2);
-    let state = crate::kernel::CState::new()
+    let state = crate::kernel::ExecutionState::new()
         .with_memory(memory)
         .with_resource_context(resources.clone());
-    let final_state = crate::kernel::CState::new()
+    let final_state = crate::kernel::ExecutionState::new()
         .with_memory(
-            crate::kernel::CMemory::new()
+            crate::kernel::SymbolicMemory::new()
                 .with_block("block", 16)
-                .with_block("local:q", 8)
+                .with_block(local_q_block.clone(), 8)
                 .store(second.clone(), crate::kernel::int32(23))
-                .store(local_q, crate::kernel::CValue::pointer(second.clone())),
+                .store(
+                    local_q,
+                    crate::kernel::ProgramValue::pointer(second.clone()),
+                ),
         )
         .with_resource_context(resources);
     let final_state = final_state.clone().with_memory(
         final_state
             .memory()
             .clone()
-            .without_local_block(&"local:q".into()),
+            .without_local_block(&local_q_block),
     );
-    let arguments = vec![crate::kernel::c_pointer_value(base)];
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let arguments = vec![crate::kernel::program_expression::pointer_value(base)];
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         arguments.clone(),
@@ -7434,12 +7753,12 @@ fn c0_syntax_targets_kernel_address_of_array_index() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CFunctionExecutes {
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
             state: Box::new(state),
             function: Box::new(function),
             arguments,
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::int32(23),
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value: crate::kernel::int32(23).into(),
                 state: Box::new(final_state),
             },
         }
@@ -7447,7 +7766,7 @@ fn c0_syntax_targets_kernel_address_of_array_index() {
 }
 
 #[test]
-fn c0_syntax_targets_kernel_pointer_null_equality() {
+fn c_syntax_targets_kernel_pointer_null_equality() {
     let function = syntax::parse_function(
         r#"
         int32 is_null(int32* p) {
@@ -7462,13 +7781,11 @@ fn c0_syntax_targets_kernel_pointer_null_equality() {
     .expect("pointer null check should parse")
     .to_kernel_function();
 
-    let null = crate::kernel::Pointer {
-        block: "null".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
-    let state = crate::kernel::CState::new();
-    let arguments = vec![crate::kernel::c_pointer_value(null)];
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let null =
+        crate::kernel::Address::new("null".into(), crate::kernel::AddressOffset::constant(0));
+    let state = crate::kernel::ExecutionState::new();
+    let arguments = vec![crate::kernel::program_expression::pointer_value(null)];
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         arguments.clone(),
@@ -7478,12 +7795,12 @@ fn c0_syntax_targets_kernel_pointer_null_equality() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CFunctionExecutes {
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
             state: Box::new(state.clone()),
             function: Box::new(function),
             arguments,
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::int32(1),
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value: crate::kernel::int32(1).into(),
                 state: Box::new(state),
             },
         }
@@ -7491,7 +7808,7 @@ fn c0_syntax_targets_kernel_pointer_null_equality() {
 }
 
 #[test]
-fn c0_syntax_targets_kernel_logical_short_circuiting() {
+fn c_syntax_targets_kernel_logical_short_circuiting() {
     let function = syntax::parse_function(
         r#"
         int32 safe_is_three(int32* p) {
@@ -7506,46 +7823,46 @@ fn c0_syntax_targets_kernel_logical_short_circuiting() {
     .expect("logical short-circuit function should parse")
     .to_kernel_function();
 
-    let null = crate::kernel::Pointer {
-        block: "null".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
-    let pointer = crate::kernel::Pointer {
-        block: "block".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
+    let null =
+        crate::kernel::Address::new("null".into(), crate::kernel::AddressOffset::constant(0));
+    let pointer =
+        crate::kernel::Address::new("block".into(), crate::kernel::AddressOffset::constant(0));
     let cases = [
         (
-            crate::kernel::CState::new(),
-            vec![crate::kernel::c_pointer_value(null)],
+            crate::kernel::ExecutionState::new(),
+            vec![crate::kernel::program_expression::pointer_value(null)],
             crate::kernel::int32(1),
         ),
         (
-            crate::kernel::CState::new()
+            crate::kernel::ExecutionState::new()
                 .with_memory(
-                    crate::kernel::CMemory::new()
+                    crate::kernel::SymbolicMemory::new()
                         .with_block("block", 4)
                         .store(pointer.clone(), crate::kernel::int32(3)),
                 )
                 .with_resource_context(view_memory_context(pointer.clone(), 0, 1)),
-            vec![crate::kernel::c_pointer_value(pointer.clone())],
+            vec![crate::kernel::program_expression::pointer_value(
+                pointer.clone(),
+            )],
             crate::kernel::int32(1),
         ),
         (
-            crate::kernel::CState::new()
+            crate::kernel::ExecutionState::new()
                 .with_memory(
-                    crate::kernel::CMemory::new()
+                    crate::kernel::SymbolicMemory::new()
                         .with_block("block", 4)
                         .store(pointer.clone(), crate::kernel::int32(4)),
                 )
                 .with_resource_context(view_memory_context(pointer.clone(), 0, 1)),
-            vec![crate::kernel::c_pointer_value(pointer.clone())],
+            vec![crate::kernel::program_expression::pointer_value(
+                pointer.clone(),
+            )],
             crate::kernel::int32(0),
         ),
     ];
 
     for (state, arguments, expected) in cases {
-        let theorem = crate::kernel::prove_symbolic_c_function_execution(
+        let theorem = crate::kernel::prove_symbolic_program_function_execution(
             state.clone(),
             function.clone(),
             arguments.clone(),
@@ -7555,12 +7872,12 @@ fn c0_syntax_targets_kernel_logical_short_circuiting() {
 
         assert_eq!(
             theorem.proposition(),
-            &crate::kernel::Proposition::CFunctionExecutes {
+            &crate::kernel::Proposition::ProgramFunctionVerifies {
                 state: Box::new(state.clone()),
                 function: Box::new(function.clone()),
                 arguments,
-                outcome: crate::kernel::CFunctionOutcome::Return {
-                    value: expected,
+                outcome: crate::kernel::FunctionOutcome::Return {
+                    value: expected.into(),
                     state: Box::new(state),
                 },
             }
@@ -7569,7 +7886,7 @@ fn c0_syntax_targets_kernel_logical_short_circuiting() {
 }
 
 #[test]
-fn c0_syntax_targets_kernel_unary_not() {
+fn c_syntax_targets_kernel_unary_not() {
     let function = syntax::parse_function(
         r#"
         int32 not_null(int32* p) {
@@ -7584,13 +7901,11 @@ fn c0_syntax_targets_kernel_unary_not() {
     .expect("unary not function should parse")
     .to_kernel_function();
 
-    let pointer = crate::kernel::Pointer {
-        block: "block".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
-    let state = crate::kernel::CState::new();
-    let arguments = vec![crate::kernel::c_pointer_value(pointer)];
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let pointer =
+        crate::kernel::Address::new("block".into(), crate::kernel::AddressOffset::constant(0));
+    let state = crate::kernel::ExecutionState::new();
+    let arguments = vec![crate::kernel::program_expression::pointer_value(pointer)];
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         arguments.clone(),
@@ -7600,12 +7915,12 @@ fn c0_syntax_targets_kernel_unary_not() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CFunctionExecutes {
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
             state: Box::new(state.clone()),
             function: Box::new(function),
             arguments,
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::int32(1),
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value: crate::kernel::int32(1).into(),
                 state: Box::new(state),
             },
         }
@@ -7613,7 +7928,7 @@ fn c0_syntax_targets_kernel_unary_not() {
 }
 
 #[test]
-fn c0_syntax_targets_kernel_local_address_of() {
+fn c_syntax_targets_kernel_local_address_of() {
     let function = syntax::parse_function(
         r#"
         int32 local_read() {
@@ -7626,23 +7941,24 @@ fn c0_syntax_targets_kernel_local_address_of() {
     .expect("local address-of function should parse")
     .to_kernel_function();
 
-    let local_pointer = crate::kernel::Pointer {
-        block: "local:x".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
-    let state = crate::kernel::CState::new();
-    let final_state = crate::kernel::CState::new().with_memory(
-        crate::kernel::CMemory::new()
-            .with_block("local:x", 4)
+    let local_x_block = automatic_test_block(function.name(), 0);
+    let local_pointer = crate::kernel::Address::new(
+        local_x_block.clone(),
+        crate::kernel::AddressOffset::constant(0),
+    );
+    let state = crate::kernel::ExecutionState::new();
+    let final_state = crate::kernel::ExecutionState::new().with_memory(
+        crate::kernel::SymbolicMemory::new()
+            .with_block(local_x_block.clone(), 4)
             .store(local_pointer, crate::kernel::int32(5)),
     );
     let final_state = final_state.clone().with_memory(
         final_state
             .memory()
             .clone()
-            .without_local_block(&"local:x".into()),
+            .without_local_block(&local_x_block),
     );
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         Vec::new(),
@@ -7652,12 +7968,12 @@ fn c0_syntax_targets_kernel_local_address_of() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CFunctionExecutes {
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
             state: Box::new(state),
             function: Box::new(function),
             arguments: Vec::new(),
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::int32(5),
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value: crate::kernel::int32(5).into(),
                 state: Box::new(final_state),
             },
         }
@@ -7665,7 +7981,7 @@ fn c0_syntax_targets_kernel_local_address_of() {
 }
 
 #[test]
-fn c0_syntax_targets_kernel_local_array_storage() {
+fn c_syntax_targets_kernel_local_array_storage() {
     let function = syntax::parse_function(
         r#"
         int32 local_array_roundtrip() {
@@ -7679,18 +7995,19 @@ fn c0_syntax_targets_kernel_local_array_storage() {
     .expect("local array function should parse")
     .to_kernel_function();
 
-    let a0 = crate::kernel::Pointer {
-        block: "local:a".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
-    let a1 = crate::kernel::Pointer {
-        block: "local:a".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(4),
-    };
-    let state = crate::kernel::CState::new();
-    let final_state = crate::kernel::CState::new().with_memory(
-        crate::kernel::CMemory::new()
-            .with_block("local:a", 12)
+    let local_a_block = automatic_test_block(function.name(), 0);
+    let a0 = crate::kernel::Address::new(
+        local_a_block.clone(),
+        crate::kernel::AddressOffset::constant(0),
+    );
+    let a1 = crate::kernel::Address::new(
+        local_a_block.clone(),
+        crate::kernel::AddressOffset::constant(4),
+    );
+    let state = crate::kernel::ExecutionState::new();
+    let final_state = crate::kernel::ExecutionState::new().with_memory(
+        crate::kernel::SymbolicMemory::new()
+            .with_block(local_a_block.clone(), 12)
             .store(a0, crate::kernel::int32(5))
             .store(a1, crate::kernel::int32(7)),
     );
@@ -7698,9 +8015,9 @@ fn c0_syntax_targets_kernel_local_array_storage() {
         final_state
             .memory()
             .clone()
-            .without_local_block(&"local:a".into()),
+            .without_local_block(&local_a_block),
     );
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         Vec::new(),
@@ -7710,12 +8027,12 @@ fn c0_syntax_targets_kernel_local_array_storage() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CFunctionExecutes {
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
             state: Box::new(state),
             function: Box::new(function),
             arguments: Vec::new(),
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::int32(7),
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value: crate::kernel::int32(7).into(),
                 state: Box::new(final_state),
             },
         }
@@ -7723,7 +8040,7 @@ fn c0_syntax_targets_kernel_local_array_storage() {
 }
 
 #[test]
-fn c0_syntax_lowers_local_array_initializer_stores() {
+fn c_syntax_lowers_local_array_initializer_stores() {
     let function = syntax::parse_function(
         r#"
         int32 local_array_initializer() {
@@ -7735,22 +8052,23 @@ fn c0_syntax_lowers_local_array_initializer_stores() {
     .expect("local array initializer should parse")
     .to_kernel_function();
 
-    let a0 = crate::kernel::Pointer {
-        block: "local:a".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
-    let a1 = crate::kernel::Pointer {
-        block: "local:a".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(4),
-    };
-    let a2 = crate::kernel::Pointer {
-        block: "local:a".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(8),
-    };
-    let state = crate::kernel::CState::new();
-    let final_state = crate::kernel::CState::new().with_memory(
-        crate::kernel::CMemory::new()
-            .with_block("local:a", 12)
+    let local_a_block = automatic_test_block(function.name(), 0);
+    let a0 = crate::kernel::Address::new(
+        local_a_block.clone(),
+        crate::kernel::AddressOffset::constant(0),
+    );
+    let a1 = crate::kernel::Address::new(
+        local_a_block.clone(),
+        crate::kernel::AddressOffset::constant(4),
+    );
+    let a2 = crate::kernel::Address::new(
+        local_a_block.clone(),
+        crate::kernel::AddressOffset::constant(8),
+    );
+    let state = crate::kernel::ExecutionState::new();
+    let final_state = crate::kernel::ExecutionState::new().with_memory(
+        crate::kernel::SymbolicMemory::new()
+            .with_block(local_a_block.clone(), 12)
             .store(a0, crate::kernel::int32(1))
             .store(a1, crate::kernel::int32(2))
             .store(a2, crate::kernel::int32(0)),
@@ -7759,9 +8077,9 @@ fn c0_syntax_lowers_local_array_initializer_stores() {
         final_state
             .memory()
             .clone()
-            .without_local_block(&"local:a".into()),
+            .without_local_block(&local_a_block),
     );
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         Vec::new(),
@@ -7771,12 +8089,12 @@ fn c0_syntax_lowers_local_array_initializer_stores() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CFunctionExecutes {
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
             state: Box::new(state),
             function: Box::new(function),
             arguments: Vec::new(),
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::int32(0),
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value: crate::kernel::int32(0).into(),
                 state: Box::new(final_state),
             },
         }
@@ -7784,7 +8102,7 @@ fn c0_syntax_lowers_local_array_initializer_stores() {
 }
 
 #[test]
-fn c0_syntax_flattens_multidimensional_local_array_indices() {
+fn c_syntax_flattens_multidimensional_local_array_indices() {
     let function = syntax::parse_function(
         r#"
         int32 matrix_roundtrip() {
@@ -7798,18 +8116,19 @@ fn c0_syntax_flattens_multidimensional_local_array_indices() {
     .expect("multidimensional local array should parse")
     .to_kernel_function();
 
-    let first = crate::kernel::Pointer {
-        block: "local:values".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
-    let last = crate::kernel::Pointer {
-        block: "local:values".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(20),
-    };
-    let state = crate::kernel::CState::new();
-    let final_state = crate::kernel::CState::new().with_memory(
-        crate::kernel::CMemory::new()
-            .with_block("local:values", 24)
+    let local_values_block = automatic_test_block(function.name(), 0);
+    let first = crate::kernel::Address::new(
+        local_values_block.clone(),
+        crate::kernel::AddressOffset::constant(0),
+    );
+    let last = crate::kernel::Address::new(
+        local_values_block.clone(),
+        crate::kernel::AddressOffset::constant(20),
+    );
+    let state = crate::kernel::ExecutionState::new();
+    let final_state = crate::kernel::ExecutionState::new().with_memory(
+        crate::kernel::SymbolicMemory::new()
+            .with_block(local_values_block.clone(), 24)
             .store(first, crate::kernel::int32(1))
             .store(last, crate::kernel::int32(7)),
     );
@@ -7817,9 +8136,9 @@ fn c0_syntax_flattens_multidimensional_local_array_indices() {
         final_state
             .memory()
             .clone()
-            .without_local_block(&"local:values".into()),
+            .without_local_block(&local_values_block),
     );
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         Vec::new(),
@@ -7829,12 +8148,12 @@ fn c0_syntax_flattens_multidimensional_local_array_indices() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CFunctionExecutes {
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
             state: Box::new(state),
             function: Box::new(function),
             arguments: Vec::new(),
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::int32(7),
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value: crate::kernel::int32(7).into(),
                 state: Box::new(final_state),
             },
         }
@@ -7842,7 +8161,7 @@ fn c0_syntax_flattens_multidimensional_local_array_indices() {
 }
 
 #[test]
-fn c0_syntax_lowers_nested_multidimensional_array_initializers() {
+fn c_syntax_lowers_nested_multidimensional_array_initializers() {
     let function = syntax::parse_function(
         r#"
         int32 matrix_initializer() {
@@ -7854,50 +8173,51 @@ fn c0_syntax_lowers_nested_multidimensional_array_initializers() {
     .expect("nested multidimensional array initializers should parse")
     .to_kernel_function();
 
-    let state = crate::kernel::CState::new();
-    let final_state = crate::kernel::CState::new().with_memory(
-        crate::kernel::CMemory::new()
-            .with_block("local:values", 24)
+    let state = crate::kernel::ExecutionState::new();
+    let local_values_block = automatic_test_block(function.name(), 0);
+    let final_state = crate::kernel::ExecutionState::new().with_memory(
+        crate::kernel::SymbolicMemory::new()
+            .with_block(local_values_block.clone(), 24)
             .store(
-                crate::kernel::Pointer {
-                    block: "local:values".into(),
-                    offset: crate::kernel::PointerOffsetTerm::Constant(0),
-                },
+                crate::kernel::Address::new(
+                    local_values_block.clone(),
+                    crate::kernel::AddressOffset::constant(0),
+                ),
                 crate::kernel::int32(1),
             )
             .store(
-                crate::kernel::Pointer {
-                    block: "local:values".into(),
-                    offset: crate::kernel::PointerOffsetTerm::Constant(4),
-                },
+                crate::kernel::Address::new(
+                    local_values_block.clone(),
+                    crate::kernel::AddressOffset::constant(4),
+                ),
                 crate::kernel::int32(2),
             )
             .store(
-                crate::kernel::Pointer {
-                    block: "local:values".into(),
-                    offset: crate::kernel::PointerOffsetTerm::Constant(8),
-                },
+                crate::kernel::Address::new(
+                    local_values_block.clone(),
+                    crate::kernel::AddressOffset::constant(8),
+                ),
                 crate::kernel::int32(3),
             )
             .store(
-                crate::kernel::Pointer {
-                    block: "local:values".into(),
-                    offset: crate::kernel::PointerOffsetTerm::Constant(12),
-                },
+                crate::kernel::Address::new(
+                    local_values_block.clone(),
+                    crate::kernel::AddressOffset::constant(12),
+                ),
                 crate::kernel::int32(4),
             )
             .store(
-                crate::kernel::Pointer {
-                    block: "local:values".into(),
-                    offset: crate::kernel::PointerOffsetTerm::Constant(16),
-                },
+                crate::kernel::Address::new(
+                    local_values_block.clone(),
+                    crate::kernel::AddressOffset::constant(16),
+                ),
                 crate::kernel::int32(5),
             )
             .store(
-                crate::kernel::Pointer {
-                    block: "local:values".into(),
-                    offset: crate::kernel::PointerOffsetTerm::Constant(20),
-                },
+                crate::kernel::Address::new(
+                    local_values_block.clone(),
+                    crate::kernel::AddressOffset::constant(20),
+                ),
                 crate::kernel::int32(6),
             ),
     );
@@ -7905,9 +8225,9 @@ fn c0_syntax_lowers_nested_multidimensional_array_initializers() {
         final_state
             .memory()
             .clone()
-            .without_local_block(&"local:values".into()),
+            .without_local_block(&local_values_block),
     );
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         Vec::new(),
@@ -7917,12 +8237,12 @@ fn c0_syntax_lowers_nested_multidimensional_array_initializers() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CFunctionExecutes {
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
             state: Box::new(state),
             function: Box::new(function),
             arguments: Vec::new(),
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::int32(6),
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value: crate::kernel::int32(6).into(),
                 state: Box::new(final_state),
             },
         }
@@ -7930,7 +8250,7 @@ fn c0_syntax_lowers_nested_multidimensional_array_initializers() {
 }
 
 #[test]
-fn c0_syntax_lowers_local_struct_array_fields_with_abi_stride() {
+fn c_syntax_lowers_local_struct_array_fields_with_abi_stride() {
     let function = syntax::parse_function(
         r#"
         struct item {
@@ -7949,18 +8269,19 @@ fn c0_syntax_lowers_local_struct_array_fields_with_abi_stride() {
     .expect("local arrays of structs should parse")
     .to_kernel_function();
 
-    let tag = crate::kernel::Pointer {
-        block: "local:items".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
-    let value = crate::kernel::Pointer {
-        block: "local:items".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(12),
-    };
-    let state = crate::kernel::CState::new();
-    let final_state = crate::kernel::CState::new().with_memory(
-        crate::kernel::CMemory::new()
-            .with_block("local:items", 16)
+    let local_items_block = automatic_test_block(function.name(), 0);
+    let tag = crate::kernel::Address::new(
+        local_items_block.clone(),
+        crate::kernel::AddressOffset::constant(0),
+    );
+    let value = crate::kernel::Address::new(
+        local_items_block.clone(),
+        crate::kernel::AddressOffset::constant(12),
+    );
+    let state = crate::kernel::ExecutionState::new();
+    let final_state = crate::kernel::ExecutionState::new().with_memory(
+        crate::kernel::SymbolicMemory::new()
+            .with_block(local_items_block.clone(), 16)
             .store(tag, crate::kernel::uint8(3))
             .store(value, crate::kernel::int32(7)),
     );
@@ -7968,9 +8289,9 @@ fn c0_syntax_lowers_local_struct_array_fields_with_abi_stride() {
         final_state
             .memory()
             .clone()
-            .without_local_block(&"local:items".into()),
+            .without_local_block(&local_items_block),
     );
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         Vec::new(),
@@ -7980,12 +8301,12 @@ fn c0_syntax_lowers_local_struct_array_fields_with_abi_stride() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CFunctionExecutes {
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
             state: Box::new(state),
             function: Box::new(function),
             arguments: Vec::new(),
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::int32(10),
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value: crate::kernel::int32(10).into(),
                 state: Box::new(final_state),
             },
         }
@@ -7993,7 +8314,7 @@ fn c0_syntax_lowers_local_struct_array_fields_with_abi_stride() {
 }
 
 #[test]
-fn c0_syntax_lowers_local_struct_array_initializers() {
+fn c_syntax_lowers_local_struct_array_initializers() {
     let function = syntax::parse_function(
         r#"
         struct inner {
@@ -8023,78 +8344,79 @@ fn c0_syntax_lowers_local_struct_array_initializers() {
     .expect("local struct array initializers should parse")
     .to_kernel_function();
 
-    let state = crate::kernel::CState::new();
-    let final_state = crate::kernel::CState::new().with_memory(
-        crate::kernel::CMemory::new()
-            .with_block("local:items", 40)
+    let state = crate::kernel::ExecutionState::new();
+    let local_items_block = automatic_test_block(function.name(), 0);
+    let final_state = crate::kernel::ExecutionState::new().with_memory(
+        crate::kernel::SymbolicMemory::new()
+            .with_block(local_items_block.clone(), 40)
             .store(
-                crate::kernel::Pointer {
-                    block: "local:items".into(),
-                    offset: crate::kernel::PointerOffsetTerm::Constant(0),
-                },
+                crate::kernel::Address::new(
+                    local_items_block.clone(),
+                    crate::kernel::AddressOffset::constant(0),
+                ),
                 crate::kernel::uint8(1),
             )
             .store(
-                crate::kernel::Pointer {
-                    block: "local:items".into(),
-                    offset: crate::kernel::PointerOffsetTerm::Constant(4),
-                },
+                crate::kernel::Address::new(
+                    local_items_block.clone(),
+                    crate::kernel::AddressOffset::constant(4),
+                ),
                 crate::kernel::int32(10),
             )
             .store(
-                crate::kernel::Pointer {
-                    block: "local:items".into(),
-                    offset: crate::kernel::PointerOffsetTerm::Constant(8),
-                },
+                crate::kernel::Address::new(
+                    local_items_block.clone(),
+                    crate::kernel::AddressOffset::constant(8),
+                ),
                 crate::kernel::uint8(1),
             )
             .store(
-                crate::kernel::Pointer {
-                    block: "local:items".into(),
-                    offset: crate::kernel::PointerOffsetTerm::Constant(12),
-                },
+                crate::kernel::Address::new(
+                    local_items_block.clone(),
+                    crate::kernel::AddressOffset::constant(12),
+                ),
                 crate::kernel::int32(2),
             )
             .store(
-                crate::kernel::Pointer {
-                    block: "local:items".into(),
-                    offset: crate::kernel::PointerOffsetTerm::Constant(16),
-                },
+                crate::kernel::Address::new(
+                    local_items_block.clone(),
+                    crate::kernel::AddressOffset::constant(16),
+                ),
                 crate::kernel::int32(0),
             )
             .store(
-                crate::kernel::Pointer {
-                    block: "local:items".into(),
-                    offset: crate::kernel::PointerOffsetTerm::Constant(20),
-                },
+                crate::kernel::Address::new(
+                    local_items_block.clone(),
+                    crate::kernel::AddressOffset::constant(20),
+                ),
                 crate::kernel::uint8(2),
             )
             .store(
-                crate::kernel::Pointer {
-                    block: "local:items".into(),
-                    offset: crate::kernel::PointerOffsetTerm::Constant(24),
-                },
+                crate::kernel::Address::new(
+                    local_items_block.clone(),
+                    crate::kernel::AddressOffset::constant(24),
+                ),
                 crate::kernel::int32(20),
             )
             .store(
-                crate::kernel::Pointer {
-                    block: "local:items".into(),
-                    offset: crate::kernel::PointerOffsetTerm::Constant(28),
-                },
+                crate::kernel::Address::new(
+                    local_items_block.clone(),
+                    crate::kernel::AddressOffset::constant(28),
+                ),
                 crate::kernel::uint8(0),
             )
             .store(
-                crate::kernel::Pointer {
-                    block: "local:items".into(),
-                    offset: crate::kernel::PointerOffsetTerm::Constant(32),
-                },
+                crate::kernel::Address::new(
+                    local_items_block.clone(),
+                    crate::kernel::AddressOffset::constant(32),
+                ),
                 crate::kernel::int32(3),
             )
             .store(
-                crate::kernel::Pointer {
-                    block: "local:items".into(),
-                    offset: crate::kernel::PointerOffsetTerm::Constant(36),
-                },
+                crate::kernel::Address::new(
+                    local_items_block.clone(),
+                    crate::kernel::AddressOffset::constant(36),
+                ),
                 crate::kernel::int32(4),
             ),
     );
@@ -8102,9 +8424,9 @@ fn c0_syntax_lowers_local_struct_array_initializers() {
         final_state
             .memory()
             .clone()
-            .without_local_block(&"local:items".into()),
+            .without_local_block(&local_items_block),
     );
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         Vec::new(),
@@ -8114,12 +8436,12 @@ fn c0_syntax_lowers_local_struct_array_initializers() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CFunctionExecutes {
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
             state: Box::new(state),
             function: Box::new(function),
             arguments: Vec::new(),
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::int32(43),
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value: crate::kernel::int32(43).into(),
                 state: Box::new(final_state),
             },
         }
@@ -8127,7 +8449,7 @@ fn c0_syntax_lowers_local_struct_array_initializers() {
 }
 
 #[test]
-fn c0_local_struct_array_designators_require_constant_in_range_indices() {
+fn c_local_struct_array_designators_require_constant_in_range_indices() {
     for (source, expected) in [
         (
             r#"
@@ -8158,7 +8480,7 @@ fn c0_local_struct_array_designators_require_constant_in_range_indices() {
 }
 
 #[test]
-fn c0_syntax_struct_array_parameter_retains_abi_stride() {
+fn c_syntax_struct_array_parameter_retains_abi_stride() {
     let function = syntax::parse_function(
         r#"
         struct item {
@@ -8174,16 +8496,19 @@ fn c0_syntax_struct_array_parameter_retains_abi_stride() {
     .expect("struct array parameters should parse");
 
     let parameter = &function.parameters()[0];
-    assert_eq!(parameter.c_type(), syntax::C0Type::Int32Pointer);
+    assert_eq!(
+        parameter.interface_type(),
+        crate::languages::interface::InterfaceType::Int32Pointer
+    );
     assert_eq!(parameter.array_element_width(), Some(8));
     assert_eq!(
-        parameter.to_kernel_parameter().c_type(),
-        crate::kernel::CType::UInt8Pointer
+        parameter.to_kernel_parameter().program_type(),
+        crate::kernel::ProgramType::UInt8Pointer
     );
 }
 
 #[test]
-fn c0_syntax_local_array_decays_to_pointer_argument() {
+fn c_syntax_local_array_decays_to_pointer_argument() {
     let read_first = syntax::parse_function(
         r#"
         int32 read_first(int32* p) {
@@ -8207,20 +8532,23 @@ fn c0_syntax_local_array_decays_to_pointer_argument() {
     .expect("caller function should parse")
     .to_kernel_function();
 
-    let a0 = crate::kernel::Pointer {
-        block: "local:a".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
-    let result_pointer = crate::kernel::Pointer {
-        block: "local:result".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
-    let environment = crate::kernel::CExecutionEnvironment::new().with_function(read_first);
-    let state = crate::kernel::CState::new();
-    let final_state = crate::kernel::CState::new().with_memory(
-        crate::kernel::CMemory::new()
-            .with_block("local:a", 8)
-            .with_block("local:result", 4)
+    let local_a_block = automatic_test_block(caller.name(), 0);
+    let local_result_block = automatic_test_block(caller.name(), 1);
+    let a0 = crate::kernel::Address::new(
+        local_a_block.clone(),
+        crate::kernel::AddressOffset::constant(0),
+    );
+    let result_pointer = crate::kernel::Address::new(
+        local_result_block.clone(),
+        crate::kernel::AddressOffset::constant(0),
+    );
+    let environment =
+        crate::kernel::ExecutionEnvironment::new().with_function((read_first).with_inline_body());
+    let state = crate::kernel::ExecutionState::new();
+    let final_state = crate::kernel::ExecutionState::new().with_memory(
+        crate::kernel::SymbolicMemory::new()
+            .with_block(local_a_block.clone(), 8)
+            .with_block(local_result_block.clone(), 4)
             .store(a0, crate::kernel::int32(11))
             .store(result_pointer, crate::kernel::int32(11)),
     );
@@ -8228,27 +8556,27 @@ fn c0_syntax_local_array_decays_to_pointer_argument() {
         final_state
             .memory()
             .clone()
-            .without_local_block(&"local:a".into())
-            .without_local_block(&"local:result".into()),
+            .without_local_block(&local_a_block)
+            .without_local_block(&local_result_block),
     );
-    let theorem = crate::kernel::prove_symbolic_c_function_execution_with_environment(
+    let theorem = crate::kernel::prove_symbolic_program_function_execution_with_environment(
         state.clone(),
         caller.clone(),
         Vec::new(),
         Default::default(),
         environment,
-        crate::kernel::CExecutionSemantics::EXECUTE_BODIES,
+        crate::kernel::ExecutionSemantics::APPLY_CALL_RULES_AND_VERIFY_LOOPS,
     )
     .expect("local array should decay to pointer argument");
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CFunctionExecutes {
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
             state: Box::new(state),
             function: Box::new(caller),
             arguments: Vec::new(),
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::int32(11),
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value: crate::kernel::int32(11).into(),
                 state: Box::new(final_state),
             },
         }
@@ -8256,7 +8584,7 @@ fn c0_syntax_local_array_decays_to_pointer_argument() {
 }
 
 #[test]
-fn c0_struct_layout_uses_lp64_alignment_and_tail_padding() {
+fn c_struct_layout_uses_lp64_alignment_and_tail_padding() {
     let function = syntax::parse_function(
         r#"
         struct mixed {
@@ -8281,7 +8609,7 @@ fn c0_struct_layout_uses_lp64_alignment_and_tail_padding() {
 }
 
 #[test]
-fn c0_struct_alignment_attribute_extends_layout() {
+fn c_struct_alignment_attribute_extends_layout() {
     let functions = syntax::parse_functions(
         r#"
         struct aligned_node {
@@ -8318,7 +8646,7 @@ fn c0_struct_alignment_attribute_extends_layout() {
 }
 
 #[test]
-fn c0_rejects_unsupported_struct_alignment_attributes() {
+fn c_rejects_unsupported_struct_alignment_attributes() {
     let error = syntax::parse_functions(
         "struct packed_node { int32 value; } __attribute__((packed)); int32 read() { return 0; }",
     )
@@ -8333,7 +8661,7 @@ fn c0_rejects_unsupported_struct_alignment_attributes() {
 }
 
 #[test]
-fn c0_struct_layout_preserves_wide_scalar_field_types_and_lp64_offsets() {
+fn c_struct_layout_preserves_wide_scalar_field_types_and_lp64_offsets() {
     #[repr(C)]
     struct HostPacket {
         tag: u8,
@@ -8362,7 +8690,10 @@ fn c0_struct_layout_preserves_wide_scalar_field_types_and_lp64_offsets() {
     let layout = function.structs().get("packet").expect("packet layout");
 
     let tag = layout.field("tag").expect("tag field");
-    assert_eq!(tag.c_type(), syntax::C0Type::UInt8);
+    assert_eq!(
+        tag.interface_type(),
+        crate::languages::interface::InterfaceType::UInt8
+    );
     assert_eq!(tag.byte_width(), 1);
     assert_eq!(
         tag.offset_bytes() as usize,
@@ -8370,7 +8701,10 @@ fn c0_struct_layout_preserves_wide_scalar_field_types_and_lp64_offsets() {
     );
 
     let count = layout.field("count").expect("count field");
-    assert_eq!(count.c_type(), syntax::C0Type::UInt32);
+    assert_eq!(
+        count.interface_type(),
+        crate::languages::interface::InterfaceType::UInt32
+    );
     assert_eq!(count.byte_width(), 4);
     assert_eq!(
         count.offset_bytes() as usize,
@@ -8379,8 +8713,8 @@ fn c0_struct_layout_preserves_wide_scalar_field_types_and_lp64_offsets() {
 
     let total = layout.field("total").expect("total field");
     assert_eq!(
-        total.c_type(),
-        syntax::C0Type::Int64(syntax::LongRank::Long)
+        total.interface_type(),
+        crate::languages::interface::InterfaceType::Int64(syntax::LongRank::Long)
     );
     assert_eq!(total.byte_width(), 8);
     assert_eq!(
@@ -8390,8 +8724,8 @@ fn c0_struct_layout_preserves_wide_scalar_field_types_and_lp64_offsets() {
 
     let mask = layout.field("mask").expect("mask field");
     assert_eq!(
-        mask.c_type(),
-        syntax::C0Type::UInt64(syntax::LongRank::Long)
+        mask.interface_type(),
+        crate::languages::interface::InterfaceType::UInt64(syntax::LongRank::Long)
     );
     assert_eq!(mask.byte_width(), 8);
     assert_eq!(
@@ -8400,7 +8734,10 @@ fn c0_struct_layout_preserves_wide_scalar_field_types_and_lp64_offsets() {
     );
 
     let tail = layout.field("tail").expect("tail field");
-    assert_eq!(tail.c_type(), syntax::C0Type::UInt8);
+    assert_eq!(
+        tail.interface_type(),
+        crate::languages::interface::InterfaceType::UInt8
+    );
     assert_eq!(tail.byte_width(), 1);
     assert_eq!(
         tail.offset_bytes() as usize,
@@ -8417,7 +8754,7 @@ fn c0_struct_layout_preserves_wide_scalar_field_types_and_lp64_offsets() {
 }
 
 #[test]
-fn c0_wide_scalar_struct_fields_execute_at_declared_widths() {
+fn c_wide_scalar_struct_fields_execute_at_declared_widths() {
     let function = syntax::parse_function(
         r#"
         struct packet {
@@ -8438,51 +8775,49 @@ fn c0_wide_scalar_struct_fields_execute_at_declared_widths() {
     )
     .expect("wide scalar struct fields should lower")
     .to_kernel_function();
-    let packet = crate::kernel::Pointer {
-        block: "packet".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
+    let packet =
+        crate::kernel::Address::new("packet".into(), crate::kernel::AddressOffset::constant(0));
     let resources = own_memory_context(packet.clone(), 0, 8);
-    let state = crate::kernel::CState::new()
-        .with_memory(crate::kernel::CMemory::new().with_classed_block(
+    let state = crate::kernel::ExecutionState::new()
+        .with_memory(crate::kernel::SymbolicMemory::new().with_classed_block(
             "packet".into(),
             function.parameters()[0].pointee_class(),
             32,
         ))
         .with_resource_context(resources.clone());
-    let final_state = crate::kernel::CState::new()
+    let final_state = crate::kernel::ExecutionState::new()
         .with_memory(
-            crate::kernel::CMemory::new()
+            crate::kernel::SymbolicMemory::new()
                 .with_classed_block(
                     "packet".into(),
                     function.parameters()[0].pointee_class(),
                     32,
                 )
                 .store(
-                    crate::kernel::Pointer {
-                        block: "packet".into(),
-                        offset: crate::kernel::PointerOffsetTerm::Constant(4),
-                    },
+                    crate::kernel::Address::new(
+                        "packet".into(),
+                        crate::kernel::AddressOffset::constant(4),
+                    ),
                     crate::kernel::uint32(7),
                 )
                 .store(
-                    crate::kernel::Pointer {
-                        block: "packet".into(),
-                        offset: crate::kernel::PointerOffsetTerm::Constant(8),
-                    },
-                    crate::kernel::int64(crate::kernel::Bitvector32Term::Int64Constant(-9)),
+                    crate::kernel::Address::new(
+                        "packet".into(),
+                        crate::kernel::AddressOffset::constant(8),
+                    ),
+                    crate::kernel::ProgramValue::int64_literal(-9),
                 )
                 .store(
-                    crate::kernel::Pointer {
-                        block: "packet".into(),
-                        offset: crate::kernel::PointerOffsetTerm::Constant(16),
-                    },
-                    crate::kernel::uint64(crate::kernel::Bitvector32Term::UInt64Constant(11)),
+                    crate::kernel::Address::new(
+                        "packet".into(),
+                        crate::kernel::AddressOffset::constant(16),
+                    ),
+                    crate::kernel::ProgramValue::uint64_literal(11),
                 ),
         )
         .with_resource_context(resources);
-    let arguments = vec![crate::kernel::c_pointer_value(packet)];
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let arguments = vec![crate::kernel::program_expression::pointer_value(packet)];
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         arguments.clone(),
@@ -8491,22 +8826,24 @@ fn c0_wide_scalar_struct_fields_execute_at_declared_widths() {
     .expect("wide scalar struct fields should execute");
 
     let mut numeric_result = theorem.proposition().clone();
-    let crate::kernel::Proposition::CFunctionExecutes {
-        outcome: crate::kernel::CFunctionOutcome::Return { value, .. },
+    let crate::kernel::Proposition::ProgramFunctionVerifies {
+        outcome: crate::kernel::FunctionOutcome::Return { value, .. },
         ..
     } = &mut numeric_result
     else {
         panic!("function result")
     };
-    *value = value.numeric_value().clone();
+    if let Some(record @ crate::kernel::ProgramValue::PointerInteger(_)) = value.native_payload() {
+        *value = record.numeric_value().clone().into();
+    }
     assert_eq!(
         &numeric_result,
-        &crate::kernel::Proposition::CFunctionExecutes {
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
             state: Box::new(state),
             function: Box::new(function),
             arguments,
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::uint64(crate::kernel::Bitvector32Term::UInt64Constant(11)),
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value: crate::kernel::ProgramValue::uint64_literal(11).into(),
                 state: Box::new(final_state),
             },
         }
@@ -8514,7 +8851,7 @@ fn c0_wide_scalar_struct_fields_execute_at_declared_widths() {
 }
 
 #[test]
-fn c0_scalar_struct_values_preserve_named_kernel_layout_metadata() {
+fn c_scalar_struct_values_preserve_named_kernel_layout_metadata() {
     let function = syntax::parse_function(
         r#"
         struct pair {
@@ -8529,7 +8866,10 @@ fn c0_scalar_struct_values_preserve_named_kernel_layout_metadata() {
     )
     .expect("scalar-only struct values should parse");
 
-    assert_eq!(function.return_type(), syntax::C0Type::UInt8Array(8));
+    assert_eq!(
+        function.return_type(),
+        crate::languages::interface::InterfaceType::UInt8Array(8)
+    );
     assert_eq!(function.return_struct_name(), Some("pair"));
     let parameter = &function.parameters()[0];
     assert!(parameter.is_struct_value());
@@ -8537,7 +8877,10 @@ fn c0_scalar_struct_values_preserve_named_kernel_layout_metadata() {
     assert_eq!(parameter.struct_layout().unwrap().size_bytes(), 8);
 
     let kernel = function.to_kernel_function();
-    assert_eq!(kernel.return_type(), crate::kernel::CType::UInt8Pointer);
+    assert_eq!(
+        kernel.return_type(),
+        crate::kernel::ProgramType::UInt8Pointer
+    );
     let return_layout = kernel
         .return_aggregate_layout()
         .expect("struct return should retain aggregate metadata");
@@ -8545,14 +8888,14 @@ fn c0_scalar_struct_values_preserve_named_kernel_layout_metadata() {
     assert_eq!(return_layout.fields()[0].name(), "first");
     assert_eq!(return_layout.fields()[0].offset_bytes(), 0);
     assert_eq!(
-        return_layout.fields()[0].c_type(),
-        crate::kernel::CType::Int32
+        return_layout.fields()[0].program_type(),
+        crate::kernel::ProgramType::Int32
     );
     assert_eq!(return_layout.fields()[1].name(), "tag");
     assert_eq!(return_layout.fields()[1].offset_bytes(), 4);
     assert_eq!(
-        return_layout.fields()[1].c_type(),
-        crate::kernel::CType::UInt8
+        return_layout.fields()[1].program_type(),
+        crate::kernel::ProgramType::UInt8
     );
 
     let parameter_layout = kernel.parameters()[0]
@@ -8562,7 +8905,7 @@ fn c0_scalar_struct_values_preserve_named_kernel_layout_metadata() {
 }
 
 #[test]
-fn c0_struct_values_preserve_wide_scalar_layout_metadata() {
+fn c_struct_values_preserve_wide_scalar_layout_metadata() {
     let function = syntax::parse_function(
         r#"
         struct widths {
@@ -8594,11 +8937,20 @@ fn c0_struct_values_preserve_wide_scalar_layout_metadata() {
             .unwrap_or_else(|| panic!("missing aggregate field `{name}`"))
     };
     assert_eq!(field("count").offset_bytes(), 0);
-    assert_eq!(field("count").c_type(), crate::kernel::CType::UInt32);
+    assert_eq!(
+        field("count").program_type(),
+        crate::kernel::ProgramType::UInt32
+    );
     assert_eq!(field("total").offset_bytes(), 8);
-    assert_eq!(field("total").c_type(), crate::kernel::CType::Int64);
+    assert_eq!(
+        field("total").program_type(),
+        crate::kernel::ProgramType::Int64
+    );
     assert_eq!(field("mask").offset_bytes(), 16);
-    assert_eq!(field("mask").c_type(), crate::kernel::CType::UInt64);
+    assert_eq!(
+        field("mask").program_type(),
+        crate::kernel::ProgramType::UInt64
+    );
 
     let return_layout = kernel
         .return_aggregate_layout()
@@ -8607,7 +8959,7 @@ fn c0_struct_values_preserve_wide_scalar_layout_metadata() {
 }
 
 #[test]
-fn c0_struct_values_flatten_embedded_layout_for_recursive_copies() {
+fn c_struct_values_flatten_embedded_layout_for_recursive_copies() {
     #[repr(C)]
     struct HostInner {
         value: i32,
@@ -8671,22 +9023,34 @@ fn c0_struct_values_flatten_embedded_layout_for_recursive_copies() {
             .unwrap_or_else(|| panic!("missing flattened aggregate field `{name}`"))
     };
     assert_eq!(field("tag").offset_bytes(), 0);
-    assert_eq!(field("tag").c_type(), crate::kernel::CType::UInt8);
+    assert_eq!(
+        field("tag").program_type(),
+        crate::kernel::ProgramType::UInt8
+    );
     assert_eq!(
         field("inner.value").offset_bytes() as usize,
         std::mem::offset_of!(HostOuter, inner) + std::mem::offset_of!(HostInner, value)
     );
-    assert_eq!(field("inner.value").c_type(), crate::kernel::CType::Int32);
+    assert_eq!(
+        field("inner.value").program_type(),
+        crate::kernel::ProgramType::Int32
+    );
     assert_eq!(
         field("inner.flag").offset_bytes() as usize,
         std::mem::offset_of!(HostOuter, inner) + std::mem::offset_of!(HostInner, flag)
     );
-    assert_eq!(field("inner.flag").c_type(), crate::kernel::CType::UInt8);
+    assert_eq!(
+        field("inner.flag").program_type(),
+        crate::kernel::ProgramType::UInt8
+    );
     assert_eq!(
         field("tail").offset_bytes() as usize,
         std::mem::offset_of!(HostOuter, tail)
     );
-    assert_eq!(field("tail").c_type(), crate::kernel::CType::Int32);
+    assert_eq!(
+        field("tail").program_type(),
+        crate::kernel::ProgramType::Int32
+    );
     assert_eq!(
         layout.size_bytes() as usize,
         std::mem::size_of::<HostOuter>()
@@ -8694,7 +9058,7 @@ fn c0_struct_values_flatten_embedded_layout_for_recursive_copies() {
 }
 
 #[test]
-fn c0_struct_values_flatten_embedded_array_layout_for_recursive_copies() {
+fn c_struct_values_flatten_embedded_array_layout_for_recursive_copies() {
     #[repr(C)]
     struct HostInner {
         value: i32,
@@ -8738,7 +9102,10 @@ fn c0_struct_values_flatten_embedded_array_layout_for_recursive_copies() {
         std::mem::align_of::<HostOuter>()
     );
     let points = outer.field("points").expect("points field");
-    assert_eq!(points.c_type(), syntax::C0Type::UInt8Array(16));
+    assert_eq!(
+        points.interface_type(),
+        crate::languages::interface::InterfaceType::UInt8Array(16)
+    );
     assert_eq!(points.struct_name(), Some("inner"));
     assert_eq!(points.array_element_width(), Some(8));
     assert_eq!(points.array_shape(), Some(&[2][..]));
@@ -8759,29 +9126,35 @@ fn c0_struct_values_flatten_embedded_array_layout_for_recursive_copies() {
             .unwrap_or_else(|| panic!("missing flattened aggregate field `{name}`"))
     };
     assert_eq!(field("tag").offset_bytes(), 0);
-    assert_eq!(field("tag").c_type(), crate::kernel::CType::UInt8);
+    assert_eq!(
+        field("tag").program_type(),
+        crate::kernel::ProgramType::UInt8
+    );
     assert_eq!(field("points[0].value").offset_bytes(), 4);
     assert_eq!(
-        field("points[0].value").c_type(),
-        crate::kernel::CType::Int32
+        field("points[0].value").program_type(),
+        crate::kernel::ProgramType::Int32
     );
     assert_eq!(field("points[0].flag").offset_bytes(), 8);
     assert_eq!(
-        field("points[0].flag").c_type(),
-        crate::kernel::CType::UInt8
+        field("points[0].flag").program_type(),
+        crate::kernel::ProgramType::UInt8
     );
     assert_eq!(field("points[1].value").offset_bytes(), 12);
     assert_eq!(
-        field("points[1].value").c_type(),
-        crate::kernel::CType::Int32
+        field("points[1].value").program_type(),
+        crate::kernel::ProgramType::Int32
     );
     assert_eq!(field("points[1].flag").offset_bytes(), 16);
     assert_eq!(
-        field("points[1].flag").c_type(),
-        crate::kernel::CType::UInt8
+        field("points[1].flag").program_type(),
+        crate::kernel::ProgramType::UInt8
     );
     assert_eq!(field("tail").offset_bytes(), 20);
-    assert_eq!(field("tail").c_type(), crate::kernel::CType::Int32);
+    assert_eq!(
+        field("tail").program_type(),
+        crate::kernel::ProgramType::Int32
+    );
     assert_eq!(
         layout.size_bytes() as usize,
         std::mem::size_of::<HostOuter>()
@@ -8789,7 +9162,7 @@ fn c0_struct_values_flatten_embedded_array_layout_for_recursive_copies() {
 }
 
 #[test]
-fn c0_struct_values_flatten_multidimensional_embedded_array_layout_for_recursive_copies() {
+fn c_struct_values_flatten_multidimensional_embedded_array_layout_for_recursive_copies() {
     #[repr(C)]
     struct HostInner {
         value: i32,
@@ -8834,7 +9207,10 @@ fn c0_struct_values_flatten_multidimensional_embedded_array_layout_for_recursive
         std::mem::align_of::<HostOuter>()
     );
     let points = outer.field("points").expect("points field");
-    assert_eq!(points.c_type(), syntax::C0Type::UInt8Array(32));
+    assert_eq!(
+        points.interface_type(),
+        crate::languages::interface::InterfaceType::UInt8Array(32)
+    );
     assert_eq!(points.struct_name(), Some("inner"));
     assert_eq!(points.array_element_width(), Some(8));
     assert_eq!(points.array_shape(), Some(&[2, 2][..]));
@@ -8864,7 +9240,10 @@ fn c0_struct_values_flatten_multidimensional_embedded_array_layout_for_recursive
     assert_eq!(field("points[1][1].value").offset_bytes(), 28);
     assert_eq!(field("points[1][1].flag").offset_bytes(), 32);
     assert_eq!(field("tail").offset_bytes(), 36);
-    assert_eq!(field("tail").c_type(), crate::kernel::CType::Int32);
+    assert_eq!(
+        field("tail").program_type(),
+        crate::kernel::ProgramType::Int32
+    );
     assert_eq!(
         layout.size_bytes() as usize,
         std::mem::size_of::<HostOuter>()
@@ -8872,7 +9251,7 @@ fn c0_struct_values_flatten_multidimensional_embedded_array_layout_for_recursive
 }
 
 #[test]
-fn c0_struct_values_preserve_pointer_field_layout_metadata() {
+fn c_struct_values_preserve_pointer_field_layout_metadata() {
     #[repr(C)]
     struct HostPacket {
         data: *mut i32,
@@ -8913,16 +9292,19 @@ fn c0_struct_values_preserve_pointer_field_layout_metadata() {
     assert_eq!(layout.fields()[0].name(), "data");
     assert_eq!(layout.fields()[0].offset_bytes(), 0);
     assert_eq!(
-        layout.fields()[0].c_type(),
-        crate::kernel::CType::Int32Pointer
+        layout.fields()[0].program_type(),
+        crate::kernel::ProgramType::Int32Pointer
     );
     assert_eq!(layout.fields()[1].name(), "length");
     assert_eq!(layout.fields()[1].offset_bytes(), 8);
-    assert_eq!(layout.fields()[1].c_type(), crate::kernel::CType::Int32);
+    assert_eq!(
+        layout.fields()[1].program_type(),
+        crate::kernel::ProgramType::Int32
+    );
 }
 
 #[test]
-fn c0_struct_value_pointer_parameter_and_return_copy_pointee_identity() {
+fn c_struct_value_pointer_parameter_and_return_copy_pointee_identity() {
     let function = syntax::parse_function(
         r#"
         struct packet {
@@ -8939,33 +9321,29 @@ fn c0_struct_value_pointer_parameter_and_return_copy_pointee_identity() {
     .expect("pointer-bearing struct function should parse")
     .to_kernel_function();
 
-    let packet = crate::kernel::Pointer {
-        block: "packet".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
-    let data = crate::kernel::Pointer {
-        block: "data".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
-    let state = crate::kernel::CState::new().with_memory(
-        crate::kernel::CMemory::new()
+    let packet =
+        crate::kernel::Address::new("packet".into(), crate::kernel::AddressOffset::constant(0));
+    let data =
+        crate::kernel::Address::new("data".into(), crate::kernel::AddressOffset::constant(0));
+    let state = crate::kernel::ExecutionState::new().with_memory(
+        crate::kernel::SymbolicMemory::new()
             .with_block("packet", 16)
             .with_block("data", 4)
             .store(data.clone(), crate::kernel::int32(2))
             .store(
                 packet.clone(),
-                crate::kernel::CValue::typed_pointer(
+                crate::kernel::ProgramValue::typed_pointer(
                     data.clone(),
-                    crate::kernel::CType::Int32Pointer,
+                    crate::kernel::ProgramType::Int32Pointer,
                 ),
             )
             .store(packet.offset_by_bytes(8), crate::kernel::int32(4)),
     );
-    let arguments = vec![crate::kernel::c_typed_pointer_value(
+    let arguments = vec![crate::kernel::program_expression::typed_pointer_value(
         packet.clone(),
-        crate::kernel::CType::UInt8Pointer,
+        crate::kernel::ProgramType::UInt8Pointer,
     )];
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state,
         function,
         arguments,
@@ -8973,10 +9351,10 @@ fn c0_struct_value_pointer_parameter_and_return_copy_pointee_identity() {
     )
     .expect("pointer-bearing struct parameter and return should execute");
 
-    let crate::kernel::Proposition::CFunctionExecutes {
+    let crate::kernel::Proposition::ProgramFunctionVerifies {
         outcome:
-            crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::CValue::Pointer(return_pointer),
+            crate::kernel::FunctionOutcome::Return {
+                value: retained_result,
                 state: final_state,
             },
         ..
@@ -8984,28 +9362,34 @@ fn c0_struct_value_pointer_parameter_and_return_copy_pointee_identity() {
     else {
         panic!("expected a pointer-bearing aggregate return");
     };
-    let return_data = return_pointer.pointer().offset_by_bytes(0);
+    let crate::kernel::ProgramValue::Pointer(return_pointer) = retained_result
+        .native_payload()
+        .expect("native Pointer payload")
+    else {
+        panic!("expected Pointer result");
+    };
+    let return_data = return_pointer.address().offset_by_bytes(0);
     assert_eq!(
         final_state.memory().load(&return_data),
-        crate::kernel::CExpressionOutcome::Value(crate::kernel::CValue::typed_pointer(
+        crate::kernel::ExpressionOutcome::Value(crate::kernel::ProgramValue::typed_pointer(
             data,
-            crate::kernel::CType::Int32Pointer,
+            crate::kernel::ProgramType::Int32Pointer,
         ))
     );
     assert_eq!(
         final_state
             .memory()
-            .load(&return_pointer.pointer().offset_by_bytes(8)),
-        crate::kernel::CExpressionOutcome::Value(crate::kernel::int32(7))
+            .load(&return_pointer.address().offset_by_bytes(8)),
+        crate::kernel::ExpressionOutcome::Value(crate::kernel::int32(7))
     );
     assert_eq!(
         final_state.memory().load(&packet.offset_by_bytes(8)),
-        crate::kernel::CExpressionOutcome::Value(crate::kernel::int32(4))
+        crate::kernel::ExpressionOutcome::Value(crate::kernel::int32(4))
     );
 }
 
 #[test]
-fn c0_accepts_union_struct_values_with_overlapping_metadata() {
+fn c_accepts_union_struct_values_with_overlapping_metadata() {
     syntax::parse_function(
         r#"
         union payload {
@@ -9027,7 +9411,7 @@ fn c0_accepts_union_struct_values_with_overlapping_metadata() {
 }
 
 #[test]
-fn c0_rejects_unsupported_static_aggregate_initializer_forms() {
+fn c_rejects_unsupported_static_aggregate_initializer_forms() {
     for (source, expected) in [
         (
             r#"
@@ -9066,7 +9450,7 @@ fn c0_rejects_unsupported_static_aggregate_initializer_forms() {
 }
 
 #[test]
-fn c0_struct_values_preserve_inline_array_layout_metadata() {
+fn c_struct_values_preserve_inline_array_layout_metadata() {
     let function = syntax::parse_function(
         r#"
         struct packet {
@@ -9086,13 +9470,13 @@ fn c0_struct_values_preserve_inline_array_layout_metadata() {
     assert_eq!(packet.field("tag").unwrap().offset_bytes(), 0);
     assert_eq!(packet.field("values").unwrap().offset_bytes(), 4);
     assert_eq!(
-        packet.field("values").unwrap().c_type(),
-        syntax::C0Type::Int32Array(2)
+        packet.field("values").unwrap().interface_type(),
+        crate::languages::interface::InterfaceType::Int32Array(2)
     );
     assert_eq!(packet.field("bytes").unwrap().offset_bytes(), 12);
     assert_eq!(
-        packet.field("bytes").unwrap().c_type(),
-        syntax::C0Type::UInt8Array(3)
+        packet.field("bytes").unwrap().interface_type(),
+        crate::languages::interface::InterfaceType::UInt8Array(3)
     );
     assert_eq!(packet.size_bytes(), 16);
 
@@ -9106,18 +9490,24 @@ fn c0_struct_values_preserve_inline_array_layout_metadata() {
         .find(|field| field.name() == "values")
         .expect("values field in kernel layout");
     assert_eq!(values.offset_bytes(), 4);
-    assert_eq!(values.c_type(), crate::kernel::CType::Int32Array(2));
+    assert_eq!(
+        values.program_type(),
+        crate::kernel::ProgramType::Int32Array(2)
+    );
     let bytes = layout
         .fields()
         .iter()
         .find(|field| field.name() == "bytes")
         .expect("bytes field in kernel layout");
     assert_eq!(bytes.offset_bytes(), 12);
-    assert_eq!(bytes.c_type(), crate::kernel::CType::UInt8Array(3));
+    assert_eq!(
+        bytes.program_type(),
+        crate::kernel::ProgramType::UInt8Array(3)
+    );
 }
 
 #[test]
-fn c0_scalar_struct_values_allow_named_enum_fields() {
+fn c_scalar_struct_values_allow_named_enum_fields() {
     let function = syntax::parse_function(
         r#"
         enum packet_state {
@@ -9147,7 +9537,10 @@ fn c0_scalar_struct_values_allow_named_enum_fields() {
         .expect("enum field metadata");
     // No value is negative, so the enumeration's compatible type is
     // `unsigned int`.
-    assert_eq!(field.c_type(), syntax::C0Type::UInt32);
+    assert_eq!(
+        field.interface_type(),
+        crate::languages::interface::InterfaceType::UInt32
+    );
     assert_eq!(field.enum_name(), Some("packet_state"));
 
     let kernel = function.to_kernel_function();
@@ -9160,11 +9553,11 @@ fn c0_scalar_struct_values_allow_named_enum_fields() {
         .find(|field| field.name() == "state")
         .expect("enum field in kernel layout");
     assert_eq!(state.offset_bytes(), 4);
-    assert_eq!(state.c_type(), crate::kernel::CType::UInt32);
+    assert_eq!(state.program_type(), crate::kernel::ProgramType::UInt32);
 }
 
 #[test]
-fn c0_struct_layout_preserves_inline_scalar_array_shape() {
+fn c_struct_layout_preserves_inline_scalar_array_shape() {
     #[repr(C)]
     struct HostPacket {
         buf: [u8; 16],
@@ -9189,16 +9582,16 @@ fn c0_struct_layout_preserves_inline_scalar_array_shape() {
     let layout = function.structs().get("packet").expect("packet layout");
 
     assert_eq!(
-        layout.field("buf").unwrap().c_type(),
-        syntax::C0Type::UInt8Array(16)
+        layout.field("buf").unwrap().interface_type(),
+        crate::languages::interface::InterfaceType::UInt8Array(16)
     );
     assert_eq!(
         layout.field("buf").unwrap().offset_bytes() as usize,
         std::mem::offset_of!(HostPacket, buf)
     );
     assert_eq!(
-        layout.field("values").unwrap().c_type(),
-        syntax::C0Type::Int32Array(2)
+        layout.field("values").unwrap().interface_type(),
+        crate::languages::interface::InterfaceType::Int32Array(2)
     );
     assert_eq!(
         layout.field("values").unwrap().offset_bytes() as usize,
@@ -9219,7 +9612,7 @@ fn c0_struct_layout_preserves_inline_scalar_array_shape() {
 }
 
 #[test]
-fn c0_struct_layout_preserves_multidimensional_scalar_array_shape() {
+fn c_struct_layout_preserves_multidimensional_scalar_array_shape() {
     #[repr(C)]
     struct HostPacket {
         tag: u8,
@@ -9246,7 +9639,10 @@ fn c0_struct_layout_preserves_multidimensional_scalar_array_shape() {
     let layout = function.structs().get("packet").expect("packet layout");
 
     let values = layout.field("values").expect("values field");
-    assert_eq!(values.c_type(), syntax::C0Type::Int32Array(6));
+    assert_eq!(
+        values.interface_type(),
+        crate::languages::interface::InterfaceType::Int32Array(6)
+    );
     assert_eq!(values.array_shape(), Some(&[2, 3][..]));
     assert_eq!(values.byte_width(), 24);
     assert_eq!(
@@ -9255,7 +9651,10 @@ fn c0_struct_layout_preserves_multidimensional_scalar_array_shape() {
     );
 
     let bytes = layout.field("bytes").expect("bytes field");
-    assert_eq!(bytes.c_type(), syntax::C0Type::UInt8Array(6));
+    assert_eq!(
+        bytes.interface_type(),
+        crate::languages::interface::InterfaceType::UInt8Array(6)
+    );
     assert_eq!(bytes.array_shape(), Some(&[3, 2][..]));
     assert_eq!(bytes.byte_width(), 6);
     assert_eq!(
@@ -9277,7 +9676,7 @@ fn c0_struct_layout_preserves_multidimensional_scalar_array_shape() {
 }
 
 #[test]
-fn c0_struct_inline_scalar_array_field_supports_indexed_load_and_store() {
+fn c_struct_inline_scalar_array_field_supports_indexed_load_and_store() {
     let function = syntax::parse_function(
         r#"
         struct packet {
@@ -9292,37 +9691,35 @@ fn c0_struct_inline_scalar_array_field_supports_indexed_load_and_store() {
     )
     .expect("indexed inline scalar array access should parse")
     .to_kernel_function();
-    let packet = crate::kernel::Pointer {
-        block: "packet".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
+    let packet =
+        crate::kernel::Address::new("packet".into(), crate::kernel::AddressOffset::constant(0));
     let resources = own_memory_context(packet.clone(), 0, 4);
-    let state = crate::kernel::CState::new()
-        .with_memory(crate::kernel::CMemory::new().with_classed_block(
+    let state = crate::kernel::ExecutionState::new()
+        .with_memory(crate::kernel::SymbolicMemory::new().with_classed_block(
             "packet".into(),
             function.parameters()[0].pointee_class(),
             16,
         ))
         .with_resource_context(resources.clone());
-    let final_state = crate::kernel::CState::new()
+    let final_state = crate::kernel::ExecutionState::new()
         .with_memory(
-            crate::kernel::CMemory::new()
+            crate::kernel::SymbolicMemory::new()
                 .with_classed_block(
                     "packet".into(),
                     function.parameters()[0].pointee_class(),
                     16,
                 )
                 .store(
-                    crate::kernel::Pointer {
-                        block: "packet".into(),
-                        offset: crate::kernel::PointerOffsetTerm::Constant(2),
-                    },
+                    crate::kernel::Address::new(
+                        "packet".into(),
+                        crate::kernel::AddressOffset::constant(2),
+                    ),
                     crate::kernel::uint8(7),
                 ),
         )
         .with_resource_context(resources);
-    let arguments = vec![crate::kernel::c_pointer_value(packet)];
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let arguments = vec![crate::kernel::program_expression::pointer_value(packet)];
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         arguments.clone(),
@@ -9332,12 +9729,12 @@ fn c0_struct_inline_scalar_array_field_supports_indexed_load_and_store() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CFunctionExecutes {
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
             state: Box::new(state),
             function: Box::new(function),
             arguments,
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::uint8(7),
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value: crate::kernel::uint8(7).into(),
                 state: Box::new(final_state),
             },
         }
@@ -9345,7 +9742,7 @@ fn c0_struct_inline_scalar_array_field_supports_indexed_load_and_store() {
 }
 
 #[test]
-fn c0_struct_multidimensional_scalar_array_field_flattens_row_major() {
+fn c_struct_multidimensional_scalar_array_field_flattens_row_major() {
     let function = syntax::parse_function(
         r#"
         struct packet {
@@ -9361,37 +9758,35 @@ fn c0_struct_multidimensional_scalar_array_field_flattens_row_major() {
     )
     .expect("multidimensional indexed scalar array access should parse")
     .to_kernel_function();
-    let packet = crate::kernel::Pointer {
-        block: "packet".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
+    let packet =
+        crate::kernel::Address::new("packet".into(), crate::kernel::AddressOffset::constant(0));
     let resources = own_memory_context(packet.clone(), 0, 10);
-    let state = crate::kernel::CState::new()
-        .with_memory(crate::kernel::CMemory::new().with_classed_block(
+    let state = crate::kernel::ExecutionState::new()
+        .with_memory(crate::kernel::SymbolicMemory::new().with_classed_block(
             "packet".into(),
             function.parameters()[0].pointee_class(),
             28,
         ))
         .with_resource_context(resources.clone());
-    let final_state = crate::kernel::CState::new()
+    let final_state = crate::kernel::ExecutionState::new()
         .with_memory(
-            crate::kernel::CMemory::new()
+            crate::kernel::SymbolicMemory::new()
                 .with_classed_block(
                     "packet".into(),
                     function.parameters()[0].pointee_class(),
                     28,
                 )
                 .store(
-                    crate::kernel::Pointer {
-                        block: "packet".into(),
-                        offset: crate::kernel::PointerOffsetTerm::Constant(24),
-                    },
+                    crate::kernel::Address::new(
+                        "packet".into(),
+                        crate::kernel::AddressOffset::constant(24),
+                    ),
                     crate::kernel::int32(7),
                 ),
         )
         .with_resource_context(resources);
-    let arguments = vec![crate::kernel::c_pointer_value(packet)];
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let arguments = vec![crate::kernel::program_expression::pointer_value(packet)];
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         arguments.clone(),
@@ -9401,12 +9796,12 @@ fn c0_struct_multidimensional_scalar_array_field_flattens_row_major() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CFunctionExecutes {
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
             state: Box::new(state),
             function: Box::new(function),
             arguments,
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::int32(7),
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value: crate::kernel::int32(7).into(),
                 state: Box::new(final_state),
             },
         }
@@ -9414,7 +9809,7 @@ fn c0_struct_multidimensional_scalar_array_field_flattens_row_major() {
 }
 
 #[test]
-fn c0_struct_scalar_array_element_address_preserves_row_major_offset() {
+fn c_struct_scalar_array_element_address_preserves_row_major_offset() {
     let function = syntax::parse_function(
         r#"
         struct packet {
@@ -9429,60 +9824,61 @@ fn c0_struct_scalar_array_element_address_preserves_row_major_offset() {
     )
     .expect("address of an inline scalar array element should parse");
 
-    let syntax::C0Statement::Return(syntax::C0Expression::AddressOf(target), _) = function.body()
+    let syntax::CStatement::Return(syntax::CExpression::AddressOf(target), _) = function.body()
     else {
         panic!("array element address should remain an address-of lvalue")
     };
-    let syntax::C0Expression::Index(base, index, _) = target.as_ref() else {
+    let syntax::CExpression::Index(base, index, _) = target.as_ref() else {
         panic!("array element address should target an indexed lvalue")
     };
     assert!(matches!(
         base.as_ref(),
-        syntax::C0Expression::Field {
-            field_type: syntax::C0Type::Int32Array(6),
+        syntax::CExpression::Field {
+            field_type: crate::languages::interface::InterfaceType::Int32Array(6),
             array_shape: Some(shape),
             ..
         } if shape == &[2, 3]
     ));
     assert!(matches!(
         index.as_ref(),
-        syntax::C0Expression::Add(left, right)
-            if matches!(left.as_ref(), syntax::C0Expression::Multiply(multiplier, stride)
-                if matches!(multiplier.as_ref(), syntax::C0Expression::Int32Literal(1))
-                    && matches!(stride.as_ref(), syntax::C0Expression::Int32Literal(3)))
-                && matches!(right.as_ref(), syntax::C0Expression::Int32Literal(2))
+        syntax::CExpression::Add(left, right)
+            if matches!(left.as_ref(), syntax::CExpression::Multiply(multiplier, stride)
+                if matches!(multiplier.as_ref(), syntax::CExpression::Int32Literal(1))
+                    && matches!(stride.as_ref(), syntax::CExpression::Int32Literal(3)))
+                && matches!(right.as_ref(), syntax::CExpression::Int32Literal(2))
     ));
 
-    let crate::kernel::CStatement::Return(crate::kernel::CExpression::AddressOf(target)) =
-        function.body_kernel_statement()
+    let crate::kernel::ProgramStatement::Return(crate::kernel::ProgramExpression::AddressOf(
+        target,
+    )) = function.body_kernel_statement()
     else {
         panic!("array element address should lower to kernel address-of")
     };
-    let crate::kernel::CExpression::Index(base, index) = target.as_ref() else {
+    let crate::kernel::ProgramExpression::Index(base, index) = target.as_ref() else {
         panic!("array element address should preserve indexed lvalue lowering")
     };
     assert!(matches!(
         base.as_ref(),
-        crate::kernel::CExpression::TypedLoad {
-            value_type: crate::kernel::CType::Int32Array(6),
+        crate::kernel::ProgramExpression::TypedLoad {
+            value_type: crate::kernel::ProgramType::Int32Array(6),
             ..
         }
     ));
     assert!(matches!(
         index.as_ref(),
-        crate::kernel::CExpression::Add(left, right)
-            if matches!(left.as_ref(), crate::kernel::CExpression::Multiply(multiplier, stride)
-                if matches!(multiplier.as_ref(), crate::kernel::CExpression::Value(value)
+        crate::kernel::ProgramExpression::Add(left, right)
+            if matches!(left.as_ref(), crate::kernel::ProgramExpression::Multiply(multiplier, stride)
+                if matches!(multiplier.as_ref(), crate::kernel::ProgramExpression::Value(value)
                     if value == &crate::kernel::int32(1))
-                    && matches!(stride.as_ref(), crate::kernel::CExpression::Value(value)
+                    && matches!(stride.as_ref(), crate::kernel::ProgramExpression::Value(value)
                         if value == &crate::kernel::int32(3)))
-                && matches!(right.as_ref(), crate::kernel::CExpression::Value(value)
+                && matches!(right.as_ref(), crate::kernel::ProgramExpression::Value(value)
                     if value == &crate::kernel::int32(2))
     ));
 }
 
 #[test]
-fn c0_struct_scalar_array_element_address_executes_at_element_width() {
+fn c_struct_scalar_array_element_address_executes_at_element_width() {
     let function = syntax::parse_function(
         r#"
         struct packet {
@@ -9500,30 +9896,27 @@ fn c0_struct_scalar_array_element_address_executes_at_element_width() {
     )
     .expect("address of an inline scalar array element should parse")
     .to_kernel_function();
-    let packet = crate::kernel::Pointer {
-        block: "packet".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
-    let value = crate::kernel::Pointer {
-        block: "packet".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(24),
-    };
-    let local_value_pointer = crate::kernel::Pointer {
-        block: "local:value_pointer".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
+    let packet =
+        crate::kernel::Address::new("packet".into(), crate::kernel::AddressOffset::constant(0));
+    let value =
+        crate::kernel::Address::new("packet".into(), crate::kernel::AddressOffset::constant(24));
+    let local_value_address_base = automatic_test_block(function.name(), 0);
+    let local_value_pointer = crate::kernel::Address::new(
+        local_value_address_base.clone(),
+        crate::kernel::AddressOffset::constant(0),
+    );
     let resources = own_memory_context(packet.clone(), 0, 10);
-    let state = crate::kernel::CState::new()
-        .with_memory(crate::kernel::CMemory::new().with_classed_block(
+    let state = crate::kernel::ExecutionState::new()
+        .with_memory(crate::kernel::SymbolicMemory::new().with_classed_block(
             "packet".into(),
             function.parameters()[0].pointee_class(),
             28,
         ))
         .with_resource_context(resources.clone());
-    let final_state = crate::kernel::CState::new()
+    let final_state = crate::kernel::ExecutionState::new()
         .with_memory(
-            crate::kernel::CMemory::new()
-                .with_block("local:value_pointer", 8)
+            crate::kernel::SymbolicMemory::new()
+                .with_block(local_value_address_base.clone(), 8)
                 .with_classed_block(
                     "packet".into(),
                     function.parameters()[0].pointee_class(),
@@ -9531,7 +9924,7 @@ fn c0_struct_scalar_array_element_address_executes_at_element_width() {
                 )
                 .store(
                     local_value_pointer,
-                    crate::kernel::CValue::pointer(value.clone()),
+                    crate::kernel::ProgramValue::pointer(value.clone()),
                 )
                 .store(value, crate::kernel::int32(7)),
         )
@@ -9540,10 +9933,10 @@ fn c0_struct_scalar_array_element_address_executes_at_element_width() {
         final_state
             .memory()
             .clone()
-            .without_local_block(&"local:value_pointer".into()),
+            .without_local_block(&local_value_address_base),
     );
-    let arguments = vec![crate::kernel::c_pointer_value(packet)];
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let arguments = vec![crate::kernel::program_expression::pointer_value(packet)];
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         arguments.clone(),
@@ -9553,12 +9946,12 @@ fn c0_struct_scalar_array_element_address_executes_at_element_width() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CFunctionExecutes {
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
             state: Box::new(state),
             function: Box::new(function),
             arguments,
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::int32(7),
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value: crate::kernel::int32(7).into(),
                 state: Box::new(final_state),
             },
         }
@@ -9566,7 +9959,7 @@ fn c0_struct_scalar_array_element_address_executes_at_element_width() {
 }
 
 #[test]
-fn c0_struct_byte_array_element_address_executes_at_byte_width() {
+fn c_struct_byte_array_element_address_executes_at_byte_width() {
     let function = syntax::parse_function(
         r#"
         struct packet {
@@ -9584,36 +9977,33 @@ fn c0_struct_byte_array_element_address_executes_at_byte_width() {
     )
     .expect("address of an inline byte array element should parse")
     .to_kernel_function();
-    let packet = crate::kernel::Pointer {
-        block: "packet".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
-    let byte = crate::kernel::Pointer {
-        block: "packet".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(6),
-    };
-    let local_byte_pointer = crate::kernel::Pointer {
-        block: "local:byte_pointer".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
+    let packet =
+        crate::kernel::Address::new("packet".into(), crate::kernel::AddressOffset::constant(0));
+    let byte =
+        crate::kernel::Address::new("packet".into(), crate::kernel::AddressOffset::constant(6));
+    let local_byte_address_base = automatic_test_block(function.name(), 0);
+    let local_byte_pointer = crate::kernel::Address::new(
+        local_byte_address_base.clone(),
+        crate::kernel::AddressOffset::constant(0),
+    );
     let resources = own_memory_context(packet.clone(), 0, 2);
-    let state = crate::kernel::CState::new()
-        .with_memory(crate::kernel::CMemory::new().with_classed_block(
+    let state = crate::kernel::ExecutionState::new()
+        .with_memory(crate::kernel::SymbolicMemory::new().with_classed_block(
             "packet".into(),
             function.parameters()[0].pointee_class(),
             8,
         ))
         .with_resource_context(resources.clone());
-    let final_state = crate::kernel::CState::new()
+    let final_state = crate::kernel::ExecutionState::new()
         .with_memory(
-            crate::kernel::CMemory::new()
-                .with_block("local:byte_pointer", 8)
+            crate::kernel::SymbolicMemory::new()
+                .with_block(local_byte_address_base.clone(), 8)
                 .with_classed_block("packet".into(), function.parameters()[0].pointee_class(), 8)
                 .store(
                     local_byte_pointer,
-                    crate::kernel::CValue::typed_pointer(
+                    crate::kernel::ProgramValue::typed_pointer(
                         byte.clone(),
-                        crate::kernel::CType::UInt8Pointer,
+                        crate::kernel::ProgramType::UInt8Pointer,
                     ),
                 )
                 .store(byte, crate::kernel::uint8(9)),
@@ -9623,10 +10013,10 @@ fn c0_struct_byte_array_element_address_executes_at_byte_width() {
         final_state
             .memory()
             .clone()
-            .without_local_block(&"local:byte_pointer".into()),
+            .without_local_block(&local_byte_address_base),
     );
-    let arguments = vec![crate::kernel::c_pointer_value(packet)];
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let arguments = vec![crate::kernel::program_expression::pointer_value(packet)];
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         arguments.clone(),
@@ -9636,12 +10026,12 @@ fn c0_struct_byte_array_element_address_executes_at_byte_width() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CFunctionExecutes {
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
             state: Box::new(state),
             function: Box::new(function),
             arguments,
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::uint8(9),
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value: crate::kernel::uint8(9).into(),
                 state: Box::new(final_state),
             },
         }
@@ -9649,7 +10039,7 @@ fn c0_struct_byte_array_element_address_executes_at_byte_width() {
 }
 
 #[test]
-fn c0_embedded_struct_array_field_preserves_stride_and_accesses_leaf() {
+fn c_embedded_struct_array_field_preserves_stride_and_accesses_leaf() {
     #[repr(C)]
     struct HostInner {
         value: i32,
@@ -9687,7 +10077,10 @@ fn c0_embedded_struct_array_field_preserves_stride_and_accesses_leaf() {
     let points = packet_layout
         .field("points")
         .expect("embedded struct array field");
-    assert_eq!(points.c_type(), syntax::C0Type::UInt8Array(16));
+    assert_eq!(
+        points.interface_type(),
+        crate::languages::interface::InterfaceType::UInt8Array(16)
+    );
     assert_eq!(points.struct_name(), Some("inner"));
     assert_eq!(points.array_element_width(), Some(8));
     assert_eq!(points.byte_width(), 16);
@@ -9705,37 +10098,35 @@ fn c0_embedded_struct_array_field_preserves_stride_and_accesses_leaf() {
     );
 
     let function = function.to_kernel_function();
-    let packet = crate::kernel::Pointer {
-        block: "packet".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
+    let packet =
+        crate::kernel::Address::new("packet".into(), crate::kernel::AddressOffset::constant(0));
     let resources = own_memory_context(packet.clone(), 0, 6);
-    let state = crate::kernel::CState::new()
-        .with_memory(crate::kernel::CMemory::new().with_classed_block(
+    let state = crate::kernel::ExecutionState::new()
+        .with_memory(crate::kernel::SymbolicMemory::new().with_classed_block(
             "packet".into(),
             function.parameters()[0].pointee_class(),
             24,
         ))
         .with_resource_context(resources.clone());
-    let final_state = crate::kernel::CState::new()
+    let final_state = crate::kernel::ExecutionState::new()
         .with_memory(
-            crate::kernel::CMemory::new()
+            crate::kernel::SymbolicMemory::new()
                 .with_classed_block(
                     "packet".into(),
                     function.parameters()[0].pointee_class(),
                     24,
                 )
                 .store(
-                    crate::kernel::Pointer {
-                        block: "packet".into(),
-                        offset: crate::kernel::PointerOffsetTerm::Constant(12),
-                    },
+                    crate::kernel::Address::new(
+                        "packet".into(),
+                        crate::kernel::AddressOffset::constant(12),
+                    ),
                     crate::kernel::int32(7),
                 ),
         )
         .with_resource_context(resources);
-    let arguments = vec![crate::kernel::c_pointer_value(packet)];
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let arguments = vec![crate::kernel::program_expression::pointer_value(packet)];
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         arguments.clone(),
@@ -9745,12 +10136,12 @@ fn c0_embedded_struct_array_field_preserves_stride_and_accesses_leaf() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CFunctionExecutes {
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
             state: Box::new(state),
             function: Box::new(function),
             arguments,
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::int32(7),
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value: crate::kernel::int32(7).into(),
                 state: Box::new(final_state),
             },
         }
@@ -9758,7 +10149,7 @@ fn c0_embedded_struct_array_field_preserves_stride_and_accesses_leaf() {
 }
 
 #[test]
-fn c0_multidimensional_embedded_struct_array_preserves_row_major_stride() {
+fn c_multidimensional_embedded_struct_array_preserves_row_major_stride() {
     #[repr(C)]
     struct HostInner {
         value: i32,
@@ -9796,7 +10187,10 @@ fn c0_multidimensional_embedded_struct_array_preserves_row_major_stride() {
     let points = packet_layout
         .field("points")
         .expect("embedded struct array field");
-    assert_eq!(points.c_type(), syntax::C0Type::UInt8Array(32));
+    assert_eq!(
+        points.interface_type(),
+        crate::languages::interface::InterfaceType::UInt8Array(32)
+    );
     assert_eq!(points.struct_name(), Some("inner"));
     assert_eq!(points.array_element_width(), Some(8));
     assert_eq!(points.array_shape(), Some(&[2, 2][..]));
@@ -9815,37 +10209,35 @@ fn c0_multidimensional_embedded_struct_array_preserves_row_major_stride() {
     );
 
     let function = function.to_kernel_function();
-    let packet = crate::kernel::Pointer {
-        block: "packet".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
+    let packet =
+        crate::kernel::Address::new("packet".into(), crate::kernel::AddressOffset::constant(0));
     let resources = own_memory_context(packet.clone(), 0, 10);
-    let state = crate::kernel::CState::new()
-        .with_memory(crate::kernel::CMemory::new().with_classed_block(
+    let state = crate::kernel::ExecutionState::new()
+        .with_memory(crate::kernel::SymbolicMemory::new().with_classed_block(
             "packet".into(),
             function.parameters()[0].pointee_class(),
             40,
         ))
         .with_resource_context(resources.clone());
-    let final_state = crate::kernel::CState::new()
+    let final_state = crate::kernel::ExecutionState::new()
         .with_memory(
-            crate::kernel::CMemory::new()
+            crate::kernel::SymbolicMemory::new()
                 .with_classed_block(
                     "packet".into(),
                     function.parameters()[0].pointee_class(),
                     40,
                 )
                 .store(
-                    crate::kernel::Pointer {
-                        block: "packet".into(),
-                        offset: crate::kernel::PointerOffsetTerm::Constant(28),
-                    },
+                    crate::kernel::Address::new(
+                        "packet".into(),
+                        crate::kernel::AddressOffset::constant(28),
+                    ),
                     crate::kernel::int32(7),
                 ),
         )
         .with_resource_context(resources);
-    let arguments = vec![crate::kernel::c_pointer_value(packet)];
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let arguments = vec![crate::kernel::program_expression::pointer_value(packet)];
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         arguments.clone(),
@@ -9855,12 +10247,12 @@ fn c0_multidimensional_embedded_struct_array_preserves_row_major_stride() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CFunctionExecutes {
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
             state: Box::new(state),
             function: Box::new(function),
             arguments,
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::int32(7),
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value: crate::kernel::int32(7).into(),
                 state: Box::new(final_state),
             },
         }
@@ -9868,7 +10260,7 @@ fn c0_multidimensional_embedded_struct_array_preserves_row_major_stride() {
 }
 
 #[test]
-fn c0_lp64_layout_matches_the_host_c_abi() {
+fn c_lp64_layout_matches_the_host_c_abi() {
     #[repr(C)]
     struct HostMixed {
         tag: i32,
@@ -9920,7 +10312,7 @@ fn c0_lp64_layout_matches_the_host_c_abi() {
 }
 
 #[test]
-fn c0_struct_field_lowering_uses_explicit_byte_offsets() {
+fn c_struct_field_lowering_uses_explicit_byte_offsets() {
     let function = syntax::parse_function(
         r#"
         struct mixed {
@@ -9934,38 +10326,40 @@ fn c0_struct_field_lowering_uses_explicit_byte_offsets() {
         "#,
     )
     .expect("mixed struct getter should parse");
-    let syntax::C0Statement::Return(syntax::C0Expression::Field { pointer, .. }, _) =
-        function.body()
+    let syntax::CStatement::Return(syntax::CExpression::Field { pointer, .. }, _) = function.body()
     else {
         panic!("getter should return a field load")
     };
     // The member pointer is narrowed to the member's own eight bytes.
-    let syntax::C0Expression::Subobject { pointer, width: 8 } = pointer.as_ref() else {
+    let syntax::CExpression::Subobject { pointer, width: 8 } = pointer.as_ref() else {
         panic!("a member access should designate the member")
     };
     assert!(matches!(
         pointer.as_ref(),
-        syntax::C0Expression::PointerOffsetBytes { bytes: 8, .. }
+        syntax::CExpression::PointerOffsetBytes { bytes: 8, .. }
     ));
-    let crate::kernel::CStatement::Return(crate::kernel::CExpression::TypedLoad {
+    let crate::kernel::ProgramStatement::Return(crate::kernel::ProgramExpression::TypedLoad {
         pointer,
-        value_type: crate::kernel::CType::Int32Pointer,
+        value_type: crate::kernel::ProgramType::Int32Pointer,
         ..
     }) = function.body_kernel_statement()
     else {
         panic!("field load should retain its value type")
     };
-    let crate::kernel::CExpression::Subobject { pointer, width: 8 } = pointer.as_ref() else {
+    let crate::kernel::ProgramExpression::Subobject { pointer, width: 8 } = pointer.as_ref() else {
         panic!("a member access should designate the member")
     };
     assert!(matches!(
         pointer.as_ref(),
-        crate::kernel::CExpression::PointerOffsetBytes { bytes: 8, .. }
+        crate::kernel::ProgramExpression::PointerOffsetBytes {
+            bytes: crate::kernel::LayoutOffset::Bytes(8),
+            ..
+        }
     ));
 }
 
 #[test]
-fn c0_field_source_ids_distinguish_same_layout_occurrences() {
+fn c_field_source_ids_distinguish_same_layout_occurrences() {
     let functions = syntax::parse_functions_for_source(
         r#"
         struct pair { int32 value; };
@@ -9976,8 +10370,7 @@ fn c0_field_source_ids_distinguish_same_layout_occurrences() {
         "field-id.c",
     )
     .expect("same-layout field accesses should parse");
-    let syntax::C0Statement::Return(syntax::C0Expression::Add(left, right), _) =
-        functions[0].body()
+    let syntax::CStatement::Return(syntax::CExpression::Add(left, right), _) = functions[0].body()
     else {
         panic!("the two field accesses should remain in the return expression")
     };
@@ -9995,7 +10388,7 @@ fn c0_field_source_ids_distinguish_same_layout_occurrences() {
 }
 
 #[test]
-fn c0_field_source_id_reaches_the_kernel_typed_load() {
+fn c_field_source_id_reaches_the_kernel_typed_load() {
     let functions = syntax::parse_functions_for_source(
         r#"
         struct owner { int32 len; };
@@ -10006,8 +10399,10 @@ fn c0_field_source_id_reaches_the_kernel_typed_load() {
         "owner_len.c",
     )
     .expect("field getter should parse with source identity");
-    let crate::kernel::CStatement::Return(crate::kernel::CExpression::TypedLoad { source, .. }) =
-        functions[0].body_kernel_statement()
+    let crate::kernel::ProgramStatement::Return(crate::kernel::ProgramExpression::TypedLoad {
+        source,
+        ..
+    }) = functions[0].body_kernel_statement()
     else {
         panic!("field getter should lower to a typed load")
     };
@@ -10020,7 +10415,7 @@ fn c0_field_source_id_reaches_the_kernel_typed_load() {
 }
 
 #[test]
-fn c0_field_source_ids_survive_expression_rebuilds() {
+fn c_field_source_ids_survive_expression_rebuilds() {
     let functions = syntax::parse_functions_for_source(
         r#"
         int32 helper(int32 value);
@@ -10032,17 +10427,17 @@ fn c0_field_source_ids_survive_expression_rebuilds() {
         "field-rebuild.c",
     )
     .expect("call argument field access should parse");
-    fn call_argument(statement: &syntax::C0Statement) -> Option<&syntax::C0Expression> {
+    fn call_argument(statement: &syntax::CStatement) -> Option<&syntax::CExpression> {
         match statement {
-            syntax::C0Statement::CallAssign { arguments, .. } => arguments.first(),
-            syntax::C0Statement::Seq(first, second) => {
+            syntax::CStatement::CallResult { arguments, .. } => arguments.first(),
+            syntax::CStatement::Seq(first, second) => {
                 call_argument(first).or_else(|| call_argument(second))
             }
             _ => None,
         }
     }
-    let argument = call_argument(functions[0].body())
-        .expect("the call should be lowered to a call assignment");
+    let argument =
+        call_argument(functions[0].body()).expect("the call should be lowered to a call step");
     let id = argument
         .field_source_id()
         .expect("rebuilt call argument should retain source identity");
@@ -10052,7 +10447,7 @@ fn c0_field_source_ids_survive_expression_rebuilds() {
 }
 
 #[test]
-fn c0_synthesized_aggregate_copy_fields_have_no_source_ids() {
+fn c_synthesized_aggregate_copy_fields_have_no_source_ids() {
     let function = syntax::parse_function(
         r#"
         struct pair { int32 value; int32 other; };
@@ -10062,13 +10457,13 @@ fn c0_synthesized_aggregate_copy_fields_have_no_source_ids() {
         "#,
     )
     .expect("aggregate copy should parse");
-    fn assert_synthesized_fields_are_unidentified(statement: &syntax::C0Statement) -> usize {
+    fn assert_synthesized_fields_are_unidentified(statement: &syntax::CStatement) -> usize {
         match statement {
-            syntax::C0Statement::Store { value, .. } => {
+            syntax::CStatement::Store { value, .. } => {
                 assert!(value.field_source().is_none());
                 1
             }
-            syntax::C0Statement::Seq(first, second) => {
+            syntax::CStatement::Seq(first, second) => {
                 assert_synthesized_fields_are_unidentified(first)
                     + assert_synthesized_fields_are_unidentified(second)
             }
@@ -10083,7 +10478,7 @@ fn c0_synthesized_aggregate_copy_fields_have_no_source_ids() {
 }
 
 #[test]
-fn c0_struct_field_address_lowering_preserves_nested_byte_offset() {
+fn c_struct_field_address_lowering_preserves_nested_byte_offset() {
     #[repr(C)]
     struct HostInner {
         flag: u8,
@@ -10131,11 +10526,11 @@ fn c0_struct_field_address_lowering_preserves_nested_byte_offset() {
         std::mem::offset_of!(HostInner, value)
     );
 
-    let syntax::C0Statement::Return(syntax::C0Expression::AddressOf(target), _) = function.body()
+    let syntax::CStatement::Return(syntax::CExpression::AddressOf(target), _) = function.body()
     else {
         panic!("nested field address should remain an address-of lvalue")
     };
-    let syntax::C0Expression::Field {
+    let syntax::CExpression::Field {
         pointer,
         field_type,
         ..
@@ -10143,14 +10538,17 @@ fn c0_struct_field_address_lowering_preserves_nested_byte_offset() {
     else {
         panic!("nested field address should target the scalar field")
     };
-    assert_eq!(*field_type, syntax::C0Type::Int32);
+    assert_eq!(
+        *field_type,
+        crate::languages::interface::InterfaceType::Int32
+    );
     // Each member selection designates that member: the leaf `value`, and
     // within it the embedded `inner` it was reached through.
-    let syntax::C0Expression::Subobject { pointer, width } = pointer.as_ref() else {
+    let syntax::CExpression::Subobject { pointer, width } = pointer.as_ref() else {
         panic!("the leaf member address should designate the leaf member")
     };
     assert_eq!(*width as usize, std::mem::size_of::<i32>());
-    let syntax::C0Expression::PointerOffsetBytes {
+    let syntax::CExpression::PointerOffsetBytes {
         pointer: inner_pointer,
         bytes: inner_offset,
     } = pointer.as_ref()
@@ -10158,7 +10556,7 @@ fn c0_struct_field_address_lowering_preserves_nested_byte_offset() {
         panic!("nested field address should include the inner field offset")
     };
     assert_eq!(*inner_offset, std::mem::offset_of!(HostInner, value) as u32);
-    let syntax::C0Expression::Subobject {
+    let syntax::CExpression::Subobject {
         pointer: inner_pointer,
         width: inner_width,
     } = inner_pointer.as_ref()
@@ -10168,35 +10566,39 @@ fn c0_struct_field_address_lowering_preserves_nested_byte_offset() {
     assert_eq!(*inner_width as usize, std::mem::size_of::<HostInner>());
     assert!(matches!(
         inner_pointer.as_ref(),
-        syntax::C0Expression::PointerOffsetBytes { bytes, .. }
+        syntax::CExpression::PointerOffsetBytes { bytes, .. }
             if *bytes == std::mem::offset_of!(HostOuter, inner) as u32
     ));
 
-    let crate::kernel::CStatement::Return(crate::kernel::CExpression::AddressOf(target)) =
-        function.body_kernel_statement()
+    let crate::kernel::ProgramStatement::Return(crate::kernel::ProgramExpression::AddressOf(
+        target,
+    )) = function.body_kernel_statement()
     else {
         panic!("nested field address should lower to kernel address-of")
     };
-    let crate::kernel::CExpression::TypedLoad {
+    let crate::kernel::ProgramExpression::TypedLoad {
         pointer,
-        value_type: crate::kernel::CType::Int32,
+        value_type: crate::kernel::ProgramType::Int32,
         ..
     } = target.as_ref()
     else {
         panic!("nested field address should preserve the leaf load type")
     };
-    let crate::kernel::CExpression::Subobject { pointer, .. } = pointer.as_ref() else {
+    let crate::kernel::ProgramExpression::Subobject { pointer, .. } = pointer.as_ref() else {
         panic!("the leaf member address should designate the leaf member")
     };
-    let crate::kernel::CExpression::PointerOffsetBytes {
+    let crate::kernel::ProgramExpression::PointerOffsetBytes {
         pointer: inner_pointer,
         bytes: inner_offset,
     } = pointer.as_ref()
     else {
         panic!("nested field address should include the inner field offset")
     };
-    assert_eq!(*inner_offset, std::mem::offset_of!(HostInner, value) as u32);
-    let crate::kernel::CExpression::Subobject {
+    assert_eq!(
+        *inner_offset,
+        (std::mem::offset_of!(HostInner, value) as u32).into()
+    );
+    let crate::kernel::ProgramExpression::Subobject {
         pointer: inner_pointer,
         ..
     } = inner_pointer.as_ref()
@@ -10205,13 +10607,13 @@ fn c0_struct_field_address_lowering_preserves_nested_byte_offset() {
     };
     assert!(matches!(
         inner_pointer.as_ref(),
-        crate::kernel::CExpression::PointerOffsetBytes { bytes, .. }
-            if *bytes == std::mem::offset_of!(HostOuter, inner) as u32
+        crate::kernel::ProgramExpression::PointerOffsetBytes { bytes, .. }
+            if *bytes == (std::mem::offset_of!(HostOuter, inner) as u32).into()
     ));
 }
 
 #[test]
-fn c0_address_of_int16_preserves_pointer_type() {
+fn c_address_of_int16_preserves_pointer_type() {
     let function = syntax::parse_function(
         r#"
         int16* address_short() {
@@ -10224,25 +10626,28 @@ fn c0_address_of_int16_preserves_pointer_type() {
     .expect("address-of an int16 local should parse before execution")
     .to_kernel_function();
 
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
-        crate::kernel::CState::new(),
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
+        crate::kernel::ExecutionState::new(),
         function.clone(),
         Vec::new(),
         Default::default(),
     )
     .expect("an int16 address should execute with its typed pointer result");
-    let crate::kernel::Proposition::CFunctionExecutes {
-        outcome: crate::kernel::CFunctionOutcome::Return { value, .. },
+    let crate::kernel::Proposition::ProgramFunctionVerifies {
+        outcome: crate::kernel::FunctionOutcome::Return { value, .. },
         ..
     } = theorem.proposition()
     else {
         panic!("an int16 address should return a typed pointer")
     };
-    assert_eq!(value.c_type(), crate::kernel::CType::Int16Pointer);
+    assert_eq!(
+        value.program_type(),
+        crate::kernel::ProgramType::Int16Pointer
+    );
 }
 
 #[test]
-fn c0_syntax_rejects_assignment_to_local_array_object() {
+fn c_syntax_rejects_assignment_to_local_array_object() {
     let function = syntax::parse_function(
         r#"
         int32 bad_assign(int32* p) {
@@ -10255,13 +10660,11 @@ fn c0_syntax_rejects_assignment_to_local_array_object() {
     .expect("array assignment function should parse")
     .to_kernel_function();
 
-    let pointer = crate::kernel::Pointer {
-        block: "block".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
-    let state = crate::kernel::CState::new();
-    let arguments = vec![crate::kernel::c_pointer_value(pointer)];
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let pointer =
+        crate::kernel::Address::new("block".into(), crate::kernel::AddressOffset::constant(0));
+    let state = crate::kernel::ExecutionState::new();
+    let arguments = vec![crate::kernel::program_expression::pointer_value(pointer)];
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         arguments.clone(),
@@ -10271,19 +10674,19 @@ fn c0_syntax_rejects_assignment_to_local_array_object() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CFunctionExecutes {
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
             state: Box::new(state),
             function: Box::new(function),
             arguments,
-            outcome: crate::kernel::CFunctionOutcome::RuntimeError(
-                crate::kernel::CRuntimeError::TypeMismatch
+            outcome: crate::kernel::FunctionOutcome::RuntimeError(
+                crate::kernel::RuntimeError::TypeMismatch
             ),
         }
     );
 }
 
 #[test]
-fn c0_syntax_targets_kernel_int32_subtraction_and_comparisons() {
+fn c_syntax_targets_kernel_int32_subtraction_and_comparisons() {
     let function = syntax::parse_function(
         r#"
         int32 adjust(int32 x) {
@@ -10302,9 +10705,9 @@ fn c0_syntax_targets_kernel_int32_subtraction_and_comparisons() {
     .expect("int32 operator function should parse")
     .to_kernel_function();
 
-    let state = crate::kernel::CState::new();
-    let arguments = vec![crate::kernel::c_int32_literal(4)];
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let state = crate::kernel::ExecutionState::new();
+    let arguments = vec![crate::kernel::program_expression::int32_literal(4)];
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         arguments.clone(),
@@ -10314,12 +10717,12 @@ fn c0_syntax_targets_kernel_int32_subtraction_and_comparisons() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CFunctionExecutes {
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
             state: Box::new(state.clone()),
             function: Box::new(function),
             arguments,
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::int32(3),
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value: crate::kernel::int32(3).into(),
                 state: Box::new(state),
             },
         }
@@ -10327,7 +10730,7 @@ fn c0_syntax_targets_kernel_int32_subtraction_and_comparisons() {
 }
 
 #[test]
-fn c0_if_condition_uses_c_int32_truthiness() {
+fn c_if_condition_uses_c_int32_truthiness() {
     let function = syntax::parse_function(
         r#"
         int32 truthy(int32 x) {
@@ -10342,9 +10745,9 @@ fn c0_if_condition_uses_c_int32_truthiness() {
     .expect("truthiness function should parse")
     .to_kernel_function();
 
-    let state = crate::kernel::CState::new();
-    let arguments = vec![crate::kernel::c_int32_literal(7)];
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let state = crate::kernel::ExecutionState::new();
+    let arguments = vec![crate::kernel::program_expression::int32_literal(7)];
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         arguments.clone(),
@@ -10354,19 +10757,19 @@ fn c0_if_condition_uses_c_int32_truthiness() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CFunctionExecutes {
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
             state: Box::new(state.clone()),
             function: Box::new(function.clone()),
             arguments,
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::int32(1),
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value: crate::kernel::int32(1).into(),
                 state: Box::new(state.clone()),
             },
         }
     );
 
-    let arguments = vec![crate::kernel::c_int32_literal(0)];
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let arguments = vec![crate::kernel::program_expression::int32_literal(0)];
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         arguments.clone(),
@@ -10376,12 +10779,12 @@ fn c0_if_condition_uses_c_int32_truthiness() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CFunctionExecutes {
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
             state: Box::new(state.clone()),
             function: Box::new(function),
             arguments,
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::int32(0),
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value: crate::kernel::int32(0).into(),
                 state: Box::new(state),
             },
         }
@@ -10389,100 +10792,7 @@ fn c0_if_condition_uses_c_int32_truthiness() {
 }
 
 #[test]
-fn c0_clamp_demo_proves_symbolic_branch_specifications() {
-    let function = syntax::parse_function(
-        r#"
-        int32 clamp(int32 x, int32 lo, int32 hi) {
-            if (x < lo) {
-                return lo;
-            } else {
-                if (x > hi) {
-                    return hi;
-                } else {
-                    return x;
-                }
-            }
-        }
-        "#,
-    )
-    .expect("clamp should parse")
-    .to_kernel_function();
-
-    let x = crate::kernel::Variable(40);
-    let lo = crate::kernel::Variable(41);
-    let hi = crate::kernel::Variable(42);
-    let x_bits = crate::kernel::Bitvector32Term::Variable(x);
-    let lo_bits = crate::kernel::Bitvector32Term::Variable(lo);
-    let hi_bits = crate::kernel::Bitvector32Term::Variable(hi);
-    let arguments = vec![
-        crate::kernel::CExpression::Value(crate::kernel::int32(x_bits.clone())),
-        crate::kernel::CExpression::Value(crate::kernel::int32(lo_bits.clone())),
-        crate::kernel::CExpression::Value(crate::kernel::int32(hi_bits.clone())),
-    ];
-    let below_lo = crate::kernel::ConditionTerm::Bitvector32SignedLessThan(
-        Box::new(x_bits.clone()),
-        Box::new(lo_bits.clone()),
-    );
-    let above_hi = crate::kernel::ConditionTerm::Bitvector32SignedGreaterThan(
-        Box::new(x_bits.clone()),
-        Box::new(hi_bits.clone()),
-    );
-    let cases = vec![
-        (
-            vec![crate::kernel::Proposition::ConditionIs(
-                below_lo.clone(),
-                true,
-            )],
-            crate::kernel::int32(lo_bits),
-        ),
-        (
-            vec![
-                crate::kernel::Proposition::ConditionIs(below_lo.clone(), false),
-                crate::kernel::Proposition::ConditionIs(above_hi.clone(), true),
-            ],
-            crate::kernel::int32(hi_bits),
-        ),
-        (
-            vec![
-                crate::kernel::Proposition::ConditionIs(below_lo, false),
-                crate::kernel::Proposition::ConditionIs(above_hi, false),
-            ],
-            crate::kernel::int32(x_bits),
-        ),
-    ];
-
-    for (requires, value) in cases {
-        let specification = crate::kernel::c_function_specification(
-            crate::kernel::CState::new(),
-            arguments.clone(),
-            requires.clone(),
-            crate::kernel::CFunctionOutcome::Return {
-                value,
-                state: Box::new(crate::kernel::CState::new()),
-            },
-        );
-        let theorem = crate::kernel::prove_c_function_satisfies_specification(
-            function.clone(),
-            specification.clone(),
-            crate::kernel::PureFactContext::new(),
-        )
-        .expect("clamp branch specification should prove");
-        let expected = requires.iter().rev().fold(
-            crate::kernel::Proposition::CFunctionSatisfiesSpecification {
-                function: Box::new(function.clone()),
-                specification: Box::new(specification.clone()),
-            },
-            |body, requirement| {
-                crate::kernel::Proposition::Implies(Box::new(requirement.clone()), Box::new(body))
-            },
-        );
-
-        assert_eq!(theorem.proposition(), &expected);
-    }
-}
-
-#[test]
-fn c0_equality_binds_looser_than_relational_comparison() {
+fn c_equality_binds_looser_than_relational_comparison() {
     let mixed = syntax::parse_function(
         r#"
         int32 mixed(int32 a, int32 b, int32 c) {
@@ -10493,9 +10803,9 @@ fn c0_equality_binds_looser_than_relational_comparison() {
     .expect("a mixed equality and relational chain should parse");
     assert!(matches!(
         mixed.body(),
-        syntax::C0Statement::Return(syntax::C0Expression::Equal(left, right), _)
-            if matches!(left.as_ref(), syntax::C0Expression::Variable(name) if name == "a")
-                && matches!(right.as_ref(), syntax::C0Expression::LessThan(_, _))
+        syntax::CStatement::Return(syntax::CExpression::Equal(left, right), _)
+            if matches!(left.as_ref(), syntax::CExpression::Variable(name) if name.source_name() == "a")
+                && matches!(right.as_ref(), syntax::CExpression::LessThan(_, _))
     ));
 
     let paired = syntax::parse_function(
@@ -10508,14 +10818,14 @@ fn c0_equality_binds_looser_than_relational_comparison() {
     .expect("relational operands on both sides of `==` should parse");
     assert!(matches!(
         paired.body(),
-        syntax::C0Statement::Return(syntax::C0Expression::Equal(left, right), _)
-            if matches!(left.as_ref(), syntax::C0Expression::LessThan(_, _))
-                && matches!(right.as_ref(), syntax::C0Expression::LessThan(_, _))
+        syntax::CStatement::Return(syntax::CExpression::Equal(left, right), _)
+            if matches!(left.as_ref(), syntax::CExpression::LessThan(_, _))
+                && matches!(right.as_ref(), syntax::CExpression::LessThan(_, _))
     ));
 }
 
 #[test]
-fn c0_syntax_accepts_a_declaration_that_shadows_an_enclosing_local() {
+fn c_syntax_accepts_a_declaration_that_shadows_an_enclosing_local() {
     let function = syntax::parse_function(
         r#"
         int32 shadow(int32 c) {
@@ -10526,18 +10836,17 @@ fn c0_syntax_accepts_a_declaration_that_shadows_an_enclosing_local() {
         "#,
     )
     .expect("an inner `int32 y` gets a distinct kernel identity");
-    assert!(
-        format!("{:?}", function.body()).contains("y#scope0"),
-        "the shadowed declaration should be renamed in the lowered C0 body"
-    );
-    assert!(
-        format!("{:?}", function.body()).contains("y#scope1"),
-        "sibling shadowed declarations should receive distinct identities"
-    );
+    let declarations = automatic_declarations(function.body());
+    let ys = declarations
+        .iter()
+        .filter(|id| id.spelling() == Some("y"))
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(ys.len(), 3, "each declaration has a distinct identity");
+    assert!(ys.iter().all(|id| id.function() == "shadow"));
 }
 
 #[test]
-fn c0_syntax_accepts_a_declaration_that_shadows_a_parameter() {
+fn c_syntax_accepts_a_declaration_that_shadows_a_parameter() {
     let function = syntax::parse_function(
         r#"
         struct S { int32 a; int32 b; };
@@ -10549,14 +10858,20 @@ fn c0_syntax_accepts_a_declaration_that_shadows_a_parameter() {
         "#,
     )
     .expect("an inner `struct T *p` gets a distinct kernel identity");
-    assert!(
-        format!("{:?}", function.body()).contains("p#scope0"),
-        "the shadowed pointer declaration should be renamed in the lowered C0 body"
+    let declarations = automatic_declarations(function.body());
+    let local = declarations
+        .iter()
+        .find(|id| id.spelling() == Some("p"))
+        .unwrap();
+    assert_ne!(
+        local,
+        function.parameters()[0].binding_name().local_id().unwrap()
     );
+    assert!(!local.is_parameter());
 }
 
 #[test]
-fn c0_syntax_accepts_sibling_scopes_reusing_a_name() {
+fn c_syntax_accepts_sibling_scopes_reusing_a_name() {
     // `q->z` exists only in `T` and `q->a` only in `S`: the second arm parses
     // only if the first arm's struct binding for `q` ended with its block.
     syntax::parse_function(
@@ -10577,7 +10892,7 @@ fn c0_syntax_accepts_sibling_scopes_reusing_a_name() {
 }
 
 #[test]
-fn c0_syntax_rejects_for_initializer_name_after_loop() {
+fn c_syntax_rejects_for_initializer_name_after_loop() {
     let error = syntax::parse_function(
         r#"
         int32 for_initializer_scope_rejected() {
@@ -10595,7 +10910,7 @@ fn c0_syntax_rejects_for_initializer_name_after_loop() {
 }
 
 #[test]
-fn c0_syntax_accepts_else_if_and_unbraced_controlled_statements() {
+fn c_syntax_accepts_else_if_and_unbraced_controlled_statements() {
     let function = syntax::parse_function(
         r#"
         int32 classify(int32 x) {
@@ -10611,12 +10926,12 @@ fn c0_syntax_accepts_else_if_and_unbraced_controlled_statements() {
     .expect("else-if arms may contain one unbraced statement");
     assert!(matches!(
         function.body(),
-        syntax::C0Statement::If {
+        syntax::CStatement::If {
             then_branch,
             else_branch,
             ..
-        } if matches!(then_branch.as_ref(), syntax::C0Statement::Return(_, _))
-            && matches!(else_branch.as_ref(), syntax::C0Statement::If { .. })
+        } if matches!(then_branch.as_ref(), syntax::CStatement::Return(_, _))
+            && matches!(else_branch.as_ref(), syntax::CStatement::If { .. })
     ));
 
     syntax::parse_function(
@@ -10635,7 +10950,7 @@ fn c0_syntax_accepts_else_if_and_unbraced_controlled_statements() {
 }
 
 #[test]
-fn c0_syntax_rejects_a_declaration_as_an_unbraced_controlled_statement() {
+fn c_syntax_rejects_a_declaration_as_an_unbraced_controlled_statement() {
     let error = syntax::parse_function(
         r#"
         int32 invalid(int32 condition) {
@@ -10656,7 +10971,7 @@ fn c0_syntax_rejects_a_declaration_as_an_unbraced_controlled_statement() {
 }
 
 #[test]
-fn c0_syntax_targets_kernel_known_function_call_assignment() {
+fn c_syntax_targets_kernel_known_function_call_assignment() {
     let increment = syntax::parse_function(
         r#"
         int32 increment(int32 x) {
@@ -10678,41 +10993,43 @@ fn c0_syntax_targets_kernel_known_function_call_assignment() {
     .expect("caller function should parse")
     .to_kernel_function();
 
-    let local_pointer = crate::kernel::Pointer {
-        block: "local:result".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
-    let environment = crate::kernel::CExecutionEnvironment::new().with_function(increment);
-    let state = crate::kernel::CState::new();
-    let final_state = crate::kernel::CState::new().with_memory(
-        crate::kernel::CMemory::new()
-            .with_block("local:result", 4)
+    let local_result_block = automatic_test_block(caller.name(), 0);
+    let local_pointer = crate::kernel::Address::new(
+        local_result_block.clone(),
+        crate::kernel::AddressOffset::constant(0),
+    );
+    let environment =
+        crate::kernel::ExecutionEnvironment::new().with_function((increment).with_inline_body());
+    let state = crate::kernel::ExecutionState::new();
+    let final_state = crate::kernel::ExecutionState::new().with_memory(
+        crate::kernel::SymbolicMemory::new()
+            .with_block(local_result_block.clone(), 4)
             .store(local_pointer, crate::kernel::int32(42)),
     );
     let final_state = final_state.clone().with_memory(
         final_state
             .memory()
             .clone()
-            .without_local_block(&"local:result".into()),
+            .without_local_block(&local_result_block),
     );
-    let theorem = crate::kernel::prove_symbolic_c_function_execution_with_environment(
+    let theorem = crate::kernel::prove_symbolic_program_function_execution_with_environment(
         state.clone(),
         caller.clone(),
         Vec::new(),
         Default::default(),
         environment,
-        crate::kernel::CExecutionSemantics::EXECUTE_BODIES,
+        crate::kernel::ExecutionSemantics::APPLY_CALL_RULES_AND_VERIFY_LOOPS,
     )
-    .expect("known C0 function call should execute");
+    .expect("known C function call should execute");
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CFunctionExecutes {
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
             state: Box::new(state),
             function: Box::new(caller),
             arguments: Vec::new(),
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::int32(42),
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value: crate::kernel::int32(42).into(),
                 state: Box::new(final_state),
             },
         }
@@ -10720,7 +11037,7 @@ fn c0_syntax_targets_kernel_known_function_call_assignment() {
 }
 
 #[test]
-fn c0_syntax_targets_kernel_float_argument_conversion() {
+fn c_syntax_targets_kernel_float_argument_conversion() {
     let widen = syntax::parse_function(
         r#"
         double widen(double value) {
@@ -10742,19 +11059,19 @@ fn c0_syntax_targets_kernel_float_argument_conversion() {
     .expect("integer-to-double call argument should parse")
     .to_kernel_function();
 
-    let theorem = crate::kernel::prove_symbolic_c_function_execution_with_environment(
-        crate::kernel::CState::new(),
+    let theorem = crate::kernel::prove_symbolic_program_function_execution_with_environment(
+        crate::kernel::ExecutionState::new(),
         caller,
         Vec::new(),
         Default::default(),
-        crate::kernel::CExecutionEnvironment::new().with_function(widen),
-        crate::kernel::CExecutionSemantics::EXECUTE_BODIES,
+        crate::kernel::ExecutionEnvironment::new().with_function((widen).with_inline_body()),
+        crate::kernel::ExecutionSemantics::APPLY_CALL_RULES_AND_VERIFY_LOOPS,
     )
     .expect("integer-to-double call argument should execute");
-    let crate::kernel::Proposition::CFunctionExecutes {
+    let crate::kernel::Proposition::ProgramFunctionVerifies {
         outcome:
-            crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::CValue::Float64(value),
+            crate::kernel::FunctionOutcome::Return {
+                value: retained_result,
                 ..
             },
         ..
@@ -10762,14 +11079,20 @@ fn c0_syntax_targets_kernel_float_argument_conversion() {
     else {
         panic!("integer-to-double call argument should return a double");
     };
+    let root = retained_result.shared().expect("shared Float64 result");
+    let value = crate::kernel::FloatOperandView::from_shared(root).expect("floating-point result");
+    assert_eq!(value.format(), crate::kernel::KernelFloatType::Float64);
     assert_eq!(
-        value,
-        &crate::kernel::Bitvector32Term::UInt64Constant(1.0f64.to_bits())
+        value.literal(),
+        Some((
+            crate::kernel::MachineIntegerType::UInt64,
+            u128::from(1.0f64.to_bits())
+        ))
     );
 }
 
 #[test]
-fn c0_syntax_lowers_calls_in_expression_position() {
+fn c_syntax_lowers_calls_in_expression_position() {
     let function = syntax::parse_function(
         r#"
         int32 caller(int32 x) {
@@ -10784,22 +11107,19 @@ fn c0_syntax_lowers_calls_in_expression_position() {
     )
     .expect("calls should be accepted wherever an unconditional expression is expected");
     let debug = format!("{:?}", function.body());
+    assert!(debug.contains("CallResult {"), "calls lower to call steps");
     assert!(
-        debug.contains("CallAssign"),
-        "calls lower to call statements"
-    );
-    assert!(
-        debug.contains("__click_call_result0"),
-        "lowering uses a kernel-local temporary"
+        !debug.contains("__click_call_result"),
+        "the rest of the expression reads the call's result, not a temporary local"
     );
     assert!(
         !debug.contains("Call {"),
-        "the lowered C0 body contains no expression-level call nodes"
+        "the lowered C body contains no expression-level call nodes"
     );
 }
 
 #[test]
-fn c0_syntax_rejects_an_undeclared_identifier_in_a_value_position() {
+fn c_syntax_rejects_an_undeclared_identifier_in_a_value_position() {
     let error = syntax::parse_function(
         r#"
         int32 caller(int32 x) {
@@ -10815,7 +11135,7 @@ fn c0_syntax_rejects_an_undeclared_identifier_in_a_value_position() {
 }
 
 #[test]
-fn c0_syntax_accepts_a_call_to_a_function_from_another_source() {
+fn c_syntax_accepts_a_call_to_a_function_from_another_source() {
     // `increment` is defined in a different translation unit; the linker
     // resolves it after each source is parsed, so the call position must not
     // be mistaken for an undeclared object reference.
@@ -10828,13 +11148,13 @@ fn c0_syntax_accepts_a_call_to_a_function_from_another_source() {
     )
     .expect("a call to a function defined in another source stays a call");
     assert!(
-        format!("{:?}", function.body()).contains("CallAssign"),
-        "the cross-translation-unit call lowers to a call statement"
+        format!("{:?}", function.body()).contains("CallResult {"),
+        "the cross-translation-unit call lowers to a call step"
     );
 }
 
 #[test]
-fn c0_syntax_lowers_calls_in_conditional_expression_branches() {
+fn c_syntax_lowers_calls_in_conditional_expression_branches() {
     let function = syntax::parse_function(
         r#"
         int32 caller(int32 condition) {
@@ -10845,31 +11165,40 @@ fn c0_syntax_lowers_calls_in_conditional_expression_branches() {
     .expect("calls in conditional branches should be lowered lazily");
     let debug = format!("{:?}", function.body());
     assert!(debug.contains("If {"), "conditional branches become a C if");
-    assert!(debug.contains("CallAssign"), "the selected call is checked");
     assert!(
-        !debug.contains("Conditional {"),
+        debug.contains("CallResult {"),
+        "the selected call is checked"
+    );
+    assert!(
+        !debug.contains("Ternary {"),
         "the lowered body does not evaluate conditional call branches eagerly"
     );
-    fn has_prefix_binding(statement: &syntax::C0Statement) -> bool {
+    fn has_operator_value(statement: &syntax::CStatement) -> bool {
         match statement {
-            syntax::C0Statement::Declare {
-                c_type: syntax::C0Type::Int32,
+            syntax::CStatement::If {
+                operator: Some(_),
+                then_branch,
                 ..
-            } => true,
-            syntax::C0Statement::Seq(first, second) => {
-                has_prefix_binding(first) || has_prefix_binding(second)
+            } => matches!(**then_branch, syntax::CStatement::Seq(_, ref value)
+                if matches!(**value, syntax::CStatement::StepValue { .. })),
+            syntax::CStatement::Seq(first, second) => {
+                has_operator_value(first) || has_operator_value(second)
             }
             _ => false,
         }
     }
     assert!(
-        has_prefix_binding(function.body()),
-        "the conditional result has a stack binding outside either arm"
+        has_operator_value(function.body()),
+        "the ternary operator decides its arm, and each arm ends in its value"
+    );
+    assert!(
+        !debug.contains("Declare {"),
+        "the ternary operator's value is a step result, not a local"
     );
 }
 
 #[test]
-fn c0_syntax_lowers_calls_in_short_circuit_right_operands() {
+fn c_syntax_lowers_calls_in_short_circuit_right_operands() {
     for (source, operator) in [
         (
             r#"
@@ -10896,7 +11225,7 @@ fn c0_syntax_lowers_calls_in_short_circuit_right_operands() {
             "{operator} becomes a checked branch"
         );
         assert!(
-            debug.contains("CallAssign"),
+            debug.contains("CallResult {"),
             "{operator} checks the selected call"
         );
         assert!(
@@ -10907,7 +11236,7 @@ fn c0_syntax_lowers_calls_in_short_circuit_right_operands() {
 }
 
 #[test]
-fn c0_syntax_lowers_aggregate_conditional_call_argument() {
+fn c_syntax_lowers_aggregate_conditional_call_argument() {
     let functions = syntax::parse_functions(
         r#"
         struct inner { int32 value; uint8 enabled; };
@@ -10931,12 +11260,12 @@ fn c0_syntax_lowers_aggregate_conditional_call_argument() {
     let debug = format!("{:?}", caller.body());
     assert!(debug.contains("DeclareStructValue"));
     assert!(debug.contains("If {"));
-    assert!(debug.contains("CallAssign"));
-    assert!(!debug.contains("Conditional {"));
+    assert!(debug.contains("CallResult"));
+    assert!(!debug.contains("Ternary {"));
 }
 
 #[test]
-fn c0_syntax_lowers_calls_in_reevaluated_loop_conditions() {
+fn c_syntax_lowers_calls_in_reevaluated_loop_conditions() {
     let function = syntax::parse_function(
         r#"
         int32 caller() {
@@ -10953,24 +11282,24 @@ fn c0_syntax_lowers_calls_in_reevaluated_loop_conditions() {
         }
         "#,
     )
-    .expect("calls in loop conditions should be reevaluated in the loop body");
+    .expect("calls in loop conditions have shared test regions");
     let debug = format!("{:?}", function.body());
     assert!(
-        debug.matches("CallAssign").count() >= 3,
-        "each loop iteration has a checked condition call"
+        debug.matches("CallResult {").count() == 3,
+        "each loop owns one checked condition call, including the continued do-while"
     );
     assert!(
         debug.matches("Int32Literal(1)").count() >= 3,
         "all call-bearing loop conditions become unconditional iteration shells"
     );
     assert!(
-        !debug.contains("DoWhile"),
-        "do-while conditions move their checked call into the loop body"
+        debug.contains("DoWhile"),
+        "the do-while keeps its post-test placement instead of rewriting its continues"
     );
 }
 
 #[test]
-fn c0_assignment_expression_result_uses_the_target_type() {
+fn c_assignment_expression_result_uses_the_target_type() {
     let function = syntax::parse_function(
         r#"
         uint8 converted_assignment_result() {
@@ -10982,15 +11311,15 @@ fn c0_assignment_expression_result_uses_the_target_type() {
     .expect("a simple scalar assignment expression should parse")
     .to_kernel_function();
 
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
-        crate::kernel::CState::new(),
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
+        crate::kernel::ExecutionState::new(),
         function,
         Vec::new(),
         Default::default(),
     )
     .expect("the converted assignment result should execute");
-    let crate::kernel::Proposition::CFunctionExecutes {
-        outcome: crate::kernel::CFunctionOutcome::Return { value, .. },
+    let crate::kernel::Proposition::ProgramFunctionVerifies {
+        outcome: crate::kernel::FunctionOutcome::Return { value, .. },
         ..
     } = theorem.proposition()
     else {
@@ -10999,11 +11328,11 @@ fn c0_assignment_expression_result_uses_the_target_type() {
             theorem.proposition()
         );
     };
-    assert_eq!(value, &crate::kernel::uint8(42));
+    assert!(value.same_native_value(&crate::kernel::uint8(42).into()));
 }
 
 #[test]
-fn c0_assignment_expression_short_circuits_a_guard_read() {
+fn c_assignment_expression_short_circuits_a_guard_read() {
     let function = syntax::parse_function(
         r#"
         struct item { int32 value; };
@@ -11019,36 +11348,33 @@ fn c0_assignment_expression_short_circuits_a_guard_read() {
     )
     .expect("a pointer assignment may be the sequenced left conjunct")
     .to_kernel_function();
-    let null = crate::kernel::Pointer {
-        block: "null".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
+    let null =
+        crate::kernel::Address::new("null".into(), crate::kernel::AddressOffset::constant(0));
 
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
-        crate::kernel::CState::new(),
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
+        crate::kernel::ExecutionState::new(),
         function,
-        vec![crate::kernel::c_pointer_value(null)],
+        vec![crate::kernel::program_expression::pointer_value(null)],
         Default::default(),
     )
     .expect("a false assignment result must skip the field read");
-    let crate::kernel::Proposition::CFunctionExecutes {
-        outcome: crate::kernel::CFunctionOutcome::Return { value, .. },
+    let crate::kernel::Proposition::ProgramFunctionVerifies {
+        outcome: crate::kernel::FunctionOutcome::Return { value, .. },
         ..
     } = theorem.proposition()
     else {
         panic!("the short-circuit guard should return normally");
     };
-    assert_eq!(value, &crate::kernel::int32(0));
+    assert!(value.same_native_value(&crate::kernel::int32(0).into()));
 }
 
 #[test]
-fn c0_assignment_expression_loop_guard_reexecutes_once_after_continue() {
-    let calls_owner =
-        crate::kernel::CResourceSpec::owned_memory(crate::kernel::CMemorySegment::new(
-            crate::kernel::c_variable("calls"),
-            crate::kernel::c_int32_literal(0),
-            crate::kernel::c_int32_literal(1),
-        ));
+fn c_assignment_expression_loop_guard_reexecutes_once_after_continue() {
+    let calls_owner = crate::kernel::ResourceSpec::owned_memory(crate::kernel::MemorySegment::new(
+        crate::kernel::program_expression::variable("calls"),
+        crate::kernel::program_expression::int32_literal(0),
+        crate::kernel::program_expression::int32_literal(1),
+    ));
     let tick = syntax::parse_function(
         r#"
         int32 tick(int32 *calls, int32 value) {
@@ -11081,19 +11407,20 @@ fn c0_assignment_expression_loop_guard_reexecutes_once_after_continue() {
     .find(|function| function.name() == "caller")
     .expect("caller definition")
     .to_kernel_function();
-    let environment = crate::kernel::CExecutionEnvironment::new().with_function(tick);
+    let environment =
+        crate::kernel::ExecutionEnvironment::new().with_function((tick).with_inline_body());
 
-    let theorem = crate::kernel::prove_symbolic_c_function_execution_with_environment(
-        crate::kernel::CState::new(),
+    let theorem = crate::kernel::prove_symbolic_program_function_execution_with_environment(
+        crate::kernel::ExecutionState::new(),
         caller,
         Vec::new(),
         Default::default(),
         environment,
-        crate::kernel::CExecutionSemantics::EXECUTE_BODIES,
+        crate::kernel::ExecutionSemantics::APPLY_CALL_RULES_AND_VERIFY_LOOPS,
     )
     .expect("the guard call should execute once on each of three condition checks");
-    let crate::kernel::Proposition::CFunctionExecutes {
-        outcome: crate::kernel::CFunctionOutcome::Return { state, value },
+    let crate::kernel::Proposition::ProgramFunctionVerifies {
+        outcome: crate::kernel::FunctionOutcome::Return { state, value },
         ..
     } = theorem.proposition()
     else {
@@ -11102,21 +11429,21 @@ fn c0_assignment_expression_loop_guard_reexecutes_once_after_continue() {
             theorem.proposition()
         );
     };
-    assert_eq!(value, &crate::kernel::int32(3));
-    let calls = crate::kernel::Pointer {
-        block: "local:calls".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
+    assert!(value.same_native_value(&crate::kernel::int32(3).into()));
+    let calls = crate::kernel::Address::new(
+        "local:calls".into(),
+        crate::kernel::AddressOffset::constant(0),
+    );
     assert_eq!(
         state.memory().load(&calls),
-        crate::kernel::CExpressionOutcome::UndefinedBehavior(
-            crate::kernel::CUndefinedBehavior::InvalidMemory
+        crate::kernel::ExpressionOutcome::UndefinedBehavior(
+            crate::kernel::UndefinedBehavior::InvalidMemory
         )
     );
 }
 
 #[test]
-fn c0_assignment_expression_preserves_unsequenced_call_read_rejection() {
+fn c_assignment_expression_preserves_unsequenced_call_read_rejection() {
     let error = syntax::parse_functions(
         r#"
         int32 mutate(int32 *p);
@@ -11134,7 +11461,7 @@ fn c0_assignment_expression_preserves_unsequenced_call_read_rejection() {
 }
 
 #[test]
-fn c0_assignment_expression_rejects_unlowerable_lvalue_and_short_circuit_shapes() {
+fn c_assignment_expression_rejects_unlowerable_lvalues_and_unsequenced_arguments() {
     let memory_error = syntax::parse_function(
         r#"
         int32 memory_target(int32 *p) {
@@ -11142,24 +11469,10 @@ fn c0_assignment_expression_rejects_unlowerable_lvalue_and_short_circuit_shapes(
         }
         "#,
     )
-    .expect_err("memory-lvalue assignment expressions are outside the supported slice");
+    .expect_err("dereference assignment expressions are outside the supported slice");
     assert_eq!(
         memory_error.message(),
-        "assignment expressions currently require a simple scalar variable target"
-    );
-
-    let lazy_error = syntax::parse_function(
-        r#"
-        int32 lazy_assignment(int32 enabled) {
-            int32 value = 0;
-            return enabled && (value = 1);
-        }
-        "#,
-    )
-    .expect_err("the current lowering cannot hoist an assignment from a lazy right operand");
-    assert_eq!(
-        lazy_error.message(),
-        "assignment expressions in the short-circuit right operand are not supported"
+        "assignment expressions require a supported scalar variable or struct field target"
     );
 
     let argument_error = syntax::parse_functions(
@@ -11179,7 +11492,7 @@ fn c0_assignment_expression_rejects_unlowerable_lvalue_and_short_circuit_shapes(
 }
 
 #[test]
-fn c0_syntax_rejects_multiple_unsequenced_expression_calls() {
+fn c_syntax_rejects_multiple_unsequenced_expression_calls() {
     let error = syntax::parse_function(
         r#"
         int32 caller(int32 x) {
@@ -11198,7 +11511,7 @@ fn c0_syntax_rejects_multiple_unsequenced_expression_calls() {
 }
 
 #[test]
-fn c0_struct_union_fields_are_copyable_by_value_without_flattening_overlap() {
+fn c_struct_union_fields_are_copyable_by_value_without_flattening_overlap() {
     let parsed = syntax::parse_functions(
         r#"
         union payload {
@@ -11242,35 +11555,33 @@ fn c0_struct_union_fields_are_copyable_by_value_without_flattening_overlap() {
         .expect("the by-value union function should be present")
         .to_kernel_function();
 
-    let source = crate::kernel::Pointer {
-        block: "packet".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
-    let state = crate::kernel::CState::new().with_memory(
-        crate::kernel::CMemory::new()
+    let source =
+        crate::kernel::Address::new("packet".into(), crate::kernel::AddressOffset::constant(0));
+    let state = crate::kernel::ExecutionState::new().with_memory(
+        crate::kernel::SymbolicMemory::new()
             .with_block("packet", 16)
             .store(source.clone(), crate::kernel::int32(1))
             .store(source.offset_by_bytes(8), crate::kernel::int32(42)),
     );
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state,
         function,
-        vec![crate::kernel::c_pointer_value(source)],
+        vec![crate::kernel::program_expression::pointer_value(source)],
         Default::default(),
     )
     .expect("union-containing aggregate copy should preserve the active member view");
-    let crate::kernel::Proposition::CFunctionExecutes {
-        outcome: crate::kernel::CFunctionOutcome::Return { value, .. },
+    let crate::kernel::Proposition::ProgramFunctionVerifies {
+        outcome: crate::kernel::FunctionOutcome::Return { value, .. },
         ..
     } = theorem.proposition()
     else {
         panic!("expected union aggregate copy to return, got {theorem:?}");
     };
-    assert_eq!(value, &crate::kernel::int32(42));
+    assert!(value.same_native_value(&crate::kernel::int32(42).into()));
 }
 
 #[test]
-fn c0_gnu_field_alignment_changes_aggregate_layout() {
+fn c_gnu_field_alignment_changes_aggregate_layout() {
     let unit = syntax::parse_translation_unit_for_source(
         "struct aligned { char pad; int32 value __attribute__((aligned(16))); char tail; }; \
          union overlay { int32 value __attribute__((__aligned__(__alignof__(long long)))); char bytes[3]; };",
@@ -11301,7 +11612,7 @@ fn c0_gnu_field_alignment_changes_aggregate_layout() {
 }
 
 #[test]
-fn c0_gnu_access_annotation_is_parsed_without_proof_authority() {
+fn c_gnu_access_annotation_is_parsed_without_proof_authority() {
     let declaration = "extern int32 record(void *ptr, int32 count, const char *name) __attribute__((__access__(__none__, 1), __access__(__read_only__, 3, 2)));";
     syntax::validate_header(declaration, &source::ExpandedLineMap::empty())
         .expect("well-formed access annotations should import");
@@ -11319,7 +11630,7 @@ fn c0_gnu_access_annotation_is_parsed_without_proof_authority() {
 }
 
 #[test]
-fn c0_asm_labeled_returns_twice_declaration_preserves_link_target_and_refuses_use() {
+fn c_asm_labeled_returns_twice_declaration_preserves_link_target_and_refuses_use() {
     let declaration =
         "extern int32 jump(void) __asm__(\"\" \"__jump_impl\") __attribute__((__returns_twice__));";
     let unit = syntax::parse_translation_unit_for_source(
@@ -11358,7 +11669,7 @@ fn c0_asm_labeled_returns_twice_declaration_preserves_link_target_and_refuses_us
 }
 
 #[test]
-fn c0_weak_function_declaration_requires_availability_before_use() {
+fn c_weak_function_declaration_requires_availability_before_use() {
     let declaration = "extern int32 optional(void) __attribute__((__weak__));";
     syntax::validate_header(declaration, &source::ExpandedLineMap::empty())
         .expect("weak declaration should import");
@@ -11389,7 +11700,7 @@ fn c0_weak_function_declaration_requires_availability_before_use() {
 }
 
 #[test]
-fn c0_gnu_aligned_typedef_preserves_pointer_only_boundary() {
+fn c_gnu_aligned_typedef_preserves_pointer_only_boundary() {
     let source = "typedef struct { int32 value; } buffer __attribute__((__aligned__)); \
                   int32 inspect(buffer *buf) { return buf->value; }";
     syntax::parse_functions(source).expect("pointer to aligned typedef may be imported");
@@ -11409,7 +11720,7 @@ fn c0_gnu_aligned_typedef_preserves_pointer_only_boundary() {
 }
 
 #[test]
-fn c0_function_pointer_void_parameter_list_is_empty() {
+fn c_function_pointer_void_parameter_list_is_empty() {
     let function =
         syntax::parse_function("int32 run(void (*callback)(void)) { callback(); return 0; }")
             .expect("a sole void denotes an empty callback parameter list");
@@ -11427,7 +11738,7 @@ fn c0_function_pointer_void_parameter_list_is_empty() {
 }
 
 #[test]
-fn c0_function_pointers_preserve_signature_and_dispatch_callback() {
+fn c_function_pointers_preserve_signature_and_dispatch_callback() {
     let callback =
         syntax::parse_function("int32 compare(int32 left, int32 right) { return left - right; }")
             .expect("callback should parse")
@@ -11446,56 +11757,62 @@ fn c0_function_pointers_preserve_signature_and_dispatch_callback() {
     .to_kernel_function();
 
     assert!(matches!(
-        apply.parameters()[0].c_type(),
-        crate::kernel::CType::FunctionPointer(_)
+        apply.parameters()[0].program_type(),
+        crate::kernel::ProgramType::FunctionPointer(_)
     ));
 
-    let theorem = crate::kernel::prove_symbolic_c_function_execution_with_environment(
-        crate::kernel::CState::new(),
+    let theorem = crate::kernel::prove_symbolic_program_function_execution_with_environment(
+        crate::kernel::ExecutionState::new(),
         caller.clone(),
         Vec::new(),
         Default::default(),
-        crate::kernel::CExecutionEnvironment::new()
-            .with_function(callback)
-            .with_function(apply),
-        crate::kernel::CExecutionSemantics::EXECUTE_BODIES,
+        crate::kernel::ExecutionEnvironment::new()
+            .with_function((callback).with_inline_body())
+            .with_function((apply.clone()).with_inline_body()),
+        crate::kernel::ExecutionSemantics::APPLY_CALL_RULES_AND_VERIFY_LOOPS,
     )
     .expect("compatible callback should execute");
+    let local_result_block = automatic_test_block(caller.name(), 0);
+    let crate::kernel::AddressBase::AutomaticLocal { binding, .. } =
+        automatic_test_block(apply.name(), 0)
+    else {
+        unreachable!()
+    };
+    let local_lifetime_0_result_block = crate::kernel::AddressBase::AutomaticLocal {
+        binding,
+        instance: crate::kernel::LocalStorageInstance::Lifetime(0),
+    };
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CFunctionExecutes {
-            state: Box::new(crate::kernel::CState::new()),
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
+            state: Box::new(crate::kernel::ExecutionState::new()),
             function: Box::new(caller),
             arguments: Vec::new(),
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::int32(38),
-                // `caller` and `apply` each declare a `result`, and they are
-                // two objects. `apply` runs on the caller's memory with its
-                // own names, so its declaration takes the next generation
-                // rather than the caller's block; both happen to end at 38,
-                // which is exactly why one block for both went unnoticed.
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value: crate::kernel::int32(38).into(),
+                // The two declarations have distinct identities and storage blocks.
                 state: Box::new(
-                    crate::kernel::CState::new()
+                    crate::kernel::ExecutionState::new()
                         .with_memory(
-                            crate::kernel::CMemory::new()
-                                .with_block("local:result", 4)
-                                .with_block("local:lifetime:0:result", 4)
+                            crate::kernel::SymbolicMemory::new()
+                                .with_block(local_result_block.clone(), 4)
+                                .with_block(local_lifetime_0_result_block.clone(), 4)
                                 .store(
-                                    crate::kernel::Pointer {
-                                        block: "local:lifetime:0:result".into(),
-                                        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-                                    },
+                                    crate::kernel::Address::new(
+                                        local_lifetime_0_result_block.clone(),
+                                        crate::kernel::AddressOffset::constant(0)
+                                    ),
                                     crate::kernel::int32(38),
                                 )
                                 .store(
-                                    crate::kernel::Pointer {
-                                        block: "local:result".into(),
-                                        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-                                    },
+                                    crate::kernel::Address::new(
+                                        local_result_block.clone(),
+                                        crate::kernel::AddressOffset::constant(0)
+                                    ),
                                     crate::kernel::int32(38),
                                 )
-                                .without_local_block(&"local:result".into())
-                                .without_local_block(&"local:lifetime:0:result".into())
+                                .without_local_block(&local_result_block)
+                                .without_local_block(&local_lifetime_0_result_block)
                         )
                         .with_next_local_lifetime(1)
                 ),
@@ -11505,7 +11822,7 @@ fn c0_function_pointers_preserve_signature_and_dispatch_callback() {
 }
 
 #[test]
-fn c0_function_pointers_reject_incompatible_callback_targets() {
+fn c_function_pointers_reject_incompatible_callback_targets() {
     let wrong =
         syntax::parse_function("uint8 wrong(uint8 left, uint8 right) { return left - right; }")
             .expect("incompatible callback should parse")
@@ -11523,22 +11840,22 @@ fn c0_function_pointers_reject_incompatible_callback_targets() {
     .expect("function address should parse")
     .to_kernel_function();
 
-    let theorem = crate::kernel::prove_symbolic_c_function_execution_with_environment(
-        crate::kernel::CState::new(),
+    let theorem = crate::kernel::prove_symbolic_program_function_execution_with_environment(
+        crate::kernel::ExecutionState::new(),
         caller,
         Vec::new(),
         Default::default(),
-        crate::kernel::CExecutionEnvironment::new()
-            .with_function(wrong)
-            .with_function(apply),
-        crate::kernel::CExecutionSemantics::EXECUTE_BODIES,
+        crate::kernel::ExecutionEnvironment::new()
+            .with_function((wrong).with_inline_body())
+            .with_function((apply).with_inline_body()),
+        crate::kernel::ExecutionSemantics::APPLY_CALL_RULES_AND_VERIFY_LOOPS,
     )
     .expect("incompatible callback should produce a runtime-error theorem");
-    let crate::kernel::Proposition::CFunctionExecutes {
+    let crate::kernel::Proposition::ProgramFunctionVerifies {
         outcome:
-            crate::kernel::CFunctionOutcome::RuntimeError(
-                crate::kernel::CRuntimeError::FunctionContract(message),
-            ),
+            crate::kernel::FunctionOutcome::RuntimeError(crate::kernel::RuntimeError::FunctionContract(
+                message,
+            )),
         ..
     } = theorem.proposition()
     else {
@@ -11548,7 +11865,7 @@ fn c0_function_pointers_reject_incompatible_callback_targets() {
 }
 
 #[test]
-fn c0_function_pointer_signatures_preserve_struct_pointer_tags() {
+fn c_function_pointer_signatures_preserve_struct_pointer_tags() {
     let functions = syntax::parse_functions(
         r#"
         struct node { int32 value; };
@@ -11582,14 +11899,14 @@ fn c0_function_pointer_signatures_preserve_struct_pointer_tags() {
     assert_eq!(signature.return_struct_name(), Some("node"));
     assert_eq!(signature.parameters()[0].struct_name(), Some("node"));
     assert_eq!(
-        signature.parameters()[0].c_type(),
-        syntax::C0Type::Int32Pointer
+        signature.parameters()[0].interface_type(),
+        crate::languages::interface::InterfaceType::Int32Pointer
     );
-    assert!(format!("{:?}", apply.body()).contains("CallAssign"));
+    assert!(format!("{:?}", apply.body()).contains("CallResult"));
 }
 
 #[test]
-fn c0_struct_function_pointer_fields_preserve_signature_and_lp64_layout() {
+fn c_struct_function_pointer_fields_preserve_signature_and_lp64_layout() {
     let function = syntax::parse_function(
         r#"
         struct callback_table {
@@ -11611,24 +11928,33 @@ fn c0_struct_function_pointer_fields_preserve_signature_and_lp64_layout() {
         .expect("callback table layout");
     let callback = layout.field("compare").expect("callback field");
     assert!(matches!(
-        callback.c_type(),
-        syntax::C0Type::FunctionPointer(_)
+        callback.interface_type(),
+        crate::languages::interface::InterfaceType::FunctionPointer(_)
     ));
     assert_eq!(callback.offset_bytes(), 8);
     assert_eq!(callback.byte_width(), 8);
     let signature = callback
         .function_pointer_signature()
         .expect("callback field signature metadata");
-    assert_eq!(signature.return_type(), syntax::C0Type::Int32);
+    assert_eq!(
+        signature.return_type(),
+        crate::languages::interface::InterfaceType::Int32
+    );
     assert_eq!(signature.parameters().len(), 2);
-    assert_eq!(signature.parameters()[0].c_type(), syntax::C0Type::Int32);
-    assert_eq!(signature.parameters()[1].c_type(), syntax::C0Type::Int32);
+    assert_eq!(
+        signature.parameters()[0].interface_type(),
+        crate::languages::interface::InterfaceType::Int32
+    );
+    assert_eq!(
+        signature.parameters()[1].interface_type(),
+        crate::languages::interface::InterfaceType::Int32
+    );
     assert_eq!(layout.field("count").unwrap().offset_bytes(), 16);
     assert_eq!(layout.size_bytes(), 24);
 }
 
 #[test]
-fn c0_struct_function_pointer_fields_load_and_dispatch_known_targets() {
+fn c_struct_function_pointer_fields_load_and_dispatch_known_targets() {
     let functions = syntax::parse_functions(
         r#"
         struct callback_table {
@@ -11669,38 +11995,36 @@ fn c0_struct_function_pointer_fields_load_and_dispatch_known_targets() {
         .to_kernel_function();
     let apply_for_environment = apply.clone();
 
-    let table = crate::kernel::Pointer {
-        block: "table".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
-    let callback = crate::kernel::CValue::typed_pointer(
-        crate::kernel::Pointer::function("compare"),
+    let table =
+        crate::kernel::Address::new("table".into(), crate::kernel::AddressOffset::constant(0));
+    let callback = crate::kernel::ProgramValue::typed_pointer(
+        crate::kernel::Address::function("compare"),
         compare.function_pointer_type(),
     );
-    let state = crate::kernel::CState::new()
+    let state = crate::kernel::ExecutionState::new()
         .with_memory(
-            crate::kernel::CMemory::new()
+            crate::kernel::SymbolicMemory::new()
                 .with_classed_block("table".into(), apply.parameters()[0].pointee_class(), 8)
                 .store(table.clone(), callback),
         )
         .with_resource_context(own_memory_context(table.clone(), 0, 8));
 
-    let theorem = crate::kernel::prove_symbolic_c_function_execution_with_environment(
+    let theorem = crate::kernel::prove_symbolic_program_function_execution_with_environment(
         state,
         apply,
-        vec![crate::kernel::c_typed_pointer_value(
+        vec![crate::kernel::program_expression::typed_pointer_value(
             table,
-            crate::kernel::CType::Int32Pointer,
+            crate::kernel::ProgramType::Int32Pointer,
         )],
         Default::default(),
-        crate::kernel::CExecutionEnvironment::new()
-            .with_function(compare)
-            .with_function(apply_for_environment),
-        crate::kernel::CExecutionSemantics::EXECUTE_BODIES,
+        crate::kernel::ExecutionEnvironment::new()
+            .with_function((compare).with_inline_body())
+            .with_function((apply_for_environment).with_inline_body()),
+        crate::kernel::ExecutionSemantics::APPLY_CALL_RULES_AND_VERIFY_LOOPS,
     )
     .expect("known callback field target should execute");
-    let crate::kernel::Proposition::CFunctionExecutes {
-        outcome: crate::kernel::CFunctionOutcome::Return { value, .. },
+    let crate::kernel::Proposition::ProgramFunctionVerifies {
+        outcome: crate::kernel::FunctionOutcome::Return { value, .. },
         ..
     } = theorem.proposition()
     else {
@@ -11709,11 +12033,11 @@ fn c0_struct_function_pointer_fields_load_and_dispatch_known_targets() {
             theorem
         );
     };
-    assert_eq!(value, &crate::kernel::int32(38));
+    assert!(value.same_native_value(&crate::kernel::int32(38).into()));
 }
 
 #[test]
-fn c0_struct_function_pointer_fields_support_direct_calls() {
+fn c_struct_function_pointer_fields_support_direct_calls() {
     let functions = syntax::parse_functions(
         r#"
         struct callback_table {
@@ -11745,35 +12069,33 @@ fn c0_struct_function_pointer_fields_support_direct_calls() {
         .find(|function| function.name() == "apply")
         .expect("apply function")
         .to_kernel_function();
-    let table = crate::kernel::Pointer {
-        block: "table".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
-    let callback = crate::kernel::CValue::typed_pointer(
-        crate::kernel::Pointer::function("compare"),
+    let table =
+        crate::kernel::Address::new("table".into(), crate::kernel::AddressOffset::constant(0));
+    let callback = crate::kernel::ProgramValue::typed_pointer(
+        crate::kernel::Address::function("compare"),
         compare.function_pointer_type(),
     );
-    let state = crate::kernel::CState::new()
+    let state = crate::kernel::ExecutionState::new()
         .with_memory(
-            crate::kernel::CMemory::new()
+            crate::kernel::SymbolicMemory::new()
                 .with_classed_block("table".into(), apply.parameters()[0].pointee_class(), 8)
                 .store(table.clone(), callback),
         )
         .with_resource_context(own_memory_context(table.clone(), 0, 8));
-    let theorem = crate::kernel::prove_symbolic_c_function_execution_with_environment(
+    let theorem = crate::kernel::prove_symbolic_program_function_execution_with_environment(
         state,
         apply,
-        vec![crate::kernel::c_typed_pointer_value(
+        vec![crate::kernel::program_expression::typed_pointer_value(
             table,
-            crate::kernel::CType::Int32Pointer,
+            crate::kernel::ProgramType::Int32Pointer,
         )],
         Default::default(),
-        crate::kernel::CExecutionEnvironment::new().with_function(compare),
-        crate::kernel::CExecutionSemantics::EXECUTE_BODIES,
+        crate::kernel::ExecutionEnvironment::new().with_function((compare).with_inline_body()),
+        crate::kernel::ExecutionSemantics::APPLY_CALL_RULES_AND_VERIFY_LOOPS,
     )
     .expect("direct callback field call should execute");
-    let crate::kernel::Proposition::CFunctionExecutes {
-        outcome: crate::kernel::CFunctionOutcome::Return { value, .. },
+    let crate::kernel::Proposition::ProgramFunctionVerifies {
+        outcome: crate::kernel::FunctionOutcome::Return { value, .. },
         ..
     } = theorem.proposition()
     else {
@@ -11782,11 +12104,11 @@ fn c0_struct_function_pointer_fields_support_direct_calls() {
             theorem
         );
     };
-    assert_eq!(value, &crate::kernel::int32(38));
+    assert!(value.same_native_value(&crate::kernel::int32(38).into()));
 }
 
 #[test]
-fn c0_struct_function_pointer_fields_reject_nominally_wrong_direct_arguments() {
+fn c_struct_function_pointer_fields_reject_nominally_wrong_direct_arguments() {
     let error = syntax::parse_functions(
         r#"
         struct left { int32 value; };
@@ -11811,7 +12133,7 @@ fn c0_struct_function_pointer_fields_reject_nominally_wrong_direct_arguments() {
 }
 
 #[test]
-fn c0_struct_function_pointer_fields_reject_incompatible_targets() {
+fn c_struct_function_pointer_fields_reject_incompatible_targets() {
     let error = syntax::parse_functions(
         r#"
         struct callback_table {
@@ -11838,7 +12160,7 @@ fn c0_struct_function_pointer_fields_reject_incompatible_targets() {
 }
 
 #[test]
-fn c0_function_pointer_signatures_reject_nominally_wrong_struct_targets() {
+fn c_function_pointer_signatures_reject_nominally_wrong_struct_targets() {
     let error = syntax::parse_functions(
         r#"
         struct left { int32 value; };
@@ -11870,7 +12192,7 @@ fn c0_function_pointer_signatures_reject_nominally_wrong_struct_targets() {
 }
 
 #[test]
-fn c0_void_pointers_are_opaque_object_views() {
+fn c_void_pointers_are_opaque_object_views() {
     let functions = syntax::parse_functions(
         r#"
         int32 compare(const void *left, const void *right) {
@@ -11890,40 +12212,59 @@ fn c0_void_pointers_are_opaque_object_views() {
 
     let compare = &functions[0];
     assert_eq!(
-        compare.parameters()[0].c_type(),
-        syntax::C0Type::VoidPointer
+        compare.parameters()[0].interface_type(),
+        crate::languages::interface::InterfaceType::VoidPointer
     );
     assert!(compare.parameters()[0].pointee_is_constant());
     assert_eq!(
-        compare.parameters()[1].c_type(),
-        syntax::C0Type::VoidPointer
+        compare.parameters()[1].interface_type(),
+        crate::languages::interface::InterfaceType::VoidPointer
     );
     assert!(compare.parameters()[1].pointee_is_constant());
 
     let erase = &functions[1];
-    assert_eq!(erase.return_type(), syntax::C0Type::VoidPointer);
-    assert_eq!(erase.parameters()[0].c_type(), syntax::C0Type::Int32Pointer);
+    assert_eq!(
+        erase.return_type(),
+        crate::languages::interface::InterfaceType::VoidPointer
+    );
+    assert_eq!(
+        erase.parameters()[0].interface_type(),
+        crate::languages::interface::InterfaceType::Int32Pointer
+    );
 
     let restore = &functions[2];
     assert_eq!(
-        restore.parameters()[0].c_type(),
-        syntax::C0Type::VoidPointer
+        restore.parameters()[0].interface_type(),
+        crate::languages::interface::InterfaceType::VoidPointer
     );
-    assert_eq!(restore.return_type(), syntax::C0Type::Int32Pointer);
+    assert_eq!(
+        restore.return_type(),
+        crate::languages::interface::InterfaceType::Int32Pointer
+    );
 
-    assert_eq!(syntax::C0Type::VoidPointer.pointee_type(), None);
-    assert_eq!(syntax::C0Type::VoidPointer.abi_size_bytes(), 8);
-    assert!(
-        crate::kernel::CType::VoidPointer
-            .pointer_types_compatible(crate::kernel::CType::Int32Pointer)
+    assert_eq!(
+        crate::languages::interface::InterfaceType::VoidPointer.pointee_type(),
+        None
     );
-    assert!(!crate::kernel::CType::VoidPointer.pointer_types_compatible(
-        crate::kernel::CType::FunctionPointer(crate::kernel::CallbackSignature::from_encoded(1))
-    ));
+    assert_eq!(
+        crate::languages::interface::InterfaceType::VoidPointer.abi_size_bytes(),
+        8
+    );
+    assert!(
+        crate::kernel::ProgramType::VoidPointer
+            .pointer_types_compatible(crate::kernel::ProgramType::Int32Pointer)
+    );
+    assert!(
+        !crate::kernel::ProgramType::VoidPointer.pointer_types_compatible(
+            crate::kernel::ProgramType::FunctionPointer(
+                crate::kernel::CallbackSignature::from_encoded(1)
+            )
+        )
+    );
 }
 
 #[test]
-fn c0_syntax_targets_kernel_while_countdown() {
+fn c_syntax_targets_kernel_while_countdown() {
     let function = syntax::parse_function(
         r#"
         int32 countdown(int32 x) {
@@ -11937,9 +12278,9 @@ fn c0_syntax_targets_kernel_while_countdown() {
     .expect("while countdown function should parse")
     .to_kernel_function();
 
-    let state = crate::kernel::CState::new();
-    let arguments = vec![crate::kernel::c_int32_literal(3)];
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let state = crate::kernel::ExecutionState::new();
+    let arguments = vec![crate::kernel::program_expression::int32_literal(3)];
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         arguments.clone(),
@@ -11949,20 +12290,20 @@ fn c0_syntax_targets_kernel_while_countdown() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CFunctionExecutes {
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
             state: Box::new(state),
             function: Box::new(function),
             arguments,
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::int32(0),
-                state: Box::new(crate::kernel::CState::new()),
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value: crate::kernel::int32(0).into(),
+                state: Box::new(crate::kernel::ExecutionState::new()),
             },
         }
     );
 }
 
 #[test]
-fn c0_memory_safety_demo_fill_three_ints() {
+fn c_memory_safety_demo_fill_three_ints() {
     let function = syntax::parse_function(
         r#"
         int32 fill3(int32* p) {
@@ -11979,41 +12320,33 @@ fn c0_memory_safety_demo_fill_three_ints() {
     .expect("fill3 demo should parse")
     .to_kernel_function();
 
-    let base = crate::kernel::Pointer {
-        block: "buf".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
-    let first = crate::kernel::Pointer {
-        block: "buf".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
-    let second = crate::kernel::Pointer {
-        block: "buf".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(4),
-    };
-    let third = crate::kernel::Pointer {
-        block: "buf".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(8),
-    };
-    let local_i = crate::kernel::Pointer {
-        block: "local:i".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
-    let initial_memory = crate::kernel::CMemory::new().with_block("buf", 12);
+    let base = crate::kernel::Address::new("buf".into(), crate::kernel::AddressOffset::constant(0));
+    let first =
+        crate::kernel::Address::new("buf".into(), crate::kernel::AddressOffset::constant(0));
+    let second =
+        crate::kernel::Address::new("buf".into(), crate::kernel::AddressOffset::constant(4));
+    let third =
+        crate::kernel::Address::new("buf".into(), crate::kernel::AddressOffset::constant(8));
+    let local_i_block = automatic_test_block(function.name(), 0);
+    let local_i = crate::kernel::Address::new(
+        local_i_block.clone(),
+        crate::kernel::AddressOffset::constant(0),
+    );
+    let initial_memory = crate::kernel::SymbolicMemory::new().with_block("buf", 12);
     let resources = own_memory_context(base.clone(), 0, 3);
-    let state = crate::kernel::CState::new()
+    let state = crate::kernel::ExecutionState::new()
         .with_memory(initial_memory)
         .with_resource_context(resources.clone());
-    let final_memory = crate::kernel::CMemory::new()
+    let final_memory = crate::kernel::SymbolicMemory::new()
         .with_block("buf", 12)
-        .with_block("local:i", 4)
+        .with_block(local_i_block.clone(), 4)
         .store(first, crate::kernel::int32(0))
         .store(second, crate::kernel::int32(1))
         .store(third, crate::kernel::int32(2))
         .store(local_i, crate::kernel::int32(3));
-    let final_memory = final_memory.without_local_block(&"local:i".into());
-    let arguments = vec![crate::kernel::c_pointer_value(base)];
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let final_memory = final_memory.without_local_block(&local_i_block);
+    let arguments = vec![crate::kernel::program_expression::pointer_value(base)];
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         arguments.clone(),
@@ -12023,14 +12356,14 @@ fn c0_memory_safety_demo_fill_three_ints() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CFunctionExecutes {
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
             state: Box::new(state),
             function: Box::new(function),
             arguments,
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::int32(2),
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value: crate::kernel::int32(2).into(),
                 state: Box::new(
-                    crate::kernel::CState::new()
+                    crate::kernel::ExecutionState::new()
                         .with_memory(final_memory)
                         .with_resource_context(resources)
                 ),
@@ -12040,7 +12373,7 @@ fn c0_memory_safety_demo_fill_three_ints() {
 }
 
 #[test]
-fn c0_floating_point_storage_types_preserve_abi_layout() {
+fn c_floating_point_storage_types_preserve_abi_layout() {
     let parsed = syntax::parse_function(
         r#"
         struct packet {
@@ -12061,14 +12394,14 @@ fn c0_floating_point_storage_types_preserve_abi_layout() {
     .expect("floating-point storage declarations should parse");
     let function = parsed.to_kernel_function();
 
-    assert_eq!(function.return_type(), crate::kernel::CType::Float64);
+    assert_eq!(function.return_type(), crate::kernel::ProgramType::Float64);
     assert_eq!(
-        function.parameters()[0].c_type(),
-        crate::kernel::CType::Float32
+        function.parameters()[0].program_type(),
+        crate::kernel::ProgramType::Float32
     );
     assert_eq!(
-        function.parameters()[1].c_type(),
-        crate::kernel::CType::Float64
+        function.parameters()[1].program_type(),
+        crate::kernel::ProgramType::Float64
     );
 
     let layout = parsed.structs().get("packet").expect("packet layout");
@@ -12086,14 +12419,42 @@ fn c0_floating_point_storage_types_preserve_abi_layout() {
 }
 
 #[test]
-fn c0_floating_point_literals_use_declared_binary_formats() {
+fn c_floating_point_literals_may_start_with_a_decimal_point() {
+    use syntax::CExpression::{Float32Literal, Float64Literal};
+
+    for (interface_type, literal, expected) in [
+        ("double", ".5", Float64Literal(0.5f64.to_bits())),
+        ("double", ".5e+2", Float64Literal(50.0f64.to_bits())),
+        ("double", ".5E-1", Float64Literal(0.05f64.to_bits())),
+        ("float", ".5f", Float32Literal(0.5f32.to_bits())),
+        ("float", ".5F", Float32Literal(0.5f32.to_bits())),
+        ("float", ".5e+2f", Float32Literal(50.0f32.to_bits())),
+        ("float", "-.0f", Float32Literal(0x8000_0000)),
+    ] {
+        let source = format!("{interface_type} value(void) {{ return {literal}; }}");
+        let function = syntax::parse_function(&source).expect(&source);
+        assert_eq!(
+            function.body(),
+            &syntax::CStatement::Return(expected, syntax::CSite::NONE),
+            "{source}"
+        );
+    }
+
+    for literal in [".5e", ".5e+", ".5ff", ".5L"] {
+        let source = format!("double value(void) {{ return {literal}; }}");
+        syntax::parse_function(&source).expect_err(&source);
+    }
+}
+
+#[test]
+fn c_floating_point_literals_use_declared_binary_formats() {
     let single = syntax::parse_function("float single() { return 1.5f; }")
         .expect("binary32 literal should parse");
     assert_eq!(
         single.body(),
-        &syntax::C0Statement::Return(
-            syntax::C0Expression::Float32Literal(1.5f32.to_bits(),),
-            crate::languages::c::syntax::C0Site::NONE
+        &syntax::CStatement::Return(
+            syntax::CExpression::Float32Literal(1.5f32.to_bits(),),
+            crate::languages::c::syntax::CSite::NONE
         )
     );
 
@@ -12101,9 +12462,9 @@ fn c0_floating_point_literals_use_declared_binary_formats() {
         .expect("binary64 literal should parse");
     assert_eq!(
         double.body(),
-        &syntax::C0Statement::Return(
-            syntax::C0Expression::Float64Literal(1.5f64.to_bits(),),
-            crate::languages::c::syntax::C0Site::NONE
+        &syntax::CStatement::Return(
+            syntax::CExpression::Float64Literal(1.5f64.to_bits(),),
+            crate::languages::c::syntax::CSite::NONE
         )
     );
 
@@ -12124,7 +12485,7 @@ fn c0_floating_point_literals_use_declared_binary_formats() {
 }
 
 #[test]
-fn c0_floating_point_constants_cover_ties_signs_and_classification() {
+fn c_floating_point_constants_cover_ties_signs_and_classification() {
     let functions = syntax::parse_functions(
         r#"
         float single_tie() { return 16777217.0f; }
@@ -12142,45 +12503,45 @@ fn c0_floating_point_constants_cover_ties_signs_and_classification() {
 
     assert_eq!(
         functions[0].body(),
-        &syntax::C0Statement::Return(
-            syntax::C0Expression::Float32Literal(0x4b80_0000),
-            crate::languages::c::syntax::C0Site::NONE
+        &syntax::CStatement::Return(
+            syntax::CExpression::Float32Literal(0x4b80_0000),
+            crate::languages::c::syntax::CSite::NONE
         )
     );
     assert_eq!(
         functions[1].body(),
-        &syntax::C0Statement::Return(
-            syntax::C0Expression::Float64Literal(0x4340_0000_0000_0000,),
-            crate::languages::c::syntax::C0Site::NONE
+        &syntax::CStatement::Return(
+            syntax::CExpression::Float64Literal(0x4340_0000_0000_0000,),
+            crate::languages::c::syntax::CSite::NONE
         )
     );
     assert_eq!(
         functions[2].body(),
-        &syntax::C0Statement::Return(
-            syntax::C0Expression::Float32Literal(0x8000_0000),
-            crate::languages::c::syntax::C0Site::NONE
+        &syntax::CStatement::Return(
+            syntax::CExpression::Float32Literal(0x8000_0000),
+            crate::languages::c::syntax::CSite::NONE
         )
     );
     assert_eq!(
         functions[3].body(),
-        &syntax::C0Statement::Return(
-            syntax::C0Expression::Float64Literal(0xfff0_0000_0000_0000,),
-            crate::languages::c::syntax::C0Site::NONE
+        &syntax::CStatement::Return(
+            syntax::CExpression::Float64Literal(0xfff0_0000_0000_0000,),
+            crate::languages::c::syntax::CSite::NONE
         )
     );
     for function in &functions[4..] {
         assert_eq!(
             function.body(),
-            &syntax::C0Statement::Return(
-                syntax::C0Expression::Int32Literal(1),
-                crate::languages::c::syntax::C0Site::NONE
+            &syntax::CStatement::Return(
+                syntax::CExpression::Int32Literal(1),
+                crate::languages::c::syntax::CSite::NONE
             )
         );
     }
 }
 
 #[test]
-fn c0_floating_point_conditions_accept_symbolic_operands() {
+fn c_floating_point_conditions_accept_symbolic_operands() {
     let functions = syntax::parse_functions(
         r#"
         int compare(float value) { return value < 1.0f; }
@@ -12191,32 +12552,32 @@ fn c0_floating_point_conditions_accept_symbolic_operands() {
 
     assert!(matches!(
         functions[0].body(),
-        syntax::C0Statement::Return(syntax::C0Expression::LessThan(left, right), _)
-            if matches!(left.as_ref(), syntax::C0Expression::Variable(name) if name == "value")
-                && matches!(right.as_ref(), syntax::C0Expression::Float32Literal(bits) if *bits == 1.0f32.to_bits())
+        syntax::CStatement::Return(syntax::CExpression::LessThan(left, right), _)
+            if matches!(left.as_ref(), syntax::CExpression::Variable(name) if name.source_name() == "value")
+                && matches!(right.as_ref(), syntax::CExpression::Float32Literal(bits) if *bits == 1.0f32.to_bits())
     ));
     assert!(matches!(
         functions[1].body(),
-        syntax::C0Statement::Return(syntax::C0Expression::And(left, right), _)
-            if matches!(left.as_ref(), syntax::C0Expression::FloatClassification {
+        syntax::CStatement::Return(syntax::CExpression::And(left, right), _)
+            if matches!(left.as_ref(), syntax::CExpression::FloatClassification {
                 expression,
-                classification: syntax::C0FloatClassification::Finite,
-            } if matches!(expression.as_ref(), syntax::C0Expression::Variable(name) if name == "value"))
-                && matches!(right.as_ref(), syntax::C0Expression::Not(inner)
-                    if matches!(inner.as_ref(), syntax::C0Expression::FloatClassification {
+                classification: syntax::CFloatClassification::Finite,
+            } if matches!(expression.as_ref(), syntax::CExpression::Variable(name) if name.source_name() == "value"))
+                && matches!(right.as_ref(), syntax::CExpression::Not(inner)
+                    if matches!(inner.as_ref(), syntax::CExpression::FloatClassification {
                         expression,
-                        classification: syntax::C0FloatClassification::Nan,
-                    } if matches!(expression.as_ref(), syntax::C0Expression::Variable(name) if name == "value")))
+                        classification: syntax::CFloatClassification::Nan,
+                    } if matches!(expression.as_ref(), syntax::CExpression::Variable(name) if name.source_name() == "value")))
     ));
 
     let compare = functions[0].to_kernel_function();
-    assert_eq!(compare.return_type(), crate::kernel::CType::Int32);
+    assert_eq!(compare.return_type(), crate::kernel::ProgramType::Int32);
     let classify = functions[1].to_kernel_function();
-    assert_eq!(classify.return_type(), crate::kernel::CType::Int32);
+    assert_eq!(classify.return_type(), crate::kernel::ProgramType::Int32);
 }
 
 #[test]
-fn c0_floating_point_arithmetic_accepts_symbolic_same_width_operands() {
+fn c_floating_point_arithmetic_accepts_symbolic_same_width_operands() {
     let functions = syntax::parse_functions(
         r#"
         float single(float value) { return -(value + 1.0f) * 2.0f; }
@@ -12227,32 +12588,32 @@ fn c0_floating_point_arithmetic_accepts_symbolic_same_width_operands() {
 
     assert!(matches!(
         functions[0].body(),
-        syntax::C0Statement::Return(syntax::C0Expression::Multiply(left, right), _)
-            if matches!(left.as_ref(), syntax::C0Expression::FloatNegate(inner)
-                if matches!(inner.as_ref(), syntax::C0Expression::Add(_, _)))
-                && matches!(right.as_ref(), syntax::C0Expression::Float32Literal(bits)
+        syntax::CStatement::Return(syntax::CExpression::Multiply(left, right), _)
+            if matches!(left.as_ref(), syntax::CExpression::FloatNegate(inner)
+                if matches!(inner.as_ref(), syntax::CExpression::Add(_, _)))
+                && matches!(right.as_ref(), syntax::CExpression::Float32Literal(bits)
                     if *bits == 2.0f32.to_bits())
     ));
     assert!(matches!(
         functions[1].body(),
-        syntax::C0Statement::Return(syntax::C0Expression::Divide(left, right), _)
-            if matches!(left.as_ref(), syntax::C0Expression::Multiply(_, _))
-                && matches!(right.as_ref(), syntax::C0Expression::Float64Literal(bits)
+        syntax::CStatement::Return(syntax::CExpression::Divide(left, right), _)
+            if matches!(left.as_ref(), syntax::CExpression::Multiply(_, _))
+                && matches!(right.as_ref(), syntax::CExpression::Float64Literal(bits)
                     if *bits == 3.0f64.to_bits())
     ));
 
     assert_eq!(
         functions[0].to_kernel_function().return_type(),
-        crate::kernel::CType::Float32
+        crate::kernel::ProgramType::Float32
     );
     assert_eq!(
         functions[1].to_kernel_function().return_type(),
-        crate::kernel::CType::Float64
+        crate::kernel::ProgramType::Float64
     );
 }
 
 #[test]
-fn c0_floating_point_storage_initializers_cover_static_local_arrays_and_calloc() {
+fn c_floating_point_storage_initializers_cover_static_local_arrays_and_calloc() {
     let functions = syntax::parse_functions(
         r#"
         float file_value = 1.5f;
@@ -12277,11 +12638,11 @@ fn c0_floating_point_storage_initializers_cover_static_local_arrays_and_calloc()
     let load = &functions[0];
     assert_eq!(
         load.globals()["file_value"].initializer(),
-        Some(&syntax::C0Expression::Float32Literal(1.5f32.to_bits()))
+        Some(&syntax::CExpression::Float32Literal(1.5f32.to_bits()))
     );
     assert_eq!(
         load.globals()["file_zero"].initializer(),
-        Some(&syntax::C0Expression::Float64Literal(0))
+        Some(&syntax::CExpression::Float64Literal(0))
     );
     let stored = load
         .static_locals()
@@ -12290,28 +12651,34 @@ fn c0_floating_point_storage_initializers_cover_static_local_arrays_and_calloc()
         .expect("static floating-point local");
     assert_eq!(
         stored.initializer(),
-        &syntax::C0Expression::Float32Literal(2.5f32.to_bits())
+        &syntax::CExpression::Float32Literal(2.5f32.to_bits())
     );
+    let kernel = load.to_kernel_function();
+    let initializer = kernel.static_variables()[0].retained_initializer();
     assert_eq!(
-        load.to_kernel_function().static_variables()[0].initial_value(),
-        &crate::kernel::CValue::Float32(
-            crate::kernel::Bitvector32Term::Constant(2.5f32.to_bits(),)
-        )
+        initializer.program_type(),
+        crate::kernel::ProgramType::Float32
     );
+    let root = initializer.root().expect("retained floating initializer");
+    let literal = crate::kernel::FloatOperandView::from_shared(root).unwrap();
+    assert_eq!(literal.literal_bits(), Some(u64::from(2.5f32.to_bits())));
 
     let allocate = functions
         .iter()
         .find(|function| function.name() == "allocate_storage")
         .expect("floating-point allocator function");
-    assert_eq!(allocate.return_type(), syntax::C0Type::Float32Pointer);
+    assert_eq!(
+        allocate.return_type(),
+        crate::languages::interface::InterfaceType::Float32Pointer
+    );
     assert_eq!(
         allocate.to_kernel_function().return_type(),
-        crate::kernel::CType::Float32Pointer
+        crate::kernel::ProgramType::Float32Pointer
     );
 }
 
 #[test]
-fn c0_struct_pointer_indirection_updates_one_pointer_cell() {
+fn c_struct_pointer_indirection_updates_one_pointer_cell() {
     let function = syntax::parse_function(
         r#"
         struct node {
@@ -12330,21 +12697,19 @@ fn c0_struct_pointer_indirection_updates_one_pointer_cell() {
     .expect("struct pointer-to-pointer link walks should parse")
     .to_kernel_function();
 
-    let root = crate::kernel::Pointer {
-        block: "root".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
-    let replacement = crate::kernel::Pointer {
-        block: "replacement".into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
+    let root =
+        crate::kernel::Address::new("root".into(), crate::kernel::AddressOffset::constant(0));
+    let replacement = crate::kernel::Address::new(
+        "replacement".into(),
+        crate::kernel::AddressOffset::constant(0),
+    );
     let left = root.offset_by_bytes(8);
     let resources = own_memory_context(root.clone(), 2, 3).unchecked_with_fact(
-        crate::kernel::CResourceFact::own_memory(memory_range(replacement.clone(), 0, 1)),
+        crate::kernel::ResourceFact::own_memory(memory_range(replacement.clone(), 0, 1)),
     );
-    let state = crate::kernel::CState::new()
+    let state = crate::kernel::ExecutionState::new()
         .with_memory(
-            crate::kernel::CMemory::new()
+            crate::kernel::SymbolicMemory::new()
                 .with_classed_block("root".into(), function.parameters()[0].pointee_class(), 24)
                 .with_classed_block(
                     "replacement".into(),
@@ -12353,18 +12718,19 @@ fn c0_struct_pointer_indirection_updates_one_pointer_cell() {
                 )
                 .store(
                     left.clone(),
-                    crate::kernel::CValue::typed_pointer(
-                        crate::kernel::Pointer::null(),
-                        crate::kernel::CType::Int32Pointer,
+                    crate::kernel::ProgramValue::typed_pointer(
+                        crate::kernel::Address::null(),
+                        crate::kernel::ProgramType::Int32Pointer,
                     ),
                 )
                 .store(replacement.clone(), crate::kernel::int32(42)),
         )
         .with_resource_context(resources.clone());
-    let final_state = crate::kernel::CState::new()
+    let local_link_block = automatic_test_block(function.name(), 0);
+    let final_state = crate::kernel::ExecutionState::new()
         .with_memory(
-            crate::kernel::CMemory::new()
-                .with_block("local:link", 8)
+            crate::kernel::SymbolicMemory::new()
+                .with_block(local_link_block.clone(), 8)
                 .with_classed_block("root".into(), function.parameters()[0].pointee_class(), 24)
                 .with_classed_block(
                     "replacement".into(),
@@ -12372,20 +12738,20 @@ fn c0_struct_pointer_indirection_updates_one_pointer_cell() {
                     24,
                 )
                 .store(
-                    crate::kernel::Pointer {
-                        block: "local:link".into(),
-                        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-                    },
-                    crate::kernel::CValue::typed_pointer(
+                    crate::kernel::Address::new(
+                        local_link_block.clone(),
+                        crate::kernel::AddressOffset::constant(0),
+                    ),
+                    crate::kernel::ProgramValue::typed_pointer(
                         root.offset_by_bytes(8),
-                        crate::kernel::CType::Int32PointerPointer,
+                        crate::kernel::ProgramType::Int32PointerPointer,
                     ),
                 )
                 .store(
                     left,
-                    crate::kernel::CValue::typed_pointer(
+                    crate::kernel::ProgramValue::typed_pointer(
                         replacement.clone(),
-                        crate::kernel::CType::Int32Pointer,
+                        crate::kernel::ProgramType::Int32Pointer,
                     ),
                 )
                 .store(replacement.clone(), crate::kernel::int32(42)),
@@ -12395,13 +12761,13 @@ fn c0_struct_pointer_indirection_updates_one_pointer_cell() {
         final_state
             .memory()
             .clone()
-            .without_local_block(&"local:link".into()),
+            .without_local_block(&local_link_block),
     );
     let arguments = vec![
-        crate::kernel::c_pointer_value(root),
-        crate::kernel::c_pointer_value(replacement),
+        crate::kernel::program_expression::pointer_value(root),
+        crate::kernel::program_expression::pointer_value(replacement),
     ];
-    let theorem = crate::kernel::prove_symbolic_c_function_execution(
+    let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
         arguments.clone(),
@@ -12411,12 +12777,12 @@ fn c0_struct_pointer_indirection_updates_one_pointer_cell() {
 
     assert_eq!(
         theorem.proposition(),
-        &crate::kernel::Proposition::CFunctionExecutes {
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
             state: Box::new(state),
             function: Box::new(function),
             arguments,
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::int32(42),
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value: crate::kernel::int32(42).into(),
                 state: Box::new(final_state),
             },
         }
@@ -12424,7 +12790,7 @@ fn c0_struct_pointer_indirection_updates_one_pointer_cell() {
 }
 
 #[test]
-fn c0_struct_pointer_indirection_rejects_incompatible_struct_pointers() {
+fn c_struct_pointer_indirection_rejects_incompatible_struct_pointers() {
     let wrong_value = syntax::parse_function(
         r#"
         struct left { int32 value; };
@@ -12478,7 +12844,7 @@ fn c0_struct_pointer_indirection_rejects_incompatible_struct_pointers() {
 }
 
 #[test]
-fn c0_struct_pointer_globals_and_returns_retain_struct_identity() {
+fn c_struct_pointer_globals_and_returns_retain_struct_identity() {
     let functions = syntax::parse_functions(
         r#"
         struct node {
@@ -12501,40 +12867,46 @@ fn c0_struct_pointer_globals_and_returns_retain_struct_identity() {
     .expect("file-scope struct pointers and pointer returns should parse");
 
     let current = &functions[0].globals()["current"];
-    assert_eq!(current.c_type(), syntax::C0Type::Int32Pointer);
+    assert_eq!(
+        current.interface_type(),
+        crate::languages::interface::InterfaceType::Int32Pointer
+    );
     assert_eq!(current.struct_name(), Some("node"));
     assert_eq!(
         current.initializer(),
-        Some(&syntax::C0Expression::Int32Literal(0))
+        Some(&syntax::CExpression::Int32Literal(0))
     );
     let current_slot = &functions[0].globals()["current_slot"];
-    assert_eq!(current_slot.c_type(), syntax::C0Type::Int32PointerPointer);
+    assert_eq!(
+        current_slot.interface_type(),
+        crate::languages::interface::InterfaceType::Int32PointerPointer
+    );
     assert_eq!(current_slot.struct_name(), Some("node"));
     assert_eq!(
-        functions[0].to_kernel_function().global_variables()[0].c_type(),
-        crate::kernel::CType::Int32Pointer
+        functions[0].to_kernel_function().global_variables()[0].program_type(),
+        crate::kernel::ProgramType::Int32Pointer
     );
     assert_eq!(
-        functions[0].to_kernel_function().global_variables()[1].c_type(),
-        crate::kernel::CType::Int32PointerPointer
+        functions[0].to_kernel_function().global_variables()[1].program_type(),
+        crate::kernel::ProgramType::Int32PointerPointer
     );
 
     let get_current = &functions[0];
     assert_eq!(get_current.return_pointer_struct_name(), Some("node"));
     assert_eq!(
         get_current.to_kernel_function().return_type(),
-        crate::kernel::CType::Int32Pointer
+        crate::kernel::ProgramType::Int32Pointer
     );
     let relay_current = &functions[1];
     assert_eq!(relay_current.return_pointer_struct_name(), Some("node"));
     assert_eq!(
         relay_current.to_kernel_function().return_type(),
-        crate::kernel::CType::Int32Pointer
+        crate::kernel::ProgramType::Int32Pointer
     );
 }
 
 #[test]
-fn c0_struct_pointer_return_boundaries_reject_incompatible_tags() {
+fn c_struct_pointer_return_boundaries_reject_incompatible_tags() {
     let error = syntax::parse_functions(
         r#"
         struct left { int32 value; };
@@ -12558,7 +12930,7 @@ fn c0_struct_pointer_return_boundaries_reject_incompatible_tags() {
 }
 
 #[test]
-fn c0_bool_objects_normalize_values_and_keep_abi_metadata() {
+fn c_bool_objects_normalize_values_and_keep_abi_metadata() {
     let functions = syntax::parse_functions(
         r#"
         bool global_flag = 7;
@@ -12577,15 +12949,22 @@ fn c0_bool_objects_normalize_values_and_keep_abi_metadata() {
     )
     .expect("C bool objects should parse");
 
-    assert_eq!(functions[0].return_type(), syntax::C0Type::Bool);
     assert_eq!(
-        functions[0].globals()["global_flag"].c_type(),
-        syntax::C0Type::Bool
+        functions[0].return_type(),
+        crate::languages::interface::InterfaceType::Bool
     );
     assert_eq!(
-        functions[0].to_kernel_function().global_variables()[0].initial_value(),
-        &crate::kernel::bool_value(1)
+        functions[0].globals()["global_flag"].interface_type(),
+        crate::languages::interface::InterfaceType::Bool
     );
+    let kernel = functions[0].to_kernel_function();
+    let initializer = kernel.global_variables()[0].retained_initializer();
+    assert_eq!(initializer.program_type(), crate::kernel::ProgramType::Bool);
+    let root = initializer.root().expect("retained Boolean initializer");
+    assert!(matches!(
+        root.node(),
+        crate::kernel::KernelTermNode::BoolLiteral(true)
+    ));
     let layout = functions[0]
         .structs()
         .get("flags")
@@ -12594,8 +12973,11 @@ fn c0_bool_objects_normalize_values_and_keep_abi_metadata() {
     assert_eq!(layout.alignment_bytes(), 4);
     assert_eq!(layout.field("enabled").expect("bool field").byte_width(), 1);
     assert_eq!(
-        layout.field("enabled").expect("bool field").c_type(),
-        syntax::C0Type::Bool
+        layout
+            .field("enabled")
+            .expect("bool field")
+            .interface_type(),
+        crate::languages::interface::InterfaceType::Bool
     );
 
     let normalize = functions
@@ -12604,22 +12986,22 @@ fn c0_bool_objects_normalize_values_and_keep_abi_metadata() {
         .expect("normalize function")
         .to_kernel_function();
     for (input, expected) in [(0, 0), (7, 1)] {
-        let execution = crate::kernel::prove_symbolic_c_function_execution(
-            crate::kernel::CState::new(),
+        let execution = crate::kernel::prove_symbolic_program_function_execution(
+            crate::kernel::ExecutionState::new(),
             normalize.clone(),
-            vec![crate::kernel::c_int32_literal(input)],
+            vec![crate::kernel::program_expression::int32_literal(input)],
             Default::default(),
         )
         .expect("integer-to-bool conversion should execute");
         assert!(matches!(
             execution.proposition(),
-            crate::kernel::Proposition::CFunctionExecutes {
-                outcome: crate::kernel::CFunctionOutcome::Return {
-                    value: crate::kernel::CValue::Bool(crate::kernel::Bitvector32Term::Constant(value)),
+            crate::kernel::Proposition::ProgramFunctionVerifies {
+                outcome: crate::kernel::FunctionOutcome::Return {
+                    value,
                     ..
                 },
                 ..
-            } if *value == expected
+            } if matches!(value.native_payload(), Some(crate::kernel::ProgramValue::Bool(bits)) if bits.bool_constant_value() == Some(expected == 1))
         ));
     }
 
@@ -12628,8 +13010,8 @@ fn c0_bool_objects_normalize_values_and_keep_abi_metadata() {
         .find(|function| function.name() == "read_flag")
         .expect("read_flag function")
         .to_kernel_function();
-    let execution = crate::kernel::prove_symbolic_c_function_execution(
-        crate::kernel::CState::new(),
+    let execution = crate::kernel::prove_symbolic_program_function_execution(
+        crate::kernel::ExecutionState::new(),
         read_flag,
         Vec::new(),
         Default::default(),
@@ -12637,18 +13019,18 @@ fn c0_bool_objects_normalize_values_and_keep_abi_metadata() {
     .expect("bool struct field should execute");
     assert!(matches!(
         execution.proposition(),
-        crate::kernel::Proposition::CFunctionExecutes {
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::CValue::Int32(crate::kernel::Bitvector32Term::Constant(1)),
+        crate::kernel::Proposition::ProgramFunctionVerifies {
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value,
                 ..
             },
             ..
-        }
+        } if value.same_native_value(&crate::kernel::int32(1).into())
     ));
 }
 
 #[test]
-fn c0_bool_header_constants_pointer_conversion_and_callbacks_are_typed() {
+fn c_bool_header_constants_pointer_conversion_and_callbacks_are_typed() {
     let sources = std::collections::BTreeMap::from([(
         "bool.c",
         "#include <stdbool.h>\nbool constants() { return true && !false; }\n",
@@ -12656,52 +13038,59 @@ fn c0_bool_header_constants_pointer_conversion_and_callbacks_are_typed() {
     let expanded = source::expand_includes("bool.c", &sources)
         .expect("stdbool.h should be a modeled system header");
     let constants = syntax::parse_function(expanded.source()).expect("bool constants should parse");
-    assert_eq!(constants.return_type(), syntax::C0Type::Bool);
+    assert_eq!(
+        constants.return_type(),
+        crate::languages::interface::InterfaceType::Bool
+    );
 
     let pointer_function = syntax::parse_function(
         "int32 present(int32* pointer) { bool result; result = pointer; return result; }",
     )
     .expect("pointer-to-bool conversion should parse")
     .to_kernel_function();
-    let null = crate::kernel::prove_symbolic_c_function_execution(
-        crate::kernel::CState::new(),
+    let null = crate::kernel::prove_symbolic_program_function_execution(
+        crate::kernel::ExecutionState::new(),
         pointer_function.clone(),
-        vec![crate::kernel::c_pointer_value(crate::kernel::Pointer {
-            block: crate::kernel::PointerBlock::Concrete("null".to_string()),
-            offset: crate::kernel::PointerOffsetTerm::Constant(0),
-        })],
+        vec![crate::kernel::program_expression::pointer_value(
+            crate::kernel::Address::new(
+                crate::kernel::AddressBase::Concrete("null".to_string()),
+                crate::kernel::AddressOffset::constant(0),
+            ),
+        )],
         Default::default(),
     )
     .expect("null pointer should convert to false");
     assert!(matches!(
         null.proposition(),
-        crate::kernel::Proposition::CFunctionExecutes {
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::CValue::Int32(crate::kernel::Bitvector32Term::Constant(0)),
+        crate::kernel::Proposition::ProgramFunctionVerifies {
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value,
                 ..
             },
             ..
-        }
+        } if value.same_native_value(&crate::kernel::int32(0).into())
     ));
-    let non_null = crate::kernel::prove_symbolic_c_function_execution(
-        crate::kernel::CState::new(),
+    let non_null = crate::kernel::prove_symbolic_program_function_execution(
+        crate::kernel::ExecutionState::new(),
         pointer_function,
-        vec![crate::kernel::c_pointer_value(crate::kernel::Pointer {
-            block: crate::kernel::PointerBlock::Concrete("object".to_string()),
-            offset: crate::kernel::PointerOffsetTerm::Constant(0),
-        })],
+        vec![crate::kernel::program_expression::pointer_value(
+            crate::kernel::Address::new(
+                crate::kernel::AddressBase::Concrete("object".to_string()),
+                crate::kernel::AddressOffset::constant(0),
+            ),
+        )],
         Default::default(),
     )
     .expect("non-null pointer should convert to true");
     assert!(matches!(
         non_null.proposition(),
-        crate::kernel::Proposition::CFunctionExecutes {
-            outcome: crate::kernel::CFunctionOutcome::Return {
-                value: crate::kernel::CValue::Int32(crate::kernel::Bitvector32Term::Constant(1)),
+        crate::kernel::Proposition::ProgramFunctionVerifies {
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value,
                 ..
             },
             ..
-        }
+        } if value.same_native_value(&crate::kernel::int32(1).into())
     ));
 
     let bool_callback = syntax::parse_function(
@@ -12713,8 +13102,8 @@ fn c0_bool_header_constants_pointer_conversion_and_callbacks_are_typed() {
     )
     .expect("integer callback should parse");
     assert_ne!(
-        bool_callback.parameters()[0].c_type(),
-        int_callback.parameters()[0].c_type(),
+        bool_callback.parameters()[0].interface_type(),
+        int_callback.parameters()[0].interface_type(),
         "callback signatures must distinguish bool from int32"
     );
 }
@@ -12723,7 +13112,7 @@ fn c0_bool_header_constants_pointer_conversion_and_callbacks_are_typed() {
 /// conditional's own common result type; its generated temporary is not
 /// silently retyped to `int32` and cannot truncate a branch's wide value.
 #[test]
-fn c0_conditional_call_temporary_keeps_its_common_type() {
+fn c_ternary_call_value_keeps_its_common_type() {
     let lowered_functions = syntax::parse_functions(
         r#"
         double scale(double x) { return x; }
@@ -12735,18 +13124,24 @@ fn c0_conditional_call_temporary_keeps_its_common_type() {
     )
     .expect("a conditional with a call in one branch should lower");
     let lowered = lowered_functions.last().expect("pick is parsed");
-    fn declared_temporary_type(statement: &syntax::C0Statement) -> Option<syntax::C0Type> {
+    // The ternary operator's value takes the operator's common type.
+    fn declared_temporary_type(
+        statement: &syntax::CStatement,
+    ) -> Option<crate::languages::interface::InterfaceType> {
         match statement {
-            syntax::C0Statement::Declare { c_type, .. } => Some(*c_type),
-            syntax::C0Statement::Seq(first, second) => {
+            syntax::CStatement::StepValue { interface_type, .. } => *interface_type,
+            syntax::CStatement::Seq(first, second) => {
                 declared_temporary_type(first).or_else(|| declared_temporary_type(second))
             }
-            syntax::C0Statement::If { then_branch, .. } => declared_temporary_type(then_branch),
+            syntax::CStatement::If { then_branch, .. } => declared_temporary_type(then_branch),
             _ => None,
         }
     }
     let temporary_type = declared_temporary_type(lowered.body());
-    assert_eq!(temporary_type, Some(syntax::C0Type::Float64));
+    assert_eq!(
+        temporary_type,
+        Some(crate::languages::interface::InterfaceType::Float64)
+    );
 
     let lowered_functions = syntax::parse_functions(
         r#"
@@ -12759,7 +13154,10 @@ fn c0_conditional_call_temporary_keeps_its_common_type() {
     .expect("a data-pointer conditional with a call should lower");
     let lowered = lowered_functions.last().expect("pick is parsed");
     let temporary_type = declared_temporary_type(lowered.body());
-    assert_eq!(temporary_type, Some(syntax::C0Type::Int32Pointer));
+    assert_eq!(
+        temporary_type,
+        Some(crate::languages::interface::InterfaceType::Int32Pointer)
+    );
 
     let lowered_functions = syntax::parse_functions(
         r#"
@@ -12776,7 +13174,9 @@ fn c0_conditional_call_temporary_keeps_its_common_type() {
     let temporary_type = declared_temporary_type(lowered.body());
     assert_eq!(
         temporary_type,
-        Some(syntax::C0Type::UInt64(syntax::LongRank::Long))
+        Some(crate::languages::interface::InterfaceType::UInt64(
+            syntax::LongRank::Long
+        ))
     );
 
     let error = syntax::parse_functions(
@@ -12799,7 +13199,7 @@ fn c0_conditional_call_temporary_keeps_its_common_type() {
 }
 
 #[test]
-fn c0_body_call_updates_a_local_array_without_rebinding_it_as_a_scalar() {
+fn c_body_call_updates_a_local_array_without_rebinding_it_as_a_scalar() {
     let functions = syntax::parse_functions(
         r#"
         void set(int32* p) { p[0] = 9; }
@@ -12817,58 +13217,80 @@ fn c0_body_call_updates_a_local_array_without_rebinding_it_as_a_scalar() {
         .find(|function| function.name() == "caller")
         .unwrap()
         .to_kernel_function();
-    let theorem = crate::kernel::prove_symbolic_c_function_execution_with_environment(
-        crate::kernel::CState::new(),
+    let theorem = crate::kernel::prove_symbolic_program_function_execution_with_environment(
+        crate::kernel::ExecutionState::new(),
         caller,
         Vec::new(),
         Default::default(),
-        crate::kernel::CExecutionEnvironment::new().with_function(callee),
-        crate::kernel::CExecutionSemantics::EXECUTE_BODIES,
+        crate::kernel::ExecutionEnvironment::new().with_function((callee).with_inline_body()),
+        crate::kernel::ExecutionSemantics::APPLY_CALL_RULES_AND_VERIFY_LOOPS,
     )
     .unwrap();
     assert!(
-        matches!(theorem.proposition(), crate::kernel::Proposition::CFunctionExecutes {
-        outcome: crate::kernel::CFunctionOutcome::Return { value, .. }, ..
-    } if value == &crate::kernel::int32(9))
+        matches!(theorem.proposition(), crate::kernel::Proposition::ProgramFunctionVerifies {
+        outcome: crate::kernel::FunctionOutcome::Return { value, .. }, ..
+    } if value.same_native_value(&crate::kernel::int32(9).into()))
     );
 }
 
 #[test]
 fn standard_integer_widths_accept_trailing_int_without_changing_type() {
-    use syntax::C0Type;
+    use crate::languages::interface::InterfaceType;
     for (spelling, expected) in [
-        ("long unsigned int", C0Type::UInt64(syntax::LongRank::Long)),
-        ("long int unsigned", C0Type::UInt64(syntax::LongRank::Long)),
-        ("int unsigned long", C0Type::UInt64(syntax::LongRank::Long)),
+        (
+            "long unsigned int",
+            InterfaceType::UInt64(syntax::LongRank::Long),
+        ),
+        (
+            "long int unsigned",
+            InterfaceType::UInt64(syntax::LongRank::Long),
+        ),
+        (
+            "int unsigned long",
+            InterfaceType::UInt64(syntax::LongRank::Long),
+        ),
         (
             "long unsigned long int",
-            C0Type::UInt64(syntax::LongRank::LongLong),
+            InterfaceType::UInt64(syntax::LongRank::LongLong),
         ),
-        ("signed int short", C0Type::Int16),
-        ("char signed", C0Type::Int8),
-        ("signed", C0Type::Int32),
-        ("unsigned", C0Type::UInt32),
-        ("signed int", C0Type::Int32),
-        ("short int", C0Type::Int16),
-        ("signed short int", C0Type::Int16),
-        ("unsigned short int", C0Type::UInt16),
-        ("long int", C0Type::Int64(syntax::LongRank::Long)),
-        ("signed long int", C0Type::Int64(syntax::LongRank::Long)),
-        ("unsigned long int", C0Type::UInt64(syntax::LongRank::Long)),
-        ("long long int", C0Type::Int64(syntax::LongRank::LongLong)),
+        ("signed int short", InterfaceType::Int16),
+        ("char signed", InterfaceType::Int8),
+        ("signed", InterfaceType::Int32),
+        ("unsigned", InterfaceType::UInt32),
+        ("signed int", InterfaceType::Int32),
+        ("short int", InterfaceType::Int16),
+        ("signed short int", InterfaceType::Int16),
+        ("unsigned short int", InterfaceType::UInt16),
+        ("long int", InterfaceType::Int64(syntax::LongRank::Long)),
+        (
+            "signed long int",
+            InterfaceType::Int64(syntax::LongRank::Long),
+        ),
+        (
+            "unsigned long int",
+            InterfaceType::UInt64(syntax::LongRank::Long),
+        ),
+        (
+            "long long int",
+            InterfaceType::Int64(syntax::LongRank::LongLong),
+        ),
         (
             "signed long long int",
-            C0Type::Int64(syntax::LongRank::LongLong),
+            InterfaceType::Int64(syntax::LongRank::LongLong),
         ),
         (
             "unsigned long long int",
-            C0Type::UInt64(syntax::LongRank::LongLong),
+            InterfaceType::UInt64(syntax::LongRank::LongLong),
         ),
     ] {
         let source = format!("{spelling} identity({spelling} value) {{ return value; }}");
         let function = syntax::parse_function(&source).expect(&source);
         assert_eq!(function.return_type(), expected, "{spelling}");
-        assert_eq!(function.parameters()[0].c_type(), expected, "{spelling}");
+        assert_eq!(
+            function.parameters()[0].interface_type(),
+            expected,
+            "{spelling}"
+        );
         // Preserve the exact header declaration shape that first exposed this
         // gap, including typedef resolution at a later declaration.
         let source =
@@ -12881,7 +13303,7 @@ fn standard_integer_widths_accept_trailing_int_without_changing_type() {
         .expect(&source);
         assert_eq!(unit.functions[0].return_type(), expected, "{spelling}");
         assert_eq!(
-            unit.functions[0].parameters()[0].c_type(),
+            unit.functions[0].parameters()[0].interface_type(),
             expected,
             "{spelling}"
         );
@@ -12920,7 +13342,7 @@ fn trailing_int_does_not_accept_incompatible_or_duplicate_specifiers() {
 
 #[test]
 fn signed_byte_storage_and_pointer_identity() {
-    use syntax::C0Type;
+    use crate::languages::interface::InterfaceType;
     let functions = syntax::parse_functions(
         "typedef signed char byte; struct bytes { byte a; byte b; int tail; };\n\
          byte global[2] = {-128, 127};\n\
@@ -12931,9 +13353,9 @@ fn signed_byte_storage_and_pointer_identity() {
     assert_eq!(layout.field("a").unwrap().offset_bytes(), 0);
     assert_eq!(layout.field("b").unwrap().offset_bytes(), 1);
     assert_eq!(layout.field("tail").unwrap().offset_bytes(), 4);
-    assert_eq!(C0Type::Int8.to_kernel_type().byte_width(), 1);
+    assert_eq!(InterfaceType::Int8.to_kernel_type().byte_width(), 1);
     // An uncast conversion between character pointers is accepted, as by
-    // its cast; see `c0_character_pointer_conversions_lower_as_explicit_casts`.
+    // its cast; see `c_character_pointer_conversions_lower_as_explicit_casts`.
     for source in [
         "void f(signed char *p, unsigned char *q) { p = q; }",
         "void f(signed char *p, char *q) { p = q; }",
@@ -12953,8 +13375,8 @@ fn signed_byte_storage_and_pointer_identity() {
 /// it takes the value GCC and Clang give it, modulo 2^N, in a static or
 /// automatic initializer, an assignment, a cast, a return, and an argument.
 #[test]
-fn c0_out_of_range_integer_constants_convert_modulo_the_destination_width() {
-    use crate::kernel::{Bitvector32Term, CValue};
+fn c_out_of_range_integer_constants_convert_modulo_the_destination_width() {
+    use MachineIntegerType::{Int8, Int16, Int32, UInt8};
     let unit = syntax::parse_translation_unit_for_source(
         "signed char high = 128; signed char low = -129; unsigned char negative = -56;\n\
          unsigned char wide = 300; short big = 40000; int value = (unsigned char) 256;",
@@ -12962,22 +13384,16 @@ fn c0_out_of_range_integer_constants_convert_modulo_the_destination_width() {
         &source::ExpandedLineMap::empty(),
     )
     .unwrap();
-    for (name, expected) in [
-        (
-            "high",
-            CValue::Int8(Bitvector32Term::Constant(-128i32 as u32)),
-        ),
-        ("low", CValue::Int8(Bitvector32Term::Constant(127))),
-        ("negative", CValue::UInt8(Bitvector32Term::Constant(200))),
-        ("wide", CValue::UInt8(Bitvector32Term::Constant(44))),
-        (
-            "big",
-            CValue::Int16(Bitvector32Term::Constant(-25536i32 as u32)),
-        ),
-        ("value", CValue::Int32(Bitvector32Term::Constant(0))),
+    for (name, format, bits) in [
+        ("high", Int8, 128),
+        ("low", Int8, 127),
+        ("negative", UInt8, 200),
+        ("wide", UInt8, 44),
+        ("big", Int16, 40_000),
+        ("value", Int32, 0),
     ] {
         let global = unit.globals[name].to_kernel_global().unwrap();
-        assert_eq!(global.initial_value(), &expected, "{name}");
+        assert_retained_integer_initializer(global.retained_initializer(), format, bits);
     }
 
     let functions = syntax::parse_functions(
@@ -13005,14 +13421,19 @@ fn c0_out_of_range_integer_constants_convert_modulo_the_destination_width() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 1.0s in the parallel gate"]
 fn signed_byte_proof_expansion_preserves_memory_and_negative_values() {
     let c = "int read(signed char *p) { return p[1] + 1; }";
-    let proof = "verifying \"byte.c\"; int read(signed char *p) { views p[0..2]; ensures result == p[1] + 1 by auto(); }";
-    crate::surface::verify_c0_sources(proof, &[("byte.c", c)]).unwrap();
-    let expanded =
-        crate::surface::expand_c0_claim_source_by_label(proof, &[("byte.c", c)], "read.ensures_0")
-            .unwrap();
-    crate::surface::verify_c0_sources(&expanded, &[("byte.c", c)]).unwrap();
+    let proof = "verifying \"byte.c\"; int read(signed char *p) { views p[0..2]; ensures result == p[1] + 1; }";
+    crate::surface::verify_c_sources(proof, &[("byte.c", c)]).unwrap();
+    let expanded = crate::surface::expand_c_claim_source_by_label(
+        proof,
+        &[("byte.c", c)],
+        &crate::surface::claim_labels::claim(proof, &[("byte.c", c)], "ensures"),
+    )
+    .unwrap();
+    crate::surface::verify_c_sources(&expanded, &[("byte.c", c)]).unwrap();
 }
 
 #[test]
@@ -13063,22 +13484,24 @@ fn anonymous_struct_typedef_reuses_field_validation() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.5s in the parallel gate"]
 fn anonymous_struct_local_proof_expands_and_reverifies() {
     let c = "typedef struct { int __val[2]; } __fsid_t; int use_local(void) { __fsid_t a = {{3, 7}}; __fsid_t b = a; b.__val[0] = 11; return a.__val[0] + b.__val[0] + b.__val[1]; }";
-    let proof = "verifying \"anonymous.c\"; int use_local() { ensures result == 21 by auto(); }";
-    crate::surface::verify_c0_sources(proof, &[("anonymous.c", c)]).unwrap();
-    let expanded = crate::surface::expand_c0_claim_source_by_label(
+    let proof = "verifying \"anonymous.c\"; int use_local() { ensures result == 21; }";
+    crate::surface::verify_c_sources(proof, &[("anonymous.c", c)]).unwrap();
+    let expanded = crate::surface::expand_c_claim_source_by_label(
         proof,
         &[("anonymous.c", c)],
-        "use_local.ensures_0",
+        &crate::surface::claim_labels::claim(proof, &[("anonymous.c", c)], "ensures"),
     )
     .unwrap();
-    crate::surface::verify_c0_sources(&expanded, &[("anonymous.c", c)]).unwrap();
+    crate::surface::verify_c_sources(&expanded, &[("anonymous.c", c)]).unwrap();
 }
 
 #[test]
 fn struct_wide_array_layout_and_size_overflow() {
-    use syntax::C0Type;
+    use crate::languages::interface::InterfaceType;
     let functions = syntax::parse_functions(
         "struct wide { char tag; long signed_values[2]; unsigned long words[2][3]; int tail; }; int f(void) { return sizeof(struct wide); }",
     ).unwrap();
@@ -13087,13 +13510,13 @@ fn struct_wide_array_layout_and_size_overflow() {
     assert_eq!(layout.size_bytes(), 80);
     assert_eq!(layout.field("signed_values").unwrap().offset_bytes(), 8);
     assert_eq!(
-        layout.field("signed_values").unwrap().c_type(),
-        C0Type::Int64Array(syntax::LongRank::Long, 2)
+        layout.field("signed_values").unwrap().interface_type(),
+        InterfaceType::Int64Array(syntax::LongRank::Long, 2)
     );
     assert_eq!(layout.field("words").unwrap().offset_bytes(), 24);
     assert_eq!(
-        layout.field("words").unwrap().c_type(),
-        C0Type::UInt64Array(syntax::LongRank::Long, 6)
+        layout.field("words").unwrap().interface_type(),
+        InterfaceType::UInt64Array(syntax::LongRank::Long, 6)
     );
     assert_eq!(layout.field("tail").unwrap().offset_bytes(), 72);
     for declaration in [
@@ -13107,15 +13530,23 @@ fn struct_wide_array_layout_and_size_overflow() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn struct_wide_array_proof_expands_and_reverifies() {
     let c = "struct words { char tag; unsigned long data[3]; }; unsigned long set(struct words *p, unsigned long value) { p->data[1] = value; return p->data[2]; }";
-    let proof = "verifying \"wide.c\"; unsigned long set(struct words *p, unsigned long value) { owns p->data[1..2]; views p->data[2..3]; ensures p->data[1] == value by auto(); ensures result == old(p->data[2]) by auto(); }";
-    crate::surface::verify_c0_sources(proof, &[("wide.c", c)]).unwrap();
-    let expanded =
-        crate::surface::expand_c0_claim_source_by_label(proof, &[("wide.c", c)], "set.ensures_0")
-            .unwrap();
-    crate::surface::verify_c0_sources(&expanded, &[("wide.c", c)]).unwrap();
+    let proof = "verifying \"wide.c\"; unsigned long set(struct words *p, unsigned long value) { owns p->data[1..2]; views p->data[2..3]; ensures p->data[1] == value; ensures result == old(p->data[2]); }";
+    crate::surface::verify_c_sources(proof, &[("wide.c", c)]).unwrap();
+    let expanded = crate::surface::expand_c_claim_source_by_label(
+        proof,
+        &[("wide.c", c)],
+        &crate::surface::claim_labels::claim(
+            proof,
+            &[("wide.c", c)],
+            "ensures p->data[1] == value",
+        ),
+    )
+    .unwrap();
+    crate::surface::verify_c_sources(&expanded, &[("wide.c", c)]).unwrap();
 }
 
 #[test]
@@ -13173,7 +13604,7 @@ fn struct_constant_array_lengths_reject_invalid_values() {
 }
 
 #[test]
-fn c0_nothrow_leaf_and_const_attributes_accept_aliases_lists_and_repeated_groups() {
+fn c_nothrow_leaf_and_const_attributes_accept_aliases_lists_and_repeated_groups() {
     for attributes in [
         "__attribute__((leaf))",
         "__attribute__((__leaf__))",
@@ -13215,7 +13646,7 @@ fn c0_nothrow_leaf_and_const_attributes_accept_aliases_lists_and_repeated_groups
 }
 
 #[test]
-fn c0_nonnull_function_attributes_accept_parameter_indices_without_granting_ownership() {
+fn c_nonnull_function_attributes_accept_parameter_indices_without_granting_ownership() {
     for attributes in [
         "__attribute__((nonnull))",
         "__attribute__((__nonnull__ (1, 2)))",
@@ -13229,12 +13660,12 @@ fn c0_nonnull_function_attributes_accept_parameter_indices_without_granting_owne
         .unwrap();
     }
     let c = "int inspect(int *p) __attribute__((nonnull(1))) { return *p; }";
-    let proof = "verifying \"nonnull.c\"; int inspect(int *p) { ensures result == 7 by auto(); }";
-    assert!(crate::surface::verify_c0_sources(proof, &[("nonnull.c", c)]).is_err());
+    let proof = "verifying \"nonnull.c\"; int inspect(int *p) { ensures result == 7; }";
+    assert!(crate::surface::verify_c_sources(proof, &[("nonnull.c", c)]).is_err());
 }
 
 #[test]
-fn c0_noreturn_declarations_parse_without_changing_checked_call_rules() {
+fn c_noreturn_declarations_parse_without_changing_checked_call_rules() {
     for attribute in ["noreturn", "__noreturn__"] {
         let declaration = format!("extern void stop(void) __attribute__(({attribute}));");
         syntax::validate_header(&declaration, &source::ExpandedLineMap::empty()).unwrap();
@@ -13244,7 +13675,7 @@ fn c0_noreturn_declarations_parse_without_changing_checked_call_rules() {
 }
 
 #[test]
-fn c0_deprecated_function_attributes_preserve_ordinary_prototypes() {
+fn c_deprecated_function_attributes_preserve_ordinary_prototypes() {
     for attribute in ["deprecated", "__deprecated__"] {
         let declaration = format!("extern int old_api(void) __attribute__(({attribute}));");
         syntax::validate_header(&declaration, &source::ExpandedLineMap::empty()).unwrap();
@@ -13254,7 +13685,7 @@ fn c0_deprecated_function_attributes_preserve_ordinary_prototypes() {
 }
 
 #[test]
-fn c0_nothrow_leaf_const_and_nonnull_attributes_do_not_hide_unsupported_attributes_or_linkage() {
+fn c_nothrow_leaf_const_and_nonnull_attributes_do_not_hide_unsupported_attributes_or_linkage() {
     for source in [
         "int f(void) __attribute__((leaf, unsupported));",
         "int f(void) __attribute__((leaf)) __attribute__((aligned(8)));",
@@ -13284,7 +13715,7 @@ fn c0_nothrow_leaf_const_and_nonnull_attributes_do_not_hide_unsupported_attribut
 }
 
 #[test]
-fn c0_restrict_pointer_qualifiers_preserve_pointer_types_without_alias_facts() {
+fn c_restrict_pointer_qualifiers_preserve_pointer_types_without_alias_facts() {
     for qualifier in ["restrict", "__restrict", "__restrict__"] {
         let prototype = format!("extern int read(int *{qualifier} p, const int *{qualifier} q);");
         syntax::validate_header(&prototype, &source::ExpandedLineMap::empty()).unwrap();
@@ -13297,23 +13728,28 @@ fn c0_restrict_pointer_qualifiers_preserve_pointer_types_without_alias_facts() {
         assert!(syntax::parse_functions(source).is_err(), "{source}");
     }
     let c = "int read(int *restrict p) { return *p; }";
-    let proof = "verifying \"restrict.c\"; int read(int *p) { ensures result == 7 by auto(); }";
-    assert!(crate::surface::verify_c0_sources(proof, &[("restrict.c", c)]).is_err());
+    let proof = "verifying \"restrict.c\"; int read(int *p) { ensures result == 7; }";
+    assert!(crate::surface::verify_c_sources(proof, &[("restrict.c", c)]).is_err());
 }
 
 #[test]
-fn c0_leaf_memory_proof_expands_and_reverifies() {
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.6s in the parallel gate"]
+fn c_leaf_memory_proof_expands_and_reverifies() {
     let c = "__attribute__((__nothrow__, __leaf__)) int set(int *p) { *p = 7; return *p; }";
-    let proof = "verifying \"leaf.c\"; int set(int *p) { owns p[0..1]; ensures p[0] == 7 by auto(); ensures result == 7 by auto(); }";
-    crate::surface::verify_c0_sources(proof, &[("leaf.c", c)]).unwrap();
-    let expanded =
-        crate::surface::expand_c0_claim_source_by_label(proof, &[("leaf.c", c)], "set.ensures_0")
-            .unwrap();
-    crate::surface::verify_c0_sources(&expanded, &[("leaf.c", c)]).unwrap();
+    let proof = "verifying \"leaf.c\"; int set(int *p) { owns p[0..1]; ensures p[0] == 7; ensures result == 7; }";
+    crate::surface::verify_c_sources(proof, &[("leaf.c", c)]).unwrap();
+    let expanded = crate::surface::expand_c_claim_source_by_label(
+        proof,
+        &[("leaf.c", c)],
+        &crate::surface::claim_labels::claim(proof, &[("leaf.c", c)], "ensures p[0] == 7"),
+    )
+    .unwrap();
+    crate::surface::verify_c_sources(&expanded, &[("leaf.c", c)]).unwrap();
 }
 
 #[test]
-fn c0_const_pointer_fields_preserve_qualification_and_layout() {
+fn c_const_pointer_fields_preserve_qualification_and_layout() {
     let unit = syntax::parse_translation_unit_for_source(
         r#"
         struct holder { int tag; const char *text; const int *value; };
@@ -13339,7 +13775,7 @@ fn c0_const_pointer_fields_preserve_qualification_and_layout() {
 }
 
 #[test]
-fn c0_const_pointer_fields_reject_writes_and_qualifier_loss() {
+fn c_const_pointer_fields_reject_writes_and_qualifier_loss() {
     for body in [
         "int bad(struct holder *h) { h->text[0] = 1; return 0; }",
         "int bad(struct holder *h) { *h->text = 1; return 0; }",
@@ -13368,7 +13804,7 @@ fn c0_const_pointer_fields_reject_writes_and_qualifier_loss() {
 }
 
 #[test]
-fn c0_const_pointer_fields_keep_deeper_qualifiers_out_of_scope() {
+fn c_const_pointer_fields_keep_deeper_qualifiers_out_of_scope() {
     for source in [
         "struct holder { char *const text; };",
         "struct holder { const int value; };",
@@ -13387,37 +13823,43 @@ fn c0_const_pointer_fields_keep_deeper_qualifiers_out_of_scope() {
 }
 
 #[test]
-fn c0_union_pointer_member_preserves_pointee_constness() {
+fn c_union_pointer_member_preserves_pointee_constness() {
     let source = "union holder { const char *text; }; struct wrap { union holder h; }; char *bad(struct wrap *w) { return w->h.text; }";
     let error = syntax::parse_functions(source).expect_err("implicit const removal must fail");
     assert!(error.message().contains("const"), "{}", error.message());
 }
 
 #[test]
-fn c0_const_pointer_fields_alias_proof_expands_and_reverifies() {
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.7s in the parallel gate"]
+fn c_const_pointer_fields_alias_proof_expands_and_reverifies() {
     let c = "struct holder { const int *value; }; int update(struct holder *h, int *p) { *p = 7; return h->value[0]; }";
-    let proof = "verifying \"fields.c\"; int update(struct holder *h, int *p) { views h->value; owns p[0..1]; requires h->value == p; ensures result == 7 by auto(); }";
-    crate::surface::verify_c0_sources(proof, &[("fields.c", c)]).unwrap();
-    let expanded = crate::surface::expand_c0_claim_source_by_label(
+    let proof = "verifying \"fields.c\"; int update(struct holder *h, int *p) { views h->value; owns p[0..1]; requires h->value == p; ensures result == 7; }";
+    crate::surface::verify_c_sources(proof, &[("fields.c", c)]).unwrap();
+    let expanded = crate::surface::expand_c_claim_source_by_label(
         proof,
         &[("fields.c", c)],
-        "update.ensures_0",
+        &crate::surface::claim_labels::claim(proof, &[("fields.c", c)], "ensures"),
     )
     .unwrap();
-    crate::surface::verify_c0_sources(&expanded, &[("fields.c", c)]).unwrap();
+    crate::surface::verify_c_sources(&expanded, &[("fields.c", c)]).unwrap();
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.5s in the parallel gate"]
-fn c0_const_pointer_fields_store_proof_expands_and_reverifies() {
+fn c_const_pointer_fields_store_proof_expands_and_reverifies() {
     let c = "struct holder { const int *value; }; const int *set(struct holder *h, const int *p) { h->value = p; return h->value; }";
-    let proof = "verifying \"fields.c\"; const int *set(struct holder *h, const int *p) { owns h->value; ensures result == p by auto(); ensures h->value == p by auto(); }";
-    crate::surface::verify_c0_sources(proof, &[("fields.c", c)]).unwrap();
-    for label in ["set.ensures_0", "set.ensures_1"] {
-        let expanded =
-            crate::surface::expand_c0_claim_source_by_label(proof, &[("fields.c", c)], label)
-                .unwrap();
-        crate::surface::verify_c0_sources(&expanded, &[("fields.c", c)]).unwrap();
+    let proof = "verifying \"fields.c\"; const int *set(struct holder *h, const int *p) { owns h->value; ensures result == p; ensures h->value == p; }";
+    crate::surface::verify_c_sources(proof, &[("fields.c", c)]).unwrap();
+    for label in ["ensures result == p", "ensures h->value == p"] {
+        let expanded = crate::surface::expand_c_claim_source_by_label(
+            proof,
+            &[("fields.c", c)],
+            &crate::surface::claim_labels::claim(proof, &[("fields.c", c)], label),
+        )
+        .unwrap();
+        crate::surface::verify_c_sources(&expanded, &[("fields.c", c)]).unwrap();
     }
 }
 
@@ -13426,7 +13868,7 @@ fn c0_const_pointer_fields_store_proof_expands_and_reverifies() {
 /// because it has no flexible or zero-length struct members: every struct
 /// array, including a trailing `[1]`, keeps its declared length.
 #[test]
-fn c0_syntax_has_no_wide_literals_or_flexible_struct_arrays() {
+fn c_syntax_has_no_wide_literals_or_flexible_struct_arrays() {
     for (source, refusal) in [
         (
             "uint32 wide_char(void) { return L'x'; }",
@@ -13461,7 +13903,7 @@ fn c0_syntax_has_no_wide_literals_or_flexible_struct_arrays() {
 }
 
 fn parse_import_with(source: &str, promises: syntax::PromiseAttributes) -> Result<(), String> {
-    let (source, map) = provenance::CSourceMap::decode(&format!("# 1 \"lib/tu.c\"\n{source}"))
+    let (source, map) = source_map::CSourceMap::decode(&format!("# 1 \"lib/tu.c\"\n{source}"))
         .expect("line markers should decode");
     syntax::parse_translation_unit_for_import(&source, "tu.c", &map, promises)
         .map(|_| ())
@@ -13546,8 +13988,9 @@ fn optimizing_imports_keep_the_compiletime_assert_declaration() {
         &format!("# 1 \"guarded.c\"\n{source}"),
         syntax::PromiseAttributes::Refuse,
     );
-    let proof = "verifying \"guarded.c\";\nint32 guarded(int32 value) {\n    ensures result == value by auto();\n}\n";
-    let error = crate::surface::verify_c0_prepared_sources(proof, &[import])
+    let proof =
+        "verifying \"guarded.c\";\nint32 guarded(int32 value) {\n    ensures result == value;\n}\n";
+    let error = crate::surface::verify_c_prepared_sources(proof, &[import])
         .expect_err("a reachable call to the error declaration must fail");
     assert!(
         error.message().contains("is unreachable"),
@@ -13592,25 +14035,25 @@ fn optimizer_promise_classification_without_a_profile_switch() {
 }
 
 #[test]
-fn c0_wide_address_types_preserve_abi_and_exact_kernel_identity_without_source_admission() {
-    use crate::kernel::{CPointerArrayElement as Element, CType};
-    use syntax::C0Type;
+fn c_wide_address_types_preserve_abi_and_exact_kernel_identity_without_source_admission() {
+    use crate::kernel::{PointerArrayElement as Element, ProgramType};
+    use crate::languages::interface::InterfaceType;
     for (scalar, pointer, slot, array, element, kernel_scalar) in [
         (
-            C0Type::Int128,
-            C0Type::Int128Pointer,
-            C0Type::Int128PointerPointer,
-            C0Type::Int128Array(3),
+            InterfaceType::Int128,
+            InterfaceType::Int128Pointer,
+            InterfaceType::Int128PointerPointer,
+            InterfaceType::Int128Array(3),
             Element::Int128,
-            CType::Int128,
+            ProgramType::Int128,
         ),
         (
-            C0Type::UInt128,
-            C0Type::UInt128Pointer,
-            C0Type::UInt128PointerPointer,
-            C0Type::UInt128Array(3),
+            InterfaceType::UInt128,
+            InterfaceType::UInt128Pointer,
+            InterfaceType::UInt128PointerPointer,
+            InterfaceType::UInt128Array(3),
             Element::UInt128,
-            CType::UInt128,
+            ProgramType::UInt128,
         ),
     ] {
         assert_eq!(scalar.pointer_type(), Some(pointer));
@@ -13630,7 +14073,7 @@ fn c0_wide_address_types_preserve_abi_and_exact_kernel_identity_without_source_a
             Some(pointer.to_kernel_type())
         );
         assert_eq!(array.to_kernel_type().byte_width(), 48);
-        let slots = C0Type::PointerArray(element, syntax::LongRank::Long, 3);
+        let slots = InterfaceType::PointerArray(element, syntax::LongRank::Long, 3);
         assert_eq!(slots.pointee_type(), Some(pointer));
         assert_eq!(slots.abi_size_bytes(), 24);
         assert_eq!(
@@ -13638,9 +14081,9 @@ fn c0_wide_address_types_preserve_abi_and_exact_kernel_identity_without_source_a
             Some(pointer.to_kernel_type())
         );
         assert_eq!(
-            syntax::C0Parameter::new(pointer, "p".into(), None)
+            crate::languages::interface::ImportedParameter::new(pointer, "p".into(), None)
                 .to_kernel_parameter()
-                .c_type(),
+                .program_type(),
             pointer.to_kernel_type()
         );
     }
@@ -13664,27 +14107,39 @@ fn c0_wide_address_types_preserve_abi_and_exact_kernel_identity_without_source_a
 // glibc's register_t uses word mode; preserving its 64-bit width is required
 // when importing the unchanged zlib translation unit and its system headers.
 #[test]
-fn c0_gnu_word_mode_preserves_signedness_and_lp64_layout() {
+fn c_gnu_word_mode_preserves_signedness_and_lp64_layout() {
     for (base, expected) in [
-        ("signed char", syntax::C0Type::Int64(syntax::LongRank::Long)),
-        ("short", syntax::C0Type::Int64(syntax::LongRank::Long)),
-        ("int", syntax::C0Type::Int64(syntax::LongRank::Long)),
-        ("long", syntax::C0Type::Int64(syntax::LongRank::Long)),
+        (
+            "signed char",
+            crate::languages::interface::InterfaceType::Int64(syntax::LongRank::Long),
+        ),
+        (
+            "short",
+            crate::languages::interface::InterfaceType::Int64(syntax::LongRank::Long),
+        ),
+        (
+            "int",
+            crate::languages::interface::InterfaceType::Int64(syntax::LongRank::Long),
+        ),
+        (
+            "long",
+            crate::languages::interface::InterfaceType::Int64(syntax::LongRank::Long),
+        ),
         (
             "unsigned char",
-            syntax::C0Type::UInt64(syntax::LongRank::Long),
+            crate::languages::interface::InterfaceType::UInt64(syntax::LongRank::Long),
         ),
         (
             "unsigned short",
-            syntax::C0Type::UInt64(syntax::LongRank::Long),
+            crate::languages::interface::InterfaceType::UInt64(syntax::LongRank::Long),
         ),
         (
             "unsigned int",
-            syntax::C0Type::UInt64(syntax::LongRank::Long),
+            crate::languages::interface::InterfaceType::UInt64(syntax::LongRank::Long),
         ),
         (
             "unsigned long",
-            syntax::C0Type::UInt64(syntax::LongRank::Long),
+            crate::languages::interface::InterfaceType::UInt64(syntax::LongRank::Long),
         ),
     ] {
         for (attribute, mode) in [("mode", "word"), ("__mode__", "__word__")] {
@@ -13701,7 +14156,7 @@ fn c0_gnu_word_mode_preserves_signedness_and_lp64_layout() {
             .unwrap();
             let function = &unit.functions[0];
             assert_eq!(function.return_type(), expected);
-            assert_eq!(function.parameters()[0].c_type(), expected);
+            assert_eq!(function.parameters()[0].interface_type(), expected);
             let layout = &unit.structs["record"];
             assert_eq!(layout.field("value").unwrap().offset_bytes(), 8);
             assert_eq!(layout.field("value").unwrap().byte_width(), 8);
@@ -13712,8 +14167,9 @@ fn c0_gnu_word_mode_preserves_signedness_and_lp64_layout() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: GNU typedef attribute rejection cases"]
-fn c0_gnu_word_mode_rejects_other_modes_and_noninteger_objects() {
+fn c_gnu_word_mode_rejects_other_modes_and_noninteger_objects() {
     for source in [
         "typedef int word __attribute__((mode(QI)));",
         "typedef int word __attribute__((mode(word, word)));",
@@ -13732,7 +14188,9 @@ fn c0_gnu_word_mode_rejects_other_modes_and_noninteger_objects() {
 // System headers may declare va_list APIs unrelated to the selected body. The
 // declaration-only type must survive aliases without granting a usable ABI.
 #[test]
-fn c0_unused_builtin_va_list_prototypes_do_not_block_ordinary_bodies() {
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.6s in the parallel gate"]
+fn c_unused_builtin_va_list_prototypes_do_not_block_ordinary_bodies() {
     let source = "typedef __builtin_va_list A; typedef A B; \
                   int unrelated(B args); int identity(int x) { return x; }";
     let unit = syntax::parse_translation_unit_for_source(
@@ -13743,16 +14201,17 @@ fn c0_unused_builtin_va_list_prototypes_do_not_block_ordinary_bodies() {
     .unwrap();
     assert_eq!(unit.functions.len(), 1);
     assert_eq!(unit.functions[0].name(), "identity");
-    crate::surface::verify_c0_sources(
-        "verifying \"opaque-header.c\"; int identity(int x) { ensures result == x; } by { execute(); simp(); }",
+    crate::surface::verify_c_sources(
+        "verifying \"opaque-header.c\"; int identity(int x) { ensures result == x; }",
         &[("opaque-header.c", source)],
     )
     .unwrap();
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: declaration-only compiler type rejection cases"]
-fn c0_builtin_va_list_cannot_supply_layout_values_or_call_authority() {
+fn c_builtin_va_list_cannot_supply_layout_values_or_call_authority() {
     let aliases = "typedef __builtin_va_list A; typedef A B;";
     for body in [
         "B object;",
@@ -13785,7 +14244,7 @@ fn c0_builtin_va_list_cannot_supply_layout_values_or_call_authority() {
 // Explicit &function must enforce the same declaration rules as C's implicit
 // function decay, before unrelated undefined-body diagnostics can obscure them.
 #[test]
-fn c0_explicit_and_implicit_function_addresses_share_declaration_checks() {
+fn c_explicit_and_implicit_function_addresses_share_declaration_checks() {
     for (declaration, expected) in [
         ("int restricted(int value, ...);", "variadic function"),
         (
@@ -13823,7 +14282,7 @@ fn c0_explicit_and_implicit_function_addresses_share_declaration_checks() {
 }
 
 #[test]
-fn c0_callback_typedefs_keep_signatures_through_aliases_locals_and_fields() {
+fn c_callback_typedefs_keep_signatures_through_aliases_locals_and_fields() {
     let functions = syntax::parse_functions(
         r#"
         typedef int32 (*callback_t)(int32);
@@ -13856,7 +14315,7 @@ fn c0_callback_typedefs_keep_signatures_through_aliases_locals_and_fields() {
 }
 
 #[test]
-fn c0_callback_typedefs_reject_wrong_nominal_targets_in_each_position() {
+fn c_callback_typedefs_reject_wrong_nominal_targets_in_each_position() {
     let prefix = r#"
         struct left { int32 value; };
         struct right { int32 value; };
@@ -13886,7 +14345,7 @@ fn c0_callback_typedefs_reject_wrong_nominal_targets_in_each_position() {
 }
 
 #[test]
-fn c0_callback_typedefs_keep_return_and_parameter_pointee_qualifiers() {
+fn c_callback_typedefs_keep_return_and_parameter_pointee_qualifiers() {
     let source = r#"
         struct item { int32 value; };
         typedef const struct item* (*callback_t)(const struct item*);
@@ -13911,7 +14370,7 @@ fn c0_callback_typedefs_keep_return_and_parameter_pointee_qualifiers() {
 }
 
 #[test]
-fn c0_callback_typedefs_reject_signature_erasure_in_unmodeled_positions() {
+fn c_callback_typedefs_reject_signature_erasure_in_unmodeled_positions() {
     for source in [
         "typedef int32 (*callback_t)(int32); callback_t global; int32 run() { return 0; }",
         "typedef int32 (*callback_t)(int32); int32 run() { static callback_t local; return 0; }",
@@ -13935,7 +14394,56 @@ fn c0_callback_typedefs_reject_signature_erasure_in_unmodeled_positions() {
 }
 
 #[test]
-fn c0_opaque_pointer_typedef_returns_retain_identity_without_a_layout() {
+fn function_typedef_prototypes_preserve_tags_and_qualifiers() {
+    let declarations = "
+        struct item;
+        struct other;
+        typedef const struct item *lookup(const struct item *);
+        extern lookup find;
+    ";
+    let definition = "const struct item *find(const struct item *p) { return p; }";
+    syntax::parse_functions(&format!("{declarations}{definition}"))
+        .expect("a function typedef declares an ordinary prototype");
+    for conflict in [
+        "const struct item *find(struct item *p);",
+        "const struct item *find(const struct other *p);",
+        "struct item *find(const struct item *p);",
+        "const struct other *find(const struct item *p);",
+        "const struct item *find(void);",
+    ] {
+        let error = syntax::parse_functions(&format!("{declarations}{conflict}{definition}"))
+            .expect_err("the declaration must agree with the typedef");
+        assert!(
+            error.message().contains("conflicting declarations"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn c_function_type_typedef_requires_an_explicit_pointer_to_a_prototype() {
+    for (declaration, expected) in [
+        (
+            "typedef int unary(int); struct holder { unary callback; };",
+            "function-type alias requires `*`",
+        ),
+        (
+            "typedef int unary(int); struct holder { unary **callback; };",
+            "pointers to function pointers are not supported",
+        ),
+        (
+            "typedef int unary(); struct holder { unary *callback; };",
+            "function-type typedefs require a parameter prototype",
+        ),
+    ] {
+        let source = format!("{declaration} int run(void) {{ return 0; }}");
+        let error = syntax::parse_functions(&source).expect_err("unsupported function alias");
+        assert!(error.message().contains(expected), "{error}");
+    }
+}
+
+#[test]
+fn c_opaque_pointer_typedef_returns_retain_identity_without_a_layout() {
     let functions = syntax::parse_functions(
         r#"
         typedef struct opaque* opaque_t;
@@ -13968,7 +14476,7 @@ fn c0_opaque_pointer_typedef_returns_retain_identity_without_a_layout() {
 }
 
 #[test]
-fn c0_unmodeled_allocation_and_purity_attributes_are_declaration_only() {
+fn c_unmodeled_allocation_and_purity_attributes_are_declaration_only() {
     use syntax::PromiseAttributes::{Accept, Refuse};
     for attribute in [
         "pure",
@@ -14048,7 +14556,7 @@ fn c0_unmodeled_allocation_and_purity_attributes_are_declaration_only() {
 // A diagnostic-suppression marker must neither change layout nor admit an
 // otherwise unsupported GNU declaration.
 #[test]
-fn c0_extension_declarations_keep_ordinary_semantic_checks() {
+fn c_extension_declarations_keep_ordinary_semantic_checks() {
     parse_import_with(
         "__extension__ typedef struct { long long int quot; long long int rem; } quotient_t; quotient_t identity(quotient_t value) { return value; }",
         syntax::PromiseAttributes::Accept,
@@ -14065,7 +14573,7 @@ fn c0_extension_declarations_keep_ordinary_semantic_checks() {
 
 // Unused libc conversion prototypes cannot grant an extended-precision ABI.
 #[test]
-fn c0_long_double_prototypes_are_unusable_and_keep_type_positions() {
+fn c_long_double_prototypes_are_unusable_and_keep_type_positions() {
     use syntax::PromiseAttributes::{Accept, Refuse};
     for promises in [Accept, Refuse] {
         for declaration in [
@@ -14099,8 +14607,8 @@ fn c0_long_double_prototypes_are_unusable_and_keep_type_positions() {
 // Returned values and zero-condition exits must use the same checked native
 // updates as statements, including full-width unsigned wrap.
 #[test]
-fn c0_scalar_updates_preserve_old_new_values_and_loop_exit_updates() {
-    use crate::kernel::{Bitvector32Term, CFunctionOutcome, CState, Proposition};
+fn c_scalar_updates_preserve_old_new_values_and_loop_exit_updates() {
+    use crate::kernel::{ExecutionState, FunctionOutcome, Proposition};
     for (source, expected) in [
         (
             "int32 run() { int32 n = 5; return n++; }",
@@ -14116,11 +14624,11 @@ fn c0_scalar_updates_preserve_old_new_values_and_loop_exit_updates() {
         ),
         (
             "uint64 run() { uint64 n = 0; uint64 before = n--; return n; }",
-            crate::kernel::uint64(Bitvector32Term::UInt64Constant(u64::MAX)),
+            crate::kernel::ProgramValue::uint64_literal(u64::MAX),
         ),
         (
             "uint64 run() { uint64 n = 0; while (n--) { } return n; }",
-            crate::kernel::uint64(Bitvector32Term::UInt64Constant(u64::MAX)),
+            crate::kernel::ProgramValue::uint64_literal(u64::MAX),
         ),
         (
             "int32 run() { uint64 n = 2; int32 count = 0; while (n--) { count++; } return count; }",
@@ -14142,17 +14650,17 @@ fn c0_scalar_updates_preserve_old_new_values_and_loop_exit_updates() {
         let function = syntax::parse_function(source)
             .expect(source)
             .to_kernel_function();
-        let theorem = crate::kernel::prove_symbolic_c_function_execution(
-            CState::new(),
+        let theorem = crate::kernel::prove_symbolic_program_function_execution(
+            ExecutionState::new(),
             function,
             Vec::new(),
             Default::default(),
         )
         .expect(source);
         assert!(
-            matches!(theorem.proposition(), Proposition::CFunctionExecutes {
-            outcome: CFunctionOutcome::Return { value, .. }, ..
-        } if value == &expected),
+            matches!(theorem.proposition(), Proposition::ProgramFunctionVerifies {
+            outcome: FunctionOutcome::Return { value, .. }, ..
+        } if value.same_native_value(&expected.clone().into())),
             "{source}: {:?}",
             theorem.proposition()
         );
@@ -14161,7 +14669,7 @@ fn c0_scalar_updates_preserve_old_new_values_and_loop_exit_updates() {
 
 // Post-incremented byte pointers are consumed by unchanged checksum idioms.
 #[test]
-fn c0_scalar_updates_keep_const_pointer_reads_and_nominal_stride() {
+fn c_scalar_updates_keep_const_pointer_reads_and_nominal_stride() {
     for source in [
         "int32 run() { uint8 bytes[2]; bytes[0] = 255; bytes[1] = 7; const uint8* p = bytes; int32 sum = 0; sum += *p++; sum += *p++; return sum; }",
         "struct pair { int32 first; int32 second; }; int32 run() { struct pair values[2]; values[0].first = 3; values[1].first = 262; struct pair* p = values; struct pair* before = p++; return p->first; }",
@@ -14170,17 +14678,17 @@ fn c0_scalar_updates_keep_const_pointer_reads_and_nominal_stride() {
         let function = syntax::parse_function(source)
             .expect(source)
             .to_kernel_function();
-        let theorem = crate::kernel::prove_symbolic_c_function_execution(
-            crate::kernel::CState::new(),
+        let theorem = crate::kernel::prove_symbolic_program_function_execution(
+            crate::kernel::ExecutionState::new(),
             function,
             Vec::new(),
             Default::default(),
         )
         .expect(source);
         assert!(
-            matches!(theorem.proposition(), crate::kernel::Proposition::CFunctionExecutes {
-            outcome: crate::kernel::CFunctionOutcome::Return { value, .. }, ..
-        } if value == &crate::kernel::int32(262)),
+            matches!(theorem.proposition(), crate::kernel::Proposition::ProgramFunctionVerifies {
+            outcome: crate::kernel::FunctionOutcome::Return { value, .. }, ..
+        } if value.same_native_value(&crate::kernel::int32(262).into())),
             "{source}: {:?}",
             theorem.proposition()
         );
@@ -14188,7 +14696,7 @@ fn c0_scalar_updates_keep_const_pointer_reads_and_nominal_stride() {
 }
 
 #[test]
-fn c0_scalar_updates_reject_unsequenced_aliases_and_non_lvalues() {
+fn c_scalar_updates_reject_unsequenced_aliases_and_non_lvalues() {
     for source in [
         "int32 run(int32 n) { return n++ + n; }",
         "int32 run(int32 n) { return n++ + n++; }",
@@ -14203,7 +14711,7 @@ fn c0_scalar_updates_reject_unsequenced_aliases_and_non_lvalues() {
 }
 
 #[test]
-fn c0_scalar_updates_preserve_signed_overflow_undefined_behavior() {
+fn c_scalar_updates_preserve_signed_overflow_undefined_behavior() {
     for source in [
         "int32 run() { int32 n = 2147483647; return n++; }",
         "int32 run() { int32 n = 2147483647; return ++n; }",
@@ -14213,8 +14721,8 @@ fn c0_scalar_updates_preserve_signed_overflow_undefined_behavior() {
         let function = syntax::parse_function(source)
             .expect(source)
             .to_kernel_function();
-        let theorem = crate::kernel::prove_symbolic_c_function_execution(
-            crate::kernel::CState::new(),
+        let theorem = crate::kernel::prove_symbolic_program_function_execution(
+            crate::kernel::ExecutionState::new(),
             function,
             Vec::new(),
             Default::default(),
@@ -14223,9 +14731,9 @@ fn c0_scalar_updates_preserve_signed_overflow_undefined_behavior() {
         assert!(
             matches!(
                 theorem.proposition(),
-                crate::kernel::Proposition::CFunctionExecutes {
-                    outcome: crate::kernel::CFunctionOutcome::UndefinedBehavior(
-                        crate::kernel::CUndefinedBehavior::SignedOverflow
+                crate::kernel::Proposition::ProgramFunctionVerifies {
+                    outcome: crate::kernel::FunctionOutcome::UndefinedBehavior(
+                        crate::kernel::UndefinedBehavior::SignedOverflow
                     ),
                     ..
                 }
@@ -14237,7 +14745,7 @@ fn c0_scalar_updates_preserve_signed_overflow_undefined_behavior() {
 }
 
 #[test]
-fn c0_builtin_types_compatible_preserves_c_identity() {
+fn c_builtin_types_compatible_preserves_c_identity() {
     for (left, right, expected) in [
         ("int", "signed int", 1),
         ("int", "unsigned int", 0),
@@ -14273,7 +14781,7 @@ fn c0_builtin_types_compatible_preserves_c_identity() {
         let functions = syntax::parse_functions(&source)
             .unwrap_or_else(|e| panic!("{left}, {right}: {}", e.message()));
         assert!(
-            matches!(functions[0].body(), syntax::C0Statement::Return(syntax::C0Expression::Int32Literal(value), _) if *value == expected),
+            matches!(functions[0].body(), syntax::CStatement::Return(syntax::CExpression::Int32Literal(value), _) if *value == expected),
             "{left}, {right}: {:?}",
             functions[0].body()
         );
@@ -14281,9 +14789,9 @@ fn c0_builtin_types_compatible_preserves_c_identity() {
 }
 
 #[test]
-fn c0_builtin_types_compatible_refuses_erased_or_unsupported_identity() {
+fn c_builtin_types_compatible_refuses_erased_or_unsupported_identity() {
     for operands in [
-        "typeof(*(int*)(void*)p), struct A", // Layout provenance is not the cast type.
+        "typeof(*(int*)(void*)p), struct A", // Layout origin is not the cast type.
         "typeof(n), int", // May be an enum, whose identity the expression type erased.
         "typeof(p), struct A*", // Nested qualifiers are not all retained by typeof.
         "typeof(*p)*, struct A*", // A new pointer must not erase source qualifiers.
@@ -14307,7 +14815,7 @@ fn c0_builtin_types_compatible_refuses_erased_or_unsupported_identity() {
 }
 
 #[test]
-fn c0_builtin_types_compatible_rejects_erased_typedef_metadata() {
+fn c_builtin_types_compatible_rejects_erased_typedef_metadata() {
     for declaration in [
         "typedef const int* T;", // Adding another pointer cannot collapse qualifier levels.
         "typedef int T __attribute__((mode(word)));",
@@ -14326,7 +14834,7 @@ fn c0_builtin_types_compatible_rejects_erased_typedef_metadata() {
 }
 
 #[test]
-fn c0_static_assert_checks_all_declaration_scopes() {
+fn c_static_assert_checks_all_declaration_scopes() {
     syntax::parse_functions(
         r#"
         _Static_assert(sizeof(long) == 8, "target");
@@ -14364,14 +14872,14 @@ fn c0_static_assert_checks_all_declaration_scopes() {
 }
 
 #[test]
-fn c0_builtin_offsetof_uses_layout_and_refuses_unsupported_designators() {
+fn c_builtin_offsetof_uses_layout_and_refuses_unsupported_designators() {
     for (member, expected) in [("c", 0), ("x", 8), ("tail", 16)] {
         let source = format!(
             "struct A {{ char c; long x; int tail[3]; }}; unsigned long run() {{ return __builtin_offsetof(struct A, {member}); }}"
         );
         let functions = syntax::parse_functions(&source).unwrap();
         assert!(
-            matches!(functions[0].body(), syntax::C0Statement::Return(syntax::C0Expression::UInt64Literal(value), _) if *value == expected)
+            matches!(functions[0].body(), syntax::CStatement::Return(syntax::CExpression::UInt64Literal(value), _) if *value == expected)
         );
     }
     for operands in [
@@ -14390,12 +14898,12 @@ fn c0_builtin_offsetof_uses_layout_and_refuses_unsupported_designators() {
 }
 
 /// The expression the last `return` sequenced in `statement` returns.
-fn returned_expression(statement: &syntax::C0Statement) -> Option<&syntax::C0Expression> {
+fn returned_expression(statement: &syntax::CStatement) -> Option<&syntax::CExpression> {
     match statement {
-        syntax::C0Statement::Seq(first, second) => {
+        syntax::CStatement::Seq(first, second) => {
             returned_expression(second).or_else(|| returned_expression(first))
         }
-        syntax::C0Statement::Return(expression, _) => Some(expression),
+        syntax::CStatement::Return(expression, _) => Some(expression),
         _ => None,
     }
 }
@@ -14485,7 +14993,7 @@ fn library_function_declarations_must_match_the_library_prototype() {
         "{error}"
     );
 
-    let (source, map) = provenance::CSourceMap::decode(
+    let (source, map) = source_map::CSourceMap::decode(
         "# 1 \"main.c\"\nint strlen(int s);\nunsigned long last_index(const char *s) { return 0; }\n",
     )
     .unwrap();
@@ -14507,4 +15015,440 @@ fn library_function_declarations_must_match_the_library_prototype() {
 #[cfg(test)]
 mod scaling_tests {
     include!("../../scaling_tests/languages/c/tests.rs");
+}
+
+#[test]
+fn memory_library_arguments_use_implicit_byte_views_only_for_library_declarations() {
+    fn call_arguments(statement: &syntax::CStatement) -> Option<&[syntax::CExpression]> {
+        match statement {
+            syntax::CStatement::Seq(left, right) => {
+                call_arguments(left).or_else(|| call_arguments(right))
+            }
+            syntax::CStatement::Call { arguments, .. } => Some(arguments),
+            _ => None,
+        }
+    }
+    for (declaration, adapted) in [
+        (
+            "void *memcpy(void *d, const void *s, unsigned long n);",
+            true,
+        ),
+        (
+            "static void *memcpy(void *d, const void *s, unsigned long n) { return d; }",
+            false,
+        ),
+    ] {
+        let source = format!(
+            "{declaration} unsigned int copy(unsigned int value) {{ \
+             unsigned int out; memcpy(&out, &value, sizeof(out)); return out; }}"
+        );
+        let functions = syntax::parse_functions(&source).unwrap();
+        let arguments = call_arguments(functions.last().unwrap().body()).unwrap();
+        for (index, argument) in arguments[..2].iter().enumerate() {
+            if adapted {
+                assert!(
+                    matches!(
+                        argument,
+                        syntax::CExpression::Cast {
+                            interface_type: crate::languages::interface::InterfaceType::UInt8Pointer,
+                            pointee_constant,
+                            explicit_qualification: false,
+                            ..
+                        } if *pointee_constant == (index == 1)
+                    ),
+                    "{argument:?}"
+                );
+            } else {
+                assert!(
+                    matches!(argument, syntax::CExpression::AddressOf(_)),
+                    "{argument:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn aggregate_expression_results_are_steps_instead_of_program_locals() {
+    let source = "struct pair { int32 left; int32 right; };\n\
+        struct pair make(struct pair input) { return input; }\n\
+        int32 nested(struct pair input, int32 choose) {\n\
+            struct pair output = choose ? make(input) : input;\n\
+            return make(output).right;\n\
+        }";
+    let functions = syntax::parse_functions(source).expect("aggregate expressions parse");
+    let body = format!("{:?}", functions.last().unwrap().body());
+    assert!(!body.contains("__click_aggregate_result"), "{body}");
+    assert!(body.contains("CallResult"), "{body}");
+    assert!(body.contains("StepValue"), "{body}");
+    assert!(body.contains("StepResult"), "{body}");
+}
+
+#[test]
+fn aggregate_results_in_control_conditions_end_before_the_controlled_statement() {
+    let source = r#"
+        struct box { int32 value; };
+        struct box make(int32 value) { struct box out = {value}; return out; }
+        int32 while_guard() { int32 n = 1; while (make(n).value) { n = 0; } return n; }
+        int32 do_guard() { int32 n = 1; do { n = 0; continue; } while (make(n).value); return n; }
+        int32 for_guard() { int32 n = 1; for (; make(n).value;) { n = 0; } return n; }
+        int32 if_guard() { if (make(0).value) return 1; return 0; }
+        int32 switch_guard() { switch (make(1).value) { case 1: return 0; default: return 1; } }
+    "#;
+    let functions = syntax::parse_functions(source).expect("aggregate result conditions");
+    let factory = functions[0].to_kernel_function();
+    let environment =
+        crate::kernel::ExecutionEnvironment::new().with_function((factory).with_inline_body());
+    for function in &functions[1..] {
+        let theorem = crate::kernel::prove_symbolic_program_function_execution_with_environment(
+            crate::kernel::ExecutionState::new(),
+            function.to_kernel_function(),
+            Vec::new(),
+            Default::default(),
+            environment.clone(),
+            crate::kernel::ExecutionSemantics::APPLY_CALL_RULES_AND_VERIFY_LOOPS,
+        )
+        .unwrap_or_else(|| panic!("{} could not execute", function.name()));
+        let crate::kernel::Proposition::ProgramFunctionVerifies {
+            outcome: crate::kernel::FunctionOutcome::Return { state, value },
+            ..
+        } = theorem.proposition()
+        else {
+            panic!("{}: {:?}", function.name(), theorem.proposition());
+        };
+        assert!(value.same_native_value(&crate::kernel::int32(0).into()));
+        assert!(
+            state.aggregate_step_objects.is_empty(),
+            "{} retains temporary storage",
+            function.name()
+        );
+    }
+}
+
+#[test]
+fn aggregate_expression_result_members_are_not_source_lvalues() {
+    for statement in ["int32* p = &(make().value);", "(make().value) = 7;"] {
+        let source = format!(
+            "struct box {{ int32 value; }}; struct box make(); int32 invalid() {{ {statement} return 0; }}"
+        );
+        let error =
+            syntax::parse_functions(&source).expect_err("aggregate result member is not an lvalue");
+        assert!(error.to_string().contains("not an lvalue"), "{error}");
+    }
+}
+
+#[test]
+fn scalar_call_assignment_retains_a_result_between_two_operations() {
+    let function = syntax::parse_function("int32 caller() { int32 x; x = other(); return x; }")
+        .expect("scalar call assignment parses");
+    let body = format!("{:?}", function.body());
+    assert!(body.contains("CallResult {"), "{body}");
+    assert!(body.contains("StepResult {"), "{body}");
+    assert!(body.contains("Assign {"), "{body}");
+    assert!(!body.contains("CallConstruct"), "{body}");
+}
+
+#[test]
+fn aggregate_call_assignment_retains_a_result_before_copying() {
+    let functions = syntax::parse_functions(
+        "struct pair { int32 x; int32 y; }; struct pair make();
+         int32 caller() { struct pair p = make(); p = make(); return p.x; }",
+    )
+    .expect("aggregate call assignments parse");
+    let body = format!("{:?}", functions[0].body());
+    assert_eq!(body.matches("CallResult {").count(), 2, "{body}");
+    assert_eq!(body.matches("AggregateCopy {").count(), 2, "{body}");
+    assert!(!body.contains("CallConstruct"), "{body}");
+}
+
+#[test]
+fn aggregate_call_assignment_rejects_a_different_struct_destination() {
+    let error = syntax::parse_functions(
+        "struct a { int32 x; }; struct b { int32 x; }; struct a make();
+         int32 caller() { struct b p = make(); return p.x; }",
+    )
+    .expect_err("same-sized structs are not interchangeable");
+    assert!(
+        error.message().contains("destination of type `struct a`"),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn nested_aggregate_call_result_has_no_generated_destination_copy() {
+    let functions = syntax::parse_functions(
+        "struct pair { int32 x; int32 y; }; struct pair make();
+         int32 read(struct pair p); int32 caller() { return read(make()); }",
+    )
+    .expect("nested aggregate call parses");
+    let body = format!("{:?}", functions[0].body());
+    assert_eq!(body.matches("CallResult {").count(), 2, "{body}");
+    // The only copy is the by-value argument's, into `read`'s parameter
+    // object, a region of its own before the call.
+    assert_eq!(body.matches("AggregateCopy {").count(), 1, "{body}");
+    assert_eq!(body.matches("DeclareStructValue").count(), 1, "{body}");
+    assert!(body.contains("PreparedArgument"), "{body}");
+    assert!(!body.contains("__click_aggregate_result"), "{body}");
+    assert!(!body.contains("CallConstruct"), "{body}");
+}
+
+#[test]
+fn a_by_value_struct_argument_is_copied_before_its_call() {
+    let functions = syntax::parse_functions(
+        "struct pair { uint32 a; uint32 b; };
+         uint32 first(struct pair p);
+         uint32 caller(void) { struct pair q; q.a = 1; q.b = 2; return first(q); }",
+    )
+    .expect("by-value call parses");
+    let body = format!("{:?}", functions[0].body());
+    let declare = body
+        .rfind("DeclareStructValue")
+        .unwrap_or_else(|| panic!("{body}"));
+    let copy = body
+        .find("AggregateCopy {")
+        .unwrap_or_else(|| panic!("{body}"));
+    let call = body
+        .find("CallResult {")
+        .unwrap_or_else(|| panic!("{body}"));
+    let end = body
+        .find("EndAggregateLifetimes")
+        .unwrap_or_else(|| panic!("{body}"));
+    assert!(declare < copy && copy < call && call < end, "{body}");
+}
+
+#[test]
+fn realloc_argument_calls_are_separate_retained_operations() {
+    let functions = syntax::parse_functions(
+        "int32 bytes();
+         int32* resize(int32* p) { p = realloc(p, bytes()); return p; }",
+    )
+    .expect("realloc argument calls parse");
+    let mut pending = vec![functions[0].body()];
+    let mut calls = std::collections::BTreeSet::new();
+    let mut reallocation = None;
+    while let Some(statement) = pending.pop() {
+        match statement {
+            syntax::CStatement::Seq(left, right) => pending.extend([left.as_ref(), right.as_ref()]),
+            syntax::CStatement::CallResult {
+                call,
+                function_name,
+                arguments,
+                ..
+            } => {
+                assert!(
+                    calls.insert(*call),
+                    "each retained result has its own identity"
+                );
+                if function_name == "realloc" {
+                    reallocation = Some(arguments);
+                }
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(calls.len(), 2);
+    let arguments = reallocation.expect("a realloc call");
+    assert!(matches!(
+        &arguments[1],
+        syntax::CExpression::StepResult { .. }
+    ));
+}
+
+#[test]
+fn c_string_literal_identities_are_function_local_occurrences_not_variables() {
+    let functions = syntax::parse_functions(
+        r#"
+        const char* first(int choice) { if (choice) return "same"; return "same"; }
+        const char* second() { return "same"; }
+    "#,
+    )
+    .unwrap();
+    let first = &functions[0];
+    assert_eq!(first.string_literals().len(), 2);
+    assert_eq!(first.string_literals()[0].identity().unwrap().ordinal(), 0);
+    assert_eq!(first.string_literals()[1].identity().unwrap().ordinal(), 1);
+    assert_eq!(
+        functions[1].string_literals()[0]
+            .identity()
+            .unwrap()
+            .ordinal(),
+        0
+    );
+    assert_ne!(
+        first.string_literals()[0].identity(),
+        functions[1].string_literals()[0].identity()
+    );
+    for function in functions {
+        let body = format!("{:?}", function.body());
+        assert!(body.contains("StringLiteral"), "{body}");
+        assert!(!body.contains("__click_string_literal"), "{body}");
+    }
+}
+
+#[test]
+fn c_sizeof_string_literal_uses_the_array_length_without_a_variable() {
+    let function =
+        syntax::parse_function("int32 width() { return sizeof(\"ab\" \"cd\"); }").unwrap();
+    let execution = crate::kernel::prove_symbolic_program_function_execution(
+        crate::kernel::ExecutionState::new(),
+        function.to_kernel_function(),
+        vec![],
+        Default::default(),
+    )
+    .expect("sizeof literal executes");
+    let mut proposition = execution.proposition();
+    while let crate::kernel::Proposition::Implies(_, body) = proposition {
+        proposition = body;
+    }
+    let crate::kernel::Proposition::ProgramFunctionVerifies {
+        outcome: crate::kernel::FunctionOutcome::Return { value, .. },
+        ..
+    } = proposition
+    else {
+        panic!("sizeof must return")
+    };
+    assert!(value.same_native_value(&crate::kernel::int32(5).into()));
+    assert_eq!(function.string_literals().len(), 1);
+}
+
+fn automatic_declarations(body: &syntax::CStatement) -> Vec<crate::kernel::LocalBindingId> {
+    let mut pending = vec![body];
+    let mut declarations = Vec::new();
+    while let Some(statement) = pending.pop() {
+        match statement {
+            syntax::CStatement::Declare { name, .. }
+            | syntax::CStatement::DeclareStructValue { name, .. } => {
+                declarations.push(name.local_id().expect("C automatic declaration").clone());
+            }
+            _ => {}
+        }
+        super::address_taken::child_statements(statement, &mut Vec::new(), &mut pending);
+    }
+    declarations
+}
+
+/// Expected declaration identity, independent of source spelling metadata.
+fn automatic_test_block(function: &str, ordinal: u32) -> crate::kernel::AddressBase {
+    crate::kernel::AddressBase::AutomaticLocal {
+        binding: crate::kernel::LocalBindingId::new(
+            crate::kernel::LocalFunctionId::new(None, function.to_owned()),
+            false,
+            ordinal,
+            None,
+        ),
+        instance: crate::kernel::LocalStorageInstance::Implicit,
+    }
+}
+
+#[test]
+fn static_declarations_keep_linkage_and_redeclaration_identity() {
+    use crate::kernel::{BindingName, StaticBindingOwner};
+    let source = "static int32 file_value; static int32 file_value = 3; \
+        int32 first(void) { static int32 value = 7; return value + file_value; } \
+        int32 second(void) { static int32 value = 9; return value + file_value; }";
+    let functions = syntax::parse_functions_for_source(source, "statics.c").unwrap();
+    let file = functions[0].globals()["file_value"].kernel_name();
+    let first = functions[0]
+        .static_locals()
+        .values()
+        .next()
+        .unwrap()
+        .kernel_name();
+    let second = functions[1]
+        .static_locals()
+        .values()
+        .next()
+        .unwrap()
+        .kernel_name();
+    assert!(
+        matches!(file, BindingName::Static(id) if matches!(id.owner(), StaticBindingOwner::File(_)))
+    );
+    assert_eq!(file, functions[1].globals()["file_value"].kernel_name());
+    assert_eq!(file.static_id().unwrap().ordinal(), 0);
+    assert_ne!(first, second);
+    assert_ne!(file, first);
+    for binding in [first, second] {
+        let id = binding.static_id().unwrap();
+        assert_eq!(id.ordinal(), 0);
+        assert_eq!(id.spelling(), "value");
+        assert_eq!(id.source(), Some("statics.c"));
+        assert!(matches!(id.owner(), StaticBindingOwner::Function(_)));
+    }
+    let other = syntax::parse_functions_for_source(source, "other.c").unwrap();
+    assert_ne!(file, other[0].globals()["file_value"].kernel_name());
+    assert!(!format!("{:?}", functions[0].body()).contains("#static"));
+    assert!(!format!("{:?}", functions[0].body()).contains("#file-static"));
+}
+
+#[test]
+fn c_inferred_local_arrays_refuse_incomplete_and_oversized_shapes() {
+    for (source, expected) in [
+        (
+            "int f() { int a[]; return 0; }",
+            "require a brace initializer",
+        ),
+        (
+            "int f() { int a[] = {}; return 0; }",
+            "require a non-empty initializer",
+        ),
+        (
+            "int f() { int a[2][] = {{1}, {2}}; return 0; }",
+            "only the outer local array bound",
+        ),
+        (
+            "int f() { int a[][2] = {{1, 2, 3}}; return 0; }",
+            "too many initializers",
+        ),
+        (
+            "int f() { int a[] = {sizeof(a)}; return 0; }",
+            "`sizeof` requires a complete array type",
+        ),
+        (
+            "int f() { int a[] = {sizeof(__typeof__(a))}; return 0; }",
+            "GNU `typeof` of an incomplete array",
+        ),
+        (
+            "int f() { int a[][1073741823] = {{1}, {2}}; return 0; }",
+            "dimensions are too large",
+        ),
+    ] {
+        let error = syntax::parse_function(source).expect_err("invalid inferred local shape");
+        assert!(error.message().contains(expected), "{source}: {error:?}");
+    }
+}
+
+#[test]
+fn a_store_through_a_volatile_cell_cast_is_a_volatile_access() {
+    // Linux's `__WRITE_ONCE`: the lvalue's type is volatile, so the store is
+    // a volatile access (C11 6.7.3p7) whatever the pointer value records.
+    let functions = syntax::parse_functions(
+        "struct node { struct node *left; };
+         void put(struct node *n, struct node *v) {
+             *(volatile typeof(n->left) *)&(n->left) = v;
+         }
+         void plain(struct node *n, struct node *v) {
+             *(typeof(n->left) *)&(n->left) = v;
+         }",
+    )
+    .unwrap();
+    fn store_volatility(statement: &crate::kernel::ProgramStatement) -> Option<bool> {
+        match statement {
+            crate::kernel::ProgramStatement::TypedStore { volatile, .. } => Some(*volatile),
+            crate::kernel::ProgramStatement::Store { .. } => Some(false),
+            crate::kernel::ProgramStatement::Seq(statements) => statements
+                .iter()
+                .find_map(|statement| store_volatility(statement)),
+            _ => None,
+        }
+    }
+    let volatility = |name: &str| {
+        let function = functions
+            .iter()
+            .find(|function| function.name() == name)
+            .unwrap()
+            .to_kernel_function();
+        store_volatility(function.body()).expect("the store survives kernel lowering")
+    };
+    assert!(volatility("put"));
+    assert!(!volatility("plain"));
 }

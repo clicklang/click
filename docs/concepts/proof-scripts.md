@@ -4,62 +4,73 @@ A Click contract says what must hold, and its proof clause says how Click
 should establish it.
 
 Omit a function's proof clause when the default automation is sufficient.
-`auto` orchestrates execution, effect reasoning, and proposition reasoning
-through checked proof operations; write `by auto();` when you want to name that
-default explicitly. A one-tactic proof can be written as `by simp();` or
-`by { simp(); }`. Use a `by { ... }` block for a sequence of tactics.
+Every proof script, the omitted one included, ends with an implicit tail that
+runs the C left, splitting at each C branch the facts do not decide into paths
+that each run to function exit, and then closes every open goal on every path.
+A one-tactic proof can be written as `by close();` or `by { close(); }`. Use a
+`by { ... }` block for a sequence of tactics.
 
 Prefer smart tactics while authoring unless profiling identifies a hotspot.
-Exact `using` blocks are ordinary Click and may be committed after expansion,
+Explicit `deduce` calls are ordinary Click and may be committed after expansion,
 but manually listing every premise is not the normal starting workflow.
 
 An omitted proof closes the statement where it holds:
 
-- `ensures P;` on a C function holds at function exit, so Click executes to
-  it first. That is `by auto();`: execute, then close the claim with `auto`,
-  which is `simp` and then, if `simp` misses, the solver and the rewrite
-  search. A script that ends with the claim still open closes it the same
-  way.
-- `have P;` holds where it is written. It is `have P by simp();` and never
-  executes C.
-- `have P by auto();` also proves `P` where it is written. With no C to run
-  toward the fact, `auto` first tries the solver, which refutes the integer
-  negation of a linear `Integer` bound from the facts connected to it, then
-  `simp` (`mdtests/have_by_auto_refutes_a_linear_bound.md`), then a short
-  chain of `rewrite` steps by the connected equalities
-  (`mdtests/auto_rewrites_a_constructor_term_to_its_model.md`).
+- `ensures P;` on a C function holds at function exit, so the implicit tail
+  runs the C to it first, then closes the claim on each path with the
+  implicit closer: direct closure, then bounded proof search. A script that ends
+  with the claim still open closes it the same way.
+- `have P;` holds where it is written. It is `have P by close();` and never
+  executes C. On a linear `Integer` bound, `close()` refutes its integer
+  negation from the facts connected to it
+  (`mdtests/have_by_solve_refutes_a_linear_bound.md`), and its last strategy
+  is a short chain of `rewrite` steps by the connected equalities
+  (`mdtests/solve_rewrites_a_constructor_term_to_its_model.md`). Those mdtests
+  write `have P;`, whose omitted proof is the same proof.
+
+When a simple tactic leaves an obligation open, omitting its proof calls the
+same solver as writing `by close();`. The driver schedules these calls and
+retains their explicit proofs for expansion; it adds no private witness rule
+or extra premise list. For example, both forms prove the existential call
+requirement in `mdtests/explicit_solve_proves_an_existential_call_requirement.md`
+and `mdtests/implicit_solve_proves_an_existential_call_requirement.md`.
 
 A proof of one step needs no braces: `by T(args);` is `by { T(args); }` for
-any tactic written as a call, as in `have 0 <= x by assumption();`. `click
+any tactic written as a call, as in `have 0 <= x by close();`. `click
 expand`, `profile` and `audit` read it as that block, and an expansion that
 needs the braces writes them. Tactic calls always require parentheses,
-including `simp()` and `auto()`. `by auto();` and `by { auto(); }` both request
-the same whole-proof automation; `auto()` is not a step in a mixed script.
+including `close()`.
 
-`by simp();` does not execute C. For a whole-function proof, use `by auto();` or make the
-sequence explicit:
+`close()` works on a C function's claim once execution reaches function exit.
+Before that, `by close();` is
+refused: execution has not reached function exit. Omit the proof, or step to
+exit first:
 
-<!-- verified-example: mdtests/proof_script_execute_and_simp_using.md -->
+<!-- verified-example: mdtests/proof_script_step_until_and_deduce.md -->
 ```click
 ensures result == x by {
-    execute();
-    simp();
+    step_until(function.exit);
+    close();
 }
 ```
 
-A callback statement may lower to several checked operations. If a script
-stops before its remaining callback calls, its diagnostic names a missing
-resource or contract needed to continue, when a short checked continuation
-finds one. The continuation is diagnostic only; the unfinished script is
-still refused. A changed callback cell needs a contract fact for its current
+`step_until(function.exit)` repeats `step()` until the function returns and
+never splits: at a C branch the facts do not decide it is refused, and names
+the split to write there. The closing `close()` is optional, since the
+implicit tail closes what is open.
+
+A callback statement may lower to several checked operations. When one of its
+callback calls cannot run, whether a written step or the implicit tail runs it,
+the refusal names the missing resource or contract fact it needs. A changed
+callback cell needs a contract fact for its current
 pointer. Consuming the resource that supplied its view first makes the load
 fail for missing read permission
 (`mdtests/rb_augment_callbacks_helper_rejects_changed_cell.md` and
 `mdtests/rb_augment_callbacks_helper_consumes_suite.md`).
 
-Inside an `open(resource)` scope, a named resource fold after `execute()`
-uses each returned path's state before the scope closes, just as a fold after
-execution outside the scope does. A proposed field value must still match
+Inside an `with(resource)` scope, a named resource fold at function exit uses
+the returned path's state before the scope closes, just as a fold at function
+exit outside the scope does. A proposed field value must still match
 that returned state (`mdtests/resource_instance_fold_after_return_in_open.md`).
 
 ## Smart and simple tactics
@@ -67,40 +78,42 @@ that returned state (`mdtests/resource_instance_fold_after_return_in_open.md`).
 [Smart and simple tactics](smart-and-simple-tactics.md) defines the classes;
 this section shows how they appear in scripts.
 
-Smart tactics plan or search. The most common are `execute()`,
-`execute_until(...)`, `simp()`, bare `apply(...)`, and bare `transport(...)`.
+Smart tactics plan or search. `close()` checks the goal directly before
+searching and `deduce(...)` searches from listed premises. The implicit tail, which runs the C a
+script leaves and closes what is open, is smart work too, including the
+`close()` closure of each loop-bundle member at a back edge. The closer
+can search for frame evidence when using facts from an earlier point.
+`click expand` emits ordinary steps when it finds a replayable proof.
 
 Simple tactics request one deterministic checked operation without planning or
-search, and their checkers must be fast and output-sensitive. Paired operations
-use `using` to mark that boundary:
+search, and their checkers must be fast and output-sensitive. Pass propositions to `deduce` to select the premises for search.
 
-<!-- verified-example: mdtests/proof_script_execute_and_simp_using.md -->
+<!-- verified-example: mdtests/proof_script_step_until_and_deduce.md -->
 ```click
-simp() using {
-    i >= 0;
-    i < n;
-};
+deduce(
+    i >= 0,
+    i < n
+);
 ```
 
-An empty `using {}` block is valid on every tactic that takes a list. It means
-the tactic uses no pure premises, which is not the same as leaving `using`
-off: `simp()` searches the context while `simp() using {}` uses nothing. `step()` is simple and executes the next statement with the whole
-proof context visible to the kernel.
-`execute()` and `execute_until(statement(N))` are its repetitions; expansion
-replaces them with the corresponding sequence of `step();` tactics.
+With zero arguments, `deduce()` searches without ambient premises.
+`step()` is simple and executes the next statement with the whole proof
+context visible to the kernel. `step_until(...)` and the implicit tail's
+execution are its repetitions; expansion replaces them with the corresponding
+sequence of `step();` tactics, with the tail's splits written as `branch` or
+proof `if`.
 
-`simp() using { ... }` is still smart: the listed facts restrict its search,
-and expansion replaces it with named simple rules. Common simple proposition
-tactics are `assumption()`, `normalize()`, `rewrite(...)`, `intro()`, and
-`contradiction(...)`. `assumption()` also closes a conjunction whose sides
+`deduce(...)` is still smart: the listed facts restrict its search,
+it tries arithmetic and indexed theorem discovery, and expansion replaces it with named
+simple rules. A miss adds arithmetic's reason. Common proposition tactics
+include `close()`, `rewrite(...)`, and `intro()`. `close()` also closes a conjunction whose sides
 are facts and a disjunction with one side a fact. A successful
-expansion contains only those explicit rules and named theorem applications.
+expansion contains only those explicit rules, ordinary arithmetic proofs, and named
+theorem applications.
 
-Bare `apply` retains explicitly proved premises in its generated `using`
-list when the simple theorem checker needs them. For example, prove a
-constructor inequality with `have ... by { normalize(); }` before applying
-a theorem that requires it. Recognizing the fact during planning does not
-replace that evidence (`mdtests/theorem_apply_retains_constructor_inequality.md`).
+Expanded `apply` reads premises from scope. For example, prove a
+constructor inequality with `have ... by close();` before applying
+a theorem that requires it. Expansion retains that proof as a separate `have` (`mdtests/theorem_apply_retains_constructor_inequality.md`).
 
 ## Pure, fixed-state, and execution proofs
 
@@ -111,25 +124,29 @@ proofs. Both can use simplification, theorem application, exact derivation,
 logical tactics, and proof-level `if`; a nested `have` proof cannot execute C
 or transform resources.
 
-In a pure theorem proof or a C postcondition proof, an introduced `int32`
-binder may shadow an earlier name. After `intro()`, `x` names the newest
-binding and `outer.x` names the previous binding of `x`; `outer.outer.x`
-names the one before that. In a C postcondition, the outer name can refer to
-the function parameter. The qualifier resolves to the retained binder
-identity, including in a nested `have` and in its checked expansion. A
-qualifier with no corresponding enclosing binding is rejected. A `have`
-written after `intro()` stays inside that postcondition's binder scope.
+Use `intro() { ... }` to prove an implication under its antecedent or to
+introduce a universal's variable using its written name. Use
+`intro(name) { ... }` to choose the variable's name. The block proves the
+focused goal. Its variables and assumptions are local to the braces, so a
+grouped postcondition proof can work on the next claim after the block.
+
+In a pure theorem or postcondition proof, a universal binder may shadow an
+earlier name. Inside the block, `x` names the newest binding, `outer.x` names
+the previous binding of `x`, and `outer.outer.x` names the one before that.
+In a C postcondition, the outer name can be the function parameter. The
+qualifier keeps that binder identity in nested proofs and checked expansion.
 
 A proof binder may reuse a name. The newest binding of a name wins wherever
 the name is read, until the block that binds it ends: a value bound by
-`let { ... } = unfold(...)`, `obtain`, `intro() as`, a call or step result, or
+`let { ... } = unfold(...)`, `obtain`, `intro(name) { ... }`, a call or step result, or
 a `match` arm hides a fact named by `have` and a resource instance of the same
-spelling, so a citation, a value and a resource argument all read the same
+name, so a citation, a value and a resource argument all read the same
 binding (`mdtests/intro_as_hides_a_fact_name.md`). One name cannot be hidden:
 in an execution proof, a proof binder may not take the name of a C parameter
 or C object, since `step()` and `at(...)` keep reading the program's variable.
-`intro()` and `intro() as` are the exception described above, and reach the
-parameter through `outer.`.
+An `intro()` block can introduce a quantifier variable that shadows a
+parameter. The parameter remains accessible in the
+block through `outer.`.
 
 Whichever kind it is, a proposition a step writes down is lowered against the
 premises in scope where it is written: the claim's own `requires` and every
@@ -153,17 +170,23 @@ the current parameter values; `apply(ih(...))` is what turns it into one.
 An execution proof carries a C frontier. The execution vocabulary is:
 
 - `mark name;` to name the current state for later `at(name, ...)` expressions;
+- `let name = <point>;` to name a program point, such as `statement(1).entry`,
+  for later `at(name, ...)` expressions; each use reads that point exactly as
+  if it were written there, and the name ends with its block like any proof
+  binder (`mdtests/a_point_let_names_a_program_point_for_at.md`,
+  `mdtests/a_point_let_ends_with_its_proof_if_arm.md`);
 - `step()` for one simple deterministic transition;
-- `execute_until(statement(N))` for a forward prefix;
-- `execute()` for the remainder of the function;
-- `branch ensuring { ... } then { ... } else { ... }` for the C `if` at
+- `step_until(point)` for a forward prefix, up to a statement, region,
+  loop, assignment, read, back edge, or `function.exit`, never splitting;
+- `branch ensuring { ... } { true => { ... } false => { ... } }` for the C `if` at
   the frontier and its single joined continuation; and
 - `loop { ... }` for the C loop exactly at the current frontier.
 
 Proof-level `if` splits reasoning; it does not execute a C `if`. Frontier-local
 `branch` temporarily proves both C arms and then restores one current state.
 A mark remembers a state the proof has already reached; it does not move the
-frontier and is not an `execute_until` target.
+frontier and is not a `step_until` target. The implicit tail runs what the
+script leaves.
 
 Sequential early returns can be proved one case after another: in each
 proof `if` the returning arm reaches function exit, and the tactics after the
@@ -175,14 +198,17 @@ returns expand and check again. Nesting the next case inside the continuing
 `else` arm is checked the same way, and the parser reads those `else` chains
 iteratively, but every return then adds a delimiter level, and source nesting
 is limited to 128. The driver still bounds active recursive regions at depth
-11; its diagnostic reports that recursion bound rather than counting every
-written `else` block.
+11 and reports `unsupported` when a proof exceeds it. A `have` can
+move proposition-only work out of an execution region. Removing the depth
+restriction requires checking nested execution regions with an explicit
+stack that retains each region's frontier and join, extending the iterative
+handling already used for sequential early returns.
 
 An execution proof may name the C body's own locals, not only the function's
 parameters. A local of struct-pointer type is a memory base there, so
 `have p->value == root->value` addresses `struct cell`'s layout exactly as a
 parameter would (`mdtests/struct_pointer_local_has_a_layout.md`); a parameter
-of the same spelling wins, because a contract is written against the
+of the same name wins, because a contract is written against the
 signature. A local the execution has not assigned yet has no value at the
 frontier, and naming it is refused by naming the local
 (`mdtests/have_names_a_local_before_its_assignment.md`).
@@ -193,22 +219,21 @@ frontier, and naming it is refused by naming the local
 into one arm per constructor, with the constructor equation and fresh field
 bindings on each arm's path. It may run at any frontier the proof has reached:
 at unchanged function entry, after executed statements, and inside a loop's
-`preserve` body.
+`maintain` body.
 
 An arm's bindings are in scope in every term the arm writes: `have` goals,
-theorem arguments and `using` premises, `instantiate`, `extract`, `rewrite`,
-`normalize() using`, the premises of a `simp() using` or `normalize() using`
-inside a `have` body (`mdtests/have_body_simp_using_names_an_arm_binding.md`),
+theorem arguments and `deduce` premises, `instantiate`, `rewrite`,
+and the premises of a `deduce` inside a `have` body (`mdtests/have_body_deduce_names_an_arm_binding.md`),
 the clauses of a `loop` written inside the arm
 (`mdtests/loop_clause_reads_arm_bindings.md`), and that loop's `initialize` and
-`preserve` bodies (`mdtests/loop_phase_body_reads_arm_bindings.md`). A name that a `have` goal can see is a theorem
+`maintain` bodies (`mdtests/loop_phase_body_reads_arm_bindings.md`). A name that a `have` goal can see is a theorem
 argument at the same point; `mdtests/theorem_argument_arm_binding.md` and
 `mdtests/theorem_argument_arm_binding_algebraic.md` pin the pointer, integer,
 and model cases.
 
 A binding declared `struct ...*` is also a memory base in the arm, as it is in
 a resource arm: `id->word` names the cell the arm's own `fact p == id`
-identifies with `p->word`, and either spelling may be read in a goal
+identifies with `p->word`, and either form may be read in a goal
 (`mdtests/egraph_resource_pointer_load_alias.md`). A binding of any other
 declared type is refused as a field base, naming the type it was given.
 
@@ -216,12 +241,12 @@ declared type is refused as a field base, naming the type it was given.
 ```click
 step();
 match c.model {
-    Maybe::None => { contradiction(c.model == Maybe::None); },
+    Maybe::None => { close(); },
     Maybe::Some(value) => {
         unfold(c);
-        execute();
+        step_until(function.exit);
         let c = fold(cell(node), { model: Maybe::Some(value) });
-        simp();
+        close();
     },
 }
 ```
@@ -249,24 +274,19 @@ arm of an entry `match`).
 
 The split also reads what the premises standing at that frontier force on the
 scrutinee's instance. A path fact that refutes an arm's own fact says the
-model is not that constructor, so the arm closes by `contradiction` on the
-model; when refutation leaves one field-free arm, the split hands the path
+model is not that constructor, giving the arm `false`; when refutation leaves one field-free arm, the split hands the path
 that constructor. See [resources](resources.md) for the rule and
 `mdtests/loop_body_refutes_an_unfolded_child.md` for a body that decides an
 unfolded child this way.
 
-The `contradiction` need not be the arm's only tactic. It closes the path it
-stands on wherever it is reached, so an arm may run a `have`, a resource
-unfold, or any other checked operation first to bring the refuting fact into its own
-spelling, and then close. Nothing written after it on that path is executed or
-proved (`mdtests/do_while_returns_rebound_resources.md`, whose loop body's
-`Empty` arm unfolds the binder and then closes by `contradiction`). In a
-`match` at the function's own level, whose arms otherwise each have to reach
-function exit, the bridge may not run C: `have`s, unfolds and theorem
-applications, then the `contradiction`. The arm is then excluded like one whose
-only tactic is the `contradiction`, from the facts its bridge reached
-(`mdtests/function_match_arm_closes_by_contradiction_after_a_have.md`,
-`mdtests/function_match_arm_closes_by_contradiction_after_an_unfold.md`).
+An execution `match` arm or a path inside loop `maintain` can end with
+`close()` when the path already holds `false`. An unfold can establish
+`false` by publishing a fact opposite to one already held. The closed path
+owes no function outcome or loop back-edge proof. At a function-level
+`match`, put any fact-only steps before the terminal `close()`, such as
+`have`, `unfold`, or a theorem application
+(`mdtests/function_match_arm_closes_by_contradiction_after_an_unfold.md`,
+`mdtests/do_while_returns_rebound_resources.md`).
 
 ## Naming a call result
 
@@ -279,11 +299,11 @@ result form names the call's value:
 
 <!-- verified-example: mdtests/call_result_in_condition.md -->
 ```click
-let { result: r } = step(classify, { });
+let { result: r } = step(classify);
 ```
 
-`r` is then an ordinary value name in `have`, `rewrite`, `normalize() using`,
-and `simp` premises, on both sides of the `branch` that spells the C `if`. It
+`r` is then an ordinary value name in `have`, `rewrite`, and `deduce`
+premises, on both sides of the `branch` written at the C `if`. It
 denotes the value the call returned, so it keeps its meaning after later
 statements. Naming the result of a call whose result the C discards is an
 error, as is reusing a name that is already a C local or a proof-local
@@ -295,16 +315,17 @@ return expression.
 ## Expansion and diagnosis
 
 `click expand` replaces a selected smart tactic with a checked explicit proof.
-When a post-execution tactic needs different proofs on different paths,
-expansion may also replace the preceding execution script with its explicit
-certificate. Each proof stays in the branch where it was checked, so a loop's
-earlier guards are not evaluated again at function exit.
+When the implicit tail splits into several paths, expansion writes its steps
+and splits, and each path's closing proof in that path's own arm. Each proof
+stays in the branch where it was checked, so a loop's earlier guards are not
+evaluated again at function exit.
 A post-execution `have` retains its established fact for later tactics. Smart
-proofs recheck snapshot-qualified premise spellings, so a statement snapshot
-recorded again by a loop cannot substitute a different fact for an earlier one.
-A trailing `close_invariants` shared by several preservation paths can likewise
-expand the preceding preservation script, placing each explicit closer in its
-own branch. The loop's initialization and the script after the loop stay written.
+proofs recheck `at(...)`-qualified premise raisings, so when a loop records a
+statement's point again, the new state cannot substitute a different fact for
+an earlier one.
+A back-edge closure shared by several preservation paths can likewise
+expand the preceding preservation script, placing each path's closing `have`s
+in its own branch. The loop's initialization and the script after the loop stay written.
 `click profile` identifies slow tactics and distinguishes smart automation from
 simple leaves. `click audit` checks that smart tactics across a project expand
 into source that verifies normally. Use this workflow only after the
@@ -314,9 +335,9 @@ extract a partial result from a proof whose later tactics fail.
 A `have` whose body neither closes the goal nor reports a failure of its own is
 a declined body, and the message names the goal and what declined: the written
 step, or "its body ran to the end with the goal still open", or that the body's
-shape is not one the checked driver runs. The last case is usually a `simp()`
-with something written after it; `simp()` closes a goal and is checked only as a
-body's last step (`mdtests/have_body_declines_names_the_goal.md`).
+shape is not one the checked driver runs. The last case is usually a `close()`
+with something written after it; `close()` closes a goal and is checked only as
+a body's last step (`mdtests/have_body_declines_names_the_goal.md`).
 
 The [proof tactics reference](../reference/tactics/index.md) is the exhaustive inventory
 and compatibility guide; start with its

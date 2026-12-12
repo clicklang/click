@@ -47,10 +47,71 @@ about char*, float64, or malloc into the kernel.
 
 ## Only humans may edit the content above this point. AIs may edit below this point.
 
-## Verify a C function
+## Hello, world
 
-Click proves properties of existing C. You write the claims and proofs in a
-`.click` sidecar next to the C; the C itself stays as it is.
+Click checks C against a contract in a separate `.click` file. Start with
+the original hello-world program from Kernighan and Ritchie.
+
+```c filename=hello.c
+#include <stdio.h>
+
+main()
+{
+    printf("hello, world\n");
+}
+```
+
+```click filename=hello.click
+verifying "hello.c";
+import click::c::stdio::{stream, write_requests, format_output};
+
+int32 main() {
+    owns out: stream(stdout);
+    ensures write_requests(out.write_history)
+        == List::Cons(b"hello, world\n", List::Nil);
+} by {
+    step();
+    have out.write_history == List::Cons(
+        WriteAttempt::Attempt(format_output(main.string_literal(0), 0u64, 13, List<VarArg>::Nil, FormatState::Text), statement(0).result),
+        List<WriteAttempt>::Nil) by close();
+    reveal(write_requests(List<WriteAttempt>::Nil));
+    reveal(write_requests(List::Cons(
+        WriteAttempt::Attempt(format_output(main.string_literal(0), 0u64, 13, List<VarArg>::Nil, FormatState::Text), statement(0).result),
+        List<WriteAttempt>::Nil)));
+    have format_output(main.string_literal(0), 0u64, 13, List<VarArg>::Nil, FormatState::Text) == b"hello, world\n" by close();
+    have write_requests(out.write_history) == List::Cons(b"hello, world\n", List::Nil) by {
+        rewrite(out.write_history, List::Cons(
+            WriteAttempt::Attempt(format_output(main.string_literal(0), 0u64, 13, List<VarArg>::Nil, FormatState::Text), statement(0).result),
+            List<WriteAttempt>::Nil));
+        rewrite(write_requests(List::Cons(
+            WriteAttempt::Attempt(format_output(main.string_literal(0), 0u64, 13, List<VarArg>::Nil, FormatState::Text), statement(0).result),
+            List<WriteAttempt>::Nil)), List::Cons(format_output(main.string_literal(0), 0u64, 13, List<VarArg>::Nil, FormatState::Text), write_requests(List<WriteAttempt>::Nil)));
+        rewrite(format_output(main.string_literal(0), 0u64, 13, List<VarArg>::Nil, FormatState::Text), b"hello, world\n");
+        rewrite(write_requests(List<WriteAttempt>::Nil), List<List<uint8>>::Nil);
+        close();
+    }
+}
+```
+
+```console
+$ click verify hello.click
+assumptions: loaded interface theorems -> stdout_non_null
+assumptions: main -> C library: printf, stdout
+3 selected proofs verified
+```
+
+Click supplies an open `stdout` stream at program startup. The contract
+checks that `main` makes one write attempt with the exact greeting, including
+the newline. A successful `printf` reports that the stream accepted all 13
+bytes. An I/O error can leave partial output, and buffered output can still
+fail when flushed. The C program ignores the return value.
+
+Try changing a letter in the C program and running Click again. The proof
+fails because the requested bytes differ from the contract.
+
+[Example files](examples/hello-world/)
+
+## Verify a return value
 
 ```c filename=clamp.c
 int clamp(int x, int lo, int hi) {
@@ -71,7 +132,7 @@ int32 clamp(int32 x, int32 lo, int32 hi) {
     requires lo <= hi;
     ensures lo <= result and result <= hi;
     ensures lo <= x and x <= hi implies result == x;
-} by auto();
+}
 ```
 
 ```console
@@ -81,7 +142,8 @@ $ click verify clamp.click
 
 The sidecar says that whenever `lo <= hi`, `clamp` returns a value in
 `[lo, hi]`, and returns `x` unchanged when it is already in range. Click also
-proves that the call has no undefined behavior. `by auto()` finds the proof.
+proves that the call has no undefined behavior. The omitted proof
+runs the function and closes both claims.
 Delete the `requires` line and verification fails: Click reports the
 `x < lo` path, where `lo` is returned even though it can exceed `hi`.
 
@@ -127,11 +189,24 @@ The `clicklang` crate is not published to crates.io.
 
 Click keeps its launcher and installed versions under `~/.click`. The launcher
 uses the nearest `.click-version` file for a project, then the global default.
-Use `click install 0.1.0` to add a version, `click use 0.1.0` to pin the
-current directory for the project, and `click default 0.1.0` to change the
-global fallback. Without either, Click runs the launcher version. `click versions`
-lists installed versions. A project can commit `.click-version` to share its
-pin with collaborators.
+`click upgrade` installs the latest release and makes it the global default.
+Use `click version add 0.1.0` to add a specific version, `click version use 0.1.0`
+to pin the current directory for the project, and `click version default 0.1.0`
+to change the global fallback. Without either, Click runs the launcher version.
+`click version list` lists installed versions, and `click version remove 0.1.0`
+removes one.
+
+C is built in. `click add cpp` and `click add rust` add the C++ and Rust front
+ends, which prepare compiler imports (C++ on Linux x86-64 and macOS arm64,
+Rust on Linux x86-64), to the version that
+runs; `click languages` lists them. A new version from `click upgrade` or
+`click version add` gets the same languages. To add them while installing, set
+`CLICK_LANGUAGES`:
+
+```sh
+curl --proto '=https' --tlsv1.2 -LsSf https://raw.githubusercontent.com/clicklang/click/master/install.sh | CLICK_LANGUAGES=cpp sh
+``` A project can commit `.click-version` to share its pin with
+collaborators.
 
 Set `CLICK_HOME` to choose a different install directory. Set
 `CLICK_RELEASE_REPOSITORY=owner/name` to install from another GitHub repository.
@@ -148,6 +223,8 @@ Click and is maintained by agents. The rendered reference also serves
   claim means and what it assumes.
 - [Frequently asked questions](docs/faq.md): setup, guarantees, coverage,
   proof failures, and contributions.
+- [Project setup skill](.agents/skills/project-setup/SKILL.md) for agents
+  setting up Click and verifying one function in an existing project.
 - [Your first proof](docs/concepts/first-proof.md): a guided first sidecar.
 - [Language reference](docs/reference/language/index.md): complete `.click`
   syntax.
@@ -156,8 +233,18 @@ Click and is maintained by agents. The rendered reference also serves
 - [Upstream integrations](integrations/README.md): bounded, reproducible
   claims about unchanged projects, including Bitcoin Core's `MoneyRange`.
 
-Build and serve the site locally with `scripts/install-tools.sh` once, then
-`scripts/mdbook-serve.sh` (it serves `http://localhost:3000`).
+Build and serve the reference locally with `scripts/install-tools.sh` once,
+then `scripts/mdbook-serve.sh` (it serves `http://localhost:3000`).
+
+Preview the guide with `scripts/guide-serve.sh`, which needs Node.js and serves
+`http://localhost:5173`. The site's configuration is in [site/](site/); its
+pages are the Markdown files in `guide/`, with `guide/index.md` as the home
+page.
+
+Public documentation hosting is paused until the guide and reference are ready
+to publish. The `site-preview` workflow builds them for validation only.
+`scripts/build-site.sh` builds the guide at the root and the reference under
+`reference/` locally into `target/click-pages`.
 
 ## Contributing
 

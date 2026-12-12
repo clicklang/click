@@ -1,4 +1,4 @@
-# Checked input facts retain their pre-call read snapshot
+# Checked input facts retain their pre-call read state
 
 The call accepts the disjunction from the known input value. The input
 proposition remains true of that old read, and cannot establish the same
@@ -14,13 +14,13 @@ void clear(int32* p) {
     owns p[0..1];
     requires p[0] > 0 or p[0] == 1;
     ensures p[0] == 0;
-} by { execute(); assumption(); simp(); }
+} by { step_until(function.exit); close(); close(); }
 void caller(int32* p) {
     owns p[0..1];
     requires p[0] == 1;
     ensures p[0] > 0 or p[0] == 1;
-} by { execute(); assumption(); simp(); }
+} by { step_until(function.exit); close(); close(); }
 ```
 ```expect
-fail: simp
+fail: checked outcome `close`
 ```

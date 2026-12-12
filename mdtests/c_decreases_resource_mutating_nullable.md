@@ -39,12 +39,12 @@ void list_destroy(struct node* node) {
 } by {
     if node == 0 {
         unfold(allocated_list(node));
-        execute();
-        simp();
+        step_until(function.exit);
+        close();
     } else {
         unfold(allocated_list(node));
-        execute();
-        simp();
+        step_until(function.exit);
+        close();
     }
 }
 ```

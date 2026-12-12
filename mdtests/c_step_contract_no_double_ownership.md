@@ -15,9 +15,9 @@ int32 invoke(void (*callback)(int32), int32 x) {
     owns Permit(x);
     produces Permit(x);
     ensures result == 0;
-} by { step(First); execute(); simp(); }
+} by { step(First); }
 ```
 
 ```expect
-fail: unverified claims: invoke.produces_0 `produces Permit(x)`
+fail: must return `Permit(x)` to satisfy `9:5 (in invoke)`
 ```

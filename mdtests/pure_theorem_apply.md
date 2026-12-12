@@ -11,8 +11,8 @@ theorem nonnegative_body(x: int32) {
     requires nonnegative(x);
 
     ensures x >= 0 by {
-        unfold(nonnegative);
-        simp();
+        reveal(nonnegative(x));
+        close();
     }
 }
 
@@ -21,7 +21,7 @@ theorem reuses_nonnegative_body(y: int32) {
 
     ensures y >= 0 by {
         apply(nonnegative_body(y));
-        simp();
+        close();
     }
 }
 ```

@@ -7,7 +7,7 @@ ranking member can compare, so the measure ranks by its Integer image
 `nat::to_integer_nonnegative` already states that image's nonnegativity, so the
 bundle's nonnegativity member is closed by construction. Only the decrease is
 owed, and `nat::to_integer_succ` turns the arm's `Nat::Succ` into the `+ 1` that
-`arithmetic` compares. The `Integer` form of the same loop is
+arithmetic compares. The `Integer` form of the same loop is
 `loop_measure_reads_a_model_function.md`.
 
 ```c filename=loop_measure_reads_a_nat_model_function.c
@@ -55,29 +55,28 @@ void countdown(int32 n) {
         decreases chain_nat(c.model);
         invariant n >= 0;
 
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             match c.model {
-                Chain::Nil => { contradiction(c.model == Chain::Nil); },
+                Chain::Nil => { close(); },
                 Chain::Link(rest_model) => {
                     have chain_nat(c.model) == Nat::Succ(chain_nat(rest_model)) by {
-                        rewrite(c.model == Chain::Link(rest_model));
-                        unfold(chain_nat(Chain::Link(rest_model)));
-                        normalize();
+                        rewrite(c.model, Chain::Link(rest_model));
+                        reveal(chain_nat(Chain::Link(rest_model)));
+                        close();
                     }
                     apply(nat::to_integer_succ(chain_nat(rest_model)));
                     have to_integer(chain_nat(c.model)) == to_integer(chain_nat(rest_model)) + 1 by {
-                        rewrite(chain_nat(c.model) == Nat::Succ(chain_nat(rest_model)));
-                        assumption();
+                        rewrite(chain_nat(c.model), Nat::Succ(chain_nat(rest_model)));
+                        close();
                     }
                     have to_integer(chain_nat(rest_model)) < to_integer(chain_nat(c.model)) by {
-                        arithmetic() using {
-                            to_integer(chain_nat(c.model)) == to_integer(chain_nat(rest_model)) + 1;
-                        };
+                        deduce(
+                            to_integer(chain_nat(c.model)) == to_integer(chain_nat(rest_model)) + 1
+                        );
                     }
                     let { rest: r } = unfold(c);
                     step();
-                    close_invariants();
                 },
             }
         }
@@ -85,7 +84,7 @@ void countdown(int32 n) {
     have n == 0;
     unfold(c);
     step();
-    simp();
+    close();
 }
 ```
 

@@ -26,12 +26,9 @@ int32 count(int32 n) {
     requires 1 <= n;
     decreases n;
     ensures result == 0;
-} by {
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: condition-certificate premise search did not derive `1 <= n - 1`
+fail: unproved obligation: `1 <= (n - 1) as int32`
 ```

@@ -23,9 +23,9 @@ void advance(int32* state) {
     ensures first.revision == old(first.revision) + 1;
 } by {
     unfold(first);
-    execute();
+    step_until(function.exit);
     let first = fold(Counter(), { model: old(first.model), revision: old(first.revision) + 1 });
-    simp();
+    close();
 }
 
 void advance_once(int32* state) {
@@ -36,8 +36,6 @@ void advance_once(int32* state) {
 } by {
     have c.revision < 500;
     step(advance, { first: c });
-    execute();
-    simp();
 }
 ```
 

@@ -15,9 +15,9 @@ verifying "int32_division_by_a_nonzero_divisor.c";
 int32 quotient(int32 x, int32 y) {
     requires y != 0;
     ensures result == x / y;
-} by { execute(); simp(); }
+}
 ```
 
 ```expect
-fail: undefined behavior: signed overflow (INT_MIN / -1
+fail: requires proof excluding signed overflow (INT_MIN / -1
 ```

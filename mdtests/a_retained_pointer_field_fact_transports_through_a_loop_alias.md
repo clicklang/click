@@ -4,8 +4,10 @@ The companion of `a_retained_child_read_frames_across_a_call_through_a_loop_alia
 that carries a fact about the field rather than the field's read: the input
 resource states `n->right == saved`, and the transport carries it across the
 setter call that retains `n->right`. With the input opened and re-folded before
-the loop, the fact before the call reads `n + 8` and the target after it reads
-`old(n) + 8`, the listed `n == old(n)` connecting them. The fact is a
+the loop, the fact is stated at the loop head. A small owned `saved_right`
+resource retains it across the body's stores; unfolding that resource states
+the preserved fact before the call. The explicit transport carries it on across
+the call. The fact is a
 pointer-value equality, and the transport once compared such facts only
 exactly, refusing what the two-step form (transport the read, then rewrite)
 proved.
@@ -35,6 +37,7 @@ void probe(struct node *g, struct node *n) {
 ```
 
 ```click
+import click::separation;
 verifying "retained_field_fact.c";
 
 resource word_at(p: struct node*) {
@@ -49,12 +52,24 @@ void set_word(struct node* m, struct node* p) {
     ensures true;
 } by {
     unfold(w);
-    execute();
+    step_until(function.exit);
     let after = fold(word_at(m), { tag: 0 });
 }
 
 spec enum Anchor {
     At(struct node*, struct node*, struct node*, int32)
+}
+
+spec enum SavedPointer { At(struct node*) }
+
+resource saved_right(n: struct node*) {
+    field value: SavedPointer;
+    match value {
+        SavedPointer::At(saved) => {
+            owns n->right;
+            fact n->right == saved;
+        },
+    }
 }
 
 resource frame(g: struct node*, n: struct node*) {
@@ -84,35 +99,48 @@ void probe(struct node* g, struct node* n) {
         Anchor::At(gg, nn, saved, tag) => {
             let { word: w } = unfold(state);
             let state = fold(frame(g,n), {
-                anchor: old(state.anchor)
-            }, { word: w });
+                anchor: old(state.anchor),
+                word: w
+            });
 
             loop {
                 owns state: frame(g,n);
                 invariant state.anchor == Anchor::At(gg, nn, saved, tag);
                 invariant n == old(n);
                 decreases 0;
-                initialize by { assumption(); }
-                preserve by {
+                initialize by { close(); }
+                maintain by {
                     let { word: w } = unfold(state);
+                    let kept = fold(saved_right(n), { value: SavedPointer::At(saved) });
                     step(); step(); step(); step(); step(); step();
+                    unfold(kept);
 
-                    mark before_call;
+                    have n->right == saved;
+                    let before_call = statement(0).statement(4).entry;
                     let { after: after } =
                         step(set_word, { w: w });
 
+                    have separate(at(before_call, w), memory(n->right)) by close();
+                    have contains(at(before_call, w), loop(0).statement(4).footprint) by close();
+                    apply(separation::contains_refl(memory(n->right)));
+                    apply(separation::separate_restrict(at(before_call, w), memory(n->right),
+                        loop(0).statement(4).footprint, memory(n->right)));
+                    have n->right == at(before_call, n->right) by {
+                        preserve(memory(n->right), loop(0).statement(4));
+                    }
+
                     have n->right == saved by {
-                        transport(at(before_call, n->right == saved), n->right == saved) using {
-                            at(before_call, n->right == saved);
-                            n == old(n);
-                        };
+                        have n->right == saved by {
+                            close();
+                        }
+                        close();
                     }
 
                     step(); step();
                 }
             }
 
-            execute(); assumption();
+            step_until(function.exit); close();
         },
     }
 }

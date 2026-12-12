@@ -1,22 +1,29 @@
 //! The carrier width of a machine-integer term.
 //!
-//! `Bitvector32Term` is the one term arena for every C integer and float
+//! `OldMachineTerm` is the one term arena for every C integer and float
 //! value, and it does not record a width. Width is implied: by the operator
-//! family (`Add` is 32-bit, `Int64Add` and `UInt64Add` are 64-bit), by a
+//! family (`Add` is 32-bit, `Binary` carries its 64-bit format), by a
 //! constant's shape, by a load's kind, and by a cast's or conversion's
 //! destination. Narrow values (8 and 16 bits, and `_Bool`) ride in the
 //! 32-bit carrier, and floats ride in the carrier of their bit width.
 //!
 //! This module infers that implied width and reports where a term disagrees
-//! with itself, with its `CValue` tag, or with the comparison it sits in. It
+//! with itself, with its `ProgramValue` tag, or with the comparison it sits in. It
 //! changes no representation: the rulings in `design/typed-indices.md`
 //! explain why the width stays implied and is checked here instead.
 
 use super::*;
+use crate::kernel::{CompareRelation, MachineBinaryOp, MachineOperandView, OverflowOperation};
+use crate::kernel::{MachineCastSpelling, cast_term};
 
 /// The width of the carrier a term's value occupies.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub(crate) enum CarrierWidth {
+    /// An 8-bit value of its own: an `int8` or `uint8` value, read, constant
+    /// or operator.
+    Bits8,
+    /// A 16-bit value of its own, a native narrow node.
+    Bits16,
     Bits32,
     Bits64,
     Bits128,
@@ -25,7 +32,9 @@ pub(crate) enum CarrierWidth {
 impl CarrierWidth {
     fn of_bits(bits: u32) -> Self {
         match bits {
-            0..=32 => Self::Bits32,
+            0..=8 => Self::Bits8,
+            9..=16 => Self::Bits16,
+            17..=32 => Self::Bits32,
             33..=64 => Self::Bits64,
             _ => Self::Bits128,
         }
@@ -35,35 +44,42 @@ impl CarrierWidth {
         Self::of_bits(integer_type.format().bits())
     }
 
-    fn of_load(kind: LoadKind) -> Self {
+    /// The width of a node of `format`: [`Self::of_machine_type`].
+    pub(crate) fn native(format: MachineIntegerType) -> Self {
+        Self::of_machine_type(format)
+    }
+
+    pub(in crate::kernel) fn of_load(kind: LoadKind) -> Self {
         match kind {
-            LoadKind::Int8
-            | LoadKind::UInt8
-            | LoadKind::Int16
-            | LoadKind::UInt16
-            | LoadKind::Bits32
-            | LoadKind::Float32 => Self::Bits32,
-            LoadKind::Bits64 | LoadKind::Float64 => Self::Bits64,
+            LoadKind::Int8 | LoadKind::UInt8 => Self::Bits8,
+            LoadKind::Int16 | LoadKind::UInt16 => Self::Bits16,
+            LoadKind::Int32 | LoadKind::UInt32 | LoadKind::Float32 => Self::Bits32,
+            LoadKind::Bits64
+            | LoadKind::Algebraic(_)
+            | LoadKind::Float64
+            | LoadKind::SliceCount => Self::Bits64,
             LoadKind::Int128 | LoadKind::UInt128 => Self::Bits128,
         }
     }
 
     /// The carrier a value of this tag occupies, or `None` for a value that
     /// is not a machine scalar.
-    pub(crate) fn of_value(value: &CValue) -> Option<Self> {
+    pub(crate) fn of_value(value: &ProgramValue) -> Option<Self> {
         Some(match value.numeric_value() {
-            CValue::PointerInteger(_) => unreachable!("numeric projection"),
-            CValue::Bool(_)
-            | CValue::Int8(_)
-            | CValue::Int16(_)
-            | CValue::Int32(_)
-            | CValue::UInt8(_)
-            | CValue::UInt16(_)
-            | CValue::UInt32(_)
-            | CValue::Float32(_) => Self::Bits32,
-            CValue::Int64(_) | CValue::UInt64(_) | CValue::Float64(_) => Self::Bits64,
-            CValue::Int128(_) | CValue::UInt128(_) => Self::Bits128,
-            CValue::Void | CValue::Pointer(_) | CValue::Parameter(_) => return None,
+            ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
+            // A `Bool` travels as its 8-bit cast `b as uint8` (rule C1).
+            ProgramValue::Bool(_) | ProgramValue::Int8(_) | ProgramValue::UInt8(_) => Self::Bits8,
+            ProgramValue::Int16(_) | ProgramValue::UInt16(_) => Self::Bits16,
+            ProgramValue::Int32(_) | ProgramValue::UInt32(_) | ProgramValue::Float32(_) => {
+                Self::Bits32
+            }
+            ProgramValue::Int64(_) | ProgramValue::UInt64(_) | ProgramValue::Float64(_) => {
+                Self::Bits64
+            }
+            ProgramValue::Int128(_) | ProgramValue::UInt128(_) => Self::Bits128,
+            ProgramValue::Void | ProgramValue::Pointer(_) | ProgramValue::Parameter(_) => {
+                return None;
+            }
         })
     }
 }
@@ -71,7 +87,7 @@ impl CarrierWidth {
 /// A place where a term's implied widths disagree.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct WidthMismatch {
-    /// The node whose operand or context disagrees, e.g. `Int64Add`.
+    /// The node whose operand or context disagrees, e.g. `64-bit operator`.
     pub(crate) site: &'static str,
     pub(crate) expected: CarrierWidth,
     pub(crate) found: CarrierWidth,
@@ -88,6 +104,19 @@ impl std::fmt::Display for WidthMismatch {
 }
 
 type WidthResult = Result<Option<CarrierWidth>, WidthMismatch>;
+
+#[cfg(test)]
+thread_local! {
+    /// The nodes [`term_width`] and [`root_width`] have read on this thread,
+    /// so a scaling test can bound the width reads of a hot path.
+    pub(crate) static WIDTH_NODE_READS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts one node read by a width reader (tests only).
+fn note_width_read() {
+    #[cfg(test)]
+    WIDTH_NODE_READS.with(|reads| reads.set(reads.get() + 1));
+}
 
 thread_local! {
     /// While `condition_variable_widths` runs, the width each variable meets
@@ -109,11 +138,36 @@ fn note_variable(variable: Variable, width: CarrierWidth) -> Result<(), WidthMis
 /// The width each variable of a condition is used at, or the first place
 /// the condition's widths disagree. A variable used at two widths within the
 /// one condition is such a place.
+#[cfg(test)]
 pub(crate) fn condition_variable_widths(
-    condition: &ConditionTerm,
+    condition: &StoredConditionTerm,
+) -> Result<Vec<(Variable, CarrierWidth)>, WidthMismatch> {
+    collect_condition_variable_widths(|| stored_condition_width_mismatch(condition))
+}
+
+pub(crate) fn comparison_variable_widths(
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    operands: [&OldMachineTerm; 2],
+) -> Result<Vec<(Variable, CarrierWidth)>, WidthMismatch> {
+    collect_condition_variable_widths(|| {
+        comparison_width_mismatch(format, relation, operands.map(Some))
+    })
+}
+
+pub(crate) fn overflow_variable_widths(
+    format: MachineIntegerType,
+    operation: OverflowOperation,
+    operands: [MachineOperandView<'_>; 2],
+) -> Result<Vec<(Variable, CarrierWidth)>, WidthMismatch> {
+    collect_condition_variable_widths(|| overflow_width_mismatch(format, operation, operands))
+}
+
+fn collect_condition_variable_widths(
+    mismatch: impl FnOnce() -> Option<WidthMismatch>,
 ) -> Result<Vec<(Variable, CarrierWidth)>, WidthMismatch> {
     let previous = COLLECTED.with(|collected| collected.replace(Some(Vec::new())));
-    let mismatch = condition_width_mismatch(condition);
+    let mismatch = mismatch();
     let mut widths = COLLECTED
         .with(|collected| collected.replace(previous))
         .unwrap_or_default();
@@ -142,9 +196,9 @@ pub(crate) fn variable_conflict(first: CarrierWidth, found: CarrierWidth) -> Wid
 fn expect(
     site: &'static str,
     expected: CarrierWidth,
-    term: &Bitvector32Term,
+    term: &OldMachineTerm,
 ) -> Result<(), WidthMismatch> {
-    if let Bitvector32Term::Variable(variable) = term {
+    if let Some(variable) = term.written_variable() {
         return note_variable(*variable, expected);
     }
     match term_width(term)? {
@@ -157,11 +211,56 @@ fn expect(
     }
 }
 
-fn operands(site: &'static str, width: CarrierWidth, terms: &[&Bitvector32Term]) -> WidthResult {
+fn operands(site: &'static str, width: CarrierWidth, terms: &[&OldMachineTerm]) -> WidthResult {
     for term in terms {
         expect(site, width, term)?;
     }
     Ok(Some(width))
+}
+
+/// The width of a format-carrying operator ([`OldMachineTerm::RetainedBinary`],
+/// [`OldMachineTerm::RetainedUnary`]) other than a 32-bit one: the 64-bit formats,
+/// and the 8- and 16-bit formats' native sign-free operators
+/// (`+ - * & | ^ <<` and `~`, [`is_native_narrow_operator`]). A node at any
+/// other format, or a narrow node of another operator, is malformed, and is
+/// reported as a 64-bit operator meeting the format's width.
+fn machine_operator_width(
+    site: &'static str,
+    format: MachineIntegerType,
+    narrow_operator: bool,
+) -> Result<CarrierWidth, WidthMismatch> {
+    match format {
+        MachineIntegerType::Int64 | MachineIntegerType::UInt64 => Ok(CarrierWidth::Bits64),
+        MachineIntegerType::Int8
+        | MachineIntegerType::UInt8
+        | MachineIntegerType::Int16
+        | MachineIntegerType::UInt16
+            if narrow_operator =>
+        {
+            Ok(CarrierWidth::native(format))
+        }
+        _ => Err(WidthMismatch {
+            site,
+            expected: CarrierWidth::Bits64,
+            found: CarrierWidth::native(format),
+        }),
+    }
+}
+
+/// Whether an 8- or 16-bit format has a native node for `op`: the sign-free
+/// operators `+ - * & | ^ <<` (decision G4). Division, remainder and right
+/// shifts read a sign and stay promoted for now.
+pub(crate) fn is_native_narrow_operator(op: MachineBinaryOp) -> bool {
+    matches!(
+        op,
+        MachineBinaryOp::Add
+            | MachineBinaryOp::Subtract
+            | MachineBinaryOp::Multiply
+            | MachineBinaryOp::BitwiseAnd
+            | MachineBinaryOp::BitwiseOr
+            | MachineBinaryOp::BitwiseXor
+            | MachineBinaryOp::ShiftLeft
+    )
 }
 
 /// Unifies two widths that must agree, such as the arms of an `If`.
@@ -184,40 +283,39 @@ fn unify(
 /// The carrier width a term implies, `None` where nothing in the term fixes
 /// it (a bare variable, a pointer address, a function application), or the
 /// first place its widths disagree.
-pub(crate) fn term_width(term: &Bitvector32Term) -> WidthResult {
-    use Bitvector32Term as T;
+pub(crate) fn term_width(term: &OldMachineTerm) -> WidthResult {
+    use OldMachineTerm as T;
+    note_width_read();
     use CarrierWidth::{Bits32, Bits64};
     match term {
-        T::Constant(_) => Ok(Some(Bits32)),
-        T::Int64Constant(_) | T::UInt64Constant(_) => Ok(Some(Bits64)),
-        T::MachineIntegerConstant(constant) => {
-            Ok(Some(CarrierWidth::of_bits(constant.format().bits())))
+        // A slice application's count is a `usize`.
+        T::SharedLeaf(_) | T::PureApplicationCount(_) => Ok(Some(Bits64)),
+        T::RetainedLiteral(leaf) => Ok(Some(CarrierWidth::of_machine_type(leaf.literal_bits().0))),
+
+        T::RetainedVariable(_) | T::IntegerAddress(_, _) => Ok(None),
+        crate::kernel::binary_bitvector32_term!(l, r) => {
+            operands("32-bit operator", Bits32, &[l, r])
         }
-        T::Variable(_) | T::PointerAddress(_, _) => Ok(None),
-        T::Add(l, r)
-        | T::Subtract(l, r)
-        | T::Multiply(l, r)
-        | T::Divide(l, r)
-        | T::UnsignedDivide(l, r)
-        | T::Remainder(l, r)
-        | T::UnsignedRemainder(l, r)
-        | T::ShiftLeft(l, r)
-        | T::ArithmeticShiftRight(l, r)
-        | T::LogicalShiftRight(l, r)
-        | T::BitwiseAnd(l, r)
-        | T::BitwiseOr(l, r)
-        | T::BitwiseXor(l, r) => operands("32-bit operator", Bits32, &[l, r]),
-        T::BitwiseNot(value) => operands("32-bit operator", Bits32, &[value]),
+        crate::kernel::OldMachineTerm::RetainedUnary(unary)
+            if unary.parts().0.format().bits() == 32 =>
+        {
+            let value = unary.written_child();
+            operands("32-bit operator", Bits32, &[value])
+        }
         T::If {
             condition,
             then_term,
             else_term,
         } => {
-            condition_width_mismatch(condition).map_or(Ok(()), Err)?;
+            stored_condition_width_mismatch(condition).map_or(Ok(()), Err)?;
             let width = unify("If arms", term_width(then_term)?, term_width(else_term)?)?;
             if let Some(width) = width {
-                expect("If arms", width, then_term)?;
-                expect("If arms", width, else_term)?;
+                if let Some(variable) = then_term.written_variable() {
+                    note_variable(*variable, width)?;
+                }
+                if let Some(variable) = else_term.written_variable() {
+                    note_variable(*variable, width)?;
+                }
             }
             Ok(width)
         }
@@ -242,10 +340,17 @@ pub(crate) fn term_width(term: &Bitvector32Term) -> WidthResult {
         T::IntegerToMachine { destination, .. } => {
             Ok(Some(CarrierWidth::of_machine_type(*destination)))
         }
-        T::MachineIntegerCast {
+        // Rule C1: the cast's carrier is its format's; its operand is a
+        // condition, whose own widths are checked.
+        T::BoolCast { to, value } => {
+            stored_condition_width_mismatch(value).map_or(Ok(()), Err)?;
+            Ok(Some(CarrierWidth::of_machine_type(*to)))
+        }
+        T::Cast {
+            spelling: MachineCastSpelling::Generic,
             value,
-            source,
-            destination,
+            from: source,
+            to: destination,
         } => {
             expect(
                 "MachineIntegerCast operand",
@@ -254,111 +359,307 @@ pub(crate) fn term_width(term: &Bitvector32Term) -> WidthResult {
             )?;
             Ok(Some(CarrierWidth::of_machine_type(*destination)))
         }
-        T::Int64From32(value)
-        | T::UInt64From32(value)
-        | T::Int64FromUInt32(value)
-        | T::UInt64FromInt32(value) => {
+        cast_term!(Int64From32, value)
+        | cast_term!(UInt64From32, value)
+        | cast_term!(Int64FromUInt32, value)
+        | cast_term!(UInt64FromInt32, value) => {
             expect("32-to-64-bit conversion", Bits32, value)?;
             Ok(Some(Bits64))
         }
-        T::UInt32From64(value) => {
+        cast_term!(UInt32From64, value) => {
             expect("64-to-32-bit conversion", Bits64, value)?;
             Ok(Some(Bits32))
         }
-        T::UInt64FromInt64(value) => operands("64-bit conversion", Bits64, &[value]),
-        T::Int64Add(l, r)
-        | T::Int64Subtract(l, r)
-        | T::Int64Multiply(l, r)
-        | T::Int64Divide(l, r)
-        | T::Int64Remainder(l, r)
-        | T::Int64BitwiseAnd(l, r)
-        | T::Int64BitwiseOr(l, r)
-        | T::Int64BitwiseXor(l, r)
-        | T::UInt64Add(l, r)
-        | T::UInt64Subtract(l, r)
-        | T::UInt64Multiply(l, r)
-        | T::UInt64Divide(l, r)
-        | T::UInt64Remainder(l, r)
-        | T::UInt64BitwiseAnd(l, r)
-        | T::UInt64BitwiseOr(l, r)
-        | T::UInt64BitwiseXor(l, r) => operands("64-bit operator", Bits64, &[l, r]),
-        // A shift count is its own operand: C promotes it separately.
-        T::Int64ShiftLeft(value, count)
-        | T::Int64ArithmeticShiftRight(value, count)
-        | T::UInt64ShiftLeft(value, count)
-        | T::UInt64LogicalShiftRight(value, count) => {
-            term_width(count)?;
-            operands("64-bit shift", Bits64, &[value])
+        cast_term!(UInt64FromInt64, value) => operands("64-bit conversion", Bits64, &[value]),
+        T::RetainedBinary {
+            format,
+            op,
+            left,
+            right,
+        } => {
+            let width = machine_operator_width(
+                "format-carrying binary operator",
+                *format,
+                is_native_narrow_operator(*op),
+            )?;
+            let (site, shift_site) = if width == Bits64 {
+                ("64-bit operator", "64-bit shift")
+            } else {
+                ("narrow operator", "narrow shift")
+            };
+            // A shift count is its own operand: C promotes it separately.
+            // A native narrow shift's count is a 32-bit word (rule N).
+            if matches!(op, MachineBinaryOp::ShiftLeft | MachineBinaryOp::ShiftRight) {
+                if width == Bits64 {
+                    term_width(right)?;
+                } else {
+                    expect("narrow shift count", Bits32, right)?;
+                }
+                operands(shift_site, width, &[left])
+            } else {
+                operands(site, width, &[left, right])
+            }
         }
-        T::Int64BitwiseNot(value) | T::UInt64BitwiseNot(value) => {
-            operands("64-bit operator", Bits64, &[value])
+        T::RetainedUnary(unary) => {
+            let (format, op, _) = unary.parts();
+            let width = machine_operator_width(
+                "format-carrying unary operator",
+                format,
+                op == crate::kernel::MachineUnaryOp::BitwiseNot,
+            )?;
+            let site = if width == Bits64 {
+                "64-bit operator"
+            } else {
+                "narrow operator"
+            };
+            operands(site, width, &[unary.written_child()])
         }
-        T::Float32Negate(value) => operands("float32 operator", Bits32, &[value]),
-        T::Float32Binary { left, right, .. } => {
-            operands("float32 operator", Bits32, &[left, right])
-        }
-        T::Float64Negate(value) => operands("float64 operator", Bits64, &[value]),
-        T::Float64Binary { left, right, .. } => {
-            operands("float64 operator", Bits64, &[left, right])
+        T::FloatArithmetic(operation) => {
+            let (site, width) = match operation.format() {
+                crate::kernel::KernelFloatType::Float32 => ("float32 operator", Bits32),
+                crate::kernel::KernelFloatType::Float64 => ("float64 operator", Bits64),
+            };
+            for operand in operation.written_operands() {
+                expect(site, width, operand)?;
+            }
+            Ok(Some(width))
         }
     }
 }
 
-/// Where a `CValue`'s term disagrees with its tag or with itself.
-pub(crate) fn value_width_mismatch(value: &CValue) -> Option<WidthMismatch> {
-    let expected = CarrierWidth::of_value(value)?;
-    let term = match value.numeric_value() {
-        CValue::PointerInteger(_) => unreachable!("numeric projection"),
-        CValue::Void | CValue::Pointer(_) | CValue::Parameter(_) => return None,
-        CValue::Bool(term)
-        | CValue::Int8(term)
-        | CValue::Int16(term)
-        | CValue::Int32(term)
-        | CValue::UInt8(term)
-        | CValue::UInt16(term)
-        | CValue::UInt32(term)
-        | CValue::Int64(term)
-        | CValue::UInt64(term)
-        | CValue::Int128(term)
-        | CValue::UInt128(term)
-        | CValue::Float32(term)
-        | CValue::Float64(term) => term,
-    };
-    expect(value_site(value), expected, term).err()
+/// The carrier width a term's root node fixes, read from that node alone:
+/// a constant by its shape, an operator or cast by its format or
+/// destination, a load by its kind. `None` where the root does not fix it (a
+/// variable, an application, an `If` or a fold, whose width lives in their
+/// operands). O(1): unlike [`term_width`], it checks no operand, so a hot
+/// path may call it once per interned node.
+pub(crate) fn root_width(term: &OldMachineTerm) -> Option<CarrierWidth> {
+    use OldMachineTerm as T;
+    note_width_read();
+    use CarrierWidth::{Bits32, Bits64};
+    Some(match term {
+        T::SharedLeaf(_) | T::PureApplicationCount(_) => Bits64,
+        T::RetainedLiteral(leaf) => CarrierWidth::of_machine_type(leaf.literal_bits().0),
+
+        T::RetainedVariable(_)
+        | T::IntegerAddress(_, _)
+        | T::If { .. }
+        | T::RangeFold { .. }
+        | T::PureFunctionApplication { .. }
+        | T::ClickFunctionApplication { .. }
+        | T::AlgebraicMatch { .. } => return None,
+        crate::kernel::binary_bitvector32_term!(_l, _r) => Bits32,
+        crate::kernel::OldMachineTerm::RetainedUnary(unary)
+            if unary.parts().0.format().bits() == 32 =>
+        {
+            Bits32
+        }
+        T::MemoryLoad(_, _, kind) => CarrierWidth::of_load(*kind),
+        T::IntegerToMachine { destination, .. } => CarrierWidth::of_machine_type(*destination),
+        T::BoolCast { to, .. } => CarrierWidth::of_machine_type(*to),
+        T::Cast {
+            spelling: MachineCastSpelling::Generic,
+            to: destination,
+            ..
+        } => CarrierWidth::of_machine_type(*destination),
+        cast_term!(Int64From32, _)
+        | cast_term!(UInt64From32, _)
+        | cast_term!(Int64FromUInt32, _)
+        | cast_term!(UInt64FromInt32, _)
+        | cast_term!(UInt64FromInt64, _) => Bits64,
+        cast_term!(UInt32From64, _) => Bits32,
+        T::RetainedBinary { format, .. } => CarrierWidth::native(*format),
+        T::RetainedUnary(unary) => CarrierWidth::native(unary.parts().0),
+        T::FloatArithmetic(operation) => match operation.format() {
+            crate::kernel::KernelFloatType::Float32 => Bits32,
+            crate::kernel::KernelFloatType::Float64 => Bits64,
+        },
+    })
 }
 
-/// A narrow value's constant outside its type's range: `int8` and `int16`
-/// constants ride sign-extended in the 32-bit carrier, `uint8`, `uint16` and
-/// `_Bool` zero-extended, so the carrier word of an in-range constant is one
-/// of those extensions. A symbolic narrow value is kept in range by the path
-/// facts its producer adds.
-pub(crate) fn narrow_constant_out_of_range(value: &CValue) -> Option<NarrowRangeViolation> {
-    let (site, term, low, high) = match value {
-        CValue::Bool(term) => ("CValue::Bool", term, 0, 1),
-        CValue::Int8(term) => ("CValue::Int8", term, i64::from(i8::MIN), i64::from(i8::MAX)),
-        CValue::UInt8(term) => ("CValue::UInt8", term, 0, i64::from(u8::MAX)),
-        CValue::Int16(term) => (
-            "CValue::Int16",
-            term,
-            i64::from(i16::MIN),
-            i64::from(i16::MAX),
-        ),
-        CValue::UInt16(term) => ("CValue::UInt16", term, 0, i64::from(u16::MAX)),
+/// Where a `ProgramValue`'s term disagrees with its tag or with itself.
+pub(crate) fn value_width_mismatch(value: &ProgramValue) -> Option<WidthMismatch> {
+    let expected = CarrierWidth::of_value(value)?;
+    // A successful retained check is sufficient for ordinary validation.
+    // The written walk still owns diagnostics and variable-width collection.
+    if !COLLECTED.with(|collected| collected.borrow().is_some())
+        && let Some((_, MachineOperandView::Shared(root))) =
+            value.numeric_value().written_integer_operand()
+        && matches!(retained_word64_width_mismatch(root), Some(None))
+    {
+        return None;
+    }
+    let term = crate::kernel::spec::program_value_bitvector_term(value)?;
+    expect(value_site(value), expected, &term).err()
+}
+
+/// Check retained arithmetic without naming any read. The outer option
+/// indicates whether the borrowed walk handled every operand.
+pub(in crate::kernel) fn retained_word64_width_mismatch(
+    root: &KernelTerm,
+) -> Option<Option<WidthMismatch>> {
+    use CarrierWidth::{Bits8, Bits16, Bits32, Bits64};
+    let (expected, site) = match root.ty() {
+        KernelType::Program(ProgramType::Int8) => (Bits8, "ProgramValue::Int8"),
+        KernelType::Program(ProgramType::UInt8) => (Bits8, "ProgramValue::UInt8"),
+        KernelType::Program(ProgramType::Int16) => (Bits16, "ProgramValue::Int16"),
+        KernelType::Program(ProgramType::UInt16) => (Bits16, "ProgramValue::UInt16"),
+        KernelType::Program(ProgramType::Int32) => (Bits32, "ProgramValue::Int32"),
+        KernelType::Program(ProgramType::UInt32) => (Bits32, "ProgramValue::UInt32"),
+        KernelType::Program(ProgramType::Int64) => (Bits64, "ProgramValue::Int64"),
+        KernelType::Program(ProgramType::UInt64) => (Bits64, "ProgramValue::UInt64"),
         _ => return None,
     };
-    let Bitvector32Term::Constant(bits) = term else {
-        return None;
-    };
-    // Signed tags read the carrier word as signed, unsigned ones as unsigned.
-    let value = if low < 0 {
-        i64::from(*bits as i32)
-    } else {
-        i64::from(*bits)
-    };
-    (value < low || value > high).then_some(NarrowRangeViolation { site, bits: *bits })
+    let mut pending = vec![(root, expected, site)];
+    let mut visited = std::collections::HashSet::new();
+    while let Some((node, expected, site)) = pending.pop() {
+        let node = node.retained_observation_producer();
+        if !visited.insert((node.id(), expected)) {
+            continue;
+        }
+        note_width_read();
+        let found = match node.node() {
+            KernelTermNode::MachineBinary {
+                format,
+                operator,
+                arguments: [left, right],
+            } if !matches!(
+                operator,
+                MachineBinaryOp::ShiftLeft | MachineBinaryOp::ShiftRight
+            ) =>
+            {
+                let width = if format.format().bits() == 32 {
+                    Bits32
+                } else {
+                    match machine_operator_width(
+                        "format-carrying binary operator",
+                        *format,
+                        is_native_narrow_operator(*operator),
+                    ) {
+                        Ok(width) => width,
+                        Err(mismatch) => return Some(Some(mismatch)),
+                    }
+                };
+                let operand_site = match width {
+                    Bits32 => "32-bit operator",
+                    Bits64 => "64-bit operator",
+                    _ => "narrow operator",
+                };
+                pending.extend([(right, width, operand_site), (left, width, operand_site)]);
+                width
+            }
+            KernelTermNode::MachineCast {
+                encoding,
+                source,
+                destination,
+                operand,
+            } => {
+                let operand_site = match encoding {
+                    MachineCastSpelling::Generic => "MachineIntegerCast operand",
+                    MachineCastSpelling::UInt32From64 => "64-to-32-bit conversion",
+                    MachineCastSpelling::UInt64FromInt64 => "64-bit conversion",
+                    _ => "32-to-64-bit conversion",
+                };
+                pending.push((
+                    operand,
+                    CarrierWidth::of_machine_type(*source),
+                    operand_site,
+                ));
+                CarrierWidth::of_machine_type(*destination)
+            }
+            KernelTermNode::MemoryLoad { kind, .. } => CarrierWidth::of_load(*kind),
+            kind => match kind.written_word_slot() {
+                Some(WrittenWordSlot::Compound(compound)) => {
+                    if let Some(mismatch) =
+                        written_cast_width_mismatch(compound.parts(), expected, site)?
+                    {
+                        return Some(Some(mismatch));
+                    }
+                    continue;
+                }
+                Some(WrittenWordSlot::Read(read, _)) => {
+                    CarrierWidth::of_load(read.written_read_parts().2)
+                }
+                _ => match MachineOperandView::Shared(node).written_leaf()? {
+                    WrittenMachineLeaf::Literal(format, _) => CarrierWidth::of_machine_type(format),
+                    WrittenMachineLeaf::ThreadHandle(_) => Bits64,
+                    WrittenMachineLeaf::Variable(_) => continue,
+                },
+            },
+        };
+        if found != expected {
+            return Some(Some(WidthMismatch {
+                site,
+                expected,
+                found,
+            }));
+        }
+    }
+    Some(None)
 }
 
-/// A narrow constant whose carrier word lies outside its type's range.
+fn written_cast_width_mismatch(
+    parts: &[WrittenCompoundPart],
+    mut expected: CarrierWidth,
+    mut site: &'static str,
+) -> Option<Option<WidthMismatch>> {
+    let (leaf, casts) = parts.split_last()?;
+    for part in casts {
+        let WrittenCompoundPart::Cast(encoding, source, destination) = part else {
+            return None;
+        };
+        let found = CarrierWidth::of_machine_type(*destination);
+        if found != expected {
+            return Some(Some(WidthMismatch {
+                site,
+                expected,
+                found,
+            }));
+        }
+        expected = CarrierWidth::of_machine_type(*source);
+        site = match encoding {
+            MachineCastSpelling::Generic => "MachineIntegerCast operand",
+            MachineCastSpelling::UInt32From64 => "64-to-32-bit conversion",
+            MachineCastSpelling::UInt64FromInt64 => "64-bit conversion",
+            _ => "32-to-64-bit conversion",
+        };
+    }
+    let found = match leaf {
+        WrittenCompoundPart::Leaf(WrittenWordSlot::Read(read, _)) => {
+            CarrierWidth::of_load(read.written_read_parts().2)
+        }
+        WrittenCompoundPart::Atom(atom) => match atom.leaf() {
+            WrittenMachineLeaf::Literal(format, _) => CarrierWidth::of_machine_type(format),
+            WrittenMachineLeaf::Variable(_) => return Some(None),
+            WrittenMachineLeaf::ThreadHandle(_) => CarrierWidth::Bits64,
+        },
+        _ => return None,
+    };
+    Some((found != expected).then_some(WidthMismatch {
+        site,
+        expected,
+        found,
+    }))
+}
+
+/// A `_Bool` constant outside `0..=1`: a `Bool` rides zero-extended in a
+/// 32-bit carrier. An 8- or 16-bit value is a value of its own format, whose
+/// constant is in range by construction.
+pub(crate) fn narrow_constant_out_of_range(value: &ProgramValue) -> Option<NarrowRangeViolation> {
+    let ProgramValue::Bool(term) = value else {
+        return None;
+    };
+    // A `Bool` constant is the `uint8` constant 0 or 1 (rule C1).
+    let (MachineIntegerType::UInt8, bits) = term.written_literal_bits()? else {
+        return None;
+    };
+    (bits > 1).then_some(NarrowRangeViolation {
+        site: "ProgramValue::Bool",
+        bits: u32::try_from(bits).expect("an 8-bit constant"),
+    })
+}
+
+/// A `Bool` constant whose carrier word lies outside its range.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct NarrowRangeViolation {
     pub(crate) site: &'static str,
@@ -375,88 +676,146 @@ impl std::fmt::Display for NarrowRangeViolation {
     }
 }
 
-/// Every refusal for a value: its widths, then a narrow constant's range.
-pub(crate) fn value_mismatch(value: &CValue) -> Option<String> {
+/// Every refusal for a value: its widths, then a `Bool` constant's range.
+pub(crate) fn value_mismatch(value: &ProgramValue) -> Option<String> {
     value_width_mismatch(value)
         .map(|mismatch| mismatch.to_string())
         .or_else(|| narrow_constant_out_of_range(value).map(|violation| violation.to_string()))
 }
 
-fn value_site(value: &CValue) -> &'static str {
+fn value_site(value: &ProgramValue) -> &'static str {
     match value.numeric_value() {
-        CValue::PointerInteger(_) => unreachable!("numeric projection"),
-        CValue::Bool(_) => "CValue::Bool",
-        CValue::Int8(_) => "CValue::Int8",
-        CValue::Int16(_) => "CValue::Int16",
-        CValue::Int32(_) => "CValue::Int32",
-        CValue::UInt8(_) => "CValue::UInt8",
-        CValue::UInt16(_) => "CValue::UInt16",
-        CValue::UInt32(_) => "CValue::UInt32",
-        CValue::Int64(_) => "CValue::Int64",
-        CValue::UInt64(_) => "CValue::UInt64",
-        CValue::Int128(_) => "CValue::Int128",
-        CValue::UInt128(_) => "CValue::UInt128",
-        CValue::Float32(_) => "CValue::Float32",
-        CValue::Float64(_) => "CValue::Float64",
-        CValue::Void | CValue::Pointer(_) | CValue::Parameter(_) => "CValue",
+        ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
+        ProgramValue::Bool(_) => "ProgramValue::Bool",
+        ProgramValue::Int8(_) => "ProgramValue::Int8",
+        ProgramValue::Int16(_) => "ProgramValue::Int16",
+        ProgramValue::Int32(_) => "ProgramValue::Int32",
+        ProgramValue::UInt8(_) => "ProgramValue::UInt8",
+        ProgramValue::UInt16(_) => "ProgramValue::UInt16",
+        ProgramValue::UInt32(_) => "ProgramValue::UInt32",
+        ProgramValue::Int64(_) => "ProgramValue::Int64",
+        ProgramValue::UInt64(_) => "ProgramValue::UInt64",
+        ProgramValue::Int128(_) => "ProgramValue::Int128",
+        ProgramValue::UInt128(_) => "ProgramValue::UInt128",
+        ProgramValue::Float32(_) => "ProgramValue::Float32",
+        ProgramValue::Float64(_) => "ProgramValue::Float64",
+        ProgramValue::Void | ProgramValue::Pointer(_) | ProgramValue::Parameter(_) => {
+            "ProgramValue"
+        }
     }
 }
 
 /// Where a condition's operands disagree with the width its comparison
 /// names, or with themselves.
-pub(crate) fn condition_width_mismatch(condition: &ConditionTerm) -> Option<WidthMismatch> {
-    use CarrierWidth::{Bits32, Bits64};
-    use ConditionTerm as C;
-    // A load equation names what a load reads: a store fact `load == v` or a
-    // load variable's defining fact `x == load`. It is written with the
-    // 32-bit equality whatever the load's width, so its two sides need only
-    // agree with each other.
-    if let C::Bitvector32Equal(left, right) = condition
-        && (matches!(left.as_ref(), Bitvector32Term::MemoryLoad(..))
-            || matches!(right.as_ref(), Bitvector32Term::MemoryLoad(..)))
+fn stored_condition_width_mismatch(condition: &StoredConditionTerm) -> Option<WidthMismatch> {
+    condition.producer_view().fold_connectives(
+        |leaf| {
+            if leaf.constant().is_some()
+                || leaf.variable().is_some()
+                || leaf.call_name().is_some()
+                || leaf.is_integer_comparison()
+            {
+                None
+            } else if let Some((format, operation, operands)) = leaf.overflow() {
+                overflow_width_mismatch(format, operation, operands)
+            } else {
+                let (format, relation, operands) = leaf.comparison()?;
+                let operands = operands.map(predicate_width_operand);
+                comparison_width_mismatch(
+                    format,
+                    relation,
+                    operands.each_ref().map(Option::as_deref),
+                )
+            }
+        },
+        |children| children.into_iter().flatten().next(),
+        |children| children.into_iter().flatten().next(),
+    )
+}
+
+fn predicate_width_operand(
+    operand: MachineOperandView<'_>,
+) -> Option<std::borrow::Cow<'_, OldMachineTerm>> {
+    // As with the native match in term_width, its result carrier comes
+    // from the context that uses it. No arm needs to be built for this check.
+    if matches!(operand, MachineOperandView::Shared(root) if matches!(root.node(), KernelTermNode::Match(_)))
     {
-        return term_width(left)
-            .and_then(|left| unify("load equation", left, term_width(right)?))
+        return None;
+    }
+    Some(operand.written_predicate_operand())
+}
+
+fn overflow_width_mismatch(
+    format: MachineIntegerType,
+    operation: OverflowOperation,
+    operands: [MachineOperandView<'_>; 2],
+) -> Option<WidthMismatch> {
+    let operands = operands.map(predicate_width_operand);
+    predicate_operand_width_mismatch(
+        format,
+        operation == OverflowOperation::ShiftLeft,
+        operands.each_ref().map(Option::as_deref),
+    )
+}
+
+fn comparison_width_mismatch(
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    operands: [Option<&OldMachineTerm>; 2],
+) -> Option<WidthMismatch> {
+    // A load equation written as word32 equality names the load's value
+    // at its actual width. The two sides must agree with each other.
+    if matches!(
+        format,
+        MachineIntegerType::Int32 | MachineIntegerType::UInt32
+    ) && relation == CompareRelation::Equal
+        && operands
+            .iter()
+            .any(|word| matches!(word, Some(OldMachineTerm::MemoryLoad(..))))
+    {
+        let width =
+            |word: Option<&OldMachineTerm>| word.map(term_width).transpose().map(Option::flatten);
+        let [left, right] = operands;
+        return width(left)
+            .and_then(|left| unify("load equation", left, width(right)?))
             .err();
     }
-    let (site, width, left, right) = match condition {
-        C::Bitvector32SignedLessThan(l, r)
-        | C::Bitvector32SignedLessEqual(l, r)
-        | C::Bitvector32SignedGreaterThan(l, r)
-        | C::Bitvector32SignedGreaterEqual(l, r)
-        | C::Bitvector32Equal(l, r)
-        | C::Bitvector32SignedAddOverflows(l, r)
-        | C::Bitvector32SignedSubtractOverflows(l, r)
-        | C::Bitvector32SignedMultiplyOverflows(l, r)
-        | C::Bitvector32SignedDivideOverflows(l, r) => ("32-bit comparison", Bits32, l, r),
-        C::Bitvector32SignedShiftLeftOverflows(l, r) => {
-            return term_width(r)
-                .err()
-                .or_else(|| expect("32-bit shift overflow", Bits32, l).err());
-        }
-        C::Bitvector64SignedLessThan(l, r)
-        | C::Bitvector64SignedLessEqual(l, r)
-        | C::Bitvector64SignedGreaterThan(l, r)
-        | C::Bitvector64SignedGreaterEqual(l, r)
-        | C::Bitvector64UnsignedLessThan(l, r)
-        | C::Bitvector64UnsignedLessEqual(l, r)
-        | C::Bitvector64UnsignedGreaterThan(l, r)
-        | C::Bitvector64UnsignedGreaterEqual(l, r)
-        | C::Bitvector64Equal(l, r)
-        | C::Bitvector64SignedAddOverflows(l, r)
-        | C::Bitvector64SignedSubtractOverflows(l, r)
-        | C::Bitvector64SignedMultiplyOverflows(l, r)
-        | C::Bitvector64SignedDivideOverflows(l, r) => ("64-bit comparison", Bits64, l, r),
-        C::Bitvector64SignedShiftLeftOverflows(l, r) => {
-            return term_width(r)
-                .err()
-                .or_else(|| expect("64-bit shift overflow", Bits64, l).err());
-        }
-        _ => return None,
+    predicate_operand_width_mismatch(format, false, operands)
+}
+
+fn predicate_operand_width_mismatch(
+    format: MachineIntegerType,
+    shift: bool,
+    operands: [Option<&OldMachineTerm>; 2],
+) -> Option<WidthMismatch> {
+    use CarrierWidth::{Bits32, Bits64, Bits128};
+    let (width, site, shift_site) = match CarrierWidth::of_bits(format.format().bits()) {
+        Bits32 => (Bits32, "32-bit comparison", "32-bit shift overflow"),
+        Bits64 => (Bits64, "64-bit comparison", "64-bit shift overflow"),
+        Bits128 => (Bits128, "128-bit comparison", "128-bit shift overflow"),
+        CarrierWidth::Bits8 => (
+            CarrierWidth::Bits8,
+            "8-bit comparison",
+            "8-bit shift overflow",
+        ),
+        CarrierWidth::Bits16 => (
+            CarrierWidth::Bits16,
+            "16-bit comparison",
+            "16-bit shift overflow",
+        ),
     };
-    expect(site, width, left)
-        .and_then(|()| expect(site, width, right))
-        .err()
+    // A shift count may have any width; the shifted operand has the
+    // format's.
+    if shift {
+        let [left, right] = operands;
+        return right
+            .and_then(|word| term_width(word).err())
+            .or_else(|| left.and_then(|word| expect(shift_site, width, word).err()));
+    }
+    operands
+        .into_iter()
+        .flatten()
+        .find_map(|word| expect(site, width, word).err())
 }
 
 /// Debug builds refuse a value or condition whose widths disagree where it

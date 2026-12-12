@@ -18,9 +18,9 @@ void copy4(uint8* dst, const uint8* src) {
     requires viewable(src[0..4]);
     owns dst[0..4];
     requires separate(memory(dst[0..4]), memory(src[0..4]));
-} by { execute(); simp(); }
+}
 ```
 
 ```expect
-fail: the required loan backing or binding is missing refused during planning; selected resource `views src[0..4]`
+fail: cannot supply `views src[0..4]` at this call
 ```

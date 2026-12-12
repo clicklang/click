@@ -142,10 +142,10 @@ another node's address. `tree_at` states `fact p == identity`, and the proof
 turns the C test into the model's in the branch where it held with
 
 ```click
-have address(node) == address(target) by auto();
+have address(node) == address(target);
 ```
 
-`auto` rewrites `node` to `root` and closes on the branch condition.
+Its omitted proof rewrites `node` to `root` and closes on the branch condition.
 
 A pointer payload is an ordinary pointer in a proposition, so this compares a
 `struct tree_node*` payload with a C pointer directly, with no conversion and
@@ -217,12 +217,15 @@ One iteration is one proof:
    the invariant.
 2. `let { left: l, right: rt } = unfold(t)` takes the node apart into its three
    cells and the two child instances.
-3. `fold(ctx_at(root->left), { model: Context::Left(root, value, right_model,
-   ctx.model) }, { sibling: rt, up: ctx })` builds the new frame from the
+3. `fold(ctx_at(root->left), {
+    model: Context::Left(root, value, right_model,
+   ctx.model),
+    sibling: rt, up: ctx
+})` builds the new frame from the
    parent's cells, the untaken sibling, and the old frame. Both children are
    consumed by that fold, which is what makes the frame stack linear.
 4. `step()` runs `root = root->left`.
-5. `close_invariants()` rebinds `ctx` to the new frame and `t` to the left
+5. The back edge rebinds `ctx` to the new frame and `t` to the left
    child by proved argument equality, and the structural measure sees a direct
    contained child of the instance the head held.
 
@@ -275,7 +278,7 @@ cite.
   model's left test needs, with no range lemma.
 - `plug_top_frame`, `plug_left_frame`, and `plug_right_frame` each state one
   step of `plug`: taking one frame off the stack rebuilds one node. The walk
-  proofs take that step inline with `unfold(plug(...))`; the theorems name it
+  proofs take that step inline with `reveal(plug(...))`; the theorems name it
   for a proof that cannot unfold in place.
 - `plug_inorder_transport` is the theorem a fixup needs: if two subtrees have
   the same in-order sequence, so do the whole trees they sit in.
@@ -284,7 +287,8 @@ cite.
   theorem plug_inorder_transport(ctx: Context, a: HeapTree, b: HeapTree) {
       requires heap_inorder(a) == heap_inorder(b);
       ensures heap_inorder(plug(ctx, a)) == heap_inorder(plug(ctx, b)) by {
-          induct(ctx) as ih { ... }
+          let ih = induct(ctx);
+          match ctx { ... }
       }
   }
   ```

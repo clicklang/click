@@ -3,14 +3,14 @@
 //!
 //! `forall (k: int32) where lo <= k and k < hi { if g[k] == v { owns
 //! base[s * k + a..s * k + b]; } }` in a resource body lowers to one
-//! [`CIteratedMemory`]. The fact is never enumerated: every question about one
+//! [`IteratedMemory`]. The fact is never enumerated: every question about one
 //! element is answered from the index's range membership and the guard cell's
 //! value at that index, read from the current memory.
 //!
 //! The fact denotes the separating conjunction, over every index `k` in
 //! `lo..hi` that is not a hole, of `base[s * k + a..s * k + b]` when the guard
 //! holds at `k` and of nothing when it does not. A hole is an index whose
-//! element the proof has taken out (`take`) or whose guard a C store has just
+//! element an indexed `unfold` exposed or whose guard a C store has just
 //! changed from false; the fact makes no claim about a hole. The checked
 //! operations that change holes, and the store rule that keeps the guard
 //! honest while the fact is held, are in `crate::kernel::iterated`.
@@ -19,22 +19,22 @@ use super::*;
 
 /// The guard cell array and the comparison that selects an index.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub struct CIteratedGuard {
+pub struct IteratedGuard {
     /// Address of the guard cell at index 0.
-    pub(in crate::kernel) base: Pointer,
+    pub(in crate::kernel) base: Address,
     /// The C type of one guard cell (its loads are read at this type).
-    pub(in crate::kernel) cell_type: CType,
+    pub(in crate::kernel) cell_type: ProgramType,
     /// The byte width of one guard cell.
     pub(in crate::kernel) cell_width: u32,
     /// `true` for `g[k] == value`, `false` for `g[k] != value`.
     pub(in crate::kernel) holds_when_equal: bool,
-    pub(in crate::kernel) value: Bitvector32Term,
+    pub(in crate::kernel) value: StoredMachineTerm,
 }
 
 /// The name of the resource definition whose clause formed a fact. It is
 /// presentation only: two definitions that declare the same clause over the
 /// same cells denote the same holding, so the label takes no part in
-/// equality, ordering, or hashing (as `CExpressionLoadSource` does not).
+/// equality, ordering, or hashing (as `ExpressionLoadSource` does not).
 #[derive(Clone, Debug)]
 pub struct IteratedOwnerLabel(Arc<str>);
 
@@ -64,12 +64,12 @@ impl PartialOrd for IteratedOwnerLabel {
 
 /// One held iterated-ownership fact.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub struct CIteratedMemory {
+pub struct IteratedMemory {
     /// The resource definition whose body declared the clause the fact was
     /// formed from, for diagnostics only.
     pub(in crate::kernel) owner: IteratedOwnerLabel,
     /// Address of element index 0's base (the clause's `base`).
-    pub(in crate::kernel) element_base: Pointer,
+    pub(in crate::kernel) element_base: Address,
     /// Byte width of one logical element of `base`.
     pub(in crate::kernel) element_width: u32,
     /// Element `k` covers `base[stride * k + start_offset..stride * k +
@@ -78,27 +78,53 @@ pub struct CIteratedMemory {
     pub(in crate::kernel) stride: u32,
     pub(in crate::kernel) start_offset: i32,
     pub(in crate::kernel) end_offset: i32,
-    pub(in crate::kernel) lower: Bitvector32Term,
-    pub(in crate::kernel) upper: Bitvector32Term,
-    pub(in crate::kernel) guard: CIteratedGuard,
+    pub(in crate::kernel) lower: StoredMachineTerm,
+    pub(in crate::kernel) upper: StoredMachineTerm,
+    pub(in crate::kernel) guard: IteratedGuard,
     /// Indices about which the fact currently makes no claim, in the order
     /// they were opened. Only explicit proof steps and checked C stores add
     /// one, so the list is bounded by the proof's own operations.
-    pub(in crate::kernel) holes: Arc<[Bitvector32Term]>,
+    pub(in crate::kernel) holes: Arc<[StoredMachineTerm]>,
 }
 
-impl CIteratedMemory {
+impl IteratedMemory {
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         owner: &str,
-        element_base: Pointer,
+        element_base: Address,
         element_width: u32,
         stride: u32,
         start_offset: i32,
         end_offset: i32,
-        lower: Bitvector32Term,
-        upper: Bitvector32Term,
-        guard: CIteratedGuard,
+        lower: OldMachineTerm,
+        upper: OldMachineTerm,
+        guard: IteratedGuard,
+    ) -> Option<Self> {
+        Self::new_stored(
+            owner,
+            element_base,
+            element_width,
+            stride,
+            start_offset,
+            end_offset,
+            lower.into(),
+            upper.into(),
+            guard,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new_stored(
+        owner: &str,
+        element_base: Address,
+        element_width: u32,
+        stride: u32,
+        start_offset: i32,
+        end_offset: i32,
+        lower: StoredMachineTerm,
+        upper: StoredMachineTerm,
+        guard: IteratedGuard,
     ) -> Option<Self> {
         if stride == 0
             || element_width == 0
@@ -126,7 +152,7 @@ impl CIteratedMemory {
         &self.owner.0
     }
 
-    pub fn element_base(&self) -> &Pointer {
+    pub fn element_base(&self) -> &Address {
         &self.element_base
     }
 
@@ -134,33 +160,37 @@ impl CIteratedMemory {
         self.element_width
     }
 
-    pub fn lower(&self) -> &Bitvector32Term {
-        &self.lower
+    pub(crate) fn retained_bounds(&self) -> (&StoredMachineTerm, &StoredMachineTerm) {
+        (&self.lower, &self.upper)
     }
 
-    pub fn upper(&self) -> &Bitvector32Term {
-        &self.upper
+    pub fn lower(&self) -> &OldMachineTerm {
+        self.lower.old_form()
     }
 
-    pub fn guard(&self) -> &CIteratedGuard {
+    pub fn upper(&self) -> &OldMachineTerm {
+        self.upper.old_form()
+    }
+
+    pub fn guard(&self) -> &IteratedGuard {
         &self.guard
     }
 
-    pub fn holes(&self) -> &[Bitvector32Term] {
+    pub fn holes(&self) -> &[StoredMachineTerm] {
         &self.holes
     }
 
     /// The element index expressed in the clause's range coordinates.
-    fn scaled(&self, index: &Bitvector32Term, offset: i32) -> Bitvector32Term {
-        Bitvector32Term::add(
-            Bitvector32Term::multiply(index.clone(), Bitvector32Term::Constant(self.stride)),
-            Bitvector32Term::Constant(offset as u32),
+    fn scaled(&self, index: &OldMachineTerm, offset: i32) -> OldMachineTerm {
+        OldMachineTerm::add(
+            OldMachineTerm::multiply(index.clone(), OldMachineTerm::constant(self.stride)),
+            OldMachineTerm::constant(offset as u32),
         )
     }
 
     /// The memory range element `index` covers.
-    pub(crate) fn element_range(&self, index: &Bitvector32Term) -> CMemoryRange {
-        CMemoryRange::new_with_element_width(
+    pub(crate) fn element_range(&self, index: &OldMachineTerm) -> MemoryRange {
+        MemoryRange::new_with_element_width(
             self.element_base.clone(),
             self.scaled(index, self.start_offset),
             self.scaled(index, self.end_offset),
@@ -170,14 +200,14 @@ impl CIteratedMemory {
 
     /// The memory range spanned by every element of `lo..hi`, when the
     /// elements tile it without gaps (`end_offset - start_offset ==
-    /// stride`). This is the range `gather` consumes and `scatter` produces.
-    pub(crate) fn covering_range(&self) -> Option<CMemoryRange> {
+    /// stride`). This is the range whole-clause folding consumes and unfolding produces.
+    pub(crate) fn covering_range(&self) -> Option<MemoryRange> {
         (i64::from(self.end_offset) - i64::from(self.start_offset) == i64::from(self.stride)).then(
             || {
-                CMemoryRange::new_with_element_width(
+                MemoryRange::new_with_element_width(
                     self.element_base.clone(),
-                    self.scaled(&self.lower, self.start_offset),
-                    self.scaled(&self.upper, self.start_offset),
+                    self.scaled(self.lower.old_form(), self.start_offset),
+                    self.scaled(self.upper.old_form(), self.start_offset),
                     self.element_width,
                 )
             },
@@ -188,12 +218,15 @@ impl CIteratedMemory {
     /// range when the elements tile it, otherwise the span from the first
     /// element's start to the last element's end. An upper bound on the
     /// memory the fact can ever hold, whatever its guards and holes say.
-    pub(crate) fn spanning_range(&self) -> CMemoryRange {
+    pub(crate) fn spanning_range(&self) -> MemoryRange {
         self.covering_range().unwrap_or_else(|| {
-            let last = Bitvector32Term::subtract(self.upper.clone(), Bitvector32Term::Constant(1));
-            CMemoryRange::new_with_element_width(
+            let last = OldMachineTerm::subtract(
+                self.upper.old_form().clone(),
+                OldMachineTerm::constant(1),
+            );
+            MemoryRange::new_with_element_width(
                 self.element_base.clone(),
-                self.scaled(&self.lower, self.start_offset),
+                self.scaled(self.lower.old_form(), self.start_offset),
                 self.scaled(&last, self.end_offset),
                 self.element_width,
             )
@@ -201,23 +234,35 @@ impl CIteratedMemory {
     }
 
     /// The address of the guard cell at `index`.
-    pub(crate) fn guard_cell(&self, index: &Bitvector32Term) -> Pointer {
+    pub(crate) fn guard_cell(&self, index: &OldMachineTerm) -> Address {
         self.guard
             .base
             .offset_by_elements(index.clone(), self.guard.cell_width)
     }
 
     /// The guard cells of every index in the range.
-    pub(crate) fn guard_range(&self) -> CMemoryRange {
-        CMemoryRange::new_with_element_width(
+    pub(crate) fn guard_range(&self) -> MemoryRange {
+        MemoryRange::new_with_element_width(
             self.guard.base.clone(),
-            self.lower.clone(),
-            self.upper.clone(),
+            self.lower.old_form().clone(),
+            self.upper.old_form().clone(),
             self.guard.cell_width,
         )
     }
 
-    pub(crate) fn with_hole(&self, index: Bitvector32Term) -> Self {
+    /// The immutable clause coordinates, independent of its open slots.
+    pub(crate) fn without_holes(&self) -> Self {
+        Self {
+            holes: Arc::from([]),
+            ..self.clone()
+        }
+    }
+
+    pub(crate) fn with_hole(&self, index: OldMachineTerm) -> Self {
+        self.with_stored_hole(index.into())
+    }
+
+    pub(crate) fn with_stored_hole(&self, index: StoredMachineTerm) -> Self {
         let mut holes = self.holes.to_vec();
         holes.push(index);
         Self {
@@ -236,12 +281,12 @@ impl CIteratedMemory {
     }
 
     /// The same fact with every term rewritten by `term` and every pointer by
-    /// `pointer`. Substitution, canonicalization, and snapshot rewriting use
+    /// `pointer`. Substitution, canonicalization, and state rewriting use
     /// this so that every term the fact carries is visited exactly once.
     pub(crate) fn map_terms(
         &self,
-        mut term: impl FnMut(&Bitvector32Term) -> Bitvector32Term,
-        mut pointer: impl FnMut(&Pointer) -> Pointer,
+        mut term: impl FnMut(&StoredMachineTerm) -> StoredMachineTerm,
+        mut pointer: impl FnMut(&Address) -> Address,
     ) -> Self {
         Self {
             owner: self.owner.clone(),
@@ -252,42 +297,53 @@ impl CIteratedMemory {
             end_offset: self.end_offset,
             lower: term(&self.lower),
             upper: term(&self.upper),
-            guard: CIteratedGuard {
+            guard: IteratedGuard {
                 base: pointer(&self.guard.base),
                 cell_type: self.guard.cell_type,
                 cell_width: self.guard.cell_width,
                 holds_when_equal: self.guard.holds_when_equal,
                 value: term(&self.guard.value),
             },
-            holes: self.holes.iter().map(&mut term).collect::<Vec<_>>().into(),
+            holes: self.holes.iter().map(term).collect::<Vec<_>>().into(),
         }
     }
 
-    /// Every bitvector term the fact carries, pointers' offsets excluded.
-    pub(crate) fn terms(&self) -> impl Iterator<Item = &Bitvector32Term> {
+    /// Every machine operand the fact carries, excluding pointer offsets.
+    pub(crate) fn operands(&self) -> impl Iterator<Item = MachineOperandView<'_>> {
         [&self.lower, &self.upper, &self.guard.value]
             .into_iter()
             .chain(self.holes.iter())
+            .map(StoredMachineTerm::operand_view)
     }
 
     /// Both pointers the fact carries.
-    pub(crate) fn pointers(&self) -> [&Pointer; 2] {
+    pub(crate) fn pointers(&self) -> [&Address; 2] {
         [&self.element_base, &self.guard.base]
     }
 
     /// The two blocks the fact's denotation depends on.
-    pub(crate) fn blocks(&self) -> [&PointerBlock; 2] {
-        [&self.element_base.block, &self.guard.base.block]
+    pub(crate) fn blocks(&self) -> [&AddressBase; 2] {
+        [&self.element_base.base, &self.guard.base.base]
     }
 }
 
-impl CIteratedGuard {
+impl IteratedGuard {
+    #[cfg(test)]
     pub(crate) fn new(
-        base: Pointer,
-        cell_type: CType,
+        base: Address,
+        cell_type: ProgramType,
         cell_width: u32,
         holds_when_equal: bool,
-        value: Bitvector32Term,
+        value: OldMachineTerm,
+    ) -> Self {
+        Self::new_stored(base, cell_type, cell_width, holds_when_equal, value.into())
+    }
+    pub(crate) fn new_stored(
+        base: Address,
+        cell_type: ProgramType,
+        cell_width: u32,
+        holds_when_equal: bool,
+        value: StoredMachineTerm,
     ) -> Self {
         Self {
             base,
@@ -298,7 +354,7 @@ impl CIteratedGuard {
         }
     }
 
-    pub fn base(&self) -> &Pointer {
+    pub fn base(&self) -> &Address {
         &self.base
     }
 
@@ -306,15 +362,19 @@ impl CIteratedGuard {
         self.holds_when_equal
     }
 
-    pub fn value(&self) -> &Bitvector32Term {
-        &self.value
+    pub(crate) fn value_operand(&self) -> MachineOperandView<'_> {
+        self.value.operand_view()
+    }
+
+    pub fn value(&self) -> &OldMachineTerm {
+        self.value.old_form()
     }
 }
 
-impl CIteratedSpec {
+impl IteratedSpec {
     /// Every C expression the clause carries: the element base, the index
     /// bounds, the guard base, and the guard value.
-    pub(crate) fn expressions(&self) -> [&CExpression; 5] {
+    pub(crate) fn expressions(&self) -> [&ProgramExpression; 5] {
         [
             &self.element.base,
             &self.element.start,
@@ -327,15 +387,17 @@ impl CIteratedSpec {
     /// The same clause with every expression rewritten by `rewrite`.
     pub(crate) fn map_expressions(
         &self,
-        mut rewrite: impl FnMut(&CExpression) -> CExpression,
+        mut rewrite: impl FnMut(&ProgramExpression) -> ProgramExpression,
     ) -> Self {
         Self {
             owner: self.owner.clone(),
-            element: CMemorySegment {
+            element: MemorySegment {
                 base: rewrite(&self.element.base),
                 start: rewrite(&self.element.start),
                 end: rewrite(&self.element.end),
                 element_width: self.element.element_width,
+                uninitialized: self.element.uninitialized,
+                value_runs: self.element.value_runs.clone(),
                 guard: self.element.guard.clone(),
             },
             stride: self.stride,
@@ -349,7 +411,7 @@ impl CIteratedSpec {
         }
     }
 
-    pub(crate) fn expressions_mut(&mut self) -> [&mut CExpression; 5] {
+    pub(crate) fn expressions_mut(&mut self) -> [&mut ProgramExpression; 5] {
         [
             &mut self.element.base,
             &mut self.element.start,

@@ -22,21 +22,20 @@ authorized resource slot(pool: int32*, p: int32*) { owns p[0..1]; }
 verifying "wildcard_private_body.c";
 int32 lifecycle() { ensures result == 0 or result == 9; } by {
     step(); step(); step(); step();
-    branch { execute(); simp(); } else {}
+    branch { true => { step_until(function.exit); close(); } false => {} }
     step(); step();
     fold(authority(slot(&pool, _)));
     fold(slot(&pool, p));
     fold(slot(&pool, p + 1));
     have count(slot(&pool, _)) == 2;
-    open(slot(&pool, p)) { step(); }
+    with(slot(&pool, p)) { step(); }
     have count(slot(&pool, _)) == 2;
-    open(slot(&pool, p)) {
-        open(slot(&pool, p + 1)) { step(); step(); }
+    with(slot(&pool, p)) {
+        with(slot(&pool, p + 1)) { step(); step(); }
     }
     unfold(slot(&pool, p));
     unfold(slot(&pool, p + 1));
     unfold(authority(slot(&pool, _)));
-    execute(); simp();
 }
 ```
 

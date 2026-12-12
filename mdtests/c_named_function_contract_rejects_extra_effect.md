@@ -35,9 +35,6 @@ contract int32 Store(int32 value, int32* output) {
 int32 store_with_scratch(int32 value, int32* output) {
     owns output[0..2];
     ensures result == value;
-} by {
-    execute();
-    simp();
 }
 
 int32 apply_store(
@@ -47,15 +44,24 @@ int32 apply_store(
 ) {
     requires Store(callback);
     owns output[0..1];
-    ensures result == value by auto();
+    ensures result == value;
+}
+
+theorem proposed_store_with_scratch_contract() {
+    ensures Store(&store_with_scratch) by {
+        reveal(Store(&store_with_scratch));
+        close();
+    }
 }
 
 int32 extra_effect_caller(int32* output) {
     owns output[0..2];
-    ensures result == 42 by auto();
+    ensures result == 42;
+} by {
+    apply(proposed_store_with_scratch_contract());
 }
 ```
 
 ```expect
-fail: function `store_with_scratch` does not satisfy named contract `Store`
+fail: contract-refinement proof does not establish `Store(&store_with_scratch)`
 ```

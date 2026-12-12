@@ -1,19 +1,18 @@
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use click::cli::{
-    CInput, DEFAULT_SIMPLE_TACTIC_LIMIT, DEFAULT_SMART_TACTIC_LIMIT, MdTestExpectation, RunLimits,
-    TargetSelection, format_duration, format_fractional_duration, load_sidecar_inputs,
-    looks_like_mdtest, parse_duration, parse_work_limit, prepare_mdtest_inputs, read_mdtest,
-    read_mdtest_project_if_needed, select_targets, shell_quote, source_refs,
+    DEFAULT_SIMPLE_TACTIC_LIMIT, MdTestExpectation, RunLimits, TargetSelection, VerificationInput,
+    format_duration, format_fractional_duration, load_sidecar_inputs, looks_like_mdtest,
+    parse_duration, parse_work_limit, prepare_mdtest_inputs, read_mdtest,
+    read_mdtest_click_project, select_targets, shell_quote, source_refs,
 };
 use click::instrumentation::{self, ActiveVerificationWork, TacticEvent, VerificationEvent};
 use click::surface::{
-    ClickError, ClickProject, ProofSourceIndex, SourcePosition, project_smart_tactic_source_sites,
-    project_tactic_source_position, smart_tactic_source_sites, tactic_source_position,
-    verify_c0_prepared_project, verify_c0_project, verify_c0_sources,
-    verify_program_prepared_project,
+    ClickError, ClickProject, ProofSourceIndex, SourcePosition, verify_c_prepared_project,
+    verify_c_project, verify_c_sources, verify_program_prepared_project,
 };
 
 /// The crash-containment bound per profiled project; see
@@ -44,7 +43,7 @@ profile a non-verifying target only when a timeout or unexpected slowness is
 itself the problem being diagnosed. Incomplete runs never offer expansion.
 
 defaults:
-  --smart-threshold 2s      smart tactics in verified proofs are expansion candidates
+  --smart-threshold 100ms   smart tactics in verified proofs are expansion candidates
   --simple-threshold 500ms  slow simple tactics are verifier bugs; do not expand them
   --control-threshold 2s    inspect slow control-tactic containers and their nested steps
   --work-limit 50000000     deterministic work budget per sidecar, as click verify
@@ -83,7 +82,7 @@ struct Thresholds {
 impl Default for Thresholds {
     fn default() -> Self {
         Self {
-            smart: DEFAULT_SMART_TACTIC_LIMIT,
+            smart: Duration::from_millis(100),
             simple: DEFAULT_SIMPLE_TACTIC_LIMIT,
             control: Duration::from_secs(2),
         }
@@ -130,6 +129,7 @@ impl TacticCategory {
 struct StepKey {
     source_path: PathBuf,
     prepared_import: bool,
+    expand_enclosing_claim: bool,
     claim: String,
     tactic_index: usize,
     source_index: usize,
@@ -148,6 +148,13 @@ struct SlowStep {
     /// class budget is enforced in.
     work: usize,
     failed: bool,
+    loop_closer_has_proof: bool,
+}
+
+struct OpenTactic {
+    key: StepKey,
+    nested: Duration,
+    loop_closer_has_proof: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -165,6 +172,7 @@ struct ProjectProfile {
     /// are reported instead of ignored.
     unknown_timing: BTreeMap<String, UnknownTiming>,
     accounting: TimeAccounting,
+    report_preparation: Option<Duration>,
     work: WorkMetrics,
     attribution: BTreeMap<String, FunctionAttribution>,
     operations: Vec<ProfileOperation>,
@@ -538,15 +546,19 @@ fn profile_target(
             ),
         })
     });
-    let wall_elapsed = started.elapsed();
+    let verification_finished = Instant::now();
+    let wall_elapsed = verification_finished.duration_since(started);
     let project_name = project
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or_else(|| project.as_os_str().to_str().unwrap_or("example"))
         .to_string();
+    let mut sources = ProfiledSources::new(target.project_root());
+    let owners = profiled_claim_owners(&events, &mut sources)?;
     let mut profile = profile_from_events(
         &project_name,
         &events,
+        &owners,
         thresholds,
         wall_elapsed >= time_limit
             || work_exhausted
@@ -559,13 +571,38 @@ fn profile_target(
             }),
     )
     .map_err(|message| format!("while profiling `{}`: {message}", project.display()))?;
-    let mut sources = ProfiledSources::new(target.project_root());
     profile.runtime_assumptions = runtime_assumptions(&events, &mut sources)?;
     finish_time_accounting(&mut profile, wall_elapsed);
     profile.verification_failure = verification.err();
     profile.work.smart_source_sites = count_smart_source_sites(&events, &mut sources)?;
     resolve_source_positions(&mut profile, &mut sources)?;
+    profile.report_preparation = Some(verification_finished.elapsed());
     Ok(profile)
+}
+
+/// The owner of every claim in each Click source a profile observed. A
+/// source whose claims cannot be read leaves its steps attributed to their
+/// claims.
+fn profiled_claim_owners(
+    events: &[VerificationEvent],
+    sources: &mut ProfiledSources,
+) -> Result<ClaimOwners, String> {
+    let mut owners = ClaimOwners::new();
+    for path in observed_sources(events) {
+        let source = sources.get(path)?;
+        let Ok(claims) = source
+            .source_index()
+            .and_then(|index| index.claim_owners(&source.click_source))
+        else {
+            continue;
+        };
+        owners.extend(
+            claims
+                .into_iter()
+                .map(|(claim, owner)| ((path.to_path_buf(), claim), owner)),
+        );
+    }
+    Ok(owners)
 }
 
 /// The distinct Click sources whose verification a profile observed.
@@ -624,22 +661,8 @@ fn count_smart_source_sites(
         .into_iter()
         .try_fold(0usize, |total, path| {
             let source = sources.get(path)?;
-            let sites = match (&source.project, &source.inputs) {
-                (Some(project), inputs) => {
-                    project_smart_tactic_source_sites(project, &inputs.program_inputs())
-                }
-                (None, inputs) => {
-                    smart_tactic_source_sites(&source.click_source, &inputs.program_inputs())
-                }
-            }
-            .map_err(|error| {
-                format!(
-                    "could not inventory `{}`: {}",
-                    path.display(),
-                    error.report()
-                )
-            })?;
-            Ok(total + sites.len())
+            let sites = source.smart_sites()?;
+            Ok(total + sites.count)
         })
 }
 
@@ -671,10 +694,9 @@ const TIMING_PREFIX: &str = "click timing: ";
 /// buckets: `contract claims` already owns their time, so adding it again
 /// would double-count certification.
 #[cfg(test)]
-const IGNORED_TIMING_KINDS: &[&str] = &["contract entry resources"];
+const IGNORED_TIMING_KINDS: &[&str] = &["contract entry resources", "loop closer proof"];
 
-/// The two `click timing:` kinds that together make up the kernel
-/// certification phase of one function.
+/// The two legacy `click timing:` kinds attributed to contract completion.
 #[cfg(test)]
 const CERTIFICATION_TIMING_KINDS: &[&str] = &["contract execution", "contract claims"];
 
@@ -797,9 +819,10 @@ enum TimingEvent {
     Finished(StepKey, Duration, usize),
     /// Verification ultimately returned an error created inside this tactic.
     Failed(StepKey),
+    LoopCloserProof,
     /// One verified function's whole wall-clock time.
     FunctionTotal(String, Duration),
-    /// One kernel certification phase of a function.
+    /// One function's contract-completion work.
     Certification(String, Duration),
     /// Parsing C/Click source, lowering declarations, and selecting the exact
     /// requested proof scope.
@@ -824,7 +847,7 @@ enum TimingEvent {
         elapsed: Duration,
     },
     Operation(ProfileOperation),
-    /// Structured snapshot captured at the cooperative deadline checkpoint,
+    /// Structured state captured at the cooperative deadline checkpoint,
     /// before scope guards close the active tactic or phase.
     Interrupted(InterruptedWork),
     /// A recognized kind the profiler does not consume.
@@ -838,6 +861,7 @@ fn structured_step(tactic: &TacticEvent, source_path: &Path) -> Result<StepKey, 
     Ok(StepKey {
         source_path: source_path.to_path_buf(),
         prepared_import: false,
+        expand_enclosing_claim: false,
         claim: tactic.claim.clone(),
         tactic_index: tactic.tactic_index,
         source_index: tactic.source_index,
@@ -852,18 +876,30 @@ fn structured_step(tactic: &TacticEvent, source_path: &Path) -> Result<StepKey, 
     })
 }
 
-fn function_name_from_claim(claim: &str) -> &str {
-    claim
-        .split_once('.')
-        .map_or(claim, |(function, _)| function)
+/// The declaration that owns each claim of each profiled source, by the
+/// source path and the claim's identity as timing reports it.
+type ClaimOwners = BTreeMap<(PathBuf, String), String>;
+
+/// The function a timed step's claim belongs to: its owning declaration in
+/// the step's source, or the claim itself when the source has no such claim.
+fn claim_function(owners: &ClaimOwners, key: &StepKey) -> String {
+    let termination = click::surface::ClaimId::program_termination();
+    if key.claim == termination.as_str() {
+        return termination.owner().to_string();
+    }
+    owners
+        .get(&(key.source_path.clone(), key.claim.clone()))
+        .cloned()
+        .unwrap_or_else(|| key.claim.clone())
 }
 
 fn add_attributed_tactic(
     attribution: &mut BTreeMap<String, FunctionAttribution>,
+    owners: &ClaimOwners,
     key: &StepKey,
     elapsed: Duration,
 ) {
-    let function = function_name_from_claim(&key.claim).to_string();
+    let function = claim_function(owners, key);
     let function_row = attribution.entry(function).or_default();
     function_row.buckets.add_tactic(key.category, elapsed);
     let claim_row = function_row.claims.entry(key.claim.clone()).or_default();
@@ -924,6 +960,7 @@ fn finish_attribution(
 fn profile_from_events(
     project: &str,
     events: &[VerificationEvent],
+    owners: &ClaimOwners,
     thresholds: Thresholds,
     timed_out: bool,
 ) -> Result<ProjectProfile, String> {
@@ -946,6 +983,7 @@ fn profile_from_events(
             VerificationEvent::TacticFailed(tactic) => {
                 TimingEvent::Failed(structured_step(tactic, &source_path)?)
             }
+            VerificationEvent::LoopCloserProof => TimingEvent::LoopCloserProof,
             VerificationEvent::FunctionFinished { name, elapsed } => {
                 TimingEvent::FunctionTotal(name.clone(), *elapsed)
             }
@@ -1013,17 +1051,18 @@ fn profile_from_events(
         };
         classified.push(event);
     }
-    build_profile(project, classified, thresholds, timed_out)
+    build_profile(project, classified, owners, thresholds, timed_out)
 }
 
 fn build_profile(
     project: &str,
     events: impl IntoIterator<Item = TimingEvent>,
+    owners: &ClaimOwners,
     thresholds: Thresholds,
     timed_out: bool,
 ) -> Result<ProjectProfile, String> {
     let mut slow_steps = Vec::new();
-    let mut open: Vec<(StepKey, Duration)> = Vec::new();
+    let mut open: Vec<OpenTactic> = Vec::new();
     let mut accounting = TimeAccounting::default();
     let mut work = WorkMetrics::default();
     let mut attribution: BTreeMap<String, FunctionAttribution> = BTreeMap::new();
@@ -1037,22 +1076,34 @@ fn build_profile(
             TimingEvent::Source(path) => {
                 source_files.insert(path);
             }
-            TimingEvent::Started(key) => open.push((key, Duration::ZERO)),
+            TimingEvent::Started(key) => open.push(OpenTactic {
+                key,
+                nested: Duration::ZERO,
+                loop_closer_has_proof: false,
+            }),
+            TimingEvent::LoopCloserProof => {
+                if let Some(site) = open.last_mut()
+                    && site.key.tactic_name == click::instrumentation::IMPLICIT_LOOP_CLOSER_TACTIC
+                {
+                    site.loop_closer_has_proof = true;
+                }
+            }
             TimingEvent::Finished(key, elapsed, tactic_work) => {
-                let nested = match open.iter().rposition(|(candidate, _)| candidate == &key) {
-                    Some(index) => {
-                        let (_, nested) = open.remove(index);
-                        open.truncate(index);
-                        nested
-                    }
-                    None => Duration::ZERO,
-                };
+                let (nested, loop_closer_has_proof) =
+                    match open.iter().rposition(|site| site.key == key) {
+                        Some(index) => {
+                            let site = open.remove(index);
+                            open.truncate(index);
+                            (site.nested, site.loop_closer_has_proof)
+                        }
+                        None => (Duration::ZERO, false),
+                    };
                 let exclusive = elapsed.saturating_sub(nested);
                 accounting.add_tactic(key.category, exclusive);
                 work.add_tactic(&key, exclusive);
-                add_attributed_tactic(&mut attribution, &key, exclusive);
-                if let Some((_, parent_nested)) = open.last_mut() {
-                    *parent_nested += elapsed;
+                add_attributed_tactic(&mut attribution, owners, &key, exclusive);
+                if let Some(parent) = open.last_mut() {
+                    parent.nested += elapsed;
                 }
                 if exclusive >= thresholds.for_category(key.category) {
                     slow_steps.push(SlowStep {
@@ -1060,6 +1111,7 @@ fn build_profile(
                         elapsed: exclusive,
                         work: tactic_work,
                         failed: false,
+                        loop_closer_has_proof,
                     });
                 }
             }
@@ -1125,7 +1177,7 @@ fn build_profile(
     }
     finish_attribution(&mut attribution, &function_totals, &function_certification);
     work.source_files = source_files.len();
-    let active = open.into_iter().map(|(key, _)| key).collect::<Vec<_>>();
+    let active = open.into_iter().map(|site| site.key).collect::<Vec<_>>();
     if timed_out && interrupted.is_none() {
         interrupted = active
             .last()
@@ -1143,6 +1195,7 @@ fn build_profile(
         verification_failure: None,
         unknown_timing: BTreeMap::new(),
         accounting,
+        report_preparation: None,
         work,
         attribution,
         operations,
@@ -1154,6 +1207,7 @@ fn build_profile(
 fn parse_profile(
     project: &str,
     output: &str,
+    owners: &ClaimOwners,
     thresholds: Thresholds,
     timed_out: bool,
 ) -> Result<ProjectProfile, String> {
@@ -1197,7 +1251,7 @@ fn parse_profile(
                 let exclusive = elapsed.saturating_sub(nested);
                 accounting.add_tactic(key.category, exclusive);
                 work.add_tactic(&key, exclusive);
-                add_attributed_tactic(&mut attribution, &key, exclusive);
+                add_attributed_tactic(&mut attribution, owners, &key, exclusive);
                 if let Some((_, parent_nested)) = open.last_mut() {
                     *parent_nested += elapsed;
                 }
@@ -1207,6 +1261,7 @@ fn parse_profile(
                         elapsed: exclusive,
                         work: tactic_work,
                         failed: false,
+                        loop_closer_has_proof: false,
                     });
                 }
             }
@@ -1265,7 +1320,7 @@ fn parse_profile(
             }
             TimingEvent::Operation(operation) => operations.push(operation),
             TimingEvent::Interrupted(work) => interrupted = Some(work),
-            TimingEvent::Ignored => {}
+            TimingEvent::Ignored | TimingEvent::LoopCloserProof => {}
             TimingEvent::Unknown => {
                 let kind = unknown_timing_kind(line);
                 unknown_timing
@@ -1298,6 +1353,7 @@ fn parse_profile(
         verification_failure: None,
         unknown_timing,
         accounting,
+        report_preparation: None,
         work,
         attribution,
         operations,
@@ -1470,6 +1526,7 @@ fn parse_step_key(rest: &str, source_path: &Path) -> Option<StepKey> {
     Some(StepKey {
         source_path: source_path.to_path_buf(),
         prepared_import: false,
+        expand_enclosing_claim: false,
         claim: fields[0].to_string(),
         tactic_index: fields[1].parse().ok()?,
         tactic_name: (!is_retired_internal_tactic_name(fields[2]))
@@ -1486,12 +1543,77 @@ fn parse_step_key(rest: &str, source_path: &Path) -> Option<StepKey> {
 /// needed to turn a position inside it into a position in that file.
 struct ProfiledSource {
     click_source: String,
-    inputs: CInput,
+    inputs: VerificationInput,
     project: Option<ClickProject>,
     /// Added to a one-based line inside the sidecar. Zero for a `.click`
     /// file; the offset of the ```click block for an mdtest, so reported
     /// locations point into the markdown the user actually edits.
     line_offset: usize,
+    index: OnceCell<Result<ProofSourceIndex, ClickError>>,
+    claim_positions: RefCell<BTreeMap<String, Result<Vec<SourcePosition>, ClickError>>>,
+    smart_sites: OnceCell<Result<SmartSiteInventory, String>>,
+}
+
+struct SmartSiteInventory {
+    count: usize,
+    positions: BTreeSet<(usize, usize)>,
+}
+
+impl ProfiledSource {
+    fn source_index(&self) -> Result<&ProofSourceIndex, ClickError> {
+        self.index
+            .get_or_init(|| {
+                let inputs = self.inputs.program_inputs();
+                match &self.project {
+                    Some(project) => ProofSourceIndex::for_project(project, &inputs),
+                    None => ProofSourceIndex::for_sidecar(&self.click_source, &inputs),
+                }
+            })
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    fn position(&self, key: &StepKey) -> Result<SourcePosition, String> {
+        let message = |error: ClickError| error.message().to_owned();
+        let index = self.source_index().map_err(message)?;
+        let mut claims = self.claim_positions.borrow_mut();
+        let positions = claims
+            .entry(key.claim.clone())
+            .or_insert_with(|| index.tactic_positions(&key.claim))
+            .as_ref()
+            .map_err(|error| error.message().to_owned())?;
+        let outer = positions.get(key.source_index).ok_or_else(|| {
+            format!(
+                "`{}` has no written tactic {}; the step is one the verifier planned itself",
+                key.claim,
+                key.source_index.saturating_add(1)
+            )
+        })?;
+        match key.source_tactic_path.as_deref() {
+            Some(path) if path.len() > 1 => {
+                index.nested_position(outer, &path[1..]).map_err(message)
+            }
+            _ => Ok(outer.clone()),
+        }
+    }
+
+    fn smart_sites(&self) -> Result<&SmartSiteInventory, String> {
+        self.smart_sites
+            .get_or_init(|| {
+                self.source_index()
+                    .and_then(|index| index.smart_tactic_sites(&self.click_source))
+                    .map(|sites| SmartSiteInventory {
+                        count: sites.len(),
+                        positions: sites
+                            .into_iter()
+                            .map(|site| (site.position.line, site.position.column))
+                            .collect(),
+                    })
+                    .map_err(|error| error.report())
+            })
+            .as_ref()
+            .map_err(Clone::clone)
+    }
 }
 
 /// Profiled sources loaded at most once per profile, with the project root
@@ -1529,13 +1651,17 @@ fn load_profiled_source(
         let inputs = prepare_mdtest_inputs(&mdtest)?;
         let click_source = mdtest
             .click_source
+            .clone()
             .ok_or_else(|| format!("mdtest `{}` has no ```click block", path.display()))?;
-        let project = read_mdtest_project_if_needed(path, &click_source, &inputs)?;
+        let project = Some(read_mdtest_click_project(path, &mdtest, &click_source)?);
         return Ok(ProfiledSource {
             click_source,
             inputs,
             project,
             line_offset: mdtest.click_start_line.saturating_sub(1),
+            index: OnceCell::new(),
+            claim_positions: RefCell::default(),
+            smart_sites: OnceCell::new(),
         });
     }
     let (click_source, project, inputs) = load_sidecar_inputs(path, project_root)?;
@@ -1544,6 +1670,9 @@ fn load_profiled_source(
         inputs,
         project: Some(project),
         line_offset: 0,
+        index: OnceCell::new(),
+        claim_positions: RefCell::default(),
+        smart_sites: OnceCell::new(),
     })
 }
 
@@ -1559,10 +1688,6 @@ fn resolve_source_positions(
     sources: &mut ProfiledSources,
 ) -> Result<(), String> {
     let mut unresolved: BTreeMap<String, usize> = BTreeMap::new();
-    // A nested step is located through its source's proof index, built from
-    // the parse once per source.
-    let mut indexes: BTreeMap<std::path::PathBuf, Result<ProofSourceIndex, ClickError>> =
-        BTreeMap::new();
     let interrupted_key = match profile.interrupted.as_mut() {
         Some(InterruptedWork::Tactic(key)) => Some(key),
         Some(InterruptedWork::Phase(_) | InterruptedWork::Driver) | None => None,
@@ -1579,38 +1704,17 @@ fn resolve_source_positions(
         }
         let source = sources.get(&key.source_path)?;
         key.prepared_import = source.inputs.is_prepared() && !looks_like_mdtest(&key.source_path);
-        let position = match (&source.project, &source.inputs) {
-            (Some(project), inputs) => project_tactic_source_position(
-                project,
-                &inputs.program_inputs(),
-                &key.claim,
-                key.source_index,
-            ),
-            (None, inputs) => tactic_source_position(
-                &source.click_source,
-                &inputs.program_inputs(),
-                &key.claim,
-                key.source_index,
-            ),
-        };
-        let position = position.and_then(|outer| match key.source_tactic_path.as_deref() {
-            Some(path) if path.len() > 1 => {
-                let index = indexes.entry(key.source_path.clone()).or_insert_with(|| {
-                    let inputs = source.inputs.program_inputs();
-                    match &source.project {
-                        Some(project) => ProofSourceIndex::for_project(project, &inputs),
-                        None => ProofSourceIndex::for_sidecar(&source.click_source, &inputs),
-                    }
-                });
-                match index {
-                    Ok(index) => index.nested_position(&outer, &path[1..]),
-                    Err(error) => Err(error.clone()),
-                }
-            }
-            _ => Ok(outer),
-        });
-        match position {
+        match source.position(key) {
             Ok(position) => {
+                // A smart budget can cover a mixed container whose nested
+                // tactics are selectable, but whose body is not one smart
+                // site. Use expansion's own inventory, already collected
+                // for the report, to select its enclosing claim instead.
+                key.expand_enclosing_claim = key.category == TacticCategory::Smart
+                    && !source
+                        .smart_sites()?
+                        .positions
+                        .contains(&(position.line, position.column));
                 key.position = Some(SourcePosition {
                     line: position.line + source.line_offset,
                     column: position.column,
@@ -1618,7 +1722,7 @@ fn resolve_source_positions(
                 });
             }
             Err(error) => {
-                *unresolved.entry(error.message().to_string()).or_default() += 1;
+                *unresolved.entry(error).or_default() += 1;
             }
         }
     }
@@ -1647,16 +1751,18 @@ fn verify_mdtest(path: &Path) -> Result<(), String> {
     if instrumentation::enabled() {
         instrumentation::emit(VerificationEvent::Source(path.to_path_buf()));
     }
-    let project = read_mdtest_project_if_needed(path, click_source, &inputs)?;
+    let project = Some(read_mdtest_click_project(path, &mdtest, click_source)?);
     let result = match (&inputs, &project) {
-        (CInput::Bundle(sources), Some(project)) => {
-            verify_c0_project(project, &source_refs(sources))
+        (VerificationInput::Bundle(sources), Some(project)) => {
+            verify_c_project(project, &source_refs(sources))
         }
-        (CInput::Bundle(sources), None) => verify_c0_sources(click_source, &source_refs(sources)),
-        (CInput::PreparedProgram(import), Some(project)) => {
+        (VerificationInput::Bundle(sources), None) => {
+            verify_c_sources(click_source, &source_refs(sources))
+        }
+        (VerificationInput::PreparedProgram(import), Some(project)) => {
             verify_program_prepared_project(project, import)
         }
-        (CInput::PreparedProgram(_), None) | (CInput::Prepared(_), _) => {
+        (VerificationInput::PreparedProgram(_), None) | (VerificationInput::Prepared(_), _) => {
             unreachable!("mdtests have no C compiler-import fence")
         }
     };
@@ -1723,9 +1829,13 @@ fn verify_sidecars(
         }
         within_work_limit(work_limit, work_exhausted, || {
             match &inputs {
-                CInput::Bundle(sources) => verify_c0_project(&click_project, &source_refs(sources)),
-                CInput::Prepared(imports) => verify_c0_prepared_project(&click_project, imports),
-                CInput::PreparedProgram(import) => {
+                VerificationInput::Bundle(sources) => {
+                    verify_c_project(&click_project, &source_refs(sources))
+                }
+                VerificationInput::Prepared(imports) => {
+                    verify_c_prepared_project(&click_project, imports)
+                }
+                VerificationInput::PreparedProgram(import) => {
                     verify_program_prepared_project(&click_project, import)
                 }
             }

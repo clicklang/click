@@ -26,7 +26,7 @@ void acquire(struct holder *p) {
 } by {
     step();
     step();
-    simp();
+    close();
 }
 void release(struct holder *p) {
     owns access: mutex_use(&p->mu);
@@ -34,7 +34,7 @@ void release(struct holder *p) {
 } by {
     step();
     step();
-    simp();
+    close();
 }
 void use(struct holder *p) {
     owns permission: mutex_use(&p->mu);
@@ -42,19 +42,19 @@ void use(struct holder *p) {
     let { guard: acquired } = step(acquire, { access: permission });
     step(release, { access: permission, guard: acquired });
     step();
-    simp();
+    close();
 }
 void run(struct holder *p) {
     owns p->mu;
     requires aligned(&p->mu, 8);
 } by {
-    let { lifetime: lifetime } = step(pthread_mutex_init, {});
+    let { lifetime: lifetime } = step(pthread_mutex_init);
     let { guard: acquired } = step(acquire, { access: lifetime });
     step(release, { access: lifetime, guard: acquired });
     step(use, { permission: lifetime });
     step(pthread_mutex_destroy, { lifetime: lifetime });
     step();
-    simp();
+    close();
 }
 ```
 

@@ -48,24 +48,23 @@ int32 walk(int32 n) {
         invariant i >= 0;
         invariant i <= n;
         invariant result == 0;
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             have 0 <= level(i) by {
-                unfold(level(i));
-                simp();
+                reveal(level(i));
+                close();
             }
             have level(i) < level(n) by {
-                unfold(level(i));
-                unfold(level(n));
-                simp();
+                reveal(level(i));
+                reveal(level(n));
+                close();
             }
             step();
             step();
-            close_invariants();
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 

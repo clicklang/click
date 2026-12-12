@@ -38,12 +38,12 @@ void inspect(struct node* root) {
     owns tree: parent_at(root);
     ensures 1 == 1;
 } by {
-    execute_until(loop(0));
+    step_until(loop(0).entry);
     loop {
         owns tree: parent_at(root);
         decreases 0;
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             match tree.model {
                 Parent::At(pid, child_model) => {
                     let { child: sub } = unfold(tree);
@@ -53,7 +53,7 @@ void inspect(struct node* root) {
                             step();
                             have child == sid;
                             let sub = fold(cell(root->left), { model: Identity::At(sid) });
-                            let tree = fold(parent_at(root), { model: Parent::At(pid, Identity::At(sid)) }, { child: sub });
+                            let tree = fold(parent_at(root), { model: Parent::At(pid, Identity::At(sid)), child: sub });
                             step(); step();
                         },
                     }
@@ -61,7 +61,6 @@ void inspect(struct node* root) {
             }
         }
     }
-    execute(); simp();
 }
 ```
 

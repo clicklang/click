@@ -58,8 +58,8 @@ resource counter_state(counter: struct mutex_counter*) {
     fact value == credits;
 }
 void* increment_counter(void* argument) {
-    owns access: mutex_use(&((struct mutex_counter*)argument)->mutex, counter_state((struct mutex_counter*)argument));
-    consumes increment_credit((struct mutex_counter*)argument);
+    owns access: mutex_use(&(argument as (struct mutex_counter *))->mutex, counter_state(argument as (struct mutex_counter *)));
+    consumes increment_credit(argument as (struct mutex_counter *));
     ensures result == 0;
 } by {
     step();
@@ -70,10 +70,10 @@ void* increment_counter(void* argument) {
     let restored = fold(counter_state(counter), { value: counter->value, credits: n + 1 });
     step(pthread_mutex_unlock, { access: access, guard: guard, state: restored });
     step();
-    simp();
+    close();
 }
 ```
 
 ```expect
-fail: fact 2 of 4 of the resource body is not established
+fail: unproved obligation: `((n + 1) as int32) <= 2`
 ```

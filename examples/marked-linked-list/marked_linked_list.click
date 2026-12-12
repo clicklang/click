@@ -1,11 +1,12 @@
-arithmetic "integer";
+import click::separation;
+import click::integer;
 
 resource marked_list(node: struct node*) {
     if node != 0 {
         owns allocation(node, sizeof(struct node));
         owns *node;
         fact aligned(node, 8);
-        let next: struct node* where aligned(next, 8) and node->word == address(next) + (node->word & 1) and ((struct node*)(node->word & ~1)) == next;
+        let next: struct node* where aligned(next, 8) and node->word == address(next) + (node->word & 1) and ((node->word & ~1) as (struct node *)) == next;
         owns marked_list(next);
     }
 }
@@ -24,10 +25,6 @@ struct node* list_empty() {
 
     ensures result == 0;
     ensures aligned(result, 8);
-} by {
-    execute();
-    fold(marked_list(result));
-    simp();
 }
 
 struct node* list_prepend(int32 value, struct node* tail) {
@@ -38,12 +35,30 @@ struct node* list_prepend(int32 value, struct node* tail) {
     ensures result == tail or result != 0;
     ensures aligned(result, 8);
 } by {
-    execute();
-    if result == tail {
-        simp();
+    step_until(statement(1).entry);
+    if node == 0 {
+        step_until(function.exit);
     } else {
+        step_until(function.exit);
+        have aligned(tail, 8) by close();
+        have result->word == address(tail) by close();
+        have (result->word & 1) == 0u64 by {
+            rewrite(result->word, address(tail));
+            deduce(aligned(tail, 8));
+        }
+        have result->word == address(tail) + (result->word & 1) by {
+            rewrite((result->word & 1), 0u64);
+            rewrite(result->word, address(tail));
+            close();
+        }
+        have (result->word & ~1) == address(tail) by {
+            rewrite(result->word, address(tail));
+            deduce(aligned(tail, 8));
+        }
+        have ((result->word & ~1) as (struct node *)) == tail by {
+            close();
+        }
         fold(marked_list(result));
-        simp();
     }
 }
 
@@ -53,10 +68,44 @@ void list_mark(struct node* node) {
 
     ensures (node->word & 1) != 0;
 } by {
-    unfold(marked_list(node));
-    execute();
+    let { next: child } = unfold(marked_list(node));
+    step_until(function.exit);
+    have node->word == (at(function.entry, node->word) | 1u64) by close();
+    have (address(child) & 1u64) == 0u64 by deduce(aligned(child, 8));
+    have at(function.entry, node->word) == (address(child) | (at(function.entry, node->word) & 1u64)) by {
+        apply(integer::uint64_or_masked(address(child), at(function.entry, node->word), 1u64));
+    }
+    have (at(function.entry, node->word) & ~1) == address(child) by {
+        deduce(
+            (address(child) & 1u64) == 0u64,
+            at(function.entry, node->word) == (address(child) | (at(function.entry, node->word) & 1u64))
+        );
+    }
+    have (node->word & ~1) == address(child) by {
+        have (node->word & ~1) == (at(function.entry, node->word) & ~1) by {
+            rewrite(node->word, at(function.entry, node->word) | 1u64);
+            close();
+        }
+        rewrite(node->word & ~1, at(function.entry, node->word) & ~1);
+        close();
+    }
+    have node->word == (address(child) | 1u64) by {
+        rewrite(node->word, at(function.entry, node->word) | 1u64);
+        deduce(
+            (address(child) & 1u64) == 0u64,
+            at(function.entry, node->word) == (address(child) | (at(function.entry, node->word) & 1u64))
+        );
+    }
+    have node->word == address(child) + (node->word & 1) by {
+        rewrite(node->word, address(child) | 1u64);
+        apply(integer::uint64_or_disjoint(address(child), 1u64));
+    }
+    have ((node->word & ~1) as (struct node *)) == child by close();
     fold(marked_list(node));
-    simp();
+    have (node->word & 1) != 0 by {
+        rewrite(node->word, at(function.entry, node->word) | 1u64);
+        close();
+    }
 }
 
 int32 list_is_marked(struct node* node) {
@@ -66,8 +115,6 @@ int32 list_is_marked(struct node* node) {
     ensures result == 0 or result == 1;
 } by {
     observe(marked_list(node));
-    execute();
-    simp();
 }
 
 struct node* list_next(struct node* node) {
@@ -78,14 +125,13 @@ struct node* list_next(struct node* node) {
     ensures aligned(result, 8);
 } by {
     observe(marked_list(node));
-    execute();
+    step_until(function.exit);
     have address(result) == (node->word & ~1) by {
-        arithmetic() using {
-            aligned(result, 8);
-            node->word == address(result) + (node->word & 1);
-        }
+        deduce(
+            aligned(result, 8),
+            node->word == address(result) + (node->word & 1)
+        );
     }
-    simp();
 }
 
 uint32 list_count_live(struct node* node) {
@@ -93,13 +139,47 @@ uint32 list_count_live(struct node* node) {
     owns marked_list(node);
 } by {
     if node == 0 {
-        execute();
-        simp();
+        step_until(function.exit);
     } else {
-        unfold(marked_list(node));
-        execute();
+        let { next: child } = unfold(marked_list(node));
+        step_until(statement(1).entry);
+        step();
+        have separate(statement(1).region(0).footprint, memory(node->word)) by {
+            close();
+        }
+        have *((&node->word) as (int32 **)) == at(statement(1).entry, *((&node->word) as (int32 **))) by {
+            preserve(memory(node->word), statement(1).region(0));
+        }
+        have ((node->word & ~1) as (struct node *)) == child by { close(); }
+        have separate(marked_list(child), memory(node->word)) by { close(); }
+        step();
+        have contains(marked_list(child), statement(1).region(1).footprint) by { close(); }
+        apply(separation::contains_refl(memory(node->word)));
+        apply(separation::separate_restrict(marked_list(child), memory(node->word), statement(1).region(1).footprint, memory(node->word)));
+        have *((&node->word) as (int32 **)) == at(statement(1).call(list_count_live, 0).entry, *((&node->word) as (int32 **))) by {
+            preserve(memory(node->word), statement(1).region(1));
+        }
+        have ((node->word & ~1) as (struct node *)) == child by { close(); }
+        step();
+        branch {
+            true => {
+                step();
+                // The masked pointer also carries the provenance of the load.
+                // Use the preserved load to cite the original witness equality.
+                have ((node->word & ~1) as (struct node *)) == child by {
+                    rewrite(
+                        *((&node->word) as (int32 **)),
+                        at(function.entry, *((&node->word) as (int32 **)))
+                    );
+                    rewrite(at(function.entry, ((node->word & ~1) as (struct node *))), child);
+                    close();
+                }
+                fold(marked_list(node));
+            }
+            false => {}
+        }
+        step();
         fold(marked_list(node));
-        simp();
     }
 }
 
@@ -109,18 +189,13 @@ void list_destroy(struct node* node) {
 } by {
     if node == 0 {
         unfold(marked_list(node));
-        execute();
-        simp();
+        step_until(function.exit);
     } else {
         unfold(marked_list(node));
-        execute();
-        simp();
+        step_until(function.exit);
     }
 }
 
 int32 list_pipeline(int32 first, int32 second) {
     ensures result == 0;
-} by {
-    execute();
-    simp();
 }

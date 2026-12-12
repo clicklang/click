@@ -30,10 +30,7 @@ contract void Progress(int32* cell) {
 void maybe_progress(int32* state) {
     requires state[0] < 100;
     owns state[0..1];
-    ensures state[0] == old(state[0]) + 1 or state[0] == old(state[0]);
-} by {
-    execute();
-    simp();
+    ensures to_integer(state[0]) == to_integer(old(state[0]) + 1) or state[0] == old(state[0]);
 }
 
 void apply_step(void (*step)(int32*), int32* cell) {
@@ -41,9 +38,13 @@ void apply_step(void (*step)(int32*), int32* cell) {
     requires cell[0] < 100;
     owns cell[0..1];
     ensures old(cell[0]) < cell[0];
-} by {
-    execute();
-    simp();
+}
+
+theorem proposed_maybe_progress_contract() {
+    ensures Progress(&maybe_progress) by {
+        reveal(Progress(&maybe_progress));
+        close();
+    }
 }
 
 void weak_stateful_refinement_caller(int32* cell) {
@@ -51,11 +52,10 @@ void weak_stateful_refinement_caller(int32* cell) {
     owns cell[0..1];
     ensures old(cell[0]) < cell[0];
 } by {
-    execute();
-    simp();
+    apply(proposed_maybe_progress_contract());
 }
 ```
 
 ```expect
-fail: function `maybe_progress` does not satisfy named contract `Progress`
+fail: contract-refinement proof does not establish `Progress(&maybe_progress)`
 ```

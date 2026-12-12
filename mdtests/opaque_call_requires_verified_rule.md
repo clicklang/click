@@ -27,12 +27,13 @@ int32 caller(int32 x) {
         step();
         step();
         step();
-        simp();
+        step();
+        close();
     }
 }
 
 int32 helper(int32 x) {
-    ensures result == x by auto();
+    ensures result == x;
 }
 ```
 

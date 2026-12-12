@@ -33,14 +33,20 @@ contract int32 Unary(int32 x) {
 
 int32 apply(int32 (*callback)(int32), int32 x) {
     requires Unary(callback);
-    ensures 0 == 0 by auto();
+    ensures 0 == 0;
+}
+
+theorem spin_has_Unary() {
+    ensures Unary(&spin) by { reveal(Unary(&spin)); close(); }
 }
 
 int32 spin(int32 x) {
-    ensures 0 == 0 by auto();
+    ensures 0 == 0;
+} by {
+    apply(spin_has_Unary());
 }
 ```
 
 ```expect
-fail: could not certify termination for `spin`: it takes the address of `spin`, and a function reached through a function pointer must return without calling through one
+fail: `spin` takes the address of `spin`, and `spin` can call through a function pointer
 ```

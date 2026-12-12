@@ -2,9 +2,8 @@
 // global generator with pcg32_srandom(42, 54), checks the first two outputs
 // against the published reference values 0xa15c02b7 and 0x7b47f409, then
 // reseeds and checks that the sequence restarts.
-arithmetic "integer";
 
-import click::machine_integer;
+import click::integer;
 
 verifying "client.c";
 verifying "../pcg-basic/pcg_basic.c" as pcg;
@@ -18,44 +17,50 @@ int32 first_outputs_repeat() {
     // Seeding leaves a known state. Each draw's output is the XSH-RR
     // formula on the state its call started from, evaluated once that
     // state is known.
-    execute_until(statement(2));
+    step() { requires aligned(&pcg::pcg32_global.state, 8) by close(); }
+    step_until(region(2).entry);
     have pcg::pcg32_global.state == 1753877967969059832u64 by {
-        unfold(uint64_wrapping_mul(0u64, 6364136223846793005u64));
-        unfold(uint64_wrapping_add(uint64_wrapping_mul(0u64, 6364136223846793005u64), ((54u64 << 1u64) | 1u64)));
-        unfold(uint64_wrapping_add(uint64_wrapping_add(uint64_wrapping_mul(0u64, 6364136223846793005u64), ((54u64 << 1u64) | 1u64)), 42u64));
-        unfold(uint64_wrapping_mul(uint64_wrapping_add(uint64_wrapping_add(uint64_wrapping_mul(0u64, 6364136223846793005u64), ((54u64 << 1u64) | 1u64)), 42u64), 6364136223846793005u64));
-        unfold(uint64_wrapping_add(uint64_wrapping_mul(uint64_wrapping_add(uint64_wrapping_add(uint64_wrapping_mul(0u64, 6364136223846793005u64), ((54u64 << 1u64) | 1u64)), 42u64), 6364136223846793005u64), ((54u64 << 1u64) | 1u64)));
-        simp();
+        reveal(integer::uint64_wrapping_mul(0u64, 6364136223846793005u64));
+        reveal(integer::uint64_wrapping_add(integer::uint64_wrapping_mul(0u64, 6364136223846793005u64), ((54u64 << 1u64) | 1u64)));
+        reveal(integer::uint64_wrapping_add(integer::uint64_wrapping_add(integer::uint64_wrapping_mul(0u64, 6364136223846793005u64), ((54u64 << 1u64) | 1u64)), 42u64));
+        reveal(integer::uint64_wrapping_mul(integer::uint64_wrapping_add(integer::uint64_wrapping_add(integer::uint64_wrapping_mul(0u64, 6364136223846793005u64), ((54u64 << 1u64) | 1u64)), 42u64), 6364136223846793005u64));
+        reveal(integer::uint64_wrapping_add(integer::uint64_wrapping_mul(integer::uint64_wrapping_add(integer::uint64_wrapping_add(integer::uint64_wrapping_mul(0u64, 6364136223846793005u64), ((54u64 << 1u64) | 1u64)), 42u64), 6364136223846793005u64), ((54u64 << 1u64) | 1u64)));
+        close();
     }
-    have pcg::pcg32_global.inc == 109u64 by { simp(); }
-    execute_until(statement(8));
-    have at(statement(4).entry, pcg::pcg32_global.state) == 3118741472915405573u64 by {
-        rewrite(at(statement(4).entry, pcg::pcg32_global.state) == at(statement(2).entry, uint64_wrapping_add(uint64_wrapping_mul(pcg::pcg32_global.state, 6364136223846793005u64), pcg::pcg32_global.inc)));
-        rewrite(at(statement(2).entry, pcg::pcg32_global.state) == 1753877967969059832u64);
-        rewrite(at(statement(2).entry, pcg::pcg32_global.inc) == 109u64);
-        unfold(uint64_wrapping_mul(1753877967969059832u64, 6364136223846793005u64));
-        unfold(uint64_wrapping_add(3118741472915405464u64, 109u64));
-        normalize();
+    have pcg::pcg32_global.inc == 109u64 by { close(); }
+    step() { requires aligned(&pcg::pcg32_global.state, 8) by close(); }
+    step_until(region(5).entry);
+    step() { requires aligned(&pcg::pcg32_global.state, 8) by close(); }
+    step();
+    step() { requires aligned(&pcg::pcg32_global.state, 8) by close(); }
+    step_until(region(9).entry);
+    step() { requires aligned(&pcg::pcg32_global.state, 8) by close(); }
+    step_until(region(11).entry);
+    have at(region(5).entry, pcg::pcg32_global.state) == 3118741472915405573u64 by {
+        rewrite(at(region(5).entry, pcg::pcg32_global.state), at(region(2).entry, integer::uint64_wrapping_add(integer::uint64_wrapping_mul(pcg::pcg32_global.state, 6364136223846793005u64), pcg::pcg32_global.inc)));
+        rewrite(at(region(2).entry, pcg::pcg32_global.state), 1753877967969059832u64);
+        rewrite(at(region(2).entry, pcg::pcg32_global.inc), 109u64);
+        reveal(integer::uint64_wrapping_mul(1753877967969059832u64, 6364136223846793005u64));
+        reveal(integer::uint64_wrapping_add(3118741472915405464u64, 109u64));
+        close();
     }
-    have at(statement(6).entry, pcg::pcg32_global.state) == 1753877967969059832u64 by { simp(); }
-    have first == at(statement(2).entry, ((((uint32)(((pcg::pcg32_global.state >> 18u64) ^ pcg::pcg32_global.state) >> 27u64)) >> ((uint32)(pcg::pcg32_global.state >> 59u64))) | (((uint32)(((pcg::pcg32_global.state >> 18u64) ^ pcg::pcg32_global.state) >> 27u64)) << ((0u32 - (uint32)(pcg::pcg32_global.state >> 59u64)) & 31u32)))) by { simp(); }
+    have at(region(8).entry, pcg::pcg32_global.state) == 1753877967969059832u64 by { close(); }
+    have first == at(region(2).entry, ((((((pcg::pcg32_global.state >> 18u64) ^ pcg::pcg32_global.state) >> 27u64) as uint32) >> ((pcg::pcg32_global.state >> 59u64) as uint32)) | (((((pcg::pcg32_global.state >> 18u64) ^ pcg::pcg32_global.state) >> 27u64) as uint32) << ((0u32 - (pcg::pcg32_global.state >> 59u64) as uint32) & 31u32)))) by { close(); }
     have first == 2707161783u32 by {
-        rewrite(first == at(statement(2).entry, ((((uint32)(((pcg::pcg32_global.state >> 18u64) ^ pcg::pcg32_global.state) >> 27u64)) >> ((uint32)(pcg::pcg32_global.state >> 59u64))) | (((uint32)(((pcg::pcg32_global.state >> 18u64) ^ pcg::pcg32_global.state) >> 27u64)) << ((0u32 - (uint32)(pcg::pcg32_global.state >> 59u64)) & 31u32)))));
-        rewrite(at(statement(2).entry, pcg::pcg32_global.state) == 1753877967969059832u64);
-        normalize();
+        rewrite(first, at(region(2).entry, ((((((pcg::pcg32_global.state >> 18u64) ^ pcg::pcg32_global.state) >> 27u64) as uint32) >> ((pcg::pcg32_global.state >> 59u64) as uint32)) | (((((pcg::pcg32_global.state >> 18u64) ^ pcg::pcg32_global.state) >> 27u64) as uint32) << ((0u32 - (pcg::pcg32_global.state >> 59u64) as uint32) & 31u32)))));
+        rewrite(at(region(2).entry, pcg::pcg32_global.state), 1753877967969059832u64);
+        close();
     }
-    have second == at(statement(4).entry, ((((uint32)(((pcg::pcg32_global.state >> 18u64) ^ pcg::pcg32_global.state) >> 27u64)) >> ((uint32)(pcg::pcg32_global.state >> 59u64))) | (((uint32)(((pcg::pcg32_global.state >> 18u64) ^ pcg::pcg32_global.state) >> 27u64)) << ((0u32 - (uint32)(pcg::pcg32_global.state >> 59u64)) & 31u32)))) by { simp(); }
+    have second == at(region(5).entry, ((((((pcg::pcg32_global.state >> 18u64) ^ pcg::pcg32_global.state) >> 27u64) as uint32) >> ((pcg::pcg32_global.state >> 59u64) as uint32)) | (((((pcg::pcg32_global.state >> 18u64) ^ pcg::pcg32_global.state) >> 27u64) as uint32) << ((0u32 - (pcg::pcg32_global.state >> 59u64) as uint32) & 31u32)))) by { close(); }
     have second == 2068313097u32 by {
-        rewrite(second == at(statement(4).entry, ((((uint32)(((pcg::pcg32_global.state >> 18u64) ^ pcg::pcg32_global.state) >> 27u64)) >> ((uint32)(pcg::pcg32_global.state >> 59u64))) | (((uint32)(((pcg::pcg32_global.state >> 18u64) ^ pcg::pcg32_global.state) >> 27u64)) << ((0u32 - (uint32)(pcg::pcg32_global.state >> 59u64)) & 31u32)))));
-        rewrite(at(statement(4).entry, pcg::pcg32_global.state) == 3118741472915405573u64);
-        normalize();
+        rewrite(second, at(region(5).entry, ((((((pcg::pcg32_global.state >> 18u64) ^ pcg::pcg32_global.state) >> 27u64) as uint32) >> ((pcg::pcg32_global.state >> 59u64) as uint32)) | (((((pcg::pcg32_global.state >> 18u64) ^ pcg::pcg32_global.state) >> 27u64) as uint32) << ((0u32 - (pcg::pcg32_global.state >> 59u64) as uint32) & 31u32)))));
+        rewrite(at(region(5).entry, pcg::pcg32_global.state), 3118741472915405573u64);
+        close();
     }
-    have again == at(statement(6).entry, ((((uint32)(((pcg::pcg32_global.state >> 18u64) ^ pcg::pcg32_global.state) >> 27u64)) >> ((uint32)(pcg::pcg32_global.state >> 59u64))) | (((uint32)(((pcg::pcg32_global.state >> 18u64) ^ pcg::pcg32_global.state) >> 27u64)) << ((0u32 - (uint32)(pcg::pcg32_global.state >> 59u64)) & 31u32)))) by { simp(); }
+    have again == at(region(8).entry, ((((((pcg::pcg32_global.state >> 18u64) ^ pcg::pcg32_global.state) >> 27u64) as uint32) >> ((pcg::pcg32_global.state >> 59u64) as uint32)) | (((((pcg::pcg32_global.state >> 18u64) ^ pcg::pcg32_global.state) >> 27u64) as uint32) << ((0u32 - (pcg::pcg32_global.state >> 59u64) as uint32) & 31u32)))) by { close(); }
     have again == 2707161783u32 by {
-        rewrite(again == at(statement(6).entry, ((((uint32)(((pcg::pcg32_global.state >> 18u64) ^ pcg::pcg32_global.state) >> 27u64)) >> ((uint32)(pcg::pcg32_global.state >> 59u64))) | (((uint32)(((pcg::pcg32_global.state >> 18u64) ^ pcg::pcg32_global.state) >> 27u64)) << ((0u32 - (uint32)(pcg::pcg32_global.state >> 59u64)) & 31u32)))));
-        rewrite(at(statement(6).entry, pcg::pcg32_global.state) == 1753877967969059832u64);
-        normalize();
+        rewrite(again, at(region(8).entry, ((((((pcg::pcg32_global.state >> 18u64) ^ pcg::pcg32_global.state) >> 27u64) as uint32) >> ((pcg::pcg32_global.state >> 59u64) as uint32)) | (((((pcg::pcg32_global.state >> 18u64) ^ pcg::pcg32_global.state) >> 27u64) as uint32) << ((0u32 - (pcg::pcg32_global.state >> 59u64) as uint32) & 31u32)))));
+        rewrite(at(region(8).entry, pcg::pcg32_global.state), 1753877967969059832u64);
+        close();
     }
-    execute();
-    simp();
 }

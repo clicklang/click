@@ -31,10 +31,10 @@ int32 fill_tail_rejects_tail_segment_unchanged(int32 p[], int32 n) {
         invariant i >= 1 and i <= n;
     }
     step();
-    simp();
+    close();
 }
 ```
 
 ```expect
-fail: fill_tail_rejects_tail_segment_unchanged.tail_unchanged
+fail: (tail_unchanged in fill_tail_rejects_tail_segment_unchanged)
 ```

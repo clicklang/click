@@ -10,9 +10,9 @@ imported module declares; a project's module loader hands each module the
 declarations of the modules it imports (`import_declarations`), so a module
 reads its imports' names through the same queries as its own. Names bound
 inside a declaration are the parser's scoped `NameTable`. `SymbolTable::resolve` states the
-reading of a written name once, and source expansion spells an identity as
+reading of a written name once, and source expansion prints an identity as
 the shortest of its bare name, its module's short path and its full path that
-`resolve` reads back as that identity, so spelling repeats no rule.
+`resolve` reads back as that identity, so printing repeats no rule.
 
 The top-level declarations of a file and of each library module are read by
 one walk of their tokens, `top_level_declarations`, which records each
@@ -34,13 +34,13 @@ dependency it contributes to a retained session.
 
 Only a Click reference reads these bindings. The parser resolves a selectively
 imported name where it reads a call (`parse_call_arguments`, through
-`expect_reference_name`) or an `unfold` target. A C function, a C++ member, a
-resource binder or an enum constructor of the same spelling keeps its own
+`expect_reference_name`) or a `reveal` target. A C function, a C++ member, a
+resource binder or an enum constructor of the same name keeps its own
 meaning. A library path is joined into the declaration it names before
 parsing, so the parser's lookahead sees one name, and `SymbolTable` keeps the
-written spelling by source position. A C or C++ declaration name, such as the
-head `int list::append(int x)` of a namespace member, reads the written
-spelling back (`expect_c_declaration_ident`). A path through a library module
+source text by source position. A C or C++ declaration name, such as the
+head `int list::append(int x)` of a namespace member, reads the source
+text back (`expect_c_declaration_ident`). A path through a library module
 the file does not import is refused only where a Click reference reads it.
 
 The parser tokenizer supplies exact byte spans through `source_tokens`.
@@ -57,26 +57,26 @@ needs several tactics and preserves source outside its selected byte span.
 The parser records each braced proof block it reads (`ProofBlockSpan`: its
 braces and the start of each tactic), and `ProofSourceIndex::for_project`
 indexes exactly the blocks the entry module's verification parse recorded.
-A tactic's extent within a block is the range from its recorded start to
+A tactic's span within a block is the range from its recorded start to
 the next one's, so expansion finds no tactic's end by scanning tokens. The
 parser also records each proof clause it reads (`ProofClauseSpan`: the `by`
 or a default clause's `;`, its last token, and for a loop's `initialize` or
-`preserve` the keyword it proves), and each declaration body's closing
+`maintain` the keyword it proves), and each declaration body's closing
 brace and `exceptional ensures` clauses. Expansion and the index read all
 of these through `ParsedBlocks` (`src/surface/expansion/parsed_blocks.rs`):
-a structured tactic's arms and a `have` or `open` body are the recorded
+a structured tactic's arms and a `have` or `with` body are the recorded
 blocks directly inside its range, a claim's proof is the first recorded
 clause after the claim, and a loop phase is the clause its keyword owns.
 Expansion pairs no braces and scans for no `by`.
 
 `printing::print_proposition` is the common Surface proposition printer.
-Every caller selects its spelling explicitly, and no printer reads a mode
+Every caller selects its output form explicitly, and no printer reads a mode
 from anywhere else: `source_click_proposition` writes Click source,
 `describe_click_proposition` an ordinary diagnostic, and
 `refusal_click_proposition` a refusal, which alone may print presentation-only
-text such as an `(unsigned)` order. Source output therefore spells every
+text such as an `(unsigned)` order. Source output therefore prints every
 proposition, including one nested in a conditional expression, as source.
-Expression, place and snapshot formatters are shared with diagnostics; those
+Expression, place and state formatters are shared with diagnostics; those
 formatters preserve source syntax.
 
 Source text has one printer. Expansion writes a proposition through
@@ -86,33 +86,33 @@ from (`SurfacePropositionMap::surface`) and printed there. The kernel-fact print
 `render_proposition` (`proof_diagnostics/render.rs` with `render/surface.rs`),
 is the diagnostic extension of it, for facts a person reads in a refusal or a
 `--trace-proof` trace. It prints a kernel `Proposition` directly, so it can
-show what a Click proposition cannot: a read's width, snapshot and address,
-report-local snapshot labels, and the kernel spelling of a fact with no Click
+show what a Click proposition cannot: a read's width, state and address,
+report-local state labels, and a kernel fact that has no Click
 form. Its modes are explicit (`Mode::Source`, `Exact`, `ExactIdentity`), and
 no expansion path calls it, so its output never reaches generated source.
 
-Predicate diagnostics retain each array argument's memory snapshot. An array
+Predicate diagnostics retain each array argument's memory state. An array
 read at entry prints as `old(src)`, a recorded state as `at(copied, src)`, and
 the current state as `src`. Only the predicate's implicit logical resource
-state is omitted; two array arguments with different snapshots remain distinct.
+state is omitted; two array arguments with different states remain distinct.
 
 Canonical library names in a generated fragment are rewritten only at parser
 token spans. A matching string or comment is left untouched. Name queries read
 indexes rather than scanning the original source; a source rewrite constructs
-its file bindings once before spelling the fragment.
+its file bindings once before rewriting the fragment.
 
 A written code region resolves through `CodeRegionRef::resolve`, both in
 annotation lowering and in proof execution. A loop label binds once per
-execution path, through the structural clause of the `loop as label` that
-declared it; a second `loop as label` at another loop is refused. A recorded
-snapshot is one entry per program point. The snapshot map keeps the labels the
-path gave its loops, files a loop's snapshot under its first label, and reads
+execution path, through the structural clause of the `loop label` that
+declared it; a second `loop label` at another loop is refused. A recorded
+state is one entry per program point. The state map keeps the labels the
+path gave its loops, files a loop's state under its first label, and reads
 `loop(N)`, that label and any other label of the loop as the same entry, so
 expansion still cites the label the proof wrote.
 
 Proof binders in the parser go through `bind_proof_name`. The newest binding
 of a name wins in every reading position: a value binder hides a `have` fact
-and a resource instance of the same spelling until its block ends, and a
+and a resource instance of the same name until its block ends, and a
 resource binder hides a fact. A `forall` or `exists` variable hides the same
 bindings and the bare field of an enclosing resource body until its body
 ends; unlike a proof binder it may also hide a C variable. The hidden bindings are restored from the same
@@ -126,7 +126,7 @@ parameter of that name is refused. Every lexical name the parser tracks is in on
 reference, struct-array, `void*` and type parameters) and the names that
 carry data (resource instances, C parameter types and objects, struct and
 aggregate parameters, arm binder types, facts). Cross-kind questions,
-`is_bound` and `is_c_variable`, and the hiding and restoring of bindings are
+`is_bound` and `is_program_variable`, and the hiding and restoring of bindings are
 methods of the table. The table keeps one undo log: a quantifier, proof
 block, `else` block, match arm, execution `ensures`, function block or
 resource definition takes a `NameScope` mark, binds and hides through the
@@ -134,7 +134,14 @@ table, and ends the mark, which puts back everything changed since, newest
 first, without copying the surrounding names. Resource instance names, their
 targets and a resource body's hidden child fields are bound through the log
 too, so an instance a proof binds is named only to the end of its block; a
-name whose block has ended is refused as out of scope.
+name whose block has ended is refused as out of scope. Inside `at(point, ..)`
+such a name parses as a point-scoped `ResourceFieldAccess`, with the identity
+of its last ended binding as a placeholder of the same resource. Lowering takes
+the instance from the scope recorded at the point: `RecordedStates` keeps the
+path's current proof names (`scope_names`), which each runtime binding (step
+`produces`, unfold children, fold, join `ensuring` names) inserts and each
+block end restores, and snapshots that persistent map per recorded point
+(`scope_at`).
 
 Lexical bindings after parsing go through `ScopedNames`
 (`src/surface/scoped_names.rs`): a binding hides an earlier binding of its
@@ -149,7 +156,7 @@ Top-level declarations go through one declaration table,
 resource and theorem of the file and its library there, in that order, and
 `declare` is the only place that decides whether a name may be declared:
 it refuses a second declaration of a name, as the same kind or another, and a
-name the language reserves for the kind (`same_object` and `held` for
+name the language reserves for the kind (`same_allocation` and `held` for
 propositions, Integer conversions for functions, `read` and `write` for
 resources, kernel laws for theorems, built-in forms such as `old(...)` for
 anything called). Validation reads each kind's arities from the table.

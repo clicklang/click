@@ -121,18 +121,18 @@ void overwrite(struct node* p) {
     let { tag: t2, child: c1 } = unfold(c2);
     let { tag: t1, child: c0 } = unfold(c1);
     let { tag: t0 } = unfold(c0);
-    execute();
-    let c0 = fold(layer0(p), { tag: t0 }, {});
-    let c1 = fold(layer1(p), { tag: t1 }, { child: c0 });
-    let c2 = fold(layer2(p), { tag: t2 }, { child: c1 });
-    let c3 = fold(layer3(p), { tag: t3 }, { child: c2 });
-    let c4 = fold(layer4(p), { tag: t4 }, { child: c3 });
-    let c5 = fold(layer5(p), { tag: t5 }, { child: c4 });
-    let c6 = fold(layer6(p), { tag: t6 }, { child: c5 });
-    let c7 = fold(layer7(p), { tag: t7 }, { child: c6 });
-    let c8 = fold(layer8(p), { tag: t8 }, { child: c7 });
-    let w = fold(layer9(p), { tag: t9 }, { child: c8 });
-    simp();
+    step_until(function.exit);
+    let c0 = fold(layer0(p), { tag: t0 });
+    let c1 = fold(layer1(p), { tag: t1, child: c0 });
+    let c2 = fold(layer2(p), { tag: t2, child: c1 });
+    let c3 = fold(layer3(p), { tag: t3, child: c2 });
+    let c4 = fold(layer4(p), { tag: t4, child: c3 });
+    let c5 = fold(layer5(p), { tag: t5, child: c4 });
+    let c6 = fold(layer6(p), { tag: t6, child: c5 });
+    let c7 = fold(layer7(p), { tag: t7, child: c6 });
+    let c8 = fold(layer8(p), { tag: t8, child: c7 });
+    let w = fold(layer9(p), { tag: t9, child: c8 });
+    close();
 }
 
 int32 caller(struct node* p) {
@@ -144,24 +144,23 @@ int32 caller(struct node* p) {
     let { tag: ot0 } = unfold(oc0);
     step();
     step();
-    let oc0 = fold(other0(p), { tag: ot0 }, {});
-    let o = fold(other1(p), { tag: ot1 }, { child: oc0 });
-    mark before;
+    let oc0 = fold(other0(p), { tag: ot0 });
+    let o = fold(other1(p), { tag: ot1, child: oc0 });
     step(overwrite, { w: w });
-    have p->other == at(before, p->other) by {
-        transport(
-            at(before, p->other) == at(before, p->other),
-            p->other == at(before, p->other)
-        ) using { };
+    have p->other == at(statement(1).entry, p->other) by {
+        have p->other == at(statement(1).entry, p->other) by {
+            deduce(
+                at(statement(1).entry, p->other) == at(statement(1).entry, p->other)
+            );
+        }
+        close();
     }
     let { tag: rt1, child: rc0 } = unfold(o);
     let { tag: rt0 } = unfold(rc0);
     step();
     step();
-    let rc0 = fold(other0(p), { tag: rt0 }, {});
-    let o = fold(other1(p), { tag: rt1 }, { child: rc0 });
-    execute();
-    simp();
+    let rc0 = fold(other0(p), { tag: rt0 });
+    let o = fold(other1(p), { tag: rt1, child: rc0 });
 }
 ```
 

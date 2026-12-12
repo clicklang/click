@@ -1,8 +1,8 @@
 # A mark names a loop-head value after a long body
 
 A failure report spells a value no current local holds as a local's value at
-a recorded snapshot. The loop below decrements `k` first and then runs forty
-more statements, so no recent statement snapshot holds the value `k` had at
+a recorded state. The loop below decrements `k` first and then runs forty
+more statements, so no recent statement state holds the value `k` had at
 the iteration's entry; the proof's `mark iteration` does. The report names
 that value `at(iteration, k)` rather than `<unnamed A>`.
 
@@ -63,20 +63,19 @@ int32 count_down(int32 n) {
     requires n >= 0;
     ensures result == 0;
 } by {
-    execute_until(loop(0));
+    step_until(loop(0).entry);
     loop {
         decreases k;
         invariant k >= 0;
         invariant k == n;
-        preserve by {
+        maintain by {
             mark iteration;
-            execute_until(back_edge());
+            step_until(loop.back_edge);
         }
     }
-    execute();
 }
 ```
 
 ```expect
-fail: at(iteration, k) - 1 == n
+fail: to_integer(at(iteration, k) - 1) == n
 ```

@@ -3,7 +3,7 @@
 This page lists the C that Click models. Coverage is incomplete: a construct
 that is not listed here is refused with a diagnostic rather than approximated.
 The same is true of C++ and Rust, whose coverage is described in
-[`click import`](../cli/import.md) and
+[`click capture`](../cli/capture.md) and
 [Experimental Rust imports](../rust.md);
 [language coverage](../coverage.md) summarizes all three side by side. When C syntax appears inside Surface
 Click, this documentation calls that syntax a **C fragment**.
@@ -33,9 +33,6 @@ verifying "userspace_plain_char.c";
 
 int32 negative_byte() {
     ensures result == 1;
-} by {
-    execute();
-    simp();
 }
 ```
 
@@ -65,7 +62,7 @@ the user-space target and Click's conditional pthread model for every sidecar
 of the project; `"mode": "kernel"` selects kernel mode.
 The fields are optional. Conflicting sidecar directives are rejected. The same
 file can declare compiler-import units; see
-[Project units](../cli/import.md#project-units).
+[Project units](../cli/capture.md#project-units).
 
 Existing sidecars may also select the C target with a top-level directive
 alongside `verifying`:
@@ -78,16 +75,13 @@ verifying "null_pointer.c";
 int32 is_null(int32* p) {
     requires p == 0;
     ensures result == 1;
-} by {
-    execute();
-    simp();
 }
 ```
 
 The accepted target is `x86_64-unknown-linux-gnu`, and the accepted
 modes are `userspace` and `kernel`, selected with
 `mode "kernel";`; any other name is a parse error. The retired
-single-name spellings `x86_64-linux-userspace` and `x86_64-linux-kernel` are
+single-name forms `x86_64-linux-userspace` and `x86_64-linux-kernel` are
 refused with their replacement
 (`mdtests/target_directive_refuses_retired_name.md`). A file declares at most
 one `target` and one `mode`, and every module of one project must agree
@@ -134,7 +128,8 @@ the binding. The first model accepts only null create attributes, a direct
 worker function, and a null join-result slot.
 The verified artifact and incremental session bind the selected declarations
 and the trusted specification in `src/languages/c/modeled_pthread_spec.md` by
-digest; verification and proof profiling report the runtime assumption.
+digest; verification reports it as the `runtime` assumption, and proof
+profiling reports it too.
 
 The selection states a conditional client assumption about create and join:
 the proof holds for any C library that implements the specification. Click
@@ -184,22 +179,37 @@ declares only what Click models, and a call is checked against Click's
 specification of the function. A proof therefore assumes a C library that
 implements Click's interfaces as specified, and holds for any library that
 does. Verifying plain C needs no compiler or system headers; see the
-[interface boundary](../cli/import.md#interface-boundary).
+[interface boundary](../cli/capture.md#interface-boundary).
 
 | Header | Targets | Provides |
 | --- | --- | --- |
-| `<stdint.h>`, `<inttypes.h>`, `<stdbool.h>` | all | the standard type spellings mapped to Click's C types |
+| `<stdint.h>`, `<inttypes.h>`, `<stdbool.h>` | all | the standard type names mapped to Click's C types |
 | `<limits.h>` | all | `CHAR_BIT` and the integer limit macros for LP64; `CHAR_MIN`/`CHAR_MAX` follow the target's plain `char` |
 | `<stddef.h>` | user space | `NULL` |
 | `<string.h>` | user space | `memcpy`, `memcmp`, `memset`, `strlen`, and `NULL` |
 | `<stdlib.h>` | user space | `malloc`, `calloc`, `realloc`, `free`, and `NULL` |
-| `<stdarg.h>` | user space | the `va_list` type only, so prototypes that take one parse; `va_start`, `va_arg`, `va_copy` and `va_end` are not provided, since variadic bodies are not modeled |
+| `<assert.h>` | user space | statement-form `assert(condition)`, disabled when `NDEBUG` is defined at the include |
+| `<errno.h>` | user space | the address of the hosted `errno` cell and selected Linux error numbers, including `EDOM`, `EILSEQ`, `ERANGE`, `EINVAL`, and `ENOMEM` |
+| `<math.h>` | user space | `HUGE_VAL`, `HUGE_VALF`, `INFINITY`, `NAN`, `isfinite`, `isinf`, `isnan`, `fabs`, and `fabsf` for binary32 and binary64 |
+| `<stdio.h>` | user space | opaque `FILE` and the hosted `stdout` handle |
+| `<stdarg.h>` | user space | the `va_list` type only, so prototypes that take one parse; `va_start`, `va_arg`, `va_copy` and `va_end` are not provided, since variadic bodies are not modeled. Calls to a variadic function are modeled by its contract; see [variadic calls](#variadic-calls) |
 | `<sys/types.h>` | user space | `ssize_t` and `off_t`, both `long` on LP64 |
+| `<unistd.h>` | user space | `ssize_t`, `off_t`, `pid_t`, and `STDIN_FILENO`, `STDOUT_FILENO`, and `STDERR_FILENO` |
 | `<pthread.h>` | user space | the modeled pthread subset; see [the modeled binding](#conditional-modeled-pthread-binding) |
 | `<stdatomic.h>` | user space | the one-shot publication subset; see [publication](#one-shot-releaseacquire-publication) |
 
 Any other system include is refused. The kernel target refuses the hosted
 headers, since kernel code uses its own.
+
+An enabled `assert` evaluates its operand once and the verifier requires its
+failure path to be unreachable. A disabled assertion leaves its operand
+unevaluated. Reinclude `<assert.h>` after changing `NDEBUG` to select the
+new behavior. See the [assertion interface](../library/index.md#clickcassert).
+
+The hosted `errno` macro uses the glibc `__errno_location` ABI. The contract
+guarantees a nonnull address. Proofs of reads and writes through that address
+need a model of the calling thread's cell. See the [errno
+interface](../library/index.md#clickcerrno).
 
 A call to one of these library functions is checked against Click's
 specification of the function, which binds by its name. A program may also
@@ -225,7 +235,15 @@ A `static` function of the same name is the program's own, and its calls
 execute its body (`mdtests/a_program_definition_of_strlen_is_refused.md`,
 `mdtests/a_static_function_named_strlen_is_the_programs_own.md`).
 
-A [compiler import](../cli/import.md#clicks-system-headers) searches the same
+The modeled `memcpy`, `memcmp` and `memset` take native object pointers through
+their `void *` parameters without source-level byte casts. Lowering supplies
+the byte view their contracts use, retaining pointer provenance, subobject
+bounds and qualifiers. For example, `memcpy(&out, &value, sizeof(out))` copies
+a scalar's representation directly (`mdtests/memcpy_typed_scalar_arguments.md`).
+The ordinary ownership, initialized-source, separation and destination-write
+requirements still apply.
+
+A [compiler import](../cli/capture.md#clicks-system-headers) searches the same
 headers, with the same text, in the place of the C library's: after the
 project's `-iquote`, `-I`, and `-isystem` directories, as GCC orders them. It
 refuses `<pthread.h>` and `<stdatomic.h>`, whose runtime does not accept
@@ -289,22 +307,26 @@ through two calls to a pointer-taking helper without resetting the state.
   `uint64` in a specification position specifies either.
   See `mdtests/long_and_long_long_values_convert_implicitly.md` and
   `mdtests/a_long_pointer_does_not_initialize_a_long_long_pointer.md`.
-- C `_Bool` and the modeled `stdbool.h` spelling `bool`; both use one-byte
-  storage and normalize values to `0` or `1`
+- C `_Bool` and the modeled `stdbool.h` name `bool`; both denote Click's
+  logical `Bool` and use one-byte storage whose byte is `1` or `0` (see
+  Boolean objects below)
 - `float` (IEEE-754 binary32) and `double` (IEEE-754 binary64) as typed value
   types with width-preserving arithmetic, comparisons, and conversions
-- Standard spellings for the modeled integer types: under the supported LP64
+- Standard names for the modeled integer types: under the supported LP64
   ABI, `signed char` and `int8_t` map to `int8`; `int`, `signed int`, and `int32_t` map to `int32`; `short`, `signed short`, and
   `int16_t` map to `int16`; `unsigned char` and `uint8_t` map to the one-byte
   `uint8`; `unsigned short` and `uint16_t` map to `uint16`; `unsigned int` and
   `uint32_t` map to `uint32`; `long`, `long long`, and `int64_t` map to
   `int64`; `ssize_t` also maps to `int64`; `unsigned long`, `unsigned long
-  long`, `uint64_t`, and `size_t` map to `uint64`. As C types, `size_t` and
-  `ssize_t` are `unsigned long` and `long` on both targets; `int64_t` and
+  long`, `uint64_t`, `size_t`, and `uintptr_t` map to `uint64`. As C types,
+  `size_t` and `uintptr_t` are `unsigned long` on both targets.
+  `ssize_t` is `long` on both targets. The names `int64_t` and
   `uint64_t` are `long` and `unsigned long` in user space (glibc) and `long
   long` and `unsigned long long` on the kernel target, whose `s64`/`u64` they
   follow. See `mdtests/size_t_and_int64_t_are_long_types_in_user_space.md`
   and `mdtests/int64_t_is_long_long_on_the_kernel_target.md`.
+  A pointer can round-trip through `uintptr_t` using the existing pointer
+  and integer casts. See `mdtests/c_uintptr_t_pointer_round_trip.md`.
   C and Click accept valid contiguous standard integer specifiers in any
   order: `long unsigned int` and `int unsigned long` both mean `uint64`.
   `short`, `long`, and `long long` accept an optional `int`; bare `signed`
@@ -314,12 +336,13 @@ through two calls to a pointer-taking helper without resetting the state.
   fixed-width aliases. See `mdtests/c_integer_trailing_int.md` and
   `mdtests/c_integer_specifier_order.md` for promotion and width checks.
 - The modeled `<stdbool.h>` header is a no-op include; its `bool`, `true`, and
-  `false` spellings are understood directly by Click. The `true` and `false`
+  `false` names are understood directly by Click. The `true` and `false`
   constants are fallbacks when no ordinary C declaration binds that name;
   explicit macros expand before parsing.
-  These fallback constants apply in C source. In contract expressions, use
-  `1`/`0` or another `bool` value; an unbound `true` or `false` is diagnosed
-  at its clause. Other unbound value names in `requires` and `ensures` are
+  These fallback constants apply in C source. In contract expressions `true`
+  and `false` are Click's `Bool` literals; a `bool` is compared with them or
+  written as a claim on its own, and `1` or `0` against a `bool` is refused
+  (write `flag as int32 == 1`). Other unbound value names in `requires` and `ensures` are
   also refused during declaration checking, before any proof runs.
 - `void` as a function return type
 - `void*` and `const void*` as opaque object pointers. They preserve pointer
@@ -343,6 +366,13 @@ through two calls to a pointer-taking helper without resetting the state.
   `int32 a[3];`, `int32 matrix[3][4];`, `uint64 values[2];`, and
   `double samples[2];`. Fixed pointer arrays such as `int *slots[2]` are
   supported in local, static, and file-scope storage and as struct fields.
+  For supported arithmetic element types, a local `const` array accepts
+  explicit or inferred bounds and positional runtime initializers without
+  calls, updates, or references to the array under construction. Omitted
+  elements are zero-filled. The stored elements are read-only through aliases,
+  including pointers produced by casts that drop `const`.
+<!-- verified-example: mdtests/c_const_automatic_array.md -->
+<!-- verified-example: mdtests/c_const_automatic_array_cast_write.md -->
 - Fixed-dimensional local arrays of copyable structs with nested positional
   element initializers and integer array-element designators at each dimension;
   omitted fields and elements are zero-filled.
@@ -366,7 +396,7 @@ through two calls to a pointer-taking helper without resetting the state.
 - Named unions whose members are `int32`, `uint8`, or modeled pointer fields;
   they are embedded in structs and accessed through read-only member loads.
 
-Pointers are semantic objects with provenance blocks and pointer-offset terms.
+Pointers are semantic objects with address bases and address offsets.
 They are not modeled as `int32` values. The current target layout assumes
 8-byte pointer objects.
 
@@ -380,7 +410,7 @@ qualification metadata. An opaque pointer cannot be dereferenced, indexed,
 or used in pointer arithmetic, and it does not create an ownership or memory
 view. Convert it to a modeled typed pointer before accessing an object. A
 sidecar contract describes the object such a parameter carries by casting the
-parameter, `(struct name *)argument`, in its clauses; see
+parameter, `argument as (struct name *)`, in its clauses; see
 [contract pointer casts](index.md#old).
 Function pointers are not object pointers, so a `void *` position does not
 change a callback's signature. Opaque-pointer fields are not supported;
@@ -405,15 +435,24 @@ restate a `long`. A pointer alias, `typedef struct node *node_ptr;` or
 written before it qualifies the pointer itself, as in C: `const node_ptr` is
 `struct node *const`. A parameter of a function-pointer alias is written
 with the alias, `int apply(unary f, int x)` for `typedef int (*unary)(int);`,
-and has the alias's exact signature. A parameter of a scalar array alias is
+and has the alias's exact signature. A function-type alias
+(`typedef int unary(int);` or `typedef int (unary)(int);`) can declare a
+function at file scope. For example, `static unary inc;` declares
+`static int inc(int);`. The function definition still writes the return
+type and parameter list. A pointer to the function type uses an explicit
+star, as in `int apply(unary *f, int x)`, in C declarations and function heads.
+The C frontend reuses the callback signature for
+fields, parameters, and locals declared through the alias.
+<!-- verified-example: mdtests/c_function_typedef_prototype.md -->
+A parameter of a scalar array alias is
 written with the alias, `int first(triple values)` for `typedef int
 triple[3];`, and means `int values[3]`: C passes it as a pointer to its
 first element, and the alias's length bounds the bytes the head declares.
 The C front end adjusts such a parameter to a pointer whether the source
-writes the alias or the array declarator, so either head spelling restates
+writes the alias or the array declarator, so either head form restates
 it. A head writes the C type of a union, volatile or aligned alias, of an
 array or function-pointer alias anywhere but as a parameter's whole type,
-and of a name two verified sources alias to different types. A standard spelling such as `size_t` or `uint32_t` keeps its
+and of a name two verified sources alias to different types. A standard name such as `size_t` or `uint32_t` keeps its
 meaning even when a source typedefs it. A specification position writes
 Click's type, not a typedef name. See
 `mdtests/a_function_head_writes_the_source_typedef_names.md`,
@@ -428,9 +467,9 @@ The GNU `__extension__` marker before a file-scope declaration suppresses a
 compiler diagnostic. It does not change the declaration's type, layout, or
 supported semantics.
 
-An incomplete struct tag may appear behind a pointer typedef and in a function
-return prototype. Its nominal identity is retained without inventing a layout;
-field access, `sizeof`, and by-value use still require a complete definition.
+An incomplete struct tag may appear behind a pointer typedef and in ordinary
+and callback signatures. Click retains the tag's identity. Field access,
+`sizeof`, and by-value use still require a complete definition.
 
 Function-pointer typedefs, such as `typedef int (*callback_t)(int);`, retain
 checked signatures through further aliases, parameters, automatic locals, and
@@ -448,12 +487,12 @@ Anonymous struct definitions are also accepted in a typedef, such as
 alignment, and copy rules as named structs. Each anonymous declaration has
 its own private identity within its translation unit; aliasing that typedef
 preserves the identity and does not introduce a `struct pair` tag. Separate
-anonymous declarations are not interchangeable. Anonymous unions and inline
-tagged definitions in typedefs also retain their nominal identity and ABI
-layout. Compound union member operations and whole-union values are not
-supported. Multiple typedef declarators remain unsupported, and Click
+anonymous declarations are not interchangeable. Anonymous unions in typedefs
+or in named struct members retain their nominal identity and ABI layout. Inline
+tagged definitions in typedefs have the same support. See [Struct subset](#struct-subset)
+for member expressions. Multiple typedef declarators remain unsupported, and Click
 sidecars read typedef names only in function heads.
-See `mdtests/c_anonymous_struct_typedef.md`.
+See `mdtests/c_anonymous_struct_typedef.md` and `mdtests/c_inline_union_member_layout.md`.
 
 GNU integer typedef attributes `mode(word)` and `__mode__(__word__)` select
 64-bit machine-word storage on both supported x86-64 targets. Signedness and
@@ -473,7 +512,7 @@ positions. The adapter retains those type identities, but grants no callable
 extended-precision ABI. Their definitions, calls, and function addresses are
 rejected. This does not admit automatic `long double` values or arithmetic.
 
-The accepted standard scalar spellings alias the existing Click's C type model,
+The accepted standard scalar type names alias the existing Click's C type model,
 except that plain `char` retains its distinct C type identity. `signed char`
 is modeled separately as `int8`. Where plain `char` is signed it has `int8`'s
 values and representation without becoming `signed char`.
@@ -498,7 +537,7 @@ Signed overflow in arithmetic remains undefined behavior and is refused.
 A conversion is its operand when the operand is inside the destination range;
 see [Supported expressions and statements](#supported-expressions-and-statements)
 for how proofs use that.
-A cast written in a Click specification is the same conversion: `(uint8)x` is
+A cast written in a Click specification is the same conversion: `x as uint8` is
 `x` modulo 256 there too. A specification states a checked conversion, which
 owes the destination range, with `to_uint8(...)` and its relatives.
 
@@ -552,8 +591,6 @@ cast, a `return`, and a call argument: `unsigned char c = -56` holds 200,
 `kernel` mode
 (`mdtests/an_out_of_range_integer_constant_converts_modulo_its_destination_width.md`,
 `mdtests/a_negative_char_constant_is_unsigned_on_the_kernel_target.md`).
-A narrowing of a value that is not an integer constant expression keeps the
-checked range rule of the scalar casts below.
 
 The character pointer types `char *`, `signed char *`, and `unsigned char *`
 convert to one another by an explicit one-level cast, which C11 6.3.2.3p7 and
@@ -625,7 +662,7 @@ An enumeration's objects have its compatible type, as GCC and Clang choose
 it: `uint32` when no value is negative and `int32` otherwise
 (`mdtests/an_enum_with_no_negative_value_is_unsigned.md`,
 `mdtests/an_enum_with_a_negative_value_is_signed.md`). Enum fields, parameters,
-return values, and locals take that type, and a sidecar spells them with it. A
+return values, and locals take that type, and a sidecar writes them with it. A
 range neither type holds is refused. Its constants are `int32` when every value
 fits `int`, and otherwise have the enumerated type, as C23 6.7.2.2p15 and GCC 13
 type them; Clang 18 keeps the fitting constants `int`. A value above `INT_MAX`,
@@ -634,9 +671,13 @@ negative (`mdtests/enum_parameters_locals_and_constants_above_int_max.md`).
 Click preserves the enum name and enumerator values in imported metadata, and
 named enumerators such as `PACKET_READY` lower to their values in C expressions
 and by-value copies. Anonymous enumerations, including one a typedef defines
-(`mdtests/a_typedef_may_define_an_anonymous_enum.md`), are supported. Pointers
-to enum values, enum arrays, `static` enum locals, and enum types in callback
-signatures are not.
+(`mdtests/a_typedef_may_define_an_anonymous_enum.md`), are supported. Fixed-size
+arrays of enum values in automatic local storage, including multidimensional
+arrays and typedef-named enums, use the compatible integer element type
+(`mdtests/c_local_enum_arrays.md`); their initialization and bounds checks are
+the same as for integer arrays. Pointers to enum values, enum arrays in other
+storage classes or record fields, `static` enum locals, and enum types in
+callback signatures are not supported.
 
 ## Floating-point boundary
 
@@ -671,6 +712,11 @@ operations remain unsupported rather than being silently treated as `double`.
 The source expander likewise rejects
 floating-point environment directives such as `#pragma STDC FENV_ACCESS ON`.
 
+With the modeled `<math.h>`, `INFINITY` and `NAN` are C `float` expressions,
+`HUGE_VAL` is `double`, and `HUGE_VALF` is `float`. Its `isinf` macro preserves
+the glibc result of `1` for positive infinity, `-1` for negative infinity, and
+`0` otherwise. See the [math interface](../library/index.md#clickcmath).
+
 The value model is explicit and target-bound. `float` is IEEE-754 binary32
 with four-byte size and alignment, and `double` is IEEE-754
 binary64 with eight-byte size and alignment under Click's LP64 ABI. Arithmetic
@@ -683,7 +729,9 @@ and compiler-specific extended precision are unsupported.
 The model distinguishes finite values, signed zero, infinities, and NaNs;
 copies will preserve the value representation, while generated NaNs will use a
 documented canonical representation. As in C/IEEE arithmetic, `+0 == -0`, an
-ordered comparison with a NaN is false, and `!=` with a NaN is true. IEEE
+ordered comparison with a NaN is false, and `!=` with a NaN is true.
+Click propositions use `ieee_eq(a, b)` for C equality and `a == b` for exact
+representation equality between same-width floats. IEEE
 overflow and floating division by zero produce their specified infinity or NaN
 results rather than integer-style undefined behavior. A floating-to-integer
 conversion is a separate operation and is undefined for NaN, infinity, or a
@@ -724,17 +772,28 @@ combinations, including a struct pointer against a non-null `void *`, are
 rejected with a source-positioned diagnostic. See
 `mdtests/c_conditional_null_pointer_constant.md`.
 
-Boolean objects use Click's one-byte LP64 layout and always contain the normalized
-values `0` or `1`. Assignment, initialization, parameter passing, returns, and
-casts to `bool` or `_Bool` convert integer values by zero-testing and convert
-pointers by null-testing. Boolean rvalues undergo the usual integer promotion
-to `int32` before arithmetic, comparisons, shifts, and bitwise operators;
-comparisons and logical operators still produce `int32` results. A `bool`
-parameter's entry value carries its range `flag == 0 or flag == 1` as an
-available fact, so a claim such as `result == 0 or result == 1` about the
-promoted value needs no explicit case split; the range does not decide which
-value the parameter holds. Pointers to boolean objects and boolean pointer
-arithmetic are not modeled.
+A `bool` value is Click's logical `Bool`, not an integer. Assignment,
+initialization, parameter passing, returns, and casts to `bool` or `_Bool`
+convert an integer `x` to the `Bool` `x != 0`, exactly at every width
+(`(bool)2` and `(bool)-1` are true), and a pointer to its non-null test. A
+`bool` rvalue is promoted for arithmetic, comparisons, shifts, and bitwise
+operators to its integer value `b as int32`, 1 when it holds and 0 otherwise;
+comparisons and logical operators still produce `int32` results, and `a == b`
+over two `bool`s is their logical equality. A `bool` parameter is a named
+`Bool`, and each `bool` value read in C files the range of its integer
+value, `0 <= flag as int32`, `flag as int32 <= 1` and `flag as int32 == 0
+or flag as int32 == 1`, so a claim such as `result == 0 or result == 1`
+about the promoted value needs no explicit case split. In a contract a
+`bool` is a claim (`ensures result;`) or is compared with `true`, `false` or
+another `bool`; its integer value is written `flag as int32`.
+
+Boolean objects use Click's one-byte LP64 layout. A store writes the byte
+`b as uint8`, `1` or `0`, and a read of a byte `β` is the `Bool` `β != 0`.
+Nothing else writes a `bool` object's byte: a pointer of another type to one
+and a byte copy into one are refused
+(`mdtests/a_bool_cell_is_not_written_through_another_type.md`,
+`mdtests/a_bool_cell_is_not_copied_into_as_bytes.md`). Pointers to boolean
+objects and boolean pointer arithmetic are not modeled.
 
 ## Supported expressions and statements
 
@@ -763,7 +822,7 @@ Supported C surface includes:
   conversion is the operand. The conversion term itself never depends on what
   the proof knows; the identity is reasoning: `normalize using` the two
   bounds, a decision that decides them, and the `signed_int32` certificate
-  step `interval_narrowed_cast` (planned by `simp` and `arithmetic`) apply
+  step `interval_narrowed_cast` (planned by `close()` and `deduce`) apply
   it, and the conversion of a known constant folds to its residue. A fact
   equating a value with a conversion whose operand the context already places
   in range, such as a callee's guarantee about a narrowed argument, also
@@ -818,9 +877,8 @@ Supported C surface includes:
   Multi-character literals and universal character names are rejected. See
   `mdtests/c_numeric_character_escapes.md`
 - signed `+`, `-`, `*`, `/`, and `%`; in a proof, `defined(a + b)` or
-  `defined(a - b)` over `int32` has the explicit step `int32_defined` of
-  `arithmetic_certificate rules`, which checks the exact result range from
-  listed constant `int32` bounds on the operands; `simp` selects it
+  `defined(a - b)` over `int32` follows from ordinary Integer range bounds.
+  `close()` expands the range argument and checks the resulting domain
 - `uint32` `+` and `-` with 32-bit modular results
 - `uint32` `*`, `/`, and `%` with modular multiplication, unsigned division
   and remainder, and division-by-zero undefined behavior
@@ -832,15 +890,10 @@ Supported C surface includes:
   `int64` addition or subtraction whose operands were widened from 32-bit
   values is defined by their source ranges alone, and constant `int64` order
   facts on the operands discharge the obligation for other operands. In a
-  proof, `defined(a + b)` or `defined(a - b)` over `int64` has the explicit
-  step `int64_defined` of `arithmetic_certificate rules`, which checks the
-  same ranges from listed constant bounds; `simp` selects it
+  proof, `defined(a + b)` or `defined(a - b)` over `int64` follows from the
+  same range argument; `close()` expands it to ordinary steps
 - a sum of two `uint32` values widened to `int64` can be bounded using
-  operand bounds. `arithmetic_certificate rules` exposes
-  `unsigned_sum_bound bounds [indices] => proposition;`; it checks only the
-  listed constant bounds and preserves unsigned interpretation through widening.
-  Its result states a native `int64` comparison, including in a file with
-  `arithmetic "integer";`; the directive still applies outside that rule result.
+  explicit operand bounds and ordinary Integer addition laws.
   Narrow unsigned casts retain their source range for subsequent statements
 - `size_t` is the modeled LP64 `uint64` type and can be used for scalar
   arithmetic and array or pointer indices
@@ -855,10 +908,13 @@ Supported C surface includes:
   more loosely than `<`, `<=`, `>`, and `>=`, so `a == b < c` is
   `a == (b < c)`
 - C logical `&&`, `||`, and unary `!` with short-circuit C scalar truthiness
-- the scalar conditional operator `condition ? then_expression : else_expression`
+- the scalar ternary operator `condition ? then_expression : else_expression`
   with the usual arithmetic conversion of arithmetic arms and short-circuit
   branch evaluation; array arms, such as string literals of different lengths,
-  convert to pointers to their first elements
+  convert to pointers to their first elements. A `&&`, `||` or ternary
+  operator whose operands make steps decides which run as a region of its
+  statement, `S.and(j)`, `S.or(j)` or `S.ternary(j)`, whose `.result` is its
+  value (`mdtests/an_operator_value_is_named_by_its_operator.md`)
 - assignment, sequencing, empty blocks, and empty `;` statements
 - scalar declaration initializers such as `int32 i = 0;`, and scalar array
   initializers such as `int32 values[3] = {1, 2, 3};` or nested
@@ -880,13 +936,16 @@ Supported C surface includes:
   `p->count++`, with the lvalue address evaluated once. A parenthesized
   target names the object it encloses, as in `(*count)++`, `++(*count)`, and
   `(pos) += n` (`mdtests/a_statement_may_update_a_parenthesized_lvalue.md`);
-  a compound update of a pointer stored in memory, such as `(*str)++` on a
-  `char **`, is refused at execution as a type mismatch
-  (`mdtests/a_parenthesized_update_of_a_stored_pointer_is_refused_at_execution.md`)
+  `+=`, `-=`, and statement increment or decrement also work on a pointer
+  stored in memory when its scalar pointee type is known. The update applies
+  ordinary pointer arithmetic, including element scaling and one-past bounds,
+  and stores the new value in the owned pointer cell
+  (`mdtests/a_parenthesized_update_of_a_stored_pointer.md`).
 - expression-valued prefix and postfix `++`/`--` on named arithmetic and
-  typed data-pointer scalars. A typed temporary captures the consumed value
-  once; prefix forms return the updated value and postfix forms return the
-  original value. Updates in loop guards run on every condition evaluation,
+  typed data-pointer scalars. The update is a step of its own; prefix forms
+  read the updated local, and postfix forms read the value the update
+  replaced, `at(<the update's region>.entry, x)`. Updates in loop guards run
+  on every condition evaluation,
   including the final false guard and a do-while `continue`. Unsigned updates
   wrap at their full native width; signed overflow remains undefined behavior.
   Pointer updates preserve struct stride and const pointee access. Reads such
@@ -895,15 +954,17 @@ Supported C surface includes:
   potentially aliasing reads through address-exposed or static pointer objects,
   and expression updates of memory lvalues remain rejected. See
   `mdtests/c_expression_updates.md`.
-- simple expression-valued assignment `name = expression` to a modeled
-  arithmetic or supported typed data-pointer scalar variable, with C assignment precedence
-  and right associativity; lowering evaluates the right operand once into a
-  temporary of the target type, writes that converted value once, and uses the
-  same temporary as the expression result. A sequenced left operand of `&&` or
-  `||` is supported, including in reevaluated loop guards. Memory-lvalue and
-  compound assignment expressions, effectful short-circuit right operands,
-  and assignment/read combinations in unsequenced operator operands or
-  function arguments remain rejected. One combination is accepted: beside
+- simple expression-valued assignment to a modeled scalar variable or a
+  nonvolatile scalar struct field, with C assignment precedence and right
+  associativity. A field assignment evaluates and converts the value once,
+  stores it once, and uses the converted value as the expression result. In
+  `&&` and `||`, the right operand's call and store execute only when the
+  operator selects that operand
+  (`mdtests/c_field_assignment_in_short_circuit_guard.md`). The same
+  sequencing applies in reevaluated loop guards. Other memory-lvalue and
+  compound assignment expressions and assignment/read combinations in
+  unsequenced operator operands or function arguments remain rejected. One
+  combination is accepted: beside
   a chain of simple assignments `a = b = value`, the other operand may read
   named scalar locals other than the assigned ones, and nothing else (no
   load through a pointer and no call), so it cannot read or write an
@@ -914,24 +975,28 @@ Supported C surface includes:
 - `if` with an optional `else`, using C scalar truthiness; each arm may be a
   single statement, so ordinary `else if` chains are accepted
 - direct function-body labels and unconditional forward `goto` to them from
-  either the function body or an `if` arm. The edge preserves the current C
-  state and skips intervening ordinary statements; jumping and fallthrough
-  paths remain distinct until they meet at the label. A narrow natural-cycle
-  form also permits one direct function-body label at the entry and backward
+  the function body, an `if` arm, or inside a loop or switch. The edge skips
+  intervening statements and retires the automatic objects in the scopes it
+  leaves. It carries the remaining C state and resources to the named label.
+  A jump out of a loop leaves directly from the body, so it owes neither a
+  false test nor the invariant and measure checks of a back edge. A
+  summarized `loop` proof step may still be refused when a jump and ordinary
+  fallthrough are both feasible.
+  A narrow natural-cycle form also permits one direct function-body label at the entry and backward
   `goto` edges to that label in its re-entered region, including edges nested
   in an `if`; the existing `loop` proof supplies that cycle's invariant and
   termination measure. Forward exits from a supported natural cycle share
   one later target label; distinct forward exit targets remain unsupported.
-  Outside a natural cycle, loops and switches may come before every label,
-  so `if (size == 0) goto out;` may skip the loops that do a function's work;
-  each loop then runs in full or is skipped whole. A label there may also
-  govern an `if` whose arms contain no labels, jumps, loops, or switches, as
+  Outside a natural cycle, loops and switches may come before every label.
+  A forward jump may skip them or leave them for a later label. A label may
+  also govern an `if` whose arms contain no labels, jumps, loops, or switches, as
   in `out: if (...) unit = "UNK"; else ...`
   (`mdtests/goto_out_may_skip_loops_that_precede_its_label.md`).
-  Unknown, duplicate, general backward, or nested
-  targets, a loop or switch after a label or containing a label or `goto`
-  (`mdtests/goto_refuses_a_loop_after_a_label.md`), and jumps that bypass a
-  function-body local declaration remain rejected.
+  Unknown, duplicate, general backward, and nested targets remain rejected,
+  as do loops and switches after a label
+  (`mdtests/goto_refuses_a_loop_after_a_label.md`). A jump cannot bypass a
+  function-body local declaration. In flattened inner blocks it may skip
+  scalar declarations whose storage cannot be reached through an alias.
   Multiple later labels may form an ordinary fallthrough cleanup chain; each
   release remains an explicit C statement rather than an implicit edge effect
 - `switch (expression)` with a compound body whose direct labels are integer
@@ -965,6 +1030,15 @@ Supported C surface includes:
 - `p[i]` indexing for all modeled scalar pointers
 - pointer-array indexing such as `p[i]` for every modeled `T**`
 - row-major indexing for multidimensional scalar local arrays
+- fixed-width local row pointers such as `int (*row)[3] = matrix;`
+  for compatible two-dimensional automatic arrays of unqualified arithmetic
+  elements. A declaration or assignment can use a compatible matrix,
+  `&matrix[i]`, or another local row pointer, with one optional additive
+  offset. Standalone increments, decrements, and additive updates advance
+  in rows. `row[i][j]` selects one row, then accesses an element within that
+  row's own bounds. Row offsets use modeled integers up to 32 bits
+<!-- verified-example: mdtests/c_local_row_pointer.md -->
+<!-- verified-example: mdtests/c_local_row_pointer_offset.md -->
 - one-dimensional array parameters of supported structs, with `items[i].field`
   accesses using the complete ABI struct stride
 - heap arrays of supported structs, allocated with `malloc` or `calloc` using
@@ -978,8 +1052,9 @@ Supported C surface includes:
   loads and stores using the struct's LP64 stride
 - known function calls through the current function environment, either
   assigned, used as standalone statements when the result is discarded, or
-  embedded in an unconditional expression; expression calls lower to fresh
-  temporaries and checked `CallAssign` statements; body-less C callees may be
+  embedded in an unconditional expression; an expression call is a call
+  step of its own whose result the expression reads, named
+  `statement(i).call(f, j).result`; body-less C callees may be
   declared as `extern` contracts in the sidecar. In operators whose operands
   C leaves unsequenced, and between separate function arguments, an expression
   call may only be combined with sibling expressions that do not read mutable
@@ -1007,8 +1082,9 @@ Supported C surface includes:
 - file-scope scalar definitions for the modeled integer, floating-point, and
   data-pointer types, with literal, null-pointer, or address-constant
   initializers (or zero initialization); compatible
-  `extern` declarations may be shared through project-local headers, and the
-  linker requires a definition for each external object used by verified C.
+  `extern` declarations may be shared through project-local headers. Each
+  external object used by verified C needs a definition or a matching const
+  object declaration in an imported [library interface](../../concepts/library-interfaces.md).
   Unused declarations remain checked for compatible types without allocating
   storage. File-scope `static` definitions use private storage for their
   own source file, so same-named statics in different files are independent;
@@ -1045,7 +1121,7 @@ Supported C surface includes:
   or a compiler-preprocessed translation unit. `static` and `static inline`
   differ only in an optimization hint, so such a function is handled like a
   `static inline` helper: it is local to its translation unit, its kernel
-  identity is `{name}#inline:{translation-unit}`, and a call applies its
+  identity includes its translation unit, and a call applies its
   verified contract when it has one and executes its checked body otherwise. A non-inline `static` definition in a source-bundle header
   stays rejected. See `mdtests/c_static_function.md`.
 - unnamed parameters in a body-less prototype, such as
@@ -1056,19 +1132,18 @@ Supported C surface includes:
 - body-less variadic function prototypes such as
   `int report(const char *format, ...);`, with at least one named parameter
   before the trailing `...`. The prototype is retained as a declaration
-  and adds no executable code or proof facts. Its variable arguments are not
-  modeled, so a call (in statement or value position, with or without an
-  `extern` contract, and even when it passes no variable arguments) and a
-  function-address use are rejected at their own source line. A
+  and adds no executable code or proof facts. A call uses the function's
+  `extern` contract, which names the variable arguments with a last
+  parameter `...args` ([variadic calls](#variadic-calls)). A
+  function-address use is rejected at its own source line. A
   redeclaration must agree on being variadic. Variadic definitions,
   variadic function-pointer signatures, and the `<stdarg.h>` access macros
   remain unsupported; `<stdarg.h>` supplies only the `va_list` type.
-  See `mdtests/c_variadic_prototype_declared.md` and
-  `mdtests/c_variadic_call_rejected.md`.
+  See `mdtests/c_variadic_prototype_declared.md`.
 - project-local quoted `#include "header.h"` declarations supplied in the
   verifying source bundle; headers may contain supported type declarations,
   prototypes, and `static inline` or `static __always_inline` function bodies.
-  Those helpers may carry the allowlisted declaration-only GNU spellings
+  Those helpers may carry the allowlisted declaration-only GNU forms
   `__attribute__((always_inline))` or `__attribute__((__always_inline__))`
   before the return type or after the parameter list. They may also carry
   `gnu_inline` (or `__gnu_inline__`), which the Linux kernel's `inline`
@@ -1077,10 +1152,9 @@ Supported C surface includes:
   only there; on any other declaration, including `extern inline`, it stays
   rejected. See `mdtests/c_kernel_inline_attributes.md`.
   Each verifying `.c` file gets its own instance of a shared header helper, a
-  translation-unit-local kernel identity named
-  `{helper}#inline:{translation-unit}` in diagnostics that carry the kernel
-  identity. A sidecar contract names an inline helper by its ordinary C
-  spelling. Parse diagnostics for bundle sources name the bundle file and
+  translation-unit-local identity. Diagnostics can qualify its name with the
+  file, as in `"main.c"::helper`. A sidecar contract names an inline helper by
+  its ordinary C name or by a declared source alias, as in `unit::helper`. Parse diagnostics for bundle sources name the bundle file and
   line behind the expanded text, so an error inside a header helper points at
   `header.h:line`.
   A helper without a contract executes at the call site, including concrete
@@ -1125,9 +1199,9 @@ Supported C surface includes:
   contract-less helper is a cycle needing a checked rule
   (`mdtests/c_decreases_rejects_recursive_inline_helper.md`). A helper's own
   `decreases` is planned under the name its body executes under, not its
-  sidecar spelling (`mdtests/inline_helper_ranked_loop.md`).
+  sidecar name (`mdtests/inline_helper_ranked_loop.md`).
   `extern inline`, bare `inline` without `static`, and other
-  inline spellings have profile-dependent emission rules and remain
+  inline forms have profile-dependent emission rules and remain
   rejected. Canonical whole-header guards
   using `#ifndef NAME`/`#define NAME`/`#endif` and `#pragma once` are supported,
   so a shared header may be reached through multiple include paths without
@@ -1140,9 +1214,16 @@ Supported C surface includes:
   continuation is processed before comments and directives. `#undef NAME`
   removes a macro from later expansion and conditions.
 - one- to three-parameter function-like macros in C sources and local headers,
-  such as `#define ADD(left, right) ((left) + (right))`; calls use ordinary
-  argument substitution, parse balanced nested arguments, and rescan the
-  replacement for other supported macros. Macro recursion, more than three
+  such as `#define ADD(left, right) ((left) + (right))`; whitespace and block
+  comments may separate a macro name from the opening `(` on the same logical
+  line. Calls use ordinary argument substitution, parse balanced nested
+  arguments, and rescan the
+  replacement for other supported macros. Parameter substitution replaces whole
+  identifier tokens; numeric literal prefixes, suffixes, and exponents are not
+  parameter occurrences. Character and string literal encoding prefixes are
+  also preserved. Substituted arguments retain token boundaries, so
+  adjacent operators such as `+` and `+` do not become `++`.
+  Macro recursion, more than three
   parameters, empty arguments, stringification, and token pasting remain
   unsupported. Expansion is limited to depth 64 and one megabyte per expanded
   line or replacement, with a four-megabyte cumulative scan-work limit
@@ -1150,14 +1231,18 @@ Supported C surface includes:
   previously defined 0/1 literal macro, `#ifdef NAME`, `#ifndef NAME`,
   `#if defined(NAME)`, `#if !defined(NAME)`, and those atoms combined with
   `!`, `&&`, `||`, or parentheses; `#elif`, `#else`, and `#endif` are also
-  supported. Equality and inequality comparisons (`==` and `!=`) are supported
+  supported. The `defined` operand accepts both `defined NAME` and
+  `defined(NAME)`, with optional whitespace inside the parentheses. Within a
+  conditional line, comments between tokens act as whitespace; comments do not
+  join separate identifiers, literals, or operators into one token.
+  Equality and inequality comparisons (`==` and `!=`) are supported
   between integer or character literals, literal-valued macros, and
   `defined(NAME)`, and can be combined with those boolean operators. Undefined
   identifiers evaluate to zero, including after `#undef`. Arithmetic,
   relational operators, and other general preprocessor expressions remain
   unsupported
 - the modeled system headers `#include <stdint.h>`, `#include <inttypes.h>`, and `#include <stdbool.h>`, which contribute the
-  standard spellings already mapped to Click's C types, including `int32_t` and
+  standard type names already mapped to Click's C types, including `int32_t` and
   `uint8_t`; they are otherwise no-ops. This does not model format macros or
   library functions from `<inttypes.h>`
 - the built-in `#include <limits.h>` on every target, which defines
@@ -1178,11 +1263,11 @@ Supported C surface includes:
   library's, and a program may not define one with external linkage; see
   [System headers](#system-headers). A specification may
   pass a `char` or `signed char` pointer where a predicate or pure function
-  takes `uint8` bytes, as in `requires cstr::readable(s);` for a `const char *s`.
+  takes `uint8` bytes, as in `requires string::readable(s);` for a `const char *s`.
   For a signed character type, the argument is elaborated to the explicit byte view
-  `(uint8*)s`: the predicate reads the string's bytes as unsigned values,
+  `s as (uint8 *)`: the predicate reads the string's bytes as unsigned values,
   and since a signed read of a byte is the conversion of its unsigned read,
-  `s[k] == '\0'` holds exactly when `((uint8*)s)[k] == '\0'` does. A library
+  `s[k] == '\0'` holds exactly when `(s as (uint8 *))[k] == '\0'` does. A library
   contract over `uint8` bytes, such as `strlen`'s, likewise accepts a `char`
   pointer of either signedness. As in C, the `strlen`
   contract's result and every C-string length in the library are `size_t`
@@ -1202,6 +1287,12 @@ Supported C surface includes:
   Click does not infer behavior by enumerating same-signature project
   functions. Function pointers are not dereferenceable or subject to pointer
   arithmetic
+- C99 block-scope struct compound literals, such as
+  `&(struct pair){ .left = 20, .right = 22 }`, for mutable non-volatile
+  struct object types; see [compound literals](#block-scope-struct-compound-literals)
+- One-dimensional block-scope array compound literals with modeled arithmetic
+  elements, such as `(int[]){10, 20, 30}`; see
+  [array compound literals](#block-scope-array-compound-literals)
 - GNU statement expressions of the exact form `({ statements; value; })`;
   `statements` use the supported C statement grammar and execute in a nested
   scope, while the final `value` must be a modeled scalar, pointer, or function
@@ -1226,7 +1317,11 @@ Supported C surface includes:
 - pointer subtraction with unsigned 32-bit and signed/unsigned 64-bit offsets,
   using checked signed displacement rather than unsigned negation. Displacements
   outside the modeled signed 64-bit range are rejected; object-bound checks
-  still apply. GNU `void*` addition and subtraction use one-byte steps. See
+  still apply. Two pointers formed on different terms, such as two
+  reads of one field across a store, subtract to the signed difference of
+  their addresses in elements, whatever the facts say; a proof relates it to
+  their offsets
+  (`mdtests/a_pointer_subtraction_across_a_preserved_field_read_verifies.md`). GNU `void*` addition and subtraction use one-byte steps. See
   `mdtests/c_unsigned_pointer_subtract.md` and
   `mdtests/c_unsigned_pointer_subtract_rejects_wrap.md`.
 - `__builtin_offsetof(struct_type, member)` for a direct member of a complete
@@ -1256,14 +1351,13 @@ Supported C surface includes:
   the operand to a constant depends on optimization, so its value is an
   unknown 0 or 1: a function is verified only if its claims hold for both,
   and no claim depends on which arm the compiler kept. The operand is not
-  evaluated and must be free of side effects. The unknown value comes from
-  the standard library's `__click_constant_p_unknown` contract, which
-  `click verify` lists among the external assumptions. See
-  `mdtests/c_builtin_constant_p.md`
-- `sizeof(expression)` for an operand of scalar or pointer type, or a named
-  complete array object such as a local array or a string literal, whose size
-  is the whole array's. The operand is not evaluated; struct-valued operands
-  and other array operands are rejected. See `mdtests/c_sizeof_expression.md`
+  evaluated and must be free of side effects. `click verify` lists the
+  [builtin](index.md#__builtin_constant_p) among the assumptions as a
+  `primitive`. See `mdtests/c_builtin_constant_p.md`.
+- `sizeof(expression)` for an operand of scalar, pointer, or modeled struct
+  type, or a named complete array object such as a local array or a string
+  literal, whose size is the whole array's. The operand is not evaluated;
+  other array operands are rejected. See `mdtests/c_sizeof_expression.md`
   and `mdtests/string_get_size_tables_take_designators_sizeof_and_literal_branches.md`
 - a block-scope `extern` function prototype with the GNU `error` attribute,
   as the Linux `compiletime_assert` macro writes it, for example
@@ -1275,7 +1369,7 @@ Supported C surface includes:
   attribute is rejected at file scope. See
   `mdtests/c_compiletime_assert_declaration.md`
 - the inline assembly statement `__asm__ __volatile__("" : : : "memory");`
-  (also spelled `asm volatile`), the Linux `barrier()`: an empty template, no
+  (also written `asm volatile`), the Linux `barrier()`: an empty template, no
   operands, and exactly the `memory` clobber. It emits no instruction and
   does nothing in the sequential semantics. This is a claim about sequential
   execution only: what the barrier tells the compiler about reordering, and
@@ -1290,12 +1384,12 @@ Supported C surface includes:
   byte-oriented `uint8` backing allocation such as `malloc(count * sizeof(uint8))`,
   pointer-array allocation such as `malloc(count * sizeof(int32*))` or
   `malloc(count * sizeof(uint64*))` assigned to the matching `T**`, arbitrary
-  positive byte extents assigned to supported pointer types, zeroed
+  positive byte sizes assigned to supported pointer types, zeroed
   runtime-sized scalar allocation such as `calloc(count, sizeof(int32))`,
   matching zeroed struct allocation such as `calloc(count, sizeof(struct T))`,
   bounded `realloc(data, bytes)` for the pointer types listed in
   [Heap allocation](#heap-allocation), and matching `struct T*` allocations, including arbitrary byte
-  extents; initialized cells are preserved only when their complete byte
+  sizes; initialized cells are preserved only when their complete byte
   ranges fit, and standalone `free(pointer);`
 - local scalar, pointer, and fixed-size array declarations for the modeled
   integer and floating-point types, plus the supported struct shapes
@@ -1303,16 +1397,36 @@ Supported C surface includes:
   supported scalar, data-pointer, fixed-array, and embedded-struct shapes; each
   value has independent storage and may be accessed with `value.field`
 
+Struct-valued calls within expressions and struct-valued conditional operators
+produce address-backed step results. They introduce no program local. A proof
+reads their fields as `statement(i).call(f, j).result.field` or
+`statement(i).ternary(j).result.field`; embedded fields and literal array
+indexes are supported, for example `.result.inner.value` and
+`.result.items[1]`. These reads use the producer's exit state. Pointer fields
+are shallow values: their pointees retain their own storage and permissions.
+The anonymous result's storage ends with its full expression; copying a pointer
+into that storage does not extend its lifetime. A source `statement(i).exit` includes
+that lifetime boundary.
+
+<!-- verified-example: mdtests/aggregate_result_storage_ends_at_the_statement_exit.md -->
+<!-- verified-example: mdtests/aggregate_expression_result_field.md -->
+<!-- verified-example: mdtests/aggregate_expression_results_are_named_by_their_source_steps.md -->
+
+If `get_object` is declared to return `struct T *`, the direct call in
+`get_object()->field` selects the member using the layout of `struct T`.
+
+<!-- verified-example: mdtests/c_struct_pointer_return_member.md -->
+
 Comparisons return C-style `int32` values: `0` or `1`. They are not Click
-propositions by themselves. `bool`, `int8`, `int16`, `uint8`, and `uint16` rvalues
-promote to `int32` for arithmetic, ordered comparisons, shifts, bitwise operators,
+propositions by themselves. `int8`, `int16`, `uint8`, and `uint16` rvalues, and
+a `bool`'s integer value `b as int32`, promote to `int32` for arithmetic, ordered comparisons, shifts, bitwise operators,
 assignments, and returns.
 `uint32` equality compares 32-bit values directly and its ordered comparisons
 use unsigned order. Its addition, subtraction, and multiplication wrap modulo
 2^32; division and remainder use unsigned operands. Its shifts preserve the
-promoted left operand's type, with logical right shift for `uint32`. Assigning or
-returning an `int32` into `int8`, `int16`, `uint8`, or `uint16`, including an explicit
-cast, requires Click to prove the corresponding target range. Conditional
+promoted left operand's type, with logical right shift for `uint32`. Narrowing
+an `int32` to `int8`, `int16`, `uint8`, or `uint16` uses the integer conversion
+described above in casts, assignments, and returns. Conditional
 expressions first convert arithmetic arms to their common C type, then evaluate
 only the selected branch.
 
@@ -1320,6 +1434,159 @@ Click follows the GCC/Clang/MSVC consensus for signed right shift: `int32 >> k`
 is arithmetic right shift with sign extension. This is implementation-defined
 in ISO C for negative signed values, but it is the behavior of the mainstream
 compilers Click is targeting.
+
+### Local integer bit-fields
+
+On x86-64, a standalone file-scope struct definition can mix modeled
+ordinary members with `int`, `signed int`, and `unsigned int` bit-fields. A bit-field that does not fit in the current 32-bit allocation
+word starts at the next word. An ordinary member starts at the first
+byte that satisfies its ABI alignment after the preceding member.
+An unnamed bit-field occupies bits but supplies no field value or initializer
+slot. An unnamed zero-width field advances placement to the next word boundary.
+Unnamed fields do not raise the record's alignment. Widths are decimal literals
+from 0 through 32, with zero reserved for unnamed fields.
+
+Local records support positional and designated literal initialization,
+including zero initialization of omitted named fields, or can start unwritten.
+`sizeof` uses the complete record layout, and `__builtin_offsetof` gives
+the offset of an ordinary addressable member.
+Reads promote narrow signed and unsigned fields to `int`. A 32-bit unsigned
+field retains type `unsigned int`. Signed values use the target's two's
+complement representation. Writes retain the assigned value's low bits up
+to the field width and preserve neighboring fields.
+
+`object.field` and `pointer->field` read fields. A fixed local pointer can be
+initialized by `struct tag *p = &object`, including a pointer to a const
+record. Member assignment accepts a side-effect-free arithmetic expression
+for ordinary scalar members and an integer expression for bit-fields.
+Ordinary members have addresses and can be operands of `sizeof`.
+Standalone `++`, `--`, `+=`, and `-=` statements read the old field, perform
+arithmetic after promotion, and store the result. Increment and decrement
+expressions used for their values are outside this subset.
+
+Copies between same-type local records, including `struct tag copy = object`
+and `*destination = *source`, transfer the named fields and their initialization
+state. Assigning a record with an unwritten field leaves that field unwritten
+in the destination. Typed assignment supplies no padding bits.
+
+A character pointer cast from the address of a local record observes that
+record's representation. A byte write initializes all eight bits of its
+destination and subsequent field reads see the new bits. A field write
+initializes only its own bits. Reading a whole byte requires all eight bits
+to have been written, including any padding bits it contains.
+
+The modeled `memcpy` transports values and initialization together. Copying
+a partially written record to a local record or character array retains the
+written fields and replaces initialization in the copied span, even when the
+destination was previously initialized. A copy with unwritten source bits
+requires exact source and destination offsets and an exact byte count. Use
+`sizeof(record)` or `sizeof(struct tag)` for the full representation.
+
+Typed field access through pointers still requires a fixed local alias.
+Pointer reassignment for such aliases, addresses or unevaluated operands
+of bit-fields, and combinations with `goto` are outside the subset.
+Packed or explicitly aligned struct definitions are unsupported.
+Local objects of mixed record type require modeled unqualified arithmetic
+scalar members. Layout queries also support modeled array, pointer, and
+embedded members.
+
+<!-- verified-example: mdtests/c_bit_field_neighbor.md -->
+<!-- verified-example: mdtests/c_bit_field_partial_initialization.md -->
+<!-- verified-example: mdtests/c_bit_field_pointer_and_promotion.md -->
+<!-- verified-example: mdtests/c_bit_field_assignment_through_pointers.md -->
+<!-- verified-example: mdtests/c_bit_field_byte_interop.md -->
+<!-- verified-example: mdtests/c_bit_field_memcpy_partial.md -->
+<!-- verified-example: mdtests/c_bit_field_memcpy_roundtrip.md -->
+<!-- verified-example: mdtests/c_bit_field_multiword_update_and_copy.md -->
+<!-- verified-example: mdtests/c_bit_field_multiword_memcpy.md -->
+<!-- verified-example: mdtests/c_bit_field_mixed_layout.md -->
+<!-- verified-example: mdtests/c_bit_field_mixed_composite_layout.md -->
+<!-- verified-example: mdtests/c_bit_field_unnamed_layout.md -->
+
+### Block-scope struct compound literals
+
+A `(struct T){ initializer-list }` expression is an unnamed aggregate lvalue.
+Its initializer uses the existing automatic struct initializer grammar:
+positional and designated members, nested brace groups for supported embedded
+members, and zero-filled omitted members. Struct typedef names are accepted.
+The object can be addressed, read or mutated through its members, copied into
+another struct, or passed to a function. A pointer-to-const view may refer to
+a mutable literal. `sizeof` and GNU `typeof` inspect its type without running
+its initializer.
+
+Storage belongs to the innermost enclosing C block, including the implicit
+blocks introduced by selection and iteration statements and their unbraced
+bodies. Initialization runs each
+time the expression is evaluated, once on a selected conditional branch.
+Repeated evaluations of one source occurrence within one active block use the
+same object; entering a loop body again creates a new block instance, with or without braces.
+Leaving the block retires the object. A load through an escaped pointer after
+that point is rejected. GNU statement-expression blocks end after their final
+value is evaluated, so returning a literal's address from one does not extend
+its lifetime. The frontend uses existing automatic aggregate allocation and
+lifetime-end operations; it adds no kernel primitive or axiom.
+
+A proof can name the object of a struct or array compound literal with
+`f.compound_literal(i)`. The zero-based index counts compound literal
+initializers in source order within the function, independently of local
+declaration ordinals. The fully qualified spelling is
+`"file.c"::f.compound_literal(i)`. Use `&f.compound_literal(i)` for the
+address of the active object. An exact storage address can use
+`f.compound_literal(i).storage(implicit)`, `.storage(lifetime, n)`, or
+`.storage(frame, n)` as in [automatic declaration references](#automatic-declaration-references).
+An unevaluated occurrence does not give access to an initialized object.
+
+File-scope and scalar compound literals, const-qualified
+or volatile struct object types, and aligned typedef object types remain outside
+this increment. Functions combining `goto` and compound literals are refused
+until jump edges retire the newly introduced lexical objects. Repeatable loop
+conditions and steps restrict literal initializer values to supported scalar-local
+and literal forms; calls and reads through pointers require a broader
+reinitialization/evaluation-order model. Const-qualified objects require immutable aggregate construction;
+merely adding a read-only pointer view does not make their storage immutable.
+Initializer lists with multiple side-effecting expressions, or a side-effecting
+expression beside another initializer's runtime read, are rejected until all
+permitted evaluation orders are modeled. Pure dynamic initializers and one
+side-effecting initializer beside literal values are supported. Initializer
+calls and updates retain their source positions for the enclosing expression's
+existing sequencing checks; hiding an effect inside a literal does not choose
+an outer operand's evaluation order.
+
+Checked examples: [`c_struct_compound_literal.md`](https://github.com/clicklang/click/blob/master/mdtests/c_struct_compound_literal.md),
+[`c_struct_compound_literal_designated.md`](https://github.com/clicklang/click/blob/master/mdtests/c_struct_compound_literal_designated.md),
+[`c_struct_compound_literal_mutable.md`](https://github.com/clicklang/click/blob/master/mdtests/c_struct_compound_literal_mutable.md),
+[`c_struct_compound_literal_argument.md`](https://github.com/clicklang/click/blob/master/mdtests/c_struct_compound_literal_argument.md),
+[`c_struct_compound_literal_evaluated_once.md`](https://github.com/clicklang/click/blob/master/mdtests/c_struct_compound_literal_evaluated_once.md),
+[`c_struct_compound_literal_conditional.md`](https://github.com/clicklang/click/blob/master/mdtests/c_struct_compound_literal_conditional.md),
+[`c_struct_compound_literal_loop.md`](https://github.com/clicklang/click/blob/master/mdtests/c_struct_compound_literal_loop.md),
+[`c_struct_compound_literal_expired.md`](https://github.com/clicklang/click/blob/master/mdtests/c_struct_compound_literal_expired.md),
+and [`c_struct_compound_literal_gnu_expired.md`](https://github.com/clicklang/click/blob/master/mdtests/c_struct_compound_literal_gnu_expired.md).
+
+<!-- verified-example: mdtests/c_struct_compound_literal.md -->
+<!-- verified-example: mdtests/c_struct_compound_literal_argument.md -->
+<!-- verified-example: mdtests/c_struct_compound_literal_loop.md -->
+
+### Block-scope array compound literals
+
+An expression such as `(int[]){10, 20, 30}` is an unnamed array lvalue.
+The type name can supply a fixed positive bound or leave it to be inferred
+from the positional initializer list. Omitted trailing elements of an
+explicit bound receive the element type's zero value.
+
+The array decays to an element pointer in ordinary value expressions and
+supports subscripting and writes through the resulting pointer. `sizeof`
+uses the completed array size without evaluating the initializer. Storage and
+initializer sequencing follow the block-scope struct literal rules above.
+Each evaluation restores omitted elements to zero. Leaving the enclosing
+block retires the storage, even if a pointer to an element escaped.
+
+This supports one-dimensional arrays of unqualified, modeled arithmetic
+types with ordinary alignment. Array designators, multidimensional literals,
+and pointers to the whole array are outside this support.
+
+<!-- verified-example: mdtests/c_array_compound_literal.md -->
+<!-- verified-example: mdtests/c_array_compound_literal_evaluation.md -->
+<!-- verified-example: mdtests/c_array_compound_literal_sizeof.md -->
 
 ## File-scope scalar globals
 
@@ -1346,8 +1613,8 @@ cannot represent converts modulo 2^N, as GCC converts it; signed overflow
 within the expression is still refused.
 <!-- verified-example: mdtests/c_expression_typing.md -->
 Logical and conditional expressions evaluate only the branch selected by their
-constant condition. Pointer initializers may use the null pointer constant `0` or the address
-of a declared scalar object. Address constants retain the target's stable
+constant condition. Pointer initializers may use the null pointer constant `0`, a string literal,
+or the address of a declared scalar object. Address constants retain the target's stable
 global or function-qualified static block identity, including when a pointer is
 used through a `const`-qualified pointee view. Floating-point initializers
 remain literal-only, and other dynamic expressions remain unsupported.
@@ -1395,14 +1662,14 @@ String literals are described below.
 Every function sees the linked object through its stable address. Contracts
 name the scalar value directly, and name its one-cell memory footprint with
 `owns counter`.
-`old(counter)` refers to the value in the function-entry memory snapshot.
+`old(counter)` refers to the value at the function's entry point.
 Qualified names follow the same rule for scalar and pointer slots:
 `unit::slot` reads current memory, while `old(unit::slot)` reads entry memory.
 A store changes the current qualified value without changing its entry value.
 These reads require permission for the pointer slot itself, such as
 `owns unit::slot`; owning its pointee alone does not authorize the slot read.
 Function-static pointers, named as `unit::function::slot`, behave likewise.
-<!-- verified-example: mdtests/qualified_pointer_global_store_keeps_old_snapshot.md -->
+<!-- verified-example: mdtests/qualified_pointer_global_store_keeps_old_state.md -->
 Global writes therefore participate in ordinary contract certification and are
 visible to later calls in the same verified execution.
 A summarized call write may span adjacent owned fields: its complete footprint
@@ -1524,8 +1791,11 @@ pointer. `int32 * volatile slot;` instead qualifies the pointer object itself,
 and `int32 * volatile *slot_cell;` qualifies the pointer-valued cell reached
 through `slot_cell`. These qualifiers are tracked independently. Each direct
 or pointer-derived read or write emits a distinct, ordered kernel-certified
-execution fact, so the verifier cannot silently cache the access or erase it
-while checking the surrounding expression or statement. The value still comes
+execution fact. Each fact carries a typed read/write kind, nominal event identity,
+address, access type, and observed value; no generated predicate name encodes
+those fields. The verifier cannot silently cache the access or erase it while
+checking the surrounding expression or statement. Completed read values retain
+the public `R.read_event(i).result` spelling. The value still comes
 from the current symbolic memory state; Click does not model external
 agents changing memory between accesses.
 
@@ -1534,9 +1804,8 @@ Taking the address of a supported volatile object and accessing it through
 `WRITE_ONCE` pointer-cell updates. Qualifiers below the immediate pointee,
 volatile struct or union storage, volatile array objects, volatile struct
 fields, and volatile function-pointer objects remain rejected. Threads,
-atomics, fences, signals, and device protocols are a separate
-concurrency-dependent problem tracked in
-`roadmap/concurrency-and-atomics.md`.
+atomics, fences, signals, and device protocols require separate semantic
+rules. See the [concurrency model](../../internals/concurrency-contracts-and-diagnostics.md#remaining-gaps).
 
 <!-- verified-example: mdtests/c_volatile_pointer_accesses.md -->
 <!-- verified-example: mdtests/c_volatile_pointer_objects.md -->
@@ -1544,11 +1813,32 @@ concurrency-dependent problem tracked in
 ## Checked sequential kernel access primitives
 
 Click recognizes the Linux-style `READ_ONCE`, `WRITE_ONCE`, `likely`, `unlikely`,
-and `rcu_assign_pointer` spellings at the source boundary. Header wrappers
-whose replacement text uses GNU `typeof`, volatile accesses, or the matching
-helper names are mapped to these checked operations before ordinary C
-parsing, so statement-expression implementations do not get erased or
-silently treated as ordinary calls.
+and `rcu_assign_pointer` macros at the source boundary of a source bundle.
+A definition becomes the checked operation only when its parameters and body
+are exactly one of these forms, up to whitespace between tokens:
+
+- `READ_ONCE(x)`: `({ typeof(x) __value; __value = x; __value; })`
+- `WRITE_ONCE(x, value)`:
+  `({ typeof(x) __value = (value); (*(volatile typeof(x) *)&(x)) = __value; __value; })`
+- `likely(x)`: `__builtin_expect(!!(x), 1)`
+- `unlikely(x)`: `__builtin_expect(!!(x), 0)`
+- `rcu_assign_pointer(p, v)`:
+  `({ typeof(p) __value = (v); WRITE_ONCE(p, __value); })`
+
+`READ_ONCE(x)` may instead be defined as `__READ_ONCE(x)` and `WRITE_ONCE(x,
+value)` as `__WRITE_ONCE(x, value)`, with the helper carrying the body above.
+The helper, and for `rcu_assign_pointer` the `WRITE_ONCE` it calls, must have
+the recognized definition where the macro is used. The body is the evidence
+that the checked operation is the macro's meaning, so a macro with one of
+these names and any other body is expanded as written, like any macro: a
+`likely(x)` defined as `(x)` is its argument. A call spelled with one of these
+names that no definition expands is refused, including a call to a C function
+with that name. Units imported from a compiler's preprocessed output do not
+use this projection; their macros arrive already expanded.
+
+<!-- verified-example: mdtests/a_write_once_macro_with_another_body_keeps_its_own_meaning.md -->
+<!-- verified-example: mdtests/a_write_once_helper_with_another_body_keeps_its_own_meaning.md -->
+<!-- verified-example: mdtests/a_function_named_write_once_is_refused.md -->
 
 `READ_ONCE(x)` reads one supported scalar or object-pointer lvalue and
 `WRITE_ONCE(x, value)` writes one such cell. Both evaluate their lvalue and
@@ -1620,7 +1910,74 @@ designators, and dynamic or non-literal initialization remain unsupported.
 <!-- verified-example: mdtests/aggregate_array_static_effect.md -->
 <!-- verified-example: mdtests/designated_aggregate_static_objects.md -->
 
+## Automatic declaration references
+
+A C parameter or automatic local has a typed declaration identity. Its ordinary
+source name resolves in the current lexical scope; shadowing does not rename
+the C variable or create a generated variable.
+
+Use `f.statement(2).local(x)` to name the `x` declared by that source statement.
+Nested source statements chain as `f.statement(2).statement(0).local(x)`.
+The canonical forms `f.parameter(i)` and `f.local(i)` use separate zero-based
+ordinals: signature position for parameters, declaration introduction order for
+automatic locals throughout the body. These references remain unambiguous when
+the source reuses a name. Qualify an ambiguous function with its source,
+for example `"file.c"::f.local(0)`, or a declared source alias.
+
+Diagnostics, traces, and `click expand` write a declaration by its source name
+when that name is unambiguous: no other parameter, automatic or `static` local
+of the function, and no file-scope object declared before it, has the same
+name, and the name is not a Click word such as `result` or `old`. Otherwise
+they write the canonical `"file.c"::f.local(i)` or `"file.c"::f.parameter(i)`.
+
+A declaration is distinct from each execution instance of its storage. Loop
+re-entry and recursive calls allocate distinct instances. Raised pointer
+addresses can name an exact instance with `f.local(i).storage(implicit)`,
+`.storage(parameter)`, `.storage(lifetime, n)`, or `.storage(frame, n)`.
+These are byte pointers to storage identities, including after a lifetime ends;
+forming such a proof term grants no permission to access the storage. Typed
+pointer casts and `byte_offset` retain the ordinary pointer syntax.
+
+<!-- verified-example: mdtests/c_declaration_references.md -->
+<!-- verified-example: mdtests/c_aggregate_declaration_references.md -->
+
+## Static declaration references
+
+A function's `static` objects use `f.static(i)`, counting static declarations
+in source order separately from automatic locals. A file-static object uses
+`"file.c"::static(i)` (or a declared source alias); compatible redeclarations
+keep the same ordinal. The file owner is the root translation unit, including
+for code brought in through a header. Externally linked objects retain their
+ordinary C symbol names.
+
+These references preserve scalar types, struct layouts, and array dimensions.
+They remain usable from another function after a static object's pointer
+escapes. Each static declaration has one storage identity for the whole program,
+written `f.static(i).storage()` or `"file.c"::static(i).storage()`. These storage
+forms are byte pointers and supply no permission to read or write. Scalar reads
+use the surrounding selected memory, including `old(...)`; volatile reads are
+subject to the ordinary specification restrictions.
+
+<!-- verified-example: mdtests/c_static_declaration_references.md -->
+
 ## String literals
+
+A proof names a function body's literal object with `f.string_literal(i)`.
+The zero-based ordinal counts literal objects in source order, after adjacent
+string concatenation, including formats lowered specially for `snprintf`.
+`"file.c"::f.string_literal(i)` is the fully qualified form; a declared C source
+alias also qualifies the function. Bare `f` requires an unambiguous owner.
+Indexing and pointer casts use the ordinary pointer syntax. A qualified native
+pointer view is written `f.string_literal(0) as (const uint8 *)`; `volatile`
+and `const volatile` pointer targets also retain those qualifiers when raised.
+An unqualified byte cast continues to inherit a source const view. The literal has its
+own static, read-only storage and introduces no C local. A pointer escaping its
+function retains this identity. Equal text in distinct occurrences has distinct
+source references without a guarantee that their storage differs: C permits
+pooling identical strings. Raising and expansion retain the source reference.
+
+<!-- verified-example: mdtests/string_literal_source_reference.md -->
+<!-- verified-example: mdtests/string_literal_source_reference_out_of_range.md -->
 
 Click accepts basic ASCII string literals in expressions, such as `"ok\\n"`.
 Adjacent basic literals are concatenated as in C, so `"hello, " "world"`
@@ -1628,7 +1985,7 @@ creates one literal object.
 String literals accept the same simple, octal, and hexadecimal escapes as
 character literals. An octal escape ends after three digits, so `"\\0012"` is
 the byte 1 followed by `2`.
-Each literal sequence is represented as a fresh function-owned array of plain
+Each literal sequence is represented as a fresh array of plain
 `char` with one explicit trailing NUL byte. The expression has the
 array-to-pointer behavior of a local byte array, so the result can be returned,
 indexed, or passed to a function expecting `uint8*`. Like any character
@@ -1644,7 +2001,7 @@ never a declared object, so a store to a local or static object does not
 change it (`mdtests/a_string_literal_is_distinct_from_a_local_array.md`). The
 existing `viewable` byte-range interface can describe reads from the literal.
 
-Inside a function, a literal may also initialize an element of a `static`
+A literal may also initialize an element of a `static`
 pointer table, such as Linux's
 `static const char *const units_10[] = { "", "k", "M", ... };`. A table of
 such tables, `static const char *const *const units_str[] = { units_10,
@@ -1653,22 +2010,37 @@ conversion applies to any static array named in a static pointer initializer
 (`mdtests/string_get_size_unit_tables_are_static_string_pointer_tables.md`).
 An element read keeps the table's pointee qualification, so initializing a
 `char *` from `units_10[i]` is refused
-(`mdtests/a_string_pointer_table_element_keeps_its_const_pointee.md`). A
-file-scope pointer initializer cannot name a literal yet
-(`mdtests/a_file_scope_string_pointer_table_is_refused.md`).
+(`mdtests/a_string_pointer_table_element_keeps_its_const_pointee.md`).
+
+A file-scope pointer or pointer table can use a literal initializer.
+`"file.c"::static.string_literal(i)` names the literal in the defining
+translation unit, including a file with only data declarations. File-scope
+ordinals count separately from each function's ordinals. A mutable pointer
+can be reassigned while the literal bytes stay read-only.
+
+<!-- verified-example: mdtests/file_scope_string_pointer_table.md -->
+<!-- verified-example: mdtests/file_scope_literal_cross_file.md -->
 
 A literal is also a C string by construction. A call whose contract views
-`click::cstr::cstr_at(p, n)` for a value parameter `n`, or any composite resource whose every piece is
+`click::c::string::cstr_at(p, n)` for a value parameter `n`, or any composite resource whose every piece is
 string-literal bytes, for a pointer `p` into a literal takes that view from
 the literal: its bytes decide the resource's body facts and fix the
 instance's `len`, and since no path can write them the view is intrinsic read
-authority, as a `views` of read-only memory is, never a loan. `strlen("abc")`,
+authority, as a `views` of read-only memory is, never a borrow. `strlen("abc")`,
 `strlen("abc" + 1)`, and `%s` of a literal a conditional or a table chooses
 take it, in the program entry too
 (`mdtests/a_string_literal_provides_its_c_string_view.md`,
 `mdtests/a_program_entry_string_literal_provides_its_c_string_view.md`). A
 length the bytes do not give is refused
-(`mdtests/a_string_literal_view_has_only_its_own_length.md`). A pointer chosen
+(`mdtests/a_string_literal_view_has_only_its_own_length.md`). A pointer a
+fact states equal to one literal takes the literal's view too, such as a table
+entry at an index the facts fix. Only a directly stated equality counts: for
+`s == t` and `t` equal to the literal, state `s` equal to it with `have`
+before the call
+(`mdtests/a_stated_pointer_equality_reaches_a_string_literal_view.md`,
+`mdtests/a_chained_literal_equality_needs_the_direct_one_stated.md`). A
+pointer stated equal to two literals takes neither view
+(`mdtests/a_pointer_stated_equal_to_two_literals_views_neither.md`). A pointer chosen
 by a symbolic table index is not a literal pointer on any one path, so a proof
 splits on the index first. Wide literals, non-ASCII
 characters, and unsupported escapes remain outside supported C; adjacent basic literals
@@ -1679,7 +2051,157 @@ are supported.
 <!-- verified-example: mdtests/string_literals_reject_write.md -->
 <!-- verified-example: mdtests/concatenated_string_literals.md -->
 
+## Hosted standard output
+
+The projected `<stdio.h>` links `stdout` to the const pointer declared in
+`library/c/stdio.interface.click`. The pointee type is incomplete.
+C execution, sidecar contracts and standalone theorems use the same
+`stdout` value. A proof can cite `stdout_non_null()` for the non-null
+guarantee.
+
+Hosted startup supplies one `click::c::stdio::stream(stdout)` instance
+with an empty write history. A `main` contract can name it with a single
+`owns` clause. The stream resource carries proof state for the C handle.
+Other program-entry preconditions remain unsupported.
+
+<!-- verified-example: mdtests/hosted_stdout_stream_follows_file_pointer_alias.md -->
+
+## Variadic calls
+
+A call to a function declared with `...` passes its variable arguments to
+the function's `extern` contract as one value, the contract's last
+parameter, written `...args`. Its type is `List<VarArg>`, one element per
+variable argument, first argument first. `VarArg` is the `spec enum` of
+[`library/c/stdarg.click`](../library/index.md#clickcstdarg). Each argument
+is first given the default argument promotions (C11 6.5.2.2p6-7):
+
+| Argument type | `VarArg` case |
+| --- | --- |
+| `_Bool`, `char`, `signed char`, `unsigned char`, `short`, `unsigned short`, `int` | `Int(int32)`, the value converted to `int` |
+| `unsigned int` | `UInt(uint32)` |
+| `long`, `long long` | `Long(int64)` |
+| `unsigned long`, `unsigned long long` | `ULong(uint64)` |
+| `char *`, `const char *`, plain character arrays and string literals | `CharPtr(uint8*)`, the address as a byte pointer |
+
+A character array decays to a pointer to its first element. The pointer
+keeps its address and offset. A `CharPtr` carries no permission to read or
+write its target. The contract must separately require the appropriate
+view or ownership. A null character pointer is still a `CharPtr`.
+A view of a named parameter can cover a pointer extracted from the list
+when the contract relates that pointer to the parameter and bounds its
+offset.
+
+A specification function call can also supply a whole argument of a
+declared resource in a function contract. For example, if `text(args)`
+extracts the first character pointer, `views string::cstr_at(text(args), n);`
+requires a string view at that address. Before stepping the call, prove
+that the extracted pointer equals the address covered by the caller's
+view. The equality alone grants no read permission.
+
+<!-- verified-example: mdtests/variadic_pointer_resource.md -->
+<!-- verified-example: mdtests/spec_call_resource_argument.md -->
+<!-- verified-example: mdtests/spec_call_resource_missing_view.md -->
+
+<!-- verified-example: mdtests/variadic_char_pointer_read.md -->
+<!-- verified-example: mdtests/variadic_pointer_needs_a_view.md -->
+
+The contract states what the function requires and ensures with ordinary
+Click functions over that list:
+
+<!-- verified-example: mdtests/a_variadic_contract_reads_its_variable_arguments.md -->
+```click
+function first_int(args: List<VarArg>) -> int32 {
+    match args {
+        List::Nil => 0,
+        List::Cons(head, tail) => match head {
+            VarArg::Int(value) => value,
+            VarArg::UInt(value) => 0,
+            VarArg::Long(value) => 0,
+            VarArg::CharPtr(p) => 0,
+            VarArg::ULong(value) => 0,
+        },
+    }
+}
+
+extern int32 first(int32 count, ...args) {
+    requires first_is_int(args);
+    ensures result == first_int(args);
+}
+```
+
+At the call `first(2, a, b)`, with `int a` and `unsigned int b`, `args` is
+`List::Cons(VarArg::Int(a), List::Cons(VarArg::UInt(b), List::Nil))`. A
+precondition over the list is proved like any other; one that evaluates a
+`match` over the list is proved with `close()` in a `have` before the step,
+or with `reveal` when the function is recursive
+(`mdtests/a_variadic_contract_reads_its_variable_arguments.md`). A call
+whose list breaks the precondition is refused with the list spelled out
+(`mdtests/a_variable_argument_that_breaks_its_contract_is_refused.md`);
+`mdtests/variable_arguments_are_promoted.md` shows each case, and a call
+with no variable arguments passes `List::Nil`.
+
+The contract has `...args` exactly when C declares the function with
+`...`; either mismatch is refused
+(`mdtests/a_variadic_contract_without_variable_arguments_is_refused.md`,
+`mdtests/variable_arguments_on_a_fixed_arity_function_are_refused.md`). A
+variable argument of another type, such as an `int *` or a `double`, is
+refused at the call's line
+(`mdtests/a_variable_argument_of_an_unmodeled_type_is_refused.md`).
+`printf` and `fprintf` have Click contracts over their variable arguments
+([formatted output](#formatted-output)); `snprintf` does not use this yet:
+its calls have per-format contracts.
+
 ## Formatted output
+
+On the hosted target, `printf(format, ...)` writes to `stdout` and
+`fprintf(file, format, ...)` to its `FILE *` argument. Both use the
+projected `<stdio.h>` and require ownership of the target handle's
+`stream`. The model supports formats of ordinary characters, `%%`, and the
+integer conversions `%d`, `%i` and `%u` with an optional `0` flag, a field
+width of at most four digits, and an `l` or `ll` length modifier. Each
+attempt adds the requested characters and the return value to the front of
+`write_history`. The return is the character count on success or negative
+on error. A failure can produce partial output, and success can leave data
+buffered. The [stdio specification library](../library/index.md#clickcstdio)
+defines `write_requests` for projecting the history onto just the requests.
+
+`fprintf` has one Click contract, `library/c/fprintf.interface.click`, and
+`printf` has the same contract with the stream `stdout`,
+`library/c/printf.interface.click`; the C front end's name table selects each
+for its projected declaration. It reads
+the format as a C string the caller views: it requires
+`click::c::stdio::format_accepts` of the format's `n` bytes and the variable
+arguments, which holds when each conversion reads an argument of its type
+(`%d` and `%i` an `int`, `%u` an `unsigned int`, and with `l` or `ll` the
+64-bit type of the same signedness), and states the characters written as
+`click::c::stdio::format_output` and their count as
+`click::c::stdio::format_length`. Arguments after those the format converts are
+ignored (C11 7.21.6.1p2). The contract reads any format the caller views,
+but a format other than a string literal also needs the stream's write shown
+separate from the caller's view of it, which the abstract `stream` resource
+cannot yet state; a string literal's storage is separate by construction, so
+in practice the format is a literal. For a literal
+format, `close()` evaluates the three functions one level at a time, so a
+caller's proof states the output it expects with no written steps
+(`mdtests/printf_and_fprintf_share_the_streams_write_history.md`,
+`mdtests/fprintf_ignores_arguments_its_format_does_not_convert.md`,
+`mdtests/printf_writes_integer_conversions.md`). A conversion's characters
+are `click::c::stdio::argument_output` of its argument, so a postcondition
+that names them for a symbolic argument follows from the format's
+evaluation (`mdtests/printf_states_the_characters_of_a_conversion.md`, with one `have` for the evaluation). A
+conversion Click does not model, or an argument its conversion does not
+read, is refused at the precondition
+(`mdtests/printf_refuses_a_conversion_it_does_not_model.md`,
+`mdtests/fprintf_refuses_an_argument_its_conversion_does_not_read.md`). A string literal's bytes
+are known after any call, since no C function may modify them, so a hosted
+`main` that prints a literal states its output with no written steps.
+
+`click verify` reports both as C library interfaces. Hosted `main` may use the original K&R
+`main() { ... }` spelling, and reaching the end of a hosted parameterless
+`int main` returns zero. The original example is in
+`examples/hello-world/`.
+
+<!-- verified-example: mdtests/printf_and_fprintf_share_the_streams_write_history.md -->
 
 A call to `snprintf`, declared as `int snprintf(char *s, size_t n, const char
 *format, ...)`, is modeled when its format is a string literal. The format
@@ -1687,8 +2209,9 @@ fixes the call's arity and each argument's type, so the call becomes a call to
 one fixed-arity function for that format, `__click_snprintf_` followed by the
 format's bytes in hexadecimal, and the C front end writes that function's
 `extern` contract from the format. `click verify` lists it among the
-`external assumptions:`. The contract is generated text, and trusted as every
-`extern` contract is ([trust](../../concepts/trust.md)).
+`assumptions:` as `snprintf: "<format>"`. The contract is generated text, and
+trusted as every library interface is
+([trust](../../concepts/trust.md#library-interfaces)).
 
 The modeled conversions are `%u` with an optional `0` flag and field width,
 `%d` and `%i`, `%s`, and `%%`; ordinary characters are copied. Each argument
@@ -1701,23 +2224,31 @@ modifier, and an argument count that differs from the format's are refused.
 The contract, for `buffer`, `size`, and the arguments `a0`, `a1`, ...:
 
 - requires `size` and the number of characters the format produces to be at
-  most `INT_MAX`, and owns `buffer[0..size]`;
-- views each `%s` argument as a C string, `click::cstr::cstr_at`, so a null
+  most `INT_MAX`, and owns `uninitialized(buffer[0..size])`, so a caller may
+  pass a buffer no one has written;
+- views each `%s` argument as a C string, `click::c::string::cstr_at`, so a null
   pointer is refused;
 - ensures the result is the number of characters the format produces, as
-  `int`, whether or not they fit (C11 7.21.6.5p3);
+  `int`, whether or not they fit (C11 7.21.6.5p3), and that it is not
+  negative, which follows from the count's `INT_MAX` bound;
 - ensures each character at an index below `size - 1` is the format's
   character there, stated with the functions of
-  [`click::format`](../library/index.md#decimal-formatting): `%u` writes
-  `format::decimal_digit((uint64) a, k)` for `k < format::decimal_length(...)`,
-  a field width `format::padded_digit`, and `%d` `format::signed_digit`;
+  [`click::c::stdio`](../library/index.md#decimal-formatting): `%u` writes
+  `stdio::decimal_digit(a as uint64, k)` for `k < stdio::decimal_length(...)`,
+  a field width `stdio::padded_digit`, and `%d` `stdio::signed_digit`;
 - ensures the terminator follows the output when it fits and is the last byte
-  of the buffer when it does not, and that the bytes after the terminator are
-  unchanged.
+  of the buffer when it does not, stated both at the count and at
+  `result as uint64`, and that the bytes after the terminator are unchanged
+  (`mdtests/snprintf_states_its_result_sign_and_terminator.md`);
+- ensures every character and terminator it writes is `defined`, so a caller
+  may read a buffer `snprintf` filled, such as a local array it passes on as a
+  `%s` argument.
 
-A proof that names these functions imports `click::format`. The theorems
-`format::decimal_length_n` (for 1 to 10 digits), `format::pow10_e`, and
-`format::decimal_digit_of_length` evaluate them
+A proof that names these functions imports `click::c::stdio`. The theorems
+`stdio::decimal_length_n` (for 1 to 10 digits), `stdio::pow10_e`, and
+`stdio::decimal_digit_of_length` evaluate them; the last needs `k < n`, and
+`stdio::pow10_e` gives its power `stdio::pow10(n - 1u64 - k)` for known `n`
+and `k`
 (`mdtests/snprintf_with_a_literal_format_states_each_character.md`,
 `mdtests/snprintf_counts_the_characters_that_do_not_fit.md`,
 `mdtests/snprintf_copies_a_c_string_the_caller_views.md`,
@@ -1783,6 +2314,21 @@ the C call, not from the proof application. The retired forms
 `contract Name(handle: R(...)) for T(...)`, `step(Name())`, and
 `step(Name(instance))` are refused with their replacements.
 
+An explicit refinement theorem checks the resource and write clauses before
+running the proof of the contracts' pure conditions. The target contract must
+supply the resources the source requires and cover the writes the source permits.
+The resources the source returns, together with any resources it leaves
+untouched, must supply the resources the target promises to return.
+
+Framing preserves the resources the source leaves untouched. Explicit
+refinement can frame memory, composites, tokens, and owned instances of
+supported resources. Owned memory and resource instances must have unit
+quantity for this check. Other resource families, access modes, or quantities
+needed for framing report `unsupported` and name the first blocking resource
+or family. Extending this check requires using the resource family's checked
+split and composition rules, then proving that the source returns enough
+resources to reconstruct the target's promises with the untouched frame.
+
 A named contract can also take values that are fixed where it is attached to
 a function, declared in its body as `let name: type;`, with a scalar type and
 no initializer. In declaration order these are its value parameters. They are
@@ -1805,14 +2351,14 @@ function: `requires Adds(f, { amount: k });`. A call through `f` then binds
 with `amount` fixed to `3`. An unknown, missing, or repeated name is refused.
 A refinement theorem may conclude a contract with value parameters, fixing
 them as an attachment does: `ensures Adds(&add3, { amount: 3 }) by {
-unfold(Adds); simp(); }`, whose `unfold(Adds)` opens the obligation with
+reveal(Adds(&add3, { amount: 3 })); close(); }`, whose `reveal(Adds(&add3, { amount: 3 }))` opens the obligation with
 `amount` bound to `3`. An abstract refinement fixes the values of both its
 source fact and its conclusion, `requires Adds(f, { amount: 3 }); ensures
 Shifts(f, { offset: 3 })`. See
 `mdtests/named_contract_value_parameter_refinement_theorem.md` and
 `mdtests/named_contract_value_parameter_contract_refinement_theorem.md`. An
 execution theorem fixes them the same way, `theorem t() executes add3(int32
-x) { ensures Adds(&add3, { amount: 3 }) by { step(); simp(); } }` or, from a
+x) { ensures Adds(&add3, { amount: 3 }) by { step(); close(); } }` or, from a
 source fact, `requires Adds(f, { amount: 3 }); ensures Shifts(f, { offset: 3
 })`: its one checked call is proved with the target's value parameters at
 the conclusion's values
@@ -1839,7 +2385,7 @@ int32 apply(int32 (*callback)(int32, int32), int32 left, int32 right) {
     requires Comparator(callback);
     requires 0 <= right;
     requires right <= left;
-    ensures result == left - right by auto();
+    ensures result == left - right;
 }
 ```
 
@@ -1853,7 +2399,7 @@ the complete modeled function-pointer signature.
 For a callback read through an initialized constant table, a checked equality
 such as `cb == &table` and permission to read the slot establish its target.
 After applying the target's
-contract theorem, `have Invoke(cb->call) by { assumption(); }` records that
+contract theorem, `have Invoke(cb->call) by { close(); }` records that
 contract for the read pointer. The captured state and complete callback
 signature must match.
 
@@ -1887,7 +2433,7 @@ copy. Use ordinary `fold` and `unfold` to change representation afterward.
 
 Forming `Comparator(&compare)` checks the verified (or explicit external)
 contract of `compare` against the named contract. Parameter names are binders
-and need not use the same spelling, and the formed fact is indexed by the
+and need not use the same names, and the formed fact is indexed by the
 concrete address `&compare`. The check is behavioral refinement: the named
 preconditions must imply the concrete function's preconditions, and the
 concrete function's postconditions, together with the named preconditions,
@@ -1899,25 +2445,24 @@ contract with resource handles are in
 [Automatic formation at `&f`](index.md#automatic-formation-at-f).
 
 A refinement outside that route is stated as a closed pure theorem, whose proof
-spells the step with `both`, `assumption`, `intro`, `extract`, `rewrite`, or
-`contradiction`, and `click expand` prints the spelling. `apply` the theorem
+spells the step with `all`, `close()`, `intro`, `have`, or `rewrite`. `apply` the theorem
 before the call that needs the contract.
 
 When refinement depends on a conditional footprint, state it as a closed pure
 theorem. The conclusion applies the named contract to one concrete function
-address. `unfold(Contract)` introduces arbitrary values for the contract's
+address. `reveal(Contract(callback))` introduces arbitrary values for the contract's
 call parameters, after which an ordinary proof can use explicit logical cases:
 
 <!-- verified-example: mdtests/c_named_function_contract_refinement_theorem.md -->
 ```click
 theorem set_one_is_make_positive() {
     ensures MakePositive(&set_one_if_active) by {
-        unfold(MakePositive);
+        reveal(MakePositive(&set_one_if_active));
 
         if active != 0 {
-            simp();
+            close();
         } else {
-            simp();
+            close();
         }
     }
 }
@@ -1941,11 +2486,10 @@ combinations of footprint guards.
 <!-- verified-example: mdtests/c_named_contract_ordinary_rejects_missing_premise.md -->
 
 The same proof may explicitly open stateful predicates used by either
-interface. After the contract itself is open, `unfold(Predicate)` authorizes
-the registered, checked definition of every occurrence of that predicate in
-the local comparison. This remains an explicit proof step: direct function
+interface. After the contract itself is open, `reveal(predicate(args))` opens the
+selected application in the local comparison. This remains an explicit proof step: direct function
 pointer formation does not unfold a predicate whose opaque interface differs,
-and naming an unrelated predicate grants no authority. Ordinary `simp` may
+and naming an unrelated predicate grants no authority. Ordinary `close()` may
 select a needed predicate unfolding and record it in its certificate. The
 unfolded body uses the same symbolic entry and post-call memories as ordinary scalar refinement,
 including `old` arguments. Predicate unfolding composes with written `if`
@@ -1966,12 +2510,12 @@ distinct, and the ordinary resource and owned-footprint checks still apply.
 <!-- verified-example: mdtests/c_named_contract_sequence_refinement_precondition.md -->
 <!-- verified-example: mdtests/c_named_contract_sequence_refinement_stronger_requirement.md -->
 <!-- verified-example: mdtests/c_named_contract_sequence_refinement_wrong_length.md -->
-<!-- verified-example: mdtests/c_named_contract_sequence_refinement_wrong_snapshot.md -->
+<!-- verified-example: mdtests/c_named_contract_sequence_refinement_wrong_state.md -->
 <!-- verified-example: mdtests/c_named_contract_sequence_refinement_wrong_permutation.md -->
 <!-- verified-example: mdtests/c_named_contract_sequence_refinement_extra_write.md -->
 
 The same judgment relates two contracts for an arbitrary callback. Pure
-theorem parameters spell a function-pointer type with a nameless C declarator:
+theorem parameters write a function-pointer type with a nameless C declarator:
 
 <!-- verified-example: mdtests/c_named_contract_refines_named_contract.md -->
 ```click
@@ -1980,14 +2524,14 @@ theorem exact_increment_is_progress(
 ) {
     requires ExactIncrement(step);
     ensures ProgressPair(step) by {
-        unfold(ExactIncrement);
-        unfold(ProgressPair);
-        simp();
+        reveal(ExactIncrement(step));
+        reveal(ProgressPair(step));
+        close();
     }
 }
 ```
 
-Both contracts must be unfolded, in either order. The target contract's call
+Both contracts must be revealed, in either order. The target contract's call
 parameter names are the arbitrary call-argument binders available to explicit
 case splits. The resulting universally quantified implication can be applied
 to any exact symbolic callback carrying the source fact. Certification
@@ -2026,7 +2570,7 @@ implementation.
 <!-- verified-example: mdtests/c_named_function_contract_frames_guarded_composite.md -->
 <!-- verified-example: mdtests/c_named_function_contract_borrows_guarded_composite.md -->
 <!-- verified-example: mdtests/c_named_function_contract_rejects_weaker_guarded_footprint.md -->
-<!-- verified-example: mdtests/c_named_function_contract_refinement_simp_guarded_postcondition.md -->
+<!-- verified-example: mdtests/c_named_function_contract_refinement_solve_guarded_postcondition.md -->
 <!-- verified-example: mdtests/c_named_function_contract_refinement_theorem_rejects_false_claim.md -->
 <!-- verified-example: mdtests/c_named_function_contract_refinement_theorem_requires_unfold.md -->
 <!-- verified-example: mdtests/c_named_contract_refinement_rejects_weaker_source_postcondition.md -->
@@ -2034,9 +2578,9 @@ implementation.
 <!-- verified-example: mdtests/c_named_contract_refinement_unfolds_stateful_predicate.md -->
 <!-- verified-example: mdtests/c_named_contract_refinement_unfolds_predicates_on_both_sides.md -->
 <!-- verified-example: mdtests/c_named_contract_refinement_unfolds_old_current_predicate.md -->
-<!-- verified-example: mdtests/c_named_contract_refinement_simp_unfolds_predicate.md -->
+<!-- verified-example: mdtests/c_named_contract_refinement_solve_unfolds_predicate.md -->
 <!-- verified-example: mdtests/c_named_contract_refinement_predicate_not_implicit.md -->
-<!-- verified-example: mdtests/c_named_contract_refinement_simp_after_unused_unfold.md -->
+<!-- verified-example: mdtests/c_named_contract_refinement_solve_after_unused_unfold.md -->
 <!-- verified-example: mdtests/c_named_contract_refinement_unfolded_predicate_rejects_weak_guarantee.md -->
 <!-- verified-example: mdtests/c_named_contract_refinement_predicate_unfold_before_cases.md -->
 <!-- verified-example: mdtests/c_named_contract_refines_symbolic_resource_quantity.md -->
@@ -2072,7 +2616,7 @@ unless the named preconditions prove that guard. A closed refinement theorem
 can handle guarded post-call memory by explicitly splitting until every
 concrete owned guard is decided, and can compare stateful user predicates by
 explicitly unfolding their definitions. Stateful algebraic,
-resource-relation, explicit-memory-snapshot, and general non-memory resource
+resource-relation, `at(...)` memory, and general non-memory resource
 refinement remain future work.
 
 Named contracts may use ordinary pure `requires` and `ensures`, resource
@@ -2089,15 +2633,16 @@ borrowed through verified helper calls, and composed in an outer pipeline.
 
 ## External function contracts
 
-A sidecar can describe a C function whose implementation is outside the
-verified source set with an `extern` block:
+A `*.interface.click` file can describe a C function whose implementation is
+outside the verified source set. For example,
+[`external_identity.interface.click`](https://github.com/clicklang/click/blob/master/mdtests/external_identity.interface.click)
+requires a nonnegative argument and promises to return it. The calling sidecar
+imports the interface:
 
 <!-- verified-example: mdtests/external_function_contract_call.md -->
 ```click
-extern int32 external_identity(int32 x) {
-    requires x >= 0;
-    ensures result == x;
-}
+import "external_identity.interface.click";
+verifying "caller.c";
 ```
 
 The declaration may use the ordinary `requires`, `ensures`, resource, and
@@ -2105,27 +2650,107 @@ The declaration may use the ordinary `requires`, `ensures`, resource, and
 proof script. Calls apply the declaration as an explicit opaque assumption;
 Click does not execute a synthesized body or treat the declaration as proof
 that an implementation was verified. A caller still has to establish every
-declared precondition.
+declared precondition. Existing inline `extern` blocks in sidecars still
+describe the same assumption during the migration.
+
+An `extern` contract may name the program's externally linked file-scope
+objects, as a verified function's contract does; a file-scope `static`
+belongs to its own translation unit and is not visible to it. A clause reads
+such an object at the call, as it reads a parameter, so a caller proves a
+requirement on it there
+(`mdtests/an_extern_contract_reads_a_c_global.md`,
+`mdtests/an_extern_contract_requirement_on_a_global_is_checked_at_the_call.md`).
+A contract that owns the object may state the value the call leaves in it
+(`mdtests/an_extern_contract_writes_a_c_global_it_owns.md`).
+The hosted `printf` contract names the linked const value `stdout`.
 
 An external allocator can describe storage returned through a supported data
-pointer or pointer-array type. For example:
+pointer or pointer-array type. For example,
+[`external_alloc.interface.click`](https://github.com/clicklang/click/blob/master/mdtests/external_alloc.interface.click)
+supplies allocation authority and ownership of the returned bytes:
 
 <!-- verified-example: mdtests/external_allocator_contract.md -->
 ```click
-extern uint8* external_alloc(int32 bytes) {
-    requires 0 < bytes;
+import "external_alloc.interface.click";
+verifying "external_allocator_contract.c";
+```
+
+The allocation authority accepts a modeled data pointer, including `void *`,
+independently of how the caller views the storage. The owned range uses the
+pointer's logical element width. An interface returning `void *` can cast its
+result to `uint8 *` in the owned range to describe the bytes
+(`mdtests/an_allocates_result_can_be_a_void_pointer.md`). The `allocation` byte count is the block's
+size, an `int32` or a `uint64`. An allocator that takes a `size_t` states
+its block's 64-bit size with that count, and owns the block with 64-bit
+indices:
+
+<!-- verified-example: mdtests/an_extern_allocator_states_a_size_t_allocation_size.md -->
+```click
+extern uint8_t* external_alloc(size_t bytes) {
+    requires 0u64 < bytes;
     ensures result != 0;
     produces allocation(result, bytes);
     produces result[0..bytes];
 }
 ```
 
-The allocation authority's base is pointer-type independent; the owned range
-uses the returned pointer's logical element width. The declaration therefore
-also works for any modeled data pointer, pointer-to-pointer, or supported
-struct pointer result when the byte extent and owned range match that type.
-This is a contract for a compatible allocator boundary, not a general
-`void*`/`size_t` allocator interface.
+A caller assuming the returned token must have facts that make it fit a heap
+block, here `1 <= n <= PTRDIFF_MAX` for its argument `n`, and for
+`allocation(result, n * 4u64)` `1 <= n <= PTRDIFF_MAX / 4`; otherwise the
+call is refused
+(`mdtests/an_extern_size_t_allocation_size_whose_product_may_wrap_is_refused.md`;
+[Heap allocation](#heap-allocation) has the rule). The form
+`allocation(result, bytes as int32)` under a requirement that bounds `bytes`
+stays legal and states a 32-bit block
+(`mdtests/an_extern_allocator_states_a_bounded_64_bit_size_as_int32.md`).
+A signed 64-bit (`long`) count is refused; it is stated through its
+`size_t` conversion
+(`mdtests/a_signed_64_bit_allocation_byte_count_is_refused.md`).
+
+### Fresh allocations
+
+`produces allocation(result, n)` hands the caller an allocation without
+saying where it came from: an arena's `take(p)` may return the pointer it was
+given. `allocates(result, n)` says the allocation is new, as `malloc`'s is.
+It is `produces allocation(result, n)` of a block the call creates, which no
+pointer that existed before the call reaches. Its bytes are whatever the
+contract's other clauses say; `allocates` says nothing about them. An
+unconditional `allocates` gives a nonnull result. That result takes a heap
+identity distinct from every other block, so it differs from any pointer the
+caller held, owned or not, and no earlier store, local or parameter reaches it:
+
+<!-- verified-example: mdtests/an_allocates_result_is_no_pointer_the_caller_held.md -->
+```click
+extern int32* fresh_int() {
+    allocates(result, 4);
+    produces *result;
+    ensures result != 0;
+}
+```
+
+With `produces allocation` instead, the same caller's `p != held` is not
+proved (`mdtests/a_produced_allocation_may_be_a_pointer_the_caller_held.md`).
+`allocates` names `result` and appears at most once. A contract that claims
+`allocates` for a pointer it may return twice is a false contract, as a
+false `ensures` is.
+
+An external allocator can put `allocates(result, size)` and a matching
+`produces uninitialized(...)` for the entire positive-size block under
+`if result != 0`. This form takes pure requirements and gives those two
+guarded resource clauses as its outputs. A call gives one nullable pointer.
+The caller's nonnull branch receives the fresh block and allocation token.
+The null branch receives neither.
+
+<!-- verified-example: mdtests/a_fallible_allocates_returns_null_or_fresh_storage.md -->
+```click
+extern void *try_bytes(uint64 size) {
+    requires 0u64 < size and size <= 2147483647u64;
+    if result != 0 {
+        allocates(result, size);
+        produces uninitialized((result as (uint8 *))[0u64..size]);
+    }
+}
+```
 
 ## Undefined behavior
 
@@ -2133,8 +2758,10 @@ Signed overflow is C undefined behavior. Signed division and remainder also
 have C undefined behavior for a zero divisor, and for `INT_MIN / -1` or
 `INT_MIN % -1`. Shift counts must be in `0..32` for 32-bit operands and
 `0..64` for 64-bit operands. Signed left shift is undefined for a negative
-left operand or an unrepresentable result in the selected signed width. Proofs
-involving signed arithmetic usually need requirements such as:
+left operand or an unrepresentable result in the selected signed width.
+Once the count and sign are valid, direct upper bounds on the left operand
+and count can establish that the shifted result fits. Proofs involving signed
+arithmetic usually need requirements such as:
 
 <!-- verified-example: mdtests/signed_arithmetic_requires_both_bounds.md -->
 ```click
@@ -2237,7 +2864,7 @@ declared return type
 The check applies to the C program's accesses only. A specification reads
 memory as a value, so a contract's reads, resource arguments included, are
 not checked: a contract may state a Linux augmented rbtree node's cached
-count as `((struct sized_node*)(void*)old)->size` for a `struct rb_node*`
+count as `(old as (uint8 *) as (struct sized_node *))->size` for a `struct rb_node*`
 parameter, while a C read of the same object through an unrelated struct is
 still refused
 (`mdtests/a_resource_argument_reads_the_containing_struct_as_a_value.md`,
@@ -2271,7 +2898,7 @@ Scalar parameters are callee-owned objects, just like scalar locals. If a
 parameter's address is taken, Click gives that parameter a distinct stack slot
 for the current call, and stores through the address are visible to later reads
 of the parameter by name. The slot is separate from any caller variable with
-the same spelling and from slots in recursive calls. Pointer-to-pointer
+the same name and from slots in recursive calls. Pointer-to-pointer
 parameters use 8-byte pointer cells and can be indexed and dereferenced like
 ordinary C pointer arrays.
 
@@ -2279,10 +2906,10 @@ Declarations in nested compound statements may shadow parameters and locals
 from an enclosing scope. Click resolves each use to the innermost declaration
 that is live at that source position, and the kernel assigns shadowed objects
 distinct local identities. Their addresses and storage therefore remain
-separate; after the nested block ends, a use of the outer spelling resolves to
+separate; after the nested block ends, a use of the outer name resolves to
 the enclosing object again. Declarations in sibling blocks may reuse a name as
 well. This lexical resolution is an import detail: Click contracts continue to
-refer to the source spelling at the current proof state.
+refer to the source name at the current proof state.
 
 ## Local arrays
 
@@ -2303,10 +2930,31 @@ Direct assignment to an array object is rejected. Each modeled scalar array
 uses its ABI element width (`int8`/`uint8`: 1 byte, `int16`/`uint16`: 2 bytes,
 `int32`/`uint32`: 4 bytes, and `int64`/`uint64`: 8 bytes). A local array
 initializer writes each element in declaration order; omitted elements are
-zero-initialized, and too many elements are rejected.
+zero-initialized, and too many elements are rejected. Automatic `unsigned int`
+(`uint32`) arrays accept brace initializers, including nested groups for
+multidimensional arrays; each explicit value converts to the unsigned element
+type and omitted elements become zero
+(`mdtests/c_unsigned_array_initializer.md`).
+
+For supported scalar and pointer local-array initializer types, the outer
+bound may be omitted when a non-empty brace initializer determines it:
+`int values[] = {10, 20};` completes to two `int` elements. Runtime initializer
+expressions remain runtime expressions and execute once; only the bound is
+inferred. A completed array's `sizeof` and access bounds use that inferred
+length (`mdtests/c_local_array_initializer_infers_length.md`,
+`mdtests/c_local_array_initializer_inferred_size.md`,
+`mdtests/c_local_array_initializer_inferred_once.md`). Fixed trailing dimensions
+are allowed, as in `int values[][3] = {{1}, {2, 3}};`, and omitted elements
+within each row remain zero-initialized
+(`mdtests/c_local_array_initializer_inferred_nested.md`). An incomplete local
+array without a usable initializer, a missing inner bound, and `sizeof` of
+the array before its type is complete are rejected. Inferred automatic struct
+arrays, string initializers, and designated initializers are not supported.
 
 Scalar local arrays may have multiple fixed dimensions, such as
-`int32 matrix[3][4]`. Click lowers their storage in row-major order while
+`int32 matrix[3][4]`. A fixed dimension may also use `sizeof` of a supported
+type or object, as in the bit-field representation-copy example. Click
+lowers their storage in row-major order while
 retaining the declared element width and each declared dimension. An access
 such as `matrix[i][j]` therefore carries separate obligations for
 `0 <= i < 3` and `0 <= j < 4` before its flattened offset is formed; the
@@ -2344,7 +2992,7 @@ supported scalar types, or pointer-typed fields such as `int32*`, `uint8*`, `flo
 `struct name*`. For example,
 `uint8 buf[16]` remains an inline 16-byte field; `p->buf[i]` decays that field
 to a byte pointer for indexed access and does not load it as a scalar or as a
-pointer-valued field. The standard spellings for the modeled scalar types are
+pointer-valued field. The standard names for the modeled scalar types are
 accepted in the same positions. `struct name*` is accepted for parameters,
 local pointers, and fields. Embedded struct fields whose nested declaration
 precedes the containing declaration are also supported for member access. An
@@ -2395,6 +3043,14 @@ an incompatible known target is rejected before lowering. A pointer-backed
 field with an explicit named contract fact can be called abstractly; the fact
 is associated with that exact loaded pointer rather than all fields of the
 same signature.
+
+In a contract or `have`, `&f` for a C function `f` that no parameter or local
+in scope shadows has `f`'s declared function-pointer type, the type the
+program's own `&f` takes when a typed field receives it. So
+`have &compare == table->compare` compares it with the field that holds it.
+
+<!-- verified-example: mdtests/a_contract_function_address_has_its_declared_type.md -->
+<!-- verified-example: mdtests/a_contract_function_address_names_only_that_function.md -->
 
 Struct values are supported for a deliberately smaller shape: every field must
 be `bool`, `int8`, `int16`, `int32`, `uint8`, `uint16`, `uint32`, `int64`, `uint64`, `float`, `double`, a named enum field, a modeled data
@@ -2447,8 +3103,8 @@ struct field merely because the containing object is large enough. Pointer and
 array forms now preserve the declared scalar width; unsupported pointer forms
 remain outside the modeled subset.
 Direct whole-union values and union-member writes are not supported;
-union-containing struct copies preserve the overlapping member views. Compiler-dependent layout rules are tracked in
-`roadmap/multiple-compilers.md`. Fixed multidimensional arrays of embedded
+union-containing struct copies preserve the overlapping member views. The [C ABI documentation](../../internals/kernel.md#c-abi-and-memory-layout)
+describes the layout assumptions. Fixed multidimensional arrays of embedded
 structs are supported through indexed leaf-field access and retain their
 row-major shape in Click's C metadata. Local arrays of those structs also accept
 `[literal] = {...}` element designators, including nested designators for
@@ -2488,16 +3144,23 @@ member's pointer or scalar type is retained without inventing a runtime union
 value. Taking the address of a scalar or pointer member preserves that same
 containing allocation and produces the member's typed pointer (`int32*` for an
 `int32` member, or `int32**` for an `int32*` member), so the resulting pointer
-can be used for a read without materializing a whole-union value. The tag check
-remains an ordinary C branch or Click precondition; Click
-does not infer a mapping between arbitrary tag values and member
-names. Union member writes, whole-union expressions, union locals or
-parameters, and arrays inside unions are not supported.
+can be used for a read without materializing a whole-union value. A fixed
+one-dimensional array member with scalar or pointer elements can decay to a
+pointer to its first element.
+The pointer has the bounds of the array, including when a different member
+occupies more bytes. An ordinary C branch or Click precondition relates the
+program's tag to the member it uses. Direct union member assignments,
+whole-union expressions, union locals
+or parameters, and access to struct, union, or multidimensional array members
+remain unsupported. All declared members contribute their size and alignment
+to the union layout.
 Structs containing supported named unions can be copied by value while
 preserving the overlapping typed member views.
 
 <!-- verified-example: mdtests/struct_union_by_value_copy.md -->
 <!-- verified-example: mdtests/struct_tagged_union_rejects_writes.md -->
+<!-- verified-example: mdtests/c_union_array_decay.md -->
+<!-- verified-example: mdtests/c_union_array_decay_keeps_member_bounds.md -->
 
 Same-type struct fields may be declared in a comma-separated list, such as
 `int32 first, second;`. Each field receives the same ABI layout it would have
@@ -2506,6 +3169,16 @@ received as a separate declaration, in source order.
 Click contracts can use scalar field places in resource clauses, such as
 `views owner->len`. A fixed array field uses its declared length:
 `views packet->buf` covers every element of `buf`, excluding struct padding.
+A signed plain-`char` array in a struct or union can be viewed by naming the
+whole member or an explicit element range, such as `views p->storage.bytes[1..2]`.
+Views of `float` and `double` arrays use four- and eight-byte elements,
+respectively.
+
+<!-- verified-example: mdtests/c_char_array_field_views.md -->
+<!-- verified-example: mdtests/c_char_array_field_view_cannot_reach_other_union_bytes.md -->
+<!-- verified-example: mdtests/c_float_array_field_views.md -->
+<!-- verified-example: mdtests/c_double_array_field_view_cannot_reach_other_union_bytes.md -->
+
 A resource clause names a place, and a place written alone is its own
 storage: `owns total` for a global, `owns q[i]` for one element,
 `owns owner->len` for a field, and `owns owner->data` for the slot that holds
@@ -2547,6 +3220,22 @@ values, and that private storage cannot be an input resource. For example,
 or writing its pointed-to elements still needs the corresponding resource;
 the copied value does not extend their lifetime.
 
+### Struct values in contracts
+
+In a contract a struct's value is all its fields. `*p` for a `struct pair *p`
+is the value `p` points at, and `*dst == *src` holds exactly when every field
+of one equals the same field of the other, so it is checked field by field.
+A by-value struct parameter or result compared whole, `value` or
+`old(value)`, is its value too. A struct value is written by its fields with a
+compound literal, `(struct pair){ .x = a, .y = b }`, each field named once;
+Click prints a value as `*p` when its fields are `p`'s own and as a literal
+otherwise. An embedded struct field's value is its own struct value. A struct
+with an array, union, bit field or `long double` field has no value in a
+contract yet, and `*p` of one is refused.
+
+<!-- verified-example: mdtests/a_struct_equality_compares_every_field.md -->
+<!-- verified-example: mdtests/a_struct_equality_is_not_its_first_field.md -->
+
 ## Heap allocation
 
 Click recognizes a deliberately small set of allocation patterns:
@@ -2579,11 +3268,11 @@ must prove that the resulting byte count is
 positive, is an exact number of `int32` elements, and does not overflow signed
 `int32`. Click can package the result as
 `allocation(data, count * 4)` plus `data[0..count]`; `free(data)` consumes that
-same symbolic extent. Direct deallocation is a certified heap-lifetime effect
+same symbolic size. Direct deallocation is a certified heap-lifetime effect
 authorized by those resources; it does not need a separate footprint clause or
 to be routed through a helper function.
 
-`calloc(count, sizeof(int32))` uses the same runtime extent and allocation
+`calloc(count, sizeof(int32))` uses the same runtime size and allocation
 authority, but successful cells read as zero until a later store overwrites
 them. A matching struct-pointer target may instead use
 `calloc(count, sizeof(struct T))`; its supported scalar and pointer fields
@@ -2593,7 +3282,7 @@ pointee type.
 
 For a `uint8*`, Click accepts byte-oriented forms such as
 `malloc(count * sizeof(uint8))` and `calloc(count, sizeof(uint8))`. The
-allocation extent is a positive `int32` byte count, and `data[i]` uses a
+allocation size is a positive `int32` byte count, and `data[i]` uses a
 one-byte logical range element. Successful `malloc` storage is uninitialized;
 successful `calloc` storage reads as zero. `free(data)` consumes the complete
 one-byte range just as it does for the supported int32 and struct allocations.
@@ -2610,7 +3299,7 @@ be loaded and compared, but dereferencing it is still invalid.
 For a live, nonzero pointer-array allocation, `realloc(slots, bytes)` accepts a
 positive byte count that is an exact multiple of the matching eight-byte
 pointer cell size. It preserves initialized pointer cells that fit in the new
-extent and transfers the complete allocation authority to the successful
+size and transfers the complete allocation authority to the successful
 fresh result. When the source is a pointer-array `calloc`, the retained prefix
 remains initialized to null and any grown tail is uninitialized.
 
@@ -2621,7 +3310,7 @@ positive byte count, which need not be a whole number of elements
 targets are refused. It returns a pending null-or-success result like `malloc`: failure leaves
 `data` and its allocation authority unchanged, while success retires the old
 allocation, returns a fresh allocation, and preserves initialized cells whose
-complete elements fit in the new extent. When the source is a bounded zeroed
+complete elements fit in the new size. When the source is a bounded zeroed
 `calloc` allocation, the preserved prefix remains zeroed and any grown tail is
 uninitialized. Fixtures exercise `int32*`, `uint8*`, `int32**`, `uint8**`, and
 struct pointers.
@@ -2630,9 +3319,156 @@ This is a modeled C builtin, not general libc compatibility. Zero-size
 allocation, incomplete types, allocator results declared as `void *`,
 unmodeled allocator prototypes, and non-concrete zeroed-prefix `realloc` cases
 remain unsupported.
-Heap byte extents still use Click's checked 32-bit memory-block extent; a
-64-bit `size_t` extent is accepted when it is concrete or reduced by exact
-contract facts to a value that fits that extent.
+
+A heap block's byte size has the format of its size's C type
+(`design/heap-allocation-sizes.md`). A size of 32 bits or narrower is a checked 32-bit
+size, and so is a 64-bit (`size_t` or `long`) size that is concrete or that
+exact contract facts reduce to a constant that fits `uint32`. Any other 64-bit
+`malloc` size makes a 64-bit block: its `allocation` token holds a `uint64`
+byte count and its owned range has 64-bit indices, like a `size_t` parameter
+range, so `int`, `uint32` and `size_t` indices all address it. Verification
+must prove the size at least 1 and at most `PTRDIFF_MAX` bytes; there is no
+assumption that `malloc` returns null for a larger size. For
+`malloc(n * sizeof(T))` (or `malloc(n * w)`) with a 64-bit `n` it must prove
+`1 <= n <= PTRDIFF_MAX / w`; the block is then `n * w` bytes, owned as
+`data[0..n]`
+(`mdtests/a_bounded_size_t_element_count_allocates_a_64_bit_block.md`,
+`mdtests/an_int_count_cast_to_size_t_allocates_a_64_bit_block.md`,
+`mdtests/a_size_t_byte_count_plus_one_allocates_a_64_bit_block.md`,
+`mdtests/an_int_and_a_size_t_index_address_a_64_bit_block.md`). Otherwise
+the size is C's `size_t` product, which wraps without undefined behavior: a
+count the facts fix to a constant allocates the wrapped number of bytes
+(`n == 2^62 + 1` makes `malloc(n * 4)` a 4-byte block,
+`mdtests/a_wrapping_size_t_product_allocates_only_the_wrapped_bytes.md`), and
+a symbolic product is refused
+(`mdtests/a_size_t_element_count_whose_product_may_wrap_is_refused.md`). A
+byte count that is itself a product with a constant, such as
+`size_t bytes = n * 4; malloc(bytes)`, needs the same bound on its other
+factor; a product of two symbolic sizes is refused. A `long` count is never
+taken as a wrapped product. These refusals say
+`heap allocation size must be proved to fit a heap block`
+(`mdtests/an_unbounded_size_t_malloc_size_is_refused.md`). `free` of a 64-bit
+block consumes its `uint64` token and its complete wide range; a double free,
+an interior free, and a use after free are refused as for any block.
+`calloc(n, sizeof(T))` with a 64-bit `n` makes a zeroed 64-bit block of
+`n * w` bytes. `calloc` returns null when `n * w` is not representable, so
+its product is never C's wrapping one: verification must prove
+`1 <= n <= PTRDIFF_MAX / w`, and otherwise refuses the `calloc` with the same
+message, even for a count the facts fix where the product would wrap
+(`mdtests/a_bounded_size_t_calloc_count_allocates_a_zeroed_64_bit_block.md`,
+`mdtests/a_size_t_calloc_count_with_no_upper_bound_is_refused.md`,
+`mdtests/a_calloc_count_whose_product_would_wrap_is_refused.md`). Only the
+count is evaluated, so `calloc(count, sizeof(struct T))` has a 32-bit size
+for an `int` count
+(`mdtests/a_struct_calloc_with_an_int_count_allocates_a_32_bit_block.md`) and
+a 64-bit one for a `size_t` count.
+
+A 64-bit struct-array block, from `malloc(n * sizeof(struct T))` with a
+`size_t` or `int` `n` (the product is a `size_t`) or from
+`calloc(n, sizeof(struct T))` with a `size_t` `n`, is owned as bytes, and
+`p[i].field` is checked over the element count: the address of a field of
+`p[i]` needs `i < n` (`i <= n` for `&p[i]` itself), so `p[i].field` and
+`p[n - 1].field` are read and written where the facts decide that, and a
+field of `p[n]` is refused
+(`mdtests/a_size_t_struct_array_malloc_block_writes_and_reads_its_fields.md`,
+`mdtests/an_int_count_struct_array_malloc_block_writes_and_reads_its_fields.md`,
+`mdtests/a_size_t_struct_array_calloc_block_writes_and_reads_its_fields.md`,
+`mdtests/a_size_t_struct_array_calloc_block_reads_zero_fields.md`,
+`mdtests/a_field_past_a_size_t_struct_array_block_is_refused.md`,
+`mdtests/a_field_at_an_unbounded_index_of_a_size_t_struct_array_block_is_refused.md`).
+Its `allocation(p, n * 8u64)` token crosses a call as any 64-bit token does
+(`mdtests/a_size_t_struct_array_block_is_accessed_after_a_call_taking_its_allocation.md`),
+and its memory crosses a clause that counts structs: `owns p[0..n]` for a
+struct pointer with a `size_t` `n` is the range `p[0u64..n]` of `k`-byte
+structs, and the block's byte range `p[0u64..n * k]` supplies it, and takes
+it back at the return, loop exit or `free`, where the facts decide that
+`n * k` does not wrap (`n <= UINT64_MAX / k`); the block's own admission
+decides that for its count. A callee or loop body holding `p[0..n]` reads
+and writes `p->field` and `p[i].field` under the same element rule, and a
+field of `p[n]`, a field at an index the facts do not bound by `n`, or a
+range longer than the block is refused
+(`mdtests/a_callee_owning_a_size_t_struct_range_reads_and_writes_its_fields.md`,
+`mdtests/a_callee_writes_fields_of_an_uninitialized_size_t_struct_range.md`,
+`mdtests/a_loop_owning_a_size_t_struct_range_writes_its_fields.md`,
+`mdtests/a_field_past_a_size_t_struct_range_in_a_callee_is_refused.md`,
+`mdtests/a_first_field_one_past_a_size_t_struct_range_in_a_callee_is_refused.md`,
+`mdtests/a_field_at_an_unbounded_index_of_a_size_t_struct_range_is_refused.md`,
+`mdtests/a_callee_struct_range_longer_than_its_block_is_refused.md`). Where
+the facts do not decide the product, a call is refused naming it:
+``range `p[0u64..n]` of 8-byte elements needs `n * 8` to not wrap
+(`n * 8 <= UINT64_MAX`)``.
+
+`realloc` resizes a 64-bit block, and resizes any block to a 64-bit size,
+under the same proof as `malloc`: `realloc(data, n * w)` with a 64-bit `n`
+needs `1 <= n <= PTRDIFF_MAX / w` (there is no wrapped-product fallback), and
+a 64-bit byte count `1 <= bytes <= PTRDIFF_MAX`
+(`mdtests/a_size_t_realloc_size_with_no_upper_bound_is_refused.md`). The old
+block's token and complete range are consumed in their own format, and an
+initialized cell at a constant offset is kept where the facts place its end
+inside the new size; against a size `n * w` that comparison is made over
+the element count, so `n >= 1` keeps the first element
+(`mdtests/a_realloc_grows_a_64_bit_block_and_keeps_its_prefix.md`,
+`mdtests/a_realloc_shrinks_a_64_bit_block_and_keeps_its_prefix.md`,
+`mdtests/a_realloc_of_a_32_bit_block_to_a_size_t_size_keeps_its_prefix.md`).
+The zeroed prefix of a `calloc` source must be a constant: the smaller of the
+old zeroed bytes and the new size where one of them is constant and the facts
+decide it is the smaller
+(`mdtests/a_zeroed_block_reallocated_to_a_size_t_size_keeps_its_zeroed_prefix.md`,
+`mdtests/a_zeroed_block_reallocated_to_an_int_size_keeps_its_zeroed_prefix.md`,
+`mdtests/a_zeroed_64_bit_block_reallocated_to_a_constant_size_stays_zeroed.md`);
+growing a 64-bit `calloc` block to another symbolic size is not modeled. A
+store past the new block, a use of the old pointer after a successful
+`realloc`, and a free of it are refused
+(`mdtests/a_store_past_a_reallocated_64_bit_block_is_refused.md`,
+`mdtests/a_store_through_the_old_pointer_after_a_64_bit_realloc_is_refused.md`,
+`mdtests/a_64_bit_block_freed_after_its_realloc_is_refused.md`).
+`realloc(NULL, n)` is `malloc(n)`.
+
+A sidecar states a 64-bit block's token with a `uint64` byte count:
+`allocation(p, n * 4u64)` for `malloc(n * sizeof(uint32_t))` with a `size_t`
+`n`, or `allocation(p, bytes)` for `malloc(bytes)`. So a 64-bit block crosses
+calls like any other: a function returns it inside a resource
+(`mdtests/a_function_returns_a_bounded_64_bit_malloc_block.md`), a callee that
+`consumes` it frees it
+(`mdtests/a_callee_frees_a_64_bit_block_it_consumes.md`,
+`mdtests/a_store_after_a_callee_frees_a_64_bit_block_is_refused.md`), and a
+callee that `owns` it gives it back
+(`mdtests/a_callee_keeps_a_64_bit_block_its_caller_frees.md`). A `uint64`
+byte count is a 64-bit size only under the decision `malloc` makes: at
+least 1 and at most `PTRDIFF_MAX`, and for a product with a constant `k`,
+`1 <= n <= PTRDIFF_MAX / k`, because the heap reads `n * k` bytes back as `n`
+elements and a `size_t` product may wrap; a product of two symbolic counts
+is refused. The facts decide it wherever a token is formed: at a call that
+requires one, at a function's exit that produces one, and where a caller
+assumes one an opaque or `extern` call returns
+(`mdtests/a_call_naming_a_64_bit_size_with_an_unbounded_count_is_refused.md`).
+A contract's own entry clause, and the body of a held resource, are assumed
+instead: every caller, or the fold, decided them
+(`mdtests/a_64_bit_allocation_requirement_is_assumed_at_entry.md`). The
+refusal says
+``resource `allocation` has a 64-bit byte count not proved to fit a heap block``.
+A `uint64` constant that fits a 32-bit size, such as `16u64`, states the
+32-bit size `16`, as `malloc` of that constant makes it.
+
+The two formats never name one block: an `allocation` form of the other
+format than the block's token, `allocation(p, m * 4)` with an `int32` count
+for a 64-bit block or `allocation(p, n * 4u64)` for a 32-bit one, is refused
+naming both
+(`mdtests/a_32_bit_allocation_spelling_of_a_64_bit_block_is_refused.md`,
+`mdtests/a_64_bit_allocation_spelling_of_a_32_bit_block_is_refused.md`). A
+call that consumes an allocation of one format and returns one of the other
+that may be the same block is refused, since its sizes cannot be compared
+(`mdtests/a_returned_allocation_of_the_other_size_format_is_refused.md`).
+A `size_t` count the facts fix to a constant makes a 32-bit block, so its
+token is stated with that constant, not the `uint64` product.
+
+A 32-bit size is signed: a `uint32` byte count must also be bounded by
+`INT32_MAX`, and a `uint32` element count by `INT32_MAX` divided by the
+element size. Otherwise `malloc`, `calloc` and `realloc` refuse it with
+`heap allocation size must be known to fit the signed 32-bit allocation size`
+(`mdtests/a_uint32_malloc_size_above_int32_max_is_refused_at_the_malloc.md`,
+`mdtests/a_uint32_malloc_size_bounded_by_int32_max_allocates.md`).
+The 64-bit size design is `design/heap-allocation-sizes.md`.
 
 ## Loops
 
@@ -2642,7 +3478,6 @@ contract facts to a value that fits that extent.
 - loop verification conditions using a frontier-local
   `loop { invariant ... }` proof tactic
 
-The first `for` slice is sugar for existing `while` semantics:
 `for (i = init; condition; step) { body }` lowers to `i = init; while
 (condition) { body; step; }`. The initializer may be a scalar assignment or a
 scalar declaration initializer such as `int32 i = 0`, or it may be omitted.
@@ -2659,6 +3494,16 @@ As in C, an `if`, `else`,
 declaration in that position is rejected because declarations require a
 compound statement. An `else if` is parsed as an `else` arm containing another
 `if`.
+
+A `while`, `for` or `do ... while` condition that calls a function is
+checked again on every pass, `continue` included. Its calls and its test are
+the loop's own regions, `loop(i).call(f, j)` and `loop(i).test()`: a pass steps
+the calls, then the test, whose false side leaves the loop
+([a loop's points](../../internals/kernel.md#what-stepping-a-statement-means)).
+The call's result is named by its call, `loop(i).call(f, j).result`.
+A pure condition has the same `loop(i).test()` decision region. Its pre-test
+can share the loop-head step, with a separate state and footprint from the
+whole loop's exit.
 
 Symbolic pointer-writing loops should use invariants and explicit loop effects.
 Do not expect unconstrained symbolic loops to be unrolled automatically.
@@ -2682,11 +3527,12 @@ These are not general C features yet:
   dereference, indexing, or arithmetic
 - extended-precision floating-point values and operations (`long double`);
   only target ABI size, alignment, and aggregate layout are recognized
-- variadic function definitions, calls to variadic functions, their
-  addresses, and variadic function-pointer signatures; only the body-less
-  prototype is retained
+- variadic function definitions, their addresses, and variadic
+  function-pointer signatures; only the body-less prototype is retained.
+  A call's variable arguments may be integers or plain character pointers
+  ([variadic calls](#variadic-calls))
 - volatile forms outside the sequential scalar model described above
-- const-qualified automatic/local aggregate objects, and broader qualifier
+- const-qualified automatic struct objects, and broader qualifier
   conversions beyond scalar globals, scalar tables, const static-storage
   aggregates, pointer-to-const views, and one-level pointee-const casts,
   including explicit casts that drop one-level pointee `const`
@@ -2701,14 +3547,18 @@ These are not general C features yet:
   multidimensional file-scope and function-local static scalar arrays,
   file-scope globals with compatible `extern` declarations, and basic ASCII
   read-only string literals are documented above
-- `switch` case labels require integer or character literals, labels
-  must be direct children of the switch compound body, and duplicate labels are
-  rejected; arbitrary constant expressions and nested switch labels remain
-  unsupported. The narrow direct forward-`goto` and natural-cycle slices
+- `switch` supports selectors promoted to `int32` or `uint32`: narrow integer
+  and boolean selectors promote to `int`, while `unsigned int` and compatible
+  enums retain their unsigned type. Integer constant expressions in case labels
+  are represented as 32-bit patterns and compared in that promoted type, so
+  `case -1` matches `UINT_MAX` for an unsigned selector. See
+  `mdtests/c_switch.md`, `mdtests/c_unsigned_switch.md`, and
+  `mdtests/c_unsigned_switch_negative_label.md`. Labels must be direct
+  children of the switch compound body, and duplicate converted labels are
+  rejected. Wider selectors, case constants outside the supported 32-bit range,
+  and labels nested in another statement remain unsupported. The narrow direct forward-`goto` and natural-cycle slices
   documented above do not extend switch lowering
-- calls in `while`, `for`, and `do ... while` conditions are lowered into
-  iteration guards that preserve reevaluation and `continue`; calls in
-  conditional-expression branches are lowered through a lazy statement-level
+- calls in conditional-expression branches are lowered through a lazy statement-level
   `if`; multiple calls, or a call combined with a potentially aliased mutable
   read other than the named static-storage reads checked in both orders
   above, in one unsequenced expression are rejected rather than choosing a C

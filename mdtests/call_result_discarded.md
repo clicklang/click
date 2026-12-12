@@ -30,27 +30,30 @@ int classify(int x) {
     ensures result == classified(x);
 } by {
     branch {
-        step();
-        have result == classified(x) by {
-            unfold(classified(x));
-            normalize() using { x == 0; };
+        true => {
+            step();
+            have result == classified(x) by {
+                reveal(classified(x));
+                rewrite(classified(x), if x == 0 { 0 } else { 1 });
+                deduce(x == 0);
+            }
+            close();
         }
-        simp();
-    } else {}
+        false => {}
+    }
     step();
     have result == classified(x) by {
-        unfold(classified(x));
-        normalize() using { not(x == 0); };
+        reveal(classified(x));
+        rewrite(classified(x), if x == 0 { 0 } else { 1 });
+        deduce(not(x == 0));
     }
-    simp();
+    close();
 }
 
 int ignore_class(int x) {
     ensures result == 0;
 } by {
-    let { result: r } = step(classify, { });
-    execute();
-    simp();
+    let { result: r } = step(classify);
 }
 ```
 

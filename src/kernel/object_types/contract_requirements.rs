@@ -16,7 +16,7 @@ fn join(origins: impl IntoIterator<Item = Origins>) -> Origins {
     }
 }
 struct Analysis<'a> {
-    bindings: BTreeMap<&'a str, Origins>,
+    bindings: BTreeMap<BindingName, Origins>,
     origins: BTreeMap<usize, Origins>,
     required: ObjectTypeRequirements,
     demanded: BTreeSet<(usize, effective_type::CAccessClass)>,
@@ -24,7 +24,7 @@ struct Analysis<'a> {
 }
 
 pub(in crate::kernel) fn declared_requirements(
-    interface: &CFunctionContractInterface,
+    interface: &FunctionContractInterface,
 ) -> ObjectTypeRequirements {
     let mut analysis = Analysis::new(interface);
     for proposition in interface
@@ -39,14 +39,20 @@ pub(in crate::kernel) fn declared_requirements(
 }
 
 impl<'a> Analysis<'a> {
-    fn new(interface: &'a CFunctionContractInterface) -> Self {
+    fn new(interface: &'a FunctionContractInterface) -> Self {
         Self {
             bindings: interface
                 .parameters()
                 .iter()
                 .chain(interface.value_parameters())
                 .enumerate()
-                .map(|(index, p)| (p.name(), Some(Arc::new(Origin::Parameter(index)))))
+                .flat_map(|(index, p)| {
+                    let origin = Some(Arc::new(Origin::Parameter(index)));
+                    [
+                        (p.binding_name().clone(), origin.clone()),
+                        (BindingName::from(p.name()), origin),
+                    ]
+                })
                 .collect(),
             origins: BTreeMap::new(),
             required: Default::default(),
@@ -71,14 +77,12 @@ impl<'a> Analysis<'a> {
             .copied()
     }
 
-    fn c_origins(&self, value: &CExpression) -> Origins {
+    fn program_origins(&self, value: &ProgramExpression) -> Origins {
         match value {
-            CExpression::Variable(name) => self
-                .bindings
-                .get(name.as_str())
-                .cloned()
-                .unwrap_or_default(),
-            CExpression::Cast { expression, .. } => self.c_origins(expression),
+            ProgramExpression::Variable(name) => {
+                self.bindings.get(name).cloned().unwrap_or_default()
+            }
+            ProgramExpression::Cast { expression, .. } => self.program_origins(expression),
             _ => None,
         }
     }
@@ -99,8 +103,8 @@ impl<'a> Analysis<'a> {
         }
         crate::instrumentation::record_deterministic_work(1);
         let result = match value {
-            SpecExpression::CExpression(value) => self.c_origins(value),
-            SpecExpression::Cast(value, _) | SpecExpression::LoopEntrySnapshot(value) => {
+            SpecExpression::ProgramExpression(value) => self.program_origins(value),
+            SpecExpression::Cast(value, _) | SpecExpression::LoopEntryState(value) => {
                 self.origins(value)
             }
             SpecExpression::PointerOffset { pointer, .. } => self.origins(pointer),
@@ -114,7 +118,7 @@ impl<'a> Analysis<'a> {
             } => join([self.origins(then_branch), self.origins(else_branch)]),
             SpecExpression::Let { name, value, body } => {
                 let origins = self.origins(value);
-                let old = self.bindings.insert(name, origins);
+                let old = self.bindings.insert(name.into(), origins);
                 let result = self.origins(body);
                 self.restore(name, old);
                 result
@@ -156,19 +160,20 @@ impl<'a> Analysis<'a> {
         }
     }
 
-    fn restore(&mut self, name: &'a str, old: Option<Origins>) {
+    fn restore(&mut self, name: impl Into<BindingName>, old: Option<Origins>) {
+        let name = name.into();
         match old {
             Some(value) => {
                 self.bindings.insert(name, value);
             }
             None => {
-                self.bindings.remove(name);
+                self.bindings.remove(&name);
             }
         }
     }
-    fn scoped(&mut self, names: impl Iterator<Item = &'a String>, body: SpecNode<'a>) {
+    fn scoped(&mut self, names: impl Iterator<Item = &'a BindingName>, body: SpecNode<'a>) {
         let previous: Vec<_> = names
-            .map(|name| (name.as_str(), self.bindings.insert(name, None)))
+            .map(|name| (name, self.bindings.insert(name.into(), None)))
             .collect();
         self.visit(body);
         for (name, old) in previous {
@@ -184,7 +189,7 @@ impl<'a> Analysis<'a> {
                         if let Some(schema) = self.fields(&expression.algebraic_type, variant) {
                             for (field, ty) in fields.iter().zip(schema) {
                                 if let (
-                                    SpecAlgebraicValue::C(value),
+                                    SpecAlgebraicValue::Program(value),
                                     AlgebraicValueType::ObjectPointer(_, class),
                                 ) = (field, ty)
                                 {
@@ -218,7 +223,7 @@ impl<'a> Analysis<'a> {
                 SpecNode::Expression(SpecExpression::Let { name, value, body }) => {
                     self.visit(SpecNode::Expression(value));
                     let origin = self.origins(value);
-                    let old = self.bindings.insert(name, origin);
+                    let old = self.bindings.insert(name.into(), origin);
                     self.visit(SpecNode::Expression(body));
                     self.restore(name, old);
                     return Visit::Skip;
@@ -256,7 +261,7 @@ impl<'a> Analysis<'a> {
 /// unconditional clauses and the exact nonnull-result guard cover every
 /// possible nonnull return. Other guards and branching expressions supply none.
 pub(in crate::kernel) fn declared_return_class(
-    interface: &CFunctionContractInterface,
+    interface: &FunctionContractInterface,
 ) -> Option<effective_type::CAccessClass> {
     if !interface.return_type().is_pointer() {
         return None;
@@ -277,7 +282,9 @@ pub(in crate::kernel) fn declared_return_class(
             SpecProposition::Comparison { left, right, .. } => {
                 result_expression_class(left).or_else(|| result_expression_class(right))
             }
-            SpecProposition::Defined(value) => result_expression_class(value),
+            SpecProposition::Defined(value) | SpecProposition::OperationDefined(value) => {
+                result_expression_class(value)
+            }
             SpecProposition::AlgebraicComparison { left, right, .. } => analysis
                 .result_model_class(left)
                 .or_else(|| analysis.result_model_class(right)),
@@ -290,25 +297,37 @@ pub(in crate::kernel) fn declared_return_class(
     None
 }
 fn direct_result(value: &SpecExpression) -> bool {
-    matches!(value, SpecExpression::CExpression(CExpression::Variable(name)) if name == C_CONTRACT_RESULT_NAME)
+    matches!(value, SpecExpression::ProgramExpression(ProgramExpression::Variable(name)) if name == &CONTRACT_RESULT)
 }
 fn zero(value: &SpecExpression) -> bool {
     match value {
-        SpecExpression::Value(value) | SpecExpression::CExpression(CExpression::Value(value)) => {
-            match value {
-                CValue::Pointer(p) => p.is_null(),
-                CValue::Int32(Bitvector32Term::Constant(0))
-                | CValue::UInt32(Bitvector32Term::Constant(0))
-                | CValue::UInt64(Bitvector32Term::UInt64Constant(0)) => true,
-                _ => false,
+        SpecExpression::Value(value)
+        | SpecExpression::ProgramExpression(ProgramExpression::Value(value)) => {
+            if let Some(pointer) = value.value().pointer() {
+                return pointer.is_null();
             }
+            value
+                .value()
+                .written_machine()
+                .is_some_and(|(format, word)| match format {
+                    MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
+                        word.written_input_view().written_word32() == Some(0)
+                    }
+                    MachineIntegerType::UInt64 => {
+                        matches!(
+                            word.written_literal_bits(),
+                            Some((crate::kernel::MachineIntegerType::UInt64, 0))
+                        )
+                    }
+                    _ => false,
+                })
         }
         SpecExpression::Cast(value, _) => zero(value),
         _ => false,
     }
 }
-fn result_nonnull(proposition: &SpecProposition) -> bool {
-    matches!(proposition, SpecProposition::Comparison { left, operator: CComparisonOperator::NotEqual, right }
+pub(in crate::kernel) fn result_nonnull(proposition: &SpecProposition) -> bool {
+    matches!(proposition, SpecProposition::Comparison { left, operator: ComparisonOperator::NotEqual, right }
         if (direct_result(left) && zero(right)) || (zero(left) && direct_result(right)))
 }
 fn result_arguments_class(
@@ -348,7 +367,13 @@ impl<'a> Analysis<'a> {
                 let schema = self.fields(&value.algebraic_type, variant)?;
                 fields.iter().zip(schema).find_map(|(field, ty)| {
                     crate::instrumentation::record_deterministic_work(1);
-                    let (SpecAlgebraicValue::C(value), AlgebraicValueType::ObjectPointer(_, class)) = (field, ty) else { return None; };
+                    let (
+                        SpecAlgebraicValue::Program(value),
+                        AlgebraicValueType::ObjectPointer(_, class),
+                    ) = (field, ty)
+                    else {
+                        return None;
+                    };
                     direct_result(value).then(|| class.clone())
                 })
             }
@@ -367,13 +392,13 @@ mod tests {
     fn class() -> CAccessClass {
         CAccessClass::Struct(CStructClass::opaque("node"))
     }
-    fn variable(name: &str) -> SpecExpression {
-        SpecExpression::CExpression(CExpression::Variable(name.to_string()))
+    fn variable(name: impl Into<BindingName>) -> SpecExpression {
+        SpecExpression::ProgramExpression(ProgramExpression::Variable(name.into()))
     }
     fn typed(value: SpecExpression) -> SpecExpression {
         SpecExpression::PureFunctionApplication {
             name: "typed".to_string(),
-            result_type: CType::Int32,
+            result_type: ProgramType::Int32,
             pointer_result: None,
             result_object_class: None,
             arguments: vec![SpecPureFunctionArgument::ObjectPointer {
@@ -382,22 +407,22 @@ mod tests {
             }],
         }
     }
-    fn interface(proposition: SpecProposition) -> CFunctionContractInterface {
-        let mut interface = CFunctionContractInterface::new(
-            CType::Void,
+    fn interface(proposition: SpecProposition) -> FunctionContractInterface {
+        let mut interface = FunctionContractInterface::new(
+            ProgramType::Void,
             vec![
-                CParameter::new("p", CType::Int32Pointer),
-                CParameter::new("q", CType::Int32Pointer),
+                ProgramParameter::new("p", ProgramType::Int32Pointer),
+                ProgramParameter::new("q", ProgramType::Int32Pointer),
             ],
         );
-        interface.contract_ensures = vec![proposition];
+        interface.set_contract_ensures(vec![proposition]);
         interface.object_type_requirements = declared_requirements(&interface);
         interface
     }
     #[test]
     fn declarations_select_only_used_formals_and_respect_lexical_aliases() {
         let spec = SpecProposition::Defined(SpecExpression::Let {
-            name: "p".to_string(),
+            name: "p".to_string().into(),
             value: Box::new(variable("q")),
             body: Box::new(typed(variable("p"))),
         });
@@ -407,11 +432,11 @@ mod tests {
         );
     }
     #[test]
-    fn quantified_names_do_not_strengthen_same_named_c_inputs() {
+    fn quantified_names_do_not_strengthen_same_named_program_inputs() {
         let spec = SpecProposition::ForAllPointer {
-            name: "p".to_string(),
+            name: "p".to_string().into(),
             variable: Variable(501),
-            c_type: CType::Int32Pointer,
+            program_type: ProgramType::Int32Pointer,
             body: Box::new(SpecProposition::Defined(typed(variable("p")))),
         };
         assert!(declared_requirements(&interface(spec)).is_empty());
@@ -421,7 +446,7 @@ mod tests {
         assert!(
             declared_requirements(&interface(SpecProposition::Comparison {
                 left: variable("p"),
-                operator: CComparisonOperator::Equal,
+                operator: ComparisonOperator::Equal,
                 right: variable("p"),
             }))
             .is_empty()
@@ -436,9 +461,9 @@ mod tests {
             interface.object_type_requirements(),
             &ObjectTypeRequirements::unit(1, class())
         );
-        let mut normal = vec![CValue::typed_pointer(
-            Pointer::symbolic(Variable(700)),
-            CType::Int32Pointer,
+        let mut normal = vec![ProgramValue::typed_pointer(
+            Address::symbolic(Variable(700)),
+            ProgramType::Int32Pointer,
         )];
         assert!(
             check_requirements(
@@ -446,51 +471,52 @@ mod tests {
                 interface.parameters(),
                 interface.object_type_requirements(),
                 &mut normal,
-                &CMemory::new(),
+                &SymbolicMemory::new(),
                 &PureFactContext::new()
             )
             .is_none()
         );
-        let mut captured = vec![CValue::typed_pointer(
-            Pointer::symbolic(Variable(701)),
-            CType::Int32Pointer,
-        )];
+        let pointer = ProgramValue::typed_pointer(
+            Address::symbolic(Variable(701)),
+            ProgramType::Int32Pointer,
+        );
+        let mut captured = vec![crate::kernel::StoredProgramValue::from(pointer.clone())];
         assert!(
             check_value_requirements(
                 "f",
                 &interface,
                 &mut captured,
-                &CMemory::new(),
+                &SymbolicMemory::new(),
                 &PureFactContext::new()
             )
             .is_some()
         );
-        captured[0] = captured[0].clone().with_pointer_object_class(Some(class()));
+        captured[0] = pointer.with_pointer_object_class(Some(class())).into();
         assert!(
             check_value_requirements(
                 "f",
                 &interface,
                 &mut captured,
-                &CMemory::new(),
+                &SymbolicMemory::new(),
                 &PureFactContext::new()
             )
             .is_none()
         );
     }
 
-    fn returning(clause: SpecProposition) -> CFunctionContractInterface {
-        let mut interface = CFunctionContractInterface::new(CType::Int32Pointer, vec![]);
-        interface.contract_ensures = vec![clause];
+    fn returning(clause: SpecProposition) -> FunctionContractInterface {
+        let mut interface = FunctionContractInterface::new(ProgramType::Int32Pointer, vec![]);
+        interface.set_contract_ensures(vec![clause]);
         interface
     }
     fn return_check() -> SpecProposition {
-        SpecProposition::Defined(typed(variable(C_CONTRACT_RESULT_NAME)))
+        SpecProposition::Defined(typed(variable(CONTRACT_RESULT)))
     }
-    fn return_guard(operator: CComparisonOperator) -> SpecProposition {
+    fn return_guard(operator: ComparisonOperator) -> SpecProposition {
         SpecProposition::Comparison {
-            left: variable(C_CONTRACT_RESULT_NAME),
+            left: variable(CONTRACT_RESULT),
             operator,
-            right: SpecExpression::Value(CValue::Int32(Bitvector32Term::constant(0))),
+            right: SpecExpression::value(crate::kernel::test_terms::int32_literal_value(0)),
         }
     }
     #[test]
@@ -501,13 +527,13 @@ mod tests {
         );
         assert_eq!(
             declared_return_class(&returning(SpecProposition::Implies(
-                Box::new(return_guard(CComparisonOperator::NotEqual)),
+                Box::new(return_guard(ComparisonOperator::NotEqual)),
                 Box::new(return_check())
             ))),
             Some(class())
         );
         for guard in [
-            return_guard(CComparisonOperator::Equal),
+            return_guard(ComparisonOperator::Equal),
             SpecProposition::Defined(variable("flag")),
         ] {
             assert_eq!(
@@ -527,14 +553,14 @@ mod tests {
         );
         let branched = SpecExpression::If {
             condition: Box::new(SpecProposition::Defined(variable("flag"))),
-            then_branch: Box::new(typed(variable(C_CONTRACT_RESULT_NAME))),
+            then_branch: Box::new(typed(variable(CONTRACT_RESULT))),
             else_branch: Box::new(variable("other")),
         };
         assert_eq!(
             declared_return_class(&returning(SpecProposition::Defined(branched))),
             None
         );
-        let mut address_only = CFunctionContractInterface::new(CType::Int32Pointer, vec![]);
+        let mut address_only = FunctionContractInterface::new(ProgramType::Int32Pointer, vec![]);
         address_only.return_pointee_class = Some(class());
         assert_eq!(declared_return_class(&address_only), None);
     }

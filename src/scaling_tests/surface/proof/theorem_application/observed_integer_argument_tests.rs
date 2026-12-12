@@ -8,18 +8,18 @@ use super::*;
 fn integer_theorem_argument_capture_scales_with_unused_bindings_and_applications() {
     let mut work_samples = Vec::new();
     for size in [4usize, 16, 64, 256] {
-        let source = "theorem reflexive(z: Integer) { ensures z == z by simp(); }";
+        let source = "theorem reflexive(z: Integer) { ensures z == z by close(); }";
         let parsed = crate::surface::parser::parse_file_items(source).unwrap();
         let theorem = &parsed.theorem_definitions()[0];
         let application = TheoremApplication {
             name: "reflexive".into(),
-            arguments: vec![ContractExpression::Call {
+            arguments: vec![SyntaxTerm::Call {
                 name: "to_integer".into(),
-                arguments: vec![ContractExpression::Binding("x".into())],
+                arguments: vec![SyntaxTerm::Binding("x".into())],
             }],
         };
-        let mut state = CState::new().with_local("x", int32(7u32));
-        let mut values = BTreeMap::new();
+        let mut state = ExecutionState::new().with_local("x", int32(7u32));
+        let mut values = ProgramValueBindings::new();
         values.insert("x".into(), int32(7));
         for i in 0..size {
             let name = format!("unused_{i}");
@@ -27,17 +27,18 @@ fn integer_theorem_argument_capture_scales_with_unused_bindings_and_applications
             values.insert(name, int32(i as u32));
         }
         let array_refs = BTreeMap::new();
-        let algebraic_values = BTreeMap::new();
-        let integer_values = crate::persistent::PersistentMap::default();
-        let snapshots = RecordedSnapshots::default();
+        let algebraic_values = PersistentBinderMap::default();
+        let integer_values = PersistentBinderMap::default();
+        let retained_states = RecordedStates::default();
         let context = TheoremApplicationContext {
+            parameters: ParameterBinding::default(),
             values: &values,
             array_refs: &array_refs,
             algebraic_values: &algebraic_values,
             pre_state: &state,
             post_state: &state,
             result: None,
-            recorded_snapshots: &snapshots,
+            recorded_states: &retained_states,
             integer_values: &integer_values,
             pointer_element_widths: BTreeMap::new(),
         };
@@ -58,7 +59,7 @@ fn integer_theorem_argument_capture_scales_with_unused_bindings_and_applications
         assert_eq!(
             bound.get("z"),
             Some(&crate::kernel::SpecIntegerExpression::Term(
-                crate::kernel::IntegerTerm::constant_i64(7)
+                crate::kernel::IntegerTerm::constant_i64(7).into()
             ))
         );
         work_samples.push(work);

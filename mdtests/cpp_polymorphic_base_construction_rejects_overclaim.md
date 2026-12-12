@@ -39,26 +39,26 @@ class Square : Shape {
 Shape::Shape(int64 t) {
     owns this->tag;
     ensures this->tag == t;
-} by { execute(); simp(); }
+}
 Square::Square(int32 s) {
     owns this->base.tag;
     owns this->side;
     ensures this->base.tag == 8;
     ensures this->side == s;
-} by { execute(); simp(); }
+}
 int Square::area(int scale) const {
-} by { execute(); simp(); }
+}
 int total(const Shape& shape, int scale) {
     requires 0 <= scale and scale <= 100;
     requires 0 <= size(shape) and size(shape) <= 100;
     ensures result == size(shape) + scale;
-} by { execute(); simp(); }
+}
 int caller(int scale) {
     requires 0 <= scale and scale <= 100;
     ensures result == 3 + scale;
-} by { execute(); simp(); }
+}
 ```
 
 ```expect
-fail: `ensures this->base.tag == 8` failed for `Square::Square.ensures_0`
+fail: `ensures this->base.tag == 8` failed for `cpp_polymorphic_base_construction_rejects_overclaim.md:46:5 (in Square::Square)`
 ```

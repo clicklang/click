@@ -1,8 +1,9 @@
 # a loop-body proof `match` closes its invariants without a certificate
 
-This checks the unexpanded proof `match` inside `preserve`: the excluded arm
-closes by `contradiction`, and the live arm relates its binding to the entry
-model, refolds the binder, and closes the invariants with `close_invariants()`.
+This checks the unexpanded proof `match` inside `maintain`: the excluded arm
+closes from `false`, and the live arm relates its binding to the entry
+model, refolds the binder, and leaves the invariants to the back edge's
+`close()`.
 
 ```c filename=loop_body_proof_match_concise_proof.c
 struct cell { int32 value; };
@@ -47,24 +48,23 @@ int32 spin(struct cell* node, int32 n) {
         invariant c.model == old(c.model);
         invariant c.model != Maybe::None;
 
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             match c.model {
-                Maybe::None => { contradiction(c.model == Maybe::None); },
+                Maybe::None => { close(); },
                 Maybe::Some(value) => {
                     have Maybe::Some(value) == old(c.model) by {
-                        simp() using { c.model == Maybe::Some(value); c.model == old(c.model); };
+                        deduce(c.model == Maybe::Some(value), c.model == old(c.model));
                     }
                     unfold(c);
                     step();
                     let c = fold(cell(node), { model: Maybe::Some(value) });
-                    close_invariants();
                 },
             }
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 

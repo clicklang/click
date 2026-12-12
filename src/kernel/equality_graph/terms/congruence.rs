@@ -2,23 +2,97 @@
 //! Curried application nodes have shallow keys and indexed parent uses. A late
 //! operand merge therefore updates precisely the applications depending on it.
 use super::*;
+use crate::kernel::MachineIntegerType;
+use crate::kernel::WrittenPointerEquality;
+use crate::kernel::binary_term;
+use crate::kernel::machine_integer::comparison::integer_comparison_field;
+use crate::kernel::machine_integer::representation;
+use crate::kernel::primitives::{ApplicationArgumentView, ApplicationSlot, WrittenWordSlot};
 use crate::kernel::{
-    Bitvector32Term as T, BitvectorUnaryOp as U, CType, CValue, CarrierWidth as W,
-    ConditionTerm as C, PureFunctionArgument as A, SharedPureApplication,
+    BitvectorUnaryOp as U, CarrierWidth as W, OldMachineTerm as T, ProgramType, ProgramValue,
+    PureFunctionArgument as A, SharedPureApplication, StoredConditionTerm as C,
 };
+use crate::kernel::{CompareRelation, OverflowOperation};
+use crate::kernel::{IntegerComparisonOperator, MachineBinaryOp, SharedIntegerTerm};
+use crate::kernel::{MachineCastSpelling, cast_op};
+
+/// The Integer an expression interns: a native term, or a shared root read
+/// without its native reading where the root allows.
+#[derive(Clone, Copy)]
+enum IntegerInput<'a> {
+    Native(&'a crate::kernel::IntegerTerm),
+    Root(&'a crate::kernel::KernelTerm),
+}
+
+enum CallInput<'a> {
+    Captured(&'a SharedPureApplication),
+    TypedMachine(&'a str, &'a [A]),
+    WrittenMachine(&'a str, &'a [ApplicationSlot]),
+}
+
+impl<'a> CallInput<'a> {
+    fn name(&self) -> &'a str {
+        match self {
+            Self::Captured(application) => application.name(),
+            Self::TypedMachine(name, _) | Self::WrittenMachine(name, _) => name,
+        }
+    }
+
+    fn arity(&self) -> usize {
+        match self {
+            Self::Captured(application) => application.arity(),
+            Self::TypedMachine(_, arguments) => arguments.len(),
+            Self::WrittenMachine(_, slots) => slots.len(),
+        }
+    }
+
+    fn argument(&self, index: usize) -> ApplicationArgumentView<'a> {
+        match self {
+            Self::Captured(application) => application.argument_slot(index).expect("call slot"),
+            Self::TypedMachine(_, arguments) => {
+                ApplicationArgumentView::Descriptor(&arguments[index])
+            }
+            Self::WrittenMachine(_, slots) => match &slots[index] {
+                ApplicationSlot::Scalar { producer, .. } => {
+                    ApplicationArgumentView::Scalar(producer)
+                }
+                ApplicationSlot::Input(argument) => ApplicationArgumentView::Descriptor(argument),
+            },
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum ArgumentTag {
-    Value(CType),
-    Array((u32, u32), CType),
+    Value(ProgramType),
+    /// The array's read state, none for an array read at no state.
+    Array(Option<crate::kernel::program_point::ReadKey>, ProgramType),
     Algebraic,
-    DesignationRead((u32, u32)),
-    PointerExtentRead((u32, u32)),
-    PointerRootExtent,
-    PointerSubobjectExtent,
-    PointerCallDesignation,
-    PointerCallExtent,
+    ProvenanceRead(ReadKey),
+    PointerBoundsRead(ReadKey),
+    PointerRootBounds,
+    PointerSubobjectBounds,
+    PointerCallProvenance,
+    PointerCallBounds,
     Integer,
+    /// The element count of a slice-valued pure application, a projection
+    /// of its identity as provenance and bounds are
+    /// (`design/rust-slice-values.md`, step 2b-iii-b-ii).
+    PointerCallCount,
+}
+
+fn pointer_domain_read_key(read: &crate::kernel::LoadedPointerView) -> ReadKey {
+    read.point.congruence_read_key()
+}
+
+/// The head an interned call gets: a pointer function's value, its
+/// identity, or a `-> Bool` function's application.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::kernel::equality_graph) enum CallHead {
+    Pointer,
+    PointerIdentity,
+    Bool,
+    Machine(W),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -38,8 +112,8 @@ pub(in crate::kernel::equality_graph) enum ConditionKind {
     UInt64Le,
     UInt64Gt,
     UInt64Ge,
+    AddressEq,
     PointerEq,
-    PointerValueEq,
     OffsetEq,
     AlgebraicEq,
     IntegerEq,
@@ -48,20 +122,70 @@ pub(in crate::kernel::equality_graph) enum ConditionKind {
     IntegerLe,
     IntegerGt,
     IntegerGe,
+    UInt32Lt,
+    UInt32Le,
+    UInt32Gt,
+    UInt32Ge,
+    /// The logical equality of two `Bool` values (rule L-Eq).
+    BoolEq,
+    /// A fact about a `Bool` value that is not a comparison: an
+    /// application, a conditional or a read. Its truth is the annotation of
+    /// the value's class, which can also arrive through an L-Eq merge.
+    BoolValue,
 }
 
 /// Shared classification for registration and the opaque-atom lookup fast path.
 /// An expression with indexed operands must never be queried as an opaque atom.
 pub(in crate::kernel::equality_graph) fn has_machine_operands(term: &T) -> bool {
-    term.as_binary().is_some_and(|(op, _, _)| !op.is_float())
-        || term
-            .as_unary()
-            .is_some_and(|(op, _)| !matches!(op, U::Float32Negate | U::Float64Negate))
-        || matches!(
-            term,
-            T::ClickFunctionApplication { .. } | T::IntegerToMachine { .. } | T::MemoryLoad(..)
+    matches!(
+        term,
+        T::RetainedBinary { .. }
+            | T::RetainedUnary(_)
+            | T::Cast { .. }
+            | T::ClickFunctionApplication { .. }
+            | T::PureApplicationCount(_)
+            | T::IntegerToMachine { .. }
+            | T::MemoryLoad(..)
+    ) || matches!(term, T::RetainedVariable(variable) if crate::kernel::is_load_variable(variable.variable()))
+}
+
+/// A local wrapping identity used only by the comparison graph. Literal
+/// matching examines two operation roots and leaves their source terms intact.
+fn add_sub_cancel_operand(term: &T) -> Option<&T> {
+    let T::RetainedBinary {
+        format,
+        op,
+        left,
+        right,
+    } = term
+    else {
+        return None;
+    };
+    if !matches!(format.format().bits(), 32 | 64) {
+        return None;
+    }
+    let view = crate::kernel::MachineOperandView::Shared(left.root());
+    let (inner_format, inner_op, [_, added]) = view.binary()?;
+    if *format != inner_format
+        || !matches!(
+            (op, inner_op),
+            (MachineBinaryOp::Add, MachineBinaryOp::Subtract)
+                | (MachineBinaryOp::Subtract, MachineBinaryOp::Add)
         )
-        || matches!(term, T::Variable(variable) if crate::kernel::is_load_variable(variable))
+    {
+        return None;
+    }
+    let literal = added.written_literal_bits()?;
+    if !matches!(literal.0.format().bits(), 32 | 64)
+        || crate::kernel::MachineOperandView::Shared(right.root()).written_literal_bits()
+            != Some(literal)
+    {
+        return None;
+    }
+    let T::RetainedBinary { left: base, .. } = left.written() else {
+        return None;
+    };
+    Some(base.written())
 }
 
 impl TermClasses {
@@ -71,8 +195,43 @@ impl TermClasses {
         self.intern_typed_machine(term, if wide { W::Bits64 } else { W::Bits32 })
     }
 
-    fn intern_typed_machine(&mut self, term: &T, width: W) -> u64 {
+    pub(super) fn intern_typed_machine(&mut self, term: &T, width: W) -> u64 {
         self.intern_expression(Some((term, width)), None, None, None, None)
+    }
+
+    /// Admits `left == right` between two native values of `width`.
+    #[cfg(test)]
+    pub(in crate::kernel::equality_graph) fn add_typed_equality(
+        &mut self,
+        width: W,
+        left: &T,
+        right: &T,
+    ) -> bool {
+        let left = self.intern_typed_machine(left, width);
+        let right = self.intern_typed_machine(right, width);
+        left != right && self.close(vec![(left, right)])
+    }
+
+    /// Interns a native value of `width` and drains the registrations it
+    /// queued (load applications, sign relations), as a comparison does.
+    #[cfg(test)]
+    pub(in crate::kernel::equality_graph) fn register_typed(&mut self, width: W, term: &T) -> u64 {
+        let id = self.intern_typed_machine(term, width);
+        self.register_pending_loads();
+        id
+    }
+
+    /// Whether two native values of `width` are one class.
+    #[cfg(test)]
+    pub(in crate::kernel::equality_graph) fn are_typed_equal(
+        &mut self,
+        width: W,
+        left: &T,
+        right: &T,
+    ) -> bool {
+        let left = self.intern_typed_machine(left, width);
+        let right = self.intern_typed_machine(right, width);
+        self.root(left) == self.root(right)
     }
 
     pub(super) fn intern_algebraic(&mut self, term: &crate::kernel::AlgebraicTerm) -> u64 {
@@ -80,18 +239,336 @@ impl TermClasses {
     }
 
     pub(super) fn intern_integer(&mut self, term: &crate::kernel::IntegerTerm) -> u64 {
-        self.intern_expression(None, None, Some(term), None, None)
+        self.intern_expression(None, None, Some(IntegerInput::Native(term)), None, None)
+    }
+
+    /// Intern an Integer from its shared root, without building the native
+    /// reading of a mathematical root or of its mathematical children.
+    pub(super) fn intern_shared_integer(&mut self, term: &SharedIntegerTerm) -> u64 {
+        self.intern_expression(
+            None,
+            None,
+            Some(IntegerInput::Root(term.root())),
+            None,
+            None,
+        )
     }
 
     pub(in crate::kernel::equality_graph) fn add_integer_equality(
         &mut self,
+        left: &SharedIntegerTerm,
+        right: &SharedIntegerTerm,
+    ) -> bool {
+        let a = self.intern_shared_integer(left);
+        let b = self.intern_shared_integer(right);
+        self.register_pending_loads();
+        self.close(vec![(a, b)])
+    }
+
+    /// Read an admitted observation through its carrier without exporting it.
+    /// The caller retains the original Integer source for restriction/replay.
+    pub(in crate::kernel::equality_graph) fn admit_observation_comparison(
+        &mut self,
+        view: &crate::kernel::machine_integer::comparison::NativeComparisonView<'_>,
+    ) -> bool {
+        let mut next = Some(view.clone());
+        let mut changed = false;
+        while let Some(view) = next {
+            next = view.cancelled_equality();
+            changed = self.admit_observation_comparison_leaf(&view) || changed;
+        }
+        changed
+    }
+
+    fn admit_observation_comparison_leaf(
+        &mut self,
+        view: &crate::kernel::machine_integer::comparison::NativeComparisonView<'_>,
+    ) -> bool {
+        use crate::kernel::machine_integer::Relation;
+        if matches!(view.relation, Relation::Less | Relation::LessEqual)
+            && let Some(widened) = view.widened()
+        {
+            return self.admit_observation_comparison(&widened);
+        }
+        let operands = view
+            .operands
+            .each_ref()
+            .map(|operand| operand.operand_view());
+        let (relation, truth) = match view.relation {
+            Relation::Equal => (CompareRelation::Equal, true),
+            Relation::NotEqual => (CompareRelation::Equal, false),
+            Relation::Less => (CompareRelation::LessThan, true),
+            Relation::LessEqual => (CompareRelation::LessEqual, true),
+        };
+        let format =
+            if relation == CompareRelation::Equal && view.format == MachineIntegerType::UInt64 {
+                MachineIntegerType::Int64
+            } else {
+                view.format
+            };
+        if relation == CompareRelation::Equal && truth {
+            let width = Self::machine_comparison_width(format, relation, operands);
+            let [left, right] = operands.map(|operand| match operand {
+                crate::kernel::MachineOperandView::Shared(term) => {
+                    self.intern_shared_machine(term, width)
+                }
+                crate::kernel::MachineOperandView::Old(term) => {
+                    self.intern_typed_machine(term, width)
+                }
+            });
+            self.register_pending_loads();
+            self.close(vec![(left, right)])
+        } else {
+            self.admit_machine_comparison(format, relation, operands, truth)
+        }
+    }
+
+    /// Equality of Integers implies equality of their 32-bit residues.
+    /// Visit only the rule's bounded Integer skeleton; machine observations
+    /// register their existing shared graph, never a boxed expansion.
+    pub(in crate::kernel::equality_graph) fn add_modular_integer_equality(
+        &mut self,
         left: &crate::kernel::IntegerTerm,
         right: &crate::kernel::IntegerTerm,
     ) -> bool {
-        let a = self.intern_integer(left);
-        let b = self.intern_integer(right);
+        let (mut remaining, mut observed) = (64, false);
+        let mut pending = Vec::new();
+        let Some(left) =
+            self.modular_integer_word32(left, &mut remaining, &mut observed, &mut pending)
+        else {
+            return false;
+        };
+        let Some(right) =
+            self.modular_integer_word32(right, &mut remaining, &mut observed, &mut pending)
+        else {
+            return false;
+        };
+        if !observed {
+            return false;
+        }
         self.register_pending_loads();
-        self.close(vec![(a, b)])
+        pending.push((left, right));
+        self.close(pending)
+    }
+
+    fn modular_integer_word32(
+        &mut self,
+        term: &crate::kernel::IntegerTerm,
+        remaining: &mut usize,
+        observed: &mut bool,
+        pending: &mut Vec<(u64, u64)>,
+    ) -> Option<u64> {
+        use crate::kernel::machine_integer::Operation;
+        use crate::kernel::{IntegerTerm as I, MachineOperandView as V};
+        use num_traits::ToPrimitive;
+        crate::instrumentation::record_deterministic_work(1);
+        *remaining = remaining.checked_sub(1)?;
+        Some(match term {
+            I::Machine(machine) if machine.ty().format().bits() == 32 => {
+                *observed = true;
+                match machine.operand_view() {
+                    V::Shared(term) => self.intern_shared_machine(term, W::Bits32),
+                    V::Old(term) => self.intern_int32(term),
+                }
+            }
+            I::Constant(value) => {
+                let modulus = num_bigint::BigInt::from(1u64 << 32);
+                let residue = ((value % &modulus) + &modulus) % &modulus;
+                self.intern_int32(&T::constant(residue.to_u32()?))
+            }
+            I::Negate(inner) => {
+                let inner = self.modular_integer_word32(inner, remaining, observed, pending)?;
+                let zero = self.intern_int32(&T::constant(0));
+                self.modular_word_operation(MachineBinaryOp::Subtract, zero, inner, pending)
+            }
+            _ => {
+                let (operation, left, right) = Operation::of_exact(term)?;
+                let left = self.modular_integer_word32(left, remaining, observed, pending)?;
+                let right = self.modular_integer_word32(right, remaining, observed, pending)?;
+                let op = match operation {
+                    Operation::Add => MachineBinaryOp::Add,
+                    Operation::Subtract => MachineBinaryOp::Subtract,
+                    Operation::Multiply => MachineBinaryOp::Multiply,
+                };
+                self.modular_word_operation(op, left, right, pending)
+            }
+        })
+    }
+
+    /// The old residue map used folded word constructors. Preserve those
+    /// identities in checking, using indexed graph nodes rather than exporting
+    /// operands. Cancellation follows one smaller operation at a time and memoizes
+    /// every visited pair, including shared prefixes across admissions.
+    fn modular_word_operation(
+        &mut self,
+        op: MachineBinaryOp,
+        mut left: u64,
+        mut right: u64,
+        pending: &mut Vec<(u64, u64)>,
+    ) -> u64 {
+        use crate::kernel::BitvectorBinaryOp as B;
+        use MachineBinaryOp::{Add, Multiply, Subtract};
+        let mut visited = Vec::new();
+        let result = loop {
+            crate::instrumentation::record_deterministic_work(1);
+            let key = (op, left, right);
+            // Keep the structural operation connected to its folded result.
+            // These are checking equalities, never replacement stored terms.
+            let raw = self.intern_node(if op == Add {
+                Node::Int32Add(left, right)
+            } else {
+                Node::Int32Binary(
+                    Int32Binary::Other(B::Machine(MachineIntegerType::Int32, op)),
+                    left,
+                    right,
+                )
+            });
+            if let Some(&known) = self.modular_word_operations.get(&key) {
+                pending.push((raw, known));
+                break known;
+            }
+            visited.push((key, raw));
+            let constant = |id| {
+                self.int32_constants
+                    .get(&self.root(id))
+                    .copied()
+                    .map(|v| v as u32)
+            };
+            let (a, b) = (constant(left), constant(right));
+            if let (Some(a), Some(b)) = (a, b) {
+                let bits = match op {
+                    Add => a.wrapping_add(b),
+                    Subtract => a.wrapping_sub(b),
+                    Multiply => a.wrapping_mul(b),
+                    _ => unreachable!(),
+                };
+                break self.intern_int32(&T::constant(bits));
+            }
+            let addition = |id| match self.applications.get(&id) {
+                Some(Application::Int32Add(a, b)) => Some((*a, *b)),
+                _ => None,
+            };
+            let subtraction = |id| match self.applications.get(&id) {
+                Some(Application::Int32Binary(
+                    Int32Binary::Other(B::Machine(MachineIntegerType::Int32, Subtract)),
+                    a,
+                    b,
+                )) => Some((*a, *b)),
+                _ => None,
+            };
+            match op {
+                Add => {
+                    if b == Some(0) {
+                        break left;
+                    }
+                    if a == Some(0) {
+                        break right;
+                    }
+                    if let Some((base, removed)) = subtraction(right)
+                        && removed == left
+                    {
+                        break base;
+                    }
+                    if let Some((base, removed)) = subtraction(left)
+                        && removed == right
+                    {
+                        break base;
+                    }
+                    let mut cancelled = None;
+                    for (negation, sum) in [(left, right), (right, left)] {
+                        if let (Some((zero, removed)), Some((a, b))) =
+                            (subtraction(negation), addition(sum))
+                            && constant(zero) == Some(0)
+                        {
+                            if removed == a {
+                                cancelled = Some(b);
+                            }
+                            if removed == b {
+                                cancelled = Some(a);
+                            }
+                        }
+                    }
+                    if let Some(id) = cancelled {
+                        break id;
+                    }
+                }
+                Subtract => {
+                    if b == Some(0) {
+                        break left;
+                    }
+                    if left == right {
+                        break self.intern_int32(&T::constant(0));
+                    }
+                    let (l, r) = (addition(left), addition(right));
+                    if let (Some((a, b)), Some((c, d))) = (l, r) {
+                        let next = if a == c {
+                            Some((b, d))
+                        } else if a == d {
+                            Some((b, c))
+                        } else if b == c {
+                            Some((a, d))
+                        } else if b == d {
+                            Some((a, c))
+                        } else {
+                            None
+                        };
+                        if let Some((a, b)) = next {
+                            left = a;
+                            right = b;
+                            continue;
+                        }
+                    }
+                    if let Some((a, b)) = l {
+                        if a == right {
+                            break b;
+                        }
+                        if b == right {
+                            break a;
+                        }
+                    }
+                    if let Some((a, b)) = r {
+                        let remaining = if a == left {
+                            Some(b)
+                        } else if b == left {
+                            Some(a)
+                        } else {
+                            None
+                        };
+                        if let Some(remaining) = remaining {
+                            left = self.intern_int32(&T::constant(0));
+                            right = remaining;
+                            continue;
+                        }
+                    }
+                }
+                Multiply => {
+                    if a == Some(0) || b == Some(0) {
+                        break self.intern_int32(&T::constant(0));
+                    }
+                    if a == Some(1) {
+                        break right;
+                    }
+                    if b == Some(1) {
+                        break left;
+                    }
+                }
+                _ => unreachable!(),
+            }
+            break self.intern_node(if op == Add {
+                Node::Int32Add(left, right)
+            } else {
+                Node::Int32Binary(
+                    Int32Binary::Other(B::Machine(MachineIntegerType::Int32, op)),
+                    left,
+                    right,
+                )
+            });
+        };
+        for (key, raw) in visited {
+            self.modular_word_operations.insert(key, result);
+            pending.push((raw, result));
+        }
+        result
     }
 
     pub(in crate::kernel::equality_graph) fn are_integer_equal(
@@ -105,24 +582,106 @@ impl TermClasses {
         self.root(a) == self.root(b)
     }
 
+    pub(in crate::kernel::equality_graph) fn are_shared_integer_equal(
+        &mut self,
+        left: &SharedIntegerTerm,
+        right: &SharedIntegerTerm,
+    ) -> bool {
+        let a = self.intern_shared_integer(left);
+        let b = self.intern_shared_integer(right);
+        self.register_pending_loads();
+        self.root(a) == self.root(b)
+    }
+
     pub(super) fn intern_pointer_call(&mut self, application: &SharedPureApplication) -> u64 {
-        self.intern_expression(None, None, None, None, Some((application, false)))
+        self.intern_expression(
+            None,
+            None,
+            None,
+            None,
+            Some((CallInput::Captured(application), CallHead::Pointer)),
+        )
     }
 
     pub(super) fn intern_pointer_call_identity(
         &mut self,
         application: &SharedPureApplication,
     ) -> u64 {
-        self.intern_expression(None, None, None, None, Some((application, true)))
+        self.intern_expression(
+            None,
+            None,
+            None,
+            None,
+            Some((CallInput::Captured(application), CallHead::PointerIdentity)),
+        )
+    }
+
+    pub(super) fn intern_captured_machine_call(
+        &mut self,
+        application: &SharedPureApplication,
+        width: W,
+    ) -> u64 {
+        self.intern_expression(
+            None,
+            None,
+            None,
+            None,
+            Some((CallInput::Captured(application), CallHead::Machine(width))),
+        )
+    }
+
+    pub(super) fn intern_retained_machine_call(
+        &mut self,
+        name: &str,
+        arguments: &[crate::kernel::KernelTerm],
+        width: W,
+    ) -> u64 {
+        let arguments =
+            crate::kernel::KernelTermExport::default().machine_call_arguments(arguments);
+        self.intern_expression(
+            None,
+            None,
+            None,
+            None,
+            Some((
+                CallInput::TypedMachine(name, &arguments),
+                CallHead::Machine(width),
+            )),
+        )
+    }
+
+    /// The class of a `-> Bool` pure function's application: its head and
+    /// argument classes, so applications to equal arguments are congruent.
+    pub(super) fn intern_bool_call(&mut self, application: &SharedPureApplication) -> u64 {
+        self.intern_expression(
+            None,
+            None,
+            None,
+            None,
+            Some((CallInput::Captured(application), CallHead::Bool)),
+        )
+    }
+
+    pub(super) fn intern_observation_round_trip(
+        &mut self,
+        format: MachineIntegerType,
+        operand: u64,
+    ) -> u64 {
+        let observe = self.intern_node(Node::IntegerOperation(IntegerOperation::Observe(format)));
+        let observed = self.intern_node(Node::Apply(observe, operand));
+        let convert = self.intern_node(Node::IntegerToMachine(format));
+        let converted = self.intern_node(Node::Apply(convert, observed));
+        self.close(vec![(converted, operand)]);
+        converted
     }
 
     fn intern_expression(
         &mut self,
         machine: Option<(&T, W)>,
         algebraic: Option<&crate::kernel::AlgebraicTerm>,
-        integer: Option<&crate::kernel::IntegerTerm>,
-        value: Option<&CValue>,
-        pointer_call: Option<(&SharedPureApplication, bool)>,
+        integer: Option<IntegerInput<'_>>,
+        value: Option<&ProgramValue>,
+        application: Option<(CallInput<'_>, CallHead)>,
     ) -> u64 {
         enum Binary {
             Int32Add,
@@ -130,28 +689,67 @@ impl TermClasses {
             UInt64(UInt64Binary),
         }
         enum Work<'a> {
-            PointerCall(&'a SharedPureApplication, bool),
+            Application(CallInput<'a>, CallHead),
             Algebraic(&'a crate::kernel::AlgebraicTerm),
             Integer(&'a crate::kernel::IntegerTerm),
+            /// An Integer read from its root. Mathematical literals,
+            /// variables and operations are interned from the root; other
+            /// roots take their native reading as `Integer` does.
+            IntegerRoot(&'a crate::kernel::KernelTerm),
             RememberInteger(crate::kernel::SharedIntegerTerm),
             Field(&'a crate::kernel::AlgebraicValue),
             Machine(&'a T, W),
+            RetainedMachine(&'a crate::kernel::SharedMachineIntegerTerm, W),
+            CommonMachine(&'a crate::kernel::KernelTerm, W),
+            RememberCommonMachine(&'a crate::kernel::KernelTerm, W),
             OpaqueCount(&'a T),
             Argument(&'a A),
-            Value(&'a CValue),
+            CallArgument(ApplicationArgumentView<'a>),
+            Value(&'a ProgramValue),
             Wrap(ArgumentTag),
             Call(u64, usize),
+            /// Exact observation followed by conversion back to its own type.
+            /// Keep both written application nodes and join their word value.
+            ObservationRoundTrip(crate::kernel::MachineIntegerType),
             Binary(Binary),
             Unary(Int32Unary, bool),
+            /// A conversion into an 8- or 16-bit format, whose operand's
+            /// class is on the value stack: the cast node, joined with its
+            /// rule-K7 word.
+            NarrowCast {
+                source: MachineIntegerType,
+                destination: MachineIntegerType,
+                inverse: bool,
+            },
+        }
+        // Mathematical literals, variables and operations are hash-consed, so
+        // interning their native reading returns the same root: read them
+        // from the root. Every other root takes its native reading. Choosing
+        // here keeps one work item, and one work unit, per Integer node.
+        fn integer_work(root: &crate::kernel::KernelTerm) -> Work<'_> {
+            use crate::kernel::KernelTermNode as K;
+            if root.is_mathematical_integer()
+                && matches!(
+                    root.node(),
+                    K::IntegerLiteral(_) | K::Variable(_) | K::IntegerOperation { .. }
+                )
+            {
+                Work::IntegerRoot(root)
+            } else {
+                Work::Integer(root.integer_native_compat().expect("Integer root"))
+            }
         }
         let mut pending = if let Some(value) = value {
             vec![Work::Value(value)]
         } else if let Some((term, width)) = machine {
             vec![Work::Machine(term, width)]
         } else if let Some(term) = integer {
-            vec![Work::Integer(term)]
-        } else if let Some((call, identity)) = pointer_call {
-            vec![Work::PointerCall(call, identity)]
+            vec![match term {
+                IntegerInput::Native(term) => Work::Integer(term),
+                IntegerInput::Root(root) => integer_work(root),
+            }]
+        } else if let Some((call, head)) = application {
+            vec![Work::Application(call, head)]
         } else {
             vec![Work::Algebraic(algebraic.expect("expression"))]
         };
@@ -168,34 +766,170 @@ impl TermClasses {
             ) {
                 crate::instrumentation::record_deterministic_work(1);
             }
+            // A 64-bit read, for its call-kept source once interned.
+            let mut uint64_read_cell = None;
             let scalar_source = match &work {
-                Work::Machine(term, W::Bits32)
-                    if matches!(term, T::If { .. }) || constants::load_key(term).is_some() =>
-                {
-                    Some(*term)
-                }
+                Work::Machine(term, W::Bits32) if matches!(term, T::If { .. }) => Some(*term),
                 _ => None,
             };
             let node = match work {
-                Work::PointerCall(application, identity) => {
+                Work::Application(application, identity) => {
+                    if let CallHead::Machine(width) = identity {
+                        let symbol = SharedPureApplication::intern(
+                            format!("click:{}", application.name()),
+                            vec![],
+                        );
+                        let arity = application.arity();
+                        let head = self.intern_node(Node::Function(symbol, width, arity));
+                        pending.push(Work::Call(head, arity));
+                        pending.extend(
+                            (0..arity)
+                                .rev()
+                                .map(|index| Work::CallArgument(application.argument(index))),
+                        );
+                        continue;
+                    }
+                    let CallInput::Captured(application) = application else {
+                        unreachable!("typed machine application");
+                    };
                     let symbol =
                         SharedPureApplication::intern(application.name().to_owned(), vec![]);
-                    let head = self.intern_node(if identity {
-                        Node::PointerFunctionValue(symbol, application.arguments().len())
-                    } else {
-                        Node::PointerFunction(symbol, application.arguments().len())
+                    let arguments = application.arguments();
+                    let arity = arguments.len();
+                    let head = self.intern_node(match identity {
+                        CallHead::PointerIdentity => Node::PointerFunctionValue(symbol, arity),
+                        CallHead::Pointer => Node::PointerFunction(symbol, arity),
+                        CallHead::Bool => Node::BoolFunction(symbol, arity),
+                        CallHead::Machine(_) => unreachable!("captured machine call"),
                     });
-                    pending.push(Work::Call(head, application.arguments().len()));
-                    pending.extend(application.arguments().iter().rev().map(Work::Argument));
+                    pending.push(Work::Call(head, arity));
+                    pending.extend(arguments.iter().rev().map(Work::Argument));
                     continue;
                 }
                 Work::OpaqueCount(term) => {
-                    values.push(self.opaque_argument(&A::Value(CValue::UInt64(term.clone()))));
+                    values.push(
+                        self.intern_node(Node::OpaqueMachineCount(MachineAtom::uint64(
+                            term.clone(),
+                        ))),
+                    );
                     continue;
                 }
                 Work::RememberInteger(term) => {
-                    integer_values.insert(term, *values.last().expect("Integer value"));
+                    // Register literal identities as equalities, retaining the
+                    // original operation node and its source spelling. The
+                    // operation and its literal operands are read from the
+                    // root; no Integer compatibility output is built.
+                    use crate::kernel::KernelIntegerOperator as Op;
+                    let value = *values.last().expect("Integer value");
+                    let operation = match term.root().node() {
+                        crate::kernel::KernelTermNode::IntegerOperation {
+                            operator,
+                            arguments,
+                        } => Some((*operator, arguments.as_slice())),
+                        _ => None,
+                    };
+                    fn literal(root: &crate::kernel::KernelTerm) -> Option<&num_bigint::BigInt> {
+                        match root.node() {
+                            crate::kernel::KernelTermNode::IntegerLiteral(number) => Some(number),
+                            _ => None,
+                        }
+                    }
+                    let zero = |root: &crate::kernel::KernelTerm| {
+                        literal(root).is_some_and(|n| n == &0.into())
+                    };
+                    let one = |root: &crate::kernel::KernelTerm| {
+                        literal(root).is_some_and(|n| n == &1.into())
+                    };
+                    let child = |root: &crate::kernel::KernelTerm| {
+                        crate::kernel::SharedIntegerTerm::from_root(root.clone())
+                    };
+                    let equivalent = match operation {
+                        Some((Op::Add, [a, b])) if zero(b) => Some(a),
+                        Some((Op::Add, [a, b])) if zero(a) => Some(b),
+                        Some((Op::Subtract, [a, b])) if zero(b) => Some(a),
+                        Some((Op::Multiply, [a, b])) if zero(a) || one(b) => Some(a),
+                        Some((Op::Multiply, [a, b])) if zero(b) || one(a) => Some(b),
+                        _ => None,
+                    };
+                    if let Some(other) =
+                        equivalent.and_then(|root| integer_values.get(&child(root)))
+                    {
+                        self.close(vec![(value, *other)]);
+                    }
+                    // The same identities for an operand whose class holds the
+                    // literal now or learns it later.
+                    let identity = match operation {
+                        Some((Op::Add, [a, b])) => Some((IntegerOperation::Add, a, b)),
+                        Some((Op::Subtract, [a, b])) => Some((IntegerOperation::Subtract, a, b)),
+                        Some((Op::Multiply, [a, b])) => Some((IntegerOperation::Multiply, a, b)),
+                        _ => None,
+                    };
+                    if let Some((operation, a, b)) = identity
+                        && let (Some(a), Some(b)) = (
+                            integer_values.get(&child(a)).copied(),
+                            integer_values.get(&child(b)).copied(),
+                        )
+                        && let Some(union) = self.register_integer_identity(value, operation, a, b)
+                    {
+                        self.close(vec![union]);
+                    }
+                    // Surface writes a negative literal as one constant, while
+                    // theorem substitution retains Negate(Constant). Connect
+                    // these spellings without rewriting either stored term or
+                    // evaluating symbolic arithmetic beneath a negation.
+                    if let Some((Op::Negate, [operand])) = operation
+                        && let Some(number) = literal(operand)
+                    {
+                        crate::instrumentation::record_deterministic_work(
+                            number.bits() as usize + 1,
+                        );
+                        let literal = self.intern_node(Node::IntegerAtom(
+                            crate::kernel::IntegerTerm::Constant(-number).into(),
+                        ));
+                        self.close(vec![(value, literal)]);
+                    }
+                    integer_values.insert(term, value);
                     continue;
+                }
+                Work::IntegerRoot(root) => {
+                    use crate::kernel::KernelIntegerOperator as Op;
+                    use crate::kernel::KernelTermNode as K;
+                    let shared = SharedIntegerTerm::from_root(root.clone());
+                    if let Some(value) = integer_values.get(&shared) {
+                        values.push(*value);
+                        continue;
+                    }
+                    pending.push(Work::RememberInteger(shared.clone()));
+                    match root.node() {
+                        K::IntegerOperation {
+                            operator,
+                            arguments,
+                        } => {
+                            let operation = match operator {
+                                Op::Negate => IntegerOperation::Negate,
+                                Op::Add => IntegerOperation::Add,
+                                Op::Subtract => IntegerOperation::Subtract,
+                                Op::Multiply => IntegerOperation::Multiply,
+                                Op::TruncatingQuotient => IntegerOperation::Quotient,
+                                Op::TruncatingRemainder => IntegerOperation::Remainder,
+                            };
+                            let head = self.intern_node(Node::IntegerOperation(operation));
+                            pending.push(Work::Call(head, arguments.len()));
+                            pending.extend(arguments.iter().rev().map(integer_work));
+                            continue;
+                        }
+                        K::IntegerLiteral(value) => {
+                            let literal = self.intern_node(Node::IntegerAtom(shared));
+                            if value == &0.into() {
+                                self.record_integer_unit_literal(literal, IntegerUnit::Zero);
+                            } else if value == &1.into() {
+                                self.record_integer_unit_literal(literal, IntegerUnit::One);
+                            }
+                            values.push(literal);
+                            continue;
+                        }
+                        _ => Node::IntegerAtom(shared),
+                    }
                 }
                 Work::Integer(term) => {
                     use crate::kernel::IntegerTerm as I;
@@ -216,42 +950,17 @@ impl TermClasses {
                     if let Some((op, a, b)) = binary {
                         let head = self.intern_node(Node::IntegerOperation(op));
                         pending.push(Work::Call(head, 2));
-                        pending.push(Work::Integer(b));
-                        pending.push(Work::Integer(a));
+                        pending.push(integer_work(b.root()));
+                        pending.push(integer_work(a.root()));
                         continue;
                     }
                     match term {
                         I::Constant(value) => {
-                            use crate::kernel::{MachineIntegerConstant, MachineIntegerType as M};
                             let literal = self.intern_node(Node::IntegerAtom(shared));
-                            // Literal observations are folded by Integer constructors.
-                            // Install their bounded typed spellings so a late machine
-                            // equality reaches that same canonical Integer literal.
-                            for ty in [
-                                M::Int8,
-                                M::UInt8,
-                                M::Int16,
-                                M::UInt16,
-                                M::Int32,
-                                M::UInt32,
-                                M::Int64,
-                                M::UInt64,
-                                M::Int128,
-                                M::UInt128,
-                            ] {
-                                let Some(bits) =
-                                    MachineIntegerConstant::from_integer(ty.format(), value)
-                                        .and_then(|constant| ty.constant_term(constant))
-                                else {
-                                    continue;
-                                };
-                                let operand =
-                                    self.intern_typed_machine(&bits, W::of_machine_type(ty));
-                                let head = self.intern_node(Node::IntegerOperation(
-                                    IntegerOperation::Observe(ty),
-                                ));
-                                let observed = self.intern_node(Node::Apply(head, operand));
-                                self.close(vec![(literal, observed)]);
+                            if value == &0.into() {
+                                self.record_integer_unit_literal(literal, IntegerUnit::Zero);
+                            } else if value == &1.into() {
+                                self.record_integer_unit_literal(literal, IntegerUnit::One);
                             }
                             values.push(literal);
                             continue;
@@ -260,16 +969,21 @@ impl TermClasses {
                             let head = self.intern_node(Node::IntegerOperation(
                                 IntegerOperation::Observe(value.ty()),
                             ));
-                            pending.push(Work::Call(head, 1));
-                            pending
-                                .push(Work::Machine(value.value(), W::of_machine_type(value.ty())));
+                            let width = W::of_machine_type(value.ty());
+                            if let Some(term) = value.shared_operand() {
+                                let operand = self.intern_shared_machine(term, width);
+                                values.push(self.intern_node(Node::Apply(head, operand)));
+                            } else {
+                                pending.push(Work::Call(head, 1));
+                                pending.push(Work::Machine(value.value(), width));
+                            }
                             continue;
                         }
                         I::Negate(value) => {
                             let head =
                                 self.intern_node(Node::IntegerOperation(IntegerOperation::Negate));
                             pending.push(Work::Call(head, 1));
-                            pending.push(Work::Integer(value));
+                            pending.push(integer_work(value.root()));
                             continue;
                         }
                         I::PureFunctionApplication(application) => {
@@ -286,7 +1000,68 @@ impl TermClasses {
                                 .extend(application.arguments().iter().rev().map(Work::Argument));
                             continue;
                         }
-                        // Binder-bearing match/fold terms retain their complete,
+                        I::RangeFold {
+                            index,
+                            initial,
+                            accumulator,
+                            item,
+                            body,
+                        } => {
+                            // Keep the bound body opaque and exact. Endpoints
+                            // and initial value are outside its binding scope,
+                            // so ordinary congruence applies to those children.
+                            let head = self.intern_node(Node::IntegerFold(
+                                index.machine_item_type(),
+                                *accumulator,
+                                *item,
+                                body.clone(),
+                            ));
+                            pending.push(Work::Call(head, 3));
+                            pending.push(integer_work(initial.root()));
+                            match index {
+                                crate::kernel::IntegerRangeFoldIndex::Int32 { start, end } => {
+                                    pending.push(Work::RetainedMachine(
+                                        end.machine_operand(),
+                                        W::Bits32,
+                                    ));
+                                    pending.push(Work::RetainedMachine(
+                                        start.machine_operand(),
+                                        W::Bits32,
+                                    ));
+                                }
+                                crate::kernel::IntegerRangeFoldIndex::UInt64 { start, end } => {
+                                    pending.push(Work::RetainedMachine(
+                                        end.machine_operand(),
+                                        W::Bits64,
+                                    ));
+                                    pending.push(Work::RetainedMachine(
+                                        start.machine_operand(),
+                                        W::Bits64,
+                                    ));
+                                }
+                                crate::kernel::IntegerRangeFoldIndex::Integer { start, end } => {
+                                    pending.push(integer_work(end.root()));
+                                    pending.push(integer_work(start.root()));
+                                }
+                            }
+                            continue;
+                        }
+                        // A match is filed under its scrutinee's class, to
+                        // join its taken arm once that class holds a
+                        // constructor.
+                        I::AlgebraicMatch { .. } => {
+                            let node = self.intern_node(Node::IntegerAtom(shared.clone()));
+                            let matched =
+                                crate::kernel::KernelTermImport::default().integer(&shared);
+                            self.queue_constructor_match(
+                                node,
+                                matched,
+                                super::MatchCarrier::Integer,
+                            );
+                            values.push(node);
+                            continue;
+                        }
+                        // Other binder-bearing terms retain their complete,
                         // shallow interned identity.
                         _ => Node::IntegerAtom(shared),
                     }
@@ -316,12 +1091,38 @@ impl TermClasses {
                             pending.extend(arguments.iter().rev().map(Work::Argument));
                             continue;
                         }
+                        N::MemoryLoad {
+                            point: memory,
+                            pointer,
+                        } => {
+                            let head = self.intern_node(Node::AlgebraicMemoryRead(
+                                ty.clone(),
+                                memory.congruence_read_key(),
+                            ));
+                            let address = self.numeric_address(pointer);
+                            Node::Apply(head, address)
+                        }
                         // Match binds payload variables. Do not equate bodies
                         // by a signature that would forget their binding scope.
                         // A conditional is an atom by its whole identity, as a
                         // scalar conditional is.
-                        N::Match { .. } | N::If { .. } | N::MemoryLoad { .. } => {
-                            values.push(self.opaque_argument(&A::Algebraic(term.clone())));
+                        N::Match { .. } => {
+                            let node = self.opaque_argument(&A::algebraic(term.clone()));
+                            if let Some(matched) = crate::kernel::KernelMatch::import_algebraic(
+                                &mut crate::kernel::KernelTermImport::default(),
+                                term,
+                            ) {
+                                self.queue_constructor_match(
+                                    node,
+                                    matched.into_term(),
+                                    super::MatchCarrier::Algebraic,
+                                );
+                            }
+                            values.push(node);
+                            continue;
+                        }
+                        N::If { .. } => {
+                            values.push(self.opaque_argument(&A::algebraic(term.clone())));
                             continue;
                         }
                     }
@@ -332,8 +1133,10 @@ impl TermClasses {
                         // A value of an abstract type is its algebraic term,
                         // so a field holding one is congruent with a field
                         // holding an equal one.
-                        V::C(CValue::Parameter(term)) => pending.push(Work::Algebraic(term)),
-                        V::C(value) => pending.push(Work::Value(value)),
+                        V::Program(ProgramValue::Parameter(term)) => {
+                            pending.push(Work::Algebraic(term))
+                        }
+                        V::Program(value) => pending.push(Work::Value(value)),
                         V::Algebraic(term) => pending.push(Work::Algebraic(term)),
                         V::Integer(term) => {
                             pending.push(Work::Wrap(ArgumentTag::Integer));
@@ -342,24 +1145,126 @@ impl TermClasses {
                     }
                     continue;
                 }
+                Work::CommonMachine(root, width) => {
+                    if let Some((_, class)) = self.shared_machine_classes.get(&(root.id(), width)) {
+                        values.push(*class);
+                        continue;
+                    }
+                    // Retain the shared class memo while keeping mixed calls
+                    // and their typed arguments on the same worklist.
+                    let call = match root.node().written_word_slot() {
+                        Some(WrittenWordSlot::MixedCall(call)) => {
+                            let (name, slots) = call.parts();
+                            Some(CallInput::WrittenMachine(name, slots))
+                        }
+                        _ => root.captured_machine_application().map(CallInput::Captured),
+                    };
+                    if let Some(call) = call {
+                        pending.push(Work::RememberCommonMachine(root, width));
+                        pending.push(Work::Application(call, CallHead::Machine(width)));
+                    } else {
+                        values.push(self.intern_shared_machine(root, width));
+                    }
+                    continue;
+                }
+                Work::RememberCommonMachine(root, width) => {
+                    let class = *values.last().expect("registered machine call");
+                    self.shared_machine_classes
+                        .insert((root.id(), width), (root.clone(), class));
+                    continue;
+                }
+                Work::RetainedMachine(term, width) => {
+                    if let Some(root) = term.shared_operand() {
+                        values.push(self.intern_shared_machine(root, width));
+                    } else {
+                        pending.push(Work::Machine(term.value(), width));
+                    }
+                    continue;
+                }
                 Work::Machine(term, width) => {
                     let wide = width == W::Bits64;
+                    // Structural arithmetic stays intact in logical terms.
+                    // Register its total word identities only for comparison.
+                    if wide
+                        && let T::RetainedBinary {
+                            format,
+                            op,
+                            left,
+                            right,
+                        } = term
+                        && matches!(
+                            format,
+                            MachineIntegerType::Int64 | MachineIntegerType::UInt64
+                        )
+                    {
+                        let zero = |t: &T| {
+                            matches!(
+                                t.written_literal_bits(),
+                                Some((crate::kernel::MachineIntegerType::Int64, 0))
+                                    | Some((crate::kernel::MachineIntegerType::UInt64, 0))
+                            )
+                        };
+                        let one = |t: &T| {
+                            matches!(
+                                t.written_literal_bits(),
+                                Some((crate::kernel::MachineIntegerType::Int64, 1))
+                                    | Some((crate::kernel::MachineIntegerType::UInt64, 1))
+                            )
+                        };
+                        let identity = match op {
+                            MachineBinaryOp::Add if zero(left) => Some(right.as_ref()),
+                            MachineBinaryOp::Add | MachineBinaryOp::Subtract if zero(right) => {
+                                Some(left.as_ref())
+                            }
+                            MachineBinaryOp::Multiply if zero(left) || one(right) => {
+                                Some(left.as_ref())
+                            }
+                            MachineBinaryOp::Multiply if zero(right) || one(left) => {
+                                Some(right.as_ref())
+                            }
+                            _ => None,
+                        };
+                        if let Some(base) = identity {
+                            pending.push(Work::Machine(base, width));
+                            continue;
+                        }
+                        if *op == MachineBinaryOp::Subtract && left == right {
+                            let zero = if *format == MachineIntegerType::Int64 {
+                                T::int64_constant(0)
+                            } else {
+                                T::uint64_constant(0)
+                            };
+                            values.push(self.intern_typed_machine(&zero, width));
+                            continue;
+                        }
+                    }
+                    if let Some(base) = add_sub_cancel_operand(term) {
+                        pending.push(Work::Machine(base, width));
+                        continue;
+                    }
+
                     let binary = if wide {
                         uint64_binary(term).map(|(op, a, b)| (Binary::UInt64(op), a, b))
                     } else if width == W::Bits32 {
+                        // The e-graph reads a 32-bit sign-free operator as
+                        // the word operator it computes, at either format:
+                        // its operands are of that format, and σ, a node of
+                        // its own, relates the two (R0, R-dist).
                         match term {
-                            T::Add(a, b) => Some((Binary::Int32Add, a.as_ref(), b.as_ref())),
-                            T::UnsignedDivide(a, b) => Some((
+                            binary_term!(Bits32, Add, a, b) => {
+                                Some((Binary::Int32Add, a.as_ref(), b.as_ref()))
+                            }
+                            binary_term!(UInt32, Divide, a, b) => Some((
                                 Binary::Int32(Int32Binary::UnsignedDivide),
                                 a.as_ref(),
                                 b.as_ref(),
                             )),
-                            T::UnsignedRemainder(a, b) => Some((
+                            binary_term!(UInt32, Remainder, a, b) => Some((
                                 Binary::Int32(Int32Binary::UnsignedRemainder),
                                 a.as_ref(),
                                 b.as_ref(),
                             )),
-                            T::BitwiseXor(a, b) => Some((
+                            binary_term!(Bits32, BitwiseXor, a, b) => Some((
                                 Binary::Int32(Int32Binary::BitwiseXor),
                                 a.as_ref(),
                                 b.as_ref(),
@@ -367,14 +1272,43 @@ impl TermClasses {
                             _ => term
                                 .as_binary()
                                 .filter(|(op, _, _)| op.is_bitvector32())
-                                .map(|(op, a, b)| (Binary::Int32(Int32Binary::Other(op)), a, b)),
+                                .map(|(op, a, b)| {
+                                    (Binary::Int32(Int32Binary::Other(word_operator(op))), a, b)
+                                }),
                         }
                     } else {
                         None
                     };
+                    // A conversion into a narrow format: its node, of its
+                    // own width, whose 32-bit widening has its operand's
+                    // masked word (rule K7').
+                    if let T::Cast {
+                        spelling: MachineCastSpelling::Generic,
+                        value,
+                        from: source,
+                        to: destination,
+                    } = term
+                        && width == W::of_machine_type(*destination)
+                        && representation::narrow_carrier_mask(*destination).is_some()
+                        && source.format().bits() <= 64
+                    {
+                        pending.push(Work::NarrowCast {
+                            source: *source,
+                            destination: *destination,
+                            inverse: constants::signed_byte_load_operand(term).is_some(),
+                        });
+                        pending.push(Work::Machine(value, W::of_machine_type(*source)));
+                        continue;
+                    }
                     if width == W::Bits32 {
-                        let unary = if let T::BitwiseNot(value) = term {
-                            Some((Int32Unary::Not, value.as_ref(), false))
+                        // A complement reads a word; a conversion reads its
+                        // operand at the source's width.
+                        let unary = if let crate::kernel::OldMachineTerm::RetainedUnary(unary) =
+                            term
+                            && unary.parts().0.format().bits() == 32
+                        {
+                            let value = unary.written_child();
+                            Some((Int32Unary::Not, value, false, W::Bits32))
                         } else {
                             constants::word_cast_operand(term).map(
                                 |(value, source, destination)| {
@@ -382,13 +1316,14 @@ impl TermClasses {
                                         Int32Unary::Cast(source, destination),
                                         value,
                                         constants::signed_byte_load_operand(term).is_some(),
+                                        W::of_machine_type(source),
                                     )
                                 },
                             )
                         };
-                        if let Some((op, value, inverse)) = unary {
+                        if let Some((op, value, inverse, operand_width)) = unary {
                             pending.push(Work::Unary(op, inverse));
-                            pending.push(Work::Machine(value, W::Bits32));
+                            pending.push(Work::Machine(value, operand_width));
                             continue;
                         }
                     }
@@ -404,10 +1339,16 @@ impl TermClasses {
                     if let Some((op, a, b)) = term.as_binary()
                         && !op.is_float()
                         && width
-                            == if op.is_bitvector32() {
-                                W::Bits32
-                            } else {
-                                W::Bits64
+                            == match op {
+                                // A native narrow operator is a head of its
+                                // own width.
+                                crate::kernel::BitvectorBinaryOp::Machine(format, _)
+                                    if format.format().bits() < 32 =>
+                                {
+                                    W::native(format)
+                                }
+                                op if op.is_bitvector32() => W::Bits32,
+                                _ => W::Bits64,
                             }
                     {
                         let head = self.intern_node(Node::MachineBinary(op, width));
@@ -417,12 +1358,33 @@ impl TermClasses {
                         // than guessing its carrier from the shifted value.
                         if matches!(
                             op,
-                            crate::kernel::BitvectorBinaryOp::Int64ShiftLeft
-                                | crate::kernel::BitvectorBinaryOp::Int64ArithmeticShiftRight
-                                | crate::kernel::BitvectorBinaryOp::UInt64ShiftLeft
-                                | crate::kernel::BitvectorBinaryOp::UInt64LogicalShiftRight
+                            crate::kernel::BitvectorBinaryOp::Machine(
+                                MachineIntegerType::Int64
+                                    | MachineIntegerType::UInt64
+                                    | MachineIntegerType::Int8
+                                    | MachineIntegerType::UInt8
+                                    | MachineIntegerType::Int16
+                                    | MachineIntegerType::UInt16,
+                                MachineBinaryOp::ShiftRight
+                            ) | crate::kernel::BitvectorBinaryOp::Machine(
+                                MachineIntegerType::Int64 | MachineIntegerType::UInt64,
+                                MachineBinaryOp::ShiftLeft
+                            )
                         ) {
                             pending.push(Work::OpaqueCount(b));
+                        } else if matches!(
+                            op,
+                            crate::kernel::BitvectorBinaryOp::Machine(
+                                MachineIntegerType::Int8
+                                    | MachineIntegerType::UInt8
+                                    | MachineIntegerType::Int16
+                                    | MachineIntegerType::UInt16,
+                                MachineBinaryOp::ShiftLeft
+                            )
+                        ) {
+                            // A native narrow shift's count is a 32-bit word,
+                            // as a 32-bit shift's is (rule N).
+                            pending.push(Work::Machine(b, W::Bits32));
                         } else {
                             pending.push(Work::Machine(b, width));
                         }
@@ -433,24 +1395,38 @@ impl TermClasses {
                         && !matches!(op, U::Float32Negate | U::Float64Negate)
                         && width
                             == match op {
-                                U::BitwiseNot | U::UInt32From64 => W::Bits32,
-                                U::MachineIntegerCast { destination, .. } => {
-                                    W::of_machine_type(destination)
+                                U::Machine(
+                                    crate::kernel::MachineIntegerType::Int32,
+                                    crate::kernel::MachineUnaryOp::BitwiseNot,
+                                )
+                                | cast_op!(UInt32From64) => W::Bits32,
+                                U::Cast {
+                                    spelling: MachineCastSpelling::Generic,
+                                    to: destination,
+                                    ..
+                                } => W::of_machine_type(destination),
+                                U::Machine(format, _) if format.format().bits() < 32 => {
+                                    W::native(format)
                                 }
                                 _ => W::Bits64,
                             }
                     {
                         let source = match op {
-                            U::Int64From32
-                            | U::UInt64From32
-                            | U::Int64FromUInt32
-                            | U::UInt64FromInt32
-                            | U::BitwiseNot => W::Bits32,
-                            U::UInt32From64
-                            | U::UInt64FromInt64
-                            | U::Int64BitwiseNot
-                            | U::UInt64BitwiseNot => W::Bits64,
-                            U::MachineIntegerCast { source, .. } => W::of_machine_type(source),
+                            cast_op!(Int64From32)
+                            | cast_op!(UInt64From32)
+                            | cast_op!(Int64FromUInt32)
+                            | cast_op!(UInt64FromInt32)
+                            | U::Machine(
+                                crate::kernel::MachineIntegerType::Int32,
+                                crate::kernel::MachineUnaryOp::BitwiseNot,
+                            ) => W::Bits32,
+                            cast_op!(UInt32From64) | cast_op!(UInt64FromInt64) => W::Bits64,
+                            U::Machine(format, _) => W::native(format),
+                            U::Cast {
+                                spelling: MachineCastSpelling::Generic,
+                                from: source,
+                                ..
+                            } => W::of_machine_type(source),
                             U::Float32Negate | U::Float64Negate => unreachable!(),
                         };
                         let head = self.intern_node(Node::MachineUnary(op, width));
@@ -461,12 +1437,44 @@ impl TermClasses {
                     if let T::IntegerToMachine { value, destination } = term
                         && width == W::of_machine_type(*destination)
                     {
+                        if let crate::kernel::IntegerTerm::Machine(source) = value.as_ref()
+                            && source.ty() == *destination
+                        {
+                            // The observation is in this exact type's range by
+                            // construction. Other widths or signednesses need
+                            // their ordinary range evidence; do not erase them.
+                            pending.push(Work::ObservationRoundTrip(*destination));
+                            if let Some(root) = source.shared_operand() {
+                                values.push(self.intern_shared_machine(root, width));
+                            } else {
+                                pending.push(Work::Machine(source.value(), width));
+                            }
+                            continue;
+                        }
                         let head = self.intern_node(Node::IntegerToMachine(*destination));
                         pending.push(Work::Call(head, 1));
-                        pending.push(Work::Integer(value));
+                        pending.push(integer_work(value.root()));
                         continue;
                     }
-                    if let T::ClickFunctionApplication { name, arguments } = term {
+                    // Rule C1: the cast `b as F`, a head applied to `b`'s
+                    // class, linked with it and with the constants 0 and 1.
+                    if let T::BoolCast { to, value } = term
+                        && let Some(cast) = self.intern_bool_cast(*to, value, width)
+                    {
+                        values.push(cast);
+                        continue;
+                    }
+                    // A slice application's count is a projection of the
+                    // application's identity, so the counts of applications
+                    // to equal arguments are equal.
+                    if wide && let T::PureApplicationCount(application) = term {
+                        values.push(self.pure_application_count(application));
+                        continue;
+                    }
+                    if let T::ClickFunctionApplication {
+                        name, arguments, ..
+                    } = term
+                    {
                         let symbol = SharedPureApplication::intern(format!("click:{name}"), vec![]);
                         let head = self.intern_node(Node::Function(symbol, width, arguments.len()));
                         pending.push(Work::Call(head, arguments.len()));
@@ -480,10 +1488,39 @@ impl TermClasses {
                             crate::kernel::MachineIntegerType::UInt128,
                             term.clone(),
                         ))
+                    } else if matches!(width, W::Bits8 | W::Bits16) {
+                        // A native narrow value, by its bits: both
+                        // signednesses of one width share its classes, as
+                        // the 32-bit words do, and a constant is keyed by
+                        // its bits at the unsigned format.
+                        let canonical = if width == W::Bits8 {
+                            crate::kernel::MachineIntegerType::UInt8
+                        } else {
+                            crate::kernel::MachineIntegerType::UInt16
+                        };
+                        let atom = match term {
+                            literal_word
+                                if let Some((
+                                    crate::kernel::MachineIntegerType::Int8
+                                    | crate::kernel::MachineIntegerType::UInt8
+                                    | crate::kernel::MachineIntegerType::Int16
+                                    | crate::kernel::MachineIntegerType::UInt16
+                                    | crate::kernel::MachineIntegerType::Int128
+                                    | crate::kernel::MachineIntegerType::UInt128,
+                                    bits,
+                                )) = &literal_word.written_literal_bits() =>
+                            {
+                                T::narrow_constant(canonical, *bits)
+                            }
+                            _ => term.clone(),
+                        };
+                        Node::MachineNarrow(MachineAtom::new(canonical, atom))
                     } else if wide {
-                        if let Some((memory, pointer)) = uint64_read(term) {
-                            let address = self.address(pointer.block, pointer.offset).0;
-                            Node::UInt64Read(memory.read_identity(), self.read_address(address))
+                        if let Some((point, pointer)) = uint64_read(term) {
+                            // Values enter through explicit equations, never cell-cache lookups.
+                            let node = self.uint64_read_node(&point, &pointer);
+                            uint64_read_cell = Some((point, pointer));
+                            node
                         } else if let Some(pointer) = term.address_pointer() {
                             values.push(self.numeric_address(pointer));
                             continue;
@@ -491,42 +1528,61 @@ impl TermClasses {
                             Node::UInt64(MachineAtom::uint64(term.clone()))
                         }
                     } else {
-                        let value = match term {
-                            T::MemoryLoad(memory, pointer, kind)
-                                if *kind != crate::kernel::LoadKind::Int8 =>
-                            {
-                                // Exact observation naming, without an epoch walk:
-                                // another snapshot needs its checked read bridge.
-                                T::Variable(crate::kernel::eval::load_variable_for_exact_cell(
-                                    memory,
-                                    pointer,
-                                    *kind,
-                                    crate::kernel::load_term_access_width(memory, pointer, *kind),
-                                ))
-                            }
-                            _ => term.clone(),
-                        };
+                        let value = term.clone();
                         Node::Int32(MachineAtom::int32(value))
                     }
+                }
+                Work::CallArgument(argument) => {
+                    match argument {
+                        ApplicationArgumentView::Scalar(producer)
+                            if !producer.is_pointer_integer()
+                                && let Some(format) = MachineIntegerType::from_program_type(
+                                    producer.program_type(),
+                                )
+                                && let Some(root) = producer.written_operand_root() =>
+                        {
+                            pending.push(Work::Wrap(ArgumentTag::Value(format.program_type())));
+                            pending.push(Work::CommonMachine(root, W::of_machine_type(format)));
+                        }
+                        ApplicationArgumentView::Scalar(producer) => {
+                            pending.push(Work::Value(producer.old_form()));
+                        }
+                        ApplicationArgumentView::Descriptor(argument) => {
+                            pending.push(Work::Argument(argument));
+                        }
+                    }
+                    continue;
                 }
                 Work::Argument(argument) => {
                     match argument {
                         A::Value(value) => pending.push(Work::Value(value)),
+                        A::SharedMachine(value) => {
+                            let width = match value.ty().format().bits() {
+                                8 => W::Bits8,
+                                16 => W::Bits16,
+                                32 => W::Bits32,
+                                64 => W::Bits64,
+                                128 => W::Bits128,
+                                _ => unreachable!("machine argument width"),
+                            };
+                            pending.push(Work::Wrap(ArgumentTag::Value(value.ty().program_type())));
+                            pending.push(Work::RetainedMachine(value, width));
+                        }
                         A::Algebraic(term) => {
                             pending.push(Work::Wrap(ArgumentTag::Algebraic));
                             pending.push(Work::Algebraic(term));
                         }
                         A::Integer(term) => {
                             pending.push(Work::Wrap(ArgumentTag::Integer));
-                            pending.push(Work::Integer(term));
+                            pending.push(integer_work(term.root()));
                         }
                         A::ArrayRef {
-                            memory,
+                            point,
                             pointer,
                             element_type,
                         } => {
                             pending.push(Work::Wrap(ArgumentTag::Array(
-                                crate::kernel::intern_c_memory(memory.clone()).read_identity(),
+                                point.as_ref().map(ProgramPoint::congruence_read_key),
                                 *element_type,
                             )));
                             pending.push(Work::Value(pointer));
@@ -536,41 +1592,77 @@ impl TermClasses {
                 }
                 Work::Value(value) => {
                     let value = value.numeric_value();
+                    if let ProgramValue::Int64(word) = value {
+                        pending.push(Work::Wrap(ArgumentTag::Value(ProgramType::Int64)));
+                        pending.push(Work::CommonMachine(word.operand_root(), W::Bits64));
+                        continue;
+                    }
+                    if let ProgramValue::UInt64(word) = value {
+                        pending.push(Work::Wrap(ArgumentTag::Value(ProgramType::UInt64)));
+                        pending.push(Work::CommonMachine(word.operand_root(), W::Bits64));
+                        continue;
+                    }
+                    if let Some((format, crate::kernel::MachineOperandView::Shared(root))) = value
+                        .written_integer_operand()
+                        .filter(|(format, _)| matches!(format.format().bits(), 8 | 16 | 32 | 128))
+                    {
+                        let width = match format.format().bits() {
+                            8 => W::Bits8,
+                            16 => W::Bits16,
+                            32 => W::Bits32,
+                            _ => W::Bits128,
+                        };
+                        pending.push(Work::Wrap(ArgumentTag::Value(format.program_type())));
+                        pending.push(Work::CommonMachine(root, width));
+                        continue;
+                    }
                     let scalar = match value {
-                        CValue::Bool(t) => Some((CType::Bool, t, W::Bits32)),
-                        CValue::Int8(t) => Some((CType::Int8, t, W::Bits32)),
-                        CValue::UInt8(t) => Some((CType::UInt8, t, W::Bits32)),
-                        CValue::Int16(t) => Some((CType::Int16, t, W::Bits32)),
-                        CValue::UInt16(t) => Some((CType::UInt16, t, W::Bits32)),
-                        CValue::Int32(t) => Some((CType::Int32, t, W::Bits32)),
-                        CValue::UInt32(t) => Some((CType::UInt32, t, W::Bits32)),
-                        CValue::Int64(t) => Some((CType::Int64, t, W::Bits64)),
-                        CValue::UInt64(t) => Some((CType::UInt64, t, W::Bits64)),
-                        CValue::Int128(t) => Some((CType::Int128, t, W::Bits128)),
-                        CValue::UInt128(t) => Some((CType::UInt128, t, W::Bits128)),
+                        // A `Bool` travels as its 8-bit carrier (rule C1),
+                        // and an 8- or 16-bit value is a value of its width.
+                        ProgramValue::Bool(t) => Some((ProgramType::Bool, t, W::Bits8)),
                         _ => None,
                     };
                     if let Some((ty, term, width)) = scalar {
                         pending.push(Work::Wrap(ArgumentTag::Value(ty)));
-                        pending.push(Work::Machine(term, width));
+                        pending.push(Work::Machine(term.old_form(), width));
                         continue;
                     }
-                    if let CValue::Pointer(pointer) = value {
-                        let address = self.numeric_address(pointer.pointer());
-                        // Address, allocation origin and selected extent are
+                    if let ProgramValue::Pointer(pointer) = value {
+                        let address = self.numeric_address(pointer.address());
+                        // Address, allocation origin and selected bounds are
                         // distinct congruence operands. Only a complete value
                         // equality merges the latter two domains.
-                        let root = self.designation_node(pointer.designation());
-                        let extent = self.extent_node(pointer);
+                        let root = self.provenance_node(pointer.provenance());
+                        let bounds = self.bounds_node(pointer);
+                        // A wide pointer's element count is one more
+                        // operand, so equal counts are congruent; the head
+                        // holds the thin remainder.
+                        let count =
+                            pointer
+                                .shared()
+                                .element_count_operand()
+                                .map(|view| match view {
+                                    crate::kernel::MachineOperandView::Shared(root) => self
+                                        .intern_shared_machine(
+                                            root,
+                                            crate::kernel::CarrierWidth::Bits64,
+                                        ),
+                                    crate::kernel::MachineOperandView::Old(count) => {
+                                        self.intern_uint64(count)
+                                    }
+                                });
                         let metadata = pointer
-                            .clone()
-                            .with_address(crate::kernel::Pointer::null())
-                            .with_designation(std::sync::Arc::new(crate::kernel::Pointer::null()))
-                            .with_root_extent();
-                        let head = self.opaque_argument(&A::Value(CValue::Pointer(metadata)));
+                            .as_ptr()
+                            .with_address(crate::kernel::Address::null())
+                            .with_provenance(crate::kernel::Address::null())
+                            .with_root_bounds();
+                        let head = self.opaque_argument(&A::Value(ProgramValue::Pointer(metadata)));
                         let node = self.intern_node(Node::Apply(head, root));
-                        let node = self.intern_node(Node::Apply(node, extent));
-                        let node = self.intern_node(Node::Apply(node, address));
+                        let node = self.intern_node(Node::Apply(node, bounds));
+                        let mut node = self.intern_node(Node::Apply(node, address));
+                        if let Some(count) = count {
+                            node = self.intern_node(Node::Apply(node, count));
+                        }
                         self.retain_pointer_value(node, pointer.clone());
                         values.push(node);
                         continue;
@@ -583,6 +1675,11 @@ impl TermClasses {
                     let value = values.pop().expect("argument value");
                     let tag = self.intern_node(Node::ArgumentTag(tag));
                     Node::Apply(tag, value)
+                }
+                Work::ObservationRoundTrip(format) => {
+                    let operand = values.pop().expect("observed machine operand");
+                    values.push(self.intern_observation_round_trip(format, operand));
+                    continue;
                 }
                 Work::Call(mut head, count) => {
                     let constructor = self.constructor_heads.contains_key(&head);
@@ -604,6 +1701,16 @@ impl TermClasses {
                     values.push(node);
                     continue;
                 }
+                Work::NarrowCast {
+                    source,
+                    destination,
+                    inverse,
+                } => {
+                    let value = values.pop().expect("cast operand");
+                    let node = self.narrow_cast_node(source, destination, value, inverse);
+                    values.push(node);
+                    continue;
+                }
                 Work::Binary(op) => {
                     let b = values.pop().expect("right operand");
                     let a = values.pop().expect("left operand");
@@ -618,9 +1725,166 @@ impl TermClasses {
             if let Some(term) = scalar_source {
                 self.register_scalar_witness(term, id);
             }
+            if let Some((point, pointer)) = uint64_read_cell {
+                self.enqueue_call_kept_uint64_read(id, point, pointer);
+            }
             values.push(id);
         }
         values.pop().expect("machine term")
+    }
+
+    /// The class of `Cast(source -> destination, v)` into an 8- or 16-bit
+    /// format, given the class `value` of its operand `v`: the cast node,
+    /// as every other conversion is interned (`Int32Unary::Cast` over a
+    /// source of at most 32 bits, the applied `MachineUnary` over a 64-bit
+    /// one), joined with the class of its word under rule K7
+    /// (`representation::narrow_cast_word`): `w & m`, or `((w & m) ^ s) - s`
+    /// for a signed destination, with `w` the operand's word or low word.
+    ///
+    /// The word is built from the operand's class, not from its term, so
+    /// this adds at most five nodes and one merge whatever the operand's
+    /// size, and a nested narrow cast is interned once. Its nodes are the
+    /// ones the constructors' spelling of the word interns
+    /// (`OldMachineTerm::bitwise_and`, `bitwise_xor`, `subtract`), so the
+    /// written `x & 255u32` meets the cast's class.
+    pub(super) fn narrow_cast_node(
+        &mut self,
+        source: MachineIntegerType,
+        destination: MachineIntegerType,
+        value: u64,
+        inverse: bool,
+    ) -> u64 {
+        let (node, unions) = self.narrow_cast_with_word(source, destination, value, inverse);
+        self.close(unions.to_vec());
+        node
+    }
+
+    /// [`Self::narrow_cast_node`] with its rule-K7 union queued on `pending`
+    /// instead of closed, for a caller that is closing already.
+    pub(super) fn narrow_cast_parts(
+        &mut self,
+        source: MachineIntegerType,
+        destination: MachineIntegerType,
+        value: u64,
+        pending: &mut PendingUnions,
+    ) -> u64 {
+        let (node, unions) = self.narrow_cast_with_word(source, destination, value, false);
+        for union in unions {
+            pending.push(union);
+        }
+        node
+    }
+
+    fn narrow_cast_constant(&mut self, bits: u32) -> u64 {
+        if let Some(&id) = self.narrow_cast_constants.get(&bits) {
+            return id;
+        }
+        let literal = crate::kernel::KernelTerm::int32_literal(bits);
+        let id = self.intern_shared_machine(&literal, W::Bits32);
+        self.narrow_cast_constants.insert(bits, id);
+        id
+    }
+
+    /// The narrow cast node, and the union of its 32-bit widening at its
+    /// word's format with its rule-K7' word, not yet joined. The cast is a
+    /// value of its own width, so the word joins its widening, never the
+    /// node itself.
+    fn narrow_cast_with_word(
+        &mut self,
+        source: MachineIntegerType,
+        destination: MachineIntegerType,
+        value: u64,
+        inverse: bool,
+    ) -> (u64, [(u64, u64); 1]) {
+        use crate::kernel::BitvectorBinaryOp as B;
+        crate::instrumentation::record_deterministic_work(1);
+        let (mask, sign) = representation::narrow_carrier_mask(destination)
+            .expect("a narrow destination has a carrier mask");
+        let (node, word, word_format) = if source.format().bits() <= 32 {
+            let node = self.intern_node(Node::Int32Unary(
+                Int32Unary::Cast(source, destination),
+                value,
+            ));
+            if inverse {
+                self.register_byte_inverse(node, value);
+            }
+            // A narrow operand's word is its 32-bit widening: its `uint32`
+            // widening where the graph has that one and not the `int32`
+            // one, so a chain of `uint32` widenings adds no second widening
+            // for the sibling relation to join through σ; its `int32`
+            // widening otherwise.
+            let (word, word_format) = if source.format().bits() < 32 {
+                let widening = |to| Node::Int32Unary(Int32Unary::Cast(source, to), value);
+                match (
+                    self.nodes.get(&widening(MachineIntegerType::Int32)),
+                    self.nodes
+                        .get(&widening(MachineIntegerType::UInt32))
+                        .copied(),
+                ) {
+                    (None, Some(unsigned)) => (unsigned, MachineIntegerType::UInt32),
+                    _ => (
+                        self.intern_node(widening(MachineIntegerType::Int32)),
+                        MachineIntegerType::Int32,
+                    ),
+                }
+            } else {
+                (value, source)
+            };
+            (node, word, word_format)
+        } else {
+            let head = self.intern_node(Node::MachineUnary(
+                U::Cast {
+                    spelling: MachineCastSpelling::Generic,
+                    from: source,
+                    to: destination,
+                },
+                W::Bits32,
+            ));
+            let node = self.intern_node(Node::Apply(head, value));
+            let low = self.intern_node(Node::MachineUnary(
+                U::legacy_cast(MachineCastSpelling::UInt32From64),
+                W::Bits32,
+            ));
+            (
+                node,
+                self.intern_node(Node::Apply(low, value)),
+                MachineIntegerType::UInt32,
+            )
+        };
+        let mask = self.narrow_cast_constant(mask);
+        let mut carrier = self.intern_node(Node::Int32Binary(
+            Int32Binary::Other(B::Machine(
+                crate::kernel::MachineIntegerType::Int32,
+                crate::kernel::MachineBinaryOp::BitwiseAnd,
+            )),
+            word,
+            mask,
+        ));
+        if let Some(sign) = sign {
+            // `bitwise_xor` orders a constant before the masked word.
+            let sign = self.narrow_cast_constant(sign);
+            let flipped =
+                self.intern_node(Node::Int32Binary(Int32Binary::BitwiseXor, sign, carrier));
+            carrier = self.intern_node(Node::Int32Binary(
+                Int32Binary::Other(B::Machine(
+                    crate::kernel::MachineIntegerType::Int32,
+                    crate::kernel::MachineBinaryOp::Subtract,
+                )),
+                flipped,
+                sign,
+            ));
+        }
+        // The word is a value of `word_format`: the operand's own 32-bit
+        // format, a narrow operand's widening's, or `uint32` for a 64-bit
+        // operand's low word. The cast's widening at that format is the
+        // masked word. The other widening is interned only where a term
+        // names it; it is then σ of this one (the sibling relation,
+        // `machine_relations`), so its word is σ of the masked word.
+        let widening = self.intern_node(Node::Int32Unary(
+            Int32Unary::Cast(destination, word_format),
+            node,
+        ));
+        (node, [(widening, carrier)])
     }
 
     fn algebraic_type_token(&mut self, ty: &crate::kernel::AlgebraicType) -> SharedPureApplication {
@@ -640,7 +1904,7 @@ impl TermClasses {
         while let Some(work) = pending.pop() {
             crate::instrumentation::record_deterministic_work(1);
             let node = match work {
-                Work::Type(V::C(ty)) => Node::TypeC(*ty),
+                Work::Type(V::Program(ty)) => Node::TypeC(*ty),
                 Work::Type(V::ObjectPointer(ty, class)) => {
                     Node::TypeObjectPointer(*ty, class.clone())
                 }
@@ -673,7 +1937,7 @@ impl TermClasses {
         // token; identically named but different schemas do not.
         let token = SharedPureApplication::intern(
             "equality:algebraic-type".into(),
-            vec![A::Algebraic(crate::kernel::AlgebraicTerm {
+            vec![A::algebraic(crate::kernel::AlgebraicTerm {
                 algebraic_type: ty.clone(),
                 node: crate::kernel::AlgebraicTermNode::Variable(Variable(0)),
             })],
@@ -722,13 +1986,10 @@ impl TermClasses {
                 term.node,
                 crate::kernel::AlgebraicTermNode::Constructor { .. }
             ) {
-                let root = self.root(node);
-                if !self.algebraic_constructors.contains_key(&root) {
-                    self.algebraic_constructors
-                        .insert(root, Arc::new(term.clone()));
-                }
+                self.retain_algebraic_constructor(node, term);
             }
         }
+        self.fire_queued_constructor_matches();
         changed
     }
 
@@ -743,26 +2004,57 @@ impl TermClasses {
             .map(|constructor| constructor.as_ref().clone())
     }
 
-    pub(in crate::kernel::equality_graph) fn add_pointer_value_equality(
+    pub(in crate::kernel::equality_graph) fn add_pointer_equality(
         &mut self,
-        a: &crate::kernel::CPointerValue,
-        b: &crate::kernel::CPointerValue,
+        a: &crate::kernel::Pointer,
+        b: &crate::kernel::Pointer,
     ) -> bool {
         let roots = (
-            self.designation_node(a.designation()),
-            self.designation_node(b.designation()),
+            self.provenance_node(a.provenance()),
+            self.provenance_node(b.provenance()),
         );
-        let extents = (self.extent_node(a), self.extent_node(b));
-        let a = self.intern_expression(None, None, None, Some(&CValue::Pointer(a.clone())), None);
-        let b = self.intern_expression(None, None, None, Some(&CValue::Pointer(b.clone())), None);
+        let bounds = (self.bounds_node(a), self.bounds_node(b));
+        let counts = self.count_nodes(a, b);
+        let a = self.intern_expression(
+            None,
+            None,
+            None,
+            Some(&ProgramValue::Pointer(a.clone())),
+            None,
+        );
+        let b = self.intern_expression(
+            None,
+            None,
+            None,
+            Some(&ProgramValue::Pointer(b.clone())),
+            None,
+        );
         self.register_pending_loads();
-        self.close(vec![roots, extents, (a, b)])
+        let mut pending = vec![roots, bounds];
+        pending.extend(counts);
+        pending.push((a, b));
+        self.close(pending)
+    }
+
+    /// The element-count pair of two equal wide pointers. A thin pair has
+    /// none; a thin and a wide pointer are never equal values.
+    fn count_nodes(
+        &mut self,
+        a: &crate::kernel::Pointer,
+        b: &crate::kernel::Pointer,
+    ) -> Option<(u64, u64)> {
+        let counts = [
+            a.shared().element_count_operand()?,
+            b.shared().element_count_operand()?,
+        ];
+        let [left, right] = self.machine_classes(W::Bits64, counts);
+        Some((left, right))
     }
 
     pub(in crate::kernel::equality_graph) fn merge_pointer_read_domains(
         &mut self,
-        a: &crate::kernel::Pointer,
-        b: &crate::kernel::Pointer,
+        a: &crate::kernel::Address,
+        b: &crate::kernel::Address,
     ) -> bool {
         if self.read_domains.equal(a, b) {
             return false;
@@ -776,8 +2068,8 @@ impl TermClasses {
         // later consumers select the retained domain representative directly.
         let mut pending = Vec::new();
         for nodes in [
-            &mut self.read_designation_nodes,
-            &mut self.read_extent_nodes,
+            &mut self.read_provenance_nodes,
+            &mut self.bounds_origin_nodes,
         ] {
             let a = nodes.get(&left).copied();
             let b = nodes.get(&right).copied();
@@ -794,160 +2086,211 @@ impl TermClasses {
         true
     }
 
-    pub(in crate::kernel::equality_graph) fn merge_designations(
+    pub(in crate::kernel::equality_graph) fn merge_provenance(
         &mut self,
-        a: &crate::kernel::Pointer,
-        b: &crate::kernel::Pointer,
+        a: &crate::kernel::Address,
+        b: &crate::kernel::Address,
     ) -> bool {
-        let a = self.designation_node(a);
-        let b = self.designation_node(b);
+        let a = self.provenance_node(a);
+        let b = self.provenance_node(b);
         self.close(vec![(a, b)])
     }
 
-    pub(in crate::kernel::equality_graph) fn designations_equal(
+    pub(in crate::kernel::equality_graph) fn provenance_equal(
         &mut self,
-        a: &crate::kernel::Pointer,
-        b: &crate::kernel::Pointer,
+        a: &crate::kernel::Address,
+        b: &crate::kernel::Address,
     ) -> bool {
-        let a = self.designation_node(a);
-        let b = self.designation_node(b);
+        let a = self.provenance_node(a);
+        let b = self.provenance_node(b);
         self.register_pending_loads();
         self.root(a) == self.root(b)
     }
 
     pub(in crate::kernel::equality_graph) fn pointer_values_equal(
         &mut self,
-        a: &crate::kernel::CPointerValue,
-        b: &crate::kernel::CPointerValue,
+        a: &crate::kernel::Pointer,
+        b: &crate::kernel::Pointer,
     ) -> bool {
-        let a = self.intern_expression(None, None, None, Some(&CValue::Pointer(a.clone())), None);
-        let b = self.intern_expression(None, None, None, Some(&CValue::Pointer(b.clone())), None);
+        let a = self.intern_expression(
+            None,
+            None,
+            None,
+            Some(&ProgramValue::Pointer(a.clone())),
+            None,
+        );
+        let b = self.intern_expression(
+            None,
+            None,
+            None,
+            Some(&ProgramValue::Pointer(b.clone())),
+            None,
+        );
         self.register_pending_loads();
         self.root(a) == self.root(b)
     }
 
-    pub(super) fn retain_pointer_value(&mut self, node: u64, value: crate::kernel::CPointerValue) {
+    /// Join the components of two complete pointer values already known
+    /// equal: their provenance and bounds here, and their addresses in the
+    /// block layer, as `EqualityGraph::add_pointer_equality` does for a
+    /// stated equality.
+    pub(super) fn join_pointer_components(
+        &mut self,
+        a: &crate::kernel::Pointer,
+        b: &crate::kernel::Pointer,
+        pending: &mut PendingUnions,
+    ) {
+        crate::instrumentation::record_deterministic_work(1);
+        let roots = (
+            self.provenance_node(a.provenance()),
+            self.provenance_node(b.provenance()),
+        );
+        let bounds = (self.bounds_node(a), self.bounds_node(b));
+        pending.push(roots);
+        pending.push(bounds);
+        if let Some(counts) = self.count_nodes(a, b) {
+            pending.push(counts);
+        }
+        self.pointer_address_merges
+            .push_back((a.address().clone(), b.address().clone()));
+    }
+
+    pub(super) fn retain_pointer_value(&mut self, node: u64, value: crate::kernel::Pointer) {
         let root = self.root(node);
         let value = self
             .pointer_values
             .get(&root)
             .map_or(value.clone(), |previous| {
-                crate::kernel::pointer_designations::prefer_pointer(previous, &value)
+                crate::kernel::pointer_provenance::prefer_pointer(previous, &value)
             });
         self.pointer_values.insert(root, value);
     }
 
     pub(in crate::kernel::equality_graph) fn pointer_value_representative(
         &mut self,
-        value: &crate::kernel::CPointerValue,
-    ) -> crate::kernel::CPointerValue {
+        value: &crate::kernel::Pointer,
+    ) -> crate::kernel::Pointer {
         let node = self.intern_expression(
             None,
             None,
             None,
-            Some(&CValue::Pointer(value.clone())),
+            Some(&ProgramValue::Pointer(value.clone())),
             None,
         );
         self.register_pending_loads();
-        let representative = self
-            .pointer_values
+        // Return an actual retained value from the class. Bounds learned
+        // through a separate bounds class are checker knowledge, exposed by
+        // opaque_pointer_domain, never metadata synthesized onto this value.
+        self.pointer_values
             .get(&self.root(node))
             .unwrap_or(value)
-            .clone();
-        if representative.extent_is_known() {
-            return representative;
-        }
-        let extent = self.extent_node(value);
-        let Some(witness) = self.extent_values.get(&self.root(extent)) else {
-            return representative;
-        };
-        if !witness.extent_is_known() {
-            return representative;
-        }
-        let adopted = representative
-            .with_extent(witness.extent().cloned())
-            .with_opaque_extent(witness.opaque_extent().cloned().map(std::sync::Arc::new));
-        if witness.extent().is_none() {
-            adopted.with_root_extent()
-        } else {
-            adopted
-        }
+            .clone()
     }
 
-    fn extent_node(&mut self, value: &crate::kernel::CPointerValue) -> u64 {
-        let node = if let Some(extent) = value.extent() {
-            let head = self.intern_node(Node::ArgumentTag(ArgumentTag::PointerSubobjectExtent));
-            let width = self.intern_int32(&extent.width);
+    fn bounds_node(&mut self, value: &crate::kernel::Pointer) -> u64 {
+        let node = if let Some(bounds) = value.bounds() {
+            let head = self.intern_node(Node::ArgumentTag(ArgumentTag::PointerSubobjectBounds));
+            let width = self.intern_int32(bounds.width());
             let head = self.intern_node(Node::Apply(head, width));
             let start = self
-                .address(extent.start.block.clone(), extent.start.offset.clone())
+                .address(bounds.start().base.clone(), bounds.start().offset.clone())
                 .0;
             self.intern_node(Node::Apply(head, start))
-        } else if value.extent_is_known() {
-            self.intern_node(Node::ArgumentTag(ArgumentTag::PointerRootExtent))
+        } else if value.bounds_are_known() {
+            self.intern_node(Node::ArgumentTag(ArgumentTag::PointerRootBounds))
         } else {
-            self.opaque_extent_node(value.opaque_extent().unwrap_or(value.designation()))
+            self.bounds_owner_node(value.bounds_owner().unwrap_or(value.provenance()))
         };
         let root = self.root(node);
         let witness = self
-            .extent_values
+            .bounds_values
             .get(&root)
             .map_or(value.clone(), |previous| {
-                crate::kernel::pointer_designations::prefer_pointer(previous, value)
+                crate::kernel::pointer_provenance::prefer_pointer(previous, value)
             });
-        self.extent_values.insert(root, witness);
+        self.bounds_values.insert(root, witness);
         node
     }
 
-    fn opaque_extent_node(&mut self, origin: &crate::kernel::Pointer) -> u64 {
-        let node = self.opaque_extent_node_without_calls(origin);
-        self.retain_pointer_call_component(origin, node, ArgumentTag::PointerCallExtent);
+    fn bounds_owner_node(&mut self, origin: &crate::kernel::Address) -> u64 {
+        let node = self.bounds_owner_node_without_calls(origin);
+        self.retain_pointer_call_component(origin, node, ArgumentTag::PointerCallBounds);
         node
     }
 
-    fn opaque_extent_node_without_calls(&mut self, origin: &crate::kernel::Pointer) -> u64 {
+    fn bounds_owner_node_without_calls(&mut self, origin: &crate::kernel::Address) -> u64 {
         let origin = self.read_domains.representative(origin);
-        if let Some(node) = self.read_extent_nodes.get(&origin) {
+        if let Some(node) = self.bounds_origin_nodes.get(&origin) {
             return *node;
         }
         if let Some(read) = origin.as_loaded_value() {
-            let source = crate::kernel::prelude::canonical_load_projection_source(
-                &read.defining_memory,
-                &read.defining_address,
-            )
-            .unwrap_or(read.defining_memory);
+            let key = pointer_domain_read_key(&read);
             let cell = self
-                .address(read.defining_address.block, read.defining_address.offset)
+                .address(
+                    read.defining_address.base.clone(),
+                    read.defining_address.offset.clone(),
+                )
                 .0;
-            let head = self.intern_node(Node::ArgumentTag(ArgumentTag::PointerExtentRead(
-                source.read_identity(),
-            )));
+            let head = self.intern_node(Node::ArgumentTag(ArgumentTag::PointerBoundsRead(key)));
             let node = self.intern_node(Node::Apply(head, cell));
-            self.read_extent_nodes.insert(origin, node);
+            self.bounds_origin_nodes.insert(origin, node);
             return node;
         }
-        self.intern_node(Node::OpaqueArgument(SharedPureApplication::intern(
-            "<pointer-extent-origin>".into(),
-            vec![A::Value(CValue::Pointer(
-                crate::kernel::CPointerValue::new(origin.clone(), CType::VoidPointer),
+        let node = self.intern_node(Node::OpaqueArgument(SharedPureApplication::intern(
+            "<pointer-bounds-origin>".into(),
+            vec![A::Value(ProgramValue::Pointer(
+                crate::kernel::Pointer::new(origin.clone(), ProgramType::VoidPointer),
             ))],
-        )))
+        )));
+        self.bounds_origin_nodes.insert(origin, node);
+        node
     }
 
-    pub(in crate::kernel::equality_graph) fn opaque_extents_equal(
+    /// Read an admitted domain witness. All node creation, read registration
+    /// and witness maintenance belongs to producers, never this query.
+    pub(in crate::kernel::equality_graph) fn opaque_pointer_domain(
+        &self,
+        origin: &crate::kernel::Address,
+    ) -> crate::kernel::assumptions::PointerDomain {
+        use crate::kernel::assumptions::PointerDomain;
+        crate::instrumentation::record_deterministic_work(1);
+        let origin = self.read_domains.representative(origin);
+        let Some(node) = self.bounds_origin_nodes.get(&origin) else {
+            return PointerDomain::Unknown;
+        };
+        let Some(witness) = self.bounds_values.get(&self.root(*node)) else {
+            return PointerDomain::Unknown;
+        };
+        PointerDomain::intrinsic(witness)
+    }
+
+    /// Only a complete pointer-value equality can connect an opaque bounds
+    /// to the root-bounds tag. Numeric address equality cannot do so.
+    #[cfg(test)]
+    pub(in crate::kernel::equality_graph) fn bounds_owner_is_root(
         &mut self,
-        a: &crate::kernel::Pointer,
-        b: &crate::kernel::Pointer,
+        origin: &crate::kernel::Address,
     ) -> bool {
-        let a = self.opaque_extent_node(a);
-        let b = self.opaque_extent_node(b);
+        let bounds = self.bounds_owner_node(origin);
+        let root = self.intern_node(Node::ArgumentTag(ArgumentTag::PointerRootBounds));
+        self.register_pending_loads();
+        self.root(bounds) == self.root(root)
+    }
+
+    pub(in crate::kernel::equality_graph) fn bounds_owners_equal(
+        &mut self,
+        a: &crate::kernel::Address,
+        b: &crate::kernel::Address,
+    ) -> bool {
+        let a = self.bounds_owner_node(a);
+        let b = self.bounds_owner_node(b);
         self.register_pending_loads();
         self.root(a) == self.root(b)
     }
 
-    fn designation_node(&mut self, origin: &crate::kernel::Pointer) -> u64 {
-        let node = self.designation_node_without_calls(origin);
-        self.retain_pointer_call_component(origin, node, ArgumentTag::PointerCallDesignation);
+    fn provenance_node(&mut self, origin: &crate::kernel::Address) -> u64 {
+        let node = self.provenance_node_without_calls(origin);
+        self.retain_pointer_call_component(origin, node, ArgumentTag::PointerCallProvenance);
         node
     }
 
@@ -956,21 +2299,31 @@ impl TermClasses {
     /// selected identity definition so nested calls stay iterative.
     fn retain_pointer_call_component(
         &mut self,
-        origin: &crate::kernel::Pointer,
+        origin: &crate::kernel::Address,
         component: u64,
         tag: ArgumentTag,
     ) {
-        let PointerBlock::PureFunctionApplication(application) = &origin.block else {
+        let AddressBase::PureFunctionApplication(application) = &origin.base else {
             return;
         };
         // This internal constructor names numeric coordinates only. Equal
-        // words cannot identify the designation or bounds of their casts.
-        if application.integer_address_bits().is_some() {
+        // words cannot identify the provenance or bounds of their casts.
+        if application.integer_address_word().is_some() {
             return;
         }
-        if origin.offset != PointerOffsetTerm::Constant(0) {
+        if !matches!(origin.offset.view(), OffsetView::Constant(0)) {
             return;
         }
+        let identity = self.pointer_call_identity(application);
+        let head = self.intern_node(Node::ArgumentTag(tag));
+        let projected = self.intern_node(Node::Apply(head, identity));
+        self.close_with_affine_definition(vec![(component, projected)], true);
+    }
+
+    /// The identity node of a pointer- or slice-valued application, keyed by
+    /// the application. Its first interning queues its definition from the
+    /// argument classes, so applications to equal arguments share it.
+    fn pointer_call_identity(&mut self, application: &SharedPureApplication) -> u64 {
         let key = Node::PointerFunctionIdentity(application.clone());
         let new = !self.nodes.contains_key(&key);
         let identity = self.intern_node(key);
@@ -978,136 +2331,271 @@ impl TermClasses {
             self.pending_pointer_identities
                 .push((identity, application.clone()));
         }
-        let head = self.intern_node(Node::ArgumentTag(tag));
-        let projected = self.intern_node(Node::Apply(head, identity));
-        self.close_with_affine_definition(vec![(component, projected)], true);
+        identity
     }
 
-    fn designation_node_without_calls(&mut self, origin: &crate::kernel::Pointer) -> u64 {
+    /// The class of `f(x).len()`, the element count of the slice a
+    /// slice-valued pure application returns (`design/rust-slice-values.md`,
+    /// step 2b-iii-b-ii): a projection of the application's identity beside
+    /// its provenance and bounds. One key lookup; the identity's definition
+    /// from the argument classes is queued once.
+    pub(super) fn pure_application_count(&mut self, application: &SharedPureApplication) -> u64 {
+        let identity = self.pointer_call_identity(application);
+        let head = self.intern_node(Node::ArgumentTag(ArgumentTag::PointerCallCount));
+        self.intern_node(Node::Apply(head, identity))
+    }
+
+    fn provenance_node_without_calls(&mut self, origin: &crate::kernel::Address) -> u64 {
         // Congruence here uses the cell a complete pointer was read from.
         // Equality of the loaded pointer's numeric address never merges this
         // node with a different value origin.
         let origin = self.read_domains.representative(origin);
-        if let Some(node) = self.read_designation_nodes.get(&origin) {
+        if let Some(node) = self.read_provenance_nodes.get(&origin) {
             return *node;
         }
-        if let crate::kernel::PointerBlock::LoadedPointer(identity) = &origin.block
-            && let Some((memory, cell)) = crate::kernel::eval::registered_pointer_load(*identity)
-        {
-            let source = crate::kernel::prelude::canonical_load_projection_source(&memory, &cell)
-                .unwrap_or(memory);
-            let cell = self.address(cell.block, cell.offset).0;
-            let head = self.intern_node(Node::ArgumentTag(ArgumentTag::DesignationRead(
-                source.read_identity(),
-            )));
+        if let Some(read) = origin.as_loaded_value() {
+            let key = pointer_domain_read_key(&read);
+            let cell = self
+                .address(
+                    read.defining_address.base.clone(),
+                    read.defining_address.offset.clone(),
+                )
+                .0;
+            let head = self.intern_node(Node::ArgumentTag(ArgumentTag::ProvenanceRead(key)));
             let node = self.intern_node(Node::Apply(head, cell));
-            self.read_designation_nodes.insert(origin, node);
+            self.read_provenance_nodes.insert(origin, node);
             return node;
         }
-        self.opaque_argument(&A::Value(CValue::Pointer(
-            crate::kernel::CPointerValue::new(origin.clone(), CType::VoidPointer),
+        self.opaque_argument(&A::Value(ProgramValue::Pointer(
+            crate::kernel::Pointer::new(origin.clone(), ProgramType::VoidPointer),
         )))
     }
 
     fn opaque_argument(&mut self, argument: &A) -> u64 {
-        // Map comparisons use stable IDs, not full algebraic values/snapshots.
+        if let A::Value(ProgramValue::UInt64(term)) = argument {
+            return self.intern_node(Node::OpaqueMachineCount(MachineAtom::from_numeric_operand(
+                MachineIntegerType::UInt64,
+                crate::kernel::MachineOperandView::Shared(term.operand_root()),
+            )));
+        }
+        // Map comparisons use stable IDs, not full algebraic values/states.
         self.intern_node(Node::OpaqueArgument(SharedPureApplication::intern(
             String::new(),
             vec![argument.clone()],
         )))
     }
 
-    pub(in crate::kernel::equality_graph) fn condition_node(
+    fn machine_comparison_kind(
+        format: MachineIntegerType,
+        relation: CompareRelation,
+    ) -> Option<ConditionKind> {
+        use CompareRelation::*;
+        use ConditionKind::*;
+        use MachineIntegerType::*;
+        Some(match (format, relation) {
+            (Int8 | UInt8 | Int16 | UInt16 | Int32 | UInt32, Equal) => Int32Eq,
+            (Int32, LessThan) => Int32Lt,
+            (Int32, LessEqual) => Int32Le,
+            (Int32, GreaterThan) => Int32Gt,
+            (Int32, GreaterEqual) => Int32Ge,
+            (UInt32, LessThan) => UInt32Lt,
+            (UInt32, LessEqual) => UInt32Le,
+            (UInt32, GreaterThan) => UInt32Gt,
+            (UInt32, GreaterEqual) => UInt32Ge,
+            (Int64, Equal) => UInt64Eq,
+            (Int64, LessThan) => Int64Lt,
+            (Int64, LessEqual) => Int64Le,
+            (Int64, GreaterThan) => Int64Gt,
+            (Int64, GreaterEqual) => Int64Ge,
+            (UInt64, LessThan) => UInt64Lt,
+            (UInt64, LessEqual) => UInt64Le,
+            (UInt64, GreaterThan) => UInt64Gt,
+            (UInt64, GreaterEqual) => UInt64Ge,
+            _ => return None,
+        })
+    }
+
+    fn machine_comparison_width(
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        [left, right]: [crate::kernel::MachineOperandView<'_>; 2],
+    ) -> W {
+        if relation == CompareRelation::Equal && format.format().bits() == 32 {
+            match left.root_width().or_else(|| right.root_width()) {
+                Some(width @ (W::Bits8 | W::Bits16)) => width,
+                _ => W::Bits32,
+            }
+        } else {
+            W::of_machine_type(format)
+        }
+    }
+
+    pub(in crate::kernel::equality_graph) fn machine_comparison_node(
+        &mut self,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        [left, right]: [crate::kernel::MachineOperandView<'_>; 2],
+    ) -> Option<u64> {
+        let kind = Self::machine_comparison_kind(format, relation)?;
+        // Equality of a native narrow value uses its own carrier even when
+        // written with the 32-bit equality constructor.
+        let width = Self::machine_comparison_width(format, relation, [left, right]);
+        let mut operand = |view| match view {
+            crate::kernel::MachineOperandView::Shared(term) => {
+                self.intern_shared_machine(term, width)
+            }
+            crate::kernel::MachineOperandView::Old(term) => self.intern_typed_machine(term, width),
+        };
+        let (left, right) = (operand(left), operand(right));
+        Some(self.intern_node(Node::Condition(kind, left, right)))
+    }
+
+    fn integer_comparison_kind(operator: IntegerComparisonOperator) -> ConditionKind {
+        use IntegerComparisonOperator as Op;
+        match operator {
+            Op::Equal => ConditionKind::IntegerEq,
+            Op::NotEqual => ConditionKind::IntegerNe,
+            Op::LessThan => ConditionKind::IntegerLt,
+            Op::LessEqual => ConditionKind::IntegerLe,
+            Op::GreaterThan => ConditionKind::IntegerGt,
+            Op::GreaterEqual => ConditionKind::IntegerGe,
+        }
+    }
+
+    fn integer_comparison_node(
+        &mut self,
+        operator: IntegerComparisonOperator,
+        operands: [&SharedIntegerTerm; 2],
+    ) -> u64 {
+        let [left, right] = operands.map(|term| self.intern_shared_integer(term));
+        self.intern_node(Node::Condition(
+            Self::integer_comparison_kind(operator),
+            left,
+            right,
+        ))
+    }
+
+    pub(in crate::kernel::equality_graph) fn admit_integer_comparison(
+        &mut self,
+        op: IntegerComparisonOperator,
+        operands: [&SharedIntegerTerm; 2],
+        value: bool,
+    ) {
+        let node = self.integer_comparison_node(op, operands);
+        self.admit_bool_node(node, Some(Self::integer_comparison_kind(op)), value);
+    }
+
+    pub(in crate::kernel::equality_graph) fn may_know_integer_comparison(
+        &self,
+        op: IntegerComparisonOperator,
+        value: bool,
+    ) -> bool {
+        self.may_know_kind(Self::integer_comparison_kind(op), value)
+    }
+
+    pub(in crate::kernel::equality_graph) fn knows_integer_comparison(
+        &mut self,
+        op: IntegerComparisonOperator,
+        operands: [&SharedIntegerTerm; 2],
+        value: bool,
+    ) -> bool {
+        let node = self.integer_comparison_node(op, operands);
+        self.knows_condition_node(node, value, None)
+    }
+
+    pub(in crate::kernel::equality_graph) fn written_equality_node(
         &mut self,
         condition: &C,
     ) -> Option<u64> {
+        if let Some(node) =
+            condition.with_written_pointer_equality(|pair| self.pointer_equation_node(pair))
+        {
+            return Some(node);
+        }
+        self.algebraic_condition_node(condition.operand_view().written_algebraic_equality()?)
+    }
+
+    fn algebraic_condition_node(
+        &mut self,
+        [a, b]: [&crate::kernel::AlgebraicTerm; 2],
+    ) -> Option<u64> {
+        let (left, right) = self.algebraic_nodes(a, b)?;
+        Some(self.intern_node(Node::Condition(ConditionKind::AlgebraicEq, left, right)))
+    }
+
+    pub(in crate::kernel::equality_graph) fn may_know_algebraic_disequality(&self) -> bool {
+        self.may_know_kind(ConditionKind::AlgebraicEq, false)
+    }
+
+    pub(in crate::kernel::equality_graph) fn knows_algebraic_disequality(
+        &mut self,
+        operands: [&crate::kernel::AlgebraicTerm; 2],
+    ) -> bool {
+        self.algebraic_condition_node(operands)
+            .is_some_and(|node| self.knows_condition_node(node, false, None))
+    }
+
+    pub(in crate::kernel::equality_graph) fn admit_algebraic_disequality(
+        &mut self,
+        operands: [&crate::kernel::AlgebraicTerm; 2],
+    ) -> bool {
+        let Some(node) = self.algebraic_condition_node(operands) else {
+            return false;
+        };
+        self.condition_kinds = self
+            .condition_kinds
+            .with_value((ConditionKind::AlgebraicEq, false));
+        self.register_pending_loads();
+        self.retain_condition_truth(node, 2);
+        true
+    }
+
+    fn machine_predicate_node(
+        &mut self,
+        operator: crate::kernel::BitvectorComparisonOp,
+        operands: [crate::kernel::MachineOperandView<'_>; 2],
+    ) -> Option<u64> {
+        use crate::kernel::BitvectorComparisonOp;
+        match operator {
+            BitvectorComparisonOp::Compare(format, relation) => {
+                self.machine_comparison_node(format, relation, operands)
+            }
+            BitvectorComparisonOp::Overflows(MachineIntegerType::Int32, OverflowOperation::Add) => {
+                Some(self.int32_add_overflow_node(operands))
+            }
+            _ => None,
+        }
+    }
+    fn pointer_equation_node(&mut self, pair: WrittenPointerEquality<'_>) -> u64 {
         use ConditionKind::*;
-        let (kind, left, right) = match condition {
-            C::IntegerEqual(a, b) => (IntegerEq, self.intern_integer(a), self.intern_integer(b)),
-            C::IntegerNotEqual(a, b) => (IntegerNe, self.intern_integer(a), self.intern_integer(b)),
-            C::IntegerLessThan(a, b) => (IntegerLt, self.intern_integer(a), self.intern_integer(b)),
-            C::IntegerLessEqual(a, b) => {
-                (IntegerLe, self.intern_integer(a), self.intern_integer(b))
-            }
-            C::IntegerGreaterThan(a, b) => {
-                (IntegerGt, self.intern_integer(a), self.intern_integer(b))
-            }
-            C::IntegerGreaterEqual(a, b) => {
-                (IntegerGe, self.intern_integer(a), self.intern_integer(b))
-            }
-            C::AlgebraicEqual(a, b) => {
-                let (a, b) = self.algebraic_nodes(a, b)?;
-                (AlgebraicEq, a, b)
-            }
-            C::Bitvector32Equal(a, b) => (Int32Eq, self.intern_int32(a), self.intern_int32(b)),
-            C::Bitvector32SignedAddOverflows(a, b) => {
-                (Int32AddOverflow, self.intern_int32(a), self.intern_int32(b))
-            }
-            C::Bitvector32SignedLessThan(a, b) => {
-                (Int32Lt, self.intern_int32(a), self.intern_int32(b))
-            }
-            C::Bitvector32SignedLessEqual(a, b) => {
-                (Int32Le, self.intern_int32(a), self.intern_int32(b))
-            }
-            C::Bitvector32SignedGreaterThan(a, b) => {
-                (Int32Gt, self.intern_int32(a), self.intern_int32(b))
-            }
-            C::Bitvector32SignedGreaterEqual(a, b) => {
-                (Int32Ge, self.intern_int32(a), self.intern_int32(b))
-            }
-            C::Bitvector64Equal(a, b) => (UInt64Eq, self.intern_uint64(a), self.intern_uint64(b)),
-            C::Bitvector64SignedLessThan(a, b) => {
-                (Int64Lt, self.intern_uint64(a), self.intern_uint64(b))
-            }
-            C::Bitvector64SignedLessEqual(a, b) => {
-                (Int64Le, self.intern_uint64(a), self.intern_uint64(b))
-            }
-            C::Bitvector64SignedGreaterThan(a, b) => {
-                (Int64Gt, self.intern_uint64(a), self.intern_uint64(b))
-            }
-            C::Bitvector64SignedGreaterEqual(a, b) => {
-                (Int64Ge, self.intern_uint64(a), self.intern_uint64(b))
-            }
-            C::Bitvector64UnsignedLessThan(a, b) => {
-                (UInt64Lt, self.intern_uint64(a), self.intern_uint64(b))
-            }
-            C::Bitvector64UnsignedLessEqual(a, b) => {
-                (UInt64Le, self.intern_uint64(a), self.intern_uint64(b))
-            }
-            C::Bitvector64UnsignedGreaterThan(a, b) => {
-                (UInt64Gt, self.intern_uint64(a), self.intern_uint64(b))
-            }
-            C::Bitvector64UnsignedGreaterEqual(a, b) => {
-                (UInt64Ge, self.intern_uint64(a), self.intern_uint64(b))
-            }
-            C::PointerValueEqual(a, b) => (
-                PointerValueEq,
-                self.intern_expression(
-                    None,
-                    None,
-                    None,
-                    Some(&CValue::Pointer((**a).clone())),
-                    None,
-                ),
-                self.intern_expression(
-                    None,
-                    None,
-                    None,
-                    Some(&CValue::Pointer((**b).clone())),
-                    None,
-                ),
-            ),
-            C::PointerEqual(a, b) => (
+        let (kind, left, right) = match pair {
+            WrittenPointerEquality::Pointer([a, b]) => (
                 PointerEq,
-                self.address(a.block.clone(), a.offset.clone()).0,
-                self.address(b.block.clone(), b.offset.clone()).0,
+                self.intern_expression(
+                    None,
+                    None,
+                    None,
+                    Some(&ProgramValue::Pointer(a.clone())),
+                    None,
+                ),
+                self.intern_expression(
+                    None,
+                    None,
+                    None,
+                    Some(&ProgramValue::Pointer(b.clone())),
+                    None,
+                ),
             ),
-            C::PointerOffsetEqual(a, b) => (OffsetEq, self.intern(a), self.intern(b)),
-            _ => return None,
+            WrittenPointerEquality::Address([a, b]) => (
+                AddressEq,
+                self.address(a.base.clone(), a.offset.clone()).0,
+                self.address(b.base.clone(), b.offset.clone()).0,
+            ),
+            WrittenPointerEquality::Offset([a, b]) => (OffsetEq, self.intern(a), self.intern(b)),
         };
         let node = self.intern_node(Node::Condition(kind, left, right));
-        if let C::PointerEqual(a, b) = condition
-            && a.block == b.block
+        if let WrittenPointerEquality::Address([a, b]) = pair
+            && a.base == b.base
         {
             // These are two views of the same predicate, not a new premise.
             // Retaining both avoids reconstructing a cancelled base from an
@@ -1117,111 +2605,231 @@ impl TermClasses {
             let offsets = self.intern_node(Node::Condition(OffsetEq, a, b));
             self.close(vec![(node, offsets)]);
         }
-        Some(node)
+        node
     }
 
-    fn condition_kind(condition: &C) -> Option<ConditionKind> {
-        Some(match condition {
-            C::IntegerEqual(..) => ConditionKind::IntegerEq,
-            C::IntegerNotEqual(..) => ConditionKind::IntegerNe,
-            C::IntegerLessThan(..) => ConditionKind::IntegerLt,
-            C::IntegerLessEqual(..) => ConditionKind::IntegerLe,
-            C::IntegerGreaterThan(..) => ConditionKind::IntegerGt,
-            C::IntegerGreaterEqual(..) => ConditionKind::IntegerGe,
-            C::AlgebraicEqual(..) => ConditionKind::AlgebraicEq,
-            C::Bitvector32Equal(..) => ConditionKind::Int32Eq,
-            C::Bitvector32SignedAddOverflows(..) => ConditionKind::Int32AddOverflow,
-            C::Bitvector64Equal(..) => ConditionKind::UInt64Eq,
-            C::PointerEqual(..) => ConditionKind::PointerEq,
-            C::PointerValueEqual(..) => ConditionKind::PointerValueEq,
-            C::PointerOffsetEqual(..) => ConditionKind::OffsetEq,
-            C::Bitvector32SignedLessThan(..) => ConditionKind::Int32Lt,
-            C::Bitvector32SignedLessEqual(..) => ConditionKind::Int32Le,
-            C::Bitvector32SignedGreaterThan(..) => ConditionKind::Int32Gt,
-            C::Bitvector32SignedGreaterEqual(..) => ConditionKind::Int32Ge,
-            C::Bitvector64SignedLessThan(..) => ConditionKind::Int64Lt,
-            C::Bitvector64SignedLessEqual(..) => ConditionKind::Int64Le,
-            C::Bitvector64SignedGreaterThan(..) => ConditionKind::Int64Gt,
-            C::Bitvector64SignedGreaterEqual(..) => ConditionKind::Int64Ge,
-            C::Bitvector64UnsignedLessThan(..) => ConditionKind::UInt64Lt,
-            C::Bitvector64UnsignedLessEqual(..) => ConditionKind::UInt64Le,
-            C::Bitvector64UnsignedGreaterThan(..) => ConditionKind::UInt64Gt,
-            C::Bitvector64UnsignedGreaterEqual(..) => ConditionKind::UInt64Ge,
-            _ => return None,
+    fn written_equality_kind(condition: &C) -> Option<ConditionKind> {
+        Some(match condition.pointer_equality()? {
+            crate::kernel::PointerEquality::Address(_) => ConditionKind::AddressEq,
+            crate::kernel::PointerEquality::Pointer(_) => ConditionKind::PointerEq,
+            crate::kernel::PointerEquality::Offset(_) => ConditionKind::OffsetEq,
         })
     }
 
-    pub(in crate::kernel::equality_graph) fn may_know_condition(
-        &self,
-        condition: &C,
-        value: bool,
-    ) -> bool {
-        Self::condition_kind(condition).is_some_and(|kind| {
-            self.condition_kinds.contains(&(kind, value))
-                || (kind == ConditionKind::OffsetEq
-                    && self
-                        .condition_kinds
-                        .contains(&(ConditionKind::PointerEq, value)))
-                || (kind == ConditionKind::PointerEq
-                    && self
-                        .condition_kinds
-                        .contains(&(ConditionKind::OffsetEq, value)))
-        })
-    }
-
-    pub(in crate::kernel::equality_graph) fn admit_condition(
+    pub(super) fn intern_bool_cast(
         &mut self,
-        condition: &C,
+        destination: MachineIntegerType,
+        guard: &C,
+        width: W,
+    ) -> Option<u64> {
+        if width != W::of_machine_type(destination) {
+            return None;
+        }
+        let condition = self.stored_bool_node(guard)?;
+        let head = self.intern_node(Node::BoolCast(destination));
+        let cast = self.intern_node(Node::Apply(head, condition));
+        if width != W::Bits128 {
+            let mut constant = |value: u32| {
+                let word = match width {
+                    W::Bits64 if destination.format().is_signed() => {
+                        T::int64_constant(i64::from(value))
+                    }
+                    W::Bits64 => T::uint64_constant(u64::from(value)),
+                    W::Bits8 | W::Bits16 => T::narrow_constant(destination, u128::from(value)),
+                    _ => T::constant(value),
+                };
+                self.intern_typed_machine(&word, width)
+            };
+            let zero = constant(0);
+            let one = constant(1);
+            self.link_bool_cast(cast, condition, zero, one);
+        }
+        Some(cast)
+    }
+
+    fn stored_bool_node(&mut self, value: &C) -> Option<u64> {
+        if let Some(application) = value
+            .root()
+            .and_then(|root| root.boolean_call_application())
+        {
+            return Some(self.intern_bool_call(&application));
+        }
+        self.bool_operand_node(value.producer_view())
+    }
+
+    fn bool_operand_node(&mut self, operand: crate::kernel::BooleanOperandView<'_>) -> Option<u64> {
+        use crate::kernel::BooleanOperandView;
+        if let BooleanOperandView::Shared(root) = operand
+            && (operand.conditional().is_some() || operand.equality().is_some())
+        {
+            let graph = std::cell::RefCell::new(self);
+            return root
+                .map_boolean_with_connectives_cached(
+                    |term| {
+                        graph
+                            .borrow()
+                            .shared_boolean_classes
+                            .get(&term.id())
+                            .map(|(_, node)| *node)
+                    },
+                    |leaf| {
+                        graph
+                            .borrow_mut()
+                            .bool_atom_node(BooleanOperandView::Shared(leaf))
+                            .ok_or(())
+                    },
+                    |term, children| {
+                        let mut graph = graph.borrow_mut();
+                        let node = match children {
+                            [guard, yes, no] => {
+                                let mut node = graph.intern_node(Node::BoolIf);
+                                for &child in [guard, yes, no] {
+                                    node = graph.intern_node(Node::Apply(node, child));
+                                }
+                                node
+                            }
+                            &[left, right] => graph.intern_node(Node::Condition(
+                                ConditionKind::BoolEq,
+                                left,
+                                right,
+                            )),
+                            _ => unreachable!("Boolean connective arity"),
+                        };
+                        graph
+                            .shared_boolean_classes
+                            .insert(term.id(), (term.clone(), node));
+                        Ok(node)
+                    },
+                )
+                .ok();
+        }
+        self.bool_atom_node(operand)
+    }
+
+    fn bool_atom_node(&mut self, operand: crate::kernel::BooleanOperandView<'_>) -> Option<u64> {
+        if let Some(value) = operand.constant() {
+            let node = self.intern_node(Node::BoolConstant(value));
+            self.retain_condition_truth(node, if value { 1 } else { 2 });
+            return Some(node);
+        }
+        if let Some(variable) = operand.variable() {
+            let fresh = !self.nodes.contains_key(&Node::BoolVariable(*variable));
+            let node = self.intern_node(Node::BoolVariable(*variable));
+            if fresh && let Some(truth) = self.bool_binder_truth.get(variable).copied() {
+                self.retain_condition_truth(node, truth);
+            }
+            return Some(node);
+        }
+        if let Some(call) = operand.written_call() {
+            return Some(self.intern_bool_call(&call));
+        }
+        if let crate::kernel::BooleanOperandView::Shared(root) = operand
+            && let Some((op, operands)) = integer_comparison_field(root)
+        {
+            return Some(self.integer_comparison_node(op, operands.each_ref()));
+        }
+        if let Some((operator, operands)) = operand.machine_predicate() {
+            return super::super::with_graph_machine_operands(operands, |operands| {
+                self.machine_predicate_node(operator, operands)
+            });
+        }
+        if let Some(operands) = operand.written_algebraic_equality() {
+            return self.algebraic_condition_node(operands);
+        }
+        if operand.float_predicate().is_some() {
+            return None;
+        }
+        Some(
+            operand
+                .pointer_equality()?
+                .with_written(|pair| self.pointer_equation_node(pair)),
+        )
+    }
+
+    /// Admit a fact about a `Bool` value: its class's truth, and for a true
+    /// equality the merge of its operands' classes (rule L-Eq). A binder's
+    /// fact is admitted only once some `Bool` value has interned the binder,
+    /// so a fact no `Bool` value names adds nothing. One node per subterm,
+    /// one merge.
+    pub(in crate::kernel::equality_graph) fn admit_bool_binder(
+        &mut self,
+        variable: crate::kernel::Variable,
         value: bool,
-    ) -> bool {
-        let Some(node) = self.condition_node(condition) else {
-            return false;
+    ) {
+        let truth = if value { 1 } else { 2 };
+        let known = self.bool_binder_truth.get(&variable).copied().unwrap_or(0);
+        if known | truth != known {
+            self.bool_binder_truth.insert(variable, known | truth);
+        }
+        if let Some(node) = self.nodes.get(&Node::BoolVariable(variable)).copied() {
+            self.admit_bool_node(node, None, value);
+        }
+    }
+
+    pub(in crate::kernel::equality_graph) fn admit_bool_connective(
+        &mut self,
+        condition: crate::kernel::BooleanOperandView<'_>,
+        value: bool,
+    ) {
+        let kind = if condition.equality().is_some() {
+            ConditionKind::BoolEq
+        } else {
+            ConditionKind::BoolValue
         };
-        self.condition_kinds = self.condition_kinds.with_value((
-            Self::condition_kind(condition).expect("supported condition"),
-            value,
-        ));
+        if let Some(node) = self.bool_operand_node(condition) {
+            self.admit_bool_node(node, Some(kind), value);
+        }
+    }
+
+    pub(in crate::kernel::equality_graph) fn admit_bool_call(
+        &mut self,
+        application: &SharedPureApplication,
+        value: bool,
+    ) {
+        let node = self.intern_bool_call(application);
+        self.admit_bool_node(node, Some(ConditionKind::BoolValue), value);
+    }
+
+    fn admit_bool_node(&mut self, node: u64, kind: Option<ConditionKind>, value: bool) {
+        if let Some(kind) = kind {
+            self.condition_kinds = self.condition_kinds.with_value((kind, value));
+        }
         self.register_pending_loads();
-        // Only signed 32-bit order facts contribute to this interval. Wide
-        // and unsigned comparisons retain their separate semantic orders.
-        let order = match (condition, value) {
-            (C::Bitvector32SignedLessThan(a, b), true)
-            | (C::Bitvector32SignedLessEqual(a, b), false) => Some((a, b, true, value)),
-            (C::Bitvector32SignedLessEqual(a, b), true)
-            | (C::Bitvector32SignedLessThan(a, b), false) => Some((a, b, false, value)),
-            (C::Bitvector32SignedGreaterThan(a, b), true)
-            | (C::Bitvector32SignedGreaterEqual(a, b), false) => Some((b, a, true, value)),
-            (C::Bitvector32SignedGreaterEqual(a, b), true)
-            | (C::Bitvector32SignedGreaterThan(a, b), false) => Some((b, a, false, value)),
-            _ => None,
-        };
-        if let Some((a, b, strict, forward)) = order {
-            let (a, b) = if forward { (a, b) } else { (b, a) };
-            if let Some(bound) = b.as_const() {
-                self.retain_signed_int32_interval(
-                    a,
-                    i64::from(i32::MIN),
-                    i64::from(bound as i32) - i64::from(strict),
-                );
-            }
-            if let Some(bound) = a.as_const() {
-                self.retain_signed_int32_interval(
-                    b,
-                    i64::from(bound as i32) + i64::from(strict),
-                    i64::from(i32::MAX),
-                );
-            }
+        if value
+            && kind == Some(ConditionKind::BoolEq)
+            && let Some(Application::Condition(_, left, right)) =
+                self.applications.get(&node).copied()
+        {
+            self.close(vec![(left, right)]);
         }
         self.retain_condition_truth(node, if value { 1 } else { 2 });
-        true
     }
 
-    pub(in crate::kernel::equality_graph) fn knows_condition(
-        &mut self,
-        condition: &C,
+    /// Whether a `Bool` binder's class has the truth `value`, which an L-Eq
+    /// merge can give it. A binder no `Bool` value has interned is not
+    /// looked at further: its own facts are the fact context's.
+    pub(in crate::kernel::equality_graph) fn knows_bool_binder(
+        &self,
+        variable: crate::kernel::Variable,
         value: bool,
     ) -> bool {
-        let Some(node) = self.condition_node(condition) else {
+        let Some(node) = self.nodes.get(&Node::BoolVariable(variable)).copied() else {
+            return false;
+        };
+        let truth = if value { 1 } else { 2 };
+        self.condition_truth
+            .get(&self.root(node))
+            .is_some_and(|known| known & truth != 0)
+    }
+
+    /// Whether the graph holds `ConditionIs(condition, value)` for a `Bool`
+    /// value: its class's truth, or for a true equality its operands' meeting.
+    pub(in crate::kernel::equality_graph) fn knows_bool_condition(
+        &mut self,
+        condition: crate::kernel::BooleanOperandView<'_>,
+        value: bool,
+    ) -> bool {
+        let Some(node) = self.bool_operand_node(condition) else {
             return false;
         };
         self.register_pending_loads();
@@ -1233,7 +2841,469 @@ impl TermClasses {
         {
             return true;
         }
-        let C::PointerOffsetEqual(a, b) = condition else {
+        if value
+            && condition.equality().is_some()
+            && let Some(Application::Condition(_, left, right)) =
+                self.applications.get(&node).copied()
+        {
+            return self.root(left) == self.root(right);
+        }
+        false
+    }
+
+    fn may_know_kind(&self, kind: ConditionKind, value: bool) -> bool {
+        self.condition_kinds.contains(&(kind, value))
+            || (kind == ConditionKind::OffsetEq
+                && self
+                    .condition_kinds
+                    .contains(&(ConditionKind::AddressEq, value)))
+            || (kind == ConditionKind::AddressEq
+                && self
+                    .condition_kinds
+                    .contains(&(ConditionKind::OffsetEq, value)))
+    }
+
+    pub(in crate::kernel::equality_graph) fn may_know_machine_order(
+        &self,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        value: bool,
+    ) -> bool {
+        debug_assert_ne!(relation, CompareRelation::Equal);
+        Self::machine_comparison_kind(format, relation)
+            .is_some_and(|kind| self.may_know_kind(kind, value))
+    }
+
+    fn pointer_equation_kind(pair: WrittenPointerEquality<'_>) -> ConditionKind {
+        match pair {
+            WrittenPointerEquality::Address(_) => ConditionKind::AddressEq,
+            WrittenPointerEquality::Pointer(_) => ConditionKind::PointerEq,
+            WrittenPointerEquality::Offset(_) => ConditionKind::OffsetEq,
+        }
+    }
+
+    pub(in crate::kernel::equality_graph) fn admit_pointer_disequality(
+        &mut self,
+        pair: WrittenPointerEquality<'_>,
+    ) {
+        let node = self.pointer_equation_node(pair);
+        self.admit_bool_node(node, Some(Self::pointer_equation_kind(pair)), false);
+    }
+
+    pub(in crate::kernel::equality_graph) fn may_know_pointer_equation(
+        &self,
+        pair: WrittenPointerEquality<'_>,
+        value: bool,
+    ) -> bool {
+        self.may_know_kind(Self::pointer_equation_kind(pair), value)
+    }
+
+    pub(in crate::kernel::equality_graph) fn may_know_written_equality(
+        &self,
+        condition: &C,
+        value: bool,
+    ) -> bool {
+        Self::written_equality_kind(condition).is_some_and(|kind| self.may_know_kind(kind, value))
+    }
+
+    pub(in crate::kernel::equality_graph) fn may_know_machine_comparison(
+        &self,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        operands: [crate::kernel::MachineOperandView<'_>; 2],
+        value: bool,
+    ) -> bool {
+        Self::machine_comparison_kind(format, relation).is_some_and(|kind| {
+            self.may_know_kind(kind, value)
+                // Separate narrow constant classes can refute an equation
+                // without a disequality at this comparison's format.
+                || (!value
+                    && kind == ConditionKind::Int32Eq
+                    && !self.narrow_constants.is_empty()
+                    && matches!(
+                        Self::machine_comparison_width(format, relation, operands),
+                        W::Bits8 | W::Bits16
+                    ))
+        })
+    }
+
+    pub(in crate::kernel::equality_graph) fn admit_machine_comparison(
+        &mut self,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        operands: [crate::kernel::MachineOperandView<'_>; 2],
+        value: bool,
+    ) -> bool {
+        let Some(node) = self.machine_comparison_node(format, relation, operands) else {
+            return false;
+        };
+        self.condition_kinds = self.condition_kinds.with_value((
+            Self::machine_comparison_kind(format, relation).expect("supported comparison"),
+            value,
+        ));
+        self.register_pending_loads();
+        if format == MachineIntegerType::Int32 {
+            use CompareRelation::*;
+            let [a, b] = operands;
+            let order = match (relation, value) {
+                (LessThan, true) | (GreaterEqual, false) => Some((a, b, true)),
+                (LessEqual, true) | (GreaterThan, false) => Some((a, b, false)),
+                (GreaterThan, true) | (LessEqual, false) => Some((b, a, true)),
+                (GreaterEqual, true) | (LessThan, false) => Some((b, a, false)),
+                (Equal, _) => None,
+            };
+            if let Some((a, b, strict)) = order {
+                if let Some(bound) = b.word32_constant() {
+                    self.retain_signed_int32_interval(
+                        a,
+                        i64::from(i32::MIN),
+                        i64::from(bound as i32) - i64::from(strict),
+                    );
+                }
+                if let Some(bound) = a.word32_constant() {
+                    self.retain_signed_int32_interval(
+                        b,
+                        i64::from(bound as i32) + i64::from(strict),
+                        i64::from(i32::MAX),
+                    );
+                }
+            }
+        }
+        self.retain_condition_truth(node, if value { 1 } else { 2 });
+        if value
+            && relation == CompareRelation::Equal
+            && matches!(
+                Self::machine_comparison_width(format, relation, operands),
+                W::Bits8 | W::Bits16
+            )
+            && let Some(Application::Condition(ConditionKind::Int32Eq, left, right)) =
+                self.applications.get(&node).copied()
+        {
+            self.close(vec![(left, right)]);
+        }
+        true
+    }
+
+    pub(in crate::kernel::equality_graph) fn admit_written_equality(
+        &mut self,
+        condition: &C,
+        value: bool,
+    ) -> bool {
+        let Some(node) = self.written_equality_node(condition) else {
+            return false;
+        };
+        self.condition_kinds = self.condition_kinds.with_value((
+            Self::written_equality_kind(condition).expect("supported condition"),
+            value,
+        ));
+        self.register_pending_loads();
+        self.retain_condition_truth(node, if value { 1 } else { 2 });
+        true
+    }
+
+    pub(in crate::kernel::equality_graph) fn may_know_observation_comparison(
+        &self,
+        view: &crate::kernel::machine_integer::comparison::NativeComparisonView<'_>,
+        value: bool,
+    ) -> bool {
+        use crate::kernel::machine_integer::Relation;
+        let format = if view.format == MachineIntegerType::UInt64
+            && matches!(view.relation, Relation::Equal | Relation::NotEqual)
+        {
+            MachineIntegerType::Int64
+        } else {
+            view.format
+        };
+        if matches!(
+            (view.relation, value),
+            (Relation::Equal, true) | (Relation::NotEqual, false)
+        ) {
+            return true;
+        }
+        let relations: &[CompareRelation] =
+            if matches!(view.relation, Relation::Equal | Relation::NotEqual) {
+                &[CompareRelation::Equal]
+            } else {
+                &[
+                    CompareRelation::LessThan,
+                    CompareRelation::LessEqual,
+                    CompareRelation::GreaterThan,
+                    CompareRelation::GreaterEqual,
+                ]
+            };
+        relations.iter().any(|relation| {
+            Self::machine_comparison_kind(format, *relation).is_some_and(|kind| {
+                self.condition_kinds.contains(&(kind, true))
+                    || self.condition_kinds.contains(&(kind, false))
+            })
+        })
+    }
+
+    pub(in crate::kernel::equality_graph) fn knows_observation_comparison(
+        &mut self,
+        view: &crate::kernel::machine_integer::comparison::NativeComparisonView<'_>,
+        value: bool,
+    ) -> bool {
+        use crate::kernel::machine_integer::Relation;
+        let (relation, truth) = match view.relation {
+            Relation::Equal => (CompareRelation::Equal, value),
+            Relation::NotEqual => (CompareRelation::Equal, !value),
+            Relation::Less => (CompareRelation::LessThan, value),
+            Relation::LessEqual => (CompareRelation::LessEqual, value),
+        };
+        let format =
+            if relation == CompareRelation::Equal && view.format == MachineIntegerType::UInt64 {
+                MachineIntegerType::Int64
+            } else {
+                view.format
+            };
+        let operands = view
+            .operands
+            .each_ref()
+            .map(|operand| operand.operand_view());
+        if relation == CompareRelation::Equal && truth {
+            let width = Self::machine_comparison_width(format, relation, operands);
+            let [left, right] = operands.map(|operand| match operand {
+                crate::kernel::MachineOperandView::Shared(term) => {
+                    self.intern_shared_machine(term, width)
+                }
+                crate::kernel::MachineOperandView::Old(term) => {
+                    self.intern_typed_machine(term, width)
+                }
+            });
+            self.register_pending_loads();
+            return self.root(left) == self.root(right);
+        }
+        use CompareRelation::*;
+        let alternatives: &[(CompareRelation, bool, bool)] = match relation {
+            LessThan => &[
+                (LessThan, false, truth),
+                (GreaterThan, true, truth),
+                (GreaterEqual, false, !truth),
+                (LessEqual, true, !truth),
+            ],
+            LessEqual => &[
+                (LessEqual, false, truth),
+                (GreaterEqual, true, truth),
+                (GreaterThan, false, !truth),
+                (LessThan, true, !truth),
+            ],
+            Equal => &[(Equal, false, truth)],
+            _ => unreachable!("normalized comparison view"),
+        };
+        alternatives
+            .iter()
+            .copied()
+            .any(|(relation, reverse, truth)| {
+                let Some(kind) = Self::machine_comparison_kind(format, relation) else {
+                    return false;
+                };
+                if !self.condition_kinds.contains(&(kind, truth)) {
+                    return false;
+                }
+                let operands = if reverse {
+                    [operands[1], operands[0]]
+                } else {
+                    operands
+                };
+                self.knows_machine_comparison(format, relation, operands, truth)
+            })
+    }
+
+    pub(in crate::kernel::equality_graph) fn existing_nested_int32_order(
+        &self,
+        relation: CompareRelation,
+        operands: [crate::kernel::MachineOperandView<'_>; 2],
+        value: bool,
+    ) -> Option<bool> {
+        if relation == CompareRelation::Equal {
+            return None;
+        }
+        let kind = Self::machine_comparison_kind(MachineIntegerType::Int32, relation)?;
+        self.existing_nested_int32_predicate(kind, operands, value)
+    }
+
+    pub(in crate::kernel::equality_graph) fn existing_nested_int32_overflow(
+        &self,
+        operands: [crate::kernel::MachineOperandView<'_>; 2],
+        value: bool,
+    ) -> Option<bool> {
+        self.existing_nested_int32_predicate(ConditionKind::Int32AddOverflow, operands, value)
+    }
+
+    /// Use graph-local evidence for already interned opaque numeric atoms.
+    /// Unknown operand shapes keep the ordinary registration path.
+    fn existing_nested_int32_predicate(
+        &self,
+        kind: ConditionKind,
+        operands: [crate::kernel::MachineOperandView<'_>; 2],
+        value: bool,
+    ) -> Option<bool> {
+        use crate::kernel::{MachineOperandView as V, SharedMachineIntegerTerm as M};
+
+        if !self.condition_kinds.contains(&(kind, value)) {
+            return Some(false);
+        }
+        let calls = operands.map(|operand| match operand {
+            V::Shared(root) => M::existing_int32_nested_word_call(root),
+            V::Old(_) => None,
+        });
+        if calls.iter().all(Option::is_none) {
+            return None;
+        }
+
+        let existing_atom = |atom| self.nodes.get(&Node::Int32(MachineAtom(atom))).copied();
+        let existing_class = |call: Option<Option<M>>, operand| -> Option<Option<u64>> {
+            if let Some(call) = call {
+                return Some(call.and_then(existing_atom));
+            }
+            let root = match operand {
+                V::Shared(root) => root,
+                V::Old(T::RetainedLiteral(literal)) => literal.root(),
+                _ => return None,
+            };
+            Some(M::existing_int32_literal(root)?.and_then(existing_atom))
+        };
+        let [left, right] = operands;
+        let [left_call, right_call] = calls;
+        let left = existing_class(left_call, left)?;
+        let right = existing_class(right_call, right)?;
+        let (Some(left), Some(right)) = (left, right) else {
+            return Some(false);
+        };
+        let signature = Application::Condition(kind, left, right).signature(self);
+        let truth = if value { 1 } else { 2 };
+        Some(
+            self.signatures
+                .get(&signature)
+                .and_then(|&node| self.condition_truth.get(&self.root(node)))
+                .is_some_and(|known| known & truth != 0),
+        )
+    }
+
+    pub(in crate::kernel::equality_graph) fn knows_machine_comparison(
+        &mut self,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        operands: [crate::kernel::MachineOperandView<'_>; 2],
+        value: bool,
+    ) -> bool {
+        let Some(node) = self.machine_comparison_node(format, relation, operands) else {
+            return false;
+        };
+        self.register_pending_loads();
+        let truth = if value { 1 } else { 2 };
+        if self
+            .condition_truth
+            .get(&self.root(node))
+            .is_some_and(|known| known & truth != 0)
+        {
+            return true;
+        }
+        if relation == CompareRelation::Equal
+            && matches!(
+                Self::machine_comparison_width(format, relation, operands),
+                W::Bits8 | W::Bits16
+            )
+            && let Some(Application::Condition(ConditionKind::Int32Eq, left, right)) =
+                self.applications.get(&node).copied()
+        {
+            let (left, right) = (self.root(left), self.root(right));
+            return if value {
+                left == right
+            } else {
+                matches!((self.narrow_constants.get(&left), self.narrow_constants.get(&right)), (Some(a), Some(b)) if a != b)
+            };
+        }
+        false
+    }
+
+    pub(in crate::kernel::equality_graph) fn may_know_int32_add_overflow(
+        &self,
+        value: bool,
+    ) -> bool {
+        self.condition_kinds
+            .contains(&(ConditionKind::Int32AddOverflow, value))
+    }
+
+    fn int32_add_overflow_node(
+        &mut self,
+        operands: [crate::kernel::MachineOperandView<'_>; 2],
+    ) -> u64 {
+        let [left, right] = operands.map(|operand| match operand {
+            crate::kernel::MachineOperandView::Shared(term) => {
+                self.intern_shared_machine(term, W::Bits32)
+            }
+            crate::kernel::MachineOperandView::Old(term) => self.intern_int32(term),
+        });
+        self.intern_node(Node::Condition(
+            ConditionKind::Int32AddOverflow,
+            left,
+            right,
+        ))
+    }
+
+    pub(in crate::kernel::equality_graph) fn admit_int32_add_overflow(
+        &mut self,
+        operands: [crate::kernel::MachineOperandView<'_>; 2],
+        value: bool,
+    ) {
+        let node = self.int32_add_overflow_node(operands);
+        self.admit_bool_node(node, Some(ConditionKind::Int32AddOverflow), value);
+    }
+
+    pub(in crate::kernel::equality_graph) fn knows_int32_add_overflow_views(
+        &mut self,
+        operands: [crate::kernel::MachineOperandView<'_>; 2],
+        value: bool,
+    ) -> bool {
+        let node = self.int32_add_overflow_node(operands);
+        self.register_pending_loads();
+        let truth = if value { 1 } else { 2 };
+        self.condition_truth
+            .get(&self.root(node))
+            .is_some_and(|known| known & truth != 0)
+    }
+
+    pub(in crate::kernel::equality_graph) fn knows_written_equality(
+        &mut self,
+        condition: &C,
+        value: bool,
+    ) -> bool {
+        let Some(node) = self.written_equality_node(condition) else {
+            return false;
+        };
+        let offsets = condition.operand_view().written_offset_operands();
+        self.knows_condition_node(node, value, offsets)
+    }
+    pub(in crate::kernel::equality_graph) fn knows_pointer_equation(
+        &mut self,
+        pair: WrittenPointerEquality<'_>,
+        value: bool,
+    ) -> bool {
+        let node = self.pointer_equation_node(pair);
+        let offsets = match pair {
+            WrittenPointerEquality::Offset(pair) => Some(pair),
+            _ => None,
+        };
+        self.knows_condition_node(node, value, offsets)
+    }
+    fn knows_condition_node(
+        &mut self,
+        node: u64,
+        value: bool,
+        offsets: Option<[&AddressOffset; 2]>,
+    ) -> bool {
+        self.register_pending_loads();
+        let truth = if value { 1 } else { 2 };
+        if self
+            .condition_truth
+            .get(&self.root(node))
+            .is_some_and(|known| known & truth != 0)
+        {
+            return true;
+        }
+        let Some([a, b]) = offsets else {
             return false;
         };
         let left = self.intern(a);
@@ -1257,7 +3327,7 @@ impl TermClasses {
             if let Some(b) = large.get(block) {
                 for (a, b) in [(*a, *b), (*b, *a)] {
                     let address_condition =
-                        self.intern_node(Node::Condition(ConditionKind::PointerEq, a, b));
+                        self.intern_node(Node::Condition(ConditionKind::AddressEq, a, b));
                     if self
                         .condition_truth
                         .get(&self.root(address_condition))
@@ -1269,30 +3339,5 @@ impl TermClasses {
             }
         }
         false
-    }
-}
-
-impl C {
-    pub(in crate::kernel::equality_graph) fn bitvector_sides_for_congruence(
-        &self,
-    ) -> Option<(&T, &T)> {
-        match self {
-            Self::Bitvector32Equal(a, b)
-            | Self::Bitvector32SignedAddOverflows(a, b)
-            | Self::Bitvector32SignedLessThan(a, b)
-            | Self::Bitvector32SignedLessEqual(a, b)
-            | Self::Bitvector32SignedGreaterThan(a, b)
-            | Self::Bitvector32SignedGreaterEqual(a, b)
-            | Self::Bitvector64Equal(a, b)
-            | Self::Bitvector64SignedLessThan(a, b)
-            | Self::Bitvector64SignedLessEqual(a, b)
-            | Self::Bitvector64SignedGreaterThan(a, b)
-            | Self::Bitvector64SignedGreaterEqual(a, b)
-            | Self::Bitvector64UnsignedLessThan(a, b)
-            | Self::Bitvector64UnsignedLessEqual(a, b)
-            | Self::Bitvector64UnsignedGreaterThan(a, b)
-            | Self::Bitvector64UnsignedGreaterEqual(a, b) => Some((a, b)),
-            _ => None,
-        }
     }
 }

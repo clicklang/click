@@ -27,7 +27,7 @@ runtime "modeled-pthread";
 verifying "mutex_use_balanced_storage_observation.c";
 void helper(struct holder *holder) {
     owns mutex_use(&holder->mu);
-} by { execute(); simp(); }
+}
 int32 run(struct holder *holder) {
     owns holder->mu;
     requires aligned(&holder->mu, 8);
@@ -38,12 +38,12 @@ int32 run(struct holder *holder) {
     step();
     step();
     step();
-    step(helper, {});
+    step(helper);
     step();
     step();
     step();
     step();
-    simp();
+    close();
 }
 ```
 

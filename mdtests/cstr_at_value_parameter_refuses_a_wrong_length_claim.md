@@ -16,7 +16,7 @@ uint64 measure(const uint8 *src, uint64 n)
 ```
 
 ```click
-import click::cstr;
+import click::c::string;
 
 verifying "cstr_at_value_parameter_refuses_a_wrong_length_claim.c";
 
@@ -30,12 +30,9 @@ uint64 measure(const uint8* src, uint64 n) {
     views cstr_at(src, n);
     requires n < 1000u64;
     ensures result == n + 1u64;
-} by {
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: unclosed goal: result == (n + 1u64)
+fail: unclosed goal: to_integer(result) == (to_integer(n) + to_integer(1u64))
 ```

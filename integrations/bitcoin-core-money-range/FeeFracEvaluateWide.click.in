@@ -15,46 +15,45 @@ int64 FeeFrac::EvaluateFee<@INSTANCE@>(int32 at_size) const {
     ensures @CALLER_BOUND_1@;
     ensures @CALLER_BOUND_2@;
 } by {
-    have 1 <= this->size by { arithmetic() using { this->size > 0; } }
-    have at_size <= 2147483647 by { arithmetic() using { at_size <= this->size; this->size <= 2147483647; } }
-    apply(int32_less_equal_to_integer(0, at_size));
-    apply(int32_less_equal_to_integer(at_size, this->size));
-    apply(int32_less_equal_to_integer(at_size, 2147483647));
-    have -2147483648 <= to_integer(at_size) by { arithmetic() using { 0 <= to_integer(at_size); } }
-    apply(integer_scaled_product_bounds(to_integer(this->fee), to_integer(at_size), to_integer(this->size), -9223372036854775808, 9223372036854775807));
-    step(); step(); step(); step();
-    let { result: denominator } = step();
-    step();
-    let { result: product } = step(FeeFrac::Mul(this->fee, at_size), { });
+    have 1 <= this->size by {
+        apply(integer::lt_step_le(0, to_integer(this->size)));
+        close();
+    }
+    have at_size <= 2147483647 by { deduce(at_size <= this->size, this->size <= 2147483647); }
+    have -2147483648 <= to_integer(at_size) by { deduce(0 <= to_integer(at_size)); }
+    apply(integer::scaled_product_bounds(to_integer(this->fee), to_integer(at_size), to_integer(this->size), -9223372036854775808, 9223372036854775807));
+    step_until(call(0).entry);
+    mark denominator;
+    let { result: product } = step(FeeFrac::Mul, { });
     have -9223372036854775808 * to_integer(this->size) <= to_integer(product) by {
-        rewrite(to_integer(product) == to_integer(this->fee) * to_integer(at_size));
-        assumption();
+        rewrite(to_integer(product), to_integer(this->fee) * to_integer(at_size));
+        close();
     }
     have to_integer(product) <= 9223372036854775807 * to_integer(this->size) by {
-        rewrite(to_integer(product) == to_integer(this->fee) * to_integer(at_size));
-        assumption();
+        rewrite(to_integer(product), to_integer(this->fee) * to_integer(at_size));
+        close();
     }
-    step();
-    let { result: rounded } = step(FeeFrac::Div(product, denominator, @ROUND@), { });
-    execute();
+    step_until(call(1).entry);
+    let { result: rounded } = step(FeeFrac::Div, { });
+    step_until(function.exit);
     have @DIV_BOUND_1@;
     have @DIV_BOUND_2@;
     have to_integer(result) == to_integer(rounded);
     have to_integer(this->fee) * to_integer(at_size) == to_integer(product);
-    have to_integer(this->size) == to_integer(denominator);
+    have to_integer(this->size) == to_integer(at(denominator, this->size));
     have @CALLER_BOUND_1@ by {
-        rewrite(to_integer(result) == to_integer(rounded));
-        rewrite(to_integer(this->size) == to_integer(denominator));
-        rewrite(to_integer(this->fee) * to_integer(at_size) == to_integer(product));
-        assumption();
+        rewrite(to_integer(result), to_integer(rounded));
+        rewrite(to_integer(this->size), to_integer(at(denominator, this->size)));
+        rewrite(to_integer(this->fee) * to_integer(at_size), to_integer(product));
+        close();
     }
     have @CALLER_BOUND_2@ by {
-        rewrite(to_integer(result) == to_integer(rounded));
-        rewrite(to_integer(this->size) == to_integer(denominator));
-        rewrite(to_integer(this->fee) * to_integer(at_size) == to_integer(product));
-        assumption();
+        rewrite(to_integer(result), to_integer(rounded));
+        rewrite(to_integer(this->size), to_integer(at(denominator, this->size)));
+        rewrite(to_integer(this->fee) * to_integer(at_size), to_integer(product));
+        close();
     }
-    simp();
+    close();
 }
 int64 FeeFrac::EvaluateFee@MODE@(int32 at_size) const {
     views this->fee;
@@ -72,4 +71,4 @@ int64 FeeFrac::EvaluateFee@MODE@(int32 at_size) const {
     ensures to_integer(result) <= 9223372036854775807;
     ensures @CALLER_BOUND_1@;
     ensures @CALLER_BOUND_2@;
-} by { execute(); simp(); }
+}

@@ -1,94 +1,116 @@
 use super::*;
 
-fn local_pointer() -> Pointer {
-    Pointer {
-        block: PointerBlock::Concrete("local:caller:x".to_string()),
-        offset: PointerOffsetTerm::Constant(0),
-    }
+fn local_pointer() -> Address {
+    Address::new(
+        AddressBase::Concrete("local:caller:x".to_string()),
+        AddressOffset::constant(0),
+    )
 }
 
-fn owned_cell_spec() -> CResourceSpec {
-    CResourceSpec::owned_memory(CMemorySegment::new(
-        c_variable("p"),
-        c_int32_literal(0),
-        c_int32_literal(1),
+fn owned_cell_spec() -> ResourceSpec {
+    ResourceSpec::owned_memory(MemorySegment::new(
+        crate::kernel::program_expression::variable("p"),
+        crate::kernel::program_expression::int32_literal(0),
+        crate::kernel::program_expression::int32_literal(1),
     ))
 }
 
-fn caller_state(pointer: &Pointer) -> CState {
-    let resources = ResourceContext::new().unchecked_with_fact(CResourceFact::own(
-        CResource::Memory(CMemoryRange::new(
-            pointer.clone(),
-            Bitvector32Term::Constant(0),
-            Bitvector32Term::Constant(1),
-        )),
-    ));
-    CState::new()
+fn uninitialized_cell_spec() -> ResourceSpec {
+    ResourceSpec::owned_memory(
+        MemorySegment::new(
+            crate::kernel::program_expression::variable("p"),
+            crate::kernel::program_expression::int32_literal(0),
+            crate::kernel::program_expression::int32_literal(1),
+        )
+        .with_uninitialized(true),
+    )
+}
+
+fn caller_state(pointer: &Address) -> ExecutionState {
+    let resources =
+        ResourceContext::new().unchecked_with_fact(ResourceFact::own(Resource::Memory(
+            crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, 1),
+        )));
+    ExecutionState::new()
         .with_population_creation_tracking()
-        .with_memory(CMemory::new().with_block(pointer.block.clone(), 4))
+        .with_memory(SymbolicMemory::new().with_block(pointer.base.clone(), 4))
         .with_resource_context(resources)
 }
 
-fn apply(function: CFunction, state: &CState, pointer: &Pointer) -> Vec<CFunctionPath> {
+fn apply(
+    function: ProgramFunction,
+    state: &ExecutionState,
+    pointer: &Address,
+) -> Vec<FunctionPath> {
     let environment =
-        CExecutionEnvironment::new().with_verified_function_rule(CVerifiedFunctionRule {
+        ExecutionEnvironment::new().with_verified_function_rule(VerifiedFunctionRule {
             pointer_result: None,
             function: function.clone(),
-            loop_semantics: CLoopSemantics::Verify,
+            descent_completion: None,
+            concrete_loop_exits: None,
+            loop_semantics: LoopSemantics::Verify,
             checked_callees: None,
             applied_tactics: Default::default(),
         });
-    execute_c_function_call_paths(
+    execute_program_function_call_paths(
         state,
         &function,
-        &[c_pointer_value(pointer.clone())],
+        &[crate::kernel::program_expression::pointer_value(
+            pointer.clone(),
+        )],
         &PureFactContext::new(),
-        CExecutionContext::apply_verified_rules(&environment),
+        ExecutionContext::apply_verified_rules(&environment),
         &mut ExecutionBudget::new(),
     )
     .expect("verified call should execute")
 }
 
 #[test]
-fn owned_read_does_not_treat_ownership_as_initialization() {
+fn an_owning_call_requires_the_caller_to_initialize_the_range() {
     let pointer = local_pointer();
-    let function = c_function(
-        CType::Int32,
+    let function = program_function(
+        ProgramType::Int32,
         "read_owned",
-        vec![c_parameter("p", CType::Int32Pointer)],
-        c_return(c_index(c_variable("p"), c_int32_literal(0))),
+        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        program_return(crate::kernel::program_expression::index(
+            crate::kernel::program_expression::variable("p"),
+            crate::kernel::program_expression::int32_literal(0),
+        )),
     )
     .with_resource_summary(vec![owned_cell_spec()], Vec::new());
     let paths = apply(function, &caller_state(&pointer), &pointer);
     assert!(matches!(
         paths.as_slice(),
-        [CFunctionPath {
-            outcome: CFunctionOutcome::UndefinedBehavior(CUndefinedBehavior::UninitializedRead),
+        [FunctionPath {
+            outcome: FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(message)),
             ..
-        }]
+        }] if message.contains("holds its range as initialized")
     ));
 }
 
 #[test]
 fn owned_write_keeps_an_uninitialized_output_writable() {
     let pointer = local_pointer();
-    let function = c_function(
-        CType::Void,
+    let function = program_function(
+        ProgramType::Void,
         "write_owned",
-        vec![c_parameter("p", CType::Int32Pointer)],
-        c_store(
-            c_index(c_variable("p"), c_int32_literal(0)),
-            c_int32_literal(7),
+        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        program_store(
+            crate::kernel::program_expression::index(
+                crate::kernel::program_expression::variable("p"),
+                crate::kernel::program_expression::int32_literal(0),
+            ),
+            crate::kernel::program_expression::int32_literal(7),
         ),
     )
-    .with_resource_summary(vec![owned_cell_spec()], Vec::new())
+    .with_resource_summary(vec![uninitialized_cell_spec()], Vec::new())
     .with_contract(
         Vec::new(),
         Vec::new(),
-        vec![CMemorySegment::new(
-            c_variable("p"),
-            c_int32_literal(0),
-            c_int32_literal(1),
+        vec![MemorySegment::new(
+            crate::kernel::program_expression::variable("p"),
+            crate::kernel::program_expression::int32_literal(0),
+            crate::kernel::program_expression::int32_literal(1),
         )],
         Vec::new(),
         true,
@@ -96,9 +118,101 @@ fn owned_write_keeps_an_uninitialized_output_writable() {
     let paths = apply(function, &caller_state(&pointer), &pointer);
     assert!(matches!(
         paths.as_slice(),
-        [CFunctionPath {
-            outcome: CFunctionOutcome::Return { .. },
+        [FunctionPath {
+            outcome: FunctionOutcome::Return { .. },
             ..
         }]
     ));
+}
+
+fn aliased_byte_output_fixture(
+    size: u32,
+    initialized_output: bool,
+) -> (ExecutionState, ProgramFunction, PureFactContext, Address) {
+    let word = SymbolicMemory::local_pointer("output-word");
+    let alias = Address::symbolic(Variable(987_000));
+    let mut memory =
+        SymbolicMemory::new().with_declared_scalar_block(word.base.clone(), 4, ProgramType::UInt32);
+    let mut assumptions = PureFactContext::new();
+    let mut previous = alias.clone();
+    for i in 0..size {
+        let next = Address::symbolic(Variable(987_001 + u64::from(i)));
+        assumptions = assumptions.assume_condition_field(
+            StoredConditionTerm::address_equal(&previous, &next.clone()),
+            true,
+        );
+        previous = next;
+        memory = memory.with_block(format!("unrelated-output-{i}"), 4);
+    }
+    assumptions = assumptions.assume_condition_field(
+        StoredConditionTerm::address_equal(&previous, &word.clone()),
+        true,
+    );
+    let segment = MemorySegment::new(
+        crate::kernel::program_expression::variable("p"),
+        crate::kernel::program_expression::int32_literal(0),
+        crate::kernel::program_expression::int32_literal(4),
+    )
+    .with_element_width(1);
+    let function = program_function(
+        ProgramType::Void,
+        "fill_alias",
+        vec![program_parameter("p", ProgramType::UInt8Pointer)],
+        ProgramStatement::Skip,
+    )
+    .with_resource_summary(
+        vec![
+            ResourceSpec::owned_memory(segment.clone().with_uninitialized(true))
+                .with_role(ResourceTransferRole::Consume),
+        ],
+        vec![
+            ResourceSpec::owned_memory(segment.with_uninitialized(!initialized_output))
+                .with_role(ResourceTransferRole::Produce),
+        ],
+    );
+    let state = ExecutionState::new().with_memory(memory).with_local(
+        "p",
+        ProgramValue::typed_pointer(alias, ProgramType::UInt8Pointer),
+    );
+    (state, function, assumptions, word)
+}
+
+#[test]
+fn byte_output_initializes_the_concrete_storage_held_through_an_alias() {
+    let _session = crate::kernel::VerificationSession::enter();
+    for initialized in [false, true] {
+        let (state, function, assumptions, word) = aliased_byte_output_fixture(8, initialized);
+        // This producer receives post-havoc memory. It records initialization
+        // only for initialized outputs; call-level stale-word controls exercise
+        // the earlier invalidation of the caller's previous contents.
+        let mut facts = ExecutionFacts::new();
+        let mut budget = ExecutionBudget::new();
+        budget.install_program_byte_order(ByteOrder::Little);
+        let mut post_state = state.clone();
+        let (_, words, _) = initialize_produced_memory(
+            &state,
+            &state,
+            function.contract_interface(),
+            &mut post_state,
+            &assumptions,
+            &mut budget,
+            false,
+        )
+        .unwrap()
+        .unwrap();
+        // The call's exit takes the staged initialization; the produced
+        // words' equations are made there.
+        post_state.complete_staged_memory();
+        produced_word_equations(&post_state, &words, &mut facts, &budget);
+        assert_eq!(
+            post_state.memory().has_initialized_bytes_at(&word, 4),
+            initialized
+        );
+        assert_eq!(facts.len(), usize::from(initialized));
+    }
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../scaling_tests/kernel/functions/verified_call_initialization_tests.rs");
 }

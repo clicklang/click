@@ -45,11 +45,10 @@ int32 grid(int32 m, int32 n) {
         invariant i >= 0;
         invariant i <= m;
         invariant result == 0;
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             step();
             step();
-            close_invariants();
         }
     }
     step();
@@ -58,15 +57,14 @@ int32 grid(int32 m, int32 n) {
         invariant i >= 0;
         invariant i <= n;
         invariant result == 0;
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             step();
             step();
-            close_invariants();
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 

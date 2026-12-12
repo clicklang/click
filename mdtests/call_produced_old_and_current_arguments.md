@@ -21,12 +21,13 @@ void split(struct box* p, int32* q) {
     produces t: cell(old(p->child));
     produces u: cell(p->child);
     ensures p->child == q;
+    ensures defined(p->child);
 } by {
     unfold(h);
     let t = fold(cell(p->child), { model: Model::Empty });
-    execute();
+    step_until(function.exit);
     let u = fold(cell(p->child), { model: Model::Empty });
-    simp();
+    close();
 }
 void caller(struct box* p, int32* q) {
     consumes h: holder(p);
@@ -36,7 +37,6 @@ void caller(struct box* p, int32* q) {
     ensures p->child == q;
 } by {
     let { t: t, u: u } = step(split, { h: h });
-    execute(); simp();
 }
 ```
 

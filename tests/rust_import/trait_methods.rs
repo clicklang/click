@@ -1,6 +1,8 @@
 use super::*;
 
 const SIDECAR: &str = include_str!("../../design/charon-trial/trait-methods/shapes.click");
+const INTERFACE: &str =
+    include_str!("../../design/charon-trial/trait-methods/shape.interface.click");
 
 fn trait_methods_project() -> Project {
     let p = Project::from_fixture("design/charon-trial/trait-methods");
@@ -14,11 +16,15 @@ fn trait_methods_project() -> Project {
 // establishes, and must accept every call it allows. The interface reads nothing
 // through `self`, whose type it does not know.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn charon_trait_method_implementations_refine_their_interface() {
     let p = trait_methods_project();
     let prepared = p.prepared().unwrap();
-    C0VerificationSession::new_program_prepared(SIDECAR, &prepared)
+    let path = p.root.join("borrow.click");
+    let interface_path = p.root.join("shape.interface.click");
+    let project = click::cli::read_click_project(&path, SIDECAR).unwrap();
+    click::surface::verify_program_prepared_project(&project, &prepared)
         .unwrap_or_else(|error| panic!("{error:?}"));
     // Keep the original full positive check. Select complete function
     // proofs for local failures; declaration/interface boundary cases
@@ -29,10 +35,10 @@ fn charon_trait_method_implementations_refine_their_interface() {
         (
             Some("impl trait_methods::Shape for trait_methods::Square {\n    fn area("),
             &[(
-                "        ensures scale < result and result <= 3001;\n    }\n    fn twice",
-                "        ensures scale < result and result <= 2000;\n    }\n    fn twice",
+                "        ensures scale < result and result <= 3001;\n    }\n}",
+                "        ensures scale < result and result <= 2000;\n    }\n}",
             )][..],
-            "`<trait_methods::Square as trait_methods::Shape>::area.interface_ensures_0`",
+            "inherited ensures clause from `trait_methods::Shape::area`",
         ),
         // An implementation that refuses a call the interface allows.
         (
@@ -51,7 +57,7 @@ fn charon_trait_method_implementations_refine_their_interface() {
                 "fn trait_methods::through_dyn(scale: i32) -> i32 {\n    requires 0 <= scale and scale <= 1000;\n    ensures scale < result;",
                 "fn trait_methods::through_dyn(scale: i32) -> i32 {\n    requires 0 <= scale and scale <= 1000;\n    ensures result == scale + scale + 1;",
             )][..],
-            "trait_methods::through_dyn.ensures_0",
+            "(in trait_methods::through_dyn)`",
         ),
         // Without an interface for `area`, a call through the trait has no
         // contract.
@@ -74,24 +80,33 @@ fn charon_trait_method_implementations_refine_their_interface() {
         (
             None,
             &[(
-                "        ensures scale < result and result <= 3001;\n    }\n    fn twice",
-                "        ensures scale < result and result <= 3001;\n        ensures self.side == 3;\n    }\n    fn twice",
+                "        ensures scale < result and result <= 3001;\n    }\n}",
+                "        ensures scale < result and result <= 3001;\n        ensures self.side == 3;\n    }\n}",
             )][..],
             "a trait method's interface reads nothing through `self`",
         ),
         (
             None,
             &[(
-                "        ensures scale < result and result <= 3001;\n    }\n    fn twice",
-                "        views self.side;\n        ensures scale < result and result <= 3001;\n    }\n    fn twice",
+                "        ensures scale < result and result <= 3001;\n    }\n}",
+                "        views self.side;\n        ensures scale < result and result <= 3001;\n    }\n}",
             )][..],
             "a trait method's interface holds no resources",
+        ),
+        // An interface cannot select a program proof through a trait block.
+        (
+            None,
+            &[(
+                "        ensures scale < result and result <= 3001;\n    }\n}",
+                "        ensures scale < result and result <= 3001;\n    } by { close(); }\n}",
+            )][..],
+            "external function contracts cannot carry proof or decreases clauses",
         ),
         // An implementation must be verified against its own contract.
         (
             None,
             &[(
-                "impl trait_methods::Shape for trait_methods::Circle {\n    fn area(&self, scale: i32) -> i32 {\n        ensures result == scale + scale + 1;\n    } by { execute(); simp(); }\n    fn twice(&self, scale: i32) -> i32 {\n        ensures result == scale + 3;\n    } by { execute(); simp(); }\n}\n",
+                "impl trait_methods::Shape for trait_methods::Circle {\n    fn area(&self, scale: i32) -> i32 {\n        ensures result == scale + scale + 1;\n    }\n    fn twice(&self, scale: i32) -> i32 {\n        ensures result == scale + 3;\n    }\n}\n",
                 "",
             )][..],
             "`<trait_methods::Circle as trait_methods::Shape>::area` implements the trait method interface `trait_methods::Shape::area` but has no contract",
@@ -111,15 +126,15 @@ fn charon_trait_method_implementations_refine_their_interface() {
         (
             None,
             &[(
-                "        ensures result <= 6002;\n    } by { execute(); simp(); }\n}",
-                "        ensures result <= 5000;\n    } by { execute(); simp(); }\n}",
+                "        ensures result <= 6002;\n    } by {",
+                "        ensures result <= 5000;\n    } by {",
             )][..],
-            "trait_methods::Shape::twice.ensures_0",
+            "(in trait_methods::Shape::twice)`",
         ),
         // An override of a default method inherits its contract and must
         // accept every call it allows.
         (
-            Some("ensures result == scale + 3;\n    } by "),
+            None,
             &[(
                 "    fn twice(&self, scale: i32) -> i32 {\n        ensures result == scale + 3;",
                 "    fn twice(&self, scale: i32) -> i32 {\n        requires 0 <= scale and scale <= 10;\n        ensures result == scale + 3;",
@@ -134,43 +149,61 @@ fn charon_trait_method_implementations_refine_their_interface() {
                 "fn trait_methods::direct_default(scale: i32) -> i32 {\n    requires 0 <= scale and scale <= 1000;\n    ensures result <= 6002;",
                 "fn trait_methods::direct_default(scale: i32) -> i32 {\n    requires 0 <= scale and scale <= 1000;\n    ensures result <= 6001;",
             )][..],
-            "trait_methods::direct_default.ensures_0",
+            "(in trait_methods::direct_default)`",
         ),
     ] {
-        let mut invalid = SIDECAR.to_string();
+        let mut sidecar = SIDECAR.to_string();
+        let mut interface = INTERFACE.to_string();
         for (before, after) in edits {
-            assert!(invalid.contains(before), "{before}");
-            invalid = invalid.replacen(before, after, 1);
+            let source = if interface.contains(before) {
+                &mut interface
+            } else {
+                &mut sidecar
+            };
+            assert!(source.contains(before), "{before}");
+            *source = source.replacen(before, after, 1);
         }
-        let error = if let Some(head) = head {
-            verify_rust_proof_after(&invalid, &prepared, head)
-                .expect_err("an implementation or call the interface does not justify must fail")
+        fs::write(&interface_path, interface).unwrap();
+        let project = click::cli::read_click_project(&path, &sidecar).unwrap();
+        let result = if let Some(head) = head {
+            let start = sidecar.find(head).unwrap() + head.len();
+            let offset = start + sidecar[start..].find('{').unwrap();
+            let prefix = &sidecar[..offset];
+            let line = prefix.bytes().filter(|&byte| byte == b'\n').count() + 1;
+            let column = prefix.rsplit('\n').next().unwrap().len() + 1;
+            click::surface::verify_project_at(
+                &project,
+                &click::surface::ProgramInputs::program(&prepared),
+                line,
+                column,
+            )
         } else {
-            C0VerificationSession::new_program_prepared(&invalid, &prepared)
-                .err()
-                .expect("an implementation or call the interface does not justify must fail")
+            click::surface::verify_program_prepared_project(&project, &prepared)
         };
+        let error =
+            result.expect_err("an implementation or call the interface does not justify must fail");
         let rendered = format!("{error:?} {error}");
         let rendered = click::languages::rust::names::display_rust_names(&rendered);
         assert!(rendered.contains(expected), "{rendered}");
     }
 }
 
+#[cfg(not(feature = "fast-gate"))]
 #[test]
 #[ignore = "nightly: 15s in the parallel gate"]
 fn charon_trait_methods_tools_recheck_expanded_certificates() {
     let p = trait_methods_project();
-    for command in ["profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
     for claim in [
-        "__rust_q_I13_trait_methods_I5_total.contract",
-        "__rust_q_I13_trait_methods_I7_dynamic.contract",
-        "<trait_methods::Circle as trait_methods::Shape>::area.contract",
-        "trait_methods::Shape::twice.contract",
-        "<trait_methods::Circle as trait_methods::Shape>::twice.contract",
+        "fn trait_methods::total<T: trait_methods::Shape>(shape: &T, scale: i32) -> i32 {\n    requires 0 <= scale and scale <= 1000;\n    ‸ensures scale < result and result <= 3001;",
+        "fn trait_methods::dynamic(shape: &dyn trait_methods::Shape, scale: i32) -> i32 {\n    requires 0 <= scale and scale <= 1000;\n    ‸ensures scale < result and result <= 3001;",
+        "ensures result == factor + 1;",
+        "fn trait_methods::direct_default(scale: i32) -> i32 {\n    requires 0 <= scale and scale <= 1000;\n    ‸ensures result <= 6002;",
+        "fn twice(&self, scale: i32) -> i32 {\n        requires 0 <= scale and scale <= 1000;\n        ensures result <= 6002;\n    } ‸by {",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
 }

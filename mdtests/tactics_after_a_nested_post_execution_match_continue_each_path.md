@@ -1,6 +1,7 @@
-# Tactics after a nested post-execution `match` continue each path
+# A nested terminal match closes each return path in its own arm
 
-A `match` nested in a post-execution `if` arm is decided per outcome path, so it does not fork a shared proof state: a tactic written after it in the same arm continues each path after that path's `match` arm. Here the arms establish facts and the trailing `simp()` closes the claims.
+Each constructor arm proves its equation and finishes the current return
+proof. The enclosing proof `if` has its own else arm.
 
 ```c filename=tactics_after_a_nested_post_execution_match_continue_each_path.c
 int read(int* p) { return *p; }
@@ -21,16 +22,15 @@ int read(int* p) {
     ensures result == p[0];
     ensures c.model == old(c.model);
 } by {
-    execute();
+    step_until(function.exit);
     if (result > 0) {
         match old(c.model) {
-            Tri::Zero => { have old(c.model) == Tri::Zero; },
-            Tri::One => { have old(c.model) == Tri::One; },
-            Tri::Other(value) => { have old(c.model) == Tri::Other(value); },
+            Tri::Zero => { have old(c.model) == Tri::Zero; close(); },
+            Tri::One => { have old(c.model) == Tri::One; close(); },
+            Tri::Other(value) => { have old(c.model) == Tri::Other(value); close(); },
         }
-        simp();
     } else {
-        simp();
+        close();
     }
 }
 ```

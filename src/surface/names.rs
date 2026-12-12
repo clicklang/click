@@ -58,11 +58,13 @@ pub(super) fn top_level_declarations(tokens: &[Token]) -> Vec<TopLevelDeclaratio
             }
             Token::Ident(word) if depth == 0 => {
                 let kind = match word.as_str() {
-                    "theorem" => DeclarationKind::Theorem,
+                    // A library `axiom` is cited as a theorem is.
+                    "theorem" | "axiom" => DeclarationKind::Theorem,
                     "function" => DeclarationKind::Function,
                     "predicate" => DeclarationKind::Predicate,
                     "resource" => DeclarationKind::Resource,
-                    "enum" => DeclarationKind::Enum,
+                    // `spec enum Name` and a library primitive `type Name`.
+                    "enum" | "type" => DeclarationKind::Enum,
                     "tactic" => DeclarationKind::Tactic,
                     // `extern <return type> name(...)`: the name precedes the
                     // parameter list. A member such as `V::length` declares no
@@ -100,6 +102,23 @@ pub(super) fn top_level_declarations(tokens: &[Token]) -> Vec<TopLevelDeclaratio
     declarations
 }
 
+/// Each Click library module's tokens, read once per process for the tables
+/// below. Each table once tokenized the whole library itself, so every
+/// process tokenized it four times, the parse included.
+fn library_tokens() -> &'static [(&'static str, Vec<Token>)] {
+    static TOKENS: std::sync::OnceLock<Vec<(&'static str, Vec<Token>)>> =
+        std::sync::OnceLock::new();
+    TOKENS.get_or_init(|| {
+        super::CLICK_LIBRARY_MODULES
+            .iter()
+            .filter_map(|(identity, source)| {
+                let (tokens, _) = tokenizer::tokenize(source, None).ok()?;
+                Some((*identity, tokens))
+            })
+            .collect()
+    })
+}
+
 /// The top-level declarations of each Click library module, read from its
 /// tokens once per process. The library's parsed declarations are not used:
 /// library modules are themselves parsed through this resolution.
@@ -107,14 +126,113 @@ pub(super) fn library_declarations() -> &'static BTreeMap<&'static str, Vec<TopL
     static DECLARATIONS: std::sync::OnceLock<BTreeMap<&'static str, Vec<TopLevelDeclaration>>> =
         std::sync::OnceLock::new();
     DECLARATIONS.get_or_init(|| {
-        super::CLICK_LIBRARY_MODULES
+        library_tokens()
             .iter()
-            .filter_map(|(identity, source)| {
-                let (tokens, _) = tokenizer::tokenize(source, None).ok()?;
-                Some((*identity, top_level_declarations(&tokens)))
-            })
+            .map(|(identity, tokens)| (*identity, top_level_declarations(tokens)))
             .collect()
     })
+}
+
+/// The positions of the `Integer` parameters of each Click library function
+/// and theorem that has any, by the name a reference to it resolves to.
+/// Read from the library's tokens once per process.
+pub(super) fn library_integer_parameters() -> &'static BTreeMap<String, Vec<usize>> {
+    static POSITIONS: std::sync::OnceLock<BTreeMap<String, Vec<usize>>> =
+        std::sync::OnceLock::new();
+    POSITIONS.get_or_init(|| {
+        let mut positions = BTreeMap::new();
+        for (identity, tokens) in library_tokens() {
+            for declaration in top_level_declarations(tokens) {
+                if !matches!(
+                    declaration.kind,
+                    DeclarationKind::Function | DeclarationKind::Theorem
+                ) {
+                    continue;
+                }
+                if let Some(integers) =
+                    super::parser::written_integer_parameters(tokens, declaration.at + 1)
+                {
+                    positions.insert(resolved_name(identity, &declaration.name), integers);
+                }
+            }
+        }
+        positions
+    })
+}
+
+/// The Click library functions whose declared result is a pointer, by the
+/// name a reference to each resolves to: a call of one is a pointer operand.
+/// Read from the library's tokens once per process.
+pub(super) fn library_pointer_result_functions() -> &'static BTreeSet<String> {
+    static FUNCTIONS: std::sync::OnceLock<BTreeSet<String>> = std::sync::OnceLock::new();
+    FUNCTIONS.get_or_init(|| {
+        let mut functions = BTreeSet::new();
+        for (identity, tokens) in library_tokens() {
+            for declaration in top_level_declarations(tokens) {
+                if declaration.kind == DeclarationKind::Function
+                    && declares_pointer_result(tokens, declaration.at + 1)
+                {
+                    functions.insert(resolved_name(identity, &declaration.name));
+                }
+            }
+        }
+        functions
+    })
+}
+
+/// The method names that are a Click library function returning a pointer,
+/// such as `as_ptr`: a method call of one is a pointer operand, whatever
+/// its receiver, since a library type's methods are its library functions.
+pub(super) fn library_pointer_result_methods() -> &'static BTreeSet<&'static str> {
+    static METHODS: std::sync::OnceLock<BTreeSet<&'static str>> = std::sync::OnceLock::new();
+    METHODS.get_or_init(|| {
+        library_pointer_result_functions()
+            .iter()
+            .filter_map(|name| name.rsplit("::").next())
+            .collect()
+    })
+}
+
+/// Whether the pure function whose type parameters or parameter list start
+/// at `start` declares a pointer result: `-> T*`, `-> uint8*`,
+/// `-> struct node*`, or Rust's `-> *const u8`.
+pub(super) fn declares_pointer_result(tokens: &[Token], start: usize) -> bool {
+    let mut at = start;
+    if tokens.get(at) == Some(&Token::LessThan) {
+        let Some(close) = tokens[at..]
+            .iter()
+            .position(|token| *token == Token::GreaterThan)
+        else {
+            return false;
+        };
+        at += close + 1;
+    }
+    if tokens.get(at) != Some(&Token::LParen) {
+        return false;
+    }
+    let mut depth = 0usize;
+    let mut close = None;
+    for (index, token) in tokens.iter().enumerate().skip(at) {
+        match token {
+            Token::LParen => depth += 1,
+            Token::RParen => {
+                depth -= 1;
+                if depth == 0 {
+                    close = Some(index);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let Some(close) = close else {
+        return false;
+    };
+    tokens.get(close + 1) == Some(&Token::Arrow)
+        && tokens[close + 2..]
+            .iter()
+            .take_while(|token| !matches!(token, Token::LBrace | Token::Semicolon))
+            .any(|token| *token == Token::Star)
 }
 
 /// The names a library module declares of the kinds `kinds`.
@@ -153,8 +271,10 @@ fn library_declaration_names() -> &'static BTreeMap<&'static str, BTreeSet<Strin
 /// Each Click library theorem's bare name and its qualified identity,
 /// `click::module::name`, which the verifier uses for it: a file theorem of
 /// the same name is a different theorem, and built-in tactics name library
-/// theorems by this identity.
-pub(in crate::surface) fn library_theorem_identities() -> &'static BTreeMap<String, String> {
+/// theorems by this identity. A bare name two modules declare keeps the
+/// later module's identity; tests use it for names declared once.
+#[cfg(test)]
+fn library_theorem_identities() -> &'static BTreeMap<String, String> {
     static THEOREMS: std::sync::OnceLock<BTreeMap<String, String>> = std::sync::OnceLock::new();
     THEOREMS.get_or_init(|| {
         let mut theorems = BTreeMap::new();
@@ -172,37 +292,63 @@ pub(in crate::surface) fn library_theorem_identities() -> &'static BTreeMap<Stri
 /// theorems, have qualified verifier identities. A module joins when its
 /// names drop their prefixes and its uses move to paths.
 const QUALIFIED_MODULES: &[&str] = &[
+    "library/separation.click",
     "library/nat.click",
     "library/list.click",
     "library/bytes.click",
-    "library/cstr.click",
+    "library/c/string.interface.click",
     "library/permutation.click",
-    "library/format.click",
+    "library/integer.click",
+    "library/float_order.click",
+    "library/c/stdio.click",
+    "library/rust/i8.click",
+    "library/rust/i16.click",
+    "library/rust/i32.click",
+    "library/rust/i64.click",
+    "library/rust/isize.click",
+    "library/rust/u8.click",
+    "library/rust/u16.click",
+    "library/rust/u32.click",
+    "library/rust/u64.click",
+    "library/rust/usize.click",
+    "library/rust/option.click",
+    "library/rust/result.click",
+    "library/rust/vec.click",
+    "library/rust/slice.click",
+    "library/rust/str.click",
 ];
-
-/// The qualified identity a bare theorem citation names: a library theorem
-/// of a module that still accepts bare citations. A theorem of a qualified
-/// module is cited by its path, joined before parsing, or after a selective
-/// import, which the parser resolves.
-pub(in crate::surface) fn bare_theorem_citation(name: &str) -> Option<&'static String> {
-    let identity = library_theorem_identities().get(name)?;
-    let qualified = QUALIFIED_MODULES.iter().any(|module| {
-        identity
-            .strip_prefix(&crate::surface::library_module_path(module))
-            .is_some_and(|rest| rest.starts_with("::"))
-    });
-    (!qualified).then_some(identity)
-}
 
 /// Whether the library declaration `name` in module `identity` is known to
 /// the verifier by its qualified identity.
 pub(in crate::surface) fn is_qualified_declaration(identity: &str, name: &str) -> bool {
-    let path = crate::surface::library_module_path(identity);
-    library_theorem_identities().get(name) == Some(&format!("{path}::{name}"))
+    library_theorem_names()
+        .get(identity)
+        .is_some_and(|names| names.contains(name))
         || (QUALIFIED_MODULES.contains(&identity)
             && library_functions_and_predicates()
                 .get(identity)
                 .is_some_and(|names| names.contains(name)))
+}
+
+/// The theorems of each Click library module. Every library theorem has a
+/// qualified identity, so two modules may declare theorems of one bare name
+/// (`u32::multiply_to_integer` and `usize::multiply_to_integer`).
+fn library_theorem_names() -> &'static BTreeMap<&'static str, BTreeSet<String>> {
+    static NAMES: std::sync::OnceLock<BTreeMap<&'static str, BTreeSet<String>>> =
+        std::sync::OnceLock::new();
+    NAMES.get_or_init(|| {
+        library_declarations()
+            .keys()
+            .map(|identity| {
+                (
+                    *identity,
+                    library_names_of(identity, &[DeclarationKind::Theorem])
+                        .map(str::to_string)
+                        .collect(),
+                )
+            })
+            .collect()
+    })
 }
 
 /// The pure functions and predicates of each Click library module. Types,
@@ -264,12 +410,17 @@ fn module_identity_of_file(file: &str) -> Option<&'static str> {
 }
 
 /// The `library/` identity of a module path such as `["c", "string"]`.
-fn module_identity(segments: &[&str]) -> Option<&'static str> {
-    let identity = format!("library/{}.click", segments.join("/"));
+pub(super) fn module_identity(segments: &[&str]) -> Option<&'static str> {
+    let identity = format!("library/{}", segments.join("/"));
     super::CLICK_LIBRARY_MODULES
         .iter()
         .map(|(module, _)| *module)
-        .find(|module| *module == identity)
+        .find(|module| {
+            module
+                .strip_suffix(".interface.click")
+                .or_else(|| module.strip_suffix(".click"))
+                == Some(identity.as_str())
+        })
 }
 
 /// Rewrites each qualified library name to the declaration it names, and
@@ -381,9 +532,32 @@ pub(super) fn resolve_library_paths(
 fn short_module_name(identity: &str) -> &str {
     identity
         .strip_prefix("library/")
-        .and_then(|path| path.strip_suffix(".click"))
+        .and_then(|path| {
+            path.strip_suffix(".interface.click")
+                .or_else(|| path.strip_suffix(".click"))
+        })
         .and_then(|path| path.rsplit('/').next())
         .unwrap_or(identity)
+}
+
+/// Names that an inferred source alias must not shadow.
+pub(super) fn is_library_qualifier(name: &str) -> bool {
+    static QUALIFIERS: std::sync::OnceLock<BTreeSet<String>> = std::sync::OnceLock::new();
+    QUALIFIERS
+        .get_or_init(|| {
+            library_declarations()
+                .iter()
+                .flat_map(|(identity, declarations)| {
+                    std::iter::once(short_module_name(identity).to_string()).chain(
+                        declarations
+                            .iter()
+                            .filter(|declaration| declaration.kind == DeclarationKind::Enum)
+                            .map(|declaration| declaration.name.clone()),
+                    )
+                })
+                .collect()
+        })
+        .contains(name)
 }
 
 /// What a qualified library name names.
@@ -407,7 +581,16 @@ fn library_path_at(
     let Some(Token::Ident(first)) = tokens.get(start) else {
         return Ok(None);
     };
-    if tokens.get(start + 1) != Some(&Token::ColonColon) {
+    // The tail of a longer path, `core::u32::min`, is no library path, and
+    // nor is the path a function head declares, `fn slice::len<T>(...)`: a
+    // Rust contract's path names the program's function, which may share a
+    // library module function's path.
+    if tokens.get(start + 1) != Some(&Token::ColonColon)
+        || start.checked_sub(1).is_some_and(|previous| {
+            matches!(&tokens[previous], Token::ColonColon)
+                || matches!(&tokens[previous], Token::Ident(word) if word == "fn")
+        })
+    {
         return Ok(None);
     }
     let mut segments = vec![first.as_str()];
@@ -496,6 +679,13 @@ fn path_error(positions: &[SourcePosition], index: usize, message: String) -> Cl
     .with_kind(ClickErrorKind::Syntax)
 }
 
+/// The library references as read in the file that supplied model clauses.
+#[derive(Clone, Debug)]
+pub(super) struct ReferenceScope {
+    selected: BTreeMap<String, String>,
+    written_paths: BTreeMap<SourcePosition, WrittenPath>,
+}
+
 /// A file's symbol table: the top-level declarations of the file and of the
 /// user modules it imports, and the library modules and selectively imported
 /// names in scope. Lowering resolves file-level names here, and source
@@ -508,15 +698,13 @@ pub(super) struct SymbolTable {
     selected: BTreeMap<String, String>,
     import_spans: BTreeMap<usize, usize>,
     own: Option<&'static str>,
-    /// Whether the file is a Click library module, whose bare theorem
-    /// citations name library theorems, its own included.
-    library_module: bool,
     /// Each declared name's kinds and origins. A name declared twice keeps
     /// both entries; validation refuses the duplicate.
     declared: BTreeMap<String, Vec<(DeclarationKind, DeclarationOrigin)>>,
     explicit_paths: BTreeSet<String>,
     /// The library paths joined into one token, by their first position.
     written_paths: BTreeMap<SourcePosition, WrittenPath>,
+    imported_reference_scopes: BTreeMap<String, std::sync::Arc<ReferenceScope>>,
 }
 
 impl SymbolTable {
@@ -641,10 +829,10 @@ impl SymbolTable {
             selected,
             import_spans,
             own,
-            library_module: file.is_some_and(|file| file.starts_with("library/")),
             declared,
             explicit_paths,
             written_paths: BTreeMap::new(),
+            imported_reference_scopes: BTreeMap::new(),
         })
     }
 
@@ -656,19 +844,45 @@ impl SymbolTable {
         name: String,
         position: &SourcePosition,
     ) -> Result<String, String> {
-        if let Some(path) = self.written_paths.get(position) {
+        let (selected, written_paths) = self
+            .imported_reference_scope(position)
+            .map_or((&self.selected, &self.written_paths), |scope| {
+                (&scope.selected, &scope.written_paths)
+            });
+        if let Some(path) = written_paths.get(position) {
             return match &path.refusal {
                 Some(refusal) => Err(refusal.clone()),
                 None => Ok(name),
             };
         }
-        Ok(self.selected.get(&name).cloned().unwrap_or(name))
+        Ok(selected.get(&name).cloned().unwrap_or(name))
+    }
+
+    pub(super) fn into_reference_scope(self) -> ReferenceScope {
+        ReferenceScope {
+            selected: self.selected,
+            written_paths: self.written_paths,
+        }
+    }
+
+    pub(super) fn import_reference_scopes(
+        &mut self,
+        scopes: &BTreeMap<String, std::sync::Arc<ReferenceScope>>,
+    ) {
+        self.imported_reference_scopes = scopes.clone();
+    }
+
+    fn imported_reference_scope(&self, position: &SourcePosition) -> Option<&ReferenceScope> {
+        self.imported_reference_scopes
+            .get(position.origin.as_ref()?.filename.as_ref())
+            .map(AsRef::as_ref)
     }
 
     /// How a library path joined at `position` was written, for a reader of
     /// C and C++ declaration names.
     pub(super) fn written_path(&self, position: &SourcePosition) -> Option<&str> {
-        self.written_paths
+        self.imported_reference_scope(position)
+            .map_or(&self.written_paths, |scope| &scope.written_paths)
             .get(position)
             .map(|path| path.written.as_str())
     }
@@ -737,14 +951,6 @@ impl SymbolTable {
             || library_pure_function_names().contains(name)
     }
 
-    pub(super) fn theorem_identity(&self, name: String) -> String {
-        if !self.library_module && self.declares(DeclarationKind::Theorem, &name) {
-            name
-        } else {
-            bare_theorem_citation(&name).cloned().unwrap_or(name)
-        }
-    }
-
     pub(super) fn for_source(source: &str) -> Result<Self, ClickError> {
         let (tokens, positions) = tokenizer::tokenize(source, None)?;
         Self::from_tokens(&tokens, &positions, None)
@@ -760,8 +966,8 @@ impl SymbolTable {
     /// The identity a Click reference written `spelling` names in this file,
     /// by the rules the parser applies: a path `click::m::x`, or `m::x` with
     /// `m` in scope, names the library declaration; a bare name reads a
-    /// selective import, then a theorem of this file or of an imported
-    /// module, then a library theorem cited bare. Spellings are chosen
+    /// selective import, else a declaration of this file or of an imported
+    /// module. Spellings are chosen
     /// ([`Self::spelling`]) by these rules and no others.
     pub(super) fn resolve(&self, spelling: &str) -> String {
         if let Some((module, name)) = spelling.rsplit_once("::") {
@@ -774,12 +980,10 @@ impl SymbolTable {
                 _ => spelling.to_string(),
             };
         }
-        self.theorem_identity(
-            self.selected
-                .get(spelling)
-                .cloned()
-                .unwrap_or_else(|| spelling.to_string()),
-        )
+        self.selected
+            .get(spelling)
+            .cloned()
+            .unwrap_or_else(|| spelling.to_string())
     }
 
     /// The shortest spelling of `path` that [`Self::resolve`] reads back as
@@ -805,11 +1009,46 @@ impl SymbolTable {
 }
 
 /// The qualified identity of the Click library theorem `name`: `name`
-/// itself when it is already qualified or names no library theorem. Built-in
-/// tactics name library theorems through this.
+/// itself when it is already qualified or names no library theorem.
+#[cfg(test)]
 pub(in crate::surface) fn library_theorem_identity(name: &str) -> String {
     library_theorem_identities()
         .get(name)
         .cloned()
         .unwrap_or_else(|| name.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A function head's path is the program's function, even where it is a
+    // library module function's path: the library's `extern fn
+    // slice::len<T>` models Rust's `<[T]>::len`, and its contract's
+    // `slice::len(s)` is the `click::rust::slice` function.
+    #[test]
+    fn a_function_head_path_is_not_a_library_path() {
+        let source = "import click::rust::slice; \
+                      extern fn slice::len<T>(s: Slice<T>) -> usize { ensures result == slice::len(s); }";
+        let (tokens, positions) = tokenizer::tokenize(source, None).unwrap();
+        let tokens = resolve_library_paths(tokens, positions, None)
+            .unwrap()
+            .tokens;
+        let head = tokens
+            .iter()
+            .position(|token| *token == Token::Ident("fn".into()))
+            .unwrap();
+        assert_eq!(
+            tokens[head + 1..head + 4],
+            [
+                Token::Ident("slice".into()),
+                Token::ColonColon,
+                Token::Ident("len".into())
+            ]
+        );
+        assert!(tokens[head + 4..].contains(&Token::Ident(resolved_name(
+            "library/rust/slice.click",
+            "len"
+        ))));
+    }
 }

@@ -2,6 +2,8 @@
 
 use super::*;
 
+pub(super) type SelectedResourceLoadValues = BTreeMap<(Address, ProgramType), StoredExecutionValue>;
+
 /// The facts a constructor case exposes for the exact folded resource field
 /// the proof matched.
 ///
@@ -12,11 +14,11 @@ use super::*;
 /// no ambient resource or premise scan is needed.  Any mismatch or unsupported
 /// body shape fails closed by publishing no facts.
 pub(in crate::kernel) fn matched_resource_instance_case_clauses(
-    state: &CState,
+    state: &ExecutionState,
     projection: &ResourceFieldProjection,
     model: &AlgebraicTerm,
     constructor: &AlgebraicTerm,
-    definitions: &[CCompositeResourceDefinition],
+    definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
 ) -> Vec<ResourceBodyClauseRecord> {
     matched_resource_instance_case_read_projection(
@@ -31,11 +33,11 @@ pub(in crate::kernel) fn matched_resource_instance_case_clauses(
 }
 
 pub(super) fn matched_resource_instance_case_read_projection(
-    state: &CState,
+    state: &ExecutionState,
     projection: &ResourceFieldProjection,
     model: &AlgebraicTerm,
     constructor: &AlgebraicTerm,
-    definitions: &[CCompositeResourceDefinition],
+    definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
 ) -> (Vec<ResourceBodyClauseRecord>, Vec<Proposition>) {
     if projection.at_entry {
@@ -59,7 +61,7 @@ pub(super) fn matched_resource_instance_case_read_projection(
     if projection.field_index != matched.field_index
         || !matches!(
             instance.fields().get(projection.field_index),
-            Some(AlgebraicValue::Algebraic(field_model)) if field_model == model
+            Some(crate::kernel::ResourceFieldValue::Algebraic(field_model)) if field_model == model
         )
     {
         return (Vec::new(), Vec::new());
@@ -103,14 +105,12 @@ pub(super) fn matched_resource_instance_case_read_projection(
             value,
         ) {
             (
-                AlgebraicValueType::C(_) | AlgebraicValueType::ObjectPointer(_, _),
+                AlgebraicValueType::Program(_) | AlgebraicValueType::ObjectPointer(_, _),
                 None,
-                AlgebraicValue::C(value),
+                AlgebraicValue::Program(value),
             ) => {
-                let ty = value.c_type();
-                let value = arm_binding_program_spelling(value, assumptions)
-                    .unwrap_or_else(|| value.clone());
-                evaluation.locals.set_typed(name.clone(), value, ty);
+                let ty = value.program_type();
+                evaluation.locals.set_typed(name.clone(), value.clone(), ty);
             }
             (AlgebraicValueType::Integer, Some(variable), AlgebraicValue::Integer(value)) => {
                 if integer_bindings.insert(variable, value.clone()).is_some() {
@@ -118,7 +118,7 @@ pub(super) fn matched_resource_instance_case_read_projection(
                 }
             }
             (AlgebraicValueType::Algebraic { .. }, None, AlgebraicValue::Algebraic(value)) => {
-                algebraic_bindings.insert(name.clone(), value.clone());
+                algebraic_bindings.insert(name.clone().into(), value.clone());
             }
             _ => return (Vec::new(), Vec::new()),
         }
@@ -155,25 +155,25 @@ pub(super) fn matched_resource_instance_case_read_projection(
         let Some(range) = fact.memory_range() else {
             continue;
         };
-        supporting_facts.extend(crate::kernel::admitted_memory_range_extent_facts(range));
-        supporting_facts.push(range.loadable_fact(&state.memory));
+        supporting_facts.extend(crate::kernel::admitted_memory_range_span_facts(range));
+        supporting_facts.push(range.loadable_fact(state.memory(), state.memory_point()));
     }
-    supporting_facts.push(Proposition::CResourceComposition(body_resources));
+    supporting_facts.push(Proposition::ResourceComposition(body_resources));
     let mut body_assumptions = assumptions
         .clone()
         .allow_symbolic_contract_loads()
         .prefer_symbolic_external_loads();
-    // These are snapshot read facts and ownership containment, not child
+    // These are state read facts and ownership containment, not child
     // ownership. They are justified only by the exact currently owned head.
     let mut read_projection = supporting_facts
         .iter()
-        .filter(|fact| matches!(fact, Proposition::CMemoryLoadable { .. }))
+        .filter(|fact| matches!(fact, Proposition::MemoryLoadable { .. }))
         .cloned()
         .collect::<Vec<_>>();
     for fact in evaluation.resources.facts() {
         if let Some(child) = fact.owned_resource() {
-            read_projection.push(Proposition::CResourceContains {
-                parent: Box::new(CResource::Instance(instance.clone())),
+            read_projection.push(Proposition::ResourceContains {
+                parent: Box::new(Resource::Instance(instance.clone())),
                 child: Box::new(child.clone()),
             });
         }
@@ -213,12 +213,12 @@ pub(super) fn matched_resource_instance_case_read_projection(
 /// evidence contributes nothing.
 /// A returned named head carries its verified body's pure invariants. Only
 /// the explicit outputs are visited, after ensures have selected their model.
-/// Snapshot readability and containment follow the exact owned head; no child
+/// SymbolicMemory state readability and containment follow the exact owned head; no child
 /// ownership or permanent view is published.
 pub(super) fn checked_returned_instance_body_facts(
     outputs: &ResourceContext,
-    interface: &CFunctionContractInterface,
-    state: &CState,
+    interface: &FunctionContractInterface,
+    state: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> Vec<Proposition> {
     let mut publication_state = state.clone().with_resource_context(outputs.clone());
@@ -229,7 +229,7 @@ pub(super) fn checked_returned_instance_body_facts(
     let mut facts = Vec::new();
     let mut seen = BTreeSet::new();
     for fact in outputs.facts() {
-        let CResourceFact::Own(CResource::Instance(instance), _) = fact else {
+        let ResourceFact::Own(Resource::Instance(instance), _) = fact else {
             continue;
         };
         let Some(definition) = interface.composite_resource_definition(instance.name()) else {
@@ -253,7 +253,8 @@ pub(super) fn checked_returned_instance_body_facts(
         let Some(matched) = definition.matched.as_ref() else {
             continue;
         };
-        let Some(AlgebraicValue::Algebraic(model)) = instance.fields().get(matched.field_index)
+        let Some(crate::kernel::ResourceFieldValue::Algebraic(model)) =
+            instance.fields().get(matched.field_index)
         else {
             continue;
         };
@@ -266,8 +267,9 @@ pub(super) fn checked_returned_instance_body_facts(
             continue;
         };
         let projection = ResourceFieldProjection {
-            identity: instance.identity(),
+            identity: instance.identity().into(),
             children: Vec::new(),
+            field_name: None,
             field_index: matched.field_index,
             at_entry: false,
         };
@@ -281,21 +283,21 @@ pub(super) fn checked_returned_instance_body_facts(
         );
         facts.extend(read_projection);
         facts.extend(clauses.into_iter().filter_map(|clause| {
-            (!matches!(
-                clause.proposition,
-                Proposition::ConditionIs(ConditionTerm::Constant(false), true)
-            ))
-            .then_some(clause.proposition)
+            (clause.proposition.literal_condition() != Some((false, true)))
+                .then_some(clause.proposition)
         }));
     }
-    facts.retain(|fact| !assumptions.states_required_goal(fact) && seen.insert(fact.clone()));
+    // The returned owner justifies these consequences even when the caller
+    // already holds them. Deduplicate this batch only; admission handles
+    // existing facts without forcing the caller's deferred identity index.
+    facts.retain(|fact| seen.insert(fact.clone()));
     facts
 }
 
 pub(super) fn selected_resource_instance_case_facts(
-    state: &CState,
-    bound_instances: Option<&BTreeMap<Variable, Variable>>,
-    definitions: &[CCompositeResourceDefinition],
+    state: &ExecutionState,
+    bound_instances: Option<&ResourceBindings>,
+    definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
 ) -> Vec<Proposition> {
     let Some(bound_instances) = bound_instances else {
@@ -306,8 +308,11 @@ pub(super) fn selected_resource_instance_case_facts(
         .facts()
         .iter()
         .filter_map(|fact| match fact.resource() {
-            CResource::Instance(instance)
-                if fact.is_own() && bound_instances.values().any(|id| *id == instance.identity) =>
+            Resource::Instance(instance)
+                if fact.is_own()
+                    && bound_instances
+                        .instances()
+                        .any(|(_, id)| id == instance.identity) =>
             {
                 Some(instance)
             }
@@ -318,15 +323,17 @@ pub(super) fn selected_resource_instance_case_facts(
                 .iter()
                 .find(|definition| definition.name() == instance.name())?;
             let matched = definition.matched.as_ref()?;
-            let AlgebraicValue::Algebraic(model) = instance.fields().get(matched.field_index)?
+            let crate::kernel::ResourceFieldValue::Algebraic(model) =
+                instance.fields().get(matched.field_index)?
             else {
                 return None;
             };
             let (_, constructor) =
                 selected_instance_match_arm(instance, definition, definitions, assumptions).ok()?;
             let projection = ResourceFieldProjection {
-                identity: instance.identity,
+                identity: instance.identity.into(),
                 children: Vec::new(),
+                field_name: None,
                 field_index: matched.field_index,
                 at_entry: false,
             };
@@ -341,15 +348,12 @@ pub(super) fn selected_resource_instance_case_facts(
                 )
                 .into_iter()
                 // A post-call heap cell may have no materialized value yet.
-                // Lowering its arm equality against that incomplete snapshot
+                // Lowering its arm equality against that incomplete state
                 // can simplify it to `false`; publishing that as a premise
                 // would make every subsequent obligation vacuous.
                 .filter_map(|clause| {
-                    (!matches!(
-                        clause.proposition,
-                        Proposition::ConditionIs(ConditionTerm::Constant(false), true)
-                    ))
-                    .then_some(clause.proposition)
+                    (clause.proposition.literal_condition() != Some((false, true)))
+                        .then_some(clause.proposition)
                 }),
             )
         })
@@ -364,17 +368,17 @@ pub(super) fn selected_resource_instance_case_facts(
 /// bytes. The ordinary resource transfer still has to find the requested
 /// resource unit after the argument is resolved.
 pub(super) fn selected_instance_resource_load_values(
-    state: &CState,
-    definitions: &[CCompositeResourceDefinition],
+    state: &ExecutionState,
+    definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
-) -> BTreeMap<(Pointer, CType), CValue> {
+) -> SelectedResourceLoadValues {
     let Some(bindings) = state.resource_bindings.as_ref() else {
         return BTreeMap::new();
     };
-    let mut values = BTreeMap::new();
+    let mut values = SelectedResourceLoadValues::new();
     let mut conflicting = BTreeSet::new();
     let mut seen = BTreeSet::new();
-    for identity in bindings.values().copied().filter(|id| seen.insert(*id)) {
+    for (_, identity) in bindings.instances().filter(|(_, id)| seen.insert(*id)) {
         let Some(instance) = state.resources().owned_instance(identity) else {
             continue;
         };
@@ -400,16 +404,16 @@ pub(super) fn selected_instance_resource_load_values(
             if definition.parameters.len() != instance.arguments().len() {
                 return None;
             }
-            let mut evaluation = CState::new().with_memory(state.memory().clone());
+            let mut evaluation = ExecutionState::at_state(state);
             for (parameter, argument) in definition.parameters.iter().zip(instance.arguments()) {
-                let value = argument.as_c_value()?;
-                if value.c_type() != parameter.c_type() {
+                let value = argument.as_program_value()?;
+                if value.program_type() != parameter.program_type() {
                     return None;
                 }
                 evaluation.locals.set_typed(
-                    parameter.name().to_owned(),
+                    parameter.binding_name().clone(),
                     value.clone(),
-                    parameter.c_type(),
+                    parameter.program_type(),
                 );
             }
             Some(evaluation)
@@ -420,16 +424,16 @@ pub(super) fn selected_instance_resource_load_values(
             continue;
         }
         for (name, field) in arm.bindings.iter().zip(fields) {
-            if let AlgebraicValue::C(value) = field {
+            if let AlgebraicValue::Program(value) = field {
                 evaluation
                     .locals
-                    .set_typed(name.clone(), value.clone(), value.c_type());
+                    .set_typed(name.clone(), value.clone(), value.program_type());
             }
         }
         let mut budget = ExecutionBudget::beside_live_state();
         let mut owned_memory = ResourceContext::new_with_equalities(assumptions);
         for resource in &arm.contains {
-            let Ok(Ok(fact @ CResourceFact::Own(CResource::Memory(_), _))) =
+            let Ok(Ok(fact @ ResourceFact::Own(Resource::Memory(_), _))) =
                 evaluate_function_resource_spec(&evaluation, resource, assumptions, &mut budget)
             else {
                 continue;
@@ -439,7 +443,7 @@ pub(super) fn selected_instance_resource_load_values(
         for fact in &arm.facts {
             let SpecProposition::Comparison {
                 left,
-                operator: CComparisonOperator::Equal,
+                operator: ComparisonOperator::Equal,
                 right,
             } = fact
             else {
@@ -449,21 +453,30 @@ pub(super) fn selected_instance_resource_load_values(
                 .into_iter()
                 .find_map(|(load, value)| {
                     let SpecExpression::MemoryLoad {
-                        memory: SpecMemory::Current,
+                        point: SpecPoint::Current,
                         pointer,
                         value_type,
+                        exact: false,
                     } = load
                     else {
                         return None;
                     };
-                    let SpecExpression::CExpression(CExpression::Variable(name)) = value else {
+                    let SpecExpression::ProgramExpression(ProgramExpression::Variable(name)) =
+                        value
+                    else {
                         return None;
                     };
-                    if !arm.bindings.contains(name) {
+                    if !name
+                        .named()
+                        .is_some_and(|name| arm.bindings.contains(&name.to_owned()))
+                    {
                         return None;
                     }
-                    let value = evaluation.locals.get(name)?.clone();
-                    if !value_type.accepts(&value) {
+                    let value = evaluation.locals.get(name)?;
+                    let scalar_matches = value.program_type() == *value_type
+                        && MachineIntegerType::from_program_type(*value_type)
+                            .is_some_and(|format| format.format().bits() < 128);
+                    if !scalar_matches && !value_type.accepts(value.native().as_ref()) {
                         return None;
                     }
                     let paths =
@@ -481,16 +494,17 @@ pub(super) fn selected_instance_resource_load_values(
                     if !path.obligations.is_empty() {
                         return None;
                     }
-                    let CValue::Pointer(address) = &path.value else {
+                    let native = path.value.native();
+                    let ProgramValue::Pointer(address) = native.as_ref() else {
                         return None;
                     };
                     resource_context_has_read(
                         &owned_memory,
-                        address.pointer(),
+                        address.address(),
                         value_type.byte_width(),
                         assumptions,
                     )
-                    .then(|| ((address.pointer().clone(), *value_type), value))
+                    .then(|| ((address.address().clone(), *value_type), value.clone()))
                 });
             let Some((key, value)) = candidate else {
                 continue;
@@ -498,7 +512,9 @@ pub(super) fn selected_instance_resource_load_values(
             if conflicting.contains(&key) {
                 continue;
             }
-            if values.get(&key).is_some_and(|previous| previous != &value) {
+            if values.get(&key).is_some_and(|previous| {
+                !previous.same_retained_root(&value) && previous.native() != value.native()
+            }) {
                 values.remove(&key);
                 conflicting.insert(key);
             } else {
@@ -515,8 +531,8 @@ pub(super) fn selected_instance_resource_load_values(
 /// type. The work is this body's children and their schemas.
 pub(super) fn check_unmatched_instance_children(
     instance: &ResourceInstance,
-    definition: &CCompositeResourceDefinition,
-    definitions: &[CCompositeResourceDefinition],
+    definition: &CompositeResourceDefinition,
+    definitions: &[CompositeResourceDefinition],
 ) -> Result<(), &'static str> {
     let mut names = BTreeSet::new();
     let mut bindings = BTreeSet::new();
@@ -545,16 +561,15 @@ pub(super) fn check_unmatched_instance_children(
         if child.name.is_empty()
             || reserved.contains(child.name.as_str())
             || !names.insert(child.name.as_str())
-            || child.binding == Variable(u64::MAX)
             || !bindings.insert(child.binding)
             || child.arguments.len() != child_definition.parameters.len()
             || child.field_bindings.len() != child_schema.fields().len()
             || child_schema.fields().iter().zip(&child.field_bindings).any(
                 |((_, field_type), source)| match source {
-                    CResourceChildField::Parent(index) => {
+                    ResourceChildField::Parent(index) => {
                         instance.schema().fields().get(*index).map(|(_, ty)| ty) != Some(field_type)
                     }
-                    CResourceChildField::Constructor(_) => true,
+                    ResourceChildField::Constructor(_) => true,
                 },
             )
         {
@@ -569,10 +584,11 @@ pub(super) fn check_unmatched_instance_children(
 /// resource stays folded inside the body, exactly as the parent's caller
 /// would hold it. Quantities use the ordinary checked resource evaluation
 /// and exact consumption rules; views cannot be exchanged as ownership.
-pub(super) fn instance_body_clauses_are_exchangeable(contains: &[CResourceSpec]) -> bool {
+pub(super) fn instance_body_clauses_are_exchangeable(contains: &[ResourceSpec]) -> bool {
     contains.iter().all(|body| {
         !body.is_view()
             && match body.family() {
+                ResourceFamily::Parameter => false,
                 ResourceFamily::Memory
                 | ResourceFamily::Iterated
                 | ResourceFamily::MutexGuard
@@ -589,10 +605,10 @@ pub(super) fn instance_body_clauses_are_exchangeable(contains: &[CResourceSpec])
 
 pub(in crate::kernel) fn selected_instance_match_arm<'a>(
     instance: &ResourceInstance,
-    definition: &'a CCompositeResourceDefinition,
-    definitions: &'a [CCompositeResourceDefinition],
+    definition: &'a CompositeResourceDefinition,
+    definitions: &'a [CompositeResourceDefinition],
     assumptions: &PureFactContext,
-) -> Result<(&'a CResourceMatchArm, AlgebraicTerm), &'static str> {
+) -> Result<(&'a ResourceMatchArm, AlgebraicTerm), &'static str> {
     let body = definition
         .matched
         .as_ref()
@@ -682,7 +698,6 @@ pub(in crate::kernel) fn selected_instance_match_arm<'a>(
                 || reserved.contains(child.name.as_str())
                 || names.contains(&child.name)
                 || !child_names.insert(&child.name)
-                || child.binding == Variable(u64::MAX)
                 || !child_bindings.insert(child.binding)
                 || child.arguments.len() != child_definition.parameters.len()
                 || child.field_bindings.len() != child_schema.fields().len()
@@ -692,15 +707,15 @@ pub(in crate::kernel) fn selected_instance_match_arm<'a>(
             for ((_, field_type), source) in child_schema.fields().iter().zip(&child.field_bindings)
             {
                 let matches = match source {
-                    CResourceChildField::Constructor(index) => {
+                    ResourceChildField::Constructor(index) => {
                         let expected = match field_type {
                             ResourceFieldType::Integer => AlgebraicValueType::Integer,
-                            ResourceFieldType::C(ty) => AlgebraicValueType::C(*ty),
+                            ResourceFieldType::Program(ty) => AlgebraicValueType::Program(*ty),
                             ResourceFieldType::Algebraic(ty) => ty.value_type(),
                         };
                         arm.binding_types.get(*index) == Some(&expected)
                     }
-                    CResourceChildField::Parent(index) => {
+                    ResourceChildField::Parent(index) => {
                         instance.schema().fields().get(*index).map(|(_, ty)| ty) == Some(field_type)
                     }
                 };
@@ -718,7 +733,7 @@ pub(in crate::kernel) fn selected_instance_match_arm<'a>(
             if child_definition.name() == definition.name()
                 && !matches!(
                     child.field_bindings[body.field_index],
-                    CResourceChildField::Constructor(index)
+                    ResourceChildField::Constructor(index)
                         if arm.binding_types.get(index)
                             == Some(&body.algebraic_type.value_type())
                 )
@@ -727,15 +742,18 @@ pub(in crate::kernel) fn selected_instance_match_arm<'a>(
             }
         }
     }
-    let Some(AlgebraicValue::Algebraic(model)) = instance.fields().get(body.field_index) else {
+    let Some(crate::kernel::ResourceFieldValue::Algebraic(model)) =
+        instance.fields().get(body.field_index)
+    else {
         return Err("resource match field is not algebraic");
     };
     // Fold and unfold bind the arm's fields, so they need the constructor
     // itself: an arm merely entailed by the premises (D7) grants reading, not
     // the values a rewrite would substitute.
-    let Some(ResourceModelArmSelection::Constructor(constructor)) =
-        select_resource_model_arm(model, assumptions)
-    else {
+    // Rewrites require the constructor itself. A variant-only decision can
+    // never supply its payload, so do not enumerate refutation premises on
+    // this path merely to return the same missing-constructor refusal.
+    let Some(constructor) = assumptions.known_algebraic_constructor(model) else {
         return Err("resource match requires constructor evidence for the instance field");
     };
     let AlgebraicTermNode::Constructor { variant, .. } = &constructor.node else {
@@ -850,7 +868,7 @@ pub fn decide_resource_model_arm(
     // Cite what decided the arm, so an expansion of the selected arm names the
     // premises a reader would look for.
     if let [(variant, premise)] = witnessed.iter().collect::<Vec<_>>().as_slice() {
-        super::super::assumptions::record_reasoning_provenance(assumptions, premise);
+        super::super::assumptions::record_consulted_premises(assumptions, premise);
         return ResourceModelArmDecision::Selected(ResourceModelArmSelection::Variant(
             (**variant).to_owned(),
         ));
@@ -877,7 +895,7 @@ pub fn decide_resource_model_arm(
         ),
     };
     for premise in excluded.values() {
-        super::super::assumptions::record_reasoning_provenance(assumptions, premise);
+        super::super::assumptions::record_consulted_premises(assumptions, premise);
     }
     decision
 }
@@ -898,27 +916,26 @@ pub fn select_resource_model_arm(
 }
 
 pub(in crate::kernel) fn instance_body_evaluation(
-    state: &CState,
+    state: &ExecutionState,
     instance: &ResourceInstance,
-    definition: &CCompositeResourceDefinition,
-) -> Result<CState, &'static str> {
+    definition: &CompositeResourceDefinition,
+) -> Result<ExecutionState, &'static str> {
     let mut evaluation = state.clone();
     {
         // A local interpretation of proposed fields, never ownership or a
         // persistent open handle. Guards may refer to these fields as well.
         evaluation.instance_field_scope = evaluation
             .instance_field_scope
-            .unchecked_with_fact(CResourceFact::own(CResource::Instance(instance.clone())));
+            .unchecked_with_fact(ResourceFact::own(Resource::Instance(instance.clone())));
     }
     if definition.matched.is_some() {
         // An arm's C names are lexical parameters and constructor bindings,
         // never incidental locals of the function currently opening it.
-        evaluation.locals = CLocalEnvironment::default();
+        evaluation.locals = LocalEnvironment::default();
     }
-    evaluation.resource_bindings = Some(std::sync::Arc::new(BTreeMap::from([(
-        Variable(u64::MAX),
-        instance.identity,
-    )])));
+    let mut bindings = ResourceBindings::new();
+    bindings.bind_body(instance.identity);
+    evaluation.resource_bindings = Some(std::sync::Arc::new(bindings));
     // A C-typed field is stable model data of this instance, so the body may
     // name it wherever it may name a matched constructor payload: as a memory
     // endpoint or a child argument. The binding is the instance's own field
@@ -931,24 +948,29 @@ pub(in crate::kernel) fn instance_body_evaluation(
         .iter()
         .zip(instance.fields.iter())
     {
-        if let AlgebraicValue::C(value) = value {
+        if let crate::kernel::ResourceFieldValue::Program(value) = value {
             evaluation
                 .locals
-                .bind_logical_typed(name.clone(), value.clone(), value.c_type());
+                .bind_logical_typed(name.clone(), value.clone(), value.program_type());
         }
     }
     for (parameter, value) in definition.parameters.iter().zip(instance.arguments.iter()) {
         let value = value
-            .as_c_value()
+            .as_program_value()
             .ok_or("resource argument is not a C value")?;
-        if value.c_type() != parameter.c_type() {
+        if value.program_type() != parameter.program_type() {
             return Err("resource argument type mismatch");
         }
         evaluation.locals.bind_logical_typed(
             parameter.name().to_owned(),
             value.clone(),
-            parameter.c_type(),
+            parameter.program_type(),
         );
     }
     Ok(evaluation)
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../scaling_tests/kernel/functions/instance_case_selection.rs");
 }

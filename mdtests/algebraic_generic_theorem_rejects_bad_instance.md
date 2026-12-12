@@ -5,17 +5,17 @@ concrete application can request it.
 
 ```click
 theorem invalid<T>(left: T, right: T) {
-    ensures left == right by simp();
+    ensures left == right by close();
 }
 
 theorem expose(left: int32, right: int32) {
     ensures left == right by {
         apply(invalid(left, right));
-        assumption();
+        close();
     }
 }
 ```
 
 ```expect
-fail: invalid.ensures_0
+fail: 2:5 (in invalid)
 ```

@@ -3,7 +3,7 @@
 use super::*;
 
 /// Negate a total integer/boolean comparison without hiding its ordering fact.
-pub(super) fn negate_condition(condition: E) -> E {
+fn negate_condition(condition: E) -> E {
     match condition {
         E::Not { value } => *value,
         E::Boolean { value } => E::Boolean { value: !value },
@@ -49,21 +49,21 @@ pub(super) fn negate_condition(condition: E) -> E {
 
 /// Interpret the header in assignment order. Admit only total scalar copies,
 /// comparisons, negation, and shared slice pointer/length metadata copies.
-/// Memory reads, arithmetic, ordinary calls, and ownership events stay excluded.
+/// SymbolicMemory reads, arithmetic, ordinary calls, and ownership events stay excluded.
 /// Bound substitution growth rather than expanding a shared expression DAG
 /// exponentially. The fixed bound makes work linear in header size.
-pub(super) fn header_condition(
+fn header_condition(
     mir: &MirBody,
     headers: &[usize],
     condition: &E,
-    scalar_names: &BTreeSet<String>,
-    metadata_names: &BTreeSet<String>,
+    scalar_names: &BTreeSet<MirLocalId>,
+    metadata_names: &BTreeSet<MirLocalId>,
 ) -> Result<E, String> {
-    let scalar = |name: &str| scalar_names.contains(name) || metadata_names.contains(name);
+    let scalar = |name: &MirLocalId| scalar_names.contains(name) || metadata_names.contains(name);
     fn substitute(
         value: &E,
-        definitions: &BTreeMap<String, E>,
-        scalar: &impl Fn(&str) -> bool,
+        definitions: &BTreeMap<MirLocalId, E>,
+        scalar: &impl Fn(&MirLocalId) -> bool,
         remaining: &mut usize,
     ) -> Result<E, String> {
         if *remaining == 0 {
@@ -90,6 +90,9 @@ pub(super) fn header_condition(
             } => substitute(place, definitions, scalar, remaining)?,
             E::ChunkHasNext { .. }
             | E::SharedArrayHasNext { .. }
+            | E::RangeHasNext { .. }
+            // The enum a header's call returns, read after the call.
+            | E::VariantIs { .. }
             | E::Integer { .. }
             | E::UnsignedInteger { .. }
             | E::SignedInteger { .. }
@@ -129,6 +132,7 @@ pub(super) fn header_condition(
                 definitions.insert(name.clone(), expanded);
             }
             S::EndStorage { local } if scalar(local) => {}
+            S::Site { .. } => {}
             _ => return Err("MIR while header requires pure scalar copies and comparisons".into()),
         }
     }
@@ -144,10 +148,17 @@ pub(super) struct While {
     /// The test's exit. Without a `break` it is `exit`; with one, it starts
     /// the straight blocks the test's exit runs to `exit`.
     pub after: usize,
-    pub body_on_true: bool,
+    pub condition: E,
     /// Whether some body edge leaves the loop other than through the test,
     /// as a `break` does.
     pub breaks: bool,
+    /// Whether the header calls a function before its test, as a `for` loop
+    /// over a crate's own iterator calls its `next`. Its test then reads the
+    /// call's result, so the header runs once at the top of each pass.
+    pub header_calls: bool,
+    /// Where a labeled `break` or `continue` from the body resumes in an
+    /// enclosing loop: that loop's exit or header.
+    pub escapes: Vec<usize>,
 }
 pub(super) struct Flow {
     pub order: Vec<usize>,
@@ -158,8 +169,6 @@ pub(super) struct Flow {
     /// than one arm; the paths through it are the executor's anyway.
     pub exit_tails: Vec<bool>,
     pub loops: BTreeMap<usize, While>,
-    pub scalar_names: BTreeSet<String>,
-    pub metadata_names: BTreeSet<String>,
 }
 impl Flow {
     pub fn analyze(function: &Function, mir: &MirBody) -> Result<Self, String> {
@@ -170,6 +179,27 @@ impl Flow {
             return Err("invalid MIR entry".into());
         }
         let mut stack = vec![(0, 0)];
+        let scalar_names = function
+            .parameters
+            .iter()
+            .chain(&mir.locals)
+            .filter(|p| p.value_type.is_scalar())
+            .map(|p| p.name.clone())
+            .collect();
+        let metadata_names = function
+            .parameters
+            .iter()
+            .chain(&mir.locals)
+            // A slice's length is fixed whatever its mutability, so a
+            // guard may read it from either.
+            .filter(|p| {
+                matches!(
+                    p.value_type,
+                    Type::ByteSlice { .. } | Type::ScalarSlice { .. }
+                )
+            })
+            .map(|p| p.name.clone())
+            .collect();
         let mut latches: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         colors[0] = 1;
         while let Some((block, next)) = stack.pop() {
@@ -182,7 +212,11 @@ impl Flow {
             }
             stack.push((block, next + 1));
             let target = targets[next];
-            if target == exit && matches!(mir.blocks[block].terminator, T::Return | T::Unreachable)
+            if target == exit
+                && matches!(
+                    mir.blocks[block].terminator,
+                    T::Return | T::ReturnValue { .. } | T::Unreachable | T::Panic { .. }
+                )
             {
                 continue;
             }
@@ -197,6 +231,19 @@ impl Flow {
                 }
                 _ => (),
             }
+        }
+        // The blocks that run straight to the function's `Return`, as a
+        // `return` does. Postorder visits a block's forward successors first.
+        let mut exit_tails = vec![false; exit];
+        for &block in &order {
+            exit_tails[block] = match &mir.blocks[block].terminator {
+                T::Return | T::ReturnValue { .. } => true,
+                T::Goto { target }
+                | T::Drop { target, .. }
+                | T::Call { target, .. }
+                | T::BoxFree { target, .. } => *target < exit && exit_tails[*target],
+                _ => false,
+            };
         }
         let mut predecessors = vec![Vec::new(); exit];
         for &block in &order {
@@ -259,8 +306,13 @@ impl Flow {
             // loop, effectful terminator, or another loop entry.
             let mut headers = vec![header];
             let mut test = header;
-            while let T::Goto { target } = mir.blocks[test].terminator {
+            // The call steps the header makes before its test.
+            let mut header_steps = Vec::new();
+            while let T::Goto { target } | T::Call { target, .. } = mir.blocks[test].terminator {
                 crate::instrumentation::record_deterministic_work(1);
+                if let T::Call { result, .. } = &mir.blocks[test].terminator {
+                    header_steps.push(*result);
+                }
                 if target >= exit
                     || target == header
                     || predecessors[target].as_slice() != [test]
@@ -273,13 +325,25 @@ impl Flow {
                 test = target;
             }
             let T::If {
+                ref condition,
                 then_target,
                 else_target,
-                ..
             } = mir.blocks[test].terminator
             else {
                 return Err("MIR loop requires a conditional while header".into());
             };
+            // A header may call only the one function whose result its test
+            // reads, as a `for` loop over a crate's own iterator calls `next`.
+            let header_calls = !header_steps.is_empty();
+            if header_calls
+                && !matches!(
+                    (header_steps.as_slice(), condition),
+                    ([Some(step)], E::VariantIs { value, .. })
+                        if matches!(value.as_ref(), E::CallResult { call, keeps: true, .. } if call == step)
+                )
+            {
+                return Err("MIR loop requires a conditional while header".into());
+            }
             let body_on_true = membership[root(&mut parents, then_target)] == Some(header);
             if body_on_true == (membership[root(&mut parents, else_target)] == Some(header)) {
                 return Err("MIR while header requires one body and one exit".into());
@@ -302,8 +366,12 @@ impl Flow {
                         return Err("MIR loop has an entry bypassing its header".into());
                     }
                 }
+                // An inner loop leaves through its exit, and through each
+                // labeled `break` or `continue` that names this loop.
                 let targets = if let Some(inner) = loops.get(&block) {
-                    vec![inner.exit]
+                    std::iter::once(inner.exit)
+                        .chain(inner.escapes.iter().copied())
+                        .collect()
                 } else {
                     successors(&mir.blocks[block].terminator, exit)
                 };
@@ -311,6 +379,14 @@ impl Flow {
                     crate::instrumentation::record_deterministic_work(1);
                     if target == exit {
                         return Err("MIR while body has an unsupported extra exit".into());
+                    }
+                    if loops
+                        .get(&block)
+                        .is_some_and(|inner| inner.escapes.contains(&target))
+                        && membership[root(&mut parents, target)] == Some(header)
+                        && target != header
+                    {
+                        return Err("MIR labeled break enters the middle of a loop".into());
                     }
                     if membership[root(&mut parents, target)] != Some(header) {
                         break_targets.push(target);
@@ -321,37 +397,46 @@ impl Flow {
             // chain of straight blocks to one join, where the code after the
             // loop resumes. Each chain is lowered on its own path, ending in
             // a C `break`.
+            let chain = |start: usize| -> Result<(Vec<usize>, usize), String> {
+                let mut blocks = Vec::new();
+                let mut block = start;
+                loop {
+                    crate::instrumentation::record_deterministic_work(1);
+                    if predecessors[block].len() != 1 || loops.contains_key(&block) {
+                        return Ok((blocks, block));
+                    }
+                    blocks.push(block);
+                    let T::Goto { target } = mir.blocks[block].terminator else {
+                        return Err("MIR while exit requires straight blocks to one join".into());
+                    };
+                    if target >= exit {
+                        return Err("MIR while exit requires straight blocks to one join".into());
+                    }
+                    block = target;
+                }
+            };
+            // An early `return` from the body runs its own tail to the
+            // function's exit, as a C `return` does; only a tail that joins
+            // the test's exit is a `break` to it.
+            let after_chain = chain(after);
+            break_targets.retain(|&target| {
+                !exit_tails[target]
+                    || matches!((&after_chain, chain(target)),
+                        (Ok((_, join)), Ok((_, end))) if *join == end)
+            });
             let breaks = !break_targets.is_empty();
+            let mut escapes = Vec::new();
             let (join, chains) = if !breaks {
                 (after, Vec::new())
             } else {
-                let chain = |start: usize| -> Result<(Vec<usize>, usize), String> {
-                    let mut blocks = Vec::new();
-                    let mut block = start;
-                    loop {
-                        crate::instrumentation::record_deterministic_work(1);
-                        if predecessors[block].len() != 1 || loops.contains_key(&block) {
-                            return Ok((blocks, block));
-                        }
-                        blocks.push(block);
-                        let T::Goto { target } = mir.blocks[block].terminator else {
-                            return Err(
-                                "MIR while exit requires straight blocks to one join".into()
-                            );
-                        };
-                        if target >= exit {
-                            return Err(
-                                "MIR while exit requires straight blocks to one join".into()
-                            );
-                        }
-                        block = target;
-                    }
-                };
-                let (mut chains, join) = chain(after)?;
+                let (mut chains, join) = after_chain?;
                 for target in break_targets {
                     let (blocks, end) = chain(target)?;
-                    if end != join {
-                        return Err("MIR while body has an unsupported extra exit".into());
+                    // A chain to another join leaves an enclosing loop too:
+                    // a labeled `break` to its exit or a labeled `continue`
+                    // to its header, which that loop checks.
+                    if end != join && !escapes.contains(&end) {
+                        escapes.push(end);
                     }
                     chains.extend(blocks);
                 }
@@ -368,6 +453,18 @@ impl Flow {
                     parents[block] = header;
                 }
             }
+            // Check the header before lowering MIR storage. An effectful guard
+            // can introduce unnamed locals that a supported header never needs.
+            let condition = if header_calls {
+                condition.clone()
+            } else {
+                header_condition(mir, &headers, condition, &scalar_names, &metadata_names)?
+            };
+            let condition = if body_on_true {
+                condition
+            } else {
+                negate_condition(condition)
+            };
             loops.insert(
                 header,
                 While {
@@ -376,8 +473,10 @@ impl Flow {
                     body,
                     exit: join,
                     after,
-                    body_on_true,
+                    condition,
                     breaks,
+                    header_calls,
+                    escapes,
                 },
             );
         }
@@ -401,7 +500,9 @@ impl Flow {
                         // the loop's region.
                         let breaks = owners[block].or(exit_owners[block]).is_some_and(|header| {
                             let loop_ = &loops[&header];
-                            loop_.breaks && loop_.exit == target && loop_.test != block
+                            loop_.breaks
+                                && (loop_.exit == target || loop_.escapes.contains(&target))
+                                && loop_.test != block
                         });
                         if owners[block] == Some(target) || breaks {
                             exit
@@ -413,46 +514,11 @@ impl Flow {
             })
             .collect::<Vec<_>>();
         let joins = graph_postdominators(&graph, &order);
-        // Postorder visits a block's forward successors first.
-        let mut exit_tails = vec![false; exit];
-        for &block in &order {
-            exit_tails[block] = !loops.contains_key(&block)
-                && match &mir.blocks[block].terminator {
-                    T::Return => true,
-                    T::Goto { target }
-                    | T::Drop { target, .. }
-                    | T::Call { target, .. }
-                    | T::BoxNew { target, .. }
-                    | T::BoxFree { target, .. } => *target < exit && exit_tails[*target],
-                    _ => false,
-                };
-        }
         Ok(Self {
             order,
             joins,
             exit_tails,
             loops,
-            scalar_names: function
-                .parameters
-                .iter()
-                .chain(&mir.locals)
-                .filter(|p| p.value_type.is_scalar())
-                .map(|p| p.name.clone())
-                .collect(),
-            metadata_names: function
-                .parameters
-                .iter()
-                .chain(&mir.locals)
-                // A slice's length is fixed whatever its mutability, so a
-                // guard may read it from either.
-                .filter(|p| {
-                    matches!(
-                        p.value_type,
-                        Type::ByteSlice { .. } | Type::ScalarSlice { .. }
-                    )
-                })
-                .map(|p| p.name.clone())
-                .collect(),
         })
     }
 }
@@ -465,6 +531,7 @@ mod tests {
     fn function(blocks: Vec<MirBlock>) -> Function {
         let span = Span { line: 1, column: 1 };
         Function {
+            sites: Vec::new(),
             name: "flow".into(),
             return_type: Type::Unit,
             parameters: vec![],
@@ -473,8 +540,15 @@ mod tests {
             captures: 0,
             implements: None,
             instance_of: None,
+            core_method: None,
             span: span.clone(),
             mir: Some(MirBody {
+                object_bindings: Vec::new(),
+                return_place: "__rust_mir_0".into(),
+                spellings: Default::default(),
+                unnamed_locals: Default::default(),
+                compound_literals: Default::default(),
+                borrowed_scalars: Default::default(),
                 locals: vec![Place {
                     name: "marker".into(),
                     value_type: Type::I32,
@@ -486,6 +560,7 @@ mod tests {
     }
     fn block(terminator: T) -> MirBlock {
         MirBlock {
+            terminator_site: None,
             statements: vec![],
             terminator,
         }
@@ -506,9 +581,23 @@ mod tests {
                     function: "guard".into(),
                     arguments: vec![],
                     owned_arguments: vec![],
-                    destination: "marker".into(),
+                    destination: Some("marker".into()),
                     target: 1,
-                    through_pointer: false,
+                    result: None,
+                }),
+                block(branch(2, 3)),
+                block(T::Goto { target: 0 }),
+                block(T::Return),
+            ],
+            // A call step whose result the test does not read.
+            vec![
+                block(T::Call {
+                    function: "guard".into(),
+                    arguments: vec![],
+                    owned_arguments: vec![],
+                    destination: Some("marker".into()),
+                    target: 1,
+                    result: Some(0),
                 }),
                 block(branch(2, 3)),
                 block(T::Goto { target: 0 }),
@@ -550,9 +639,16 @@ mod tests {
             right: Box::new(local("size")),
         };
         let mut mir = MirBody {
+            object_bindings: Vec::new(),
+            return_place: "__rust_mir_0".into(),
+            spellings: Default::default(),
+            unnamed_locals: Default::default(),
+            compound_literals: Default::default(),
+            borrowed_scalars: Default::default(),
             locals: vec![],
             blocks: vec![
                 MirBlock {
+                    terminator_site: None,
                     statements: vec![
                         S::Assign {
                             target: local("alias"),
@@ -571,6 +667,7 @@ mod tests {
                     terminator: T::Goto { target: 1 },
                 },
                 MirBlock {
+                    terminator_site: None,
                     statements: vec![
                         S::EndStorage {
                             local: "alias".into(),
@@ -632,14 +729,15 @@ mod tests {
                 vec![block(T::Goto { target: 1 }), block(T::Goto { target: 0 })],
                 "conditional while header",
             ),
-            // A `break` whose path never rejoins the test's exit.
+            // A `break` whose path branches instead of rejoining the test's
+            // exit or returning.
             (
                 vec![
                     block(branch(1, 3)),
                     block(branch(2, 4)),
                     block(T::Goto { target: 0 }),
                     block(T::Return),
-                    block(T::Return),
+                    block(branch(3, 3)),
                 ],
                 "straight blocks to one join",
             ),
@@ -659,6 +757,22 @@ mod tests {
                 .expect("reject unsupported graph");
             assert!(error.contains(expected), "{error}");
         }
+    }
+    #[test]
+    fn mir_while_body_edges_to_their_own_return_are_early_returns() {
+        // The body leaves for a return of its own, not the test's exit: a
+        // C `return` from inside the loop, which is no `break`.
+        let f = function(vec![
+            block(branch(1, 3)),
+            block(branch(2, 4)),
+            block(T::Goto { target: 0 }),
+            block(T::Return),
+            block(T::Return),
+        ]);
+        let flow = Flow::analyze(&f, f.mir.as_ref().unwrap()).unwrap();
+        let loop_ = &flow.loops[&0];
+        assert!(!loop_.breaks);
+        assert!(flow.exit_tails[4]);
     }
     #[test]
     fn mir_while_body_edges_to_the_exit_join_are_breaks() {
@@ -754,19 +868,21 @@ mod tests {
             let (mut assignments, mut loops) = (0, 0);
             while let Some(s) = pending.pop() {
                 match s {
-                    CStatement::Seq(statements) => {
+                    ProgramStatement::Seq(statements) => {
                         pending.extend(statements.iter().map(|statement| statement.as_ref()))
                     }
-                    CStatement::If {
+                    ProgramStatement::If {
                         then_branch,
                         else_branch,
                         ..
                     } => pending.extend([then_branch.as_ref(), else_branch.as_ref()]),
-                    CStatement::While { body, .. } => {
+                    ProgramStatement::Loop { body, .. } => {
                         loops += 1;
                         pending.push(body);
                     }
-                    CStatement::Assign { name, .. } if name == "marker" => assignments += 1,
+                    ProgramStatement::Assign { name, .. } if name.is_named("marker") => {
+                        assignments += 1
+                    }
                     _ => {}
                 }
             }
@@ -792,11 +908,18 @@ mod tests {
         };
         let names = ["i", "m", "b"]
             .into_iter()
-            .map(str::to_string)
+            .map(MirLocalId::from)
             .collect::<BTreeSet<_>>();
         let mut mir = MirBody {
+            object_bindings: Vec::new(),
+            return_place: "__rust_mir_0".into(),
+            spellings: Default::default(),
+            unnamed_locals: Default::default(),
+            compound_literals: Default::default(),
+            borrowed_scalars: Default::default(),
             locals: vec![],
             blocks: vec![MirBlock {
+                terminator_site: None,
                 statements: vec![
                     assign("m", local("i")),
                     assign("i", E::Integer { value: 5 }),
@@ -814,7 +937,7 @@ mod tests {
         let mut names = BTreeSet::from(["t0".into()]);
         mir.blocks[0].statements.clear();
         for i in 1..20 {
-            names.insert(format!("t{i}"));
+            names.insert(MirLocalId::from(format!("t{i}")));
             let previous = local(&format!("t{}", i - 1));
             mir.blocks[0].statements.push(assign(
                 &format!("t{i}"),

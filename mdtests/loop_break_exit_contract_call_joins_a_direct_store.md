@@ -30,7 +30,7 @@ verifying "paint.c";
 void repaint(struct node* p) {
     owns p->shade;
     ensures p->shade == 0;
-} by auto();
+}
 
 void paint(struct node* p, int32 flag) {
     owns p->shade;
@@ -39,13 +39,13 @@ void paint(struct node* p, int32 flag) {
     loop {
         decreases 0;
         owns p->shade;
-        preserve by {
+        maintain by {
             if flag == 0 { step(); step(); step(); }
             else { step(); step(); step(); }
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 

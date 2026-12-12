@@ -1,45 +1,24 @@
 use super::*;
 use std::borrow::Cow;
+use std::sync::Arc;
 
-pub(in crate::surface) fn unfold_structural_invariant_proposition(
+pub(in crate::surface) fn unfold_surface_predicates(
     predicate_environment: &PredicateEnvironment,
-    proposition: &ClickProposition,
-    unfolded_predicates: &[String],
-) -> Result<ClickProposition, String> {
-    if unfolded_predicates.is_empty() {
-        return Ok(proposition.clone());
-    }
-
-    for name in unfolded_predicates {
+    proposition: &SyntaxProposition,
+    selected_definitions: &[String],
+) -> Result<SyntaxProposition, String> {
+    for name in selected_definitions {
         if predicate_environment.get(name).is_none() {
             return Err(format!("unknown predicate `{name}`"));
         }
     }
 
-    let mut active = BTreeSet::new();
-    unfold_click_predicates_in_proposition_with_active(
-        predicate_environment,
-        unfolded_predicates,
-        proposition,
-        &mut active,
-    )
-}
-
-pub(in crate::surface) fn unfold_click_predicates_in_proposition_with_active(
-    predicate_environment: &PredicateEnvironment,
-    unfolded_predicates: &[String],
-    proposition: &ClickProposition,
-    active: &mut BTreeSet<String>,
-) -> Result<ClickProposition, String> {
     unfold_selected_predicates_in_proposition(
         predicate_environment,
-        &|name| {
-            unfolded_predicates
-                .iter()
-                .any(|predicate| predicate == name)
-        },
+        &|name| selected_definitions.contains(name),
         proposition,
-        active,
+        &mut BTreeSet::new(),
+        false,
     )
 }
 
@@ -47,11 +26,27 @@ pub(in crate::surface) fn unfold_click_predicates_in_proposition_with_active(
 pub(in crate::surface) fn unfold_selected_predicates_in_proposition(
     predicate_environment: &PredicateEnvironment,
     selected: &impl Fn(&String) -> bool,
-    proposition: &ClickProposition,
+    proposition: &SyntaxProposition,
     active: &mut BTreeSet<String>,
-) -> Result<ClickProposition, String> {
+    recursive: bool,
+) -> Result<SyntaxProposition, String> {
     match proposition {
-        ClickProposition::PredicateCall { name, arguments } if selected(name) => {
+        SyntaxProposition::Value(expression) => {
+            let reduced = lambdas::reduce_head_fully(expression)?;
+            if let SyntaxTerm::Proposition(body) = reduced.as_ref() {
+                unfold_selected_predicates_in_proposition(
+                    predicate_environment,
+                    selected,
+                    body,
+                    active,
+                    recursive,
+                )
+            } else {
+                Ok(SyntaxProposition::Value(reduced.into_owned()))
+            }
+        }
+
+        SyntaxProposition::PredicateCall { name, arguments } if selected(name) => {
             if !active.insert(name.clone()) {
                 return Err(format!("recursive unfold of predicate `{name}`"));
             }
@@ -59,114 +54,136 @@ pub(in crate::surface) fn unfold_selected_predicates_in_proposition(
                 .get(name)
                 .ok_or_else(|| format!("unknown predicate `{name}`"))?;
             let unfolded = instantiate_click_predicate_definition(definition, arguments)?;
-            let unfolded = unfold_selected_predicates_in_proposition(
-                predicate_environment,
-                selected,
-                &unfolded,
-                active,
-            )?;
+            let unfolded = if recursive {
+                unfold_selected_predicates_in_proposition(
+                    predicate_environment,
+                    selected,
+                    &unfolded,
+                    active,
+                    true,
+                )?
+            } else {
+                unfolded
+            };
             active.remove(name);
             Ok(unfolded)
         }
-        ClickProposition::Comparison {
+        SyntaxProposition::Comparison {
             left,
             operator,
             right,
-        } => Ok(ClickProposition::Comparison {
+        } => Ok(SyntaxProposition::Comparison {
             left: left.clone(),
             operator: *operator,
             right: right.clone(),
         }),
-        ClickProposition::FloatClassification {
+        SyntaxProposition::FloatClassification {
             expression,
             classification,
-        } => Ok(ClickProposition::FloatClassification {
+        } => Ok(SyntaxProposition::FloatClassification {
             expression: expression.clone(),
             classification: *classification,
         }),
-        ClickProposition::Separate { left, right } => Ok(ClickProposition::Separate {
+        SyntaxProposition::Separate { left, right } => Ok(SyntaxProposition::Separate {
             left: left.clone(),
             right: right.clone(),
         }),
-        ClickProposition::Contains { parent, child } => Ok(ClickProposition::Contains {
+        SyntaxProposition::Contains { parent, child } => Ok(SyntaxProposition::Contains {
             parent: parent.clone(),
             child: child.clone(),
         }),
-        ClickProposition::Loadable { segment } => Ok(ClickProposition::Loadable {
+        SyntaxProposition::ResourceViewable { resource } => {
+            Ok(SyntaxProposition::ResourceViewable {
+                resource: resource.clone(),
+            })
+        }
+        SyntaxProposition::Loadable { segment } => Ok(SyntaxProposition::Loadable {
             segment: segment.clone(),
         }),
-        ClickProposition::Defined { expression } => Ok(ClickProposition::Defined {
+        SyntaxProposition::Defined { expression } => Ok(SyntaxProposition::Defined {
             expression: expression.clone(),
         }),
-        ClickProposition::At {
+        SyntaxProposition::IsA { class, pointer } => Ok(SyntaxProposition::IsA {
+            class: class.clone(),
+            pointer: pointer.clone(),
+        }),
+        SyntaxProposition::At {
             selector,
             proposition,
-        } => Ok(ClickProposition::At {
+        } => Ok(SyntaxProposition::At {
             selector: selector.clone(),
             proposition: Box::new(unfold_selected_predicates_in_proposition(
                 predicate_environment,
                 selected,
                 proposition,
                 active,
+                recursive,
             )?),
         }),
-        ClickProposition::And(left, right) => Ok(ClickProposition::And(
+        SyntaxProposition::And(left, right) => Ok(SyntaxProposition::And(
             Box::new(unfold_selected_predicates_in_proposition(
                 predicate_environment,
                 selected,
                 left,
                 active,
+                recursive,
             )?),
             Box::new(unfold_selected_predicates_in_proposition(
                 predicate_environment,
                 selected,
                 right,
                 active,
+                recursive,
             )?),
         )),
-        ClickProposition::Or(left, right) => Ok(ClickProposition::Or(
+        SyntaxProposition::Or(left, right) => Ok(SyntaxProposition::Or(
             Box::new(unfold_selected_predicates_in_proposition(
                 predicate_environment,
                 selected,
                 left,
                 active,
+                recursive,
             )?),
             Box::new(unfold_selected_predicates_in_proposition(
                 predicate_environment,
                 selected,
                 right,
                 active,
+                recursive,
             )?),
         )),
-        ClickProposition::Not(body) => Ok(ClickProposition::Not(Box::new(
+        SyntaxProposition::Not(body) => Ok(SyntaxProposition::Not(Box::new(
             unfold_selected_predicates_in_proposition(
                 predicate_environment,
                 selected,
                 body,
                 active,
+                recursive,
             )?,
         ))),
-        ClickProposition::Implies(left, right) => Ok(ClickProposition::Implies(
+        SyntaxProposition::Implies(left, right) => Ok(SyntaxProposition::Implies(
             Box::new(unfold_selected_predicates_in_proposition(
                 predicate_environment,
                 selected,
                 left,
                 active,
+                recursive,
             )?),
             Box::new(unfold_selected_predicates_in_proposition(
                 predicate_environment,
                 selected,
                 right,
                 active,
+                recursive,
             )?),
         )),
-        ClickProposition::ForAll {
-            click_type: c_type,
+        SyntaxProposition::ForAll {
+            click_type: interface_type,
             name,
             written_name,
             body,
-        } => Ok(ClickProposition::ForAll {
-            click_type: c_type.clone(),
+        } => Ok(SyntaxProposition::ForAll {
+            click_type: interface_type.clone(),
             name: name.clone(),
             written_name: written_name.clone(),
             body: Box::new(unfold_selected_predicates_in_proposition(
@@ -174,15 +191,16 @@ pub(in crate::surface) fn unfold_selected_predicates_in_proposition(
                 selected,
                 body,
                 active,
+                recursive,
             )?),
         }),
-        ClickProposition::Exists {
-            click_type: c_type,
+        SyntaxProposition::Exists {
+            click_type: interface_type,
             name,
             written_name,
             body,
-        } => Ok(ClickProposition::Exists {
-            click_type: c_type.clone(),
+        } => Ok(SyntaxProposition::Exists {
+            click_type: interface_type.clone(),
             name: name.clone(),
             written_name: written_name.clone(),
             body: Box::new(unfold_selected_predicates_in_proposition(
@@ -190,15 +208,16 @@ pub(in crate::surface) fn unfold_selected_predicates_in_proposition(
                 selected,
                 body,
                 active,
+                recursive,
             )?),
         }),
-        ClickProposition::RangeAll {
+        SyntaxProposition::RangeAll {
             start,
             end,
             item,
             written_item,
             body,
-        } => Ok(ClickProposition::RangeAll {
+        } => Ok(SyntaxProposition::RangeAll {
             start: start.clone(),
             end: end.clone(),
             item: item.clone(),
@@ -208,15 +227,16 @@ pub(in crate::surface) fn unfold_selected_predicates_in_proposition(
                 selected,
                 body,
                 active,
+                recursive,
             )?),
         }),
-        ClickProposition::RangeAny {
+        SyntaxProposition::RangeAny {
             start,
             end,
             item,
             written_item,
             body,
-        } => Ok(ClickProposition::RangeAny {
+        } => Ok(SyntaxProposition::RangeAny {
             start: start.clone(),
             end: end.clone(),
             item: item.clone(),
@@ -226,10 +246,11 @@ pub(in crate::surface) fn unfold_selected_predicates_in_proposition(
                 selected,
                 body,
                 active,
+                recursive,
             )?),
         }),
-        ClickProposition::PredicateCall { name, arguments } => {
-            Ok(ClickProposition::PredicateCall {
+        SyntaxProposition::PredicateCall { name, arguments } => {
+            Ok(SyntaxProposition::PredicateCall {
                 name: name.clone(),
                 arguments: arguments.clone(),
             })
@@ -239,8 +260,8 @@ pub(in crate::surface) fn unfold_selected_predicates_in_proposition(
 
 pub(in crate::surface) fn instantiate_click_predicate_definition(
     definition: &PredicateDefinition,
-    arguments: &[ContractExpression],
-) -> Result<ClickProposition, String> {
+    arguments: &[SyntaxTerm],
+) -> Result<SyntaxProposition, String> {
     if arguments.len() != definition.parameters().len() {
         return Err(format!(
             "predicate `{}` expects {} argument(s), got {}",
@@ -293,22 +314,29 @@ pub(in crate::surface) fn instantiate_click_predicate_definition(
 /// an already-built pass: that is what the recursion uses, and what a caller
 /// holding a `&ContractSubstitutions` calls.
 pub(in crate::surface) fn substitute_click_proposition<'a>(
-    proposition: &ClickProposition,
+    proposition: &SyntaxProposition,
     substitutions: impl Into<ContractSubstitutions<'a>>,
-) -> Result<ClickProposition, String> {
+) -> Result<SyntaxProposition, String> {
     substitute_click_proposition_in(proposition, &substitutions.into())
 }
 
 pub(in crate::surface) fn substitute_click_proposition_in(
-    proposition: &ClickProposition,
+    proposition: &SyntaxProposition,
     substitutions: &ContractSubstitutions<'_>,
-) -> Result<ClickProposition, String> {
+) -> Result<SyntaxProposition, String> {
+    if substitutions.source.is_some() {
+        let mut names = BTreeSet::<crate::kernel::BindingName>::new();
+        collect_click_proposition_referenced_bindings(proposition, &mut names);
+        let selected = substitutions.selected(names);
+        return substitute_click_proposition_in(proposition, &selected);
+    }
+
     match proposition {
-        proposition @ (ClickProposition::At { .. }
-        | ClickProposition::And(..)
-        | ClickProposition::Or(..)
-        | ClickProposition::Not(..)
-        | ClickProposition::Implies(..)) => {
+        proposition @ (SyntaxProposition::At { .. }
+        | SyntaxProposition::And(..)
+        | SyntaxProposition::Or(..)
+        | SyntaxProposition::Not(..)
+        | SyntaxProposition::Implies(..)) => {
             substitute_click_proposition_logical(proposition, substitutions)
         }
         proposition => substitute_click_proposition_nonlogical(proposition, substitutions),
@@ -317,73 +345,125 @@ pub(in crate::surface) fn substitute_click_proposition_in(
 
 #[inline(never)]
 fn substitute_click_proposition_logical(
-    proposition: &ClickProposition,
+    proposition: &SyntaxProposition,
     substitutions: &ContractSubstitutions<'_>,
-) -> Result<ClickProposition, String> {
-    match proposition {
-        ClickProposition::At {
-            selector,
-            proposition,
-        } => Ok(ClickProposition::At {
-            selector: selector.clone(),
-            proposition: Box::new(substitute_click_proposition_in(proposition, substitutions)?),
-        }),
-        ClickProposition::And(left, right) => Ok(ClickProposition::And(
-            Box::new(substitute_click_proposition_in(left, substitutions)?),
-            Box::new(substitute_click_proposition_in(right, substitutions)?),
-        )),
-        ClickProposition::Or(left, right) => Ok(ClickProposition::Or(
-            Box::new(substitute_click_proposition_in(left, substitutions)?),
-            Box::new(substitute_click_proposition_in(right, substitutions)?),
-        )),
-        ClickProposition::Not(body) => Ok(ClickProposition::Not(Box::new(
-            substitute_click_proposition_in(body, substitutions)?,
-        ))),
-        ClickProposition::Implies(left, right) => Ok(ClickProposition::Implies(
-            Box::new(substitute_click_proposition_in(left, substitutions)?),
-            Box::new(substitute_click_proposition_in(right, substitutions)?),
-        )),
-        _ => unreachable!("non-logical proposition dispatched to logical substitution"),
+) -> Result<SyntaxProposition, String> {
+    let mut pending = vec![(proposition, false)];
+    let mut values = Vec::new();
+    while let Some((proposition, finish)) = pending.pop() {
+        crate::instrumentation::record_deterministic_work(1);
+        if finish {
+            let right = values.pop().expect("a logical child was substituted");
+            let value = match proposition {
+                SyntaxProposition::At { selector, .. } => SyntaxProposition::At {
+                    selector: selector.clone(),
+                    proposition: Box::new(right),
+                },
+                SyntaxProposition::Not(_) => SyntaxProposition::Not(Box::new(right)),
+                SyntaxProposition::And(..)
+                | SyntaxProposition::Or(..)
+                | SyntaxProposition::Implies(..) => {
+                    let left = values
+                        .pop()
+                        .expect("both logical children were substituted");
+                    let (left, right) = (Box::new(left), Box::new(right));
+                    match proposition {
+                        SyntaxProposition::And(..) => SyntaxProposition::And(left, right),
+                        SyntaxProposition::Or(..) => SyntaxProposition::Or(left, right),
+                        SyntaxProposition::Implies(..) => SyntaxProposition::Implies(left, right),
+                        _ => unreachable!(),
+                    }
+                }
+                _ => unreachable!("only logical nodes have a finish frame"),
+            };
+            values.push(value);
+            continue;
+        }
+        match proposition {
+            SyntaxProposition::At {
+                proposition: body, ..
+            }
+            | SyntaxProposition::Not(body) => {
+                pending.push((proposition, true));
+                pending.push((body, false));
+            }
+            SyntaxProposition::And(left, right)
+            | SyntaxProposition::Or(left, right)
+            | SyntaxProposition::Implies(left, right) => {
+                pending.push((proposition, true));
+                pending.push((right, false));
+                pending.push((left, false));
+            }
+            proposition => values.push(substitute_click_proposition_nonlogical(
+                proposition,
+                substitutions,
+            )?),
+        }
     }
+    Ok(values
+        .pop()
+        .expect("the selected proposition was substituted"))
 }
 
 fn substitute_click_proposition_nonlogical(
-    proposition: &ClickProposition,
+    proposition: &SyntaxProposition,
     substitutions: &ContractSubstitutions<'_>,
-) -> Result<ClickProposition, String> {
+) -> Result<SyntaxProposition, String> {
     match proposition {
-        ClickProposition::Comparison {
+        SyntaxProposition::Value(expression) => Ok(SyntaxProposition::Value(
+            substitute_contract_expression_in(expression, substitutions)?,
+        )),
+
+        SyntaxProposition::Comparison {
             left,
             operator,
             right,
-        } => Ok(ClickProposition::Comparison {
+        } => Ok(SyntaxProposition::Comparison {
             left: substitute_contract_expression_in(left, substitutions)?,
             operator: *operator,
             right: substitute_contract_expression_in(right, substitutions)?,
         }),
-        ClickProposition::FloatClassification {
+        SyntaxProposition::FloatClassification {
             expression,
             classification,
-        } => Ok(ClickProposition::FloatClassification {
+        } => Ok(SyntaxProposition::FloatClassification {
             expression: substitute_contract_expression_in(expression, substitutions)?,
             classification: *classification,
         }),
-        ClickProposition::Separate { left, right } => Ok(ClickProposition::Separate {
+        SyntaxProposition::Separate { left, right } => Ok(SyntaxProposition::Separate {
             left: substitute_resource_subject(left, substitutions)?,
             right: substitute_resource_subject(right, substitutions)?,
         }),
-        ClickProposition::Contains { parent, child } => Ok(ClickProposition::Contains {
+        SyntaxProposition::Contains { parent, child } => Ok(SyntaxProposition::Contains {
             parent: substitute_resource_subject(parent, substitutions)?,
             child: substitute_resource_subject(child, substitutions)?,
         }),
-        ClickProposition::Loadable { segment } => Ok(ClickProposition::Loadable {
-            segment: substitute_contract_segment(segment, substitutions)?,
-        }),
-        ClickProposition::Defined { expression } => Ok(ClickProposition::Defined {
+        SyntaxProposition::ResourceViewable { resource } => {
+            Ok(SyntaxProposition::ResourceViewable {
+                resource: substitute_resource_subject(resource, substitutions)?,
+            })
+        }
+        SyntaxProposition::Loadable { segment } => {
+            // A saved array argument is a Surface pointer expression. Keep
+            // current-memory viewability through that saved pointer rather
+            // than forcing it back into a C-only segment spelling.
+            match substitute_resource_subject(
+                &ResourceSubject::Memory(segment.clone()),
+                substitutions,
+            )? {
+                ResourceSubject::Memory(segment) => Ok(SyntaxProposition::Loadable { segment }),
+                resource => Ok(SyntaxProposition::ResourceViewable { resource }),
+            }
+        }
+        SyntaxProposition::Defined { expression } => Ok(SyntaxProposition::Defined {
             expression: substitute_contract_expression_in(expression, substitutions)?,
         }),
-        ClickProposition::ForAll {
-            click_type: c_type,
+        SyntaxProposition::IsA { class, pointer } => Ok(SyntaxProposition::IsA {
+            class: class.clone(),
+            pointer: substitute_contract_expression_in(pointer, substitutions)?,
+        }),
+        SyntaxProposition::ForAll {
+            click_type: interface_type,
             name,
             written_name,
             body,
@@ -391,17 +471,19 @@ fn substitute_click_proposition_nonlogical(
             let scoped = substitutions.without_binding(name);
             let original_name = name.clone();
             let (name, body) = prepare_click_proposition_binding_body(name, body, &scoped)?;
-            Ok(ClickProposition::ForAll {
-                click_type: c_type.clone(),
-                written_name: written_name
-                    .clone()
-                    .or_else(|| (name != original_name).then_some(original_name)),
+            Ok(SyntaxProposition::ForAll {
+                click_type: interface_type.clone(),
+                written_name: written_name.clone().or_else(|| {
+                    (name != original_name)
+                        .then(|| original_name.written().map(str::to_owned))
+                        .flatten()
+                }),
                 name,
                 body: Box::new(body),
             })
         }
-        ClickProposition::Exists {
-            click_type: c_type,
+        SyntaxProposition::Exists {
+            click_type: interface_type,
             name,
             written_name,
             body,
@@ -409,16 +491,18 @@ fn substitute_click_proposition_nonlogical(
             let scoped = substitutions.without_binding(name);
             let original_name = name.clone();
             let (name, body) = prepare_click_proposition_binding_body(name, body, &scoped)?;
-            Ok(ClickProposition::Exists {
-                click_type: c_type.clone(),
-                written_name: written_name
-                    .clone()
-                    .or_else(|| (name != original_name).then_some(original_name)),
+            Ok(SyntaxProposition::Exists {
+                click_type: interface_type.clone(),
+                written_name: written_name.clone().or_else(|| {
+                    (name != original_name)
+                        .then(|| original_name.written().map(str::to_owned))
+                        .flatten()
+                }),
                 name,
                 body: Box::new(body),
             })
         }
-        ClickProposition::RangeAll {
+        SyntaxProposition::RangeAll {
             start,
             end,
             item,
@@ -428,10 +512,12 @@ fn substitute_click_proposition_nonlogical(
             let scoped = substitutions.without_binding(item);
             let original_item = item.clone();
             let (item, body) = prepare_click_proposition_binding_body(item, body, &scoped)?;
-            let written_item = written_item
-                .clone()
-                .or_else(|| (item != original_item).then_some(original_item));
-            Ok(ClickProposition::RangeAll {
+            let written_item = written_item.clone().or_else(|| {
+                (item != original_item)
+                    .then(|| original_item.written().map(str::to_owned))
+                    .flatten()
+            });
+            Ok(SyntaxProposition::RangeAll {
                 start: substitute_contract_expression_in(start, substitutions)?,
                 end: substitute_contract_expression_in(end, substitutions)?,
                 item,
@@ -439,7 +525,7 @@ fn substitute_click_proposition_nonlogical(
                 body: Box::new(body),
             })
         }
-        ClickProposition::RangeAny {
+        SyntaxProposition::RangeAny {
             start,
             end,
             item,
@@ -449,10 +535,12 @@ fn substitute_click_proposition_nonlogical(
             let scoped = substitutions.without_binding(item);
             let original_item = item.clone();
             let (item, body) = prepare_click_proposition_binding_body(item, body, &scoped)?;
-            let written_item = written_item
-                .clone()
-                .or_else(|| (item != original_item).then_some(original_item));
-            Ok(ClickProposition::RangeAny {
+            let written_item = written_item.clone().or_else(|| {
+                (item != original_item)
+                    .then(|| original_item.written().map(str::to_owned))
+                    .flatten()
+            });
+            Ok(SyntaxProposition::RangeAny {
                 start: substitute_contract_expression_in(start, substitutions)?,
                 end: substitute_contract_expression_in(end, substitutions)?,
                 item,
@@ -460,8 +548,13 @@ fn substitute_click_proposition_nonlogical(
                 body: Box::new(body),
             })
         }
-        ClickProposition::PredicateCall { name, arguments } => {
-            Ok(ClickProposition::PredicateCall {
+        SyntaxProposition::PredicateCall { name, .. }
+            if crate::kernel::TerminationAtomKind::from_spelling(name).is_some() =>
+        {
+            Ok(proposition.clone())
+        }
+        SyntaxProposition::PredicateCall { name, arguments } => {
+            Ok(SyntaxProposition::PredicateCall {
                 name: name.clone(),
                 arguments: arguments
                     .iter()
@@ -474,536 +567,146 @@ fn substitute_click_proposition_nonlogical(
 }
 
 fn prepare_click_proposition_binding_body(
-    binder: &str,
-    body: &ClickProposition,
+    binder: &SurfaceBinder,
+    body: &SyntaxProposition,
     substitutions: &ContractSubstitutions<'_>,
-) -> Result<(String, ClickProposition), String> {
+) -> Result<(SurfaceBinder, SyntaxProposition), String> {
     if !substitutions_reference_name(substitutions, binder) {
         return Ok((
-            binder.to_string(),
+            binder.clone(),
             substitute_click_proposition_in(body, substitutions)?,
         ));
     }
-
-    let fresh = fresh_click_binding_name_for_proposition(binder, body, substitutions);
-    let renaming = BTreeMap::from([(
-        binder.to_string(),
-        ContractExpression::CBinding(fresh.clone()),
-    )]);
-    let renamed = substitute_click_proposition(body, &renaming)?;
-    Ok((
-        fresh,
-        substitute_click_proposition_in(&renamed, substitutions)?,
-    ))
+    let fresh = SurfaceBinder::fresh();
+    let mut scoped = substitutions.clone();
+    scoped.insert_value(binder.clone(), fresh.reference());
+    Ok((fresh, substitute_click_proposition_in(body, &scoped)?))
 }
-
 fn prepare_contract_expression_binding_body(
-    binder: &str,
-    body: &ContractExpression,
+    binder: &SurfaceBinder,
+    body: &SyntaxTerm,
     substitutions: &ContractSubstitutions<'_>,
-) -> Result<(String, ContractExpression), String> {
+) -> Result<(SurfaceBinder, SyntaxTerm), String> {
     if !substitutions_reference_name(substitutions, binder) {
         return Ok((
-            binder.to_string(),
+            binder.clone(),
             substitute_contract_expression_in(body, substitutions)?,
         ));
     }
-
-    let fresh = fresh_click_binding_name_for_expression(binder, body, substitutions);
-    let renaming = BTreeMap::from([(
-        binder.to_string(),
-        ContractExpression::CBinding(fresh.clone()),
-    )]);
-    let renamed = substitute_contract_expression(body, &renaming)?;
-    Ok((
-        fresh,
-        substitute_contract_expression_in(&renamed, substitutions)?,
-    ))
+    let fresh = SurfaceBinder::fresh();
+    let mut scoped = substitutions.clone();
+    scoped.insert_value(binder.clone(), fresh.reference());
+    Ok((fresh, substitute_contract_expression_in(body, &scoped)?))
 }
-
 fn prepare_contract_range_fold_body(
-    accumulator: &str,
-    item: &str,
-    body: &ContractExpression,
+    accumulator: &SurfaceBinder,
+    item: &SurfaceBinder,
+    body: &SyntaxTerm,
     substitutions: &ContractSubstitutions<'_>,
-) -> Result<(String, String, ContractExpression), String> {
-    let mut used = substitutions
-        .replaced_names()
-        .cloned()
-        .collect::<BTreeSet<_>>();
-    collect_contract_expression_referenced_names(body, &mut used);
-    collect_contract_expression_binding_names(body, &mut used);
-    for expression in substitutions.substituted_expressions() {
-        collect_contract_expression_referenced_names(expression, &mut used);
-        collect_contract_expression_binding_names(expression, &mut used);
-    }
-    used.insert(accumulator.to_string());
-    used.insert(item.to_string());
-
-    let original_accumulator = accumulator.to_string();
-    let original_item = item.to_string();
-    let mut accumulator = original_accumulator.clone();
-    let mut item = original_item.clone();
-    let mut renamed_body = body.clone();
-
-    if substitutions_reference_name(substitutions, &original_accumulator) {
-        let fresh = fresh_click_binding_name(used.clone());
-        used.insert(fresh.clone());
-        let renaming = BTreeMap::from([(
-            original_accumulator.clone(),
-            ContractExpression::CBinding(fresh.clone()),
-        )]);
-        renamed_body = substitute_contract_expression(&renamed_body, &renaming)?;
-        accumulator = fresh;
-    }
-    if original_item != original_accumulator
-        && substitutions_reference_name(substitutions, &original_item)
-    {
-        let fresh = fresh_click_binding_name(used);
-        let renaming = BTreeMap::from([(
-            original_item.clone(),
-            ContractExpression::CBinding(fresh.clone()),
-        )]);
-        renamed_body = substitute_contract_expression(&renamed_body, &renaming)?;
-        item = fresh;
-    } else if original_item == original_accumulator {
-        item = accumulator.clone();
-    }
-
+) -> Result<(SurfaceBinder, SurfaceBinder, SyntaxTerm), String> {
+    let mut scoped = substitutions.clone();
+    let fresh_acc = if substitutions_reference_name(substitutions, accumulator) {
+        let fresh = SurfaceBinder::fresh();
+        scoped.insert_value(accumulator.clone(), fresh.reference());
+        fresh
+    } else {
+        accumulator.clone()
+    };
+    let fresh_item = if item == accumulator {
+        fresh_acc.clone()
+    } else if substitutions_reference_name(substitutions, item) {
+        let fresh = SurfaceBinder::fresh();
+        scoped.insert_value(item.clone(), fresh.reference());
+        fresh
+    } else {
+        item.clone()
+    };
     Ok((
-        accumulator,
-        item,
-        substitute_contract_expression_in(&renamed_body, substitutions)?,
+        fresh_acc,
+        fresh_item,
+        substitute_contract_expression_in(body, &scoped)?,
     ))
 }
 
-/// A `match` arm binds its payload names inside its body, so a replacement that
-/// still applies there must not itself mention one of them: substituting it
-/// under the binder would silently rebind the caller's name to this arm's
-/// payload and make the instantiated body say something other than the
-/// definition. Quantifier and range-fold binders avoid that by renaming
-/// themselves out of the way first; a match arm now follows the same rule, and
-/// a binding a live replacement mentions is renamed before the substitution
-/// reaches the body. Renaming a binding also un-shadows a replacement keyed by
-/// its old name, so the surviving arm bindings decide the final substitutions,
-/// and anything a rename could not separate is refused rather than captured.
+/// Only live replacements in this arm can capture its payload binders.
 fn prepare_contract_match_arm(
     arm: &AlgebraicMatchArm,
     substitutions: &ContractSubstitutions<'_>,
 ) -> Result<AlgebraicMatchArm, String> {
-    let mut shadowed = substitutions.clone();
-    for binding in &arm.bindings {
-        shadowed = shadowed.without_binding(binding);
+    let mut scoped = substitutions.clone();
+    for name in &arm.bindings {
+        scoped = scoped.without_binding(name);
     }
-
-    let mut bindings = arm.bindings.clone();
-    let mut body = arm.body.clone();
-    for binding in &mut bindings {
-        if !match_arm_replacements_reference_name(&body, &shadowed, binding) {
-            continue;
+    let mut captures = BTreeSet::new();
+    for name in contract_expression_referenced_bindings(&arm.body) {
+        if let Some(references) = scoped.references.get(&name) {
+            captures.extend(references.iter().cloned());
         }
-        let fresh = fresh_click_binding_name_for_expression(binding, &body, &shadowed);
-        let renaming =
-            BTreeMap::from([(binding.clone(), ContractExpression::Binding(fresh.clone()))]);
-        body = substitute_contract_expression(&body, &renaming)?;
-        *binding = fresh;
     }
-
-    let mut arm_substitutions = substitutions.clone();
-    for binding in &bindings {
-        arm_substitutions = arm_substitutions.without_binding(binding);
-    }
-    let renamed = AlgebraicMatchArm {
+    let bindings = arm
+        .bindings
+        .iter()
+        .map(|name| {
+            if !captures.contains(&name.kernel_name()) {
+                return name.clone();
+            }
+            let fresh = SurfaceBinder::fresh();
+            scoped.insert_value(name.clone(), fresh.reference());
+            fresh
+        })
+        .collect();
+    Ok(AlgebraicMatchArm {
+        bindings,
+        body: substitute_contract_expression_in(&arm.body, &scoped)?,
         type_name: arm.type_name.clone(),
         variant: arm.variant.clone(),
-        bindings,
-        body,
-    };
-    refuse_captured_match_arm_substitution(&renamed, &arm_substitutions)?;
-    Ok(AlgebraicMatchArm {
-        body: substitute_contract_expression_in(&renamed.body, &arm_substitutions)?,
-        ..renamed
     })
 }
 
-/// Whether a replacement that actually reaches `body` mentions `name`. Only a
-/// replacement keyed by a name the arm body still refers to can be substituted
-/// under this arm's binders, so a replacement that lands elsewhere — the match
-/// scrutinee, say, which is outside them — is not a reason to rename anything.
-/// Renaming a binding no substitution reaches would change the instantiated
-/// body for nothing and lose the spelling a later exact check compares against.
-fn match_arm_replacements_reference_name(
-    body: &ContractExpression,
+fn substitutions_reference_name(
     substitutions: &ContractSubstitutions<'_>,
-    name: &str,
+    name: &SurfaceBinder,
 ) -> bool {
-    let mut body_names = BTreeSet::new();
-    collect_contract_expression_referenced_names(body, &mut body_names);
     substitutions
-        .values
-        .iter()
-        .filter(|(key, _)| body_names.contains(*key))
-        .any(|(_, replacement)| {
-            let mut names = BTreeSet::new();
-            collect_contract_expression_referenced_names(replacement, &mut names);
-            names.contains(name)
-        })
+        .free_references
+        .contains_key(&name.kernel_name())
 }
 
-/// The residual check for [`prepare_contract_match_arm`]: after renaming, no
-/// replacement that still reaches this arm's body may mention a name the arm
-/// binds. The scan is bounded by the arm's own free names and the replacements
-/// that actually reach it.
-fn refuse_captured_match_arm_substitution(
-    arm: &AlgebraicMatchArm,
-    arm_substitutions: &ContractSubstitutions<'_>,
-) -> Result<(), String> {
-    if arm.bindings.is_empty() {
-        return Ok(());
-    }
-    let mut body_names = BTreeSet::new();
-    collect_contract_expression_referenced_names(&arm.body, &mut body_names);
-    for (name, replacement) in arm_substitutions.values.iter() {
-        if !body_names.contains(name) {
-            continue;
-        }
-        let mut replacement_names = BTreeSet::new();
-        collect_contract_expression_referenced_names(replacement, &mut replacement_names);
-        for binding in &arm.bindings {
-            if replacement_names.contains(binding) {
-                return Err(format!(
-                    "substituting `{name}` into the `{}::{}` arm would capture `{binding}`, \
-                     which that arm binds; rename the arm binding or the substituted name",
-                    arm.type_name, arm.variant
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
-fn substitutions_reference_name(substitutions: &ContractSubstitutions<'_>, name: &str) -> bool {
-    substitutions.substituted_expressions().any(|expression| {
-        let mut names = BTreeSet::new();
-        collect_contract_expression_referenced_names(expression, &mut names);
-        names.contains(name)
-    })
-}
-
-fn fresh_click_binding_name_for_proposition(
-    binder: &str,
-    body: &ClickProposition,
-    substitutions: &ContractSubstitutions<'_>,
-) -> String {
-    let mut used = substitutions
-        .replaced_names()
-        .cloned()
-        .collect::<BTreeSet<_>>();
-    collect_click_proposition_referenced_names(body, &mut used);
-    collect_click_proposition_binding_names(body, &mut used);
-    for expression in substitutions.substituted_expressions() {
-        collect_contract_expression_referenced_names(expression, &mut used);
-        collect_contract_expression_binding_names(expression, &mut used);
-    }
-    used.insert(binder.to_string());
-    fresh_click_binding_name(used)
-}
-
-fn fresh_click_binding_name_for_expression(
-    binder: &str,
-    body: &ContractExpression,
-    substitutions: &ContractSubstitutions<'_>,
-) -> String {
-    let mut used = substitutions
-        .replaced_names()
-        .cloned()
-        .collect::<BTreeSet<_>>();
-    collect_contract_expression_referenced_names(body, &mut used);
-    collect_contract_expression_binding_names(body, &mut used);
-    for expression in substitutions.substituted_expressions() {
-        collect_contract_expression_referenced_names(expression, &mut used);
-        collect_contract_expression_binding_names(expression, &mut used);
-    }
-    used.insert(binder.to_string());
-    fresh_click_binding_name(used)
-}
-
-fn fresh_click_binding_name(used: BTreeSet<String>) -> String {
-    let mut index = 0usize;
-    loop {
-        let candidate = format!("__click_binder_{index}");
-        if !used.contains(&candidate) {
-            return candidate;
-        }
-        index += 1;
-    }
-}
-
-fn collect_click_proposition_binding_names(
-    proposition: &ClickProposition,
-    names: &mut BTreeSet<String>,
-) {
-    match proposition {
-        ClickProposition::Comparison { left, right, .. } => {
-            collect_contract_expression_binding_names(left, names);
-            collect_contract_expression_binding_names(right, names);
-        }
-        ClickProposition::FloatClassification { expression, .. } => {
-            collect_contract_expression_binding_names(expression, names);
-        }
-        ClickProposition::Separate { left, right } => {
-            collect_resource_subject_binding_names(left, names);
-            collect_resource_subject_binding_names(right, names);
-        }
-        ClickProposition::Contains { parent, child } => {
-            collect_resource_subject_binding_names(parent, names);
-            collect_resource_subject_binding_names(child, names);
-        }
-        ClickProposition::Loadable { segment } => {
-            collect_contract_segment_binding_names(segment, names);
-        }
-        ClickProposition::Defined { expression } => {
-            collect_contract_expression_binding_names(expression, names);
-        }
-        ClickProposition::At { proposition, .. } | ClickProposition::Not(proposition) => {
-            collect_click_proposition_binding_names(proposition, names);
-        }
-        ClickProposition::And(left, right)
-        | ClickProposition::Or(left, right)
-        | ClickProposition::Implies(left, right) => {
-            collect_click_proposition_binding_names(left, names);
-            collect_click_proposition_binding_names(right, names);
-        }
-        ClickProposition::ForAll { name, body, .. }
-        | ClickProposition::Exists { name, body, .. } => {
-            names.insert(name.clone());
-            collect_click_proposition_binding_names(body, names);
-        }
-        ClickProposition::RangeAll {
-            start,
-            end,
-            item,
-            body,
-            ..
-        }
-        | ClickProposition::RangeAny {
-            start,
-            end,
-            item,
-            body,
-            ..
-        } => {
-            collect_contract_expression_binding_names(start, names);
-            collect_contract_expression_binding_names(end, names);
-            names.insert(item.clone());
-            collect_click_proposition_binding_names(body, names);
-        }
-        ClickProposition::PredicateCall { arguments, .. } => {
-            for argument in arguments {
-                collect_contract_expression_binding_names(argument, names);
-            }
-        }
-    }
-}
-
-fn collect_contract_expression_binding_names(
-    expression: &ContractExpression,
-    names: &mut BTreeSet<String>,
-) {
-    match expression {
-        ContractExpression::ResourceField(_)
-        | ContractExpression::AlgebraicVariable { .. }
-        | ContractExpression::Binding(_)
-        | ContractExpression::IntegerLiteral(_) => {}
-        ContractExpression::AlgebraicConstructor { arguments, .. } => {
-            for argument in arguments {
-                collect_contract_expression_binding_names(argument, names);
-            }
-        }
-        ContractExpression::AlgebraicMatch { scrutinee, arms } => {
-            collect_contract_expression_binding_names(scrutinee, names);
-            for arm in arms {
-                names.extend(arm.bindings.iter().cloned());
-                collect_contract_expression_binding_names(&arm.body, names);
-            }
-        }
-        ContractExpression::SequenceLiteral(elements) => {
-            for element in elements {
-                collect_contract_expression_binding_names(element, names);
-            }
-        }
-        ContractExpression::SequenceConcat(left, right) => {
-            collect_contract_expression_binding_names(left, names);
-            collect_contract_expression_binding_names(right, names);
-        }
-        ContractExpression::QualifiedC { .. }
-        | ContractExpression::CFragment(_)
-        | ContractExpression::CBinding(_)
-        | ContractExpression::ResourceWildcard => {}
-        ContractExpression::ArrayIndex { .. } => {}
-        ContractExpression::Field { base, .. }
-        | ContractExpression::Old(base)
-        | ContractExpression::At {
-            expression: base, ..
-        }
-        | ContractExpression::CUnary { operand: base, .. }
-        | ContractExpression::Negate(base)
-        | ContractExpression::BitwiseNot(base) => {
-            collect_contract_expression_binding_names(base, names);
-        }
-        ContractExpression::ResourceCount(resource) => {
-            collect_resource_clause_binding_names(resource, names);
-        }
-        crate::surface::binary_contract_expression!(left, right) => {
-            collect_contract_expression_binding_names(left, names);
-            collect_contract_expression_binding_names(right, names);
-        }
-        ContractExpression::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            collect_click_proposition_binding_names(condition, names);
-            collect_contract_expression_binding_names(then_branch, names);
-            collect_contract_expression_binding_names(else_branch, names);
-        }
-        ContractExpression::RangeFold {
-            start,
-            end,
-            initial,
-            accumulator,
-            item,
-            body,
-        } => {
-            collect_contract_expression_binding_names(start, names);
-            collect_contract_expression_binding_names(end, names);
-            collect_contract_expression_binding_names(initial, names);
-            names.insert(accumulator.clone());
-            names.insert(item.clone());
-            collect_contract_expression_binding_names(body, names);
-        }
-        ContractExpression::Let {
-            name, value, body, ..
-        } => {
-            names.insert(name.clone());
-            collect_contract_expression_binding_names(value, names);
-            collect_contract_expression_binding_names(body, names);
-        }
-        ContractExpression::Call { arguments, .. } => {
-            for argument in arguments {
-                collect_contract_expression_binding_names(argument, names);
-            }
-        }
-    }
-}
-
-fn collect_resource_subject_binding_names(
-    resource: &ResourceSubject,
-    names: &mut BTreeSet<String>,
-) {
-    match resource {
-        ResourceSubject::Memory(segment) => collect_contract_segment_binding_names(segment, names),
-        ResourceSubject::Declared { arguments, .. } => {
-            for argument in arguments {
-                collect_contract_expression_binding_names(argument, names);
-            }
-        }
-    }
-}
-
-fn collect_resource_clause_binding_names(resource: &ResourceClause, names: &mut BTreeSet<String>) {
-    match resource {
-        ResourceClause::Conditional {
-            condition,
-            resource,
-        } => {
-            collect_click_proposition_binding_names(condition, names);
-            collect_resource_clause_binding_names(resource, names);
-        }
-        ResourceClause::Named { binding, resource } => {
-            names.insert(binding.name.clone());
-            collect_resource_clause_binding_names(resource, names);
-        }
-        ResourceClause::ViewMemory(segment) | ResourceClause::OwnMemory(segment) => {
-            collect_contract_segment_binding_names(segment, names)
-        }
-        ResourceClause::MemoryAggregate { segments, .. } => {
-            for segment in segments {
-                collect_contract_segment_binding_names(segment, names);
-            }
-        }
-        ResourceClause::Quantified { quantity, resource } => {
-            collect_contract_expression_binding_names(quantity, names);
-            collect_resource_clause_binding_names(resource, names);
-        }
-        ResourceClause::Declared {
-            arguments,
-            type_schema: _,
-            resource_type_arguments,
-            resource_arguments,
-            ..
-        } => {
-            names.extend(
-                resource_arguments
-                    .iter()
-                    .map(|binding| binding.name.clone()),
-            );
-            for argument in arguments {
-                collect_contract_expression_binding_names(argument, names);
-            }
-            for resource in resource_type_arguments {
-                collect_resource_clause_binding_names(resource, names);
-            }
-        }
-        ResourceClause::Iterated(clause) => {
-            collect_contract_segment_binding_names(&clause.element, names);
-        }
-    }
-}
-
-fn collect_contract_segment_binding_names(segment: &ContractSegment, names: &mut BTreeSet<String>) {
-    if let ContractSegmentSurface::Range { base, start, end }
-    | ContractSegmentSurface::StructRange {
-        base, start, end, ..
-    } = &segment.surface
-    {
-        collect_contract_expression_binding_names(base, names);
-        collect_contract_expression_binding_names(start, names);
-        collect_contract_expression_binding_names(end, names);
-    }
-}
-
-/// Applies one exact Surface equality as an untrusted form transform.
-///
-/// The checked kernel rewrite remains authoritative. Callers must lower the
-/// returned candidate and compare it with the kernel successor before
-/// retaining it as a goal view. This helper only preserves source structure
-/// for later certificate search; it never establishes a proposition.
 pub(in crate::surface) fn rewrite_click_proposition_by_surface_equality(
-    proposition: &ClickProposition,
-    equality: &ClickProposition,
-) -> Option<ClickProposition> {
+    proposition: &SyntaxProposition,
+    equality: &SyntaxProposition,
+) -> Option<SyntaxProposition> {
     rewrite_surface_equality_candidate(proposition, equality, false)
+}
+
+/// Rewrite only the selected read when planning an alias transport.
+pub(in crate::surface) fn rewrite_term_by_surface_equality(
+    term: &SyntaxTerm,
+    equality: &SyntaxProposition,
+) -> Option<SyntaxTerm> {
+    let (left, right) = surface_equality_expression_sides(equality)?;
+    let (rewritten, changed) = rewrite_contract_expression_exact(term, &left, &right, false);
+    changed.then_some(rewritten)
 }
 
 // A current native value can differ from its historical reading even when
 // both use the same variable spelling. Offer this bounded alternative when
 // the ordinary candidate does not present the checked kernel rewrite.
-pub(in crate::surface) fn rewrite_surface_equality_preserving_snapshots(
-    proposition: &ClickProposition,
-    equality: &ClickProposition,
-) -> Option<ClickProposition> {
+pub(in crate::surface) fn rewrite_surface_equality_preserving_states(
+    proposition: &SyntaxProposition,
+    equality: &SyntaxProposition,
+) -> Option<SyntaxProposition> {
     rewrite_surface_equality_candidate(proposition, equality, true)
 }
 
 fn rewrite_surface_equality_candidate(
-    proposition: &ClickProposition,
-    equality: &ClickProposition,
-    preserve_snapshots: bool,
-) -> Option<ClickProposition> {
+    proposition: &SyntaxProposition,
+    equality: &SyntaxProposition,
+    preserve_states: bool,
+) -> Option<SyntaxProposition> {
     let (left, right) = surface_equality_expression_sides(equality)?;
     let (rewritten, changed) =
-        rewrite_click_proposition_expression(proposition, &left, &right, preserve_snapshots);
+        rewrite_click_proposition_expression(proposition, &left, &right, preserve_states);
     changed.then_some(rewritten)
 }
 
@@ -1012,37 +715,37 @@ fn rewrite_surface_equality_candidate(
 /// checked rewrite: `at(s, x == y)` permits replacing `at(s, x)` with
 /// `at(s, y)`, but does not permit replacing an unqualified `x`.
 fn surface_equality_expression_sides(
-    equality: &ClickProposition,
-) -> Option<(ContractExpression, ContractExpression)> {
+    equality: &SyntaxProposition,
+) -> Option<(SyntaxTerm, SyntaxTerm)> {
     match equality {
-        ClickProposition::Comparison {
+        SyntaxProposition::Comparison {
             left,
             operator: ComparisonOperator::Equal,
             right,
         } => Some((left.clone(), right.clone())),
-        ClickProposition::At {
+        SyntaxProposition::At {
             selector,
             proposition,
         } => {
             let (left, right) = surface_equality_expression_sides(proposition)?;
             Some((
-                expression_at_snapshot(selector, left),
-                expression_at_snapshot(selector, right),
+                expression_at_program_point(selector, left),
+                expression_at_program_point(selector, right),
             ))
         }
         _ => None,
     }
 }
 
-fn expression_at_snapshot(
-    selector: &SnapshotSelector,
-    expression: ContractExpression,
-) -> ContractExpression {
+fn expression_at_program_point(
+    selector: &ProgramPointSelector,
+    expression: SyntaxTerm,
+) -> SyntaxTerm {
     match expression {
         // `old` and an explicitly selected `at` are already absolute
-        // snapshots; an enclosing proposition snapshot does not rebase them.
-        ContractExpression::Old(_) | ContractExpression::At { .. } => expression,
-        expression => ContractExpression::At {
+        // states; an enclosing proposition state does not rebase them.
+        SyntaxTerm::Old(_) | SyntaxTerm::At { .. } => expression,
+        expression => SyntaxTerm::At {
             selector: selector.clone(),
             expression: Box::new(expression),
         },
@@ -1050,19 +753,24 @@ fn expression_at_snapshot(
 }
 
 fn rewrite_click_proposition_expression(
-    proposition: &ClickProposition,
-    source: &ContractExpression,
-    target: &ContractExpression,
-    preserve_snapshots: bool,
-) -> (ClickProposition, bool) {
-    let expression = |value: &ContractExpression| {
-        rewrite_contract_expression_exact(value, source, target, preserve_snapshots)
+    proposition: &SyntaxProposition,
+    source: &SyntaxTerm,
+    target: &SyntaxTerm,
+    preserve_states: bool,
+) -> (SyntaxProposition, bool) {
+    let expression = |value: &SyntaxTerm| {
+        rewrite_contract_expression_exact(value, source, target, preserve_states)
     };
-    let rewrite_proposition = |value: &ClickProposition| {
-        rewrite_click_proposition_expression(value, source, target, preserve_snapshots)
+    let rewrite_proposition = |value: &SyntaxProposition| {
+        rewrite_click_proposition_expression(value, source, target, preserve_states)
     };
     match proposition {
-        ClickProposition::Comparison {
+        SyntaxProposition::Value(value) => {
+            let (value, changed) = expression(value);
+            (SyntaxProposition::Value(value), changed)
+        }
+
+        SyntaxProposition::Comparison {
             left,
             operator,
             right,
@@ -1070,7 +778,7 @@ fn rewrite_click_proposition_expression(
             let (left, left_changed) = expression(left);
             let (right, right_changed) = expression(right);
             (
-                ClickProposition::Comparison {
+                SyntaxProposition::Comparison {
                     left,
                     operator: *operator,
                     right,
@@ -1078,40 +786,45 @@ fn rewrite_click_proposition_expression(
                 left_changed || right_changed,
             )
         }
-        ClickProposition::FloatClassification {
+        SyntaxProposition::FloatClassification {
             expression: value,
             classification,
         } => {
             let (value, changed) = expression(value);
             (
-                ClickProposition::FloatClassification {
+                SyntaxProposition::FloatClassification {
                     expression: value,
                     classification: *classification,
                 },
                 changed,
             )
         }
-        ClickProposition::Separate { left, right } => {
+        SyntaxProposition::Separate { left, right } => {
             let (left, left_changed) =
-                rewrite_resource_subject_exact(left, source, target, preserve_snapshots);
+                rewrite_resource_subject_exact(left, source, target, preserve_states);
             let (right, right_changed) =
-                rewrite_resource_subject_exact(right, source, target, preserve_snapshots);
+                rewrite_resource_subject_exact(right, source, target, preserve_states);
             (
-                ClickProposition::Separate { left, right },
+                SyntaxProposition::Separate { left, right },
                 left_changed || right_changed,
             )
         }
-        ClickProposition::Contains { parent, child } => {
+        SyntaxProposition::ResourceViewable { resource } => {
+            let (resource, changed) =
+                rewrite_resource_subject_exact(resource, source, target, preserve_states);
+            (SyntaxProposition::ResourceViewable { resource }, changed)
+        }
+        SyntaxProposition::Contains { parent, child } => {
             let (parent, parent_changed) =
-                rewrite_resource_subject_exact(parent, source, target, preserve_snapshots);
+                rewrite_resource_subject_exact(parent, source, target, preserve_states);
             let (child, child_changed) =
-                rewrite_resource_subject_exact(child, source, target, preserve_snapshots);
+                rewrite_resource_subject_exact(child, source, target, preserve_states);
             (
-                ClickProposition::Contains { parent, child },
+                SyntaxProposition::Contains { parent, child },
                 parent_changed || child_changed,
             )
         }
-        ClickProposition::Loadable { segment } => {
+        SyntaxProposition::Loadable { segment } => {
             let ContractSegmentSurface::Range { base, start, end } = &segment.surface else {
                 return (proposition.clone(), false);
             };
@@ -1119,19 +832,20 @@ fn rewrite_click_proposition_expression(
             // matched model binding. Propose the same fragment substitution;
             // the caller's kernel comparison still decides whether the names
             // denote the checked pointer, including under shadowing.
-            let (base, changed) =
-                if contract_expression_as_c_fragment(source).as_ref() == Some(&segment.base) {
-                    (target.clone(), true)
-                } else {
-                    expression(base)
-                };
+            let (base, changed) = if contract_expression_as_program_expression(source).as_ref()
+                == Some(&segment.base)
+            {
+                (target.clone(), true)
+            } else {
+                expression(base)
+            };
             if !changed {
                 return (proposition.clone(), false);
             }
-            let Some(lowered_base) = contract_expression_as_c_fragment(&base) else {
+            let Some(lowered_base) = contract_expression_as_program_expression(&base) else {
                 return (proposition.clone(), false);
             };
-            // Keep the snapshot and both extents exactly as written. This is
+            // Keep the state and both spans exactly as written. This is
             // only a proposed presentation: finish_rewrite lowers it and asks
             // the kernel to match its checked successor before retaining it.
             let mut rewritten = segment.clone();
@@ -1141,68 +855,80 @@ fn rewrite_click_proposition_expression(
                 start: start.clone(),
                 end: end.clone(),
             };
-            (ClickProposition::Loadable { segment: rewritten }, true)
+            (SyntaxProposition::Loadable { segment: rewritten }, true)
         }
-        ClickProposition::Defined { expression: value } => {
+        SyntaxProposition::Defined { expression: value } => {
             let (value, changed) = expression(value);
-            (ClickProposition::Defined { expression: value }, changed)
+            (SyntaxProposition::Defined { expression: value }, changed)
         }
-        ClickProposition::At {
+        SyntaxProposition::IsA { class, pointer } => {
+            let (pointer, changed) = expression(pointer);
+            (
+                SyntaxProposition::IsA {
+                    class: class.clone(),
+                    pointer,
+                },
+                changed,
+            )
+        }
+        SyntaxProposition::At {
             selector,
             proposition: body,
         } => {
             let (body, changed) = rewrite_proposition(body);
             (
-                ClickProposition::At {
+                SyntaxProposition::At {
                     selector: selector.clone(),
                     proposition: Box::new(body),
                 },
                 changed,
             )
         }
-        ClickProposition::And(left, right)
-        | ClickProposition::Or(left, right)
-        | ClickProposition::Implies(left, right) => {
+        SyntaxProposition::And(left, right)
+        | SyntaxProposition::Or(left, right)
+        | SyntaxProposition::Implies(left, right) => {
             let (left, left_changed) = rewrite_proposition(left);
             let (right, right_changed) = rewrite_proposition(right);
             let rewritten = match proposition {
-                ClickProposition::And(_, _) => {
-                    ClickProposition::And(Box::new(left), Box::new(right))
+                SyntaxProposition::And(_, _) => {
+                    SyntaxProposition::And(Box::new(left), Box::new(right))
                 }
-                ClickProposition::Or(_, _) => ClickProposition::Or(Box::new(left), Box::new(right)),
-                ClickProposition::Implies(_, _) => {
-                    ClickProposition::Implies(Box::new(left), Box::new(right))
+                SyntaxProposition::Or(_, _) => {
+                    SyntaxProposition::Or(Box::new(left), Box::new(right))
+                }
+                SyntaxProposition::Implies(_, _) => {
+                    SyntaxProposition::Implies(Box::new(left), Box::new(right))
                 }
                 _ => unreachable!(),
             };
             (rewritten, left_changed || right_changed)
         }
-        ClickProposition::Not(body) => {
+        SyntaxProposition::Not(body) => {
             let (body, changed) = rewrite_proposition(body);
-            (ClickProposition::Not(Box::new(body)), changed)
+            (SyntaxProposition::Not(Box::new(body)), changed)
         }
-        ClickProposition::ForAll {
-            click_type: c_type,
+        SyntaxProposition::ForAll {
+            click_type: interface_type,
             name,
             body,
             ..
         }
-        | ClickProposition::Exists {
-            click_type: c_type,
+        | SyntaxProposition::Exists {
+            click_type: interface_type,
             name,
             body,
             ..
         } => {
             let (body, changed) = rewrite_proposition(body);
             let rewritten = match proposition {
-                ClickProposition::ForAll { .. } => ClickProposition::ForAll {
-                    click_type: c_type.clone(),
+                SyntaxProposition::ForAll { .. } => SyntaxProposition::ForAll {
+                    click_type: interface_type.clone(),
                     name: name.clone(),
                     written_name: proposition.written_quantifier_name().map(str::to_string),
                     body: Box::new(body),
                 },
-                ClickProposition::Exists { .. } => ClickProposition::Exists {
-                    click_type: c_type.clone(),
+                SyntaxProposition::Exists { .. } => SyntaxProposition::Exists {
+                    click_type: interface_type.clone(),
                     name: name.clone(),
                     written_name: proposition.written_quantifier_name().map(str::to_string),
                     body: Box::new(body),
@@ -1211,14 +937,14 @@ fn rewrite_click_proposition_expression(
             };
             (rewritten, changed)
         }
-        ClickProposition::RangeAll {
+        SyntaxProposition::RangeAll {
             start,
             end,
             item,
             body,
             ..
         }
-        | ClickProposition::RangeAny {
+        | SyntaxProposition::RangeAny {
             start,
             end,
             item,
@@ -1229,14 +955,14 @@ fn rewrite_click_proposition_expression(
             let (end, end_changed) = expression(end);
             let (body, body_changed) = rewrite_proposition(body);
             let rewritten = match proposition {
-                ClickProposition::RangeAll { .. } => ClickProposition::RangeAll {
+                SyntaxProposition::RangeAll { .. } => SyntaxProposition::RangeAll {
                     start,
                     end,
                     item: item.clone(),
                     written_item: proposition.written_quantifier_name().map(str::to_string),
                     body: Box::new(body),
                 },
-                ClickProposition::RangeAny { .. } => ClickProposition::RangeAny {
+                SyntaxProposition::RangeAny { .. } => SyntaxProposition::RangeAny {
                     start,
                     end,
                     item: item.clone(),
@@ -1247,7 +973,7 @@ fn rewrite_click_proposition_expression(
             };
             (rewritten, start_changed || end_changed || body_changed)
         }
-        ClickProposition::PredicateCall { name, arguments } => {
+        SyntaxProposition::PredicateCall { name, arguments } => {
             let mut changed = false;
             let arguments = arguments
                 .iter()
@@ -1258,7 +984,7 @@ fn rewrite_click_proposition_expression(
                 })
                 .collect();
             (
-                ClickProposition::PredicateCall {
+                SyntaxProposition::PredicateCall {
                     name: name.clone(),
                     arguments,
                 },
@@ -1270,17 +996,76 @@ fn rewrite_click_proposition_expression(
 
 fn rewrite_resource_subject_exact(
     subject: &ResourceSubject,
-    source: &ContractExpression,
-    target: &ContractExpression,
-    preserve_snapshots: bool,
+    source: &SyntaxTerm,
+    target: &SyntaxTerm,
+    preserve_states: bool,
 ) -> (ResourceSubject, bool) {
     match subject {
+        ResourceSubject::At { selector, resource } => {
+            let (source, target) = if preserve_states {
+                let (
+                    SyntaxTerm::At {
+                        selector: from,
+                        expression: source,
+                    },
+                    SyntaxTerm::At {
+                        selector: to,
+                        expression: target,
+                    },
+                ) = (source, target)
+                else {
+                    return (subject.clone(), false);
+                };
+                if from != selector || to != selector {
+                    return (subject.clone(), false);
+                }
+                (source.as_ref(), target.as_ref())
+            } else {
+                (source, target)
+            };
+            let (resource, changed) =
+                rewrite_resource_subject_exact(resource, source, target, preserve_states);
+            (
+                ResourceSubject::At {
+                    selector: selector.clone(),
+                    resource: Box::new(resource),
+                },
+                changed,
+            )
+        }
+        ResourceSubject::Emp => (ResourceSubject::Emp, false),
+        ResourceSubject::Star(left, right) => {
+            let (a, x) = rewrite_resource_subject_exact(left, source, target, preserve_states);
+            let (b, y) = rewrite_resource_subject_exact(right, source, target, preserve_states);
+            (ResourceSubject::Star(Box::new(a), Box::new(b)), x || y)
+        }
+        ResourceSubject::Instance { .. }
+        | ResourceSubject::Footprint(_)
+        | ResourceSubject::ParameterObject { .. }
+        | ResourceSubject::Parameter { .. }
+        | ResourceSubject::Captured { .. } => (subject.clone(), false),
         ResourceSubject::Memory(segment) => (ResourceSubject::Memory(segment.clone()), false),
+        ResourceSubject::SavedMemory { base, start, end } => {
+            let mut changed = false;
+            let mut rewrite = |expression| {
+                let (expression, did_change) =
+                    rewrite_contract_expression_exact(expression, source, target, preserve_states);
+                changed |= did_change;
+                expression
+            };
+            let resource = ResourceSubject::SavedMemory {
+                base: rewrite(base),
+                start: rewrite(start),
+                end: end.as_ref().map(&mut rewrite),
+            };
+            (resource, changed)
+        }
         ResourceSubject::Declared {
             kind,
             name,
             arguments,
             parameter_types,
+            whole_iterated,
         } => {
             let mut changed = false;
             let arguments = arguments
@@ -1290,7 +1075,7 @@ fn rewrite_resource_subject_exact(
                         argument,
                         source,
                         target,
-                        preserve_snapshots,
+                        preserve_states,
                     );
                     changed |= argument_changed;
                     argument
@@ -1302,18 +1087,24 @@ fn rewrite_resource_subject_exact(
                     name: name.clone(),
                     arguments,
                     parameter_types: parameter_types.clone(),
+                    whole_iterated: *whole_iterated,
                 },
                 changed,
             )
+        }
+        ResourceSubject::Authority(protected) => {
+            let (protected, changed) =
+                rewrite_resource_clause_exact(protected, source, target, preserve_states);
+            (ResourceSubject::Authority(Box::new(protected)), changed)
         }
     }
 }
 
 fn rewrite_resource_clause_exact(
     resource: &ResourceClause,
-    source: &ContractExpression,
-    target: &ContractExpression,
-    preserve_snapshots: bool,
+    source: &SyntaxTerm,
+    target: &SyntaxTerm,
+    preserve_states: bool,
 ) -> (ResourceClause, bool) {
     match resource {
         ResourceClause::Conditional {
@@ -1321,9 +1112,9 @@ fn rewrite_resource_clause_exact(
             resource,
         } => {
             let (condition, condition_changed) =
-                rewrite_click_proposition_expression(condition, source, target, preserve_snapshots);
+                rewrite_click_proposition_expression(condition, source, target, preserve_states);
             let (resource, resource_changed) =
-                rewrite_resource_clause_exact(resource, source, target, preserve_snapshots);
+                rewrite_resource_clause_exact(resource, source, target, preserve_states);
             (
                 ResourceClause::Conditional {
                     condition,
@@ -1334,7 +1125,7 @@ fn rewrite_resource_clause_exact(
         }
         ResourceClause::Named { binding, resource } => {
             let (resource, changed) =
-                rewrite_resource_clause_exact(resource, source, target, preserve_snapshots);
+                rewrite_resource_clause_exact(resource, source, target, preserve_states);
             (
                 ResourceClause::Named {
                     binding: binding.clone(),
@@ -1355,9 +1146,9 @@ fn rewrite_resource_clause_exact(
         ),
         ResourceClause::Quantified { quantity, resource } => {
             let (quantity, quantity_changed) =
-                rewrite_contract_expression_exact(quantity, source, target, preserve_snapshots);
+                rewrite_contract_expression_exact(quantity, source, target, preserve_states);
             let (resource, resource_changed) =
-                rewrite_resource_clause_exact(resource, source, target, preserve_snapshots);
+                rewrite_resource_clause_exact(resource, source, target, preserve_states);
             (
                 ResourceClause::Quantified {
                     quantity,
@@ -1384,7 +1175,7 @@ fn rewrite_resource_clause_exact(
                         argument,
                         source,
                         target,
-                        preserve_snapshots,
+                        preserve_states,
                     );
                     changed |= argument_changed;
                     argument
@@ -1400,7 +1191,7 @@ fn rewrite_resource_clause_exact(
                                 resource,
                                 source,
                                 target,
-                                preserve_snapshots,
+                                preserve_states,
                             );
                             changed |= resource_changed;
                             resource
@@ -1420,53 +1211,108 @@ fn rewrite_resource_clause_exact(
 }
 
 fn rewrite_contract_expression_exact(
-    expression: &ContractExpression,
-    source: &ContractExpression,
-    target: &ContractExpression,
-    preserve_snapshots: bool,
-) -> (ContractExpression, bool) {
+    expression: &SyntaxTerm,
+    source: &SyntaxTerm,
+    target: &SyntaxTerm,
+    preserve_states: bool,
+) -> (SyntaxTerm, bool) {
     if expression == source {
         return (target.clone(), true);
     }
-    let unary = |value: &ContractExpression| {
-        rewrite_contract_expression_exact(value, source, target, preserve_snapshots)
+    let unary = |value: &SyntaxTerm| {
+        rewrite_contract_expression_exact(value, source, target, preserve_states)
     };
-    let binary = |left: &ContractExpression, right: &ContractExpression| {
+    let binary = |left: &SyntaxTerm, right: &SyntaxTerm| {
         let (left, left_changed) = unary(left);
         let (right, right_changed) = unary(right);
         (left, right, left_changed || right_changed)
     };
     match expression {
-        ContractExpression::ResourceField(_)
-        | ContractExpression::AlgebraicVariable { .. }
-        | ContractExpression::Binding(_)
-        | ContractExpression::IntegerLiteral(_) => (expression.clone(), false),
-        ContractExpression::CUnary { operand, lowered } => {
-            let (operand, changed) = unary(operand);
-            let fragment = match contract_expression_as_c_fragment(&operand) {
-                Some(fragment) => fragment,
-                None if matches!(
-                    lowered,
-                    CExpression::Cast { .. } | CExpression::TypedLoad { .. }
-                ) =>
-                {
-                    CExpression::Value(int32(0))
-                }
-                None => return (expression.clone(), false),
-            };
+        SyntaxTerm::IntegerContext(value) => {
+            let (value, changed) = unary(value);
+            (SyntaxTerm::IntegerContext(Box::new(value)), changed)
+        }
+
+        SyntaxTerm::Proposition(proposition) => {
+            let (proposition, changed) =
+                rewrite_click_proposition_expression(proposition, source, target, preserve_states);
+            (SyntaxTerm::Proposition(Box::new(proposition)), changed)
+        }
+        SyntaxTerm::Resource(_) => (expression.clone(), false),
+        SyntaxTerm::RegionResult(_)
+        | SyntaxTerm::RegionAllocation(_)
+        | SyntaxTerm::RegionParameter { .. } => (expression.clone(), false),
+        // A rewrite does not cross a lambda binder: applying it first
+        // exposes its body with the established capture-avoiding rules.
+        SyntaxTerm::Lambda { .. } => (expression.clone(), false),
+        SyntaxTerm::Apply {
+            function,
+            arguments,
+        } => {
+            let (function, mut changed) = unary(function);
+            let arguments = arguments
+                .iter()
+                .map(|argument| {
+                    let (argument, did_change) = unary(argument);
+                    changed |= did_change;
+                    argument
+                })
+                .collect();
             (
-                ContractExpression::CUnary {
-                    lowered: c_unary_with_operand(lowered, fragment),
-                    operand: Box::new(operand),
+                SyntaxTerm::Apply {
+                    function: Box::new(function),
+                    arguments,
                 },
                 changed,
             )
         }
-        ContractExpression::Negate(inner) => {
-            let (inner, changed) = unary(inner);
-            (ContractExpression::Negate(Box::new(inner)), changed)
+
+        SyntaxTerm::ResourceField(_)
+        | SyntaxTerm::AlgebraicVariable { .. }
+        | SyntaxTerm::Binding(_)
+        | SyntaxTerm::IntegerLiteral(_) => (expression.clone(), false),
+        SyntaxTerm::CUnary { operand, op } => {
+            let (operand, changed) = unary(operand);
+            if !op.accepts_operand_without_c_form()
+                && contract_expression_as_program_expression(&operand).is_none()
+            {
+                return (expression.clone(), false);
+            }
+            (
+                SyntaxTerm::CUnary {
+                    operand: Box::new(operand),
+                    op: op.clone(),
+                },
+                changed,
+            )
         }
-        ContractExpression::AlgebraicConstructor {
+        SyntaxTerm::MemoryLoad {
+            pointer,
+            value_type,
+            volatile,
+            pointee_constant,
+        } => {
+            let (pointer, changed) = unary(pointer);
+            (
+                SyntaxTerm::MemoryLoad {
+                    pointer: Box::new(pointer),
+                    value_type: *value_type,
+                    volatile: *volatile,
+                    pointee_constant: *pointee_constant,
+                },
+                changed,
+            )
+        }
+        SyntaxTerm::Negate(inner) => {
+            let (inner, changed) = unary(inner);
+            (SyntaxTerm::Negate(Box::new(inner)), changed)
+        }
+        // An exact read is read in the surrounding state.
+        SyntaxTerm::Exact(inner) => {
+            let (inner, changed) = unary(inner);
+            (SyntaxTerm::Exact(Box::new(inner)), changed)
+        }
+        SyntaxTerm::AlgebraicConstructor {
             algebraic_type,
             variant,
             arguments,
@@ -1481,7 +1327,7 @@ fn rewrite_contract_expression_exact(
                 })
                 .collect();
             (
-                ContractExpression::AlgebraicConstructor {
+                SyntaxTerm::AlgebraicConstructor {
                     algebraic_type: algebraic_type.clone(),
                     variant: variant.clone(),
                     arguments,
@@ -1489,7 +1335,7 @@ fn rewrite_contract_expression_exact(
                 changed,
             )
         }
-        ContractExpression::AlgebraicMatch { scrutinee, arms } => {
+        SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
             let (scrutinee, mut changed) = unary(scrutinee);
             let arms = arms
                 .iter()
@@ -1505,14 +1351,14 @@ fn rewrite_contract_expression_exact(
                 })
                 .collect();
             (
-                ContractExpression::AlgebraicMatch {
+                SyntaxTerm::AlgebraicMatch {
                     scrutinee: Box::new(scrutinee),
                     arms,
                 },
                 changed,
             )
         }
-        ContractExpression::SequenceLiteral(elements) => {
+        SyntaxTerm::SequenceLiteral(elements) => {
             let mut changed = false;
             let elements = elements
                 .iter()
@@ -1522,42 +1368,47 @@ fn rewrite_contract_expression_exact(
                     element
                 })
                 .collect();
-            (ContractExpression::SequenceLiteral(elements), changed)
+            (SyntaxTerm::SequenceLiteral(elements), changed)
         }
-        ContractExpression::SequenceConcat(left, right) => {
+        SyntaxTerm::SequenceConcat(left, right) => {
             let (left, right, changed) = binary(left, right);
             (
-                ContractExpression::SequenceConcat(Box::new(left), Box::new(right)),
+                SyntaxTerm::SequenceConcat(Box::new(left), Box::new(right)),
                 changed,
             )
         }
-        ContractExpression::CFragment(
-            lowered @ CExpression::Cast {
+        SyntaxTerm::ProgramExpression(
+            lowered @ (ProgramExpression::Cast {
                 expression: operand,
                 ..
-            },
+            }
+            | ProgramExpression::TypedLoad {
+                pointer: operand, ..
+            }
+            | ProgramExpression::Load(operand)),
         ) => {
-            let (operand, changed) = unary(&ContractExpression::CFragment((**operand).clone()));
+            let (operand, changed) = unary(&SyntaxTerm::ProgramExpression((**operand).clone()));
             if !changed {
                 return (expression.clone(), false);
             }
-            let Some(fragment) = contract_expression_as_c_fragment(&operand) else {
+            if contract_expression_as_program_expression(&operand).is_none() {
                 return (expression.clone(), false);
-            };
+            }
+            let (op, _) = CUnaryOp::split(lowered).expect("a cast or load is a unary C operation");
             (
-                ContractExpression::CUnary {
+                SyntaxTerm::CUnary {
                     operand: Box::new(operand),
-                    lowered: c_unary_with_operand(lowered, fragment),
+                    op,
                 },
                 changed,
             )
         }
-        ContractExpression::QualifiedC { .. }
-        | ContractExpression::CFragment(_)
-        | ContractExpression::Field { .. }
-        | ContractExpression::CBinding(_)
-        | ContractExpression::ResourceWildcard => (expression.clone(), false),
-        ContractExpression::ArrayIndex {
+        SyntaxTerm::QualifiedC { .. }
+        | SyntaxTerm::ProgramExpression(_)
+        | SyntaxTerm::Field { .. }
+        | SyntaxTerm::ProgramBinding(_)
+        | SyntaxTerm::ResourceWildcard => (expression.clone(), false),
+        SyntaxTerm::ArrayIndex {
             base,
             indexes,
             dimensions,
@@ -1577,12 +1428,12 @@ fn rewrite_contract_expression_exact(
             if !changed {
                 return (expression.clone(), false);
             }
-            let Some(lowered_base) = contract_expression_as_c_fragment(&base) else {
+            let Some(lowered_base) = contract_expression_as_program_expression(&base) else {
                 return (expression.clone(), false);
             };
             let Some(lowered_indexes) = indexes
                 .iter()
-                .map(contract_expression_as_c_fragment)
+                .map(contract_expression_as_program_expression)
                 .collect::<Option<Vec<_>>>()
             else {
                 return (expression.clone(), false);
@@ -1591,9 +1442,9 @@ fn rewrite_contract_expression_exact(
                 crate::surface::parser::flatten_array_indices(lowered_indexes, dimensions)
             } else {
                 match lowered {
-                    CExpression::Index(_, offset) => (**offset).clone(),
-                    CExpression::Add(_, stride) => {
-                        let CExpression::Multiply(offset, _) = stride.as_ref() else {
+                    ProgramExpression::Index(_, offset) => (**offset).clone(),
+                    ProgramExpression::Add(_, stride) => {
+                        let ProgramExpression::Multiply(offset, _) = stride.as_ref() else {
                             return (expression.clone(), false);
                         };
                         (**offset).clone()
@@ -1602,22 +1453,22 @@ fn rewrite_contract_expression_exact(
                 }
             };
             let lowered = match lowered {
-                CExpression::Index(_, _) => {
-                    CExpression::Index(Box::new(lowered_base), Box::new(offset))
+                ProgramExpression::Index(_, _) => {
+                    ProgramExpression::Index(Box::new(lowered_base), Box::new(offset))
                 }
-                CExpression::Add(_, stride) => {
-                    let CExpression::Multiply(_, width) = stride.as_ref() else {
+                ProgramExpression::Add(_, stride) => {
+                    let ProgramExpression::Multiply(_, width) = stride.as_ref() else {
                         return (expression.clone(), false);
                     };
-                    CExpression::Add(
+                    ProgramExpression::Add(
                         Box::new(lowered_base),
-                        Box::new(CExpression::Multiply(Box::new(offset), width.clone())),
+                        Box::new(ProgramExpression::Multiply(Box::new(offset), width.clone())),
                     )
                 }
                 _ => return (expression.clone(), false),
             };
             (
-                ContractExpression::ArrayIndex {
+                SyntaxTerm::ArrayIndex {
                     base: Box::new(base),
                     indexes,
                     dimensions: dimensions.clone(),
@@ -1626,39 +1477,34 @@ fn rewrite_contract_expression_exact(
                 changed,
             )
         }
-        ContractExpression::ResourceCount(resource) => {
+        SyntaxTerm::ResourceCount(resource) => {
             let (resource, changed) =
-                rewrite_resource_clause_exact(resource, source, target, preserve_snapshots);
-            (
-                ContractExpression::ResourceCount(Box::new(resource)),
-                changed,
-            )
+                rewrite_resource_clause_exact(resource, source, target, preserve_states);
+            (SyntaxTerm::ResourceCount(Box::new(resource)), changed)
         }
         // Historical reads are absolute. An equality about the current
-        // variable cannot rewrite the same spelling inside another snapshot.
-        // Same-snapshot operands may still rewrite within a compound read.
-        ContractExpression::Old(value) => {
-            if !preserve_snapshots {
+        // variable cannot rewrite the same spelling inside another state.
+        // Same-state operands may still rewrite within a compound read.
+        SyntaxTerm::Old(value) => {
+            if !preserve_states {
                 let (value, changed) = unary(value);
-                return (ContractExpression::Old(Box::new(value)), changed);
+                return (SyntaxTerm::Old(Box::new(value)), changed);
             }
-            let (ContractExpression::Old(source), ContractExpression::Old(target)) =
-                (source, target)
-            else {
+            let (SyntaxTerm::Old(source), SyntaxTerm::Old(target)) = (source, target) else {
                 return (expression.clone(), false);
             };
             let (value, changed) =
-                rewrite_contract_expression_exact(value, source, target, preserve_snapshots);
-            (ContractExpression::Old(Box::new(value)), changed)
+                rewrite_contract_expression_exact(value, source, target, preserve_states);
+            (SyntaxTerm::Old(Box::new(value)), changed)
         }
-        ContractExpression::At {
+        SyntaxTerm::At {
             selector,
             expression: value,
         } => {
-            if !preserve_snapshots {
+            if !preserve_states {
                 let (value, changed) = unary(value);
                 return (
-                    ContractExpression::At {
+                    SyntaxTerm::At {
                         selector: selector.clone(),
                         expression: Box::new(value),
                     },
@@ -1666,11 +1512,11 @@ fn rewrite_contract_expression_exact(
                 );
             }
             let (
-                ContractExpression::At {
+                SyntaxTerm::At {
                     selector: source_selector,
                     expression: source,
                 },
-                ContractExpression::At {
+                SyntaxTerm::At {
                     selector: target_selector,
                     expression: target,
                 },
@@ -1682,9 +1528,9 @@ fn rewrite_contract_expression_exact(
                 return (expression.clone(), false);
             }
             let (value, changed) =
-                rewrite_contract_expression_exact(value, source, target, preserve_snapshots);
+                rewrite_contract_expression_exact(value, source, target, preserve_states);
             (
-                ContractExpression::At {
+                SyntaxTerm::At {
                     selector: selector.clone(),
                     expression: Box::new(value),
                 },
@@ -1694,58 +1540,54 @@ fn rewrite_contract_expression_exact(
         crate::surface::binary_contract_expression!(left, right) => {
             let (left, right, changed) = binary(left, right);
             let rewritten = match expression {
-                ContractExpression::Add(_, _) => {
-                    ContractExpression::Add(Box::new(left), Box::new(right))
+                SyntaxTerm::Add(_, _) => SyntaxTerm::Add(Box::new(left), Box::new(right)),
+                SyntaxTerm::Subtract(_, _) => SyntaxTerm::Subtract(Box::new(left), Box::new(right)),
+                SyntaxTerm::Multiply(_, _) => SyntaxTerm::Multiply(Box::new(left), Box::new(right)),
+                SyntaxTerm::Divide(_, _) => SyntaxTerm::Divide(Box::new(left), Box::new(right)),
+                SyntaxTerm::Remainder(_, _) => {
+                    SyntaxTerm::Remainder(Box::new(left), Box::new(right))
                 }
-                ContractExpression::Subtract(_, _) => {
-                    ContractExpression::Subtract(Box::new(left), Box::new(right))
+                SyntaxTerm::ShiftLeft(_, _) => {
+                    SyntaxTerm::ShiftLeft(Box::new(left), Box::new(right))
                 }
-                ContractExpression::Multiply(_, _) => {
-                    ContractExpression::Multiply(Box::new(left), Box::new(right))
+                SyntaxTerm::RustShiftLeft(_, _) => {
+                    SyntaxTerm::RustShiftLeft(Box::new(left), Box::new(right))
                 }
-                ContractExpression::Divide(_, _) => {
-                    ContractExpression::Divide(Box::new(left), Box::new(right))
+                SyntaxTerm::ShiftRight(_, _) => {
+                    SyntaxTerm::ShiftRight(Box::new(left), Box::new(right))
                 }
-                ContractExpression::Remainder(_, _) => {
-                    ContractExpression::Remainder(Box::new(left), Box::new(right))
+                SyntaxTerm::RustShiftRight(_, _) => {
+                    SyntaxTerm::RustShiftRight(Box::new(left), Box::new(right))
                 }
-                ContractExpression::ShiftLeft(_, _) => {
-                    ContractExpression::ShiftLeft(Box::new(left), Box::new(right))
+                SyntaxTerm::BitwiseAnd(_, _) => {
+                    SyntaxTerm::BitwiseAnd(Box::new(left), Box::new(right))
                 }
-                ContractExpression::ShiftRight(_, _) => {
-                    ContractExpression::ShiftRight(Box::new(left), Box::new(right))
+                SyntaxTerm::BitwiseOr(_, _) => {
+                    SyntaxTerm::BitwiseOr(Box::new(left), Box::new(right))
                 }
-                ContractExpression::BitwiseAnd(_, _) => {
-                    ContractExpression::BitwiseAnd(Box::new(left), Box::new(right))
+                SyntaxTerm::BitwiseXor(_, _) => {
+                    SyntaxTerm::BitwiseXor(Box::new(left), Box::new(right))
                 }
-                ContractExpression::BitwiseOr(_, _) => {
-                    ContractExpression::BitwiseOr(Box::new(left), Box::new(right))
-                }
-                ContractExpression::BitwiseXor(_, _) => {
-                    ContractExpression::BitwiseXor(Box::new(left), Box::new(right))
-                }
-                ContractExpression::Index(_, _) => {
-                    ContractExpression::Index(Box::new(left), Box::new(right))
-                }
+                SyntaxTerm::Index(_, _) => SyntaxTerm::Index(Box::new(left), Box::new(right)),
                 _ => unreachable!(),
             };
             (rewritten, changed)
         }
-        ContractExpression::BitwiseNot(value) => {
+        SyntaxTerm::BitwiseNot(value) => {
             let (value, changed) = unary(value);
-            (ContractExpression::BitwiseNot(Box::new(value)), changed)
+            (SyntaxTerm::BitwiseNot(Box::new(value)), changed)
         }
-        ContractExpression::If {
+        SyntaxTerm::If {
             condition,
             then_branch,
             else_branch,
         } => {
             let (condition, condition_changed) =
-                rewrite_click_proposition_expression(condition, source, target, preserve_snapshots);
+                rewrite_click_proposition_expression(condition, source, target, preserve_states);
             let (then_branch, then_changed) = unary(then_branch);
             let (else_branch, else_changed) = unary(else_branch);
             (
-                ContractExpression::If {
+                SyntaxTerm::If {
                     condition: Box::new(condition),
                     then_branch: Box::new(then_branch),
                     else_branch: Box::new(else_branch),
@@ -1753,7 +1595,7 @@ fn rewrite_contract_expression_exact(
                 condition_changed || then_changed || else_changed,
             )
         }
-        ContractExpression::RangeFold {
+        SyntaxTerm::RangeFold {
             start,
             end,
             initial,
@@ -1766,7 +1608,7 @@ fn rewrite_contract_expression_exact(
             let (initial, initial_changed) = unary(initial);
             let (body, body_changed) = unary(body);
             (
-                ContractExpression::RangeFold {
+                SyntaxTerm::RangeFold {
                     start: Box::new(start),
                     end: Box::new(end),
                     initial: Box::new(initial),
@@ -1777,7 +1619,7 @@ fn rewrite_contract_expression_exact(
                 start_changed || end_changed || initial_changed || body_changed,
             )
         }
-        ContractExpression::Let {
+        SyntaxTerm::Let {
             name,
             click_type,
             value,
@@ -1786,7 +1628,7 @@ fn rewrite_contract_expression_exact(
             let (value, value_changed) = unary(value);
             let (body, body_changed) = unary(body);
             (
-                ContractExpression::Let {
+                SyntaxTerm::Let {
                     name: name.clone(),
                     click_type: click_type.clone(),
                     value: Box::new(value),
@@ -1795,7 +1637,30 @@ fn rewrite_contract_expression_exact(
                 value_changed || body_changed,
             )
         }
-        ContractExpression::Call { name, arguments } => {
+        SyntaxTerm::MethodCall {
+            receiver,
+            method,
+            arguments,
+        } => {
+            let (receiver, mut changed) = unary(receiver);
+            let arguments = arguments
+                .iter()
+                .map(|argument| {
+                    let (argument, argument_changed) = unary(argument);
+                    changed |= argument_changed;
+                    argument
+                })
+                .collect();
+            (
+                SyntaxTerm::MethodCall {
+                    receiver: Box::new(receiver),
+                    method: method.clone(),
+                    arguments,
+                },
+                changed,
+            )
+        }
+        SyntaxTerm::Call { name, arguments } => {
             let mut changed = false;
             let arguments = arguments
                 .iter()
@@ -1806,7 +1671,7 @@ fn rewrite_contract_expression_exact(
                 })
                 .collect();
             (
-                ContractExpression::Call {
+                SyntaxTerm::Call {
                     name: name.clone(),
                     arguments,
                 },
@@ -1837,13 +1702,31 @@ fn substitute_contract_segment(
             end: substitute_contract_expression_in(end, substitutions)?,
             layout: layout.clone(),
         },
+        ContractSegmentSurface::Field {
+            base,
+            name,
+            element_width,
+            element_type,
+            value_bytes,
+        } => ContractSegmentSurface::Field {
+            base: base
+                .as_ref()
+                .map(|base| substitute_contract_expression_in(base, substitutions).map(Box::new))
+                .transpose()?,
+            name: name.clone(),
+            element_width: *element_width,
+            element_type: *element_type,
+            value_bytes: *value_bytes,
+        },
         surface => surface.clone(),
     };
     Ok(ContractSegment {
+        element_type: segment.element_type,
+        uninitialized: segment.uninitialized,
         state: segment.state,
-        base: substitute_c_fragment_in(&segment.base, substitutions)?,
-        start: substitute_c_fragment_in(&segment.start, substitutions)?,
-        end: substitute_c_fragment_in(&segment.end, substitutions)?,
+        base: substitute_program_expression_in(&segment.base, substitutions)?,
+        start: substitute_program_expression_in(&segment.start, substitutions)?,
+        end: substitute_program_expression_in(&segment.end, substitutions)?,
         surface,
     })
 }
@@ -1852,15 +1735,76 @@ fn substitute_resource_subject(
     resource: &ResourceSubject,
     substitutions: &ContractSubstitutions<'_>,
 ) -> Result<ResourceSubject, String> {
+    if substitutions.source.is_some() {
+        let mut names = BTreeSet::<crate::kernel::BindingName>::new();
+        collect_resource_subject_referenced_bindings(resource, &mut names);
+        let selected = substitutions.selected(names);
+        return substitute_resource_subject(resource, &selected);
+    }
+
     match resource {
-        ResourceSubject::Memory(segment) => Ok(ResourceSubject::Memory(
-            substitute_contract_segment(segment, substitutions)?,
+        ResourceSubject::At { selector, resource } => Ok(ResourceSubject::At {
+            selector: selector.clone(),
+            resource: Box::new(substitute_resource_subject(resource, substitutions)?),
+        }),
+        ResourceSubject::Emp => Ok(ResourceSubject::Emp),
+        ResourceSubject::Star(left, right) => Ok(ResourceSubject::Star(
+            Box::new(substitute_resource_subject(left, substitutions)?),
+            Box::new(substitute_resource_subject(right, substitutions)?),
         )),
+        ResourceSubject::Instance { .. }
+        | ResourceSubject::Footprint(_)
+        | ResourceSubject::ParameterObject { .. } => Ok(resource.clone()),
+        ResourceSubject::Parameter { name, .. } => match substitutions.values.get(name) {
+            Some(SyntaxTerm::Resource(subject)) => Ok(subject.as_ref().clone()),
+            Some(_) => Err(format!(
+                "resource parameter `{name}` requires a Resource argument"
+            )),
+            None => Ok(resource.clone()),
+        },
+        ResourceSubject::Captured { .. } => Ok(resource.clone()),
+        ResourceSubject::Memory(segment) => {
+            if let Some((base, start, end)) = segment.surface_range() {
+                let base = substitute_contract_expression_in(base, substitutions)?;
+                let start = substitute_contract_expression_in(start, substitutions)?;
+                let end = substitute_contract_expression_in(end, substitutions)?;
+                if [&base, &start, &end]
+                    .iter()
+                    .any(|value| contract_expression_as_program_expression(value).is_none())
+                {
+                    // SymbolicMemory state-valued arguments are Surface expressions, not
+                    // C fragments. Retain them in the same resource form used
+                    // by written `memory(old(p)[lo..hi])` facts.
+                    let at_state = |value| match segment.state {
+                        ContractSegmentState::Current => value,
+                        ContractSegmentState::Old => SyntaxTerm::Old(Box::new(value)),
+                    };
+                    return Ok(ResourceSubject::SavedMemory {
+                        base: at_state(base),
+                        start: at_state(start),
+                        end: Some(at_state(end)),
+                    });
+                }
+            }
+            Ok(ResourceSubject::Memory(substitute_contract_segment(
+                segment,
+                substitutions,
+            )?))
+        }
+        ResourceSubject::SavedMemory { base, start, end } => Ok(ResourceSubject::SavedMemory {
+            base: substitute_contract_expression_in(base, substitutions)?,
+            start: substitute_contract_expression_in(start, substitutions)?,
+            end: end
+                .as_ref()
+                .map(|end| substitute_contract_expression_in(end, substitutions))
+                .transpose()?,
+        }),
         ResourceSubject::Declared {
             kind,
             name,
             arguments,
             parameter_types,
+            whole_iterated,
         } => Ok(ResourceSubject::Declared {
             kind: *kind,
             name: name.clone(),
@@ -1869,7 +1813,13 @@ fn substitute_resource_subject(
                 .map(|argument| substitute_contract_expression_in(argument, substitutions))
                 .collect::<Result<Vec<_>, _>>()?,
             parameter_types: parameter_types.clone(),
+            whole_iterated: *whole_iterated,
         }),
+        ResourceSubject::Authority(protected) => {
+            crate::surface::map_authority_subject(protected, |argument| {
+                substitute_contract_expression_in(argument, substitutions)
+            })
+        }
     }
 }
 
@@ -1895,13 +1845,43 @@ pub(in crate::surface) fn apply_contract_lets_to_ensure_clause(
     bindings: &[ContractLetBinding],
 ) -> Result<EnsureClause, String> {
     let EnsureClause {
+        refinement,
         proof_bindings: _,
+        proof_goal: _,
         name,
         ensure,
         proof,
         borrowed,
+        view_source,
         condition,
     } = clause;
+    // The proof binds each alias in declaration order, so a value reads an
+    // earlier alias by its name, as written.
+    let proof_bindings = bindings
+        .iter()
+        .filter_map(|binding| {
+            binding.value().map(|value| {
+                (
+                    binding.name.clone(),
+                    binding.click_type.clone(),
+                    value.clone(),
+                )
+            })
+        })
+        .collect::<Vec<_>>();
+    // The proof binds each value alias by its name, so the goal it reads
+    // keeps those names; only aliases without a value are applied.
+    let unvalued = bindings
+        .iter()
+        .filter(|binding| binding.value().is_none())
+        .cloned()
+        .collect::<Vec<_>>();
+    let proof_goal = match &ensure {
+        Ensure::Proposition(proposition) if !proof_bindings.is_empty() => Some(
+            apply_contract_lets_to_proposition(proposition.clone(), &unvalued)?,
+        ),
+        _ => None,
+    };
     let ensure = match ensure {
         Ensure::Proposition(proposition) => {
             Ensure::Proposition(apply_contract_lets_to_proposition(proposition, bindings)?)
@@ -1911,22 +1891,14 @@ pub(in crate::surface) fn apply_contract_lets_to_ensure_clause(
         }
     };
     Ok(EnsureClause {
-        proof_bindings: bindings
-            .iter()
-            .filter_map(|binding| {
-                binding.value().map(|value| {
-                    (
-                        binding.name.clone(),
-                        binding.click_type.clone(),
-                        value.clone(),
-                    )
-                })
-            })
-            .collect(),
+        refinement,
+        proof_bindings,
+        proof_goal,
         name,
         ensure,
         proof,
         borrowed,
+        view_source,
         condition: condition
             .map(|condition| apply_contract_lets_to_proposition(condition, bindings))
             .transpose()?,
@@ -2002,14 +1974,38 @@ fn apply_contract_lets_to_resource_subject(
     bindings: &[ContractLetBinding],
 ) -> Result<ResourceSubject, String> {
     match resource {
+        ResourceSubject::At { selector, resource } => Ok(ResourceSubject::At {
+            selector,
+            resource: Box::new(apply_contract_lets_to_resource_subject(
+                *resource, bindings,
+            )?),
+        }),
+        ResourceSubject::Emp => Ok(ResourceSubject::Emp),
+        ResourceSubject::Star(left, right) => Ok(ResourceSubject::Star(
+            Box::new(apply_contract_lets_to_resource_subject(*left, bindings)?),
+            Box::new(apply_contract_lets_to_resource_subject(*right, bindings)?),
+        )),
+        ResourceSubject::Instance { .. }
+        | ResourceSubject::Footprint(_)
+        | ResourceSubject::ParameterObject { .. }
+        | ResourceSubject::Parameter { .. }
+        | ResourceSubject::Captured { .. } => Ok(resource),
         ResourceSubject::Memory(segment) => Ok(ResourceSubject::Memory(
             apply_contract_lets_to_segment(segment, bindings)?,
         )),
+        ResourceSubject::SavedMemory { base, start, end } => Ok(ResourceSubject::SavedMemory {
+            base: apply_contract_lets_to_expression(base, bindings)?,
+            start: apply_contract_lets_to_expression(start, bindings)?,
+            end: end
+                .map(|end| apply_contract_lets_to_expression(end, bindings))
+                .transpose()?,
+        }),
         ResourceSubject::Declared {
             kind,
             name,
             arguments,
             parameter_types,
+            whole_iterated,
         } => Ok(ResourceSubject::Declared {
             kind,
             name,
@@ -2018,7 +2014,11 @@ fn apply_contract_lets_to_resource_subject(
                 .map(|argument| apply_contract_lets_to_expression(argument, bindings))
                 .collect::<Result<Vec<_>, _>>()?,
             parameter_types,
+            whole_iterated,
         }),
+        ResourceSubject::Authority(protected) => Ok(ResourceSubject::Authority(Box::new(
+            apply_contract_lets_to_resource_clause(*protected, bindings)?,
+        ))),
     }
 }
 
@@ -2026,7 +2026,7 @@ pub(in crate::surface) fn apply_contract_lets_to_segment(
     segment: ContractSegment,
     bindings: &[ContractLetBinding],
 ) -> Result<ContractSegment, String> {
-    let substitutions = contract_let_substitutions(bindings);
+    let substitutions = contract_let_substitutions(bindings)?;
     let surface = match segment.surface {
         ContractSegmentSurface::Range { base, start, end } => ContractSegmentSurface::Range {
             base: substitute_contract_expression(&base, &substitutions)?,
@@ -2044,13 +2044,30 @@ pub(in crate::surface) fn apply_contract_lets_to_segment(
             end: substitute_contract_expression(&end, &substitutions)?,
             layout: layout.clone(),
         },
+        ContractSegmentSurface::Field {
+            base,
+            name,
+            element_width,
+            element_type,
+            value_bytes,
+        } => ContractSegmentSurface::Field {
+            base: base
+                .map(|base| substitute_contract_expression(&base, &substitutions).map(Box::new))
+                .transpose()?,
+            name,
+            element_width,
+            element_type,
+            value_bytes,
+        },
         surface => surface,
     };
     let segment = ContractSegment {
+        element_type: segment.element_type,
+        uninitialized: segment.uninitialized,
         state: segment.state,
-        base: substitute_c_fragment(&segment.base, &substitutions)?,
-        start: substitute_c_fragment(&segment.start, &substitutions)?,
-        end: substitute_c_fragment(&segment.end, &substitutions)?,
+        base: substitute_program_expression(&segment.base, &substitutions)?,
+        start: substitute_program_expression(&segment.start, &substitutions)?,
+        end: substitute_program_expression(&segment.end, &substitutions)?,
         surface,
     };
     reject_contract_where_let_references(
@@ -2078,69 +2095,82 @@ pub(in crate::surface) fn reject_contract_where_let_references(
 }
 
 pub(in crate::surface) fn apply_contract_lets_to_proposition(
-    proposition: ClickProposition,
+    proposition: SyntaxProposition,
     bindings: &[ContractLetBinding],
-) -> Result<ClickProposition, String> {
+) -> Result<SyntaxProposition, String> {
     let proposition = apply_contract_let_expressions_to_proposition(proposition, bindings)?;
     wrap_contract_where_lets_proposition(proposition, bindings)
 }
 
 pub(in crate::surface) fn apply_contract_let_expressions_to_proposition(
-    proposition: ClickProposition,
+    proposition: SyntaxProposition,
     bindings: &[ContractLetBinding],
-) -> Result<ClickProposition, String> {
+) -> Result<SyntaxProposition, String> {
     if bindings.is_empty() {
         return Ok(proposition);
     }
     let mut capture_names = BTreeSet::new();
     for binding in bindings {
         if let Some(value) = binding.value() {
-            collect_contract_expression_referenced_names(value, &mut capture_names);
+            collect_contract_expression_referenced_bindings(value, &mut capture_names);
         }
     }
     apply_contract_let_expressions_inner(proposition, bindings, &capture_names)
 }
 
 fn apply_contract_let_expressions_inner(
-    proposition: ClickProposition,
+    proposition: SyntaxProposition,
     bindings: &[ContractLetBinding],
-    capture_names: &BTreeSet<String>,
-) -> Result<ClickProposition, String> {
+    capture_names: &BTreeSet<crate::kernel::BindingName>,
+) -> Result<SyntaxProposition, String> {
     match proposition {
-        ClickProposition::Comparison {
+        SyntaxProposition::Value(expression) => Ok(SyntaxProposition::Value(
+            apply_contract_lets_to_expression(expression, bindings)?,
+        )),
+
+        SyntaxProposition::Comparison {
             left,
             operator,
             right,
-        } => Ok(ClickProposition::Comparison {
+        } => Ok(SyntaxProposition::Comparison {
             left: apply_contract_lets_to_expression(left, bindings)?,
             operator,
             right: apply_contract_lets_to_expression(right, bindings)?,
         }),
-        ClickProposition::FloatClassification {
+        SyntaxProposition::FloatClassification {
             expression,
             classification,
-        } => Ok(ClickProposition::FloatClassification {
+        } => Ok(SyntaxProposition::FloatClassification {
             expression: apply_contract_lets_to_expression(expression, bindings)?,
             classification,
         }),
-        ClickProposition::Separate { left, right } => Ok(ClickProposition::Separate {
+        SyntaxProposition::Separate { left, right } => Ok(SyntaxProposition::Separate {
             left: apply_contract_lets_to_resource_subject(left, bindings)?,
             right: apply_contract_lets_to_resource_subject(right, bindings)?,
         }),
-        ClickProposition::Contains { parent, child } => Ok(ClickProposition::Contains {
+        SyntaxProposition::Contains { parent, child } => Ok(SyntaxProposition::Contains {
             parent: apply_contract_lets_to_resource_subject(parent, bindings)?,
             child: apply_contract_lets_to_resource_subject(child, bindings)?,
         }),
-        ClickProposition::Loadable { segment } => Ok(ClickProposition::Loadable {
+        SyntaxProposition::ResourceViewable { resource } => {
+            Ok(SyntaxProposition::ResourceViewable {
+                resource: apply_contract_lets_to_resource_subject(resource, bindings)?,
+            })
+        }
+        SyntaxProposition::Loadable { segment } => Ok(SyntaxProposition::Loadable {
             segment: apply_contract_lets_to_segment(segment, bindings)?,
         }),
-        ClickProposition::Defined { expression } => Ok(ClickProposition::Defined {
+        SyntaxProposition::Defined { expression } => Ok(SyntaxProposition::Defined {
             expression: apply_contract_lets_to_expression(expression, bindings)?,
         }),
-        ClickProposition::At {
+        SyntaxProposition::IsA { class, pointer } => Ok(SyntaxProposition::IsA {
+            class,
+            pointer: apply_contract_lets_to_expression(pointer, bindings)?,
+        }),
+        SyntaxProposition::At {
             selector,
             proposition,
-        } => Ok(ClickProposition::At {
+        } => Ok(SyntaxProposition::At {
             selector,
             proposition: Box::new(apply_contract_let_expressions_inner(
                 *proposition,
@@ -2148,7 +2178,7 @@ fn apply_contract_let_expressions_inner(
                 capture_names,
             )?),
         }),
-        ClickProposition::And(left, right) => Ok(ClickProposition::And(
+        SyntaxProposition::And(left, right) => Ok(SyntaxProposition::And(
             Box::new(apply_contract_let_expressions_inner(
                 *left,
                 bindings,
@@ -2160,7 +2190,7 @@ fn apply_contract_let_expressions_inner(
                 capture_names,
             )?),
         )),
-        ClickProposition::Or(left, right) => Ok(ClickProposition::Or(
+        SyntaxProposition::Or(left, right) => Ok(SyntaxProposition::Or(
             Box::new(apply_contract_let_expressions_inner(
                 *left,
                 bindings,
@@ -2172,10 +2202,10 @@ fn apply_contract_let_expressions_inner(
                 capture_names,
             )?),
         )),
-        ClickProposition::Not(body) => Ok(ClickProposition::Not(Box::new(
+        SyntaxProposition::Not(body) => Ok(SyntaxProposition::Not(Box::new(
             apply_contract_let_expressions_inner(*body, bindings, capture_names)?,
         ))),
-        ClickProposition::Implies(left, right) => Ok(ClickProposition::Implies(
+        SyntaxProposition::Implies(left, right) => Ok(SyntaxProposition::Implies(
             Box::new(apply_contract_let_expressions_inner(
                 *left,
                 bindings,
@@ -2187,8 +2217,8 @@ fn apply_contract_let_expressions_inner(
                 capture_names,
             )?),
         )),
-        ClickProposition::ForAll {
-            click_type: c_type,
+        SyntaxProposition::ForAll {
+            click_type: interface_type,
             name,
             written_name,
             body,
@@ -2200,12 +2230,15 @@ fn apply_contract_let_expressions_inner(
                 *body,
                 &scoped,
                 capture_names,
-                c_type == ClickType::Integer,
+                interface_type == ClickType::Integer,
             )?;
-            let written_name =
-                written_name.or_else(|| (name != original_name).then_some(original_name));
-            Ok(ClickProposition::ForAll {
-                click_type: c_type,
+            let written_name = written_name.or_else(|| {
+                (name != original_name)
+                    .then(|| original_name.written().map(str::to_owned))
+                    .flatten()
+            });
+            Ok(SyntaxProposition::ForAll {
+                click_type: interface_type,
                 name,
                 written_name,
                 body: Box::new(apply_contract_let_expressions_inner(
@@ -2215,8 +2248,8 @@ fn apply_contract_let_expressions_inner(
                 )?),
             })
         }
-        ClickProposition::Exists {
-            click_type: c_type,
+        SyntaxProposition::Exists {
+            click_type: interface_type,
             name,
             written_name,
             body,
@@ -2228,12 +2261,15 @@ fn apply_contract_let_expressions_inner(
                 *body,
                 &scoped,
                 capture_names,
-                c_type == ClickType::Integer,
+                interface_type == ClickType::Integer,
             )?;
-            let written_name =
-                written_name.or_else(|| (name != original_name).then_some(original_name));
-            Ok(ClickProposition::Exists {
-                click_type: c_type,
+            let written_name = written_name.or_else(|| {
+                (name != original_name)
+                    .then(|| original_name.written().map(str::to_owned))
+                    .flatten()
+            });
+            Ok(SyntaxProposition::Exists {
+                click_type: interface_type,
                 name,
                 written_name,
                 body: Box::new(apply_contract_let_expressions_inner(
@@ -2243,7 +2279,7 @@ fn apply_contract_let_expressions_inner(
                 )?),
             })
         }
-        ClickProposition::RangeAll {
+        SyntaxProposition::RangeAll {
             start,
             end,
             item,
@@ -2254,9 +2290,12 @@ fn apply_contract_let_expressions_inner(
             let original_item = item.clone();
             let (item, body) =
                 prepare_contract_let_binding_body(&item, *body, &scoped, capture_names, false)?;
-            let written_item =
-                written_item.or_else(|| (item != original_item).then_some(original_item));
-            Ok(ClickProposition::RangeAll {
+            let written_item = written_item.or_else(|| {
+                (item != original_item)
+                    .then(|| original_item.written().map(str::to_owned))
+                    .flatten()
+            });
+            Ok(SyntaxProposition::RangeAll {
                 start: apply_contract_lets_to_expression(start, bindings)?,
                 end: apply_contract_lets_to_expression(end, bindings)?,
                 item,
@@ -2268,7 +2307,7 @@ fn apply_contract_let_expressions_inner(
                 )?),
             })
         }
-        ClickProposition::RangeAny {
+        SyntaxProposition::RangeAny {
             start,
             end,
             item,
@@ -2279,9 +2318,12 @@ fn apply_contract_let_expressions_inner(
             let original_item = item.clone();
             let (item, body) =
                 prepare_contract_let_binding_body(&item, *body, &scoped, capture_names, false)?;
-            let written_item =
-                written_item.or_else(|| (item != original_item).then_some(original_item));
-            Ok(ClickProposition::RangeAny {
+            let written_item = written_item.or_else(|| {
+                (item != original_item)
+                    .then(|| original_item.written().map(str::to_owned))
+                    .flatten()
+            });
+            Ok(SyntaxProposition::RangeAny {
                 start: apply_contract_lets_to_expression(start, bindings)?,
                 end: apply_contract_lets_to_expression(end, bindings)?,
                 item,
@@ -2293,8 +2335,8 @@ fn apply_contract_let_expressions_inner(
                 )?),
             })
         }
-        ClickProposition::PredicateCall { name, arguments } => {
-            Ok(ClickProposition::PredicateCall {
+        SyntaxProposition::PredicateCall { name, arguments } => {
+            Ok(SyntaxProposition::PredicateCall {
                 name,
                 arguments: arguments
                     .into_iter()
@@ -2310,14 +2352,14 @@ fn apply_contract_let_expressions_inner(
 /// proposition, so performing the rename first preserves its declaration
 /// meaning without expanding the initializer merely to detect capture.
 fn prepare_contract_let_binding_body(
-    binder: &str,
-    body: ClickProposition,
+    binder: &SurfaceBinder,
+    body: SyntaxProposition,
     bindings: &[ContractLetBinding],
-    capture_names: &BTreeSet<String>,
+    capture_names: &BTreeSet<crate::kernel::BindingName>,
     integer: bool,
-) -> Result<(String, ClickProposition), String> {
-    if !capture_names.contains(binder) {
-        return Ok((binder.to_string(), body));
+) -> Result<(SurfaceBinder, SyntaxProposition), String> {
+    if !capture_names.contains(&binder.kernel_name()) {
+        return Ok((binder.clone(), body));
     }
     let mut referenced_names = BTreeSet::new();
     collect_click_proposition_referenced_names(&body, &mut referenced_names);
@@ -2330,25 +2372,25 @@ fn prepare_contract_let_binding_body(
                 .map(|value| (binding.name.clone(), value.clone()))
         })
         .collect::<BTreeMap<_, _>>();
-    let substitutions = ContractSubstitutions::new(&values);
+    let substitutions = ContractSubstitutions::indexed(
+        values
+            .iter()
+            .map(|(name, value)| (SurfaceBinder::from(name), value.clone())),
+    );
     if !substitutions_reference_name(&substitutions, binder) {
-        return Ok((binder.to_string(), body));
+        return Ok((binder.clone(), body));
     }
 
-    let fresh = fresh_click_binding_name_for_proposition(binder, &body, &substitutions);
-    let replacement = if integer {
-        ContractExpression::Binding(fresh.clone())
-    } else {
-        ContractExpression::CBinding(fresh.clone())
-    };
-    let renaming = BTreeMap::from([(binder.to_string(), replacement)]);
+    let fresh = SurfaceBinder::fresh();
+    let _ = integer;
+    let renaming = BTreeMap::from([(binder.clone(), fresh.reference())]);
     Ok((fresh, substitute_click_proposition(&body, &renaming)?))
 }
 
 pub(in crate::surface) fn wrap_contract_where_lets_proposition(
-    mut proposition: ClickProposition,
+    mut proposition: SyntaxProposition,
     bindings: &[ContractLetBinding],
-) -> Result<ClickProposition, String> {
+) -> Result<SyntaxProposition, String> {
     for (index, binding) in bindings.iter().enumerate().rev() {
         let Some(condition) = binding.where_condition() else {
             continue;
@@ -2361,17 +2403,17 @@ pub(in crate::surface) fn wrap_contract_where_lets_proposition(
                 binding.name
             ));
         };
-        let ClickType::C(c_type) = click_type else {
+        let ClickType::Program(interface_type) = click_type else {
             return Err(format!(
                 "`let ... where` `{}` requires a C type annotation",
                 binding.name
             ));
         };
-        proposition = ClickProposition::Exists {
-            click_type: ClickType::C(*c_type),
-            name: binding.name.clone(),
+        proposition = SyntaxProposition::Exists {
+            click_type: ClickType::Program(*interface_type),
+            name: binding.name.clone().into(),
             written_name: None,
-            body: Box::new(ClickProposition::And(
+            body: Box::new(SyntaxProposition::And(
                 Box::new(condition),
                 Box::new(proposition),
             )),
@@ -2381,18 +2423,19 @@ pub(in crate::surface) fn wrap_contract_where_lets_proposition(
 }
 
 pub(in crate::surface) fn apply_contract_lets_to_expression(
-    expression: ContractExpression,
+    expression: SyntaxTerm,
     bindings: &[ContractLetBinding],
-) -> Result<ContractExpression, String> {
+) -> Result<SyntaxTerm, String> {
     // Integer lets are deliberately retained as lexical aliases until the
     // mathematical lowering pass. Resolve the transitive dependency closure
     // with an indexed worklist: the old fixed-point loop rescanned every
     // binding once per dependency depth, which made a linear alias chain
     // quadratic before lowering even had a chance to preserve sharing.
-    let referenced_names = contract_expression_referenced_names(&expression);
+    // Every value let stays a binding: the expression is wrapped in the
+    // lets it names, transitively, so each is lowered once where it is
+    // bound and read by name.
+    let referenced_names = contract_expression_referenced_lexical_names(&expression);
     let referenced_bindings = referenced_contract_let_bindings(bindings, referenced_names);
-    let substitutions = contract_let_substitutions(bindings);
-    let expression = substitute_contract_expression(&expression, &substitutions)?;
     Ok(wrap_contract_lets_expression(
         expression,
         &referenced_bindings,
@@ -2420,7 +2463,7 @@ fn referenced_contract_let_bindings(
         let Some(value) = bindings[index].value() else {
             continue;
         };
-        for dependency in contract_expression_referenced_names(value) {
+        for dependency in contract_expression_referenced_lexical_names(value) {
             if referenced_names.insert(dependency.clone()) {
                 pending.push(dependency);
             }
@@ -2433,15 +2476,15 @@ fn referenced_contract_let_bindings(
 }
 
 pub(in crate::surface) fn wrap_contract_lets_expression(
-    mut expression: ContractExpression,
+    mut expression: SyntaxTerm,
     bindings: &[ContractLetBinding],
-) -> ContractExpression {
+) -> SyntaxTerm {
     for binding in bindings.iter().rev() {
         let Some(value) = binding.value() else {
             continue;
         };
-        expression = ContractExpression::Let {
-            name: binding.name.clone(),
+        expression = SyntaxTerm::Let {
+            name: binding.name.clone().into(),
             click_type: binding.click_type.clone(),
             value: Box::new(value.clone()),
             body: Box::new(expression),
@@ -2452,30 +2495,172 @@ pub(in crate::surface) fn wrap_contract_lets_expression(
 
 pub(in crate::surface) fn contract_lets_without_name(
     bindings: &[ContractLetBinding],
-    name: &str,
+    name: &SurfaceBinder,
 ) -> Vec<ContractLetBinding> {
     bindings
         .iter()
-        .filter(|binding| binding.name != name)
+        .filter(|binding| name != &binding.name)
         .cloned()
         .collect()
 }
 
+fn contract_expression_referenced_lexical_names(expression: &SyntaxTerm) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    collect_contract_expression_referenced_bindings(expression, &mut names);
+    names
+}
+
 pub(in crate::surface) fn contract_expression_referenced_names(
-    expression: &ContractExpression,
+    expression: &SyntaxTerm,
 ) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
     collect_contract_expression_referenced_names(expression, &mut names);
     names
 }
 
+pub(in crate::surface) fn collect_contract_expression_referenced_binders(
+    expression: &SyntaxTerm,
+    names: &mut BinderSet,
+) {
+    names.extend(
+        contract_expression_referenced_bindings(expression)
+            .into_iter()
+            .filter_map(|name| match name {
+                crate::kernel::BindingName::Named(name) => Some(SurfaceBinder::from(name)),
+                crate::kernel::BindingName::Generated(id) => Some(SurfaceBinder::from(id)),
+                _ => None,
+            }),
+    );
+}
+pub(in crate::surface) fn collect_click_proposition_referenced_binders(
+    proposition: &SyntaxProposition,
+    names: &mut BinderSet,
+) {
+    let mut bindings = BTreeSet::<crate::kernel::BindingName>::new();
+    collect_click_proposition_referenced_bindings(proposition, &mut bindings);
+    names.extend(bindings.into_iter().filter_map(|name| match name {
+        crate::kernel::BindingName::Named(name) => Some(SurfaceBinder::from(name)),
+        crate::kernel::BindingName::Generated(id) => Some(SurfaceBinder::from(id)),
+        _ => None,
+    }));
+}
 pub(in crate::surface) fn collect_contract_expression_referenced_names(
-    expression: &ContractExpression,
+    expression: &SyntaxTerm,
     names: &mut BTreeSet<String>,
 ) {
+    let bindings = contract_expression_referenced_bindings(expression);
+    names.extend(
+        bindings
+            .iter()
+            .filter_map(|binding| binding.metadata_name().map(str::to_owned)),
+    );
+}
+
+pub(in crate::surface) fn collect_click_proposition_referenced_names(
+    proposition: &SyntaxProposition,
+    names: &mut BTreeSet<String>,
+) {
+    let mut bindings = BTreeSet::<crate::kernel::BindingName>::new();
+    collect_click_proposition_referenced_bindings(proposition, &mut bindings);
+    names.extend(
+        bindings
+            .iter()
+            .filter_map(|binding| binding.metadata_name().map(str::to_owned)),
+    );
+}
+
+/// Select lexical dependencies or exact program bindings with the same walk.
+/// Lexical binders remove only named dependencies, never physical declarations.
+pub(in crate::surface) trait ReferencedBinding: Ord + From<String> {
+    fn program(binding: &crate::kernel::BindingName) -> Option<Self>;
+    fn captured_value(_value: &crate::kernel::StoredProgramValue, _names: &mut BTreeSet<Self>)
+    where
+        Self: Sized,
+    {
+    }
+    fn leave_scope(names: &mut BTreeSet<Self>, binder: &Self) -> bool
+    where
+        Self: Sized,
+    {
+        names.remove(binder)
+    }
+    fn binder(binding: &SurfaceBinder) -> Option<Self> {
+        Self::program(&binding.kernel_name())
+    }
+}
+impl ReferencedBinding for String {
+    fn program(binding: &crate::kernel::BindingName) -> Option<Self> {
+        binding.named().map(str::to_owned)
+    }
+}
+impl ReferencedBinding for crate::kernel::BindingName {
+    fn program(binding: &crate::kernel::BindingName) -> Option<Self> {
+        Some(binding.clone())
+    }
+}
+
+/// All referenced lexical identities, including references under their binder.
+/// Used to choose deterministic capture-free local slots for beta elaboration.
+#[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
+pub(in crate::surface) struct LexicalBinding(pub crate::kernel::BindingName);
+impl From<String> for LexicalBinding {
+    fn from(name: String) -> Self {
+        Self(name.into())
+    }
+}
+impl ReferencedBinding for LexicalBinding {
+    fn program(binding: &crate::kernel::BindingName) -> Option<Self> {
+        Some(Self(binding.clone()))
+    }
+    fn leave_scope(names: &mut BTreeSet<Self>, binder: &Self) -> bool {
+        // Unused declarations can capture inserted references too. Retain
+        // every binder, so deterministic slots never trigger fresh renaming.
+        crate::instrumentation::record_deterministic_work(1);
+        names.insert(binder.clone());
+        false
+    }
+}
+
+pub(in crate::surface) fn contract_expression_referenced_bindings(
+    expression: &SyntaxTerm,
+) -> BTreeSet<crate::kernel::BindingName> {
+    let mut bindings = BTreeSet::new();
+    collect_contract_expression_referenced_bindings(expression, &mut bindings);
+    bindings
+}
+
+pub(in crate::surface) fn collect_contract_expression_referenced_bindings<N: ReferencedBinding>(
+    expression: &SyntaxTerm,
+    names: &mut BTreeSet<N>,
+) {
+    // A lexical let chain is a sequence of scopes, not recursive syntax work.
+    // Save each entry dependency so shadowing restores exactly its former set.
+    if matches!(expression, SyntaxTerm::Let { .. }) {
+        let mut current = expression;
+        let mut scopes = Vec::new();
+        while let SyntaxTerm::Let {
+            name, value, body, ..
+        } = current
+        {
+            collect_contract_expression_referenced_bindings(value, names);
+            let previous = N::binder(name).is_some_and(|name| N::leave_scope(names, &name));
+            scopes.push((name, previous));
+            current = body;
+        }
+        collect_contract_expression_referenced_bindings(current, names);
+        for (name, previous) in scopes.into_iter().rev() {
+            if let Some(name) = N::binder(name) {
+                N::leave_scope(names, &name);
+                if previous {
+                    names.insert(name);
+                }
+            }
+        }
+        return;
+    }
     let mut depth = 0;
     let mut current = expression;
-    while let ContractExpression::Add(left, _) = current {
+    while let SyntaxTerm::Add(left, _) = current {
         depth += 1;
         current = left;
     }
@@ -2487,111 +2672,154 @@ pub(in crate::surface) fn collect_contract_expression_referenced_names(
                     pending.push(right);
                     pending.push(left);
                 }
-                ContractExpression::CUnary { operand: inner, .. }
-                | ContractExpression::Negate(inner)
-                | ContractExpression::Old(inner)
-                | ContractExpression::BitwiseNot(inner)
-                | ContractExpression::At {
+                SyntaxTerm::CUnary { operand: inner, .. }
+                | SyntaxTerm::MemoryLoad { pointer: inner, .. }
+                | SyntaxTerm::Negate(inner)
+                | SyntaxTerm::Old(inner)
+                | SyntaxTerm::Exact(inner)
+                | SyntaxTerm::BitwiseNot(inner)
+                | SyntaxTerm::At {
                     expression: inner, ..
                 } => pending.push(inner),
-                expression => collect_contract_expression_referenced_names_one(expression, names),
+                expression => {
+                    collect_contract_expression_referenced_bindings_one(expression, names)
+                }
             }
         }
         return;
     }
-    collect_contract_expression_referenced_names_one(expression, names);
+    collect_contract_expression_referenced_bindings_one(expression, names);
 }
 
-fn collect_contract_expression_referenced_names_one(
-    expression: &ContractExpression,
-    names: &mut BTreeSet<String>,
+fn collect_contract_expression_referenced_bindings_one<N: ReferencedBinding>(
+    expression: &SyntaxTerm,
+    names: &mut BTreeSet<N>,
 ) {
     match expression {
-        ContractExpression::ResourceField(_) | ContractExpression::IntegerLiteral(_) => {}
-        ContractExpression::Negate(inner) => {
-            collect_contract_expression_referenced_names(inner, names);
+        SyntaxTerm::IntegerContext(value) => {
+            collect_contract_expression_referenced_bindings(value, names)
         }
-        ContractExpression::AlgebraicVariable { name, .. } => {
-            names.insert(name.clone());
+
+        SyntaxTerm::Proposition(proposition) => {
+            collect_click_proposition_referenced_bindings(proposition, names)
         }
-        ContractExpression::AlgebraicConstructor { arguments, .. } => {
+        SyntaxTerm::Resource(subject) => {
+            collect_resource_subject_referenced_bindings(subject, names)
+        }
+        SyntaxTerm::RegionResult(_)
+        | SyntaxTerm::RegionAllocation(_)
+        | SyntaxTerm::RegionParameter { .. } => {}
+        SyntaxTerm::Lambda {
+            parameters, body, ..
+        } => {
+            let mut captures = BTreeSet::new();
+            collect_contract_expression_referenced_bindings(body, &mut captures);
+            for (name, _) in parameters {
+                let _ = N::binder(name).is_some_and(|name| N::leave_scope(&mut captures, &name));
+            }
+            names.extend(captures);
+        }
+        SyntaxTerm::Apply {
+            function,
+            arguments,
+        } => {
+            collect_contract_expression_referenced_bindings(function, names);
             for argument in arguments {
-                collect_contract_expression_referenced_names(argument, names);
+                collect_contract_expression_referenced_bindings(argument, names);
             }
         }
-        ContractExpression::AlgebraicMatch { scrutinee, arms } => {
-            collect_contract_expression_referenced_names(scrutinee, names);
+
+        SyntaxTerm::ResourceField(_) | SyntaxTerm::IntegerLiteral(_) => {}
+        SyntaxTerm::Negate(inner) | SyntaxTerm::Exact(inner) => {
+            collect_contract_expression_referenced_bindings(inner, names);
+        }
+        SyntaxTerm::AlgebraicVariable { name, .. } => {
+            if let Some(name) = N::binder(name) {
+                names.insert(name);
+            }
+        }
+        SyntaxTerm::AlgebraicConstructor { arguments, .. } => {
+            for argument in arguments {
+                collect_contract_expression_referenced_bindings(argument, names);
+            }
+        }
+        SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
+            collect_contract_expression_referenced_bindings(scrutinee, names);
             for arm in arms {
                 let mut arm_names = BTreeSet::new();
-                collect_contract_expression_referenced_names(&arm.body, &mut arm_names);
+                collect_contract_expression_referenced_bindings(&arm.body, &mut arm_names);
                 for binding in &arm.bindings {
-                    arm_names.remove(binding);
+                    let _ = N::binder(binding)
+                        .is_some_and(|name| N::leave_scope(&mut arm_names, &name));
                 }
                 names.extend(arm_names);
             }
         }
-        ContractExpression::SequenceLiteral(elements) => {
+        SyntaxTerm::SequenceLiteral(elements) => {
             for element in elements {
-                collect_contract_expression_referenced_names(element, names);
+                collect_contract_expression_referenced_bindings(element, names);
             }
         }
-        ContractExpression::SequenceConcat(left, right) => {
-            collect_contract_expression_referenced_names(left, names);
-            collect_contract_expression_referenced_names(right, names);
+        SyntaxTerm::SequenceConcat(left, right) => {
+            collect_contract_expression_referenced_bindings(left, names);
+            collect_contract_expression_referenced_bindings(right, names);
         }
         // A qualified C object is referenced under its qualified spelling as
         // well as through whatever its lowering names, so a body that reads
         // one is seen to mention it (`reject_pure_bodies_reading_c_objects`).
-        ContractExpression::QualifiedC { name, lowered } => {
-            names.insert(name.clone());
-            collect_c_expression_referenced_names(lowered, names);
+        SyntaxTerm::QualifiedC { name, lowered } => {
+            names.insert(name.clone().into());
+            collect_program_expression_referenced_bindings(lowered, names);
         }
-        ContractExpression::CUnary { operand, .. } => {
-            collect_contract_expression_referenced_names(operand, names);
+        SyntaxTerm::CUnary { operand, .. }
+        | SyntaxTerm::MemoryLoad {
+            pointer: operand, ..
+        } => {
+            collect_contract_expression_referenced_bindings(operand, names);
         }
-        ContractExpression::CFragment(expression) => {
-            collect_c_expression_referenced_names(expression, names);
+        SyntaxTerm::ProgramExpression(expression) => {
+            collect_program_expression_referenced_bindings(expression, names);
         }
-        ContractExpression::Field { base, .. } => {
-            collect_contract_expression_referenced_names(base, names);
+        SyntaxTerm::Field { base, .. } => {
+            collect_contract_expression_referenced_bindings(base, names);
         }
-        ContractExpression::ArrayIndex { base, indexes, .. } => {
-            collect_contract_expression_referenced_names(base, names);
+        SyntaxTerm::ArrayIndex { base, indexes, .. } => {
+            collect_contract_expression_referenced_bindings(base, names);
             for index in indexes {
-                collect_contract_expression_referenced_names(index, names);
+                collect_contract_expression_referenced_bindings(index, names);
             }
         }
-        ContractExpression::Binding(name) | ContractExpression::CBinding(name) => {
-            names.insert(name.clone());
+        SyntaxTerm::Binding(name) | SyntaxTerm::ProgramBinding(name) => {
+            names.insert(name.clone().into());
         }
-        ContractExpression::ResourceCount(resource) => {
+        SyntaxTerm::ResourceCount(resource) => {
             if let ResourceClause::Declared { arguments, .. } = resource.as_ref() {
                 for argument in arguments {
-                    collect_contract_expression_referenced_names(argument, names);
+                    collect_contract_expression_referenced_bindings(argument, names);
                 }
             }
         }
-        ContractExpression::ResourceWildcard => {}
-        ContractExpression::Old(expression) | ContractExpression::BitwiseNot(expression) => {
-            collect_contract_expression_referenced_names(expression, names);
+        SyntaxTerm::ResourceWildcard => {}
+        SyntaxTerm::Old(expression) | SyntaxTerm::BitwiseNot(expression) => {
+            collect_contract_expression_referenced_bindings(expression, names);
         }
-        ContractExpression::At { expression, .. } => {
-            collect_contract_expression_referenced_names(expression, names);
+        SyntaxTerm::At { expression, .. } => {
+            collect_contract_expression_referenced_bindings(expression, names);
         }
         crate::surface::binary_contract_expression!(left, right) => {
-            collect_contract_expression_referenced_names(left, names);
-            collect_contract_expression_referenced_names(right, names);
+            collect_contract_expression_referenced_bindings(left, names);
+            collect_contract_expression_referenced_bindings(right, names);
         }
-        ContractExpression::If {
+        SyntaxTerm::If {
             condition,
             then_branch,
             else_branch,
         } => {
-            collect_click_proposition_referenced_names(condition, names);
-            collect_contract_expression_referenced_names(then_branch, names);
-            collect_contract_expression_referenced_names(else_branch, names);
+            collect_click_proposition_referenced_bindings(condition, names);
+            collect_contract_expression_referenced_bindings(then_branch, names);
+            collect_contract_expression_referenced_bindings(else_branch, names);
         }
-        ContractExpression::RangeFold {
+        SyntaxTerm::RangeFold {
             start,
             end,
             initial,
@@ -2599,146 +2827,274 @@ fn collect_contract_expression_referenced_names_one(
             item,
             body,
         } => {
-            collect_contract_expression_referenced_names(start, names);
-            collect_contract_expression_referenced_names(end, names);
-            collect_contract_expression_referenced_names(initial, names);
+            collect_contract_expression_referenced_bindings(start, names);
+            collect_contract_expression_referenced_bindings(end, names);
+            collect_contract_expression_referenced_bindings(initial, names);
             let mut body_names = BTreeSet::new();
-            collect_contract_expression_referenced_names(body, &mut body_names);
-            body_names.remove(accumulator);
-            body_names.remove(item);
+            collect_contract_expression_referenced_bindings(body, &mut body_names);
+            let _ =
+                N::binder(accumulator).is_some_and(|name| N::leave_scope(&mut body_names, &name));
+            let _ = N::binder(item).is_some_and(|name| N::leave_scope(&mut body_names, &name));
             names.extend(body_names);
         }
-        ContractExpression::Let {
+        SyntaxTerm::Let {
             name, value, body, ..
         } => {
-            collect_contract_expression_referenced_names(value, names);
-            let previous = names.remove(name);
-            collect_contract_expression_referenced_names(body, names);
-            names.remove(name);
-            if previous {
-                names.insert(name.clone());
+            collect_contract_expression_referenced_bindings(value, names);
+            let previous = N::binder(name).is_some_and(|name| N::leave_scope(names, &name));
+            collect_contract_expression_referenced_bindings(body, names);
+            let _ = N::binder(name).is_some_and(|name| N::leave_scope(names, &name));
+            if previous && let Some(name) = N::binder(name) {
+                names.insert(name);
             }
         }
-        ContractExpression::Call { arguments, .. } => {
+        SyntaxTerm::MethodCall {
+            receiver,
+            arguments,
+            ..
+        } => {
+            collect_contract_expression_referenced_bindings(receiver, names);
             for argument in arguments {
-                collect_contract_expression_referenced_names(argument, names);
+                collect_contract_expression_referenced_bindings(argument, names);
+            }
+        }
+        SyntaxTerm::Call { arguments, .. } => {
+            for argument in arguments {
+                collect_contract_expression_referenced_bindings(argument, names);
             }
         }
     }
 }
 
-pub(in crate::surface) fn collect_click_proposition_referenced_names(
-    proposition: &ClickProposition,
-    names: &mut BTreeSet<String>,
+fn collect_resource_subject_referenced_bindings<N: ReferencedBinding>(
+    subject: &ResourceSubject,
+    names: &mut BTreeSet<N>,
+) {
+    match subject {
+        ResourceSubject::At { resource, .. } => {
+            collect_resource_subject_referenced_bindings(resource, names)
+        }
+        ResourceSubject::Emp => (),
+        ResourceSubject::Star(left, right) => {
+            collect_resource_subject_referenced_bindings(left, names);
+            collect_resource_subject_referenced_bindings(right, names);
+        }
+        ResourceSubject::Parameter { name, .. } => {
+            names.insert(N::from(name.clone()));
+        }
+        ResourceSubject::Instance { .. }
+        | ResourceSubject::Footprint(_)
+        | ResourceSubject::ParameterObject { .. }
+        | ResourceSubject::Captured { .. } => {}
+        ResourceSubject::SavedMemory { base, start, end } => {
+            for argument in [base, start].into_iter().chain(end.iter()) {
+                collect_contract_expression_referenced_bindings(argument, names);
+            }
+        }
+        ResourceSubject::Declared { arguments, .. } => {
+            for argument in arguments {
+                collect_contract_expression_referenced_bindings(argument, names);
+            }
+        }
+        ResourceSubject::Authority(protected) => {
+            for argument in crate::surface::authority_subject_arguments(protected) {
+                collect_contract_expression_referenced_bindings(argument, names);
+            }
+        }
+        ResourceSubject::Memory(segment) => {
+            collect_program_expression_referenced_bindings(&segment.base, names);
+            collect_program_expression_referenced_bindings(&segment.start, names);
+            collect_program_expression_referenced_bindings(&segment.end, names);
+            match &segment.surface {
+                ContractSegmentSurface::Range { base, start, end }
+                | ContractSegmentSurface::StructRange {
+                    base, start, end, ..
+                } => {
+                    for expression in [base, start, end] {
+                        collect_contract_expression_referenced_bindings(expression, names);
+                    }
+                }
+                ContractSegmentSurface::Field {
+                    base: Some(base), ..
+                } => {
+                    collect_contract_expression_referenced_bindings(base, names);
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+pub(in crate::surface) fn collect_click_proposition_referenced_bindings<N: ReferencedBinding>(
+    proposition: &SyntaxProposition,
+    names: &mut BTreeSet<N>,
 ) {
     let mut pending = vec![proposition];
     while let Some(proposition) = pending.pop() {
         match proposition {
-            ClickProposition::And(left, right)
-            | ClickProposition::Or(left, right)
-            | ClickProposition::Implies(left, right) => {
+            SyntaxProposition::And(left, right)
+            | SyntaxProposition::Or(left, right)
+            | SyntaxProposition::Implies(left, right) => {
                 pending.push(right);
                 pending.push(left);
             }
-            proposition => collect_click_proposition_referenced_names_one(proposition, names),
+            proposition => collect_click_proposition_referenced_bindings_one(proposition, names),
         }
     }
 }
 
-fn collect_click_proposition_referenced_names_one(
-    proposition: &ClickProposition,
-    names: &mut BTreeSet<String>,
+fn collect_click_proposition_referenced_bindings_one<N: ReferencedBinding>(
+    proposition: &SyntaxProposition,
+    names: &mut BTreeSet<N>,
 ) {
     match proposition {
-        ClickProposition::Comparison { left, right, .. } => {
-            collect_contract_expression_referenced_names(left, names);
-            collect_contract_expression_referenced_names(right, names);
+        SyntaxProposition::Value(expression) => {
+            collect_contract_expression_referenced_bindings(expression, names)
         }
-        ClickProposition::FloatClassification { expression, .. } => {
-            collect_contract_expression_referenced_names(expression, names);
+
+        SyntaxProposition::Comparison { left, right, .. } => {
+            collect_contract_expression_referenced_bindings(left, names);
+            collect_contract_expression_referenced_bindings(right, names);
         }
-        ClickProposition::Separate { left, right } => {
-            collect_resource_subject_referenced_names(left, names);
-            collect_resource_subject_referenced_names(right, names);
+        SyntaxProposition::FloatClassification { expression, .. } => {
+            collect_contract_expression_referenced_bindings(expression, names);
         }
-        ClickProposition::Contains { parent, child } => {
-            collect_resource_subject_referenced_names(parent, names);
-            collect_resource_subject_referenced_names(child, names);
+        SyntaxProposition::Separate { left, right } => {
+            collect_resource_subject_referenced_bindings(left, names);
+            collect_resource_subject_referenced_bindings(right, names);
         }
-        ClickProposition::Loadable { segment } => {
-            names.extend(contract_segment_referenced_names(segment));
+        SyntaxProposition::Contains { parent, child } => {
+            collect_resource_subject_referenced_bindings(parent, names);
+            collect_resource_subject_referenced_bindings(child, names);
         }
-        ClickProposition::Defined { expression } => {
-            collect_contract_expression_referenced_names(expression, names);
+        SyntaxProposition::ResourceViewable { resource } => {
+            collect_resource_subject_referenced_bindings(resource, names);
         }
-        ClickProposition::At { proposition, .. } => {
-            collect_click_proposition_referenced_names(proposition, names);
-        }
-        ClickProposition::And(left, right)
-        | ClickProposition::Or(left, right)
-        | ClickProposition::Implies(left, right) => {
-            collect_click_proposition_referenced_names(left, names);
-            collect_click_proposition_referenced_names(right, names);
-        }
-        ClickProposition::Not(body) => collect_click_proposition_referenced_names(body, names),
-        ClickProposition::ForAll { name, body, .. }
-        | ClickProposition::Exists { name, body, .. } => {
-            let previous = names.remove(name);
-            collect_click_proposition_referenced_names(body, names);
-            names.remove(name);
-            if previous {
-                names.insert(name.clone());
+        SyntaxProposition::Loadable { segment } => {
+            for expression in [&segment.base, &segment.start, &segment.end] {
+                collect_program_expression_referenced_bindings(expression, names);
             }
         }
-        ClickProposition::RangeAll {
+        SyntaxProposition::Defined { expression }
+        | SyntaxProposition::IsA {
+            pointer: expression,
+            ..
+        } => {
+            collect_contract_expression_referenced_bindings(expression, names);
+        }
+        SyntaxProposition::At { proposition, .. } => {
+            collect_click_proposition_referenced_bindings(proposition, names);
+        }
+        SyntaxProposition::And(left, right)
+        | SyntaxProposition::Or(left, right)
+        | SyntaxProposition::Implies(left, right) => {
+            collect_click_proposition_referenced_bindings(left, names);
+            collect_click_proposition_referenced_bindings(right, names);
+        }
+        SyntaxProposition::Not(body) => collect_click_proposition_referenced_bindings(body, names),
+        SyntaxProposition::ForAll { name, body, .. }
+        | SyntaxProposition::Exists { name, body, .. } => {
+            let previous = N::binder(name).is_some_and(|name| N::leave_scope(names, &name));
+            collect_click_proposition_referenced_bindings(body, names);
+            let _ = N::binder(name).is_some_and(|name| N::leave_scope(names, &name));
+            if previous && let Some(name) = N::binder(name) {
+                names.insert(name);
+            }
+        }
+        SyntaxProposition::RangeAll {
             start,
             end,
             item,
             body,
             ..
         }
-        | ClickProposition::RangeAny {
+        | SyntaxProposition::RangeAny {
             start,
             end,
             item,
             body,
             ..
         } => {
-            collect_contract_expression_referenced_names(start, names);
-            collect_contract_expression_referenced_names(end, names);
-            let previous = names.remove(item);
-            collect_click_proposition_referenced_names(body, names);
-            names.remove(item);
-            if previous {
-                names.insert(item.clone());
+            collect_contract_expression_referenced_bindings(start, names);
+            collect_contract_expression_referenced_bindings(end, names);
+            let previous = N::binder(item).is_some_and(|name| N::leave_scope(names, &name));
+            collect_click_proposition_referenced_bindings(body, names);
+            let _ = N::binder(item).is_some_and(|name| N::leave_scope(names, &name));
+            if previous && let Some(name) = N::binder(item) {
+                names.insert(name);
             }
         }
-        ClickProposition::PredicateCall { arguments, .. } => {
+        SyntaxProposition::PredicateCall { name, .. }
+            if crate::kernel::TerminationAtomKind::from_spelling(name).is_some() => {}
+        SyntaxProposition::PredicateCall { arguments, .. } => {
             for argument in arguments {
-                collect_contract_expression_referenced_names(argument, names);
+                collect_contract_expression_referenced_bindings(argument, names);
             }
         }
     }
 }
 
+/// Each machine value `let` as the expression it stands for, with the
+/// earlier lets it names resolved: what a position that takes a C
+/// expression, such as a resource segment's bounds or a declared resource
+/// argument, reads in its place. Clause expressions keep their lets as
+/// bindings instead (`apply_contract_lets_to_expression`).
 pub(in crate::surface) fn contract_let_substitutions(
     bindings: &[ContractLetBinding],
-) -> BTreeMap<String, ContractExpression> {
-    bindings
-        .iter()
-        .filter_map(|binding| {
-            // Mathematical lets remain abbreviations until Integer lowering.
-            // Substituting them here duplicates every referenced tree and
-            // makes repeated binary let chains exponential in source size.
-            (binding.click_type != Some(ClickType::Integer))
-                .then(|| {
-                    binding
-                        .value()
-                        .map(|value| (binding.name.clone(), value.clone()))
-                })
-                .flatten()
-        })
-        .collect()
+) -> Result<BTreeMap<String, SyntaxTerm>, String> {
+    let mut resolved = BTreeMap::new();
+    for binding in bindings {
+        // Mathematical lets remain abbreviations until Integer lowering.
+        // A machine `let` at an 8- or 16-bit type whose value does
+        // arithmetic stays a binding too: its value's operators are that
+        // type's (G2), which only the typed binding records.
+        if binding.click_type == Some(ClickType::Integer) || narrow_typed_arithmetic_let(binding) {
+            continue;
+        }
+        let Some(value) = binding.value() else {
+            continue;
+        };
+        // A let names only earlier lets, so one pass in declaration order
+        // resolves every chain.
+        let value = substitute_contract_expression(value, &resolved)?;
+        resolved.insert(binding.name.clone(), value);
+    }
+    Ok(resolved)
+}
+
+/// Whether `binding` is `let name: T = value;` at an 8- or 16-bit `T` with
+/// arithmetic at the root of its value.
+fn narrow_typed_arithmetic_let(binding: &ContractLetBinding) -> bool {
+    binding
+        .value()
+        .is_some_and(|value| narrow_typed_arithmetic(binding.click_type.as_ref(), value))
+}
+
+/// Whether `value` at type `click_type` is arithmetic at an 8- or 16-bit
+/// type: its operators are that type's (G2), which spelling the value
+/// alone, outside its typed binding, would lose to C's promotion.
+pub(in crate::surface) fn narrow_typed_arithmetic(
+    click_type: Option<&ClickType>,
+    value: &SyntaxTerm,
+) -> bool {
+    matches!(
+        click_type,
+        Some(ClickType::Program(
+            InterfaceType::Int8
+                | InterfaceType::UInt8
+                | InterfaceType::Int16
+                | InterfaceType::UInt16
+        ))
+    ) && matches!(
+        value,
+        SyntaxTerm::Add(..)
+            | SyntaxTerm::Subtract(..)
+            | SyntaxTerm::Multiply(..)
+            | SyntaxTerm::BitwiseAnd(..)
+            | SyntaxTerm::BitwiseOr(..)
+            | SyntaxTerm::BitwiseXor(..)
+            | SyntaxTerm::BitwiseNot(..)
+    )
 }
 
 /// The new surface name an execution theorem's `as` map gives one resource
@@ -2748,16 +3104,58 @@ pub(in crate::surface) fn contract_let_substitutions(
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::surface) struct InstanceRename {
     pub(in crate::surface) name: String,
-    pub(in crate::surface) identity: Variable,
+    pub(in crate::surface) identity: crate::kernel::InstanceRef,
     /// The identity the renamed reads take, when the new name denotes a
     /// different instance: a caller's instance bound to a callee's binder.
     /// `None` keeps the identity.
-    pub(in crate::surface) target_identity: Option<Variable>,
+    pub(in crate::surface) target_identity: Option<InstanceId>,
 }
 
 /// Nothing is renamed. A values-only pass borrows this instead of allocating
 /// an empty map.
 static NO_INSTANCE_RENAMES: BTreeMap<String, InstanceRename> = BTreeMap::new();
+
+/// Borrow ambient maps until the selected term tells us which replacements
+/// it actually reads. Preparing a substitution never enumerates unrelated keys.
+pub(in crate::surface) trait SubstitutionSourceMap: std::fmt::Debug {
+    fn replacement(&self, name: &crate::kernel::BindingName) -> Option<&SyntaxTerm>;
+}
+impl SubstitutionSourceMap for BTreeMap<crate::kernel::BindingName, SyntaxTerm> {
+    fn replacement(&self, name: &crate::kernel::BindingName) -> Option<&SyntaxTerm> {
+        self.get(name)
+    }
+}
+impl SubstitutionSourceMap for BTreeMap<String, SyntaxTerm> {
+    fn replacement(&self, name: &crate::kernel::BindingName) -> Option<&SyntaxTerm> {
+        name.named().and_then(|name| self.get(name))
+    }
+}
+impl SubstitutionSourceMap for BTreeMap<SurfaceBinder, SyntaxTerm> {
+    fn replacement(&self, name: &crate::kernel::BindingName) -> Option<&SyntaxTerm> {
+        match name {
+            crate::kernel::BindingName::Named(name) => {
+                self.get(&SurfaceBinder::Written(name.clone()))
+            }
+            crate::kernel::BindingName::Generated(id) => self.get(&SurfaceBinder::Generated(*id)),
+            _ => None,
+        }
+    }
+}
+impl SubstitutionSourceMap for BinderMap<SyntaxTerm> {
+    fn replacement(&self, name: &crate::kernel::BindingName) -> Option<&SyntaxTerm> {
+        self.get(name)
+    }
+}
+impl SubstitutionSourceMap for PersistentBinderMap<SyntaxTerm> {
+    fn replacement(&self, name: &crate::kernel::BindingName) -> Option<&SyntaxTerm> {
+        self.get(name)
+    }
+}
+impl SubstitutionSourceMap for BTreeMap<&str, SyntaxTerm> {
+    fn replacement(&self, name: &crate::kernel::BindingName) -> Option<&SyntaxTerm> {
+        name.named().and_then(|name| self.get(name))
+    }
+}
 
 /// What one substitution pass replaces: values keyed by the name they replace,
 /// and instance renames keyed by the declared instance name.
@@ -2770,31 +3168,190 @@ static NO_INSTANCE_RENAMES: BTreeMap<String, InstanceRename> = BTreeMap::new();
 /// shape, which every other reader of the map would then have to know about.
 #[derive(Clone, Debug)]
 pub(in crate::surface) struct ContractSubstitutions<'a> {
-    values: Cow<'a, BTreeMap<String, ContractExpression>>,
+    source: Option<&'a dyn SubstitutionSourceMap>,
+    values: PersistentBinderMap<SyntaxTerm>,
+    program_values:
+        PersistentMap<crate::kernel::BindingName, (SyntaxTerm, Arc<[crate::kernel::BindingName]>)>,
+    references: PersistentBinderMap<Arc<[crate::kernel::BindingName]>>,
+    free_references: PersistentMap<crate::kernel::BindingName, usize>,
     instance_renames: Cow<'a, BTreeMap<String, InstanceRename>>,
+    body_instance: Option<(String, InstanceId)>,
     /// Whether a scalar field of the resource body being defined is replaced
-    /// by the C name the kernel binds it to (see `resource_body_c_fragment`).
-    body_fields_as_c_names: bool,
+    /// by the C name the kernel binds it to (see `resource_body_program_expression`).
+    body_fields_as_program_names: bool,
+    body_field_values: Option<&'a BTreeMap<String, SyntaxTerm>>,
     contract_result_only: bool,
-    current_c_values: bool,
+    current_program_values: bool,
+    call_captures: Option<&'a crate::surface::RecordedStates>,
+    /// When set, a C declaration is written by its source name wherever that
+    /// name resolves to it in these locals and no binder here shadows it, as
+    /// the parser reads a proof that writes the name.
+    source_names: Option<(
+        &'a crate::kernel::LocalEnvironment,
+        Cow<'a, BTreeSet<String>>,
+    )>,
 }
 
 impl<'a> ContractSubstitutions<'a> {
     /// Value substitutions with no instance renamed.
-    pub(in crate::surface) fn new(values: &'a BTreeMap<String, ContractExpression>) -> Self {
-        Self {
-            values: Cow::Borrowed(values),
-            instance_renames: Cow::Borrowed(&NO_INSTANCE_RENAMES),
-            body_fields_as_c_names: false,
-            contract_result_only: false,
-            current_c_values: false,
+    pub(in crate::surface) fn new<M: SubstitutionSourceMap>(values: &'a M) -> Self {
+        let mut result = Self::indexed(std::iter::empty());
+        result.source = Some(values);
+        result
+    }
+    fn selected(&self, names: impl IntoIterator<Item = crate::kernel::BindingName>) -> Self {
+        let Some(source) = self.source else {
+            return self.clone();
+        };
+        let mut selected = self.clone();
+        selected.source = None;
+        for name in names {
+            if let Some(value) = source.replacement(&name) {
+                if matches!(
+                    name,
+                    crate::kernel::BindingName::Named(_) | crate::kernel::BindingName::Generated(_)
+                ) {
+                    selected.insert_value(name.clone().into(), value.clone());
+                } else {
+                    selected.insert_program_value(name.clone(), value.clone());
+                }
+            }
+            if name.named().is_none()
+                && let Some(spelling) = name.source_spelling()
+            {
+                let spelling = crate::kernel::BindingName::from(spelling);
+                if let Some(value) = source.replacement(&spelling) {
+                    selected.insert_value(spelling.into(), value.clone());
+                }
+            }
         }
+        if self.contract_result_only {
+            let name = crate::kernel::BindingName::from("result");
+            if let Some(value) = source.replacement(&name) {
+                selected.insert_value(name.into(), value.clone());
+            }
+        }
+        selected
+    }
+    fn indexed(values: impl Iterator<Item = (SurfaceBinder, SyntaxTerm)>) -> Self {
+        let mut result = Self {
+            source: None,
+            values: PersistentBinderMap::default(),
+            program_values: PersistentMap::default(),
+            references: PersistentBinderMap::default(),
+            free_references: PersistentMap::default(),
+            instance_renames: Cow::Borrowed(&NO_INSTANCE_RENAMES),
+            body_instance: None,
+            body_fields_as_program_names: false,
+            body_field_values: None,
+            contract_result_only: false,
+            current_program_values: false,
+            source_names: None,
+            call_captures: None,
+        };
+        for (name, value) in values {
+            result.insert_value(name, value);
+        }
+        result
+    }
+    fn insert_program_value(&mut self, name: crate::kernel::BindingName, value: SyntaxTerm) {
+        if let Some((_, references)) = self.program_values.get(&name) {
+            for binding in references.iter() {
+                let count = *self
+                    .free_references
+                    .get(binding)
+                    .expect("indexed program replacement");
+                if count == 1 {
+                    self.free_references.remove(binding);
+                } else {
+                    self.free_references.insert(binding.clone(), count - 1);
+                }
+            }
+        }
+        let references: Arc<[_]> = contract_expression_referenced_bindings(&value)
+            .into_iter()
+            .collect();
+        for binding in references.iter() {
+            let count = self.free_references.get(binding).copied().unwrap_or(0);
+            self.free_references.insert(binding.clone(), count + 1);
+        }
+        self.program_values.insert(name, (value, references));
+    }
+
+    fn program_value(&self, name: &crate::kernel::BindingName) -> Option<&SyntaxTerm> {
+        self.program_values
+            .get(name)
+            .map(|(value, _)| value)
+            .or_else(|| self.value(name))
+    }
+
+    fn remove_value(&mut self, name: &SurfaceBinder) {
+        if let Some(references) = self.references.get(name) {
+            for binding in references.iter() {
+                let count = *self
+                    .free_references
+                    .get(binding)
+                    .expect("indexed replacement reference");
+                if count == 1 {
+                    self.free_references.remove(binding);
+                } else {
+                    self.free_references.insert(binding.clone(), count - 1);
+                }
+            }
+        }
+        self.values.remove(name);
+        self.references.remove(name);
+    }
+    fn insert_value(&mut self, name: SurfaceBinder, value: SyntaxTerm) {
+        self.remove_value(&name);
+        let references: Arc<[_]> = contract_expression_referenced_bindings(&value)
+            .into_iter()
+            .collect();
+        for binding in references.iter() {
+            let count = self.free_references.get(binding).copied().unwrap_or(0);
+            self.free_references.insert(binding.clone(), count + 1);
+        }
+        self.references.insert(name.clone(), references);
+        self.values.insert(name, value);
+    }
+
+    /// Write each C declaration by its source name where it resolves in
+    /// `locals`, and exact call captures by their recorded call result.
+    pub(in crate::surface) fn with_source_names(
+        values: &'a BTreeMap<String, SyntaxTerm>,
+        locals: &'a crate::kernel::LocalEnvironment,
+        call_captures: Option<&'a crate::surface::RecordedStates>,
+    ) -> Self {
+        Self {
+            call_captures,
+            source_names: Some((locals, Cow::Owned(BTreeSet::new()))),
+            ..Self::new(values)
+        }
+    }
+
+    fn call_capture(&self, name: &crate::kernel::BindingName) -> Option<SyntaxTerm> {
+        let points = self.call_captures?;
+        let (locals, _) = self.source_names.as_ref()?;
+        if !name
+            .local_id()
+            .is_some_and(crate::kernel::LocalBindingId::is_temporary)
+        {
+            return None;
+        }
+        points.call_capture_expression(name, locals.get(name)?, None)
+    }
+
+    /// The source name `name` is written as here, if any.
+    fn source_name(&self, name: &crate::kernel::BindingName) -> Option<String> {
+        let (locals, bound) = self.source_names.as_ref()?;
+        let source = locals.active_source_name(name)?;
+        (!bound.contains(source)).then(|| source.to_owned())
     }
 
     /// Bind the postcondition return value without changing source C bindings
     /// or expressions read in historical states.
     pub(in crate::surface) fn for_contract_result(
-        values: &'a BTreeMap<String, ContractExpression>,
+        values: &'a BTreeMap<String, SyntaxTerm>,
     ) -> Self {
         Self {
             contract_result_only: true,
@@ -2807,12 +3364,12 @@ impl<'a> ContractSubstitutions<'a> {
     }
 
     /// Capture current C values without replacing the storage named by `&x`
-    /// or changing a value explicitly read from a historical snapshot.
-    pub(in crate::surface) fn for_current_c_values(
-        values: &'a BTreeMap<String, ContractExpression>,
+    /// or changing a value explicitly read from a historical state.
+    pub(in crate::surface) fn for_current_program_values(
+        values: &'a BTreeMap<String, SyntaxTerm>,
     ) -> Self {
         Self {
-            current_c_values: true,
+            current_program_values: true,
             ..Self::new(values)
         }
     }
@@ -2821,38 +3378,54 @@ impl<'a> ContractSubstitutions<'a> {
     /// body being defined as the C name the kernel binds it to while folding
     /// or unfolding. Definition validation reads a field-bearing body this
     /// way, so a field and a matched constructor payload are checked alike.
-    pub(in crate::surface) fn with_body_fields_as_c_names(
-        values: &'a BTreeMap<String, ContractExpression>,
+    pub(in crate::surface) fn with_body_fields_as_program_names(
+        values: &'a BTreeMap<String, SyntaxTerm>,
     ) -> Self {
         Self {
-            body_fields_as_c_names: true,
+            body_fields_as_program_names: true,
             ..Self::new(values)
         }
     }
 
     /// Value substitutions together with the renames an execution theorem's
     /// `as` map states for the target contract's proof parameters.
-    pub(in crate::surface) fn with_instance_renames(
-        values: &'a BTreeMap<String, ContractExpression>,
+    pub(in crate::surface) fn with_instance_renames<M: SubstitutionSourceMap>(
+        values: &'a M,
         instance_renames: &'a BTreeMap<String, InstanceRename>,
     ) -> Self {
         Self {
-            values: Cow::Borrowed(values),
             instance_renames: Cow::Borrowed(instance_renames),
-            body_fields_as_c_names: false,
-            contract_result_only: false,
-            current_c_values: false,
+            ..Self::new(values)
         }
     }
 
-    fn value(&self, name: &str) -> Option<&ContractExpression> {
-        self.values.get(name)
+    /// Instantiate a resource body's own field reads as reads of the opened instance.
+    pub(in crate::surface) fn with_body_instance<M: SubstitutionSourceMap>(
+        values: &'a M,
+        name: String,
+        identity: InstanceId,
+    ) -> Self {
+        Self {
+            body_instance: Some((name, identity)),
+            ..Self::new(values)
+        }
     }
 
-    /// The expressions this pass substitutes in. A rename carries no
-    /// expression, so it contributes nothing here.
-    fn substituted_expressions(&self) -> impl Iterator<Item = &ContractExpression> {
-        self.values.values()
+    /// Instantiate the body of an explicit fold with its written field
+    /// initializers. These are definition-bound fields, not reads of a
+    /// newly constructed (and not yet owned) instance.
+    pub(in crate::surface) fn for_fold_body(
+        values: &'a BTreeMap<String, SyntaxTerm>,
+        instance_renames: &'a BTreeMap<String, InstanceRename>,
+    ) -> Self {
+        Self {
+            body_field_values: Some(values),
+            ..Self::with_instance_renames(values, instance_renames)
+        }
+    }
+
+    fn value<Q: binders::BinderKey + ?Sized>(&self, name: &Q) -> Option<&SyntaxTerm> {
+        self.values.get(name)
     }
 
     /// The new surface name for the instance `owner`, when a rename was
@@ -2860,8 +3433,9 @@ impl<'a> ContractSubstitutions<'a> {
     pub(in crate::surface) fn instance_rename(
         &self,
         owner: &str,
-        identity: Variable,
+        identity: impl Into<crate::kernel::InstanceRef>,
     ) -> Option<String> {
+        let identity = identity.into();
         self.instance_renames
             .get(owner)
             .filter(|rename| rename.identity == identity)
@@ -2873,69 +3447,78 @@ impl<'a> ContractSubstitutions<'a> {
     fn instance_rename_target(
         &self,
         owner: &str,
-        identity: Variable,
-    ) -> Option<(String, Variable)> {
+        identity: crate::kernel::InstanceRef,
+    ) -> Option<(String, crate::kernel::InstanceRef)> {
+        if identity == crate::kernel::InstanceRef::Body
+            && let Some((name, target)) = &self.body_instance
+        {
+            return Some((name.clone(), (*target).into()));
+        }
         self.instance_renames
             .get(owner)
             .filter(|rename| rename.identity == identity)
             .map(|rename| {
                 (
                     rename.name.clone(),
-                    rename.target_identity.unwrap_or(identity),
+                    rename.target_identity.map_or(identity, Into::into),
                 )
             })
     }
 
-    /// Every name this pass replaces, values and renames alike. A fresh
-    /// binding name has to avoid all of them.
-    fn replaced_names(&self) -> impl Iterator<Item = &String> {
-        self.values.keys().chain(self.instance_renames.keys())
-    }
-
     /// The same pass under a binder that shadows `name`: inside that body the
     /// name is a binding, not something this pass replaces.
-    fn without_binding(&self, name: &str) -> ContractSubstitutions<'a> {
-        let mut values = self.values.as_ref().clone();
-        values.remove(name);
-        let mut instance_renames = self.instance_renames.clone();
-        if instance_renames.contains_key(name) {
-            instance_renames.to_mut().remove(name);
+    fn without_binding(&self, name: &SurfaceBinder) -> Self {
+        let mut result = self.clone();
+        result.remove_value(name);
+        if let Some(name) = name.written() {
+            if result.instance_renames.contains_key(name) {
+                result.instance_renames.to_mut().remove(name);
+            }
+            if let Some((_, bound)) = &mut result.source_names {
+                bound.to_mut().insert(name.to_owned());
+            }
         }
-        ContractSubstitutions {
-            values: Cow::Owned(values),
-            instance_renames,
-            body_fields_as_c_names: self.body_fields_as_c_names,
-            contract_result_only: self.contract_result_only,
-            current_c_values: self.current_c_values,
-        }
+        result
     }
 }
 
-impl<'a> From<&'a BTreeMap<String, ContractExpression>> for ContractSubstitutions<'a> {
-    fn from(values: &'a BTreeMap<String, ContractExpression>) -> Self {
-        ContractSubstitutions::new(values)
+impl<'a> From<&'a BinderMap<SyntaxTerm>> for ContractSubstitutions<'a> {
+    fn from(values: &'a BinderMap<SyntaxTerm>) -> Self {
+        Self::new(values)
+    }
+}
+impl<'a, N> From<&'a BTreeMap<N, SyntaxTerm>> for ContractSubstitutions<'a>
+where
+    BTreeMap<N, SyntaxTerm>: SubstitutionSourceMap,
+{
+    fn from(values: &'a BTreeMap<N, SyntaxTerm>) -> Self {
+        Self::new(values)
     }
 }
 
 pub(in crate::surface) fn substitute_contract_expression<'a>(
-    expression: &ContractExpression,
+    expression: &SyntaxTerm,
     substitutions: impl Into<ContractSubstitutions<'a>>,
-) -> Result<ContractExpression, String> {
+) -> Result<SyntaxTerm, String> {
     substitute_contract_expression_in(expression, &substitutions.into())
 }
 
-pub(in crate::surface) fn contract_expression_has_explicit_c_result_reference(
-    expression: &ContractExpression,
+pub(in crate::surface) fn contract_expression_has_explicit_program_result_reference(
+    expression: &SyntaxTerm,
 ) -> bool {
     let mut pending = vec![expression];
     while let Some(expression) = pending.pop() {
         match expression {
-            ContractExpression::CBinding(name) if name == "result" => return true,
-            ContractExpression::CUnary { operand, .. }
-            | ContractExpression::Field { base: operand, .. }
-            | ContractExpression::Negate(operand)
-            | ContractExpression::BitwiseNot(operand) => pending.push(operand),
-            ContractExpression::ArrayIndex { base, indexes, .. } => {
+            SyntaxTerm::ProgramBinding(name) if name == "result" => return true,
+            SyntaxTerm::CUnary { operand, .. }
+            | SyntaxTerm::MemoryLoad {
+                pointer: operand, ..
+            }
+            | SyntaxTerm::Field { base: operand, .. }
+            | SyntaxTerm::Negate(operand)
+            | SyntaxTerm::Exact(operand)
+            | SyntaxTerm::BitwiseNot(operand) => pending.push(operand),
+            SyntaxTerm::ArrayIndex { base, indexes, .. } => {
                 pending.push(base);
                 pending.extend(indexes.iter());
             }
@@ -2954,28 +3537,28 @@ pub(in crate::surface) fn contract_expression_has_explicit_c_result_reference(
 // narrowing call can unfold the unconverted argument.
 pub(in crate::surface) fn pure_function_parameter_scalar_type(
     parameter: &FunctionParameter,
-) -> Option<CType> {
+) -> Option<ProgramType> {
     pure_function_scalar_type(parameter.click_type())
 }
 
-fn pure_function_scalar_type(click_type: &ClickType) -> Option<CType> {
-    let c_type = click_type.c_type()?;
-    let target_type = c_type.to_kernel_type();
+fn pure_function_scalar_type(click_type: &ClickType) -> Option<ProgramType> {
+    let interface_type = click_type.interface_type()?;
+    let target_type = interface_type.to_kernel_type();
     if !matches!(
         target_type,
-        CType::Bool
-            | CType::Int8
-            | CType::Int16
-            | CType::Int32
-            | CType::UInt8
-            | CType::UInt16
-            | CType::UInt32
-            | CType::Int64
-            | CType::UInt64
-            | CType::Int128
-            | CType::UInt128
-            | CType::Float32
-            | CType::Float64
+        ProgramType::Bool
+            | ProgramType::Int8
+            | ProgramType::Int16
+            | ProgramType::Int32
+            | ProgramType::UInt8
+            | ProgramType::UInt16
+            | ProgramType::UInt32
+            | ProgramType::Int64
+            | ProgramType::UInt64
+            | ProgramType::Int128
+            | ProgramType::UInt128
+            | ProgramType::Float32
+            | ProgramType::Float64
     ) {
         return None;
     }
@@ -2984,168 +3567,177 @@ fn pure_function_scalar_type(click_type: &ClickType) -> Option<CType> {
 
 pub(in crate::surface) fn pure_function_result_scalar_type(
     definition: &ClickFunctionDefinition,
-) -> Option<CType> {
-    pure_function_scalar_type(definition.return_type()).filter(|ty| *ty != CType::Bool)
+) -> Option<ProgramType> {
+    pure_function_scalar_type(definition.return_type()).filter(|ty| *ty != ProgramType::Bool)
 }
 
 /// The defining equality uses the same numeric return conversion as the
 /// registered body. Pointer results retain their existing selected views.
 pub(in crate::surface) fn pure_function_result_value(
     definition: &ClickFunctionDefinition,
-    value: ContractExpression,
-) -> ContractExpression {
+    value: SyntaxTerm,
+) -> SyntaxTerm {
+    if definition.return_type() == &ClickType::Integer {
+        // The declaration supplies the carrier even when the body consists
+        // only of contextual numerals (for example, `if P { 1 } else { 0 }`).
+        // Keep that context in the defining equation used by `unfold`.
+        return SyntaxTerm::IntegerContext(Box::new(value));
+    }
     let Some(target_type) = pure_function_result_scalar_type(definition) else {
         return value;
     };
-    let lowered = CExpression::Cast {
-        expression: Box::new(
-            contract_expression_as_c_fragment(&value).unwrap_or(CExpression::Value(int32(0))),
-        ),
+    let shape = CastShape {
         target_type,
-        integer_mode: crate::kernel::CIntegerCastMode::CConversion,
+        // At an 8- or 16-bit result the body's arithmetic is at that type
+        // (G2); any other result keeps C's conversion as before.
+        integer_mode: if matches!(
+            target_type,
+            ProgramType::Int8 | ProgramType::UInt8 | ProgramType::Int16 | ProgramType::UInt16
+        ) {
+            crate::kernel::IntegerCastMode::ResultConversion
+        } else {
+            crate::kernel::IntegerCastMode::CConversion
+        },
         pointee_struct: None,
+        pointee_struct_size: None,
         pointee_volatile: false,
         pointee_constant: false,
         explicit_qualification: false,
     };
-    ContractExpression::CUnary {
+    SyntaxTerm::CUnary {
         operand: Box::new(value),
-        lowered,
+        op: CUnaryOp::Cast(shape),
     }
 }
 
 /// [`pure_function_parameter_argument`] for an argument whose type is
 /// known: an argument already of the parameter's type needs no conversion,
 /// so the instantiated body reads it as written, `cd(n - 1)` rather than
-/// `cd((int32)n - 1)`. The conversion is a no-op there, so the lowered body
+/// `cd(n as int32 - 1)`. The conversion is a no-op there, so the lowered body
 /// is the same either way; only its spelling differs.
 pub(in crate::surface) fn pure_function_parameter_argument_of_type(
     parameter: &FunctionParameter,
-    argument: &ContractExpression,
+    argument: &SyntaxTerm,
     argument_type: Option<&crate::surface::ClickType>,
-) -> ContractExpression {
+) -> SyntaxTerm {
     if argument_type.is_some_and(|argument_type| argument_type == parameter.click_type()) {
         return argument.clone();
+    }
+    // A `uint8` byte parameter reads unsigned bytes through a signed
+    // character pointer, as a predicate's does ([`character_byte_view`]):
+    // a string literal passed for `s: uint8[]` is read as `uint8`.
+    if let Some(crate::surface::ClickType::Program(actual)) = argument_type
+        && let Some(expected) = parameter.click_type().interface_type()
+        && needs_character_byte_view(*actual, expected.to_kernel_type())
+        && contract_expression_as_program_expression(argument).is_some()
+    {
+        return SyntaxTerm::CUnary {
+            operand: Box::new(argument.clone()),
+            op: CUnaryOp::Cast(CastShape::new(
+                crate::kernel::ProgramType::UInt8Pointer,
+                crate::kernel::IntegerCastMode::PointerCoercion,
+            )),
+        };
     }
     pure_function_parameter_argument(parameter, argument)
 }
 
 pub(in crate::surface) fn pure_function_parameter_argument(
     parameter: &FunctionParameter,
-    argument: &ContractExpression,
-) -> ContractExpression {
+    argument: &SyntaxTerm,
+) -> SyntaxTerm {
+    let mut literal = argument;
+    while let SyntaxTerm::Old(inner) = literal {
+        literal = inner;
+    }
+    if let Some(ty) = parameter.click_type().interface_type()
+        && argument_is_null_pointer_constant(literal, ty)
+    {
+        return SyntaxTerm::ProgramExpression(ProgramExpression::value(
+            ProgramValue::typed_pointer(Address::null(), ty.to_kernel_type()),
+        ));
+    }
     let Some((target_type, integer_mode)) = pure_function_parameter_conversion(parameter) else {
         return argument.clone();
     };
-    if target_type == CType::VoidPointer
-        && parameter
-            .click_type()
-            .c_type()
-            .is_some_and(|c_type| argument_is_null_pointer_constant(argument, c_type))
-    {
-        return ContractExpression::CFragment(CExpression::Value(CValue::typed_pointer(
-            Pointer::null(),
-            target_type,
-        )));
-    }
-    ContractExpression::CUnary {
+    SyntaxTerm::CUnary {
         operand: Box::new(argument.clone()),
-        // CUnary's operand is authoritative during lowering. Retain an exact
-        // C spelling when one exists for printing and C-fragment substitution.
-        lowered: CExpression::Cast {
-            expression: Box::new(
-                contract_expression_as_c_fragment(argument).unwrap_or(CExpression::Value(int32(0))),
-            ),
-            target_type,
-            integer_mode,
-            pointee_struct: None,
-            pointee_volatile: false,
-            pointee_constant: false,
-            explicit_qualification: false,
-        },
+        op: CUnaryOp::Cast(CastShape::new(target_type, integer_mode)),
     }
 }
 
 /// Implicit argument conversions also apply when a helper's body is unfolded.
 /// Unlike an authored void-pointer cast, the object-pointer coercion retains
-/// the caller's designation and selected extent.
+/// the caller's provenance and selected bounds.
 pub(in crate::surface) fn pure_function_parameter_conversion(
     parameter: &FunctionParameter,
-) -> Option<(CType, crate::kernel::CIntegerCastMode)> {
-    if parameter.click_type().c_type()?.to_kernel_type() == CType::VoidPointer {
-        Some((
-            CType::VoidPointer,
-            crate::kernel::CIntegerCastMode::PointerCoercion,
-        ))
+) -> Option<(ProgramType, crate::kernel::IntegerCastMode)> {
+    let kernel_type = parameter.click_type().interface_type()?.to_kernel_type();
+    if matches!(kernel_type, ProgramType::VoidPointer | ProgramType::Pointer) {
+        Some((kernel_type, crate::kernel::IntegerCastMode::PointerCoercion))
     } else {
         pure_function_parameter_scalar_type(parameter)
-            .map(|target| (target, crate::kernel::CIntegerCastMode::CConversion))
+            .map(|target| (target, crate::kernel::IntegerCastMode::CConversion))
     }
 }
 
 /// The compiler-inserted byte view of a C character pointer named `name`.
 /// A `uint8` predicate parameter reads unsigned bytes even when the source
 /// target's plain `char` is signed. The conversion changes that read type
-/// while retaining the source pointer's selected extent. An authored byte
+/// while retaining the source pointer's selected bounds. An authored byte
 /// cast uses the separate explicit-cast rule and can widen to the root.
-pub(in crate::surface) fn character_byte_view(name: &str) -> ContractExpression {
-    ContractExpression::CUnary {
-        operand: Box::new(ContractExpression::CFragment(CExpression::Variable(
-            name.to_string(),
+pub(in crate::surface) fn character_byte_view(
+    name: impl Into<crate::kernel::BindingName>,
+) -> SyntaxTerm {
+    let name = name.into();
+    SyntaxTerm::CUnary {
+        operand: Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+            name.clone(),
         ))),
-        lowered: CExpression::Cast {
-            expression: Box::new(CExpression::Variable(name.to_string())),
-            target_type: crate::kernel::CType::UInt8Pointer,
-            integer_mode: crate::kernel::CIntegerCastMode::PointerCoercion,
-            pointee_struct: None,
-            pointee_volatile: false,
-            pointee_constant: false,
-            explicit_qualification: false,
-        },
+        op: CUnaryOp::Cast(CastShape::new(
+            crate::kernel::ProgramType::UInt8Pointer,
+            crate::kernel::IntegerCastMode::PointerCoercion,
+        )),
     }
 }
 
 /// The pointer a [`character_byte_view`] views, if `expression` is one.
-pub(in crate::surface) fn character_byte_view_name(
-    expression: &ContractExpression,
-) -> Option<&str> {
-    let ContractExpression::CUnary { operand, lowered } = expression else {
+pub(in crate::surface) fn character_byte_view_name(expression: &SyntaxTerm) -> Option<&str> {
+    let SyntaxTerm::CUnary { operand, op } = expression else {
         return None;
     };
     let (
-        ContractExpression::CFragment(CExpression::Variable(name)),
-        CExpression::Cast {
-            expression,
-            target_type: crate::kernel::CType::UInt8Pointer,
+        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)),
+        CUnaryOp::Cast(CastShape {
+            target_type: crate::kernel::ProgramType::UInt8Pointer,
             pointee_struct: None,
             pointee_volatile: false,
             ..
-        },
-    ) = (operand.as_ref(), lowered)
+        }),
+    ) = (operand.as_ref(), op)
     else {
         return None;
     };
-    matches!(expression.as_ref(), CExpression::Variable(inner) if inner == name)
-        .then_some(name.as_str())
+    name.named()
 }
 
 /// Whether a value of C type `actual` passed where kernel type `expected`
 /// is read needs the explicit [`character_byte_view`]: `expected` is
 /// `uint8` bytes and `actual` is a signed character pointer or array.
 pub(in crate::surface) fn needs_character_byte_view(
-    actual: C0Type,
-    expected: crate::kernel::CType,
+    actual: InterfaceType,
+    expected: crate::kernel::ProgramType,
 ) -> bool {
     use crate::languages::c::syntax::PlainChar;
     matches!(
         expected,
-        crate::kernel::CType::UInt8Pointer | crate::kernel::CType::UInt8Array(_)
+        crate::kernel::ProgramType::UInt8Pointer | crate::kernel::ProgramType::UInt8Array(_)
     ) && matches!(
         actual,
-        C0Type::CharPointer(PlainChar::Signed)
-            | C0Type::CharArray(PlainChar::Signed, _)
-            | C0Type::Int8Pointer
-            | C0Type::Int8Array(_)
+        InterfaceType::CharPointer(PlainChar::Signed)
+            | InterfaceType::CharArray(PlainChar::Signed, _)
+            | InterfaceType::Int8Pointer
+            | InterfaceType::Int8Array(_)
     )
 }
 
@@ -3156,12 +3748,12 @@ pub(in crate::surface) fn needs_character_byte_view(
 /// of a name in scope. Calls under a binder are left alone, since a binder may
 /// shadow the name; their arguments still lower through the same view.
 pub(in crate::surface) fn elaborate_character_byte_views(
-    proposition: &ClickProposition,
+    proposition: &SyntaxProposition,
     predicates: &PredicateEnvironment,
-    type_of: &dyn Fn(&str) -> Option<C0Type>,
-) -> Option<ClickProposition> {
+    type_of: &dyn Fn(&str) -> Option<InterfaceType>,
+) -> Option<SyntaxProposition> {
     match proposition {
-        ClickProposition::PredicateCall { name, arguments } => {
+        SyntaxProposition::PredicateCall { name, arguments } => {
             let definition = predicates.get(name)?;
             let mut changed = false;
             let arguments = arguments
@@ -3169,13 +3761,15 @@ pub(in crate::surface) fn elaborate_character_byte_views(
                 .zip(definition.parameters())
                 .map(|(argument, parameter)| {
                     let named = match argument {
-                        ContractExpression::CFragment(CExpression::Variable(name))
-                        | ContractExpression::Binding(name)
-                        | ContractExpression::CBinding(name) => Some(name),
+                        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                            crate::kernel::BindingName::Named(name),
+                        ))
+                        | SyntaxTerm::Binding(name)
+                        | SyntaxTerm::ProgramBinding(name) => Some(name),
                         _ => None,
                     };
                     match (named, parameter.click_type()) {
-                        (Some(named), ClickType::C(expected))
+                        (Some(named), ClickType::Program(expected))
                             if type_of(named).is_some_and(|actual| {
                                 needs_character_byte_view(actual, expected.to_kernel_type())
                             }) =>
@@ -3187,7 +3781,7 @@ pub(in crate::surface) fn elaborate_character_byte_views(
                     }
                 })
                 .collect::<Vec<_>>();
-            changed.then(|| ClickProposition::PredicateCall {
+            changed.then(|| SyntaxProposition::PredicateCall {
                 name: name.clone(),
                 arguments,
             })
@@ -3197,127 +3791,277 @@ pub(in crate::surface) fn elaborate_character_byte_views(
 }
 
 pub(in crate::surface) fn contract_c_unary(
-    operand: ContractExpression,
-    lowered: CExpression,
-) -> ContractExpression {
-    if contract_expression_has_explicit_c_result_reference(&operand) {
-        ContractExpression::CUnary {
+    operand: SyntaxTerm,
+    lowered: ProgramExpression,
+) -> SyntaxTerm {
+    // Keep member syntax through casts so later instantiation can substitute
+    // a state value such as old(p) into the authoritative Surface base.
+    // A flattened C fragment cannot represent that substitution.
+    if contract_expression_has_explicit_program_result_reference(&operand)
+        || matches!(
+            &operand,
+            SyntaxTerm::Field { .. } | SyntaxTerm::CUnary { .. }
+        )
+    {
+        let (op, _) =
+            CUnaryOp::split(&lowered).expect("contract_c_unary takes a unary C operation");
+        SyntaxTerm::CUnary {
             operand: Box::new(operand),
-            lowered,
+            op,
         }
     } else {
-        ContractExpression::CFragment(lowered)
+        SyntaxTerm::ProgramExpression(lowered)
     }
 }
 
-pub(in crate::surface) fn c_unary_with_operand(
-    lowered: &CExpression,
-    operand: CExpression,
-) -> CExpression {
-    let mut lowered = lowered.clone();
-    match &mut lowered {
-        CExpression::AddressOf(expression) => {
-            let mut operand = operand;
-            // A member address selects the field's own extent. Rebuilding
-            // its source operand must keep that selection around the new
-            // field pointer, including after a binding substitution.
-            if let (
-                CExpression::TypedLoad {
-                    pointer: original, ..
-                },
-                CExpression::TypedLoad {
-                    pointer: replacement,
-                    ..
-                },
-            ) = (expression.as_ref(), &mut operand)
-                && let CExpression::Subobject { width, .. } = original.as_ref()
-                && !matches!(replacement.as_ref(), CExpression::Subobject { .. })
-            {
-                **replacement = CExpression::Subobject {
-                    pointer: Box::new((**replacement).clone()),
-                    width: *width,
-                };
-            }
-            **expression = operand;
-        }
-        CExpression::Cast { expression, .. }
-        | CExpression::CheckedObjectAddress(expression)
-        | CExpression::Load(expression) => **expression = operand,
-        CExpression::PointerOffsetBytes { pointer, .. }
-        | CExpression::Subobject { pointer, .. }
-        | CExpression::TypedLoad { pointer, .. } => **pointer = operand,
-        _ => unreachable!("CUnary stores a unary C operation"),
+/// `operand as target_type`, the node the parser builds for a written Click
+/// cast, whose operand may have no C form (see `SyntaxTerm::CUnary`).
+/// Raising builds casts here too, so a raised cast is the node its printed
+/// text parses to.
+pub(in crate::surface) fn click_cast_term(
+    operand: SyntaxTerm,
+    target_type: crate::kernel::ProgramType,
+    pointee_constant: bool,
+    pointee_volatile: bool,
+) -> SyntaxTerm {
+    SyntaxTerm::CUnary {
+        operand: Box::new(operand),
+        op: CUnaryOp::Cast(CastShape {
+            target_type,
+            // This cast was written in the contract. Pointer targets
+            // use the specification cast rule, not the C conversion
+            // marker also used for inserted pointer coercions, so a
+            // byte pointer cast from `void *` forms the byte view as
+            // the C conversion does (C11 6.3.2.3p7).
+            integer_mode: if target_type.is_pointer() {
+                crate::kernel::IntegerCastMode::Standard
+            } else {
+                crate::kernel::IntegerCastMode::CConversion
+            },
+            pointee_struct: None,
+            pointee_struct_size: None,
+            pointee_volatile,
+            pointee_constant,
+            explicit_qualification: false,
+        }),
     }
-    lowered
+}
+
+/// `byte_offset(operand, bytes)`, the node the parser builds for it; raising
+/// builds it here too, as for [`click_cast_term`].
+pub(in crate::surface) fn byte_offset_term(operand: SyntaxTerm, bytes: u32) -> SyntaxTerm {
+    let lowered = |pointer| ProgramExpression::PointerOffsetBytes {
+        pointer: Box::new(pointer),
+        bytes: bytes.into(),
+    };
+    match contract_expression_as_program_expression(&operand) {
+        Some(pointer) => contract_c_unary(operand, lowered(pointer)),
+        None => SyntaxTerm::CUnary {
+            operand: Box::new(operand),
+            op: CUnaryOp::PointerOffsetBytes(bytes.into()),
+        },
+    }
 }
 
 /// A projection rooted at an explicit C binding keeps that namespace even
 /// though its lowered C fragment no longer carries the surface wrapper.
-pub(in crate::surface) fn contract_expression_has_explicit_c_result_base(
-    mut expression: &ContractExpression,
+pub(in crate::surface) fn contract_expression_has_explicit_program_result_base(
+    mut expression: &SyntaxTerm,
 ) -> bool {
     loop {
         match expression {
-            ContractExpression::CBinding(name) => return name == "result",
-            ContractExpression::CUnary { operand: base, .. }
-            | ContractExpression::Field { base, .. }
-            | ContractExpression::ArrayIndex { base, .. }
-            | ContractExpression::Index(base, _) => expression = base,
+            SyntaxTerm::ProgramBinding(name) => return name == "result",
+            SyntaxTerm::CUnary { operand: base, .. }
+            | SyntaxTerm::MemoryLoad { pointer: base, .. }
+            | SyntaxTerm::Field { base, .. }
+            | SyntaxTerm::ArrayIndex { base, .. }
+            | SyntaxTerm::Index(base, _) => expression = base,
             _ => return false,
         }
     }
 }
 
 pub(in crate::surface) fn substitute_contract_expression_in(
-    expression: &ContractExpression,
+    expression: &SyntaxTerm,
     substitutions: &ContractSubstitutions<'_>,
-) -> Result<ContractExpression, String> {
+) -> Result<SyntaxTerm, String> {
+    if substitutions.source.is_some() {
+        let mut names = BTreeSet::<crate::kernel::BindingName>::new();
+        collect_contract_expression_referenced_bindings(expression, &mut names);
+        let selected = substitutions.selected(names);
+        return substitute_contract_expression_in(expression, &selected);
+    }
+
+    if matches!(expression, SyntaxTerm::Let { .. }) {
+        return substitute_contract_let_chain(expression, substitutions);
+    }
+    substitute_contract_expression_node(expression, substitutions)
+}
+
+/// Retain scope snapshots and rebuild from the tail, preserving the original
+/// order of capture renaming and initializer substitution without recursive
+/// frames for every declaration. Persistent binding maps share each prefix.
+fn substitute_contract_let_chain(
+    expression: &SyntaxTerm,
+    substitutions: &ContractSubstitutions<'_>,
+) -> Result<SyntaxTerm, String> {
+    let mut current = expression;
+    let mut scoped = substitutions.clone();
+    let mut frames = Vec::new();
+    while let SyntaxTerm::Let {
+        name,
+        click_type,
+        value,
+        body,
+    } = current
+    {
+        let mut inside = scoped.without_binding(name);
+        let renamed = if substitutions_reference_name(&inside, name) {
+            let fresh = SurfaceBinder::fresh();
+            inside.insert_value(name.clone(), fresh.reference());
+            fresh
+        } else {
+            name.clone()
+        };
+        frames.push((renamed, click_type.clone(), value.as_ref(), scoped));
+        scoped = inside;
+        current = body;
+    }
+    let mut result = substitute_contract_expression_in(current, &scoped)?;
+    for (name, click_type, value, before) in frames.into_iter().rev() {
+        let value = substitute_contract_expression_in(value, &before)?;
+        result = SyntaxTerm::Let {
+            name,
+            click_type,
+            value: Box::new(value),
+            body: Box::new(result),
+        };
+    }
+    Ok(result)
+}
+
+// Keep the large ordinary expression match out of the frame of each fold.
+fn substitute_contract_expression_node(
+    expression: &SyntaxTerm,
+    substitutions: &ContractSubstitutions<'_>,
+) -> Result<SyntaxTerm, String> {
+    if let SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) = expression
+        && let Some(value) = substitutions.program_value(name)
+    {
+        return Ok(value.clone());
+    }
     match expression {
-        ContractExpression::Old(_) | ContractExpression::At { .. }
-            if substitutions.current_c_values =>
-        {
-            Ok(expression.clone())
-        }
-        ContractExpression::CUnary { operand, lowered }
-            if substitutions.current_c_values
-                && matches!(
-                    lowered,
-                    CExpression::AddressOf(_) | CExpression::CheckedObjectAddress(_)
-                )
-                && matches!(
-                    contract_expression_as_c_fragment(operand),
-                    Some(CExpression::Variable(_))
-                ) =>
-        {
-            Ok(expression.clone())
-        }
-        ContractExpression::CUnary { operand, lowered } => {
-            let operand = substitute_contract_expression_in(operand, substitutions)?;
-            let fragment = match contract_expression_as_c_fragment(&operand) {
-                Some(fragment) => fragment,
-                None if matches!(
-                    lowered,
-                    CExpression::Cast { .. } | CExpression::TypedLoad { .. }
-                ) =>
-                {
-                    CExpression::Value(int32(0))
-                }
-                None => return Err("C unary operand is not a C expression".to_string()),
-            };
-            Ok(ContractExpression::CUnary {
-                lowered: c_unary_with_operand(lowered, fragment),
-                operand: Box::new(operand),
+        SyntaxTerm::IntegerContext(value) => Ok(SyntaxTerm::IntegerContext(Box::new(
+            substitute_contract_expression_in(value, substitutions)?,
+        ))),
+
+        SyntaxTerm::Proposition(proposition) => Ok(SyntaxTerm::Proposition(Box::new(
+            substitute_click_proposition_in(proposition, substitutions)?,
+        ))),
+        SyntaxTerm::Resource(subject) => Ok(SyntaxTerm::Resource(Box::new(
+            substitute_resource_subject(subject, substitutions)?,
+        ))),
+        SyntaxTerm::RegionResult(_)
+        | SyntaxTerm::RegionAllocation(_)
+        | SyntaxTerm::RegionParameter { .. } => Ok(expression.clone()),
+        SyntaxTerm::Lambda {
+            parameters,
+            result,
+            body,
+        } => {
+            let mut scoped = substitutions.clone();
+            for (name, _) in parameters {
+                scoped = scoped.without_binding(name);
+            }
+            let parameters = parameters
+                .iter()
+                .map(|(name, ty)| {
+                    if !substitutions_reference_name(&scoped, name) {
+                        return (name.clone(), ty.clone());
+                    }
+                    let fresh = SurfaceBinder::fresh();
+                    scoped.insert_value(name.clone(), fresh.reference());
+                    (fresh, ty.clone())
+                })
+                .collect();
+            let body = substitute_contract_expression_in(body, &scoped)?;
+            Ok(SyntaxTerm::Lambda {
+                parameters,
+                result: result.clone(),
+                body: Box::new(body),
             })
         }
+        SyntaxTerm::Apply {
+            function,
+            arguments,
+        } => Ok(SyntaxTerm::Apply {
+            function: Box::new(substitute_contract_expression_in(function, substitutions)?),
+            arguments: arguments
+                .iter()
+                .map(|argument| substitute_contract_expression_in(argument, substitutions))
+                .collect::<Result<Vec<_>, _>>()?,
+        }),
 
-        ContractExpression::IntegerLiteral(_) => Ok(expression.clone()),
-        ContractExpression::ResourceField(_)
-            if substitutions.body_fields_as_c_names
-                && let Some(name) = resource_body_c_fragment(expression) =>
-        {
-            Ok(ContractExpression::CFragment(name))
+        SyntaxTerm::Old(_) | SyntaxTerm::At { .. } if substitutions.current_program_values => {
+            Ok(expression.clone())
         }
-        ContractExpression::ResourceField(access) => Ok(ContractExpression::ResourceField(
+        SyntaxTerm::CUnary { operand, op }
+            if substitutions.current_program_values
+                && matches!(
+                    op,
+                    CUnaryOp::AddressOf { .. } | CUnaryOp::CheckedObjectAddress
+                )
+                && matches!(
+                    contract_expression_as_program_expression(operand),
+                    Some(ProgramExpression::Variable(_))
+                ) =>
+        {
+            Ok(expression.clone())
+        }
+        SyntaxTerm::CUnary { operand, op } => {
+            let operand = substitute_contract_expression_in(operand, substitutions)?;
+            if !op.accepts_operand_without_c_form()
+                && contract_expression_as_program_expression(&operand).is_none()
+            {
+                return Err("C unary operand is not a C expression".to_string());
+            }
+            Ok(SyntaxTerm::CUnary {
+                operand: Box::new(operand),
+                op: op.clone(),
+            })
+        }
+        SyntaxTerm::MemoryLoad {
+            pointer,
+            value_type,
+            volatile,
+            pointee_constant,
+        } => Ok(SyntaxTerm::MemoryLoad {
+            pointer: Box::new(substitute_contract_expression_in(pointer, substitutions)?),
+            value_type: *value_type,
+            volatile: *volatile,
+            pointee_constant: *pointee_constant,
+        }),
+
+        SyntaxTerm::IntegerLiteral(_) => Ok(expression.clone()),
+        SyntaxTerm::ResourceField(access)
+            if let Some(fields) = substitutions.body_field_values
+                && access.identity == crate::kernel::InstanceRef::Body
+                && access.children.is_empty() =>
+        {
+            fields.get(&access.field).cloned().ok_or_else(|| {
+                format!(
+                    "fold body field `{}` has no written initializer",
+                    access.field
+                )
+            })
+        }
+        SyntaxTerm::ResourceField(_)
+            if substitutions.body_fields_as_program_names
+                && let Some(name) = resource_body_program_expression(expression) =>
+        {
+            Ok(SyntaxTerm::ProgramExpression(name))
+        }
+        SyntaxTerm::ResourceField(access) => Ok(SyntaxTerm::ResourceField(
             match substitutions.instance_rename_target(&access.owner, access.identity) {
                 Some((owner, identity)) => ResourceFieldAccess {
                     owner,
@@ -3327,22 +4071,25 @@ pub(in crate::surface) fn substitute_contract_expression_in(
                 None => access.clone(),
             },
         )),
-        ContractExpression::Negate(inner) => Ok(ContractExpression::Negate(Box::new(
+        SyntaxTerm::Negate(inner) => Ok(SyntaxTerm::Negate(Box::new(
             substitute_contract_expression_in(inner, substitutions)?,
         ))),
-        ContractExpression::AlgebraicVariable { name, .. } => Ok(substitutions
+        SyntaxTerm::Exact(inner) => Ok(SyntaxTerm::Exact(Box::new(
+            substitute_contract_expression_in(inner, substitutions)?,
+        ))),
+        SyntaxTerm::AlgebraicVariable { name, .. } => Ok(substitutions
             .value(name)
             .cloned()
             .unwrap_or_else(|| expression.clone())),
-        ContractExpression::Binding(name) => Ok(substitutions
+        SyntaxTerm::Binding(name) => Ok(substitutions
             .value(name)
             .cloned()
             .unwrap_or_else(|| expression.clone())),
-        ContractExpression::AlgebraicConstructor {
+        SyntaxTerm::AlgebraicConstructor {
             algebraic_type,
             variant,
             arguments,
-        } => Ok(ContractExpression::AlgebraicConstructor {
+        } => Ok(SyntaxTerm::AlgebraicConstructor {
             algebraic_type: algebraic_type.clone(),
             variant: variant.clone(),
             arguments: arguments
@@ -3350,34 +4097,30 @@ pub(in crate::surface) fn substitute_contract_expression_in(
                 .map(|argument| substitute_contract_expression_in(argument, substitutions))
                 .collect::<Result<Vec<_>, _>>()?,
         }),
-        ContractExpression::AlgebraicMatch { scrutinee, arms } => {
-            Ok(ContractExpression::AlgebraicMatch {
-                scrutinee: Box::new(substitute_contract_expression_in(scrutinee, substitutions)?),
-                arms: arms
-                    .iter()
-                    .map(|arm| prepare_contract_match_arm(arm, substitutions))
-                    .collect::<Result<Vec<_>, String>>()?,
-            })
-        }
-        ContractExpression::SequenceLiteral(elements) => Ok(ContractExpression::SequenceLiteral(
+        SyntaxTerm::AlgebraicMatch { scrutinee, arms } => Ok(SyntaxTerm::AlgebraicMatch {
+            scrutinee: Box::new(substitute_contract_expression_in(scrutinee, substitutions)?),
+            arms: arms
+                .iter()
+                .map(|arm| prepare_contract_match_arm(arm, substitutions))
+                .collect::<Result<Vec<_>, String>>()?,
+        }),
+        SyntaxTerm::SequenceLiteral(elements) => Ok(SyntaxTerm::SequenceLiteral(
             elements
                 .iter()
                 .map(|element| substitute_contract_expression_in(element, substitutions))
                 .collect::<Result<Vec<_>, _>>()?,
         )),
-        ContractExpression::SequenceConcat(left, right) => Ok(ContractExpression::SequenceConcat(
+        SyntaxTerm::SequenceConcat(left, right) => Ok(SyntaxTerm::SequenceConcat(
             Box::new(substitute_contract_expression_in(left, substitutions)?),
             Box::new(substitute_contract_expression_in(right, substitutions)?),
         )),
-        ContractExpression::QualifiedC { .. } | ContractExpression::CBinding(_) => {
-            Ok(expression.clone())
-        }
-        ContractExpression::ArrayIndex {
+        SyntaxTerm::QualifiedC { .. } | SyntaxTerm::ProgramBinding(_) => Ok(expression.clone()),
+        SyntaxTerm::ArrayIndex {
             base,
             indexes,
             dimensions,
             lowered,
-        } => Ok(ContractExpression::ArrayIndex {
+        } => Ok(SyntaxTerm::ArrayIndex {
             base: Box::new(substitute_contract_expression_in(base, substitutions)?),
             indexes: indexes
                 .iter()
@@ -3385,18 +4128,18 @@ pub(in crate::surface) fn substitute_contract_expression_in(
                 .collect::<Result<Vec<_>, _>>()?,
             dimensions: dimensions.clone(),
             lowered: if substitutions.is_contract_result_binding()
-                && (contract_expression_has_explicit_c_result_reference(base)
+                && (contract_expression_has_explicit_program_result_reference(base)
                     || indexes
                         .iter()
-                        .any(contract_expression_has_explicit_c_result_reference))
+                        .any(contract_expression_has_explicit_program_result_reference))
             {
                 lowered.clone()
             } else {
-                substitute_c_fragment_in(lowered, substitutions)?
+                substitute_program_expression_in(lowered, substitutions)?
             },
         }),
-        ContractExpression::ResourceWildcard => Ok(expression.clone()),
-        ContractExpression::ResourceCount(resource) => {
+        SyntaxTerm::ResourceWildcard => Ok(expression.clone()),
+        SyntaxTerm::ResourceCount(resource) => {
             let ResourceClause::Declared {
                 type_schema,
                 resource_type_arguments,
@@ -3410,7 +4153,7 @@ pub(in crate::surface) fn substitute_contract_expression_in(
             else {
                 return Err("`count(...)` expects a declared resource".to_string());
             };
-            Ok(ContractExpression::ResourceCount(Box::new(
+            Ok(SyntaxTerm::ResourceCount(Box::new(
                 ResourceClause::Declared {
                     type_schema: type_schema.clone(),
                     resource_type_arguments: resource_type_arguments
@@ -3429,7 +4172,7 @@ pub(in crate::surface) fn substitute_contract_expression_in(
                     arguments: arguments
                         .iter()
                         .map(|argument| match argument {
-                            ContractExpression::ResourceWildcard => Ok(argument.clone()),
+                            SyntaxTerm::ResourceWildcard => Ok(argument.clone()),
                             argument => substitute_contract_expression_in(argument, substitutions),
                         })
                         .collect::<Result<Vec<_>, _>>()?,
@@ -3437,102 +4180,129 @@ pub(in crate::surface) fn substitute_contract_expression_in(
                 },
             )))
         }
-        ContractExpression::CFragment(CExpression::Variable(name)) => Ok(substitutions
+        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) => Ok(substitutions
             .value(name)
             .cloned()
             .unwrap_or_else(|| expression.clone())),
-        ContractExpression::CFragment(expression) => {
-            substitute_c_fragment_as_contract_in(expression, substitutions)
+        SyntaxTerm::ProgramExpression(expression) => {
+            substitute_program_expression_as_contract_in(expression, substitutions)
         }
-        ContractExpression::Field {
+        SyntaxTerm::Field {
             base,
             field,
+            field_type,
             lowered,
             offset_bytes,
             pointee_struct,
-        } => Ok(ContractExpression::Field {
-            pointee_struct: pointee_struct.clone(),
-            base: Box::new(substitute_contract_expression_in(base, substitutions)?),
-            field: field.clone(),
-            lowered: if substitutions.is_contract_result_binding()
-                && contract_expression_has_explicit_c_result_base(base)
-            {
-                lowered.clone()
-            } else {
-                substitute_c_fragment_in(lowered, substitutions)?
-            },
-            offset_bytes: *offset_bytes,
-        }),
-        ContractExpression::Old(_) | ContractExpression::At { .. }
-            if substitutions.contract_result_only =>
-        {
+        } => {
+            let substituted_base = substitute_contract_expression_in(base, substitutions)?;
+            // SymbolicMemory state field lowering uses the Surface base and only the
+            // operation/type shape of `lowered`. An `old(...)` base cannot
+            // be embedded in the cached C fragment.
+            // A call's parameter object is read at that call's parameter
+            // point, from its own layout, when the read is lowered.
+            let state_base = matches!(
+                &substituted_base,
+                SyntaxTerm::Old(_)
+                    | SyntaxTerm::At { .. }
+                    | SyntaxTerm::Exact(_)
+                    | SyntaxTerm::RegionParameter { .. }
+            ) || super::annotations::region_parameter_read(&substituted_base)
+                .is_some();
+            Ok(SyntaxTerm::Field {
+                pointee_struct: pointee_struct.clone(),
+                base: Box::new(substituted_base),
+                field: field.clone(),
+                field_type: *field_type,
+                lowered: if state_base
+                    || (substitutions.is_contract_result_binding()
+                        && contract_expression_has_explicit_program_result_base(base))
+                {
+                    lowered.clone()
+                } else {
+                    substitute_program_expression_in(lowered, substitutions)?
+                },
+                offset_bytes: *offset_bytes,
+            })
+        }
+        SyntaxTerm::Old(_) | SyntaxTerm::At { .. } if substitutions.contract_result_only => {
             Ok(expression.clone())
         }
-        ContractExpression::Old(expression) => Ok(ContractExpression::Old(Box::new(
+        SyntaxTerm::Old(expression) => Ok(SyntaxTerm::Old(Box::new(
             substitute_contract_expression_in(expression, substitutions)?,
         ))),
-        ContractExpression::At {
+        SyntaxTerm::At {
             selector,
             expression,
-        } => Ok(ContractExpression::At {
+        } => Ok(SyntaxTerm::At {
             selector: selector.clone(),
             expression: Box::new(substitute_contract_expression_in(
                 expression,
                 substitutions,
             )?),
         }),
-        ContractExpression::Add(left, right) => Ok(ContractExpression::Add(
+        SyntaxTerm::Add(left, right) => Ok(SyntaxTerm::Add(
             Box::new(substitute_contract_expression_in(left, substitutions)?),
             Box::new(substitute_contract_expression_in(right, substitutions)?),
         )),
-        ContractExpression::Subtract(left, right) => Ok(ContractExpression::Subtract(
+        SyntaxTerm::Subtract(left, right) => Ok(SyntaxTerm::Subtract(
             Box::new(substitute_contract_expression_in(left, substitutions)?),
             Box::new(substitute_contract_expression_in(right, substitutions)?),
         )),
-        ContractExpression::Multiply(left, right) => Ok(ContractExpression::Multiply(
+        SyntaxTerm::Multiply(left, right) => Ok(SyntaxTerm::Multiply(
             Box::new(substitute_contract_expression_in(left, substitutions)?),
             Box::new(substitute_contract_expression_in(right, substitutions)?),
         )),
-        ContractExpression::Divide(left, right) => Ok(ContractExpression::Divide(
+        SyntaxTerm::Divide(left, right) => Ok(SyntaxTerm::Divide(
             Box::new(substitute_contract_expression_in(left, substitutions)?),
             Box::new(substitute_contract_expression_in(right, substitutions)?),
         )),
-        ContractExpression::Remainder(left, right) => Ok(ContractExpression::Remainder(
+        SyntaxTerm::Remainder(left, right) => Ok(SyntaxTerm::Remainder(
             Box::new(substitute_contract_expression_in(left, substitutions)?),
             Box::new(substitute_contract_expression_in(right, substitutions)?),
         )),
-        ContractExpression::ShiftLeft(left, right) => Ok(ContractExpression::ShiftLeft(
+        SyntaxTerm::ShiftLeft(left, right) => Ok(SyntaxTerm::ShiftLeft(
             Box::new(substitute_contract_expression_in(left, substitutions)?),
             Box::new(substitute_contract_expression_in(right, substitutions)?),
         )),
-        ContractExpression::ShiftRight(left, right) => Ok(ContractExpression::ShiftRight(
+        SyntaxTerm::RustShiftLeft(left, right) => Ok(SyntaxTerm::RustShiftLeft(
             Box::new(substitute_contract_expression_in(left, substitutions)?),
             Box::new(substitute_contract_expression_in(right, substitutions)?),
         )),
-        ContractExpression::BitwiseAnd(left, right) => Ok(ContractExpression::BitwiseAnd(
+        SyntaxTerm::ShiftRight(left, right) => Ok(SyntaxTerm::ShiftRight(
             Box::new(substitute_contract_expression_in(left, substitutions)?),
             Box::new(substitute_contract_expression_in(right, substitutions)?),
         )),
-        ContractExpression::BitwiseOr(left, right) => Ok(ContractExpression::BitwiseOr(
+        SyntaxTerm::RustShiftRight(left, right) => Ok(SyntaxTerm::RustShiftRight(
             Box::new(substitute_contract_expression_in(left, substitutions)?),
             Box::new(substitute_contract_expression_in(right, substitutions)?),
         )),
-        ContractExpression::BitwiseXor(left, right) => Ok(ContractExpression::BitwiseXor(
+        SyntaxTerm::BitwiseAnd(left, right) => Ok(SyntaxTerm::BitwiseAnd(
             Box::new(substitute_contract_expression_in(left, substitutions)?),
             Box::new(substitute_contract_expression_in(right, substitutions)?),
         )),
-        ContractExpression::BitwiseNot(expression) => Ok(ContractExpression::BitwiseNot(Box::new(
+        SyntaxTerm::BitwiseOr(left, right) => Ok(SyntaxTerm::BitwiseOr(
+            Box::new(substitute_contract_expression_in(left, substitutions)?),
+            Box::new(substitute_contract_expression_in(right, substitutions)?),
+        )),
+        SyntaxTerm::BitwiseXor(left, right) => Ok(SyntaxTerm::BitwiseXor(
+            Box::new(substitute_contract_expression_in(left, substitutions)?),
+            Box::new(substitute_contract_expression_in(right, substitutions)?),
+        )),
+        SyntaxTerm::BitwiseNot(expression) => Ok(SyntaxTerm::BitwiseNot(Box::new(
             substitute_contract_expression_in(expression, substitutions)?,
         ))),
-        ContractExpression::Index(base, index) => Ok(ContractExpression::Index(
-            Box::new(substitute_contract_expression_in(base, substitutions)?),
-            Box::new(substitute_contract_expression_in(index, substitutions)?),
+        SyntaxTerm::Index(base, index) => Ok(substituted_index(
+            substitute_contract_expression_in(base, substitutions)?,
+            substitute_contract_expression_in(index, substitutions)?,
+            substitutions,
+            !array_reference_selects_state(base),
         )),
-        ContractExpression::If {
+        SyntaxTerm::If {
             condition,
             then_branch,
             else_branch,
-        } => Ok(ContractExpression::If {
+        } => Ok(SyntaxTerm::If {
             condition: Box::new(substitute_click_proposition_in(condition, substitutions)?),
             then_branch: Box::new(substitute_contract_expression_in(
                 then_branch,
@@ -3543,7 +4313,7 @@ pub(in crate::surface) fn substitute_contract_expression_in(
                 substitutions,
             )?),
         }),
-        ContractExpression::RangeFold {
+        SyntaxTerm::RangeFold {
             start,
             end,
             initial,
@@ -3556,7 +4326,7 @@ pub(in crate::surface) fn substitute_contract_expression_in(
                 .without_binding(item);
             let (accumulator, item, body) =
                 prepare_contract_range_fold_body(accumulator, item, body, &scoped)?;
-            Ok(ContractExpression::RangeFold {
+            Ok(SyntaxTerm::RangeFold {
                 start: Box::new(substitute_contract_expression_in(start, substitutions)?),
                 end: Box::new(substitute_contract_expression_in(end, substitutions)?),
                 initial: Box::new(substitute_contract_expression_in(initial, substitutions)?),
@@ -3565,7 +4335,7 @@ pub(in crate::surface) fn substitute_contract_expression_in(
                 body: Box::new(body),
             })
         }
-        ContractExpression::Let {
+        SyntaxTerm::Let {
             name,
             click_type,
             value,
@@ -3573,14 +4343,26 @@ pub(in crate::surface) fn substitute_contract_expression_in(
         } => {
             let scoped = substitutions.without_binding(name);
             let (name, body) = prepare_contract_expression_binding_body(name, body, &scoped)?;
-            Ok(ContractExpression::Let {
+            Ok(SyntaxTerm::Let {
                 name,
                 click_type: click_type.clone(),
                 value: Box::new(substitute_contract_expression_in(value, substitutions)?),
                 body: Box::new(body),
             })
         }
-        ContractExpression::Call { name, arguments } => Ok(ContractExpression::Call {
+        SyntaxTerm::MethodCall {
+            receiver,
+            method,
+            arguments,
+        } => Ok(SyntaxTerm::MethodCall {
+            receiver: Box::new(substitute_contract_expression_in(receiver, substitutions)?),
+            method: method.clone(),
+            arguments: arguments
+                .iter()
+                .map(|argument| substitute_contract_expression_in(argument, substitutions))
+                .collect::<Result<Vec<_>, _>>()?,
+        }),
+        SyntaxTerm::Call { name, arguments } => Ok(SyntaxTerm::Call {
             name: name.clone(),
             arguments: arguments
                 .iter()
@@ -3590,408 +4372,604 @@ pub(in crate::surface) fn substitute_contract_expression_in(
     }
 }
 
-fn substitute_c_fragment_as_contract_in(
-    expression: &CExpression,
+fn substitute_program_expression_as_contract_in(
+    expression: &ProgramExpression,
     substitutions: &ContractSubstitutions<'_>,
-) -> Result<ContractExpression, String> {
-    substitute_c_fragment_as_contract_with_numerals_in(expression, substitutions, false)
+) -> Result<SyntaxTerm, String> {
+    substitute_program_expression_as_contract_with_numerals_in(expression, substitutions, false)
 }
 
-pub(in crate::surface) fn substitute_c_fragment_as_contract_with_numerals<'a>(
-    expression: &CExpression,
+pub(in crate::surface) fn substitute_program_expression_as_contract_with_numerals<'a>(
+    expression: &ProgramExpression,
     substitutions: impl Into<ContractSubstitutions<'a>>,
     contextual_numerals: bool,
-) -> Result<ContractExpression, String> {
-    substitute_c_fragment_as_contract_with_numerals_in(
+) -> Result<SyntaxTerm, String> {
+    substitute_program_expression_as_contract_with_numerals_in(
         expression,
         &substitutions.into(),
         contextual_numerals,
     )
 }
 
-fn substitute_c_fragment_as_contract_with_numerals_in(
-    expression: &CExpression,
+fn substitute_program_expression_as_contract_with_numerals_in(
+    expression: &ProgramExpression,
     substitutions: &ContractSubstitutions<'_>,
     contextual_numerals: bool,
-) -> Result<ContractExpression, String> {
+) -> Result<SyntaxTerm, String> {
+    if substitutions.source.is_some() {
+        let mut names = BTreeSet::<crate::kernel::BindingName>::new();
+        collect_program_expression_referenced_bindings(expression, &mut names);
+        let selected = substitutions.selected(names);
+        return substitute_program_expression_as_contract_with_numerals_in(
+            expression,
+            &selected,
+            contextual_numerals,
+        );
+    }
+
     match expression {
-        CExpression::Value(CValue::Int32(Bitvector32Term::Constant(value)))
-            if contextual_numerals =>
+        ProgramExpression::Value(value)
+            if contextual_numerals
+                && let Some(bits) = value
+                    .int32_word()
+                    .and_then(|word| word.written_input_view().written_word32()) =>
         {
-            let signed = *value as i32;
-            let literal =
-                ContractExpression::IntegerLiteral(i64::from(signed).unsigned_abs().to_string());
+            let signed = bits as i32;
+            let literal = SyntaxTerm::IntegerLiteral(i64::from(signed).unsigned_abs().to_string());
             Ok(if signed < 0 {
-                ContractExpression::Negate(Box::new(literal))
+                SyntaxTerm::Negate(Box::new(literal))
             } else {
                 literal
             })
         }
-        CExpression::Value(_) => Ok(ContractExpression::CFragment(expression.clone())),
-        CExpression::Variable(name) => Ok(substitutions
-            .value(name)
+        ProgramExpression::Cast {
+            expression: operand,
+            ..
+        } => {
+            let operand = substitute_program_expression_as_contract_with_numerals_in(
+                operand,
+                substitutions,
+                false,
+            )?;
+            let (op, _) = CUnaryOp::split(expression).expect("a cast is a unary C operation");
+            Ok(match contract_expression_as_program_expression(&operand) {
+                Some(fragment) => SyntaxTerm::ProgramExpression(op.apply(fragment)),
+                // The authoritative operand carries the state.
+                None => SyntaxTerm::CUnary {
+                    operand: Box::new(operand),
+                    op,
+                },
+            })
+        }
+        ProgramExpression::Value(_) => Ok(SyntaxTerm::ProgramExpression(expression.clone())),
+        // A step's result is spelled by its step.
+        ProgramExpression::StepResult { step, origin, .. } => {
+            crate::surface::diagnostics::step_result_expression(*step).ok_or_else(|| match origin {
+                crate::kernel::StepOrigin::BuiltinConstantP => {
+                    "the result of `__builtin_constant_p` has no source spelling".to_string()
+                }
+                crate::kernel::StepOrigin::Call(function) => {
+                    format!("the result of the call to `{function}` has no source spelling")
+                }
+                crate::kernel::StepOrigin::Prior(local) => {
+                    format!("the value `{local}` held before its update has no source spelling")
+                }
+                crate::kernel::StepOrigin::Value(what) => {
+                    format!("the value of {what} has no source spelling")
+                }
+                crate::kernel::StepOrigin::Operator(kind) => format!(
+                    "the value of {} has no source spelling",
+                    crate::surface::diagnostics::describe_operator_kind(*kind)
+                ),
+            })
+        }
+        ProgramExpression::Variable(name) => Ok(substitutions
+            .program_value(name)
             .cloned()
-            .unwrap_or_else(|| ContractExpression::CFragment(expression.clone()))),
-        CExpression::Add(left, right) => Ok(ContractExpression::Add(
-            Box::new(substitute_c_fragment_as_contract_with_numerals_in(
+            .or_else(|| substitutions.call_capture(name))
+            .or_else(|| {
+                substitutions.source_name(name).map(|source| {
+                    SyntaxTerm::ProgramExpression(ProgramExpression::Variable(source.into()))
+                })
+            })
+            .unwrap_or_else(|| SyntaxTerm::ProgramExpression(expression.clone()))),
+        ProgramExpression::Add(left, right) => Ok(SyntaxTerm::Add(
+            Box::new(substitute_program_expression_as_contract_with_numerals_in(
                 left,
                 substitutions,
                 contextual_numerals,
             )?),
-            Box::new(substitute_c_fragment_as_contract_with_numerals_in(
+            Box::new(substitute_program_expression_as_contract_with_numerals_in(
                 right,
                 substitutions,
                 contextual_numerals,
             )?),
         )),
-        CExpression::Subtract(left, right) => Ok(ContractExpression::Subtract(
-            Box::new(substitute_c_fragment_as_contract_with_numerals_in(
+        ProgramExpression::Subtract(left, right) => Ok(SyntaxTerm::Subtract(
+            Box::new(substitute_program_expression_as_contract_with_numerals_in(
                 left,
                 substitutions,
                 contextual_numerals,
             )?),
-            Box::new(substitute_c_fragment_as_contract_with_numerals_in(
+            Box::new(substitute_program_expression_as_contract_with_numerals_in(
                 right,
                 substitutions,
                 contextual_numerals,
             )?),
         )),
-        CExpression::Multiply(left, right) => Ok(ContractExpression::Multiply(
-            Box::new(substitute_c_fragment_as_contract_with_numerals_in(
+        ProgramExpression::Multiply(left, right) => Ok(SyntaxTerm::Multiply(
+            Box::new(substitute_program_expression_as_contract_with_numerals_in(
                 left,
                 substitutions,
                 contextual_numerals,
             )?),
-            Box::new(substitute_c_fragment_as_contract_with_numerals_in(
+            Box::new(substitute_program_expression_as_contract_with_numerals_in(
                 right,
                 substitutions,
                 contextual_numerals,
             )?),
         )),
-        CExpression::Divide(left, right) => Ok(ContractExpression::Divide(
-            Box::new(substitute_c_fragment_as_contract_with_numerals_in(
+        ProgramExpression::Divide(left, right) => Ok(SyntaxTerm::Divide(
+            Box::new(substitute_program_expression_as_contract_with_numerals_in(
                 left,
                 substitutions,
                 contextual_numerals,
             )?),
-            Box::new(substitute_c_fragment_as_contract_with_numerals_in(
+            Box::new(substitute_program_expression_as_contract_with_numerals_in(
                 right,
                 substitutions,
                 contextual_numerals,
             )?),
         )),
-        CExpression::Remainder(left, right) => Ok(ContractExpression::Remainder(
-            Box::new(substitute_c_fragment_as_contract_with_numerals_in(
+        ProgramExpression::Remainder(left, right) => Ok(SyntaxTerm::Remainder(
+            Box::new(substitute_program_expression_as_contract_with_numerals_in(
                 left,
                 substitutions,
                 contextual_numerals,
             )?),
-            Box::new(substitute_c_fragment_as_contract_with_numerals_in(
+            Box::new(substitute_program_expression_as_contract_with_numerals_in(
                 right,
                 substitutions,
                 contextual_numerals,
             )?),
         )),
-        CExpression::ShiftLeft(left, right) => Ok(ContractExpression::ShiftLeft(
-            Box::new(substitute_c_fragment_as_contract_with_numerals_in(
+        ProgramExpression::ShiftLeft(left, right) => Ok(SyntaxTerm::ShiftLeft(
+            Box::new(substitute_program_expression_as_contract_with_numerals_in(
                 left,
                 substitutions,
                 contextual_numerals,
             )?),
-            Box::new(substitute_c_fragment_as_contract_with_numerals_in(
+            Box::new(substitute_program_expression_as_contract_with_numerals_in(
                 right,
                 substitutions,
                 contextual_numerals,
             )?),
         )),
-        CExpression::ShiftRight(left, right) => Ok(ContractExpression::ShiftRight(
-            Box::new(substitute_c_fragment_as_contract_with_numerals_in(
+        ProgramExpression::RustShiftLeft(left, right) => Ok(SyntaxTerm::RustShiftLeft(
+            Box::new(substitute_program_expression_as_contract_with_numerals_in(
                 left,
                 substitutions,
                 contextual_numerals,
             )?),
-            Box::new(substitute_c_fragment_as_contract_with_numerals_in(
+            Box::new(substitute_program_expression_as_contract_with_numerals_in(
                 right,
                 substitutions,
                 contextual_numerals,
             )?),
         )),
-        CExpression::BitwiseAnd(left, right) => Ok(ContractExpression::BitwiseAnd(
-            Box::new(substitute_c_fragment_as_contract_with_numerals_in(
+        ProgramExpression::ShiftRight(left, right) => Ok(SyntaxTerm::ShiftRight(
+            Box::new(substitute_program_expression_as_contract_with_numerals_in(
                 left,
                 substitutions,
                 contextual_numerals,
             )?),
-            Box::new(substitute_c_fragment_as_contract_with_numerals_in(
+            Box::new(substitute_program_expression_as_contract_with_numerals_in(
                 right,
                 substitutions,
                 contextual_numerals,
             )?),
         )),
-        CExpression::BitwiseOr(left, right) => Ok(ContractExpression::BitwiseOr(
-            Box::new(substitute_c_fragment_as_contract_with_numerals_in(
+        ProgramExpression::RustShiftRight(left, right) => Ok(SyntaxTerm::RustShiftRight(
+            Box::new(substitute_program_expression_as_contract_with_numerals_in(
                 left,
                 substitutions,
                 contextual_numerals,
             )?),
-            Box::new(substitute_c_fragment_as_contract_with_numerals_in(
+            Box::new(substitute_program_expression_as_contract_with_numerals_in(
                 right,
                 substitutions,
                 contextual_numerals,
             )?),
         )),
-        CExpression::BitwiseXor(left, right) => Ok(ContractExpression::BitwiseXor(
-            Box::new(substitute_c_fragment_as_contract_with_numerals_in(
+        ProgramExpression::BitwiseAnd(left, right) => Ok(SyntaxTerm::BitwiseAnd(
+            Box::new(substitute_program_expression_as_contract_with_numerals_in(
                 left,
                 substitutions,
                 contextual_numerals,
             )?),
-            Box::new(substitute_c_fragment_as_contract_with_numerals_in(
+            Box::new(substitute_program_expression_as_contract_with_numerals_in(
                 right,
                 substitutions,
                 contextual_numerals,
             )?),
         )),
-        CExpression::BitwiseNot(expression) => Ok(ContractExpression::BitwiseNot(Box::new(
-            substitute_c_fragment_as_contract_with_numerals_in(
+        ProgramExpression::BitwiseOr(left, right) => Ok(SyntaxTerm::BitwiseOr(
+            Box::new(substitute_program_expression_as_contract_with_numerals_in(
+                left,
+                substitutions,
+                contextual_numerals,
+            )?),
+            Box::new(substitute_program_expression_as_contract_with_numerals_in(
+                right,
+                substitutions,
+                contextual_numerals,
+            )?),
+        )),
+        ProgramExpression::BitwiseXor(left, right) => Ok(SyntaxTerm::BitwiseXor(
+            Box::new(substitute_program_expression_as_contract_with_numerals_in(
+                left,
+                substitutions,
+                contextual_numerals,
+            )?),
+            Box::new(substitute_program_expression_as_contract_with_numerals_in(
+                right,
+                substitutions,
+                contextual_numerals,
+            )?),
+        )),
+        ProgramExpression::BitwiseNot(expression) => Ok(SyntaxTerm::BitwiseNot(Box::new(
+            substitute_program_expression_as_contract_with_numerals_in(
                 expression,
                 substitutions,
                 contextual_numerals,
             )?,
         ))),
-        CExpression::Index(base, index) => Ok(ContractExpression::Index(
-            Box::new(substitute_c_fragment_as_contract_with_numerals_in(
+        ProgramExpression::Index(base, index) => Ok(substituted_index(
+            substitute_program_expression_as_contract_with_numerals_in(
                 base,
                 substitutions,
                 contextual_numerals,
-            )?),
-            Box::new(substitute_c_fragment_as_contract_with_numerals_in(
+            )?,
+            substitute_program_expression_as_contract_with_numerals_in(
                 index,
                 substitutions,
                 contextual_numerals,
-            )?),
-        )),
-        _ => Ok(ContractExpression::CFragment(substitute_c_fragment_in(
-            expression,
+            )?,
             substitutions,
-        )?)),
+            true,
+        )),
+        _ => Ok(SyntaxTerm::ProgramExpression(
+            substitute_program_expression_in(expression, substitutions)?,
+        )),
     }
 }
 
-pub(in crate::surface) fn substitute_c_fragment<'a>(
-    expression: &CExpression,
-    substitutions: impl Into<ContractSubstitutions<'a>>,
-) -> Result<CExpression, String> {
-    substitute_c_fragment_in(expression, &substitutions.into())
+fn array_reference_selects_state(expression: &SyntaxTerm) -> bool {
+    match expression {
+        SyntaxTerm::Old(_) | SyntaxTerm::At { .. } => true,
+        SyntaxTerm::Add(left, right) => {
+            array_reference_selects_state(left) || array_reference_selects_state(right)
+        }
+        SyntaxTerm::Subtract(left, _) => array_reference_selects_state(left),
+        _ => false,
+    }
 }
 
-pub(in crate::surface) fn substitute_c_fragment_in(
-    expression: &CExpression,
+// A fold parameter supplies a pointer value, not an array state. For
+// example, substituting old(p) in the body's p[k] must read current memory
+// through that value; Index(Old(p), k) would instead read the old array.
+// An ordinary let expression keeps that distinction writable and replayable.
+fn substituted_index(
+    base: SyntaxTerm,
+    index: SyntaxTerm,
     substitutions: &ContractSubstitutions<'_>,
-) -> Result<CExpression, String> {
+    current_read: bool,
+) -> SyntaxTerm {
+    let base = if current_read && substitutions.body_field_values.is_some() {
+        let binder = SurfaceBinder::fresh();
+        SyntaxTerm::Let {
+            name: binder.clone(),
+            click_type: None,
+            value: Box::new(base),
+            body: Box::new(binder.reference()),
+        }
+    } else {
+        base
+    };
+    SyntaxTerm::Index(Box::new(base), Box::new(index))
+}
+
+pub(in crate::surface) fn substitute_program_expression<'a>(
+    expression: &ProgramExpression,
+    substitutions: impl Into<ContractSubstitutions<'a>>,
+) -> Result<ProgramExpression, String> {
+    substitute_program_expression_in(expression, &substitutions.into())
+}
+
+pub(in crate::surface) fn substitute_program_expression_in(
+    expression: &ProgramExpression,
+    substitutions: &ContractSubstitutions<'_>,
+) -> Result<ProgramExpression, String> {
+    if substitutions.source.is_some() {
+        let mut names = BTreeSet::<crate::kernel::BindingName>::new();
+        collect_program_expression_referenced_bindings(expression, &mut names);
+        let selected = substitutions.selected(names);
+        return substitute_program_expression_in(expression, &selected);
+    }
+
     match expression {
-        CExpression::Value(_) | CExpression::FunctionAddress(_) => Ok(expression.clone()),
-        CExpression::Variable(name) => {
-            let Some(substitution) = substitutions.value(name) else {
-                return Ok(expression.clone());
+        ProgramExpression::StringLiteral(_)
+        | ProgramExpression::Value(_)
+        | ProgramExpression::FunctionAddress(_)
+        | ProgramExpression::StepResult { .. } => Ok(expression.clone()),
+        ProgramExpression::Variable(name) => {
+            let Some(substitution) = substitutions.program_value(name) else {
+                return Ok(substitutions.source_name(name).map_or_else(
+                    || expression.clone(),
+                    |source| ProgramExpression::Variable(source.into()),
+                ));
             };
-            contract_expression_as_c_fragment(substitution).ok_or_else(|| {
+            contract_expression_as_program_expression(substitution).ok_or_else(|| {
                 format!(
                     "cannot substitute non-C-fragment expression for `{name}` inside C fragment `{}`",
-                    crate::surface::diagnostics::describe_c_expression(expression)
+                    crate::surface::diagnostics::describe_program_expression(expression)
                 )
             })
         }
-        CExpression::Cast {
+        ProgramExpression::Cast {
             expression,
             target_type,
             integer_mode,
             pointee_struct,
+            pointee_struct_size,
             pointee_volatile,
             pointee_constant,
             explicit_qualification,
-        } => Ok(CExpression::Cast {
-            expression: Box::new(substitute_c_fragment_in(expression, substitutions)?),
+        } => Ok(ProgramExpression::Cast {
+            expression: Box::new(substitute_program_expression_in(expression, substitutions)?),
             target_type: *target_type,
             integer_mode: *integer_mode,
             pointee_struct: pointee_struct.clone(),
+            pointee_struct_size: *pointee_struct_size,
             pointee_volatile: *pointee_volatile,
             pointee_constant: *pointee_constant,
             explicit_qualification: *explicit_qualification,
         }),
-        CExpression::FloatNegate(expression) => Ok(CExpression::FloatNegate(Box::new(
-            substitute_c_fragment_in(expression, substitutions)?,
+        ProgramExpression::Negate(expression) => Ok(ProgramExpression::Negate(Box::new(
+            substitute_program_expression_in(expression, substitutions)?,
         ))),
-        CExpression::EnumConstruct {
+        ProgramExpression::FloatNegate(expression) => Ok(ProgramExpression::FloatNegate(Box::new(
+            substitute_program_expression_in(expression, substitutions)?,
+        ))),
+        ProgramExpression::EnumConstruct {
             enum_type,
             variant,
             fields,
-        } => Ok(CExpression::EnumConstruct {
+        } => Ok(ProgramExpression::EnumConstruct {
             enum_type: *enum_type,
             variant: variant.clone(),
             fields: fields
                 .iter()
-                .map(|field| substitute_c_fragment_in(field, substitutions))
+                .map(|field| substitute_program_expression_in(field, substitutions))
                 .collect::<Result<_, _>>()?,
         }),
-        CExpression::EnumField {
+        ProgramExpression::EnumField {
             value,
             variant,
             index,
-        } => Ok(CExpression::EnumField {
-            value: Box::new(substitute_c_fragment_in(value, substitutions)?),
+        } => Ok(ProgramExpression::EnumField {
+            value: Box::new(substitute_program_expression_in(value, substitutions)?),
             variant: variant.clone(),
             index: *index,
         }),
-        CExpression::EnumIs { value, variant } => Ok(CExpression::EnumIs {
-            value: Box::new(substitute_c_fragment_in(value, substitutions)?),
+        ProgramExpression::EnumIs { value, variant } => Ok(ProgramExpression::EnumIs {
+            value: Box::new(substitute_program_expression_in(value, substitutions)?),
             variant: variant.clone(),
         }),
-        CExpression::FloatClassification {
+        ProgramExpression::SliceLength(slice) => Ok(ProgramExpression::SliceLength(Box::new(
+            substitute_program_expression_in(slice, substitutions)?,
+        ))),
+        ProgramExpression::SliceData(slice) => Ok(ProgramExpression::SliceData(Box::new(
+            substitute_program_expression_in(slice, substitutions)?,
+        ))),
+        ProgramExpression::SliceFromRawParts { data, count } => {
+            Ok(ProgramExpression::SliceFromRawParts {
+                data: Box::new(substitute_program_expression_in(data, substitutions)?),
+                count: Box::new(substitute_program_expression_in(count, substitutions)?),
+            })
+        }
+        ProgramExpression::FloatClassification {
             expression,
             classification,
-        } => Ok(CExpression::FloatClassification {
-            expression: Box::new(substitute_c_fragment_in(expression, substitutions)?),
+        } => Ok(ProgramExpression::FloatClassification {
+            expression: Box::new(substitute_program_expression_in(expression, substitutions)?),
             classification: *classification,
         }),
-        CExpression::Conditional {
+        ProgramExpression::Ternary {
             condition,
             then_branch,
             else_branch,
-        } => Ok(CExpression::Conditional {
-            condition: Box::new(substitute_c_fragment_in(condition, substitutions)?),
-            then_branch: Box::new(substitute_c_fragment_in(then_branch, substitutions)?),
-            else_branch: Box::new(substitute_c_fragment_in(else_branch, substitutions)?),
+        } => Ok(ProgramExpression::Ternary {
+            condition: Box::new(substitute_program_expression_in(condition, substitutions)?),
+            then_branch: Box::new(substitute_program_expression_in(
+                then_branch,
+                substitutions,
+            )?),
+            else_branch: Box::new(substitute_program_expression_in(
+                else_branch,
+                substitutions,
+            )?),
         }),
-        CExpression::AddressOf(body) | CExpression::CheckedObjectAddress(body)
-            if substitutions.current_c_values
-                && matches!(body.as_ref(), CExpression::Variable(_)) =>
+        ProgramExpression::AddressOf(body) | ProgramExpression::CheckedObjectAddress(body)
+            if substitutions.current_program_values
+                && matches!(body.as_ref(), ProgramExpression::Variable(_)) =>
         {
             Ok(expression.clone())
         }
-        CExpression::AddressOf(body) => Ok(CExpression::AddressOf(Box::new(
-            substitute_c_fragment_in(body, substitutions)?,
+        ProgramExpression::AddressOf(body) => Ok(ProgramExpression::AddressOf(Box::new(
+            substitute_program_expression_in(body, substitutions)?,
         ))),
-        CExpression::CheckedObjectAddress(body) => Ok(CExpression::CheckedObjectAddress(Box::new(
-            substitute_c_fragment_in(body, substitutions)?,
-        ))),
-        CExpression::PointerOffsetBytes { pointer, bytes } => Ok(CExpression::PointerOffsetBytes {
-            pointer: Box::new(substitute_c_fragment_in(pointer, substitutions)?),
-            bytes: *bytes,
-        }),
-        CExpression::Subobject { pointer, width } => Ok(CExpression::Subobject {
-            pointer: Box::new(substitute_c_fragment_in(pointer, substitutions)?),
+        ProgramExpression::CheckedObjectAddress(body) => {
+            Ok(ProgramExpression::CheckedObjectAddress(Box::new(
+                substitute_program_expression_in(body, substitutions)?,
+            )))
+        }
+        ProgramExpression::PointerOffsetBytes { pointer, bytes } => {
+            Ok(ProgramExpression::PointerOffsetBytes {
+                pointer: Box::new(substitute_program_expression_in(pointer, substitutions)?),
+                bytes: *bytes,
+            })
+        }
+        ProgramExpression::Subobject { pointer, width } => Ok(ProgramExpression::Subobject {
+            pointer: Box::new(substitute_program_expression_in(pointer, substitutions)?),
             width: *width,
         }),
-        CExpression::LessThan(left, right) => Ok(CExpression::LessThan(
-            Box::new(substitute_c_fragment_in(left, substitutions)?),
-            Box::new(substitute_c_fragment_in(right, substitutions)?),
+        ProgramExpression::LessThan(left, right) => Ok(ProgramExpression::LessThan(
+            Box::new(substitute_program_expression_in(left, substitutions)?),
+            Box::new(substitute_program_expression_in(right, substitutions)?),
         )),
-        CExpression::LessEqual(left, right) => Ok(CExpression::LessEqual(
-            Box::new(substitute_c_fragment_in(left, substitutions)?),
-            Box::new(substitute_c_fragment_in(right, substitutions)?),
+        ProgramExpression::LessEqual(left, right) => Ok(ProgramExpression::LessEqual(
+            Box::new(substitute_program_expression_in(left, substitutions)?),
+            Box::new(substitute_program_expression_in(right, substitutions)?),
         )),
-        CExpression::GreaterThan(left, right) => Ok(CExpression::GreaterThan(
-            Box::new(substitute_c_fragment_in(left, substitutions)?),
-            Box::new(substitute_c_fragment_in(right, substitutions)?),
+        ProgramExpression::GreaterThan(left, right) => Ok(ProgramExpression::GreaterThan(
+            Box::new(substitute_program_expression_in(left, substitutions)?),
+            Box::new(substitute_program_expression_in(right, substitutions)?),
         )),
-        CExpression::GreaterEqual(left, right) => Ok(CExpression::GreaterEqual(
-            Box::new(substitute_c_fragment_in(left, substitutions)?),
-            Box::new(substitute_c_fragment_in(right, substitutions)?),
+        ProgramExpression::GreaterEqual(left, right) => Ok(ProgramExpression::GreaterEqual(
+            Box::new(substitute_program_expression_in(left, substitutions)?),
+            Box::new(substitute_program_expression_in(right, substitutions)?),
         )),
-        CExpression::Equal(left, right) => Ok(CExpression::Equal(
-            Box::new(substitute_c_fragment_in(left, substitutions)?),
-            Box::new(substitute_c_fragment_in(right, substitutions)?),
+        ProgramExpression::Equal(left, right) => Ok(ProgramExpression::Equal(
+            Box::new(substitute_program_expression_in(left, substitutions)?),
+            Box::new(substitute_program_expression_in(right, substitutions)?),
         )),
-        CExpression::NotEqual(left, right) => Ok(CExpression::NotEqual(
-            Box::new(substitute_c_fragment_in(left, substitutions)?),
-            Box::new(substitute_c_fragment_in(right, substitutions)?),
+        ProgramExpression::NotEqual(left, right) => Ok(ProgramExpression::NotEqual(
+            Box::new(substitute_program_expression_in(left, substitutions)?),
+            Box::new(substitute_program_expression_in(right, substitutions)?),
         )),
-        CExpression::Not(body) => Ok(CExpression::Not(Box::new(substitute_c_fragment_in(
-            body,
-            substitutions,
-        )?))),
-        CExpression::And(left, right) => Ok(CExpression::And(
-            Box::new(substitute_c_fragment_in(left, substitutions)?),
-            Box::new(substitute_c_fragment_in(right, substitutions)?),
-        )),
-        CExpression::Or(left, right) => Ok(CExpression::Or(
-            Box::new(substitute_c_fragment_in(left, substitutions)?),
-            Box::new(substitute_c_fragment_in(right, substitutions)?),
-        )),
-        CExpression::Add(left, right) => Ok(CExpression::Add(
-            Box::new(substitute_c_fragment_in(left, substitutions)?),
-            Box::new(substitute_c_fragment_in(right, substitutions)?),
-        )),
-        CExpression::Subtract(left, right) => Ok(CExpression::Subtract(
-            Box::new(substitute_c_fragment_in(left, substitutions)?),
-            Box::new(substitute_c_fragment_in(right, substitutions)?),
-        )),
-        CExpression::Multiply(left, right) => Ok(CExpression::Multiply(
-            Box::new(substitute_c_fragment_in(left, substitutions)?),
-            Box::new(substitute_c_fragment_in(right, substitutions)?),
-        )),
-        CExpression::Divide(left, right) => Ok(CExpression::Divide(
-            Box::new(substitute_c_fragment_in(left, substitutions)?),
-            Box::new(substitute_c_fragment_in(right, substitutions)?),
-        )),
-        CExpression::Remainder(left, right) => Ok(CExpression::Remainder(
-            Box::new(substitute_c_fragment_in(left, substitutions)?),
-            Box::new(substitute_c_fragment_in(right, substitutions)?),
-        )),
-        CExpression::ShiftLeft(left, right) => Ok(CExpression::ShiftLeft(
-            Box::new(substitute_c_fragment_in(left, substitutions)?),
-            Box::new(substitute_c_fragment_in(right, substitutions)?),
-        )),
-        CExpression::ShiftRight(left, right) => Ok(CExpression::ShiftRight(
-            Box::new(substitute_c_fragment_in(left, substitutions)?),
-            Box::new(substitute_c_fragment_in(right, substitutions)?),
-        )),
-        CExpression::BitwiseAnd(left, right) => Ok(CExpression::BitwiseAnd(
-            Box::new(substitute_c_fragment_in(left, substitutions)?),
-            Box::new(substitute_c_fragment_in(right, substitutions)?),
-        )),
-        CExpression::BitwiseOr(left, right) => Ok(CExpression::BitwiseOr(
-            Box::new(substitute_c_fragment_in(left, substitutions)?),
-            Box::new(substitute_c_fragment_in(right, substitutions)?),
-        )),
-        CExpression::BitwiseXor(left, right) => Ok(CExpression::BitwiseXor(
-            Box::new(substitute_c_fragment_in(left, substitutions)?),
-            Box::new(substitute_c_fragment_in(right, substitutions)?),
-        )),
-        CExpression::BitwiseNot(expression) => Ok(CExpression::BitwiseNot(Box::new(
-            substitute_c_fragment_in(expression, substitutions)?,
+        ProgramExpression::Not(body) => Ok(ProgramExpression::Not(Box::new(
+            substitute_program_expression_in(body, substitutions)?,
         ))),
-        CExpression::Load(body) => Ok(CExpression::Load(Box::new(substitute_c_fragment_in(
-            body,
-            substitutions,
-        )?))),
-        CExpression::TypedLoad {
+        ProgramExpression::And(left, right) => Ok(ProgramExpression::And(
+            Box::new(substitute_program_expression_in(left, substitutions)?),
+            Box::new(substitute_program_expression_in(right, substitutions)?),
+        )),
+        ProgramExpression::Or(left, right) => Ok(ProgramExpression::Or(
+            Box::new(substitute_program_expression_in(left, substitutions)?),
+            Box::new(substitute_program_expression_in(right, substitutions)?),
+        )),
+        ProgramExpression::Add(left, right) => Ok(ProgramExpression::Add(
+            Box::new(substitute_program_expression_in(left, substitutions)?),
+            Box::new(substitute_program_expression_in(right, substitutions)?),
+        )),
+        ProgramExpression::Subtract(left, right) => Ok(ProgramExpression::Subtract(
+            Box::new(substitute_program_expression_in(left, substitutions)?),
+            Box::new(substitute_program_expression_in(right, substitutions)?),
+        )),
+        ProgramExpression::Multiply(left, right) => Ok(ProgramExpression::Multiply(
+            Box::new(substitute_program_expression_in(left, substitutions)?),
+            Box::new(substitute_program_expression_in(right, substitutions)?),
+        )),
+        ProgramExpression::Divide(left, right) => Ok(ProgramExpression::Divide(
+            Box::new(substitute_program_expression_in(left, substitutions)?),
+            Box::new(substitute_program_expression_in(right, substitutions)?),
+        )),
+        ProgramExpression::Remainder(left, right) => Ok(ProgramExpression::Remainder(
+            Box::new(substitute_program_expression_in(left, substitutions)?),
+            Box::new(substitute_program_expression_in(right, substitutions)?),
+        )),
+        ProgramExpression::ShiftLeft(left, right) => Ok(ProgramExpression::ShiftLeft(
+            Box::new(substitute_program_expression_in(left, substitutions)?),
+            Box::new(substitute_program_expression_in(right, substitutions)?),
+        )),
+        ProgramExpression::RustShiftLeft(left, right) => Ok(ProgramExpression::RustShiftLeft(
+            Box::new(substitute_program_expression_in(left, substitutions)?),
+            Box::new(substitute_program_expression_in(right, substitutions)?),
+        )),
+        ProgramExpression::ShiftRight(left, right) => Ok(ProgramExpression::ShiftRight(
+            Box::new(substitute_program_expression_in(left, substitutions)?),
+            Box::new(substitute_program_expression_in(right, substitutions)?),
+        )),
+        ProgramExpression::RustShiftRight(left, right) => Ok(ProgramExpression::RustShiftRight(
+            Box::new(substitute_program_expression_in(left, substitutions)?),
+            Box::new(substitute_program_expression_in(right, substitutions)?),
+        )),
+        ProgramExpression::BitwiseAnd(left, right) => Ok(ProgramExpression::BitwiseAnd(
+            Box::new(substitute_program_expression_in(left, substitutions)?),
+            Box::new(substitute_program_expression_in(right, substitutions)?),
+        )),
+        ProgramExpression::BitwiseOr(left, right) => Ok(ProgramExpression::BitwiseOr(
+            Box::new(substitute_program_expression_in(left, substitutions)?),
+            Box::new(substitute_program_expression_in(right, substitutions)?),
+        )),
+        ProgramExpression::BitwiseXor(left, right) => Ok(ProgramExpression::BitwiseXor(
+            Box::new(substitute_program_expression_in(left, substitutions)?),
+            Box::new(substitute_program_expression_in(right, substitutions)?),
+        )),
+        ProgramExpression::BitwiseNot(expression) => Ok(ProgramExpression::BitwiseNot(Box::new(
+            substitute_program_expression_in(expression, substitutions)?,
+        ))),
+        ProgramExpression::Load(body) => Ok(ProgramExpression::Load(Box::new(
+            substitute_program_expression_in(body, substitutions)?,
+        ))),
+        ProgramExpression::TypedLoad {
             pointer,
             value_type,
             volatile,
             pointee_constant,
             access_class,
             source,
-        } => Ok(CExpression::TypedLoad {
-            pointer: Box::new(substitute_c_fragment_in(pointer, substitutions)?),
+        } => Ok(ProgramExpression::TypedLoad {
+            pointer: Box::new(substitute_program_expression_in(pointer, substitutions)?),
             value_type: *value_type,
             volatile: *volatile,
             pointee_constant: *pointee_constant,
             access_class: access_class.clone(),
             source: source.clone(),
         }),
-        CExpression::Index(base, index) => Ok(CExpression::Index(
-            Box::new(substitute_c_fragment_in(base, substitutions)?),
-            Box::new(substitute_c_fragment_in(index, substitutions)?),
+        ProgramExpression::Index(base, index) => Ok(ProgramExpression::Index(
+            Box::new(substitute_program_expression_in(base, substitutions)?),
+            Box::new(substitute_program_expression_in(index, substitutions)?),
         )),
     }
 }
 
-pub(in crate::surface) fn contract_expression_as_c_fragment(
-    expression: &ContractExpression,
-) -> Option<CExpression> {
-    contract_expression_as_c_fragment_resolving_fields(expression, &|_| None)
+fn typed_memory_load_fragment(
+    pointer: ProgramExpression,
+    value_type: ProgramType,
+    volatile: bool,
+    pointee_constant: bool,
+) -> ProgramExpression {
+    ProgramExpression::TypedLoad {
+        pointer: Box::new(pointer),
+        value_type,
+        volatile,
+        pointee_constant,
+        access_class: None,
+        source: Default::default(),
+    }
+}
+
+/// The C form of `op` over an operand whose C form `operand` gives: the
+/// operation applied to it, or none when the operand has none. A function
+/// address does not depend on how its operand spelled the name.
+fn c_unary_c_form(
+    op: &CUnaryOp,
+    operand: impl FnOnce() -> Option<ProgramExpression>,
+) -> Option<ProgramExpression> {
+    match op {
+        CUnaryOp::FunctionAddress { key, signature } => {
+            Some(crate::surface::c_unary::function_address(key, *signature))
+        }
+        op => Some(op.apply(operand()?)),
+    }
+}
+
+pub(in crate::surface) fn contract_expression_as_program_expression(
+    expression: &SyntaxTerm,
+) -> Option<ProgramExpression> {
+    contract_expression_as_program_expression_resolving_fields(expression, &|_| None)
 }
 
 /// Converts a contract expression to a C fragment, letting `field` supply
@@ -3999,110 +4977,147 @@ pub(in crate::surface) fn contract_expression_as_c_fragment(
 /// field of the instance being defined is stable model data, which the kernel
 /// binds by name exactly as it binds a matched constructor payload; every
 /// other field access has no C spelling.
-pub(in crate::surface) fn contract_expression_as_c_fragment_resolving_fields(
-    expression: &ContractExpression,
-    field: &dyn Fn(&ResourceFieldAccess) -> Option<CExpression>,
-) -> Option<CExpression> {
-    let contract_expression_as_c_fragment = |expression: &ContractExpression| {
-        contract_expression_as_c_fragment_resolving_fields(expression, field)
+pub(in crate::surface) fn contract_expression_as_program_expression_resolving_fields(
+    expression: &SyntaxTerm,
+    field: &dyn Fn(&ResourceFieldAccess) -> Option<ProgramExpression>,
+) -> Option<ProgramExpression> {
+    let contract_expression_as_program_expression = |expression: &SyntaxTerm| {
+        contract_expression_as_program_expression_resolving_fields(expression, field)
     };
     match expression {
-        ContractExpression::ResourceField(access) => field(access),
-        ContractExpression::IntegerLiteral(value) => {
+        SyntaxTerm::IntegerContext(_) => None,
+
+        SyntaxTerm::Proposition(_) => None,
+        SyntaxTerm::Resource(_) => None,
+        SyntaxTerm::RegionResult(_)
+        | SyntaxTerm::RegionAllocation(_)
+        | SyntaxTerm::RegionParameter { .. } => None,
+        SyntaxTerm::Lambda { .. } | SyntaxTerm::Apply { .. } => None,
+
+        SyntaxTerm::ResourceField(access) => field(access),
+        SyntaxTerm::IntegerLiteral(value) => {
             let value = value.parse::<u64>().ok()?;
-            Some(CExpression::Value(if value <= i32::MAX as u64 {
+            Some(ProgramExpression::value(if value <= i32::MAX as u64 {
                 int32(value as u32)
             } else if value <= i64::MAX as u64 {
-                CValue::Int64(Bitvector32Term::Int64Constant(value as i64))
+                ProgramValue::int64_literal(value as i64)
             } else {
-                CValue::UInt64(Bitvector32Term::UInt64Constant(value))
+                return Some(crate::kernel::program_expression::uint64_literal(value));
             }))
         }
-        ContractExpression::Negate(inner) => {
-            if let ContractExpression::IntegerLiteral(value) = inner.as_ref()
+        SyntaxTerm::Negate(inner) => {
+            if let SyntaxTerm::IntegerLiteral(value) = inner.as_ref()
                 && let Ok(value) = value.parse::<u64>()
                 && value <= (i32::MAX as u64) + 1
             {
-                return Some(CExpression::Value(int32(0u32.wrapping_sub(value as u32))));
+                return Some(crate::kernel::program_expression::int32_literal(
+                    0u32.wrapping_sub(value as u32),
+                ));
             }
-            Some(CExpression::Subtract(
-                Box::new(CExpression::Value(int32(0))),
-                Box::new(contract_expression_as_c_fragment(inner)?),
+            Some(ProgramExpression::Subtract(
+                Box::new(crate::kernel::program_expression::int32_literal(0)),
+                Box::new(contract_expression_as_program_expression(inner)?),
             ))
         }
-        ContractExpression::AlgebraicVariable { .. }
-        | ContractExpression::AlgebraicConstructor { .. }
-        | ContractExpression::AlgebraicMatch { .. } => None,
-        ContractExpression::SequenceLiteral(_) | ContractExpression::SequenceConcat(_, _) => None,
-        ContractExpression::QualifiedC {
+        SyntaxTerm::AlgebraicVariable { .. }
+        | SyntaxTerm::AlgebraicConstructor { .. }
+        | SyntaxTerm::AlgebraicMatch { .. } => None,
+        SyntaxTerm::SequenceLiteral(_) | SyntaxTerm::SequenceConcat(_, _) => None,
+        SyntaxTerm::QualifiedC {
             lowered: expression,
             ..
         }
-        | ContractExpression::CFragment(expression) => Some(expression.clone()),
-        ContractExpression::CUnary { operand, lowered } => Some(c_unary_with_operand(
-            lowered,
-            contract_expression_as_c_fragment(operand)?,
+        | SyntaxTerm::ProgramExpression(expression) => Some(expression.clone()),
+        SyntaxTerm::CUnary { operand, op } => Some(c_unary_c_form(op, || {
+            contract_expression_as_program_expression(operand)
+        })?),
+        SyntaxTerm::MemoryLoad {
+            pointer,
+            value_type,
+            volatile,
+            pointee_constant,
+        } => Some(typed_memory_load_fragment(
+            contract_expression_as_program_expression(pointer)?,
+            *value_type,
+            *volatile,
+            *pointee_constant,
         )),
-        ContractExpression::Field { lowered, .. } => Some(lowered.clone()),
-        ContractExpression::Binding(name) | ContractExpression::CBinding(name) => {
-            Some(CExpression::Variable(name.clone()))
+        // Reads rooted at a copied argument need the recorded parameter
+        // point, which the cached C fragment cannot represent.
+        SyntaxTerm::Field { lowered, .. } | SyntaxTerm::ArrayIndex { lowered, .. } => {
+            super::annotations::region_parameter_read(expression)
+                .is_none()
+                .then(|| lowered.clone())
         }
-        ContractExpression::ResourceCount(_) => None,
-        ContractExpression::ResourceWildcard => None,
-        ContractExpression::Old(_) => None,
-        ContractExpression::At { .. } => None,
-        ContractExpression::Add(left, right) => Some(CExpression::Add(
-            Box::new(contract_expression_as_c_fragment(left)?),
-            Box::new(contract_expression_as_c_fragment(right)?),
+        SyntaxTerm::Binding(name) | SyntaxTerm::ProgramBinding(name) => {
+            Some(ProgramExpression::Variable((name.clone()).into()))
+        }
+        SyntaxTerm::ResourceCount(_) => None,
+        SyntaxTerm::ResourceWildcard => None,
+        SyntaxTerm::Old(_) => None,
+        SyntaxTerm::At { .. } => None,
+        // An exact read names a state; it has no C spelling.
+        SyntaxTerm::Exact(_) => None,
+        SyntaxTerm::Add(left, right) => Some(ProgramExpression::Add(
+            Box::new(contract_expression_as_program_expression(left)?),
+            Box::new(contract_expression_as_program_expression(right)?),
         )),
-        ContractExpression::Subtract(left, right) => Some(CExpression::Subtract(
-            Box::new(contract_expression_as_c_fragment(left)?),
-            Box::new(contract_expression_as_c_fragment(right)?),
+        SyntaxTerm::Subtract(left, right) => Some(ProgramExpression::Subtract(
+            Box::new(contract_expression_as_program_expression(left)?),
+            Box::new(contract_expression_as_program_expression(right)?),
         )),
-        ContractExpression::Multiply(left, right) => Some(CExpression::Multiply(
-            Box::new(contract_expression_as_c_fragment(left)?),
-            Box::new(contract_expression_as_c_fragment(right)?),
+        SyntaxTerm::Multiply(left, right) => Some(ProgramExpression::Multiply(
+            Box::new(contract_expression_as_program_expression(left)?),
+            Box::new(contract_expression_as_program_expression(right)?),
         )),
-        ContractExpression::Divide(left, right) => Some(CExpression::Divide(
-            Box::new(contract_expression_as_c_fragment(left)?),
-            Box::new(contract_expression_as_c_fragment(right)?),
+        SyntaxTerm::Divide(left, right) => Some(ProgramExpression::Divide(
+            Box::new(contract_expression_as_program_expression(left)?),
+            Box::new(contract_expression_as_program_expression(right)?),
         )),
-        ContractExpression::Remainder(left, right) => Some(CExpression::Remainder(
-            Box::new(contract_expression_as_c_fragment(left)?),
-            Box::new(contract_expression_as_c_fragment(right)?),
+        SyntaxTerm::Remainder(left, right) => Some(ProgramExpression::Remainder(
+            Box::new(contract_expression_as_program_expression(left)?),
+            Box::new(contract_expression_as_program_expression(right)?),
         )),
-        ContractExpression::ShiftLeft(left, right) => Some(CExpression::ShiftLeft(
-            Box::new(contract_expression_as_c_fragment(left)?),
-            Box::new(contract_expression_as_c_fragment(right)?),
+        SyntaxTerm::ShiftLeft(left, right) => Some(ProgramExpression::ShiftLeft(
+            Box::new(contract_expression_as_program_expression(left)?),
+            Box::new(contract_expression_as_program_expression(right)?),
         )),
-        ContractExpression::ShiftRight(left, right) => Some(CExpression::ShiftRight(
-            Box::new(contract_expression_as_c_fragment(left)?),
-            Box::new(contract_expression_as_c_fragment(right)?),
+        SyntaxTerm::RustShiftLeft(left, right) => Some(ProgramExpression::RustShiftLeft(
+            Box::new(contract_expression_as_program_expression(left)?),
+            Box::new(contract_expression_as_program_expression(right)?),
         )),
-        ContractExpression::BitwiseAnd(left, right) => Some(CExpression::BitwiseAnd(
-            Box::new(contract_expression_as_c_fragment(left)?),
-            Box::new(contract_expression_as_c_fragment(right)?),
+        SyntaxTerm::ShiftRight(left, right) => Some(ProgramExpression::ShiftRight(
+            Box::new(contract_expression_as_program_expression(left)?),
+            Box::new(contract_expression_as_program_expression(right)?),
         )),
-        ContractExpression::BitwiseOr(left, right) => Some(CExpression::BitwiseOr(
-            Box::new(contract_expression_as_c_fragment(left)?),
-            Box::new(contract_expression_as_c_fragment(right)?),
+        SyntaxTerm::RustShiftRight(left, right) => Some(ProgramExpression::RustShiftRight(
+            Box::new(contract_expression_as_program_expression(left)?),
+            Box::new(contract_expression_as_program_expression(right)?),
         )),
-        ContractExpression::BitwiseXor(left, right) => Some(CExpression::BitwiseXor(
-            Box::new(contract_expression_as_c_fragment(left)?),
-            Box::new(contract_expression_as_c_fragment(right)?),
+        SyntaxTerm::BitwiseAnd(left, right) => Some(ProgramExpression::BitwiseAnd(
+            Box::new(contract_expression_as_program_expression(left)?),
+            Box::new(contract_expression_as_program_expression(right)?),
         )),
-        ContractExpression::BitwiseNot(expression) => Some(CExpression::BitwiseNot(Box::new(
-            contract_expression_as_c_fragment(expression)?,
+        SyntaxTerm::BitwiseOr(left, right) => Some(ProgramExpression::BitwiseOr(
+            Box::new(contract_expression_as_program_expression(left)?),
+            Box::new(contract_expression_as_program_expression(right)?),
+        )),
+        SyntaxTerm::BitwiseXor(left, right) => Some(ProgramExpression::BitwiseXor(
+            Box::new(contract_expression_as_program_expression(left)?),
+            Box::new(contract_expression_as_program_expression(right)?),
+        )),
+        SyntaxTerm::BitwiseNot(expression) => Some(ProgramExpression::BitwiseNot(Box::new(
+            contract_expression_as_program_expression(expression)?,
         ))),
-        ContractExpression::Index(base, index) => Some(CExpression::Index(
-            Box::new(contract_expression_as_c_fragment(base)?),
-            Box::new(contract_expression_as_c_fragment(index)?),
+        SyntaxTerm::Index(base, index) => Some(ProgramExpression::Index(
+            Box::new(contract_expression_as_program_expression(base)?),
+            Box::new(contract_expression_as_program_expression(index)?),
         )),
-        ContractExpression::ArrayIndex { lowered, .. } => Some(lowered.clone()),
-        ContractExpression::If { .. }
-        | ContractExpression::RangeFold { .. }
-        | ContractExpression::Let { .. } => None,
-        ContractExpression::Call { .. } => None,
+        SyntaxTerm::If { .. } | SyntaxTerm::RangeFold { .. } | SyntaxTerm::Let { .. } => None,
+        SyntaxTerm::MethodCall { .. } => None,
+        SyntaxTerm::Call { name, arguments } => {
+            rust_slice_component_program_expression(name, arguments)
+        }
     }
 }
 
@@ -4112,133 +5127,363 @@ pub(in crate::surface) fn contract_expression_as_c_fragment_resolving_fields(
 /// body, just as it binds a matched constructor payload, so the field may
 /// select a memory-range endpoint or supply a child argument. A field outside
 /// a resource body, or of a non-C type, has no C spelling.
-pub(in crate::surface) fn resource_body_c_fragment(
-    expression: &ContractExpression,
-) -> Option<CExpression> {
-    contract_expression_as_c_fragment_resolving_fields(expression, &|access| {
-        (access.identity == Variable(u64::MAX)
-            && access.owner == "__body"
+pub(in crate::surface) fn resource_body_program_expression(
+    expression: &SyntaxTerm,
+) -> Option<ProgramExpression> {
+    contract_expression_as_program_expression_resolving_fields(expression, &|access| {
+        (access.identity == crate::kernel::InstanceRef::Body
             && access.children.is_empty()
             && access
                 .click_type
                 .as_ref()
-                .is_some_and(|click_type| click_type.c_type().is_some()))
-        .then(|| CExpression::Variable(access.field.clone()))
+                .is_some_and(|click_type| click_type.interface_type().is_some()))
+        .then(|| ProgramExpression::Variable((access.field.clone()).into()))
     })
 }
 
 pub(in crate::surface) fn c_comparison_operator(
     operator: ComparisonOperator,
-) -> CComparisonOperator {
+) -> KernelComparisonOperator {
     match operator {
-        ComparisonOperator::Equal => CComparisonOperator::Equal,
-        ComparisonOperator::NotEqual => CComparisonOperator::NotEqual,
+        ComparisonOperator::Equal => KernelComparisonOperator::Equal,
+        ComparisonOperator::NotEqual => KernelComparisonOperator::NotEqual,
         ComparisonOperator::In => unreachable!("membership is lowered before C comparisons"),
-        ComparisonOperator::LessThan => CComparisonOperator::LessThan,
-        ComparisonOperator::LessEqual => CComparisonOperator::LessEqual,
-        ComparisonOperator::GreaterThan => CComparisonOperator::GreaterThan,
-        ComparisonOperator::GreaterEqual => CComparisonOperator::GreaterEqual,
+        ComparisonOperator::LessThan => KernelComparisonOperator::LessThan,
+        ComparisonOperator::LessEqual => KernelComparisonOperator::LessEqual,
+        ComparisonOperator::GreaterThan => KernelComparisonOperator::GreaterThan,
+        ComparisonOperator::GreaterEqual => KernelComparisonOperator::GreaterEqual,
     }
 }
 
-pub(in crate::surface) fn contract_expression_to_c_fragment(
-    expression: &ContractExpression,
-) -> Option<CExpression> {
+pub(in crate::surface) fn contract_expression_to_program_expression(
+    expression: &SyntaxTerm,
+) -> Option<ProgramExpression> {
     match expression {
-        ContractExpression::ResourceField(_) => None,
-        ContractExpression::IntegerLiteral(_) | ContractExpression::Negate(_) => {
-            resource_argument_to_c_expression(expression).ok()
+        SyntaxTerm::IntegerContext(_) => None,
+
+        SyntaxTerm::Proposition(_) => None,
+        SyntaxTerm::Resource(_) => None,
+        SyntaxTerm::RegionResult(_)
+        | SyntaxTerm::RegionAllocation(_)
+        | SyntaxTerm::RegionParameter { .. } => None,
+        SyntaxTerm::Lambda { .. } | SyntaxTerm::Apply { .. } => None,
+
+        SyntaxTerm::ResourceField(_) => None,
+        SyntaxTerm::IntegerLiteral(_) | SyntaxTerm::Negate(_) => {
+            resource_argument_to_program_expression(expression).ok()
         }
-        ContractExpression::AlgebraicVariable { .. }
-        | ContractExpression::AlgebraicConstructor { .. }
-        | ContractExpression::AlgebraicMatch { .. } => None,
-        ContractExpression::SequenceLiteral(_) | ContractExpression::SequenceConcat(_, _) => None,
-        ContractExpression::QualifiedC {
+        SyntaxTerm::AlgebraicVariable { .. }
+        | SyntaxTerm::AlgebraicConstructor { .. }
+        | SyntaxTerm::AlgebraicMatch { .. } => None,
+        SyntaxTerm::SequenceLiteral(_) | SyntaxTerm::SequenceConcat(_, _) => None,
+        SyntaxTerm::QualifiedC {
             lowered: expression,
             ..
         }
-        | ContractExpression::CFragment(expression) => Some(expression.clone()),
-        ContractExpression::CUnary { operand, lowered } => Some(c_unary_with_operand(
-            lowered,
-            contract_expression_to_c_fragment(operand)?,
+        | SyntaxTerm::ProgramExpression(expression) => Some(expression.clone()),
+        SyntaxTerm::CUnary { operand, op } => Some(c_unary_c_form(op, || {
+            contract_expression_to_program_expression(operand)
+        })?),
+        SyntaxTerm::MemoryLoad {
+            pointer,
+            value_type,
+            volatile,
+            pointee_constant,
+        } => Some(typed_memory_load_fragment(
+            contract_expression_to_program_expression(pointer)?,
+            *value_type,
+            *volatile,
+            *pointee_constant,
         )),
-        ContractExpression::Field { lowered, .. } => Some(lowered.clone()),
-        ContractExpression::Binding(name) | ContractExpression::CBinding(name) => {
-            Some(CExpression::Variable(name.clone()))
+        // Reads rooted at a copied argument need the recorded parameter
+        // point, which the cached C fragment cannot represent.
+        SyntaxTerm::Field { lowered, .. } | SyntaxTerm::ArrayIndex { lowered, .. } => {
+            super::annotations::region_parameter_read(expression)
+                .is_none()
+                .then(|| lowered.clone())
         }
-        ContractExpression::ResourceCount(_) => None,
-        ContractExpression::ResourceWildcard => None,
-        ContractExpression::Old(_) => None,
-        ContractExpression::At { .. } => None,
-        ContractExpression::Add(left, right) => Some(CExpression::Add(
-            Box::new(contract_expression_to_c_fragment(left)?),
-            Box::new(contract_expression_to_c_fragment(right)?),
+        SyntaxTerm::Binding(name) | SyntaxTerm::ProgramBinding(name) => {
+            Some(ProgramExpression::Variable((name.clone()).into()))
+        }
+        SyntaxTerm::ResourceCount(_) => None,
+        SyntaxTerm::ResourceWildcard => None,
+        SyntaxTerm::Old(_) => None,
+        SyntaxTerm::At { .. } => None,
+        // An exact read names a state; it has no C spelling.
+        SyntaxTerm::Exact(_) => None,
+        SyntaxTerm::Add(left, right) => Some(ProgramExpression::Add(
+            Box::new(contract_expression_to_program_expression(left)?),
+            Box::new(contract_expression_to_program_expression(right)?),
         )),
-        ContractExpression::Subtract(left, right) => Some(CExpression::Subtract(
-            Box::new(contract_expression_to_c_fragment(left)?),
-            Box::new(contract_expression_to_c_fragment(right)?),
+        SyntaxTerm::Subtract(left, right) => Some(ProgramExpression::Subtract(
+            Box::new(contract_expression_to_program_expression(left)?),
+            Box::new(contract_expression_to_program_expression(right)?),
         )),
-        ContractExpression::Multiply(left, right) => Some(CExpression::Multiply(
-            Box::new(contract_expression_to_c_fragment(left)?),
-            Box::new(contract_expression_to_c_fragment(right)?),
+        SyntaxTerm::Multiply(left, right) => Some(ProgramExpression::Multiply(
+            Box::new(contract_expression_to_program_expression(left)?),
+            Box::new(contract_expression_to_program_expression(right)?),
         )),
-        ContractExpression::Divide(left, right) => Some(CExpression::Divide(
-            Box::new(contract_expression_to_c_fragment(left)?),
-            Box::new(contract_expression_to_c_fragment(right)?),
+        SyntaxTerm::Divide(left, right) => Some(ProgramExpression::Divide(
+            Box::new(contract_expression_to_program_expression(left)?),
+            Box::new(contract_expression_to_program_expression(right)?),
         )),
-        ContractExpression::Remainder(left, right) => Some(CExpression::Remainder(
-            Box::new(contract_expression_to_c_fragment(left)?),
-            Box::new(contract_expression_to_c_fragment(right)?),
+        SyntaxTerm::Remainder(left, right) => Some(ProgramExpression::Remainder(
+            Box::new(contract_expression_to_program_expression(left)?),
+            Box::new(contract_expression_to_program_expression(right)?),
         )),
-        ContractExpression::ShiftLeft(left, right) => Some(CExpression::ShiftLeft(
-            Box::new(contract_expression_to_c_fragment(left)?),
-            Box::new(contract_expression_to_c_fragment(right)?),
+        SyntaxTerm::ShiftLeft(left, right) => Some(ProgramExpression::ShiftLeft(
+            Box::new(contract_expression_to_program_expression(left)?),
+            Box::new(contract_expression_to_program_expression(right)?),
         )),
-        ContractExpression::ShiftRight(left, right) => Some(CExpression::ShiftRight(
-            Box::new(contract_expression_to_c_fragment(left)?),
-            Box::new(contract_expression_to_c_fragment(right)?),
+        SyntaxTerm::RustShiftLeft(left, right) => Some(ProgramExpression::RustShiftLeft(
+            Box::new(contract_expression_to_program_expression(left)?),
+            Box::new(contract_expression_to_program_expression(right)?),
         )),
-        ContractExpression::BitwiseAnd(left, right) => Some(CExpression::BitwiseAnd(
-            Box::new(contract_expression_to_c_fragment(left)?),
-            Box::new(contract_expression_to_c_fragment(right)?),
+        SyntaxTerm::ShiftRight(left, right) => Some(ProgramExpression::ShiftRight(
+            Box::new(contract_expression_to_program_expression(left)?),
+            Box::new(contract_expression_to_program_expression(right)?),
         )),
-        ContractExpression::BitwiseOr(left, right) => Some(CExpression::BitwiseOr(
-            Box::new(contract_expression_to_c_fragment(left)?),
-            Box::new(contract_expression_to_c_fragment(right)?),
+        SyntaxTerm::RustShiftRight(left, right) => Some(ProgramExpression::RustShiftRight(
+            Box::new(contract_expression_to_program_expression(left)?),
+            Box::new(contract_expression_to_program_expression(right)?),
         )),
-        ContractExpression::BitwiseXor(left, right) => Some(CExpression::BitwiseXor(
-            Box::new(contract_expression_to_c_fragment(left)?),
-            Box::new(contract_expression_to_c_fragment(right)?),
+        SyntaxTerm::BitwiseAnd(left, right) => Some(ProgramExpression::BitwiseAnd(
+            Box::new(contract_expression_to_program_expression(left)?),
+            Box::new(contract_expression_to_program_expression(right)?),
         )),
-        ContractExpression::BitwiseNot(expression) => Some(CExpression::BitwiseNot(Box::new(
-            contract_expression_to_c_fragment(expression)?,
+        SyntaxTerm::BitwiseOr(left, right) => Some(ProgramExpression::BitwiseOr(
+            Box::new(contract_expression_to_program_expression(left)?),
+            Box::new(contract_expression_to_program_expression(right)?),
+        )),
+        SyntaxTerm::BitwiseXor(left, right) => Some(ProgramExpression::BitwiseXor(
+            Box::new(contract_expression_to_program_expression(left)?),
+            Box::new(contract_expression_to_program_expression(right)?),
+        )),
+        SyntaxTerm::BitwiseNot(expression) => Some(ProgramExpression::BitwiseNot(Box::new(
+            contract_expression_to_program_expression(expression)?,
         ))),
-        ContractExpression::Index(base, index) => Some(CExpression::Index(
-            Box::new(contract_expression_to_c_fragment(base)?),
-            Box::new(contract_expression_to_c_fragment(index)?),
+        SyntaxTerm::Index(base, index) => Some(ProgramExpression::Index(
+            Box::new(contract_expression_to_program_expression(base)?),
+            Box::new(contract_expression_to_program_expression(index)?),
         )),
-        ContractExpression::ArrayIndex { lowered, .. } => Some(lowered.clone()),
-        ContractExpression::If { .. }
-        | ContractExpression::RangeFold { .. }
-        | ContractExpression::Let { .. } => None,
-        ContractExpression::Call { .. } => None,
+        SyntaxTerm::If { .. } | SyntaxTerm::RangeFold { .. } | SyntaxTerm::Let { .. } => None,
+        SyntaxTerm::MethodCall { .. } => None,
+        SyntaxTerm::Call { name, arguments } => {
+            rust_slice_component_program_expression(name, arguments)
+        }
+    }
+}
+
+/// A Rust slice's component read where the program resolves the slice,
+/// `bytes.len()` or `bytes.as_ptr()` for a slice local hiding a slice
+/// parameter: as a C expression it names the binding the program resolves at
+/// the point it is evaluated (`design/rust-slice-values.md`, step 3b).
+fn rust_slice_component_program_expression(
+    name: &str,
+    arguments: &[SyntaxTerm],
+) -> Option<ProgramExpression> {
+    let [SyntaxTerm::ProgramBinding(slice)] = arguments else {
+        return None;
+    };
+    let slice = Box::new(ProgramExpression::Variable(slice.as_str().into()));
+    match name {
+        crate::surface::RUST_SLICE_LEN | crate::surface::RUST_STR_LEN => {
+            Some(ProgramExpression::SliceLength(slice))
+        }
+        crate::surface::RUST_SLICE_AS_PTR | crate::surface::RUST_STR_AS_PTR => {
+            Some(ProgramExpression::SliceData(slice))
+        }
+        _ => None,
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn integer_result_context_does_not_create_a_binding() {
+        let source = "function constant() -> Integer { 4294967296 } function choose(x: Integer) -> Integer { if x == 0 { 1 } else { 2 } } theorem check() { ensures constant() == 4294967296 by { reveal(constant()); close(); } ensures choose(0) == 1 by { reveal(choose(0)); close(); } }";
+        crate::surface::verify_c_sources(source, &[]).unwrap();
+        let annotated = "theorem check(__click_integer_result: Integer) { ensures ((__click_integer_result + 1) : Integer) == __click_integer_result + 1 by close(); }";
+        crate::surface::verify_c_sources(annotated, &[]).unwrap();
+    }
+
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.5s in the parallel gate"]
+    fn integer_context_preserves_unbounded_arithmetic_and_rejects_machine_claims() {
+        for source in [
+            "theorem check() { ensures (4294967296 + 4294967296 : Integer) == 8589934592 by close(); }",
+            "theorem check() { ensures (1 : Integer) == 1 by close(); }",
+        ] {
+            crate::surface::verify_c_sources(source, &[]).unwrap();
+        }
+        assert!(
+            crate::surface::verify_c_sources(
+                "theorem bad() { ensures (1 : Integer) == 2 by close(); }",
+                &[]
+            )
+            .is_err()
+        );
+    }
+
     use super::*;
 
     #[test]
-    fn expression_rewrite_respects_absolute_snapshot_boundaries() {
-        let x = ContractExpression::CFragment(CExpression::Variable("x".into()));
-        let y = ContractExpression::CFragment(CExpression::Variable("y".into()));
-        let old = |value| ContractExpression::Old(Box::new(value));
-        let at = |label: &str, value| ContractExpression::At {
-            selector: SnapshotSelector::Mark(label.into()),
+    fn contract_uint64_literal_ingress_preserves_written_identity() {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let hash = |expression: &ProgramExpression| {
+            let mut hasher = DefaultHasher::new();
+            expression.hash(&mut hasher);
+            hasher.finish()
+        };
+        for bits in [1 << 63, u64::MAX] {
+            let expression = contract_expression_as_program_expression(
+                &SyntaxTerm::IntegerLiteral(bits.to_string()),
+            )
+            .unwrap();
+            let ProgramExpression::Value(retained) = &expression else {
+                panic!("typed literal");
+            };
+            let root = retained.root().expect("retained literal");
+            assert_eq!(
+                crate::kernel::MachineOperandView::Shared(root).written_literal_bits(),
+                Some((crate::kernel::MachineIntegerType::UInt64, u128::from(bits)))
+            );
+            assert!(!root.has_cached_machine_leaf());
+            let native = ProgramValue::uint64_literal(bits);
+            let legacy = ProgramExpression::value(native.clone());
+            assert_eq!(expression.cmp(&legacy), std::cmp::Ordering::Equal);
+            assert_eq!(hash(&expression), hash(&legacy));
+            assert_eq!(retained.old_form(), &native);
+        }
+        assert!(
+            contract_expression_as_program_expression(&SyntaxTerm::IntegerLiteral(
+                (u128::from(u64::MAX) + 1).to_string()
+            ),)
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn reference_dependencies_survive_same_named_lexical_binders() {
+        let carrier = crate::kernel::BindingName::reference_carrier("x");
+        let expression = SyntaxTerm::Let {
+            name: "x".into(),
+            click_type: None,
+            value: Box::new(SyntaxTerm::IntegerLiteral("0".into())),
+            body: Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                carrier.clone(),
+            ))),
+        };
+        assert_eq!(
+            contract_expression_referenced_bindings(&expression),
+            BTreeSet::from([carrier]),
+        );
+        assert_eq!(
+            contract_expression_referenced_names(&expression),
+            BTreeSet::from(["x".to_owned()]),
+        );
+        assert!(contract_expression_referenced_lexical_names(&expression).is_empty());
+        let substituted = substitute_contract_expression(
+            &expression,
+            &BTreeMap::from([("x".to_owned(), SyntaxTerm::IntegerLiteral("7".into()))]),
+        )
+        .unwrap();
+        assert_eq!(substituted, expression);
+    }
+
+    #[test]
+    fn call_substitution_replaces_exact_reference_carriers_without_lexical_capture() {
+        let carrier = crate::kernel::BindingName::reference_carrier("x");
+        let variable = |name| SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name));
+        let expression = SyntaxTerm::Let {
+            name: "y".into(),
+            click_type: None,
+            value: Box::new(SyntaxTerm::IntegerLiteral("0".into())),
+            body: Box::new(SyntaxTerm::Add(
+                Box::new(variable(carrier.clone())),
+                Box::new(SyntaxTerm::Binding("y".into())),
+            )),
+        };
+        let replacements = BTreeMap::from([
+            (carrier, variable("y".into())),
+            (
+                crate::kernel::BindingName::from("&x"),
+                SyntaxTerm::IntegerLiteral("9".into()),
+            ),
+        ]);
+        let actual = substitute_contract_expression(&expression, &replacements).unwrap();
+        assert_eq!(
+            contract_expression_referenced_bindings(&actual),
+            BTreeSet::from(["y".into()])
+        );
+        let SyntaxTerm::Let { name, body, .. } = actual else {
+            panic!("expected let")
+        };
+        assert!(matches!(name, SurfaceBinder::Generated(_)));
+        let SyntaxTerm::Add(left, right) = *body else {
+            panic!("expected sum")
+        };
+        assert_eq!(*left, variable("y".into()));
+        assert_eq!(*right, name.reference());
+    }
+
+    #[test]
+    fn logical_substitution_preserves_operators_points_and_bound_names() {
+        let variable =
+            |name: &str| SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.into()));
+        let atom = |left: SyntaxTerm| SyntaxProposition::Comparison {
+            left,
+            operator: ComparisonOperator::Equal,
+            right: SyntaxTerm::ProgramExpression(crate::kernel::program_expression::int32_literal(
+                0,
+            )),
+        };
+        let build = |free: SyntaxTerm| {
+            SyntaxProposition::And(
+                Box::new(atom(free.clone())),
+                Box::new(SyntaxProposition::Or(
+                    Box::new(SyntaxProposition::Not(Box::new(atom(variable("y"))))),
+                    Box::new(SyntaxProposition::Implies(
+                        Box::new(atom(free.clone())),
+                        Box::new(SyntaxProposition::At {
+                            selector: ProgramPointSelector::Mark("entry".into()),
+                            proposition: Box::new(SyntaxProposition::And(
+                                Box::new(atom(free)),
+                                Box::new(SyntaxProposition::ForAll {
+                                    click_type: ClickType::Program(InterfaceType::Int32),
+                                    name: "x".into(),
+                                    written_name: None,
+                                    body: Box::new(atom(variable("x"))),
+                                }),
+                            )),
+                        }),
+                    )),
+                )),
+            )
+        };
+        let replacement =
+            SyntaxTerm::ProgramExpression(crate::kernel::program_expression::int32_literal(7));
+        let actual = substitute_click_proposition(
+            &build(variable("x")),
+            &BTreeMap::from([("x".to_owned(), replacement.clone())]),
+        )
+        .unwrap();
+        assert_eq!(actual, build(replacement));
+    }
+
+    #[test]
+    fn expression_rewrite_respects_absolute_state_boundaries() {
+        let x = SyntaxTerm::ProgramExpression(ProgramExpression::Variable("x".into()));
+        let y = SyntaxTerm::ProgramExpression(ProgramExpression::Variable("y".into()));
+        let old = |value| SyntaxTerm::Old(Box::new(value));
+        let at = |label: &str, value| SyntaxTerm::At {
+            selector: ProgramPointSelector::Mark(label.into()),
             expression: Box::new(value),
         };
-        let pair = |left, right| ContractExpression::Add(Box::new(left), Box::new(right));
+        let pair = |left, right| SyntaxTerm::Add(Box::new(left), Box::new(right));
         for historical in [old(x.clone()), at("entry", x.clone())] {
             assert_eq!(
                 rewrite_contract_expression_exact(
@@ -4277,51 +5522,51 @@ mod tests {
 
     #[test]
     fn multidimensional_array_rewrite_updates_its_lowered_base() {
-        let source_base = ContractExpression::CFragment(CExpression::Variable("old".into()));
-        let target_base = ContractExpression::CFragment(CExpression::Variable("new".into()));
-        let expression = ContractExpression::ArrayIndex {
+        let source_base = SyntaxTerm::ProgramExpression(ProgramExpression::Variable("old".into()));
+        let target_base = SyntaxTerm::ProgramExpression(ProgramExpression::Variable("new".into()));
+        let expression = SyntaxTerm::ArrayIndex {
             base: Box::new(source_base.clone()),
             indexes: vec![
-                ContractExpression::CFragment(CExpression::Value(int32(0))),
-                ContractExpression::CFragment(CExpression::Value(int32(1))),
+                SyntaxTerm::ProgramExpression(crate::kernel::program_expression::int32_literal(0)),
+                SyntaxTerm::ProgramExpression(crate::kernel::program_expression::int32_literal(1)),
             ],
             dimensions: vec![2, 2],
-            lowered: CExpression::Index(
-                Box::new(CExpression::Variable("old".into())),
-                Box::new(CExpression::Value(int32(1))),
+            lowered: ProgramExpression::Index(
+                Box::new(ProgramExpression::Variable("old".into())),
+                Box::new(crate::kernel::program_expression::int32_literal(1)),
             ),
         };
         let (rewritten, changed) =
             rewrite_contract_expression_exact(&expression, &source_base, &target_base, false);
         assert!(changed);
-        let ContractExpression::ArrayIndex { lowered, .. } = rewritten else {
+        let SyntaxTerm::ArrayIndex { lowered, .. } = rewritten else {
             panic!("array rewrite must retain its presentation node");
         };
         assert_eq!(
             lowered,
-            CExpression::Index(
-                Box::new(CExpression::Variable("new".into())),
-                Box::new(CExpression::Value(int32(1))),
+            ProgramExpression::Index(
+                Box::new(ProgramExpression::Variable("new".into())),
+                Box::new(crate::kernel::program_expression::int32_literal(1)),
             )
         );
     }
 
     #[test]
     fn multidimensional_array_rewrite_fails_closed_for_non_c_bases() {
-        let source_base = ContractExpression::CFragment(CExpression::Variable("old".into()));
-        let expression = ContractExpression::ArrayIndex {
+        let source_base = SyntaxTerm::ProgramExpression(ProgramExpression::Variable("old".into()));
+        let expression = SyntaxTerm::ArrayIndex {
             base: Box::new(source_base.clone()),
             indexes: vec![
-                ContractExpression::CFragment(CExpression::Value(int32(0))),
-                ContractExpression::CFragment(CExpression::Value(int32(1))),
+                SyntaxTerm::ProgramExpression(crate::kernel::program_expression::int32_literal(0)),
+                SyntaxTerm::ProgramExpression(crate::kernel::program_expression::int32_literal(1)),
             ],
             dimensions: vec![2, 2],
-            lowered: CExpression::Index(
-                Box::new(CExpression::Variable("old".into())),
-                Box::new(CExpression::Value(int32(1))),
+            lowered: ProgramExpression::Index(
+                Box::new(ProgramExpression::Variable("old".into())),
+                Box::new(crate::kernel::program_expression::int32_literal(1)),
             ),
         };
-        let target = ContractExpression::Call {
+        let target = SyntaxTerm::Call {
             name: "not_a_c_fragment".into(),
             arguments: vec![],
         };

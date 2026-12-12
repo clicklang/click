@@ -13,16 +13,16 @@ verifying "sep.c";
 int32 apart_c(struct node* a, struct node* b) {
     requires separate(memory(a->word), memory(b->word));
     ensures result == 0;
-} by { execute(); simp(); }
+}
 
 theorem apart(a: struct node*, b: struct node*) {
     requires separate(memory(a->word), memory(b->word));
-    ensures a != b by { assumption(); }
+    ensures a != b by { close(); }
 }
 
 theorem apart_reversed(a: struct node*, b: struct node*) {
     requires separate(memory(a->word), memory(b->word));
-    ensures b != a by { assumption(); }
+    ensures b != a by { close(); }
 }
 ```
 

@@ -1,9 +1,10 @@
-# Unfolding a region whose descriptor is also owned flat is refused
+# Contradictory region ownership is still refused by raw contract validation
 
-The negative of `unfold_region_then_write_a_descriptor_of_its_type.md`: the
-"other" descriptor is the region's own. The contract owns `*s` both inside
-`pool_slot(s)` and beside it, so unfolding the region would own the
-descriptor twice, and the unfold is refused.
+The contract owns `*s` both inside `pool_slot(s)` and beside it. Raw entry
+admission rejects that duplicate before execution. Instance unfold exposes an
+already-held body without searching its frame for overlap, and observation
+does not repeat entry admission. Keep this refusal distinct from the unfold rule; the
+positive control is `unfold_region_then_write_a_descriptor_of_its_type.md`.
 
 ```c filename=unfold_region_owned_again_as_an_object_is_refused.c
 struct pool {
@@ -53,13 +54,13 @@ int32 peek(struct slot* s) {
 } by {
     let { live: n } = unfold(st);
     let { at: a, end: e } = unfold(r);
-    execute();
+    step_until(function.exit);
     let r = fold(pool_slot(s), { at: a, end: e });
     let st = fold(pool_state(s->pool), { live: n });
-    simp();
+    close();
 }
 ```
 
 ```expect
-fail: instance body overlaps existing ownership
+fail: overlapping owned memory resource facts
 ```

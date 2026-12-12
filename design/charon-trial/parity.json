@@ -20,20 +20,27 @@
     "diagnostic": ""
   },
   {
+    "sidecar": "examples/rust-bools/bools.click",
+    "outcome": "verified",
+    "diagnostic": ""
+  },
+  {
     "sidecar": "examples/rust-byte-sum/sum.click",
     "outcome": "proof-gap",
     "diagnostic": "local `i` has no value at this frontier",
     "migrated_sidecar": "design/charon-trial/loop-headers/sum-proof.click",
     "frozen_sidecar": "design/charon-trial/loop-headers/sum.click",
-    "frozen_sha256": "1afb6f97d57a035f80f0ec44493ad3494592af572349068f500c05d76e740149"
+    "frozen_sha256": "f57bea6c970879a5665c5459f83c0956d481ae4a94cd9058292ca4786242bad4",
+    "original_sha256": "1afb6f97d57a035f80f0ec44493ad3494592af572349068f500c05d76e740149"
   },
   {
     "sidecar": "examples/rust-chunks-exact/chunks.click",
     "outcome": "proof-gap",
-    "diagnostic": "local `chunks_remaining` has no value at this frontier",
+    "diagnostic": "`deduce` could not prove the current goal from only its listed premises",
     "migrated_sidecar": "design/charon-trial/chunk-proof/chunks.click",
     "frozen_sidecar": "design/charon-trial/chunk-proof/frozen.click",
-    "frozen_sha256": "204ae1f5cd7ef4f0ceb5ed697674a9c0510300728d6964c85be45f51cbaa448c"
+    "frozen_sha256": "b8f62637a948ed69ba7e176a42e469816d8fe30dff505583f4264256e3cb8cb3",
+    "original_sha256": "204ae1f5cd7ef4f0ceb5ed697674a9c0510300728d6964c85be45f51cbaa448c"
   },
   {
     "sidecar": "examples/rust-enums/shapes.click",
@@ -52,19 +59,13 @@
   },
   {
     "sidecar": "examples/rust-iter-references/sum.click",
-    "outcome": "proof-gap",
-    "diagnostic": "unbound variable `__rust_iter_3_5_remaining`",
-    "migrated_sidecar": "design/charon-trial/iterator-proof/rust-iter-references/sum.click",
-    "frozen_sidecar": "design/charon-trial/iterator-proof/rust-iter-references/frozen.click",
-    "frozen_sha256": "b36a9f6fd4f25cf172e82ed3df23f8811f1862c89f992093f4d7bc62948553d8"
+    "outcome": "verified",
+    "diagnostic": ""
   },
   {
     "sidecar": "examples/rust-iterators/sum.click",
-    "outcome": "proof-gap",
-    "diagnostic": "unbound variable `__rust_iter_3_5_remaining`",
-    "migrated_sidecar": "design/charon-trial/iterator-proof/rust-iterators/sum.click",
-    "frozen_sidecar": "design/charon-trial/iterator-proof/rust-iterators/frozen.click",
-    "frozen_sha256": "b36a9f6fd4f25cf172e82ed3df23f8811f1862c89f992093f4d7bc62948553d8"
+    "outcome": "verified",
+    "diagnostic": ""
   },
   {
     "sidecar": "examples/rust-loops/loops.click",
@@ -72,7 +73,8 @@
     "diagnostic": "requires the execution frontier to be at a loop",
     "migrated_sidecar": "design/charon-trial/loop-headers/loops-assignments.click",
     "frozen_sidecar": "design/charon-trial/loop-headers/loops.click",
-    "frozen_sha256": "09bdc6efadf71d1e4e94ce4c5aed012bd04a3a8271362466ae5dddcc4d787cae"
+    "frozen_sha256": "91c48d71ea009781e9f5f297341d4fd99ffe5f7bd94227198b7b2ac334dcba00",
+    "original_sha256": "09bdc6efadf71d1e4e94ce4c5aed012bd04a3a8271362466ae5dddcc4d787cae"
   },
   {
     "sidecar": "examples/rust-move-drop/guard.click",

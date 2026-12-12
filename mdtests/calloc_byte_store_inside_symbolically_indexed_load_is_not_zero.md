@@ -24,12 +24,9 @@ int32 f(int32 k) {
     requires 0 <= k;
     requires k < 4;
     ensures result == 0;
-} by {
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: result == 0; left side evaluated to at(statement(9).exit, r), right side evaluated to 0
+fail: result == 0; left side evaluated to at(statement(3).exit, p[k]), right side evaluated to 0
 ```

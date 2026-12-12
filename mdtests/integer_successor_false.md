@@ -2,10 +2,10 @@
 
 Exact arithmetic does not wrap at a machine boundary.
 
-```click
+```click quick-solve
 theorem integer_successor_false(z: Integer) {
     ensures z + 1 <= z by {
-        simp();
+        close();
     }
 }
 ```

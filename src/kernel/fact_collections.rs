@@ -36,58 +36,8 @@ impl<I> ChargedIter<I> {
         #[cfg(test)]
         {
             SCAN_SITES.with(|sites| *sites.borrow_mut().entry(self.site).or_default() += 1);
-            if KNOWN_SCAN_DEPTH.with(std::cell::Cell::get) > 0 {
-                KNOWN_SCAN_VISITS.with(|visits| visits.set(visits.get() + 1));
-            }
         }
     }
-}
-
-/// Marks a fast-part scan the smart-tactics issue already lists ("Fast-part
-/// scans" in `issues/smart-tactics.md`), for as long as the returned guard
-/// lives. It changes nothing a verification does. In test builds the
-/// elements its iterations visit are counted apart
-/// ([`take_known_scan_visits`]), so a scaling test can assert that nothing
-/// *else* grows with unrelated facts while the listed scan is still being
-/// fixed. A new scan has no marker and fails such a test; fixing a listed
-/// scan removes its marker.
-#[must_use]
-pub(crate) fn known_scan(_issue_item: &'static str) -> KnownScan {
-    #[cfg(test)]
-    KNOWN_SCAN_DEPTH.with(|depth| depth.set(depth.get() + 1));
-    KnownScan(())
-}
-
-/// The scope of one [`known_scan`].
-pub(crate) struct KnownScan(());
-
-impl Drop for KnownScan {
-    fn drop(&mut self) {
-        #[cfg(test)]
-        KNOWN_SCAN_DEPTH.with(|depth| depth.set(depth.get() - 1));
-    }
-}
-
-#[cfg(test)]
-thread_local! {
-    static KNOWN_SCAN_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static KNOWN_SCAN_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// The elements visited inside [`known_scan`] scopes on this thread since
-/// the last call.
-#[cfg(test)]
-pub(crate) fn take_known_scan_visits() -> usize {
-    KNOWN_SCAN_VISITS.with(|visits| visits.replace(0))
-}
-
-/// The deterministic work `operation` records, less the elements visited by
-/// scans the smart-tactics issue lists ([`known_scan`]).
-#[cfg(test)]
-pub(crate) fn measure_work_beyond_known_scans<R>(operation: impl FnOnce() -> R) -> (R, usize) {
-    take_known_scan_visits();
-    let (result, work) = crate::instrumentation::measure_deterministic_work(operation);
-    (result, work.saturating_sub(take_known_scan_visits()))
 }
 
 #[cfg(test)]
@@ -134,6 +84,26 @@ impl<I: DoubleEndedIterator> DoubleEndedIterator for ChargedIter<I> {
 
 impl<I: ExactSizeIterator> ExactSizeIterator for ChargedIter<I> {}
 
+/// Diagnostic collection access cannot expose an unbounded iterator, even if
+/// a caller accidentally supplies a context-sized limit.
+const DIAGNOSTIC_FACT_LIMIT: usize = 32;
+
+#[track_caller]
+pub(super) fn diagnostic_sample<I: DoubleEndedIterator>(
+    entries: I,
+    first: usize,
+    last: usize,
+) -> Vec<I::Item> {
+    let first = first.min(DIAGNOSTIC_FACT_LIMIT);
+    let last = last.min(DIAGNOSTIC_FACT_LIMIT - first);
+    let mut entries = ChargedIter::new(entries);
+    let mut sample: Vec<_> = entries.by_ref().take(first).collect();
+    let mut tail: Vec<_> = entries.rev().take(last).collect();
+    tail.reverse();
+    sample.extend(tail);
+    sample
+}
+
 /// A persistent map of facts whose iteration is charged per element.
 #[derive(Clone)]
 pub(crate) struct FactMap<K, V>(PersistentMap<K, V>);
@@ -159,11 +129,19 @@ impl<K: Ord, V> FactMap<K, V> {
         self.0.is_empty()
     }
 
-    pub(crate) fn get<Q: Ord + ?Sized>(&self, key: &Q) -> Option<&V>
-    where
-        K: std::borrow::Borrow<Q>,
-    {
-        self.0.get(key)
+    pub(crate) fn get_by(&self, compare: impl FnMut(&K) -> std::cmp::Ordering) -> Option<&V> {
+        self.0.get_by(compare)
+    }
+
+    pub(crate) fn get_key_value_by(
+        &self,
+        compare: impl FnMut(&K) -> std::cmp::Ordering,
+    ) -> Option<(&K, &V)> {
+        self.0.get_key_value_by(compare)
+    }
+
+    pub(crate) fn get_key_value(&self, key: &K) -> Option<(&K, &V)> {
+        self.0.get_key_value(key)
     }
 
     pub(crate) fn with_inserted(&self, key: K, value: V) -> Self
@@ -174,43 +152,52 @@ impl<K: Ord, V> FactMap<K, V> {
         Self(self.0.with_inserted(key, value))
     }
 
-    pub(crate) fn without_key(&self, key: &K) -> Self
-    where
-        K: Clone,
-        V: Clone,
-    {
-        Self(self.0.without_key(key))
-    }
-
     pub(crate) fn shares_root_with(&self, other: &Self) -> bool {
         self.0.shares_root_with(&other.0)
     }
 
-    /// The entries that differ between `self` and `other`. Shared subtrees
-    /// are skipped, so the cost follows the differences, not the size; the
-    /// caller charges each difference it reads.
-    pub(crate) fn diff<'a>(
-        &'a self,
-        other: &'a Self,
-    ) -> crate::persistent::PersistentMapDiff<'a, K, V>
-    where
-        V: PartialEq,
-    {
-        self.0.diff(&other.0)
-    }
-
     /// Every entry, in key order, charged one unit each.
     #[track_caller]
-    pub(crate) fn iter(&self) -> ChargedIter<crate::persistent::PersistentMapIter<'_, K, V>> {
+    fn scan(&self) -> ChargedIter<crate::persistent::PersistentMapIter<'_, K, V>> {
         ChargedIter::new(self.0.iter())
     }
 
-    /// Every key, in order, charged one unit each.
+    /// Every entry, for maintaining this context itself: rebuilding an
+    /// index, recomputing an identity, a debug consistency check, copying
+    /// the context whole. Diagnostics use bounded samples instead.
+    /// Not for answering a query.
     #[track_caller]
-    pub(crate) fn keys(
+    pub(crate) fn scan_for_upkeep(
         &self,
-    ) -> ChargedIter<impl DoubleEndedIterator<Item = &K> + ExactSizeIterator> {
-        ChargedIter::new(self.0.keys())
+    ) -> ChargedIter<crate::persistent::PersistentMapIter<'_, K, V>> {
+        self.scan()
+    }
+
+    /// Every entry, for a search that `click expand` replaces with explicit
+    /// steps (`docs/concepts/smart-and-simple-tactics.md`). Fast code, which
+    /// still runs after expansion, must not reach this.
+    #[track_caller]
+    pub(crate) fn scan_for_search(
+        &self,
+        _permission: &crate::SearchPermission,
+    ) -> ChargedIter<crate::persistent::PersistentMapIter<'_, K, V>> {
+        self.scan()
+    }
+
+    /// Every entry of a context that is itself a step's explicit input, such
+    /// as the premises a certificate names. The work is the input's
+    /// size, which the step's author wrote.
+    #[track_caller]
+    pub(crate) fn scan_explicit_input(
+        &self,
+    ) -> ChargedIter<crate::persistent::PersistentMapIter<'_, K, V>> {
+        self.scan()
+    }
+
+    #[cfg(test)]
+    #[track_caller]
+    pub(crate) fn iter(&self) -> ChargedIter<crate::persistent::PersistentMapIter<'_, K, V>> {
+        self.scan()
     }
 }
 
@@ -225,16 +212,6 @@ impl<K: Ord + Eq, V: Eq> Eq for FactMap<K, V> {}
 impl<K: Ord + Clone, V: Clone> FromIterator<(K, V)> for FactMap<K, V> {
     fn from_iter<I: IntoIterator<Item = (K, V)>>(iter: I) -> Self {
         Self(iter.into_iter().collect())
-    }
-}
-
-impl<'a, K: Ord, V> IntoIterator for &'a FactMap<K, V> {
-    type Item = (&'a K, &'a V);
-    type IntoIter = ChargedIter<crate::persistent::PersistentMapIter<'a, K, V>>;
-
-    #[track_caller]
-    fn into_iter(self) -> Self::IntoIter {
-        self.iter()
     }
 }
 
@@ -265,20 +242,54 @@ impl<T: Clone + Ord> FactSet<T> {
         self.0.insert(value)
     }
 
-    pub(crate) fn remove(&mut self, value: &T) -> Option<T> {
-        self.0.remove(value)
-    }
-
     pub(crate) fn ptr_eq(&self, other: &Self) -> bool {
         self.0.ptr_eq(&other.0)
     }
 
     /// Every fact, in order, charged one unit each.
     #[track_caller]
+    fn scan(&self) -> ChargedIter<imbl::ordset::Iter<'_, T, imbl::shared_ptr::DefaultSharedPtr>> {
+        ChargedIter::new(self.0.iter())
+    }
+
+    /// Every fact, for maintaining this context itself; see
+    /// [`FactMap::scan_for_upkeep`].
+    #[track_caller]
+    pub(crate) fn scan_for_upkeep(
+        &self,
+    ) -> ChargedIter<imbl::ordset::Iter<'_, T, imbl::shared_ptr::DefaultSharedPtr>> {
+        self.scan()
+    }
+
+    /// Every fact, for a search `click expand` replaces; see
+    /// [`FactMap::scan_for_search`].
+    #[track_caller]
+    pub(crate) fn scan_for_search(
+        &self,
+        _permission: &crate::SearchPermission,
+    ) -> ChargedIter<imbl::ordset::Iter<'_, T, imbl::shared_ptr::DefaultSharedPtr>> {
+        self.scan()
+    }
+
+    /// Every entry of a context that is itself a step's explicit input, such
+    /// as the premises a certificate names; see [`FactMap::scan_explicit_input`]. The work is the input's
+    /// size, which the step's author wrote.
+    #[track_caller]
+    pub(crate) fn scan_explicit_input(
+        &self,
+    ) -> ChargedIter<imbl::ordset::Iter<'_, T, imbl::shared_ptr::DefaultSharedPtr>> {
+        self.scan()
+    }
+
+    // No `scan_unindexed`: fast code reads proposition facts only through
+    // an index, and a new whole-set scan there does not compile.
+
+    #[cfg(test)]
+    #[track_caller]
     pub(crate) fn iter(
         &self,
     ) -> ChargedIter<imbl::ordset::Iter<'_, T, imbl::shared_ptr::DefaultSharedPtr>> {
-        ChargedIter::new(self.0.iter())
+        self.scan()
     }
 }
 
@@ -296,13 +307,94 @@ impl<T: Clone + Ord> FromIterator<T> for FactSet<T> {
     }
 }
 
-impl<'a, T: Clone + Ord> IntoIterator for &'a FactSet<T> {
-    type Item = &'a T;
-    type IntoIter = ChargedIter<imbl::ordset::Iter<'a, T, imbl::shared_ptr::DefaultSharedPtr>>;
+/// A persistent set of context records whose whole-set iteration must be
+/// named, like [`FactSet`]'s: the resource compositions and the derived
+/// fact sets of a context. Charged one unit per element.
+#[derive(Clone)]
+pub(crate) struct ScanSet<T>(crate::persistent::PersistentSet<T>);
+
+impl<T> Default for ScanSet<T> {
+    fn default() -> Self {
+        Self(crate::persistent::PersistentSet::default())
+    }
+}
+
+impl<T: Ord + std::fmt::Debug> std::fmt::Debug for ScanSet<T> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+
+impl<T: Ord + PartialEq> PartialEq for ScanSet<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl<T: Ord + Eq> Eq for ScanSet<T> {}
+
+impl<T: Ord> ScanSet<T> {
+    pub(crate) fn with_value(&self, value: T) -> Self {
+        Self(self.0.with_value(value))
+    }
+
+    pub(crate) fn contains<Q: Ord + ?Sized>(&self, value: &Q) -> bool
+    where
+        T: std::borrow::Borrow<Q>,
+    {
+        self.0.contains(value)
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub(crate) fn shares_root_with(&self, other: &Self) -> bool {
+        self.0.shares_root_with(&other.0)
+    }
+
+    /// The elements only one of the two sets holds, walking only the paths
+    /// where their persistent trees differ (`PersistentSet::diff`).
+    pub(crate) fn diff<'a>(&'a self, other: &'a Self) -> impl Iterator<Item = (&'a T, bool)> + 'a {
+        self.0.diff(&other.0)
+    }
 
     #[track_caller]
-    fn into_iter(self) -> Self::IntoIter {
-        self.iter()
+    fn scan(&self) -> ChargedIter<impl DoubleEndedIterator<Item = &T> + ExactSizeIterator> {
+        ChargedIter::new(self.0.iter())
+    }
+
+    /// Every element, for maintaining the context; see
+    /// [`FactMap::scan_for_upkeep`].
+    #[track_caller]
+    pub(crate) fn scan_for_upkeep(
+        &self,
+    ) -> ChargedIter<impl DoubleEndedIterator<Item = &T> + ExactSizeIterator> {
+        self.scan()
+    }
+
+    /// Every element of a step's explicit input; see
+    /// [`FactMap::scan_explicit_input`].
+    #[track_caller]
+    pub(crate) fn scan_explicit_input(
+        &self,
+    ) -> ChargedIter<impl DoubleEndedIterator<Item = &T> + ExactSizeIterator> {
+        self.scan()
+    }
+
+    /// Every element, for a search that expansion removes; see
+    /// [`FactMap::scan_for_search`].
+    #[track_caller]
+    pub(crate) fn scan_for_search<'a>(
+        &'a self,
+        _permission: &crate::SearchPermission,
+    ) -> ChargedIter<impl DoubleEndedIterator<Item = &'a T> + ExactSizeIterator + use<'a, T>> {
+        self.scan()
     }
 }
 
@@ -311,20 +403,19 @@ mod tests {
     use super::*;
 
     /// Catches a fact collection whose full iteration stops charging work:
-    /// every element an iteration visits is one unit, a lookup is free, and
-    /// only visits inside a `known_scan` scope are set apart.
+    /// every element an iteration visits is one unit, and a lookup is free.
     #[test]
     fn iterating_a_fact_collection_charges_each_element() {
         let map = (0..32u64).map(|key| (key, true)).collect::<FactMap<_, _>>();
         let set = (0..16u64).collect::<FactSet<_>>();
         take_scan_sites();
         let ((), lookups) = crate::instrumentation::measure_deterministic_work(|| {
-            assert_eq!(map.get(&7), Some(&true));
+            assert_eq!(map.get_by(|key| 7.cmp(key)), Some(&true));
             assert!(set.contains(&7));
         });
         assert_eq!(lookups, 0);
         let (visited, work) = crate::instrumentation::measure_deterministic_work(|| {
-            map.iter().count() + map.keys().count() + set.iter().count()
+            map.scan_for_upkeep().count() + map.scan_explicit_input().count() + set.iter().count()
         });
         assert_eq!((visited, work), (80, 80));
         let sites = take_scan_sites();
@@ -335,10 +426,5 @@ mod tests {
                 .all(|(site, _)| site.starts_with("src/kernel/fact_collections.rs")),
             "each scan is filed under the line that started it: {sites:?}"
         );
-        let ((), beyond) = measure_work_beyond_known_scans(|| {
-            let _scan = known_scan("test");
-            assert_eq!(map.iter().count(), 32);
-        });
-        assert_eq!(beyond, 0);
     }
 }

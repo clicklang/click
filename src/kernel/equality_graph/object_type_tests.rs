@@ -5,71 +5,77 @@ use crate::kernel::effective_type::{CAccessClass, CStructClass};
 fn class() -> CAccessClass {
     CAccessClass::Struct(CStructClass::opaque("node"))
 }
-fn pointer(id: u64) -> Pointer {
-    Pointer::symbolic(Variable(870_000 + id))
+fn pointer(id: u64) -> Address {
+    Address::symbolic(Variable(870_000 + id))
 }
-fn value(pointer: &Pointer, checked: bool) -> CValue {
-    let value = CValue::typed_pointer(pointer.clone(), CType::Int32Pointer);
+fn value(pointer: &Address, checked: bool) -> ProgramValue {
+    let value = ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32Pointer);
     if checked {
         value.with_pointer_object_class(Some(class()))
     } else {
         value
     }
 }
-fn source(name: &str, pointer: &Pointer) -> Proposition {
+fn source(name: &str, pointer: &Address) -> Proposition {
     Proposition::Predicate {
         name: name.into(),
-        arguments: vec![Term::CValue(value(pointer, true))],
+        arguments: vec![Term::ProgramValue((value(pointer, true)).into())],
     }
 }
-fn equal(a: &Pointer, b: &Pointer) -> Proposition {
-    Proposition::ConditionIs(ConditionTerm::pointer_equal(a.clone(), b.clone()), true)
+fn equal(a: &Address, b: &Address) -> Proposition {
+    Proposition::condition_is(
+        StoredConditionTerm::address_equal(&a.clone(), &b.clone()),
+        true,
+    )
 }
-fn can_type(context: &PureFactContext, pointer: &Pointer) -> bool {
+fn can_type(context: &PureFactContext, pointer: &Address) -> bool {
     crate::kernel::spec::refine_object_pointer_argument(
         &mut value(pointer, false),
         &class(),
-        &CMemory::new(),
+        &SymbolicMemory::new(),
         context,
     )
 }
-fn model_source(pointer: &Pointer, condition: bool) -> Proposition {
+fn model_source(pointer: &Address, condition: bool) -> Proposition {
     let ty = super::algebraic_tests::model_type(
         "Ref",
-        AlgebraicValueType::ObjectPointer(CType::Int32Pointer, class()),
+        AlgebraicValueType::ObjectPointer(ProgramType::Int32Pointer, class()),
     );
     let variable = super::algebraic_tests::variable(&ty, 880_001);
     let constructor = AlgebraicTerm {
         algebraic_type: ty,
         node: AlgebraicTermNode::Constructor {
             variant: "Node".into(),
-            fields: vec![AlgebraicValue::C(value(pointer, true))],
+            fields: vec![AlgebraicValue::Program(value(pointer, true))],
         },
     };
     if condition {
-        Proposition::ConditionIs(
-            ConditionTerm::AlgebraicEqual(Box::new(variable), Box::new(constructor)),
+        Proposition::condition_is(
+            crate::kernel::StoredConditionTerm::algebraic_equal(&variable, &constructor),
             true,
         )
     } else {
-        Proposition::Equal(Term::Algebraic(variable), Term::Algebraic(constructor))
+        Proposition::Equal(
+            Term::Algebraic(variable.into()),
+            Term::Algebraic(constructor.into()),
+        )
     }
 }
 
 #[test]
 fn integer_address_word_aliases_do_not_supply_an_object_type() {
     let _session = VerificationSession::enter();
-    let a = Bitvector32Term::Variable(Variable(880_010));
-    let b = Bitvector32Term::Variable(Variable(880_011));
-    let p = Pointer::integer_address(a.clone());
-    let q = Pointer::integer_address(b.clone());
+    let a = OldMachineTerm::var(Variable(880_010));
+    let b = OldMachineTerm::var(Variable(880_011));
+    let p = Address::from_integer_address(a.clone()).expect("numeric test address");
+    let q = Address::from_integer_address(b.clone()).expect("numeric test address");
     let context = PureFactContext::new()
         .assume_proposition(source("typed", &p))
-        .assume_condition(ConditionTerm::uint64_equal(a, b), true);
+        .assume_condition_field(StoredConditionTerm::uint64_equal(a, b), true);
     assert!(can_type(&context, &p));
     assert!(context.equality_graph.are_uint64_equal(
-        &Bitvector32Term::PointerAddress(Box::new(p), AddressObjectClass::NONE),
-        &Bitvector32Term::PointerAddress(Box::new(q.clone()), AddressObjectClass::NONE),
+        &OldMachineTerm::IntegerAddress(Box::new(p), AddressObjectClass::NONE),
+        &OldMachineTerm::IntegerAddress(Box::new(q.clone()), AddressObjectClass::NONE),
     ));
     assert!(!can_type(&context, &q));
 }
@@ -93,23 +99,20 @@ fn object_type_evidence_follows_early_and_late_pointer_merges() {
         assert!(can_type(&context, &r));
         assert!(!can_type(
             &context,
-            &Pointer {
-                block: r.block.clone(),
-                offset: PointerOffsetTerm::Constant(4)
-            }
+            &r.with_offset(AddressOffset::constant(4))
         ));
         let other = CAccessClass::Struct(CStructClass::opaque("other"));
         assert!(!crate::kernel::spec::refine_object_pointer_argument(
             &mut value(&r, false),
             &other,
-            &CMemory::new(),
+            &SymbolicMemory::new(),
             &context
         ));
     }
 }
 
 #[test]
-fn object_type_support_is_scoped_counted_and_withdrawn_with_its_source() {
+fn object_type_support_is_scoped_to_its_source() {
     let _session = VerificationSession::enter();
     let (p, q) = (pointer(4), pointer(5));
     let alias = equal(&p, &q);
@@ -122,17 +125,16 @@ fn object_type_support_is_scoped_counted_and_withdrawn_with_its_source() {
         .assume_proposition(b.clone());
     assert!(can_type(&branch, &q));
     assert!(!can_type(&parent, &q));
-    let one = branch.without_exact_fact(&a);
-    assert!(can_type(&one, &q));
-    assert!(!can_type(&one.without_exact_fact(&b), &q));
-    let split = branch.without_exact_fact(&alias);
+    let split = PureFactContext::new()
+        .assume_proposition(a)
+        .assume_proposition(b);
     assert!(can_type(&split, &p));
     assert!(!can_type(&split, &q));
     assert!(can_type(&split.assume_proposition(alias), &q));
 }
 
 #[test]
-fn model_type_support_survives_only_the_kept_fact_partition() {
+fn model_type_support_needs_its_model_source() {
     let _session = VerificationSession::enter();
     let (p, q) = (pointer(6), pointer(7));
     for condition in [false, true] {
@@ -141,12 +143,12 @@ fn model_type_support_survives_only_the_kept_fact_partition() {
             .assume_proposition(model.clone())
             .assume_proposition(equal(&p, &q));
         assert!(can_type(&context, &q));
-        assert!(!can_type(&context.without_exact_fact(&model), &q));
-        context.retain_proposition_facts(|_| false);
-        assert_eq!(can_type(&context, &q), condition);
+        let unmodeled = PureFactContext::new().assume_proposition(equal(&p, &q));
+        assert!(!can_type(&unmodeled, &q));
         if let Proposition::ConditionIs(condition, _) = model {
-            context = context.assume_proposition(Proposition::ConditionIs(condition, false));
-            assert!(!can_type(&context, &q));
+            context = context.assume_proposition(Proposition::condition_is(condition, false));
+            assert!(context.is_inconsistent());
+            assert!(can_type(&context, &q));
         }
     }
 }
@@ -160,32 +162,34 @@ fn goals_alternatives_and_weak_cast_metadata_do_not_admit_type_evidence() {
         unreachable!()
     };
     let context = PureFactContext::new();
-    context.equality_graph.are_algebraic_equal(a, b);
+    context
+        .equality_graph
+        .are_algebraic_equal(a.old_form(), b.old_form());
     assert!(!can_type(&context, &p));
     let alternatives = context.clone().assume_proposition(Proposition::Or(
         Box::new(model),
         Box::new(source("other", &p)),
     ));
     assert!(!can_type(&alternatives, &p));
-    let weak = CValue::typed_pointer(p.clone(), CType::Int32Pointer)
+    let weak = ProgramValue::typed_pointer(p.clone(), ProgramType::Int32Pointer)
         .with_contract_pointer_object_class(Some(class()), None, 0, 91);
     let weak = context.assume_proposition(Proposition::Predicate {
         name: "weak".into(),
-        arguments: vec![Term::CValue(weak)],
+        arguments: vec![Term::ProgramValue((weak).into())],
     });
     assert!(!can_type(&weak, &p));
 }
 
 #[test]
-fn object_type_evidence_does_not_bridge_changed_read_snapshots() {
+fn object_type_evidence_does_not_bridge_changed_read_states() {
     let _session = VerificationSession::enter();
     let slot = pointer(9);
-    let memory = CMemory::new().with_block(slot.block.clone(), 8);
+    let memory = SymbolicMemory::new().with_block(slot.base.clone(), 8);
     let changed = memory
         .clone()
         .store(slot.clone(), value(&pointer(10), false));
-    let before = Pointer::loaded_value(&memory.into(), &slot);
-    let after = Pointer::loaded_value(&changed.into(), &slot);
+    let before = Address::loaded_value(&memory.into(), &slot);
+    let after = Address::loaded_value(&changed.into(), &slot);
     let context = PureFactContext::new().assume_proposition(source("old_read", &before));
     assert!(can_type(&context, &before));
     assert!(!can_type(&context, &after));
@@ -205,12 +209,15 @@ fn opaque_call_interning_cannot_supply_another_scopes_type_annotations() {
     );
     assert_eq!(first, reused);
     let scalar = IntegerTerm::PureFunctionApplication(reused.clone());
-    let source = Proposition::Equal(Term::Integer(scalar.clone()), Term::Integer(scalar));
+    let source = Proposition::Equal(
+        Term::Integer(scalar.clone().into()),
+        Term::Integer(scalar.into()),
+    );
     let context = PureFactContext::new().assume_proposition(source);
     assert!(!can_type(&context, &p));
     let ty = super::algebraic_tests::model_type(
         "OpaqueRef",
-        AlgebraicValueType::ObjectPointer(CType::Int32Pointer, class()),
+        AlgebraicValueType::ObjectPointer(ProgramType::Int32Pointer, class()),
     );
     let model = AlgebraicTerm {
         algebraic_type: ty,
@@ -220,9 +227,41 @@ fn opaque_call_interning_cannot_supply_another_scopes_type_annotations() {
         },
     };
     let context = context.assume_proposition(Proposition::Equal(
-        Term::Algebraic(model.clone()),
-        Term::Algebraic(model),
+        Term::Algebraic(model.clone().into()),
+        Term::Algebraic(model.into()),
     ));
+    assert!(!can_type(&context, &p));
+}
+
+/// `is_a<T>(p)` as a proof states it: the predicate names a pointer that
+/// carries no evidence of its own.
+fn proved(pointer: &Address, class: &CAccessClass) -> Proposition {
+    crate::kernel::object_types::checked_call_type_fact(&value(pointer, false), class)
+}
+/// A proved fact is about its pointer value, so it reaches an alias through
+/// a pointer equality, as the fact itself would.
+fn same_pointer(a: &Address, b: &Address) -> Proposition {
+    Proposition::condition_is(
+        StoredConditionTerm::pointer_equal(
+            &crate::kernel::Pointer::new(a.clone(), ProgramType::Int32Pointer),
+            &crate::kernel::Pointer::new(b.clone(), ProgramType::Int32Pointer),
+        ),
+        true,
+    )
+}
+
+#[test]
+fn a_proved_is_a_fact_types_its_pointer_and_its_aliases() {
+    let _session = VerificationSession::enter();
+    let (p, alias, other) = (pointer(1), pointer(2), pointer(3));
+    let context = PureFactContext::new()
+        .assume_proposition(proved(&p, &class()))
+        .assume_proposition(same_pointer(&p, &alias));
+    assert!(can_type(&context, &p));
+    assert!(can_type(&context, &alias));
+    assert!(!can_type(&context, &other));
+    let elsewhere = CAccessClass::Struct(CStructClass::opaque("other"));
+    let context = PureFactContext::new().assume_proposition(proved(&p, &elsewhere));
     assert!(!can_type(&context, &p));
 }
 
@@ -234,17 +273,17 @@ mod scaling_tests {
 fn checked_pointer_value_equalities_retain_their_scoped_type_receipts() {
     let _session = VerificationSession::enter();
     let (p, q) = (pointer(21), pointer(22));
-    let (CValue::Pointer(p_value), CValue::Pointer(q_value)) = (value(&p, true), value(&q, false))
+    let (ProgramValue::Pointer(p_value), ProgramValue::Pointer(q_value)) =
+        (value(&p, true), value(&q, false))
     else {
         unreachable!()
     };
-    let equality = Proposition::ConditionIs(
-        ConditionTerm::PointerValueEqual(Box::new(p_value), Box::new(q_value)),
+    let equality = Proposition::condition_is(
+        StoredConditionTerm::written_pointer_equal(&p_value, &q_value),
         true,
     );
     let parent = PureFactContext::new();
     let branch = parent.clone().assume_proposition(equality.clone());
     assert!(can_type(&branch, &q));
     assert!(!can_type(&parent, &q));
-    assert!(!can_type(&branch.without_exact_fact(&equality), &q));
 }

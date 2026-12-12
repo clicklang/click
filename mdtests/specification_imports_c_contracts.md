@@ -1,7 +1,7 @@
 # Import C contracts and tactics
 
 C contracts and tactics use the same import syntax. The helper library is
-verified separately; its contracts are assumptions while checking this caller.
+verified separately; its contracts are knowns while checking this caller.
 
 ```c filename=specification_imports_helpers.c
 int imported_helper(int x) { return x; }
@@ -15,15 +15,13 @@ import "specification_imports_helpers.click";
 verifying "specification_imports_helpers.c";
 
 theorem imported_contract_is_available() {
-    ensures ImportedIdentity(&imported_helper) by { unfold(ImportedIdentity); simp(); }
+    ensures ImportedIdentity(&imported_helper) by { reveal(ImportedIdentity(&imported_helper)); close(); }
 }
 
 int32 imported_caller(int32 x) {
     ensures result == x;
 } by {
     retain_equal(x, x);
-    execute();
-    simp();
 }
 void imported_resource_caller(int32* p) {
     consumes input: imported_cell(p);
@@ -32,8 +30,6 @@ void imported_resource_caller(int32* p) {
 } by {
     let { after: middle } = step(imported_keep, { before: input });
     let { after: output } = imported_rename(p, { before: middle });
-    execute();
-    simp();
 }
 ```
 

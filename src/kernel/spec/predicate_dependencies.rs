@@ -15,7 +15,9 @@ pub(in crate::kernel) fn observes_resource_state(proposition: &SpecProposition) 
                     resource_state_dependent: true,
                     ..
                 }
+                | SpecProposition::MutexHeld(_)
                 | SpecProposition::ResourceSeparate { .. }
+                | SpecProposition::ResourceViewable { .. }
                 | SpecProposition::ResourceContains { .. },
             )
             | SpecNode::Expression(
@@ -37,12 +39,58 @@ pub(in crate::kernel) fn observes_resource_state(proposition: &SpecProposition) 
     !matches!(walked, Walked::Completed)
 }
 
+/// Whether a predicate application quotes the population state it is
+/// evaluated at: its hidden state argument is that state's
+/// [`ExecutionState::resource_state_source`]. A function-contract fact is
+/// independent of the population and keeps the canonical empty state.
+pub(in crate::kernel) fn predicate_quotes_population_state(
+    name: &str,
+    resource_state_dependent: bool,
+) -> bool {
+    resource_state_dependent && FunctionContract::surface_name_from_predicate(name).is_none()
+}
+
+/// Whether a registered predicate identity (a [`PredicateUnfolding`]'s
+/// predicate, a `Predicate` node) quotes the population state it is lowered
+/// at. Reads only that node.
+pub(in crate::kernel) fn identity_quotes_population_state(predicate: &SpecProposition) -> bool {
+    matches!(
+        predicate,
+        SpecProposition::Predicate { name, resource_state_dependent, .. }
+            if predicate_quotes_population_state(name, *resource_state_dependent)
+    )
+}
+
+/// Whether lowering `proposition` builds a predicate that quotes the
+/// population state ([`predicate_quotes_population_state`]). Computed once
+/// when a contract interface's ensures are set; a call reads the mark.
+pub(in crate::kernel) fn quotes_population_state(proposition: &SpecProposition) -> bool {
+    use super::walk::{SpecNode, Visit, WalkBudget, Walked, walk_spec};
+    let walked = walk_spec(
+        SpecNode::Proposition(proposition),
+        WalkBudget::Deadline,
+        |node| match node {
+            SpecNode::Proposition(SpecProposition::Predicate {
+                name,
+                resource_state_dependent,
+                ..
+            }) if predicate_quotes_population_state(name, *resource_state_dependent) => {
+                Visit::Stop(())
+            }
+            _ => Visit::Descend,
+        },
+    );
+    // An incomplete walk cannot show the ensure is independent of the
+    // population state.
+    !matches!(walked, Walked::Completed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn literal() -> SpecExpression {
-        SpecExpression::Value(CValue::Int32(Bitvector32Term::Constant(0)))
+        SpecExpression::value(crate::kernel::test_terms::int32_literal_value(0))
     }
 
     fn count() -> SpecExpression {
@@ -57,6 +105,7 @@ mod tests {
             name: "wrapper".into(),
             arguments: vec![],
             resource_state_dependent: dependent,
+            resource_snapshot: None,
         }
     }
 
@@ -69,12 +118,18 @@ mod tests {
                 count(),
             )))),
         };
-        for body in [nested, predicate(true)] {
-            let registered = CPredicateUnfolding::new(predicate(false), body);
+        for body in [
+            nested,
+            predicate(true),
+            SpecProposition::MutexHeld(Box::new(literal())),
+        ] {
+            let registered =
+                PredicateUnfolding::new(predicate(false), body, PredicateClause::Ensure(0));
             assert!(matches!(
                 registered.predicate(),
                 SpecProposition::Predicate {
                     resource_state_dependent: true,
+                    resource_snapshot: None,
                     ..
                 }
             ));
@@ -87,7 +142,7 @@ mod tests {
             let body = SpecProposition::Defined(SpecExpression::PureFunctionApplication {
                 name: "identity".into(),
                 arguments: vec![SpecPureFunctionArgument::Value(argument)],
-                result_type: CType::Int32,
+                result_type: ProgramType::Int32,
                 pointer_result: None,
                 result_object_class: None,
             });
@@ -101,7 +156,7 @@ mod tests {
         let integer = SpecProposition::IntegerComparison {
             left: SpecIntegerExpression::FromMachine(Box::new(count())),
             operator: IntegerComparisonOperator::Equal,
-            right: SpecIntegerExpression::Term(IntegerTerm::constant(0.into())),
+            right: SpecIntegerExpression::Term(IntegerTerm::constant(0.into()).into()),
         };
         assert!(observes_resource_state(&integer));
     }
@@ -116,7 +171,7 @@ mod tests {
                     } else {
                         literal()
                     }));
-                    let constant = SpecIntegerExpression::Term(IntegerTerm::constant_i64(3));
+                    let constant = SpecIntegerExpression::Term(IntegerTerm::constant_i64(3).into());
                     let (left, right) = if count_on_left {
                         (observed, constant)
                     } else {
@@ -130,9 +185,10 @@ mod tests {
                     let body = SpecProposition::IntegerComparison {
                         left: expression,
                         operator: IntegerComparisonOperator::Equal,
-                        right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(0)),
+                        right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(0).into()),
                     };
-                    let registered = CPredicateUnfolding::new(predicate(false), body);
+                    let registered =
+                        PredicateUnfolding::new(predicate(false), body, PredicateClause::Ensure(0));
                     assert!(
                         matches!(registered.predicate(), SpecProposition::Predicate {
                         resource_state_dependent, ..

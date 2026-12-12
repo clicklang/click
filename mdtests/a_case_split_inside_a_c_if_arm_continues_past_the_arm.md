@@ -1,6 +1,6 @@
 # A case split inside a C `if` arm continues past the arm
 
-`execute()` plans every path to function exit. A C `if` it enters as a
+The implicit tail plans every path to function exit. A C `if` it enters as a
 `branch` bounds each arm at the `if`'s shared continuation, and a path that
 reaches that boundary continues privately into the continuation through the
 branch's split. A case split inside the arm did not: its cases ran as
@@ -38,6 +38,7 @@ int32 nested(int32 x, int32 y) {
 ```
 
 ```click
+import click::separation;
 verifying "a_case_split_inside_a_c_if_arm_continues_past_the_arm.c";
 
 int32 read_back(int32 u, int32 c) {
@@ -45,15 +46,36 @@ int32 read_back(int32 u, int32 c) {
     requires u < 2;
     ensures result == 0 or result == 3 or result == 7;
 } by {
-    execute();
-    simp();
+    step(); step(); step(); step();
+    have loc[0] == 3 by { close(); }
+    step();
+    have loc[u] == 7 by { close(); }
+    have loc[0] == 3 or loc[0] == 7 by {
+        if u == 0 {
+            have &loc[0] == &loc[u] by { rewrite(u, 0); close(); }
+            have loc[0] == 7 by { rewrite(&loc[0], &loc[u]); close(); }
+            close();
+        } else {
+            have separate(memory(loc[u]), memory(loc[0])) by {
+                apply(separation::separate_elements(loc, u, 0));
+            }
+            have separate(statement(4).footprint, memory(loc[0])) by {
+                deduce(separate(memory(loc[u]), memory(loc[0])));
+            }
+            have loc[0] == at(statement(4).entry, loc[0]) by {
+                preserve(memory(loc[0]), statement(4));
+            }
+            have loc[0] == 3 by { rewrite(loc[0], at(statement(4).entry, loc[0])); close(); }
+            close();
+        }
+    }
+    step();
+    have loc[0] == at(statement(5).entry, loc[0]) by { close(); }
+    have loc[0] == 3 or loc[0] == 7 by { close(); }
 }
 
 int32 nested(int32 x, int32 y) {
     ensures result == 0 or result == 1;
-} by {
-    execute();
-    simp();
 }
 ```
 

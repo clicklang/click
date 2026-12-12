@@ -9,7 +9,22 @@
 //! instance block is the generic block's head and clauses with each type
 //! parameter spelled as its argument, `extern void Cell<int>::set(int v) {
 //! ... }`, and no proof. Writing it out gives each instance its own record
-//! layouts: `Cell<int>` is laid out as Clang lays it out.
+//! layouts: `Cell<int>` is laid out as Clang lays it out. An instance's
+//! parameters take the instance's own names, by position, as Clang names
+//! them there: a standard library names `std::span<int>::first`'s count
+//! `__count`, which the template need not spell.
+//!
+//! A non-type parameter, `template<class T, std::size_t N>`, is an extent:
+//! an instance writes its argument as a `uint64` literal, `4u64`, and as
+//! Clang prints it, `4`, in a template argument list, `std::span<int, 4>`.
+//!
+//! A function template outside a class names its template parameters in
+//! its own segment, `template<class T, std::size_t N> ... f<T, N>(...)`, and
+//! its instance is the function at the arguments there, `f<int, 4>`.
+//!
+//! The Click library's templates (`library/cpp/`) state standard methods
+//! and functions whose generic no import has: only their instances are
+//! written, and the template itself is dropped.
 //!
 //! Every other token is kept, with its position.
 
@@ -26,9 +41,19 @@ struct Block {
     head_start: usize,
     /// The index of its clause block's closing brace.
     clauses_end: usize,
-    /// Its type parameters' names.
-    names: Vec<String>,
+    /// Its template parameters.
+    names: Vec<TemplateParameter>,
+    /// Its method's parameters' names, by position, `None` for one the head
+    /// does not name.
+    parameters: Vec<Option<String>>,
+    /// Whether its head is `const`, `T* Box<T>::get() const`.
+    constant: bool,
 }
+
+/// Each instance's parameters' names after its receiver, by whether its
+/// receiver is `const` and its type arguments: a `const` method's instances
+/// are written from its `const` overload.
+pub(super) type Instances = BTreeMap<(bool, Vec<String>), Vec<String>>;
 
 /// Writes out each instance of the sidecar's generic methods, by the
 /// generic method's importer name, at the type arguments the import
@@ -38,7 +63,7 @@ struct Block {
 pub(super) fn expand_generic_methods(
     tokens: Vec<Token>,
     positions: Vec<SourcePosition>,
-    instances: &BTreeMap<String, BTreeSet<Vec<String>>>,
+    instances: &BTreeMap<String, Instances>,
 ) -> Result<(Vec<Token>, Vec<SourcePosition>, BTreeSet<usize>), ClickError> {
     let mut written = BTreeSet::new();
     let source: Vec<Spanned> = tokens.into_iter().zip(positions).collect();
@@ -47,6 +72,9 @@ pub(super) fn expand_generic_methods(
         .map(|(token, _)| token.clone())
         .collect::<Vec<_>>();
     let mut output = Vec::with_capacity(source.len());
+    // The generic methods written out, by path and constness: overloads
+    // that differ otherwise are not told apart.
+    let mut expanded = BTreeSet::new();
     let mut depth = 0i32;
     let mut index = 0;
     while index < source.len() {
@@ -54,20 +82,36 @@ pub(super) fn expand_generic_methods(
             && is_ident(source.get(index), "template")
             && let Some((name, block)) = block_at(&source, &plain, index)?
         {
-            output.extend(source[index..block.end].iter().cloned());
-            for arguments in instances.get(&name).into_iter().flatten() {
+            if !crate::languages::cpp::standard_library::is_library_generic(&name) {
+                output.extend(source[index..block.end].iter().cloned());
+            }
+            let mut block_instances = instances
+                .get(&name)
+                .into_iter()
+                .flatten()
+                .filter(|((constant, _), _)| *constant == block.constant)
+                .peekable();
+            if block_instances.peek().is_some() && !expanded.insert((name.clone(), block.constant))
+            {
+                return Err(error_at(
+                    &source[index].1,
+                    "a generic method's overloads are told apart by their receiver's constness \
+                     alone",
+                ));
+            }
+            for ((_, arguments), parameters) in block_instances {
                 if arguments.len() != block.names.len() {
                     return Err(error_at(
                         &source[index].1,
                         format!(
-                            "the generic method takes {} type arguments and its instance {}",
+                            "the generic method takes {} template arguments and its instance {}",
                             block.names.len(),
                             arguments.len()
                         ),
                     ));
                 }
                 written.insert(output.len());
-                output.extend(instance(&source, index, &block, arguments));
+                output.extend(instance(&source, index, &block, arguments, parameters)?);
             }
             index = block.end;
             continue;
@@ -101,7 +145,8 @@ fn block_at(
     let names = template_parameters(source, open, close).ok_or_else(|| {
         error_at(
             position,
-            "a generic method's template parameters are types, `template<class T>`",
+            "a generic method's template parameters are types, `class T`, or extents, \
+             `std::size_t N`",
         )
     })?;
     // A generic method's named contract is stated once for every type, and
@@ -137,7 +182,9 @@ fn block_at(
         ));
     };
     let unterminated = || error_at(position, "unterminated generic method block");
-    let mut clauses_open = matching(source, parameters_open).ok_or_else(unterminated)?;
+    let parameters_close = matching(source, parameters_open).ok_or_else(unterminated)?;
+    let parameters = parameter_names(source, parameters_open, parameters_close);
+    let mut clauses_open = parameters_close;
     while source
         .get(clauses_open)
         .is_some_and(|(token, _)| *token != Token::LBrace && *token != Token::Semicolon)
@@ -147,6 +194,7 @@ fn block_at(
     if source.get(clauses_open).map(|(token, _)| token) != Some(&Token::LBrace) {
         return Err(error_at(position, "a generic method states its contract"));
     }
+    let constant = is_ident(source.get(parameters_close + 1), "const");
     let clauses_end = matching(source, clauses_open).ok_or_else(unterminated)?;
     let mut end = clauses_end + 1;
     if is_ident(source.get(end), "by")
@@ -161,31 +209,85 @@ fn block_at(
             head_start,
             clauses_end,
             names,
+            parameters,
+            constant,
         },
     )))
 }
 
-/// The names of the type parameters between `<` at `open` and `>` at
-/// `close`, each `class T` or `typename T`.
+/// The name each parameter between `(` at `open` and `)` at `close`
+/// declares: the word ending it, `None` for one ending otherwise.
+fn parameter_names(source: &[Spanned], open: usize, close: usize) -> Vec<Option<String>> {
+    let mut names = Vec::new();
+    let mut depth = 0i32;
+    let mut last = None;
+    let mut empty = true;
+    for (token, _) in &source[open + 1..close] {
+        match token {
+            Token::Comma if depth == 0 => {
+                names.push(last.take());
+                empty = true;
+                continue;
+            }
+            Token::LParen | Token::LBracket | Token::LessThan => depth += 1,
+            Token::RParen | Token::RBracket | Token::GreaterThan => depth -= 1,
+            _ => {}
+        }
+        empty = false;
+        last = match token {
+            Token::Ident(word) if depth == 0 => Some(word.clone()),
+            _ => None,
+        };
+    }
+    // `()` and `(void)` declare no parameter.
+    if !empty && !(names.is_empty() && last.as_deref() == Some("void")) {
+        names.push(last);
+    }
+    names
+}
+
+/// A template parameter: a type, or a `uint64` value.
+pub(super) struct TemplateParameter {
+    pub(super) name: String,
+    pub(super) value: bool,
+}
+
+/// The template parameters between `<` at `open` and `>` at `close`, each
+/// `class T` or `typename T`, or a value `std::size_t N`, `size_t N` or
+/// `unsigned long N`.
 pub(super) fn template_parameters(
     source: &[Spanned],
     open: usize,
     close: usize,
-) -> Option<Vec<String>> {
-    let mut names = Vec::new();
+) -> Option<Vec<TemplateParameter>> {
+    let mut parameters = Vec::<TemplateParameter>::new();
     let mut at = open + 1;
     while at < close {
-        if !is_ident(source.get(at), "class") && !is_ident(source.get(at), "typename") {
-            return None;
-        }
-        let Some((Token::Ident(name), _)) = source.get(at + 1) else {
+        let word = |offset: usize, word: &str| is_ident(source.get(at + offset), word);
+        let (value, kind) = if word(0, "class") || word(0, "typename") || word(0, "size_t") {
+            (word(0, "size_t"), 1)
+        } else if word(0, "unsigned") && word(1, "long") {
+            (true, 2)
+        } else if word(0, "std")
+            && source.get(at + 1).map(|(token, _)| token) == Some(&Token::ColonColon)
+            && word(2, "size_t")
+        {
+            (true, 3)
+        } else {
             return None;
         };
-        if names.contains(name) {
+        at += kind;
+        let Some((Token::Ident(name), _)) = source.get(at) else {
+            return None;
+        };
+        if parameters.iter().any(|parameter| &parameter.name == name) {
             return None;
         }
-        names.push(name.clone());
-        at += 2;
+        parameters.push(TemplateParameter {
+            name: name.clone(),
+            value,
+        });
+        at += 1;
         if at < close {
             if source[at].0 != Token::Comma {
                 return None;
@@ -193,44 +295,279 @@ pub(super) fn template_parameters(
             at += 1;
         }
     }
-    (!names.is_empty()).then_some(names)
+    (!parameters.is_empty()).then_some(parameters)
 }
 
 /// The instance block of the generic method block at `start` at
 /// `arguments`: `extern` and its head and clauses with each type parameter
-/// spelled as its argument, `unsigned long` as two words.
-fn instance(source: &[Spanned], start: usize, block: &Block, arguments: &[String]) -> Vec<Spanned> {
+/// spelled as its argument, `unsigned long` as two words and `std::byte`
+/// as a path, each value parameter as its `uint64` literal, and each
+/// parameter renamed to the instance's `parameters`.
+fn instance(
+    source: &[Spanned],
+    start: usize,
+    block: &Block,
+    arguments: &[String],
+    parameters: &[String],
+) -> Result<Vec<Spanned>, ClickError> {
     let position = source[start].1.clone();
-    let substitution = block
-        .names
+    let mut substitution = BTreeMap::new();
+    let mut values = BTreeMap::new();
+    for (parameter, argument) in block.names.iter().zip(arguments) {
+        if !parameter.value {
+            substitution.insert(&parameter.name, argument);
+            continue;
+        }
+        let value = argument.parse::<u64>().map_err(|_| {
+            error_at(
+                &position,
+                format!(
+                    "the instance's argument `{argument}` for `{}` is not an extent",
+                    parameter.name
+                ),
+            )
+        })?;
+        // Clang prints an extent in a template argument list as a number.
+        let (printed, _) = tokenizer::tokenize(argument, None)?;
+        values.insert(parameter.name.as_str(), (value, printed));
+    }
+    // The indices inside a template argument list, `Buf<T, N>`, where a
+    // value is written as Clang prints it.
+    let plain = source[..=block.clauses_end]
         .iter()
-        .zip(arguments)
-        .collect::<BTreeMap<_, _>>();
-    let mut tokens = vec![(Token::Ident("extern".into()), position)];
+        .map(|(token, _)| token.clone())
+        .collect::<Vec<_>>();
+    let mut in_arguments = BTreeSet::new();
+    if !values.is_empty() {
+        for at in block.head_start..block.clauses_end {
+            if matches!(plain[at], Token::Ident(_))
+                && plain[at + 1] == Token::LessThan
+                && let Some((_, end)) =
+                    super::cpp_syntax::template_arguments_at(&plain, at + 1, true)
+            {
+                in_arguments.extend(at + 2..end);
+            }
+        }
+    }
+    // A named instance parameter supplies its spelling. An unnamed external
+    // parameter takes the written contract's name when its head is checked.
+    let renaming = if block.parameters.len() == parameters.len() {
+        block
+            .parameters
+            .iter()
+            .zip(parameters)
+            .filter_map(|(generic, instance)| {
+                generic
+                    .as_ref()
+                    .filter(|generic| !instance.is_empty() && *generic != instance)
+                    .map(|generic| (generic.as_str(), instance.as_str()))
+            })
+            .collect::<BTreeMap<_, _>>()
+    } else {
+        BTreeMap::new()
+    };
+    let mut tokens = vec![(Token::Ident("extern".into()), position.clone())];
     // A pure virtual method's generic block is already `extern`.
     let head_start =
         block.head_start + usize::from(is_ident(source.get(block.head_start), "extern"));
-    for (token, position) in &source[head_start..=block.clauses_end] {
+    for (at, (token, position)) in source
+        .iter()
+        .enumerate()
+        .take(block.clauses_end + 1)
+        .skip(head_start)
+    {
+        // A member or path segment of a parameter's spelling is not the
+        // parameter.
+        let member = matches!(
+            source.get(at.wrapping_sub(1)).map(|(token, _)| token),
+            Some(Token::Dot | Token::Arrow | Token::ColonColon)
+        );
         match token {
-            Token::Ident(word) if substitution.contains_key(word) => {
-                for part in substitution[word].split_whitespace() {
-                    tokens.push((Token::Ident(part.to_string()), position.clone()));
+            Token::Ident(word) if !member && values.contains_key(word.as_str()) => {
+                let (value, printed) = &values[word.as_str()];
+                if in_arguments.contains(&at) {
+                    tokens.extend(
+                        printed
+                            .iter()
+                            .map(|token| (token.clone(), position.clone())),
+                    );
+                } else {
+                    tokens.push((Token::UInt64Number(*value), position.clone()));
                 }
+            }
+            Token::Ident(word) if substitution.contains_key(word) => {
+                for (index, part) in substitution[word].split("::").enumerate() {
+                    if index > 0 {
+                        tokens.push((Token::ColonColon, position.clone()));
+                    }
+                    for word in part.split_whitespace() {
+                        tokens.push((Token::Ident(word.to_string()), position.clone()));
+                    }
+                }
+            }
+            Token::Ident(word) if !member && renaming.contains_key(word.as_str()) => {
+                tokens.push((
+                    Token::Ident(renaming[word.as_str()].into()),
+                    position.clone(),
+                ));
+            }
+            Token::Ident(word)
+                if !member
+                    && renaming.values().any(|name| name == word)
+                    && !renaming.contains_key(word.as_str()) =>
+            {
+                return Err(error_at(
+                    position,
+                    format!(
+                        "the instance names a parameter `{word}`, which the generic method's \
+                         contract already uses; rename that parameter in the contract"
+                    ),
+                ));
             }
             token => tokens.push((token.clone(), position.clone())),
         }
     }
-    tokens
+    Ok(tokens)
 }
 
-/// The type arguments of the class template instance whose method
-/// `instance` is, `["int"]` for `Cell<int>::set`, as Clang prints them.
+/// The template arguments of a generic instance, as Clang prints them: of
+/// the class template instance whose method `instance` is, `["int"]` for
+/// `Cell<int>::set`, or of a function template instance outside a class,
+/// `["int", "18446744073709551615"]` for
+/// `std::as_writable_bytes<int, 18446744073709551615>`.
 pub(super) fn instance_arguments(instance: &str) -> Option<Vec<String>> {
     let display = crate::languages::cpp::names::cpp_display_name(instance)?;
-    let (record, _) = display.rsplit_once("::")?;
-    let open = record.find('<')?;
-    let inner = record.get(open + 1..record.len().checked_sub(1)?)?;
-    record
-        .ends_with('>')
-        .then(|| inner.split(", ").map(str::to_string).collect::<Vec<_>>())
+    // The last `::` outside a template argument list separates the
+    // function's segment from its qualifier.
+    let mut depth = 0i32;
+    let mut split = None;
+    for (at, character) in display.char_indices() {
+        match character {
+            '<' => depth += 1,
+            '>' => depth -= 1,
+            ':' if depth == 0 && display[at..].starts_with("::") => split = Some(at),
+            _ => {}
+        }
+    }
+    let (qualifier, function) = match split {
+        Some(at) => (&display[..at], &display[at + 2..]),
+        None => ("", display.as_str()),
+    };
+    let arguments = |spelled: &str| {
+        let open = spelled.find('<')?;
+        let inner = spelled.get(open + 1..spelled.len().checked_sub(1)?)?;
+        spelled
+            .ends_with('>')
+            .then(|| inner.split(", ").map(str::to_string).collect::<Vec<_>>())
+    };
+    arguments(qualifier).or_else(|| arguments(function))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn expand(source: &str, generic: &[&str], arguments: &[&str], parameters: &[&str]) -> String {
+        let (tokens, positions) = tokenizer::tokenize(source, None).unwrap();
+        let generic_name = crate::languages::cpp::names::path_name(generic);
+        // The instance's receiver is `const` when the source's last head is.
+        let constant = source
+            .rsplit("template<")
+            .next()
+            .is_some_and(|head| head.split('{').next().unwrap().ends_with(") const "));
+        let instances = BTreeMap::from([(
+            generic_name,
+            BTreeMap::from([(
+                (
+                    constant,
+                    arguments.iter().map(|a| a.to_string()).collect::<Vec<_>>(),
+                ),
+                parameters.iter().map(|p| p.to_string()).collect::<Vec<_>>(),
+            )]),
+        )]);
+        let (tokens, _, written) = expand_generic_methods(tokens, positions, &instances).unwrap();
+        let start = *written.iter().next().unwrap();
+        tokens[start..]
+            .iter()
+            .map(|token| match token {
+                Token::Ident(word) => word.clone(),
+                token => token.describe(),
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    // An instance's parameters take its own names by position, and a
+    // member of the same spelling keeps its name; `std::byte` is written
+    // as a path.
+    #[test]
+    fn an_instance_takes_its_parameter_names_and_spells_its_arguments() {
+        let written = expand(
+            "template<class T> void Cell<T>::set(T v) { ensures this->v == v; }",
+            &["Cell<T>", "set"],
+            &["std::byte"],
+            &["__value"],
+        );
+        assert_eq!(
+            written,
+            "extern void Cell `<` std `::` byte `>` `::` set `(` std `::` byte __value `)` `{` \
+             ensures this `->` v `==` __value `;` `}`"
+        );
+    }
+
+    // A value parameter is an extent: a `uint64` literal in the contract,
+    // and a number as Clang prints it in the instance's path.
+    #[test]
+    fn an_instance_writes_an_extent_as_a_literal() {
+        let written = expand(
+            "template<class T, unsigned long N> unsigned long Buf<T, N>::get(unsigned long i) \
+             const { requires i < N; ensures result == N * sizeof(T); }",
+            &["Buf<T, N>", "get"],
+            &["int", "4"],
+            &["i"],
+        );
+        assert_eq!(
+            written,
+            "extern unsigned long Buf `<` int `,` number `4` `>` `::` get `(` unsigned long i \
+             `)` const `{` requires i `<` uint64 number `4u64` `;` ensures result `==` \
+             uint64 number `4u64` `*` sizeof `(` int `)` `;` `}`"
+        );
+    }
+
+    // Overloads of a method are told apart by their receiver's constness:
+    // a `const` instance is written from the `const` head.
+    #[test]
+    fn a_const_instance_is_written_from_the_const_overload() {
+        let written = expand(
+            "template<class T> T& Box<T>::get() { ensures &result == &this->v; } \
+             template<class T> const T& Box<T>::get() const { ensures &result == &this->v; }",
+            &["Box<T>", "get"],
+            &["int"],
+            &[],
+        );
+        assert_eq!(
+            written,
+            "extern const int `&` Box `<` int `>` `::` get `(` `)` const `{` ensures `&` result \
+             `==` `&` this `->` v `;` `}`"
+        );
+    }
+
+    // A function template outside a class is instantiated at the arguments
+    // its own segment names, a class template's method at its class's.
+    #[test]
+    fn instance_arguments_are_the_class_or_else_the_function_template_arguments() {
+        let name = |path: &[&str]| crate::languages::cpp::names::path_name(path);
+        assert_eq!(
+            instance_arguments(&name(&["std", "span<std::byte>", "size"])),
+            Some(vec!["std::byte".to_string()])
+        );
+        assert_eq!(
+            instance_arguments(&name(&[
+                "std",
+                "as_writable_bytes<int, 18446744073709551615>"
+            ])),
+            Some(vec!["int".to_string(), "18446744073709551615".to_string()])
+        );
+        assert_eq!(instance_arguments(&name(&["std", "swap"])), None);
+    }
 }

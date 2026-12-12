@@ -36,20 +36,19 @@ extern int32 read_cell(int32* p) {
 
 int32 run() { ensures result == 0; } by {
     step(); step();
-    branch { execute(); simp(); } else {}
+    branch { true => { step_until(function.exit); close(); } false => {} }
     step();
     fold(authority(cell(p)));
     let first = fold(cell(p), { model: List<int32>::Cons(7, List<int32>::Nil) });
-    unfold(population(p));
+    reveal(population(p));
     have population(p) == List<int32>::Cons(1, List<int32>::Nil);
     step(read_cell, { member: first });
-    unfold(population(p));
+    reveal(population(p));
     have population(p) == List<int32>::Cons(1, List<int32>::Nil);
     have first.model == List<int32>::Cons(7, List<int32>::Nil);
     have count(cell(p)) == 1;
     unfold(first);
     unfold(authority(cell(p)));
-    execute(); simp();
 }
 ```
 

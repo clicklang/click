@@ -2,7 +2,7 @@
 
 This checks that execution proofs retain source-region identity after entering a
 C branch. The then arm advances across a verified loop and records its labeled
-exit snapshot; the else arm executes an ordinary assignment. Both continue at
+exit state; the else arm executes an ordinary assignment. Both continue at
 the common return.
 
 ```c filename=step_loop_inside_branch.c
@@ -26,22 +26,23 @@ int32 branch_count_to_one(int32 flag, int32 i) {
     requires flag != 0;
 
     ensures result == 1
-        and at(statement(1).exit, i) == 1
-        and at(statement(4).entry, i) == 1;
+        and at(region(1).exit, i) == 1
+        and at(region(4).entry, i) == 1;
 } by {
     have flag != 0 by {
-        assumption();
+        close();
     }
     step();
     have i == 1 by {
-        assumption();
+        close();
     }
-    loop as count {
+    loop count {
+        decreases 0;
         invariant i == 1;
     }
     have at(count.exit, i) == 1;
     step();
-    simp();
+    close();
 }
 ```
 

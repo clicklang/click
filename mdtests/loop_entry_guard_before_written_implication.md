@@ -34,22 +34,27 @@ int32 loop_entry_guard_before_written_implication(int32 p[3]) {
 
         initialize by {
             have i >= 0 and i <= 3 by {
-                both {
-                    normalize();
-                } and {
-                    normalize();
+                all {
+                    i >= 0 => {
+                        close();
+                    }
+                    i <= 3 => {
+                        close();
+                    }
                 }
             }
             have forall (k: int32) { 0 <= k and k < i implies p[k] == p[k] } by {
-                intro();
-                intro();
-                normalize();
+                intro() {
+                    intro() {
+                        close();
+                    }
+                }
             }
         }
-        preserve by simp();
+        maintain by close();
     }
     step();
-    simp();
+    close();
 }
 ```
 

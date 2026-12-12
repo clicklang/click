@@ -3,18 +3,15 @@ use crate::kernel::functions::{
     representation_copy_cell_moves, transfer_representation_copy_cells,
 };
 
-fn heap_pointer(block: &str) -> Pointer {
-    Pointer {
-        block: PointerBlock::from(block),
-        offset: PointerOffsetTerm::Constant(0),
-    }
+fn heap_pointer(block: &str) -> Address {
+    Address::new(AddressBase::from(block), AddressOffset::constant(0))
 }
 
-fn copy_arguments(destination: &Pointer, source: &Pointer, bytes: u32) -> Vec<CValue> {
+fn copy_arguments(destination: &Address, source: &Address, bytes: u32) -> Vec<ProgramValue> {
     vec![
-        CValue::typed_pointer(destination.clone(), CType::UInt8Pointer),
-        CValue::typed_pointer(source.clone(), CType::UInt8Pointer),
-        CValue::Int32(Bitvector32Term::Constant(bytes)),
+        ProgramValue::typed_pointer(destination.clone(), ProgramType::UInt8Pointer),
+        ProgramValue::typed_pointer(source.clone(), ProgramType::UInt8Pointer),
+        crate::kernel::test_terms::int32_literal_value(bytes),
     ]
 }
 
@@ -30,18 +27,25 @@ fn effect() -> RepresentationCopyEffect {
 fn representation_copy_transfers_a_fully_covered_cell() {
     let source = heap_pointer("copy-source");
     let destination = heap_pointer("copy-destination");
-    let entry = CMemory::new().store(source.clone(), CValue::UInt32(Bitvector32Term::Constant(7)));
+    let entry = SymbolicMemory::new().store(
+        source.clone(),
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+            OldMachineTerm::constant(7),
+        )),
+    );
 
     let result = transfer_representation_copy_cells(
         &entry,
         &copy_arguments(&destination, &source, 4),
-        CMemory::new(),
+        SymbolicMemory::new(),
         effect(),
     );
 
     assert_eq!(
         result.known_value(&destination),
-        Some(CValue::UInt32(Bitvector32Term::Constant(7)))
+        Some(ProgramValue::UInt32(
+            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::constant(7))
+        ))
     );
 }
 
@@ -49,12 +53,17 @@ fn representation_copy_transfers_a_fully_covered_cell() {
 fn representation_copy_leaves_a_split_cell_unestablished() {
     let source = heap_pointer("split-source");
     let destination = heap_pointer("split-destination");
-    let entry = CMemory::new().store(source.clone(), CValue::UInt32(Bitvector32Term::Constant(7)));
+    let entry = SymbolicMemory::new().store(
+        source.clone(),
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+            OldMachineTerm::constant(7),
+        )),
+    );
 
     let result = transfer_representation_copy_cells(
         &entry,
         &copy_arguments(&destination, &source, 2),
-        CMemory::new(),
+        SymbolicMemory::new(),
         effect(),
     );
 
@@ -67,27 +76,29 @@ fn representation_copy_leaves_an_untyped_source_unestablished() {
     let destination = heap_pointer("untyped-destination");
 
     let result = transfer_representation_copy_cells(
-        &CMemory::new(),
+        &SymbolicMemory::new(),
         &copy_arguments(&destination, &source, 4),
-        CMemory::new(),
+        SymbolicMemory::new(),
         effect(),
     );
 
     assert_eq!(result.known_value(&destination), None);
 }
 
-fn cell(block: &str, index: u32) -> Pointer {
-    Pointer {
-        block: PointerBlock::from(block),
-        offset: PointerOffsetTerm::Constant(4 * i64::from(index)),
-    }
+fn cell(block: &str, index: u32) -> Address {
+    Address::new(
+        AddressBase::from(block),
+        AddressOffset::constant(4 * i64::from(index)),
+    )
 }
 
-fn cell_value(index: u32) -> CValue {
-    CValue::UInt32(Bitvector32Term::Constant(index))
+fn cell_value(index: u32) -> ProgramValue {
+    ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+        OldMachineTerm::constant(index),
+    ))
 }
 
-fn source_with_cells(memory: CMemory, block: &str, cells: u32) -> CMemory {
+fn source_with_cells(memory: SymbolicMemory, block: &str, cells: u32) -> SymbolicMemory {
     (0..cells).fold(memory, |memory, index| {
         memory.store(cell(block, index), cell_value(index))
     })
@@ -97,12 +108,12 @@ fn source_with_cells(memory: CMemory, block: &str, cells: u32) -> CMemory {
 /// checks that the complete transfer plants every copied cell.
 ///
 /// The lookup is the transfer's own work. Planting each result is an ordinary
-/// `CMemory::store`, whose cost belongs to the store primitive and has its
+/// `SymbolicMemory::store`, whose cost belongs to the store primitive and has its
 /// own regressions in `memory_scaling_tests`; the whole transfer's work is
 /// reported in the failure messages.
 fn copy_lookup_work(
-    entry: &CMemory,
-    memory: &CMemory,
+    entry: &SymbolicMemory,
+    memory: &SymbolicMemory,
     source: &str,
     destination: &str,
     cells: u32,

@@ -19,31 +19,28 @@ verifying "r.c";
 int32 count() {
     ensures result == result;
 } by {
-    execute_until(loop(0));
+    step_until(loop(0).entry);
     loop {
         decreases 3 - i;
         invariant i >= 0 and i <= 3;
-        preserve by {
+        maintain by {
             mark outer_head;
-            have at(outer_head, i) < 3 by { simp(); }
-            execute_until(loop(1));
+            have at(outer_head, i) < 3 by { close(); }
+            step_until(loop(1).entry);
             loop {
                 decreases 2 - j;
                 invariant j >= 0 and j <= 2;
                 invariant i >= 0 and i <= 3;
-                preserve by {
+                maintain by {
                     mark inner_head;
-                    have at(outer_head, i) < 3 by { assumption(); }
-                    execute_until(back_edge());
-                    close_invariants();
+                    have at(outer_head, i) < 3 by { close(); }
+                    step_until(loop.back_edge);
                 }
             }
-            have at(inner_head, j) <= 2 by { simp(); }
-            execute_until(back_edge());
-            close_invariants();
+            have at(inner_head, j) <= 2 by { close(); }
+            step_until(loop.back_edge);
         }
     }
-    execute(); simp();
 }
 ```
 

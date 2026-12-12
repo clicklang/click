@@ -41,9 +41,9 @@ int32* same(int32* p) {
     ensures result == p;
 } by {
     unfold(allocated(p));
-    execute();
+    step_until(function.exit);
     fold(allocated(result));
-    simp();
+    close();
 }
 
 int32 twice(int32* p, int32 flag) {
@@ -53,18 +53,22 @@ int32 twice(int32* p, int32 flag) {
     step();
     branch ensuring {
         owns allocated(s);
-    } then {
-        step();
-    } else {
-        step();
-        unfold(allocated(p));
-        fold(allocated(s));
+    } {
+        true => {
+            step();
+            step();
+        }
+        false => {
+            step();
+            unfold(allocated(p));
+            fold(allocated(s));
+        }
     }
     unfold(allocated(s));
     step();
     step();
     step();
-    simp();
+    close();
 }
 ```
 

@@ -65,18 +65,17 @@ void walk(struct tree_node* root, struct tree_node* other) {
         decreases t;
         invariant t.model != HeapTree::Empty;
 
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             match t.model {
-                HeapTree::Empty => { contradiction(t.model == HeapTree::Empty); },
+                HeapTree::Empty => { close(); },
                 HeapTree::Node(identity, value, left_model, right_model) => {
                     step();
-                    close_invariants();
                 },
             }
         }
     }
-    simp();
+    close();
 }
 ```
 

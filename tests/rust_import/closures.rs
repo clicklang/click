@@ -8,17 +8,18 @@ fn closure_project() -> Project {
     p
 }
 
-// A closure that captures nothing is verified under its rustc name,
-// `caller::{closure#0}`, and a caller passing it for a `fn` pointer must
+// A closure that captures nothing is verified at its written expression,
+// and a caller passing it for a `fn` pointer must
 // show it meets the contract the callee requires of the pointer.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.6s in the parallel gate"]
 fn charon_closures_passed_for_a_function_pointer_meet_its_named_contract() {
     let p = closure_project();
     let prepared = p.prepared().unwrap();
-    C0VerificationSession::new_program_prepared(SIDECAR, &prepared)
+    ProgramVerificationSession::new_program_prepared(SIDECAR, &prepared)
         .unwrap_or_else(|error| panic!("{error:?}"));
-    let caller_closure = "fn closures::caller::{closure#0}(y: i32) -> i32 {\n    requires 0 <= y and y <= 1000;\n    ensures result == y + y;\n} by { execute(); simp(); }\n";
+    let caller_closure = "fn closures::caller.statement(0).call(0).argument(0)(y: i32) -> i32 {\n    requires 0 <= y and y <= 1000;\n    ensures result == y + y;\n}\n";
     assert!(SIDECAR.contains(caller_closure));
     // Keep the original full positive check. Select complete function
     // proofs for local failures; declaration/interface boundary cases
@@ -31,22 +32,22 @@ fn charon_closures_passed_for_a_function_pointer_meet_its_named_contract() {
             "does not satisfy named contract `Doubling`",
         ),
         (
-            Some("fn closures::choose::{closure#1}("),
+            Some("fn closures::choose.statement(0).statement(1).call(0).argument(0)("),
             "    ensures result == z + z;",
             "    ensures result == z + z + 1;".to_string(),
-            "failed for `__rust_q_I8_closures_I6_choose_K1.ensures_0`",
+            "(in closures::choose.statement(0).statement(1).call(0).argument(0))`",
         ),
         (
             Some("fn closures::caller("),
             caller_closure,
             String::new(),
-            "is missing prerequisite (precondition clause 1 of",
+            "requires an explicit prerequisite proof (precondition clause 1 of",
         ),
         (
             None,
-            "fn closures::choose::{closure#1}(z: i32)",
-            "fn closures::choose::{closure#2}(z: i32)".to_string(),
-            "choose_K2` is not defined by any `verifying` source",
+            "fn closures::choose.statement(0).statement(1).call(0).argument(0)(z: i32)",
+            "fn closures::choose.statement(0).statement(2).call(0).argument(0)(z: i32)".to_string(),
+            "choose.statement(0).statement(2).call(0).argument(0)` is not defined by any `verifying` source",
         ),
     ] {
         let invalid = SIDECAR.replace(before, &after);
@@ -55,28 +56,30 @@ fn charon_closures_passed_for_a_function_pointer_meet_its_named_contract() {
             verify_rust_proof_after(&invalid, &prepared, head)
                 .expect_err("a closure without the contract its use needs must fail")
         } else {
-            C0VerificationSession::new_program_prepared(&invalid, &prepared)
+            ProgramVerificationSession::new_program_prepared(&invalid, &prepared)
                 .err()
                 .expect("a closure without the contract its use needs must fail")
         };
         let rendered = format!("{error:?} {error}");
+        let rendered = click::languages::display_source_names(&rendered);
         assert!(rendered.contains(expected), "{rendered}");
     }
 }
 
+#[cfg(not(feature = "fast-gate"))]
 #[test]
 #[ignore = "nightly: 4.8s in the parallel gate"]
 fn charon_closure_tools_recheck_expanded_certificates() {
     let p = closure_project();
-    for command in ["profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
     for claim in [
-        "__rust_q_I8_closures_I6_caller_K0.contract",
-        "__rust_q_I8_closures_I6_choose_K1.contract",
-        "__rust_q_I8_closures_I6_choose.contract",
+        "    requires 0 <= y and y <= 1000;\n    ‸ensures result == y + y;\n}\n\nfn closures::caller(",
+        "ensures result == z + z;",
+        "fn closures::choose(by_sum: bool, x: i32) -> i32 {\n    requires 0 <= x and x <= 1000;\n    ‸ensures result == x + x;",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
 }

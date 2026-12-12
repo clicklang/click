@@ -11,8 +11,14 @@ click timing: started tactic example.contract 2 execute class smart statement 4 
 click timing: started tactic example.contract 2 step class simple statement 4 source 5
 click timing: tactic example.contract 2 step class simple statement 4 source 5 1.250000s
 "#;
-    let profile = parse_profile("sample", output, Thresholds::default(), true)
-        .expect("the current timing format should parse");
+    let profile = parse_profile(
+        "sample",
+        output,
+        &ClaimOwners::new(),
+        Thresholds::default(),
+        true,
+    )
+    .expect("the current timing format should parse");
     assert_eq!(profile.slow_steps.len(), 1);
     assert_eq!(profile.slow_steps[0].key.tactic_name, "step");
     assert_eq!(profile.slow_steps[0].key.category, TacticCategory::Simple);
@@ -48,7 +54,14 @@ fn structured_timeout_attributes_interrupted_phase_and_preserves_completed_work(
         },
         VerificationEvent::DeadlineExceeded(ActiveVerificationWork::Phase("certification")),
     ];
-    let mut profile = profile_from_events("sample", &events, Thresholds::default(), true).unwrap();
+    let mut profile = profile_from_events(
+        "sample",
+        &events,
+        &ClaimOwners::new(),
+        Thresholds::default(),
+        true,
+    )
+    .unwrap();
     finish_time_accounting(&mut profile, Duration::from_secs(5));
 
     assert_eq!(profile.accounting.simple, Duration::from_millis(10));
@@ -76,7 +89,7 @@ fn structured_work_exhaustion_attributes_the_active_tactic() {
         source_tactic_path: None,
         claim: "sample.contract".to_string(),
         tactic_index: 3,
-        tactic_name: "simp".to_string(),
+        tactic_name: "solve".to_string(),
         class: "smart".to_string(),
         statement_index: 2,
         source_index: 3,
@@ -92,14 +105,21 @@ fn structured_work_exhaustion_attributes_the_active_tactic() {
         VerificationEvent::TacticFailed(tactic),
     ];
 
-    let profile = profile_from_events("sample", &events, Thresholds::default(), true).unwrap();
+    let profile = profile_from_events(
+        "sample",
+        &events,
+        &ClaimOwners::new(),
+        Thresholds::default(),
+        true,
+    )
+    .unwrap();
     let InterruptedWork::Tactic(interrupted) = profile
         .interrupted
         .expect("work exhaustion should identify an interrupted tactic")
     else {
         panic!("work exhaustion should not be classified as a phase or driver timeout");
     };
-    assert_eq!(interrupted.tactic_name, "simp");
+    assert_eq!(interrupted.tactic_name, "solve");
     assert_eq!(interrupted.category, TacticCategory::Smart);
 }
 
@@ -119,8 +139,14 @@ click timing: claim paths example_function prepared 12 in 0.030000s
 click timing: claim example_function Ensure(4) 0.012000s
 click timing: tactic example.contract 0 execute class smart statement 1 source 2 3.000000s
 "#;
-    let profile = parse_profile("sample", output, Thresholds::default(), false)
-        .expect("the current timing format should parse");
+    let profile = parse_profile(
+        "sample",
+        output,
+        &ClaimOwners::new(),
+        Thresholds::default(),
+        false,
+    )
+    .expect("the current timing format should parse");
 
     assert_eq!(profile.slow_steps.len(), 1);
     assert_eq!(profile.slow_steps[0].key.tactic_name, "execute");
@@ -144,8 +170,8 @@ fn accounting_splits_the_run_into_exclusive_class_time() {
     let output = r#"
 click timing: source examples/sample.click
 click timing: started tactic example.contract 0 have class control statement 1 source 0
-click timing: started tactic example.contract 1 simp class smart statement 1 source 1
-click timing: tactic example.contract 1 simp class smart statement 1 source 1 3.000000s
+click timing: started tactic example.contract 1 solve class smart statement 1 source 1
+click timing: tactic example.contract 1 solve class smart statement 1 source 1 3.000000s
 click timing: started tactic example.contract 2 close_invariants class simple statement 1 source 2
 click timing: tactic example.contract 2 close_invariants class simple statement 1 source 2 4.000000s
 click timing: tactic example.contract 0 have class control statement 1 source 0 8.000000s
@@ -153,8 +179,14 @@ click timing: contract execution example_function 1.000000s
 click timing: contract claims example_function 0.500000s
 click timing: function example_function 12.000s
 "#;
-    let profile = parse_profile("sample", output, Thresholds::default(), false)
-        .expect("the current timing format should parse");
+    let profile = parse_profile(
+        "sample",
+        output,
+        &ClaimOwners::new(),
+        Thresholds::default(),
+        false,
+    )
+    .expect("the current timing format should parse");
 
     assert!(
         profile.unknown_timing.is_empty(),
@@ -196,28 +228,67 @@ click timing: function example_function 12.000s
     assert!(report.contains("12.000s total"), "{report}");
 }
 
+/// Owners for claims of `examples/sample.click`, as the profiler reads them
+/// from the source.
+fn sample_owners(claims: &[(&str, &str)]) -> ClaimOwners {
+    claims
+        .iter()
+        .map(|(claim, owner)| {
+            (
+                (PathBuf::from("examples/sample.click"), claim.to_string()),
+                owner.to_string(),
+            )
+        })
+        .collect()
+}
+
+/// A step is attributed to the declaration that owns its claim, which a
+/// claim's position does not name.
+#[test]
+fn attribution_names_the_claim_owner_not_the_file() {
+    let output = r#"
+click timing: source examples/sample.click
+click timing: tactic sample.click:2:5 0 step class simple statement 1 source 0 2.000000s
+click timing: function alpha 2.000000s
+"#;
+    let owners = sample_owners(&[("sample.click:2:5", "alpha")]);
+    let profile = parse_profile("sample", output, &owners, Thresholds::default(), false).unwrap();
+    assert_eq!(
+        profile.attribution.keys().collect::<Vec<_>>(),
+        ["alpha"],
+        "{:?}",
+        profile.attribution
+    );
+    assert!(
+        profile.attribution["alpha"]
+            .claims
+            .contains_key("sample.click:2:5")
+    );
+}
+
 #[test]
 fn function_and_claim_attribution_reconciles_exclusive_time_once() {
     let output = r#"
 click timing: source examples/sample.click
-click timing: started tactic alpha.ensures_0 0 have class control statement 1 source 0
-click timing: started tactic alpha.ensures_0 1 simp class smart statement 1 source 1
-click timing: tactic alpha.ensures_0 1 simp class smart statement 1 source 1 3.000000s
-click timing: started tactic alpha.ensures_0 2 close_invariants class simple statement 1 source 2
-click timing: tactic alpha.ensures_0 2 close_invariants class simple statement 1 source 2 4.000000s
-click timing: tactic alpha.ensures_0 0 have class control statement 1 source 0 8.000000s
+click timing: started tactic sample.click:2:5 0 have class control statement 1 source 0
+click timing: started tactic sample.click:2:5 1 solve class smart statement 1 source 1
+click timing: tactic sample.click:2:5 1 solve class smart statement 1 source 1 3.000000s
+click timing: started tactic sample.click:2:5 2 close_invariants class simple statement 1 source 2
+click timing: tactic sample.click:2:5 2 close_invariants class simple statement 1 source 2 4.000000s
+click timing: tactic sample.click:2:5 0 have class control statement 1 source 0 8.000000s
 click timing: contract execution alpha 1.000000s
 click timing: claim paths alpha prepared 2 in 0.250000s
 click timing: claim alpha Ensure(0) 0.500000s
 click timing: contract claims alpha 1.000000s
 click timing: function alpha 12.000000s
-click timing: tactic beta.ensures_0 0 step class simple statement 1 source 0 2.000000s
+click timing: tactic sample.click:7:5 0 step class simple statement 1 source 0 2.000000s
 click timing: contract execution beta 0.500000s
 click timing: claim beta Ensure(0) 0.250000s
 click timing: contract claims beta 0.500000s
 click timing: function beta 4.000000s
 "#;
-    let profile = parse_profile("sample", output, Thresholds::default(), false).unwrap();
+    let owners = sample_owners(&[("sample.click:2:5", "alpha"), ("sample.click:7:5", "beta")]);
+    let profile = parse_profile("sample", output, &owners, Thresholds::default(), false).unwrap();
 
     for function in profile.attribution.values() {
         assert_eq!(
@@ -254,14 +325,16 @@ click timing: function beta 4.000000s
 fn profile_distinguishes_one_smart_site_from_two_dynamic_attempts() {
     let output = r#"
 click timing: source examples/sample.click
-click timing: tactic alpha.ensures_0 0 simp class smart statement 1 source 0 0.010000s
-click timing: tactic alpha.ensures_0 0 simp class smart statement 1 source 0 0.020000s
+click timing: tactic sample.click:2:5 0 solve class smart statement 1 source 0 0.010000s
+click timing: tactic sample.click:2:5 0 solve class smart statement 1 source 0 0.020000s
 click timing: function alpha 0.030000s
 "#;
-    let mut profile = parse_profile("sample", output, Thresholds::default(), false).unwrap();
+    let owners = sample_owners(&[("sample.click:2:5", "alpha")]);
+    let mut profile =
+        parse_profile("sample", output, &owners, Thresholds::default(), false).unwrap();
     profile.work.smart_source_sites = 1;
 
-    let claim = &profile.attribution["alpha"].claims["alpha.ensures_0"];
+    let claim = &profile.attribution["alpha"].claims["sample.click:2:5"];
     assert_eq!(claim.smart_sites.len(), 1);
     assert_eq!(claim.buckets.smart_attempts, 2);
     let report = render_profiles(&[profile], Thresholds::default(), DEFAULT_TIME_LIMIT);
@@ -282,16 +355,25 @@ click timing: function alpha 0.030000s
 fn function_residual_is_reported_as_verifier_core() {
     let output = r#"
 click timing: source examples/sample.click
-click timing: tactic example.contract 0 simp class smart statement 1 source 0 1.000000s
+click timing: tactic example.contract 0 solve class smart statement 1 source 0 0.050000s
 click timing: function example_function 20.000s
 "#;
-    let profile = parse_profile("sample", output, Thresholds::default(), false)
-        .expect("the current timing format should parse");
+    let profile = parse_profile(
+        "sample",
+        output,
+        &ClaimOwners::new(),
+        Thresholds::default(),
+        false,
+    )
+    .expect("the current timing format should parse");
     assert!(
         profile.slow_steps.is_empty(),
         "nothing here crosses a threshold; that is the point"
     );
-    assert_eq!(profile.accounting.verifier_core(), Duration::from_secs(19));
+    assert_eq!(
+        profile.accounting.verifier_core(),
+        Duration::from_millis(19_950)
+    );
     assert_eq!(profile.accounting.unattributed(), Duration::ZERO);
 
     let report = render_profiles(&[profile], Thresholds::default(), DEFAULT_TIME_LIMIT);
@@ -305,11 +387,17 @@ click timing: function example_function 20.000s
 fn a_failed_run_still_reports_its_class_split() {
     let output = r#"
 click timing: source examples/sample.click
-click timing: tactic example.contract 0 simp class smart statement 1 source 0 6.000000s
+click timing: tactic example.contract 0 solve class smart statement 1 source 0 6.000000s
 click timing: tactic example.contract 1 fold class simple statement 1 source 1 2.000000s
 "#;
-    let mut profile = parse_profile("sample", output, Thresholds::default(), false)
-        .expect("the current timing format should parse");
+    let mut profile = parse_profile(
+        "sample",
+        output,
+        &ClaimOwners::new(),
+        Thresholds::default(),
+        false,
+    )
+    .expect("the current timing format should parse");
     profile.verification_failure = Some("could not certify the claim".to_string());
     for step in &mut profile.slow_steps {
         step.key.position = Some(SourcePosition {
@@ -341,8 +429,14 @@ click timing: contract execution example_function 1.000000s
 click timing: contract claims example_function 1.000000s
 click timing: function example_function 2.200s
 "#;
-    let mut profile = parse_profile("sample", output, Thresholds::default(), false)
-        .expect("the current timing format should parse");
+    let mut profile = parse_profile(
+        "sample",
+        output,
+        &ClaimOwners::new(),
+        Thresholds::default(),
+        false,
+    )
+    .expect("the current timing format should parse");
     profile.accounting.wall_total = Duration::from_secs(4);
 
     assert_eq!(profile.accounting.frontend, Duration::from_millis(500));
@@ -377,8 +471,14 @@ click timing: source examples/sample.click
 click timing: phase frontend 0.700000s
 click timing: function example_function 0.700s
 "#;
-    let mut profile = parse_profile("sample", output, Thresholds::default(), false)
-        .expect("the current timing format should parse");
+    let mut profile = parse_profile(
+        "sample",
+        output,
+        &ClaimOwners::new(),
+        Thresholds::default(),
+        false,
+    )
+    .expect("the current timing format should parse");
     profile.accounting.wall_total = Duration::from_millis(1_700);
 
     assert_eq!(
@@ -400,8 +500,14 @@ fn drifted_accounting_timing_lines_are_a_loud_error() {
         "click timing: phase frontend eventually",
     ] {
         let output = format!("click timing: source examples/sample.click\n{drifted}\n");
-        let message = parse_profile("sample", &output, Thresholds::default(), false)
-            .expect_err(&format!("drifted line should be loud: {drifted}"));
+        let message = parse_profile(
+            "sample",
+            &output,
+            &ClaimOwners::new(),
+            Thresholds::default(),
+            false,
+        )
+        .expect_err(&format!("drifted line should be loud: {drifted}"));
         assert!(message.contains("has drifted"), "{message}");
     }
 }
@@ -410,7 +516,14 @@ fn drifted_accounting_timing_lines_are_a_loud_error() {
 fn retired_internal_tactic_names_are_timing_protocol_drift() {
     let output = "click timing: source examples/sample.click\n\
 click timing: tactic example.contract 0 execute_step class smart statement 1 source 0 3.000000s\n";
-    let message = parse_profile("sample", output, Thresholds::default(), false).unwrap_err();
+    let message = parse_profile(
+        "sample",
+        output,
+        &ClaimOwners::new(),
+        Thresholds::default(),
+        false,
+    )
+    .unwrap_err();
     assert!(message.contains("timing format"), "{message}");
 }
 
@@ -425,10 +538,17 @@ click timing: source examples/sample.click
 click timing: tactic example.contract 7 close_invariants class simple statement 3 source 7 4.000000s
 click timing: function example_function 4.000s
 "#;
-    let mut profile = parse_profile("sample", output, Thresholds::default(), false)
-        .expect("the current timing format should parse");
+    let mut profile = parse_profile(
+        "sample",
+        output,
+        &ClaimOwners::new(),
+        Thresholds::default(),
+        false,
+    )
+    .expect("the current timing format should parse");
     profile.unresolved_positions.insert(
-        "`example.contract` has no source tactic occurrence 7".to_string(),
+        "`example.contract` has no written tactic 8; the step is one the verifier planned itself"
+            .to_string(),
         1,
     );
 
@@ -442,7 +562,14 @@ click timing: function example_function 4.000s
         report.contains("examples/sample.click (no source location)"),
         "{report}"
     );
-    assert!(report.contains("no source tactic occurrence 7"), "{report}");
+    assert!(
+        report.contains("no written tactic 8; the step is one the verifier planned itself"),
+        "{report}"
+    );
+    assert!(
+        report.contains("Any other reason means a written tactic was not found"),
+        "{report}"
+    );
     assert!(report.contains("4.000s"), "{report}");
 }
 
@@ -454,8 +581,14 @@ click timing: gadget alpha 1.000000s
 click timing: gadget beta 2.000000s
 click timing: widget 0.5s
 "#;
-    let profile = parse_profile("sample", output, Thresholds::default(), false)
-        .expect("unknown kinds are a warning, not a parse failure");
+    let profile = parse_profile(
+        "sample",
+        output,
+        &ClaimOwners::new(),
+        Thresholds::default(),
+        false,
+    )
+    .expect("unknown kinds are a warning, not a parse failure");
 
     assert_eq!(profile.unknown_timing.len(), 2);
     assert_eq!(profile.unknown_timing["gadget"].count, 2);
@@ -501,8 +634,14 @@ fn drifted_tactic_timing_lines_are_a_loud_error() {
         "click timing: source ",
     ] {
         let output = format!("click timing: source examples/sample.click\n{drifted}\n");
-        let message = parse_profile("sample", &output, Thresholds::default(), false)
-            .expect_err(&format!("drifted line should be loud: {drifted}"));
+        let message = parse_profile(
+            "sample",
+            &output,
+            &ClaimOwners::new(),
+            Thresholds::default(),
+            false,
+        )
+        .expect_err(&format!("drifted line should be loud: {drifted}"));
         assert!(message.contains("has drifted"), "{message}");
         assert!(message.contains(drifted.trim_end()), "{message}");
     }
@@ -512,8 +651,14 @@ fn drifted_tactic_timing_lines_are_a_loud_error() {
 fn finished_tactic_lines_tolerate_extra_whitespace_and_precision() {
     let output = "click timing: source examples/sample.click\n\
                       click timing:  tactic  example.contract 0 step class simple statement 1 source 2   0.75s  \n";
-    let profile = parse_profile("sample", output, Thresholds::default(), false)
-        .expect("whitespace variation is not format drift");
+    let profile = parse_profile(
+        "sample",
+        output,
+        &ClaimOwners::new(),
+        Thresholds::default(),
+        false,
+    )
+    .expect("whitespace variation is not format drift");
 
     assert_eq!(profile.slow_steps.len(), 1);
     assert_eq!(profile.slow_steps[0].elapsed, Duration::from_millis(750));
@@ -605,7 +750,7 @@ fn assert_report_names_claims(report: &str, project: &str, files: &str, claims: 
     );
     for claim in claims {
         assert!(
-            report.contains(&format!("CLAIM    {claim}.contract")),
+            report.contains(&format!("CLAIM    {claim} ")),
             "`{project}` should name claim `{claim}`:\n{report}"
         );
     }
@@ -618,11 +763,16 @@ fn assert_report_names_claims(report: &str, project: &str, files: &str, claims: 
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn project_and_examples_directories_profile_every_sidecar() {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let numeric_claims = ["json_object_get_double", "json_object_scale_double"];
+    // A named clause is reported at its `ensures`; an implicit contract at
+    // the closing brace of its function.
+    let numeric_claims = [
+        "json_object_double.click:6:5",
+        "json_object_scale_double.click:10:1",
+    ];
     let refcount_claims = [
-        "json_object_get_ref_count",
-        "json_object_inc_ref_count",
-        "json_object_set_ref_count",
+        "json_object_ref_count.click:5:5",
+        "json_object_inc_ref_count.click:8:1",
+        "json_object_set_ref_count.click:7:1",
     ];
 
     let (targets, profiles, report) = profile_report(&manifest.join("examples/jsonc-refcount"));
@@ -684,46 +834,91 @@ fn project_and_examples_directories_profile_every_sidecar() {
     );
 }
 
-/// `--work-limit` is `click verify`'s whole-run budget, which each sidecar
-/// spends on its own, so a project `click verify` accepts can be profiled.
-/// Once the process has parsed the prelude, each of `jsonc-refcount`'s three
-/// sidecars costs about 2,500 units, so 5,000 fits each sidecar but not the
-/// project, and 1,000 fits none.
+/// Each sidecar gets its own whole-run budget. Derive the limit from tiny
+/// fixtures rather than pinning the cost of a changing example proof.
 #[test]
 fn each_sidecar_spends_its_own_work_budget() {
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let targets = profile_targets(&manifest.join("examples/jsonc-refcount"))
-        .expect("the project should select its sidecars");
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let mut sidecars = Vec::new();
+    for index in 0..4 {
+        let name = format!("identity{index}");
+        fs::write(
+            root.join(format!("{name}.c")),
+            format!("int {name}(int x) {{ return x; }}"),
+        )
+        .unwrap();
+        let path = root.join(format!("{name}.click"));
+        fs::write(&path, format!(
+            "verifying \"{name}.c\";\nint32 {name}(int32 x) {{ ensures result == x; }} by {{ step(); close(); }}\n"
+        )).unwrap();
+        sidecars.push(path);
+    }
+    let prepared = sidecars
+        .iter()
+        .map(|path| {
+            let (_, project, inputs) = load_sidecar_inputs(path, Some(root)).unwrap();
+            let VerificationInput::Bundle(sources) = inputs else {
+                panic!("plain C fixtures use source bundles")
+            };
+            (project, sources)
+        })
+        .collect::<Vec<_>>();
+    let largest = prepared
+        .iter()
+        .map(|(project, sources)| {
+            // Compare warm runs, as profiling these same sources will do below.
+            verify_c_project(project, &source_refs(sources)).unwrap();
+            let (result, work) = instrumentation::measure_deterministic_work(|| {
+                verify_c_project(project, &source_refs(sources))
+            });
+            result.unwrap();
+            work
+        })
+        .max()
+        .unwrap();
+    assert!(largest > 0);
+    let limit = largest * 2;
+    // This control proves the limit distinguishes per-file from shared scope.
+    let mut shared_exhausted = false;
+    let shared = within_work_limit(limit, &mut shared_exhausted, || {
+        for (project, sources) in &prepared {
+            verify_c_project(project, &source_refs(sources)).map_err(|error| error.report())?;
+        }
+        Ok(())
+    });
+    assert!(
+        shared.is_err() && shared_exhausted,
+        "one shared budget must be insufficient"
+    );
+    let target = ProfileTarget::Sidecars {
+        project: root.to_path_buf(),
+        project_root: root.to_path_buf(),
+        sidecars,
+    };
     let profile = |work| {
         profile_target(
-            &targets[0],
+            &target,
             Thresholds::default(),
             RunLimits {
                 work,
                 time: DEFAULT_TIME_LIMIT,
             },
         )
-        .expect("the project should profile")
+        .unwrap()
     };
-    // The first run in a process also pays for the prelude parse.
-    assert_eq!(profile(DEFAULT_WORK_LIMIT).verification_failure, None);
-
-    let below_one_sidecar = profile(1_000);
-    let failure = below_one_sidecar
-        .verification_failure
-        .expect("a budget below one sidecar's cost should stop it");
+    let stopped = profile(1);
+    assert!(stopped.timed_out);
     assert!(
-        failure.contains("whole-run work budget"),
-        "the failure should name the exhausted budget: {failure}"
+        stopped
+            .verification_failure
+            .as_deref()
+            .is_some_and(|message| message.contains("whole-run work budget")),
+        "{stopped:?}"
     );
-    assert!(
-        below_one_sidecar.timed_out,
-        "an exhausted budget leaves the run incomplete"
-    );
-
-    let within_each_sidecar = profile(5_000);
-    assert_eq!(within_each_sidecar.verification_failure, None);
-    assert!(!within_each_sidecar.timed_out);
+    let complete = profile(limit);
+    assert_eq!(complete.verification_failure, None);
+    assert!(!complete.timed_out);
 }
 
 /// Quarantine is a property of the gate, not of the file, so the profiler
@@ -735,7 +930,7 @@ fn quarantined_mdtests_are_profileable() {
     let source = load_profiled_source(&path, None).expect("a quarantined mdtest still extracts");
 
     assert!(source.click_source.contains("bubble_sort3_two_pass"));
-    assert!(matches!(&source.inputs, CInput::Bundle(sources) if !sources.is_empty()));
+    assert!(matches!(&source.inputs, VerificationInput::Bundle(sources) if !sources.is_empty()));
     assert!(
         source.line_offset > 0,
         "positions inside an mdtest sidecar must be offset to the markdown file"
@@ -746,7 +941,10 @@ fn quarantined_mdtests_are_profileable() {
 fn cpp_mdtests_profile_the_compiler_imported_source() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("mdtests/cpp_scalar_catch.md");
     let source = load_profiled_source(&path, None).expect("prepare C++ mdtest");
-    assert!(matches!(source.inputs, CInput::PreparedProgram(_)));
+    assert!(matches!(
+        source.inputs,
+        VerificationInput::PreparedProgram(_)
+    ));
     assert!(source.project.is_some());
     assert!(source.line_offset > 0);
     verify_mdtest(&path).expect("profile verification uses the C++ semantics");
@@ -788,12 +986,13 @@ fn end_of_options_accepts_a_dash_prefixed_target() {
 fn generated_commands_quote_locations_and_artifacts() {
     let key = StepKey {
         prepared_import: false,
+        expand_enclosing_claim: false,
         source_tactic_path: None,
         source_path: PathBuf::from("examples/it's spaced.click"),
         claim: "claim".to_string(),
         tactic_index: 0,
         source_index: 0,
-        tactic_name: "simp".to_string(),
+        tactic_name: "solve".to_string(),
         category: TacticCategory::Smart,
         statement_index: 0,
         position: None,
@@ -819,6 +1018,7 @@ fn generated_commands_quote_locations_and_artifacts() {
     );
     let key = StepKey {
         prepared_import: true,
+        expand_enclosing_claim: false,
         ..key
     };
     output.clear();
@@ -845,15 +1045,16 @@ fn generated_commands_quote_locations_and_artifacts() {
 }
 
 #[test]
-fn an_implicit_auto_row_expands_its_claim() {
+fn an_implicit_solve_row_expands_its_claim() {
     let key = StepKey {
         prepared_import: false,
+        expand_enclosing_claim: false,
         source_tactic_path: None,
         source_path: PathBuf::from("examples/caller.click"),
         claim: "caller.contract".to_string(),
         tactic_index: 0,
         source_index: 0,
-        tactic_name: click::instrumentation::IMPLICIT_AUTO_TACTIC.to_string(),
+        tactic_name: click::instrumentation::IMPLICIT_SOLVE_TACTIC.to_string(),
         category: TacticCategory::Smart,
         statement_index: 0,
         position: None,
@@ -918,8 +1119,14 @@ click timing: tactic example.contract 0 step class simple statement 1 source 10 
 click timing: tactic example.contract 1 execute class smart statement 2 source 20 2.500000s
 click timing: tactic example.contract 2 have class control statement 3 source 30 2.100000s
 "#;
-    let mut profile = parse_profile("sample", output, Thresholds::default(), false)
-        .expect("the current timing format should parse");
+    let mut profile = parse_profile(
+        "sample",
+        output,
+        &ClaimOwners::new(),
+        Thresholds::default(),
+        false,
+    )
+    .expect("the current timing format should parse");
     for (index, step) in profile.slow_steps.iter_mut().enumerate() {
         step.key.position = Some(SourcePosition {
             line: index + 10,
@@ -943,7 +1150,7 @@ click timing: tactic example.contract 2 have class control statement 3 source 30
     assert!(report.contains("sample.expanded.click"), "{report}");
     assert!(report.contains("verify: click verify"), "{report}");
     assert!(report.contains("reprofile: click profile"), "{report}");
-    assert!(report.contains("--smart-threshold 2s"), "{report}");
+    assert!(report.contains("--smart-threshold 100ms"), "{report}");
 }
 
 #[test]
@@ -955,15 +1162,21 @@ click timing: phase environment 0.010000s
 click timing: tactic example.contract 0 step class simple statement 1 source 0 0.100000s
 click timing: tactic example.contract 1 fold class simple statement 1 source 1 0.100000s
 click timing: tactic example.contract 2 unfold class simple statement 1 source 2 0.100000s
-click timing: tactic example.contract 3 simp class smart statement 1 source 3 3.000000s
+click timing: tactic example.contract 3 solve class smart statement 1 source 3 3.000000s
 click timing: contract execution example_function 1.000000s
 click timing: contract claims example_function 1.000000s
 click timing: claim paths example_function prepared 1 in 0.100000s
 click timing: claim example_function Ensure(0) 0.100000s
 click timing: function example_function 5.300s
 "#;
-    let mut profile = parse_profile("sample", output, Thresholds::default(), false)
-        .expect("the current timing format should parse");
+    let mut profile = parse_profile(
+        "sample",
+        output,
+        &ClaimOwners::new(),
+        Thresholds::default(),
+        false,
+    )
+    .expect("the current timing format should parse");
     profile.accounting.wall_total = Duration::from_secs(7);
 
     let report = render_profiles(&[profile], Thresholds::default(), DEFAULT_TIME_LIMIT);
@@ -981,15 +1194,19 @@ click timing: function example_function 5.300s
 
 #[test]
 fn diagnoses_large_healthy_aggregate_as_volume() {
-    let output = r#"
-click timing: source examples/sample.click
-click timing: tactic example.contract 0 simp class smart statement 1 source 0 0.400000s
-click timing: tactic example.contract 1 simp class smart statement 1 source 1 0.400000s
-click timing: tactic example.contract 2 simp class smart statement 1 source 2 0.400000s
-click timing: function example_function 1.200s
-"#;
-    let profile = parse_profile("sample", output, Thresholds::default(), false)
-        .expect("the current timing format should parse");
+    let mut output = String::from("click timing: source examples/sample.click\n");
+    for index in 0..24 {
+        output.push_str(&format!("click timing: tactic example.contract {index} solve class smart statement 1 source {index} 0.050000s\n"));
+    }
+    output.push_str("click timing: function example_function 1.200s\n");
+    let profile = parse_profile(
+        "sample",
+        &output,
+        &ClaimOwners::new(),
+        Thresholds::default(),
+        false,
+    )
+    .expect("the current timing format should parse");
 
     let report = render_profiles(&[profile], Thresholds::default(), DEFAULT_TIME_LIMIT);
     assert!(report.contains("HEALTHY VOLUME"), "{report}");
@@ -1003,12 +1220,18 @@ click timing: function example_function 1.200s
 fn slow_failed_smart_search_is_not_an_expansion_candidate() {
     let output = r#"
 click timing: source examples/sample.click
-click timing: started tactic example.contract 0 simp class smart statement 1 source 0
-click timing: tactic example.contract 0 simp class smart statement 1 source 0 3.000000s
-click timing: failed tactic example.contract 0 simp class smart statement 1 source 0
+click timing: started tactic example.contract 0 solve class smart statement 1 source 0
+click timing: tactic example.contract 0 solve class smart statement 1 source 0 3.000000s
+click timing: failed tactic example.contract 0 solve class smart statement 1 source 0
 "#;
-    let mut profile = parse_profile("sample", output, Thresholds::default(), false)
-        .expect("a failed tactic outcome should parse");
+    let mut profile = parse_profile(
+        "sample",
+        output,
+        &ClaimOwners::new(),
+        Thresholds::default(),
+        false,
+    )
+    .expect("a failed tactic outcome should parse");
     profile.slow_steps[0].key.position = Some(SourcePosition {
         line: 10,
         column: 5,
@@ -1034,8 +1257,14 @@ fn control_only_report_directs_attention_to_nested_steps() {
 click timing: source examples/sample.click
 click timing: tactic example.contract 0 have class control statement 1 source 10 2.500000s
 "#;
-    let mut profile = parse_profile("sample", output, Thresholds::default(), false)
-        .expect("the current timing format should parse");
+    let mut profile = parse_profile(
+        "sample",
+        output,
+        &ClaimOwners::new(),
+        Thresholds::default(),
+        false,
+    )
+    .expect("the current timing format should parse");
     profile.slow_steps[0].key.position = Some(SourcePosition {
         line: 10,
         column: 5,
@@ -1056,6 +1285,7 @@ fn report_preserves_timings_when_another_project_fails_verification() {
 click timing: source examples/successful.click
 click timing: tactic example.contract 0 execute class smart statement 1 source 10 2.500000s
 "#,
+        &ClaimOwners::new(),
         Thresholds::default(),
         false,
     )
@@ -1068,6 +1298,7 @@ click timing: tactic example.contract 0 execute class smart statement 1 source 1
     let mut failed = parse_profile(
         "failed",
         "click timing: source examples/failed.click",
+        &ClaimOwners::new(),
         Thresholds::default(),
         false,
     )
@@ -1096,6 +1327,7 @@ fn failed_profile_records_hotspots_without_recommending_expansion() {
 click timing: source examples/broken.click
 click timing: tactic example.contract 0 execute class smart statement 1 source 10 2.500000s
 "#,
+        &ClaimOwners::new(),
         Thresholds::default(),
         false,
     )
@@ -1144,8 +1376,14 @@ fn structured_events_do_not_require_text_parsing() {
             work: 0,
         },
     ];
-    let profile = profile_from_events("example", &events, Thresholds::default(), false)
-        .expect("structured events should profile");
+    let profile = profile_from_events(
+        "example",
+        &events,
+        &ClaimOwners::new(),
+        Thresholds::default(),
+        false,
+    )
+    .expect("structured events should profile");
     assert_eq!(profile.slow_steps.len(), 1);
     assert!(profile.unknown_timing.is_empty());
 }
@@ -1168,8 +1406,14 @@ fn operations_are_ranked_by_deterministic_work_as_well_as_time() {
         operation("slow but cheap", Duration::from_secs(2), 40),
         operation("fast but costly", Duration::from_millis(3), 500_000),
     ];
-    let profile = profile_from_events("example", &events, Thresholds::default(), false)
-        .expect("structured events should profile");
+    let profile = profile_from_events(
+        "example",
+        &events,
+        &ClaimOwners::new(),
+        Thresholds::default(),
+        false,
+    )
+    .expect("structured events should profile");
     assert_eq!(profile.operations.len(), 2);
     assert_eq!(profile.operations[1].work, 500_000);
 
@@ -1196,7 +1440,7 @@ fn operations_are_ranked_by_deterministic_work_as_well_as_time() {
 #[test]
 fn pure_proof_claim_accounting_keeps_tactic_and_core_time_disjoint() {
     let tactic = TacticEvent {
-        claim: "identity.ensures_0".to_string(),
+        claim: "identity.click:2:5".to_string(),
         tactic_index: 0,
         source_index: 0,
         source_tactic_path: Some(vec![0]),
@@ -1214,7 +1458,7 @@ fn pure_proof_claim_accounting_keeps_tactic_and_core_time_disjoint() {
         },
         VerificationEvent::ProofClaimFinished {
             function: "identity".to_string(),
-            claim: "identity.ensures_0".to_string(),
+            claim: "identity.click:2:5".to_string(),
             elapsed: Duration::from_millis(15),
         },
         VerificationEvent::FunctionFinished {
@@ -1222,13 +1466,26 @@ fn pure_proof_claim_accounting_keeps_tactic_and_core_time_disjoint() {
             elapsed: Duration::from_millis(20),
         },
     ];
-    let profile = profile_from_events("identity", &events, Thresholds::default(), false).unwrap();
+    let profile = profile_from_events(
+        "identity",
+        &events,
+        &ClaimOwners::from([(
+            (
+                PathBuf::from("identity.click"),
+                "identity.click:2:5".to_string(),
+            ),
+            "identity".to_string(),
+        )]),
+        Thresholds::default(),
+        false,
+    )
+    .unwrap();
     assert_eq!(profile.work.claims, 1);
     assert_eq!(profile.accounting.simple, Duration::from_millis(10));
     assert_eq!(profile.accounting.certification, Duration::ZERO);
     let row = &profile.attribution["identity"];
     assert_eq!(
-        row.claims["identity.ensures_0"].buckets.verifier_core,
+        row.claims["identity.click:2:5"].buckets.verifier_core,
         Duration::from_millis(5)
     );
     assert_eq!(
@@ -1237,4 +1494,231 @@ fn pure_proof_claim_accounting_keeps_tactic_and_core_time_disjoint() {
             .verifier_core,
         Duration::from_millis(5)
     );
+}
+
+#[test]
+fn profile_recommendation_expands_loop_closers_in_their_maintain_arms() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("reset.md");
+    let source = r#"```c filename=reset.c
+int32 reset(int32 i, int32 n, int32 flag) {
+    while (i != 0) {
+        if (flag != 0) {
+            i = 0;
+        } else {
+            i = 0;
+        }
+    }
+    return i;
+}
+```
+
+```click
+verifying "reset.c";
+int32 reset(int32 i, int32 n, int32 flag) {
+    requires n > 0;
+    requires i <= n;
+    ensures result == 0;
+} by {
+    loop {
+        decreases i;
+        invariant i <= n;
+        initialize by { close(); }
+        maintain by {
+            if flag != 0 {
+                step(); step();
+            } else {
+                step(); step();
+            }
+        }
+    }
+    step();
+    close();
+}
+```
+
+```expect
+pass
+```
+"#;
+    fs::write(&path, source).unwrap();
+    let thresholds = Thresholds {
+        smart: Duration::ZERO,
+        ..Thresholds::default()
+    };
+    let run_profile = |path: &Path| {
+        let target = profile_targets(path).unwrap().remove(0);
+        let profile = profile_target(&target, thresholds, test_limits()).unwrap();
+        assert_eq!(profile.verification_failure, None);
+        profile
+    };
+    let is_closer = |step: &&SlowStep| {
+        step.key.tactic_name == click::instrumentation::IMPLICIT_LOOP_CLOSER_TACTIC
+    };
+    let searched = |profile: &ProjectProfile| {
+        profile
+            .operations
+            .iter()
+            .any(|operation| operation.name == "close invariants: member planning")
+    };
+    let profile = run_profile(&path);
+    assert!(
+        searched(&profile),
+        "the source must exercise member planning"
+    );
+    let closers = profile
+        .slow_steps
+        .iter()
+        .filter(is_closer)
+        .collect::<Vec<_>>();
+    let [first, second] = closers.as_slice() else {
+        panic!("each arm should have an implicit closer: {closers:?}");
+    };
+    assert!(first.loop_closer_has_proof && second.loop_closer_has_proof);
+    assert_eq!(first.key.position, second.key.position);
+    let position = first.key.position.as_ref().unwrap();
+    assert_eq!(
+        source.lines().nth(position.line - 1).unwrap().trim(),
+        "if flag != 0 {"
+    );
+    let selector = format!("{}:{}:{}", path.display(), position.line, position.column);
+    let report = render_profiles(&[profile], thresholds, DEFAULT_TIME_LIMIT);
+    assert!(
+        report.contains(&format!("--claim {}", shell_quote(&selector))),
+        "{report}"
+    );
+
+    let output = directory.path().join("reset-expanded.md");
+    crate::expand::entry_with([
+        "--claim".into(),
+        selector,
+        "--output".into(),
+        output.display().to_string(),
+        path.display().to_string(),
+    ])
+    .unwrap();
+    let expanded = fs::read_to_string(&output).unwrap();
+    let (prefix, _) = source.split_once("        maintain by {").unwrap();
+    let phase = expanded.strip_prefix(prefix).unwrap();
+    let (left, right) = phase.split_once("} else {").unwrap();
+    assert_eq!(left.matches("have i <= n by {").count(), 1);
+    assert_eq!(right.matches("have i <= n by {").count(), 1);
+    let replay = run_profile(&output);
+    assert!(
+        !searched(&replay),
+        "the written arms must close without member planning"
+    );
+    let replay_closers = replay
+        .slow_steps
+        .iter()
+        .filter(is_closer)
+        .collect::<Vec<_>>();
+    assert_eq!(replay_closers.len(), 2);
+    let report = render_profiles(
+        std::slice::from_ref(&replay),
+        thresholds,
+        DEFAULT_TIME_LIMIT,
+    );
+    for closer in replay_closers {
+        assert!(!closer.loop_closer_has_proof);
+        let position = closer.key.position.as_ref().unwrap();
+        let selector = format!("{}:{}:{}", output.display(), position.line, position.column);
+        assert!(
+            !report.contains(&format!("--claim {}", shell_quote(&selector))),
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn profile_recommendation_expands_a_mixed_have_body() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("profile.md");
+    let source = r#"```click
+theorem mixed(x: int32) {
+    ensures x == 1 implies x == 1 by {
+        have x == 1 implies x == 1 by { intro() { close(); } }
+        close();
+    }
+}
+```
+"#;
+    fs::write(&path, source).unwrap();
+    let targets = profile_targets(&path).unwrap();
+    let thresholds = Thresholds {
+        smart: Duration::ZERO,
+        ..Thresholds::default()
+    };
+    let profile = profile_target(&targets[0], thresholds, test_limits()).unwrap();
+    assert_eq!(profile.verification_failure, None);
+    // The claim is named as `click verify` names it: by the Markdown file
+    // and the line of its `ensures` there, below the fence.
+    let ensures = "profile.md:3:5";
+    let mixed = profile
+        .slow_steps
+        .iter()
+        .find(|step| step.key.claim == ensures && step.key.tactic_name == "have")
+        .expect("the mixed have body still reports its smart work");
+    let position = mixed.key.position.clone().unwrap();
+    let mut command = String::new();
+    render_expansion_command(&mut command, &mixed.key, position.clone(), thresholds);
+    let selector = format!("{}:{}:{}", path.display(), position.line, position.column);
+    assert!(
+        command.contains(&format!("--claim {}", shell_quote(&selector))),
+        "{command}"
+    );
+    crate::expand::entry_with([
+        "--claim".into(),
+        selector,
+        "--output".into(),
+        directory.path().join("expanded.md").display().to_string(),
+        path.display().to_string(),
+    ])
+    .unwrap_or_else(|error| panic!("recommendation failed: {command}\n{error}"));
+}
+
+#[test]
+fn profile_resolves_a_project_once_for_reporting_as_tactic_rows_grow() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("identity.click");
+    fs::write(
+        directory.path().join("identity.c"),
+        "int identity(int x) { return x; }",
+    )
+    .unwrap();
+    for count in [2, 64] {
+        let source = format!(
+            "verifying \"identity.c\";\n\
+             int32 identity(int32 x) {{ ensures result == x; }} by {{\n\
+             step();\n{}close();\n}}\n",
+            "have result == x by { close(); }\n".repeat(count)
+        );
+        fs::write(&path, source).unwrap();
+        let targets = profile_targets(&path).unwrap();
+        let thresholds = Thresholds {
+            smart: Duration::ZERO,
+            simple: Duration::ZERO,
+            control: Duration::ZERO,
+        };
+        let (profile, events) =
+            instrumentation::collect(|| profile_target(&targets[0], thresholds, test_limits()));
+        let profile = profile.unwrap();
+        assert_eq!(profile.verification_failure, None);
+        let haves = profile
+            .slow_steps
+            .iter()
+            .filter(|step| step.key.tactic_name == "have")
+            .filter_map(|step| step.key.position.as_ref())
+            .map(|position| position.line)
+            .collect::<BTreeSet<_>>();
+        assert_eq!(haves, (4..4 + count).collect());
+        // The inner collector takes the verification events. The outer
+        // collector sees the report's single shared source resolution.
+        let resolutions = events
+            .iter()
+            .filter(|event| matches!(event, VerificationEvent::PhaseStarted("source resolution")))
+            .count();
+        assert_eq!(resolutions, 1, "for {count} written haves");
+        assert!(profile.report_preparation.is_some());
+    }
 }

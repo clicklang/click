@@ -1,8 +1,7 @@
 # Sequential branches join with `branch ensuring`
 
-`execute()` follows each arm of a C `if` to function exit, so sequential
-branches multiply its paths
-(`execute_stops_at_its_split_limit_on_sequential_branches.md`). A
+The implicit tail follows each arm of a C `if` to function exit, so
+sequential branches multiply its paths. A
 `branch ensuring` at each branch joins its two arms right after the `if`,
 keeping the facts the interface states, so the proof has one path between
 branches and its work is linear in their number. Each arm proves the
@@ -27,49 +26,61 @@ int32 f(int32 x, int32 a0, int32 b0, int32 a1, int32 b1, int32 a2, int32 b2, int
         branch ensuring {
             fact x >= 0;
             fact x <= 1000;
-        } then {
-            step();
-            have x >= 0;
-            have x <= 1000;
-        } else {
-            have x >= 0;
-            have x <= 1000;
+        } {
+            true => {
+                step();
+                have x >= 0;
+                have x <= 1000;
+            }
+            false => {
+                have x >= 0;
+                have x <= 1000;
+            }
         }
         branch ensuring {
             fact x >= 0;
             fact x <= 1001;
-        } then {
-            step();
-            have x >= 0;
-            have x <= 1001;
-        } else {
-            have x >= 0;
-            have x <= 1001;
+        } {
+            true => {
+                step();
+                have x >= 0;
+                have x <= 1001;
+            }
+            false => {
+                have x >= 0;
+                have x <= 1001;
+            }
         }
         branch ensuring {
             fact x >= 0;
             fact x <= 1002;
-        } then {
-            step();
-            have x >= 0;
-            have x <= 1002;
-        } else {
-            have x >= 0;
-            have x <= 1002;
+        } {
+            true => {
+                step();
+                have x >= 0;
+                have x <= 1002;
+            }
+            false => {
+                have x >= 0;
+                have x <= 1002;
+            }
         }
         branch ensuring {
             fact x >= 0;
             fact x <= 1003;
-        } then {
-            step();
-            have x >= 0;
-            have x <= 1003;
-        } else {
-            have x >= 0;
-            have x <= 1003;
+        } {
+            true => {
+                step();
+                have x >= 0;
+                have x <= 1003;
+            }
+            false => {
+                have x >= 0;
+                have x <= 1003;
+            }
         }
         step();
-        simp();
+        close();
     }
 }
 ```

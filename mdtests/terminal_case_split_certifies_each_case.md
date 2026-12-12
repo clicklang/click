@@ -35,12 +35,12 @@ int32 box_destroy(struct box* box) {
 } by {
     if box != 0 {
         unfold(owned_box(box));
-        execute();
-        simp();
+        step_until(function.exit);
+        close();
     } else {
         unfold(owned_box(box));
-        execute();
-        simp();
+        step_until(function.exit);
+        close();
     }
 }
 ```

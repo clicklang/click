@@ -26,7 +26,7 @@ resource frame(p: struct node*) {
         },
     }
 }
-void helper(struct node *q) { owns q->tag; } by { execute(); simp(); }
+void helper(struct node *q) { owns q->tag; } by { step_until(function.exit); close(); }
 void probe(struct node *p, struct node *q) {
     owns q->tag; owns q->next; owns q->other;
     consumes a: frame(p);
@@ -37,17 +37,28 @@ void probe(struct node *p, struct node *q) {
     match a.model {
         Tag::At(id, cm) => {
             let {kid: kid} = unfold(a);
-            have p == id by assumption();
-            step(); mark before; step(); step();
-            have p->other == at(before, p->other) by {
-                transport(at(before, p->other) == at(before, p->other), p->other == at(before, p->other)) using {
-                    separate(memory(p->other), memory(q->next));
-                    separate(memory(p->other), memory(q->other));
-                    separate(memory(p->other), memory(q->tag));
-                    p == id;
-                };
+            have p == id by close();
+            step();
+            have separate(memory(p->other), memory(q->tag));
+            step();
+            have separate(statement(1).footprint, memory(p->other)) by {
+                deduce(separate(memory(p->other), memory(q->tag)));
             }
-            execute(); simp();
+            have p->other == at(statement(1).entry, p->other) by {
+                preserve(memory(p->other), statement(1));
+            }
+            step();
+            have separate(statement(2).footprint, memory(p->other)) by {
+                deduce(separate(memory(p->other), memory(q->other)));
+            }
+            have p->other == at(statement(2).entry, p->other) by {
+                preserve(memory(p->other), statement(2));
+            }
+            have p->other == at(statement(1).entry, p->other) by {
+                rewrite(p->other, at(statement(2).entry, p->other));
+                close();
+            }
+            step_until(function.exit); close();
         },
     }
 }

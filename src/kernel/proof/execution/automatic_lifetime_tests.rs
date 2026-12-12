@@ -2,16 +2,20 @@ use super::*;
 use crate::kernel::int32;
 
 #[test]
-fn automatic_lifetime_event_rejects_active_local_loan_and_forged_retirement() {
-    use crate::kernel::loans::{LoanLedger, plan_stable_view_transfer};
-    use crate::kernel::prelude::CCheckedResourceFact;
-    use crate::kernel::{CResourceSnapshot, CResourceTransferRole};
-    let state = CState::new()
+fn automatic_lifetime_event_rejects_active_local_borrow_and_forged_retirement() {
+    use crate::kernel::borrows::{BorrowLedger, plan_stable_view_transfer};
+    use crate::kernel::prelude::CheckedResourceFact;
+    use crate::kernel::{ResourceStateSource, ResourceTransferRole};
+    let state = ExecutionState::new()
         .with_local("selected", int32(5))
-        .with_memory(CMemory::new().with_block("local:selected", 4));
+        .with_memory(SymbolicMemory::new().with_block("local:selected", 4));
     let pointer = state.locals().slot("selected").unwrap().clone();
-    let viewed = CResourceFact::view_memory(CMemoryRange::new(pointer.clone(), 0.into(), 1.into()));
-    let ledger = LoanLedger::new();
+    let viewed = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
+        pointer.clone(),
+        0,
+        1,
+    ));
+    let ledger = BorrowLedger::new();
     let caller = ledger.fresh_participant().unwrap();
     let callee = ledger.fresh_participant().unwrap();
     let assumptions = PureFactContext::new();
@@ -26,21 +30,22 @@ fn automatic_lifetime_event_rejects_active_local_loan_and_forged_retirement() {
     .unwrap();
     plan.lend_local_views(
         state.memory(),
-        &[CCheckedResourceFact {
+        &[CheckedResourceFact {
             fact: viewed,
-            role: CResourceTransferRole::Borrow,
-            snapshot: CResourceSnapshot::Entry,
+            role: ResourceTransferRole::Borrow,
+            state_source: ResourceStateSource::Entry,
             clause_position: None,
             section_index: None,
             selected_mutex_source: None,
+            mutex_storage: None,
         }],
         &assumptions,
     )
     .unwrap();
     let state = state
-        .with_loan_ledger(Some(plan.ledger.clone()))
-        .with_loan_participant(Some(caller));
-    let names = vec!["selected".to_string()];
+        .with_borrow_ledger(Some(plan.ledger.clone()))
+        .with_borrow_participant(Some(caller));
+    let names = vec!["selected".into()];
     let mut core = ExecutionProofCore::at_entry(state.clone(), ExecutionFrontier::default());
     assert!(core.record_automatic_lifetime_end(&state, &names).is_err());
     let forged = CheckedAutomaticLifetimeEnd {
@@ -48,33 +53,33 @@ fn automatic_lifetime_event_rejects_active_local_loan_and_forged_retirement() {
         names,
         after_state: state
             .clone()
-            .with_memory(state.memory().clone().without_local_block(&pointer.block)),
+            .with_memory(state.memory().clone().without_local_block(&pointer.base)),
     };
     assert!(forged.advance_checked(&state).is_none());
 }
 
 #[test]
 fn automatic_lifetime_event_rejects_forged_mutex_storage_retirement() {
-    let state = CState::new()
+    let state = ExecutionState::new()
         .with_local("holder", int32(0))
-        .with_memory(CMemory::new().with_block("local:holder", 48));
+        .with_memory(SymbolicMemory::new().with_block("local:holder", 48));
     let address = state.locals().slot("holder").unwrap().offset_by_bytes(8);
     let context = crate::kernel::mutexes::MutexContext::new(state)
         .initialize_empty(address.clone(), 40)
         .unwrap();
     let state = context.state();
-    let names = vec!["holder".to_string()];
+    let names = vec!["holder".into()];
     let mut core = ExecutionProofCore::at_entry(state.clone(), ExecutionFrontier::default());
     assert!(matches!(
         core.record_automatic_lifetime_end(state, &names),
-        Err(CRuntimeError::MutexStorageScopeEnd { .. })
+        Err(RuntimeError::MutexStorageScopeEnd { .. })
     ));
     let forged = CheckedAutomaticLifetimeEnd {
         before_state: state.clone(),
         names: names.clone(),
         after_state: state
             .clone()
-            .with_memory(state.memory().clone().without_local_block(&address.block)),
+            .with_memory(state.memory().clone().without_local_block(&address.base)),
     };
     assert!(forged.advance_checked(state).is_none());
     assert_eq!(core.reached_state(), state);
@@ -91,6 +96,58 @@ fn automatic_lifetime_event_rejects_forged_mutex_storage_retirement() {
         panic!("missing scope event")
     };
     assert_eq!(event.advance_checked(&destroyed), Some(after));
+}
+
+#[test]
+fn automatic_lifetime_end_records_the_retired_storage_footprint() {
+    let state = ExecutionState::new()
+        .with_local("selected", int32(5))
+        .with_memory(SymbolicMemory::new().with_block("local:selected", 4));
+    let slot = state.locals().slot("selected").unwrap().clone();
+    let mut core = ExecutionProofCore::at_entry(state.clone(), ExecutionFrontier::default());
+    let after = core
+        .record_automatic_lifetime_end(&state, &["selected".into()])
+        .unwrap();
+    let footprint = core
+        .last_footprint
+        .as_ref()
+        .expect("scope cleanup has a footprint");
+    assert_eq!(footprint.before, *state.memory());
+    assert_eq!(footprint.after, *after.memory());
+    assert_eq!(footprint.before_point.id(), state.program_point().id());
+    assert_eq!(footprint.after_point.id(), after.program_point().id());
+    let retired = Resource::Memory(MemoryRange::new_with_element_width(
+        slot,
+        0u32.into(),
+        4u32.into(),
+        1,
+    ));
+    assert!(footprint.complete);
+    assert!(footprint.members.contains(&retired));
+    let statement =
+        crate::kernel::RegionFootprint::transition("region(0).footprint".into(), &state, &state);
+    let whole_statement = crate::kernel::RegionFootprint::with_scope_cleanup(&statement, footprint);
+    let outside = Resource::Memory(MemoryRange::new_with_element_width(
+        SymbolicMemory::frame_local_pointer(0, "outside"),
+        0u32.into(),
+        4u32.into(),
+        1,
+    ));
+    assert!(crate::kernel::region_footprint::separate_using(
+        &Resource::Footprint(whole_statement),
+        &outside,
+        &PureFactContext::new(),
+    ));
+    assert!(!crate::kernel::region_footprint::separate_using(
+        &Resource::Footprint(footprint.clone()),
+        &retired,
+        &PureFactContext::new(),
+    ));
+    core.record_automatic_lifetime_end(&after, &[]).unwrap();
+    assert!(
+        core.last_footprint.is_none(),
+        "no-op cleanup must not repeat the previous effect"
+    );
 }
 
 #[cfg(test)]

@@ -1,354 +1,129 @@
+import click::integer;
+import click::rust::slice;
+
 verifying "sum.rs";
-function prefix(bytes: const uint8*, end: int32) -> Integer {
+function prefix(bytes: &[u8], end: usize) -> Integer {
     (0..end).fold(0, |acc, k| {
-        acc + to_integer((int32)bytes[k])
+        acc + to_integer(bytes[k] as i32)
     })
 }
-int32 sum(const uint8* bytes, uint64 bytes_len) {
-    requires bytes_len <= 1000u64;
-    views bytes[0..(int32)(uint32)bytes_len];
-    ensures to_integer(result) == old(prefix(bytes, (int32)(uint32)bytes_len));
+theorem pointer_association(base: const uint8*, p: uint64, q: uint64) {
+    requires to_integer(p) + to_integer(q) <= 18446744073709551615;
+    ensures (base + p) + q == base + (p + q) by {
+        apply(integer::uint64_add_to_integer(p, q));
+        deduce(to_integer(p + q) == to_integer(p) + to_integer(q));
+    }
+}
+theorem read_same_byte(base: const uint8*, alias: const uint8*) {
+    requires base == alias;
+    requires viewable(memory(*base));
+    ensures *alias == *base by {
+        rewrite(alias, base);
+        close();
+    }
+}
+fn sum(bytes: &[u8]) -> i32 {
+    requires bytes.len() <= 1000u64;
+    views bytes[0..bytes.len()];
+    ensures result == old(prefix(bytes, bytes.len()));
 } by {
-    execute_until(statement(9));
-    have 0 <= (int32)(uint32)bytes_len by { simp(); }
-    have viewable(bytes[0..(int32)(uint32)bytes_len]) by {
-        transport(at(function.entry, viewable(bytes[0..(int32)(uint32)bytes_len])), viewable(bytes[0..(int32)(uint32)bytes_len])) using {
-            at(function.entry, viewable(bytes[0..(int32)(uint32)bytes_len]));
-            0 <= (int32)(uint32)bytes_len;
-        }
+    step_until(loop(0).entry);
+    have loop(0).iter.len() == bytes.len();
+    have loop(0).iter.as_slice().as_ptr() == bytes.as_ptr();
+    have bytes.len() - loop(0).iter.len() == 0u64;
+    have prefix(bytes, bytes.len() - loop(0).iter.len()) == 0 by {
+        rewrite(bytes.len() - loop(0).iter.len(), 0u64);
+        have 0u64 <= 0u64;
+        reveal(prefix(bytes, 0u64));
+        close();
     }
-    have prefix(bytes, ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining)) == 0 by {
-        peel(prefix(bytes, ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining))) using {
-            0 >= ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining);
-        } simp();
-    }
-    have to_integer(total) == 0 by {
-        simp();
-    }
-    have to_integer(total) == prefix(bytes, ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining)) by {
-        arithmetic() using {
-            to_integer(total) == 0;
-            prefix(bytes, ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining)) == 0;
-        }
-    }
-    // This sidecar chooses an input-prefix invariant; the iterator supplies
-    // its remaining slice and cursor, without a processed-count variable.
+    have 0 <= total and to_integer(total) <= 255 * (to_integer(bytes.len()) - to_integer(loop(0).iter.len()));
+    have total == prefix(bytes, bytes.len() - loop(0).iter.len());
     loop {
-        decreases __rust_iter_3_5_remaining;
-        views bytes[0..(int32)(uint32)bytes_len];
-        invariant viewable(bytes[0..(int32)(uint32)bytes_len]);
-        invariant bytes_len <= 1000u64;
-        invariant 0 <= __rust_iter_3_5_remaining and __rust_iter_3_5_remaining <= (int32)(uint32)bytes_len;
-        invariant 0 <= (int32)(uint32)bytes_len and 1000 >= (int32)(uint32)bytes_len;
-        invariant __rust_iter_3_5_cursor == bytes + ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining);
-        invariant 0 <= ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining) and 1000 >= ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining);
-        invariant 0 <= to_integer(total) and to_integer(total) <= 255 * to_integer(((int32)(uint32)bytes_len - __rust_iter_3_5_remaining));
-        invariant to_integer(total) == prefix(bytes, ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining));
-        preserve by {
-            have 0 < __rust_iter_3_5_remaining by { arithmetic() using { 0 <= __rust_iter_3_5_remaining; not (__rust_iter_3_5_remaining == 0); } }
-            have 0 <= __rust_iter_3_5_remaining - 1 by { arithmetic() using { 0 < __rust_iter_3_5_remaining; } }
-            have 0 <= to_integer(((int32)(uint32)bytes_len - __rust_iter_3_5_remaining)) by {
-                apply(int32_less_equal_to_integer(0, ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining))) using {
-                    0 <= ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining);
+        decreases iter.len();
+        views bytes[0..bytes.len()];
+        invariant bytes.len() <= 1000u64;
+        invariant iter.len() <= bytes.len();
+        invariant iter.as_slice().as_ptr() == bytes.as_ptr() + (bytes.len() - iter.len());
+        invariant 0 <= total and to_integer(total) <= 255 * (to_integer(bytes.len()) - to_integer(iter.len()));
+        invariant total == prefix(bytes, bytes.len() - iter.len());
+        maintain by {
+            if 0u64 < iter.len() {
+                mark iteration;
+                have to_integer(total) <= 255000 by {
+                    deduce(
+                        to_integer(total) <= 255 * (to_integer(bytes.len()) - to_integer(iter.len())),
+                        iter.len() <= bytes.len(),
+                        bytes.len() <= 1000u64
+                    );
                 }
-            }
-            have to_integer(((int32)(uint32)bytes_len - __rust_iter_3_5_remaining)) <= 1000 by {
-                apply(int32_less_equal_to_integer(((int32)(uint32)bytes_len - __rust_iter_3_5_remaining), 1000)) using {
-                    1000 >= ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining);
+                have 0 <= to_integer(bytes.len() - iter.len());
+                have to_integer(bytes.len() - iter.len()) < 18446744073709551615;
+                have prefix(bytes, (bytes.len() - iter.len()) + 1u64) == prefix(bytes, (bytes.len() - iter.len())) + to_integer(bytes[(bytes.len() - iter.len())] as i32) by {
+                    reveal(prefix(bytes, (bytes.len() - iter.len()) + 1u64));
+                    close();
                 }
-            }
-            have to_integer(total) <= 255000 by {
-                arithmetic() using {
-                    to_integer(total) <= 255 * to_integer(((int32)(uint32)bytes_len - __rust_iter_3_5_remaining));
-                    to_integer(((int32)(uint32)bytes_len - __rust_iter_3_5_remaining)) <= 1000;
+                have to_integer(bytes.len() - iter.len()) + 1 <= 18446744073709551615;
+                have viewable(bytes[0u64..bytes.len()]) by {
+                    observe(bytes[0u64..bytes.len()]);
                 }
-            }
-            have __rust_iter_3_5_remaining - 1 <= (int32)(uint32)bytes_len by {
-                apply(int32_nonnegative_predecessor_upper_bound(__rust_iter_3_5_remaining, (int32)(uint32)bytes_len)) using {
-                    0 <= __rust_iter_3_5_remaining;
-                    __rust_iter_3_5_remaining <= (int32)(uint32)bytes_len;
+                have bytes.len() - iter.len() < bytes.len();
+                have contains(memory(bytes[0u64..bytes.len()]), memory(bytes[(bytes.len() - iter.len())])) by {
+                    apply(click::separation::contains_element(bytes.as_ptr(), 0u64, bytes.len(), bytes.len() - iter.len()));
                 }
-            }
-            execute_until(statement(15));
-            have 0 <= __rust_iter_3_5_remaining by { simp(); }
-            have __rust_iter_3_5_remaining <= (int32)(uint32)bytes_len by { simp(); }
-            have ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1) < (int32)(uint32)bytes_len by { arithmetic() using {
-                at(statement(10).entry, 0 < __rust_iter_3_5_remaining);
-                at(statement(10).entry, __rust_iter_3_5_remaining <= (int32)(uint32)bytes_len);
-                0 <= (int32)(uint32)bytes_len; 1000 >= (int32)(uint32)bytes_len;
-            } }
-            have 0 <= ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1) by {
-                arithmetic() using {
-                    at(statement(10).entry, 0 < __rust_iter_3_5_remaining);
-                    at(statement(10).entry, __rust_iter_3_5_remaining <= (int32)(uint32)bytes_len);
-                    0 <= (int32)(uint32)bytes_len; 1000 >= (int32)(uint32)bytes_len;
+                have viewable(memory(bytes[(bytes.len() - iter.len())])) by {
+                    apply(click::separation::viewable_restrict(memory(bytes[0u64..bytes.len()]), memory(bytes[(bytes.len() - iter.len())])));
                 }
-            }
-            have 0 <= (int32)(uint32)bytes_len by { simp(); }
-            have ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1) == at(statement(10).entry, (int32)(uint32)bytes_len - __rust_iter_3_5_remaining) by {
-                arithmetic() using {
-                    at(statement(10).entry, 0 < __rust_iter_3_5_remaining);
-                    at(statement(10).entry, __rust_iter_3_5_remaining <= (int32)(uint32)bytes_len);
-                    0 <= (int32)(uint32)bytes_len; 1000 >= (int32)(uint32)bytes_len;
+                have *iter.as_slice().as_ptr() == bytes[(bytes.len() - iter.len())] by {
+                    apply(read_same_byte(bytes.as_ptr() + (bytes.len() - iter.len()), iter.as_slice().as_ptr()));
+                    close();
                 }
-            }
-            have __rust_iter_3_5_item == bytes + at(statement(10).entry, (int32)(uint32)bytes_len - __rust_iter_3_5_remaining) by { simp(); }
-            have __rust_iter_3_5_item == bytes + ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1) by {
-                rewrite(((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1) == at(statement(10).entry, (int32)(uint32)bytes_len - __rust_iter_3_5_remaining));
-                simp();
-            }
-            execute_until(statement(23));
-            have bytes + ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1) == __rust_iter_3_5_item by { simp(); }
-            have 0 <= __rust_checked_1 and 255 >= __rust_checked_1 by { simp(); }
-            have 0 <= (int32)load_uint8(__rust_iter_3_5_item) and 255 >= (int32)load_uint8(__rust_iter_3_5_item) by { simp(); }
-            have ((int32)load_uint8(__rust_iter_3_5_item)) == (int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)] by {
-                rewrite(__rust_iter_3_5_item == bytes + ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1));
-                simp();
-            }
-            have 0 <= (int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)] and 255 >= (int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)] by {
-                rewrite(bytes + ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1) == __rust_iter_3_5_item); simp();
-            }
-            have defined((int32)(uint32)bytes_len - __rust_iter_3_5_remaining) by {
-                apply(int32_nonnegative_subtract_within_value_is_defined((int32)(uint32)bytes_len, __rust_iter_3_5_remaining)) using {
-                    0 <= __rust_iter_3_5_remaining;
-                    __rust_iter_3_5_remaining <= (int32)(uint32)bytes_len;
-                } simp();
-            }
-            have 1 <= (int32)(uint32)bytes_len - __rust_iter_3_5_remaining by {
-                arithmetic() using {
-                    at(statement(10).entry, 0 < __rust_iter_3_5_remaining);
-                    at(statement(10).entry, __rust_iter_3_5_remaining <= (int32)(uint32)bytes_len);
-                    0 <= (int32)(uint32)bytes_len; 1000 >= (int32)(uint32)bytes_len;
+                step_until(loop(0).statement(0).entry);
+                have iter.len() == at(iteration, iter.len()) - 1u64;
+                have iter.as_slice().as_ptr() == (bytes.as_ptr() + (bytes.len() - at(iteration, iter.len()))) + 1u64;
+                apply(pointer_association(bytes.as_ptr(), bytes.len() - at(iteration, iter.len()), 1u64));
+                have at(iteration, *iter.as_slice().as_ptr()) == byte;
+                have at(iteration, bytes[(bytes.len() - iter.len())]) == byte;
+                have defined(total + byte as i32) by {
+                    deduce(0 <= total, to_integer(total) <= 255000);
                 }
-            }
-            have defined((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1) by {
-                apply(int32_nonnegative_subtract_within_value_is_defined((int32)(uint32)bytes_len - __rust_iter_3_5_remaining, 1)) using {
-                    0 <= 1;
-                    1 <= (int32)(uint32)bytes_len - __rust_iter_3_5_remaining;
-                } simp();
-            }
-            have viewable(bytes[0..(int32)(uint32)bytes_len]) by {
-                transport(at(statement(10).entry, viewable(bytes[0..(int32)(uint32)bytes_len])), viewable(bytes[0..(int32)(uint32)bytes_len])) using {
-                    at(statement(10).entry, viewable(bytes[0..(int32)(uint32)bytes_len]));
-                    0 <= (int32)(uint32)bytes_len;
+                mark before_total_write;
+                have to_integer(total + byte as i32) == to_integer(total) + to_integer(byte as i32);
+                have 0 <= to_integer(at(before_total_write, total)) + to_integer(byte as i32) by {
+                    deduce(0 <= total);
                 }
-            }
-            have defined(bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]) by {
-                transport(viewable(bytes[0..(int32)(uint32)bytes_len]), defined(bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)])) using {
-                    viewable(bytes[0..(int32)(uint32)bytes_len]);
-                    defined((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1);
-                    0 <= (int32)(uint32)bytes_len;
-                    0 <= ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1);
-                    ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1) < (int32)(uint32)bytes_len;
+                step_until(assignment(total, 1).entry); step();
+                step_until(loop.back_edge);
+                have to_integer(iter.len()) == to_integer(at(iteration, iter.len())) - 1;
+                have to_integer(iter.len()) <= to_integer(bytes.len());
+                apply(integer::uint64_subtract_to_integer(bytes.len(), iter.len()));
+                have to_integer(at(iteration, iter.len())) <= to_integer(bytes.len());
+                apply(integer::uint64_subtract_to_integer(bytes.len(), at(iteration, iter.len())));
+                apply(integer::uint64_add_to_integer(bytes.len() - at(iteration, iter.len()), 1u64));
+                have to_integer(bytes.len() - iter.len()) == to_integer((bytes.len() - at(iteration, iter.len())) + 1u64);
+                have iter.len() <= bytes.len();
+                have iter.as_slice().as_ptr() == bytes.as_ptr() + (bytes.len() - iter.len()) by {
+                    rewrite((bytes.len() - iter.len()), (bytes.len() - at(iteration, iter.len())) + 1u64);
+                    close();
                 }
-            }
-            have 0 <= to_integer((int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]) by {
-                apply(int32_less_equal_to_integer(0, (int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)])) using {
-                    0 <= (int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)];
+                have iter.len() < at(iteration, iter.len());
+                have to_integer(total) == to_integer(at(before_total_write, total)) + to_integer(byte as i32) by { close(); }
+                have 0 <= total by {
+                    deduce(
+                        0 <= to_integer(at(before_total_write, total)) + to_integer(byte as i32),
+                        to_integer(total) == to_integer(at(before_total_write, total)) + to_integer(byte as i32)
+                    );
                 }
+                have to_integer(total) <= 255 * (to_integer(bytes.len()) - to_integer(iter.len()));
+            } else {
+                have iter.len() == 0u64;
+                step(); step(); step(); step(); step();
             }
-            have to_integer((int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]) <= 255 by {
-                apply(int32_less_equal_to_integer((int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)], 255)) using {
-                    255 >= (int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)];
-                }
-            }
-            have to_integer(total) + to_integer((int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]) >= -2147483648 by {
-                arithmetic() using {
-                    0 <= to_integer(total);
-                    0 <= to_integer((int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]);
-                }
-            }
-            have to_integer(total) + to_integer((int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]) <= 2147483647 by {
-                arithmetic() using {
-                    to_integer(total) <= 255000;
-                    to_integer((int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]) <= 255;
-                }
-            }
-            have defined(total + (int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]) by {
-                apply(int32_add_defined_by_integer_bounds(total, (int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)])) using {
-                    to_integer(total) + to_integer((int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]) >= -2147483648;
-                    to_integer(total) + to_integer((int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]) <= 2147483647;
-                } simp();
-            }
-            have to_integer(total + (int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]) == to_integer(total) + to_integer((int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]) by {
-                apply(int32_add_to_integer(total, (int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)])) using {
-                    defined(total + (int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]);
-                }
-            }
-            have 1000 >= ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1) by {
-                arithmetic() using {
-                    at(statement(10).entry, 0 < __rust_iter_3_5_remaining);
-                    at(statement(10).entry, __rust_iter_3_5_remaining <= (int32)(uint32)bytes_len);
-                    0 <= (int32)(uint32)bytes_len; 1000 >= (int32)(uint32)bytes_len;
-                }
-            }
-            have to_integer(total) == prefix(bytes, ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)) by {
-                rewrite(((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1) == at(statement(10).entry, (int32)(uint32)bytes_len - __rust_iter_3_5_remaining)); simp();
-            }
-            have to_integer(((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)) == at(statement(10).entry, to_integer((int32)(uint32)bytes_len - __rust_iter_3_5_remaining)) by {
-                rewrite(((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1) == at(statement(10).entry, (int32)(uint32)bytes_len - __rust_iter_3_5_remaining)); simp();
-            }
-            have to_integer(total) <= 255 * to_integer(((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)) by {
-                arithmetic() using {
-                    at(statement(10).entry, to_integer(total) <= 255 * to_integer((int32)(uint32)bytes_len - __rust_iter_3_5_remaining));
-                    to_integer(((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)) == at(statement(10).entry, to_integer((int32)(uint32)bytes_len - __rust_iter_3_5_remaining));
-                }
-            }
-            have (((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)) < 2147483647 by {
-                apply(int32_le_lt_transitive(((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1), 1000, 2147483647)) using {
-                    1000 >= ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1);
-                    1000 < 2147483647;
-                }
-            }
-            have prefix(bytes, ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1) + 1) == prefix(bytes, ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)) + to_integer((int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]) by {
-                peel(prefix(bytes, ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1) + 1)) using {
-                    0 <= ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1);
-                    (((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)) < 2147483647;
-                }
-                simp();
-            }
-            have to_integer(total + (int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]) == prefix(bytes, ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1) + 1) by {
-                arithmetic() using {
-                    to_integer(total + (int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]) == to_integer(total) + to_integer((int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]);
-                    to_integer(total) == prefix(bytes, ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1));
-                    prefix(bytes, ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1) + 1) == prefix(bytes, ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)) + to_integer((int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]);
-                }
-            }
-            have defined(((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1) + 1) by {
-                apply(int32_increment_below_max_is_defined(((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1))) using {
-                    (((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)) < 2147483647;
-                } simp();
-            }
-            have to_integer(((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1) + 1) == to_integer(((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)) + 1 by {
-                apply(int32_add_to_integer(((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1), 1)) using {
-                    defined(((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1) + 1);
-                }
-            }
-            have 0 <= to_integer(total) + to_integer((int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]) by {
-                arithmetic() using {
-                    0 <= to_integer(total);
-                    0 <= to_integer((int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]);
-                }
-            }
-            have 0 <= to_integer(total + (int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]) by {
-                arithmetic() using {
-                    0 <= to_integer(total) + to_integer((int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]);
-                    to_integer(total + (int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]) == to_integer(total) + to_integer((int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]);
-                }
-            }
-            have to_integer(total) + to_integer((int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]) <= 255 * (to_integer(((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)) + 1) by {
-                arithmetic() using {
-                    to_integer(total) <= 255 * to_integer(((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1));
-                    to_integer((int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]) <= 255;
-                }
-            }
-            have to_integer(total) + to_integer((int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]) <= 255 * to_integer(((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1) + 1) by {
-                arithmetic() using {
-                    to_integer(total) + to_integer((int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]) <= 255 * (to_integer(((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)) + 1);
-                    to_integer(((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1) + 1) == to_integer(((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)) + 1;
-                }
-            }
-            have to_integer(total + (int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]) <= 255 * to_integer(((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1) + 1) by {
-                arithmetic() using {
-                    to_integer(total) + to_integer((int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]) <= 255 * to_integer(((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1) + 1);
-                    to_integer(total + (int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]) == to_integer(total) + to_integer((int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]);
-                }
-            }
-            have ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining) == ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1) + 1 by {
-                arithmetic() using {
-                    at(statement(10).entry, 0 < __rust_iter_3_5_remaining);
-                    at(statement(10).entry, __rust_iter_3_5_remaining <= (int32)(uint32)bytes_len);
-                    0 <= (int32)(uint32)bytes_len; 1000 >= (int32)(uint32)bytes_len;
-                }
-            }
-            have at(statement(10).entry, (int32)(uint32)bytes_len - __rust_iter_3_5_remaining) < 2147483647 by {
-                apply(int32_le_lt_transitive(at(statement(10).entry, (int32)(uint32)bytes_len - __rust_iter_3_5_remaining), 1000, 2147483647)) using {
-                    at(statement(10).entry, 1000 >= ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining));
-                    1000 < 2147483647;
-                }
-            }
-            have __rust_iter_3_5_item + 1 == bytes + (at(statement(10).entry, (int32)(uint32)bytes_len - __rust_iter_3_5_remaining) + 1) by {
-                arithmetic() using {
-                    __rust_iter_3_5_item == bytes + at(statement(10).entry, (int32)(uint32)bytes_len - __rust_iter_3_5_remaining);
-                    at(statement(10).entry, (int32)(uint32)bytes_len - __rust_iter_3_5_remaining) < 2147483647;
-                }
-            }
-            have ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining) == at(statement(10).entry, (int32)(uint32)bytes_len - __rust_iter_3_5_remaining) + 1 by {
-                arithmetic() using {
-                    at(statement(10).entry, 0 < __rust_iter_3_5_remaining);
-                    at(statement(10).entry, __rust_iter_3_5_remaining <= (int32)(uint32)bytes_len);
-                    0 <= (int32)(uint32)bytes_len; 1000 >= (int32)(uint32)bytes_len;
-                }
-            }
-            have __rust_iter_3_5_cursor == bytes + ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining) by {
-                rewrite(((int32)(uint32)bytes_len - __rust_iter_3_5_remaining) == at(statement(10).entry, (int32)(uint32)bytes_len - __rust_iter_3_5_remaining) + 1);
-                simp();
-            }
-            have to_integer((int32)(uint32)bytes_len - __rust_iter_3_5_remaining) == to_integer(((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1) + 1) by {
-                rewrite(((int32)(uint32)bytes_len - __rust_iter_3_5_remaining) == ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1) + 1); simp();
-            }
-            have to_integer(total + (int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]) <= 255 * to_integer((int32)(uint32)bytes_len - __rust_iter_3_5_remaining) by {
-                arithmetic() using {
-                    to_integer(total + (int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]) <= 255 * to_integer(((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1) + 1);
-                    to_integer((int32)(uint32)bytes_len - __rust_iter_3_5_remaining) == to_integer(((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1) + 1);
-                }
-            }
-            have prefix(bytes, ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1) + 1) == prefix(bytes, (int32)(uint32)bytes_len - __rust_iter_3_5_remaining) by {
-                rewrite(((int32)(uint32)bytes_len - __rust_iter_3_5_remaining) == ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1) + 1); simp();
-            }
-            have ((int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]) == (int32)load_uint8(__rust_iter_3_5_item) by { simp(); }
-            have defined(total + (int32)load_uint8(__rust_iter_3_5_item)) by {
-                rewrite(((int32)load_uint8(__rust_iter_3_5_item)) == (int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]); simp();
-            }
-            // Connect Rust's captured addition operands to the mathematical sum.
-            have __rust_checked_1 == (int32)load_uint8(__rust_iter_3_5_item) by { simp(); }
-            have __rust_checked_0 == total by { simp(); }
-            have defined(__rust_checked_0 + __rust_checked_1) by { simp(); }
-            have to_integer(__rust_checked_0 + __rust_checked_1) == to_integer(total + (int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]) by {
-                rewrite(__rust_checked_0 == total);
-                rewrite(__rust_checked_1 == (int32)load_uint8(__rust_iter_3_5_item));
-                rewrite(((int32)load_uint8(__rust_iter_3_5_item)) == (int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]); simp();
-            }
-            have 0 <= to_integer(__rust_checked_0 + __rust_checked_1) by {
-                arithmetic() using {
-                    to_integer(__rust_checked_0 + __rust_checked_1) == to_integer(total + (int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]);
-                    0 <= to_integer(total + (int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]);
-                }
-            }
-            have to_integer(__rust_checked_0 + __rust_checked_1) <= 255 * to_integer((int32)(uint32)bytes_len - __rust_iter_3_5_remaining) by {
-                arithmetic() using {
-                    to_integer(__rust_checked_0 + __rust_checked_1) == to_integer(total + (int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]);
-                    to_integer(total + (int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]) <= 255 * to_integer((int32)(uint32)bytes_len - __rust_iter_3_5_remaining);
-                }
-            }
-            have to_integer(__rust_checked_0 + __rust_checked_1) == prefix(bytes, (int32)(uint32)bytes_len - __rust_iter_3_5_remaining) by {
-                arithmetic() using {
-                    to_integer(__rust_checked_0 + __rust_checked_1) == to_integer(total + (int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]);
-                    to_integer(total + (int32)bytes[((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1)]) == prefix(bytes, ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1) + 1);
-                    prefix(bytes, ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining - 1) + 1) == prefix(bytes, (int32)(uint32)bytes_len - __rust_iter_3_5_remaining);
-                }
-            }
-            step();
-            have viewable(bytes[0..(int32)(uint32)bytes_len]) by {
-                transport(at(statement(23).entry, viewable(bytes[0..(int32)(uint32)bytes_len])), viewable(bytes[0..(int32)(uint32)bytes_len])) using {
-                    at(statement(23).entry, viewable(bytes[0..(int32)(uint32)bytes_len]));
-                    0 <= (int32)(uint32)bytes_len;
-                }
-            }
-            close_invariants();
         }
     }
-    have __rust_iter_3_5_remaining == 0 by { simp(); }
-    have ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining) == (int32)(uint32)bytes_len by { simp(); }
-    have prefix(bytes, ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining)) == prefix(bytes, (int32)(uint32)bytes_len) by {
-        rewrite(((int32)(uint32)bytes_len - __rust_iter_3_5_remaining) == (int32)(uint32)bytes_len); simp();
+    have loop(0).iter.len() == 0u64;
+    have prefix(bytes, bytes.len() - loop(0).iter.len()) == prefix(bytes, bytes.len()) by {
+        rewrite(loop(0).iter.len(), 0u64);
+        close();
     }
-    have to_integer(total) == prefix(bytes, (int32)(uint32)bytes_len) by {
-        arithmetic() using {
-            to_integer(total) == prefix(bytes, ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining));
-            prefix(bytes, ((int32)(uint32)bytes_len - __rust_iter_3_5_remaining)) == prefix(bytes, (int32)(uint32)bytes_len);
-        }
-    }
-    execute();
-    simp();
 }

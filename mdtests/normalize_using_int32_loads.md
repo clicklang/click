@@ -1,4 +1,4 @@
-# Equal offsets give equal int32 reads in one snapshot
+# Equal offsets give equal int32 reads in one state
 
 ```c filename=int32_loads.c
 void keep(int32 p[], int32 n, int32 i, int32 j) { }
@@ -16,8 +16,8 @@ void keep(int32 p[], int32 n, int32 i, int32 j) {
     requires i == j;
     ensures p[i] == p[j];
 } by {
-    execute();
-    normalize() using { };
+    step_until(function.exit);
+    close();
 }
 
 theorem same_read(p: int32[], n: int32, i: int32, j: int32) {
@@ -28,7 +28,7 @@ theorem same_read(p: int32[], n: int32, i: int32, j: int32) {
     requires j < n;
     requires i == j;
     ensures (if p[i] == p[j] { 7 } else { 0 }) == 7 by {
-        normalize() using { };
+        close();
     }
 }
 ```

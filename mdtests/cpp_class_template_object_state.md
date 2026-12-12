@@ -2,8 +2,9 @@
 
 A generic `class` block declares the object state of a polymorphic class
 template, `template<class T> class Holder<T> { function held(this) -> T; }`:
-its object is the generic resource `Holder__object<T>`, and each instance a
+its object is the generic resource `Holder<T>::object`, and each instance a
 caller uses, `Holder<int>` and `Holder<unsigned int>`, has it at its type.
+A named contract can refer to the instance directly.
 `Wrap<T>` defines `held` on its own memory for every `T`, so its overrides
 are verified once, against `Holder<T>`'s interface read through the
 definition. A caller passing a `Wrap<int>` as a `Holder<int>&` knows after
@@ -47,42 +48,37 @@ unsigned int through_peek(const Wrap<unsigned int>& wrap) noexcept {
 ```click
 verifying "holders.cpp";
 
-template<class T> class Holder<T> {
-    function held(this) -> T;
-}
-template<class T> extern void Holder<T>::put(T x) {
-    ensures held(this) == x;
-}
-template<class T> extern T Holder<T>::get() const {
-    ensures result == held(this);
-}
+import "interfaces/cpp_class_template_object_state.interface.click";
 template<class T> class Wrap<T> : Holder<T> {
     function held(this) -> T { this->value }
 }
+contract void HoldUnsigned(int* p) {
+    owns held_object: Holder<unsigned int>::object(p);
+}
 template<class T> void Wrap<T>::put(T x) {
-} by { execute(); simp(); }
+}
 template<class T> T Wrap<T>::get() const {
-} by { execute(); simp(); }
+}
 
 int store(Holder<int>& holder, int x) {
     ensures result == x;
     ensures held(holder) == x;
-} by { execute(); simp(); }
+}
 
 int through(Wrap<int>& wrap, int x) {
     owns wrap;
     ensures result == x;
     ensures wrap.value == x;
-} by { execute(); simp(); }
+}
 
 unsigned int peek(const Holder<unsigned int>& holder) {
     ensures result == held(holder);
-} by { execute(); simp(); }
+}
 
 unsigned int through_peek(const Wrap<unsigned int>& wrap) {
     views wrap;
     ensures result == wrap.value;
-} by { execute(); simp(); }
+}
 ```
 
 ```expect

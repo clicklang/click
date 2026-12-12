@@ -316,7 +316,7 @@ callback and whole-context restoration.
 `rbtree_size_link_distinct.click` proves the remaining parent-update separation
 precondition from owned ancestor frames and the promoted node's word. It
 handles root, left-parent, and right-parent contexts, preserves the exact link
-model, and uses the shared indexed separation rule through `assumption()`.
+model, and uses the shared indexed separation rule through `close()`.
 The sized parent-update helper now calls this proof internally, so its callers
 no longer need an explicit parent-disequality premise. Full non-root insertion
 still needs the writable callback and whole-context restoration.
@@ -367,6 +367,14 @@ child orders for recomputation. A fourth lemma proves count validity of both
 the repaired parent and the promoted tree after the inner rotation, retaining
 the other child. These are pure count lemmas; composing the broader C rotation
 paths remains unfinished.
+
+`rbtree_size_double_outer_counts.click` proves count validity after the second
+rotation in both directions. Given the recomputed grandparent count and the
+unchanged whole-tree count, it constructs valid demoted and promoted models
+with arbitrary repaired, transferred, and uncle subtrees. Reparenting the
+transferred subtree preserves its cached counts. These pure lemmas complement
+the inner-rotation count proof; connecting the full C double-rotation paths
+with both focused children remains unfinished.
 
 `rbtree_size_insert_context_double_middle_subtree_rotation.click` and
 `rbtree_size_insert_mirrored_context_double_middle_subtree_rotation.click`
@@ -434,6 +442,28 @@ with arbitrary far, transferred-middle, and uncle subtrees. Its four theorems
 identify the result with the existing inner/outer insertion operations and
 preserve the complete in-order sequence. These model proofs do not yet compose
 the two writable callbacks in the generalized C case.
+
+`rbtree_size_double_cached_model.click` supplies complete cached result models
+for both generalized double rotations. Its six theorems prove recursive count
+validity from the two recomputed child counts and the original whole-tree
+count, identify the result shapes with the existing double-rotation models,
+and preserve the complete in-order sequence. All four surrounding subtrees
+remain arbitrary. These are pure model proofs; checking that the C callbacks
+produce these models remains separate work.
+
+`rbtree_size_double_preserves_counts.click` connects both cached result models
+to the original tree invariant. It derives the retained subtrees’ validity and
+the whole-tree count equation from the original three-node configuration,
+then proves the result count-valid given the two recomputed child counts.
+The caller no longer needs to supply the expanded whole-tree sum separately.
+These lemmas do not establish the C callbacks’ count equations or memory effects.
+
+`rbtree_size_double_context_model.click` lifts both double-rotation results
+through an arbitrary `SizedContext`. Four theorems preserve whole-tree cached
+count validity and in-order contents. The count proofs use the unchanged
+subtree root count to retain every ancestor cache; the order proofs compose
+the local result with the existing context transport theorem. These remain
+pure model guarantees, independent of the pending C pointer proof.
 
 `rbtree_size_valid_value.click` supplies explicit cached-count lemmas: valid
 children and the root sum establish a valid node, and a recursively valid

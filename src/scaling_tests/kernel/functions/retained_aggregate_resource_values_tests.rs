@@ -6,23 +6,17 @@ use super::*;
 
 #[test]
 fn retained_resource_fields_preserve_lvalues_and_scale_with_expression() {
-    let slot = Pointer {
-        block: "local:frame:0:input".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let pointee = Pointer {
-        block: "pointee".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let value = CValue::typed_pointer(pointee, CType::Int32Pointer);
-    let layout = CAggregateLayout::new(
+    let slot = Address::new("local:frame:0:input".into(), AddressOffset::constant(0));
+    let pointee = Address::new("pointee".into(), AddressOffset::constant(0));
+    let value = ProgramValue::typed_pointer(pointee, ProgramType::Int32Pointer);
+    let layout = AggregateLayout::new(
         8,
         8,
-        vec![CAggregateField::new("data", 0, CType::Int32Pointer)],
+        vec![AggregateField::new("data", 0, ProgramType::Int32Pointer)],
     );
-    let field = CExpression::TypedLoad {
-        pointer: Box::new(CExpression::Variable("input".into())),
-        value_type: CType::Int32Pointer,
+    let field = ProgramExpression::TypedLoad {
+        pointer: Box::new(ProgramExpression::Variable("input".into())),
+        value_type: ProgramType::Int32Pointer,
         volatile: false,
         pointee_constant: false,
         access_class: None,
@@ -33,9 +27,9 @@ fn retained_resource_fields_preserve_lvalues_and_scale_with_expression() {
         // Compare cold sessions at every size; retained pointer reads
         // otherwise reuse observations recorded by the first sample.
         let _session = crate::kernel::VerificationSession::enter();
-        let mut entry = CState::new().with_memory(
-            CMemory::new()
-                .with_block(slot.block.clone(), 8)
+        let mut entry = ExecutionState::new().with_memory(
+            SymbolicMemory::new()
+                .with_block(slot.base.clone(), 8)
                 .store(slot.clone(), value.clone()),
         );
         entry
@@ -46,8 +40,8 @@ fn retained_resource_fields_preserve_lvalues_and_scale_with_expression() {
         }
         let state = entry
             .clone()
-            .with_memory(entry.memory.clone().without_local_block(&slot.block));
-        let resolve = |expression: &mut CExpression| {
+            .with_memory(entry.memory().clone().without_local_block(&slot.base));
+        let resolve = |expression: &mut ProgramExpression| {
             resolve_retained_aggregate_fields(
                 &entry,
                 &state,
@@ -62,21 +56,38 @@ fn retained_resource_fields_preserve_lvalues_and_scale_with_expression() {
         let (_, measured) =
             crate::instrumentation::measure_deterministic_work(|| resolve(&mut expression));
         work.push(measured);
-        assert_eq!(expression, CExpression::Value(value.clone()));
-        let address = CExpression::AddressOf(Box::new(field.clone()));
+        // The retained field keeps its entry-read name; the graph relates
+        // its complete value to the pointer stored at that state.
+        let retained = |expression: &ProgramExpression| match expression {
+            ProgramExpression::Value(literal_value)
+                if let Some(read) = literal_value.value().pointer() =>
+            {
+                let ProgramValue::Pointer(stored) = &value else {
+                    unreachable!()
+                };
+                read.address() != stored.address()
+                    && PureFactContext::new().equality_graph.knows_condition(
+                        &StoredConditionTerm::written_pointer_equal(&read.clone(), &stored.clone()),
+                        true,
+                    )
+            }
+            _ => false,
+        };
+        assert!(retained(&expression), "{expression:?}");
+        let address = ProgramExpression::AddressOf(Box::new(field.clone()));
         let mut expression = address.clone();
         resolve(&mut expression);
         assert_eq!(
             expression, address,
             "an address must not become a retained value"
         );
-        let mut expression = CExpression::Load(Box::new(field.clone()));
+        let mut expression = ProgramExpression::Load(Box::new(field.clone()));
         resolve(&mut expression);
-        assert_eq!(
-            expression,
-            CExpression::Load(Box::new(CExpression::Value(value.clone())))
+        assert!(
+            matches!(&expression, ProgramExpression::Load(inner) if retained(inner)),
+            "{expression:?}"
         );
-        assert!(!state.memory.has_block(&slot.block));
+        assert!(!state.memory().has_block(&slot.base));
         assert!(state.resources().facts().is_empty());
     }
     assert!(work.windows(2).all(|pair| pair[0] == pair[1]), "{work:?}");

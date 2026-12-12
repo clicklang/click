@@ -20,7 +20,7 @@ resource cell(p: int32*) {
 }
 
 /* banner */ theorem int32_positive_is_nonnegative(x: int32) {
-    ensures x == x by simp();
+    ensures x == x by close();
 }
 
 theorem client(xs: List<int32>) {
@@ -33,9 +33,9 @@ void keep(int32* p) {
     owns cell: cell(p);
 } by {
     unfold(cell);
-    execute();
+    step_until(function.exit);
     let cell = fold(cell(p), { marker: 0 });
-    simp();
+    close();
 }
 ```
 

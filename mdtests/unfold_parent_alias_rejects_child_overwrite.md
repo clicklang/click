@@ -25,7 +25,7 @@ resource frame(p: struct node*) {
         },
     }
 }
-void helper(struct node *q) { owns q->tag; } by { execute(); simp(); }
+void helper(struct node *q) { owns q->tag; }
 void probe(struct node *p, struct node *q) {
     owns q->tag;
     consumes a: frame(p);
@@ -35,10 +35,9 @@ void probe(struct node *p, struct node *q) {
     match a.model {
         Tag::At(id, cm) => {
             let {kid: kid} = unfold(a);
-            have p == id by assumption();
+            have p == id by close();
             step(); step();
-            let b = fold(frame(p), {model: Tag::At(id, cm)}, {kid: kid});
-            execute(); simp();
+            let b = fold(frame(p), { model: Tag::At(id, cm), kid: kid });
         },
     }
 }

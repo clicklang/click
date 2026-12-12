@@ -1,4 +1,5 @@
-arithmetic "integer";
+import click::integer;
+import click::rust::slice;
 
 verifying "sum.rs";
 function prefix(bytes: &[u8], end: usize) -> Integer {
@@ -6,65 +7,123 @@ function prefix(bytes: &[u8], end: usize) -> Integer {
         acc + to_integer(bytes[k] as i32)
     })
 }
+theorem pointer_association(base: const uint8*, p: uint64, q: uint64) {
+    requires to_integer(p) + to_integer(q) <= 18446744073709551615;
+    ensures (base + p) + q == base + (p + q) by {
+        apply(integer::uint64_add_to_integer(p, q));
+        deduce(to_integer(p + q) == to_integer(p) + to_integer(q));
+    }
+}
+theorem read_same_byte(base: const uint8*, alias: const uint8*) {
+    requires base == alias;
+    requires viewable(memory(*base));
+    ensures *alias == *base by {
+        rewrite(alias, base);
+        close();
+    }
+}
 fn sum(bytes: &[u8]) -> i32 {
     requires bytes.len() <= 1000u64;
     views bytes[0..bytes.len()];
     ensures result == old(prefix(bytes, bytes.len()));
 } by {
-    execute_until(loop(0));
-    have prefix(bytes, bytes.len() - iter_remaining) == 0 by {
-        peel(prefix(bytes, bytes.len() - iter_remaining)) using {
-            to_integer(bytes.len() - iter_remaining) <= 0;
-        }; simp();
+    step_until(loop(0).entry);
+    have loop(0).iter.len() == bytes.len();
+    have loop(0).iter.as_slice().as_ptr() == bytes.as_ptr();
+    have bytes.len() - loop(0).iter.len() == 0u64;
+    have prefix(bytes, bytes.len() - loop(0).iter.len()) == 0 by {
+        rewrite(bytes.len() - loop(0).iter.len(), 0u64);
+        have 0u64 <= 0u64;
+        reveal(prefix(bytes, 0u64));
+        close();
     }
+    have 0 <= total and to_integer(total) <= 255 * (to_integer(bytes.len()) - to_integer(loop(0).iter.len()));
+    have total == prefix(bytes, bytes.len() - loop(0).iter.len());
     loop {
-        decreases iter_remaining;
+        decreases iter.len();
         views bytes[0..bytes.len()];
         invariant bytes.len() <= 1000u64;
-        invariant iter_remaining <= bytes.len();
-        invariant iter_cursor == bytes + (bytes.len() - iter_remaining);
-        invariant 0 <= total and total <= 255 * (bytes.len() - iter_remaining);
-        invariant total == prefix(bytes, bytes.len() - iter_remaining);
-        preserve by {
-            mark iteration;
-            have 0 <= to_integer(bytes.len() - iter_remaining) by auto();
-            have to_integer(bytes.len() - iter_remaining) < 18446744073709551615 by auto();
-            have prefix(bytes, (bytes.len() - iter_remaining) + 1u64) == prefix(bytes, (bytes.len() - iter_remaining)) + to_integer(bytes[(bytes.len() - iter_remaining)] as i32) by {
-                peel(prefix(bytes, (bytes.len() - iter_remaining) + 1u64)) using {
-                    0 <= to_integer(bytes.len() - iter_remaining);
-                    to_integer(bytes.len() - iter_remaining) < 18446744073709551615;
-                };
-                simp();
+        invariant iter.len() <= bytes.len();
+        invariant iter.as_slice().as_ptr() == bytes.as_ptr() + (bytes.len() - iter.len());
+        invariant 0 <= total and to_integer(total) <= 255 * (to_integer(bytes.len()) - to_integer(iter.len()));
+        invariant total == prefix(bytes, bytes.len() - iter.len());
+        maintain by {
+            if 0u64 < iter.len() {
+                mark iteration;
+                have to_integer(total) <= 255000 by {
+                    deduce(
+                        to_integer(total) <= 255 * (to_integer(bytes.len()) - to_integer(iter.len())),
+                        iter.len() <= bytes.len(),
+                        bytes.len() <= 1000u64
+                    );
+                }
+                have 0 <= to_integer(bytes.len() - iter.len());
+                have to_integer(bytes.len() - iter.len()) < 18446744073709551615;
+                have prefix(bytes, (bytes.len() - iter.len()) + 1u64) == prefix(bytes, (bytes.len() - iter.len())) + to_integer(bytes[(bytes.len() - iter.len())] as i32) by {
+                    reveal(prefix(bytes, (bytes.len() - iter.len()) + 1u64));
+                    close();
+                }
+                have to_integer(bytes.len() - iter.len()) + 1 <= 18446744073709551615;
+                have viewable(bytes[0u64..bytes.len()]) by {
+                    observe(bytes[0u64..bytes.len()]);
+                }
+                have bytes.len() - iter.len() < bytes.len();
+                have contains(memory(bytes[0u64..bytes.len()]), memory(bytes[(bytes.len() - iter.len())])) by {
+                    apply(click::separation::contains_element(bytes.as_ptr(), 0u64, bytes.len(), bytes.len() - iter.len()));
+                }
+                have viewable(memory(bytes[(bytes.len() - iter.len())])) by {
+                    apply(click::separation::viewable_restrict(memory(bytes[0u64..bytes.len()]), memory(bytes[(bytes.len() - iter.len())])));
+                }
+                have *iter.as_slice().as_ptr() == bytes[(bytes.len() - iter.len())] by {
+                    apply(read_same_byte(bytes.as_ptr() + (bytes.len() - iter.len()), iter.as_slice().as_ptr()));
+                    close();
+                }
+                step_until(loop(0).statement(0).entry);
+                have iter.len() == at(iteration, iter.len()) - 1u64;
+                have iter.as_slice().as_ptr() == (bytes.as_ptr() + (bytes.len() - at(iteration, iter.len()))) + 1u64;
+                apply(pointer_association(bytes.as_ptr(), bytes.len() - at(iteration, iter.len()), 1u64));
+                have at(iteration, *iter.as_slice().as_ptr()) == byte;
+                have at(iteration, bytes[(bytes.len() - iter.len())]) == byte;
+                have defined(total + byte as i32) by {
+                    deduce(0 <= total, to_integer(total) <= 255000);
+                }
+                mark before_total_write;
+                have to_integer(total + byte as i32) == to_integer(total) + to_integer(byte as i32);
+                have 0 <= to_integer(at(before_total_write, total)) + to_integer(byte as i32) by {
+                    deduce(0 <= total);
+                }
+                step_until(assignment(total, 1).entry); step();
+                step_until(loop.back_edge);
+                have to_integer(iter.len()) == to_integer(at(iteration, iter.len())) - 1;
+                have to_integer(iter.len()) <= to_integer(bytes.len());
+                apply(integer::uint64_subtract_to_integer(bytes.len(), iter.len()));
+                have to_integer(at(iteration, iter.len())) <= to_integer(bytes.len());
+                apply(integer::uint64_subtract_to_integer(bytes.len(), at(iteration, iter.len())));
+                apply(integer::uint64_add_to_integer(bytes.len() - at(iteration, iter.len()), 1u64));
+                have to_integer(bytes.len() - iter.len()) == to_integer((bytes.len() - at(iteration, iter.len())) + 1u64);
+                have iter.len() <= bytes.len();
+                have iter.as_slice().as_ptr() == bytes.as_ptr() + (bytes.len() - iter.len()) by {
+                    rewrite((bytes.len() - iter.len()), (bytes.len() - at(iteration, iter.len())) + 1u64);
+                    close();
+                }
+                have iter.len() < at(iteration, iter.len());
+                have to_integer(total) == to_integer(at(before_total_write, total)) + to_integer(byte as i32) by { close(); }
+                have 0 <= total by {
+                    deduce(
+                        0 <= to_integer(at(before_total_write, total)) + to_integer(byte as i32),
+                        to_integer(total) == to_integer(at(before_total_write, total)) + to_integer(byte as i32)
+                    );
+                }
+                have to_integer(total) <= 255 * (to_integer(bytes.len()) - to_integer(iter.len()));
+            } else {
+                have iter.len() == 0u64;
+                step(); step(); step(); step(); step();
             }
-            execute_until(read(0));
-            step();
-            have at(iteration, bytes[(bytes.len() - iter_remaining)]) == byte;
-            have defined(total + byte as i32) by auto();
-            have to_integer(total + byte as i32) == to_integer(total) + to_integer(byte as i32) by auto();
-            execute_until(assignment(total, 1)); step();
-            execute_until(back_edge());
-            have to_integer(iter_remaining) == to_integer(at(iteration, iter_remaining)) - 1 by auto();
-            have to_integer(bytes.len() - iter_remaining) == to_integer(bytes.len()) - to_integer(iter_remaining) by auto();
-            have to_integer(bytes.len() - at(iteration, iter_remaining)) == to_integer(bytes.len()) - to_integer(at(iteration, iter_remaining)) by auto();
-            have to_integer((bytes.len() - at(iteration, iter_remaining)) + 1u64) == to_integer(bytes.len() - at(iteration, iter_remaining)) + 1 by auto();
-            have to_integer(bytes.len() - iter_remaining) == to_integer((bytes.len() - at(iteration, iter_remaining)) + 1u64) by auto();
-            have iter_remaining <= bytes.len() by auto();
-            have iter_remaining < at(iteration, iter_remaining) by auto();
-            have at(iteration, iter_cursor) + 1 == bytes + ((bytes.len() - at(iteration, iter_remaining)) + 1u64) by {
-                arithmetic() using {
-                    at(iteration, iter_cursor) == bytes + at(iteration, (bytes.len() - iter_remaining));
-                    at(iteration, to_integer(bytes.len() - iter_remaining) < 18446744073709551615);
-                };
-            }
-            have iter_cursor == bytes + (bytes.len() - iter_remaining) by auto();
-            have 0 <= total by auto();
-            have to_integer(total) <= 255 * (bytes.len() - iter_remaining) by auto();
         }
     }
-    have iter_remaining == 0u64 by auto();
-    have prefix(bytes, bytes.len() - iter_remaining) == prefix(bytes, bytes.len()) by {
-        rewrite(iter_remaining == 0u64);
-        simp();
+    have loop(0).iter.len() == 0u64;
+    have prefix(bytes, bytes.len() - loop(0).iter.len()) == prefix(bytes, bytes.len()) by {
+        rewrite(loop(0).iter.len(), 0u64);
+        close();
     }
-    execute();
 }

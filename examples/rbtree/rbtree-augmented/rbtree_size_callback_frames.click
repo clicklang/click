@@ -22,7 +22,7 @@ executes sized_copy(struct rb_node* rb_old, struct rb_node* rb_new) {
         source_tree: source_tree, target_tree: target_tree, source: source, target: target
     } by {
         step(sized_copy, { source: source, target: target });
-        simp();
+        close();
     }
 }
 
@@ -32,22 +32,22 @@ contract void RotateSizedStructure(struct rb_node* rb_old, struct rb_node* rb_ne
     requires rb_new != 0;
     requires rb_old != rb_new;
     owns structure: rb_at(rb_new);
-    views ((struct sized_node*)(void*)rb_old)->rb.rb_left;
-    views ((struct sized_node*)(void*)rb_old)->rb.rb_right;
+    views (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left;
+    views (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right;
     owns source: size_metadata(rb_old);
     owns target: size_metadata(rb_new);
-    owns left: optional_size(((struct sized_node*)(void*)rb_old)->rb.rb_left);
-    owns right: optional_size(((struct sized_node*)(void*)rb_old)->rb.rb_right);
-    requires ((struct sized_node*)(void*)rb_old)->rb.rb_left != 0 or left.value == 0;
-    requires ((struct sized_node*)(void*)rb_old)->rb.rb_left != rb_old;
-    requires ((struct sized_node*)(void*)rb_old)->rb.rb_left == 0 or separate(memory(((struct sized_node*)(void*)rb_old)->rb.rb_left), memory(((struct sized_node*)(void*)((struct sized_node*)(void*)rb_old)->rb.rb_left)->size));
-    requires ((struct sized_node*)(void*)rb_old)->rb.rb_left == 0 or separate(memory(((struct sized_node*)(void*)rb_old)->rb.rb_right), memory(((struct sized_node*)(void*)((struct sized_node*)(void*)rb_old)->rb.rb_left)->size));
-    requires ((struct sized_node*)(void*)rb_old)->rb.rb_right != 0 or right.value == 0;
-    requires ((struct sized_node*)(void*)rb_old)->rb.rb_right != rb_old;
-    requires ((struct sized_node*)(void*)rb_old)->rb.rb_right == 0 or separate(memory(((struct sized_node*)(void*)rb_old)->rb.rb_left), memory(((struct sized_node*)(void*)((struct sized_node*)(void*)rb_old)->rb.rb_right)->size));
-    requires ((struct sized_node*)(void*)rb_old)->rb.rb_right == 0 or separate(memory(((struct sized_node*)(void*)rb_old)->rb.rb_right), memory(((struct sized_node*)(void*)((struct sized_node*)(void*)rb_old)->rb.rb_right)->size));
-    requires separate(memory(((struct sized_node*)(void*)rb_old)->rb.rb_left), memory(((struct sized_node*)(void*)rb_new)->size));
-    requires separate(memory(((struct sized_node*)(void*)rb_old)->rb.rb_right), memory(((struct sized_node*)(void*)rb_new)->size));
+    owns left: optional_size((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left);
+    owns right: optional_size((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right);
+    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left != 0 or left.value == 0;
+    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left != rb_old;
+    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left == 0 or separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left as (uint8 *) as (struct sized_node *))->size));
+    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left == 0 or separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left as (uint8 *) as (struct sized_node *))->size));
+    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right != 0 or right.value == 0;
+    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right != rb_old;
+    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right == 0 or separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right as (uint8 *) as (struct sized_node *))->size));
+    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right == 0 or separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right as (uint8 *) as (struct sized_node *))->size));
+    requires separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left), memory((rb_new as (uint8 *) as (struct sized_node *))->size));
+    requires separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right), memory((rb_new as (uint8 *) as (struct sized_node *))->size));
     requires 0 <= left.value;
     requires 0 <= right.value;
     requires right.value <= 2147483646;
@@ -64,81 +64,170 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
     ensures RotateSizedStructure(&sized_rotate) as {
         structure: structure, source: source, target: target, left: left, right: right
     } by {
+        have rb_old != 0 by close();
+        have rb_new != 0 by close();
+        have rb_old != rb_new by close();
         // The callee's arithmetic guarantees are guarded by definedness.
         apply(size_sum_defined(left.value, right.value));
+        // The cache slot begins after the two child links.
+        apply(click::separation::separate_adjacent_ranges(rb_old as (int32 *), 2, 6, 8));
+        apply(click::separation::separate_symm(
+            memory((rb_old as (int32 *))[2..6]), memory((rb_old as (int32 *))[6..8])));
+        apply(separate_size_write_from_child_links(rb_old as (int32 *),
+            memory((rb_new as (int32 *))[6..8])));
         // Expose each live child's separation facts before applying the call.
         // A null child contributes no metadata range to its write footprint.
-        if ((struct sized_node*)(void*)rb_old)->rb.rb_left != 0 {
-            if ((struct sized_node*)(void*)rb_old)->rb.rb_right != 0 {
-                have separate(memory(((struct sized_node*)(void*)rb_old)->rb.rb_left), memory(((struct sized_node*)(void*)((struct sized_node*)(void*)rb_old)->rb.rb_left)->size)) by {
+        if (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left != 0 {
+            if (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right != 0 {
+                have separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left as (uint8 *) as (struct sized_node *))->size)) by {
                     cases {
-                        ((struct sized_node*)(void*)rb_old)->rb.rb_left == 0 => { contradiction(((struct sized_node*)(void*)rb_old)->rb.rb_left == 0); }
-                        separate(memory(((struct sized_node*)(void*)rb_old)->rb.rb_left), memory(((struct sized_node*)(void*)((struct sized_node*)(void*)rb_old)->rb.rb_left)->size)) => { assumption(); }
+                        (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left == 0 => { close(); }
+                        separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left as (uint8 *) as (struct sized_node *))->size)) => { close(); }
                     }
                 }
-                have separate(memory(((struct sized_node*)(void*)rb_old)->rb.rb_right), memory(((struct sized_node*)(void*)((struct sized_node*)(void*)rb_old)->rb.rb_left)->size)) by {
+                have separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left as (uint8 *) as (struct sized_node *))->size)) by {
                     cases {
-                        ((struct sized_node*)(void*)rb_old)->rb.rb_left == 0 => { contradiction(((struct sized_node*)(void*)rb_old)->rb.rb_left == 0); }
-                        separate(memory(((struct sized_node*)(void*)rb_old)->rb.rb_right), memory(((struct sized_node*)(void*)((struct sized_node*)(void*)rb_old)->rb.rb_left)->size)) => { assumption(); }
+                        (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left == 0 => { close(); }
+                        separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left as (uint8 *) as (struct sized_node *))->size)) => { close(); }
                     }
                 }
-                have separate(memory(((struct sized_node*)(void*)rb_old)->rb.rb_left), memory(((struct sized_node*)(void*)((struct sized_node*)(void*)rb_old)->rb.rb_right)->size)) by {
+                have separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right as (uint8 *) as (struct sized_node *))->size)) by {
                     cases {
-                        ((struct sized_node*)(void*)rb_old)->rb.rb_right == 0 => { contradiction(((struct sized_node*)(void*)rb_old)->rb.rb_right == 0); }
-                        separate(memory(((struct sized_node*)(void*)rb_old)->rb.rb_left), memory(((struct sized_node*)(void*)((struct sized_node*)(void*)rb_old)->rb.rb_right)->size)) => { assumption(); }
+                        (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right == 0 => { close(); }
+                        separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right as (uint8 *) as (struct sized_node *))->size)) => { close(); }
                     }
                 }
-                have separate(memory(((struct sized_node*)(void*)rb_old)->rb.rb_right), memory(((struct sized_node*)(void*)((struct sized_node*)(void*)rb_old)->rb.rb_right)->size)) by {
+                have separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right as (uint8 *) as (struct sized_node *))->size)) by {
                     cases {
-                        ((struct sized_node*)(void*)rb_old)->rb.rb_right == 0 => { contradiction(((struct sized_node*)(void*)rb_old)->rb.rb_right == 0); }
-                        separate(memory(((struct sized_node*)(void*)rb_old)->rb.rb_right), memory(((struct sized_node*)(void*)((struct sized_node*)(void*)rb_old)->rb.rb_right)->size)) => { assumption(); }
+                        (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right == 0 => { close(); }
+                        separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right as (uint8 *) as (struct sized_node *))->size)) => { close(); }
                     }
                 }
+                apply(separate_size_write_from_child_links(rb_old as (int32 *),
+                    memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left as (int32 *))[6..8])));
+                apply(separate_size_write_from_child_links(rb_old as (int32 *),
+                    memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right as (int32 *))[6..8])));
                 step(sized_rotate, {
                     source: source, target: target, left: left, right: right
-                });
-                simp();
+                }) {
+                    requires rb_old != 0 by close();
+                    requires rb_new != 0 by close();
+                    requires rb_old != rb_new by close();
+                    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left != 0 or left.value == 0 by close();
+                    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left != rb_old by close();
+                    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left == 0 or separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left as (uint8 *) as (struct sized_node *))->size)) by close();
+                    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left == 0 or separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left as (uint8 *) as (struct sized_node *))->size)) by close();
+                    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right != 0 or right.value == 0 by close();
+                    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right != rb_old by close();
+                    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right == 0 or separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right as (uint8 *) as (struct sized_node *))->size)) by close();
+                    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right == 0 or separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right as (uint8 *) as (struct sized_node *))->size)) by close();
+                    requires separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left), memory((rb_new as (uint8 *) as (struct sized_node *))->size)) by close();
+                    requires separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right), memory((rb_new as (uint8 *) as (struct sized_node *))->size)) by close();
+                    requires 0 <= left.value by close();
+                    requires 0 <= right.value by close();
+                    requires right.value <= 2147483646 by close();
+                    requires left.value <= 2147483646 - right.value by close();
+                }
+                close();
             } else {
-                have separate(memory(((struct sized_node*)(void*)rb_old)->rb.rb_left), memory(((struct sized_node*)(void*)((struct sized_node*)(void*)rb_old)->rb.rb_left)->size)) by {
+                have separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left as (uint8 *) as (struct sized_node *))->size)) by {
                     cases {
-                        ((struct sized_node*)(void*)rb_old)->rb.rb_left == 0 => { contradiction(((struct sized_node*)(void*)rb_old)->rb.rb_left == 0); }
-                        separate(memory(((struct sized_node*)(void*)rb_old)->rb.rb_left), memory(((struct sized_node*)(void*)((struct sized_node*)(void*)rb_old)->rb.rb_left)->size)) => { assumption(); }
+                        (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left == 0 => { close(); }
+                        separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left as (uint8 *) as (struct sized_node *))->size)) => { close(); }
                     }
                 }
-                have separate(memory(((struct sized_node*)(void*)rb_old)->rb.rb_right), memory(((struct sized_node*)(void*)((struct sized_node*)(void*)rb_old)->rb.rb_left)->size)) by {
+                have separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left as (uint8 *) as (struct sized_node *))->size)) by {
                     cases {
-                        ((struct sized_node*)(void*)rb_old)->rb.rb_left == 0 => { contradiction(((struct sized_node*)(void*)rb_old)->rb.rb_left == 0); }
-                        separate(memory(((struct sized_node*)(void*)rb_old)->rb.rb_right), memory(((struct sized_node*)(void*)((struct sized_node*)(void*)rb_old)->rb.rb_left)->size)) => { assumption(); }
+                        (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left == 0 => { close(); }
+                        separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left as (uint8 *) as (struct sized_node *))->size)) => { close(); }
                     }
                 }
+                apply(separate_size_write_from_child_links(rb_old as (int32 *),
+                    memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left as (int32 *))[6..8])));
                 step(sized_rotate, {
                     source: source, target: target, left: left, right: right
-                });
-                simp();
+                }) {
+                    requires rb_old != 0 by close();
+                    requires rb_new != 0 by close();
+                    requires rb_old != rb_new by close();
+                    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left != 0 or left.value == 0 by close();
+                    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left != rb_old by close();
+                    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left == 0 or separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left as (uint8 *) as (struct sized_node *))->size)) by close();
+                    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left == 0 or separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left as (uint8 *) as (struct sized_node *))->size)) by close();
+                    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right != 0 or right.value == 0 by close();
+                    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right != rb_old by close();
+                    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right == 0 or separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right as (uint8 *) as (struct sized_node *))->size)) by close();
+                    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right == 0 or separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right as (uint8 *) as (struct sized_node *))->size)) by close();
+                    requires separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left), memory((rb_new as (uint8 *) as (struct sized_node *))->size)) by close();
+                    requires separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right), memory((rb_new as (uint8 *) as (struct sized_node *))->size)) by close();
+                    requires 0 <= left.value by close();
+                    requires 0 <= right.value by close();
+                    requires right.value <= 2147483646 by close();
+                    requires left.value <= 2147483646 - right.value by close();
+                }
+                close();
             }
         } else {
-            if ((struct sized_node*)(void*)rb_old)->rb.rb_right != 0 {
-                have separate(memory(((struct sized_node*)(void*)rb_old)->rb.rb_left), memory(((struct sized_node*)(void*)((struct sized_node*)(void*)rb_old)->rb.rb_right)->size)) by {
+            if (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right != 0 {
+                have separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right as (uint8 *) as (struct sized_node *))->size)) by {
                     cases {
-                        ((struct sized_node*)(void*)rb_old)->rb.rb_right == 0 => { contradiction(((struct sized_node*)(void*)rb_old)->rb.rb_right == 0); }
-                        separate(memory(((struct sized_node*)(void*)rb_old)->rb.rb_left), memory(((struct sized_node*)(void*)((struct sized_node*)(void*)rb_old)->rb.rb_right)->size)) => { assumption(); }
+                        (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right == 0 => { close(); }
+                        separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right as (uint8 *) as (struct sized_node *))->size)) => { close(); }
                     }
                 }
-                have separate(memory(((struct sized_node*)(void*)rb_old)->rb.rb_right), memory(((struct sized_node*)(void*)((struct sized_node*)(void*)rb_old)->rb.rb_right)->size)) by {
+                have separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right as (uint8 *) as (struct sized_node *))->size)) by {
                     cases {
-                        ((struct sized_node*)(void*)rb_old)->rb.rb_right == 0 => { contradiction(((struct sized_node*)(void*)rb_old)->rb.rb_right == 0); }
-                        separate(memory(((struct sized_node*)(void*)rb_old)->rb.rb_right), memory(((struct sized_node*)(void*)((struct sized_node*)(void*)rb_old)->rb.rb_right)->size)) => { assumption(); }
+                        (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right == 0 => { close(); }
+                        separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right as (uint8 *) as (struct sized_node *))->size)) => { close(); }
                     }
                 }
+                apply(separate_size_write_from_child_links(rb_old as (int32 *),
+                    memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right as (int32 *))[6..8])));
                 step(sized_rotate, {
                     source: source, target: target, left: left, right: right
-                });
-                simp();
+                }) {
+                    requires rb_old != 0 by close();
+                    requires rb_new != 0 by close();
+                    requires rb_old != rb_new by close();
+                    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left != 0 or left.value == 0 by close();
+                    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left != rb_old by close();
+                    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left == 0 or separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left as (uint8 *) as (struct sized_node *))->size)) by close();
+                    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left == 0 or separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left as (uint8 *) as (struct sized_node *))->size)) by close();
+                    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right != 0 or right.value == 0 by close();
+                    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right != rb_old by close();
+                    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right == 0 or separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right as (uint8 *) as (struct sized_node *))->size)) by close();
+                    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right == 0 or separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right as (uint8 *) as (struct sized_node *))->size)) by close();
+                    requires separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left), memory((rb_new as (uint8 *) as (struct sized_node *))->size)) by close();
+                    requires separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right), memory((rb_new as (uint8 *) as (struct sized_node *))->size)) by close();
+                    requires 0 <= left.value by close();
+                    requires 0 <= right.value by close();
+                    requires right.value <= 2147483646 by close();
+                    requires left.value <= 2147483646 - right.value by close();
+                }
+                close();
             } else {
                 step(sized_rotate, {
                     source: source, target: target, left: left, right: right
-                });
-                simp();
+                }) {
+                    requires rb_old != 0 by close();
+                    requires rb_new != 0 by close();
+                    requires rb_old != rb_new by close();
+                    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left != 0 or left.value == 0 by close();
+                    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left != rb_old by close();
+                    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left == 0 or separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left as (uint8 *) as (struct sized_node *))->size)) by close();
+                    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left == 0 or separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left as (uint8 *) as (struct sized_node *))->size)) by close();
+                    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right != 0 or right.value == 0 by close();
+                    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right != rb_old by close();
+                    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right == 0 or separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right as (uint8 *) as (struct sized_node *))->size)) by close();
+                    requires (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right == 0 or separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right as (uint8 *) as (struct sized_node *))->size)) by close();
+                    requires separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left), memory((rb_new as (uint8 *) as (struct sized_node *))->size)) by close();
+                    requires separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right), memory((rb_new as (uint8 *) as (struct sized_node *))->size)) by close();
+                    requires 0 <= left.value by close();
+                    requires 0 <= right.value by close();
+                    requires right.value <= 2147483646 by close();
+                    requires left.value <= 2147483646 - right.value by close();
+                }
+                close();
             }
         }
     }

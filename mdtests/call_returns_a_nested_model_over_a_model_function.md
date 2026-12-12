@@ -56,20 +56,20 @@ void graft(int32* p) {
         == Shape::Node(Shape::Node(shape_left(old(t.model)), Shape::Empty), Shape::Empty);
 } by {
     match t.model {
-        Shape::Empty => { contradiction(t.model == Shape::Empty); },
+        Shape::Empty => { close(); },
         Shape::Node(left, right) => {
             have shape_left(old(t.model)) == left by {
-                rewrite(old(t.model) == Shape::Node(left, right));
-                unfold(shape_left(Shape::Node(left, right)));
-                normalize();
+                rewrite(old(t.model), Shape::Node(left, right));
+                reveal(shape_left(Shape::Node(left, right)));
+                close();
             }
             have left != Shape::Empty;
             unfold(t);
             let g = fold(tree(p), {
                 model: Shape::Node(Shape::Node(shape_left(old(t.model)), Shape::Empty), Shape::Empty)
             });
-            execute();
-            simp();
+            step_until(function.exit);
+            close();
         },
     }
 }
@@ -81,8 +81,6 @@ void regraft(int32* p) {
     produces g: tree(p);
 } by {
     let { g: g } = step(graft, { t: t });
-    execute();
-    simp();
 }
 ```
 

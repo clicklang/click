@@ -50,10 +50,13 @@ void keep(struct node* h) {
         Cell::At(id) => {
             let { child: c } = unfold(g);
             unfold(c);
-            let c = fold(cell_at(id), { model: Cell::At(id) });
-            let g = fold(holder_at(h), { model: Cell::At(id) }, { child: c });
-            execute();
-            simp();
+            let c = fold(cell_at(id), { model: Cell::At(id) }) {
+                requires id != 0 by close();
+                requires id == id by close();
+            }
+            let g = fold(holder_at(h), { model: Cell::At(id), child: c });
+            step_until(function.exit);
+            close();
         },
     }
 }

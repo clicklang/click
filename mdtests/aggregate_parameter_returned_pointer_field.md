@@ -15,9 +15,9 @@ struct output leak(struct packet input) {
 verifying "aggregate_parameter_returned_pointer_field.c";
 struct output leak(struct packet input) {
     ensures result.pointer[0] == 7;
-} by { execute(); simp(); }
+} by { step_until(function.exit); close(); }
 ```
 
 ```expect
-fail: checked outcome `simp` search did not retain a complete proof
+fail: checked outcome `close` search did not retain a complete proof
 ```

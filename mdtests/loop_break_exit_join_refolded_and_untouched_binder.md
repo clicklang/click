@@ -14,11 +14,8 @@ that holds no instance for a declared binder
 ([`loop_break_exit_missing_binder_rejected.md`](loop_break_exit_missing_binder_rejected.md))
 is still refused.
 
-The function claims nothing about the colour after the loop. The untouched
-exit describes its binder by the model the loop head gave it, a name no proof
-after the loop can spell, so the exported disjunction cannot be named for
-`cases` here. What this fixture pins is that the loop rule itself certifies:
-the function still has to hand back `painted(p)` after it.
+The test checks that the exits can join and hand back `painted(p)` even
+though the model differs between the exits.
 
 ```c filename=paint_or_skip.c
 struct node { int32 shade; };
@@ -57,7 +54,7 @@ void paint(struct node* p, int32 flag) {
         owns c: painted(p);
         invariant c.color == Color::Black;
 
-        preserve by {
+        maintain by {
             if flag == 0 {
                 unfold(c);
                 step();
@@ -71,7 +68,7 @@ void paint(struct node* p, int32 flag) {
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 

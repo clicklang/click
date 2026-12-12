@@ -32,21 +32,17 @@ int32 walk(int32 next[8], int32 start) {
     loop {
         decreases cur;
         invariant 0 <= cur and cur < 8;
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             have 0 < cur;
-            have 0 <= next[cur] and next[cur] < cur by {
-                instantiate(forall (k: int32) {
-                    0 < k and k < 8 implies 0 <= next[k] and next[k] < k
-                }, cur) using { 0 < cur; cur < 8; };
-                assumption();
-            }
+            instantiate(forall (k: int32) {
+                0 < k and k < 8 implies 0 <= next[k] and next[k] < k
+            }, cur);
             step();
-            close_invariants();
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 

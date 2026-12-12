@@ -1,14 +1,16 @@
 //! Trusted symbolic laws of Integer truncation toward zero. Each constructor
 //! retains its divisor/sign premises; native definedness and widths are separate.
 use super::prelude::*;
+use crate::kernel::IntegerComparisonOperator as Comparison;
 
 pub(crate) fn integer_truncation_law_requirements(name: &str) -> Option<usize> {
     Some(match name {
-        "click::integer::integer_truncation_identity" => 1,
-        "click::integer::integer_positive_divisor_remainder_lower"
-        | "click::integer::integer_positive_divisor_remainder_upper" => 2,
-        "click::integer::integer_nonnegative_dividend_remainder"
-        | "click::integer::integer_nonpositive_dividend_remainder" => 2,
+        "click::integer::truncation_identity" => 1,
+        "click::integer::quotient_negate_divisor" | "click::integer::remainder_negate_divisor" => 2,
+        "click::integer::positive_divisor_remainder_lower"
+        | "click::integer::positive_divisor_remainder_upper" => 2,
+        "click::integer::nonnegative_dividend_remainder"
+        | "click::integer::nonpositive_dividend_remainder" => 2,
         _ => return None,
     })
 }
@@ -21,64 +23,71 @@ pub(crate) fn prove_integer_truncation_law(
     integer_truncation_law_requirements(name)?;
     let zero = IntegerTerm::constant_i64(0);
     let one = IntegerTerm::constant_i64(1);
-    let condition = |condition| Proposition::ConditionIs(condition, true);
-    let nonzero = Proposition::ConditionIs(
-        ConditionTerm::IntegerNotEqual(d.clone().into(), zero.clone().into()),
-        true,
-    );
-    let positive = condition(ConditionTerm::IntegerLessThan(
-        zero.clone().into(),
-        d.clone().into(),
-    ));
+    let condition =
+        |op: Comparison, left, right| Proposition::condition_is(op.written(left, right), true);
+    let nonzero = condition(Comparison::NotEqual, d.clone().into(), zero.clone().into());
+    let positive = condition(Comparison::LessThan, zero.clone().into(), d.clone().into());
     let remainder = IntegerTerm::truncating_remainder(n.clone(), d.clone());
+    let negative = |term: IntegerTerm| IntegerTerm::Negate(term.into());
+    let negative_nonzero = condition(
+        Comparison::NotEqual,
+        negative(d.clone()).into(),
+        zero.clone().into(),
+    );
     let (premises, conclusion) = match name {
-        "click::integer::integer_truncation_identity" => {
+        "click::integer::quotient_negate_divisor" => (
+            vec![nonzero, negative_nonzero],
+            condition(
+                Comparison::Equal,
+                IntegerTerm::truncating_quotient(n.clone(), d.clone()).into(),
+                negative(IntegerTerm::truncating_quotient(n, negative(d))).into(),
+            ),
+        ),
+        "click::integer::remainder_negate_divisor" => (
+            vec![nonzero, negative_nonzero],
+            condition(
+                Comparison::Equal,
+                remainder.into(),
+                IntegerTerm::truncating_remainder(n, negative(d)).into(),
+            ),
+        ),
+        "click::integer::truncation_identity" => {
             let quotient = IntegerTerm::truncating_quotient(n.clone(), d.clone());
             let reconstructed = IntegerTerm::add(IntegerTerm::multiply(quotient, d), remainder);
             (
                 vec![nonzero],
-                condition(ConditionTerm::IntegerEqual(n.into(), reconstructed.into())),
+                condition(Comparison::Equal, n.into(), reconstructed.into()),
             )
         }
-        "click::integer::integer_positive_divisor_remainder_lower" => (
+        "click::integer::positive_divisor_remainder_lower" => (
             vec![nonzero, positive],
-            condition(ConditionTerm::IntegerLessEqual(
+            condition(
+                Comparison::LessEqual,
                 IntegerTerm::subtract(one, d).into(),
                 remainder.into(),
-            )),
+            ),
         ),
-        "click::integer::integer_positive_divisor_remainder_upper" => (
+        "click::integer::positive_divisor_remainder_upper" => (
             vec![nonzero, positive],
-            condition(ConditionTerm::IntegerLessEqual(
+            condition(
+                Comparison::LessEqual,
                 remainder.into(),
                 IntegerTerm::subtract(d, one).into(),
-            )),
+            ),
         ),
-        "click::integer::integer_nonnegative_dividend_remainder" => (
+        "click::integer::nonnegative_dividend_remainder" => (
             vec![
                 nonzero,
-                condition(ConditionTerm::IntegerLessEqual(
-                    zero.clone().into(),
-                    n.into(),
-                )),
+                condition(Comparison::LessEqual, zero.clone().into(), n.into()),
             ],
-            condition(ConditionTerm::IntegerLessEqual(
-                zero.into(),
-                remainder.into(),
-            )),
+            condition(Comparison::LessEqual, zero.into(), remainder.into()),
         ),
-        "click::integer::integer_nonpositive_dividend_remainder" => (
+        "click::integer::nonpositive_dividend_remainder" => (
             vec![
                 nonzero,
-                condition(ConditionTerm::IntegerLessEqual(
-                    n.into(),
-                    zero.clone().into(),
-                )),
+                condition(Comparison::LessEqual, n.into(), zero.clone().into()),
             ],
-            condition(ConditionTerm::IntegerLessEqual(
-                remainder.into(),
-                zero.into(),
-            )),
+            condition(Comparison::LessEqual, remainder.into(), zero.into()),
         ),
         _ => unreachable!("registered truncation law"),
     };
@@ -100,12 +109,14 @@ mod tests {
 
     const N: Variable = Variable(310_001);
     const D: Variable = Variable(310_002);
-    const NAMES: [&str; 5] = [
-        "click::integer::integer_truncation_identity",
-        "click::integer::integer_positive_divisor_remainder_lower",
-        "click::integer::integer_positive_divisor_remainder_upper",
-        "click::integer::integer_nonnegative_dividend_remainder",
-        "click::integer::integer_nonpositive_dividend_remainder",
+    const NAMES: [&str; 7] = [
+        "click::integer::truncation_identity",
+        "click::integer::quotient_negate_divisor",
+        "click::integer::remainder_negate_divisor",
+        "click::integer::positive_divisor_remainder_lower",
+        "click::integer::positive_divisor_remainder_upper",
+        "click::integer::nonnegative_dividend_remainder",
+        "click::integer::nonpositive_dividend_remainder",
     ];
 
     // Independent sign/magnitude specification, including negative divisors.
@@ -124,6 +135,7 @@ mod tests {
             IntegerTerm::Variable(v) if *v == N => n.clone(),
             IntegerTerm::Variable(v) if *v == D => d.clone(),
             IntegerTerm::Constant(c) => c.clone(),
+            IntegerTerm::Negate(a) => -integer(a, n, d),
             IntegerTerm::Add(a, b) => integer(a, n, d) + integer(b, n, d),
             IntegerTerm::Subtract(a, b) => integer(a, n, d) - integer(b, n, d),
             IntegerTerm::Multiply(a, b) => integer(a, n, d) * integer(b, n, d),
@@ -139,15 +151,18 @@ mod tests {
     fn proposition(p: &Proposition, n: &BigInt, d: &BigInt) -> bool {
         match p {
             Proposition::Implies(a, b) => !proposition(a, n, d) || proposition(b, n, d),
-            Proposition::ConditionIs(c, truth) => {
-                let actual = match c {
-                    ConditionTerm::IntegerEqual(a, b) => integer(a, n, d) == integer(b, n, d),
-                    ConditionTerm::IntegerNotEqual(a, b) => integer(a, n, d) != integer(b, n, d),
-                    ConditionTerm::IntegerLessThan(a, b) => integer(a, n, d) < integer(b, n, d),
-                    ConditionTerm::IntegerLessEqual(a, b) => integer(a, n, d) <= integer(b, n, d),
-                    _ => panic!("unexpected condition in truncation law: {c:?}"),
+            Proposition::ConditionIs(..) => {
+                let (operator, [left, right], truth) = p.written_integer_comparison().unwrap();
+                let left = integer(&left, n, d);
+                let right = integer(&right, n, d);
+                let actual = match operator {
+                    Comparison::Equal => left == right,
+                    Comparison::NotEqual => left != right,
+                    Comparison::LessThan => left < right,
+                    Comparison::LessEqual => left <= right,
+                    _ => panic!("unexpected comparison in truncation law: {operator:?}"),
                 };
-                actual == *truth
+                actual == truth
             }
             _ => panic!("unexpected proposition in truncation law: {p:?}"),
         }

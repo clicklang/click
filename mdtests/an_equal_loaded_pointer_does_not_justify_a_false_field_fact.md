@@ -20,11 +20,10 @@ void check(struct Node* p, struct Node* q) {
 } by {
     step(); step();
     have r == q;
-    have (r->tag & 1) == 0 by assumption();
-    execute(); simp();
+    have (r->tag & 1) == 0 by close();
 }
 ```
 
 ```expect
-fail: assumption
+fail: could not establish `(r->tag & 1) == 0`
 ```

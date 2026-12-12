@@ -18,11 +18,11 @@ verifying "self-alias.c";
 void f(struct holder *h, int32 n) {
     requires n == 1;
     owns *h;
-    requires h->data == (int32 *)h;
+    requires h->data == h as (int32 *);
     ensures h->data == old(h->data);
-} by { execute(); simp(); }
+}
 ```
 
 ```expect
-fail: `ensures h->data == old(h->data)` failed for `f.ensures_0`
+fail: `ensures h->data == old(h->data)` failed for `6:5 (in f)`
 ```

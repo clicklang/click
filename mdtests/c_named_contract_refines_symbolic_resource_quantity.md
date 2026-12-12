@@ -52,16 +52,16 @@ theorem preserving_used_preserves_available(
 ) {
     requires PreserveUsed(callback);
     ensures PreserveAvailable(callback) by {
-        unfold(PreserveUsed);
-        unfold(PreserveAvailable);
-        simp();
+        reveal(PreserveUsed(callback));
+        reveal(PreserveAvailable(callback));
+        close();
     }
 }
 
 void keep_used(int32 available, int32 used) {
     requires 0 <= used;
     owns used of credit();
-} by auto();
+}
 
 void invoke_preserving(
     void (*callback)(int32, int32),
@@ -71,12 +71,21 @@ void invoke_preserving(
     requires PreserveAvailable(callback);
     requires 0 <= used and used <= available;
     owns available of credit();
-} by auto();
+}
+
+theorem keep_used_satisfies_PreserveAvailable() {
+    ensures PreserveAvailable(&keep_used) by {
+        reveal(PreserveAvailable(&keep_used));
+        close();
+    }
+}
 
 void concrete_quantity_caller(int32 available, int32 used) {
     requires 0 <= used and used <= available;
     owns available of credit();
-} by auto();
+} by {
+    apply(keep_used_satisfies_PreserveAvailable());
+}
 
 void abstract_quantity_caller(
     void (*callback)(int32, int32),
@@ -88,8 +97,6 @@ void abstract_quantity_caller(
     owns available of credit();
 } by {
     apply(preserving_used_preserves_available(callback));
-    execute();
-    simp();
 }
 ```
 

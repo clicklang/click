@@ -21,10 +21,10 @@ int32 f(int32 x) {
     ensures result <= 3;
 } by {
     cases {
-        x == 0 => { execute(); simp(); }
-        x == 1 => { execute(); simp(); }
-        x == 2 => { execute(); simp(); }
-        x == 3 => { execute(); simp(); }
+        x == 0 => { }
+        x == 1 => { }
+        x == 2 => { }
+        x == 3 => { }
     }
 }
 ```

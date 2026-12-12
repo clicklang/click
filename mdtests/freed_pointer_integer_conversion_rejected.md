@@ -22,13 +22,10 @@ verifying "freed_cast.c";
 
 int f() {
     ensures result == 1 or result == -1;
-} by {
-    execute();
-    simp();
 }
 ```
 
 ```expect
 fail: use of a pointer into a freed allocation: its value is indeterminate after the free
-  operation: `(uint64)p`
+  operation: `p as uint64`
 ```

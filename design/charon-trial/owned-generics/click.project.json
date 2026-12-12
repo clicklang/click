@@ -1,0 +1,35 @@
+{
+  "units": {
+    "owned_generics": {
+      "language": "rust",
+      "sources": {
+        "owned.rs": {}
+      },
+      "crate": {
+        "name": "owned_generics",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "owned_generics::boxed",
+          "owned_generics::boxed_word",
+          "owned_generics::unboxed",
+          "owned_generics::unboxed_word",
+          "owned_generics::drop_nested",
+          "owned_generics::unwrap_nested",
+          "owned_generics::wrap",
+          "owned_generics::discard",
+          "owned_generics::discard_box",
+          "owned_generics::discard_nested",
+          "owned_generics::wrap_value",
+          "owned_generics::discard_wrap",
+          "owned_generics::wrap_nested",
+          "owned_generics::discard_boxed_wrap",
+          "owned_generics::boxed_wrap_nested"
+        ],
+        "files": [
+          "owned.rs"
+        ]
+      }
+    }
+  }
+}

@@ -35,17 +35,16 @@ int32 spin(int32 n) {
         invariant i >= 0;
         invariant i <= n;
 
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             step();
-            close_invariants();
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 
 ```expect
-fail: loop binder `t` matches 2 owned `tag` instances at its arguments
+fail: loop binder `t` matches 2 owned `tag` instances at its arguments; a loop binder must name exactly one (`a`, `b`). Use the intended enclosing binder
 ```

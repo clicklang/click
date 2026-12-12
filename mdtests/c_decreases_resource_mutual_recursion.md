@@ -53,12 +53,12 @@ int32 even(struct node* node) {
     ensures result == 0;
 } by {
     if node == 0 {
-        execute();
-        simp();
+        step_until(function.exit);
+        close();
     } else {
         observe(list(node));
-        execute();
-        simp();
+        step_until(function.exit);
+        close();
     }
 }
 
@@ -68,12 +68,12 @@ int32 odd(struct node* node) {
     ensures result == 0;
 } by {
     if node == 0 {
-        execute();
-        simp();
+        step_until(function.exit);
+        close();
     } else {
         observe(list(node));
-        execute();
-        simp();
+        step_until(function.exit);
+        close();
     }
 }
 ```

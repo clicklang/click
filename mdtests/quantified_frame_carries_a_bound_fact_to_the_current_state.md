@@ -1,8 +1,8 @@
 # a quantified fact that is not an equality crosses a separated store
 
 The bound on every `next[k]` holds at `before`, and the store writes the
-separated `visited`. One `transport` from the fact at `before` restates it
-at the current state.
+separated `visited`. Explicit containment and preservation relate the selected
+current read to `before`; instantiation supplies its old bounds.
 
 ```c filename=quantified_frame_carries_a_bound_fact_to_the_current_state.c
 void mark(int32 *next, int32 *visited, int32 n, int32 cur) {
@@ -21,17 +21,41 @@ void mark(int32 *next, int32 *visited, int32 n, int32 cur) {
     requires forall (k: int32) { 0 <= k and k < n implies 0 <= next[k] and next[k] < n };
     ensures forall (k: int32) { 0 <= k and k < n implies 0 <= next[k] and next[k] < n };
 } by {
-    mark before;
-    have at(before, forall (k: int32) { 0 <= k and k < n implies 0 <= next[k] and next[k] < n }) by assumption();
+    have at(statement(0).entry, forall (k: int32) { 0 <= k and k < n implies 0 <= next[k] and next[k] < n }) by close();
+    have contains(memory(visited[0..n]), memory(visited[cur])) by {
+        apply(click::separation::contains_element(visited, 0, n, cur));
+    }
+    have contains(memory(next[0..n]), memory(next[0..n])) by {
+        apply(click::separation::contains_refl(memory(next[0..n])));
+    }
+    have separate(memory(visited[cur]), memory(next[0..n])) by {
+        apply(click::separation::separate_restrict(memory(visited[0..n]), memory(next[0..n]), memory(visited[cur]), memory(next[0..n])));
+    }
     step();
-    transport(
-        at(before, forall (k: int32) { 0 <= k and k < n implies 0 <= next[k] and next[k] < n }),
-        forall (k: int32) { 0 <= k and k < n implies 0 <= next[k] and next[k] < n }
-    ) using {
-        at(before, forall (k: int32) { 0 <= k and k < n implies 0 <= next[k] and next[k] < n });
-    };
-    execute();
-    simp();
+    have forall (k: int32) { 0 <= k and k < n implies 0 <= next[k] and next[k] < n } by {
+        intro() {
+            intro() {
+                have contains(memory(next[0..n]), memory(next[k])) by {
+                    apply(click::separation::contains_element(next, 0, n, k));
+                }
+                have contains(memory(visited[cur]), memory(visited[cur])) by {
+                    apply(click::separation::contains_refl(memory(visited[cur])));
+                }
+                have separate(memory(visited[cur]), memory(next[k])) by {
+                    apply(click::separation::separate_restrict(memory(visited[cur]), memory(next[0..n]), memory(visited[cur]), memory(next[k])));
+                }
+                have separate(statement(0).footprint, memory(next[k])) by {
+                    deduce(separate(memory(visited[cur]), memory(next[k])));
+                }
+                have next[k] == at(statement(0).entry, next[k]) by {
+                    preserve(memory(next[k]), statement(0));
+                }
+                instantiate(at(statement(0).entry, forall (j: int32) { 0 <= j and j < n implies 0 <= next[j] and next[j] < n }), k);
+                rewrite(next[k], at(statement(0).entry, next[k]));
+                close();
+            }
+        }
+    }
 }
 ```
 

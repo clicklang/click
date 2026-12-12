@@ -45,17 +45,17 @@ int32 run() {
 } by {
     step();
     step();
-    branch { step(); simp(); } else {}
+    branch { true => { step(); close(); } false => {} }
     step();
     step();
     fold(authority(ticket(b)));
     fold(ticket(b));
     let s = fold(hit_cell(b), { hits: 5 });
-    let ctl = fold(box_control(b), { hits: 5 }, { stats: s });
+    let ctl = fold(box_control(b), { hits: 5, stats: s });
     let { hits: hits, stats: s } = unfold(ctl);
     step();
     fold(ticket(b));
-    let ctl = fold(box_control(b), { hits: hits }, { stats: s });
+    let ctl = fold(box_control(b), { hits: hits, stats: s });
     let { hits: later_hits, stats: later } = unfold(ctl);
     unfold(ticket(b));
     step();
@@ -64,7 +64,7 @@ int32 run() {
     unfold(authority(ticket(b)));
     step();
     step();
-    simp();
+    close();
 }
 ```
 

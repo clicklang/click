@@ -1,0 +1,141 @@
+# A `deduce` premise inside a `have` body names an arm binding
+
+The uniform-scoping slices resolve a proof `match` arm's bindings the way a
+`have` goal resolves them: in theorem arguments,
+in `instantiate`, in `have`
+([`theorem_argument_arm_binding.md`](theorem_argument_arm_binding.md)), in a
+`loop` written inside the arm
+([`loop_clause_reads_arm_bindings.md`](loop_clause_reads_arm_bindings.md)),
+and in the `initialize` and `maintain` bodies of that loop
+([`loop_phase_body_reads_arm_bindings.md`](loop_phase_body_reads_arm_bindings.md)).
+
+One site was missed: the premises of `deduce(...)` inside a
+`have` body that the smart planner discharges. The goal of that `have` was materialized against the enclosing
+proof's lexical bindings before planning, but the body's premises were lowered
+without them, so the arm's name was read as an unbound C variable and the
+premise was refused with `` `color` is not an algebraic binding in this
+scope ``. The planner now lowers the goal and each premise with the same
+bindings the goal is materialized with. The written spellings stay what the
+certificate records and expansion prints, and `click audit` agrees with
+`click verify` at every site here.
+
+`peek` closes two `have` goals in the arm with `deduce`. Each premise
+cites a fact about the arm's colour from the unfolded resource.
+`spin` puts the same `have` inside the `maintain` body of a loop
+written in the arm, where the phase planner lowers it from a fresh root
+carrying the arm's scope.
+
+A premise must still be an exactly available fact. Naming the binding does
+not make a premise true: `color_bit(color) == color_bit(color)` is refused as
+not available.
+
+```c filename=deduce_binding.c
+struct node { unsigned long word; struct node *left; };
+
+unsigned long peek(struct node *p) {
+    return p->word;
+}
+
+unsigned long spin(struct node *p, int n) {
+    int i;
+    i = 0;
+    while (i < n) {
+        i = i + 1;
+    }
+    return p->word;
+}
+```
+
+```click
+verifying "deduce_binding.c";
+
+spec enum Color { Red, Black }
+
+function color_bit(color: Color) -> int {
+    match color {
+        Color::Red => 0,
+        Color::Black => 1,
+    }
+}
+
+spec enum Tree {
+    Empty,
+    Node(struct node*, Color, Tree),
+}
+
+resource tree_at(p: struct node*) {
+    field model: Tree;
+    match model {
+        Tree::Empty => { fact p == 0; },
+        Tree::Node(id, color, left_model) => {
+            owns p->word;
+            owns p->left;
+            owns left: tree_at(p->left);
+            fact p != 0;
+            fact p == id;
+            fact (p->word & 1) == color_bit(color);
+            fact left.model == left_model;
+        },
+    }
+}
+
+unsigned long peek(struct node* p) {
+    owns t: tree_at(p);
+    requires t.model != Tree::Empty;
+    ensures t.model == old(t.model);
+} by {
+    match t.model {
+        Tree::Empty => { close(); },
+        Tree::Node(id, color, left_model) => {
+            let { left: l } = unfold(t);
+            have color_bit(color) == (p->word & 1) by {
+                deduce((p->word & 1) == color_bit(color));
+            }
+            have (p->word & 1) == color_bit(color) by {
+                deduce((p->word & 1) == color_bit(color));
+            }
+            step();
+            let t = fold(tree_at(p), {
+                model: Tree::Node(id, color, left_model),
+                left: l
+            });
+            close();
+        },
+    }
+}
+
+unsigned long spin(struct node* p, int n) {
+    owns t: tree_at(p);
+    requires n >= 0;
+    requires t.model != Tree::Empty;
+    ensures t.model == old(t.model);
+} by {
+    match t.model {
+        Tree::Empty => { close(); },
+        Tree::Node(id, color, left_model) => {
+            step();
+            step();
+            loop {
+                decreases n - i;
+                owns t: tree_at(p);
+                invariant i >= 0;
+                invariant i <= n;
+                invariant t.model == Tree::Node(id, color, left_model);
+                initialize by close();
+                maintain by {
+                    have color_bit(color) == color_bit(color) by {
+                        deduce(t.model == Tree::Node(id, color, left_model));
+                    }
+                    step();
+                }
+            }
+            step();
+            close();
+        },
+    }
+}
+```
+
+```expect
+pass
+```

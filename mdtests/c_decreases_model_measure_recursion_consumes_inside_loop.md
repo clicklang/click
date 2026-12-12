@@ -40,19 +40,21 @@ function tree_size(m: Tree) -> Integer
 
 theorem tree_size_is_nonnegative(m: Tree) {
     ensures 0 <= tree_size(m) by {
-        induct(m) as ih {
+        let ih = induct(m);
+        match m {
             Tree::Leaf => {
-                unfold(tree_size(Tree::Leaf));
-                normalize();
+                reveal(tree_size(Tree::Leaf));
+                close();
             }
             Tree::Node(child, sibling) => {
                 apply(ih(child));
                 apply(ih(sibling));
-                unfold(tree_size(Tree::Node(child, sibling)));
-                arithmetic() using {
-                    0 <= tree_size(child);
-                    0 <= tree_size(sibling);
-                };
+                reveal(tree_size(Tree::Node(child, sibling)));
+                rewrite(tree_size(Tree::Node(child, sibling)), tree_size(child) + tree_size(sibling) + 1);
+                deduce(
+                    0 <= tree_size(child),
+                    0 <= tree_size(sibling)
+                );
             }
         }
     }
@@ -83,67 +85,66 @@ void destroy(struct tree* t) {
         decreases tree_size(x.model);
         invariant tree_size(x.model) <= tree_size(old(x.model));
 
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             match x.model {
-                Tree::Leaf => { contradiction(x.model == Tree::Leaf); },
+                Tree::Leaf => { close(); },
                 Tree::Node(child_model, sibling_model) => {
                     apply(tree_size_is_nonnegative(child_model));
                     apply(tree_size_is_nonnegative(sibling_model));
                     have tree_size(x.model) == tree_size(child_model) + tree_size(sibling_model) + 1 by {
-                        rewrite(x.model == Tree::Node(child_model, sibling_model));
-                        unfold(tree_size(Tree::Node(child_model, sibling_model)));
-                        normalize();
+                        rewrite(x.model, Tree::Node(child_model, sibling_model));
+                        reveal(tree_size(Tree::Node(child_model, sibling_model)));
+                        close();
                     }
                     have tree_size(child_model) < tree_size(old(x.model)) by {
-                        arithmetic() using {
-                            tree_size(x.model) == tree_size(child_model) + tree_size(sibling_model) + 1;
-                            tree_size(x.model) <= tree_size(old(x.model));
-                            0 <= tree_size(sibling_model);
-                        };
+                        deduce(
+                            tree_size(x.model) == tree_size(child_model) + tree_size(sibling_model) + 1,
+                            tree_size(x.model) <= tree_size(old(x.model)),
+                            0 <= tree_size(sibling_model)
+                        );
                     }
                     have tree_size(sibling_model) < tree_size(x.model) by {
-                        arithmetic() using {
-                            tree_size(x.model) == tree_size(child_model) + tree_size(sibling_model) + 1;
-                            0 <= tree_size(child_model);
-                        };
+                        deduce(
+                            tree_size(x.model) == tree_size(child_model) + tree_size(sibling_model) + 1,
+                            0 <= tree_size(child_model)
+                        );
                     }
                     have tree_size(sibling_model) <= tree_size(old(x.model)) by {
-                        arithmetic() using {
-                            tree_size(sibling_model) < tree_size(x.model);
-                            tree_size(x.model) <= tree_size(old(x.model));
-                        };
+                        deduce(
+                            tree_size(sibling_model) < tree_size(x.model),
+                            tree_size(x.model) <= tree_size(old(x.model))
+                        );
                     }
                     let { child: c, sibling: s } = unfold(x);
                     have 0 <= tree_size(c.model) by {
-                        rewrite(c.model == child_model);
-                        assumption();
+                        rewrite(c.model, child_model);
+                        close();
                     }
                     have tree_size(c.model) < tree_size(old(x.model)) by {
-                        rewrite(c.model == child_model);
-                        assumption();
+                        rewrite(c.model, child_model);
+                        close();
                     }
                     have tree_size(s.model) <= tree_size(old(x.model)) by {
-                        rewrite(s.model == sibling_model);
-                        assumption();
+                        rewrite(s.model, sibling_model);
+                        close();
                     }
                     have 0 <= tree_size(s.model) by {
-                        rewrite(s.model == sibling_model);
-                        assumption();
+                        rewrite(s.model, sibling_model);
+                        close();
                     }
                     step();
                     step();
                     step(destroy, { x: c });
                     step();
                     step();
-                    close_invariants();
                 },
             }
         }
     }
     unfold(x);
     step();
-    simp();
+    close();
 }
 ```
 

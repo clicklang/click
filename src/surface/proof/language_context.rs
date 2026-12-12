@@ -4,9 +4,7 @@
 //! lookup. They are intentionally separate from the persistent checked state
 //! owned by the proof object.
 
-use super::pure_theorems::{
-    PureInductionSetup, PureStructuralInductionBranchSetup, PureTheoremContext,
-};
+use super::pure_theorems::{PureInductionSetup, PureTheoremContext};
 use super::*;
 use std::sync::Arc;
 
@@ -17,17 +15,17 @@ pub(in crate::surface::proof) enum ProofContext<'a> {
 }
 
 pub(in crate::surface::proof) struct PureProofContext<'a> {
-    pub(in crate::surface::proof) claim_label: &'a str,
+    pub(in crate::surface::proof) claim_label: &'a crate::surface::ClaimId,
     pub(in crate::surface::proof) theorem_context: &'a PureTheoremContext,
     /// Indexed parameter values for reconstructing a refined source goal.
     /// Built once at the root and shared by every proof successor.
-    pub(in crate::surface::proof) source_state: CState,
-    pub(in crate::surface::proof) source_names: BTreeMap<Variable, String>,
+    pub(in crate::surface::proof) source_state: ExecutionState,
+    pub(in crate::surface::proof) source_names: BTreeMap<Variable, SurfaceBinder>,
+    pub(in crate::surface::proof) struct_owners:
+        Option<Arc<super::surface_synthesis::SynthesisStructOwners>>,
     pub(in crate::surface::proof) spec_definitions: SpecDefinitions<'a>,
     pub(in crate::surface::proof) theorem_environment: &'a TheoremEnvironment,
-    pub(in crate::surface::proof) induction_setup: Option<PureInductionSetup>,
-    pub(in crate::surface::proof) structural_induction_setup:
-        Option<PureStructuralInductionBranchSetup>,
+    pub(in crate::surface::proof) induction_setup: Option<Arc<PureInductionSetup>>,
 }
 
 /// The facts a fixed-state phase started from, in order. A phase over a
@@ -39,30 +37,70 @@ pub(in crate::surface::proof) enum FixedStateFacts<'a> {
     List(&'a crate::surface::PureFactList),
 }
 
-impl<'a> FixedStateFacts<'a> {
-    pub(in crate::surface::proof) fn as_slice(self) -> &'a [Proposition] {
+impl FixedStateFacts<'_> {
+    pub(in crate::surface::proof) fn len(&self) -> usize {
         match self {
-            Self::Slice(facts) => facts,
-            Self::List(facts) => facts.as_slice(),
+            Self::Slice(facts) => facts.len(),
+            Self::List(facts) => facts.len(),
+        }
+    }
+    pub(in crate::surface::proof) fn get(&self, index: usize) -> Option<&Proposition> {
+        match self {
+            Self::Slice(facts) => facts.get(index),
+            Self::List(facts) => facts.get(index),
+        }
+    }
+}
+impl PropositionSource for FixedStateFacts<'_> {
+    fn fact_store(&self) -> PureFactStore {
+        match self {
+            Self::Slice(facts) => facts.fact_store(),
+            Self::List(facts) => facts.store().clone(),
+        }
+    }
+    fn exact_available(&self, required: &Proposition) -> bool {
+        match self {
+            Self::Slice(facts) => facts.exact_available(required),
+            Self::List(facts) => facts.exact_available(required),
+        }
+    }
+    fn propositions(&self) -> impl Iterator<Item = &Proposition> {
+        match self {
+            Self::Slice(facts) => Box::new(facts.iter()) as Box<dyn Iterator<Item = &Proposition>>,
+            Self::List(facts) => facts.iter(),
+        }
+    }
+    fn pure_context(&self) -> PureFactContext {
+        match self {
+            Self::Slice(facts) => facts.pure_context(),
+            Self::List(facts) => facts.context(),
+        }
+    }
+    fn ordered_fact_store(&self) -> PureFactStore {
+        match self {
+            Self::Slice(facts) => facts.ordered_fact_store(),
+            Self::List(facts) => facts.ordered_fact_store(),
         }
     }
 }
 
 #[derive(Clone)]
 pub(in crate::surface::proof) struct FixedStateProofContext<'a> {
-    pub(in crate::surface::proof) claim_label: &'a str,
+    pub(in crate::surface::proof) claim_label: &'a crate::surface::ClaimId,
     pub(in crate::surface::proof) tactic_index: usize,
     pub(in crate::surface::proof) parameter_binding: ParameterBinding<'a>,
     pub(in crate::surface::proof) fixed_state: FixedStateFrame<'a>,
+    /// Registered resource laws for a fixed-state phase of a C function.
+    pub(in crate::surface::proof) observation_environment:
+        Option<(&'a ProgramFunction, &'a ResourceEnvironment)>,
     pub(in crate::surface::proof) premise_anchor: Option<ProgramPointRef>,
     pub(in crate::surface::proof) surface_propositions: &'a SurfacePropositionMap,
     pub(in crate::surface::proof) spec_definitions: SpecDefinitions<'a>,
     pub(in crate::surface::proof) theorem_environment: &'a TheoremEnvironment,
-    pub(in crate::surface::proof) unfolded_predicates: &'a [String],
     pub(in crate::surface::proof) effect_facts: ExecutionFacts,
     /// The facts a recorded surface lowering must name to be reused here:
     /// the phase's facts with its state's observable resource facts.
-    pub(in crate::surface::proof) lowering_context: ProofFacts,
+    pub(in crate::surface::proof) lowering_context: PureFactStore,
     pub(in crate::surface::proof) original_requirements: &'a [Requirement],
     pub(in crate::surface::proof) requirement_facts: FixedStateFacts<'a>,
     /// The recorder for a selected expansion target written inside a `have`
@@ -70,6 +108,19 @@ pub(in crate::surface::proof) struct FixedStateProofContext<'a> {
     /// Presentation metadata only; it grants no authority and changes no
     /// check.
     pub(in crate::surface::proof) nested_tactic_capture: Option<Arc<NestedTacticCapture>>,
+    /// Where this proof's clauses are written, when the front end records
+    /// it: the proof driver elaborates them there before lowering.
+    pub(in crate::surface::proof) clause_scope: Option<ClauseScope<'a>>,
+}
+
+/// Where a proof's clauses are written: the function, and the C names in
+/// scope at that position, which the proof driver elaborates the clauses
+/// against (`design/typed-surface.md`).
+#[derive(Clone, Copy)]
+pub(in crate::surface::proof) struct ClauseScope<'a> {
+    pub(in crate::surface::proof) function: &'a crate::languages::interface::ImportedFunction,
+    pub(in crate::surface::proof) bindings:
+        Option<&'a crate::languages::c::syntax::CSourceBindings>,
 }
 
 /// The exact loop context whose back-edge obligations an explicit closure
@@ -78,16 +129,28 @@ pub(in crate::surface::proof) struct FixedStateProofContext<'a> {
 /// declared `decreases` components whose members follow those invariants.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(in crate::surface::proof) struct InvariantBodyContext {
-    pub(in crate::surface::proof) loop_entry_state: CState,
+    /// The loop whose preservation this body proves, as `loop(i)` counts it.
+    pub(in crate::surface::proof) loop_index: usize,
+    pub(in crate::surface::proof) loop_entry_state: ExecutionState,
     /// The recorded program point that names `loop_entry_state` in source.
-    pub(in crate::surface::proof) loop_entry_selector: Option<SnapshotSelector>,
-    pub(in crate::surface::proof) iteration_entry_state: CState,
-    /// The recorded snapshot that names `iteration_entry_state` in source.
+    pub(in crate::surface::proof) loop_entry_selector: Option<ProgramPointSelector>,
+    pub(in crate::surface::proof) iteration_entry_state: ExecutionState,
+    /// The recorded state that names `iteration_entry_state` in source.
     /// Ranking members read their `pre` values there, so their synthesized
     /// surface spells them `at(<selector>, name)`.
-    pub(in crate::surface::proof) iteration_entry_selector: Option<SnapshotSelector>,
-    pub(in crate::surface::proof) checks: Vec<CLoopInvariantCheck>,
-    pub(in crate::surface::proof) ranking_measures: Vec<crate::kernel::CRankingComponent>,
+    pub(in crate::surface::proof) iteration_entry_selector: Option<ProgramPointSelector>,
+    /// The head's pass count `K`, which the body's proof reads as
+    /// `iterations`; the back edge owes the invariants at `K + 1`.
+    pub(in crate::surface::proof) iterations: Option<crate::kernel::IntegerTerm>,
+    pub(in crate::surface::proof) checks: Vec<LoopInvariantCheck>,
+    /// A preselected pure test read again at the preservation boundary.
+    pub(in crate::surface::proof) entry_guard: Option<Arc<ProgramExpression>>,
+    pub(in crate::surface::proof) ranking_measures: Vec<crate::kernel::RankingComponent>,
+    /// The declared `decreases` components as the loop head writes them, in
+    /// the order of `ranking_measures`. The back edge's descent member is
+    /// spelled from them, `m < at(<iteration entry>, m)`, as a contract's
+    /// `ensures` with `old(m)` is spelled by its author.
+    pub(in crate::surface::proof) ranking_surfaces: Vec<SyntaxTerm>,
     /// The loop's structural `decreases` binder, when the clause named one
     /// instead of int32 components (D6). It is not a bundle member: the back
     /// edge decides the descent against the loop head.
@@ -96,7 +159,7 @@ pub(in crate::surface::proof) struct InvariantBodyContext {
     /// invariant list. This is the only source list used to attach a
     /// presentation to a two-obligation body; broader loop-head premises are
     /// intentionally excluded from that correspondence.
-    pub(in crate::surface::proof) declared_invariant_surfaces: Vec<ClickProposition>,
+    pub(in crate::surface::proof) declared_invariant_surfaces: Vec<SyntaxProposition>,
     /// The loop head's own premises: the declared invariants as written,
     /// then those invariants and, for a pre-tested loop, the guard, re-read
     /// at iteration entry. A smart bundle closure may cite these and the
@@ -105,17 +168,18 @@ pub(in crate::surface::proof) struct InvariantBodyContext {
     /// by the loop head and the contract rather than selected from the
     /// ambient fact context. A spelling that is not exactly available where
     /// the member is proved is dropped before any candidate is tried.
-    pub(in crate::surface::proof) loop_head_premises: Vec<ClickProposition>,
+    pub(in crate::surface::proof) loop_head_premises: Vec<SyntaxProposition>,
     /// The binders this loop's `owns name: resource(...)` clauses declare.
     /// The back edge binds those names again on whatever the body ends
     /// holding before any invariant reads a binder field.
-    pub(in crate::surface::proof) binders: Vec<crate::kernel::CLoopBinder>,
+    pub(in crate::surface::proof) binders: Vec<crate::kernel::LoopBinder>,
     /// The written names of the `int32` quantifier binders the declared
     /// invariants introduce, by the kernel variable each lowers its binder
     /// to. A bundle member synthesized from such an invariant, such as the
-    /// extent guard a quantified `viewable` invariant owes, spells its binder
+    /// span guard a quantified `viewable` invariant owes, spells its binder
     /// with the written name, so a proof focused on it can name it.
-    pub(in crate::surface::proof) binder_names: Arc<BTreeMap<crate::kernel::Variable, String>>,
+    pub(in crate::surface::proof) binder_names:
+        Arc<BTreeMap<crate::kernel::Variable, SurfaceBinder>>,
 }
 
 /// The written `int32` quantifier binders of `checks`, keyed by the kernel
@@ -123,13 +187,13 @@ pub(in crate::surface::proof) struct InvariantBodyContext {
 /// descends only its logical connectives, so it is linear in the written
 /// invariants.
 pub(in crate::surface::proof) fn written_invariant_binder_names(
-    checks: &[CLoopInvariantCheck],
-) -> BTreeMap<crate::kernel::Variable, String> {
+    checks: &[LoopInvariantCheck],
+) -> BTreeMap<crate::kernel::Variable, SurfaceBinder> {
     use crate::kernel::SpecProposition;
     let mut names = BTreeMap::new();
     let mut pending = checks
         .iter()
-        .map(CLoopInvariantCheck::proposition)
+        .map(LoopInvariantCheck::proposition)
         .collect::<Vec<_>>();
     while let Some(proposition) = pending.pop() {
         match proposition {
@@ -155,7 +219,7 @@ pub(in crate::surface::proof) fn written_invariant_binder_names(
                 variable,
                 body,
             } => {
-                names.entry(*variable).or_insert_with(|| name.clone());
+                names.entry(*variable).or_insert_with(|| name.into());
                 pending.push(body);
             }
             SpecProposition::And(left, right)
@@ -181,16 +245,13 @@ pub(in crate::surface::proof) struct ExecutionProofConstants {
     pub(in crate::surface::proof) proof_site: Option<ProofSite>,
     pub(in crate::surface::proof) source_layout: SourceExecutionLayout,
     pub(in crate::surface::proof) execution_start_facts: Arc<PureFactList>,
-    /// Construction-time provenance aligned exactly with
-    /// `execution_start_facts`. It is presentation metadata only.
-    pub(in crate::surface::proof) entry_fact_origins: Arc<Vec<EntryFactOrigin>>,
     /// Bounded proof-local index of direct caller predicate requirements.
     /// This is presentation/planning metadata and is not proof authority.
     pub(in crate::surface::proof) caller_requirement_index: Arc<CallerRequirementIndex>,
     /// Exact ordinary caller whose entry requirement identities populate the
     /// proof-local index. Missing ownership makes source selection fail closed.
     pub(in crate::surface::proof) caller_source_owner: Option<CallerSourceOwnerId>,
-    pub(in crate::surface::proof) function_entry_state: Option<CState>,
+    pub(in crate::surface::proof) function_entry_state: Option<ExecutionState>,
     /// The proved function's parameter index, with the address of the
     /// parameter list it indexes: a context reading that list hands it on to
     /// its parameter bindings.
@@ -213,6 +274,11 @@ pub(in crate::surface::proof) struct ExecutionProofConstants {
     /// body of this proof, when `click expand` selected one. Presentation
     /// metadata only; it grants no authority and changes no check.
     pub(in crate::surface::proof) nested_tactic_capture: Option<Arc<NestedTacticCapture>>,
+    /// The proof session's one source of `match` case binders. A claim's
+    /// root creates it and every nested proof (a loop body, an invariant
+    /// closure) shares the same handle, so a binder issued in a loop body
+    /// can never be issued again after the loop.
+    pub(in crate::surface::proof) case_binders: crate::kernel::proof::CaseBinderAllocator,
 }
 
 impl Default for ExecutionProofConstants {
@@ -222,7 +288,6 @@ impl Default for ExecutionProofConstants {
             proof_site: None,
             source_layout: SourceExecutionLayout::default(),
             execution_start_facts: Arc::new(PureFactList::default()),
-            entry_fact_origins: Arc::new(Vec::new()),
             caller_requirement_index: Arc::new(CallerRequirementIndex::default()),
             caller_source_owner: None,
             function_entry_state: None,
@@ -232,50 +297,62 @@ impl Default for ExecutionProofConstants {
             function_source_registry: Arc::new(FunctionSourceRegistry::default()),
             grouped_contract: false,
             nested_tactic_capture: None,
+            case_binders: crate::kernel::proof::CaseBinderAllocator::for_proof_session(),
         }
     }
 }
 
 pub(in crate::surface::proof) struct ExecutionProofContext<'a> {
-    pub(in crate::surface::proof) claim_label: &'a str,
+    pub(in crate::surface::proof) claim_label: &'a crate::surface::ClaimId,
     pub(in crate::surface::proof) tactic_index: usize,
     pub(in crate::surface::proof) function_block: &'a FunctionBlock,
-    pub(in crate::surface::proof) function: &'a CFunction,
-    pub(in crate::surface::proof) parsed_function: &'a syntax::C0Function,
-    pub(in crate::surface::proof) arguments: &'a [CExpression],
-    pub(in crate::surface::proof) function_environment: &'a CExecutionEnvironment,
+    pub(in crate::surface::proof) function: &'a ProgramFunction,
+    pub(in crate::surface::proof) parsed_function:
+        &'a crate::languages::interface::ImportedFunction,
+    pub(in crate::surface::proof) arguments: &'a [ProgramExpression],
+    pub(in crate::surface::proof) function_environment: &'a ExecutionEnvironment,
     pub(in crate::surface::proof) resource_environment: &'a ResourceEnvironment,
     pub(in crate::surface::proof) spec_definitions: SpecDefinitions<'a>,
     pub(in crate::surface::proof) theorem_environment: &'a TheoremEnvironment,
     /// The source tactic a statement step runs on behalf of, as diagnostics
-    /// name it: `step()` for an explicit step, `execute()` while a smart
-    /// `execute()` advances statement by statement.
+    /// name it: `step()`, for an explicit step and for each step the
+    /// implicit tail takes.
     pub(in crate::surface::proof) step_tactic_name: &'static str,
     /// Shared by every context derived from this proof (tactic-index
     /// re-attribution, loop-bound executions), so deriving one is cheap.
     pub(in crate::surface::proof) constants: Arc<ExecutionProofConstants>,
 }
 
-impl<'a> ExecutionProofContext<'a> {
+impl ExecutionProofConstants {
     /// The function's parameters and the argument expressions bound to them.
-    pub(in crate::surface::proof) fn parameter_binding(&self) -> ParameterBinding<'_> {
-        let parameters = self.parsed_function.parameters();
-        let binding = ParameterBinding::new(parameters, self.arguments);
-        let binding = match &self.constants.parameter_index {
+    pub(in crate::surface::proof) fn parameter_binding<'a>(
+        &'a self,
+        parameters: &'a [crate::languages::interface::ImportedParameter],
+        arguments: &'a [ProgramExpression],
+    ) -> ParameterBinding<'a> {
+        let binding = ParameterBinding::new(parameters, arguments);
+        let binding = match &self.parameter_index {
             Some((list, index)) if *list == parameters.as_ptr() as usize => {
                 binding.with_index(index)
             }
             _ => binding,
         };
-        match &self.constants.parameter_naming {
+        match &self.parameter_naming {
             Some((parameter_list, argument_list, naming))
                 if *parameter_list == parameters.as_ptr() as usize
-                    && *argument_list == self.arguments.as_ptr() as usize =>
+                    && *argument_list == arguments.as_ptr() as usize =>
             {
                 binding.with_naming(naming)
             }
             _ => binding,
         }
+    }
+}
+
+impl<'a> ExecutionProofContext<'a> {
+    pub(in crate::surface::proof) fn parameter_binding(&self) -> ParameterBinding<'_> {
+        self.constants
+            .parameter_binding(self.parsed_function.parameters(), self.arguments)
     }
 
     /// The immutable ordinary-callee source registry shared by this proof and
@@ -291,8 +368,8 @@ impl<'a> ExecutionProofContext<'a> {
     pub(in crate::surface::proof) fn old_reference_state<'s>(
         &'s self,
         frontier: &'s ExecutionFrontier,
-        current_state: &'s CState,
-    ) -> &'s CState {
+        current_state: &'s ExecutionState,
+    ) -> &'s ExecutionState {
         old_reference_state(
             self.constants.function_entry_state.as_ref(),
             frontier,
@@ -329,8 +406,8 @@ impl<'a> ExecutionProofContext<'a> {
     pub(in crate::surface::proof) fn with_loop_binding<'l>(
         &'l self,
         function_block: &'l FunctionBlock,
-        function: &'l CFunction,
-        function_environment: &'l CExecutionEnvironment,
+        function: &'l ProgramFunction,
+        function_environment: &'l ExecutionEnvironment,
     ) -> ExecutionProofContext<'l> {
         ExecutionProofContext {
             function_block,
@@ -343,7 +420,7 @@ impl<'a> ExecutionProofContext<'a> {
 }
 
 impl ProofContext<'_> {
-    pub(in crate::surface::proof) fn claim_label(&self) -> &str {
+    pub(in crate::surface::proof) fn claim_label(&self) -> &crate::surface::ClaimId {
         match self {
             Self::Pure(context) => context.claim_label,
             Self::FixedState(context) => context.claim_label,

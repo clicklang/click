@@ -51,15 +51,17 @@ function length(xs: List<int32>) -> Integer
 
 theorem length_nonnegative(xs: List<int32>) {
     ensures length(xs) >= 0 by {
-        induct(xs) as ih {
+        let ih = induct(xs);
+        match xs {
             List::Nil => {
-                unfold(length(List<int32>::Nil));
-                simp();
+                reveal(length(List<int32>::Nil));
+                close();
             }
             List::Cons(value, rest) => {
                 apply(ih(rest));
-                unfold(length(List<int32>::Cons(value, rest)));
-                arithmetic() using { length(rest) >= 0; };
+                reveal(length(List<int32>::Cons(value, rest)));
+                rewrite(length(List<int32>::Cons(value, rest)), length(rest) + 1);
+                deduce(length(rest) >= 0);
             }
         }
     }
@@ -91,43 +93,43 @@ bool pop(struct stack* s, int32* out) {
     match before.items {
         List::Nil => {
             unfold(before);
-            execute();
+            step_until(function.exit);
             let after = fold(nodes(s->head), { items: List<int32>::Nil });
-            unfold(length(List<int32>::Nil));
+            reveal(length(List<int32>::Nil));
         },
         List::Cons(value, tail_items) => {
             let { tail: tail } = unfold(before);
-            unfold(length(List::Cons(value, tail_items)));
+            reveal(length(List::Cons(value, tail_items)));
             apply(length_nonnegative(tail_items));
-            execute();
-            unfold(first(List::Cons(value, tail_items)));
-            unfold(rest(List::Cons(value, tail_items)));
+            step_until(function.exit);
+            reveal(first(List::Cons(value, tail_items)));
+            reveal(rest(List::Cons(value, tail_items)));
             match tail_items {
                 List::Nil => {
                     unfold(tail);
                     let after = fold(nodes(s->head), { items: List<int32>::Nil });
-                    unfold(length(List<int32>::Nil));
-                    have length(tail_items) == 0 by simp();
-                    have to_integer(old(s->count)) == 1 by arithmetic() using {
-                        to_integer(old(s->count)) == length(List::Cons(value, tail_items));
-                        length(List::Cons(value, tail_items)) == length(tail_items) + 1;
-                        length(tail_items) == 0;
-                    };
-                    simp();
+                    reveal(length(List<int32>::Nil));
+                    have length(tail_items) == 0 by close();
+                    have to_integer(old(s->count)) == 1 by deduce(
+                        to_integer(old(s->count)) == length(List::Cons(value, tail_items)),
+                        length(List::Cons(value, tail_items)) == length(tail_items) + 1,
+                        length(tail_items) == 0
+                    );
+                    close();
                 },
                 List::Cons(next_value, next_items) => {
                     let { tail: next } = unfold(tail);
-                    let after = fold(nodes(s->head), { items: List::Cons(next_value, next_items) }, { tail: next });
-                    have to_integer(old(s->count)) == length(tail_items) + 1 by arithmetic() using {
-                        to_integer(old(s->count)) == length(List::Cons(value, tail_items));
-                        length(List::Cons(value, tail_items)) == length(tail_items) + 1;
-                    };
-                    apply(uint64_subtract_to_integer(old(s->count), 1u64));
-                    have to_integer(old(s->count) - 1u64) == length(tail_items) by arithmetic() using {
-                        to_integer(old(s->count) - 1u64) == to_integer(old(s->count)) - to_integer(1u64);
-                        to_integer(old(s->count)) == length(tail_items) + 1;
-                    };
-                    simp();
+                    let after = fold(nodes(s->head), { items: List::Cons(next_value, next_items), tail: next });
+                    have to_integer(old(s->count)) == length(tail_items) + 1 by {
+                        rewrite(to_integer(old(s->count)), length(List::Cons(value, tail_items)));
+                        close();
+                    }
+                    have to_integer(old(s->count) - 1u64) == to_integer(old(s->count)) - to_integer(1u64);
+                    have to_integer(old(s->count) - 1u64) == length(tail_items) by deduce(
+                        to_integer(old(s->count) - 1u64) == to_integer(old(s->count)) - to_integer(1u64),
+                        to_integer(old(s->count)) == length(tail_items) + 1
+                    );
+                    close();
                 },
             }
         },

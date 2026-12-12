@@ -3,13 +3,13 @@
 This checks the direct loop-invariant form of the standard-library
 `permutation` predicate. Unfolding `permutation` reaches `count`, which uses
 `.fold`; loop invariant spec lowering keeps that as pure Click core over
-explicit current and entry memory snapshots.
+explicit current and entry memory states.
 
 The body writes only `i`, so the array argument `count` folds over names the
-same snapshot at the back edge as at the iteration's start, and the
+same state at the back edge as at the iteration's start, and the
 permutation invariant is preserved without a step of its own. The bundle the
 closer sees is therefore the two `decreases` obligations; the invariant used
-to need an `intro(); simp();` leaf beside them, when every statement renamed
+to need an `intro() { close(); }` leaf beside them, when every statement renamed
 that argument.
 
 ```c filename=loop_stdlib_permutation_invariant.c
@@ -39,23 +39,18 @@ int32 loop_stdlib_permutation_invariant(int32 p[3]) {
         invariant i >= 0 and i <= 3;
         invariant permutation::permutation(p, old(p), 0, 3);
         initialize by {
-            unfold(permutation::permutation);
-            simp();
+            reveal(permutation::permutation(p, old(p), 0, 3));
+            close();
         }
-        preserve by {
-            mark iteration;
-            unfold(permutation::permutation);
+        maintain by {
+            reveal(permutation::permutation(p, old(p), 0, 3));
             step();
             have i >= 0 and i <= 3;
-            close_invariants() by {
-                both { arithmetic() using { at(iteration, i) < 3; at(iteration, i) >= 0; }; }
-                and { arithmetic() using { at(iteration, i) < 3; at(iteration, i) >= 0; }; }
-            }
         }
     }
     step();
-    unfold(permutation::permutation);
-    simp();
+    reveal(permutation::permutation(p, old(p), 0, 3));
+    close();
 }
 ```
 

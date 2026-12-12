@@ -25,7 +25,7 @@ unsigned long h(void)
 ```
 
 ```click
-import click::cstr;
+import click::c::string;
 import "a_call_map_gives_an_imported_let_parameter_its_value_module.click";
 verifying "a_call_map_gives_an_imported_let_parameter_its_value.c";
 
@@ -35,8 +35,6 @@ uint64 f() {
     step();
     step();
     step(measure, { n: 0u64 });
-    execute();
-    simp();
 }
 
 uint64 h() {
@@ -45,8 +43,6 @@ uint64 h() {
     step();
     step();
     step(measure, { n: 0u64 });
-    execute();
-    simp();
 }
 ```
 

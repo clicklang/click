@@ -3,7 +3,7 @@
 ```click
 theorem mixed(integer_value: Integer, machine_value: int32) {
     requires integer_value == integer_value;
-    ensures integer_value + 1 > integer_value by simp();
+    ensures integer_value + 1 > integer_value by close();
 }
 
 theorem mixed_domain(x: Integer, y: int32) {
@@ -15,5 +15,5 @@ theorem mixed_domain(x: Integer, y: int32) {
 ```
 
 ```expect
-fail: expected a specification-side Integer expression
+fail: `y` is a C value in a mathematical Integer expression; convert it with `to_integer(...)`
 ```

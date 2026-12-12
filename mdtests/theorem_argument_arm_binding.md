@@ -41,8 +41,8 @@ function depth_ok(t: Tree) -> int32 {
 
 theorem depth_ok_node(id: struct node*, value: int, left: Tree) {
     ensures depth_ok(Tree::Node(id, value, left)) == 1 by {
-        unfold(depth_ok(Tree::Node(id, value, left)));
-        normalize();
+        reveal(depth_ok(Tree::Node(id, value, left)));
+        close();
     }
 }
 
@@ -69,17 +69,19 @@ int peek(struct node* p) {
     ensures depth_ok(u.model) == 1;
 } by {
     match t.model {
-        Tree::Empty => { contradiction(t.model == Tree::Empty); },
+        Tree::Empty => { close(); },
         Tree::Node(id, value, left_model) => {
             let { left: l } = unfold(t);
             step();
             have depth_ok(Tree::Node(id, value, left_model)) == 1 by {
                 apply(depth_ok_node(id, value, left_model));
-                assumption();
+                close();
             }
-            let u = fold(tree_at(p), { model: Tree::Node(id, value, left_model) },
-                         { left: l });
-            simp();
+            let u = fold(tree_at(p), {
+                model: Tree::Node(id, value, left_model),
+                left: l
+            });
+            close();
         },
     }
 }

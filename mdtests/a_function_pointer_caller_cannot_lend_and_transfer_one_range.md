@@ -31,15 +31,15 @@ void split(int32* a, int32* b) {
     owns a[0..1];
     views b[0..1];
     ensures a[0] == 1;
-} by { execute(); simp(); }
+}
 
 void caller(void (*f)(int32*, int32*)) {
     requires Split(f);
     owns g[0..4];
     ensures g[0] == 1;
-} by { execute(); simp(); }
+}
 ```
 
 ```expect
-fail: `caller.contract` tactic 0: `execute()` could not verify C operation: stable-view a required resource overlaps a live borrowed footprint refused during planning; selected resource `owns g[0..1]`
+fail: `19:1 (in caller)` tactic 0: `step()` could not verify C operation: cannot prepare the call's borrow for `owns g[0..1]`. A required resource overlaps a live borrow.
 ```

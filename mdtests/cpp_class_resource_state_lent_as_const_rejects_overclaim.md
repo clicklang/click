@@ -47,20 +47,20 @@ class Boxed : Store {
 int Boxed::get() const {
 } by {
     unfold(state);
-    execute();
+    step_until(function.exit);
     let state = fold(cell(this->slot), { value: old(state.value) });
 }
 int read(const Store& store) {
     ensures result == held(store);
-} by { execute(); simp(); }
+}
 int peek(const Boxed& boxed) {
     owns boxed;
     owns state: cell(boxed.slot);
     ensures result == state.value;
     ensures state.value == old(state.value) + 1;
-} by { execute(); simp(); }
+}
 ```
 
 ```expect
-fail: failed for `peek.ensures_1`
+fail: failed for `cpp_class_resource_state_lent_as_const_rejects_overclaim.md:60:5 (in peek)`
 ```

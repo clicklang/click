@@ -21,7 +21,7 @@ int32 walk(struct Rec* r, int32 n) {
 ```
 
 ```click
-import click::machine_integer;
+import click::integer;
 verifying "walk.c";
 int32 walk(struct Rec* r, int32 n) {
     requires 0 <= n;
@@ -38,21 +38,26 @@ int32 walk(struct Rec* r, int32 n) {
         decreases n - i;
         invariant i >= 0 and i <= n;
         invariant p == &r->arr[0] + i;
-        preserve by {
+        maintain by {
             step();
             step();
             step();
             have p == &r->arr[0] + i by {
-                arithmetic() using {
-                    at(statement(5).entry, p) == at(statement(5).entry, &r->arr[0] + i);
-                    at(statement(5).entry, i) < at(statement(5).entry, n);
-                };
+                have p == at(region(5).entry, p) + 1 by close();
+                have defined(at(region(5).entry, i) + 1) by {
+                    apply(integer::int32_increment_below_max_is_defined(at(region(5).entry, i)));
+                    close();
+                }
+                apply(integer::int32_add_to_integer(at(region(5).entry, i), 1));
+                have i == at(region(5).entry, i) + 1 by close();
+                apply(integer::int32_pointer_add_associate_int32((&r->arr[0] as (int32 *)), at(region(5).entry, i), 1));
+                rewrite(p, at(region(5).entry, p) + 1);
+                rewrite(at(region(5).entry, p), &r->arr[0] + at(region(5).entry, i));
+                rewrite(i, at(region(5).entry, i) + 1);
+                close();
             }
-            close_invariants() by simp();
         }
     }
-    execute();
-    simp();
 }
 ```
 

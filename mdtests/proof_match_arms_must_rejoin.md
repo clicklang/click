@@ -1,9 +1,7 @@
-# A proof `match` whose arms end in different states does not rejoin
+# A bare match join cannot provide a resource held by one arm
 
-The `Neg` arm unfolds the cell and leaves it open; the `Pos` arm does not. The
-arms end at the same program point but hold different resources, so there is
-no one state to continue from. Tactics written after a `match` are checked
-once, so this is refused instead of running them once per arm.
+The first arm unfolds the cell. The other arm leaves it folded. The
+continuation cannot use the cell to meet the function's ownership claim.
 
 ```c filename=proof_match_arms_must_rejoin.c
 struct cell { int32 value; };
@@ -52,10 +50,10 @@ int32 peek(struct cell* node) {
     }
     step();
     step();
-    simp();
+    close();
 }
 ```
 
 ```expect
-fail: the arms of this proof `match` do not rejoin
+fail: missing resource fact `owns cell(node)`
 ```

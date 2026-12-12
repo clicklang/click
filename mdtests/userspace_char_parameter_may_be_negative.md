@@ -17,12 +17,9 @@ verifying "userspace_char_parameter.c";
 
 int32 is_negative(char c) {
     ensures result == 0;
-} by {
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: `ensures result == 0` failed for `is_negative.ensures_0`
+fail: `ensures result == 0` failed for `5:5 (in is_negative)`
 ```

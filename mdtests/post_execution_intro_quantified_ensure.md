@@ -17,10 +17,12 @@ int32 forall_scope(int32 value) {
     ensures forall (k: int32) {
         (k == k and value == value) implies k == k
     } by {
-        execute();
-        intro();
-        intro();
-        simp();
+        step_until(function.exit);
+        intro() {
+            intro() {
+                close();
+            }
+        }
     }
 }
 ```

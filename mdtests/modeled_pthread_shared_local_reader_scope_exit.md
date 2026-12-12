@@ -37,20 +37,14 @@ runtime "modeled-pthread";
 verifying "modeled_pthread_shared_local_reader_scope_exit.c";
 
 void *reader(void *p) {
-    views ((struct cell *)p)->value;
-} by {
-    execute();
-    simp();
+    views (p as (struct cell *))->value;
 }
 
 int32 run() {
     ensures result == 0 or result == 1;
-} by {
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: stable-view memory access conflicts with an active loan
+fail: overlaps the live borrow of
 ```

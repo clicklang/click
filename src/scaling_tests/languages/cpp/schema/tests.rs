@@ -93,6 +93,7 @@ fn graph_reference_checks_index_growing_caller_places_once() {
         };
         let mut caller = CppFunction {
             axiom: None,
+            external: false,
             virtual_method: None,
             generic_instance: None,
             declaration_id: "caller".into(),
@@ -104,6 +105,7 @@ fn graph_reference_checks_index_growing_caller_places_once() {
                 .map(|index| place(format!("parameter-{index}"), reference_type.clone()))
                 .collect(),
             declared_noexcept: true,
+            parameter_type_spellings: None,
             closure_captures: 0,
             span: cleanup_span(),
             body: Vec::new(),
@@ -141,6 +143,7 @@ fn graph_reference_checks_index_growing_caller_places_once() {
         }
         let callee = CppFunction {
             axiom: None,
+            external: false,
             virtual_method: None,
             generic_instance: None,
             declaration_id: "read".into(),
@@ -150,6 +153,7 @@ fn graph_reference_checks_index_growing_caller_places_once() {
             return_type: signed_integer(32, false),
             parameters: vec![place("parameter-0".into(), reference_type)],
             declared_noexcept: true,
+            parameter_type_spellings: None,
             closure_captures: 0,
             span: cleanup_span(),
             body: vec![],
@@ -160,6 +164,7 @@ fn graph_reference_checks_index_growing_caller_places_once() {
                 "caller",
                 &functions,
                 &RecordIndex::default(),
+                CppExceptionBehavior::NormalOnly,
                 &mut Vec::new(),
                 &mut BTreeMap::new(),
             )
@@ -192,6 +197,7 @@ fn call_depth_budget_accounts_for_previously_checked_subgraphs() {
         let mut functions = (0..size)
             .map(|index| CppFunction {
                 axiom: None,
+                external: false,
                 virtual_method: None,
                 generic_instance: None,
                 declaration_id: format!("f{index}"),
@@ -201,6 +207,7 @@ fn call_depth_budget_accounts_for_previously_checked_subgraphs() {
                 return_type: signed_integer(32, false),
                 parameters: vec![],
                 declared_noexcept: true,
+                parameter_type_spellings: None,
                 closure_captures: 0,
                 span: cleanup_span(),
                 body: if index == 0 {
@@ -238,6 +245,7 @@ fn call_depth_budget_accounts_for_previously_checked_subgraphs() {
                 "root",
                 &index,
                 &RecordIndex::default(),
+                CppExceptionBehavior::NormalOnly,
                 &mut Vec::new(),
                 &mut BTreeMap::new(),
             )
@@ -338,6 +346,7 @@ fn record_inventory_reachability_rejects_unused_layouts() {
     );
     let function = CppFunction {
         axiom: None,
+        external: false,
         virtual_method: None,
         generic_instance: None,
         declaration_id: "function".into(),
@@ -346,6 +355,7 @@ fn record_inventory_reachability_rejects_unused_layouts() {
         function_kind: CppFunctionKind::Free,
         return_type: signed_integer(32, false),
         declared_noexcept: true,
+        parameter_type_spellings: None,
         closure_captures: 0,
         span: cleanup_span(),
         body: vec![],
@@ -481,7 +491,13 @@ fn embedded_record_graph_validation_is_linear_and_rejects_cycles() {
         let (resolved, work) = crate::instrumentation::measure_deterministic_work(|| {
             checked.resolve_path(&root, &path)
         });
-        assert_eq!(resolved.unwrap(), (&signed_integer(32, false), 0));
+        assert_eq!(
+            resolved.unwrap(),
+            (
+                &signed_integer(32, false),
+                crate::kernel::LayoutOffset::Bytes(0)
+            )
+        );
         assert_eq!(work, size);
         let mut const_root = root.clone();
         let CppType::Record { is_const, .. } = &mut const_root else {
@@ -557,7 +573,10 @@ fn field_projection_lookup_does_not_scan_sibling_fields() {
         });
         assert_eq!(
             resolved.unwrap(),
-            (&signed_integer(32, false), (size - 1) as u32 * 4)
+            (
+                &signed_integer(32, false),
+                crate::kernel::LayoutOffset::Bytes((size - 1) as u32 * 4)
+            )
         );
         assert_eq!(work, 1);
         let reference = CppPlaceReference {
@@ -687,6 +706,7 @@ fn cross_header_call_origins_have_linear_graph_work() {
     };
     let function = |name: String, source: String, body| CppFunction {
         axiom: None,
+        external: false,
         virtual_method: None,
         generic_instance: None,
         declaration_id: name.clone(),
@@ -696,6 +716,7 @@ fn cross_header_call_origins_have_linear_graph_work() {
         return_type: CppType::Void,
         parameters: vec![],
         declared_noexcept: true,
+        parameter_type_spellings: None,
         closure_captures: 0,
         span: span_in(source),
         body,
@@ -745,6 +766,7 @@ fn cross_header_call_origins_have_linear_graph_work() {
                 "root",
                 &index,
                 &RecordIndex::default(),
+                CppExceptionBehavior::NormalOnly,
                 &mut Vec::new(),
                 &mut BTreeMap::new(),
             )
@@ -763,6 +785,7 @@ fn cross_header_call_origins_have_linear_graph_work() {
                 "root",
                 &index,
                 &RecordIndex::default(),
+                CppExceptionBehavior::NormalOnly,
                 &mut Vec::new(),
                 &mut BTreeMap::new()
             )

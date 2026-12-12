@@ -12,13 +12,15 @@ fn integer_truncation_guard_lookup_ignores_unrelated_facts() {
         let expression = truncation(remainder, left.clone(), right.clone());
         let mut measured = Vec::new();
         for count in [16, 64, 256] {
-            let mut assumptions = PureFactContext::new().assume_condition(
-                ConditionTerm::integer_not_equal(right.clone(), IntegerTerm::constant_i64(0)),
+            let _session = crate::kernel::VerificationSession::enter();
+            let mut assumptions = PureFactContext::new().assume_condition_field(
+                crate::kernel::IntegerComparisonOperator::NotEqual
+                    .condition(right.clone(), IntegerTerm::constant_i64(0)),
                 true,
             );
             for index in 0..count {
-                assumptions = assumptions.assume_condition(
-                    ConditionTerm::integer_not_equal(
+                assumptions = assumptions.assume_condition_field(
+                    crate::kernel::IntegerComparisonOperator::NotEqual.condition(
                         IntegerTerm::Variable(Variable(151_000 + index)),
                         IntegerTerm::constant_i64(0),
                     ),
@@ -26,7 +28,7 @@ fn integer_truncation_guard_lookup_ignores_unrelated_facts() {
                 );
             }
             let (value, work) = crate::instrumentation::measure_deterministic_work(|| {
-                capture_spec_integer_value(&CState::new(), &expression, None, &assumptions)
+                capture_spec_integer_value(&ExecutionState::new(), &expression, None, &assumptions)
             });
             value.unwrap();
             measured.push(work);

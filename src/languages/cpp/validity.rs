@@ -75,9 +75,11 @@ impl CppType {
                     .iter()
                     .try_for_each(|parameter| parameter.check_aliases(accepts_source))
             }
-            Self::Void | Self::Boolean { .. } | Self::Record { .. } | Self::Parameter { .. } => {
-                Ok(())
-            }
+            Self::Void
+            | Self::ConstVoid
+            | Self::Boolean { .. }
+            | Self::Record { .. }
+            | Self::Parameter { .. } => Ok(()),
         }
     }
 }
@@ -224,11 +226,20 @@ impl Metadata<'_> {
             CppExpression::ObserverCall {
                 callee,
                 arguments,
+                returned_member,
+                reference_load,
                 span,
                 ..
             } => {
                 self.callee(callee)?;
                 self.arguments(arguments)?;
+                if let Some(member) = returned_member {
+                    self.value_type(&member.reference_type)?;
+                    self.field(&member.field)?;
+                }
+                if let Some(reference_type) = reference_load {
+                    self.value_type(reference_type)?;
+                }
                 span
             }
             CppExpression::RuntimeConstantEvaluation { span, .. }
@@ -287,6 +298,8 @@ impl Metadata<'_> {
             CppExpression::LogicalNot { value, span, .. }
             | CppExpression::IntegralCast { value, span, .. }
             | CppExpression::EnumCast { value, span, .. }
+            | CppExpression::PointerQualification { value, span, .. }
+            | CppExpression::VoidPointerCast { value, span, .. }
             | CppExpression::BytePointerCast { value, span, .. } => {
                 self.expression(value)?;
                 span
@@ -322,6 +335,13 @@ impl Metadata<'_> {
                     arguments,
                     value_type,
                     span,
+                }
+                | CppCallArgument::Construct {
+                    callee,
+                    arguments,
+                    value_type,
+                    span,
+                    ..
                 } => {
                     self.callee(callee)?;
                     self.value_type(value_type)?;
@@ -559,7 +579,24 @@ impl Metadata<'_> {
                     self.cleanups(cleanups)?;
                     span
                 }
-                CppStatement::Unreachable { span } => span,
+                CppStatement::ReturnVoid { cleanups, span } => {
+                    self.cleanups(cleanups)?;
+                    span
+                }
+                CppStatement::Unreachable { span } | CppStatement::ThrowIosFailure { span, .. } => {
+                    span
+                }
+                CppStatement::ThrowAggregate {
+                    value_type,
+                    fields,
+                    span,
+                } => {
+                    self.value_type(value_type)?;
+                    for field in fields {
+                        self.expression(&field.value)?;
+                    }
+                    span
+                }
                 CppStatement::Throw { value, span }
                 | CppStatement::Assume {
                     condition: value,
@@ -610,12 +647,18 @@ impl Metadata<'_> {
                 CppStatement::CallStore {
                     callee,
                     arguments,
+                    value_type,
+                    field,
                     value,
                     span,
                     ..
                 } => {
                     self.callee(callee)?;
                     self.arguments(arguments)?;
+                    self.value_type(value_type)?;
+                    if let Some(field) = field {
+                        self.field(field)?;
+                    }
                     self.expression(value)?;
                     span
                 }
@@ -786,6 +829,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 2.6s in the parallel gate"]
     fn metadata_covers_every_recursive_variant_before_profile_selection() {
         let function = corpus();
@@ -812,6 +856,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 2s in the parallel gate"]
     fn metadata_rejects_missing_identities_in_nested_payloads() {
         fn identity_paths(value: &Value, prefix: &str, result: &mut Vec<String>) {

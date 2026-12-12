@@ -57,26 +57,22 @@ void object_release(struct object *obj) {
     have count(reference(obj)) >= 1;
     have refs == count(reference(obj));
     have 1 <= refs;
-    have to_integer(1) <= to_integer(refs) by apply(int32_less_equal_to_integer(1, refs));
+    have to_integer(1) <= to_integer(refs);
     have to_integer(refs) + to_integer(slack) == 3;
-    have to_integer(slack) <= to_integer(2) by arithmetic() using {
-        to_integer(refs) + to_integer(slack) == 3;
-        to_integer(1) <= to_integer(refs);
-    };
-    have slack <= 2 by apply(int32_to_integer_less_equal_implies_less_equal(slack, 2));
+    have to_integer(slack) <= to_integer(2) by deduce(
+        to_integer(refs) + to_integer(slack) == 3,
+        to_integer(1) <= to_integer(refs)
+    );
+    have slack <= 2;
     have defined(refs - 1);
     have defined(slack + 1);
-    have to_integer(refs - 1) == to_integer(refs) - to_integer(1) by {
-        apply(int32_subtract_to_integer(refs, 1));
-    }
-    have to_integer(slack + 1) == to_integer(slack) + to_integer(1) by {
-        apply(int32_add_to_integer(slack, 1));
-    }
-    have to_integer(refs - 1) + to_integer(slack + 1) == 3 by arithmetic() using {
-        to_integer(refs - 1) == to_integer(refs) - to_integer(1);
-        to_integer(slack + 1) == to_integer(slack) + to_integer(1);
-        to_integer(refs) + to_integer(slack) == 3;
-    };
+    have to_integer(refs - 1) == to_integer(refs) - to_integer(1);
+    have to_integer(slack + 1) == to_integer(slack) + to_integer(1);
+    have to_integer(refs - 1) + to_integer(slack + 1) == 3 by deduce(
+        to_integer(refs - 1) == to_integer(refs) - to_integer(1),
+        to_integer(slack + 1) == to_integer(slack) + to_integer(1),
+        to_integer(refs) + to_integer(slack) == 3
+    );
     have obj->refs == refs;
     unfold(reference(obj));
     fold(permit(obj));
@@ -85,7 +81,7 @@ void object_release(struct object *obj) {
     let restored = fold(control(obj), { refs: refs - 1, slack: slack + 1 });
     step(pthread_mutex_unlock, { access: access, guard: guard, state: restored });
     step();
-    simp();
+    close();
 }
 
 void release_and_free(struct object *obj) {
@@ -94,8 +90,6 @@ void release_and_free(struct object *obj) {
     produces permit(obj);
 } by {
     step(object_release, { access: access });
-    execute();
-    simp();
 }
 ```
 

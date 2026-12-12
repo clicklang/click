@@ -8,9 +8,10 @@ spec enum TestList<T> {
 
 theorem rejected(xs: TestList<int32>) {
     ensures xs == xs by {
-        induct(xs) as ih {
+        let ih = induct(xs);
+        match xs {
             TestList::Nil => {
-                simp();
+                close();
             }
         }
     }
@@ -18,5 +19,5 @@ theorem rejected(xs: TestList<int32>) {
 ```
 
 ```expect
-fail: structural induction is missing arm(s): Cons
+fail: match must cover every constructor exactly once
 ```

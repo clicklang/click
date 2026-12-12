@@ -8,13 +8,13 @@ int again(void) { main(); return main(); }
 
 ```click
 verifying "main.c";
-int main() { ensures result == 8; } by { execute(); simp(); }
+int main() { ensures result == 8; }
 int again() {
     owns state;
     ensures result == 8;
-} by { execute(); simp(); }
+}
 ```
 
 ```expect
-fail: again.contract
+fail: 6:1 (in again)
 ```

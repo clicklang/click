@@ -4,8 +4,10 @@ This checks that a fixed-size two-pass bubble sort over three cells can prove
 sortedness from loop VCs and quantified invariants, without bounded execution.
 
 The proof below is a saved expansion of explicit branch arguments and invariant
-closure bodies. Keeping the simple steps avoids repeating the expensive `simp`
-search; the C and invariants are unchanged.
+closure bodies. Each swap preserves untouched cells with explicit separation
+and one-store `preserve` steps. The two stored-value equalities name the
+respective store exits, and ordinary arithmetic combines the resulting facts.
+No written or expanded `transport` is needed; the C and invariants are unchanged.
 
 ```c filename=bubble_sort3_two_pass.c
 int32 bubble_sort3_two_pass(int32 p[3]) {
@@ -34,9 +36,16 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
 ```
 
 ```click
-import click::machine_integer;
-
 verifying "bubble_sort3_two_pass.c";
+
+theorem read_same_int32_cell(base: int32*, alias: int32*) {
+    requires base == alias;
+    requires viewable(memory(*base));
+    ensures *alias == *base by {
+        rewrite(alias, base);
+        close();
+    }
+}
 
 predicate sorted(p: int32[], n: int32) {
     sorted_range(p, 0, n)
@@ -67,251 +76,117 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
     loop {
         decreases (2 - j);
         invariant j >= 0 and j <= 2;
-        invariant all_le_range(p, 0, j, p[j]);
+        invariant forall (k: int32) { 0 <= k and 0 <= k and k < j implies p[k] <= p[j] };
         initialize by {
             have j >= 0 and j <= 2 by {
-                unfold(all_le_range);
-                both {
-                    normalize();
-                } and {
-                    normalize();
+                all {
+                    j >= 0 => {
+                        close();
+                    }
+                    j <= 2 => {
+                        close();
+                    }
                 }
             }
-            have all_le_range(p, 0, j, p[j]) by {
-                unfold(all_le_range);
+            have forall (k: int32) { 0 <= k and 0 <= k and k < j implies p[k] <= p[j] } by {
                 enumerate();
             }
         }
-        preserve by {
+        maintain by {
             if p[(j + 1)] < p[j] {
-                unfold(all_le_range);
                 step();
                 step();
                 step();
                 step();
                 step();
-                have all_le_range(p, 0, j, p[j]) by {
-                    intro();
-                    intro();
-                    if k < (j - 1) {
-                        have k != (j - 1) by {
-                            apply(int32_less_than_implies_not_equal(k, (j - 1))) using {
-                                k < (j - 1);
-                            };
-                        }
-                        instantiate(forall (__click_q0: int32) { at(statement(6).entry, 0) <= at(statement(6).entry, __click_q0) and at(statement(6).entry, 0) <= at(statement(6).entry, __click_q0) and at(statement(6).entry, __click_q0) < at(statement(6).entry, j) implies at(statement(6).entry, p[__click_q0]) <= at(statement(6).entry, tmp) }, k);
-                        transport(at(statement(6).entry, p[k]) <= at(statement(6).entry, tmp), p[k] <= p[j]) using {
-                            at(statement(6).entry, p[k]) <= at(statement(6).entry, tmp);
-                            at(statement(4).entry, j) < at(statement(4).entry, 2);
-                            k < (j - 1);
-                            k < j;
-                            at(statement(7).entry, p[(j + 1)]) < at(statement(7).entry, tmp);
-                            0 <= k;
-                            at(statement(4).entry, j) <= at(statement(4).entry, 2);
-                            at(statement(4).entry, j) >= at(statement(4).entry, 0);
-                            k != (j - 1);
-                            at(function.entry, viewable(p[0..3]));
-                        };
-                    } else {
-                        have k == (j - 1) by {
-                            have k <= (j - 1) by {
-                                apply(int32_less_than_increment_implies_less_equal(k, (j - 1))) using {
-                                    k < j;
-                                };
-                            }
-                            apply(int32_less_equal_and_not_less_than_implies_equal(k, (j - 1))) using {
-                                k <= (j - 1);
-                                not k < (j - 1);
-                            };
-                        }
-                        rewrite(k == (j - 1));
-                        apply(int32_less_than_implies_less_equal(at(statement(7).entry, p[(j + 1)]), at(statement(7).entry, tmp))) using {
-                            at(statement(7).entry, p[(j + 1)]) < at(statement(7).entry, tmp);
-                        };
-                    }
-                }
-                close_invariants() by {
-                    both {
-                        both {
-                            arithmetic_certificate signed_int32 {
-                                premise 0: at(statement(4).entry, j) >= at(statement(4).entry, 0) => at(statement(4).entry, j) >= at(statement(4).entry, 0);
-                                premise 1: at(statement(4).entry, j) < at(statement(4).entry, 2) => at(statement(4).entry, j) < at(statement(4).entry, 2);
-                                interval_from_affine 0 (at(statement(4).entry, j)) (0) (2147483647);
-                                interval_from_affine 1 (at(statement(4).entry, j)) (-2147483648) (1);
-                                interval_intersect 2, 3 (0) (1);
-                                interval_atom (1) (1) (1);
-                                interval_add_bounded 4, 5 (1) (2);
-                                trivial => -1 <= 0;
-                                add 0, 7 => (at(statement(4).entry, 0) + -1) <= (at(statement(4).entry, j) + 0);
-                                affine_conclusion 8 6 => j >= 0;
-                                conclusion 9;
-                            }
-                        } and {
-                            arithmetic_certificate signed_int32 {
-                                premise 0: at(statement(4).entry, j) >= at(statement(4).entry, 0) => at(statement(4).entry, j) >= at(statement(4).entry, 0);
-                                premise 1: at(statement(4).entry, j) < at(statement(4).entry, 2) => at(statement(4).entry, j) < at(statement(4).entry, 2);
-                                interval_from_affine 0 (at(statement(4).entry, j)) (0) (2147483647);
-                                interval_from_affine 1 (at(statement(4).entry, j)) (-2147483648) (1);
-                                interval_intersect 2, 3 (0) (1);
-                                interval_atom (1) (1) (1);
-                                interval_add_bounded 4, 5 (1) (2);
-                                affine_conclusion 1 6 => j <= 2;
-                                conclusion 7;
-                            }
-                        }
-                    } and {
-                        both {
-                            intro();
-                            assumption();
-                        } and {
-                            both {
-                                arithmetic_certificate signed_int32 {
-                                    premise 0: at(statement(4).entry, j) >= at(statement(4).entry, 0) => at(statement(4).entry, j) >= at(statement(4).entry, 0);
-                                    premise 1: at(statement(4).entry, j) < at(statement(4).entry, 2) => at(statement(4).entry, j) < at(statement(4).entry, 2);
-                                    interval_atom (0) (0) (0);
-                                    interval_from_affine 0 (at(statement(4).entry, j)) (0) (2147483647);
-                                    interval_from_affine 1 (at(statement(4).entry, j)) (-2147483648) (1);
-                                    interval_intersect 3, 4 (0) (1);
-                                    interval_subtract 2, 5 2 (-1) (0);
-                                    interval_atom (1) (1) (1);
-                                    interval_add_bounded 6, 7 (0) (1);
-                                    affine_conclusion 1 8 => 0 <= ((0 - at(statement(4).entry, j)) + 1);
-                                    conclusion 9;
+                have forall (k: int32) { 0 <= k and 0 <= k and k < j implies p[k] <= p[j] } by {
+                    intro() {
+                        intro() {
+                            if k < (j - 1) {
+                                have k < at(region(4).entry, j);
+                                instantiate(forall (prefix_index: int32) { at(region(6).entry, 0) <= at(region(6).entry, prefix_index) and at(region(6).entry, 0) <= at(region(6).entry, prefix_index) and at(region(6).entry, prefix_index) < at(region(6).entry, j) implies at(region(6).entry, p[prefix_index]) <= at(region(6).entry, tmp) }, k);
+                                have at(region(4).entry, j) != k by { close(); }
+                                have at(region(4).entry, separate(memory(p[j]), memory(p[k]))) by {
+                                    apply(click::separation::separate_elements(p, at(region(4).entry, j), k));
                                 }
-                            } and {
-                                arithmetic_certificate signed_int32 {
-                                    premise 0: at(statement(4).entry, j) >= at(statement(4).entry, 0) => at(statement(4).entry, j) >= at(statement(4).entry, 0);
-                                    premise 1: at(statement(4).entry, j) < at(statement(4).entry, 2) => at(statement(4).entry, j) < at(statement(4).entry, 2);
-                                    interval_atom (0) (0) (0);
-                                    interval_from_affine 0 (at(statement(4).entry, j)) (0) (2147483647);
-                                    interval_from_affine 1 (at(statement(4).entry, j)) (-2147483648) (1);
-                                    interval_intersect 3, 4 (0) (1);
-                                    interval_subtract 2, 5 2 (-1) (0);
-                                    interval_atom (1) (1) (1);
-                                    interval_add_bounded 6, 7 (0) (1);
-                                    interval_atom (2) (2) (2);
-                                    interval_add_bounded 6, 9 (1) (2);
-                                    trivial => 0 <= 0;
-                                    affine_conclusion_pair 11 8 10 => ((0 - at(statement(4).entry, j)) + 1) < ((0 - at(statement(4).entry, j)) + 2);
-                                    conclusion 12;
+                                have separate(statement(3).statement(0).statement(1).footprint, memory(p[k])) by {
+                                    deduce(at(region(4).entry, separate(memory(p[j]), memory(p[k]))));
                                 }
+                                have at(statement(3).statement(0).statement(1).exit, p[k]) == at(statement(3).statement(0).statement(1).entry, p[k]) by {
+                                    preserve(memory(p[k]), statement(3).statement(0).statement(1));
+                                }
+                                have j != k by { close(); }
+                                have separate(memory(p[j]), memory(p[k])) by {
+                                    apply(click::separation::separate_elements(p, j, k));
+                                }
+                                have separate(statement(3).statement(0).statement(2).footprint, memory(p[k])) by {
+                                    deduce(separate(memory(p[j]), memory(p[k])));
+                                }
+                                have at(statement(3).statement(0).statement(2).exit, p[k]) == at(statement(3).statement(0).statement(2).entry, p[k]) by {
+                                    preserve(memory(p[k]), statement(3).statement(0).statement(2));
+                                }
+                                close();
+                            } else {
+                                have k == (j - 1);
+                                have to_integer(k) == to_integer(at(region(4).entry, j));
+                                have j != k by { close(); }
+                                have separate(memory(p[j]), memory(p[k])) by {
+                                    apply(click::separation::separate_elements(p, j, k));
+                                }
+                                have separate(statement(3).statement(0).statement(2).footprint, memory(p[k])) by {
+                                    deduce(separate(memory(p[j]), memory(p[k])));
+                                }
+                                have at(statement(3).statement(0).statement(2).exit, p[k]) == at(statement(3).statement(0).statement(2).entry, p[k]) by {
+                                    preserve(memory(p[k]), statement(3).statement(0).statement(2));
+                                }
+
+                                have at(statement(3).statement(0).statement(1).exit, p[k])
+                                    == at(statement(3).statement(0).statement(1).entry, p[j + 1]) by {
+                                    rewrite(k, at(region(4).entry, j));
+                                    close();
+                                }
+                                have p[k] == at(statement(3).statement(0).statement(1).entry, p[j + 1]) by {
+                                    deduce(
+                                        at(statement(3).statement(0).statement(1).exit, p[k]) == at(statement(3).statement(0).statement(1).entry, p[j + 1]),
+                                        at(statement(3).statement(0).statement(2).exit, p[k]) == at(statement(3).statement(0).statement(2).entry, p[k])
+                                    );
+                                }
+                                have p[j] == at(region(7).entry, tmp) by { close(); }
+                                deduce(
+                                    k == at(region(4).entry, j),
+                                    p[k] == at(statement(3).statement(0).statement(1).entry, p[j + 1]),
+                                    p[j] == at(region(7).entry, tmp),
+                                    at(statement(3).statement(0).entry, p[j + 1]) < at(statement(3).statement(0).entry, p[j])
+                                );
                             }
                         }
                     }
                 }
             } else {
-                unfold(all_le_range);
                 step();
                 step();
                 step();
-                have all_le_range(p, 0, j, p[j]) by {
-                    intro();
-                    intro();
-                    if k < (j - 1) {
-                        have k != (j - 1) by {
-                            apply(int32_less_than_implies_not_equal(k, (j - 1))) using {
-                                k < (j - 1);
-                            };
-                        }
-                        instantiate(forall (__click_q0: int32) { at(statement(9).entry, 0) <= at(statement(9).entry, __click_q0) and at(statement(9).entry, 0) <= at(statement(9).entry, __click_q0) and at(statement(9).entry, __click_q0) < at(statement(9).entry, j) implies at(statement(9).entry, p[__click_q0]) <= at(statement(9).entry, p[j]) }, k);
-                        transport(at(statement(9).entry, p[k]) <= at(statement(9).entry, p[j]), p[k] <= p[j]) using {
-                            at(statement(9).entry, p[k]) <= at(statement(9).entry, p[j]);
-                            at(statement(4).entry, j) < at(statement(4).entry, 2);
-                            k < (j - 1);
-                            k < j;
-                            not at(statement(9).entry, p[(j + 1)]) < at(statement(9).entry, p[j]);
-                            0 <= k;
-                            at(statement(4).entry, j) <= at(statement(4).entry, 2);
-                            at(statement(4).entry, j) >= at(statement(4).entry, 0);
-                            k != (j - 1);
-                            at(function.entry, viewable(p[0..3]));
-                        };
-                    } else {
-                        have k == (j - 1) by {
-                            have k <= (j - 1) by {
-                                apply(int32_less_than_increment_implies_less_equal(k, (j - 1))) using {
-                                    k < j;
-                                };
-                            }
-                            apply(int32_less_equal_and_not_less_than_implies_equal(k, (j - 1))) using {
-                                k <= (j - 1);
-                                not k < (j - 1);
-                            };
-                        }
-                        rewrite(k == (j - 1));
-                        apply(int32_not_less_than_implies_greater_equal(at(statement(9).entry, p[(j + 1)]), at(statement(9).entry, p[j]))) using {
-                            not at(statement(9).entry, p[(j + 1)]) < at(statement(9).entry, p[j]);
-                        };
-                        apply(int32_greater_equal_implies_reversed_less_equal(at(statement(9).entry, p[(j + 1)]), at(statement(9).entry, p[j]))) using {
-                            at(statement(9).entry, p[(j + 1)]) >= at(statement(9).entry, p[j]);
-                        };
-                    }
-                }
-                close_invariants() by {
-                    both {
-                        both {
-                            arithmetic_certificate signed_int32 {
-                                premise 0: at(statement(4).entry, j) >= at(statement(4).entry, 0) => at(statement(4).entry, j) >= at(statement(4).entry, 0);
-                                premise 1: at(statement(4).entry, j) < at(statement(4).entry, 2) => at(statement(4).entry, j) < at(statement(4).entry, 2);
-                                interval_from_affine 0 (at(statement(4).entry, j)) (0) (2147483647);
-                                interval_from_affine 1 (at(statement(4).entry, j)) (-2147483648) (1);
-                                interval_intersect 2, 3 (0) (1);
-                                interval_atom (1) (1) (1);
-                                interval_add_bounded 4, 5 (1) (2);
-                                trivial => -1 <= 0;
-                                add 0, 7 => (at(statement(4).entry, 0) + -1) <= (at(statement(4).entry, j) + 0);
-                                affine_conclusion 8 6 => j >= 0;
-                                conclusion 9;
-                            }
-                        } and {
-                            arithmetic_certificate signed_int32 {
-                                premise 0: at(statement(4).entry, j) >= at(statement(4).entry, 0) => at(statement(4).entry, j) >= at(statement(4).entry, 0);
-                                premise 1: at(statement(4).entry, j) < at(statement(4).entry, 2) => at(statement(4).entry, j) < at(statement(4).entry, 2);
-                                interval_from_affine 0 (at(statement(4).entry, j)) (0) (2147483647);
-                                interval_from_affine 1 (at(statement(4).entry, j)) (-2147483648) (1);
-                                interval_intersect 2, 3 (0) (1);
-                                interval_atom (1) (1) (1);
-                                interval_add_bounded 4, 5 (1) (2);
-                                affine_conclusion 1 6 => j <= 2;
-                                conclusion 7;
-                            }
-                        }
-                    } and {
-                        both {
-                            intro();
-                            assumption();
-                        } and {
-                            both {
-                                arithmetic_certificate signed_int32 {
-                                    premise 0: at(statement(4).entry, j) >= at(statement(4).entry, 0) => at(statement(4).entry, j) >= at(statement(4).entry, 0);
-                                    premise 1: at(statement(4).entry, j) < at(statement(4).entry, 2) => at(statement(4).entry, j) < at(statement(4).entry, 2);
-                                    interval_atom (0) (0) (0);
-                                    interval_from_affine 0 (at(statement(4).entry, j)) (0) (2147483647);
-                                    interval_from_affine 1 (at(statement(4).entry, j)) (-2147483648) (1);
-                                    interval_intersect 3, 4 (0) (1);
-                                    interval_subtract 2, 5 2 (-1) (0);
-                                    interval_atom (1) (1) (1);
-                                    interval_add_bounded 6, 7 (0) (1);
-                                    affine_conclusion 1 8 => 0 <= ((0 - at(statement(4).entry, j)) + 1);
-                                    conclusion 9;
+                have forall (k: int32) { 0 <= k and 0 <= k and k < j implies p[k] <= p[j] } by {
+                    intro() {
+                        intro() {
+                            if k < (j - 1) {
+                                have k < at(region(4).entry, j);
+                                instantiate(forall (prefix_index: int32) { at(region(9).entry, 0) <= at(region(9).entry, prefix_index) and at(region(9).entry, 0) <= at(region(9).entry, prefix_index) and at(region(9).entry, prefix_index) < at(region(9).entry, j) implies at(region(9).entry, p[prefix_index]) <= at(region(9).entry, p[j]) }, k);
+                                have p[k] <= p[j] by {
+                                    have j == at(region(9).entry, j + 1);
+                                    rewrite(j, at(region(9).entry, j + 1));
+                                    have at(region(9).entry, p[j]) <= at(region(9).entry, p[j + 1]);
+                                    close();
                                 }
-                            } and {
-                                arithmetic_certificate signed_int32 {
-                                    premise 0: at(statement(4).entry, j) >= at(statement(4).entry, 0) => at(statement(4).entry, j) >= at(statement(4).entry, 0);
-                                    premise 1: at(statement(4).entry, j) < at(statement(4).entry, 2) => at(statement(4).entry, j) < at(statement(4).entry, 2);
-                                    interval_atom (0) (0) (0);
-                                    interval_from_affine 0 (at(statement(4).entry, j)) (0) (2147483647);
-                                    interval_from_affine 1 (at(statement(4).entry, j)) (-2147483648) (1);
-                                    interval_intersect 3, 4 (0) (1);
-                                    interval_subtract 2, 5 2 (-1) (0);
-                                    interval_atom (1) (1) (1);
-                                    interval_add_bounded 6, 7 (0) (1);
-                                    interval_atom (2) (2) (2);
-                                    interval_add_bounded 6, 9 (1) (2);
-                                    trivial => 0 <= 0;
-                                    affine_conclusion_pair 11 8 10 => ((0 - at(statement(4).entry, j)) + 1) < ((0 - at(statement(4).entry, j)) + 2);
-                                    conclusion 12;
-                                }
+                                close();
+                            } else {
+                                have k == (j - 1);
+                                have to_integer(k) == to_integer(at(region(4).entry, j));
+                                rewrite(k, at(region(4).entry, j));
+                                have at(region(9).entry, p[(j + 1)]) >= at(region(9).entry, p[j]);
+                                deduce(
+                                    at(region(9).entry, p[(j + 1)]) >= at(region(9).entry, p[j])
+                                );
                             }
                         }
                     }
@@ -319,249 +194,254 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
             }
         }
     }
+    have j == 2 by close();
+    have p[j] == p[2] by { rewrite(j, 2); close(); }
     step();
     loop {
         decreases (1 - j);
         invariant j >= 0 and j <= 1;
-        invariant all_le_range(p, 0, 2, p[2]);
-        invariant all_le_range(p, 0, j, p[j]);
+        invariant forall (k: int32) { 0 <= k and 0 <= k and k < 2 implies p[k] <= p[2] };
+        invariant forall (k: int32) { 0 <= k and 0 <= k and k < j implies p[k] <= p[j] };
         initialize by {
             have j >= 0 and j <= 1 by {
-                unfold(all_le_range);
-                both {
-                    normalize();
-                } and {
-                    normalize();
+                all {
+                    j >= 0 => {
+                        close();
+                    }
+                    j <= 1 => {
+                        close();
+                    }
                 }
             }
-            have all_le_range(p, 0, 2, p[2]) by {
-                unfold(all_le_range);
-                intro();
-                intro();
-                instantiate(forall (__click_q0: int32) { at(statement(10).entry, 0) <= at(statement(10).entry, __click_q0) and at(statement(10).entry, 0) <= at(statement(10).entry, __click_q0) and at(statement(10).entry, __click_q0) < at(statement(10).entry, j) implies at(statement(10).entry, p[__click_q0]) <= at(statement(10).entry, p[j]) }, k) using {
-                    0 <= k and 0 <= k and k < 2;
-                    not at(loop(0).exit, j) < at(loop(0).exit, 2);
-                    at(loop(0).exit, j) <= at(loop(0).exit, 2);
-                    at(loop(0).exit, j) >= at(loop(0).exit, 0);
-                };
-                transport(at(statement(10).entry, p[k]) <= at(statement(10).entry, p[j]), p[k] <= p[2]) using {
-                    at(statement(10).entry, p[k]) <= at(statement(10).entry, p[j]);
-                    0 <= k and 0 <= k and k < 2;
-                    not at(loop(0).exit, j) < at(loop(0).exit, 2);
-                    at(loop(0).exit, j) <= at(loop(0).exit, 2);
-                    at(loop(0).exit, j) >= at(loop(0).exit, 0);
-                };
+            have forall (k: int32) { 0 <= k and 0 <= k and k < 2 implies p[k] <= p[2] } by {
+                intro() {
+                    intro() {
+                        have at(statement(4).entry, k < j) by close();
+                        instantiate(at(statement(4).entry, forall (m: int32) {
+                            0 <= m and 0 <= m and m < j implies p[m] <= p[j]
+                        }), k);
+                        have separate(memory(j), memory(p[k])) by close();
+                        have separate(statement(4).footprint, memory(p[k])) by {
+                            deduce(separate(memory(j), memory(p[k])));
+                        }
+                        have p[k] == at(statement(4).entry, p[k]) by {
+                            preserve(memory(p[k]), statement(4));
+                        }
+                        have separate(memory(j), memory(p[2])) by close();
+                        have separate(statement(4).footprint, memory(p[2])) by {
+                            deduce(separate(memory(j), memory(p[2])));
+                        }
+                        have p[2] == at(statement(4).entry, p[2]) by {
+                            preserve(memory(p[2]), statement(4));
+                        }
+                        rewrite(p[k], at(statement(4).entry, p[k]));
+                        rewrite(p[2], at(statement(4).entry, p[2]));
+                        rewrite(at(statement(4).entry, p[2]), at(statement(4).entry, p[j]));
+                        close();
+                    }
+                }
             }
-            have all_le_range(p, 0, j, p[j]) by {
-                unfold(all_le_range);
+            have forall (k: int32) { 0 <= k and 0 <= k and k < j implies p[k] <= p[j] } by {
                 enumerate();
             }
         }
-        preserve by {
+        maintain by {
             if p[(j + 1)] < p[j] {
-                unfold(all_le_range);
                 have j == 0 by {
-                    apply(int32_less_than_increment_implies_less_equal(j, 0)) using {
-                        j < 1;
-                    };
-                    apply(int32_less_equal_and_not_less_than_implies_equal(j, 0)) using {
-                        j <= 0;
-                        j >= 0;
-                    };
+                    have j <= 0;
+                    deduce(
+                        j <= 0,
+                        j >= 0
+                    );
                 }
                 have p[0] <= p[2] by {
                     instantiate(forall (k: int32) { 0 <= k and 0 <= k and k < 2 implies p[k] <= p[2] }, 0);
-                    assumption();
+                    close();
                 }
                 have p[1] <= p[2] by {
                     instantiate(forall (k: int32) { 0 <= k and 0 <= k and k < 2 implies p[k] <= p[2] }, 1);
-                    assumption();
+                    close();
                 }
-                mark before_swap;
-                unfold(all_le_range);
+                let before_swap = statement(5).statement(0).entry;
+                step();
+                step();
+                have j == 0;
+                have p + j == p by { rewrite(j, 0); close(); }
+                have viewable(p[0..3]) by { observe(p[0..3]); }
+                apply(click::separation::contains_element(p, 0, 3, 0));
+                apply(click::separation::viewable_restrict(memory(p[0..3]), memory(p[0])));
+                have p[j] == p[0] by {
+                    apply(read_same_int32_cell(p, p + j));
+                    close();
+                }
                 step();
                 step();
                 step();
-                step();
-                step();
-                transport(at(before_swap, p[1] <= p[2]), p[0] <= p[2]) using {
-                    at(before_swap, p[1] <= p[2]);
-                    at(before_swap, j) == 0;
-                };
-                transport(at(before_swap, p[0] <= p[2]), p[1] <= p[2]) using {
-                    at(before_swap, p[0] <= p[2]);
-                    at(before_swap, j) == 0;
-                };
+                have at(before_swap, j) != 2 by { close(); }
+                have at(before_swap, separate(memory(p[j]), memory(p[2]))) by {
+                    apply(click::separation::separate_elements(p, at(before_swap, j), 2));
+                }
+                have separate(statement(5).statement(0).statement(1).footprint, memory(p[2])) by {
+                    deduce(at(before_swap, separate(memory(p[j]), memory(p[2]))));
+                }
+                have at(statement(5).statement(0).statement(1).exit, p[2]) == at(statement(5).statement(0).statement(1).entry, p[2]) by {
+                    preserve(memory(p[2]), statement(5).statement(0).statement(1));
+                }
+                have j != 2 by { close(); }
+                have separate(memory(p[j]), memory(p[2])) by {
+                    apply(click::separation::separate_elements(p, j, 2));
+                }
+                have separate(statement(5).statement(0).statement(2).footprint, memory(p[2])) by {
+                    deduce(separate(memory(p[j]), memory(p[2])));
+                }
+                have at(statement(5).statement(0).statement(2).exit, p[2]) == at(statement(5).statement(0).statement(2).entry, p[2]) by {
+                    preserve(memory(p[2]), statement(5).statement(0).statement(2));
+                }
+                have j != 0 by { close(); }
+                have separate(memory(p[j]), memory(p[0])) by {
+                    apply(click::separation::separate_elements(p, j, 0));
+                }
+                have separate(statement(5).statement(0).statement(2).footprint, memory(p[0])) by {
+                    deduce(separate(memory(p[j]), memory(p[0])));
+                }
+                have at(statement(5).statement(0).statement(2).exit, p[0]) == at(statement(5).statement(0).statement(2).entry, p[0]) by {
+                    preserve(memory(p[0]), statement(5).statement(0).statement(2));
+                }
+                have at(statement(5).statement(0).statement(1).exit, p[j]) == at(before_swap, p[j + 1]);
+                have at(statement(5).statement(0).statement(1).exit, p[j]) == at(statement(5).statement(0).statement(1).exit, p[0]);
+                have at(before_swap, j + 1) == 1;
+                have at(before_swap, p[j + 1]) == at(before_swap, p[1]) by {
+                    rewrite(at(before_swap, j + 1), 1);
+                    close();
+                }
+                have p[0] == at(before_swap, p[1]);
+                have at(statement(5).statement(0).statement(2).exit, p[j + 1]) == at(before_swap, p[j]);
+                have at(statement(5).statement(0).statement(2).exit, j + 1) == 1;
+                have at(statement(5).statement(0).statement(2).exit, p[j + 1]) == at(statement(5).statement(0).statement(2).exit, p[1]) by {
+                    rewrite(at(statement(5).statement(0).statement(2).exit, j + 1), 1);
+                    close();
+                }
+                have at(before_swap, p[j]) == at(before_swap, p[0]) by {
+                    rewrite(at(before_swap, j), 0);
+                    close();
+                }
+                have p[1] == at(before_swap, p[0]);
+                have p[2] == at(before_swap, p[2]) by { close(); }
+                have p[0] <= p[2] by {
+                    rewrite(p[0], at(before_swap, p[1]));
+                    rewrite(p[2], at(before_swap, p[2]));
+                    close();
+                }
+                have p[1] <= p[2] by {
+                    rewrite(p[1], at(before_swap, p[0]));
+                    rewrite(p[2], at(before_swap, p[2]));
+                    close();
+                }
                 have forall (k: int32) { 0 <= k and 0 <= k and k < 2 implies p[k] <= p[2] } by {
                     enumerate();
                 }
                 have j == 1 by {
-                    rewrite(at(statement(17).entry, j) == at(statement(17).entry, 0));
-                    normalize();
+                    rewrite(at(region(17).entry, j), at(region(17).entry, 0));
+                    close();
                 }
-                transport(at(before_swap, p[(j + 1)] < p[j]), p[0] < p[1]) using {
-                    at(before_swap, j) == 0;
-                    at(before_swap, p[(j + 1)] < p[j]);
-                };
+                have p[0] < p[1] by { close(); }
                 have p[0] <= p[1] by {
-                    apply(int32_less_than_implies_less_equal(p[0], p[1])) using {
-                        p[0] < p[1];
-                    };
+                    apply(click::integer::int32_less_than_implies_less_equal(p[0], p[1]));
                 }
-                have all_le_range(p, 0, j, p[j]) by {
-                    unfold(all_le_range);
-                    rewrite(j == 1);
-                    enumerate();
-                }
-                close_invariants() by {
-                    both {
-                        both {
-                            apply(int32_increment_greater_equal_lower_bound(at(statement(12).entry, j), at(statement(12).entry, 0), at(statement(12).entry, 1))) using {
-                                at(statement(12).entry, j) >= at(statement(12).entry, 0);
-                                at(statement(12).entry, j) < at(statement(12).entry, 1);
-                            };
-                        } and {
-                            apply(int32_increment_upper_bound(at(statement(12).entry, j), at(statement(12).entry, 1))) using {
-                                at(statement(12).entry, j) < at(statement(12).entry, 1);
-                            };
-                        }
-                    } and {
-                        both {
-                            intro();
-                            assumption();
-                        } and {
-                            both {
-                                intro();
-                                intro();
-                                assumption();
-                            } and {
-                                both {
-                                    rewrite(at(statement(17).entry, j) == at(statement(17).entry, 0));
-                                    normalize();
-                                } and {
-                                    rewrite(at(statement(17).entry, j) == at(statement(17).entry, 0));
-                                    normalize();
-                                }
-                            }
+                have forall (k: int32) { 0 <= k and 0 <= k and k < j implies p[k] <= p[j] } by {
+                    intro() {
+                        intro() {
+                            have k == 0 by close();
+                            have p[j] == p[1] by { rewrite(j, 1); close(); }
+                            rewrite(k, 0);
+                            rewrite(p[j], p[1]);
+                            close();
                         }
                     }
                 }
             } else {
-                unfold(all_le_range);
                 have j == 0 by {
-                    apply(int32_less_than_increment_implies_less_equal(j, 0)) using {
-                        j < 1;
-                    };
-                    apply(int32_less_equal_and_not_less_than_implies_equal(j, 0)) using {
-                        j <= 0;
-                        j >= 0;
-                    };
+                    have j <= 0;
+                    deduce(
+                        j <= 0,
+                        j >= 0
+                    );
                 }
                 have p[0] <= p[2] by {
                     instantiate(forall (k: int32) { 0 <= k and 0 <= k and k < 2 implies p[k] <= p[2] }, 0);
-                    assumption();
+                    close();
                 }
                 have p[1] <= p[2] by {
                     instantiate(forall (k: int32) { 0 <= k and 0 <= k and k < 2 implies p[k] <= p[2] }, 1);
-                    assumption();
+                    close();
                 }
-                mark before_swap;
-                unfold(all_le_range);
                 step();
                 step();
                 step();
                 have j == 1 by {
-                    rewrite(at(statement(17).entry, j) == at(statement(17).entry, 0));
-                    normalize();
+                    rewrite(at(region(17).entry, j), at(region(17).entry, 0));
+                    close();
                 }
-                transport(at(before_swap, not p[(j + 1)] < p[j]), not p[1] < p[0]) using {
-                    at(before_swap, j) == 0;
-                    at(before_swap, not p[(j + 1)] < p[j]);
-                };
+                have not p[1] < p[0] by { close(); }
                 have p[0] <= p[1] by {
                     have p[0] <= p[1] by {
-                        apply(int32_not_less_than_implies_greater_equal(p[1], p[0])) using {
-                            not p[1] < p[0];
-                        };
+                        deduce(
+                            not p[1] < p[0]
+                        );
                     }
                     have p[0] <= p[1] by {
-                        apply(int32_not_less_than_implies_greater_equal(at(statement(18).entry, p[1]), at(statement(18).entry, p[0]))) using {
-                            not at(statement(18).entry, p[1]) < at(statement(18).entry, p[0]);
-                        };
+                        deduce(
+                            not at(region(18).entry, p[1]) < at(region(18).entry, p[0])
+                        );
                     }
-                    apply(int32_greater_equal_implies_reversed_less_equal(at(statement(18).entry, p[1]), at(statement(18).entry, p[0]))) using {
-                        at(statement(18).entry, p[1]) >= at(statement(18).entry, p[0]);
-                    };
+                    deduce(
+                        at(region(18).entry, p[1]) >= at(region(18).entry, p[0])
+                    );
                 }
-                have all_le_range(p, 0, j, p[j]) by {
-                    unfold(all_le_range);
-                    rewrite(j == 1);
-                    enumerate();
-                }
-                close_invariants() by {
-                    both {
-                        both {
-                            apply(int32_increment_greater_equal_lower_bound(at(statement(12).entry, j), at(statement(12).entry, 0), at(statement(12).entry, 1))) using {
-                                at(statement(12).entry, j) >= at(statement(12).entry, 0);
-                                at(statement(12).entry, j) < at(statement(12).entry, 1);
-                            };
-                        } and {
-                            apply(int32_increment_upper_bound(at(statement(12).entry, j), at(statement(12).entry, 1))) using {
-                                at(statement(12).entry, j) < at(statement(12).entry, 1);
-                            };
-                        }
-                    } and {
-                        both {
-                            intro();
-                            assumption();
-                        } and {
-                            both {
-                                intro();
-                                intro();
-                                assumption();
-                            } and {
-                                both {
-                                    rewrite(at(statement(17).entry, j) == at(statement(17).entry, 0));
-                                    normalize();
-                                } and {
-                                    rewrite(at(statement(17).entry, j) == at(statement(17).entry, 0));
-                                    normalize();
-                                }
-                            }
+                have forall (k: int32) { 0 <= k and 0 <= k and k < j implies p[k] <= p[j] } by {
+                    intro() {
+                        intro() {
+                            have k == 0 by close();
+                            have p[j] == p[1] by { rewrite(j, 1); close(); }
+                            rewrite(k, 0);
+                            rewrite(p[j], p[1]);
+                            close();
                         }
                     }
                 }
             }
         }
     }
-    step();
-    unfold(sorted);
-    unfold(sorted_range);
-    unfold(all_le_range);
-    unfold(sorted);
-    have sorted(p, 3) by {
-        have p[0] <= p[1] by {
-            instantiate(forall (k: int32) { 0 <= k and at(loop(1).exit, 0) <= k and k < at(loop(1).exit, j) implies at(loop(1).exit, p)[k] <= at(loop(1).exit, p[j]) }, 0) using {
-                not at(loop(1).exit, j) < at(loop(1).exit, 1);
-                at(loop(1).exit, j) <= at(loop(1).exit, 1);
-                at(loop(1).exit, j) >= at(loop(1).exit, 0);
-            };
-            transport(at(loop(1).exit, p)[0] <= at(loop(1).exit, p[j]), p[0] <= p[1]) using {
-            };
-        }
-        have p[1] <= p[2] by {
-            instantiate(all_le_range(at(loop(1).exit, p), at(loop(1).exit, 0), at(loop(1).exit, 2), at(loop(1).exit, p[2])), 1) using {
-            };
-            assumption();
-        }
-        have p[0] <= p[2] by {
-            instantiate(all_le_range(at(loop(1).exit, p), at(loop(1).exit, 0), at(loop(1).exit, 2), at(loop(1).exit, p[2])), 0) using {
-            };
-            assumption();
-        }
-        enumerate();
+    have j == 1 by close();
+    have p[j] == p[1] by { rewrite(j, 1); close(); }
+    have p[0] <= p[1] by {
+        have 0 < j by close();
+        instantiate(forall (k: int32) { 0 <= k and 0 <= k and k < j implies p[k] <= p[j] }, 0);
+        rewrite(p[1], p[j]);
+        close();
     }
-    assumption();
+    have p[1] <= p[2] by {
+        instantiate(forall (k: int32) { 0 <= k and 0 <= k and k < 2 implies p[k] <= p[2] }, 1);
+        close();
+    }
+    have p[0] <= p[2] by {
+        instantiate(forall (k: int32) { 0 <= k and 0 <= k and k < 2 implies p[k] <= p[2] }, 0);
+        close();
+    }
+    step_until(function.exit);
+    have sorted(p, 3) by {
+        reveal(sorted(p, 3));
+        reveal(sorted_range(p, 0, 3));
+        have forall (i: int32) {
+            forall (j: int32) {
+                0 <= i and 0 <= j and 0 <= i and i < j and j < 3 implies p[i] <= p[j]
+            }
+        } by {
+            enumerate();
+        }
+        close();
+    }
+    close();
 }
 ```
 

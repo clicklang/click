@@ -25,28 +25,25 @@ int caller(const Square& square, int scale) noexcept {
 ```
 
 ```click
+import "interfaces/cpp_virtual_method.interface.click";
 verifying "shapes.cpp";
-extern int Shape::area(int scale) const {
-    requires 0 <= scale and scale <= 1000;
-    ensures scale < result and result <= 2000;
-}
 int Shape::twice(int scale) const {
     requires 0 <= scale and scale <= 1000;
     ensures 0 < result;
-} by { execute(); simp(); }
+}
 int Square::area(int scale) const {
-    ensures result == scale + 1;
-} by { execute(); simp(); }
+    ensures to_integer(result) == to_integer(scale + 1);
+}
 int Tile::area(int s) const {
-} by { execute(); simp(); }
+}
 int total(const Shape& shape, int scale) {
     requires 0 <= scale and scale <= 1000;
     ensures 0 < result;
-} by { execute(); simp(); }
+}
 int caller(const Square& square, int scale) {
     requires 0 <= scale and scale <= 1000;
     ensures 0 < result;
-} by { execute(); simp(); }
+}
 ```
 
 ```expect

@@ -24,30 +24,21 @@ void clear(int32 *a) {
     mark entry;
     have at(entry, forall (k: int32) {
         0 <= k and k < 1 implies 0 <= a[k]
-    }) by { assumption(); }
+    }) by { close(); }
     step();
     have forall (k: int32) {
         0 <= k and k < 1 implies 0 <= a[k]
     } by {
-        transport(
-            at(entry, forall (k: int32) {
-                0 <= k and k < 1 implies 0 <= a[k]
-            }),
-            forall (k: int32) {
-                0 <= k and k < 1 implies 0 <= a[k]
+        intro() {
+            intro() {
+                close();
+                close();
             }
-        ) using {
-            at(entry, forall (k: int32) {
-                0 <= k and k < 1 implies 0 <= a[k]
-            });
-        };
-        assumption();
+        }
     }
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: `transport using` found no frame evidence
+fail: `close()` failed
 ```

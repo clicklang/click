@@ -9,8 +9,9 @@ before the loop, the read after the call is spelled at `n` and the one before
 it at `old(n)`; the listed `n == old(n)` makes them one address. The framed-cell
 check once required both reads to spell their address identically, so this
 transport was refused with "found no frame evidence" however the alias was
-listed. It now reads the cell's history at each spelling of the proven-equal
-address.
+listed. The proof shows the lent `word_at` resource is separate from
+`n->word`, restricts that separation to the call's footprint, and preserves
+`n->word` across the call.
 
 ```c filename=retained_word.c
 struct node {
@@ -37,6 +38,7 @@ void probe(struct node *g, struct node *n) {
 ```
 
 ```click
+import click::separation;
 verifying "retained_word.c";
 
 resource word_at(p: struct node*) {
@@ -51,7 +53,7 @@ void set_word(struct node* m, struct node* p) {
     ensures true;
 } by {
     unfold(w);
-    execute();
+    step_until(function.exit);
     let after = fold(word_at(m), { tag: 0 });
 }
 
@@ -87,35 +89,41 @@ void probe(struct node* g, struct node* n) {
         Anchor::At(gg, nn, saved, tag) => {
             let { word: w } = unfold(state);
             let state = fold(frame(g,n), {
-                anchor: old(state.anchor)
-            }, { word: w });
+                anchor: old(state.anchor),
+                word: w
+            });
 
             loop {
                 owns state: frame(g,n);
                 invariant state.anchor == Anchor::At(gg, nn, saved, tag);
                 invariant n == old(n);
                 decreases 0;
-                initialize by { assumption(); }
-                preserve by {
+                initialize by { close(); }
+                maintain by {
                     let { word: w } = unfold(state);
                     step(); step(); step(); step(); step(); step();
 
-                    mark before_call;
+                    let before_call = statement(0).statement(4).entry;
                     let { after: after } =
                         step(set_word, { w: w });
 
+                    have separate(at(before_call, w), memory(n->word)) by close();
+                    have contains(at(before_call, w), loop(0).statement(4).footprint) by close();
+                    apply(separation::contains_refl(memory(n->word)));
+                    apply(separation::separate_restrict(at(before_call, w), memory(n->word),
+                        loop(0).statement(4).footprint, memory(n->word)));
                     have n->word == at(before_call, n->word) by {
-                        transport(at(before_call, n->word) == at(before_call, n->word),
-                                  n->word == at(before_call, n->word)) using {
-                            n == old(n);
-                        };
+                        have n->word == at(before_call, n->word) by {
+                            preserve(memory(n->word), loop(0).statement(4));
+                        }
+                        close();
                     }
 
                     step(); step();
                 }
             }
 
-            execute(); assumption();
+            step_until(function.exit); close();
         },
     }
 }

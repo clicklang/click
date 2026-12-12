@@ -5,6 +5,7 @@ pub(crate) mod compiler_process;
 pub mod cpp;
 pub(crate) mod envelope;
 pub(crate) mod inputs;
+pub mod interface;
 pub(crate) mod portable_paths;
 pub mod rust;
 
@@ -58,31 +59,45 @@ impl std::fmt::Display for SourceLanguage {
 #[derive(Clone, Debug)]
 pub enum PreparedProgram {
     Cpp(cpp::PreparedCppImport),
+    /// Several sources of one C++ unit a sidecar verifies together.
+    CppLinked(cpp::LinkedCppProgram),
     Rust(rust::PreparedRustImport),
 }
 impl PreparedProgram {
     pub(crate) fn prepare_execution(&self) -> Result<std::sync::Arc<PreparedExecution>, String> {
         match self {
             Self::Cpp(import) => import.prepared_execution(),
+            Self::CppLinked(program) => program.prepared_execution(),
             Self::Rust(import) => import.prepared_execution(),
         }
     }
 
-    pub fn logical_source(&self) -> &str {
+    /// The sources the program verifies, as the sidecar names them.
+    pub fn logical_sources(&self) -> Vec<&str> {
+        match self {
+            Self::Cpp(p) => vec![p.logical_source()],
+            Self::CppLinked(p) => p.logical_sources(),
+            Self::Rust(p) => vec![p.logical_source()],
+        }
+    }
+    /// The source a function of the program belongs to.
+    pub(crate) fn source_of(&self, function: &str) -> &str {
         match self {
             Self::Cpp(p) => p.logical_source(),
+            Self::CppLinked(p) => p.source_of(function).unwrap_or_default(),
             Self::Rust(p) => p.logical_source(),
         }
     }
     pub fn identity(&self) -> &str {
         match self {
             Self::Cpp(p) => p.identity(),
+            Self::CppLinked(p) => p.identity(),
             Self::Rust(p) => p.identity(),
         }
     }
     pub fn language(&self) -> SourceLanguage {
         match self {
-            Self::Cpp(_) => SourceLanguage::Cpp,
+            Self::Cpp(_) | Self::CppLinked(_) => SourceLanguage::Cpp,
             Self::Rust(_) => SourceLanguage::Rust,
         }
     }
@@ -100,6 +115,11 @@ impl From<cpp::PreparedCppImport> for PreparedProgram {
 impl From<&cpp::PreparedCppImport> for PreparedProgram {
     fn from(import: &cpp::PreparedCppImport) -> Self {
         Self::Cpp(import.clone())
+    }
+}
+impl From<cpp::LinkedCppProgram> for PreparedProgram {
+    fn from(program: cpp::LinkedCppProgram) -> Self {
+        Self::CppLinked(program)
     }
 }
 impl From<rust::PreparedRustImport> for PreparedProgram {
@@ -135,15 +155,24 @@ impl ExecutionCache {
 /// interpretation is complete before the shared verifier consumes this package.
 #[derive(Clone, Debug)]
 pub(crate) struct PreparedExecution {
-    pub functions: Vec<c::syntax::C0Function>,
-    pub layouts: std::collections::BTreeMap<String, c::syntax::C0StructLayout>,
+    pub functions: Vec<crate::languages::interface::ImportedFunction>,
+    pub layouts: std::collections::BTreeMap<String, crate::languages::interface::RecordLayout>,
     /// Click `extern` contracts the frontend supplies for library functions
     /// the program calls but does not define, parsed with the sidecar.
     pub library_contracts: String,
+    /// The name of each `extern` function `library_contracts` declares: the
+    /// library interfaces a verification that calls one relies on.
+    pub library_models: std::collections::BTreeSet<String>,
     /// The layout name of each record whose source spelling differs from
     /// it, by that spelling: a C++ class template instance,
     /// `Stored<long long>`, is laid out as `Stored__long_long`.
     pub record_spellings: std::collections::BTreeMap<String, String>,
+    /// The importer name of each C++ declaration named otherwise because
+    /// another shares its path, as overloads do, by the name it has: a head
+    /// at that path selects it by signature.
+    pub overload_paths: std::collections::BTreeMap<String, String>,
+    pub rust_binding_conversions: std::collections::BTreeSet<crate::kernel::RustObjectConversion>,
+    pub cpp_binding_conversions: std::collections::BTreeSet<crate::kernel::CppObjectConversion>,
 }
 
 /// `text` with every whole importer name it contains spelled as its source
@@ -160,11 +189,10 @@ pub fn display_source_names(text: &str) -> std::borrow::Cow<'_, str> {
 
 /// The source spelling `name` stands for when it is a whole importer name.
 pub fn source_display_name(name: &str) -> Option<String> {
-    rust::names::rust_display_name(name).or_else(|| cpp::names::cpp_display_name(name))
-}
-
-/// Whether the claim label `label` is the one `requested` names, as the
-/// importer spells it or as its source language does.
-pub fn claim_label_matches(label: &str, requested: &str) -> bool {
-    label == requested || (requested.contains("::") && display_source_names(label) == requested)
+    rust::names::rust_display_name(name).or_else(|| {
+        if cpp::names::is_declaration_key(name) {
+            return None;
+        }
+        cpp::names::cpp_display_name(name)
+    })
 }

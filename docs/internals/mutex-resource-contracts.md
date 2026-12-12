@@ -6,7 +6,8 @@ initialization, locking, unlocking, and destruction.
 Status: named lifecycle operations, typed protected-state transport, and
 same-thread acquiring/releasing helpers are implemented for the subset below.
 Named storage transfer and destruction's named state output remain proposals.
-`roadmap/concurrency-and-atomics.md` records the remaining concurrency work.
+See the [concurrency model](concurrency-contracts-and-diagnostics.md#remaining-gaps)
+for the synchronization boundary.
 
 Mutexes should behave like resources described by ordinary Click contracts.
 Their runtime implementation needs trusted rules, but their proof inputs and
@@ -50,7 +51,7 @@ memory authority must follow the general memory-resource interface.
 An *invariant* is the assertion that must hold whenever the mutex is unlocked.
 A `state` instance owns resources satisfying that assertion. Locking returns
 ownership of such an instance; it does not return an assertion as a value.
-The invariant is not a C argument, a mutable field snapshot, or a new kind of
+The invariant is not a C argument, a mutable field state, or a new kind of
 ownership clause.
 
 ## The invariant association
@@ -73,7 +74,7 @@ protected assertion from the checked input authority; do not require a
 separate description argument or add angle-bracket resource parameters.
 
 In the sketches below, `P` remains explanatory notation for that recorded
-assertion. The unary `mutex_live(mu)` and `mutex_use(mu)` spellings retain the
+assertion. The unary `mutex_live(mu)` and `mutex_use(mu)` forms retain the
 association internally. An independent helper uses
 `mutex_use(mu, counter_state(p))` to identify its protected resource type.
 An opaque unary input must not be treated as a known concrete payload.
@@ -92,7 +93,7 @@ clauses.
 | Initialize | Consume `storage` and folded `state: P`; require alignment and valid initialization arguments. | `lifetime`; the protected state is placed under the mutex. |
 | Lock | Preserve `access` for this initialization. | A new `guard` and freshly observed `state: P`. |
 | Unlock | Preserve `access`; consume the matching `guard` and restored folded `state: P`. | No new resource. |
-| Destroy | Consume `lifetime`; require every use loan recovered and no outstanding acquisition. | `storage` and folded `state: P`. |
+| Destroy | Consume `lifetime`; require every use borrow recovered and no outstanding acquisition. | `storage` and folded `state: P`. |
 
 ### Initialization
 
@@ -180,7 +181,7 @@ produces storage: Storage(mu);
 produces state: P;
 ```
 
-Lifecycle authority is exclusive. All loans and guard holds must be discharged
+Lifecycle authority is exclusive. All borrows and guard holds must be discharged
 before it can be consumed. Destruction returns the protected resource and raw
 mutex storage; freeing the allocation is a separate operation.
 
@@ -233,13 +234,13 @@ let { storage: bytes_after, state: final } =
 ```
 
 These examples do not establish new syntax for introducing `u` or `bytes`.
-Those introductions need general loan and memory binding rules. The existing
-checked conversion from lifecycle authority to a synchronous use loan should
+Those introductions need general borrow and memory binding rules. The existing
+checked conversion from lifecycle authority to a synchronous use borrow should
 remain available, but its interaction with explicit named input maps must be
 specified. It must select supplied authority rather than search for a
-convenient matching instance, and an escaping guard must retain the loan.
+convenient matching instance, and an escaping guard must retain the borrow.
 
-The former initialization spelling
+The former initialization syntax
 `step(pthread_mutex_init, { invariant: initial })` was a hard-coded
 selection hook. It has been replaced by schema-declared state input and lifetime
 output transport. The complete storage transfer and protected-state association
@@ -255,7 +256,7 @@ as it would replace any other resource occurrence.
 User-defined wrappers may package a guard and protected state together. They
 may also package lifecycle or use authority subject to the ordinary lifetime
 rules. Folding a wrapper changes the presentation of owned resources; it does
-not initialize a mutex, acquire it, grant access, or discharge a loan.
+not initialize a mutex, acquire it, grant access, or discharge a borrow.
 
 The selected runtime supplies the default contracts. User-defined helpers can
 use the same clauses and binding machinery. Trusted code remains responsible
@@ -287,12 +288,12 @@ and a separate description argument must not be offered as a repair.
 
 Where a supplied occurrence is incompatible, identify it and its source: the
 required entry guard versus the newly acquired guard, or the lifetime whose
-loan remains outstanding. Do not invent a `not_held` fact just to phrase a
+borrow remains outstanding. Do not invent a `not_held` fact just to phrase a
 protocol failure as a missing proposition. Report the outstanding resource or
-loan and its source location. Distinguish an unsupported contract form from
+borrow and its source location. Distinguish an unsupported contract form from
 missing ownership.
 
-The checker may track generations, receipts, and loan identities internally.
+The checker may track generations, receipts, and borrow identities internally.
 Ordinary diagnostics should name the relevant Click resources and binders,
 not expose those implementation structures.
 
@@ -311,7 +312,7 @@ For an empty mutex, initialization has no state input:
 
 <!-- verified-example: mdtests/mutex_helper_transfers_unary.md -->
 ```click
-let { lifetime: lifetime } = step(pthread_mutex_init, {});
+let { lifetime: lifetime } = step(pthread_mutex_init);
 ```
 
 An omitted state input initializes an empty mutex; it does not infer or deposit
@@ -339,7 +340,11 @@ state, and release accepts a restored replacement instance of that same type.
 Unlocking forgets the memory the released instance owns, so that a thread
 caches nothing about protected memory while it does not hold it. The
 footprint is derived at release, while the thread still owns the instance and
-its memory names the footprint exactly; a footprint the derivation cannot name
+its memory names the footprint exactly. Inside a contract call, a helper's
+release and a typed use's forgetting derive it at the call's entry, which the
+callee's effects leave the protected footprint unchanged at, and their memory
+is a step of the call's one effect point
+(`mdtests/a_helper_released_pointer_footprint_stale_read_is_rejected.md`); a footprint the derivation cannot name
 forgets every cell the thread does not keep owning. Acquisition then changes
 no memory: it mints the fresh instance, and its unfolding names the protected
 memory again. The protected resource may own named children, and its
@@ -403,12 +408,12 @@ use also accepts named children and memory-dependent footprints. These
 transfers are synchronous and stay on the same thread. They do not permit moving pthread guard ownership to a worker.
 
 A worker created with `pthread_create` under `runtime "modeled-pthread"`
-receives its preserved `mutex_use` the same way, as a loan split from the
+receives its preserved `mutex_use` the same way, as a borrow split from the
 parent's `mutex_live` or retained use share, so the parent keeps a retained
 share and may lock while the worker is pending. `pthread_join` returns only
-that loan: it ends the worker's scope, rejoins the shares, and restores the
+that borrow: it ends the worker's scope, rejoins the shares, and restores the
 parent's source, `mutex_live` once the last worker has joined. The worker's
-preserved use fact is a loan of that source and is not composed into the
+preserved use fact is a borrow of that source and is not composed into the
 parent's frame, so after join the parent holds exactly what it held before
 the create, and a plain lock, a further create, or destroy proceeds with no
 use fact left behind. `mdtests/modeled_pthread_lock_after_join.md` is the
@@ -431,7 +436,7 @@ records that limitation without rewriting its C.
 
 The acceptance boundary includes independently checked bodies and call
 certificates, missing lock/unlock rejection, stale acquisition and observation
-rejection, and refusal to destroy while acquisitions or use loans survive.
+rejection, and refusal to destroy while acquisitions or use borrows survive.
 Preserve existing C as the regression boundary. Do not rewrite C into a more
 convenient proof shape.
 

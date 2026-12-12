@@ -5,9 +5,183 @@
 //! Checked conversions preserve the numeric value; modulo conversions are an
 //! explicit, separate policy for languages that specify them.
 
-use super::{Bitvector32Term, CValue, MachineIntegerType};
+use super::{MachineIntegerType, OldMachineTerm, ProgramValue};
+use crate::kernel::MachineCastSpelling;
+use crate::kernel::constant_u32;
+use crate::kernel::machine_integer::format_audit::{self, WordIdentity};
 use num_bigint::BigInt;
 use num_traits::ToPrimitive;
+
+/// The operands of a completed machine read. The private fields keep the
+/// selected point and the load created for that address together during replay.
+// Equality follows the load identity and kind. The selected point and spelling
+// stay on the read for consumers that inspect the producing occurrence.
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub(crate) struct WrittenMachineRead {
+    point: super::ReadPoint,
+    cell: super::LoadCell,
+    kind: super::LoadKind,
+}
+
+impl WrittenMachineRead {
+    #[cfg_attr(test, track_caller)]
+    pub(in crate::kernel) fn named(
+        point: super::ProgramPoint,
+        pointer: Box<super::Address>,
+        kind: super::LoadKind,
+    ) -> Self {
+        Self::built(point, pointer, kind, false)
+    }
+
+    /// The read a retained descriptor exports as a compatibility leaf. Its
+    /// load is interned, since the word holds it, but is not marked as built
+    /// by a read site, so the export alone makes no read owned
+    /// ([`crate::kernel::KernelTerm::owned_integer_read`]).
+    #[cfg_attr(test, track_caller)]
+    pub(in crate::kernel) fn exported(
+        point: super::ProgramPoint,
+        pointer: Box<super::Address>,
+        kind: super::LoadKind,
+    ) -> Self {
+        Self::built(point, pointer, kind, true)
+    }
+
+    #[cfg_attr(test, track_caller)]
+    fn built(
+        point: super::ProgramPoint,
+        pointer: Box<super::Address>,
+        kind: super::LoadKind,
+        exported: bool,
+    ) -> Self {
+        // A read named by a memory is named, as every read is, at the newest
+        // point after which nothing on its path could have changed its bytes.
+        let point = match point.read_version_id() {
+            None => point
+                .point_for_read(&pointer, kind)
+                .unwrap_or_else(|| point.for_exact_read()),
+            Some(_) => point,
+        };
+        #[cfg(test)]
+        crate::kernel::mixed_read_names::record_producer(
+            &point,
+            &pointer,
+            kind,
+            std::panic::Location::caller(),
+        );
+        // The term's identity is the load of the cell at the point's read
+        // key, re-interned for every address a rewrite builds; the point
+        // stays the producer's selection (`design/loads.md`, step 3a).
+        let (point, cell) = if exported {
+            crate::kernel::exported_read_operands(point, pointer)
+        } else {
+            crate::kernel::read_operands(point, pointer)
+        };
+        Self { point, cell, kind }
+    }
+
+    /// The read a typed descriptor names, at its own point and address, when
+    /// its producer already interned its load. A lookup: it creates no load.
+    ///
+    /// The load's key is identical by construction: `Address` is a
+    /// `repr(transparent)` wrapper of `SharedAddress`, and
+    /// [`super::SharedAddress::written`] reinterprets this same handle, so
+    /// [`super::Load::at`] hashes and compares exactly what it would for the
+    /// native address. Do not replace the view with
+    /// [`super::SharedAddress::export`]: that allocates, and for an inline
+    /// block re-interns the block. An inline block whose export re-interns
+    /// it names no read here; its read keeps its written slot.
+    pub(in crate::kernel) fn from_descriptor(
+        point: &super::ProgramPoint,
+        address: &super::SharedAddress,
+        kind: super::LoadKind,
+    ) -> Option<Self> {
+        if !address.export_keeps_handle() {
+            return None;
+        }
+        let address = address.written().ok()?;
+        let (point, cell) =
+            super::existing_read_operands(point.clone(), Box::new(address.clone()))?;
+        Some(Self { point, cell, kind })
+    }
+
+    pub(crate) fn from_word(value: OldMachineTerm) -> Result<Self, OldMachineTerm> {
+        match value {
+            OldMachineTerm::MemoryLoad(point, cell, kind) => Ok(Self { point, cell, kind }),
+            other => Err(other),
+        }
+    }
+
+    pub(crate) fn written_read_parts(
+        &self,
+    ) -> (&super::ProgramPoint, &super::Address, super::LoadKind) {
+        (self.point.point(), self.cell.address(), self.kind)
+    }
+
+    pub(in crate::kernel) fn is_registered(&self) -> bool {
+        self.cell.load().is_registered()
+    }
+
+    /// Whether this read's load is registered and a read site, not only the
+    /// compatibility-leaf export, built it.
+    pub(in crate::kernel) fn is_read_site(&self) -> bool {
+        self.cell.load().is_read_site()
+    }
+
+    pub(in crate::kernel) fn is_registered_at_format(&self, format: MachineIntegerType) -> bool {
+        self.point.read_version_id().is_some()
+            && super::LoadKind::of_type(format.program_type()) == Some(self.kind)
+            && self.is_registered()
+    }
+
+    /// Distinguish an old read handle from a later registration of its slot.
+    pub(super) fn load_payload_id(&self) -> std::num::NonZeroUsize {
+        self.cell.load().payload_id()
+    }
+
+    /// The load's session id: what a hash may write for [`Self::load_payload_id`].
+    pub(super) fn load_id(&self) -> u64 {
+        self.cell.load().id()
+    }
+
+    pub(crate) fn identity(&self) -> (super::Load, super::LoadKind) {
+        let (load, kind) = self.borrowed_identity();
+        (load.clone(), kind)
+    }
+
+    pub(in crate::kernel) fn borrowed_identity(&self) -> (&super::Load, super::LoadKind) {
+        (self.cell.load(), self.kind)
+    }
+
+    pub(in crate::kernel) fn producer(
+        &self,
+        format: MachineIntegerType,
+    ) -> Option<super::KernelTerm> {
+        super::KernelTerm::scalar_read_descriptor(
+            format,
+            self.point.point(),
+            self.cell.address(),
+            self.kind,
+        )
+    }
+
+    /// Retain the selected load with its own integer format and written address.
+    pub(in crate::kernel) fn integer_operand(&self) -> Option<super::KernelTerm> {
+        Some(super::KernelTerm::from_owned_machine_read(
+            self.kind.written_integer_format()?,
+            self.clone(),
+        ))
+    }
+
+    pub(in crate::kernel) fn matches_word(&self, word: &OldMachineTerm) -> bool {
+        let (load, kind) = self.borrowed_identity();
+        matches!(word, OldMachineTerm::MemoryLoad(_, cell, actual)
+            if cell.load() == load && *actual == kind)
+    }
+
+    pub(crate) fn into_word(self) -> OldMachineTerm {
+        OldMachineTerm::MemoryLoad(self.point, self.cell, self.kind)
+    }
+}
 
 /// Closed set of supported representation widths. No zero or oversized shifts
 /// can be introduced through a caller-supplied numeric width.
@@ -75,7 +249,7 @@ impl MachineIntegerFormat {
         self.signed
     }
 
-    const fn mask(self) -> u128 {
+    pub(crate) const fn mask(self) -> u128 {
         if self.bits() == 128 {
             u128::MAX
         } else {
@@ -177,6 +351,14 @@ impl MachineIntegerConstant {
         self.format
     }
 
+    /// The constant named by a typed literal,
+    /// whose bits its builders already checked. Charges no work: reading the
+    /// node's fields does not.
+    pub(crate) const fn from_term_bits(format: MachineIntegerFormat, bits: u128) -> Self {
+        debug_assert!(bits <= format.mask());
+        Self { format, bits }
+    }
+
     pub const fn bits(self) -> u128 {
         self.bits
     }
@@ -218,6 +400,16 @@ impl MachineIntegerConstant {
                     bits: self.bits % divisor.bits,
                 },
             ))
+        }
+    }
+
+    /// Compare two literals already read at the same machine format.
+    pub(super) fn compare(self, relation: super::CompareRelation, right: Self) -> bool {
+        debug_assert_eq!(self.format, right.format);
+        if self.format.signed {
+            relation.holds(self.signed_value(), right.signed_value())
+        } else {
+            relation.holds(self.bits, right.bits)
         }
     }
 
@@ -282,6 +474,50 @@ impl MachineIntegerConstant {
 }
 
 impl MachineIntegerType {
+    /// The byte width of the word a value of this type rides in: 4 for 8 to
+    /// 32 bits, whose values ride in the 32-bit word, 8 for 64 bits and 16
+    /// for 128.
+    pub(crate) const fn carrier_bytes(self) -> u32 {
+        match self {
+            Self::Int8 | Self::UInt8 | Self::Int16 | Self::UInt16 | Self::Int32 | Self::UInt32 => 4,
+            Self::Int64 | Self::UInt64 => 8,
+            Self::Int128 | Self::UInt128 => 16,
+        }
+    }
+
+    /// The Click name of the type.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Int8 => "int8",
+            Self::UInt8 => "uint8",
+            Self::Int16 => "int16",
+            Self::UInt16 => "uint16",
+            Self::Int32 => "int32",
+            Self::UInt32 => "uint32",
+            Self::Int64 => "int64",
+            Self::UInt64 => "uint64",
+            Self::Int128 => "int128",
+            Self::UInt128 => "uint128",
+        }
+    }
+
+    /// The type of `format`, the inverse of [`Self::format`].
+    pub const fn of_format(format: MachineIntegerFormat) -> Self {
+        use MachineIntegerWidth::*;
+        match (format.width(), format.is_signed()) {
+            (Bits8, true) => Self::Int8,
+            (Bits8, false) => Self::UInt8,
+            (Bits16, true) => Self::Int16,
+            (Bits16, false) => Self::UInt16,
+            (Bits32, true) => Self::Int32,
+            (Bits32, false) => Self::UInt32,
+            (Bits64, true) => Self::Int64,
+            (Bits64, false) => Self::UInt64,
+            (Bits128, true) => Self::Int128,
+            (Bits128, false) => Self::UInt128,
+        }
+    }
+
     pub const fn format(self) -> MachineIntegerFormat {
         use MachineIntegerWidth::*;
         let (width, signed) = match self {
@@ -299,154 +535,71 @@ impl MachineIntegerType {
         MachineIntegerFormat::new(width, signed)
     }
 
-    /// Produce only the supported runtime carrier, with signed narrow values
-    /// sign-extended to the legacy 32-bit term representation.
-    pub(crate) fn constant_term(self, value: MachineIntegerConstant) -> Option<Bitvector32Term> {
+    /// The constant term of `value` at this format: an 8- or 16-bit value's
+    /// own native constant, a 32- or 64-bit word, or a 128-bit constant.
+    pub(crate) fn constant_term(self, value: MachineIntegerConstant) -> Option<OldMachineTerm> {
         if value.format != self.format() {
             return None;
         }
         Some(match self {
-            Self::Int8 | Self::Int16 | Self::Int32 => {
-                Bitvector32Term::Constant(value.to_i128()? as u32)
+            Self::Int8 | Self::UInt8 | Self::Int16 | Self::UInt16 => {
+                OldMachineTerm::machine_constant(value)
             }
-            Self::UInt8 | Self::UInt16 | Self::UInt32 => {
-                Bitvector32Term::Constant(value.to_u128()? as u32)
-            }
-            Self::Int64 => Bitvector32Term::Int64Constant(value.to_i128()? as i64),
-            Self::UInt64 => Bitvector32Term::UInt64Constant(value.to_u128()? as u64),
-            Self::Int128 | Self::UInt128 => Bitvector32Term::MachineIntegerConstant(value),
+            Self::Int32 => OldMachineTerm::constant(value.to_i128()? as u32),
+            Self::UInt32 => OldMachineTerm::uint32_constant(value.to_u128()? as u32),
+            Self::Int64 => OldMachineTerm::int64_constant(value.to_i128()? as i64),
+            Self::UInt64 => OldMachineTerm::uint64_constant(value.to_u128()? as u64),
+            Self::Int128 | Self::UInt128 => OldMachineTerm::machine_constant(value),
         })
-    }
-
-    /// Convert an evaluated, typed machine value modulo this type's width.
-    /// Only root constants fold here; symbolic operands are retained in the
-    /// existing term arena. The value wrapper supplies source signedness.
-    pub(crate) fn convert_modulo_value(self, value: CValue) -> Option<CValue> {
-        crate::instrumentation::record_deterministic_work(1);
-        let value = value.numeric_value().clone();
-        // Boolean values are normalized 0/1 and have their own storage type.
-        // Integer conversion observes that numeric value without retagging
-        // arbitrary bytes as a Boolean.
-        let value = match value {
-            CValue::Bool(term) => CValue::UInt8(term),
-            value => value,
-        };
-        let source = Self::from_c_type(value.c_type())?;
-        // Root validation stays local even when an operand contains a large
-        // legacy expression. Wide operands cannot reinterpret word nodes.
-        if source.format().bits() == 128 || self.format().bits() == 128 {
-            let term = match value {
-                crate::kernel::integer_c_value!(term) => term,
-                _ => return None,
-            };
-            if !source.accepts_cast_operand(&term) {
-                return None;
-            }
-            return Some(
-                self.value_from_term(Bitvector32Term::machine_integer_cast(source, self, term)),
-            );
-        }
-        if let Some(constant) = source.constant_from_value(&value) {
-            return self.constant_value(constant.convert_modulo(self.format()));
-        }
-        if source == self {
-            return Some(value);
-        }
-        let term = match value {
-            crate::kernel::integer_c_value!(term) => term,
-            _ => return None,
-        };
-        let source_format = source.format();
-        let destination = self.format();
-        let term = if destination.bits() == 64 {
-            match (
-                destination.is_signed(),
-                source_format.bits(),
-                source_format.is_signed(),
-            ) {
-                (true, 64, _) => Bitvector32Term::int64_from_uint64_bits(term),
-                (false, 64, _) => Bitvector32Term::uint64_from_int64(term),
-                (true, _, true) => Bitvector32Term::int64_from_32(term),
-                (true, _, false) => Bitvector32Term::int64_from_uint32(term),
-                (false, _, true) => Bitvector32Term::uint64_from_int32(term),
-                (false, _, false) => Bitvector32Term::uint64_from_32(term),
-            }
-        } else {
-            let word = if source_format.bits() == 64 {
-                Bitvector32Term::uint32_from_64(term)
-            } else {
-                term
-            };
-            if destination.bits() == 32 {
-                word
-            } else if destination.is_signed() {
-                // The narrow signed value still uses a sign-extended word.
-                // Mask first, flip the sign bit, then subtract it. The masked
-                // intermediate is at most 65535, so subtraction cannot
-                // overflow the 32-bit carrier (unlike a signed left shift).
-                let mask = (1u32 << destination.bits()) - 1;
-                let sign = 1u32 << (destination.bits() - 1);
-                Bitvector32Term::subtract(
-                    Bitvector32Term::bitwise_xor(
-                        Bitvector32Term::bitwise_and(word, Bitvector32Term::Constant(mask)),
-                        Bitvector32Term::Constant(sign),
-                    ),
-                    Bitvector32Term::Constant(sign),
-                )
-            } else {
-                Bitvector32Term::bitwise_and(
-                    word,
-                    Bitvector32Term::Constant((1u32 << destination.bits()) - 1),
-                )
-            }
-        };
-        Some(self.value_from_term(term))
     }
 
     /// Root validation for the bounded wide runtime profile. The term arena
     /// is shared, but its legacy arithmetic nodes must not acquire a wide
     /// interpretation merely by changing a value wrapper.
-    pub(crate) fn accepts_wide_term(self, value: &Bitvector32Term) -> bool {
+    pub(crate) fn accepts_wide_term(self, value: &OldMachineTerm) -> bool {
         crate::instrumentation::record_deterministic_work(1);
+        self.accepts_wide_operand(crate::kernel::MachineOperandView::Old(value))
+    }
+
+    pub(crate) fn accepts_wide_operand(self, value: crate::kernel::MachineOperandView<'_>) -> bool {
+        use crate::kernel::WrittenMachineLeaf as Leaf;
         if self.format().bits() != 128 {
             return false;
         }
-        match value {
-            Bitvector32Term::MachineIntegerConstant(value) => value.format() == self.format(),
-            Bitvector32Term::Variable(_) => true,
-            Bitvector32Term::MemoryLoad(_, _, kind) => {
-                crate::kernel::LoadKind::of_type(self.c_type()) == Some(*kind)
-            }
-            Bitvector32Term::IntegerToMachine { destination, .. } => *destination == self,
-            Bitvector32Term::MachineIntegerCast {
-                value,
-                source,
-                destination,
-            } => *destination == self && source.accepts_cast_operand(value),
-            _ => false,
+        match value.written_leaf() {
+            Some(Leaf::Literal(format, _)) => return format == self,
+            Some(Leaf::Variable(_)) => return true,
+            Some(Leaf::ThreadHandle(_)) => return false,
+            None => {}
         }
+        if let Some(kind) = value.read_kind() {
+            return crate::kernel::LoadKind::of_type(self.program_type()) == Some(kind);
+        }
+        if let Some(destination) = value.integer_conversion_destination() {
+            return destination == self;
+        }
+        matches!(value.cast(), Some((MachineCastSpelling::Generic, source, destination, operand))
+            if destination == self && operand.accepts_cast_operand(source))
     }
 
-    pub(in crate::kernel) fn accepts_cast_operand(self, value: &Bitvector32Term) -> bool {
+    pub(in crate::kernel) fn accepts_cast_operand(self, value: &OldMachineTerm) -> bool {
         let (mut ty, mut value) = (self, value);
         loop {
             crate::instrumentation::record_deterministic_work(1);
             match value {
-                Bitvector32Term::Constant(_)
-                | Bitvector32Term::Int64Constant(_)
-                | Bitvector32Term::UInt64Constant(_)
-                | Bitvector32Term::MachineIntegerConstant(_) => {
+                OldMachineTerm::RetainedLiteral(_) => {
                     return ty.constant_from_term(value).is_some();
                 }
-                Bitvector32Term::Variable(_) => return true,
-                Bitvector32Term::MemoryLoad(_, _, kind) if ty.format().bits() == 128 => {
-                    return crate::kernel::LoadKind::of_type(ty.c_type()) == Some(*kind);
+                OldMachineTerm::RetainedVariable(_) => return true,
+                OldMachineTerm::MemoryLoad(_, _, kind) if ty.format().bits() == 128 => {
+                    return crate::kernel::LoadKind::of_type(ty.program_type()) == Some(*kind);
                 }
-                Bitvector32Term::IntegerToMachine { destination, .. } => return *destination == ty,
-                Bitvector32Term::MachineIntegerCast {
+                OldMachineTerm::IntegerToMachine { destination, .. } => return *destination == ty,
+                OldMachineTerm::Cast {
+                    spelling: MachineCastSpelling::Generic,
                     value: operand,
-                    source,
-                    destination,
+                    from: source,
+                    to: destination,
                 } => {
                     if *destination != ty {
                         return false;
@@ -468,91 +621,103 @@ impl MachineIntegerType {
         }
     }
 
-    pub(crate) fn constant_value(self, value: MachineIntegerConstant) -> Option<CValue> {
-        Some(self.value_from_term(self.constant_term(value)?))
+    pub(crate) fn constant_value(self, value: MachineIntegerConstant) -> Option<ProgramValue> {
+        if self == Self::UInt64 && self.format() == value.format() {
+            return Some(ProgramValue::uint64_literal(value.bits() as u64));
+        }
+        if self.format() == value.format() {
+            match self {
+                Self::Int128 => {
+                    return Some(ProgramValue::Int128(
+                        crate::kernel::RetainedInt128::literal(value.bits()),
+                    ));
+                }
+                Self::UInt128 => {
+                    return Some(ProgramValue::UInt128(
+                        crate::kernel::RetainedUInt128::literal(value.bits()),
+                    ));
+                }
+                _ => {}
+            }
+        }
+        self.value_from_term(self.constant_term(value)?)
     }
 
-    pub(in crate::kernel) fn value_from_term(self, term: Bitvector32Term) -> CValue {
-        match self {
-            Self::Int8 => CValue::Int8(term),
-            Self::UInt8 => CValue::UInt8(term),
-            Self::Int16 => CValue::Int16(term),
-            Self::UInt16 => CValue::UInt16(term),
-            Self::Int32 => CValue::Int32(term),
-            Self::UInt32 => CValue::UInt32(term),
-            Self::Int64 => CValue::Int64(term),
-            Self::UInt64 => CValue::UInt64(term),
-            Self::Int128 => CValue::Int128(term),
-            Self::UInt128 => CValue::UInt128(term),
-        }
+    /// Apply the scalar root-format conventions before admitting the word.
+    pub(crate) fn value_from_term(self, term: OldMachineTerm) -> Option<ProgramValue> {
+        super::kernel_term::wrap_exact_machine_value(
+            self,
+            term.in_format32(self).in_narrow_format(self),
+        )
     }
 
     pub(crate) fn constant_from_term(
         self,
-        value: &Bitvector32Term,
+        value: &OldMachineTerm,
     ) -> Option<MachineIntegerConstant> {
-        match (self, value) {
-            (Self::Int128 | Self::UInt128, Bitvector32Term::MachineIntegerConstant(value))
-                if value.format() == self.format() =>
-            {
-                Some(*value)
-            }
-            (Self::Int8 | Self::Int16 | Self::Int32, Bitvector32Term::Constant(value)) => {
-                MachineIntegerConstant::from_signed(self.format(), i128::from(*value as i32))
-            }
-            (Self::UInt8 | Self::UInt16 | Self::UInt32, Bitvector32Term::Constant(value)) => {
-                MachineIntegerConstant::from_unsigned(self.format(), u128::from(*value))
-            }
-            (Self::Int64, Bitvector32Term::Int64Constant(value)) => {
-                MachineIntegerConstant::from_signed(self.format(), i128::from(*value))
-            }
-            (Self::UInt64, Bitvector32Term::UInt64Constant(value)) => {
-                MachineIntegerConstant::from_unsigned(self.format(), u128::from(*value))
-            }
-            _ => None,
-        }
+        super::MachineOperandView::from(value)
+            .written_literal()?
+            .constant_at(self)
     }
 
-    pub(crate) fn constant_from_value(self, value: &CValue) -> Option<MachineIntegerConstant> {
-        if value.c_type() != self.c_type() {
-            return None;
-        }
-        let term = match value {
-            crate::kernel::integer_c_value!(term) => term,
-            _ => return None,
-        };
-        self.constant_from_term(term)
+    pub(crate) fn constant_from_value(
+        self,
+        value: &ProgramValue,
+    ) -> Option<MachineIntegerConstant> {
+        let (format, operand) = value.written_integer_operand()?;
+        (format == self)
+            .then_some(operand)?
+            .written_literal()?
+            .constant_at(self)
     }
 }
 
-impl Bitvector32Term {
-    /// The term a read of `kind` at `pointer` in `memory` denotes. This is
-    /// the one place a symbolic read term is formed from a kind.
+impl OldMachineTerm {
+    /// Construct the exact read of `kind` at `pointer` in `memory`. The
+    /// supplied memory is retained unchanged: this does not select a version
+    /// point, publish an observation, or look up a stored value. Comparison
+    /// identity selection and legacy selected-version retention live in
+    /// `eval::memory_loads`, separately from this descriptor constructor.
     ///
-    /// One byte, one name: a byte of memory has a single term, its unsigned
-    /// (`UInt8`) read. A signed (`Int8`) read of the byte is the
-    /// two's-complement conversion of that one term, [`Self::signed_byte`],
-    /// never an unknown of its own, so a signed and an unsigned read of the
-    /// same byte are related by construction. Every other kind is its own
-    /// `MemoryLoad`. A `MemoryLoad` of kind `Int8` is never formed; the load
-    /// registry refuses to name one (`load_variable_for_term`), so a
-    /// producer that bypassed this constructor gets no name and no fact.
-    pub(crate) fn memory_read(
-        memory: crate::kernel::SharedCMemory,
-        pointer: crate::kernel::Pointer,
+    /// Every read is its own load at its own type (maintainer direction,
+    /// 2026-10-30): the `int8` and `uint8` reads of one byte are two loads,
+    /// neither a conversion of the other, related by the 8-bit sign cast
+    /// when they read the same byte (R-mem).
+    ///
+    /// The read is named by `memory` itself, the legacy naming: its callers
+    /// are the reads still to move to a point version
+    /// (`design/point-named-reads.md`).
+    #[cfg(test)]
+    #[track_caller]
+    pub fn memory_read(
+        memory: crate::kernel::SharedMemory,
+        pointer: crate::kernel::Address,
         kind: crate::kernel::LoadKind,
     ) -> Self {
-        use crate::kernel::LoadKind;
-        match kind {
-            LoadKind::Int8 => {
-                Self::signed_byte(Self::MemoryLoad(memory, Box::new(pointer), LoadKind::UInt8))
-            }
-            kind => Self::MemoryLoad(memory, Box::new(pointer), kind),
-        }
+        Self::read_named(
+            crate::kernel::ProgramPoint::unplaced(&memory),
+            pointer,
+            kind,
+        )
+    }
+
+    /// The read of `kind` at `pointer` named by `point`, as the caller
+    /// selected it. Every read term is built here or through
+    /// [`Self::memory_read`]; `build_support/read_construction.rs` holds other
+    /// direct constructions to a shrinking count, so a change to how reads
+    /// are named has one place to go (`design/point-named-reads.md`).
+    #[cfg_attr(test, track_caller)]
+    pub(crate) fn read_named(
+        point: impl Into<crate::kernel::ProgramPoint>,
+        pointer: impl Into<Box<crate::kernel::Address>>,
+        kind: crate::kernel::LoadKind,
+    ) -> Self {
+        WrittenMachineRead::named(point.into(), pointer.into(), kind).into_word()
     }
 
     /// The `signed char` value of the byte whose `unsigned char` value is
     /// `unsigned`: its eight bits read in two's complement.
+    #[cfg(test)]
     pub(crate) fn signed_byte(unsigned: Self) -> Self {
         Self::machine_integer_cast(
             MachineIntegerType::UInt8,
@@ -561,13 +726,195 @@ impl Bitvector32Term {
         )
     }
 
-    /// The unsigned byte a [`Self::signed_byte`] term converts, if this is one.
+    /// The 32-bit sign cast σ: `value`, an `int32` or `uint32` term, read at
+    /// the other one of the two. It folds a constant (`machine_integer_cast`)
+    /// and keeps σ of σ as written; R0 relates σ(σ(x)) to `x` in the
+    /// e-graph. Every C conversion
+    /// between `int` and `unsigned int` builds it
+    /// (`design/machine-integers.md`, "Decisions", 2026-10-25).
+    pub(crate) fn sign_cast32(
+        source: MachineIntegerType,
+        destination: MachineIntegerType,
+        value: Self,
+    ) -> Self {
+        debug_assert!(is_sign_cast32(source, destination));
+        Self::machine_integer_cast(source, destination, value)
+    }
+
+    /// The source format and operand of a 32-bit widening of an 8- or
+    /// 16-bit value, if this term is one: a node of its own, whose word is
+    /// its operand's (rule K8, a relation). One match on the root.
+    pub(crate) fn narrow_widening32_operand(&self) -> Option<(MachineIntegerType, &Self)> {
+        match self {
+            Self::Cast {
+                spelling: MachineCastSpelling::Generic,
+                value,
+                from: source,
+                to: destination,
+            } if is_narrow_widening32(*source, *destination) => Some((*source, value)),
+            _ => None,
+        }
+    }
+
+    /// The term whose 32 bits this term's are, read through one σ: σ(x)'s
+    /// operand `x`, every other term itself. A 32-bit equality compares
+    /// bits, so its fact identity and keys read each side through this
+    /// (rule K6, a lookup-level equivalence); terms keep their σ. One match
+    /// on the root.
+    pub(crate) fn sign_cast32_bits(&self) -> &Self {
+        self.sign_cast32_operand()
+            .map_or(self, |(_, operand)| operand)
+    }
+
+    /// Whether the 32-bit equality `self == other` reads as `x == x` under
+    /// rule K6: σ(x) and x, in either order, are the same bits. Such an
+    /// equality is true of every `x` and names no rewrite: replacing x by
+    /// σ(x) only stacks casts. A root without a σ costs one match on each
+    /// side; a σ root compares its operand with the other side.
+    pub(crate) fn is_sign_cast32_of(&self, other: &Self) -> bool {
+        self.sign_cast32_operand()
+            .is_some_and(|(_, operand)| operand == other)
+            || other
+                .sign_cast32_operand()
+                .is_some_and(|(_, operand)| operand == self)
+    }
+
+    /// The source format and operand of a σ, if this term is one. One
+    /// match on the root.
+    pub(crate) fn sign_cast32_operand(&self) -> Option<(MachineIntegerType, &Self)> {
+        match self {
+            Self::Cast {
+                spelling: MachineCastSpelling::Generic,
+                value,
+                from: source,
+                to: destination,
+            } if is_sign_cast32(*source, *destination) => Some((*source, value)),
+            _ => None,
+        }
+    }
+
+    /// The bits of a root 32-bit constant of either format.
+    pub(crate) fn constant32(&self) -> Option<u32> {
+        super::MachineOperandView::from(self).written_word32()
+    }
+
+    /// A `uint32` constant as its word's `Constant` (rule K1); every other
+    /// term unchanged. The raw 32-bit operator builders apply it to their
+    /// operands, so an operator never holds a formatted constant.
+    #[track_caller]
+    pub(crate) fn constant_word32(self) -> Self {
+        match self {
+            literal_word
+                if let Some((crate::kernel::MachineIntegerType::UInt32, value)) =
+                    literal_word.written_literal_bits() =>
+            {
+                format_audit::record(
+                    WordIdentity::UInt32ConstantPeeled,
+                    std::panic::Location::caller(),
+                );
+                Self::constant(constant_u32(value))
+            }
+            term => term,
+        }
+    }
+
+    /// `self` as a value of `ty`: a root 32-bit constant takes `ty`'s
+    /// format, `uint32` at `uint32` and `int32` at every other
+    /// format. Both name one word (rule K1), so this changes no meaning;
+    /// it lets a `uint32` constant print as itself. One match on the root.
+    pub(crate) fn in_format32(self, ty: MachineIntegerType) -> Self {
+        match (ty, self) {
+            (MachineIntegerType::UInt32, literal_word)
+                if let Some((crate::kernel::MachineIntegerType::Int32, value)) =
+                    literal_word.written_literal_bits() =>
+            {
+                Self::uint32_constant(constant_u32(value))
+            }
+            (MachineIntegerType::UInt32, term) => term,
+            (_, literal_word)
+                if let Some((crate::kernel::MachineIntegerType::UInt32, value)) =
+                    literal_word.written_literal_bits() =>
+            {
+                Self::constant(constant_u32(value))
+            }
+            (_, term) => term,
+        }
+    }
+
+    /// `self` as a value of `ty`: at an 8- or 16-bit `ty`, a 32-bit constant
+    /// is read as the word of a `ty` value, its sign or zero extension, and
+    /// becomes that value's own constant; every other term is unchanged. One
+    /// match on the root.
+    pub(crate) fn in_narrow_format(self, ty: MachineIntegerType) -> Self {
+        match self {
+            literal_word
+                if let Some(word) = literal_word.written_word32_bits()
+                    && ty.format().bits() < 32 =>
+            {
+                debug_assert!(
+                    ty.constant_from_term(&Self::narrow_constant(
+                        ty,
+                        u128::from(constant_u32(word))
+                    ))
+                    .is_some_and(|value| {
+                        value.to_i128().is_some_and(|value| {
+                            if ty.format().is_signed() {
+                                value == i128::from(constant_u32(word) as i32)
+                            } else {
+                                value == i128::from(constant_u32(word))
+                            }
+                        })
+                    }),
+                    "{word:#x} is not the word of a {ty:?} value",
+                    word = constant_u32(word)
+                );
+                Self::narrow_constant(ty, u128::from(constant_u32(word)))
+            }
+            term => term,
+        }
+    }
+
+    /// A `uint32` constant as its word's `Constant`; every other term,
+    /// σ included, unchanged. The signed 32-bit operator, comparison and
+    /// overflow constructors read their operands through it. σ is a node of
+    /// its own ("Every format its own nodes", step 4b); a 32-bit constant
+    /// keeps one spelling per format until constants carry their format
+    /// (decision G9). One match on the root.
+    #[track_caller]
+    pub(crate) fn into_word32(self) -> Self {
+        self.constant_word32()
+    }
+
+    /// The word an element index names in `int32` index coordinates: σ is
+    /// peeled, so a sign-cleared `unsigned` index's σ to `int32` indexes by
+    /// its word, and a `uint32` constant is its word's `Constant`. Index
+    /// coordinates stay words, the address-only exception decision G1 names
+    /// (`design/machine-integers.md`); everywhere else σ is a node of its
+    /// own. One match on the root.
+    #[track_caller]
+    pub(crate) fn into_index_word32(self) -> Self {
+        match self {
+            Self::Cast {
+                spelling: MachineCastSpelling::Generic,
+                value,
+                from: source,
+                to: destination,
+            } if is_sign_cast32(source, destination) => {
+                format_audit::record(WordIdentity::SignCastPeeled, std::panic::Location::caller());
+                *value
+            }
+            term => term.constant_word32(),
+        }
+    }
+
+    /// The unsigned operand of an exact `uint8` to `int8` conversion.
     pub(crate) fn signed_byte_operand(&self) -> Option<&Self> {
         match self {
-            Self::MachineIntegerCast {
+            Self::Cast {
+                spelling: MachineCastSpelling::Generic,
                 value,
-                source: MachineIntegerType::UInt8,
-                destination: MachineIntegerType::Int8,
+                from: MachineIntegerType::UInt8,
+                to: MachineIntegerType::Int8,
             } => Some(value),
             _ => None,
         }
@@ -589,44 +936,437 @@ impl Bitvector32Term {
                 .constant_term(constant.convert_modulo(destination.format()))
                 .expect("matching destination format");
         }
-        // The outer conversion keeps only bits the intermediate preserved.
-        // If it widens again, retain the intermediate signed interpretation.
-        if let Self::MachineIntegerCast {
-            source: original,
-            destination: intermediate,
+        // A 32-to-64-bit extension has one spelling, the typed extension
+        // node lowering builds; a generic node would be a second term for
+        // the same conversion.
+        if crate::kernel::machine_integer::conversion::extension_encoding(source, destination)
+            .is_some()
+        {
+            return crate::kernel::machine_integer::conversion::convert_term(
+                source,
+                destination,
+                value,
+            );
+        }
+        // The established 32-bit word rules identify chains of narrow
+        // conversions. Keep that representation convention local to the
+        // word carrier; it must not erase a wide intermediate cast. σ of σ
+        // is kept as written: R0 relates σ(σ(x)) to `x` in the e-graph.
+        if let Self::Cast {
+            spelling: MachineCastSpelling::Generic,
+            from: original,
+            to: intermediate,
             value: operand,
         } = value
         {
-            if intermediate == source && destination.format().bits() <= intermediate.format().bits()
+            if original.carrier_bytes() == 4
+                && source.carrier_bytes() == 4
+                && destination.carrier_bytes() == 4
+                && intermediate == source
+                && destination.format().bits() <= intermediate.format().bits()
+                && !(original == destination && is_sign_cast32(original, intermediate))
             {
                 return Self::machine_integer_cast(original, destination, *operand);
             }
-            return Self::MachineIntegerCast {
-                value: Box::new(Self::MachineIntegerCast {
-                    source: original,
-                    destination: intermediate,
+            return Self::Cast {
+                spelling: MachineCastSpelling::Generic,
+                value: Box::new(Self::Cast {
+                    spelling: MachineCastSpelling::Generic,
                     value: operand,
+                    from: original,
+                    to: intermediate,
                 }),
-                source,
-                destination,
+                from: source,
+                to: destination,
             };
         }
-        Self::MachineIntegerCast {
+        // Keep symbolic cast composition structural; a 32-to-64-bit
+        // extension was given its typed node above.
+        Self::Cast {
+            spelling: MachineCastSpelling::Generic,
             value: Box::new(value),
-            source,
-            destination,
+            from: source,
+            to: destination,
         }
     }
 }
 
+/// Whether a conversion from `source` to `destination` widens an 8- or
+/// 16-bit value into `int32` or `uint32`. Where the widening is a node (a
+/// value at rest; the constructors still peel it inside an operator,
+/// comparison or observation until K8's peel goes), the equality graph and
+/// the difference graph relate it to its operand's word (rule K8, a
+/// relation: the operand's word is the canonical carrier of its value, the
+/// Stage 0 invariant). One comparison.
+pub(crate) fn is_narrow_widening32(
+    source: MachineIntegerType,
+    destination: MachineIntegerType,
+) -> bool {
+    source.format().bits() < 32 && destination.format().bits() == 32
+}
+
+/// Whether a conversion from `source` to `destination` is the 32-bit sign
+/// cast σ: `int32` to `uint32` or back, which keeps every bit.
+pub(crate) fn is_sign_cast32(source: MachineIntegerType, destination: MachineIntegerType) -> bool {
+    matches!(
+        (source, destination),
+        (MachineIntegerType::Int32, MachineIntegerType::UInt32)
+            | (MachineIntegerType::UInt32, MachineIntegerType::Int32)
+    )
+}
+
 #[cfg(test)]
 mod tests {
+
     use super::*;
+
+    /// An integer read's identity is its interned load and its kind
+    /// (`design/loads.md`, step 3a): two reads of one cell at one read key
+    /// are one term whichever selection of the point built each, and each
+    /// keeps its own selection for consumers to branch on; reads of one cell
+    /// at two widths share the load and are two terms; a read of another
+    /// cell is another load.
+    #[test]
+    fn an_integer_read_is_its_load_and_kind_whatever_selection_built_it() {
+        use crate::kernel::{
+            Address, AddressBase, AddressOffset, ExecutionState, LoadKind, ProgramType,
+            SymbolicMemory,
+        };
+        use std::hash::{Hash, Hasher};
+        let _session = crate::kernel::VerificationSession::enter();
+        let slot = Address::new(
+            AddressBase::Concrete("local:read-identity-slot".into()),
+            AddressOffset::constant(0),
+        );
+        let start = ExecutionState::new()
+            .with_memory(SymbolicMemory::new().with_block(slot.base.clone(), 8));
+        let written = start.clone().with_memory(start.memory().clone().store(
+            slot.clone(),
+            crate::kernel::test_terms::int32_literal_value(7),
+        ));
+        let point = written.program_point();
+        let exact = point.clone().for_exact_read();
+        let indexed = point
+            .indexed_typed_version(&slot, ProgramType::Int32)
+            .expect("the store's version");
+        assert_eq!(exact.read_key(), indexed.read_key());
+        assert!(exact.is_exact_read() && !indexed.is_exact_read());
+        let hash = |term: &OldMachineTerm| {
+            let mut state = std::collections::hash_map::DefaultHasher::new();
+            term.hash(&mut state);
+            state.finish()
+        };
+        for (first, second) in [(&exact, &indexed), (&indexed, &exact)] {
+            let left = OldMachineTerm::read_named(first.clone(), slot.clone(), LoadKind::Int32);
+            let right = OldMachineTerm::read_named(second.clone(), slot.clone(), LoadKind::Int32);
+            assert_eq!(left, right, "one read key, cell and kind: one term");
+            assert_eq!(hash(&left), hash(&right));
+            assert_eq!(left.cmp(&right), std::cmp::Ordering::Equal);
+            let (
+                OldMachineTerm::MemoryLoad(left_point, left_cell, _),
+                OldMachineTerm::MemoryLoad(right_point, right_cell, _),
+            ) = (&left, &right)
+            else {
+                unreachable!("reads")
+            };
+            assert_eq!(left_cell.load(), right_cell.load());
+            // Each term keeps the selection its producer chose, not the
+            // load's first one.
+            assert_eq!(left_point.is_exact_read(), first.is_exact_read());
+            assert_eq!(right_point.is_exact_read(), second.is_exact_read());
+        }
+        let int32 = OldMachineTerm::read_named(exact.clone(), slot.clone(), LoadKind::Int32);
+        for kind in [LoadKind::UInt8, LoadKind::UInt32, LoadKind::Bits64] {
+            let other = OldMachineTerm::read_named(exact.clone(), slot.clone(), kind);
+            assert_ne!(int32, other, "{kind:?} at one address is another term");
+            let (OldMachineTerm::MemoryLoad(_, left, _), OldMachineTerm::MemoryLoad(_, right, _)) =
+                (&int32, &other)
+            else {
+                unreachable!("reads")
+            };
+            assert_eq!(left.load(), right.load(), "one cell's bytes, one load");
+        }
+        let next = OldMachineTerm::read_named(exact, slot.offset_by_bytes(4), LoadKind::Int32);
+        assert_ne!(int32, next, "another cell is another load");
+    }
+
+    /// An algebraic read's stand-in is its cell decoded at its own algebraic
+    /// type (`design/loads.md`, step 3b PR 2), not an eight-byte integer
+    /// read: its kind names the type, for a type of the model's width as for
+    /// one of abstract size. Its identity is still `(Load, decoding)`: two
+    /// stand-ins of one cell at one type are one term, the integer read of
+    /// the cell and the decoding at another type share its load and are
+    /// other terms, and order goes by load first, then by decoding.
+    #[test]
+    fn an_algebraic_read_is_its_load_decoded_at_its_algebraic_type() {
+        use crate::kernel::{
+            Address, AddressBase, AddressOffset, AlgebraicTermNode, AlgebraicType, LoadKind,
+            ProgramPoint, SymbolicMemory, TypeParameterName,
+        };
+        use std::cmp::Ordering;
+        use std::hash::{Hash, Hasher};
+        let _session = crate::kernel::VerificationSession::enter();
+        let slot = Address::new(
+            AddressBase::Concrete("local:algebraic-read-slot".into()),
+            AddressOffset::constant(0),
+        );
+        let memory =
+            crate::kernel::intern_memory(SymbolicMemory::new().with_block(slot.base.clone(), 16));
+        let point = ProgramPoint::at(&memory);
+        let library_name = "load_tests::LibraryVec<uint32>";
+        TypeParameterName::declare_library_instance(library_name);
+        let library = AlgebraicType::parameter(library_name.into());
+        let opaque = AlgebraicType::parameter("load_tests::T".into());
+        assert!(!TypeParameterName::of(&library).has_abstract_size());
+        assert!(TypeParameterName::of(&opaque).has_abstract_size());
+        let hash = |term: &OldMachineTerm| {
+            let mut state = std::collections::hash_map::DefaultHasher::new();
+            term.hash(&mut state);
+            state.finish()
+        };
+        let parts = |term: &OldMachineTerm| match term {
+            OldMachineTerm::MemoryLoad(_, cell, kind) => (cell.load().clone(), *kind),
+            _ => unreachable!("a read"),
+        };
+        let word = OldMachineTerm::read_named(point.clone(), slot.clone(), LoadKind::Bits64);
+        let mut stand_ins = Vec::new();
+        for algebraic_type in [&library, &opaque] {
+            let read = AlgebraicTermNode::memory_load_carrier(&point, &slot, algebraic_type);
+            let (load, kind) = parts(&read);
+            let parameter = TypeParameterName::of(algebraic_type);
+            assert_eq!(
+                kind,
+                LoadKind::Algebraic(parameter),
+                "decoded at its own type"
+            );
+            assert_eq!(kind.algebraic_type(), Some(parameter));
+            let again = AlgebraicTermNode::memory_load_carrier(&point, &slot, algebraic_type);
+            assert_eq!(
+                read, again,
+                "one cell, one read key, one decoding: one term"
+            );
+            assert_eq!(hash(&read), hash(&again));
+            assert_ne!(read, word, "no integer read of the cell");
+            assert_eq!(load, parts(&word).0, "one cell's bytes, one load");
+            assert_eq!(read.cmp(&word), kind.cmp(&LoadKind::Bits64));
+            // The selected descriptor decodes only at its algebraic type.
+            assert_eq!(
+                AlgebraicTermNode::from_written_memory_read(
+                    &WrittenMachineRead::from_word(read.clone()).unwrap(),
+                    algebraic_type,
+                ),
+                Some(AlgebraicTermNode::MemoryLoad {
+                    point: point.clone(),
+                    pointer: Box::new(slot.clone()),
+                })
+            );
+            assert_eq!(
+                AlgebraicTermNode::from_written_memory_read(
+                    &WrittenMachineRead::from_word(word.clone()).unwrap(),
+                    algebraic_type,
+                ),
+                None
+            );
+            stand_ins.push(read);
+        }
+        let (library_read, opaque_read) = (&stand_ins[0], &stand_ins[1]);
+        assert_ne!(library_read, opaque_read, "two types, two decodings");
+        assert_eq!(parts(library_read).0, parts(opaque_read).0);
+        assert_eq!(
+            library_read.cmp(opaque_read),
+            parts(library_read).1.cmp(&parts(opaque_read).1)
+        );
+        // Another cell orders by its load, whatever the decodings.
+        let next_cell = slot.offset_by_bytes(8);
+        let next = AlgebraicTermNode::memory_load_carrier(&point, &next_cell, &opaque);
+        let by_load = parts(library_read).0.cmp(&parts(&next).0);
+        assert_ne!(by_load, Ordering::Equal);
+        assert_eq!(library_read.cmp(&next), by_load);
+    }
+
+    #[test]
+    fn written_algebraic_read_keeps_exact_and_indexed_selection() {
+        use crate::kernel::{
+            Address, AddressOffset, AlgebraicTermNode, ExecutionState, KernelTerm, KernelType,
+            LoadKind, ProgramType, TypeParameterName, Variable,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let name = "load_tests::StoredAlgebraicModel";
+        TypeParameterName::declare_library_instance(name);
+        let parameter = TypeParameterName::intern(name);
+        let algebraic_type = parameter.algebraic_type();
+        let cell = Address::new(
+            "local:algebraic-descriptor".into(),
+            AddressOffset::constant(0),
+        );
+        let stored =
+            KernelTerm::variable(KernelType::Algebraic(algebraic_type.clone()), Variable(1));
+        let entry = ExecutionState::new().begin_function_entry_memory();
+        let memory = entry
+            .memory()
+            .clone()
+            .store_retained(cell.clone(), stored.into());
+        let origin = entry.with_memory(memory).program_point();
+        let indexed = origin
+            .indexed_typed_version(&cell, ProgramType::Parameter(parameter))
+            .expect("the model store's version");
+        let exact = origin.for_exact_read();
+        assert!(exact.is_exact_read() && !indexed.is_exact_read());
+
+        let identity = |selected: &crate::kernel::ProgramPoint| {
+            let read = AlgebraicTermNode::written_memory_read(selected, &cell, &algebraic_type);
+            let (point, address, kind) = read.written_read_parts();
+            assert!(point.written_read_key() == selected.written_read_key());
+            assert_eq!(point.is_exact_read(), selected.is_exact_read());
+            assert_eq!(address, &cell);
+            assert_eq!(kind, LoadKind::Algebraic(parameter));
+            read.identity()
+        };
+        assert_eq!(identity(&exact), identity(&indexed));
+    }
+
+    /// A 32-to-64-bit extension is built as the typed node C lowering
+    /// builds, whichever constructor builds it, and rule W reads the
+    /// value-preserving ones as their operand; `UInt64FromInt32` keeps no
+    /// value of a negative operand and is not read through.
+    #[test]
+    fn a_32_to_64_bit_extension_has_one_spelling_and_its_value_reading() {
+        use crate::kernel::{IntegerTerm, Variable};
+        use MachineIntegerType as M;
+        let _session = crate::kernel::VerificationSession::enter();
+        let x = OldMachineTerm::var(Variable(149_101));
+        for (source, destination, preserving) in [
+            (M::Int32, M::Int64, true),
+            (M::UInt32, M::Int64, true),
+            (M::UInt32, M::UInt64, true),
+            (M::Int32, M::UInt64, false),
+        ] {
+            let lowered = crate::kernel::machine_integer::conversion::convert_term(
+                source,
+                destination,
+                x.clone(),
+            );
+            assert!(!matches!(
+                lowered,
+                OldMachineTerm::Cast {
+                    spelling: MachineCastSpelling::Generic,
+                    ..
+                }
+            ));
+            assert_eq!(
+                OldMachineTerm::machine_integer_cast(source, destination, x.clone()),
+                lowered
+            );
+            let operand = IntegerTerm::from_machine(source, x.clone()).unwrap();
+            let IntegerTerm::Machine(machine) = &operand else {
+                unreachable!()
+            };
+            let widened = machine.cast_operand(destination);
+            assert_eq!(widened.value(), &lowered);
+            let observed = IntegerTerm::from_machine(destination, lowered).unwrap();
+            assert_eq!(
+                observed.value_read() == operand.value_read(),
+                preserving,
+                "{source:?} -> {destination:?}"
+            );
+        }
+    }
+
+    /// A constant is one node at every format (decision G9) and debug-prints
+    /// as the per-format variant it replaced, so diagnostics that print a
+    /// term with `{:?}` are unchanged.
+    #[test]
+    fn a_formatted_constant_debug_prints_its_former_variant() {
+        use MachineIntegerType as M;
+        let wide = MachineIntegerConstant::from_signed(M::Int8.format(), -56).unwrap();
+        for (term, spelling) in [
+            (OldMachineTerm::constant(u32::MAX), "Constant(4294967295)"),
+            (OldMachineTerm::uint32_constant(3), "UInt32Constant(3)"),
+            (OldMachineTerm::int64_constant(-1), "Int64Constant(-1)"),
+            (
+                OldMachineTerm::uint64_constant(u64::MAX),
+                "UInt64Constant(18446744073709551615)",
+            ),
+            (
+                OldMachineTerm::machine_constant(wide),
+                "MachineIntegerConstant(MachineIntegerConstant { format: MachineIntegerFormat { width: Bits8, signed: true }, bits: 200 })",
+            ),
+        ] {
+            assert_eq!(format!("{term:?}"), spelling);
+        }
+        assert_eq!(
+            OldMachineTerm::int64_constant(-1).written_literal_bits(),
+            Some((M::Int64, u128::from(u64::MAX)))
+        );
+        assert_eq!(
+            OldMachineTerm::machine_constant(wide).as_machine_constant(),
+            Some(wide)
+        );
+    }
+
+    /// Per format: a 32-bit constant at rest takes the `uint32` format at
+    /// `uint32` and `int32` everywhere else (`in_format32`,
+    /// `constant_term`), conversions between `int32` and `uint32` fold a
+    /// constant to the other format, and the word of either is the `int32`
+    /// constant.
+    #[test]
+    fn a_32_bit_constant_takes_its_value_s_format() {
+        use MachineIntegerType as M;
+        for bits in [0u32, 1, 0x7FFF_FFFF, 0x8000_0000, 4_000_000_000, u32::MAX] {
+            let word = OldMachineTerm::constant(bits);
+            let formatted = OldMachineTerm::uint32_constant(bits);
+            assert_eq!(word.clone().in_format32(M::UInt32), formatted);
+            assert_eq!(formatted.clone().in_format32(M::UInt32), formatted);
+            for ty in [M::Int8, M::Int16, M::Int32, M::UInt8, M::UInt16, M::Int64] {
+                assert_eq!(formatted.clone().in_format32(ty), word, "{ty:?}");
+                assert_eq!(word.clone().in_format32(ty), word, "{ty:?}");
+            }
+            assert_eq!(formatted.clone().into_word32(), word);
+            assert_eq!(formatted.constant32(), Some(bits));
+            assert_eq!(formatted.as_const(), Some(bits));
+            let unsigned = M::UInt32.constant_from_term(&formatted).unwrap();
+            assert_eq!(M::UInt32.constant_term(unsigned), Some(formatted.clone()));
+            assert_eq!(M::UInt32.constant_from_term(&word), Some(unsigned));
+            let signed = M::Int32.constant_from_term(&word).unwrap();
+            assert_eq!(M::Int32.constant_term(signed), Some(word.clone()));
+            assert_eq!(
+                OldMachineTerm::sign_cast32(M::Int32, M::UInt32, word.clone()),
+                formatted
+            );
+            assert_eq!(
+                OldMachineTerm::sign_cast32(M::UInt32, M::Int32, formatted.clone()),
+                word
+            );
+            assert_eq!(
+                OldMachineTerm::add(formatted.clone(), OldMachineTerm::constant(1)),
+                OldMachineTerm::constant(bits.wrapping_add(1))
+            );
+            assert_eq!(
+                M::UInt32.value_from_term(word.clone()),
+                Some(ProgramValue::UInt32(
+                    crate::kernel::RetainedUInt32::from_written_word(formatted.clone())
+                ))
+            );
+            assert_eq!(
+                M::Int32.value_from_term(formatted.clone()),
+                Some(crate::kernel::int32(word.clone()))
+            );
+        }
+        // A narrow constant is a native constant of its own width, and a
+        // 32-bit word is not one.
+        let native = OldMachineTerm::narrow_constant(M::UInt8, 200);
+        let byte = M::UInt8.constant_from_term(&native).unwrap();
+        assert_eq!(M::UInt8.constant_term(byte), Some(native));
+        assert_eq!(
+            M::UInt8.constant_from_term(&OldMachineTerm::constant(200)),
+            None
+        );
+    }
 
     #[test]
     fn wide_cast_symbolic_and_constant_conversions_match_independent_exact_oracle() {
         use crate::kernel::Variable;
-        use crate::kernel::reasoning::substitute_bitvector_variable_in_c_value;
+        use crate::kernel::reasoning::substitute_bitvector_variable_in_program_value;
         use MachineIntegerType::*;
         let types = [
             Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64, Int128, UInt128,
@@ -659,22 +1399,26 @@ mod tests {
                 if source.format().bits() != 128 && destination.format().bits() != 128 {
                     continue;
                 }
-                let symbolic = destination
-                    .convert_modulo_value(
-                        source.value_from_term(Bitvector32Term::Variable(variable)),
-                    )
-                    .unwrap();
+                let symbolic = crate::kernel::machine_integer::conversion::convert_value(
+                    source
+                        .value_from_term(OldMachineTerm::var(variable))
+                        .expect("test value admits its written operand"),
+                    destination,
+                )
+                .unwrap();
                 for integer in &samples {
                     let input =
                         MachineIntegerConstant::from_integer(source.format(), integer).unwrap();
-                    let actual = substitute_bitvector_variable_in_c_value(
+                    let actual = substitute_bitvector_variable_in_program_value(
                         &symbolic,
                         variable,
                         &source.constant_term(input).unwrap(),
                     );
-                    let literal = destination
-                        .convert_modulo_value(source.constant_value(input).unwrap())
-                        .unwrap();
+                    let literal = crate::kernel::machine_integer::conversion::convert_value(
+                        source.constant_value(input).unwrap(),
+                        destination,
+                    )
+                    .unwrap();
                     let modulus = BigInt::from(1) << destination.format().bits();
                     let mut expected = ((integer % &modulus) + &modulus) % &modulus;
                     if destination.format().is_signed() && expected >= (&modulus >> 1) {
@@ -697,7 +1441,7 @@ mod tests {
     #[test]
     fn nested_modulo_casts_match_an_independent_oracle_and_preserve_widening_sign() {
         use crate::kernel::Variable;
-        use crate::kernel::reasoning::substitute_bitvector_variable_in_c_value;
+        use crate::kernel::reasoning::substitute_bitvector_variable_in_program_value;
         use MachineIntegerType::*;
         let types = [Int8, UInt8, Int32, UInt32, Int64, UInt64, Int128, UInt128];
         let variable = Variable(149_003);
@@ -713,23 +1457,40 @@ mod tests {
             let (min, max) = source.format().bounds();
             for intermediate in types {
                 for destination in types {
-                    let inner = Bitvector32Term::machine_integer_cast(
+                    let inner = OldMachineTerm::machine_integer_cast(
                         source,
                         intermediate,
-                        Bitvector32Term::Variable(variable),
+                        OldMachineTerm::var(variable),
                     );
                     let term =
-                        Bitvector32Term::machine_integer_cast(intermediate, destination, inner);
-                    if destination == source
-                        && intermediate.format().bits() >= source.format().bits()
+                        OldMachineTerm::machine_integer_cast(intermediate, destination, inner);
+                    let extension = |from, to| {
+                        crate::kernel::machine_integer::conversion::extension_encoding(from, to)
+                            .is_some()
+                    };
+                    // A 32-to-64-bit extension is its typed node instead.
+                    if source != intermediate
+                        && intermediate != destination
+                        && !extension(source, intermediate)
+                        && !extension(intermediate, destination)
+                        && (source.carrier_bytes() > 4
+                            || intermediate.carrier_bytes() > 4
+                            || destination.carrier_bytes() > 4)
                     {
-                        assert_eq!(term, Bitvector32Term::Variable(variable));
+                        assert!(
+                            matches!(&term, OldMachineTerm::Cast { spelling: MachineCastSpelling::Generic,
+                            value, from: outer_source, to: outer_destination,
+                        } if *outer_source == intermediate && *outer_destination == destination
+                            && matches!(value.as_ref(), OldMachineTerm::Cast { spelling: MachineCastSpelling::Generic, .. }))
+                        );
                     }
                     for input in [min.clone(), max.clone(), 0.into(), 1.into()] {
                         let constant =
                             MachineIntegerConstant::from_integer(source.format(), &input).unwrap();
-                        let value = destination.value_from_term(term.clone());
-                        let result = substitute_bitvector_variable_in_c_value(
+                        let value = destination
+                            .value_from_term(term.clone())
+                            .expect("written test cast");
+                        let result = substitute_bitvector_variable_in_program_value(
                             &value,
                             variable,
                             &source.constant_term(constant).unwrap(),
@@ -802,20 +1563,22 @@ mod tests {
                 }));
             }
             for destination in types {
-                let symbolic = destination
-                    .convert_modulo_value(
-                        source.value_from_term(Bitvector32Term::Variable(variable)),
-                    )
-                    .unwrap();
-                assert_eq!(symbolic.c_type(), destination.c_type());
+                let symbolic = crate::kernel::machine_integer::conversion::convert_value(
+                    source
+                        .value_from_term(OldMachineTerm::var(variable))
+                        .expect("test value admits its written operand"),
+                    destination,
+                )
+                .unwrap();
+                assert_eq!(symbolic.program_type(), destination.program_type());
                 for integer in &samples {
                     let constant = MachineIntegerConstant::from_integer(format, integer).unwrap();
                     let substituted = substitute_bitvector_variable_in_term(
-                        &Term::CValue(symbolic.clone()),
+                        &Term::ProgramValue(symbolic.clone().into()),
                         variable,
                         &source.constant_term(constant).unwrap(),
                     );
-                    let Term::CValue(actual) = substituted else {
+                    let Term::ProgramValue(actual) = substituted else {
                         unreachable!()
                     };
                     let modulus = BigInt::from(1u8) << destination.format().bits();
@@ -823,16 +1586,20 @@ mod tests {
                     if destination.format().is_signed() && expected >= (&modulus >> 1) {
                         expected -= &modulus;
                     }
-                    let term = match actual {
-                        crate::kernel::integer64_c_value!(t) => t,
-                        _ => unreachable!(),
-                    };
+                    let term = crate::kernel::spec::program_value_bitvector_term(actual.old_form())
+                        .expect("written machine value");
                     let observed = match (
                         destination.format().bits(),
                         destination.format().is_signed(),
                     ) {
                         (64, true) => term.int64_as_const().map(BigInt::from),
                         (64, false) => term.uint64_as_const().map(BigInt::from),
+                        // An 8- or 16-bit result is a native constant.
+                        (8 | 16, _) => term.narrow_constant_bits(destination).map(|bits| {
+                            MachineIntegerConstant::from_bits(destination.format(), bits)
+                                .unwrap()
+                                .to_integer()
+                        }),
                         (_, true) => term.as_const().map(|bits| BigInt::from(bits as i32)),
                         (_, false) => term.as_const().map(BigInt::from),
                     };
@@ -918,6 +1685,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.6s in the parallel gate"]
     fn truncating_machine_division_exhausts_signed_and_unsigned_bytes() {
         for signed in [false, true] {
@@ -1113,7 +1881,7 @@ mod tests {
                 let term = ty.constant_term(constant).unwrap();
                 assert_eq!(ty.constant_from_term(&term), Some(constant));
                 let runtime = ty.constant_value(constant).unwrap();
-                assert_eq!(runtime.c_type(), ty.c_type());
+                assert_eq!(runtime.program_type(), ty.program_type());
                 assert_eq!(ty.constant_from_value(&runtime), Some(constant));
                 for other in types().filter(|other| *other != ty) {
                     assert!(other.constant_value(constant).is_none());
@@ -1123,21 +1891,25 @@ mod tests {
             }
         }
         let ty = MachineIntegerType::Int8;
-        // Narrow signed terms are sign-extended to 32 bits, never truncated
-        // from a malformed carrier that merely shares their low bits.
+        // A narrow signed constant is its own 8 bits; no 32-bit word is
+        // one, whether or not its low bits are the value's.
         assert!(
-            ty.constant_from_term(&Bitvector32Term::Constant(255))
+            ty.constant_from_term(&OldMachineTerm::constant(255))
+                .is_none()
+        );
+        assert!(
+            ty.constant_from_term(&OldMachineTerm::constant(u32::MAX))
                 .is_none()
         );
         assert_eq!(
-            ty.constant_from_term(&Bitvector32Term::Constant(u32::MAX))
+            ty.constant_from_term(&OldMachineTerm::narrow_constant(ty, 0xFF))
                 .unwrap()
                 .to_i128(),
             Some(-1)
         );
         assert!(
             MachineIntegerType::Int64
-                .constant_from_term(&Bitvector32Term::UInt64Constant(u64::MAX))
+                .constant_from_term(&OldMachineTerm::uint64_constant(u64::MAX))
                 .is_none()
         );
         for format in formats().filter(|format| format.bits() == 128) {
@@ -1145,6 +1917,71 @@ mod tests {
             for ty in types() {
                 assert!(ty.constant_value(wide).is_none());
             }
+        }
+    }
+
+    /// `Bits32 @ f` binds the matched 32-bit format, so a rule that rebuilds
+    /// the operator over new operands keeps it (`binary_node!(@ f, ..)`).
+    #[test]
+    fn a_rebuilt_32_bit_operator_keeps_its_format() {
+        use crate::kernel::{binary_node, binary_term};
+        let rebuild = |term: &OldMachineTerm| match term {
+            binary_term!(Bits32 @ format, Add, left, right) => Some(binary_node!(
+                @ *format,
+                Add,
+                right.written().clone(),
+                left.written().clone()
+            )),
+            _ => None,
+        };
+        let (a, b) = (
+            OldMachineTerm::var(crate::kernel::Variable(186_021)),
+            OldMachineTerm::var(crate::kernel::Variable(186_022)),
+        );
+        for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
+            let sum = binary_node!(@ format, Add, a.clone(), b.clone());
+            assert_eq!(
+                rebuild(&sum),
+                Some(binary_node!(@ format, Add, b.clone(), a.clone()))
+            );
+        }
+        assert_eq!(
+            rebuild(&binary_node!(@ MachineIntegerType::Int64, Add, a, b)),
+            None
+        );
+    }
+
+    /// A rule that reads only an operation's bits reads it at either 32-bit
+    /// format (`binary_term!(Bits32, ..)`): the constant value of a `uint32`
+    /// sum is its bits, and a `uint32` mask is a canonical byte carrier.
+    #[test]
+    fn bit_readers_read_a_32_bit_operator_at_either_format() {
+        use crate::kernel::binary_node;
+        let constant = OldMachineTerm::constant;
+        for (signed, unsigned) in [
+            (
+                binary_node!(Int32, Add, constant(7), constant(u32::MAX)),
+                binary_node!(UInt32, Add, constant(7), constant(u32::MAX)),
+            ),
+            (
+                binary_node!(Int32, BitwiseXor, constant(5), constant(3)),
+                binary_node!(UInt32, BitwiseXor, constant(5), constant(3)),
+            ),
+            (
+                OldMachineTerm::written_unary(
+                    MachineIntegerType::Int32,
+                    crate::kernel::MachineUnaryOp::BitwiseNot,
+                    constant(0),
+                ),
+                OldMachineTerm::written_unary(
+                    MachineIntegerType::UInt32,
+                    crate::kernel::MachineUnaryOp::BitwiseNot,
+                    constant(0),
+                ),
+            ),
+        ] {
+            assert!(signed.as_const().is_some());
+            assert_eq!(unsigned.as_const(), signed.as_const(), "{unsigned:?}");
         }
     }
 

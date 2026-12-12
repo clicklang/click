@@ -27,8 +27,6 @@ int odd(int n) {
 ```
 
 ```click
-import click::machine_integer;
-
 verifying "c_decreases_pure_expression_mutual_recursion_requires_every_measure_even.c";
 verifying "c_decreases_pure_expression_mutual_recursion_requires_every_measure_odd.c";
 
@@ -43,25 +41,26 @@ int32 even(int32 n) {
 } by {
     step();
     branch {
-        have 0 <= level(n - 1) by {
-            unfold(level(n - 1));
-            apply(int32_positive_predecessor_is_nonnegative(n)) using {
-                n > 0;
-            };
+        true => {
+            have 0 <= level(n - 1) by {
+                reveal(level(n - 1));
+                have 0 <= n - 1;
+                close();
+            }
+            have level(n - 1) < level(n) by {
+                reveal(level(n - 1));
+                reveal(level(n));
+                have n - 1 < n;
+                close();
+            }
+            step();
+            step();
+            close();
         }
-        have level(n - 1) < level(n) by {
-            unfold(level(n - 1));
-            unfold(level(n));
-            apply(int32_positive_predecessor_strictly_decreases(n)) using {
-                n > 0;
-            };
-        }
-        step();
-        step();
-        simp();
-    } else {}
+        false => {}
+    }
     step();
-    simp();
+    close();
 }
 
 int32 odd(int32 n) {
@@ -70,25 +69,24 @@ int32 odd(int32 n) {
 } by {
     step();
     branch {
-        have 0 <= level(n - 1) by {
-            unfold(level(n - 1));
-            apply(int32_positive_predecessor_is_nonnegative(n)) using {
-                n > 0;
-            };
+        true => {
+            have 0 <= level(n - 1) by {
+                reveal(level(n - 1));
+                have 0 <= n - 1;
+            }
+            have level(n - 1) < level(n) by {
+                reveal(level(n - 1));
+                reveal(level(n));
+                have n - 1 < n;
+            }
+            step();
+            step();
+            close();
         }
-        have level(n - 1) < level(n) by {
-            unfold(level(n - 1));
-            unfold(level(n));
-            apply(int32_positive_predecessor_strictly_decreases(n)) using {
-                n > 0;
-            };
-        }
-        step();
-        step();
-        simp();
-    } else {}
+        false => {}
+    }
     step();
-    simp();
+    close();
 }
 ```
 

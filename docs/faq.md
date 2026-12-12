@@ -40,26 +40,29 @@ The packaged Rust extraction frontend also requires a Linux x86-64 GNU host.
 Use the [coverage matrix](reference/coverage.md) to check individual features
 and distinguish a verification target from the host running Click.
 
-## How do I install Click, and when do I need `--rust`?
+## How do I install Click, and when do I need a language front end?
 
 From a checkout, use `cargo install --path . --bin click`. The
 [README](https://github.com/clicklang/click#install-click) records release
 availability and installer commands. A normal installation supplies the Click
-executable; `click install VERSION --rust` adds the pinned Rust frontend and
-compiler runtime for release `VERSION`. Plain C verification needs no compiler.
+executable, which verifies C on its own. `click add rust` adds the pinned Rust
+frontend and compiler runtime to the Click version that runs, and
+`click languages` lists what is installed.
 Rust extraction needs its frontend, while verification of an existing valid
-Rust lock does not. C++ extraction uses a separately built pinned exporter. See
+Rust lock does not. C++ extraction uses the pinned exporter that
+`click add cpp` adds on Linux x86-64 and macOS arm64; other hosts build it with
+`scripts/build-cpp-exporter.sh` and set `CLICK_CPP_EXPORTER`. See
 [installation and version selection](reference/cli/versions.md),
 [Rust setup](reference/rust.md#installed-rust-frontend), and
-[compiler imports](reference/cli/import.md).
+[compiler imports](reference/cli/capture.md).
 
-## When do I run `click import lock`?
+## When do I run `click capture`?
 
 Run it to prepare or refresh compiler-backed inputs. It records the source
 inputs, configuration, toolchain identity, and extracted artifact in the
 project lock. Ordinary verification reads the prepared inputs offline and
 refuses a stale lock; it does not refresh the lock automatically. Direct C
-parsing needs no compiler import. See [project units](reference/cli/import.md#project-units)
+parsing needs no compiler import. See [project units](reference/cli/capture.md#project-units)
 and [locked Rust imports](reference/rust.md#reproduce-the-example).
 
 ## How do I use Click with my project's build settings?
@@ -69,7 +72,7 @@ Put contracts in sidecars and describe compiler-backed sources in
 and supported build settings; Click does not discover the build's compiler
 flags for you. [Verify a function in your own project](concepts/own-project.md)
 walks through include paths, defines, locks, libc calls, and calls across files.
-The [project-unit reference](reference/cli/import.md#project-units) defines the
+The [project-unit reference](reference/cli/capture.md#project-units) defines the
 configuration shared by C, C++, and Rust units.
 
 ## Does verifying one function also verify all its callees?
@@ -77,7 +80,7 @@ configuration shared by C, C++, and Rust units.
 Verification is modular. A caller uses a callee's contract; checking that
 caller alone does not prove the callee's implementation. Imports also make
 declarations available without selecting all their proofs. External contracts
-are assumptions, and verification reports dependencies on external interfaces.
+are knowns, and verification reports dependencies on external interfaces.
 Check the intended set of proof units and read the reported assumptions. See
 [verification selection](reference/cli/verify.md#target-selection) and
 [your assumptions](concepts/trust.md#your-assumptions).
@@ -99,7 +102,7 @@ valid proof within its work budget. Read the report's `goal:` line, then prove
 that goal through explicit intermediate `have` goals, using `click verify
 --trace-proof FUNCTION PATH` to see the facts available, replacing `FUNCTION`
 with the proof name and `PATH` with its sidecar. Follow the
-[tracing procedure](concepts/tracing.md) and
+[proof repair procedure](concepts/tracing.md) and
 [proof-failure triage](concepts/proof-failure-triage.md) before changing the
 program or blaming the verifier.
 

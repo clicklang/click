@@ -23,12 +23,9 @@ verifying "an_unsigned_index_that_wraps_below_zero_is_refused.c";
 
 int32 read_previous(uint32 x) {
     ensures result == result;
-} by {
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: the read of `values[x - 1]` may read outside `values`
+fail: the read of `values[x - 1u32]` may read outside `values`
 ```

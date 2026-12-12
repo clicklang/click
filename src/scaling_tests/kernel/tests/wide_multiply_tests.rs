@@ -11,16 +11,18 @@ fn wide_multiply_known_bounds_work_does_not_scan_unrelated_ambient_facts() {
     for size in [16, 64, 256, 1024] {
         let mut assumptions = PureFactContext::new();
         for index in 0..size {
-            assumptions = assumptions
-                .assume_condition(ConditionTerm::Variable(Variable(151_000 + index)), true);
+            assumptions = assumptions.assume_proposition(crate::kernel::Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::variable(Variable(151_000 + index)),
+                true,
+            ));
         }
         for bound in &bounds {
-            assumptions = assumptions.assume_condition(bound.clone(), true);
+            assumptions = assumptions.assume_condition_field(bound.clone(), true);
         }
         let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
-            crate::kernel::eval::apply_c_multiply(
-                CValue::Int128(Bitvector32Term::Variable(Variable(150_001))),
-                CValue::Int128(Bitvector32Term::Variable(Variable(150_002))),
+            crate::kernel::eval::apply_program_multiply(
+                crate::kernel::MachineIntegerType::Int128.symbolic_value(Variable(150_001)),
+                crate::kernel::MachineIntegerType::Int128.symbolic_value(Variable(150_002)),
                 Vec::new().into(),
                 Vec::new(),
                 &assumptions,
@@ -28,8 +30,8 @@ fn wide_multiply_known_bounds_work_does_not_scan_unrelated_ambient_facts() {
         });
         assert_eq!(paths.len(), 1);
         assert!(paths[0].facts.iter().any(|fact| matches!(
-            fact.proposition(),
-            Proposition::ConditionIs(ConditionTerm::IntegerEqual(_, _), true)
+            fact.proposition().written_integer_comparison().as_ref(),
+            Some((crate::kernel::IntegerComparisonOperator::Equal, _, true))
         )));
         assert!(work < 4096, "{size}: {work}");
         samples.push(work);
@@ -45,37 +47,40 @@ fn wide_multiply_resolves_indexed_narrow_inputs_with_their_signedness() {
     for (ty, input, expected) in [
         (
             MachineIntegerType::Int64,
-            Bitvector32Term::Int64Constant(i64::MIN),
+            OldMachineTerm::int64_constant(i64::MIN),
             BigInt::from(i64::MIN) * 2,
         ),
         (
             MachineIntegerType::UInt64,
-            Bitvector32Term::UInt64Constant(u64::MAX),
+            OldMachineTerm::uint64_constant(u64::MAX),
             BigInt::from(u64::MAX) * 2,
         ),
     ] {
-        let variable = Bitvector32Term::Variable(Variable(153_000));
+        let variable = OldMachineTerm::var(Variable(153_000));
         let condition = if ty == MachineIntegerType::Int64 {
-            ConditionTerm::int64_equal(variable.clone(), input)
+            StoredConditionTerm::int64_equal(variable.clone(), input)
         } else {
-            ConditionTerm::uint64_equal(variable.clone(), input)
+            StoredConditionTerm::uint64_equal(variable.clone(), input)
         };
         let mut samples = Vec::new();
         for size in [16, 64, 256, 1024] {
             let mut assumptions = PureFactContext::new();
             for index in 0..size {
-                assumptions = assumptions
-                    .assume_condition(ConditionTerm::Variable(Variable(154_000 + index)), true);
+                assumptions =
+                    assumptions.assume_proposition(crate::kernel::Proposition::condition_is(
+                        crate::kernel::StoredConditionTerm::variable(Variable(154_000 + index)),
+                        true,
+                    ));
             }
-            assumptions = assumptions.assume_condition(condition.clone(), true);
-            let widened = Bitvector32Term::machine_integer_cast(
+            assumptions = assumptions.assume_condition_field(condition.clone(), true);
+            let widened = OldMachineTerm::machine_integer_cast(
                 ty,
                 MachineIntegerType::Int128,
                 variable.clone(),
             );
             let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
-                crate::kernel::eval::apply_c_multiply(
-                    CValue::Int128(widened),
+                crate::kernel::eval::apply_program_multiply(
+                    MachineIntegerType::Int128.value_from_term(widened).unwrap(),
                     MachineIntegerType::Int128
                         .constant_value(
                             MachineIntegerConstant::from_signed(
@@ -92,7 +97,7 @@ fn wide_multiply_resolves_indexed_narrow_inputs_with_their_signedness() {
             });
             assert_eq!(paths.len(), 1);
             assert!(paths[0].obligations.is_empty());
-            let CExpressionOutcome::Value(value) = &paths[0].outcome else {
+            let ExpressionOutcome::Value(value) = &paths[0].outcome else {
                 panic!("known bounded product")
             };
             assert_eq!(

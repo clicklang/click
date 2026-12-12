@@ -10,9 +10,9 @@ theorem t(x: int32) {
     ensures x == 5 by {
         if x >= 0 {
             have five: x == 5;
-            normalize() using { five; };
+            deduce(five);
         } else {
-            normalize() using { five; };
+            deduce(five);
         }
     }
 }

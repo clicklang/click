@@ -11,11 +11,10 @@ void inspect(int32* pool, int32* p) {
     owns authority(slot(pool, _));
     owns slot(pool, p);
 } by {
-    have count(slot(pool, p)) == 1 by simp();
-    execute(); simp();
+    have count(slot(pool, p)) == 1 by close();
 }
 ```
 
 ```expect
-fail: could not establish `count(slot(pool, p)) == 1`
+fail: could not establish `to_integer(count(slot(pool, p))) == 1`
 ```

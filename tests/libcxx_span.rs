@@ -8,16 +8,20 @@ use std::process::Command;
 
 use click::cli::read_click_project;
 use click::languages::cpp::PreparedCppImport;
+#[path = "support/claims.rs"]
+mod claims;
 #[path = "support/cpp_description.rs"]
 mod cpp_description;
 use click::surface::{
-    ProgramInputs, display_source_names, expand_project_claim_source_by_label,
-    verify_program_prepared_project,
+    ModelFamily, ProgramInputs, display_source_names, expand_project_claim_source_by_label,
+    project_summary, verify_program_prepared_project,
 };
 use cpp_description::{load_import, refresh_import};
 
 #[path = "support/pinned_clang.rs"]
 mod pinned_clang;
+#[path = "support/span_by_value.rs"]
+mod span_by_value;
 use pinned_clang::{output, pinned_clang, sha256};
 
 const ARCHIVE: &[u8] = include_bytes!("fixtures/libcxx-span/input-closure.tar.gz");
@@ -97,12 +101,16 @@ fn check(root: &Path, import: &PreparedCppImport, sidecar: &str, refusals: &[(St
     let parsed = read_click_project(&path, &source).unwrap();
     verify_program_prepared_project(&parsed, import)
         .unwrap_or_else(|error| panic!("{}\n{source}", error.message()));
-    let expanded = expand_project_claim_source_by_label(
-        &parsed,
-        &ProgramInputs::program(import),
-        "probe.contract",
-    )
-    .unwrap_or_else(|error| panic!("{}", error.message()));
+    // One claim's omitted proof is that claim's; several share the
+    // function's grouped proof.
+    let inputs = ProgramInputs::program(import);
+    let claim = click::surface::claim_owners(Some(&parsed), &source, &inputs)
+        .unwrap_or_else(|error| panic!("{}", error.message()))
+        .into_iter()
+        .find_map(|(claim, owner)| (owner == "probe").then_some(claim))
+        .expect("`probe` has an omitted proof");
+    let expanded = expand_project_claim_source_by_label(&parsed, &inputs, &claim)
+        .unwrap_or_else(|error| panic!("{}", error.message()));
     assert!(
         !expanded.contains("__data_") && !expanded.contains("__size_"),
         "{expanded}"
@@ -152,19 +160,223 @@ fn libcxx_span_binds_the_model_accessors_and_catalog() {
     views std_span_data(s)[1];
     requires 2u64 <= std_span_size(s);
     ensures result == std_span_data(s)[1];
-}} by {{
-    execute();
-    simp();
 }}"
     );
     check(
         &root,
         &import,
         &sidecar,
+        &[
+            (
+                sidecar.replace("    requires 2u64 <= std_span_size(s);\n", ""),
+                "::operator[]",
+            ),
+            // A sidecar does not restate a library interface.
+            (
+                format!("extern int& {SPAN}::operator[](unsigned long i) const {{\n}}\n{sidecar}"),
+                "has the Click library's contract",
+            ),
+        ],
+    );
+    // `click verify` reports the catalog contract the read relies on.
+    let source = format!("verifying \"span-probe.cpp\";\n{sidecar}\n");
+    let parsed = read_click_project(&root.join("span.click"), &source).unwrap();
+    let summary = project_summary(&parsed, &ProgramInputs::program(&import)).unwrap();
+    let reported = summary.assumptions["probe"]
+        .iter()
+        .map(|model| (model.family, display_source_names(&model.name).into_owned()))
+        .collect::<Vec<_>>();
+    assert!(
+        matches!(&reported[..], [(ModelFamily::CppStd, name)] if name.ends_with("::operator[]")),
+        "{reported:?}"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: pinned libc++ import, contract expansion, and negative controls"]
+fn libcxx_span_empty_checks_abstract_state() {
+    let (root, import) = libcxx_fixture(
+        "abstract-empty",
+        "#include <span>\nbool probe(const std::span<int>& s) noexcept { return s.empty(); }\n",
+        &["libcxx/include/c++/v1/span"],
+    );
+    let library = "import click::cpp::span_state::{span_state};";
+    let client = "
+bool probe(const std::span<int>& s) {
+    owns state: span_state(&s as (uint8*));
+    ensures state.count == old(state.count);
+    ensures state.count == 0u64 implies result;
+    ensures state.count != 0u64 implies not result;
+}";
+    check(
+        &root,
+        &import,
+        &format!("{library}\n{client}"),
+        &[
+            (
+                format!("{library}\nbool probe(const std::span<int>& s) {{ ensures true; }}"),
+                "unbound instance binder `state`",
+            ),
+            (
+                format!(
+                    "{library}\n{}",
+                    client.replace("0u64 implies result;", "0u64 implies not result;")
+                ),
+                "unclosed goal",
+            ),
+        ],
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: pinned libc++ copy assignment import, proof replay, and negative controls"]
+fn libcxx_span_assignment_carries_abstract_state() {
+    let (root, import) = libcxx_fixture(
+        "abstract-assignment",
+        "#include <span>\nvoid probe(std::span<int>& dst, const std::span<int>& src) noexcept { dst = src; }\n",
+        &["libcxx/include/c++/v1/span"],
+    );
+    assert!(matches!(
+        import.export().functions[0].body.as_slice(),
+        [click::languages::cpp::CppStatement::Call { .. }]
+    ));
+    let library = "
+abstract resource span_state(s: const std::span<int>*) {
+    field data: int32*;
+    field size: uint64;
+}
+extern std::span<int>& std::span<int>::operator=(const std::span<int>& src) {
+    owns target: span_state(this);
+    owns source: span_state(&src);
+    ensures source.data == old(source.data);
+    ensures source.size == old(source.size);
+    ensures target.data == old(source.data);
+    ensures target.size == old(source.size);
+    ensures &result == this;
+}";
+    let client = "
+void probe(std::span<int>& dst, const std::span<int>& src) {
+    owns target: span_state(&dst);
+    owns source: span_state(&src);
+    ensures source.data == old(source.data);
+    ensures source.size == old(source.size);
+    ensures target.data == old(source.data);
+    ensures target.size == old(source.size);
+} by {
+    step(std::span<int>::operator=, { target: target, source: source });
+}";
+    check(
+        &root,
+        &import,
+        &format!("{library}\n{client}"),
+        &[
+            (
+                format!(
+                    "{library}\n{}",
+                    client.replace(
+                        "{ target: target, source: source }",
+                        "{ target: source, source: target }"
+                    )
+                ),
+                "named resource instance does not match its contract",
+            ),
+            (
+                format!(
+                    "{library}\n{}",
+                    client.replace(
+                        "target.size == old(source.size)",
+                        "target.size == old(target.size)"
+                    )
+                ),
+                "unclosed goal",
+            ),
+        ],
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: pinned libc++ span constructor proof and replay"]
+fn libcxx_span_constructor_uses_the_catalogs_nonthrowing_contract() {
+    let (root, import) = libcxx_fixture(
+        "constructed-span",
+        "#include <span>\nunsigned long probe(int* p, unsigned long n) noexcept { std::span<int> s(p, n); return s.size(); }\n",
+        &["libcxx/include/c++/v1/span"],
+    );
+    let constructor = import
+        .export()
+        .reachable_functions
+        .iter()
+        .find(|function| {
+            matches!(
+                function.function_kind,
+                click::languages::cpp::CppFunctionKind::Constructor { .. }
+            )
+        })
+        .expect("span constructor");
+    assert!(!constructor.declared_noexcept);
+    assert!(constructor.body.is_empty());
+    let sidecar = "uint64 probe(int32* p, uint64 n) { ensures result == n; }";
+    check(
+        &root,
+        &import,
+        sidecar,
         &[(
-            sidecar.replace("    requires 2u64 <= std_span_size(s);\n", ""),
-            "::operator[]",
+            sidecar.replace("result == n", "result != n"),
+            "unclosed goal",
         )],
     );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: pinned libc++ span copy initialization proof and replay"]
+fn libcxx_span_copy_initialization_uses_an_opaque_contract() {
+    let (root, import) = libcxx_fixture(
+        "copy-initialization",
+        "#include <span>\nbool probe(const std::span<int>& s) noexcept { std::span<int> copy = s; return copy.empty(); }\n",
+        &["libcxx/include/c++/v1/span"],
+    );
+    let proof = "
+import click::cpp::span_state::{span_state};
+bool probe(const std::span<int>& s) {
+    owns input: span_state(&s as (uint8*));
+    ensures input.data == old(input.data);
+    ensures input.count == old(input.count);
+    ensures input.count == 0u64 implies result;
+    ensures input.count != 0u64 implies not result;
+} by {
+    step();
+    let { copy: copied } = step(std::span<int>::span, { input: input });
+    step(std::span<int>::empty, { state: copied });
+}";
+    check(
+        &root,
+        &import,
+        proof,
+        &[(
+            proof.replace("{ state: copied }", "{ state: input }"),
+            "named resource instance does not match its contract",
+        )],
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: pinned libc++ by-value span proof and replay"]
+fn libcxx_span_by_value_caller_uses_the_verified_helper() {
+    let (root, import) = libcxx_fixture(
+        "by-value-helper",
+        span_by_value::CPP,
+        &["libcxx/include/c++/v1/span"],
+    );
+    span_by_value::check(&root, &import);
     fs::remove_dir_all(root).unwrap();
 }

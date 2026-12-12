@@ -32,22 +32,22 @@ void issue(int32* pool, int32* p) {
     consumes cell(pool, p);
     requires defined(count(slot(pool, _)) + 1);
     produces slot(pool, p);
-    ensures count(slot(pool, _)) == old(count(slot(pool, _))) + 1;
-} by { fold(slot(pool, p)); execute(); simp(); }
+    ensures to_integer(count(slot(pool, _))) == to_integer(old(count(slot(pool, _))) + 1);
+} by { fold(slot(pool, p)); step_until(function.exit); close(); }
 void update(int32* pool, int32* p) {
     owns slot(pool, p);
     ensures p[0] == 7;
-} by { open(slot(pool, p)) { open(cell(pool, p)) { step(); } } execute(); simp(); }
+} by { with(slot(pool, p)) { with(cell(pool, p)) { step(); } } step_until(function.exit); close(); }
 void release(int32* pool, int32* p) {
     owns authority(slot(pool, _));
     consumes slot(pool, p);
     produces cell(pool, p);
     ensures p[0] == old(p[0]);
-    ensures count(slot(pool, _)) == old(count(slot(pool, _))) - 1;
-} by { unfold(slot(pool, p)); execute(); simp(); }
+    ensures to_integer(count(slot(pool, _))) == to_integer(old(count(slot(pool, _))) - 1);
+} by { unfold(slot(pool, p)); step_until(function.exit); close(); }
 int32 lifecycle() { ensures result == 0 or result == 9; } by {
     step(); step(); step(); step();
-    branch { execute(); simp(); } else {}
+    branch { true => { step_until(function.exit); close(); } false => {} }
     step(); step();
     fold(authority(cell(&pool, _)));
     fold(cell(&pool, p));
@@ -55,11 +55,11 @@ int32 lifecycle() { ensures result == 0 or result == 9; } by {
     fold(authority(slot(&pool, _)));
     fold(slot(&pool, p + 1));
     step(); step(); step();
-    have count(slot(&pool, _)) == 1;
-    have count(cell(&pool, _)) == 2;
-    open(cell(&pool, p)) {
-        open(slot(&pool, p + 1)) {
-            open(cell(&pool, p + 1)) { step(); step(); }
+    have to_integer(count(slot(&pool, _))) == 1;
+    have to_integer(count(cell(&pool, _))) == 2;
+    with(cell(&pool, p)) {
+        with(slot(&pool, p + 1)) {
+            with(cell(&pool, p + 1)) { step(); step(); }
         }
     }
     unfold(slot(&pool, p + 1));
@@ -67,7 +67,7 @@ int32 lifecycle() { ensures result == 0 or result == 9; } by {
     unfold(cell(&pool, p));
     unfold(cell(&pool, p + 1));
     unfold(authority(cell(&pool, _)));
-    execute(); simp();
+    step_until(function.exit); close();
 }
 ```
 

@@ -16,10 +16,10 @@ verifying "pointer_existential_witness.c";
 int32 pointer_existential_witness(int32* p) {
     requires exists (q: int32*) { q == p };
     ensures preserves_pointer: exists (r: int32*) { r == p } by {
-        execute();
-        obtain (q: int32*) { q == p }
-        witness { r: q };
-        simp();
+        step_until(function.exit);
+        let q = obtain(exists (q: int32*) { q == p });
+        witness(q);
+        close();
     }
 }
 ```

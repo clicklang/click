@@ -2,7 +2,7 @@
 
 `box_renew` unfolds the `boxed(box)` it consumes, replaces the allocation,
 and returns without an explicit `fold`. Under both resource semantics the
-closing `simp` reads the body outcome through the contract's checked
+closing `close()` reads the body outcome through the contract's checked
 resource transition, which folds the returned `boxed(box)` once the body
 holds its pieces.
 
@@ -52,16 +52,11 @@ void box_renew(struct box* box) {
     ensures box->tag == old(box->tag);
 } by {
     unfold(boxed(box));
-    execute();
-    simp();
 }
 
 int32 box_cycle(struct box* box) {
     owns boxed(box);
     ensures result == old(box->data[0]);
-} by {
-    execute();
-    simp();
 }
 ```
 

@@ -3,7 +3,9 @@ use super::*;
 #[test]
 fn nested_integer_conversions_keep_current_parameter_reads_visible() {
     let value = SpecIntegerExpression::Negate(Box::new(SpecIntegerExpression::FromMachine(
-        Box::new(SpecExpression::CExpression(c_variable("parameter"))),
+        Box::new(SpecExpression::ProgramExpression(
+            crate::kernel::program_expression::variable("parameter"),
+        )),
     )));
     let conversion = SpecExpression::IntegerToMachine {
         value: Box::new(value.clone()),
@@ -11,23 +13,23 @@ fn nested_integer_conversions_keep_current_parameter_reads_visible() {
     };
     assert!(spec_reads_current_parameter(
         SpecNode::Expression(&conversion),
-        "parameter"
+        &("parameter").into()
     ));
     assert!(!spec_reads_current_parameter(
         SpecNode::Expression(&conversion),
-        "other"
+        &("other").into()
     ));
     let comparison = SpecProposition::IntegerComparison {
-        left: SpecIntegerExpression::Term(IntegerTerm::constant_i64(0)),
+        left: SpecIntegerExpression::Term(IntegerTerm::constant_i64(0).into()),
         operator: IntegerComparisonOperator::Equal,
         right: value,
     };
     assert!(spec_reads_current_parameter(
         SpecNode::Proposition(&comparison),
-        "parameter"
+        &("parameter").into()
     ));
     assert!(!spec_reads_current_parameter(
         SpecNode::Proposition(&comparison),
-        "other"
+        &("other").into()
     ));
 }

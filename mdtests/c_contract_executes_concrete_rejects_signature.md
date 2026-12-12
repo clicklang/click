@@ -25,15 +25,15 @@ void increment(int32 state) {
     ensures first.model == Mark::Set;
 } by {
     unfold(first);
-    execute();
+    step_until(function.exit);
     let first = fold(Counter(), { model: Mark::Set, revision: 1 });
-    simp();
+    close();
 }
 
 theorem increment_is_exact() executes increment(int32* state) {
     ensures Exact(&increment) as { cell: c } by {
         step(increment, { first: c });
-        simp();
+        close();
     }
 }
 ```

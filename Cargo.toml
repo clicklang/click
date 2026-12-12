@@ -14,6 +14,12 @@ default-run = "click"
 # is the only one shipped; do not also build each as a standalone binary.
 autobins = false
 
+[features]
+# One test-only verifier build for the budgeted gate; production targets run nightly.
+fast-gate = []
+# Run-time census of conversions to the old term format (`scripts/omt-census.sh`).
+omt-census = []
+
 [lib]
 name = "click"
 
@@ -24,6 +30,7 @@ path = "src/bin/click.rs"
 [dependencies]
 charon = { git = "https://github.com/AeneasVerif/charon", rev = "5d6b812e5f77dbf3d7f66c21b9b57091f0e084cb", default-features = false }
 flate2 = "1"
+hashbrown = { version = "0.17", default-features = false }
 imbl = "7"
 libc = "0.2"
 mimalloc = { version = "0.1", default-features = false }
@@ -32,6 +39,11 @@ num-traits = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+# The Rust frontend reads a function body's statements as written, for
+# `statement(i)` paths, from the source file; `span-locations` gives their
+# lines and columns.
+proc-macro2 = { version = "1", features = ["span-locations"] }
+syn = { version = "2", features = ["full", "visit"] }
 tar = "0.4.45"
 tempfile = "3"
 
@@ -42,6 +54,20 @@ tempfile = "3"
 # and CARGO_PROFILE_TEST_DEBUG=line-tables-only. The test profile inherits this.
 [profile.dev]
 debug = false
+
+# Dependencies are compiled once and cached, so optimizing them leaves Click's
+# rebuild after an edit about as fast and makes the gate's tests 12-15% faster. Click itself
+# stays at `opt-level = 0`: at `opt-level = 1` real PR changes rebuilt about
+# twice as slowly, which cancelled the faster tests in CI
+# (`docs/internals/testing.md`, "Speeding up the gate: what has been tried").
+[profile.dev.package."*"]
+opt-level = 2
+
+# `build.rs` parses the kernel and surface trees with `syn` after every source
+# edit, before rustc can start on Click; optimized, that takes 6 seconds
+# instead of 28.
+[profile.dev.build-override]
+opt-level = 3
 
 # An optimized build that keeps symbols and debug info, for sampling
 # profilers (`scripts/profile-samply.sh`). Verification timing is judged in
@@ -83,6 +109,11 @@ hosting = "github"
 # Whether to install an updater program
 install-updater = false
 
+# dist 0.33.0 picks the retired macos-14 image for Apple silicon; GitHub
+# cancels jobs that ask for it.
+[workspace.metadata.dist.github-custom-runners]
+aarch64-apple-darwin = "macos-15"
+
 [workspace.metadata.dist.binaries]
 aarch64-apple-darwin = ["click"]
 aarch64-unknown-linux-gnu = ["click"]
@@ -92,3 +123,11 @@ x86_64-apple-darwin = ["click"]
 x86_64-unknown-linux-gnu = ["click"]
 x86_64-unknown-linux-musl = ["click"]
 x86_64-pc-windows-msvc = ["click"]
+
+[build-dependencies]
+syn = { version = "2", features = ["full", "visit"] }
+proc-macro2 = "1"
+
+[dev-dependencies]
+syn = { version = "2", features = ["full", "visit"] }
+proc-macro2 = "1"

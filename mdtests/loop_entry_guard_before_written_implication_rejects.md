@@ -32,24 +32,28 @@ int32 loop_entry_guard_before_written_implication_rejects(int32 p[3]) {
 
         initialize by {
             have i >= 0 and i <= 3 by {
-                both {
-                    normalize();
-                } and {
-                    normalize();
+                all {
+                    i >= 0 => {
+                        close();
+                    }
+                    i <= 3 => {
+                        close();
+                    }
                 }
             }
             have forall (k: int32) { 0 <= k and k < i implies p[k] == p[k] } by {
-                intro();
-                normalize();
+                intro() {
+                    deduce();
+                }
             }
         }
-        preserve by simp();
+        maintain by close();
     }
     step();
-    simp();
+    close();
 }
 ```
 
 ```expect
-fail: `normalize` goal did not normalize to true
+fail: `deduce` could not prove the current goal from only its listed premises
 ```

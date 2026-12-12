@@ -28,12 +28,12 @@ int32 make(int32* p, int32 i) {
     produces bound(p, i);
     ensures result == 0;
 } by {
-    execute();
+    step_until(function.exit);
     fold(bound(p, i));
-    simp();
+    close();
 }
 ```
 
 ```expect
-fail: requires an exact body fact
+fail: `fold(bound(p, i))` requires forall (x
 ```

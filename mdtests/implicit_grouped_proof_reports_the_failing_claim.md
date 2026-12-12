@@ -1,6 +1,6 @@
 # The implicit grouped proof reports its failing claim
 
-The two omitted proofs share one implicit `} by auto();`, so a false claim
+The two omitted proofs share one implicit tail, so a false claim
 fails inside that grouped proof, which still names the claim it could not
 close.
 
@@ -21,5 +21,5 @@ int32 inc(int32 x) {
 ```
 
 ```expect
-fail: did not retain a complete proof for `inc.ensures_1`
+fail: did not retain a complete proof for `6:5 (in inc)`
 ```

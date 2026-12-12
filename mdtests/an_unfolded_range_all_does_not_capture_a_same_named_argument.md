@@ -24,12 +24,12 @@ int32 f(int32 p[2], int32 j) {
     requires j == 2;
     ensures allpos(p, j);
 } by {
-    execute();
-    unfold(allpos);
-    simp();
+    step_until(function.exit);
+    reveal(allpos(p, j));
+    close();
 }
 ```
 
 ```expect
-fail: unclosed goal
+fail: `ensures allpos(p, j)` failed for `11:5 (in f)` path 0: unclosed goal: allpos(p, j)
 ```

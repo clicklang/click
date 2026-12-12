@@ -18,9 +18,9 @@ void increment(int32* state) {
     ensures first.revision == 1;
 } by {
     unfold(first);
-    execute();
+    step_until(function.exit);
     let first = fold(Counter(), { revision: 1 });
-    simp();
+    close();
 }
 
 void caller(int32* state) {
@@ -28,8 +28,6 @@ void caller(int32* state) {
     ensures c.revision == 1;
 } by {
     step(increment, { first: state });
-    execute();
-    simp();
 }
 ```
 

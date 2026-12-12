@@ -14,21 +14,25 @@ contract int32 Target(int32 x) {
 theorem lift(callback: int32 (*)(int32)) {
     requires Source(callback);
     ensures Target(callback) by {
-        unfold(Source);
-        unfold(Target);
-        intro();
-        have forall (k: int32) { k == x implies k >= 0 } by {
-            intro();
-            intro();
-            rewrite(k == x);
-            assumption();
+        reveal(Source(callback));
+        reveal(Target(callback));
+        intro() {
+            have forall (k: int32) { k == x implies k >= 0 } by {
+                intro() {
+                    intro() {
+                        rewrite(k, x);
+                        close();
+                    }
+                }
+            }
+            have result == x implies result >= 0 by {
+                intro() {
+                    instantiate(forall (k: int32) { k == x implies k >= 0 }, result);
+                    close();
+                }
+            }
+            close();
         }
-        have result == x implies result >= 0 by {
-            intro();
-            instantiate(forall (k: int32) { k == x implies k >= 0 }, result);
-            assumption();
-        }
-        simp();
     }
 }
 ```

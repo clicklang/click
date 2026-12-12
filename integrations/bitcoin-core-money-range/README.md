@@ -39,25 +39,28 @@ Bitcoin header verified through `feerate.cpp`: `consensus/amount.h`
 (the `FeeFrac` operations, with `check.h`'s assertion admitted as a checked
 library boundary).
 
-The committed `click.project.lock.json` and `.click/bitcoin/` artifacts verify
+The committed `.click/captures/manifest.json` and `.click/captures/bitcoin/` artifacts verify
 offline. The lock rechecks the Bitcoin and sysroot files in this directory, so
 extract the hermetic closure here first:
 
+From this directory, with an installed `click`:
+
 ```sh
-tar -xzf integrations/bitcoin-core-money-range/input-closure.tar.gz \
-  -C integrations/bitcoin-core-money-range
-cargo run --bin click -- verify integrations/bitcoin-core-money-range/MoneyRange.click
-cargo run --bin click -- profile integrations/bitcoin-core-money-range/MoneyRange.click
-cargo run --bin click -- audit integrations/bitcoin-core-money-range/MoneyRange.click
-cargo run --bin click -- expand --claim MoneyRange.contract integrations/bitcoin-core-money-range/MoneyRange.click
+tar -xzf input-closure.tar.gz
+click verify MoneyRange.click
+click profile MoneyRange.click
+click audit MoneyRange.click
+click expand --claim MoneyRange.contract MoneyRange.click
 ```
 
-Every sidecar here verifies the same way. To refresh the lock, build the pinned
-exporter and lock the project:
+Every sidecar here verifies the same way. To refresh the lock, install the
+pinned C++ front end (`click add cpp`, Linux x86-64 or macOS arm64; in a
+checkout, or on another host,
+`CLICK_CPP_EXPORTER="$(scripts/build-cpp-exporter.sh)"` instead) and lock the
+project; any pinned exporter writes the committed lock and artifacts:
 
 ```sh
-CLICK_CPP_EXPORTER="$(scripts/build-cpp-exporter.sh)" \
-  cargo run --bin click -- import lock integrations/bitcoin-core-money-range
+click capture
 ```
 
 The lock binds the unit's arguments, exact source and header bytes, all
@@ -94,7 +97,7 @@ Clang resource directory needed by the compiler driver.
 The sysroot is parse-only input: Clang needs it to type-check Bitcoin Core,
 but a function declared in its headers is never exported or verified. Calls
 into it are checked against Click's standard-library contracts; see
-[the C++ standard library](../../docs/reference/cli/import.md#c-standard-library).
+[the C++ standard library](../../docs/reference/cli/capture.md#c-standard-library).
 Some CMake link probes warn because this header-only setup does not install a
 Linux runtime; successful configuration and the selected compile command, not
 a binary build, are the setup requirements.
@@ -115,7 +118,7 @@ inventory, and re-runs semantic export and proof verification with Clang
 [`feerate-command.json.in`](feerate-command.json.in) is the selected command
 from the real Bitcoin CMake-generated compilation database, with only the
 checkout/build/sysroot paths and pinned Clang executable/resource paths
-relocated for the test machine. [`fixture-provenance.json`](fixture-provenance.json)
+relocated for the test machine. [`fixture-manifest.json`](fixture-manifest.json)
 records the release commit, original database and import-lock identities,
 archive digest, and source, package, and originating Clang executable hashes.
 The gate does not rerun Bitcoin's whole CMake configuration; that remains the
@@ -132,7 +135,7 @@ python3 integrations/bitcoin-core-money-range/make-fixture.py \
   --bitcoin-src integrations/bitcoin-core-money-range/bitcoin-src \
   --sysroot integrations/bitcoin-core-money-range/sysroot \
   --packages integrations/bitcoin-core-money-range/inputs/packages \
-  --lock integrations/bitcoin-core-money-range/click.project.lock.json \
+  --lock integrations/bitcoin-core-money-range/.click/captures/manifest.json \
   --compilation-database integrations/bitcoin-core-money-range/inputs/bitcoin-build/compile_commands.json
 ```
 
@@ -142,13 +145,9 @@ flags, and that the `bitcoin` unit states exactly that command, before
 changing the checked-in closure. A changed archive also requires
 deliberately updating the pinned digest in the gate test after review.
 
-The sidecar also contains four one-call, modular `executes MoneyRange`
-proofs. They apply the verified upstream function contract to an arbitrary
-`const CAmount&` whose value is respectively `-1`, `0`, `MAX_MONEY`, or
-`MAX_MONEY + 1`, and establish false, true, true, or false while returning
-the reference's owned cell unchanged. These are proof-level callers: they
-introduce no C++ wrapper, alternate implementation, or verifier-specific
-build flag.
+The sidecar proves the exact Boolean range result for every input while
+preserving the reference's owned cell. The contract covers `-1`, `0`,
+`MAX_MONEY`, and `MAX_MONEY + 1` without separate boundary execution theorems.
 
 The gate also rejects an exclusive upper-bound claim against the unchanged
 upstream function. It refuses to load the locked artifact after changes to
@@ -156,12 +155,13 @@ upstream function. It refuses to load the locked artifact after changes to
 configured profile. Selecting `MoneyRange` from a different upstream header
 fails refresh, and that rejected selector cannot load the old artifact.
 
-The gate profiles the complete upstream proof, resolves every profiled tactic
-to its sidecar location, and audits all 14 smart-tactic sites. Each site is
+The gate profiles the complete upstream proof and audits all six source
+smart-tactic sites. Profile events may also include generated execution steps;
+source positions come from the source-site inventory. Each site is
 expanded against the same locked import, the resulting certificate is checked
 by ordinary verification and a retained audit session, and the expanded
-claim has fewer smart sites. This covers the range contract and all four
-boundary theorems without invoking Clang during verification or expansion.
+claim has fewer smart sites. The exact range contract covers both endpoints
+and out-of-range values without invoking Clang during verification or expansion.
 
 This is one function under one Clang profile, not general Bitcoin Core or
 Linux binary verification.
@@ -264,7 +264,7 @@ imports and lowers the complete unchanged `FeeFrac::Div`. Its separate
 `sysroot/usr/include/c++/12/string_view` to SHA-256
 `9b1a575ffad1e8575cd6fc1c9a24b0cdde3793275be431726cc9c1b178a8733c`.
 The artifact retains `"d > 0"`, the resolved `std::basic_string_view<char>` type,
-by-value binding, and constructor provenance. The source, archive, 320-file
+by-value binding, and constructor origin. The source, archive, 320-file
 closure, and real compiler command remain unchanged.
 
 Bitcoin's `Assume` expands to `inline_assertion_check<false>` in `util/check.h`,
@@ -289,10 +289,10 @@ foundation now includes explicit quotient/remainder
 interval bounds and equality transport. Standalone C++ narrowing proofs derive
 their bounds from operand ranges and compose them with exact native observations
 and checked cast identities; they are pattern coverage, not a proof of this
-Bitcoin helper. Signed int32/int64 order reflection now restores native bounds
-from proved Integer comparisons; standalone checked narrowing proofs compose
-this bridge with cast identities and preserve a modular caller's unrelated
-memory.
+Bitcoin helper. Native int32/int64 comparisons in specifications read as
+Integer comparisons, so standalone checked narrowing proofs compose proved
+Integer bounds directly with cast identities and preserve a modular caller's
+unrelated memory.
 
 [`FeeFracDivBounded.click`](FeeFracDivBounded.click) now proves complete
 execution safety and both Integer/native output bounds of the unchanged pinned
@@ -307,12 +307,12 @@ remainder interval uses the divisor's maximum magnitude, so it stays inside
 int32 even for the wider numerator range. A positive remainder excludes
 `INT64_MAX` for the quotient, and a negative
 remainder excludes `INT64_MIN`: reconstruction would otherwise contradict the
-scaled input bound. Shared proof-backed `integer_upper_correction_bound` and
-`integer_lower_correction_bound` lemmas establish one unit of margin only in
-the relevant branch. After proving native definedness there, the shared
-`int64_add_to_integer` bridge bounds each possible corrected sum;
-order reflection transfers those Integer bounds back to the returned native
-value. No output range is assumed. The sidecar retains the explicit pinned
+scaled input bound. Shared proof-backed `integer::upper_correction_bound` and
+`integer::lower_correction_bound` lemmas establish one unit of margin only in
+the relevant branch. After proving native definedness there, `close()` states
+each possible corrected sum's exact Integer value, which bounds it; the native
+result bounds are those Integer comparisons, read directly. No output range is
+assumed. The sidecar retains the explicit pinned
 library assumptions described above.
 
 Full proof expansion reverifies; retained audit and hostile omitted input
@@ -322,13 +322,13 @@ verifies native output bounds and unrelated memory through a modular caller.
 The sidecar also proves the exact corrected quotient in each remainder-sign
 case, including zero, and the defining mathematical product inequalities:
 
-- Floor (`round_down != 0`): `result * d <= n < (result + 1) * d`.
-- Ceiling (`round_down == 0`): `(result - 1) * d < n <= result * d`.
+- Floor (`round_down == true`): `result * d <= n < (result + 1) * d`.
+- Ceiling (`round_down == false`): `(result - 1) * d < n <= result * d`.
 
 These specifications use `to_integer` observations and Integer arithmetic, so
 their products and successor/predecessor expressions have no native overflow.
-The shared proof-backed `integer_floor_from_remainder` and
-`integer_ceiling_from_remainder` lemmas combine reconstruction, positive-divisor
+The shared proof-backed `integer::floor_from_remainder` and
+`integer::ceiling_from_remainder` lemmas combine reconstruction, positive-divisor
 remainder bounds and exact correction values. Explicit Integer distributivity
 connects the corrected product; affine certificates keep complete nonlinear
 terms opaque. The modular caller exports the same four inequalities and frames
@@ -350,8 +350,8 @@ helper contract, rather than declarations to load together.
 
 With `N = to_integer(n)`, `D = to_integer(d)`, `MIN = INT64_MIN` and
 `MAX = INT64_MAX`, both require a positive int32 divisor and explicit native
-`d <= INT32_MAX`. Down requires `round_down != 0` and
-`MIN * D <= N < (MAX + 1) * D`. Up requires `round_down == 0` and
+`d <= INT32_MAX`. Down requires `round_down == true` and
+`MIN * D <= N < (MAX + 1) * D`. Up requires `round_down == false` and
 `(MIN - 1) * D < N <= MAX * D`. For `D > 1`, Down includes positive
 numerators above `MAX * D`; Up includes negative numerators below `MIN * D`.
 For example, with `D = 2`, Down accepts `2 * MAX + 1` and returns `MAX`,
@@ -434,10 +434,10 @@ verification, and rejects missing authority/domain bounds, forged Mul product
 equalities and false rounding inequalities. The evaluated `Assume` contract
 and compiler/library pins remain the profile described above.
 
-The shared uint64 Integer bridges now provide exact no-wrap addition and
-multiplication, no-underflow subtraction, nonzero division/remainder and
-non-strict order transport. Their checked contracts and ordinary C regressions
-are described in [the Integer model](../../docs/internals/mathematical-integers.md#exact-unsigned-64-bit-observations).
+The shared uint64 Integer lemmas provide exact no-wrap multiplication and
+nonzero division/remainder; `close()` states the in-range addition and
+subtraction identities, and native comparisons read as Integer ones. The
+checked contracts and ordinary C regressions are described in [the Integer model](../../docs/internals/mathematical-integers.md#exact-unsigned-64-bit-observations).
 The cast certificate now also recognizes the legacy 32/64-bit terms of the
 fast-path operand conversions, using the same typed modulo policy and explicit
 source bounds. The symbolic uint64 return-to-int64 conversion is admitted only
@@ -479,7 +479,7 @@ remainder bounds and multiplication order sharpen the result bound and prove
 ceiling rounding. The same helper bodies and pinned compiler/library profile
 are verified in the prepared project. The gate checks wrapper/instance expansion,
 reverification and retained verification, and refuses missing domain/fee bounds,
-missing numerator bridges, forged shifted identities and false quotient/rounding.
+missing numerator identities, forged shifted identities and false quotient/rounding.
 
 Separate contracts cover both modes in the negative, unsigned-fast and
 positive-wide fee domains under the joint amount/size bounds. The unified caller
@@ -491,9 +491,9 @@ requires full int64 fee observer bounds, positive int32 size, field views and
 `0 <= at_size <= size`. Both caller levels preserve fields, prove int64 result
 bounds and the corresponding floor/ceiling product inequalities for every fee.
 The hermetic factory reuses the existing verified helper and branch proof
-fragments, supplying distinct captures for the two wide branches. Checked
-signed 64-bit `<` and `>=` observation bridges derive the fast-path range from
-Bitcoin's source guard. Expansion/reverification, retained verification and
+fragments, supplying distinct captures for the two wide branches. Bitcoin's
+source guards `fee >= 0` and `fee < 2^33`, read as Integer comparisons, derive
+the fast-path range. Expansion/reverification, retained verification and
 missing-bound, false-rounding and missing-transport regressions cover both modes.
 Shared strict quotient lemmas now establish initial int64 quotient fit on
 floor's `MIN * d <= n < (MAX + 1) * d` and ceiling's
@@ -585,9 +585,9 @@ Down requires `MIN * D <= F * A < (MAX + 1) * D`; Up requires
 floor/ceiling product intervals, and both field frames.
 
 The hermetic factory reuses the wider fast and fallback proof bodies and the
-selected mode's Div sidecar, alongside the unchanged Mul sidecar. Checked
-signed comparison bridges derive the fast fee observer bounds from Bitcoin's
-actual native guards. The two fallback branches have distinct captures. The
+selected mode's Div sidecar, alongside the unchanged Mul sidecar. Bitcoin's
+actual native guards, read as Integer comparisons, derive the fast fee observer
+bounds. The two fallback branches have distinct captures. The
 fast proof checks uint64 product and adjusted-numerator arithmetic and the
 ordinary int64 return cast; the fallback proofs transport the exact int128
 product to the selected result-fit Div contract. Bitcoin's implementation,
@@ -604,7 +604,7 @@ Seventeen bounded hermetic phases cover ordinary verification, wrapper and
 instance expansion/reverification, retained verification, missing field,
 amount, fee or fit bounds, strict fit endpoints weakened to inclusive ones,
 missing source-comparison transport, false rounding, missing arithmetic
-bridges, and forged wide products or ceiling numerators. The original unified
+identities, and forged wide products or ceiling numerators. The original unified
 joint-bound profile remains a regression. The unchanged `CFeeRate::GetFee`
 composition below adds inherited `FeePerVSize` field access, empty-rate behavior
 and the negative-fee minimum correction to these rounding proofs.
@@ -783,6 +783,47 @@ validation rejects forged edges, layouts and cycles. Inherited source reads/writ
 implicit method/reference receivers now use
 ordered nominal base projections, including mixed field/base paths. Root
 constness and sibling authority are retained. Direct Boolean condition calls now normalize once before branching;
-locked-header ordinary executable calls now retain per-function source provenance.
+locked-header ordinary executable calls now retain per-function source origin.
 Scalar-call result conversions preserve the callee type before the wrapper's
 `CAmount` alias conversion. The composition proof above uses these features.
+
+### SpanReader exception propagation
+
+`SpanReaderIgnore.cpp` is a fixture harness that includes the unchanged
+Bitcoin `streams.h` at the same v31.1 commit. `SpanReaderIgnore.click` states
+both outcomes of `SpanReader::ignore` and its modular caller, without a
+precondition excluding malformed input. Success advances the descriptor;
+failure throws exactly the opaque `std::ios_base::failure` and leaves the
+descriptor unchanged. The caller receives its borrowed memory on either exit.
+
+`streams-input-supplement.tar.gz` adds only the missing original Bitcoin,
+libstdc++ and Clang resource headers. It leaves `input-closure.tar.gz`
+unchanged. `streams-input-manifest.json` pins each supplemental file and
+both archives. The extra libstdc++ header comes from the same SHA-256-pinned
+Debian package as the original fixture. Clang's resource headers are relocated
+inside the dependency root so `size_t` retains its actual declaration identity
+and a locked declaration span. `SpanReaderIgnore-command.json.in` keeps the
+original target and semantic flags while selecting the pinned headers explicitly
+with `-nostdinc` and system include paths, avoiding two copies of Clang's
+`include_next` headers in one search chain. Their license is in `clang-resource.copyright`.
+`make-streams-fixture.py` regenerates the
+supplement from the pinned checkout, Debian package and Clang resources.
+
+The selected `ios_failure` profile explicitly assumes allocation failure
+terminates and trusts the pinned standard exception construction and runtime
+storage/destruction. It exposes no message or class layout.
+
+`SpanReaderRead.click` uses the same offline inputs to verify the unchanged
+`SpanReader::read`. The source view supplies initialized bytes. On success the
+proof checks that every destination byte is initialized and equals the
+corresponding entry source byte. It also checks the cursor's pointer and length
+after advancing. On short input the proof checks the exact exception and the
+unchanged cursor. The test authenticates the `memcpy` declaration, then
+verifies the sidecar and replays its expansion both cold and in a retained
+session.
+
+`SpanReaderRead32.click` composes that contract with the pinned
+`ser_readdata32<SpanReader>` instantiation. Success advances the cursor four
+bytes and returns their little-endian value on x86-64. Short input propagates
+`std::ios_base::failure` and leaves the cursor unchanged. See the [exception design](../../design/cpp-object-model.md#exceptional-exits)
+for the constraints on typed catches.

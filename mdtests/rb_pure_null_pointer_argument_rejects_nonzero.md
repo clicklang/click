@@ -122,25 +122,25 @@ struct rb_node* rb_left_of(struct rb_node* node) {
     ensures ctx_holds(Context::Top, sub.model) == 1;
 } by {
     match t.model {
-        RbTree::Empty => { contradiction(t.model == RbTree::Empty); },
+        RbTree::Empty => { close(); },
         RbTree::Node(identity, node_parent, color, left_model, right_model) => {
             let { left: l, right: r } = unfold(t);
-            execute();
-            let sub = fold(rb_at(node), { model: old(t.model) }, { left: l, right: r });
+            step_until(function.exit);
+            let sub = fold(rb_at(node), { model: old(t.model), left: l, right: r });
             have rb_parent_is(sub.model, 0) == 1 by {
-                rewrite(sub.model == old(t.model));
-                assumption();
+                rewrite(sub.model, old(t.model));
+                close();
             }
             have rb_tree_parent_consistent(sub.model)
                 == rb_parent_consistent(sub.model, 0) by {
-                unfold(rb_tree_parent_consistent(sub.model));
-                normalize();
+                reveal(rb_tree_parent_consistent(sub.model));
+                close();
             }
             have ctx_holds(Context::Top, sub.model) == 1 by {
-                unfold(ctx_holds(Context::Top, sub.model));
-                assumption();
+                reveal(ctx_holds(Context::Top, sub.model));
+                close();
             }
-            simp();
+            close();
         },
     }
 }

@@ -13,8 +13,8 @@ This checks the local caller and helper contracts under their stated separation
 premises. It is not the complete Linux erase proof or a program-startup proof
 that derives those premises for arbitrary external arguments. The callback
 bodies remain no-ops; proving mutation-capable callbacks remains separate work.
-This fixture passes ordinary verification; its candidate stable-loan failure is
-tracked under rbtree C6 and fix-views, as recorded in `roadmap/global-variables.md`.
+This fixture passes ordinary verification; its candidate stable-borrow failure is
+tracked under chunk 14 of `roadmap/rbtree-example.md`.
 
 ```c filename=rb_augment_callbacks_table.c
 struct node {
@@ -80,9 +80,6 @@ void dummy_propagate(struct node* node, struct node* stop) {
     requires node != 0;
     views node->left;
     ensures node->left == old(node->left);
-} by {
-    execute();
-    simp();
 }
 
 void dummy_copy(struct node* old, struct node* new) {
@@ -90,9 +87,6 @@ void dummy_copy(struct node* old, struct node* new) {
     requires new != 0;
     views new->left;
     ensures new->left == old(new->left);
-} by {
-    execute();
-    simp();
 }
 
 void dummy_rotate(struct node* old, struct node* new) {
@@ -101,9 +95,6 @@ void dummy_rotate(struct node* old, struct node* new) {
     views new->right;
     ensures new->left == old(new->left);
     ensures new->right == old(new->right);
-} by {
-    execute();
-    simp();
 }
 
 resource callback_suite(augment: const struct rb_augment_callbacks*) {
@@ -120,17 +111,15 @@ void erase_augmented(struct node* node, struct node* parent,
     views callback_suite(augment);
     requires node != 0;
     requires parent != 0;
-    requires separate(memory(augment->propagate[0..1]), memory(*parent));
-    requires separate(memory(augment->copy[0..1]), memory(*parent));
-    requires separate(memory(augment->rotate[0..1]), memory(*parent));
+    requires separate(memory(augment->propagate), memory(*parent));
+    requires separate(memory(augment->copy), memory(*parent));
+    requires separate(memory(augment->rotate), memory(*parent));
     views parent->left;
     views parent->right;
     ensures parent->left == old(parent->left);
     ensures parent->right == old(parent->right);
 } by {
-    open(callback_suite(augment)) {
-        execute();
-        simp();
+    with(callback_suite(augment)) {
     }
 }
 
@@ -138,9 +127,9 @@ void erase_dummy(struct node* node, struct node* parent) {
     views dummy_callbacks.propagate;
     views dummy_callbacks.copy;
     views dummy_callbacks.rotate;
-    requires separate(memory(dummy_callbacks.propagate[0..1]), memory(*parent));
-    requires separate(memory(dummy_callbacks.copy[0..1]), memory(*parent));
-    requires separate(memory(dummy_callbacks.rotate[0..1]), memory(*parent));
+    requires separate(memory(dummy_callbacks.propagate), memory(*parent));
+    requires separate(memory(dummy_callbacks.copy), memory(*parent));
+    requires separate(memory(dummy_callbacks.rotate), memory(*parent));
     requires node != 0;
     requires parent != 0;
     views parent->left;
@@ -152,15 +141,13 @@ void erase_dummy(struct node* node, struct node* parent) {
     apply(dummy_copy_contract());
     apply(dummy_rotate_contract());
     fold(callback_suite(&dummy_callbacks));
-    execute();
-    simp();
 }
 
-theorem dummy_propagate_contract() { ensures Propagate(&dummy_propagate) by { unfold(Propagate); simp(); } }
+theorem dummy_propagate_contract() { ensures Propagate(&dummy_propagate) by { reveal(Propagate(&dummy_propagate)); close(); } }
 
-theorem dummy_copy_contract() { ensures Copy(&dummy_copy) by { unfold(Copy); simp(); } }
+theorem dummy_copy_contract() { ensures Copy(&dummy_copy) by { reveal(Copy(&dummy_copy)); close(); } }
 
-theorem dummy_rotate_contract() { ensures Rotate(&dummy_rotate) by { unfold(Rotate); simp(); } }
+theorem dummy_rotate_contract() { ensures Rotate(&dummy_rotate) by { reveal(Rotate(&dummy_rotate)); close(); } }
 ```
 
 ```expect

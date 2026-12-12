@@ -32,16 +32,17 @@ void release(struct root* root, struct node* replacement) {
     consumes incoming: cell(replacement);
     produces root->node;
     produces leaf: cell(root->node);
+    ensures defined(root->node);
     ensures root->node == replacement;
 } by {
     match state.shape {
-        Shape::Empty => { unfold(state); contradiction(0 == 1); },
+        Shape::Empty => { unfold(state); close(); },
         Shape::Node => {
             let { leaf: original } = unfold(state);
             unfold(incoming);
             step();
             let leaf = fold(cell(root->node), { tag: old(incoming.tag) });
-            execute(); simp();
+            step_until(function.exit); close();
         },
     }
 }
@@ -53,7 +54,6 @@ void caller(struct root* root, struct node* replacement) {
     ensures root->node == replacement;
 } by {
     let { leaf: leaf } = step(release, { state: state, incoming: incoming });
-    execute(); simp();
 }
 ```
 

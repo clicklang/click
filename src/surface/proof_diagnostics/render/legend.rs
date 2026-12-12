@@ -1,6 +1,9 @@
 //! Definitions for report-local labels, never additional proof evidence.
 use super::*;
-use crate::kernel::{CMemoryConstructionKind, CMemoryDerivation, CValue, PointerBlock};
+use crate::kernel::{AddressBase, MemoryConstructionKind, MemoryDerivation, ProgramValue};
+#[cfg(test)]
+use crate::kernel::{CompareRelation, MachineIntegerType};
+use crate::kernel::{OffsetTree, OffsetView};
 
 const MAX_ROUNDS: usize = 96;
 const MAX_LEGEND_BYTES: usize = 12 * 1024;
@@ -17,8 +20,8 @@ fn short(text: &str) -> String {
     }
 }
 
-impl SnapshotLabels {
-    pub(crate) fn immutable_pointer_name(&mut self, pointer: &Pointer, name: &str) {
+impl MemoryStateLabels {
+    pub(crate) fn immutable_pointer_name(&mut self, pointer: &Address, name: &str) {
         if self.pointer_sources.len() < 128 {
             self.pointer_sources
                 .entry(pointer.clone())
@@ -36,104 +39,136 @@ impl SnapshotLabels {
             .clone()
     }
 
-    fn legend_bits(&mut self, value: &Bitvector32Term) -> String {
-        match value {
-            Bitvector32Term::Constant(value) => value.to_string(),
-            Bitvector32Term::Int64Constant(value) => value.to_string(),
-            Bitvector32Term::UInt64Constant(value) => value.to_string(),
-            Bitvector32Term::Variable(variable) => {
-                if let Some((memory, address)) =
-                    crate::kernel::registered_load_for_variable(variable)
+    fn legend_bits(&mut self, value: &OldMachineTerm) -> String {
+        self.legend_word(MachineOperandView::Old(value))
+    }
+
+    fn legend_word(&mut self, word: MachineOperandView<'_>) -> String {
+        use crate::kernel::{MachineIntegerType as M, WrittenMachineLeaf as Leaf};
+        match word.written_leaf() {
+            Some(Leaf::Literal(M::Int32 | M::UInt32, bits)) => return (bits as u32).to_string(),
+            Some(Leaf::Literal(M::Int64, bits)) => return (bits as i64).to_string(),
+            Some(Leaf::Literal(M::UInt64, bits)) => return (bits as u64).to_string(),
+            Some(Leaf::Variable(variable)) => {
+                // A declared variable can share a number with a registered
+                // read. Its retained declaration still chooses the source name.
+                if matches!(word, MachineOperandView::Shared(_))
+                    && let Some(name) = self.source_name_for(variable)
                 {
+                    return name.to_owned();
+                }
+                if let Some((point, address)) =
+                    crate::kernel::registered_load_point_for_variable(&variable)
+                {
+                    let state = self
+                        .read_label(&point)
+                        .map_or_else(|| "state<untracked>".to_owned(), |n| format!("state#{n}"));
                     return format!(
-                        "read({}, address {})",
-                        self.snapshot_name(memory.memory()),
+                        "read({state}, address {})",
                         self.pointer_value_name(&address)
                     );
                 }
-                format!(
-                    "<{}; source binding unavailable>",
-                    self.legend_symbol(*variable)
-                )
-            }
-            Bitvector32Term::MemoryLoad(memory, address, kind) => format!(
-                "{}-byte read({}, address {})",
-                kind.byte_width(),
-                self.snapshot_name(memory.memory()),
-                self.pointer_value_name(address)
-            ),
-            _ => {
-                let mut renderer = Renderer {
-                    output: String::new(),
-                    nodes: 0,
-                    depth: 0,
-                    truncated: false,
-                    labels: self,
-                    bound_names: Vec::new(),
-                    trace_facts: true,
-                };
-                renderer.bitvector(value);
-                if renderer.truncated {
-                    renderer.output.push('…');
+                if let Some(name) = self.source_name_for(variable) {
+                    return name.to_owned();
                 }
-                renderer.output
+                return format!(
+                    "<{}; source binding unavailable>",
+                    self.legend_symbol(variable)
+                );
             }
+            _ => {}
         }
+        if let Some((point, address, kind)) = word.written_read_point() {
+            let state = self
+                .read_label(point)
+                .map_or_else(|| "state<untracked>".to_owned(), |n| format!("state#{n}"));
+            return format!(
+                "{}-byte read({state}, address {})",
+                kind.byte_width(),
+                self.pointer_value_name(&address)
+            );
+        }
+        self.render_legend_value(|renderer| renderer.bitvector_operand(word))
     }
 
-    fn legend_offset(&mut self, offset: &PointerOffsetTerm, depth: usize) -> String {
+    fn render_legend_value(&mut self, render: impl FnOnce(&mut Renderer<'_>)) -> String {
+        let mut renderer = Renderer {
+            output: String::new(),
+            nodes: 0,
+            depth: 0,
+            truncated: false,
+            labels: self,
+            bound_names: Vec::new(),
+            trace_facts: true,
+        };
+        render(&mut renderer);
+        if renderer.truncated {
+            renderer.output.push('…');
+        }
+        renderer.output
+    }
+
+    fn legend_offset(&mut self, offset: &AddressOffset, depth: usize) -> String {
         if depth == 0 {
             return "<offset depth limit>".into();
         }
-        match offset {
-            PointerOffsetTerm::Constant(bytes) => format!("{bytes} bytes"),
-            PointerOffsetTerm::Variable(variable) => {
+        match offset.view() {
+            OffsetView::Constant(bytes) => format!("{bytes} bytes"),
+            OffsetView::Variable(variable) => {
                 format!(
                     "({}) bytes",
-                    self.legend_bits(&Bitvector32Term::Variable(*variable))
+                    self.legend_bits(&OldMachineTerm::var(variable))
                 )
             }
-            PointerOffsetTerm::Add(left, right) => format!(
+            OffsetView::Add(left, right) => format!(
                 "({} + {})",
                 self.legend_offset(left, depth - 1),
                 self.legend_offset(right, depth - 1)
             ),
-            PointerOffsetTerm::Int32Scaled { value, byte_width } => {
-                format!("int32({}) * {byte_width} bytes", self.legend_bits(value))
+            OffsetView::Int32Scaled { index, byte_width } => {
+                format!(
+                    "int32({}) * {byte_width} bytes",
+                    self.legend_word(index.operand_view_preserving_casts())
+                )
             }
-            PointerOffsetTerm::Int64Scaled {
-                value,
+            OffsetView::Int64Scaled {
+                index,
                 byte_width,
                 unsigned,
             } => {
-                let kind = if *unsigned { "uint64" } else { "int64" };
-                format!("{kind}({}) * {byte_width} bytes", self.legend_bits(value))
+                let kind = if unsigned { "uint64" } else { "int64" };
+                format!(
+                    "{kind}({}) * {byte_width} bytes",
+                    self.legend_word(index.operand_view_preserving_casts())
+                )
             }
         }
     }
 
-    fn legend_pointer(&mut self, pointer: &Pointer) -> String {
-        if pointer == &Pointer::null() {
+    pub(super) fn legend_pointer(&mut self, pointer: &Address) -> String {
+        if pointer == &Address::null() {
             return "null pointer (0)".into();
         }
         if let Some(read) = pointer.as_loaded_value() {
-            let snapshot = self.snapshot_name(read.defining_memory.memory());
+            let retained_state = self.read_state_name(&read.point);
             let address = self.pointer_value_name(&read.defining_address);
             let displacement = self.legend_offset(&read.displacement, 4);
-            return format!("pointer read at {snapshot}, address {address}, plus {displacement}");
+            return format!(
+                "pointer read at {retained_state}, address {address}, plus {displacement}"
+            );
         }
-        if let Some(Bitvector32Term::MemoryLoad(memory, address, _)) =
-            crate::surface::proof_trace::pointer_definition(pointer)
+        if let Some(definition) = crate::surface::proof_trace::pointer_definition(pointer)
+            && let Some((point, address, _)) = definition.borrowed_read_descriptor()
         {
             return format!(
                 "pointer read at {}, address {}",
-                self.snapshot_name(memory.memory()),
-                self.pointer_value_name(&address)
+                self.read_state_name(point),
+                self.pointer_value_name(address)
             );
         }
         // A source alias may name this immutable value, but its recorded
-        // pure application explains which model and snapshots produced it.
-        if let PointerBlock::PureFunctionApplication(application) = &pointer.block {
+        // pure application explains which model and states produced it.
+        if let AddressBase::PureFunctionApplication(application) = &pointer.base {
             let mut renderer = Renderer {
                 output: String::new(),
                 nodes: 0,
@@ -155,22 +190,28 @@ impl SnapshotLabels {
         }
         // A temporary holding a callback is a source alias, not its definition.
         // Keep the function target or symbolic identity visible in the legend.
-        match &pointer.block {
-            PointerBlock::Concrete(name) if PointerBlock::is_global_name(name) => {
+        match &pointer.base {
+            AddressBase::Concrete(name) if AddressBase::is_global_name(name) => {
                 return format!(
                     "object `{}` + {}",
                     short(name),
                     self.legend_offset(&pointer.offset, 4)
                 );
             }
-            PointerBlock::Function(name) => {
+            block @ AddressBase::StaticObject { .. } => {
+                return format!(
+                    "object `{block}` + {}",
+                    self.legend_offset(&pointer.offset, 4)
+                );
+            }
+            AddressBase::Function(name) => {
                 return format!(
                     "function `{}` + {}",
                     short(name),
                     self.legend_offset(&pointer.offset, 4)
                 );
             }
-            PointerBlock::FunctionSymbolic(variable) => {
+            AddressBase::FunctionSymbolic(variable) => {
                 let symbol = self.legend_symbol(*variable);
                 return format!(
                     "symbolic function address {symbol} + {}",
@@ -182,73 +223,83 @@ impl SnapshotLabels {
         if let Some(name) = self.pointer_sources.get(pointer) {
             return name.clone();
         }
-        // A field of a named pointer: `g + 16 bytes`, not the named pointer's
-        // own construction spelled out with an anonymous symbol.
-        if let PointerOffsetTerm::Add(left, right) = &pointer.offset {
+        if let Some(name) = self.state_pointer_name(pointer) {
+            return name.to_string();
+        }
+        // A displacement from a named pointer keeps that pointer's complete
+        // address, including a symbolic base offset such as a parameter's.
+        if let OffsetView::Add(left, right) = pointer.offset.view() {
             for (stem, shift) in [(left, right), (right, left)] {
-                let PointerOffsetTerm::Constant(bytes) = shift.as_ref() else {
-                    continue;
-                };
-                let stem = Pointer {
-                    block: pointer.block.clone(),
-                    offset: stem.as_ref().clone(),
-                };
-                if let Some(name) = self.pointer_sources.get(&stem) {
-                    return format!("{name} + {bytes} bytes");
+                let stem = pointer.with_offset(stem.clone());
+                if let Some(name) = self
+                    .pointer_sources
+                    .get(&stem)
+                    .or_else(|| self.recorded_pointers.get(&stem))
+                    .cloned()
+                {
+                    return format!("{name} + {}", self.legend_offset(shift, 4));
                 }
             }
         }
-        let base = Pointer {
-            block: pointer.block.clone(),
-            offset: PointerOffsetTerm::Constant(0),
-        };
+        let base = pointer.with_offset(AddressOffset::constant(0));
         let base_name = if let Some(name) = self.pointer_sources.get(&base) {
             name.clone()
         } else {
-            match &pointer.block {
-                PointerBlock::Concrete(name) => format!("object `{}`", short(name)),
-                PointerBlock::Symbolic(variable) | PointerBlock::ExternalObject(variable) => {
+            match &pointer.base {
+                AddressBase::Concrete(name) => format!("object `{}`", short(name)),
+                block @ (AddressBase::AutomaticLocal { .. }
+                | AddressBase::ReferenceCarrier { .. }
+                | AddressBase::StaticObject { .. }) => format!("object `{block}`"),
+                AddressBase::Symbolic(variable) | AddressBase::ExternalObject(variable) => {
                     format!(
                         "<{}; source binding unavailable>",
                         self.legend_symbol(*variable)
                     )
                 }
-                PointerBlock::ExternalArgument => "external argument address base".into(),
-                PointerBlock::Heap(_) => "<heap allocation; source origin unavailable>".into(),
-                PointerBlock::Function(name) => format!("function `{}`", short(name)),
+                AddressBase::ExternalArgument => "external argument address base".into(),
+                AddressBase::Heap(_) => "<heap allocation; source origin unavailable>".into(),
+                AddressBase::Function(name) => format!("function `{}`", short(name)),
                 _ => "<pointer base; source origin unavailable>".into(),
             }
         };
         format!("{base_name} + {}", self.legend_offset(&pointer.offset, 4))
     }
 
-    fn legend_value(&mut self, value: &CValue) -> String {
-        match value {
-            CValue::Pointer(pointer) => self.pointer_value_name(pointer.pointer()),
-            CValue::Int32(bits)
-            | CValue::UInt32(bits)
-            | CValue::Int64(bits)
-            | CValue::UInt64(bits) => self.legend_bits(bits),
-            _ => {
-                let mut renderer = Renderer {
-                    output: String::new(),
-                    nodes: 0,
-                    depth: 0,
-                    truncated: false,
-                    labels: self,
-                    bound_names: Vec::new(),
-                    trace_facts: true,
-                };
-                renderer.cvalue(value);
-                if renderer.truncated {
-                    renderer.output.push('…');
-                }
-                renderer.output
-            }
+    fn legend_transform_argument(
+        &mut self,
+        operation: &str,
+        value: &crate::kernel::ExecutionValue,
+    ) -> String {
+        let Some((format, word)) = value.written_machine() else {
+            return self.legend_value(&value.native());
+        };
+        // A scalar substitution spells its replacement as a word even at a
+        // narrow observation type. Other transforms display the carrier.
+        if operation == "substitute scalar variable" || matches!(format.format().bits(), 32 | 64) {
+            self.legend_word(word)
+        } else {
+            self.render_legend_value(|renderer| {
+                renderer.push(format.name());
+                renderer.push("(");
+                renderer.bitvector_operand(word);
+                renderer.push(")");
+            })
         }
     }
 
-    fn legend_ranges(&mut self, ranges: &[crate::kernel::CMemoryRange]) -> String {
+    fn legend_value(&mut self, value: &ProgramValue) -> String {
+        if let ProgramValue::Pointer(pointer) = value {
+            self.pointer_value_name(pointer.address())
+        } else if let Some((format, word)) = value.written_integer_operand()
+            && matches!(format.format().bits(), 32 | 64)
+        {
+            self.legend_word(word)
+        } else {
+            self.render_legend_value(|renderer| renderer.cvalue(value))
+        }
+    }
+
+    fn legend_ranges(&mut self, ranges: &[crate::kernel::MemoryRange]) -> String {
         let mut renderer = Renderer {
             output: String::new(),
             nodes: 0,
@@ -266,7 +317,7 @@ impl SnapshotLabels {
             if index > 0 {
                 renderer.push(", ");
             }
-            renderer.resource(&crate::kernel::CResource::Memory(range.clone()));
+            renderer.resource(&crate::kernel::Resource::Memory(range.clone()));
         }
         renderer.push("]");
         if renderer.truncated {
@@ -278,7 +329,7 @@ impl SnapshotLabels {
     fn legend_kept_frame(
         &mut self,
         ranges: &crate::kernel::ResourceContext,
-        premises: &[(ConditionTerm, bool)],
+        premises: &[(impl Clone + Into<StoredConditionTerm>, bool)],
     ) -> String {
         const LIMIT: usize = 128;
         let (count, facts) = ranges.diagnostic_facts(LIMIT);
@@ -297,7 +348,7 @@ impl SnapshotLabels {
             .take(LIMIT)
             .map(|(condition, value)| {
                 render_proposition_labeled(
-                    &Proposition::ConditionIs(condition.clone(), *value),
+                    &Proposition::condition_is(condition.clone(), *value),
                     self,
                 )
             })
@@ -312,7 +363,7 @@ impl SnapshotLabels {
         description
     }
 
-    fn legend_snapshot(&mut self, memory: &CMemory) -> String {
+    fn legend_state(&mut self, memory: &SymbolicMemory) -> String {
         let point = self
             .source_memories
             .iter()
@@ -320,14 +371,18 @@ impl SnapshotLabels {
                 point != "current" && (known.same_storage_roots(memory) || known == memory)
             })
             .map(|(_, point, _)| format!("recorded at {}; ", short(point)))
+            .or_else(|| {
+                self.recorded_memory_point(memory)
+                    .map(|point| format!("program bytes recorded at {}; ", short(&point)))
+            })
             .unwrap_or_default();
         // Labels denote memory contents, so a reconstruction equal to its
         // input gets the input's explanation. Otherwise structural label
-        // reuse could produce "snapshot#1 derived from snapshot#1".
+        // reuse could produce "state#1 derived from state#1".
         // This bounded walk happens only while printing, never during checking.
         let mut described = memory;
         for _ in 0..MAX_ROUNDS {
-            let Some(CMemoryConstructionKind::Transform { sources, .. }) =
+            let Some(MemoryConstructionKind::Transform { sources, .. }) =
                 described.diagnostic_construction()
             else {
                 break;
@@ -337,7 +392,7 @@ impl SnapshotLabels {
             };
             described = source;
         }
-        if let Some(CMemoryConstructionKind::Transform { sources, .. }) =
+        if let Some(MemoryConstructionKind::Transform { sources, .. }) =
             described.diagnostic_construction()
             && sources.iter().any(|source| source == described)
         {
@@ -345,20 +400,20 @@ impl SnapshotLabels {
         }
         let memory = described;
         let edge = match memory.diagnostic_construction() {
-            Some(CMemoryConstructionKind::Transition(edge)) => edge.clone(),
-            Some(CMemoryConstructionKind::Transform {
+            Some(MemoryConstructionKind::Transition(edge)) => edge.clone(),
+            Some(MemoryConstructionKind::Transform {
                 operation,
                 sources,
                 arguments,
             }) => {
                 let bases = sources
                     .iter()
-                    .map(|source| self.snapshot_name(source))
+                    .map(|source| self.memory_state_name(source))
                     .collect::<Vec<_>>()
                     .join(", ");
                 let args = arguments
                     .iter()
-                    .map(|value| self.legend_value(value))
+                    .map(|value| self.legend_transform_argument(operation, value))
                     .collect::<Vec<_>>()
                     .join(", ");
                 return format!("{point}{operation}({args}), based on {bases}");
@@ -367,35 +422,52 @@ impl SnapshotLabels {
                 return format!("{point}initial empty memory");
             }
             None => {
-                let shared = crate::kernel::intern_c_memory_ref(memory);
+                let shared = crate::kernel::intern_memory_ref(memory);
                 let Some(edge) = shared.derivation() else {
                     return format!(
-                        "{point}INTERNAL ERROR: snapshot constructor did not record its origin"
+                        "{point}INTERNAL ERROR: state constructor did not record its origin (report this as a bug and include this trace)"
                     );
                 };
                 edge
             }
         };
-        let base = self.snapshot_name(edge.base().memory());
+        let base = self.memory_state_name(edge.base().memory());
         let operation = match edge.as_ref() {
-            CMemoryDerivation::Store { pointer, value, .. } => {
+            MemoryDerivation::Store { pointer, value, .. } => {
                 let address = self.pointer_value_name(pointer);
-                let value = self.legend_value(value);
+                let value = match value.value().written_machine() {
+                    Some((format, word)) if matches!(format.format().bits(), 32 | 64) => {
+                        self.legend_word(word)
+                    }
+                    Some((format, word)) => self.render_legend_value(|renderer| {
+                        renderer.push(format.name());
+                        renderer.push("(");
+                        renderer.bitvector_operand(word);
+                        renderer.push(")");
+                    }),
+                    None => self.legend_value(value.native()),
+                };
                 format!("store {value} at address {address}")
             }
-            CMemoryDerivation::BranchJoin { incoming, .. } => {
+            MemoryDerivation::RepresentationWrite { pointer, bytes, .. } => {
+                let address = self.pointer_value_name(pointer);
+                format!(
+                    "write a bit-field representation at address {address} spanning {bytes} bytes"
+                )
+            }
+            MemoryDerivation::BranchJoin { incoming, .. } => {
                 let inputs = incoming
                     .iter()
-                    .map(|memory| self.snapshot_name(memory.memory()))
+                    .map(|memory| self.memory_state_name(memory.memory()))
                     .collect::<Vec<_>>()
                     .join(", ");
                 format!("join branch memories ({inputs})")
             }
-            CMemoryDerivation::CellObserved { .. } => "cache an observed cell".to_owned(),
-            CMemoryDerivation::CellsForgotten { .. } => {
+            MemoryDerivation::CellObserved { .. } => "cache an observed cell".to_owned(),
+            MemoryDerivation::CellsForgotten { .. } => {
                 "cached cells forgotten (not a program write)".into()
             }
-            CMemoryDerivation::CallHavoc {
+            MemoryDerivation::CallHavoc {
                 mutable_ranges,
                 kept_by_caller,
                 ..
@@ -413,43 +485,27 @@ impl SnapshotLabels {
                 }
                 description
             }
-            CMemoryDerivation::LoopHavoc { mutable_ranges, .. } => match mutable_ranges {
+            MemoryDerivation::LoopHavoc { mutable_ranges, .. } => match mutable_ranges {
                 Some(ranges) => format!("loop effect: may write {}", self.legend_ranges(ranges)),
                 None => "loop effect: unknown write footprint".into(),
             },
-            CMemoryDerivation::BlockDeclared { block, .. } => {
-                let address = self.pointer_value_name(&Pointer {
-                    block: block.clone(),
-                    offset: PointerOffsetTerm::Constant(0),
-                });
+            MemoryDerivation::BlockDeclared { block, .. } => {
+                let address = self
+                    .pointer_value_name(&Address::new(block.clone(), AddressOffset::constant(0)));
                 format!("declare block at {address}")
             }
-            CMemoryDerivation::LocalLifetimeEnded { block, .. } => {
-                let address = self.pointer_value_name(&Pointer {
-                    block: block.clone(),
-                    offset: PointerOffsetTerm::Constant(0),
-                });
+            MemoryDerivation::LocalLifetimeEnded { block, .. } => {
+                let address = self
+                    .pointer_value_name(&Address::new(block.clone(), AddressOffset::constant(0)));
                 format!("end local lifetime at {address}")
             }
-            CMemoryDerivation::HeapAllocated { block, bytes, .. } => {
-                let address = self.pointer_value_name(&Pointer {
-                    block: block.clone(),
-                    offset: PointerOffsetTerm::Constant(0),
-                });
+            MemoryDerivation::HeapAllocated { block, bytes, .. } => {
+                let address = self
+                    .pointer_value_name(&Address::new(block.clone(), AddressOffset::constant(0)));
                 let bytes = self.legend_bits(bytes);
                 format!("allocate {bytes} bytes at {address}")
             }
-            CMemoryDerivation::HeapAllocationPending {
-                allocation_base,
-                bytes,
-                ..
-            }
-            | CMemoryDerivation::ContractAllocationRetired {
-                allocation_base,
-                bytes,
-                ..
-            }
-            | CMemoryDerivation::HeapFreed {
+            MemoryDerivation::HeapAllocationPending {
                 allocation_base,
                 bytes,
                 ..
@@ -458,26 +514,37 @@ impl SnapshotLabels {
                 let bytes = self.legend_bits(bytes);
                 format!("{}({address}, {bytes} bytes)", edge.kind_name())
             }
-            CMemoryDerivation::ObjectInitializationRecorded { pointer, bytes, .. } => {
+            MemoryDerivation::ContractAllocationRetired {
+                allocation_base,
+                bytes,
+                ..
+            }
+            | MemoryDerivation::HeapFreed {
+                allocation_base,
+                bytes,
+                ..
+            } => {
+                let address = self.pointer_value_name(allocation_base);
+                let bytes = self.legend_bits(bytes.bytes());
+                format!("{}({address}, {bytes} bytes)", edge.kind_name())
+            }
+            MemoryDerivation::ObjectInitializationRecorded { pointer, bytes, .. } => {
                 let address = self.pointer_value_name(pointer);
                 format!("record {bytes} initialized bytes at {address}")
             }
-            CMemoryDerivation::HeapAllocationFailed { .. } => "resolve failed allocation".into(),
-            CMemoryDerivation::ContractAllocationClaimsChanged { .. } => {
+            MemoryDerivation::HeapAllocationFailed { .. } => "resolve failed allocation".into(),
+            MemoryDerivation::ContractAllocationClaimsChanged { .. } => {
                 "update contract allocation claims".into()
             }
-            CMemoryDerivation::CellsSeeded { run, .. } => {
+            MemoryDerivation::CellsSeeded { run, .. } => {
                 let address = self.pointer_value_name(run.base());
-                let source = if run.source() == edge.base() {
-                    "base".to_owned()
-                } else {
-                    self.snapshot_name(run.source())
+                let source = match run.source() {
+                    Some(source) if &source == edge.base() => "base".to_owned(),
+                    Some(source) => self.memory_state_name(&source),
+                    None => String::new(),
                 };
                 let mode = match run.value_mode() {
                     crate::kernel::RunValueMode::Load => format!("reads from {source}"),
-                    crate::kernel::RunValueMode::SymbolicStorage => {
-                        format!("symbolic storage from {source}")
-                    }
                     crate::kernel::RunValueMode::Copy { source_base } => format!(
                         "copy from {source} at {}",
                         self.pointer_value_name(source_base)
@@ -522,8 +589,8 @@ impl SnapshotLabels {
         }
         let mut output =
             String::from("\n\n  label definitions (recorded constructions, not additional facts):");
-        if self.memories.len() > MAX_SNAPSHOT_LABELS {
-            output.push_str("\n    Beyond the first 32 snapshots, labels reuse retained identities only; separately constructed equal memories may have different labels.");
+        if self.memories.len() > MAX_MEMORY_STATE_LABELS {
+            output.push_str("\n    Beyond the first 32 retained_states, labels reuse retained identities only; separately constructed equal memories may have different labels.");
         }
         let (mut pointer_index, mut memory_index) = (1, 0);
         for _ in 0..MAX_ROUNDS {
@@ -533,7 +600,26 @@ impl SnapshotLabels {
                 .iter()
                 .find_map(|(pointer, index)| (*index == pointer_index).then(|| pointer.clone()))
             {
-                let definition = self.legend_pointer(&pointer);
+                let mut definition = self.legend_pointer(&pointer);
+                // Lead with the value's exact Click spelling, `old(b[0])`, so
+                // a reader need not follow the construction's own labels. A
+                // pure call's result is already spelled as that call: a source
+                // alias would hide which model produced it.
+                let pure_call = matches!(pointer.base, AddressBase::PureFunctionApplication(_));
+                if !pure_call
+                    && let Some(spelled) =
+                        super::surface::exact_pointer(&pointer, self).filter(|text| {
+                            // A label or an unnamed binding's placeholder,
+                            // `<return storage>`, is not a Click spelling.
+                            text.len() <= 300
+                                && !text.contains('#')
+                                && !text.contains('…')
+                                && !text.contains("<return storage>")
+                                && *text != definition
+                        })
+                {
+                    definition = format!("{spelled}; {definition}");
+                }
                 output.push_str(&format!(
                     "\n    value#{pointer_index} = {}",
                     short(&definition)
@@ -542,9 +628,18 @@ impl SnapshotLabels {
                 added = true;
             }
             if let Some(memory) = self.memories.get(memory_index).cloned() {
-                let definition = self.legend_snapshot(&memory);
+                let definition = match self.read_label_note(memory_index + 1) {
+                    Some(ReadLabelNote {
+                        same_memory_as: Some(base),
+                        reads,
+                    }) => format!("the memory of state#{base}; {reads}"),
+                    Some(ReadLabelNote { reads, .. }) => {
+                        format!("{}; {reads}", self.legend_state(&memory))
+                    }
+                    None => self.legend_state(&memory),
+                };
                 output.push_str(&format!(
-                    "\n    snapshot#{} = {}",
+                    "\n    state#{} = {}",
                     memory_index + 1,
                     definition
                 ));
@@ -567,18 +662,91 @@ impl SnapshotLabels {
 mod tests {
     use super::*;
 
-    fn pure_pointer(name: &str, arguments: Vec<PureFunctionArgument>, bytes: i64) -> Pointer {
-        Pointer {
-            block: PointerBlock::PureFunctionApplication(
-                crate::kernel::SharedPureApplication::intern(name.into(), arguments),
+    fn pure_pointer(name: &str, arguments: Vec<PureFunctionArgument>, bytes: i64) -> Address {
+        Address::new(
+            AddressBase::PureFunctionApplication(crate::kernel::SharedPureApplication::intern(
+                name.into(),
+                arguments,
+            )),
+            AddressOffset::constant(bytes),
+        )
+    }
+
+    #[test]
+    fn pointer_legend_keeps_named_bases_and_symbolic_displacements() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let base = Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(986_420)), 1),
+        );
+        let index = OldMachineTerm::var(Variable(986_421));
+        for (offset, expected) in [
+            (AddressOffset::constant(16), "16 bytes"),
+            (AddressOffset::variable(Variable(986_421)), "(d) bytes"),
+            (
+                AddressOffset::scaled_int32_node(index.clone(), 4),
+                "int32(d) * 4 bytes",
             ),
-            offset: PointerOffsetTerm::Constant(bytes),
+            (
+                AddressOffset::scaled_int64_node(index.clone(), 8, false),
+                "int64(d) * 8 bytes",
+            ),
+            (
+                AddressOffset::scaled_int64_node(index, 1, true),
+                "uint64(d) * 1 bytes",
+            ),
+        ] {
+            for (left, right) in [
+                (base.offset.clone(), offset.clone()),
+                (offset.clone(), base.offset.clone()),
+            ] {
+                let pointer = base.with_offset(AddressOffset::raw_add(left, right));
+                let mut labels = MemoryStateLabels::default();
+                labels.immutable_pointer_name(&base, "b");
+                labels.source_name(Variable(986_421), "d".into());
+                labels.pointer_value_name(&pointer);
+                let text = labels.trace_legend();
+                assert!(
+                    text.contains(&format!("value#1 = b + {expected}")),
+                    "{text}"
+                );
+                assert!(!text.contains("source binding unavailable"), "{text}");
+            }
         }
     }
 
     #[test]
+    fn pointer_legend_keeps_recorded_names_separate_from_current_values() {
+        let before = Address::new(
+            AddressBase::Symbolic(Variable(986_422)),
+            AddressOffset::constant(0),
+        );
+        let current = before.with_offset(AddressOffset::constant(4));
+        let shifted = before.with_offset(AddressOffset::raw_add(
+            AddressOffset::constant(0),
+            AddressOffset::variable(Variable(986_423)),
+        ));
+        let mut labels = MemoryStateLabels::default();
+        labels.immutable_pointer_name(&current, "v");
+        labels.fallback_pointer_name(&before, "at(before, v)".into());
+        labels.source_name(Variable(986_423), "d".into());
+        for pointer in [&before, &current, &shifted] {
+            labels.pointer_value_name(pointer);
+        }
+        let text = labels.trace_legend();
+        assert!(text.contains("value#1 = at(before, v)\n"), "{text}");
+        assert!(text.contains("value#2 = v\n"), "{text}");
+        assert!(
+            text.contains("value#3 = at(before, v) + (d) bytes"),
+            "{text}"
+        );
+        assert!(!text.contains("source binding unavailable"), "{text}");
+        assert_eq!(text, labels.trace_legend());
+    }
+
+    #[test]
     fn pure_pointer_legend_distinguishes_typed_model_arguments_and_offsets() {
-        let mut labels = SnapshotLabels::default();
+        let mut labels = MemoryStateLabels::default();
         for (id, name) in [(986_410, "left"), (986_411, "right")] {
             labels.source_name(Variable(id), name.into());
             let model = AlgebraicTerm {
@@ -586,7 +754,7 @@ mod tests {
                 node: AlgebraicTermNode::Variable(Variable(id)),
             };
             let pointer =
-                pure_pointer("identity", vec![PureFunctionArgument::Algebraic(model)], 16);
+                pure_pointer("identity", vec![PureFunctionArgument::algebraic(model)], 16);
             labels.immutable_pointer_name(&pointer, "cached_child");
             labels.pointer_value_name(&pointer);
         }
@@ -604,37 +772,35 @@ mod tests {
     }
 
     #[test]
-    fn pure_pointer_legend_preserves_argument_snapshots_and_nested_pointer_labels() {
-        let base = Pointer {
-            block: "local:p".into(),
-            offset: PointerOffsetTerm::Constant(0),
-        };
-        let before = CMemory::new();
-        let after = before
-            .clone()
-            .store(base.clone(), CValue::Int32(7u32.into()));
-        let mut labels = SnapshotLabels::default();
+    fn pure_pointer_legend_preserves_argument_states_and_nested_pointer_labels() {
+        let base = Address::new("local:p".into(), AddressOffset::constant(0));
+        let before = SymbolicMemory::new();
+        let after = before.clone().store(
+            base.clone(),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
+        );
+        let mut labels = MemoryStateLabels::default();
         for memory in [before, after] {
             labels.pointer_value_name(&pure_pointer(
                 "select",
                 vec![PureFunctionArgument::ArrayRef {
-                    memory,
-                    pointer: CValue::Pointer(crate::kernel::CPointerValue::new(
+                    point: Some(crate::kernel::ProgramPoint::of_memory(&memory)),
+                    pointer: ProgramValue::Pointer(crate::kernel::Pointer::new(
                         base.clone(),
-                        crate::kernel::CType::Int32Pointer,
+                        crate::kernel::ProgramType::Int32Pointer,
                     )),
-                    element_type: crate::kernel::CType::Int32,
+                    element_type: crate::kernel::ProgramType::Int32,
                 }],
                 0,
             ));
         }
         let text = labels.trace_legend();
         assert!(
-            text.contains("select(array-ref<int32>(snapshot#1, ptr<int32*>(value#3)))"),
+            text.contains("select(array-ref<int32>(state#1, ptr<int32*>(value#3)))"),
             "{text}"
         );
         assert!(
-            text.contains("select(array-ref<int32>(snapshot#2, ptr<int32*>(value#3)))"),
+            text.contains("select(array-ref<int32>(state#2, ptr<int32*>(value#3)))"),
             "{text}"
         );
         assert!(
@@ -647,36 +813,32 @@ mod tests {
 
     #[test]
     fn equal_content_reconstruction_has_a_definition_not_a_self_reference() {
-        let pointer = Pointer {
-            block: "local:unchanged".into(),
-            offset: PointerOffsetTerm::Constant(0),
-        };
-        let memory = CMemory::new()
+        let pointer = Address::new("local:unchanged".into(), AddressOffset::constant(0));
+        let memory = SymbolicMemory::new()
             .with_uninitialized_object(pointer.clone(), 4)
             .with_uninitialized_object(pointer, 4);
-        let mut labels = SnapshotLabels::default();
-        labels.snapshot_name(&memory);
+        let mut labels = MemoryStateLabels::default();
+        labels.memory_state_name(&memory);
         let text = labels.trace_legend();
-        assert!(text.contains("based on snapshot#2"), "{text}");
-        assert!(!text.contains("based on snapshot#1"), "{text}");
+        assert!(text.contains("based on state#2"), "{text}");
+        assert!(!text.contains("based on state#1"), "{text}");
         assert!(text.contains("initial empty memory"), "{text}");
     }
 
     #[test]
-    fn snapshot_origin_survives_thread_and_arena_changes() {
+    fn state_origin_survives_thread_and_arena_changes() {
         let memory = std::thread::spawn(|| {
-            CMemory::new().with_block("local:origin-test", 4).store(
-                Pointer {
-                    block: "local:origin-test".into(),
-                    offset: PointerOffsetTerm::Constant(0),
-                },
-                CValue::Int32(Bitvector32Term::Constant(9)),
-            )
+            SymbolicMemory::new()
+                .with_block("local:origin-test", 4)
+                .store(
+                    Address::new("local:origin-test".into(), AddressOffset::constant(0)),
+                    crate::kernel::test_terms::int32_literal_value(9),
+                )
         })
         .join()
         .unwrap();
-        let mut labels = SnapshotLabels::default();
-        labels.snapshot_name(&memory);
+        let mut labels = MemoryStateLabels::default();
+        labels.memory_state_name(&memory);
         let text = labels.trace_legend();
         assert!(text.contains("store 9 at address"), "{text}");
         assert!(text.contains("declare block at"), "{text}");
@@ -686,9 +848,9 @@ mod tests {
 
     #[test]
     fn proof_entry_construction_is_not_an_unknown_root() {
-        let memory = CMemory::new().with_uninitialized_block("local:object", 8);
-        let mut labels = SnapshotLabels::default();
-        labels.snapshot_name(&memory);
+        let memory = SymbolicMemory::new().with_uninitialized_block("local:object", 8);
+        let mut labels = MemoryStateLabels::default();
+        labels.memory_state_name(&memory);
         let text = labels.trace_legend();
         assert!(text.contains("mark uninitialized object"), "{text}");
         assert!(text.contains("declare uninitialized block"), "{text}");
@@ -698,34 +860,79 @@ mod tests {
 
     #[test]
     fn legend_defines_loaded_address_and_displacement_recursively() {
-        let memory = crate::kernel::intern_c_memory(CMemory::new());
-        let base = Pointer::symbolic(Variable(986_401));
-        let mut loaded = Pointer::loaded_value(&memory, &base);
-        loaded.offset = PointerOffsetTerm::Constant(16);
-        let mut labels = SnapshotLabels::default();
+        let memory = crate::kernel::intern_memory(SymbolicMemory::new());
+        let base = Address::symbolic(Variable(986_401));
+        let mut loaded = Address::loaded_value(&memory, &base);
+        loaded.set_offset(AddressOffset::constant(16));
+        let mut labels = MemoryStateLabels::default();
         labels.immutable_pointer_name(&base, "zid");
         assert_eq!(labels.pointer_value_name(&loaded), "value#1");
         let text = labels.trace_legend();
         assert!(
-            text.contains("value#1 = pointer read at snapshot#1, address value#2, plus 16 bytes"),
+            text.contains("value#1 = pointer read at state#1, address value#2, plus 16 bytes"),
             "{text}"
         );
         assert!(text.contains("value#2 = zid"), "{text}");
-        assert!(text.contains("snapshot#1 = initial empty memory"), "{text}");
+        assert!(text.contains("state#1 = initial empty memory"), "{text}");
         assert_eq!(text, labels.trace_legend());
     }
 
     #[test]
+    fn substitution_legend_distinguishes_a_declared_replacement_from_its_registered_read() {
+        use crate::kernel::{
+            ExecutionValue, KernelTerm, KernelTermExport, KernelType, ProgramPoint,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::symbolic(Variable(1_099_856));
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new());
+        let format = MachineIntegerType::UInt8;
+        let kind = LoadKind::of_type(format.program_type()).unwrap();
+        let variable = crate::kernel::load_variable_for_cell_with_origin(
+            &point,
+            &cell,
+            kind,
+            kind.byte_width(),
+            &point,
+        );
+        let declared = ExecutionValue::Shared(KernelTerm::variable(
+            KernelType::Program(format.program_type()),
+            variable,
+        ));
+        let read = ExecutionValue::Shared(KernelTerm::shared_scalar_read_descriptor(
+            format,
+            &point,
+            cell.shared(),
+            kind,
+        ));
+        let mut labels = MemoryStateLabels::default();
+        labels.source_name(variable, "replacement".into());
+        let exports = KernelTermExport::machine_export_count();
+        let operation = "substitute scalar variable";
+        assert_eq!(
+            labels.legend_transform_argument(operation, &declared),
+            "replacement"
+        );
+        assert!(
+            labels
+                .legend_transform_argument(operation, &read)
+                .starts_with("1-byte read(")
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
     fn legend_shows_recorded_store_and_its_base() {
-        let address = Pointer::symbolic(Variable(986_402));
-        let memory =
-            CMemory::new().store(address.clone(), CValue::Int32(Bitvector32Term::Constant(7)));
-        let mut labels = SnapshotLabels::default();
+        let address = Address::symbolic(Variable(986_402));
+        let memory = SymbolicMemory::new().store(
+            address.clone(),
+            crate::kernel::test_terms::int32_literal_value(7),
+        );
+        let mut labels = MemoryStateLabels::default();
         labels.immutable_pointer_name(&address, "p");
-        labels.snapshot_name(&memory);
+        labels.memory_state_name(&memory);
         let text = labels.trace_legend();
         assert!(
-            text.contains("store 7 at address value#1, based on snapshot#2"),
+            text.contains("store 7 at address value#1, based on state#2"),
             "{text}"
         );
         assert!(text.contains("value#1 = p"), "{text}");
@@ -733,27 +940,29 @@ mod tests {
 
     #[test]
     fn retained_frame_shows_ranges_and_placement_premises_without_shortening() {
-        let pointer = Pointer::symbolic(Variable(986_405));
+        let pointer = Address::symbolic(Variable(986_405));
         let ranges =
             crate::kernel::ResourceContext::new().unchecked_with_facts((0..12).map(|index| {
-                CResourceFact::own(CResource::Memory(
-                    crate::kernel::CMemoryRange::new_with_element_width(
+                ResourceFact::own(Resource::Memory(
+                    crate::kernel::MemoryRange::new_with_element_width(
                         pointer.clone(),
-                        Bitvector32Term::Constant(index),
-                        Bitvector32Term::Constant(index + 1),
+                        OldMachineTerm::constant(index),
+                        OldMachineTerm::constant(index + 1),
                         8,
                     ),
                 ))
             }));
-        let condition = ConditionTerm::Bitvector32Equal(
-            Box::new(Bitvector32Term::Constant(7)),
-            Box::new(Bitvector32Term::Constant(7)),
+        let condition = StoredConditionTerm::written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [&OldMachineTerm::constant(7), &OldMachineTerm::constant(7)]
+                .map(MachineOperandView::Old),
         );
-        let premises = vec![(condition.clone(), true)];
-        let mut labels = SnapshotLabels::default();
+        let premises = [(condition.clone(), true)];
+        let mut labels = MemoryStateLabels::default();
         labels.immutable_pointer_name(&pointer, "node");
         let expected =
-            render_proposition_labeled(&Proposition::ConditionIs(condition, true), &mut labels);
+            render_proposition_labeled(&Proposition::condition_is(condition, true), &mut labels);
         let text = labels.legend_kept_frame(&ranges, &premises);
         assert!(text.len() > 300, "{text}");
         assert!(text.contains("Int32:11..12"), "{text}");
@@ -762,7 +971,7 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("display limit"), "{text}");
-        let many = vec![(ConditionTerm::Constant(true), true); 129];
+        let many = vec![premises[0].clone(); 129];
         let text = labels.legend_kept_frame(&ranges, &many);
         assert!(
             text.contains("1 more premises (call frame display limit)"),
@@ -772,33 +981,35 @@ mod tests {
 
     #[test]
     fn legend_names_only_matching_recorded_memories() {
-        let memory = CMemory::new().with_block("legend_recorded", 8);
-        let mut labels = SnapshotLabels::default();
-        let naming = std::sync::Arc::new((Vec::new(), Vec::new()));
-        labels
-            .source_memories
-            .push((CMemory::new(), "unrelated_point".into(), naming.clone()));
+        let memory = SymbolicMemory::new().with_block("legend_recorded", 8);
+        let mut labels = MemoryStateLabels::default();
+        let naming = StateNaming::ready(std::sync::Arc::new((Vec::new(), Vec::new())));
+        labels.source_memories.push((
+            SymbolicMemory::new(),
+            "unrelated_point".into(),
+            naming.clone(),
+        ));
         labels
             .source_memories
             .push((memory.clone(), "before_rotation".into(), naming));
-        labels.snapshot_name(&memory);
+        labels.memory_state_name(&memory);
         let text = labels.trace_legend();
         assert!(
-            text.contains("snapshot#1 = recorded at before_rotation;"),
+            text.contains("state#1 = recorded at before_rotation;"),
             "{text}"
         );
         assert!(
-            !text.contains("snapshot#1 = recorded at unrelated_point;"),
+            !text.contains("state#1 = recorded at unrelated_point;"),
             "{text}"
         );
     }
 
     #[test]
     fn legend_does_not_collapse_unknown_bases_or_use_mutable_names() {
-        let mut labels = SnapshotLabels::default();
+        let mut labels = MemoryStateLabels::default();
         for id in [986_403, 986_404] {
             labels.source_name(Variable(id), "sibling".into());
-            labels.pointer_value_name(&Pointer::symbolic(Variable(id)));
+            labels.pointer_value_name(&Address::symbolic(Variable(id)));
         }
         let text = labels.trace_legend();
         assert!(text.contains("symbol A"), "{text}");
@@ -808,9 +1019,9 @@ mod tests {
 
     #[test]
     fn legend_bounds_recursive_output_and_preserves_complete_trace() {
-        let mut labels = SnapshotLabels::default();
+        let mut labels = MemoryStateLabels::default();
         for id in 0..128 {
-            let pointer = Pointer::symbolic(Variable(987_000 + id));
+            let pointer = Address::symbolic(Variable(987_000 + id));
             labels.immutable_pointer_name(&pointer, &"é".repeat(200));
             labels.pointer_value_name(&pointer);
         }

@@ -5,7 +5,7 @@ whatever term reads the cell. The plain form `a[m] > 0` always did. A fact
 that reads the same cell inside an `if` condition, or under a bitwise
 operator, was not carried: matching the fact across the store compared load
 atoms only under `+`, `-` and `*`, and every other term had to be identical,
-snapshot included. `simp` refused with "`a[m]` may have changed", though an
+state included. `close()` refused with "`a[m]` may have changed", though an
 explicit `transport` carried the fact.
 
 The refusing companion, with no `m != i`, is
@@ -36,9 +36,7 @@ void mark_one(int32 a[], int32 n, int32 i, int32 m) {
     ensures (if a[m] > 0 { 1 } else { 0 }) == 1;
 } by {
     step();
-    have (if a[m] > 0 { 1 } else { 0 }) == 1 by simp();
-    execute();
-    simp();
+    have (if a[m] > 0 { 1 } else { 0 }) == 1 by close();
 }
 
 void mark_odd(int32 a[], int32 n, int32 i, int32 m) {
@@ -53,9 +51,7 @@ void mark_odd(int32 a[], int32 n, int32 i, int32 m) {
     ensures (a[m] & 1) == 1;
 } by {
     step();
-    have (a[m] & 1) == 1 by simp();
-    execute();
-    simp();
+    have (a[m] & 1) == 1 by close();
 }
 ```
 

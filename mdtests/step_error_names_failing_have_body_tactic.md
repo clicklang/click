@@ -7,7 +7,7 @@ failures at the same depth in different `have` blocks report different
 locations.
 
 Here the second first-level `have` is source tactic 1, and its failing
-`normalize()` is the second tactic of that body.
+`rewrite(x, 0)` is the second tactic of that body.
 
 ```c filename=two_haves.c
 int32 two_haves(int32 x) {
@@ -22,20 +22,20 @@ int32 two_haves(int32 x) {
     requires x > 0;
     ensures result == x by {
         have x > 0 by {
-            assumption();
+            close();
         }
         have x >= 0 by {
             have x > 0 by {
-                assumption();
+                close();
             }
-            normalize();
+            rewrite(x, 0);
         }
         step();
-        simp();
+        close();
     }
 }
 ```
 
 ```expect
-fail: `two_haves.ensures_0` proof step tactic 1 > have body tactic 2: `normalize` goal did not normalize to true
+fail: `rewrite` requires its equality to be an exact available fact
 ```

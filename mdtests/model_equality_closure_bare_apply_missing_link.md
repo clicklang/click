@@ -17,7 +17,7 @@ function shape(m: Model) -> Shape {
 resource ghost(id: int32) { field model: Model; }
 theorem same_shape(a: Model, b: Model) {
     requires shape(a) == shape(b);
-    ensures shape(a) == shape(b) by { assumption(); }
+    ensures shape(a) == shape(b) by { close(); }
 }
 void use_models() {
     owns x: ghost(0);
@@ -27,10 +27,9 @@ void use_models() {
     ensures 0 == 0;
 } by {
     apply(same_shape(x.model, z.model));
-    execute(); simp();
 }
 ```
 
 ```expect
-fail: required exact fact for theorem `same_shape` is unavailable
+fail: theorem `same_shape` has an unproved obligation: `shape(x.model) == shape(z.model)`
 ```

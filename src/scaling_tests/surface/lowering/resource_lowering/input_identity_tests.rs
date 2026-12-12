@@ -8,12 +8,12 @@ use super::*;
 fn input_pointer_places_are_exact_and_do_not_scan_unrelated_functions() {
     let selected = input_scope("certificate-selected");
     let variable = input_pointer_variable(selected, 1).unwrap();
-    let pointer = crate::kernel::CPointerValue::new(
-        Pointer {
-            block: PointerBlock::ExternalArgument,
-            offset: scale_int32_offset(Bitvector32Term::Variable(variable), 4),
-        },
-        CType::Int32Pointer,
+    let pointer = crate::kernel::Pointer::new(
+        Address::new(
+            AddressBase::ExternalArgument,
+            scale_int32_offset(OldMachineTerm::var(variable), 4),
+        ),
+        ProgramType::Int32Pointer,
     );
     INPUT_POINTER_PLACES.with(|places| {
         places
@@ -25,10 +25,10 @@ fn input_pointer_places_are_exact_and_do_not_scan_unrelated_functions() {
             let scope = input_scope(&format!("certificate-unrelated-{index}"));
             let other = input_pointer_variable(scope, 0).unwrap();
             let mut value = pointer.clone();
-            value.replace_pointer(Pointer {
-                block: PointerBlock::ExternalArgument,
-                offset: scale_int32_offset(Bitvector32Term::Variable(other), 4),
-            });
+            value.replace_pointer(Address::new(
+                AddressBase::ExternalArgument,
+                scale_int32_offset(OldMachineTerm::var(other), 4),
+            ));
             INPUT_POINTER_PLACES.with(|places| {
                 places.borrow_mut().insert(other, (scope, 0, value));
             });
@@ -44,20 +44,25 @@ fn input_pointer_places_are_exact_and_do_not_scan_unrelated_functions() {
         input_pointer_parameter(input_scope("certificate-other"), &pointer),
         None
     );
+    // The type belongs to the term, not the value: a retyped view of the
+    // input is the same input.
     assert_eq!(
-        input_pointer_parameter(selected, &pointer.clone().with_type(CType::Int8Pointer)),
-        None
+        input_pointer_parameter(
+            selected,
+            &pointer.clone().with_type(ProgramType::Int8Pointer)
+        ),
+        Some(1)
     );
     let mut wrong_stride = pointer.clone();
-    wrong_stride.replace_pointer(Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: scale_int32_offset(Bitvector32Term::Variable(variable), 1),
-    });
+    wrong_stride.replace_pointer(Address::new(
+        AddressBase::ExternalArgument,
+        scale_int32_offset(OldMachineTerm::var(variable), 1),
+    ));
     assert_eq!(input_pointer_parameter(selected, &wrong_stride), None);
     let mut unknown = pointer;
-    unknown.replace_pointer(Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: scale_int32_offset(Bitvector32Term::Variable(Variable(999_999)), 4),
-    });
+    unknown.replace_pointer(Address::new(
+        AddressBase::ExternalArgument,
+        scale_int32_offset(OldMachineTerm::var(Variable(999_999)), 4),
+    ));
     assert_eq!(input_pointer_parameter(selected, &unknown), None);
 }

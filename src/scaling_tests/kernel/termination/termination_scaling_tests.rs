@@ -35,6 +35,8 @@ fn one_long_call_chain_costs_linear_termination_work() {
 /// The widest graph: one level of `n` leaves, and a root whose own call
 /// list is the whole edge set.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.5s in the parallel gate"]
 fn wide_fan_out_costs_linear_termination_work() {
     let leaf = |index: usize| format!("leaf{index:06}");
     let mut samples = Vec::new();
@@ -61,6 +63,8 @@ fn wide_fan_out_costs_linear_termination_work() {
 /// refused for unmeasured recursion, every refusal is pushed through the
 /// level worklist, and every caller then reads a refused callee.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.5s in the parallel gate"]
 fn many_small_unmeasured_cycles_cost_linear_termination_work() {
     let ping = |index: usize| format!("ping{index:06}");
     let pong = |index: usize| format!("pong{index:06}");
@@ -82,15 +86,15 @@ fn many_small_unmeasured_cycles_cost_linear_termination_work() {
             for index in [0, groups - 1] {
                 assert!(matches!(
                     verdicts.refusals[&ping(index)],
-                    CTerminationRefusal::UnmeasuredRecursion { .. }
+                    TerminationRefusal::UnmeasuredRecursion { .. }
                 ));
                 assert!(matches!(
                     verdicts.refusals[&pong(index)],
-                    CTerminationRefusal::UnmeasuredRecursion { .. }
+                    TerminationRefusal::UnmeasuredRecursion { .. }
                 ));
                 assert_eq!(
                     verdicts.refusals[&caller(index)],
-                    CTerminationRefusal::Callee {
+                    TerminationRefusal::Callee {
                         callee: ping(index)
                     }
                 );
@@ -121,7 +125,7 @@ fn one_large_cycle_costs_linear_termination_work() {
             assert!(
                 (0..size).all(|index| matches!(
                     verdicts.refusals[&name(index)],
-                    CTerminationRefusal::UnmeasuredRecursion { .. }
+                    TerminationRefusal::UnmeasuredRecursion { .. }
                 )),
                 "every member of an unmeasured cycle is refused for it"
             );
@@ -134,6 +138,7 @@ fn one_large_cycle_costs_linear_termination_work() {
 /// A layered DAG whose edges outnumber its nodes four to one, so a check
 /// linear in edges and one linear only in nodes are distinguishable.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn a_layered_dag_costs_linear_termination_work() {
     const WIDTH: usize = 8;
@@ -178,50 +183,59 @@ fn a_layered_dag_costs_linear_termination_work() {
 #[test]
 fn many_ranked_loops_in_one_function_cost_linear_termination_work() {
     let ranked_loop = || {
-        let i = CExpression::Variable("i".to_string());
-        CStatement::While {
-            condition: CExpression::LessThan(
-                Box::new(i.clone()),
-                Box::new(crate::kernel::c_int32_literal(4)),
+        let i = ProgramExpression::Variable(("i".to_string()).into());
+        ProgramStatement::Loop {
+            test: crate::kernel::LoopTestRegion::expression(
+                ProgramExpression::LessThan(
+                    Box::new(i.clone()),
+                    Box::new(crate::kernel::program_expression::int32_literal(4)),
+                ),
+                crate::kernel::LoopTestPosition::BeforeBody,
             ),
+            update: None,
             invariant: Vec::new(),
             invariant_checks: Vec::new(),
             effect_checks: Vec::new(),
             resource_specs: Vec::new(),
-            ranking_measures: vec![CRankingComponent::CExpression(CExpression::Subtract(
-                Box::new(crate::kernel::c_int32_literal(4)),
-                Box::new(i),
-            ))],
+            ranking_measures: vec![RankingComponent::ProgramExpression(
+                ProgramExpression::Subtract(
+                    Box::new(crate::kernel::program_expression::int32_literal(4)),
+                    Box::new(i),
+                ),
+            )],
             structural_measure: None,
-            do_while: false,
             backedge_target: None,
             natural_exit_target: None,
-            body: Box::new(CStatement::Skip),
+            body: Box::new(ProgramStatement::Skip),
         }
     };
     // Balanced, as `calls_body` builds its calls, so the walks measure work
     // rather than the host's stack.
-    fn sequence(statements: &[CStatement]) -> CStatement {
+    fn sequence(statements: &[ProgramStatement]) -> ProgramStatement {
         match statements {
-            [] => CStatement::Skip,
+            [] => ProgramStatement::Skip,
             [only] => only.clone(),
             _ => {
                 let (left, right) = statements.split_at(statements.len() / 2);
-                CStatement::seq(Arc::new(sequence(left)), Arc::new(sequence(right)))
+                ProgramStatement::seq(Arc::new(sequence(left)), Arc::new(sequence(right)))
             }
         }
     }
     let mut samples = Vec::new();
     for size in SIZES {
         let loops = (0..size).map(|_| ranked_loop()).collect::<Vec<_>>();
-        let function = CFunction::new(CType::Void, "loops", Vec::new(), sequence(&loops));
+        let function =
+            ProgramFunction::new(ProgramType::Void, "loops", Vec::new(), sequence(&loops));
         let loop_rules = BTreeMap::from([(
             "loops".to_string(),
             (0..size)
-                .map(|index| CVerifiedLoopRule {
-                    symbolic_entry_state: CState::default(),
+                .map(|index| VerifiedLoopRule {
+                    symbolic_entry_state: ExecutionState::default(),
                     loop_statement: ranked_loop(),
-                    loop_index: Some(index),
+                    loop_evidence: function
+                        .open_loop_proof(index, ranked_loop())
+                        .unwrap()
+                        .loop_evidence,
                     required_assumptions: PureFactContext::new(),
                     paths: Vec::new(),
                     composite_resource_definitions: Vec::new(),
@@ -230,16 +244,18 @@ fn many_ranked_loops_in_one_function_cost_linear_termination_work() {
                 })
                 .collect::<Vec<_>>(),
         )]);
-        let rules = [CVerifiedFunctionRule {
+        let rules = [VerifiedFunctionRule {
             pointer_result: None,
             function,
-            loop_semantics: CLoopSemantics::ApplyVerifiedRules,
+            descent_completion: None,
+            concrete_loop_exits: None,
+            loop_semantics: LoopSemantics::ApplyVerifiedRules,
             checked_callees: None,
             applied_tactics: Default::default(),
         }];
-        let heights = c_termination_height_plan(&rules, &[]);
+        let heights = program_termination_height_plan(&rules, &[]);
         let (verdicts, check_work) = crate::instrumentation::measure_deterministic_work(|| {
-            c_verified_function_termination_rules(
+            program_verified_function_termination_rules(
                 &rules,
                 &[],
                 &loop_rules,

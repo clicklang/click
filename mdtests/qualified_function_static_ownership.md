@@ -27,24 +27,22 @@ verifying "main.c";
 
 uint32 increment() {
     owns counter_file::increment::calls;
-    ensures counter_file::increment::calls == old(counter_file::increment::calls) + 1u32;
-    ensures result == old(counter_file::increment::calls) + 1u32;
+    ensures to_integer(counter_file::increment::calls) == to_integer(old(counter_file::increment::calls) + 1u32);
+    ensures to_integer(result) == to_integer(old(counter_file::increment::calls) + 1u32);
     ensures result == counter_file::increment::calls;
-} by { execute(); simp(); }
+}
 uint32 other() {
     owns counter_file::other::calls;
-    ensures counter_file::other::calls == old(counter_file::other::calls) + 1u32;
-    ensures result == old(counter_file::other::calls) + 1u32;
-} by { execute(); simp(); }
+    ensures to_integer(counter_file::other::calls) == to_integer(old(counter_file::other::calls) + 1u32);
+    ensures to_integer(result) == to_integer(old(counter_file::other::calls) + 1u32);
+}
 uint32 twice() {
     owns counter_file::increment::calls;
-    ensures result == (old(counter_file::increment::calls) + 1u32) + 1u32;
-    ensures counter_file::increment::calls == (old(counter_file::increment::calls) + 1u32) + 1u32;
+    ensures to_integer(result) == to_integer((old(counter_file::increment::calls) + 1u32) + 1u32);
+    ensures to_integer(counter_file::increment::calls) == to_integer((old(counter_file::increment::calls) + 1u32) + 1u32);
 } by {
     step();
-    have counter_file::increment::calls == old(counter_file::increment::calls) + 1u32;
-    execute();
-    simp();
+    have to_integer(counter_file::increment::calls) == to_integer(old(counter_file::increment::calls) + 1u32);
 }
 int main() {
     ensures counter_file::increment::calls == 7u32;
@@ -55,8 +53,6 @@ int main() {
     have counter_file::other::calls == 20u32;
     step();
     have counter_file::increment::calls == 7u32;
-    execute();
-    simp();
 }
 ```
 

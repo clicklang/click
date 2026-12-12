@@ -1,0 +1,26 @@
+{
+  "units": {
+    "borrowed_boxes": {
+      "language": "rust",
+      "sources": {
+        "borrowed.rs": {}
+      },
+      "crate": {
+        "name": "borrowed_boxes",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "borrowed_boxes::read",
+          "borrowed_boxes::bump",
+          "borrowed_boxes::owner",
+          "borrowed_boxes::clear",
+          "borrowed_boxes::set",
+          "borrowed_boxes::cleared"
+        ],
+        "files": [
+          "borrowed.rs"
+        ]
+      }
+    }
+  }
+}

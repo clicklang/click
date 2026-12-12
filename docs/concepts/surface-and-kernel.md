@@ -21,7 +21,7 @@ Click owns their meaning and elaborates everything into Kernel Click over
 explicit memory states.
 
 Expansion travels in the other direction only through retained surface
-provenance and a canonical Surface Click renderer. It must never pretty-print
+lineage and a canonical Surface Click renderer. It must never pretty-print
 the kernel data model directly. Consequently, output from expansion and
 diagnostics is part of the public Surface Click language and must parse again
 with the ordinary parser.
@@ -35,14 +35,14 @@ Kernel Click is pure and explicit. It may still mention C semantic data, but
 only as values:
 
 ```text
-load(memory_snapshot, pointer + k)
+load(memory, pointer + k)
 RangeFold(start, end, initial, ...)
 ForAll(var, body)
 ```
 
 The important rule is that C state is never ambient in Kernel Click. Surface
 Click is elaborated against a chosen state, and that state becomes an explicit
-`CMemory`, `Pointer`, or `CValue` inside the term.
+`SymbolicMemory`, `Address`, or `ProgramValue` inside the term.
 
 In `src/surface.rs`, invariant elaboration is driven by
 `SpecElaborationContext`. That context carries:
@@ -63,10 +63,10 @@ This is what lets `old(count(p, 0, n, x))` lower through the ordinary stdlib
 A C pointer says where:
 
 ```text
-Pointer { block, offset }
+Address { base, offset }
 ```
 
-A Click array ref says where and in which memory snapshot:
+A Click array ref says where and in which kernel memory value:
 
 ```text
 ClickArrayRef { memory, pointer, element_type }
@@ -74,8 +74,8 @@ ClickArrayRef { memory, pointer, element_type }
 
 It is a pure specification value. It is not a C runtime object, it is not
 stored in C memory, and C code cannot mutate it. If C code writes through a
-pointer, that produces a new `CMemory` value. Existing array refs still refer to
-the memory snapshot they were built from.
+pointer, that produces a new `SymbolicMemory` value. Existing array refs still refer to
+the memory value they were built from.
 
 The `element_type` is currently `int32` or `uint8`. It decides both pointer
 scaling and the type of value produced by indexing the array ref.
@@ -178,13 +178,13 @@ fragments, pure `if`, `let`, `.fold`, and explicit fixed-memory loads. This is
 why an invariant can unfold `permutation` and then evaluate the `.fold` inside
 stdlib `count` without pretending that the fold is executable C.
 
-## Source spelling
+## Source syntax
 
 There is no public `ref<int32>` syntax yet. For now, parameters written as
 `p: int32[]`, `p: int32*`, `p: uint8[]`, or `p: uint8*` in pure Click `function`
 and `predicate` definitions are treated as Click array-ref parameters.
 
-The type spellings follow the corresponding C parameter types:
+The type syntax follows the corresponding C parameter types:
 
 <!-- verified-example: mdtests/pure_array_ref_parameter_spellings.md -->
 ```click
@@ -193,9 +193,9 @@ function count_matches(p: int32[], lo: int32, hi: int32, x: int32) -> int32 { ..
 predicate sorted(p: int32*, n: int32) { ... }
 ```
 
-The parameter spelling fixes the array-ref element type. A pure Click function
-or predicate declared with `p: uint8[]` indexes one byte at a time and returns
-`uint8` values from `p[k]`.
+The parameter's written type fixes the array-ref element type. A pure Click
+function or predicate declared with `p: uint8[]` indexes one byte at a time and
+returns `uint8` values from `p[k]`.
 
 Ordinary postcondition and predicate/function evaluation use typed
 `ClickArrayRef` values. Loop-invariant spec lowering uses typed
@@ -204,7 +204,7 @@ Ordinary postcondition and predicate/function evaluation use typed
 nodes, so byte-aware pure helpers can appear in invariants and inside
 `old(...)`.
 
-In C function signatures, the same spelling still means an ordinary C pointer.
+In C function signatures, the same syntax still means an ordinary C pointer.
 The array-ref interpretation only applies while lowering pure Click functions
 and predicates.
 
@@ -214,7 +214,7 @@ In `src/surface.rs`, `ClickArrayRef` is private lowering state. Opaque
 kernel predicate arguments encode an array ref as two terms:
 
 ```text
-Term::CMemory(memory), Term::CValue(CValue::Pointer(pointer))
+Term::Memory(memory), Term::ProgramValue(ProgramValue::Pointer(pointer))
 ```
 
 When a predicate is unfolded, Click reconstructs the array-ref environment from
@@ -223,4 +223,4 @@ of domain names like `permutation` while still making memory state explicit
 enough for `old(p)` to work as an array argument.
 
 All predicate calls use expanded array-ref arguments. Each array-ref parameter
-contributes its memory snapshot and pointer as separate kernel terms.
+contributes its memory value and pointer as separate kernel terms.

@@ -18,19 +18,23 @@ theorem nested_universal_body(n: int32) {
     ensures forall (k: int32) {
         0 <= k and k < n implies (0 <= k and (k < n or k == n))
     } by {
-        intro();
-        extract(0 <= k);
-        extract(k < n);
-        both {
-            assumption();
-        } and {
-            have k < n by assumption();
-            assumption();
+        intro() {
+            have 0 <= k;
+            have k < n;
+            all {
+                0 <= k => {
+                    close();
+                }
+                (k < n or k == n) => {
+                    have k < n by close();
+                    close();
+                }
+            }
         }
     }
 }
 ```
 
 ```expect
-fail: extract
+fail: could not establish `0 <= k`
 ```

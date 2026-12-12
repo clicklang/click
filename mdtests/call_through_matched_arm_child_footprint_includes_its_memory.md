@@ -62,15 +62,15 @@ void overwrite(struct node* p) {
     match s.model {
         Slot::Empty => {
             unfold(s);
-            execute();
+            step_until(function.exit);
             let s = fold(slot_at(p), { model: Slot::Empty });
-            simp();
+            close();
         },
         Slot::Full(v) => {
             let { rest: r } = unfold(s);
-            execute();
-            let s = fold(slot_at(p), { model: Slot::Full(v) }, { rest: r });
-            simp();
+            step_until(function.exit);
+            let s = fold(slot_at(p), { model: Slot::Full(v), rest: r });
+            close();
         },
     }
 }
@@ -82,23 +82,20 @@ int32 caller(struct node* p) {
 } by {
     let { rest: r } = unfold(s);
     step();
-    have p->value == 0 by simp();
-    let s = fold(slot_at(p), { model: Slot::Full(3) }, { rest: r });
+    have p->value == 0 by close();
+    let s = fold(slot_at(p), { model: Slot::Full(3), rest: r });
     mark before;
     step(overwrite, { s: s });
     let { rest: r2 } = unfold(s);
     have p->value == at(before, p->value) by {
-        transport(
-            at(before, p->value) == at(before, p->value),
-            p->value == at(before, p->value)
-        ) using { };
+        close();
     }
     step();
-    let s = fold(slot_at(p), { model: Slot::Full(3) }, { rest: r2 });
-    simp();
+    let s = fold(slot_at(p), { model: Slot::Full(3), rest: r2 });
+    close();
 }
 ```
 
 ```expect
-fail: `transport using` found no frame evidence
+fail: `close()` failed
 ```

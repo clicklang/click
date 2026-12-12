@@ -38,10 +38,7 @@ runtime "modeled-pthread";
 verifying "modeled_pthread_two_create_reverse_join.c";
 
 void *worker(void *p) {
-    owns ((struct cell *)p)->value;
-} by {
-    execute();
-    simp();
+    owns (p as (struct cell *))->value;
 }
 
 int32 run(struct cell *first_task, struct cell *second_task) {
@@ -53,19 +50,25 @@ int32 run(struct cell *first_task, struct cell *second_task) {
     step();
     step();
     branch {
-        step();
-        simp();
-    } else {}
+        true => {
+            step();
+            close();
+        }
+        false => {}
+    }
     step();
     branch {
-        step();
-        step();
-        simp();
-    } else {}
+        true => {
+            step();
+            step();
+            close();
+        }
+        false => {}
+    }
     step();
     step();
     step();
-    simp();
+    close();
 }
 ```
 

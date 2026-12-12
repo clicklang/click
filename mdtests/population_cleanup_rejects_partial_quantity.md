@@ -26,12 +26,12 @@ uint32 cleanup(struct counter* p) {
     step();
     fold(3 of remaining(p));
     fold(control(p));
-    open(control(p)) { unfold(2 of remaining(p)); }
+    with(control(p)) { unfold(2 of remaining(p)); }
     step();
-    simp();
+    close();
 }
 ```
 
 ```expect
-fail: Requires p->value == (3 - count(remaining(p)))
+fail: Requires to_integer(p->value) == (3 - to_integer(count(remaining(p))))
 ```

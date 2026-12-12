@@ -27,14 +27,10 @@ use std::borrow::Cow;
 
 const PREFIX: &str = "__rust_q";
 
-/// Appends one path segment to an importer name: `_I`, its length, `_`, and
-/// the segment. A closure, `{closure#0}` as rustc names it, is `_K` and its
-/// index.
+/// Appends one path segment to an importer name: `_I`, its length, `_`,
+/// and the segment.
 pub(crate) fn push_path_segment(encoded: &mut String, segment: &str) {
-    match closure_index(segment) {
-        Some(index) => encoded.push_str(&format!("_K{index}")),
-        None => encoded.push_str(&format!("_I{}_{segment}", segment.len())),
-    }
+    encoded.push_str(&format!("_I{}_{segment}", segment.len()));
 }
 
 /// Appends a type argument of the segment before it, a generic trait's
@@ -175,26 +171,6 @@ pub(crate) fn interface_instance(name: &str) -> Option<(String, Vec<String>)> {
     (rest.is_empty() && method).then_some((trait_name, arguments))
 }
 
-/// The index of a closure segment, `{closure#0}`.
-fn closure_index(segment: &str) -> Option<u32> {
-    let digits = segment.strip_prefix("{closure#")?.strip_suffix('}')?;
-    (!digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))
-        .then(|| digits.parse().ok())
-        .flatten()
-}
-
-/// The function that creates an instance of the closure named `closure`:
-/// it takes the captured values and returns the callable value. No path
-/// segment ends in `_instance`, so the name is no item's.
-pub(crate) fn closure_instance_name(closure: &str) -> String {
-    format!("{closure}_instance")
-}
-
-/// The rustc spelling of the closure with index `index`, `{closure#0}`.
-pub(crate) fn closure_segment(index: u32) -> String {
-    format!("{{closure#{index}}}")
-}
-
 /// Appends the type an inherent method's `impl` block names: `_T`, the
 /// type's own importer name's length, `_`, and that name.
 pub(crate) fn push_impl_type(encoded: &mut String, type_name: &str) {
@@ -218,28 +194,17 @@ pub(crate) fn is_rust_name(name: &str) -> bool {
     name.starts_with(PREFIX)
 }
 
-/// The method names of the pack and unpack placed where a shared crate
-/// struct reference becomes a crate trait's object: the memory stays with
-/// the caller, lent until the unpack.
-pub(crate) const SHARED_PACK: &str = "__pack_shared";
-pub(crate) const SHARED_UNPACK: &str = "__unpack_shared";
-
-/// The resource a shared pack produces beside the object, holding the
-/// struct's memory lent: `<S as Trait>::__lent`.
-pub(crate) fn object_lend_name(type_name: &str, trait_name: &str) -> String {
-    trait_method_name(type_name, trait_name, "__lent")
+/// The compiler-provided destructor of a particular checked record type.
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub(crate) struct RustDestructor {
+    pub record: String,
 }
 
-/// Whether `name` is a function the importer places where a crate struct
-/// reference becomes a crate trait's object, or back:
-/// `<S as Trait>::__pack` or `<S as Trait>::__unpack`, or their shared pair.
-pub(crate) fn is_object_coercion(name: &str) -> bool {
-    name.starts_with(PREFIX)
-        && name.contains("_R")
-        && (name.ends_with("_I6___pack")
-            || name.ends_with("_I8___unpack")
-            || name.ends_with("_I13___pack_shared")
-            || name.ends_with("_I15___unpack_shared"))
+impl RustDestructor {
+    /// Adapt the typed target to the shared named-function and contract tables.
+    pub(crate) fn contract_name(&self) -> String {
+        format!("<{} as Destruct>::drop_glue", self.record)
+    }
 }
 
 /// The importer name of the item at a path, `quad::walk` or
@@ -267,6 +232,49 @@ pub(crate) fn option_type_name(argument: &str) -> String {
     };
     push_type_argument(&mut name, argument);
     name
+}
+
+/// The importer's name for the type Rust `Result<ok, err>`, the library's
+/// `spec enum Result<T, E>` at `ok` and `err`, which a sidecar names
+/// `Result<ok, err>`.
+pub(crate) fn result_type_name(ok: &str, err: &str) -> String {
+    let mut name = qualified_name(["core", "result", "Result"]);
+    for argument in [ok, err] {
+        // As for `Option`, `u64` and `usize`, and `i64` and `isize`, are one
+        // kernel type.
+        let argument = match argument {
+            "u64" => "usize",
+            "isize" => "i64",
+            other => other,
+        };
+        push_type_argument(&mut name, argument);
+    }
+    name
+}
+
+/// The importer's name for the type Rust `Vec<element>`, the library's
+/// primitive `Vec<T>` at `element`, which a sidecar names `Vec<element>`.
+pub(crate) fn vec_type_name(element: &str) -> String {
+    let mut name = qualified_name(["alloc", "vec", "Vec"]);
+    // As for `Option`, `u64` and `usize`, and `i64` and `isize`, are one
+    // kernel type.
+    let element = match element {
+        "u64" => "usize",
+        "isize" => "i64",
+        other => other,
+    };
+    push_type_argument(&mut name, element);
+    name
+}
+
+/// Whether a sidecar path names Rust's `Vec`, `Vec` or its full path.
+pub(crate) fn is_vec_path(segments: &[&str]) -> bool {
+    matches!(segments, ["Vec"] | ["alloc" | "std", "vec", "Vec"])
+}
+
+/// Whether a sidecar path names Rust's `Result`, `Result` or its full path.
+pub(crate) fn is_result_path(segments: &[&str]) -> bool {
+    matches!(segments, ["Result"] | ["core" | "std", "result", "Result"])
 }
 
 /// Whether a sidecar path names Rust's `Option`, `Option` or its full path.
@@ -309,6 +317,17 @@ pub(crate) fn inherent_method_name(
     }
 }
 
+/// The encoded receiver and method of a qualified impl item, after the
+/// module's path segments. An inherent method lookup includes the receiver.
+pub(crate) fn impl_item_suffix(name: &str) -> Option<&str> {
+    let mut rest = name.strip_prefix(PREFIX)?;
+    while let Some(segment) = rest.strip_prefix("_I") {
+        let (length, tail) = segment.split_once('_')?;
+        rest = tail.get(length.parse::<usize>().ok()?..)?;
+    }
+    rest.starts_with("_T").then_some(rest)
+}
+
 /// A method's name as written in an `impl` block, `compute` or
 /// `compute::LIMIT`: the method's own name, then each further segment as
 /// the importer writes a path segment.
@@ -323,9 +342,22 @@ pub(crate) fn method_path_name(path: &[&str]) -> String {
 /// The path `name` stands for, `quad::walk`, when it is a whole importer
 /// name; `None` for any other name.
 pub fn rust_display_name(name: &str) -> Option<String> {
+    // Destructor targets use the shared registry's qualified contract label.
+    if let Some((record, "Destruct>::drop_glue")) = name
+        .strip_prefix('<')
+        .and_then(|name| name.split_once(" as "))
+    {
+        let target = RustDestructor {
+            record: type_display(record)?,
+        };
+        return Some(target.contract_name());
+    }
     let (path, rest) = decode(name)?;
     if rest.is_empty() {
         return Some(path);
+    }
+    if rest.starts_with(".statement(") {
+        return Some(format!("{path}{rest}"));
     }
     operator_method_display(&path, rest)
 }
@@ -409,18 +441,6 @@ fn decode(text: &str) -> Option<(String, &str)> {
     let mut rest = text.strip_prefix(PREFIX)?;
     let mut segments: Vec<String> = Vec::new();
     while let Some(tail) = rest.strip_prefix('_') {
-        if let Some(closure) = tail.strip_prefix('K') {
-            let digits = closure.bytes().take_while(u8::is_ascii_digit).count();
-            let Ok(index) = closure[..digits].parse::<u32>() else {
-                break;
-            };
-            if !(closure[digits..].is_empty() || closure[digits..].starts_with('_')) {
-                break;
-            }
-            segments.push(closure_segment(index));
-            rest = &closure[digits..];
-            continue;
-        }
         let (kind, tail) = match tail.as_bytes().first() {
             Some(b'I') => ('I', &tail[1..]),
             Some(b'T') => ('T', &tail[1..]),
@@ -452,6 +472,11 @@ fn decode(text: &str) -> Option<(String, &str)> {
             {
                 break;
             }
+            // A crate type argument is its own importer name, read as its path.
+            let segment = match decode(segment) {
+                Some((path, "")) => path,
+                _ => segment.to_string(),
+            };
             match last.strip_suffix('>') {
                 Some(open) => *last = format!("{open}, {segment}>"),
                 None => last.push_str(&format!("<{segment}>")),
@@ -490,10 +515,97 @@ fn decode(text: &str) -> Option<(String, &str)> {
     Some((segments.join("::"), rest))
 }
 
+/// The scalars a box's type resource is spelled at, `Box<u64>`.
+const SCALAR_NAMES: &[&str] = &[
+    "i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize", "bool",
+];
+
+/// Whether `word` names a box's type resource at a scalar, or an option of
+/// one: `Box_A3_u64` or `Option_A10_Box_A3_u64`.
+fn boxed_scalar_instance(word: &str) -> bool {
+    word.starts_with("Box_A") || word.starts_with("Option_A") && word.contains("Box_A")
+}
+
+/// `text` with each whole identifier that names a generic resource's
+/// instance at Rust types, `Option_A39_Box_A31___rust_q_I10_box_fields_I4_Cell`,
+/// spelled as a sidecar writes it, `Option<Box<box_fields::Cell>>`.
+fn display_resource_instances(text: &str) -> Cow<'_, str> {
+    let identifier = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+    let bytes = text.as_bytes();
+    let mut output = String::new();
+    let mut copied = 0;
+    let mut at = 0;
+    while at < bytes.len() {
+        if !identifier(bytes[at]) {
+            at += 1;
+            continue;
+        }
+        let start = at;
+        while at < bytes.len() && identifier(bytes[at]) {
+            at += 1;
+        }
+        let word = &text[start..at];
+        if word.contains("_A")
+            && (word.contains(PREFIX) || boxed_scalar_instance(word))
+            && let Some(display) = resource_instance_display(word)
+        {
+            output.push_str(&text[copied..start]);
+            output.push_str(&display);
+            copied = at;
+        }
+    }
+    if copied == 0 {
+        return Cow::Borrowed(text);
+    }
+    output.push_str(&text[copied..]);
+    Cow::Owned(output)
+}
+
+/// The sidecar spelling of `name` when it is a generic resource's instance
+/// whose every type argument is a Rust item or another such instance:
+/// `Box<box_fields::Cell>` for `Box_A31___rust_q_I10_box_fields_I4_Cell`.
+pub(crate) fn resource_instance_display(name: &str) -> Option<String> {
+    if name.starts_with(PREFIX) {
+        return None;
+    }
+    name.match_indices("_A").find_map(|(split, _)| {
+        let base = &name[..split];
+        if base.is_empty() || base.contains(PREFIX) {
+            return None;
+        }
+        let spelled = instance_type_arguments(name, base)?
+            .iter()
+            .map(|argument| {
+                rust_display_name(argument)
+                    .or_else(|| resource_instance_display(argument))
+                    // A box's type resource at a scalar, `Box<u64>`, or at a
+                    // type parameter, `Box<T>`.
+                    .or_else(|| {
+                        let type_parameter = argument
+                            .chars()
+                            .next()
+                            .is_some_and(|first| first.is_ascii_uppercase())
+                            && argument.chars().all(|c| c.is_ascii_alphanumeric());
+                        ((base == "Box" && SCALAR_NAMES.contains(&argument.as_str()))
+                            || (base == "Box" && type_parameter))
+                            .then(|| argument.to_string())
+                    })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(format!("{base}<{}>", spelled.join(", ")))
+    })
+}
+
 /// `text` with every whole importer name it contains spelled as its path.
 pub fn display_rust_names(text: &str) -> Cow<'_, str> {
     if !text.contains(PREFIX) {
+        if text.contains("Box_A") {
+            return display_resource_instances(text);
+        }
         return Cow::Borrowed(text);
+    }
+    if let Cow::Owned(instances) = display_resource_instances(text) {
+        return Cow::Owned(display_rust_names(&instances).into_owned());
     }
     let mut output = String::with_capacity(text.len());
     let mut rest = text;
@@ -525,7 +637,37 @@ pub fn display_rust_names(text: &str) -> Cow<'_, str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::languages::claim_label_matches;
+
+    #[test]
+    fn resource_instances_at_rust_types_read_as_written() {
+        let cell = qualified_name(["box_fields", "Cell"]);
+        let mut boxed = "Box".to_string();
+        push_type_argument(&mut boxed, &cell);
+        let mut optional = "Option".to_string();
+        push_type_argument(&mut optional, &boxed);
+        assert_eq!(
+            display_rust_names(&format!("unfold({optional}(self.slot));")),
+            "unfold(Option<Box<box_fields::Cell>>(self.slot));"
+        );
+        // A name whose arguments are not Rust items is kept.
+        assert_eq!(display_rust_names("cell_A3_i32(p)"), "cell_A3_i32(p)");
+        // A box of a type parameter.
+        let mut generic = "Box".to_string();
+        push_type_argument(&mut generic, "T");
+        assert_eq!(
+            display_rust_names(&format!("owns {generic}(b);")),
+            "owns Box<T>(b);"
+        );
+        let mut scalar = "Box".to_string();
+        push_type_argument(&mut scalar, "u64");
+        let mut scalar_option = "Option".to_string();
+        push_type_argument(&mut scalar_option, &scalar);
+        assert_eq!(
+            display_rust_names(&format!("unfold({scalar}(b)); fold({scalar_option}(o));")),
+            "unfold(Box<u64>(b)); fold(Option<Box<u64>>(o));",
+            "{scalar}"
+        );
+    }
 
     #[test]
     fn generic_trait_instances_read_with_their_arguments() {
@@ -617,17 +759,13 @@ mod tests {
     }
 
     #[test]
-    fn closure_names_read_as_rustc_spells_them() {
-        let name = path_name(&["closures", "choose", "{closure#1}"]);
-        assert_eq!(name, "__rust_q_I8_closures_I6_choose_K1");
+    fn closure_names_read_as_source_paths() {
+        let owner = path_name(&["closures", "choose"]);
+        let path = ".statement(0).statement(1).call(0).argument(0)";
         assert_eq!(
-            rust_display_name(&name).as_deref(),
-            Some("closures::choose::{closure#1}")
+            rust_display_name(&format!("{owner}{path}")),
+            Some(format!("closures::choose{path}"))
         );
-        // A segment that only resembles a closure is an ordinary segment.
-        assert_eq!(closure_index("{closure#}"), None);
-        assert_eq!(closure_index("{closure#1x}"), None);
-        assert_eq!(rust_display_name("__rust_q_I8_closures_K1x"), None);
     }
 
     #[test]
@@ -665,10 +803,11 @@ mod tests {
         ];
         for (name, display) in cases {
             assert_eq!(rust_display_name(&name).as_deref(), Some(display), "{name}");
-            let label = format!("{name}.contract");
-            assert_eq!(display_rust_names(&label), format!("{display}.contract"));
-            assert!(claim_label_matches(&label, &format!("{display}.contract")));
-            assert!(claim_label_matches(&label, &label));
+            let label = format!("`lib.click:3:1 (in {name})`");
+            assert_eq!(
+                display_rust_names(&label),
+                format!("`lib.click:3:1 (in {display})`")
+            );
         }
         for (method, trait_name) in OPERATOR_METHODS {
             assert_eq!(
@@ -690,25 +829,13 @@ mod tests {
     fn a_message_prints_paths_for_importer_names() {
         assert_eq!(
             display_rust_names(
-                "`__rust_q_I4_quad_I4_walk.contract` path 0: x___rust_q_I4_quad_I4_walk stays"
+                "`walk.click:3:1 (in __rust_q_I4_quad_I4_walk)` path 0: x___rust_q_I4_quad_I4_walk stays"
             ),
-            "`quad::walk.contract` path 0: x___rust_q_I4_quad_I4_walk stays"
+            "`walk.click:3:1 (in quad::walk)` path 0: x___rust_q_I4_quad_I4_walk stays"
         );
         assert!(matches!(
             display_rust_names("plain"),
             Cow::Borrowed("plain")
-        ));
-        assert!(claim_label_matches(
-            "__rust_q_I4_quad_I4_walk.contract",
-            "quad::walk.contract"
-        ));
-        assert!(claim_label_matches(
-            "__rust_q_I4_quad_I4_walk.contract",
-            "__rust_q_I4_quad_I4_walk.contract"
-        ));
-        assert!(!claim_label_matches(
-            "__rust_q_I4_quad_I4_walk.contract",
-            "quad::other.contract"
         ));
     }
 }

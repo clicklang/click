@@ -38,10 +38,10 @@ int32 loop_rejects_stale_address_escaped_local(int32 n) {
         invariant i >= 0 and i <= n;
     }
     step();
-    simp();
+    close();
 }
 ```
 
 ```expect
-fail: loop_rejects_stale_address_escaped_local.stale
+fail: (stale in loop_rejects_stale_address_escaped_local)
 ```

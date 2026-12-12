@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The single source of truth for "is this tree green". CI runs exactly this
-# script, so a local check and a CI check cannot drift apart.
+# The budgeted gate: one cfg(test) verifier build, with production/CLI
+# coverage and slow audits in --nightly. Local checks and CI use this script.
 #
 # Judge pass/fail from this script's exit status, never from piped `cargo test`
 # output. A shell pipeline reports its *last* command's status, so
@@ -24,13 +24,14 @@ run_quality_checks() {
     # (`docs/internals/testing.md`, "Scaling tests").
     find src/scaling_tests -name '*.rs' -print0 | xargs -0 rustfmt --edition 2024 --check
     scripts/test-setup-environment.sh
-    cargo clippy --all-targets -- -D warnings
+    python3 -I scripts/test-check-nightly.py
+    python3 -I scripts/test-benchmark-verify.py
+    python3 -I scripts/test-nightly-report.py
     scripts/mdbook-build.sh
-    scripts/docs-lint.sh
 }
 
-# CI runs these checks alongside compilation, while the final required check
-# still requires both this stage and every test shard to pass.
+# CI runs formatting and documentation alongside compilation. The final
+# required check requires both this stage and every test shard to pass.
 if [[ "${1:-}" == "--ci-quality" ]]; then
     run_quality_checks
     exit 0
@@ -38,7 +39,8 @@ fi
 
 # The gate has a ten-minute budget, locally and in CI
 # (`docs/internals/testing.md`). A test that takes half a second or more is
-# `#[ignore = "nightly: ..."]`, an example that does is in `NIGHTLY` in
+# `#[ignore = "nightly: ..."]` with `#[cfg(not(feature = "fast-gate"))]` in
+# shared targets. An example that does is in `NIGHTLY` in
 # `tests/examples.rs`, and `click audit` runs in the import tests only under
 # `CLICK_NIGHTLY`. `--nightly` runs all of it with no budget.
 #
@@ -50,7 +52,7 @@ fi
 fixture_targets=(--test mdtests --test examples)
 fixture_filter='binary(mdtests) | (binary(examples) & test(=example_projects))'
 unit_targets=(
-    --lib --bin click --test documentation --test condition_transport_api --test version_manager
+    --lib --bin click --test documentation --test search_boundary --test condition_transport_api --test version_manager
     --test compiler_import --test cpp_import --test rust_import
     --test bitcoin_core_money_range --test libcxx_span --test libcxx_functional
     --test examples
@@ -65,39 +67,34 @@ if [[ "${1:-}" == "--ci-shard" ]]; then
     needs_charon=""
     case "$suite" in
         unit)
-            filter='not (binary(mdtests) | binary(rust_import) | (binary(examples) & test(=example_projects)))'
+            filter='not (test(gate_tests::mdtests::) | test(gate_tests::rust_import::) | test(=gate_tests::examples::example_projects))'
             nextest_args=(--partition "hash:$partition")
             ;;
         rust)
             # The only tests that run Charon, and so the only shards that
             # download the pinned compiler runtime and the Charon binaries.
-            filter='binary(rust_import)'
+            filter='test(gate_tests::rust_import::)'
             nextest_args=(--partition "hash:$partition")
             needs_charon=1
             ;;
         mdtests)
-            filter='binary(mdtests)'
+            filter='test(gate_tests::mdtests::)'
             nextest_args=(--no-capture)
             export MDTEST_PARTITION="$partition"
             ;;
         examples)
-            # The example-project harness takes every n-th example by
-            # `EXAMPLE_PARTITION`; the binary's other tests run in the unit
-            # shards.
-            filter='binary(examples) & test(=example_projects)'
+            # The example-project harness takes one cost-balanced shard of
+            # the examples by `EXAMPLE_PARTITION`; the binary's other tests
+            # run in the unit shards.
+            filter='test(=gate_tests::examples::example_projects)'
             nextest_args=(--no-capture)
             export EXAMPLE_PARTITION="$partition"
             ;;
         nightly)
-            # Everything the budgeted gate leaves out: ignored tests, the
-            # nightly examples, audits in the import tests, and the live
-            # Charon re-extraction.
-            filter='all()'
-            nextest_args=(--run-ignored all --no-fail-fast --profile nightly)
-            export CLICK_NIGHTLY=1
-            needs_charon=1
+            echo "error: production nightly requires scripts/check.sh --nightly, not a fast-gate archive" >&2
+            exit 2
             ;;
-        *) echo "error: CI suite must be unit, rust, mdtests, examples, or nightly" >&2; exit 2 ;;
+        *) echo "error: CI suite must be unit, rust, mdtests, or examples" >&2; exit 2 ;;
     esac
 
     # A few expansion regressions recurse deeply enough to overflow the
@@ -116,8 +113,7 @@ if [[ "${1:-}" == "--ci-shard" ]]; then
         exit 1
     fi
     # Charon and its compiler runtime are a separate artifact under `rust/`,
-    # about half of the whole build output, fetched only by the shards whose
-    # tests start the Rust compiler.
+    # fetched only by the shards whose tests start the Rust compiler.
     if [[ -n "$needs_charon" ]]; then
         mkdir -p target/charon/debug
         tar -xzf "$artifacts/rust/charon.tar.gz" -C target/charon/debug
@@ -128,9 +124,9 @@ if [[ "${1:-}" == "--ci-shard" ]]; then
         fi
     fi
 
-    # Extract at the checkout root so compile-time CARGO_BIN_EXE paths still
-    # work on GitHub's identical build/test checkout paths. No Cargo build or
-    # Rust toolchain is needed to run a nextest archive.
+    # Extract at the checkout root so embedded fixture paths still work on
+    # GitHub's identical build/test checkout paths. No Cargo build is needed;
+    # unit runners provision rustc for the search-boundary visibility probes.
     cargo-nextest nextest run --archive-file "$artifacts/tests.tar.zst" \
         --extract-to "$PWD" --extract-overwrite \
         --filterset "$filter" "${nextest_args[@]}"
@@ -148,19 +144,24 @@ if [[ "${1:-}" == "--charon-live" ]]; then
     exit 0
 fi
 
-# The whole-repository expansion audit: every smart tactic in the examples
-# and mdtests must expand to a proof that verifies. It takes about twenty
-# minutes on a release build, so it is a job of the nightly workflow and not
-# part of the budgeted gate.
+# The whole-repository audits (`scripts/audit.sh`, `click audit`): expansion
+# (every smart tactic expands to a proof that verifies), raise-lower (every
+# fact and goal round-trips through Surface) and fact-stability (lowering
+# does not depend on facts), over the examples and mdtests. Each is a job of
+# the nightly workflow, not part of the budgeted gate. `--audit` alone runs
+# all three; `--audit <audit>` runs one.
 if [[ "${1:-}" == "--audit" ]]; then
-    export RUST_MIN_STACK="${RUST_MIN_STACK:-8388608}"
-    # The C++ mdtests are audited through the pinned exporter.
-    export CLICK_CPP_EXPORTER
-    CLICK_CPP_EXPORTER="$(scripts/build-cpp-exporter.sh)"
-    cargo build --release --bin click
-    # C, C++ and Rust examples use checked-in offline locks.
-    exec target/release/click audit --keep-going --time-limit 180m \
-        .
+    audit="${2:-}"
+    # The expansion audit continues past a failure and paces its run.
+    expansion_options=(--keep-going --time-limit 180m)
+    case "$audit" in
+        "" | expansion) exec scripts/audit.sh $audit . "${expansion_options[@]}" ;;
+        raise-lower | fact-stability) exec scripts/audit.sh "$audit" . ;;
+        *)
+            echo "error: unknown audit \`$audit\`; expected expansion, raise-lower or fact-stability" >&2
+            exit 2
+            ;;
+    esac
 fi
 
 gate_started=$SECONDS
@@ -171,44 +172,68 @@ if [[ "${1:-}" == "--nightly" ]]; then
     export CLICK_NIGHTLY=1
 fi
 
+ci_build=""
 ci_artifacts=""
 nextest_args=("$@")
 if [[ -n "$nightly" ]]; then
     nextest_args+=(--run-ignored all --profile nightly)
 fi
 if [[ "${1:-}" == "--ci-prepare" ]]; then
+    ci_build=1
     ci_artifacts="${2:?usage: scripts/check.sh --ci-prepare ARTIFACTS}"
-    nextest_args=()
+elif [[ "${1:-}" == "--ci-warm-cache" ]]; then
+    ci_build=1
 fi
 
 # A few expansion regressions recurse deeply enough to overflow the default
 # per-test thread stack on otherwise healthy runners.
 export RUST_MIN_STACK="${RUST_MIN_STACK:-8388608}"
 
-if [[ -z "$ci_artifacts" ]]; then
+# With `CLICK_NIGHTLY_REPORT_DIR` set, the nightly records each phase's time
+# and exit status, and keeps nextest's JUnit results, for
+# `scripts/nightly-report.py` (`docs/internals/testing.md`, "Nightly report").
+report_dir="${CLICK_NIGHTLY_REPORT_DIR:-}"
+record_phase() {
+    [[ -n "$report_dir" ]] || return 0
+    mkdir -p "$report_dir"
+    printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$report_dir/phases.tsv"
+}
+keep_junit() {
+    local junit="${CARGO_TARGET_DIR:-target}/nextest/nightly/junit.xml"
+    [[ -n "$report_dir" && -f "$junit" ]] || return 0
+    mkdir -p "$report_dir"
+    mv "$junit" "$report_dir/junit-$1.xml"
+}
+
+clippy_status=0
+if [[ -z "$ci_build" ]]; then
     run_quality_checks
+    if [[ -n "$nightly" ]]; then
+        phase_started=$SECONDS
+        cargo clippy --all-targets -- -D warnings || clippy_status=$?
+        record_phase clippy $((SECONDS - phase_started)) "$clippy_status"
+        if [[ "$clippy_status" -ne 0 ]]; then
+            echo "warning: Clippy failed; continuing with nightly tests" >&2
+        fi
+    fi
 fi
 
-# The C++ and Rust frontends need pinned toolchains that a C contributor may
-# not have: LLVM/Clang 19.1.7 for the repository-owned C++ exporter, and
-# Charon's pinned rustc for Rust import. When one is not installed, the gate
-# skips the suites that need it, says so at the start and the end, and runs
-# everything else. CI builds both and runs every suite; set
-# CLICK_REQUIRE_FRONTENDS=1 to make a missing toolchain an error here too.
-# An installed toolchain whose build fails is always an error.
-if [[ -n "$ci_artifacts" ]]; then
+# Frontend tests use the pinned C++ exporter and Charon. CI and nightly can
+# build both. The ordinary local gate uses an existing Charon executable or
+# bundle. CLICK_REQUIRE_FRONTENDS=1 makes a missing frontend an error.
+if [[ -n "$ci_build" ]]; then
     CLICK_REQUIRE_FRONTENDS=1
 fi
 skipped_frontends=()
 frontend_missing() {
     local name="$1" reason="$2" suites="$3"
     if [[ -n "${CLICK_REQUIRE_FRONTENDS:-}" ]]; then
-        echo "error: the $name toolchain is required (CLICK_REQUIRE_FRONTENDS is set):" >&2
+        echo "error: the $name frontend is required (CLICK_REQUIRE_FRONTENDS is set):" >&2
         echo "$reason" >&2
         exit 1
     fi
     skipped_frontends+=("$name ($suites): $reason")
-    echo "warning: skipping $suites; the $name toolchain is not installed:" >&2
+    echo "warning: skipping $suites; the $name frontend is unavailable:" >&2
     echo "$reason" >&2
 }
 # Removes each named `--test NAME` pair from `unit_targets`.
@@ -246,12 +271,22 @@ else
     drop_test_targets cpp_import bitcoin_core_money_range libcxx_span libcxx_functional
 fi
 
-if reason="$(scripts/build-charon.sh --check 2>&1)"; then
+if [[ -n "$ci_build" || -n "$nightly" ]]; then
+    if reason="$(scripts/build-charon.sh --check 2>&1)"; then
+        export CLICK_CHARON
+        CLICK_CHARON="$(scripts/build-charon.sh)"
+    else
+        frontend_missing "Rust (Charon)" "$reason" "tests/rust_import.rs"
+        drop_test_targets rust_import
+    fi
+elif [[ -n "${CLICK_CHARON:-}" ]]; then
     export CLICK_CHARON
-    CLICK_CHARON="$(scripts/build-charon.sh)"
+elif [[ -x "$PWD/target/charon/debug/charon" && -x "$PWD/target/charon/debug/charon-driver" ]]; then
+    export CLICK_CHARON="$PWD/target/charon/debug/charon"
 else
-    frontend_missing "Rust (Charon)" "$reason" "tests/rust_import.rs"
-    drop_test_targets rust_import
+    frontend_missing "Rust (Charon)" \
+        "Set CLICK_CHARON to an existing executable or bundle, or run scripts/build-charon.sh separately." \
+        "tests/rust_import.rs"
 fi
 
 # The gate needs nextest: `.config/nextest.toml` holds the per-test time
@@ -266,41 +301,69 @@ if ! command -v cargo-nextest >/dev/null 2>&1; then
     exit 1
 fi
 
-# The combined `click` binary includes each command source file in `src/bin/`
-# as a module (`autobins = false` keeps Cargo from also building each as a
-# standalone binary), so `--bin click` runs every command's tests once.
-if [[ -n "$ci_artifacts" ]]; then
-    mkdir -p "$ci_artifacts"
+if [[ -n "$ci_build" ]]; then
+    archive_args=()
+    if [[ -n "$ci_artifacts" ]]; then
+        mkdir -p "$ci_artifacts"
+        archive_args=(--archive "$ci_artifacts/tests.tar.zst")
+    fi
     # CI restores `master`'s incremental state. rustc 1.98.1 can panic
     # reusing it ("encountered incremental compilation error with
     # evaluate_obligation") after a change to an auto-trait's inputs, and
     # does so on every retry. Clearing the incremental state and building
     # once more removes that failure; a real compile error fails again.
-    if ! cargo nextest archive "${unit_targets[@]}" --test mdtests \
-        --archive-file "$ci_artifacts/tests.tar.zst"; then
+    if ! scripts/fast-gate-build.sh "${archive_args[@]}" > /dev/null; then
         echo "warning: build failed; retrying without the restored incremental state" >&2
         rm -rf "${CARGO_TARGET_DIR:-target}/debug/incremental"
-        cargo nextest archive "${unit_targets[@]}" --test mdtests \
-            --archive-file "$ci_artifacts/tests.tar.zst"
+        scripts/fast-gate-build.sh "${archive_args[@]}" > /dev/null
     fi
+    [[ -n "$ci_artifacts" ]] || exit 0
     tar -cf "$ci_artifacts/exporter.tar" \
         -C "$(dirname "$CLICK_CPP_EXPORTER")" "$(basename "$CLICK_CPP_EXPORTER")"
     mkdir -p "$ci_artifacts/rust"
     tar -czf "$ci_artifacts/rust/charon.tar.gz" \
         -C "$(dirname "$CLICK_CHARON")" "$(basename "$CLICK_CHARON")" charon-driver
-    scripts/charon-runtime.sh pack "$ci_artifacts/rust/rust-runtime.tar.gz"
+    scripts/charon-runtime.sh pack "$ci_artifacts/rust/rust-runtime.tar.zst"
     exit 0
 fi
 
-cargo nextest run "${unit_targets[@]}" --filterset "$unit_filter" "${nextest_args[@]}"
-# The fixture harnesses run one at a time, and each verifies its fixtures on
-# every core. Their proof verdicts come from deterministic tactic-work
-# budgets; nextest's outer timeout is process-level hang containment, not a
-# proof budget. Their output is not captured: each fixture prints a line when
-# it starts and when it finishes, so a stall is visible as it happens and
-# named.
-cargo nextest run "${fixture_targets[@]}" --filterset "$fixture_filter" \
-    --test-threads 1 --no-capture "${nextest_args[@]}"
+suite_status=$clippy_status
+if [[ -n "$nightly" ]]; then
+    # Report both nightly selections even when the first one fails.
+    phase_started=$SECONDS
+    phase_status=0
+    cargo nextest run "${unit_targets[@]}" --filterset "$unit_filter" "${nextest_args[@]}" \
+        || phase_status=$?
+    record_phase tests $((SECONDS - phase_started)) "$phase_status"
+    keep_junit tests
+    [[ "$phase_status" -eq 0 ]] || suite_status=$phase_status
+    phase_started=$SECONDS
+    phase_status=0
+    cargo nextest run "${fixture_targets[@]}" --filterset "$fixture_filter" \
+        --test-threads 1 --no-capture "${nextest_args[@]}" || phase_status=$?
+    record_phase fixtures $((SECONDS - phase_started)) "$phase_status"
+    keep_junit fixtures
+    [[ "$phase_status" -eq 0 ]] || suite_status=$phase_status
+else
+    # Keep this file for both runs. nextest uses the executable directly;
+    # it does not ask Cargo to compile it again for each selected suite.
+    metadata="$(mktemp)"
+    trap 'rm -f "$metadata"' EXIT
+    scripts/fast-gate-build.sh > "$metadata"
+    fixture_filter='test(gate_tests::mdtests::) | test(=gate_tests::examples::example_projects)'
+    unit_filter="not ($fixture_filter)"
+    for skipped in "${skipped_frontends[@]}"; do
+        case "$skipped" in
+            C++*) unit_filter+=" & not (test(gate_tests::cpp_import::) | test(gate_tests::bitcoin_core_money_range::) | test(gate_tests::libcxx_span::) | test(gate_tests::libcxx_functional::))" ;;
+            Rust*) unit_filter+=" & not test(gate_tests::rust_import::)" ;;
+        esac
+    done
+    cargo nextest run --binaries-metadata "$metadata" \
+        --filterset "$unit_filter" "${nextest_args[@]}"
+    # Each corpus uses every core, so run the aggregate checks one at a time.
+    cargo nextest run --binaries-metadata "$metadata" \
+        --filterset "$fixture_filter" --test-threads 1 --no-capture "${nextest_args[@]}"
+fi
 
 # Report the budget every run, so a gate that has crept past it is seen the
 # day it does and not a week later.
@@ -318,3 +381,4 @@ fi
 if [[ -z "$nightly" && "$elapsed" -gt 600 ]]; then
     echo "warning: the gate took longer than its ten-minute budget; move slow tests to the nightly gate (docs/internals/testing.md)" >&2
 fi
+exit "$suite_status"

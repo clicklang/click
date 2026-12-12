@@ -1,4 +1,4 @@
-//! Where an execution proof begins and how its snapshot is edited: the
+//! Where an execution proof begins and how its state is edited: the
 //! root constructors from an entry execution state, derived roots for loop
 //! effects and post-execution tactics, and the in-place edit of the focused branch
 //! frontier's execution.
@@ -7,19 +7,19 @@ use super::*;
 
 impl<'a> Proof<'a> {
     /// Creates an execution-frontier proof whose C state, check metadata,
-    /// facts, and provenance are structurally shared by checked descendants.
+    /// facts, and outcome_evidence are structurally shared by checked descendants.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::surface::proof) fn for_execution_frontier(
-        claim_label: &'a str,
+        claim_label: &'a crate::surface::ClaimId,
         tactic_index: usize,
         mut execution: ExecutionProofState,
         pure_facts: impl PropositionSource,
         constants: ExecutionProofConstants,
         function_block: &'a FunctionBlock,
-        function: &'a CFunction,
-        parsed_function: &'a syntax::C0Function,
-        arguments: &'a [CExpression],
-        function_environment: &'a CExecutionEnvironment,
+        function: &'a ProgramFunction,
+        parsed_function: &'a crate::languages::interface::ImportedFunction,
+        arguments: &'a [ProgramExpression],
+        function_environment: &'a ExecutionEnvironment,
         resource_environment: &'a ResourceEnvironment,
         spec_definitions: SpecDefinitions<'a>,
         theorem_environment: &'a TheoremEnvironment,
@@ -30,7 +30,7 @@ impl<'a> Proof<'a> {
             .core
             .entry_facts_at_entry()
             .cloned()
-            .unwrap_or_else(|| pure_facts.indexed_proof_facts());
+            .unwrap_or_else(|| pure_facts.fact_store());
         // A fresh premise lineage cannot reuse contexts checked under the
         // previous root. Compatible derived roots retain the original base
         // so newly added ambient facts remain visible as a suffix.
@@ -42,8 +42,8 @@ impl<'a> Proof<'a> {
         {
             execution.presentation.outcome_fact_root = Some(Arc::new(facts.clone()));
             execution.presentation.checked_leaf_facts = None;
-            for provenance in execution.presentation.outcome_provenance.iter_mut() {
-                provenance.checked_leaf_facts = None;
+            for outcome_evidence in execution.presentation.outcome_evidence.iter_mut() {
+                outcome_evidence.checked_leaf_facts = None;
             }
         }
         Self {
@@ -66,7 +66,6 @@ impl<'a> Proof<'a> {
                 ProofLocals::default(),
                 OpenBranch::frontier(BranchState {
                     facts,
-                    unfolded_predicates: PersistentOrderedSet::default(),
                     execution: Some(Arc::new(execution)),
                 }),
             ),
@@ -158,49 +157,48 @@ impl<'a> Proof<'a> {
         ))
     }
 
+    /// Tests the indexed contradiction before dispatching a written closer.
+    pub(in crate::surface::proof) fn try_close_refuted_frontier(
+        &self,
+        source_index: usize,
+    ) -> Result<Option<Self>, ClickError> {
+        if self.is_at_function_exit() || !self.facts().holds_false() {
+            return Ok(None);
+        }
+        let proof = self.clone().at_source_tactic(source_index);
+        let view = proof.execution_view()?;
+        let state = proof
+            .state
+            .finish_refuted_frontier(None, view.context.function, view.context.arguments)
+            .map_err(|message| proof.step_error(message))?;
+        let node = ProofNode::step_child(
+            &proof.node,
+            proof.focused_branch_id(),
+            Arc::new(ProofStep::CloseUnreachable),
+        );
+        Ok(Some(Self {
+            state,
+            node,
+            ..proof
+        }))
+    }
+
+    pub(in crate::surface::proof) fn ends_with_frontier_close(&self) -> bool {
+        self.node.focused_branch == self.focused_branch_id()
+            && self
+                .node
+                .step
+                .as_deref()
+                .is_some_and(ProofStep::ends_refuted_path)
+            && self.is_at_function_exit()
+    }
+
     /// Borrows a checked execution frontier without exporting mutable proof
     /// state. Planning uses this at statement and region boundaries.
     pub(in crate::surface::proof) fn execution_view(
         &self,
     ) -> Result<ProofExecutionView<'_>, ClickError> {
         self.proof_execution_view(false)
-    }
-
-    /// Borrows the execution frontier for premise planning. At a frontier
-    /// this is [`Self::execution_view`]. A `have` opened on an execution
-    /// frontier keeps that frontier's checked execution state on its
-    /// proposition branch; planning reads it with the scope's own facts.
-    /// The view grants nothing: the planned step is still checked by this
-    /// proof's `apply_step`.
-    pub(in crate::surface::proof) fn planning_execution_view(
-        &self,
-    ) -> Result<ProofExecutionView<'_>, ClickError> {
-        let in_frontier_scope = matches!(
-            self.focused_obligation(),
-            Some(Obligation::Proposition(goal)) if goal.outcome.is_none()
-        );
-        let (true, ProofContext::Execution(context), Some(branch)) = (
-            in_frontier_scope,
-            self.context.as_ref(),
-            self.focused_branch(),
-        ) else {
-            return self.execution_view();
-        };
-        let execution = branch
-            .state
-            .execution
-            .as_deref()
-            .ok_or_else(|| self.step_error("execution proof lost its checked frontier"))?;
-        Ok(ProofExecutionView {
-            state: &execution.core.state,
-            facts: &branch.state.facts,
-            frontier: &execution.core.frontier,
-            execution,
-            context,
-            unfolded_predicates: &execution.core.unfolded_predicates,
-            branch_path: &execution.presentation.branch_path,
-            outcome_provenance: &execution.presentation.outcome_provenance,
-        })
     }
 
     /// Borrows the function-exit frontier accepted by claim finalization.
@@ -234,13 +232,11 @@ impl<'a> Proof<'a> {
         let execution = checked.execution();
         Ok(ProofExecutionView {
             state: &execution.core.state,
-            facts: checked.facts(),
             frontier: &execution.core.frontier,
             execution,
             context,
-            unfolded_predicates: &execution.core.unfolded_predicates,
             branch_path: &execution.presentation.branch_path,
-            outcome_provenance: &execution.presentation.outcome_provenance,
+            outcome_evidence: &execution.presentation.outcome_evidence,
         })
     }
 
@@ -267,6 +263,25 @@ impl<'a> Proof<'a> {
             return Err(
                 self.step_error("post-execution tactics can be scheduled only at function exit")
             );
+        }
+        if execution.presentation.finished_by_loop_guard
+            && !matches!(tactic, PostExecutionTactic::ImplicitSolve)
+        {
+            return Err(self
+                .clone()
+                .at_source_tactic(source_index)
+                .step_error("the loop's finishing guard leaves no continuation for this tactic"));
+        }
+        if let Some(tactic_name) = execution.presentation.finished_execution_split
+            && !matches!(
+                tactic,
+                PostExecutionTactic::ImplicitSolve | PostExecutionTactic::CloseOpen { .. }
+            )
+        {
+            return Err(self
+                .clone()
+                .at_source_tactic(source_index)
+                .no_split_continuation(tactic_name));
         }
         // A terminal join restores the parent's locals. Each arm's deferred
         // tactics still refer to the aliases its checked calls introduced.
@@ -336,10 +351,11 @@ impl<'a> Proof<'a> {
                                     branch_skeleton: skeleton.clone(),
                                     can_expand_execution_prefix: matches!(
                                         &tactic,
-                                        PostExecutionTactic::Simp
-                                            | PostExecutionTactic::AutoClose
-                                            | PostExecutionTactic::SimpUsing(_)
+                                        PostExecutionTactic::Solve
+                                            | PostExecutionTactic::ImplicitSolve
+                                            | PostExecutionTactic::Deduce(_)
                                             | PostExecutionTactic::Have(_)
+                                            | PostExecutionTactic::ReturnJoin { .. }
                                     ),
                                 },
                             );
@@ -397,10 +413,11 @@ impl<'a> Proof<'a> {
                     branch_skeleton: Arc::new(branch_skeleton()?),
                     can_expand_execution_prefix: matches!(
                         &tactic,
-                        PostExecutionTactic::Simp
-                            | PostExecutionTactic::AutoClose
-                            | PostExecutionTactic::SimpUsing(_)
+                        PostExecutionTactic::Solve
+                            | PostExecutionTactic::ImplicitSolve
+                            | PostExecutionTactic::Deduce(_)
                             | PostExecutionTactic::Have(_)
+                            | PostExecutionTactic::ReturnJoin { .. }
                     ),
                 })
             } else {

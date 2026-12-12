@@ -7,17 +7,15 @@ C statement is written through. The C here reads `parent->value`, and the two
 spellings are one address only because the contract pins the payload —
 `f.model == holder_reroot(f.model, parent)` puts
 `Full(identity, value)` and `Full(parent, value)` in one equality class, and
-constructor injectivity in that class gives `identity == parent` to `simp`.
+constructor injectivity in that class gives `identity == parent` to `close()`.
 
-An exact pointer equality between the binding and a C object makes the arm's
-clauses denote that object's cells, so `unfold` owns, names, and states them at
-the spelling the C reads (package A22; see
-[`docs/concepts/resources.md`](../docs/concepts/resources.md)). Without the
-rule the read is refused with `missing resource fact views
-symbolic-pointer:…`, with ownership of the very cell held one provable
-equality away. The refold is the same rule from the other side: it requires the
-arm's cells and facts at that spelling too, so the walk can hand the instance
-back.
+`unfold` owns and states the arm's cells at the binding itself, and the exact
+pointer equality between the binding and the C object lets the read through
+`parent` reach them (package A22; see
+[`docs/concepts/resources.md`](../docs/concepts/resources.md)). The binding is
+never renamed to the C spelling, so no fact the unfold produces depends on
+which equalities happened to be known. The refold requires the same cells and
+facts at the binding, so the walk can hand the instance back.
 
 This is the reduction of [`rb_ascending_walk_to_root.md`](rb_ascending_walk_to_root.md),
 where every iteration reads the frame's node through the C local the loop
@@ -83,29 +81,29 @@ int32 read_through_equal_local(struct cell* node, struct cell* parent) {
     ensures result == 7;
 } by {
     match f.model {
-        Holder::Empty => { contradiction(f.model == Holder::Empty); },
+        Holder::Empty => { close(); },
         Holder::Full(identity, value) => {
             have holder_reroot(Holder::Full(identity, value), parent)
                 == Holder::Full(parent, value) by {
-                unfold(holder_reroot(Holder::Full(identity, value), parent));
-                normalize();
+                reveal(holder_reroot(Holder::Full(identity, value), parent));
+                close();
             }
-            have identity == parent by simp();
+            have identity == parent by close();
             have holder_value(Holder::Full(identity, value)) == value by {
-                unfold(holder_value(Holder::Full(identity, value)));
-                normalize();
+                reveal(holder_value(Holder::Full(identity, value)));
+                close();
             }
             have value == 7 by {
-                rewrite(value == holder_value(Holder::Full(identity, value)));
-                rewrite(Holder::Full(identity, value) == f.model);
-                assumption();
+                rewrite(value, holder_value(Holder::Full(identity, value)));
+                rewrite(Holder::Full(identity, value), f.model);
+                close();
             }
             unfold(f);
             step();
             step();
             let g = fold(holder_at(node), { model: Holder::Full(identity, value) });
             step();
-            simp();
+            close();
         },
     }
 }

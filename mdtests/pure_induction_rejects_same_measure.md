@@ -4,13 +4,13 @@
 theorem bad_same(n: int32) {
     requires n >= 0;
     ensures n == n by {
-        induct(n) as ih;
+        let ih = induct(n);
         apply(ih(n));
-        simp();
+        close();
     }
 }
 ```
 
 ```expect
-fail: induction hypothesis `ih` could not prove premise `n < n`
+fail: induction hypothesis `ih` found no available fact for premise `n < n`
 ```

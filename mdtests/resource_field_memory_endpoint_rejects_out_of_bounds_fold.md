@@ -28,10 +28,9 @@ void make(int32* data, int32 capacity) {
     produces suffix: zero_suffix(data, capacity);
 } by {
     let suffix = fold(zero_suffix(data, capacity), { start: capacity + 1 });
-    execute();
 }
 ```
 
 ```expect
-fail: fact 2 of 2 of the resource body is not established
+fail: unproved obligation: `((capacity + 1) as int32) <= capacity`
 ```

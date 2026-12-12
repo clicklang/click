@@ -5,12 +5,95 @@
 use super::*;
 
 #[test]
+fn indexed_integer_reads_keep_symbolic_payloads_cold() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let pointer = SymbolicMemory::local_pointer("indexed_count");
+    let format = MachineIntegerType::UInt64;
+    let mut samples = Vec::new();
+    for arity in [4, 16, 64] {
+        let application = SharedPureApplication::intern(
+            "indexed_count".into(),
+            (0..arity)
+                .map(|index| {
+                    PureFunctionArgument::Value(crate::kernel::test_terms::int32_literal_value(
+                        index,
+                    ))
+                })
+                .collect(),
+        );
+        let observation = SharedMachineIntegerTerm::from_shared(
+            format,
+            KernelTerm::application_count(&application),
+        )
+        .unwrap();
+        let selected = KernelTerm::machine_observation_leaf(format, observation.clone());
+        let mut memory = SymbolicMemory::new();
+        Arc::make_mut(&mut memory.cells)
+            .insert_retained(pointer.clone(), ExecutionValue::Shared(selected).into());
+        let exports = KernelTermExport::machine_export_count();
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert!(memory.indexed_read_is_defined(&pointer, ProgramType::UInt64));
+            assert!(memory.indexed_read_is_defined(&pointer, ProgramType::Int64));
+            assert!(!memory.indexed_read_is_defined(&pointer, ProgramType::Int32));
+            assert_eq!(
+                memory.indexed_integer_constant(&pointer, format, false),
+                None
+            );
+            assert_eq!(
+                memory.indexed_integer_constant(&pointer, format, true),
+                None
+            );
+        });
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!observation.has_boxed_operand());
+        assert!(!application.has_native_call_output());
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|work| *work <= samples[0] + 8),
+        "{samples:?}"
+    );
+}
+
+#[test]
+fn unwritten_output_preserves_external_runs_without_expanding_their_slots() {
+    let mut samples = Vec::new();
+    for count in [8u32, 32, 128, 512, 65536] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let field = Address::symbolic(Variable(924_050));
+        let output = Address::symbolic(Variable(924_051));
+        let before = SymbolicMemory::new()
+            .with_seeded_cells(
+                field.clone(),
+                1,
+                ProgramType::UInt8,
+                0,
+                count,
+                intern_memory(SymbolicMemory::new()),
+            )
+            .with_uninitialized_object(output.clone(), 4);
+        let (after, work) = crate::instrumentation::measure_deterministic_work(|| {
+            before.without_possible_aliasing_cells(&output, 1, &PureFactContext::new())
+        });
+        assert!(after.has_initialized_bytes_at(&field, count));
+        assert!(!after.has_initialized_bytes_at(&field, count + 1));
+        assert_eq!(after.heap.initialized.len(), 1);
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|work| *work <= samples[0] + 32),
+        "{samples:?}"
+    );
+}
+
+#[test]
 fn a_declared_object_makes_dropping_its_runs_one_query() {
     // With the declaration's object recorded, a havoc dropping its runs
     // costs the runs, not their slots, whatever the struct count.
     let mut works = Vec::new();
     for count in [1_000u32, 10_000, 100_000] {
-        let block = format!("local:record-declared-{count}");
+        // One name length: admitting a block charges its name's bytes.
+        let block = format!("local:record-declared-{count:06}");
         let memory =
             zero_runs(&block, count, 8).with_initialized_object(&element(&block, 0), count * 8);
         let (havoc, work) =
@@ -30,20 +113,24 @@ fn a_covering_query_scales_with_the_cells_it_crosses() {
     // a cached cell costs those two cells, whatever the array's size.
     let mut works = Vec::new();
     for count in [64i64, 512, 4096] {
-        let block = format!("local:record-cells-{count}");
+        // Measure each size cold, not against observations a smaller size
+        // interned earlier in the same session.
+        let _session = crate::kernel::VerificationSession::enter();
+        // One name length: admitting a block charges its name's bytes.
+        let block = format!("local:record-cells-{count:06}");
         let mut memory =
-            CMemory::new().with_block(block.as_str(), u32::try_from(4 * count).unwrap());
+            SymbolicMemory::new().with_block(block.as_str(), u32::try_from(4 * count).unwrap());
         for index in 0..count {
             memory = memory.store(
                 element(&block, index),
-                CValue::Int32(Bitvector32Term::Constant(1)),
+                crate::kernel::test_terms::int32_literal_value(1),
             );
         }
-        let index = Bitvector32Term::Variable(Variable(924_008));
-        let read = Pointer {
-            block: PointerBlock::from(block.as_str()),
-            offset: PointerOffsetTerm::scale_int32(index.clone(), 4),
-        };
+        let index = OldMachineTerm::var(Variable(924_008));
+        let read = Address::new(
+            AddressBase::from(block.as_str()),
+            AddressOffset::scale_int32(index.clone(), 4),
+        );
         let assumptions = index_between(&index, 7, 8);
         let (covered, work) = crate::instrumentation::measure_deterministic_work(|| {
             memory.has_initialized_bytes_under(&read, 4, &assumptions)
@@ -54,5 +141,42 @@ fn a_covering_query_scales_with_the_cells_it_crosses() {
     assert!(
         works.windows(2).all(|pair| pair[0] == pair[1]),
         "covering queries cost {works:?} work units"
+    );
+}
+
+#[test]
+fn forgotten_external_initialization_does_not_scan_unrelated_cached_cells() {
+    let mut samples = Vec::new();
+    for count in [16u32, 64, 256, 1024] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let field = Address::symbolic(Variable(924_052));
+        let output = Address::new(AddressBase::Heap(924_053), AddressOffset::constant(0));
+        let background = |index| {
+            Address::new(
+                AddressBase::Heap(925_000 + u64::from(index)),
+                AddressOffset::constant(0),
+            )
+        };
+        let mut before =
+            SymbolicMemory::new().store(field.clone(), ProgramValue::pointer(Address::null()));
+        for index in 0..count {
+            before = before.store(
+                background(index),
+                crate::kernel::test_terms::int32_literal_value(7),
+            );
+        }
+        let before = before.with_uninitialized_object(output.clone(), 4);
+        let (after, work) = crate::instrumentation::measure_deterministic_work(|| {
+            before.without_possible_aliasing_cells(&output, 1, &PureFactContext::new())
+        });
+        assert!(after.known_value(&field).is_none());
+        assert!(after.has_initialized_bytes_at(&field, 8));
+        assert!(after.known_value(&background(count - 1)).is_some());
+        assert!(!after.has_initialized_bytes_at(&output, 1));
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|work| *work <= samples[0] + 32),
+        "{samples:?}"
     );
 }

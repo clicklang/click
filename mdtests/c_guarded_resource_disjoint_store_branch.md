@@ -17,8 +17,8 @@ verifying "frame.c";
 resource child_value(p: struct base*) {
     field number: int32;
     if p != 0 {
-        owns ((struct cell*)(void*)p)->value;
-        fact ((struct cell*)(void*)p)->value == number;
+        owns (p as (void *) as (struct cell *))->value;
+        fact (p as (void *) as (struct cell *))->value == number;
     }
 }
 int32 f(struct cell* root) {
@@ -26,15 +26,27 @@ int32 f(struct cell* root) {
     views root->base.left;
     owns child: child_value(root->base.left);
     owns root->value;
-    requires root->base.left != (struct base*)(void*)root;
+    requires root->base.left != root as (void *) as (struct base *);
     ensures root->base.left != 0 implies result == old(child.number);
     ensures child.number == old(child.number);
     ensures root->base.left != 0 implies root->value == old(child.number);
 } by {
     if root->base.left != 0 {
-        unfold(child); execute(); fold(child); simp();
+        unfold(child);
+        have separate(memory((root->base.left as (void *) as (struct cell *))->value), memory(root->value));
+        step_until(function.exit);
+        have (root->base.left as (void *) as (struct cell *))->value == at(statement(0).entry, (root->base.left as (void *) as (struct cell *))->value) by {
+            have ((root->base.left as (void *)) as (struct cell *))->value == at(statement(0).entry, ((root->base.left as (void *)) as (struct cell *))->value) by {
+                deduce(
+                    at(statement(0).entry, ((root->base.left as (void *)) as (struct cell *))->value) ==
+                        at(statement(0).entry, ((root->base.left as (void *)) as (struct cell *))->value)
+                );
+            }
+            close();
+        }
+        fold(child); close();
     } else {
-        unfold(child); execute(); fold(child); simp();
+        unfold(child); step_until(function.exit); fold(child); close();
     }
 }
 ```

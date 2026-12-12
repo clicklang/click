@@ -5,8 +5,9 @@
 use super::*;
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
-fn charon_shared_iterator_lowering_and_first_read_work_are_independent_of_extent() {
+fn charon_shared_iterator_lowering_and_first_read_work_are_independent_of_length() {
     fn resize(ty: &mut Type, n: u64) {
         if let Type::Reference { pointee, .. } = ty {
             resize(pointee, n);
@@ -33,10 +34,10 @@ fn charon_shared_iterator_lowering_and_first_read_work_are_independent_of_extent
         });
         let prepared = prepared.unwrap();
         let claim = format!(
-            "verifying \"iteration.rs\"; fn signed(words: &[i32; {length}]) -> i32 {{ views words[0..{length}]; ensures result == old(words[0]); }} by {{ execute(); simp(); }}"
+            "verifying \"iteration.rs\"; fn signed(words: &[i32; {length}]) -> i32 {{ views words[0..{length}]; ensures result == old(words[0]); }}"
         );
         let (verified, work) = crate::instrumentation::measure_deterministic_work(|| {
-            C0VerificationSession::new_program_prepared(&claim, &prepared)
+            ProgramVerificationSession::new_program_prepared(&claim, &prepared)
         });
         verified.unwrap();
         samples.push((lowering_work, work));
@@ -50,7 +51,9 @@ fn charon_shared_iterator_lowering_and_first_read_work_are_independent_of_extent
 }
 
 #[test]
-fn charon_owned_array_construction_and_moves_have_bounded_work_at_large_extents() {
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.7s in the parallel gate"]
+fn charon_owned_array_construction_and_moves_have_bounded_work_at_large_lengths() {
     let mut samples = Vec::new();
     for length in [4, 1024, 1_000_000] {
         let _session = crate::kernel::VerificationSession::enter();
@@ -96,6 +99,14 @@ fn charon_owned_array_construction_and_moves_have_bounded_work_at_large_extents(
             {
                 *n = u64::from(length);
             }
+            // `Packet { words: [v; 4], .. }` builds its array in the field.
+            if let S::Initialize { fields, .. } = statement {
+                for field in fields {
+                    if let E::Repeat { length: n, .. } = field {
+                        *n = u64::from(length);
+                    }
+                }
+            }
             if let S::Assign {
                 value:
                     E::Borrow {
@@ -117,9 +128,9 @@ fn charon_owned_array_construction_and_moves_have_bounded_work_at_large_extents(
                 .len(),
             3
         );
-        fn nodes(statement: &crate::kernel::CStatement) -> usize {
+        fn nodes(statement: &crate::kernel::ProgramStatement) -> usize {
             match statement {
-                crate::kernel::CStatement::Seq(sequence) => {
+                crate::kernel::ProgramStatement::Seq(sequence) => {
                     sequence.len() - 1
                         + sequence
                             .iter()
@@ -132,10 +143,10 @@ fn charon_owned_array_construction_and_moves_have_bounded_work_at_large_extents(
         let shape = nodes(functions[0].to_kernel_function().body());
         let prepared = super::super::super::import::prepared_for_test(export).unwrap();
         let claim = format!(
-            "verifying \"owned.rs\"; fn moved(value: u32, index: usize) -> u32 {{ requires index < {length}u64; ensures result == value; }} by {{ execute(); simp(); }}"
+            "verifying \"owned.rs\"; fn moved(value: u32, index: usize) -> u32 {{ requires index < {length}u64; ensures result == value; }}"
         );
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            C0VerificationSession::new_program_prepared(&claim, &prepared)
+            ProgramVerificationSession::new_program_prepared(&claim, &prepared)
         });
         result.unwrap();
         samples.push((shape, work));
@@ -149,14 +160,18 @@ fn charon_owned_array_construction_and_moves_have_bounded_work_at_large_extents(
 }
 
 #[test]
-fn charon_nonuniform_sparse_snapshots_have_bounded_work_at_large_extents() {
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.7s in the parallel gate"]
+fn charon_nonuniform_sparse_states_have_bounded_work_at_large_lengths() {
     let mut samples = Vec::new();
     for length in [4u32, 1024, 1_000_000] {
         let _session = crate::kernel::VerificationSession::enter();
         let mut export = decode(
-            include_bytes!("../../../../../design/charon-trial/array-snapshots/.click/snapshots/snapshots.rs.ullbc"),
-            "snapshots.rs",
-            include_bytes!("../../../../../design/charon-trial/array-snapshots/snapshots.rs"),
+            include_bytes!(
+                "../../../../../design/charon-trial/array-states/.click/captures/states/states.rs.ullbc"
+            ),
+            "states.rs",
+            include_bytes!("../../../../../design/charon-trial/array-states/states.rs"),
         )
         .unwrap();
         export.functions.retain(|f| f.name == "sparse");
@@ -180,6 +195,14 @@ fn charon_nonuniform_sparse_snapshots_have_bounded_work_at_large_extents() {
             {
                 *n = u64::from(length);
             }
+            // `Packet { words: [v; 4], .. }` builds its array in the field.
+            if let S::Initialize { fields, .. } = statement {
+                for field in fields {
+                    if let E::Repeat { length: n, .. } = field {
+                        *n = u64::from(length);
+                    }
+                }
+            }
             if let S::Assign {
                 value:
                     E::Borrow {
@@ -194,9 +217,9 @@ fn charon_nonuniform_sparse_snapshots_have_bounded_work_at_large_extents() {
             }
         }
         let (functions, _) = super::super::super::lowering::lower(&export).unwrap();
-        fn nodes(statement: &crate::kernel::CStatement) -> usize {
+        fn nodes(statement: &crate::kernel::ProgramStatement) -> usize {
             match statement {
-                crate::kernel::CStatement::Seq(sequence) => {
+                crate::kernel::ProgramStatement::Seq(sequence) => {
                     sequence.len() - 1
                         + sequence
                             .iter()
@@ -208,9 +231,10 @@ fn charon_nonuniform_sparse_snapshots_have_bounded_work_at_large_extents() {
         }
         let shape = nodes(functions[0].to_kernel_function().body());
         let prepared = super::super::super::import::prepared_for_test(export).unwrap();
-        let claim = "verifying \"snapshots.rs\"; fn sparse(a: u32, b: u32) -> u32 { ensures result == b; } by { execute(); simp(); }";
+        let claim =
+            "verifying \"states.rs\"; fn sparse(a: u32, b: u32) -> u32 { ensures result == b; }";
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            C0VerificationSession::new_program_prepared(claim, &prepared)
+            ProgramVerificationSession::new_program_prepared(claim, &prepared)
         });
         result.unwrap();
         samples.push((shape, work));
@@ -224,7 +248,9 @@ fn charon_nonuniform_sparse_snapshots_have_bounded_work_at_large_extents() {
 }
 
 #[test]
-fn charon_array_field_layout_and_verification_work_are_independent_of_extent() {
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.7s in the parallel gate"]
+fn charon_array_field_layout_and_verification_work_are_independent_of_length() {
     let mut samples = Vec::new();
     for length in [4, 1024, 1_000_000] {
         let _session = crate::kernel::VerificationSession::enter();
@@ -254,10 +280,10 @@ fn charon_array_field_layout_and_verification_work_are_independent_of_extent() {
         );
         let prepared = super::super::super::import::prepared_for_test(export).unwrap();
         let sidecar = format!(
-            "verifying \"fields.rs\"; fn read(state: &Lanes, index: usize) -> u32 {{ requires index == 0u64; views state.values[0..{length}]; ensures result == old(state.values[index]); }} by {{ execute(); simp(); }}"
+            "verifying \"fields.rs\"; fn read(state: &Lanes, index: usize) -> u32 {{ requires index == 0u64; views state.values[0..{length}]; ensures result == old(state.values[index]); }}"
         );
         let (verified, work) = crate::instrumentation::measure_deterministic_work(|| {
-            C0VerificationSession::new_program_prepared(&sidecar, &prepared)
+            ProgramVerificationSession::new_program_prepared(&sidecar, &prepared)
         });
         verified.unwrap();
         samples.push(work);
@@ -269,30 +295,44 @@ fn charon_array_field_layout_and_verification_work_are_independent_of_extent() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn charon_chunk_metadata_work_is_independent_of_input_length() {
     let export = decode(CHUNK_ARTIFACT, "chunks.rs", CHUNK_SOURCE).unwrap();
     let prepared = super::super::super::import::prepared_for_test(export).unwrap();
+    let claim = |length: u64| {
+        format!(
+            "verifying \"chunks.rs\"; fn tail(bytes: &[u8], size: usize) -> usize {{ requires bytes.len() == {length}u64; requires size == 4u64; ensures result == {}u64; }} by {{ step_until(function.exit); close(); }}",
+            length % 4
+        )
+    };
+    // The first verification in a process also pays one-time, process-wide
+    // setup whatever its input length. Run it once unmeasured, so each sample
+    // measures only what depends on the claim.
+    {
+        let _session = crate::kernel::VerificationSession::enter();
+        ProgramVerificationSession::new_program_prepared(&claim(8), &prepared).unwrap();
+    }
     let mut samples = Vec::new();
     for length in [0u64, 8, 1024, 1_000_000] {
         let _session = crate::kernel::VerificationSession::enter();
-        let claim = format!(
-            "verifying \"chunks.rs\"; fn tail(bytes: &[u8], size: usize) -> usize {{ requires bytes.len() == {length}u64; requires size == 4u64; ensures result == {}u64; }} by {{ execute(); simp(); }}",
-            length % 4
-        );
         let (verified, work) = crate::instrumentation::measure_deterministic_work(|| {
-            C0VerificationSession::new_program_prepared(&claim, &prepared)
+            ProgramVerificationSession::new_program_prepared(&claim(length), &prepared)
         });
         verified.unwrap();
         samples.push(work);
     }
+    // Empty input can skip work. Use the smallest nonempty case to bound
+    // every sample, including the empty case.
     assert!(
-        samples.iter().all(|work| *work <= samples[0] + 64),
+        samples.iter().all(|work| *work <= samples[1] + 64),
         "{samples:?}"
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.9s in the parallel gate"]
 fn charon_slice_metadata_verification_work_is_independent_of_length() {
     let export = decode(SLICE_ARTIFACT, "slices.rs", SLICE_SOURCE).unwrap();
     let prepared = super::super::super::import::prepared_for_test(export).unwrap();
@@ -300,10 +340,10 @@ fn charon_slice_metadata_verification_work_is_independent_of_length() {
     for length in [0u64, 8, 1024, 1_000_000, u64::MAX] {
         let _session = crate::kernel::VerificationSession::enter();
         let claim = format!(
-            "verifying \"slices.rs\"; fn length(bytes: &[u8]) -> usize {{ requires bytes.len() == {length}u64; ensures result == {length}u64; }} by {{ execute(); simp(); }}"
+            "verifying \"slices.rs\"; fn length(bytes: &[u8]) -> usize {{ requires bytes.len() == {length}u64; ensures result == {length}u64; }}"
         );
         let (verified, work) = crate::instrumentation::measure_deterministic_work(|| {
-            C0VerificationSession::new_program_prepared(&claim, &prepared)
+            ProgramVerificationSession::new_program_prepared(&claim, &prepared)
         });
         verified.unwrap();
         samples.push(work);
@@ -316,7 +356,7 @@ fn charon_slice_metadata_verification_work_is_independent_of_length() {
 
 #[test]
 fn charon_array_lowering_and_verification_work_do_not_expand_with_length() {
-    use crate::kernel::CStatement as C;
+    use crate::kernel::ProgramStatement as C;
     fn shape(s: &C) -> (usize, usize) {
         match s {
             C::Seq(statements) => {
@@ -358,7 +398,29 @@ fn charon_array_lowering_and_verification_work_do_not_expand_with_length() {
                     value: E::UsizeInteger { value, .. },
                     ..
                 } if *value == 999_999 => *value = length - 1,
+                // The index constant, read in place.
+                S::Assign {
+                    value: E::Index { index, .. },
+                    ..
+                } => {
+                    if let E::UsizeInteger { value } = index.as_mut()
+                        && *value == 999_999
+                    {
+                        *value = length - 1;
+                    }
+                }
                 _ => {}
+            }
+        }
+        // The read the function returns, `copy[999_999]`.
+        for block in &mut mir.blocks {
+            if let T::ReturnValue {
+                value: E::Index { index, .. },
+            } = &mut block.terminator
+                && let E::UsizeInteger { value } = index.as_mut()
+                && *value == 999_999
+            {
+                *value = length - 1;
             }
         }
         let (functions, _) = super::super::super::lowering::lower(&export).unwrap();
@@ -371,8 +433,8 @@ fn charon_array_lowering_and_verification_work_do_not_expand_with_length() {
         assert_eq!(shape.1, 0);
         let prepared = super::super::super::import::prepared_for_test(export).unwrap();
         let (verified, work) = crate::instrumentation::measure_deterministic_work(|| {
-            C0VerificationSession::new_program_prepared(
-                "verifying \"arrays.rs\"; fn large_array() -> u8 { ensures result == 7; } by { execute(); simp(); }",
+            ProgramVerificationSession::new_program_prepared(
+                "verifying \"arrays.rs\"; fn large_array() -> u8 { ensures result == 7; }",
                 &prepared,
             )
         });

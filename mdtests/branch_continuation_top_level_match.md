@@ -1,8 +1,10 @@
 # A proof `match` in a top-level `branch` continuation
 
 The top-level sibling of `branch_continuation_nested_match.md`: the
-`branch`'s `then` arm returns and its `else` arm runs the continuation, a
-proof `match`, to function exit. The match used to leave the arm proof
+`branch`'s `true` arm returns and its `false` arm runs the continuation, a
+proof `match`, to function exit; the match arm splits at the C's second `if`
+with a proof `if`, each case stepping to exit with
+`step_until(function.exit)`. The match used to leave the arm proof
 attributed to its own tactic, so the branch's certificate checkpoint failed
 with an internal "certificate checkpoint belongs to a different proof
 context" error.
@@ -38,13 +40,19 @@ int32 f(int32* p, int32 x) {
     ensures result == 0 or result == 1;
 } by {
     branch {
-        step();
-        simp();
-    } else {}
+        true => {
+            step();
+            close();
+        }
+        false => {}
+    }
     match c.m {
         T::A(w) => {
-            execute();
-            simp();
+            if x < 5 {
+                step_until(function.exit);
+            } else {
+                step_until(function.exit);
+            }
         },
     }
 }

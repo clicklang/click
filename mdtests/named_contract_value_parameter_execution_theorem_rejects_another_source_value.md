@@ -30,17 +30,17 @@ contract int32 Shifts(int32 x) {
 int32 add3(int32 x) {
     requires 0 <= x and x <= 1000;
     ensures result == x + 3;
-} by { execute(); simp(); }
+}
 
 theorem adds_three_shifts_two(f: int32 (*)(int32)) executes f(int32 x) {
     requires Adds(f, { amount: 3 });
     ensures Shifts(f, { offset: 2 }) by {
         step(Adds);
-        simp();
+        close();
     }
 }
 ```
 
 ```expect
-fail: search did not retain a complete proof for `adds_three_shifts_two.ensures_0`
+fail: search did not retain a complete proof for `24:5 (in adds_three_shifts_two)`
 ```

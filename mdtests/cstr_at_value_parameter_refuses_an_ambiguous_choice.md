@@ -16,7 +16,7 @@ uint64 measure(const uint8 *src, uint64 n, uint64 m)
 ```
 
 ```click
-import click::cstr;
+import click::c::string;
 
 verifying "cstr_at_value_parameter_refuses_an_ambiguous_choice.c";
 
@@ -30,9 +30,6 @@ uint64 measure(const uint8* src, uint64 n, uint64 m) {
     views cstr_at(src, n);
     views cstr_at(src, m);
     ensures result == n;
-} by {
-    execute();
-    simp();
 }
 ```
 

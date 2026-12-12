@@ -8,9 +8,9 @@ bound on `n`, `x < n` says nothing about `x < 4u32`.
 theorem below_unbounded(x: uint32, n: uint32) {
     requires x < n;
     ensures x < 4u32 by {
-        arithmetic() using {
-            x < n;
-        };
+        deduce(
+            x < n
+        );
     }
 }
 ```

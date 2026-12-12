@@ -28,36 +28,33 @@ int caller(const Square& square, int scale) noexcept {
 ```
 
 ```click
+import "interfaces/cpp_class_object_state.interface.click";
 verifying "shapes.cpp";
-class Shape {
-    function size(this) -> int32;
-}
-extern int Shape::area(int scale) const {
-    requires 0 <= scale and scale <= 100;
-    requires 0 <= size(this) and size(this) <= 100;
-    ensures result == size(this) + scale;
-}
 int Shape::twice(int scale) const {
     requires 0 <= scale and scale <= 100;
     requires 0 <= size(this) and size(this) <= 100;
     ensures result == size(this) + scale;
-} by { execute(); simp(); }
+}
 class Square : Shape {
     function size(this) -> int32 { this->side }
 }
 int Square::area(int scale) const {
-} by { execute(); simp(); }
+}
 int total(const Shape& shape, int scale) {
     requires 0 <= scale and scale <= 100;
     requires 0 <= size(shape) and size(shape) <= 100;
     ensures result == size(shape) + scale;
-} by { execute(); simp(); }
+}
 int caller(const Square& square, int scale) {
     owns square;
     requires 0 <= scale and scale <= 100;
     requires 0 <= square.side and square.side <= 100;
     ensures result == square.side + scale;
-} by { execute(); simp(); }
+} by {
+    step_until(call(total, 0).argument(0).binding.entry);
+    let { object_resource(): packed } = step(call(total, 0).argument(0).binding);
+    step_until(call(total, 0).argument(0).binding.release.entry);
+}
 ```
 
 ```expect

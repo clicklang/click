@@ -72,23 +72,23 @@ resource parent_at(p: struct node*) {
 void set_tag(struct node* p) {
     owns p->tag;
     ensures p->tag == 1;
-} by { execute(); simp(); }
+}
 void inspect(struct node* parent) {
     consumes tree_context: parent_at(parent);
     requires parent == parent_identity(tree_context.model);
     ensures 1 == 1;
 } by {
-    execute_until(loop(0));
+    step_until(loop(0).entry);
     loop {
         owns tree_context: parent_at(root);
         invariant parent == parent_identity(tree_context.model);
         decreases 0;
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             match tree_context.model {
                 Parent::At(pid, sm, fm) => {
-                    have parent == parent_identity(Parent::At(pid, sm, fm)) by { rewrite(Parent::At(pid, sm, fm) == tree_context.model); assumption(); }
-                    have parent == pid by { unfold(parent_identity(Parent::At(pid, sm, fm))); simp(); }
+                    have parent == parent_identity(Parent::At(pid, sm, fm)) by { rewrite(Parent::At(pid, sm, fm), tree_context.model); close(); }
+                    have parent == pid by { reveal(parent_identity(Parent::At(pid, sm, fm))); close(); }
                     let { c: c, f: f } = unfold(tree_context);
             match c.model {
                 Pair::At(model, far_identity, lm) => {
@@ -96,19 +96,19 @@ void inspect(struct node* parent) {
                     step();
                     mark split;
                     match f.model ensuring {
-                        owns nf: focus_at(parent->right);
+                        owns nf: focus_at(pid->right);
                         fact nf.model == at(split, f.model);
                     } {
                         Focus::Empty => {
                             have at(split, f.model) == Focus::Empty;
                             unfold(f);
-                            let nf = fold(focus_at(parent->right), { model: Focus::Empty });
+                            let nf = fold(focus_at(pid->right), { model: Focus::Empty });
                             have nf.model == at(split, f.model);
                         },
                         Focus::Live(identity) => {
                             have at(split, f.model) == Focus::Live(identity);
                             unfold(f);
-                            let nf = fold(focus_at(parent->right), { model: Focus::Live(identity) });
+                            let nf = fold(focus_at(pid->right), { model: Focus::Live(identity) });
                             have nf.model == at(split, f.model);
                         },
                     }
@@ -116,7 +116,7 @@ void inspect(struct node* parent) {
                     have sibling == model;
                     have far == far_identity;
                     have far->tag == (address(sibling) | 1);
-                    have far_identity->tag == (address(model) | 1) by { simp() using { far->tag == (address(sibling) | 1); far == far_identity; sibling == model; }; }
+                    have far_identity->tag == (address(model) | 1) by { deduce(far->tag == (address(sibling) | 1), far == far_identity, sibling == model); }
                     mark before_update;
                     match lm ensuring {
                         owns after: leaf_at(child);
@@ -130,7 +130,7 @@ void inspect(struct node* parent) {
                             step(); step();
                             let after = fold(leaf_at(child), {model: Identity::Empty});
                             have after.model == lm;
-                            have far_identity->tag == (address(model) | 1) by { normalize() using { at(before_update, far_identity->tag == (address(model) | 1)); far == far_identity; sibling == model; }; }
+                            have far_identity->tag == (address(model) | 1) by { deduce(at(before_update, far_identity->tag == (address(model) | 1)), far == far_identity, sibling == model); }
                         },
                         Identity::At(leaf) => {
                             have l.model == Identity::At(leaf);
@@ -138,7 +138,7 @@ void inspect(struct node* parent) {
                             have child == leaf;
                             have child != 0;
                             step();
-                            step(set_tag, {});
+                            step(set_tag);
                             step();
                             let after = fold(leaf_at(child), {model: Identity::At(leaf)});
                             have after.model == lm;
@@ -151,7 +151,6 @@ void inspect(struct node* parent) {
             }
         }
     }
-    execute(); simp();
 }
 ```
 

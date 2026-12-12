@@ -2,39 +2,44 @@
 // input sizes. Included into its `scaling_tests` module; see "Scaling
 // tests" in `docs/internals/testing.md`.
 
+#[cfg(not(feature = "fast-gate"))]
 use super::*;
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.3s in the parallel gate"]
 fn loop_view_partition_uses_alias_graph_without_scanning_ambient_ranges() {
     let _session = crate::kernel::VerificationSession::enter();
-    let source = Pointer::symbolic(Variable(916_100));
-    let alias = Pointer::symbolic(Variable(916_101));
-    let source_value = CPointerValue::new(source.clone(), CType::UInt8Pointer);
+    let source = Address::symbolic(Variable(916_100));
+    let alias = Address::symbolic(Variable(916_101));
+    let source_value = Pointer::new(source.clone(), ProgramType::UInt8Pointer);
     // Respelling a copied pointer retains its origin; address equality alone
     // cannot turn an independently originated pointer into this owner.
     let cursor = source_value.clone().with_address(alias.clone());
-    let owner = CResourceFact::own_memory(CMemoryRange::from_pointer_value(
+    let owner = ResourceFact::own_memory(MemoryRange::from_pointer_value(
         &source_value,
         0u32.into(),
         8u32.into(),
         1,
     ));
-    let target = Pointer {
-        block: source.block.clone(),
-        offset: PointerOffsetTerm::Constant(2),
-    };
-    let assumptions = PureFactContext::new()
-        .assume_condition(ConditionTerm::pointer_equal(alias.clone(), target), true);
-    let spec = CResourceSpec::new(
-        CResourceTerm::Memory(
-            CMemorySegment::new(c_variable("cursor"), c_int32_literal(0), c_int32_literal(4))
-                .with_element_width(1),
+    let target = source.with_offset(AddressOffset::constant(2));
+    let assumptions = PureFactContext::new().assume_condition_field(
+        StoredConditionTerm::address_equal(&alias.clone(), &target),
+        true,
+    );
+    let spec = ResourceSpec::new(
+        ResourceTerm::Memory(
+            MemorySegment::new(
+                crate::kernel::program_expression::variable("cursor"),
+                crate::kernel::program_expression::int32_literal(0),
+                crate::kernel::program_expression::int32_literal(4),
+            )
+            .with_element_width(1),
         ),
-        CResourceAccessMode::View,
-        CResourceQuantity::One,
-        CResourceTransferRole::Borrow,
-        CResourceSnapshot::Entry,
+        ResourceAccessMode::View,
+        ResourceQuantity::One,
+        ResourceTransferRole::Borrow,
+        ResourceStateSource::Entry,
     )
     .unwrap();
     let mut costs = Vec::new();
@@ -42,8 +47,8 @@ fn loop_view_partition_uses_alias_graph_without_scanning_ambient_ranges() {
         let mut resources =
             ResourceContext::new_with_equalities(&assumptions).unchecked_with_fact(owner.clone());
         for index in 0..size {
-            resources = resources.unchecked_with_fact(CResourceFact::view_memory(
-                CMemoryRange::new_with_element_width(
+            resources = resources.unchecked_with_fact(ResourceFact::view_memory(
+                MemoryRange::new_with_element_width(
                     source.clone(),
                     ((index + 1) * 16).into(),
                     ((index + 1) * 16 + 8).into(),
@@ -52,8 +57,8 @@ fn loop_view_partition_uses_alias_graph_without_scanning_ambient_ranges() {
             ));
         }
         resources.synchronize_memory_equalities(&assumptions);
-        let state = CState::new()
-            .with_local("cursor", CValue::Pointer(cursor.clone()))
+        let state = ExecutionState::new()
+            .with_local("cursor", ProgramValue::Pointer(cursor.clone()))
             .with_resource_context(resources);
         let (partition, work) = crate::instrumentation::measure_deterministic_work(|| {
             loop_declared_and_withheld_resources(
@@ -61,13 +66,14 @@ fn loop_view_partition_uses_alias_graph_without_scanning_ambient_ranges() {
                 std::slice::from_ref(&spec),
                 &assumptions,
                 &mut ExecutionBudget::default(),
+                false,
             )
             .unwrap()
             .unwrap()
         });
         assert!(partition.1.contains_exact_representation(&owner));
         assert!(partition.0.satisfies_fact(
-            &CResourceFact::view_memory(CMemoryRange::from_pointer_value(
+            &ResourceFact::view_memory(MemoryRange::from_pointer_value(
                 &cursor,
                 0u32.into(),
                 4u32.into(),
@@ -80,21 +86,23 @@ fn loop_view_partition_uses_alias_graph_without_scanning_ambient_ranges() {
                 &state,
                 std::slice::from_ref(&spec),
                 &PureFactContext::new(),
-                &mut ExecutionBudget::default()
+                &mut ExecutionBudget::default(),
+                false,
             )
             .unwrap()
             .is_err()
         );
         let independently_originated = state.with_local(
             "cursor",
-            CValue::typed_pointer(alias.clone(), CType::UInt8Pointer),
+            ProgramValue::typed_pointer(alias.clone(), ProgramType::UInt8Pointer),
         );
         assert!(
             loop_declared_and_withheld_resources(
                 &independently_originated,
                 std::slice::from_ref(&spec),
                 &assumptions,
-                &mut ExecutionBudget::default()
+                &mut ExecutionBudget::default(),
+                false,
             )
             .unwrap()
             .is_err()

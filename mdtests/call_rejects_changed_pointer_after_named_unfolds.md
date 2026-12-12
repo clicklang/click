@@ -25,7 +25,6 @@ void retarget(struct node* p, struct node* q, int32* anchor) {
 } by {
     unfold(a);
     let b = fold(cursor(q, anchor), { tag: old(a.tag) });
-    execute(); simp();
 }
 void call(struct node* p, struct node* q, int32* anchor) {
     consumes c: cursor(p, anchor);
@@ -37,16 +36,15 @@ void call(struct node* p, struct node* q, int32* anchor) {
     ensures p->left == 0;
 } by {
     unfold(x); unfold(y);
-    have separate(memory(p->left), memory(q->left)) by assumption();
+    have separate(memory(p->left), memory(q->left)) by close();
     step(); step();
     mark before;
     let { b: c } = step(retarget, { a: c });
     have p->left == 0;
     unfold(c);
-    execute(); simp();
 }
 ```
 
 ```expect
-fail: `simp` failed for `call.contract`
+fail: `close()` failed for `26:3 (in call)`: could not establish `p->left == 0`
 ```

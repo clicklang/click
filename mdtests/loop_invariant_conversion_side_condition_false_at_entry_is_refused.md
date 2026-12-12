@@ -19,8 +19,6 @@ int32 walk(int32 s, int32 n) {
 ```
 
 ```click
-import click::machine_integer;
-
 verifying "loop_invariant_conversion_side_condition_false_at_entry_is_refused.c";
 
 int32 walk(int32 s, int32 n) {
@@ -34,21 +32,18 @@ int32 walk(int32 s, int32 n) {
         decreases n - i;
         invariant 0 <= i;
         invariant to_integer(i + 1) == to_integer(i + 1);
-        preserve by {
+        maintain by {
             step();
             have i <= n;
-            have i < 2147483647 by { arithmetic() using { i <= n; n < 2147483647; }; }
-            have defined(i + 1) by {
-                apply(int32_increment_below_max_is_defined(i)) using { i < 2147483647; };
-            }
-            close_invariants();
+            have i < 2147483647 by { deduce(i <= n, n < 2147483647); }
+            have defined(i + 1);
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 
 ```expect
-fail: loop 0 invariant 1 entry, owing `defined((i + 1))`
+fail: loop 0 invariant 1 entry, owing `(to_integer((i as int32)) + 1) <= 2147483647 and (to_integer((i as int32)) + 1) >= -2147483648`
 ```

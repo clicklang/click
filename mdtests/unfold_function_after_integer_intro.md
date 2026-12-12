@@ -1,4 +1,4 @@
-# Unfold accepts an introduced Integer argument
+# Reveal accepts an introduced Integer argument
 
 ```click
 spec enum Walk { At(Integer, Walk), Done }
@@ -8,16 +8,17 @@ function black(w: Walk) -> int32 decreases w {
 theorem unfold_an_introduced_integer(rest: Walk) {
     requires black(rest) == 1;
     ensures forall (d: Integer) { black(Walk::At(d, rest)) == 1 } by {
-        intro();
-        unfold(black(Walk::At(d, rest)));
-        assumption();
+        intro() {
+            reveal(black(Walk::At(d, rest)));
+            close();
+        }
     }
 }
 theorem unfold_a_parameter(d: Integer, rest: Walk) {
     requires black(rest) == 1;
     ensures black(Walk::At(d, rest)) == 1 by {
-        unfold(black(Walk::At(d, rest)));
-        assumption();
+        reveal(black(Walk::At(d, rest)));
+        close();
     }
 }
 ```

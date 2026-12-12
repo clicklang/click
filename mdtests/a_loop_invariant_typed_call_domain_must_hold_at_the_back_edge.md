@@ -30,10 +30,9 @@ struct node* settle(struct node* p, struct node* q, int32 n) {
     loop {
         decreases n;
         invariant is_node(p) == 1;
-        initialize by simp();
-        preserve by { step(); step(); close_invariants(); }
+        initialize by close();
+        maintain by { step(); step(); }
     }
-    execute();
 }
 ```
 

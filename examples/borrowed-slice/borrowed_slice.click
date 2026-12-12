@@ -1,5 +1,3 @@
-arithmetic "integer";
-
 resource owned_borrowable_buffer(
     owner: struct borrowed_slice_buffer*,
     data: int32*,
@@ -66,9 +64,9 @@ int32 borrowed_slice_buffer_init(
     ensures owner->len == length;
     ensures owner->data == data;
 } by {
-    execute();
+    step_until(function.exit);
     fold(owned_borrowable_buffer(owner, data, length));
-    simp();
+    close();
 }
 
 int32 borrowed_slice_buffer_borrow(
@@ -93,10 +91,10 @@ int32 borrowed_slice_buffer_borrow(
     ensures owner->data == data;
 } by {
     unfold(owned_borrowable_buffer(owner, data, length));
-    execute();
+    step_until(function.exit);
     fold(owned_slice(data, start, end));
     fold(buffer_without_slice(owner, data, length, start, end));
-    simp();
+    close();
 }
 
 int32 borrowed_slice_set(
@@ -114,9 +112,9 @@ int32 borrowed_slice_set(
     ensures data[index] == value;
 } by {
     unfold(owned_slice(data, start, end));
-    execute();
+    step_until(function.exit);
     fold(owned_slice(data, start, end));
-    simp();
+    close();
 }
 
 int32 borrowed_slice_buffer_return(
@@ -131,9 +129,6 @@ int32 borrowed_slice_buffer_return(
     ensures result == length;
     ensures owner->len == length;
     ensures owner->data == data;
-} by {
-    execute();
-    simp();
 }
 
 int32 borrowed_slice_buffer_get(
@@ -146,7 +141,7 @@ int32 borrowed_slice_buffer_get(
     requires index < length;
     views owned_borrowable_buffer(owner, data, length);
 
-    ensures result == data[index] by auto();
+    ensures result == data[index];
 }
 
 int32 borrowed_slice_buffer_pipeline(
@@ -175,11 +170,23 @@ int32 borrowed_slice_buffer_pipeline(
     step();
     step();
     step();
+    step();
+    step();
+    step();
     unfold(buffer_without_slice(owner, data, length, start, end));
     unfold(owned_slice(data, start, end));
     step();
+    step();
+    have separate(memory(*owner), memory(data[start])) by { close(); }
+    have separate(statement(5).call(0).footprint, memory(data[start])) by {
+        deduce(separate(memory(*owner), memory(data[start])));
+    }
+    have at(statement(5).call(0).exit, data[start]) == at(statement(5).call(0).entry, data[start]) by {
+        preserve(memory(data[start]), statement(5).call(0));
+    }
     fold(owned_borrowable_buffer(owner, data, length));
     step();
     step();
-    simp();
+    step();
+    close();
 }

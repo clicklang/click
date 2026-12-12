@@ -1,16 +1,27 @@
 use click::kernel::*;
+use click::kernel::{CompareRelation, MachineIntegerType};
 
 fn true_source() -> Proposition {
-    Proposition::ConditionIs(ConditionTerm::Constant(true), true)
+    Proposition::condition_is(click::kernel::StoredConditionTerm::constant(true), true)
+}
+
+fn symbolic_target() -> Proposition {
+    let variable = StoredMachineTerm::variable(MachineIntegerType::Int32, Variable(777));
+    let zero = StoredMachineTerm::from(0u32);
+    Proposition::condition_is(
+        variable.compare(CompareRelation::Equal, &zero).unwrap(),
+        true,
+    )
 }
 
 #[test]
 fn inconsistent_context_retains_its_false_premise() {
     let source = true_source();
-    let target = Proposition::ConditionIs(ConditionTerm::Constant(false), true);
+    let target =
+        Proposition::condition_is(click::kernel::StoredConditionTerm::constant(false), true);
     let context = PureFactContext::new().assume_proposition(target.clone());
 
-    let theorem = prove_c_condition_fact_target_transport(&source, &target, &context)
+    let theorem = prove_program_condition_fact_target_transport(&source, &target, &context)
         .expect("supplied contextual assumption gets accepted");
     let closed = Proposition::Implies(Box::new(source.clone()), Box::new(target.clone()));
     assert_ne!(theorem.proposition(), &closed);
@@ -23,20 +34,14 @@ fn inconsistent_context_retains_its_false_premise() {
 #[test]
 fn consistent_context_retains_its_symbolic_premise() {
     let source = true_source();
-    let target = Proposition::ConditionIs(
-        ConditionTerm::Bitvector32Equal(
-            Box::new(Bitvector32Term::Variable(Variable(777))),
-            Box::new(Bitvector32Term::Constant(0)),
-        ),
-        true,
-    );
+    let target = symbolic_target();
     assert!(
-        prove_c_condition_fact_target_transport(&source, &target, &PureFactContext::new())
+        prove_program_condition_fact_target_transport(&source, &target, &PureFactContext::new())
             .is_none()
     );
     let context = PureFactContext::new().assume_proposition(target.clone());
 
-    let theorem = prove_c_condition_fact_target_transport(&source, &target, &context)
+    let theorem = prove_program_condition_fact_target_transport(&source, &target, &context)
         .expect("supplied contextual assumption gets accepted");
     let closed = Proposition::Implies(Box::new(source.clone()), Box::new(target.clone()));
     assert_ne!(theorem.proposition(), &closed);
@@ -48,37 +53,26 @@ fn consistent_context_retains_its_symbolic_premise() {
 
 #[test]
 fn context_free_disjoint_store_transport_stays_closed() {
-    let before = CMemory::new();
-    let written = Pointer {
-        block: "arg-memory".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let preserved = Pointer {
-        block: "arg-memory".into(),
-        offset: PointerOffsetTerm::Constant(4),
-    };
-    let after = before.clone().store(written, int32(7));
-    let old_load = Bitvector32Term::MemoryLoad(
-        click::kernel::intern_c_memory(before),
-        Box::new(preserved.clone()),
-        LoadKind::Bits32,
-    );
-    let new_load = Bitvector32Term::MemoryLoad(
-        click::kernel::intern_c_memory(after),
-        Box::new(preserved),
-        LoadKind::Bits32,
-    );
-    let source = Proposition::ConditionIs(
-        ConditionTerm::Bitvector32Equal(Box::new(old_load.clone()), Box::new(old_load.clone())),
+    let before = ExecutionState::new();
+    let written = Address::new("arg-memory".into(), AddressOffset::constant(0));
+    let preserved = Address::new("arg-memory".into(), AddressOffset::constant(4));
+    let after = before
+        .clone()
+        .with_memory(before.memory().clone().store(written, int32(7)));
+    let old_load = StoredMachineTerm::read_at(&before, &preserved, MachineIntegerType::Int32);
+    let new_load = StoredMachineTerm::read_at(&after, &preserved, MachineIntegerType::Int32);
+    assert_ne!(old_load, new_load);
+    let source = Proposition::condition_is(
+        old_load.compare(CompareRelation::Equal, &old_load).unwrap(),
         true,
     );
-    let target = Proposition::ConditionIs(
-        ConditionTerm::Bitvector32Equal(Box::new(new_load), Box::new(old_load)),
+    let target = Proposition::condition_is(
+        new_load.compare(CompareRelation::Equal, &old_load).unwrap(),
         true,
     );
 
     let theorem =
-        prove_c_condition_fact_target_transport(&source, &target, &PureFactContext::new())
+        prove_program_condition_fact_target_transport(&source, &target, &PureFactContext::new())
             .expect("a structurally disjoint store needs no contextual premise");
     assert_eq!(
         theorem.proposition(),
@@ -89,13 +83,7 @@ fn context_free_disjoint_store_transport_stays_closed() {
 #[test]
 fn retained_premises_ignore_unrelated_ambient_context_at_scale() {
     let source = true_source();
-    let target = Proposition::ConditionIs(
-        ConditionTerm::Bitvector32Equal(
-            Box::new(Bitvector32Term::Variable(Variable(777))),
-            Box::new(Bitvector32Term::Constant(0)),
-        ),
-        true,
-    );
+    let target = symbolic_target();
     let expected = Proposition::Implies(
         Box::new(target.clone()),
         Box::new(Proposition::Implies(
@@ -107,13 +95,13 @@ fn retained_premises_ignore_unrelated_ambient_context_at_scale() {
     for size in [8, 64, 512, 4096] {
         let mut context = PureFactContext::new().assume_proposition(target.clone());
         for index in 0..size {
-            context = context.assume_proposition(Proposition::ConditionIs(
-                ConditionTerm::Variable(Variable(10_000 + index)),
+            context = context.assume_proposition(Proposition::condition_is(
+                StoredConditionTerm::variable(Variable(10_000 + index)),
                 true,
             ));
         }
         let (theorem, work) = click::instrumentation::measure_deterministic_work(|| {
-            prove_c_condition_fact_target_transport(&source, &target, &context)
+            prove_program_condition_fact_target_transport(&source, &target, &context)
                 .expect("the exact target premise is indexed")
         });
         assert_eq!(theorem.proposition(), &expected);

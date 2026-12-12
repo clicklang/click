@@ -13,13 +13,13 @@ theorem lower_bound(x: int32) {
     requires small(x);
 
     ensures x >= 0 by {
-        unfold(small);
-        simp();
+        reveal(small(x));
+        close();
     }
 
     ensures x <= 10 by {
-        unfold(small);
-        simp();
+        reveal(small(x));
+        close();
     }
 }
 
@@ -27,7 +27,7 @@ theorem needs_tighter_upper(x: int32) {
     requires x <= 5;
 
     ensures x <= 20 by {
-        simp();
+        close();
     }
 }
 
@@ -37,11 +37,11 @@ theorem a_missing_conclusion_is_not_invented(x: int32) {
     ensures x >= 0 by {
         apply(lower_bound(x));
         apply(needs_tighter_upper(x));
-        assumption();
+        close();
     }
 }
 ```
 
 ```expect
-fail: required exact fact for theorem `needs_tighter_upper` is unavailable: requirement 1 `x <= 5`
+fail: theorem `needs_tighter_upper` has an unproved obligation: `x <= 5`
 ```

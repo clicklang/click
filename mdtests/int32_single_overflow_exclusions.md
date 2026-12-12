@@ -17,36 +17,36 @@ int32 remainder_right(int32 x, int32 y) { return x % y; }
 verifying "single_overflow.c";
 int32 negate(int32 x) {
     requires x != -2147483647 - 1;
-    ensures result == -x;
-} by { execute(); simp(); }
+    ensures to_integer(result) == to_integer(-x);
+}
 int32 negate_ordered(int32 x) {
     requires x > -2147483647 - 1;
-    ensures result == -x;
-} by { execute(); simp(); }
+    ensures to_integer(result) == to_integer(-x);
+}
 int32 negate_mirrored(int32 x) {
     requires -2147483647 - 1 != x;
-    ensures result == -x;
-} by { execute(); simp(); }
+    ensures to_integer(result) == to_integer(-x);
+}
 int32 divide_left(int32 x, int32 y) {
     requires y != 0;
     requires x != -2147483647 - 1;
     ensures result == x / y;
-} by { execute(); simp(); }
+}
 int32 divide_right(int32 x, int32 y) {
     requires y != 0;
     requires y != -1;
     ensures result == x / y;
-} by { execute(); simp(); }
+}
 int32 remainder_left(int32 x, int32 y) {
     requires y != 0;
     requires x != -2147483647 - 1;
     ensures result == x % y;
-} by { execute(); simp(); }
+}
 int32 remainder_right(int32 x, int32 y) {
     requires y != 0;
     requires y != -1;
     ensures result == x % y;
-} by { execute(); simp(); }
+}
 ```
 
 ```expect

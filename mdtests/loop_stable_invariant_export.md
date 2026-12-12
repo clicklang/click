@@ -37,19 +37,18 @@ int32 fill_tail(int32 p[], int32 n, int32 untouched[]) {
         invariant i >= 1 and i <= n;
         invariant i >= 1 and i <= n;
 
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             step();
             step();
-            close_invariants() by simp();
         }
     }
-    have at(loop(0).exit, n) <= at(loop(0).exit, 10) by assumption();
+    have at(loop(0).exit, n) <= at(loop(0).exit, 10) by close();
     have at(loop(0).exit, i) >= at(loop(0).exit, 1) and
-        at(loop(0).exit, i) <= at(loop(0).exit, n) by { assumption(); }
+        at(loop(0).exit, i) <= at(loop(0).exit, n) by { close(); }
     have i == n;
     step();
-    simp();
+    close();
 }
 ```
 

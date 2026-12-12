@@ -37,5 +37,5 @@ contract void AugmentRotate(struct node* old, struct node* new) {
 ```
 
 ```expect
-fail: could not address resource clause `old->left->augmented` (resource clause 1 of 3): missing pure fact: viewable(old[0..2])
+fail: could not address resource clause `old->left->augmented` (resource clause 1 of 3): missing pure fact: viewable((old as (uint8 *))[0..8])
 ```

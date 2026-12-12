@@ -1,5 +1,3 @@
-arithmetic "integer";
-
 verifying "with_restore_caller.cpp";
 
 Restore::Restore(int32* slot) {
@@ -9,9 +7,6 @@ Restore::Restore(int32* slot) {
     ensures this->p == slot;
     ensures this->saved == old(slot[0]);
     ensures slot[0] == 7;
-} by {
-    execute();
-    simp();
 }
 
 Restore::~Restore() {
@@ -22,9 +17,6 @@ Restore::~Restore() {
     ensures this->p == old(this->p);
     ensures this->saved == old(this->saved);
     ensures this->p[0] == old(this->saved);
-} by {
-    execute();
-    simp();
 }
 
 int32 with_restore(bool early, int32& value) {
@@ -32,9 +24,6 @@ int32 with_restore(bool early, int32& value) {
     ensures early implies result == 7;
     ensures not early implies result == 9;
     ensures value == old(value);
-} by {
-    execute();
-    simp();
 }
 
 int32 call_with_restore(bool early, int32& value) {
@@ -43,7 +32,4 @@ int32 call_with_restore(bool early, int32& value) {
     ensures early implies result == 7;
     ensures not early implies result == 9;
     ensures value == 41;
-} by {
-    execute();
-    simp();
 }

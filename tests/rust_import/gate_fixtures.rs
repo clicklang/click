@@ -28,10 +28,9 @@ fn relocated_artifact(bytes: &[u8], source_suffix: &std::path::Path) -> serde_js
         .unwrap();
     let mut relocated = 0;
     for file in files {
-        if file["name"]["Local"]
-            .as_str()
-            .is_some_and(|name| std::path::Path::new(name).ends_with(source_suffix))
-        {
+        if file["name"]["Local"].as_str().is_some_and(|name| {
+            name == "borrow.rs" || std::path::Path::new(name).ends_with(source_suffix)
+        }) {
             file["name"]["Local"] = "borrow.rs".into();
             relocated += 1;
         }
@@ -41,6 +40,16 @@ fn relocated_artifact(bytes: &[u8], source_suffix: &std::path::Path) -> serde_js
 }
 
 #[test]
+fn an_already_relative_gate_artifact_keeps_its_source_metadata() {
+    let fixture = root().join("match-in-loop");
+    let bytes = fs::read(fixture.join(".click/captures/borrow/borrow.rs.ullbc")).unwrap();
+    let original: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let suffix = PathBuf::from("design/charon-trial/gate-fixtures/match-in-loop/borrow.rs");
+    assert_eq!(relocated_artifact(&bytes, &suffix), original);
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: re-extract every frozen Rust gate fixture with the pinned compiler"]
 fn frozen_gate_fixtures_match_live_charon_extraction() {
     let mut fixtures: Vec<_> = fs::read_dir(root())
@@ -49,7 +58,7 @@ fn frozen_gate_fixtures_match_live_charon_extraction() {
         .filter(|path| path.is_dir())
         .collect();
     fixtures.sort();
-    assert_eq!(fixtures.len(), 17);
+    assert_eq!(fixtures.len(), 23);
     for fixture in fixtures {
         let name = fixture.file_name().unwrap().to_str().unwrap();
         let source = fs::read_to_string(fixture.join("borrow.rs")).unwrap();

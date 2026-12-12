@@ -64,7 +64,7 @@ A function boundary retains the resource bindings checked at entry. If C clears
 received; it is not evaluated again against the cleared field. Entry observations
 remain historical, and current observations use the checked exit population.
 Folding an ordinary named memory resource retains the pure body facts checked
-at that snapshot, including facts transported across a disjoint helper call.
+at that state, including facts transported across a disjoint helper call.
 It does not retain the body's exclusive memory ownership as a separate resource.
 
 The nested-overconsumption fixture checks that a consumption beyond the
@@ -155,7 +155,7 @@ from the projection, then composes the checked private body. Lowering and
 memory-dependency checks use this same projection. The live folded resource
 remains unchanged until its separately checked resource exchange. An unrelated
 unbound view still fails the dependency check, even beside owned memory; an
-ownership observation grants no stable-view loan.
+ownership observation grants no stable-view borrow.
 
 Closing an open control authenticates the children currently owned, rather
 than trusting the suspended head's invariant. Its local projection retires
@@ -169,7 +169,7 @@ and a produced return. The kernel checks actual body ownership and allocation
 lifetime before accepting the effect. An inactive guard contributes no units;
 an unresolved guard does not certify a resource transition. Smart closers and
 explicit assumptions retain the same checked resource evidence, so their
-presentation spelling grants no additional transfer permission.
+printed form grants no additional transfer permission.
 
 Retirement requires authority and a zero total. It removes the live authority
 but retains the fact that this scope has already been established until the
@@ -180,11 +180,12 @@ lifetime and may establish its own authority. The anchor cannot be freed while
 any authority remains registered. Scope exit cannot silently discard authority, members, or anchor
 ownership. Moving these obligations to another owner is allowed.
 
-Exact count reads may use a proved pointer alias to select an already-owned
-population authority. The lookup examines only indexed aliases of the queried
-anchor and authenticates the selected authority against the live creation
+An exact count read selects the already-owned population authority of its
+anchor as written. Lowering does not rewrite the anchor through a proved
+pointer alias; a proof that counts through an alias rewrites it to the anchor
+first. The selected authority is authenticated against the live creation
 ledger. Pointer equality supplies neither authority ownership nor membership
-permission. The regression includes missing alias evidence, missing ownership,
+permission. The regression covers an alias that is refused, missing ownership,
 an unauthenticated authority head, and increasing unrelated authority contexts.
 
 A closed control resource packages authority along with its counter ownership
@@ -207,13 +208,12 @@ it. Other wrapper bodies remain future work.
 
 The intended resource expression remains `authority(reference(p))`, composed
 using ordinary `owns`, `consumes`, and `produces`. No new keyword is selected.
-The existing `construct` operation creates abstract tokens under an outcome
-contract; it does not establish the lifetime or registration evidence above.
-The proposed reuse of `construct` has not been adopted. The selected source
-operations are `fold(authority(reference(p)))` for empty establishment and
-`unfold(authority(reference(p)))` for zero-count retirement. These reuse the
+Folding an ordinary abstract token uses an outcome contract's `constructs`
+clause. Population authority uses its own lifetime and registration rules.
+Use `fold(authority(reference(p)))` to establish an empty population and
+`unfold(authority(reference(p)))` to retire one with zero members. These reuse the
 existing tactic syntax and record a dedicated checked certificate event.
-Ordinary `fold(control(p))`, `open(control(p))`, and `unfold(control(p))` now use
+Ordinary `fold(control(p))`, `with(control(p))`, and `unfold(control(p))` now use
 the checked resource-body exchange for the restricted shape above; folding
 cannot establish or duplicate authority.
 
@@ -282,7 +282,7 @@ ending the anchor lifetime.
 The abstract kernel checks the creation-environment and once-per-lifetime
 restrictions. A separate C event ledger records successful heap creation and
 actual automatic declarations, uses distinct caller/callee environments, and
-clears provenance on direct free, scope exit, and checked contract retirement.
+clears creation records on direct free, scope exit, and checked contract retirement.
 It retains per-storage family history: once a member existed, transferring it
 away cannot make later establishment appear empty. Pending heap outcomes carry
 that history to the resolved allocation. The first query accepts an exact heap
@@ -298,7 +298,7 @@ project mode and proof artifacts carry the semantics choice. Checked source
 `fold`/`unfold` establish and retire authority; direct `fold(R(p))` and
 `unfold(R(p))` create and consume one field-free member, exchanging its private
 owned-memory body. The exchange requires matching owned authority and is
-rechecked by the certificate checker. `open(R(p))` exposes that body while
+rechecked by the certificate checker. `with(R(p))` exposes that body while
 preserving membership, and its close restores the body. Current exact
 `count(R(p))` reads the ledger. A verified
 ordinary helper can borrow and return the same authority and member through
@@ -307,7 +307,7 @@ the declared custody; it supplies no arbitrary exact entry total. A checked
 control invariant tying a C field to the count supplies an opaque entry total,
 with a certified lower bound from the members owned on entry. Initialization,
 retain, and conditional release apply their checked changes to that total.
-Contract snapshots retain the entry total, and checked empty retirement retains
+Contract states retain the entry total, and checked empty retirement retains
 an immutable final zero without restoring update permission.
 
 An exact member with a private owned-memory body may be born or spent under

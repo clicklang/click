@@ -12,11 +12,11 @@ function countdown(n: int32) -> int32
 
 theorem countdown_three_is_zero() {
     ensures countdown(3) == 0 by {
-        unfold(countdown(3));
-        unfold(countdown(3 - 1));
-        unfold(countdown((3 - 1) - 1));
-        unfold(countdown(((3 - 1) - 1) - 1));
-        normalize();
+        reveal(countdown(3));
+        reveal(countdown(3 - 1));
+        reveal(countdown((3 - 1) - 1));
+        reveal(countdown(((3 - 1) - 1) - 1));
+        close();
     }
 }
 ```

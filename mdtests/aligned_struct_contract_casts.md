@@ -24,10 +24,10 @@ int32 element_is_aligned(struct pair* p, int32 i) {
     views p[0..4];
     ensures result == 1;
 } by {
-    execute();
-    have aligned(p + i, 8) by { simp(); }
-    have ((uint64)(p + i) & 7) == 0 by { assumption(); }
-    simp();
+    step_until(function.exit);
+    have aligned(p + i, 8) by { close(); }
+    have ((p + i) as uint64 & 7) == 0 by { close(); }
+    close();
 }
 ```
 

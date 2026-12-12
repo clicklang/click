@@ -13,9 +13,9 @@ int32 change(struct packet input) {
 verifying "parameter_alias_mutation.c";
 int32 change(struct packet input) {
     ensures input.value == 5;
-} by { execute(); simp(); }
+}
 ```
 
 ```expect
-fail: left side evaluated to old(the caller's input.value), right side evaluated to 5
+fail: left side evaluated to old(input.value), right side evaluated to 5
 ```

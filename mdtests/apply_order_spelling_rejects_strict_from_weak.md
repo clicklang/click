@@ -1,13 +1,16 @@
 # Order spelling does not change the theorem's guarantee
 
 ```click
-import click::integer;
+theorem observed_bounds(x: uint32) {
+    ensures 0 <= to_integer(x);
+    ensures to_integer(x) <= 4294967295;
+}
 
 theorem wrong(x: uint32) {
-    ensures to_integer(x) > 0 by apply(uint32_to_integer_bounds(x));
+    ensures to_integer(x) > 0 by apply(observed_bounds(x));
 }
 ```
 
 ```expect
-fail: ended with its goal still open
+fail: `close()` failed for `7:5 (in wrong)`
 ```

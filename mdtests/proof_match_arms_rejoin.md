@@ -1,16 +1,15 @@
-# A proof `match` followed by tactics rejoins its arms
+# A bare match rejoins a constructor-dependent resource proof
 
-The `match` opens the cell's model between two C statements. Each arm reasons
-about its own constructor and leaves the state as it found it, so the arms
-rejoin: the statements after the `match` are checked once, from one state.
-The constructor of each arm, and its fields, do not survive the join.
+Each arm opens the cell under its constructor, steps the load, and restores
+the cell. Opening requires the constructor. The arms rejoin after the load. The constructor fields remain local
+to their arms.
 
 ```c filename=proof_match_arms_rejoin.c
 struct cell { int32 value; };
 
 int32 peek(struct cell *node) {
     int32 a;
-    a = 0;
+    a = node->value;
     return a;
 }
 ```
@@ -39,20 +38,19 @@ resource cell(p: struct cell*) {
 int32 peek(struct cell* node) {
     requires node != 0;
     owns c: cell(node);
-    ensures result == 0;
+    ensures result == node->value;
 } by {
     step();
     match c.model {
         Sign::Neg(value) => {
-            have value < 0 or value >= 0;
+            with(c) { step(); }
         },
         Sign::Pos(value) => {
-            have value < 0 or value >= 0;
+            with(c) { step(); }
         },
     }
     step();
-    step();
-    simp();
+    close();
 }
 ```
 

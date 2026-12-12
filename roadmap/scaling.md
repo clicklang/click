@@ -1,9 +1,5 @@
 # Scaling
 
-Priority: P2. Moved from P1 by user direction (2026-10-20): the remaining
-causes cost verification time, not correctness, and do not block the rbtree
-claim.
-
 Soundness: not soundness. This is verifier performance. Every derivation the
 steps below perform is kernel-checked today; the problem is that their work
 grows with state the step does not touch, so a function with N objects costs
@@ -65,8 +61,8 @@ instead of from what the step changed.
    (`CellStore::pointer_reachable_cells`), caught up by diffing, and a store
    through a `Symbolic` pointer visits only those. `heap_objects` stores now
    cost 135 units at every position at N = 64.
-2. **Composition evidence is a list that only grows.** Every step states
-   about four snapshots of the whole resource context as
+2. **Mostly fixed: composition evidence is a list that only grows.** Every step states
+   about four states of the whole resource context as
    `Proposition::CResourceComposition` facts. Stores no longer read them:
    the write path states the writer's current composition as the store owner
    (`PureFactContext::with_store_owner`), and `owned_store_footprint` and
@@ -79,10 +75,12 @@ instead of from what the step changed.
    (`CompositionMemberIndex`), each listed by what it holds beyond an
    earlier admitted composition; that held `heap_objects`' `unfold` tactics,
    which grew about 27 units per earlier object, flat. The set itself is a
-   persistent set, so stating a composition no longer copies it. About
-   twenty other `resource_compositions.iter()` sites, in load resolution and
-   condition reasoning, still scan the whole set; each needs the same
-   argument for which listed compositions can answer it. Filing a
+   persistent set, so stating a composition no longer copies it. No
+   `resource_compositions.iter()` site remains. The whole-set reads left are
+   `scan_for_upkeep()` in `recompute_content_fingerprint`
+   (`src/kernel/assumptions.rs`), which rehashes every held composition, and
+   three debug-only cross-checks in `src/kernel/assumptions/memory_reasoning.rs`
+   that compare an indexed answer against a full scan. Filing a
    composition fact bounded its variables by walking every held fact
    (`proposition_syntax_execution_variable_ceiling`), about four whole
    contexts per step; the bound is now cached on each canonical fact-set
@@ -106,36 +104,39 @@ instead of from what the step changed.
    part: a statement theorem lists only its own path facts and obligations
    (`statement_theorems_do_not_list_the_context_they_executed_under`), and
    recording a step checks the frontier and running state but walks no
-   premises. Memory snapshots and resource contexts also order by a cached
+   premises. Memory states and resource contexts also order by a cached
    content hash first, so the lookups that remain no longer walk shared
-   entries (`ordering_snapshots_of_one_path_does_not_walk_their_shared_entries`).
+   entries (`ordering_states_of_one_path_does_not_walk_their_shared_entries`).
    Together, on `heap_objects`: 6.28 to 3.75 billion instructions at
    N = 64, and a mean step of 18.7 to 6.4 ms at N = 256. Still open, under
    the rule in `AGENTS.md` (construct valid proofs; never produce-then-check):
-   a step still runs its executor up to three times (a probe before
-   obligations, and a call before its `return`), instance, observation and
-   population rewrites still re-check their producer's result, and condition
-   and function-level theorems still list their contexts. A walk that meets
+   condition/function theorem contexts and observation/rewrite producers need
+   caller-specific reconciliation. The old repeated-step and instance/population
+   fold claims are superseded by the retained-result preparation work at
+   `c53645952`: step/fold completion no longer reruns a primitive, and selected
+   constructor-count/history controls pass. See the
+   [current lifecycle audit](../docs/internals/verification-efficiency.md#operation-audit-ledger)
+   for the remaining scope; those controls do not certify every evidence path.
+   A walk that meets
    an already checked branch or proof-case join no longer walks its arms
    again, so a statement inside nested joins is walked once per join that
    directly holds it rather than once per enclosing join. That walk, which
    collects the arms' memory steps, reads each recorded event's result and
-   re-checks no premise or rewrite; it takes no facts. The function's
-   completion walk still re-checks population-authority rewrites and
-   lifetime ends. A plain composite `fold` or `unfold` is recorded from its
+   re-checks no premise or rewrite; it takes no facts. Population-authority and lifetime-end checks during function completion
+   require a separate current-caller audit; prepared fold completion does not
+   establish their cost. A plain composite `fold` or `unfold` is recorded from its
    producer's result without re-expanding or comparing (2.84 billion
    instructions at N = 64; fold work at N = 256 137,981 to 22,782). A
    path's execution-fact stream answered membership by scanning: a stream
    that had been filtered or selected (each path's facts are) dropped its
    proposition index, so every context published onto it compared each new
-   fact against every fact already held, memory snapshots included. The
+   fact against every fact already held, memory states included. The
    stream's indexes now cover its context blocks and survive filtering
    (`membership_reads_no_context_block_of_a_growing_stream`); at N = 128 the
    membership lookups went from 492 to 6 million instructions. A plain
    composite `unfold` also renormalized the whole context it composed its
    body into; it now normalizes around the body alone
-   (`ResourceContext::normalized_around_facts`;
-   `unfolding_one_object_does_not_renormalize_every_held_object`), and at
+   (`unfolding_one_object_does_not_renormalize_every_held_object`), and at
    N = 128 whole-context normalization went from 738 to 60 million
    instructions.
 5. **Fixed: satisfying a composite checked every held one of its shape.**
@@ -155,14 +156,14 @@ instead of from what the step changed.
    (141 units at every position at N = 24).
 7. **Fixed: a call reserved every variable its assumptions mention.** To
    pick fresh identities, a verified call collected every variable of every
-   assumption, including each variable every named snapshot holds: per call
-   the facts times the snapshot's variables, so cubic in `objects_and_calls`
+   assumption, including each variable every named state holds: per call
+   the facts times the state's variables, so cubic in `objects_and_calls`
    (`collect_assumption_variables`, x50 from N = 32 to 128). A fact context
    now keeps an upper bound on the execution-range variables its facts
    mention (`ExecutionVariableCeiling`): filing a fact reads its syntax, a
-   fact that names a snapshot is taken whole once when an execution first
+   fact that names a state is taken whole once when an execution first
    asks, and executions allocate above the bound instead of reserving the
-   facts' variables (`asking_after_every_fact_takes_each_snapshot_fact_whole_once`).
+   facts' variables (`asking_after_every_fact_takes_each_state_fact_whole_once`).
    `objects_and_calls` at N = 128: 10.69 to 9.90 billion instructions.
    Separately, lowering a function's requirements bound every parameter
    into the entry state again for each requirement; the state is now built
@@ -198,8 +199,8 @@ instead of from what the step changed.
    facts mention, and the entry states one loadability fact per object over
    the one entry memory holding every object, so each fact added that whole
    memory's variables again. A fact set now collects each interned memory's
-   variables once (`collecting_each_memory_once`;
-   `facts_over_one_memory_reserve_its_variables_once`: 6,083, 106,895 and
+   variables once (`facts_over_one_memory_reserve_its_variables_once`:
+   6,083, 106,895 and
    2,141,373 units at 16, 64 and 256 facts before; 2,033, 8,993 and 46,803
    after). Against current master, the entry-only shape at N = 128 went
    from 3.66 to 3.52 billion instructions, and `objects_and_calls` from 9.13
@@ -244,8 +245,8 @@ holds the loop bug's clause work flat at five loops.
 ## Acceptance
 
 - Each remaining cause above is fixed in its representation, with a
-  deterministic regression at four or more sizes: the composition scans
-  outside stores and separation (cause 2), calls beside held instances or
+  deterministic regression at four or more sizes: the content fingerprint's
+  rehash of every held composition (cause 2), calls beside held instances or
   composites whose bodies read memory, a condition or a witness (cause 3),
   and evidence checking's premise walk and memory comparisons (cause 4),
   charged once linear work is gone.

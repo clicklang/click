@@ -35,8 +35,50 @@ fn algebraic_closure_nested_constructor_registration_scales_with_selected_model(
 }
 
 #[test]
+fn algebraic_disequality_lookup_through_an_alias_skips_unrelated_and_aliased_facts() {
+    // `a != b` is filed in the truth index; `c == a` reaches it through the
+    // shared graph, in either orientation. Neither unrelated disequalities
+    // nor a longer alias chain to `c` is walked.
+    let _session = crate::kernel::VerificationSession::enter();
+    let ty = model_type("Model", AlgebraicValueType::Program(ProgramType::Int32));
+    let not = |a: &AlgebraicTerm, b: &AlgebraicTerm| Proposition::Not(Box::new(eq(a, b)));
+    for related in [false, true] {
+        let costs = [8, 32, 128, 512].map(|size| {
+            let (a, b) = (variable(&ty, 60_000), variable(&ty, 60_001));
+            let mut context = PureFactContext::new().assume_proposition(not(&a, &b));
+            let mut alias = a.clone();
+            for id in 0..size {
+                if related {
+                    let next = variable(&ty, 70_000 + id);
+                    context = context.assume_proposition(eq(&alias, &next));
+                    alias = next;
+                } else {
+                    context = context.assume_proposition(not(
+                        &variable(&ty, 80_000 + 2 * id),
+                        &variable(&ty, 80_001 + 2 * id),
+                    ));
+                }
+            }
+            let c = variable(&ty, 90_000);
+            context = context.assume_proposition(eq(&c, &alias));
+            let (((), work), maps) = crate::persistent::measure_persistent_work(|| {
+                crate::instrumentation::measure_deterministic_work(|| {
+                    assert!(context.contains_known(&not(&c, &b)));
+                    assert!(context.contains_known(&not(&b, &c)));
+                })
+            });
+            (work, maps)
+        });
+        for pair in costs.windows(2) {
+            assert!(pair[1].0 <= pair[0].0 * 2, "related={related}: {costs:?}");
+            assert!(pair[1].1 <= pair[0].1 * 2, "related={related}: {costs:?}");
+        }
+    }
+}
+
+#[test]
 fn algebraic_closure_lookup_does_not_scan_unrelated_models() {
-    let ty = model_type("Model", AlgebraicValueType::C(CType::Int32));
+    let ty = model_type("Model", AlgebraicValueType::Program(ProgramType::Int32));
     let costs = [8, 32, 128, 512].map(|size| {
         let mut context = PureFactContext::new();
         for id in 0..size {
@@ -64,33 +106,39 @@ fn algebraic_closure_lookup_does_not_scan_unrelated_models() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.7s in the parallel gate"]
 fn scalar_conflict_queries_and_selected_merges_skip_ambient_facts() {
     let _session = crate::kernel::VerificationSession::enter();
-    let ty = model_type("ConflictScale", AlgebraicValueType::C(CType::Int32));
+    let ty = model_type(
+        "ConflictScale",
+        AlgebraicValueType::Program(ProgramType::Int32),
+    );
     let (a, b) = (variable(&ty, 80), variable(&ty, 81));
-    let getter = |model| Bitvector32Term::ClickFunctionApplication {
+    let getter = |model| OldMachineTerm::ClickFunctionApplication {
         name: "pending".into(),
-        arguments: vec![PureFunctionArgument::Algebraic(model)],
+        arguments: vec![PureFunctionArgument::algebraic(model)],
+        declared: crate::kernel::DeclaredResultType::int32(),
     };
     let mut costs = Vec::new();
     for size in [16u64, 64, 256, 1024] {
         let mut base = PureFactContext::new();
         for index in 0..size {
-            base = base.assume_condition(
-                ConditionTerm::equal(
-                    Bitvector32Term::Variable(Variable(1000 + index)),
-                    Bitvector32Term::Constant(7),
+            base = base.assume_condition_field(
+                StoredConditionTerm::int32_equal(
+                    OldMachineTerm::var(Variable(1000 + index)),
+                    OldMachineTerm::constant(7),
                 ),
                 true,
             );
         }
         base = base
-            .assume_condition(
-                ConditionTerm::equal(getter(a.clone()), Bitvector32Term::Constant(1)),
+            .assume_condition_field(
+                StoredConditionTerm::int32_equal(getter(a.clone()), OldMachineTerm::constant(1)),
                 true,
             )
-            .assume_condition(
-                ConditionTerm::equal(getter(b.clone()), Bitvector32Term::Constant(0)),
+            .assume_condition_field(
+                StoredConditionTerm::int32_equal(getter(b.clone()), OldMachineTerm::constant(0)),
                 true,
             );
         let (child, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -118,7 +166,7 @@ fn scalar_conflict_queries_and_selected_merges_skip_ambient_facts() {
 fn constructor_lookup_skips_unrelated_model_classes() {
     let ty = model_type(
         "ConstructorLookupScale",
-        AlgebraicValueType::C(CType::Int32),
+        AlgebraicValueType::Program(ProgramType::Int32),
     );
     let costs = [4, 16, 64, 256].map(|size| {
         let mut context = PureFactContext::new();
@@ -149,7 +197,10 @@ fn constructor_lookup_skips_unrelated_model_classes() {
 
 #[test]
 fn constructor_class_joins_skip_ambient_constructor_classes() {
-    let ty = model_type("InjectiveScale", AlgebraicValueType::C(CType::Int32));
+    let ty = model_type(
+        "InjectiveScale",
+        AlgebraicValueType::Program(ProgramType::Int32),
+    );
     let costs = [16, 64, 256, 1024].map(|size| {
         let mut graph = EqualityGraph::default();
         for id in 0..size {
@@ -162,8 +213,8 @@ fn constructor_class_joins_skip_ambient_constructor_classes() {
             crate::instrumentation::measure_deterministic_work(|| {
                 graph.add_algebraic_equality(&variable(&ty, 100), &variable(&ty, 101));
                 assert!(graph.are_int32_equal(
-                    &Bitvector32Term::Variable(Variable(10000)),
-                    &Bitvector32Term::Variable(Variable(10001)),
+                    &OldMachineTerm::var(Variable(10000)),
+                    &OldMachineTerm::var(Variable(10001)),
                 ));
             })
         });
@@ -177,7 +228,10 @@ fn constructor_class_joins_skip_ambient_constructor_classes() {
 
 #[test]
 fn constructor_class_chains_join_fields_in_linear_work() {
-    let ty = model_type("InjectiveChain", AlgebraicValueType::C(CType::Int32));
+    let ty = model_type(
+        "InjectiveChain",
+        AlgebraicValueType::Program(ProgramType::Int32),
+    );
     let costs = [16, 64, 256, 1024].map(|size| {
         let mut graph = EqualityGraph::default();
         for id in 0..size {
@@ -193,8 +247,8 @@ fn constructor_class_chains_join_fields_in_linear_work() {
             }
         });
         assert!(graph.are_int32_equal(
-            &Bitvector32Term::Variable(Variable(10000)),
-            &Bitvector32Term::Variable(Variable(10000 + size - 1)),
+            &OldMachineTerm::var(Variable(10000)),
+            &OldMachineTerm::var(Variable(10000 + size - 1)),
         ));
         work
     });

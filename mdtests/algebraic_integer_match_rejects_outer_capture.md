@@ -9,14 +9,14 @@ theorem wrong(b: Box, other: Box, n: Integer, m: Integer, ambient: Integer) {
     requires b == Box::Box(n);
     requires other == Box::Box(m);
     ensures shadow(b, other, ambient) == Box::Box(n) by {
-        unfold(shadow(b, other, ambient));
-        rewrite(b == Box::Box(n));
-        rewrite(other == Box::Box(m));
-        normalize();
+        reveal(shadow(b, other, ambient));
+        rewrite(b, Box::Box(n));
+        rewrite(other, Box::Box(m));
+        close();
     }
 }
 ```
 
 ```expect
-fail: `normalize` goal did not normalize to true
+fail: shadow(Box::Box(n), Box::Box(m), ambient) == Box::Box(n)
 ```

@@ -1,8 +1,12 @@
-use super::loans::{
-    CheckedLoanCallEvidenceSequence, concat_checked_loan_evidence,
-    empty_checked_loan_evidence_sequence,
+use super::borrows::{
+    CheckedBorrowCallEvidenceSequence, concat_checked_borrow_evidence,
+    empty_checked_borrow_evidence_sequence,
 };
 use super::prelude::*;
+
+use crate::kernel::{CompareRelation, MachineIntegerType};
+
+mod head_locals;
 
 #[cfg(test)]
 mod empty_loop_rule_tests;
@@ -14,67 +18,87 @@ mod pointee_const_return_tests;
 mod head_invariant_refusal_tests;
 
 pub(super) fn assign_call_result(
-    state: &mut CState,
-    target: &str,
-    value: CValue,
+    state: &mut ExecutionState,
+    target: &BindingName,
+    value: impl Into<StoredExecutionValue>,
     obligations: &mut Vec<ProofObligation>,
     assumptions: &PureFactContext,
-) -> Result<(), CRuntimeError> {
-    if value == CValue::Void {
-        return Err(CRuntimeError::TypeMismatch);
+) -> Result<(), RuntimeError> {
+    let value = value.into();
+    if value.program_type() == ProgramType::Void {
+        return Err(RuntimeError::TypeMismatch);
     }
-    let (c_type, volatile, pointee_volatile, pointee_constant) = match state.locals.binding(target)
-    {
-        Some(
-            CLocalBinding::Object {
-                c_type,
-                volatile,
-                pointee_volatile,
-                constant,
-                pointee_constant,
-                ..
+    let (program_type, volatile, pointee_volatile, pointee_constant) =
+        match state.locals.binding(target) {
+            Some(
+                LocalBinding::Object {
+                    program_type,
+                    volatile,
+                    pointee_volatile,
+                    constant,
+                    pointee_constant,
+                    ..
+                }
+                | LocalBinding::UninitializedObject {
+                    program_type,
+                    volatile,
+                    pointee_volatile,
+                    constant,
+                    pointee_constant,
+                    ..
+                }
+                | LocalBinding::GlobalObject {
+                    program_type,
+                    volatile,
+                    pointee_volatile,
+                    constant,
+                    pointee_constant,
+                    ..
+                },
+            ) => {
+                if *constant {
+                    return Err(RuntimeError::TypeMismatch);
+                }
+                (
+                    *program_type,
+                    *volatile,
+                    *pointee_volatile,
+                    *pointee_constant,
+                )
             }
-            | CLocalBinding::UninitializedObject {
-                c_type,
-                volatile,
-                pointee_volatile,
-                constant,
-                pointee_constant,
-                ..
-            }
-            | CLocalBinding::GlobalObject {
-                c_type,
-                volatile,
-                pointee_volatile,
-                constant,
-                pointee_constant,
-                ..
-            },
-        ) => {
-            if *constant {
-                return Err(CRuntimeError::TypeMismatch);
-            }
-            (*c_type, *volatile, *pointee_volatile, *pointee_constant)
-        }
-        Some(_) => return Err(CRuntimeError::TypeMismatch),
-        None => (
-            value.c_type(),
-            false,
-            false,
-            matches!(&value, CValue::Pointer(pointer) if pointer.pointee_constant()),
-        ),
+            Some(_) => return Err(RuntimeError::TypeMismatch),
+            None => (value.program_type(), false, false, false),
+        };
+    let value = if value.shared().is_some()
+        && value.program_type() == program_type
+        && matches!(
+            program_type,
+            ProgramType::Bool
+                | ProgramType::Float32
+                | ProgramType::Float64
+                | ProgramType::Parameter(_)
+                | ProgramType::Int8
+                | ProgramType::UInt8
+                | ProgramType::Int16
+                | ProgramType::UInt16
+                | ProgramType::Int32
+                | ProgramType::UInt32
+                | ProgramType::Int64
+                | ProgramType::UInt64
+        ) {
+        value
+    } else {
+        let converted = super::eval::coerce_program_value_to_type(
+            value.native().into_owned(),
+            program_type,
+            obligations,
+            assumptions,
+        )
+        .ok_or(RuntimeError::TypeMismatch)?;
+        value.retain_checked_pointer(converted).into()
     };
-    let value = super::functions::coerce_c_value_with_pointee_constant(
-        value,
-        c_type,
-        pointee_constant,
-        obligations,
-        assumptions,
-    )
-    .ok_or(CRuntimeError::TypeMismatch)?
-    .with_pointer_pointee_volatile(pointee_volatile);
     if let Some(pointer) = state.locals.slot(target) {
-        let range = CMemoryRange::new_with_element_width(
+        let range = MemoryRange::new_with_element_width(
             pointer.clone(),
             0u32.into(),
             1u32.into(),
@@ -84,11 +108,11 @@ pub(super) fn assign_call_result(
             return Err(error);
         }
     }
-    sync_stack_local(state, target, &value);
-    state.locals.set_typed_with_all_qualifiers(
-        target.to_string(),
+    sync_retained_stack_local(state, target, &value);
+    state.locals.set_retained_typed_with_all_qualifiers(
+        target.clone(),
         value,
-        c_type,
+        program_type,
         volatile,
         pointee_volatile,
         false,
@@ -97,30 +121,9 @@ pub(super) fn assign_call_result(
     Ok(())
 }
 
-/// The modeled mutex operations transfer ordinary resources, including an
-/// authority-bearing control, and change no population. Thread creation and
-/// join follow the worker authority protocol: create applies the worker's
-/// checked contract under the authority it transfers, and join returns it.
-fn is_modeled_pthread_call(function_name: &str, environment: &CExecutionEnvironment) -> bool {
-    environment
-        .modeled_pthread_binding
-        .as_ref()
-        .is_some_and(|binding| {
-            [
-                binding.mutex_init_name,
-                binding.mutex_lock_name,
-                binding.mutex_unlock_name,
-                binding.mutex_destroy_name,
-                binding.create_name,
-                binding.join_name,
-            ]
-            .contains(&function_name)
-        })
-}
-
-fn authority_call_refusal_path() -> CStatementExecutionPath {
-    CStatementExecutionPath::new(
-        CStatementOutcome::RuntimeError(CRuntimeError::FunctionContract(
+fn authority_call_refusal_path() -> StatementExecutionPath {
+    StatementExecutionPath::new(
+        StatementOutcome::RuntimeError(RuntimeError::FunctionContract(
             super::functions::AUTHORITY_ASSUMED_CALL_REFUSAL.to_string(),
         )),
         Vec::new().into(),
@@ -128,394 +131,138 @@ fn authority_call_refusal_path() -> CStatementExecutionPath {
     )
 }
 
-pub(super) fn execute_c_call_assign_paths(
-    state: &CState,
-    target: &str,
+pub(super) fn execute_program_call_construct_paths(
+    state: &ExecutionState,
+    target: &BindingName,
     function_name: &str,
-    arguments: &[CExpression],
+    arguments: &[ProgramExpression],
     assumptions: &PureFactContext,
-    execution_context: CExecutionContext<'_>,
+    execution_context: ExecutionContext<'_>,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<Vec<CStatementExecutionPath>> {
-    if !is_modeled_pthread_call(function_name, execution_context.environment)
-        && !matches!(
-            state.locals.object_type(function_name),
-            Some(CType::FunctionPointer(_))
-        )
-        && execution_context
-            .environment
-            .get_verified_function_rule(function_name)
-            .is_none()
-        && execution_context
-            .environment
-            .get_external_function_rule(function_name)
-            .is_some_and(|rule| {
-                super::functions::contract_reaches_population(rule.function.contract_interface())
-            })
-        && !execution_context
-            .environment
-            .get_external_function_rule(function_name)
-            .is_some_and(|rule| {
-                rule.is_scoped_unselected()
-                    || super::functions::authority_preserves_assumed_resource_contract(
-                        rule.function.contract_interface(),
-                    )
-            })
-    {
-        return Ok(vec![authority_call_refusal_path()]);
-    }
-    if execution_context
-        .environment
-        .modeled_pthread_binding
-        .as_ref()
-        .is_some_and(|binding| function_name == binding.create_name)
-    {
-        return execute_modeled_pthread_create_paths(
-            state,
-            Some(target),
-            arguments,
-            assumptions,
-            execution_context.environment,
-            budget,
-        );
-    }
-    if execution_context
-        .environment
-        .modeled_pthread_binding
-        .as_ref()
-        .is_some_and(|binding| function_name == binding.join_name)
-    {
-        return execute_modeled_pthread_join_paths(
-            state,
-            Some(target),
-            arguments,
-            assumptions,
-            execution_context.environment,
-            budget,
-        );
-    }
-    if let Some(binding) = execution_context
-        .environment
-        .modeled_pthread_binding
-        .as_ref()
-        && [
-            binding.mutex_init_name,
-            binding.mutex_lock_name,
-            binding.mutex_unlock_name,
-            binding.mutex_destroy_name,
-        ]
-        .contains(&function_name)
-    {
-        return execute_modeled_pthread_mutex_paths(
-            state,
-            Some(target),
-            function_name,
-            arguments,
-            assumptions,
-            execution_context.environment,
-            budget,
-        );
-    }
-    if execution_context
-        .environment
-        .modeled_pthread_binding
-        .is_some()
-        && super::publication::is_publication_operation(function_name)
-    {
-        return super::publication::execute_publication_paths(
-            state,
-            Some(target),
-            function_name,
-            arguments,
-            assumptions,
-            execution_context.environment,
-            budget,
-        );
-    }
-    if let Some(path) = unbound_modeled_pthread_call(function_name, execution_context.environment) {
-        return Ok(vec![path]);
-    }
-    if function_name == "realloc" {
-        if execution_context
-            .environment
-            .selected_call_contract
-            .is_some()
-        {
-            return Ok(vec![CStatementExecutionPath::new(
-                CStatementOutcome::RuntimeError(CRuntimeError::FunctionContract(
-                    "step(Contract) requires a function-pointer call".to_string(),
-                )),
-                Vec::new().into(),
-                Vec::new(),
-            )]);
-        }
-        return execute_c_realloc_assign_paths(state, target, arguments, assumptions, budget);
-    }
-
-    if let Some(CType::FunctionPointer(signature)) = state.locals.object_type(function_name) {
-        return execute_c_indirect_call_assign_paths(
-            state,
-            target,
-            function_name,
-            CType::FunctionPointer(signature),
-            arguments,
-            assumptions,
-            execution_context,
-            budget,
-        );
-    }
-
+) -> ExecutionResult<Vec<StatementExecutionPath>> {
     let Some(function) = execution_context.environment.get_function(function_name) else {
-        return Ok(vec![CStatementExecutionPath::new(
-            CStatementOutcome::RuntimeError(CRuntimeError::UnknownFunction(
+        return Ok(vec![StatementExecutionPath::new(
+            StatementOutcome::RuntimeError(RuntimeError::UnknownFunction(
                 function_name.to_string(),
             )),
             Vec::new().into(),
             Vec::new(),
         )]);
     };
-
-    let original_destination = state.aggregate_destination.clone();
-    let selected_state;
-    let call_state = if function.contract_interface().aggregate_return_mode()
-        == CAggregateReturnMode::Construction
-    {
-        let selection = state
-            .locals
-            .aggregate_layout(target)
-            .zip(state.locals.aggregate_object_pointer(target));
-        let Some((layout, pointer)) = selection.filter(|(layout, _)| {
-            Some(*layout) == function.return_aggregate_layout()
-                && !matches!(
-                    state.locals.binding(target),
-                    Some(CLocalBinding::AggregateObject { constant: true, .. })
-                )
-        }) else {
-            return Ok(vec![CStatementExecutionPath::new(
-                CStatementOutcome::RuntimeError(CRuntimeError::FunctionContract(
-                    "construction call requires a compatible writable destination".into(),
-                )),
-                Vec::new().into(),
-                Vec::new(),
-            )]);
-        };
-        selected_state = state
-            .clone()
-            .with_aggregate_return_destination(pointer.clone(), layout.clone());
-        &selected_state
-    } else {
-        state
+    let selection = state
+        .locals
+        .aggregate_layout(target)
+        .zip(state.locals.aggregate_object_pointer(target));
+    let Some((layout, pointer)) = selection.filter(|(layout, _)| {
+        function.contract_interface().aggregate_return_mode() == AggregateReturnMode::Construction
+            && Some(*layout) == function.return_aggregate_layout()
+            && !matches!(
+                state.locals.binding(target),
+                Some(LocalBinding::AggregateObject { constant: true, .. })
+            )
+    }) else {
+        return Ok(vec![StatementExecutionPath::new(
+            StatementOutcome::RuntimeError(RuntimeError::FunctionContract(
+                "construction call requires a compatible writable destination".into(),
+            )),
+            Vec::new().into(),
+            Vec::new(),
+        )]);
     };
-
-    let paths = execute_c_function_call_paths(
-        call_state,
-        function,
+    let selected = state
+        .clone()
+        .with_aggregate_return_destination(pointer.clone(), layout.clone());
+    let mut paths = execute_program_call_paths(
+        &selected,
+        None,
+        function_name,
+        CallDispatch::Direct,
+        None,
         arguments,
         assumptions,
         execution_context,
         budget,
-    )?
-    .into_iter()
-    .map(|mut path| {
-        let outcome = match path.outcome {
-            CFunctionOutcome::Return { value, mut state } => {
-                if function.contract_interface().aggregate_return_mode() == CAggregateReturnMode::Construction {
-                    let exact = matches!(&value, CValue::Pointer(pointer)
-                        if state.locals.aggregate_object_pointer(target) == Some(pointer.pointer()));
-                    state.aggregate_destination = original_destination.clone();
-                    return CStatementExecutionPath {
-                        loop_invariant_correspondence: Default::default(),
-                        outcome: if exact { CStatementOutcome::Normal(state) } else {
-                            CStatementOutcome::RuntimeError(CRuntimeError::FunctionContract(
-                                "construction return changed its destination".into(),
-                            ))
-                        },
-                        facts: path.facts, obligations: path.obligations,
-                        loan_evidence: path.loan_evidence.clone(),
-                    };
-                }
-
-                if value == CValue::Void {
-                    return CStatementExecutionPath {
-                        loop_invariant_correspondence: Default::default(),
-                        outcome: CStatementOutcome::RuntimeError(CRuntimeError::TypeMismatch),
-                        facts: path.facts,
-                        obligations: path.obligations,
-
-                        loan_evidence: path.loan_evidence.clone(),
-                    };
-                }
-                if let Some(layout) = function.return_aggregate_layout() {
-                    if matches!(
-                        state.locals.binding(target),
-                        Some(CLocalBinding::AggregateObject { constant: true, .. })
-                    ) {
-                        return CStatementExecutionPath {
-                            loop_invariant_correspondence: Default::default(),
-                            outcome: CStatementOutcome::RuntimeError(CRuntimeError::TypeMismatch),
-                            facts: path.facts,
-                            obligations: path.obligations,
-
-                            loan_evidence: path.loan_evidence.clone(),
-                        };
-                    }
-                    let Some(target_layout) = state.locals.aggregate_layout(target) else {
-                        return CStatementExecutionPath {
-                            loop_invariant_correspondence: Default::default(),
-                            outcome: CStatementOutcome::RuntimeError(CRuntimeError::TypeMismatch),
-                            facts: path.facts,
-                            obligations: path.obligations,
-
-                            loan_evidence: path.loan_evidence.clone(),
-                        };
-                    };
-                    if target_layout != layout {
-                        return CStatementExecutionPath {
-                            loop_invariant_correspondence: Default::default(),
-                            outcome: CStatementOutcome::RuntimeError(CRuntimeError::TypeMismatch),
-                            facts: path.facts,
-                            obligations: path.obligations,
-
-                            loan_evidence: path.loan_evidence.clone(),
-                        };
-                    }
-                    let CValue::Pointer(pointer) = &value else {
-                        return CStatementExecutionPath {
-                            loop_invariant_correspondence: Default::default(),
-                            outcome: CStatementOutcome::RuntimeError(CRuntimeError::TypeMismatch),
-                            facts: path.facts,
-                            obligations: path.obligations,
-
-                            loan_evidence: path.loan_evidence.clone(),
-                        };
-                    };
-                    if pointer.is_null() {
-                        return CStatementExecutionPath {
-                            loop_invariant_correspondence: Default::default(),
-                            outcome: CStatementOutcome::RuntimeError(CRuntimeError::TypeMismatch),
-                            facts: path.facts,
-                            obligations: path.obligations,
-
-                            loan_evidence: path.loan_evidence.clone(),
-                        };
-                    }
-                    let Some(slot) = state.locals.slot(target).cloned() else {
-                        return CStatementExecutionPath {
-                            loop_invariant_correspondence: Default::default(),
-                            outcome: CStatementOutcome::RuntimeError(CRuntimeError::TypeMismatch),
-                            facts: path.facts,
-                            obligations: path.obligations,
-
-                            loan_evidence: path.loan_evidence.clone(),
-                        };
-                    };
-                    if let Some(outcome) = crate::kernel::eval::memory_write_permission_outcome(
-                        &state,
-                        &slot,
-                        layout.size_bytes(),
-                        &crate::kernel::reasoning::path_facts::assumptions_with_path_context(
-                            assumptions,
-                            &path.facts,
-                            &path.obligations,
-                        ),
-                    ) {
-                        return CStatementExecutionPath {
-                            loop_invariant_correspondence: Default::default(),
-                            outcome,
-                            facts: path.facts,
-                            obligations: path.obligations,
-
-                            loan_evidence: path.loan_evidence.clone(),
-                        };
-                    }
-                    let next_memory = match copy_aggregate_fields_checked(
-                        state.memory.clone(),
-                        pointer.pointer(),
-                        &slot,
-                        layout,
-                    ) {
-                        Ok(memory) => memory,
-                        Err(undefined_behavior) => {
-                            return CStatementExecutionPath {
-                                loop_invariant_correspondence: Default::default(),
-                                outcome: CStatementOutcome::UndefinedBehavior(undefined_behavior),
-                                facts: path.facts,
-                                obligations: path.obligations,
-
-                                loan_evidence: path.loan_evidence.clone(),
-                            };
-                        }
-                    };
-                    state.set_memory(next_memory);
-                    return CStatementExecutionPath {
-                        loop_invariant_correspondence: Default::default(),
-                        outcome: CStatementOutcome::Normal(state),
-                        facts: path.facts,
-                        obligations: path.obligations,
-
-                        loan_evidence: path.loan_evidence.clone(),
-                    };
-                }
-                if state.locals.is_array_object(target) {
-                    return CStatementExecutionPath {
-                        loop_invariant_correspondence: Default::default(),
-                        outcome: CStatementOutcome::RuntimeError(CRuntimeError::TypeMismatch),
-                        facts: path.facts,
-                        obligations: path.obligations,
-
-                        loan_evidence: path.loan_evidence.clone(),
-                    };
-                }
-                let current = crate::kernel::reasoning::path_facts::assumptions_with_path_context(
-                    assumptions,
-                    &path.facts,
-                    &path.obligations,
-                );
-                match assign_call_result(&mut state, target, value, &mut path.obligations, &current)
-                {
-                    Ok(()) => CStatementOutcome::Normal(state),
-                    Err(error) => CStatementOutcome::RuntimeError(error),
-                }
-            }
-            CFunctionOutcome::Throw { value, state } => CStatementOutcome::Throw { value, state },
-            CFunctionOutcome::VerificationDiverges => CStatementOutcome::VerificationDiverges,
-            CFunctionOutcome::UndefinedBehavior(undefined_behavior) => {
-                CStatementOutcome::UndefinedBehavior(undefined_behavior)
-            }
-            CFunctionOutcome::RuntimeError(error) => CStatementOutcome::RuntimeError(error),
-        };
-
-        CStatementExecutionPath {
-            loop_invariant_correspondence: Default::default(),
-            outcome,
-            facts: path.facts,
-            obligations: path.obligations,
-
-            loan_evidence: path.loan_evidence.clone(),
+    )?;
+    for path in &mut paths {
+        if let StatementOutcome::Normal(next) | StatementOutcome::Throw { state: next, .. } =
+            &mut path.outcome
+        {
+            next.aggregate_destination = state.aggregate_destination.clone();
         }
-    })
-    .collect::<Vec<_>>();
-    budget.check_path_width(paths.len())?;
+    }
     Ok(paths)
 }
 
-pub(super) fn execute_c_call_paths(
-    state: &CState,
+pub(super) fn execute_program_call_paths(
+    state: &ExecutionState,
+    result_call: Option<u32>,
     function_name: &str,
-    arguments: &[CExpression],
+    dispatch: CallDispatch,
+    callee: Option<&Callee>,
+    arguments: &[ProgramExpression],
     assumptions: &PureFactContext,
-    execution_context: CExecutionContext<'_>,
+    execution_context: ExecutionContext<'_>,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<Vec<CStatementExecutionPath>> {
-    if !is_modeled_pthread_call(function_name, execution_context.environment)
-        && !matches!(
-            state.locals.object_type(function_name),
-            Some(CType::FunctionPointer(_))
-        )
-        && execution_context
-            .environment
-            .get_verified_function_rule(function_name)
-            .is_none()
+) -> ExecutionResult<Vec<StatementExecutionPath>> {
+    if dispatch == CallDispatch::CppVirtual {
+        let environment = execution_context.environment;
+        let Some(rule) = environment.get_cpp_virtual_rule(function_name) else {
+            return Ok(vec![StatementExecutionPath::new(
+                StatementOutcome::RuntimeError(RuntimeError::FunctionContract(format!(
+                    "virtual call to `{function_name}` requires a virtual interface contract"
+                ))),
+                Vec::new().into(),
+                Vec::new(),
+            )]);
+        };
+        return execute_external_transition(
+            state,
+            rule,
+            None,
+            arguments,
+            assumptions,
+            execution_context,
+            budget,
+        );
+    }
+    // A call through a function pointer calls whatever the pointer holds.
+    if let Some(callee) = callee {
+        let paths = indirect_call_statement_paths(execute_program_indirect_call_paths(
+            state,
+            function_name,
+            &callee.pointer,
+            callee.pointer_type,
+            arguments,
+            assumptions,
+            execution_context,
+            budget,
+        )?);
+        budget.check_path_width(paths.len())?;
+        return Ok(paths);
+    }
+    if let Some(operation) = execution_context
+        .environment
+        .modeled_pthread_binding
+        .as_ref()
+        .and_then(|binding| binding.operation(function_name))
+    {
+        return super::pthread::execute_paths(
+            operation,
+            state,
+            result_call,
+            arguments,
+            assumptions,
+            execution_context.environment,
+            budget,
+        );
+    }
+    if !matches!(
+        state.locals.object_type(function_name),
+        Some(ProgramType::FunctionPointer(_))
+    ) && execution_context
+        .environment
+        .get_verified_function_rule(function_name)
+        .is_none()
         && execution_context
             .environment
             .get_external_function_rule(function_name)
@@ -537,58 +284,6 @@ pub(super) fn execute_c_call_paths(
     if execution_context
         .environment
         .modeled_pthread_binding
-        .as_ref()
-        .is_some_and(|binding| function_name == binding.create_name)
-    {
-        return execute_modeled_pthread_create_paths(
-            state,
-            None,
-            arguments,
-            assumptions,
-            execution_context.environment,
-            budget,
-        );
-    }
-    if execution_context
-        .environment
-        .modeled_pthread_binding
-        .as_ref()
-        .is_some_and(|binding| function_name == binding.join_name)
-    {
-        return execute_modeled_pthread_join_paths(
-            state,
-            None,
-            arguments,
-            assumptions,
-            execution_context.environment,
-            budget,
-        );
-    }
-    if let Some(binding) = execution_context
-        .environment
-        .modeled_pthread_binding
-        .as_ref()
-        && [
-            binding.mutex_init_name,
-            binding.mutex_lock_name,
-            binding.mutex_unlock_name,
-            binding.mutex_destroy_name,
-        ]
-        .contains(&function_name)
-    {
-        return execute_modeled_pthread_mutex_paths(
-            state,
-            None,
-            function_name,
-            arguments,
-            assumptions,
-            execution_context.environment,
-            budget,
-        );
-    }
-    if execution_context
-        .environment
-        .modeled_pthread_binding
         .is_some()
         && super::publication::is_publication_operation(function_name)
     {
@@ -602,45 +297,24 @@ pub(super) fn execute_c_call_paths(
             budget,
         );
     }
-    if let Some(path) = unbound_modeled_pthread_call(function_name, execution_context.environment) {
-        return Ok(vec![path]);
-    }
-    if let Some(CType::FunctionPointer(signature)) = state.locals.object_type(function_name) {
-        let paths = execute_c_indirect_call_paths(
+    if let Some(ProgramType::FunctionPointer(signature)) = state.locals.object_type(function_name) {
+        let paths = indirect_call_statement_paths(execute_program_indirect_call_paths(
             state,
             function_name,
-            CType::FunctionPointer(signature),
+            &crate::kernel::program_expression::variable(function_name.to_string()),
+            ProgramType::FunctionPointer(signature),
             arguments,
             assumptions,
             execution_context,
             budget,
-        )?
-        .into_iter()
-        .map(|path| CStatementExecutionPath {
-            loop_invariant_correspondence: Default::default(),
-            outcome: match path.outcome {
-                CFunctionOutcome::Return { state, .. } => CStatementOutcome::Normal(state),
-                CFunctionOutcome::Throw { value, state } => {
-                    CStatementOutcome::Throw { value, state }
-                }
-                CFunctionOutcome::VerificationDiverges => CStatementOutcome::VerificationDiverges,
-                CFunctionOutcome::UndefinedBehavior(error) => {
-                    CStatementOutcome::UndefinedBehavior(error)
-                }
-                CFunctionOutcome::RuntimeError(error) => CStatementOutcome::RuntimeError(error),
-            },
-            facts: path.facts,
-            obligations: path.obligations,
-            loan_evidence: path.loan_evidence,
-        })
-        .collect::<Vec<_>>();
+        )?);
         budget.check_path_width(paths.len())?;
         return Ok(paths);
     }
 
     let Some(function) = execution_context.environment.get_function(function_name) else {
-        return Ok(vec![CStatementExecutionPath::new(
-            CStatementOutcome::RuntimeError(CRuntimeError::UnknownFunction(
+        return Ok(vec![StatementExecutionPath::new(
+            StatementOutcome::RuntimeError(RuntimeError::UnknownFunction(
                 function_name.to_string(),
             )),
             Vec::new().into(),
@@ -648,935 +322,167 @@ pub(super) fn execute_c_call_paths(
         )]);
     };
 
-    let paths = execute_c_function_call_paths(
+    let paths = execute_program_function_call_paths(
         state,
         function,
         arguments,
         assumptions,
         execution_context,
         budget,
-    )?
-    .into_iter()
-    .map(|path| CStatementExecutionPath {
-        loop_invariant_correspondence: Default::default(),
-        outcome: match path.outcome {
-            CFunctionOutcome::Return { state, .. } => CStatementOutcome::Normal(state),
-            CFunctionOutcome::Throw { value, state } => CStatementOutcome::Throw { value, state },
-            CFunctionOutcome::VerificationDiverges => CStatementOutcome::VerificationDiverges,
-            CFunctionOutcome::UndefinedBehavior(undefined_behavior) => {
-                CStatementOutcome::UndefinedBehavior(undefined_behavior)
-            }
-            CFunctionOutcome::RuntimeError(error) => CStatementOutcome::RuntimeError(error),
-        },
-        facts: path.facts,
-        obligations: path.obligations,
-        loan_evidence: path.loan_evidence,
-    })
-    .collect::<Vec<_>>();
-    budget.check_path_width(paths.len())?;
-    Ok(paths)
-}
-
-fn unbound_modeled_pthread_call(
-    function_name: &str,
-    environment: &CExecutionEnvironment,
-) -> Option<CStatementExecutionPath> {
-    let binding = environment.modeled_pthread_binding.as_ref()?;
-    if ![
-        binding.create_name,
-        binding.join_name,
-        binding.mutex_init_name,
-        binding.mutex_lock_name,
-        binding.mutex_unlock_name,
-        binding.mutex_destroy_name,
-    ]
-    .contains(&function_name)
-    {
-        return None;
-    }
-    Some(CStatementExecutionPath::new(
-        CStatementOutcome::RuntimeError(CRuntimeError::FunctionContract(format!(
-            "modeled-pthread `{function_name}` has no checked C transition yet"
-        ))),
-        Vec::new().into(),
-        Vec::new(),
-    ))
-}
-
-/// Other workers may change an unlocked payload before the next parent
-/// operation. Forget observations both before acquisition and after release;
-/// otherwise joining immediately after a parent write could preserve it.
-fn freshen_shared_mutex_payload(
-    state: &CState,
-    mutex: &Pointer,
-    assumptions: &PureFactContext,
-    environment: &CExecutionEnvironment,
-    budget: &mut ExecutionBudget,
-) -> Result<(CState, Vec<CMemoryRange>), CRuntimeError> {
-    if !state
-        .thread_ledger
-        .as_ref()
-        .is_some_and(|threads| threads.has_mutex_workers(mutex))
-    {
-        return Ok((state.clone(), Vec::new()));
-    }
-    let description = state
-        .mutex_ledger
-        .as_ref()
-        .and_then(|ledger| ledger.protected_type(mutex))
-        .ok_or_else(|| CRuntimeError::MissingMutexUse {
-            mutex: mutex.clone(),
-        })?;
-    let definition = environment
-        .modeled_mutex_definitions
-        .get(description.family())
-        .ok_or_else(|| {
-            CRuntimeError::FunctionContract(
-                "shared mutex access requires a guarded resource definition".into(),
-            )
-        })?;
-    super::mutexes::MutexLedger::havoc_protected_for_call(
-        state,
-        mutex,
-        definition,
-        &environment.modeled_mutex_definition_list,
-        assumptions,
-        budget,
-    )
-    .map_err(|error| error.into_runtime_error(mutex))
-}
-
-fn execute_modeled_pthread_mutex_paths(
-    state: &CState,
-    target: Option<&str>,
-    function_name: &str,
-    arguments: &[CExpression],
-    assumptions: &PureFactContext,
-    environment: &CExecutionEnvironment,
-    budget: &mut ExecutionBudget,
-) -> ExecutionResult<Vec<CStatementExecutionPath>> {
-    let binding = environment
-        .modeled_pthread_binding
-        .as_ref()
-        .expect("selected runtime");
-    let initializing = function_name == binding.mutex_init_name;
-    use super::ResourceFamily;
-    use crate::languages::c::thread_runtime::MutexOperation;
-    let operation = MutexOperation::for_function_name(function_name);
-    let selected = environment.selected_call_binders.as_ref();
-    let selected_is_valid = operation.is_some_and(|op| {
-        let arity = op.interface().parameters().len();
-        if arguments.len() != arity {
-            return false;
-        }
-        let Some(transport) = selected else {
-            return true;
-        };
-        let state = op.state_binding().map(|(id, _)| id);
-        let has_state = state.is_some_and(|id| transport.bindings.contains_key(&id));
-        transport.function.as_ref() == function_name
-            && transport.arity == arity
-            && (initializing || state.is_none() || has_state)
-            && transport.bindings.len() == op.authorities().count() + usize::from(has_state)
-            && op.authorities().all(|spec| {
-                spec.binding_identity()
-                    .is_some_and(|id| transport.bindings.contains_key(&id))
-            })
-            && transport
-                .bindings
-                .values()
-                .copied()
-                .collect::<std::collections::BTreeSet<_>>()
-                .len()
-                == transport.bindings.len()
-    });
-    let selected_authority = |family| {
-        let transport = selected?;
-        let id = operation?
-            .authorities()
-            .find(|spec| spec.family() == family)?
-            .binding_identity()?;
-        transport.bindings.get(&id).copied()
-    };
-    let selected_state = || {
-        let (id, _) = operation?.state_binding()?;
-        selected?.bindings.get(&id).copied()
-    };
-    let refusal = |message: &str| {
-        CStatementOutcome::RuntimeError(CRuntimeError::FunctionContract(message.to_string()))
-    };
-    if state.pending_thread_create.is_some()
-        || environment.selected_call_contract.is_some()
-        || !selected_is_valid
-    {
-        return Ok(vec![CStatementExecutionPath::new(
-            refusal(
-                "modeled-pthread mutex call has unsupported arguments or pending thread authority",
-            ),
-            Vec::new().into(),
-            Vec::new(),
-        )]);
-    }
-    let mut paths = Vec::new();
-    for mut path in super::functions::evaluate_c_arguments_paths(
-        state,
-        arguments,
-        assumptions,
-        budget,
-        Some(environment),
-    )? {
-        let mut loan_evidence = empty_checked_loan_evidence_sequence();
-        let outcome = if let Some(outcome) = path.outcome {
-            match outcome {
-                CFunctionOutcome::UndefinedBehavior(error) => {
-                    CStatementOutcome::UndefinedBehavior(error)
-                }
-                CFunctionOutcome::RuntimeError(error) => CStatementOutcome::RuntimeError(error),
-                _ => refusal("modeled-pthread mutex argument did not evaluate"),
-            }
-        } else if !matches!(&path.values[0], CValue::Pointer(pointer) if !pointer.is_null()) {
-            refusal("modeled-pthread mutex requires a nonnull mutex pointer")
-        } else if initializing
-            && !matches!(&path.values[1],
-                CValue::Pointer(pointer) if pointer.is_null())
-            && !matches!(&path.values[1], CValue::Int32(Bitvector32Term::Constant(0)))
-        {
-            refusal("modeled-pthread mutex init requires null attributes")
-        } else {
-            let CValue::Pointer(mutex) = &path.values[0] else {
-                unreachable!()
-            };
-            let current = super::reasoning::path_facts::assumptions_with_path_context(
-                assumptions,
-                &path.facts,
-                &path.obligations,
-            );
-            let storage_refusal = (initializing && !state.preserves_mutex_protocols)
-                .then(|| {
-                    super::mutexes::initialization_storage_refusal(
-                        state,
-                        mutex.pointer(),
-                        binding.mutex_storage_bytes,
-                        binding.mutex_storage_alignment,
-                        &current,
-                    )
-                })
-                .flatten()
-                .or_else(|| {
-                    if initializing {
-                        return None;
-                    }
-                    let storage = CMemoryRange::new_with_element_width(
-                        mutex.pointer().clone(),
-                        0u32.into(),
-                        binding.mutex_storage_bytes.into(),
-                        1,
-                    );
-                    state
-                        .stable_loan_memory_access_refusal(
-                            &storage,
-                            &current,
-                            super::LoanRefusalOperation::MemoryAccess,
-                        )
-                        .map(|refusal| CRuntimeError::LoanRefusal(Box::new(refusal)))
-                });
-            let transition = if let Some(error) = storage_refusal {
-                Err(error)
-            } else if initializing {
-                let context = if let Some(identity) = selected_state() {
-                    super::mutexes::MutexContext::new(state.clone())
-                        .publish_declared(
-                            mutex.pointer(),
-                            identity,
-                            &environment.modeled_mutex_definitions,
-                            &current,
-                            binding.mutex_storage_bytes,
-                        )
-                        .map_err(|message| CRuntimeError::FunctionContract(message.to_string()))
-                } else {
-                    super::mutexes::MutexContext::new(state.clone())
-                        .initialize_empty(mutex.pointer().clone(), binding.mutex_storage_bytes)
-                        .map_err(|message| CRuntimeError::FunctionContract(message.to_string()))
-                };
-                let context = context.and_then(|context| {
-                    context
-                        .consume_initialized_storage(
-                            mutex.pointer(),
-                            binding.mutex_storage_bytes,
-                            &current,
-                        )
-                        .map_err(|message| CRuntimeError::FunctionContract(message.to_string()))
-                });
-                context.and_then(|context| {
-                    let (next, evidence) = context.into_runtime_transition();
-                    let Some(output) = selected_authority(ResourceFamily::MutexLive) else {
-                        return Ok((next, evidence));
-                    };
-                    let live = super::mutexes::live_resource(&next, mutex.pointer(), false)
-                        .expect("successful initialization establishes lifetime authority");
-                    next.bind_named_mutex_authority(output, &live)
-                        .map(|next| (next, evidence))
-                        .map_err(|_| {
-                            CRuntimeError::FunctionContract(
-                                "mutex lifetime output could not bind its owned authority".into(),
-                            )
-                        })
-                })
-            } else if state.preserves_mutex_protocols
-                && (function_name == binding.mutex_lock_name
-                    || function_name == binding.mutex_unlock_name)
-                && (function_name == binding.mutex_lock_name
-                    || state
-                        .resources
-                        .mutex_use_candidate_at(mutex.pointer())
-                        .is_some()
-                    || state.opaque_mutex_acquisitions.is_some())
-            {
-                let acquiring = function_name == binding.mutex_lock_name;
-                let usage = state.resources.mutex_use_candidate_at(mutex.pointer());
-                let access_matches =
-                    selected_authority(ResourceFamily::MutexUse).is_none_or(|identity| {
-                        state.resolve_named_mutex_authority(identity) == usage && usage.is_some()
-                    });
-                let guard_matches = acquiring
-                    || selected_authority(ResourceFamily::MutexGuard).is_none_or(|identity| {
-                        matches!((state.resolve_named_mutex_authority(identity),
-                        super::mutexes::guard_resource(state, mutex.pointer(), false)),
-                        (Some(actual), Some(expected)) if actual == &expected)
-                    });
-                if !access_matches {
-                    Err(CRuntimeError::MissingMutexUse {
-                        mutex: mutex.pointer().clone(),
-                    })
-                } else if !guard_matches {
-                    Err(CRuntimeError::MissingMutexGuard {
-                        mutex: mutex.pointer().clone(),
-                    })
-                } else {
-                    let definition = usage
-                        .and_then(|fact| match fact.resource() {
-                            CResource::MutexUse(usage) => usage.protected.as_ref(),
-                            _ => None,
-                        })
-                        .and_then(|description| {
-                            environment
-                                .modeled_mutex_definitions
-                                .get(description.family())
-                        });
-                    super::mutexes::opaque_runtime_transition_with_payload(
-                        state,
-                        mutex.pointer(),
-                        acquiring,
-                        &current,
-                        definition,
-                        &environment.modeled_mutex_definition_list,
-                        selected_state(),
-                        budget,
-                    )
-                    .map_err(|error| error.into_runtime_error(mutex.pointer()))
-                    .and_then(|(next, evidence)| {
-                        if !acquiring {
-                            return Ok((next, evidence));
-                        }
-                        let Some(output) = selected_authority(ResourceFamily::MutexGuard) else {
-                            return Ok((next, evidence));
-                        };
-                        let guard = super::mutexes::guard_resource(&next, mutex.pointer(), false)
-                            .expect("checked acquisition establishes its guard");
-                        next.bind_named_mutex_authority(output, &guard)
-                            .map(|next| (next, evidence))
-                            .map_err(|_| {
-                                CRuntimeError::FunctionContract(
-                                    "mutex guard output could not bind its owned authority".into(),
-                                )
-                            })
-                    })
-                }
-            } else {
-                let context = super::mutexes::MutexContext::new(state.clone());
-                let result = if selected.is_some()
-                    && (function_name == binding.mutex_lock_name
-                        || function_name == binding.mutex_unlock_name)
-                {
-                    Err(CRuntimeError::FunctionContract(
-                        "named mutex lock and unlock require an assumed mutex_use protocol".into(),
-                    ))
-                } else if function_name == binding.mutex_lock_name {
-                    (|| {
-                        let (fresh, ranges) = freshen_shared_mutex_payload(
-                            state,
-                            mutex.pointer(),
-                            &current,
-                            environment,
-                            budget,
-                        )?;
-                        let before = state.memory.clone();
-                        let after = fresh.memory.clone();
-                        let acquired = super::mutexes::MutexContext::new(fresh)
-                            .acquire_current(mutex.pointer(), &current)
-                            .map_err(|error| error.into_runtime_error(mutex.pointer()))?;
-                        if !ranges.is_empty() {
-                            path.facts.push(
-                                ExecutionPureFact::internal(Proposition::CMemoryEffectSummary {
-                                    before,
-                                    after,
-                                    mutable_ranges: ranges,
-                                })
-                                .into_certified(),
-                            );
-                        }
-                        Ok(acquired)
-                    })()
-                } else if function_name == binding.mutex_unlock_name {
-                    context
-                        .release_current(mutex.pointer(), &current)
-                        .map_err(|error| error.into_runtime_error(mutex.pointer()))
-                } else {
-                    let selected_live = selected_authority(ResourceFamily::MutexLive);
-                    if selected_live.is_some_and(|identity| {
-                        !matches!(
-                            (
-                                state.resolve_named_mutex_authority(identity),
-                                super::mutexes::live_resource(state, mutex.pointer(), false)
-                            ),
-                            (Some(actual), Some(expected)) if actual == &expected
-                        )
-                    }) {
-                        Err(CRuntimeError::MissingMutexLive {
-                            mutex: mutex.pointer().clone(),
-                        })
-                    } else {
-                        context
-                            .destroy(mutex.pointer(), &current)
-                            .map_err(|error| error.into_runtime_error(mutex.pointer()))
-                    }
-                };
-                result.map(super::mutexes::MutexContext::into_runtime_transition)
-            };
-            let transition = transition.and_then(|(next, evidence)| {
-                if function_name != binding.mutex_unlock_name {
-                    return Ok((next, evidence));
-                }
-                let (fresh, ranges) = freshen_shared_mutex_payload(
-                    &next,
-                    mutex.pointer(),
-                    &current,
-                    environment,
-                    budget,
-                )?;
-                if !ranges.is_empty() {
-                    path.facts.push(
-                        ExecutionPureFact::internal(Proposition::CMemoryEffectSummary {
-                            before: next.memory.clone(),
-                            after: fresh.memory.clone(),
-                            mutable_ranges: ranges,
-                        })
-                        .into_certified(),
-                    );
-                }
-                Ok((fresh, evidence))
-            });
-            match transition {
-                Ok((mut next, evidence)) => {
-                    loan_evidence = evidence;
-                    // Every runtime transition may change the opaque representation.
-                    // Only this checked path bypasses its ordinary-write reservation.
-                    {
-                        let storage = current.equality_graph.storage_address(mutex.pointer());
-                        let footprint = CMemoryRange::new_with_element_width(
-                            storage,
-                            0u32.into(),
-                            binding.mutex_storage_bytes.into(),
-                            1,
-                        );
-                        let identity = budget.allocate_kernel_variable()?;
-                        let memory = next.memory.clone().with_storage_memory_havoc(
-                            identity,
-                            &[footprint],
-                            &current,
-                        );
-                        next.set_memory(memory);
-                    }
-                    if let Some(error) = target.and_then(|target| {
-                        assign_call_result(
-                            &mut next,
-                            target,
-                            CValue::Int32(Bitvector32Term::Constant(0)),
-                            &mut path.obligations,
-                            &current,
-                        )
-                        .err()
-                    }) {
-                        CStatementOutcome::RuntimeError(error)
-                    } else {
-                        CStatementOutcome::Normal(Box::new(next))
-                    }
-                }
-                Err(error) => CStatementOutcome::RuntimeError(error),
-            }
-        };
-        paths.push(CStatementExecutionPath {
-            loop_invariant_correspondence: Default::default(),
-            outcome,
-            facts: path.facts,
-            obligations: path.obligations,
-            loan_evidence,
-        });
-    }
-    budget.check_path_width(paths.len())?;
-    Ok(paths)
-}
-
-fn modeled_pthread_handle_store(
-    state: &CState,
-    slot: &CValue,
-    value: CValue,
-    assumptions: &PureFactContext,
-    environment: &CExecutionEnvironment,
-    budget: &mut ExecutionBudget,
-) -> ExecutionResult<Option<(CState, Vec<ProofObligation>)>> {
-    let statement = CStatement::TypedStore {
-        access_class: None,
-        pointer: CExpression::Value(slot.clone()),
-        value: CExpression::Value(value),
-        value_type: CType::UInt64,
-        volatile: false,
-        pointee_constant: false,
-        source: Default::default(),
-    };
-    let paths = super::eval::execute_c_statement_paths(
-        state,
-        &statement,
-        assumptions,
-        CExecutionContext::apply_verified_rules(environment),
-        budget,
     )?;
-    let [path] = paths.as_slice() else {
-        return Ok(None);
-    };
-    match &path.outcome {
-        CStatementOutcome::Normal(next) => Ok(Some((*next.clone(), path.obligations.clone()))),
-        _ => Ok(None),
-    }
+    call_statement_paths(paths, budget)
 }
 
-fn modeled_pthread_indeterminate_handle(
-    mut state: CState,
-    slot: &Pointer,
+pub(super) fn execute_reference_binding_paths(
+    state: &ExecutionState,
+    binding: &ReferenceBindingContract,
+    arguments: &[ProgramExpression],
     assumptions: &PureFactContext,
+    execution_context: ExecutionContext<'_>,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<CState> {
-    let range = CMemoryRange::new_with_element_width(
-        slot.clone(),
-        Bitvector32Term::Constant(0),
-        Bitvector32Term::Constant(1),
-        8,
-    );
-    let marker = budget.allocate_kernel_variable()?;
-    state.set_memory(state.memory.clone().with_call_memory_havoc(
-        marker,
-        &[range],
-        assumptions,
-        None,
-    ));
-    if let Some(name) = state.locals.slots.get(slot).cloned() {
-        let binding = state.locals.binding(&name).cloned();
-        if let Some(
-            CLocalBinding::Object {
-                c_type,
-                slot,
-                volatile,
-                pointee_volatile,
-                constant,
-                pointee_constant,
-                ..
-            }
-            | CLocalBinding::UninitializedObject {
-                c_type,
-                slot,
-                volatile,
-                pointee_volatile,
-                constant,
-                pointee_constant,
-            },
-        ) = binding
-        {
-            state.locals.set_uninitialized_with_all_qualifiers(
-                name,
-                c_type,
-                slot,
-                volatile,
-                pointee_volatile,
-                constant,
-                pointee_constant,
-            );
-        }
-    }
-    Ok(state)
-}
-
-fn execute_modeled_pthread_create_paths(
-    state: &CState,
-    target: Option<&str>,
-    arguments: &[CExpression],
-    assumptions: &PureFactContext,
-    environment: &CExecutionEnvironment,
-    budget: &mut ExecutionBudget,
-) -> ExecutionResult<Vec<CStatementExecutionPath>> {
-    let refusal = |message: &str| {
-        CStatementOutcome::RuntimeError(CRuntimeError::FunctionContract(message.to_string()))
-    };
-    if state.pending_thread_create.is_some()
-        || environment.selected_call_contract.is_some()
-        || arguments.len() != 4
-        || target.is_none()
-    {
-        return Ok(vec![CStatementExecutionPath::new(
-            refusal(
-                "modeled-pthread create requires a direct, assigned four-argument call with no unresolved earlier create",
-            ),
+) -> ExecutionResult<Vec<StatementExecutionPath>> {
+    let environment = execution_context.environment;
+    let Some(rule) = environment.get_reference_binding_rule(binding) else {
+        return Ok(vec![StatementExecutionPath::new(
+            StatementOutcome::RuntimeError(RuntimeError::FunctionContract(format!(
+                "missing contract for {binding}"
+            ))),
             Vec::new().into(),
             Vec::new(),
         )]);
-    }
-    let mut paths = Vec::new();
-    for mut path in super::functions::evaluate_c_arguments_paths(
-        state,
-        arguments,
-        assumptions,
-        budget,
-        Some(environment),
-    )? {
-        let outcome = if let Some(outcome) = path.outcome {
-            match outcome {
-                CFunctionOutcome::UndefinedBehavior(error) => {
-                    CStatementOutcome::UndefinedBehavior(error)
-                }
-                CFunctionOutcome::RuntimeError(error) => CStatementOutcome::RuntimeError(error),
-                _ => refusal("modeled-pthread create argument did not evaluate"),
-            }
-        } else if !matches!(&path.values[0], CValue::Pointer(slot) if slot.c_type() == CType::UInt64Pointer)
-            || !matches!(&path.values[1], CValue::Pointer(attr) if attr.is_null())
-            || !matches!(&path.values[3], CValue::Pointer(_))
-        {
-            refusal(
-                "modeled-pthread create requires a writable pthread_t slot, null attributes, and a pointer argument",
-            )
-        } else if let CValue::Pointer(callback) = &path.values[2] {
-            if let PointerBlock::Function(worker_name) = &callback.block {
-                let Some(worker) = environment.get_verified_function_rule(worker_name) else {
-                    paths.push(CStatementExecutionPath::new(
-                        refusal(
-                            "modeled-pthread create requires the direct worker's verified contract",
-                        ),
-                        path.facts,
-                        path.obligations,
-                    ));
-                    continue;
-                };
-                let callback_type =
-                    CType::FunctionPointer(CType::qualified_function_pointer_signature(
-                        CType::VoidPointer,
-                        false,
-                        &[(CType::VoidPointer, false)],
-                    ));
-                if callback.c_type() != callback_type
-                    || worker.function.function_pointer_type() != callback_type
-                {
-                    paths.push(CStatementExecutionPath::new(
-                        refusal("modeled-pthread create requires a void *(*)(void *) worker"),
-                        path.facts,
-                        path.obligations,
-                    ));
-                    continue;
-                }
-                let termination = environment.get_verified_function_termination_rule(worker_name);
-                let current = super::reasoning::path_facts::assumptions_with_path_context(
-                    assumptions,
-                    &path.facts,
-                    &path.obligations,
-                );
-                match super::threads::ThreadContext::new(state.clone()) {
-                    Ok(context) => match context.prepare_create(
-                        worker,
-                        termination,
-                        path.values[3].clone(),
-                        &current,
-                        environment,
-                        budget,
-                    )? {
-                        Ok(prepared) => {
-                            let failure = prepared.failure();
-                            let (success, handle, _) = prepared.success();
-                            let checked_failure_value =
-                                CValue::UInt64(Bitvector32Term::UInt64Constant(0));
-                            let slot = &path.values[0];
-                            let checked_success = modeled_pthread_handle_store(
-                                success.parent(),
-                                slot,
-                                handle.c_value(),
-                                &current,
-                                environment,
-                                budget,
-                            )?;
-                            let checked_failure = modeled_pthread_handle_store(
-                                failure.parent(),
-                                slot,
-                                checked_failure_value,
-                                &current,
-                                environment,
-                                budget,
-                            )?;
-                            if let (
-                                Some((mut success, success_obligations)),
-                                Some((_, failure_obligations)),
-                            ) = (checked_success, checked_failure)
-                            {
-                                path.obligations.extend(success_obligations);
-                                path.obligations.extend(failure_obligations);
-                                let CValue::Pointer(slot_pointer) = slot else {
-                                    unreachable!()
-                                };
-                                let output_slot = slot_pointer.pointer();
-                                let mut failure = modeled_pthread_indeterminate_handle(
-                                    failure.parent().clone(),
-                                    output_slot,
-                                    &current,
-                                    budget,
-                                )?;
-                                let status =
-                                    Bitvector32Term::Variable(budget.allocate_kernel_variable()?);
-                                let result = CValue::Int32(status.clone());
-                                let target = target.expect("checked assigned call");
-                                if assign_call_result(
-                                    &mut success,
-                                    target,
-                                    result.clone(),
-                                    &mut path.obligations,
-                                    &current,
-                                )
-                                .is_err()
-                                    || assign_call_result(
-                                        &mut failure,
-                                        target,
-                                        result,
-                                        &mut path.obligations,
-                                        &current,
-                                    )
-                                    .is_err()
-                                {
-                                    refusal("modeled-pthread create status target is not writable")
-                                } else {
-                                    let mut neutral = failure.clone();
-                                    neutral.resources = success.resources.clone();
-                                    neutral.loan_ledger = success.loan_ledger.clone();
-                                    neutral.loan_view_bindings = success.loan_view_bindings.clone();
-                                    neutral.mutex_ledger = success.mutex_ledger.clone();
-                                    neutral.mutex_input_reservations =
-                                        success.mutex_input_reservations.clone();
-                                    neutral.opaque_mutex_acquisitions =
-                                        success.opaque_mutex_acquisitions.clone();
-                                    neutral.named_mutex_authorities =
-                                        success.named_mutex_authorities.clone();
-                                    neutral = modeled_pthread_indeterminate_handle(
-                                        neutral,
-                                        output_slot,
-                                        &current,
-                                        budget,
-                                    )?;
-                                    neutral.pending_thread_create =
-                                        Some(super::threads::PendingThreadCreate::new(
-                                            status,
-                                            output_slot.clone(),
-                                            handle.c_value(),
-                                            &success,
-                                            &failure,
-                                        ));
-                                    CStatementOutcome::Normal(Box::new(neutral))
-                                }
-                            } else {
-                                refusal(
-                                    "modeled-pthread handle output is not writable or overlaps the worker task",
-                                )
-                            }
-                        }
-                        Err(message) => refusal(&message),
-                    },
-                    Err(error) => CStatementOutcome::RuntimeError(error),
-                }
-            } else {
-                refusal("modeled-pthread create requires a direct worker address")
-            }
-        } else {
-            refusal("modeled-pthread create requires a direct worker address")
-        };
-        paths.push(CStatementExecutionPath::new(
-            outcome,
-            path.facts,
-            path.obligations,
-        ));
-    }
-    budget.check_path_width(paths.len())?;
-    Ok(paths)
-}
-
-fn execute_modeled_pthread_join_paths(
-    state: &CState,
-    target: Option<&str>,
-    arguments: &[CExpression],
-    assumptions: &PureFactContext,
-    environment: &CExecutionEnvironment,
-    budget: &mut ExecutionBudget,
-) -> ExecutionResult<Vec<CStatementExecutionPath>> {
-    let refusal = |message: &str| {
-        CStatementOutcome::RuntimeError(CRuntimeError::FunctionContract(message.to_string()))
     };
-    if environment.selected_call_contract.is_some() || arguments.len() != 2 {
-        return Ok(vec![CStatementExecutionPath::new(
-            refusal("modeled-pthread join requires its direct two-argument C call"),
-            Vec::new().into(),
-            Vec::new(),
-        )]);
-    }
-    let mut paths = Vec::new();
-    for mut path in super::functions::evaluate_c_arguments_paths(
+    execute_external_transition(
         state,
-        arguments,
-        assumptions,
-        budget,
-        Some(environment),
-    )? {
-        let outcome = if let Some(outcome) = path.outcome {
-            match outcome {
-                CFunctionOutcome::UndefinedBehavior(error) => {
-                    CStatementOutcome::UndefinedBehavior(error)
-                }
-                CFunctionOutcome::RuntimeError(error) => CStatementOutcome::RuntimeError(error),
-                _ => refusal("modeled-pthread join argument did not evaluate"),
-            }
-        } else if !matches!(&path.values[1], CValue::Pointer(pointer) if pointer.is_null()) {
-            refusal("modeled-pthread join requires a null result slot")
-        } else if let Some(handle) = super::threads::ThreadHandle::from_c_value(&path.values[0]) {
-            let current = super::reasoning::path_facts::assumptions_with_path_context(
-                assumptions,
-                &path.facts,
-                &path.obligations,
-            );
-            let joined = super::threads::ThreadContext::new(state.clone()).and_then(|context| {
-                context
-                    .join(
-                        handle,
-                        super::threads::JoinRuntimeAssumption::ValidJoinSucceeds,
-                        &current,
-                    )
-                    .map_err(|message| CRuntimeError::FunctionContract(message.to_string()))
-            });
-            match joined {
-                Ok((joined, facts)) => {
-                    path.facts.extend(facts);
-                    let mut next = joined.parent().clone();
-                    if let Some(error) = target.and_then(|target| {
-                        assign_call_result(
-                            &mut next,
-                            target,
-                            CValue::Int32(Bitvector32Term::Constant(0)),
-                            &mut path.obligations,
-                            &current,
-                        )
-                        .err()
-                    }) {
-                        CStatementOutcome::RuntimeError(error)
-                    } else {
-                        CStatementOutcome::Normal(Box::new(next))
-                    }
-                }
-                Err(error) => CStatementOutcome::RuntimeError(error),
-            }
-        } else {
-            refusal("modeled-pthread join handle does not name a live child")
-        };
-        paths.push(CStatementExecutionPath::new(
-            outcome,
-            path.facts,
-            path.obligations,
-        ));
-    }
-    budget.check_path_width(paths.len())?;
-    Ok(paths)
-}
-
-fn execute_c_indirect_call_assign_paths(
-    state: &CState,
-    target: &str,
-    function_name: &str,
-    function_type: CType,
-    arguments: &[CExpression],
-    assumptions: &PureFactContext,
-    execution_context: CExecutionContext<'_>,
-    budget: &mut ExecutionBudget,
-) -> ExecutionResult<Vec<CStatementExecutionPath>> {
-    let paths = execute_c_indirect_call_paths(
-        state,
-        function_name,
-        function_type,
+        rule,
+        Some(binding),
         arguments,
         assumptions,
         execution_context,
         budget,
-    )?;
-    Ok(paths
-        .into_iter()
-        .map(|mut path| {
-            let outcome = match path.outcome {
-                CFunctionOutcome::Return { value, mut state } => {
-                    if value == CValue::Void || state.locals.is_array_object(target) {
-                        CStatementOutcome::RuntimeError(CRuntimeError::TypeMismatch)
-                    } else {
-                        let current =
-                            crate::kernel::reasoning::path_facts::assumptions_with_path_context(
-                                assumptions,
-                                &path.facts,
-                                &path.obligations,
-                            );
-                        match assign_call_result(
-                            &mut state,
-                            target,
-                            value,
-                            &mut path.obligations,
-                            &current,
-                        ) {
-                            Ok(()) => CStatementOutcome::Normal(state),
-                            Err(error) => CStatementOutcome::RuntimeError(error),
-                        }
-                    }
-                }
-                CFunctionOutcome::Throw { value, state } => {
-                    CStatementOutcome::Throw { value, state }
-                }
-                CFunctionOutcome::VerificationDiverges => CStatementOutcome::VerificationDiverges,
-                CFunctionOutcome::UndefinedBehavior(undefined_behavior) => {
-                    CStatementOutcome::UndefinedBehavior(undefined_behavior)
-                }
-                CFunctionOutcome::RuntimeError(error) => CStatementOutcome::RuntimeError(error),
-            };
-            CStatementExecutionPath::new(outcome, path.facts, path.obligations)
-        })
-        .collect())
+    )
 }
 
-fn execute_c_indirect_call_paths(
-    state: &CState,
-    function_name: &str,
-    function_type: CType,
-    arguments: &[CExpression],
+fn execute_external_transition(
+    state: &ExecutionState,
+    rule: &ExternalFunctionRule,
+    binding: Option<&ReferenceBindingContract>,
+    arguments: &[ProgramExpression],
     assumptions: &PureFactContext,
-    execution_context: CExecutionContext<'_>,
+    execution_context: ExecutionContext<'_>,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<Vec<CFunctionPath>> {
-    budget.install_c_byte_order(execution_context.environment.byte_order());
-    if function_type == CType::FunctionPointer(CallbackSignature::UNSPECIFIED) {
-        return Ok(vec![CFunctionPath::new(
-            CFunctionOutcome::RuntimeError(CRuntimeError::FunctionContract(
+) -> ExecutionResult<Vec<StatementExecutionPath>> {
+    let environment = execution_context.environment;
+    if environment.selected_call_contract.is_some() {
+        return Ok(vec![StatementExecutionPath::new(
+            StatementOutcome::RuntimeError(RuntimeError::FunctionContract(
+                "step(Contract) requires a function-pointer call".into(),
+            )),
+            Vec::new().into(),
+            Vec::new(),
+        )]);
+    }
+    if super::functions::contract_reaches_population(rule.function.contract_interface())
+        && !super::functions::authority_preserves_assumed_resource_contract(
+            rule.function.contract_interface(),
+        )
+    {
+        return Ok(vec![authority_call_refusal_path()]);
+    }
+    let paths = super::functions::execute_external_function_rule(
+        state,
+        rule,
+        binding,
+        arguments,
+        assumptions,
+        ExecutionContext {
+            semantics: ExecutionSemantics {
+                statement_free_application: false,
+                ..execution_context.semantics
+            },
+            ..execution_context
+        },
+        budget,
+    )?;
+    call_statement_paths(paths, budget)
+}
+
+fn call_statement_paths(
+    paths: Vec<FunctionPath>,
+    budget: &ExecutionBudget,
+) -> ExecutionResult<Vec<StatementExecutionPath>> {
+    let paths = paths
+        .into_iter()
+        .map(|path| StatementExecutionPath {
+            loop_invariant_correspondence: Default::default(),
+            call_result: match &path.outcome {
+                FunctionOutcome::Return { value, .. }
+                    if value.program_type() != ProgramType::Void =>
+                {
+                    Some(value.clone())
+                }
+                _ => None,
+            },
+            outcome: match path.outcome {
+                FunctionOutcome::Return { state, .. } => StatementOutcome::Normal(state),
+                FunctionOutcome::Throw { value, state } => StatementOutcome::Throw { value, state },
+                FunctionOutcome::VerificationDiverges => StatementOutcome::VerificationDiverges,
+                FunctionOutcome::UndefinedBehavior(undefined_behavior) => {
+                    StatementOutcome::UndefinedBehavior(undefined_behavior)
+                }
+                FunctionOutcome::RuntimeError(error) => StatementOutcome::RuntimeError(error),
+            },
+            facts: path.facts,
+            obligations: path.obligations,
+            borrow_evidence: path.borrow_evidence,
+        })
+        .collect::<Vec<_>>();
+    budget.check_path_width(paths.len())?;
+    Ok(paths)
+}
+
+fn indirect_call_statement_paths(paths: Vec<FunctionPath>) -> Vec<StatementExecutionPath> {
+    paths
+        .into_iter()
+        .map(|path| StatementExecutionPath {
+            loop_invariant_correspondence: Default::default(),
+            call_result: match &path.outcome {
+                FunctionOutcome::Return { value, .. }
+                    if value.program_type() != ProgramType::Void =>
+                {
+                    Some(value.clone())
+                }
+                _ => None,
+            },
+            outcome: match path.outcome {
+                FunctionOutcome::Return { state, .. } => StatementOutcome::Normal(state),
+                FunctionOutcome::Throw { value, state } => StatementOutcome::Throw { value, state },
+                FunctionOutcome::VerificationDiverges => StatementOutcome::VerificationDiverges,
+                FunctionOutcome::UndefinedBehavior(error) => {
+                    StatementOutcome::UndefinedBehavior(error)
+                }
+                FunctionOutcome::RuntimeError(error) => StatementOutcome::RuntimeError(error),
+            },
+            facts: path.facts,
+            obligations: path.obligations,
+            borrow_evidence: path.borrow_evidence,
+        })
+        .collect()
+}
+
+fn execute_program_indirect_call_paths(
+    state: &ExecutionState,
+    function_name: &str,
+    pointer: &ProgramExpression,
+    function_type: ProgramType,
+    arguments: &[ProgramExpression],
+    assumptions: &PureFactContext,
+    execution_context: ExecutionContext<'_>,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Vec<FunctionPath>> {
+    budget.install_program_byte_order(execution_context.environment.byte_order());
+    if function_type == ProgramType::FunctionPointer(CallbackSignature::UNSPECIFIED) {
+        return Ok(vec![FunctionPath::new(
+            FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(
                 "indirect calls require a supported callback signature".into(),
             )),
             Vec::new().into(),
@@ -1584,23 +490,21 @@ fn execute_c_indirect_call_paths(
         )]);
     }
     let mut paths = Vec::new();
-    for target_path in evaluate_c_expression_paths(
-        state,
-        &c_variable(function_name.to_string()),
-        assumptions,
-        budget,
-    )? {
-        let CExpressionPath {
+    for target_path in
+        super::eval::evaluate_expression_value_paths(state, pointer, assumptions, budget)?
+    {
+        let ExpressionPath {
             outcome,
             facts,
             obligations,
         } = target_path;
         let target_names = match outcome {
-            CExpressionOutcome::Value(CValue::Pointer(pointer))
-                if pointer.offset == PointerOffsetTerm::Constant(0) =>
+            ExpressionOutcome::Value(ref value)
+                if let Some(pointer) = value.pointer()
+                    && matches!(pointer.offset.view(), OffsetView::Constant(0)) =>
             {
-                match &pointer.block {
-                    PointerBlock::Function(name)
+                match &pointer.base {
+                    AddressBase::Function(name)
                         if execution_context
                             .environment
                             .selected_call_contract
@@ -1608,11 +512,16 @@ fn execute_c_indirect_call_paths(
                     {
                         vec![Ok(name.clone())]
                     }
-                    PointerBlock::FunctionSymbolic(_) | PointerBlock::Function(_) => {
+                    AddressBase::FunctionSymbolic(_)
+                    | AddressBase::Function(_)
+                    | AddressBase::Load(_)
+                        if matches!(pointer.program_type(), ProgramType::FunctionPointer(_)) =>
+                    {
                         let target_assumptions =
                             assumptions_with_path_context(assumptions, &facts, &obligations);
-                        let owned = super::functions::contracts_from_facts(
-                            target_assumptions.function_contract_facts_for(pointer.pointer()),
+                        let owned = super::functions::contracts_for_pointer(
+                            pointer.address(),
+                            &target_assumptions,
                             execution_context.environment,
                             &function_type,
                         );
@@ -1623,14 +532,14 @@ fn execute_c_indirect_call_paths(
                                 .iter()
                                 .any(|contract| contract.name() == selected.as_ref())
                         {
-                            paths.push(CFunctionPath::new(CFunctionOutcome::RuntimeError(CRuntimeError::FunctionContract(
+                            paths.push(FunctionPath::new(FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(
                                     format!("contract `{selected}` is not established for this callback with its call signature"))), facts, obligations));
                             continue;
                         }
                         if contracts.is_empty() {
-                            paths.push(CFunctionPath::new(
-                                CFunctionOutcome::RuntimeError(
-                                    CRuntimeError::AbstractFunctionPointerCall(
+                            paths.push(FunctionPath::new(
+                                FunctionOutcome::RuntimeError(
+                                    RuntimeError::AbstractFunctionPointerCall(
                                         function_name.to_string(),
                                     ),
                                 ),
@@ -1639,12 +548,12 @@ fn execute_c_indirect_call_paths(
                             ));
                             continue;
                         }
-                        for mut call_path in execute_c_function_contracts_paths(
+                        for mut call_path in execute_program_function_contracts_paths(
                             state,
                             &contracts,
                             arguments,
                             &target_assumptions,
-                            execution_context.environment,
+                            execution_context,
                             budget,
                         )? {
                             let mut merged_facts = facts.clone();
@@ -1657,21 +566,21 @@ fn execute_c_indirect_call_paths(
                         }
                         continue;
                     }
-                    _ => vec![Err(CRuntimeError::TypeMismatch)],
+                    _ => vec![Err(RuntimeError::TypeMismatch)],
                 }
             }
-            CExpressionOutcome::Value(_) => vec![Err(CRuntimeError::TypeMismatch)],
-            CExpressionOutcome::UndefinedBehavior(error) => {
-                paths.push(CFunctionPath::new(
-                    CFunctionOutcome::UndefinedBehavior(error),
+            ExpressionOutcome::Value(_) => vec![Err(RuntimeError::TypeMismatch)],
+            ExpressionOutcome::UndefinedBehavior(error) => {
+                paths.push(FunctionPath::new(
+                    FunctionOutcome::UndefinedBehavior(error),
                     facts,
                     obligations,
                 ));
                 continue;
             }
-            CExpressionOutcome::RuntimeError(error) => {
-                paths.push(CFunctionPath::new(
-                    CFunctionOutcome::RuntimeError(error),
+            ExpressionOutcome::RuntimeError(error) => {
+                paths.push(FunctionPath::new(
+                    FunctionOutcome::RuntimeError(error),
                     facts,
                     obligations,
                 ));
@@ -1681,24 +590,24 @@ fn execute_c_indirect_call_paths(
 
         for target_name in target_names {
             let Ok(target_name) = target_name else {
-                paths.push(CFunctionPath::new(
-                    CFunctionOutcome::RuntimeError(target_name.unwrap_err()),
+                paths.push(FunctionPath::new(
+                    FunctionOutcome::RuntimeError(target_name.unwrap_err()),
                     facts.clone(),
                     obligations.clone(),
                 ));
                 continue;
             };
             let Some(function) = execution_context.environment.get_function(&target_name) else {
-                paths.push(CFunctionPath::new(
-                    CFunctionOutcome::RuntimeError(CRuntimeError::UnknownFunction(target_name)),
+                paths.push(FunctionPath::new(
+                    FunctionOutcome::RuntimeError(RuntimeError::UnknownFunction(target_name)),
                     facts.clone(),
                     obligations.clone(),
                 ));
                 continue;
             };
             if function.function_pointer_type() != function_type {
-                paths.push(CFunctionPath::new(
-                    CFunctionOutcome::RuntimeError(CRuntimeError::FunctionContract(format!(
+                paths.push(FunctionPath::new(
+                    FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(format!(
                         "function pointer target `{}` has an incompatible signature",
                         function.name()
                     ))),
@@ -1709,7 +618,7 @@ fn execute_c_indirect_call_paths(
             }
             let target_assumptions =
                 assumptions_with_path_context(assumptions, &facts, &obligations);
-            for mut call_path in execute_c_function_call_paths(
+            for mut call_path in execute_program_function_call_paths(
                 state,
                 function,
                 arguments,
@@ -1720,14 +629,29 @@ fn execute_c_indirect_call_paths(
                 let mut merged_facts = facts.clone();
                 merged_facts.extend_shared(&call_path.facts);
                 let mut merged_obligations = obligations.clone();
-                merged_obligations.extend(call_path.obligations);
+                // Target selection owns the original invocation name. Keep it
+                // on this call's output obligations, without inspecting the
+                // caller's facts or changing nested inline-call sources.
+                let source_callee: std::sync::Arc<str> = function_name.into();
+                merged_obligations.extend(call_path.obligations.into_iter().map(
+                    |mut obligation| {
+                        if let Some(source) = &mut obligation.call_requirement_site
+                            && source.site.callee == function.name()
+                        {
+                            let source = std::sync::Arc::make_mut(source);
+                            std::sync::Arc::make_mut(&mut source.site).source_callee =
+                                Some(source_callee.clone());
+                        }
+                        obligation
+                    },
+                ));
                 call_path.facts = merged_facts;
                 call_path.obligations = merged_obligations;
-                paths.push(CFunctionPath {
+                paths.push(FunctionPath {
                     outcome: call_path.outcome,
                     facts: call_path.facts,
                     obligations: call_path.obligations,
-                    loan_evidence: call_path.loan_evidence,
+                    borrow_evidence: call_path.borrow_evidence,
                 });
             }
         }
@@ -1736,16 +660,16 @@ fn execute_c_indirect_call_paths(
     Ok(paths)
 }
 
-/// `CStatementVerifies` for `statement`: the one statement driver under the
+/// `ProgramStatementVerifies` for `statement`: the one statement driver under the
 /// verification judgment.
-pub(super) fn execute_c_statement_verification_paths(
-    state: &CState,
-    statement: &CStatement,
+pub(super) fn execute_execution_statement_verification_paths(
+    state: &ExecutionState,
+    statement: &ProgramStatement,
     assumptions: &PureFactContext,
-    execution_context: CExecutionContext<'_>,
+    execution_context: ExecutionContext<'_>,
     budget: &mut ExecutionBudget,
     variables: &mut KernelVariableGenerator,
-) -> ExecutionResult<Vec<CStatementExecutionPath>> {
+) -> ExecutionResult<Vec<StatementExecutionPath>> {
     super::eval::execute_statement_paths(
         state,
         statement,
@@ -1761,19 +685,19 @@ pub(super) fn execute_c_statement_verification_paths(
 /// paths from those checks. `None` leaves the loop to be unrolled, as the
 /// execution judgment does.
 ///
-/// Under [`CLoopSemantics::ApplyVerifiedRules`] a loop with checks and no
+/// Under [`LoopSemantics::ApplyVerifiedRules`] a loop with checks and no
 /// applicable rule has no paths: its authority is the rule.
 pub(in crate::kernel) fn abstract_loop_paths(
-    state: &CState,
-    statement: &CStatement,
+    state: &ExecutionState,
+    statement: &ProgramStatement,
     assumptions: &PureFactContext,
-    execution_context: CExecutionContext<'_>,
+    execution_context: ExecutionContext<'_>,
     budget: &mut ExecutionBudget,
     variables: &mut KernelVariableGenerator,
-) -> ExecutionResult<Option<Vec<CStatementExecutionPath>>> {
+) -> ExecutionResult<Option<Vec<StatementExecutionPath>>> {
     let annotated = matches!(
         statement,
-        CStatement::While {
+        ProgramStatement::Loop {
             invariant_checks,
             effect_checks,
             ranking_measures,
@@ -1784,7 +708,7 @@ pub(in crate::kernel) fn abstract_loop_paths(
             || !ranking_measures.is_empty()
             || structural_measure.is_some()
     );
-    if execution_context.semantics.loops == CLoopSemantics::ApplyVerifiedRules {
+    if execution_context.semantics.loops == LoopSemantics::ApplyVerifiedRules {
         // A checked rule may have no invariant, effect, or measure checks.
         // Its authority is the rule itself, not a nonempty annotation bundle.
         if let Some(rule) = execution_context.environment.applicable_verified_loop_rule(
@@ -1818,15 +742,18 @@ pub(in crate::kernel) fn abstract_loop_paths(
     // Loop verification and verified-call execution share one symbolic
     // identity stream: `variables` allocates from `budget`, so nothing has
     // to be synchronized across this boundary.
-    let paths = execute_c_while_exit_paths(
+    let paths = execute_program_loop_exit_paths(
         state,
-        CWhileLoop::of(statement).expect("matched a while statement"),
+        LoopExecutionView::of(statement).expect("matched a loop statement"),
         assumptions,
         execution_context.environment,
         Some(execution_context.environment),
         &[],
         &[],
         &[],
+        &[],
+        None,
+        None,
         execution_context.semantics,
         false,
         budget,
@@ -1842,13 +769,13 @@ pub(in crate::kernel) fn abstract_loop_paths(
 /// counted resource populations are separate semantic state and must either
 /// be unchanged at the loop-state join.
 #[cfg(test)]
-pub(crate) fn c_loop_state_components_match_at_back_edge(
-    top_state: &CState,
-    next_state: &CState,
+pub(crate) fn loop_state_components_match_at_back_edge(
+    top_state: &ExecutionState,
+    next_state: &ExecutionState,
     assumptions: &PureFactContext,
-    composite_resource_definitions: &[CCompositeResourceDefinition],
+    composite_resource_definitions: &[CompositeResourceDefinition],
 ) -> Result<(), String> {
-    c_loop_state_components_match_at_back_edge_inner(
+    loop_state_components_match_at_back_edge_inner(
         top_state,
         next_state,
         composite_resource_definitions,
@@ -1858,12 +785,12 @@ pub(crate) fn c_loop_state_components_match_at_back_edge(
 }
 
 /// Validate protocol custody before forgetting a loop binder's model values.
-pub(crate) fn c_loop_binder_state_components_match_at_back_edge(
-    top: &CState,
-    next: &CState,
-    binders: &[CLoopBinder],
+pub(crate) fn loop_binder_state_components_match_at_back_edge(
+    top: &ExecutionState,
+    next: &ExecutionState,
+    binders: &[LoopBinder],
     assumptions: &PureFactContext,
-    definitions: &[CCompositeResourceDefinition],
+    definitions: &[CompositeResourceDefinition],
 ) -> Result<(), String> {
     let (direct_next, mut checked) =
         super::mutexes::normalize_direct_loop_guards(top, next, assumptions)?;
@@ -1899,9 +826,9 @@ pub(crate) fn c_loop_binder_state_components_match_at_back_edge(
         check_loop_guard_custody(next, &mutex, &held, assumptions)?;
         checked.push(mutex);
     }
-    c_loop_state_components_match_at_back_edge_inner(
+    loop_state_components_match_at_back_edge_inner(
         top,
-        &c_loop_state_with_head_binder_models(next, top, binders),
+        &loop_state_with_head_binder_models(next, top, binders),
         definitions,
         assumptions,
         &checked,
@@ -1909,59 +836,96 @@ pub(crate) fn c_loop_binder_state_components_match_at_back_edge(
 }
 
 fn check_loop_guard_custody(
-    state: &CState,
-    mutex: &Pointer,
-    held: &ConditionTerm,
+    state: &ExecutionState,
+    mutex: &Address,
+    held: &StoredConditionTerm,
     assumptions: &PureFactContext,
 ) -> Result<(), String> {
     let ledger = state
         .mutex_ledger
         .as_ref()
         .ok_or("Requires an initialized loop mutex")?;
-    let expected = condition_is_decided(assumptions, held)
+    let expected = stored_condition_is_decided(assumptions, held)
         .ok_or("Requires the loop resource condition to determine guard ownership")?;
-    if condition_is_decided(assumptions, &ledger.held_condition(mutex)) != Some(expected) {
+    if stored_condition_is_decided(assumptions, &ledger.held_condition(mutex)) != Some(expected) {
         return Err("loop resource guard ownership does not match the mutex acquisition".into());
     }
     Ok(())
 }
 
-/// Whether a post-body loop condition still has a feasible true path.
-///
-/// This is deliberately conservative for non-value condition outcomes: an
-/// unresolved condition is treated as potentially continuing, so callers do
-/// not export a state-changing body path as a final exit accidentally.
-pub(crate) fn c_loop_condition_may_continue(
-    state: &CState,
-    condition: &CExpression,
-    assumptions: &PureFactContext,
-) -> Result<bool, String> {
-    c_loop_condition_feasibility(state, condition, assumptions)
-        .map(|(may_continue, _)| may_continue)
-        .map_err(|limit| {
-            format!(
-                "could not classify the loop condition: it stopped at {}",
-                limit.describe()
-            )
-        })
+/// Feasible decisions at a loop head, independent of its ownership join.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LoopConditionFeasibility {
+    Unreachable,
+    TrueOnly,
+    FalseOnly,
+    Both,
 }
 
-fn c_loop_condition_feasibility(
-    state: &CState,
-    condition: &CExpression,
+impl LoopConditionFeasibility {
+    fn from_possible_outcomes(may_continue: bool, may_exit: bool) -> Self {
+        match (may_continue, may_exit) {
+            (false, false) => Self::Unreachable,
+            (true, false) => Self::TrueOnly,
+            (false, true) => Self::FalseOnly,
+            (true, true) => Self::Both,
+        }
+    }
+
+    pub(crate) fn may_continue(self) -> bool {
+        matches!(self, Self::TrueOnly | Self::Both)
+    }
+
+    /// The declared measures that this boundary must read and prove.
+    pub(crate) fn required_ranking_measures(
+        self,
+        declared: &[RankingComponent],
+    ) -> &[RankingComponent] {
+        if self.may_continue() { declared } else { &[] }
+    }
+
+    pub(crate) fn may_exit(self) -> bool {
+        matches!(self, Self::FalseOnly | Self::Both)
+    }
+}
+
+/// Classify the selected condition once; an unresolved evaluation remains
+/// conservative and cannot itself certify an exit.
+pub(crate) fn classify_loop_condition(
+    state: &ExecutionState,
+    condition: &ProgramExpression,
     assumptions: &PureFactContext,
-) -> ExecutionResult<(bool, bool)> {
-    let mut budget = ExecutionBudget::beside_live_state().with_c_expression_cost(condition);
-    let expression_paths = evaluate_c_condition_paths(state, condition, assumptions, &mut budget)?;
+) -> Result<LoopConditionFeasibility, String> {
+    loop_condition_feasibility(state, condition, assumptions).map_err(|limit| {
+        format!(
+            "could not classify the loop condition: it stopped at {}",
+            limit.describe()
+        )
+    })
+}
+
+fn loop_condition_feasibility(
+    state: &ExecutionState,
+    condition: &ProgramExpression,
+    assumptions: &PureFactContext,
+) -> ExecutionResult<LoopConditionFeasibility> {
+    let mut budget = ExecutionBudget::beside_live_state().with_program_expression_cost(condition);
+    let expression_paths =
+        evaluate_retained_condition_paths(state, condition, assumptions, &mut budget)?;
     let mut may_continue = false;
     let mut may_exit = false;
     for path in expression_paths {
         match path.outcome {
-            CExpressionOutcome::Value(value) => {
+            ExpressionOutcome::Value(value) => {
                 if condition_path_is_ruled_out(&path.facts, assumptions) {
                     continue;
                 }
-                for path in c_truthiness_paths(value, path.facts, path.obligations, assumptions) {
+                for path in retained_program_truthiness_paths(
+                    value,
+                    path.facts,
+                    path.obligations,
+                    assumptions,
+                ) {
                     if path.is_true {
                         may_continue = true;
                     } else {
@@ -1969,13 +933,16 @@ fn c_loop_condition_feasibility(
                     }
                 }
             }
-            CExpressionOutcome::UndefinedBehavior(_) | CExpressionOutcome::RuntimeError(_) => {
+            ExpressionOutcome::UndefinedBehavior(_) | ExpressionOutcome::RuntimeError(_) => {
                 may_continue = true;
                 may_exit = true;
             }
         }
     }
-    Ok((may_continue, may_exit))
+    Ok(LoopConditionFeasibility::from_possible_outcomes(
+        may_continue,
+        may_exit,
+    ))
 }
 
 fn condition_path_is_ruled_out(
@@ -1997,7 +964,7 @@ fn condition_path_is_ruled_out(
 /// condition, not a logical proof search over unrelated ambient facts.
 pub(super) fn condition_is_decided(
     assumptions: &PureFactContext,
-    condition: &ConditionTerm,
+    condition: &StoredConditionTerm,
 ) -> Option<bool> {
     assumptions
         .exact_condition_value(condition)
@@ -2005,45 +972,75 @@ pub(super) fn condition_is_decided(
         .or_else(|| assumptions.difference_decision(condition, &[]))
 }
 
-fn condition_is_decided_true(assumptions: &PureFactContext, condition: &ConditionTerm) -> bool {
-    condition_is_decided(assumptions, condition) == Some(true)
+pub(super) fn stored_condition_is_decided(
+    assumptions: &PureFactContext,
+    condition: &StoredConditionTerm,
+) -> Option<bool> {
+    let view = condition.producer_view();
+    if view.overflow().is_some() {
+        return assumptions
+            .exact_overflow_as_written(condition)
+            .or_else(|| PureFactContext::decide_intrinsic_operand(view))
+            .or_else(|| assumptions.fast_overflow_decision(view));
+    }
+    if view.comparison().is_some() {
+        return assumptions
+            .exact_stored_condition_value(condition)
+            .or_else(|| PureFactContext::decide_intrinsic_operand(view))
+            .or_else(|| assumptions.stored_difference_decision(condition));
+    }
+    if let Some(native) = condition.is_pointer_equality().then_some(condition) {
+        return condition_is_decided(assumptions, native);
+    }
+    assumptions
+        .exact_stored_condition_value(condition)
+        .or_else(|| PureFactContext::decide_intrinsic_operand(view))
+}
+
+fn condition_is_decided_true(
+    assumptions: &PureFactContext,
+    condition: &StoredConditionTerm,
+) -> bool {
+    stored_condition_is_decided(assumptions, condition) == Some(true)
 }
 
 fn condition_value_is_proven(
     assumptions: &PureFactContext,
-    condition: &ConditionTerm,
+    condition: &StoredConditionTerm,
     value: bool,
 ) -> bool {
-    condition_is_decided(assumptions, condition) == Some(value)
+    stored_condition_is_decided(assumptions, condition) == Some(value)
         || (!value
             && condition_complement(condition)
                 .is_some_and(|complement| condition_is_decided_true(assumptions, &complement)))
 }
 
-fn condition_complement(condition: &ConditionTerm) -> Option<ConditionTerm> {
-    match condition {
-        ConditionTerm::Bitvector32SignedLessThan(left, right) => Some(
-            ConditionTerm::signed_greater_equal(left.as_ref().clone(), right.as_ref().clone()),
-        ),
-        ConditionTerm::Bitvector32SignedLessEqual(left, right) => Some(
-            ConditionTerm::signed_greater_than(left.as_ref().clone(), right.as_ref().clone()),
-        ),
-        ConditionTerm::Bitvector32SignedGreaterThan(left, right) => Some(
-            ConditionTerm::signed_less_equal(left.as_ref().clone(), right.as_ref().clone()),
-        ),
-        ConditionTerm::Bitvector32SignedGreaterEqual(left, right) => Some(
-            ConditionTerm::signed_less_than(left.as_ref().clone(), right.as_ref().clone()),
-        ),
-        _ => None,
-    }
+fn condition_complement(condition: &StoredConditionTerm) -> Option<StoredConditionTerm> {
+    let (MachineIntegerType::Int32, relation, [left, right]) =
+        condition.producer_view().comparison()?
+    else {
+        return None;
+    };
+    let complement = match relation {
+        CompareRelation::LessThan => CompareRelation::GreaterEqual,
+        CompareRelation::LessEqual => CompareRelation::GreaterThan,
+        CompareRelation::GreaterThan => CompareRelation::LessEqual,
+        CompareRelation::GreaterEqual => CompareRelation::LessThan,
+        CompareRelation::Equal => return None,
+    };
+    Some(StoredConditionTerm::word32_compare_views(
+        MachineIntegerType::Int32,
+        complement,
+        [left, right],
+    ))
 }
 
-fn c_loop_state_components_match_at_back_edge_inner(
-    top_state: &CState,
-    next_state: &CState,
-    composite_resource_definitions: &[CCompositeResourceDefinition],
+fn loop_state_components_match_at_back_edge_inner(
+    top_state: &ExecutionState,
+    next_state: &ExecutionState,
+    composite_resource_definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
-    checked_mutexes: &[Pointer],
+    checked_mutexes: &[Address],
 ) -> Result<(), String> {
     let mut changed = Vec::new();
     if !top_state
@@ -2067,9 +1064,9 @@ fn c_loop_state_components_match_at_back_edge_inner(
         .without_owned_instance_read_views();
     if !crate::kernel::api::contract_certification::resource_contexts_definitionally_equal_with_definitions(
         composite_resource_definitions,
-        top_state.memory(),
+        &top_state.program_point(),
         &top_resources,
-        next_state.memory(),
+        &next_state.program_point(),
         &next_resources,
         assumptions,
     ) {
@@ -2078,17 +1075,20 @@ fn c_loop_state_components_match_at_back_edge_inner(
     if !crate::kernel::api::population_observations_equal(top_state, next_state) {
         changed.push("counted resource populations");
     }
-    if top_state.loan_ledger != next_state.loan_ledger {
-        changed.push("stable-view loan authority");
+    if top_state.borrow_ledger != next_state.borrow_ledger {
+        changed.push("stable-view borrow authority");
     }
     // The head keeps a pointer local's subobject only if every back edge
     // returns the local to that same subobject.
     if top_state.locals().object_values().any(|(name, value)| {
-        c_value_subobject_extent(value).is_some()
-            && next_state.locals().get(name).map(c_value_subobject_extent)
-                != Some(c_value_subobject_extent(value))
+        program_value_subobject_bounds(value).is_some()
+            && next_state
+                .locals()
+                .get(name)
+                .map(program_value_subobject_bounds)
+                != Some(program_value_subobject_bounds(value))
     }) {
-        changed.push("pointer subobject extents");
+        changed.push("pointer subobject bounds");
     }
     // Likewise the class of the object a pointer local designates
     // (`design/effective-types.md`). A proved-null back edge designates no
@@ -2098,12 +1098,15 @@ fn c_loop_state_components_match_at_back_edge_inner(
         .locals()
         .object_values()
         .find_map(|(name, value)| {
-            let head = c_value_object_class(value)?;
+            let head = program_value_object_class(value)?;
             let next = next_state.locals().get(name);
-            let back_edge = next.map(c_value_object_class);
+            let back_edge = next.map(program_value_object_class);
             if back_edge == Some(Some(head.clone()))
-                || matches!(next, Some(CValue::Pointer(pointer))
-                    if assumptions.pointers_known_equal(pointer.pointer(), &Pointer::null()))
+                || next
+                    .and_then(|value| value.pointer())
+                    .is_some_and(|pointer| {
+                        assumptions.pointers_known_equal(pointer.address(), &Address::null())
+                    })
             {
                 return None;
             }
@@ -2112,10 +1115,10 @@ fn c_loop_state_components_match_at_back_edge_inner(
     if object_class_mismatch.is_some() {
         changed.push("pointer object classes");
     }
-    if top_state.loan_participant != next_state.loan_participant {
-        changed.push("stable-view loan participant");
+    if top_state.borrow_participant != next_state.borrow_participant {
+        changed.push("stable-view borrow participant");
     }
-    if top_state.loan_view_bindings != next_state.loan_view_bindings {
+    if top_state.borrow_bindings != next_state.borrow_bindings {
         changed.push("stable-view occurrence bindings");
     }
     if top_state.preserves_mutex_protocols != next_state.preserves_mutex_protocols {
@@ -2173,27 +1176,29 @@ fn c_loop_state_components_match_at_back_edge_inner(
     }
 }
 
-/// The parts of one `while` statement the loop rule reads, borrowed from it.
+/// The parts of one program loop the loop rule reads, borrowed from it.
 #[derive(Clone, Copy)]
-pub(super) struct CWhileLoop<'a> {
-    pub(super) condition: &'a CExpression,
+pub(super) struct LoopExecutionView<'a> {
+    pub(super) entry_guard: Option<&'a ProgramExpression>,
     pub(super) invariant: &'a [Proposition],
-    pub(super) invariant_checks: &'a [CLoopInvariantCheck],
-    pub(super) effect_checks: &'a [CLoopEffectCheck],
-    pub(super) resource_specs: &'a [CResourceSpec],
-    pub(super) ranking_measures: &'a [CRankingComponent],
+    pub(super) invariant_checks: &'a [LoopInvariantCheck],
+    pub(super) effect_checks: &'a [LoopEffectCheck],
+    pub(super) resource_specs: &'a [ResourceSpec],
+    pub(super) ranking_measures: &'a [RankingComponent],
     pub(super) structural_measure: Option<&'a str>,
-    pub(super) body: &'a CStatement,
-    pub(super) do_while: bool,
-    pub(super) backedge_target: Option<CControlTargetId>,
-    pub(super) natural_exit_target: Option<CControlTargetId>,
+    pub(super) body: &'a ProgramStatement,
+    pub(super) update: Option<&'a ProgramStatement>,
+    pub(super) test: &'a LoopTestRegion,
+    pub(super) backedge_target: Option<ControlTargetId>,
+    pub(super) natural_exit_target: Option<ControlTargetId>,
 }
 
-impl<'a> CWhileLoop<'a> {
-    /// The loop a `while` statement states, or `None` for any other statement.
-    pub(super) fn of(statement: &'a CStatement) -> Option<Self> {
-        let CStatement::While {
-            condition,
+impl<'a> LoopExecutionView<'a> {
+    /// The loop a program statement states, or `None` for any other statement.
+    pub(super) fn of(statement: &'a ProgramStatement) -> Option<Self> {
+        let ProgramStatement::Loop {
+            test: loop_test,
+            update,
             invariant,
             invariant_checks,
             effect_checks,
@@ -2201,15 +1206,18 @@ impl<'a> CWhileLoop<'a> {
             ranking_measures,
             structural_measure,
             body,
-            do_while,
             backedge_target,
             natural_exit_target,
         } = statement
         else {
             return None;
         };
+        let condition = loop_test.entry_condition();
+        let test = loop_test;
         Some(Self {
-            condition,
+            test,
+            update: update.as_deref(),
+            entry_guard: condition,
             invariant,
             invariant_checks,
             effect_checks,
@@ -2217,7 +1225,6 @@ impl<'a> CWhileLoop<'a> {
             ranking_measures,
             structural_measure: structural_measure.as_deref(),
             body,
-            do_while: *do_while,
             backedge_target: *backedge_target,
             natural_exit_target: *natural_exit_target,
         })
@@ -2225,28 +1232,34 @@ impl<'a> CWhileLoop<'a> {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn execute_c_while_exit_paths_with_proven_phases(
-    state: &CState,
-    while_loop: CWhileLoop<'_>,
+pub(super) fn execute_program_loop_exit_paths_with_proven_phases(
+    state: &ExecutionState,
+    program_loop: LoopExecutionView<'_>,
     assumptions: &PureFactContext,
-    execution_context: CExecutionContext<'_>,
+    execution_context: ExecutionContext<'_>,
     initialization_proven: bool,
     preservation_proven: bool,
-    final_exit_candidates: &[CLoopFinalExitCandidate],
-    break_exits: &[CLoopBreakExit],
-    return_exits: &[CLoopReturnExit],
+    final_exit_candidates: &[LoopFinalExitCandidate],
+    early_exits: &[LoopEarlyExit],
+    return_exits: &[LoopReturnExit],
+    back_edges: &[super::api::LoopBackEdges],
+    otherwise: Option<&mut LoopOtherwiseProof<'_>>,
+    exit_fact_scope: Option<&LoopExitFactScope<'_>>,
     budget: &mut ExecutionBudget,
     variables: &mut KernelVariableGenerator,
-) -> ExecutionResult<Vec<CStatementExecutionPath>> {
-    execute_c_while_exit_paths(
+) -> ExecutionResult<Vec<StatementExecutionPath>> {
+    execute_program_loop_exit_paths(
         state,
-        while_loop,
+        program_loop,
         assumptions,
         execution_context.environment,
         (!preservation_proven).then_some(execution_context.environment),
         final_exit_candidates,
-        break_exits,
+        early_exits,
         return_exits,
+        back_edges,
+        otherwise,
+        exit_fact_scope,
         execution_context.semantics,
         initialization_proven,
         budget,
@@ -2276,6 +1289,19 @@ pub(super) fn guard_path_disjunction(own_facts: &[Vec<Proposition>]) -> Option<P
     if own_facts.len() <= 1 {
         return None;
     }
+    // A fact that holds by the read-over-write authority alone (a store's
+    // value read back in the path that stored it) states nothing the exit
+    // can use, and the path's read has no spelling there, so it is neither
+    // a disjunct's conjunct nor counted in the order below.
+    let own_facts = own_facts
+        .iter()
+        .map(|own| {
+            own.iter()
+                .filter(|fact| !crate::kernel::eval::holds_by_read_over_write(fact))
+                .cloned()
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
     let mut ordered = own_facts.iter().collect::<Vec<_>>();
     ordered.sort_by_key(|own| own.len());
     let mut disjuncts = Vec::new();
@@ -2283,7 +1309,7 @@ pub(super) fn guard_path_disjunction(own_facts: &[Vec<Proposition>]) -> Option<P
     // the negation of this fact" is one lookup. Asking every earlier fact of
     // every earlier path instead compared each pair of paths, fact by fact:
     // a hundred exits of a long loop body spent most of the join here.
-    let mut earlier: std::collections::HashSet<(&ConditionTerm, bool)> =
+    let mut earlier: std::collections::HashSet<(&StoredConditionTerm, bool)> =
         std::collections::HashSet::new();
     for own in &ordered {
         crate::instrumentation::record_deterministic_work(own.len());
@@ -2318,40 +1344,33 @@ pub(super) fn guard_path_disjunction(own_facts: &[Vec<Proposition>]) -> Option<P
     Some(disjunction)
 }
 
-/// Joins the exit paths of one loop guard into the single exit the loop rule
-/// certifies.
-///
-/// A short-circuit guard such as `while (a && b)` leaves the loop by one path
-/// per conjunct: `!a`, or `a && !b`. They reach the same exit state — the
-/// loop's top state, with the invariants holding and the body's effects
-/// summarized — and differ only in what the failed guard says. Dropping any of
-/// them would export an exit the C never reaches that way (the hole S1
-/// closed), and keeping them as separate statement successors is what the
-/// `loop` tactic refused. So the rule exports their join instead: every fact
-/// all the paths state, in the order the first path stated them, followed by
-/// the disjunction of what each path states alone. A proof after the loop
-/// reasons from the disjunction by cases.
-///
-/// Obligations are the union: an obligation any exit path owes is owed by the
-/// join, which can only refuse more, never less. Keep deterministic fact
-/// order; invariant source correspondence is retained separately by clause
-/// index and never inferred from this ordering.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LoopExitFactsMode {
+    Common,
+    Otherwise,
+}
+
+/// Keep the facts every exit established, in the first exit's order.
+/// The private context for an `otherwise` proof also describes how its
+/// guard can fail. The caller drops those summaries after checking the block.
+/// Every exit's outstanding obligations and borrow evidence stay with the join.
 fn join_loop_exit_paths(
     mut exits: Vec<LoopExitFacts>,
+    mode: LoopExitFactsMode,
 ) -> Option<(
     ExecutionFacts,
     Vec<ProofObligation>,
-    CheckedLoanCallEvidenceSequence,
+    CheckedBorrowCallEvidenceSequence,
 )> {
     if exits.len() <= 1 {
         let exit = exits.pop()?;
-        return Some((exit.stated, exit.obligations, exit.loan_evidence));
+        return Some((exit.stated, exit.obligations, exit.borrow_evidence));
     }
     let (first_facts, first_obligations) = (exits[0].stated.clone(), exits[0].obligations.clone());
-    let loan_evidence = exits[1..]
+    let borrow_evidence = exits[1..]
         .iter()
-        .fold(exits[0].loan_evidence.clone(), |sequence, exit| {
-            concat_checked_loan_evidence(&sequence, &exit.loan_evidence)
+        .fold(exits[0].borrow_evidence.clone(), |sequence, exit| {
+            concat_checked_borrow_evidence(&sequence, &exit.borrow_evidence)
         });
     // Each exit's facts are indexed once and the first exit's are looked up
     // in every index, so the common prefix costs the exits' facts and a
@@ -2362,6 +1381,52 @@ fn join_loop_exit_paths(
             .map(|exit| exit.stated.len() + exit.disjunct.len())
             .sum(),
     );
+    let mut obligations = first_obligations;
+    for exit in exits.iter().skip(1) {
+        for obligation in &exit.obligations {
+            if !obligations.contains(obligation) {
+                obligations.push(obligation.clone());
+            }
+        }
+    }
+    if mode == LoopExitFactsMode::Common {
+        // Include both the stated fact and its verified restatement. An exit
+        // that already uses the successor's name need not restate its fact.
+        fn entries(exit: &LoopExitFacts) -> impl Iterator<Item = &Proposition> {
+            exit.stated
+                .iter()
+                .map(ExecutionPureFact::proposition)
+                .chain(exit.restated.iter())
+        }
+        #[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
+        enum Identity<'a> {
+            Alpha(crate::kernel::proof::PropositionIdentityKey),
+            Exact(&'a Proposition),
+        }
+        fn identity(proposition: &Proposition) -> Identity<'_> {
+            crate::kernel::proof::proposition_identity_key(proposition)
+                .map_or(Identity::Exact(proposition), Identity::Alpha)
+        }
+        let first = entries(&exits[0]).collect::<Vec<_>>();
+        let identities = first.iter().copied().map(identity).collect::<Vec<_>>();
+        let first_objects = first_facts.iter().collect::<Vec<_>>();
+        let mut seen = BTreeSet::new();
+        let facts = positions_in_every_set(
+            identities.iter().cloned(),
+            exits[1..].iter().map(|exit| entries(exit).map(identity)),
+        )
+        .into_iter()
+        .filter(|&index| seen.insert(&identities[index]))
+        .map(|index| {
+            first_objects
+                .get(index)
+                .map(|fact| (*fact).clone())
+                .unwrap_or_else(|| ExecutionPureFact::new(first[index].clone()))
+        })
+        .collect();
+        return Some((facts, obligations, borrow_evidence));
+    }
+
     let in_every_exit = positions_in_every_set(
         first_facts.iter().map(ExecutionPureFact::proposition),
         exits[1..]
@@ -2390,12 +1455,8 @@ fn join_loop_exit_paths(
                         // resource context, not an observable exit guard.
                         // Dropping this conjunct weakens the path disjunction
                         // and keeps its pure successor facts spellable.
-                        && !matches!(proposition, Proposition::CResourceComposition(_))
-                        && !matches!(
-                            proposition,
-                            Proposition::ConditionIs(ConditionTerm::Constant(actual), expected)
-                                if actual == expected
-                        )
+                        && !matches!(proposition, Proposition::ResourceComposition(_))
+                        && proposition.literal_condition().is_none_or(|(actual, expected)| actual != expected)
                 })
                 .cloned()
                 .collect::<Vec<_>>()
@@ -2409,13 +1470,15 @@ fn join_loop_exit_paths(
     // `!a | (a & !b)` into the `!a | !b` a proof can name.
     let mut facts = shared;
     facts.extend(facts_every_exit_restates(&exits, &facts));
+    // A synthesized summary is private to the `otherwise` proof.
+    let summarize = ExecutionPureFact::internal;
     let historical_disjunction = guard_path_disjunction(&own_facts);
     if let Some(disjunction) = &historical_disjunction {
-        facts.push(ExecutionPureFact::new(disjunction.clone()));
+        facts.push(summarize(disjunction.clone()));
     }
     // Pinning equations describe only the successor's abstracted components.
     // Keep their weaker disjunction independently of historical path guards:
-    // a guard can mention an iteration value no successor snapshot names.
+    // a guard can mention an iteration value no successor state names.
     let successor_equations = exits
         .iter()
         .map(|exit| exit.successor_equations.clone())
@@ -2423,17 +1486,9 @@ fn join_loop_exit_paths(
     if let Some(disjunction) = guard_path_disjunction(&successor_equations)
         && historical_disjunction.as_ref() != Some(&disjunction)
     {
-        facts.push(ExecutionPureFact::new(disjunction));
+        facts.push(summarize(disjunction));
     }
-    let mut obligations = first_obligations;
-    for exit in exits.iter().skip(1) {
-        for obligation in &exit.obligations {
-            if !obligations.contains(obligation) {
-                obligations.push(obligation.clone());
-            }
-        }
-    }
-    Some((facts.into(), obligations, loan_evidence))
+    Some((facts.into(), obligations, borrow_evidence))
 }
 
 /// The facts every exit states about the successor's merged binder names.
@@ -2492,9 +1547,9 @@ fn facts_every_exit_restates(
 /// the indexes until one lacks it, so the comparisons are the items times a
 /// logarithm of one set's size. Nothing compares one exit's facts with every
 /// other exit's.
-fn positions_in_every_set<'a, T: Ord + 'a>(
-    first: impl Iterator<Item = &'a T>,
-    others: impl Iterator<Item = impl Iterator<Item = &'a T>>,
+fn positions_in_every_set<T: Ord>(
+    first: impl Iterator<Item = T>,
+    others: impl Iterator<Item = impl Iterator<Item = T>>,
 ) -> Vec<usize> {
     let indexes = others
         .map(|items| items.collect::<BTreeSet<_>>())
@@ -2525,7 +1580,7 @@ struct LoopExitFacts {
     /// Nonvacuous pinning equations, with no historical path conditions.
     successor_equations: Vec<Proposition>,
     obligations: Vec<ProofObligation>,
-    loan_evidence: CheckedLoanCallEvidenceSequence,
+    borrow_evidence: CheckedBorrowCallEvidenceSequence,
 }
 
 impl LoopExitFacts {
@@ -2534,7 +1589,7 @@ impl LoopExitFacts {
     fn unabstracted(
         facts: ExecutionFacts,
         obligations: Vec<ProofObligation>,
-        loan_evidence: CheckedLoanCallEvidenceSequence,
+        borrow_evidence: CheckedBorrowCallEvidenceSequence,
     ) -> Self {
         Self {
             disjunct: facts
@@ -2545,7 +1600,7 @@ impl LoopExitFacts {
             restated: Vec::new(),
             successor_equations: Vec::new(),
             obligations,
-            loan_evidence,
+            borrow_evidence,
         }
     }
 }
@@ -2555,47 +1610,43 @@ impl LoopExitFacts {
 ///
 /// The guard-false exits stand at the loop's head state; a `break` exit
 /// stands where that path left the body. A loop has one successor, so the
-/// exits that reach one state are joined by [`join_loop_exit_paths`], which
-/// keeps what every exit states and disjoins what each states alone.
+/// exits contribute the facts each established about the common successor.
 ///
-/// Exits that reach *different* states are described the way the loop head
-/// describes an arbitrary visit (D5), by
-/// [`abstract_loop_exit_states`]: the loop's declared binders are rebound at
-/// each exit by family and argument equality, whatever the body called them;
-/// every component the exits disagree about — a binder's model, a local, a
-/// cell one exit wrote differently — becomes one fresh name; and each exit
-/// contributes, as its own disjunct, the equations pinning those fresh names
-/// to what that exit actually reached. Each disjunct is exactly what its path
-/// established about the successor, so the join is the standard weakening and
-/// nothing is assumed of an exit that did not state it. A component no binder
-/// can describe is still refused by name; dropping an exit, or picking one
-/// exit's state for all of them, would export an exit the C never reaches
-/// that way.
+/// For different exit states, [`abstract_loop_exit_states`] rebinds declared
+/// resources and gives a fresh name to each component on which exits
+/// disagree. A checked fact can then be restated about the common values.
+/// Each feasible exit contributes, including exits that establish no facts.
 #[allow(clippy::too_many_arguments)]
 fn join_loop_exits(
-    head: &CLoopHead,
-    body: &CStatement,
+    head: &LoopHead,
+    body: &ProgramStatement,
     invariant_propositions: &crate::kernel::proof::PersistentSequence<Proposition>,
-    binders: &[CLoopBinder],
+    binders: &[LoopBinder],
     exits: Vec<(
-        CState,
+        ExecutionState,
         ExecutionFacts,
         Vec<ProofObligation>,
-        CheckedLoanCallEvidenceSequence,
+        CheckedBorrowCallEvidenceSequence,
         Option<PureFactContext>,
     )>,
     assumptions: &PureFactContext,
+    exit_fact_scope: Option<&LoopExitFactScope<'_>>,
+    check_interface: bool,
+    mode: LoopExitFactsMode,
     variables: &mut KernelVariableGenerator,
     budget: &mut ExecutionBudget,
-) -> Option<CStatementExecutionPath> {
+) -> Option<StatementExecutionPath> {
     let exit_state = exits.first()?.0.clone();
     let states = exits
         .iter()
         .map(|(state, _, _, _, _)| state)
         .collect::<Vec<_>>();
     let unchanged = || vec![LoopExitRestatement::default(); exits.len()];
-    let invariant_state_unchanged = states[1..].iter().all(|other| **other == exit_state);
-    let (exit_state, restatements, mismatch) = if invariant_state_unchanged {
+    let invariant_state_unchanged = states[1..]
+        .iter()
+        .all(|other| exit_state.eq_with_memories_from(other, head.top.memory()));
+    let mut join_requirements = Vec::new();
+    let (mut exit_state, restatements, mismatch) = if invariant_state_unchanged {
         (exit_state, unchanged(), None)
     } else {
         let facts = exits
@@ -2614,6 +1665,7 @@ fn join_loop_exits(
             &facts,
             &contexts,
             assumptions,
+            &mut join_requirements,
             variables,
             budget,
         ) {
@@ -2621,15 +1673,47 @@ fn join_loop_exits(
             Err(mismatch) => (exit_state, unchanged(), Some(mismatch)),
         }
     };
-    let (facts, mut obligations, loan_evidence) = join_loop_exit_paths(
+    if mismatch.is_none() {
+        exit_state.join_loop_exit_program_points(&states);
+    }
+    let source_exits = exit_fact_scope.map(|_| {
+        exits
+            .iter()
+            .map(|(state, facts, _, _, _)| (state.clone(), facts.clone()))
+            .collect::<Vec<_>>()
+    });
+    let (mut facts, mut obligations, borrow_evidence) = join_loop_exit_paths(
         exits
             .into_iter()
             .zip(restatements)
-            .map(|((_, facts, obligations, loan_evidence, _), restatement)| {
-                restatement.restate(facts, obligations, loan_evidence)
-            })
+            .map(
+                |((_, facts, obligations, borrow_evidence, _), restatement)| {
+                    restatement.restate(
+                        facts,
+                        obligations,
+                        borrow_evidence,
+                        mode == LoopExitFactsMode::Common,
+                    )
+                },
+            )
             .collect(),
+        mode,
     )?;
+    if let Some((scope, source_exits)) = exit_fact_scope.zip(source_exits) {
+        let (admitted, written_exports) = scope(
+            &exit_state,
+            &head.iterations,
+            &source_exits,
+            &facts,
+            check_interface,
+        );
+        facts = facts
+            .into_iter()
+            .zip(admitted)
+            .filter_map(|(fact, visible)| visible.then_some(fact))
+            .chain(written_exports.into_iter().map(ExecutionPureFact::new))
+            .collect();
+    }
     if let Some(mismatch) = mismatch {
         obligations.push(
             ProofObligation::verification_condition(false_equals_true_proposition())
@@ -2637,6 +1721,8 @@ fn join_loop_exits(
                     "loop exits reach different states, so they have no common successor: {mismatch}"
                 )),
         );
+    } else {
+        obligations.extend(join_requirements);
     }
     // Only name invariants whose source still denotes this successor. A
     // changed-state break can leave old head facts in the intersection; those
@@ -2646,13 +1732,13 @@ fn join_loop_exits(
     } else {
         Default::default()
     };
-    Some(CStatementExecutionPath {
+    Some(StatementExecutionPath {
         loop_invariant_correspondence,
-        outcome: CStatementOutcome::Normal(Box::new(exit_state)),
+        call_result: None,
+        outcome: StatementOutcome::Normal(Box::new(exit_state)),
         facts,
         obligations,
-
-        loan_evidence,
+        borrow_evidence,
     })
 }
 
@@ -2673,7 +1759,12 @@ fn retained_loop_invariant_correspondence(
     .into_iter()
     .map(|(index, proposition)| (index, proposition.clone()))
     .collect::<Vec<_>>();
-    LoopInvariantCorrespondence((!correspondence.is_empty()).then(|| correspondence.into()))
+    LoopInvariantCorrespondence {
+        invariants: (!correspondence.is_empty()).then(|| correspondence.into()),
+        iterations: None,
+        head: None,
+        finishes_guard_proof: false,
+    }
 }
 
 fn retained_loop_invariant_declarations<'a, T: Ord + 'a>(
@@ -2731,16 +1822,17 @@ mod loop_invariant_correspondence_tests;
 /// scanned, and a component every exit agrees on is compared once and kept.
 #[allow(clippy::too_many_arguments)]
 fn abstract_loop_exit_states(
-    head: &CLoopHead,
-    body: &CStatement,
-    binders: &[CLoopBinder],
-    states: &[&CState],
+    head: &LoopHead,
+    body: &ProgramStatement,
+    binders: &[LoopBinder],
+    states: &[&ExecutionState],
     exit_facts: &[&ExecutionFacts],
     retained_contexts: &[Option<PureFactContext>],
     assumptions: &PureFactContext,
+    join_requirements: &mut Vec<ProofObligation>,
     variables: &mut KernelVariableGenerator,
     budget: &mut ExecutionBudget,
-) -> Result<(CState, Vec<LoopExitRestatement>), String> {
+) -> Result<(ExecutionState, Vec<LoopExitRestatement>), String> {
     // This join already restates and exports each exit's facts. Index that
     // explicit input once per exit, shared by all binder equality checks;
     // never rebuild the path context for each binder or argument.
@@ -2752,7 +1844,7 @@ fn abstract_loop_exit_states(
     );
     let mut rebound = Vec::with_capacity(states.len());
     for (index, state) in states.iter().enumerate() {
-        match c_loop_state_with_loop_binders_rebound(
+        match loop_state_with_loop_binders_rebound(
             &head.top,
             state,
             binders,
@@ -2774,10 +1866,20 @@ fn abstract_loop_exit_states(
     )?;
     let mut successor = rebound[0].clone();
     let mut restatements = vec![LoopExitRestatement::default(); rebound.len()];
-    let uninitialized = abstract_loop_exit_initialization(&mut successor, &rebound);
+    // Every binding shared by all exits already has its joined value and
+    // initialization in the successor. Keep the changed names in binding
+    // order so the fresh variables and their equations keep that order.
+    let changed_locals = rebound[1..]
+        .iter()
+        .flat_map(|state| successor.locals.differing_names(&state.locals))
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    let uninitialized =
+        abstract_loop_exit_initialization(&mut successor, &rebound, &changed_locals);
     let locals = abstract_loop_exit_locals(
         &mut successor,
         &rebound,
+        changed_locals,
         &mut restatements,
         variables,
         budget,
@@ -2793,7 +1895,11 @@ fn abstract_loop_exit_states(
     )?;
     let resynced = locals
         .iter()
-        .filter_map(|(name, _)| successor.locals.slot(name).cloned())
+        .filter_map(|(name, _, sync_slot)| {
+            sync_slot
+                .then(|| successor.locals.slot(name).cloned())
+                .flatten()
+        })
         .collect::<BTreeSet<_>>();
     // A cell the exits wrote differently is described through a binder's
     // model, so a cell the loop declared as plain memory of its own has no
@@ -2811,12 +1917,14 @@ fn abstract_loop_exit_states(
         binders.is_empty(),
         &declared_memory,
         assumptions,
+        &contexts,
         &mut restatements,
+        join_requirements,
         variables,
         budget,
     )?;
     let bookkeeping =
-        join_loop_exit_storage_bookkeeping(&mut successor, &rebound, variables, budget)?;
+        join_loop_exit_storage_bookkeeping(&mut successor, &rebound, &cells, variables, budget)?;
     // Everything the rule knows how to describe has now been made common. A
     // state that still differs differs in something this rule does not model,
     // so it is refused under its own name rather than abstracted blindly.
@@ -2860,16 +1968,17 @@ fn loop_exit_argument_contexts(
                         retained = retained.assume_execution_pure_fact(fact);
                     }
                 }
-                if !context
+                // The compositions the incoming context states and the exit
+                // does not: a walk of the two sets' difference, not of every
+                // composition the path stated.
+                for (composition, in_exit) in context
                     .resource_compositions
-                    .shares_root_with(&assumptions.resource_compositions)
+                    .diff(&assumptions.resource_compositions)
                 {
-                    for composition in assumptions.resource_compositions.iter() {
-                        if !retained.resource_compositions.contains(composition) {
-                            retained = retained.assume_proposition(
-                                Proposition::CResourceComposition(composition.clone()),
-                            );
-                        }
+                    if !in_exit && !retained.resource_compositions.contains(composition) {
+                        retained = retained.assume_proposition(Proposition::ResourceComposition(
+                            composition.clone(),
+                        ));
                     }
                 }
                 return retained;
@@ -2888,7 +1997,7 @@ fn loop_exit_argument_contexts(
 /// (empty when the loop has none); an exit's context is built here only when
 /// it is missing, so no exit's facts are assumed twice.
 fn retain_proven_loop_exit_cells(
-    states: &mut [CState],
+    states: &mut [ExecutionState],
     facts: &[&ExecutionFacts],
     built: &[PureFactContext],
     assumptions: &PureFactContext,
@@ -2899,9 +2008,9 @@ fn retain_proven_loop_exit_cells(
         .skip(1)
         .flat_map(|state| {
             states[0]
-                .memory
+                .memory()
                 .cells
-                .differing_cells(&state.memory.cells)
+                .differing_cells(&state.memory().cells)
                 .pointers
         })
         .collect::<BTreeSet<_>>();
@@ -2909,7 +2018,7 @@ fn retain_proven_loop_exit_cells(
     for pointer in candidates {
         let Some(value) = states
             .iter()
-            .find_map(|state| state.memory.known_value(&pointer))
+            .find_map(|state| state.memory().known_value(&pointer))
         else {
             continue;
         };
@@ -2917,20 +2026,22 @@ fn retain_proven_loop_exit_cells(
         // (the signs of zero differ). Boolean reads normalize their byte.
         if matches!(
             value,
-            CValue::Bool(_) | CValue::Float32(_) | CValue::Float64(_)
+            ProgramValue::Bool(_) | ProgramValue::Float32(_) | ProgramValue::Float64(_)
         ) {
             continue;
         }
         let mut agrees = true;
         for (index, state) in states.iter().enumerate() {
             crate::instrumentation::record_deterministic_work(1);
-            if let Some(held) = state.memory.known_value(&pointer) {
+            if let Some(held) = state.memory().known_value(&pointer) {
                 agrees &= held == value;
                 continue;
             }
-            let Some(load) =
-                cached_symbolic_storage_cell_value(state.memory(), &pointer, value.c_type())
-            else {
+            let Some(load) = cached_symbolic_storage_cell_value(
+                &state.program_point(),
+                &pointer,
+                value.program_type(),
+            ) else {
                 agrees = false;
                 continue;
             };
@@ -2946,7 +2057,7 @@ fn retain_proven_loop_exit_cells(
                 if no_binders && equality == Some(false) {
                     return Err(format!(
                         "the cell in `{}` that the exits write differently is owned by no loop binder",
-                        pointer.block
+                        pointer.base
                     ));
                 }
             }
@@ -2956,7 +2067,7 @@ fn retain_proven_loop_exit_cells(
                 let memory = state
                     .memory()
                     .clone()
-                    .materialize_named_cell(pointer.clone(), value.clone());
+                    .hold_cell_as_observed(pointer.clone(), value.clone());
                 *state = state.clone().with_memory(memory);
             }
         }
@@ -2968,53 +2079,104 @@ fn retain_proven_loop_exit_cells(
 /// to prove anything. Consult only exact fact indexes and the trusted graph.
 fn indexed_loop_exit_load_equality(
     context: &PureFactContext,
-    load: &CValue,
-    value: &CValue,
+    load: &ProgramValue,
+    value: &ProgramValue,
 ) -> Option<bool> {
     let Proposition::ConditionIs(condition, expected) =
-        c_value_comparison_proposition(load, CComparisonOperator::Equal, value)?
+        program_value_comparison_proposition(load, ComparisonOperator::Equal, value)?
     else {
         return None;
     };
-    if let Some(answer) = context.exact_condition_value(&condition) {
+    if expected && let Some([left, right]) = condition.word32_equality_operand_views() {
+        if let Some(answer) = context.exact_written_condition_value(&condition) {
+            return Some(answer);
+        }
+        if context.int32_values_known_equal_views(left, right) {
+            return Some(true);
+        }
+        let constant = |term: MachineOperandView<'_>| {
+            term.word32_constant().or_else(|| {
+                context
+                    .equality_graph
+                    .exact_literal_sources(term)?
+                    .keys()
+                    .find_map(|condition| {
+                        crate::instrumentation::record_deterministic_work(1);
+                        let [a, b] = condition.word32_equality_operand_views()?;
+                        if a.same_predicate_operand(term) {
+                            b.word32_constant()
+                        } else if b.same_predicate_operand(term) {
+                            a.word32_constant()
+                        } else {
+                            None
+                        }
+                    })
+            })
+        };
+        return Some(constant(left)? == constant(right)?);
+    }
+    let Some(native) = condition.is_pointer_equality().then_some(&condition) else {
+        return context
+            .exact_stored_condition_value(&condition)
+            .map(|answer| answer == expected);
+    };
+    if let Some(answer) = context.exact_condition_value(native) {
         return Some(answer == expected);
     }
-    match &condition {
-        ConditionTerm::Bitvector32Equal(left, right) if expected => {
-            if context.int32_values_known_equal(left, right) {
-                return Some(true);
-            }
-            let constant = |term: &Bitvector32Term| {
-                term.as_const().or_else(|| {
-                    context
-                        .equality_graph
-                        .exact_literal_sources(term)?
-                        .keys()
-                        .find_map(|condition| {
-                            crate::instrumentation::record_deterministic_work(1);
-                            let ConditionTerm::Bitvector32Equal(a, b) = condition else {
-                                return None;
-                            };
-                            if a.as_ref() == term {
-                                b.as_const()
-                            } else if b.as_ref() == term {
-                                a.as_const()
-                            } else {
-                                None
-                            }
-                        })
-                })
-            };
-            Some(constant(left)? == constant(right)?)
-        }
-        ConditionTerm::PointerEqual(left, right) if expected => {
-            context.pointers_known_equal(left, right).then_some(true)
-        }
-        _ => None,
+    let [left, right] = native.operand_view().written_address_operands()?;
+    (expected && context.pointers_known_equal(left, right)).then_some(true)
+}
+
+#[test]
+fn indexed_loop_exit_comparison_keeps_selected_word_reads_cold() {
+    use crate::kernel::{KernelTermExport, VerificationSession};
+
+    let _session = VerificationSession::enter();
+    let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+    let read = |id| {
+        int32(OldMachineTerm::read_named(
+            point.clone(),
+            Address::symbolic(Variable(id)),
+            LoadKind::Int32,
+        ))
+    };
+    let left = read(897_410);
+    let same = ProgramValue::int32_variable(Variable(897_411));
+    let different = ProgramValue::int32_variable(Variable(897_412));
+    let unrelated = read(897_413);
+    let equality = |left, right| {
+        let Proposition::ConditionIs(condition, true) =
+            program_value_comparison_proposition(left, ComparisonOperator::Equal, right).unwrap()
+        else {
+            panic!("expected asserted word equality")
+        };
+        condition
+    };
+    let seven = int32(7u32);
+    let nine = int32(9u32);
+    let context = PureFactContext::new()
+        .assume_condition_field(equality(&left, &seven), true)
+        .assume_condition_field(equality(&same, &seven), true)
+        .assume_condition_field(equality(&different, &nine), true);
+    for (other, expected) in [
+        (&same, Some(true)),
+        (&different, Some(false)),
+        (&unrelated, None),
+    ] {
+        let condition = equality(&left, other);
+        let root = condition.root().unwrap();
+        assert!(root.cached_predicate_operands().is_none());
+        let before = KernelTermExport::machine_export_count();
+        assert_eq!(
+            indexed_loop_exit_load_equality(&context, &left, other),
+            expected
+        );
+        assert!(root.cached_predicate_operands().is_none());
+        assert_eq!(KernelTermExport::machine_export_count(), before);
     }
 }
 
-fn is_loop_exit_snapshot_marker(block: &PointerBlock) -> bool {
+fn is_loop_exit_state_marker(block: &AddressBase) -> bool {
     block.is_havoc_block() || block.is_call_havoc_block() || block.starts_with("call-write-set:")
 }
 
@@ -3035,47 +2197,78 @@ mod contract_exit_join_tests;
 #[derive(Clone, Debug, Default)]
 struct LoopExitRestatement {
     equations: Vec<Proposition>,
-    renamings: Vec<(Variable, Bitvector32Term)>,
+    renamings: Vec<(Variable, OldMachineTerm)>,
     /// For each binder argument or field of algebraic sort that the join
     /// renamed: the term this exit held there, and the successor's name.
     /// The held value is a term, not only a symbol: one exit may hold the
     /// head's own model variable and another a constructor it folded.
     replacements: Vec<(AlgebraicTerm, AlgebraicTerm)>,
+    /// The first successor name for a selected symbolic resource value.
+    /// Further fields holding that same value pin to this name directly,
+    /// without exporting the private exit variable or walking other pins.
+    symbolic_resource_pins: BTreeMap<Variable, AlgebraicTerm>,
 }
 
 impl LoopExitRestatement {
     /// Records that this exit's `held` value became the successor's `fresh`
     /// one.
-    fn pin(&mut self, fresh: &CValue, held: &CValue) {
-        // The C comparison form, not a raw term equality: a proof after the
-        // loop spells this disjunct as `x == <value>`, and `cases` needs the
-        // exported fact to be exactly what that spelling lowers to.
+    fn pin(&mut self, fresh: &ProgramValue, held: &ProgramValue) {
+        // A proof after the loop spells this disjunct as `x == <value>`.
+        // Export the same comparison that Click lowers from that spelling.
         self.equations.push(
-            c_value_comparison_proposition(fresh, CComparisonOperator::Equal, held).unwrap_or_else(
-                || Proposition::Equal(Term::CValue(fresh.clone()), Term::CValue(held.clone())),
-            ),
+            program_value_comparison_proposition(fresh, ComparisonOperator::Equal, held)
+                .unwrap_or_else(|| {
+                    Proposition::Equal(
+                        Term::ProgramValue(fresh.clone().into()),
+                        Term::ProgramValue(held.clone().into()),
+                    )
+                }),
         );
-        if let (Some(Bitvector32Term::Variable(from)), Some(to)) =
-            (scalar_bitvector(held), scalar_bitvector(fresh))
-        {
-            self.renamings.push((*from, to.clone()));
+        let from = match scalar_bitvector(held) {
+            Some(crate::kernel::MachineOperandView::Old(OldMachineTerm::RetainedVariable(
+                from,
+            ))) => Some(*from.variable()),
+            Some(crate::kernel::MachineOperandView::Shared(root)) => {
+                match crate::kernel::MachineOperandView::Shared(root).written_leaf() {
+                    Some(crate::kernel::WrittenMachineLeaf::Variable(from)) => Some(from),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        if let (Some(from), Some(to)) = (from, scalar_bitvector(fresh)) {
+            self.renamings
+                .push((from, to.written_predicate_operand().into_owned()));
         }
     }
 
     /// Records that this exit's `held` resource argument or field became the
     /// successor's `fresh` one.
     fn pin_resource_value(&mut self, fresh: &AlgebraicValue, held: &AlgebraicValue) {
-        if let (AlgebraicValue::C(fresh), AlgebraicValue::C(held)) = (fresh, held) {
+        if let (AlgebraicValue::Program(fresh), AlgebraicValue::Program(held)) = (fresh, held) {
             self.pin(fresh, held);
             return;
+        }
+        if let (AlgebraicValue::Algebraic(fresh), AlgebraicValue::Algebraic(held)) = (fresh, held) {
+            self.replacements.push((held.clone(), fresh.clone()));
+            if let AlgebraicTermNode::Variable(variable) = held.node {
+                let representative = self
+                    .symbolic_resource_pins
+                    .entry(variable)
+                    .or_insert_with(|| fresh.clone());
+                if representative != fresh {
+                    self.equations.push(Proposition::Equal(
+                        Term::Algebraic(fresh.clone().into()),
+                        Term::Algebraic(representative.clone().into()),
+                    ));
+                }
+                return;
+            }
         }
         self.equations.push(Proposition::Equal(
             resource_value_term(fresh),
             resource_value_term(held),
         ));
-        if let (AlgebraicValue::Algebraic(fresh), AlgebraicValue::Algebraic(held)) = (fresh, held) {
-            self.replacements.push((held.clone(), fresh.clone()));
-        }
     }
 
     /// One stated fact with this exit's value for each renamed binder
@@ -3087,6 +2280,7 @@ impl LoopExitRestatement {
         &self,
         proposition: &Proposition,
         symbolic_only: bool,
+        common_only: bool,
     ) -> Option<Proposition> {
         let mut restated = None;
         for (held, fresh) in &self.replacements {
@@ -3098,7 +2292,13 @@ impl LoopExitRestatement {
             }
             let current = restated.as_ref().unwrap_or(proposition);
             let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::new(held, fresh);
-            let rewritten = rewrite.proposition(current);
+            // A written export can be a disjunction or quantify a model.
+            // Use the capture-avoiding walk through the entire proposition.
+            let rewritten = if common_only {
+                rewrite.substitute_proposition(current)
+            } else {
+                rewrite.proposition(current)
+            };
             // A refused walk hands back a placeholder, not a rewritten fact.
             if rewrite.refusal().is_some() {
                 return None;
@@ -3113,42 +2313,49 @@ impl LoopExitRestatement {
     /// This exit's contribution to the join: what it states, and the same
     /// path restated about the successor's fresh names for its disjunct.
     ///
-    /// The restated reading never replaces what the path stated — the loop
-    /// may retain historical facts under the names the head stated them —
-    /// but the disjunct is built from the restated reading
-    /// alone, because a name the loop left behind is one no proof after the
-    /// loop can spell, and a `cases` over the exported disjunction has to
-    /// spell it.
+    /// Keep the original facts available for the intersection across exits.
+    /// For the disjunct, use the successor's scalar names where they replace
+    /// exit-only names. Effect summaries keep the states and ranges of the
+    /// transitions that established them.
     fn restate(
         self,
         facts: ExecutionFacts,
         obligations: Vec<ProofObligation>,
-        loan_evidence: CheckedLoanCallEvidenceSequence,
+        borrow_evidence: CheckedBorrowCallEvidenceSequence,
+        common_only: bool,
     ) -> LoopExitFacts {
-        if self.renamings.is_empty() && self.equations.is_empty() {
-            return LoopExitFacts::unabstracted(facts, obligations, loan_evidence);
+        if self.renamings.is_empty() && self.equations.is_empty() && self.replacements.is_empty() {
+            return LoopExitFacts::unabstracted(facts, obligations, borrow_evidence);
         }
         let rename = |proposition: &Proposition| {
             self.renamings
                 .iter()
                 .fold(proposition.clone(), |proposition, (from, to)| {
-                    substitute_bitvector_variable_in_proposition(&proposition, *from, to)
+                    crate::kernel::reasoning::restate_loop_exit_scalar(&proposition, *from, to)
                 })
         };
         let mut restated = Vec::new();
         let mut disjunct = Vec::new();
         for fact in facts.iter() {
-            let rewritten = self.restated_about_merged_binders(fact.proposition(), true);
-            disjunct.push(rename(rewritten.as_ref().unwrap_or(fact.proposition())));
-            if let Some(rewritten) = self.restated_about_merged_binders(fact.proposition(), false) {
-                restated.push(rewritten);
+            let original = fact.proposition();
+            if common_only {
+                let algebraic = self.restated_about_merged_binders(original, false, true);
+                let restatement = rename(algebraic.as_ref().unwrap_or(original));
+                if &restatement != original {
+                    restated.push(restatement);
+                }
+            } else {
+                let rewritten = self.restated_about_merged_binders(original, true, false);
+                disjunct.push(rename(rewritten.as_ref().unwrap_or(original)));
+                if let Some(rewritten) = self.restated_about_merged_binders(original, false, false)
+                {
+                    restated.push(rewritten);
+                }
             }
         }
         let mut successor_equations = Vec::new();
-        for equation in &self.equations {
-            // An equation the renaming covers is dropped: every fact this exit
-            // stated about the renamed value was restated about the
-            // successor's name above, so keeping it would state nothing.
+        for equation in self.equations.iter().filter(|_| !common_only) {
+            // A pin reduced to a reflexive equality states nothing.
             let renamed = rename(equation);
             if equation_states_nothing(&renamed) {
                 continue;
@@ -3162,7 +2369,7 @@ impl LoopExitRestatement {
             restated,
             successor_equations,
             obligations,
-            loan_evidence,
+            borrow_evidence,
         }
     }
 }
@@ -3173,39 +2380,40 @@ fn equation_states_nothing(equation: &Proposition) -> bool {
     match equation {
         Proposition::Equal(left, right) => left == right,
         Proposition::ConditionIs(condition, value) => {
-            PureFactContext::decide_intrinsically(condition) == Some(*value)
+            PureFactContext::decide_intrinsic_operand(condition.producer_view()) == Some(*value)
         }
         _ => false,
     }
 }
 
 /// The scalar term a C value carries, for the one-variable renaming above.
-fn scalar_bitvector(value: &CValue) -> Option<&Bitvector32Term> {
+fn scalar_bitvector(value: &ProgramValue) -> Option<crate::kernel::MachineOperandView<'_>> {
+    use crate::kernel::MachineOperandView;
     match value.numeric_value() {
-        CValue::PointerInteger(_) => unreachable!("numeric projection"),
-        CValue::Int8(term) => Some(term),
-        CValue::Bool(term)
-        | CValue::Int16(term)
-        | CValue::Int32(term)
-        | CValue::UInt8(term)
-        | CValue::UInt16(term)
-        | CValue::UInt32(term)
-        | CValue::Int64(term)
-        | CValue::UInt64(term)
-        | CValue::Int128(term)
-        | CValue::UInt128(term)
-        | CValue::Float32(term)
-        | CValue::Float64(term) => Some(term),
-        CValue::Void | CValue::Pointer(_) | CValue::Parameter(_) => None,
+        ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
+        value @ (ProgramValue::Int8(_)
+        | ProgramValue::UInt8(_)
+        | ProgramValue::Int16(_)
+        | ProgramValue::UInt16(_)
+        | ProgramValue::Int32(_)
+        | ProgramValue::UInt32(_)
+        | ProgramValue::Int64(_)
+        | ProgramValue::UInt64(_)
+        | ProgramValue::Int128(_)
+        | ProgramValue::UInt128(_)) => Some(value.written_integer_operand()?.1),
+        ProgramValue::Bool(term) => Some(term.operand_view()),
+        ProgramValue::Float32(term) => Some(MachineOperandView::Old(term.old_form())),
+        ProgramValue::Float64(term) => Some(MachineOperandView::Old(term.old_form())),
+        ProgramValue::Void | ProgramValue::Pointer(_) | ProgramValue::Parameter(_) => None,
     }
 }
 
 /// Gives each declared loop binder the arguments and fields every exit agrees
 /// on, and one fresh name wherever they disagree.
 fn abstract_loop_exit_binders(
-    successor: &mut CState,
-    exits: &[CState],
-    binders: &[CLoopBinder],
+    successor: &mut ExecutionState,
+    exits: &[ExecutionState],
+    binders: &[LoopBinder],
     contexts: &[PureFactContext],
     restatements: &mut [LoopExitRestatement],
     variables: &mut KernelVariableGenerator,
@@ -3244,10 +2452,9 @@ fn abstract_loop_exit_binders(
             variables,
             budget,
         )?;
-        let fields = joined_resource_values(
+        let fields = joined_resource_fields(
             &base.fields,
             instances.iter().map(|instance| &instance.fields),
-            &[],
             restatements,
             variables,
             budget,
@@ -3268,8 +2475,41 @@ fn abstract_loop_exit_binders(
                 binder.name
             ));
         };
+        let joined = joined.with_source_name_of(&base);
+        // The join mints the exit's model: the instance is held from the
+        // loop's exit point on.
+        let joined_at = successor.program_point().id();
+        let mint_id = Some(crate::kernel::model_fields::MintId::next());
+        let joined = joined.introduced(crate::kernel::InstanceIntroduction::at(
+            joined_at,
+            &crate::kernel::model_fields::ModelMint::Join,
+            mint_id,
+        ));
+        // Joined fields are fresh values just as call-return fields are.
+        // Retain their declared names at the mint so explicit branch proofs
+        // can cite the exported disjunction through this binder.
+        let origins = crate::kernel::model_fields::minted_field_origins(
+            binder.identity,
+            joined
+                .schema()
+                .fields()
+                .iter()
+                .map(|(name, _)| name.as_str()),
+            joined
+                .fields()
+                .iter()
+                .enumerate()
+                .map(|(field_index, value)| {
+                    (base.fields().get(field_index) != Some(value))
+                        .then(|| crate::kernel::model_fields::algebraic_value_variable(value))
+                        .flatten()
+                }),
+            &crate::kernel::model_fields::ModelMint::Join,
+            joined_at,
+            mint_id,
+        );
         let Some(resources) = successor.resources().clone().without_fact_incrementally(
-            &CResourceFact::own(CResource::Instance(base)),
+            &ResourceFact::own(Resource::Instance(base)),
             &PureFactContext::new(),
         ) else {
             return Err(format!(
@@ -3277,8 +2517,9 @@ fn abstract_loop_exit_binders(
                 binder.name
             ));
         };
+        successor.record_mint(mint_id, origins);
         *successor = successor.clone().with_resource_context(
-            resources.unchecked_with_fact(CResourceFact::own(CResource::Instance(joined))),
+            resources.unchecked_with_fact(ResourceFact::own(Resource::Instance(joined))),
         );
     }
     Ok(())
@@ -3290,22 +2531,22 @@ fn abstract_loop_exit_binders(
 /// Locals have already been joined, so a changed cursor supplies its one
 /// fresh value to every binder that explicitly tracks it.
 fn loop_exit_local_arguments(
-    successor: &CState,
-    exits: &[CState],
-    binder: &CLoopBinder,
+    successor: &ExecutionState,
+    exits: &[ExecutionState],
+    binder: &LoopBinder,
     instances: &[ResourceInstance],
     contexts: &[PureFactContext],
 ) -> Vec<Option<AlgebraicValue>> {
     let Some(spec) = binder
         .spec
         .as_ref()
-        .and_then(CResourceSpec::instance_resource_spec)
+        .and_then(ResourceSpec::instance_resource_spec)
     else {
         return Vec::new();
     };
-    let CResourceTerm::Composite {
+    let ResourceTerm::Composite {
         arguments,
-        argument_snapshots,
+        argument_state_sources,
         ..
     } = spec.term()
     else {
@@ -3316,52 +2557,53 @@ fn loop_exit_local_arguments(
         .enumerate()
         .map(|(position, expression)| {
             crate::instrumentation::record_deterministic_work(1);
-            if argument_snapshots.get(position) != Some(&CResourceSnapshot::Current) {
+            if argument_state_sources.get(position) != Some(&ResourceStateSource::Current) {
                 return None;
             }
             // A numeric address is a pure projection of the declared local.
             // It must follow the local's joined value just as a direct index
-            // does; it never transfers the pointer's designation or extent.
-            let (name, address_only) = match expression {
-                CExpression::Variable(name) => (name, false),
-                CExpression::Cast {
+            // does; it never transfers the pointer's provenance or bounds.
+            let (name, address_only) = match expression.as_program()? {
+                ProgramExpression::Variable(name) => (name, false),
+                ProgramExpression::Cast {
                     expression,
-                    target_type: CType::UInt64,
+                    target_type: ProgramType::UInt64,
                     ..
                 } => {
-                    let CExpression::Variable(name) = expression.as_ref() else {
+                    let ProgramExpression::Variable(name) = expression.as_ref() else {
                         return None;
                     };
                     (name, true)
                 }
                 _ => return None,
             };
-            let project = |value: &CValue| {
+            let project = |value: &ProgramValue| {
                 if address_only {
-                    let CValue::Pointer(pointer) = value else {
+                    let ProgramValue::Pointer(pointer) = value else {
                         return None;
                     };
-                    Some(CValue::UInt64(Bitvector32Term::pointer_address(
-                        pointer.pointer().clone(),
-                    )))
+                    let word = crate::kernel::KernelTerm::integer_pointer_word(pointer.address());
+                    crate::kernel::RetainedUInt64::from_operator_result(word)
+                        .ok()
+                        .map(ProgramValue::UInt64)
                 } else {
                     Some(value.clone())
                 }
             };
-            let fresh = project(successor.locals().get(name)?)?;
+            let fresh = project(&successor.locals().get(name)?.native())?;
             for ((exit, instance), context) in exits.iter().zip(instances).zip(contexts) {
                 crate::instrumentation::record_deterministic_work(1);
-                let held = project(exit.locals().get(name)?)?;
+                let held = project(&exit.locals().get(name)?.native())?;
                 let argument = instance.arguments().get(position)?;
-                if !crate::kernel::resource_arguments_proven_equal(
+                if !crate::kernel::resource_field_values_proven_equal(
                     argument,
-                    &AlgebraicValue::C(held.clone()),
+                    (&AlgebraicValue::Program(held.clone())).into(),
                     context,
                 ) {
                     return None;
                 }
             }
-            Some(AlgebraicValue::C(fresh.clone()))
+            Some(AlgebraicValue::Program(fresh.clone()))
         })
         .collect()
 }
@@ -3372,8 +2614,12 @@ mod exit_local_argument_tests;
 /// A value-only binding introduced by lowering is not an automatic object.
 /// If an exit never produced it, no common value can be read after the loop.
 /// Discard only loop-written names absent at entry, and only when every held
-/// binding has no declared storage. Memory and resource authority remain intact.
-fn discard_loop_exit_partial_value_bindings(top: &CState, body: &CStatement, exits: &mut [CState]) {
+/// binding has no declared storage. SymbolicMemory and resource authority remain intact.
+fn discard_loop_exit_partial_value_bindings(
+    top: &ExecutionState,
+    body: &ProgramStatement,
+    exits: &mut [ExecutionState],
+) {
     let mut names = BTreeSet::new();
     collect_loop_modified_locals(body, &mut names);
     for name in names {
@@ -3387,7 +2633,7 @@ fn discard_loop_exit_partial_value_bindings(top: &CState, body: &CStatement, exi
             crate::instrumentation::record_deterministic_work(1);
             match state.locals.binding(&name) {
                 None => missing = true,
-                Some(CLocalBinding::Object {
+                Some(LocalBinding::Object {
                     storage_declared: false,
                     ..
                 }) => {}
@@ -3423,7 +2669,7 @@ fn joined_resource_values<'a>(
             let Some(value) = exit.get(position) else {
                 return Err("the exits hold resource instances of different widths".to_string());
             };
-            held.push(value.clone());
+            held.push(value.into_native());
         }
         let local = local_arguments.get(position).and_then(Option::as_ref);
         if held.iter().all(|other| other == value) && local.is_none_or(|local| local == value) {
@@ -3431,7 +2677,7 @@ fn joined_resource_values<'a>(
         }
         let fresh = match local {
             Some(local) => local.clone(),
-            None => fresh_resource_value_like(value, variables, budget)?,
+            None => fresh_resource_value_like(&*value, variables, budget)?,
         };
         for (restatement, held) in restatements.iter_mut().zip(held) {
             restatement.pin_resource_value(&fresh, &held);
@@ -3441,19 +2687,84 @@ fn joined_resource_values<'a>(
     Ok(joined.into())
 }
 
+/// Join the selected model fields while keeping every unchanged producer.
+fn joined_resource_fields<'a>(
+    base: &ResourceFieldValues,
+    exits: impl Iterator<Item = &'a ResourceFieldValues> + Clone,
+    restatements: &mut [LoopExitRestatement],
+    variables: &mut KernelVariableGenerator,
+    budget: &mut ExecutionBudget,
+) -> Result<ResourceFieldValues, String> {
+    let mut joined = Vec::with_capacity(base.len());
+    for position in 0..base.len() {
+        if let Some(initial) = base.integer_term(position)
+            && let Some(held) = exits
+                .clone()
+                .map(|exit| exit.integer_term(position))
+                .collect::<Option<Vec<_>>>()
+        {
+            if held
+                .iter()
+                .all(|other| same_loop_exit_integer(&initial, other))
+            {
+                joined.push(base.stored_field(position).expect("field index"));
+                continue;
+            }
+            let variable = variables.next_in(budget).map_err(exhausted_identities)?;
+            let root = KernelTerm::variable(KernelType::Integer, variable);
+            let fresh = Term::Integer(
+                StoredIntegerTerm::from_root(root.clone()).expect("fresh Integer field"),
+            );
+            for (restatement, held) in restatements.iter_mut().zip(held) {
+                restatement
+                    .equations
+                    .push(Proposition::Equal(fresh.clone(), Term::Integer(held)));
+            }
+            joined.push(StoredResourceField::Integer(root));
+            continue;
+        }
+        let value = base.get(position).expect("field index");
+        let held = exits
+            .clone()
+            .map(|exit| {
+                exit.get(position).ok_or_else(|| {
+                    "the exits hold resource instances of different widths".to_string()
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if held.iter().all(|other| *other == value) {
+            joined.push(base.stored_field(position).expect("field index"));
+            continue;
+        }
+        let fresh = fresh_resource_value_like(value, variables, budget)?;
+        for (restatement, held) in restatements.iter_mut().zip(held) {
+            restatement.pin_resource_value(&fresh, &held.into_native());
+        }
+        joined.push(StoredResourceField::from_minted(fresh));
+    }
+    Ok(ResourceFieldValues::from_stored(joined))
+}
+
+fn same_loop_exit_integer(left: &StoredIntegerTerm, right: &StoredIntegerTerm) -> bool {
+    match (left.root(), right.root()) {
+        (Some(left), Some(right)) => left.integer_native_syntax_equal(right),
+        _ => left == right,
+    }
+}
+
 /// A fresh symbolic value of the same sort as `value`.
-fn fresh_resource_value_like(
-    value: &AlgebraicValue,
+fn fresh_resource_value_like<'a>(
+    value: impl Into<ResourceFieldValue<'a>>,
     variables: &mut KernelVariableGenerator,
     budget: &mut ExecutionBudget,
 ) -> Result<AlgebraicValue, String> {
     let variable = variables.next_in(budget).map_err(exhausted_identities)?;
-    Ok(match value {
-        AlgebraicValue::Integer(_) => AlgebraicValue::Integer(IntegerTerm::Variable(variable)),
-        AlgebraicValue::C(value) => {
-            AlgebraicValue::C(symbolic_call_result(value.c_type(), variable))
+    Ok(match value.into() {
+        ResourceFieldValue::Integer(_) => AlgebraicValue::Integer(IntegerTerm::Variable(variable)),
+        ResourceFieldValue::Program(value) => {
+            AlgebraicValue::Program(symbolic_call_result(value.program_type(), variable))
         }
-        AlgebraicValue::Algebraic(term) => AlgebraicValue::Algebraic(AlgebraicTerm {
+        ResourceFieldValue::Algebraic(term) => AlgebraicValue::Algebraic(AlgebraicTerm {
             algebraic_type: term.algebraic_type.clone(),
             node: AlgebraicTermNode::Variable(variable),
         }),
@@ -3473,18 +2784,18 @@ fn exhausted_identities(limit: ExecutionLimit) -> String {
 /// One resource argument or field as the term an equation is written over.
 fn resource_value_term(value: &AlgebraicValue) -> Term {
     match value {
-        AlgebraicValue::Integer(term) => Term::Integer(term.clone()),
-        AlgebraicValue::C(value) => Term::CValue(value.clone()),
-        AlgebraicValue::Algebraic(term) => Term::Algebraic(term.clone()),
+        AlgebraicValue::Integer(term) => Term::Integer(term.clone().into()),
+        AlgebraicValue::Program(value) => Term::ProgramValue(value.clone().into()),
+        AlgebraicValue::Algebraic(term) => Term::Algebraic(term.clone().into()),
     }
 }
 
 /// What the join replaced in the successor, for the residual comparison to
 /// put back at each exit.
 struct LoopExitAbstraction<'a> {
-    locals: &'a [(String, CType)],
-    uninitialized: &'a [String],
-    cells: &'a BTreeSet<Pointer>,
+    locals: &'a [(BindingName, ProgramType, bool)],
+    uninitialized: &'a [BindingName],
+    cells: &'a BTreeSet<Address>,
     bookkeeping: bool,
 }
 
@@ -3497,43 +2808,41 @@ struct LoopExitAbstraction<'a> {
 /// value, so a read of it after the loop is refused rather than given a value
 /// one path never produced. What this gives up is exactly such a read.
 ///
-/// One pass over the successor's names, looking each up in every exit.
-fn abstract_loop_exit_initialization(successor: &mut CState, exits: &[CState]) -> Vec<String> {
-    let names = successor
-        .locals
-        .bindings
-        .iter()
-        .filter(|(_, binding)| {
-            matches!(
-                binding,
-                CLocalBinding::Object { .. } | CLocalBinding::UninitializedObject { .. }
-            )
-        })
-        .map(|(name, _)| name.clone())
-        .collect::<Vec<_>>();
-    crate::instrumentation::record_deterministic_work(names.len().saturating_mul(exits.len()));
+/// Look up each changed scalar binding in the exits.
+fn abstract_loop_exit_initialization(
+    successor: &mut ExecutionState,
+    exits: &[ExecutionState],
+    changed_locals: &BTreeSet<BindingName>,
+) -> Vec<BindingName> {
     let mut uninitialized = Vec::new();
-    for name in names {
+    for name in changed_locals {
+        if !matches!(
+            successor.locals.bindings.get(name),
+            Some(LocalBinding::Object { .. } | LocalBinding::UninitializedObject { .. })
+        ) {
+            continue;
+        }
         let mut initialized = false;
         let mut not_initialized = false;
         for state in exits {
-            match state.locals.binding(&name) {
-                Some(CLocalBinding::Object { .. }) => initialized = true,
-                Some(CLocalBinding::UninitializedObject { .. }) => not_initialized = true,
+            crate::instrumentation::record_deterministic_work(1);
+            match state.locals.binding(name) {
+                Some(LocalBinding::Object { .. }) => initialized = true,
+                Some(LocalBinding::UninitializedObject { .. }) => not_initialized = true,
                 // Any other shape is a difference the residual comparison
                 // names; this step only reconciles initialization.
                 _ => {}
             }
         }
         if initialized && not_initialized {
-            successor.locals.forget_initialization(&name);
-            uninitialized.push(name);
+            successor.locals.forget_initialization(name);
+            uninitialized.push(name.clone());
         }
     }
     uninitialized
 }
 
-/// Joins automatic-storage records and call snapshot epochs when they differ.
+/// Joins automatic-storage records and call state epochs when they differ.
 ///
 /// A path that called a function with a local holds a tombstone for that
 /// local's ended block, a forget mark from retiring its cell, and a larger
@@ -3548,32 +2857,43 @@ fn abstract_loop_exit_initialization(successor: &mut CState, exits: &[CState]) -
 ///   gets an identity no exit has used. The branch join takes the same
 ///   maximum. A smaller counter would reissue an ended block's identity.
 /// - **Call epochs: common history plus one fresh marker.** Branch-local
-///   havoc and checked write-set markers describe different snapshots, not
+///   havoc and checked write-set markers describe different states, not
 ///   physical blocks. Retain their common history and mint one new epoch,
 ///   avoiding a union that each residual check would have to scan.
-/// - **Snapshot identity: fresh.** A forget mark says a memory is not known
+/// - **SymbolicMemory state identity: fresh.** A forget mark says a memory is not known
 ///   to be the memory it forgot from. When the exits' marks differ, the
 ///   successor's memory keeps only what every exit agrees on (the cells the
 ///   join has already made common) and is marked as forgetting from a
-///   snapshot minted here when forget marks or call epochs differ, which no
-///   exit's memory and no earlier snapshot
+///   state minted here when forget marks or call epochs differ, which no
+///   exit's memory and no earlier state
 ///   is, with no derivation recorded. A load after the loop of a cell the
 ///   successor does not hold is therefore related to no load before or
 ///   inside the loop. That relation is what this gives up.
+///
+/// - **Initialized-byte records: the intersection.** A path that wrote a
+///   local or heap byte whose cached cell was later forgotten records that
+///   byte in `heap.initialized`; a path that never initialized it does not.
+///   The successor keeps only the bytes every exit definitely initialized
+///   (in `heap.initialized`, or in a dropped automatic cell that exit still
+///   caches).
 ///
 /// Applied only when an exit differs from the successor in one of these, so
 /// a loop whose exits agree keeps its memory's identity and every read
 /// equality through it. Returns whether it applied.
 fn join_loop_exit_storage_bookkeeping(
-    successor: &mut CState,
-    exits: &[CState],
+    successor: &mut ExecutionState,
+    exits: &[ExecutionState],
+    dropped_cells: &BTreeSet<Address>,
     variables: &mut KernelVariableGenerator,
     budget: &mut ExecutionBudget,
 ) -> Result<bool, String> {
     crate::instrumentation::record_deterministic_work(exits.len());
     let forgotten_differ = exits
         .iter()
-        .any(|state| state.memory.forgotten != successor.memory.forgotten);
+        .any(|state| state.memory().forgotten != successor.memory().forgotten);
+    let initialized_differ = exits
+        .iter()
+        .any(|state| state.memory().heap.initialized != successor.memory().heap.initialized);
     let counter = exits
         .iter()
         .map(|state| state.next_local_lifetime)
@@ -3592,55 +2912,93 @@ fn join_loop_exit_storage_bookkeeping(
         .any(|state| state.next_local_frame != successor.next_local_frame);
     let mut marker_delta = BTreeSet::new();
     for state in exits {
-        for change in state.memory.blocks.diff(&successor.memory.blocks) {
+        for change in state.memory().blocks.diff(&successor.memory().blocks) {
             crate::instrumentation::record_deterministic_work(1);
-            if is_loop_exit_snapshot_marker(change.key()) {
+            if is_loop_exit_state_marker(change.key()) {
                 marker_delta.insert(change.key().clone());
             }
         }
     }
     let markers_differ = !marker_delta.is_empty();
-    if !forgotten_differ && !counters_differ && !frames_differ && !markers_differ {
+    if !forgotten_differ
+        && !initialized_differ
+        && !counters_differ
+        && !frames_differ
+        && !markers_differ
+    {
         return Ok(false);
     }
     successor.next_local_lifetime = counter;
     successor.next_local_frame = frame_counter;
-    if forgotten_differ || markers_differ {
-        let mut memory = successor.memory.clone();
-        for key in marker_delta {
-            std::sync::Arc::make_mut(&mut memory.blocks).remove(&key);
-        }
-        let ended = exits
-            .iter()
-            .flat_map(|state| state.memory.forgotten.ended_local_blocks.iter().cloned())
-            .collect::<crate::kernel::SnapshotSet<_>>();
-        std::sync::Arc::make_mut(&mut memory.forgotten).ended_local_blocks = ended;
-        let marker = variables.next_in(budget).map_err(exhausted_identities)?;
-        if markers_differ {
-            // Keep the common history and mint one new epoch. A union of all
-            // branch-local markers would cost exits squared at the residual
-            // checks, and no old epoch may stand for this joined memory.
-            let prefix = if exits
+    if forgotten_differ || markers_differ || initialized_differ {
+        let mut memory = successor.memory().clone();
+        if forgotten_differ || markers_differ {
+            for key in marker_delta {
+                std::sync::Arc::make_mut(&mut memory.blocks).remove(&key);
+            }
+            let ended = exits
                 .iter()
-                .any(|state| state.memory.has_call_memory_havoc())
-            {
-                "call-havoc"
-            } else {
-                "havoc"
-            };
-            std::sync::Arc::make_mut(&mut memory.blocks).insert(
-                PointerBlock::Concrete(format!("{prefix}:{}", marker.0)),
-                CBlock::new(0),
+                .flat_map(|state| state.memory().forgotten.ended_local_blocks.iter().cloned())
+                .collect::<crate::kernel::HashedOrdSet<_>>();
+            let ended_addressable = exits
+                .iter()
+                .flat_map(|state| {
+                    state
+                        .memory()
+                        .forgotten
+                        .ended_addressable_local_blocks
+                        .iter()
+                        .cloned()
+                })
+                .collect::<crate::kernel::HashedOrdSet<_>>();
+            let forgotten = std::sync::Arc::make_mut(&mut memory.forgotten);
+            forgotten.ended_local_blocks = ended;
+            forgotten.ended_addressable_local_blocks = ended_addressable;
+            let marker = variables.next_in(budget).map_err(exhausted_identities)?;
+            if markers_differ {
+                // Keep the common history and mint one new epoch. A union of all
+                // branch-local markers would cost exits squared at the residual
+                // checks, and no old epoch may stand for this joined memory.
+                let prefix = if exits
+                    .iter()
+                    .any(|state| state.memory().has_call_memory_havoc())
+                {
+                    "call-havoc"
+                } else {
+                    "havoc"
+                };
+                std::sync::Arc::make_mut(&mut memory.blocks).insert(
+                    AddressBase::Concrete(format!("{prefix}:{}", marker.0)),
+                    MemoryBlock::new(0),
+                );
+            }
+            let minted = crate::kernel::intern_memory(
+                SymbolicMemory::new()
+                    .with_block(format!("loop-exit-join:{}", marker.0).as_str(), 0),
             );
+            memory.mark_forgotten_from(&minted);
         }
-        let minted = crate::kernel::intern_c_memory(
-            CMemory::new().with_block(format!("loop-exit-join:{}", marker.0).as_str(), 0),
-        );
-        memory.mark_forgotten_from(&minted);
+        if initialized_differ {
+            let mut arm_initialized = exits.iter().map(|state| {
+                let mut record = state.memory().heap.initialized.clone();
+                for pointer in dropped_cells {
+                    if pointer.base.is_local_block()
+                        && let Some(value) = state.memory().cells.get(pointer)
+                    {
+                        record.record(pointer, value.byte_width());
+                    }
+                }
+                record
+            });
+            if let Some(first) = arm_initialized.next() {
+                let joined = arm_initialized.fold(first, |acc, next| acc.intersection(&next));
+                std::sync::Arc::make_mut(&mut memory.heap).initialized = joined;
+            }
+        }
         memory.record_diagnostic_transform(
             "join loop exit markers",
-            std::iter::once(successor.memory.clone())
-                .chain(exits.iter().map(|state| state.memory.clone()))
+            std::iter::once(successor.memory().clone())
+                .chain(exits.iter().map(|state| state.memory().clone()))
                 .collect(),
             Vec::new(),
         );
@@ -3652,21 +3010,24 @@ fn join_loop_exit_storage_bookkeeping(
 /// Havocs the locals the exits disagree on, keeping the rest, and reports
 /// which ones it abstracted.
 fn abstract_loop_exit_locals(
-    successor: &mut CState,
-    exits: &[CState],
+    successor: &mut ExecutionState,
+    exits: &[ExecutionState],
+    changed_locals: BTreeSet<BindingName>,
     restatements: &mut [LoopExitRestatement],
     variables: &mut KernelVariableGenerator,
     budget: &mut ExecutionBudget,
-) -> Result<Vec<(String, CType)>, String> {
+) -> Result<Vec<(BindingName, ProgramType, bool)>, String> {
     let mut abstracted = Vec::new();
-    let names = successor
-        .locals()
-        .object_values()
-        .map(|(name, _)| name.to_string())
-        .collect::<Vec<_>>();
-    for name in names {
+    for name in changed_locals {
+        if !matches!(
+            successor.locals.bindings.get(&name),
+            Some(LocalBinding::Object { .. })
+        ) {
+            continue;
+        }
         let mut held = Vec::with_capacity(exits.len());
         for state in exits {
+            crate::instrumentation::record_deterministic_work(1);
             let Some(value) = state.locals().get(&name) else {
                 return Err(format!("local `{name}` is not bound by every exit"));
             };
@@ -3675,32 +3036,40 @@ fn abstract_loop_exit_locals(
         if held[1..].iter().all(|value| *value == held[0]) {
             continue;
         }
-        let Some(c_type) = successor.local_object_type(&name) else {
+        let Some(program_type) = successor.local_object_type(&name) else {
             return Err(format!("local `{name}` has no scalar type here"));
         };
-        let Some(fresh) =
-            fresh_loop_local_value(c_type, variables, budget).map_err(exhausted_identities)?
+        let Some(fresh) = fresh_loop_local_value(program_type, variables, budget)
+            .map_err(exhausted_identities)?
         else {
             return Err(format!("local `{name}` has no abstract value of its type"));
         };
         // Exits that agree on the subobject a pointer designates keep it.
         let fresh = match held
             .iter()
-            .map(c_value_subobject_extent)
+            .map(program_value_subobject_bounds)
             .collect::<Vec<_>>()
         {
-            extents if extents[1..].iter().all(|extent| *extent == extents[0]) => {
-                with_retained_extent(fresh, held.first())
+            all_bounds
+                if all_bounds[1..]
+                    .iter()
+                    .all(|bounds| *bounds == all_bounds[0]) =>
+            {
+                with_retained_bounds(fresh, held.first())
             }
             _ => fresh,
         };
         // So do exits that agree on the class of the object it designates.
-        let fresh = match held.iter().map(c_value_object_class).collect::<Vec<_>>() {
+        let fresh = match held
+            .iter()
+            .map(program_value_object_class)
+            .collect::<Vec<_>>()
+        {
             classes if classes[1..].iter().all(|class| *class == classes[0]) => {
                 let mut evidence = None::<ObjectTypeEvidence>;
                 let mut complete = true;
                 for value in &held {
-                    if let CValue::Pointer(pointer) = value
+                    if let Some(pointer) = value.pointer()
                         && !pointer.is_null()
                     {
                         match pointer.object_type_evidence() {
@@ -3720,11 +3089,25 @@ fn abstract_loop_exit_locals(
             _ => fresh,
         };
         for (restatement, held) in restatements.iter_mut().zip(held) {
-            restatement.pin(&fresh, &held);
+            restatement.pin(&fresh, &held.native());
         }
-        sync_stack_local(successor, &name, &fresh);
-        successor.locals.set_typed(name.clone(), fresh, c_type);
-        abstracted.push((name, c_type));
+        // Sync the stack cell only when every exit still caches it; if any
+        // exit forgot that cell (e.g. an aliasing store to an address-taken
+        // local), leave it for `abstract_loop_exit_memory` to drop rather than
+        // claiming a cached value that exit does not hold.
+        let sync_slot = successor.locals.slot(&name).is_some_and(|slot| {
+            successor.memory().has_block(&slot.base)
+                && exits
+                    .iter()
+                    .all(|state| state.memory().cells.contains_key(slot))
+        });
+        if sync_slot {
+            sync_stack_local(successor, &name, &fresh);
+        }
+        successor
+            .locals
+            .set_typed(name.clone(), fresh, program_type);
+        abstracted.push((name, program_type, sync_slot));
     }
     Ok(abstracted)
 }
@@ -3737,16 +3120,18 @@ fn abstract_loop_exit_locals(
 /// the disjunction relates the two. A loop that declares no binder has nothing
 /// to read such a cell through, so the disagreement is refused by name.
 fn abstract_loop_exit_memory(
-    successor: &mut CState,
-    exits: &[CState],
-    resynced: &BTreeSet<Pointer>,
+    successor: &mut ExecutionState,
+    exits: &[ExecutionState],
+    resynced: &BTreeSet<Address>,
     no_binders: bool,
-    declared_memory: &[CMemoryRange],
+    declared_memory: &[MemoryRange],
     assumptions: &PureFactContext,
+    contexts: &[PureFactContext],
     restatements: &mut [LoopExitRestatement],
+    join_requirements: &mut Vec<ProofObligation>,
     variables: &mut KernelVariableGenerator,
     budget: &mut ExecutionBudget,
-) -> Result<BTreeSet<Pointer>, String> {
+) -> Result<BTreeSet<Address>, String> {
     let mut memory = successor.memory().clone();
     if exits.iter().any(|state| {
         !state
@@ -3756,17 +3141,27 @@ fn abstract_loop_exit_memory(
     }) {
         return Err("heap allocation lifetimes".to_string());
     }
-    let pointers = memory
-        .cells
-        .keys()
-        .filter(|pointer| !resynced.contains(*pointer))
-        .cloned()
-        .collect::<Vec<_>>();
+    // Compare post-resynchronization memory with each exit. This also
+    // selects cells only another exit holds, and skips the persistent
+    // concrete cells and compact runs that every exit shares.
+    let pointers = exits
+        .iter()
+        .flat_map(|state| memory.cells.differing_pointers(&state.memory().cells))
+        .filter(|pointer| !resynced.contains(pointer))
+        .collect::<BTreeSet<_>>();
     let mut dropped = Vec::new();
     let mut havoced = Vec::new();
+    let mut abstracted = BTreeSet::new();
     for pointer in pointers {
+        if !memory.cells.contains_key(&pointer) {
+            // Only another exit holds this value. The successor already
+            // omits it, but the residual comparison must set it aside.
+            abstracted.insert(pointer);
+            continue;
+        }
         let mut held = Vec::with_capacity(exits.len());
         for state in exits {
+            crate::instrumentation::record_deterministic_work(1);
             match state.memory().cells.get(&pointer) {
                 Some(value) => held.push(value.clone()),
                 // A cell one exit does not hold is authority the successor
@@ -3787,27 +3182,36 @@ fn abstract_loop_exit_memory(
         {
             return Err(format!(
                 "the cell in `{}` that the exits write differently is owned by no loop binder",
-                pointer.block
+                pointer.base
             ));
         }
-        let Some(fresh) = fresh_loop_local_value(held[0].c_type(), variables, budget)
+        let Some(fresh) = fresh_loop_local_value(held[0].program_type(), variables, budget)
             .map_err(exhausted_identities)?
         else {
             return Err(format!(
                 "the cell in `{}` has no abstract value of its type",
-                pointer.block
+                pointer.base
             ));
         };
-        for (restatement, held) in restatements.iter_mut().zip(held) {
-            restatement.pin(&fresh, &held);
+        for (index, (restatement, held)) in restatements.iter_mut().zip(held).enumerate() {
+            let context = contexts.get(index).unwrap_or(assumptions);
+            let named = loop_exit_cell_pin_value(&held, context);
+            restatement.pin(&fresh, &named);
         }
         havoced.push((pointer, fresh));
     }
-    if let Some(ledger) = successor.loan_ledger() {
+    if let Some(ledger) = successor
+        .borrow_ledger()
+        .filter(|ledger| ledger.has_active_memory_borrows())
+    {
+        // Use the cells this join is about to abstract and the common exit
+        // ledger retained in the successor. The resulting conditions are
+        // prerequisites of the join, independent of its pinning equations.
         for pointer in dropped
             .iter()
             .chain(havoced.iter().map(|(pointer, _)| pointer))
         {
+            crate::instrumentation::record_deterministic_work(1);
             let byte_width = memory
                 .cells
                 .get(pointer)
@@ -3816,38 +3220,17 @@ fn abstract_loop_exit_memory(
             if byte_width == 0 {
                 continue;
             }
-            let range = CMemoryRange::new_with_element_width(
+            let range = MemoryRange::new_with_element_width(
                 pointer.clone(),
-                Bitvector32Term::Constant(0),
-                Bitvector32Term::Constant(byte_width),
+                OldMachineTerm::constant(0),
+                OldMachineTerm::constant(byte_width),
                 1,
             );
-            if ledger
-                .permits_memory_access_with_assumptions(&range, assumptions)
-                .is_err()
-            {
-                return Err(format!(
-                    "the cell in `{}` that the exits abstract is under an active stable-view loan",
-                    pointer.block
-                ));
-            }
-        }
-    }
-    let mut abstracted = BTreeSet::new();
-    // The same missing authority seen from the other side: a cell some exit
-    // holds and the successor never did. There is nothing to drop from the
-    // successor, and that exit's own copy is not a component the exits
-    // disagree about, so it is abstracted like a dropped cell. Without this
-    // the join depended on which exit came first: an exit that opened an
-    // instance the first exit left folded was refused as a memory difference.
-    for state in exits {
-        if std::sync::Arc::ptr_eq(&state.memory().cells, &memory.cells) {
-            continue;
-        }
-        for pointer in state.memory().cells.keys() {
-            if !resynced.contains(pointer) && !memory.cells.contains_key(pointer) {
-                abstracted.insert(pointer.clone());
-            }
+            join_requirements.extend(loop_borrow_separation(
+                ledger,
+                &range,
+                "loop exit join separation",
+            ));
         }
     }
     if !dropped.is_empty() || !havoced.is_empty() {
@@ -3862,25 +3245,48 @@ fn abstract_loop_exit_memory(
         }
         memory.record_diagnostic_transform(
             "abstract loop exit cells",
-            std::iter::once(successor.memory.clone())
-                .chain(exits.iter().map(|state| state.memory.clone()))
+            std::iter::once(successor.memory().clone())
+                .chain(exits.iter().map(|state| state.memory().clone()))
                 .collect(),
             Vec::new(),
         );
-        *successor = successor.clone().with_memory(memory);
+        *successor = successor
+            .clone()
+            .with_memory_relative_to(memory, successor.memory());
     }
     Ok(abstracted)
 }
 
+/// Export a proved scalar constant instead of a private loop-body read.
+/// The selected cell supplies the literal index key; no fact or equality class is
+/// enumerated, and this changes a produced equation rather than lowering.
+fn loop_exit_cell_pin_value(value: &ProgramValue, context: &PureFactContext) -> ProgramValue {
+    match value {
+        ProgramValue::Int32(_) | ProgramValue::UInt32(_) => {
+            let (_, word) = value
+                .written_integer_operand()
+                .expect("retained 32-bit operand");
+            match crate::kernel::assumptions::exact_signed_constant_view(word, context) {
+                Some(constant) => match value {
+                    ProgramValue::Int32(_) => ProgramValue::int32_literal(constant as u32),
+                    _ => uint32(OldMachineTerm::constant(constant as u32)),
+                },
+                None => value.clone(),
+            }
+        }
+        _ => value.clone(),
+    }
+}
+
 /// The memory ranges a loop's own header declared, rather than folded into one
 /// of its binders.
-fn loop_declared_memory_ranges(body_state: &CState) -> Vec<CMemoryRange> {
+fn loop_declared_memory_ranges(body_state: &ExecutionState) -> Vec<MemoryRange> {
     body_state
         .resources()
         .facts()
         .iter()
         .filter_map(|fact| match fact {
-            CResourceFact::Own(CResource::Memory(range), _) => Some(range.clone()),
+            ResourceFact::Own(Resource::Memory(range), _) => Some(range.clone()),
             _ => None,
         })
         .collect()
@@ -3888,51 +3294,62 @@ fn loop_declared_memory_ranges(body_state: &CState) -> Vec<CMemoryRange> {
 
 /// The abstract value a loop havoc gives a local of this type, if it has one.
 fn fresh_loop_local_value(
-    c_type: CType,
+    program_type: ProgramType,
     variables: &mut KernelVariableGenerator,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<Option<CValue>> {
+) -> ExecutionResult<Option<ProgramValue>> {
     // An array object is never assigned by name (C forbids it) and binds as
     // an array object rather than a scalar one, and `void` has no value, so
     // neither type takes an identity from the counter at all.
-    match c_type {
-        CType::Int8Array(_) => return Ok(None),
-        CType::Void
-        | CType::Int32Array(_)
-        | CType::UInt8Array(_)
-        | CType::Int16Array(_)
-        | CType::UInt16Array(_)
-        | CType::UInt32Array(_)
-        | CType::Int128Array(_)
-        | CType::Int64Array(_)
-        | CType::UInt128Array(_)
-        | CType::UInt64Array(_)
-        | CType::Float32Array(_)
-        | CType::Float64Array(_) => return Ok(None),
+    match program_type {
+        ProgramType::Int8Array(_) => return Ok(None),
+        ProgramType::Void
+        | ProgramType::Int32Array(_)
+        | ProgramType::UInt8Array(_)
+        | ProgramType::Int16Array(_)
+        | ProgramType::UInt16Array(_)
+        | ProgramType::UInt32Array(_)
+        | ProgramType::Int128Array(_)
+        | ProgramType::Int64Array(_)
+        | ProgramType::UInt128Array(_)
+        | ProgramType::UInt64Array(_)
+        | ProgramType::Float32Array(_)
+        | ProgramType::Float64Array(_) => return Ok(None),
         _ => {}
     }
     let variable = variables.next_in(budget)?;
-    Ok(Some(match c_type {
-        CType::Bool => CValue::Bool(Bitvector32Term::Variable(variable)),
-        CType::Int8 => int8(Bitvector32Term::Variable(variable)),
-        CType::Int16 => int16(Bitvector32Term::Variable(variable)),
-        CType::Int32 => int32(Bitvector32Term::Variable(variable)),
-        CType::UInt8 => uint8(Bitvector32Term::Variable(variable)),
-        CType::UInt16 => uint16(Bitvector32Term::Variable(variable)),
-        CType::UInt32 => uint32(Bitvector32Term::Variable(variable)),
-        CType::Int64 => CValue::Int64(Bitvector32Term::Variable(variable))
-            .complete_word(Pointer::symbolic(variable)),
-        CType::UInt64 => CValue::UInt64(Bitvector32Term::Variable(variable))
-            .complete_word(Pointer::symbolic(variable)),
-        CType::Float32 => CValue::Float32(Bitvector32Term::Variable(variable)),
-        CType::Float64 => CValue::Float64(Bitvector32Term::Variable(variable)),
-        CType::FunctionPointer(_) => {
-            CValue::typed_pointer(Pointer::symbolic_function(variable), c_type)
+    Ok(Some(match program_type {
+        ProgramType::Bool => ProgramValue::from_written_bool(OldMachineTerm::var(variable)),
+        ProgramType::Int8 => int8(OldMachineTerm::var(variable)),
+        ProgramType::Int16 => int16(OldMachineTerm::var(variable)),
+        ProgramType::Int32 => ProgramValue::int32_variable(variable),
+        ProgramType::UInt8 => uint8(OldMachineTerm::var(variable)),
+        ProgramType::UInt16 => uint16(OldMachineTerm::var(variable)),
+        ProgramType::UInt32 => uint32(OldMachineTerm::var(variable)),
+        ProgramType::Int64 => MachineIntegerType::Int64
+            .symbolic_value(variable)
+            .complete_word(Address::symbolic(variable)),
+        ProgramType::UInt64 => MachineIntegerType::UInt64
+            .symbolic_value(variable)
+            .complete_word(Address::symbolic(variable)),
+        ProgramType::Float32 => crate::kernel::float32(OldMachineTerm::var(variable)),
+        ProgramType::Float64 => crate::kernel::float64(OldMachineTerm::var(variable)),
+        ProgramType::FunctionPointer(_) => {
+            ProgramValue::typed_pointer(Address::symbolic_function(variable), program_type)
         }
+        // A local holding a spec value, a Rust enum, a `Vec` or a library
+        // iterator, takes a fresh value of its own type.
+        ProgramType::Parameter(parameter) => ProgramValue::Parameter(Box::new(AlgebraicTerm {
+            algebraic_type: parameter.algebraic_type(),
+            node: AlgebraicTermNode::Variable(variable),
+        })),
+        // A slice local reassigned in the body is a fresh slice, its data
+        // pointer and count named by the one variable.
+        ProgramType::SlicePointer(_) => crate::kernel::symbolic_call_result(program_type, variable),
         // A pointer local reassigned in the body (`p = p + 1`) must not keep
         // its entry value across the abstract iteration, exactly as the join
         // abstraction treats it; an invariant must relate it.
-        _ => CValue::typed_pointer(Pointer::symbolic(variable), c_type),
+        _ => ProgramValue::typed_pointer(Address::symbolic(variable), program_type),
     }))
 }
 
@@ -3946,10 +3363,10 @@ fn fresh_loop_local_value(
 /// binders — and the join refuses under that name rather than exporting a
 /// state no exit stands in.
 fn loop_exit_residual_difference(
-    successor: &CState,
-    exit: &CState,
+    successor: &ExecutionState,
+    exit: &ExecutionState,
     abstracted: &LoopExitAbstraction<'_>,
-    binders: &[CLoopBinder],
+    binders: &[LoopBinder],
     assumptions: &PureFactContext,
 ) -> Option<String> {
     let LoopExitAbstraction {
@@ -3973,12 +3390,12 @@ fn loop_exit_residual_difference(
             continue;
         };
         let Some(resources) = witness.resources().clone().without_fact_incrementally(
-            &CResourceFact::own(CResource::Instance(joined)),
+            &ResourceFact::own(Resource::Instance(joined)),
             &PureFactContext::new(),
         ) else {
             continue;
         };
-        let held_fact = CResourceFact::own(CResource::Instance(held));
+        let held_fact = ResourceFact::own(Resource::Instance(held));
         let Some(exit_resources) = seated
             .resources()
             .clone()
@@ -3996,37 +3413,49 @@ fn loop_exit_residual_difference(
             witness.locals.restore_binding(name, binding);
         }
     }
+    for (name, program_type, sync_slot) in locals {
+        let value = seated.locals().get(name)?.clone();
+        if *sync_slot {
+            sync_retained_stack_local(&mut witness, name, &value);
+        }
+        witness.locals.set_retained_typed_with_all_qualifiers(
+            name.clone(),
+            value,
+            *program_type,
+            false,
+            false,
+            false,
+            false,
+        );
+    }
     if bookkeeping {
         witness.next_local_frame = seated.next_local_frame;
         witness.next_local_lifetime = seated.next_local_lifetime;
-        let diagnostic_base = witness.memory.clone();
-        witness.memory.forgotten = seated.memory.forgotten.clone();
+        let diagnostic_base = witness.memory().clone();
+        witness.memory_mut().forgotten = seated.memory().forgotten.clone();
+        std::sync::Arc::make_mut(&mut witness.memory_mut().heap).initialized =
+            seated.memory().heap.initialized.clone();
         let changes = witness
-            .memory
+            .memory()
             .blocks
-            .diff(&seated.memory.blocks)
+            .diff(&seated.memory().blocks)
             .map(|change| change.key().clone())
-            .filter(is_loop_exit_snapshot_marker)
+            .filter(is_loop_exit_state_marker)
             .collect::<Vec<_>>();
         for key in changes {
             crate::instrumentation::record_deterministic_work(1);
-            let blocks = std::sync::Arc::make_mut(&mut witness.memory.blocks);
-            if let Some(block) = seated.memory.blocks.get(&key) {
+            let blocks = std::sync::Arc::make_mut(&mut witness.memory_mut().blocks);
+            if let Some(block) = seated.memory().blocks.get(&key) {
                 blocks.insert(key, block.clone());
             } else {
                 blocks.remove(&key);
             }
         }
-        witness.memory.record_diagnostic_transform(
+        witness.memory_mut().record_diagnostic_transform(
             "align loop exit markers",
-            vec![diagnostic_base, seated.memory.clone()],
+            vec![diagnostic_base, seated.memory().clone()],
             Vec::new(),
         );
-    }
-    for (name, c_type) in locals {
-        let value = seated.locals().get(name)?.clone();
-        sync_stack_local(&mut witness, name, &value);
-        witness.locals.set_typed(name.clone(), value, *c_type);
     }
     if !cells.is_empty() {
         let mut memory = witness.memory().clone();
@@ -4053,24 +3482,24 @@ fn loop_exit_residual_difference(
         }
         memory.record_diagnostic_transform(
             "restore loop exit cells",
-            vec![witness.memory.clone(), seated.memory.clone()],
-            cells.iter().cloned().map(CValue::pointer).collect(),
+            vec![witness.memory().clone(), seated.memory().clone()],
+            cells.iter().cloned().map(ProgramValue::pointer).collect(),
         );
         exit_memory.record_diagnostic_transform(
             "abstract unmatched loop exit cells",
-            vec![seated.memory.clone(), witness.memory.clone()],
-            cells.iter().cloned().map(CValue::pointer).collect(),
+            vec![seated.memory().clone(), witness.memory().clone()],
+            cells.iter().cloned().map(ProgramValue::pointer).collect(),
         );
-        witness = witness.with_memory(memory);
-        seated = seated.with_memory(exit_memory);
+        witness = witness.with_memory_relative_to(memory, successor.memory());
+        seated = seated.with_memory_relative_to(exit_memory, successor.memory());
     }
-    loop_exit_state_difference(&witness, &seated, assumptions)
+    loop_exit_state_difference(&witness, &seated, successor.memory(), assumptions)
 }
 
 /// Whether two exits hold the same resources: structurally, or after each
 /// context drops only its exact owner-supported observations and identity
 /// expansion caches, then is normalized once. An independent view, a live
-/// loan-bound view, a nontrivial expansion, or different quantities stay distinct.
+/// borrow-bound view, a nontrivial expansion, or different quantities stay distinct.
 fn loop_exit_resources_agree(
     left: &ResourceContext,
     right: &ResourceContext,
@@ -4093,7 +3522,7 @@ fn loop_exit_resources_agree(
 /// path that built them happened to lay them out, because a layout is not
 /// something a path reaches:
 ///
-/// - memory, by [`CMemory::same_contents_as`]: the same cells with the same
+/// - memory, by [`SymbolicMemory::same_contents_as`]: the same cells with the same
 ///   values, whether the cell cache holds one as a concrete cell or as a
 ///   slot of a seeded run;
 /// - resource ownership, by the normalized context, the form
@@ -4101,50 +3530,50 @@ fn loop_exit_resources_agree(
 ///   kernel compares an unfolded body with its expected one. It merges only
 ///   what the resource algebra says is one authority (an unbound view held
 ///   twice, an owner and its own unbound view), including an exact
-///   owner-supported observation and identity cache, but never a loan-bound
+///   owner-supported observation and identity cache, but never a borrow-bound
 ///   view or a nontrivial supported description.
 ///
 /// Both are exact: a byte, a value, an owned or viewed fact, a quantity, a
-/// read-only block, a heap lifetime or a loan dependency that differs still
+/// read-only block, a heap lifetime or a borrow dependency that differs still
 /// differs afterwards. The equivalent component is then taken from the left
 /// state so the remaining components are compared by `==` as before.
 fn loop_exit_state_difference(
-    left: &CState,
-    right: &CState,
+    left: &ExecutionState,
+    right: &ExecutionState,
+    memory_base: &SymbolicMemory,
     assumptions: &PureFactContext,
 ) -> Option<String> {
+    let same_memory = left
+        .memory()
+        .same_contents_relative_to(right.memory(), memory_base);
+    let mut aligned = right.clone();
     // Creation ledgers that record the same state differ only in their
     // fresh names: a local one exit created and retired leaves none behind.
-    if left.equal_up_to_creation_ledger_identity(right) {
-        return None;
+    if same_memory {
+        // Reuse the already compared memory in the state equality check.
+        *aligned.memory_mut() = left.memory().clone();
+        if left.equal_up_to_creation_ledger_identity(&aligned) {
+            return None;
+        }
     }
-    let same_memory = left.memory().same_contents_as(right.memory());
     let same_resources =
         loop_exit_resources_agree(left.resources(), right.resources(), assumptions);
-    if same_memory || same_resources {
-        // The fields are assigned directly: the setters also refresh what
-        // they mirror elsewhere in the state, and nothing but the component
-        // just shown equivalent may change before the comparison.
-        let mut aligned = right.clone();
-        if same_memory {
-            aligned.memory = left.memory.clone();
-        }
-        if same_resources {
-            aligned.resources = left.resources.clone();
-        }
+    if same_memory && same_resources {
+        aligned.resources = left.resources.clone();
         if left.equal_up_to_creation_ledger_identity(&aligned) {
             return None;
         }
     }
     // Keep this exhaustive: a new checked state component must also acquire a
     // diagnostic name. These comparisons explain rejection, not join acceptance.
-    let CState {
+    let ExecutionState {
         aggregate_destination,
         instance_field_scope,
+        body_field_view,
         resource_bindings,
-        loan_ledger,
-        loan_participant,
-        loan_view_bindings,
+        borrow_ledger,
+        borrow_participant,
+        borrow_bindings,
         thread_ledger,
         mutex_ledger,
         preserves_mutex_protocols,
@@ -4158,9 +3587,16 @@ fn loop_exit_state_difference(
         next_local_frame,
         next_local_lifetime,
         enclosing_frame_holds_locals,
+        step_results,
+        aggregate_step_objects,
+        literal_values,
         locals,
-        memory: _,
+        // Where a state was reached is not part of what it holds; its
+        // memory is compared above.
+        at: _,
         resources: _,
+        // Which mints a path made is provenance, not something it holds.
+        mint_log: _,
     } = left;
     let mut differences = Vec::new();
     macro_rules! component {
@@ -4179,16 +3615,11 @@ fn loop_exit_state_difference(
         };
     }
     if locals != &right.locals {
-        let names = locals
-            .bindings
-            .keys()
-            .chain(right.locals.bindings.keys())
-            .filter(|name| locals.bindings.get(*name) != right.locals.bindings.get(*name))
-            .collect::<BTreeSet<_>>();
+        let names = locals.differing_names(&right.locals).collect::<Vec<_>>();
         let shown = names
             .iter()
             .take(12)
-            .map(|name| name.as_str())
+            .map(|name| name.to_string())
             .collect::<Vec<_>>();
         let mut detail = if shown.is_empty() {
             "local storage slot bindings".to_string()
@@ -4211,6 +3642,7 @@ fn loop_exit_state_difference(
     }
     component!(aggregate_destination, "aggregate call destination");
     component!(instance_field_scope, "resource field evaluation scope");
+    component!(body_field_view, "resource body field view");
     if resource_bindings != &right.resource_bindings {
         differences.push(format!(
             "call resource bindings (successor: {} entries; exit: {} entries)",
@@ -4223,9 +3655,9 @@ fn loop_exit_state_difference(
                 .map_or(0, |bindings| bindings.len())
         ));
     }
-    component!(loan_ledger, "stable-view loan authority");
-    component!(loan_participant, "stable-view loan participant");
-    component!(loan_view_bindings, "stable-view occurrence bindings");
+    component!(borrow_ledger, "stable-view borrow authority");
+    component!(borrow_participant, "stable-view borrow participant");
+    component!(borrow_bindings, "stable-view occurrence bindings");
     component!(thread_ledger, "thread completion authority");
     component!(mutex_ledger, "mutex authority");
     component!(
@@ -4257,36 +3689,45 @@ fn loop_exit_state_difference(
         "enclosing frame holds automatic objects",
         values
     );
+    component!(aggregate_step_objects, "aggregate expression storage");
+    component!(literal_values, "literal objects");
+    component!(step_results, "call results");
     Some(differences.join(", "))
 }
 
 #[allow(clippy::too_many_arguments)]
-fn execute_c_while_exit_paths(
-    state: &CState,
-    while_loop: CWhileLoop<'_>,
+fn execute_program_loop_exit_paths(
+    state: &ExecutionState,
+    program_loop: LoopExecutionView<'_>,
     assumptions: &PureFactContext,
-    environment: &CExecutionEnvironment,
-    preservation_environment: Option<&CExecutionEnvironment>,
-    final_exit_candidates: &[CLoopFinalExitCandidate],
-    break_exits: &[CLoopBreakExit],
-    return_exits: &[CLoopReturnExit],
-    execution_semantics: CExecutionSemantics,
+    environment: &ExecutionEnvironment,
+    preservation_environment: Option<&ExecutionEnvironment>,
+    final_exit_candidates: &[LoopFinalExitCandidate],
+    early_exits: &[LoopEarlyExit],
+    return_exits: &[LoopReturnExit],
+    back_edges: &[super::api::LoopBackEdges],
+    otherwise: Option<&mut LoopOtherwiseProof<'_>>,
+    exit_fact_scope: Option<&LoopExitFactScope<'_>>,
+    execution_semantics: ExecutionSemantics,
     initialization_proven: bool,
     budget: &mut ExecutionBudget,
     variables: &mut KernelVariableGenerator,
-) -> ExecutionResult<Vec<CStatementExecutionPath>> {
-    let CWhileLoop {
-        condition,
+) -> ExecutionResult<Vec<StatementExecutionPath>> {
+    let LoopExecutionView {
+        entry_guard: condition,
         invariant,
         invariant_checks,
         effect_checks,
         resource_specs,
         body,
-        do_while,
+        update,
+        test,
         backedge_target,
         natural_exit_target,
         ..
-    } = while_loop;
+    } = program_loop;
+    let pass_body = program_loop_pass(body, update, Some(test));
+    let body = &pass_body;
     let mut base_obligations = Vec::new();
     for proposition in invariant {
         if add_proof_obligation(&mut base_obligations, assumptions, proposition.clone()).is_none() {
@@ -4295,17 +3736,27 @@ fn execute_c_while_exit_paths(
     }
 
     let composite_resource_definitions = environment_composite_resource_definitions(environment);
-    let head = prepare_loop_top_state(
-        state,
-        effect_checks,
-        invariant_checks,
-        resource_specs,
-        &composite_resource_definitions,
-        body,
-        assumptions,
-        budget,
-        variables,
-    )?;
+    // A proof-checked body ran from a head the kernel already built; its
+    // exits, back edges and this rule's guard exit share that one head.
+    let head = match back_edges.first() {
+        Some(proof) => {
+            // The head's identities were invented before this rule; what it
+            // invents now comes after them.
+            budget.continue_past_mark(proof.next_kernel_variable);
+            (*proof.head).clone()
+        }
+        None => prepare_loop_top_state(
+            state,
+            effect_checks,
+            invariant_checks,
+            resource_specs,
+            &composite_resource_definitions,
+            body,
+            assumptions,
+            budget,
+            variables,
+        )?,
+    };
     // Entry invariants are checked at the real loop entry, with the loop's
     // binders already bound to the instances they name there. `old(...)` keeps
     // reading the state as the enclosing proof wrote it, under the identities
@@ -4318,6 +3769,7 @@ fn execute_c_while_exit_paths(
             state,
             invariant_checks,
             InvariantPhase::Entry,
+            None,
             assumptions,
             budget,
         )?
@@ -4325,35 +3777,34 @@ fn execute_c_while_exit_paths(
     let top_state = head.top.clone();
     // The loop's declared binders, for the exit join: D5 names them at the
     // head, at the back edge, and at every exit by the same rule.
-    let binders = c_loop_binders(resource_specs);
+    let binders = loop_binders(resource_specs);
     // The guard and the invariants are read with the selected arm's cells
     // published (D7); the loop's exit outcome stays `top_state`, so that read
     // authority never leaves the head.
     let guard_state = head.guard.clone();
-    let whole_loop_effect_summaries = head.summaries.clone();
-    let (preservation_obligations, mut final_exit_paths, body_break_exits) =
+    let (preservation_obligations, mut final_exit_paths, body_early_exits, iteration_writes) =
         if let Some(environment) = preservation_environment {
             let summary = collect_loop_preservation_summary(
                 state,
                 &head,
-                CWhileLoop {
+                LoopExecutionView {
                     effect_checks: &head.effect_checks,
-                    ..while_loop
+                    ..program_loop
                 },
                 &composite_resource_definitions,
-                &whole_loop_effect_summaries,
                 assumptions,
-                CExecutionContext::new(environment, execution_semantics),
+                ExecutionContext::new(environment, execution_semantics),
                 budget,
                 variables,
             )?;
             (
                 summary.obligations,
                 summary.final_exit_paths,
-                summary.break_exits,
+                summary.early_exits,
+                summary.iteration_writes,
             )
         } else {
-            (Vec::new(), Vec::new(), Vec::new())
+            (Vec::new(), Vec::new(), Vec::new(), None)
         };
     let mut loop_check_obligations = Vec::new();
     // A loop may only declare resources the enclosing context actually holds.
@@ -4376,19 +3827,13 @@ fn execute_c_while_exit_paths(
             &loop_check_obligations,
         );
     }
-    let whole_loop_effect_facts = whole_loop_effect_summaries
-        .iter()
-        .cloned()
-        .map(ExecutionPureFact::new)
-        .collect::<Vec<_>>();
-
-    let (initial_may_continue, initial_may_exit) = if do_while {
-        (!final_exit_candidates.is_empty(), false)
-    } else if final_exit_candidates.is_empty() {
-        (true, true)
-    } else {
-        c_loop_condition_feasibility(state, condition, assumptions)?
+    let initial_test = match condition {
+        None => LoopConditionFeasibility::TrueOnly,
+        Some(_) if final_exit_candidates.is_empty() => LoopConditionFeasibility::Both,
+        Some(condition) => loop_condition_feasibility(state, condition, assumptions)?,
     };
+    let initial_may_continue = initial_test.may_continue();
+    let initial_may_exit = initial_test.may_exit();
     let mut paths = Vec::new();
     paths.append(&mut final_exit_paths);
     // Every `return` a checked preservation proof reached is one more way
@@ -4398,55 +3843,49 @@ fn execute_c_while_exit_paths(
     // cannot drop it. Exporting it here is what lets a summarized body's
     // `return` reach contract certification at all.
     for exit in return_exits {
-        paths.push(CStatementExecutionPath {
+        paths.push(StatementExecutionPath {
             loop_invariant_correspondence: Default::default(),
-            outcome: CStatementOutcome::Return {
+            call_result: None,
+            outcome: StatementOutcome::Return {
                 value: exit.value().clone(),
                 state: Box::new(head.restored_exit_state(exit.state(), assumptions)),
             },
-            facts: exit
-                .pure_facts()
-                .iter()
-                .cloned()
-                .map(ExecutionPureFact::certified)
-                .collect(),
+            facts: exit.pure_facts().certified_facts(),
             obligations: loop_check_obligations.clone(),
-            loan_evidence: exit.loan_evidence().clone(),
+            borrow_evidence: exit.borrow_evidence().clone(),
         });
     }
+    let guard_exit_mode = if otherwise.is_some() {
+        LoopExitFactsMode::Otherwise
+    } else {
+        LoopExitFactsMode::Common
+    };
     let mut candidate_exit_entries = Vec::new();
     let mut jump_exit_entries = std::collections::BTreeMap::<_, Vec<_>>::new();
     if initial_may_continue {
         for candidate in final_exit_candidates {
             if let Some(target) = candidate.jump_target() {
                 let mut obligations = loop_check_obligations.clone();
-                if backedge_target.is_none() || natural_exit_target != Some(target) {
+                if backedge_target.is_some() && natural_exit_target != Some(target) {
                     obligations.push(
                         ProofObligation::verification_condition(false_equals_true_proposition())
                             .with_context("natural loop exit target"),
                     );
                 }
-                // This body path already executed its forward goto. Its
-                // successor is the named label, independent of the synthetic
-                // loop guard, which never becomes false in a natural cycle.
+                // This path executed a forward goto. Its successor is the
+                // label even when the loop guard is still true.
                 jump_exit_entries.entry(target).or_default().push((
                     head.restored_exit_state(candidate.state(), assumptions),
-                    candidate
-                        .pure_facts()
-                        .iter()
-                        .cloned()
-                        .map(ExecutionPureFact::certified)
-                        .collect(),
+                    candidate.pure_facts().certified_facts(),
                     obligations,
-                    candidate.loan_evidence().clone(),
+                    candidate.borrow_evidence().clone(),
                     None,
                 ));
                 continue;
             }
-            let candidate_assumptions =
-                assumptions_with_propositions(assumptions, candidate.pure_facts());
+            let candidate_assumptions = candidate.pure_facts().context_with(assumptions);
             let mut exits = Vec::new();
-            for assumption in assume_condition_truthiness(
+            for assumption in assume_loop_entry_truthiness(
                 candidate.state(),
                 condition,
                 &composite_resource_definitions,
@@ -4456,12 +3895,7 @@ fn execute_c_while_exit_paths(
                 false,
                 budget,
             )? {
-                let candidate_facts = candidate
-                    .pure_facts()
-                    .iter()
-                    .cloned()
-                    .map(ExecutionPureFact::certified)
-                    .collect::<ExecutionFacts>();
+                let candidate_facts = candidate.pure_facts().certified_facts();
                 let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations(
                     &candidate_facts,
                     &[],
@@ -4475,7 +3909,7 @@ fn execute_c_while_exit_paths(
                 // not an exit, it is a refusal that carries the guard's own
                 // outcome.
                 if let Some(outcome) = assumption.undecided_outcome() {
-                    paths.push(CStatementExecutionPath::new(
+                    paths.push(StatementExecutionPath::new(
                         outcome.clone(),
                         facts,
                         obligations,
@@ -4485,10 +3919,12 @@ fn execute_c_while_exit_paths(
                 exits.push(LoopExitFacts::unabstracted(
                     facts,
                     obligations,
-                    candidate.loan_evidence().clone(),
+                    candidate.borrow_evidence().clone(),
                 ));
             }
-            if let Some((facts, obligations, loan_evidence)) = join_loop_exit_paths(exits) {
+            if let Some((facts, obligations, borrow_evidence)) =
+                join_loop_exit_paths(exits, guard_exit_mode)
+            {
                 // A candidate is one more way out, not a second successor:
                 // it joins the guard-false and `break` exits below on the
                 // same terms. Exporting it as its own path would give the
@@ -4498,11 +3934,14 @@ fn execute_c_while_exit_paths(
                 // exported no exit state at all and made every post-loop
                 // claim vacuous.
                 candidate_exit_entries.push((
-                    head.restored_exit_state(candidate.state(), assumptions),
-                    facts,
-                    obligations,
-                    loan_evidence,
-                    None,
+                    (
+                        head.restored_exit_state(candidate.state(), assumptions),
+                        facts,
+                        obligations,
+                        borrow_evidence,
+                        None,
+                    ),
+                    candidate.guard_points_index(),
                 ));
             }
         }
@@ -4511,56 +3950,61 @@ fn execute_c_while_exit_paths(
         &guard_state,
         state,
         invariant_checks,
+        &head.iterations,
         assumptions,
-        &whole_loop_effect_facts,
+        &[],
         &base_obligations,
         budget,
     )?;
     let mut has_live_iteration = false;
     for (invariant_facts, invariant_obligations, _) in &invariant_contexts {
-        if do_while
-            || !assume_condition_truthiness(
-                &guard_state,
-                condition,
-                &composite_resource_definitions,
-                assumptions,
-                invariant_facts,
-                invariant_obligations,
-                true,
-                budget,
-            )?
-            .is_empty()
+        if !assume_loop_entry_truthiness(
+            &guard_state,
+            condition,
+            &composite_resource_definitions,
+            assumptions,
+            invariant_facts,
+            invariant_obligations,
+            true,
+            budget,
+        )?
+        .is_empty()
         {
             has_live_iteration = true;
             break;
         }
     }
-    // Every `break` in the body is one more way out of the loop, at the
-    // state that path reached. They are certified exits, so they carry no
+    // Every early iteration exit (break, false test or natural exit) carries
+    // the state that path reached. They are certified exits, so they carry no
     // invariant and no measure, and they join the guard-false exit below
     // rather than exporting a second successor the enclosing frontier would
     // have to choose between.
-    let break_exit_entries = break_exits
-        .iter()
-        .chain(body_break_exits.iter())
-        .map(|exit| {
-            (
-                head.restored_exit_state(exit.state(), assumptions),
-                exit.pure_facts()
-                    .iter()
-                    .cloned()
-                    .map(ExecutionPureFact::certified)
-                    .collect::<ExecutionFacts>(),
-                loop_check_obligations.clone(),
-                exit.loan_evidence().clone(),
-                exit.fact_context().cloned(),
-            )
-        })
-        .chain(candidate_exit_entries)
-        .collect::<Vec<_>>();
+    let mut early_exit_entries = Vec::new();
+    let mut otherwise_exits = Vec::new();
+    for exit in early_exits.iter().chain(body_early_exits.iter()) {
+        let entry = (
+            head.restored_exit_state(exit.state(), assumptions),
+            exit.pure_facts().certified_facts(),
+            loop_check_obligations.clone(),
+            exit.borrow_evidence().clone(),
+            exit.fact_context().cloned(),
+        );
+        if otherwise.is_some() && exit.guard_false() {
+            otherwise_exits.push((entry, exit.guard_points_index()));
+        } else {
+            early_exit_entries.push(entry);
+        }
+    }
+    if otherwise.is_some() {
+        otherwise_exits.extend(candidate_exit_entries);
+    } else {
+        early_exit_entries.extend(candidate_exit_entries.into_iter().map(|(exit, _)| exit));
+    }
+    let mut guard_exits = Vec::new();
+    let mut exit_invariant_propositions = Default::default();
     if initial_may_exit {
         for (invariant_facts, invariant_obligations, invariant_propositions) in invariant_contexts {
-            let condition_contexts = assume_condition_truthiness(
+            let condition_contexts = assume_loop_entry_truthiness(
                 &guard_state,
                 condition,
                 &composite_resource_definitions,
@@ -4572,7 +4016,7 @@ fn execute_c_while_exit_paths(
             )?;
             let mut exits = Vec::new();
             for assumption in condition_contexts {
-                let CConditionAssumption {
+                let ConditionAssumption {
                     branch,
                     mut facts,
                     mut obligations,
@@ -4587,8 +4031,8 @@ fn execute_c_while_exit_paths(
                 // negation of the operands that did evaluate would assume
                 // strictly less than `!condition`, and the loop would export
                 // an exit state the C never reaches that way.
-                if let CConditionBranch::Undecided(outcome) = branch {
-                    paths.push(CStatementExecutionPath::new(outcome, facts, obligations));
+                if let ConditionBranch::Undecided(outcome) = branch {
+                    paths.push(StatementExecutionPath::new(outcome, facts, obligations));
                     continue;
                 }
                 // D7 applied to refutation at the loop exit, the same way the
@@ -4612,50 +4056,114 @@ fn execute_c_while_exit_paths(
                 {
                     facts.push(ExecutionPureFact::new(fact));
                 }
-                exits.push((facts, obligations, empty_checked_loan_evidence_sequence()));
+                exits.push((facts, obligations, empty_checked_borrow_evidence_sequence()));
             }
-            // A short-circuit guard leaves the loop by one path per conjunct,
-            // all at the same exit state. Every one of them is certified, and
-            // the loop exports their join: what they all state, plus the
-            // disjunction of what each states alone. A `break` exit joins
-            // here too, on the same terms.
             let exits = exits
                 .into_iter()
-                .map(|(facts, obligations, loan_evidence)| {
-                    (top_state.clone(), facts, obligations, loan_evidence, None)
-                })
-                .chain(break_exit_entries.iter().cloned())
-                .collect::<Vec<_>>();
-            if let Some(path) = join_loop_exits(
-                &head,
-                body,
-                &invariant_propositions,
-                &binders,
-                exits,
-                assumptions,
-                variables,
-                budget,
-            ) {
-                paths.push(path);
+                .map(|(facts, obligations, borrow_evidence)| {
+                    (top_state.clone(), facts, obligations, borrow_evidence, None)
+                });
+            if otherwise.is_some() {
+                otherwise_exits.extend(exits.map(|exit| (exit, None)));
+            } else {
+                if guard_exits.is_empty() {
+                    exit_invariant_propositions = invariant_propositions;
+                }
+                guard_exits.extend(exits);
             }
         }
-    } else if let Some(path) = join_loop_exits(
+    }
+    if let Some(prove) = otherwise {
+        // An otherwise block has one entry, even when different operands of
+        // a short-circuit guard can make it false. Keep breaks out of this
+        // frontier and join them only after checking the block.
+        let false_exit = if otherwise_exits.len() <= 1 {
+            otherwise_exits.pop()
+        } else {
+            join_loop_exits(
+                &head,
+                body,
+                &Default::default(),
+                &binders,
+                otherwise_exits.into_iter().map(|(exit, _)| exit).collect(),
+                assumptions,
+                None,
+                false,
+                guard_exit_mode,
+                variables,
+                budget,
+            )
+            .map(|path| {
+                let StatementOutcome::Normal(state) = path.outcome else {
+                    unreachable!("the loop-exit join produces a normal outcome");
+                };
+                (
+                    (
+                        *state,
+                        path.facts,
+                        path.obligations,
+                        path.borrow_evidence,
+                        None,
+                    ),
+                    None,
+                )
+            })
+        };
+        if let Some(((state, mut facts, mut obligations, evidence, _), points_index)) = false_exit {
+            let proven = prove(&head.entry, &state, &facts, points_index);
+            let finishes = matches!(proven, Some(LoopOtherwiseExit::Finishing(_)));
+            facts = facts.filtered(ExecutionPureFact::is_public);
+            match proven {
+                Some(LoopOtherwiseExit::Joining(proven) | LoopOtherwiseExit::Finishing(proven)) => {
+                    facts.extend(proven);
+                }
+                None => {
+                    obligations.push(
+                        ProofObligation::verification_condition(false_equals_true_proposition())
+                            .with_context("loop otherwise proof failed"),
+                    );
+                }
+            }
+            let exit = (state, facts, obligations, evidence, None);
+            if finishes {
+                if let Some(mut path) = join_loop_exits(
+                    &head,
+                    body,
+                    &Default::default(),
+                    &binders,
+                    vec![exit],
+                    assumptions,
+                    exit_fact_scope,
+                    false,
+                    LoopExitFactsMode::Common,
+                    variables,
+                    budget,
+                ) {
+                    path.loop_invariant_correspondence.finishes_guard_proof = true;
+                    paths.push(path);
+                }
+            } else {
+                early_exit_entries.insert(0, exit);
+            }
+        }
+    }
+    if let Some(path) = join_loop_exits(
         &head,
         body,
-        &Default::default(),
+        &exit_invariant_propositions,
         &binders,
-        break_exit_entries,
+        guard_exits.into_iter().chain(early_exit_entries).collect(),
         assumptions,
+        exit_fact_scope,
+        true,
+        LoopExitFactsMode::Common,
         variables,
         budget,
     ) {
-        // A guard that cannot be false, `while (true)`, has no guard-false
-        // exit: the successor is the join of the `break` exits alone.
         paths.push(path);
     }
-    // Several checked edges to one label have one successor. Preserve
-    // their disjunction and abstract differing states by the same checked
-    // join used for break exits, then retain the label on that successor.
+    // Edges to the same label use the same join as ordinary exits.
+    // Keep the label on the joined successor.
     for (target, exits) in jump_exit_entries {
         if let Some(mut path) = join_loop_exits(
             &head,
@@ -4664,13 +4172,16 @@ fn execute_c_while_exit_paths(
             &binders,
             exits,
             assumptions,
+            exit_fact_scope,
+            true,
+            LoopExitFactsMode::Common,
             variables,
             budget,
         ) {
-            let CStatementOutcome::Normal(state) = path.outcome else {
+            let StatementOutcome::Normal(state) = path.outcome else {
                 unreachable!("loop exit join returns a normal state")
             };
-            path.outcome = CStatementOutcome::Jump { target, state };
+            path.outcome = StatementOutcome::Jump { target, state };
             paths.push(path);
         }
     }
@@ -4690,13 +4201,57 @@ fn execute_c_while_exit_paths(
                     .with_context(context),
             );
         }
-        paths.push(CStatementExecutionPath::new(
-            CStatementOutcome::VerificationDiverges,
-            whole_loop_effect_facts.into(),
+        paths.push(StatementExecutionPath::new(
+            StatementOutcome::VerificationDiverges,
+            ExecutionFacts::new(),
             obligations,
         ));
     }
     budget.check_path_width(paths.len())?;
+    // Every exit follows the iterations that returned to a head; record
+    // what they wrote where each exit's history can see it. A kernel-checked
+    // body gave its back edges above; a proof-checked body's come with it.
+    let mut iterations = Vec::new();
+    if let Some(head_point) = head.top.path_link().loop_head()
+        && let Some(writes) = iteration_writes
+    {
+        iterations.push((head_point, Some(std::sync::Arc::new(writes))));
+    }
+    for proof in back_edges {
+        let Some(head_point) = proof.head.body.path_link().loop_head() else {
+            continue;
+        };
+        let writes = proof.states.iter().try_fold(
+            crate::kernel::RecordedWrites::default(),
+            |mut writes, state| {
+                let mut reached = state.clone();
+                reached.complete_staged_memory();
+                writes.merge(&crate::kernel::RecordedWrites::between(
+                    proof.head.body.path_link(),
+                    reached.path_link(),
+                )?);
+                Some(writes)
+            },
+        );
+        iterations.push((head_point, writes.map(std::sync::Arc::new)));
+    }
+    let head_state = std::sync::Arc::new(head.top.clone());
+    for path in &mut paths {
+        path.obligations
+            .extend(head.borrow_requirements.iter().cloned());
+        path.loop_invariant_correspondence.iterations = Some(head.iterations.clone());
+        path.loop_invariant_correspondence.head = Some(head_state.clone());
+        if let Some(state) = path.outcome.state_mut() {
+            for (head_point, writes) in &iterations {
+                state.record_point_writes(
+                    crate::kernel::program_point::PointWrites::loop_iterations(
+                        *head_point,
+                        writes.clone(),
+                    ),
+                );
+            }
+        }
+    }
     Ok(paths)
 }
 
@@ -4706,38 +4261,36 @@ pub(super) enum InvariantPhase {
     Preservation,
 }
 
-pub(super) fn invariant_context(
-    check: &CLoopInvariantCheck,
-    phase: InvariantPhase,
-) -> Option<&str> {
+pub(super) fn invariant_context(check: &LoopInvariantCheck, phase: InvariantPhase) -> Option<&str> {
     match phase {
         InvariantPhase::Entry => check.entry_context(),
         InvariantPhase::Preservation => check.preservation_context(),
     }
 }
 
-/// Why a stated range was pruned as a byte extent, in the terms the reader
+/// Why a stated range was pruned as a byte span, in the terms the reader
 /// wrote it in: an element count and a width.
-fn dropped_range_extent_reason(extent: &crate::kernel::DroppedRangeExtent) -> String {
-    if extent.element_count < 0 {
-        let count = -extent.element_count;
+fn dropped_range_span_reason(span: &crate::kernel::DroppedRangeSpan) -> String {
+    if span.element_count < 0 {
+        let count = -span.element_count;
         let elements = if count == 1 { "element" } else { "elements" };
         format!(
-            "a memory range it states runs backwards, so it is not a byte extent: its end is {count} {elements} before its start"
+            "a memory range it states runs backwards, so it is not a byte span: its end is {count} {elements} before its start"
         )
     } else {
         format!(
-            "a memory range it states is too wide to be a 32-bit byte extent: {} elements of {} bytes is past the {}-byte limit",
-            extent.element_count, extent.element_width, extent.byte_limit
+            "a memory range it states is too wide to be a 32-bit byte span: {} elements of {} bytes is past the {}-byte limit",
+            span.element_count, span.element_width, span.byte_limit
         )
     }
 }
 
 pub(super) fn collect_invariant_check_obligations(
-    state: &CState,
-    loop_entry_state: &CState,
-    invariant_checks: &[CLoopInvariantCheck],
+    state: &ExecutionState,
+    loop_entry_state: &ExecutionState,
+    invariant_checks: &[LoopInvariantCheck],
     phase: InvariantPhase,
+    head_iterations: Option<&IntegerTerm>,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<ProofObligation>> {
@@ -4746,6 +4299,7 @@ pub(super) fn collect_invariant_check_obligations(
         loop_entry_state,
         invariant_checks,
         phase,
+        head_iterations,
         assumptions,
         budget,
         false,
@@ -4754,10 +4308,11 @@ pub(super) fn collect_invariant_check_obligations(
 }
 
 pub(super) fn collect_invariant_check_obligations_without_search(
-    state: &CState,
-    loop_entry_state: &CState,
-    invariant_checks: &[CLoopInvariantCheck],
+    state: &ExecutionState,
+    loop_entry_state: &ExecutionState,
+    invariant_checks: &[LoopInvariantCheck],
     phase: InvariantPhase,
+    head_iterations: Option<&IntegerTerm>,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<ProofObligation>> {
@@ -4766,6 +4321,7 @@ pub(super) fn collect_invariant_check_obligations_without_search(
         loop_entry_state,
         invariant_checks,
         phase,
+        head_iterations,
         assumptions,
         budget,
         true,
@@ -4776,8 +4332,8 @@ pub(super) fn collect_invariant_check_obligations_without_search(
 /// Collects every declaration's exact lowered goals before outstanding-obligation
 /// filtering. Equal or already-known goals retain their declaration positions.
 pub(super) fn collect_loop_entry_goals(
-    state: &CState,
-    checks: &[CLoopInvariantCheck],
+    state: &ExecutionState,
+    checks: &[LoopInvariantCheck],
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
     declarations: &mut [Vec<ProofObligation>],
@@ -4787,6 +4343,7 @@ pub(super) fn collect_loop_entry_goals(
         state,
         checks,
         InvariantPhase::Entry,
+        None,
         assumptions,
         budget,
         true,
@@ -4796,15 +4353,26 @@ pub(super) fn collect_loop_entry_goals(
 
 #[allow(clippy::too_many_arguments)]
 fn collect_invariant_check_obligations_with_mode(
-    state: &CState,
-    loop_entry_state: &CState,
-    invariant_checks: &[CLoopInvariantCheck],
+    state: &ExecutionState,
+    loop_entry_state: &ExecutionState,
+    invariant_checks: &[LoopInvariantCheck],
     phase: InvariantPhase,
+    head_iterations: Option<&IntegerTerm>,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
     without_search: bool,
     mut declarations: Option<&mut [Vec<ProofObligation>]>,
 ) -> ExecutionResult<Vec<ProofObligation>> {
+    // `iterations` counts the passes completed: none at entry, and at a back
+    // edge one more than the head the pass started from.
+    let iterations = match (phase, head_iterations) {
+        (InvariantPhase::Entry, None) => IntegerTerm::constant(0.into()),
+        (InvariantPhase::Preservation, Some(head)) => {
+            IntegerTerm::add(head.clone(), IntegerTerm::constant(1.into()))
+        }
+        _ => return Err(ExecutionLimit::LoopIterationsUnbound),
+    };
+    let _iterations = crate::kernel::spec::LoopIterationsScope::enter(iterations);
     // Each context carries, beside its facts and obligations, the guards a
     // later declaration is wrapped with: the same list position for position,
     // except that an earlier declaration's own entry is its lowered
@@ -4842,7 +4410,7 @@ fn collect_invariant_check_obligations_with_mode(
                 "loop invariant bundle",
                 "invariant obligations: lower declaration",
             );
-            let dropped_extent_before = budget.dropped_range_extent().is_some();
+            let dropped_span_before = budget.dropped_range_span().is_some();
             let paths = lower_spec_proposition_at_state_with_loop_entry(
                 state,
                 check.proposition(),
@@ -4854,17 +4422,17 @@ fn collect_invariant_check_obligations_with_mode(
             // A declaration with no reading at this state owes the
             // impossible goal, never nothing. Lowering prunes a path whose
             // obligation it already decides false — a stated range whose
-            // extent is reversed or too wide, for one — so an empty result
+            // span is reversed or too wide, for one — so an empty result
             // means the invariant does not hold here. Owing nothing would
             // let the head assume a hypothesis nobody proved: the head
-            // assumes a stated range's extent half as content.
+            // assumes a stated range's span half as content.
             if paths.is_empty() {
-                let reason =
-                    if !dropped_extent_before && let Some(extent) = budget.dropped_range_extent() {
-                        dropped_range_extent_reason(extent)
-                    } else {
-                        "a condition it owes is already decided false at this state".to_string()
-                    };
+                let reason = if !dropped_span_before && let Some(span) = budget.dropped_range_span()
+                {
+                    dropped_range_span_reason(span)
+                } else {
+                    "a condition it owes is already decided false at this state".to_string()
+                };
                 let context = invariant_context(check, phase).unwrap_or("loop invariant");
                 let goal = ProofObligation::verification_condition(false_equals_true_proposition())
                     .with_context(format!(
@@ -4989,12 +4557,16 @@ fn collect_invariant_check_obligations_with_mode(
                     );
                 }
                 if obligations.len() > before {
-                    guards.push(ProofObligation::new(path.proposition));
+                    guards.push(ProofObligation::new(path.proposition.clone()));
                     changed_obligations.push(before);
                     if without_search && obligations[before].is_assumable() {
                         crate::kernel::reasoning::path_facts::count_context_rebuild_entries(1);
-                        obligation_assumptions = obligation_assumptions
-                            .assume_proposition(obligations[before].proposition().clone());
+                        // All preceding members are hypotheses of this prepared
+                        // path. Admit the new bare member, as the guard list
+                        // above does, rather than regenerating its implication
+                        // prefix and every partially discharged suffix.
+                        obligation_assumptions =
+                            obligation_assumptions.assume_proposition(path.proposition);
                     }
                 }
                 if without_search {
@@ -5039,29 +4611,40 @@ fn collect_invariant_check_obligations_with_mode(
 /// over cells the context already shows loadable, has exactly the members
 /// above.
 pub(super) fn collect_loop_ranking_obligations(
-    state: &CState,
-    iteration_entry_state: &CState,
-    ranking_measures: &[CRankingComponent],
+    state: &ExecutionState,
+    iteration_entry_state: &ExecutionState,
+    head_iterations: Option<&IntegerTerm>,
+    ranking_measures: &[RankingComponent],
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> Result<Vec<ProofObligation>, String> {
     if ranking_measures.is_empty() {
         return Ok(Vec::new());
     }
-    let mut reader = crate::kernel::termination::CRankingMeasureReader {
+    let mut reader = crate::kernel::termination::RankingMeasureReader {
         assumptions,
         budget,
         reads: Default::default(),
     };
     let mut pre = Vec::with_capacity(ranking_measures.len());
     let mut post = Vec::with_capacity(ranking_measures.len());
+    // A measure may read the loop's pass count `iterations`: the head's `K`
+    // where the pass starts, and `K + 1` at its back edge.
+    let scope =
+        |count: Option<IntegerTerm>| count.map(crate::kernel::spec::LoopIterationsScope::enter);
     for measure in ranking_measures {
-        pre.push(crate::kernel::termination::c_ranking_measure_term(
+        let entry = scope(head_iterations.cloned());
+        pre.push(crate::kernel::termination::ranking_measure_term(
             measure,
             iteration_entry_state,
             &mut reader,
         )?);
-        post.push(crate::kernel::termination::c_ranking_measure_term(
+        drop(entry);
+        let _back_edge = scope(
+            head_iterations
+                .map(|head| IntegerTerm::add(head.clone(), IntegerTerm::constant(1.into()))),
+        );
+        post.push(crate::kernel::termination::ranking_measure_term(
             measure,
             state,
             &mut reader,
@@ -5091,7 +4674,7 @@ pub(super) fn collect_loop_ranking_obligations(
             .with_introductions(LoweringIntroductions::new())
             .with_context(format!(
                 "loop ranking component `{}` is nonnegative at the back edge",
-                crate::kernel::termination::c_ranking_measure_display(measure)
+                crate::kernel::termination::ranking_measure_display(measure)
             )),
         );
     }
@@ -5105,7 +4688,7 @@ pub(super) fn collect_loop_ranking_obligations(
             .with_introductions(LoweringIntroductions::new())
             .with_context(format!(
                 "loop ranking measure `{}` decreases at the back edge",
-                crate::kernel::termination::c_ranking_measures_display(ranking_measures)
+                crate::kernel::termination::ranking_measures_display(ranking_measures)
             )),
     );
     Ok(obligations)
@@ -5116,15 +4699,17 @@ pub(super) fn collect_loop_ranking_obligations(
 /// scalar int32 expression is a proof failure at the loop, never a silently
 /// dropped ranking obligation.
 pub(super) fn loop_ranking_obligations_or_refusal(
-    state: &CState,
-    iteration_entry_state: &CState,
-    ranking_measures: &[CRankingComponent],
+    state: &ExecutionState,
+    iteration_entry_state: &ExecutionState,
+    head_iterations: &IntegerTerm,
+    ranking_measures: &[RankingComponent],
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> Vec<ProofObligation> {
     match collect_loop_ranking_obligations(
         state,
         iteration_entry_state,
+        Some(head_iterations),
         ranking_measures,
         assumptions,
         budget,
@@ -5140,77 +4725,69 @@ pub(super) fn loop_ranking_obligations_or_refusal(
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct LoopPreservationSummary {
     pub(super) obligations: Vec<ProofObligation>,
-    pub(super) final_exit_paths: Vec<CStatementExecutionPath>,
+    pub(super) final_exit_paths: Vec<StatementExecutionPath>,
     /// The body paths that left through `break`, as exits at the states they
     /// reached. The rule joins them with the guard-false exit exactly as it
     /// joins the ones a checked preservation proof reports.
-    pub(super) break_exits: Vec<CLoopBreakExit>,
+    pub(super) early_exits: Vec<LoopEarlyExit>,
+    /// What the body wrote on its paths back to the head: the writes of the
+    /// iterations that reach no exit. `None` when some such path does not
+    /// record them.
+    pub(super) iteration_writes: Option<crate::kernel::RecordedWrites>,
 }
 
 pub(super) fn collect_loop_preservation_summary(
-    loop_entry_state: &CState,
-    head: &CLoopHead,
-    while_loop: CWhileLoop<'_>,
-    composite_resource_definitions: &[CCompositeResourceDefinition],
-    whole_loop_effect_summaries: &[Proposition],
+    loop_entry_state: &ExecutionState,
+    head: &LoopHead,
+    program_loop: LoopExecutionView<'_>,
+    composite_resource_definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
-    execution_context: CExecutionContext<'_>,
+    execution_context: ExecutionContext<'_>,
     budget: &mut ExecutionBudget,
     variables: &mut KernelVariableGenerator,
 ) -> ExecutionResult<LoopPreservationSummary> {
-    let CWhileLoop {
-        condition,
+    let LoopExecutionView {
+        entry_guard: condition,
         invariant_checks,
         effect_checks,
         resource_specs,
         ranking_measures,
         structural_measure,
         body,
-        do_while,
+        update,
+        test,
         backedge_target,
         natural_exit_target,
         ..
-    } = while_loop;
+    } = program_loop;
     let mut obligations = Vec::new();
     let mut final_exit_paths = Vec::new();
-    let mut break_exits = Vec::new();
+    let mut early_exits = Vec::new();
+    let mut iteration_writes = Some(crate::kernel::RecordedWrites::default());
     // The body executes from the loop's own resource context; everything the
     // enclosing frame withheld is returned on the way out.
     let top_state = &head.body;
-    let body_declared = scope_declared_names(body);
-    let binders = c_loop_binders(resource_specs);
-    let whole_loop_effect_facts = whole_loop_effect_summaries
-        .iter()
-        .cloned()
-        .map(ExecutionPureFact::new)
-        .collect::<Vec<_>>();
+    let binders = loop_binders(resource_specs);
     for (invariant_facts, invariant_obligations, _) in assume_invariant_checks(
         top_state,
         loop_entry_state,
         invariant_checks,
+        &head.iterations,
         assumptions,
-        &whole_loop_effect_facts,
+        &[],
         &[],
         budget,
     )? {
-        let condition_contexts = if do_while {
-            vec![CConditionAssumption {
-                branch: CConditionBranch::Decided(true),
-                facts: invariant_facts.clone(),
-                obligations: invariant_obligations.clone(),
-            }]
-        } else {
-            assume_condition_truthiness(
-                top_state,
-                condition,
-                composite_resource_definitions,
-                assumptions,
-                &invariant_facts,
-                &invariant_obligations,
-                true,
-                budget,
-            )?
-        };
+        let condition_contexts = assume_loop_entry_truthiness(
+            top_state,
+            condition,
+            composite_resource_definitions,
+            assumptions,
+            &invariant_facts,
+            &invariant_obligations,
+            true,
+            budget,
+        )?;
         for assumption in condition_contexts {
             // The body cannot run from a guard that produced no value: this
             // iteration is not entered, it is unproven. Refuse it here rather
@@ -5222,44 +4799,52 @@ pub(super) fn collect_loop_preservation_summary(
                 );
                 continue;
             }
-            let CConditionAssumption {
+            let ConditionAssumption {
                 facts: condition_facts,
                 obligations: condition_obligations,
                 ..
             } = assumption;
-            // The body is a scope: the objects the summarized iteration
-            // declares stop existing at the back edge and at every exit.
-            for body_path in paths_after_scope_exit(
-                super::eval::execute_statement_paths_with_prefix(
-                    top_state,
-                    body,
-                    assumptions,
-                    execution_context,
-                    &condition_facts,
-                    &condition_obligations,
-                    &empty_checked_loan_evidence_sequence(),
-                    budget,
-                    &mut super::eval::StatementJudgment::Verifies(variables),
-                )?,
-                &body_declared,
-            ) {
+            for body_path in super::eval::execute_loop_iteration_paths(
+                top_state,
+                test.preservation_phase(),
+                body,
+                update,
+                test,
+                assumptions,
+                execution_context,
+                &condition_facts,
+                &condition_obligations,
+                budget,
+                &mut super::eval::StatementJudgment::Verifies(variables),
+            )? {
                 let outcome = body_path.outcome;
                 let natural_backedge = matches!(
                     &outcome,
-                    CStatementOutcome::Jump { target, .. }
+                    StatementOutcome::Jump { target, .. }
                         if backedge_target == Some(*target)
                 );
                 if matches!(
                     &outcome,
-                    CStatementOutcome::Normal(_) | CStatementOutcome::Continue(_)
+                    StatementOutcome::Normal(_) | StatementOutcome::Continue(_)
                 ) || natural_backedge
                 {
                     let next_state = match outcome {
-                        CStatementOutcome::Normal(state)
-                        | CStatementOutcome::Continue(state)
-                        | CStatementOutcome::Jump { state, .. } => state,
+                        StatementOutcome::Normal(state)
+                        | StatementOutcome::Continue(state)
+                        | StatementOutcome::Jump { state, .. } => state,
                         _ => unreachable!("classified loop back edge has another outcome"),
                     };
+                    // This iteration returns to the head, so no exit's path
+                    // holds its writes: read them from its own history.
+                    let mut reached = (*next_state).clone();
+                    reached.complete_staged_memory();
+                    iteration_writes = iteration_writes.and_then(|mut writes| {
+                        writes.merge(&crate::kernel::RecordedWrites::between(
+                            top_state.path_link(),
+                            reached.path_link(),
+                        )?);
+                        Some(writes)
+                    });
                     // The back edge binds the loop's names again exactly as
                     // the head did. A body that refolded its instance under
                     // another name still hands the binder back, and a body
@@ -5270,7 +4855,7 @@ pub(super) fn collect_loop_preservation_summary(
                         &body_path.facts,
                         &body_path.obligations,
                     );
-                    let (next_state, binder_failure) = match c_loop_state_with_loop_binders_rebound(
+                    let (next_state, binder_failure) = match loop_state_with_loop_binders_rebound(
                         top_state,
                         &next_state,
                         &binders,
@@ -5282,7 +4867,7 @@ pub(super) fn collect_loop_preservation_summary(
                     // Both back-edge directions come from one evaluation
                     // of the guard, so a path the guard did not decide is
                     // reported once instead of twice.
-                    let condition_contexts = assume_condition_branches(
+                    let condition_contexts = assume_loop_entry_branches(
                         &next_state,
                         condition,
                         composite_resource_definitions,
@@ -5304,12 +4889,19 @@ pub(super) fn collect_loop_preservation_summary(
                             );
                             continue;
                         }
-                        let CConditionAssumption {
+                        let ConditionAssumption {
                             branch,
                             facts: condition_facts,
                             obligations: condition_obligations,
                         } = assumption;
-                        let may_continue = matches!(branch, CConditionBranch::Decided(true));
+                        let guard = match branch {
+                            ConditionBranch::Decided(true) => LoopConditionFeasibility::TrueOnly,
+                            ConditionBranch::Decided(false) => LoopConditionFeasibility::FalseOnly,
+                            ConditionBranch::Undecided(_) => {
+                                unreachable!("undecided guard was handled")
+                            }
+                        };
+                        let may_continue = guard.may_continue();
                         let path_assumptions = assumptions_with_path_context(
                             assumptions,
                             &condition_facts,
@@ -5324,29 +4916,26 @@ pub(super) fn collect_loop_preservation_summary(
                             assumptions,
                             budget,
                         )?;
-                        let mut path_obligations = if do_while && !may_continue {
-                            Vec::new()
-                        } else {
+                        let mut path_obligations = {
                             collect_invariant_check_obligations(
                                 &next_state,
                                 loop_entry_state,
                                 invariant_checks,
                                 InvariantPhase::Preservation,
+                                Some(&head.iterations),
                                 &path_assumptions,
                                 budget,
                             )?
                         };
-                        // A ranked loop's back edge carries the same
-                        // ranking members the surface bundle spells.
-                        // Only a continuing edge is a back edge.
+                        path_obligations.extend(loop_ranking_obligations_or_refusal(
+                            &next_state,
+                            top_state,
+                            &head.iterations,
+                            guard.required_ranking_measures(ranking_measures),
+                            &path_assumptions,
+                            budget,
+                        ));
                         if may_continue {
-                            path_obligations.extend(loop_ranking_obligations_or_refusal(
-                                &next_state,
-                                top_state,
-                                ranking_measures,
-                                &path_assumptions,
-                                budget,
-                            ));
                             // A structural measure is not a ranking
                             // member: the kernel decides the descent
                             // here and reports a refusal obligation
@@ -5378,7 +4967,7 @@ pub(super) fn collect_loop_preservation_summary(
                         } else if let Some(failure) = &binder_failure {
                             Some(failure.clone())
                         } else {
-                            c_loop_binder_state_components_match_at_back_edge(
+                            loop_binder_state_components_match_at_back_edge(
                                 top_state,
                                 &next_state,
                                 &binders,
@@ -5432,21 +5021,23 @@ pub(super) fn collect_loop_preservation_summary(
                                 &final_path_facts,
                                 &final_path_obligations,
                             );
-                            final_exit_paths.push(CStatementExecutionPath {
+                            final_exit_paths.push(StatementExecutionPath {
                                 loop_invariant_correspondence: Default::default(),
-                                outcome: CStatementOutcome::Normal(Box::new(
+                                call_result: None,
+                                outcome: StatementOutcome::Normal(Box::new(
                                     head.restored_exit_state(&next_state, assumptions),
                                 )),
                                 facts: final_path_facts,
                                 obligations: final_obligations,
-                                loan_evidence: body_path.loan_evidence.clone(),
+                                borrow_evidence: body_path.borrow_evidence.clone(),
                             });
                         }
                     }
                 } else {
                     match outcome {
-                        CStatementOutcome::Break(next_state) => {
-                            // A `break` is an exit: the invariants are not
+                        StatementOutcome::LoopTestFalse(next_state)
+                        | StatementOutcome::Break(next_state) => {
+                            // A written break or false test exits: invariants are not
                             // closed on it and no measure is required to
                             // decrease on it. What the body wrote on the way
                             // out is still checked against the loop's declared
@@ -5463,7 +5054,7 @@ pub(super) fn collect_loop_preservation_summary(
                             )?;
                             let exit_facts = body_path.facts;
                             let exit_obligations = body_path.obligations;
-                            let loan_evidence = body_path.loan_evidence;
+                            let borrow_evidence = body_path.borrow_evidence;
                             append_required_proof_obligations(
                                 &mut obligations,
                                 assumptions,
@@ -5476,18 +5067,18 @@ pub(super) fn collect_loop_preservation_summary(
                                 &exit_facts,
                                 &exit_obligations,
                             );
-                            break_exits.push(
-                                CLoopBreakExit::new(
+                            early_exits.push(
+                                LoopEarlyExit::new(
                                     *next_state,
                                     exit_facts
                                         .iter()
                                         .map(|fact| fact.proposition().clone())
                                         .collect(),
                                 )
-                                .with_loan_evidence(loan_evidence),
+                                .with_borrow_evidence(borrow_evidence),
                             );
                         }
-                        CStatementOutcome::Return { value, state } if backedge_target.is_some() => {
+                        StatementOutcome::Return { value, state } if backedge_target.is_some() => {
                             let effect_obligations = collect_loop_effect_check_obligations(
                                 top_state,
                                 &state,
@@ -5507,19 +5098,20 @@ pub(super) fn collect_loop_preservation_summary(
                                 &exit_facts,
                                 &exit_obligations,
                             );
-                            final_exit_paths.push(CStatementExecutionPath {
+                            final_exit_paths.push(StatementExecutionPath {
                                 loop_invariant_correspondence: Default::default(),
-                                outcome: CStatementOutcome::Return {
+                                call_result: None,
+                                outcome: StatementOutcome::Return {
                                     value,
                                     state: Box::new(head.restored_exit_state(&state, assumptions)),
                                 },
                                 facts: exit_facts,
                                 obligations: final_obligations,
-                                loan_evidence: body_path.loan_evidence,
+                                borrow_evidence: body_path.borrow_evidence,
                             });
                         }
-                        CStatementOutcome::Jump { target, state }
-                            if natural_exit_target == Some(target) =>
+                        StatementOutcome::Jump { target, state }
+                            if backedge_target.is_none() || natural_exit_target == Some(target) =>
                         {
                             let effect_obligations = collect_loop_effect_check_obligations(
                                 top_state,
@@ -5540,25 +5132,26 @@ pub(super) fn collect_loop_preservation_summary(
                                 &exit_facts,
                                 &exit_obligations,
                             );
-                            final_exit_paths.push(CStatementExecutionPath {
+                            final_exit_paths.push(StatementExecutionPath {
                                 loop_invariant_correspondence: Default::default(),
-                                outcome: CStatementOutcome::Jump {
+                                call_result: None,
+                                outcome: StatementOutcome::Jump {
                                     target,
                                     state: Box::new(head.restored_exit_state(&state, assumptions)),
                                 },
                                 facts: exit_facts,
                                 obligations: final_obligations,
-                                loan_evidence: body_path.loan_evidence,
+                                borrow_evidence: body_path.borrow_evidence,
                             });
                         }
-                        CStatementOutcome::Return { .. }
-                        | CStatementOutcome::Normal(_)
-                        | CStatementOutcome::Continue(_)
-                        | CStatementOutcome::Throw { .. }
-                        | CStatementOutcome::Jump { .. }
-                        | CStatementOutcome::VerificationDiverges
-                        | CStatementOutcome::UndefinedBehavior(_)
-                        | CStatementOutcome::RuntimeError(_) => {
+                        StatementOutcome::Return { .. }
+                        | StatementOutcome::Normal(_)
+                        | StatementOutcome::Continue(_)
+                        | StatementOutcome::Throw { .. }
+                        | StatementOutcome::Jump { .. }
+                        | StatementOutcome::VerificationDiverges
+                        | StatementOutcome::UndefinedBehavior(_)
+                        | StatementOutcome::RuntimeError(_) => {
                             let mut path_obligations = body_path.obligations;
                             path_obligations.push(
                                 ProofObligation::verification_condition(
@@ -5580,76 +5173,38 @@ pub(super) fn collect_loop_preservation_summary(
     Ok(LoopPreservationSummary {
         obligations,
         final_exit_paths,
-        break_exits,
+        early_exits,
+        iteration_writes,
     })
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct EvaluatedMemorySegment {
-    pub(super) base: Pointer,
-    pub(super) designation: std::sync::Arc<Pointer>,
-    pub(super) opaque_extent: Option<std::sync::Arc<Pointer>>,
-    pub(super) extent_known: bool,
-    pub(super) start: Bitvector32Term,
-    pub(super) end: Bitvector32Term,
-    pub(super) element_width: u32,
-    pub(super) kind: RangeIndexKind,
-    pub(super) formation_coverage: std::sync::Arc<[Proposition]>,
-}
-
-impl EvaluatedMemorySegment {
-    /// The range this segment denotes, in its own index kind.
-    pub(super) fn into_range(self) -> CMemoryRange {
-        let designation = self.designation;
-        let range = match self.kind {
-            RangeIndexKind::Int32 => CMemoryRange::new_with_element_width(
-                self.base,
-                self.start,
-                self.end,
-                self.element_width,
-            ),
-            RangeIndexKind::UInt64 => {
-                CMemoryRange::new_wide(self.base, self.start, self.end, self.element_width)
-            }
-        };
-        let mut range = range;
-        range.formation_coverage = self.formation_coverage;
-        range
-            .with_designation(designation)
-            .with_opaque_extent(self.opaque_extent, self.extent_known)
-            .with_typed_carrier()
-    }
-}
-
 fn evaluate_whole_loop_effect_ranges(
-    before_state: &CState,
-    effect_checks: &[CLoopEffectCheck],
+    before_state: &ExecutionState,
+    effect_checks: &[LoopEffectCheck],
     include_mutable_summaries: bool,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<(Vec<Vec<CMemoryRange>>, bool)> {
+) -> ExecutionResult<(Vec<Vec<MemoryRange>>, bool)> {
     let mut ranges_by_summary = Vec::new();
     let mut all_ranges_evaluable = true;
     for check in effect_checks {
-        if check.span() != CLoopEffectSpan::Whole {
+        if check.span() != LoopEffectSpan::Whole {
             continue;
         }
 
         let ranges = match check.effect() {
-            CLoopEffect::Immutable => Vec::new(),
             // A mutable clause is an upper bound. Without a memory-writing
             // body, it is not evidence of mutation and should not block an
             // enclosing immutable claim.
-            CLoopEffect::Mutable(_) if !include_mutable_summaries => continue,
-            CLoopEffect::Mutable(segments) => {
+            LoopEffect::Mutable(_) if !include_mutable_summaries => continue,
+            LoopEffect::Mutable(segments) => {
                 if let Some(validated) = check.validated_ranges() {
                     ranges_by_summary.push(validated.to_vec());
                     continue;
                 }
                 if matches!(
                     check.origin(),
-                    CLoopEffectOrigin::InheritedResourceDerived
-                        | CLoopEffectOrigin::DeclaredResource
+                    LoopEffectOrigin::InheritedResourceDerived | LoopEffectOrigin::DeclaredResource
                 ) {
                     // A resource-derived frame carries no segments of its
                     // own: it is authoritative only once the checked entry
@@ -5662,15 +5217,9 @@ fn evaluate_whole_loop_effect_ranges(
                 let mut ranges = Vec::new();
                 let mut failed = false;
                 for segment in segments {
-                    let element_width = segment.element_width;
                     match evaluate_loop_effect_segment(before_state, segment, assumptions, budget)?
                     {
-                        Ok(segment) => ranges.push(CMemoryRange::new_with_element_width(
-                            segment.base,
-                            segment.start,
-                            segment.end,
-                            element_width,
-                        )),
+                        Ok(segment) => ranges.push(segment.spatial_key()),
                         Err(_) => {
                             failed = true;
                             break;
@@ -5689,21 +5238,6 @@ fn evaluate_whole_loop_effect_ranges(
     Ok((ranges_by_summary, all_ranges_evaluable))
 }
 
-pub(super) fn collect_whole_loop_effect_summaries(
-    before_state: &CState,
-    after_state: &CState,
-    ranges_by_summary: &[Vec<CMemoryRange>],
-) -> Vec<Proposition> {
-    ranges_by_summary
-        .iter()
-        .map(|ranges| Proposition::CMemoryEffectSummary {
-            before: before_state.memory().clone(),
-            after: after_state.memory().clone(),
-            mutable_ranges: ranges.clone(),
-        })
-        .collect()
-}
-
 /// The abstract head of one loop.
 ///
 /// `top` is the state the enclosing frame continues from; `body` is the state
@@ -5711,38 +5245,51 @@ pub(super) fn collect_whole_loop_effect_summaries(
 /// when the loop declares resources of its own: the body then owns exactly
 /// what the loop declared, and the rest of the enclosing frame's resources are
 /// withheld until the loop exits.
-pub(super) struct CLoopHead {
-    pub(super) top: CState,
-    pub(super) body: CState,
+#[derive(Clone, Debug)]
+pub(super) struct LoopHead {
+    pub(super) top: ExecutionState,
+    pub(super) body: ExecutionState,
     /// The head state the loop reads its guard and invariants from: `top`
     /// with the cells of each folded matched instance's selected arm
     /// published as views (D7). Ownership is untouched, and the loop's exit
     /// outcome is `top`, so the extra read authority never leaves the head.
-    pub(super) guard: CState,
+    pub(super) guard: ExecutionState,
     /// The loop's entry state with each binder bound to the instance it
     /// names. Entry invariant checks read binder fields from here, so a loop
     /// binder that renames an enclosing instance is available at entry too.
-    pub(super) entry: CState,
-    pub(super) summaries: Vec<Proposition>,
+    pub(super) entry: ExecutionState,
+    /// The head's pass count `K`: a fresh Integer standing for the number of
+    /// passes the loop has completed when it reaches this head. Every
+    /// invariant this head assumes reads `iterations` as `K`, and every back
+    /// edge from it owes them at `K + 1`.
+    pub(super) iterations: IntegerTerm,
     /// Why a declared loop resource could not be taken from the enclosing
     /// resource context. A non-empty list is a verification failure.
-    pub(super) resource_failures: Vec<CLoopResourceFailure>,
+    pub(super) resource_failures: Vec<LoopResourceFailure>,
+    /// Premises of applying the head abstraction to the original loop entry.
+    borrow_requirements: Vec<ProofObligation>,
     /// The loop's effect checks with every declared-resource frame installed
     /// from the checked evaluation of the loop's own resource specs at entry.
     /// Every later check of this loop reads these, never the originals.
-    pub(super) effect_checks: Vec<CLoopEffectCheck>,
+    pub(super) effect_checks: Vec<LoopEffectCheck>,
 }
 
 /// Why a declared loop resource could not be taken from the enclosing
 /// context. An unheld resource keeps the fact and the state it was
 /// evaluated over, so the surface can spell it in the source's names.
 #[derive(Clone, Debug)]
-pub(super) enum CLoopResourceFailure {
+pub(super) enum LoopResourceFailure {
     Message(String),
-    Unheld { fact: CResourceFact, state: CState },
+    Contract(String),
+    Tactic(String),
+    Evaluation(String),
+    Unheld {
+        fact: ResourceFact,
+        state: ExecutionState,
+    },
 }
 
-impl CLoopResourceFailure {
+impl LoopResourceFailure {
     pub(super) const UNHELD: &'static str =
         "loop declares a resource the enclosing function does not hold";
 
@@ -5750,13 +5297,28 @@ impl CLoopResourceFailure {
     /// spell the resource; the loop-head refusal carries it instead.
     pub(super) fn context(&self) -> String {
         match self {
-            Self::Message(message) => message.clone(),
+            Self::Message(message)
+            | Self::Evaluation(message)
+            | Self::Contract(message)
+            | Self::Tactic(message) => message.clone(),
             Self::Unheld { .. } => Self::UNHELD.to_string(),
         }
     }
 }
 
-impl CLoopHead {
+impl From<String> for LoopResourceFailure {
+    fn from(message: String) -> Self {
+        Self::Message(message)
+    }
+}
+
+impl From<&str> for LoopResourceFailure {
+    fn from(message: &str) -> Self {
+        Self::Message(message.to_owned())
+    }
+}
+
+impl LoopHead {
     /// Whether the body executes with a narrower resource context than the
     /// enclosing frame holds.
     pub(super) fn narrows_resources(&self) -> bool {
@@ -5766,9 +5328,9 @@ impl CLoopHead {
     /// Return the withheld frame while retaining the body's final exchange.
     pub(super) fn restored_exit_state(
         &self,
-        state: &CState,
+        state: &ExecutionState,
         assumptions: &PureFactContext,
-    ) -> CState {
+    ) -> ExecutionState {
         if !self.narrows_resources() {
             return state.clone();
         }
@@ -5782,11 +5344,11 @@ impl CLoopHead {
 }
 
 pub(crate) fn restore_loop_exit_state(
-    state: &CState,
+    state: &ExecutionState,
     body: &ResourceContext,
     frame: &ResourceContext,
     assumptions: &PureFactContext,
-) -> CState {
+) -> ExecutionState {
     if state.resources() == body {
         return state.clone().with_resource_context(frame.clone());
     }
@@ -5804,8 +5366,8 @@ pub(crate) fn restore_loop_exit_state(
 /// Every composite resource definition this environment's functions declare,
 /// sorted by family name and without exact repeats.
 pub(super) fn environment_composite_resource_definitions(
-    environment: &CExecutionEnvironment,
-) -> Vec<CCompositeResourceDefinition> {
+    environment: &ExecutionEnvironment,
+) -> Vec<CompositeResourceDefinition> {
     let mut definitions = environment
         .functions
         .values()
@@ -5832,15 +5394,15 @@ pub(super) fn environment_composite_resource_definitions(
 /// uninstalled and the loop's declaration failure is the verdict; the
 /// declared frame then fails closed like an inherited one.
 fn install_declared_loop_frames(
-    entry_state: &CState,
-    effect_checks: &[CLoopEffectCheck],
-    resource_specs: &[CResourceSpec],
-    definitions: &[CCompositeResourceDefinition],
+    entry_state: &ExecutionState,
+    effect_checks: &[LoopEffectCheck],
+    resource_specs: &[ResourceSpec],
+    definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<Vec<CLoopEffectCheck>> {
+) -> ExecutionResult<Vec<LoopEffectCheck>> {
     if !effect_checks.iter().any(|check| {
-        check.origin() == CLoopEffectOrigin::DeclaredResource && check.validated_ranges().is_none()
+        check.origin() == LoopEffectOrigin::DeclaredResource && check.validated_ranges().is_none()
     }) {
         return Ok(effect_checks.to_vec());
     }
@@ -5871,7 +5433,7 @@ fn install_declared_loop_frames(
     Ok(effect_checks
         .iter()
         .map(|check| {
-            if check.origin() == CLoopEffectOrigin::DeclaredResource
+            if check.origin() == LoopEffectOrigin::DeclaredResource
                 && check.validated_ranges().is_none()
             {
                 check.clone().with_validated_ranges(ranges.clone())
@@ -5886,19 +5448,19 @@ fn install_declared_loop_frames(
 /// havocked. Named resource binders still read their arguments/models at the
 /// abstract head; their independently derived views are never captured here.
 fn capture_loop_entry_memory_specs(
-    entry: &CState,
-    specs: &[CResourceSpec],
+    entry: &ExecutionState,
+    specs: &[ResourceSpec],
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<(Vec<CResourceSpec>, Vec<CLoopResourceFailure>)> {
+) -> ExecutionResult<(Vec<ResourceSpec>, Vec<LoopResourceFailure>)> {
     let mut captured = Vec::with_capacity(specs.len());
     let mut failures = Vec::new();
     for spec in specs {
-        let CResourceTerm::Memory(segment) = spec.term() else {
+        let ResourceTerm::Memory(segment) = spec.term() else {
             captured.push(spec.clone());
             continue;
         };
-        if spec.snapshot() != CResourceSnapshot::Entry
+        if spec.state_source() != ResourceStateSource::Entry
             || spec.guard().is_some()
             || segment.guard().is_some()
         {
@@ -5915,9 +5477,9 @@ fn capture_loop_entry_memory_specs(
                 "loop entry memory operand",
                 budget,
             )? {
-                Ok(value) => *expression = CExpression::Value(value),
+                Ok(value) => *expression = ProgramExpression::value(value),
                 Err(message) => {
-                    failures.push(CLoopResourceFailure::Message(format!(
+                    failures.push(LoopResourceFailure::Message(format!(
                         "could not capture loop entry memory footprint: {message}"
                     )));
                     failed = true;
@@ -5935,16 +5497,17 @@ fn capture_loop_entry_memory_specs(
 }
 
 pub(super) fn prepare_loop_top_state(
-    entry_state: &CState,
-    effect_checks: &[CLoopEffectCheck],
-    invariant_checks: &[CLoopInvariantCheck],
-    resource_specs: &[CResourceSpec],
-    definitions: &[CCompositeResourceDefinition],
-    body: &CStatement,
+    entry_state: &ExecutionState,
+    effect_checks: &[LoopEffectCheck],
+    invariant_checks: &[LoopInvariantCheck],
+    resource_specs: &[ResourceSpec],
+    definitions: &[CompositeResourceDefinition],
+    body: &ProgramStatement,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
     variables: &mut KernelVariableGenerator,
-) -> ExecutionResult<CLoopHead> {
+) -> ExecutionResult<LoopHead> {
+    let iterations = IntegerTerm::var(variables.next_in(budget)?);
     let (captured_resource_specs, capture_failures) =
         capture_loop_entry_memory_specs(entry_state, resource_specs, assumptions, budget)?;
     let resource_specs = captured_resource_specs.as_slice();
@@ -5957,6 +5520,13 @@ pub(super) fn prepare_loop_top_state(
         budget,
     )?;
     let include_mutable_summaries = statement_may_write_memory(entry_state, body);
+    // The locals whose address a body that writes memory may write through,
+    // found once for the write set below and the head's havoc.
+    let escaped = if include_mutable_summaries {
+        address_escaped_locals(entry_state, body)
+    } else {
+        Default::default()
+    };
     let (effect_ranges, all_ranges_evaluable) = evaluate_whole_loop_effect_ranges(
         entry_state,
         &effect_checks,
@@ -5969,37 +5539,68 @@ pub(super) fn prepare_loop_top_state(
     // semantics for the entire loop; the failed effect check still produces
     // its own false proof obligation. Preserve Some(empty) for a checked
     // immutable/no-write summary, distinct from no footprint at all.
-    let loop_havoc_ranges = (all_ranges_evaluable && !effect_ranges.is_empty())
-        .then(|| effect_ranges.iter().flatten().cloned().collect::<Vec<_>>());
-    // The stable-loan barrier is checked below, after the loop's declared
+    let loop_havoc_ranges = (all_ranges_evaluable && !effect_ranges.is_empty()).then(|| {
+        let mut ranges = effect_ranges.iter().flatten().cloned().collect::<Vec<_>>();
+        // A write set derived from the function's resources covers the
+        // memory the function was given, never its own automatic objects. A
+        // body that writes memory may write those through a pointer: a call
+        // given `&local`, or a store through an address taken earlier.
+        if include_mutable_summaries {
+            ranges.extend(loop_written_automatic_objects(entry_state, body, &escaped));
+        }
+        ranges
+    });
+    // The stable-borrow barrier is checked below, after the loop's declared
     // ownership. A loop that declares a resource the function does not hold
     // also derives its havoc footprint from that bad declaration, so running
     // the barrier first would report the overlap it caused instead of the
     // ownership violation that is the real error.
-    let havoc_loan_failure = entry_state
-        .loan_ledger()
-        .filter(|_| statement_may_write_memory(entry_state, body))
-        .and_then(|ledger| {
-            // An unevaluable declared write set is not yet unknown: a loop
-            // body can only write memory the enclosing function owns, so the
-            // checked owned entry footprint is a sound upper bound on what
-            // the head abstraction erases. Only when that footprint cannot be
-            // named either does the write set stay unknown and fail closed.
-            let validated = loop_havoc_ranges
-                .clone()
-                .or_else(|| checked_owned_entry_footprint(entry_state.resources()));
-            validate_loop_havoc_stable_loans(ledger, validated.as_deref(), assumptions).err()
-        });
+    let borrow_check = if let Some(ledger) = entry_state
+        .borrow_ledger()
+        .filter(|ledger| include_mutable_summaries && ledger.has_active_memory_borrows())
+    {
+        // When the loop has no checked summary, use the enclosing checked
+        // owned footprint as the existing upper bound on its writes.
+        let fallback = loop_havoc_ranges
+            .is_none()
+            .then(|| checked_owned_entry_footprint(entry_state.resources()))
+            .flatten();
+        loop_head_borrow_requirements(ledger, loop_havoc_ranges.as_deref().or(fallback.as_deref()))
+    } else {
+        Ok(Vec::new())
+    };
     let mut resource_failures = capture_failures;
+    let withheld = if resource_specs.is_empty() || effect_ranges.is_empty() {
+        None
+    } else {
+        loop_declared_and_withheld_resources(
+            entry_state,
+            resource_specs,
+            assumptions,
+            budget,
+            false,
+        )?
+        .ok()
+        .map(|(_, withheld)| withheld)
+    };
     let mut top_state = havoc_loop_modified_locals(
         entry_state,
         body,
+        &escaped,
         variables,
         budget,
         loop_havoc_ranges.as_deref(),
+        withheld
+            .as_ref()
+            .map(|frame| CallKeptRanges::new(frame.clone(), Vec::new(), None)),
     )?;
-    let mut summaries =
-        collect_whole_loop_effect_summaries(entry_state, &top_state, &effect_ranges);
+    if statement_may_write_memory(entry_state, body) {
+        let mut resources = top_state.resources().clone();
+        resources.havoc_owned_structural_witnesses();
+        top_state = top_state.with_resource_context(resources);
+    }
+    // The loop's checked write ranges, one list per whole-loop effect.
+    let summaries = effect_ranges.clone();
 
     // Whole-loop effects are part of the induction hypothesis at the abstract
     // head and are checked independently at every back edge.
@@ -6019,14 +5620,7 @@ pub(super) fn prepare_loop_top_state(
     // iterated fact counts every element it could ever hold), so a cell the
     // function owns can sit inside it without being writable; the partition
     // at entry is what keeps it apart.
-    let withheld = if resource_specs.is_empty() || summaries.is_empty() {
-        None
-    } else {
-        loop_declared_and_withheld_resources(entry_state, resource_specs, assumptions, budget)?
-            .ok()
-            .map(|(_, withheld)| withheld)
-    };
-    let kept_by_function = |pointer: &Pointer, bytes: u32| {
+    let kept_by_function = |pointer: &Address, bytes: u32| {
         withheld.as_ref().is_some_and(|withheld| {
             assumptions.access_held_by_owned_member(withheld, pointer, bytes)
         })
@@ -6038,7 +5632,7 @@ pub(super) fn prepare_loop_top_state(
     let mut runs_by_slot = Vec::new();
     for run in entry_state.memory().cells.runs() {
         crate::instrumentation::record_deterministic_work(1);
-        if run.base().block.is_local_block() || run.live_count() == 0 {
+        if run.base().base.is_local_block() || run.live_count() == 0 {
             continue;
         }
         if summaries.is_empty() && withheld.is_none() {
@@ -6050,11 +5644,8 @@ pub(super) fn prepare_loop_top_state(
             .and_then(|last| last.checked_mul(run.element_width()))
             .and_then(|last| last.checked_add(run.value_width()));
         let whole_stable = whole_bytes.is_some_and(|bytes| {
-            summaries.iter().any(|summary| {
-                let Proposition::CMemoryEffectSummary { mutable_ranges, .. } = summary else {
-                    return false;
-                };
-                crate::kernel::memory_provenance::typed_ranges_disjoint_from_pointer_evidence(
+            summaries.iter().any(|mutable_ranges| {
+                crate::kernel::memory_history::typed_ranges_disjoint_from_pointer_evidence(
                     mutable_ranges,
                     run.base(),
                     bytes,
@@ -6069,7 +5660,10 @@ pub(super) fn prepare_loop_top_state(
             None
         } else {
             run_slots_clear_of_loop_summaries(run, &summaries, assumptions)
-        };
+        }
+        .map(|stable| stable.with_observed(true));
+        // The head holds the entry's unwritten cells as observations.
+        let run = &run.clone().with_observed(true);
         if let Some(stable_run) = stable_run
             && std::sync::Arc::make_mut(&mut framed_memory.cells).install_run(&stable_run)
         {
@@ -6081,7 +5675,7 @@ pub(super) fn prepare_loop_top_state(
                 crate::instrumentation::uncharged_debug_check(|| {
                     let mut expected = (*before).clone();
                     for index in run.live_indexes() {
-                        expected.insert(run.slot_pointer(index), run.value(index));
+                        expected.insert_retained(run.slot_pointer(index), run.stored_value(index));
                     }
                     assert_eq!(
                         expected.logical(),
@@ -6098,50 +5692,49 @@ pub(super) fn prepare_loop_top_state(
         .iter()
         .flat_map(|run| {
             run.live_indexes()
-                .map(|index| (run.slot_pointer(index), run.value(index)))
+                .map(|index| {
+                    (
+                        run.slot_pointer(index),
+                        StoredMemoryValue::observed(run.value(index)),
+                    )
+                })
                 .collect::<Vec<_>>()
         })
         .collect::<Vec<_>>();
-    for (pointer, value) in entry_state
-        .memory()
-        .cells
-        .concrete()
+    let reachable_cells = entry_state.memory().cells.caught_up_pointer_reachable();
+    for (pointer, value) in reachable_cells
         .iter()
-        .map(|(pointer, value)| (pointer.clone(), value.clone()))
+        .map(|(pointer, value)| (pointer.clone(), value.clone().with_observed(true)))
         .chain(slots_asked_one_by_one)
     {
         let pointer = &pointer;
         let value = &value;
-        if pointer.block.is_local_block() {
+        if pointer.base.is_local_block() {
             continue;
         }
-        let is_stable = summaries.iter().any(|summary| {
-            let Proposition::CMemoryEffectSummary { mutable_ranges, .. } = summary else {
-                return false;
-            };
+        let is_stable = summaries.iter().any(|mutable_ranges| {
             assumptions.ranges_proven_disjoint_from_pointer(mutable_ranges, pointer)
         }) || kept_by_function(
             pointer,
-            crate::kernel::reasoning::cell_access_byte_width(value),
+            crate::kernel::reasoning::nonzero_cell_access_width(value.physical_cell_width()),
         );
         if is_stable {
             std::sync::Arc::make_mut(&mut framed_memory.cells)
-                .insert(pointer.clone(), value.clone());
+                .insert_retained(pointer.clone(), value.clone());
         }
     }
-    for ((pointer, c_type), value) in entry_state.memory().union_cells.iter() {
-        if pointer.block.is_local_block() {
+    for ((pointer, program_type), value) in entry_state.memory().union_cells.iter() {
+        if pointer.base.is_local_block() {
             continue;
         }
-        let is_stable = summaries.iter().any(|summary| {
-            let Proposition::CMemoryEffectSummary { mutable_ranges, .. } = summary else {
-                return false;
-            };
+        let is_stable = summaries.iter().any(|mutable_ranges| {
             assumptions.ranges_proven_disjoint_from_pointer(mutable_ranges, pointer)
         });
         if is_stable {
-            std::sync::Arc::make_mut(&mut framed_memory.union_cells)
-                .insert((pointer.clone(), *c_type), value.clone());
+            std::sync::Arc::make_mut(&mut framed_memory.union_cells).insert(
+                (pointer.clone(), *program_type),
+                value.clone().with_observed(true),
+            );
         }
     }
 
@@ -6149,14 +5742,13 @@ pub(super) fn prepare_loop_top_state(
         // Restoring checked stable cells observes the abstract head's bytes;
         // it does not write them. Retain that edge so a complete pointer read
         // can follow the loop's checked footprint back to its entry origin.
-        record_c_memory_derivation(
+        record_memory_derivation(
             &mut framed_memory,
-            CMemoryDerivation::CellObserved {
-                base: intern_c_memory_ref(top_state.memory()),
+            MemoryDerivation::CellObserved {
+                base: intern_memory_ref(top_state.memory()),
             },
         );
         top_state = top_state.with_memory(framed_memory);
-        summaries = collect_whole_loop_effect_summaries(entry_state, &top_state, &effect_ranges);
     }
     // A loop binder takes the instance the enclosing context holds and gives
     // it fresh fields: the head is an arbitrary visit, so only the invariants
@@ -6179,7 +5771,9 @@ pub(super) fn prepare_loop_top_state(
                     variables,
                     budget,
                 )?;
-                let top_state = top_state.with_resource_context(head_state.resources().clone());
+                let mut top_state = top_state.with_resource_context(head_state.resources().clone());
+                // The frame goes on from the head, with the mints it made.
+                top_state.mint_log = head_state.mint_log().clone();
                 (rebound, head_state, top_state, Vec::new())
             }
             Err(failure) => (
@@ -6193,7 +5787,7 @@ pub(super) fn prepare_loop_top_state(
     // its real entry custody before replacing concrete heldness at the head.
     let mut top_state = top_state;
     let mut selected_mutexes = std::collections::BTreeSet::new();
-    for binder in c_loop_binders(resource_specs) {
+    for binder in loop_binders(resource_specs) {
         let result = (|| -> Result<(), String> {
             let Some(entry_instance) = entry_state.resources().owned_instance(binder.identity)
             else {
@@ -6232,17 +5826,17 @@ pub(super) fn prepare_loop_top_state(
             Ok(())
         })();
         if let Err(message) = result {
-            rebound_failures.push(message);
+            rebound_failures.push(LoopResourceFailure::Message(message));
         }
     }
-    // A direct conditional clause uses the same ordinary folded ownership
-    // internally; its field captures the head expression, not a mutable local.
+    // A direct conditional clause owns a typed occurrence whose condition
+    // captures the head expression, independently of later local mutations.
     let mut ordinary_specs = Vec::new();
     let mut direct_carriers = Vec::new();
     let mut direct_mutexes = Vec::new();
     for spec in resource_specs {
-        if spec.guard().is_some() && matches!(spec.term(), CResourceTerm::MutexGuard { .. }) {
-            let identity = variables.next_in(budget)?;
+        if spec.guard().is_some() && matches!(spec.term(), ResourceTerm::MutexGuard { .. }) {
+            let identity = budget.allocate_instance_identity()?;
             match super::mutexes::prepare_direct_loop_guard(
                 &entry_state,
                 &top_state,
@@ -6250,12 +5844,8 @@ pub(super) fn prepare_loop_top_state(
                 identity,
                 assumptions,
             ) {
-                Ok((updated, mutex)) => {
-                    let instance = updated
-                        .resources()
-                        .owned_instance(identity)
-                        .expect("checked direct loop preparation installs its carrier");
-                    direct_carriers.push(CResourceFact::own(CResource::Instance(instance.clone())));
+                Ok((updated, mutex, carrier)) => {
+                    direct_carriers.push(carrier);
                     direct_mutexes.push(mutex);
                     top_state = updated;
                 }
@@ -6269,15 +5859,20 @@ pub(super) fn prepare_loop_top_state(
     // The loop's declarations are evaluated where the loop starts, over the
     // head's models: the clause arguments are the ones at loop entry, and the
     // models are the fresh ones an arbitrary visit carries.
-    if let Ok((declared, _)) =
-        loop_declared_and_withheld_resources(&head_state, &ordinary_specs, assumptions, budget)?
-    {
+    if let Ok((declared, _)) = loop_declared_and_withheld_resources(
+        &head_state,
+        &ordinary_specs,
+        assumptions,
+        budget,
+        false,
+    )? {
         let refreshed = with_owner_read_authority_rederived(
             top_state.resources().clone(),
             declared.facts(),
             definitions,
             &top_state,
             assumptions,
+            None,
         );
         top_state = top_state.with_resource_context(refreshed);
     }
@@ -6313,42 +5908,24 @@ pub(super) fn prepare_loop_top_state(
             loop_havoc_ranges.as_deref(),
         )
     };
-    resource_failures.extend(
-        rebound_failures
-            .drain(..)
-            .map(CLoopResourceFailure::Message),
-    );
+    resource_failures.append(&mut rebound_failures);
     resource_failures.extend(body_failures);
-    resource_failures.extend(havoc_loan_failure.map(CLoopResourceFailure::Message));
+    let borrow_requirements = borrow_check.unwrap_or_else(|message| {
+        resource_failures.push(LoopResourceFailure::Message(message.to_string()));
+        Vec::new()
+    });
     // D7 at a loop head: the invariants play the part of a contract's
     // requirements, so a folded matched instance publishes the cells of the
     // arm they select. That is what lets a guard such as `root->left != 0`
     // read through the focused subtree the binder holds.
-    let guard_state = with_selected_arm_views(
-        &top_state,
-        &top_state,
-        invariant_checks,
-        definitions,
-        assumptions,
-        budget,
-    )?;
-    let body_state = with_selected_arm_views(
-        &body_state,
-        &top_state,
-        invariant_checks,
-        definitions,
-        assumptions,
-        budget,
-    )?;
-    // The loop's exit outcome is `top`. Holding an instance lets C read the
-    // cells of the arm its model selects, and after the loop the invariants
-    // are what select it, so `top` carries those views too: attached to the
-    // owned instance, so that they leave the head only with their owner and
-    // retire with it.
+    // Publish owned projections with their support before adding any remaining
+    // arm views. A bare view inserted first would make the attachment pass
+    // skip that cell, leaving call recovery with no supporting occurrence.
     let guard_state = with_selected_arm_views_attached(
-        guard_state,
+        top_state.clone(),
         &top_state,
         invariant_checks,
+        &iterations,
         definitions,
         assumptions,
         budget,
@@ -6357,26 +5934,48 @@ pub(super) fn prepare_loop_top_state(
         body_state,
         &top_state,
         invariant_checks,
+        &iterations,
         definitions,
         assumptions,
         budget,
     )?;
+    let guard_state = with_selected_arm_views(
+        &guard_state,
+        &top_state,
+        invariant_checks,
+        &iterations,
+        definitions,
+        assumptions,
+        budget,
+    )?;
+    let body_state = with_selected_arm_views(
+        &body_state,
+        &top_state,
+        invariant_checks,
+        &iterations,
+        definitions,
+        assumptions,
+        budget,
+    )?;
+    // The exit also keeps each observation attached to its owned instance.
     let premise_state = top_state.clone();
     let top_state = with_selected_arm_views_attached(
         top_state,
         &premise_state,
         invariant_checks,
+        &iterations,
         definitions,
         assumptions,
         budget,
     )?;
-    Ok(CLoopHead {
+    Ok(LoopHead {
         top: top_state,
         body: body_state,
         guard: guard_state,
         entry: entry_state,
-        summaries,
+        iterations,
         resource_failures,
+        borrow_requirements,
         effect_checks,
     })
 }
@@ -6390,13 +5989,14 @@ pub(super) fn prepare_loop_top_state(
 /// one may not. Cost is one pass over the instances the state holds, as the
 /// free-standing publication is.
 fn with_selected_arm_views_attached(
-    state: CState,
-    premise_state: &CState,
-    invariant_checks: &[CLoopInvariantCheck],
-    definitions: &[CCompositeResourceDefinition],
+    state: ExecutionState,
+    premise_state: &ExecutionState,
+    invariant_checks: &[LoopInvariantCheck],
+    iterations: &IntegerTerm,
+    definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<CState> {
+) -> ExecutionResult<ExecutionState> {
     if definitions.is_empty() {
         return Ok(state);
     }
@@ -6404,6 +6004,7 @@ fn with_selected_arm_views_attached(
         premise_state,
         premise_state,
         invariant_checks,
+        iterations,
         assumptions,
         &[],
         &[],
@@ -6426,14 +6027,14 @@ fn with_selected_arm_views_attached(
         .resources()
         .facts()
         .iter()
-        .filter(|fact| matches!(fact, CResourceFact::Own(CResource::Instance(_), _)))
+        .filter(|fact| matches!(fact, ResourceFact::Own(Resource::Instance(_), _)))
         .cloned()
         .collect::<Vec<_>>();
     let mut resources = state.resources().clone();
     let mut changed = false;
     for owner in owners {
         crate::instrumentation::record_deterministic_work(1);
-        let CResource::Instance(instance) = owner.resource() else {
+        let Resource::Instance(instance) = owner.resource() else {
             continue;
         };
         let Some((occurrence, _)) = resources.unique_owned_occurrence_for_fact(&owner) else {
@@ -6482,13 +6083,14 @@ fn with_selected_arm_views_attached(
 ///
 /// Cost is the selected arms' own clauses plus one lowering of each invariant.
 fn with_selected_arm_views(
-    state: &CState,
-    premise_state: &CState,
-    invariant_checks: &[CLoopInvariantCheck],
-    definitions: &[CCompositeResourceDefinition],
+    state: &ExecutionState,
+    premise_state: &ExecutionState,
+    invariant_checks: &[LoopInvariantCheck],
+    iterations: &IntegerTerm,
+    definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<CState> {
+) -> ExecutionResult<ExecutionState> {
     if definitions.is_empty() {
         return Ok(state.clone());
     }
@@ -6496,6 +6098,7 @@ fn with_selected_arm_views(
         premise_state,
         premise_state,
         invariant_checks,
+        iterations,
         assumptions,
         &[],
         &[],
@@ -6518,9 +6121,35 @@ fn with_selected_arm_views(
     if views.is_empty() {
         return Ok(state.clone());
     }
-    Ok(state
-        .clone()
-        .with_resource_context(state.resources().clone().unchecked_with_facts(views)))
+    Ok(with_arm_views_preserving_support(state, views))
+}
+
+// Re-publishing a view must not add an unsupported copy beside an existing
+// owned projection: that copy could survive consumption of the owner. Each
+// explicit output view uses the exact membership index, without scanning
+// owners or other representations of the view.
+fn with_arm_views_preserving_support(
+    state: &ExecutionState,
+    views: Vec<ResourceFact>,
+) -> ExecutionState {
+    let mut resources = state.resources().clone();
+    for view in views {
+        crate::instrumentation::record_deterministic_work(1);
+        if !resources.contains_exact_representation(&view) {
+            resources = resources.unchecked_with_fact(view);
+        }
+    }
+    state.clone().with_resource_context(resources)
+}
+
+#[cfg(test)]
+mod written_automatic_objects_tests {
+    include!("../scaling_tests/kernel/loops/written_automatic_objects_tests.rs");
+}
+
+#[cfg(test)]
+mod arm_view_support_tests {
+    include!("../scaling_tests/kernel/loops/arm_view_support.rs");
 }
 
 /// Builds the resource context a declaring loop's body executes with.
@@ -6536,24 +6165,26 @@ fn with_selected_arm_views(
 /// resources taken out. The body sees the kept part only as views, so it
 /// can write none of it. `Err` names a clause the function does not hold.
 fn loop_declared_and_withheld_resources(
-    entry_state: &CState,
-    resource_specs: &[CResourceSpec],
+    entry_state: &ExecutionState,
+    resource_specs: &[ResourceSpec],
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<Result<(ResourceContext, ResourceContext), CLoopResourceFailure>> {
-    let declared = match evaluate_function_resource_context(
-        entry_state,
-        resource_specs,
-        // A loop head has no composite-definition environment in scope,
-        // so its clauses see each other's declared cells but not the
-        // cells inside a folded composite.
-        &[],
-        assumptions,
-        budget,
-    )? {
+    inherit_view_bindings: bool,
+) -> ExecutionResult<Result<(ResourceContext, ResourceContext), LoopResourceFailure>> {
+    let evaluated = if inherit_view_bindings {
+        super::functions::evaluate_loop_resource_context(
+            entry_state,
+            resource_specs,
+            assumptions,
+            budget,
+        )
+    } else {
+        evaluate_function_resource_context(entry_state, resource_specs, &[], assumptions, budget)
+    };
+    let declared = match evaluated? {
         Ok(declared) => declared,
         Err(error) => {
-            return Ok(Err(CLoopResourceFailure::Message(format!(
+            return Ok(Err(LoopResourceFailure::Evaluation(format!(
                 "loop declares a resource the enclosing function does not hold: {}",
                 super::api::contract_certification::describe_certification_runtime_error(&error)
             ))));
@@ -6565,7 +6196,7 @@ fn loop_declared_and_withheld_resources(
             .clone()
             .without_fact_incrementally(fact, assumptions)
         else {
-            return Ok(Err(CLoopResourceFailure::Unheld {
+            return Ok(Err(LoopResourceFailure::Unheld {
                 fact: fact.clone(),
                 state: entry_state.clone(),
             }));
@@ -6589,33 +6220,34 @@ fn loop_declared_and_withheld_resources(
 /// invariants to select its arm. Cost is each declared owner's own clauses.
 fn with_owner_read_authority_rederived(
     mut resources: ResourceContext,
-    declared: &[CResourceFact],
-    definitions: &[CCompositeResourceDefinition],
-    head: &CState,
+    declared: &[ResourceFact],
+    definitions: &[CompositeResourceDefinition],
+    head: &ExecutionState,
     assumptions: &PureFactContext,
+    binding_source: Option<&ExecutionState>,
 ) -> ResourceContext {
     for owner in declared.iter().filter(|fact| fact.is_own()) {
-        if matches!(owner.resource(), CResource::Instance(_)) {
+        if matches!(owner.resource(), Resource::Instance(_)) {
             continue;
         }
         let Some((occurrence, _)) = resources.unique_owned_occurrence_for_fact(owner) else {
             continue;
         };
         resources = resources.without_memory_views_supported_by_occurrence(occurrence);
-        let derived: Vec<CResourceFact> =
+        let derived: Vec<ResourceFact> =
             super::functions::expand_composite_resource_fact_with_children(
                 &ResourceContext::new_with_equalities(assumptions)
                     .unchecked_with_fact(owner.clone()),
                 owner,
                 definitions,
-                head.memory(),
+                Some(&head.program_point()),
                 assumptions,
             )
             .map(|(_, children, _)| {
                 children
                     .iter()
-                    .filter_map(CResourceFact::memory_own_range)
-                    .map(|range| CResourceFact::view_memory(range.clone()))
+                    .filter_map(ResourceFact::memory_own_range)
+                    .map(|range| ResourceFact::view_memory(range.clone()))
                     .collect()
             })
             .unwrap_or_default();
@@ -6627,12 +6259,22 @@ fn with_owner_read_authority_rederived(
         if views.is_empty() {
             continue;
         }
-        resources = resources.unchecked_with_supported_facts_from_occurrence_with_memory(
-            occurrence,
-            owner,
-            views,
-            head.memory(),
-        );
+        let (next, inserted) = resources
+            .unchecked_with_supported_facts_from_occurrence_with_memory_and_occurrences(
+                occurrence,
+                owner,
+                views,
+                head.memory(),
+            );
+        resources = match binding_source {
+            Some(source) => source.borrow_bindings().attach_to_inserted_views(
+                source.resources(),
+                next,
+                &inserted,
+                assumptions,
+            ),
+            None => next,
+        };
     }
     resources
 }
@@ -6644,16 +6286,28 @@ fn with_loop_frame_resources(
     mut body_resources: ResourceContext,
     withheld: &ResourceContext,
     allow_frame_views: bool,
-    top_state: &CState,
+    top_state: &ExecutionState,
     assumptions: &PureFactContext,
+    binding_source: &ExecutionState,
 ) -> ResourceContext {
-    for fact in withheld.facts() {
-        let allocation_owner = fact.is_own()
-            && matches!(fact.resource(),
-            CResource::Memory(range) if top_state.memory().requires_explicit_scalar_ownership(range.base()));
-        if !allocation_owner && !allow_frame_views {
-            continue;
-        }
+    let candidates: Box<dyn Iterator<Item = &ResourceFact> + '_> = if allow_frame_views {
+        Box::new(withheld.iter())
+    } else {
+        Box::new(
+            top_state
+                .memory()
+                .blocks
+                .scalar_blocks()
+                .flat_map(|block| withheld.owned_memory_facts_in_block(block)),
+        )
+    };
+    for fact in candidates {
+        crate::instrumentation::record_deterministic_work(1);
+        // The explicit-interface iterator already selects scalar owners.
+        let allocation_owner = !allow_frame_views
+            || (fact.is_own()
+                && matches!(fact.resource(),
+            Resource::Memory(range) if top_state.memory().requires_explicit_scalar_ownership(range.base())));
         let Some(viewed) = viewed_form_of_resource_fact(fact) else {
             continue;
         };
@@ -6667,23 +6321,30 @@ fn with_loop_frame_resources(
         };
         match body_resources
             .clone()
-            .try_compose_with_facts_delaying_normalization(std::iter::once(supplied), assumptions)
+            .install_established_partition(std::iter::once(supplied), assumptions)
         {
-            Ok(composed) => body_resources = composed,
+            Ok((composed, inserted)) => {
+                body_resources = binding_source.borrow_bindings().attach_to_inserted_views(
+                    binding_source.resources(),
+                    composed,
+                    &inserted,
+                    assumptions,
+                );
+            }
             Err(_) => continue,
         }
     }
-    body_resources.normalized(assumptions)
+    body_resources.normalized_without_discovery(assumptions)
 }
 
 fn loop_body_resource_context(
-    entry_state: &CState,
-    top_state: &CState,
-    resource_specs: &[CResourceSpec],
-    definitions: &[CCompositeResourceDefinition],
+    entry_state: &ExecutionState,
+    top_state: &ExecutionState,
+    resource_specs: &[ResourceSpec],
+    definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<(CState, Vec<CLoopResourceFailure>)> {
+) -> ExecutionResult<(ExecutionState, Vec<LoopResourceFailure>)> {
     if resource_specs.is_empty() {
         return Ok((top_state.clone(), Vec::new()));
     }
@@ -6692,6 +6353,7 @@ fn loop_body_resource_context(
         resource_specs,
         assumptions,
         budget,
+        true,
     )? {
         Ok(split) => split,
         Err(failure) => return Ok((top_state.clone(), vec![failure])),
@@ -6702,6 +6364,7 @@ fn loop_body_resource_context(
         !resource_specs.iter().any(resource_spec_is_view),
         top_state,
         assumptions,
+        entry_state,
     );
     body_resources = with_owner_read_authority_rederived(
         body_resources,
@@ -6709,61 +6372,48 @@ fn loop_body_resource_context(
         definitions,
         top_state,
         assumptions,
+        Some(entry_state),
     );
-    // Rebuilding a loop body context can allocate fresh resource occurrences.
-    // If one denotes an inherited stable view, carry its exact checked
-    // binding to the new occurrence instead of rediscovering it from the
-    // ambient ledger at a later call boundary.
-    let mut body_bindings = top_state.loan_view_bindings().clone();
-    for fact in body_resources.facts().iter().filter(|fact| fact.is_view()) {
-        let Some(binding) = entry_state
-            .resources()
-            .view_occurrences_for_fact(fact, assumptions)
-            .into_iter()
-            .find_map(|occurrence| entry_state.loan_view_bindings().get(&occurrence).cloned())
-        else {
-            continue;
-        };
-        if let Some(occurrence) = body_resources
-            .view_occurrences_for_fact(fact, assumptions)
-            .into_iter()
-            .find(|occurrence| body_bindings.get(occurrence).is_none())
-        {
-            body_bindings = body_bindings.with_inserted(occurrence, binding);
-        }
+    // Only bindings attached to newly produced views are listed here. The
+    // inherited map is shared, not scanned or reconstructed from contexts.
+    let mut body_bindings = top_state.borrow_bindings().clone();
+    let produced =
+        super::borrows::BorrowBindings::from_state(body_resources.borrow_dependency_state());
+    for (occurrence, binding) in produced.iter() {
+        body_bindings = body_bindings.with_inserted(*occurrence, binding.clone());
     }
     Ok((
         top_state
             .clone()
             .with_resource_context(body_resources)
-            .with_loan_view_bindings(body_bindings),
+            .with_borrow_bindings(body_bindings),
         Vec::new(),
     ))
 }
 
 /// Whether a declared loop resource asks only to read.
-fn resource_spec_is_view(spec: &CResourceSpec) -> bool {
+fn resource_spec_is_view(spec: &ResourceSpec) -> bool {
     spec.is_view()
 }
 
 /// One `owns name: resource(args);` loop binder: the name the header writes
 /// and the instance identity it binds.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CLoopBinder {
-    identity: Variable,
+pub struct LoopBinder {
+    identity: InstanceId,
     name: String,
     /// The declared resource the binder names. The back edge re-evaluates its
     /// arguments in the state the body reached (D5), so a body that advances
     /// its cursor hands the loop the instance at the new arguments.
-    spec: Option<CResourceSpec>,
+    spec: Option<ResourceSpec>,
 }
 
 /// The binders a loop's `owns name: resource(args);` clauses declare.
-pub(crate) fn c_loop_binders(resource_specs: &[CResourceSpec]) -> Vec<CLoopBinder> {
+pub(crate) fn loop_binders(resource_specs: &[ResourceSpec]) -> Vec<LoopBinder> {
     resource_specs
         .iter()
         .filter_map(|spec| {
-            Some(CLoopBinder {
+            Some(LoopBinder {
                 identity: spec.instance_identity()?,
                 name: spec.instance_binder().unwrap_or("<unnamed>").to_string(),
                 spec: Some(spec.clone()),
@@ -6785,16 +6435,16 @@ pub(crate) fn c_loop_binders(resource_specs: &[CResourceSpec]) -> Vec<CLoopBinde
 /// checks the arguments of those instances alone, so it costs the instances
 /// of one family rather than the surrounding context.
 fn rebind_loop_binder_instances(
-    state: &CState,
-    resource_specs: &[CResourceSpec],
+    state: &ExecutionState,
+    resource_specs: &[ResourceSpec],
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<Result<CState, String>> {
-    if !resource_specs.iter().any(CResourceSpec::is_instance) {
+) -> ExecutionResult<Result<ExecutionState, LoopResourceFailure>> {
+    if !resource_specs.iter().any(ResourceSpec::is_instance) {
         return Ok(Ok(state.clone()));
     }
     let mut state = state.clone();
-    let mut claimed: BTreeSet<Variable> = BTreeSet::new();
+    let mut claimed: BTreeSet<InstanceId> = BTreeSet::new();
     for spec in resource_specs {
         let Some(identity) = spec.instance_identity() else {
             continue;
@@ -6807,7 +6457,7 @@ fn rebind_loop_binder_instances(
         let inner = inner.with_resource_arguments(Vec::new());
         let (name, arguments) =
             match evaluate_function_resource_spec(&state, &inner, assumptions, budget)? {
-                Ok(CResourceFact::Own(CResource::Composite { name, arguments }, quantity))
+                Ok(ResourceFact::Own(Resource::Composite { name, arguments }, quantity))
                     if quantity.as_const() == Some(1) =>
                 {
                     (name, arguments)
@@ -6815,12 +6465,14 @@ fn rebind_loop_binder_instances(
                 Ok(_) => {
                     return Ok(Err(format!(
                         "loop binder `{binder}` requires one owned resource definition"
-                    )));
+                    )
+                    .into()));
                 }
                 Err(error) => {
                     return Ok(Err(format!(
                         "loop binder `{binder}` could not be evaluated here: {error}"
-                    )));
+                    )
+                    .into()));
                 }
             };
         let references =
@@ -6829,7 +6481,8 @@ fn rebind_loop_binder_instances(
                 Err(_) => {
                     return Ok(Err(format!(
                         "loop binder `{binder}` requires its declared resource arguments"
-                    )));
+                    )
+                    .into()));
                 }
             };
         state = match rebind_one_loop_binder_instance(
@@ -6854,17 +6507,17 @@ fn rebind_loop_binder_instances(
 /// find that resource again in whatever the body ended holding. Nothing here
 /// re-reads the loop's source clauses, so the same rule serves the kernel's
 /// own back edge and the surface `close_invariants` join.
-pub(crate) fn c_loop_state_with_loop_binders_rebound(
-    loop_head_state: &CState,
-    state: &CState,
-    binders: &[CLoopBinder],
+pub(crate) fn loop_state_with_loop_binders_rebound(
+    loop_head_state: &ExecutionState,
+    state: &ExecutionState,
+    binders: &[LoopBinder],
     assumptions: &PureFactContext,
-) -> Result<CState, String> {
+) -> Result<ExecutionState, String> {
     if binders.is_empty() {
         return Ok(state.clone());
     }
     let mut rebound = state.clone();
-    let mut claimed: BTreeSet<Variable> = BTreeSet::new();
+    let mut claimed: BTreeSet<InstanceId> = BTreeSet::new();
     for binder in binders {
         // D5: the back edge selects the instance the same way the head did,
         // with the clause's arguments re-evaluated in the current state. A
@@ -6908,7 +6561,8 @@ pub(crate) fn c_loop_state_with_loop_binders_rebound(
             (&name, &arguments, &references),
             &mut claimed,
             assumptions,
-        )?;
+        )
+        .map_err(|refusal| refusal.context())?;
     }
     Ok(rebound)
 }
@@ -6921,17 +6575,17 @@ pub(crate) fn c_loop_state_with_loop_binders_rebound(
 /// candidates come from the family's shape bucket, so the search costs the
 /// instances of that family rather than the whole resource context.
 fn rebind_one_loop_binder_instance(
-    state: &CState,
-    identity: Variable,
+    state: &ExecutionState,
+    identity: InstanceId,
     binder: &str,
     resource: (
         &str,
         &ResourceArguments,
         &[crate::kernel::ResourceReference],
     ),
-    claimed: &mut BTreeSet<Variable>,
+    claimed: &mut BTreeSet<InstanceId>,
     assumptions: &PureFactContext,
-) -> Result<CState, String> {
+) -> Result<ExecutionState, LoopResourceFailure> {
     let (name, arguments, references) = resource;
     let arguments_match = |instance: &ResourceInstance| {
         instance.resource_arguments() == references
@@ -6941,7 +6595,7 @@ fn rebind_one_loop_binder_instance(
                 .iter()
                 .zip(arguments.iter())
                 .all(|(held, declared)| {
-                    crate::kernel::resource_arguments_proven_equal(held, declared, assumptions)
+                    crate::kernel::resource_field_values_proven_equal(held, declared, assumptions)
                 })
     };
     let selected = if let Some(instance) = state
@@ -6963,20 +6617,28 @@ fn rebind_one_loop_binder_instance(
             .cloned()
             .collect::<Vec<_>>();
         let Some(selected) = candidates.pop() else {
-            return Err(format!(
+            return Err(LoopResourceFailure::Tactic(format!(
                 "loop binder `{binder}` has no owned `{name}` instance at its arguments here"
-            ));
+            )));
         };
         if !candidates.is_empty() {
-            return Err(format!(
-                "loop binder `{binder}` matches {} owned `{name}` instances at its arguments; a loop binder must name exactly one",
-                candidates.len() + 1
-            ));
+            let count = candidates.len() + 1;
+            let names = candidates
+                .iter()
+                .chain(std::iter::once(&selected))
+                .map(|instance| instance.source_name().map(|name| format!("`{name}`")))
+                .collect::<Option<Vec<_>>>();
+            let choices = names.map_or_else(String::new, |names| {
+                format!(" ({}). Use the intended enclosing binder", names.join(", "))
+            });
+            return Err(LoopResourceFailure::Tactic(format!(
+                "loop binder `{binder}` matches {count} owned `{name}` instances at its arguments; a loop binder must name exactly one{choices}"
+            )));
         }
         selected
     };
     claimed.insert(identity);
-    let held = CResourceFact::own(CResource::Instance(selected.clone()));
+    let held = ResourceFact::own(Resource::Instance(selected.clone()));
     let Some(rebound) = ResourceInstance::new_with_resource_arguments(
         identity,
         selected.name.clone(),
@@ -6984,10 +6646,12 @@ fn rebind_one_loop_binder_instance(
         selected.schema.clone(),
         selected.fields.clone(),
         selected.resource_arguments().to_vec(),
-    ) else {
+    )
+    .map(|rebound| rebound.with_source_name_of(&selected)) else {
         return Err(format!(
             "loop binder `{binder}` names an instance whose fields do not match its schema"
-        ));
+        )
+        .into());
     };
     // The matching step established the declared argument values on this exit.
     // Publish those values before joining exits, while their equality premises
@@ -6999,12 +6663,66 @@ fn rebind_one_loop_binder_instance(
         .clone()
         .without_fact_incrementally(&held, assumptions)
     else {
-        return Err(format!(
-            "loop binder `{binder}` could not take the instance it names"
-        ));
+        return Err(format!("loop binder `{binder}` could not take the instance it names").into());
     };
-    Ok(state.clone().with_resource_context(
-        resources.unchecked_with_fact(CResourceFact::own(CResource::Instance(rebound))),
+    let mut successor = state.clone();
+    let mut rebound = rebound;
+    if identity != selected.identity() {
+        use crate::kernel::model_fields::{
+            MintId, ModelFieldHolder, ModelMint, algebraic_value_variable, minted_field_origins,
+        };
+        let point = state.program_point_id();
+        let mut origins = minted_field_origins(
+            identity,
+            rebound
+                .schema()
+                .fields()
+                .iter()
+                .map(|(name, _)| name.as_str()),
+            rebound.fields().iter().map(algebraic_value_variable),
+            &ModelMint::LoopRebind,
+            point,
+            None,
+        );
+        // Preserve a value's original spelling if it already had one. The
+        // new binder also names fields exposed from a child by unfolding,
+        // whose variables may have had no registered model field.
+        origins.retain(|(variable, origin)| {
+            crate::instrumentation::record_deterministic_work(1);
+            if successor.model_field_origin(*variable).is_none() {
+                return true;
+            }
+            successor.record_moved_model_field(
+                *variable,
+                ModelFieldHolder {
+                    identity,
+                    field: origin.field.clone(),
+                    field_index: origin.field_index,
+                    owner: Some(std::sync::Arc::from(binder)),
+                },
+            );
+            false
+        });
+        if !origins.is_empty() {
+            let mint_id = Some(MintId::next());
+            for (_, origin) in &mut origins {
+                origin.mint_id = mint_id;
+            }
+            rebound = rebound.introduced(crate::kernel::InstanceIntroduction::at(
+                point,
+                &ModelMint::LoopRebind,
+                mint_id,
+            ));
+            successor.record_mint(mint_id, origins);
+        }
+        // The rebound binder also names an exact constructor stored in the
+        // selected instance. Its old fold binder can be out of scope here.
+        for (field_index, (field, _)) in rebound.schema().fields().iter().enumerate() {
+            successor.record_folded_constructor(&rebound, field_index, field);
+        }
+    }
+    Ok(successor.with_resource_context(
+        resources.unchecked_with_fact(ResourceFact::own(Resource::Instance(rebound))),
     ))
 }
 
@@ -7025,11 +6743,11 @@ fn rebind_one_loop_binder_instance(
 /// the selected arm's own children and the constructor's own fields; the
 /// surrounding resource context is never scanned.
 pub(crate) fn loop_structural_descent_failure(
-    loop_head_state: &CState,
-    back_edge_state: &CState,
-    binders: &[CLoopBinder],
+    loop_head_state: &ExecutionState,
+    back_edge_state: &ExecutionState,
+    binders: &[LoopBinder],
     measure: &str,
-    definitions: &[CCompositeResourceDefinition],
+    definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
 ) -> Option<String> {
     let Some(binder) = binders.iter().find(|binder| binder.name == measure) else {
@@ -7072,7 +6790,7 @@ pub(crate) fn structural_instance_descent_failure(
     label: &str,
     next_role: &str,
     head_role: &str,
-    definitions: &[CCompositeResourceDefinition],
+    definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
 ) -> Option<String> {
     let measure = label;
@@ -7091,7 +6809,9 @@ pub(crate) fn structural_instance_descent_failure(
             head.name
         ));
     };
-    let Some(AlgebraicValue::Algebraic(model)) = head.fields.get(body.field_index) else {
+    let Some(crate::kernel::ResourceFieldValue::Algebraic(model)) =
+        head.fields.get(body.field_index)
+    else {
         return Some(format!(
             "{measure} names an instance whose matched field is not algebraic"
         ));
@@ -7149,9 +6869,9 @@ pub(crate) fn structural_instance_descent_failure(
 /// variable with a term mentioning it cannot make this spin.
 fn structural_measure_reaches_instance(
     constructor: &AlgebraicTerm,
-    definition: &CCompositeResourceDefinition,
+    definition: &CompositeResourceDefinition,
     next: &ResourceInstance,
-    definitions: &[CCompositeResourceDefinition],
+    definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
     seen: &mut BTreeSet<Variable>,
 ) -> bool {
@@ -7181,8 +6901,8 @@ fn structural_measure_reaches_instance(
             .field_bindings
             .get(child_body.field_index)
             .and_then(|source| match source {
-                CResourceChildField::Constructor(index) => fields.get(*index),
-                CResourceChildField::Parent(_) => None,
+                ResourceChildField::Constructor(index) => fields.get(*index),
+                ResourceChildField::Parent(_) => None,
             })
         else {
             continue;
@@ -7190,7 +6910,7 @@ fn structural_measure_reaches_instance(
         let Some(held) = next.fields.get(child_body.field_index) else {
             continue;
         };
-        if crate::kernel::resource_arguments_proven_equal(held, submodel, assumptions) {
+        if crate::kernel::resource_field_values_proven_equal(held, submodel.into(), assumptions) {
             return true;
         }
         let AlgebraicValue::Algebraic(submodel) = submodel else {
@@ -7227,11 +6947,11 @@ fn structural_measure_reaches_instance(
 /// to change them; those changes are checked as invariant preservation, not as
 /// a change of ownership. The join therefore compares the binder's family and
 /// arguments and sets its model aside.
-pub(crate) fn c_loop_state_with_head_binder_models(
-    next_state: &CState,
-    head_state: &CState,
-    binders: &[CLoopBinder],
-) -> CState {
+pub(crate) fn loop_state_with_head_binder_models(
+    next_state: &ExecutionState,
+    head_state: &ExecutionState,
+    binders: &[LoopBinder],
+) -> ExecutionState {
     let mut state = next_state.clone();
     for binder in binders {
         let identity = binder.identity;
@@ -7251,17 +6971,18 @@ pub(crate) fn c_loop_state_with_head_binder_models(
             held.schema.clone(),
             head.fields.clone(),
             held.resource_arguments().to_vec(),
-        ) else {
+        )
+        .map(|compared| compared.with_source_name_of(&held)) else {
             continue;
         };
         let Some(resources) = state.resources().clone().without_fact_incrementally(
-            &CResourceFact::own(CResource::Instance(held)),
+            &ResourceFact::own(Resource::Instance(held)),
             &PureFactContext::new(),
         ) else {
             continue;
         };
         state = state.with_resource_context(
-            resources.unchecked_with_fact(CResourceFact::own(CResource::Instance(compared))),
+            resources.unchecked_with_fact(ResourceFact::own(Resource::Instance(compared))),
         );
     }
     state
@@ -7274,12 +6995,12 @@ pub(crate) fn c_loop_state_with_head_binder_models(
 /// carry at loop entry. This is the resource-field counterpart of havocking
 /// the locals the body writes.
 fn havoc_loop_binder_instance_fields(
-    state: &CState,
-    resource_specs: &[CResourceSpec],
+    state: &ExecutionState,
+    resource_specs: &[ResourceSpec],
     assumptions: &PureFactContext,
     variables: &mut KernelVariableGenerator,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<CState> {
+) -> ExecutionResult<ExecutionState> {
     let mut state = state.clone();
     for spec in resource_specs {
         let Some(identity) = spec.instance_identity() else {
@@ -7292,15 +7013,22 @@ fn havoc_loop_binder_instance_fields(
             Some((_, arguments)) => arguments,
             None => instance.arguments.clone(),
         };
-        let fields = crate::kernel::functions::fresh_resource_instance_fields(
+        // The loop head mints the model the body starts from, held at the
+        // head's point.
+        let site = crate::kernel::functions::ModelFieldMintSite {
+            identity,
+            minted_by: &crate::kernel::model_fields::ModelMint::LoopHead,
+            minted_at: state.program_point().id(),
+            mint_id: crate::kernel::model_fields::MintId::next(),
+        };
+        let (fields, origins) = crate::kernel::functions::fresh_resource_instance_fields(
             &instance.schema,
-            crate::kernel::functions::ModelFieldMintSite {
-                identity,
-                minted_by: &crate::kernel::model_fields::ModelMint::LoopHead,
-            },
+            site,
             variables,
             budget,
         )?;
+        let introduction = site.introduction();
+        let mint_id = Some(site.mint_id);
         let Some(havoced) = ResourceInstance::new_with_resource_arguments(
             identity,
             instance.name.clone(),
@@ -7308,10 +7036,11 @@ fn havoc_loop_binder_instance_fields(
             instance.schema.clone(),
             fields,
             instance.resource_arguments().to_vec(),
-        ) else {
+        )
+        .map(|havoced| havoced.with_source_name_of(&instance)) else {
             continue;
         };
-        let held = CResourceFact::own(CResource::Instance(instance));
+        let held = ResourceFact::own(Resource::Instance(instance));
         let Some(resources) = state
             .resources()
             .clone()
@@ -7319,9 +7048,10 @@ fn havoc_loop_binder_instance_fields(
         else {
             continue;
         };
-        state = state.with_resource_context(
-            resources.unchecked_with_fact(CResourceFact::own(CResource::Instance(havoced))),
-        );
+        state.record_mint(mint_id, origins);
+        state = state.with_resource_context(resources.unchecked_with_fact(ResourceFact::own(
+            Resource::Instance(havoced.introduced(introduction)),
+        )));
     }
     Ok(state)
 }
@@ -7332,8 +7062,8 @@ fn havoc_loop_binder_instance_fields(
 /// `None` means the clause could not be read here; the caller keeps whatever
 /// the instance already carries rather than inventing arguments.
 fn loop_binder_declared_arguments(
-    state: &CState,
-    spec: &CResourceSpec,
+    state: &ExecutionState,
+    spec: &ResourceSpec,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Option<(String, ResourceArguments)>> {
@@ -7345,7 +7075,7 @@ fn loop_binder_declared_arguments(
     let inner = inner.with_resource_arguments(Vec::new());
     Ok(
         match evaluate_function_resource_spec(state, &inner, assumptions, budget)? {
-            Ok(CResourceFact::Own(CResource::Composite { name, arguments }, quantity))
+            Ok(ResourceFact::Own(Resource::Composite { name, arguments }, quantity))
                 if quantity.as_const() == Some(1) =>
             {
                 Some((name, arguments))
@@ -7355,33 +7085,38 @@ fn loop_binder_declared_arguments(
     )
 }
 
-/// The read-only form of a resource the loop did not declare. Memory and
+/// The read-only form of a resource the loop did not declare. SymbolicMemory and
 /// composite resources have one; an exclusive token or instance does not, so
 /// the body simply does not hold it.
-fn viewed_form_of_resource_fact(fact: &CResourceFact) -> Option<CResourceFact> {
+fn viewed_form_of_resource_fact(fact: &ResourceFact) -> Option<ResourceFact> {
     match fact {
-        CResourceFact::View(_) => Some(fact.clone()),
-        CResourceFact::Own(resource @ (CResource::Memory(_) | CResource::Composite { .. }), _) => {
-            Some(CResourceFact::View(resource.clone()))
+        ResourceFact::Own(
+            Resource::Footprint(_) | Resource::Parameter(_) | Resource::Emp | Resource::Star(_),
+            _,
+        ) => None,
+        ResourceFact::View(_) => Some(fact.clone()),
+        ResourceFact::Own(resource @ (Resource::Memory(_) | Resource::Composite { .. }), _) => {
+            Some(ResourceFact::View(resource.clone()))
         }
-        CResourceFact::Own(
-            CResource::Token { .. }
-            | CResource::PopulationAuthority(_)
-            | CResource::Instance(_)
-            | CResource::MutexGuard(_)
-            | CResource::MutexLive(_)
-            | CResource::MutexUse(_)
-            | CResource::Publication(_)
-            | CResource::Iterated(_),
+        ResourceFact::Own(
+            Resource::Token { .. }
+            | Resource::PopulationAuthority(_)
+            | Resource::Instance(_)
+            | Resource::ConditionalMutexGuard(_)
+            | Resource::MutexGuard(_)
+            | Resource::MutexLive(_)
+            | Resource::MutexUse(_)
+            | Resource::Publication(_)
+            | Resource::Iterated(_),
             _,
         ) => None,
     }
 }
 
 pub(super) fn collect_loop_effect_check_obligations(
-    before_state: &CState,
-    after_state: &CState,
-    effect_checks: &[CLoopEffectCheck],
+    before_state: &ExecutionState,
+    after_state: &ExecutionState,
+    effect_checks: &[LoopEffectCheck],
     facts: &(impl ExecutionFactSource + ?Sized),
     path_obligations: &[ProofObligation],
     assumptions: &PureFactContext,
@@ -7392,21 +7127,26 @@ pub(super) fn collect_loop_effect_check_obligations(
     }
 
     let effective_assumptions = assumptions_with_path_context(assumptions, facts, path_obligations);
+    let recorded =
+        crate::kernel::RecordedWrites::between(before_state.path_link(), after_state.path_link());
     let mut writes = after_state
         .memory()
         .differing_cell_pointers(before_state.memory())
         .into_iter()
         .filter(is_loop_effect_relevant_pointer)
         .filter(|pointer| {
-            let has_disjoint_effect_summary = facts.fact_iter().any(|fact| {
-                matches!(
-                    fact.proposition(),
-                    Proposition::CMemoryEffectSummary { mutable_ranges, .. }
-                        if effective_assumptions
-                            .ranges_proven_disjoint_from_pointer(mutable_ranges, pointer)
-                )
+            // Only a cell every recorded write range misses can still hold
+            // its value; the memory walk below decides whether it does.
+            let has_disjoint_effect_summary = recorded.as_ref().is_some_and(|writes| {
+                !writes.ranges.is_empty()
+                    && writes.ranges.iter().all(|(range, _)| {
+                        effective_assumptions.ranges_proven_disjoint_from_pointer(
+                            std::slice::from_ref(range),
+                            pointer,
+                        )
+                    })
             });
-            // The cell is read at the kind it holds; a cell neither snapshot
+            // The cell is read at the kind it holds; a cell neither state
             // types stays a candidate.
             let Some(kind) = after_state
                 .memory()
@@ -7418,16 +7158,12 @@ pub(super) fn collect_loop_effect_check_obligations(
             };
             !has_disjoint_effect_summary
                 || !explicit_atomic_equality_from_memory_derivations(
-                    &Bitvector32Term::memory_read(
-                        before_state.memory().clone().into(),
-                        pointer.clone(),
-                        kind,
-                    ),
-                    &Bitvector32Term::memory_read(
-                        after_state.memory().clone().into(),
-                        pointer.clone(),
-                        kind,
-                    ),
+                    &before_state
+                        .program_point()
+                        .symbolic_scalar_read(pointer, kind),
+                    &after_state
+                        .program_point()
+                        .symbolic_scalar_read(pointer, kind),
                     &effective_assumptions,
                 )
         })
@@ -7437,62 +7173,40 @@ pub(super) fn collect_loop_effect_check_obligations(
                 .known_value(&pointer)
                 .or_else(|| before_state.memory().known_value(&pointer))
                 .map_or_else(
-                    crate::kernel::resource_tracker::widest_scalar_access_bytes,
-                    |value| value.byte_width(),
+                    || {
+                        crate::kernel::AccessExtent::Bytes(
+                            crate::kernel::resource_tracker::widest_scalar_access_bytes(),
+                        )
+                    },
+                    |value| crate::kernel::assumptions::access_extent_of_value(&value),
                 );
             (pointer, bytes)
         })
         .collect::<BTreeMap<_, _>>();
-    for (pointer, bytes) in facts
-        .fact_iter()
-        .filter_map(|fact| match fact.proposition() {
-            Proposition::CMemoryMutatesOnly { writes, .. } => Some(writes.as_slice()),
-            _ => None,
-        })
-        .flatten()
-    {
+    // The stores between the two states, as the memory history records them.
+    for (pointer, bytes) in recorded.iter().flat_map(|writes| writes.accesses.iter()) {
         writes
             .entry(pointer.clone())
             .and_modify(|known| *known = (*known).max(*bytes))
             .or_insert(*bytes);
     }
-    let effect_summary_ranges = facts
-        .fact_iter()
-        .filter_map(|fact| match fact.proposition() {
-            Proposition::CMemoryEffectSummary { mutable_ranges, .. } => {
-                Some(mutable_ranges.as_slice())
-            }
-            _ => None,
-        })
-        .flatten()
+    let effect_summary_ranges = recorded
+        .iter()
+        .flat_map(|writes| writes.ranges.iter().map(|(range, _)| range))
         .filter(|range| is_loop_effect_relevant_pointer(range.base()))
+        .cloned()
         .collect::<Vec<_>>();
 
     let mut obligations = Vec::new();
     for check in effect_checks {
         let mut segment_evaluation_failed = false;
         let segments = match check.effect() {
-            CLoopEffect::Immutable => Vec::new(),
-            CLoopEffect::Mutable(segments) => {
+            LoopEffect::Mutable(segments) => {
                 if let Some(validated) = check.validated_ranges() {
-                    validated
-                        .iter()
-                        .map(|range| EvaluatedMemorySegment {
-                            designation: range.designation.clone(),
-                            opaque_extent: range.opaque_extent.clone(),
-                            extent_known: range.carrier_extent_known,
-                            base: range.base.clone(),
-                            start: range.bound_terms().0.clone(),
-                            end: range.bound_terms().1.clone(),
-                            element_width: range.element_width,
-                            kind: range.kind(),
-                            formation_coverage: range.formation_coverage.clone(),
-                        })
-                        .collect()
+                    validated.to_vec()
                 } else if matches!(
                     check.origin(),
-                    CLoopEffectOrigin::InheritedResourceDerived
-                        | CLoopEffectOrigin::DeclaredResource
+                    LoopEffectOrigin::InheritedResourceDerived | LoopEffectOrigin::DeclaredResource
                 ) {
                     segment_evaluation_failed = true;
                     push_false_loop_effect_obligation(
@@ -7537,13 +7251,16 @@ pub(super) fn collect_loop_effect_check_obligations(
         }
 
         for (pointer, bytes) in &writes {
-            if !segments.iter().any(|segment| {
-                loop_effect_segment_contains_pointer(
-                    segment,
-                    pointer,
-                    *bytes,
-                    &effective_assumptions,
-                )
+            // A whole object of abstract size fits no byte-counted segment.
+            if !bytes.bytes().is_some_and(|bytes| {
+                segments.iter().any(|segment| {
+                    loop_effect_segment_contains_pointer(
+                        segment,
+                        pointer,
+                        bytes,
+                        &effective_assumptions,
+                    )
+                })
             }) {
                 push_false_loop_effect_obligation(
                     &mut obligations,
@@ -7585,11 +7302,11 @@ pub(super) fn collect_loop_effect_check_obligations(
 }
 
 pub(super) fn evaluate_loop_effect_segment(
-    state: &CState,
-    segment: &CMemorySegment,
+    state: &ExecutionState,
+    segment: &MemorySegment,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<Result<EvaluatedMemorySegment, ValueRefusal>> {
+) -> ExecutionResult<Result<MemoryRange, ValueRefusal>> {
     Ok(
         evaluate_loop_effect_segment_with_facts(state, segment, assumptions, budget)?.map(
             |(mut segment, facts)| {
@@ -7612,20 +7329,21 @@ pub(super) fn evaluate_loop_effect_segment(
 }
 
 pub(super) fn evaluate_loop_effect_segment_with_facts(
-    state: &CState,
-    segment: &CMemorySegment,
+    state: &ExecutionState,
+    segment: &MemorySegment,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<Result<(EvaluatedMemorySegment, ExecutionFacts), ValueRefusal>> {
+) -> ExecutionResult<Result<(MemoryRange, ExecutionFacts), ValueRefusal>> {
     let mut facts = Vec::new();
-    let mut evaluate = |expression: &CExpression, label: &str| {
+    let mut evaluate = |expression: &ProgramExpression, label: &str| {
         let local_assumptions = assumptions_with_path_context(assumptions, &facts, &[]);
-        let evaluated = evaluate_loop_effect_segment_value_with_facts(
+        let evaluated = evaluate_loop_effect_segment_value_retained_capturing(
             state,
             expression,
             &local_assumptions,
             label,
             budget,
+            None,
         )?;
         let (value, new_facts) = match evaluated {
             Ok(evaluated) => evaluated,
@@ -7638,94 +7356,62 @@ pub(super) fn evaluate_loop_effect_segment_with_facts(
         }
         Ok(Ok(value))
     };
-    let base = match evaluate(&segment.base, "segment base")? {
-        Ok(CValue::Pointer(pointer)) => pointer,
-        Ok(value) => {
-            return Ok(Err(ValueRefusal::from(format!(
-                "segment base evaluated to a {} value, not a pointer",
-                super::functions::c_type_spelling(value.c_type())
-            ))));
-        }
+    let base_value = match evaluate(&segment.base, "segment base")? {
+        Ok(value) => value,
         Err(message) => return Ok(Err(message)),
     };
-    let base_value = base;
-    let base = base_value.pointer().clone();
-    let start_value = evaluate(&segment.start, "segment start")?;
-    let end_value = evaluate(&segment.end, "segment end")?;
-    // A range with a 64-bit bound retains that bound's width.
-    // Evaluate each endpoint only once.
-    if let (Ok(start), Ok(end)) = (&start_value, &end_value)
-        && let Some((start, end)) = crate::kernel::wide_range_bounds(start, end)
-    {
-        let evaluated = EvaluatedMemorySegment {
-            designation: std::sync::Arc::new(base_value.designation().clone()),
-            opaque_extent: base_value.opaque_extent().cloned().map(std::sync::Arc::new),
-            extent_known: base_value.extent_is_known(),
+    let Some(base) = base_value.pointer() else {
+        return Ok(Err(ValueRefusal::from(format!(
+            "segment base evaluated to a {} value, not a pointer",
+            super::functions::program_type_spelling(base_value.program_type())
+        ))));
+    };
+    let start = evaluate(&segment.start, "segment start")?;
+    let end = evaluate(&segment.end, "segment end")?;
+    let evaluated = if let (Ok(start), Ok(end)) = (&start, &end)
+        && let Some(range) = MemoryRange::from_retained_bounds(
             base,
-            start,
-            end,
-            element_width: segment.element_width,
-            kind: RangeIndexKind::UInt64,
-            formation_coverage: Default::default(),
+            start.clone(),
+            end.clone(),
+            segment.element_width,
+        ) {
+        range
+    } else {
+        let narrow = |value: Result<ExecutionValue, ValueRefusal>, label: &str| {
+            let value = value?;
+            let ty = value.program_type();
+            value.narrow_range_index().ok_or_else(|| {
+                ValueRefusal::from(format!(
+                    "segment {label} evaluated to a {} value, not an int32",
+                    super::functions::program_type_spelling(ty)
+                ))
+            })
         };
-        let context = assumptions_with_path_context(assumptions, &facts, &[]);
-        if let Some(refusal) = segment_extent_refusal(&base_value, &evaluated, &context) {
-            return Ok(Err(refusal.into()));
-        }
-        return Ok(Ok((evaluated, facts.into())));
-    }
-    let start = match start_value {
-        Ok(CValue::Int32(value)) => value,
-        Ok(value) if crate::kernel::narrow_range_constant(&value).is_some() => {
-            crate::kernel::narrow_range_constant(&value).expect("checked above")
-        }
-        Ok(value) => {
-            return Ok(Err(ValueRefusal::from(format!(
-                "segment start evaluated to a {} value, not an int32",
-                super::functions::c_type_spelling(value.c_type())
-            ))));
-        }
-        Err(message) => return Ok(Err(message)),
-    };
-    let end = match end_value {
-        Ok(CValue::Int32(value)) => value,
-        Ok(value) if crate::kernel::narrow_range_constant(&value).is_some() => {
-            crate::kernel::narrow_range_constant(&value).expect("checked above")
-        }
-        Ok(value) => {
-            return Ok(Err(ValueRefusal::from(format!(
-                "segment end evaluated to a {} value, not an int32",
-                super::functions::c_type_spelling(value.c_type())
-            ))));
-        }
-        Err(message) => return Ok(Err(message)),
-    };
-    let element_width = segment.element_width;
-    let evaluated = EvaluatedMemorySegment {
-        designation: std::sync::Arc::new(base_value.designation().clone()),
-        opaque_extent: base_value.opaque_extent().cloned().map(std::sync::Arc::new),
-        extent_known: base_value.extent_is_known(),
-        base,
-        start,
-        end,
-        element_width,
-        kind: RangeIndexKind::Int32,
-        formation_coverage: Default::default(),
+        let start = match narrow(start, "start") {
+            Ok(value) => value,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        let end = match narrow(end, "end") {
+            Ok(value) => value,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        MemoryRange::from_retained_bounds(base, start, end, segment.element_width)
+            .expect("int32 segment bounds")
     };
     let context = assumptions_with_path_context(assumptions, &facts, &[]);
-    if let Some(refusal) = segment_extent_refusal(&base_value, &evaluated, &context) {
+    if let Some(refusal) = memory_range_bounds_refusal(base, &evaluated, &context) {
         return Ok(Err(refusal.into()));
     }
     Ok(Ok((evaluated, facts.into())))
 }
 
 pub(super) fn evaluate_loop_effect_segment_value(
-    state: &CState,
-    expression: &CExpression,
+    state: &ExecutionState,
+    expression: &ProgramExpression,
     assumptions: &PureFactContext,
     label: &str,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<Result<CValue, ValueRefusal>> {
+) -> ExecutionResult<Result<ProgramValue, ValueRefusal>> {
     Ok(evaluate_loop_effect_segment_value_with_facts(
         state,
         expression,
@@ -7779,12 +7465,12 @@ impl std::fmt::Display for ValueRefusal {
 }
 
 fn evaluate_loop_effect_segment_value_with_facts(
-    state: &CState,
-    expression: &CExpression,
+    state: &ExecutionState,
+    expression: &ProgramExpression,
     assumptions: &PureFactContext,
     label: &str,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<Result<(CValue, ExecutionFacts), ValueRefusal>> {
+) -> ExecutionResult<Result<(ProgramValue, ExecutionFacts), ValueRefusal>> {
     evaluate_loop_effect_segment_value_capturing(
         state,
         expression,
@@ -7796,13 +7482,13 @@ fn evaluate_loop_effect_segment_value_with_facts(
 }
 
 pub(super) fn evaluate_resource_argument_value(
-    state: &CState,
-    expression: &CExpression,
+    state: &ExecutionState,
+    expression: &ProgramExpression,
     assumptions: &PureFactContext,
     label: &str,
     budget: &mut ExecutionBudget,
-    diagnostic: &mut Option<CRuntimeError>,
-) -> ExecutionResult<Result<CValue, ValueRefusal>> {
+    diagnostic: &mut Option<RuntimeError>,
+) -> ExecutionResult<Result<ProgramValue, ValueRefusal>> {
     Ok(evaluate_loop_effect_segment_value_capturing(
         state,
         expression,
@@ -7814,19 +7500,82 @@ pub(super) fn evaluate_resource_argument_value(
     .map(|(value, _)| value))
 }
 
-fn evaluate_loop_effect_segment_value_capturing(
-    state: &CState,
-    expression: &CExpression,
+pub(super) fn evaluate_resource_argument_value_retained(
+    state: &ExecutionState,
+    expression: &ProgramExpression,
     assumptions: &PureFactContext,
     label: &str,
     budget: &mut ExecutionBudget,
-    diagnostic: Option<&mut Option<CRuntimeError>>,
-) -> ExecutionResult<Result<(CValue, ExecutionFacts), ValueRefusal>> {
+    diagnostic: &mut Option<RuntimeError>,
+) -> ExecutionResult<Result<ExecutionValue, ValueRefusal>> {
+    Ok(evaluate_loop_effect_segment_value_retained_capturing(
+        state,
+        expression,
+        assumptions,
+        label,
+        budget,
+        Some(diagnostic),
+    )?
+    .map(|(value, _)| value))
+}
+
+fn evaluate_loop_effect_segment_value_capturing(
+    state: &ExecutionState,
+    expression: &ProgramExpression,
+    assumptions: &PureFactContext,
+    label: &str,
+    budget: &mut ExecutionBudget,
+    diagnostic: Option<&mut Option<RuntimeError>>,
+) -> ExecutionResult<Result<(ProgramValue, ExecutionFacts), ValueRefusal>> {
+    Ok(evaluate_loop_effect_segment_value_retained_capturing(
+        state,
+        expression,
+        assumptions,
+        label,
+        budget,
+        diagnostic,
+    )?
+    .map(|(value, facts)| (value.into_native(), facts)))
+}
+
+pub(super) fn evaluate_loop_effect_segment_value_retained(
+    state: &ExecutionState,
+    expression: &ProgramExpression,
+    assumptions: &PureFactContext,
+    label: &str,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Result<ExecutionValue, ValueRefusal>> {
+    Ok(evaluate_loop_effect_segment_value_retained_capturing(
+        state,
+        expression,
+        assumptions,
+        label,
+        budget,
+        None,
+    )?
+    .map(|(value, _)| value))
+}
+
+fn evaluate_loop_effect_segment_value_retained_capturing(
+    state: &ExecutionState,
+    expression: &ProgramExpression,
+    assumptions: &PureFactContext,
+    label: &str,
+    budget: &mut ExecutionBudget,
+    diagnostic: Option<&mut Option<RuntimeError>>,
+) -> ExecutionResult<Result<(ExecutionValue, ExecutionFacts), ValueRefusal>> {
     // A contract's operand, such as a resource argument, is a specification:
-    // its reads are not C accesses.
+    // its reads are not C accesses, and facts must not replace pointer metadata.
+    // Use the same fact-stable evaluation as written proof propositions so a
+    // resource footprint and its explicit memory(...) spelling have one identity.
     let paths = {
-        let _specification = crate::kernel::eval::SpecificationAccessScope::enter();
-        evaluate_c_expression_paths(state, expression, assumptions, budget)?
+        let _specification = crate::kernel::eval::SpecificationReadScope::enter();
+        crate::kernel::eval::evaluate_expression_value_paths(
+            state,
+            expression,
+            assumptions,
+            budget,
+        )?
     };
     // An endpoint the facts do not keep defined splits into its defined value
     // and the undefined behavior beside it: name that behavior, which a
@@ -7834,7 +7583,7 @@ fn evaluate_loop_effect_segment_value_capturing(
     let undefined = paths
         .iter()
         .filter_map(|path| match &path.outcome {
-            CExpressionOutcome::UndefinedBehavior(undefined) => Some(undefined.description()),
+            ExpressionOutcome::UndefinedBehavior(undefined) => Some(undefined.description()),
             _ => None,
         })
         .collect::<BTreeSet<_>>();
@@ -7885,7 +7634,7 @@ fn evaluate_loop_effect_segment_value_capturing(
         ))));
     }
     match path.outcome {
-        CExpressionOutcome::Value(value) => {
+        ExpressionOutcome::Value(value) => {
             // Segment and contract arguments retain the value, not its temporary
             // fact stream. As for recursive child indices, carry only certified
             // typed-read definitions and cached observations into this context.
@@ -7894,22 +7643,22 @@ fn evaluate_loop_effect_segment_value_capturing(
             }
             Ok(Ok((value, path.facts)))
         }
-        CExpressionOutcome::UndefinedBehavior(CUndefinedBehavior::UninitializedRead) => {
+        ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::UninitializedRead) => {
             Ok(Err(ValueRefusal::from(format!(
                 "{label} could not establish that the memory location contains an initialized value"
             ))))
         }
-        CExpressionOutcome::UndefinedBehavior(undefined_behavior) => {
+        ExpressionOutcome::UndefinedBehavior(undefined_behavior) => {
             Ok(Err(ValueRefusal::from(format!(
                 "{label} produced undefined behavior: {}",
                 undefined_behavior.description()
             ))))
         }
-        CExpressionOutcome::RuntimeError(error) => {
-            if let CRuntimeError::MissingResource { resource } = &error {
+        ExpressionOutcome::RuntimeError(error) => {
+            if let RuntimeError::MissingResource { resource } = &error {
                 crate::kernel::functions::record_resource_dependency(*resource.clone());
                 if let Some(diagnostic) = diagnostic {
-                    *diagnostic = Some(CRuntimeError::ContractResourceDiagnostic {
+                    *diagnostic = Some(RuntimeError::ContractResourceDiagnostic {
                         reason: format!(
                             "{label} could not be evaluated: required access authority is unavailable"
                         ),
@@ -7928,8 +7677,8 @@ fn evaluate_loop_effect_segment_value_capturing(
 }
 
 pub(super) fn loop_effect_segment_contains_pointer(
-    segment: &EvaluatedMemorySegment,
-    pointer: &Pointer,
+    segment: &MemoryRange,
+    pointer: &Address,
     bytes: u32,
     assumptions: &PureFactContext,
 ) -> bool {
@@ -7938,46 +7687,58 @@ pub(super) fn loop_effect_segment_contains_pointer(
     if crate::kernel::primitives::is_unnamed_footprint_base(&segment.base) {
         return true;
     }
-    assumptions.pointer_access_in_memory_range(pointer, bytes, &segment.clone().into_range())
+    assumptions.pointer_access_in_memory_range(pointer, bytes, segment)
 }
 
 pub(super) fn loop_effect_segment_contains_range(
-    segment: &EvaluatedMemorySegment,
-    range: &CMemoryRange,
+    segment: &MemoryRange,
+    range: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> bool {
     if crate::kernel::primitives::is_unnamed_footprint_base(&segment.base) {
         return true;
     }
-    if range.wide_bounds().is_some() || segment.kind == RangeIndexKind::UInt64 {
-        return crate::kernel::primitives::wide_memory_range_covers(
-            &segment.clone().into_range(),
-            range,
-            assumptions,
-        );
+    if range.kind() == RangeIndexKind::UInt64 || segment.kind() == RangeIndexKind::UInt64 {
+        return crate::kernel::primitives::wide_memory_range_covers(segment, range, assumptions);
     }
     if range.element_width() != segment.element_width {
         return false;
     }
     let Some(base_index) = range
         .base()
-        .element_index_from_base_with_width(&segment.base, segment.element_width)
+        .shared_element_index_from_base_with_width(&segment.base, segment.element_width)
     else {
         return false;
     };
-    let range_start = Bitvector32Term::add(base_index.clone(), range.start().clone());
-    let range_end = Bitvector32Term::add(base_index, range.end().clone());
+    let range_start = crate::kernel::assumptions::index_binary(
+        MachineBinaryOp::Add,
+        base_index.operand_view(),
+        range.retained_bounds().0.operand_view(),
+    );
+    let range_end = crate::kernel::assumptions::index_binary(
+        MachineBinaryOp::Add,
+        base_index.operand_view(),
+        range.retained_bounds().1.operand_view(),
+    );
     condition_is_decided_true(
         assumptions,
-        &ConditionTerm::signed_less_equal(segment.start.clone(), range_start),
+        &crate::kernel::assumptions::index_comparison(
+            CompareRelation::LessEqual,
+            segment.retained_bounds().0.operand_view(),
+            range_start.operand_view(),
+        ),
     ) && condition_is_decided_true(
         assumptions,
-        &ConditionTerm::signed_less_equal(range_end, segment.end.clone()),
+        &crate::kernel::assumptions::index_comparison(
+            CompareRelation::LessEqual,
+            range_end.operand_view(),
+            segment.retained_bounds().1.operand_view(),
+        ),
     )
 }
 
-pub(super) fn is_loop_effect_relevant_pointer(pointer: &Pointer) -> bool {
-    !pointer.block.is_local_block() && !pointer.block.is_havoc_block()
+pub(super) fn is_loop_effect_relevant_pointer(pointer: &Address) -> bool {
+    !pointer.base.is_local_block() && !pointer.base.is_havoc_block()
 }
 
 /// A footprint range for a loop-effect refusal, without the kernel's
@@ -7985,8 +7746,8 @@ pub(super) fn is_loop_effect_relevant_pointer(pointer: &Pointer) -> bool {
 /// `Debug` of the pointer or of symbolic bounds is lowering state rather than
 /// anything the reader wrote. Constant bounds are the one part worth printing.
 fn describe_loop_footprint_range(
-    start: &Bitvector32Term,
-    end: &Bitvector32Term,
+    start: &OldMachineTerm,
+    end: &OldMachineTerm,
     element_width: u32,
 ) -> String {
     match (start.as_const(), end.as_const()) {
@@ -8000,7 +7761,7 @@ fn describe_loop_footprint_range(
 
 /// How many mutable segments the loop declared and could evaluate, for a
 /// loop-effect refusal.
-fn describe_loop_footprint_segments(segments: &[EvaluatedMemorySegment]) -> String {
+fn describe_loop_footprint_segments(segments: &[MemoryRange]) -> String {
     match segments.len() {
         0 => "the loop declares no mutable memory".to_string(),
         1 => "no part of its one mutable segment covers it".to_string(),
@@ -8008,7 +7769,7 @@ fn describe_loop_footprint_segments(segments: &[EvaluatedMemorySegment]) -> Stri
     }
 }
 
-pub(super) fn loop_effect_failure_context(check: &CLoopEffectCheck, message: String) -> String {
+pub(super) fn loop_effect_failure_context(check: &LoopEffectCheck, message: String) -> String {
     match check.context() {
         Some(context) => format!("{context}: {message}"),
         None => message,
@@ -8027,15 +7788,17 @@ pub(super) fn push_false_loop_effect_obligation(
 
 pub(super) fn false_equals_true_proposition() -> Proposition {
     Proposition::Equal(
-        Term::Condition(ConditionTerm::Constant(false)),
-        Term::Condition(ConditionTerm::Constant(true)),
+        Term::Condition(crate::kernel::StoredConditionTerm::constant(false)),
+        Term::Condition(crate::kernel::StoredConditionTerm::constant(true)),
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn assume_invariant_checks(
-    state: &CState,
-    loop_entry_state: &CState,
-    invariant_checks: &[CLoopInvariantCheck],
+    state: &ExecutionState,
+    loop_entry_state: &ExecutionState,
+    invariant_checks: &[LoopInvariantCheck],
+    iterations: &IntegerTerm,
     assumptions: &PureFactContext,
     prefix_facts: &(impl ExecutionFactSource + ?Sized),
     prefix_obligations: &[ProofObligation],
@@ -8045,6 +7808,7 @@ pub(super) fn assume_invariant_checks(
         state,
         loop_entry_state,
         invariant_checks,
+        iterations,
         assumptions,
         prefix_facts,
         prefix_obligations,
@@ -8078,27 +7842,40 @@ impl HeadInvariantRefusal {
 
 /// [`assume_invariant_checks`], also saying which declaration left the head
 /// with no context when that happens.
+#[allow(clippy::too_many_arguments)]
 fn assume_invariant_checks_explained(
-    state: &CState,
-    loop_entry_state: &CState,
-    invariant_checks: &[CLoopInvariantCheck],
+    state: &ExecutionState,
+    loop_entry_state: &ExecutionState,
+    invariant_checks: &[LoopInvariantCheck],
+    iterations: &IntegerTerm,
     assumptions: &PureFactContext,
     prefix_facts: &(impl ExecutionFactSource + ?Sized),
     prefix_obligations: &[ProofObligation],
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<(HeadContexts, Option<HeadInvariantRefusal>)> {
+    // The head assumes the invariants at its own pass count, a fresh `K`
+    // that is never negative.
+    let _iterations = crate::kernel::spec::LoopIterationsScope::enter(iterations.clone());
+    let mut head_facts = prefix_facts.persistent_facts();
+    head_facts.push(ExecutionPureFact::new(Proposition::condition_is(
+        crate::kernel::IntegerComparisonOperator::LessEqual.written(
+            IntegerTerm::constant(0.into()).into(),
+            iterations.clone().into(),
+        ),
+        true,
+    )));
     // Each lowering path forks this declaration history. Keep its prefix
     // persistent so a loop with many explicit invariants does not clone the
     // whole preceding clause vector at every declaration.
     let mut contexts = vec![(
-        prefix_facts.persistent_facts(),
+        head_facts,
         prefix_obligations.to_vec(),
         crate::kernel::proof::PersistentSequence::default(),
     )];
     for (declaration, check) in invariant_checks.iter().enumerate() {
         let mut next_contexts = Vec::new();
         let mut lowered_any = false;
-        let dropped_extent_before = budget.dropped_range_extent().is_some();
+        let dropped_span_before = budget.dropped_range_span().is_some();
         for (facts, obligations, invariant_propositions) in contexts {
             let effective_assumptions =
                 assumptions_with_path_context(assumptions, &facts, &obligations);
@@ -8111,7 +7888,7 @@ fn assume_invariant_checks_explained(
             )? {
                 lowered_any = true;
                 // Every side condition the lowering emits — a stated range's
-                // extent half, an int32 conversion's bounds, a count that
+                // span half, an int32 conversion's bounds, a count that
                 // must not overflow, a checked read's definedness — is
                 // invariant content: `collect_invariant_check_obligations`
                 // owes every obligation this lowering emits at entry and at
@@ -8134,9 +7911,9 @@ fn assume_invariant_checks_explained(
                     continue;
                 };
                 // A loop invariant is an explicit induction hypothesis at the
-                // fresh loop-top snapshot. Even when the entry assumptions can
+                // fresh loop-top state. Even when the entry assumptions can
                 // derive it, retain the lowered proposition itself: the facts
-                // used for that derivation may belong to an earlier snapshot
+                // used for that derivation may belong to an earlier state
                 // and are not a substitute for this loop's hypothesis after
                 // havoc.
                 let mut invariant_propositions = invariant_propositions.clone();
@@ -8176,10 +7953,10 @@ fn assume_invariant_checks_explained(
                 "assuming it contradicts the invariants before it and the facts the loop \
                  keeps"
                     .to_string()
-            } else if !dropped_extent_before && let Some(extent) = budget.dropped_range_extent() {
+            } else if !dropped_span_before && let Some(span) = budget.dropped_range_span() {
                 format!(
                     "it has no reading at the loop head: {}",
-                    dropped_range_extent_reason(extent)
+                    dropped_range_span_reason(span)
                 )
             } else {
                 "it has no reading at the loop head".to_string()
@@ -8199,7 +7976,7 @@ fn assume_invariant_checks_explained(
 
 /// What one evaluation path of a loop guard settled.
 #[derive(Clone, Debug)]
-pub(super) enum CConditionBranch {
+pub(super) enum ConditionBranch {
     /// The guard produced a value, and its truthiness is this.
     Decided(bool),
     /// The guard produced no value at all on this path: an operand the
@@ -8208,25 +7985,25 @@ pub(super) enum CConditionBranch {
     /// neither the iteration nor the exit, so it may never be dropped — the
     /// exit assumption would otherwise be the negation of the operands that
     /// happened to be evaluable, which is not the negation of the guard.
-    Undecided(CStatementOutcome),
+    Undecided(StatementOutcome),
 }
 
 /// One way a loop guard can leave a state, with the facts and obligations
 /// that path carries.
 #[derive(Clone, Debug)]
-pub(super) struct CConditionAssumption {
-    pub(super) branch: CConditionBranch,
+pub(super) struct ConditionAssumption {
+    pub(super) branch: ConditionBranch,
     pub(super) facts: ExecutionFacts,
     pub(super) obligations: Vec<ProofObligation>,
 }
 
-impl CConditionAssumption {
+impl ConditionAssumption {
     /// The statement outcome an undecided guard must be reported as, or
     /// `None` when the guard decided this path.
-    pub(super) fn undecided_outcome(&self) -> Option<&CStatementOutcome> {
+    pub(super) fn undecided_outcome(&self) -> Option<&StatementOutcome> {
         match &self.branch {
-            CConditionBranch::Decided(_) => None,
-            CConditionBranch::Undecided(outcome) => Some(outcome),
+            ConditionBranch::Decided(_) => None,
+            ConditionBranch::Undecided(outcome) => Some(outcome),
         }
     }
 }
@@ -8243,14 +8020,14 @@ impl CConditionAssumption {
 /// `parent->rb_right`, and the second conjunct reads it. Any other guard is
 /// evaluated whole. Either way the guard is evaluated once.
 pub(super) fn assume_condition_branches(
-    state: &CState,
-    condition: &CExpression,
-    definitions: &[CCompositeResourceDefinition],
+    state: &ExecutionState,
+    condition: &ProgramExpression,
+    definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
     prefix_facts: &(impl ExecutionFactSource + ?Sized),
     prefix_obligations: &[ProofObligation],
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<Vec<CConditionAssumption>> {
+) -> ExecutionResult<Vec<ConditionAssumption>> {
     let mut conjuncts = Vec::new();
     if !definitions.is_empty() {
         guard_conjuncts(condition, &mut conjuncts);
@@ -8280,9 +8057,12 @@ pub(super) fn assume_condition_branches(
 ///
 /// `a && b && c` is one guard with three exit paths and three reading
 /// positions; anything else is one conjunct, evaluated exactly as it is.
-fn guard_conjuncts<'a>(condition: &'a CExpression, conjuncts: &mut Vec<&'a CExpression>) {
+fn guard_conjuncts<'a>(
+    condition: &'a ProgramExpression,
+    conjuncts: &mut Vec<&'a ProgramExpression>,
+) {
     match condition {
-        CExpression::And(left, right) => {
+        ProgramExpression::And(left, right) => {
             guard_conjuncts(left, conjuncts);
             guard_conjuncts(right, conjuncts);
         }
@@ -8305,14 +8085,14 @@ fn guard_conjuncts<'a>(condition: &'a CExpression, conjuncts: &mut Vec<&'a CExpr
 /// publication per conjunct: the arms of the instances held, evaluated once
 /// each. No conjunct is revisited and no prefix is searched over.
 fn assume_guard_conjunct_branches(
-    state: &CState,
-    conjuncts: &[&CExpression],
-    definitions: &[CCompositeResourceDefinition],
+    state: &ExecutionState,
+    conjuncts: &[&ProgramExpression],
+    definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
     prefix_facts: &(impl ExecutionFactSource + ?Sized),
     prefix_obligations: &[ProofObligation],
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<Vec<CConditionAssumption>> {
+) -> ExecutionResult<Vec<ConditionAssumption>> {
     let mut branches = Vec::new();
     let mut live = vec![(prefix_facts.persistent_facts(), prefix_obligations.to_vec())];
     for (index, conjunct) in conjuncts.iter().enumerate() {
@@ -8332,7 +8112,7 @@ fn assume_guard_conjunct_branches(
                 match assumption.branch {
                     // A true conjunct that is not the last decides nothing on
                     // its own; it is the premise the next one is read under.
-                    CConditionBranch::Decided(true) if !is_last => {
+                    ConditionBranch::Decided(true) if !is_last => {
                         next.push((assumption.facts, assumption.obligations));
                     }
                     _ => branches.push(assumption),
@@ -8355,12 +8135,12 @@ fn assume_guard_conjunct_branches(
 /// untouched; only read authority is published, and only for a cell every
 /// possible arm owns.
 fn with_guard_prefix_arm_views(
-    state: &CState,
-    definitions: &[CCompositeResourceDefinition],
+    state: &ExecutionState,
+    definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
     facts: &(impl ExecutionFactSource + ?Sized),
     obligations: &[ProofObligation],
-) -> CState {
+) -> ExecutionState {
     let prefix_assumptions = assumptions_with_path_context(assumptions, facts, obligations);
     let views = crate::kernel::publish_instance_arms(
         state.resources(),
@@ -8372,27 +8152,25 @@ fn with_guard_prefix_arm_views(
     if views.is_empty() {
         return state.clone();
     }
-    state
-        .clone()
-        .with_resource_context(state.resources().clone().unchecked_with_facts(views))
+    with_arm_views_preserving_support(state, views)
 }
 
 /// One evaluation of a whole guard at one state.
 fn assume_condition_branches_at_state(
-    state: &CState,
-    condition: &CExpression,
+    state: &ExecutionState,
+    condition: &ProgramExpression,
     assumptions: &PureFactContext,
     prefix_facts: &(impl ExecutionFactSource + ?Sized),
     prefix_obligations: &[ProofObligation],
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<Vec<CConditionAssumption>> {
+) -> ExecutionResult<Vec<ConditionAssumption>> {
     let effective_assumptions =
         assumptions_with_path_context(assumptions, prefix_facts, prefix_obligations);
     let mut contexts = Vec::new();
     for condition_path in
-        evaluate_c_condition_paths(state, condition, &effective_assumptions, budget)?
+        evaluate_retained_condition_paths(state, condition, &effective_assumptions, budget)?
     {
-        if matches!(condition_path.outcome, CExpressionOutcome::Value(_))
+        if matches!(condition_path.outcome, ExpressionOutcome::Value(_))
             && condition_path_is_ruled_out(&condition_path.facts, &effective_assumptions)
         {
             continue;
@@ -8407,13 +8185,13 @@ fn assume_condition_branches_at_state(
             continue;
         };
         let value = match condition_path.outcome {
-            CExpressionOutcome::Value(value) => value,
+            ExpressionOutcome::Value(value) => value,
             // The guard itself did not run to a value here. Keep the path and
             // name its outcome; every caller reports it rather than choosing
             // an arm for it.
-            CExpressionOutcome::UndefinedBehavior(undefined_behavior) => {
-                contexts.push(CConditionAssumption {
-                    branch: CConditionBranch::Undecided(CStatementOutcome::UndefinedBehavior(
+            ExpressionOutcome::UndefinedBehavior(undefined_behavior) => {
+                contexts.push(ConditionAssumption {
+                    branch: ConditionBranch::Undecided(StatementOutcome::UndefinedBehavior(
                         undefined_behavior,
                     )),
                     facts,
@@ -8421,18 +8199,20 @@ fn assume_condition_branches_at_state(
                 });
                 continue;
             }
-            CExpressionOutcome::RuntimeError(error) => {
-                contexts.push(CConditionAssumption {
-                    branch: CConditionBranch::Undecided(CStatementOutcome::RuntimeError(error)),
+            ExpressionOutcome::RuntimeError(error) => {
+                contexts.push(ConditionAssumption {
+                    branch: ConditionBranch::Undecided(StatementOutcome::RuntimeError(error)),
                     facts,
                     obligations,
                 });
                 continue;
             }
         };
-        for truthiness_path in c_truthiness_paths(value, facts, obligations, assumptions) {
-            contexts.push(CConditionAssumption {
-                branch: CConditionBranch::Decided(truthiness_path.is_true),
+        for truthiness_path in
+            retained_program_truthiness_paths(value, facts, obligations, assumptions)
+        {
+            contexts.push(ConditionAssumption {
+                branch: ConditionBranch::Decided(truthiness_path.is_true),
                 facts: truthiness_path.facts,
                 obligations: truthiness_path.obligations,
             });
@@ -8441,44 +8221,60 @@ fn assume_condition_branches_at_state(
     Ok(contexts)
 }
 
-/// The guard paths that select `desired_truthiness`, together with every path
-/// the guard did not decide. An undecided path belongs to both requests: it
-/// rules out neither the iteration nor the exit.
-pub(super) fn assume_condition_truthiness(
-    state: &CState,
-    condition: &CExpression,
-    definitions: &[CCompositeResourceDefinition],
+/// A checked entry guard can preselect a preservation context. Otherwise
+/// execution starts in the test/body phase itself, without a synthetic guard.
+pub(super) fn assume_loop_entry_branches(
+    state: &ExecutionState,
+    condition: Option<&ProgramExpression>,
+    definitions: &[CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+    prefix_facts: &(impl ExecutionFactSource + ?Sized),
+    prefix_obligations: &[ProofObligation],
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Vec<ConditionAssumption>> {
+    match condition {
+        Some(condition) => assume_condition_branches(
+            state,
+            condition,
+            definitions,
+            assumptions,
+            prefix_facts,
+            prefix_obligations,
+            budget,
+        ),
+        None => Ok(vec![ConditionAssumption {
+            branch: ConditionBranch::Decided(true),
+            facts: prefix_facts.persistent_facts(),
+            obligations: prefix_obligations.to_vec(),
+        }]),
+    }
+}
+
+pub(super) fn assume_loop_entry_truthiness(
+    state: &ExecutionState,
+    condition: Option<&ProgramExpression>,
+    definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
     prefix_facts: &(impl ExecutionFactSource + ?Sized),
     prefix_obligations: &[ProofObligation],
     desired_truthiness: bool,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<Vec<CConditionAssumption>> {
-    Ok(assume_condition_branches(
-        state,
-        condition,
-        definitions,
-        assumptions,
-        prefix_facts,
-        prefix_obligations,
-        budget,
-    )?
-    .into_iter()
-    .filter(|assumption| !matches!(assumption.branch, CConditionBranch::Decided(is_true) if is_true != desired_truthiness))
-    .collect())
+) -> ExecutionResult<Vec<ConditionAssumption>> {
+    Ok(assume_loop_entry_branches(state, condition, definitions, assumptions, prefix_facts, prefix_obligations, budget)?
+        .into_iter().filter(|entry| !matches!(entry.branch, ConditionBranch::Decided(value) if value != desired_truthiness)).collect())
 }
 
 /// Names an undecided loop guard for a refusal context, without dumping the
 /// guard's internal representation.
-pub(super) fn undecided_loop_guard_context(outcome: &CStatementOutcome) -> String {
+pub(super) fn undecided_loop_guard_context(outcome: &StatementOutcome) -> String {
     let reason = match outcome {
-        CStatementOutcome::UndefinedBehavior(undefined_behavior) => {
+        StatementOutcome::UndefinedBehavior(undefined_behavior) => {
             format!(
                 "it reaches undefined behavior ({})",
                 undefined_behavior.description()
             )
         }
-        CStatementOutcome::RuntimeError(error) => {
+        StatementOutcome::RuntimeError(error) => {
             crate::kernel::api::describe_certification_runtime_error(error)
         }
         _ => "it produced no value".to_string(),
@@ -8487,77 +8283,48 @@ pub(super) fn undecided_loop_guard_context(outcome: &CStatementOutcome) -> Strin
 }
 
 pub(super) fn havoc_loop_modified_locals(
-    state: &CState,
-    body: &CStatement,
+    state: &ExecutionState,
+    body: &ProgramStatement,
+    escaped: &BTreeSet<BindingName>,
     variables: &mut KernelVariableGenerator,
     budget: &mut ExecutionBudget,
-    mutable_ranges: Option<&[CMemoryRange]>,
-) -> ExecutionResult<CState> {
-    let mut state = state.clone();
+    mutable_ranges: Option<&[MemoryRange]>,
+    kept_by_function: Option<CallKeptRanges>,
+) -> ExecutionResult<ExecutionState> {
     let mut names = BTreeSet::new();
     collect_loop_modified_locals(body, &mut names);
-    let may_write_memory = statement_may_write_memory(&state, body);
+    let may_write_memory = statement_may_write_memory(state, body);
     if may_write_memory {
         // A local whose address escapes can be written by the loop body
         // through a pointer without ever being assigned by name, so treat it
         // as loop-modified too (otherwise its stale value survives the havoc).
-        names.extend(address_escaped_scalar_locals(&state, body));
+        names.extend(escaped.iter().cloned());
     }
-    for name in names {
-        let Some(binding) = state.locals.binding(&name) else {
-            continue;
-        };
-        let c_type = match binding {
-            CLocalBinding::Object { c_type, .. } => *c_type,
-            CLocalBinding::GlobalObject { .. } => {
-                // File-scope globals and function-local statics are
-                // represented only by memory. The memory havoc below
-                // refreshes their modified slots; there is no local value to
-                // resynchronize here.
-                continue;
-            }
-            CLocalBinding::UninitializedObject { .. }
-            | CLocalBinding::ArrayObject { .. }
-            | CLocalBinding::AggregateObject { .. } => continue,
-        };
-        let Some(value) = fresh_loop_local_value(c_type, variables, budget)? else {
-            continue;
-        };
-        // A pointer local keeps the subobject it designates across the
-        // abstract iteration; the back edge checks that the body returns
-        // it to the same one (`c_loop_state_components_match_at_back_edge`).
-        let value = with_retained_extent(value, state.locals.get(&name));
-        let value = with_retained_object_class(value, state.locals.get(&name));
-        sync_stack_local(&mut state, &name, &value);
-        state.locals.set_typed(name, value, c_type);
-    }
-    if may_write_memory {
-        // Keep only scalar stack local cells (havoced above and re-synced via
-        // sync_stack_local); every other concrete cell could have been
+    let locals = head_locals::LoopHeadLocals::new(state, names, variables, budget)?;
+    let mut state = locals.prepare();
+    let memory = if may_write_memory {
+        // Keep only scalar stack local cells (constructed above); every other
+        // concrete cell could have been
         // overwritten by the loop body through a pointer. Address-escaped
         // locals were havoced above, so their preserved cells now hold fresh
         // symbolic values rather than stale ones.
-        let preserved_blocks: BTreeSet<PointerBlock> = state
-            .locals
-            .bindings
-            .keys()
-            .filter(|name| state.locals.get(name).is_some())
-            .filter_map(|name| state.locals.slot(name).map(|slot| slot.block.clone()))
-            .collect();
-        // Cells under an active stable-view loan are stable across the loop
-        // by the loan itself; erasing them would only lose loan-supported
+        // Cells under an active stable-view borrow are stable across the loop
+        // by the borrow itself; erasing them would only lose borrow-supported
         // framing, never authority.
-        let havoced_memory = state
-            .memory
+        state
+            .memory()
             .clone()
-            .with_loop_memory_havoc_preserving_loans(
+            .with_loop_memory_havoc_preserving_locals(
                 variables.next_in(budget)?,
-                &preserved_blocks,
+                &state.locals,
                 mutable_ranges,
-                state.loan_ledger(),
-            );
-        state.set_memory(havoced_memory);
-    }
+                state.borrow_ledger(),
+                kept_by_function,
+            )
+    } else {
+        state.memory().clone()
+    };
+    state.set_loop_head_memory(memory);
     Ok(state)
 }
 
@@ -8569,7 +8336,7 @@ pub(super) fn havoc_loop_modified_locals(
 /// `None` means the footprint itself is unknown: some owned fact names memory
 /// this level cannot enumerate -- a folded composite, an instance, or a token
 /// -- and the caller must keep failing closed rather than guess a smaller set.
-fn checked_owned_entry_footprint(resources: &ResourceContext) -> Option<Vec<CMemoryRange>> {
+fn checked_owned_entry_footprint(resources: &ResourceContext) -> Option<Vec<MemoryRange>> {
     resources
         .facts()
         .iter()
@@ -8578,81 +8345,94 @@ fn checked_owned_entry_footprint(resources: &ResourceContext) -> Option<Vec<CMem
         .collect()
 }
 
-/// Check the write set that the loop-head abstraction is about to erase
-/// against the active stable-view footprint.  An unknown write set is a
-/// barrier: silently turning it into a fresh snapshot would discard the only
-/// evidence that a loan protects its bytes.
-fn validate_loop_havoc_stable_loans(
-    ledger: &super::loans::LoanLedger,
-    mutable_ranges: Option<&[CMemoryRange]>,
-    assumptions: &PureFactContext,
-) -> Result<(), String> {
-    let Some(ranges) = mutable_ranges else {
-        if ledger.has_active_memory_loans() {
-            return Err(
-                "loop memory havoc has no checked write set while a stable-view loan is active"
-                    .to_string(),
-            );
-        }
-        return Ok(());
+/// Retain separation from the entry ledger for each checked write range.
+fn loop_head_borrow_requirements(
+    ledger: &super::borrows::BorrowLedger,
+    ranges: Option<&[MemoryRange]>,
+) -> Result<Vec<ProofObligation>, &'static str> {
+    let Some(ranges) =
+        ranges.filter(|ranges| ranges.iter().all(|range| !range.is_unnamed_footprint()))
+    else {
+        return Err(
+            "loop memory havoc has no checked write set while a stable-view borrow is active",
+        );
     };
-    for range in ranges {
-        if let Err(error) = ledger.permits_memory_access_with_assumptions(range, assumptions) {
-            return Err(format!(
-                "loop memory havoc overlaps an active stable-view loan: {error}"
-            ));
-        }
-    }
-    Ok(())
+    Ok(ranges
+        .iter()
+        .filter_map(|range| loop_borrow_separation(ledger, range, "loop head write separation"))
+        .collect())
 }
 
-pub(super) fn statement_may_write_memory(state: &CState, statement: &CStatement) -> bool {
+fn loop_borrow_separation(
+    ledger: &super::borrows::BorrowLedger,
+    range: &MemoryRange,
+    context: &'static str,
+) -> Option<ProofObligation> {
+    ledger.memory_access_requirement(range).map(|requirement| {
+        ProofObligation::verification_condition(requirement)
+            .with_statement_entry_required(true)
+            .with_context(context)
+    })
+}
+
+pub(super) fn statement_may_write_memory(
+    state: &ExecutionState,
+    statement: &ProgramStatement,
+) -> bool {
     match statement {
-        CStatement::ScalarReferenceScope(scope) => !scope.cleared_locals().is_empty(),
-        CStatement::Skip
-        | CStatement::EndScalarReference(_)
-        | CStatement::Break
-        | CStatement::Continue
-        | CStatement::Goto { .. }
-        | CStatement::Declare {
+        ProgramStatement::ThrowOpaque(_)
+        | ProgramStatement::CreateClosure { .. }
+        | ProgramStatement::BuiltinConstantP { .. }
+        | ProgramStatement::Skip
+        | ProgramStatement::Break
+        | ProgramStatement::Continue
+        | ProgramStatement::Goto { .. }
+        | ProgramStatement::Declare {
             zero_fill: None,
             initializer: None,
             ..
         }
-        | CStatement::DeclareAggregate { .. }
-        | CStatement::Assert { .. }
-        | CStatement::Throw(_)
-        | CStatement::Return(_) => false,
+        | ProgramStatement::DeclareAggregate { .. }
+        | ProgramStatement::Assert { .. }
+        | ProgramStatement::StepValue { .. }
+        | ProgramStatement::LoopTest { .. }
+        | ProgramStatement::Throw(_)
+        | ProgramStatement::Return(_) => false,
         // A zero-filled declaration stores into the object it declares, as
         // the element stores it stands for did.
-        CStatement::Declare {
+        ProgramStatement::Declare {
             zero_fill: Some(_), ..
         }
-        | CStatement::Declare {
+        | ProgramStatement::Declare {
             initializer: Some(_),
             ..
         } => true,
-        CStatement::Assign { name, .. } => state.locals.is_global_object(name),
-        CStatement::CallAssign { .. }
-        | CStatement::Call { .. }
-        | CStatement::HeapAllocate { .. }
-        | CStatement::HeapFree { .. }
-        | CStatement::EndAutomaticLifetimes { .. }
-        | CStatement::Store { .. }
-        | CStatement::TypedStore { .. }
-        | CStatement::CopyAggregate { .. }
-        | CStatement::InitializeScalarArray { .. }
-        | CStatement::Update { .. } => true,
-        CStatement::Seq(statements) => statements
+        ProgramStatement::Assign { name, .. } => state.locals.is_global_object(name),
+        ProgramStatement::CallConstruct { .. }
+        | ProgramStatement::Call { .. }
+        | ProgramStatement::CallResult { .. }
+        | ProgramStatement::HeapAllocate { .. }
+        | ProgramStatement::HeapFree { .. }
+        | ProgramStatement::EndAutomaticLifetimes { .. }
+        | ProgramStatement::Store { .. }
+        | ProgramStatement::TypedStore { .. }
+        | ProgramStatement::CopyAggregate { .. }
+        | ProgramStatement::InitializeScalarArray { .. }
+        | ProgramStatement::Update { .. } => true,
+        ProgramStatement::Seq(statements) => statements
             .iter()
             .any(|statement| statement_may_write_memory(state, statement)),
-        CStatement::TryCatchInt32 {
+        ProgramStatement::TryCatchInt32 {
             try_body, handler, ..
+        }
+        | ProgramStatement::UnwindCleanup {
+            body: try_body,
+            cleanup: handler,
         } => {
             statement_may_write_memory(state, try_body)
                 || statement_may_write_memory(state, handler)
         }
-        CStatement::If {
+        ProgramStatement::If {
             then_branch,
             else_branch,
             ..
@@ -8660,9 +8440,23 @@ pub(super) fn statement_may_write_memory(state: &CState, statement: &CStatement)
             statement_may_write_memory(state, then_branch)
                 || statement_may_write_memory(state, else_branch)
         }
-        CStatement::ForStep { step, .. } => statement_may_write_memory(state, step),
-        CStatement::While { body, .. } => statement_may_write_memory(state, body),
-        CStatement::Switch { cases, .. } => cases
+
+        ProgramStatement::Loop {
+            test: loop_test,
+            update,
+            body,
+            ..
+        } => {
+            let test = loop_test.source_region();
+            statement_may_write_memory(state, body)
+                || test
+                    .as_ref()
+                    .is_some_and(|test| statement_may_write_memory(state, &test.statement))
+                || update
+                    .as_ref()
+                    .is_some_and(|update| statement_may_write_memory(state, update))
+        }
+        ProgramStatement::Switch { cases, .. } => cases
             .iter()
             .any(|case| statement_may_write_memory(state, &case.body)),
     }
@@ -8671,57 +8465,63 @@ pub(super) fn statement_may_write_memory(state: &CState, statement: &CStatement)
 #[cfg(test)]
 mod v10_tests;
 
-pub(super) fn collect_loop_modified_locals(statement: &CStatement, names: &mut BTreeSet<String>) {
+pub(super) fn collect_loop_modified_locals(
+    statement: &ProgramStatement,
+    names: &mut BTreeSet<BindingName>,
+) {
     match statement {
-        CStatement::ScalarReferenceScope(scope) => {
-            names.extend(scope.cleared_locals().iter().map(|(name, _)| name.clone()))
-        }
-        CStatement::EndAutomaticLifetimes { names: retired } => {
+        ProgramStatement::EndAutomaticLifetimes { names: retired, .. } => {
             names.extend(retired.iter().cloned())
         }
-        CStatement::Skip
-        | CStatement::EndScalarReference(_)
-        | CStatement::Break
-        | CStatement::Continue
-        | CStatement::Goto { .. }
-        | CStatement::Declare {
+        ProgramStatement::ThrowOpaque(_)
+        | ProgramStatement::CreateClosure { .. }
+        | ProgramStatement::BuiltinConstantP { .. }
+        | ProgramStatement::Skip
+        | ProgramStatement::Break
+        | ProgramStatement::Continue
+        | ProgramStatement::Goto { .. }
+        | ProgramStatement::Declare {
             initializer: None, ..
         }
-        | CStatement::DeclareAggregate { .. }
-        | CStatement::Assert { .. }
-        | CStatement::Throw(_)
-        | CStatement::Return(_)
-        | CStatement::Store { .. }
-        | CStatement::TypedStore { .. }
-        | CStatement::CopyAggregate { .. }
-        | CStatement::InitializeScalarArray { .. } => {}
-        CStatement::Update { target, .. } => {
-            if let CExpression::Variable(name) = target {
+        | ProgramStatement::DeclareAggregate { .. }
+        | ProgramStatement::Assert { .. }
+        | ProgramStatement::StepValue { .. }
+        | ProgramStatement::LoopTest { .. }
+        | ProgramStatement::Throw(_)
+        | ProgramStatement::Return(_)
+        | ProgramStatement::Store { .. }
+        | ProgramStatement::TypedStore { .. }
+        | ProgramStatement::CopyAggregate { .. }
+        | ProgramStatement::InitializeScalarArray { .. } => {}
+        ProgramStatement::Update { target, .. } => {
+            if let ProgramExpression::Variable(name) = target {
                 names.insert(name.clone());
             }
         }
-        CStatement::Declare {
+        ProgramStatement::Declare {
             name,
             initializer: Some(_),
             ..
+        } => {
+            names.insert(name.binding().clone());
         }
-        | CStatement::Assign { name, .. } => {
+        ProgramStatement::Assign { name, .. } => {
             names.insert(name.clone());
         }
-        CStatement::CallAssign { target, .. } => {
+        ProgramStatement::CallConstruct { target, .. } => {
             names.insert(target.clone());
         }
-        CStatement::Call { .. } => {}
-        CStatement::HeapAllocate { target, .. } => {
+        ProgramStatement::Call { .. } | ProgramStatement::CallResult { .. } => {}
+        ProgramStatement::HeapAllocate { target, .. } => {
             names.insert(target.clone());
         }
-        CStatement::HeapFree { .. } => {}
-        CStatement::Seq(statements) => {
+        ProgramStatement::HeapFree { .. } => {}
+        ProgramStatement::Seq(statements) => {
             for statement in statements.iter() {
                 collect_loop_modified_locals(statement, names);
             }
         }
-        CStatement::TryCatchInt32 {
+        ProgramStatement::TryCatchInt32 {
             try_body,
             binding,
             handler,
@@ -8731,7 +8531,11 @@ pub(super) fn collect_loop_modified_locals(statement: &CStatement, names: &mut B
             names.insert(binding.clone());
             collect_loop_modified_locals(handler, names);
         }
-        CStatement::If {
+        ProgramStatement::UnwindCleanup { body, cleanup } => {
+            collect_loop_modified_locals(body, names);
+            collect_loop_modified_locals(cleanup, names);
+        }
+        ProgramStatement::If {
             then_branch,
             else_branch,
             ..
@@ -8739,13 +8543,23 @@ pub(super) fn collect_loop_modified_locals(statement: &CStatement, names: &mut B
             collect_loop_modified_locals(then_branch, names);
             collect_loop_modified_locals(else_branch, names);
         }
-        CStatement::ForStep { step, .. } => {
-            collect_loop_modified_locals(step, names);
-        }
-        CStatement::While { body, .. } => {
+
+        ProgramStatement::Loop {
+            test: loop_test,
+            update,
+            body,
+            ..
+        } => {
+            let test = loop_test.source_region();
             collect_loop_modified_locals(body, names);
+            if let Some(test) = test {
+                collect_loop_modified_locals(&test.statement, names);
+            }
+            if let Some(update) = update {
+                collect_loop_modified_locals(update, names);
+            }
         }
-        CStatement::Switch { cases, .. } => {
+        ProgramStatement::Switch { cases, .. } => {
             for case in cases {
                 collect_loop_modified_locals(&case.body, names);
             }
@@ -8769,7 +8583,7 @@ pub(super) fn collect_loop_modified_locals(statement: &CStatement, names: &mut B
 /// every range of its summary; one dropped is only forgotten.
 fn run_slots_clear_of_loop_summaries(
     run: &crate::kernel::primitives::CellRun,
-    summaries: &[Proposition],
+    summaries: &[Vec<MemoryRange>],
     assumptions: &PureFactContext,
 ) -> Option<crate::kernel::primitives::CellRun> {
     use crate::kernel::primitives::IndexIntervals;
@@ -8777,10 +8591,7 @@ fn run_slots_clear_of_loop_summaries(
     let mut all = IndexIntervals::default();
     all.insert_range(0, count);
     let mut kept = IndexIntervals::default();
-    for summary in summaries {
-        let Proposition::CMemoryEffectSummary { mutable_ranges, .. } = summary else {
-            continue;
-        };
+    for mutable_ranges in summaries {
         let mut kept_by_summary = all.clone();
         for range in mutable_ranges {
             crate::instrumentation::record_deterministic_work(1);
@@ -8815,28 +8626,50 @@ fn run_slots_clear_of_loop_summaries(
     Some(run.with_holes(holes))
 }
 
-pub(super) fn address_escaped_scalar_locals(state: &CState, body: &CStatement) -> BTreeSet<String> {
+/// Locals whose storage may be reached by a pointer held at loop entry.
+/// Interior pointers name their containing aggregate or array as well.
+pub(super) fn address_escaped_locals(
+    state: &ExecutionState,
+    body: &ProgramStatement,
+) -> BTreeSet<BindingName> {
     let mut escaped = BTreeSet::new();
     collect_address_taken_locals(body, &mut escaped);
 
-    let record_pointer = |value: &CValue, escaped: &mut BTreeSet<String>| {
-        if let CValue::Pointer(pointer) = value
-            && let Some(name) = state.locals.name_for_slot(pointer)
-        {
-            escaped.insert(name.to_string());
+    let record_address = |pointer: &Address, escaped: &mut BTreeSet<BindingName>| {
+        if let Some(name) = state.locals.name_for_slot(pointer) {
+            escaped.insert(name.clone());
+        }
+        // An interior pointer can write the containing aggregate even though
+        // its address is not the aggregate's slot (for example, &s.member).
+        // Include that object in the loop's checked write footprint.
+        for name in state.locals.names_with_slot_in(&pointer.base) {
+            if matches!(
+                state.locals.binding(name),
+                Some(LocalBinding::AggregateObject { .. } | LocalBinding::ArrayObject { .. })
+            ) {
+                escaped.insert(name.clone());
+            }
         }
     };
-    for name in state.locals.bindings.keys() {
-        if let Some(value) = state.locals.get(name) {
-            record_pointer(value, &mut escaped);
+    let record_pointer = |value: &ProgramValue, escaped: &mut BTreeSet<BindingName>| {
+        if let ProgramValue::Pointer(pointer) = value {
+            record_address(pointer.address(), escaped);
+        }
+    };
+    for (block, _) in state.locals.pointer_objects_by_block.iter() {
+        for (_, pointer) in state.locals.pointer_objects_in_block(block) {
+            record_address(pointer.address(), &mut escaped);
         }
     }
-    for value in state.memory.cells.concrete().values() {
-        record_pointer(value, &mut escaped);
+    // A private scalar slot is only read through its local binding, whose
+    // pointer value was checked above. Memory can supply another pointer
+    // only from storage C can address.
+    for value in state.memory().cells.caught_up_pointer_reachable().values() {
+        record_pointer(value.native(), &mut escaped);
     }
     // A run's slots hold values of its element type, so only a run of
     // pointers holds a pointer to visit.
-    for run in state.memory.cells.runs() {
+    for run in state.memory().cells.runs() {
         crate::instrumentation::record_deterministic_work(1);
         if run.element_type().is_pointer() {
             for index in run.live_indexes() {
@@ -8844,83 +8677,276 @@ pub(super) fn address_escaped_scalar_locals(state: &CState, body: &CStatement) -
             }
         }
     }
-    for value in state.memory.union_cells.values() {
-        record_pointer(value, &mut escaped);
+    for value in state.memory().union_cells.values() {
+        record_pointer(value.native(), &mut escaped);
     }
     escaped
 }
 
-pub(crate) fn collect_address_taken_locals(statement: &CStatement, names: &mut BTreeSet<String>) {
+/// The automatic objects, records and arrays, a loop body may write through
+/// a pointer, each as its whole byte range: those the body names, since a
+/// bare object name is its address, and the `escaped` ones, whose address a
+/// local or a memory cell holds where the loop is entered. Constant objects
+/// are never written.
+fn loop_written_automatic_objects(
+    state: &ExecutionState,
+    body: &ProgramStatement,
+    escaped: &BTreeSet<BindingName>,
+) -> Vec<MemoryRange> {
+    let mut names = escaped.clone();
+    for_each_statement_expression(body, &mut |expression| {
+        collect_variable_names(expression, &mut names);
+    });
+    names
+        .iter()
+        .filter_map(|name| {
+            crate::instrumentation::record_deterministic_work(1);
+            let (slot, bytes) = match state.locals.binding(name)? {
+                LocalBinding::AggregateObject {
+                    layout,
+                    slot,
+                    constant: false,
+                    ..
+                } => (slot, layout.size_bytes()),
+                LocalBinding::ArrayObject {
+                    element_type,
+                    length,
+                    slot,
+                    constant: false,
+                } => (slot, length.saturating_mul(element_type.byte_width())),
+                _ => return None,
+            };
+            Some(MemoryRange::new_with_element_width(
+                slot.clone(),
+                OldMachineTerm::constant(0),
+                OldMachineTerm::constant(bytes),
+                1,
+            ))
+        })
+        .collect()
+}
+
+/// Calls `visit` on each expression `statement` and its nested statements
+/// evaluate.
+fn for_each_statement_expression<'a>(
+    statement: &'a ProgramStatement,
+    visit: &mut impl FnMut(&'a ProgramExpression),
+) {
     match statement {
-        CStatement::EndAutomaticLifetimes { .. } => {}
-        CStatement::Skip
-        | CStatement::EndScalarReference(_)
-        | CStatement::ScalarReferenceScope(_)
-        | CStatement::Break
-        | CStatement::Continue
-        | CStatement::Goto { .. }
-        | CStatement::Declare {
-            initializer: None, ..
+        ProgramStatement::EndAutomaticLifetimes { .. }
+        | ProgramStatement::ThrowOpaque(_)
+        | ProgramStatement::BuiltinConstantP { .. }
+        | ProgramStatement::Skip
+        | ProgramStatement::Break
+        | ProgramStatement::Continue
+        | ProgramStatement::Goto { .. }
+        | ProgramStatement::DeclareAggregate { .. }
+        | ProgramStatement::HeapAllocate { .. } => {}
+        ProgramStatement::Declare {
+            initializer,
+            zero_fill,
+            ..
+        } => {
+            for expression in initializer
+                .iter()
+                .chain(zero_fill.iter().flat_map(ZeroFill::expressions))
+            {
+                visit(expression);
+            }
         }
-        | CStatement::DeclareAggregate { .. } => {}
-        CStatement::Declare {
-            initializer: Some(expression),
+        ProgramStatement::Assign { expression, .. }
+        | ProgramStatement::HeapFree {
+            pointer: expression,
+        }
+        | ProgramStatement::Assert {
+            condition: expression,
             ..
         }
-        | CStatement::Assign { expression, .. } => {
+        | ProgramStatement::LoopTest {
+            condition: expression,
+            ..
+        }
+        | ProgramStatement::StepValue { expression, .. }
+        | ProgramStatement::Return(expression)
+        | ProgramStatement::Throw(expression) => visit(expression),
+        ProgramStatement::CreateClosure {
+            captures: arguments,
+            ..
+        }
+        | ProgramStatement::CallConstruct { arguments, .. } => {
+            arguments.iter().for_each(&mut *visit)
+        }
+        ProgramStatement::Call {
+            arguments, callee, ..
+        }
+        | ProgramStatement::CallResult {
+            arguments, callee, ..
+        } => {
+            if let Some(callee) = callee {
+                visit(&callee.pointer);
+            }
+            arguments.iter().for_each(&mut *visit);
+        }
+        ProgramStatement::Store { pointer, value }
+        | ProgramStatement::TypedStore { pointer, value, .. } => {
+            visit(pointer);
+            visit(value);
+        }
+        ProgramStatement::CopyAggregate { target, source, .. }
+        | ProgramStatement::InitializeScalarArray { target, source, .. } => {
+            visit(target);
+            visit(source);
+        }
+        ProgramStatement::Update {
+            target, operand, ..
+        } => {
+            visit(target);
+            visit(operand);
+        }
+        ProgramStatement::Seq(statements) => {
+            for statement in statements.iter() {
+                for_each_statement_expression(statement, visit);
+            }
+        }
+        ProgramStatement::TryCatchInt32 {
+            try_body, handler, ..
+        }
+        | ProgramStatement::UnwindCleanup {
+            body: try_body,
+            cleanup: handler,
+        } => {
+            for_each_statement_expression(try_body, visit);
+            for_each_statement_expression(handler, visit);
+        }
+        ProgramStatement::If {
+            condition,
+            then_branch,
+            else_branch,
+        } => {
+            visit(condition);
+            for_each_statement_expression(then_branch, visit);
+            for_each_statement_expression(else_branch, visit);
+        }
+
+        ProgramStatement::Loop {
+            test: loop_test,
+            update,
+            body,
+            ..
+        } => {
+            let condition = loop_test.source_condition();
+            let test = loop_test.source_region();
+            if let Some(condition) = condition {
+                visit(condition);
+            }
+            for_each_statement_expression(body, visit);
+            if let Some(test) = test {
+                for_each_statement_expression(&test.statement, visit);
+            }
+            if let Some(update) = update {
+                for_each_statement_expression(update, visit);
+            }
+        }
+        ProgramStatement::Switch { expression, cases } => {
+            visit(expression);
+            for case in cases {
+                for_each_statement_expression(&case.body, visit);
+            }
+        }
+    }
+}
+
+pub(crate) fn collect_address_taken_locals(
+    statement: &ProgramStatement,
+    names: &mut BTreeSet<BindingName>,
+) {
+    match statement {
+        ProgramStatement::EndAutomaticLifetimes { .. } => {}
+        ProgramStatement::ThrowOpaque(_)
+        | ProgramStatement::BuiltinConstantP { .. }
+        | ProgramStatement::Skip
+        | ProgramStatement::Break
+        | ProgramStatement::Continue
+        | ProgramStatement::Goto { .. }
+        | ProgramStatement::DeclareAggregate { .. } => {}
+        ProgramStatement::Declare {
+            initializer,
+            zero_fill,
+            ..
+        } => {
+            for expression in initializer
+                .iter()
+                .chain(zero_fill.iter().flat_map(ZeroFill::expressions))
+            {
+                collect_address_taken_in_expression(expression, names);
+            }
+        }
+        ProgramStatement::Assign { expression, .. } => {
             collect_address_taken_in_expression(expression, names)
         }
-        CStatement::CallAssign { arguments, .. } => {
+        ProgramStatement::CreateClosure {
+            captures: arguments,
+            ..
+        }
+        | ProgramStatement::CallConstruct { arguments, .. } => {
             for argument in arguments {
                 collect_address_taken_in_expression(argument, names);
             }
         }
-        CStatement::Call { arguments, .. } => {
+        ProgramStatement::Call { arguments, .. }
+        | ProgramStatement::CallResult { arguments, .. } => {
             for argument in arguments {
                 collect_address_taken_in_expression(argument, names);
             }
         }
-        CStatement::HeapAllocate { .. } => {}
-        CStatement::HeapFree { pointer } => {
+        ProgramStatement::HeapAllocate { .. } => {}
+        ProgramStatement::HeapFree { pointer } => {
             collect_address_taken_in_expression(pointer, names);
         }
-        CStatement::Assert { condition, .. } => {
-            collect_address_taken_in_expression(condition, names)
-        }
-        CStatement::Return(expression) | CStatement::Throw(expression) => {
+        ProgramStatement::Assert { condition, .. }
+        | ProgramStatement::LoopTest { condition, .. }
+        | ProgramStatement::StepValue {
+            expression: condition,
+            ..
+        } => collect_address_taken_in_expression(condition, names),
+        ProgramStatement::Return(expression) | ProgramStatement::Throw(expression) => {
             collect_address_taken_in_expression(expression, names)
         }
-        CStatement::Store { pointer, value } => {
+        ProgramStatement::Store { pointer, value } => {
             collect_address_taken_in_expression(pointer, names);
             collect_address_taken_in_expression(value, names);
         }
-        CStatement::TypedStore { pointer, value, .. } => {
+        ProgramStatement::TypedStore { pointer, value, .. } => {
             collect_address_taken_in_expression(pointer, names);
             collect_address_taken_in_expression(value, names);
         }
-        CStatement::CopyAggregate { target, source, .. }
-        | CStatement::InitializeScalarArray { target, source, .. } => {
+        ProgramStatement::CopyAggregate { target, source, .. }
+        | ProgramStatement::InitializeScalarArray { target, source, .. } => {
             collect_address_taken_in_expression(target, names);
             collect_address_taken_in_expression(source, names);
         }
-        CStatement::Update {
+        ProgramStatement::Update {
             target, operand, ..
         } => {
             collect_address_taken_in_expression(target, names);
             collect_address_taken_in_expression(operand, names);
         }
-        CStatement::Seq(statements) => {
+        ProgramStatement::Seq(statements) => {
             for statement in statements.iter() {
                 collect_address_taken_locals(statement, names);
             }
         }
-        CStatement::TryCatchInt32 {
+        ProgramStatement::TryCatchInt32 {
             try_body, handler, ..
+        }
+        | ProgramStatement::UnwindCleanup {
+            body: try_body,
+            cleanup: handler,
         } => {
             collect_address_taken_locals(try_body, names);
             collect_address_taken_locals(handler, names);
         }
-        CStatement::If {
+        ProgramStatement::If {
             condition,
             then_branch,
             else_branch,
@@ -8929,16 +8955,27 @@ pub(crate) fn collect_address_taken_locals(statement: &CStatement, names: &mut B
             collect_address_taken_locals(then_branch, names);
             collect_address_taken_locals(else_branch, names);
         }
-        CStatement::ForStep { step, .. } => {
-            collect_address_taken_locals(step, names);
-        }
-        CStatement::While {
-            condition, body, ..
+
+        ProgramStatement::Loop {
+            test: loop_test,
+            update,
+            body,
+            ..
         } => {
-            collect_address_taken_in_expression(condition, names);
+            let condition = loop_test.source_condition();
+            let test = loop_test.source_region();
+            if let Some(condition) = condition {
+                collect_address_taken_in_expression(condition, names);
+            }
             collect_address_taken_locals(body, names);
+            if let Some(test) = test {
+                collect_address_taken_locals(&test.statement, names);
+            }
+            if let Some(update) = update {
+                collect_address_taken_locals(update, names);
+            }
         }
-        CStatement::Switch { expression, cases } => {
+        ProgramStatement::Switch { expression, cases } => {
             collect_address_taken_in_expression(expression, names);
             for case in cases {
                 collect_address_taken_locals(&case.body, names);
@@ -8948,20 +8985,24 @@ pub(crate) fn collect_address_taken_locals(statement: &CStatement, names: &mut B
 }
 
 pub(super) fn collect_address_taken_in_expression(
-    expression: &CExpression,
-    names: &mut BTreeSet<String>,
+    expression: &ProgramExpression,
+    names: &mut BTreeSet<BindingName>,
 ) {
     match expression {
         // `&target`: any local reachable in the target may have its address
         // escape, so conservatively record every variable it mentions.
-        CExpression::AddressOf(target) | CExpression::CheckedObjectAddress(target) => {
+        ProgramExpression::AddressOf(target) | ProgramExpression::CheckedObjectAddress(target) => {
             collect_variable_names(target, names)
         }
-        CExpression::Value(_) | CExpression::Variable(_) | CExpression::FunctionAddress(_) => {}
-        CExpression::Cast { expression, .. } => {
+        ProgramExpression::StringLiteral(_)
+        | ProgramExpression::Value(_)
+        | ProgramExpression::Variable(_)
+        | ProgramExpression::FunctionAddress(_)
+        | ProgramExpression::StepResult { .. } => {}
+        ProgramExpression::Cast { expression, .. } => {
             collect_address_taken_in_expression(expression, names)
         }
-        CExpression::Conditional {
+        ProgramExpression::Ternary {
             condition,
             then_branch,
             else_branch,
@@ -8970,47 +9011,62 @@ pub(super) fn collect_address_taken_in_expression(
             collect_address_taken_in_expression(then_branch, names);
             collect_address_taken_in_expression(else_branch, names);
         }
-        CExpression::FloatNegate(expression)
-        | CExpression::FloatClassification { expression, .. }
-        | CExpression::EnumField {
+        ProgramExpression::Negate(expression)
+        | ProgramExpression::FloatNegate(expression)
+        | ProgramExpression::FloatClassification { expression, .. }
+        | ProgramExpression::EnumField {
             value: expression, ..
         }
-        | CExpression::EnumIs {
+        | ProgramExpression::EnumIs {
             value: expression, ..
-        } => collect_address_taken_in_expression(expression, names),
-        CExpression::EnumConstruct { fields, .. } => {
+        }
+        | ProgramExpression::SliceLength(expression)
+        | ProgramExpression::SliceData(expression) => {
+            collect_address_taken_in_expression(expression, names)
+        }
+        ProgramExpression::EnumConstruct { fields, .. } => {
             for field in fields {
                 collect_address_taken_in_expression(field, names);
             }
         }
-        CExpression::PointerOffsetBytes { pointer, .. }
-        | CExpression::Subobject { pointer, .. } => {
+        ProgramExpression::PointerOffsetBytes { pointer, .. }
+        | ProgramExpression::Subobject { pointer, .. } => {
             collect_address_taken_in_expression(pointer, names)
         }
-        CExpression::Not(inner) | CExpression::Load(inner) => {
+        ProgramExpression::Not(inner) | ProgramExpression::Load(inner) => {
             collect_address_taken_in_expression(inner, names)
         }
-        CExpression::TypedLoad { pointer, .. } => {
+        ProgramExpression::TypedLoad { pointer, .. } => {
             collect_address_taken_in_expression(pointer, names)
         }
-        crate::kernel::binary_c_expression!(left, right) => {
+        crate::kernel::binary_c_expression!(left, right)
+        | ProgramExpression::SliceFromRawParts {
+            data: left,
+            count: right,
+        } => {
             collect_address_taken_in_expression(left, names);
             collect_address_taken_in_expression(right, names);
         }
-        CExpression::BitwiseNot(expression) => {
+        ProgramExpression::BitwiseNot(expression) => {
             collect_address_taken_in_expression(expression, names);
         }
     }
 }
 
-pub(super) fn collect_variable_names(expression: &CExpression, names: &mut BTreeSet<String>) {
+pub(super) fn collect_variable_names(
+    expression: &ProgramExpression,
+    names: &mut BTreeSet<BindingName>,
+) {
     match expression {
-        CExpression::Variable(name) => {
+        ProgramExpression::Variable(name) => {
             names.insert(name.clone());
         }
-        CExpression::Value(_) | CExpression::FunctionAddress(_) => {}
-        CExpression::Cast { expression, .. } => collect_variable_names(expression, names),
-        CExpression::Conditional {
+        ProgramExpression::StringLiteral(_)
+        | ProgramExpression::Value(_)
+        | ProgramExpression::FunctionAddress(_)
+        | ProgramExpression::StepResult { .. } => {}
+        ProgramExpression::Cast { expression, .. } => collect_variable_names(expression, names),
+        ProgramExpression::Ternary {
             condition,
             then_branch,
             else_branch,
@@ -9019,31 +9075,38 @@ pub(super) fn collect_variable_names(expression: &CExpression, names: &mut BTree
             collect_variable_names(then_branch, names);
             collect_variable_names(else_branch, names);
         }
-        CExpression::FloatNegate(expression)
-        | CExpression::FloatClassification { expression, .. }
-        | CExpression::EnumField {
+        ProgramExpression::Negate(expression)
+        | ProgramExpression::FloatNegate(expression)
+        | ProgramExpression::FloatClassification { expression, .. }
+        | ProgramExpression::EnumField {
             value: expression, ..
         }
-        | CExpression::EnumIs {
+        | ProgramExpression::EnumIs {
             value: expression, ..
-        } => collect_variable_names(expression, names),
-        CExpression::EnumConstruct { fields, .. } => {
+        }
+        | ProgramExpression::SliceLength(expression)
+        | ProgramExpression::SliceData(expression) => collect_variable_names(expression, names),
+        ProgramExpression::EnumConstruct { fields, .. } => {
             for field in fields {
                 collect_variable_names(field, names);
             }
         }
-        CExpression::PointerOffsetBytes { pointer, .. }
-        | CExpression::Subobject { pointer, .. } => collect_variable_names(pointer, names),
-        CExpression::AddressOf(inner)
-        | CExpression::CheckedObjectAddress(inner)
-        | CExpression::Not(inner)
-        | CExpression::Load(inner) => collect_variable_names(inner, names),
-        CExpression::TypedLoad { pointer, .. } => collect_variable_names(pointer, names),
-        crate::kernel::binary_c_expression!(left, right) => {
+        ProgramExpression::PointerOffsetBytes { pointer, .. }
+        | ProgramExpression::Subobject { pointer, .. } => collect_variable_names(pointer, names),
+        ProgramExpression::AddressOf(inner)
+        | ProgramExpression::CheckedObjectAddress(inner)
+        | ProgramExpression::Not(inner)
+        | ProgramExpression::Load(inner) => collect_variable_names(inner, names),
+        ProgramExpression::TypedLoad { pointer, .. } => collect_variable_names(pointer, names),
+        crate::kernel::binary_c_expression!(left, right)
+        | ProgramExpression::SliceFromRawParts {
+            data: left,
+            count: right,
+        } => {
             collect_variable_names(left, names);
             collect_variable_names(right, names);
         }
-        CExpression::BitwiseNot(expression) => {
+        ProgramExpression::BitwiseNot(expression) => {
             collect_variable_names(expression, names);
         }
     }
@@ -9055,39 +9118,41 @@ mod wide_range_reader_tests;
 #[cfg(test)]
 mod resource_argument_diagnostic_tests;
 
-fn c_value_subobject_extent(value: &CValue) -> Option<&SubobjectExtent> {
-    match value {
-        CValue::Pointer(pointer) => pointer.extent(),
-        _ => None,
-    }
+fn program_value_subobject_bounds(value: &StoredExecutionValue) -> Option<&SubobjectBounds> {
+    value.pointer()?.bounds()
 }
 
-fn c_value_object_class(value: &CValue) -> Option<crate::kernel::effective_type::CAccessClass> {
-    match value {
-        CValue::Pointer(pointer) => pointer.object_class(),
-        _ => None,
-    }
+fn program_value_object_class(
+    value: &StoredExecutionValue,
+) -> Option<crate::kernel::effective_type::CAccessClass> {
+    value.pointer()?.object_class()
 }
 
-/// `fresh` with the class of the object the pointer value it abstracts
-/// designates.
-fn with_retained_object_class(fresh: CValue, previous: Option<&CValue>) -> CValue {
-    // A fresh loop-head value retains C access typing, not a premise about
-    // the original object of the previous value.
-    fresh.with_pointer_declared_object_class(previous.and_then(c_value_object_class))
+fn with_retained_object_class(
+    fresh: ProgramValue,
+    previous: Option<&StoredExecutionValue>,
+) -> ProgramValue {
+    fresh.with_pointer_declared_object_class(previous.and_then(program_value_object_class))
 }
 
-/// `fresh` with the subobject extent of the pointer value it abstracts.
-fn with_retained_extent(fresh: CValue, previous: Option<&CValue>) -> CValue {
-    match (fresh, previous) {
-        (CValue::Pointer(pointer), Some(CValue::Pointer(previous)))
-            if previous.extent().is_some() =>
+/// Legacy fresh-pointer construction is the output boundary for this loop abstraction.
+fn with_retained_bounds(
+    fresh: ProgramValue,
+    previous: Option<&StoredExecutionValue>,
+) -> ProgramValue {
+    let Some(previous) = previous.filter(|value| value.pointer().is_some()) else {
+        return fresh;
+    };
+    let previous = previous.native();
+    match (fresh, previous.as_ref()) {
+        (ProgramValue::Pointer(pointer), ProgramValue::Pointer(previous))
+            if previous.bounds().is_some() =>
         {
-            CValue::Pointer(
+            ProgramValue::Pointer(
                 pointer
-                    .with_extent(previous.extent().cloned())
-                    .with_designation(std::sync::Arc::new(previous.designation().clone()))
-                    .with_opaque_extent(previous.opaque_extent().cloned().map(std::sync::Arc::new)),
+                    .with_bounds(previous.bounds().cloned())
+                    .with_provenance(previous.provenance().clone())
+                    .with_bounds_owner(previous.bounds_owner().cloned()),
             )
         }
         (fresh, _) => fresh,
@@ -9095,59 +9160,27 @@ fn with_retained_extent(fresh: CValue, previous: Option<&CValue>) -> CValue {
 }
 
 /// A memory clause names its range through a pointer, and so claims that the
-/// pointer designates that range (`design/pointer-subobject-extents.md`, D1).
+/// pointer designates that range (`design/pointer-subobject-bounds.md`, D1).
 /// Through a pointer narrowed to a member, the range must lie inside the
 /// member: passing `&pair.first` where a callee views `p[0..2]` would
 /// otherwise let the callee read `pair.second` through it. An empty range
-/// claims nothing. A pointer without an extent is bounded by its complete
+/// claims nothing. A pointer without bounds is bounded by its complete
 /// object, as before.
-fn segment_extent_refusal(
-    base: &CPointerValue,
-    segment: &EvaluatedMemorySegment,
+pub(crate) fn memory_range_bounds_refusal(
+    base: &Pointer,
+    range: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> Option<String> {
-    range_extent_refusal(
-        base,
-        &segment.start,
-        &segment.end,
-        segment.element_width,
-        segment.kind,
-        assumptions,
-    )
-}
-
-/// [`segment_extent_refusal`] for a lowered range: a proof step's clause
-/// names its range through the same pointer value.
-pub(crate) fn memory_range_extent_refusal(
-    base: &CPointerValue,
-    range: &CMemoryRange,
-    assumptions: &PureFactContext,
-) -> Option<String> {
-    let (start, end) = match range.wide_bounds() {
-        Some(bounds) => bounds,
-        None => (range.start(), range.end()),
+    let crate::kernel::assumptions::PointerDomain::Selected(bounds) =
+        assumptions.pointer_domain(base)
+    else {
+        return None;
     };
-    range_extent_refusal(
-        base,
-        start,
-        end,
-        range.element_width(),
-        range.kind(),
-        assumptions,
-    )
-}
-
-fn range_extent_refusal(
-    base: &CPointerValue,
-    start: &Bitvector32Term,
-    end: &Bitvector32Term,
-    element_width: u32,
-    kind: RangeIndexKind,
-    assumptions: &PureFactContext,
-) -> Option<String> {
-    let extent = base.extent()?;
+    let (start, end) = range.bound_terms();
+    let element_width = range.element_width();
+    let kind = range.kind();
     let refusal = || {
-        Some(match extent.constant_width() {
+        Some(match bounds.constant_width() {
             Some(width) => format!(
                 "the clause's range of {element_width}-byte elements reaches outside the {width}-byte subobject its pointer designates"
             ),
@@ -9156,70 +9189,92 @@ fn range_extent_refusal(
             ),
         })
     };
-    // A pointer can carry an extent it adopted through a proven pointer
-    // equality, whose start is spelled through the other pointer: another
-    // block, or another parameter of the same one. Respell the pointer at
-    // that start before measuring its offset, as an access through it is
-    // decided; the spellings' own difference names two unrelated variables.
+    // The domain witness can use another equal pointer's coordinates.
+    // Resolve only the checked address; the clause's base value stays intact.
     let respelled = assumptions
-        .pointer_at_known_base(base.pointer(), &extent.start)
+        .pointer_at_known_base(base.address(), bounds.start())
         .filter(|respelled| {
-            respelled != base.pointer()
-                && assumptions.pointers_known_equal(base.pointer(), respelled)
+            respelled != base.address()
+                && assumptions.pointers_known_equal(base.address(), respelled)
         });
     let Some(offset) = respelled
         .as_ref()
         .and_then(|respelled| {
-            crate::kernel::reasoning::pointer_byte_offset_from_base(respelled, &extent.start)
+            crate::kernel::reasoning::shared_pointer_byte_offset_from_base(
+                respelled,
+                bounds.start(),
+            )
         })
         .or_else(|| {
-            crate::kernel::reasoning::pointer_byte_offset_from_base(base.pointer(), &extent.start)
+            crate::kernel::reasoning::shared_pointer_byte_offset_from_base(
+                base.address(),
+                bounds.start(),
+            )
         })
     else {
         return refusal();
     };
-    let Some(width) = extent.constant_width().map(i64::from) else {
+    let Some(width) = bounds.constant_width().map(i64::from) else {
         return refusal();
     };
     let element_width = i64::from(element_width);
-    let proves = |condition: ConditionTerm| assumptions.decide(&condition) == Some(true);
-    let offset = Bitvector32Term::int64_from_32(offset);
+    let proves = |condition: StoredConditionTerm| {
+        assumptions.decide_boolean_operand(condition.producer_view()) == Some(true)
+    };
+    let offset = offset.checking_cast_operand(MachineIntegerType::Int64);
+    let compare = |left: MachineOperandView<'_>, right: MachineOperandView<'_>| {
+        crate::kernel::machine_integer::comparison::condition_for_operand_views(
+            MachineIntegerType::Int64,
+            CompareRelation::LessEqual,
+            [left, right],
+        )
+    };
     match kind {
         RangeIndexKind::Int32 => {
-            let start = Bitvector32Term::int64_from_32(start.clone());
-            let end = Bitvector32Term::int64_from_32(end.clone());
-            if proves(ConditionTerm::int64_signed_less_equal(
+            let start = OldMachineTerm::int64_from_32(start.clone());
+            let end = OldMachineTerm::int64_from_32(end.clone());
+            if proves(crate::kernel::StoredConditionTerm::int64_signed_less_equal(
                 end.clone(),
                 start.clone(),
             )) {
                 return None;
             }
-            let byte = |index: Bitvector32Term| {
-                Bitvector32Term::int64_add(
-                    offset.clone(),
-                    Bitvector32Term::int64_multiply(
-                        index,
-                        Bitvector32Term::Int64Constant(element_width),
+            let byte = |index: OldMachineTerm| {
+                let product = OldMachineTerm::int64_multiply(
+                    index,
+                    OldMachineTerm::int64_constant(element_width),
+                );
+                let root = crate::kernel::proof::term_rewrite::TermRewrite::machine_binary_reading(
+                    MachineIntegerType::Int64,
+                    MachineBinaryOp::Add,
+                    crate::kernel::KernelTerm::retained_machine_operand(
+                        MachineIntegerType::Int64,
+                        offset.operand_view(),
                     ),
-                )
+                    crate::kernel::KernelTerm::retained_machine_operand(
+                        MachineIntegerType::Int64,
+                        MachineOperandView::Old(&product),
+                    ),
+                );
+                MachineOperandView::Shared(&root).retain(MachineIntegerType::Int64)
             };
-            let inside = proves(ConditionTerm::int64_signed_less_equal(
-                Bitvector32Term::Int64Constant(0),
-                byte(start),
-            )) && proves(ConditionTerm::int64_signed_less_equal(
-                byte(end),
-                Bitvector32Term::Int64Constant(width),
+            let inside = proves(compare(
+                MachineOperandView::Old(&OldMachineTerm::int64_constant(0)),
+                byte(start).operand_view(),
+            )) && proves(compare(
+                byte(end).operand_view(),
+                MachineOperandView::Old(&OldMachineTerm::int64_constant(width)),
             ));
             (!inside).then(refusal).flatten()
         }
         // An unsigned 64-bit range is inside when its constant offset leaves
         // room for its end; its start is never below zero.
         RangeIndexKind::UInt64 => {
-            let offset = offset.int64_as_const()?.max(0);
+            let offset = offset.operand_view().int64_constant()?.max(0);
             let room = u64::try_from((width - offset) / element_width.max(1)).ok()?;
-            let inside = proves(ConditionTerm::uint64_less_equal(
+            let inside = proves(StoredConditionTerm::uint64_less_equal(
                 end.clone(),
-                Bitvector32Term::UInt64Constant(room),
+                OldMachineTerm::uint64_constant(room),
             ));
             (!inside).then(refusal).flatten()
         }
@@ -9231,5 +9286,63 @@ mod frame_resource_tests {
     use super::*;
     mod scaling_tests {
         include!("../scaling_tests/kernel/loops/frame_resource_tests.rs");
+    }
+}
+
+#[cfg(test)]
+mod shared_update_tests;
+
+#[cfg(test)]
+mod pointer_domain_clause_tests {
+    use super::*;
+
+    #[test]
+    fn clause_ranges_check_admitted_member_bounds_without_rewriting_the_base() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let base = Pointer::new(
+            Address::symbolic(Variable(1013200)),
+            ProgramType::Int32Pointer,
+        );
+        let selected = base.clone().with_bounds(Some(SubobjectBounds::new(
+            base.address().clone(),
+            4u32.into(),
+        )));
+        let context = PureFactContext::new().assume_condition_field(
+            StoredConditionTerm::reduced_pointer_equal(&base.clone(), &selected),
+            true,
+        );
+        for (end, refused) in [(0, false), (1, false), (2, true)] {
+            for wide in [false, true] {
+                let (start, end, kind) = if wide {
+                    (
+                        OldMachineTerm::uint64_constant(0),
+                        OldMachineTerm::uint64_constant(end),
+                        RangeIndexKind::UInt64,
+                    )
+                } else {
+                    (
+                        0u32.into(),
+                        OldMachineTerm::constant(end as u32),
+                        RangeIndexKind::Int32,
+                    )
+                };
+                assert_eq!(
+                    memory_range_bounds_refusal(
+                        &base,
+                        &MemoryRange::from_bound_operands(
+                            base.address().clone(),
+                            StoredMachineTerm::new(kind.machine_format(), start),
+                            StoredMachineTerm::new(kind.machine_format(), end),
+                            4,
+                            kind
+                        ),
+                        &context
+                    )
+                    .is_some(),
+                    refused
+                );
+            }
+        }
+        assert_eq!(base.bounds(), None);
     }
 }

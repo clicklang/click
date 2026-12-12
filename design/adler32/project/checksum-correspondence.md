@@ -13,7 +13,7 @@ Let `n` be any `uint64` length both buffers admit, and let `A0` and `B0` each
 be from 0 through 65520. Give C a seed whose decoded low/high 16-bit fields
 are `A0`/`B0`, and Rust a receiver with those fields. The C buffer must be
 nonnull. Each caller supplies the read authority required by its contract.
-The buffers may be distinct allocations, provided their entry snapshots have
+The buffers may be distinct allocations, provided their entry states have
 the same byte at every index `k < n`.
 
 | Checked producer | Result observation |
@@ -25,7 +25,7 @@ the same byte at every index `k < n`.
 to identify these two mathematical checksums. `adler_result_widen` proves that
 converting the Rust `uint32` word to the C LP64 `uint64` word preserves its
 Integer observation. Checked uint64 injectivity then gives
-`c_result == (uint64)rust_result`. The result premises come from the producers;
+`c_result == rust_result as uint64`. The result premises come from the producers;
 the correspondence theorem does not establish memory authority or execute them.
 
 For the standard seed, take `A0=1`, `B0=0` and use Rust's checked
@@ -40,7 +40,7 @@ not the full LP64 seed word.
 The actual [C two-call client](zlib/incremental.click) and
 [Rust two-write client](adler2/incremental.click) independently produce the
 whole-input checksum. Instantiate the same correspondence theorem with their
-return words and whole-input entry snapshots. Both splits may range from zero
+return words and whole-input entry states. Both splits may range from zero
 through the total length; their split positions need not be equal. The C
 client requires both call pointers to be nonnull, including empty pieces.
 Rust's [saved/restored client](adler2/resumed.click) has the same standard-seed
@@ -59,7 +59,7 @@ nonnull update preserves the supplied state and is not a reset request.
 Install Click, then run these preparation commands from the repository root:
 
 ```sh
-click install VERSION --rust
+click add rust
 python3 scripts/prepare-adler32-demo.py /tmp/click-adler32-demo
 ```
 
@@ -86,7 +86,7 @@ click verify design/adler32/project/adler2/correspondence.click
 ```
 
 Verification uses the committed locks offline; it needs neither GCC, Charon,
-rustc, Python nor the original checkout. Do not run `click import lock` over the C
+rustc, Python nor the original checkout. Do not run `click capture` over the C
 fixtures without their recorded compiler setup. Rust refresh is a separate
 operation through the installed bundle. Importing a theorem or function contract
 does not verify its body: the assembled producer sidecars include those bodies,

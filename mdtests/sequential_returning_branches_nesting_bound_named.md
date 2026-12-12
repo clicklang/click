@@ -155,141 +155,177 @@ int f() {
     step();
     step();
     branch {
-        step();
-        simp();
-    } else {}
+        true => {
+            step();
+            close();
+        }
+        false => {}
+    }
     step();
     step();
     branch {
-        step();
-        step();
-        simp();
-    } else {}
+        true => {
+            step();
+            step();
+            close();
+        }
+        false => {}
+    }
     step();
     step();
     branch {
-        step();
-        step();
-        step();
-        simp();
-    } else {}
+        true => {
+            step();
+            step();
+            step();
+            close();
+        }
+        false => {}
+    }
     step();
     step();
     branch {
-        step();
-        step();
-        step();
-        step();
-        simp();
-    } else {}
+        true => {
+            step();
+            step();
+            step();
+            step();
+            close();
+        }
+        false => {}
+    }
     step();
     step();
     branch {
-        step();
-        step();
-        step();
-        step();
-        step();
-        simp();
-    } else {}
+        true => {
+            step();
+            step();
+            step();
+            step();
+            step();
+            close();
+        }
+        false => {}
+    }
     step();
     step();
     branch {
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        simp();
-    } else {}
+        true => {
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            close();
+        }
+        false => {}
+    }
     step();
     step();
     branch {
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        simp();
-    } else {}
+        true => {
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            close();
+        }
+        false => {}
+    }
     step();
     step();
     branch {
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        simp();
-    } else {}
+        true => {
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            close();
+        }
+        false => {}
+    }
     step();
     step();
     branch {
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        simp();
-    } else {}
+        true => {
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            close();
+        }
+        false => {}
+    }
     step();
     step();
     branch {
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        simp();
-    } else {}
+        true => {
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            close();
+        }
+        false => {}
+    }
     step();
     step();
     branch {
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        simp();
-    } else {}
+        true => {
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            close();
+        }
+        false => {}
+    }
     step();
     step();
     branch {
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        step();
-        simp();
-    } else {}
+        true => {
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            step();
+            close();
+        }
+        false => {}
+    }
     step();
     step();
     step();
@@ -303,7 +339,7 @@ int f() {
     step();
     step();
     step();
-    simp();
+    close();
 }
 ```
 

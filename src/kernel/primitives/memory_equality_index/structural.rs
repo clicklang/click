@@ -4,7 +4,7 @@
 use super::super::resource_algebra::{insert_resource_index_entry, remove_resource_index_entry};
 use super::*;
 
-type Key = (PointerBlock, u64);
+type Key = (AddressBase, u64);
 
 #[derive(Clone, Debug, Default)]
 pub(in crate::kernel::primitives) struct StructuralMemory {
@@ -12,27 +12,27 @@ pub(in crate::kernel::primitives) struct StructuralMemory {
     origins: PersistentMap<Key, ResourceEntryIds>,
 }
 
-fn shape(pointer: &Pointer) -> Key {
+fn shape(pointer: &Address) -> Key {
     (
-        pointer.block.clone(),
+        pointer.base.clone(),
         crate::kernel::assumptions::memory_blind_pointer_fingerprint(pointer),
     )
 }
 
-fn origin(pointer: &Pointer) -> Option<Key> {
+fn origin(pointer: &Address) -> Option<Key> {
     // Literal bases need no normalization traversal (including during large
     // certified input publications).
-    let offset = match &pointer.offset {
-        PointerOffsetTerm::Constant(_) => AffineOffset::constant(0),
-        offset => AffineOffset::of(offset)?,
+    let offset = match pointer.offset.view() {
+        OffsetView::Constant(_) => AffineOffset::constant(0),
+        _ => AffineOffset::of(&pointer.offset)?,
     };
-    Some((pointer.block.clone(), offset.origin_fingerprint()))
+    Some((pointer.base.clone(), offset.origin_fingerprint()))
 }
 
 impl StructuralMemory {
     pub(in crate::kernel::primitives) fn update(
         &mut self,
-        base: &Pointer,
+        base: &Address,
         entry: ResourceEntryId,
         insert: bool,
     ) {
@@ -47,13 +47,10 @@ impl StructuralMemory {
         }
     }
 
-    fn candidates(&self, pointer: &Pointer) -> BTreeSet<ResourceEntryId> {
+    fn candidates(&self, pointer: &Address) -> BTreeSet<ResourceEntryId> {
         let mut result = BTreeSet::new();
-        let mut add_shape = |offset: &PointerOffsetTerm| {
-            let key = shape(&Pointer {
-                block: pointer.block.clone(),
-                offset: offset.clone(),
-            });
+        let mut add_shape = |offset: &AddressOffset| {
+            let key = shape(&pointer.with_offset(offset.clone()));
             if let Some(entries) = self.shapes.get(&key) {
                 result.extend(entries.iter().copied());
             }
@@ -62,7 +59,7 @@ impl StructuralMemory {
         // These are subterms of the explicit access, not alternate spellings
         // of it. They cover precisely the bases the structural read judgment
         // can recognize in an addition, including either operand.
-        if let PointerOffsetTerm::Add(left, right) = &pointer.offset {
+        if let OffsetView::Add(left, right) = pointer.offset.view() {
             add_shape(left);
             add_shape(right);
         }
@@ -84,26 +81,31 @@ fn remove_owned_key(
 }
 
 // The raw interval summary can decide an access at a plain origin plus a
-// constant displacement. Symbolic indexing and snapshot matching need the
+// constant displacement. Symbolic indexing and state matching need the
 // shape payload instead; their membership is a checked judgment, not an
 // ordering of affine vectors.
-fn plain_origin(mut offset: &PointerOffsetTerm) -> bool {
+fn plain_origin(mut offset: &AddressOffset) -> bool {
     loop {
-        match offset {
-            PointerOffsetTerm::Constant(_) | PointerOffsetTerm::Variable(_) => return true,
-            PointerOffsetTerm::Int32Scaled { value, .. }
-            | PointerOffsetTerm::Int64Scaled { value, .. } => {
-                return matches!(
-                    value.as_ref(),
-                    Bitvector32Term::Variable(_)
-                        | Bitvector32Term::Constant(_)
-                        | Bitvector32Term::Int64Constant(_)
-                );
+        match offset.view() {
+            OffsetView::Constant(_) | OffsetView::Variable(_) => return true,
+            OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. } => {
+                let value = index.operand_view();
+                return value.variable().is_some()
+                    || value.literal().is_some_and(|literal| {
+                        matches!(
+                            literal.written_literal_bits(),
+                            Some((
+                                crate::kernel::MachineIntegerType::Int32
+                                    | crate::kernel::MachineIntegerType::UInt32,
+                                _
+                            )) | Some((crate::kernel::MachineIntegerType::Int64, _))
+                        )
+                    });
             }
-            PointerOffsetTerm::Add(left, right) => {
-                offset = if matches!(left.as_ref(), PointerOffsetTerm::Constant(_)) {
+            OffsetView::Add(left, right) => {
+                offset = if matches!(left.view(), OffsetView::Constant(_)) {
                     right
-                } else if matches!(right.as_ref(), PointerOffsetTerm::Constant(_)) {
+                } else if matches!(right.view(), OffsetView::Constant(_)) {
                     left
                 } else {
                     return false;
@@ -116,19 +118,14 @@ fn plain_origin(mut offset: &PointerOffsetTerm) -> bool {
 impl ResourceContext {
     pub(in crate::kernel::primitives) fn structural_memory_entries(
         &self,
-        base: &Pointer,
-        start: &Pointer,
+        base: &Address,
+        start: &Address,
         bytes: Option<u32>,
     ) -> MemoryAccessEntries {
         if let Some(bytes) = bytes
             && plain_origin(&start.offset)
             && let Some(offset) = AffineOffset::of(&start.offset)
-            && let Some(bucket) = self
-                .storage
-                .index
-                .memory_addresses
-                .classes
-                .get(&start.block)
+            && let Some(bucket) = self.storage.index.memory_addresses.classes.get(&start.base)
             && bucket.general_coordinates == 0
             && bucket.read_intervals.len() == bucket.memory_count
             && let Some(end) = offset.checked_add(&AffineOffset::constant(i128::from(bytes)))
@@ -155,12 +152,12 @@ mod tests {
 
     #[test]
     fn structural_selection_preserves_width_forks_and_consumption() {
-        let base = Pointer::symbolic(Variable(873_000));
+        let base = Address::symbolic(Variable(873_000));
         let owner =
-            CResourceFact::own_memory(CMemoryRange::new(base.clone(), 0u32.into(), 4u32.into()));
+            ResourceFact::own_memory(MemoryRange::new(base.clone(), 0u32.into(), 4u32.into()));
         let resources = ResourceContext::new().unchecked_with_fact(owner.clone());
         let empty = PureFactContext::new();
-        let partial = CResourceFact::view_memory(CMemoryRange::new(
+        let partial = ResourceFact::view_memory(MemoryRange::new(
             base.offset_by_bytes(4),
             0u32.into(),
             1u32.into(),
@@ -176,18 +173,56 @@ mod tests {
         assert!(restored.satisfies_memory_fact_structurally(&partial));
 
         let slot = ResourceContext::new_with_equalities(&empty).unchecked_with_fact(
-            CResourceFact::own_memory(CMemoryRange::new(base.clone(), 0u32.into(), 1u32.into())),
+            ResourceFact::own_memory(MemoryRange::new(base.clone(), 0u32.into(), 1u32.into())),
         );
         assert!(slot.permits_memory_read(&base, 8, &empty));
         assert!(!slot.permits_memory_read(&base, 9, &empty));
-        let alias = Pointer::symbolic(Variable(873_001));
-        let equal = empty.assume_condition(ConditionTerm::pointer_equal(base, alias.clone()), true);
-        assert!(equal.pointers_known_equal(&alias, &Pointer::symbolic(Variable(873_000)),));
+        let alias = Address::symbolic(Variable(873_001));
+        let equal = empty.assume_condition_field(
+            StoredConditionTerm::address_equal(&base, &alias.clone()),
+            true,
+        );
+        assert!(equal.pointers_known_equal(&alias, &Address::symbolic(Variable(873_000)),));
         assert!(slot.permits_memory_read(&alias, 4, &equal));
         assert!(
-            !slot.satisfies_memory_fact_structurally(&CResourceFact::view_memory(
-                CMemoryRange::new(alias, 0u32.into(), 1u32.into()),
-            ))
+            !slot.satisfies_memory_fact_structurally(&ResourceFact::view_memory(MemoryRange::new(
+                alias,
+                0u32.into(),
+                1u32.into()
+            ),))
         );
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn retained_plain_origin_requires_an_exact_allowed_atom() {
+    use crate::kernel::{
+        KernelTerm, KernelTermExport, MachineBinaryOp, MachineIntegerType as T,
+        MachineOperandView as V,
+    };
+    let _session = crate::kernel::VerificationSession::enter();
+    for (ty, term, expected) in [
+        (T::Int32, OldMachineTerm::var(Variable(994530)), true),
+        (T::Int32, OldMachineTerm::constant(3), true),
+        (T::UInt32, OldMachineTerm::uint32_constant(3), true),
+        (T::Int64, OldMachineTerm::int64_constant(3), true),
+        (T::UInt64, OldMachineTerm::uint64_constant(3), false),
+        (
+            T::Int32,
+            OldMachineTerm::written_binary(
+                T::Int32,
+                MachineBinaryOp::Add,
+                OldMachineTerm::constant(1),
+                OldMachineTerm::constant(2),
+            ),
+            false,
+        ),
+    ] {
+        let root = KernelTerm::retained_machine_operand(ty, V::Old(&term));
+        let offset = AddressOffset::int32_scaled(V::Shared(&root).retain(T::Int32), 4);
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(plain_origin(&offset.clone()), expected, "{ty:?} {term:?}");
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }

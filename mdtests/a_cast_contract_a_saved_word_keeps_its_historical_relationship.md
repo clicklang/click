@@ -13,10 +13,26 @@ int32 read_packed(unsigned long* slot, struct node* p) {
 verifying "packed.c";
 int32 read_packed(unsigned long* slot, struct node* p) {
     requires p != 0;
-    requires ((struct node*)(*slot & ~1)) == p;
+    requires ((*slot & ~1) as (struct node *)) == p;
     owns *slot;
     views p->value;
-} by { execute(); simp(); }
+} by {
+    step();
+    have separate(statement(0).region(0).footprint, memory(*slot)) by {
+        deduce();
+    }
+    have *(slot as (int32 **)) == at(statement(0).entry, *(slot as (int32 **))) by {
+        preserve(memory(*slot), statement(0).region(0));
+    }
+    have ((*slot & ~1) as (struct node *)) == p by {
+        close();
+    }
+    step();
+    have ((saved & ~1) as (struct node *)) == p by { close(); }
+    step();
+    have ((saved & ~1) as (struct node *)) == p by { close(); }
+    step();
+}
 ```
 
 ```expect

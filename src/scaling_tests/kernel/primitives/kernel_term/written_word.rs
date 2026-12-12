@@ -1,0 +1,269 @@
+use super::*;
+use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
+
+#[test]
+fn untyped_nested_call_lends_one_slot_with_whole_call_and_sibling_outputs_cold() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let x = Variable(997550);
+    for arity in [2, 64, 1024] {
+        let variables = || (0..arity).map(|i| OldMachineTerm::var(Variable(998000 + i as u64)));
+        let call = |name: &str, arguments| OldMachineTerm::PureFunctionApplication {
+            name: name.into(),
+            arguments,
+        };
+        let written = call(
+            "f",
+            vec![call(
+                "g",
+                vec![OldMachineTerm::var(x), call("large", variables().collect())],
+            )],
+        );
+        let root =
+            KernelTerm::owned_written_machine_operand(MachineIntegerType::UInt8, written.clone());
+        let KernelTermNode::WrittenMachine(KernelWrittenMachine {
+            source: WrittenMachineSource::Expression(value),
+            ..
+        }) = root.node()
+        else {
+            panic!("written f")
+        };
+        let WrittenWordInput::Call(f) = value.as_ref() else {
+            panic!("outer call")
+        };
+        let [WrittenWordSlot::Call(g)] = &*f.slots else {
+            panic!("untyped g")
+        };
+        let [
+            WrittenWordSlot::Leaf(WrittenOperandLeaf::Variable(_), x_word),
+            WrittenWordSlot::Call(large),
+        ] = &*g.slots
+        else {
+            panic!("ordered arguments of g")
+        };
+        let assert_cold_calls = || {
+            assert!(f.native.get().is_none());
+            assert!(g.native.get().is_none());
+            assert!(large.native.get().is_none());
+            assert!(large.slots.iter().all(
+                |slot| matches!(slot, WrittenWordSlot::Leaf(WrittenOperandLeaf::Variable(_), word) if word.get().is_none())
+            ));
+        };
+        assert_cold_calls();
+        assert!(x_word.get().is_none());
+        let exports = KernelTermExport::machine_export_count();
+        let (name, outer) = MachineOperandView::Shared(&root).word_call().unwrap();
+        assert_eq!(name, "f");
+        let (children, work) = crate::instrumentation::measure_deterministic_work(|| {
+            let (None, name, children) = outer.nested_call(0).unwrap() else {
+                panic!("g has no result carrier")
+            };
+            assert_eq!((name, children.len()), ("g", 2));
+            assert!(x_word.get().is_none());
+            let (None, selected) = children.argument(0).unwrap() else {
+                panic!("bare x")
+            };
+            assert_eq!(selected.variable(), Some(&x));
+            children
+        });
+        assert_eq!(work, 2);
+        assert_cold_calls();
+        let (None, name, leaves) = children.nested_call(1).unwrap() else {
+            panic!("untyped sibling")
+        };
+        assert_eq!((name, leaves.len()), ("large", arity));
+        assert!(children.nested_call(2).is_none());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_cold_calls();
+
+        assert_eq!(
+            root.scalar_storage_key(),
+            ScalarStorageKey::native(&written)
+        );
+        assert_cold_calls();
+        assert_eq!(root.retained_machine_input(), Some(&written));
+        assert!(f.native.get().is_some());
+    }
+}
+
+/// A written leaf around a selected read is that read: every construction
+/// of the same read, point and kind is one term, at constant work, however
+/// many reads of the same cell or of other cells are alive. A different
+/// kind or cell is another term.
+#[test]
+fn written_read_leaves_of_one_read_are_one_term_at_constant_work() {
+    use crate::kernel::{Address, LoadKind, ProgramPoint, SymbolicMemory, WrittenMachineRead};
+    let _session = crate::kernel::VerificationSession::enter();
+    let memory = crate::kernel::intern_memory(SymbolicMemory::new());
+    let point = ProgramPoint::at(&memory);
+    let cell = Address::symbolic(Variable(997_700));
+    let leaf = |address: &Address, kind, format| {
+        KernelTerm::from_owned_machine_read(
+            format,
+            WrittenMachineRead::named(point.clone(), Box::new(address.clone()), kind),
+        )
+    };
+    let mut works = Vec::new();
+    for count in [1u64, 64, 1024] {
+        let unrelated = (0..count)
+            .map(|i| {
+                leaf(
+                    &Address::symbolic(Variable(998_000 + i)),
+                    LoadKind::UInt32,
+                    MachineIntegerType::UInt32,
+                )
+            })
+            .collect::<Vec<_>>();
+        let same = (0..count)
+            .map(|_| leaf(&cell, LoadKind::UInt32, MachineIntegerType::UInt32))
+            .collect::<Vec<_>>();
+        assert!(same.iter().all(|term| term.id() == same[0].id()));
+        assert!(unrelated.iter().all(|term| term.id() != same[0].id()));
+        let (again, work) = crate::instrumentation::measure_deterministic_work(|| {
+            leaf(&cell, LoadKind::UInt32, MachineIntegerType::UInt32)
+        });
+        assert_eq!(again.id(), same[0].id());
+        assert_ne!(
+            leaf(&cell, LoadKind::UInt8, MachineIntegerType::UInt8).id(),
+            same[0].id()
+        );
+        assert_ne!(
+            leaf(
+                &Address::symbolic(Variable(997_701)),
+                LoadKind::UInt32,
+                MachineIntegerType::UInt32
+            )
+            .id(),
+            same[0].id()
+        );
+        works.push(work);
+    }
+    assert!(works.windows(2).all(|pair| pair[0] == pair[1]), "{works:?}");
+}
+
+/// An address leaf is keyed by its address and by the object class an
+/// integer-to-pointer cast reads, which address equality ignores: the same
+/// address with another class is another term, at constant work however
+/// many address leaves are alive.
+#[test]
+fn written_address_leaves_keep_their_object_class() {
+    use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+    use crate::kernel::{Address, AddressObjectClass};
+    let _session = crate::kernel::VerificationSession::enter();
+    let format = MachineIntegerType::UInt64;
+    let leaf = |address: &Address, class: Option<CScalarClass>| {
+        KernelTerm::from_written_word_input(
+            format,
+            WrittenWordInput::Word(WrittenWordSlot::Address(
+                Box::new(address.clone()),
+                AddressObjectClass::new(class.map(CAccessClass::Scalar)),
+                OnceLock::new(),
+            )),
+        )
+    };
+    let cell = Address::symbolic(Variable(997_800));
+    let mut works = Vec::new();
+    for count in [1u64, 64, 1024] {
+        let unrelated = (0..count)
+            .map(|i| {
+                leaf(
+                    &Address::symbolic(Variable(999_000 + i)),
+                    Some(CScalarClass::Int),
+                )
+            })
+            .collect::<Vec<_>>();
+        let int = leaf(&cell, Some(CScalarClass::Int));
+        let (again, work) = crate::instrumentation::measure_deterministic_work(|| {
+            leaf(&cell, Some(CScalarClass::Int))
+        });
+        assert_eq!(again.id(), int.id());
+        assert_ne!(leaf(&cell, Some(CScalarClass::Long)).id(), int.id());
+        assert_ne!(leaf(&cell, None).id(), int.id());
+        assert!(unrelated.iter().all(|term| term.id() != int.id()));
+        works.push(work);
+    }
+    assert!(works.windows(2).all(|pair| pair[0] == pair[1]), "{works:?}");
+}
+
+#[test]
+fn written_match_leaves_import_their_scrutinee_once_and_hash_by_its_root() {
+    use crate::kernel::{
+        AlgebraicBitvectorMatchArm, AlgebraicTermNode, AlgebraicValue, AlgebraicValueType,
+        KernelMatch, ProgramType,
+    };
+    use std::hash::{Hash, Hasher};
+    /// Counts the bytes a key writes: its hashing work.
+    struct Bytes(usize);
+    impl Hasher for Bytes {
+        fn finish(&self) -> u64 {
+            0
+        }
+        fn write(&mut self, bytes: &[u8]) {
+            self.0 += bytes.len();
+        }
+    }
+    let match_word = |size: u64, variant: &str| {
+        let field = |index: u64| {
+            AlgebraicValue::Program(crate::kernel::test_terms::int32_variable_value(
+                988_000 + index,
+            ))
+        };
+        let mut scrutinee =
+            KernelMatch::test_scrutinee(vec![
+                AlgebraicValueType::Program(ProgramType::Int32);
+                size as usize
+            ]);
+        scrutinee.node = AlgebraicTermNode::Constructor {
+            variant: "Arm".into(),
+            fields: (0..size).map(field).collect(),
+        };
+        OldMachineTerm::AlgebraicMatch {
+            scrutinee: Box::new(scrutinee),
+            arms: vec![AlgebraicBitvectorMatchArm {
+                variant: variant.into(),
+                bindings: vec![],
+                body: OldMachineTerm::var(Variable(987_999)),
+                binding_names: Default::default(),
+            }],
+        }
+    };
+    let (mut builds, mut hashes) = (Vec::new(), Vec::new());
+    for size in [4, 16, 64] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let word = match_word(size, "Arm");
+        let (first, build) = crate::instrumentation::measure_deterministic_work(|| {
+            KernelTerm::owned_written_machine_operand(MachineIntegerType::UInt64, word)
+        });
+        // Another native copy of the same match is the same leaf; another
+        // arm variant is another leaf.
+        let again = KernelTerm::owned_written_machine_operand(
+            MachineIntegerType::UInt64,
+            match_word(size, "Arm"),
+        );
+        assert_eq!(first, again);
+        let other = KernelTerm::owned_written_machine_operand(
+            MachineIntegerType::UInt64,
+            match_word(size, "Other"),
+        );
+        assert_ne!(first, other);
+        let KernelTermNode::WrittenMachine(leaf) = first.node() else {
+            panic!("written match leaf")
+        };
+        let mut bytes = Bytes(0);
+        leaf.hash(&mut bytes);
+        builds.push(build);
+        hashes.push(bytes.0);
+    }
+    // Hashing reads the scrutinee's root, never its fields.
+    assert!(
+        hashes.windows(2).all(|pair| pair[0] == pair[1]),
+        "{hashes:?}"
+    );
+    // Building imports the scrutinee once: linear in its own fields.
+    assert!(builds[0] > 0, "{builds:?}");
+    assert!(
+        builds
+            .windows(2)
+            .all(|pair| pair[1] <= pair[0] * 4 * 2 + 100),
+        "{builds:?}"
+    );
+}

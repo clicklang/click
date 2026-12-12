@@ -40,15 +40,13 @@ int32 read_after_step(struct cell* node) {
 } by {
     step();
     match c.model {
-        Maybe::None => { contradiction(c.model == Maybe::None); },
+        Maybe::None => { close(); },
         Maybe::Some(value) => {
             unfold(c);
-            execute();
+            step_until(function.exit);
             let c = fold(cell(node), { model: Maybe::Some(value) });
-            have Maybe::Some(value) == old(c.model) by {
-                simp() using { old(c.model) == Maybe::Some(value); };
-            }
-            simp();
+            have Maybe::Some(value) == old(c.model) by close();
+            close();
         },
     }
 }

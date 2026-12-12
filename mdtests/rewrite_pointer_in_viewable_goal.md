@@ -2,7 +2,7 @@
 
 A resource model can name a pointer differently from the C argument that owns
 its bytes. An exact pointer equality lets `rewrite` change the base of an
-explicit `viewable` goal. It preserves the memory snapshot and byte extent;
+explicit `viewable` goal. It preserves the memory state and byte span;
 the existing ownership still supplies the required authority.
 
 ```c filename=alias.c
@@ -28,12 +28,12 @@ void keep(struct cell* c) {
         Link::Node(q) => {
             unfold(h);
             have viewable(q[0..1]) by {
-                rewrite(q == c);
-                assumption();
+                rewrite(q, c);
+                close();
             }
             let h = fold(Cell(c), { model: Link::Node(q) });
-            execute();
-            simp();
+            step_until(function.exit);
+            close();
         },
     }
 }

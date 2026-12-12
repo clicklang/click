@@ -1,4 +1,5 @@
-import click::machine_integer;
+import click::integer;
+import click::separation;
 
 verifying "loop.rs";
 
@@ -11,8 +12,6 @@ impl Drop for Guard {
         ensures self.slot == old(self.slot);
         ensures self.saved == old(self.saved);
         ensures *self.slot == old(self.saved);
-    } by {
-        execute(); simp();
     }
 }
 
@@ -22,19 +21,52 @@ fn guarded_walk(value: &mut i32, n: i32) -> i32 {
     ensures result == n;
     ensures value[0] == old(value[0]);
 } by {
-    execute_until(loop(0));
+    step_until(loop(0).entry);
     loop {
         decreases n - i;
-        preserve by {
-            apply(int32_nonnegative_subtract_within_value_is_defined(n, i)) using {
-                0 <= i;
-                i <= n;
-            };
-            have 0 < n - i by { arithmetic() using { 0 <= i; i < n; }; }
-            apply(int32_positive_predecessor_is_nonnegative(n - i)) using { 0 < n - i; };
-            apply(int32_positive_predecessor_strictly_decreases(n - i)) using { 0 < n - i; };
-            execute_until(back_edge());
-            close_invariants() by simp();
+        maintain by {
+            apply(integer::int32_nonnegative_subtract_within_value_is_defined(n, i));
+            have 0 < n - i by { deduce(0 <= i, i < n); }
+            apply(integer::int32_positive_predecessor_is_nonnegative(n - i));
+            apply(integer::int32_positive_predecessor_strictly_decreases(n - i));
+            step_until(region(31).entry);
+            have guard.slot == value by { close(); }
+            have guard.saved == old(value[0]) by { close(); }
+            have slot == value by { close(); }
+            have separate(memory(*slot), memory(guard.slot)) by {
+                rewrite(slot, value);
+                close();
+            }
+            have separate(memory(*slot), memory((&guard.saved)[0..1])) by {
+                rewrite(slot, value);
+                have contains(memory(guard.saved), memory((&guard.saved)[0..1])) by close();
+                apply(separation::contains_refl(memory(value[0..1])));
+                apply(separation::separate_restrict(memory(guard.saved), memory(value[0..1]), memory((&guard.saved)[0..1]), memory(value[0..1])));
+                close();
+            }
+            mark before_write;
+            step();
+            have separate(region(31).footprint, memory(guard.slot)) by {
+                deduce(at(before_write, separate(memory(*slot), memory(guard.slot))));
+            }
+            have separate(region(31).footprint, memory((&guard.saved)[0..1])) by {
+                deduce(at(before_write, separate(memory(*slot), memory((&guard.saved)[0..1]))));
+            }
+            have guard.slot == at(before_write, guard.slot) by {
+                preserve(memory(guard.slot), region(31));
+            }
+            have guard.saved == at(before_write, guard.saved) by {
+                preserve(memory((&guard.saved)[0..1]), region(31));
+            }
+            have guard.slot == value by {
+                rewrite(guard.slot, at(before_write, guard.slot));
+                close();
+            }
+            have guard.saved == old(value[0]) by {
+                rewrite(guard.saved, at(before_write, guard.saved));
+                close();
+            }
+            step_until(loop.back_edge);
         }
         owns value[0..1];
         views guard.slot;
@@ -45,28 +77,22 @@ fn guarded_walk(value: &mut i32, n: i32) -> i32 {
         invariant guard.slot == value;
         invariant guard.saved == old(value[0]);
     }
-    execute(); simp();
 }
 
 fn final_header(n: i32) -> i32 {
     requires n >= 0;
     ensures result == n;
 } by {
-    execute_until(loop(0));
+    step_until(loop(0).entry);
     loop {
         decreases n - i;
-        preserve by {
-            apply(int32_nonnegative_subtract_within_value_is_defined(n, i)) using {
-                0 <= i;
-                i <= n;
-            };
-            have 0 < n - i by { arithmetic() using { 0 <= i; i < n; }; }
-            apply(int32_positive_predecessor_is_nonnegative(n - i)) using { 0 < n - i; };
-            apply(int32_positive_predecessor_strictly_decreases(n - i)) using { 0 < n - i; };
-            execute_until(back_edge());
-            close_invariants() by simp();
+        maintain by {
+            apply(integer::int32_nonnegative_subtract_within_value_is_defined(n, i));
+            have 0 < n - i by { deduce(0 <= i, i < n); }
+            apply(integer::int32_positive_predecessor_is_nonnegative(n - i));
+            apply(integer::int32_positive_predecessor_strictly_decreases(n - i));
+            step_until(loop.back_edge);
         }
         invariant 0 <= i and i <= n;
     }
-    execute(); simp();
 }

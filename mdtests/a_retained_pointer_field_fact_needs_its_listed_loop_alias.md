@@ -1,8 +1,13 @@
 # A retained pointer-field fact needs its listed loop alias
 
 The companion of `a_retained_pointer_field_fact_transports_through_a_loop_alias.md`
-without `n == old(n)` in `using`. The two reads are then not known to be one
-cell, and the transport is refused.
+without `n == old(n)` among the premises. The transport needs no alias: the fact
+before the call and the target after it both read `n + 8`, as written. Lowering
+once renamed the target's read to the owned footprint's `old(n) + 8`, which only
+the listed alias connected; lowering is fact-stable now
+(`docs/internals/raise-lower-principle.md`), so the transport holds without it.
+The bare read equality also exercises whole-pointer observations: unfold the
+field, store through another pointer read, then retain the field across a call.
 
 ```c filename=retained_field_fact_unlisted.c
 struct node {
@@ -29,6 +34,7 @@ void probe(struct node *g, struct node *n) {
 ```
 
 ```click
+import click::separation;
 verifying "retained_field_fact_unlisted.c";
 
 resource word_at(p: struct node*) {
@@ -43,12 +49,24 @@ void set_word(struct node* m, struct node* p) {
     ensures true;
 } by {
     unfold(w);
-    execute();
+    step_until(function.exit);
     let after = fold(word_at(m), { tag: 0 });
 }
 
 spec enum Anchor {
     At(struct node*, struct node*, struct node*, int32)
+}
+
+spec enum SavedPointer { At(struct node*) }
+
+resource saved_right(n: struct node*) {
+    field value: SavedPointer;
+    match value {
+        SavedPointer::At(saved) => {
+            owns n->right;
+            fact n->right == saved;
+        },
+    }
 }
 
 resource frame(g: struct node*, n: struct node*) {
@@ -78,39 +96,52 @@ void probe(struct node* g, struct node* n) {
         Anchor::At(gg, nn, saved, tag) => {
             let { word: w } = unfold(state);
             let state = fold(frame(g,n), {
-                anchor: old(state.anchor)
-            }, { word: w });
+                anchor: old(state.anchor),
+                word: w
+            });
 
             loop {
                 owns state: frame(g,n);
                 invariant state.anchor == Anchor::At(gg, nn, saved, tag);
                 invariant n == old(n);
                 decreases 0;
-                initialize by { assumption(); }
-                preserve by {
+                initialize by { close(); }
+                maintain by {
                     let { word: w } = unfold(state);
+                    let kept = fold(saved_right(n), { value: SavedPointer::At(saved) });
                     step(); step(); step(); step(); step(); step();
+                    unfold(kept);
 
-                    mark before_call;
+                    have n->right == saved;
+                    let before_call = statement(0).statement(4).entry;
                     let { after: after } =
                         step(set_word, { w: w });
 
+                    have separate(at(before_call, w), memory(n->right)) by close();
+                    have contains(at(before_call, w), loop(0).statement(4).footprint) by close();
+                    apply(separation::contains_refl(memory(n->right)));
+                    apply(separation::separate_restrict(at(before_call, w), memory(n->right),
+                        loop(0).statement(4).footprint, memory(n->right)));
+                    have n->right == at(before_call, n->right) by {
+                        preserve(memory(n->right), loop(0).statement(4));
+                    }
                     have n->right == saved by {
-                        transport(at(before_call, n->right == saved), n->right == saved) using {
-                            at(before_call, n->right == saved);
-                        };
+                        have n->right == saved by {
+                            close();
+                        }
+                        close();
                     }
 
                     step(); step();
                 }
             }
 
-            execute(); assumption();
+            step_until(function.exit); close();
         },
     }
 }
 ```
 
 ```expect
-fail: `transport using` found no frame evidence carrying its source fact to the target's state
+pass
 ```

@@ -2,11 +2,11 @@
 
 ```click
 theorem invalid(n: Nat) {
-    ensures Nat::Zero == Nat::Succ(n) by simp();
+    ensures Nat::Zero == Nat::Succ(n) by close();
 }
 ```
 
 ```expect
-fail: invalid.ensures_0
+fail: 2:5 (in invalid)
 ```
 

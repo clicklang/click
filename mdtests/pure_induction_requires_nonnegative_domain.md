@@ -3,8 +3,8 @@
 ```click
 theorem missing_domain(n: int32) {
     ensures n == n by {
-        induct(n) as ih;
-        simp();
+        let ih = induct(n);
+        close();
     }
 }
 ```

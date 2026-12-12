@@ -20,23 +20,21 @@ void probe(int32* data, int32 n) {
     requires n <= 536870911;
     owns cells(data, n);
 } by {
-    execute_until(loop(0));
+    step_until(loop(0).entry);
     loop {
         owns cells(h->data, n);
         decreases n - i;
         invariant 0 <= i;
         invariant i <= n;
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             unfold(cells(h->data, n));
             step(); step();
             fold(cells(h->data, n));
-            close_invariants();
         }
     }
-    execute(); simp();
 }
 ```
 ```expect
-fail: could not establish that the memory location contains an initialized value
+fail: could not evaluate `h->data` while checking `owns cells(h->data, n)`: resource `cells` argument 1 left 1 proof obligation(s): undefined behavior: read of uninitialized storage
 ```

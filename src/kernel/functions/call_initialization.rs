@@ -1,0 +1,251 @@
+//! A contract's plain memory clause holds initialized bytes.
+//!
+//! `owns p[a..b]`, `views p[a..b]`, and `consumes p[a..b]` say the callee may
+//! read the range: its proof starts with those bytes initialized. A caller
+//! that supplies storage with an initialization history (an automatic object,
+//! fresh `malloc` storage, a range it holds as `uninitialized(...)`) must have
+//! initialized every byte first. A callee that writes the range before it
+//! reads it holds it as `uninitialized(p[a..b])` instead, which this check
+//! skips. SymbolicMemory with no initialization history, such as the caller's own
+//! input ranges, is initialized by its own contract.
+
+use super::*;
+
+/// A range wider than this many elements is decided by its initialization
+/// record alone: per-element `defined` evidence is looked up only for ranges
+/// this small, so the work stays proportional to the clause, not to a large
+/// array.
+const DEFINED_EVIDENCE_ELEMENT_LIMIT: u32 = 4096;
+
+/// Check plain memory inputs, deferring symbolic byte ranges to a checked
+/// proof obligation when their initialization records are insufficient.
+/// A recognized byte copy's source is exempt: the
+/// copy carries each byte's initialization across, as C allows for the
+/// indeterminate bytes of an object representation.
+pub(super) fn call_input_initialization<'a>(
+    state: &ExecutionState,
+    interface: &FunctionContractInterface,
+    inputs: impl Iterator<Item = &'a CheckedResourceFact>,
+    representation_copy: bool,
+    assumptions: &PureFactContext,
+    can_name_symbolic_range: bool,
+) -> Result<Vec<(usize, Proposition, String)>, String> {
+    let requires = interface.resource_requires();
+    // A constructor, or a function that constructs its result in place, runs
+    // on raw storage: its proof starts with the object unwritten, so the
+    // clauses naming that object claim nothing about it.
+    let constructed = interface
+        .construction_parameter()
+        .and_then(|(index, _)| interface.parameters().get(index))
+        .map(ProgramParameter::binding_name)
+        .or_else(|| {
+            (interface.aggregate_return_mode() == AggregateReturnMode::Construction)
+                .then_some(&crate::kernel::CONTRACT_RESULT)
+        });
+    let mut unresolved = Vec::new();
+    for input in inputs {
+        let Resource::Memory(range) = input.fact.resource() else {
+            continue;
+        };
+        let segment = input
+            .section_index
+            .and_then(|index| requires.get(index))
+            .and_then(|spec| spec.term().memory_segment());
+        if segment.is_some_and(MemorySegment::is_uninitialized)
+            || (representation_copy && input.fact.is_view())
+            || segment
+                .zip(constructed)
+                .is_some_and(|(segment, constructed)| {
+                    root_parameter(&segment.base) == Some(constructed)
+                })
+        {
+            continue;
+        }
+        if memory_range_is_initialized(
+            state.memory(),
+            &state.memory_point(),
+            range,
+            segment.and_then(MemorySegment::value_runs),
+            assumptions,
+        ) {
+            continue;
+        }
+        let clause = match input.clause_position {
+            Some((index, total)) => resource_clause_position_note(index, total),
+            None => "a memory clause".to_string(),
+        };
+        let message = format!(
+            "{clause} holds its range as initialized, but the caller has not initialized every byte of it; a callee that writes the range before reading it holds it as `uninitialized(...)`"
+        );
+        if can_name_symbolic_range
+            && range.has_wide_bounds()
+            && let Some(index) = input.section_index
+            && let Some(segment) = segment
+            && crate::kernel::eval::program_expression_pointee_type(state, &segment.base)
+                == Some(ProgramType::UInt8)
+            && let Some(requirement) =
+                crate::kernel::api::contract_certification::input_initialization::initialized_input_range_fact(
+                    state, interface, segment, range,
+                )?
+        {
+            unresolved.push((index, requirement, message));
+            continue;
+        }
+        return Err(message);
+    }
+    Ok(unresolved)
+}
+
+/// The parameter a segment's address is computed from.
+fn root_parameter(expression: &ProgramExpression) -> Option<&BindingName> {
+    match expression {
+        ProgramExpression::Variable(name) => Some(name),
+        ProgramExpression::PointerOffsetBytes { pointer, .. }
+        | ProgramExpression::Subobject { pointer, .. }
+        | ProgramExpression::AddressOf(pointer)
+        | ProgramExpression::CheckedObjectAddress(pointer)
+        | ProgramExpression::Add(pointer, _)
+        | ProgramExpression::Subtract(pointer, _) => root_parameter(pointer),
+        _ => None,
+    }
+}
+
+/// Whether every byte of `range` that holds a value is initialized in
+/// `memory`; see the module comment.
+pub(crate) fn memory_range_is_initialized(
+    memory: &SymbolicMemory,
+    point: &crate::kernel::program_point::PathLink,
+    range: &MemoryRange,
+    value_runs: Option<&[(u32, u32)]>,
+    assumptions: &PureFactContext,
+) -> bool {
+    check_range_initialization(memory, point, range, value_runs, assumptions, false)
+}
+
+/// A copy can turn previously written bytes into unwritten bytes. Before
+/// using the ordinary all-initialized call rule, check for unwritten-object
+/// markers anywhere the copied span can reach, not just at its opening byte.
+pub(super) fn representation_copy_source_is_initialized(
+    memory: &SymbolicMemory,
+    point: &crate::kernel::program_point::PathLink,
+    range: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> bool {
+    check_range_initialization(memory, point, range, None, assumptions, true)
+}
+
+fn check_range_initialization(
+    memory: &SymbolicMemory,
+    point: &crate::kernel::program_point::PathLink,
+    range: &MemoryRange,
+    value_runs: Option<&[(u32, u32)]>,
+    assumptions: &PureFactContext,
+    check_whole_span: bool,
+) -> bool {
+    let start = range.start_pointer();
+    let bytes = range.constant_byte_count();
+    let tracked_width = if check_whole_span {
+        bytes.unwrap_or(u32::MAX)
+    } else {
+        1
+    };
+    let tracked = (start.base.is_local_block() && memory.has_block(&start.base))
+        || memory.may_read_uninitialized_object(&start, tracked_width)
+        || memory.is_uninitialized_heap_address(&start, tracked_width, assumptions);
+    if !tracked {
+        return true;
+    }
+    let width = range.element_width();
+    match (bytes, value_runs) {
+        (Some(0), _) => true,
+        // Only the bytes that hold values: padding holds nothing to
+        // initialize.
+        (Some(bytes), Some(runs)) => runs.iter().all(|&(offset, length)| {
+            offset.checked_add(length).is_none_or(|end| end > bytes)
+                || bytes_are_initialized(
+                    memory,
+                    point,
+                    &start.offset_by_bytes(offset),
+                    length,
+                    length,
+                    assumptions,
+                )
+        }),
+        (Some(bytes), None) => {
+            bytes_are_initialized(memory, point, &start, bytes, width, assumptions)
+        }
+        // A length known only at the call: every byte from the start to the
+        // end of a constant-size object covers it.
+        (None, _) => match (start.offset.as_const(), memory.block_size(&start.base)) {
+            (Some(offset), Some(size)) => size
+                .as_const()
+                .and_then(|size| u32::try_from(i64::from(size) - offset).ok())
+                .is_some_and(|rest| {
+                    rest == 0 || memory.has_initialized_bytes_under(&start, rest, assumptions)
+                }),
+            _ => false,
+        },
+    }
+}
+
+/// The bytes written, or each `width`-byte element of them written or
+/// `defined` by a fact such as a callee's `ensures defined(p[k])`.
+fn bytes_are_initialized(
+    memory: &SymbolicMemory,
+    point: &crate::kernel::program_point::PathLink,
+    start: &Address,
+    bytes: u32,
+    width: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    written(memory, start, bytes, assumptions)
+        || elements_are_initialized(memory, point, start, bytes, width, assumptions)
+}
+
+/// The initialization record covers the bytes, or a cell cached at exactly
+/// this address does: a cell is evidence its bytes were written.
+fn written(
+    memory: &SymbolicMemory,
+    start: &Address,
+    bytes: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    memory.has_initialized_bytes_under(start, bytes, assumptions)
+        || memory
+            .known_value(start)
+            .is_some_and(|value| value.byte_width() >= bytes)
+}
+
+/// Each element written, or `defined` by a fact such as a callee's
+/// `ensures defined(p[k])`.
+fn elements_are_initialized(
+    memory: &SymbolicMemory,
+    point: &crate::kernel::program_point::PathLink,
+    start: &Address,
+    bytes: u32,
+    width: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    if width == 0 || !bytes.is_multiple_of(width) || bytes / width > DEFINED_EVIDENCE_ELEMENT_LIMIT
+    {
+        return false;
+    }
+    (0..bytes / width).all(|index| {
+        let element = start.offset_by_bytes(index * width);
+        written(memory, &element, width, assumptions)
+            || element_types_of_width(width).iter().any(|value_type| {
+                assumptions.has_memory_read_defined_evidence(memory, point, &element, *value_type)
+            })
+    })
+}
+
+/// The scalar types a `defined(p[k])` fact of this element width may name.
+fn element_types_of_width(width: u32) -> &'static [ProgramType] {
+    match width {
+        1 => &[ProgramType::UInt8, ProgramType::Int8],
+        2 => &[ProgramType::UInt16, ProgramType::Int16],
+        4 => &[ProgramType::Int32, ProgramType::UInt32],
+        8 => &[ProgramType::Int64, ProgramType::UInt64],
+        _ => &[],
+    }
+}

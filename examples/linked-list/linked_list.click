@@ -1,5 +1,3 @@
-arithmetic "integer";
-
 resource list(node: struct node*) {
     if node != 0 {
         owns *node;
@@ -18,9 +16,9 @@ struct node* list_empty() {
 
     ensures result == 0;
 } by {
-    execute();
+    step_until(function.exit);
     fold(list(result));
-    simp();
+    close();
 }
 
 int32 list_head(struct node* node) {
@@ -30,8 +28,6 @@ int32 list_head(struct node* node) {
     ensures result == node->value;
 } by {
     observe(list(node));
-    execute();
-    simp();
 }
 
 int32 list_push_front(
@@ -48,9 +44,9 @@ int32 list_push_front(
     ensures node->value == value;
     ensures node->next == tail;
 } by {
-    execute();
+    step_until(function.exit);
     fold(list(node));
-    simp();
+    close();
 }
 
 int32 list_pop_front(
@@ -66,8 +62,6 @@ int32 list_pop_front(
     ensures node->value == old(node->value);
 } by {
     unfold(list(node));
-    execute();
-    simp();
 }
 
 int32 list_roundtrip(
@@ -81,7 +75,4 @@ int32 list_roundtrip(
 
     ensures result == value;
     ensures node->next == tail;
-} by {
-    execute();
-    simp();
 }

@@ -1,7 +1,9 @@
 //! Producer observations connecting locked MIR operations to completed
 //! reference assignments and checked memory accesses. Observation labels grant
-//! no permission; optional checked lease plans are separate semantic operations.
+//! no permission.
 use super::*;
+#[cfg(test)]
+use crate::kernel::{CompareRelation, MachineIntegerType};
 use std::sync::Arc;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -14,54 +16,36 @@ pub(crate) struct ReferenceBorrowSourceId {
     pub(crate) child: Arc<str>,
 }
 
-/// Source observations compare neutrally. A checked lease plan participates in
-/// statement identity and executes an actual checked birth.
+/// Source observations compare neutrally.
 #[derive(Clone, Debug, Default)]
-pub struct CStatementAssignSource(
-    Option<Arc<ReferenceBorrowSourceId>>,
-    Option<Arc<ScalarReferenceSourcePlan>>,
-);
-impl CStatementAssignSource {
+pub struct StatementAssignSource(Option<Arc<ReferenceBorrowSourceId>>);
+impl StatementAssignSource {
     pub(crate) fn new(source: ReferenceBorrowSourceId) -> Self {
-        Self(Some(Arc::new(source)), None)
-    }
-    pub(crate) fn as_ref(&self) -> Option<&ReferenceBorrowSourceId> {
-        self.0.as_deref()
-    }
-    pub(crate) fn with_lease_plan(mut self, plan: Arc<ScalarReferenceSourcePlan>) -> Self {
-        self.1 = Some(plan);
-        self
-    }
-    pub(super) fn lease_plan(&self) -> Option<&Arc<ScalarReferenceSourcePlan>> {
-        self.1.as_ref()
-    }
-    fn semantic_key(&self) -> Option<&ScalarReferencePlanKey> {
-        self.1.as_ref().map(|plan| plan.key())
+        Self(Some(Arc::new(source)))
     }
     pub(super) fn completed(
         &self,
-        before: &CState,
-        after: &CState,
-        assigned: &str,
+        before: &ExecutionState,
+        after: &ExecutionState,
+        assigned: &BindingName,
     ) -> Option<ExecutionPureFact> {
         let source = self.0.as_ref()?;
-        if assigned != source.child.as_ref() {
+        if assigned.named() != Some(source.child.as_ref()) {
             return None;
         }
-        let CValue::Pointer(parent) = before.locals.get(&source.parent)? else {
+        let ProgramValue::Pointer(parent) = before.locals.get(&source.parent)?.native_payload()?
+        else {
             return None;
         };
-        let CValue::Pointer(child) = after.locals.get(&source.child)? else {
+        let ProgramValue::Pointer(child) = after.locals.get(&source.child)?.native_payload()?
+        else {
             return None;
         };
-        if parent.pointer() != child.pointer() || parent.c_type() != child.c_type() {
+        if parent.address() != child.address() || parent.program_type() != child.program_type() {
             return None;
         }
-        let mut fact = ExecutionPureFact::certified(Proposition::ConditionIs(
-            ConditionTerm::PointerEqual(
-                Box::new(parent.pointer().clone()),
-                Box::new(child.pointer().clone()),
-            ),
+        let mut fact = ExecutionPureFact::certified(Proposition::condition_is(
+            StoredConditionTerm::written_address_equal(parent.address(), child.address()),
             true,
         ));
         fact.public = false;
@@ -69,29 +53,27 @@ impl CStatementAssignSource {
         fact.reference_observation = ReferenceObservationSource(Some(Arc::new(
             ReferenceObservation::Borrow(ReferenceBorrowObservation {
                 source: source.clone(),
-                pointer: child.pointer().clone(),
+                pointer: child.address().clone(),
             }),
         )));
         Some(fact)
     }
 }
-impl PartialEq for CStatementAssignSource {
-    fn eq(&self, other: &Self) -> bool {
-        self.semantic_key() == other.semantic_key()
+impl PartialEq for StatementAssignSource {
+    fn eq(&self, _: &Self) -> bool {
+        true
     }
 }
-impl Eq for CStatementAssignSource {}
-impl std::hash::Hash for CStatementAssignSource {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        std::hash::Hash::hash(&self.semantic_key(), state);
+impl Eq for StatementAssignSource {}
+impl std::hash::Hash for StatementAssignSource {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+}
+impl Ord for StatementAssignSource {
+    fn cmp(&self, _: &Self) -> std::cmp::Ordering {
+        std::cmp::Ordering::Equal
     }
 }
-impl Ord for CStatementAssignSource {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.semantic_key().cmp(&other.semantic_key())
-    }
-}
-impl PartialOrd for CStatementAssignSource {
+impl PartialOrd for StatementAssignSource {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
     }
@@ -100,7 +82,7 @@ impl PartialOrd for CStatementAssignSource {
 #[derive(Debug)]
 struct ReferenceBorrowObservation {
     source: Arc<ReferenceBorrowSourceId>,
-    pointer: Pointer,
+    pointer: Address,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub(crate) enum ReferenceAccessKind {
@@ -122,8 +104,8 @@ pub(crate) struct ReferenceAccessSourceId {
 /// Store observations compare neutrally and never authorize a store or end.
 /// Checked borrow endings are explicit statements with semantic identity.
 #[derive(Clone, Debug, Default)]
-pub struct CStatementStoreSource(Option<Arc<ReferenceAccessSourceId>>);
-impl CStatementStoreSource {
+pub struct StatementStoreSource(Option<Arc<ReferenceAccessSourceId>>);
+impl StatementStoreSource {
     pub(crate) fn new(source: ReferenceAccessSourceId) -> Self {
         Self(Some(Arc::new(source)))
     }
@@ -131,44 +113,44 @@ impl CStatementStoreSource {
         self.0.as_deref()
     }
 }
-impl PartialEq for CStatementStoreSource {
+impl PartialEq for StatementStoreSource {
     fn eq(&self, _: &Self) -> bool {
         true
     }
 }
-impl Eq for CStatementStoreSource {}
-impl std::hash::Hash for CStatementStoreSource {
+impl Eq for StatementStoreSource {}
+impl std::hash::Hash for StatementStoreSource {
     fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
 }
-impl Ord for CStatementStoreSource {
+impl Ord for StatementStoreSource {
     fn cmp(&self, _: &Self) -> std::cmp::Ordering {
         std::cmp::Ordering::Equal
     }
 }
-impl PartialOrd for CStatementStoreSource {
+impl PartialOrd for StatementStoreSource {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
     }
 }
 
 /// Constructed only from a kernel producer's completed read or checked store.
-/// Matching source provenance alone never constructs this observation.
+/// Matching source origin alone never constructs this observation.
 #[derive(Debug)]
 pub(crate) struct ExecutedReferenceAccess<'a> {
     source: &'a ReferenceAccessSourceId,
-    pointer: &'a Pointer,
+    pointer: &'a Address,
 }
 
 #[derive(Debug)]
 pub(crate) enum ExecutedReferenceBoundary<'a> {
     Borrow {
         source: &'a ReferenceBorrowSourceId,
-        pointer: &'a Pointer,
+        pointer: &'a Address,
     },
     Store(ExecutedReferenceAccess<'a>),
 }
 
-/// One optional provenance slot for completed reads and reference births.
+/// One optional source-origin slot for completed reads and reference births.
 /// Payloads are shared and allocated only for observed producers; comparison
 /// ignores metadata. Pure facts do not pay for an extra slot for each kind.
 #[derive(Clone, Debug, Default)]
@@ -177,23 +159,26 @@ pub(crate) struct ReferenceObservationSource(Option<Arc<ReferenceObservation>>);
 enum ReferenceObservation {
     Read {
         source: Arc<ReferenceAccessSourceId>,
-        pointer: Pointer,
-        snapshot: CMemorySnapshotIdentity,
-        value_type: CType,
+        pointer: Address,
+        retained_state: MemoryStateIdentity,
+        at: Option<super::program_point::ProgramPointId>,
+        value_type: ProgramType,
     },
     Borrow(ReferenceBorrowObservation),
 }
 impl ReferenceObservationSource {
     pub(super) fn new(
         source: Arc<ReferenceAccessSourceId>,
-        pointer: Pointer,
-        memory: &CMemory,
-        value_type: CType,
+        pointer: Address,
+        memory: &SymbolicMemory,
+        at: Option<super::program_point::ProgramPointId>,
+        value_type: ProgramType,
     ) -> Self {
         Self(Some(Arc::new(ReferenceObservation::Read {
             source,
             pointer,
-            snapshot: CMemorySnapshotIdentity::of(memory),
+            retained_state: MemoryStateIdentity::of(memory),
+            at,
             value_type,
         })))
     }
@@ -206,12 +191,16 @@ impl ReferenceObservationSource {
     }
     pub(super) fn matches_proposition(&self, proposition: &Proposition) -> bool {
         self.0.as_deref().is_none_or(|observation| match observation {
-            ReferenceObservation::Read { source: _, pointer: expected, snapshot, value_type: expected_type } => matches!(proposition,
-                Proposition::CMemoryReadDefined { memory, pointer, value_type }
-                if *snapshot == CMemorySnapshotIdentity::of(memory) && expected == pointer && expected_type == value_type),
-            ReferenceObservation::Borrow(birth) => matches!(proposition,
-                Proposition::ConditionIs(ConditionTerm::PointerEqual(left, right), true)
-                if left.as_ref() == &birth.pointer && right.as_ref() == &birth.pointer),
+            ReferenceObservation::Read { source: _, pointer: expected, retained_state, at: expected_point, value_type: expected_type } => matches!(proposition,
+                Proposition::MemoryReadDefined { memory, pointer, value_type, at, .. }
+                if expected_point == at && *retained_state == MemoryStateIdentity::of(memory) && expected == pointer && expected_type == value_type),
+            ReferenceObservation::Borrow(birth) => {
+                let Proposition::ConditionIs(condition, true) = proposition else {
+                    return false;
+                };
+                matches!(condition.pointer_equality(), Some(PointerEquality::Address(pair))
+                    if pair.iter().all(|address| address.syntax_equal(birth.pointer.shared())))
+            }
         })
     }
 }
@@ -238,12 +227,12 @@ impl ExecutedReferenceAccess<'_> {
     pub(crate) fn source(&self) -> &ReferenceAccessSourceId {
         self.source
     }
-    pub(crate) fn pointer(&self) -> &Pointer {
+    pub(crate) fn address(&self) -> &Address {
         self.pointer
     }
 }
 
-impl SymbolicCExecution {
+impl SymbolicExecution {
     /// Selected producer order, grouped by the execution path that actually
     /// completed each operation. A label alone cannot construct a boundary.
     pub(crate) fn executed_reference_boundaries(
@@ -324,18 +313,16 @@ impl SymbolicCExecution {
 mod tests {
     use super::*;
     fn borrow_fact() -> ExecutionPureFact {
-        let pointer = Pointer {
-            block: "birth".into(),
-            offset: PointerOffsetTerm::Constant(0),
-        };
-        let before = CState::new().with_local(
+        let pointer = Address::new("birth".into(), AddressOffset::constant(0));
+        let before = ExecutionState::new().with_local(
             "parent",
-            CValue::typed_pointer(pointer.clone(), CType::Int32Pointer),
+            ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32Pointer),
         );
-        let after = before
-            .clone()
-            .with_local("child", CValue::typed_pointer(pointer, CType::Int32Pointer));
-        CStatementAssignSource::new(ReferenceBorrowSourceId {
+        let after = before.clone().with_local(
+            "child",
+            ProgramValue::typed_pointer(pointer, ProgramType::Int32Pointer),
+        );
+        StatementAssignSource::new(ReferenceBorrowSourceId {
             import_identity: "locked".into(),
             function: "borrow".into(),
             block: 0,
@@ -343,24 +330,30 @@ mod tests {
             parent: "parent".into(),
             child: "child".into(),
         })
-        .completed(&before, &after, "child")
+        .completed(&before, &after, &("child").into())
         .unwrap()
     }
     #[test]
     fn source_reference_rewritten_birth_discards_its_observation() {
         let fact = borrow_fact();
+        let Proposition::ConditionIs(condition, true) = fact.proposition() else {
+            panic!("expected a positive borrow equation");
+        };
+        let _root = condition.root().expect("shared borrow equation");
         assert!(
             fact.clone()
                 .with_proposition(fact.proposition().clone())
                 .reference_observation
                 .is_borrow()
         );
+
         assert!(
             !fact
-                .with_proposition(Proposition::ConditionIs(
-                    ConditionTerm::Bitvector32Equal(
-                        Box::new(Bitvector32Term::Constant(0)),
-                        Box::new(Bitvector32Term::Constant(0))
+                .with_proposition(Proposition::condition_is(
+                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                        MachineIntegerType::Int32,
+                        CompareRelation::Equal,
+                        [&OldMachineTerm::constant(0), &OldMachineTerm::constant(0)]
                     ),
                     true
                 ))
@@ -370,15 +363,12 @@ mod tests {
     }
     #[test]
     fn source_reference_birth_requires_the_completed_parent_pointer_and_type() {
-        let pointer = Pointer {
-            block: "birth".into(),
-            offset: PointerOffsetTerm::Constant(0),
-        };
-        let before = CState::new().with_local(
+        let pointer = Address::new("birth".into(), AddressOffset::constant(0));
+        let before = ExecutionState::new().with_local(
             "parent",
-            CValue::typed_pointer(pointer.clone(), CType::Int32Pointer),
+            ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32Pointer),
         );
-        let source = CStatementAssignSource::new(ReferenceBorrowSourceId {
+        let source = StatementAssignSource::new(ReferenceBorrowSourceId {
             import_identity: "locked".into(),
             function: "borrow".into(),
             block: 0,
@@ -388,35 +378,41 @@ mod tests {
         });
         let different_pointer = before.clone().with_local(
             "child",
-            CValue::typed_pointer(pointer.offset_by_bytes(4), CType::Int32Pointer),
+            ProgramValue::typed_pointer(pointer.offset_by_bytes(4), ProgramType::Int32Pointer),
         );
         assert!(
             source
-                .completed(&before, &different_pointer, "child")
+                .completed(&before, &different_pointer, &("child").into())
                 .is_none()
         );
         let different_type = before.clone().with_local(
             "child",
-            CValue::typed_pointer(pointer.clone(), CType::UInt8Pointer),
+            ProgramValue::typed_pointer(pointer.clone(), ProgramType::UInt8Pointer),
         );
         assert!(
             source
-                .completed(&before, &different_type, "child")
+                .completed(&before, &different_type, &("child").into())
                 .is_none()
         );
-        let after = before
-            .clone()
-            .with_local("child", CValue::typed_pointer(pointer, CType::Int32Pointer));
-        assert!(source.completed(&before, &after, "other").is_none());
-        assert!(source.completed(&CState::new(), &after, "child").is_none());
+        let after = before.clone().with_local(
+            "child",
+            ProgramValue::typed_pointer(pointer, ProgramType::Int32Pointer),
+        );
+        assert!(
+            source
+                .completed(&before, &after, &("other").into())
+                .is_none()
+        );
+        assert!(
+            source
+                .completed(&ExecutionState::new(), &after, &("child").into())
+                .is_none()
+        );
     }
     fn read_fact() -> ExecutionPureFact {
-        let pointer = Pointer {
-            block: "source-read".into(),
-            offset: PointerOffsetTerm::Constant(0),
-        };
-        let memory = CMemory::new()
-            .with_block(pointer.block.clone(), 4)
+        let pointer = Address::new("source-read".into(), AddressOffset::constant(0));
+        let memory = SymbolicMemory::new()
+            .with_block(pointer.base.clone(), 4)
             .store(pointer.clone(), int32(7));
         let source = Arc::new(ReferenceAccessSourceId {
             import_identity: "locked".into(),
@@ -427,15 +423,17 @@ mod tests {
             reference_local: "child".into(),
             kind: ReferenceAccessKind::Read,
         });
-        let mut fact = ExecutionPureFact::certified(Proposition::CMemoryReadDefined {
+        let mut fact = ExecutionPureFact::certified(Proposition::MemoryReadDefined {
+            point: Default::default(),
+            at: None,
             memory: memory.clone(),
             pointer: pointer.clone(),
-            value_type: CType::Int32,
+            value_type: ProgramType::Int32,
         });
         fact.public = false;
         fact.logical_read_equation = true;
         fact.reference_observation =
-            ReferenceObservationSource::new(source, pointer, &memory, CType::Int32);
+            ReferenceObservationSource::new(source, pointer, &memory, None, ProgramType::Int32);
         fact
     }
     #[test]
@@ -444,7 +442,7 @@ mod tests {
         let unchanged = fact.clone().with_proposition(fact.proposition().clone());
         assert!(unchanged.reference_observation.is_some());
         let mut changed = fact.proposition().clone();
-        let Proposition::CMemoryReadDefined { pointer, .. } = &mut changed else {
+        let Proposition::MemoryReadDefined { pointer, .. } = &mut changed else {
             panic!()
         };
         *pointer = pointer.offset_by_bytes(4);

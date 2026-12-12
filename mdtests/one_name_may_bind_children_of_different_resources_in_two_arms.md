@@ -49,17 +49,17 @@ void f(int32* q) {
     match r.sel {
         Sel::A => {
             let { k: x, u: ru } = unfold(r);
-            have x.v == ru by { simp(); }
-            execute();
-            let r = fold(root(q), { sel: Sel::A, u: ru }, { k: x });
-            simp();
+            have x.v == ru by { close(); }
+            step_until(function.exit);
+            let r = fold(root(q), { sel: Sel::A, u: ru, k: x });
+            close();
         },
         Sel::B => {
             let { m: x, u: ru } = unfold(r);
-            have x.v == ru by { simp(); }
-            execute();
-            let r = fold(root(q), { sel: Sel::B, u: ru }, { m: x });
-            simp();
+            have x.v == ru by { close(); }
+            step_until(function.exit);
+            let r = fold(root(q), { sel: Sel::B, u: ru, m: x });
+            close();
         },
     }
 }

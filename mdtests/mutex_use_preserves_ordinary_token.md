@@ -58,8 +58,8 @@ resource counter_state(counter: struct mutex_counter*) {
 
 void* increment_counter(void* argument) {
     owns access: mutex_use(
-        &((struct mutex_counter*)argument)->mutex,
-        counter_state((struct mutex_counter*)argument)
+        &(argument as (struct mutex_counter *))->mutex,
+        counter_state(argument as (struct mutex_counter *))
     );
     ensures result == 0;
 } by {
@@ -73,7 +73,7 @@ void* increment_counter(void* argument) {
         access: access, guard: guard, state: restored
     });
     step();
-    simp();
+    close();
 }
 ```
 

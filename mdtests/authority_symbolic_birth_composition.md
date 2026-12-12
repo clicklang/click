@@ -18,18 +18,17 @@ void mint_pair(int32* o, int32 n, int32 m) {
     requires 0 < n;
     requires 0 < m;
     requires defined(n + m);
-    requires 0 <= n + m;
+    requires 0 <= to_integer(n + m);
     produces (n + m) of tok(o);
     ensures count(tok(o)) == n + m;
 } by {
     fold(n of tok(o));
     have count(tok(o)) == n;
     have defined(count(tok(o)) + m) by {
-        rewrite(count(tok(o)) == n);
-        simp();
+        rewrite(count(tok(o)), n);
+        close();
     }
     fold(m of tok(o));
-    execute(); simp();
 }
 void run(int32* o, int32 n, int32 m) {
     owns authority(tok(o));
@@ -37,10 +36,10 @@ void run(int32* o, int32 n, int32 m) {
     requires 0 < n;
     requires 0 < m;
     requires defined(n + m);
-    requires 0 <= n + m;
+    requires 0 <= to_integer(n + m);
     produces (n + m) of tok(o);
     ensures count(tok(o)) == n + m;
-} by { execute(); simp(); }
+}
 ```
 
 ```expect

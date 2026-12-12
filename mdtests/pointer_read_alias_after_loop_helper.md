@@ -22,7 +22,7 @@ resource cell(p: struct node*) {
 void copy_tag(struct node *p, struct node *q) {
  owns p->tag; owns q->tag;
  ensures q->tag == old(p->tag); ensures p->tag == 0;
-} by { execute(); simp(); }
+}
 spec enum Tree { At(struct node*, Pair) }
 function tree_identity(t: Tree) -> struct node* { match t { Tree::At(id, c) => id, } }
 resource parent(p: struct node*) {
@@ -38,11 +38,11 @@ void inspect(struct node *p) {
  requires p == tree_identity(t.model);
  ensures 1 == 1;
 } by {
- execute_until(loop(0));
- loop { owns t: parent(root); invariant p == tree_identity(t.model); decreases 0; initialize by simp(); preserve by {
+ step_until(loop(0).entry);
+ loop { owns t: parent(root); invariant p == tree_identity(t.model); decreases 0; initialize by close(); maintain by {
  match t.model { Tree::At(pid, cm) => {
- have p == tree_identity(Tree::At(pid, cm)) by { rewrite(Tree::At(pid, cm) == t.model); assumption(); }
- have p == pid by { unfold(tree_identity(Tree::At(pid, cm))); simp(); }
+ have p == tree_identity(Tree::At(pid, cm)) by { rewrite(Tree::At(pid, cm), t.model); close(); }
+ have p == pid by { reveal(tree_identity(Tree::At(pid, cm))); close(); }
  let { child: c } = unfold(t);
  match c.model {
   Pair::At(identity) => {
@@ -50,21 +50,19 @@ void inspect(struct node *p) {
    unfold(c);
    step();
    have q == identity;
-   mark rotation;
-   step(copy_tag, {});
-   have q->tag == at(rotation,p->tag);
-   have identity->tag == q->tag by { normalize() using { q == identity; }; }
-   have identity->tag == at(rotation,p->tag) by { rewrite(identity->tag == q->tag); assumption(); }
-   have identity->right == q->right by { normalize() using { q == identity; }; }
+   step(copy_tag);
+   have q->tag == at(statement(2).statement(1).entry,p->tag);
+   have identity->tag == q->tag by { close(); }
+   have identity->tag == at(statement(2).statement(1).entry,p->tag) by { rewrite(identity->tag, q->tag); close(); }
+   have identity->right == q->right by { close(); }
    let child = fold(cell(q), { model: Pair::At(identity) });
-   have child.model == cm by { rewrite(child.model == Pair::At(identity)); assumption(); }
-   let t = fold(parent(root), { model: Tree::At(pid, cm) }, { child: child });
+   have child.model == cm by { rewrite(child.model, Pair::At(identity)); close(); }
+   let t = fold(parent(root), { model: Tree::At(pid, cm), child: child });
    step(); step();
   },
  }
  }, }
  } }
- execute(); simp();
 }
 ```
 

@@ -9,13 +9,14 @@ function copy(xs: List<int32>) -> List<int32>
 }
 theorem copy_identity(xs: List<int32>, choice: Choice) {
     ensures copy(xs) == xs by {
-        induct(xs) as ih {
-            List::Nil => { unfold(copy(List<int32>::Nil)); normalize(); },
+        let ih = induct(xs);
+        match xs {
+            List::Nil => { reveal(copy(List<int32>::Nil)); close(); },
             List::Cons(head, tail) => {
                 match choice {
-                    Choice::C => { apply(ih(tail)); unfold(copy(List<int32>::Cons(head, tail))); simp(); },
-                    Choice::A => { apply(ih(tail)); unfold(copy(List<int32>::Cons(head, tail))); simp(); },
-                    Choice::B => { apply(ih(tail)); unfold(copy(List<int32>::Cons(head, tail))); simp(); },
+                    Choice::C => { apply(ih(tail)); reveal(copy(List<int32>::Cons(head, tail))); close(); },
+                    Choice::A => { apply(ih(tail)); reveal(copy(List<int32>::Cons(head, tail))); close(); },
+                    Choice::B => { apply(ih(tail)); reveal(copy(List<int32>::Cons(head, tail))); close(); },
                 }
             },
         }

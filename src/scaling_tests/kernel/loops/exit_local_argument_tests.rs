@@ -9,10 +9,10 @@ use super::*;
 #[test]
 fn exit_local_argument_lookup_skips_unrelated_locals() {
     let _session = crate::kernel::VerificationSession::enter();
-    let (binder, instances) = fixture(CResourceSnapshot::Current);
+    let (binder, instances) = fixture(ResourceStateSource::Current);
     let mut costs = Vec::new();
     for size in [16, 64, 256, 1024] {
-        let mut ambient = CState::new();
+        let mut ambient = ExecutionState::new();
         for index in 0..size {
             ambient = ambient.with_local(format!("other{index}"), int32(index));
         }
@@ -30,7 +30,7 @@ fn exit_local_argument_lookup_skips_unrelated_locals() {
                 &[PureFactContext::new(), PureFactContext::new()],
             )
         });
-        assert_eq!(arguments, vec![Some(AlgebraicValue::C(int32(3)))]);
+        assert_eq!(arguments, vec![Some(AlgebraicValue::Program(int32(3)))]);
         costs.push(work);
     }
     assert!(
@@ -42,19 +42,19 @@ fn exit_local_argument_lookup_skips_unrelated_locals() {
 #[test]
 fn exit_local_argument_context_indexing_is_linear_and_shared() {
     let _session = crate::kernel::VerificationSession::enter();
-    let (binder, instances) = fixture(CResourceSnapshot::Current);
+    let (binder, instances) = fixture(ResourceStateSource::Current);
     let exits = [
-        CState::new().with_local("cur", int32(1)),
-        CState::new().with_local("cur", int32(2)),
+        ExecutionState::new().with_local("cur", int32(1)),
+        ExecutionState::new().with_local("cur", int32(2)),
     ];
-    let successor = CState::new().with_local("cur", int32(3));
+    let successor = ExecutionState::new().with_local("cur", int32(3));
     for size in [4, 16, 64, 256] {
         let facts = (0..size)
             .map(|index| {
-                ExecutionPureFact::new(Proposition::ConditionIs(
-                    ConditionTerm::pointer_equal(
-                        Pointer::symbolic(Variable(10000 + index)),
-                        Pointer::symbolic(Variable(20000 + index)),
+                ExecutionPureFact::new(Proposition::condition_is(
+                    StoredConditionTerm::address_equal(
+                        &Address::symbolic(Variable(10000 + index)),
+                        &Address::symbolic(Variable(20000 + index)),
                     ),
                     true,
                 ))
@@ -68,7 +68,7 @@ fn exit_local_argument_context_indexing_is_linear_and_shared() {
         for _ in 0..size {
             assert_eq!(
                 loop_exit_local_arguments(&successor, &exits, &binder, &instances, &contexts),
-                vec![Some(AlgebraicValue::C(int32(3)))]
+                vec![Some(AlgebraicValue::Program(int32(3)))]
             );
         }
         assert_eq!(
@@ -82,10 +82,10 @@ fn exit_local_argument_context_indexing_is_linear_and_shared() {
 fn exit_argument_checks_reuse_the_checked_path_context() {
     let _session = crate::kernel::VerificationSession::enter();
     let fact = |id, value| {
-        Proposition::ConditionIs(
-            ConditionTerm::equal(
-                Bitvector32Term::Variable(Variable(id)),
-                Bitvector32Term::Constant(value),
+        Proposition::condition_is(
+            StoredConditionTerm::int32_equal(
+                OldMachineTerm::var(Variable(id)),
+                OldMachineTerm::constant(value),
             ),
             true,
         )
@@ -94,12 +94,12 @@ fn exit_argument_checks_reuse_the_checked_path_context() {
     let ambient_only = fact(930_001, 9);
     let mut costs = Vec::new();
     for count in [4u64, 8, 16, 32] {
-        let mut root = crate::kernel::proof::ProofFacts::default();
+        let mut root = crate::kernel::proof::PureFactStore::default();
         for index in 0..count {
             root = root.with_fact(fact(931_000 + index, index as u32));
         }
         let path = root.with_fact(selected.clone());
-        let exit = CLoopBreakExit::from_proof_facts(CState::new(), &path);
+        let exit = LoopEarlyExit::from_store(ExecutionState::new(), &path);
         let facts = exit
             .pure_facts()
             .iter()
@@ -109,7 +109,7 @@ fn exit_argument_checks_reuse_the_checked_path_context() {
         let Proposition::ConditionIs(selected_condition, _) = &selected else {
             unreachable!()
         };
-        let older_truth = Proposition::ConditionIs(selected_condition.clone(), false);
+        let older_truth = Proposition::condition_is(selected_condition.clone(), false);
         let ambient = root
             .assumptions()
             .clone()

@@ -1,11 +1,11 @@
 # A quantified viewable invariant over bytes is initialized by narrowing the held range
 
 The `uint8` twin of `mdtests/loop_initialize_narrows_a_held_range_under_a_universal.md`.
-A range of one-byte elements lowers its extent unscaled: `a[0..n]` is `n`
+A range of one-byte elements lowers its span unscaled: `a[0..n]` is `n`
 bytes, not `n * 1`. Range narrowing and the Surface spelling of a held range
-both read an extent's element width off its scale factor, so a byte range
+both read a span's element width off its scale factor, so a byte range
 had no width, the held `views a[0..n]` had no written spelling to cite, and
-`simp()` refused to narrow it to `viewable(a[0..k])`. An unscaled extent is
+`close()` refused to narrow it to `viewable(a[0..k])`. An unscaled span is
 now read at byte granularity in both places, and the proof is the same as
 over `int32`.
 
@@ -38,25 +38,26 @@ int32 count_up(uint8 *a, int32 n) {
         invariant forall (k: int32) { 0 <= k and k <= n implies viewable(a[0..k]) };
         initialize by {
             have forall (k: int32) { 0 <= k and k <= n implies viewable(a[0..k]) } by {
-                intro();
-                intro();
-                simp();
+                intro() {
+                    intro() {
+                        close();
+                    }
+                }
             }
-            simp();
+            close();
         }
-        preserve by {
+        maintain by {
             step();
             step();
             have forall (k: int32) { 0 <= k and k <= n implies viewable(a[0..k]) } by {
-                intro();
-                intro();
-                simp();
+                intro() {
+                    intro() {
+                        close();
+                    }
+                }
             }
-            close_invariants();
         }
     }
-    execute();
-    simp();
 }
 ```
 

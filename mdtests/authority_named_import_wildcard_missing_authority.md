@@ -14,18 +14,17 @@ void preserve(int32* pool) {
     owns member: ticket(pool, 7);
     ensures member.serial == old(member.serial);
     ensures count(ticket(pool, _)) == old(count(ticket(pool, _)));
-} by { execute(); simp(); }
+}
 int32 run() { ensures result == 0; } by {
     step(); step();
     fold(authority(ticket(&pool, _)));
     let first = fold(ticket(&pool, 7), { serial: 1 });
     fold(control(&pool));
     step(preserve, { member: first });
-    have first.serial == 1 by simp();
-    have count(ticket(&pool, _)) == 1 by simp();
+    have first.serial == 1 by close();
+    have count(ticket(&pool, _)) == 1 by close();
     unfold(first);
     unfold(authority(ticket(&pool, _)));
-    execute(); simp();
 }
 ```
 

@@ -9,13 +9,14 @@ the parameter `y` says nothing about.
 theorem t(y: int32) {
     requires y == 7;
     ensures forall (y: int32) { y == y } by {
-        intro();
-        have y == 7 by { assumption(); }
-        simp();
+        intro() {
+            have y == 7 by { close(); }
+            close();
+        }
     }
 }
 ```
 
 ```expect
-fail: `assumption` requires the current goal as an available semantic fact
+fail: could not establish `y == 7`
 ```

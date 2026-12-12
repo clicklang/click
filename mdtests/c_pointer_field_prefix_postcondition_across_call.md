@@ -1,5 +1,9 @@
 # A modular C pointer-field prefix postcondition survives checked restoration
 
+The prefix proof runs before return. It preserves each selected element across
+the append and length-field writes using explicit separation facts, then joins
+the two equalities. The caller receives the resulting quantified contract.
+
 ```c filename=vector.c
 struct vector {
     int32 len;
@@ -36,8 +40,8 @@ verifying "vector.c";
 int32 vector_push(struct vector* owner, int32 value) {
     requires owner->len < owner->cap;
     owns vector_storage(owner);
-    ensures result == old(owner->len) + 1;
-    ensures owner->len == old(owner->len) + 1;
+    ensures to_integer(result) == to_integer(old(owner->len) + 1);
+    ensures to_integer(owner->len) == to_integer(old(owner->len) + 1);
     ensures owner->data[old(owner->len)] == value;
     ensures owner->cap == old(owner->cap);
     ensures owner->data == old(owner->data);
@@ -53,40 +57,75 @@ int32 vector_push(struct vector* owner, int32 value) {
     step();
     step();
     step();
+    have forall (k: int32) { 0 <= k and k < old(owner->len) implies owner->data[k] == old(owner->data[k]) } by {
+        intro() {
+            intro() {
+                have 0 <= k;
+                have k < old(owner->len);
+                // The append writes at the old length, beyond this prefix element.
+                have old(owner->len) != k by {
+                    if old(owner->len) == k {
+                        have not (k < old(owner->len)) by {
+                            rewrite(old(owner->len), k);
+                            close();
+                        }
+                        close();
+                    } else {
+                        close();
+                    }
+                }
+                have separate(memory(old(owner->data)[old(owner->len)]), memory(old(owner->data)[k])) by {
+                    apply(click::separation::separate_elements(old(owner->data), old(owner->len), k));
+                }
+                have separate(statement(4).footprint, memory(old(owner->data)[k])) by {
+                    deduce(separate(memory(old(owner->data)[old(owner->len)]), memory(old(owner->data)[k])));
+                }
+                have at(statement(4).exit, owner->data[k]) == at(statement(4).entry, owner->data[k]) by {
+                    preserve(memory(old(owner->data)[k]), statement(4));
+                }
+                // Restrict the struct/array separation to the length field and element.
+                have k < old(owner->cap) by {
+                    apply(click::integer::int32_less_than_less_equal_transitive(k, old(owner->len), old(owner->cap)));
+                }
+                have contains(memory(*owner), memory(owner->len)) by { close(); }
+                have contains(memory(old(owner->data)[0..old(owner->cap)]), memory(old(owner->data)[k])) by {
+                    apply(click::separation::contains_element(old(owner->data), 0, old(owner->cap), k));
+                }
+                have separate(memory(owner->len), memory(old(owner->data)[k])) by {
+                    apply(click::separation::separate_restrict(memory(*owner), memory(old(owner->data)[0..old(owner->cap)]), memory(owner->len), memory(old(owner->data)[k])));
+                }
+                have separate(statement(5).footprint, memory(old(owner->data)[k])) by {
+                    deduce(separate(memory(owner->len), memory(old(owner->data)[k])));
+                }
+                have at(statement(5).exit, owner->data[k]) == at(statement(5).entry, owner->data[k]) by {
+                    preserve(memory(old(owner->data)[k]), statement(5));
+                }
+                close();
+            }
+        }
+    }
     step();
     have owner->data == old(owner->data) by {
-        simp();
+        close();
     }
     have owner->data[old(owner->len)] == value by {
-        simp();
+        close();
     }
     fold(vector_storage(owner));
-    have forall (k: int32) { 0 <= k and k < old(owner->len) implies owner->data[k] == old(owner->data[k]) } by {
-        intro();
-        intro();
-        extract(0 <= k);
-        extract(k < old(owner->len));
-        transport(old(owner->data[k]) == old(owner->data[k]), owner->data[k] == old(owner->data[k])) using {
-            at(statement(5).entry, owner->len) <= at(statement(5).entry, owner->cap);
-            0 <= k;
-            k < old(owner->len);
-        };
-        assumption();
-    }
-    assumption();
-    assumption();
-    assumption();
-    assumption();
-    assumption();
-    assumption();
-    assumption();
+    close();
+    close();
+    close();
+    close();
+    close();
+    close();
+    close();
 }
 
 int32 caller(struct vector* owner, int32 value) {
     requires owner->len < owner->cap;
     owns vector_storage(owner);
     ensures forall (k: int32) { 0 <= k and k < old(owner->len) implies owner->data[k] == old(owner->data[k]) };
-} by { execute(); assumption(); simp(); }
+} by { step_until(function.exit); close(); close(); }
 ```
 
 ```expect

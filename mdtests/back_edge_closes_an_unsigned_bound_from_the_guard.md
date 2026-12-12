@@ -1,11 +1,10 @@
 # The back edge closes an unsigned bound from the loop guard
 
 After `i = i + 1` under the guard `i < n`, the invariant `i <= n` holds at
-the back edge. For a `uint64` counter the signed arithmetic planner does not
-apply, so the closer cites the loop's named premises, the guard among them,
-in one `normalize() using` for the member. The `preserve` script needs no
-`have i <= n;` restating it; here it is a single `step()`, and the back edge
-closes implicitly.
+the back edge. The guard proves that the increment fits in `uint64`. The
+expanded proof applies `integer::uint64_increment_upper_bound` to the guard
+at the recorded program point. The `maintain` script needs only the `step()`
+that executes the increment.
 
 ```c filename=count.c
 #include <stdint.h>
@@ -24,15 +23,14 @@ verifying "count.c";
 uint64 count(uint64 n) {
     ensures result == n;
 } by {
-    execute_until(loop(0));
+    step_until(loop(0).entry);
     loop {
         decreases n - i;
         invariant i <= n;
-        preserve by {
+        maintain by {
             step();
         }
     }
-    execute();
 }
 ```
 

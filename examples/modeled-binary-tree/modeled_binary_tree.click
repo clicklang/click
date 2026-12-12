@@ -1,5 +1,3 @@
-arithmetic "integer";
-
 verifying "modeled_binary_tree.c";
 
 spec enum HeapTree {
@@ -75,8 +73,8 @@ function plug(ctx: Context, sub: HeapTree) -> HeapTree
 
 theorem plug_top_frame(sub: HeapTree) {
     ensures plug(Context::Top, sub) == sub by {
-        unfold(plug(Context::Top, sub));
-        normalize();
+        reveal(plug(Context::Top, sub));
+        close();
     }
 }
 
@@ -84,8 +82,8 @@ theorem plug_left_frame(parent: struct tree_node*, value: int, sibling: HeapTree
                         up: Context, sub: HeapTree) {
     ensures plug(Context::Left(parent, value, sibling, up), sub)
         == plug(up, HeapTree::Node(parent, value, sub, sibling)) by {
-        unfold(plug(Context::Left(parent, value, sibling, up), sub));
-        normalize();
+        reveal(plug(Context::Left(parent, value, sibling, up), sub));
+        close();
     }
 }
 
@@ -93,8 +91,8 @@ theorem plug_right_frame(parent: struct tree_node*, value: int, sibling: HeapTre
                          up: Context, sub: HeapTree) {
     ensures plug(Context::Right(parent, value, sibling, up), sub)
         == plug(up, HeapTree::Node(parent, value, sibling, sub)) by {
-        unfold(plug(Context::Right(parent, value, sibling, up), sub));
-        normalize();
+        reveal(plug(Context::Right(parent, value, sibling, up), sub));
+        close();
     }
 }
 
@@ -107,11 +105,12 @@ void tree_node_init(struct tree_node* node, int value,
     produces root: tree_at(node);
     ensures root.model == HeapTree::Node(node, value, old(l.model), old(r.model));
 } by {
-    execute();
+    step_until(function.exit);
     let root = fold(tree_at(node), {
-        model: HeapTree::Node(node, value, l.model, r.model)
-    }, { left: l, right: r });
-    simp();
+        model: HeapTree::Node(node, value, l.model, r.model),
+        left: l, right: r
+    });
+    close();
 }
 
 function heap_right(tree: HeapTree) -> HeapTree {
@@ -172,7 +171,7 @@ function heap_addresses(tree: HeapTree) -> List<uint64>
     }
 }
 
-function heap_member(tree: HeapTree, target: struct tree_node*) -> bool
+function heap_member(tree: HeapTree, target: struct tree_node*) -> Bool
     decreases tree
 {
     match tree {
@@ -190,43 +189,73 @@ function heap_member(tree: HeapTree, target: struct tree_node*) -> bool
     }
 }
 
+theorem heap_member_check_order(node: uint64, target: uint64, left: Bool, right: Bool) {
+    let check_left: Bool = if left { true } else { right };
+    let check_node: Bool = if node == target { true } else { right };
+    let node_first: Bool = if node == target { true } else { check_left };
+    let left_first: Bool = if left { true } else { check_node };
+    ensures node_first == left_first by {
+        if node == target {
+            have node_first == true by close();
+            have check_node == true by close();
+            rewrite(node_first, true);
+            rewrite(left_first, if left { true } else { check_node });
+            rewrite(check_node, true);
+            if left {
+                close();
+            } else {
+                close();
+            }
+        } else {
+            have node_first == check_left by close();
+            have check_node == right by close();
+            rewrite(node_first, check_left);
+            rewrite(left_first, if left { true } else { check_node });
+            rewrite(check_node, right);
+            close();
+        }
+    }
+}
+
 theorem heap_member_is_address_membership(tree: HeapTree, target: struct tree_node*) {
     ensures heap_member(tree, target) == list::contains(heap_addresses(tree), address(target)) by {
-        induct(tree) as ih {
+        let ih = induct(tree);
+        match tree {
             HeapTree::Empty => {
-                unfold(heap_member(HeapTree::Empty, target));
-                unfold(heap_addresses(HeapTree::Empty));
-                unfold(list::contains(List<uint64>::Nil, address(target)));
-                normalize();
+                reveal(heap_member(HeapTree::Empty, target));
+                rewrite(heap_member(HeapTree::Empty(), target), false);
+                reveal(heap_addresses(HeapTree::Empty));
+                rewrite(heap_addresses(HeapTree::Empty()), List<uint64>::Nil());
+                reveal(list::contains(List<uint64>::Nil, address(target)));
+                close();
             }
             HeapTree::Node(node, value, left, right) => {
                 apply(ih(left));
                 apply(ih(right));
-                unfold(heap_member(HeapTree::Node(node, value, left, right), target));
-                unfold(heap_addresses(HeapTree::Node(node, value, left, right)));
+                reveal(heap_member(HeapTree::Node(node, value, left, right), target));
+                rewrite(heap_member(HeapTree::Node(node, value, left, right), target), (if address(node) == address(target) { true } else { (if heap_member(left, target) == true { true } else { heap_member(right, target) }) }));
+                reveal(heap_addresses(HeapTree::Node(node, value, left, right)));
+                rewrite(heap_addresses(HeapTree::Node(node, value, left, right)), click::list::append(heap_addresses(left), List<uint64>::Cons(address(node), heap_addresses(right))));
                 apply(list::contains_append(heap_addresses(left),
                     List::Cons(address(node), heap_addresses(right)), address(target)));
                 rewrite(list::contains(list::append(heap_addresses(left),
-                    List::Cons(address(node), heap_addresses(right))), address(target))
-                    == if list::contains(heap_addresses(left), address(target)) {
+                    List::Cons(address(node), heap_addresses(right))), address(target)), if list::contains(heap_addresses(left), address(target)) {
                         true
                     } else {
                         list::contains(List::Cons(address(node), heap_addresses(right)), address(target))
                     });
                 apply(list::contains_cons(address(node), heap_addresses(right), address(target)));
-                rewrite(list::contains(List::Cons(address(node), heap_addresses(right)), address(target))
-                    == if address(node) == address(target) {
+                rewrite(list::contains(List::Cons(address(node), heap_addresses(right)), address(target)), if address(node) == address(target) {
                         true
                     } else {
                         list::contains(heap_addresses(right), address(target))
                     });
-                rewrite(heap_member(left, target) == list::contains(heap_addresses(left), address(target)));
-                rewrite(heap_member(right, target) == list::contains(heap_addresses(right), address(target)));
-                if address(node) == address(target) {
-                    normalize() using { address(node) == address(target); };
-                } else {
-                    normalize() using { not(address(node) == address(target)); };
-                }
+                rewrite(heap_member(left, target), list::contains(heap_addresses(left), address(target)));
+                rewrite(heap_member(right, target), list::contains(heap_addresses(right), address(target)));
+                apply(heap_member_check_order(address(node), address(target),
+                    list::contains(heap_addresses(left), address(target)),
+                    list::contains(heap_addresses(right), address(target))));
+                close();
             }
         }
     }
@@ -236,32 +265,38 @@ theorem heap_rotate_left_node_preserves_inorder(node: struct tree_node*, value: 
                                                left: HeapTree, right: HeapTree) {
     ensures heap_inorder(heap_rotate_left(HeapTree::Node(node, value, left, right)))
         == heap_inorder(HeapTree::Node(node, value, left, right)) by {
-        induct(right) as ih {
+        let ih = induct(right);
+        match right {
             HeapTree::Empty => {
-                unfold(heap_rotate_left(HeapTree::Node(node, value, left, HeapTree::Empty)));
-                normalize();
+                reveal(heap_rotate_left(HeapTree::Node(node, value, left, HeapTree::Empty)));
+                rewrite(heap_rotate_left(HeapTree::Node(node, value, left, HeapTree::Empty())), HeapTree::Node(node, value, left, HeapTree::Empty()));
+                close();
             }
             HeapTree::Node(pivot, pivot_value, middle, far_right) => {
-                unfold(heap_rotate_left(HeapTree::Node(node, value, left,
+                reveal(heap_rotate_left(HeapTree::Node(node, value, left,
                     HeapTree::Node(pivot, pivot_value, middle, far_right))));
-                unfold(heap_inorder(HeapTree::Node(pivot, pivot_value,
+                rewrite(heap_rotate_left(HeapTree::Node(node, value, left, HeapTree::Node(pivot, pivot_value, middle, far_right))), HeapTree::Node(pivot, pivot_value, HeapTree::Node(node, value, left, middle), far_right));
+                reveal(heap_inorder(HeapTree::Node(pivot, pivot_value,
                     HeapTree::Node(node, value, left, middle), far_right)));
-                unfold(heap_inorder(HeapTree::Node(node, value, left,
+                rewrite(heap_inorder(HeapTree::Node(pivot, pivot_value, HeapTree::Node(node, value, left, middle), far_right)), click::list::append(heap_inorder(HeapTree::Node(node, value, left, middle)), List<struct tree_node*>::Cons(pivot, heap_inorder(far_right))));
+                reveal(heap_inorder(HeapTree::Node(node, value, left,
                     HeapTree::Node(pivot, pivot_value, middle, far_right))));
-                unfold(heap_inorder(HeapTree::Node(node, value, left, middle)));
-                unfold(heap_inorder(HeapTree::Node(pivot, pivot_value, middle, far_right)));
+                rewrite(heap_inorder(HeapTree::Node(node, value, left, HeapTree::Node(pivot, pivot_value, middle, far_right))), click::list::append(heap_inorder(left), List<struct tree_node*>::Cons(node, heap_inorder(HeapTree::Node(pivot, pivot_value, middle, far_right)))));
+                reveal(heap_inorder(HeapTree::Node(node, value, left, middle)));
+                rewrite(heap_inorder(HeapTree::Node(node, value, left, middle)), click::list::append(heap_inorder(left), List<struct tree_node*>::Cons(node, heap_inorder(middle))));
+                reveal(heap_inorder(HeapTree::Node(pivot, pivot_value, middle, far_right)));
+                rewrite(heap_inorder(HeapTree::Node(pivot, pivot_value, middle, far_right)), click::list::append(heap_inorder(middle), List<struct tree_node*>::Cons(pivot, heap_inorder(far_right))));
                 apply(list::append_associative(heap_inorder(left),
                     List::Cons(node, heap_inorder(middle)),
                     List::Cons(pivot, heap_inorder(far_right))));
                 rewrite(list::append(list::append(heap_inorder(left),
                     List::Cons(node, heap_inorder(middle))),
-                    List::Cons(pivot, heap_inorder(far_right)))
-                    == list::append(heap_inorder(left),
+                    List::Cons(pivot, heap_inorder(far_right))), list::append(heap_inorder(left),
                         list::append(List::Cons(node, heap_inorder(middle)),
                             List::Cons(pivot, heap_inorder(far_right)))));
-                unfold(list::append(List::Cons(node, heap_inorder(middle)),
+                reveal(list::append(List::Cons(node, heap_inorder(middle)),
                     List::Cons(pivot, heap_inorder(far_right))));
-                normalize();
+                close();
             }
         }
     }
@@ -269,14 +304,16 @@ theorem heap_rotate_left_node_preserves_inorder(node: struct tree_node*, value: 
 
 theorem heap_rotate_left_preserves_inorder(tree: HeapTree) {
     ensures heap_inorder(heap_rotate_left(tree)) == heap_inorder(tree) by {
-        induct(tree) as ih {
+        let ih = induct(tree);
+        match tree {
             HeapTree::Empty => {
-                unfold(heap_rotate_left(HeapTree::Empty));
-                normalize();
+                reveal(heap_rotate_left(HeapTree::Empty));
+                rewrite(heap_rotate_left(HeapTree::Empty()), HeapTree::Empty());
+                close();
             }
             HeapTree::Node(node, value, left, right) => {
                 apply(heap_rotate_left_node_preserves_inorder(node, value, left, right));
-                assumption();
+                close();
             }
         }
     }
@@ -286,32 +323,38 @@ theorem heap_rotate_right_node_preserves_inorder(node: struct tree_node*, value:
                                                  left: HeapTree, right: HeapTree) {
     ensures heap_inorder(heap_rotate_right(HeapTree::Node(node, value, left, right)))
         == heap_inorder(HeapTree::Node(node, value, left, right)) by {
-        induct(left) as ih {
+        let ih = induct(left);
+        match left {
             HeapTree::Empty => {
-                unfold(heap_rotate_right(HeapTree::Node(node, value, HeapTree::Empty, right)));
-                normalize();
+                reveal(heap_rotate_right(HeapTree::Node(node, value, HeapTree::Empty, right)));
+                rewrite(heap_rotate_right(HeapTree::Node(node, value, HeapTree::Empty(), right)), HeapTree::Node(node, value, HeapTree::Empty(), right));
+                close();
             }
             HeapTree::Node(pivot, pivot_value, far_left, middle) => {
-                unfold(heap_rotate_right(HeapTree::Node(node, value,
+                reveal(heap_rotate_right(HeapTree::Node(node, value,
                     HeapTree::Node(pivot, pivot_value, far_left, middle), right)));
-                unfold(heap_inorder(HeapTree::Node(pivot, pivot_value, far_left,
+                rewrite(heap_rotate_right(HeapTree::Node(node, value, HeapTree::Node(pivot, pivot_value, far_left, middle), right)), HeapTree::Node(pivot, pivot_value, far_left, HeapTree::Node(node, value, middle, right)));
+                reveal(heap_inorder(HeapTree::Node(pivot, pivot_value, far_left,
                     HeapTree::Node(node, value, middle, right))));
-                unfold(heap_inorder(HeapTree::Node(node, value,
+                rewrite(heap_inorder(HeapTree::Node(pivot, pivot_value, far_left, HeapTree::Node(node, value, middle, right))), click::list::append(heap_inorder(far_left), List<struct tree_node*>::Cons(pivot, heap_inorder(HeapTree::Node(node, value, middle, right)))));
+                reveal(heap_inorder(HeapTree::Node(node, value,
                     HeapTree::Node(pivot, pivot_value, far_left, middle), right)));
-                unfold(heap_inorder(HeapTree::Node(node, value, middle, right)));
-                unfold(heap_inorder(HeapTree::Node(pivot, pivot_value, far_left, middle)));
+                rewrite(heap_inorder(HeapTree::Node(node, value, HeapTree::Node(pivot, pivot_value, far_left, middle), right)), click::list::append(heap_inorder(HeapTree::Node(pivot, pivot_value, far_left, middle)), List<struct tree_node*>::Cons(node, heap_inorder(right))));
+                reveal(heap_inorder(HeapTree::Node(node, value, middle, right)));
+                rewrite(heap_inorder(HeapTree::Node(node, value, middle, right)), click::list::append(heap_inorder(middle), List<struct tree_node*>::Cons(node, heap_inorder(right))));
+                reveal(heap_inorder(HeapTree::Node(pivot, pivot_value, far_left, middle)));
+                rewrite(heap_inorder(HeapTree::Node(pivot, pivot_value, far_left, middle)), click::list::append(heap_inorder(far_left), List<struct tree_node*>::Cons(pivot, heap_inorder(middle))));
                 apply(list::append_associative(heap_inorder(far_left),
                     List::Cons(pivot, heap_inorder(middle)),
                     List::Cons(node, heap_inorder(right))));
                 rewrite(list::append(list::append(heap_inorder(far_left),
                     List::Cons(pivot, heap_inorder(middle))),
-                    List::Cons(node, heap_inorder(right)))
-                    == list::append(heap_inorder(far_left),
+                    List::Cons(node, heap_inorder(right))), list::append(heap_inorder(far_left),
                         list::append(List::Cons(pivot, heap_inorder(middle)),
                             List::Cons(node, heap_inorder(right)))));
-                unfold(list::append(List::Cons(pivot, heap_inorder(middle)),
+                reveal(list::append(List::Cons(pivot, heap_inorder(middle)),
                     List::Cons(node, heap_inorder(right))));
-                normalize();
+                close();
             }
         }
     }
@@ -319,14 +362,16 @@ theorem heap_rotate_right_node_preserves_inorder(node: struct tree_node*, value:
 
 theorem heap_rotate_right_preserves_inorder(tree: HeapTree) {
     ensures heap_inorder(heap_rotate_right(tree)) == heap_inorder(tree) by {
-        induct(tree) as ih {
+        let ih = induct(tree);
+        match tree {
             HeapTree::Empty => {
-                unfold(heap_rotate_right(HeapTree::Empty));
-                normalize();
+                reveal(heap_rotate_right(HeapTree::Empty));
+                rewrite(heap_rotate_right(HeapTree::Empty()), HeapTree::Empty());
+                close();
             }
             HeapTree::Node(node, value, left, right) => {
                 apply(heap_rotate_right_node_preserves_inorder(node, value, left, right));
-                assumption();
+                close();
             }
         }
     }
@@ -335,39 +380,50 @@ theorem heap_rotate_right_preserves_inorder(tree: HeapTree) {
 theorem plug_inorder_transport(ctx: Context, a: HeapTree, b: HeapTree) {
     requires heap_inorder(a) == heap_inorder(b);
     ensures heap_inorder(plug(ctx, a)) == heap_inorder(plug(ctx, b)) by {
-        induct(ctx) as ih {
+        let ih = induct(ctx);
+        match ctx {
             Context::Top => {
-                unfold(plug(Context::Top, a));
-                unfold(plug(Context::Top, b));
-                assumption();
+                reveal(plug(Context::Top, a));
+                rewrite(plug(Context::Top(), a), a);
+                reveal(plug(Context::Top, b));
+                rewrite(plug(Context::Top(), b), b);
+                close();
             }
             Context::Left(parent, value, sibling, up) => {
                 have heap_inorder(HeapTree::Node(parent, value, a, sibling))
                     == heap_inorder(HeapTree::Node(parent, value, b, sibling)) by {
-                    unfold(heap_inorder(HeapTree::Node(parent, value, a, sibling)));
-                    unfold(heap_inorder(HeapTree::Node(parent, value, b, sibling)));
-                    rewrite(heap_inorder(a) == heap_inorder(b));
-                    normalize();
+                    reveal(heap_inorder(HeapTree::Node(parent, value, a, sibling)));
+                    rewrite(heap_inorder(HeapTree::Node(parent, value, a, sibling)), click::list::append(heap_inorder(a), List<struct tree_node*>::Cons(parent, heap_inorder(sibling))));
+                    reveal(heap_inorder(HeapTree::Node(parent, value, b, sibling)));
+                    rewrite(heap_inorder(HeapTree::Node(parent, value, b, sibling)), click::list::append(heap_inorder(b), List<struct tree_node*>::Cons(parent, heap_inorder(sibling))));
+                    rewrite(heap_inorder(a), heap_inorder(b));
+                    close();
                 }
                 apply(ih(up, HeapTree::Node(parent, value, a, sibling),
                          HeapTree::Node(parent, value, b, sibling)));
-                unfold(plug(Context::Left(parent, value, sibling, up), a));
-                unfold(plug(Context::Left(parent, value, sibling, up), b));
-                assumption();
+                reveal(plug(Context::Left(parent, value, sibling, up), a));
+                rewrite(plug(Context::Left(parent, value, sibling, up), a), plug(up, HeapTree::Node(parent, value, a, sibling)));
+                reveal(plug(Context::Left(parent, value, sibling, up), b));
+                rewrite(plug(Context::Left(parent, value, sibling, up), b), plug(up, HeapTree::Node(parent, value, b, sibling)));
+                close();
             }
             Context::Right(parent, value, sibling, up) => {
                 have heap_inorder(HeapTree::Node(parent, value, sibling, a))
                     == heap_inorder(HeapTree::Node(parent, value, sibling, b)) by {
-                    unfold(heap_inorder(HeapTree::Node(parent, value, sibling, a)));
-                    unfold(heap_inorder(HeapTree::Node(parent, value, sibling, b)));
-                    rewrite(heap_inorder(a) == heap_inorder(b));
-                    normalize();
+                    reveal(heap_inorder(HeapTree::Node(parent, value, sibling, a)));
+                    rewrite(heap_inorder(HeapTree::Node(parent, value, sibling, a)), click::list::append(heap_inorder(sibling), List<struct tree_node*>::Cons(parent, heap_inorder(a))));
+                    reveal(heap_inorder(HeapTree::Node(parent, value, sibling, b)));
+                    rewrite(heap_inorder(HeapTree::Node(parent, value, sibling, b)), click::list::append(heap_inorder(sibling), List<struct tree_node*>::Cons(parent, heap_inorder(b))));
+                    rewrite(heap_inorder(a), heap_inorder(b));
+                    close();
                 }
                 apply(ih(up, HeapTree::Node(parent, value, sibling, a),
                          HeapTree::Node(parent, value, sibling, b)));
-                unfold(plug(Context::Right(parent, value, sibling, up), a));
-                unfold(plug(Context::Right(parent, value, sibling, up), b));
-                assumption();
+                reveal(plug(Context::Right(parent, value, sibling, up), a));
+                rewrite(plug(Context::Right(parent, value, sibling, up), a), plug(up, HeapTree::Node(parent, value, sibling, a)));
+                reveal(plug(Context::Right(parent, value, sibling, up), b));
+                rewrite(plug(Context::Right(parent, value, sibling, up), b), plug(up, HeapTree::Node(parent, value, sibling, b)));
+                close();
             }
         }
     }
@@ -382,24 +438,36 @@ struct tree_node* tree_rotate_left(struct tree_node* root) {
     ensures heap_inorder(rotated.model) == heap_inorder(old(t.model));
 } by {
     match t.model {
-        HeapTree::Empty => { contradiction(t.model == HeapTree::Empty); },
+        HeapTree::Empty => { close(); },
         HeapTree::Node(node, value, left_model, right_model) => {
-            have heap_right(t.model) == right_model by auto();
-            have right_model != HeapTree::Empty by auto();
+            have heap_right(t.model) == right_model;
+            have right_model != HeapTree::Empty;
             match right_model {
-                HeapTree::Empty => { contradiction(right_model == HeapTree::Empty); },
+                HeapTree::Empty => { close(); },
                 HeapTree::Node(pivot_node, pivot_value, middle_model, far_right_model) => {
                     let { left: left, right: r } = unfold(t);
                     let { left: m, right: right } = unfold(r);
-                    execute();
+                    step_until(function.exit);
                     let lower = fold(tree_at(root), {
-                        model: HeapTree::Node(node, value, left_model, middle_model)
-                    }, { right: m });
+                        model: HeapTree::Node(node, value, left_model, middle_model),
+                        right: m,
+                        left: left
+                    });
                     let rotated = fold(tree_at(result), {
                         model: HeapTree::Node(pivot_node, pivot_value,
-                            HeapTree::Node(node, value, left_model, middle_model), far_right_model)
-                    }, { left: lower });
+                            HeapTree::Node(node, value, left_model, middle_model), far_right_model),
+                        left: lower,
+                        right: right
+                    });
                     apply(heap_rotate_left_preserves_inorder(old(t.model)));
+                    have rotated.model == heap_rotate_left(old(t.model)) by {
+                        rewrite(old(t.model), HeapTree::Node(node, value, left_model, right_model));
+                        rewrite(right_model, HeapTree::Node(pivot_node, pivot_value, middle_model, far_right_model));
+                        reveal(heap_rotate_left(HeapTree::Node(node, value, left_model,
+                            HeapTree::Node(pivot_node, pivot_value, middle_model, far_right_model))));
+                        rewrite(heap_rotate_left(HeapTree::Node(node, value, left_model, HeapTree::Node(pivot_node, pivot_value, middle_model, far_right_model))), HeapTree::Node(pivot_node, pivot_value, HeapTree::Node(node, value, left_model, middle_model), far_right_model));
+                        close();
+                    }
                 },
             }
         },
@@ -415,24 +483,36 @@ struct tree_node* tree_rotate_right(struct tree_node* root) {
     ensures heap_inorder(rotated.model) == heap_inorder(old(t.model));
 } by {
     match t.model {
-        HeapTree::Empty => { contradiction(t.model == HeapTree::Empty); },
+        HeapTree::Empty => { close(); },
         HeapTree::Node(node, value, left_model, right_model) => {
-            have heap_left(t.model) == left_model by auto();
-            have left_model != HeapTree::Empty by auto();
+            have heap_left(t.model) == left_model;
+            have left_model != HeapTree::Empty;
             match left_model {
-                HeapTree::Empty => { contradiction(left_model == HeapTree::Empty); },
+                HeapTree::Empty => { close(); },
                 HeapTree::Node(pivot_node, pivot_value, far_left_model, middle_model) => {
                     let { left: l, right: right } = unfold(t);
                     let { left: left, right: m } = unfold(l);
-                    execute();
+                    step_until(function.exit);
                     let lower = fold(tree_at(root), {
-                        model: HeapTree::Node(node, value, middle_model, right_model)
-                    }, { left: m });
+                        model: HeapTree::Node(node, value, middle_model, right_model),
+                        left: m,
+                        right: right
+                    });
                     let rotated = fold(tree_at(result), {
                         model: HeapTree::Node(pivot_node, pivot_value, far_left_model,
-                            HeapTree::Node(node, value, middle_model, right_model))
-                    }, { right: lower });
+                            HeapTree::Node(node, value, middle_model, right_model)),
+                        right: lower,
+                        left: left
+                    });
                     apply(heap_rotate_right_preserves_inorder(old(t.model)));
+                    have rotated.model == heap_rotate_right(old(t.model)) by {
+                        rewrite(old(t.model), HeapTree::Node(node, value, left_model, right_model));
+                        rewrite(left_model, HeapTree::Node(pivot_node, pivot_value, far_left_model, middle_model));
+                        reveal(heap_rotate_right(HeapTree::Node(node, value,
+                            HeapTree::Node(pivot_node, pivot_value, far_left_model, middle_model), right_model)));
+                        rewrite(heap_rotate_right(HeapTree::Node(node, value, HeapTree::Node(pivot_node, pivot_value, far_left_model, middle_model), right_model)), HeapTree::Node(pivot_node, pivot_value, far_left_model, HeapTree::Node(node, value, middle_model, right_model)));
+                        close();
+                    }
                 },
             }
         },
@@ -443,62 +523,87 @@ int tree_contains(struct tree_node* root, struct tree_node* target) {
     owns t: tree_at(root);
     decreases t;
     ensures t.model == old(t.model);
-    ensures result == heap_member(old(t.model), target);
+    ensures result == heap_member(old(t.model), target) as int32;
 } by {
     match t.model {
         HeapTree::Empty => {
             unfold(t);
-            execute();
+            step_until(function.exit);
             let t = fold(tree_at(root), { model: HeapTree::Empty });
-            simp();
+            close();
         },
         HeapTree::Node(node, value, left_model, right_model) => {
             let { left: l, right: r } = unfold(t);
-            branch { step(); simp(); } else {}
+            branch { true => { step(); close(); } false => {} }
             branch {
-                step();
-                let t = fold(tree_at(root), { model: old(t.model) }, { left: l, right: r });
-                have address(node) == address(target) by auto();
-                simp();
-            } else {}
+                true => {
+                    step();
+                    let t = fold(tree_at(root), { model: HeapTree::Node(node, value, left_model, right_model), left: l, right: r });
+                    have address(node) == address(target);
+                    close();
+                }
+                false => {}
+            }
             have not(address(node) == address(target)) by {
-                rewrite(node == root);
-                normalize() using { address(root) != address(target); };
+                rewrite(node, root);
+                close();
             }
             let { result: found_left } = step(tree_contains, { t: l });
             branch {
-                step();
-                have heap_member(left_model, target) by {
-                    have left_model == l.model by {
-                        rewrite(l.model == left_model);
-                        normalize();
+                true => {
+                    step();
+                    have (heap_member(left_model, target) as int32) != 0 by {
+                        rewrite(heap_member(left_model, target) as int32, found_left);
+                        close();
                     }
-                    have heap_member(l.model, target) != false by auto();
-                    rewrite(left_model == l.model);
-                    assumption();
+                    have heap_member(left_model, target) by {
+                        if heap_member(left_model, target) {
+                            close();
+                        } else {
+                            have (heap_member(left_model, target) as int32) == 0 by {
+                                rewrite(heap_member(left_model, target), false);
+                                close();
+                            }
+                            close();
+                        }
+                    }
+                    let t = fold(tree_at(root), { model: HeapTree::Node(node, value, left_model, right_model), left: l, right: r });
+                    close();
                 }
-                let t = fold(tree_at(root), { model: old(t.model) }, { left: l, right: r });
-                simp();
-            } else {}
-            have heap_member(left_model, target) == 0 by {
-                simp() using {
-                    found_left == 0;
-                    found_left == heap_member(left_model, target);
-                };
+                false => {}
+            }
+            have (heap_member(left_model, target) as int32) == 0 by {
+                rewrite(heap_member(left_model, target) as int32, found_left);
+                close();
+            }
+            have not heap_member(left_model, target) by {
+                if heap_member(left_model, target) {
+                    have (heap_member(left_model, target) as int32) != 0 by {
+                        rewrite(heap_member(left_model, target), true);
+                        close();
+                    }
+                    close();
+                } else {
+                    close();
+                }
             }
             let { result: found_right } = step(tree_contains, { t: r });
             step();
-            let t = fold(tree_at(root), { model: old(t.model) }, { left: l, right: r });
-            have result == heap_member(old(t.model), target) by {
-                rewrite(old(t.model)
-                    == HeapTree::Node(node, value, left_model, right_model));
-                unfold(heap_member(
+            let t = fold(tree_at(root), { model: HeapTree::Node(node, value, left_model, right_model), left: l, right: r });
+            have result == heap_member(old(t.model), target) as int32 by {
+                rewrite(old(t.model), HeapTree::Node(node, value, left_model, right_model));
+                reveal(heap_member(
                     HeapTree::Node(node, value, left_model, right_model), target));
-                rewrite(heap_member(left_model, target) == false);
-                rewrite(result == heap_member(right_model, target));
-                normalize() using { not(address(node) == address(target)); };
+                rewrite(heap_member(HeapTree::Node(node, value, left_model, right_model), target), (if address(node) == address(target) { true } else { (if heap_member(left_model, target) == true { true } else { heap_member(right_model, target) }) }));
+                rewrite(heap_member(left_model, target), false);
+                rewrite(result, heap_member(right_model, target) as int32);
+                have (if address(node) == address(target) { true } else { (if false == true { true } else { heap_member(right_model, target) }) }) == (if false == true { true } else { heap_member(right_model, target) }) by {
+                    close();
+                }
+                rewrite((if address(node) == address(target) { true } else { (if false == true { true } else { heap_member(right_model, target) }) }), (if false == true { true } else { heap_member(right_model, target) }));
+                close();
             }
-            simp();
+            close();
         },
     }
 }
@@ -521,50 +626,53 @@ struct tree_node* tree_leftmost(struct tree_node* root) {
         invariant t.model != HeapTree::Empty;
         invariant plug(ctx.model, t.model) == old(t.model);
 
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             match t.model {
-                HeapTree::Empty => { contradiction(t.model == HeapTree::Empty); },
+                HeapTree::Empty => { close(); },
                 HeapTree::Node(identity, value, left_model, right_model) => {
                     have plug(Context::Left(identity, value, right_model, ctx.model), left_model)
                         == old(t.model) by {
-                        unfold(plug(Context::Left(identity, value, right_model, ctx.model),
+                        reveal(plug(Context::Left(identity, value, right_model, ctx.model),
                             left_model));
-                        rewrite(HeapTree::Node(identity, value, left_model, right_model) == t.model);
-                        assumption();
+                        rewrite(plug(Context::Left(identity, value, right_model, ctx.model), left_model), plug(ctx.model, HeapTree::Node(identity, value, left_model, right_model)));
+                        rewrite(HeapTree::Node(identity, value, left_model, right_model), t.model);
+                        close();
                     }
                     let { left: l, right: rt } = unfold(t);
                     have plug(Context::Left(root, value, right_model, ctx.model), left_model)
                         == old(t.model) by {
-                        rewrite(root == identity);
-                        assumption();
+                        rewrite(root, identity);
+                        close();
                     }
                     let frame = fold(ctx_at(root->left), {
-                        model: Context::Left(root, value, right_model, ctx.model)
-                    }, { sibling: rt, up: ctx });
+                        model: Context::Left(root, value, right_model, ctx.model),
+                        sibling: rt, up: ctx
+                    });
                 },
             }
         }
     }
     match t.model {
-        HeapTree::Empty => { contradiction(t.model == HeapTree::Empty); },
+        HeapTree::Empty => { close(); },
         HeapTree::Node(identity, value, left_model, right_model) => {
             have plug(ctx.model, HeapTree::Node(identity, value, left_model, right_model))
                 == old(t.model) by {
-                rewrite(HeapTree::Node(identity, value, left_model, right_model) == t.model);
-                assumption();
+                rewrite(HeapTree::Node(identity, value, left_model, right_model), t.model);
+                close();
             }
             let { left: l, right: rt } = unfold(t);
             have heap_left(HeapTree::Node(identity, value, left_model, right_model))
                 == left_model by {
-                unfold(heap_left(HeapTree::Node(identity, value, left_model, right_model)));
-                normalize();
+                reveal(heap_left(HeapTree::Node(identity, value, left_model, right_model)));
+                close();
             }
             let sub = fold(tree_at(root), {
-                model: HeapTree::Node(identity, value, left_model, right_model)
-            }, { left: l, right: rt });
+                model: HeapTree::Node(identity, value, left_model, right_model),
+                left: l, right: rt
+            });
             step();
-            simp();
+            close();
         },
     }
 }
@@ -587,50 +695,53 @@ struct tree_node* tree_rightmost(struct tree_node* root) {
         invariant t.model != HeapTree::Empty;
         invariant plug(ctx.model, t.model) == old(t.model);
 
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             match t.model {
-                HeapTree::Empty => { contradiction(t.model == HeapTree::Empty); },
+                HeapTree::Empty => { close(); },
                 HeapTree::Node(identity, value, left_model, right_model) => {
                     have plug(Context::Right(identity, value, left_model, ctx.model), right_model)
                         == old(t.model) by {
-                        unfold(plug(Context::Right(identity, value, left_model, ctx.model),
+                        reveal(plug(Context::Right(identity, value, left_model, ctx.model),
                             right_model));
-                        rewrite(HeapTree::Node(identity, value, left_model, right_model) == t.model);
-                        assumption();
+                        rewrite(plug(Context::Right(identity, value, left_model, ctx.model), right_model), plug(ctx.model, HeapTree::Node(identity, value, left_model, right_model)));
+                        rewrite(HeapTree::Node(identity, value, left_model, right_model), t.model);
+                        close();
                     }
                     let { left: l, right: rt } = unfold(t);
                     have plug(Context::Right(root, value, left_model, ctx.model), right_model)
                         == old(t.model) by {
-                        rewrite(root == identity);
-                        assumption();
+                        rewrite(root, identity);
+                        close();
                     }
                     let frame = fold(ctx_at(root->right), {
-                        model: Context::Right(root, value, left_model, ctx.model)
-                    }, { sibling: l, up: ctx });
+                        model: Context::Right(root, value, left_model, ctx.model),
+                        sibling: l, up: ctx
+                    });
                 },
             }
         }
     }
     match t.model {
-        HeapTree::Empty => { contradiction(t.model == HeapTree::Empty); },
+        HeapTree::Empty => { close(); },
         HeapTree::Node(identity, value, left_model, right_model) => {
             have plug(ctx.model, HeapTree::Node(identity, value, left_model, right_model))
                 == old(t.model) by {
-                rewrite(HeapTree::Node(identity, value, left_model, right_model) == t.model);
-                assumption();
+                rewrite(HeapTree::Node(identity, value, left_model, right_model), t.model);
+                close();
             }
             let { left: l, right: rt } = unfold(t);
             have heap_right(HeapTree::Node(identity, value, left_model, right_model))
                 == right_model by {
-                unfold(heap_right(HeapTree::Node(identity, value, left_model, right_model)));
-                normalize();
+                reveal(heap_right(HeapTree::Node(identity, value, left_model, right_model)));
+                close();
             }
             let sub = fold(tree_at(root), {
-                model: HeapTree::Node(identity, value, left_model, right_model)
-            }, { left: l, right: rt });
+                model: HeapTree::Node(identity, value, left_model, right_model),
+                left: l, right: rt
+            });
             step();
-            simp();
+            close();
         },
     }
 }
@@ -662,19 +773,23 @@ function tree_mirror<T>(tree: Tree<T>) -> Tree<T>
 
 theorem tree_mirror_twice<T>(tree: Tree<T>) {
     ensures tree_mirror(tree_mirror(tree)) == tree by {
-        induct(tree) as ih {
+        let ih = induct(tree);
+        match tree {
             Tree::Empty => {
-                unfold(tree_mirror(Tree<T>::Empty));
-                simp();
+                reveal(tree_mirror(Tree<T>::Empty));
+                rewrite(tree_mirror(Tree<T>::Empty()), Tree<T>::Empty());
+                close();
             }
             Tree::Node(left, value, right) => {
                 apply(ih(left));
                 apply(ih(right));
-                unfold(tree_mirror(Tree::Node(left, value, right)));
-                unfold(tree_mirror(Tree::Node(tree_mirror(right), value, tree_mirror(left))));
-                rewrite(tree_mirror(tree_mirror(left)) == left);
-                rewrite(tree_mirror(tree_mirror(right)) == right);
-                normalize();
+                reveal(tree_mirror(Tree::Node(left, value, right)));
+                rewrite(tree_mirror(Tree::Node(left, value, right)), Tree::Node(tree_mirror(right), value, tree_mirror(left)));
+                reveal(tree_mirror(Tree::Node(tree_mirror(right), value, tree_mirror(left))));
+                rewrite(tree_mirror(Tree::Node(tree_mirror(right), value, tree_mirror(left))), Tree::Node(tree_mirror(tree_mirror(left)), value, tree_mirror(tree_mirror(right))));
+                rewrite(tree_mirror(tree_mirror(left)), left);
+                rewrite(tree_mirror(tree_mirror(right)), right);
+                close();
             }
         }
     }
@@ -682,23 +797,27 @@ theorem tree_mirror_twice<T>(tree: Tree<T>) {
 
 theorem tree_mirror_preserves_size<T>(tree: Tree<T>) {
     ensures tree_size(tree_mirror(tree)) == tree_size(tree) by {
-        induct(tree) as ih {
+        let ih = induct(tree);
+        match tree {
             Tree::Empty => {
-                unfold(tree_mirror(Tree<T>::Empty));
-                normalize();
+                reveal(tree_mirror(Tree<T>::Empty));
+                rewrite(tree_mirror(Tree<T>::Empty()), Tree<T>::Empty());
+                close();
             }
             Tree::Node(left, value, right) => {
                 apply(ih(left));
                 apply(ih(right));
-                unfold(tree_mirror(Tree::Node(left, value, right)));
-                unfold(tree_size(Tree::Node(tree_mirror(right), value, tree_mirror(left))));
-                unfold(tree_size(Tree::Node(left, value, right)));
-                rewrite(tree_size(tree_mirror(left)) == tree_size(left));
-                rewrite(tree_size(tree_mirror(right)) == tree_size(right));
+                reveal(tree_mirror(Tree::Node(left, value, right)));
+                rewrite(tree_mirror(Tree::Node(left, value, right)), Tree::Node(tree_mirror(right), value, tree_mirror(left)));
+                reveal(tree_size(Tree::Node(tree_mirror(right), value, tree_mirror(left))));
+                rewrite(tree_size(Tree::Node(tree_mirror(right), value, tree_mirror(left))), Nat::Succ(nat::add(tree_size(tree_mirror(right)), tree_size(tree_mirror(left)))));
+                reveal(tree_size(Tree::Node(left, value, right)));
+                rewrite(tree_size(Tree::Node(left, value, right)), Nat::Succ(nat::add(tree_size(left), tree_size(right))));
+                rewrite(tree_size(tree_mirror(left)), tree_size(left));
+                rewrite(tree_size(tree_mirror(right)), tree_size(right));
                 apply(nat::add_commutative(tree_size(right), tree_size(left)));
-                rewrite(nat::add(tree_size(right), tree_size(left))
-                    == nat::add(tree_size(left), tree_size(right)));
-                normalize();
+                rewrite(nat::add(tree_size(right), tree_size(left)), nat::add(tree_size(left), tree_size(right)));
+                close();
             }
         }
     }

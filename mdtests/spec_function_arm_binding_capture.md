@@ -1,6 +1,6 @@
 # A pure function's match arm does not capture a substituted name
 
-`unfold(f(args))` instantiates `f`'s body by substituting the arguments for the
+`reveal(f(args))` instantiates `f`'s body by substituting the arguments for the
 parameters and then reducing the body's `match` at the constructor. Both stages
 replace names, so an argument mentioning a name the body's arm *binds* used to
 be rebound to that arm's payload: the instantiated body said something other
@@ -9,7 +9,7 @@ caller happened to call its variables.
 
 That was unsound. Here `reparent`'s `Node` arm binds a payload named `parent`
 and the C function has a parameter named `parent`, so
-`unfold(reparent(RbTree::Node(node, node, Red, Empty, Empty), parent))` produced
+`reveal(reparent(RbTree::Node(node, node, Red, Empty, Empty), parent))` produced
 the *old* parent, `RbTree::Node(node, node, Red, Empty, Empty)`, and
 `normalize()` closed that false equation under `requires node != parent`.
 
@@ -61,15 +61,13 @@ int probe(struct rb_node* node, struct rb_node* parent) {
     have reparent(
             RbTree::Node(node, node, Color::Red, RbTree::Empty, RbTree::Empty), parent)
         == RbTree::Node(node, node, Color::Red, RbTree::Empty, RbTree::Empty) by {
-        unfold(reparent(
+        reveal(reparent(
             RbTree::Node(node, node, Color::Red, RbTree::Empty, RbTree::Empty), parent));
-        normalize();
+        close();
     }
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: `normalize` goal did not normalize to true
+fail: parent, Color::Red, RbTree::Empty, RbTree::Empty)
 ```

@@ -46,21 +46,21 @@ int32 forward_skip() {
     step();
     step();
     step();
-    normalize();
+    close();
 }
 
 int32 forward_skip_execute() {
     ensures result == 1;
 } by {
-    execute();
-    normalize();
+    step_until(function.exit);
+    close();
 }
 
 int32 forward_goto_chain() {
     ensures result == 2;
 } by {
-    execute();
-    normalize();
+    step_until(function.exit);
+    close();
 }
 ```
 

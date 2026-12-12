@@ -37,19 +37,22 @@ int32 scratch(int32 a[], int32 n) {
 } by {
     have 0 <= 0;
     have icount(a, 0, 0) == 0 by {
-        peel(icount(a, 0, 0)) using { 0 <= 0; };
-        normalize();
+        apply(integer_range_fold_empty(icount(a, 0, 0)));
+        close();
     }
     step();
     step();
     branch {
-        execute();
-        simp();
-    } else {
+        true => {
+            step_until(function.exit);
+            close();
+        }
+        false => {
+        }
     }
     have icount(a, 0, 0) == 0;
-    execute();
-    simp();
+    have separate(memory((fresh as (uint8*))[0..4]), memory(a[0..n])) by { close(); }
+    step();
 }
 ```
 

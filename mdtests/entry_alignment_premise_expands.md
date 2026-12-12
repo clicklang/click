@@ -2,25 +2,29 @@
 
 This is `arena_init` from `examples/arena`, its C unchanged, with only the
 resources its own contract names. `consumes *arena` gives the
-function-entry fact `aligned(arena, 8)`. Expanding the `simp()` that closes
-the loop's `preserve` proof once cited that fact as a premise read at
+function-entry fact `aligned(arena, 8)`. Expanding the `close()` that closes
+the loop's `maintain` proof once cited that fact as a premise read at
 function entry.
 
 The fact is `address(arena) & 7u64 == 0u64` inside, and the expansion wrote
 it with each side read at entry, as
-`at(function.entry, (((uint64)arena) & 7u64)) == at(function.entry, 0u64)`.
+`at(function.entry, ((arena as uint64) & 7u64)) == at(function.entry, 0u64)`.
 Click has no cast spelling for a pointer's address, so the rewrite did not
 parse and `click audit examples/arena` failed at that site while
-`click verify` accepted the proof. A snapshot-read alignment fact now renders
+`click verify` accepted the proof. A state-read alignment fact now renders
 as `at(function.entry, aligned(arena, 8))`, which
-`snapshot_read_alignment_fact_renders_as_aligned` in
+`state_read_alignment_fact_renders_as_aligned` in
 `src/surface/tests/surface_syntax.rs` checks directly. The expansion no longer
 needs the fact at all: the loop's store `occupied[i - 1]` and an earlier cell
-`occupied[k]` are separated by `k < i - 1` alone. The loop also follows a
-proof-level `branch`, the shape `loop_after_proof_branch_expands.md` reduces.
+`occupied[k]` are separated by `k < i - 1` alone. The maintenance proof
+instantiates the previous prefix invariant and preserves each earlier cell
+across the recorded store. It checks the newly written cell directly. The
+loop also follows a proof-level `branch`, the shape
+`loop_after_proof_branch_expands.md` reduces.
 The expansion regression in `src/surface/tests/expansion_tests.rs` expands
-the site and re-verifies the rewrite, and the audit regression in
-`src/bin/click-audit/tests.rs` audits every smart site of this file.
+the site and re-verifies the rewrite. The retained-session audit regression
+uses the smaller `loop_after_proof_branch_expands.md` fixture rather than
+repeatedly checking this entire allocation proof.
 
 ```c filename=arena_init.c
 struct arena {
@@ -72,7 +76,7 @@ int32 arena_init(struct arena* arena, int32 capacity) {
 ```
 
 ```click
-import click::machine_integer;
+import click::separation;
 
 resource arena_initialized_storage(
     data: int32*,
@@ -143,139 +147,167 @@ int32 arena_init(struct arena* arena, int32 capacity) {
     step();
     step();
     branch {
-        step();
-        fold(arena_initialized_storage(
-            arena->data,
-            arena->occupied,
-            arena->capacity,
-            result
-        ));
-        fold(arena_initialized_access(
-            arena->data,
-            arena->occupied,
-            arena->capacity,
-            result
-        ));
-        fold(arena_init_result(arena, result));
-        simp();
-    } else {}
+        true => {
+            step();
+            fold(arena_initialized_storage(
+                arena->data,
+                arena->occupied,
+                arena->capacity,
+                result
+            ));
+            fold(arena_initialized_access(
+                arena->data,
+                arena->occupied,
+                arena->capacity,
+                result
+            ));
+            fold(arena_init_result(arena, result));
+            close();
+        }
+        false => {}
+    }
     branch {
-        step();
-        fold(arena_initialized_storage(
-            arena->data,
-            arena->occupied,
-            arena->capacity,
-            result
-        ));
-        fold(arena_initialized_access(
-            arena->data,
-            arena->occupied,
-            arena->capacity,
-            result
-        ));
-        fold(arena_init_result(arena, result));
-        simp();
-    } else {}
+        true => {
+            step();
+            fold(arena_initialized_storage(
+                arena->data,
+                arena->occupied,
+                arena->capacity,
+                result
+            ));
+            fold(arena_initialized_access(
+                arena->data,
+                arena->occupied,
+                arena->capacity,
+                result
+            ));
+            fold(arena_init_result(arena, result));
+            close();
+        }
+        false => {}
+    }
     step();
     branch {
-        step();
-        fold(arena_initialized_storage(
-            arena->data,
-            arena->occupied,
-            arena->capacity,
-            result
-        ));
-        fold(arena_initialized_access(
-            arena->data,
-            arena->occupied,
-            arena->capacity,
-            result
-        ));
-        fold(arena_init_result(arena, result));
-        simp();
-    } else {}
+        true => {
+            step();
+            fold(arena_initialized_storage(
+                arena->data,
+                arena->occupied,
+                arena->capacity,
+                result
+            ));
+            fold(arena_initialized_access(
+                arena->data,
+                arena->occupied,
+                arena->capacity,
+                result
+            ));
+            fold(arena_init_result(arena, result));
+            close();
+        }
+        false => {}
+    }
     step();
     branch {
-        step();
-        step();
-        fold(arena_initialized_storage(
-            arena->data,
-            arena->occupied,
-            arena->capacity,
-            result
-        ));
-        fold(arena_initialized_access(
-            arena->data,
-            arena->occupied,
-            arena->capacity,
-            result
-        ));
-        fold(arena_init_result(arena, result));
-        simp();
-    } else {}
+        true => {
+            step();
+            step();
+            fold(arena_initialized_storage(
+                arena->data,
+                arena->occupied,
+                arena->capacity,
+                result
+            ));
+            fold(arena_initialized_access(
+                arena->data,
+                arena->occupied,
+                arena->capacity,
+                result
+            ));
+            fold(arena_init_result(arena, result));
+            close();
+        }
+        false => {}
+    }
     have 1 <= capacity by {
-        arithmetic() using {
-            not (capacity <= 0);
-        };
+        deduce(
+            not (capacity <= 0)
+        );
     }
     have capacity <= 536870911 by {
-        arithmetic() using {
-            not (capacity > 536870911);
-        };
+        deduce(
+            not (capacity > 536870911)
+        );
     }
     step();
-    loop as initialize_occupied {
-        decreases capacity - i;
+    loop initialize_occupied {
+        decreases to_integer(capacity) - to_integer(i);
         invariant 0 <= i and i <= capacity;
         invariant forall (k: int32) {
             0 <= k and k < i implies occupied[k] == 0
         };
         owns occupied[0..capacity];
 
-        initialize by simp();
-        preserve by {
-            mark iteration;
+        initialize by close();
+        maintain by {
+            let iteration = statement(14).statement(0).entry;
             step();
             step();
-            have 0 <= capacity - at(iteration, i) - 1 by {
-                arithmetic() using {
-                    0 <= at(iteration, i);
-                    at(iteration, i) < capacity;
-                    1 <= capacity;
-                    capacity <= 536870911;
-                };
+            have to_integer(at(iteration, i) + 1) == to_integer(at(iteration, i)) + 1;
+            have 0 <= to_integer(capacity) - to_integer(at(iteration, i) + 1);
+            have forall (k: int32) { 0 <= k and k < i implies occupied[k] == 0 } by {
+                intro() {
+                    intro() {
+                        have 0 <= k;
+                        have k < i;
+                        if k < at(iteration, i) {
+                            have at(iteration, occupied[k]) == 0 by {
+                                have at(iteration, 0) <= at(iteration, k) and at(iteration, k) < at(iteration, i);
+                                instantiate(forall (j: int32) {
+                                    at(iteration, 0) <= at(iteration, j) and at(iteration, j) < at(iteration, i) implies
+                                        at(iteration, occupied[j]) == at(iteration, 0)
+                                }, k);
+                                close();
+                            }
+                            have at(iteration, i) != k by { deduce(k < at(iteration, i)); }
+                            have at(iteration, separate(memory(occupied[i]), memory(occupied[k]))) by {
+                                apply(separation::separate_elements(occupied, at(iteration, i), k));
+                            }
+                            have separate(loop(0).statement(0).footprint, memory(occupied[k])) by {
+                                deduce(at(iteration, separate(memory(occupied[i]), memory(occupied[k]))));
+                            }
+                            have at(loop(0).statement(0).exit, occupied[k]) == at(iteration, occupied[k]) by {
+                                preserve(memory(occupied[k]), loop(0).statement(0));
+                            }
+                            have separate(loop(0).statement(1).footprint, memory(occupied[k])) by { deduce(); }
+                            have occupied[k] == at(loop(0).statement(1).entry, occupied[k]) by {
+                                preserve(memory(occupied[k]), loop(0).statement(1));
+                            }
+                            close();
+                        } else {
+                            have k == at(iteration, i) by { close(); }
+                            rewrite(k, at(iteration, i));
+                            close();
+                        }
+                    }
+                }
             }
-            have capacity - at(iteration, i) - 1 < capacity - at(iteration, i) by {
-                arithmetic() using {
-                    0 <= at(iteration, i);
-                    at(iteration, i) < capacity;
-                    1 <= capacity;
-                    capacity <= 536870911;
-                };
-            }
-            simp();
+            close();
         }
     }
-    have i == capacity by {
-        apply(int32_less_equal_and_not_less_than_implies_equal(i, capacity)) using {
-            i <= capacity;
-            not (i < capacity);
-        };
-        assumption();
-    }
+    have i == capacity;
     have forall (k: int32) {
         0 <= k and k < capacity implies occupied[k] == 0
     } by {
-        intro();
-        intro();
-        instantiate(forall (j: int32) {
-            0 <= j and j < i implies occupied[j] == 0
-        }, k) using {
-            0 <= k;
-            k < capacity;
-            i == capacity;
-        };
-        assumption();
+        intro() {
+            intro() {
+                have 0 <= k and k < i;
+                instantiate(forall (j: int32) {
+                    0 <= j and j < i implies occupied[j] == 0
+                }, k);
+                close();
+            }
+        }
     }
     step();
     step();
@@ -283,39 +315,37 @@ int32 arena_init(struct arena* arena, int32 capacity) {
     have forall (k: int32) {
         0 <= k and k < arena->capacity implies arena->occupied[k] == 0
     } by {
-        intro();
-        intro();
-        have k < capacity by {
-            assumption();
+        intro() {
+            intro() {
+                have k < capacity by {
+                    close();
+                }
+                instantiate(forall (j: int32) {
+                    0 <= j and j < capacity implies occupied[j] == 0
+                }, k);
+                close();
+            }
         }
-        instantiate(forall (j: int32) {
-            0 <= j and j < capacity implies occupied[j] == 0
-        }, k) using {
-            0 <= k;
-            k < capacity;
-        };
-        assumption();
     }
     step();
     have result == 1 by {
-        normalize();
+        close();
     }
     have result == 0 or result == 1 by {
-        assumption();
+        close();
     }
     have forall (k: int32) {
         result == 1 and 0 <= k and k < arena->capacity implies
             arena->occupied[k] == 0
     } by {
-        intro();
-        intro();
-        instantiate(forall (j: int32) {
-            0 <= j and j < arena->capacity implies arena->occupied[j] == 0
-        }, k) using {
-            0 <= k;
-            k < arena->capacity;
-        };
-        assumption();
+        intro() {
+            intro() {
+                instantiate(forall (j: int32) {
+                    0 <= j and j < arena->capacity implies arena->occupied[j] == 0
+                }, k);
+                close();
+            }
+        }
     }
     fold(arena_initialized_storage(
         arena->data,
@@ -330,10 +360,10 @@ int32 arena_init(struct arena* arena, int32 capacity) {
         result
     ));
     fold(arena_init_result(arena, result));
-    assumption();
-    assumption();
-    assumption();
-    assumption();
+    close();
+    close();
+    close();
+    close();
 }
 
 ```

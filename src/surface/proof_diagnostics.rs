@@ -23,7 +23,7 @@ pub(crate) fn truncate_search_reason(reason: &mut String) {
 }
 
 /// Keep selected facts unformatted until the terminal proof state supplies
-/// its local and recorded-snapshot names. Capture at most four facts, and
+/// its local and recorded-state names. Capture at most four facts, and
 /// retain only shared entry naming for reports without a proof state.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ProofSearchPremiseExcerpt {
@@ -54,6 +54,22 @@ impl ProofSearchPremiseExcerpt {
 pub(crate) struct MemoryHistoryDiagnostic {
     pub explanation: crate::kernel::resource_tracker::Explanation,
     pub written_bytes: Option<u32>,
+    /// The statement whose store the walk stopped at, and the fact the
+    /// implicit tail's store search spelled and could not prove before it,
+    /// when the failing path recorded that miss for this cell.
+    pub store_search_miss: Option<StoreSearchMiss>,
+}
+
+/// A store-search miss as a report prints it: the statement as a proof
+/// names it, and the search's own spelling of the index disequality.
+#[derive(Clone)]
+pub(crate) struct StoreSearchMiss {
+    pub statement: String,
+    /// The dropped cell as the statement's C locals spelled it.
+    pub cell: Option<String>,
+    pub fact: String,
+    /// Whether the refusal's own facts hold `fact`.
+    pub known_here: bool,
 }
 
 impl MemoryHistoryDiagnostic {
@@ -62,16 +78,17 @@ impl MemoryHistoryDiagnostic {
             .outcome
             .blocking_step()
             .and_then(|(at, _)| at)
-            .and_then(|at| at.snapshot().derivation())
+            .and_then(|at| at.seen_memory().derivation())
             .and_then(|derivation| match derivation.as_ref() {
-                crate::kernel::CMemoryDerivation::Store { value, .. } => {
-                    Some(value.c_type().byte_width())
+                crate::kernel::MemoryDerivation::Store { value, .. } => {
+                    Some(value.program_type().byte_width())
                 }
                 _ => None,
             });
         Self {
             explanation,
             written_bytes,
+            store_search_miss: None,
         }
     }
 }
@@ -79,9 +96,13 @@ impl MemoryHistoryDiagnostic {
 /// A lazily inspectable proof state. Implementations retain a persistent proof
 /// handle rather than cloning the goal, environment, or derivation history.
 pub(crate) trait ProofDiagnosticState: Send + Sync {
-    fn register_names(&self, _labels: &mut render::SnapshotLabels) {}
+    fn register_names(&self, _labels: &mut render::MemoryStateLabels) {}
 
     fn failed_requirement(&self) -> Option<(&str, &Proposition)> {
+        None
+    }
+
+    fn failed_requirement_source(&self) -> Option<&str> {
         None
     }
 
@@ -107,41 +128,66 @@ pub(crate) trait ProofDiagnosticState: Send + Sync {
         None
     }
 
-    fn resources(&self) -> &[crate::kernel::CResourceFact] {
+    fn resources(&self) -> &[crate::kernel::ResourceFact] {
         &[]
     }
 
     fn kernel_goal(&self) -> Option<&Proposition>;
+
+    /// Source retained when the current goal was lowered or refined.
+    fn written_goal(&self) -> Option<&super::SyntaxProposition> {
+        None
+    }
+
     fn premises(&self, limit: usize) -> Vec<&Proposition>;
     fn premise_count(&self) -> usize;
     fn proof_trace(
         &self,
-        _claim: &str,
-        _labels: &mut render::SnapshotLabels,
+        _claim: &crate::surface::ClaimId,
+        _labels: &mut render::MemoryStateLabels,
         _tactic_location: &dyn Fn(&[usize]) -> Option<(String, crate::source::SourcePosition)>,
         _branch_arm: &dyn Fn(&[usize], &crate::source::SourcePosition) -> Option<usize>,
         _have_body_contains: &dyn Fn(&[usize], &crate::source::SourcePosition) -> bool,
         _target: Option<&crate::source::SourcePosition>,
+        _failing_path: Option<usize>,
     ) -> Option<String> {
         None
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ProofDiagnosticStage {
+    CheckedStep,
+    Other(&'static str),
+}
+
+impl ProofDiagnosticStage {
+    fn label(self) -> &'static str {
+        match self {
+            Self::CheckedStep => "proof step",
+            Self::Other(label) => label,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ProofDiagnosticOrigin {
-    pub stage: String,
+    pub stage: ProofDiagnosticStage,
     pub location: String,
-    /// Written outer tactic and each nested `have`/`open` body position.
+    /// Written outer tactic and each nested `have`/`with` body position.
     pub source_tactic_path: Option<Vec<usize>>,
 }
 
 #[derive(Clone)]
 pub(crate) struct ProofFailureDiagnostic {
     pub origin: ProofDiagnosticOrigin,
-    pub claim_label: String,
+    pub claim_label: crate::surface::ClaimId,
     pub reason: String,
     pub checks: Option<Arc<CheckObservations>>,
     pub state: Option<Arc<dyn ProofDiagnosticState>>,
+    /// The function outcome path the failure lies on, when it names one.
+    /// The trace shows the arm of a terminal join that holds it.
+    pub failing_path: Option<usize>,
 }
 
 /// Bounded observations of queries actually executed by one written check.
@@ -149,20 +195,16 @@ pub(crate) struct ProofFailureDiagnostic {
 #[derive(Clone)]
 pub(crate) struct CheckObservations {
     pub reads: Vec<crate::kernel::ReadResolutionDiagnostic>,
-    pub walks: Vec<crate::kernel::TransportCellWalkDiagnostic>,
 }
 
 pub(crate) fn capture_check_observations<T>(run: impl FnOnce() -> T) -> (T, CheckObservations) {
-    crate::kernel::with_bounded_cell_walk_diagnostics(|| {
-        let (result, reads) = crate::kernel::capture_read_resolutions(run);
-        let walks = crate::kernel::take_transport_cell_walk_diagnostics();
-        (result, CheckObservations { reads, walks })
-    })
+    let (result, reads) = crate::kernel::capture_read_resolutions(run);
+    (result, CheckObservations { reads })
 }
 
 pub(crate) fn render_check_observations(
     checks: &CheckObservations,
-    labels: &mut render::SnapshotLabels,
+    labels: &mut render::MemoryStateLabels,
     traced: bool,
 ) -> String {
     let limit = if traced { 16 } else { 2 };
@@ -185,28 +227,14 @@ pub(crate) fn render_check_observations(
             ));
         }
     }
-    for walk in checks.walks.iter().take(limit) {
-        result.push_str("\n  cell walk: ");
-        if traced {
-            result.push_str(&render::render_transport_cell_walk(walk, labels));
-        } else {
-            result.push_str(&format!(
-                "{}-byte read; {}; from {} to {}",
-                walk.bytes,
-                walk.reason,
-                labels.state_phrase(walk.start.memory()),
-                labels.state_phrase(walk.stopped_at.memory())
-            ));
-        }
+    if checks.reads.is_empty() {
+        result.push_str("\n  no instrumented memory query was recorded; the failure may precede a read-value check or use another rule");
     }
-    if checks.reads.is_empty() && checks.walks.is_empty() {
-        result.push_str("\n  no instrumented memory query was recorded; the failure may precede a cell walk or use another rule");
-    }
-    if checks.reads.len() > limit || checks.walks.len() > limit {
+    if checks.reads.len() > limit {
         result.push_str("\n  … additional observations omitted");
     }
-    if checks.reads.len() >= 16 || checks.walks.len() >= 16 {
-        result.push_str("\n  capture limited to 16 distinct cell walks and 16 read queries");
+    if checks.reads.len() >= 16 {
+        result.push_str("\n  capture limited to 16 read queries");
     }
     result
 }
@@ -222,7 +250,7 @@ pub(crate) struct ProofSearchFailure {
 
 fn render_search_reason(
     failure: &ProofSearchFailure,
-    labels: &mut render::SnapshotLabels,
+    labels: &mut render::MemoryStateLabels,
 ) -> String {
     let Some(excerpt) = &failure.premise_excerpt else {
         return failure.reason.clone();
@@ -248,6 +276,23 @@ fn render_search_reason(
 impl ProofFailureDiagnostic {
     pub(crate) fn kernel_goal(&self) -> Option<&Proposition> {
         self.state.as_ref()?.kernel_goal()
+    }
+
+    pub(in crate::surface) fn render_goal(
+        &self,
+        labels: &mut render::MemoryStateLabels,
+    ) -> Option<String> {
+        let state = self.state.as_ref()?;
+        let goal = state.kernel_goal()?;
+        // Retained source can preserve pointer casts, but an unqualified
+        // written goal can hide the historical state of a read. Keep the
+        // checked goal's state labels in the general case.
+        if render::pointer_comparison_needs_source(goal)
+            && let Some(written) = state.written_goal()
+        {
+            return Some(super::printing::source_click_proposition(written));
+        }
+        Some(render::render_proposition_labeled(goal, labels))
     }
 
     pub(crate) fn premises(&self, limit: usize) -> Vec<&Proposition> {
@@ -277,6 +322,7 @@ impl PartialEq for ProofFailureDiagnostic {
         self.origin == other.origin
             && self.claim_label == other.claim_label
             && self.reason == other.reason
+            && self.failing_path == other.failing_path
             && match (&self.checks, &other.checks) {
                 (None, None) => true,
                 (Some(left), Some(right)) => Arc::ptr_eq(left, right),
@@ -319,25 +365,21 @@ pub(crate) fn requirement_is_goal(state: &dyn ProofDiagnosticState) -> bool {
 
 pub(crate) fn render_failed_requirement(
     state: &dyn ProofDiagnosticState,
-    labels: &mut render::SnapshotLabels,
+    labels: &mut render::MemoryStateLabels,
 ) -> String {
     state.register_names(labels);
     let mut result = String::new();
     if let Some((label, proposition)) = state.failed_requirement() {
-        result = format!(
-            "{label}: {}",
-            render::render_proposition_labeled(proposition, labels)
-        );
+        let text = state
+            .failed_requirement_source()
+            .filter(|_| !render::typed_notation() && !render::renders_exactly(proposition, labels))
+            .map(str::to_owned)
+            .unwrap_or_else(|| render::render_proposition_labeled(proposition, labels));
+        result = format!("{label}: {text}");
         // The body fact of a resource without fields reads its hidden
         // record; show the record the fold proposed, in the same labels.
         if let Some(instance) = state.proposed_hidden_record()
-            && let Some(record) = render::render_hidden_record_instance_labeled(
-                instance.name(),
-                instance.arguments(),
-                instance.schema().fields(),
-                instance.fields(),
-                labels,
-            )
+            && let Some(record) = render::render_hidden_record_instance_labeled(instance, labels)
         {
             result.push_str("\nproposed fold: ");
             result.push_str(&record);
@@ -378,7 +420,7 @@ pub(crate) fn render_terminal_message(
         summary,
         diagnostic,
         search_failures,
-        &mut render::SnapshotLabels::ambient(),
+        &mut render::MemoryStateLabels::ambient(),
     )
 }
 
@@ -386,7 +428,7 @@ pub(crate) fn render_terminal_message_labeled(
     summary: &str,
     diagnostic: &ProofFailureDiagnostic,
     search_failures: &[ProofSearchFailure],
-    labels: &mut render::SnapshotLabels,
+    labels: &mut render::MemoryStateLabels,
 ) -> String {
     render_diagnostic_labeled(
         Some(summary),
@@ -401,7 +443,7 @@ pub(crate) fn render_terminal_message_labeled(
 pub(crate) fn render_trace_context_labeled(
     diagnostic: &ProofFailureDiagnostic,
     search_failures: &[ProofSearchFailure],
-    labels: &mut render::SnapshotLabels,
+    labels: &mut render::MemoryStateLabels,
 ) -> String {
     render_trace_context_with_requirement(diagnostic, search_failures, None, None, labels)
 }
@@ -413,27 +455,34 @@ pub(crate) fn render_trace_context_with_requirement(
     diagnostic: &ProofFailureDiagnostic,
     search_failures: &[ProofSearchFailure],
     requirement: Option<&Proposition>,
-    resource: Option<&crate::kernel::CResourceFact>,
-    labels: &mut render::SnapshotLabels,
+    resource: Option<&crate::kernel::ResourceFact>,
+    labels: &mut render::MemoryStateLabels,
 ) -> String {
     let _typed = crate::surface::proof_diagnostics::render::TypedNotationScope::enter();
-    render_diagnostic_labeled(
-        None,
-        diagnostic,
-        search_failures,
-        RequiredGoal {
-            requirement,
-            resource,
-        },
-        labels,
-    )
+    // Only explicit trace rendering pays for collision detection. The first
+    // bounded rendering collects exactly the footprints displayed below; a
+    // collision triggers one rerender so both earlier and later occurrences
+    // receive the same report-local labels. No proof operation is rerun.
+    labels.begin_range_collision_detection();
+    let required = RequiredGoal {
+        requirement,
+        resource,
+    };
+    let first = render_diagnostic_labeled(None, diagnostic, search_failures, required, labels);
+    let report = if labels.finish_range_collision_detection() {
+        render_diagnostic_labeled(None, diagnostic, search_failures, required, labels)
+    } else {
+        first
+    };
+    labels.end_range_collision_detection();
+    report
 }
 
 /// What a refused C operation needed, when it is the report's goal.
 #[derive(Clone, Copy, Default)]
 struct RequiredGoal<'a> {
     requirement: Option<&'a Proposition>,
-    resource: Option<&'a crate::kernel::CResourceFact>,
+    resource: Option<&'a crate::kernel::ResourceFact>,
 }
 
 fn render_diagnostic_labeled(
@@ -441,7 +490,7 @@ fn render_diagnostic_labeled(
     diagnostic: &ProofFailureDiagnostic,
     search_failures: &[ProofSearchFailure],
     required: RequiredGoal<'_>,
-    labels: &mut render::SnapshotLabels,
+    labels: &mut render::MemoryStateLabels,
 ) -> String {
     if let Some(state) = &diagnostic.state {
         state.register_names(labels);
@@ -450,10 +499,10 @@ fn render_diagnostic_labeled(
     // deliberately bounded and rendered only at this terminal boundary.
     let mut rendered = summary.unwrap_or_default().to_owned();
     if summary.is_none() {
-        rendered.push_str("failed check:\n  ");
+        rendered.push_str("proof refusal:\n  ");
         rendered.push_str(&diagnostic.reason);
         rendered.push_str("\n  stage: ");
-        rendered.push_str(&diagnostic.origin.stage);
+        rendered.push_str(diagnostic.origin.stage.label());
         rendered.push_str("\n  location: ");
         rendered.push_str(&diagnostic.origin.location);
     }
@@ -471,7 +520,7 @@ fn render_diagnostic_labeled(
     {
         let resources = state.resources();
         rendered.push_str(&format!(
-            "\n  resources at the failed check (showing {} of {}):",
+            "\n  resources in scope (showing {} of {}):",
             resources.len().min(12),
             resources.len()
         ));
@@ -485,12 +534,12 @@ fn render_diagnostic_labeled(
     }
     if summary.is_some() {
         rendered.push_str("\n  stage: ");
-        rendered.push_str(&diagnostic.origin.stage);
+        rendered.push_str(diagnostic.origin.stage.label());
         rendered.push_str("\n  location: ");
         rendered.push_str(&diagnostic.origin.location);
     }
     // One label map for the whole report. Rendering the goal and each premise
-    // with a map of its own made `snapshot#1` mean a different memory on every
+    // with a map of its own made `state#1` mean a different memory on every
     // line, so a premise that reads exactly like the goal could be about
     // another state entirely — which is the one thing a reader compares these
     // lines to decide.
@@ -509,9 +558,9 @@ fn render_diagnostic_labeled(
         .is_some_and(|state| requirement_is_goal(state.as_ref()));
     if requirement_is_goal {
         // Printed with the requirement above.
-    } else if let Some(goal) = diagnostic.kernel_goal() {
+    } else if let Some(goal) = diagnostic.render_goal(labels) {
         rendered.push_str("\n  goal: ");
-        rendered.push_str(&render::render_proposition_labeled(goal, labels));
+        rendered.push_str(&goal);
         if let Some(history) = diagnostic
             .state
             .as_ref()
@@ -542,7 +591,7 @@ fn render_diagnostic_labeled(
         let heading = if summary.is_some() {
             "recent premises"
         } else {
-            "available premises at the failed check"
+            "premises in scope"
         };
         rendered.push_str(&format!(
             "\n  {heading} (showing {} of {}):",
@@ -564,7 +613,7 @@ fn render_diagnostic_labeled(
         rendered.push_str("\n    … <additional premises omitted>");
     }
     if let Some(checks) = &diagnostic.checks
-        && (summary.is_none() || !checks.reads.is_empty() || !checks.walks.is_empty())
+        && (summary.is_none() || !checks.reads.is_empty())
     {
         rendered.push_str("\n  ");
         rendered.push_str(&render_check_observations(
@@ -610,6 +659,9 @@ fn render_diagnostic_labeled(
     if summary.is_some() && !crate::surface::proof_trace::enabled_for(&diagnostic.claim_label) {
         rendered.push_str(&labels.trace_legend());
     }
+    if summary.is_none() {
+        rendered.push_str(&labels.range_collision_legend());
+    }
     const MAX_REPORT_BYTES: usize = 64 * 1024;
     if rendered.len() > MAX_REPORT_BYTES {
         let mut end = MAX_REPORT_BYTES.saturating_sub("\n… <proof diagnostic truncated>".len());
@@ -633,7 +685,7 @@ fn render_diagnostic_labeled(
 }
 
 pub(crate) fn render_search_failures(summary: &str, failures: &[ProofSearchFailure]) -> String {
-    let mut labels = render::SnapshotLabels::default();
+    let mut labels = render::MemoryStateLabels::default();
     if let Some(state) = failures
         .iter()
         .find_map(|failure| failure.diagnostic.as_ref()?.state.as_ref())
@@ -664,10 +716,10 @@ pub(crate) fn render_search_failures(summary: &str, failures: &[ProofSearchFailu
         if let Some(goal) = failure
             .diagnostic
             .as_ref()
-            .and_then(|diagnostic| diagnostic.kernel_goal())
+            .and_then(|diagnostic| diagnostic.render_goal(&mut labels))
         {
             rendered.push_str("; goal: ");
-            rendered.push_str(&render::render_proposition_labeled(goal, &mut labels));
+            rendered.push_str(&goal);
         }
     }
     if failures.len() > 8 {
@@ -711,8 +763,8 @@ mod tests {
     }
 
     #[test]
-    fn rejected_read_prerequisite_uses_the_shared_snapshot_legend() {
-        use crate::kernel::{CMemory, CType, Pointer, Variable};
+    fn rejected_read_prerequisite_uses_the_shared_state_legend() {
+        use crate::kernel::{Address, ProgramType, SymbolicMemory, Variable};
         struct Rejected(Proposition);
         impl ProofDiagnosticState for Rejected {
             fn failed_requirement(&self) -> Option<(&str, &Proposition)> {
@@ -728,12 +780,14 @@ mod tests {
                 0
             }
         }
-        let state = Rejected(Proposition::CMemoryReadDefined {
-            memory: CMemory::new(),
-            pointer: Pointer::symbolic(Variable(987_001)),
-            value_type: CType::Int32,
+        let state = Rejected(Proposition::MemoryReadDefined {
+            point: Default::default(),
+            at: None,
+            memory: SymbolicMemory::new(),
+            pointer: Address::symbolic(Variable(987_001)),
+            value_type: ProgramType::Int32,
         });
-        let mut labels = render::SnapshotLabels::default();
+        let mut labels = render::MemoryStateLabels::default();
         let report = render_failed_requirement(&state, &mut labels);
         assert!(report.contains("unproved prerequisite"), "{report}");
         assert!(
@@ -749,9 +803,9 @@ mod tests {
     }
 
     #[test]
-    fn rejected_resource_fact_uses_one_printer_and_snapshot_legend() {
+    fn rejected_resource_fact_uses_one_printer_and_state_legend() {
         let _typed = render::TypedNotationScope::enter();
-        use crate::kernel::{CMemory, CType, Pointer, Variable};
+        use crate::kernel::{Address, ProgramType, SymbolicMemory, Variable};
         struct Rejected(crate::kernel::proof::RejectedResourceRewriteFact);
         impl ProofDiagnosticState for Rejected {
             fn rejected_resource_fact(
@@ -769,18 +823,20 @@ mod tests {
                 0
             }
         }
-        let read = |memory| Proposition::CMemoryReadDefined {
+        let read = |memory| Proposition::MemoryReadDefined {
+            point: Default::default(),
+            at: None,
             memory,
-            pointer: Pointer::symbolic(Variable(987_002)),
-            value_type: CType::Int32,
+            pointer: Address::symbolic(Variable(987_002)),
+            value_type: ProgramType::Int32,
         };
-        let rejected = read(CMemory::new());
-        let allowed = read(CMemory::new().with_block("changed", 4));
+        let rejected = read(SymbolicMemory::new());
+        let allowed = read(SymbolicMemory::new().with_block("changed", 4));
         let state = Rejected(crate::kernel::proof::RejectedResourceRewriteFact {
             rejected: rejected.clone(),
             allowed: vec![allowed.clone(); 13].into(),
         });
-        let mut labels = render::SnapshotLabels::default();
+        let mut labels = render::MemoryStateLabels::default();
         let report = render_failed_requirement(&state, &mut labels);
         assert!(
             report.starts_with(&format!(
@@ -794,13 +850,13 @@ mod tests {
             "{report}"
         );
         assert!(
-            report.contains("snapshot#1") && report.contains("snapshot#2"),
+            report.contains("state#1") && report.contains("state#2"),
             "{report}"
         );
         assert!(report.contains("1 more allowed fact"), "{report}");
         let legend = labels.trace_legend();
         assert!(
-            legend.contains("snapshot#1 =") && legend.contains("snapshot#2 ="),
+            legend.contains("state#1 =") && legend.contains("state#2 ="),
             "{legend}"
         );
     }
@@ -808,13 +864,17 @@ mod tests {
     #[test]
     fn rendering_is_the_boundary_that_visits_retained_context() {
         let state = Arc::new(CountingState {
-            goal: Proposition::ConditionIs(crate::kernel::ConditionTerm::Constant(true), true),
+            goal: Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::constant(true),
+                true,
+            ),
             calls: AtomicUsize::new(0),
         });
         let diagnostic = ProofFailureDiagnostic {
+            failing_path: None,
             checks: None,
             origin: ProofDiagnosticOrigin {
-                stage: "proof step".into(),
+                stage: crate::surface::proof_diagnostics::ProofDiagnosticStage::CheckedStep,
                 location: "source tactic 4".into(),
                 source_tactic_path: None,
             },
@@ -831,14 +891,12 @@ mod tests {
 
     #[test]
     fn trace_context_retains_a_refined_integer_goal_without_a_source_spelling() {
-        use crate::kernel::{
-            Bitvector32Term, ConditionTerm, IntegerTerm, MachineIntegerType, Variable,
-        };
-        let goal = Proposition::ConditionIs(
-            ConditionTerm::integer_equal(
+        use crate::kernel::{IntegerTerm, MachineIntegerType, OldMachineTerm, Variable};
+        let goal = Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::Equal.condition(
                 IntegerTerm::from_machine(
                     MachineIntegerType::Int32,
-                    Bitvector32Term::Variable(Variable(981_701)),
+                    OldMachineTerm::var(Variable(981_701)),
                 )
                 .unwrap(),
                 IntegerTerm::constant_i64(7),
@@ -850,13 +908,14 @@ mod tests {
             calls: AtomicUsize::new(0),
         });
         let diagnostic = ProofFailureDiagnostic {
+            failing_path: None,
             checks: None,
             origin: ProofDiagnosticOrigin {
-                stage: "proof step".into(),
+                stage: crate::surface::proof_diagnostics::ProofDiagnosticStage::CheckedStep,
                 location: "source tactic 4".into(),
                 source_tactic_path: None,
             },
-            claim_label: "word.contract".into(),
+            claim_label: "word".into(),
             reason: "reason".into(),
             state: Some(state),
         };
@@ -864,7 +923,7 @@ mod tests {
             let report = render_trace_context_labeled(
                 &diagnostic,
                 &[],
-                &mut render::SnapshotLabels::default(),
+                &mut render::MemoryStateLabels::default(),
             );
             assert!(report.contains("machine-integer<Int32>"), "{report}");
             assert_eq!(
@@ -880,10 +939,7 @@ mod tests {
                 1,
                 "{report}"
             );
-            assert!(
-                report.contains("available premises at the failed check"),
-                "{report}"
-            );
+            assert!(report.contains("premises in scope"), "{report}");
             assert!(report.len() < 2048, "{report}");
         });
     }
@@ -891,13 +947,17 @@ mod tests {
     #[test]
     fn click_error_lazily_caches_and_preserves_structured_context() {
         let state = Arc::new(CountingState {
-            goal: Proposition::ConditionIs(crate::kernel::ConditionTerm::Constant(true), true),
+            goal: Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::constant(true),
+                true,
+            ),
             calls: AtomicUsize::new(0),
         });
         let diagnostic = ProofFailureDiagnostic {
+            failing_path: None,
             checks: None,
             origin: ProofDiagnosticOrigin {
-                stage: "step".into(),
+                stage: crate::surface::proof_diagnostics::ProofDiagnosticStage::Other("step"),
                 location: "source tactic 44".into(),
                 source_tactic_path: None,
             },
@@ -917,8 +977,8 @@ mod tests {
     }
 
     #[test]
-    fn reported_trace_uses_the_goals_snapshot_labels() {
-        use crate::kernel::{Bitvector32Term, CMemory, Pointer, PointerBlock, PointerOffsetTerm};
+    fn reported_trace_uses_the_goals_state_labels() {
+        use crate::kernel::{Address, AddressBase, AddressOffset, OldMachineTerm, SymbolicMemory};
 
         struct TracedState(Proposition);
         impl ProofDiagnosticState for TracedState {
@@ -933,8 +993,8 @@ mod tests {
             }
             fn proof_trace(
                 &self,
-                claim: &str,
-                labels: &mut render::SnapshotLabels,
+                claim: &crate::surface::ClaimId,
+                labels: &mut render::MemoryStateLabels,
                 tactic_location: &dyn Fn(
                     &[usize],
                 )
@@ -942,6 +1002,7 @@ mod tests {
                 branch_arm: &dyn Fn(&[usize], &crate::source::SourcePosition) -> Option<usize>,
                 have_body_contains: &dyn Fn(&[usize], &crate::source::SourcePosition) -> bool,
                 target: Option<&crate::source::SourcePosition>,
+                failing_path: Option<usize>,
             ) -> Option<String> {
                 crate::surface::proof_trace::render(
                     claim,
@@ -954,20 +1015,19 @@ mod tests {
                     branch_arm,
                     have_body_contains,
                     target,
+                    failing_path,
                 )
             }
         }
-        let at = |memory| Proposition::CMemoryLoadable {
+        let at = |memory| Proposition::MemoryLoadable {
+            point: Default::default(),
             memory,
-            base: Pointer {
-                block: PointerBlock::ExternalArgument,
-                offset: PointerOffsetTerm::Constant(0),
-            },
-            bytes: Bitvector32Term::Constant(1),
+            base: Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0)),
+            bytes: (OldMachineTerm::constant(1)).into(),
             wide: false,
         };
         crate::surface::with_proof_trace("f", || {
-            let memory = CMemory::new().with_block("shared", 1);
+            let memory = SymbolicMemory::new().with_block("shared", 1);
             crate::surface::proof_trace::record(
                 1,
                 crate::surface::proof_trace::TraceStep {
@@ -985,28 +1045,26 @@ mod tests {
                     transport: None,
                     resources: Vec::new(),
                     more_resources: 0,
+                    origin: None,
+                    chosen: None,
+                    forgotten_cells: Vec::new(),
                 },
             );
             let diagnostic = ProofFailureDiagnostic {
+                failing_path: None,
                 checks: None,
                 origin: ProofDiagnosticOrigin {
-                    stage: "proof step".into(),
+                    stage: crate::surface::proof_diagnostics::ProofDiagnosticStage::CheckedStep,
                     location: "source tactic 1".into(),
                     source_tactic_path: None,
                 },
-                claim_label: "f.contract".into(),
+                claim_label: "f".into(),
                 reason: "failed".into(),
                 state: Some(Arc::new(TracedState(at(memory)))),
             };
             let report = crate::surface::ClickError::with_diagnostic("failed", diagnostic).report();
-            assert!(
-                report.contains("goal: viewable(memory=snapshot#1"),
-                "{report}"
-            );
-            assert!(
-                report.contains("adds: viewable(memory=snapshot#1"),
-                "{report}"
-            );
+            assert!(report.contains("goal: viewable(memory=state#1"), "{report}");
+            assert!(report.contains("adds: viewable(memory=state#1"), "{report}");
         });
     }
 
@@ -1030,13 +1088,17 @@ mod tests {
     #[test]
     fn terminal_search_report_renders_unclosed_goal_lazily() {
         let state = Arc::new(CountingState {
-            goal: Proposition::ConditionIs(crate::kernel::ConditionTerm::Constant(true), true),
+            goal: Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::constant(true),
+                true,
+            ),
             calls: AtomicUsize::new(0),
         });
         let diagnostic = Arc::new(ProofFailureDiagnostic {
+            failing_path: None,
             checks: None,
             origin: ProofDiagnosticOrigin {
-                stage: "proof step".into(),
+                stage: crate::surface::proof_diagnostics::ProofDiagnosticStage::CheckedStep,
                 location: "loop closure".into(),
                 source_tactic_path: None,
             },
@@ -1047,9 +1109,10 @@ mod tests {
         let report = render_terminal_message(
             "closure failed",
             &ProofFailureDiagnostic {
+                failing_path: None,
                 checks: None,
                 origin: ProofDiagnosticOrigin {
-                    stage: "proof step".into(),
+                    stage: crate::surface::proof_diagnostics::ProofDiagnosticStage::CheckedStep,
                     location: "loop closure".into(),
                     source_tactic_path: None,
                 },
@@ -1069,10 +1132,16 @@ mod tests {
         assert!(report.contains("goal: true"));
     }
     fn unspelled_test_fact(variable: crate::kernel::Variable) -> Proposition {
-        Proposition::ConditionIs(
-            crate::kernel::ConditionTerm::Bitvector32Equal(
-                Box::new(crate::kernel::Bitvector32Term::Variable(variable)),
-                Box::new(crate::kernel::Bitvector32Term::Constant(0)),
+        use crate::kernel::{
+            CompareRelation, MachineIntegerType, MachineOperandView, OldMachineTerm,
+            StoredConditionTerm,
+        };
+        Proposition::condition_is(
+            StoredConditionTerm::written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [&OldMachineTerm::var(variable), &OldMachineTerm::constant(0)]
+                    .map(MachineOperandView::Old),
             ),
             true,
         )
@@ -1080,7 +1149,7 @@ mod tests {
 
     fn unspelled_test_failure(premises: &[Proposition]) -> ProofSearchFailure {
         ProofSearchFailure {
-            strategy: "simp premise spelling".into(),
+            strategy: "solve premise raising".into(),
             reason: "selected premises were omitted: ".into(),
             kind: "NotApplicable".into(),
             diagnostic: None,
@@ -1094,7 +1163,7 @@ mod tests {
     fn unspelled_premises_use_terminal_names_and_keep_the_reason_bound() {
         let variable = crate::kernel::Variable(786_900);
         let mut failure = unspelled_test_failure(&[unspelled_test_fact(variable)]);
-        let mut labels = render::SnapshotLabels::default();
+        let mut labels = render::MemoryStateLabels::default();
         labels.source_name(variable, "prefix_total".into());
         let reason = render_search_reason(&failure, &mut labels);
         assert!(reason.contains("prefix_total"), "{reason}");
@@ -1107,16 +1176,21 @@ mod tests {
 
     #[test]
     fn unspelled_premises_keep_entry_names_after_the_session_unwinds() {
-        use crate::kernel::{Bitvector32Term, CExpression, CMemory, CValue, Variable};
-        use crate::languages::c::syntax::{C0Parameter, C0Type};
+        use crate::kernel::{OldMachineTerm, ProgramExpression, Variable};
+        use crate::languages::interface::{ImportedParameter, InterfaceType};
+
         let variable = Variable(786_901);
-        let parameters = [C0Parameter::new(C0Type::Int32, "input".into(), None)];
-        let arguments = [CExpression::Value(CValue::Int32(
-            Bitvector32Term::Variable(variable),
+        let parameters = [ImportedParameter::new(
+            InterfaceType::Int32,
+            "input".into(),
+            None,
+        )];
+        let arguments = [ProgramExpression::value(crate::kernel::int32(
+            OldMachineTerm::var(variable),
         ))];
         render::enter_ambient_naming(
             crate::surface::ParameterBinding::new(&parameters, &arguments),
-            &CMemory::new(),
+            &crate::kernel::ExecutionState::new(),
         );
         let failure = unspelled_test_failure(&[unspelled_test_fact(variable)]);
         render::clear_ambient_naming();
@@ -1124,8 +1198,12 @@ mod tests {
         assert!(report.contains("input"), "{report}");
         assert!(!report.contains("<unnamed"), "{report}");
 
-        let preferred = [C0Parameter::new(C0Type::Int32, "loop_value".into(), None)];
-        let mut labels = render::SnapshotLabels::naming(crate::surface::ParameterBinding::new(
+        let preferred = [ImportedParameter::new(
+            InterfaceType::Int32,
+            "loop_value".into(),
+            None,
+        )];
+        let mut labels = render::MemoryStateLabels::naming(crate::surface::ParameterBinding::new(
             &preferred, &arguments,
         ));
         let reason = render_search_reason(&failure, &mut labels);

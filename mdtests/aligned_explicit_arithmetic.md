@@ -1,7 +1,7 @@
-# Alignment closes by an explicit `rules` arithmetic certificate
+# Alignment closes by `deduce` its selected premises
 
-The explicit typed certificate names the base fact and checks the alignment
-directly, with no search.
+Arithmetic search expands to ordinary proof steps, with the selected premises
+stated explicitly in `deduce(...)`.
 
 ```c filename=aligned_explicit_arithmetic.c
 int32 aligned_explicit_arithmetic(uint8* p) {
@@ -16,15 +16,11 @@ int32 aligned_explicit_arithmetic(uint8* p) {
     requires aligned(p, 16);
     ensures aligned(p + 24, 8);
 } by {
-    execute();
+    step_until(function.exit);
     have aligned(p + 24, 8) by {
-        arithmetic_certificate rules {
-            premise 0: aligned(p, 16) => aligned(p, 16);
-            pointer_alignment premise 0 => aligned(p + 24, 8);
-            conclusion 0;
-        }
+        deduce(aligned(p, 16));
     }
-    simp();
+    close();
 }
 ```
 

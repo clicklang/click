@@ -3,8 +3,8 @@
 A consumed model selects the index used by the success outcome. The C body
 writes through the ordinary scalar parameter, while the outcome postcondition
 and a checked outcome-local memory proposition use a pure helper over the
-entry resource. At the return outcome the helper equals that scalar only on
-one checked lowering path.
+entry resource. At the return outcome the proof rewrites the helper to that scalar on the
+success arm; lowering itself retains the symbolic index.
 
 ```c filename=early_return_indexed_postcondition_path_selection.c
 int32 write_selected(int32 cells[], int32 index, int32 enabled) {
@@ -82,58 +82,63 @@ int32 write_selected(int32 cells[], int32 index, int32 enabled) {
     match before.shape {
         WriteShape::Skip => {
             unfold(before);
-            execute();
+            step_until(function.exit);
             let after = fold(write_result(cells), {
                 model: WriteOutcome::Skipped
             });
-            have result == 0 by normalize();
-            have result == 0 or result == 1 by assumption();
-            have after.model == WriteOutcome::Skipped by assumption();
+            have result == 0 by close();
+            have result == 0 or result == 1 by close();
+            have after.model == WriteOutcome::Skipped by close();
             have not (enabled == 1) by {
-                rewrite(enabled == 0);
-                normalize();
+                rewrite(enabled, 0);
+                close();
             }
             have selected_index(old(before.shape)) == index by {
-                rewrite(old(before.shape) == WriteShape::Skip);
-                unfold(selected_index(WriteShape::Skip));
-                rewrite(index == 0);
-                normalize();
+                rewrite(old(before.shape), WriteShape::Skip);
+                reveal(selected_index(WriteShape::Skip));
+                rewrite(index, 0);
+                close();
             }
             have enabled == 0 implies after.model == WriteOutcome::Skipped by {
-                intro();
-                assumption();
+                intro() {
+                    close();
+                }
             }
             have enabled == 1 implies after.model == WriteOutcome::Written(
                 selected_index(old(before.shape))
             ) by {
-                intro();
-                contradiction(enabled == 1);
+                intro() {
+                    close();
+                }
             }
             have enabled == 1 implies
                 result == cells[selected_index(old(before.shape))] by {
-                intro();
-                contradiction(enabled == 1);
+                intro() {
+                    close();
+                }
             }
-            simp();
+            close();
         },
         WriteShape::At(position) => {
             unfold(before);
-            execute();
+            step_until(function.exit);
             let after = fold(write_result(cells), {
                 model: WriteOutcome::Written(index)
             });
             have selected_index(old(before.shape)) == index by {
-                rewrite(old(before.shape) == WriteShape::At(position));
-                unfold(selected_index(WriteShape::At(position)));
-                rewrite(index == position);
-                normalize();
+                rewrite(old(before.shape), WriteShape::At(position));
+                reveal(selected_index(WriteShape::At(position)));
+                rewrite(index, position);
+                close();
             }
             have enabled == 1 implies
                 result == cells[selected_index(old(before.shape))] by {
-                intro();
-                normalize();
+                intro() {
+                    rewrite(selected_index(old(before.shape)), index);
+                    close();
+                }
             }
-            simp();
+            close();
         },
     }
 }

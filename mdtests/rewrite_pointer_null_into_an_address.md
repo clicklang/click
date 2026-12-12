@@ -1,7 +1,7 @@
 # `rewrite` by a null pointer equality reaches an address
 
-A pointer converted to an integer, `(uint64)p`, keeps the pointer inside an
-address term. Once a proof has `p == 0`, `rewrite(p == 0)` substitutes null for
+A pointer converted to an integer, `p as uint64`, keeps the pointer inside an
+address term. Once a proof has `p == 0`, `rewrite(p, 0)` substitutes null for
 `p` there as it does in any pointer position, including in a 64-bit
 comparison, and null's address is the integer zero, exactly as evaluating the
 C cast yields it. The Linux insert fixup needs this when a context frame's
@@ -45,13 +45,18 @@ theorem frame_null_is_null(up: struct cell*) {
 
     ensures up == 0 by {
         if up == 0 {
-            assumption();
+            close();
         } else {
-            have frame_null(Frame::Above(up)) != 1 by {
-                unfold(frame_null(Frame::Above(up)));
-                normalize() using { not(up == 0); };
+            have frame_null(Frame::Above(up)) == 0 by {
+                reveal(frame_null(Frame::Above(up)));
+                rewrite(frame_null(Frame::Above(up)), if up == 0 { 1 } else { 0 });
+                close();
             }
-            contradiction(frame_null(Frame::Above(up)) == 1);
+            have frame_null(Frame::Above(up)) != 1 by {
+                rewrite(frame_null(Frame::Above(up)), 0);
+                close();
+            }
+            close();
         }
     }
 }
@@ -63,21 +68,19 @@ void keep(struct cell* c) {
     match f.model {
         Frame::Above(up) => {
             have frame_null(Frame::Above(up)) == 1 by {
-                rewrite(Frame::Above(up) == f.model);
-                assumption();
+                rewrite(Frame::Above(up), f.model);
+                close();
             }
             have up == 0 by {
-                apply(frame_null_is_null(up)) using {
-                    frame_null(Frame::Above(up)) == 1;
-                };
-                assumption();
+                apply(frame_null_is_null(up));
+                close();
             }
             have address(up) + 1 == 1 by {
-                rewrite(up == 0);
-                normalize();
+                rewrite(up, 0);
+                close();
             }
-            execute();
-            simp();
+            step_until(function.exit);
+            close();
         },
     }
 }

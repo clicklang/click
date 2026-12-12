@@ -1,149 +1,63 @@
 use super::*;
-use crate::surface::planning::proposition_search::PropositionSearch;
-
-/// Checks that a returning path wrote no caller-visible memory.
-///
-/// A contract that owns no memory has an empty write footprint: ownership,
-/// not an effect clause, is what permits a store. This is the ownership-side
-/// check that a contract with nothing owned really left every caller-visible
-/// cell alone.
-pub(in crate::surface) fn prove_empty_write_footprint(
-    claim_label: &str,
-    path_index: usize,
-    execution_pure_facts: &(impl crate::kernel::ExecutionFactSource + ?Sized),
-    available_pure_facts: &PureFactList,
-    parameter_binding: ParameterBinding<'_>,
-    pre_state: &CState,
-    outcome: &CFunctionOutcome,
-) -> Result<(), ClickError> {
-    let CFunctionOutcome::Return { .. } = outcome else {
-        return Err(ClickError::new(format!(
-            "`{claim_label}` failed on path {path_index}: {}",
-            describe_function_outcome(outcome, parameter_binding)
-        )));
-    };
-    let mut effect_facts = execution_pure_facts.persistent_facts();
-    effect_facts.extend(
-        available_pure_facts
-            .iter()
-            .filter(|proposition| {
-                matches!(
-                    proposition,
-                    Proposition::CMemoryMutatesOnly { .. }
-                        | Proposition::CMemoryEffectSummary { .. }
-                        | Proposition::CHeapAllocationFreed { .. }
-                )
-            })
-            .cloned()
-            .map(ExecutionPureFact::new),
-    );
-    // Built only when a write could reach preexisting storage: a path that
-    // writes only its own automatic, havoc, or fresh storage asks nothing of
-    // its facts.
-    let assumptions = std::cell::OnceCell::new();
-    let assumptions = || assumptions.get_or_init(|| available_pure_facts.context());
-    let mut writes = memory_effect_write_pointers(&effect_facts);
-    writes.retain(|pointer| is_preexisting_write_pointer(pointer, pre_state, &assumptions));
-    if let Some(pointer) = writes.first() {
-        return Err(ClickError::new(format!(
-            "`{claim_label}` failed on path {path_index}: write to `{}` is outside the mutable footprint\n  execution pure facts: {}",
-            describe_pointer(pointer, parameter_binding),
-            describe_execution_pure_facts(execution_pure_facts)
-        )));
-    }
-    let summary_range = effect_facts
-        .iter()
-        .filter_map(|fact| match fact.proposition() {
-            Proposition::CMemoryEffectSummary {
-                before,
-                mutable_ranges,
-                ..
-            } => Some(mutable_ranges.iter().map(move |range| (before, range))),
-            _ => None,
-        })
-        .flatten()
-        .filter(|(before, range)| {
-            is_preexisting_write_pointer(range.base(), pre_state, &assumptions)
-                && (!crate::kernel::c_memory_holds_live_heap_allocation_at(
-                    before,
-                    range.base(),
-                    assumptions(),
-                ) || crate::kernel::c_memory_holds_live_heap_allocation_at(
-                    pre_state.memory(),
-                    range.base(),
-                    assumptions(),
-                ))
-        })
-        .map(|(_, range)| range)
-        .next();
-    if let Some(range) = summary_range {
-        return Err(ClickError::new(format!(
-            "`{claim_label}` failed on path {path_index}: write range `{}` is outside the mutable footprint\n  execution pure facts: {}",
-            describe_memory_range(range, parameter_binding),
-            describe_execution_pure_facts(execution_pure_facts)
-        )));
-    }
-    Ok(())
-}
-
-fn is_preexisting_write_pointer<'a>(
-    pointer: &Pointer,
-    pre_state: &CState,
-    assumptions: &impl Fn() -> &'a PureFactContext,
-) -> bool {
-    if pointer.block.is_local_block() || pointer.block.is_havoc_block() {
-        return false;
-    }
-    if !matches!(
-        pointer.block,
-        PointerBlock::Heap(_) | PointerBlock::Symbolic(_)
-    ) {
-        return true;
-    }
-    let memory = pre_state.memory();
-    // Only a named block or a live allocation of the pre-state can be
-    // preexisting storage below; without one, no equality the facts state
-    // can lead to it, and the facts need not be consulted.
-    if !memory.has_nonlocal_storage() {
-        return false;
-    }
-    let assumptions = assumptions();
-    if memory.is_live_heap_address(pointer, assumptions) {
-        return true;
-    }
-    // A symbolic spelling may be exactly equal to a preexisting global or
-    // other named object. Follow only the equality component of this pointer,
-    // using the fact index rather than scanning unrelated path facts or blocks.
-    let mut seen = BTreeSet::new();
-    let mut pending = vec![pointer.clone()];
-    while let Some(candidate) = pending.pop() {
-        if !seen.insert(candidate.clone()) {
-            continue;
-        }
-        if !candidate.block.is_local_block()
-            && !candidate.block.is_havoc_block()
-            && (memory.has_block(&candidate.block)
-                || memory.is_live_heap_address(&candidate, assumptions))
-        {
-            return true;
-        }
-        pending.extend(assumptions.exact_pointer_aliases(&candidate).cloned());
-    }
-    false
-}
+use crate::kernel::binary_term;
+use crate::kernel::{OffsetTree as _, OffsetView};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::surface) struct EvaluatedContractSegment {
     pub(in crate::surface) source: ContractSegment,
-    pub(in crate::surface) base: Pointer,
-    pub(in crate::surface) start: Bitvector32Term,
-    pub(in crate::surface) end: Bitvector32Term,
-    pub(in crate::surface) element_width: u32,
+    pub(in crate::surface) range: MemoryRange,
+}
+
+impl EvaluatedContractSegment {
+    /// The materialized cell-run seed reads literal element bounds. A signed
+    /// bound is read as signed: a negative one names elements before the
+    /// base, which the seed does not materialize, so the segment takes the
+    /// symbolic path. The end may be either 32-bit literal spelling.
+    pub(in crate::surface) fn written_seed_bounds(&self) -> Option<(u32, u32)> {
+        let (start, end) = self.range.retained_bounds();
+        let (crate::kernel::MachineIntegerType::Int32, start) = start
+            .operand_view()
+            .written_input_view()
+            .written_literal_bits()?
+        else {
+            return None;
+        };
+        let start = u32::try_from(start as u32 as i32).ok()?;
+        let end = match end
+            .operand_view()
+            .written_input_view()
+            .written_literal_bits()?
+        {
+            (crate::kernel::MachineIntegerType::Int32, bits) => {
+                u32::try_from(bits as u32 as i32).ok()?
+            }
+            (crate::kernel::MachineIntegerType::UInt32, bits) => bits as u32,
+            _ => return None,
+        };
+        Some((start, end))
+    }
+
+    pub(in crate::surface) fn written_start_pointer(&self) -> Address {
+        let start = self
+            .range
+            .retained_bounds()
+            .0
+            .operand_view()
+            .written_input_view();
+        if start.written_word32() == Some(0) {
+            return self.range.base().clone();
+        }
+        offset_pointer_by_elements(
+            self.range.base().clone(),
+            start.written_predicate_operand().into_owned(),
+            self.range.element_width(),
+        )
+    }
 }
 
 pub(in crate::surface) fn evaluate_requirement_segment(
     parameter_binding: ParameterBinding<'_>,
-    entry_state: &CState,
+    entry_state: &ExecutionState,
     segment: &ContractSegment,
 ) -> Result<EvaluatedContractSegment, String> {
     if segment.state != ContractSegmentState::Current {
@@ -158,28 +72,61 @@ pub(in crate::surface) fn evaluate_requirement_segment(
         &crate::surface::lowering::contract_segment_referenced_names(segment),
     )
     .map_err(|error| error.message)?;
-    let array_refs =
-        array_refs_for_values(parameter_binding, &parameter_values, entry_state.memory());
+    let array_refs = array_refs_for_values(
+        parameter_binding,
+        &parameter_values,
+        &entry_state.program_point(),
+    );
     evaluate_segment_bounds(
         segment,
         &PureFactContext::new(),
-        ContractEnvironment::new(&parameter_values, &array_refs),
+        ContractEnvironment::new(&parameter_values, &array_refs).with_parameters(parameter_binding),
         entry_state,
-        contract_segment_element_width(parameter_binding.parameters, segment),
+        segment_cell_width(segment).map_err(|error| error.message)?,
     )
+}
+
+/// A requirement segment's base pointer alone, for a segment whose bounds
+/// need not be `int32`.
+pub(in crate::surface) fn evaluate_requirement_segment_base(
+    parameter_binding: ParameterBinding<'_>,
+    entry_state: &ExecutionState,
+    segment: &ContractSegment,
+) -> Result<Address, String> {
+    let parameter_values = parameter_values_named(
+        parameter_binding,
+        &crate::surface::lowering::contract_segment_referenced_names(segment),
+    )
+    .map_err(|error| error.message)?;
+    let array_refs = array_refs_for_values(
+        parameter_binding,
+        &parameter_values,
+        &entry_state.program_point(),
+    );
+    let value = crate::surface::proof::evaluate_program_expression_through_kernel(
+        &segment.base,
+        &PureFactContext::new(),
+        ContractEnvironment::new(&parameter_values, &array_refs).with_parameters(parameter_binding),
+        entry_state,
+        None,
+    )?;
+    let Some(base) = value.pointer() else {
+        return Err("segment base did not evaluate to a pointer".to_string());
+    };
+    Ok(base.address().clone())
 }
 
 /// A segment's base, start, and end, each evaluated by the kernel at
 /// `state` as the C fragment it is.
-fn evaluate_segment_bounds(
+pub(in crate::surface) fn evaluate_segment_bounds(
     segment: &ContractSegment,
     assumptions: &PureFactContext,
     contract_environment: ContractEnvironment<'_>,
-    state: &CState,
+    state: &ExecutionState,
     element_width: u32,
 ) -> Result<EvaluatedContractSegment, String> {
-    let evaluate = |expression: &CExpression| {
-        crate::surface::proof::evaluate_c_fragment_through_kernel(
+    let evaluate = |expression: &ProgramExpression| {
+        crate::surface::proof::evaluate_program_expression_through_kernel(
             expression,
             assumptions,
             contract_environment,
@@ -187,83 +134,108 @@ fn evaluate_segment_bounds(
             None,
         )
     };
-    let CValue::Pointer(base) = evaluate(&segment.base)? else {
+    let value = evaluate(&segment.base)?;
+    let Some(base) = value.pointer() else {
         return Err("segment base did not evaluate to a pointer".to_string());
     };
-    let CValue::Int32(start) = evaluate(&segment.start)? else {
-        return Err("segment start did not evaluate to int32".to_string());
+    let bound = |expression, role| {
+        let value = evaluate(expression)?;
+        if matches!(
+            value.written_machine(),
+            Some((crate::kernel::MachineIntegerType::Int32, _))
+        ) {
+            Ok(value)
+        } else {
+            Err(format!("segment {role} did not evaluate to int32"))
+        }
     };
-    let CValue::Int32(end) = evaluate(&segment.end)? else {
-        return Err("segment end did not evaluate to int32".to_string());
-    };
+    let range = MemoryRange::from_retained_address_bounds(
+        base.address().clone(),
+        bound(&segment.start, "start")?,
+        bound(&segment.end, "end")?,
+        element_width,
+    )
+    .expect("two checked int32 bounds");
     Ok(EvaluatedContractSegment {
         source: segment.clone(),
-        base: base.into_pointer(),
-        start,
-        end,
-        element_width,
+        range,
     })
 }
 
 pub(in crate::surface) fn segment_contains_pointer(
     segment: &EvaluatedContractSegment,
-    pointer: &Pointer,
+    pointer: &Address,
     assumptions: &PureFactContext,
 ) -> bool {
     let Some(index) = pointer_element_index_from_base_with_width(
         pointer,
-        &segment.base,
-        segment.element_width,
+        segment.range.base(),
+        segment.range.element_width(),
         assumptions,
     ) else {
         return false;
     };
-    assumptions.proves(&Proposition::ConditionIs(
-        signed_less_equal(segment.start.clone(), index.clone()),
-        true,
-    )) && assumptions.proves(&Proposition::ConditionIs(
-        signed_less_than(index, segment.end.clone()),
-        true,
-    ))
+    let (start, end) = segment.range.retained_bounds();
+    crate::kernel::search::ProofSearch::proves(
+        assumptions,
+        &Proposition::condition_is(
+            StoredConditionTerm::signed_word32_comparison_views(
+                crate::kernel::CompareRelation::LessEqual,
+                start.operand_view(),
+                (&index).into(),
+            ),
+            true,
+        ),
+    ) && crate::kernel::search::ProofSearch::proves(
+        assumptions,
+        &Proposition::condition_is(
+            StoredConditionTerm::signed_word32_comparison_views(
+                crate::kernel::CompareRelation::LessThan,
+                (&index).into(),
+                end.operand_view(),
+            ),
+            true,
+        ),
+    )
 }
 #[cfg(test)]
 pub(in crate::surface) fn pointer_element_index_from_base(
-    pointer: &Pointer,
-    base: &Pointer,
+    pointer: &Address,
+    base: &Address,
     assumptions: &PureFactContext,
-) -> Option<Bitvector32Term> {
+) -> Option<OldMachineTerm> {
     pointer_element_index_from_base_with_width(pointer, base, 4, assumptions)
 }
 
 fn pointer_element_index_from_base_with_width(
-    pointer: &Pointer,
-    base: &Pointer,
+    pointer: &Address,
+    base: &Address,
     element_width: u32,
     assumptions: &PureFactContext,
-) -> Option<Bitvector32Term> {
-    if pointer.block != base.block {
+) -> Option<OldMachineTerm> {
+    if pointer.base != base.base {
         return None;
     }
 
     if pointer.offset == base.offset
         || pointer_offsets_equal_for_effect(&pointer.offset, &base.offset, assumptions)
     {
-        return Some(Bitvector32Term::Constant(0));
+        return Some(OldMachineTerm::constant(0));
     }
 
-    if base.offset == PointerOffsetTerm::Constant(0) {
+    if matches!(base.offset.view(), OffsetView::Constant(0)) {
         return element_index_from_pointer_offset(&pointer.offset, element_width);
     }
 
-    match &pointer.offset {
-        PointerOffsetTerm::Add(left, right)
-            if left.as_ref() == &base.offset
+    match pointer.offset.view() {
+        OffsetView::Add(left, right)
+            if left == &base.offset
                 || pointer_offsets_equal_for_effect(left, &base.offset, assumptions) =>
         {
             element_index_from_pointer_offset(right, element_width)
         }
-        PointerOffsetTerm::Add(left, right)
-            if right.as_ref() == &base.offset
+        OffsetView::Add(left, right)
+            if right == &base.offset
                 || pointer_offsets_equal_for_effect(right, &base.offset, assumptions) =>
         {
             element_index_from_pointer_offset(left, element_width)
@@ -282,44 +254,40 @@ fn pointer_element_index_from_base_with_width(
 }
 
 fn pointer_offsets_equal_for_effect(
-    left: &PointerOffsetTerm,
-    right: &PointerOffsetTerm,
+    left: &AddressOffset,
+    right: &AddressOffset,
     assumptions: &PureFactContext,
 ) -> bool {
-    c_pointer_offsets_proven_equal_for_effect(left, right, assumptions)
+    program_pointer_offsets_proven_equal_for_effect(left, right, assumptions)
 }
 
 fn element_index_from_pointer_offset(
-    offset: &PointerOffsetTerm,
+    offset: &AddressOffset,
     element_width: u32,
-) -> Option<Bitvector32Term> {
+) -> Option<OldMachineTerm> {
     if element_width == 0 {
         return None;
     }
-    match offset {
-        PointerOffsetTerm::Constant(offset) if offset % i64::from(element_width) == 0 => {
+    match offset.view() {
+        OffsetView::Constant(offset) if offset % i64::from(element_width) == 0 => {
             let index = offset / i64::from(element_width);
             (i32::MIN as i64..=i32::MAX as i64)
                 .contains(&index)
-                .then_some(Bitvector32Term::Constant((index as i32) as u32))
+                .then_some(OldMachineTerm::constant((index as i32) as u32))
         }
-        PointerOffsetTerm::Int32Scaled { value, byte_width }
-            if *byte_width == i64::from(element_width) =>
-        {
-            Some(value.as_ref().clone())
+        OffsetView::Int32Scaled { index, byte_width } if byte_width == i64::from(element_width) => {
+            Some(index.structural_value().clone())
         }
-        PointerOffsetTerm::Int64Scaled {
-            value, byte_width, ..
-        } if *byte_width == i64::from(element_width) => Some(value.as_ref().clone()),
-        PointerOffsetTerm::Add(left, right) if left.as_ref() == &PointerOffsetTerm::Constant(0) => {
+        OffsetView::Int64Scaled {
+            index, byte_width, ..
+        } if byte_width == i64::from(element_width) => Some(index.structural_value().clone()),
+        OffsetView::Add(left, right) if matches!(left.view(), OffsetView::Constant(0)) => {
             element_index_from_pointer_offset(right, element_width)
         }
-        PointerOffsetTerm::Add(left, right)
-            if right.as_ref() == &PointerOffsetTerm::Constant(0) =>
-        {
+        OffsetView::Add(left, right) if matches!(right.view(), OffsetView::Constant(0)) => {
             element_index_from_pointer_offset(left, element_width)
         }
-        PointerOffsetTerm::Add(left, right) => Some(bitvector32_add(
+        OffsetView::Add(left, right) => Some(bitvector32_add(
             element_index_from_pointer_offset(left, element_width)?,
             element_index_from_pointer_offset(right, element_width)?,
         )),
@@ -327,13 +295,13 @@ fn element_index_from_pointer_offset(
     }
 }
 fn bitvector_index_relative_to_base(
-    pointer_index: Bitvector32Term,
-    base_index: Bitvector32Term,
-) -> Bitvector32Term {
+    pointer_index: OldMachineTerm,
+    base_index: OldMachineTerm,
+) -> OldMachineTerm {
     if pointer_index == base_index {
-        return Bitvector32Term::Constant(0);
+        return OldMachineTerm::constant(0);
     }
-    if let Bitvector32Term::Add(left, right) = &pointer_index {
+    if let binary_term!(Int32, Add, left, right) = &pointer_index {
         if left.as_ref() == &base_index {
             return right.as_ref().clone();
         }

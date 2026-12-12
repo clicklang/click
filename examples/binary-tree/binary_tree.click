@@ -1,5 +1,3 @@
-arithmetic "integer";
-
 resource tree(node: struct node*) {
     if node != 0 {
         owns *node;
@@ -23,9 +21,9 @@ struct node* tree_empty() {
 
     ensures result == 0;
 } by {
-    execute();
+    step_until(function.exit);
     fold(tree(result));
-    simp();
+    close();
 }
 
 int32 tree_root(struct node* node) {
@@ -36,7 +34,7 @@ int32 tree_root(struct node* node) {
 } by {
     observe(tree(node));
     step();
-    assumption();
+    close();
 }
 
 int32 tree_make_root(
@@ -61,11 +59,11 @@ int32 tree_make_root(
     step();
     step();
     fold(tree(node));
-    assumption();
-    assumption();
-    assumption();
-    assumption();
-    assumption();
+    close();
+    close();
+    close();
+    close();
+    close();
 }
 
 int32 tree_swap_children(struct node* node) {
@@ -74,13 +72,12 @@ int32 tree_swap_children(struct node* node) {
     owns node->left;
     owns node->right;
 
+    ensures defined(node->left);
+    ensures defined(node->right);
     ensures result == old(node->value);
     ensures node->value == old(node->value);
     ensures node->left == old(node->right);
     ensures node->right == old(node->left);
-} by {
-    execute();
-    simp();
 }
 
 int32 tree_leaf_pipeline(struct node* node, int32 value) {
@@ -93,24 +90,33 @@ int32 tree_leaf_pipeline(struct node* node, int32 value) {
     ensures node->left == 0;
     ensures node->right == 0;
 } by {
-    step();
-    step();
-    step();
-    step();
-    step();
-    step();
-    step();
-    step();
+    step_until(statement(8).entry);
     unfold(tree(node));
     step();
+    have at(statement(8).call(0).exit, defined(node->left)) by { close(); }
+    have at(statement(8).call(0).exit, defined(node->right)) by { close(); }
+    have separate(memory(swapped), memory(node->left)) by { close(); }
+    have separate(memory(swapped), memory(node->right)) by { close(); }
+    step();
+    have separate(statement(8).assignment(swapped, 0).footprint, memory(node->left)) by {
+        deduce(separate(memory(swapped), memory(node->left)));
+    }
+    have separate(statement(8).assignment(swapped, 0).footprint, memory(node->right)) by {
+        deduce(separate(memory(swapped), memory(node->right)));
+    }
+    have defined(node->left) by {
+        preserve(memory(node->left), statement(8).assignment(swapped, 0));
+    }
+    have defined(node->right) by {
+        preserve(memory(node->right), statement(8).assignment(swapped, 0));
+    }
     fold(tree(node));
-    step();
-    step();
-    assumption();
-    assumption();
-    assumption();
-    assumption();
-    assumption();
+    step_until(function.exit);
+    close();
+    close();
+    close();
+    close();
+    close();
 }
 
 int32 tree_is_leaf(struct node* node) {
@@ -128,58 +134,52 @@ int32 tree_is_leaf(struct node* node) {
     if at(function.entry, node->left) != at(function.entry, 0) {
         step();
         step();
+        have result == 1 implies node->left == 0;
+        have result == 1 implies node->right == 0;
+        have node->left != 0 implies result == 0;
+        have node->left == 0 implies node->right != 0 implies result == 0;
+        have node->left == 0 implies node->right == 0 implies result == 1;
+        have result == 0 or result == 1;
+        close();
+        close();
+        close();
+        close();
+        close();
+        close();
     } else {
         step();
         step();
         if at(function.entry, node->right) != at(function.entry, 0) {
             step();
             step();
+            have result == 1 implies node->left == 0;
+            have result == 1 implies node->right == 0;
+            have node->left != 0 implies result == 0;
+            have node->left == 0 implies node->right != 0 implies result == 0;
+            have node->left == 0 implies node->right == 0 implies result == 1;
+            have result == 0 or result == 1;
+            close();
+            close();
+            close();
+            close();
+            close();
+            close();
         } else {
             step();
             step();
             step();
-        }
-    }
-    if at(function.entry, node->left) != at(function.entry, 0) {
-        have result == 1 implies node->left == 0 by auto();
-        have result == 1 implies node->right == 0 by auto();
-        have node->left != 0 implies result == 0 by auto();
-        have node->left == 0 implies node->right != 0 implies result == 0 by auto();
-        have node->left == 0 implies node->right == 0 implies result == 1 by auto();
-        have result == 0 or result == 1 by auto();
- assumption();
-        assumption();
-        assumption();
-        assumption();
-        assumption();
-        assumption();
-    } else {
-        if at(function.entry, node->right) != at(function.entry, 0) {
-            have result == 1 implies node->left == 0 by auto();
-            have result == 1 implies node->right == 0 by auto();
-            have node->left != 0 implies result == 0 by auto();
-            have node->left == 0 implies node->right != 0 implies result == 0 by auto();
-            have node->left == 0 implies node->right == 0 implies result == 1 by auto();
-            have result == 0 or result == 1 by auto();
-     assumption();
-            assumption();
-            assumption();
-            assumption();
-            assumption();
-            assumption();
-        } else {
-            have result == 1 implies node->left == 0 by auto();
-            have result == 1 implies node->right == 0 by auto();
-            have node->left != 0 implies result == 0 by auto();
-            have node->left == 0 implies node->right != 0 implies result == 0 by auto();
-            have node->left == 0 implies node->right == 0 implies result == 1 by auto();
-            have result == 0 or result == 1 by auto();
-     assumption();
-            assumption();
-            assumption();
-            assumption();
-            assumption();
-            assumption();
+            have result == 1 implies node->left == 0;
+            have result == 1 implies node->right == 0;
+            have node->left != 0 implies result == 0;
+            have node->left == 0 implies node->right != 0 implies result == 0;
+            have node->left == 0 implies node->right == 0 implies result == 1;
+            have result == 0 or result == 1;
+            close();
+            close();
+            close();
+            close();
+            close();
+            close();
         }
     }
 }
@@ -204,7 +204,7 @@ int32 tree_sum_root_and_children(struct node* node) {
     step();
     step();
     step();
-    auto();
+    close();
 }
 
 struct node* tree_rotate_left(struct node* node) {
@@ -225,11 +225,12 @@ struct node* tree_rotate_left(struct node* node) {
     step();
     step();
     step();
+    have node->right == old(node->right->left);
     fold(tree(node));
     fold(tree(result));
-    assumption();
-    assumption();
-    assumption();
+    close();
+    close();
+    close();
 }
 
 int32 tree_walk(struct node* node) {
@@ -254,7 +255,7 @@ int32 tree_walk(struct node* node) {
             step();
             step();
             step();
-            assumption();
+            close();
         } else {
             step();
             step();
@@ -268,7 +269,8 @@ int32 tree_walk(struct node* node) {
             step();
             step();
             step();
-            assumption();
+            step();
+            close();
         }
     } else {
         if node->right == 0 {
@@ -284,7 +286,8 @@ int32 tree_walk(struct node* node) {
             step();
             step();
             step();
-            assumption();
+            step();
+            close();
         } else {
             step();
             step();
@@ -298,7 +301,9 @@ int32 tree_walk(struct node* node) {
             step();
             step();
             step();
-            assumption();
+            step();
+            step();
+            close();
         }
     }
 }

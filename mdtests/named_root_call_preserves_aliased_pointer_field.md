@@ -1,4 +1,8 @@
-# Preserve a child pointer after a rotation store
+# Preserve a child pointer across a named-root call and rotation stores
+
+Keep the nested child resources folded through `helper` and unfold them when
+the caller reads their fields. The final stores use footprint separation and
+`preserve` to keep the other pointer fields at their saved values.
 
 ```c filename=probe.c
 struct node { unsigned long tag; struct node *right; struct node *left; };
@@ -45,7 +49,7 @@ resource context(p: struct node*, root: struct root*) { field model: Context; ma
 void helper(struct node *p, struct node *q, struct root *root) {
  consumes before: context(p, root);
  produces after: context(q, root);
-} by { match before.model { Context::Top => { unfold(before); execute(); let after = fold(context(q, root), {model: Context::Top}); simp(); } } }
+} by { match before.model { Context::Top => { unfold(before); step_until(function.exit); let after = fold(context(q, root), {model: Context::Top}); close(); } } }
 void probe(struct node *p, struct root *root) {
  owns p->tag; owns p->right;
  consumes b: shell(p->right); consumes c: context(p, root);
@@ -55,38 +59,62 @@ void probe(struct node *p, struct root *root) {
  match bm { Branch::At(nid, lm) => {
  match lm { Leaf::At(rid) => {
   let {child: near_tree} = unfold(b);
-  let {child: far_tree} = unfold(near_tree);
-  unfold(far_tree);
-  have p->right == sid;
-  have sid->left == nid;
-  have nid->left == rid;
-  have rid == p->right->left->left by { normalize() using { p->right == sid; sid->left == nid; nid->left == rid; }; }
-  have nid == p->right->left by { normalize() using { p->right == sid; sid->left == nid; }; }
-  have separate(memory(p->right->left->left->left), memory(p->right->left->left)) by assumption();
-  have separate(memory(rid->left), memory(nid->left)) by { transport(separate(memory(p->right->left->left->left), memory(p->right->left->left)), separate(memory(rid->left), memory(nid->left))) using { separate(memory(p->right->left->left->left), memory(p->right->left->left)); rid == p->right->left->left; nid == p->right->left; }; }
-  have separate(memory(p->right->left->right), memory(p->right->left->left->right)) by assumption();
-  have separate(memory(nid->right), memory(rid->right)) by { transport(separate(memory(p->right->left->right), memory(p->right->left->left->right)), separate(memory(nid->right), memory(rid->right))) using { separate(memory(p->right->left->right), memory(p->right->left->left->right)); nid == p->right->left; rid == p->right->left->left; }; }
+  have p->right == sid by { close(); }
   step(); step(); step(); step(); step(); step();
   let { after: c } = step(helper, { before: c });
   step();
-  have cursor == nid;
-  have cursor->left == rid;
+  let {child: far_tree} = unfold(near_tree);
+  have cursor == nid by { close(); }
   step();
-  have near == rid;
-  have rid->left == 0;
-  mark before_detach;
+  unfold(far_tree);
+  have near == rid by { close(); }
+  have rid->left == 0 by { close(); }
+  have separate(memory(rid->left), memory(nid->left)) by { close(); }
+  have separate(memory(nid->right), memory(rid->right)) by { close(); }
+  have nid->right == 0 by { close(); }
+  have separate(memory(cursor->left), memory(rid->left)) by {
+   rewrite(cursor, nid); close();
+  }
+  have separate(memory(cursor->left), memory(nid->right)) by { close(); }
   step();
-  have rid->left == 0 by { transport(at(before_detach, rid->left) == 0, rid->left == 0) using { at(before_detach, rid->left) == 0; separate(memory(rid->left), memory(nid->left)); cursor == nid; near == rid; }; }
-  have separate(memory(rid->left), memory(near->right)) by { transport(separate(memory(rid->left), memory(rid->right)), separate(memory(rid->left), memory(near->right))) using { separate(memory(rid->left), memory(rid->right)); near == rid; }; }
-  have nid->right == 0;
-  have separate(memory(nid->right), memory(near->right)) by { transport(separate(memory(nid->right), memory(rid->right)), separate(memory(nid->right), memory(near->right))) using { separate(memory(nid->right), memory(rid->right)); near == rid; }; }
-  mark before_attach;
+  have separate(statement(7).footprint, memory(rid->left)) by {
+   deduce(separate(memory(cursor->left), memory(rid->left)));
+  }
+  have rid->left == at(statement(7).entry, rid->left) by {
+   preserve(memory(rid->left), statement(7));
+  }
+  have rid->left == 0 by { rewrite(rid->left, at(statement(7).entry, rid->left)); close(); }
+  have separate(statement(7).footprint, memory(nid->right)) by {
+   deduce(separate(memory(cursor->left), memory(nid->right)));
+  }
+  have nid->right == at(statement(7).entry, nid->right) by {
+   preserve(memory(nid->right), statement(7));
+  }
+  have nid->right == 0 by { rewrite(nid->right, at(statement(7).entry, nid->right)); close(); }
+  have separate(memory(rid->left), memory(near->right)) by {
+   rewrite(near, rid); close();
+  }
+  have separate(memory(nid->right), memory(near->right)) by {
+   rewrite(near, rid); close();
+  }
   step();
-  have near->right == cursor;
-  have rid->right == cursor by { transport(near->right == cursor, rid->right == cursor) using { near->right == cursor; near == rid; }; }
-  have rid->left == 0 by { transport(at(before_attach, rid->left) == 0, rid->left == 0) using { at(before_attach, rid->left) == 0; separate(memory(rid->left), memory(near->right)); near == rid; }; }
-  have nid->right == 0 by { transport(at(before_attach, nid->right) == 0, nid->right == 0) using { at(before_attach, nid->right) == 0; separate(memory(nid->right), memory(near->right)); near == rid; cursor == nid; }; }
-  execute(); simp();
+  have near->right == cursor by { close(); }
+  have rid->right == cursor by { rewrite(rid, near); close(); }
+  have separate(statement(8).footprint, memory(rid->left)) by {
+   deduce(separate(memory(rid->left), memory(near->right)));
+  }
+  have rid->left == at(statement(8).entry, rid->left) by {
+   preserve(memory(rid->left), statement(8));
+  }
+  have rid->left == 0 by { rewrite(rid->left, at(statement(8).entry, rid->left)); close(); }
+  have separate(statement(8).footprint, memory(nid->right)) by {
+   deduce(separate(memory(nid->right), memory(near->right)));
+  }
+  have nid->right == at(statement(8).entry, nid->right) by {
+   preserve(memory(nid->right), statement(8));
+  }
+  have nid->right == 0 by { rewrite(nid->right, at(statement(8).entry, nid->right)); close(); }
+  step_until(function.exit); close();
  } }
  } }
  } }

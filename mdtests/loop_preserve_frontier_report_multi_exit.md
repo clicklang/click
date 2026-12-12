@@ -1,4 +1,4 @@
-# An unfinished `preserve` lists every end still ahead of it
+# An unfinished `maintain` lists every end still ahead of it
 
 A loop body with a `break` and a `continue` has three ways for a path to end,
 and a preservation script closes them one at a time. The frontier report a
@@ -53,8 +53,8 @@ int32 scan(int32 n) {
     loop {
         invariant i >= 0;
 
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             if i == 3 {
                 step();
                 step();
@@ -64,7 +64,7 @@ int32 scan(int32 n) {
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 

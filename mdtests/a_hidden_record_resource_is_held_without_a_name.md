@@ -7,6 +7,7 @@ folded from that child, `fold(pair(p), { first: c });`.
 
 `twice` calls `get`, which holds the same resource. The caller owns exactly
 one `pair`, so the call binds the callee's to it and no map is written.
+The same call spelling names the entry instance in the containment fact.
 
 ```c filename=a_hidden_record_resource_is_held_without_a_name.c
 struct cell { int32 value; };
@@ -43,18 +44,19 @@ int32 get(struct pair* p) {
     ensures result >= 0;
 } by {
     let { first: c } = unfold(pair(p));
-    execute();
+    step_until(function.exit);
     have result == c.v;
     fold(pair(p), { first: c });
-    simp();
+    close();
 }
 
 int32 twice(struct pair* p) {
     owns pair(p);
     ensures result >= 0;
 } by {
-    execute();
-    simp();
+    step_until(function.exit);
+    have contains(at(function.entry, pair(p)), statement(0).footprint);
+    close();
 }
 ```
 

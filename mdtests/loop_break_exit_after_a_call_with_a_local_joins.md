@@ -15,7 +15,7 @@ counter that names re-entered declarations. The join reconciles each:
 - its counter is the largest of theirs, so no ended block's identity is
   issued again;
 - its memory keeps the cells every exit holds and takes a freshly minted
-  snapshot identity, with no recorded history, so a later load of a cell it
+  state identity, with no recorded history, so a later load of a cell it
   does not hold is related to no earlier load.
 
 The unchanged Linux `__rb_insert` needs this: its rotation exits call
@@ -57,7 +57,7 @@ void paint(struct node* p, int32 flag) {
         decreases 0;
         owns p->shade;
 
-        preserve by {
+        maintain by {
             if flag == 0 {
                 step();
                 step();
@@ -70,7 +70,7 @@ void paint(struct node* p, int32 flag) {
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 

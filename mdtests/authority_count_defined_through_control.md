@@ -18,16 +18,15 @@ void inspect(struct pool* pool) {
     owns control(pool);
     requires defined(pool->checked_out + 1);
 } by {
-    open(control(pool)) {
+    with(control(pool)) {
         have pool->checked_out >= 0 by {
-            arithmetic() using { 0 <= pool->checked_out; };
+            deduce(0 <= pool->checked_out);
         }
         have defined(count(item(pool, _)) + 1) by {
-            rewrite(count(item(pool, _)) == pool->checked_out);
-            simp();
+            rewrite(count(item(pool, _)), pool->checked_out);
+            close();
         }
     }
-    execute(); simp();
 }
 ```
 

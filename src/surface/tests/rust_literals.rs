@@ -1,13 +1,15 @@
 use super::*;
 
-fn prove(body: &str) -> Result<Vec<VerifiedCTheorem>, ClickError> {
-    verify_c0_sources(
+fn prove(body: &str) -> Result<Vec<VerifiedProgramTheorem>, ClickError> {
+    verify_c_sources(
         &format!("verifying \"literals.rs\"; {body}"),
         &[("literals.rs", "")],
     )
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.6s in the parallel gate"]
 fn rust_integer_literals_preserve_native_types_and_signed_boundaries() {
     for (ty, min, max) in [
         ("i8", "128", "127"),
@@ -18,9 +20,9 @@ fn rust_integer_literals_preserve_native_types_and_signed_boundaries() {
     ] {
         prove(&format!(
             "theorem limits() {{
-            ensures -{min}{ty} < 0{ty} by {{ normalize(); }}
-            ensures {max}{ty} > 0{ty} by {{ normalize(); }}
-            ensures -(({min}{ty})) == -{min}{ty} by {{ normalize(); }}
+            ensures -{min}{ty} < 0{ty} by {{ close(); }}
+            ensures {max}{ty} > 0{ty} by {{ close(); }}
+            ensures -(({min}{ty})) == -{min}{ty} by {{ close(); }}
         }}"
         ))
         .unwrap_or_else(|error| panic!("{ty}: {error:?}"));
@@ -33,38 +35,36 @@ fn rust_integer_literals_preserve_native_types_and_signed_boundaries() {
         ("usize", "18446744073709551615"),
     ] {
         prove(&format!(
-            "theorem limits() {{ ensures {max}{ty} > 0{ty} by {{ normalize(); }} }}"
+            "theorem limits() {{ ensures {max}{ty} > 0{ty} by {{ close(); }} }}"
         ))
         .unwrap_or_else(|error| panic!("{ty}: {error:?}"));
     }
     // In particular, explicit i64 must retain its type even at the i32 boundary.
-    prove("function large() -> i64 { -2147483648i64 }
-           theorem width() { ensures large() == -2147483648i64 by { unfold(large()); normalize(); } }")
-        .unwrap();
+    prove(
+        "function large() -> i64 { -2147483648i64 }
+           theorem width() { ensures large() == -2147483648i64 by { reveal(large()); close(); } }",
+    )
+    .unwrap();
 }
 
 #[test]
 fn rust_integer_radices_and_separators_verify() {
     prove(
         r#"theorem spelling_boundaries() {
-        ensures 0xff_ff_u16 == 65535u16 by { normalize(); }
-        ensures 0b__1__u32 == 1u32 by { normalize(); }
-        ensures 0o7_7u8 == 63u8 by { normalize(); }
-        ensures -0x8000_0000i32 < 0i32 by { normalize(); }
-        ensures -(0x8000_0000_0000_0000isize) < 0isize by { normalize(); }
+        ensures 0xff_ff_u16 == 65535u16 by { close(); }
+        ensures 0b__1__u32 == 1u32 by { close(); }
+        ensures 0o7_7u8 == 63u8 by { close(); }
+        ensures -0x8000_0000i32 < 0i32 by { close(); }
+        ensures -(0x8000_0000_0000_0000isize) < 0isize by { close(); }
     }
     theorem mathematical(value: Integer) {
         requires value == 0x1_0000_0000_0000_0000;
-        ensures value == 18_446_744_073_709_551_616 by { assumption(); }
+        ensures value == 18_446_744_073_709_551_616 by { close(); }
     }"#,
     )
     .unwrap();
-    assert!(
-        prove("theorem false_claim() { ensures 0xffu8 == 254u8 by { normalize(); } }").is_err()
-    );
-    assert!(
-        prove("theorem false_claim() { ensures 0x1_0000 == 0u16 by { normalize(); } }").is_err()
-    );
+    assert!(prove("theorem false_claim() { ensures 0xffu8 == 254u8 by { close(); } }").is_err());
+    assert!(prove("theorem false_claim() { ensures 0x1_0000 == 0u16 by { close(); } }").is_err());
 }
 
 #[test]
@@ -118,14 +118,126 @@ fn rust_integer_literal_syntax_does_not_change_c_or_cpp_sidecars() {
             );
         }
     }
-    verify_c0_sources(
+    verify_c_sources(
         "verifying \"source.c\"; theorem legacy() {
-        ensures 255u8 > 0u8 by { normalize(); }
-        ensures 4294967295u32 > 0u32 by { normalize(); }
-        ensures -9223372036854775808i64 < 0i64 by { normalize(); }
-        ensures 18446744073709551615u64 > 0u64 by { normalize(); }
+        ensures 255u8 > 0u8 by { close(); }
+        ensures 4294967295u32 > 0u32 by { close(); }
+        ensures -9223372036854775808i64 < 0i64 by { close(); }
+        ensures 18446744073709551615u64 > 0u64 by { close(); }
     }",
         &[("source.c", "")],
     )
     .unwrap();
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.6s in the parallel gate"]
+fn rust_shift_contracts_wrap_bits_and_preserve_the_operand_width() {
+    for claim in [
+        "(-1i32 << 1u32) == -2i32",
+        "(1073741824i32 << 1u32) == -2147483648i32",
+        "(-1i64 << 1u32) == -2i64",
+        "(4611686018427387904i64 << 1u32) == -9223372036854775808i64",
+        "(64i8 << 1u32) == -128i8",
+        "(16384i16 << 1u32) == -32768i16",
+        "(128u8 << 1u32) == 0u8",
+        "(-128i8 >> 7u32) == -1i8",
+    ] {
+        prove(&format!(
+            "theorem shift() {{ ensures {claim} by {{ close(); }} }}"
+        ))
+        .unwrap_or_else(|error| panic!("{claim}: {error:?}"));
+    }
+    for expression in [
+        "1i8 << 8u32",
+        "1i16 << 16u32",
+        "1i32 << 32u32",
+        "1i64 << 64u32",
+        "1u8 >> 8u32",
+        "1i16 >> 16u32",
+        "1i32 << -1i32",
+        "1i32 << 4294967296u64",
+        "1i64 >> -1i32",
+    ] {
+        assert!(
+            prove(&format!(
+                "theorem invalid() {{ ensures ({expression}) == ({expression}) by {{ close(); }} }}"
+            ))
+            .is_err(),
+            "{expression}"
+        );
+    }
+    for expression in ["-1 << 1", "1073741824 << 1"] {
+        assert!(
+            verify_click_theorems(&format!(
+                "theorem c_shift() {{ ensures ({expression}) == ({expression}) by {{ close(); }} }}"
+            ))
+            .is_err(),
+            "C signed shift domain: {expression}"
+        );
+    }
+}
+
+#[test]
+fn rust_shift_spelling_survives_expansion_and_rechecking() {
+    let source = r#"verifying "literals.rs";
+        theorem rust_shift(x: i8) {
+            ensures (x << 1u32) == (x << 1u32) by { close(); }
+        }
+    "#;
+    let sources = [("literals.rs", "")];
+    verify_c_sources(source, &sources).unwrap();
+    let expanded = expand_c_claim_source_by_label(
+        source,
+        &sources,
+        &crate::surface::claim_labels::claim(source, &sources, "ensures"),
+    )
+    .unwrap();
+    assert!(expanded.contains("<<"), "{expanded}");
+    crate::surface::proof::without_implicit_solve(|| verify_c_sources(&expanded, &sources))
+        .unwrap();
+}
+
+#[test]
+fn rust_shift_source_identity_survives_printing_and_resource_arguments() {
+    for (operator, left_shift) in [("<<", true), (">>", false)] {
+        let source = format!(
+            "verifying \"shift.rs\"; function shifted(x: i32, n: i32) -> i32 {{ x {operator} n }}"
+        );
+        let parsed = parser::parse(&source).unwrap();
+        let expression = parsed.click_function_definitions()[0].body().unwrap();
+        assert!(matches!(
+            (expression, left_shift),
+            (SyntaxTerm::RustShiftLeft(..), true) | (SyntaxTerm::RustShiftRight(..), false)
+        ));
+        let argument =
+            crate::surface::lowering::resource_argument_to_program_expression(expression)
+                .expect("resource arguments retain the source shift");
+        assert!(matches!(
+            (argument, left_shift),
+            (ProgramExpression::RustShiftLeft(..), true)
+                | (ProgramExpression::RustShiftRight(..), false)
+        ));
+        let spelled = crate::surface::diagnostics::describe_contract_expression(expression);
+        let reparsed = parser::parse(&format!(
+            "verifying \"shift.rs\"; function shifted(x: i32, n: i32) -> i32 {{ {spelled} }}"
+        ))
+        .unwrap();
+        assert_eq!(
+            reparsed.click_function_definitions()[0].body().unwrap(),
+            expression
+        );
+        let c = parser::parse(&format!(
+            "function shifted(x: int32, n: int32) -> int32 {{ x {operator} n }}"
+        ))
+        .unwrap();
+        assert!(matches!(
+            (
+                c.click_function_definitions()[0].body().unwrap(),
+                left_shift
+            ),
+            (SyntaxTerm::ShiftLeft(..), true) | (SyntaxTerm::ShiftRight(..), false)
+        ));
+    }
 }

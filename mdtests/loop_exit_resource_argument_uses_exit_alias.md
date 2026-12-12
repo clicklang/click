@@ -2,7 +2,7 @@
 
 One exit establishes C address equality and hands back a cursor at p's address
 while cur is q. The cursor's phantom position is a numeric address, so exit
-rebinding uses that equality without asserting equal pointer designations.
+rebinding uses that equality without asserting equal pointer provenances.
 The anchor remains a complete pointer because it carries the owned cell.
 
 ```c filename=loop_exit_resource_argument_uses_exit_alias.c
@@ -28,17 +28,17 @@ tactic keep(p: int32*, anchor: int32*) {
 } by {
     unfold(a);
     let b = fold(cursor(address(p), anchor), { tag: old(a.tag) });
-    have b.tag == old(a.tag) by normalize();
+    have b.tag == old(a.tag) by close();
 }
 void choose(int32* p, int32* q, int32* anchor, int32 flag) {
     consumes c: cursor(address(p), anchor);
     produces *anchor;
 } by {
-    execute_until(loop(0));
+    step_until(loop(0).entry);
     loop {
         owns c: cursor(address(cur), anchor);
         decreases 0;
-        preserve by {
+        maintain by {
             if address(p) == address(q) {
                 unfold(c);
                 step(); step();
@@ -51,7 +51,6 @@ void choose(int32* p, int32* q, int32* anchor, int32 flag) {
     }
     let { b: b } = keep(cur, anchor, { a: c });
     unfold(b);
-    execute(); simp();
 }
 ```
 

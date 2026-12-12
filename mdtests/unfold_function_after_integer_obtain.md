@@ -1,4 +1,4 @@
-# Unfold accepts an obtained Integer argument
+# Reveal accepts an obtained Integer argument
 
 ```click
 spec enum Walk { At(Integer, Walk), Done }
@@ -8,9 +8,9 @@ function black(w: Walk) -> int32 decreases w {
 theorem unfold_an_obtained_integer(rest: Walk) {
     requires exists (d: Integer) { black(Walk::At(d, rest)) == 1 };
     ensures black(rest) == 1 by {
-        obtain (d: Integer) { black(Walk::At(d, rest)) == 1 };
-        unfold(black(Walk::At(d, rest)));
-        assumption();
+        let d = obtain(exists (d: Integer) { black(Walk::At(d, rest)) == 1 });
+        reveal(black(Walk::At(d, rest)));
+        close();
     }
 }
 ```

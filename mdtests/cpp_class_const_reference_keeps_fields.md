@@ -29,13 +29,17 @@ int caller(int& out, int scale) noexcept {
 
 ```click
 verifying "shapes.cpp";
+// Match the imported object's logical footprint, without hard-coding its size.
+resource Whole(p: uint8*) {
+    owns (p as (int32 *))[0..((sizeof(Square) as int32) / (sizeof(int32) as int32))];
+}
 class Shape {
     function size(this) -> int32;
 }
 extern int Shape::area(int scale) const {
     requires 0 <= scale and scale <= 100;
     requires 0 <= size(this) and size(this) <= 100;
-    ensures result == size(this) + scale;
+    ensures to_integer(result) == to_integer(size(this) + scale);
 }
 class Square : Shape {
     function size(this) -> int32 { this->side }
@@ -45,7 +49,7 @@ Square::Square(int32& out, int32 s) {
     owns this->side;
     ensures this->log == &out;
     ensures this->side == s;
-} by { execute(); simp(); }
+}
 Square::~Square() {
     owns this->log;
     owns this->side;
@@ -53,20 +57,27 @@ Square::~Square() {
     ensures this->log == old(this->log);
     ensures this->side == old(this->side);
     ensures this->log[0] == old(this->side);
-} by { execute(); simp(); }
+}
 int Square::area(int scale) const {
-} by { execute(); simp(); }
+}
 int total(const Shape& shape, int scale) {
     requires 0 <= scale and scale <= 100;
     requires 0 <= size(shape) and size(shape) <= 100;
-    ensures result == size(shape) + scale;
-} by { execute(); simp(); }
+    ensures to_integer(result) == to_integer(size(shape) + scale);
+}
 int caller(int32& out, int scale) {
     owns out;
     requires 0 <= scale and scale <= 100;
-    ensures result == 3 + scale;
+    ensures to_integer(result) == to_integer(3 + scale);
     ensures out == 3;
-} by { execute(); simp(); }
+} by {
+    step();
+    step();
+    fold(Whole(sq));
+    unfold(Whole(sq));
+    step_until(call(total, 0).argument(0).binding.entry);
+    let { object_resource(): packed } = step(call(total, 0).argument(0).binding);
+}
 ```
 
 ```expect

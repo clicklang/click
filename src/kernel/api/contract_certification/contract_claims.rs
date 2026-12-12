@@ -1,12 +1,108 @@
 use super::*;
+use crate::kernel::execution_value::storage_keys::ProgramStorageKey;
+use crate::kernel::functions::bind_contract_exit_value;
+use crate::kernel::{BooleanOperandView, CompareRelation, KernelTermNode, MachineIntegerType};
 
-pub(crate) fn c_checked_function_proposition_with_reason(
-    function: &CFunction,
-    specification: &CFunctionSpecification,
+mod publication;
+pub(crate) use publication::PublishedFunctionOutcome;
+
+mod completion;
+pub(crate) use completion::{
+    CompletedContractExecution, ContractBodyProof, ContractCompletionGoal, ContractExecutionOwner,
+    ContractProofProgress, WholeContractRoot,
+};
+
+mod retained_context;
+use retained_context::expand_certification_exit;
+pub(crate) use retained_context::{RetainedClosingEntry, RetainedClosingFootprint};
+
+mod closing;
+#[cfg(test)]
+pub(crate) use closing::check_empty_footprint as check_empty_contract_write_footprint;
+pub(crate) use closing::{
+    ClosedContractExit, ContractClosingContext, ContractClosingRefusal, ContractExitObligations,
+};
+
+/// A specification made from this path's own entry premises. Generic
+/// specifications can add arbitrary premises and carry no such authority.
+#[cfg(test)]
+pub(crate) struct CheckedPathSpecification {
+    function: ProgramFunction,
+    specification: FunctionSpecification,
+    theorem: Theorem,
+    path_origin: Theorem,
+}
+
+#[cfg(test)]
+impl CheckedPathSpecification {
+    pub(crate) fn new(function: &ProgramFunction, path: &SymbolicExecutionPath) -> Option<Self> {
+        let mut conclusion = path.theorem.proposition();
+        while let Proposition::Implies(_, body) = conclusion {
+            conclusion = body;
+        }
+        let Proposition::ProgramFunctionVerifies {
+            state,
+            function: proved_function,
+            arguments,
+            outcome,
+        } = conclusion
+        else {
+            return None;
+        };
+        if proved_function.as_ref() != function {
+            return None;
+        }
+        let specification = FunctionSpecification::new(
+            state.as_ref().clone(),
+            arguments.clone(),
+            path.assumptions.pure_facts(),
+            outcome.clone(),
+        );
+        let theorem = prove_program_function_satisfies_specification_from_symbolic_path(
+            function.clone(),
+            specification.clone(),
+            path,
+        )?;
+        Some(Self {
+            function: function.clone(),
+            specification,
+            theorem,
+            path_origin: path.theorem.clone(),
+        })
+    }
+
+    pub(crate) fn specification(&self) -> &FunctionSpecification {
+        &self.specification
+    }
+
+    pub(crate) fn complete(
+        &self,
+        completion: &crate::kernel::proof::CheckedProposition,
+        path: &SymbolicExecutionPath,
+    ) -> Result<CheckedFunctionProposition, String> {
+        if !std::sync::Arc::ptr_eq(&self.path_origin.proposition, &path.theorem.proposition) {
+            return Err("the specification belongs to a different checked path".to_string());
+        }
+        let mut checked = program_checked_function_proposition_with_reason(
+            &self.function,
+            &self.specification,
+            &self.theorem,
+            completion,
+            path,
+        )?;
+        checked.path_origin = Some(self.path_origin.clone());
+        Ok(checked)
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn program_checked_function_proposition_with_reason(
+    function: &ProgramFunction,
+    specification: &FunctionSpecification,
     theorem: &Theorem,
     completion: &crate::kernel::proof::CheckedProposition,
-    path: &SymbolicCExecutionPath,
-) -> Result<CCheckedFunctionProposition, String> {
+    path: &SymbolicExecutionPath,
+) -> Result<CheckedFunctionProposition, String> {
     fn conclusion(theorem: &Theorem) -> &Proposition {
         let mut proposition = theorem.proposition();
         while let Proposition::Implies(_, body) = proposition {
@@ -15,11 +111,7 @@ pub(crate) fn c_checked_function_proposition_with_reason(
         proposition
     }
     match conclusion(theorem) {
-        Proposition::CFunctionSatisfiesSpecification {
-            function: proved_function,
-            specification: proved_specification,
-        }
-        | Proposition::CFunctionPartiallySatisfiesSpecification {
+        Proposition::ProgramFunctionPartiallySatisfiesSpecification {
             function: proved_function,
             specification: proved_specification,
         } if **proved_function == *function && proved_specification.as_ref() == specification => {}
@@ -30,10 +122,10 @@ pub(crate) fn c_checked_function_proposition_with_reason(
         }
     }
     // The origin is evidence for this exact checked path, never an arbitrary
-    // caller-supplied snapshot. Its producer checked the body against its
+    // caller-supplied state. Its producer checked the body against its
     // retained trace and applied the contract exit rule to that same trace.
     match conclusion(path.theorem()) {
-        Proposition::CFunctionVerifies {
+        Proposition::ProgramFunctionVerifies {
             state,
             function: proved_function,
             arguments,
@@ -52,23 +144,24 @@ pub(crate) fn c_checked_function_proposition_with_reason(
         .outcome()
         .ok_or_else(|| "the proposition completion has no concrete function outcome".to_string())?;
     let exceptional = match specification.outcome() {
-        CFunctionOutcome::Return { .. } => false,
-        CFunctionOutcome::Throw { .. } => true,
-        CFunctionOutcome::VerificationDiverges => {
+        FunctionOutcome::Return { .. } => false,
+        FunctionOutcome::Throw { .. } => true,
+        FunctionOutcome::VerificationDiverges => {
             return Err("the checked path outcome is verification divergence".to_string());
         }
-        CFunctionOutcome::UndefinedBehavior(_) => {
+        FunctionOutcome::UndefinedBehavior(_) => {
             return Err("the checked path outcome is undefined behavior".to_string());
         }
-        CFunctionOutcome::RuntimeError(
-            CRuntimeError::FunctionContract(message)
-            | CRuntimeError::UnsuppliedResourceValue(message),
+        FunctionOutcome::RuntimeError(
+            RuntimeError::FunctionContract(message)
+            | RuntimeError::InvalidContractResource(message)
+            | RuntimeError::UnsuppliedResourceValue(message),
         ) => {
             return Err(format!(
                 "the checked path outcome is a function-contract runtime error: {message}"
             ));
         }
-        CFunctionOutcome::RuntimeError(error) => {
+        FunctionOutcome::RuntimeError(error) => {
             return Err(format!(
                 "the checked path outcome is a runtime error: {}",
                 super::describe_certification_runtime_error(error)
@@ -80,14 +173,14 @@ pub(crate) fn c_checked_function_proposition_with_reason(
             "the proposition completion has the wrong exceptional outcome kind".to_string(),
         );
     }
-    let matches_program_state = |outcome: &CFunctionOutcome| {
+    let matches_program_state = |outcome: &FunctionOutcome| {
         let (value, state, exceptional) = match outcome {
-            CFunctionOutcome::Return { value, state } => (value, state, false),
-            CFunctionOutcome::Throw { value, state } => (value, state, true),
+            FunctionOutcome::Return { value, state } => (value, state, false),
+            FunctionOutcome::Throw { value, state } => (value, state, true),
             _ => return false,
         };
         completed.is_exceptional == exceptional
-            && completed.result.as_ref() == value
+            && value == &completed.result
             && memories_match_up_to_cached_reads(completed.state.memory(), state.memory())
             && completed.state.locals() == state.locals()
             && completed.state.aggregate_destination == state.aggregate_destination
@@ -96,8 +189,8 @@ pub(crate) fn c_checked_function_proposition_with_reason(
     // completion can also retain the body's sparse block layout, while the
     // exit rule restores the caller's layout. Only the producer's checked
     // correspondence admits that difference; memory contents are never erased
-    // or matched by source spelling. A state-embedded proposition still must
-    // match the exact contract lowering when this evidence is consumed.
+    // or matched by source spelling. The completion remains tied to this
+    // checked program outcome when its claim judgment is consumed.
     if !matches_program_state(specification.outcome())
         && !path
             .completion_origin
@@ -108,7 +201,8 @@ pub(crate) fn c_checked_function_proposition_with_reason(
             "the proposition completion does not match the checked program state".to_string(),
         );
     }
-    Ok(CCheckedFunctionProposition {
+    Ok(CheckedFunctionProposition {
+        path_origin: None,
         function: function.clone(),
         specification: specification.clone(),
         proposition: completion.proposition().clone(),
@@ -116,17 +210,17 @@ pub(crate) fn c_checked_function_proposition_with_reason(
     })
 }
 
-/// Compare exact snapshots while allowing only producer-recorded caching of
-/// their own typed reads. Each hop descends the newer snapshot's derivation;
+/// Compare exact states while allowing only producer-recorded caching of
+/// their own typed reads. Each hop descends the newer state's derivation;
 /// unrelated cells, facts, and execution history are never visited. Read
 /// identity alone is insufficient: forgotten knowledge, havoc, stores, and
 /// allocation changes remain barriers even when some reads are unchanged.
 pub(in crate::kernel) fn memories_match_up_to_cached_reads(
-    left: &CMemory,
-    right: &CMemory,
+    left: &SymbolicMemory,
+    right: &SymbolicMemory,
 ) -> bool {
-    let mut left = intern_c_memory_ref(left);
-    let mut right = intern_c_memory_ref(right);
+    let mut left = intern_memory_ref(left);
+    let mut right = intern_memory_ref(right);
     while left != right {
         crate::instrumentation::record_deterministic_work(1);
         if left.arena_id().0 != right.arena_id().0 {
@@ -140,14 +234,16 @@ pub(in crate::kernel) fn memories_match_up_to_cached_reads(
         let Some(derivation) = newer.derivation() else {
             return false;
         };
-        let CMemoryDerivation::CellsSeeded { base, run } = derivation.as_ref() else {
+        let MemoryDerivation::CellsSeeded { base, run } = derivation.as_ref() else {
             return false;
         };
         if !matches!(
             run.value_mode(),
             crate::kernel::primitives::RunValueMode::Load
         ) || run.element_width() != run.value_width()
-            || base.read_identity() != run.source().read_identity()
+            || run
+                .source()
+                .is_none_or(|source| base.read_identity() != source.read_identity())
         {
             return false;
         }
@@ -157,66 +253,107 @@ pub(in crate::kernel) fn memories_match_up_to_cached_reads(
 }
 
 #[cfg(test)]
+fn checked_proposition_index(
+    checked_propositions: &[CheckedFunctionProposition],
+) -> CheckedPropositionIndex<'_> {
+    let mut index = CheckedPropositionIndex::default();
+    for checked in checked_propositions {
+        if let Some(claim) = &checked.claim {
+            if let Some(origin) = &checked.path_origin {
+                index
+                    .by_path
+                    .entry(claim.clone())
+                    .or_default()
+                    .insert(std::sync::Arc::as_ptr(&origin.proposition) as usize);
+            }
+            if let Some(key) = literal_completion_key(checked.specification.outcome()) {
+                index
+                    .by_literal_outcome
+                    .entry(claim.clone())
+                    .or_default()
+                    .entry(key)
+                    .or_default()
+                    .push(checked);
+            }
+            index
+                .by_claim
+                .entry(claim.clone())
+                .or_default()
+                .push(checked);
+        }
+    }
+    index
+}
+
+#[cfg(test)]
 mod cached_read_completion_tests {
     use super::*;
     use crate::kernel::proof::ProofObligation;
     use crate::kernel::proof::*;
 
-    fn pointer(block: &str, offset: i32) -> Pointer {
-        Pointer {
-            block: block.into(),
-            offset: PointerOffsetTerm::Constant(i64::from(offset)),
-        }
+    fn pointer(block: &str, offset: i32) -> Address {
+        Address::new(block.into(), AddressOffset::constant(i64::from(offset)))
     }
 
-    fn cache(memory: &CMemory, source: &CMemory, count: u32, width: u32) -> CMemory {
+    fn cache(
+        memory: &SymbolicMemory,
+        source: &SymbolicMemory,
+        count: u32,
+        width: u32,
+    ) -> SymbolicMemory {
         memory.clone().with_seeded_cells(
             pointer("cache", 0),
             width,
-            CType::Int32,
+            ProgramType::Int32,
             0,
             count,
-            intern_c_memory_ref(source),
+            intern_memory_ref(source),
         )
     }
 
     fn check_completion(
-        memory: CMemory,
-        published: CMemory,
-    ) -> Result<CCheckedFunctionProposition, String> {
-        let proposition = Proposition::ConditionIs(ConditionTerm::Constant(true), true);
-        let state = CState::new().with_memory(published);
-        let function = c_function(
-            CType::Int32,
+        memory: SymbolicMemory,
+        published: SymbolicMemory,
+    ) -> Result<CheckedFunctionProposition, String> {
+        let proposition =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
+        let state = ExecutionState::new().with_memory(published);
+        let function = program_function(
+            ProgramType::Int32,
             "cached_read_completion",
             vec![],
-            c_return(c_int32_literal(0)),
+            program_return(crate::kernel::program_expression::int32_literal(0)),
         );
-        let outcome = CFunctionOutcome::Return {
-            value: int32(0),
+        let outcome = FunctionOutcome::Return {
+            value: int32(0).into(),
             state: Box::new(state.clone()),
         };
         let specification =
-            c_function_specification(state.clone(), vec![], vec![], outcome.clone());
-        let path = SymbolicCExecutionPath {
+            program_function_specification(state.clone(), vec![], vec![], outcome.clone());
+        let path = SymbolicExecutionPath {
+            finishes_loop_guard: false,
+            descent_step: None,
             completion_origin: Some(outcome.clone()),
+            call_result: None,
             assumptions: PureFactContext::new(),
             post_assumptions: None,
             facts: ExecutionFacts::new(),
             effect_facts: ExecutionFacts::new(),
             obligations: vec![],
-            theorem: Theorem::new(Proposition::CFunctionVerifies {
+            theorem: Theorem::new(Proposition::ProgramFunctionVerifies {
                 state: Box::new(state),
                 function: Box::new(function.clone()),
                 arguments: vec![],
                 outcome,
             }),
-            loan_evidence: crate::kernel::loans::empty_checked_loan_evidence_sequence(),
+            borrow_evidence: crate::kernel::borrows::empty_checked_borrow_evidence_sequence(),
         };
-        let theorem = Theorem::new(Proposition::CFunctionSatisfiesSpecification {
-            function: Box::new(function.clone()),
-            specification: Box::new(specification.clone()),
-        });
+        let theorem = Theorem::new(
+            Proposition::ProgramFunctionPartiallySatisfiesSpecification {
+                function: Box::new(function.clone()),
+                specification: Box::new(specification.clone()),
+            },
+        );
         let proof: ProofObject<(), ProofObligation<(), Arc<OutcomeProofState<()>>>, ()> =
             ProofObject::root(
                 (),
@@ -226,9 +363,10 @@ mod cached_read_completion_tests {
                         (),
                         Arc::new(OutcomeProofState::new(
                             OutcomeProofCore {
+                                publication: None,
                                 identity: OutcomeIdentity::fresh(),
-                                result: Arc::new(int32(0)),
-                                state: CState::new().with_memory(memory).into(),
+                                result: int32(0).into(),
+                                state: ExecutionState::new().with_memory(memory).into(),
                                 store_consequences_available: false,
                                 is_exceptional: false,
                                 effect_facts: ExecutionFacts::new().into(),
@@ -237,27 +375,67 @@ mod cached_read_completion_tests {
                         )),
                     )),
                     ProofBranchState {
-                        facts: ProofFacts::from_ordered(&[proposition]),
-                        unfolded_predicates: PersistentOrderedSet::default(),
+                        facts: PureFactStore::from_ordered(&[proposition]),
                         execution: None,
                     },
                 ),
             );
         let closed = proof
-            .apply_assumption(PropositionAssumptionContext::Exact)
+            .apply_close_by_fact(PropositionKnownContext::Exact)
             .unwrap_or_else(|_| panic!("the stated proposition must close"));
-        c_checked_function_proposition_with_reason(
+        let completion = closed.completed_proposition().unwrap();
+        let checked = program_checked_function_proposition_with_reason(
             &function,
             &specification,
             &theorem,
-            &closed.completed_proposition().unwrap(),
+            &completion,
+            &path,
+        )?;
+        assert!(
+            checked.path_origin.is_none(),
+            "generic specifications retain premise checks"
+        );
+        let strengthened = FunctionSpecification::new(
+            specification.state().clone(),
+            specification.arguments().to_vec(),
+            vec![Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::constant(false),
+                true,
+            )],
+            specification.outcome().clone(),
+        );
+        let conditional = prove_program_function_satisfies_specification_from_symbolic_path(
+            function.clone(),
+            strengthened.clone(),
             &path,
         )
+        .unwrap();
+        let conditional_completion = program_checked_function_proposition_with_reason(
+            &function,
+            &strengthened,
+            &conditional,
+            &completion,
+            &path,
+        )?;
+        assert!(
+            conditional_completion.path_origin.is_none(),
+            "extra specification premises must never acquire direct path authority"
+        );
+        let owned = CheckedPathSpecification::new(&function, &path).unwrap();
+        assert!(owned.complete(&completion, &path)?.path_origin.is_some());
+        let mut reconstructed = path.clone();
+        reconstructed.theorem = Theorem::new(path.theorem.proposition().clone());
+        assert_eq!(reconstructed.theorem, path.theorem);
+        assert!(
+            owned.complete(&completion, &reconstructed).is_err(),
+            "equal propositions from independent producers are not the same path receipt"
+        );
+        Ok(checked)
     }
 
     #[test]
     fn proposition_completion_accepts_own_read_cache_but_not_program_changes() {
-        let before = CMemory::new();
+        let before = SymbolicMemory::new();
         let cached = cache(&before, &before, 8, 4);
         assert_ne!(before, cached);
         assert!(check_completion(cached.clone(), before.clone()).is_ok());
@@ -271,7 +449,7 @@ mod cached_read_completion_tests {
 
     #[test]
     fn proposition_completion_does_not_cross_call_havoc_for_cached_reads() {
-        let before = CMemory::new();
+        let before = SymbolicMemory::new();
         let after = before.clone().with_call_memory_havoc(
             Variable(91_001),
             &[],
@@ -291,10 +469,10 @@ mod cached_read_completion_tests {
     }
 }
 
-pub fn c_function_outcomes_definitionally_equal(
-    function: &CFunction,
-    left: &CFunctionOutcome,
-    right: &CFunctionOutcome,
+pub fn program_function_outcomes_definitionally_equal(
+    function: &ProgramFunction,
+    left: &FunctionOutcome,
+    right: &FunctionOutcome,
     assumptions: &PureFactContext,
 ) -> bool {
     if left == right {
@@ -302,35 +480,39 @@ pub fn c_function_outcomes_definitionally_equal(
     }
     match (left, right) {
         (
-            CFunctionOutcome::Return {
+            FunctionOutcome::Return {
                 value: _,
                 state: left_state,
             },
-            CFunctionOutcome::Return {
+            FunctionOutcome::Return {
                 value: _,
                 state: right_state,
             },
         ) => {
-            if !c_function_outcomes_program_state_definitionally_equal(left, right, assumptions) {
+            if !program_function_outcomes_program_state_definitionally_equal(
+                left,
+                right,
+                assumptions,
+            ) {
                 return false;
             }
             resource_context_definitionally_contains(
                 left_state.resources(),
                 right_state.resources(),
                 function.composite_resource_definitions(),
-                left_state.memory(),
+                &left_state.program_point(),
                 assumptions,
             ) || resource_context_definitionally_contains(
                 right_state.resources(),
                 left_state.resources(),
                 function.composite_resource_definitions(),
-                left_state.memory(),
+                &left_state.program_point(),
                 assumptions,
             ) || resource_contexts_definitionally_equal(
                 function,
-                left_state.memory(),
+                &left_state.program_point(),
                 left_state.resources(),
-                right_state.memory(),
+                &right_state.program_point(),
                 right_state.resources(),
                 assumptions,
             )
@@ -339,26 +521,108 @@ pub fn c_function_outcomes_definitionally_equal(
     }
 }
 
+/// The equality graph compares the bit pattern of a floating return value.
+fn float_bits_for_resolution(
+    view: crate::kernel::FloatOperandView<'_>,
+) -> std::borrow::Cow<'_, OldMachineTerm> {
+    use std::borrow::Cow;
+    if let Some(word) = view.written_input() {
+        return Cow::Borrowed(word);
+    }
+    if let Some((format, bits)) = view.literal() {
+        return Cow::Owned(OldMachineTerm::literal_word(format, bits));
+    }
+    if let Some(variable) = view.variable() {
+        return Cow::Owned(OldMachineTerm::var(variable));
+    }
+    if let crate::kernel::FloatOperandView::Shared(root) = view
+        && let KernelTermNode::FloatRead(read) = root.node()
+    {
+        return Cow::Owned(read.written_scalar(view.format().load_kind()));
+    }
+    Cow::Borrowed(
+        view.written_operand()
+            .expect("floating producer has a written bit pattern"),
+    )
+}
+
+fn retained_values_equal_for_memory_resolution(
+    left: &crate::kernel::ExecutionValue,
+    right: &crate::kernel::ExecutionValue,
+    assumptions: &PureFactContext,
+) -> bool {
+    use crate::kernel::{ExecutionValue, FloatOperandView};
+    let floats = (left.float(), right.float());
+    if floats.0.map(FloatOperandView::format) != floats.1.map(FloatOperandView::format) {
+        return false;
+    }
+    if let (Some(a), Some(b)) = floats {
+        if matches!((a, b), (FloatOperandView::Shared(a), FloatOperandView::Shared(b)) if a == b) {
+            return true;
+        }
+        return crate::kernel::reasoning::bitvector_terms_proven_equal_for_memory_resolution(
+            &float_bits_for_resolution(a),
+            &float_bits_for_resolution(b),
+            assumptions,
+        );
+    }
+    if left.same_written_value(right) {
+        return true;
+    }
+    if let (Some((af, a)), Some((bf, b))) = (left.written_machine(), right.written_machine()) {
+        return af == bf
+            && crate::kernel::reasoning::machine_values_equal_for_memory_resolution(
+                af,
+                a,
+                b,
+                assumptions,
+            );
+    }
+    // Only pointers have a further equality rule after exact program-value
+    // and scalar equality. Its premises include the whole pointer metadata.
+    let pointer = |value: &ExecutionValue| match value {
+        ExecutionValue::Native(ProgramValue::Pointer(pointer)) => Some(pointer.clone()),
+        ExecutionValue::Shared(root) => root
+            .pointer_payload()
+            .map(|pointer| pointer.export().expect("retained pointer result"))
+            .or_else(|| match root.written_argument()? {
+                PureFunctionArgument::Value(ProgramValue::Pointer(pointer)) => {
+                    Some(pointer.clone())
+                }
+                _ => None,
+            }),
+        _ => None,
+    };
+    pointer(left).zip(pointer(right)).is_some_and(|(a, b)| {
+        assumptions.pointer_provenance_match(&a, &b)
+            && crate::kernel::reasoning::pointers_proven_equal_for_memory_resolution(
+                a.address(),
+                b.address(),
+                assumptions,
+            )
+    })
+}
+
 /// Compares the observable program portion of two outcomes, leaving ghost
 /// resource representation to the definitional resource checks.
-pub fn c_function_outcomes_program_state_definitionally_equal(
-    left: &CFunctionOutcome,
-    right: &CFunctionOutcome,
+pub fn program_function_outcomes_program_state_definitionally_equal(
+    left: &FunctionOutcome,
+    right: &FunctionOutcome,
     assumptions: &PureFactContext,
 ) -> bool {
     match (left, right) {
         (
-            CFunctionOutcome::Return {
+            FunctionOutcome::Return {
                 value: left_value,
                 state: left_state,
             },
-            CFunctionOutcome::Return {
+            FunctionOutcome::Return {
                 value: right_value,
                 state: right_state,
             },
         ) => {
-            c_values_proven_equal_for_memory_resolution(left_value, right_value, assumptions)
-                && c_memories_definitionally_equal(
+            retained_values_equal_for_memory_resolution(left_value, right_value, assumptions)
+                && memories_definitionally_equal(
                     left_state.memory(),
                     right_state.memory(),
                     assumptions,
@@ -371,19 +635,20 @@ pub fn c_function_outcomes_program_state_definitionally_equal(
 /// Compares the observable program state of two return paths by matching their
 /// certified execution histories. Resource representation remains the
 /// responsibility of the separate resource certificate.
-pub fn c_function_outcomes_program_state_equal_by_execution_provenance(
-    left: &CFunctionOutcome,
+#[cfg(test)]
+pub fn program_function_outcomes_program_state_equal_by_derivation(
+    left: &FunctionOutcome,
     left_facts: &(impl ExecutionFactSource + ?Sized),
-    right: &CFunctionOutcome,
+    right: &FunctionOutcome,
     right_facts: &(impl ExecutionFactSource + ?Sized),
     assumptions: &PureFactContext,
 ) -> bool {
     let (
-        CFunctionOutcome::Return {
+        FunctionOutcome::Return {
             value: left_value,
             state: left_state,
         },
-        CFunctionOutcome::Return {
+        FunctionOutcome::Return {
             value: right_value,
             state: right_state,
         },
@@ -391,19 +656,20 @@ pub fn c_function_outcomes_program_state_equal_by_execution_provenance(
     else {
         return false;
     };
-    memories_equal_by_execution_provenance(
+    memories_equal_by_derivation(
         left_state.memory(),
         left_facts,
         right_state.memory(),
         right_facts,
         assumptions,
-    ) && c_values_proven_equal_for_memory_resolution(left_value, right_value, assumptions)
+    ) && retained_values_equal_for_memory_resolution(left_value, right_value, assumptions)
 }
 
-fn memories_equal_by_execution_provenance(
-    left_final: &CMemory,
+#[cfg(test)]
+fn memories_equal_by_derivation(
+    left_final: &SymbolicMemory,
     left_facts: &(impl ExecutionFactSource + ?Sized),
-    right_final: &CMemory,
+    right_final: &SymbolicMemory,
     right_facts: &(impl ExecutionFactSource + ?Sized),
     assumptions: &PureFactContext,
 ) -> bool {
@@ -421,16 +687,17 @@ fn memories_equal_by_execution_provenance(
     if left_stores.is_empty() || left_stores.len() != right_stores.len() {
         return false;
     }
-    let chain_reaches_final = |stores: &[&CertifiedMemoryStore], final_memory: &CMemory| {
-        stores.windows(2).all(|pair| {
-            c_memories_definitionally_equal(&pair[0].after, &pair[1].before, assumptions)
-        }) && c_memories_definitionally_equal(
-            &stores.last().expect("store chain is nonempty").after,
-            final_memory,
-            assumptions,
-        )
+    let chain_reaches_final = |stores: &[&CertifiedMemoryStore], final_memory: &SymbolicMemory| {
+        stores
+            .windows(2)
+            .all(|pair| memories_definitionally_equal(&pair[0].after, &pair[1].before, assumptions))
+            && memories_definitionally_equal(
+                &stores.last().expect("store chain is nonempty").after,
+                final_memory,
+                assumptions,
+            )
     };
-    c_memories_definitionally_equal(&left_stores[0].before, &right_stores[0].before, assumptions)
+    memories_definitionally_equal(&left_stores[0].before, &right_stores[0].before, assumptions)
         && chain_reaches_final(&left_stores, left_final)
         && chain_reaches_final(&right_stores, right_final)
         && left_stores.iter().zip(&right_stores).all(|(left, right)| {
@@ -438,58 +705,108 @@ fn memories_equal_by_execution_provenance(
                 &left.pointer,
                 &right.pointer,
                 assumptions,
-            ) || (left.pointer.block == right.pointer.block
-                && c_pointer_offsets_proven_equal_for_effect(
+            ) || (left.pointer.base == right.pointer.base
+                && program_pointer_offsets_proven_equal_for_effect(
                     &left.pointer.offset,
                     &right.pointer.offset,
                     assumptions,
                 )))
-                && c_values_proven_equal_for_memory_resolution(
-                    &left.value,
-                    &right.value,
-                    assumptions,
-                )
+                && store_values_proven_equal(&left.value, &right.value, assumptions)
         })
+}
+
+#[cfg(test)]
+fn store_values_proven_equal(
+    left: &CertifiedStoreValue,
+    right: &CertifiedStoreValue,
+    assumptions: &PureFactContext,
+) -> bool {
+    left == right
+        || left
+            .held_read_identity()
+            .zip(right.held_read_identity())
+            .is_some_and(|(left, right)| left == right)
+        || program_values_proven_equal_for_memory_resolution(
+            left.native_for_equivalence(),
+            right.native_for_equivalence(),
+            assumptions,
+        )
+}
+
+#[test]
+fn matching_signed_store_values_borrow_the_read_across_carriers() {
+    use crate::kernel::{ExecutionValue, KernelMemoryRead, KernelTerm, StoredMemoryValue};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let format = MachineIntegerType::Int64;
+    let kind = LoadKind::of_type(format.program_type()).unwrap();
+    let address = Address::symbolic(Variable(1_098_025));
+    let point = ProgramPoint::starting_at(&SymbolicMemory::new());
+    let exact = KernelMemoryRead::at(point.clone().for_exact_read(), &address).written_read(kind);
+    let indexed = KernelMemoryRead::at(point.for_indexed_cell_read(), &address).written_read(kind);
+    let root = KernelTerm::from_owned_machine_read(format, exact);
+    let selected =
+        StoredMemoryValue::from_registered_signed_read(&ExecutionValue::from(root.clone()))
+            .expect("retained signed read");
+    let retained = CertifiedStoreValue::RegisteredInt64Read(selected);
+    let native = CertifiedStoreValue::Native(ProgramValue::Int64(
+        crate::kernel::RetainedInt64::from_test_word(indexed.clone().into_word()),
+    ));
+    let unsigned = CertifiedStoreValue::Native(ProgramValue::UInt64(
+        crate::kernel::RetainedUInt64::from_read(indexed).unwrap(),
+    ));
+
+    assert_ne!(retained, native);
+    assert_ne!(retained.held_read_identity(), unsigned.held_read_identity());
+    let assumptions = PureFactContext::new();
+    assert!(store_values_proven_equal(&retained, &native, &assumptions));
+    assert!(store_values_proven_equal(&native, &retained, &assumptions));
+
+    // An owned Int64 read is its typed descriptor.
+    assert!(matches!(
+        root.integer_read_form(),
+        Some(crate::kernel::IntegerReadForm::Descriptor { .. })
+    ));
+    assert!(!root.has_cached_machine_leaf());
 }
 
 /// Two memories are equal when their derivation chains match edge by
 /// edge down to a definitionally equal pair. Each step descends one side's
 /// `base`, whose id is strictly smaller, so the recursion is finite with
 /// no depth cut.
+#[cfg(test)]
 fn memories_equal_by_matching_derivations(
-    left: &CMemory,
-    right: &CMemory,
+    left: &SymbolicMemory,
+    right: &SymbolicMemory,
     assumptions: &PureFactContext,
 ) -> bool {
     matching_recomputed_call_havoc_views(left, right, assumptions).is_some()
 }
 
 /// Matches two recomputed memory histories and returns the exact pairs of call
-/// result snapshots encountered on the successful path. Execution-proof
+/// result states encountered on the successful path. Execution-proof
 /// construction uses these pairs to register another concrete view of an
 /// already checked call event; the pairs themselves are never authority.
 pub(crate) fn matching_recomputed_call_havoc_views(
-    left: &CMemory,
-    right: &CMemory,
+    left: &SymbolicMemory,
+    right: &SymbolicMemory,
     assumptions: &PureFactContext,
-) -> Option<Vec<(SharedCMemory, SharedCMemory)>> {
-    fn transparent_base(derivation: &CMemoryDerivation) -> Option<&SharedCMemory> {
+) -> Option<Vec<(SharedMemory, SharedMemory)>> {
+    fn transparent_base(derivation: &MemoryDerivation) -> Option<&SharedMemory> {
         match derivation {
-            CMemoryDerivation::Store {
+            MemoryDerivation::Store {
                 base,
                 pointer,
                 value,
                 ..
-            } if pointer.block.is_local_block()
-                || store_is_self_materialization(base, pointer, value) =>
+            } if pointer.base.is_local_block()
+                || store_is_self_materialization(base, pointer, value.value()) =>
             {
                 Some(base)
             }
-            CMemoryDerivation::BlockDeclared { base, block } if block.is_local_block() => {
-                Some(base)
-            }
-            CMemoryDerivation::ContractAllocationClaimsChanged { base } => Some(base),
-            CMemoryDerivation::CellsForgotten { base } => Some(base),
+            MemoryDerivation::BlockDeclared { base, block } if block.is_local_block() => Some(base),
+            MemoryDerivation::ContractAllocationClaimsChanged { base } => Some(base),
+            MemoryDerivation::CellsForgotten { base } => Some(base),
             _ => None,
         }
     }
@@ -501,38 +818,35 @@ pub(crate) fn matching_recomputed_call_havoc_views(
     /// must see through them. Purely structural — the load's memory operand
     /// must be the base itself (by interned identity), no proving.
     fn store_is_self_materialization(
-        base: &SharedCMemory,
-        pointer: &Pointer,
-        value: &CValue,
+        base: &SharedMemory,
+        pointer: &Address,
+        value: &crate::kernel::ExecutionValue,
     ) -> bool {
-        let (CValue::Int8(Bitvector32Term::MemoryLoad(load_memory, load_pointer, kind))
-        | CValue::Int16(Bitvector32Term::MemoryLoad(load_memory, load_pointer, kind))
-        | CValue::Int32(Bitvector32Term::MemoryLoad(load_memory, load_pointer, kind))
-        | CValue::UInt8(Bitvector32Term::MemoryLoad(load_memory, load_pointer, kind))
-        | CValue::UInt16(Bitvector32Term::MemoryLoad(load_memory, load_pointer, kind))
-        | CValue::UInt32(Bitvector32Term::MemoryLoad(load_memory, load_pointer, kind))
-        | CValue::Int64(Bitvector32Term::MemoryLoad(load_memory, load_pointer, kind))
-        | CValue::UInt64(Bitvector32Term::MemoryLoad(load_memory, load_pointer, kind))) = value
-        else {
+        let Some((format, operand)) = value.written_machine() else {
             return false;
         };
-        // Storing a read back is a no-op only when it is the cell's own read:
-        // a narrower or differently signed read changes the cell.
-        load_pointer.as_ref() == pointer
-            && kind.reads_value(value)
-            && intern_c_memory_ref(load_memory).arena_id() == base.arena_id()
+        if format.format().bits() > 64 {
+            return false;
+        }
+        let Some((point, load_pointer, kind)) = operand.written_read_point() else {
+            return false;
+        };
+        // Storing a read back is a no-op only for the same cell and read kind.
+        &load_pointer == pointer
+            && LoadKind::of_type(format.program_type()) == Some(kind)
+            && intern_memory_ref(point.seen_memory().memory()).arena_id() == base.arena_id()
     }
     fn match_inner(
-        left: &CMemory,
-        right: &CMemory,
+        left: &SymbolicMemory,
+        right: &SymbolicMemory,
         assumptions: &PureFactContext,
-        views: &mut Vec<(SharedCMemory, SharedCMemory)>,
+        views: &mut Vec<(SharedMemory, SharedMemory)>,
     ) -> bool {
-        if c_memories_definitionally_equal(left, right, assumptions) {
+        if memories_definitionally_equal(left, right, assumptions) {
             return true;
         }
-        let left = intern_c_memory_ref(left);
-        let right = intern_c_memory_ref(right);
+        let left = intern_memory_ref(left);
+        let right = intern_memory_ref(right);
         let left_derivation = left.derivation();
         let right_derivation = right.derivation();
         if let Some(base) = left_derivation.as_deref().and_then(transparent_base) {
@@ -543,12 +857,12 @@ pub(crate) fn matching_recomputed_call_havoc_views(
         }
         match (left_derivation.as_deref(), right_derivation.as_deref()) {
             (
-                Some(CMemoryDerivation::CallHavoc {
+                Some(MemoryDerivation::CallHavoc {
                     base: left_base,
                     mutable_ranges: left_ranges,
                     ..
                 }),
-                Some(CMemoryDerivation::CallHavoc {
+                Some(MemoryDerivation::CallHavoc {
                     base: right_base,
                     mutable_ranges: right_ranges,
                     ..
@@ -563,12 +877,12 @@ pub(crate) fn matching_recomputed_call_havoc_views(
                 true
             }
             (
-                Some(CMemoryDerivation::LoopHavoc {
+                Some(MemoryDerivation::LoopHavoc {
                     base: left_base,
                     mutable_ranges: left_ranges,
                     ..
                 }),
-                Some(CMemoryDerivation::LoopHavoc {
+                Some(MemoryDerivation::LoopHavoc {
                     base: right_base,
                     mutable_ranges: right_ranges,
                     ..
@@ -588,13 +902,13 @@ pub(crate) fn matching_recomputed_call_havoc_views(
                 ranges_match && match_inner(left_base, right_base, assumptions, views)
             }
             (
-                Some(CMemoryDerivation::Store {
+                Some(MemoryDerivation::Store {
                     base: left_base,
                     pointer: left_pointer,
                     value: left_value,
                     ..
                 }),
-                Some(CMemoryDerivation::Store {
+                Some(MemoryDerivation::Store {
                     base: right_base,
                     pointer: right_pointer,
                     value: right_value,
@@ -605,9 +919,9 @@ pub(crate) fn matching_recomputed_call_havoc_views(
                     left_pointer,
                     right_pointer,
                     assumptions,
-                ) && c_values_proven_equal_for_memory_resolution(
-                    left_value,
-                    right_value,
+                ) && retained_values_equal_for_memory_resolution(
+                    left_value.value(),
+                    right_value.value(),
                     assumptions,
                 ) && match_inner(left_base, right_base, assumptions, views)
             }
@@ -615,12 +929,12 @@ pub(crate) fn matching_recomputed_call_havoc_views(
             // store as above.
             (
                 Some(
-                    left_seeded @ CMemoryDerivation::CellsSeeded {
+                    left_seeded @ MemoryDerivation::CellsSeeded {
                         base: left_base, ..
                     },
                 ),
                 Some(
-                    right_seeded @ CMemoryDerivation::CellsSeeded {
+                    right_seeded @ MemoryDerivation::CellsSeeded {
                         base: right_base, ..
                     },
                 ),
@@ -637,7 +951,7 @@ pub(crate) fn matching_recomputed_call_havoc_views(
                                 left_pointer,
                                 right_pointer,
                                 assumptions,
-                            ) && c_values_proven_equal_for_memory_resolution(
+                            ) && program_values_proven_equal_for_memory_resolution(
                                 left_value,
                                 right_value,
                                 assumptions,
@@ -655,8 +969,8 @@ pub(crate) fn matching_recomputed_call_havoc_views(
 }
 
 fn memory_range_lists_definitionally_equal(
-    left: &[CMemoryRange],
-    right: &[CMemoryRange],
+    left: &[MemoryRange],
+    right: &[MemoryRange],
     assumptions: &PureFactContext,
 ) -> bool {
     left.len() == right.len()
@@ -689,42 +1003,41 @@ fn memory_range_lists_definitionally_equal(
 mod range_list_equality_graph_tests {
     use super::*;
 
-    fn var(id: u64) -> Bitvector32Term {
-        Bitvector32Term::Variable(Variable(id))
+    fn var(id: u64) -> OldMachineTerm {
+        OldMachineTerm::var(Variable(id))
     }
 
     #[test]
-    fn certified_range_list_endpoints_use_graph_with_snapshot_scope() {
+    fn certified_range_list_endpoints_use_graph_with_state_scope() {
         let _session = crate::kernel::VerificationSession::enter();
-        let before = crate::kernel::intern_c_memory(CMemory::new().with_block("range-list", 8));
-        let pointer = |index| Pointer {
-            block: "range-list".into(),
-            offset: PointerOffsetTerm::scale_int32(index, 4),
-        };
-        let load = |memory: &SharedCMemory, index| {
-            Bitvector32Term::Variable(crate::kernel::load_variable_for_cell_with_origin(
-                memory,
+        let before =
+            crate::kernel::intern_memory(SymbolicMemory::new().with_block("range-list", 8));
+        let pointer =
+            |index| Address::new("range-list".into(), AddressOffset::scale_int32(index, 4));
+        let load = |memory: &SharedMemory, index| {
+            OldMachineTerm::var(crate::kernel::load_variable_for_cell_with_origin(
+                &crate::kernel::ProgramPoint::starting_at((memory).memory()),
                 &pointer(index),
-                crate::kernel::LoadKind::Bits32,
+                crate::kernel::LoadKind::Int32,
                 4,
-                memory,
+                &crate::kernel::ProgramPoint::starting_at((memory).memory()),
             ))
         };
         let (a, b) = (var(91), var(92));
-        let after = crate::kernel::intern_c_memory(before.memory().clone().store(
+        let after = crate::kernel::intern_memory(before.memory().clone().store(
             pointer(b.clone()),
-            CValue::Int32(Bitvector32Term::Constant(9)),
+            crate::kernel::test_terms::int32_literal_value(9),
         ));
-        let base = Pointer::symbolic(Variable(9100));
-        let sum = |value| Bitvector32Term::add(value, Bitvector32Term::Constant(1));
-        let range = |start| CMemoryRange::new(base.clone(), start, Bitvector32Term::Constant(16));
+        let base = Address::symbolic(Variable(9100));
+        let sum = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
+        let range = |start| MemoryRange::new(base.clone(), start, OldMachineTerm::constant(16));
         let left = range(sum(load(&before, a.clone())));
         let right = range(sum(load(&before, b.clone())));
         let later = range(sum(load(&after, b.clone())));
-        let premise = ConditionTerm::equal(a, b);
+        let premise = StoredConditionTerm::int32_equal(a, b);
         let parent = PureFactContext::new();
-        let branch = parent.clone().assume_condition(premise.clone(), true);
-        let matches = |context: &PureFactContext, right: &CMemoryRange| {
+        let branch = parent.clone().assume_condition_field(premise.clone(), true);
+        let matches = |context: &PureFactContext, right: &MemoryRange| {
             memory_range_lists_definitionally_equal(
                 std::slice::from_ref(&left),
                 std::slice::from_ref(right),
@@ -737,11 +1050,9 @@ mod range_list_equality_graph_tests {
         assert_eq!(PureFactContext::bitvector_equality_index_fact_visits(), 0);
         assert!(!matches(&branch, &later));
         assert!(!matches(&parent, &right));
-        let withdrawn = branch.without_exact_fact(&Proposition::ConditionIs(premise, true));
-        assert!(!matches(&withdrawn, &right));
         assert!(!matches(
             &branch,
-            &CMemoryRange::new_with_element_width(
+            &MemoryRange::new_with_element_width(
                 base,
                 right.start().clone(),
                 right.end().clone(),
@@ -758,256 +1069,114 @@ mod range_list_equality_graph_tests {
     }
 }
 
-/// Whether two memory snapshots have the same heap status and are the same
-/// program state, up to definitional equality of the terms in their cells.
-///
-/// The `local:` blocks this skips are the ones
-/// [`local_block_no_pointer_can_reach`] allows a pointerless comparison to
-/// skip, and that function carries the argument. This is the certification
-/// side of one rule, so it must select cells and blocks with exactly that
-/// filter and nothing wider.
-pub(in crate::kernel) fn c_memories_definitionally_equal(
-    left: &CMemory,
-    right: &CMemory,
+/// Whether two memory states are the same program state. Certification
+/// compares the state a checked proof ended at with the path's own: the same
+/// state, never two states compared cell by cell.
+pub(in crate::kernel) fn memories_definitionally_equal(
+    left: &SymbolicMemory,
+    right: &SymbolicMemory,
     assumptions: &PureFactContext,
 ) -> bool {
-    if left.heap != right.heap {
-        return false;
-    }
-    if memories_proven_equal_for_memory_resolution(left, right, assumptions) {
-        return true;
-    }
-    if !left
-        .blocks
-        .iter()
-        .filter(|(block, _)| !local_block_no_pointer_can_reach(block))
-        .eq(right
-            .blocks
-            .iter()
-            .filter(|(block, _)| !local_block_no_pointer_can_reach(block)))
-    {
-        return false;
-    }
-    if left.forgotten.ended_local_blocks != right.forgotten.ended_local_blocks {
-        return false;
-    }
-    memory_cells_definitionally_contained(left, right, assumptions)
-        && memory_cells_definitionally_contained(right, left, assumptions)
-}
-
-fn memory_cells_definitionally_contained(
-    source: &CMemory,
-    target: &CMemory,
-    assumptions: &PureFactContext,
-) -> bool {
-    for (source_pointer, source_value) in source
-        .cells
-        .iter()
-        .filter(|(pointer, _)| !local_block_no_pointer_can_reach(&pointer.block))
-    {
-        // A cell the target holds under the same spelling is the match. One
-        // it does not hold is most often a read of the target that only the
-        // source has cached, which is the target's own value there whatever
-        // else the target caches. Only then is the cell looked for under
-        // another spelling, which asks an equality of every target cell.
-        let equal = if let Some(target_value) = target.cells.get(source_pointer) {
-            c_values_proven_equal_for_memory_resolution(source_value, &target_value, assumptions)
-        } else if materialized_load_is_unchanged(source_value, target, source_pointer, assumptions)
-        {
-            true
-        } else {
-            target
-                .cells
-                .iter()
-                .find(|(target_pointer, _)| {
-                    pointers_proven_equal_for_memory_resolution(
-                        source_pointer,
-                        target_pointer,
-                        assumptions,
-                    )
-                })
-                .is_some_and(|(_, target_value)| {
-                    c_values_proven_equal_for_memory_resolution(
-                        source_value,
-                        target_value,
-                        assumptions,
-                    )
-                })
-        };
-        if !equal {
-            return false;
-        }
-    }
-    for ((source_pointer, source_type), source_value) in source
-        .union_cells
-        .iter()
-        .filter(|((pointer, _), _)| !local_block_no_pointer_can_reach(&pointer.block))
-    {
-        let matching = target
-            .union_cells
-            .iter()
-            .find(|((target_pointer, target_type), _)| {
-                source_type == target_type
-                    && pointers_proven_equal_for_memory_resolution(
-                        source_pointer,
-                        target_pointer,
-                        assumptions,
-                    )
-            });
-        let equal = if let Some((_, target_value)) = matching {
-            c_values_proven_equal_for_memory_resolution(source_value, target_value, assumptions)
-        } else {
-            materialized_load_is_unchanged(source_value, target, source_pointer, assumptions)
-        };
-        if !equal {
-            return false;
-        }
-    }
-    true
-}
-
-fn materialized_load_is_unchanged(
-    value: &CValue,
-    symbolic_memory: &CMemory,
-    pointer: &Pointer,
-    assumptions: &PureFactContext,
-) -> bool {
-    // With terms canonical at creation a materialized cell holds the load
-    // variable for its load; the registry records the load it stands for.
-    let load_of = |bits: &Bitvector32Term| match bits {
-        Bitvector32Term::MemoryLoad(_, _, _) => Some(bits.clone()),
-        Bitvector32Term::Variable(variable) if crate::kernel::eval::is_load_variable(variable) => {
-            crate::kernel::eval::registered_load_term_for_variable(variable)
-        }
-        _ => None,
-    };
-    let load = match value {
-        crate::kernel::integer64_c_value!(bits) => load_of(bits),
-        // Object-pointer loads scale their read by the pointee width.
-        // Function-pointer loads instead name the exact registered read as
-        // a symbolic function at offset zero; neither form is a new write.
-        CValue::Pointer(pointer_value) => match pointer_value.pointer() {
-            Pointer {
-                block: PointerBlock::FunctionSymbolic(variable),
-                offset: PointerOffsetTerm::Constant(0),
-            } if matches!(pointer_value.c_type(), CType::FunctionPointer(_)) => {
-                load_of(&Bitvector32Term::Variable(*variable))
-            }
-            Pointer {
-                offset: PointerOffsetTerm::Int32Scaled { value: bits, .. },
-                ..
-            } => load_of(bits),
-            _ => return false,
-        },
-        _ => return false,
-    };
-    // The cell is the read only when it is a read of the cell's own kind: a
-    // narrower or differently signed load stored in it holds another value
-    // than a read of the cell returns.
-    let Some(left) = load else {
-        return false;
-    };
-    let Bitvector32Term::MemoryLoad(_, load_pointer, kind) = &left else {
-        return false;
-    };
-    let kind = *kind;
-    if LoadKind::of_value(value) != Some(kind) {
-        return false;
-    }
-    let right = Bitvector32Term::MemoryLoad(
-        crate::kernel::intern_c_memory(symbolic_memory.clone()),
-        Box::new(pointer.clone()),
-        kind,
-    );
-    pointers_proven_equal_for_memory_resolution(load_pointer, pointer, assumptions)
-        && crate::kernel::checked_atomic_load_equality(&left, &right, assumptions)
+    left.heap == right.heap && memories_proven_equal_for_memory_resolution(left, right, assumptions)
 }
 
 struct CertifiedFunctionClaimPath {
-    caller_state: CState,
-    arguments: Vec<CExpression>,
-    outcome: CFunctionOutcome,
-    exit_state: Option<CState>,
-    entry_state: CState,
+    completion_path_origin: Option<Theorem>,
+    caller_state: ExecutionState,
+    arguments: Vec<ProgramExpression>,
+    outcome: FunctionOutcome,
+    exit_state: Option<ExecutionState>,
+    entry_state: ExecutionState,
     required_resources: ResourceContext,
-    checked_required_resources: Vec<crate::kernel::functions::CCheckedResourceFact>,
+    checked_required_resources: Arc<[crate::kernel::functions::CheckedResourceFact]>,
     entry_resources: ResourceContext,
-    post_state: Option<CState>,
+    post_state: Option<ExecutionState>,
     post_resources: Option<ResourceContext>,
     assumptions: PureFactContext,
-    effect_facts: ExecutionFacts,
-    checked_resource_claims: Vec<CFunctionContractClaimKey>,
+    checked_resource_claims: Vec<FunctionContractClaimKey>,
     checked_resource_transition: bool,
+    effect_projection: Option<Arc<Result<FunctionMemoryEffectProjection, String>>>,
 }
 
-/// Diagnostic evidence from a failed contract path preparation. This carries
-/// no authority into certification; only the failed obligation and a bounded
-/// view of the facts available to its exact check are retained.
+/// A failed contract path's reason. Tests also retain a bounded fact sample
+/// to inspect the context at the exact failed check.
 #[derive(Clone, Debug)]
 pub(crate) struct ContractPathPreparationFailure {
-    pub reason: String,
-    pub obligation: Option<Proposition>,
+    refusal: Box<ContractClosingRefusal>,
+    #[cfg(test)]
     pub available: Vec<Proposition>,
+    #[cfg(test)]
     pub available_count: usize,
 }
 
-impl From<String> for ContractPathPreparationFailure {
-    fn from(reason: String) -> Self {
+impl ContractPathPreparationFailure {
+    fn classified(refusal: ContractClosingRefusal) -> Self {
         Self {
-            reason,
-            obligation: None,
+            refusal: Box::new(refusal),
+            #[cfg(test)]
             available: Vec::new(),
+            #[cfg(test)]
             available_count: 0,
         }
+    }
+
+    fn incomplete(reason: impl Into<String>) -> Self {
+        let reason = reason.into();
+        Self::classified(ContractClosingRefusal::Incomplete(reason))
+    }
+
+    fn internal(reason: &str) -> Self {
+        Self::classified(ContractClosingRefusal::Internal(reason.to_owned()))
+    }
+
+    fn stopped(stop: ExecutionLimit) -> Self {
+        Self::classified(ContractClosingRefusal::from_stop(stop))
+    }
+
+    fn runtime(reason: String, error: RuntimeError) -> Self {
+        let refusal =
+            if crate::kernel::functions::is_deferred_conditional_resource_effect_error(&error) {
+                ContractClosingRefusal::Incomplete(reason.clone())
+            } else {
+                ContractClosingRefusal::Runtime(error)
+            };
+        Self::classified(refusal)
+    }
+
+    fn into_closing_refusal(self) -> ContractClosingRefusal {
+        *self.refusal
     }
 }
 
 fn unproved_contract_path_condition(
     reason: String,
-    obligation: &ProofObligation,
-    assumptions: &PureFactContext,
+    _assumptions: &PureFactContext,
 ) -> ContractPathPreparationFailure {
     // Sample both ends of the fact index without retaining the whole context.
     // Its order is index order, not execution order. These are the facts
     // consulted by certification, including resource population facts,
     // rather than a second execution or a speculative proof search.
-    let mut first = Vec::new();
-    let mut last = std::collections::VecDeque::new();
-    let mut count = 0;
-    let facts = assumptions
-        .condition_fact_pairs()
-        .map(|(condition, polarity)| Proposition::ConditionIs(condition.clone(), polarity))
-        .chain(assumptions.proposition_facts().cloned());
-    for fact in facts {
-        count += 1;
-        if first.len() < 8 {
-            first.push(fact);
-        } else {
-            if last.len() == 24 {
-                last.pop_front();
-            }
-            last.push_back(fact);
-        }
-    }
-    first.extend(last);
+    #[cfg(test)]
+    let (available, available_count) = _assumptions.diagnostic_fact_sample(8, 24);
     ContractPathPreparationFailure {
-        reason,
-        obligation: Some(obligation.proposition().clone()),
-        available: first,
-        available_count: count,
+        refusal: Box::new(ContractClosingRefusal::Incomplete(reason)),
+        #[cfg(test)]
+        available,
+        #[cfg(test)]
+        available_count,
     }
 }
 
 fn prepare_function_claim_path(
-    function: &CFunction,
-    path: &SymbolicCExecutionPath,
-    checked_resource_claims: Vec<CFunctionContractClaimKey>,
+    function: &ProgramFunction,
+    path: &SymbolicExecutionPath,
+    checked_resource_claims: Vec<FunctionContractClaimKey>,
     checked_resource_transition: bool,
     deferred_contract_exit: bool,
-    deferred_contract_exit_error: Option<CRuntimeError>,
-    checked_returned_resources: crate::kernel::ResourceContext,
+    deferred_contract_exit_error: Option<RuntimeError>,
     capture_failure: bool,
     checked_transfer: Option<&crate::kernel::functions::CheckedBoundaryResourceTransfer>,
+    checked_outcome: Option<&FunctionOutcome>,
 ) -> Result<CertifiedFunctionClaimPath, ContractPathPreparationFailure> {
     // The boundary transfer is captured from the proof's entry function,
     // before loop annotations are attached. It depends only on the
@@ -1019,28 +1188,21 @@ fn prepare_function_claim_path(
             || checked.parameters() != function.parameters()
             || checked.contract_interface() != function.contract_interface()
     }) {
-        return Err("the checked boundary transfer belongs to another function"
-            .to_string()
-            .into());
+        return Err(ContractPathPreparationFailure::internal(
+            "the checked boundary transfer belongs to another function",
+        ));
     }
     let Some((caller_state, arguments, outcome, assumptions)) =
         certified_function_path_parts(function, path)
     else {
-        return Err("the certified path does not belong to the exact function"
-            .to_string()
-            .into());
+        return Err(ContractPathPreparationFailure::internal(
+            "the certified path does not belong to the exact function",
+        ));
     };
-    // The exit's produced binders are held as the proof's exit holds them:
-    // one the body left unnamed takes the only instance of its family.
-    let adopted_outcome = crate::kernel::functions::exit_with_unheld_produced_binders_adopted(
-        function,
-        outcome.clone(),
-        &assumptions,
-    );
-    let Some(entry_state) = c_function_entry_state(caller_state, function, arguments) else {
-        return Err("the function entry state cannot be reconstructed"
-            .to_string()
-            .into());
+    let Some(entry_state) = program_function_entry_state(caller_state, function, arguments) else {
+        return Err(ContractPathPreparationFailure::internal(
+            "the function entry state cannot be reconstructed",
+        ));
     };
     let mut entry_state = contract_view_of_entry(entry_state, function, arguments);
     let mut budget = ExecutionBudget::beside_live_state();
@@ -1049,21 +1211,22 @@ fn prepare_function_claim_path(
             &entry_state,
             function.resource_requires(),
             function.composite_resource_definitions(),
-            &assumptions.clone().assume_entry_clause_extents(),
+            &assumptions.clone().assume_entry_clause_spans(),
             &mut budget,
         ) {
             Ok(Ok(resources)) => resources,
             Ok(Err(error)) => {
-                return Err(
-                    format!("the required resource context cannot be evaluated: {error}").into(),
-                );
+                let reason = format!("the required resource context cannot be evaluated: {error}");
+                return Err(if error.is_contract_entry_resource_error() {
+                    ContractPathPreparationFailure::classified(
+                        ContractClosingRefusal::InvalidContract(reason),
+                    )
+                } else {
+                    ContractPathPreparationFailure::runtime(reason, error)
+                });
             }
             Err(limit) => {
-                return Err(format!(
-                    "the required resource context stopped at {}",
-                    limit.describe()
-                )
-                .into());
+                return Err(ContractPathPreparationFailure::stopped(limit));
             }
         };
     let expanded_required = {
@@ -1078,9 +1241,9 @@ fn prepare_function_claim_path(
         )
     };
     let Some((_, definition_facts)) = expanded_required else {
-        return Err("the required composite resources cannot be expanded"
-            .to_string()
-            .into());
+        return Err(ContractPathPreparationFailure::incomplete(
+            "the required composite resources cannot be expanded",
+        ));
     };
     let mut assumptions = assumptions_with_propositions(&assumptions, &definition_facts);
     let Some(population_facts) = evaluate_resource_population_fact_propositions(
@@ -1089,93 +1252,13 @@ fn prepare_function_claim_path(
         &entry_state,
         &assumptions,
     ) else {
-        return Err("the counted population facts cannot be evaluated"
-            .to_string()
-            .into());
+        return Err(ContractPathPreparationFailure::incomplete(
+            "the counted population facts cannot be evaluated",
+        ));
     };
     for fact in &population_facts {
         assumptions = assumptions.assume_proposition(fact.clone());
     }
-    let deferred_body_outcome = if deferred_contract_exit {
-        match outcome {
-            CFunctionOutcome::Return { value, state } => {
-                // An authority deferred exit can retain an output occurrence that was
-                // already folded in the body. The checked return context
-                // describes that occurrence, rather than a second owner.
-                // Preserve every checked output and replace only identical
-                // representations left in the body outcome.
-                let mut body_resources = state.resources().clone();
-                {
-                    for fact in checked_returned_resources.facts() {
-                        if let Some(without) =
-                            body_resources.clone().without_exact_representation(fact)
-                        {
-                            body_resources = without;
-                        }
-                    }
-                }
-                let resources = body_resources
-                    .try_compose_with_facts(
-                        checked_returned_resources.facts().iter().cloned(),
-                        &assumptions,
-                    )
-                    .map_err(|error| {
-                        format!(
-                            "the checked returned resources cannot be composed into the deferred body outcome: {error}"
-                        )
-                    })?;
-                let mut state = state.clone();
-                state = Box::new(state.with_resource_context(resources));
-                Some(CFunctionOutcome::Return {
-                    value: value.clone(),
-                    state,
-                })
-            }
-            CFunctionOutcome::Throw { .. } => Some(outcome.clone()),
-            _ => None,
-        }
-    } else {
-        None
-    };
-    let resolved_outcome = if deferred_contract_exit {
-        let Some(error) = deferred_contract_exit_error.as_ref().filter(|error| {
-            crate::kernel::functions::is_deferred_conditional_resource_effect_error(error)
-        }) else {
-            return Err(
-                "the deferred conditional contract exit has no valid boundary error"
-                    .to_string()
-                    .into(),
-            );
-        };
-        let _ = error;
-        match crate::kernel::functions::resolve_deferred_contract_exit(
-            caller_state,
-            checked_transfer.map_or(function, |transfer| transfer.checked_function()),
-            arguments,
-            deferred_body_outcome.as_ref().unwrap_or(outcome),
-            checked_transfer,
-            &assumptions,
-            &mut budget,
-        ) {
-            Ok(Ok(outcome)) => Some(outcome),
-            Ok(Err(error)) => {
-                return Err(format!(
-                    "the deferred conditional contract exit cannot be resolved: {error}"
-                )
-                .into());
-            }
-            Err(limit) => {
-                return Err(format!(
-                    "the deferred conditional contract exit stopped at {}",
-                    limit.describe()
-                )
-                .into());
-            }
-        }
-    } else {
-        None
-    };
-    let outcome = resolved_outcome.as_ref().unwrap_or(outcome);
     let Some(entry_resources) =
         super::super::super::functions::expand_all_composite_resource_facts_at_state(
             entry_state.resources(),
@@ -1184,9 +1267,9 @@ fn prepare_function_claim_path(
             &assumptions,
         )
     else {
-        return Err("the entry resource context cannot be expanded"
-            .to_string()
-            .into());
+        return Err(ContractPathPreparationFailure::incomplete(
+            "the entry resource context cannot be expanded",
+        ));
     };
     // The contract's own folded field-bearing instances make the cells their
     // unmatched bodies own readable, as they did while the clauses were
@@ -1198,12 +1281,101 @@ fn prepare_function_claim_path(
         &entry_state,
         &assumptions,
     );
-    let Ok(resource_facts) = entry_resources.observable_facts(&assumptions) else {
-        return Err("the entry resource context is not observable"
-            .to_string()
-            .into());
-    };
+    let resource_facts = entry_resources.observable_facts_assuming_valid(&assumptions);
     entry_state = entry_state.with_resource_context(entry_resources.clone());
+    let facts = definition_facts
+        .into_iter()
+        .chain(population_facts)
+        .chain(resource_facts)
+        .collect::<Vec<_>>();
+    let entry = RetainedClosingEntry {
+        caller: caller_state.clone(),
+        arguments: arguments.to_vec(),
+        state: entry_state,
+        required: required_resources,
+        checked: checked_required_resources.into(),
+        assumptions,
+        facts: facts.into(),
+        projection: None,
+        exit: Default::default(),
+    };
+    prepare_closing_path(
+        function,
+        path,
+        &entry,
+        checked_outcome.unwrap_or(outcome),
+        checked_resource_claims,
+        checked_resource_transition,
+        deferred_contract_exit,
+        deferred_contract_exit_error,
+        capture_failure,
+        checked_transfer,
+    )
+}
+
+/// Complete the selected outcome against its retained entry input. Resource
+/// and effect checks remain ordinary goals; no entry clause is evaluated here.
+fn prepare_closing_path(
+    function: &ProgramFunction,
+    path: &SymbolicExecutionPath,
+    entry: &RetainedClosingEntry,
+    outcome: &FunctionOutcome,
+    checked_resource_claims: Vec<FunctionContractClaimKey>,
+    checked_resource_transition: bool,
+    deferred_contract_exit: bool,
+    deferred_contract_exit_error: Option<RuntimeError>,
+    capture_failure: bool,
+    checked_transfer: Option<&crate::kernel::functions::CheckedBoundaryResourceTransfer>,
+) -> Result<CertifiedFunctionClaimPath, ContractPathPreparationFailure> {
+    let caller_state = &entry.caller;
+    let arguments = entry.arguments.as_slice();
+    let entry_state = entry.state.clone();
+    let required_resources = entry.required.clone();
+    let checked_required_resources = entry.checked.clone();
+    let entry_resources = entry.state.resources().clone();
+    let assumptions = entry.assumptions.clone();
+    let mut budget = ExecutionBudget::beside_live_state();
+    let adopted_outcome = crate::kernel::functions::exit_with_unheld_produced_binders_adopted(
+        function,
+        outcome.clone(),
+        &assumptions,
+    );
+    let resolved_outcome = if deferred_contract_exit {
+        let Some(error) = deferred_contract_exit_error.as_ref().filter(|error| {
+            crate::kernel::functions::is_deferred_conditional_resource_effect_error(error)
+        }) else {
+            return Err(ContractPathPreparationFailure::internal(
+                "the deferred conditional contract exit has no valid boundary error",
+            ));
+        };
+        let _ = error;
+        match crate::kernel::functions::resolve_deferred_contract_exit(
+            caller_state,
+            checked_transfer.map_or(function, |transfer| transfer.checked_function()),
+            arguments,
+            // The boundary consumes its selected output units jointly from
+            // this retained body partition. Individual claim receipts do
+            // not mint another owner or replace the body's occurrences.
+            outcome,
+            checked_transfer,
+            &assumptions,
+            &mut budget,
+        ) {
+            Ok(Ok(outcome)) => Some(outcome),
+            Ok(Err(error)) => {
+                return Err(ContractPathPreparationFailure::runtime(
+                    format!("the deferred conditional contract exit cannot be resolved: {error}"),
+                    error,
+                ));
+            }
+            Err(limit) => {
+                return Err(ContractPathPreparationFailure::stopped(limit));
+            }
+        }
+    } else {
+        None
+    };
+    let outcome = resolved_outcome.as_ref().unwrap_or(outcome);
     #[cfg(test)]
     let context_entries_before = crate::kernel::reasoning::path_facts::context_rebuild_entries();
     // A verification condition may be local to one symbolic path. Branch
@@ -1220,23 +1392,20 @@ fn prepare_function_claim_path(
         // state and the assumable obligations, never the conditions whose
         // truth certification still needs to establish. Rebuilding it from
         // the path's facts would cost each path its whole history.
-        let post_assumptions = assumptions_with_propositions(post_assumptions, &definition_facts);
-        let post_assumptions = assumptions_with_propositions(&post_assumptions, &population_facts);
-        let post_assumptions = assumptions_with_propositions(&post_assumptions, &resource_facts);
+        let post_assumptions = assumptions_with_propositions(post_assumptions, &entry.facts);
         assumptions_with_path_context(&post_assumptions, &[], path.obligations())
     } else {
         // Keep the established resource-fact/path-fact precedence for legacy
         // producers and paths with observable entry-resource propositions.
         let execution_facts = path.execution_facts();
-        let assumptions = assumptions_with_propositions(&assumptions, &resource_facts);
+        let assumptions = assumptions_with_propositions(&assumptions, &entry.facts);
         assumptions_with_path_context(&assumptions, &execution_facts, path.obligations())
     };
     #[cfg(test)]
     crate::kernel::reasoning::path_facts::record_contract_path_context_entries(
         crate::kernel::reasoning::path_facts::context_rebuild_entries() - context_entries_before,
     );
-    let effect_facts = path.effect_facts.clone();
-    if matches!(outcome, CFunctionOutcome::VerificationDiverges) {
+    if matches!(outcome, FunctionOutcome::VerificationDiverges) {
         if let Some(obligation) = path.obligations().iter().find(|obligation| {
             !assumptions.proves_exact(obligation.proposition())
                 && !loadable_covered_by_fact(&assumptions, obligation.proposition())
@@ -1247,12 +1416,13 @@ fn prepare_function_claim_path(
                 unproved_path_obligation_message(obligation)
             );
             return Err(if capture_failure {
-                unproved_contract_path_condition(reason, obligation, &assumptions)
+                unproved_contract_path_condition(reason, &assumptions)
             } else {
-                reason.into()
+                ContractPathPreparationFailure::incomplete(reason)
             });
         }
         return Ok(CertifiedFunctionClaimPath {
+            completion_path_origin: None,
             caller_state: caller_state.clone(),
             arguments: arguments.to_vec(),
             outcome: outcome.clone(),
@@ -1264,43 +1434,45 @@ fn prepare_function_claim_path(
             post_state: None,
             post_resources: None,
             assumptions,
-            effect_facts,
             checked_resource_claims,
             checked_resource_transition,
+            effect_projection: entry.projection.clone(),
         });
     }
     let (value, raw_exit_state, exceptional) = match &adopted_outcome {
-        CFunctionOutcome::Return { value, state } => (value, state, false),
-        CFunctionOutcome::Throw { value, state }
-            if function.exceptional_signature().permits(value) =>
+        FunctionOutcome::Return { value, state } => (value, state, false),
+        FunctionOutcome::Throw { value, state }
+            if function
+                .exceptional_signature()
+                .permits(value.program_type()) =>
         {
             (value, state, true)
         }
-        CFunctionOutcome::UndefinedBehavior(undefined_behavior) => {
-            return Err(format!(
-                "the certified path is not safe: undefined behavior: {}",
-                undefined_behavior.description()
-            )
-            .into());
+        FunctionOutcome::UndefinedBehavior(undefined_behavior) => {
+            return Err(ContractPathPreparationFailure::classified(
+                ContractClosingRefusal::UndefinedBehavior(undefined_behavior.clone()),
+            ));
         }
-        CFunctionOutcome::RuntimeError(error) => {
-            return Err(format!(
-                "the certified path is not safe: {}",
-                super::describe_certification_runtime_error(error)
-            )
-            .into());
+        FunctionOutcome::RuntimeError(error) => {
+            return Err(ContractPathPreparationFailure::runtime(
+                format!(
+                    "the certified path is not safe: {}",
+                    super::describe_certification_runtime_error(error)
+                ),
+                error.clone(),
+            ));
         }
-        CFunctionOutcome::Throw { .. } => {
-            return Err(
-                "the certified path is not safe: it throws an exception the function's signature does not permit"
-                    .to_string()
-                    .into(),
-            );
+        FunctionOutcome::Throw { .. } => {
+            let reason =
+                "the return path throws an exception the function's signature does not permit";
+            return Err(ContractPathPreparationFailure::classified(
+                ContractClosingRefusal::InvalidContract(reason.into()),
+            ));
         }
-        CFunctionOutcome::VerificationDiverges => {
-            return Err("the certified path is not safe: it does not return"
-                .to_string()
-                .into());
+        FunctionOutcome::VerificationDiverges => {
+            return Err(ContractPathPreparationFailure::internal(
+                "the diverging path was passed to the return checker",
+            ));
         }
     };
     if !exceptional {
@@ -1313,8 +1485,15 @@ fn prepare_function_claim_path(
                 &mut budget,
             ) {
                 Ok(Ok(())) => {}
-                Ok(Err(error)) => return Err(format!("{error}").into()),
-                Err(limit) => return Err(limit.describe().to_string().into()),
+                Ok(Err(error)) => {
+                    return Err(ContractPathPreparationFailure::runtime(
+                        error.to_string(),
+                        error,
+                    ));
+                }
+                Err(limit) => {
+                    return Err(ContractPathPreparationFailure::stopped(limit));
+                }
             }
         }
         match crate::kernel::functions::check_wildcard_consumption_at_return(
@@ -1325,8 +1504,15 @@ fn prepare_function_claim_path(
             &mut budget,
         ) {
             Ok(Ok(())) => {}
-            Ok(Err(error)) => return Err(format!("{error}").into()),
-            Err(limit) => return Err(limit.describe().to_string().into()),
+            Ok(Err(error)) => {
+                return Err(ContractPathPreparationFailure::runtime(
+                    error.to_string(),
+                    error,
+                ));
+            }
+            Err(limit) => {
+                return Err(ContractPathPreparationFailure::stopped(limit));
+            }
         }
     }
     let exit_memory = if exceptional {
@@ -1338,21 +1524,21 @@ fn prepare_function_claim_path(
             value,
             function,
         )
+        .map_err(|error| ContractPathPreparationFailure::runtime(error.to_string(), error))?
     };
-    let mut claim_exit_state = raw_exit_state.clone();
-    claim_exit_state.set_memory(exit_memory.clone());
-    let Some(post_resources) =
-        super::super::super::functions::expand_all_composite_resource_facts_at_state(
-            claim_exit_state.resources(),
-            function.composite_resource_definitions(),
-            &claim_exit_state,
+    let mut claim_exit_state = (**raw_exit_state).clone().with_memory(exit_memory.clone());
+    let post_resources = entry
+        .prepare_exit_projection(
+            function,
+            raw_exit_state,
+            &mut claim_exit_state,
             &assumptions,
         )
-    else {
-        return Err("the exit resource context cannot be expanded"
-            .to_string()
-            .into());
-    };
+        .ok_or_else(|| {
+            ContractPathPreparationFailure::incomplete(
+                "could not expand the resources held at return",
+            )
+        })?;
     let post_resources = with_unmatched_instance_body_views(
         post_resources,
         claim_exit_state.resources().facts(),
@@ -1360,29 +1546,32 @@ fn prepare_function_claim_path(
         &claim_exit_state,
         &assumptions,
     );
-    let Ok(post_resource_facts) = post_resources.observable_facts(&assumptions) else {
-        return Err("the exit resource context is not observable"
-            .to_string()
-            .into());
-    };
+    let post_resource_facts = post_resources.observable_facts_assuming_valid(&assumptions);
     let mut assumptions = assumptions_with_propositions(&assumptions, &post_resource_facts);
-    let mut post_state = entry_state.clone().with_memory(exit_memory);
-    post_state = post_state.with_resource_context(post_resources.clone());
+    // The exit memory came from the exit state, so the post state stands
+    // after the exit state's point, with the entry's locals.
+    let mut post_state = entry_state.clone().with_memory_and_resources_continuing(
+        raw_exit_state,
+        exit_memory,
+        post_resources.clone(),
+    );
     post_state.observed_population_families = raw_exit_state.observed_population_families.clone();
     // Population counts live in the creation ledger, and observed families
     // beside it. Both must describe the checked exit, not the reconstructed
     // entry used to bind locals.
     post_state.population_effects = raw_exit_state.population_effects.clone();
     if exceptional {
-        post_state.locals.set_typed(
-            C_EXCEPTIONAL_RESULT_NAME.to_string(),
-            value.clone(),
-            CType::Int32,
+        bind_contract_exit_value(
+            &mut post_state,
+            CONTRACT_EXCEPTION,
+            value,
+            value.program_type(),
         );
-    } else if function.return_type() != CType::Void {
-        post_state.locals.set_typed(
-            C_CONTRACT_RESULT_NAME.to_string(),
-            value.clone(),
+    } else if function.return_type() != ProgramType::Void {
+        bind_contract_exit_value(
+            &mut post_state,
+            CONTRACT_RESULT,
+            value,
             function.return_type(),
         );
     }
@@ -1443,9 +1632,9 @@ fn prepare_function_claim_path(
             unproved_path_obligation_message(obligation)
         );
         return Err(if capture_failure {
-            unproved_contract_path_condition(reason, obligation, &assumptions)
+            unproved_contract_path_condition(reason, &assumptions)
         } else {
-            reason.into()
+            ContractPathPreparationFailure::incomplete(reason)
         });
     }
 
@@ -1459,10 +1648,11 @@ fn prepare_function_claim_path(
         .synchronize_memory_equalities(&assumptions);
 
     Ok(CertifiedFunctionClaimPath {
+        completion_path_origin: None,
         caller_state: caller_state.clone(),
         arguments: arguments.to_vec(),
         outcome: outcome.clone(),
-        exit_state: Some(*claim_exit_state),
+        exit_state: Some(claim_exit_state),
         entry_state,
         required_resources,
         checked_required_resources,
@@ -1470,9 +1660,9 @@ fn prepare_function_claim_path(
         post_state: Some(post_state),
         post_resources: Some(post_resources),
         assumptions,
-        effect_facts,
         checked_resource_claims,
         checked_resource_transition,
+        effect_projection: entry.projection.clone(),
     })
 }
 
@@ -1482,9 +1672,9 @@ fn prepare_function_claim_path(
 /// composite expansion beside this call already visits.
 fn with_unmatched_instance_body_views(
     resources: crate::kernel::ResourceContext,
-    instances: &[CResourceFact],
-    function: &CFunction,
-    state: &CState,
+    instances: &[ResourceFact],
+    function: &ProgramFunction,
+    state: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> crate::kernel::ResourceContext {
     let views = instances
@@ -1531,20 +1721,26 @@ fn obligation_has_known_condition_consequent(
     }
     match obligation {
         Proposition::ConditionIs(condition, value) => {
-            assumptions.difference_decision(condition, &[]) == Some(*value)
+            condition
+                .producer_view()
+                .constant()
+                .or_else(|| assumptions.stored_difference_decision(condition))
+                == Some(*value)
         }
         _ => false,
     }
 }
 
 fn function_claim_holds_on_prepared_path(
-    function: &CFunction,
-    claim: &CFunctionContractClaim,
+    function: &ProgramFunction,
+    claim: &FunctionContractClaim,
     path: &CertifiedFunctionClaimPath,
     checked_propositions: &CheckedPropositionIndex<'_>,
-    completion_origin_state: Option<&CState>,
+    completion_origin_state: Option<&ExecutionState>,
+    checking_assumptions: Option<&PureFactContext>,
 ) -> bool {
     let CertifiedFunctionClaimPath {
+        completion_path_origin,
         caller_state,
         arguments,
         outcome,
@@ -1556,29 +1752,35 @@ fn function_claim_holds_on_prepared_path(
         post_state,
         post_resources,
         assumptions,
-        effect_facts,
         checked_resource_claims,
         checked_resource_transition,
+        ..
     } = path;
+    let assumptions = checking_assumptions.unwrap_or(assumptions);
     let mut budget = ExecutionBudget::beside_live_state();
     match claim.target() {
-        CFunctionContractClaimTarget::BodySafety => true,
-        CFunctionContractClaimTarget::EnsureProposition(_index)
-        | CFunctionContractClaimTarget::ExceptionalEnsureProposition(_index) => {
+        FunctionContractClaimTarget::BodySafety => true,
+        FunctionContractClaimTarget::EnsureProposition(_index)
+        | FunctionContractClaimTarget::ExceptionalEnsureProposition(_index) => {
             let (Some(post_state), Some(post_resources)) = (post_state, post_resources) else {
                 return true;
             };
-            let ensure = match (claim.target(), outcome) {
+            // The registered predicate identity is the unfolding lowered
+            // from this clause; exceptional postconditions register none.
+            let (ensure, registered_identity) = match (claim.target(), outcome) {
                 (
-                    CFunctionContractClaimTarget::EnsureProposition(index),
-                    CFunctionOutcome::Return { .. },
-                ) => function.contract_ensures().get(*index),
+                    FunctionContractClaimTarget::EnsureProposition(index),
+                    FunctionOutcome::Return { .. },
+                ) => (
+                    function.contract_ensures().get(*index),
+                    function.ensure_unfolding(*index),
+                ),
                 (
-                    CFunctionContractClaimTarget::ExceptionalEnsureProposition(index),
-                    CFunctionOutcome::Throw { .. },
-                ) => function.exceptional_ensures().get(*index),
-                (CFunctionContractClaimTarget::EnsureProposition(_), _)
-                | (CFunctionContractClaimTarget::ExceptionalEnsureProposition(_), _) => {
+                    FunctionContractClaimTarget::ExceptionalEnsureProposition(index),
+                    FunctionOutcome::Throw { .. },
+                ) => (function.exceptional_ensures().get(*index), None),
+                (FunctionContractClaimTarget::EnsureProposition(_), _)
+                | (FunctionContractClaimTarget::ExceptionalEnsureProposition(_), _) => {
                     return true;
                 }
                 _ => unreachable!("the enclosing match selects a proposition claim"),
@@ -1615,7 +1817,7 @@ fn function_claim_holds_on_prepared_path(
                         obligation,
                     )
             };
-            let certifies = |proof: &&CCheckedFunctionProposition| {
+            let certifies = |proof: &&CheckedFunctionProposition| {
                 // Cheapest checks first: a completion from another
                 // path or function is rejected before any proving.
                 // A completion made at the state the artifact's
@@ -1625,7 +1827,7 @@ fn function_claim_holds_on_prepared_path(
                     || (!completion_state.equal_up_to_unused_creation_ledgers(caller_state)
                         && Some(completion_state) != completion_origin_state)
                     || proof.specification.arguments() != arguments
-                    || !c_function_outcomes_definitionally_equal(
+                    || !program_function_outcomes_definitionally_equal(
                         function,
                         proof.specification.outcome(),
                         outcome,
@@ -1638,15 +1840,15 @@ fn function_claim_holds_on_prepared_path(
                 proof.specification.requires().iter().all(|requirement| {
                     assumptions.proves_exact(requirement)
                         || assumptions.states_required_goal(requirement)
-                        || (matches!(requirement, Proposition::CMemoryLoadable { .. })
+                        || (matches!(requirement, Proposition::MemoryLoadable { .. })
                             && load_obligation_holds(requirement))
                         || match requirement {
-                            Proposition::CResourceComposition(required) => {
+                            Proposition::ResourceComposition(required) => {
                                 resource_context_definitionally_contains(
                                     required_resources,
                                     required,
                                     function.composite_resource_definitions(),
-                                    entry_state.memory(),
+                                    &entry_state.program_point(),
                                     assumptions,
                                 )
                             }
@@ -1684,6 +1886,20 @@ fn function_claim_holds_on_prepared_path(
             // its completion is found by the claim, not by re-deriving and
             // comparing the proposition.
             let claim_completion_certifies = || {
+                // The path-set constructor authorized the artifact's entry
+                // premises and retained this exact producer association, even
+                // across entry rebasing. Index by identity so neither premises
+                // nor other paths need scanning for each claim.
+                if completion_path_origin.as_ref().is_some_and(|origin| {
+                    checked_propositions
+                        .by_path
+                        .get(claim.target())
+                        .is_some_and(|paths| {
+                            paths.contains(&(std::sync::Arc::as_ptr(&origin.proposition) as usize))
+                        })
+                }) {
+                    return true;
+                }
                 if let Some(key) = literal_completion_key(outcome)
                     && checked_propositions
                         .by_literal_outcome
@@ -1700,34 +1916,37 @@ fn function_claim_holds_on_prepared_path(
                     .get(claim.target())
                     .is_some_and(|proofs| proofs.iter().any(certifies))
             };
-            let registered_predicate_ensure_holds = function
-                .predicate_unfoldings()
-                .iter()
-                .filter(|unfolding| unfolding.body() == ensure)
-                .any(|unfolding| {
-                    let Some((predicate, predicate_obligations, _, _)) =
-                        instantiate_contract_predicate_unfolding_with_obligations(
+            // A completed kernel claim includes the evaluation requirements
+            // discharged when its proof goal was opened. Consume that checked
+            // judgment; do not lower and prove its requirements a second time
+            // in a reconstructed C execution context.
+            if claim_completion_certifies() {
+                return true;
+            }
+            let registered_predicate_ensure_holds = registered_identity.is_some_and(|unfolding| {
+                let Some((predicate, predicate_obligations, _, _)) =
+                    instantiate_contract_predicate_unfolding_with_obligations(
+                        post_state,
+                        Some(entry_state),
+                        unfolding,
+                        assumptions,
+                        &mut budget,
+                    )
+                else {
+                    return false;
+                };
+                predicate_obligations.iter().all(|obligation| {
+                    assumptions.proves_exact(obligation)
+                        || contract_endpoints_certify_loadability(
+                            entry_state,
+                            entry_resources,
                             post_state,
-                            Some(entry_state),
-                            unfolding,
+                            post_resources,
+                            obligation,
                             assumptions,
-                            &mut budget,
                         )
-                    else {
-                        return false;
-                    };
-                    predicate_obligations.iter().all(|obligation| {
-                        assumptions.proves_exact(obligation)
-                            || contract_endpoints_certify_loadability(
-                                entry_state,
-                                entry_resources,
-                                post_state,
-                                post_resources,
-                                obligation,
-                                assumptions,
-                            )
-                    }) && (claim_completion_certifies() || assumptions.proves_exact(&predicate))
-                });
+                }) && assumptions.proves_exact(&predicate)
+            });
             if registered_predicate_ensure_holds {
                 return true;
             }
@@ -1770,20 +1989,17 @@ fn function_claim_holds_on_prepared_path(
                     path.obligations.iter().all(obligation_holds)
                 },
             );
-            // A lowering that folded the ensure to a constant truth decided
-            // the claim on this path by evaluation alone. Otherwise the
-            // claim holds here because the proof completed it on this path.
-            let proposition_holds = lowered_goal_is_constant_true(&path.proposition)
-                || crate::instrumentation::measure_operation(
-                    function.name(),
-                    "contract claim",
-                    "completion match",
-                    claim_completion_certifies,
-                );
-            obligations_hold && proposition_holds
+            // Legacy execution-only callers have no completed claim proof.
+            // Their lowered claim must evaluate to truth and its requirements
+            // must hold directly; checked proof completions returned above.
+            obligations_hold && lowered_goal_is_constant_true(&path.proposition)
         }
-        CFunctionContractClaimTarget::EnsureResource(index) => {
-            if !matches!(outcome, CFunctionOutcome::Return { .. }) {
+        FunctionContractClaimTarget::EnsureResource(index) => {
+            if !matches!(outcome, FunctionOutcome::Return { .. })
+                && !matches!(outcome, FunctionOutcome::Throw { .. }
+                    if function.resource_ensures().get(*index).is_some_and(|resource|
+                        resource.role() == ResourceTransferRole::Borrow))
+            {
                 return true;
             }
             // The proof already checked this exact resource claim, including
@@ -1793,7 +2009,7 @@ fn function_claim_holds_on_prepared_path(
             if *checked_resource_transition
                 && checked_resource_claims
                     .iter()
-                    .any(|key| key == &CFunctionContractClaimKey::Ensure(*index))
+                    .any(|key| key == &FunctionContractClaimKey::Ensure(*index))
             {
                 return true;
             }
@@ -1828,7 +2044,7 @@ fn function_claim_holds_on_prepared_path(
                     exit_state.resources(),
                     fact,
                     function.composite_resource_definitions(),
-                    exit_state.memory(),
+                    &exit_state.program_point(),
                     assumptions,
                 )
             }) {
@@ -1846,308 +2062,114 @@ fn function_claim_holds_on_prepared_path(
                 assumptions,
             )
         }
-        CFunctionContractClaimTarget::Effect => {
-            let Ok(Ok(projection)) =
-                crate::kernel::functions::project_contract_memory_effects_with_guard_policy(
-                    entry_state,
-                    function.contract_interface(),
-                    Some(checked_required_resources),
-                    assumptions,
-                    &mut budget,
-                    true,
-                )
-            else {
-                return false;
-            };
-            let mutable_ranges = projection.ranges().to_vec();
-            // A footprint that reaches unnamed memory covers every write.
-            let covers_everything = mutable_ranges
-                .iter()
-                .any(crate::kernel::CMemoryRange::is_unnamed_footprint);
-            let mut effect_memory = caller_state.memory().clone();
-            let mut seen_transitions = Vec::<(CMemory, CMemory)>::new();
-            let is_function_fresh_heap_pointer = |pointer: &Pointer, current: &CMemory| {
-                let matches_allocation = |memory: &CMemory| {
-                    memory.heap.live_allocations.keys().any(|base| {
-                        // Freshness is a property of the allocation, not of
-                        // the particular address selected within it. An
-                        // interior pointer into a block live at entry must
-                        // still be covered by the function's mutable frame.
-                        base.block == pointer.block
-                            || base == pointer
-                            || crate::kernel::assumptions::pointers_equal_ignoring_memories(
-                                base, pointer,
-                            )
-                            || pointers_proven_equal_for_memory_resolution(
-                                base,
-                                pointer,
-                                assumptions,
-                            )
-                    })
-                };
-                !matches_allocation(entry_state.memory())
-                    && (matches!(pointer.block, PointerBlock::Heap(_))
-                        || matches_allocation(current))
-            };
-            let effects_are_bounded = effect_facts.iter().all(|fact| match fact.proposition() {
-                Proposition::CMemoryMutatesOnly {
-                    before,
-                    after,
-                    writes,
-                } => {
-                    let repeats_transition =
-                        seen_transitions.iter().any(|(seen_before, seen_after)| {
-                            c_effect_memories_definitionally_equal(seen_before, before, assumptions)
-                                && c_effect_memories_definitionally_equal(
-                                    seen_after,
-                                    after,
-                                    assumptions,
-                                )
-                        });
-                    if !repeats_transition
-                        && !c_effect_memories_definitionally_equal(
-                            &effect_memory,
-                            before,
-                            assumptions,
-                        )
-                        && !c_effect_memory_advances_over_internal_heap_state(
-                            &effect_memory,
-                            before,
-                            entry_state.memory(),
-                            assumptions,
-                        )
-                    {
-                        return false;
-                    }
-                    if !repeats_transition {
-                        effect_memory = after.clone();
-                        seen_transitions.push((before.clone(), after.clone()));
-                    }
-                    writes
-                        .iter()
-                        .filter(|(pointer, _)| !pointer.block.is_local_block())
-                        .all(|(pointer, bytes)| {
-                            covers_everything
-                                || is_function_fresh_heap_pointer(pointer, before)
-                                || mutable_ranges.iter().any(|range| {
-                                    assumptions
-                                        .pointer_access_in_memory_range(pointer, *bytes, range)
-                                })
-                        })
-                }
-                Proposition::CMemoryEffectSummary {
-                    before,
-                    after,
-                    mutable_ranges: nested_ranges,
-                } => {
-                    let repeats_transition =
-                        seen_transitions.iter().any(|(seen_before, seen_after)| {
-                            c_effect_memories_definitionally_equal(seen_before, before, assumptions)
-                                && c_effect_memories_definitionally_equal(
-                                    seen_after,
-                                    after,
-                                    assumptions,
-                                )
-                        });
-                    if !repeats_transition
-                        && !c_effect_memories_definitionally_equal(
-                            &effect_memory,
-                            before,
-                            assumptions,
-                        )
-                        && !c_effect_memory_advances_over_internal_heap_state(
-                            &effect_memory,
-                            before,
-                            entry_state.memory(),
-                            assumptions,
-                        )
-                    {
-                        return false;
-                    }
-                    if !repeats_transition {
-                        effect_memory = after.clone();
-                        seen_transitions.push((before.clone(), after.clone()));
-                    }
-                    nested_ranges.iter().all(|nested| {
-                        covers_everything
-                            || is_function_fresh_heap_pointer(nested.base(), before)
-                            || mutable_ranges
-                                .iter()
-                                .any(|allowed| memory_range_covers(allowed, nested, assumptions))
-                    })
-                }
-                Proposition::CHeapAllocationFreed {
-                    before,
-                    after,
-                    allocation_base,
-                    bytes,
-                } => {
-                    let repeats_transition =
-                        seen_transitions.iter().any(|(seen_before, seen_after)| {
-                            c_effect_memories_definitionally_equal(seen_before, before, assumptions)
-                                && c_effect_memories_definitionally_equal(
-                                    seen_after,
-                                    after,
-                                    assumptions,
-                                )
-                        });
-                    if !repeats_transition
-                        && !c_effect_memories_definitionally_equal(
-                            &effect_memory,
-                            before,
-                            assumptions,
-                        )
-                        && !c_effect_memory_advances_over_internal_heap_state(
-                            &effect_memory,
-                            before,
-                            entry_state.memory(),
-                            assumptions,
-                        )
-                    {
-                        return false;
-                    }
-                    if !heap_free_effect_is_valid(before, after, allocation_base, bytes) {
-                        return false;
-                    }
-                    if !repeats_transition {
-                        effect_memory = after.clone();
-                        seen_transitions.push((before.clone(), after.clone()));
-                    }
-                    true
-                }
-                _ => true,
-            });
-            let endpoint_matches = exit_state.as_ref().is_none_or(|exit_state| {
-                c_effect_memories_definitionally_equal(
-                    &effect_memory,
-                    exit_state.memory(),
-                    assumptions,
-                ) || c_effect_memory_advances_over_internal_heap_state(
-                    &effect_memory,
-                    exit_state.memory(),
-                    entry_state.memory(),
-                    assumptions,
-                )
-            });
-            effects_are_bounded && endpoint_matches
+        FunctionContractClaimTarget::Effect => {
+            check_effect_on_prepared_path(function, path, assumptions).is_ok()
         }
     }
 }
 
-pub(in crate::kernel) fn c_effect_memories_definitionally_equal(
-    left: &CMemory,
-    right: &CMemory,
+/// The writes the memory history records from the caller's point to the
+/// exit lie inside the contract's declared write ranges. Storage the
+/// function created itself is its own.
+fn check_effect_on_prepared_path(
+    function: &ProgramFunction,
+    path: &CertifiedFunctionClaimPath,
     assumptions: &PureFactContext,
-) -> bool {
-    let without_locals = |memory: &CMemory| {
-        let mut external = memory.clone();
-        std::sync::Arc::make_mut(&mut external.blocks).retain(|block, _| !block.is_local_block());
-        std::sync::Arc::make_mut(&mut external.cells)
-            .retain(|pointer, _| !pointer.block.is_local_block());
-        std::sync::Arc::make_mut(&mut external.forgotten)
-            .ended_local_blocks
-            .clear();
-        external.record_diagnostic_transform(
-            "project external effect memory",
-            vec![memory.clone()],
-            Vec::new(),
-        );
-        external
+) -> Result<(), ContractClosingRefusal> {
+    let CertifiedFunctionClaimPath {
+        caller_state,
+        exit_state,
+        entry_state,
+        checked_required_resources,
+        effect_projection,
+        ..
+    } = path;
+    let Some(exit_state) = exit_state else {
+        return Err(ContractClosingRefusal::Internal(
+            "the effect goal has no exit state".into(),
+        ));
     };
-    let left = without_locals(left);
-    let right = without_locals(right);
-    c_memories_definitionally_equal(&left, &right, assumptions)
-}
-
-/// Accepts internal heap bookkeeping between externally visible effects:
-/// newly allocated trusted blocks and the registration of an already-owned
-/// symbolic allocation before direct `free`. Removing only those additions
-/// leaves a memory that must still match the preceding endpoint exactly.
-pub(in crate::kernel) fn c_effect_memory_advances_over_internal_heap_state(
-    before: &CMemory,
-    after: &CMemory,
-    function_entry: &CMemory,
-    assumptions: &PureFactContext,
-) -> bool {
-    let fresh_blocks = after
-        .blocks
-        .keys()
-        .filter(|block| {
-            matches!(block, PointerBlock::Heap(_))
-                && !before.blocks.contains_key(*block)
-                && !function_entry.blocks.contains_key(*block)
-        })
-        .cloned()
-        .collect::<BTreeSet<_>>();
-    let added_allocation_claims = after
-        .heap
-        .live_allocations
-        .keys()
-        .filter(|pointer| !before.heap.live_allocations.contains_key(*pointer))
-        .cloned()
-        .collect::<BTreeSet<_>>();
-    if fresh_blocks.is_empty() && added_allocation_claims.is_empty() {
-        return false;
-    }
-    let mut stripped = after.clone();
-    std::sync::Arc::make_mut(&mut stripped.blocks).retain(|block, _| !fresh_blocks.contains(block));
-    std::sync::Arc::make_mut(&mut stripped.cells)
-        .retain(|pointer, _| !fresh_blocks.contains(&pointer.block));
-    std::sync::Arc::make_mut(&mut stripped.heap)
-        .live_allocations
-        .retain(|pointer, _| {
-            !fresh_blocks.contains(&pointer.block) && !added_allocation_claims.contains(pointer)
-        });
-    std::sync::Arc::make_mut(&mut stripped.heap)
-        .deallocated_allocations
-        .retain(|pointer, _| !fresh_blocks.contains(&pointer.block));
-    std::sync::Arc::make_mut(&mut stripped.heap)
-        .pending_allocations
-        .retain(|pointer, _| !fresh_blocks.contains(&pointer.block));
-    std::sync::Arc::make_mut(&mut stripped.heap)
-        .uninitialized_allocations
-        .retain(|pointer| !fresh_blocks.contains(&pointer.block));
-    std::sync::Arc::make_mut(&mut stripped.heap)
-        .zeroed_allocations
-        .retain(|pointer| !fresh_blocks.contains(&pointer.block));
-    std::sync::Arc::make_mut(&mut stripped.heap)
-        .zeroed_prefix_allocations
-        .retain(|pointer, _| !fresh_blocks.contains(&pointer.block));
-    std::sync::Arc::make_mut(&mut stripped.heap)
-        .zeroed_pending_allocations
-        .retain(|pointer| !fresh_blocks.contains(&pointer.block));
-    stripped.record_diagnostic_transform(
-        "remove internal heap bookkeeping",
-        vec![after.clone(), before.clone(), function_entry.clone()],
-        Vec::new(),
-    );
-    c_effect_memories_definitionally_equal(before, &stripped, assumptions)
-}
-
-fn heap_free_effect_is_valid(
-    before: &CMemory,
-    after: &CMemory,
-    allocation_base: &Pointer,
-    bytes: &Bitvector32Term,
-) -> bool {
-    let Some(live) = (if before.live_heap_block_size(allocation_base).is_some() {
-        Some(before.clone())
+    let independent_projection;
+    let projection = if let Some(retained) = effect_projection {
+        retained.as_ref().as_ref().map_err(|reason| {
+            ContractClosingRefusal::Incomplete(format!(
+                "could not determine the allowed write ranges: {reason}"
+            ))
+        })?
     } else {
-        before
-            .clone()
-            .with_heap_allocation_claim(allocation_base.clone(), bytes.clone())
-    }) else {
-        return false;
+        independent_projection =
+            crate::kernel::functions::project_contract_memory_effects_with_guard_policy(
+                entry_state,
+                function.contract_interface(),
+                Some(checked_required_resources),
+                assumptions,
+                &mut ExecutionBudget::beside_live_state(),
+                true,
+            )
+            .map_err(ContractClosingRefusal::from_stop)?
+            .map_err(|reason| {
+                ContractClosingRefusal::Incomplete(format!(
+                    "could not determine the allowed write ranges: {reason}"
+                ))
+            })?;
+        &independent_projection
     };
-    live.live_heap_block_size(allocation_base) == Some(bytes)
-        && live
-            .free_heap_block(allocation_base, &PureFactContext::new())
-            .is_ok_and(|expected| expected == *after)
+    let mutable_ranges = projection.ranges().to_vec();
+    let covers_everything = mutable_ranges
+        .iter()
+        .any(crate::kernel::MemoryRange::is_unnamed_footprint);
+    let mut settled = (*exit_state).clone();
+    settled.complete_staged_memory();
+    let writes =
+        crate::kernel::RecordedWrites::between(caller_state.path_link(), settled.path_link())
+            .ok_or_else(|| {
+                ContractClosingRefusal::Incomplete(
+                    "the exit is not reached from the function's entry".into(),
+                )
+            })?;
+    if writes.unbounded_loop {
+        return Err(ContractClosingRefusal::Incomplete(
+            "a loop's iterations do not record what they wrote".into(),
+        ));
+    }
+    let own = |base: &AddressBase| base.is_local_block() || writes.created.contains(base);
+    for (pointer, extent) in &writes.accesses {
+        if own(&pointer.base) || covers_everything {
+            continue;
+        }
+        let covered = mutable_ranges.iter().any(|range| match extent {
+            crate::kernel::AccessExtent::Bytes(bytes) => {
+                assumptions.pointer_access_in_memory_range(pointer, *bytes, range)
+            }
+            extent => crate::kernel::memory_range_covers(
+                range,
+                &MemoryRange::of_access(pointer, *extent),
+                assumptions,
+            ),
+        });
+        if !covered {
+            return Err(ContractClosingRefusal::Range(MemoryRange::of_access(
+                pointer, *extent,
+            )));
+        }
+    }
+    for (range, _) in &writes.ranges {
+        if own(&range.base().base) || covers_everything {
+            continue;
+        }
+        if !mutable_ranges
+            .iter()
+            .any(|allowed| memory_range_covers(allowed, range, assumptions))
+        {
+            return Err(ContractClosingRefusal::Range(range.clone()));
+        }
+    }
+    Ok(())
 }
 
 /// The goal a proof closes to establish one proposition claim of a contract
 /// at one outcome: the kernel's lowering of that `ensures` there, with the
-/// facts its loads introduced.
+/// facts its loads introduced and its outstanding evaluation obligations.
 ///
 /// Only the kernel builds one, so a proof obligation opened from it
 /// (`crate::kernel::proof::PropositionObligation::for_claim_goal`) is known
@@ -2155,13 +2177,30 @@ fn heap_free_effect_is_valid(
 /// says which claim it closes without anything being lowered or compared
 /// again.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CClaimGoal {
-    target: CFunctionContractClaimTarget,
+pub struct ContractClaimGoal {
+    target: FunctionContractClaimTarget,
     proposition: Proposition,
     facts: Vec<Proposition>,
+    obligations: Vec<ProofObligation>,
 }
 
-impl CClaimGoal {
+impl ContractClaimGoal {
+    pub(crate) fn unproved_requirements(
+        &self,
+        assumptions: &PureFactContext,
+    ) -> Vec<ProofObligation> {
+        self.obligations
+            .iter()
+            .filter(|obligation| {
+                !ProofObligation::evaluation_requirement_is_established(
+                    assumptions,
+                    obligation.proposition(),
+                )
+            })
+            .cloned()
+            .collect()
+    }
+
     pub fn proposition(&self) -> &Proposition {
         &self.proposition
     }
@@ -2171,7 +2210,7 @@ impl CClaimGoal {
         &self.facts
     }
 
-    pub(crate) fn target(&self) -> &CFunctionContractClaimTarget {
+    pub(crate) fn target(&self) -> &FunctionContractClaimTarget {
         &self.target
     }
 }
@@ -2179,55 +2218,83 @@ impl CClaimGoal {
 /// The entry state as a contract reads it. A by-value aggregate parameter
 /// denotes the image of the caller's argument, which nothing writes; the
 /// callee's copy of it is private storage the body may overwrite. A caller
-/// applying the contract reads the same thing: `bind_c_contract_arguments`
+/// applying the contract reads the same thing: `bind_contract_arguments`
 /// copies the argument into a block of its own that no body runs against.
 fn contract_view_of_entry(
-    mut entry_state: CState,
-    function: &CFunction,
-    arguments: &[CExpression],
-) -> CState {
+    mut entry_state: ExecutionState,
+    function: &ProgramFunction,
+    arguments: &[ProgramExpression],
+) -> ExecutionState {
     for (parameter, argument) in function.parameters().iter().zip(arguments) {
-        if let (Some(layout), CExpression::Value(CValue::Pointer(argument))) =
-            (parameter.aggregate_layout(), argument)
+        if let (Some(layout), Some(argument)) =
+            (parameter.aggregate_layout(), argument.pointer_literal())
         {
             entry_state.locals.set_aggregate_object_at(
                 parameter.name().to_string(),
                 layout.clone(),
-                argument.pointer().clone(),
+                argument.address().clone(),
             );
         }
     }
     entry_state
 }
 
+/// Failure to prepare the goal for a declared postcondition at an outcome.
+#[derive(Debug)]
+pub(crate) enum EnsureGoalRefusal {
+    MissingClause(usize),
+    MissingExceptionalClause(usize),
+    EntryUnavailable,
+    ExpectedThrow,
+    Stopped(ExecutionLimit),
+    Unavailable(String),
+}
+
+impl std::fmt::Display for EnsureGoalRefusal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MissingClause(index) => {
+                write!(formatter, "no postcondition at contract index {index}")
+            }
+            Self::MissingExceptionalClause(index) => {
+                write!(
+                    formatter,
+                    "no exceptional postcondition at contract index {index}"
+                )
+            }
+            Self::EntryUnavailable => formatter.write_str("could not reconstruct the entry view"),
+            Self::ExpectedThrow => formatter.write_str("the execution outcome was not a throw"),
+            Self::Stopped(limit) => write!(
+                formatter,
+                "postcondition evaluation stopped at {}",
+                limit.describe()
+            ),
+            Self::Unavailable(reason) => formatter.write_str(reason),
+        }
+    }
+}
+
 /// Entry and exit views prepared for lowering return claims at one fixed
 /// frontier. The producer owns the states and facts; callers discard the
 /// context when the outcome, ambient facts, or resource representation changes.
 /// Predicate unfold choices affect individual goals, not these prepared views.
-pub(crate) struct CFunctionEnsureGoalContext<'a> {
-    function: &'a CFunction,
-    entry_state: CState,
-    post_state: CState,
+pub(crate) struct FunctionEnsureGoalContext<'a> {
+    function: &'a ProgramFunction,
+    entry_state: ExecutionState,
+    post_state: ExecutionState,
     assumptions: PureFactContext,
 }
 
-impl<'a> CFunctionEnsureGoalContext<'a> {
+impl<'a> FunctionEnsureGoalContext<'a> {
     pub(crate) fn new(
-        function: &'a CFunction,
-        caller_state: &CState,
-        arguments: &[CExpression],
-        outcome: &CFunctionOutcome,
+        function: &'a ProgramFunction,
+        caller_state: &ExecutionState,
+        arguments: &[ProgramExpression],
+        outcome: &FunctionOutcome,
         assumptions: &PureFactContext,
     ) -> Option<Self> {
-        let CFunctionOutcome::Return {
-            value,
-            state: return_state,
-        } = outcome
-        else {
-            return None;
-        };
         let mut entry_state = contract_view_of_entry(
-            c_function_entry_state(caller_state, function, arguments)?,
+            program_function_entry_state(caller_state, function, arguments)?,
             function,
             arguments,
         );
@@ -2239,29 +2306,79 @@ impl<'a> CFunctionEnsureGoalContext<'a> {
                 assumptions,
             )?;
         entry_state = entry_state.with_resource_context(expanded_entry_resources);
+        Self::at_entry(
+            function,
+            caller_state,
+            entry_state,
+            outcome,
+            assumptions,
+            None,
+        )
+    }
+
+    pub(crate) fn from_retained_entry(
+        function: &'a ProgramFunction,
+        entry: &RetainedClosingEntry,
+        outcome: &FunctionOutcome,
+        assumptions: &PureFactContext,
+    ) -> Option<Self> {
+        Self::at_entry(
+            function,
+            &entry.caller,
+            entry.state.clone(),
+            outcome,
+            assumptions,
+            Some(entry),
+        )
+    }
+
+    fn at_entry(
+        function: &'a ProgramFunction,
+        caller_state: &ExecutionState,
+        entry_state: ExecutionState,
+        outcome: &FunctionOutcome,
+        assumptions: &PureFactContext,
+        retained_entry: Option<&RetainedClosingEntry>,
+    ) -> Option<Self> {
+        let FunctionOutcome::Return {
+            value,
+            state: return_state,
+        } = outcome
+        else {
+            return None;
+        };
         let exit_memory = crate::kernel::functions::function_exit_memory(
             caller_state,
             return_state,
             value,
             function,
-        );
-        let claim_return_state = return_state.clone().with_memory(exit_memory.clone());
-        let post_resources =
-            crate::kernel::functions::expand_all_composite_resource_facts_at_state(
-                claim_return_state.resources(),
-                function.composite_resource_definitions(),
-                &claim_return_state,
+        )
+        .ok()?;
+        let mut claim_return_state = (**return_state).clone().with_memory(exit_memory.clone());
+        let resources = match retained_entry {
+            Some(entry) => entry.prepare_exit_projection(
+                function,
+                return_state,
+                &mut claim_return_state,
                 assumptions,
-            )?;
-        let mut post_state = entry_state.clone().with_memory(exit_memory);
-        post_state = post_state.with_resource_context(post_resources);
+            )?,
+            None => expand_certification_exit(function, &claim_return_state, assumptions)?,
+        };
+        // The exit memory came from the return state, so the post state
+        // stands after the return state's point, with the entry's locals.
+        let mut post_state = entry_state.clone().with_memory_and_resources_continuing(
+            return_state,
+            exit_memory,
+            resources,
+        );
         post_state.observed_population_families = return_state.observed_population_families.clone();
         // Preserve checked body consumption evidence when reconstructing the exit.
         post_state.population_effects = return_state.population_effects.clone();
-        if function.return_type() != CType::Void {
-            post_state.locals.set_typed(
-                C_CONTRACT_RESULT_NAME.to_string(),
-                value.clone(),
+        if function.return_type() != ProgramType::Void {
+            bind_contract_exit_value(
+                &mut post_state,
+                CONTRACT_RESULT,
+                value,
                 function.return_type(),
             );
         }
@@ -2276,22 +2393,18 @@ impl<'a> CFunctionEnsureGoalContext<'a> {
     pub(crate) fn goals(
         &self,
         contract_index: usize,
-        unfolded_predicates: &[String],
-    ) -> Option<Vec<CClaimGoal>> {
+    ) -> Result<Vec<ContractClaimGoal>, EnsureGoalRefusal> {
         let function = self.function;
         let entry_state = &self.entry_state;
         let post_state = &self.post_state;
         let assumptions = &self.assumptions;
-        let ensure = function.contract_ensures().get(contract_index)?;
         let ensure = function
-            .predicate_unfoldings()
-            .iter()
-            .find(|unfolding| unfolding.body() == ensure)
-            .filter(|unfolding| match unfolding.predicate() {
-                SpecProposition::Predicate { name, .. } => !unfolded_predicates.contains(name),
-                _ => false,
-            })
-            .map_or(ensure, CPredicateUnfolding::predicate);
+            .contract_ensures()
+            .get(contract_index)
+            .ok_or(EnsureGoalRefusal::MissingClause(contract_index))?;
+        let ensure = function
+            .ensure_unfolding(contract_index)
+            .map_or(ensure, PredicateUnfolding::predicate);
         let lowering_assumptions = assumptions
             .clone()
             .allow_symbolic_contract_loads()
@@ -2304,100 +2417,113 @@ impl<'a> CFunctionEnsureGoalContext<'a> {
             &lowering_assumptions,
             &mut budget,
         )
-        .ok()?;
-        // An ensure that reads memory the outcome shows freed is not stated at
-        // this outcome: no goal, so the claim's own lowering reports the load.
-        if paths.iter().any(|path| {
-            path.obligations.iter().any(|obligation| {
-                super::c_loadability_obligation_impossible_with_assumptions(
-                    obligation.proposition(),
-                    assumptions,
-                )
-            })
-        }) {
-            return None;
+        .map_err(|limit| EnsureGoalRefusal::Stopped(retained_lowering_limit(&budget, limit)))?;
+        if paths.is_empty()
+            && budget.dropped_symbolic_pointer_conditional
+            && budget.dropped_runtime_error().is_none()
+        {
+            return Err(EnsureGoalRefusal::Stopped(
+                ExecutionLimit::SymbolicPointerConditional,
+            ));
+        }
+        if paths.is_empty() {
+            return Err(EnsureGoalRefusal::Unavailable(no_single_path_message(
+                "lowering", &paths, &budget,
+            )));
         }
         let selected = exactly_selected_spec_proposition_path(&paths, assumptions);
         let paths = match selected {
             Some(path) if paths.len() > 1 => std::slice::from_ref(path),
             _ => paths.as_slice(),
         };
-        Some(
-            paths
-                .iter()
-                .map(|path| CClaimGoal {
-                    target: CFunctionContractClaimTarget::EnsureProposition(contract_index),
-                    proposition: path.proposition.clone(),
-                    facts: path
-                        .facts
-                        .iter()
-                        .map(|fact| fact.proposition().clone())
-                        .collect(),
-                })
-                .collect(),
-        )
+        Ok(paths
+            .iter()
+            .map(|path| ContractClaimGoal {
+                target: FunctionContractClaimTarget::EnsureProposition(contract_index),
+                proposition: path.proposition.clone(),
+                obligations: path.obligations.clone(),
+                facts: path
+                    .facts
+                    .iter()
+                    .map(|fact| fact.proposition().clone())
+                    .collect(),
+            })
+            .collect())
     }
-}
-
-/// Lower one return ensure, including the facts its loads introduce. Callers
-/// lowering several claims at an unchanged frontier prepare one
-/// `CFunctionEnsureGoalContext` instead of reconstructing the views per claim.
-/// With a registered predicate, retain its identity unless the proof has
-/// explicitly unfolded it. `None` means a non-returning outcome or a view/goal
-/// that cannot be reconstructed.
-pub fn c_function_ensure_goals(
-    function: &CFunction,
-    contract_index: usize,
-    caller_state: &CState,
-    arguments: &[CExpression],
-    outcome: &CFunctionOutcome,
-    assumptions: &PureFactContext,
-    unfolded_predicates: &[String],
-) -> Option<Vec<CClaimGoal>> {
-    CFunctionEnsureGoalContext::new(function, caller_state, arguments, outcome, assumptions)?
-        .goals(contract_index, unfolded_predicates)
 }
 
 /// Lowers one exceptional postcondition at a checked throwing outcome. The
 /// exceptional family observes the thrown `int32` through the kernel's
 /// reserved payload binding and observes the state at the throw boundary.
 /// Returning outcomes do not owe an exceptional postcondition.
-pub(crate) fn c_function_exceptional_ensure_goals(
-    function: &CFunction,
+pub(crate) fn program_function_exceptional_ensure_goals(
+    function: &ProgramFunction,
     contract_index: usize,
-    caller_state: &CState,
-    arguments: &[CExpression],
-    outcome: &CFunctionOutcome,
+    caller_state: &ExecutionState,
+    arguments: &[ProgramExpression],
+    outcome: &FunctionOutcome,
     assumptions: &PureFactContext,
-) -> Option<Vec<CClaimGoal>> {
-    let ensure = function.exceptional_ensures().get(contract_index)?;
-    let CFunctionOutcome::Throw {
-        value,
-        state: throw_state,
-    } = outcome
-    else {
-        return None;
-    };
+) -> Result<Vec<ContractClaimGoal>, EnsureGoalRefusal> {
     let mut entry_state = contract_view_of_entry(
-        c_function_entry_state(caller_state, function, arguments)?,
+        program_function_entry_state(caller_state, function, arguments)
+            .ok_or(EnsureGoalRefusal::EntryUnavailable)?,
         function,
         arguments,
     );
     let expanded_entry_resources = expand_all_composite_resource_facts(
         entry_state.resources(),
         function.composite_resource_definitions(),
-        entry_state.memory(),
+        &entry_state.program_point(),
         assumptions,
-    )?;
+    )
+    .ok_or(EnsureGoalRefusal::EntryUnavailable)?;
     entry_state = entry_state.with_resource_context(expanded_entry_resources);
+    exceptional_goals_at_entry(function, contract_index, entry_state, outcome, assumptions)
+}
+
+pub(crate) fn program_function_exceptional_ensure_goals_from_entry(
+    function: &ProgramFunction,
+    contract_index: usize,
+    entry: &RetainedClosingEntry,
+    outcome: &FunctionOutcome,
+    assumptions: &PureFactContext,
+) -> Result<Vec<ContractClaimGoal>, EnsureGoalRefusal> {
+    exceptional_goals_at_entry(
+        function,
+        contract_index,
+        entry.state.clone(),
+        outcome,
+        assumptions,
+    )
+}
+
+fn exceptional_goals_at_entry(
+    function: &ProgramFunction,
+    contract_index: usize,
+    entry_state: ExecutionState,
+    outcome: &FunctionOutcome,
+    assumptions: &PureFactContext,
+) -> Result<Vec<ContractClaimGoal>, EnsureGoalRefusal> {
+    let ensure = function
+        .exceptional_ensures()
+        .get(contract_index)
+        .ok_or(EnsureGoalRefusal::MissingExceptionalClause(contract_index))?;
+    let FunctionOutcome::Throw {
+        value,
+        state: throw_state,
+    } = outcome
+    else {
+        return Err(EnsureGoalRefusal::ExpectedThrow);
+    };
     let mut post_state = entry_state
         .clone()
         .with_memory(throw_state.memory().clone());
     post_state.observed_population_families = throw_state.observed_population_families.clone();
-    post_state.locals.set_typed(
-        C_EXCEPTIONAL_RESULT_NAME.to_string(),
-        value.clone(),
-        CType::Int32,
+    bind_contract_exit_value(
+        &mut post_state,
+        CONTRACT_EXCEPTION,
+        value,
+        value.program_type(),
     );
     let lowering_assumptions = assumptions
         .clone()
@@ -2411,52 +2537,103 @@ pub(crate) fn c_function_exceptional_ensure_goals(
         &lowering_assumptions,
         &mut budget,
     )
-    .ok()?;
+    .map_err(|limit| EnsureGoalRefusal::Stopped(retained_lowering_limit(&budget, limit)))?;
+    if paths.is_empty()
+        && budget.dropped_symbolic_pointer_conditional
+        && budget.dropped_runtime_error().is_none()
+    {
+        return Err(EnsureGoalRefusal::Stopped(
+            ExecutionLimit::SymbolicPointerConditional,
+        ));
+    }
     if paths.iter().any(|path| {
         path.obligations.iter().any(|obligation| {
-            super::c_loadability_obligation_impossible_with_assumptions(
+            super::program_loadability_obligation_impossible_with_assumptions(
                 obligation.proposition(),
                 assumptions,
             )
         })
     }) {
-        return None;
+        return Err(EnsureGoalRefusal::Unavailable(
+            "could not establish read access needed for the exceptional postcondition".into(),
+        ));
     }
     let selected = exactly_selected_spec_proposition_path(&paths, assumptions);
     let paths = match selected {
         Some(path) if paths.len() > 1 => std::slice::from_ref(path),
         _ => paths.as_slice(),
     };
-    Some(
-        paths
-            .iter()
-            .map(|path| CClaimGoal {
-                target: CFunctionContractClaimTarget::ExceptionalEnsureProposition(contract_index),
-                proposition: path.proposition.clone(),
-                facts: path
-                    .facts
-                    .iter()
-                    .map(|fact| fact.proposition().clone())
-                    .collect(),
-            })
-            .collect(),
-    )
-}
-
-pub fn c_verified_function_contract_claims(
-    function: &CFunction,
-    contract_execution: &CFunctionContractExecution,
-) -> Option<Vec<CVerifiedFunctionContractClaim>> {
-    c_verified_function_contract_claims_with_checked_propositions(function, contract_execution, &[])
+    Ok(paths
+        .iter()
+        .map(|path| ContractClaimGoal {
+            target: FunctionContractClaimTarget::ExceptionalEnsureProposition(contract_index),
+            proposition: path.proposition.clone(),
+            obligations: path.obligations.clone(),
+            facts: path
+                .facts
+                .iter()
+                .map(|fact| fact.proposition().clone())
+                .collect(),
+        })
+        .collect())
 }
 
 /// Whether a lowered ensure folded to a constant truth: the kernel's own
 /// evaluation at the outcome decided it, so it needs no completion.
 fn lowered_goal_is_constant_true(proposition: &Proposition) -> bool {
-    matches!(
-        completion_key(proposition),
-        Proposition::ConditionIs(ConditionTerm::Constant(true), true)
-    )
+    let constant_true =
+        |proposition: &Proposition| completion_truth(&completion_key(proposition)) == Some(true);
+    // Evaluation includes the read-over-write authority: a read of a
+    // stored cell is the value stored there.
+    constant_true(proposition)
+        || crate::kernel::eval::comparison_form(proposition)
+            .is_some_and(|resolved| constant_true(&resolved))
+}
+
+fn completion_truth(proposition: &Proposition) -> Option<bool> {
+    let Proposition::ConditionIs(condition, value) = proposition else {
+        return None;
+    };
+    Some(condition.operand_view().constant()? == *value)
+}
+
+fn reflexive_completion_condition(condition: BooleanOperandView<'_>) -> bool {
+    if let Some((
+        MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+        CompareRelation::Equal,
+        [left, right],
+    )) = condition.comparison()
+    {
+        use crate::kernel::MachineOperandView;
+        return match (left, right) {
+            (MachineOperandView::Old(left), MachineOperandView::Old(right)) => left == right,
+            (MachineOperandView::Shared(left), MachineOperandView::Shared(right)) => {
+                let plain_word = |root: &crate::kernel::KernelTerm| {
+                    root.is_shared_machine_operand()
+                        && !root.has_opaque_observation_boundary()
+                        && !root.has_machine_conversions()
+                        && !root.has_machine_control_terms()
+                };
+                if left == right {
+                    true
+                } else if plain_word(left) && plain_word(right) {
+                    crate::kernel::machine_operand_syntax_cmp(
+                        MachineOperandView::Shared(left),
+                        MachineOperandView::Shared(right),
+                    )
+                    .is_eq()
+                } else {
+                    // The exact storage key preserves written carriers,
+                    // including conversion spelling and scoped operands.
+                    left.scalar_storage_key() == right.scalar_storage_key()
+                }
+            }
+            _ => unreachable!("a comparison has one operand representation"),
+        };
+    }
+    condition
+        .pointer_equality()
+        .is_some_and(|pair| pair.is_reflexive())
 }
 
 /// The form in which a completed proposition is matched against a lowered
@@ -2466,43 +2643,27 @@ fn lowered_goal_is_constant_true(proposition: &Proposition) -> bool {
 /// one form by exact structural rules: no fact is consulted.
 pub(crate) fn completion_key(proposition: &Proposition) -> Proposition {
     fn truth(value: bool) -> Proposition {
-        Proposition::ConditionIs(ConditionTerm::Constant(value), true)
-    }
-    fn as_truth(proposition: &Proposition) -> Option<bool> {
-        match proposition {
-            Proposition::ConditionIs(ConditionTerm::Constant(constant), value) => {
-                Some(constant == value)
-            }
-            _ => None,
-        }
-    }
-    fn reflexive(condition: &ConditionTerm) -> bool {
-        match condition {
-            ConditionTerm::Bitvector32Equal(left, right) => left == right,
-            ConditionTerm::PointerEqual(left, right) => left == right,
-            ConditionTerm::PointerValueEqual(left, right) => left == right,
-            ConditionTerm::PointerOffsetEqual(left, right) => left == right,
-            _ => false,
-        }
+        Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(value), true)
     }
     match proposition {
         Proposition::ConditionIs(condition, value) => {
-            if let ConditionTerm::Constant(constant) = condition {
-                truth(constant == value)
-            } else if reflexive(condition) {
+            let condition = condition.operand_view();
+            if let Some(constant) = condition.constant() {
+                truth(constant == *value)
+            } else if reflexive_completion_condition(condition) {
                 truth(*value)
             } else {
                 proposition.clone()
             }
         }
-        // A predicate identity carries a resource-state snapshot only when
+        // A predicate identity carries a resource-state state only when
         // its definition observes resource counts; the proof's lowering
         // leaves it empty otherwise. The outcome the completion was made
         // at fixes that state, so the key compares predicates without it.
         Proposition::Predicate { name, arguments } => {
             let mut arguments = arguments.clone();
-            if let Some(Term::CState(state)) = arguments.first_mut() {
-                **state = CState::new();
+            if let Some(Term::ExecutionState(state)) = arguments.first_mut() {
+                **state = ExecutionState::new();
             }
             Proposition::Predicate {
                 name: name.clone(),
@@ -2511,17 +2672,17 @@ pub(crate) fn completion_key(proposition: &Proposition) -> Proposition {
         }
         Proposition::Not(body) => {
             let body = completion_key(body);
-            match (as_truth(&body), body) {
+            match (completion_truth(&body), body) {
                 (Some(value), _) => truth(!value),
                 (None, Proposition::ConditionIs(condition, value)) => {
-                    Proposition::ConditionIs(condition, !value)
+                    Proposition::condition_is(condition, !value)
                 }
                 (None, body) => Proposition::Not(Box::new(body)),
             }
         }
         Proposition::And(left, right) => {
             let (left, right) = (completion_key(left), completion_key(right));
-            match (as_truth(&left), as_truth(&right)) {
+            match (completion_truth(&left), completion_truth(&right)) {
                 (Some(false), _) | (_, Some(false)) => truth(false),
                 (Some(true), _) => right,
                 (_, Some(true)) => left,
@@ -2530,7 +2691,7 @@ pub(crate) fn completion_key(proposition: &Proposition) -> Proposition {
         }
         Proposition::Or(left, right) => {
             let (left, right) = (completion_key(left), completion_key(right));
-            match (as_truth(&left), as_truth(&right)) {
+            match (completion_truth(&left), completion_truth(&right)) {
                 (Some(true), _) | (_, Some(true)) => truth(true),
                 (Some(false), _) => right,
                 (_, Some(false)) => left,
@@ -2539,7 +2700,7 @@ pub(crate) fn completion_key(proposition: &Proposition) -> Proposition {
         }
         Proposition::Implies(premise, body) => {
             let (premise, body) = (completion_key(premise), completion_key(body));
-            match (as_truth(&premise), as_truth(&body)) {
+            match (completion_truth(&premise), completion_truth(&body)) {
                 (Some(true), _) => body,
                 (Some(false), _) | (_, Some(true)) => truth(true),
                 _ => Proposition::Implies(Box::new(premise), Box::new(body)),
@@ -2549,7 +2710,7 @@ pub(crate) fn completion_key(proposition: &Proposition) -> Proposition {
         // binder ranges over is inhabited.
         Proposition::ForAll { body, .. } => {
             let body = completion_key(body);
-            if as_truth(&body).is_some() {
+            if completion_truth(&body).is_some() {
                 return body;
             }
             let mut forall = proposition.clone();
@@ -2560,7 +2721,7 @@ pub(crate) fn completion_key(proposition: &Proposition) -> Proposition {
         }
         Proposition::Exists { body, .. } => {
             let body = completion_key(body);
-            if as_truth(&body).is_some() {
+            if completion_truth(&body).is_some() {
                 return body;
             }
             let mut exists = proposition.clone();
@@ -2573,454 +2734,127 @@ pub(crate) fn completion_key(proposition: &Proposition) -> Proposition {
     }
 }
 
-fn checked_proposition_index(
-    checked_propositions: &[CCheckedFunctionProposition],
-) -> CheckedPropositionIndex<'_> {
-    let mut index = CheckedPropositionIndex::default();
-    for checked in checked_propositions {
-        if let Some(claim) = &checked.claim {
-            if let Some(key) = literal_completion_key(checked.specification.outcome()) {
-                index
-                    .by_literal_outcome
-                    .entry(claim.clone())
-                    .or_default()
-                    .entry(key)
-                    .or_default()
-                    .push(checked);
-            }
-            index
-                .by_claim
-                .entry(claim.clone())
-                .or_default()
-                .push(checked);
-        }
-    }
-    index
-}
-
 /// The proof's completed propositions, by the contract claim each closed.
 #[derive(Default)]
 struct CheckedPropositionIndex<'a> {
-    by_claim: BTreeMap<CFunctionContractClaimTarget, Vec<&'a CCheckedFunctionProposition>>,
+    // The borrowed completions retain each Arc throughout this index's life;
+    // addresses cannot be recycled while they serve as producer identity keys.
+    by_path: BTreeMap<FunctionContractClaimTarget, BTreeSet<usize>>,
+    by_claim: BTreeMap<FunctionContractClaimTarget, Vec<&'a CheckedFunctionProposition>>,
     by_literal_outcome: BTreeMap<
-        CFunctionContractClaimTarget,
-        BTreeMap<(bool, CValue), Vec<&'a CCheckedFunctionProposition>>,
+        FunctionContractClaimTarget,
+        BTreeMap<(bool, CompletionLiteral), Vec<&'a CheckedFunctionProposition>>,
     >,
+}
+
+#[derive(Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+enum CompletionLiteral {
+    Void,
+    Word(ProgramType, MachineIntegerType, u128),
+    PointerInteger(ProgramStorageKey),
 }
 
 /// Index only bounded scalar payloads; hashing an arbitrary symbolic value or
 /// an outcome's state would traverse the execution history on every lookup.
-fn literal_completion_key(outcome: &CFunctionOutcome) -> Option<(bool, CValue)> {
+fn literal_completion_key(outcome: &FunctionOutcome) -> Option<(bool, CompletionLiteral)> {
     let (exceptional, value) = match outcome {
-        CFunctionOutcome::Return { value, .. } => (false, value),
-        CFunctionOutcome::Throw { value, .. } => (true, value),
+        FunctionOutcome::Return { value, .. } => (false, value),
+        FunctionOutcome::Throw { value, .. } => (true, value),
         _ => return None,
     };
-    let term = match value.numeric_value() {
-        CValue::PointerInteger(_) => unreachable!("numeric projection"),
-        CValue::Void => return Some((exceptional, CValue::Void)),
-        CValue::Bool(term)
-        | CValue::Int8(term)
-        | CValue::Int16(term)
-        | CValue::Int32(term)
-        | CValue::UInt8(term)
-        | CValue::UInt16(term)
-        | CValue::UInt32(term)
-        | CValue::Int64(term)
-        | CValue::UInt64(term)
-        | CValue::Int128(term)
-        | CValue::UInt128(term)
-        | CValue::Float32(term)
-        | CValue::Float64(term) => term,
-        CValue::Pointer(_) | CValue::Parameter(_) => return None,
-    };
-    match term {
-        Bitvector32Term::Constant(_)
-        | Bitvector32Term::Int64Constant(_)
-        | Bitvector32Term::UInt64Constant(_)
-        | Bitvector32Term::MachineIntegerConstant(_) => Some((exceptional, value.clone())),
-        _ => None,
-    }
-}
-
-/// Certifies contract claims while reusing proposition judgments already
-/// closed by the kernel proof object. Finalization still reconstructs the
-/// exact function paths and checks resources, effects, obligations, and claim
-/// coverage; it does not re-prove a proposition claim the proof completed.
-pub(crate) fn c_verified_function_contract_claims_with_checked_propositions(
-    function: &CFunction,
-    contract_execution: &CFunctionContractExecution,
-    checked_propositions: &[CCheckedFunctionProposition],
-) -> Option<Vec<CVerifiedFunctionContractClaim>> {
-    if !contract_execution.is_complete() {
-        return None;
-    }
-    let timings = crate::instrumentation::enabled();
-    let prepare_started = std::time::Instant::now();
-    let cases = contract_path_set_views(contract_execution, false);
-    let checked_propositions = checked_proposition_index(checked_propositions);
-    let claims = function
-        .contract_claims()
-        .iter()
-        .map(|claim| {
-            let claim_started = std::time::Instant::now();
-            let load_equality_capture =
-                crate::kernel::CheckedLoadEqualityCapture::start_with_call_events(
-                    &contract_execution.checked_call_events,
-                );
-            let operation_name = match claim.target() {
-                CFunctionContractClaimTarget::BodySafety => "contract claim: body safety",
-                CFunctionContractClaimTarget::EnsureProposition(_) => "contract claim: proposition",
-                CFunctionContractClaimTarget::ExceptionalEnsureProposition(_) => {
-                    "contract claim: exceptional proposition"
+    // Only a literal root can export as a native constant. Inspect that root
+    // before the compatibility boundary; compound results are not index keys.
+    let literal = if let Some(root) = value.shared() {
+        match root.node() {
+            KernelTermNode::MachineLiteral(literal) => {
+                let carrier = MachineIntegerType::from_program_type(value.program_type())?;
+                let (format, bits) = literal.written_bits();
+                if format != carrier
+                    && matches!(
+                        format,
+                        MachineIntegerType::Int32 | MachineIntegerType::UInt32
+                    )
+                {
+                    // Retagged words follow the execution carrier's existing
+                    // 32-bit and narrow constant conventions.
+                    let written = literal
+                        .old_term()
+                        .in_format32(carrier)
+                        .in_narrow_format(carrier);
+                    let (format, bits) = written.written_literal_bits()?;
+                    CompletionLiteral::Word(carrier.program_type(), format, bits)
+                } else {
+                    CompletionLiteral::Word(carrier.program_type(), format, bits)
                 }
-                CFunctionContractClaimTarget::EnsureResource(_) => "contract claim: resource",
-                CFunctionContractClaimTarget::Effect => "contract claim: effect",
-            };
-            let claim_key = format!("{:?}", claim.key());
-            let holds = crate::instrumentation::measure_operation(
-                function.name(),
-                &claim_key,
-                operation_name,
-                || {
-                    claim_holds_on_some_path_set_of_every_case(
-                        function,
-                        claim,
-                        &cases,
-                        &checked_propositions,
-                    )
-                },
-            );
-            if timings {
-                crate::instrumentation::emit(
-                    crate::instrumentation::VerificationEvent::ClaimFinished {
-                        function: function.name().to_string(),
-                        key: format!("{:?}", claim.key()),
-                        elapsed: claim_started.elapsed(),
-                    },
-                );
             }
-            let load_equalities = load_equality_capture.finish();
-            holds.then(|| CVerifiedFunctionContractClaim {
-                pointer_result: contract_execution.pointer_result.clone(),
-                function: function.clone(),
-                key: claim.key().clone(),
-                load_equalities,
-                loop_semantics: contract_execution.loop_semantics,
-                applied_tactics: contract_execution.applied_tactics.clone(),
-                checked_callees: contract_execution.checked_callees.clone(),
-            })
-        })
-        .collect::<Option<Vec<_>>>();
-    if timings {
-        crate::instrumentation::emit(
-            crate::instrumentation::VerificationEvent::ClaimPathsPrepared {
-                function: function.name().to_string(),
-                count: cases
-                    .iter()
-                    .flatten()
-                    .filter_map(|view| view.prepared.get())
-                    .filter_map(|prepared| prepared.as_ref().ok())
-                    .map(Vec::len)
-                    .sum(),
-                elapsed: prepare_started.elapsed(),
-            },
-        );
-    }
-    // A case none of whose path sets could be prepared certifies nothing.
-    if cases.iter().any(|alternatives| {
-        alternatives
-            .iter()
-            .all(|view| view.prepared.get().is_some_and(Result::is_err))
-    }) {
-        return None;
-    }
-    claims
-}
-
-/// One path set of a contract execution, prepared for claim checking the
-/// first time a claim is judged over it. A claim the first set certifies
-/// never prepares the second.
-struct ContractPathSetView<'a> {
-    set: &'a CContractPathSet,
-    capture_failure: bool,
-    prepared: std::cell::OnceCell<
-        Result<Vec<CertifiedFunctionClaimPath>, ContractPathPreparationFailure>,
-    >,
-}
-
-impl ContractPathSetView<'_> {
-    fn prepared(
-        &self,
-        function: &CFunction,
-    ) -> &Result<Vec<CertifiedFunctionClaimPath>, ContractPathPreparationFailure> {
-        self.prepared.get_or_init(|| {
-            crate::instrumentation::measure_operation(
-                function.name(),
-                "contract certification",
-                "contract path preparation",
-                || {
-                    self.set
-                        .paths
-                        .iter()
-                        .enumerate()
-                        .map(|(index, path)| {
-                            let checked_resource_claims = self
-                                .set
-                                .checked_resource_claims
-                                .get(index)
-                                .cloned()
-                                .unwrap_or_default();
-                            let checked_resource_transition = self
-                                .set
-                                .checked_resource_transitions
-                                .get(index)
-                                .copied()
-                                .unwrap_or(false);
-                            prepare_function_claim_path(
-                                function,
-                                path,
-                                checked_resource_claims,
-                                checked_resource_transition,
-                                self.set
-                                    .deferred_contract_exits
-                                    .get(index)
-                                    .copied()
-                                    .unwrap_or(false),
-                                self.set
-                                    .deferred_contract_exit_errors
-                                    .get(index)
-                                    .cloned()
-                                    .unwrap_or(None),
-                                self.set
-                                    .checked_returned_resources
-                                    .get(index)
-                                    .cloned()
-                                    .unwrap_or_else(crate::kernel::ResourceContext::new),
-                                self.capture_failure,
-                                self.set
-                                    .boundary_transfers
-                                    .get(index)
-                                    .and_then(Option::as_deref),
-                            )
-                            .map_err(|mut failure| {
-                                failure.reason = format!(
-                                    "execution path {index} is invalid: {}",
-                                    failure.reason
-                                );
-                                failure
-                            })
-                        })
-                        .collect()
-                },
-            )
-        })
-    }
-}
-
-fn contract_path_set_views(
-    contract_execution: &CFunctionContractExecution,
-    capture_failure: bool,
-) -> Vec<Vec<ContractPathSetView<'_>>> {
-    contract_execution
-        .cases()
-        .iter()
-        .map(|alternatives| {
-            alternatives
-                .iter()
-                .map(|set| ContractPathSetView {
-                    set,
-                    capture_failure,
-                    prepared: std::cell::OnceCell::new(),
-                })
-                .collect()
-        })
-        .collect()
-}
-
-/// A claim holds when every resource-guard case has one path set on all of
-/// whose paths it holds. Each set is a complete execution of the function
-/// under its case, so one certifying set is authority for the case.
-fn claim_holds_on_some_path_set_of_every_case(
-    function: &CFunction,
-    claim: &CFunctionContractClaim,
-    cases: &[Vec<ContractPathSetView<'_>>],
-    checked_propositions: &CheckedPropositionIndex<'_>,
-) -> bool {
-    cases.iter().all(|alternatives| {
-        alternatives.iter().any(|view| {
-            if let CFunctionContractClaimTarget::EnsureResource(index) = claim.target()
-                && view.set.checked_resource_claims.len() == view.set.paths.len()
-                && view.set.checked_resource_transitions.len() == view.set.paths.len()
-                && view
-                    .set
-                    .checked_resource_transitions
-                    .iter()
-                    .all(|checked| *checked)
-                && view
-                    .set
-                    .checked_resource_claims
-                    .iter()
-                    .all(|claims| claims.contains(&CFunctionContractClaimKey::Ensure(*index)))
-            {
-                // This claim was checked against the completed proof outcome
-                // on every path, including allocation lifetime. It is already
-                // the exact contract claim; preparing the raw path would
-                // repeat the contract exit transition and can lose the proof's
-                // checked post-return resource exchange.
-                return true;
+            KernelTermNode::ImportedScalar(input) => {
+                let term @ OldMachineTerm::RetainedLiteral(_) = input.value() else {
+                    return None;
+                };
+                let (format, bits) = term.written_literal_bits()?;
+                CompletionLiteral::Word(input.carrier(), format, bits)
             }
-            view.prepared(function).as_ref().is_ok_and(|paths| {
-                paths.iter().all(|path| {
-                    function_claim_holds_on_prepared_path(
-                        function,
-                        claim,
-                        path,
-                        checked_propositions,
-                        view.set.completion_origin_state.as_ref(),
-                    )
-                })
-            })
-        })
-    })
-}
-
-/// Reports the exact contract claims that the checked execution frontier does
-/// not establish. This is diagnostic information only: unlike the companion
-/// certification API, it cannot mint proof objects.
-///
-/// `None` means the frontier itself is incomplete or could not be prepared for
-/// claim checking. An empty vector means every claim holds.
-pub fn c_unverified_function_contract_claims(
-    function: &CFunction,
-    contract_execution: &CFunctionContractExecution,
-) -> Result<Vec<CFunctionContractClaimKey>, String> {
-    c_unverified_function_contract_claims_with_checked_propositions(
-        function,
-        contract_execution,
-        &[],
-    )
-}
-
-/// Diagnostic counterpart to checked-proposition-aware finalization. Keeping
-/// the same evidence here ensures a later failing claim does not make an
-/// already checked proposition look unproved in the reported claim list.
-pub(crate) fn c_unverified_function_contract_claims_with_checked_propositions(
-    function: &CFunction,
-    contract_execution: &CFunctionContractExecution,
-    checked_propositions: &[CCheckedFunctionProposition],
-) -> Result<Vec<CFunctionContractClaimKey>, String> {
-    c_unverified_function_contract_claims_diagnostic(
-        function,
-        contract_execution,
-        checked_propositions,
-    )
-    .map_err(|failure| failure.reason)
-}
-
-pub(crate) fn c_unverified_function_contract_claims_diagnostic(
-    function: &CFunction,
-    contract_execution: &CFunctionContractExecution,
-    checked_propositions: &[CCheckedFunctionProposition],
-) -> Result<Vec<CFunctionContractClaimKey>, ContractPathPreparationFailure> {
-    if !contract_execution.is_complete() {
-        return Err("certification produced no paths".to_string().into());
-    }
-    let cases = contract_path_set_views(contract_execution, true);
-    let checked_propositions = checked_proposition_index(checked_propositions);
-    let mut unverified = missing_function_contract_claim_keys(function);
-    let claim_unverified = function
-        .contract_claims()
-        .iter()
-        .filter(|claim| {
-            !claim_holds_on_some_path_set_of_every_case(
-                function,
-                claim,
-                &cases,
-                &checked_propositions,
-            )
-        })
-        .map(|claim| claim.key().clone())
-        .collect::<Vec<_>>();
-    for key in claim_unverified {
-        if !unverified.contains(&key) {
-            unverified.push(key);
+            KernelTermNode::NativeDescriptor(_) | KernelTermNode::ObservedArgument(_) => {
+                native_literal_completion_key(root.program_value_native_compat()?)?
+            }
+            _ => return None,
         }
-    }
-    // A case none of whose path sets could be prepared names the first
-    // reason.
-    for alternatives in &cases {
-        let failures = alternatives
-            .iter()
-            .filter_map(|view| view.prepared.get())
-            .filter_map(|prepared| prepared.as_ref().err())
-            .collect::<Vec<_>>();
-        if !failures.is_empty() && failures.len() == alternatives.len() {
-            return Err((*failures[0]).clone());
-        }
-    }
-    Ok(unverified)
-}
-
-/// Certifies one contract claim only after a kernel-produced complete
-/// execution frontier establishes that exact claim for the exact function.
-pub fn c_verified_function_contract_claim(
-    function: &CFunction,
-    key: CFunctionContractClaimKey,
-    execution: &CFunctionContractExecution,
-) -> Option<CVerifiedFunctionContractClaim> {
-    c_verified_function_contract_claims(function, execution)?
-        .into_iter()
-        .find(|proof| proof.key == key)
-}
-
-/// Packages an opaque rule only after every recorded contract claim has a
-/// certificate for this exact function.
-/// This checks claim coverage and function identity; it does not reconstruct
-/// the symbolic entry chosen by the caller of contract certification. Reusable
-/// rules require certification at an entry representing the declared input
-/// domain. See `docs/internals/kernel.md`, "Source obligations and checked
-/// evidence".
-pub fn c_verified_function_rule(
-    function: CFunction,
-    proofs: &[CVerifiedFunctionContractClaim],
-) -> Option<CVerifiedFunctionRule> {
-    if function.is_program_entry()
-        || !function.verified_direct_contract_supported()
-        || function.contract_claims().is_empty()
-        || !function_contract_claims_are_complete(&function)
-        || proofs.iter().any(|proof| proof.function != function)
-        || function
-            .contract_claims()
-            .iter()
-            .any(|claim| !proofs.iter().any(|proof| proof.key == *claim.key()))
+    } else if let Some(crate::kernel::WrittenMachineLeaf::Literal(format, bits)) =
+        value.written_machine_leaf()
     {
-        return None;
-    }
-    // The weakest semantics any claim saw: a loop summarized for one claim
-    // was not shown to exit for that claim.
-    let loop_semantics = if proofs
-        .iter()
-        .all(|proof| proof.loop_semantics == CLoopSemantics::ApplyVerifiedRules)
-    {
-        CLoopSemantics::ApplyVerifiedRules
+        CompletionLiteral::Word(value.program_type(), format, bits)
     } else {
-        CLoopSemantics::Verify
+        native_literal_completion_key(value.native_payload()?)?
     };
-    Some(CVerifiedFunctionRule {
-        pointer_result: crate::kernel::object_types::merge_pointer_results(
-            proofs.iter().map(|proof| proof.pointer_result.as_deref()),
-        ),
-        function,
-        loop_semantics,
-        checked_callees: crate::kernel::termination::merge_checked_callees(
-            proofs.iter().map(|proof| proof.checked_callees.as_ref()),
-        ),
-        applied_tactics: proofs
-            .iter()
-            .flat_map(|proof| proof.applied_tactics.iter().cloned())
-            .collect(),
-    })
+    Some((exceptional, literal))
+}
+
+fn native_literal_completion_key(value: &ProgramValue) -> Option<CompletionLiteral> {
+    let numeric = value.numeric_value();
+    let (format, bits) = match numeric {
+        ProgramValue::Int8(_)
+        | ProgramValue::UInt8(_)
+        | ProgramValue::Int16(_)
+        | ProgramValue::UInt16(_)
+        | ProgramValue::Int32(_)
+        | ProgramValue::UInt32(_)
+        | ProgramValue::Int64(_)
+        | ProgramValue::UInt64(_)
+        | ProgramValue::Int128(_)
+        | ProgramValue::UInt128(_) => {
+            let (_, word) = numeric.written_integer_operand()?;
+            if matches!(word, crate::kernel::MachineOperandView::Old(term)
+                if !matches!(term, OldMachineTerm::RetainedLiteral(_)))
+            {
+                return None;
+            }
+            word.written_literal_bits()?
+        }
+        ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
+        ProgramValue::Void => return Some(CompletionLiteral::Void),
+        ProgramValue::Bool(term) => term.written_literal_bits()?,
+        ProgramValue::Float32(term) => term.float_view().literal()?,
+        ProgramValue::Float64(term) => term.float_view().literal()?,
+        ProgramValue::Pointer(_) | ProgramValue::Parameter(_) => return None,
+    };
+    if matches!(value, ProgramValue::PointerInteger(_)) {
+        Some(CompletionLiteral::PointerInteger(
+            ProgramStorageKey::native(value),
+        ))
+    } else {
+        Some(CompletionLiteral::Word(value.program_type(), format, bits))
+    }
+}
+
+fn closing_path_is_unreachable(path: &SymbolicExecutionPath) -> bool {
+    path.post_assumptions
+        .as_ref()
+        .unwrap_or(&path.assumptions)
+        .has_retained_contradiction()
+        || matches!(
+            path.completion_origin,
+            Some(FunctionOutcome::VerificationDiverges)
+        )
 }
 
 /// Packages a body-less external contract as an opaque assumption. The
@@ -3029,7 +2863,7 @@ pub fn c_verified_function_rule(
 /// A construction return assumes completion into the checked caller-owned
 /// destination, including its initialized value fields. Ordinary writable
 /// buffers and void construction parameters receive no such guarantee.
-pub fn c_external_function_rule(function: CFunction) -> Option<CExternalFunctionRule> {
+pub fn program_external_function_rule(function: ProgramFunction) -> Option<ExternalFunctionRule> {
     (!function.is_program_entry()
         && function
             .contract_interface()
@@ -3038,7 +2872,7 @@ pub fn c_external_function_rule(function: CFunction) -> Option<CExternalFunction
         && function.verified_direct_contract_supported()
         && !function.contract_claims().is_empty()
         && function_contract_claims_are_complete(&function))
-    .then_some(CExternalFunctionRule {
+    .then_some(ExternalFunctionRule {
         function,
         scoped_unselected: false,
         representation_copy: None,
@@ -3046,14 +2880,14 @@ pub fn c_external_function_rule(function: CFunction) -> Option<CExternalFunction
 }
 
 /// Builds an untrusted ranking plan. Supplying a plan is not evidence; the
-/// kernel validates it together with the exact verified C functions in
-/// [`crate::kernel::c_verified_function_termination_rules`].
-pub fn c_function_termination_plan(
+/// kernel validates it together with the exact verified C functions when it
+/// checks the program's termination obligations.
+pub fn program_function_termination_plan(
     function_name: impl Into<String>,
-    recursive_measure: Option<CFunctionTerminationMeasure>,
-    loop_measures: impl IntoIterator<Item = (usize, CLoopTerminationMeasure)>,
-) -> CFunctionTerminationPlan {
-    CFunctionTerminationPlan {
+    recursive_measure: Option<FunctionTerminationMeasure>,
+    loop_measures: impl IntoIterator<Item = (usize, LoopTerminationMeasure)>,
+) -> FunctionTerminationPlan {
+    FunctionTerminationPlan {
         function_name: function_name.into(),
         recursive_measure,
         loop_measures: loop_measures.into_iter().collect(),
@@ -3067,19 +2901,21 @@ pub fn c_function_termination_plan(
 ///
 /// This is crate-private so an external caller cannot install an unverified
 /// recursive contract into a kernel execution environment.
-pub(crate) fn c_recursive_function_contract_hypothesis(
-    function: CFunction,
-) -> Option<CVerifiedFunctionRule> {
+pub(crate) fn program_recursive_function_contract_hypothesis(
+    function: ProgramFunction,
+) -> Option<VerifiedFunctionRule> {
     (!function.is_program_entry()
         && function.verified_direct_contract_supported()
         && !function.contract_claims().is_empty()
         && function_contract_claims_are_complete(&function))
     .then(|| {
-        CVerifiedFunctionRule {
+        VerifiedFunctionRule {
             pointer_result: None,
             function,
             // A hypothesis certified nothing, so it says nothing about loops.
-            loop_semantics: CLoopSemantics::Verify,
+            descent_completion: None,
+            concrete_loop_exits: None,
+            loop_semantics: LoopSemantics::Verify,
             checked_callees: None,
             applied_tactics: Default::default(),
         }
@@ -3093,14 +2929,14 @@ pub(crate) fn c_recursive_function_contract_hypothesis(
 /// remove this rule before publishing the selected result's environment.
 /// This is the kernel boundary for conditional partial verification; it never
 /// certifies the unselected body.
-pub(crate) fn c_unselected_function_contract_assumption(
-    function: CFunction,
-) -> Option<CExternalFunctionRule> {
+pub(crate) fn program_unselected_function_contract_assumption(
+    function: ProgramFunction,
+) -> Option<ExternalFunctionRule> {
     (!function.is_program_entry()
         && function.verified_direct_contract_supported()
         && !function.contract_claims().is_empty()
         && function_contract_claims_are_complete(&function))
-    .then_some(CExternalFunctionRule {
+    .then_some(ExternalFunctionRule {
         function,
         scoped_unselected: true,
         representation_copy: None,
@@ -3112,90 +2948,24 @@ pub(crate) fn c_unselected_function_contract_assumption(
 /// for an omitted postcondition. An explicitly declared mutable frame needs
 /// an effect claim even when the frame is empty on a particular execution
 /// path; a resource-derived frame is covered by its resource transition.
-fn function_contract_claims_are_complete(function: &CFunction) -> bool {
-    let claims = function.contract_claims();
-    (0..function.contract_ensures().len()).all(|index| {
-        claims.iter().any(|claim| {
-            matches!(
-                claim.target(),
-                CFunctionContractClaimTarget::EnsureProposition(claim_index)
-                    if *claim_index == index
-            )
+fn function_contract_claims_are_complete(function: &ProgramFunction) -> bool {
+    let targets = function
+        .contract_claims()
+        .iter()
+        .map(|claim| claim.target())
+        .collect::<BTreeSet<_>>();
+    (0..function.contract_ensures().len())
+        .all(|index| targets.contains(&FunctionContractClaimTarget::EnsureProposition(index)))
+        && (0..function.exceptional_ensures().len()).all(|index| {
+            targets.contains(&FunctionContractClaimTarget::ExceptionalEnsureProposition(
+                index,
+            ))
         })
-    }) && (0..function.exceptional_ensures().len()).all(|index| {
-        claims.iter().any(|claim| {
-            matches!(
-                claim.target(),
-                CFunctionContractClaimTarget::ExceptionalEnsureProposition(claim_index)
-                    if *claim_index == index
-            )
-        })
-    }) && (0..function.resource_ensures().len()).all(|index| {
-        claims.iter().any(|claim| {
-            matches!(
-                claim.target(),
-                CFunctionContractClaimTarget::EnsureResource(claim_index)
-                    if *claim_index == index
-            )
-        })
-    }) && (!function.contract_effect_claim_required()
-        || function.contract_mutable().is_empty()
-        || claims
-            .iter()
-            .any(|claim| matches!(claim.target(), CFunctionContractClaimTarget::Effect)))
-}
-
-/// Returns diagnostic keys for obligations that have no corresponding claim.
-/// The public key type predates separate proposition/resource vectors, so the
-/// target index is used for an unclaimed diagnostic entry.
-fn missing_function_contract_claim_keys(function: &CFunction) -> Vec<CFunctionContractClaimKey> {
-    let claims = function.contract_claims();
-    let mut missing = Vec::new();
-    for index in 0..function.contract_ensures().len() {
-        if !claims.iter().any(|claim| {
-            matches!(
-                claim.target(),
-                CFunctionContractClaimTarget::EnsureProposition(claim_index)
-                    if *claim_index == index
-            )
-        }) {
-            missing.push(CFunctionContractClaimKey::Ensure(index));
-        }
-    }
-    for index in 0..function.exceptional_ensures().len() {
-        if !claims.iter().any(|claim| {
-            matches!(
-                claim.target(),
-                CFunctionContractClaimTarget::ExceptionalEnsureProposition(claim_index)
-                    if *claim_index == index
-            )
-        }) {
-            missing.push(CFunctionContractClaimKey::ExceptionalEnsure(index));
-        }
-    }
-    for index in 0..function.resource_ensures().len() {
-        if !claims.iter().any(|claim| {
-            matches!(
-                claim.target(),
-                CFunctionContractClaimTarget::EnsureResource(claim_index)
-                    if *claim_index == index
-            )
-        }) {
-            let key = CFunctionContractClaimKey::Ensure(index);
-            if !missing.contains(&key) {
-                missing.push(key);
-            }
-        }
-    }
-    if function.contract_effect_claim_required()
-        && !function.contract_mutable().is_empty()
-        && !claims
-            .iter()
-            .any(|claim| matches!(claim.target(), CFunctionContractClaimTarget::Effect))
-    {
-        missing.push(CFunctionContractClaimKey::Effect(0));
-    }
-    missing
+        && (0..function.resource_ensures().len())
+            .all(|index| targets.contains(&FunctionContractClaimTarget::EnsureResource(index)))
+        && (!function.contract_effect_claim_required()
+            || function.contract_mutable().is_empty()
+            || targets.contains(&FunctionContractClaimTarget::Effect))
 }
 
 #[cfg(test)]
@@ -3203,10 +2973,14 @@ mod checked_proposition_index_tests {
     use super::*;
 
     fn route(variable: u64, value: bool) -> Proposition {
-        Proposition::ConditionIs(
-            ConditionTerm::Bitvector32Equal(
-                Box::new(Bitvector32Term::Variable(Variable(variable))),
-                Box::new(Bitvector32Term::Constant(1)),
+        Proposition::condition_is(
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [
+                    &OldMachineTerm::var(Variable(variable)),
+                    &OldMachineTerm::constant(1),
+                ],
             ),
             value,
         )
@@ -3214,7 +2988,11 @@ mod checked_proposition_index_tests {
 
     fn lowering_candidate(marker: bool, facts: Vec<Proposition>) -> SpecPropositionPath {
         SpecPropositionPath {
-            proposition: Proposition::ConditionIs(ConditionTerm::Constant(marker), true),
+            conjuncts: None,
+            proposition: Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::constant(marker),
+                true,
+            ),
             facts: facts.into_iter().map(ExecutionPureFact::new).collect(),
             obligations: Vec::new(),
             introductions: LoweringIntroductions::new(),
@@ -3239,10 +3017,10 @@ mod checked_proposition_index_tests {
     fn read_equations_follow_a_selected_route_without_selecting_one() {
         let route = route(71_030, true);
         let context = PureFactContext::new().assume_proposition(route.clone());
-        let pointer = Pointer::symbolic(Variable(71_031));
+        let pointer = Address::symbolic(Variable(71_031));
         let equation = ExecutionPureFact::logical_read_equation(
-            CPointerValue::new(pointer.clone(), CType::Int32Pointer),
-            Pointer::loaded_value(&intern_c_memory(CMemory::new()), &pointer),
+            Pointer::new(pointer.clone(), ProgramType::Int32Pointer),
+            Address::loaded_value(&intern_memory(SymbolicMemory::new()), &pointer),
         );
         let mut paths = vec![
             lowering_candidate(false, vec![]),
@@ -3282,6 +3060,8 @@ mod checked_proposition_index_tests {
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 1.3s in the parallel gate"]
     fn outcome_selection_work_is_independent_of_ambient_fact_count() {
         let selected_route = route(71_020, true);
         let paths = vec![
@@ -3312,27 +3092,34 @@ mod checked_proposition_index_tests {
 
     #[test]
     fn completions_are_indexed_by_the_claim_they_closed() {
-        let truth = Proposition::ConditionIs(ConditionTerm::Constant(true), true);
-        let checked = |claim: Option<CFunctionContractClaimTarget>| {
-            let function = CFunction::new(CType::Void, "indexed", Vec::new(), CStatement::Skip);
-            let specification = CFunctionSpecification::new(
-                CState::new(),
+        let truth =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
+        let checked = |claim: Option<FunctionContractClaimTarget>| {
+            let function = ProgramFunction::new(
+                ProgramType::Void,
+                "indexed",
+                Vec::new(),
+                ProgramStatement::Skip,
+            );
+            let specification = FunctionSpecification::new(
+                ExecutionState::new(),
                 Vec::new(),
                 Vec::new(),
-                CFunctionOutcome::Return {
-                    value: CValue::Void,
-                    state: Box::new(CState::new()),
+                FunctionOutcome::Return {
+                    value: ProgramValue::Void.into(),
+                    state: Box::new(ExecutionState::new()),
                 },
             );
-            CCheckedFunctionProposition {
+            CheckedFunctionProposition {
+                path_origin: None,
                 function,
                 specification,
                 proposition: truth.clone(),
                 claim,
             }
         };
-        let first = CFunctionContractClaimTarget::EnsureProposition(0);
-        let second = CFunctionContractClaimTarget::EnsureProposition(1);
+        let first = FunctionContractClaimTarget::EnsureProposition(0);
+        let second = FunctionContractClaimTarget::EnsureProposition(1);
         let completions = vec![
             checked(Some(first.clone())),
             checked(None),
@@ -3347,35 +3134,38 @@ mod checked_proposition_index_tests {
 
     #[test]
     fn certification_does_not_promote_body_facts_to_entry_premises() {
-        let function = CFunction::new(
-            CType::Int32,
+        let function = ProgramFunction::new(
+            ProgramType::Int32,
             "entry_resource_fact_boundary",
             Vec::new(),
-            c_return(c_int32_literal(0)),
+            program_return(crate::kernel::program_expression::int32_literal(0)),
         );
         // This is deliberately a fact recorded by execution after entry.  It
         // must not make an entry-dependent resource term evaluable during
         // certification setup.
-        let body_fact = Proposition::ConditionIs(
-            ConditionTerm::signed_less_than(
-                Bitvector32Term::Variable(Variable(93_001)),
-                Bitvector32Term::Constant(8),
+        let body_fact = Proposition::condition_is(
+            StoredConditionTerm::signed_less_than(
+                OldMachineTerm::var(Variable(93_001)),
+                OldMachineTerm::constant(8),
             ),
             true,
         );
-        let state = CState::new();
-        let proposition = Proposition::CFunctionExecutes {
+        let state = ExecutionState::new();
+        let proposition = Proposition::ProgramFunctionVerifies {
             state: Box::new(state.clone()),
             function: Box::new(function.clone()),
             arguments: Vec::new(),
-            outcome: CFunctionOutcome::Return {
-                value: CValue::Int32(Bitvector32Term::Constant(0)),
+            outcome: FunctionOutcome::Return {
+                value: crate::kernel::test_terms::int32_literal_value(0).into(),
                 state: Box::new(state),
             },
         };
         let fact = ExecutionPureFact::new(body_fact.clone());
-        let path = SymbolicCExecutionPath {
+        let path = SymbolicExecutionPath {
+            finishes_loop_guard: false,
+            descent_step: None,
             completion_origin: None,
+            call_result: None,
             assumptions: PureFactContext::new(),
             post_assumptions: Some(PureFactContext::new().assume_proposition(body_fact.clone())),
             facts: vec![fact.clone()].into(),
@@ -3388,7 +3178,7 @@ mod checked_proposition_index_tests {
                 &[],
             )),
 
-            loan_evidence: crate::kernel::loans::empty_checked_loan_evidence_sequence(),
+            borrow_evidence: crate::kernel::borrows::empty_checked_borrow_evidence_sequence(),
         };
         let (_, _, _, entry_assumptions) =
             super::super::certified_function_path_parts(&function, &path)
@@ -3401,18 +3191,15 @@ mod checked_proposition_index_tests {
 mod heap_status_equality_tests {
     use super::*;
 
-    /// Outcome and effect equality share the same heap-status check, because
-    /// initialization state changes what a later load can return.
+    /// Outcome equality compares heap statuses, because initialization state
+    /// changes what a later load can return.
     #[test]
     fn outcome_equality_distinguishes_heap_statuses() {
-        let block = Pointer {
-            block: PointerBlock::Heap(424_242),
-            offset: PointerOffsetTerm::Constant(0),
-        };
-        let mut base = CMemory::new().with_block(block.block.clone(), 4);
+        let block = Address::new(AddressBase::Heap(424_242), AddressOffset::constant(0));
+        let mut base = SymbolicMemory::new().with_block(block.base.clone(), 4);
         std::sync::Arc::make_mut(&mut base.heap)
             .live_allocations
-            .insert(block.clone(), Bitvector32Term::Constant(4));
+            .insert(block.clone(), AllocationSize::int32(4));
         std::sync::Arc::make_mut(&mut base.heap)
             .zeroed_allocations
             .insert(block.clone());
@@ -3425,30 +3212,23 @@ mod heap_status_equality_tests {
             .insert(block.clone());
         assert_ne!(base.heap, other.heap, "setup: the heap statuses differ");
         let assumptions = PureFactContext::new();
-        assert!(!c_memories_definitionally_equal(
-            &base,
-            &other,
-            &assumptions
-        ));
-        assert!(!c_effect_memories_definitionally_equal(
-            &base,
-            &other,
-            &assumptions,
-        ));
+        assert!(!memories_definitionally_equal(&base, &other, &assumptions));
 
-        let left = CFunctionOutcome::Return {
-            value: CValue::Int32(Bitvector32Term::Constant(0)),
-            state: Box::new(CState::new().with_memory(base)),
+        let left = FunctionOutcome::Return {
+            value: crate::kernel::test_terms::int32_literal_value(0).into(),
+            state: Box::new(ExecutionState::new().with_memory(base)),
         };
-        let right = CFunctionOutcome::Return {
-            value: CValue::Int32(Bitvector32Term::Constant(0)),
-            state: Box::new(CState::new().with_memory(other)),
+        let right = FunctionOutcome::Return {
+            value: crate::kernel::test_terms::int32_literal_value(0).into(),
+            state: Box::new(ExecutionState::new().with_memory(other)),
         };
-        assert!(!c_function_outcomes_program_state_definitionally_equal(
-            &left,
-            &right,
-            &assumptions,
-        ));
+        assert!(
+            !program_function_outcomes_program_state_definitionally_equal(
+                &left,
+                &right,
+                &assumptions,
+            )
+        );
     }
 }
 
@@ -3460,10 +3240,14 @@ mod unproved_path_obligation_message_tests {
     /// lowering wrote, never as a kernel term dump.
     #[test]
     fn names_the_obligation_by_its_context_without_a_term_dump() {
-        let condition = Proposition::ConditionIs(
-            ConditionTerm::Bitvector32SignedLessEqual(
-                Box::new(Bitvector32Term::Variable(Variable(7))),
-                Box::new(Bitvector32Term::Constant(3)),
+        let condition = Proposition::condition_is(
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::LessEqual,
+                [
+                    &OldMachineTerm::var(Variable(7)),
+                    &OldMachineTerm::constant(3),
+                ],
             ),
             true,
         );
@@ -3486,14 +3270,14 @@ mod wide_range_reader_tests {
     // Claim framing compares the declared domain as well as endpoint bits.
     #[test]
     fn wide_claim_range_lists_do_not_use_signed_equalities() {
-        let base = Pointer::symbolic(Variable(984_400));
-        let wide = CMemoryRange::new_wide(
+        let base = Address::symbolic(Variable(984_400));
+        let wide = MemoryRange::new_wide(
             base.clone(),
-            Bitvector32Term::UInt64Constant(0),
-            Bitvector32Term::UInt64Constant(1 << 33),
+            OldMachineTerm::uint64_constant(0),
+            OldMachineTerm::uint64_constant(1 << 33),
             1,
         );
-        let narrow = CMemoryRange::new_with_element_width(base, 0u32.into(), 1u32.into(), 1);
+        let narrow = MemoryRange::new_with_element_width(base, 0u32.into(), 1u32.into(), 1);
         let facts = PureFactContext::new();
         assert!(memory_range_lists_definitionally_equal(
             std::slice::from_ref(&wide),
@@ -3512,88 +3296,560 @@ mod wide_range_reader_tests {
 mod materialized_function_load_tests {
     use super::*;
 
-    fn callback_load(memory: &CMemory, address: &Pointer, kind: LoadKind) -> CValue {
-        let load = Bitvector32Term::MemoryLoad(
-            crate::kernel::intern_c_memory(memory.clone()),
-            Box::new(address.clone()),
-            kind,
+    #[test]
+    fn replay_preserves_word_width_and_wide_refusals_without_native_output() {
+        use crate::kernel::{ExecutionValue, KernelTermExport, VerificationSession};
+        let _session = VerificationSession::enter();
+        let facts = PureFactContext::new();
+        for format in [
+            MachineIntegerType::Int8,
+            MachineIntegerType::UInt16,
+            MachineIntegerType::UInt32,
+            MachineIntegerType::Int64,
+            MachineIntegerType::UInt64,
+            MachineIntegerType::Int128,
+            MachineIntegerType::UInt128,
+        ] {
+            let first = KernelTerm::machine_word(format, 3);
+            let other = KernelTerm::machine_word(format, 4);
+            let exports = KernelTermExport::machine_export_count();
+            let value = ExecutionValue::Shared(first.clone());
+            assert!(retained_values_equal_for_memory_resolution(
+                &value,
+                &format
+                    .value_from_term(OldMachineTerm::literal_word(format, 3))
+                    .expect("written test value")
+                    .into(),
+                &facts
+            ));
+            assert!(!retained_values_equal_for_memory_resolution(
+                &value,
+                &other.clone().into(),
+                &facts
+            ));
+            let void = ExecutionValue::Native(ProgramValue::Void);
+            assert!(!retained_values_equal_for_memory_resolution(
+                &value, &void, &facts
+            ));
+            assert!(!retained_values_equal_for_memory_resolution(
+                &void, &value, &facts
+            ));
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert!(!first.has_cached_machine_leaf());
+            assert!(!other.has_cached_machine_leaf());
+        }
+    }
+
+    #[test]
+    fn float_outcome_resolution_checks_aliased_read_bits_without_caching_the_result() {
+        use crate::kernel::{
+            ExecutionValue, KernelFloatType, KernelTermExport, VerificationSession,
+        };
+        let _session = VerificationSession::enter();
+        let first = Address::symbolic(Variable(999_185));
+        let second = Address::symbolic(Variable(999_186));
+        let empty = PureFactContext::new();
+        let aliases = empty.clone().assume_condition_field(
+            StoredConditionTerm::written_address_equal(&first, &second),
+            true,
         );
-        let (variable, _) = crate::kernel::load_variable_for_term(&load).unwrap();
-        CValue::typed_pointer(
-            Pointer::symbolic_function(variable),
-            CType::FunctionPointer(CallbackSignature::UNSPECIFIED),
+        let at = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+        for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+            let reads = [&first, &second]
+                .map(|cell| KernelTerm::float_read(format, at.clone(), cell.shared().clone()));
+            let [a, b] = reads.clone().map(ExecutionValue::Shared);
+            let exports = KernelTermExport::float_export_count();
+            assert!(reads.iter().all(|read| !read.has_cached_native_argument()));
+            assert!(!retained_values_equal_for_memory_resolution(&a, &b, &empty));
+            assert!(retained_values_equal_for_memory_resolution(
+                &a, &b, &aliases
+            ));
+            for read in &reads {
+                assert!(!read.has_cached_native_argument());
+                assert!(!read.has_cached_machine_leaf());
+            }
+            assert_eq!(KernelTermExport::float_export_count(), exports);
+        }
+    }
+
+    #[test]
+    fn float_outcome_resolution_refuses_other_domains_without_export() {
+        use crate::kernel::{
+            ExecutionValue, KernelFloatType, KernelTermExport, VerificationSession,
+        };
+
+        let _session = VerificationSession::enter();
+        let facts = PureFactContext::new();
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new());
+        let cell = Address::symbolic(Variable(999_184));
+        let read = |format| KernelTerm::float_read(format, point.clone(), cell.shared().clone());
+        let single = read(KernelFloatType::Float32);
+        let double = read(KernelFloatType::Float64);
+        let single_value = ExecutionValue::Shared(single.clone());
+        let double_value = ExecutionValue::Shared(double.clone());
+        let void = ExecutionValue::Native(ProgramValue::Void);
+        let exports = KernelTermExport::float_export_count();
+        for (operand, other) in [
+            (&single_value, &double_value),
+            (&single_value, &void),
+            (&double_value, &void),
+        ] {
+            assert!(retained_values_equal_for_memory_resolution(
+                operand, operand, &facts
+            ));
+            assert!(!retained_values_equal_for_memory_resolution(
+                operand, other, &facts
+            ));
+            assert!(!retained_values_equal_for_memory_resolution(
+                other, operand, &facts
+            ));
+        }
+        assert_eq!(KernelTermExport::float_export_count(), exports);
+        for root in [single, double] {
+            assert!(!root.has_cached_native_argument());
+            assert!(!root.has_cached_machine_leaf());
+        }
+    }
+}
+
+#[cfg(test)]
+mod diagnostic_scaling_tests {
+    use super::*;
+    include!(
+        "../../../scaling_tests/kernel/api/contract_certification/contract_claims/diagnostic_sample_tests.rs"
+    );
+}
+
+#[cfg(test)]
+mod claim_requirement_tests {
+    use super::*;
+
+    use crate::kernel::proof::{
+        FunctionOutcomeObligation, OutcomeIdentity, OutcomeProofCore, OutcomeProofState,
+        ProofBranch, ProofBranchState, ProofObject, ProofObligation as BranchObligation,
+        PropositionKnownContext, PureFactStore,
+    };
+
+    type ClaimProof = ProofObject<(), BranchObligation<(), Arc<OutcomeProofState<()>>>, ()>;
+    fn root(facts: PureFactStore, outcome: &Arc<OutcomeProofState<()>>) -> ClaimProof {
+        ClaimProof::root(
+            (),
+            ProofBranch::new(
+                BranchObligation::FunctionOutcome(FunctionOutcomeObligation::new(
+                    0,
+                    outcome.clone(),
+                )),
+                ProofBranchState {
+                    facts,
+                    execution: None,
+                },
+            ),
         )
     }
 
     #[test]
-    fn canonical_function_pointer_cache_preserves_memory() {
-        let address = Pointer {
-            block: "callback-cache".into(),
-            offset: PointerOffsetTerm::Constant(0),
-        };
-        let memory = CMemory::new().with_block("callback-cache", 16);
-        let value = callback_load(
-            &memory,
-            &address,
-            LoadKind::of_type(CType::FunctionPointer(CallbackSignature::UNSPECIFIED)).unwrap(),
+    fn claim_identity_requires_its_evaluation_obligations_in_this_context() {
+        let domain = Proposition::condition_is(
+            StoredConditionTerm::int32_equal(
+                OldMachineTerm::var(Variable(991_001)),
+                OldMachineTerm::constant(1),
+            ),
+            true,
         );
-        let facts = PureFactContext::new();
-        assert!(materialized_load_is_unchanged(
-            &value, &memory, &address, &facts
-        ));
-        let cached = memory.clone().store(address.clone(), value);
-        assert!(c_memories_definitionally_equal(&memory, &cached, &facts));
-        assert!(c_memories_definitionally_equal(&cached, &memory, &facts));
+        let truth =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
+        let empty = PureFactStore::from_ordered(std::slice::from_ref(&truth));
+        let established = empty.with_kernel_checked_fact(domain.clone());
+        for (target, is_exceptional) in [
+            (FunctionContractClaimTarget::EnsureProposition(0), false),
+            (
+                FunctionContractClaimTarget::ExceptionalEnsureProposition(0),
+                true,
+            ),
+        ] {
+            let goal = ContractClaimGoal {
+                target,
+                proposition: truth.clone(),
+                facts: vec![],
+                obligations: vec![ProofObligation::verification_condition(domain.clone())],
+            };
+            let outcome = Arc::new(OutcomeProofState::new(
+                OutcomeProofCore {
+                    publication: None,
+                    identity: OutcomeIdentity::fresh(),
+                    result: int32(0).into(),
+                    state: ExecutionState::new().into(),
+                    store_consequences_available: false,
+                    is_exceptional,
+                    effect_facts: ExecutionFacts::new().into(),
+                },
+                (),
+            ));
+            assert!(
+                root(empty.clone(), &outcome)
+                    .focus_contract_claim(&goal, ())
+                    .is_err(),
+                "a true claim still owes its evaluation domain"
+            );
+            let mut assumable = goal.clone();
+            assumable.obligations = vec![ProofObligation::new(domain.clone())];
+            assert!(
+                root(empty.clone(), &outcome)
+                    .focus_contract_claim(&assumable, ())
+                    .is_err(),
+                "an assumable execution condition is not a proved claim requirement"
+            );
+            let checked = root(established.clone(), &outcome)
+                .focus_contract_claim(&goal, ())
+                .expect("the ordinary proof context establishes the domain")
+                .apply_close_by_fact(PropositionKnownContext::Exact)
+                .unwrap_or_else(|_| panic!("the stated claim must close"));
+            let completion = checked.completed_proposition().unwrap();
+            assert_eq!(completion.claim(), Some(goal.target()));
+            assert!(
+                completion
+                    .outcome()
+                    .unwrap()
+                    .identity
+                    .same_as(&outcome.core.identity)
+            );
+            assert_eq!(completion.outcome().unwrap().is_exceptional, is_exceptional);
+            assert!(
+                root(empty.clone(), &outcome)
+                    .focus_contract_claim(&goal, ())
+                    .is_err(),
+                "a sibling context acquires no authority from the completed proof"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod claim_requirement_scaling_tests {
+    use super::*;
+    use crate::kernel::proof::PureFactStore;
+    include!(
+        "../../../scaling_tests/kernel/api/contract_certification/contract_claims/requirements_tests.rs"
+    );
+}
+
+#[cfg(test)]
+mod retained_literal_completion_scaling_tests {
+    include!(
+        "../../../scaling_tests/kernel/api/contract_certification/contract_claims/retained_literals.rs"
+    );
+}
+
+#[cfg(test)]
+mod contract_closing_tests {
+    use super::*;
+
+    pub(super) fn fixture() -> ProgramFunction {
+        program_function(
+            ProgramType::Int32,
+            "closed",
+            vec![],
+            program_return(crate::kernel::program_expression::int32_literal(0)),
+        )
+        .with_contract(
+            vec![],
+            vec![SpecProposition::Comparison {
+                left: SpecExpression::ProgramExpression(
+                    crate::kernel::program_expression::int32_literal(0),
+                ),
+                operator: ComparisonOperator::Equal,
+                right: SpecExpression::ProgramExpression(
+                    crate::kernel::program_expression::int32_literal(0),
+                ),
+            }],
+            vec![],
+            vec![FunctionContractClaim::ensure_proposition(0, 0)],
+            true,
+        )
+    }
+}
+
+#[cfg(test)]
+mod retained_contract_input_tests {
+    use super::*;
+    use crate::kernel::{
+        AlgebraicType, ExecutionValue, KernelTermExport, KernelType, LocalBinding,
+        StoredExecutionValue,
+    };
+
+    fn prepared_input(value: StoredExecutionValue) -> StoredExecutionValue {
+        let state = ExecutionState::new();
+        let function = ProgramFunction::new(
+            value.program_type(),
+            "retained_input",
+            vec![],
+            ProgramStatement::Skip,
+        );
+        let outcome = FunctionOutcome::Return {
+            value,
+            state: Box::new(state.clone()),
+        };
+        let context = FunctionEnsureGoalContext::at_entry(
+            &function,
+            &state,
+            state.clone(),
+            &outcome,
+            &PureFactContext::new(),
+            None,
+        )
+        .unwrap();
+        assert!(
+            context
+                .entry_state
+                .locals
+                .binding(CONTRACT_RESULT)
+                .is_none()
+        );
+        let LocalBinding::Object { value, .. } =
+            context.post_state.locals.binding(CONTRACT_RESULT).unwrap()
+        else {
+            panic!("contract result binding")
+        };
+        value.clone()
     }
 
     #[test]
-    fn function_pointer_cache_requires_the_exact_cell_and_pointer_load() {
-        let address = Pointer {
-            block: "callback-cache-controls".into(),
-            offset: PointerOffsetTerm::Constant(0),
+    fn exceptional_claims_bind_the_selected_throw_without_exporting_it() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = ExecutionState::new();
+        let assumptions = PureFactContext::new();
+        let function = program_function(
+            ProgramType::Void,
+            "throw_word",
+            vec![],
+            ProgramStatement::Throw(crate::kernel::program_expression::int32_literal(1)),
+        )
+        .with_int32_exceptional_outcome()
+        .with_exceptional_ensures(vec![SpecProposition::Predicate {
+            name: "thrown_word".into(),
+            arguments: vec![crate::kernel::SpecPredicateArgument::Value(
+                SpecExpression::ProgramExpression(crate::kernel::program_expression::variable(
+                    CONTRACT_EXCEPTION,
+                )),
+            )],
+            resource_state_dependent: false,
+            resource_snapshot: None,
+        }]);
+        let execution = crate::kernel::prove_symbolic_program_function_execution_paths(
+            state.clone(),
+            function.clone(),
+            vec![],
+            assumptions.clone(),
+        );
+        let [path] = execution.paths() else {
+            panic!("one throw path")
         };
-        let memory = CMemory::new().with_block("callback-cache-controls", 16);
-        let facts = PureFactContext::new();
-        let value = callback_load(
-            &memory,
-            &address,
-            LoadKind::of_type(CType::FunctionPointer(CallbackSignature::UNSPECIFIED)).unwrap(),
+        let root = KernelTerm::machine_binary_shared(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Add,
+            [Variable(996811), Variable(996812)]
+                .map(|v| KernelTerm::variable(KernelType::Program(ProgramType::Int32), v)),
         );
-        assert!(!materialized_load_is_unchanged(
-            &value,
-            &memory,
-            &address.offset_by_bytes(8),
-            &facts
-        ));
-        let narrow = callback_load(&memory, &address, LoadKind::UInt8);
-        assert!(!materialized_load_is_unchanged(
-            &narrow, &memory, &address, &facts
-        ));
-        let arbitrary = CValue::typed_pointer(
-            Pointer::symbolic_function(Variable(97_555_001)),
-            CType::FunctionPointer(CallbackSignature::UNSPECIFIED),
-        );
-        assert!(!materialized_load_is_unchanged(
-            &arbitrary, &memory, &address, &facts
-        ));
-        let CValue::Pointer(pointer_value) = value else {
-            unreachable!()
+        let thrown = FunctionOutcome::Throw {
+            value: ExecutionValue::Shared(root.clone()).into(),
+            state: Box::new(state.clone()),
         };
-        let displaced = CValue::typed_pointer(
-            pointer_value.pointer().offset_by_bytes(1),
-            pointer_value.c_type(),
+        let exports = KernelTermExport::machine_export_count();
+        let prepared = prepare_function_claim_path(
+            &function,
+            path,
+            vec![],
+            false,
+            false,
+            None,
+            false,
+            None,
+            Some(&thrown),
+        )
+        .unwrap();
+        let post = prepared.post_state.unwrap();
+        let Some(LocalBinding::Object {
+            value,
+            program_type,
+            ..
+        }) = post.locals.binding(CONTRACT_EXCEPTION)
+        else {
+            panic!("exception binding")
+        };
+        assert_eq!(*program_type, ProgramType::Int32);
+        assert_eq!(value.shared(), Some(&root));
+        let goals = program_function_exceptional_ensure_goals(
+            &function,
+            0,
+            &state,
+            &[],
+            &thrown,
+            &assumptions,
+        )
+        .unwrap();
+        assert_eq!(goals.len(), 1);
+        assert_eq!(
+            goals[0].target(),
+            &FunctionContractClaimTarget::ExceptionalEnsureProposition(0)
         );
-        assert!(!materialized_load_is_unchanged(
-            &displaced, &memory, &address, &facts
+        let Proposition::Predicate { arguments, .. } = goals[0].proposition() else {
+            panic!("exception predicate")
+        };
+        let [Term::ExecutionState(_), Term::ProgramValue(argument)] = arguments.as_slice() else {
+            panic!("exception predicate argument")
+        };
+        assert_eq!(argument.root(), Some(&root));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!root.has_cached_native_argument());
+
+        let returning = FunctionOutcome::Return {
+            value: value.clone(),
+            state: Box::new(state.clone()),
+        };
+        assert!(matches!(
+            program_function_exceptional_ensure_goals(
+                &function,
+                0,
+                &state,
+                &[],
+                &returning,
+                &assumptions
+            ),
+            Err(EnsureGoalRefusal::ExpectedThrow)
         ));
-        let changed = memory.clone().store(address.clone(), arbitrary);
-        let original = callback_load(
-            &memory,
-            &address,
-            LoadKind::of_type(CType::FunctionPointer(CallbackSignature::UNSPECIFIED)).unwrap(),
+    }
+
+    #[test]
+    fn contract_input_preparation_preserves_roots_and_native_binding_rules() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let pointer = Pointer::new(
+            Address::symbolic(Variable(996801)),
+            ProgramType::Int32Pointer,
         );
-        assert!(!materialized_load_is_unchanged(
-            &original, &changed, &address, &facts
-        ));
+        let roots = vec![
+            KernelTerm::variable(KernelType::Program(ProgramType::UInt64), Variable(996802)),
+            KernelTerm::variable(KernelType::Program(ProgramType::Float64), Variable(996803)),
+            crate::kernel::StoredConditionTerm::variable(Variable(996804)).kernel_operand(),
+            KernelTerm::variable(
+                KernelType::Algebraic(AlgebraicType::parameter("T".into())),
+                Variable(996805),
+            ),
+            KernelTerm::shared_pointer_value(pointer.shared().clone()),
+            KernelTerm::shared_pointer_value(pointer.shared().clone()),
+        ];
+        for root in roots {
+            let input = StoredExecutionValue::from(ExecutionValue::Shared(root.clone()));
+            let actual = prepared_input(input.clone());
+            assert!(actual.shared().is_some());
+            let mut old = ExecutionState::new();
+            old.locals.set_typed(
+                CONTRACT_RESULT,
+                input.clone().into_native(),
+                input.program_type(),
+            );
+            let LocalBinding::Object {
+                value: expected, ..
+            } = old.locals.binding(CONTRACT_RESULT).unwrap()
+            else {
+                panic!()
+            };
+            let expected = expected.clone().into_native();
+            if let ProgramValue::Pointer(pointer) = &expected {
+                assert!(
+                    actual
+                        .shared()
+                        .unwrap()
+                        .pointer_payload()
+                        .unwrap()
+                        .same_source_payload(pointer.shared())
+                );
+            } else {
+                assert_eq!(actual.shared(), Some(&root));
+            }
+            assert_eq!(actual.into_native(), expected);
+        }
+    }
+
+    #[cfg(test)]
+    mod scaling_tests {
+        use super::*;
+        include!(
+            "../../../scaling_tests/kernel/api/contract_certification/contract_claims/retained_inputs.rs"
+        );
+    }
+}
+
+#[cfg(test)]
+mod completion_operand_tests {
+    use super::*;
+    use crate::kernel::{Address, KernelTerm, StoredConditionTerm, Variable};
+
+    #[test]
+    fn completion_uses_retained_condition_identity() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let address = Address::symbolic(Variable(100_295));
+        let variable = OldMachineTerm::var(Variable(100_296));
+        let other_variable = OldMachineTerm::var(Variable(100_297));
+        let compare = |format, right| {
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                format,
+                CompareRelation::Equal,
+                [&variable, &right],
+            )
+        };
+        let cases = [
+            (
+                crate::kernel::StoredConditionTerm::constant(false),
+                Some(false),
+            ),
+            (
+                compare(MachineIntegerType::Int32, variable.clone()),
+                Some(true),
+            ),
+            (compare(MachineIntegerType::UInt32, other_variable), None),
+            (compare(MachineIntegerType::Int64, variable.clone()), None),
+            (
+                StoredConditionTerm::written_address_equal(&address.clone(), &address),
+                Some(true),
+            ),
+        ];
+        for (condition, expected) in cases {
+            let root = condition.kernel_operand();
+            for polarity in [false, true] {
+                let retained = Proposition::ConditionIs(
+                    StoredConditionTerm::from_root(root.clone()).unwrap(),
+                    polarity,
+                );
+                let key = completion_key(&retained);
+                assert_eq!(
+                    completion_truth(&key),
+                    expected.map(|value| value == polarity)
+                );
+                if expected.is_none() {
+                    let Proposition::ConditionIs(result, _) = key else {
+                        panic!("the unresolved comparison stays a condition");
+                    };
+                    assert_eq!(result.root(), Some(&root));
+                }
+                assert!(!root.has_cached_native_argument());
+            }
+            // Storing a written address equality retains the supplied old
+            // output on this same root. Exercise completion from a cold root
+            // for both polarities before admitting that input.
+            for polarity in [false, true] {
+                let native = Proposition::ConditionIs(condition.clone(), polarity);
+                assert_eq!(
+                    completion_truth(&completion_key(&native)),
+                    expected.map(|value| value == polarity)
+                );
+            }
+        }
+    }
+
+    mod scaling_tests {
+        use super::*;
+        include!(
+            "../../../scaling_tests/kernel/api/contract_certification/contract_claims/completion_operands.rs"
+        );
     }
 }

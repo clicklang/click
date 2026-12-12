@@ -45,10 +45,10 @@ int32 read_locked(struct counter *counter) {
     unfold(h);
     have held(&counter->mu);
     unfold(state);
-    execute();
+    step_until(function.exit);
     fold(state);
     fold(h);
-    simp();
+    close();
 }
 
 int32 read_counter(struct counter *counter) {
@@ -62,11 +62,12 @@ int32 read_counter(struct counter *counter) {
     step();
     let held = fold(holding(counter), { tag: 0 });
     step(read_locked, { h: held, state: state });
+    step();
     unfold(held);
     step();
     step();
     step();
-    simp();
+    close();
 }
 ```
 

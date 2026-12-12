@@ -1,4 +1,8 @@
 # A loop cannot invent a different output model
+
+The false post-test establishes `p == 0` at the loop exit. The final proof
+still rejects the impossible `whole.model == Path::Top()` output.
+
 ```c filename=walk.c
 struct Node { struct Node *next; };
 void walk(struct Node *p, int *marker) {
@@ -51,41 +55,43 @@ void walk(struct Node* p, int32* marker) {
         owns c: path(p);
         decreases t;
         invariant p != 0;
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             match t.model {
-                Chain::Empty => { unfold(t); contradiction(p == 0); },
+                Chain::Empty => { unfold(t); close(); },
                 Chain::Node(identity, rest) => {
                     let { tail: next } = unfold(t);
-                    let frame = fold(path(p->next), { model: Path::Step(identity, c.model) }, { up: c });
+                    let frame = fold(path(p->next), { model: Path::Step(identity, c.model), up: c });
                     step();
                     if p == 0 {
                     } else {
-                        close_invariants();
                     }
                 },
             }
         }
+        otherwise {
+            have p == 0 by close();
+        }
     }
-    have c.model != Path::Top by normalize();
+    have c.model != Path::Top by close();
     match c.model {
-        Path::Top => { contradiction(c.model == Path::Top); },
+        Path::Top => { close(); },
         Path::Step(identity, before) => {
             let { up: above } = unfold(c);
-            have p == 0 by assumption();
+            have p == 0 by close();
             have identity != 0;
-            let whole = fold(path(p), { model: Path::Step(identity, before) }, { up: above });
+            let whole = fold(path(p), { model: Path::Step(identity, before), up: above });
             match t.model {
                 Chain::Empty => {
                     unfold(t);
                     let empty = fold(list(0), { model: Chain::Empty });
-                    execute(); simp();
+                    step_until(function.exit); close();
                 },
                 Chain::Node(next_identity, rest) => {
                     have t.model != Chain::Empty by {
-                        rewrite(t.model == Chain::Node(next_identity, rest)); normalize();
+                        rewrite(t.model, Chain::Node(next_identity, rest)); close();
                     }
-                    contradiction(t.model == Chain::Empty);
+                    close();
                 },
             }
         },

@@ -1,4 +1,4 @@
-# `arithmetic()` plans a `>=` goal over an int32 operation
+# `deduce` plans a `>=` goal over an int32 operation
 
 `n - 1 >= 0` follows from `n >= 1`, and `n - 1 < n` from `n >= 0`; the second
 already verified while the first failed as unable to establish definedness.
@@ -20,10 +20,10 @@ int32 predecessor(int32 n) {
     requires n >= 1;
     ensures result == 0;
 } by {
-    have n - 1 >= 0 by { arithmetic() using { n >= 1; }; }
-    have n > n - 1 by { arithmetic() using { n >= 1; }; }
+    have n - 1 >= 0 by { deduce(n >= 1); }
+    have n > n - 1 by { deduce(n >= 1); }
     step();
-    simp();
+    close();
 }
 ```
 

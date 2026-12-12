@@ -4,16 +4,16 @@
 equality classes and nothing relates `a` to `b`. The positive is
 [`constructor_injectivity_through_an_equal_value.md`](constructor_injectivity_through_an_equal_value.md).
 
-```click
+```click quick-solve
 spec enum Box { Full(int32), Empty }
 
 theorem unrelated_values(x: Box, y: Box, a: int32, b: int32) {
     requires x == Box::Full(a);
     requires y == Box::Full(b);
-    ensures a == b by simp();
+    ensures a == b by close();
 }
 ```
 
 ```expect
-fail: `simp` failed
+fail: `close()` failed
 ```

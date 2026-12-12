@@ -23,22 +23,16 @@ verifying "measure.c";
 
 uint64 measure(const char* src) {
     let len: uint64;
-    views click::cstr::cstr_at(src, len);
+    views click::c::string::cstr_at(src, len);
     ensures result == len;
     ensures src[result] == '\0';
-} by {
-    execute();
-    simp();
 }
 
 uint64 outer(const char* src) {
     let len: uint64;
-    views click::cstr::cstr_at(src, len);
+    views click::c::string::cstr_at(src, len);
     ensures result == len;
     ensures src[result] == '\0';
-} by {
-    execute();
-    simp();
 }
 ```
 

@@ -21,9 +21,9 @@ theorem nested_length(xs: List<List<int32>>, ys: List<List<int32>>) {
 
 theorem singleton_length(value: int32) {
     ensures list::length(List<int32>::Cons(value, List<int32>::Nil)) == Nat::Succ(Nat::Zero) by {
-        unfold(list::length(List<int32>::Cons(value, List<int32>::Nil)));
-        unfold(list::length(List<int32>::Nil));
-        simp();
+        reveal(list::length(List<int32>::Cons(value, List<int32>::Nil)));
+        reveal(list::length(List<int32>::Nil));
+        close();
     }
 }
 ```

@@ -1,183 +1,224 @@
 use super::*;
-use crate::kernel::loans::LoanRefusal;
+use crate::kernel::borrows::BorrowRefusal;
+use crate::kernel::{CompareRelation, MachineIntegerType};
 
-fn pointer() -> Pointer {
-    Pointer {
-        block: PointerBlock::Concrete("local:candidate_view:data".to_string()),
-        offset: PointerOffsetTerm::Constant(0),
-    }
+fn pointer() -> Address {
+    Address::new(
+        AddressBase::Concrete("local:candidate_view:data".to_string()),
+        AddressOffset::constant(0),
+    )
 }
 
-fn caller(pointer: &Pointer) -> CState {
+fn caller(pointer: &Address) -> ExecutionState {
     caller_with_owned_end(pointer, 1, 4)
 }
 
-fn caller_with_owned_end(pointer: &Pointer, owned_end: u32, bytes: u32) -> CState {
-    let range = CMemoryRange::new(
-        pointer.clone(),
-        Bitvector32Term::Constant(0),
-        Bitvector32Term::Constant(owned_end),
-    );
-    CState::new()
+fn caller_with_owned_end(pointer: &Address, owned_end: u32, bytes: u32) -> ExecutionState {
+    let range = crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, owned_end);
+    ExecutionState::new()
         .with_population_creation_tracking()
         .with_memory(
-            CMemory::new()
-                .with_block(pointer.block.clone(), bytes)
+            SymbolicMemory::new()
+                .with_block(pointer.base.clone(), bytes)
                 .store(pointer.clone(), int32(7)),
         )
         .with_resource_context(
-            ResourceContext::new()
-                .unchecked_with_fact(CResourceFact::own(CResource::Memory(range))),
+            ResourceContext::new().unchecked_with_fact(ResourceFact::own(Resource::Memory(range))),
         )
 }
 
-fn reader_with_output(name: &str, output_start: u32, output_end: u32) -> CFunction {
-    let input = CMemorySegment::new(c_variable("p"), c_int32_literal(0), c_int32_literal(1));
-    let output = CMemorySegment::new(
-        c_variable("p"),
-        c_int32_literal(output_start),
-        c_int32_literal(output_end),
+fn reader_with_output(name: &str, output_start: u32, output_end: u32) -> ProgramFunction {
+    let input = MemorySegment::new(
+        crate::kernel::program_expression::variable("p"),
+        crate::kernel::program_expression::int32_literal(0),
+        crate::kernel::program_expression::int32_literal(1),
     );
-    c_function(
-        CType::Int32,
+    let output = MemorySegment::new(
+        crate::kernel::program_expression::variable("p"),
+        crate::kernel::program_expression::int32_literal(output_start),
+        crate::kernel::program_expression::int32_literal(output_end),
+    );
+    program_function(
+        ProgramType::Int32,
         name,
-        vec![c_parameter("p", CType::Int32Pointer)],
-        c_return(c_load(c_variable("p"))),
+        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        program_return(crate::kernel::program_expression::load(
+            crate::kernel::program_expression::variable("p"),
+        )),
     )
     .with_resource_summary(
-        vec![CResourceSpec::viewed_memory(input)],
-        vec![CResourceSpec::viewed_memory(output)],
+        vec![ResourceSpec::viewed_memory(input)],
+        vec![ResourceSpec::viewed_memory(output)],
     )
 }
 
-fn reader_for_input(name: &str, input_end: u32) -> CFunction {
-    let input = CMemorySegment::new(
-        c_variable("p"),
-        c_int32_literal(0),
-        c_int32_literal(input_end),
+/// `memory` with the first `cells` `int32` cells at `base` written, so a
+/// caller's automatic storage is initialized across a viewed range.
+fn with_initialized_cells(
+    mut memory: SymbolicMemory,
+    base: &Address,
+    cells: u32,
+) -> SymbolicMemory {
+    for cell in 0..cells {
+        memory = memory.store(base.offset_by_bytes(4 * cell), int32(7));
+    }
+    memory
+}
+
+fn reader_for_input(name: &str, input_end: u32) -> ProgramFunction {
+    let input = MemorySegment::new(
+        crate::kernel::program_expression::variable("p"),
+        crate::kernel::program_expression::int32_literal(0),
+        crate::kernel::program_expression::int32_literal(input_end),
     );
-    c_function(
-        CType::Int32,
+    program_function(
+        ProgramType::Int32,
         name,
-        vec![c_parameter("p", CType::Int32Pointer)],
-        c_return(c_load(c_variable("p"))),
+        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        program_return(crate::kernel::program_expression::load(
+            crate::kernel::program_expression::variable("p"),
+        )),
     )
-    .with_resource_summary(vec![CResourceSpec::viewed_memory(input)], Vec::new())
+    .with_resource_summary(vec![ResourceSpec::viewed_memory(input)], Vec::new())
 }
 
-fn reader_with_mutable_range(name: &str, mutable_start: u32, mutable_end: u32) -> CFunction {
-    let input = CMemorySegment::new(c_variable("p"), c_int32_literal(0), c_int32_literal(1));
-    c_function(
-        CType::Int32,
+fn reader_with_mutable_range(name: &str, mutable_start: u32, mutable_end: u32) -> ProgramFunction {
+    let input = MemorySegment::new(
+        crate::kernel::program_expression::variable("p"),
+        crate::kernel::program_expression::int32_literal(0),
+        crate::kernel::program_expression::int32_literal(1),
+    );
+    program_function(
+        ProgramType::Int32,
         name,
-        vec![c_parameter("p", CType::Int32Pointer)],
-        c_return(c_load(c_variable("p"))),
+        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        program_return(crate::kernel::program_expression::load(
+            crate::kernel::program_expression::variable("p"),
+        )),
     )
-    .with_resource_summary(vec![CResourceSpec::viewed_memory(input)], Vec::new())
+    .with_resource_summary(vec![ResourceSpec::viewed_memory(input)], Vec::new())
     .with_contract(
         Vec::new(),
         Vec::new(),
-        vec![CMemorySegment::new(
-            c_variable("p"),
-            c_int32_literal(mutable_start),
-            c_int32_literal(mutable_end),
+        vec![MemorySegment::new(
+            crate::kernel::program_expression::variable("p"),
+            crate::kernel::program_expression::int32_literal(mutable_start),
+            crate::kernel::program_expression::int32_literal(mutable_end),
         )],
         Vec::new(),
         true,
     )
 }
 
-fn reader(name: &str, duplicate_view: bool) -> CFunction {
-    let segment = CMemorySegment::new(c_variable("p"), c_int32_literal(0), c_int32_literal(1));
-    let mut requires = vec![CResourceSpec::viewed_memory(segment.clone())];
+fn reader(name: &str, duplicate_view: bool) -> ProgramFunction {
+    let segment = MemorySegment::new(
+        crate::kernel::program_expression::variable("p"),
+        crate::kernel::program_expression::int32_literal(0),
+        crate::kernel::program_expression::int32_literal(1),
+    );
+    let mut requires = vec![ResourceSpec::viewed_memory(segment.clone())];
     if duplicate_view {
-        requires.push(CResourceSpec::viewed_memory(segment));
+        requires.push(ResourceSpec::viewed_memory(segment));
     }
-    c_function(
-        CType::Int32,
+    program_function(
+        ProgramType::Int32,
         name,
-        vec![c_parameter("p", CType::Int32Pointer)],
-        c_return(c_load(c_variable("p"))),
+        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        program_return(crate::kernel::program_expression::load(
+            crate::kernel::program_expression::variable("p"),
+        )),
     )
     .with_resource_summary(requires, Vec::new())
 }
 
-fn composite_reader(name: &str) -> CFunction {
-    let segment = CMemorySegment::new(c_variable("p"), c_int32_literal(0), c_int32_literal(1));
-    let required = CResourceSpec::declared(
+fn composite_reader(name: &str) -> ProgramFunction {
+    let segment = MemorySegment::new(
+        crate::kernel::program_expression::variable("p"),
+        crate::kernel::program_expression::int32_literal(0),
+        crate::kernel::program_expression::int32_literal(1),
+    );
+    let required = ResourceSpec::declared(
         ResourceFamily::Composite,
-        CResourceAccessMode::View,
+        ResourceAccessMode::View,
         "cell".into(),
-        vec![c_variable("p")],
-        vec![CType::Int32Pointer],
-        CResourceTransferRole::Borrow,
-        CResourceSnapshot::Entry,
+        vec![crate::kernel::program_expression::variable("p")],
+        vec![ProgramType::Int32Pointer],
+        ResourceTransferRole::Borrow,
+        ResourceStateSource::Entry,
     )
     .unwrap();
-    let definition = CCompositeResourceDefinition::new(
+    let definition = CompositeResourceDefinition::new(
         "cell",
-        vec![c_parameter("p", CType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32Pointer)],
         None,
         false,
-        vec![CResourceSpec::owned_memory(segment)],
+        vec![ResourceSpec::owned_memory(segment)],
         Vec::new(),
     );
-    c_function(
-        CType::Int32,
+    program_function(
+        ProgramType::Int32,
         name,
-        vec![c_parameter("p", CType::Int32Pointer)],
-        c_return(c_load(c_variable("p"))),
+        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        program_return(crate::kernel::program_expression::load(
+            crate::kernel::program_expression::variable("p"),
+        )),
     )
     .with_resource_summary(vec![required], Vec::new())
     .with_composite_resource_definitions(vec![definition])
 }
 
-fn early_reader(name: &str) -> CFunction {
-    let segment = CMemorySegment::new(c_variable("p"), c_int32_literal(0), c_int32_literal(1));
-    c_function(
-        CType::Void,
+fn early_reader(name: &str) -> ProgramFunction {
+    let segment = MemorySegment::new(
+        crate::kernel::program_expression::variable("p"),
+        crate::kernel::program_expression::int32_literal(0),
+        crate::kernel::program_expression::int32_literal(1),
+    );
+    program_function(
+        ProgramType::Void,
         name,
-        vec![c_parameter("p", CType::Int32Pointer)],
-        CStatement::If {
-            condition: c_int32_literal(1),
-            then_branch: Box::new(c_return(c_void_value())),
-            else_branch: Box::new(CStatement::Skip),
+        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        ProgramStatement::If {
+            condition: crate::kernel::program_expression::int32_literal(1),
+            then_branch: Box::new(program_return(program_void_value())),
+            else_branch: Box::new(ProgramStatement::Skip),
         },
     )
-    .with_resource_summary(vec![CResourceSpec::viewed_memory(segment)], Vec::new())
+    .with_resource_summary(vec![ResourceSpec::viewed_memory(segment)], Vec::new())
 }
 
 /// `resource guarded_item(item) { if item != 0 { owns item[0..1]; } }`
 /// consumed by a function whose body reads nothing.
-fn conditional_owner(name: &str) -> (CFunction, CExecutionEnvironment) {
-    let definition = CCompositeResourceDefinition::new(
+fn conditional_owner(name: &str) -> (ProgramFunction, ExecutionEnvironment) {
+    let definition = CompositeResourceDefinition::new(
         "guarded_item",
-        vec![c_parameter("item", CType::Int32Pointer)],
+        vec![program_parameter("item", ProgramType::Int32Pointer)],
         Some(SpecProposition::Comparison {
-            left: SpecExpression::CExpression(c_variable("item")),
-            operator: CComparisonOperator::NotEqual,
-            right: SpecExpression::Value(CValue::pointer(Pointer::null())),
+            left: SpecExpression::ProgramExpression(crate::kernel::program_expression::variable(
+                "item",
+            )),
+            operator: ComparisonOperator::NotEqual,
+            right: SpecExpression::value(ProgramValue::pointer(Address::null())),
         }),
         false,
-        vec![CResourceSpec::owned_memory(CMemorySegment::new(
-            c_variable("item"),
-            c_int32_literal(0),
-            c_int32_literal(1),
+        vec![ResourceSpec::owned_memory(MemorySegment::new(
+            crate::kernel::program_expression::variable("item"),
+            crate::kernel::program_expression::int32_literal(0),
+            crate::kernel::program_expression::int32_literal(1),
         ))],
         Vec::new(),
     );
-    let function = c_function(
-        CType::Int32,
+    let function = program_function(
+        ProgramType::Int32,
         name,
-        vec![c_parameter("item", CType::Int32Pointer)],
-        c_return(c_int32_literal(0)),
+        vec![program_parameter("item", ProgramType::Int32Pointer)],
+        program_return(crate::kernel::program_expression::int32_literal(0)),
     )
     .with_resource_summary(
-        vec![CResourceSpec::composite(
-            CResourceAccessMode::Own,
+        vec![ResourceSpec::composite(
+            ResourceAccessMode::Own,
             "guarded_item".to_string(),
-            vec![c_variable("item")],
-            vec![CType::Int32Pointer],
+            vec![crate::kernel::program_expression::variable("item")],
+            vec![ProgramType::Int32Pointer],
         )],
         Vec::new(),
     )
@@ -186,11 +227,13 @@ fn conditional_owner(name: &str) -> (CFunction, CExecutionEnvironment) {
     (function, environment)
 }
 
-fn environment(function: &CFunction) -> CExecutionEnvironment {
-    CExecutionEnvironment::new().with_verified_function_rule(CVerifiedFunctionRule {
+fn environment(function: &ProgramFunction) -> ExecutionEnvironment {
+    ExecutionEnvironment::new().with_verified_function_rule(VerifiedFunctionRule {
         pointer_result: None,
         function: function.clone(),
-        loop_semantics: CLoopSemantics::Verify,
+        descent_completion: None,
+        concrete_loop_exits: None,
+        loop_semantics: LoopSemantics::Verify,
         checked_callees: None,
         applied_tactics: Default::default(),
     })
@@ -203,12 +246,12 @@ fn independent_verification_uses_the_call_transfer_boundary() {
     let state = caller(&pointer);
     let mut budget = ExecutionBudget::new();
     let mut variables = KernelVariableGenerator::fresh_for(0, BTreeSet::new());
-    let paths = execute_c_function_verification_paths(
+    let paths = execute_program_function_verification_paths(
         &state,
         &function,
-        &[c_pointer_value(pointer)],
+        &[crate::kernel::program_expression::pointer_value(pointer)],
         &PureFactContext::new(),
-        CExecutionContext::execute_bodies(&environment(&function)),
+        ExecutionContext::verify_loops(&environment(&function)),
         &mut budget,
         &mut variables,
         true,
@@ -217,8 +260,8 @@ fn independent_verification_uses_the_call_transfer_boundary() {
     .expect("verification should execute through the transfer boundary");
     assert!(matches!(
         paths.as_slice(),
-        [CFunctionPath {
-            outcome: CFunctionOutcome::Return { .. },
+        [FunctionPath {
+            outcome: FunctionOutcome::Return { .. },
             ..
         }]
     ));
@@ -229,8 +272,8 @@ fn candidate_reader_escrows_owner_until_return() {
     let pointer = pointer();
     let function = reader("candidate_reader", false);
     let caller = caller(&pointer);
-    let argument_values = vec![CValue::pointer(pointer.clone())];
-    let callee = bind_c_function_arguments(&caller, &function, &argument_values)
+    let argument_values = vec![ProgramValue::pointer(pointer.clone())];
+    let callee = bind_program_function_arguments(&caller, &function, &argument_values)
         .expect("reader argument should bind");
     let transfer = prepare_function_resource_transfer(
         &caller,
@@ -246,67 +289,74 @@ fn candidate_reader_escrows_owner_until_return() {
     let plan = transfer
         .stable_view_plan
         .as_ref()
-        .expect("candidate transfer records a loan plan");
+        .expect("candidate transfer records a borrow plan");
     assert_eq!(plan.stable_views().len(), 1);
     assert!(
         !transfer.caller_resources_after_requirements.satisfies_fact(
-            &CResourceFact::own_memory(CMemoryRange::new(
-                pointer,
-                Bitvector32Term::Constant(0),
-                Bitvector32Term::Constant(1),
+            &ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+                pointer, 0, 1
             )),
             &PureFactContext::new()
         )
     );
     assert!(transfer.callee_resources.satisfies_fact(
-        &CResourceFact::view_memory(CMemoryRange::new(
-            Pointer {
-                block: PointerBlock::Concrete("local:candidate_view:data".to_string()),
-                offset: PointerOffsetTerm::Constant(0),
-            },
-            Bitvector32Term::Constant(0),
-            Bitvector32Term::Constant(1),
+        &ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
+            Address::new(
+                AddressBase::Concrete("local:candidate_view:data".to_string()),
+                AddressOffset::constant(0)
+            ),
+            0,
+            1
         )),
         &PureFactContext::new(),
     ));
 }
 
 #[test]
-fn candidate_function_entry_preserves_outer_loan_authority() {
+fn candidate_function_entry_preserves_outer_borrow_authority() {
     let pointer = pointer();
-    let function = c_function(
-        CType::Void,
+    let function = program_function(
+        ProgramType::Void,
         "candidate_empty_resource_entry",
-        vec![c_parameter("p", CType::Int32Pointer)],
-        c_return(c_void_value()),
+        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        program_return(program_void_value()),
     );
-    let ledger = LoanLedger::new();
+    let ledger = BorrowLedger::new();
     let participant = ledger.fresh_participant().expect("caller participant");
     let caller_state = caller(&pointer)
-        .with_loan_ledger(Some(ledger.clone()))
-        .with_loan_participant(Some(participant));
-    let callee = bind_c_function_arguments(&caller_state, &function, &[CValue::pointer(pointer)])
-        .expect("the function argument should bind");
+        .with_borrow_ledger(Some(ledger.clone()))
+        .with_borrow_participant(Some(participant));
+    let callee = bind_program_function_arguments(
+        &caller_state,
+        &function,
+        &[ProgramValue::pointer(pointer)],
+    )
+    .expect("the function argument should bind");
 
-    assert_eq!(callee.loan_ledger(), Some(&ledger));
-    assert_eq!(callee.loan_participant(), Some(participant));
-    assert!(callee.loan_bindings_are_consistent());
+    assert_eq!(callee.borrow_ledger(), Some(&ledger));
+    assert_eq!(callee.borrow_participant(), Some(participant));
+    assert!(callee.borrow_bindings_are_consistent());
 }
 
 #[test]
 fn candidate_composite_call_lends_primitive_body_and_recovers_head() {
     let pointer = pointer();
-    let head = CResourceFact::own_composite("cell".into(), vec![CValue::pointer(pointer.clone())]);
-    let caller = CState::new()
+    let head =
+        ResourceFact::own_composite("cell".into(), vec![ProgramValue::pointer(pointer.clone())]);
+    let caller = ExecutionState::new()
         .with_memory(
-            CMemory::new()
-                .with_block(pointer.block.clone(), 4)
+            SymbolicMemory::new()
+                .with_block(pointer.base.clone(), 4)
                 .store(pointer.clone(), int32(7)),
         )
         .with_resource_context(ResourceContext::new().unchecked_with_fact(head.clone()));
     let function = composite_reader("candidate_composite_reader");
-    let callee = bind_c_function_arguments(&caller, &function, &[CValue::pointer(pointer.clone())])
-        .expect("composite reader arguments should bind");
+    let callee = bind_program_function_arguments(
+        &caller,
+        &function,
+        &[ProgramValue::pointer(pointer.clone())],
+    )
+    .expect("composite reader arguments should bind");
     let transfer = prepare_function_resource_transfer(
         &caller,
         &callee,
@@ -321,20 +371,16 @@ fn candidate_composite_call_lends_primitive_body_and_recovers_head() {
     let plan = transfer
         .stable_view_plan
         .as_ref()
-        .expect("composite transfer records a loan plan");
+        .expect("composite transfer records a borrow plan");
     assert_eq!(plan.stable_views().len(), 1);
-    assert!(plan.ledger.has_active_memory_loans());
-    let body_range = CMemoryRange::new(
-        pointer.clone(),
-        Bitvector32Term::Constant(0),
-        Bitvector32Term::Constant(1),
-    );
+    assert!(plan.ledger.has_active_memory_borrows());
+    let body_range = crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, 1);
     assert_eq!(
         plan.ledger.permits_memory_access(&body_range),
-        Err(LoanRefusal::ActiveDependency)
+        Err(BorrowRefusal::ActiveDependency)
     );
     assert!(transfer.callee_resources.satisfies_fact(
-        &CResourceFact::view_composite("cell".into(), vec![CValue::pointer(pointer.clone())],),
+        &ResourceFact::view_composite("cell".into(), vec![ProgramValue::pointer(pointer.clone())],),
         &PureFactContext::new(),
     ));
     let callee_state = callee_state_with_resource_transfer(callee, &transfer);
@@ -343,6 +389,7 @@ fn candidate_composite_call_lends_primitive_body_and_recovers_head() {
         &callee_state,
         &transfer,
         ResourceContext::new(),
+        EscrowRecoveryBoundary::default(),
         &PureFactContext::new(),
         &PureFactContext::new(),
         &[],
@@ -357,52 +404,60 @@ fn candidate_composite_call_lends_primitive_body_and_recovers_head() {
 /// owner and no exposed body piece beside it.
 fn composite_reader_with_definition(
     name: &str,
-    definition: CCompositeResourceDefinition,
-) -> CFunction {
-    let required = CResourceSpec::declared(
+    definition: CompositeResourceDefinition,
+) -> ProgramFunction {
+    let required = ResourceSpec::declared(
         ResourceFamily::Composite,
-        CResourceAccessMode::View,
+        ResourceAccessMode::View,
         "cell".into(),
-        vec![c_variable("p")],
-        vec![CType::Int32Pointer],
-        CResourceTransferRole::Borrow,
-        CResourceSnapshot::Entry,
+        vec![crate::kernel::program_expression::variable("p")],
+        vec![ProgramType::Int32Pointer],
+        ResourceTransferRole::Borrow,
+        ResourceStateSource::Entry,
     )
     .unwrap();
-    c_function(
-        CType::Int32,
+    program_function(
+        ProgramType::Int32,
         name,
-        vec![c_parameter("p", CType::Int32Pointer)],
-        c_return(c_load(c_variable("p"))),
+        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        program_return(crate::kernel::program_expression::load(
+            crate::kernel::program_expression::variable("p"),
+        )),
     )
     .with_resource_summary(vec![required], Vec::new())
     .with_composite_resource_definitions(vec![definition])
 }
 
-fn fact_bearing_cell_definition() -> CCompositeResourceDefinition {
-    let segment = CMemorySegment::new(c_variable("p"), c_int32_literal(0), c_int32_literal(1));
-    CCompositeResourceDefinition::new(
+fn fact_bearing_cell_definition() -> CompositeResourceDefinition {
+    let segment = MemorySegment::new(
+        crate::kernel::program_expression::variable("p"),
+        crate::kernel::program_expression::int32_literal(0),
+        crate::kernel::program_expression::int32_literal(1),
+    );
+    CompositeResourceDefinition::new(
         "cell",
-        vec![c_parameter("p", CType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32Pointer)],
         None,
         false,
-        vec![CResourceSpec::owned_memory(segment)],
-        vec![SpecProposition::Defined(SpecExpression::Value(int32(0)))],
+        vec![ResourceSpec::owned_memory(segment)],
+        vec![SpecProposition::Defined(SpecExpression::value(int32(0)))],
     )
 }
 
-fn plan_composite_lend(function: &CFunction) -> Result<(), CRuntimeError> {
+fn plan_composite_lend(function: &ProgramFunction) -> Result<(), RuntimeError> {
     let pointer = pointer();
-    let head = CResourceFact::own_composite("cell".into(), vec![CValue::pointer(pointer.clone())]);
-    let caller = CState::new()
+    let head =
+        ResourceFact::own_composite("cell".into(), vec![ProgramValue::pointer(pointer.clone())]);
+    let caller = ExecutionState::new()
         .with_memory(
-            CMemory::new()
-                .with_block(pointer.block.clone(), 4)
+            SymbolicMemory::new()
+                .with_block(pointer.base.clone(), 4)
                 .store(pointer.clone(), int32(7)),
         )
         .with_resource_context(ResourceContext::new().unchecked_with_fact(head));
-    let callee = bind_c_function_arguments(&caller, function, &[CValue::pointer(pointer)])
-        .expect("composite reader arguments should bind");
+    let callee =
+        bind_program_function_arguments(&caller, function, &[ProgramValue::pointer(pointer)])
+            .expect("composite reader arguments should bind");
     prepare_function_resource_transfer(
         &caller,
         &callee,
@@ -424,11 +479,11 @@ fn candidate_composite_with_body_facts_is_lendable() {
         "candidate_fact_bearing_reader",
         fact_bearing_cell_definition(),
     );
-    plan_composite_lend(&function).expect("a fact over the body's own cells is loan-stable");
+    plan_composite_lend(&function).expect("a fact over the body's own cells is borrow-stable");
 }
 
 /// A fact that claims liveness of storage outside the body, or one that
-/// reads a population count, is not stabilized by the loan.
+/// reads a population count, is not stabilized by the borrow.
 #[test]
 fn candidate_composite_with_unstable_facts_is_refused() {
     let liveness = composite_reader_with_definition(
@@ -437,18 +492,22 @@ fn candidate_composite_with_unstable_facts_is_refused() {
     );
     let error = plan_composite_lend(&liveness).expect_err("a liveness fact is refused");
     assert!(
-        matches!(&error, CRuntimeError::FunctionContract(message) if message.contains("allocation-liveness")),
+        matches!(&error, RuntimeError::FunctionContract(message) if message.contains("allocation-liveness")),
         "{error}"
     );
-    let segment = CMemorySegment::new(c_variable("p"), c_int32_literal(0), c_int32_literal(1));
+    let segment = MemorySegment::new(
+        crate::kernel::program_expression::variable("p"),
+        crate::kernel::program_expression::int32_literal(0),
+        crate::kernel::program_expression::int32_literal(1),
+    );
     let counted = composite_reader_with_definition(
         "candidate_counted_fact_reader",
-        CCompositeResourceDefinition::authority_control(
+        CompositeResourceDefinition::authority_control(
             "cell",
-            vec![c_parameter("p", CType::Int32Pointer)],
+            vec![program_parameter("p", ProgramType::Int32Pointer)],
             None,
-            vec![CResourceSpec::owned_memory(segment)],
-            vec![SpecProposition::Defined(SpecExpression::Value(int32(0)))],
+            vec![ResourceSpec::owned_memory(segment)],
+            vec![SpecProposition::Defined(SpecExpression::value(int32(0)))],
         ),
     );
     assert!(plan_composite_lend(&counted).is_err());
@@ -458,26 +517,34 @@ fn candidate_composite_with_unstable_facts_is_refused() {
 // the callee's clause names one composite, the caller owns another whose
 // checked frontier covers it.
 
-fn cell_definition(end: u32, facts: Vec<SpecProposition>) -> CCompositeResourceDefinition {
-    let segment = CMemorySegment::new(c_variable("p"), c_int32_literal(0), c_int32_literal(end));
-    CCompositeResourceDefinition::new(
+fn cell_definition(end: u32, facts: Vec<SpecProposition>) -> CompositeResourceDefinition {
+    let segment = MemorySegment::new(
+        crate::kernel::program_expression::variable("p"),
+        crate::kernel::program_expression::int32_literal(0),
+        crate::kernel::program_expression::int32_literal(end),
+    );
+    CompositeResourceDefinition::new(
         "cell",
-        vec![c_parameter("p", CType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32Pointer)],
         None,
         false,
-        vec![CResourceSpec::owned_memory(segment)],
+        vec![ResourceSpec::owned_memory(segment)],
         facts,
     )
 }
 
-fn wide_definition(end: u32) -> CCompositeResourceDefinition {
-    let segment = CMemorySegment::new(c_variable("p"), c_int32_literal(0), c_int32_literal(end));
-    CCompositeResourceDefinition::new(
+fn wide_definition(end: u32) -> CompositeResourceDefinition {
+    let segment = MemorySegment::new(
+        crate::kernel::program_expression::variable("p"),
+        crate::kernel::program_expression::int32_literal(0),
+        crate::kernel::program_expression::int32_literal(end),
+    );
+    CompositeResourceDefinition::new(
         "wide",
-        vec![c_parameter("p", CType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32Pointer)],
         None,
         false,
-        vec![CResourceSpec::owned_memory(segment)],
+        vec![ResourceSpec::owned_memory(segment)],
         Vec::new(),
     )
 }
@@ -485,54 +552,63 @@ fn wide_definition(end: u32) -> CCompositeResourceDefinition {
 /// A reader that views `cell(p)` and knows both definitions.
 fn adapter_reader(
     name: &str,
-    cell: CCompositeResourceDefinition,
-    wide: CCompositeResourceDefinition,
-) -> CFunction {
-    let required = CResourceSpec::declared(
+    cell: CompositeResourceDefinition,
+    wide: CompositeResourceDefinition,
+) -> ProgramFunction {
+    let required = ResourceSpec::declared(
         ResourceFamily::Composite,
-        CResourceAccessMode::View,
+        ResourceAccessMode::View,
         "cell".into(),
-        vec![c_variable("p")],
-        vec![CType::Int32Pointer],
-        CResourceTransferRole::Borrow,
-        CResourceSnapshot::Entry,
+        vec![crate::kernel::program_expression::variable("p")],
+        vec![ProgramType::Int32Pointer],
+        ResourceTransferRole::Borrow,
+        ResourceStateSource::Entry,
     )
     .unwrap();
-    c_function(
-        CType::Int32,
+    program_function(
+        ProgramType::Int32,
         name,
-        vec![c_parameter("p", CType::Int32Pointer)],
-        c_return(c_load(c_variable("p"))),
+        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        program_return(crate::kernel::program_expression::load(
+            crate::kernel::program_expression::variable("p"),
+        )),
     )
     .with_resource_summary(vec![required], Vec::new())
     .with_composite_resource_definitions(vec![cell, wide])
 }
 
 /// The caller owns `wide(p)` over an eight-byte block and nothing else.
-fn adapter_caller(pointer: &Pointer) -> CState {
-    let second = Pointer {
-        block: pointer.block.clone(),
-        offset: PointerOffsetTerm::Constant(4),
-    };
-    CState::new()
+fn adapter_caller(pointer: &Address) -> ExecutionState {
+    let second = pointer.with_offset(AddressOffset::constant(4));
+    ExecutionState::new()
         .with_memory(
-            CMemory::new()
-                .with_block(pointer.block.clone(), 8)
+            SymbolicMemory::new()
+                .with_block(pointer.base.clone(), 8)
                 .store(pointer.clone(), int32(7))
                 .store(second, int32(9)),
         )
         .with_resource_context(ResourceContext::new().unchecked_with_fact(
-            CResourceFact::own_composite("wide".into(), vec![CValue::pointer(pointer.clone())]),
+            ResourceFact::own_composite(
+                "wide".into(),
+                vec![ProgramValue::pointer(pointer.clone())],
+            ),
         ))
 }
 
 fn plan_adapter_lend(
-    function: &CFunction,
-) -> (CState, Result<CFunctionResourceTransfer, CRuntimeError>) {
+    function: &ProgramFunction,
+) -> (
+    ExecutionState,
+    Result<FunctionResourceTransfer, RuntimeError>,
+) {
     let pointer = pointer();
     let caller = adapter_caller(&pointer);
-    let callee = bind_c_function_arguments(&caller, function, &[CValue::pointer(pointer.clone())])
-        .expect("adapter reader arguments should bind");
+    let callee = bind_program_function_arguments(
+        &caller,
+        function,
+        &[ProgramValue::pointer(pointer.clone())],
+    )
+    .expect("adapter reader arguments should bind");
     let transfer = prepare_function_resource_transfer(
         &caller,
         &callee,
@@ -548,7 +624,7 @@ fn plan_adapter_lend(
 
 /// The caller owns `wide(p)` over `p[0..2]`; the callee views `cell(p)`
 /// over `p[0..1]`. The lend escrows the owner the caller actually holds,
-/// `views cell(p)` joins that loan's permitted descriptions, and recovery
+/// `views cell(p)` joins that borrow's permitted descriptions, and recovery
 /// restores `wide(p)` exactly.
 #[test]
 fn candidate_composite_view_is_backed_by_a_covering_owned_composite() {
@@ -563,39 +639,40 @@ fn candidate_composite_view_is_backed_by_a_covering_owned_composite() {
     let plan = transfer
         .stable_view_plan
         .as_ref()
-        .expect("the adapter lend records a loan plan");
+        .expect("the adapter lend records a borrow plan");
     assert_eq!(plan.stable_views().len(), 1);
     assert!(transfer.callee_resources.satisfies_fact(
-        &CResourceFact::view_composite("cell".into(), vec![CValue::pointer(pointer.clone())]),
+        &ResourceFact::view_composite("cell".into(), vec![ProgramValue::pointer(pointer.clone())]),
         &PureFactContext::new(),
     ));
     // The whole escrowed frontier is protected, not just the adapted
     // clause's own bytes.
     for end in [1, 2] {
-        let range = CMemoryRange::new(
-            pointer.clone(),
-            Bitvector32Term::Constant(0),
-            Bitvector32Term::Constant(end),
-        );
+        let range = crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, end);
         assert_eq!(
             plan.ledger.permits_memory_access(&range),
-            Err(LoanRefusal::ActiveDependency)
+            Err(BorrowRefusal::ActiveDependency)
         );
     }
-    let callee = bind_c_function_arguments(&caller, &function, &[CValue::pointer(pointer.clone())])
-        .expect("adapter reader arguments should bind");
+    let callee = bind_program_function_arguments(
+        &caller,
+        &function,
+        &[ProgramValue::pointer(pointer.clone())],
+    )
+    .expect("adapter reader arguments should bind");
     let callee_state = callee_state_with_resource_transfer(callee, &transfer);
     let (resources, _, _, _, _) = recover_candidate_stable_view_resources(
         &caller,
         &callee_state,
         &transfer,
         ResourceContext::new(),
+        EscrowRecoveryBoundary::default(),
         &PureFactContext::new(),
         &PureFactContext::new(),
         &[],
     )
     .expect("the adapter lend should recover");
-    let head = CResourceFact::own_composite("wide".into(), vec![CValue::pointer(pointer)]);
+    let head = ResourceFact::own_composite("wide".into(), vec![ProgramValue::pointer(pointer)]);
     assert!(resources.satisfies_fact(&head, &PureFactContext::new()));
     assert_eq!(resources.facts(), [head]);
 }
@@ -611,18 +688,18 @@ fn candidate_composite_view_over_an_uncovered_owner_is_refused() {
     );
     let (_, transfer) = plan_adapter_lend(&function);
     let error = transfer.expect_err("an owner that covers half the frontier is not backing");
-    let CRuntimeError::LoanRefusal(diagnostic) = &error else {
+    let RuntimeError::BorrowRefusal(diagnostic) = &error else {
         panic!("{error}");
     };
     assert_eq!(
         diagnostic.category(),
-        crate::kernel::loans::LoanRefusalCategory::Missing
+        crate::kernel::borrows::BorrowRefusalCategory::Missing
     );
     assert_eq!(
         diagnostic.subject().resource_fact(),
-        Some(&CResourceFact::view_composite(
+        Some(&ResourceFact::view_composite(
             "cell".into(),
-            vec![CValue::pointer(pointer())]
+            vec![ProgramValue::pointer(pointer())]
         ))
     );
 }
@@ -633,9 +710,13 @@ fn candidate_composite_view_over_an_uncovered_owner_is_refused() {
 #[test]
 fn candidate_composite_view_with_an_unestablished_fact_is_refused() {
     let unestablished = SpecProposition::Comparison {
-        left: SpecExpression::CExpression(c_load(c_variable("p"))),
-        operator: CComparisonOperator::Equal,
-        right: SpecExpression::CExpression(c_int32_literal(0)),
+        left: SpecExpression::ProgramExpression(crate::kernel::program_expression::load(
+            crate::kernel::program_expression::variable("p"),
+        )),
+        operator: ComparisonOperator::Equal,
+        right: SpecExpression::ProgramExpression(crate::kernel::program_expression::int32_literal(
+            0,
+        )),
     };
     let function = adapter_reader(
         "candidate_unestablished_fact_adapter_reader",
@@ -645,13 +726,13 @@ fn candidate_composite_view_with_an_unestablished_fact_is_refused() {
     let (_, transfer) = plan_adapter_lend(&function);
     let error = transfer.expect_err("an unestablished body fact is refused");
     // Assembling the view is a fold, so the refusal names the instance and
-    // the body fact it could not establish rather than a missing loan.
-    let CRuntimeError::UnestablishedAssemblyFact { assembled, .. } = &error else {
+    // the body fact it could not establish rather than a missing borrow.
+    let RuntimeError::UnestablishedAssemblyFact { assembled, .. } = &error else {
         panic!("{error}");
     };
     assert_eq!(
         assembled.as_ref(),
-        &CResourceFact::view_composite("cell".into(), vec![CValue::pointer(pointer())])
+        &ResourceFact::view_composite("cell".into(), vec![ProgramValue::pointer(pointer())])
     );
     // The same adapter with a fact the call already establishes is
     // accepted, so the refusal above is the fact check and not the shape.
@@ -659,7 +740,7 @@ fn candidate_composite_view_with_an_unestablished_fact_is_refused() {
         "candidate_established_fact_adapter_reader",
         cell_definition(
             1,
-            vec![SpecProposition::Defined(SpecExpression::Value(int32(0)))],
+            vec![SpecProposition::Defined(SpecExpression::value(int32(0)))],
         ),
         wide_definition(2),
     );
@@ -677,8 +758,12 @@ fn candidate_composite_view_is_materialized_from_the_caller_frontier() {
     let pointer = pointer();
     let function = composite_reader("candidate_materialized_adapter_reader");
     let caller = caller_with_owned_end(&pointer, 2, 8);
-    let callee = bind_c_function_arguments(&caller, &function, &[CValue::pointer(pointer.clone())])
-        .expect("composite reader arguments should bind");
+    let callee = bind_program_function_arguments(
+        &caller,
+        &function,
+        &[ProgramValue::pointer(pointer.clone())],
+    )
+    .expect("composite reader arguments should bind");
     let transfer = prepare_function_resource_transfer(
         &caller,
         &callee,
@@ -693,24 +778,16 @@ fn candidate_composite_view_is_materialized_from_the_caller_frontier() {
     let plan = transfer
         .stable_view_plan
         .as_ref()
-        .expect("the materialized lend records a loan plan");
-    let lent = CMemoryRange::new(
-        pointer.clone(),
-        Bitvector32Term::Constant(0),
-        Bitvector32Term::Constant(1),
-    );
-    let kept = CMemoryRange::new(
-        pointer.clone(),
-        Bitvector32Term::Constant(1),
-        Bitvector32Term::Constant(2),
-    );
+        .expect("the materialized lend records a borrow plan");
+    let lent = crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, 1);
+    let kept = crate::kernel::test_terms::int32_literal_range(pointer.clone(), 1, 2);
     assert_eq!(
         plan.ledger.permits_memory_access(&lent),
-        Err(LoanRefusal::ActiveDependency)
+        Err(BorrowRefusal::ActiveDependency)
     );
     assert_eq!(plan.ledger.permits_memory_access(&kept), Ok(()));
     assert!(transfer.callee_resources.satisfies_fact(
-        &CResourceFact::view_composite("cell".into(), vec![CValue::pointer(pointer.clone())]),
+        &ResourceFact::view_composite("cell".into(), vec![ProgramValue::pointer(pointer.clone())]),
         &PureFactContext::new(),
     ));
     let callee_state = callee_state_with_resource_transfer(callee, &transfer);
@@ -719,6 +796,7 @@ fn candidate_composite_view_is_materialized_from_the_caller_frontier() {
         &callee_state,
         &transfer,
         ResourceContext::new(),
+        EscrowRecoveryBoundary::default(),
         &PureFactContext::new(),
         &PureFactContext::new(),
         &[],
@@ -729,7 +807,7 @@ fn candidate_composite_view_is_materialized_from_the_caller_frontier() {
     // is empty here, so what is left is exactly the recovered escrow.)
     assert_eq!(
         resources.facts(),
-        [CResourceFact::own(CResource::Memory(lent))]
+        [ResourceFact::own(Resource::Memory(lent))]
     );
 }
 
@@ -737,33 +815,39 @@ fn candidate_composite_view_is_materialized_from_the_caller_frontier() {
 /// composite whose body is that same range. Whatever the caller lent, it
 /// gets back: composing the produced head beside it would leave the caller
 /// owning `p[0..1]` twice, once directly and once inside `zz_box3(p)`.
-fn view_and_produce_reader(name: &str) -> CFunction {
-    let segment = CMemorySegment::new(c_variable("p"), c_int32_literal(0), c_int32_literal(1));
-    let produced = CResourceSpec::declared(
+fn view_and_produce_reader(name: &str) -> ProgramFunction {
+    let segment = MemorySegment::new(
+        crate::kernel::program_expression::variable("p"),
+        crate::kernel::program_expression::int32_literal(0),
+        crate::kernel::program_expression::int32_literal(1),
+    );
+    let produced = ResourceSpec::declared(
         ResourceFamily::Composite,
-        CResourceAccessMode::Own,
+        ResourceAccessMode::Own,
         "zz_box3".into(),
-        vec![c_variable("p")],
-        vec![CType::Int32Pointer],
-        CResourceTransferRole::Produce,
-        CResourceSnapshot::Post,
+        vec![crate::kernel::program_expression::variable("p")],
+        vec![ProgramType::Int32Pointer],
+        ResourceTransferRole::Produce,
+        ResourceStateSource::Post,
     )
     .unwrap();
-    let definition = CCompositeResourceDefinition::new(
+    let definition = CompositeResourceDefinition::new(
         "zz_box3",
-        vec![c_parameter("p", CType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32Pointer)],
         None,
         false,
-        vec![CResourceSpec::owned_memory(segment.clone())],
+        vec![ResourceSpec::owned_memory(segment.clone())],
         Vec::new(),
     );
-    c_function(
-        CType::Int32,
+    program_function(
+        ProgramType::Int32,
         name,
-        vec![c_parameter("p", CType::Int32Pointer)],
-        c_return(c_load(c_variable("p"))),
+        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        program_return(crate::kernel::program_expression::load(
+            crate::kernel::program_expression::variable("p"),
+        )),
     )
-    .with_resource_summary(vec![CResourceSpec::viewed_memory(segment)], vec![produced])
+    .with_resource_summary(vec![ResourceSpec::viewed_memory(segment)], vec![produced])
     .with_composite_resource_definitions(vec![definition])
 }
 
@@ -772,63 +856,65 @@ fn produced_composite_over_a_viewed_owner_is_refused() {
     let pointer = pointer();
     let function = view_and_produce_reader("view_and_produce");
     let environment =
-        CExecutionEnvironment::new().with_verified_function_rule(CVerifiedFunctionRule {
-            pointer_result: None,
+        ExecutionEnvironment::new().with_external_function_rule(ExternalFunctionRule {
             function: function.clone(),
-            loop_semantics: CLoopSemantics::Verify,
-            checked_callees: None,
-            applied_tactics: Default::default(),
+            scoped_unselected: false,
+            representation_copy: None,
         });
-    let paths = execute_c_function_call_paths(
+    let paths = execute_program_function_call_paths(
         &caller(&pointer),
         &function,
-        &[c_pointer_value(pointer)],
+        &[crate::kernel::program_expression::pointer_value(pointer)],
         &PureFactContext::new(),
-        CExecutionContext::apply_verified_rules(&environment),
+        ExecutionContext::apply_verified_rules(&environment),
         &mut ExecutionBudget::new(),
     )
     .expect("the call should execute");
     assert!(
         paths.iter().all(|path| matches!(
             &path.outcome,
-            CFunctionOutcome::RuntimeError(error) if produced_composite_overlap(error)
+            FunctionOutcome::RuntimeError(error) if produced_composite_overlap(error)
         )),
         "{:?}",
         paths.iter().map(|path| &path.outcome).collect::<Vec<_>>()
     );
 }
 
-fn produced_composite_overlap(error: &CRuntimeError) -> bool {
+fn produced_composite_overlap(error: &RuntimeError) -> bool {
     matches!(
         error,
-        CRuntimeError::ProducedCompositeOverlapsHeldResource { .. }
+        RuntimeError::ProducedCompositeOverlapsHeldResource { .. }
     )
 }
 
 #[test]
 fn candidate_composite_reader_can_be_called_twice() {
     let pointer = pointer();
-    let head = CResourceFact::own_composite("cell".into(), vec![CValue::pointer(pointer.clone())]);
-    let caller = CState::new()
+    let head =
+        ResourceFact::own_composite("cell".into(), vec![ProgramValue::pointer(pointer.clone())]);
+    let caller = ExecutionState::new()
+        .with_population_creation_tracking()
         .with_memory(
-            CMemory::new()
-                .with_block(pointer.block.clone(), 4)
+            SymbolicMemory::new()
+                .with_block(pointer.base.clone(), 4)
                 .store(pointer.clone(), int32(7)),
         )
         .with_resource_context(ResourceContext::new().unchecked_with_fact(head.clone()));
     let function = composite_reader("candidate_composite_reader_twice");
-    let first = execute_c_function_call_paths(
+    let first = execute_program_function_call_paths(
         &caller,
         &function,
-        &[CExpression::Value(CValue::pointer(pointer.clone()))],
+        &[ProgramExpression::value(ProgramValue::pointer(
+            pointer.clone(),
+        ))],
         &PureFactContext::new(),
-        CExecutionContext::execute_bodies(&environment(&function)),
+        ExecutionContext::verify_loops(&environment(&function)),
         &mut ExecutionBudget::new(),
     )
     .expect("first composite call should execute");
     let [
-        CFunctionPath {
-            outcome: CFunctionOutcome::Return {
+        FunctionPath {
+            outcome: FunctionOutcome::Return {
                 state: after_first, ..
             },
             ..
@@ -838,20 +924,22 @@ fn candidate_composite_reader_can_be_called_twice() {
         panic!("first composite call should return: {first:?}");
     };
     assert_eq!(after_first.resources().facts(), std::slice::from_ref(&head));
-    let second = execute_c_function_call_paths(
+    let second = execute_program_function_call_paths(
         after_first,
         &function,
-        &[CExpression::Value(CValue::pointer(pointer.clone()))],
+        &[ProgramExpression::value(ProgramValue::pointer(
+            pointer.clone(),
+        ))],
         &PureFactContext::new(),
-        CExecutionContext::execute_bodies(&environment(&function)),
+        ExecutionContext::verify_loops(&environment(&function)),
         &mut ExecutionBudget::new(),
     )
     .expect("second composite call should execute");
     assert!(
         matches!(
             second.as_slice(),
-            [CFunctionPath {
-                outcome: CFunctionOutcome::Return { .. },
+            [FunctionPath {
+                outcome: FunctionOutcome::Return { .. },
                 ..
             }]
         ),
@@ -863,44 +951,44 @@ fn candidate_composite_reader_can_be_called_twice() {
 fn candidate_reader_recovers_owner_for_following_write() {
     let pointer = pointer();
     let function = reader("candidate_reader_return", false);
-    let ledger = LoanLedger::new();
+    let ledger = BorrowLedger::new();
     let participant = ledger.fresh_participant().expect("caller participant");
     let caller_state = caller(&pointer)
-        .with_loan_ledger(Some(ledger))
-        .with_loan_participant(Some(participant));
-    let paths = execute_c_function_call_paths(
+        .with_borrow_ledger(Some(ledger))
+        .with_borrow_participant(Some(participant));
+    let paths = execute_program_function_call_paths(
         &caller_state,
         &function,
-        &[CExpression::Value(CValue::pointer(pointer.clone()))],
+        &[ProgramExpression::value(ProgramValue::pointer(
+            pointer.clone(),
+        ))],
         &PureFactContext::new(),
-        CExecutionContext::apply_verified_rules(&environment(&function)),
+        ExecutionContext::apply_verified_rules(&environment(&function)),
         &mut ExecutionBudget::new(),
     )
     .expect("candidate call should execute");
-    let CFunctionOutcome::Return { state, .. } = &paths[0].outcome else {
+    let FunctionOutcome::Return { state, .. } = &paths[0].outcome else {
         panic!("candidate reader should return: {:?}", paths[0].outcome);
     };
-    assert_eq!(paths[0].loan_evidence.len(), 1);
-    let evidence_items = paths[0].loan_evidence.to_vec();
+    assert_eq!(paths[0].borrow_evidence.len(), 1);
+    let evidence_items = paths[0].borrow_evidence.to_vec();
     let evidence = &evidence_items[0];
     let caller_ledger = caller_state
-        .loan_ledger()
+        .borrow_ledger()
         .cloned()
         .expect("candidate execution publishes its caller ledger");
     evidence
         .recheck(
             &caller_ledger,
-            caller_state.loan_participant(),
+            caller_state.borrow_participant(),
             &evidence.entry.ledger,
             Some(evidence.entry.callee_participant()),
         )
         .expect("retained candidate evidence rechecks");
-    assert_eq!(state.loan_ledger(), Some(&evidence.recovered_ledger));
+    assert_eq!(state.borrow_ledger(), Some(&evidence.recovered_ledger));
     assert!(state.resources().satisfies_fact(
-        &CResourceFact::own_memory(CMemoryRange::new(
-            pointer,
-            Bitvector32Term::Constant(0),
-            Bitvector32Term::Constant(1),
+        &ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+            pointer, 0, 1
         )),
         &PureFactContext::new(),
     ));
@@ -910,26 +998,26 @@ fn candidate_reader_recovers_owner_for_following_write() {
 fn candidate_direct_reader_recovers_owner_for_following_write() {
     let pointer = pointer();
     let function = reader("candidate_direct_reader", false);
-    let paths = execute_c_function_paths(
+    let paths = execute_program_function_paths(
         &caller(&pointer),
         &function,
-        &[CExpression::Value(CValue::pointer(pointer.clone()))],
+        &[ProgramExpression::value(ProgramValue::pointer(
+            pointer.clone(),
+        ))],
         &PureFactContext::new(),
-        CExecutionContext::execute_bodies(&environment(&function)),
+        ExecutionContext::verify_loops(&environment(&function)),
         &mut ExecutionBudget::new(),
     )
     .expect("candidate direct call should execute");
-    let CFunctionOutcome::Return { state, .. } = &paths[0].outcome else {
+    let FunctionOutcome::Return { state, .. } = &paths[0].outcome else {
         panic!(
             "candidate direct reader should return: {:?}",
             paths[0].outcome
         );
     };
     assert!(state.resources().satisfies_fact(
-        &CResourceFact::own_memory(CMemoryRange::new(
-            pointer,
-            Bitvector32Term::Constant(0),
-            Bitvector32Term::Constant(1),
+        &ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+            pointer, 0, 1
         )),
         &PureFactContext::new(),
     ));
@@ -939,23 +1027,23 @@ fn candidate_direct_reader_recovers_owner_for_following_write() {
 fn candidate_evidence_rejects_definitionally_equal_resources_with_new_identity() {
     let pointer = pointer();
     let function = reader("candidate_identity_guard", false);
-    let caller_ledger = LoanLedger::new();
+    let caller_ledger = BorrowLedger::new();
     let caller_participant = caller_ledger
         .fresh_participant()
         .expect("caller participant");
     let caller_state = caller(&pointer)
-        .with_loan_ledger(Some(caller_ledger.clone()))
-        .with_loan_participant(Some(caller_participant));
-    let paths = execute_c_function_call_paths(
+        .with_borrow_ledger(Some(caller_ledger.clone()))
+        .with_borrow_participant(Some(caller_participant));
+    let paths = execute_program_function_call_paths(
         &caller_state,
         &function,
-        &[CExpression::Value(CValue::pointer(pointer))],
+        &[ProgramExpression::value(ProgramValue::pointer(pointer))],
         &PureFactContext::new(),
-        CExecutionContext::apply_verified_rules(&environment(&function)),
+        ExecutionContext::apply_verified_rules(&environment(&function)),
         &mut ExecutionBudget::new(),
     )
     .expect("candidate call should execute");
-    let evidence_items = paths[0].loan_evidence.to_vec();
+    let evidence_items = paths[0].borrow_evidence.to_vec();
     let evidence = &evidence_items[0];
     let different_participant = caller_ledger
         .fresh_participant()
@@ -969,95 +1057,54 @@ fn candidate_evidence_rejects_definitionally_equal_resources_with_new_identity()
                 Some(evidence.entry.callee_participant()),
             )
             .expect_err("a different caller participant must be refused"),
-        LoanRefusal::WrongHolder
+        BorrowRefusal::WrongHolder
     );
     assert_eq!(
         evidence
             .recheck(
-                &LoanLedger::new(),
+                &BorrowLedger::new(),
                 Some(caller_participant),
                 &evidence.entry.ledger,
                 Some(evidence.entry.callee_participant()),
             )
             .expect_err("an unrelated predecessor ledger must be refused"),
-        LoanRefusal::StalePredecessor
+        BorrowRefusal::StalePredecessor
     );
 }
 
-#[test]
-fn candidate_nested_body_call_retains_inner_and_outer_evidence() {
-    let pointer = pointer();
-    let inner = reader("candidate_nested_inner", false);
-    let segment = CMemorySegment::new(c_variable("p"), c_int32_literal(0), c_int32_literal(1));
-    let outer = c_function(
-        CType::Int32,
-        "candidate_nested_outer",
-        vec![c_parameter("p", CType::Int32Pointer)],
-        CStatement::seq(
-            Arc::new(c_declare("result", CType::Int32)),
-            Arc::new(CStatement::seq(
-                Arc::new(c_call_assign("result", inner.name(), vec![c_variable("p")])),
-                Arc::new(c_return(c_variable("result"))),
-            )),
-        ),
-    )
-    .with_resource_summary(vec![CResourceSpec::viewed_memory(segment)], Vec::new());
-    let environment = environment(&outer).with_function(inner);
-    let ledger = LoanLedger::new();
-    let participant = ledger.fresh_participant().expect("caller participant");
-    let caller_state = caller(&pointer)
-        .with_loan_ledger(Some(ledger))
-        .with_loan_participant(Some(participant));
-    let paths = execute_c_function_call_paths(
-        &caller_state,
-        &outer,
-        &[CExpression::Value(CValue::pointer(pointer))],
-        &PureFactContext::new(),
-        CExecutionContext::execute_bodies(&environment),
-        &mut ExecutionBudget::new(),
-    )
-    .expect("nested candidate call should execute");
-    assert_eq!(paths.len(), 1);
-    assert_eq!(paths[0].loan_evidence.len(), 2);
-    let evidence = paths[0].loan_evidence.to_vec();
-    assert_eq!(
-        evidence[0].entry.caller_ledger(),
-        &evidence[1].entry.ledger,
-        "inner evidence starts at the outer callee ledger"
-    );
-}
-
-/// Implicit local authority backs a checked loan without an owned escrow.
+/// Implicit local authority backs a checked borrow without an owned escrow.
 /// A synchronous call closes it before returning to its caller.
 #[test]
-fn candidate_local_array_view_uses_a_checked_loan_and_recovers() {
+fn candidate_local_array_view_uses_a_checked_borrow_and_recovers() {
     let pointer = pointer();
     let function = reader("candidate_local_reader", false);
-    let caller = CState::new().with_memory(
-        CMemory::new()
-            .with_block(pointer.block.clone(), 4)
-            .store(pointer.clone(), int32(7)),
-    );
-    let paths = execute_c_function_call_paths(
+    let caller = ExecutionState::new()
+        .with_population_creation_tracking()
+        .with_memory(
+            SymbolicMemory::new()
+                .with_block(pointer.base.clone(), 4)
+                .store(pointer.clone(), int32(7)),
+        );
+    let paths = execute_program_function_call_paths(
         &caller,
         &function,
-        &[CExpression::Value(CValue::pointer(pointer))],
+        &[ProgramExpression::value(ProgramValue::pointer(pointer))],
         &PureFactContext::new(),
-        CExecutionContext::execute_bodies(&environment(&function)),
+        ExecutionContext::verify_loops(&environment(&function)),
         &mut ExecutionBudget::new(),
     )
     .expect("candidate local view call should execute");
     assert_eq!(
-        paths[0].loan_evidence.len(),
+        paths[0].borrow_evidence.len(),
         1,
         "the local view must have a checked entry and discharge"
     );
     assert!(matches!(
         paths.as_slice(),
-        [CFunctionPath {
-            outcome: CFunctionOutcome::Return { state, .. },
+        [FunctionPath {
+            outcome: FunctionOutcome::Return { state, .. },
             ..
-        }] if state.loan_ledger().is_none_or(|ledger| !ledger.has_active_memory_loans())
+        }] if state.borrow_ledger().is_none_or(|ledger| !ledger.has_active_memory_borrows())
     ));
 }
 
@@ -1070,25 +1117,25 @@ fn candidate_local_array_view_uses_a_checked_loan_and_recovers() {
 fn candidate_local_array_view_out_of_bounds_is_refused() {
     let pointer = pointer();
     let function = reader_for_input("candidate_local_wide_reader", 4);
-    let caller = CState::new().with_memory(
-        CMemory::new()
-            .with_block(pointer.block.clone(), 4)
+    let caller = ExecutionState::new().with_memory(
+        SymbolicMemory::new()
+            .with_block(pointer.base.clone(), 4)
             .store(pointer.clone(), int32(7)),
     );
-    let paths = execute_c_function_call_paths(
+    let paths = execute_program_function_call_paths(
         &caller,
         &function,
-        &[CExpression::Value(CValue::pointer(pointer))],
+        &[ProgramExpression::value(ProgramValue::pointer(pointer))],
         &PureFactContext::new(),
-        CExecutionContext::execute_bodies(&environment(&function)),
+        ExecutionContext::verify_loops(&environment(&function)),
         &mut ExecutionBudget::new(),
     )
     .expect("candidate out-of-bounds local view should execute to a diagnostic");
     assert!(
         matches!(
             paths.as_slice(),
-            [CFunctionPath {
-                outcome: CFunctionOutcome::RuntimeError(CRuntimeError::MissingResource {
+            [FunctionPath {
+                outcome: FunctionOutcome::RuntimeError(RuntimeError::MissingResource {
                     resource
                 }),
                 ..
@@ -1105,20 +1152,22 @@ fn candidate_local_array_view_out_of_bounds_is_refused() {
 #[test]
 fn candidate_conditional_composite_with_a_false_guard_needs_no_owned_entry() {
     let (function, environment) = conditional_owner("candidate_guarded_free");
-    let paths = execute_c_function_call_paths(
-        &CState::new(),
+    let paths = execute_program_function_call_paths(
+        &ExecutionState::new().with_population_creation_tracking(),
         &function,
-        &[c_pointer_value(Pointer::null())],
+        &[crate::kernel::program_expression::pointer_value(
+            Address::null(),
+        )],
         &PureFactContext::new(),
-        CExecutionContext::execute_bodies(&environment),
+        ExecutionContext::verify_loops(&environment),
         &mut ExecutionBudget::new(),
     )
     .expect("a false composite guard should execute");
     assert!(
         matches!(
             paths.as_slice(),
-            [CFunctionPath {
-                outcome: CFunctionOutcome::Return { .. },
+            [FunctionPath {
+                outcome: FunctionOutcome::Return { .. },
                 ..
             }]
         ),
@@ -1132,30 +1181,30 @@ fn candidate_conditional_composite_with_a_false_guard_needs_no_owned_entry() {
 #[test]
 fn candidate_conditional_composite_with_an_undecided_guard_still_needs_its_entry() {
     let (function, environment) = conditional_owner("candidate_guarded_symbolic_free");
-    let symbolic = Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::scale_int32(Bitvector32Term::Variable(Variable(910_101)), 4),
-    };
-    let paths = execute_c_function_call_paths(
-        &CState::new(),
+    let symbolic = Address::new(
+        AddressBase::ExternalArgument,
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(910_101)), 4),
+    );
+    let paths = execute_program_function_call_paths(
+        &ExecutionState::new(),
         &function,
-        &[c_pointer_value(symbolic)],
+        &[crate::kernel::program_expression::pointer_value(symbolic)],
         &PureFactContext::new(),
-        CExecutionContext::execute_bodies(&environment),
+        ExecutionContext::verify_loops(&environment),
         &mut ExecutionBudget::new(),
     )
     .expect("an undecided composite guard should execute to a diagnostic");
     assert!(
         matches!(
             paths.as_slice(),
-            [CFunctionPath {
-                outcome: CFunctionOutcome::RuntimeError(CRuntimeError::MissingResource {
+            [FunctionPath {
+                outcome: FunctionOutcome::RuntimeError(RuntimeError::MissingResource {
                     resource
                 }),
                 ..
             }] if matches!(
                 resource.resource(),
-                CResource::Composite { name, .. } if name == "guarded_item"
+                Resource::Composite { name, .. } if name == "guarded_item"
             )
         ),
         "an undecided guard is not an empty body: {paths:?}"
@@ -1168,48 +1217,52 @@ fn candidate_conditional_composite_with_an_undecided_guard_still_needs_its_entry
 #[test]
 fn candidate_repeated_token_requirement_reports_the_demanded_quantity() {
     let requirement = |parameter| {
-        CResourceSpec::token(
-            CResourceAccessMode::Own,
+        ResourceSpec::token(
+            ResourceAccessMode::Own,
             "can_complete".to_string(),
-            vec![c_variable(parameter)],
-            vec![CType::Int32],
+            vec![crate::kernel::program_expression::variable(parameter)],
+            vec![ProgramType::Int32],
         )
     };
-    let function = c_function(
-        CType::Int32,
+    let function = program_function(
+        ProgramType::Int32,
         "candidate_consume_two",
         vec![
-            c_parameter("first", CType::Int32),
-            c_parameter("second", CType::Int32),
+            program_parameter("first", ProgramType::Int32),
+            program_parameter("second", ProgramType::Int32),
         ],
-        c_return(c_int32_literal(0)),
+        program_return(crate::kernel::program_expression::int32_literal(0)),
     )
     .with_resource_summary(
         vec![requirement("first"), requirement("second")],
         Vec::new(),
     );
-    let token = CValue::Int32(Bitvector32Term::Constant(5));
-    let caller = CState::new().with_resource_context(ResourceContext::new().unchecked_with_fact(
-        CResourceFact::own_token("can_complete".to_string(), vec![token.clone()]),
-    ));
-    let paths = execute_c_function_call_paths(
+    let token = crate::kernel::test_terms::int32_literal_value(5);
+    let caller =
+        ExecutionState::new().with_resource_context(ResourceContext::new().unchecked_with_fact(
+            ResourceFact::own_token("can_complete".to_string(), vec![token.clone()]),
+        ));
+    let paths = execute_program_function_call_paths(
         &caller,
         &function,
-        &[CExpression::Value(token.clone()), CExpression::Value(token)],
+        &[
+            ProgramExpression::value(token.clone()),
+            ProgramExpression::value(token),
+        ],
         &PureFactContext::new(),
-        CExecutionContext::execute_bodies(&environment(&function)),
+        ExecutionContext::verify_loops(&environment(&function)),
         &mut ExecutionBudget::new(),
     )
     .expect("a doubled token requirement should execute to a diagnostic");
     assert!(
         matches!(
             paths.as_slice(),
-            [CFunctionPath {
-                outcome: CFunctionOutcome::RuntimeError(CRuntimeError::MissingResource {
+            [FunctionPath {
+                outcome: FunctionOutcome::RuntimeError(RuntimeError::MissingResource {
                     resource
                 }),
                 ..
-            }] if resource.owned_quantity_term() == Some(&Bitvector32Term::Constant(2))
+            }] if resource.owned_quantity_term() == Some(&OldMachineTerm::constant(2))
         ),
         "the refusal names the whole demand: {paths:?}"
     );
@@ -1219,19 +1272,19 @@ fn candidate_repeated_token_requirement_reports_the_demanded_quantity() {
 fn candidate_inline_reader_uses_the_callers_checked_resources() {
     let pointer = pointer();
     let function = reader("candidate_inline_reader", false).with_inline_body();
-    let paths = execute_c_function_call_paths(
+    let paths = execute_program_function_call_paths(
         &caller(&pointer),
         &function,
-        &[CExpression::Value(CValue::pointer(pointer))],
+        &[ProgramExpression::value(ProgramValue::pointer(pointer))],
         &PureFactContext::new(),
-        CExecutionContext::execute_bodies(&environment(&function)),
+        ExecutionContext::verify_loops(&environment(&function)),
         &mut ExecutionBudget::new(),
     )
     .expect("candidate inline call should execute");
     assert!(matches!(
         paths.as_slice(),
-        [CFunctionPath {
-            outcome: CFunctionOutcome::Return { .. },
+        [FunctionPath {
+            outcome: FunctionOutcome::Return { .. },
             ..
         }]
     ));
@@ -1242,8 +1295,8 @@ fn candidate_unresolved_return_obligation_refuses_recovery() {
     let pointer = pointer();
     let function = reader("candidate_unresolved_return", false);
     let caller = caller(&pointer);
-    let arguments = vec![CValue::pointer(pointer.clone())];
-    let callee = bind_c_function_arguments(&caller, &function, &arguments)
+    let arguments = vec![ProgramValue::pointer(pointer.clone())];
+    let callee = bind_program_function_arguments(&caller, &function, &arguments)
         .expect("reader argument should bind");
     let transfer = prepare_function_resource_transfer(
         &caller,
@@ -1257,16 +1310,16 @@ fn candidate_unresolved_return_obligation_refuses_recovery() {
     .expect("candidate transfer should run")
     .expect("candidate transfer should be accepted");
     let callee = callee_state_with_resource_transfer(callee, &transfer);
-    let unresolved = ProofObligation::verification_condition(Proposition::ConditionIs(
-        ConditionTerm::Constant(false),
+    let unresolved = ProofObligation::verification_condition(Proposition::condition_is(
+        crate::kernel::StoredConditionTerm::constant(false),
         true,
     ))
     .with_context("callee postcondition");
     let (outcome, _, _) = function_outcome_from_body_with_resource_transfer(
         &caller,
         &function,
-        CStatementOutcome::Return {
-            value: int32(7),
+        StatementOutcome::Return {
+            value: int32(7).into(),
             state: Box::new(callee),
         },
         vec![unresolved.clone()],
@@ -1279,7 +1332,7 @@ fn candidate_unresolved_return_obligation_refuses_recovery() {
     .expect("candidate return transition should complete");
     assert!(matches!(
         outcome,
-        CFunctionOutcome::RuntimeError(CRuntimeError::PendingCallObligations(pending))
+        FunctionOutcome::RuntimeError(RuntimeError::PendingCallObligations(pending))
             if pending.as_ref() == [unresolved]
     ));
 }
@@ -1290,11 +1343,11 @@ fn candidate_rejects_malformed_ledger_participant_pairs() {
     let function = reader("candidate_pair_mismatch", false);
     let assumptions = PureFactContext::new();
     let mut budget = ExecutionBudget::new();
-    let caller_with_ledger = caller(&pointer).with_loan_ledger(Some(LoanLedger::new()));
-    let callee = bind_c_function_arguments(
+    let caller_with_ledger = caller(&pointer).with_borrow_ledger(Some(BorrowLedger::new()));
+    let callee = bind_program_function_arguments(
         &caller_with_ledger,
         &function,
-        &[CValue::pointer(pointer.clone())],
+        &[ProgramValue::pointer(pointer.clone())],
     )
     .expect("reader argument should bind");
     let error = prepare_function_resource_transfer(
@@ -1310,18 +1363,18 @@ fn candidate_rejects_malformed_ledger_participant_pairs() {
     .expect_err("ledger-only caller must be refused");
     assert!(matches!(
         error,
-        CRuntimeError::LoanRefusal(diagnostic)
-            if diagnostic.category() == crate::kernel::LoanRefusalCategory::Missing
-                && diagnostic.operation() == crate::kernel::LoanRefusalOperation::Plan
+        RuntimeError::BorrowRefusal(diagnostic)
+            if diagnostic.category() == crate::kernel::BorrowRefusalCategory::Missing
+                && diagnostic.operation() == crate::kernel::BorrowRefusalOperation::Plan
     ));
 
-    let ledger = LoanLedger::new();
+    let ledger = BorrowLedger::new();
     let participant = ledger.fresh_participant().expect("participant");
-    let caller_with_participant = caller(&pointer).with_loan_participant(Some(participant));
-    let callee = bind_c_function_arguments(
+    let caller_with_participant = caller(&pointer).with_borrow_participant(Some(participant));
+    let callee = bind_program_function_arguments(
         &caller_with_participant,
         &function,
-        &[CValue::pointer(pointer)],
+        &[ProgramValue::pointer(pointer)],
     )
     .expect("reader argument should bind");
     let error = prepare_function_resource_transfer(
@@ -1337,9 +1390,9 @@ fn candidate_rejects_malformed_ledger_participant_pairs() {
     .expect_err("participant-only caller must be refused");
     assert!(matches!(
         error,
-        CRuntimeError::LoanRefusal(diagnostic)
-            if diagnostic.category() == crate::kernel::LoanRefusalCategory::Missing
-                && diagnostic.operation() == crate::kernel::LoanRefusalOperation::Plan
+        RuntimeError::BorrowRefusal(diagnostic)
+            if diagnostic.category() == crate::kernel::BorrowRefusalCategory::Missing
+                && diagnostic.operation() == crate::kernel::BorrowRefusalOperation::Plan
     ));
 }
 
@@ -1348,8 +1401,8 @@ fn candidate_rejects_wrong_callee_participant_on_recovery() {
     let pointer = pointer();
     let function = reader("candidate_wrong_participant", false);
     let caller = caller(&pointer);
-    let arguments = vec![CValue::pointer(pointer.clone())];
-    let callee = bind_c_function_arguments(&caller, &function, &arguments)
+    let arguments = vec![ProgramValue::pointer(pointer.clone())];
+    let callee = bind_program_function_arguments(&caller, &function, &arguments)
         .expect("reader argument should bind");
     let transfer = prepare_function_resource_transfer(
         &caller,
@@ -1365,16 +1418,17 @@ fn candidate_rejects_wrong_callee_participant_on_recovery() {
     let plan = transfer
         .stable_view_plan
         .as_ref()
-        .expect("candidate transfer records a loan plan");
+        .expect("candidate transfer records a borrow plan");
     let wrong_participant = plan.caller_participant();
     let callee = callee_state_with_resource_transfer(callee, &transfer)
-        .with_loan_participant(Some(wrong_participant));
-    let missing_ledger = callee.clone().with_loan_ledger(None);
+        .with_borrow_participant(Some(wrong_participant));
+    let missing_ledger = callee.clone().with_borrow_ledger(None);
     let error = recover_candidate_stable_view_resources(
         &caller,
         &missing_ledger,
         &transfer,
         transfer.caller_resources_after_requirements.clone(),
+        EscrowRecoveryBoundary::default(),
         &PureFactContext::new(),
         &PureFactContext::new(),
         &[],
@@ -1382,15 +1436,16 @@ fn candidate_rejects_wrong_callee_participant_on_recovery() {
     .expect_err("recovery without a ledger must be refused");
     assert!(matches!(
         error,
-        CRuntimeError::LoanRefusal(diagnostic)
-            if diagnostic.category() == crate::kernel::LoanRefusalCategory::Missing
-                && diagnostic.operation() == crate::kernel::LoanRefusalOperation::Recovery
+        RuntimeError::BorrowRefusal(diagnostic)
+            if diagnostic.category() == crate::kernel::BorrowRefusalCategory::Missing
+                && diagnostic.operation() == crate::kernel::BorrowRefusalOperation::Recovery
     ));
     let error = recover_candidate_stable_view_resources(
         &caller,
         &callee,
         &transfer,
         transfer.caller_resources_after_requirements.clone(),
+        EscrowRecoveryBoundary::default(),
         &PureFactContext::new(),
         &PureFactContext::new(),
         &[],
@@ -1398,9 +1453,9 @@ fn candidate_rejects_wrong_callee_participant_on_recovery() {
     .expect_err("recovery must refuse the wrong callee participant");
     assert!(matches!(
         error,
-        CRuntimeError::LoanRefusal(diagnostic)
-            if diagnostic.category() == crate::kernel::LoanRefusalCategory::WrongHolder
-                && diagnostic.operation() == crate::kernel::LoanRefusalOperation::Recovery
+        RuntimeError::BorrowRefusal(diagnostic)
+            if diagnostic.category() == crate::kernel::BorrowRefusalCategory::WrongHolder
+                && diagnostic.operation() == crate::kernel::BorrowRefusalOperation::Recovery
     ));
 }
 
@@ -1409,8 +1464,12 @@ fn candidate_joint_planner_reuses_one_escrow_for_two_aliases() {
     let pointer = pointer();
     let function = reader("candidate_aliases", true);
     let caller = caller(&pointer);
-    let callee = bind_c_function_arguments(&caller, &function, &[CValue::pointer(pointer.clone())])
-        .expect("reader argument should bind");
+    let callee = bind_program_function_arguments(
+        &caller,
+        &function,
+        &[ProgramValue::pointer(pointer.clone())],
+    )
+    .expect("reader argument should bind");
     let transfer = prepare_function_resource_transfer(
         &caller,
         &callee,
@@ -1425,11 +1484,11 @@ fn candidate_joint_planner_reuses_one_escrow_for_two_aliases() {
     let plan = transfer
         .stable_view_plan
         .as_ref()
-        .expect("candidate transfer records a loan plan");
+        .expect("candidate transfer records a borrow plan");
     assert_eq!(plan.stable_views().len(), 2);
     assert_eq!(
-        plan.stable_views()[0].loan,
-        plan.stable_views()[1].loan,
+        plan.stable_views()[0].borrow,
+        plan.stable_views()[1].borrow,
         "aliases share one escrow"
     );
 }
@@ -1439,9 +1498,12 @@ fn candidate_nested_reader_reborrows_and_restores_outer_view_binding() {
     let pointer = pointer();
     let function = reader("candidate_nested_reader", false);
     let caller = caller(&pointer);
-    let outer_template =
-        bind_c_function_arguments(&caller, &function, &[CValue::pointer(pointer.clone())])
-            .expect("outer reader arguments should bind");
+    let outer_template = bind_program_function_arguments(
+        &caller,
+        &function,
+        &[ProgramValue::pointer(pointer.clone())],
+    )
+    .expect("outer reader arguments should bind");
     let outer_transfer = prepare_function_resource_transfer(
         &caller,
         &outer_template,
@@ -1454,10 +1516,10 @@ fn candidate_nested_reader_reborrows_and_restores_outer_view_binding() {
     .expect("outer transfer should run")
     .expect("outer transfer should be accepted");
     let outer_callee = callee_state_with_resource_transfer(outer_template, &outer_transfer);
-    let inner_template = bind_c_function_arguments(
+    let inner_template = bind_program_function_arguments(
         &outer_callee,
         &function,
-        &[CValue::pointer(pointer.clone())],
+        &[ProgramValue::pointer(pointer.clone())],
     )
     .expect("inner reader arguments should bind");
     let inner_transfer = prepare_function_resource_transfer(
@@ -1474,15 +1536,15 @@ fn candidate_nested_reader_reborrows_and_restores_outer_view_binding() {
     let inner_plan = inner_transfer
         .stable_view_plan
         .as_ref()
-        .expect("nested transfer should use the loan plan");
+        .expect("nested transfer should use the borrow plan");
     let outer_plan = outer_transfer
         .stable_view_plan
         .as_ref()
-        .expect("outer transfer should use the loan plan");
+        .expect("outer transfer should use the borrow plan");
     assert_ne!(
-        inner_plan.stable_views()[0].loan,
-        outer_plan.stable_views()[0].loan,
-        "nested reader gets a child loan"
+        inner_plan.stable_views()[0].borrow,
+        outer_plan.stable_views()[0].borrow,
+        "nested reader gets a child borrow"
     );
     let inner_callee = callee_state_with_resource_transfer(inner_template, &inner_transfer);
     let (resources, ledger, participant, bindings, _) = recover_candidate_stable_view_resources(
@@ -1490,70 +1552,18 @@ fn candidate_nested_reader_reborrows_and_restores_outer_view_binding() {
         &inner_callee,
         &inner_transfer,
         inner_transfer.caller_resources_after_requirements.clone(),
+        EscrowRecoveryBoundary::default(),
         &PureFactContext::new(),
         &PureFactContext::new(),
         &[],
     )
     .expect("nested reader recovery should run");
-    assert_eq!(ledger, outer_callee.loan_ledger().cloned());
-    assert_eq!(participant, outer_callee.loan_participant());
-    assert_eq!(bindings, outer_callee.loan_view_bindings().clone());
+    assert_eq!(ledger, outer_callee.borrow_ledger().cloned());
+    assert_eq!(participant, outer_callee.borrow_participant());
+    assert_eq!(bindings, outer_callee.borrow_bindings().clone());
     assert!(resources.satisfies_fact(
-        &CResourceFact::view_memory(CMemoryRange::new(
-            pointer,
-            Bitvector32Term::Constant(0),
-            Bitvector32Term::Constant(1),
-        )),
-        &PureFactContext::new(),
-    ));
-}
-
-#[test]
-fn candidate_nested_reader_body_call_reborrows_and_recovers_owner() {
-    let pointer = pointer();
-    let inner = reader("candidate_nested_body_inner", false);
-    let segment = CMemorySegment::new(c_variable("p"), c_int32_literal(0), c_int32_literal(1));
-    let outer = c_function(
-        CType::Int32,
-        "candidate_nested_body_outer",
-        vec![c_parameter("p", CType::Int32Pointer)],
-        c_seq(
-            c_call_assign("result", inner.name(), vec![c_variable("p")]),
-            c_return(c_variable("result")),
-        ),
-    )
-    .with_resource_summary(vec![CResourceSpec::viewed_memory(segment)], Vec::new());
-    let environment = CExecutionEnvironment::new()
-        .with_function(inner.clone())
-        .with_verified_function_rule(CVerifiedFunctionRule {
-            pointer_result: None,
-            function: inner,
-            loop_semantics: CLoopSemantics::Verify,
-            checked_callees: None,
-            applied_tactics: Default::default(),
-        });
-
-    let paths = execute_c_function_paths(
-        &caller(&pointer),
-        &outer,
-        &[CExpression::Value(CValue::pointer(pointer.clone()))],
-        &PureFactContext::new(),
-        CExecutionContext::execute_bodies(&environment),
-        &mut ExecutionBudget::new(),
-    )
-    .expect("nested candidate reader should execute through the real body call");
-    let CFunctionOutcome::Return { value, state } = &paths[0].outcome else {
-        panic!(
-            "nested candidate reader should return: {:?}",
-            paths[0].outcome
-        );
-    };
-    assert_eq!(value, &int32(7));
-    assert!(state.resources().satisfies_fact(
-        &CResourceFact::own_memory(CMemoryRange::new(
-            pointer,
-            Bitvector32Term::Constant(0),
-            Bitvector32Term::Constant(1),
+        &ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
+            pointer, 0, 1
         )),
         &PureFactContext::new(),
     ));
@@ -1564,10 +1574,10 @@ fn candidate_nested_call_preserves_outer_view_for_wider_output() {
     let pointer = pointer();
     let outer_function = reader_for_input("candidate_outer_view", 2);
     let caller = caller_with_owned_end(&pointer, 2, 8);
-    let outer_template = bind_c_function_arguments(
+    let outer_template = bind_program_function_arguments(
         &caller,
         &outer_function,
-        &[CValue::pointer(pointer.clone())],
+        &[ProgramValue::pointer(pointer.clone())],
     )
     .expect("outer arguments should bind");
     let outer_transfer = prepare_function_resource_transfer(
@@ -1584,10 +1594,10 @@ fn candidate_nested_call_preserves_outer_view_for_wider_output() {
     let outer_callee = callee_state_with_resource_transfer(outer_template, &outer_transfer);
 
     let inner_function = reader_with_output("candidate_outer_output", 0, 2);
-    let inner_template = bind_c_function_arguments(
+    let inner_template = bind_program_function_arguments(
         &outer_callee,
         &inner_function,
-        &[CValue::pointer(pointer.clone())],
+        &[ProgramValue::pointer(pointer.clone())],
     )
     .expect("inner arguments should bind");
     let inner_transfer = prepare_function_resource_transfer(
@@ -1601,45 +1611,44 @@ fn candidate_nested_call_preserves_outer_view_for_wider_output() {
     )
     .expect("inner transfer should run")
     .expect("inner transfer should be accepted");
-    let output = CResourceFact::view_memory(CMemoryRange::new(
-        pointer,
-        Bitvector32Term::Constant(0),
-        Bitvector32Term::Constant(2),
+    let output = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
+        pointer, 0, 2,
     ));
-    let (resources, ledger, participant, bindings, _loan_evidence) =
+    let (resources, ledger, participant, bindings, _borrow_evidence) =
         recover_candidate_stable_view_resources(
             &outer_callee,
             &callee_state_with_resource_transfer(inner_template, &inner_transfer),
             &inner_transfer,
             ResourceContext::new().unchecked_with_fact(output.clone()),
+            EscrowRecoveryBoundary::default(),
             &PureFactContext::new(),
             &PureFactContext::new(),
             &[],
         )
         .expect("outer view should authorize the wider returned view");
     assert!(resources.satisfies_fact(&output, &PureFactContext::new()));
-    assert_eq!(ledger, outer_callee.loan_ledger().cloned());
-    assert_eq!(participant, outer_callee.loan_participant());
-    assert_eq!(bindings, outer_callee.loan_view_bindings().clone());
+    assert_eq!(ledger, outer_callee.borrow_ledger().cloned());
+    assert_eq!(participant, outer_callee.borrow_participant());
+    assert_eq!(bindings, outer_callee.borrow_bindings().clone());
 }
 
 fn assert_unbacked_output_rejected(output_start: u32, output_end: u32, name: &str) {
     let pointer = pointer();
     let function = reader_with_output(name, output_start, output_end);
-    let paths = execute_c_function_call_paths(
+    let paths = execute_program_function_call_paths(
         &caller_with_owned_end(&pointer, 3, 12),
         &function,
-        &[CExpression::Value(CValue::pointer(pointer))],
+        &[ProgramExpression::value(ProgramValue::pointer(pointer))],
         &PureFactContext::new(),
-        CExecutionContext::apply_verified_rules(&environment(&function)),
+        ExecutionContext::apply_verified_rules(&environment(&function)),
         &mut ExecutionBudget::new(),
     )
     .expect("candidate output call should execute to a diagnostic path");
     assert!(
         matches!(
             paths.as_slice(),
-            [CFunctionPath {
-                outcome: CFunctionOutcome::RuntimeError(CRuntimeError::UnbackedReturnedView { .. }),
+            [FunctionPath {
+                outcome: FunctionOutcome::RuntimeError(RuntimeError::UnbackedReturnedView { .. }),
                 ..
             }]
         ),
@@ -1662,14 +1671,17 @@ fn candidate_rejects_wider_output_without_outer_binding() {
 /// that exact owned occurrence or as a bare equal fact.
 fn recover_with_extra_returned_view(
     projected_from_owner: bool,
-) -> Result<ResourceContext, CRuntimeError> {
+) -> Result<ResourceContext, RuntimeError> {
     let pointer = pointer();
     let function = reader("candidate_returned_projection", false);
     let caller = caller_with_owned_end(&pointer, 3, 12);
-    let callee_template =
-        bind_c_function_arguments(&caller, &function, &[CValue::pointer(pointer.clone())])
-            .expect("reader argument should bind");
-    let transfer = prepare_function_resource_transfer(
+    let callee_template = bind_program_function_arguments(
+        &caller,
+        &function,
+        &[ProgramValue::pointer(pointer.clone())],
+    )
+    .expect("reader argument should bind");
+    let mut transfer = prepare_function_resource_transfer(
         &caller,
         &callee_template,
         &function,
@@ -1680,16 +1692,16 @@ fn recover_with_extra_returned_view(
     )
     .expect("candidate transfer should run")
     .expect("candidate transfer should be accepted");
-    let owner = CResourceFact::own_memory(CMemoryRange::new(
+    let owner = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
         pointer.clone(),
-        Bitvector32Term::Constant(1),
-        Bitvector32Term::Constant(3),
+        1,
+        3,
     ));
-    let returned = CResourceFact::view_memory(CMemoryRange::new(
-        pointer,
-        Bitvector32Term::Constant(1),
-        Bitvector32Term::Constant(3),
+    let returned = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
+        pointer, 1, 3,
     ));
+    // Mirror the output delta recorded by evaluate_contract_return_resources.
+    transfer.candidate_output_views.push(returned.clone());
     let base = ResourceContext::new().unchecked_with_fact(owner.clone());
     let (support_occurrence, _) = base
         .unique_owned_occurrence_for_fact(&owner)
@@ -1709,6 +1721,7 @@ fn recover_with_extra_returned_view(
         &callee_state_with_resource_transfer(callee_template, &transfer),
         &transfer,
         return_resources,
+        EscrowRecoveryBoundary::default(),
         &PureFactContext::new(),
         &PureFactContext::new(),
         &[],
@@ -1719,11 +1732,11 @@ fn recover_with_extra_returned_view(
 #[test]
 fn candidate_accepts_a_returned_view_projected_from_a_returned_owner() {
     let resources = recover_with_extra_returned_view(true)
-        .expect("a checked projection of the returned owner has provenance");
-    let projected = CResourceFact::view_memory(CMemoryRange::new(
+        .expect("a checked projection of the returned owner has a lending source");
+    let projected = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
         pointer(),
-        Bitvector32Term::Constant(1),
-        Bitvector32Term::Constant(3),
+        1,
+        3,
     ));
     assert!(resources.satisfies_fact(&projected, &PureFactContext::new()));
 }
@@ -1731,9 +1744,9 @@ fn candidate_accepts_a_returned_view_projected_from_a_returned_owner() {
 #[test]
 fn candidate_rejects_a_returned_view_that_only_an_equal_owner_satisfies() {
     let error = recover_with_extra_returned_view(false)
-        .expect_err("fact equality against an owner is not provenance");
+        .expect_err("fact equality against an owner is not a lending source");
     assert!(
-        matches!(&error, CRuntimeError::UnbackedReturnedView { .. }),
+        matches!(&error, RuntimeError::UnbackedReturnedView { .. }),
         "unexpected refusal: {error}"
     );
 }
@@ -1743,30 +1756,30 @@ fn candidate_rejects_a_returned_view_that_only_an_equal_owner_satisfies() {
 /// contract input view no borrowed root and `intrinsic_read_views`
 /// supplies such a requirement with no ledger transition, both by this
 /// block test, so a call that merely carries one across its boundary has
-/// provenance for it. Everything else about the two calls below is the
+/// a lending source for it. Everything else about the two calls below is the
 /// same; only the carried block's mutability differs.
 fn recover_with_a_carried_view_of_another_block(
     read_only: bool,
-) -> Result<ResourceContext, CRuntimeError> {
+) -> Result<ResourceContext, RuntimeError> {
     let pointer = pointer();
-    let other = Pointer {
-        block: PointerBlock::Concrete("global:candidate_table#file-static:t.c".to_string()),
-        offset: PointerOffsetTerm::Constant(0),
-    };
+    let other = Address::new(
+        AddressBase::Concrete("global:candidate_table#file-static:t.c".to_string()),
+        AddressOffset::constant(0),
+    );
     let function = reader("candidate_carried_view", false);
     let owned_caller = caller_with_owned_end(&pointer, 3, 12);
     let caller =
         owned_caller
             .clone()
             .with_memory(owned_caller.memory().clone().with_block_or_read_only(
-                other.block.clone(),
+                other.base.clone(),
                 8,
                 read_only,
             ));
     let callee_template =
-        bind_c_function_arguments(&caller, &function, &[CValue::pointer(pointer)])
+        bind_program_function_arguments(&caller, &function, &[ProgramValue::pointer(pointer)])
             .expect("reader argument should bind");
-    let transfer = prepare_function_resource_transfer(
+    let mut transfer = prepare_function_resource_transfer(
         &caller,
         &callee_template,
         &function,
@@ -1777,11 +1790,10 @@ fn recover_with_a_carried_view_of_another_block(
     )
     .expect("candidate transfer should run")
     .expect("candidate transfer should be accepted");
-    let carried = CResourceFact::view_memory(CMemoryRange::new(
-        other,
-        Bitvector32Term::Constant(0),
-        Bitvector32Term::Constant(2),
-    ));
+    let carried =
+        ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(other, 0, 2));
+    // Mirror the output delta recorded by evaluate_contract_return_resources.
+    transfer.candidate_output_views.push(carried.clone());
     let return_resources = transfer
         .caller_resources_after_requirements
         .clone()
@@ -1791,6 +1803,7 @@ fn recover_with_a_carried_view_of_another_block(
         &callee_state_with_resource_transfer(callee_template, &transfer),
         &transfer,
         return_resources,
+        EscrowRecoveryBoundary::default(),
         &PureFactContext::new(),
         &PureFactContext::new(),
         &[],
@@ -1802,13 +1815,13 @@ fn recover_with_a_carried_view_of_another_block(
 fn candidate_accepts_a_carried_view_of_read_only_storage() {
     let resources = recover_with_a_carried_view_of_another_block(true)
         .expect("a view of read-only storage is intrinsic read authority");
-    let carried = CResourceFact::view_memory(CMemoryRange::new(
-        Pointer {
-            block: PointerBlock::Concrete("global:candidate_table#file-static:t.c".to_string()),
-            offset: PointerOffsetTerm::Constant(0),
-        },
-        Bitvector32Term::Constant(0),
-        Bitvector32Term::Constant(2),
+    let carried = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
+        Address::new(
+            AddressBase::Concrete("global:candidate_table#file-static:t.c".to_string()),
+            AddressOffset::constant(0),
+        ),
+        0,
+        2,
     ));
     assert!(resources.satisfies_fact(&carried, &PureFactContext::new()));
 }
@@ -1816,43 +1829,43 @@ fn candidate_accepts_a_carried_view_of_read_only_storage() {
 #[test]
 fn candidate_rejects_a_carried_view_of_mutable_storage() {
     let error = recover_with_a_carried_view_of_another_block(false)
-        .expect_err("a view of mutable storage the caller never lent has no provenance");
+        .expect_err("a view of mutable storage the caller never lent has no lending source");
     // The refusal carries the carried view itself, so the surface can
     // name it rather than print a kernel dump of it.
-    let carried = CResourceFact::view_memory(CMemoryRange::new(
-        Pointer {
-            block: PointerBlock::Concrete("global:candidate_table#file-static:t.c".to_string()),
-            offset: PointerOffsetTerm::Constant(0),
-        },
-        Bitvector32Term::Constant(0),
-        Bitvector32Term::Constant(2),
+    let carried = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
+        Address::new(
+            AddressBase::Concrete("global:candidate_table#file-static:t.c".to_string()),
+            AddressOffset::constant(0),
+        ),
+        0,
+        2,
     ));
     assert!(
-        matches!(&error, CRuntimeError::UnbackedReturnedView { view } if **view == carried),
+        matches!(&error, RuntimeError::UnbackedReturnedView { view } if **view == carried),
         "unexpected refusal: {error}"
     );
 }
 
 fn symbolic_bounded_range(
-    start: Bitvector32Term,
-    end: Bitvector32Term,
+    start: OldMachineTerm,
+    end: OldMachineTerm,
     element_width: u32,
-) -> CMemoryRange {
-    CMemoryRange::new_with_element_width(
-        Pointer {
-            block: PointerBlock::Concrete("candidate:separation".to_string()),
-            offset: PointerOffsetTerm::Constant(0),
-        },
+) -> MemoryRange {
+    MemoryRange::new_with_element_width(
+        Address::new(
+            AddressBase::Concrete("candidate:separation".to_string()),
+            AddressOffset::constant(0),
+        ),
         start,
         end,
         element_width,
     )
 }
 
-fn constant_bounded_range(start: i32, end: i32, element_width: u32) -> CMemoryRange {
+fn constant_bounded_range(start: i32, end: i32, element_width: u32) -> MemoryRange {
     symbolic_bounded_range(
-        Bitvector32Term::Constant(start as u32),
-        Bitvector32Term::Constant(end as u32),
+        OldMachineTerm::constant(start as u32),
+        OldMachineTerm::constant(end as u32),
         element_width,
     )
 }
@@ -1921,9 +1934,9 @@ fn candidate_keeps_separate_ranges_below_a_base_separate() {
 /// concrete, so the bounds comparison alone reports unproved separation.
 #[test]
 fn candidate_proves_adjacent_symbolic_ranges_separate() {
-    let count = Bitvector32Term::Variable(Variable(910));
-    let boundary = Bitvector32Term::add(count.clone(), Bitvector32Term::Constant(u32::MAX));
-    let viewed = symbolic_bounded_range(Bitvector32Term::Constant(0), boundary.clone(), 4);
+    let count = OldMachineTerm::var(Variable(910));
+    let boundary = OldMachineTerm::add(count.clone(), OldMachineTerm::constant(u32::MAX));
+    let viewed = symbolic_bounded_range(OldMachineTerm::constant(0), boundary.clone(), 4);
     let mutable = symbolic_bounded_range(boundary, count, 4);
     assert_eq!(
         candidate_memory_ranges_relation_by_bounds(&mutable, &viewed, &PureFactContext::new()),
@@ -1941,29 +1954,22 @@ fn candidate_proves_adjacent_symbolic_ranges_separate() {
 #[test]
 fn candidate_leaves_unrelated_symbolic_ranges_unproved() {
     let left = symbolic_bounded_range(
-        Bitvector32Term::Variable(Variable(911)),
-        Bitvector32Term::Variable(Variable(912)),
+        OldMachineTerm::var(Variable(911)),
+        OldMachineTerm::var(Variable(912)),
         4,
     );
     let right = symbolic_bounded_range(
-        Bitvector32Term::Variable(Variable(913)),
-        Bitvector32Term::Variable(Variable(914)),
+        OldMachineTerm::var(Variable(913)),
+        OldMachineTerm::var(Variable(914)),
         4,
     );
     assert_eq!(
         candidate_memory_ranges_relation(&left, &right, &PureFactContext::new()),
         CandidateMemoryRangeRelation::SeparationUnproved
     );
-    let overlapping = symbolic_bounded_range(
-        Bitvector32Term::Constant(0),
-        Bitvector32Term::Constant(4),
-        4,
-    );
-    let inner = symbolic_bounded_range(
-        Bitvector32Term::Constant(1),
-        Bitvector32Term::Constant(2),
-        4,
-    );
+    let overlapping =
+        symbolic_bounded_range(OldMachineTerm::constant(0), OldMachineTerm::constant(4), 4);
+    let inner = symbolic_bounded_range(OldMachineTerm::constant(1), OldMachineTerm::constant(2), 4);
     assert_eq!(
         candidate_memory_ranges_relation(&overlapping, &inner, &PureFactContext::new()),
         CandidateMemoryRangeRelation::Overlap
@@ -1974,15 +1980,15 @@ fn assert_mutable_view_effect_result(
     mutable_start: u32,
     mutable_end: u32,
     name: &str,
-) -> Vec<CFunctionPath> {
+) -> Vec<FunctionPath> {
     let pointer = pointer();
     let function = reader_with_mutable_range(name, mutable_start, mutable_end);
-    execute_c_function_call_paths(
+    execute_program_function_call_paths(
         &caller_with_owned_end(&pointer, 2, 8),
         &function,
-        &[CExpression::Value(CValue::pointer(pointer))],
+        &[ProgramExpression::value(ProgramValue::pointer(pointer))],
         &PureFactContext::new(),
-        CExecutionContext::apply_verified_rules(&environment(&function)),
+        ExecutionContext::apply_verified_rules(&environment(&function)),
         &mut ExecutionBudget::new(),
     )
     .expect("candidate mutable call should execute")
@@ -1993,13 +1999,103 @@ fn candidate_rejects_mutable_effect_overlapping_view() {
     let paths = assert_mutable_view_effect_result(0, 1, "candidate_overlap_effect");
     assert!(matches!(
         paths.as_slice(),
-        [CFunctionPath {
-            outcome: CFunctionOutcome::RuntimeError(CRuntimeError::LoanRefusal(diagnostic)),
+        [FunctionPath {
+            outcome: FunctionOutcome::RuntimeError(RuntimeError::BorrowRefusal(diagnostic)),
             ..
-        }] if diagnostic.category() == crate::kernel::LoanRefusalCategory::ProvenOverlap
-            && diagnostic.overlap() == crate::kernel::LoanOverlapStatus::ProvenOverlap
+        }] if diagnostic.category() == crate::kernel::BorrowRefusalCategory::ProvenOverlap
+            && diagnostic.overlap() == crate::kernel::BorrowOverlapStatus::ProvenOverlap
             && diagnostic.subject().memory_range().is_some()
     ));
+}
+
+#[test]
+fn verified_call_checks_its_writes_against_preexisting_borrows() {
+    let target = pointer();
+    let parameter = crate::kernel::program_expression::variable("p");
+    let segment = MemorySegment::new(
+        parameter.clone(),
+        crate::kernel::program_expression::int32_literal(0),
+        crate::kernel::program_expression::int32_literal(1),
+    );
+    let function = program_function(
+        ProgramType::Void,
+        "summary_write",
+        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        program_store(
+            parameter,
+            crate::kernel::program_expression::int32_literal(9),
+        ),
+    )
+    .with_resource_summary(
+        vec![ResourceSpec::owned_memory(segment.clone())],
+        Vec::new(),
+    )
+    .with_contract(Vec::new(), Vec::new(), vec![segment], Vec::new(), true);
+    let environment = environment(&function);
+    for overlap in [false, true] {
+        let protected = if overlap {
+            target.clone()
+        } else {
+            SymbolicMemory::local_pointer("other")
+        };
+        let range = crate::kernel::test_terms::int32_literal_range(protected, 0, 1);
+        let opening_ledger = BorrowLedger::new();
+        let lender = opening_ledger.fresh_participant().unwrap();
+        let reader = opening_ledger.fresh_participant().unwrap();
+        let ledger = lend_summary_test_range(&opening_ledger, lender, reader, range);
+        let state = caller(&target)
+            .with_borrow_ledger(Some(ledger.clone()))
+            .with_borrow_participant(Some(lender));
+        let paths = execute_program_function_call_paths(
+            &state,
+            &function,
+            &[crate::kernel::program_expression::pointer_value(
+                target.clone(),
+            )],
+            &PureFactContext::new(),
+            ExecutionContext::apply_verified_rules(&environment),
+            &mut ExecutionBudget::new(),
+        )
+        .unwrap();
+        let [
+            FunctionPath {
+                outcome: FunctionOutcome::Return { state, .. },
+                obligations,
+                ..
+            },
+        ] = paths.as_slice()
+        else {
+            panic!("expected a conditional summary return");
+        };
+        assert_eq!(state.borrow_ledger(), Some(&ledger));
+        let [obligation] = obligations.as_slice() else {
+            panic!("expected one write separation requirement");
+        };
+        assert!(obligation.call_requirement_site().is_some());
+        let Proposition::ResourceSeparate { left, right } = obligation.proposition() else {
+            panic!("expected write separation");
+        };
+        assert_eq!(
+            PureFactContext::new().proves_resource_separate(left, right),
+            !overlap
+        );
+    }
+}
+
+fn lend_summary_test_range(
+    ledger: &BorrowLedger,
+    lender: super::super::borrows::BorrowParticipantId,
+    reader: super::super::borrows::BorrowParticipantId,
+    range: MemoryRange,
+) -> BorrowLedger {
+    let owner = ResourceFact::own_memory(range);
+    let support = ResourceContext::new()
+        .unchecked_with_fact(owner.clone())
+        .unique_owned_occurrence_for_fact(&owner)
+        .unwrap()
+        .0;
+    let opening = ledger.lend(lender, reader, support, owner).unwrap();
+    ledger.apply(&opening.transition).unwrap()
 }
 
 /// A mutable effect on the same symbolic base as the lent view, at the
@@ -2008,27 +2104,27 @@ fn candidate_rejects_mutable_effect_overlapping_view() {
 /// concrete index and compared by offset arithmetic.
 #[test]
 fn candidate_rejects_symbolic_same_base_overlapping_effect() {
-    let pointer = Pointer {
-        block: PointerBlock::Concrete("local:candidate_view:data".to_string()),
-        offset: PointerOffsetTerm::Variable(Variable(700)),
-    };
+    let pointer = Address::new(
+        AddressBase::Concrete("local:candidate_view:data".to_string()),
+        AddressOffset::variable(Variable(700)),
+    );
     let function = reader_with_mutable_range("candidate_symbolic_overlap_effect", 0, 1);
-    let paths = execute_c_function_call_paths(
+    let paths = execute_program_function_call_paths(
         &caller_with_owned_end(&pointer, 2, 8),
         &function,
-        &[CExpression::Value(CValue::pointer(pointer))],
+        &[ProgramExpression::value(ProgramValue::pointer(pointer))],
         &PureFactContext::new(),
-        CExecutionContext::apply_verified_rules(&environment(&function)),
+        ExecutionContext::apply_verified_rules(&environment(&function)),
         &mut ExecutionBudget::new(),
     )
     .expect("candidate symbolic overlap should execute to a diagnostic path");
     assert!(matches!(
         paths.as_slice(),
-        [CFunctionPath {
-            outcome: CFunctionOutcome::RuntimeError(CRuntimeError::LoanRefusal(diagnostic)),
+        [FunctionPath {
+            outcome: FunctionOutcome::RuntimeError(RuntimeError::BorrowRefusal(diagnostic)),
             ..
-        }] if diagnostic.category() == crate::kernel::LoanRefusalCategory::ProvenOverlap
-            && diagnostic.overlap() == crate::kernel::LoanOverlapStatus::ProvenOverlap
+        }] if diagnostic.category() == crate::kernel::BorrowRefusalCategory::ProvenOverlap
+            && diagnostic.overlap() == crate::kernel::BorrowOverlapStatus::ProvenOverlap
     ));
 }
 
@@ -2037,77 +2133,95 @@ fn candidate_rejects_symbolic_same_base_overlapping_effect() {
 /// the call is refused as unproved rather than assumed disjoint.
 #[test]
 fn candidate_rejects_unproved_mutable_effect_separation() {
-    let viewed = Pointer {
-        block: PointerBlock::Concrete("local:candidate_view:data".to_string()),
-        offset: PointerOffsetTerm::Variable(Variable(700)),
-    };
-    let mutated = Pointer {
-        block: PointerBlock::Concrete("local:candidate_view:data".to_string()),
-        offset: PointerOffsetTerm::Variable(Variable(701)),
-    };
-    let input = CMemorySegment::new(c_variable("p"), c_int32_literal(0), c_int32_literal(1));
-    let function = c_function(
-        CType::Int32,
+    let viewed = Address::new(
+        AddressBase::Concrete("local:candidate_view:data".to_string()),
+        AddressOffset::variable(Variable(700)),
+    );
+    let mutated = Address::new(
+        AddressBase::Concrete("local:candidate_view:data".to_string()),
+        AddressOffset::variable(Variable(701)),
+    );
+    let input = MemorySegment::new(
+        crate::kernel::program_expression::variable("p"),
+        crate::kernel::program_expression::int32_literal(0),
+        crate::kernel::program_expression::int32_literal(1),
+    );
+    let function = program_function(
+        ProgramType::Int32,
         "candidate_unknown_effect",
         vec![
-            c_parameter("p", CType::Int32Pointer),
-            c_parameter("q", CType::Int32Pointer),
+            program_parameter("p", ProgramType::Int32Pointer),
+            program_parameter("q", ProgramType::Int32Pointer),
         ],
-        c_return(c_load(c_variable("p"))),
+        program_return(crate::kernel::program_expression::load(
+            crate::kernel::program_expression::variable("p"),
+        )),
     )
-    .with_resource_summary(vec![CResourceSpec::viewed_memory(input)], Vec::new())
+    .with_resource_summary(vec![ResourceSpec::viewed_memory(input)], Vec::new())
     .with_contract(
         Vec::new(),
         Vec::new(),
-        vec![CMemorySegment::new(
-            c_variable("q"),
-            c_int32_literal(0),
-            c_int32_literal(1),
+        vec![MemorySegment::new(
+            crate::kernel::program_expression::variable("q"),
+            crate::kernel::program_expression::int32_literal(0),
+            crate::kernel::program_expression::int32_literal(1),
         )],
         Vec::new(),
         true,
     );
-    let paths = execute_c_function_call_paths(
+    let paths = execute_program_function_call_paths(
         &caller_with_owned_end(&viewed, 2, 8),
         &function,
         &[
-            CExpression::Value(CValue::pointer(viewed)),
-            CExpression::Value(CValue::pointer(mutated)),
+            ProgramExpression::value(ProgramValue::pointer(viewed)),
+            ProgramExpression::value(ProgramValue::pointer(mutated)),
         ],
         &PureFactContext::new(),
-        CExecutionContext::apply_verified_rules(&environment(&function)),
+        ExecutionContext::apply_verified_rules(&environment(&function)),
         &mut ExecutionBudget::new(),
     )
     .expect("candidate unknown separation should execute to a diagnostic path");
     assert!(matches!(
         paths.as_slice(),
-        [CFunctionPath {
-            outcome: CFunctionOutcome::RuntimeError(CRuntimeError::LoanRefusal(diagnostic)),
+        [FunctionPath {
+            outcome: FunctionOutcome::RuntimeError(RuntimeError::BorrowRefusal(diagnostic)),
             ..
-        }] if diagnostic.category() == crate::kernel::LoanRefusalCategory::SeparationUnproved
-            && diagnostic.overlap() == crate::kernel::LoanOverlapStatus::SeparationUnproved
+        }] if diagnostic.category() == crate::kernel::BorrowRefusalCategory::SeparationUnproved
+            && diagnostic.overlap() == crate::kernel::BorrowOverlapStatus::SeparationUnproved
     ));
 }
 
 /// A contract that views one parameter and owns another, with the whole
 /// write footprint derived from that ownership. Each requirement is
 /// served by a different owned occurrence of the caller's partition.
-fn viewer_and_writer(name: &str) -> CFunction {
-    let viewed = CMemorySegment::new(c_variable("p"), c_int32_literal(0), c_int32_literal(1));
-    let owned = CMemorySegment::new(c_variable("q"), c_int32_literal(0), c_int32_literal(1));
-    c_function(
-        CType::Int32,
+fn viewer_and_writer(name: &str) -> ProgramFunction {
+    let viewed = MemorySegment::new(
+        crate::kernel::program_expression::variable("p"),
+        crate::kernel::program_expression::int32_literal(0),
+        crate::kernel::program_expression::int32_literal(1),
+    );
+    // The writer reads only `p`, so `q` may arrive unwritten.
+    let owned = MemorySegment::new(
+        crate::kernel::program_expression::variable("q"),
+        crate::kernel::program_expression::int32_literal(0),
+        crate::kernel::program_expression::int32_literal(1),
+    )
+    .with_uninitialized(true);
+    program_function(
+        ProgramType::Int32,
         name,
         vec![
-            c_parameter("p", CType::Int32Pointer),
-            c_parameter("q", CType::Int32Pointer),
+            program_parameter("p", ProgramType::Int32Pointer),
+            program_parameter("q", ProgramType::Int32Pointer),
         ],
-        c_return(c_load(c_variable("p"))),
+        program_return(crate::kernel::program_expression::load(
+            crate::kernel::program_expression::variable("p"),
+        )),
     )
     .with_resource_summary(
         vec![
-            CResourceSpec::viewed_memory(viewed),
-            CResourceSpec::owned_memory(owned),
+            ResourceSpec::viewed_memory(viewed),
+            ResourceSpec::owned_memory(owned),
         ],
         Vec::new(),
     )
@@ -2119,31 +2233,29 @@ fn viewer_and_writer(name: &str) -> CFunction {
 /// ranges share a block with an unknown offset relation, so the
 /// arithmetic oracle can order neither. A valid resource context is a
 /// partition, so distinct owned occurrences are bytewise disjoint by
-/// construction and the call is accepted on that provenance alone. This
+/// construction and the call is accepted on that reservation support alone. This
 /// is, in miniature, the shape of a rotation callback that reads its
 /// argument's child augmentation.
 #[test]
 fn candidate_allows_a_mutable_effect_reserved_from_another_owned_occurrence() {
-    let viewed = Pointer {
-        block: PointerBlock::Concrete("local:candidate_view:data".to_string()),
-        offset: PointerOffsetTerm::Variable(Variable(700)),
+    let viewed = Address::new(
+        AddressBase::Concrete("local:candidate_view:data".to_string()),
+        AddressOffset::variable(Variable(700)),
+    );
+    let mutated = Address::new(
+        AddressBase::Concrete("local:candidate_view:data".to_string()),
+        AddressOffset::variable(Variable(701)),
+    );
+    let owned_range = |pointer: &Address| {
+        ResourceFact::own(Resource::Memory(
+            crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, 1),
+        ))
     };
-    let mutated = Pointer {
-        block: PointerBlock::Concrete("local:candidate_view:data".to_string()),
-        offset: PointerOffsetTerm::Variable(Variable(701)),
-    };
-    let owned_range = |pointer: &Pointer| {
-        CResourceFact::own(CResource::Memory(CMemoryRange::new(
-            pointer.clone(),
-            Bitvector32Term::Constant(0),
-            Bitvector32Term::Constant(1),
-        )))
-    };
-    let caller = CState::new()
+    let caller = ExecutionState::new()
         .with_population_creation_tracking()
         .with_memory(
-            CMemory::new()
-                .with_block(viewed.block.clone(), 8)
+            SymbolicMemory::new()
+                .with_block(viewed.base.clone(), 8)
                 .store(viewed.clone(), int32(7)),
         )
         .with_resource_context(
@@ -2152,28 +2264,28 @@ fn candidate_allows_a_mutable_effect_reserved_from_another_owned_occurrence() {
                 .unchecked_with_fact(owned_range(&mutated)),
         );
     let function = viewer_and_writer("candidate_separate_occurrence_effect");
-    let paths = execute_c_function_call_paths(
+    let paths = execute_program_function_call_paths(
         &caller,
         &function,
         &[
-            CExpression::Value(CValue::pointer(viewed.clone())),
-            CExpression::Value(CValue::pointer(mutated.clone())),
+            ProgramExpression::value(ProgramValue::pointer(viewed.clone())),
+            ProgramExpression::value(ProgramValue::pointer(mutated.clone())),
         ],
         &PureFactContext::new(),
-        CExecutionContext::apply_verified_rules(&environment(&function)),
+        ExecutionContext::apply_verified_rules(&environment(&function)),
         &mut ExecutionBudget::new(),
     )
     .expect("candidate separate-occurrence effect call should execute");
     assert!(matches!(
         paths.as_slice(),
-        [CFunctionPath {
-            outcome: CFunctionOutcome::Return { .. },
+        [FunctionPath {
+            outcome: FunctionOutcome::Return { .. },
             ..
         }]
     ));
     let [
-        CFunctionPath {
-            outcome: CFunctionOutcome::Return { state: after, .. },
+        FunctionPath {
+            outcome: FunctionOutcome::Return { state: after, .. },
             ..
         },
     ] = paths.as_slice()
@@ -2195,44 +2307,54 @@ fn candidate_allows_a_mutable_effect_reserved_from_another_owned_occurrence() {
 /// The same-occurrence case is not weakened. Here one caller occurrence
 /// has to serve both requirements: the exclusive reservation takes the
 /// owned bytes out of it first, and the overlapping view it would also
-/// have to back is no longer there. Provenance settles nothing, because
+/// have to back is no longer there. Reservation support settles nothing, because
 /// the effect and the view would be the same partition element, and the
 /// call is refused rather than accepted on a support comparison.
 #[test]
 fn candidate_rejects_a_mutable_effect_overlapping_a_view_from_its_own_occurrence() {
     let pointer = pointer();
-    let viewed = CMemorySegment::new(c_variable("p"), c_int32_literal(0), c_int32_literal(2));
-    let owned = CMemorySegment::new(c_variable("p"), c_int32_literal(0), c_int32_literal(1));
-    let function = c_function(
-        CType::Int32,
+    let viewed = MemorySegment::new(
+        crate::kernel::program_expression::variable("p"),
+        crate::kernel::program_expression::int32_literal(0),
+        crate::kernel::program_expression::int32_literal(2),
+    );
+    let owned = MemorySegment::new(
+        crate::kernel::program_expression::variable("p"),
+        crate::kernel::program_expression::int32_literal(0),
+        crate::kernel::program_expression::int32_literal(1),
+    );
+    let function = program_function(
+        ProgramType::Int32,
         "candidate_same_occurrence_overlap_effect",
-        vec![c_parameter("p", CType::Int32Pointer)],
-        c_return(c_load(c_variable("p"))),
+        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        program_return(crate::kernel::program_expression::load(
+            crate::kernel::program_expression::variable("p"),
+        )),
     )
     .with_resource_summary(
         vec![
-            CResourceSpec::viewed_memory(viewed),
-            CResourceSpec::owned_memory(owned),
+            ResourceSpec::viewed_memory(viewed),
+            ResourceSpec::owned_memory(owned),
         ],
         Vec::new(),
     )
     .with_resource_derived_mutable_frame();
-    let paths = execute_c_function_call_paths(
+    let paths = execute_program_function_call_paths(
         &caller_with_owned_end(&pointer, 2, 8),
         &function,
-        &[CExpression::Value(CValue::pointer(pointer))],
+        &[ProgramExpression::value(ProgramValue::pointer(pointer))],
         &PureFactContext::new(),
-        CExecutionContext::apply_verified_rules(&environment(&function)),
+        ExecutionContext::apply_verified_rules(&environment(&function)),
         &mut ExecutionBudget::new(),
     )
     .expect("candidate same-occurrence overlap should execute to a diagnostic path");
     assert!(matches!(
         paths.as_slice(),
-        [CFunctionPath {
-            outcome: CFunctionOutcome::RuntimeError(CRuntimeError::LoanRefusal(diagnostic)),
+        [FunctionPath {
+            outcome: FunctionOutcome::RuntimeError(RuntimeError::BorrowRefusal(diagnostic)),
             ..
-        }] if diagnostic.category() == crate::kernel::LoanRefusalCategory::ProvenOverlap
-            && diagnostic.overlap() == crate::kernel::LoanOverlapStatus::ProvenOverlap
+        }] if diagnostic.category() == crate::kernel::BorrowRefusalCategory::ProvenOverlap
+            && diagnostic.overlap() == crate::kernel::BorrowOverlapStatus::ProvenOverlap
     ));
 }
 
@@ -2241,8 +2363,8 @@ fn candidate_allows_provably_disjoint_mutable_effect() {
     let paths = assert_mutable_view_effect_result(1, 2, "candidate_disjoint_effect");
     assert!(matches!(
         paths.as_slice(),
-        [CFunctionPath {
-            outcome: CFunctionOutcome::Return { .. },
+        [FunctionPath {
+            outcome: FunctionOutcome::Return { .. },
             ..
         }]
     ));
@@ -2255,41 +2377,47 @@ fn composite_reader_with_mutable_range(
     name: &str,
     mutable_start: u32,
     mutable_end: u32,
-) -> CFunction {
-    let segment = CMemorySegment::new(c_variable("p"), c_int32_literal(0), c_int32_literal(1));
-    let required = CResourceSpec::declared(
+) -> ProgramFunction {
+    let segment = MemorySegment::new(
+        crate::kernel::program_expression::variable("p"),
+        crate::kernel::program_expression::int32_literal(0),
+        crate::kernel::program_expression::int32_literal(1),
+    );
+    let required = ResourceSpec::declared(
         ResourceFamily::Composite,
-        CResourceAccessMode::View,
+        ResourceAccessMode::View,
         "cell".into(),
-        vec![c_variable("p")],
-        vec![CType::Int32Pointer],
-        CResourceTransferRole::Borrow,
-        CResourceSnapshot::Entry,
+        vec![crate::kernel::program_expression::variable("p")],
+        vec![ProgramType::Int32Pointer],
+        ResourceTransferRole::Borrow,
+        ResourceStateSource::Entry,
     )
     .unwrap();
-    let definition = CCompositeResourceDefinition::new(
+    let definition = CompositeResourceDefinition::new(
         "cell",
-        vec![c_parameter("p", CType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32Pointer)],
         None,
         false,
-        vec![CResourceSpec::owned_memory(segment)],
+        vec![ResourceSpec::owned_memory(segment)],
         Vec::new(),
     );
-    c_function(
-        CType::Int32,
+    program_function(
+        ProgramType::Int32,
         name,
-        vec![c_parameter("p", CType::Int32Pointer)],
-        c_return(c_load(c_variable("p"))),
+        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        program_return(crate::kernel::program_expression::load(
+            crate::kernel::program_expression::variable("p"),
+        )),
     )
     .with_resource_summary(vec![required], Vec::new())
     .with_composite_resource_definitions(vec![definition])
     .with_contract(
         Vec::new(),
         Vec::new(),
-        vec![CMemorySegment::new(
-            c_variable("p"),
-            c_int32_literal(mutable_start),
-            c_int32_literal(mutable_end),
+        vec![MemorySegment::new(
+            crate::kernel::program_expression::variable("p"),
+            crate::kernel::program_expression::int32_literal(mutable_start),
+            crate::kernel::program_expression::int32_literal(mutable_end),
         )],
         Vec::new(),
         true,
@@ -2300,24 +2428,25 @@ fn composite_mutable_effect_paths(
     mutable_start: u32,
     mutable_end: u32,
     name: &str,
-) -> Vec<CFunctionPath> {
+) -> Vec<FunctionPath> {
     let pointer = pointer();
-    let head = CResourceFact::own_composite("cell".into(), vec![CValue::pointer(pointer.clone())]);
-    let caller = CState::new()
+    let head =
+        ResourceFact::own_composite("cell".into(), vec![ProgramValue::pointer(pointer.clone())]);
+    let caller = ExecutionState::new()
         .with_population_creation_tracking()
         .with_memory(
-            CMemory::new()
-                .with_block(pointer.block.clone(), 8)
+            SymbolicMemory::new()
+                .with_block(pointer.base.clone(), 8)
                 .store(pointer.clone(), int32(7)),
         )
         .with_resource_context(ResourceContext::new().unchecked_with_fact(head));
     let function = composite_reader_with_mutable_range(name, mutable_start, mutable_end);
-    execute_c_function_call_paths(
+    execute_program_function_call_paths(
         &caller,
         &function,
-        &[CExpression::Value(CValue::pointer(pointer))],
+        &[ProgramExpression::value(ProgramValue::pointer(pointer))],
         &PureFactContext::new(),
-        CExecutionContext::apply_verified_rules(&environment(&function)),
+        ExecutionContext::apply_verified_rules(&environment(&function)),
         &mut ExecutionBudget::new(),
     )
     .expect("candidate composite mutable call should execute")
@@ -2325,18 +2454,18 @@ fn composite_mutable_effect_paths(
 
 /// F6. The head of a composite view has no memory range, so comparing the
 /// declared effects against requirement ranges alone saw nothing here.
-/// The checked one-level frontier is what the loan protects, and an
+/// The checked one-level frontier is what the borrow protects, and an
 /// effect over one of its pieces is a proven overlap.
 #[test]
 fn candidate_rejects_mutable_effect_overlapping_a_composite_view_piece() {
     let paths = composite_mutable_effect_paths(0, 1, "candidate_composite_overlap_effect");
     assert!(matches!(
         paths.as_slice(),
-        [CFunctionPath {
-            outcome: CFunctionOutcome::RuntimeError(CRuntimeError::LoanRefusal(diagnostic)),
+        [FunctionPath {
+            outcome: FunctionOutcome::RuntimeError(RuntimeError::BorrowRefusal(diagnostic)),
             ..
-        }] if diagnostic.category() == crate::kernel::LoanRefusalCategory::ProvenOverlap
-            && diagnostic.overlap() == crate::kernel::LoanOverlapStatus::ProvenOverlap
+        }] if diagnostic.category() == crate::kernel::BorrowRefusalCategory::ProvenOverlap
+            && diagnostic.overlap() == crate::kernel::BorrowOverlapStatus::ProvenOverlap
             && diagnostic.subject().memory_range().is_some()
     ));
 }
@@ -2348,8 +2477,8 @@ fn candidate_allows_a_mutable_effect_disjoint_from_a_composite_view_piece() {
     let paths = composite_mutable_effect_paths(1, 2, "candidate_composite_disjoint_effect");
     assert!(matches!(
         paths.as_slice(),
-        [CFunctionPath {
-            outcome: CFunctionOutcome::Return { .. },
+        [FunctionPath {
+            outcome: FunctionOutcome::Return { .. },
             ..
         }]
     ));
@@ -2361,27 +2490,27 @@ fn candidate_allows_a_mutable_effect_disjoint_from_a_composite_view_piece() {
 fn candidate_rejects_mutable_effect_overlapping_a_local_view() {
     let pointer = pointer();
     let function = reader_with_mutable_range("candidate_intrinsic_overlap_effect", 0, 1);
-    let caller = CState::new().with_memory(
-        CMemory::new()
-            .with_block(pointer.block.clone(), 8)
+    let caller = ExecutionState::new().with_memory(
+        SymbolicMemory::new()
+            .with_block(pointer.base.clone(), 8)
             .store(pointer.clone(), int32(7)),
     );
-    let paths = execute_c_function_call_paths(
+    let paths = execute_program_function_call_paths(
         &caller,
         &function,
-        &[CExpression::Value(CValue::pointer(pointer))],
+        &[ProgramExpression::value(ProgramValue::pointer(pointer))],
         &PureFactContext::new(),
-        CExecutionContext::apply_verified_rules(&environment(&function)),
+        ExecutionContext::apply_verified_rules(&environment(&function)),
         &mut ExecutionBudget::new(),
     )
     .expect("candidate intrinsic view effect call should execute");
     assert!(matches!(
         paths.as_slice(),
-        [CFunctionPath {
-            outcome: CFunctionOutcome::RuntimeError(CRuntimeError::LoanRefusal(diagnostic)),
+        [FunctionPath {
+            outcome: FunctionOutcome::RuntimeError(RuntimeError::BorrowRefusal(diagnostic)),
             ..
-        }] if diagnostic.category() == crate::kernel::LoanRefusalCategory::ProvenOverlap
-            && diagnostic.overlap() == crate::kernel::LoanOverlapStatus::ProvenOverlap
+        }] if diagnostic.category() == crate::kernel::BorrowRefusalCategory::ProvenOverlap
+            && diagnostic.overlap() == crate::kernel::BorrowOverlapStatus::ProvenOverlap
     ));
 }
 
@@ -2390,9 +2519,12 @@ fn candidate_nested_reader_rejects_stale_outer_binding() {
     let pointer = pointer();
     let function = reader("candidate_stale_nested_reader", false);
     let caller = caller(&pointer);
-    let outer_template =
-        bind_c_function_arguments(&caller, &function, &[CValue::pointer(pointer.clone())])
-            .expect("outer reader arguments should bind");
+    let outer_template = bind_program_function_arguments(
+        &caller,
+        &function,
+        &[ProgramValue::pointer(pointer.clone())],
+    )
+    .expect("outer reader arguments should bind");
     let outer_transfer = prepare_function_resource_transfer(
         &caller,
         &outer_template,
@@ -2405,10 +2537,13 @@ fn candidate_nested_reader_rejects_stale_outer_binding() {
     .expect("outer transfer should run")
     .expect("outer transfer should be accepted");
     let outer_callee = callee_state_with_resource_transfer(outer_template, &outer_transfer)
-        .with_loan_view_bindings(LoanViewBindings::default());
-    let inner_template =
-        bind_c_function_arguments(&outer_callee, &function, &[CValue::pointer(pointer)])
-            .expect("inner reader arguments should bind");
+        .with_borrow_bindings(BorrowBindings::default());
+    let inner_template = bind_program_function_arguments(
+        &outer_callee,
+        &function,
+        &[ProgramValue::pointer(pointer)],
+    )
+    .expect("inner reader arguments should bind");
     let result = prepare_function_resource_transfer(
         &outer_callee,
         &inner_template,
@@ -2421,9 +2556,9 @@ fn candidate_nested_reader_rejects_stale_outer_binding() {
     .expect("stale binding check should run");
     assert!(matches!(
         result,
-        Err(CRuntimeError::LoanRefusal(diagnostic))
-            if diagnostic.category() == crate::kernel::LoanRefusalCategory::Missing
-                && diagnostic.operation() == crate::kernel::LoanRefusalOperation::Plan
+        Err(RuntimeError::BorrowRefusal(diagnostic))
+            if diagnostic.category() == crate::kernel::BorrowRefusalCategory::Missing
+                && diagnostic.operation() == crate::kernel::BorrowRefusalOperation::Plan
     ));
 }
 
@@ -2431,26 +2566,26 @@ fn candidate_nested_reader_rejects_stale_outer_binding() {
 fn candidate_early_return_closes_call_scope() {
     let pointer = pointer();
     let function = early_reader("candidate_early_reader");
-    let paths = execute_c_function_call_paths(
+    let paths = execute_program_function_call_paths(
         &caller(&pointer),
         &function,
-        &[CExpression::Value(CValue::pointer(pointer.clone()))],
+        &[ProgramExpression::value(ProgramValue::pointer(
+            pointer.clone(),
+        ))],
         &PureFactContext::new(),
-        CExecutionContext::execute_bodies(&environment(&function)),
+        ExecutionContext::verify_loops(&environment(&function)),
         &mut ExecutionBudget::new(),
     )
     .expect("candidate early return should execute");
-    let CFunctionOutcome::Return { state, .. } = &paths[0].outcome else {
+    let FunctionOutcome::Return { state, .. } = &paths[0].outcome else {
         panic!(
             "candidate early reader should return: {:?}",
             paths[0].outcome
         );
     };
     assert!(state.resources().satisfies_fact(
-        &CResourceFact::own_memory(CMemoryRange::new(
-            pointer,
-            Bitvector32Term::Constant(0),
-            Bitvector32Term::Constant(1),
+        &ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+            pointer, 0, 1
         )),
         &PureFactContext::new(),
     ));
@@ -2458,10 +2593,10 @@ fn candidate_early_return_closes_call_scope() {
 
 #[test]
 fn candidate_wrong_scope_close_is_refused() {
-    let ledger = LoanLedger::new();
+    let ledger = BorrowLedger::new();
     let owner = ledger.fresh_participant().expect("owner participant");
     let reader = ledger.fresh_participant().expect("reader participant");
-    let escrow = CResourceFact::own(CResource::Token {
+    let escrow = ResourceFact::own(Resource::Token {
         name: "candidate_scope".to_string(),
         arguments: Vec::new().into(),
     });
@@ -2472,18 +2607,18 @@ fn candidate_wrong_scope_close_is_refused() {
         .0;
     let opening = ledger
         .lend(owner, reader, support, escrow)
-        .expect("loan opening");
-    let ledger = ledger.apply(&opening.transition).expect("loan apply");
+        .expect("borrow opening");
+    let ledger = ledger.apply(&opening.transition).expect("borrow apply");
     let refusal = ledger
         .end(opening.scope, reader)
         .expect_err("a non-owner cannot close the scope");
     assert_eq!(
         refusal
-            .diagnostic(crate::kernel::LoanRefusalOperation::Transition)
+            .diagnostic(crate::kernel::BorrowRefusalOperation::Transition)
             .category(),
-        crate::kernel::LoanRefusalCategory::WrongHolder
+        crate::kernel::BorrowRefusalCategory::WrongHolder
     );
-    let wrong_scope = super::super::loans::LoanScopeId::for_test(
+    let wrong_scope = super::super::borrows::BorrowScopeId::for_test(
         opening.scope.arena_for_test(),
         opening.scope.ordinal_for_test().saturating_add(1),
     );
@@ -2492,51 +2627,57 @@ fn candidate_wrong_scope_close_is_refused() {
         .expect_err("an unknown scope cannot be closed");
     assert_eq!(
         refusal
-            .diagnostic(crate::kernel::LoanRefusalOperation::Transition)
+            .diagnostic(crate::kernel::BorrowRefusalOperation::Transition)
             .category(),
-        crate::kernel::LoanRefusalCategory::WrongScope
+        crate::kernel::BorrowRefusalCategory::WrongScope
     );
 }
 
 /// An empty-bodied token population: the caller holds one representative
 /// unit and the declared cardinality lives in the tracked population, so
 /// `n of slot(p)` is never one owned entry the reservation can select.
-fn token_population_reader(name: &str, population: &str) -> CFunction {
-    let segment = CMemorySegment::new(c_variable("p"), c_int32_literal(0), c_int32_literal(1));
-    let unit = CResourceSpec::declared(
+fn token_population_reader(name: &str, population: &str) -> ProgramFunction {
+    let segment = MemorySegment::new(
+        crate::kernel::program_expression::variable("p"),
+        crate::kernel::program_expression::int32_literal(0),
+        crate::kernel::program_expression::int32_literal(1),
+    );
+    let unit = ResourceSpec::declared(
         ResourceFamily::Composite,
-        CResourceAccessMode::Own,
+        ResourceAccessMode::Own,
         population.into(),
-        vec![c_variable("p")],
-        vec![CType::Int32Pointer],
-        CResourceTransferRole::Consume,
-        CResourceSnapshot::Entry,
+        vec![crate::kernel::program_expression::variable("p")],
+        vec![ProgramType::Int32Pointer],
+        ResourceTransferRole::Consume,
+        ResourceStateSource::Entry,
     )
     .expect("a unit population term");
-    let counted = CResourceSpec::quantified(
-        c_variable("n"),
+    let counted = ResourceSpec::quantified(
+        crate::kernel::program_expression::variable("n"),
         unit,
-        CResourceTransferRole::Consume,
-        CResourceSnapshot::Entry,
+        ResourceTransferRole::Consume,
+        ResourceStateSource::Entry,
     )
     .expect("a counted population requirement");
-    c_function(
-        CType::Int32,
+    program_function(
+        ProgramType::Int32,
         name,
         vec![
-            c_parameter("p", CType::Int32Pointer),
-            c_parameter("n", CType::Int32),
+            program_parameter("p", ProgramType::Int32Pointer),
+            program_parameter("n", ProgramType::Int32),
         ],
-        c_return(c_load(c_variable("p"))),
+        program_return(crate::kernel::program_expression::load(
+            crate::kernel::program_expression::variable("p"),
+        )),
     )
     .with_resource_summary(
-        vec![CResourceSpec::viewed_memory(segment), counted],
+        vec![ResourceSpec::viewed_memory(segment), counted],
         Vec::new(),
     )
     .with_composite_resource_definitions(vec![
-        CCompositeResourceDefinition::new(
+        CompositeResourceDefinition::new(
             population,
-            vec![c_parameter("p", CType::Int32Pointer)],
+            vec![program_parameter("p", ProgramType::Int32Pointer)],
             None,
             false,
             Vec::new(),
@@ -2549,22 +2690,26 @@ fn token_population_reader(name: &str, population: &str) -> CFunction {
 /// A declared quantity must be known nonnegative before any resource
 /// route looks at it; that check is unrelated to the planner gap.
 fn nonnegative_quantity(quantity: Variable) -> PureFactContext {
-    PureFactContext::new().assume_condition(
-        ConditionTerm::Bitvector32SignedGreaterEqual(
-            Box::new(Bitvector32Term::Variable(quantity)),
-            Box::new(Bitvector32Term::Constant(0)),
+    PureFactContext::new().assume_condition_field(
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::GreaterEqual,
+            [&OldMachineTerm::var(quantity), &OldMachineTerm::constant(0)],
         ),
         true,
     )
 }
 
-fn token_population_unit(population: &str, pointer: &Pointer) -> CResourceFact {
-    CResourceFact::own_composite(population.into(), vec![CValue::pointer(pointer.clone())])
+fn token_population_unit(population: &str, pointer: &Address) -> ResourceFact {
+    ResourceFact::own_composite(
+        population.into(),
+        vec![ProgramValue::pointer(pointer.clone())],
+    )
 }
 
 /// The planner's exclusive reservation has no "N units out of a
 /// population whose count is at least N" step, and a token population
-/// protects no memory, so nothing about the loan ledger could supply one.
+/// protects no memory, so nothing about the borrow ledger could supply one.
 /// Such a requirement is planned beside a view the same call lends.
 #[test]
 fn candidate_symbolic_token_population_consume_plans_beside_a_lent_view() {
@@ -2576,11 +2721,11 @@ fn candidate_symbolic_token_population_consume_plans_beside_a_lent_view() {
         .clone()
         .with_resource_context(base.resources().clone().unchecked_with_fact(unit.clone()));
     let arguments = vec![
-        CValue::pointer(pointer.clone()),
-        CValue::Int32(Bitvector32Term::Variable(Variable(4242))),
+        ProgramValue::pointer(pointer.clone()),
+        crate::kernel::test_terms::int32_variable_value(4242),
     ];
     let assumptions = nonnegative_quantity(Variable(4242));
-    let callee = bind_c_function_arguments(&caller, &function, &arguments)
+    let callee = bind_program_function_arguments(&caller, &function, &arguments)
         .expect("population reader arguments should bind");
     let transfer = prepare_function_resource_transfer(
         &caller,
@@ -2596,79 +2741,92 @@ fn candidate_symbolic_token_population_consume_plans_beside_a_lent_view() {
     let plan = transfer
         .stable_view_plan
         .as_ref()
-        .expect("the view clause still records a loan plan");
+        .expect("the view clause still records a borrow plan");
     assert_eq!(plan.stable_views().len(), 1);
-    let viewed = CMemoryRange::new(
-        pointer.clone(),
-        Bitvector32Term::Constant(0),
-        Bitvector32Term::Constant(1),
-    );
+    let viewed = crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, 1);
     assert_eq!(
         plan.ledger.permits_memory_access(&viewed),
-        Err(LoanRefusal::ActiveDependency)
+        Err(BorrowRefusal::ActiveDependency)
     );
     assert!(
         transfer
             .callee_resources
-            .satisfies_fact(&CResourceFact::view_memory(viewed), &PureFactContext::new())
+            .satisfies_fact(&ResourceFact::view_memory(viewed), &PureFactContext::new())
     );
 }
 
 /// Both execution judgments step a sequence with one driver. A sequence
-/// whose first statement leaves abnormally carries that statement's loan
+/// whose first statement leaves abnormally carries that statement's borrow
 /// evidence out with it under either judgment; the concrete driver once
 /// rebuilt the path without it. Here a lending call runs first, so the
 /// evidence is what leaves.
 #[test]
-fn an_abnormal_sequence_exit_keeps_its_loan_evidence_under_both_judgments() {
+fn an_abnormal_sequence_exit_keeps_its_borrow_evidence_under_both_judgments() {
     let pointer = pointer();
     let function = reader("sequence_exit_reader", false);
-    let call = c_call(
+    let call = program_call(
         "sequence_exit_reader",
-        vec![CExpression::Value(CValue::pointer(pointer.clone()))],
+        vec![ProgramExpression::value(ProgramValue::pointer(
+            pointer.clone(),
+        ))],
     );
     let exits = [
-        ("break", c_break()),
-        ("return", c_return(c_int32_literal(0))),
-        ("throw", CStatement::Throw(c_int32_literal(1))),
-        ("runtime error", c_assign("undeclared", c_int32_literal(1))),
+        ("break", program_break()),
+        (
+            "return",
+            program_return(crate::kernel::program_expression::int32_literal(0)),
+        ),
+        (
+            "throw",
+            ProgramStatement::Throw(crate::kernel::program_expression::int32_literal(1)),
+        ),
+        (
+            "runtime error",
+            program_assign(
+                "undeclared",
+                crate::kernel::program_expression::int32_literal(1),
+            ),
+        ),
     ];
     for (name, exit) in exits {
-        let statement = c_seq(
-            c_seq(call.clone(), exit),
-            c_assign("unreached", c_int32_literal(2)),
+        let statement = program_seq(
+            program_seq(call.clone(), exit),
+            program_assign(
+                "unreached",
+                crate::kernel::program_expression::int32_literal(2),
+            ),
         );
-        let ledger = LoanLedger::new();
+        let ledger = BorrowLedger::new();
         let participant = ledger.fresh_participant().expect("caller participant");
         let state = caller(&pointer)
-            .with_loan_ledger(Some(ledger))
-            .with_loan_participant(Some(participant));
+            .with_borrow_ledger(Some(ledger))
+            .with_borrow_participant(Some(participant));
         let environment = environment(&function).with_function(function.clone());
-        let executes = crate::kernel::eval::execute_c_statement_paths(
+        let executes = crate::kernel::eval::execute_execution_statement_paths(
             &state,
             &statement,
             &PureFactContext::new(),
-            CExecutionContext::apply_verified_rules(&environment),
+            ExecutionContext::apply_verified_rules(&environment),
             &mut ExecutionBudget::new(),
         )
         .expect("the sequence executes");
         let mut variables = KernelVariableGenerator::fresh_for(0, BTreeSet::new());
-        let verifies = crate::kernel::loops::execute_c_statement_verification_paths(
+        let verifies = crate::kernel::loops::execute_execution_statement_verification_paths(
             &state,
             &statement,
             &PureFactContext::new(),
-            CExecutionContext::apply_verified_rules(&environment),
+            ExecutionContext::apply_verified_rules(&environment),
             &mut ExecutionBudget::new(),
             &mut variables,
         )
         .expect("the sequence verifies");
         assert_eq!(executes.len(), 1, "{name}: {executes:?}");
         assert!(
-            !matches!(executes[0].outcome, CStatementOutcome::Normal(_)),
+            !matches!(executes[0].outcome, StatementOutcome::Normal(_)),
             "{name}: the sequence leaves abnormally"
         );
         assert_eq!(
-            executes[0].loan_evidence.len(),
+            executes[0].borrow_evidence.len(),
             1,
             "{name}: the concrete path keeps the call's evidence"
         );
@@ -2676,23 +2834,74 @@ fn an_abnormal_sequence_exit_keeps_its_loan_evidence_under_both_judgments() {
             verifies
                 .iter()
                 .any(|path| path.outcome == executes[0].outcome
-                    && path.loan_evidence.len() == executes[0].loan_evidence.len()),
+                    && path.borrow_evidence.len() == executes[0].borrow_evidence.len()),
             "{name}: the concrete path is a verification path carrying its evidence"
         );
     }
 }
 
 #[test]
+fn composite_view_body_check_does_not_try_pointer_aliases() {
+    let p = Address::symbolic(Variable(94_100));
+    let q = Address::symbolic(Variable(94_101));
+    let r = Address::symbolic(Variable(94_102));
+    let s = Address::symbolic(Variable(94_103));
+    let equality =
+        |a: &Address, b: &Address| StoredConditionTerm::address_equal(&a.clone(), &b.clone());
+    let clause = |pointer: &Address| {
+        Proposition::Implies(
+            Box::new(Proposition::condition_is(equality(pointer, &r), true)),
+            Box::new(Proposition::condition_is(equality(&r, &s), true)),
+        )
+    };
+    let goal = clause(&p);
+    let facts = PureFactContext::new()
+        .assume_condition_field(equality(&p, &q), true)
+        .assume_proposition(clause(&q));
+    assert!(facts.exact_pointer_aliases(&p).any(|alias| alias == &q));
+    assert!(composite_view_body_fact_is_established(&facts, &clause(&q)));
+    let mut work = Vec::new();
+    for count in [4, 16, 64] {
+        let mut facts = facts.clone();
+        for i in 0..count {
+            let alias = Address::symbolic(Variable(94_200 + i));
+            facts = facts.assume_condition_field(equality(&p, &alias), true);
+        }
+        // Preparing the generic stated-fact index is a separate cold cost.
+        // Measure whether looking up the fixed clause walks its aliases.
+        facts.build_stated_proposition_index();
+        let (established, cost) = crate::instrumentation::measure_deterministic_work(|| {
+            composite_view_body_fact_is_established(&facts, &goal)
+        });
+        assert!(!established);
+        work.push(cost);
+        assert!(composite_view_body_fact_is_established(
+            &facts.assume_proposition(goal.clone()),
+            &goal,
+        ));
+    }
+    assert!(work.iter().all(|cost| *cost <= work[0] + 16), "{work:?}");
+}
+
+#[test]
 fn refused_composite_assembly_retains_the_failed_source_clause() {
     let always = SpecProposition::Comparison {
-        left: SpecExpression::CExpression(c_int32_literal(0)),
-        operator: CComparisonOperator::Equal,
-        right: SpecExpression::CExpression(c_int32_literal(0)),
+        left: SpecExpression::ProgramExpression(crate::kernel::program_expression::int32_literal(
+            0,
+        )),
+        operator: ComparisonOperator::Equal,
+        right: SpecExpression::ProgramExpression(crate::kernel::program_expression::int32_literal(
+            0,
+        )),
     };
     let missing = SpecProposition::Comparison {
-        left: SpecExpression::CExpression(c_load(c_variable("p"))),
-        operator: CComparisonOperator::Equal,
-        right: SpecExpression::CExpression(c_int32_literal(0)),
+        left: SpecExpression::ProgramExpression(crate::kernel::program_expression::load(
+            crate::kernel::program_expression::variable("p"),
+        )),
+        operator: ComparisonOperator::Equal,
+        right: SpecExpression::ProgramExpression(crate::kernel::program_expression::int32_literal(
+            0,
+        )),
     };
     let definition = cell_definition(1, vec![always.clone(), always, missing])
         .with_fact_source_indices(vec![0, 0, 1])
@@ -2703,7 +2912,7 @@ fn refused_composite_assembly_retains_the_failed_source_clause() {
         wide_definition(2),
     );
     let (_, transfer) = plan_adapter_lend(&function);
-    let CRuntimeError::UnestablishedAssemblyFact {
+    let RuntimeError::UnestablishedAssemblyFact {
         fact,
         source: Some(source),
         ..
@@ -2711,13 +2920,205 @@ fn refused_composite_assembly_retains_the_failed_source_clause() {
     else {
         panic!("the failed body fact must retain its source");
     };
+    // The cell holds 7: lowering retains the closed comparison `7 == 0`
+    // rather than folding it to `false`.
     assert_eq!(
         *fact,
-        Proposition::ConditionIs(ConditionTerm::Constant(false), true)
+        Proposition::condition_is(
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::MachineIntegerType::Int32,
+                crate::kernel::CompareRelation::Equal,
+                [&OldMachineTerm::constant(7), &OldMachineTerm::constant(0)]
+            ),
+            true
+        )
     );
     assert_eq!(source.spelling, "*p == 0");
     assert_eq!(
         source.bindings,
-        vec![("p".into(), CValue::pointer(pointer()))]
+        vec![(
+            String::from("p"),
+            StoredProgramValue::from(ProgramValue::pointer(pointer()))
+        )]
     );
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../scaling_tests/kernel/functions/stable_view_call_tests.rs");
+}
+
+#[test]
+fn local_storage_classification_does_not_restore_partial_or_aliased_authority() {
+    for case in [
+        "implicit",
+        "other_local",
+        "partial",
+        "view",
+        "aliased_partial",
+        "aliased_whole",
+        "owner_with_alias_fact",
+        "unknown_pointer",
+    ] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let local = pointer();
+        let other = if matches!(
+            case,
+            "aliased_partial" | "aliased_whole" | "unknown_pointer"
+        ) {
+            Address::symbolic(Variable(941_001))
+        } else if case == "other_local" {
+            Address::new("local:other".into(), AddressOffset::constant(0))
+        } else {
+            local.clone()
+        };
+        let mut facts = PureFactContext::new();
+        if matches!(
+            case,
+            "aliased_partial" | "aliased_whole" | "owner_with_alias_fact"
+        ) {
+            facts = facts.assume_condition_field(
+                StoredConditionTerm::address_equal(
+                    &local.clone(),
+                    &Address::symbolic(Variable(941_001)),
+                ),
+                true,
+            );
+        }
+        let mut resources = ResourceContext::new_with_equalities(&facts);
+        if case != "implicit" {
+            let range = MemoryRange::new(
+                other,
+                0u32.into(),
+                if matches!(case, "aliased_whole" | "owner_with_alias_fact") {
+                    4u32.into()
+                } else {
+                    1u32.into()
+                },
+            );
+            resources = resources.unchecked_with_fact(if case == "view" {
+                ResourceFact::view_memory(range)
+            } else {
+                ResourceFact::own_memory(range)
+            });
+        }
+        resources.synchronize_memory_equalities(&facts);
+        let state = ExecutionState::new()
+            .with_population_creation_tracking()
+            .with_memory(with_initialized_cells(
+                SymbolicMemory::new().with_block(local.base.clone(), 16),
+                &local,
+                4,
+            ))
+            .with_resource_context(resources);
+        let function = reader_for_input("classify_local_storage_authority", 4);
+        let paths = execute_program_function_call_paths(
+            &state,
+            &function,
+            &[crate::kernel::program_expression::pointer_value(local)],
+            &facts,
+            ExecutionContext::verify_loops(&environment(&function)),
+            &mut ExecutionBudget::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            matches!(
+                paths.as_slice(),
+                [FunctionPath {
+                    outcome: FunctionOutcome::Return { .. },
+                    ..
+                }]
+            ),
+            matches!(case, "implicit" | "other_local" | "owner_with_alias_fact"),
+            "{case}: {paths:?}"
+        );
+    }
+}
+
+#[test]
+fn local_storage_absence_summary_tracks_persistent_resource_edits() {
+    let facts = PureFactContext::new();
+    let local = pointer();
+    let unknown = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+        Address::symbolic(Variable(941_002)),
+        0,
+        1,
+    ));
+    let unrelated = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+        Address::new("local:other".into(), AddressOffset::constant(0)),
+        0,
+        1,
+    ));
+    let clean = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(unrelated);
+    assert!(clean.has_no_explicit_memory_for_local_storage(&local.base, &facts));
+    let branch = clean.clone().unchecked_with_fact(unknown.clone());
+    assert!(!branch.has_no_explicit_memory_for_local_storage(&local.base, &facts));
+    let consumed = branch
+        .clone()
+        .without_fact_incrementally(&unknown, &facts)
+        .unwrap();
+    assert!(consumed.has_no_explicit_memory_for_local_storage(&local.base, &facts));
+    assert!(clean.has_no_explicit_memory_for_local_storage(&local.base, &facts));
+    assert!(!branch.has_no_explicit_memory_for_local_storage(&local.base, &facts));
+}
+
+#[test]
+fn returned_hold_installation_uses_the_selected_owner_and_preserves_other_occurrences() {
+    let (parent, holds) = super::mixed_return_resources::tests::returned_hold_fixture(2);
+    let binding = holds[1].binding.clone();
+    let first = holds[0].occurrence;
+    let second = holds[1].occurrence;
+    let (branch, bindings) =
+        install_returned_view_hold(parent.clone(), BorrowBindings::default(), holds[1].clone())
+            .unwrap();
+    assert!(parent.borrow_dependency(second).is_none());
+    assert!(branch.borrow_dependency(first).is_none());
+    assert_eq!(branch.borrow_dependency(second), Some(&binding));
+    assert_eq!(bindings.get(&second), Some(&binding));
+}
+
+#[test]
+fn returning_multiple_owners_from_one_input_hold_constructs_distinct_holds() {
+    let (_, holds, ledger, caller) =
+        super::mixed_return_resources::tests::returned_hold_fixture_with_ledger(1);
+    let original = holds[0].binding.clone();
+    let facts = PureFactContext::new();
+    let callee = ledger.fresh_participant().unwrap();
+    let plan = crate::kernel::borrows::plan_stable_view_transfer(
+        &ResourceContext::new(),
+        &[],
+        &facts,
+        &ledger,
+        caller,
+        callee,
+    )
+    .unwrap();
+    let predecessor = plan.ledger.clone();
+    let mut recovery = plan
+        .recover_stable_views(&facts, &BTreeMap::new(), &[])
+        .unwrap();
+    let head = ResourceFact::own_composite("repackaged_reader".into(), vec![]);
+    let (_, returned) =
+        ResourceContext::new().unchecked_with_facts_and_occurrences([head.clone(), head.clone()]);
+    let mut rebound = returned
+        .into_iter()
+        .map(|(head, occurrence)| (occurrence, (head, original.clone())))
+        .collect::<BTreeMap<_, _>>();
+    retain_rebound_composite_holds(&mut recovery, &mut rebound, BTreeSet::new(), caller).unwrap();
+    let bindings = rebound
+        .values()
+        .map(|(_, binding)| binding)
+        .collect::<Vec<_>>();
+    assert_ne!(bindings[0].hold, bindings[1].hold);
+    recovery.recheck_transitions(&predecessor, caller).unwrap();
+    let first = recovery
+        .ledger
+        .release(bindings[0].hold.unwrap(), caller)
+        .unwrap();
+    assert_eq!(
+        first.end(original.scope, caller),
+        Err(BorrowRefusal::ActiveDependency)
+    );
+    let both = first.release(bindings[1].hold.unwrap(), caller).unwrap();
+    assert!(both.end(original.scope, caller).is_ok());
 }

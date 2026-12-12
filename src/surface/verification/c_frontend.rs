@@ -12,10 +12,11 @@ pub(super) fn link_c_units(
     verifying_sources: &[String],
     target: CTarget,
     thread_runtime: crate::languages::c::thread_runtime::CThreadRuntime,
-    external_functions: &[&str],
-    c_sources: &CSourceContext<'_>,
+    external_functions: &[(&str, bool)],
+    library_values: &BTreeMap<String, super::super::CLibraryValue>,
+    c_sources: &ProgramSourceContext<'_>,
     build_storage: bool,
-) -> Result<BTreeMap<String, (String, syntax::C0Function)>, ClickError> {
+) -> Result<BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>, ClickError> {
     let mut parsed = BTreeMap::new();
     let mut units = BTreeMap::new();
     for source_path in verifying_sources {
@@ -27,6 +28,7 @@ pub(super) fn link_c_units(
         validate_modeled_pthread_binding(&units)?;
     }
 
+    let link_error = |message: String| ClickError::new(message).with_kind(ClickErrorKind::Type);
     // Headers may declare libc objects that the verified program never uses.
     // Keep those declarations for compatibility checks, but require storage
     // only when a C value or address expression actually names the object.
@@ -41,7 +43,7 @@ pub(super) fn link_c_units(
             let function_name = function.name().to_string();
             let previous = parsed.insert(function_name.clone(), (source_path.clone(), function));
             if previous.is_some() {
-                return Err(ClickError::new(format!(
+                return Err(link_error(format!(
                     "more than one `verifying` source defines function `{function_name}`"
                 )));
             }
@@ -51,19 +53,41 @@ pub(super) fn link_c_units(
     // Check C source compatibility before kernel lowering erases distinctions
     // such as plain char versus unsigned char. Retain declarations once per
     // translation unit, including prototypes in files without a definition.
-    let mut function_declarations = BTreeMap::<&str, (&str, &syntax::C0FunctionHeader)>::new();
+    use crate::languages::c::function_names::FunctionName;
+    let mut function_declarations =
+        BTreeMap::<&FunctionName, (&str, &syntax::CFunctionHeader)>::new();
     for (source_path, unit) in &units {
         for declaration in unit.function_declarations.values() {
-            let name = declaration.linkage_name();
-            if let Some((previous_source, previous)) = function_declarations.get(name) {
+            let identity = declaration.linkage_identity();
+            if let Some((previous_source, previous)) = function_declarations.get(identity) {
                 if !previous.compatible_with(declaration) {
-                    return Err(ClickError::new(format!(
+                    let name = declaration.linkage_name();
+                    return Err(link_error(format!(
                         "conflicting C function declarations for `{name}` in `{previous_source}` and `{source_path}`"
                     )));
                 }
             } else {
-                function_declarations.insert(name, (source_path, declaration));
+                function_declarations.insert(identity, (source_path, declaration));
             }
+        }
+    }
+    // A contract names a variadic function's variable arguments with its last
+    // parameter, `...args`, exactly when C declares the function with `...`.
+    for (name, variable_arguments) in external_functions {
+        let Some((source_path, declaration)) =
+            function_declarations.get(&FunctionName::External((*name).to_owned()))
+        else {
+            continue;
+        };
+        if declaration.is_variadic() && !variable_arguments {
+            return Err(ClickError::new(format!(
+                "`{name}` is declared with `...` in `{source_path}`; its `extern` contract names the variable arguments with a last parameter `...args`"
+            )).with_proof_refusal(ProofRefusal::Contract));
+        }
+        if !declaration.is_variadic() && *variable_arguments {
+            return Err(ClickError::new(format!(
+                "`{name}` is not declared with `...` in `{source_path}`, so its `extern` contract has no `...args` parameter"
+            )).with_proof_refusal(ProofRefusal::Contract));
         }
     }
 
@@ -71,20 +95,34 @@ pub(super) fn link_c_units(
     // Every kernel function receives the same externally linked global layout.
     // File-scope `static` declarations stay in their own
     // translation unit and are linked below only into that unit's functions.
-    let mut globals_by_source = BTreeMap::<String, BTreeMap<String, syntax::C0Global>>::new();
+    let mut globals_by_source = BTreeMap::<String, BTreeMap<String, syntax::CGlobal>>::new();
     for (source_path, unit) in &units {
         let source_globals = globals_by_source.entry(source_path.clone()).or_default();
         for (name, global) in &unit.globals {
+            if !global.is_file_static()
+                && let Some(value) = library_values.get(name)
+            {
+                if global.is_defined() {
+                    return Err(link_error(format!(
+                        "C library value `{name}` is also defined by a verifying source"
+                    )));
+                }
+                if !value.matches_global(global) {
+                    return Err(link_error(format!(
+                        "C library value `{name}` does not match the const declaration in `{source_path}`"
+                    )));
+                }
+            }
             match source_globals.get(name) {
-                Some(previous) if previous.c_type() != global.c_type() => {
-                    return Err(ClickError::new(format!(
+                Some(previous) if previous.interface_type() != global.interface_type() => {
+                    return Err(link_error(format!(
                         "conflicting declarations for global `{name}`"
                     )));
                 }
                 Some(previous)
                     if previous.pointee_is_constant() != global.pointee_is_constant() =>
                 {
-                    return Err(ClickError::new(format!(
+                    return Err(link_error(format!(
                         "conflicting declarations for global `{name}`"
                     )));
                 }
@@ -93,7 +131,7 @@ pub(super) fn link_c_units(
                         && global.is_initialized_definition() =>
                 {
                     if previous != global {
-                        return Err(ClickError::new(format!(
+                        return Err(link_error(format!(
                             "conflicting definitions for global `{name}` in `{source_path}`"
                         )));
                     }
@@ -103,6 +141,7 @@ pub(super) fn link_c_units(
                         Some(previous) if previous.is_initialized_definition() => previous.clone(),
                         Some(_) if global.is_initialized_definition() => global.clone(),
                         Some(previous) if previous.is_tentative() => previous.clone(),
+                        Some(previous) if previous.is_hosted_stdout() => previous.clone(),
                         None => global.clone(),
                         Some(_) => global.clone(),
                     };
@@ -111,22 +150,22 @@ pub(super) fn link_c_units(
             }
         }
     }
-    let mut globals = syntax::DeclarationMap::<syntax::C0Global>::new();
+    let mut globals = syntax::DeclarationMap::<syntax::CGlobal>::new();
     for source_globals in globals_by_source.values() {
         for (name, global) in source_globals {
             if global.is_file_static() {
                 continue;
             }
             match globals.get(name) {
-                Some(previous) if previous.c_type() != global.c_type() => {
-                    return Err(ClickError::new(format!(
+                Some(previous) if previous.interface_type() != global.interface_type() => {
+                    return Err(link_error(format!(
                         "conflicting declarations for global `{name}`"
                     )));
                 }
                 Some(previous)
                     if previous.pointee_is_constant() != global.pointee_is_constant() =>
                 {
-                    return Err(ClickError::new(format!(
+                    return Err(link_error(format!(
                         "conflicting declarations for global `{name}`"
                     )));
                 }
@@ -134,7 +173,7 @@ pub(super) fn link_c_units(
                     if previous.is_initialized_definition()
                         && global.is_initialized_definition() =>
                 {
-                    return Err(ClickError::new(format!(
+                    return Err(link_error(format!(
                         "multiple definitions of global `{name}`"
                     )));
                 }
@@ -143,6 +182,7 @@ pub(super) fn link_c_units(
                         Some(previous) if previous.is_initialized_definition() => previous.clone(),
                         Some(_) if global.is_initialized_definition() => global.clone(),
                         Some(previous) if previous.is_tentative() => previous.clone(),
+                        Some(previous) if previous.is_hosted_stdout() => previous.clone(),
                         None => global.clone(),
                         Some(_) => global.clone(),
                     };
@@ -151,15 +191,27 @@ pub(super) fn link_c_units(
             }
         }
     }
+    for (name, declaration) in library_values {
+        if let Some(global) = globals.get(name) {
+            let value = declaration.linked_value.clone().ok_or_else(|| {
+                link_error(format!(
+                    "C library value `{name}` requires a matching linked const declaration"
+                ))
+            })?;
+            globals.insert(name.clone(), global.clone().with_library_value(value));
+        }
+    }
     if let Some((name, _)) = globals.iter().find(|(name, global)| {
-        referenced_external_objects.contains(name.as_str()) && !global.is_defined()
+        referenced_external_objects.contains(name.as_str())
+            && !global.is_defined()
+            && !global.is_library_value()
     }) {
-        return Err(ClickError::new(format!(
+        return Err(link_error(format!(
             "global `{name}` is declared `extern` but has no definition"
         )));
     }
     let mut global_arrays_by_source =
-        BTreeMap::<String, BTreeMap<String, syntax::C0GlobalArray>>::new();
+        BTreeMap::<String, BTreeMap<String, syntax::CGlobalArray>>::new();
     for (source_path, unit) in &units {
         let source_arrays = global_arrays_by_source
             .entry(source_path.clone())
@@ -169,7 +221,7 @@ pub(super) fn link_c_units(
                 .get(source_path)
                 .is_some_and(|source_globals| source_globals.contains_key(name))
             {
-                return Err(ClickError::new(format!(
+                return Err(link_error(format!(
                     "global `{name}` conflicts with a scalar global declaration"
                 )));
             }
@@ -178,7 +230,7 @@ pub(super) fn link_c_units(
                     if previous.element_type() != array.element_type()
                         || !syntax::array_shapes_compatible(previous, array) =>
                 {
-                    return Err(ClickError::new(format!(
+                    return Err(link_error(format!(
                         "conflicting declarations for global array `{name}`"
                     )));
                 }
@@ -187,7 +239,7 @@ pub(super) fn link_c_units(
                         && array.is_initialized_definition() =>
                 {
                     if previous != array {
-                        return Err(ClickError::new(format!(
+                        return Err(link_error(format!(
                             "conflicting definitions for global array `{name}` in `{source_path}`"
                         )));
                     }
@@ -207,19 +259,19 @@ pub(super) fn link_c_units(
             .iter()
             .find(|(_, array)| array.is_file_static() && !array.is_defined())
         {
-            return Err(ClickError::new(format!(
+            return Err(link_error(format!(
                 "file-scope static array `{name}` has an incomplete tentative definition but no complete definition in `{source_path}`"
             )));
         }
     }
-    let mut global_arrays = syntax::DeclarationMap::<syntax::C0GlobalArray>::new();
+    let mut global_arrays = syntax::DeclarationMap::<syntax::CGlobalArray>::new();
     for source_arrays in global_arrays_by_source.values() {
         for (name, array) in source_arrays {
             if array.is_file_static() {
                 continue;
             }
             if globals.contains_key(name) {
-                return Err(ClickError::new(format!(
+                return Err(link_error(format!(
                     "global `{name}` conflicts with a scalar global declaration"
                 )));
             }
@@ -228,7 +280,7 @@ pub(super) fn link_c_units(
                     if previous.element_type() != array.element_type()
                         || !syntax::array_shapes_compatible(previous, array) =>
                 {
-                    return Err(ClickError::new(format!(
+                    return Err(link_error(format!(
                         "conflicting declarations for global array `{name}`"
                     )));
                 }
@@ -236,7 +288,7 @@ pub(super) fn link_c_units(
                     if previous.is_initialized_definition()
                         && array.is_initialized_definition() =>
                 {
-                    return Err(ClickError::new(format!(
+                    return Err(link_error(format!(
                         "multiple definitions of global array `{name}`"
                     )));
                 }
@@ -261,10 +313,10 @@ pub(super) fn link_c_units(
         } else {
             format!("global array `{name}` is declared `extern` but has no definition")
         };
-        return Err(ClickError::new(message));
+        return Err(link_error(message));
     }
     let mut global_aggregates_by_source =
-        BTreeMap::<String, BTreeMap<String, syntax::C0GlobalAggregate>>::new();
+        BTreeMap::<String, BTreeMap<String, syntax::CGlobalAggregate>>::new();
     for (source_path, unit) in &units {
         let source_aggregates = global_aggregates_by_source
             .entry(source_path.clone())
@@ -277,7 +329,7 @@ pub(super) fn link_c_units(
                     .get(source_path)
                     .is_some_and(|source_arrays| source_arrays.contains_key(name))
             {
-                return Err(ClickError::new(format!(
+                return Err(link_error(format!(
                     "global `{name}` conflicts with a scalar or array declaration"
                 )));
             }
@@ -286,17 +338,17 @@ pub(super) fn link_c_units(
                     if previous.struct_name() != aggregate.struct_name()
                         || previous.layout() != aggregate.layout() =>
                 {
-                    return Err(ClickError::new(format!(
+                    return Err(link_error(format!(
                         "conflicting declarations for aggregate global `{name}`"
                     )));
                 }
                 Some(previous) if previous.is_constant() != aggregate.is_constant() => {
-                    return Err(ClickError::new(format!(
+                    return Err(link_error(format!(
                         "conflicting const qualifiers for aggregate global `{name}`"
                     )));
                 }
                 Some(previous) if previous.is_file_static() != aggregate.is_file_static() => {
-                    return Err(ClickError::new(format!(
+                    return Err(link_error(format!(
                         "conflicting linkage declarations for aggregate global `{name}`"
                     )));
                 }
@@ -305,7 +357,7 @@ pub(super) fn link_c_units(
                         && aggregate.is_initialized_definition() =>
                 {
                     if previous != aggregate {
-                        return Err(ClickError::new(format!(
+                        return Err(link_error(format!(
                             "conflicting definitions for aggregate global `{name}` in `{source_path}`"
                         )));
                     }
@@ -323,14 +375,14 @@ pub(super) fn link_c_units(
             }
         }
     }
-    let mut global_aggregates = syntax::DeclarationMap::<syntax::C0GlobalAggregate>::new();
+    let mut global_aggregates = syntax::DeclarationMap::<syntax::CGlobalAggregate>::new();
     for source_aggregates in global_aggregates_by_source.values() {
         for (name, aggregate) in source_aggregates {
             if aggregate.is_file_static() {
                 continue;
             }
             if globals.contains_key(name) || global_arrays.contains_key(name) {
-                return Err(ClickError::new(format!(
+                return Err(link_error(format!(
                     "global `{name}` conflicts with a scalar or array declaration"
                 )));
             }
@@ -339,12 +391,12 @@ pub(super) fn link_c_units(
                     if previous.struct_name() != aggregate.struct_name()
                         || previous.layout() != aggregate.layout() =>
                 {
-                    return Err(ClickError::new(format!(
+                    return Err(link_error(format!(
                         "conflicting declarations for aggregate global `{name}`"
                     )));
                 }
                 Some(previous) if previous.is_constant() != aggregate.is_constant() => {
-                    return Err(ClickError::new(format!(
+                    return Err(link_error(format!(
                         "conflicting const qualifiers for aggregate global `{name}`"
                     )));
                 }
@@ -352,7 +404,7 @@ pub(super) fn link_c_units(
                     if previous.is_initialized_definition()
                         && aggregate.is_initialized_definition() =>
                 {
-                    return Err(ClickError::new(format!(
+                    return Err(link_error(format!(
                         "multiple definitions of aggregate global `{name}`"
                     )));
                 }
@@ -372,12 +424,12 @@ pub(super) fn link_c_units(
     if let Some((name, _)) = global_aggregates.iter().find(|(name, aggregate)| {
         referenced_external_objects.contains(name.as_str()) && !aggregate.is_defined()
     }) {
-        return Err(ClickError::new(format!(
+        return Err(link_error(format!(
             "aggregate global `{name}` is declared `extern` but has no definition"
         )));
     }
     let mut global_aggregate_arrays_by_source =
-        BTreeMap::<String, BTreeMap<String, syntax::C0GlobalAggregateArray>>::new();
+        BTreeMap::<String, BTreeMap<String, syntax::CGlobalAggregateArray>>::new();
     for (source_path, unit) in &units {
         let source_aggregate_arrays = global_aggregate_arrays_by_source
             .entry(source_path.clone())
@@ -393,7 +445,7 @@ pub(super) fn link_c_units(
                     .get(source_path)
                     .is_some_and(|source_aggregates| source_aggregates.contains_key(name))
             {
-                return Err(ClickError::new(format!(
+                return Err(link_error(format!(
                     "global `{name}` conflicts with a scalar, array, or aggregate declaration"
                 )));
             }
@@ -406,17 +458,17 @@ pub(super) fn link_c_units(
                             aggregate.array_length(),
                         ) =>
                 {
-                    return Err(ClickError::new(format!(
+                    return Err(link_error(format!(
                         "conflicting declarations for aggregate global array `{name}`"
                     )));
                 }
                 Some(previous) if previous.is_constant() != aggregate.is_constant() => {
-                    return Err(ClickError::new(format!(
+                    return Err(link_error(format!(
                         "conflicting const qualifiers for aggregate global array `{name}`"
                     )));
                 }
                 Some(previous) if previous.is_file_static() != aggregate.is_file_static() => {
-                    return Err(ClickError::new(format!(
+                    return Err(link_error(format!(
                         "conflicting linkage declarations for aggregate global array `{name}`"
                     )));
                 }
@@ -425,7 +477,7 @@ pub(super) fn link_c_units(
                         && aggregate.is_initialized_definition() =>
                 {
                     if previous != aggregate {
-                        return Err(ClickError::new(format!(
+                        return Err(link_error(format!(
                             "conflicting definitions for aggregate global array `{name}` in `{source_path}`"
                         )));
                     }
@@ -444,7 +496,7 @@ pub(super) fn link_c_units(
         }
     }
     let mut global_aggregate_arrays =
-        syntax::DeclarationMap::<syntax::C0GlobalAggregateArray>::new();
+        syntax::DeclarationMap::<syntax::CGlobalAggregateArray>::new();
     for source_aggregate_arrays in global_aggregate_arrays_by_source.values() {
         for (name, aggregate) in source_aggregate_arrays {
             if aggregate.is_file_static() {
@@ -454,7 +506,7 @@ pub(super) fn link_c_units(
                 || global_arrays.contains_key(name)
                 || global_aggregates.contains_key(name)
             {
-                return Err(ClickError::new(format!(
+                return Err(link_error(format!(
                     "global `{name}` conflicts with a scalar, array, or aggregate declaration"
                 )));
             }
@@ -467,12 +519,12 @@ pub(super) fn link_c_units(
                             aggregate.array_length(),
                         ) =>
                 {
-                    return Err(ClickError::new(format!(
+                    return Err(link_error(format!(
                         "conflicting declarations for aggregate global array `{name}`"
                     )));
                 }
                 Some(previous) if previous.is_constant() != aggregate.is_constant() => {
-                    return Err(ClickError::new(format!(
+                    return Err(link_error(format!(
                         "conflicting const qualifiers for aggregate global array `{name}`"
                     )));
                 }
@@ -480,7 +532,7 @@ pub(super) fn link_c_units(
                     if previous.is_initialized_definition()
                         && aggregate.is_initialized_definition() =>
                 {
-                    return Err(ClickError::new(format!(
+                    return Err(link_error(format!(
                         "multiple definitions of aggregate global array `{name}`"
                     )));
                 }
@@ -500,7 +552,7 @@ pub(super) fn link_c_units(
     if let Some((name, _)) = global_aggregate_arrays.iter().find(|(name, aggregate)| {
         referenced_external_objects.contains(name.as_str()) && !aggregate.is_defined()
     }) {
-        return Err(ClickError::new(format!(
+        return Err(link_error(format!(
             "aggregate global array `{name}` is declared `extern` but has no definition"
         )));
     }
@@ -515,7 +567,7 @@ pub(super) fn link_c_units(
             .filter(|(_, global)| {
                 !global.is_file_static()
                     && global.is_initialized_definition()
-                    && global.c_type().is_pointer()
+                    && global.interface_type().is_pointer()
             })
             .map(|(name, _)| name.clone())
             .collect::<Vec<_>>();
@@ -571,12 +623,27 @@ pub(super) fn link_c_units(
             }
         }
     }
+    // A linked pointer can reach a literal in another translation unit,
+    // including a data-only file. Keep its defining source and ordinal.
+    let file_literals = units
+        .values()
+        .flat_map(|unit| unit.file_literals.iter().cloned())
+        .collect::<std::sync::Arc<[_]>>();
     // Each function receives its own view of the linked objects; persistent
     // maps make that view O(1) to take and O(log n) per private object.
     parsed = parsed
         .into_iter()
         .map(|(name, (source_path, function))| {
             let mut visible_globals = globals.clone();
+            if !globals_by_source
+                .get(&source_path)
+                .is_some_and(|objects| objects.contains_key("stdout"))
+                && visible_globals
+                    .get("stdout")
+                    .is_some_and(syntax::CGlobal::is_hosted_stdout)
+            {
+                visible_globals.remove("stdout");
+            }
             let mut visible_global_arrays = global_arrays.clone();
             let mut visible_global_aggregates = global_aggregates.clone();
             let mut visible_global_aggregate_arrays = global_aggregate_arrays.clone();
@@ -616,6 +683,7 @@ pub(super) fn link_c_units(
                 (
                     source_path,
                     function
+                        .with_file_literals(file_literals.clone())
                         .with_globals(visible_globals)
                         .with_global_arrays(visible_global_arrays)
                         .with_global_aggregates(visible_global_aggregates)
@@ -633,7 +701,7 @@ pub(super) fn link_c_units(
         })?;
     }
 
-    for name in external_functions {
+    for (name, _) in external_functions {
         if parsed.contains_key(*name) {
             return Err(ClickError::new(format!(
                 "external function `{name}` is also defined by a `verifying` source"
@@ -681,12 +749,14 @@ pub(super) fn link_c_units(
                 .1
                 .program_entry_state = Some(std::sync::Arc::new({
                 let _timing = VerificationTimingPhase::new("program-entry storage");
-                crate::kernel::initialize_c_program_storage(storage_functions).ok_or_else(|| {
-                    ClickError::new(format!(
-                        "verification budget exhausted inside {}",
-                        instrumentation::deadline_context()
-                    ))
-                })?
+                crate::kernel::initialize_program_program_storage(storage_functions).ok_or_else(
+                    || {
+                        ClickError::new(format!(
+                            "verification budget exhausted inside {}",
+                            instrumentation::deadline_context()
+                        ))
+                    },
+                )?
             }));
         }
     }
@@ -699,18 +769,18 @@ pub(super) fn link_c_units(
 #[allow(clippy::too_many_arguments)]
 fn unit_storage_context(
     source_path: &str,
-    globals_by_source: &BTreeMap<String, BTreeMap<String, syntax::C0Global>>,
-    globals: &syntax::DeclarationMap<syntax::C0Global>,
-    global_arrays_by_source: &BTreeMap<String, BTreeMap<String, syntax::C0GlobalArray>>,
-    global_arrays: &syntax::DeclarationMap<syntax::C0GlobalArray>,
-    global_aggregates_by_source: &BTreeMap<String, BTreeMap<String, syntax::C0GlobalAggregate>>,
-    global_aggregates: &syntax::DeclarationMap<syntax::C0GlobalAggregate>,
+    globals_by_source: &BTreeMap<String, BTreeMap<String, syntax::CGlobal>>,
+    globals: &syntax::DeclarationMap<syntax::CGlobal>,
+    global_arrays_by_source: &BTreeMap<String, BTreeMap<String, syntax::CGlobalArray>>,
+    global_arrays: &syntax::DeclarationMap<syntax::CGlobalArray>,
+    global_aggregates_by_source: &BTreeMap<String, BTreeMap<String, syntax::CGlobalAggregate>>,
+    global_aggregates: &syntax::DeclarationMap<syntax::CGlobalAggregate>,
     global_aggregate_arrays_by_source: &BTreeMap<
         String,
-        BTreeMap<String, syntax::C0GlobalAggregateArray>,
+        BTreeMap<String, syntax::CGlobalAggregateArray>,
     >,
-    global_aggregate_arrays: &syntax::DeclarationMap<syntax::C0GlobalAggregateArray>,
-) -> syntax::C0Function {
+    global_aggregate_arrays: &syntax::DeclarationMap<syntax::CGlobalAggregateArray>,
+) -> crate::languages::interface::ImportedFunction {
     fn visible<T: Clone>(
         own: &BTreeMap<String, T>,
         linked: &syntax::DeclarationMap<T>,
@@ -727,34 +797,38 @@ fn unit_storage_context(
             })
             .collect()
     }
-    syntax::C0Function::external(syntax::C0Type::Void, String::new(), vec![])
-        .with_globals(visible(
-            &globals_by_source[source_path],
-            globals,
-            |object| object.is_file_static(),
-        ))
-        .with_global_arrays(visible(
-            &global_arrays_by_source[source_path],
-            global_arrays,
-            |object| object.is_file_static(),
-        ))
-        .with_global_aggregates(visible(
-            &global_aggregates_by_source[source_path],
-            global_aggregates,
-            |object| object.is_file_static(),
-        ))
-        .with_global_aggregate_arrays(visible(
-            &global_aggregate_arrays_by_source[source_path],
-            global_aggregate_arrays,
-            |object| object.is_file_static(),
-        ))
+    crate::languages::interface::ImportedFunction::external(
+        crate::languages::interface::InterfaceType::Void,
+        String::new(),
+        vec![],
+    )
+    .with_globals(visible(
+        &globals_by_source[source_path],
+        globals,
+        |object| object.is_file_static(),
+    ))
+    .with_global_arrays(visible(
+        &global_arrays_by_source[source_path],
+        global_arrays,
+        |object| object.is_file_static(),
+    ))
+    .with_global_aggregates(visible(
+        &global_aggregates_by_source[source_path],
+        global_aggregates,
+        |object| object.is_file_static(),
+    ))
+    .with_global_aggregate_arrays(visible(
+        &global_aggregate_arrays_by_source[source_path],
+        global_aggregate_arrays,
+        |object| object.is_file_static(),
+    ))
 }
 
 /// The layouts, nameable objects and per-function tables of the verifying C
 /// translation units.
 pub(super) fn c_layouts(
     verifying_paths: Vec<String>,
-    c_sources: &CSourceContext<'_>,
+    c_sources: &ProgramSourceContext<'_>,
     target: CTarget,
 ) -> Result<parser::ProgramLayouts, ClickError> {
     if let ProgramSource::PreparedC {
@@ -792,6 +866,24 @@ pub(super) fn c_layouts(
     let mut frontend_contracts = BTreeMap::<String, String>::new();
     for source_path in verifying_paths {
         let unit = parse_c_source_unit(&source_path, c_sources, target)?;
+        for global in unit
+            .globals
+            .values()
+            .filter(|global| global.can_supply_library_value())
+        {
+            let values = std::sync::Arc::make_mut(&mut tables.c_library_globals);
+            let ordinal = values.len() as u64;
+            values
+                .entry(global.name().to_owned())
+                .or_insert_with(|| (global.clone(), ordinal));
+        }
+        if unit
+            .globals
+            .get("stdout")
+            .is_some_and(syntax::CGlobal::is_hosted_stdout)
+        {
+            tables.library_modules.insert("library/c/stdio.click");
+        }
         tables
             .qualified_objects
             .insert(source_path.clone(), unit_qualified_objects(&unit));
@@ -812,7 +904,7 @@ pub(super) fn c_layouts(
                 .entry(name.clone())
                 .or_insert_with(|| typedef.clone());
             if entry != typedef {
-                *entry = syntax::C0HeadTypedef::Other;
+                *entry = syntax::CHeadTypedef::Other;
             }
         }
         for (name, layout) in &unit.unions {
@@ -829,14 +921,51 @@ pub(super) fn c_layouts(
                 .values()
                 .filter_map(syntax::library_contract_module),
         );
-        for name in unit.function_declarations.keys() {
+        let hosted_stdout = unit
+            .globals
+            .get("stdout")
+            .is_some_and(syntax::CGlobal::is_hosted_stdout);
+        for (name, header) in &unit.function_declarations {
             if let Some(contract) =
                 crate::languages::c::formatted_output::contract_for_function(name)
             {
                 frontend_contracts.entry(name.clone()).or_insert(contract);
             }
+            if let Some(contract) = syntax::library_interface_contract(header, hosted_stdout) {
+                frontend_contracts
+                    .entry(name.clone())
+                    .or_insert_with(|| contract.to_string());
+            }
+        }
+        tables.register_file_static_bindings(&unit);
+        tables.register_string_literals(&unit.file_literals);
+        record_declaration_tables(&mut tables, &unit);
+        let execution_names = unit
+            .functions
+            .iter()
+            .map(|function| (function.source_name(), function.name()))
+            .collect::<BTreeMap<_, _>>();
+        for (name, header) in &unit.function_declarations {
+            let Some(signature) = syntax::function_address_signature(header) else {
+                continue;
+            };
+            let execution = execution_names
+                .get(name.as_str())
+                .map_or_else(|| name.clone(), |execution| (*execution).to_string());
+            let address = Some((execution, signature));
+            tables
+                .function_addresses
+                .entry(name.clone())
+                .and_modify(|previous| {
+                    if *previous != address {
+                        *previous = None;
+                    }
+                })
+                .or_insert(address);
         }
         for function in unit.functions {
+            tables.register_local_bindings(&function);
+            tables.register_string_literals(function.string_literals());
             tables.qualified_functions.insert(
                 (source_path.clone(), function.source_name().to_string()),
                 function.name().to_string(),
@@ -844,7 +973,7 @@ pub(super) fn c_layouts(
             calls
                 .entry(function.source_name().to_string())
                 .or_default()
-                .extend(super::c0_statement_calls(&function).into_iter().flatten());
+                .extend(super::c_statement_calls(&function).into_iter().flatten());
             record_function_tables(&mut tables, function);
         }
     }
@@ -857,24 +986,39 @@ pub(super) fn c_layouts(
             .filter(|callee| !calls.contains_key(callee.as_str()))
             .filter_map(|callee| syntax::library_contract_module_named(callee)),
     );
-    tables.frontend_contracts = frontend_contracts.into_values().collect();
+    if tables.library_modules.contains("library/c/stdio.click") {
+        tables
+            .frontend_contracts
+            .push_str(include_str!("../../../library/c/stdio.interface.click"));
+    }
+    tables
+        .frontend_contracts
+        .extend(frontend_contracts.into_values());
     tables.recursion_peers = crate::kernel::recursive_component_peers(&calls);
     Ok(tables)
 }
 
-fn c_parse_error_kind(error: &syntax::C0SyntaxError) -> ClickErrorKind {
+fn c_parse_error_kind(error: &syntax::CSyntaxError) -> ClickErrorKind {
     if error.limit_exceeded() {
-        ClickErrorKind::Limit
+        ClickErrorKind::Internal
     } else {
         ClickErrorKind::Syntax
     }
 }
 
+fn c_source_error_kind(error: &crate::languages::c::source::CSourceError) -> ClickErrorKind {
+    use crate::languages::c::source::CSourceErrorKind;
+    match error.kind {
+        CSourceErrorKind::Syntax => ClickErrorKind::Syntax,
+        CSourceErrorKind::Unsupported => ClickErrorKind::Unsupported,
+    }
+}
+
 pub(super) fn parse_c_source_unit(
     source_path: &str,
-    c_sources: &CSourceContext<'_>,
+    c_sources: &ProgramSourceContext<'_>,
     target: CTarget,
-) -> Result<syntax::C0TranslationUnit, ClickError> {
+) -> Result<syntax::CTranslationUnit, ClickError> {
     if let Some(import) = c_sources.prepared_c_import(source_path)
         && import.target() != target
     {
@@ -894,6 +1038,7 @@ pub(super) fn parse_c_source_unit(
                     ClickError::new(format!(
                         "failed to resolve includes for C source `{source_path}`: {error}"
                     ))
+                    .with_kind(c_source_error_kind(&error))
                 })?;
         for header_path in expanded.dependencies() {
             let header = crate::languages::c::source::expand_includes_for_target(
@@ -905,6 +1050,7 @@ pub(super) fn parse_c_source_unit(
                 ClickError::new(format!(
                     "failed to resolve includes for C header `{header_path}`: {error}"
                 ))
+                .with_kind(c_source_error_kind(&error))
             })?;
             let header_line_map = header
                 .line_map()
@@ -955,16 +1101,16 @@ pub(super) fn parse_c_source_unit(
     Ok(unit)
 }
 
-/// A qualified scalar name denotes its storage read in the selected snapshot,
-/// including `old` and recorded snapshots, rather than one fixed input value.
+/// A qualified scalar name denotes its storage read in the selected state,
+/// including `old` and recorded states, rather than one fixed input value.
 fn qualified_scalar_read(
-    address: CValue,
-    value_type: CType,
+    address: ProgramValue,
+    value_type: ProgramType,
     pointee_constant: bool,
     pointee_volatile: bool,
-) -> CExpression {
-    let read = CExpression::TypedLoad {
-        pointer: Box::new(CExpression::Value(address)),
+) -> ProgramExpression {
+    let read = ProgramExpression::TypedLoad {
+        pointer: Box::new(ProgramExpression::value(address)),
         value_type,
         volatile: false,
         pointee_constant,
@@ -972,11 +1118,12 @@ fn qualified_scalar_read(
         source: Default::default(),
     };
     if value_type.is_object_pointer() && pointee_volatile {
-        CExpression::Cast {
+        ProgramExpression::Cast {
             expression: Box::new(read),
             target_type: value_type,
-            integer_mode: crate::kernel::CIntegerCastMode::Standard,
+            integer_mode: crate::kernel::IntegerCastMode::Standard,
             pointee_struct: None,
+            pointee_struct_size: None,
             pointee_volatile: true,
             pointee_constant,
             explicit_qualification: false,
@@ -989,18 +1136,16 @@ fn qualified_scalar_read(
 /// The globals and function statics of one translation unit a contract may
 /// name: `name`, or `function::name` for a static.
 pub(super) fn unit_qualified_objects(
-    unit: &syntax::C0TranslationUnit,
+    unit: &syntax::CTranslationUnit,
 ) -> BTreeMap<String, parser::QualifiedCObject> {
     let mut objects = BTreeMap::new();
     for (name, global) in &unit.globals {
-        if let Some(pointer_type) = global.c_type().pointer_type() {
-            let pointer = CMemory::global_pointer(global.kernel_name());
-            let address = CValue::typed_pointer(pointer, pointer_type.to_kernel_type())
-                .with_pointer_pointee_constant(global.is_constant())
-                .with_pointer_pointee_volatile(global.is_volatile());
+        if let Some(pointer_type) = global.interface_type().pointer_type() {
+            let pointer = SymbolicMemory::global_pointer(global.kernel_name());
+            let address = ProgramValue::typed_pointer(pointer, pointer_type.to_kernel_type());
             let expression = qualified_scalar_read(
                 address,
-                global.c_type().to_kernel_type(),
+                global.interface_type().to_kernel_type(),
                 global.pointee_is_constant(),
                 global.pointee_is_volatile(),
             );
@@ -1008,8 +1153,8 @@ pub(super) fn unit_qualified_objects(
                 name.clone(),
                 parser::QualifiedCObject {
                     expression,
-                    address: Some(CExpression::Value(CValue::typed_pointer(
-                        CMemory::global_pointer(global.kernel_name()),
+                    address: Some(ProgramExpression::value(ProgramValue::typed_pointer(
+                        SymbolicMemory::global_pointer(global.kernel_name()),
                         pointer_type.to_kernel_type(),
                     ))),
                     struct_name: global.struct_name().map(str::to_owned),
@@ -1024,10 +1169,9 @@ pub(super) fn unit_qualified_objects(
             objects.insert(
                 name.clone(),
                 parser::QualifiedCObject {
-                    expression: CExpression::Value(CValue::typed_pointer_with_pointee_constant(
-                        CMemory::global_pointer(array.kernel_name()),
+                    expression: ProgramExpression::value(ProgramValue::typed_pointer(
+                        SymbolicMemory::global_pointer(array.kernel_name()),
                         pointer_type.to_kernel_type(),
-                        array.is_constant(),
                     )),
                     address: None,
                     struct_name: None,
@@ -1041,10 +1185,9 @@ pub(super) fn unit_qualified_objects(
         objects.insert(
             name.clone(),
             parser::QualifiedCObject {
-                expression: CExpression::Value(CValue::typed_pointer_with_pointee_constant(
-                    CMemory::global_pointer(aggregate.kernel_name()),
-                    CType::Int32Pointer,
-                    aggregate.is_constant(),
+                expression: ProgramExpression::value(ProgramValue::typed_pointer(
+                    SymbolicMemory::global_pointer(aggregate.kernel_name()),
+                    ProgramType::Int32Pointer,
                 )),
                 address: None,
                 struct_name: Some(aggregate.struct_name().to_owned()),
@@ -1058,10 +1201,9 @@ pub(super) fn unit_qualified_objects(
             objects.insert(
                 name.clone(),
                 parser::QualifiedCObject {
-                    expression: CExpression::Value(CValue::typed_pointer_with_pointee_constant(
-                        CMemory::global_pointer(aggregate_array.kernel_name()),
-                        CType::Int32Pointer,
-                        aggregate_array.is_constant(),
+                    expression: ProgramExpression::value(ProgramValue::typed_pointer(
+                        SymbolicMemory::global_pointer(aggregate_array.kernel_name()),
+                        ProgramType::Int32Pointer,
                     )),
                     address: None,
                     struct_name: Some(aggregate_array.struct_name().to_owned()),
@@ -1099,14 +1241,12 @@ pub(super) fn unit_qualified_objects(
             *names.entry(name).or_default() += 1;
         }
         for local in function.static_locals().values() {
-            if let Some(pointer_type) = local.c_type().pointer_type() {
-                let pointer = CMemory::static_pointer(function.name(), local.kernel_name());
-                let address = CValue::typed_pointer(pointer, pointer_type.to_kernel_type())
-                    .with_pointer_pointee_constant(local.is_constant())
-                    .with_pointer_pointee_volatile(local.is_volatile());
+            if let Some(pointer_type) = local.interface_type().pointer_type() {
+                let pointer = SymbolicMemory::static_pointer(function.name(), local.kernel_name());
+                let address = ProgramValue::typed_pointer(pointer, pointer_type.to_kernel_type());
                 let expression = qualified_scalar_read(
                     address,
-                    local.c_type().to_kernel_type(),
+                    local.interface_type().to_kernel_type(),
                     local.pointee_is_constant(),
                     local.pointee_is_volatile(),
                 );
@@ -1114,8 +1254,8 @@ pub(super) fn unit_qualified_objects(
                     format!("{}::{}", function.name(), local.name()),
                     parser::QualifiedCObject {
                         expression,
-                        address: Some(CExpression::Value(CValue::typed_pointer(
-                            CMemory::static_pointer(function.name(), local.kernel_name()),
+                        address: Some(ProgramExpression::value(ProgramValue::typed_pointer(
+                            SymbolicMemory::static_pointer(function.name(), local.kernel_name()),
                             pointer_type.to_kernel_type(),
                         ))),
                         struct_name: None,
@@ -1130,13 +1270,10 @@ pub(super) fn unit_qualified_objects(
                 objects.insert(
                     format!("{}::{}", function.name(), array.name()),
                     parser::QualifiedCObject {
-                        expression: CExpression::Value(
-                            CValue::typed_pointer_with_pointee_constant(
-                                CMemory::static_pointer(function.name(), array.kernel_name()),
-                                pointer_type.to_kernel_type(),
-                                array.is_constant(),
-                            ),
-                        ),
+                        expression: ProgramExpression::value(ProgramValue::typed_pointer(
+                            SymbolicMemory::static_pointer(function.name(), array.kernel_name()),
+                            pointer_type.to_kernel_type(),
+                        )),
                         address: None,
                         struct_name: None,
                         array_shape: Some(array.shape().to_vec()),
@@ -1149,10 +1286,9 @@ pub(super) fn unit_qualified_objects(
             objects.insert(
                 format!("{}::{}", function.name(), aggregate.name()),
                 parser::QualifiedCObject {
-                    expression: CExpression::Value(CValue::typed_pointer_with_pointee_constant(
-                        CMemory::static_pointer(function.name(), aggregate.kernel_name()),
-                        CType::Int32Pointer,
-                        aggregate.is_constant(),
+                    expression: ProgramExpression::value(ProgramValue::typed_pointer(
+                        SymbolicMemory::static_pointer(function.name(), aggregate.kernel_name()),
+                        ProgramType::Int32Pointer,
                     )),
                     address: None,
                     struct_name: Some(aggregate.struct_name().to_owned()),
@@ -1165,10 +1301,12 @@ pub(super) fn unit_qualified_objects(
             objects.insert(
                 format!("{}::{}", function.name(), aggregate_array.name()),
                 parser::QualifiedCObject {
-                    expression: CExpression::Value(CValue::typed_pointer_with_pointee_constant(
-                        CMemory::static_pointer(function.name(), aggregate_array.kernel_name()),
-                        CType::Int32Pointer,
-                        aggregate_array.is_constant(),
+                    expression: ProgramExpression::value(ProgramValue::typed_pointer(
+                        SymbolicMemory::static_pointer(
+                            function.name(),
+                            aggregate_array.kernel_name(),
+                        ),
+                        ProgramType::Int32Pointer,
                     )),
                     address: None,
                     struct_name: Some(aggregate_array.struct_name().to_owned()),
@@ -1181,11 +1319,69 @@ pub(super) fn unit_qualified_objects(
     objects
 }
 
+/// Records the program objects a declared function's `extern` contract may
+/// name: the externally linked file-scope objects of a unit that declares
+/// it. A contract reads them at the call, as it
+/// reads its parameters. A function this unit defines gets its own tables
+/// from [`record_function_tables`]; a declaration in several units sees the
+/// objects of each.
+fn record_declaration_tables(tables: &mut parser::ProgramLayouts, unit: &syntax::CTranslationUnit) {
+    let defined = unit
+        .functions
+        .iter()
+        .map(|function| function.source_name().to_string())
+        .collect::<BTreeSet<_>>();
+    let visible = unit
+        .globals
+        .values()
+        .filter(|object| !object.is_file_static())
+        .map(|object| object.name().to_string())
+        .chain(
+            unit.global_arrays
+                .values()
+                .filter(|object| !object.is_file_static())
+                .map(|object| object.name().to_string()),
+        )
+        .chain(
+            unit.global_aggregates
+                .values()
+                .filter(|object| !object.is_file_static())
+                .map(|object| object.name().to_string()),
+        )
+        .chain(
+            unit.global_aggregate_arrays
+                .values()
+                .filter(|object| !object.is_file_static())
+                .map(|object| object.name().to_string()),
+        )
+        .collect::<BTreeSet<_>>();
+    let library_names = unit
+        .globals
+        .values()
+        .filter(|global| global.can_supply_library_value())
+        .map(|global| global.name().to_owned())
+        .collect::<BTreeSet<_>>();
+    for name in unit.function_declarations.keys() {
+        if defined.contains(name) {
+            continue;
+        }
+        let names = tables.program_object_names.entry(name.clone()).or_default();
+        std::sync::Arc::make_mut(names).extend(visible.iter().cloned());
+        if !library_names.is_empty() {
+            let names = tables
+                .c_library_names_by_function
+                .entry(name.clone())
+                .or_default();
+            std::sync::Arc::make_mut(names).extend(library_names.iter().cloned());
+        }
+    }
+}
+
 /// Records the objects, array shapes and locals of one C function that its
 /// contract may name.
 pub(super) fn record_function_tables(
     tables: &mut parser::ProgramLayouts,
-    function: syntax::C0Function,
+    function: crate::languages::interface::ImportedFunction,
 ) {
     let mut names: BTreeSet<String> = function
         .globals()
@@ -1219,21 +1415,47 @@ pub(super) fn record_function_tables(
                 .map(|object| object.name().to_string()),
         )
         .collect();
-    // Statement snapshots can name locals at the recorded boundary. Index
+    let mut library_names = function
+        .globals()
+        .values()
+        .filter(|global| global.can_supply_library_value())
+        .map(|global| global.name().to_owned())
+        .collect::<BTreeSet<_>>();
+    for parameter in function.parameters() {
+        library_names.remove(parameter.name());
+    }
+    for name in function
+        .static_locals()
+        .keys()
+        .chain(function.static_arrays().keys())
+        .chain(function.static_aggregates().keys())
+        .chain(function.static_aggregate_arrays().keys())
+    {
+        library_names.remove(name.source_name());
+    }
+    // Statement states can name locals at the recorded boundary. Index
     // their declarations once, alongside the function's ambient objects;
-    // snapshot lowering still checks whether each local is available there.
+    // state lowering still checks whether each local is available there.
+    // A local that shares a file-scope object's spelling leaves a contract's
+    // bare name to that object.
+    let ambient = names.clone();
+    let mut locals = BTreeSet::new();
     let mut pending = vec![function.body()];
     while let Some(statement) = pending.pop() {
         match statement {
-            syntax::C0Statement::Declare { name, .. }
-            | syntax::C0Statement::DeclareStructValue { name, .. } => {
-                names.insert(name.clone());
+            syntax::CStatement::Declare { name, .. }
+            | syntax::CStatement::DeclareStructValue { name, .. } => {
+                library_names.remove(name.source_name());
+                names.insert(name.source_name().to_owned());
+                if !ambient.contains(name.source_name()) {
+                    locals.insert(name.source_name().to_owned());
+                }
             }
-            syntax::C0Statement::Seq(first, second) => {
+            syntax::CStatement::Seq(first, second) => {
                 pending.push(second);
                 pending.push(first);
             }
-            syntax::C0Statement::If {
+            syntax::CStatement::If {
                 then_branch,
                 else_branch,
                 ..
@@ -1241,12 +1463,18 @@ pub(super) fn record_function_tables(
                 pending.push(else_branch);
                 pending.push(then_branch);
             }
-            syntax::C0Statement::While { body, .. }
-            | syntax::C0Statement::DoWhile { body, .. }
-            | syntax::C0Statement::Label {
+            syntax::CStatement::While { test, body, .. }
+            | syntax::CStatement::DoWhile { test, body, .. } => {
+                pending.push(body);
+                if let Some(test) = test {
+                    pending.push(test);
+                }
+            }
+            syntax::CStatement::Label {
                 statement: body, ..
             } => pending.push(body),
-            syntax::C0Statement::For {
+            syntax::CStatement::For {
+                test,
                 initializer,
                 body,
                 step,
@@ -1255,19 +1483,42 @@ pub(super) fn record_function_tables(
                 pending.push(step);
                 pending.push(body);
                 pending.push(initializer);
+                if let Some(test) = test {
+                    pending.push(test);
+                }
             }
-            syntax::C0Statement::Switch { cases, .. } => {
-                pending.extend(cases.iter().map(syntax::C0SwitchCase::body));
+            syntax::CStatement::Switch { cases, .. } => {
+                pending.extend(cases.iter().map(syntax::CSwitchCase::body));
             }
             _ => {}
         }
     }
+    if !library_names.is_empty()
+        || tables
+            .c_library_names_by_function
+            .contains_key(function.source_name())
+    {
+        let library_names = std::sync::Arc::new(library_names);
+        tables
+            .c_library_names_by_function
+            .insert(function.source_name().to_owned(), library_names.clone());
+        tables
+            .c_library_names_by_function
+            .insert(function.name().to_owned(), library_names);
+    }
+    let locals = std::sync::Arc::new(locals);
+    tables
+        .local_object_names
+        .insert(function.source_name().to_string(), locals.clone());
+    tables
+        .local_object_names
+        .insert(function.name().to_string(), locals);
     let names = std::sync::Arc::new(names);
     tables
-        .c_object_names
+        .program_object_names
         .insert(function.source_name().to_string(), names.clone());
     tables
-        .c_object_names
+        .program_object_names
         .insert(function.name().to_string(), names);
     let mut function_aggregate_objects = BTreeMap::new();
     for aggregate in function.global_aggregates().values() {
@@ -1300,7 +1551,7 @@ pub(super) fn record_function_tables(
     // Automatic struct values are address-backed too. Their C
     // spellings must carry a layout into sidecar field expressions;
     // otherwise `.field` silently falls back to offset zero.
-    function_aggregate_objects.extend(function.local_struct_values().clone());
+    function_aggregate_objects.extend(source_struct_names(function.local_struct_values()));
     tables
         .aggregate_objects
         .insert(function.name().to_string(), function_aggregate_objects);
@@ -1339,15 +1590,25 @@ pub(super) fn record_function_tables(
     // this function's contract exactly as a parameter is; the C
     // parser is the only place its struct name exists.
     // A sidecar names a function by its source spelling, and an
-    // inline body's kernel name carries an `#inline:<source>` suffix,
+    // internal-linkage function is indexed under its translation unit,
     // so keying this by the kernel name hid every inline function's
     // locals and read an eight-byte member as a four-byte one. Two
     // definitions sharing one source spelling leave no layouts rather
     // than guessing between them.
     let locals = parser::FunctionLocals {
         execution_name: Some(function.name().to_string()),
-        struct_pointers: function.local_struct_pointers().clone(),
-        references: function.local_references().clone(),
+        struct_pointers: source_struct_names(function.local_struct_pointers()),
+        references: function
+            .local_references()
+            .iter()
+            .filter_map(|name| name.source_spelling().map(str::to_owned))
+            .collect(),
+        pointers: function
+            .local_pointers()
+            .iter()
+            .filter_map(|name| name.source_spelling().map(str::to_owned))
+            .collect(),
+        loop_iterators: function.loop_iterators().to_vec(),
     };
     if function.name() != function.source_name() {
         tables
@@ -1370,7 +1631,7 @@ pub(super) fn record_function_tables(
 }
 
 pub(super) fn validate_modeled_pthread_binding(
-    units: &BTreeMap<String, syntax::C0TranslationUnit>,
+    units: &BTreeMap<String, syntax::CTranslationUnit>,
 ) -> Result<(), ClickError> {
     let header_source = BTreeMap::from([(
         "__click_modeled_pthread_reference.c",
@@ -1398,7 +1659,7 @@ pub(super) fn validate_modeled_pthread_binding(
 
     let mut found_pthread = BTreeSet::new();
     for (source_path, unit) in units {
-        for name in crate::languages::c::thread_runtime::MODELED_PTHREAD_FUNCTIONS {
+        for name in crate::languages::c::thread_runtime::modeled_pthread_functions() {
             if unit.shadowed_pthread_names.contains(name) {
                 return Err(ClickError::new(format!(
                     "modeled-pthread binding refuses local shadowing of `{name}` in `{source_path}`"
@@ -1476,7 +1737,7 @@ pub(super) fn validate_modeled_pthread_binding(
 /// objects are reached through qualified names, which need no list.
 pub(super) fn file_scope_object_names(
     click_source: &str,
-    c_sources: &CSourceContext<'_>,
+    c_sources: &ProgramSourceContext<'_>,
     target: CTarget,
 ) -> Result<BTreeSet<String>, ClickError> {
     let mut names = BTreeSet::new();

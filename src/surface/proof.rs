@@ -1,16 +1,27 @@
 use super::diagnostics::*;
 use super::validation::{collect_called_predicates, collect_resource_count_families, tactic_name};
 use super::*;
-use crate::kernel::{ExecutionFactSource, ExecutionFacts};
+#[cfg(test)]
+use crate::kernel::CompareRelation;
+use crate::kernel::MachineIntegerType;
+#[cfg(test)]
+use crate::kernel::binary_node;
+use crate::kernel::constant_u32;
+use crate::kernel::{ExecutionFactSource, ExecutionFacts, StoredExecutionValue};
+use crate::surface::proof::driver::DriveProof as _;
 use std::sync::Arc;
 
 mod attempt;
+#[path = "proof/driver/claims.rs"]
 mod claim_proofs;
+#[cfg(test)]
+pub(in crate::surface) use claim_proofs::bind_contract_scope_names;
 #[cfg(test)]
 pub(in crate::surface) use claim_proofs::count_flat_proof_units;
 pub(in crate::surface) use fixed_state_proofs::{
-    FixedStateLoweringOptions, evaluate_c_fragment_through_kernel,
-    evaluate_fixed_state_array_ref_through_kernel, evaluate_fixed_state_expression_through_kernel,
+    FixedStateLoweringOptions, capture_fixed_state_retained_expression_with_guards,
+    evaluate_expression_with_binding_policy, evaluate_fixed_state_array_ref_through_kernel,
+    evaluate_fixed_state_program_value, evaluate_program_expression_through_kernel,
     evaluate_resource_argument_through_kernel, evaluate_resource_fragment_through_kernel,
     lower_fixed_state_proposition_through_kernel,
     lower_fixed_state_proposition_through_kernel_with,
@@ -18,12 +29,19 @@ pub(in crate::surface) use fixed_state_proofs::{
 };
 mod cursor_execution;
 mod execution_planning;
+pub(in crate::surface) use execution_planning::probe_open_obligations;
 pub(in crate::surface) mod fact_reasoning;
 pub(in crate::surface) mod fixed_state_proofs;
+mod implicit_solve_scope;
+pub use implicit_solve_scope::{
+    check_audit_claim, without_implicit_solve_for_claim, without_proof_search,
+    without_proof_search_for_claim,
+};
+pub(in crate::surface) mod driver;
 mod language_context;
 mod proof_object;
 
-pub use proof_object::without_implicit_auto;
+pub use proof_object::without_implicit_solve;
 #[cfg(test)]
 pub(in crate::surface) use proof_object::{
     count_checked_execution_interface_joins, count_checked_expanded_execution_ifs,
@@ -32,37 +50,49 @@ pub(in crate::surface) use proof_object::{
 mod checked_drivers;
 mod execution_state;
 mod guarded_consequents;
+mod planned_steps;
+pub(in crate::surface) use planned_steps::PlannedStep;
+pub(in crate::surface) mod program_termination;
 mod pure_theorems;
+pub(in crate::surface) use pure_theorems::kernel_law_index_types;
+mod raise_lower_audit;
+#[cfg(test)]
+pub(in crate::surface) use raise_lower_audit::capture as capture_raise_lower_audit;
+mod raise_lower_census;
 mod resources;
+mod selected_arithmetic;
 mod signed_definedness;
 mod smart_closures;
 mod smart_execution;
-mod solver_bridges;
 mod source_context;
-mod spellability_census;
 mod structural;
 mod surface_certificates;
 mod surface_construction;
 mod surface_lowering;
-mod surface_synthesis;
+pub(in crate::surface) mod surface_synthesis;
 mod theorem_application;
 mod timing;
 mod wide_arithmetic;
 use crate::kernel::fresh_int32_variable_for_propositions;
 use crate::kernel::proof::{
-    ExceptionalContinuation, ExecutionFrontier, ExecutionProofCore, ExecutionRegionKind,
-    FrontierPosition, LoopControlExit, PersistentOrderedSet, PersistentSequence,
-    ProofExecutionContinuation, ProofFacts, SharedVec, old_reference_state,
+    ExceptionalContinuation, ExceptionalEntry, ExecutionFrontier, ExecutionProofCore,
+    ExecutionRegionKind, FrontierPosition, LoopControlExit, PersistentOrderedSet,
+    PersistentSequence, ProofExecutionContinuation, PureFactStore, exceptional_region,
+    old_reference_state,
 };
 
 pub(in crate::surface) use crate::kernel::proof::{
-    SnapshotBlindPropositionKey, snapshot_blind_proposition_key,
+    MemoryErasedPropositionKey, memory_erased_proposition_key,
 };
 use claim_proofs::finish_ordered_proof;
 pub(super) use claim_proofs::{
-    prove_claim_by_tactics, prove_claims_by_grouped_auto, prove_claims_by_grouped_script,
+    finish_contract_body_root, prove_claim_by_tactics, prove_claims_by_grouped_script,
+    prove_claims_by_implicit_tail,
 };
-pub(in crate::surface) use cursor_execution::surface_snapshot_selector;
+pub(in crate::surface) use cursor_execution::surface_program_point_selector;
+#[cfg(test)]
+#[cfg(not(feature = "fast-gate"))]
+pub(in crate::surface) use cursor_execution::take_step_diagnostic_resource_reads;
 use cursor_execution::*;
 
 #[cfg(test)]
@@ -79,27 +109,24 @@ pub(in crate::surface) fn collect_planning_statement_transitions<R>(
 }
 use checked_drivers::*;
 use execution_planning::*;
-pub(super) use execution_planning::{
-    StatementFactTransportPolicy, StatementPrerequisitePolicy, certified_statement_transitions,
-};
+pub(super) use execution_planning::{StatementPrerequisitePolicy, certified_statement_transitions};
 use execution_state::*;
 pub(super) use execution_state::{
-    capture_c0_proof_site_expansion, capture_c0_tactic_expansion,
     capture_prepared_proof_site_expansion, capture_prepared_tactic_expansion,
+    capture_program_proof_site_expansion, capture_program_tactic_expansion,
     capture_project_proof_site_expansion, capture_project_tactic_expansion,
 };
 #[cfg(test)]
 pub(super) use fact_reasoning::describe_condition_search_miss;
 use fact_reasoning::*;
-pub(super) use fact_reasoning::{condition_polarity_equivalent, exactly_available_fact};
+pub(super) use fact_reasoning::{condition_polarity_equivalent, differs_only_in_polarity};
 use fixed_state_proofs::*;
 use language_context::*;
 use proof_object::*;
 #[cfg(test)]
 pub(in crate::surface) use pure_theorems::PROVED_THEOREMS;
 pub(super) use pure_theorems::{
-    assumed_theorem_certification_authorities, is_kernel_standard_theorem_name,
-    pure_theorem_array_refs, pure_theorem_parameter_values, verify_concrete_theorem_definition,
+    is_kernel_standard_theorem_name, pure_theorem_array_refs, pure_theorem_parameter_values,
     verify_theorem_definition, verify_theorem_definitions,
 };
 #[cfg(test)]
@@ -109,22 +136,25 @@ use resources::*;
 use source_context::SourceContext;
 use structural::*;
 use surface_certificates::*;
-use surface_construction::*;
+pub(in crate::surface) use surface_synthesis::raise_program_slice_operation;
+#[cfg(test)]
+pub(super) use surface_synthesis::synthesize_surface_proposition_at_entry_and_post;
 #[cfg(test)]
 use surface_synthesis::{SURFACE_SYNTHESIS_DEPTH_LIMIT, bitvector_term_is_load_free};
-pub(super) use surface_synthesis::{
-    callback_source_name, synthesize_surface_equality_across_points, synthesize_surface_proposition,
-};
+pub(super) use surface_synthesis::{callback_source_name, synthesize_surface_proposition};
 use surface_synthesis::{
-    surface_synthesis_exhaustion_description, surface_synthesis_failure,
-    synthesize_surface_machine_expression,
-    synthesize_surface_proposition_with_bound_variable_names,
+    synthesize_surface_machine_expression, synthesize_surface_proposition_with_bound_variable_names,
 };
 use theorem_application::*;
 use timing::TacticTiming;
 pub(super) use timing::{SourceSiteKind, source_site_kind};
 
-type NextTopLevelStatement = (CState, CState, CStatement, Option<CStatement>);
+type NextTopLevelStatement = (
+    ExecutionState,
+    ExecutionState,
+    ProgramStatement,
+    Option<ProgramStatement>,
+);
 
 fn check_verification_deadline() -> Result<(), ClickError> {
     if crate::instrumentation::deadline_exceeded() {
@@ -171,7 +201,7 @@ pub(super) fn format_forall_instantiation_error(
         // tell a reader which premise to supply, and a premise the hypothesis
         // owes is exactly what they have to write down.
         Error::MissingGuard(missing) => format!(
-            "instantiated premise `{}` does not follow from the listed evidence",
+            "instantiated premise `{}` is not established by the available facts",
             spell(&missing),
         ),
         Error::SubstitutionRefused(reason) => {
@@ -187,37 +217,44 @@ pub(in crate::surface) fn normalizes_context_free(goal: &Proposition) -> bool {
 #[cfg(test)]
 mod certificate_tests {
     use super::*;
+    use crate::surface::tests::raw_machine_comparison;
 
     #[test]
     fn local_index_surface_candidates_reject_nested_loads() {
-        let pointer = Pointer {
-            block: "data".into(),
-            offset: PointerOffsetTerm::Constant(0),
-        };
-        let load = Bitvector32Term::MemoryLoad(
-            crate::kernel::intern_c_memory(CMemory::new()),
+        let pointer = Address::new("data".into(), AddressOffset::constant(0));
+        let load = OldMachineTerm::read_named(
+            crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory(SymbolicMemory::new()))),
             Box::new(pointer),
-            crate::kernel::LoadKind::Bits32,
+            crate::kernel::LoadKind::Int32,
         );
 
-        assert!(bitvector_term_is_load_free(&Bitvector32Term::Add(
-            Box::new(Bitvector32Term::Variable(Variable(1))),
-            Box::new(Bitvector32Term::Constant(1)),
+        assert!(bitvector_term_is_load_free(&binary_node!(
+            Int32,
+            Add,
+            OldMachineTerm::var(Variable(1)),
+            OldMachineTerm::constant(1),
         )));
-        assert!(!bitvector_term_is_load_free(&Bitvector32Term::Add(
-            Box::new(load),
-            Box::new(Bitvector32Term::Constant(1)),
+        assert!(!bitvector_term_is_load_free(&binary_node!(
+            Int32,
+            Add,
+            load,
+            OldMachineTerm::constant(1),
         )));
     }
 
     #[test]
     fn surface_synthesis_rejects_too_deep_terms_with_a_bounded_reason() {
-        let mut term = Bitvector32Term::Variable(Variable(1));
+        let mut term = OldMachineTerm::var(Variable(1));
         for _ in 0..=SURFACE_SYNTHESIS_DEPTH_LIMIT {
-            term = Bitvector32Term::Add(Box::new(term), Box::new(Bitvector32Term::Constant(1)));
+            term = binary_node!(Int32, Add, term, OldMachineTerm::constant(1));
         }
-        let proposition = Proposition::ConditionIs(
-            ConditionTerm::Bitvector32Equal(Box::new(term), Box::new(Bitvector32Term::Constant(0))),
+        let proposition = Proposition::condition_is(
+            raw_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                &term,
+                &OldMachineTerm::constant(0),
+            ),
             true,
         );
 
@@ -225,177 +262,35 @@ mod certificate_tests {
             synthesize_surface_proposition(
                 &proposition,
                 ParameterBinding::default(),
-                &CState::new()
+                &ExecutionState::new()
             )
             .is_none()
         );
-        let reason = surface_synthesis_failure("could not reconstruct test fact", &proposition);
-        assert!(reason.contains("bounded bitvector search"), "{reason}");
-        assert!(!reason.contains("Variable("), "{reason}");
     }
 
     #[test]
-    fn snapshot_annotation_rejects_deep_logic_without_using_the_native_stack() {
-        let mut surface = ClickProposition::Comparison {
-            left: ContractExpression::CBinding("value".to_string()),
+    fn state_annotation_rejects_deep_logic_without_using_the_native_stack() {
+        let mut surface = SyntaxProposition::Comparison {
+            left: SyntaxTerm::ProgramBinding("value".to_string()),
             operator: ComparisonOperator::Equal,
-            right: ContractExpression::CFragment(CExpression::Value(CValue::Int32(
-                Bitvector32Term::Constant(0),
+            right: SyntaxTerm::ProgramExpression(ProgramExpression::value(crate::kernel::int32(
+                OldMachineTerm::constant(0),
             ))),
         };
-        for _ in 0..=SNAPSHOT_ANNOTATION_DEPTH_LIMIT {
-            surface = ClickProposition::Not(Box::new(surface));
+        for _ in 0..=PROGRAM_POINT_ANNOTATION_DEPTH_LIMIT {
+            surface = SyntaxProposition::Not(Box::new(surface));
         }
         let point = ProgramPointRef {
-            region: CodeRegionRef::Statement(0),
+            region: CodeRegionRef::Region(0),
             kind: ProgramPointKind::Entry,
         };
 
-        let error = surface_at_snapshot(&surface, &point)
-            .expect_err("deep snapshot annotation must stop structurally");
+        let error = surface_at_program_point(&surface, &point)
+            .expect_err("deep state annotation must stop structurally");
         assert!(
             error.message().contains("structural depth bound"),
             "{error}"
         );
-    }
-
-    #[test]
-    fn snapshot_index_finds_a_late_exact_selector_inside_a_quantifier() {
-        let early_memory = CMemory::new().with_block("early", 4);
-        let target_memory = CMemory::new().with_block("target", 4);
-        let pointer = Pointer {
-            block: "target".into(),
-            offset: PointerOffsetTerm::Constant(0),
-        };
-        let kernel = Proposition::ForAll {
-            name: Default::default(),
-            var: Variable(7),
-            sort: Sort::Bitvector32,
-            body: Box::new(Proposition::ConditionIs(
-                ConditionTerm::Bitvector32Equal(
-                    Box::new(Bitvector32Term::MemoryLoad(
-                        crate::kernel::intern_c_memory(target_memory.clone()),
-                        Box::new(pointer),
-                        crate::kernel::LoadKind::Bits32,
-                    )),
-                    Box::new(Bitvector32Term::Variable(Variable(7))),
-                ),
-                true,
-            )),
-        };
-        let early = ProgramPointRef {
-            region: CodeRegionRef::Statement(0),
-            kind: ProgramPointKind::Entry,
-        };
-        let late = ProgramPointRef {
-            region: CodeRegionRef::Statement(99),
-            kind: ProgramPointKind::Entry,
-        };
-        let mut states = RecordedSnapshots::new();
-        states.insert(early, CState::new().with_memory(early_memory));
-        states.insert(late.clone(), CState::new().with_memory(target_memory));
-
-        let (exact, compatible) = snapshot_indexed_selectors(&kernel, &states);
-        assert_eq!(
-            exact
-                .iter()
-                .map(|(selector, _)| *selector)
-                .collect::<Vec<_>>(),
-            vec![&SnapshotSelector::ProgramPoint(late)]
-        );
-        assert!(compatible.is_empty());
-    }
-
-    #[test]
-    fn missing_snapshot_form_reports_a_concise_indexed_failure() {
-        let target_memory = CMemory::new().with_block("target", 4);
-        let pointer = Pointer {
-            block: "target".into(),
-            offset: PointerOffsetTerm::Constant(0),
-        };
-        let kernel = Proposition::ConditionIs(
-            ConditionTerm::Bitvector32Equal(
-                Box::new(Bitvector32Term::MemoryLoad(
-                    crate::kernel::intern_c_memory(target_memory),
-                    Box::new(pointer),
-                    crate::kernel::LoadKind::Bits32,
-                )),
-                Box::new(Bitvector32Term::Constant(0)),
-            ),
-            true,
-        );
-        let state = CState::new().with_memory(CMemory::new().with_block("current", 4));
-
-        let facts = ProofFacts::from_ordered(&[]);
-        let error = checked_surface_comparison_fact_in_state_with_indexed_facts(
-            ExecutionView::new(
-                &ExecutionFrontier::default(),
-                &ExecutionFacts::new(),
-                &RecordedSnapshots::new(),
-                &SurfacePropositionMap::default(),
-                None,
-            ),
-            &kernel,
-            SurfaceFactMatch::CanonicalExact,
-            &facts,
-            facts.assumptions(),
-            ParameterBinding::default(),
-            &state,
-            SpecDefinitions::new(
-                &PredicateEnvironment::new(&[]),
-                &ClickFunctionEnvironment::new(&[]),
-            ),
-        )
-        .expect_err("an unrecorded snapshot should have no surface form");
-
-        assert!(
-            error
-                .message()
-                .contains("0 exact and 0 compatible recorded snapshots"),
-            "{error}"
-        );
-        assert!(!error.message().contains("CMemory"), "{error}");
-    }
-
-    #[test]
-    fn snapshot_variant_search_reaches_a_candidate_after_eight() {
-        let base = ClickProposition::Comparison {
-            left: ContractExpression::CBinding("value".to_string()),
-            operator: ComparisonOperator::Equal,
-            right: ContractExpression::CFragment(CExpression::Value(CValue::Int32(
-                Bitvector32Term::Constant(0),
-            ))),
-        };
-        let selectors = (0..20)
-            .map(|index| {
-                SnapshotSelector::ProgramPoint(ProgramPointRef {
-                    region: CodeRegionRef::Statement(index),
-                    kind: ProgramPointKind::Entry,
-                })
-            })
-            .collect::<Vec<_>>();
-        let variants = comparison_snapshot_variants(&base, &selectors)
-            .expect("comparison should have snapshot variants");
-        let position = variants
-            .iter()
-            .position(|candidate| {
-                matches!(
-                    candidate,
-                    ClickProposition::Comparison {
-                        left: ContractExpression::At {
-                            selector: SnapshotSelector::ProgramPoint(ProgramPointRef {
-                                region: CodeRegionRef::Statement(2),
-                                kind: ProgramPointKind::Entry,
-                            }),
-                            ..
-                        },
-                        ..
-                    }
-                )
-            })
-            .expect("the late program point should remain a candidate");
-
-        assert!(position > 8, "late valid candidates must not be truncated");
     }
 
     fn linear_tactic_coordinates(node: &InternalProofNode) -> Vec<(usize, usize)> {
@@ -409,6 +304,10 @@ mod certificate_tests {
                     .collect::<Vec<_>>();
                 coordinates.extend(linear_tactic_coordinates(continuation));
                 coordinates
+            }
+            // Switch arms are built only after resolving the C switch at the frontier.
+            InternalProofNode::SwitchBranch { continuation, .. } => {
+                linear_tactic_coordinates(continuation)
             }
             InternalProofNode::Done => Vec::new(),
             InternalProofNode::Linear {
@@ -463,7 +362,7 @@ mod certificate_tests {
 
     #[test]
     fn generated_certificate_steps_retain_one_owning_source_occurrence() {
-        let tactics = [ProofTactic::Step, ProofTactic::Assumption];
+        let tactics = [ProofTactic::Step, ProofTactic::CloseByFact];
         let source = build_internal_proof(&tactics, "source").expect("source proof should build");
         let generated = build_generated_certificate_proof(&tactics, "generated", 7)
             .expect("generated certificate should build");
@@ -519,13 +418,13 @@ mod certificate_tests {
     #[test]
     fn deferred_tactics_retain_their_owning_source_occurrence() {
         let mut execution = ExecutionProofState::at_entry(
-            CState::new(),
+            ExecutionState::new(),
             ExecutionFrontier::default(),
-            RecordedSnapshots::new(),
+            RecordedStates::new(),
             SurfacePropositionMap::default(),
             PersistentSequence::default(),
         );
-        execution.defer_post_execution(9, 2, PostExecutionTactic::Simp, None);
+        execution.defer_post_execution(9, 2, PostExecutionTactic::Solve, None);
 
         let mut deferred_entries = execution.post_execution_tactics.iter();
         let deferred = deferred_entries
@@ -534,18 +433,18 @@ mod certificate_tests {
         assert!(deferred_entries.next().is_none());
         assert_eq!(deferred.tactic_index, 9);
         assert_eq!(deferred.source_index, 2);
-        assert!(matches!(deferred.tactic, PostExecutionTactic::Simp));
+        assert!(matches!(deferred.tactic, PostExecutionTactic::Solve));
     }
 
     #[test]
     fn timing_classifies_a_have_with_only_simple_tactics_as_simple() {
         let have = ProofTactic::Have(ProofHave {
-            proposition: ClickProposition::Comparison {
-                left: ContractExpression::CFragment(CExpression::Value(int32(1))),
+            proposition: SyntaxProposition::Comparison {
+                left: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(1))),
                 operator: ComparisonOperator::Equal,
-                right: ContractExpression::CFragment(CExpression::Value(int32(1))),
+                right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(1))),
             },
-            proof: SourceProof::Script(vec![ProofTactic::Assumption]),
+            proof: SourceProof::Script(vec![ProofTactic::CloseByFact]),
         });
 
         assert_eq!(source_site_kind(&have), SourceSiteKind::SimpleOperation);
@@ -553,14 +452,14 @@ mod certificate_tests {
 
     #[test]
     fn timing_classifies_smart_and_structural_have_sites_separately() {
-        let proposition = ClickProposition::Comparison {
-            left: ContractExpression::CFragment(CExpression::Value(int32(1))),
+        let proposition = SyntaxProposition::Comparison {
+            left: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(1))),
             operator: ComparisonOperator::Equal,
-            right: ContractExpression::CFragment(CExpression::Value(int32(1))),
+            right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(1))),
         };
         let smart = ProofTactic::Have(ProofHave {
             proposition: proposition.clone(),
-            proof: SourceProof::Tactic(SmartTactic::Simp),
+            proof: SourceProof::Tactic(SmartTactic::Solve),
         });
         let structural = ProofTactic::Have(ProofHave {
             proposition,
@@ -580,12 +479,12 @@ mod certificate_tests {
     #[test]
     fn post_execution_timing_charges_have_as_control() {
         let have = PostExecutionTactic::Have(ProofHave {
-            proposition: ClickProposition::Comparison {
-                left: ContractExpression::CFragment(CExpression::Value(int32(1))),
+            proposition: SyntaxProposition::Comparison {
+                left: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(1))),
                 operator: ComparisonOperator::Equal,
-                right: ContractExpression::CFragment(CExpression::Value(int32(1))),
+                right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(1))),
             },
-            proof: SourceProof::Script(vec![ProofTactic::Assumption]),
+            proof: SourceProof::Script(vec![ProofTactic::CloseByFact]),
         });
 
         assert_eq!(post_execution_tactic_timing(&have), ("have", "control"));
@@ -596,13 +495,13 @@ mod certificate_tests {
         let file = parse(
             r#"
                 theorem reflexive(x: int32) {
-                    ensures x <= x by auto();
+                    ensures x <= x;
                 }
             "#,
         )
         .expect("theorem should parse");
         let predicate_environment = PredicateEnvironment::new(file.predicate_definitions())
-            .with_contracts(file.contract_definitions(), &file.c_function_names);
+            .with_contracts(file.contract_definitions(), &file.program_function_names);
         let click_function_environment =
             ClickFunctionEnvironment::new(file.click_function_definitions());
         let spec_definitions =
@@ -618,12 +517,12 @@ mod certificate_tests {
             theorem.name(),
             surface_goal,
             ContractEnvironment::new(&context.values, &context.array_refs),
-            &context.memory,
+            &context.point,
             spec_definitions,
         )
         .expect("goal should lower");
         let root = Proof::for_pure_surface_goal(
-            "reflexive.ensures_0",
+            crate::surface::ClaimId::test("ensures"),
             &context.requires,
             goal.clone(),
             surface_goal.clone(),
@@ -632,17 +531,15 @@ mod certificate_tests {
             &theorem_environment,
         );
         let error = root
-            .apply_step(ProofStep::Assumption)
+            .driver()
+            .apply_step(ProofStep::Intro)
             .err()
             .expect("a rejected candidate must not be reported as success");
-        assert!(
-            error.message().contains("assumption"),
-            "{}",
-            error.message()
-        );
+        assert!(error.message().contains("intro"), "{}", error.message());
         assert!(root.certificate().steps().is_empty());
         let completed = root
-            .apply_step(ProofStep::Normalize)
+            .driver()
+            .apply_step(ProofStep::CloseByFact)
             .expect("failed validation must not mutate the retained root");
         assert_eq!(
             completed.completed_proposition().unwrap().proposition(),
@@ -651,144 +548,154 @@ mod certificate_tests {
     }
 
     #[test]
-    fn direct_pure_auto_and_simp_retain_checked_simple_proofs() {
-        let file = parse(
-            r#"
+    fn direct_pure_solve_and_solve_retain_checked_simple_proofs() {
+        let source = r#"
                 theorem required(x: int32) {
                     requires x >= 0;
-                    ensures x >= 0 by auto();
+                    ensures x >= 0;
                 }
 
                 theorem reflexive(x: int32) {
-                    ensures x == x by simp();
+                    ensures x == x by close();
                 }
 
                 theorem applied(x: int32) {
                     requires x >= 0;
                     ensures x >= 0 by {
-                        apply(required(x)) using { x >= 0; }
+                        apply(required(x));
                     }
                 }
 
-                theorem applied_then_simp(x: int32) {
+                theorem applied_then_solve(x: int32) {
                     requires x >= 0;
                     ensures (x >= 0) and (x >= 0) by {
                         apply(required(x));
-                        simp();
+                        close();
                     }
                 }
 
                 theorem implication(x: int32) {
                     ensures (x >= 0) implies (x >= 0) by {
-                        intro();
-                        assumption();
+                        intro() {
+                            close();
+                        }
                     }
                 }
 
                 theorem conjunction(x: int32) {
                     requires x >= 0;
                     requires x <= 10;
-                    ensures (x >= 0) and (x <= 10) by simp();
+                    ensures (x >= 0) and (x <= 10) by close();
                 }
 
                 theorem disjunction(x: int32) {
                     requires x >= 0;
-                    ensures (x >= 0) or (x < 0) by auto();
+                    ensures (x >= 0) or (x < 0);
                 }
 
                 theorem impossible(x: int32) {
                     requires x >= 0;
                     requires not (x >= 0);
-                    ensures x == 0 by {
-                        contradiction(x >= 0);
-                    }
+                    ensures x == 0 by close();
                 }
-            "#,
-        )
-        .expect("theorems should parse");
+            "#;
+        let file = parse(source).expect("theorems should parse");
         let predicate_environment = PredicateEnvironment::new(file.predicate_definitions())
-            .with_contracts(file.contract_definitions(), &file.c_function_names);
+            .with_contracts(file.contract_definitions(), &file.program_function_names);
         let click_function_environment =
             ClickFunctionEnvironment::new(file.click_function_definitions());
 
-        let verified = verify_theorem_definitions(
-            TheoremEnvironment::new(&[]),
-            file.theorem_definitions(),
-            SpecDefinitions::new(&predicate_environment, &click_function_environment),
-            None,
-            &ResourceEnvironment::new(&[]),
-            std::sync::Arc::new(FunctionSourceRegistry::default()),
-        );
-        let verified = verified.expect("direct checked pure proofs should verify");
+        let verified = without_proof_search_for_claim(
+            &crate::surface::claim_labels::claim(source, &[], "ensures x == 0"),
+            || {
+                verify_theorem_definitions(
+                    TheoremEnvironment::new(&[]),
+                    file.theorem_definitions(),
+                    SpecDefinitions::new(&predicate_environment, &click_function_environment),
+                    None,
+                    &ResourceEnvironment::new(&[]),
+                    std::sync::Arc::new(FunctionSourceRegistry::default()),
+                )
+                .map_err(|error| error.report())
+            },
+        )
+        .expect("direct checked pure proofs should verify");
         assert_eq!(
             verified[0].proof_tactics().as_deref(),
-            Some([ProofTactic::Assumption].as_slice())
+            Some([ProofTactic::CloseByFact].as_slice())
         );
         assert_eq!(
             verified[1].proof_tactics().as_deref(),
-            Some([ProofTactic::Normalize].as_slice())
+            Some([ProofTactic::CloseByFact].as_slice())
         );
         assert!(matches!(
             verified[2].proof_tactics().as_deref(),
-            Some([ProofTactic::ApplyTheoremUsing { .. }])
+            Some([ProofTactic::ApplyTheorem(_), ProofTactic::CloseByFact])
         ));
         assert!(matches!(
             verified[3].proof_tactics().as_deref(),
             Some([
-                ProofTactic::ApplyTheoremUsing { application, premises },
-                ProofTactic::Assumption,
-            ]) if application.name == "required" && premises.len() == 1
+                ProofTactic::ApplyTheorem(application),
+                ProofTactic::CloseByFact,
+            ]) if application.name == "required"
+        ));
+        assert!(matches!(
+            verified[4].proof_tactics().as_deref(),
+            Some([ProofTactic::IntroBlock { binder: None, body }])
+                if matches!(body.as_slice(), [ProofTactic::CloseByFact])
         ));
         assert_eq!(
-            verified[4].proof_tactics().as_deref(),
-            Some([ProofTactic::Intro, ProofTactic::Assumption].as_slice())
-        );
-        assert_eq!(
             verified[5].proof_tactics().as_deref(),
-            Some([ProofTactic::Assumption].as_slice())
+            Some([ProofTactic::CloseByFact].as_slice())
         );
         assert_eq!(
             verified[6].proof_tactics().as_deref(),
-            Some([ProofTactic::Assumption].as_slice())
+            Some([ProofTactic::CloseByFact].as_slice())
         );
         assert!(matches!(
             verified[7].proof_tactics().as_deref(),
-            Some([ProofTactic::Contradiction(_)])
+            Some([ProofTactic::CloseByFact])
         ));
     }
 
     #[test]
     fn path_aligned_certificates_preserve_branch_structure() {
-        let condition = ClickProposition::Comparison {
-            left: ContractExpression::CFragment(CExpression::Variable("x".to_string())),
+        let condition = SyntaxProposition::Comparison {
+            left: SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                ("x".to_string()).into(),
+            )),
             operator: ComparisonOperator::Equal,
-            right: ContractExpression::CFragment(CExpression::Value(int32(0))),
+            right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
         };
-        let assumption = ProofCertificate::from_proof_tactics(&[ProofTactic::Assumption])
-            .expect("assumption is a certificate");
-        let normalize = ProofCertificate::from_proof_tactics(&[ProofTactic::Normalize])
-            .expect("normalize is a certificate");
+        let known = ProofCertificate::from_proof_tactics(&[ProofTactic::CloseByFact])
+            .expect("known is a certificate");
+        let enumerate = ProofCertificate::from_proof_tactics(&[ProofTactic::Enumerate])
+            .expect("enumerate is a certificate");
 
         let merged = merge_path_aligned_certificates(
             "branching",
             vec![
                 PathCertificate {
                     case_path: vec![ProofCaseChoice {
+                        loop_guard: None,
+                        disjunction: false,
                         condition: condition.clone(),
                         value: true,
                         match_arm: None,
                     }],
                     case_offsets: None,
-                    certificate: assumption,
+                    certificate: known,
                 },
                 PathCertificate {
                     case_path: vec![ProofCaseChoice {
+                        loop_guard: None,
+                        disjunction: false,
                         condition: condition.clone(),
                         value: false,
                         match_arm: None,
                     }],
                     case_offsets: None,
-                    certificate: normalize,
+                    certificate: enumerate,
                 },
             ],
         )
@@ -806,47 +713,58 @@ mod certificate_tests {
             panic!("different path certificates should produce one proof branch");
         };
         assert_eq!(merged_condition, &condition);
-        assert_eq!(then_proof.to_proof_tactics(), vec![ProofTactic::Assumption]);
-        assert_eq!(else_proof.to_proof_tactics(), vec![ProofTactic::Normalize]);
+        assert_eq!(
+            then_proof.to_proof_tactics(),
+            vec![ProofTactic::CloseByFact]
+        );
+        assert_eq!(else_proof.to_proof_tactics(), vec![ProofTactic::Enumerate]);
     }
 
     #[test]
     fn path_aligned_certificates_reject_incompatible_frontiers() {
-        let condition = ClickProposition::Comparison {
-            left: ContractExpression::CFragment(CExpression::Variable("x".to_string())),
+        let condition = SyntaxProposition::Comparison {
+            left: SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                ("x".to_string()).into(),
+            )),
             operator: ComparisonOperator::Equal,
-            right: ContractExpression::CFragment(CExpression::Value(int32(0))),
+            right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
         };
-        let other = ClickProposition::Comparison {
-            left: ContractExpression::CFragment(CExpression::Variable("y".to_string())),
+        let other = SyntaxProposition::Comparison {
+            left: SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                ("y".to_string()).into(),
+            )),
             operator: ComparisonOperator::Equal,
-            right: ContractExpression::CFragment(CExpression::Value(int32(0))),
+            right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
         };
-        let assumption = ProofCertificate::from_proof_tactics(&[ProofTactic::Assumption])
-            .expect("assumption is a certificate");
-        let normalize = ProofCertificate::from_proof_tactics(&[ProofTactic::Normalize])
-            .expect("normalize is a certificate");
+        let known = ProofCertificate::from_proof_tactics(&[ProofTactic::CloseByFact])
+            .expect("known is a certificate");
+        let enumerate = ProofCertificate::from_proof_tactics(&[ProofTactic::Enumerate])
+            .expect("enumerate is a certificate");
 
         let error = merge_path_aligned_certificates(
             "branching",
             vec![
                 PathCertificate {
                     case_path: vec![ProofCaseChoice {
+                        loop_guard: None,
+                        disjunction: false,
                         condition,
                         value: true,
                         match_arm: None,
                     }],
                     case_offsets: None,
-                    certificate: assumption,
+                    certificate: known,
                 },
                 PathCertificate {
                     case_path: vec![ProofCaseChoice {
+                        loop_guard: None,
+                        disjunction: false,
                         condition: other,
                         value: false,
                         match_arm: None,
                     }],
                     case_offsets: None,
-                    certificate: normalize,
+                    certificate: enumerate,
                 },
             ],
         )
@@ -879,17 +797,14 @@ enum InternalProofNode {
     Open {
         index: usize,
         source_index: usize,
-        resource: ResourceClause,
-        /// `open(r) { ... } by { ... }`: the proof of the body fact the
-        /// closing fold leaves open.
-        close_proof: Option<Vec<ProofTactic>>,
+        resource: OpenTarget,
         body: Box<InternalProofNode>,
         continuation: Box<InternalProofNode>,
     },
     If {
         index: usize,
         source_index: usize,
-        condition: ClickProposition,
+        condition: SyntaxProposition,
         ensuring: Option<Vec<ProofAssertion>>,
         then_branch: Box<InternalProofNode>,
         else_branch: Box<InternalProofNode>,
@@ -897,12 +812,13 @@ enum InternalProofNode {
     },
     /// `cases` on two sides of an available disjunction. A wider `cases`
     /// nests on the left, as `A or B or C` parses: `then_branch` is then
-    /// itself a `Cases` on the earlier arms. Its arms rejoin and finish as
-    /// a proof `if`'s do.
+    /// itself a `Cases` on the earlier arms. An explicit join uses the
+    /// same interface at every level of the split.
     Cases {
         index: usize,
         source_index: usize,
-        disjunction: ClickProposition,
+        disjunction: SyntaxProposition,
+        ensuring: Option<Vec<ProofAssertion>>,
         then_branch: Box<InternalProofNode>,
         else_branch: Box<InternalProofNode>,
         continuation: Box<InternalProofNode>,
@@ -915,9 +831,17 @@ enum InternalProofNode {
         else_branch: Box<InternalProofNode>,
         continuation: Box<InternalProofNode>,
     },
+    SwitchBranch {
+        index: usize,
+        source_index: usize,
+        branch: Arc<ProofSwitchBranch>,
+        continuation: Box<InternalProofNode>,
+    },
     CallOutcomes {
         index: usize,
         source_index: usize,
+        ensuring: Option<Vec<ProofAssertion>>,
+        payload_bindings: [Option<String>; 2],
         returned_branch: Box<InternalProofNode>,
         threw_branch: Box<InternalProofNode>,
         continuation: Box<InternalProofNode>,
@@ -930,13 +854,23 @@ pub(super) enum ProofTacticSource {
     GeneratedBy { source_index: usize },
 }
 
+/// Whether the script runner appends the implicit tail to `tactics`.
+pub(in crate::surface) fn script_ends_with_implicit_tail(tactics: &[ProofTactic]) -> bool {
+    claim_proofs::with_implicit_tail(tactics).1
+}
+
 fn build_internal_proof_with_source(
     tactics: &[ProofTactic],
     claim_label: &str,
     source: ProofTacticSource,
 ) -> Result<InternalProofNode, ClickError> {
     match source {
-        ProofTacticSource::SourceSyntax => build_internal_proof(tactics, claim_label),
+        ProofTacticSource::SourceSyntax => {
+            // The tail's site follows the script's last written tactic, so
+            // its execution and closing are charged to a smart budget there.
+            let (tactics, _) = claim_proofs::with_implicit_tail(tactics);
+            build_internal_proof(&tactics, claim_label)
+        }
         ProofTacticSource::GeneratedBy { source_index } => {
             build_generated_certificate_proof(tactics, claim_label, source_index)
         }
@@ -979,6 +913,9 @@ fn set_generated_proof_source_index(node: &mut InternalProofNode, owning_source_
                 for arm in arms {
                     set_generated_proof_source_index(arm, owning_source_index);
                 }
+            }
+            InternalProofNode::SwitchBranch { source_index, .. } => {
+                *source_index = owning_source_index;
             }
             InternalProofNode::Linear { tactics, .. } => {
                 for tactic in tactics {
@@ -1050,6 +987,13 @@ fn detach_generated_suffix_from_source_indices(
                     detach_generated_suffix_from_source_indices(arm, first_generated_tactic_index);
                 }
             }
+            InternalProofNode::SwitchBranch {
+                index,
+                source_index,
+                ..
+            } => {
+                detach(*index, source_index);
+            }
             InternalProofNode::Linear { tactics, .. } => {
                 for tactic in tactics {
                     detach(tactic.index, &mut tactic.source_index);
@@ -1110,6 +1054,20 @@ fn detach_generated_suffix_from_source_indices(
 }
 
 impl InternalProofNode {
+    fn continuation(&self) -> Option<&Self> {
+        match self {
+            Self::Done => None,
+            Self::Match { continuation, .. }
+            | Self::Linear { continuation, .. }
+            | Self::Open { continuation, .. }
+            | Self::If { continuation, .. }
+            | Self::Cases { continuation, .. }
+            | Self::Branch { continuation, .. }
+            | Self::SwitchBranch { continuation, .. }
+            | Self::CallOutcomes { continuation, .. } => Some(continuation),
+        }
+    }
+
     /// The rest of the proof after this node, or `None` for `Done`.
     fn continuation_mut(&mut self) -> Option<&mut Box<InternalProofNode>> {
         match self {
@@ -1120,6 +1078,7 @@ impl InternalProofNode {
             | InternalProofNode::If { continuation, .. }
             | InternalProofNode::Cases { continuation, .. }
             | InternalProofNode::Branch { continuation, .. }
+            | InternalProofNode::SwitchBranch { continuation, .. }
             | InternalProofNode::CallOutcomes { continuation, .. } => Some(continuation),
         }
     }
@@ -1169,7 +1128,6 @@ impl Clone for InternalProofNode {
                     index,
                     source_index,
                     resource,
-                    close_proof,
                     body,
                     continuation,
                 } => (
@@ -1177,7 +1135,6 @@ impl Clone for InternalProofNode {
                         index: *index,
                         source_index: *source_index,
                         resource: resource.clone(),
-                        close_proof: close_proof.clone(),
                         body: body.clone(),
                         continuation: Box::new(InternalProofNode::Done),
                     },
@@ -1207,6 +1164,7 @@ impl Clone for InternalProofNode {
                     index,
                     source_index,
                     disjunction,
+                    ensuring,
                     then_branch,
                     else_branch,
                     continuation,
@@ -1215,6 +1173,7 @@ impl Clone for InternalProofNode {
                         index: *index,
                         source_index: *source_index,
                         disjunction: disjunction.clone(),
+                        ensuring: ensuring.clone(),
                         then_branch: then_branch.clone(),
                         else_branch: else_branch.clone(),
                         continuation: Box::new(InternalProofNode::Done),
@@ -1239,9 +1198,25 @@ impl Clone for InternalProofNode {
                     },
                     continuation,
                 ),
+                InternalProofNode::SwitchBranch {
+                    index,
+                    source_index,
+                    branch,
+                    continuation,
+                } => (
+                    InternalProofNode::SwitchBranch {
+                        index: *index,
+                        source_index: *source_index,
+                        branch: branch.clone(),
+                        continuation: Box::new(InternalProofNode::Done),
+                    },
+                    continuation,
+                ),
                 InternalProofNode::CallOutcomes {
                     index,
                     source_index,
+                    ensuring,
+                    payload_bindings,
                     returned_branch,
                     threw_branch,
                     continuation,
@@ -1249,6 +1224,8 @@ impl Clone for InternalProofNode {
                     InternalProofNode::CallOutcomes {
                         index: *index,
                         source_index: *source_index,
+                        ensuring: ensuring.clone(),
+                        payload_bindings: payload_bindings.clone(),
                         returned_branch: returned_branch.clone(),
                         threw_branch: threw_branch.clone(),
                         continuation: Box::new(InternalProofNode::Done),
@@ -1296,7 +1273,7 @@ impl Drop for InternalProofNode {
 /// Each control tactic holds the rest of its script as its continuation, so
 /// a script of N sequential control tactics is a chain N nodes deep. The
 /// chain is built front to back in a loop and linked from the back; only a
-/// written nesting (an arm, a case, an `open` body) recurses.
+/// written nesting (an arm, a case, a `with` body) recurses.
 fn build_internal_proof_at(
     tactics: &[ProofTactic],
     index_offset: usize,
@@ -1313,6 +1290,7 @@ fn build_internal_proof_at(
                     ProofTactic::If(_)
                         | ProofTactic::Cases(_)
                         | ProofTactic::Branch(_)
+                        | ProofTactic::SwitchBranch(_)
                         | ProofTactic::CallOutcomes(_)
                         | ProofTactic::Open(_)
                         | ProofTactic::Match(_)
@@ -1386,6 +1364,7 @@ fn build_internal_proof_at(
             }
             ProofTactic::Cases(proof_cases) => build_cases_node(
                 proof_cases.arms(),
+                &proof_cases.ensuring,
                 index,
                 source_index,
                 source_index,
@@ -1410,11 +1389,19 @@ fn build_internal_proof_at(
                     continuation: Box::new(InternalProofNode::Done),
                 }
             }
+            ProofTactic::SwitchBranch(branch) => InternalProofNode::SwitchBranch {
+                index,
+                source_index,
+                branch: branch.clone(),
+                continuation: Box::new(InternalProofNode::Done),
+            },
             ProofTactic::CallOutcomes(outcomes) => {
                 let returned_width = source_tactic_count(&outcomes.returned_tactics);
                 InternalProofNode::CallOutcomes {
                     index,
                     source_index,
+                    ensuring: outcomes.ensuring.clone(),
+                    payload_bindings: outcomes.payload_bindings.clone(),
                     returned_branch: Box::new(build_internal_proof_at(
                         &outcomes.returned_tactics,
                         index + 1,
@@ -1432,7 +1419,6 @@ fn build_internal_proof_at(
                 index,
                 source_index,
                 resource: proof_open.resource.clone(),
-                close_proof: proof_open.close_proof.clone(),
                 body: Box::new(build_internal_proof_at(
                     &proof_open.tactics,
                     index + 1,
@@ -1461,6 +1447,7 @@ fn build_internal_proof_at(
 /// level of a wide `cases` has its own.
 fn build_cases_node(
     arms: &[ProofCaseArm],
+    ensuring: &Option<Vec<ProofAssertion>>,
     index: usize,
     source_index: usize,
     written_source_index: usize,
@@ -1479,27 +1466,22 @@ fn build_cases_node(
         // The earlier arms split again inside this arm and rejoin there
         // when the outer split's arms do; arms that finish the proof finish
         // it on their own as before.
-        let mut inner = build_cases_node(
+        build_cases_node(
             earlier,
+            ensuring,
             index + 1,
             SYNTHETIC_CASES_SOURCE_INDEX_BASE
                 + written_source_index * MAX_SYNTHETIC_CASES_DEPTH
                 + earlier.len(),
             written_source_index,
             arms_source_start,
-        )?;
-        if let InternalProofNode::Cases { continuation, .. } = &mut inner {
-            **continuation = InternalProofNode::Linear {
-                tactics: Vec::new(),
-                continuation: Box::new(InternalProofNode::Done),
-            };
-        }
-        inner
+        )?
     };
     Ok(InternalProofNode::Cases {
         index,
         source_index,
-        disjunction: ProofCases::new(arms.to_vec()).disjunction(),
+        disjunction: crate::surface::case_arms_disjunction(arms),
+        ensuring: ensuring.clone(),
         then_branch: Box::new(then_branch),
         else_branch: Box::new(build_internal_proof_at(
             last.tactics(),
@@ -1574,8 +1556,9 @@ fn source_tactic_width(tactic: &ProofTactic) -> usize {
                 .map(|arm| source_tactic_count(arm.tactics()))
                 .sum::<usize>()
         }
-        ProofTactic::StructuralInduct { arms, .. } => {
-            1 + arms
+        ProofTactic::SwitchBranch(branch) => {
+            1 + branch
+                .arms
                 .iter()
                 .map(|arm| source_tactic_count(&arm.tactics))
                 .sum::<usize>()
@@ -1594,13 +1577,16 @@ fn source_tactic_width(tactic: &ProofTactic) -> usize {
                 .initialize_proof()
                 .map_or(0, proof_source_tactic_count)
                 + clause.preserve_proof().map_or(0, proof_source_tactic_count)
+                + clause
+                    .otherwise_proof()
+                    .map_or(0, proof_source_tactic_count)
         }
         _ => 1,
     }
 }
 
 /// Whether `wanted` names this linear tactic or a source tactic nested inside
-/// it. A `loop` is one linear tactic whose `initialize` and `preserve` proofs
+/// it. A `loop` is one linear tactic whose `initialize` and `maintain` proofs
 /// number their own source tactics directly after it, so an expansion site
 /// inside a loop body is contained by the loop tactic's source span. The span
 /// is measured only when `wanted` lies after this tactic, so the walk costs
@@ -1617,6 +1603,24 @@ fn internal_proof_contains_source_index(node: &InternalProofNode, wanted: usize)
     loop {
         node = match node {
             InternalProofNode::Done => return false,
+            InternalProofNode::SwitchBranch {
+                source_index,
+                branch,
+                continuation,
+                ..
+            } => {
+                if wanted.checked_sub(*source_index).is_some_and(|offset| {
+                    offset
+                        < 1 + branch
+                            .arms
+                            .iter()
+                            .map(|arm| source_tactic_count(&arm.tactics))
+                            .sum::<usize>()
+                }) {
+                    return true;
+                }
+                continuation
+            }
             InternalProofNode::Match {
                 source_index,
                 arms,
@@ -1702,12 +1706,10 @@ pub(super) enum FunctionClaimRef<'a> {
 }
 
 impl<'a> FunctionClaimRef<'a> {
-    pub(super) fn key(self) -> CFunctionContractClaimKey {
+    pub(super) fn key(self) -> FunctionContractClaimKey {
         match self {
-            Self::Ensure(index, _) => CFunctionContractClaimKey::Ensure(index),
-            Self::ExceptionalEnsure(index, _) => {
-                CFunctionContractClaimKey::ExceptionalEnsure(index)
-            }
+            Self::Ensure(index, _) => FunctionContractClaimKey::Ensure(index),
+            Self::ExceptionalEnsure(index, _) => FunctionContractClaimKey::ExceptionalEnsure(index),
         }
     }
 
@@ -1723,26 +1725,21 @@ impl<'a> FunctionClaimRef<'a> {
         }
     }
 
-    pub(super) fn applies_to(self, outcome: &CFunctionOutcome) -> bool {
-        matches!(
-            (self, outcome),
-            (Self::Ensure(_, _), CFunctionOutcome::Return { .. })
-                | (
-                    Self::ExceptionalEnsure(_, _),
-                    CFunctionOutcome::Throw { .. }
-                )
-        )
+    pub(super) fn applies_to(self, outcome: &FunctionOutcome) -> bool {
+        match (self, outcome) {
+            (Self::Ensure(_, _), FunctionOutcome::Return { .. })
+            | (Self::ExceptionalEnsure(_, _), FunctionOutcome::Throw { .. }) => true,
+            (Self::Ensure(_, clause), FunctionOutcome::Throw { .. }) => clause.borrowed(),
+            _ => false,
+        }
     }
 
-    pub(super) fn is_vacuous_for(self, outcome: &CFunctionOutcome) -> bool {
-        matches!(
-            (self, outcome),
-            (Self::Ensure(_, _), CFunctionOutcome::Throw { .. })
-                | (
-                    Self::ExceptionalEnsure(_, _),
-                    CFunctionOutcome::Return { .. }
-                )
-        )
+    pub(super) fn is_vacuous_for(self, outcome: &FunctionOutcome) -> bool {
+        match (self, outcome) {
+            (Self::Ensure(_, clause), FunctionOutcome::Throw { .. }) => !clause.borrowed(),
+            (Self::ExceptionalEnsure(_, _), FunctionOutcome::Return { .. }) => true,
+            _ => false,
+        }
     }
 
     fn verified_claim(self) -> VerifiedClaim {
@@ -1780,42 +1777,71 @@ pub(super) fn function_claims(function_block: &FunctionBlock) -> Vec<FunctionCla
 /// instead of building it again.
 #[derive(Clone, Debug)]
 pub(in crate::surface) struct ProofEntryContext {
-    pub(in crate::surface) state: CState,
-    pub(in crate::surface) arguments: Vec<CExpression>,
+    pub(in crate::surface) completion: Option<crate::kernel::WholeContractRoot>,
+    pub(in crate::surface) strategy_root: Option<crate::kernel::WholeContractRoot>,
+    pub(in crate::surface) cases: Arc<crate::kernel::PreparedContractEntryCases>,
+    pub(in crate::surface) state: ExecutionState,
+    pub(in crate::surface) arguments: Vec<ProgramExpression>,
     pub(in crate::surface) pure_facts: PureFactList,
+    pub(in crate::surface) contract_value_parameters: Option<Arc<ContractValueParameters>>,
 }
 
 impl PartialEq for ProofEntryContext {
     fn eq(&self, other: &Self) -> bool {
         self.state == other.state
             && self.arguments == other.arguments
-            && *self.pure_facts == *other.pure_facts
+            && self.pure_facts == other.pure_facts
     }
 }
 
 impl Eq for ProofEntryContext {}
 
+/// The initial context already has one owner per source function. Reuse its
+/// opened native entry directly, without a second declaration-key cache.
+#[derive(Clone, Default)]
+pub(super) struct SharedOpenedClaimEntry(
+    Arc<std::sync::Mutex<Option<crate::kernel::proof::OpenedContractEntry>>>,
+);
+
+impl SharedOpenedClaimEntry {
+    pub(super) fn get_or_open(
+        &self,
+        open: impl FnOnce() -> Result<crate::kernel::proof::OpenedContractEntry, ClickError>,
+    ) -> Result<crate::kernel::proof::OpenedContractEntry, ClickError> {
+        let mut slot = self.0.lock().expect("opened contract entry");
+        if let Some(entry) = slot.as_ref() {
+            return Ok(entry.clone());
+        }
+        let entry = open()?;
+        *slot = Some(entry.clone());
+        Ok(entry)
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct InitialClaimContext {
-    pub(super) state: CState,
-    pub(super) arguments: Vec<CExpression>,
+    pub(super) opened_entry: SharedOpenedClaimEntry,
+    pub(super) state: ExecutionState,
+    pub(super) arguments: Vec<ProgramExpression>,
     /// The entry facts, with the context the setup built from them kept
     /// for the proof and certification to extend.
     pub(super) pure_facts: PureFactList,
     pub(super) entry_fact_origins: Vec<EntryFactOrigin>,
     pub(super) surface_propositions: SurfacePropositionMap,
+    pub(super) entry_separation_sources: Arc<EntrySeparationSources>,
 }
 
+#[cfg(test)]
 pub(super) fn initial_claim_context(
     function_block: &FunctionBlock,
-    parsed_function: &syntax::C0Function,
+    parsed_function: &crate::languages::interface::ImportedFunction,
     resource_environment: &ResourceEnvironment,
     spec_definitions: SpecDefinitions<'_>,
     claim_label: &str,
 ) -> Result<
     (
-        CState,
-        Vec<CExpression>,
+        ExecutionState,
+        Vec<ProgramExpression>,
         PureFactList,
         SurfacePropositionMap,
     ),
@@ -1837,37 +1863,137 @@ pub(super) fn initial_claim_context(
     ))
 }
 
-/// The surface spelling `name == 0 or name == 1` of a `_Bool` parameter's
-/// range entry fact.
-fn bool_range_surface(name: &str) -> ClickProposition {
-    let equals = |constant: &str| ClickProposition::Comparison {
-        left: ContractExpression::CBinding(name.to_string()),
-        operator: ComparisonOperator::Equal,
-        right: ContractExpression::IntegerLiteral(constant.to_string()),
+/// The surface spelling `name as int32 == 0 or name as int32 == 1` of a
+/// `bool` parameter's range entry fact (rule C1).
+fn bool_range_surface(name: &str) -> SyntaxProposition {
+    let cast = SyntaxTerm::CUnary {
+        operand: Box::new(SyntaxTerm::ProgramBinding(name.to_string())),
+        op: CUnaryOp::Cast(CastShape::new(
+            crate::kernel::ProgramType::Int32,
+            crate::kernel::IntegerCastMode::CConversion,
+        )),
     };
-    ClickProposition::Or(Box::new(equals("0")), Box::new(equals("1")))
+    let equals = |constant: &str| SyntaxProposition::Comparison {
+        left: cast.clone(),
+        operator: ComparisonOperator::Equal,
+        right: SyntaxTerm::IntegerLiteral(constant.to_string()),
+    };
+    SyntaxProposition::Or(Box::new(equals("0")), Box::new(equals("1")))
+}
+
+/// The hosted boundary supplies the one stream exported by the projected
+/// header. A main contract can name it, but cannot supply its own inputs.
+fn bind_hosted_startup(
+    state: ExecutionState,
+    function: &FunctionBlock,
+    parsed: &crate::languages::interface::ImportedFunction,
+) -> Result<ExecutionState, ClickError> {
+    use crate::kernel::{AlgebraicTerm, AlgebraicTermNode, ResourceFieldType, StoredResourceField};
+    let invalid = || {
+        ClickError::new(
+            "program-entry main currently requires no parameters or preconditions; ownership comes from startup",
+        )
+        .with_proof_refusal(ProofRefusal::Contract)
+    };
+    if !parsed.parameters().is_empty() {
+        return Err(invalid());
+    }
+    let requirement = match function.requires() {
+        [] => return Ok(state),
+        [Requirement::Resource(requirement @ ResourceClause::Named { .. })] => requirement,
+        _ => return Err(invalid()),
+    };
+    let invalid_resource = || {
+        ClickError::new(
+            "program-entry main can name only the hosted stdout stream as an input resource",
+        )
+        .with_proof_refusal(ProofRefusal::Contract)
+    };
+    let Some(ProgramValue::Pointer(stdout)) = parsed
+        .globals()
+        .get("stdout")
+        .filter(|global| global.is_hosted_stdout())
+        .and_then(|global| global.library_value())
+    else {
+        return Err(invalid_resource());
+    };
+    let atom = super::lowering::lower_resource_clause_at_state(
+        requirement,
+        ParameterBinding::new(&[], &[]),
+        &state,
+    )?;
+    let Resource::Instance(instance) = atom.resource() else {
+        return Err(invalid_resource());
+    };
+    if instance.name() != "stream" || !instance.resource_arguments().is_empty() {
+        return Err(invalid_resource());
+    }
+    let arguments = instance.arguments();
+    if arguments.len() != 1 {
+        return Err(invalid_resource());
+    }
+    let file = match arguments.stored_field(0) {
+        Some(StoredResourceField::Program(value)) => value.pointer_address(),
+        Some(StoredResourceField::Input(AlgebraicValue::Program(ProgramValue::Pointer(value)))) => {
+            Some(value.address().clone())
+        }
+        _ => None,
+    }
+    .ok_or_else(invalid_resource)?;
+    if &file != stdout.address() {
+        return Err(ClickError::new(
+            "program-entry stream ownership requires the hosted stdout handle",
+        )
+        .with_proof_refusal(ProofRefusal::Contract));
+    }
+    let [(field, ResourceFieldType::Algebraic(history))] = instance.schema().fields() else {
+        return Err(invalid_resource());
+    };
+    if field != "write_history" {
+        return Err(invalid_resource());
+    }
+    let empty = AlgebraicValue::Algebraic(AlgebraicTerm {
+        algebraic_type: history.clone(),
+        node: AlgebraicTermNode::Constructor {
+            variant: "Nil".to_string(),
+            fields: Vec::new(),
+        },
+    });
+    // The contract's own entry instance, with its history made empty: its
+    // identity, introduction and binder name carry over, so `old(out)` spells it.
+    let stream = instance
+        .clone()
+        .with_fields(vec![empty].into())
+        .ok_or_else(invalid)?;
+    // The entry state has static storage and no stream instance yet.
+    let resources = state
+        .resources()
+        .clone()
+        .unchecked_with_fact(ResourceFact::own(Resource::Instance(stream)));
+    Ok(state.with_resource_context(resources))
 }
 
 pub(super) fn initial_claim_context_with_caller_owner(
     function_block: &FunctionBlock,
-    parsed_function: &syntax::C0Function,
+    parsed_function: &crate::languages::interface::ImportedFunction,
     resource_environment: &ResourceEnvironment,
     spec_definitions: SpecDefinitions<'_>,
     claim_label: &str,
     caller_owner: Option<&CallerSourceOwnerId>,
 ) -> Result<InitialClaimContext, ClickError> {
-    let (mut state, arguments) = if let Some(startup) = &parsed_function.program_entry_state {
-        if !function_block.requires().is_empty() || !parsed_function.parameters().is_empty() {
-            return Err(ClickError::new(
-                "program-entry main currently requires no parameters or preconditions; static ownership comes from startup",
-            ));
-        }
+    let (mut state, arguments, entry_assumptions) = if let Some(startup) =
+        &parsed_function.program_entry_state
+    {
+        let state = crate::kernel::initialize_program_function_globals(
+            &startup.as_ref().clone().with_population_creation_tracking(),
+            &parsed_function.to_kernel_function(),
+        );
+        // Program startup is where this proof's memory history begins.
         (
-            crate::kernel::initialize_c_function_globals(
-                &startup.as_ref().clone().with_population_creation_tracking(),
-                &parsed_function.to_kernel_function(),
-            ),
+            bind_hosted_startup(state, function_block, parsed_function)?
+                .begin_function_entry_memory(),
             vec![],
+            PureFactContext::new(),
         )
     } else {
         let authority_definitions = crate::surface::verification::composite_resource_definitions(
@@ -1885,21 +2011,32 @@ pub(super) fn initial_claim_context_with_caller_owner(
             .to_kernel_function()
             .with_contract(requires, ensures, mutable, claims, supported)
             .with_exceptional_ensures(exceptional);
-        initial_call_state(
-            function_block.requires(),
-            parsed_function.parameters(),
-            &declared,
-            &authority_definitions,
+        crate::instrumentation::measure_operation(
+            parsed_function.name(),
+            claim_label,
+            "function entry setup",
+            || {
+                initial_call_state(
+                    function_block.requires(),
+                    parsed_function.parameters(),
+                    &parsed_function.global_declarations(),
+                    &declared,
+                    &authority_definitions,
+                    spec_definitions,
+                )
+            },
         )?
     };
     // The entry lowers its requirements one at a time; the index lets each
     // read only the parameters it names.
     let parameter_index = crate::surface::ParameterIndex::new(parsed_function.parameters());
+    let globals = parsed_function.global_declarations();
     let parameter_binding = ParameterBinding::new(parsed_function.parameters(), &arguments)
-        .with_index(&parameter_index);
+        .with_index(&parameter_index)
+        .with_globals(&globals);
     crate::surface::proof_diagnostics::render::enter_ambient_naming(
         ParameterBinding::new(parsed_function.parameters(), &arguments),
-        state.memory(),
+        &state,
     );
     crate::surface::diagnostics::enter_ambient_object_fields(parsed_function);
     let mut observed_population_families = BTreeSet::new();
@@ -1920,7 +2057,7 @@ pub(super) fn initial_claim_context_with_caller_owner(
             collect_called_predicates(proposition, &mut pending_predicates);
         }
     }
-    // Predicate facts carry their resource-state snapshot opaquely. Register
+    // Predicate facts carry their resource-state state opaquely. Register
     // every family a reachable predicate may observe before constructing
     // those facts so zero populations remain observable across later opaque
     // calls.
@@ -1940,7 +2077,7 @@ pub(super) fn initial_claim_context_with_caller_owner(
     for family in &observed_population_families {
         state = state.with_observed_population_family(family.clone());
     }
-    // Keep an authority-only snapshot before folded composite cells or
+    // Keep an authority-only state before folded composite cells or
     // observable body facts are materialized.  Those conveniences are valid
     // for lowering the proof's later pure context, but they must not help the
     // entry resource evaluator bootstrap a load that the clause set does not
@@ -1959,6 +2096,7 @@ pub(super) fn initial_claim_context_with_caller_owner(
         state,
         claim_label,
         spec_definitions,
+        &entry_assumptions,
     )?;
     let include_owned_composite_cores = Some(resources::OwnedCores::AttachedToOwner);
     let mut projection_state = state.clone();
@@ -1994,7 +2132,7 @@ pub(super) fn initial_claim_context_with_caller_owner(
         }
         projection_state = projected;
     }
-    state = state.with_memory(projection_state.memory().clone());
+    state = state.with_memory_of(&projection_state);
     let lowered_requirement_facts =
         crate::surface::lowering::requirement_propositions_with_sources_and_assumptions(
             function_block.requires(),
@@ -2005,7 +2143,27 @@ pub(super) fn initial_claim_context_with_caller_owner(
         )?;
     let mut requirement_pure_facts = Vec::with_capacity(lowered_requirement_facts.len());
     let mut entry_fact_origins = Vec::with_capacity(lowered_requirement_facts.len());
+    let mut surface_propositions = SurfacePropositionMap::default();
     for lowered in lowered_requirement_facts {
+        // Retain the producer's exact principal, including its captured count
+        // state. Re-lowering the source would allocate a different lineage.
+        if matches!(
+            lowered.role,
+            crate::surface::lowering::LoweredRequirementFactRole::Principal
+        ) {
+            let surface = match &function_block.requires()[lowered.source_ordinal] {
+                Requirement::Proposition(proposition) => Some(proposition.clone()),
+                Requirement::LoadableSegment { segment } => Some(SyntaxProposition::Loadable {
+                    segment: segment.clone(),
+                }),
+                Requirement::Resource(_) => None,
+            };
+            if let Some(surface) = surface
+                && !click_proposition_mentions_defined(&surface)
+            {
+                surface_propositions.record_lowering(&surface, &lowered.proposition)?;
+            }
+        }
         requirement_pure_facts.push(lowered.proposition);
         entry_fact_origins.push(match caller_owner {
             Some(owner) => EntryFactOrigin::Requirement {
@@ -2027,30 +2185,36 @@ pub(super) fn initial_claim_context_with_caller_owner(
             None => EntryFactOrigin::Derived,
         });
     }
-    // Each `_Bool` parameter's range, `flag == 0 or flag == 1`, is a
-    // derived entry fact the kernel certifies from the parameter's normalized
-    // value; without it a disjunction such as `result == 0 or result == 1`
-    // would need an explicit case split on the parameter. Its surface
-    // spelling is recorded below so a proof search can case on it.
+    // Each `bool` parameter's cast has the range `flag as int32 == 0 or
+    // flag as int32 == 1` (rule C1), filed below with the narrow ranges;
+    // without it a disjunction such as `result == 0 or result == 1` would
+    // need an explicit case split on the parameter. Its surface spelling is
+    // recorded below so a proof search can case on it.
     let bool_range_facts = parsed_function
         .parameters()
         .iter()
         .zip(&arguments)
-        .filter(|(parameter, _)| matches!(parameter.c_type(), syntax::C0Type::Bool))
+        .filter(|(parameter, _)| {
+            matches!(
+                parameter.interface_type(),
+                crate::languages::interface::InterfaceType::Bool
+            )
+        })
         .filter_map(|(parameter, argument)| match argument {
-            CExpression::Value(value) => crate::kernel::c_bool_range_fact(value)
-                .map(|fact| (bool_range_surface(parameter.name()), fact)),
+            ProgramExpression::Value(value) => {
+                crate::kernel::retained_bool_cast_range_facts(value.value())
+                    .and_then(|facts| facts.last().cloned())
+                    .map(|fact| (bool_range_surface(parameter.name()), fact))
+            }
             _ => None,
         })
         .collect::<Vec<_>>();
-    requirement_pure_facts.extend(bool_range_facts.iter().map(|(_, fact)| fact.clone()));
-    // Each narrow integer parameter's type range, such as `0 <= x` and
-    // `x <= 255` for a `uint8`, is likewise a derived entry fact the kernel
-    // states from the parameter's value. It is filed here once, where the
-    // value is introduced, so no use of the parameter has to restate it.
+    // A `bool` parameter's cast range is likewise a derived entry fact the
+    // kernel states from the parameter's value (rule C1b). A narrow integer
+    // parameter is a value of its own format, whose range is the format's.
     for argument in &arguments {
-        if let CExpression::Value(value) = argument
-            && let Some(facts) = crate::kernel::c_narrow_integer_range_facts(value)
+        if let ProgramExpression::Value(value) = argument
+            && let Some(facts) = crate::kernel::retained_bool_cast_range_facts(value.value())
         {
             requirement_pure_facts.extend(facts);
         }
@@ -2107,45 +2271,26 @@ pub(super) fn initial_claim_context_with_caller_owner(
         .into_iter()
         .flatten()
         .collect::<Vec<_>>();
-    let mut surface_propositions = SurfacePropositionMap::default();
     for (surface, kernel) in &bool_range_facts {
         surface_propositions.record_lowering(surface, kernel)?;
     }
-    for requirement in function_block.requires() {
-        let surface = match requirement {
-            Requirement::Proposition(proposition) => Some(proposition.clone()),
-            Requirement::LoadableSegment { segment } => Some(ClickProposition::Loadable {
-                segment: segment.clone(),
-            }),
-            Requirement::Resource(_) => None,
-        };
-        let Some(surface) = surface else {
-            continue;
-        };
-        // Recorded below at the definedness state instead.
-        if click_proposition_mentions_defined(&surface) {
-            continue;
-        }
-        let lowered = lower_one(requirement)?;
-        if let Some(kernel) = lowered.first() {
-            surface_propositions.record_lowering(&surface, kernel)?;
-        }
-    }
-    let unfolded_requirement_facts = requirements_with_structural_unfolds(
-        spec_definitions,
-        function_block,
-        &PureFactList::from(requirement_pure_facts),
-    )
-    .map_err(|message| ClickError::new(format!("`{claim_label}` setup failed: {message}")))?;
-    // Structural setup only appends checked unfoldings. They are useful entry
-    // facts, but Phase 1 keeps the written requirement's unique principal
-    // fact as the selection authority; an appended unfolding is derived.
-    entry_fact_origins.resize(unfolded_requirement_facts.len(), EntryFactOrigin::Derived);
+    // Two requirements can lower to the same fact (`requires viewable(a[0..n])`
+    // beside `views a[0..n]`, and their shared range guards). Resource
+    // projection keeps one occurrence of each fact and appends its own, so
+    // drop repeats here together with their origins: each retained fact keeps
+    // its first source, and the origins stay aligned with the projected list.
+    let mut seen = BTreeSet::new();
+    (requirement_pure_facts, entry_fact_origins) = requirement_pure_facts
+        .into_iter()
+        .zip(entry_fact_origins)
+        .filter(|(fact, _)| seen.insert(fact.clone()))
+        .unzip();
+    let requirement_facts = PureFactList::from(requirement_pure_facts);
     state = project_initial_composite_resource_cores(
         resource_environment,
         parameter_binding,
         state,
-        &unfolded_requirement_facts,
+        &requirement_facts,
         claim_label,
         include_owned_composite_cores,
         spec_definitions,
@@ -2154,10 +2299,12 @@ pub(super) fn initial_claim_context_with_caller_owner(
         resource_environment,
         parameter_binding,
         &state,
-        &unfolded_requirement_facts,
+        &requirement_facts,
         spec_definitions,
         claim_label,
-    )?;
+    )?
+    .into_vec();
+    debug_assert!(requirement_pure_facts.len() >= entry_fact_origins.len());
     entry_fact_origins.resize(requirement_pure_facts.len(), EntryFactOrigin::Derived);
     let definedness_state = project_initial_composite_resource_cores(
         resource_environment,
@@ -2293,29 +2440,30 @@ pub(super) fn initial_claim_context_with_caller_owner(
     // this is the authority for both direct and named contracts.  A surface
     // segment diagnostic is used only to enrich a kernel refusal, never to
     // authorize a clause independently.
-    let entry_partition_facts;
+    let mut entry_separation_sources = EntrySeparationSources::default();
     let entry_quantity_facts;
-    (state, entry_partition_facts, entry_quantity_facts) = evaluate_entry_resource_context(
+    (state, entry_quantity_facts) = evaluate_entry_resource_context(
         function_block,
         parsed_function,
         resource_environment,
         spec_definitions,
         state,
         &arguments,
-        &entry_pure_facts,
+        entry_pure_facts.store(),
         include_owned_composite_cores,
         claim_label,
         &entry_authority_state.resources().clone(),
-        &entry_authority_state.memory().clone(),
+        &entry_authority_state,
+        &mut entry_separation_sources,
     )?;
     // The entry partition facts are entry assumptions of this contract, on the
     // same footing as the `viewable(..)` fact a clause yields: they are
     // derived from the written clause list. They are the proof side's
     // spelling of what the kernel's contract entry states; a proof keeps one
     // only when the entry states it (`contract_entry_view`).
-    for fact in entry_partition_facts {
-        if !requirement_pure_facts.contains(&fact) {
-            requirement_pure_facts.push(fact);
+    for fact in &entry_separation_sources.facts {
+        if !requirement_pure_facts.contains(fact) {
+            requirement_pure_facts.push(fact.clone());
             entry_fact_origins.push(EntryFactOrigin::Derived);
         }
     }
@@ -2336,7 +2484,7 @@ pub(super) fn initial_claim_context_with_caller_owner(
             resource,
             parameter_binding,
             &state,
-            &requirement_pure_facts,
+            requirement_pure_facts.store(),
             &mut surface_propositions,
             spec_definitions,
             &mut BTreeSet::new(),
@@ -2372,10 +2520,11 @@ pub(super) fn initial_claim_context_with_caller_owner(
     {
         if !requirement_pure_facts.contains(&fact) {
             requirement_pure_facts.push(fact);
-            entry_fact_origins.push(EntryFactOrigin::Derived);
         }
     }
-    debug_assert_eq!(requirement_pure_facts.len(), entry_fact_origins.len());
+    // Publishing an arm fact can also materialize consequences of entry
+    // requirements. Both the published facts and their consequences are derived.
+    entry_fact_origins.resize(requirement_pure_facts.len(), EntryFactOrigin::Derived);
     // Export the selected function-entry input in the final execution lineage.
     // Clause evaluation used a separate context with projection-derived read
     // facts excluded; its prepared index cannot stand in for this one. Entry
@@ -2392,11 +2541,13 @@ pub(super) fn initial_claim_context_with_caller_owner(
         &requirement_pure_facts.context(),
     )?;
     Ok(InitialClaimContext {
+        opened_entry: SharedOpenedClaimEntry::default(),
         state,
         arguments,
         pure_facts: requirement_pure_facts,
         entry_fact_origins,
         surface_propositions,
+        entry_separation_sources: Arc::new(entry_separation_sources),
     })
 }
 
@@ -2411,9 +2562,9 @@ pub(super) fn initial_claim_context_with_caller_owner(
 /// memory the function may change can differ between the two.
 fn refuse_overlapping_returned_places(
     function_block: &FunctionBlock,
-    parsed_function: &syntax::C0Function,
-    state: &CState,
-    arguments: &[CExpression],
+    parsed_function: &crate::languages::interface::ImportedFunction,
+    state: &ExecutionState,
+    arguments: &[ProgramExpression],
     assumptions: &crate::kernel::PureFactContext,
 ) -> Result<(), ClickError> {
     let parameters = parsed_function.parameters();
@@ -2433,7 +2584,7 @@ fn refuse_overlapping_returned_places(
         };
         let fixed_place = [&segment.base, &segment.start, &segment.end]
             .into_iter()
-            .all(crate::surface::validation::c_expression_reads_no_memory);
+            .all(crate::surface::validation::program_expression_reads_no_memory);
         if !fixed_place {
             continue;
         }
@@ -2461,7 +2612,7 @@ fn refuse_overlapping_returned_places(
         return Ok(());
     };
     // Name each place as its clause wrote it.
-    let spelled = |range: &crate::kernel::CMemoryRange| {
+    let spelled = |range: &crate::kernel::MemoryRange| {
         written
             .iter()
             .find(|(candidate, _)| candidate == range)
@@ -2491,7 +2642,7 @@ fn entry_pure_fact_without_unconditional_loadability(
     proposition: &Proposition,
 ) -> Option<Proposition> {
     match proposition {
-        Proposition::CMemoryLoadable { .. } => None,
+        Proposition::MemoryLoadable { .. } => None,
         Proposition::And(left, right) => {
             let left = entry_pure_fact_without_unconditional_loadability(left);
             let right = entry_pure_fact_without_unconditional_loadability(right);
@@ -2519,48 +2670,52 @@ fn entry_pure_fact_without_unconditional_loadability(
 /// its checked read view can be supplied to the kernel entry evaluator without
 /// lowering or authorizing the surrounding logical proposition.
 fn collect_conjunctive_loadability_segments(
-    proposition: &ClickProposition,
+    proposition: &SyntaxProposition,
     segments: &mut Vec<ContractSegment>,
 ) {
     match proposition {
-        ClickProposition::Loadable { segment } => segments.push(segment.clone()),
-        ClickProposition::And(left, right) => {
+        SyntaxProposition::Value(_) => {}
+        SyntaxProposition::Loadable { segment } => segments.push(segment.clone()),
+        SyntaxProposition::And(left, right) => {
             collect_conjunctive_loadability_segments(left, segments);
             collect_conjunctive_loadability_segments(right, segments);
         }
-        // A loadability atom under a branch, negation, quantifier, snapshot,
+        // A loadability atom under a branch, negation, quantifier, state,
         // or range binder is not unconditional entry authority.
-        ClickProposition::Comparison { .. }
-        | ClickProposition::FloatClassification { .. }
-        | ClickProposition::Separate { .. }
-        | ClickProposition::Contains { .. }
-        | ClickProposition::Defined { .. }
-        | ClickProposition::At { .. }
-        | ClickProposition::Or(..)
-        | ClickProposition::Not(..)
-        | ClickProposition::Implies(..)
-        | ClickProposition::ForAll { .. }
-        | ClickProposition::Exists { .. }
-        | ClickProposition::RangeAll { .. }
-        | ClickProposition::RangeAny { .. }
-        | ClickProposition::PredicateCall { .. } => {}
+        SyntaxProposition::Comparison { .. }
+        | SyntaxProposition::FloatClassification { .. }
+        | SyntaxProposition::Separate { .. }
+        | SyntaxProposition::ResourceViewable { .. }
+        | SyntaxProposition::Contains { .. }
+        | SyntaxProposition::Defined { .. }
+        | SyntaxProposition::IsA { .. }
+        | SyntaxProposition::At { .. }
+        | SyntaxProposition::Or(..)
+        | SyntaxProposition::Not(..)
+        | SyntaxProposition::Implies(..)
+        | SyntaxProposition::ForAll { .. }
+        | SyntaxProposition::Exists { .. }
+        | SyntaxProposition::RangeAll { .. }
+        | SyntaxProposition::RangeAny { .. }
+        | SyntaxProposition::PredicateCall { .. } => {}
     }
 }
 
 fn explicit_entry_loadability_facts(
     function_block: &FunctionBlock,
-    parsed_function: &syntax::C0Function,
-    arguments: &[CExpression],
-    state: &CState,
+    parsed_function: &crate::languages::interface::ImportedFunction,
+    arguments: &[ProgramExpression],
+    state: &ExecutionState,
     spec_definitions: SpecDefinitions<'_>,
 ) -> Result<Vec<Proposition>, ClickError> {
     // Every requirement is lowered at `state` with these arguments, so one
     // lowering state serves them all; a set keeps each fact once.
     let lowering_state = crate::surface::lowering::RequirementLoweringState::default();
+    let globals = parsed_function.global_declarations();
     let lower_one = |requirement: &Requirement| {
         crate::surface::lowering::requirement_propositions_sharing_lowering_state(
             std::slice::from_ref(requirement),
-            ParameterBinding::new(parsed_function.parameters(), arguments),
+            ParameterBinding::new(parsed_function.parameters(), arguments).with_globals(&globals),
             state,
             spec_definitions,
             &PureFactContext::new(),
@@ -2575,7 +2730,7 @@ fn explicit_entry_loadability_facts(
             Requirement::LoadableSegment { .. } => {
                 let lowered = lower_one(requirement)?;
                 for fact in lowered {
-                    if matches!(fact, Proposition::CMemoryLoadable { .. })
+                    if matches!(fact, Proposition::MemoryLoadable { .. })
                         && seen.insert(fact.clone())
                     {
                         facts.push(fact);
@@ -2586,10 +2741,11 @@ fn explicit_entry_loadability_facts(
                 let mut segments = Vec::new();
                 collect_conjunctive_loadability_segments(proposition, &mut segments);
                 for segment in segments {
-                    let loadable = Requirement::Proposition(ClickProposition::Loadable { segment });
+                    let loadable =
+                        Requirement::Proposition(SyntaxProposition::Loadable { segment });
                     let lowered = lower_one(&loadable)?;
                     for fact in lowered {
-                        if matches!(fact, Proposition::CMemoryLoadable { .. })
+                        if matches!(fact, Proposition::MemoryLoadable { .. })
                             && seen.insert(fact.clone())
                         {
                             facts.push(fact);
@@ -2612,26 +2768,52 @@ fn explicit_entry_loadability_facts(
 #[allow(clippy::too_many_arguments)]
 fn evaluate_entry_resource_context(
     function_block: &FunctionBlock,
-    parsed_function: &syntax::C0Function,
+    parsed_function: &crate::languages::interface::ImportedFunction,
     resource_environment: &ResourceEnvironment,
     spec_definitions: SpecDefinitions<'_>,
-    state: CState,
-    arguments: &[CExpression],
-    pure_facts: &PureFactList,
+    state: ExecutionState,
+    arguments: &[ProgramExpression],
+    pure_facts: &PureFactStore,
     include_owned_composite_cores: Option<resources::OwnedCores>,
     claim_label: &str,
     entry_resources: &ResourceContext,
-    entry_memory: &CMemory,
-) -> Result<(CState, Vec<Proposition>, Vec<Proposition>), ClickError> {
+    entry_memory_state: &ExecutionState,
+    separation_sources: &mut EntrySeparationSources,
+) -> Result<(ExecutionState, Vec<Proposition>), ClickError> {
     let parameter_binding = ParameterBinding::new(parsed_function.parameters(), arguments);
-    let (resource_specs, _) = crate::surface::verification::function_resource_summary(
-        function_block,
-        parsed_function,
-        spec_definitions,
-        resource_environment,
-    )?;
+    let mut range_sources = BTreeMap::new();
+    let (resource_specs, _) =
+        crate::surface::verification::function_resource_summary_with_entry_ranges(
+            function_block,
+            parsed_function,
+            spec_definitions,
+            resource_environment,
+            Some(&mut range_sources),
+        )?;
+    // A resource consumed under a condition, `if sizeof(T) != 0 { consumes
+    // allocation(b, sizeof(T)); }`, is not held at entry: a call takes it
+    // only where its guard holds, and an entry that holds less than the
+    // caller gave up is sound. The kept clauses keep their range sources.
+    let (resource_specs, range_sources) =
+        if resource_specs.iter().any(|spec| spec.guard().is_some()) {
+            let mut kept = Vec::with_capacity(resource_specs.len());
+            let mut sources = BTreeMap::new();
+            for (index, spec) in resource_specs.into_iter().enumerate() {
+                if spec.guard().is_some() {
+                    continue;
+                }
+                if let Some(source) = range_sources.remove(&index) {
+                    sources.insert(kept.len(), source);
+                }
+                kept.push(spec);
+            }
+            (kept, sources)
+        } else {
+            (resource_specs, range_sources)
+        };
+    let mut range_sources = range_sources;
     if resource_specs.is_empty() {
-        return Ok((state, Vec::new(), Vec::new()));
+        return Ok((state, Vec::new()));
     }
 
     // The kernel evaluator resolves source parameter names through its local
@@ -2654,7 +2836,7 @@ fn evaluate_entry_resource_context(
         .filter(|fact| {
             matches!(
                 fact.resource(),
-                CResource::Instance(_) | CResource::Memory(_) | CResource::PopulationAuthority(_)
+                Resource::Instance(_) | Resource::Memory(_) | Resource::PopulationAuthority(_)
             )
         })
         .cloned()
@@ -2665,57 +2847,27 @@ fn evaluate_entry_resource_context(
     // authority.  Keep a read view for each concrete loadability atom,
     // matching the projection used by certification.
     let precondition_read_facts = pure_facts
-        .iter()
+        .occurrences()
         .filter_map(|fact| {
-            let Proposition::CMemoryLoadable { base, bytes, .. } = fact else {
+            let Proposition::MemoryLoadable { base, bytes, .. } = fact else {
                 return None;
             };
-            let range = match bytes {
-                Bitvector32Term::Multiply(left, right)
-                    if **right == Bitvector32Term::Constant(CType::Int32.byte_width()) =>
-                {
-                    CMemoryRange::new(
-                        base.clone(),
-                        Bitvector32Term::Constant(0),
-                        left.as_ref().clone(),
-                    )
-                }
-                Bitvector32Term::Multiply(left, right)
-                    if **left == Bitvector32Term::Constant(CType::Int32.byte_width()) =>
-                {
-                    CMemoryRange::new(
-                        base.clone(),
-                        Bitvector32Term::Constant(0),
-                        right.as_ref().clone(),
-                    )
-                }
-                Bitvector32Term::Constant(bytes) if bytes % CType::Int32.byte_width() == 0 => {
-                    CMemoryRange::new(
-                        base.clone(),
-                        Bitvector32Term::Constant(0),
-                        Bitvector32Term::Constant(bytes / CType::Int32.byte_width()),
-                    )
-                }
-                _ => CMemoryRange::new_with_element_width(
-                    base.clone(),
-                    Bitvector32Term::Constant(0),
-                    bytes.clone(),
-                    1,
-                ),
-            };
-            Some(CResourceFact::view_memory(range))
+            let range = crate::kernel::assumptions::entry_loadability_read_range(base, bytes);
+            Some(ResourceFact::view_memory(range))
         })
         .collect::<Vec<_>>();
-    let assumptions = pure_facts.context();
+    let assumptions = pure_facts.assumptions().clone();
     let mut evaluation_state = state.clone().with_resource_context(
         ResourceContext::new_with_equalities(&assumptions)
             .unchecked_with_facts(explicit_entry_facts)
             .unchecked_with_facts(precondition_read_facts),
     );
-    evaluation_state = evaluation_state.with_memory(entry_memory.clone());
+    // The entry memory is the entry state's, so stand where that state
+    // stood rather than at a new point that returns to older memory.
+    evaluation_state = evaluation_state.with_memory_of(entry_memory_state);
     for parameter in parsed_function.parameters() {
         if let Some(value) = values.get(parameter.name()) {
-            evaluation_state = evaluation_state.with_local(parameter.name(), value.clone());
+            evaluation_state = evaluation_state.with_local(parameter.binding_name(), value.clone());
         }
     }
     let definitions = crate::surface::verification::composite_resource_definitions(
@@ -2733,16 +2885,27 @@ fn evaluate_entry_resource_context(
     ) {
         Ok(Ok(propositions)) => propositions,
         Ok(Err(error)) => {
-            return Err(ClickError::new(format!(
-                "`{claim_label}` setup failed: could not evaluate the contract entry resources: {}",
-                crate::surface::diagnostics::describe_runtime_error(&error, parameter_binding)
-            )));
+            return Err(contract_entry_runtime_refusal(
+                ClickError::new(format!(
+                    "`{claim_label}` setup failed: could not evaluate the contract entry resources: {}",
+                    crate::surface::diagnostics::describe_contract_entry_resource_error(
+                        &error,
+                        parameter_binding,
+                        resource_environment.struct_layouts(),
+                    )
+                )),
+                &error,
+            ));
         }
         Err(limit) => {
-            return Err(ClickError::new(format!(
-                "`{claim_label}` setup failed: could not evaluate the contract entry resources: it stopped at {}",
-                limit.describe()
-            )));
+            return Err(contract_entry_refusal(
+                crate::kernel::ContractEntryRefusal::from_limit(
+                    &format!(
+                        "`{claim_label}` setup failed: could not evaluate the contract entry resources"
+                    ),
+                    limit,
+                ),
+            ));
         }
     };
     for proposition in &quantity_assumptions {
@@ -2753,7 +2916,7 @@ fn evaluate_entry_resource_context(
             &evaluation_state,
             &resource_specs,
             &definitions,
-            &assumptions.clone().assume_entry_clause_extents(),
+            &assumptions.clone().assume_entry_clause_spans(),
             &mut budget,
         ) {
             Ok(Ok(evaluated)) => evaluated,
@@ -2771,20 +2934,55 @@ fn evaluate_entry_resource_context(
                         &assumptions,
                     )
                 {
-                    return Err(surface_error.with_context(format!("`{claim_label}` setup failed")));
+                    let diagnostic =
+                        surface_error.with_context(format!("`{claim_label}` setup failed"));
+                    return Err(if error.missing_contract_read().is_some() {
+                        diagnostic.with_proof_refusal(ProofRefusal::Contract)
+                    } else {
+                        diagnostic
+                    });
                 }
-                return Err(ClickError::new(format!(
-                    "`{claim_label}` setup failed: could not evaluate the contract entry resources: {}",
-                    crate::surface::diagnostics::describe_runtime_error(&error, parameter_binding)
-                )));
+                return Err(contract_entry_runtime_refusal(
+                    ClickError::new(format!(
+                        "`{claim_label}` setup failed: could not evaluate the contract entry resources: {}",
+                        crate::surface::diagnostics::describe_contract_entry_resource_error(
+                            &error,
+                            parameter_binding,
+                            resource_environment.struct_layouts(),
+                        )
+                    )),
+                    &error,
+                ));
             }
             Err(limit) => {
-                return Err(ClickError::new(format!(
-                    "`{claim_label}` setup failed: could not evaluate the contract entry resources: it stopped at {}",
-                    limit.describe()
-                )));
+                return Err(contract_entry_refusal(
+                    crate::kernel::ContractEntryRefusal::from_limit(
+                        &format!(
+                            "`{claim_label}` setup failed: could not evaluate the contract entry resources"
+                        ),
+                        limit,
+                    ),
+                ));
             }
         };
+    let evaluated = crate::kernel::admit_declared_entry_resources(
+        evaluated,
+        &entry_clauses,
+        &evaluation_state,
+        &definitions,
+        &assumptions,
+    )
+    .map_err(|error| {
+        let diagnostic = ClickError::new(format!(
+            "`{claim_label}` setup failed: {}",
+            crate::surface::diagnostics::describe_runtime_error(&error, parameter_binding)
+        ));
+        if error.is_contract_entry_resource_error() {
+            diagnostic.with_proof_refusal(ProofRefusal::Contract)
+        } else {
+            diagnostic
+        }
+    })?;
     let state = state.with_resource_context(evaluated);
     // The entry partition (`kernel::contract_entry_partition_facts`): this
     // contract's transferred memory clauses are separate from its borrowed
@@ -2793,7 +2991,16 @@ fn evaluate_entry_resource_context(
     // owner observation `views r` that `owns r` publishes, and that view is
     // not separate from its own owner. Contract certification derives the
     // same facts from the same clause list, so the two entry contexts agree.
-    let entry_partition_facts = crate::kernel::contract_entry_partition_facts(&entry_clauses);
+    separation_sources.facts = crate::kernel::contract_entry_partition_facts(&entry_clauses);
+    for clause in &entry_clauses {
+        if let Resource::Memory(range) = clause.fact.resource()
+            && let Some(source) = clause
+                .section_index
+                .and_then(|index| range_sources.remove(&index))
+        {
+            separation_sources.ranges.insert(range.clone(), source);
+        }
+    }
     // Quantity guards are implicit requirements, just as they are in the
     // kernel's certified entry. Retain them in the proof context as well;
     // otherwise the checked boundary loses the very premise used above to
@@ -2808,37 +3015,51 @@ fn evaluate_entry_resource_context(
         include_owned_composite_cores,
         spec_definitions,
     )?;
-    Ok((state, entry_partition_facts, entry_quantity_facts))
+    Ok((state, entry_quantity_facts))
 }
 
-fn click_proposition_mentions_defined(proposition: &ClickProposition) -> bool {
+fn click_proposition_mentions_defined(proposition: &SyntaxProposition) -> bool {
     match proposition {
-        ClickProposition::Defined { .. } => true,
-        ClickProposition::At { proposition, .. } | ClickProposition::Not(proposition) => {
+        SyntaxProposition::Value(expression) => {
+            let mut found = false;
+            fixed_state_proofs::conversion_conditions::walk_written_expressions(
+                expression,
+                &mut |term| {
+                    if let SyntaxTerm::Proposition(body) = term {
+                        found |= click_proposition_mentions_defined(body);
+                    }
+                },
+            );
+            found
+        }
+        SyntaxProposition::Defined { .. } => true,
+        SyntaxProposition::At { proposition, .. } | SyntaxProposition::Not(proposition) => {
             click_proposition_mentions_defined(proposition)
         }
-        ClickProposition::And(left, right)
-        | ClickProposition::Or(left, right)
-        | ClickProposition::Implies(left, right) => {
+        SyntaxProposition::And(left, right)
+        | SyntaxProposition::Or(left, right)
+        | SyntaxProposition::Implies(left, right) => {
             click_proposition_mentions_defined(left) || click_proposition_mentions_defined(right)
         }
-        ClickProposition::ForAll { body, .. }
-        | ClickProposition::Exists { body, .. }
-        | ClickProposition::RangeAll { body, .. }
-        | ClickProposition::RangeAny { body, .. } => click_proposition_mentions_defined(body),
-        ClickProposition::Comparison { .. }
-        | ClickProposition::FloatClassification { .. }
-        | ClickProposition::Separate { .. }
-        | ClickProposition::Contains { .. }
-        | ClickProposition::Loadable { .. }
-        | ClickProposition::PredicateCall { .. } => false,
+        SyntaxProposition::ForAll { body, .. }
+        | SyntaxProposition::Exists { body, .. }
+        | SyntaxProposition::RangeAll { body, .. }
+        | SyntaxProposition::RangeAny { body, .. } => click_proposition_mentions_defined(body),
+        SyntaxProposition::Comparison { .. }
+        | SyntaxProposition::FloatClassification { .. }
+        | SyntaxProposition::Separate { .. }
+        | SyntaxProposition::ResourceViewable { .. }
+        | SyntaxProposition::Contains { .. }
+        | SyntaxProposition::Loadable { .. }
+        | SyntaxProposition::IsA { .. }
+        | SyntaxProposition::PredicateCall { .. } => false,
     }
 }
 
-fn available_initial_requirement_propositions(
+pub(in crate::surface) fn available_initial_requirement_propositions(
     requires: &[Requirement],
     parameter_binding: ParameterBinding<'_>,
-    state: &CState,
+    state: &ExecutionState,
     spec_definitions: SpecDefinitions<'_>,
 ) -> Vec<Proposition> {
     // Each requirement is lowered on its own, at one shared lowering state;
@@ -2868,65 +3089,108 @@ fn available_initial_requirement_propositions(
 }
 
 fn canonical_claim_caller_state(
-    state: CState,
+    state: ExecutionState,
     has_verified_loops: bool,
-    function: &CFunction,
-    arguments: &[CExpression],
+    function: &ProgramFunction,
+    arguments: &[ProgramExpression],
     pure_facts: &(impl PropositionSource + ?Sized),
     claim_label: &str,
-) -> Result<CState, ClickError> {
+) -> Result<ExecutionState, ClickError> {
     if !has_verified_loops {
         return Ok(state);
     }
-    let entry = c_function_contract_entry_state(
+    let entry = crate::kernel::program_function_contract_entry_state_with_refusal(
         &state,
         function,
         arguments,
         &assumptions_from_propositions(pure_facts),
     )
-    .map_err(|message| ClickError::new(format!("`{claim_label}` {message}")))?;
+    .map_err(|error| contract_entry_refusal(error).with_prefix(format!("`{claim_label}` ")))?;
     Ok(state.with_resource_context(entry.resources().clone()))
 }
 
+pub(in crate::surface) fn contract_entry_refusal(
+    error: crate::kernel::ContractEntryRefusal,
+) -> ClickError {
+    use crate::kernel::ContractEntryRefusal;
+    match error {
+        ContractEntryRefusal::InvalidResource(reason) => {
+            ClickError::new(reason).with_proof_refusal(ProofRefusal::Contract)
+        }
+        ContractEntryRefusal::Internal(reason) => {
+            ClickError::new(reason).with_kind(ClickErrorKind::Internal)
+        }
+        ContractEntryRefusal::Unsupported(reason) => {
+            ClickError::new(reason).with_kind(ClickErrorKind::Unsupported)
+        }
+    }
+}
+
+fn contract_entry_runtime_refusal(
+    diagnostic: ClickError,
+    error: &crate::kernel::RuntimeError,
+) -> ClickError {
+    if error.is_contract_entry_resource_error() {
+        return diagnostic.with_proof_refusal(ProofRefusal::Contract);
+    }
+    if let crate::kernel::RuntimeError::BorrowRefusal(borrow) = error {
+        let subject = borrow.subject();
+        if borrow.overlap() == crate::kernel::BorrowOverlapStatus::ProvenOverlap
+            && subject.resource_fact().is_some()
+            && subject.conflicting_resource_fact().is_some()
+        {
+            return diagnostic.with_proof_refusal(ProofRefusal::Contract);
+        }
+    }
+    let kind = crate::surface::diagnostics::runtime_refusal_kind(error);
+    if kind == ClickErrorKind::Proof {
+        diagnostic.with_kind(ClickErrorKind::Internal)
+    } else {
+        diagnostic.with_kind(kind)
+    }
+}
+
 fn install_borrowed_contract_inputs(
-    state: CState,
-    function: &CFunction,
+    state: ExecutionState,
+    function: &ProgramFunction,
     pure_facts: &(impl PropositionSource + ?Sized),
     parameter_binding: ParameterBinding<'_>,
     proof_label: &str,
-) -> Result<CState, ClickError> {
+) -> Result<ExecutionState, ClickError> {
     if let Some(message) = crate::kernel::guard_contract_refusal(function.contract_interface()) {
-        return Err(ClickError::new(format!("`{proof_label}` {message}")));
+        return Err(ClickError::new(format!("`{proof_label}` {message}"))
+            .with_proof_refusal(ProofRefusal::Contract));
     }
-    crate::kernel::c_state_with_borrowed_contract_inputs(
+    crate::kernel::execution_state_with_borrowed_contract_inputs(
         state,
         function,
         parameter_binding.arguments,
         &assumptions_from_propositions(pure_facts),
     )
-    .map_err(|diagnostic| {
-        ClickError::new(format!(
+    .map_err(|error| {
+        let diagnostic = ClickError::new(format!(
             "`{proof_label}` could not establish stable authority for a contract input view: {}",
-            crate::surface::diagnostics::describe_loan_refusal(&diagnostic, parameter_binding,)
-        ))
+            crate::surface::diagnostics::describe_runtime_error(&error, parameter_binding),
+        ));
+        contract_entry_runtime_refusal(diagnostic, &error)
     })
 }
 
-pub(super) fn prove_claim_by_auto(
+pub(super) fn prove_claim_by_implicit_tail(
     expansion_capture: Option<&mut ExpansionCapture>,
     source_path: &str,
     function_block: &FunctionBlock,
-    parsed_function: &syntax::C0Function,
+    parsed_function: &crate::languages::interface::ImportedFunction,
     claim: &FunctionClaimRef<'_>,
-    claim_label: &str,
-    function_environment: &CExecutionEnvironment,
+    claim_label: &crate::surface::ClaimId,
+    function_environment: &ExecutionEnvironment,
     spec_definitions: SpecDefinitions<'_>,
     resource_environment: &ResourceEnvironment,
     theorem_environment: &TheoremEnvironment,
     function_source_registry: Arc<FunctionSourceRegistry>,
-) -> Result<Vec<VerifiedCTheorem>, ClickError> {
-    // `auto` is exactly the script `execute(); simp();`.
-    let tactics = [ProofTactic::SmartExecute, ProofTactic::AutoClose];
+) -> Result<Vec<VerifiedProgramTheorem>, ClickError> {
+    // The implicit tail executes the remaining C, then solves each goal.
+    let tactics = [ProofTactic::SmartExecute, ProofTactic::ImplicitSolve];
     let mut theorems = prove_claim_by_tactics(
         expansion_capture,
         source_path,
@@ -2950,26 +3214,26 @@ pub(super) fn prove_claim_by_auto(
     Ok(theorems.theorems)
 }
 
-pub(super) fn prove_claim_by_simp(
+pub(super) fn prove_claim_by_solve(
     expansion_capture: Option<&mut ExpansionCapture>,
     source_path: &str,
     function_block: &FunctionBlock,
-    parsed_function: &syntax::C0Function,
+    parsed_function: &crate::languages::interface::ImportedFunction,
     claim: &FunctionClaimRef<'_>,
-    claim_label: &str,
-    function_environment: &CExecutionEnvironment,
+    claim_label: &crate::surface::ClaimId,
+    function_environment: &ExecutionEnvironment,
     spec_definitions: SpecDefinitions<'_>,
     resource_environment: &ResourceEnvironment,
     theorem_environment: &TheoremEnvironment,
     function_source_registry: Arc<FunctionSourceRegistry>,
-) -> Result<Vec<VerifiedCTheorem>, ClickError> {
+) -> Result<Vec<VerifiedProgramTheorem>, ClickError> {
     if count_loop_regions(parsed_function) != 0 {
         return Err(ClickError::new(format!(
-            "`simp` does not prove loop-backed claims for `{claim_label}`; use `by auto();`"
+            "`close()` does not prove loop-backed claims for `{claim_label}`; omit the proof"
         )));
     }
 
-    let tactics = [ProofTactic::Simp];
+    let tactics = [ProofTactic::Solve];
     let mut theorems = prove_claim_by_tactics(
         expansion_capture,
         source_path,
@@ -2986,28 +3250,28 @@ pub(super) fn prove_claim_by_simp(
         ProofTacticSource::GeneratedBy { source_index: 0 },
     )?;
     for theorem in &mut theorems.theorems {
-        theorem.proof_kind = ProofKind::Simp;
+        theorem.proof_kind = ProofKind::Solve;
     }
     Ok(theorems.theorems)
 }
 
 /// An explicit per-claim proof script. The completed proof unit is the
-/// semantic result; retained provenance is serialized only for expansion.
+/// semantic result; retained evidence is serialized only for expansion.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn prove_claim_by_script(
     expansion_capture: Option<&mut ExpansionCapture>,
     source_path: &str,
     function_block: &FunctionBlock,
-    parsed_function: &syntax::C0Function,
+    parsed_function: &crate::languages::interface::ImportedFunction,
     claim: &FunctionClaimRef<'_>,
-    claim_label: &str,
-    function_environment: &CExecutionEnvironment,
+    claim_label: &crate::surface::ClaimId,
+    function_environment: &ExecutionEnvironment,
     spec_definitions: SpecDefinitions<'_>,
     resource_environment: &ResourceEnvironment,
     theorem_environment: &TheoremEnvironment,
     function_source_registry: Arc<FunctionSourceRegistry>,
     tactics: &[ProofTactic],
-) -> Result<Vec<VerifiedCTheorem>, ClickError> {
+) -> Result<Vec<VerifiedProgramTheorem>, ClickError> {
     let theorems = prove_claim_by_tactics(
         expansion_capture,
         source_path,
@@ -3024,35 +3288,6 @@ pub(super) fn prove_claim_by_script(
         ProofTacticSource::SourceSyntax,
     )?;
     Ok(theorems.theorems)
-}
-
-thread_local! {
-    /// Set while a loop body the automatic closer planned is being checked,
-    /// when that body joined a C `if` whose arms ended apart.
-    static AUTOMATIC_BODY_JOINED_APART: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// Restores the previous note when the check of a planned body ends.
-struct AutomaticBodyJoinedApart(bool);
-
-impl Drop for AutomaticBodyJoinedApart {
-    fn drop(&mut self) {
-        AUTOMATIC_BODY_JOINED_APART.with(|flag| flag.set(self.0));
-    }
-}
-
-/// Notes, for as long as the returned guard lives, whether the planned loop
-/// body under check joined a C `if` whose arms ended apart. A failure to
-/// close an invariant then says so, since what failed to close may be
-/// something only one arm established.
-fn note_automatic_body_joined_apart(joined_apart: bool) -> AutomaticBodyJoinedApart {
-    AutomaticBodyJoinedApart(AUTOMATIC_BODY_JOINED_APART.with(|flag| flag.replace(joined_apart)))
-}
-
-/// Whether the planned loop body under check joined a C `if` whose arms
-/// ended apart.
-fn automatic_body_joined_apart() -> bool {
-    AUTOMATIC_BODY_JOINED_APART.with(std::cell::Cell::get)
 }
 
 thread_local! {

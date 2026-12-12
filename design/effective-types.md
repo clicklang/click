@@ -1,12 +1,14 @@
 # Effective types: checking strict aliasing in the kernel
 
-Status: approved 2026-10-16: the principle and the undecidable-position rule
-in [Decisions](#decisions).
+Status: implemented, with the permanent optimizing-build
+`-fno-strict-aliasing` decision in [Decisions](#decisions). The initial hole
+and staging below describe the historical baseline, not a fresh false
+acceptance on current master.
 The maintainer chose a kernel check over a frontend refusal the same day. This is the
 prerequisite for one optimization level per project with `-O2` as the default
-([optimization level](../docs/reference/cli/import.md#optimization-level)).
+([optimization level](../docs/reference/cli/capture.md#optimization-level)).
 
-## The hole, as it exists on master
+## Historical hole at `ea081fe3`
 
 At `-O2` without `-fno-strict-aliasing`, GCC assumes that an object is
 accessed only through a type compatible with its own, up to signedness and
@@ -14,16 +16,18 @@ qualifiers, or through a character type (C11 6.5p7). The kernel checks memory
 accesses by width and scalar layout only, so master `ea081fe3` verifies both
 of these:
 
-| Probe | Source | Verifies today | Should be |
+| Probe | Source | Verified at that baseline | Intended result |
 | --- | --- | --- | --- |
 | rank | `long long read(long *p) { void *v = p; long long *q = v; return *q; }` | yes | refuse the load |
 | struct | `struct a { int x; }; struct b { int y; };` then `pb->y` where `pb` came from a `struct a *` through `void *` | yes, with `result == pa->x` | refuse the load |
 | narrow | `*(unsigned short *)(void *)int_ptr` | no: width mismatch | refuse (unchanged) |
 | bytes | `*(const uint32_t *)(const void *)u8_buf` | no: reached as a missing 4-cell view | refuse with the aliasing reason |
 
-Today this is not unsound. A project without an option profile passes no
-`-O` flag, so GCC builds it at `-O0`, and the one optimizing profile requires
-`-fno-strict-aliasing`. It becomes unsound when `-O2` becomes the default.
+At that baseline, projects without an option profile used `-O0` and the
+optimizing profile required `-fno-strict-aliasing`. Enabling `-O2` without
+that restriction would expose the gap. The delivered optimizing pipeline
+keeps `-fno-strict-aliasing`; the partial effective-type check is not a
+justification for removing it.
 
 Direct `T *` to `U *` casts are already refused by the frontend. The hole is
 the `void *` round trip. The kernel keeps the pointer unchanged across it, and
@@ -31,8 +35,8 @@ nothing compares the access type with the object afterwards.
 
 ## Principles
 
-- **Separate from authority and extent.** Ownership, views and subobject
-  extents stay as they are. The new check is independent: the type an access
+- **Separate from authority and bounds.** Ownership, views and subobject
+  bounds stay as they are. The new check is independent: the type an access
   uses must be allowed for the object at that position.
 - **Object types come from declarations and stores, not from addresses.** A
   declared object has an authoritative type. A pointer parameter carries the
@@ -60,14 +64,14 @@ nothing compares the access type with the object afterwards.
   pointer class.
 - **Object type:** a scalar class, a struct or union (translation-unit-qualified
   tag, size, members by offset), or an array of an object type.
-- **Built in the frontend** from `C0Type` and `C0StructLayout` next to
+- **Built in the frontend** from `CType` and `CStructLayout` next to
   `to_kernel_type`. `Long` and `LongLong` come from `LongRank`, which lowering
   erases today.
 - **Object side:**
   - `CBlock.declared_scalar_type` becomes `declared_object`, filled for locals,
     globals, statics, string literals and aggregate temporaries;
   - a pointer value's qualifiers gain `object: (anchor, object type)`. It is
-    not part of the value's identity, like `extent`, and survives casts,
+    not part of the value's identity, like `bounds`, and survives casts,
     `void *`, arithmetic, copies and store-and-reload;
   - `CHeapMemory` gains effective types for written heap cells.
 - **Access side:** `TypedLoad` and the store lvalue carry the access class.
@@ -228,7 +232,7 @@ allowed cases:
     `SpecificationAccessScope`, and so is a C fragment of a specification
     proposition. Its loads skip the check. Before, such a load carried no
     access class, and the kernel's fallback gave it its kernel type's class:
-    `((struct sized_node*)(void*)old)->size` as a resource argument read as
+    `(old as (void *) as (struct sized_node *))->size` as a resource argument read as
     `int` and was refused against the `struct rb_node` its parameter
     designates, which stopped `examples/rbtree/rbtree-augmented` wherever a contract
     names a node's cached count.
@@ -279,7 +283,7 @@ allowed cases:
   `integer_pointers_of_either_signedness_read_the_same_bits.md`, the
   `byte_representation_*` and union mdtests, `c_pointer_cell_cast_store.md`,
   the Linux rbtree tests and the examples.
-- A scaling regression in the style of the subobject-extent work, so the check
+- A scaling regression in the style of the subobject-bounds work, so the check
   stays linear in the accesses checked.
 
 ## GCC alias probes

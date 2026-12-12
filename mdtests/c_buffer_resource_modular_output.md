@@ -15,13 +15,13 @@ void init(struct buffer* owner, int32* data) {
     consumes data[0..1];
     produces buffer(owner);
     ensures owner->data == data;
-} by { execute(); fold(buffer(owner)); simp(); }
+} by { step_until(function.exit); fold(buffer(owner)); close(); }
 void probe(struct buffer* owner, int32* data) {
     consumes *owner;
     consumes data[0..1];
     produces buffer(owner);
     ensures owner->data == data;
-} by { execute(); simp(); }
+}
 ```
 ```expect
 pass

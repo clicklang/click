@@ -15,7 +15,23 @@ void dispose(struct packet input) {
     consumes cell(input.data);
     requires input.data[0] == 7;
     ensures old(input.data[0]) == 7;
-} by { unfold(cell(input.data)); execute(); simp(); }
+} by {
+    unfold(cell(input.data));
+    have old(input.data[0]) == 7 by { close(); }
+    have old(input.data) == at(function.entry, input.data);
+    have old(input.data[0]) == at(function.entry, input.data[0]) by { close(); }
+    have at(function.entry, input.data[0]) == 7 by {
+        rewrite(at(function.entry, input.data[0]), old(input.data[0]));
+        close();
+    }
+    step_until(function.exit);
+    have old(input.data) == at(function.entry, input.data);
+    have old(input.data[0]) == at(function.entry, input.data[0]) by {
+        close();
+    }
+    have old(input.data[0]) == 7;
+    close();
+}
 ```
 
 ```expect

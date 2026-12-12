@@ -38,25 +38,23 @@ int32 recursive_loop(int32 n) {
         invariant i >= 0;
         invariant i <= 1;
         invariant result == 0;
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             if n > 0 {
                 step();
                 step();
-                simp();
+                close();
                 step();
-                close_invariants();
             } else {
                 step();
                 step();
-                simp();
+                close();
                 step();
-                close_invariants();
             }
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 

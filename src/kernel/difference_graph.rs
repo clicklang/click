@@ -20,8 +20,74 @@
 //! See "Condition decisions in simple checking" in
 //! `docs/internals/verification-efficiency.md`.
 
-use crate::kernel::{Bitvector32Term, ConditionTerm, Pointer, PointerOffsetTerm};
+use crate::kernel::MachineIntegerType;
+use crate::kernel::binary_term;
+use crate::kernel::integer_exclusions::ExcludedIntegers;
+use crate::kernel::{Address, AddressOffset, OldMachineTerm, StoredConditionTerm};
+use crate::kernel::{CompareRelation, OverflowOperation};
+use crate::kernel::{MachineBinaryOp, MachineUnaryOp};
+use crate::kernel::{MachineCastSpelling, cast_term};
+use crate::kernel::{OffsetTree, OffsetView};
+use crate::kernel::{constant_i64, constant_u32, constant_u64};
 use crate::persistent::PersistentMap;
+
+mod native_word_index;
+mod operand_views;
+use crate::kernel::MachineOperandView as V;
+use crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey as OperandKey;
+use native_word_index::NativeWordIndex;
+use operand_views::{
+    constant_view, link_parts_view, narrow_cast_view, sign_flip_view, word_mask_view,
+};
+
+/// Keep the operand spelling used to admit difference facts. The narrow and
+/// word-order readers use retained operands. Wide comparisons and unsigned
+/// word equalities with reads or pointer tags register their written operands.
+/// Plain word equalities and literal lower bounds on unsigned matches keep
+/// their retained operands.
+fn stored_graph_comparison(
+    field: &crate::kernel::StoredConditionTerm,
+    value: bool,
+) -> Option<crate::kernel::machine_integer::comparison::NativeComparisonView<'_>> {
+    use crate::kernel::machine_integer::comparison::{
+        ComparisonOperand, comparison_field_view, machine_comparison_view, native_comparison_view,
+    };
+    let producer = field.producer_view();
+    let Some((format, relation, operands)) = producer.comparison() else {
+        return native_comparison_view(producer, value);
+    };
+    if format.format().bits() < 32
+        || format == MachineIntegerType::Int32
+        || crate::kernel::assumptions::literal_machine_match_operand(format, relation, operands)
+            .is_some()
+        || (format == MachineIntegerType::UInt32
+            && (relation != CompareRelation::Equal
+                || operands.iter().all(|operand| {
+                    matches!(operand, V::Shared(root) if root.plain_word_depth().is_some())
+                })))
+        || crate::kernel::assumptions::is_unsigned_match_lower_bound(format, relation, operands, value)
+    {
+        return comparison_field_view(producer, value);
+    }
+    order_domain(format)?;
+    let (_, _, operands) = field.written_comparison_operands()?;
+    Some(machine_comparison_view(
+        format,
+        relation,
+        operands.map(ComparisonOperand::Written),
+        value,
+    ))
+}
+
+fn order_domain(format: MachineIntegerType) -> Option<Domain> {
+    Some(match format {
+        MachineIntegerType::Int32 => Domain::Int32,
+        MachineIntegerType::UInt32 => Domain::UInt32,
+        MachineIntegerType::Int64 => Domain::Int64,
+        MachineIntegerType::UInt64 => Domain::UInt64,
+        _ => return None,
+    })
+}
 
 /// The integer domain a node's value ranges over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -29,6 +95,13 @@ pub(crate) enum Domain {
     Int32,
     Int64,
     UInt64,
+    /// A 32-bit word read as unsigned. Its node is paired with the word's
+    /// `Int32` node (`readings`).
+    UInt32,
+    /// An 8- or 16-bit value of its own format, whose range is the
+    /// format's. A narrow value is ordered through its 32-bit widening,
+    /// which links to it here ([`link_parts`]).
+    Narrow(MachineIntegerType),
 }
 
 impl Domain {
@@ -37,11 +110,24 @@ impl Domain {
             Domain::Int32 => (i128::from(i32::MIN), i128::from(i32::MAX)),
             Domain::Int64 => (i128::from(i64::MIN), i128::from(i64::MAX)),
             Domain::UInt64 => (0, i128::from(u64::MAX)),
+            Domain::UInt32 => (0, i128::from(u32::MAX)),
+            Domain::Narrow(format) => {
+                let bits = format.format().bits();
+                if format.format().is_signed() {
+                    (-(1 << (bits - 1)), (1 << (bits - 1)) - 1)
+                } else {
+                    (0, (1 << bits) - 1)
+                }
+            }
         }
     }
 }
 
 type NodeId = u32;
+
+/// `2^32`, the distance between a negative 32-bit word's signed and
+/// unsigned readings.
+const UNSIGNED32_MODULUS: i128 = 1 << 32;
 
 /// A value as `node + offset`, or the constant `offset` when `node` is
 /// `None`.
@@ -59,7 +145,12 @@ struct PendingLink {
 
 #[derive(Clone, Default)]
 pub(crate) struct DifferenceGraph {
-    nodes: PersistentMap<(Domain, Bitvector32Term), NodeId>,
+    shared_queries: operand_views::cache::SharedQueryCache,
+    nodes: NativeWordIndex<Domain, NodeId>,
+    /// Stable node/offset names justified when each shared operand is admitted.
+    operand_affines: PersistentMap<(Domain, OperandKey), Affine>,
+    /// Native-only contexts need no syntax bridge on a native query miss.
+    has_shared_admissions: bool,
     domains: PersistentMap<NodeId, Domain>,
     /// Tightened intervals; a node absent here ranges over its domain.
     bounds: PersistentMap<NodeId, (i128, i128)>,
@@ -68,14 +159,18 @@ pub(crate) struct DifferenceGraph {
     in_edges: PersistentMap<NodeId, PersistentMap<NodeId, i128>>,
     /// `base -> node -> link`: links waiting on `base`'s interval.
     pending: PersistentMap<NodeId, PersistentMap<NodeId, PendingLink>>,
-    /// `node -> {c}`: `node != c`. An interval end landing on an excluded
-    /// value steps past it, so `x != INT_MIN` beside `INT_MIN <= x` is
-    /// `INT_MIN + 1 <= x`.
-    excluded: PersistentMap<NodeId, crate::persistent::PersistentSet<i128>>,
+    /// Excluded values by node. Tightening an interval jumps past a run
+    /// touching an endpoint.
+    excluded: PersistentMap<NodeId, ExcludedIntegers>,
     /// `node -> (x, t)` for each `t = x ^ MIN` whose sign case is still
     /// open, under both `x` and `t`: `t` is `x + MIN` when `x >= 0` and
     /// `x - MIN` when `x < 0`, so the sign of either decides the link.
     flips: PersistentMap<NodeId, (NodeId, NodeId)>,
+    /// `node -> (s, u)` for each 32-bit word with an `Int32` node `s` and a
+    /// `UInt32` node `u` whose sign case is still open, under both: `u` is
+    /// `s` when `s >= 0` and `s + 2^32` when `s < 0`, so the sign of `s`, or
+    /// which half of the unsigned range `u` lies in, decides the link.
+    readings: PersistentMap<NodeId, (NodeId, NodeId)>,
     /// Nodes whose bound was not pushed along all their edges
     /// (`EDGE_LIMIT`): a neighbour's stored interval may miss it, so reads
     /// pull from these nodes.
@@ -143,6 +238,15 @@ impl DifferenceGraph {
     /// bounds `node >= lo(s) - w`. With no truncated push it is the stored
     /// interval.
     fn read_interval(&self, node: NodeId) -> (i128, i128) {
+        self.read_interval_observed(node, |_| {})
+    }
+
+    fn read_interval_observed(
+        &self,
+        node: NodeId,
+        mut observe: impl FnMut(NodeId),
+    ) -> (i128, i128) {
+        observe(node);
         let (mut low, mut high) = self.interval(node);
         if self.truncated.is_empty() {
             return (low, high);
@@ -150,6 +254,7 @@ impl DifferenceGraph {
         if let Some(edges) = self.in_edges.get(&node) {
             for (previous, weight) in edges.iter().take(EDGE_LIMIT) {
                 charge();
+                observe(*previous);
                 if self.truncated.contains(previous) {
                     high = high.min(self.interval(*previous).1.saturating_add(*weight));
                 }
@@ -158,6 +263,7 @@ impl DifferenceGraph {
         if let Some(edges) = self.out_edges.get(&node) {
             for (next, weight) in edges.iter().take(EDGE_LIMIT) {
                 charge();
+                observe(*next);
                 if self.truncated.contains(next) {
                     low = low.max(self.interval(*next).0.saturating_sub(*weight));
                 }
@@ -178,121 +284,155 @@ impl DifferenceGraph {
 
     /// Records a true or false condition fact. A fact difference logic does
     /// not express is ignored.
-    pub(crate) fn assume_condition(&mut self, condition: &ConditionTerm, value: bool) {
-        if let ConditionTerm::PointerValueEqual(a, b) = condition {
+    pub(in crate::kernel) fn assume_stored_condition(
+        &mut self,
+        field: &crate::kernel::StoredConditionTerm,
+        value: bool,
+    ) {
+        if let Some((format, operation, operands)) = field.producer_view().overflow() {
+            self.assume_overflow_operands(format, operation, operands, value);
+            return;
+        }
+        if let Some(view) = stored_graph_comparison(field, value) {
+            if view.format.format().bits() < 32 {
+                if view.relation == crate::kernel::machine_integer::Relation::Equal
+                    && self.alias_equality_views(
+                        view.format,
+                        view.operands[0].operand_view(),
+                        view.operands[1].operand_view(),
+                    )
+                {
+                    return;
+                }
+                self.assume_comparison_view(&view.widened().expect("narrow comparison"));
+            } else {
+                self.assume_comparison_view(&view);
+            }
+        } else if let Some(written) = field.is_pointer_equality().then_some(field) {
+            self.assume_condition(written, value);
+        }
+    }
+
+    pub(in crate::kernel) fn assume_overflow_operands(
+        &mut self,
+        format: MachineIntegerType,
+        operation: OverflowOperation,
+        operands: [V<'_>; 2],
+        value: bool,
+    ) {
+        if let Some(overflow) = GraphOverflow::new(format, operation, operands) {
+            self.assume_overflow(overflow, value);
+        }
+    }
+
+    pub(crate) fn assume_condition(&mut self, condition: &StoredConditionTerm, value: bool) {
+        if let Some([a, b]) = condition.operand_view().written_pointer_values() {
             if value {
-                self.assume_condition(
-                    &ConditionTerm::pointer_equal(a.pointer().clone(), b.pointer().clone()),
+                self.assume_stored_condition(
+                    &crate::kernel::StoredConditionTerm::address_equal(a.address(), b.address()),
                     true,
                 );
             }
             return;
         }
-        if value && let ConditionTerm::Bitvector64Equal(a, b) = condition {
-            self.residues.assume_equal(a, b);
-        }
-        if let ConditionTerm::PointerEqual(a, b) = condition {
+        if let Some([a, b]) = condition.operand_view().written_address_operands() {
             if !self.pointers.assume(a, b, value) {
                 self.contradictory = true;
             }
             return;
         }
         if let Some(equality) = offset_equality(condition) {
-            self.assume_condition(&equality, value);
-            return;
-        }
-        if value
-            && let ConditionTerm::Bitvector32Equal(a, b) | ConditionTerm::Bitvector64Equal(a, b) =
-                condition
-            && self.alias_equality(condition, a, b)
-        {
-            return;
-        }
-        if let Some((operation, domain, a, b, commutative)) = overflow_parts(condition) {
-            if !value {
-                let a = self.modular_affine(domain, a);
-                let b = self.modular_affine(domain, b);
-                charge();
-                self.no_overflow =
-                    self.no_overflow
-                        .with_value(overflow_key(operation, a, b, commutative));
-            }
-            return;
-        }
-        if !value
-            && let ConditionTerm::Bitvector32Equal(a, b) | ConditionTerm::Bitvector64Equal(a, b) =
-                condition
-        {
-            self.exclude(condition, a, b);
-            return;
-        }
-        for (domain, lower, upper, strict) in condition_orders(condition, value) {
-            if self.contradictory {
-                return;
-            }
-            let lower = self.affine(domain, &lower);
-            let upper = self.affine(domain, &upper);
-            // lower - upper <= -strict
-            self.constrain(upper, lower, -i128::from(strict));
+            self.assume_stored_condition(&equality, value);
         }
     }
 
-    /// Records `a != b` when one side is a constant and the other a node
-    /// plus an offset: the node excludes one value, and its interval steps
-    /// off that value if it is an end.
-    fn exclude(&mut self, condition: &ConditionTerm, a: &Bitvector32Term, b: &Bitvector32Term) {
-        let domains: &[Domain] = if matches!(condition, ConditionTerm::Bitvector32Equal(..)) {
-            &[Domain::Int32]
-        } else {
-            &[Domain::Int64, Domain::UInt64]
-        };
-        for domain in domains {
-            let (term, value) = match (constant(*domain, a), constant(*domain, b)) {
+    fn assume_comparison_view(
+        &mut self,
+        view: &crate::kernel::machine_integer::comparison::NativeComparisonView<'_>,
+    ) {
+        if matches!(
+            view.format,
+            MachineIntegerType::Int32
+                | MachineIntegerType::UInt32
+                | MachineIntegerType::Int64
+                | MachineIntegerType::UInt64
+        ) && matches!(
+            view.relation,
+            crate::kernel::machine_integer::Relation::Equal
+                | crate::kernel::machine_integer::Relation::NotEqual
+        ) {
+            let [a, b] = view
+                .operands
+                .each_ref()
+                .map(|operand| operand.operand_view());
+            if view.relation == crate::kernel::machine_integer::Relation::NotEqual {
+                self.exclude_views(view.format, a, b);
+                return;
+            }
+            if view.format.format().bits() == 64 {
+                self.residues.assume_equal_views(a, b);
+            }
+            if self.alias_equality_views(view.format, a, b) {
+                return;
+            }
+            for &domain in equality_domains(view.format) {
+                if self.contradictory {
+                    return;
+                }
+                let a = self.affine_view(domain, a);
+                let b = self.affine_view(domain, b);
+                self.constrain(a, b, 0);
+                self.constrain(b, a, 0);
+            }
+            return;
+        }
+        if matches!(
+            view.relation,
+            crate::kernel::machine_integer::Relation::Less
+                | crate::kernel::machine_integer::Relation::LessEqual
+        ) && let Some(domain) = order_domain(view.format)
+        {
+            if self.contradictory {
+                return;
+            }
+            let lower = self.affine_view(domain, view.operands[0].operand_view());
+            let upper = self.affine_view(domain, view.operands[1].operand_view());
+            self.constrain(
+                upper,
+                lower,
+                -i128::from(view.relation == crate::kernel::machine_integer::Relation::Less),
+            );
+        }
+    }
+
+    fn exclude_views(&mut self, format: MachineIntegerType, a: V<'_>, b: V<'_>) {
+        for &domain in equality_domains(format) {
+            let (term, value) = match (constant_view(domain, a), constant_view(domain, b)) {
                 (None, Some(value)) => (a, value),
                 (Some(value), None) => (b, value),
                 _ => continue,
             };
-            let (Some(node), offset) = self.affine(*domain, term) else {
+            let (Some(node), offset) = self.affine_view(domain, term) else {
                 continue;
             };
-            charge();
-            let excluded = self.excluded.get(&node).cloned().unwrap_or_default();
-            self.excluded
-                .insert(node, excluded.with_value(value - offset));
-            self.tighten(node, None, None);
+            self.exclude_value(node, value - offset);
         }
     }
 
-    /// Whether `node != value` was recorded.
-    fn excludes(&self, node: NodeId, value: i128) -> bool {
-        self.excluded
-            .get(&node)
-            .is_some_and(|excluded| excluded.contains(&value))
-    }
-
-    /// Records a true equality between a term the graph has no node for and
-    /// another value by naming that value's node for the new term, instead
-    /// of joining two nodes by a pair of edges. Every term equated to one
-    /// value is then that value's node, so a value with many names stays one
-    /// node and its component does not grow with them. Declines (returns
-    /// `false`) when neither side is such a term, or when the new term is a
-    /// sum or conversion whose own link it would lose.
-    fn alias_equality(
-        &mut self,
-        condition: &ConditionTerm,
-        a: &Bitvector32Term,
-        b: &Bitvector32Term,
-    ) -> bool {
-        let domains: &[Domain] = if matches!(condition, ConditionTerm::Bitvector32Equal(..)) {
-            &[Domain::Int32]
-        } else {
-            &[Domain::Int64, Domain::UInt64]
-        };
-        let fresh = |graph: &Self, term: &Bitvector32Term| {
-            domains.iter().all(|domain| {
-                constant(*domain, term).is_none()
-                    && link_parts(*domain, term).is_none()
-                    && !graph.nodes.contains_key(&(*domain, term.clone()))
+    fn alias_equality_views(&mut self, format: MachineIntegerType, a: V<'_>, b: V<'_>) -> bool {
+        let domains = equality_domains(format);
+        let fresh = |graph: &Self, term| {
+            domains.iter().all(|&domain| {
+                constant_view(domain, term).is_none()
+                    && link_parts_view(domain, term).is_none()
+                    && graph.lookup_operand(domain, term).is_none()
+                    && match term {
+                        V::Old(term) => graph.shared_coordinate_for_native(domain, term).is_none(),
+                        V::Shared(_) => !graph.operand_affines.contains_key(&(
+                            domain,
+                            OperandKey::for_format(operand_views::format(domain), term),
+                        )),
+                    }
             })
         };
         let (new, existing) = if fresh(self, a) {
@@ -304,21 +444,51 @@ impl DifferenceGraph {
         };
         let targets = domains
             .iter()
-            .map(|domain| (*domain, self.affine(*domain, existing)))
+            .map(|&domain| (domain, self.affine_view(domain, existing)))
             .collect::<Vec<_>>();
         if targets
             .iter()
             .any(|(_, (node, offset))| node.is_none() || *offset != 0)
         {
-            // A constant, or an offset from a node: the ordinary edges say it.
             return false;
         }
         for (domain, (node, _)) in targets {
             charge();
-            self.nodes
-                .insert((domain, new.clone()), node.expect("checked above"));
+            let node = node.expect("checked above");
+            if let Some(atom) = new.variable().copied().map(OldMachineTerm::var) {
+                let root = self.index_operand_node(domain, &atom, node);
+                self.nodes.insert(domain, &atom, root, node);
+            } else if let V::Old(term) = new {
+                let root = self.index_operand_node(domain, term, node);
+                self.nodes.insert(domain, term, root, node);
+            } else {
+                self.has_shared_admissions = true;
+                self.invalidate_operand(domain, new);
+                self.operand_affines.insert(
+                    (
+                        domain,
+                        OperandKey::for_format(operand_views::format(domain), new),
+                    ),
+                    (Some(node), 0),
+                );
+            }
         }
         true
+    }
+
+    fn exclude_value(&mut self, node: NodeId, value: i128) {
+        charge();
+        let mut excluded = self.excluded.get(&node).cloned().unwrap_or_default();
+        excluded.insert(value);
+        self.excluded.insert(node, excluded);
+        self.tighten(node, None, None);
+    }
+
+    /// Whether `node != value` was recorded.
+    fn excludes(&self, node: NodeId, value: i128) -> bool {
+        self.excluded
+            .get(&node)
+            .is_some_and(|excluded| excluded.containing(value).is_some())
     }
 
     /// `to - from <= weight`.
@@ -360,6 +530,10 @@ impl DifferenceGraph {
             self.contradictory = true;
             return;
         }
+        self.shared_queries
+            .invalidate(operand_views::cache::Read::Node(from));
+        self.shared_queries
+            .invalidate(operand_views::cache::Read::Node(to));
         let out = self.out_edges.get(&from).cloned().unwrap_or_default();
         self.out_edges.insert(from, out.with_inserted(to, weight));
         let incoming = self.in_edges.get(&to).cloned().unwrap_or_default();
@@ -386,15 +560,22 @@ impl DifferenceGraph {
             let (old_low, old_high) = self.interval(node);
             let mut new_low = low.map_or(old_low, |low| low.max(old_low));
             let mut new_high = high.map_or(old_high, |high| high.min(old_high));
-            if let Some(excluded) = self.excluded.get(&node) {
-                // Each step passes one recorded disequality.
-                while new_low <= new_high && excluded.contains(&new_low) {
+            if new_low <= new_high
+                && let Some(excluded) = self.excluded.get(&node)
+            {
+                if let Some((_, end)) = excluded.containing(new_low) {
                     charge();
-                    new_low += 1;
+                    if end >= new_high {
+                        self.contradictory = true;
+                        return;
+                    }
+                    new_low = end + 1;
                 }
-                while new_low <= new_high && excluded.contains(&new_high) {
+                if let Some((start, _)) = excluded.containing(new_high) {
                     charge();
-                    new_high -= 1;
+                    // The new lower bound is allowed, so this run starts
+                    // strictly above it.
+                    new_high = start - 1;
                 }
             }
             if (new_low, new_high) == (old_low, old_high) {
@@ -405,10 +586,16 @@ impl DifferenceGraph {
                 return;
             }
             self.bounds.insert(node, (new_low, new_high));
+            self.shared_queries
+                .invalidate(operand_views::cache::Read::Node(node));
             if new_high < old_high
                 && let Some(edges) = self.out_edges.get(&node)
             {
                 if edges.len() > budget {
+                    if self.truncated.is_empty() {
+                        self.shared_queries
+                            .invalidate(operand_views::cache::Read::Truncation);
+                    }
                     self.truncated = self.truncated.with_value(node);
                 }
                 for (next, weight) in edges.iter().take(budget) {
@@ -420,6 +607,10 @@ impl DifferenceGraph {
                 && let Some(edges) = self.in_edges.get(&node)
             {
                 if edges.len() > budget {
+                    if self.truncated.is_empty() {
+                        self.shared_queries
+                            .invalidate(operand_views::cache::Read::Truncation);
+                    }
                     self.truncated = self.truncated.with_value(node);
                 }
                 for (previous, weight) in edges.iter().take(budget) {
@@ -429,7 +620,41 @@ impl DifferenceGraph {
             }
             self.resolve_pending(node);
             self.resolve_flip(node);
+            self.resolve_reading(node);
             self.resolve_casts(node);
+        }
+    }
+
+    /// Settles the sign case of the word `node` reads, as `Int32` and as
+    /// `UInt32`, if either interval now decides it: a known sign of the
+    /// signed reading links the two, and an unsigned reading below or above
+    /// `2^31` bounds the signed one, whose tightening links them in turn.
+    fn resolve_reading(&mut self, node: NodeId) {
+        let Some((signed, unsigned)) = self.readings.get(&node).copied() else {
+            return;
+        };
+        charge();
+        let (signed_low, signed_high) = self.interval(signed);
+        let offset = if signed_low >= 0 {
+            Some(0)
+        } else if signed_high < 0 {
+            Some(UNSIGNED32_MODULUS)
+        } else {
+            None
+        };
+        if let Some(offset) = offset {
+            self.readings.remove(&signed);
+            self.readings.remove(&unsigned);
+            // unsigned = signed + offset
+            self.constrain((Some(signed), 0), (Some(unsigned), 0), offset);
+            self.constrain((Some(unsigned), 0), (Some(signed), 0), -offset);
+            return;
+        }
+        let (low, high) = self.interval(unsigned);
+        if high <= i128::from(i32::MAX) {
+            self.tighten(signed, Some(0), None);
+        } else if low > i128::from(i32::MAX) {
+            self.tighten(signed, None, Some(-1));
         }
     }
 
@@ -543,12 +768,21 @@ impl DifferenceGraph {
     /// negative cycles it could see, and the limit ends the relaxation in
     /// any case.
     fn shortest_from(&self, source: NodeId) -> std::collections::BTreeMap<NodeId, i128> {
+        self.shortest_from_observed(source, |_| {})
+    }
+
+    fn shortest_from_observed(
+        &self,
+        source: NodeId,
+        mut observe: impl FnMut(NodeId),
+    ) -> std::collections::BTreeMap<NodeId, i128> {
         let mut distance = std::collections::BTreeMap::from([(source, 0i128)]);
         // First in, first out: with negative weights a stack can revisit a
         // node exponentially often; a queue relaxes in rounds.
         let mut work = std::collections::VecDeque::from([source]);
         let mut budget = EDGE_LIMIT;
         while let Some(node) = work.pop_front() {
+            observe(node);
             let Some(edges) = self.out_edges.get(&node) else {
                 continue;
             };
@@ -571,19 +805,60 @@ impl DifferenceGraph {
         distance
     }
 
+    fn lookup_operand(&self, domain: Domain, term: V<'_>) -> Option<NodeId> {
+        if let V::Shared(_) = term
+            && let Some(variable) = term.variable()
+        {
+            return self.nodes.get_variable(domain, *variable).copied();
+        }
+        match term {
+            V::Old(written) => self.lookup_native_node(domain, written),
+            V::Shared(_) => self
+                .operand_affines
+                .get(&(
+                    domain,
+                    OperandKey::for_format(operand_views::format(domain), term),
+                ))
+                .and_then(|(node, offset)| (*offset == 0).then_some(*node).flatten()),
+        }
+    }
+
+    fn lookup_native_node(&self, domain: Domain, written: &OldMachineTerm) -> Option<NodeId> {
+        self.nodes.get(domain, written).copied()
+    }
+
     /// The node for `term`, created with its pending links when new.
-    fn node(&mut self, domain: Domain, term: &Bitvector32Term) -> NodeId {
-        if let Some(node) = self.nodes.get(&(domain, term.clone())) {
-            return *node;
+    fn node_view(&mut self, domain: Domain, term: V<'_>) -> NodeId {
+        if let Some(node) = self.lookup_operand(domain, term) {
+            return node;
         }
         let node = self.next;
         self.next += 1;
-        self.nodes.insert((domain, term.clone()), node);
+        match term {
+            V::Old(written) => {
+                let root = self.index_operand_node(domain, written, node);
+                self.nodes.insert(domain, written, root, node);
+            }
+            V::Shared(_) => {
+                let key = OperandKey::for_format(operand_views::format(domain), term);
+                self.invalidate_operand(domain, term);
+                self.operand_affines.insert((domain, key), (Some(node), 0));
+            }
+        }
         self.domains.insert(node, domain);
-        if let Some((value, source, destination, modulus)) = narrow_cast_parts(domain, term) {
+        // Intrinsic mask bounds belong to the node when it is introduced,
+        // so excluding one endpoint can tighten the maintained interval.
+        // Inspect only the selected term and its literal mask.
+        if matches!(domain, Domain::Int32 | Domain::UInt32)
+            && let Some((mask, _)) = word_mask_view(term)
+            && (domain == Domain::UInt32 || mask <= i128::from(i32::MAX))
+        {
+            self.tighten(node, Some(0), Some(mask));
+        }
+        if let Some((value, source, destination, modulus)) = narrow_cast_view(domain, term) {
             // A cast's value is always in its destination's range.
             self.tighten(node, Some(destination.0), Some(destination.1));
-            if let (Some(base), 0) = self.affine(Domain::Int32, value) {
+            if let (Some(base), 0) = self.affine_view(Domain::Int32, value) {
                 self.cast_links.insert(
                     node,
                     CastLink {
@@ -597,8 +872,8 @@ impl DifferenceGraph {
                 self.resolve_casts(node);
             }
         }
-        if let Some(base) = sign_flip_base(domain, term) {
-            match self.affine(domain, base) {
+        if let Some(base) = sign_flip_view(domain, term) {
+            match self.affine_view(domain, base) {
                 (None, value) => {
                     let value = flip_sign(domain, value);
                     self.tighten(node, Some(value), Some(value));
@@ -612,8 +887,23 @@ impl DifferenceGraph {
                 (Some(_), _) => {}
             }
         }
-        if let Some((base_domain, base, offset, nonnegative)) = link_parts(domain, term) {
-            let base = self.affine(base_domain, base);
+        if domain == Domain::UInt32 {
+            match self.affine_view(Domain::Int32, term) {
+                (None, value) => {
+                    let value = value.rem_euclid(UNSIGNED32_MODULUS);
+                    self.tighten(node, Some(value), Some(value));
+                }
+                (Some(signed), 0) => {
+                    self.readings.insert(signed, (signed, node));
+                    self.readings.insert(node, (signed, node));
+                    self.resolve_reading(node);
+                }
+                // An offset signed reading keeps the word opaque.
+                (Some(_), _) => {}
+            }
+        }
+        if let Some((base_domain, base, offset, nonnegative)) = link_parts_view(domain, term) {
+            let base = self.affine_view(base_domain, base);
             match base {
                 (None, constant) => {
                     // A constant base: the value is known when it fits.
@@ -647,28 +937,75 @@ impl DifferenceGraph {
     /// justifies names the base directly rather than a new node, so the
     /// values `x + 1`, `x + 2`, ... share `x`'s node instead of each
     /// hanging an edge pair off it that every bound on `x` must walk.
-    fn affine(&mut self, domain: Domain, term: &Bitvector32Term) -> Affine {
-        if let Some(value) = constant(domain, term) {
+    fn affine_view(&mut self, domain: Domain, term: V<'_>) -> Affine {
+        if let V::Old(written) = term
+            && self.lookup_native_node(domain, written).is_none()
+            && let Some(affine) = self.shared_coordinate_for_native(domain, written)
+        {
+            return affine;
+        }
+        if matches!(term, V::Shared(_))
+            && let Some(atom) = term
+                .literal()
+                .or_else(|| term.variable().copied().map(OldMachineTerm::var))
+        {
+            return self.affine_view(domain, V::Old(&atom));
+        }
+        if matches!(term, V::Shared(_)) {
+            self.has_shared_admissions = true;
+            let key = OperandKey::for_format(operand_views::format(domain), term);
+            if let Some(known) = self.operand_affines.get(&(domain, key.clone())) {
+                return *known;
+            }
+            let affine = self.affine_view_uncached(domain, term);
+            // Once a link is justified, later graph additions only tighten
+            // its domain. Retain its coordinate, not the bounds used to find
+            // it, so every growing prefix is admitted once per branch.
+            self.invalidate_operand(domain, term);
+            self.operand_affines.insert((domain, key), affine);
+            return affine;
+        }
+        self.affine_view_uncached(domain, term)
+    }
+
+    fn affine_view_uncached(&mut self, domain: Domain, term: V<'_>) -> Affine {
+        if let Some(value) = constant_view(domain, term) {
             return (None, value);
         }
-        if let Some(node) = self.nodes.get(&(domain, term.clone())) {
-            return (Some(*node), 0);
+        if let Some(node) = self.lookup_operand(domain, term) {
+            return (Some(node), 0);
         }
-        if let Some((base_domain, base, offset, nonnegative)) = link_parts(domain, term) {
-            let base = self.affine(base_domain, base);
+        if let Some((base_domain, base, offset, nonnegative)) = link_parts_view(domain, term) {
+            let base = self.affine_view(base_domain, base);
             if base.0.is_some()
                 && link_fits(self.affine_interval(base), offset, domain, nonnegative)
             {
                 return (base.0, base.1 + offset);
             }
         }
-        if let Some(base) = sign_flip_base(domain, term) {
-            let base = self.affine(domain, base);
+        if let Some(base) = sign_flip_view(domain, term) {
+            let base = self.affine_view(domain, base);
             if let Some(flipped) = self.known_flip(domain, base) {
                 return flipped;
             }
         }
-        (Some(self.node(domain, term)), 0)
+        if domain == Domain::UInt32 {
+            let signed = self.affine_view(Domain::Int32, term);
+            if let Some(unsigned) = self.known_reading(signed) {
+                return unsigned;
+            }
+        }
+        (Some(self.node_view(domain, term)), 0)
+    }
+
+    fn assume_overflow(&mut self, overflow: GraphOverflow<'_>, value: bool) {
+        if !value {
+            let operands = overflow
+                .operands
+                .map(|term| self.modular_affine(overflow.domain, term));
+            charge();
+            self.no_overflow = self.no_overflow.with_value(overflow.key(operands));
+        }
     }
 
     /// `term`'s bitvector value as a node plus a constant modulo the
@@ -676,21 +1013,18 @@ impl DifferenceGraph {
     /// share a node, whether or not the sum wraps. Only the absence of
     /// overflow is keyed this way, which depends on the operands' bitvector
     /// values alone.
-    fn modular_affine(&mut self, domain: Domain, term: &Bitvector32Term) -> Affine {
-        match modular_parts(domain, term) {
-            Some((base, k)) => {
-                let (node, offset) = self.modular_affine(domain, base);
-                (node, wrap(domain, offset + k))
-            }
-            None => {
-                let (node, offset) = self.affine(domain, term);
-                (node, wrap(domain, offset))
-            }
+    fn modular_affine(&mut self, domain: Domain, mut term: V<'_>) -> Affine {
+        let mut offset = 0;
+        while let Some((base, part)) = operand_views::modular_parts_view(domain, term) {
+            offset = wrap(domain, offset + part);
+            term = base;
         }
+        let (node, base_offset) = self.affine_view(domain, term);
+        (node, wrap(domain, base_offset + offset))
     }
 
     /// `modular_affine` without adding to the graph.
-    fn modular_resolve(&self, domain: Domain, term: &Bitvector32Term) -> Option<Affine> {
+    fn modular_resolve(&self, domain: Domain, term: &OldMachineTerm) -> Option<Affine> {
         match modular_parts(domain, term) {
             Some((base, k)) => {
                 let (node, offset) = self.modular_resolve(domain, base)?;
@@ -703,18 +1037,47 @@ impl DifferenceGraph {
         }
     }
 
+    /// Both admission and lookup must reuse an existing shared coordinate.
+    /// Native-only graphs avoid importing a missing native query; mixed
+    /// graphs memoize the explicitly supplied arithmetic syntax once.
+    fn shared_coordinate_for_native(
+        &self,
+        domain: Domain,
+        term: &OldMachineTerm,
+    ) -> Option<Affine> {
+        if !self.has_shared_admissions {
+            return None;
+        }
+        let shared = crate::kernel::SharedMachineIntegerTerm::import_arithmetic(
+            operand_views::format(domain),
+            term,
+        )?;
+        self.operand_affines
+            .get(&(
+                domain,
+                OperandKey::for_format(operand_views::format(domain), shared.operand_view()),
+            ))
+            .copied()
+    }
+
     /// `term` as known nodes and constants, without adding to the graph.
     /// A term not in the graph resolves through a link its base's interval
     /// already justifies; otherwise `None`.
-    fn resolve(&self, domain: Domain, term: &Bitvector32Term) -> Option<Affine> {
+    fn resolve(&self, domain: Domain, term: &OldMachineTerm) -> Option<Affine> {
         if let Some(value) = constant(domain, term) {
             return Some((None, value));
         }
-        if let Some(node) = self.nodes.get(&(domain, term.clone())) {
-            return Some((Some(*node), 0));
+        if let Some(node) = self.lookup_native_node(domain, term) {
+            return Some((Some(node), 0));
+        }
+        if let Some(affine) = self.shared_coordinate_for_native(domain, term) {
+            return Some(affine);
         }
         if let Some(base) = sign_flip_base(domain, term) {
             return self.known_flip(domain, self.resolve(domain, base)?);
+        }
+        if domain == Domain::UInt32 {
+            return self.known_reading(self.resolve(Domain::Int32, term)?);
         }
         let (base_domain, base, offset, nonnegative) = link_parts(domain, term)?;
         let base = self.resolve(base_domain, base)?;
@@ -724,15 +1087,49 @@ impl DifferenceGraph {
 
     /// `x ^ MIN` for `x` at `base`, when `x`'s sign is known.
     fn known_flip(&self, domain: Domain, base: Affine) -> Option<Affine> {
+        Self::flip_reading(domain, base, |base| self.affine_interval(base))
+    }
+
+    fn flip_reading(
+        domain: Domain,
+        base: Affine,
+        interval: impl FnOnce(Affine) -> (i128, i128),
+    ) -> Option<Affine> {
         let min = domain.range().0;
         match base {
             (None, value) => Some((None, flip_sign(domain, value))),
             (Some(_), _) => {
-                let (low, high) = self.affine_interval(base);
+                let (low, high) = interval(base);
                 if low >= 0 {
                     Some((base.0, base.1 + min))
                 } else if high < 0 {
                     Some((base.0, base.1 - min))
+                } else {
+                    None
+                }
+            }
+        }
+    }
+
+    /// The `UInt32` reading of a 32-bit word whose `Int32` reading is
+    /// `signed`, when its sign is known: the same value when it is
+    /// non-negative, `2^32` more when it is negative.
+    fn known_reading(&self, signed: Affine) -> Option<Affine> {
+        Self::unsigned_reading(signed, |signed| self.affine_interval(signed))
+    }
+
+    fn unsigned_reading(
+        signed: Affine,
+        interval: impl FnOnce(Affine) -> (i128, i128),
+    ) -> Option<Affine> {
+        match signed {
+            (None, value) => Some((None, value.rem_euclid(UNSIGNED32_MODULUS))),
+            (Some(_), _) => {
+                let (low, high) = interval(signed);
+                if low >= 0 {
+                    Some(signed)
+                } else if high < 0 {
+                    Some((signed.0, signed.1 + UNSIGNED32_MODULUS))
                 } else {
                     None
                 }
@@ -771,221 +1168,124 @@ impl DifferenceGraph {
         by_path.map_or(by_intervals, |path| path.min(by_intervals))
     }
 
-    /// What the inserted facts decide about `condition`: its truth value,
-    /// or `None` when difference logic leaves it open or the facts are
-    /// contradictory.
-    pub(crate) fn decide(&self, condition: &ConditionTerm) -> Option<bool> {
-        use ConditionTerm as C;
-        if let C::Constant(value) = condition {
-            return Some(*value);
+    pub(in crate::kernel) fn decide_stored(
+        &self,
+        field: &crate::kernel::StoredConditionTerm,
+    ) -> Option<bool> {
+        let view = field.producer_view();
+        if let Some((format, relation, operands)) = view.comparison() {
+            return self.decide_comparison_operands(format, relation, operands);
         }
-        if let C::PointerOffsetEqual(a, b) = condition
-            && let Some(answer) = offset_mismatch(a, b)
-        {
-            return Some(answer);
+        if let Some([a, b]) = view.written_address_operands() {
+            return self.decide_address_equality(a, b);
         }
-        if let C::PointerEqual(a, b) = condition {
-            return self.pointers.decide(a, b);
+        if let Some([a, b]) = view.written_offset_operands() {
+            return self.decide_offset_equality(a, b);
         }
-        if let C::PointerOffsetEqual(a, b) = condition
-            && let Some(answer) = self.pointers.decide_offsets(a, b)
-        {
-            return Some(answer);
+        if view.pointer_values().is_some() {
+            return None;
         }
-        // The same field of two bases is one cell exactly when the bases
-        // are, which a pointer equality (`this == &other`) may say rather
-        // than an integer one: the bases' own offset question is asked.
-        if let C::PointerOffsetEqual(a, b) = condition
-            && let Some((a, b)) = same_field_bases(a, b)
-        {
-            return self.decide(&C::PointerOffsetEqual(
-                Box::new(a.clone()),
-                Box::new(b.clone()),
-            ));
+        if let Some((format, operation, operands)) = field.producer_view().overflow() {
+            return self.decide_overflow_operands(format, operation, operands);
         }
-        if let Some(equality) = offset_equality(condition) {
-            return self.decide(&equality);
-        }
-        if self.contradictory {
-            // No model satisfies the facts, so the path is dead and every
-            // answer holds. Only the absence of overflow is given, the one
-            // overflow answer this graph ever gives (see `decide_overflow`).
-            return matches!(
-                condition,
-                C::Bitvector32SignedAddOverflows(..)
-                    | C::Bitvector32SignedSubtractOverflows(..)
-                    | C::Bitvector32SignedMultiplyOverflows(..)
-                    | C::Bitvector32SignedDivideOverflows(..)
-                    | C::Bitvector64SignedAddOverflows(..)
-                    | C::Bitvector64SignedSubtractOverflows(..)
-                    | C::Bitvector64SignedMultiplyOverflows(..)
-                    | C::Bitvector64SignedDivideOverflows(..)
-            )
-            .then_some(false);
-        }
-        let overflow = match condition {
-            C::Bitvector32SignedAddOverflows(a, b) => Some((Domain::Int32, a, b, Operation::Add)),
-            C::Bitvector32SignedSubtractOverflows(a, b) => {
-                Some((Domain::Int32, a, b, Operation::Subtract))
-            }
-            C::Bitvector32SignedMultiplyOverflows(a, b) => {
-                Some((Domain::Int32, a, b, Operation::Multiply))
-            }
-            C::Bitvector64SignedAddOverflows(a, b) => Some((Domain::Int64, a, b, Operation::Add)),
-            C::Bitvector64SignedSubtractOverflows(a, b) => {
-                Some((Domain::Int64, a, b, Operation::Subtract))
-            }
-            C::Bitvector64SignedMultiplyOverflows(a, b) => {
-                Some((Domain::Int64, a, b, Operation::Multiply))
-            }
-            _ => None,
-        };
-        if let Some((operation, domain, a, b, commutative)) = overflow_parts(condition)
-            && let (Some(a), Some(b)) = (
-                self.modular_resolve(domain, a),
-                self.modular_resolve(domain, b),
-            )
-            && self
-                .no_overflow
-                .contains(&overflow_key(operation, a, b, commutative))
-        {
-            return Some(false);
-        }
-        if let Some((domain, a, b, operation)) = overflow {
-            return self.decide_overflow(domain, a, b, operation);
-        }
-        if let C::Bitvector32SignedShiftLeftOverflows(a, count) = condition {
-            // As the general decision reads it: a shift by a constant count
-            // does not overflow a value in `[0, INT_MAX >> count]`.
-            let count = constant(Domain::Int32, count)?;
-            if !(0..32).contains(&count) {
+        if let Some(view) = stored_graph_comparison(field, true) {
+            use crate::kernel::machine_integer::Relation;
+            let view = view.widened().unwrap_or(view);
+            if !matches!(
+                view.format,
+                MachineIntegerType::Int32
+                    | MachineIntegerType::UInt32
+                    | MachineIntegerType::Int64
+                    | MachineIntegerType::UInt64
+            ) {
                 return None;
             }
-            let (low, high) = self.term_interval(Domain::Int32, a);
-            return (low >= 0 && high <= i128::from(i32::MAX >> count)).then_some(false);
-        }
-        if let C::Bitvector32SignedDivideOverflows(a, b)
-        | C::Bitvector64SignedDivideOverflows(a, b) = condition
-        {
-            // `a / b` overflows when `a` is the domain's least value and `b`
-            // is `-1`. The `int64` condition also holds for a zero divisor
-            // (`ConditionTerm::int64_signed_divide_overflows`); the `int32`
-            // one leaves zero to a separate check. As above, only the
-            // absence is answered.
-            let int64 = matches!(condition, C::Bitvector64SignedDivideOverflows(..));
-            let domain = if int64 { Domain::Int64 } else { Domain::Int32 };
-            let (a_low, _) = self.term_interval(domain, a);
-            let (b_low, b_high) = self.term_interval(domain, b);
-            let excludes = |value: i128| {
-                matches!(
-                    self.resolve(domain, b),
-                    Some((Some(node), offset)) if self.excludes(node, value - offset)
-                )
+            return match view.relation {
+                Relation::Equal | Relation::NotEqual => self
+                    .decide_equality_views(
+                        view.format,
+                        view.operands[0].operand_view(),
+                        view.operands[1].operand_view(),
+                    )
+                    .map(|equal| equal == (view.relation == Relation::Equal)),
+                _ => self.decide_shared_order(&view),
             };
-            let no_pair = a_low > domain.range().0 || b_low > -1 || b_high < -1 || excludes(-1);
-            let nonzero = b_low > 0 || b_high < 0 || excludes(0);
-            return (no_pair && (!int64 || nonzero)).then_some(false);
         }
-        if let C::Bitvector32Equal(a, b) | C::Bitvector64Equal(a, b) = condition {
-            let domains: &[Domain] = if matches!(condition, C::Bitvector32Equal(..)) {
-                &[Domain::Int32]
-            } else {
-                &[Domain::Int64, Domain::UInt64]
+        field
+            .producer_view()
+            .constant()
+            .or_else(|| self.decide(field.is_pointer_equality().then_some(field)?))
+    }
+
+    pub(in crate::kernel) fn decide_address_equality(
+        &self,
+        a: &Address,
+        b: &Address,
+    ) -> Option<bool> {
+        self.pointers.decide(a, b)
+    }
+
+    pub(in crate::kernel) fn decide_offset_equality<'a>(
+        &self,
+        mut a: &'a AddressOffset,
+        mut b: &'a AddressOffset,
+    ) -> Option<bool> {
+        loop {
+            if let Some(value) =
+                offset_mismatch(a, b).or_else(|| self.pointers.decide_offsets(a, b))
+            {
+                return Some(value);
+            }
+            let Some((base_a, base_b)) = same_field_bases(a, b) else {
+                break;
             };
-            for domain in domains {
-                if let (Some(a), Some(b)) = (self.resolve(*domain, a), self.resolve(*domain, b)) {
-                    match (a, b) {
-                        ((Some(node), offset), (None, value))
-                        | ((None, value), (Some(node), offset))
-                            if self.excludes(node, value - offset) =>
-                        {
-                            return Some(false);
-                        }
-                        _ => {}
-                    }
-                    let ab = self.difference_bound(a, b);
-                    let ba = self.difference_bound(b, a);
-                    if ab <= 0 && ba <= 0 {
-                        return Some(true);
-                    }
-                    if ab < 0 || ba < 0 {
-                        return Some(false);
-                    }
-                }
-                // A side the graph has no node for is compared by interval.
-                let (a_low, a_high) = self.term_interval(*domain, a);
-                let (b_low, b_high) = self.term_interval(*domain, b);
-                if a_low == a_high && (a_low, a_high) == (b_low, b_high) {
-                    return Some(true);
-                }
-                if a_high < b_low || b_high < a_low {
-                    return Some(false);
-                }
-            }
-            if let C::Bitvector64Equal(a, b) = condition {
-                return self.residues.decide_equal(a, b);
-            }
-            return None;
+            (a, b) = (base_a, base_b);
         }
-        let [(domain, ref lower, ref upper, strict)] = condition_orders(condition, true)[..] else {
-            return None;
-        };
-        // An unsigned `a - b` with `b <= a` does not wrap, so it lies in
-        // `[0, a]`: it is at most `a`, and below `a` when `b >= 1`.
-        if let (Domain::UInt64, Bitvector32Term::UInt64Subtract(a, b)) = (domain, lower)
-            && a.as_ref() == upper
-            && let (Some(a), Some(b)) = (self.resolve(domain, a), self.resolve(domain, b))
-            && self.difference_bound(a, b) <= 0
-            && (!strict || self.affine_interval(b).0 >= 1)
-        {
-            return Some(true);
+        self.decide_stored(&scaled_offset_equality(a, b)?)
+    }
+
+    pub(in crate::kernel) fn decide_overflow_operands(
+        &self,
+        format: MachineIntegerType,
+        operation: OverflowOperation,
+        operands: [V<'_>; 2],
+    ) -> Option<bool> {
+        self.decide_graph_overflow(GraphOverflow::new(format, operation, operands)?)
+    }
+
+    /// What the inserted facts decide about a written condition.
+    pub(crate) fn decide(&self, condition: &StoredConditionTerm) -> Option<bool> {
+        let view = condition.operand_view();
+        if let Some([a, b]) = view.written_address_operands() {
+            return self.decide_address_equality(a, b);
         }
-        // An unsigned remainder is at most its dividend.
-        if let (Domain::UInt64, Bitvector32Term::UInt64Remainder(a, _)) = (domain, lower)
-            && a.as_ref() == upper
-            && !strict
-        {
-            return Some(true);
+        let [a, b] = view.written_offset_operands()?;
+        self.decide_offset_equality(a, b)
+    }
+
+    pub(in crate::kernel) fn decide_comparison_operands(
+        &self,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        operands: [V<'_>; 2],
+    ) -> Option<bool> {
+        use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
+        if format.format().bits() < 32 {
+            let condition =
+                crate::kernel::StoredConditionTerm::written_machine_comparison_with_raw_reads(
+                    format, relation, operands,
+                );
+            let widened = crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(
+                condition.producer_view(),
+            )?;
+            return self.decide_stored(&widened);
         }
-        // lower < upper (or <=) holds when lower - upper <= -strict, and
-        // fails when upper - lower <= -(not strict).
-        let (holds, fails) = match (self.resolve(domain, lower), self.resolve(domain, upper)) {
-            (Some(lower), Some(upper)) => {
-                // Constants have no edge endpoints. Keep their existing
-                // interval route without two fruitless direct-edge queries.
-                if lower.0.is_some() && upper.0.is_some() {
-                    if self
-                        .direct_difference_bound(upper, lower)
-                        .is_some_and(|bound| bound <= -i128::from(strict))
-                    {
-                        return Some(true);
-                    }
-                    if self
-                        .direct_difference_bound(lower, upper)
-                        .is_some_and(|bound| bound <= -i128::from(!strict))
-                    {
-                        return Some(false);
-                    }
-                }
-                (
-                    self.difference_bound(upper, lower),
-                    self.difference_bound(lower, upper),
-                )
-            }
-            // A side the graph has no node for is compared by interval.
-            _ => {
-                let (lower_low, lower_high) = self.term_interval(domain, lower);
-                let (upper_low, upper_high) = self.term_interval(domain, upper);
-                (lower_high - upper_low, upper_high - lower_low)
-            }
-        };
-        if holds <= -i128::from(strict) {
-            return Some(true);
+        let domain = order_domain(format)?;
+        if relation == CompareRelation::Equal {
+            return self.decide_equality_views(format, operands[0], operands[1]);
         }
-        if fails <= -i128::from(!strict) {
-            return Some(false);
-        }
-        None
+        let (relation, operands) = directed_machine_comparison(relation, operands, true);
+        self.decide_order_operands(domain, operands, relation == Relation::Less)
     }
 
     /// An interval holding `term`'s value in `domain`: a resolved term's
@@ -994,7 +1294,7 @@ impl DifferenceGraph {
     /// the bitvector operation does not wrap). Anything else ranges over
     /// `domain`. Work is the term's size, plus the difference reads of
     /// `difference_interval`.
-    fn term_interval(&self, domain: Domain, term: &Bitvector32Term) -> (i128, i128) {
+    fn term_interval(&self, domain: Domain, term: &OldMachineTerm) -> (i128, i128) {
         // A compound term a fact mentioned has a node of its own, whose
         // interval holds only what facts about the term said; its operands'
         // intervals may say more, so both are read.
@@ -1007,7 +1307,7 @@ impl DifferenceGraph {
         let (other_low, other_high) = match domain {
             Domain::Int64 => Some(Domain::UInt64),
             Domain::UInt64 => Some(Domain::Int64),
-            Domain::Int32 => None,
+            Domain::Int32 | Domain::UInt32 | Domain::Narrow(_) => None,
         }
         .and_then(|other| self.resolve(other, term))
         .map_or_else(
@@ -1024,26 +1324,99 @@ impl DifferenceGraph {
     }
 
     /// `term_interval` from `term`'s operands alone.
-    fn structural_interval(&self, domain: Domain, term: &Bitvector32Term) -> (i128, i128) {
+    fn structural_interval(&self, domain: Domain, term: &OldMachineTerm) -> (i128, i128) {
         use crate::kernel::MachineIntegerType as M;
-        use Bitvector32Term as T;
-        if matches!(term, T::Variable(_) | T::Constant(_)) {
+        use OldMachineTerm as T;
+        if domain == Domain::UInt32 {
+            // Masking a word bounds its unsigned value even when no fact
+            // has named the compound term. Inspect only its operands.
+            if let Some((mask, value)) = word_constant_mask(term) {
+                charge();
+                let (low, high) = self.term_interval(domain, value);
+                return if low == high {
+                    (low & mask, low & mask)
+                } else {
+                    (0, high.min(mask))
+                };
+            }
+            // A word read as unsigned is its signed reading modulo 2^32:
+            // the same value when that reading is non-negative, 2^32 more
+            // when it is negative.
+            if matches!(
+                term.written_literal_bits(),
+                Some((crate::kernel::MachineIntegerType::Int32, _))
+            ) {
+                return domain.range();
+            }
+            charge();
+            let (low, high) = self.term_interval(Domain::Int32, term);
+            return wrap_interval(domain, low, high);
+        }
+        if term.written_variable().is_some()
+            || matches!(
+                term.written_literal_bits(),
+                Some((crate::kernel::MachineIntegerType::Int32, _))
+            )
+        {
             // No operands to read: nothing to charge.
             return domain.range();
         }
         charge();
         let (low, high) = match (domain, term) {
-            (Domain::Int32, T::Add(a, b))
-            | (Domain::Int64, T::Int64Add(a, b))
-            | (Domain::UInt64, T::UInt64Add(a, b)) => {
+            // A 32-bit widening of a narrow value holds its operand's value,
+            // in the operand's format's range (rule K8, a relation).
+            (
+                Domain::Int32,
+                T::Cast {
+                    spelling: MachineCastSpelling::Generic,
+                    value,
+                    from: source,
+                    ..
+                },
+            ) if term.narrow_widening32_operand().is_some() => {
+                self.term_interval(Domain::Narrow(*source), value)
+            }
+            (Domain::Int32, binary_term!(Bits32, Add, a, b))
+            | (
+                Domain::Int64,
+                T::RetainedBinary {
+                    format: MachineIntegerType::Int64,
+                    op: MachineBinaryOp::Add,
+                    left: a,
+                    right: b,
+                },
+            )
+            | (
+                Domain::UInt64,
+                T::RetainedBinary {
+                    format: MachineIntegerType::UInt64,
+                    op: MachineBinaryOp::Add,
+                    left: a,
+                    right: b,
+                },
+            ) => {
                 let (a_low, a_high) = self.term_interval(domain, a);
                 let (b_low, b_high) = self.term_interval(domain, b);
                 (a_low + b_low, a_high + b_high)
             }
             // `x - x % k` rounds an unsigned `x` down to a multiple of `k`.
-            (Domain::UInt64, T::UInt64Subtract(a, b)) if matches!(b.as_ref(), T::UInt64Remainder(x, _) if x == a) =>
+            (
+                Domain::UInt64,
+                T::RetainedBinary {
+                    format: MachineIntegerType::UInt64,
+                    op: MachineBinaryOp::Subtract,
+                    left: a,
+                    right: b,
+                },
+            ) if matches!(b.as_ref(), T::RetainedBinary { format: MachineIntegerType::UInt64, op: MachineBinaryOp::Remainder, left: x, right: _ } if x == a) =>
             {
-                let T::UInt64Remainder(_, k) = b.as_ref() else {
+                let T::RetainedBinary {
+                    format: MachineIntegerType::UInt64,
+                    op: MachineBinaryOp::Remainder,
+                    left: _,
+                    right: k,
+                } = b.as_ref()
+                else {
                     unreachable!("matched above")
                 };
                 let (a_low, a_high) = self.term_interval(domain, a);
@@ -1058,10 +1431,35 @@ impl DifferenceGraph {
                     ((a_low - (k_high - 1)).max(0), a_high)
                 }
             }
-            (Domain::Int32, T::Subtract(a, b))
-            | (Domain::Int64, T::Int64Subtract(a, b))
-            | (Domain::UInt64, T::UInt64Subtract(a, b)) => self.difference_interval(domain, a, b),
-            (Domain::Int32, T::Multiply(a, b)) | (Domain::Int64, T::Int64Multiply(a, b)) => {
+            (Domain::Int32, binary_term!(Bits32, Subtract, a, b))
+            | (
+                Domain::Int64,
+                T::RetainedBinary {
+                    format: MachineIntegerType::Int64,
+                    op: MachineBinaryOp::Subtract,
+                    left: a,
+                    right: b,
+                },
+            )
+            | (
+                Domain::UInt64,
+                T::RetainedBinary {
+                    format: MachineIntegerType::UInt64,
+                    op: MachineBinaryOp::Subtract,
+                    left: a,
+                    right: b,
+                },
+            ) => self.difference_interval(domain, a, b),
+            (Domain::Int32, binary_term!(Bits32, Multiply, a, b))
+            | (
+                Domain::Int64,
+                T::RetainedBinary {
+                    format: MachineIntegerType::Int64,
+                    op: MachineBinaryOp::Multiply,
+                    left: a,
+                    right: b,
+                },
+            ) => {
                 let (a_low, a_high) = self.term_interval(domain, a);
                 let (b_low, b_high) = self.term_interval(domain, b);
                 let products = [
@@ -1077,7 +1475,16 @@ impl DifferenceGraph {
             // C's truncating remainder by a divisor that cannot be zero:
             // its sign is the dividend's, and its magnitude is below the
             // divisor's and at most the dividend's.
-            (Domain::Int32, T::Remainder(a, b)) | (Domain::Int64, T::Int64Remainder(a, b)) => {
+            (Domain::Int32, binary_term!(Int32, Remainder, a, b))
+            | (
+                Domain::Int64,
+                T::RetainedBinary {
+                    format: MachineIntegerType::Int64,
+                    op: MachineBinaryOp::Remainder,
+                    left: a,
+                    right: b,
+                },
+            ) => {
                 let (a_low, a_high) = self.term_interval(domain, a);
                 let (b_low, b_high) = self.term_interval(domain, b);
                 if b_low <= 0 && b_high >= 0 {
@@ -1097,7 +1504,16 @@ impl DifferenceGraph {
             // C's truncating quotient by a divisor of one sign: monotone in
             // each operand, so the corners bound it. A quotient that leaves
             // the domain (`MIN / -1`) is caught below.
-            (Domain::Int32, T::Divide(a, b)) | (Domain::Int64, T::Int64Divide(a, b)) => {
+            (Domain::Int32, binary_term!(Int32, Divide, a, b))
+            | (
+                Domain::Int64,
+                T::RetainedBinary {
+                    format: MachineIntegerType::Int64,
+                    op: MachineBinaryOp::Divide,
+                    left: a,
+                    right: b,
+                },
+            ) => {
                 let (a_low, a_high) = self.term_interval(domain, a);
                 let (b_low, b_high) = self.term_interval(domain, b);
                 if b_low <= 0 && b_high >= 0 {
@@ -1114,7 +1530,15 @@ impl DifferenceGraph {
                     quotients.iter().max().copied().unwrap_or(i128::MAX),
                 )
             }
-            (Domain::UInt64, T::UInt64Remainder(a, b)) => {
+            (
+                Domain::UInt64,
+                T::RetainedBinary {
+                    format: MachineIntegerType::UInt64,
+                    op: MachineBinaryOp::Remainder,
+                    left: a,
+                    right: b,
+                },
+            ) => {
                 let (a_low, a_high) = self.term_interval(domain, a);
                 let (b_low, b_high) = self.term_interval(domain, b);
                 if b_low < 1 {
@@ -1129,7 +1553,10 @@ impl DifferenceGraph {
             // A 32-bit unsigned quotient or remainder, read as the signed
             // value the domain holds: computed on the operands' unsigned
             // readings, for a divisor that cannot be zero.
-            (Domain::Int32, T::UnsignedDivide(a, b) | T::UnsignedRemainder(a, b)) => {
+            (
+                Domain::Int32,
+                binary_term!(UInt32, Divide, a, b) | binary_term!(UInt32, Remainder, a, b),
+            ) => {
                 let unsigned = |term| {
                     let (low, high) = self.term_interval(domain, term);
                     wrap_range((0, (1 << 32) - 1), low, high)
@@ -1138,7 +1565,7 @@ impl DifferenceGraph {
                 if b_low < 1 {
                     return domain.range();
                 }
-                let (low, high) = if matches!(term, T::UnsignedDivide(..)) {
+                let (low, high) = if matches!(term, binary_term!(UInt32, Divide, ..)) {
                     (a_low / b_high, a_high / b_low)
                 } else if a_low == a_high && b_low == b_high {
                     (a_low % b_low, a_low % b_low)
@@ -1147,15 +1574,34 @@ impl DifferenceGraph {
                 };
                 wrap_interval(domain, low, high)
             }
+            // σ keeps every bit: the signed reading of σ(x) is `x`'s (the
+            // unsigned reading wraps it above, as for any word).
+            (
+                Domain::Int32,
+                T::Cast {
+                    spelling: MachineCastSpelling::Generic,
+                    value,
+                    from: source,
+                    to: destination,
+                },
+            ) if crate::kernel::is_sign_cast32(*source, *destination) => {
+                self.term_interval(domain, value)
+            }
             // Unsigned narrowing keeps the operand modulo 2^32.
-            (Domain::Int32, T::UInt32From64(inner)) => {
+            (Domain::Int32, cast_term!(UInt32From64, inner)) => {
                 let (low, high) = self.term_interval(word_domain(inner), inner);
                 wrap_interval(Domain::Int32, low, high)
             }
             // `x ^ MIN` moves a value of known sign by the modulus's half.
-            (Domain::Int32, T::BitwiseXor(..)) | (Domain::Int64, T::Int64BitwiseXor(..))
-                if sign_flip_base(domain, term).is_some() =>
-            {
+            (Domain::Int32, binary_term!(Bits32, BitwiseXor, ..))
+            | (
+                Domain::Int64,
+                T::RetainedBinary {
+                    format: MachineIntegerType::Int64,
+                    op: MachineBinaryOp::BitwiseXor,
+                    ..
+                },
+            ) if sign_flip_base(domain, term).is_some() => {
                 let base = sign_flip_base(domain, term).expect("checked above");
                 let (low, high) = self.term_interval(domain, base);
                 if low >= 0 || high < 0 {
@@ -1173,7 +1619,7 @@ impl DifferenceGraph {
                     then_term,
                     else_term,
                 },
-            ) => match self.decide(condition) {
+            ) => match self.decide_stored(condition) {
                 Some(true) => self.term_interval(domain, then_term),
                 Some(false) => self.term_interval(domain, else_term),
                 None => {
@@ -1182,9 +1628,22 @@ impl DifferenceGraph {
                     (then_low.min(else_low), then_high.max(else_high))
                 }
             },
-            (Domain::Int64, T::Int64From32(inner)) => self.term_interval(Domain::Int32, inner),
+            (Domain::Int64, cast_term!(Int64From32, inner)) => {
+                self.term_interval(Domain::Int32, inner)
+            }
+            (Domain::UInt64, cast_term!(UInt64From32, inner)) => {
+                self.term_interval(Domain::UInt32, inner)
+            }
             // Unsigned division by a divisor known to be positive.
-            (Domain::UInt64, T::UInt64Divide(a, b)) => {
+            (
+                Domain::UInt64,
+                T::RetainedBinary {
+                    format: MachineIntegerType::UInt64,
+                    op: MachineBinaryOp::Divide,
+                    left: a,
+                    right: b,
+                },
+            ) => {
                 let (a_low, a_high) = self.term_interval(domain, a);
                 let (b_low, b_high) = self.term_interval(domain, b);
                 if b_low < 1 {
@@ -1194,10 +1653,17 @@ impl DifferenceGraph {
             }
             // A constant mask: at most the mask and the masked value, and
             // exact for an exactly known value.
-            (Domain::UInt64, T::UInt64BitwiseAnd(a, b))
-                if constant(domain, a)
-                    .or_else(|| constant(domain, b))
-                    .is_some() =>
+            (
+                Domain::UInt64,
+                T::RetainedBinary {
+                    format: MachineIntegerType::UInt64,
+                    op: MachineBinaryOp::BitwiseAnd,
+                    left: a,
+                    right: b,
+                },
+            ) if constant(domain, a)
+                .or_else(|| constant(domain, b))
+                .is_some() =>
             {
                 let (mask, value) = match constant(domain, b) {
                     Some(mask) => (mask, a),
@@ -1214,10 +1680,11 @@ impl DifferenceGraph {
             // modulo 2^64.
             (
                 Domain::Int64 | Domain::UInt64,
-                T::MachineIntegerCast {
+                T::Cast {
+                    spelling: MachineCastSpelling::Generic,
                     value,
-                    source: source @ (M::Int64 | M::UInt64),
-                    destination: M::Int64 | M::UInt64,
+                    from: source @ (M::Int64 | M::UInt64),
+                    to: M::Int64 | M::UInt64,
                 },
             ) => {
                 let source = if *source == M::Int64 {
@@ -1228,14 +1695,14 @@ impl DifferenceGraph {
                 let (low, high) = self.term_interval(source, value);
                 wrap_interval(domain, low, high)
             }
-            (Domain::UInt64, T::UInt64FromInt64(value)) => {
+            (Domain::UInt64, cast_term!(UInt64FromInt64, value)) => {
                 let (low, high) = self.term_interval(Domain::Int64, value);
                 wrap_interval(domain, low, high)
             }
             // Zero extension: a non-negative `int32` keeps its value, a
             // negative one gains 2^32, and an operand of unknown sign lands
             // in `[0, 2^32)`.
-            (Domain::Int64, T::Int64FromUInt32(inner)) => {
+            (Domain::Int64, cast_term!(Int64FromUInt32, inner)) => {
                 let (low, high) = self.term_interval(Domain::Int32, inner);
                 if low >= 0 {
                     (low, high)
@@ -1261,8 +1728,8 @@ impl DifferenceGraph {
     fn difference_interval(
         &self,
         domain: Domain,
-        a: &Bitvector32Term,
-        b: &Bitvector32Term,
+        a: &OldMachineTerm,
+        b: &OldMachineTerm,
     ) -> (i128, i128) {
         if a == b {
             return (0, 0);
@@ -1277,45 +1744,11 @@ impl DifferenceGraph {
         }
         (low, high)
     }
-
-    /// Whether `a op b` leaves `domain`, from the operands' intervals and,
-    /// for a subtraction of two nodes, the difference between them. An
-    /// operand the graph cannot resolve ranges over its domain.
-    fn decide_overflow(
-        &self,
-        domain: Domain,
-        a: &Bitvector32Term,
-        b: &Bitvector32Term,
-        operation: Operation,
-    ) -> Option<bool> {
-        let (a_low, a_high) = self.term_interval(domain, a);
-        let (b_low, b_high) = self.term_interval(domain, b);
-        let (low, high) = match operation {
-            Operation::Add => (a_low + b_low, a_high + b_high),
-            Operation::Subtract => self.difference_interval(domain, a, b),
-            Operation::Multiply => {
-                let products = [
-                    a_low * b_low,
-                    a_low * b_high,
-                    a_high * b_low,
-                    a_high * b_high,
-                ];
-                (*products.iter().min()?, *products.iter().max()?)
-            }
-        };
-        let (min, max) = domain.range();
-        // Only the absence of overflow is answered. Proof terms that are
-        // not C (an arithmetic certificate's intermediate sums) are lowered
-        // through the C evaluator and read an undecided overflow as a value;
-        // see `docs/internals/verification-efficiency.md`.
-        (low >= min && high <= max).then_some(false)
-    }
 }
 
 /// A fact context's graph: extended as the context assumes condition
-/// facts, cleared when it withdraws one (a graph cannot drop an edge), and
-/// rebuilt from the context's facts by the next query that finds it
-/// cleared. Clones share it, as proof branches share the context.
+/// facts, cleared when the context is rebuilt, and rebuilt from the context's
+/// facts by the next query that finds it cleared. Clones share it, as proof branches share the context.
 #[derive(Clone)]
 pub(crate) struct ContextDifferenceGraph(std::sync::Arc<std::sync::OnceLock<DifferenceGraph>>);
 
@@ -1336,21 +1769,25 @@ impl std::fmt::Debug for ContextDifferenceGraph {
 impl ContextDifferenceGraph {
     /// Follows the context assuming `condition` with `value`; a cleared
     /// graph stays cleared until its rebuild.
-    pub(crate) fn assume(&mut self, condition: &ConditionTerm, value: bool) {
-        if !expresses(condition) {
-            return;
-        }
+    pub(crate) fn assume(&mut self, condition: &crate::kernel::StoredConditionTerm, value: bool) {
         if let Some(graph) = self.0.get() {
-            let mut graph = graph.clone();
-            graph.assume_condition(condition, value);
-            self.0 = std::sync::Arc::new(std::sync::OnceLock::from(graph));
-        }
-    }
-
-    /// Follows the context withdrawing `condition`.
-    pub(crate) fn withdraw(&mut self, condition: &ConditionTerm) {
-        if expresses(condition) {
-            self.0 = std::sync::Arc::new(std::sync::OnceLock::new());
+            let view = condition.producer_view();
+            let eligible = if let Some((format, operation, operands)) = view.overflow() {
+                GraphOverflow::new(format, operation, operands).is_some()
+            } else if let Some(view) = stored_graph_comparison(condition, value) {
+                order_domain(view.format).is_some() || view.format.format().bits() < 32
+            } else {
+                !view.is_integer_comparison()
+                    && condition
+                        .is_pointer_equality()
+                        .then_some(condition)
+                        .is_some_and(expresses)
+            };
+            if eligible {
+                let mut graph = graph.clone();
+                graph.assume_stored_condition(condition, value);
+                self.0 = std::sync::Arc::new(std::sync::OnceLock::from(graph));
+            }
         }
     }
 
@@ -1368,82 +1805,80 @@ impl ContextDifferenceGraph {
     /// The graph of the context's `facts`, rebuilt from them when cleared.
     pub(crate) fn graph<'a>(
         &self,
-        facts: impl FnOnce() -> Vec<(&'a ConditionTerm, bool)>,
+        facts: impl FnOnce() -> Vec<(&'a crate::kernel::StoredConditionTerm, bool)>,
     ) -> &DifferenceGraph {
         self.0.get_or_init(|| {
             let mut graph = DifferenceGraph::new();
             for (condition, value) in facts() {
-                graph.assume_condition(condition, value);
+                graph.assume_stored_condition(condition, value);
             }
             graph
         })
     }
 }
 
-/// Whether difference logic reads anything from a fact about `condition`.
-fn expresses(condition: &ConditionTerm) -> bool {
-    use ConditionTerm as C;
-    matches!(condition, C::PointerEqual(..) | C::PointerValueEqual(..))
-        || overflow_parts(condition).is_some()
-        || offset_equality(condition).is_some()
-        || matches!(
-            condition,
-            C::Bitvector32SignedLessThan(..)
-                | C::Bitvector32SignedLessEqual(..)
-                | C::Bitvector32SignedGreaterThan(..)
-                | C::Bitvector32SignedGreaterEqual(..)
-                | C::Bitvector32Equal(..)
-                | C::Bitvector64SignedLessThan(..)
-                | C::Bitvector64SignedLessEqual(..)
-                | C::Bitvector64SignedGreaterThan(..)
-                | C::Bitvector64SignedGreaterEqual(..)
-                | C::Bitvector64UnsignedLessThan(..)
-                | C::Bitvector64UnsignedLessEqual(..)
-                | C::Bitvector64UnsignedGreaterThan(..)
-                | C::Bitvector64UnsignedGreaterEqual(..)
-                | C::Bitvector64Equal(..)
-        )
-}
-
-#[derive(Clone, Copy)]
-enum Operation {
-    Add,
-    Subtract,
-    Multiply,
-}
-
-/// The parts of an overflow condition: its operation, the operands'
-/// domain, the operands, and whether the operation is commutative.
-fn overflow_parts(
-    condition: &ConditionTerm,
-) -> Option<(u8, Domain, &Bitvector32Term, &Bitvector32Term, bool)> {
-    use ConditionTerm as C;
-    Some(match condition {
-        C::Bitvector32SignedAddOverflows(a, b) => (0, Domain::Int32, a, b, true),
-        C::Bitvector32SignedSubtractOverflows(a, b) => (1, Domain::Int32, a, b, false),
-        C::Bitvector32SignedMultiplyOverflows(a, b) => (2, Domain::Int32, a, b, true),
-        C::Bitvector32SignedDivideOverflows(a, b) => (3, Domain::Int32, a, b, false),
-        C::Bitvector32SignedShiftLeftOverflows(a, b) => (4, Domain::Int32, a, b, false),
-        C::Bitvector64SignedAddOverflows(a, b) => (5, Domain::Int64, a, b, true),
-        C::Bitvector64SignedSubtractOverflows(a, b) => (6, Domain::Int64, a, b, false),
-        C::Bitvector64SignedMultiplyOverflows(a, b) => (7, Domain::Int64, a, b, true),
-        C::Bitvector64SignedDivideOverflows(a, b) => (8, Domain::Int64, a, b, false),
-        _ => return None,
-    })
-}
-
-/// A recorded overflow condition: its operation and its operands' values
-/// in the graph, a commutative operation's in one order, so another name
-/// for an operand, or the operands swapped, finds it.
-type OverflowKey = (u8, Affine, Affine);
-
-fn overflow_key(operation: u8, a: Affine, b: Affine, commutative: bool) -> OverflowKey {
-    if commutative && b < a {
-        (operation, b, a)
-    } else {
-        (operation, a, b)
+fn equality_domains(format: MachineIntegerType) -> &'static [Domain] {
+    match format {
+        MachineIntegerType::Int8 => &[Domain::Narrow(MachineIntegerType::Int8)],
+        MachineIntegerType::UInt8 => &[Domain::Narrow(MachineIntegerType::UInt8)],
+        MachineIntegerType::Int16 => &[Domain::Narrow(MachineIntegerType::Int16)],
+        MachineIntegerType::UInt16 => &[Domain::Narrow(MachineIntegerType::UInt16)],
+        MachineIntegerType::Int32 | MachineIntegerType::UInt32 => &[Domain::Int32],
+        _ => &[Domain::Int64, Domain::UInt64],
     }
 }
+
+// Keep the existing native widening boundary for explicitly written inputs.
+// Shared inputs add only the two cast roots, retaining the operand DAGs.
+/// Whether difference logic reads anything from a fact about `condition`.
+fn expresses(condition: &StoredConditionTerm) -> bool {
+    matches!(
+        condition.pointer_equality(),
+        Some(
+            crate::kernel::PointerEquality::Address(_) | crate::kernel::PointerEquality::Pointer(_)
+        )
+    ) || offset_equality(condition).is_some()
+}
+
+/// Signed overflow operations tracked by the difference graph.
+#[derive(Clone, Copy)]
+struct GraphOverflow<'a> {
+    domain: Domain,
+    operation: OverflowOperation,
+    operands: [V<'a>; 2],
+}
+
+impl<'a> GraphOverflow<'a> {
+    fn new(
+        format: MachineIntegerType,
+        operation: OverflowOperation,
+        operands: [V<'a>; 2],
+    ) -> Option<Self> {
+        let domain = match format {
+            MachineIntegerType::Int32 => Domain::Int32,
+            MachineIntegerType::Int64 if operation != OverflowOperation::ShiftLeft => Domain::Int64,
+            _ => return None,
+        };
+        Some(Self {
+            domain,
+            operation,
+            operands,
+        })
+    }
+
+    fn key(self, [mut a, mut b]: [Affine; 2]) -> OverflowKey {
+        if matches!(
+            self.operation,
+            OverflowOperation::Add | OverflowOperation::Multiply
+        ) && b < a
+        {
+            std::mem::swap(&mut a, &mut b);
+        }
+        (self.domain, self.operation, a, b)
+    }
+}
+
+type OverflowKey = (Domain, OverflowOperation, Affine, Affine);
 
 /// Whether a value in `(low, high)` plus `offset` stays in `domain` (and,
 /// for a conversion that keeps only non-negative values, is non-negative).
@@ -1481,35 +1916,21 @@ fn narrow_range(kind: crate::kernel::MachineIntegerType) -> Option<(i128, i128)>
 /// A cast between narrow integer types (`int32` or narrower, as `int32`
 /// values): its operand, the source and destination ranges, and the
 /// destination's modulus. The cast keeps the operand modulo that modulus.
-fn narrow_cast_parts(
-    domain: Domain,
-    term: &Bitvector32Term,
-) -> Option<(&Bitvector32Term, (i128, i128), (i128, i128), i128)> {
-    let (
-        Domain::Int32,
-        Bitvector32Term::MachineIntegerCast {
-            value,
-            source,
-            destination,
-        },
-    ) = (domain, term)
-    else {
-        return None;
-    };
-    let source_range = narrow_range(*source)?;
-    let destination_range = narrow_range(*destination)?;
-    let modulus = destination_range.1 - destination_range.0 + 1;
-    Some((value, source_range, destination_range, modulus))
-}
-
-/// When `term` is `x ^ MIN` in a signed `domain`, the spelling of an
-/// unsigned order as a signed one: `x`.
-fn sign_flip_base(domain: Domain, term: &Bitvector32Term) -> Option<&Bitvector32Term> {
-    use Bitvector32Term as T;
+/// When `term` is `x ^ MIN` in a signed `domain`: `x`. Flipping the sign
+/// bit moves a value of known sign by half the modulus.
+fn sign_flip_base(domain: Domain, term: &OldMachineTerm) -> Option<&OldMachineTerm> {
+    use OldMachineTerm as T;
     let (a, b) = match (domain, term) {
-        (Domain::Int32, T::BitwiseXor(a, b)) | (Domain::Int64, T::Int64BitwiseXor(a, b)) => {
-            (a.as_ref(), b.as_ref())
-        }
+        (Domain::Int32, binary_term!(Bits32, BitwiseXor, a, b))
+        | (
+            Domain::Int64,
+            T::RetainedBinary {
+                format: MachineIntegerType::Int64,
+                op: MachineBinaryOp::BitwiseXor,
+                left: a,
+                right: b,
+            },
+        ) => (a.as_ref(), b.as_ref()),
         _ => return None,
     };
     let min = Some(domain.range().0);
@@ -1520,6 +1941,16 @@ fn sign_flip_base(domain: Domain, term: &Bitvector32Term) -> Option<&Bitvector32
     } else {
         None
     }
+}
+
+/// A word AND a literal mask, in either operand order.
+fn word_constant_mask(term: &OldMachineTerm) -> Option<(i128, &OldMachineTerm)> {
+    let binary_term!(Bits32, BitwiseAnd, a, b) = term else {
+        return None;
+    };
+    constant(Domain::UInt32, b)
+        .map(|mask| (mask, a.as_ref()))
+        .or_else(|| constant(Domain::UInt32, a).map(|mask| (mask, b.as_ref())))
 }
 
 /// The interval `[low, high]` of mathematical values taken modulo `domain`'s
@@ -1540,22 +1971,32 @@ fn wrap_range((min, max): (i128, i128), low: i128, high: i128) -> (i128, i128) {
 /// The domain a 64-bit operand's value is read in: unsigned for an unsigned
 /// operation or constant, signed otherwise. Both readings bound each other
 /// (`term_interval`), so either is sound.
-fn word_domain(term: &Bitvector32Term) -> Domain {
-    use Bitvector32Term as T;
+fn word_domain(term: &OldMachineTerm) -> Domain {
+    use OldMachineTerm as T;
     match term {
-        T::UInt64Constant(_)
-        | T::UInt64Add(..)
-        | T::UInt64Subtract(..)
-        | T::UInt64Multiply(..)
-        | T::UInt64Divide(..)
-        | T::UInt64Remainder(..)
-        | T::UInt64BitwiseAnd(..)
-        | T::UInt64BitwiseOr(..)
-        | T::UInt64BitwiseXor(..)
-        | T::UInt64BitwiseNot(..)
-        | T::UInt64From32(..)
-        | T::UInt64FromInt32(..)
-        | T::UInt64FromInt64(..) => Domain::UInt64,
+        literal_word
+            if let Some((crate::kernel::MachineIntegerType::UInt64, _)) =
+                literal_word.written_literal_bits() =>
+        {
+            Domain::UInt64
+        }
+        T::RetainedBinary {
+            format: MachineIntegerType::UInt64,
+            op:
+                MachineBinaryOp::Add
+                | MachineBinaryOp::Subtract
+                | MachineBinaryOp::Multiply
+                | MachineBinaryOp::Divide
+                | MachineBinaryOp::Remainder
+                | MachineBinaryOp::BitwiseAnd
+                | MachineBinaryOp::BitwiseOr
+                | MachineBinaryOp::BitwiseXor,
+            ..
+        }
+        | cast_term!(UInt64From32, _)
+        | cast_term!(UInt64FromInt32, _)
+        | cast_term!(UInt64FromInt64, _) => Domain::UInt64,
+        T::RetainedUnary(unary) if unary.parts().0 == MachineIntegerType::UInt64 => Domain::UInt64,
         _ => Domain::Int64,
     }
 }
@@ -1568,69 +2009,137 @@ fn flip_sign(domain: Domain, value: i128) -> i128 {
 
 /// A pointer offset as `value * width` for an `int32` value, or a constant
 /// byte offset. Exact: the product is formed in 64 bits.
-enum ScaledOffset<'a> {
-    Scaled(&'a Bitvector32Term, i64),
+enum ScaledOffset {
+    Scaled(crate::kernel::SharedMachineIntegerTerm, i64),
     Bytes(i64),
 }
 
-fn scaled_offset(offset: &crate::kernel::PointerOffsetTerm) -> Option<ScaledOffset<'_>> {
-    use crate::kernel::PointerOffsetTerm as O;
-    match offset {
-        O::Int32Scaled { value, byte_width } if *byte_width != 0 => {
-            Some(ScaledOffset::Scaled(value, *byte_width))
+fn scaled_offset(offset: &crate::kernel::AddressOffset) -> Option<ScaledOffset> {
+    match offset.view() {
+        OffsetView::Int32Scaled { index, byte_width } if byte_width != 0 => {
+            Some(ScaledOffset::Scaled(index, byte_width))
         }
-        O::Constant(bytes) => Some(ScaledOffset::Bytes(*bytes)),
+        OffsetView::Constant(bytes) => Some(ScaledOffset::Bytes(bytes)),
         _ => None,
     }
 }
 
-/// `a == b` for two pointer offsets as an `int32` equality: equal widths
+/// `a == b` for two pointer offsets as an index-domain equality: equal widths
 /// compare their values, and a constant byte offset that is a whole
 /// number of elements compares the value with that count.
-fn offset_equality(condition: &ConditionTerm) -> Option<ConditionTerm> {
-    let ConditionTerm::PointerOffsetEqual(a, b) = condition else {
-        return None;
+fn offset_equality(condition: &StoredConditionTerm) -> Option<crate::kernel::StoredConditionTerm> {
+    let [a, b] = condition.operand_view().written_offset_operands()?;
+    scaled_offset_equality(a, b)
+}
+
+fn scaled_offset_equality<'a>(
+    mut a: &'a AddressOffset,
+    mut b: &'a AddressOffset,
+) -> Option<crate::kernel::StoredConditionTerm> {
+    while let Some((base_a, base_b)) = same_field_bases(a, b) {
+        (a, b) = (base_a, base_b);
+    }
+    // Wide scaled offsets also denote exact products, so cancelling their
+    // common nonzero stride preserves equality and disequality. Keep the
+    // full index domain; no low-word projection is involved.
+    let wide = match (a.view(), b.view()) {
+        (
+            OffsetView::Int64Scaled {
+                index: a,
+                byte_width: wa,
+                unsigned: ua,
+            },
+            OffsetView::Int64Scaled {
+                index: b,
+                byte_width: wb,
+                unsigned: ub,
+            },
+        ) if wa == wb && wa != 0 && ua == ub => Some((a, b)),
+        (
+            OffsetView::Int64Scaled {
+                index: value,
+                byte_width,
+                unsigned,
+            },
+            OffsetView::Constant(bytes),
+        )
+        | (
+            OffsetView::Constant(bytes),
+            OffsetView::Int64Scaled {
+                index: value,
+                byte_width,
+                unsigned,
+            },
+        ) if bytes.checked_rem(byte_width) == Some(0) => {
+            let count = bytes.checked_div(byte_width)?;
+            let count = if unsigned {
+                OldMachineTerm::uint64_constant(u64::try_from(count).ok()?)
+            } else {
+                OldMachineTerm::int64_constant(count)
+            };
+            Some((value, V::Old(&count).retain(MachineIntegerType::Int64)))
+        }
+        _ => None,
     };
-    // Field offsets from equal bases (`p->size`, `q->size`) are equal
-    // exactly when the bases are.
-    if let Some((a, b)) = same_field_bases(a, b) {
-        return offset_equality(&ConditionTerm::PointerOffsetEqual(
-            Box::new(a.clone()),
-            Box::new(b.clone()),
-        ));
+    if let Some((a, b)) = wide {
+        // Equality compares all 64 bits. The native int64 equality accepted
+        // either literal spelling; the shared observation needs the literal
+        // expressed at its signed comparison format.
+        let operands = [a.operand_view(), b.operand_view()];
+        let literals = operands.map(|operand| {
+            operand
+                .uint64_constant()
+                .map(|bits| OldMachineTerm::int64_constant(bits as i64))
+        });
+        return Some(
+            crate::kernel::machine_integer::comparison::condition_for_operand_views(
+                MachineIntegerType::Int64,
+                CompareRelation::Equal,
+                std::array::from_fn(|i| literals[i].as_ref().map(V::Old).unwrap_or(operands[i])),
+            ),
+        );
     }
     let (a, b) = match (scaled_offset(a)?, scaled_offset(b)?) {
-        (ScaledOffset::Scaled(a, wa), ScaledOffset::Scaled(b, wb)) if wa == wb => {
-            (a.clone(), b.clone())
-        }
+        (ScaledOffset::Scaled(a, wa), ScaledOffset::Scaled(b, wb)) if wa == wb => (
+            a.operand_view().retain(MachineIntegerType::Int32),
+            b.operand_view().retain(MachineIntegerType::Int32),
+        ),
         (ScaledOffset::Scaled(value, width), ScaledOffset::Bytes(bytes))
         | (ScaledOffset::Bytes(bytes), ScaledOffset::Scaled(value, width))
             if bytes % width == 0 =>
         {
             let count = i32::try_from(bytes / width).ok()?;
-            (value.clone(), Bitvector32Term::Constant(count as u32))
+            (
+                value.operand_view().retain(MachineIntegerType::Int32),
+                V::Old(&OldMachineTerm::constant(count as u32)).retain(MachineIntegerType::Int32),
+            )
         }
         _ => return None,
     };
-    Some(ConditionTerm::Bitvector32Equal(Box::new(a), Box::new(b)))
+    Some(
+        crate::kernel::machine_integer::comparison::condition_for_operand_views(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [a.operand_view(), b.operand_view()],
+        ),
+    )
 }
 
 /// The bases of two offsets that add one constant field offset to each
 /// (`p->size` and `q->size`): the offsets are equal exactly when the bases
 /// are, since adding one constant is injective.
 fn same_field_bases<'a>(
-    a: &'a PointerOffsetTerm,
-    b: &'a PointerOffsetTerm,
-) -> Option<(&'a PointerOffsetTerm, &'a PointerOffsetTerm)> {
-    use crate::kernel::PointerOffsetTerm as O;
-    match (a, b) {
-        (O::Add(a_base, a_field), O::Add(b_base, b_field))
+    a: &'a AddressOffset,
+    b: &'a AddressOffset,
+) -> Option<(&'a AddressOffset, &'a AddressOffset)> {
+    match (a.view(), b.view()) {
+        (OffsetView::Add(a_base, a_field), OffsetView::Add(b_base, b_field))
             if matches!(
-                (a_field.as_ref(), b_field.as_ref()),
-                (O::Constant(a_field), O::Constant(b_field)) if a_field == b_field
+                (a_field.view(), b_field.view()),
+                (OffsetView::Constant(a_field), OffsetView::Constant(b_field)) if a_field == b_field
             ) =>
         {
-            Some((a_base.as_ref(), b_base.as_ref()))
+            Some((a_base, b_base))
         }
         _ => None,
     }
@@ -1639,8 +2148,8 @@ fn same_field_bases<'a>(
 /// Two pointer offsets that cannot be equal whatever their values: a
 /// constant byte offset that no whole number of `int32` elements reaches.
 fn offset_mismatch(
-    a: &crate::kernel::PointerOffsetTerm,
-    b: &crate::kernel::PointerOffsetTerm,
+    a: &crate::kernel::AddressOffset,
+    b: &crate::kernel::AddressOffset,
 ) -> Option<bool> {
     match (scaled_offset(a)?, scaled_offset(b)?) {
         (ScaledOffset::Scaled(_, width), ScaledOffset::Bytes(bytes))
@@ -1659,9 +2168,11 @@ fn offset_mismatch(
 /// not: an 8-aligned `addr` gives `(addr + 1) & 3 == 1`.
 #[derive(Clone, Debug, Default)]
 struct Residues {
-    known: PersistentMap<Bitvector32Term, Residue>,
+    known: PersistentMap<OperandKey, Residue>,
+    native_keys: NativeWordIndex<(), OperandKey>,
+    has_shared_sources: bool,
     /// The terms each term was stated equal to, at most `EDGE_LIMIT` each.
-    equal_to: PersistentMap<Bitvector32Term, crate::persistent::PersistentSet<Bitvector32Term>>,
+    equal_to: PersistentMap<OperandKey, crate::persistent::PersistentSet<OperandKey>>,
 }
 
 /// `value mod 2^bits`, with `bits == 64` the exact value.
@@ -1704,44 +2215,103 @@ fn low_mask(bits: u32) -> u64 {
     }
 }
 
-/// A 64-bit constant's bits.
-fn constant64(term: &Bitvector32Term) -> Option<u64> {
-    match term {
-        Bitvector32Term::UInt64Constant(value) => Some(*value),
-        Bitvector32Term::Int64Constant(value) => Some(*value as u64),
-        _ => None,
-    }
-}
-
 impl Residues {
     /// How far a residue follows stated equalities and term structure.
     const DEPTH: u32 = 6;
 
-    fn assume_equal(&mut self, a: &Bitvector32Term, b: &Bitvector32Term) {
+    fn address_key(term: V<'_>) -> Option<OperandKey> {
+        let (address, class) = term.integer_address_parts()?;
+        let format = MachineIntegerType::Int64;
+        let root = crate::kernel::KernelTerm::numeric_address_term(
+            format,
+            address.written().ok()?,
+            crate::kernel::AddressObjectClass::new(class.cloned()),
+        );
+        Some(OperandKey::for_format(format, V::Shared(&root)))
+    }
+
+    fn admission_key(&mut self, term: V<'_>) -> OperandKey {
+        if let V::Old(written) = term {
+            if let Some(key) = self.native_keys.get((), written) {
+                return key.clone();
+            }
+            let format = MachineIntegerType::Int64;
+            let (key, root) = if let Some(key) = Self::address_key(term) {
+                (key, None)
+            } else if let Some(shared) =
+                crate::kernel::SharedMachineIntegerTerm::import_arithmetic(format, written)
+            {
+                (
+                    OperandKey::for_format(format, shared.operand_view()),
+                    shared.shared_operand().cloned(),
+                )
+            } else {
+                (OperandKey::written(written), None)
+            };
+            self.native_keys.insert((), written, root, key.clone());
+            key
+        } else {
+            self.has_shared_sources = true;
+            OperandKey::for_format(MachineIntegerType::Int64, term)
+        }
+    }
+
+    fn query_key(&self, term: V<'_>) -> OperandKey {
+        if let V::Old(written) = term {
+            if let Some(key) = self.native_keys.get((), written) {
+                return key.clone();
+            }
+            if let Some(key) = Self::address_key(term) {
+                return key;
+            }
+            if self.has_shared_sources
+                && let Some(shared) = crate::kernel::SharedMachineIntegerTerm::import_arithmetic(
+                    MachineIntegerType::Int64,
+                    written,
+                )
+            {
+                return OperandKey::for_format(MachineIntegerType::Int64, shared.operand_view());
+            }
+            return OperandKey::written(written);
+        }
+        OperandKey::for_format(MachineIntegerType::Int64, term)
+    }
+
+    fn constant(term: V<'_>) -> Option<u64> {
+        term.int64_constant()
+            .map(|value| value as u64)
+            .or_else(|| term.uint64_constant())
+    }
+
+    fn assume_equal_views(&mut self, a: V<'_>, b: V<'_>) {
         charge();
         for (side, other) in [(a, b), (b, a)] {
-            // `x & (2^k - 1) == c` gives `x ≡ c (mod 2^k)`.
-            if let Bitvector32Term::UInt64BitwiseAnd(x, mask)
-            | Bitvector32Term::Int64BitwiseAnd(x, mask) = side
-                && let (Some(mask), Some(c)) = (constant64(mask), constant64(other))
+            if let Some((
+                MachineIntegerType::Int64 | MachineIntegerType::UInt64,
+                MachineBinaryOp::BitwiseAnd,
+                [x, mask],
+            )) = side.binary()
+                && let (Some(mask), Some(c)) = (Self::constant(mask), Self::constant(other))
                 && mask != 0
                 && mask & mask.wrapping_add(1) == 0
                 && c & !mask == 0
             {
-                let bits = 64 - mask.leading_zeros();
-                self.known.insert(x.as_ref().clone(), Residue::new(bits, c));
+                let key = self.admission_key(x);
+                self.known
+                    .insert(key, Residue::new(64 - mask.leading_zeros(), c));
             }
-            if constant64(side).is_none() {
-                let set = self.equal_to.get(side).cloned().unwrap_or_default();
+            if Self::constant(side).is_none() {
+                let key = self.admission_key(side);
+                let set = self.equal_to.get(&key).cloned().unwrap_or_default();
                 if set.len() < EDGE_LIMIT {
-                    self.equal_to
-                        .insert(side.clone(), set.with_value(other.clone()));
+                    let other = self.admission_key(other);
+                    self.equal_to.insert(key, set.with_value(other));
                 }
             }
         }
     }
 
-    fn decide_equal(&self, a: &Bitvector32Term, b: &Bitvector32Term) -> Option<bool> {
+    fn decide_equal_views(&self, a: V<'_>, b: V<'_>) -> Option<bool> {
         let (a, b) = (self.residue(a, Self::DEPTH)?, self.residue(b, Self::DEPTH)?);
         let bits = a.bits.min(b.bits);
         if (a.value ^ b.value) & low_mask(bits) != 0 {
@@ -1750,86 +2320,86 @@ impl Residues {
         (a.bits == 64 && b.bits == 64).then_some(true)
     }
 
-    fn residue(&self, term: &Bitvector32Term, depth: u32) -> Option<Residue> {
-        use Bitvector32Term as T;
+    fn residue(&self, term: V<'_>, depth: u32) -> Option<Residue> {
         charge();
-        if let Some(value) = constant64(term) {
+        if let Some(value) = Self::constant(term) {
             return Some(Residue::exact(value));
         }
-        let mut best = self.known.get(term).copied();
+        let key = self.query_key(term);
+        let mut best = self.known.get(&key).copied();
         if depth == 0 {
             return best;
         }
-        if let Some(equal) = self.equal_to.get(term) {
+        if let Some(equal) = self.equal_to.get(&key) {
             for other in equal.iter().take(EDGE_LIMIT) {
-                best = Residue::better(best, self.residue(other, depth - 1));
+                best = Residue::better(best, self.residue(other.operand_view(), depth - 1));
             }
         }
-        let structural = match term {
-            T::UInt64Add(a, b) | T::Int64Add(a, b) => self
-                .residue(a, depth - 1)
-                .zip(self.residue(b, depth - 1))
-                .map(|(a, b)| a.combine(b, u64::wrapping_add)),
-            T::UInt64Subtract(a, b) | T::Int64Subtract(a, b) => self
-                .residue(a, depth - 1)
-                .zip(self.residue(b, depth - 1))
-                .map(|(a, b)| a.combine(b, u64::wrapping_sub)),
-            T::UInt64BitwiseAnd(a, b)
-            | T::Int64BitwiseAnd(a, b)
-            | T::UInt64BitwiseOr(a, b)
-            | T::Int64BitwiseOr(a, b)
-            | T::UInt64BitwiseXor(a, b)
-            | T::Int64BitwiseXor(a, b) => {
-                let (operand, c) = match (constant64(a), constant64(b)) {
-                    (_, Some(c)) => (a.as_ref(), c),
-                    (Some(c), _) => (b.as_ref(), c),
-                    _ => return best,
-                };
-                let x = self.residue(operand, depth - 1);
-                match term {
-                    T::UInt64BitwiseAnd(..) | T::Int64BitwiseAnd(..) => {
-                        // A mask within the known bits gives the exact
-                        // value; a mask with zero low bits clears them.
-                        let cleared = Residue::new(c.trailing_zeros(), 0);
-                        let known = x.map(|x| {
-                            if c & !low_mask(x.bits) == 0 {
-                                Residue::exact(x.value & c)
-                            } else {
-                                Residue::new(x.bits, x.value & c)
+        let structural =
+            if let Some((MachineIntegerType::Int64 | MachineIntegerType::UInt64, op, [a, b])) =
+                term.binary()
+            {
+                match op {
+                    MachineBinaryOp::Add => self
+                        .residue(a, depth - 1)
+                        .zip(self.residue(b, depth - 1))
+                        .map(|(a, b)| a.combine(b, u64::wrapping_add)),
+                    MachineBinaryOp::Subtract => self
+                        .residue(a, depth - 1)
+                        .zip(self.residue(b, depth - 1))
+                        .map(|(a, b)| a.combine(b, u64::wrapping_sub)),
+                    MachineBinaryOp::BitwiseAnd
+                    | MachineBinaryOp::BitwiseOr
+                    | MachineBinaryOp::BitwiseXor => {
+                        let (operand, c) = match (Self::constant(a), Self::constant(b)) {
+                            (_, Some(c)) => (a, c),
+                            (Some(c), _) => (b, c),
+                            _ => return best,
+                        };
+                        let x = self.residue(operand, depth - 1);
+                        match op {
+                            MachineBinaryOp::BitwiseAnd => {
+                                let cleared = Residue::new(c.trailing_zeros(), 0);
+                                let known = x.map(|x| {
+                                    if c & !low_mask(x.bits) == 0 {
+                                        Residue::exact(x.value & c)
+                                    } else {
+                                        Residue::new(x.bits, x.value & c)
+                                    }
+                                });
+                                Residue::better(known, (cleared.bits > 0).then_some(cleared))
                             }
-                        });
-                        Residue::better(known, (cleared.bits > 0).then_some(cleared))
+                            MachineBinaryOp::BitwiseOr => {
+                                x.map(|x| Residue::new(x.bits, x.value | c))
+                            }
+                            _ => x.map(|x| Residue::new(x.bits, x.value ^ c)),
+                        }
                     }
-                    T::UInt64BitwiseOr(..) | T::Int64BitwiseOr(..) => {
-                        x.map(|x| Residue::new(x.bits, x.value | c))
-                    }
-                    _ => x.map(|x| Residue::new(x.bits, x.value ^ c)),
+                    _ => None,
                 }
-            }
-            T::PointerAddress(pointer, _) => self.address_residue(pointer, depth - 1),
-            _ => None,
-        };
+            } else if let Some(pointer) = term.integer_address().and_then(|a| a.written().ok()) {
+                self.address_residue(pointer, depth - 1)
+            } else {
+                None
+            };
         Residue::better(best, structural)
     }
 
     /// `addr(p + o)` is `addr(p) + o`: the address of a pointer whose
     /// offset is a sum, read through the address of one summand's pointer.
-    fn address_residue(&self, pointer: &Pointer, depth: u32) -> Option<Residue> {
-        use crate::kernel::PointerOffsetTerm as O;
-        let O::Add(left, right) = &pointer.offset else {
+    fn address_residue(&self, pointer: &Address, depth: u32) -> Option<Residue> {
+        let OffsetView::Add(left, right) = pointer.offset.view() else {
             return None;
         };
         let mut best = None;
         for (base, offset) in [(left, right), (right, left)] {
-            let base = Bitvector32Term::PointerAddress(
-                Box::new(Pointer {
-                    block: pointer.block.clone(),
-                    offset: base.as_ref().clone(),
-                }),
+            let base = crate::kernel::KernelTerm::numeric_address_term(
+                MachineIntegerType::UInt64,
+                &pointer.with_offset(base.clone()),
                 crate::kernel::AddressObjectClass::NONE,
             );
             let found = self
-                .residue(&base, depth)
+                .residue(V::Shared(&base), depth)
                 .zip(offset_residue(offset))
                 .map(|(a, b)| a.combine(b, u64::wrapping_add));
             best = Residue::better(best, found);
@@ -1840,21 +2410,22 @@ impl Residues {
 
 /// The residue of a pointer offset's byte count: exact for constants, and
 /// `0 mod 2^tz(w)` for `w` times an unknown index.
-fn offset_residue(offset: &PointerOffsetTerm) -> Option<Residue> {
-    use crate::kernel::PointerOffsetTerm as O;
+fn offset_residue(offset: &AddressOffset) -> Option<Residue> {
     charge();
-    match offset {
-        O::Constant(bytes) => Some(Residue::exact(*bytes as u64)),
-        O::Int32Scaled { value, byte_width } => match value.as_ref() {
-            Bitvector32Term::Constant(index) => Some(Residue::exact(
-                i64::from(*index as i32).wrapping_mul(*byte_width) as u64,
-            )),
-            _ => (*byte_width != 0).then(|| Residue::new(byte_width.trailing_zeros(), 0)),
-        },
-        O::Int64Scaled { byte_width, .. } => {
-            (*byte_width != 0).then(|| Residue::new(byte_width.trailing_zeros(), 0))
+    match offset.view() {
+        OffsetView::Constant(bytes) => Some(Residue::exact(bytes as u64)),
+        OffsetView::Int32Scaled { index, byte_width } => {
+            match index.operand_view().word32_constant() {
+                Some(index) => Some(Residue::exact(
+                    i64::from(index as i32).wrapping_mul(byte_width) as u64,
+                )),
+                None => (byte_width != 0).then(|| Residue::new(byte_width.trailing_zeros(), 0)),
+            }
         }
-        O::Add(a, b) => offset_residue(a)
+        OffsetView::Int64Scaled { byte_width, .. } => {
+            (byte_width != 0).then(|| Residue::new(byte_width.trailing_zeros(), 0))
+        }
+        OffsetView::Add(a, b) => offset_residue(a)
             .zip(offset_residue(b))
             .map(|(a, b)| a.combine(b, u64::wrapping_add)),
         _ => None,
@@ -1867,10 +2438,10 @@ fn offset_residue(offset: &PointerOffsetTerm) -> Option<Residue> {
 /// smaller class's disequalities into the larger's.
 #[derive(Clone, Debug, Default)]
 struct PointerClasses {
-    ids: PersistentMap<Pointer, NodeId>,
-    terms: PersistentMap<NodeId, Pointer>,
+    ids: PersistentMap<Address, NodeId>,
+    terms: PersistentMap<NodeId, Address>,
     /// The ids of the pointers with each offset, for an offset question.
-    by_offset: PersistentMap<PointerOffsetTerm, crate::persistent::PersistentSet<NodeId>>,
+    by_offset: PersistentMap<AddressOffset, crate::persistent::PersistentSet<NodeId>>,
     parent: PersistentMap<NodeId, NodeId>,
     size: PersistentMap<NodeId, usize>,
     unequal: PersistentMap<NodeId, crate::persistent::PersistentSet<NodeId>>,
@@ -1878,7 +2449,7 @@ struct PointerClasses {
 }
 
 impl PointerClasses {
-    fn id(&mut self, pointer: &Pointer) -> NodeId {
+    fn id(&mut self, pointer: &Address) -> NodeId {
         if let Some(id) = self.ids.get(pointer) {
             return *id;
         }
@@ -1927,7 +2498,7 @@ impl PointerClasses {
 
     /// Records `a == b` (`value`) or `a != b`; false when that contradicts
     /// what is recorded.
-    fn assume(&mut self, a: &Pointer, b: &Pointer, value: bool) -> bool {
+    fn assume(&mut self, a: &Address, b: &Address, value: bool) -> bool {
         let (a, b) = (self.id(a), self.id(b));
         let (root_a, root_b) = (self.find(a), self.find(b));
         if !value {
@@ -1967,7 +2538,7 @@ impl PointerClasses {
         true
     }
 
-    fn decide(&self, a: &Pointer, b: &Pointer) -> Option<bool> {
+    fn decide(&self, a: &Address, b: &Address) -> Option<bool> {
         let (a, b) = (self.ids.get(a)?, self.ids.get(b)?);
         let (root_a, root_b) = (self.find(*a), self.find(*b));
         if root_a == root_b {
@@ -1980,7 +2551,7 @@ impl PointerClasses {
     /// `a == b` for two offsets of one block, read from recorded pointers
     /// in a common block with those offsets: such pointers are equal
     /// exactly when their offsets are.
-    fn decide_offsets(&self, a: &PointerOffsetTerm, b: &PointerOffsetTerm) -> Option<bool> {
+    fn decide_offsets(&self, a: &AddressOffset, b: &AddressOffset) -> Option<bool> {
         let (with_a, with_b) = (self.by_offset.get(a)?, self.by_offset.get(b)?);
         let pairs = with_a
             .iter()
@@ -1988,7 +2559,7 @@ impl PointerClasses {
         for (left, right) in pairs.take(EDGE_LIMIT) {
             charge();
             let (left, right) = (self.terms.get(left)?, self.terms.get(right)?);
-            if left.block != right.block {
+            if left.base != right.base {
                 continue;
             }
             if let Some(answer) = self.decide(left, right) {
@@ -2001,23 +2572,51 @@ impl PointerClasses {
 
 /// A sum or difference with a constant, as its other operand and the
 /// constant added.
-fn modular_parts(domain: Domain, term: &Bitvector32Term) -> Option<(&Bitvector32Term, i128)> {
-    use Bitvector32Term as T;
+fn modular_parts(domain: Domain, term: &OldMachineTerm) -> Option<(&OldMachineTerm, i128)> {
+    use OldMachineTerm as T;
     match (domain, term) {
-        (Domain::Int32, T::Add(a, b))
-        | (Domain::Int64, T::Int64Add(a, b))
-        | (Domain::UInt64, T::UInt64Add(a, b)) => {
-            match (constant(domain, a), constant(domain, b)) {
-                (_, Some(k)) => Some((a.as_ref(), k)),
-                (Some(k), _) => Some((b.as_ref(), k)),
-                _ => None,
-            }
-        }
-        (Domain::Int32, T::Subtract(a, b))
-        | (Domain::Int64, T::Int64Subtract(a, b))
-        | (Domain::UInt64, T::UInt64Subtract(a, b)) => {
-            constant(domain, b).map(|k| (a.as_ref(), -k))
-        }
+        (Domain::Int32, binary_term!(Bits32, Add, a, b))
+        | (
+            Domain::Int64,
+            T::RetainedBinary {
+                format: MachineIntegerType::Int64,
+                op: MachineBinaryOp::Add,
+                left: a,
+                right: b,
+            },
+        )
+        | (
+            Domain::UInt64,
+            T::RetainedBinary {
+                format: MachineIntegerType::UInt64,
+                op: MachineBinaryOp::Add,
+                left: a,
+                right: b,
+            },
+        ) => match (constant(domain, a), constant(domain, b)) {
+            (_, Some(k)) => Some((a.as_ref(), k)),
+            (Some(k), _) => Some((b.as_ref(), k)),
+            _ => None,
+        },
+        (Domain::Int32, binary_term!(Bits32, Subtract, a, b))
+        | (
+            Domain::Int64,
+            T::RetainedBinary {
+                format: MachineIntegerType::Int64,
+                op: MachineBinaryOp::Subtract,
+                left: a,
+                right: b,
+            },
+        )
+        | (
+            Domain::UInt64,
+            T::RetainedBinary {
+                format: MachineIntegerType::UInt64,
+                op: MachineBinaryOp::Subtract,
+                left: a,
+                right: b,
+            },
+        ) => constant(domain, b).map(|k| (a.as_ref(), -k)),
         _ => None,
     }
 }
@@ -2029,13 +2628,48 @@ fn wrap(domain: Domain, value: i128) -> i128 {
 }
 
 /// `term`'s value in `domain` when it is a constant there.
-fn constant(domain: Domain, term: &Bitvector32Term) -> Option<i128> {
-    use Bitvector32Term as T;
+fn constant(domain: Domain, term: &OldMachineTerm) -> Option<i128> {
     match (domain, term) {
-        (Domain::Int32, T::Constant(value)) => Some(i128::from(*value as i32)),
-        (Domain::Int64, T::Int64Constant(value)) => Some(i128::from(*value)),
-        (Domain::UInt64, T::UInt64Constant(value)) => Some(i128::from(*value)),
-        (Domain::UInt64, T::Int64Constant(value)) if *value >= 0 => Some(i128::from(*value)),
+        // A `uint32` constant's word is the `Constant` of its bits (K1).
+        (Domain::Int32, literal_word) if let Some(value) = &literal_word.written_word32_bits() => {
+            Some(i128::from(constant_u32(*value) as i32))
+        }
+        (Domain::Int64, literal_word)
+            if let Some((crate::kernel::MachineIntegerType::Int64, value)) =
+                &literal_word.written_literal_bits() =>
+        {
+            Some(i128::from(constant_i64(*value)))
+        }
+        (Domain::UInt64, literal_word)
+            if let Some((crate::kernel::MachineIntegerType::UInt64, value)) =
+                &literal_word.written_literal_bits() =>
+        {
+            Some(i128::from(constant_u64(*value)))
+        }
+        (Domain::UInt64, literal_word)
+            if let Some((crate::kernel::MachineIntegerType::Int64, value)) =
+                &literal_word.written_literal_bits()
+                && constant_i64(*value) >= 0 =>
+        {
+            Some(i128::from(constant_i64(*value)))
+        }
+        (Domain::UInt32, literal_word) if let Some(value) = &literal_word.written_word32_bits() => {
+            Some(i128::from(constant_u32(*value)))
+        }
+        (Domain::Narrow(format), literal_word)
+            if let Some((
+                constant_format @ (crate::kernel::MachineIntegerType::Int8
+                | crate::kernel::MachineIntegerType::UInt8
+                | crate::kernel::MachineIntegerType::Int16
+                | crate::kernel::MachineIntegerType::UInt16
+                | crate::kernel::MachineIntegerType::Int128
+                | crate::kernel::MachineIntegerType::UInt128),
+                bits,
+            )) = &literal_word.written_literal_bits()
+                && *constant_format == format =>
+        {
+            crate::kernel::MachineIntegerConstant::from_term_bits(format.format(), *bits).to_i128()
+        }
         _ => None,
     }
 }
@@ -2045,84 +2679,99 @@ fn constant(domain: Domain, term: &Bitvector32Term) -> Option<i128> {
 /// and whether only a non-negative base keeps its value.
 fn link_parts(
     domain: Domain,
-    term: &Bitvector32Term,
-) -> Option<(Domain, &Bitvector32Term, i128, bool)> {
-    use Bitvector32Term as T;
+    term: &OldMachineTerm,
+) -> Option<(Domain, &OldMachineTerm, i128, bool)> {
+    use OldMachineTerm as T;
     match (domain, term) {
-        (Domain::Int32, T::Add(left, right))
-        | (Domain::Int64, T::Int64Add(left, right))
-        | (Domain::UInt64, T::UInt64Add(left, right)) => {
+        // A 32-bit widening of a narrow value holds its operand's value, of
+        // the operand's own format and range (rule K8, a relation across
+        // widths).
+        (
+            Domain::Int32 | Domain::UInt32,
+            T::Cast {
+                spelling: MachineCastSpelling::Generic,
+                value,
+                from: source,
+                to: destination,
+            },
+        ) if crate::kernel::is_narrow_widening32(*source, *destination) => {
+            Some((Domain::Narrow(*source), value.as_ref(), 0, false))
+        }
+        // σ keeps every bit, so either 32-bit reading of σ(x) is the same
+        // reading of `x`: a link of offset 0 in the domain ("Every format
+        // its own nodes", step 4b; rule K3 read through σ's node).
+        (
+            Domain::Int32 | Domain::UInt32,
+            T::Cast {
+                spelling: MachineCastSpelling::Generic,
+                value,
+                from: source,
+                to: destination,
+            },
+        ) if crate::kernel::is_sign_cast32(*source, *destination) => {
+            Some((domain, value.as_ref(), 0, false))
+        }
+        (Domain::Int32, binary_term!(Bits32, Add, left, right))
+        | (
+            Domain::Int64,
+            T::RetainedBinary {
+                format: MachineIntegerType::Int64,
+                op: MachineBinaryOp::Add,
+                left,
+                right,
+            },
+        )
+        | (
+            Domain::UInt64,
+            T::RetainedBinary {
+                format: MachineIntegerType::UInt64,
+                op: MachineBinaryOp::Add,
+                left,
+                right,
+            },
+        ) => {
             if let Some(k) = constant(domain, right) {
                 Some((domain, left, k, false))
             } else {
                 constant(domain, left).map(|k| (domain, right.as_ref(), k, false))
             }
         }
-        (Domain::Int32, T::Subtract(left, right))
-        | (Domain::Int64, T::Int64Subtract(left, right))
-        | (Domain::UInt64, T::UInt64Subtract(left, right)) => {
-            constant(domain, right).map(|k| (domain, left.as_ref(), -k, false))
-        }
+        (Domain::Int32, binary_term!(Bits32, Subtract, left, right))
+        | (
+            Domain::Int64,
+            T::RetainedBinary {
+                format: MachineIntegerType::Int64,
+                op: MachineBinaryOp::Subtract,
+                left,
+                right,
+            },
+        )
+        | (
+            Domain::UInt64,
+            T::RetainedBinary {
+                format: MachineIntegerType::UInt64,
+                op: MachineBinaryOp::Subtract,
+                left,
+                right,
+            },
+        ) => constant(domain, right).map(|k| (domain, left.as_ref(), -k, false)),
         // Sign extension keeps every value.
-        (Domain::Int64, T::Int64From32(inner)) => Some((Domain::Int32, inner, 0, false)),
-        // Reinterpreting as unsigned keeps a non-negative value.
-        (Domain::UInt64, T::UInt64From32(inner)) => Some((Domain::Int32, inner, 0, true)),
-        (Domain::UInt64, T::UInt64FromInt64(inner)) => Some((Domain::Int64, inner, 0, true)),
+        (Domain::Int64, cast_term!(Int64From32, inner)) => Some((Domain::Int32, inner, 0, false)),
+        // Zero extension keeps the full unsigned word, including its high bit.
+        (Domain::UInt64, cast_term!(UInt64From32, inner)) => {
+            Some((Domain::UInt32, inner, 0, false))
+        }
+        // Reinterpreting a signed 64-bit value keeps a non-negative value.
+        (Domain::UInt64, cast_term!(UInt64FromInt64, inner)) => {
+            Some((Domain::Int64, inner, 0, true))
+        }
         // Zero extension of an `int32` bit pattern keeps a non-negative
         // value; so does sign extension read as unsigned.
-        (Domain::Int64, T::Int64FromUInt32(inner))
-        | (Domain::UInt64, T::UInt64FromInt32(inner)) => Some((Domain::Int32, inner, 0, true)),
-        _ => None,
-    }
-}
-
-/// The orders a condition with `value` states, as
-/// `(domain, lower, upper, strict)` for `lower < upper` or `lower <= upper`;
-/// a true equality is two. Empty for a fact difference logic does not
-/// express.
-fn condition_orders(
-    condition: &ConditionTerm,
-    value: bool,
-) -> Vec<(Domain, Bitvector32Term, Bitvector32Term, bool)> {
-    use ConditionTerm as C;
-    let (domain, left, right, strict) = match condition {
-        C::Bitvector32SignedLessThan(a, b) => (Domain::Int32, a, b, true),
-        C::Bitvector32SignedLessEqual(a, b) => (Domain::Int32, a, b, false),
-        C::Bitvector32SignedGreaterThan(a, b) => (Domain::Int32, b, a, true),
-        C::Bitvector32SignedGreaterEqual(a, b) => (Domain::Int32, b, a, false),
-        C::Bitvector64SignedLessThan(a, b) => (Domain::Int64, a, b, true),
-        C::Bitvector64SignedLessEqual(a, b) => (Domain::Int64, a, b, false),
-        C::Bitvector64SignedGreaterThan(a, b) => (Domain::Int64, b, a, true),
-        C::Bitvector64SignedGreaterEqual(a, b) => (Domain::Int64, b, a, false),
-        C::Bitvector64UnsignedLessThan(a, b) => (Domain::UInt64, a, b, true),
-        C::Bitvector64UnsignedLessEqual(a, b) => (Domain::UInt64, a, b, false),
-        C::Bitvector64UnsignedGreaterThan(a, b) => (Domain::UInt64, b, a, true),
-        C::Bitvector64UnsignedGreaterEqual(a, b) => (Domain::UInt64, b, a, false),
-        C::Bitvector32Equal(a, b) | C::Bitvector64Equal(a, b) if value => {
-            let domains: &[Domain] = if matches!(condition, C::Bitvector32Equal(..)) {
-                &[Domain::Int32]
-            } else {
-                &[Domain::Int64, Domain::UInt64]
-            };
-            let (a, b) = (a.as_ref(), b.as_ref());
-            return domains
-                .iter()
-                .flat_map(|domain| {
-                    [
-                        (*domain, a.clone(), b.clone(), false),
-                        (*domain, b.clone(), a.clone(), false),
-                    ]
-                })
-                .collect();
+        (Domain::Int64, cast_term!(Int64FromUInt32, inner))
+        | (Domain::UInt64, cast_term!(UInt64FromInt32, inner)) => {
+            Some((Domain::Int32, inner, 0, true))
         }
-        _ => return Vec::new(),
-    };
-    let (left, right) = (left.as_ref().clone(), right.as_ref().clone());
-    if value {
-        vec![(domain, left, right, strict)]
-    } else {
-        // not (l < r) is r <= l; not (l <= r) is r < l.
-        vec![(domain, right, left, !strict)]
+        _ => None,
     }
 }
 

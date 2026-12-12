@@ -1,6 +1,7 @@
 # A returned fold uses a theorem applied after return
 
-A theorem applied after `execute()` reaches the function's exit is a
+A theorem applied after `step_until(function.exit)` reaches the function's
+exit is a
 checked fact on the returning path, exactly as a `have` there is. A later
 fold of a produced resource may rely on its conclusion.
 
@@ -20,7 +21,7 @@ function first(s: Shape) -> int32 {
     }
 }
 theorem first_pair(a: int32, b: int32) {
-    ensures first(Shape::Pair(a, b)) == a by { unfold(first(Shape::Pair(a, b))); normalize(); }
+    ensures first(Shape::Pair(a, b)) == a by { reveal(first(Shape::Pair(a, b))); close(); }
 }
 resource Cell(p: int32*) {
     field model: int32;
@@ -33,10 +34,10 @@ int32 pick(int32* p, int32 x) {
     produces c: Cell(p);
     ensures c.model == first(Shape::Pair(x, 3));
 } by {
-    execute();
+    step_until(function.exit);
     apply(first_pair(x, 3));
     let c = fold(Cell(p), { model: x });
-    simp();
+    close();
 }
 ```
 

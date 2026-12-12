@@ -29,9 +29,9 @@ void bump(int32* p) {
     ensures c.rank == old(c.rank);
 } by {
     unfold(c);
-    execute();
+    step_until(function.exit);
     let c = fold(cell(p), { rank: old(c.rank) });
-    simp();
+    close();
 }
 
 int32 caller(int32* p) {
@@ -40,8 +40,6 @@ int32 caller(int32* p) {
     ensures c.rank == 3;
 } by {
     step(bump, { c: c });
-    execute();
-    simp();
 }
 ```
 

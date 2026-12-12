@@ -10,34 +10,41 @@ uint64 click_zlib_incremental(uint64 seed, const uint8* buf, uint64 len, uint64 
  ensures to_integer(result) == adler_spec_checksum_u64(old(buf), old(len), to_integer(zlib_seed_a(old(seed))), to_integer(zlib_seed_b(old(seed))));
  ensures forall (k: uint64) { k < old(len) implies old(buf)[k] == old(buf[k]) };
 } by {
- have viewable(buf[0u64..len]) by simp();
+ have viewable(buf[0u64..len]) by close();
  apply(zlib_seed_bounds(seed));
- have viewable(buf[0u64..split]) by simp();
- execute_until(assignment(prefix, 0)); step();
+ have viewable(buf[0u64..split]) by close();
+ step_until(assignment(prefix, 0).entry); step();
  apply(zlib_checksum_seed_u64(buf, split, prefix, to_integer(zlib_seed_a(seed)), to_integer(zlib_seed_b(seed))));
- have buf + split != 0 by assumption();
- have viewable((buf + split)[0u64..len - split]) by simp();
- apply(uint64_to_integer_bounds(split));
- apply(uint64_less_equal_to_integer(split, len)) using { split <= len; };
- apply(uint64_subtract_to_integer(len, split)) using { to_integer(split) <= to_integer(len); };
- apply(uint64_to_integer_bounds(len));
- have to_integer(split) + to_integer(len - split) <= 18446744073709551615 by arithmetic() using {
-  to_integer(len - split) == to_integer(len) - to_integer(split);
-  to_integer(len) <= 18446744073709551615;
- };
+ have buf + split != 0 by close();
+ have viewable((buf + split)[0u64..len - split]) by close();
+ have to_integer(split) <= to_integer(len) by deduce(split <= len);
+ apply(click::integer::uint64_subtract_to_integer(len, split));
+ have to_integer(split) + to_integer(len - split) <= 18446744073709551615 by deduce(
+  to_integer(len - split) == to_integer(len) - to_integer(split),
+  to_integer(len) <= 18446744073709551615
+ );
  apply(adler_spec_checksum_concat_u64(buf, split, len - split, to_integer(zlib_seed_a(seed)), to_integer(zlib_seed_b(seed))));
- have split + (len - split) == len by normalize();
+ apply(click::integer::uint64_add_to_integer(split, len - split));
+ have to_integer(split + (len - split)) == to_integer(len) by {
+  rewrite(to_integer(split + (len - split)), to_integer(split) + to_integer(len - split));
+  rewrite(to_integer(len - split), to_integer(len) - to_integer(split));
+  close();
+ }
  have adler_spec_checksum_u64(buf + split, len - split, to_integer(zlib_seed_a(prefix)), to_integer(zlib_seed_b(prefix))) == adler_spec_checksum_u64(buf, len, to_integer(zlib_seed_a(seed)), to_integer(zlib_seed_b(seed))) by {
-  rewrite(to_integer(zlib_seed_a(prefix)) == adler_spec_a_u64(buf, split, to_integer(zlib_seed_a(seed))));
-  rewrite(to_integer(zlib_seed_b(prefix)) == adler_spec_b_u64(buf, split, to_integer(zlib_seed_a(seed)), to_integer(zlib_seed_b(seed))));
-  rewrite(adler_spec_checksum_u64(buf + split, len - split, adler_spec_a_u64(buf, split, to_integer(zlib_seed_a(seed))), adler_spec_b_u64(buf, split, to_integer(zlib_seed_a(seed)), to_integer(zlib_seed_b(seed)))) == adler_spec_checksum_u64(buf, split + (len - split), to_integer(zlib_seed_a(seed)), to_integer(zlib_seed_b(seed))));
-  rewrite(split + (len - split) == len);
-  normalize();
+  rewrite(to_integer(zlib_seed_a(prefix)), adler_spec_a_u64(buf, split, to_integer(zlib_seed_a(seed))));
+  rewrite(to_integer(zlib_seed_b(prefix)), adler_spec_b_u64(buf, split, to_integer(zlib_seed_a(seed)), to_integer(zlib_seed_b(seed))));
+  rewrite(adler_spec_checksum_u64(buf + split, len - split, adler_spec_a_u64(buf, split, to_integer(zlib_seed_a(seed))), adler_spec_b_u64(buf, split, to_integer(zlib_seed_a(seed)), to_integer(zlib_seed_b(seed)))), adler_spec_checksum_u64(buf, split + (len - split), to_integer(zlib_seed_a(seed)), to_integer(zlib_seed_b(seed))));
+  rewrite(to_integer(split + (len - split)), to_integer(len));
+  close();
  }
  mark before_suffix;
- execute();
+ step_until(function.exit);
  have to_integer(result) == adler_spec_checksum_u64(old(buf), old(len), to_integer(zlib_seed_a(old(seed))), to_integer(zlib_seed_b(old(seed)))) by {
-  arithmetic() using { to_integer(result) == adler_spec_checksum_u64(old(buf) + split, len - split, to_integer(zlib_seed_a(at(before_suffix, prefix))), to_integer(zlib_seed_b(at(before_suffix, prefix)))); adler_spec_checksum_u64(old(buf) + split, len - split, to_integer(zlib_seed_a(at(before_suffix, prefix))), to_integer(zlib_seed_b(at(before_suffix, prefix)))) == adler_spec_checksum_u64(old(buf), old(len), to_integer(zlib_seed_a(old(seed))), to_integer(zlib_seed_b(old(seed)))); };
+  have to_integer(result) == adler_spec_checksum_u64(old(buf) + split, len - split, to_integer(zlib_seed_a(at(before_suffix, prefix))), to_integer(zlib_seed_b(at(before_suffix, prefix)))) by close();
+  have adler_spec_checksum_u64(old(buf) + split, len - split, to_integer(zlib_seed_a(at(before_suffix, prefix))), to_integer(zlib_seed_b(at(before_suffix, prefix)))) == adler_spec_checksum_u64(old(buf), old(len), to_integer(zlib_seed_a(old(seed))), to_integer(zlib_seed_b(old(seed)))) by close();
+  rewrite(to_integer(result), adler_spec_checksum_u64(old(buf) + split, len - split, to_integer(zlib_seed_a(at(before_suffix, prefix))), to_integer(zlib_seed_b(at(before_suffix, prefix)))));
+  rewrite(adler_spec_checksum_u64(old(buf) + split, len - split, to_integer(zlib_seed_a(at(before_suffix, prefix))), to_integer(zlib_seed_b(at(before_suffix, prefix)))), adler_spec_checksum_u64(old(buf), old(len), to_integer(zlib_seed_a(old(seed))), to_integer(zlib_seed_b(old(seed)))));
+  close();
  }
- simp();
+ close();
 }

@@ -44,7 +44,7 @@ void set_word(struct node* m, struct node* p) {
     ensures true;
 } by {
     unfold(w);
-    execute();
+    step_until(function.exit);
     let after = fold(word_at(m), { tag: 0 });
 }
 
@@ -81,16 +81,17 @@ void probe(struct node* g, struct node* n) {
         Anchor::At(gg, nn, saved, tag) => {
             let { word: w, nw: v } = unfold(state);
             let state = fold(frame(g,n), {
-                anchor: old(state.anchor)
-            }, { word: w, nw: v });
+                anchor: old(state.anchor),
+                word: w, nw: v
+            });
 
             loop {
                 owns state: frame(g,n);
                 invariant state.anchor == Anchor::At(gg, nn, saved, tag);
                 invariant n == old(n);
                 decreases 0;
-                initialize by { assumption(); }
-                preserve by {
+                initialize by { close(); }
+                maintain by {
                     let { word: w, nw: v } = unfold(state);
                     step(); step(); step(); step(); step(); step();
 
@@ -99,22 +100,19 @@ void probe(struct node* g, struct node* n) {
                         step(set_word, { w: v });
 
                     have n->word == at(before_call, n->word) by {
-                        transport(at(before_call, n->word) == at(before_call, n->word),
-                                  n->word == at(before_call, n->word)) using {
-                            n == old(n);
-                        };
+                        close();
                     }
 
                     step(); step();
                 }
             }
 
-            execute(); assumption();
+            step_until(function.exit); close();
         },
     }
 }
 ```
 
 ```expect
-fail: `transport using` found no frame evidence carrying its source fact to the target's state
+fail: `close()` failed
 ```

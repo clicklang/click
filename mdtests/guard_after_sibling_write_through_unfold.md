@@ -20,7 +20,7 @@ the cell's load identity, leaving the arm's fact about the old one and the guard
 undecided:
 
 ```text
-step() requires exactly one statement successor for `probe_ptr#inline:…`, got 2
+step() requires exactly one statement successor for `"unfold_sibling_write.c"::probe_ptr`, got 2
 undecided condition:
   successor 1: pointer-offset equality is true
   successor 2: pointer-offset equality is false
@@ -82,10 +82,10 @@ void run_frame(struct link* x, struct link* y, struct link* z, int32* out) {
     ensures out[0] == 1;
 } by {
     unfold(f);
-    have x->next == z by assumption();
-    execute();
-    let g = fold(frame_at(z), { model: old(f.model) }, {});
-    simp();
+    have x->next == z by close();
+    step_until(function.exit);
+    let g = fold(frame_at(z), { model: old(f.model) });
+    close();
 }
 ```
 

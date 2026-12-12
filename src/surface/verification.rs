@@ -3,6 +3,8 @@ use super::*;
 use crate::languages::PreparedProgram;
 use crate::languages::c::compiler_import::PreparedCImport;
 use crate::languages::c::target::CTarget;
+use crate::languages::c::thread_runtime::{MutexOperation, PthreadOperation};
+use crate::languages::interface::RecordLayout;
 use sha2::{Digest, Sha256};
 #[cfg(test)]
 use std::cell::Cell;
@@ -19,12 +21,12 @@ use c_frontend::file_scope_object_names;
 /// The session keeps the same shape as an environment identity, but theorem
 /// artifacts must include the Click source digest too.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct CProofArtifactIdentity {
+pub struct ProofArtifactIdentity {
     digest: [u8; 32],
     pub resource_semantics_version: u32,
 }
 
-impl CProofArtifactIdentity {
+impl ProofArtifactIdentity {
     pub fn digest(&self) -> &[u8; 32] {
         &self.digest
     }
@@ -69,7 +71,7 @@ thread_local! {
 /// the mdtest harness, and `scripts/check.sh` never enable the flag.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SorryAdmission {
-    /// Human-readable proof label, e.g. `child_release.contract`.
+    /// The printed claim, e.g. `release.click:12:1 (in child_release)`.
     pub label: String,
     /// Source file that holds the `sorry`.
     pub source_path: String,
@@ -114,11 +116,11 @@ pub fn take_sorry_admissions() -> Vec<SorryAdmission> {
 /// Typed input boundary for C verification. The bundle variant preserves the
 /// plain source map while leaving room for compiler-prepared inputs without
 /// ambient or global state.
-pub(in crate::surface) struct CSourceContext<'a> {
+pub(in crate::surface) struct ProgramSourceContext<'a> {
     source: ProgramSource<'a>,
     input_digest: [u8; 32],
     specification_digest: Option<[u8; 32]>,
-    parsed_units: RefCell<BTreeMap<String, Arc<syntax::C0TranslationUnit>>>,
+    parsed_units: RefCell<BTreeMap<String, Arc<syntax::CTranslationUnit>>>,
     /// Bundle sources extracted from a larger file, from the Click project.
     /// Their locations are reported as lines of that file.
     c_source_containers: BTreeMap<String, crate::source::SourceContainer>,
@@ -129,7 +131,7 @@ pub(in crate::surface) struct CSourceContext<'a> {
     prepared_parse_count: Cell<usize>,
 }
 
-/// The program a [`CSourceContext`] verifies.
+/// The program a [`ProgramSourceContext`] verifies.
 enum ProgramSource<'a> {
     /// C sources, by path.
     Bundle(BTreeMap<&'a str, &'a str>),
@@ -165,7 +167,7 @@ impl ProgramInputs<'_> {
     }
 }
 
-impl<'a> CSourceContext<'a> {
+impl<'a> ProgramSourceContext<'a> {
     pub(in crate::surface) fn bundle(sources: &[(&'a str, &'a str)]) -> Self {
         let bundle = sources.iter().copied().collect::<BTreeMap<_, _>>();
         let mut parts = Vec::with_capacity(bundle.len() * 2 + 1);
@@ -257,15 +259,11 @@ impl<'a> CSourceContext<'a> {
         }
     }
 
-    /// `click_source` followed by [`Self::library_contracts`]. Appending
-    /// keeps every position in the sidecar unchanged.
-    pub(in crate::surface) fn with_library_contracts<'s>(
-        &self,
-        click_source: &'s str,
-    ) -> std::borrow::Cow<'s, str> {
-        match self.library_contracts() {
-            "" => std::borrow::Cow::Borrowed(click_source),
-            contracts => std::borrow::Cow::Owned(format!("{click_source}\n{contracts}")),
+    /// The functions [`Self::library_contracts`] declares.
+    fn library_models(&self) -> Option<&BTreeSet<String>> {
+        match &self.source {
+            ProgramSource::Program { execution, .. } => Some(&execution.library_models),
+            _ => None,
         }
     }
 
@@ -279,7 +277,7 @@ impl<'a> CSourceContext<'a> {
         let input_digest = digest_framed_parts([
             b"click-typed-prepared-project-v1".as_slice(),
             program.language().name().as_bytes(),
-            program.logical_source().as_bytes(),
+            program.logical_sources().join("\0").as_bytes(),
             program.identity().as_bytes(),
         ]);
         Ok(Self {
@@ -304,7 +302,7 @@ impl<'a> CSourceContext<'a> {
     pub(in crate::surface) fn environment_identity(
         &self,
         target: CTarget,
-    ) -> CProofArtifactIdentity {
+    ) -> ProofArtifactIdentity {
         self.environment_identity_with_runtime(target, Default::default())
     }
 
@@ -312,12 +310,12 @@ impl<'a> CSourceContext<'a> {
         &self,
         target: CTarget,
         runtime: crate::languages::c::thread_runtime::CThreadRuntime,
-    ) -> CProofArtifactIdentity {
+    ) -> ProofArtifactIdentity {
         let profile = runtime
             .identity_suffix()
             .map(|suffix| format!("{}:{suffix}", target.name()))
             .unwrap_or_else(|| target.name().to_string());
-        CProofArtifactIdentity::for_components(
+        ProofArtifactIdentity::for_components(
             self.input_digest,
             self.specification_digest.unwrap_or([0; 32]),
             &profile,
@@ -329,7 +327,7 @@ impl<'a> CSourceContext<'a> {
         &self,
         click_source: &str,
         target: CTarget,
-    ) -> CProofArtifactIdentity {
+    ) -> ProofArtifactIdentity {
         self.artifact_identity_with_runtime(click_source, target, Default::default())
     }
 
@@ -338,7 +336,7 @@ impl<'a> CSourceContext<'a> {
         click_source: &str,
         target: CTarget,
         runtime: crate::languages::c::thread_runtime::CThreadRuntime,
-    ) -> CProofArtifactIdentity {
+    ) -> ProofArtifactIdentity {
         let click_digest = self.specification_digest.unwrap_or_else(|| {
             digest_framed_parts([
                 b"click-sidecar-source-v1".as_slice(),
@@ -349,7 +347,7 @@ impl<'a> CSourceContext<'a> {
             .identity_suffix()
             .map(|suffix| format!("{}:{suffix}", target.name()))
             .unwrap_or_else(|| target.name().to_string());
-        CProofArtifactIdentity::for_components(self.input_digest, click_digest, &profile)
+        ProofArtifactIdentity::for_components(self.input_digest, click_digest, &profile)
     }
 
     pub(in crate::surface) fn with_click_project(mut self, project: &ClickProject) -> Self {
@@ -438,8 +436,7 @@ impl<'a> CSourceContext<'a> {
 fn collect_applied_theorems(tactics: &[ProofTactic], names: &mut BTreeSet<String>) {
     for tactic in tactics {
         match tactic {
-            ProofTactic::ApplyTheorem(application)
-            | ProofTactic::ApplyTheoremUsing { application, .. } => {
+            ProofTactic::ApplyTheorem(application) => {
                 names.insert(application.name.clone());
             }
             ProofTactic::Have(proof_have) => {
@@ -449,15 +446,14 @@ fn collect_applied_theorems(tactics: &[ProofTactic], names: &mut BTreeSet<String
             }
             ProofTactic::Open(proof_open) => {
                 collect_applied_theorems(&proof_open.tactics, names);
-                if let Some(close_proof) = &proof_open.close_proof {
-                    collect_applied_theorems(close_proof, names);
-                }
             }
             ProofTactic::If(proof_if) => {
                 collect_applied_theorems(&proof_if.then_tactics, names);
                 collect_applied_theorems(&proof_if.else_tactics, names);
             }
-            ProofTactic::CloseInvariantsBy(body) => collect_applied_theorems(body, names),
+            ProofTactic::IntroBlock { body, .. } | ProofTactic::CloseInvariantsBy(body) => {
+                collect_applied_theorems(body, names);
+            }
             ProofTactic::StepProved { proof, .. } => match proof {
                 StepProof::By(body) => collect_applied_theorems(body, names),
                 StepProof::Requires(entries) => {
@@ -468,6 +464,11 @@ fn collect_applied_theorems(tactics: &[ProofTactic], names: &mut BTreeSet<String
                     }
                 }
             },
+            ProofTactic::All(all) => {
+                for arm in &all.arms {
+                    collect_applied_theorems(&arm.tactics, names);
+                }
+            }
             ProofTactic::Both(both) => {
                 collect_applied_theorems(&both.left_tactics, names);
                 collect_applied_theorems(&both.right_tactics, names);
@@ -477,18 +478,13 @@ fn collect_applied_theorems(tactics: &[ProofTactic], names: &mut BTreeSet<String
                     collect_applied_theorems(arm.tactics(), names);
                 }
             }
-            ProofTactic::StructuralInduct {
-                hypothesis, arms, ..
-            } => {
-                for arm in arms {
-                    let mut arm_names = BTreeSet::new();
-                    collect_applied_theorems(&arm.tactics, &mut arm_names);
-                    arm_names.remove(hypothesis);
-                    names.extend(arm_names);
-                }
-            }
             ProofTactic::Match(proof_match) => {
                 for arm in &proof_match.arms {
+                    collect_applied_theorems(&arm.tactics, names);
+                }
+            }
+            ProofTactic::SwitchBranch(branch) => {
+                for arm in &branch.arms {
                     collect_applied_theorems(&arm.tactics, names);
                 }
             }
@@ -498,8 +494,9 @@ fn collect_applied_theorems(tactics: &[ProofTactic], names: &mut BTreeSet<String
             }
             ProofTactic::Loop(clause) => {
                 for proof in [
-                    clause.initialize_proof.as_ref(),
-                    clause.preserve_proof.as_ref(),
+                    clause.initialize_proof(),
+                    clause.preserve_proof(),
+                    clause.otherwise_proof(),
                 ]
                 .into_iter()
                 .flatten()
@@ -538,76 +535,9 @@ fn theorem_has_certification_binders(theorem: &TheoremDefinition) -> bool {
     theorem.parameters().iter().all(|parameter| {
         matches!(
             parameter.click_type(),
-            ClickType::C(C0Type::Int32 | C0Type::FunctionPointer(_))
+            ClickType::Program(InterfaceType::Int32 | InterfaceType::FunctionPointer(_))
         )
     })
-}
-
-/// Records verified pure theorems over supported kernel binders as closed
-/// universally-quantified facts with their kernel authority, so kernel
-/// contract certification can discharge obligations the surface proof
-/// established by `apply`.
-fn record_theorem_certification_authority(
-    verified_theorems: &[VerifiedPureTheorem],
-    facts: &mut BTreeMap<String, Vec<Proposition>>,
-    authorities: &mut BTreeMap<String, Vec<CVerifiedPureTheorem>>,
-) {
-    for theorem in verified_theorems.iter().filter(|theorem| {
-        theorem.kernel_authority.is_some()
-            && theorem_has_certification_binders(&theorem.theorem_definition)
-    }) {
-        let implication = theorem
-            .requires
-            .iter()
-            .rev()
-            .fold(theorem.conclusion.clone(), |body, requirement| {
-                Proposition::Implies(Box::new(requirement.clone()), Box::new(body))
-            });
-        let fact = theorem
-            .theorem_definition
-            .parameters()
-            .iter()
-            .enumerate()
-            .rev()
-            .fold(implication, |body, (index, parameter)| {
-                let sort = match parameter.c_type() {
-                    C0Type::Int32 => crate::kernel::Sort::CInt32,
-                    C0Type::FunctionPointer(_) => {
-                        crate::kernel::Sort::CPointer(parameter.c_type().to_kernel_type())
-                    }
-                    _ => unreachable!("the theorem binder filter admits only supported types"),
-                };
-                Proposition::ForAll {
-                    var: crate::kernel::Variable(index as u64),
-                    sort,
-                    body: Box::new(body),
-                    name: crate::kernel::BinderName::written(parameter.name()),
-                }
-            });
-        facts
-            .entry(theorem.theorem_definition.name().to_string())
-            .or_default()
-            .push(fact);
-        let authority = theorem
-            .kernel_authority
-            .as_ref()
-            .expect("theorem certification facts require kernel authority");
-        authorities
-            .entry(theorem.theorem_definition.name().to_string())
-            .or_default()
-            .push(authority.clone());
-    }
-}
-
-fn record_assumed_theorem_certification_authority(
-    assumed: Vec<(String, Proposition, CVerifiedPureTheorem)>,
-    facts: &mut BTreeMap<String, Vec<Proposition>>,
-    authorities: &mut BTreeMap<String, Vec<CVerifiedPureTheorem>>,
-) {
-    for (name, fact, authority) in assumed {
-        facts.entry(name.clone()).or_default().push(fact);
-        authorities.entry(name).or_default().push(authority);
-    }
 }
 
 /// The entry module's theorem proofs selected by the CLI scope. Imported
@@ -622,7 +552,7 @@ fn selected_theorem_definitions(
         return file
             .theorem_definitions()
             .iter()
-            .filter(|definition| definition.name() == name && file.theorem_is_selected(name))
+            .filter(|definition| definition.name() == name && file.theorem_is_selected(definition))
             .map(clone_theorem_definition_iteratively)
             .collect();
     }
@@ -631,7 +561,7 @@ fn selected_theorem_definitions(
     }
     file.theorem_definitions()
         .iter()
-        .filter(|definition| file.theorem_is_selected(definition.name()))
+        .filter(|definition| file.theorem_is_selected(definition))
         .map(clone_theorem_definition_iteratively)
         .collect()
 }
@@ -657,25 +587,34 @@ pub(in crate::surface) fn verify_click_file_theorems(
 
 fn verify_click_file_theorems_with_environment(
     file: &ClickFile,
-    function_environment: Option<&CExecutionEnvironment>,
+    function_environment: Option<&ExecutionEnvironment>,
 ) -> Result<Vec<VerifiedPureTheorem>, ClickError> {
+    let _library_names = super::proof_diagnostics::render::CLibraryPointerNames::enter(file);
+    let _contract_value_parameters = super::printing::ContractValueParameterScope::for_file(file);
     let predicate_definitions = combined_predicate_definitions(file)?;
     let click_function_definitions = combined_click_function_definitions(file)?;
     let predicate_environment = PredicateEnvironment::new(&predicate_definitions)
-        .with_contracts(file.contract_definitions(), &file.c_function_names);
+        .with_contracts(file.contract_definitions(), &file.program_function_names);
     let click_function_environment = ClickFunctionEnvironment::with_algebraic_types(
         &click_function_definitions,
         &combined_algebraic_type_definitions(file)?,
     );
-    let function_source_registry = Arc::new(FunctionSourceRegistry::from_function_blocks(
-        &combined_external_function_blocks(file)?,
-    )?);
+    let function_source_registry = Arc::new(
+        FunctionSourceRegistry::from_function_blocks(&combined_external_function_blocks(file)?)?
+            .with_reference_bindings(&file.binding_contracts.written),
+    );
+    let resource_environment = ResourceEnvironment::new(&combined_resource_definitions(file)?);
     verify_theorem_definitions(
-        TheoremEnvironment::with_standard_library(&[])?,
+        TheoremEnvironment::with_standard_library(&[])?.with_discovery_library(file)?,
         file.theorem_definitions(),
-        SpecDefinitions::new(&predicate_environment, &click_function_environment),
+        SpecDefinitions::of_file(
+            &predicate_environment,
+            &click_function_environment,
+            &file.struct_sizes,
+        )
+        .with_resources(&resource_environment),
         function_environment,
-        &ResourceEnvironment::new(&combined_resource_definitions(file)?),
+        &resource_environment,
         function_source_registry,
     )
 }
@@ -705,134 +644,96 @@ pub fn verify_standard_library() -> Result<Vec<VerifiedPureTheorem>, ClickError>
     verify_theorem_definitions(
         TheoremEnvironment::new(&[]),
         standard_library_theorem_definitions()?,
-        SpecDefinitions::new(&predicate_environment, &click_function_environment),
+        SpecDefinitions::without_structs(&predicate_environment, &click_function_environment),
         None,
         &ResourceEnvironment::new(&combined_resource_definitions(&empty)?),
         function_source_registry,
     )
 }
 
-#[cfg(test)]
-pub(in crate::surface) fn verify_click_theorems_with_c_sources(
-    click_source: &str,
-    c_sources: &[(&str, &str)],
-) -> Result<Vec<VerifiedPureTheorem>, ClickError> {
-    let sources = CSourceContext::bundle(c_sources);
-    verify_click_theorems_with_context(click_source, &sources)
-}
-
-#[cfg(test)]
-pub(in crate::surface) fn verify_click_theorems_with_context(
-    click_source: &str,
-    sources: &CSourceContext<'_>,
-) -> Result<Vec<VerifiedPureTheorem>, ClickError> {
-    let layouts = parse_c_layouts(click_source, sources)?;
-    let resource_struct_layouts = layouts.struct_layouts.clone();
-    let file = parser::parse_with_layouts_and_aggregate_objects(
-        &sources.with_library_contracts(click_source),
-        layouts,
-    )?;
-    modules::reject_theorem_justification_cycles(&file)?;
-    let parsed_sources = parse_verified_sources_context(&file, sources)?;
-    let (file, parsed_sources) = with_tactic_procedures(file, parsed_sources)?;
-    let predicate_definitions = combined_predicate_definitions(&file)?;
-    let click_function_definitions = combined_click_function_definitions(&file)?;
-    let resource_definitions = combined_resource_definitions(&file)?;
-    let predicate_environment = PredicateEnvironment::new(&predicate_definitions)
-        .with_contracts(file.contract_definitions(), &file.c_function_names);
-    let click_function_environment = ClickFunctionEnvironment::with_algebraic_types(
-        &click_function_definitions,
-        &combined_algebraic_type_definitions(&file)?,
-    );
-    let resource_environment =
-        ResourceEnvironment::with_struct_layouts(&resource_definitions, &resource_struct_layouts);
-    let external_and_user_function_blocks = combined_external_function_blocks(&file)?;
-    let mut function_environment = build_function_environment(
-        &parsed_sources,
-        &external_and_user_function_blocks,
-        file.contract_definitions(),
-        SpecDefinitions::new(&predicate_environment, &click_function_environment),
-        &resource_environment,
-    )?
-    .with_byte_order(file.selected_c_target().byte_order());
-    function_environment = with_unselected_tactic_interfaces(&file, function_environment);
-    let refinement_targets = file
-        .theorem_definitions()
-        .iter()
-        .flat_map(|theorem| contract_refinement_targets(&file, theorem.name()))
-        .collect::<BTreeSet<_>>();
-    for target in refinement_targets {
-        let Some(function) = function_environment
-            .get_function(file.c_function_names.get(&target).unwrap_or(&target))
-            .cloned()
-        else {
-            continue;
-        };
-        if let Some(hypothesis) = crate::kernel::c_recursive_function_contract_hypothesis(function)
-        {
-            function_environment = function_environment.with_verified_function_rule(hypothesis);
-        }
-    }
-    verify_click_file_theorems_with_environment(&file, Some(&function_environment))
-}
-
 pub(in crate::surface) fn verify_click_theorem_context(
     click_source: &str,
-    sources: &CSourceContext<'_>,
+    sources: &ProgramSourceContext<'_>,
     theorem_name: &str,
 ) -> Result<Vec<VerifiedPureTheorem>, ClickError> {
     let layouts = parse_c_layouts(click_source, sources)?;
-    let file = parser::parse_with_layouts_and_aggregate_objects(
-        &sources.with_library_contracts(click_source),
-        layouts,
-    )?;
-    verify_click_file_theorem_context(file, sources, theorem_name)
+    let struct_layouts = layouts.struct_layouts.clone();
+    let file =
+        parser::parse_with_interface_catalog(click_source, layouts, sources.library_contracts())?;
+    verify_click_file_theorem_context(file, sources, theorem_name, &struct_layouts)
 }
 
 pub(in crate::surface) fn verify_click_project_theorem_context(
     project: &ClickProject,
-    sources: &CSourceContext<'_>,
+    sources: &ProgramSourceContext<'_>,
     theorem_name: &str,
 ) -> Result<Vec<VerifiedPureTheorem>, ClickError> {
-    let file = resolve_click_project_context(project, sources)?;
-    if !file.theorem_is_selected(theorem_name) {
+    let _timing = VerificationTimingPhase::new("source resolution");
+    let layouts = parse_click_project_layouts(project, sources)?;
+    let struct_layouts = layouts.struct_layouts.clone();
+    let file =
+        modules::resolve_click_project_with_layouts(project, sources.library_contracts(), layouts)?;
+    drop(_timing);
+    if let Some(theorem) = file
+        .theorem_definitions()
+        .iter()
+        .find(|theorem| theorem.name() == theorem_name)
+        && !theorem.is_interface_export()
+        && !file.theorem_is_selected(theorem)
+    {
         return Err(ClickError::new(format!(
             "theorem `{theorem_name}` is declared by an imported module, not the selected entry module"
         )));
     }
-    verify_click_file_theorem_context(file, sources, theorem_name)
+    verify_click_file_theorem_context(file, sources, theorem_name, &struct_layouts)
 }
 
 fn verify_click_file_theorem_context(
     file: ClickFile,
-    sources: &CSourceContext<'_>,
+    sources: &ProgramSourceContext<'_>,
     theorem_name: &str,
+    struct_layouts: &BTreeMap<String, RecordLayout>,
 ) -> Result<Vec<VerifiedPureTheorem>, ClickError> {
     modules::reject_theorem_justification_cycles(&file)?;
     let parsed_sources = parse_verified_sources_context(&file, sources)?;
-    let (file, parsed_sources) = with_tactic_procedures(file, parsed_sources)?;
+    let mut file = file;
+    super::lowering::elaborate_contract_range_types(&mut file, &parsed_sources);
+    let (file, parsed_sources) = with_tactic_procedures(file, parsed_sources, struct_layouts)?;
+    let _library_names = super::proof_diagnostics::render::CLibraryPointerNames::enter(&file);
+    let _contract_value_parameters = super::printing::ContractValueParameterScope::for_file(&file);
     let theorem = file
         .theorem_definitions()
         .iter()
         .find(|definition| definition.name() == theorem_name)
         .ok_or_else(|| ClickError::new(format!("unknown theorem `{theorem_name}`")))?;
+    if theorem.is_interface_export() {
+        return Err(ClickError::new(format!(
+            "theorem `{theorem_name}` is a library interface assumption and has no proof to verify"
+        )));
+    }
     let predicate_definitions = combined_predicate_definitions(&file)?;
     let click_function_definitions = combined_click_function_definitions(&file)?;
     let resource_definitions = combined_resource_definitions(&file)?;
     let predicate_environment = PredicateEnvironment::new(&predicate_definitions)
-        .with_contracts(file.contract_definitions(), &file.c_function_names);
+        .with_contracts(file.contract_definitions(), &file.program_function_names);
     let click_function_environment = ClickFunctionEnvironment::with_algebraic_types(
         &click_function_definitions,
         &combined_algebraic_type_definitions(&file)?,
     );
-    let spec_definitions =
-        SpecDefinitions::new(&predicate_environment, &click_function_environment);
-    let resource_environment = ResourceEnvironment::new(&resource_definitions);
+    let resource_environment =
+        ResourceEnvironment::with_struct_layouts(&resource_definitions, struct_layouts);
+    let spec_definitions = SpecDefinitions::of_file(
+        &predicate_environment,
+        &click_function_environment,
+        &file.struct_sizes,
+    )
+    .with_resources(&resource_environment);
+
     let external_and_user_function_blocks = combined_external_function_blocks(&file)?;
     let mut function_environment = build_function_environment(
         &parsed_sources,
         &external_and_user_function_blocks,
-        file.contract_definitions(),
+        &file,
         spec_definitions,
         &resource_environment,
     )?
@@ -840,27 +741,31 @@ fn verify_click_file_theorem_context(
     function_environment = with_unselected_tactic_interfaces(&file, function_environment);
     for target in contract_refinement_targets(&file, theorem_name) {
         let Some(function) = function_environment
-            .get_function(file.c_function_names.get(&target).unwrap_or(&target))
+            .get_function(file.program_function_names.get(&target).unwrap_or(&target))
             .cloned()
         else {
             continue;
         };
-        if let Some(hypothesis) = crate::kernel::c_recursive_function_contract_hypothesis(function)
+        if let Some(hypothesis) =
+            crate::kernel::program_recursive_function_contract_hypothesis(function)
         {
             function_environment = function_environment.with_verified_function_rule(hypothesis);
         }
     }
     let theorem_environment =
-        TheoremEnvironment::with_standard_library(file.theorem_definitions())?;
+        TheoremEnvironment::with_standard_library(file.theorem_definitions())?
+            .with_discovery_library(&file)?;
     if theorem.executes.is_some() {
-        let registry = std::sync::Arc::new(FunctionSourceRegistry::from_function_blocks(
-            &external_and_user_function_blocks,
-        )?);
+        let registry = std::sync::Arc::new(
+            FunctionSourceRegistry::from_function_blocks(&external_and_user_function_blocks)?
+                .with_reference_bindings(&file.binding_contracts.written),
+        );
         let dependencies = TheoremEnvironment::with_standard_library(
             file.theorem_definitions()
                 .iter()
                 .take_while(|definition| definition.name() != theorem_name),
-        )?;
+        )?
+        .with_discovery_library(&file)?;
         return verify_theorem_definitions(
             dependencies,
             std::slice::from_ref(theorem),
@@ -893,7 +798,7 @@ fn contract_refinement_targets(file: &ClickFile, theorem_name: &str) -> BTreeSet
         return targets;
     };
     for ensure in theorem.ensures() {
-        let Ensure::Proposition(ClickProposition::PredicateCall { name, arguments }) =
+        let Ensure::Proposition(SyntaxProposition::PredicateCall { name, arguments }) =
             ensure.ensure()
         else {
             continue;
@@ -913,17 +818,17 @@ fn contract_refinement_targets(file: &ClickFile, theorem_name: &str) -> BTreeSet
     targets
 }
 
-pub(in crate::surface) fn parse_c0_click_file(
+pub(in crate::surface) fn parse_click_file_with_c_sources(
     click_source: &str,
     c_sources: &[(&str, &str)],
 ) -> Result<ClickFile, ClickError> {
-    let sources = CSourceContext::bundle(c_sources);
-    parse_c0_click_file_context(click_source, &sources)
+    let sources = ProgramSourceContext::bundle(c_sources);
+    parse_click_file_with_program_sources(click_source, &sources)
 }
 
-fn parse_c0_click_file_context(
+fn parse_click_file_with_program_sources(
     click_source: &str,
-    sources: &CSourceContext<'_>,
+    sources: &ProgramSourceContext<'_>,
 ) -> Result<ClickFile, ClickError> {
     if super::selected_thread_runtime(click_source)?
         == crate::languages::c::thread_runtime::CThreadRuntime::ModeledPthread
@@ -934,10 +839,7 @@ fn parse_c0_click_file_context(
         ));
     }
     let layouts = parse_c_layouts(click_source, sources)?;
-    parser::parse_with_layouts_and_aggregate_objects(
-        &sources.with_library_contracts(click_source),
-        layouts,
-    )
+    parser::parse_with_interface_catalog(click_source, layouts, sources.library_contracts())
 }
 
 /// Adds every user-defined tactic to the run as the contract of a procedure
@@ -948,13 +850,22 @@ fn parse_c0_click_file_context(
 /// certifying the tactic, through the same contract, recursion, and
 /// termination checks every C function has, and the packaged rule is what an
 /// application of the tactic applies. The tactic's own script runs first;
-/// then the one `return` is stepped, and every claim is closed by
-/// `assumption`, so the script must already have established each produced
-/// instance and each `ensures` as an available fact.
+/// then the one `return` is stepped, and every claim and contract-closing
+/// goal is closed by `close()`, so the script must already have established
+/// each produced instance and each `ensures` as an available fact. The
+/// ending does not depend on the implicit closer, so a tactic's expansion,
+/// which leaves it out, is checked the same way with that closer off.
 fn with_tactic_procedures(
     mut file: ClickFile,
-    mut parsed_sources: BTreeMap<String, (String, syntax::C0Function)>,
-) -> Result<(ClickFile, BTreeMap<String, (String, syntax::C0Function)>), ClickError> {
+    mut parsed_sources: BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
+    struct_layouts: &BTreeMap<String, RecordLayout>,
+) -> Result<
+    (
+        ClickFile,
+        BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
+    ),
+    ClickError,
+> {
     for tactic in file.tactic_definitions.clone() {
         let name = tactic.name().to_string();
         if parsed_sources.contains_key(&name)
@@ -982,19 +893,20 @@ fn with_tactic_procedures(
             return Err(ClickError::new(format!(
                 "tactic `{name}` runs no code, so its proof cannot use `{executing}`; a \
                  tactic's proof folds, unfolds, applies, and proves facts at one point"
-            )));
+            ))
+            .with_proof_refusal(ProofRefusal::Tactic)
+            .at_declaration(&name));
         }
         let mut suffix = vec![ProofTactic::Synthetic(Box::new(ProofTactic::Step))];
         suffix.extend(std::iter::repeat_n(
-            ProofTactic::Synthetic(Box::new(ProofTactic::Assumption)),
-            block.ensures.len(),
+            ProofTactic::Synthetic(Box::new(ProofTactic::CloseByFact)),
+            tactic_procedure_ending_len(&block) - 1,
         ));
         append_on_every_path(&mut script, &suffix);
         block.grouped_proof = Some(std::sync::Arc::new(SourceProof::Script(script)));
-        let procedure = external_c0_function(&block).with_proof_body(syntax::C0Statement::Return(
-            syntax::C0Expression::Void,
-            syntax::C0Site::NONE,
-        ));
+        let procedure = external_c_function_with_layouts(&block, struct_layouts).with_proof_body(
+            syntax::CStatement::Return(syntax::CExpression::Void, syntax::CSite::NONE),
+        );
         parsed_sources.insert(name, ("<tactic>".to_string(), procedure));
         file.function_blocks.push(block);
     }
@@ -1005,8 +917,8 @@ fn with_tactic_procedures(
 /// the same scoped declaration assumptions used by ordinary selected proofs.
 fn with_unselected_tactic_interfaces(
     file: &ClickFile,
-    mut environment: CExecutionEnvironment,
-) -> CExecutionEnvironment {
+    mut environment: ExecutionEnvironment,
+) -> ExecutionEnvironment {
     for block in file
         .function_blocks()
         .iter()
@@ -1015,7 +927,8 @@ fn with_unselected_tactic_interfaces(
         let Some(function) = environment.get_function(block.signature().name()).cloned() else {
             continue;
         };
-        if let Some(rule) = crate::kernel::c_unselected_function_contract_assumption(function) {
+        if let Some(rule) = crate::kernel::program_unselected_function_contract_assumption(function)
+        {
             environment = environment.with_external_function_rule(rule);
         }
     }
@@ -1031,9 +944,20 @@ fn append_on_every_path(script: &mut Vec<ProofTactic>, suffix: &[ProofTactic]) {
         for arm in &mut std::sync::Arc::make_mut(proof_match).arms {
             append_on_every_path(&mut arm.tactics, suffix);
         }
-    } else if !matches!(script.last(), Some(ProofTactic::Contradiction(_))) {
+    } else if !matches!(
+        script.last(),
+        Some(ProofTactic::Close | ProofTactic::CloseUnreachable)
+    ) {
         script.extend(suffix.iter().cloned());
     }
+}
+
+/// How many tactics the checker appends where each path of a tactic's proof
+/// ends: one `step` over the procedure's `return`, then a `close()` per
+/// claim and per contract-closing goal. With no written `ensures`, verification
+/// checks one implicit body-safety claim.
+pub(in crate::surface) fn tactic_procedure_ending_len(block: &FunctionBlock) -> usize {
+    1 + block.ensures().len().max(1) + crate::kernel::proof::ContractClosingGoal::COUNT
 }
 
 /// The first tactic in `tactics`, at any depth of proof control, that runs
@@ -1043,12 +967,14 @@ fn first_executing_tactic(tactics: &[ProofTactic]) -> Option<&'static str> {
         ProofTactic::Step
         | ProofTactic::StepBind(_)
         | ProofTactic::StepContract(_)
-        | ProofTactic::StepCall(_)
-        | ProofTactic::StepProved { .. } => Some("step"),
-        ProofTactic::SmartExecute => Some("execute"),
-        ProofTactic::ExecuteUntil(_) => Some("execute_until"),
+        | ProofTactic::StepCall(_) => Some("step"),
+        // `let y = fold(...) by { ... }` proves a fold's obligations: what
+        // runs is the tactic it wraps, not necessarily a step.
+        ProofTactic::StepProved { step, .. } => first_executing_tactic(std::slice::from_ref(step)),
+        ProofTactic::SmartExecute => Some("implicit tail"),
+        ProofTactic::ExecuteUntil(_) => Some("step_until"),
         ProofTactic::Loop(_) => Some("loop"),
-        ProofTactic::Branch(_) => Some("branch"),
+        ProofTactic::Branch(_) | ProofTactic::SwitchBranch(_) => Some("branch"),
         ProofTactic::CallOutcomes(_) => Some("outcomes"),
         ProofTactic::CloseInvariantsBy(_) => Some("close_invariants"),
         // A `have` or other obligation proves a proposition, where C cannot
@@ -1127,16 +1053,95 @@ fn changed_outside_proof_unit(
     {
         rewritten.library_imports = baseline.library_imports.clone();
     }
-    rewritten != proof_unit_erased_click_file(baseline.clone(), target)
+    let mut baseline = proof_unit_erased_click_file(baseline.clone(), target);
+    if rewritten == baseline {
+        return false;
+    }
+    // Resolving a range fold or range predicate draws fresh generated binder
+    // identities from one session-wide counter, so a second parse of an
+    // unchanged declaration differs from the first in those numbers alone.
+    // The files agree when they are equal up to a consistent renumbering,
+    // compared on their debug forms without the read positions `==` ignores.
+    for file in [&mut rewritten, &mut baseline] {
+        erase_read_positions(file);
+    }
+    renumbered_generated_binders(&format!("{rewritten:?}"))
+        != renumbered_generated_binders(&format!("{baseline:?}"))
 }
 
-pub fn verify_c0_sources(
+/// Clears diagnostic read positions before comparing the files' debug forms.
+fn erase_read_positions(file: &mut ClickFile) {
+    file.source_spans = Default::default();
+    file.termination_span = None;
+    for theorem in &mut file.theorem_definitions {
+        theorem.body = Default::default();
+    }
+    for function in file
+        .function_blocks
+        .iter_mut()
+        .chain(file.cpp_virtual_interfaces.values_mut())
+        .chain(
+            file.override_contracts
+                .values_mut()
+                .map(|contract| &mut contract.function_block),
+        )
+        .chain(file.binding_contracts.written.values_mut())
+        .chain(
+            file.contract_definitions
+                .iter_mut()
+                .map(|contract| &mut contract.function_block),
+        )
+        .chain(
+            file.tactic_definitions
+                .iter_mut()
+                .map(TacticDefinition::function_block_mut),
+        )
+    {
+        function.body = Default::default();
+        for clause in function
+            .ensures
+            .iter_mut()
+            .chain(&mut function.exceptional_ensures)
+        {
+            if let Some(origin) = &mut clause.refinement {
+                match Arc::make_mut(origin) {
+                    RefinementClaimOrigin::Interface { position, .. } => *position = None,
+                    RefinementClaimOrigin::Preserves { position, .. } => {
+                        *position = SourcePosition::new(1, 1);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `debug` with each distinct `GeneratedBinderId(n)` renumbered by the order
+/// of its first occurrence.
+fn renumbered_generated_binders(debug: &str) -> String {
+    const PREFIX: &str = "GeneratedBinderId(";
+    let mut numbers = std::collections::HashMap::<&str, usize>::new();
+    let mut output = String::with_capacity(debug.len());
+    let mut rest = debug;
+    while let Some(start) = rest.find(PREFIX) {
+        let (before, after) = rest.split_at(start + PREFIX.len());
+        output.push_str(before);
+        let digits = after.len() - after.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        let next = numbers.len();
+        let number = *numbers.entry(&after[..digits]).or_insert(next);
+        output.push_str(&number.to_string());
+        rest = &after[digits..];
+    }
+    output.push_str(rest);
+    output
+}
+
+pub fn verify_c_sources(
     click_source: &str,
     c_sources: &[(&str, &str)],
-) -> Result<Vec<VerifiedCTheorem>, ClickError> {
+) -> Result<Vec<VerifiedProgramTheorem>, ClickError> {
     instrumentation::with_default_tactic_limits(|| {
-        let sources = CSourceContext::bundle(c_sources);
-        let result = verify_c0_sources_with_context(click_source, &sources, None, None, None, None)
+        let sources = ProgramSourceContext::bundle(c_sources);
+        let result = verify_program_with_context(click_source, &sources, None, None, None, None)
             .map(|(verified, _)| verified);
         if let Err(error) = &result {
             error.emit_timing_failure();
@@ -1147,9 +1152,17 @@ pub fn verify_c0_sources(
 
 pub(in crate::surface) fn resolve_click_project_context(
     project: &ClickProject,
-    sources: &CSourceContext<'_>,
+    sources: &ProgramSourceContext<'_>,
 ) -> Result<ClickFile, ClickError> {
     let _timing = VerificationTimingPhase::new("source resolution");
+    let layouts = parse_click_project_layouts(project, sources)?;
+    modules::resolve_click_project_with_layouts(project, sources.library_contracts(), layouts)
+}
+
+fn parse_click_project_layouts(
+    project: &ClickProject,
+    sources: &ProgramSourceContext<'_>,
+) -> Result<parser::ProgramLayouts, ClickError> {
     let click_source = project
         .entry_source()
         .ok_or_else(|| ClickError::new(format!("missing entry module `{}`", project.entry())))?;
@@ -1159,21 +1172,21 @@ pub(in crate::surface) fn resolve_click_project_context(
         super::selected_project_c_target(project)?,
     )?;
     check_verification_deadline()?;
-    modules::resolve_click_project_with_layouts(project, sources.library_contracts(), layouts)
+    Ok(layouts)
 }
 
 /// Verifies exactly the proofs owned by a loaded entry module. Imported
 /// theorem statements and declarations are available as conditional
 /// interfaces, but their proof bodies are not executed.
-pub fn verify_c0_project(
+pub fn verify_c_project(
     project: &ClickProject,
     c_sources: &[(&str, &str)],
-) -> Result<Vec<VerifiedCTheorem>, ClickError> {
+) -> Result<Vec<VerifiedProgramTheorem>, ClickError> {
     instrumentation::with_default_tactic_limits(|| {
-        let sources = CSourceContext::bundle(c_sources).with_click_project(project);
+        let sources = ProgramSourceContext::bundle(c_sources).with_click_project(project);
         let file = resolve_click_project_context(project, &sources)?;
         let source = project.entry_source().expect("resolved entry source");
-        let result = verify_c0_sources_with_context(source, &sources, None, None, None, Some(file))
+        let result = verify_program_with_context(source, &sources, None, None, None, Some(file))
             .map(|(verified, _)| verified);
         if let Err(error) = &result {
             error.emit_timing_failure();
@@ -1188,13 +1201,13 @@ pub fn verify_project_at(
     inputs: &ProgramInputs<'_>,
     line: usize,
     column: usize,
-) -> Result<Vec<VerifiedCTheorem>, ClickError> {
+) -> Result<Vec<VerifiedProgramTheorem>, ClickError> {
     instrumentation::with_default_tactic_limits(|| {
-        let sources = CSourceContext::of(inputs)?.with_click_project(project);
+        let sources = ProgramSourceContext::of(inputs)?.with_click_project(project);
         let file = resolve_click_project_context(project, &sources)?;
         let source = project.entry_source().expect("resolved entry source");
         let target = expansion::verification_target_at_file(source, &file, line, column)?;
-        verify_c0_sources_with_context(source, &sources, Some(target), None, None, Some(file))
+        verify_program_with_context(source, &sources, Some(target), None, None, Some(file))
             .map(|(verified, _)| verified)
     })
 }
@@ -1203,15 +1216,15 @@ pub fn verify_project_functions(
     project: &ClickProject,
     inputs: &ProgramInputs<'_>,
     functions: impl IntoIterator<Item = String>,
-) -> Result<Vec<VerifiedCTheorem>, ClickError> {
+) -> Result<Vec<VerifiedProgramTheorem>, ClickError> {
     let functions = functions.into_iter().collect::<BTreeSet<_>>();
     instrumentation::with_default_tactic_limits(|| {
-        let sources = CSourceContext::of(inputs)?.with_click_project(project);
+        let sources = ProgramSourceContext::of(inputs)?.with_click_project(project);
         let file = resolve_click_project_context(project, &sources)?;
         for name in &functions {
             if !file.function_is_selected(name)
                 && let Some(owner) = file
-                    .declaration_owner(&DeclarationIdentity::CFunction(name.clone()))
+                    .declaration_owner(&DeclarationIdentity::ProgramFunction(name.clone()))
                     .or_else(|| file.declaration_owner(&DeclarationIdentity::Tactic(name.clone())))
             {
                 return Err(ClickError::new(format!(
@@ -1220,7 +1233,7 @@ pub fn verify_project_functions(
             }
         }
         let source = project.entry_source().expect("resolved entry source");
-        verify_c0_sources_with_context(
+        verify_program_with_context(
             source,
             &sources,
             Some(VerificationTarget::Functions(functions)),
@@ -1232,14 +1245,14 @@ pub fn verify_project_functions(
     })
 }
 
-pub fn verify_c0_prepared_project(
+pub fn verify_c_prepared_project(
     project: &ClickProject,
     imports: &[PreparedCImport],
-) -> Result<Vec<VerifiedCTheorem>, ClickError> {
+) -> Result<Vec<VerifiedProgramTheorem>, ClickError> {
     instrumentation::with_default_tactic_limits(|| {
-        let sources = CSourceContext::prepared(imports).with_click_project(project);
+        let sources = ProgramSourceContext::prepared(imports).with_click_project(project);
         let file = resolve_click_project_context(project, &sources)?;
-        verify_c0_sources_with_context(
+        verify_program_with_context(
             project.entry_source().expect("resolved entry source"),
             &sources,
             None,
@@ -1257,11 +1270,11 @@ pub fn verify_c0_prepared_project(
 pub fn verify_program_prepared_project(
     project: &ClickProject,
     import: impl Into<PreparedProgram>,
-) -> Result<Vec<VerifiedCTheorem>, ClickError> {
+) -> Result<Vec<VerifiedProgramTheorem>, ClickError> {
     instrumentation::with_default_tactic_limits(|| {
-        let sources = CSourceContext::program(import)?.with_click_project(project);
+        let sources = ProgramSourceContext::program(import)?.with_click_project(project);
         let file = resolve_click_project_context(project, &sources)?;
-        verify_c0_sources_with_context(
+        verify_program_with_context(
             project.entry_source().expect("resolved entry source"),
             &sources,
             None,
@@ -1279,11 +1292,11 @@ pub fn verify_project_theorem(
     project: &ClickProject,
     inputs: &ProgramInputs<'_>,
     theorem: &str,
-) -> Result<Vec<VerifiedCTheorem>, ClickError> {
+) -> Result<Vec<VerifiedProgramTheorem>, ClickError> {
     instrumentation::with_default_tactic_limits(|| {
-        let sources = CSourceContext::of(inputs)?.with_click_project(project);
+        let sources = ProgramSourceContext::of(inputs)?.with_click_project(project);
         let file = resolve_click_project_context(project, &sources)?;
-        verify_c0_sources_with_context(
+        verify_program_with_context(
             project.entry_source().expect("resolved entry source"),
             &sources,
             Some(VerificationTarget::Theorem(theorem.to_owned())),
@@ -1297,13 +1310,13 @@ pub fn verify_project_theorem(
 
 /// Verifies compiler-prepared translation units through the same engine used
 /// by legacy source bundles.
-pub fn verify_c0_prepared_sources(
+pub fn verify_c_prepared_sources(
     click_source: &str,
     imports: &[PreparedCImport],
-) -> Result<Vec<VerifiedCTheorem>, ClickError> {
+) -> Result<Vec<VerifiedProgramTheorem>, ClickError> {
     instrumentation::with_default_tactic_limits(|| {
-        let sources = CSourceContext::prepared(imports);
-        verify_c0_sources_with_context(click_source, &sources, None, None, None, None)
+        let sources = ProgramSourceContext::prepared(imports);
+        verify_program_with_context(click_source, &sources, None, None, None, None)
             .map(|(verified, _)| verified)
     })
 }
@@ -1311,13 +1324,13 @@ pub fn verify_c0_prepared_sources(
 /// Runs one ordinary verification while filling in the given expansion
 /// capture. Verification behaves identically with or without the capture;
 /// only the capture's `result` differs.
-pub(in crate::surface) fn verify_c0_sources_with_expansion_capture(
+pub(in crate::surface) fn verify_c_sources_with_expansion_capture(
     click_source: &str,
     c_sources: &[(&str, &str)],
     expansion_capture: &mut ExpansionCapture,
-) -> Result<Vec<VerifiedCTheorem>, ClickError> {
+) -> Result<Vec<VerifiedProgramTheorem>, ClickError> {
     instrumentation::with_default_tactic_limits(|| {
-        verify_c0_sources_with_environment(
+        verify_c_sources_with_environment(
             click_source,
             c_sources,
             None,
@@ -1328,13 +1341,13 @@ pub(in crate::surface) fn verify_c0_sources_with_expansion_capture(
     })
 }
 
-pub(in crate::surface) fn verify_c0_sources_with_expansion_capture_context(
+pub(in crate::surface) fn verify_program_with_expansion_capture_context(
     click_source: &str,
-    c_sources: &CSourceContext<'_>,
+    c_sources: &ProgramSourceContext<'_>,
     expansion_capture: &mut ExpansionCapture,
-) -> Result<Vec<VerifiedCTheorem>, ClickError> {
+) -> Result<Vec<VerifiedProgramTheorem>, ClickError> {
     instrumentation::with_default_tactic_limits(|| {
-        verify_c0_sources_with_context(
+        verify_program_with_context(
             click_source,
             c_sources,
             None,
@@ -1350,11 +1363,11 @@ pub(in crate::surface) fn verify_project_with_expansion_capture(
     project: &ClickProject,
     inputs: &ProgramInputs<'_>,
     expansion_capture: &mut ExpansionCapture,
-) -> Result<Vec<VerifiedCTheorem>, ClickError> {
+) -> Result<Vec<VerifiedProgramTheorem>, ClickError> {
     instrumentation::with_default_tactic_limits(|| {
-        let sources = CSourceContext::of(inputs)?.with_click_project(project);
+        let sources = ProgramSourceContext::of(inputs)?.with_click_project(project);
         let file = resolve_click_project_context(project, &sources)?;
-        verify_c0_sources_with_context(
+        verify_program_with_context(
             project.entry_source().expect("resolved entry source"),
             &sources,
             None,
@@ -1367,29 +1380,29 @@ pub(in crate::surface) fn verify_project_with_expansion_capture(
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct C0IncrementalSelection {
+pub struct IncrementalSelection {
     pub selected_functions: Vec<String>,
     pub reused_functions: Vec<String>,
     pub reasons: Vec<String>,
     pub full_rebuild: bool,
 }
 
-pub fn c0_function_names(
+pub fn c_source_function_names(
     click_source: &str,
     c_sources: &[(&str, &str)],
 ) -> Result<Vec<String>, ClickError> {
-    Ok(parse_c0_click_file(click_source, c_sources)?
+    Ok(parse_click_file_with_c_sources(click_source, c_sources)?
         .function_blocks()
         .iter()
         .map(|function| function.signature().name().to_string())
         .collect())
 }
 
-pub fn c0_project_function_names(
+pub fn c_project_function_names(
     project: &ClickProject,
     c_sources: &[(&str, &str)],
 ) -> Result<Vec<String>, ClickError> {
-    let sources = CSourceContext::bundle(c_sources).with_click_project(project);
+    let sources = ProgramSourceContext::bundle(c_sources).with_click_project(project);
     let file = resolve_click_project_context(project, &sources)?;
     Ok(file
         .function_blocks()
@@ -1403,7 +1416,7 @@ pub fn project_selected_proof_names(
     project: &ClickProject,
     inputs: &ProgramInputs<'_>,
 ) -> Result<Vec<String>, ClickError> {
-    let sources = CSourceContext::of(inputs)?.with_click_project(project);
+    let sources = ProgramSourceContext::of(inputs)?.with_click_project(project);
     let file = resolve_click_project_context(project, &sources)?;
     Ok(selected_entry_proof_names(&file))
 }
@@ -1411,7 +1424,7 @@ pub fn project_selected_proof_names(
 fn selected_entry_proof_names(file: &ClickFile) -> Vec<String> {
     file.theorem_definitions()
         .iter()
-        .filter(|theorem| file.theorem_is_selected(theorem.name()))
+        .filter(|theorem| file.theorem_is_selected(theorem))
         .map(|theorem| format!("theorem:{}", theorem.name()))
         .chain(
             file.function_blocks()
@@ -1428,7 +1441,7 @@ fn selected_entry_proof_names(file: &ClickFile) -> Vec<String> {
         .collect()
 }
 
-fn c0_imported_headers(
+fn c_imported_headers(
     file: &ClickFile,
     c_sources: &BTreeMap<&str, &str>,
 ) -> Result<BTreeMap<String, BTreeSet<String>>, ClickError> {
@@ -1471,16 +1484,16 @@ fn c0_imported_headers(
 /// every current function. Function-local C or Click changes select that
 /// function and its transitive callers in the union of the old and new call
 /// graphs.
-pub fn c0_incremental_selection(
+pub fn c_incremental_selection(
     current_click_source: &str,
     current_c_sources: &[(&str, &str)],
     baseline_click_source: &str,
     baseline_c_sources: &[(&str, &str)],
-) -> Result<C0IncrementalSelection, ClickError> {
-    let current_file = parse_c0_click_file(current_click_source, current_c_sources)?;
-    let baseline_file = parse_c0_click_file(baseline_click_source, baseline_c_sources)?;
-    let current_source_map = CSourceContext::bundle(current_c_sources);
-    let baseline_source_map = CSourceContext::bundle(baseline_c_sources);
+) -> Result<IncrementalSelection, ClickError> {
+    let current_file = parse_click_file_with_c_sources(current_click_source, current_c_sources)?;
+    let baseline_file = parse_click_file_with_c_sources(baseline_click_source, baseline_c_sources)?;
+    let current_source_map = ProgramSourceContext::bundle(current_c_sources);
+    let baseline_source_map = ProgramSourceContext::bundle(baseline_c_sources);
     let current_parsed = parse_verified_sources_context(&current_file, &current_source_map)?;
     let baseline_parsed = parse_verified_sources_context(&baseline_file, &baseline_source_map)?;
     let current_blocks = current_file
@@ -1506,9 +1519,10 @@ pub fn c0_incremental_selection(
         || current_file.resource_definitions() != baseline_file.resource_definitions()
         || current_file.theorem_definitions() != baseline_file.theorem_definitions()
         || current_file.contract_definitions() != baseline_file.contract_definitions()
+        || current_file.override_contracts != baseline_file.override_contracts
         || current_file.algebraic_type_definitions() != baseline_file.algebraic_type_definitions();
     if shared_environment_changed {
-        return Ok(C0IncrementalSelection {
+        return Ok(IncrementalSelection {
             selected_functions: current_names.iter().cloned().collect(),
             reused_functions: Vec::new(),
             reasons: vec![
@@ -1543,9 +1557,9 @@ pub fn c0_incremental_selection(
         }
     }
 
-    let current_imports = c0_imported_headers(&current_file, current_source_map.bundle_sources()?)?;
+    let current_imports = c_imported_headers(&current_file, current_source_map.bundle_sources()?)?;
     let baseline_imports =
-        c0_imported_headers(&baseline_file, baseline_source_map.bundle_sources()?)?;
+        c_imported_headers(&baseline_file, baseline_source_map.bundle_sources()?)?;
     for source_path in &current_file.verifying_sources {
         let current_headers = current_imports.get(source_path).into_iter().flatten();
         let baseline_headers = baseline_imports.get(source_path).into_iter().flatten();
@@ -1579,7 +1593,7 @@ pub fn c0_incremental_selection(
     let mut reverse = BTreeMap::<String, BTreeSet<String>>::new();
     for parsed in [&current_parsed, &baseline_parsed] {
         for (caller, (_, function)) in parsed {
-            for dependency in c0_statement_calls(function).into_iter().flatten() {
+            for dependency in c_statement_calls(function).into_iter().flatten() {
                 reverse
                     .entry(dependency)
                     .or_default()
@@ -1602,7 +1616,7 @@ pub fn c0_incremental_selection(
         .difference(&affected)
         .cloned()
         .collect::<Vec<_>>();
-    Ok(C0IncrementalSelection {
+    Ok(IncrementalSelection {
         selected_functions: affected.into_iter().collect(),
         reused_functions: reused,
         reasons,
@@ -1613,14 +1627,14 @@ pub fn c0_incremental_selection(
 /// Verifies exactly a selected function set in one native verifier
 /// transaction. Called-function contracts are scoped assumptions; their
 /// implementation proofs are not added to the selection.
-pub fn verify_c0_sources_functions(
+pub fn verify_c_sources_functions(
     click_source: &str,
     c_sources: &[(&str, &str)],
     functions: impl IntoIterator<Item = String>,
-) -> Result<Vec<VerifiedCTheorem>, ClickError> {
+) -> Result<Vec<VerifiedProgramTheorem>, ClickError> {
     let functions = functions.into_iter().collect::<BTreeSet<_>>();
     instrumentation::with_default_tactic_limits(|| {
-        verify_c0_sources_targeted(
+        verify_c_sources_targeted(
             click_source,
             c_sources,
             Some(VerificationTarget::Functions(functions)),
@@ -1628,15 +1642,15 @@ pub fn verify_c0_sources_functions(
     })
 }
 
-pub fn verify_c0_prepared_sources_functions(
+pub fn verify_c_prepared_sources_functions(
     click_source: &str,
     imports: &[PreparedCImport],
     functions: impl IntoIterator<Item = String>,
-) -> Result<Vec<VerifiedCTheorem>, ClickError> {
+) -> Result<Vec<VerifiedProgramTheorem>, ClickError> {
     let functions = functions.into_iter().collect::<BTreeSet<_>>();
     instrumentation::with_default_tactic_limits(|| {
-        let sources = CSourceContext::prepared(imports);
-        verify_c0_sources_with_context(
+        let sources = ProgramSourceContext::prepared(imports);
+        verify_program_with_context(
             click_source,
             &sources,
             Some(VerificationTarget::Functions(functions)),
@@ -1649,8 +1663,8 @@ pub fn verify_c0_prepared_sources_functions(
 }
 
 fn ensure_environment_identity(
-    expected: &CProofArtifactIdentity,
-    sources: &CSourceContext<'_>,
+    expected: &ProofArtifactIdentity,
+    sources: &ProgramSourceContext<'_>,
     target: CTarget,
     runtime: crate::languages::c::thread_runtime::CThreadRuntime,
 ) -> Result<(), ClickError> {
@@ -1664,11 +1678,11 @@ fn ensure_environment_identity(
     )))
 }
 
-impl C0VerificationSession {
+impl ProgramVerificationSession {
     pub fn new(
         click_source: &str,
         c_sources: &[(&str, &str)],
-    ) -> Result<(Self, Vec<VerifiedCTheorem>), ClickError> {
+    ) -> Result<(Self, Vec<VerifiedProgramTheorem>), ClickError> {
         Self::start(
             None,
             click_source,
@@ -1681,14 +1695,14 @@ impl C0VerificationSession {
     pub fn new_prepared(
         click_source: &str,
         imports: &[PreparedCImport],
-    ) -> Result<(Self, Vec<VerifiedCTheorem>), ClickError> {
+    ) -> Result<(Self, Vec<VerifiedProgramTheorem>), ClickError> {
         Self::start(None, click_source, &ProgramInputs::Prepared(imports))
     }
 
     pub fn new_program_prepared(
         click_source: &str,
         import: impl Into<PreparedProgram>,
-    ) -> Result<(Self, Vec<VerifiedCTheorem>), ClickError> {
+    ) -> Result<(Self, Vec<VerifiedProgramTheorem>), ClickError> {
         Self::start(None, click_source, &ProgramInputs::program(import))
     }
 
@@ -1696,28 +1710,28 @@ impl C0VerificationSession {
     pub fn new_project(
         project: &ClickProject,
         c_sources: &[(&str, &str)],
-    ) -> Result<(Self, Vec<VerifiedCTheorem>), ClickError> {
+    ) -> Result<(Self, Vec<VerifiedProgramTheorem>), ClickError> {
         Self::start_project(project, &ProgramInputs::Bundle(c_sources.to_vec()))
     }
 
     pub fn new_prepared_project(
         project: &ClickProject,
         imports: &[PreparedCImport],
-    ) -> Result<(Self, Vec<VerifiedCTheorem>), ClickError> {
+    ) -> Result<(Self, Vec<VerifiedProgramTheorem>), ClickError> {
         Self::start_project(project, &ProgramInputs::Prepared(imports))
     }
 
     pub fn new_program_prepared_project(
         project: &ClickProject,
         import: impl Into<PreparedProgram>,
-    ) -> Result<(Self, Vec<VerifiedCTheorem>), ClickError> {
+    ) -> Result<(Self, Vec<VerifiedProgramTheorem>), ClickError> {
         Self::start_project(project, &ProgramInputs::program(import))
     }
 
     fn start_project(
         project: &ClickProject,
         inputs: &ProgramInputs<'_>,
-    ) -> Result<(Self, Vec<VerifiedCTheorem>), ClickError> {
+    ) -> Result<(Self, Vec<VerifiedProgramTheorem>), ClickError> {
         let source = project.entry_source().ok_or_else(|| {
             ClickError::new(format!("missing entry module `{}`", project.entry()))
         })?;
@@ -1730,9 +1744,9 @@ impl C0VerificationSession {
         project: Option<&ClickProject>,
         click_source: &str,
         inputs: &ProgramInputs<'_>,
-    ) -> Result<(Self, Vec<VerifiedCTheorem>), ClickError> {
+    ) -> Result<(Self, Vec<VerifiedProgramTheorem>), ClickError> {
         instrumentation::with_default_tactic_limits(|| {
-            let sources = CSourceContext::of(inputs)?;
+            let sources = ProgramSourceContext::of(inputs)?;
             // Parse the file once: verification starts from it and the
             // session keeps it as the baseline for later rewrite checks.
             let (sources, baseline_file) = match project {
@@ -1742,11 +1756,12 @@ impl C0VerificationSession {
                     (sources, baseline_file)
                 }
                 None => {
-                    let baseline_file = parse_c0_click_file_context(click_source, &sources)?;
+                    let baseline_file =
+                        parse_click_file_with_program_sources(click_source, &sources)?;
                     (sources, baseline_file)
                 }
             };
-            let (verified, verified_function_environment) = verify_c0_sources_with_context(
+            let (verified, verified_function_environment) = verify_program_with_context(
                 click_source,
                 &sources,
                 None,
@@ -1787,6 +1802,22 @@ impl C0VerificationSession {
         })
     }
 
+    /// Whether a recorded claim belongs to a standard-library theorem
+    /// certified as a dependency of this session, outside the selected source.
+    pub fn is_library_dependency_claim(&self, claim: &str) -> bool {
+        let Ok(theorems) = standard_library_theorem_definitions() else {
+            return false;
+        };
+        theorems.iter().any(|theorem| {
+            theorem.ensure_index_by_label(claim).is_some()
+                && !self
+                    .baseline_file
+                    .theorem_definitions()
+                    .iter()
+                    .any(|baseline| baseline.name() == theorem.name())
+        })
+    }
+
     /// Reports whether the kernel produced separate termination evidence for
     /// this function. Ordinary partial-contract verification does not consult
     /// this stronger result.
@@ -1795,19 +1826,13 @@ impl C0VerificationSession {
             .has_verified_function_termination(name)
     }
 
-    /// Identity of the immutable inputs and resource semantics used by this
-    /// reusable verification session.
-    pub fn environment_identity(&self) -> CProofArtifactIdentity {
-        self.environment_identity
-    }
-
     /// Refuses to reuse the retained environment once another verification
     /// on this thread has started fresh kernel tables. The environment's
-    /// snapshots name entries of the tables it was built under; against a
+    /// states name entries of the tables it was built under; against a
     /// replaced arena they would resolve to unrelated derivations, which at
     /// best makes proof work depend on whatever ran in between (a tactic
     /// exhausting its budget only in the session) and at worst lets a
-    /// snapshot inherit another verification's facts. Keep a session on a
+    /// state inherit another verification's facts. Keep a session on a
     /// thread of its own when other verification runs on the same thread.
     /// On success, the tables are first restored to the state captured when
     /// the environment was built, so a check starts from that state alone and
@@ -1833,10 +1858,16 @@ impl C0VerificationSession {
         click_source: &str,
         line: usize,
         column: usize,
-    ) -> Result<Vec<VerifiedCTheorem>, ClickError> {
+    ) -> Result<Vec<VerifiedProgramTheorem>, ClickError> {
         let _kernel_tables = self.ensure_kernel_state_retained()?;
         instrumentation::with_default_tactic_limits(|| {
-            self.verify_at_with_limits(click_source, line, column)
+            let c_sources = self
+                .c_sources
+                .iter()
+                .map(|(name, source)| (name.as_str(), source.as_str()))
+                .collect::<Vec<_>>();
+            let sources = ProgramSourceContext::bundle(&c_sources);
+            self.verify_at_with_context(click_source, &sources, line, column)
         })
     }
 
@@ -1846,7 +1877,7 @@ impl C0VerificationSession {
         click_source: &str,
         line: usize,
         column: usize,
-    ) -> Result<Vec<VerifiedCTheorem>, ClickError> {
+    ) -> Result<Vec<VerifiedProgramTheorem>, ClickError> {
         let _kernel_tables = self.ensure_kernel_state_retained()?;
         let baseline_project = self.click_project.as_ref().ok_or_else(|| {
             ClickError::new("verification session does not contain a Click module graph")
@@ -1859,61 +1890,14 @@ impl C0VerificationSession {
                 .map(|(name, source)| (name.as_str(), source.as_str()))
                 .collect::<Vec<_>>();
             let sources = if let Some(import) = self.prepared_program_import.as_ref() {
-                CSourceContext::program(import)?.with_click_project(&project)
+                ProgramSourceContext::program(import)?.with_click_project(&project)
             } else if let Some(imports) = self.prepared_imports.as_ref() {
-                CSourceContext::prepared(imports).with_click_project(&project)
+                ProgramSourceContext::prepared(imports).with_click_project(&project)
             } else {
-                CSourceContext::bundle(&c_sources).with_click_project(&project)
+                ProgramSourceContext::bundle(&c_sources).with_click_project(&project)
             };
             let rewritten_file = resolve_click_project_context(&project, &sources)?;
-            let target = expansion::verification_target_at_file(
-                click_source,
-                &rewritten_file,
-                line,
-                column,
-            )?;
-            let target_exists_in_baseline = match &target {
-                VerificationTarget::Function(name) => {
-                    self.baseline_file
-                        .function_blocks()
-                        .iter()
-                        .any(|function| function.signature().name() == name)
-                        || self
-                            .baseline_file
-                            .tactic_definitions()
-                            .iter()
-                            .any(|tactic| tactic.name() == name)
-                }
-                VerificationTarget::Theorem(name) => self.baseline_file.theorem_is_selected(name),
-                VerificationTarget::Functions(_) => false,
-            };
-            if !target_exists_in_baseline {
-                return Err(ClickError::new(
-                    "rewritten source location resolves to a proof unit absent from the baseline",
-                ));
-            }
-            if changed_outside_proof_unit(&self.baseline_file, rewritten_file.clone(), &target) {
-                return Err(ClickError::new(
-                    "rewritten sidecar changed source outside the selected proof unit",
-                ));
-            }
-            let initial_environment = match &target {
-                VerificationTarget::Function(function_name) => Some(
-                    self.verified_function_environment
-                        .clone()
-                        .without_verified_function_rule(function_name),
-                ),
-                VerificationTarget::Theorem(_) | VerificationTarget::Functions(_) => None,
-            };
-            verify_c0_sources_with_context(
-                click_source,
-                &sources,
-                Some(target),
-                initial_environment,
-                None,
-                Some(rewritten_file),
-            )
-            .map(|(verified, _)| verified)
+            self.verify_rewritten_proof(click_source, &sources, rewritten_file, line, column)
         })
     }
 
@@ -1924,94 +1908,49 @@ impl C0VerificationSession {
         click_source: &str,
         line: usize,
         column: usize,
-    ) -> Result<Vec<VerifiedCTheorem>, ClickError> {
+    ) -> Result<Vec<VerifiedProgramTheorem>, ClickError> {
         let _kernel_tables = self.ensure_kernel_state_retained()?;
         instrumentation::with_default_tactic_limits(|| {
             let sources = if let Some(import) = self.prepared_program_import.as_ref() {
-                CSourceContext::program(import)?
+                ProgramSourceContext::program(import)?
             } else if let Some(imports) = self.prepared_imports.as_ref() {
-                CSourceContext::prepared(imports)
+                ProgramSourceContext::prepared(imports)
             } else {
                 return Err(ClickError::new(
                     "verification session does not contain prepared imports",
                 ));
             };
-            ensure_environment_identity(
-                &self.environment_identity,
-                &sources,
-                super::selected_c_target(click_source)?,
-                super::selected_thread_runtime(click_source)?,
-            )?;
-            let target = verification_target_at_context(click_source, &sources, line, column)?;
-            let target_exists_in_baseline = match &target {
-                VerificationTarget::Function(name) => {
-                    self.baseline_file
-                        .function_blocks()
-                        .iter()
-                        .any(|function| function.signature().name() == name)
-                        || self
-                            .baseline_file
-                            .tactic_definitions()
-                            .iter()
-                            .any(|tactic| tactic.name() == name)
-                }
-                VerificationTarget::Theorem(name) => self
-                    .baseline_file
-                    .theorem_definitions()
-                    .iter()
-                    .any(|theorem| theorem.name() == name),
-                VerificationTarget::Functions(_) => false,
-            };
-            if !target_exists_in_baseline {
-                return Err(ClickError::new(
-                    "rewritten source location resolves to a proof unit absent from the baseline",
-                ));
-            }
-            let rewritten_file = parse_c0_click_file_context(click_source, &sources)?;
-            if changed_outside_proof_unit(&self.baseline_file, rewritten_file, &target) {
-                return Err(ClickError::new(
-                    "rewritten sidecar changed source outside the selected proof unit",
-                ));
-            }
-            let initial_environment = match &target {
-                VerificationTarget::Function(function_name) => Some(
-                    self.verified_function_environment
-                        .clone()
-                        .without_verified_function_rule(function_name),
-                ),
-                VerificationTarget::Theorem(_) | VerificationTarget::Functions(_) => None,
-            };
-            verify_c0_sources_with_context(
-                click_source,
-                &sources,
-                Some(target),
-                initial_environment,
-                None,
-                None,
-            )
-            .map(|(verified, _)| verified)
+            self.verify_at_with_context(click_source, &sources, line, column)
         })
     }
 
-    fn verify_at_with_limits(
+    fn verify_at_with_context(
         &self,
         click_source: &str,
+        sources: &ProgramSourceContext<'_>,
         line: usize,
         column: usize,
-    ) -> Result<Vec<VerifiedCTheorem>, ClickError> {
-        let c_sources = self
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
-        let sources = CSourceContext::bundle(&c_sources);
+    ) -> Result<Vec<VerifiedProgramTheorem>, ClickError> {
         ensure_environment_identity(
             &self.environment_identity,
-            &sources,
+            sources,
             super::selected_c_target(click_source)?,
             super::selected_thread_runtime(click_source)?,
         )?;
-        let target = verification_target_at_context(click_source, &sources, line, column)?;
+        let rewritten_file = parse_click_file_with_program_sources(click_source, sources)?;
+        self.verify_rewritten_proof(click_source, sources, rewritten_file, line, column)
+    }
+
+    fn verify_rewritten_proof(
+        &self,
+        click_source: &str,
+        sources: &ProgramSourceContext<'_>,
+        rewritten_file: ClickFile,
+        line: usize,
+        column: usize,
+    ) -> Result<Vec<VerifiedProgramTheorem>, ClickError> {
+        let target =
+            expansion::verification_target_at_file(click_source, &rewritten_file, line, column)?;
         let target_exists_in_baseline = match &target {
             VerificationTarget::Function(name) => {
                 self.baseline_file
@@ -2028,7 +1967,9 @@ impl C0VerificationSession {
                 .baseline_file
                 .theorem_definitions()
                 .iter()
-                .any(|theorem| theorem.name() == name),
+                .any(|theorem| {
+                    theorem.name() == name && self.baseline_file.theorem_is_selected(theorem)
+                }),
             VerificationTarget::Functions(_) => false,
         };
         if !target_exists_in_baseline {
@@ -2036,8 +1977,7 @@ impl C0VerificationSession {
                 "rewritten source location resolves to a proof unit absent from the baseline",
             ));
         }
-        let rewritten_file = parse_c0_click_file_context(click_source, &sources)?;
-        if changed_outside_proof_unit(&self.baseline_file, rewritten_file, &target) {
+        if changed_outside_proof_unit(&self.baseline_file, rewritten_file.clone(), &target) {
             return Err(ClickError::new(
                 "rewritten sidecar changed source outside the selected proof unit",
             ));
@@ -2048,16 +1988,15 @@ impl C0VerificationSession {
                     .clone()
                     .without_verified_function_rule(function_name),
             ),
-            VerificationTarget::Theorem(_) => None,
-            VerificationTarget::Functions(_) => None,
+            VerificationTarget::Theorem(_) | VerificationTarget::Functions(_) => None,
         };
-        verify_c0_sources_with_context(
+        verify_program_with_context(
             click_source,
-            &sources,
+            sources,
             Some(target),
             initial_environment,
             None,
-            None,
+            Some(rewritten_file),
         )
         .map(|(verified, _)| verified)
     }
@@ -2065,15 +2004,15 @@ impl C0VerificationSession {
 
 /// Parses and validates the complete sidecar, then verifies only the proof
 /// unit containing the one-based source location and the C functions it calls.
-pub fn verify_c0_sources_at(
+pub fn verify_c_sources_at(
     click_source: &str,
     c_sources: &[(&str, &str)],
     line: usize,
     column: usize,
-) -> Result<Vec<VerifiedCTheorem>, ClickError> {
+) -> Result<Vec<VerifiedProgramTheorem>, ClickError> {
     instrumentation::with_default_tactic_limits(|| {
         let target = verification_target_at(click_source, c_sources, line, column)?;
-        verify_c0_sources_targeted(click_source, c_sources, Some(target))
+        verify_c_sources_targeted(click_source, c_sources, Some(target))
     })
 }
 
@@ -2083,36 +2022,36 @@ pub fn verify_sources_at(
     inputs: &ProgramInputs<'_>,
     line: usize,
     column: usize,
-) -> Result<Vec<VerifiedCTheorem>, ClickError> {
+) -> Result<Vec<VerifiedProgramTheorem>, ClickError> {
     if let ProgramInputs::Bundle(c_sources) = inputs {
-        return verify_c0_sources_at(click_source, c_sources, line, column);
+        return verify_c_sources_at(click_source, c_sources, line, column);
     }
     instrumentation::with_default_tactic_limits(|| {
-        let sources = CSourceContext::of(inputs)?;
+        let sources = ProgramSourceContext::of(inputs)?;
         let target = verification_target_at_context(click_source, &sources, line, column)?;
-        verify_c0_sources_with_context(click_source, &sources, Some(target), None, None, None)
+        verify_program_with_context(click_source, &sources, Some(target), None, None, None)
             .map(|(verified, _)| verified)
     })
 }
 
-pub(in crate::surface) fn verify_c0_sources_targeted(
+pub(in crate::surface) fn verify_c_sources_targeted(
     click_source: &str,
     c_sources: &[(&str, &str)],
     verification_target: Option<VerificationTarget>,
-) -> Result<Vec<VerifiedCTheorem>, ClickError> {
-    verify_c0_sources_with_environment(click_source, c_sources, verification_target, None, None)
+) -> Result<Vec<VerifiedProgramTheorem>, ClickError> {
+    verify_c_sources_with_environment(click_source, c_sources, verification_target, None, None)
         .map(|(verified, _)| verified)
 }
 
-pub(in crate::surface) fn verify_c0_sources_with_environment(
+pub(in crate::surface) fn verify_c_sources_with_environment(
     click_source: &str,
     c_sources: &[(&str, &str)],
     verification_target: Option<VerificationTarget>,
-    initial_function_environment: Option<CExecutionEnvironment>,
+    initial_function_environment: Option<ExecutionEnvironment>,
     expansion_capture: Option<&mut ExpansionCapture>,
-) -> Result<(Vec<VerifiedCTheorem>, CExecutionEnvironment), ClickError> {
-    let sources = CSourceContext::bundle(c_sources);
-    verify_c0_sources_with_context(
+) -> Result<(Vec<VerifiedProgramTheorem>, ExecutionEnvironment), ClickError> {
+    let sources = ProgramSourceContext::bundle(c_sources);
+    verify_program_with_context(
         click_source,
         &sources,
         verification_target,
@@ -2122,18 +2061,18 @@ pub(in crate::surface) fn verify_c0_sources_with_environment(
     )
 }
 
-/// [`verify_c0_sources_in_context`], with a proof failure that names no
+/// [`verify_program_in_context`], with a proof failure that names no
 /// source located by what was being verified when it arose.
-pub(in crate::surface) fn verify_c0_sources_with_context(
+pub(in crate::surface) fn verify_program_with_context(
     click_source: &str,
-    c_sources: &CSourceContext<'_>,
+    c_sources: &ProgramSourceContext<'_>,
     verification_target: Option<VerificationTarget>,
-    initial_function_environment: Option<CExecutionEnvironment>,
+    initial_function_environment: Option<ExecutionEnvironment>,
     expansion_capture: Option<&mut ExpansionCapture>,
     resolved_file: Option<ClickFile>,
-) -> Result<(Vec<VerifiedCTheorem>, CExecutionEnvironment), ClickError> {
+) -> Result<(Vec<VerifiedProgramTheorem>, ExecutionEnvironment), ClickError> {
     crate::surface::clear_ambient_proof_source();
-    verify_c0_sources_in_context(
+    verify_program_in_context(
         click_source,
         c_sources,
         verification_target,
@@ -2141,17 +2080,20 @@ pub(in crate::surface) fn verify_c0_sources_with_context(
         expansion_capture,
         resolved_file,
     )
-    .map_err(ClickError::located_by_ambient_source)
+    // The error leaves the verification here; its report renders later,
+    // perhaps on another thread or after a reusable session's restore, so
+    // it keeps the state it reads now.
+    .map_err(|error| error.located_by_ambient_source().with_report_context())
 }
 
-fn verify_c0_sources_in_context(
+fn verify_program_in_context(
     click_source: &str,
-    c_sources: &CSourceContext<'_>,
+    c_sources: &ProgramSourceContext<'_>,
     verification_target: Option<VerificationTarget>,
-    initial_function_environment: Option<CExecutionEnvironment>,
+    initial_function_environment: Option<ExecutionEnvironment>,
     mut expansion_capture: Option<&mut ExpansionCapture>,
     resolved_file: Option<ClickFile>,
-) -> Result<(Vec<VerifiedCTheorem>, CExecutionEnvironment), ClickError> {
+) -> Result<(Vec<VerifiedProgramTheorem>, ExecutionEnvironment), ClickError> {
     check_verification_deadline()?;
     let preselected_runtime = resolved_file
         .as_ref()
@@ -2168,8 +2110,27 @@ fn verify_c0_sources_in_context(
             "modeled-pthread runtime requires mode `userspace`",
         ));
     }
+    // A source is resolved before verification enters its session, in a
+    // session of its own, as the project entry points resolve theirs:
+    // validating its definitions probes obligations, which numbers program
+    // points, and a session's numbering (and so every hash and order over
+    // its points) must depend only on what it verifies, whichever entry
+    // point reached it.
+    let resolved_file = match resolved_file {
+        None if initial_function_environment.is_none() => {
+            let _resolution = crate::kernel::VerificationSession::enter();
+            let _timing = VerificationTimingPhase::new("source resolution");
+            let layouts = parse_c_layouts_for_target(click_source, c_sources, preselected_target)?;
+            Some(parser::parse_with_interface_catalog(
+                click_source,
+                layouts,
+                c_sources.library_contracts(),
+            )?)
+        }
+        resolved_file => resolved_file,
+    };
     // A verification that continues from an earlier one's environment shares
-    // that environment's snapshots and keeps its kernel session; every other
+    // that environment's states and keeps its kernel session; every other
     // verification starts its own, so thread-local kernel state cannot carry
     // over from whatever verified before it on this thread.
     // The guard scopes the kernel's thread-local state to this verification
@@ -2191,14 +2152,21 @@ fn verify_c0_sources_in_context(
         let resource_struct_layouts = layouts.struct_layouts.clone();
         let file = match resolved_file {
             Some(file) => file,
-            None => parser::parse_with_layouts_and_aggregate_objects(
-                &c_sources.with_library_contracts(click_source),
+            None => parser::parse_with_interface_catalog(
+                click_source,
                 layouts,
+                c_sources.library_contracts(),
             )?,
         };
+        crate::surface::struct_values::enter_program_struct_values(
+            file.algebraic_type_definitions(),
+        );
         modules::reject_theorem_justification_cycles(&file)?;
         let parsed_sources = parse_verified_sources_context(&file, c_sources)?;
-        let (file, parsed_sources) = with_tactic_procedures(file, parsed_sources)?;
+        let mut file = file;
+        super::lowering::elaborate_contract_range_types(&mut file, &parsed_sources);
+        let (file, parsed_sources) =
+            with_tactic_procedures(file, parsed_sources, &resource_struct_layouts)?;
         record_never_address_taken_locals(&parsed_sources, session_is_fresh);
         if session_is_fresh {
             super::lowering::reset_input_identities();
@@ -2270,9 +2238,6 @@ fn verify_c0_sources_in_context(
     let selected_target = file.selected_c_target();
     let selected_thread_runtime = file.selected_thread_runtime();
     let external_and_user_function_blocks = combined_external_function_blocks(&file)?;
-    let function_source_registry = Arc::new(FunctionSourceRegistry::from_function_blocks(
-        &external_and_user_function_blocks,
-    )?);
     // A sidecar contract names a C function with its ordinary spelling, but a
     // header `static inline` body executes under a translation-unit-qualified
     // name, which is the name its call sites carry and the name the kernel
@@ -2280,20 +2245,61 @@ fn verify_c0_sources_in_context(
     // executing name, so a helper's own ranked loop is planned where its body
     // runs instead of under a spelling no call graph mentions.
     let termination_kernel_names = executing_function_names(&parsed_sources, &file)?;
-    let (mut termination_plans, mut requested_termination) = c_function_termination_plans(
+    let function_source_registry = Arc::new(
+        FunctionSourceRegistry::from_function_blocks(&external_and_user_function_blocks)?
+            .with_execution_names(&termination_kernel_names)
+            .with_reference_bindings(&file.binding_contracts.written),
+    );
+    let (termination_plans, requested_termination) = program_function_termination_plans(
         &file,
         selected_functions.as_ref(),
         &termination_kernel_names,
     )?;
+    let declared_diverging = external_and_user_function_blocks
+        .iter()
+        .filter(|function| function.signature().diverges())
+        .map(|function| {
+            executing_function_name(&termination_kernel_names, function.signature().name())
+        })
+        .collect::<BTreeSet<_>>();
+    let extern_names = external_and_user_function_blocks
+        .iter()
+        .filter(|function| function.is_external())
+        .map(|function| {
+            executing_function_name(&termination_kernel_names, function.signature().name())
+        })
+        .collect::<BTreeSet<_>>();
+    // A whole-contract `sorry` is an explicit dev-only assumption, like an
+    // external declaration. It contributes neither a body goal nor a checked
+    // contract; its existing admission record remains the reported result.
+    let admitted_functions = file
+        .function_blocks()
+        .iter()
+        .filter(|function| {
+            matches!(function.grouped_proof(), Some(SourceProof::Script(tactics))
+            if crate::surface::is_complete_sorry_body(tactics))
+        })
+        .map(|function| {
+            executing_function_name(&termination_kernel_names, function.signature().name())
+        })
+        .collect::<BTreeSet<_>>();
+    let bodyless_declarations = extern_names.union(&admitted_functions).cloned().collect();
+    let requested_contracts = requested_termination
+        .iter()
+        .map(|name| executing_function_name(&termination_kernel_names, name))
+        .filter(|name| !admitted_functions.contains(name))
+        .collect();
+
+    let _library_names = super::proof_diagnostics::render::CLibraryPointerNames::enter(&file);
+    let _contract_value_parameters = super::printing::ContractValueParameterScope::for_file(&file);
     let standard_library_theorems = standard_library_theorem_definitions()?;
     let (
         predicate_environment,
         click_function_environment,
         resource_environment,
         mut function_environment,
-        mut theorem_certification_facts,
-        mut theorem_certification_authorities,
         theorem_environment,
+        program_contracts,
     ) = {
         let _timing = VerificationTimingPhase::new("environment");
         let predicate_definitions = combined_predicate_definitions(&file)?;
@@ -2317,26 +2323,32 @@ fn verify_c0_sources_in_context(
             .map(clone_theorem_definition_iteratively)
             .collect::<Vec<_>>();
         let theorem_dependencies =
-            TheoremEnvironment::with_standard_library(&unselected_theorem_definitions)?;
+            TheoremEnvironment::with_standard_library(&unselected_theorem_definitions)?
+                .with_discovery_library(&file)?;
         let predicate_environment = PredicateEnvironment::new(&predicate_definitions)
-            .with_contracts(file.contract_definitions(), &file.c_function_names);
+            .with_contracts(file.contract_definitions(), &file.program_function_names);
         let click_function_environment = ClickFunctionEnvironment::with_algebraic_types(
             &click_function_definitions,
             &combined_algebraic_type_definitions(&file)?,
         );
-        let spec_definitions =
-            SpecDefinitions::new(&predicate_environment, &click_function_environment);
         let resource_environment = ResourceEnvironment::with_struct_layouts(
             &resource_definitions,
             &resource_struct_layouts,
         );
+        let spec_definitions = SpecDefinitions::of_file(
+            &predicate_environment,
+            &click_function_environment,
+            &file.struct_sizes,
+        )
+        .with_resources(&resource_environment);
+
         // Arm refutation asks what a declared predicate returns at one
         // constructor, at contract lowering, loop heads, back edges and guard
         // prefixes. None of those has a proof script to place an `unfold` in,
         // so the declared bodies are recorded once here, for this
         // verification's kernel session.
         // A pure function application is a term over its argument values and
-        // the snapshots its array-ref arguments carry, and a predicate fact a
+        // the states its array-ref arguments carry, and a predicate fact a
         // term over its arguments; neither records the ambient memory. A body
         // that read a C object by name would make one such term stand for the
         // object's value before and after a store to it, so those bodies are
@@ -2345,7 +2357,6 @@ fn verify_c0_sources_in_context(
             spec_definitions,
             &file_scope_object_names(click_source, c_sources, selected_target)?,
         )?;
-        register_kernel_fold_read_definitions(spec_definitions, &resource_struct_layouts);
         // Frame evidence may look through composite definitions to decide
         // that a call's mutable ranges or a store's written cell cannot
         // touch a loaded pointer inside a composite's footprint. Definitions
@@ -2355,7 +2366,7 @@ fn verify_c0_sources_in_context(
         let built_function_environment = build_function_environment(
             &parsed_sources,
             &external_and_user_function_blocks,
-            file.contract_definitions(),
+            &file,
             spec_definitions,
             &resource_environment,
         )?;
@@ -2403,19 +2414,45 @@ fn verify_c0_sources_in_context(
                 .is_none_or(|selected| selected.contains(function_block.signature().name()));
             if selected {
                 if let Some(hypothesis) =
-                    crate::kernel::c_recursive_function_contract_hypothesis(function)
+                    crate::kernel::program_recursive_function_contract_hypothesis(function)
                 {
                     function_environment =
                         function_environment.with_verified_function_rule(hypothesis);
                 }
             } else if let Some(assumption) =
-                crate::kernel::c_unselected_function_contract_assumption(function)
+                crate::kernel::program_unselected_function_contract_assumption(function)
             {
                 function_environment = function_environment.with_external_function_rule(assumption);
             }
         }
+        let program_contracts = crate::kernel::ProgramContractProof::open_ordinary(
+            requested_contracts,
+            declared_diverging.clone(),
+            &bodyless_declarations,
+            &function_environment.linked_functions(),
+            &termination_plans,
+            file.function_blocks()
+                .iter()
+                .filter(|function| {
+                    !function.is_external()
+                        && selected_functions
+                            .as_ref()
+                            .is_none_or(|selected| selected.contains(function.signature().name()))
+                })
+                .map(|function| {
+                    executing_function_name(&termination_kernel_names, function.signature().name())
+                })
+                .filter(|name| !admitted_functions.contains(name))
+                .collect(),
+        )
+        .map_err(|error| {
+            termination_analysis_error(
+                &error,
+                format!("could not open C recursion declarations: {error}"),
+            )
+        })?;
         drop(_timing);
-        let verified_theorems = verify_theorem_definitions(
+        verify_theorem_definitions(
             theorem_dependencies,
             &theorem_definitions,
             spec_definitions,
@@ -2428,37 +2465,25 @@ fn verify_c0_sources_in_context(
                 .map_or(error.clone(), |identity| error.with_context(identity))
         })?;
         let _timing = VerificationTimingPhase::new("environment");
-        let mut theorem_certification_facts = BTreeMap::<String, Vec<Proposition>>::new();
-        let mut theorem_certification_authorities =
-            BTreeMap::<String, Vec<CVerifiedPureTheorem>>::new();
-        record_theorem_certification_authority(
-            &verified_theorems,
-            &mut theorem_certification_facts,
-            &mut theorem_certification_authorities,
-        );
-        record_assumed_theorem_certification_authority(
-            assumed_theorem_certification_authorities(
-                &unselected_theorem_definitions,
-                spec_definitions,
-            )?,
-            &mut theorem_certification_facts,
-            &mut theorem_certification_authorities,
-        );
         let theorem_environment =
-            TheoremEnvironment::with_standard_library(file.theorem_definitions())?;
+            TheoremEnvironment::with_standard_library(file.theorem_definitions())?
+                .with_discovery_library(&file)?;
         check_verification_deadline()?;
         (
             predicate_environment,
             click_function_environment,
             resource_environment,
             function_environment,
-            theorem_certification_facts,
-            theorem_certification_authorities,
             theorem_environment,
+            program_contracts,
         )
     };
-    let spec_definitions =
-        SpecDefinitions::new(&predicate_environment, &click_function_environment);
+    let spec_definitions = SpecDefinitions::of_file(
+        &predicate_environment,
+        &click_function_environment,
+        &file.struct_sizes,
+    )
+    .with_resources(&resource_environment);
 
     // Frame evidence may look through composite definitions to decide that a
     // call's mutable ranges or a store's written cell cannot touch a loaded
@@ -2471,9 +2496,9 @@ fn verify_c0_sources_in_context(
     );
     check_verification_deadline()?;
     let mut verified = Vec::new();
-    let mut termination_loop_rules = BTreeMap::<String, Vec<CVerifiedLoopRule>>::new();
-    // Standard-library theorems already checked for their certification
-    // authority during this verification; see the certification loop below.
+    let mut termination_loop_rules = BTreeMap::<String, Vec<VerifiedLoopRule>>::new();
+    // Imported library proof dependencies are resolved before the contract
+    // root completes, once per theorem in this verification.
     let mut checked_standard_library_theorems = BTreeSet::<String>::new();
     let unselected_function_names = selected_functions.as_ref().map(|selected| {
         file.function_blocks()
@@ -2482,11 +2507,24 @@ fn verify_c0_sources_in_context(
             .map(|function| function.signature().name().to_string())
             .collect::<Vec<_>>()
     });
+    // The written program proof addresses the sidecar's full set of bodies.
+    // For a subset, the checker uses generated obligations and assumptions
+    // about unselected callees.
+    let termination_proof = file.termination_proof.as_deref().filter(|_| {
+        selected_functions.as_ref().is_none_or(|selected| {
+            !file.function_blocks().iter().any(|function| {
+                let name = function.signature().name();
+                !function.is_external()
+                    && !selected.contains(name)
+                    && file.function_is_selected(name)
+            })
+        })
+    });
     let entry_module = file.entry_module().map(str::to_string);
     let entry_theorem_names = file
         .theorem_definitions()
         .iter()
-        .filter(|theorem| file.theorem_is_selected(theorem.name()))
+        .filter(|theorem| file.theorem_is_selected(theorem))
         .map(|theorem| theorem.name().to_string())
         .collect::<Vec<_>>();
     let all_theorem_names = file
@@ -2528,9 +2566,9 @@ fn verify_c0_sources_in_context(
                 &parsed_sources,
                 function_block.signature().name(),
                 Some(function_block.signature()),
-            )? && c0_statement_calls(parsed)
+            )? && c_statement_calls(parsed)
                 .iter()
-                .any(|calls| calls.contains("pthread_create"))
+                .any(|calls| calls.contains(PthreadOperation::Create.name()))
             {
                 create_callers.insert(function_block.signature().name().to_string());
             }
@@ -2565,7 +2603,7 @@ fn verify_c0_sources_in_context(
         check_verification_deadline()?;
         // Load-variable origins are first-seen per verified function: an
         // origin minted while verifying an earlier function belongs to a
-        // memory DAG this function's effect snapshots never connect to.
+        // memory DAG this function's effect states never connect to.
         crate::kernel::begin_load_origin_epoch();
         if function_block.is_external() {
             continue;
@@ -2586,13 +2624,12 @@ fn verify_c0_sources_in_context(
                 Some(function_block.signature()),
             )?
             .ok_or_else(|| ClickError::new("modeled pthread caller has no C definition"))?;
-            if c0_statement_calls(parsed)
+            if c_statement_calls(parsed)
                 .iter()
-                .any(|calls| calls.contains("pthread_create"))
+                .any(|calls| calls.contains(PthreadOperation::Create.name()))
             {
                 let partial_rules = function_environment.verified_function_rules();
                 let inline_bodies = function_environment.linked_functions();
-                let heights = c_termination_height_plan(&partial_rules, &inline_bodies);
                 let declared_diverging = external_and_user_function_blocks
                     .iter()
                     .filter(|function| function.signature().diverges())
@@ -2616,24 +2653,26 @@ fn verify_c0_sources_in_context(
                     .map(|name| executing_function_name(&termination_kernel_names, name))
                     .filter(|name| !declared_diverging.contains(name))
                     .collect::<BTreeSet<_>>();
-                assumed_terminating.extend(closure_instance_names(&parsed_sources));
-                assumed_terminating.extend(object_coercion_names(&parsed_sources));
+                assumed_terminating
+                    .extend(admitted_functions.difference(&declared_diverging).cloned());
                 assumed_terminating.extend(modeled_thread_runtime_names());
-                let preliminary = c_verified_function_termination_rules(
-                    &partial_rules,
-                    &termination_plans,
-                    &termination_loop_rules,
-                    &inline_bodies,
-                    &heights,
-                    &assumed_terminating,
-                    &declared_diverging,
-                    &diverging_contracts,
-                )
-                .map_err(|error| {
-                    ClickError::new(format!(
-                        "could not certify C termination before pthread create: {error}"
-                    ))
-                })?;
+                let preliminary = program_contracts
+                    .bootstrap_termination_rules(crate::kernel::ProgramTerminationInputs {
+                        independent: crate::kernel::IndependentTerminationInputs {
+                            rules: &partial_rules,
+                            bodies: &inline_bodies,
+                        },
+                        plans: &termination_plans,
+                        assumed_terminating: &assumed_terminating,
+                        cpp_virtual_terminating: &BTreeSet::new(),
+                        diverging_contracts: &diverging_contracts,
+                        has_unselected_functions: false,
+                    })
+                    .map_err(|error| {
+                        ClickError::new(format!(
+                            "could not certify C termination before pthread create: {error}"
+                        ))
+                    })?;
                 function_environment = function_environment
                     .with_verified_function_termination_rules(preliminary.rules);
                 early_thread_termination_published = true;
@@ -2641,7 +2680,7 @@ fn verify_c0_sources_in_context(
         }
         // This outer span makes otherwise-unclassified proof orchestration
         // visible at an interrupted project deadline. Nested tactic and
-        // certification spans take precedence in the active-work snapshot.
+        // certification spans take precedence in the active-work state.
         let _verifier_core_timing = VerificationTimingPhase::new("verifier-core");
         // The entry model of each declared binder is what `old(c.rank)` names,
         // and the registry that lets a refusal spell it that way is per
@@ -2654,12 +2693,7 @@ fn verify_c0_sources_in_context(
             function_block.signature.name(),
             Some(function_block.signature()),
         )?
-        .ok_or_else(|| {
-            ClickError::new(format!(
-                "`{}` is not defined by any `verifying` source",
-                function_block.signature.name()
-            ))
-        })?;
+        .ok_or_else(|| undefined_contract_function(function_block.signature.name()))?;
         check_signature(
             &function_block.signature,
             function_block.witness_count(),
@@ -2685,7 +2719,7 @@ fn verify_c0_sources_in_context(
                     )));
                 }
                 record_sorry_admission(
-                    function_block.contract_claim_label(),
+                    function_block.contract_claim_label().to_string(),
                     source_path.to_string(),
                 );
                 continue;
@@ -2697,21 +2731,29 @@ fn verify_c0_sources_in_context(
                 )));
             }
         }
+        let function_source_registry = Arc::new(
+            function_source_registry
+                .for_contract_proof()
+                .with_program(program_contracts.bodies()),
+        );
         let mut verification_function_environment = function_environment.clone();
         if function_environment.has_conditional_resource_effects() {
             verification_function_environment =
                 verification_function_environment.with_conditional_resource_cases();
         }
         let implicit_safety_clause = EnsureClause {
+            refinement: None,
             proof_bindings: Vec::new(),
+            proof_goal: None,
             name: None,
-            ensure: Ensure::Proposition(ClickProposition::Comparison {
-                left: ContractExpression::CFragment(CExpression::Value(int32(0))),
+            ensure: Ensure::Proposition(SyntaxProposition::Comparison {
+                left: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
                 operator: ComparisonOperator::Equal,
-                right: ContractExpression::CFragment(CExpression::Value(int32(0))),
+                right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
             }),
-            proof: SourceProof::Tactic(SmartTactic::Auto),
+            proof: SourceProof::Tactic(SmartTactic::ImplicitTail),
             borrowed: false,
+            view_source: None,
             condition: None,
         };
         let mut claims = function_claims(&function_block);
@@ -2733,7 +2775,7 @@ fn verify_c0_sources_in_context(
             };
         if let Some(grouped_proof) = function_block.covering_proof() {
             let theorems = match grouped_proof {
-                SourceProof::Tactic(SmartTactic::Auto) => prove_claims_by_grouped_auto(
+                SourceProof::Tactic(SmartTactic::ImplicitTail) => prove_claims_by_implicit_tail(
                     expansion_capture.as_deref_mut(),
                     source_path,
                     &function_block,
@@ -2769,9 +2811,9 @@ fn verify_c0_sources_in_context(
                         error
                     }
                 })?,
-                SourceProof::Default | SourceProof::Tactic(SmartTactic::Simp) => {
+                SourceProof::Default | SourceProof::Tactic(SmartTactic::Solve) => {
                     return Err(ClickError::new(format!(
-                        "grouped proof for `{}` must use `by auto();` or an explicit `by {{ ... }}` proof script",
+                        "grouped proof for `{}` must be an explicit `by {{ ... }}` proof script; omit it to prove the claims with the implicit tail",
                         function_block.signature().name()
                     )));
                 }
@@ -2784,11 +2826,11 @@ fn verify_c0_sources_in_context(
                 let claim_label = if has_explicit_claims {
                     function_claim_label(&function_block, &claim)
                 } else {
-                    claim_labels::body_safety_label(function_block.signature.name())
+                    function_block.body_safety_claim_label()
                 };
                 let theorems = match claim.proof() {
-                    SourceProof::Default | SourceProof::Tactic(SmartTactic::Auto) => {
-                        prove_claim_by_auto(
+                    SourceProof::Default | SourceProof::Tactic(SmartTactic::ImplicitTail) => {
+                        prove_claim_by_implicit_tail(
                             expansion_capture.as_deref_mut(),
                             source_path,
                             &function_block,
@@ -2796,16 +2838,13 @@ fn verify_c0_sources_in_context(
                             &claim,
                             &claim_label,
                             &verification_function_environment,
-                            SpecDefinitions::new(
-                                &predicate_environment,
-                                &click_function_environment,
-                            ),
+                            spec_definitions,
                             &resource_environment,
                             &theorem_environment,
                             function_source_registry.clone(),
                         )?
                     }
-                    SourceProof::Tactic(SmartTactic::Simp) => prove_claim_by_simp(
+                    SourceProof::Tactic(SmartTactic::Solve) => prove_claim_by_solve(
                         expansion_capture.as_deref_mut(),
                         source_path,
                         &function_block,
@@ -2834,143 +2873,31 @@ fn verify_c0_sources_in_context(
                     )?,
                 };
                 function_verified.extend(theorems.iter().cloned());
-                if has_explicit_claims {
+                // A targeted body-safety proof must remain available to source
+                // expansion even though it has no written postcondition.
+                if has_explicit_claims || verification_target.is_some() {
                     verified.extend(theorems);
                 }
             }
         }
-        let function_termination_loop_rules = termination_loop_rules
-            .entry(executing_function_name(
-                &termination_kernel_names,
-                function_block.signature().name(),
-            ))
-            .or_default();
-        let checked_executions = distinct_checked_executions(&function_verified);
-        // Rules for different loops are never equal, so each rule is
-        // compared only with the kept rules for its own loop.
-        let mut kept_by_loop = BTreeMap::<Option<usize>, Vec<usize>>::new();
-        for (position, rule) in function_termination_loop_rules.iter().enumerate() {
-            kept_by_loop
-                .entry(rule.loop_index())
-                .or_default()
-                .push(position);
-        }
-        for rule in function_verified
-            .iter()
-            .flat_map(|theorem| theorem.frontier_loop_rules.iter())
-        {
-            let kept = kept_by_loop.entry(rule.loop_index()).or_default();
-            if !kept
-                .iter()
-                .any(|position| function_termination_loop_rules[*position] == *rule)
-            {
-                kept.push(function_termination_loop_rules.len());
-                function_termination_loop_rules.push(rule.clone());
-            }
-        }
-        // A frontier-local proof constructs loop annotations and checked
-        // rules while checking the actual execution path. Final whole-contract
-        // certification must use one coherent proof's artifacts; otherwise it
-        // forgets the rule and starts concretely unrolling a symbolic loop.
-        // Per-claim proofs may legitimately choose different invariants, so do
-        // not merge their loop sets. Select that bound block before building
-        // the entry context so predicate unfolds in its loop phases are
-        // reflected in the exact certification facts as well.
-        let frontier_loop_artifacts = function_verified
-            .iter()
-            .find(|verified| !verified.frontier_loop_rules.is_empty());
-        let certification_function_block = frontier_loop_artifacts.map_or_else(
-            || function_block.clone(),
-            |verified| {
-                function_block.with_bound_frontier_loop_clauses(&verified.frontier_loop_clauses)
-            },
-        );
-        // Certification starts from the entry the proof was built from. A
-        // proof that bound frontier loop clauses is certified over the block
-        // carrying them, whose entry unfolds what those clauses name, so only
-        // that case builds an entry here.
-        let proof_entry = frontier_loop_artifacts
-            .is_none()
-            .then(|| {
-                function_verified
-                    .iter()
-                    .find_map(|verified| verified.entry_context.clone())
-            })
-            .flatten();
-        let (mut certification_state, certification_arguments, mut certification_facts) =
-            match proof_entry {
-                Some(entry) => (
-                    entry.state.clone(),
-                    entry.arguments.clone(),
-                    entry.pure_facts.clone(),
-                ),
-                None => {
-                    let InitialClaimContext {
-                        state,
-                        arguments,
-                        pure_facts,
-                        ..
-                    } = initial_claim_context_with_caller_owner(
-                        &certification_function_block,
-                        parsed_function,
-                        &resource_environment,
-                        spec_definitions,
-                        &format!("{} certification", function_block.contract_claim_label()),
-                        None,
-                    )
-                    .map_err(|error| error.at_declaration(function_block.signature.name()))?;
-                    (state, arguments, pure_facts)
-                }
-            };
-        // Stable-view proof artifacts carry the exact caller state that the
-        // checked function-entry boundary accepted. Reuse that state for
-        // certification so resource occurrence IDs and loan ledger roots are
-        // shared by proof and certification; rebuilding it independently
-        // would create an equivalent-looking but unauthorized authority.
-        // A proof with a jointly checked return exchange supplies one coherent
-        // entry/exit pair. Prefer its caller over a separate clause proof's
-        // entry, whose borrowed-memory representation may differ and prevent
-        // reuse of the checked post-return exchange.
-        if let Some(entry) = checked_executions
-            .iter()
-            .filter(|execution| execution.has_checked_resource_transitions())
-            .find_map(|execution| execution.caller_state())
-            .or_else(|| {
-                checked_executions
-                    .iter()
-                    .find_map(|execution| execution.caller_state())
-            })
-        {
-            certification_state = entry.clone();
-        }
-        let mut certification_theorems = BTreeSet::new();
-        // The checked C transition certificate does not retain pure
-        // theorem-application bookkeeping. Select those authorities from the
-        // exact source proofs as well as any retained checked tactics.
-        collect_function_theorem_dependencies(&function_block, &mut certification_theorems);
-        // The theorems of one proof share its proof text; read each distinct
-        // text once rather than once per theorem.
+        // Discharge the proof's imported theorem dependencies before closing
+        // its parent root. Registration receives no pending dependency checks.
+        let mut dependencies = BTreeSet::new();
+        collect_function_theorem_dependencies(&function_block, &mut dependencies);
         let mut read_proof_texts = BTreeSet::new();
-        for verified in &function_verified {
-            if let Some(tactics) = &verified.proof_tactics
+        for theorem in &function_verified {
+            if let Some(tactics) = &theorem.proof_tactics
                 && read_proof_texts.insert(Arc::as_ptr(tactics) as *const ProofTactic)
             {
-                collect_applied_theorems(tactics, &mut certification_theorems);
+                collect_applied_theorems(tactics, &mut dependencies);
             }
         }
-        let mut certification_pure_theorems = Vec::new();
-        for theorem_name in certification_theorems {
-            // A cited standard-library theorem is a dependency: the proof
-            // used its declaration without re-proving it. The kernel accepts
-            // a pure theorem into certification only with authority from a
-            // checked proof, so check just this cited theorem, once, against
-            // the library declarations before it.
-            if !theorem_certification_facts.contains_key(&theorem_name)
-                && checked_standard_library_theorems.insert(theorem_name.clone())
-                && let Some(index) = standard_library_theorem_index(&theorem_name)
+        for name in dependencies {
+            if checked_standard_library_theorems.insert(name.clone())
+                && let Some(index) = standard_library_theorem_index(&name)
                 && theorem_has_certification_binders(&standard_library_theorems[index])
             {
-                let verified_dependency = verify_theorem_definitions(
+                verify_theorem_definitions(
                     TheoremEnvironment::with_full_library_prefix(index, &[])?,
                     &standard_library_theorems[index..=index],
                     spec_definitions,
@@ -2978,553 +2905,20 @@ fn verify_c0_sources_in_context(
                     &resource_environment,
                     function_source_registry.clone(),
                 )?;
-                record_theorem_certification_authority(
-                    &verified_dependency,
-                    &mut theorem_certification_facts,
-                    &mut theorem_certification_authorities,
-                );
-            }
-            if let Some(facts) = theorem_certification_facts.get(&theorem_name) {
-                certification_facts.extend(facts.iter().cloned());
-            }
-            if let Some(authorities) = theorem_certification_authorities.get(&theorem_name) {
-                certification_pure_theorems.extend(authorities.iter().cloned());
             }
         }
-        // A sized array parameter form (`int32 p[2]`) declares its span
-        // loadable as part of the calling convention; certification may rely
-        // on it to discharge requirement side-obligations.
-        for (name, bytes) in function_block.signature.declared_loadable_bytes() {
-            let position = parsed_function
-                .parameters()
-                .iter()
-                .position(|parameter| parameter.name() == name);
-            let Some(CExpression::Value(CValue::Pointer(base))) =
-                position.and_then(|index| certification_arguments.get(index))
-            else {
-                continue;
-            };
-            certification_facts.push(Proposition::CMemoryLoadable {
-                memory: certification_state.memory().clone(),
-                base: base.pointer().clone(),
-                bytes: Bitvector32Term::Constant(*bytes),
-                wide: false,
-            });
-        }
-        // Certification reuses the checked caller's authority identities,
-        // while its selected premises form a fresh proof context. Pair that
-        // explicit input once here, before annotations or contract checking.
-        certification_state
-            .resources()
-            .synchronize_memory_equalities(&assumptions_from_propositions(&certification_facts));
-        let contract_function = annotated_function_with_assumptions(
-            &certification_function_block,
-            parsed_function,
-            &certification_state,
-            &certification_arguments,
-            spec_definitions,
-            &resource_environment,
-            Some(ResourceFrameEntry {
-                assumptions: &assumptions_from_propositions(&certification_facts),
-                checked_entry_state: None,
-            }),
-            None,
-        )?;
-        if contract_function.resource_derived_mutable_frame() {
-            let loop_assumptions = assumptions_from_propositions(&certification_facts);
-            let mut loop_budget = crate::kernel::ExecutionBudget::beside_live_state();
-            let Some(loop_entry_state) = crate::kernel::c_function_entry_state(
-                &certification_state,
-                &contract_function,
-                &certification_arguments,
-            ) else {
-                return Err(ClickError::new(format!(
-                    "could not construct the resource-derived loop entry for `{}`",
-                    function_block.signature.name()
-                )));
-            };
-            match crate::kernel::validate_resource_derived_loop_frames(
-                &contract_function,
-                &loop_entry_state,
-                &loop_assumptions,
-                &mut loop_budget,
-            ) {
-                Ok(Ok(())) => {}
-                Ok(Err(message)) => {
-                    return Err(ClickError::new(format!(
-                        "could not validate resource-derived loop frames for `{}`: {message}",
-                        function_block.signature.name()
-                    )));
-                }
-                Err(limit) => {
-                    return Err(ClickError::new(format!(
-                        "resource-derived loop-frame validation for `{}` stopped at {}",
-                        function_block.signature.name(),
-                        limit.describe()
-                    )));
-                }
-            }
-        }
-        // A resource-bearing contract without an effect clause frames caller
-        // memory through the resource transition at each store, but file-scope
-        // and static storage is not external memory: its writes must lie inside
-        // the owned footprint (startup resources, owned ranges, and composite
-        // bodies). Otherwise a view, or ownership of a neighboring cell, would
-        // authorize a store into storage the contract does not own.
-        if !contract_function.contract_mutable().is_empty()
-            || !contract_function.resource_requires().is_empty()
-            || contract_function.resource_derived_mutable_frame()
-        {
-            let Some(storage_entry_state) = crate::kernel::c_function_entry_state(
-                &certification_state,
-                &contract_function,
-                &certification_arguments,
-            ) else {
-                return Err(ClickError::new(format!(
-                    "could not construct the storage-check entry for `{}`",
-                    function_block.signature.name()
-                )));
-            };
-            // Resource clauses are an entry transition.  Prepare this once
-            // from certification facts before visiting any checked path;
-            // path facts describe body/post states and must not bootstrap an
-            // entry-dependent pointer or range.
-            let entry_assumptions = assumptions_from_propositions(&certification_facts);
-            let has_any_storage_effect = checked_executions.iter().any(|execution| {
-                execution.paths().iter().any(|path| {
-                    crate::kernel::memory_effect_write_pointers(path.effect_facts())
-                        .iter()
-                        .any(|pointer| pointer.block.is_static_storage_block())
-                        || path.effect_facts().iter().any(|fact| {
-                            matches!(
-                                fact.proposition(),
-                                Proposition::CMemoryEffectSummary { mutable_ranges, .. }
-                                    if mutable_ranges.iter().any(|range| {
-                                        range.base().block.is_static_storage_block()
-                                    })
-                            )
-                        })
-                })
-            });
-            let checked_transition = if has_any_storage_effect
-                && contract_function.resource_derived_mutable_frame()
-            {
-                let mut transition_budget = crate::kernel::ExecutionBudget::beside_live_state();
-                match crate::kernel::evaluate_function_resource_context_with_metadata(
-                    &storage_entry_state,
-                    contract_function.resource_requires(),
-                    contract_function.composite_resource_definitions(),
-                    &entry_assumptions.clone().assume_entry_clause_extents(),
-                    &mut transition_budget,
-                ) {
-                    Ok(Ok((_, checked))) => Some(checked),
-                    Ok(Err(error)) => {
-                        return Err(ClickError::new(format!(
-                            "`{}`: could not evaluate the checked storage resource transition: {}",
-                            function_block.signature.name(),
-                            crate::surface::diagnostics::describe_runtime_error(
-                                &error,
-                                ParameterBinding::new(
-                                    parsed_function.parameters(),
-                                    &certification_arguments
-                                )
-                            )
-                        )));
-                    }
-                    Err(limit) => {
-                        return Err(ClickError::new(format!(
-                            "`{}`: checked storage resource transition stopped at {}",
-                            function_block.signature.name(),
-                            limit.describe()
-                        )));
-                    }
-                }
-            } else {
-                None
-            };
-            let checked_projection = if let Some(checked) = checked_transition.as_deref() {
-                let mut projection_budget = crate::kernel::ExecutionBudget::beside_live_state();
-                match crate::kernel::project_contract_memory_effects(
-                    &storage_entry_state,
-                    contract_function.contract_interface(),
-                    Some(checked),
-                    &entry_assumptions,
-                    &mut projection_budget,
-                ) {
-                    Ok(Ok(projection)) => Some(projection),
-                    Ok(Err(error)) => {
-                        return Err(ClickError::new(format!(
-                            "`{}`: could not project the checked storage resource transition: {error}",
-                            function_block.signature.name()
-                        )));
-                    }
-                    Err(limit) => {
-                        return Err(ClickError::new(format!(
-                            "`{}`: checked storage resource effect projection stopped at {}",
-                            function_block.signature.name(),
-                            limit.describe()
-                        )));
-                    }
-                }
-            } else {
-                None
-            };
-            let _check_timing = instrumentation::OperationTiming::new(
-                function_block.signature.name(),
-                "finalization",
-                "storage write footprint check",
-            );
-            for execution in &checked_executions {
-                for (path_index, path) in execution.paths().iter().enumerate() {
-                    let Proposition::CFunctionVerifies { outcome, .. } =
-                        implication_body(path.theorem().proposition())
-                    else {
-                        return Err(ClickError::new(format!(
-                            "could not check storage writes for `{}`: checked path has no function outcome",
-                            function_block.signature.name()
-                        )));
-                    };
-                    // Without a storage write or summary on any path, each
-                    // check below would find nothing to place. Building its
-                    // path context would still cost every path its whole
-                    // fact history.
-                    if !matches!(outcome, CFunctionOutcome::Return { .. })
-                        || !has_any_storage_effect
-                    {
-                        continue;
-                    }
-                    let mut available_pure_facts = certification_facts.clone();
-                    available_pure_facts
-                        .extend(path.facts().iter().map(|fact| fact.proposition().clone()));
-                    let assumptions = assumptions_from_propositions(&available_pure_facts);
-                    match crate::kernel::storage_writes_outside_owned_footprint(
-                        &contract_function,
-                        &storage_entry_state,
-                        path.effect_facts(),
-                        &assumptions,
-                        checked_transition.as_deref(),
-                        checked_projection.as_ref(),
-                    ) {
-                        Ok(Some(outside)) if outside.is_empty() => {}
-                        Ok(Some(outside)) => {
-                            return Err(ClickError::new(format!(
-                                "`{}` path {path_index}: write to storage outside the owned footprint: {}; own the written cells or declare them in a `mutable` clause",
-                                function_block.signature.name(),
-                                crate::surface::diagnostics::describe_storage_writes_outside_footprint(
-                                    &outside,
-                                    ParameterBinding::new(parsed_function.parameters(), &certification_arguments),
-                                )
-                            )));
-                        }
-                        Ok(None) => {
-                            return Err(ClickError::new(format!(
-                                "`{}` path {path_index}: could not evaluate the owned footprint to check its storage writes",
-                                function_block.signature.name()
-                            )));
-                        }
-                        Err(limit) => {
-                            return Err(ClickError::new(format!(
-                                "`{}` path {path_index}: storage write check stopped at {}",
-                                function_block.signature.name(),
-                                limit.describe()
-                            )));
-                        }
-                    }
-                }
-            }
-        }
-        // An omitted function-level effect clause is an empty footprint. The
-        // Check the same write-footprint obligation here so a violation is
-        // reported at the write that crossed the boundary, like an explicit
-        // `immutable` clause. Resource-derived frames are checked by their
-        // resource transition and, for storage, by the owned-footprint check
-        // above; they intentionally do not enter this path.
-        if contract_function.contract_mutable().is_empty()
-            && !contract_function.resource_derived_mutable_frame()
-        {
-            if function_verified.is_empty() {
-                return Err(ClickError::new(format!(
-                    "could not check implicit empty effect for `{}`: no checked execution",
-                    function_block.signature.name()
-                )));
-            }
-            let _check_timing = instrumentation::OperationTiming::new(
-                function_block.signature.name(),
-                "finalization",
-                "implicit empty effect check",
-            );
-            for execution in &checked_executions {
-                for (path_index, path) in execution.paths().iter().enumerate() {
-                    let Proposition::CFunctionVerifies { outcome, .. } =
-                        implication_body(path.theorem().proposition())
-                    else {
-                        return Err(ClickError::new(format!(
-                            "could not check implicit empty effect for `{}`: checked path has no function outcome",
-                            function_block.signature.name()
-                        )));
-                    };
-                    // A path that does not return has no caller-visible
-                    // post-state to frame. Preserve the existing
-                    // partial-correctness treatment for divergent paths;
-                    // returning paths still have to prove the omitted
-                    // footprint is empty.
-                    if !matches!(outcome, CFunctionOutcome::Return { .. }) {
-                        continue;
-                    }
-                    // One unit per path read: the check builds the path's fact
-                    // context only when a write could reach preexisting
-                    // storage, and a path read once per theorem instead of
-                    // once must still show.
-                    crate::instrumentation::record_deterministic_work(1);
-                    let mut available_pure_facts = certification_facts.clone();
-                    available_pure_facts
-                        .extend(path.facts().iter().map(|fact| fact.proposition().clone()));
-                    prove_empty_write_footprint(
-                        &format!("{}.implicit_effect", function_block.signature.name()),
-                        path_index,
-                        path.effect_facts(),
-                        &available_pure_facts,
-                        ParameterBinding::new(
-                            parsed_function.parameters(),
-                            &certification_arguments,
-                        ),
-                        &certification_state,
-                        outcome,
-                    )?;
-                }
-            }
-        }
-        if contract_function.opaque_contract_supported() {
-            let contract_execution_mode = if function_verified
-                .iter()
-                .any(|verified| verified.concrete_loop_execution)
-            {
-                CFunctionContractExecutionMode::ExecuteLoops
-            } else {
-                CFunctionContractExecutionMode::VerifyLoops
-            };
-            let certification_started = std::time::Instant::now();
-            let contract_execution = {
-                let _certification_timing = VerificationTimingPhase::new("certification");
-                let certification_function_environment = frontier_loop_artifacts.map_or_else(
-                    || verification_function_environment.clone(),
-                    |verified| {
-                        verification_function_environment
-                            .clone()
-                            .with_verified_loop_rules(verified.frontier_loop_rules.iter().cloned())
-                    },
-                );
-                instrumentation::measure_operation(
-                    function_block.signature.name(),
-                    "contract certification",
-                    "contract symbolic execution",
-                    || {
-                        let checked_artifacts = checked_executions
-                            .iter()
-                            .map(|execution| CCheckedFunctionExecution::clone(execution))
-                            .collect::<Vec<_>>();
-                        // The entry state and arguments outlive the call: a
-                        // refusal below names the unauthorized entry premise
-                        // through them, in the names the user wrote.
-                        prove_c_function_contract_execution_paths_with_checked_artifacts_and_pure_theorems(
-                            certification_state.clone(),
-                            contract_function.clone(),
-                            certification_arguments.clone(),
-                            certification_function_environment,
-                            CExecutionSemantics::APPLY_VERIFIED_RULES,
-                            contract_execution_mode,
-                            &checked_artifacts,
-                            &certification_pure_theorems,
-                        )
-                    },
-                )
-            };
-            if instrumentation::enabled() {
-                instrumentation::emit(VerificationEvent::ContractExecutionFinished {
-                    function: function_block.signature.name().to_string(),
-                    elapsed: certification_started.elapsed(),
-                });
-            }
-            let claims_started = std::time::Instant::now();
-            if contract_execution.path_count() == 0 {
-                let unauthorized_premise = describe_unauthorized_entry_premise(
-                    contract_execution.reuse_unauthorized_premise(),
-                    contract_execution.reuse_entry_resources(),
-                    contract_execution.reuse_context_facts(),
-                    ParameterBinding::new(parsed_function.parameters(), &certification_arguments),
-                    &certification_state,
-                );
-                return Err(ClickError::new(
-                    match contract_execution.reuse_diagnostic() {
-                        Some(detail) => format!(
-                            "could not certify contract for `{}`: {detail}{unauthorized_premise}",
-                            function_block.signature.name(),
-                        ),
-                        None => format!(
-                            "could not certify contract for `{}`: certification produced no paths",
-                            function_block.signature.name(),
-                        ),
-                    },
-                ));
-            }
-            if let Some(verified) = frontier_loop_artifacts {
-                let mut loop_measures = BTreeMap::new();
-                for clause in verified.frontier_loop_clauses.iter() {
-                    let CodeRegion::Loop(loop_index) = clause.region() else {
-                        continue;
-                    };
-                    let Some(expressions) = loop_termination_measure(
-                        clause,
-                        &format!(
-                            "frontier-local loop {loop_index} `decreases` in `{}`",
-                            function_block.signature.name()
-                        ),
-                    )?
-                    else {
-                        continue;
-                    };
-                    if let Some(previous) = loop_measures.insert(*loop_index, expressions.clone())
-                        && previous != expressions
-                    {
-                        return Err(ClickError::new(format!(
-                            "frontier-local proofs for `{}` disagree on loop {loop_index} `decreases`",
-                            function_block.signature.name()
-                        )));
-                    }
-                }
-                // As in `c_function_termination_plans`, a `diverges` function
-                // plans its ranked loops, so the check can tell whether the
-                // marker was needed, but never requests whole-function
-                // termination evidence.
-                if !loop_measures.is_empty() {
-                    let executing_name = executing_function_name(
-                        &termination_kernel_names,
-                        function_block.signature.name(),
-                    );
-                    if let Some(plan) = termination_plans
-                        .iter_mut()
-                        .find(|plan| plan.function_name() == executing_name)
-                    {
-                        plan.extend_loop_measures(loop_measures);
-                    } else {
-                        termination_plans.push(c_function_termination_plan(
-                            &executing_name,
-                            None,
-                            loop_measures,
-                        ));
-                    }
-                    if !function_block.signature.diverges() {
-                        requested_termination.insert(function_block.signature.name().to_string());
-                    }
-                }
-            }
-            let checked_propositions = function_verified
-                .iter()
-                .filter_map(|verified| verified.checked_proposition.clone())
-                .collect::<Vec<_>>();
-            let certified_claims = {
-                let _certification_timing = VerificationTimingPhase::new("certification");
-                c_verified_function_contract_claims_with_checked_propositions(
-                    &contract_function,
-                    &contract_execution,
-                    &checked_propositions,
-                )
-            };
-            if instrumentation::enabled() {
-                instrumentation::emit(VerificationEvent::ContractClaimsFinished {
-                    function: function_block.signature.name().to_string(),
-                    elapsed: claims_started.elapsed(),
-                });
-            }
-            let Some(certified_claims) = certified_claims else {
-                let diagnostic_result = c_unverified_function_contract_claims_diagnostic(
-                    &contract_function,
-                    &contract_execution,
-                    &checked_propositions,
-                );
-                let detail = match &diagnostic_result {
-                    Ok(keys) if !keys.is_empty() => format!(
-                        "; unverified claims: {}",
-                        crate::surface::diagnostics::describe_unverified_contract_claims(
-                            &function_block,
-                            keys,
-                        )
-                    ),
-                    Ok(_) => String::new(),
-                    Err(failure) => format!("; {}", failure.reason),
-                };
-                let summary = format!(
-                    "could not certify contract for `{}`: exact symbolic execution did not establish every contract claim{}",
-                    function_block.signature.name(),
-                    detail,
-                );
-                if let Err(failure) = diagnostic_result
-                    && let Some(state) =
-                        proof_trace::CertificationTraceState::from_failure(&failure)
-                {
-                    let diagnostic = proof_diagnostics::ProofFailureDiagnostic {
-                        checks: None,
-                        origin: proof_diagnostics::ProofDiagnosticOrigin {
-                            stage: "contract certification".to_string(),
-                            location: failure
-                                .reason
-                                .split_once(" is invalid:")
-                                .map_or("execution path".to_string(), |(path, _)| path.to_string()),
-                            source_tactic_path: None,
-                        },
-                        claim_label: function_block.contract_claim_label(),
-                        reason: summary.clone(),
-                        state: Some(Arc::new(state)),
-                    };
-                    return Err(ClickError::with_diagnostic(summary, diagnostic));
-                }
-                return Err(ClickError::new(summary));
-            };
-            let _ordered_claim_proofs = function_verified
-                .iter()
-                .map(|verified| {
-                    let key = if has_explicit_claims {
-                        match &verified.claim {
-                            VerifiedClaim::Ensure { index, .. } => {
-                                CFunctionContractClaimKey::Ensure(*index)
-                            }
-                            VerifiedClaim::ExceptionalEnsure { index, .. } => {
-                                CFunctionContractClaimKey::ExceptionalEnsure(*index)
-                            }
-                        }
-                    } else {
-                        CFunctionContractClaimKey::BodySafety
-                    };
-                    certified_claims
-                        .iter()
-                        .find(|proof| proof.key() == &key)
-                        .cloned()
-                        .ok_or_else(|| {
-                            ClickError::new(format!(
-                                "could not certify contract claim {}",
-                                crate::surface::diagnostics::describe_unverified_contract_claims(
-                                    &function_block,
-                                    std::slice::from_ref(&key),
-                                ),
-                            ))
-                        })
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            // Package every kernel-certified structural claim. Surface proof
-            // scripts mention ensures and explicit effects; a resource-backed
-            // mutable frame (for example `consumes p[1..2]`) is covered by
-            // the resource transition, while explicit mutable frames require
-            // an Effect claim.
-            if !contract_function.is_program_entry() {
-                let rule = c_verified_function_rule(contract_function, &certified_claims)
-                    .ok_or_else(|| {
-                        ClickError::new(format!(
-                            "could not package verified contract for `{}`",
-                            function_block.signature.name()
-                        ))
-                    })?;
-                function_environment = function_environment.with_verified_function_rule(rule);
-            }
+        // The parent is an ordinary proof root opened with the entry. Child
+        // scripts have already joined their own checked completions into it.
+        let body_proof =
+            crate::surface::proof::finish_contract_body_root(&function_block, &function_verified)?;
+        let executing_name =
+            executing_function_name(&termination_kernel_names, function_block.signature().name());
+        termination_loop_rules
+            .entry(executing_name)
+            .or_default()
+            .extend_from_slice(body_proof.loop_rules());
+        if let Some(rule) = body_proof.to_reusable_rule() {
+            function_environment = function_environment.with_verified_function_rule(rule);
         }
         if instrumentation::enabled() {
             instrumentation::emit(VerificationEvent::FunctionFinished {
@@ -3563,18 +2957,9 @@ fn verify_c0_sources_in_context(
         .into_iter()
         .filter(|function| !unselected_executing_names.contains(function.name()))
         .collect::<Vec<_>>();
-    // Heights are a proposal the kernel checks at every call site. A callee
-    // outside the verified set is an assumption, as its postconditions are:
+    // A callee outside the verified set is an assumption, as its postconditions are:
     // an external contract always, and an unselected function because it owes
     // termination evidence to the run that does select it.
-    let termination_heights = c_termination_height_plan(&partial_rules, &inline_bodies);
-    let declared_diverging = external_and_user_function_blocks
-        .iter()
-        .filter(|function| function.signature().diverges())
-        .map(|function| {
-            executing_function_name(&termination_kernel_names, function.signature().name())
-        })
-        .collect::<BTreeSet<_>>();
     let mut assumed_terminating = external_and_user_function_blocks
         .iter()
         .filter(|function| function.is_external())
@@ -3583,139 +2968,53 @@ fn verify_c0_sources_in_context(
         .map(|name| executing_function_name(&termination_kernel_names, name))
         .filter(|name| !declared_diverging.contains(name))
         .collect::<BTreeSet<_>>();
-    assumed_terminating.extend(closure_instance_names(&parsed_sources));
-    assumed_terminating.extend(object_coercion_names(&parsed_sources));
+    assumed_terminating.extend(admitted_functions.difference(&declared_diverging).cloned());
     if selected_thread_runtime
         == crate::languages::c::thread_runtime::CThreadRuntime::ModeledPthread
     {
         assumed_terminating.extend(modeled_thread_runtime_names());
     }
-    // A selected function may recurse only through a function this run
-    // assumes, so its declared measure ranks no edge here. That measure is
-    // judged by the run that selects the whole cycle; this run checks the
-    // selected function without it. Each retry drops one measure.
-    let mut run_plans = termination_plans.clone();
-    let verdicts = loop {
-        let verdicts = c_verified_function_termination_rules(
-            &partial_rules,
-            &run_plans,
-            &termination_loop_rules,
-            &inline_bodies,
-            &termination_heights,
-            &assumed_terminating,
-            &declared_diverging,
-            &diverging_contracts,
-        );
-        let Err(error) = &verdicts else {
-            break verdicts;
-        };
-        let retried = !unselected_executing_names.is_empty()
-            && error.is_superfluous_recursive_measure()
-            && error.function().is_some_and(|function| {
-                run_plans
-                    .iter_mut()
-                    .find(|plan| plan.function_name() == function)
-                    .is_some_and(|plan| {
-                        let had = plan.clone();
-                        plan.clear_recursive_measure();
-                        *plan != had
-                    })
-            });
-        if !retried {
-            break verdicts;
-        }
-    };
-    let CTerminationVerdicts {
-        rules: termination_rules,
-        refusals: termination_refusals,
-        unjustified_diverging,
-        unsuitable_callbacks,
-    } = verdicts.map_err(|error| {
-        let located = ClickError::new(format!("could not certify C termination: {error}"));
-        match error.function() {
-            Some(function) => {
-                located.at_declaration(function.split_once('#').map_or(function, |(name, _)| name))
-            }
-            None => located,
-        }
-    })?;
-    // An `extern` contract has no body to answer for its marker: the
-    // declaration is the whole of what is known about it.
-    let extern_names = external_and_user_function_blocks
-        .iter()
-        .filter(|function| function.is_external())
-        .map(|function| {
-            executing_function_name(&termination_kernel_names, function.signature().name())
+    let cpp_virtual_terminating = file
+        .cpp_virtual_interfaces
+        .values()
+        .filter(|interface| !interface.signature().diverges())
+        .map(|interface| {
+            executing_function_name(&termination_kernel_names, interface.signature().name())
         })
-        .collect::<BTreeSet<_>>();
-    if let Some(name) = unjustified_diverging
-        .iter()
-        .find(|name| !extern_names.contains(*name))
-    {
-        let name = name.split_once('#').map_or(name.as_str(), |(name, _)| name);
-        return Err(ClickError::new(format!(
-            "`{name}` is declared `diverges`, but every loop it runs is ranked and every call it makes descends; remove the marker"
-        ))
-        .at_declaration(name));
-    }
-    // A function whose address is taken may be reached through any function
-    // pointer, so it must return without going through one itself; otherwise
-    // no pointer call in the run is known to return. Every function owes
-    // termination, so that is an error where the address is taken, and it
-    // names what the callback lacks.
-    if let Some(unsuitable) = unsuitable_callbacks.first() {
-        let spelling = |name: &str| {
-            name.split_once('#')
-                .map_or(name, |(name, _)| name)
-                .to_string()
-        };
-        let taker = spelling(&unsuitable.taker);
-        let callback = spelling(&unsuitable.callback);
-        let lacks = match termination_refusals.get(&unsuitable.callback) {
-            Some(refusal) => termination_refusal_report(
-                &callback,
-                refusal,
-                &termination_refusals,
-                &declared_diverging,
-                None,
-                &tactic_names,
-            ),
-            None => "it has no termination evidence".to_string(),
-        };
-        return Err(ClickError::new(format!(
-            "could not certify termination for `{taker}`: it takes the address of `{callback}`, and a function reached through a function pointer must return without calling through one: {lacks}"
-        ))
-        .at_declaration(&taker));
-    }
-    // A caller refused for its callee is a consequence, so a function refused
-    // for a defect of its own is reported first when the run has one.
-    let refused = requested_termination
-        .iter()
-        .filter_map(|name| {
-            let executing_name = executing_function_name(&termination_kernel_names, name);
-            Some((name, termination_refusals.get(&executing_name)?))
+        .collect();
+    let generated_program = program_contracts
+        .generate_termination(crate::kernel::ProgramTerminationInputs {
+            independent: crate::kernel::IndependentTerminationInputs {
+                rules: &partial_rules,
+                bodies: &inline_bodies,
+            },
+            plans: &termination_plans,
+            assumed_terminating: &assumed_terminating,
+            cpp_virtual_terminating: &cpp_virtual_terminating,
+            diverging_contracts: &diverging_contracts,
+            has_unselected_functions: !unselected_executing_names.is_empty(),
         })
-        .collect::<Vec<_>>();
-    if let Some((name, refusal)) = refused
-        .iter()
-        .find(|(_, refusal)| !matches!(refusal, CTerminationRefusal::Callee { .. }))
-        .or(refused.first())
-    {
-        return Err(ClickError::new(format!(
-            "could not certify termination for `{name}`: {}",
-            termination_refusal_report(
-                name,
-                refusal,
-                &termination_refusals,
-                &declared_diverging,
-                unsuitable_callbacks.first(),
-                &tactic_names,
-            )
-        ))
-        .at_declaration(name));
-    }
-    function_environment =
-        function_environment.with_verified_function_termination_rules(termination_rules);
+        .map_err(|failure| program_contract_failure(failure, &declared_diverging, &tactic_names))?;
+    let termination_source_names = Arc::new(
+        super::proof::program_termination::TerminationSourceNames::new(
+            parsed_sources.values().map(|(_, function)| function),
+        ),
+    );
+    let (proved_program, _termination_certificate) = super::proof::program_termination::prove(
+        generated_program,
+        termination_proof,
+        spec_definitions.without_termination(),
+        &theorem_environment,
+        &tactic_names,
+        &termination_source_names,
+    )?;
+    super::expansion::record_termination_certificate(
+        &_termination_certificate,
+        &termination_source_names,
+    );
+    let completed_program = proved_program.complete();
+    function_environment = function_environment
+        .with_verified_function_termination_rules(completed_program.into_termination_rules());
 
     if let Some(identity) = c_sources.prepared_project_identity() {
         for theorem in &mut verified {
@@ -3763,7 +3062,7 @@ fn verify_c0_sources_in_context(
         .iter()
         .filter_map(|proof| proof.strip_prefix("function:").map(str::to_string))
         .collect::<BTreeSet<_>>();
-    let selection = CProofSelection {
+    let selection = ProofSelection {
         entry_module,
         selected_proofs: selected_proofs.clone(),
         assumed_theorems: all_theorem_names
@@ -3800,7 +3099,7 @@ fn verify_c0_sources_in_context(
 
 pub(in crate::surface) fn tactic_expansion_required_functions(
     file: &ClickFile,
-    parsed_sources: &BTreeMap<String, (String, syntax::C0Function)>,
+    parsed_sources: &BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
     (site, tactic_index): (ProofSite, Option<usize>),
 ) -> Result<BTreeSet<String>, ClickError> {
     let ProofSite::FunctionClaim {
@@ -3827,14 +3126,14 @@ pub(in crate::surface) fn tactic_expansion_required_functions(
         .find(|function| function.signature().name() == function_name)
         .ok_or_else(|| ClickError::new(format!("unknown function `{function_name}`")))?;
     let _tactics = match claim {
-        CProofClaim::Grouped => function_block
+        ContractProofClaim::Grouped => function_block
             .grouped_proof()
             .and_then(SourceProof::tactics),
-        CProofClaim::Ensure(index) => function_block
+        ContractProofClaim::Ensure(index) => function_block
             .ensures()
             .get(index)
             .and_then(|clause| clause.proof().tactics()),
-        CProofClaim::ExceptionalEnsure(index) => function_block
+        ContractProofClaim::ExceptionalEnsure(index) => function_block
             .exceptional_ensures()
             .get(index)
             .and_then(|clause| clause.proof().tactics()),
@@ -3851,9 +3150,7 @@ pub(in crate::surface) fn tactic_expansion_required_functions(
         Some(function_block.signature()),
     )?
     else {
-        return Err(ClickError::new(format!(
-            "no C source defines `{function_name}`"
-        )));
+        return Err(undefined_contract_function(&function_name));
     };
     let mut required = BTreeSet::new();
     // Expansion checks exactly the selected proof unit. Called-function
@@ -3877,8 +3174,8 @@ pub(in crate::surface) fn tactic_expansion_dependency_context(
     let ProofSite::FunctionClaim { function_name, .. } = site else {
         return Ok(None);
     };
-    let source_map = CSourceContext::bundle(c_sources);
-    let file = parse_c0_click_file(click_source, c_sources)?;
+    let source_map = ProgramSourceContext::bundle(c_sources);
+    let file = parse_click_file_with_c_sources(click_source, c_sources)?;
     let parsed_sources = parse_verified_sources_context(&file, &source_map)?;
     let required = tactic_expansion_required_functions(
         &file,
@@ -3898,7 +3195,7 @@ pub(in crate::surface) fn tactic_expansion_dependency_context(
             .map(FunctionBlock::signature),
     )?
     .map(|(kernel_name, _, _)| kernel_name.clone())
-    .ok_or_else(|| ClickError::new(format!("no C source defines `{function_name}`")))?;
+    .ok_or_else(|| undefined_contract_function(function_name))?;
     let mut paths = BTreeMap::from([(root_kernel_name.clone(), vec![function_name.clone()])]);
     let mut pending = vec![root_kernel_name];
     let mut cursor = 0;
@@ -3911,7 +3208,7 @@ pub(in crate::surface) fn tactic_expansion_dependency_context(
             .get(&name)
             .cloned()
             .expect("queued dependency has a recorded path");
-        for dependency in c0_statement_calls(function)
+        for dependency in c_statement_calls(function)
             .into_iter()
             .flatten()
             .filter(|dependency| required.contains(dependency))
@@ -3936,7 +3233,7 @@ pub(in crate::surface) fn tactic_expansion_dependency_context(
 
 pub(in crate::surface) fn verification_required_functions(
     file: &ClickFile,
-    parsed_sources: &BTreeMap<String, (String, syntax::C0Function)>,
+    parsed_sources: &BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
     function_name: &str,
 ) -> Result<BTreeSet<String>, ClickError> {
     let function_blocks = combined_external_function_blocks(file)?;
@@ -3949,21 +3246,81 @@ pub(in crate::surface) fn verification_required_functions(
 }
 
 fn verification_required_functions_with_blocks(
-    parsed_sources: &BTreeMap<String, (String, syntax::C0Function)>,
+    parsed_sources: &BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
     function_name: &str,
     function_blocks: &[FunctionBlock],
     runtime: crate::languages::c::thread_runtime::CThreadRuntime,
 ) -> Result<BTreeSet<String>, ClickError> {
-    if !function_blocks
-        .iter()
-        .any(|function| function.signature().name() == function_name)
+    required_functions(
+        parsed_sources,
+        function_name,
+        function_blocks,
+        runtime,
+        None,
+    )
+}
+
+/// What the assumption report's closure walk records beside the closure.
+struct AssumptionWalk<'a> {
+    /// Built-in operations the closure uses.
+    operations: &'a mut BTreeSet<(ModelFamily, &'static str)>,
+    /// Every `extern` function, by name.
+    externals: &'a BTreeMap<String, ModelFamily>,
+    virtual_methods: &'a mut BTreeSet<String>,
+}
+
+/// A contract whose function no verified source defines. A body-less
+/// function, such as a C function with only a prototype, is outside the
+/// verified sources, so its contract is an `extern` one, trusted at each call.
+fn undefined_contract_function(name: &str) -> ClickError {
+    ClickError::new(format!(
+        "`{name}` is not defined by any `verifying` source, so its contract has no body to verify; a contract for a function outside the verified sources, such as a C function with only a prototype, is written `extern`, and Click trusts it at each call instead of verifying it"
+    ))
+    .with_kind(ClickErrorKind::Type)
+}
+
+/// A call to a function that no verified C source defines and no `extern`
+/// contract describes.
+fn undefined_callee(name: &str) -> ClickError {
+    ClickError::new(super::diagnostics::unknown_function_message(name))
+        .with_kind(ClickErrorKind::Type)
+}
+
+/// The closure [`verification_required_functions_with_blocks`] computes.
+/// With `report`, the walk also records the built-in operations the closure
+/// uses and follows the calls of a body a typed frontend lowered itself, so
+/// that a C++ or Rust function's library interfaces are reported.
+fn required_functions(
+    parsed_sources: &BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
+    function_name: &str,
+    function_blocks: &[FunctionBlock],
+    runtime: crate::languages::c::thread_runtime::CThreadRuntime,
+    mut report: Option<AssumptionWalk<'_>>,
+) -> Result<BTreeSet<String>, ClickError> {
+    // A function address names a translation-unit-local function by its
+    // file-qualified kernel name: keep that identity and find the
+    // declaration written for that definition.
+    let kernel_target = parsed_sources
+        .get_key_value(function_name)
+        .filter(|(_, (path, function))| {
+            function_blocks
+                .iter()
+                .any(|block| block.signature().matches_c_definition(path, function))
+        })
+        .map(|(kernel_name, _)| kernel_name.clone());
+    if kernel_target.is_none()
+        && !function_blocks
+            .iter()
+            .any(|function| function.signature().name() == function_name)
     {
         return Err(ClickError::new(format!(
             "source location selected unknown function `{function_name}`"
         )));
     }
     let mut required = BTreeSet::new();
-    let mut pending = if let Some((kernel_name, _, _)) = parsed_function_for_source_name(
+    let mut pending = if let Some(kernel_name) = kernel_target {
+        vec![kernel_name]
+    } else if let Some((kernel_name, _, _)) = parsed_function_for_source_name(
         parsed_sources,
         function_name,
         function_blocks
@@ -3978,9 +3335,7 @@ fn verification_required_functions_with_blocks(
     {
         vec![function_name.to_string()]
     } else {
-        return Err(ClickError::new(format!(
-            "no C source defines `{function_name}`"
-        )));
+        return Err(undefined_contract_function(function_name));
     };
     while let Some(name) = pending.pop() {
         if !required.insert(name.clone()) {
@@ -4004,9 +3359,38 @@ fn verification_required_functions_with_blocks(
                     "`{name}` is declared by Click's `<stdatomic.h>` projection, but only the modeled-pthread thread runtime models C11 atomic operations"
                 )));
             }
-            return Err(ClickError::new(format!("no C source defines `{name}`")));
+            return Err(undefined_callee(&name));
         };
-        pending.extend(c0_statement_calls(parsed).into_iter().flatten());
+        let Some(report) = report.as_mut() else {
+            pending.extend(c_statement_calls(parsed).into_iter().flatten());
+            continue;
+        };
+        pending.extend(
+            c_statement_calls_recording(parsed, report.operations)
+                .into_iter()
+                .flatten(),
+        );
+        if let Some(constructor) = parsed.opaque_exception_constructor {
+            report.operations.insert((ModelFamily::CppStd, constructor));
+        }
+        if let Some(lowered) = parsed.prelowered_kernel_function() {
+            for dependency in crate::kernel::program_function_call_dependencies(lowered) {
+                match dependency {
+                    crate::kernel::CallDependency::Named(callee) => {
+                        if parsed_sources.contains_key(&callee)
+                            || report.externals.contains_key(&callee)
+                        {
+                            pending.push(callee);
+                        }
+                    }
+                    crate::kernel::CallDependency::CppVirtual(method) => {
+                        report
+                            .virtual_methods
+                            .insert(parsed.cpp_call_path(&method).unwrap_or(method));
+                    }
+                }
+            }
+        }
     }
     required.insert(function_name.to_string());
     Ok(required)
@@ -4016,21 +3400,23 @@ fn verification_required_functions_with_blocks(
 /// call closure. This is intentionally derived from the same call graph used
 /// by targeted verification, so reporting cannot silently omit a transitive
 /// external callee.
-pub fn c0_external_dependencies(
+pub fn c_external_dependencies(
     click_source: &str,
     c_sources: &[(&str, &str)],
 ) -> Result<BTreeMap<String, Vec<String>>, ClickError> {
-    let sources = CSourceContext::bundle(c_sources);
-    c0_external_dependencies_context(click_source, &sources)
+    let sources = ProgramSourceContext::bundle(c_sources);
+    external_dependencies_context(click_source, &sources)
 }
 
 /// What `click verify` reports about a project beside its verdict, from one
 /// resolution of its sources: the external contracts each selected function
 /// relies on, and how many proof units are selected.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct CProjectSummary {
-    /// Each selected function's assumed external contracts, by function.
-    pub external_dependencies: BTreeMap<String, Vec<String>>,
+pub struct ProjectVerificationSummary {
+    /// Each function's assumed library interfaces and `extern` contracts.
+    pub assumptions: BTreeMap<String, Vec<ModelAssumption>>,
+    /// Theorem assumptions made available by the loaded library interfaces.
+    pub interface_theorem_assumptions: BTreeSet<String>,
     /// Selected function proofs plus selected theorems.
     pub selected_proof_count: usize,
     /// Every function the sidecar's `verifying` sources define, with the
@@ -4045,16 +3431,23 @@ pub struct CProjectSummary {
     pub external_declarations: BTreeSet<String>,
 }
 
-fn c0_project_summary_file(
+fn project_verification_summary_file(
     file: &ClickFile,
-    sources: &CSourceContext<'_>,
-) -> Result<CProjectSummary, ClickError> {
+    sources: &ProgramSourceContext<'_>,
+) -> Result<ProjectVerificationSummary, ClickError> {
     // The summary reads function names and call graphs, never `main`'s
     // program-entry storage, so it does not build it.
     let parsed_sources =
         parse_verified_sources_context_with_entry(file, sources, ProgramEntryStorage::Skip)?;
-    Ok(CProjectSummary {
-        external_dependencies: c0_external_dependencies_parsed(file, &parsed_sources)?,
+    Ok(ProjectVerificationSummary {
+        assumptions: program_assumptions_parsed(file, &parsed_sources, sources.library_models())?,
+        interface_theorem_assumptions: file
+            .theorem_definitions()
+            .iter()
+            .chain(super::validation::file_library(file)?.theorem_definitions())
+            .filter(|theorem| theorem.is_interface_export())
+            .map(|theorem| theorem.name().to_owned())
+            .collect(),
         selected_proof_count: file
             .function_blocks()
             .iter()
@@ -4063,7 +3456,7 @@ fn c0_project_summary_file(
             + file
                 .theorem_definitions()
                 .iter()
-                .filter(|theorem| file.theorem_is_selected(theorem.name()))
+                .filter(|theorem| file.theorem_is_selected(theorem))
                 .count(),
         defined_functions: parsed_sources
             .iter()
@@ -4081,29 +3474,34 @@ fn c0_project_summary_file(
 pub fn project_summary(
     project: &ClickProject,
     inputs: &ProgramInputs<'_>,
-) -> Result<CProjectSummary, ClickError> {
+) -> Result<ProjectVerificationSummary, ClickError> {
     // The run's budget charges the summary's work, so it gets its own kernel
     // session: what this thread verified before cannot change its units.
     let _session = crate::kernel::VerificationSession::enter();
-    let sources = CSourceContext::of(inputs)?.with_click_project(project);
+    let sources = ProgramSourceContext::of(inputs)?.with_click_project(project);
     let file = resolve_click_project_context(project, &sources)?;
-    c0_project_summary_file(&file, &sources)
+    project_verification_summary_file(&file, &sources)
 }
 
 /// A summary and a verification of one loaded project from a single
 /// resolution of its sources. The outer error is the summary's, a failure to
 /// resolve or summarize the sources; the inner result is verification's.
-pub type SummarizedVerification =
-    Result<(CProjectSummary, Result<Vec<VerifiedCTheorem>, ClickError>), ClickError>;
+pub type SummarizedVerification = Result<
+    (
+        ProjectVerificationSummary,
+        Result<Vec<VerifiedProgramTheorem>, ClickError>,
+    ),
+    ClickError,
+>;
 
-/// [`project_summary`] then [`verify_c0_project`], resolving the sources
+/// [`project_summary`] then [`verify_c_project`], resolving the sources
 /// once for both: the resolution validates every declaration, standard
 /// library included, so a caller reporting the summary should not pay twice.
 pub fn verify_project_with_summary(
     project: &ClickProject,
     inputs: &ProgramInputs<'_>,
 ) -> SummarizedVerification {
-    let sources = CSourceContext::of(inputs)?.with_click_project(project);
+    let sources = ProgramSourceContext::of(inputs)?.with_click_project(project);
     summarize_then_verify(
         project,
         &sources,
@@ -4113,7 +3511,7 @@ pub fn verify_project_with_summary(
 
 fn summarize_then_verify(
     project: &ClickProject,
-    sources: &CSourceContext<'_>,
+    sources: &ProgramSourceContext<'_>,
     emit_timing_failure: bool,
 ) -> SummarizedVerification {
     // As in the separate summary: the CLI's phase name, which a stop report
@@ -4125,11 +3523,11 @@ fn summarize_then_verify(
         let _phase = instrumentation::VerificationPhase::new("external dependency summary");
         let _session = crate::kernel::VerificationSession::enter();
         let file = resolve_click_project_context(project, sources)?;
-        let summary = c0_project_summary_file(&file, sources)?;
+        let summary = project_verification_summary_file(&file, sources)?;
         (file, summary)
     };
     let verified = instrumentation::with_default_tactic_limits(|| {
-        let result = verify_c0_sources_with_context(
+        let result = verify_program_with_context(
             project.entry_source().expect("resolved entry source"),
             sources,
             None,
@@ -4147,86 +3545,246 @@ fn summarize_then_verify(
 }
 
 /// Reports the same explicit external-contract assumptions for compiler imports.
-pub fn c0_prepared_external_dependencies(
+pub fn c_prepared_external_dependencies(
     click_source: &str,
     imports: &[PreparedCImport],
 ) -> Result<BTreeMap<String, Vec<String>>, ClickError> {
-    let sources = CSourceContext::prepared(imports);
-    c0_external_dependencies_context(click_source, &sources)
+    let sources = ProgramSourceContext::prepared(imports);
+    external_dependencies_context(click_source, &sources)
 }
 
-fn c0_external_dependencies_context(
+fn external_dependencies_context(
     click_source: &str,
-    sources: &CSourceContext<'_>,
+    sources: &ProgramSourceContext<'_>,
 ) -> Result<BTreeMap<String, Vec<String>>, ClickError> {
     let layouts = parse_c_layouts(click_source, sources)?;
-    let file = parser::parse_with_layouts_and_aggregate_objects(
-        &sources.with_library_contracts(click_source),
-        layouts,
-    )?;
-    c0_external_dependencies_file(&file, sources)
+    let file =
+        parser::parse_with_interface_catalog(click_source, layouts, sources.library_contracts())?;
+    external_dependencies_file(&file, sources)
 }
 
-fn c0_external_dependencies_file(
+fn external_dependencies_file(
     file: &ClickFile,
-    sources: &CSourceContext<'_>,
+    sources: &ProgramSourceContext<'_>,
 ) -> Result<BTreeMap<String, Vec<String>>, ClickError> {
     // The summary reads function names and call graphs, never `main`'s
     // program-entry storage, so it does not build it.
     let parsed_sources =
         parse_verified_sources_context_with_entry(file, sources, ProgramEntryStorage::Skip)?;
-    c0_external_dependencies_parsed(file, &parsed_sources)
+    Ok(
+        program_assumptions_parsed(file, &parsed_sources, sources.library_models())?
+            .into_iter()
+            .filter_map(|(function, assumptions)| {
+                let external = assumptions
+                    .into_iter()
+                    .filter(|assumption| assumption.family != ModelFamily::Allocator)
+                    .map(|assumption| assumption.name)
+                    .collect::<Vec<_>>();
+                (!external.is_empty()).then_some((function, external))
+            })
+            .collect(),
+    )
 }
 
-fn c0_external_dependencies_parsed(
+/// Where the contract a verification assumes for code Click does not verify
+/// comes from. `docs/concepts/trust.md` lists each family.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum ModelFamily {
+    /// An `extern` contract a sidecar declares.
+    Extern,
+    /// A C library contract in `library/c/`.
+    CLibrary,
+    /// The C allocator the kernel models: `malloc`, `calloc`, `realloc`
+    /// and `free`.
+    Allocator,
+    /// The contract the C front end writes for one `snprintf` format.
+    Snprintf,
+    /// A C++ standard-library catalog contract.
+    CppStd,
+    /// A Rust core-method contract.
+    RustCore,
+    /// The kernel model of a compiler builtin such as `__builtin_constant_p`.
+    Primitive,
+}
+
+impl ModelFamily {
+    /// Every family a function's assumptions can belong to; the thread
+    /// runtime, which a whole verification assumes, is reported apart.
+    pub const ALL: [Self; 7] = [
+        Self::Extern,
+        Self::CLibrary,
+        Self::Allocator,
+        Self::Snprintf,
+        Self::CppStd,
+        Self::RustCore,
+        Self::Primitive,
+    ];
+
+    /// The tag `click verify` prints before the family's names.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Extern => "extern",
+            Self::CLibrary => "C library",
+            Self::Allocator => "allocator",
+            Self::Snprintf => "snprintf",
+            Self::CppStd => "C++ std",
+            Self::RustCore => "Rust core",
+            Self::Primitive => "primitive",
+        }
+    }
+}
+
+/// One contract a verified function relies on without Click verifying it.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct ModelAssumption {
+    pub family: ModelFamily,
+    /// The function's name as its contract declares it.
+    pub name: String,
+}
+
+impl ModelAssumption {
+    /// How a report names the model: a formatted-output function by its
+    /// format, `"%s"`, and any other by its name.
+    pub fn display(&self) -> String {
+        match crate::languages::c::formatted_output::function_format(&self.name) {
+            Some((_, format)) => {
+                format!("\"{}\"", String::from_utf8_lossy(&format).escape_default())
+            }
+            None => self.name.clone(),
+        }
+    }
+}
+
+/// Each function's assumptions, from the call closure targeted verification
+/// already computes: the `extern` contracts it reaches and the built-in
+/// operations it uses, tagged by where each model comes from.
+fn program_assumptions_parsed(
     file: &ClickFile,
-    parsed_sources: &BTreeMap<String, (String, syntax::C0Function)>,
-) -> Result<BTreeMap<String, Vec<String>>, ClickError> {
+    parsed_sources: &BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
+    library_models: Option<&BTreeSet<String>>,
+) -> Result<BTreeMap<String, Vec<ModelAssumption>>, ClickError> {
     let function_blocks = combined_external_function_blocks(file)?;
-    let external_names = function_blocks
+    // The standard library's blocks lead the combined list.
+    let library_blocks = super::validation::file_library(file)?
+        .function_blocks()
+        .len();
+    let frontend_family = match file.source_language() {
+        crate::languages::SourceLanguage::Rust => ModelFamily::RustCore,
+        _ => ModelFamily::CppStd,
+    };
+    let external_families = function_blocks
         .iter()
-        .filter(|function| function.is_external())
-        .map(|function| function.signature().name().to_string())
-        .collect::<BTreeSet<_>>();
-    let mut dependencies = BTreeMap::new();
+        .enumerate()
+        .filter(|(_, function)| function.is_external())
+        .map(|(index, function)| {
+            let name = function.signature().name();
+            let family = if index < library_blocks {
+                ModelFamily::CLibrary
+            } else if let Some((function, _)) =
+                crate::languages::c::formatted_output::function_format(name)
+            {
+                use crate::languages::c::formatted_output::FormattedOutput;
+                match function {
+                    FormattedOutput::Snprintf => ModelFamily::Snprintf,
+                }
+            } else if file.source_language() == crate::languages::SourceLanguage::C
+                && syntax::is_library_interface_function(name)
+            {
+                // A C library interface read with the sidecar, `fprintf`.
+                ModelFamily::CLibrary
+            } else if library_models.is_some_and(|models| models.contains(name)) {
+                frontend_family
+            } else {
+                ModelFamily::Extern
+            };
+            (name.to_string(), family)
+        })
+        .collect::<BTreeMap<_, _>>();
+    let mut assumptions = BTreeMap::new();
     for function in file
         .function_blocks()
         .iter()
         .filter(|function| !function.is_external())
     {
-        let required = verification_required_functions_with_blocks(
+        let mut operations = BTreeSet::new();
+        let mut virtual_methods = BTreeSet::new();
+        let required = required_functions(
             parsed_sources,
             function.signature().name(),
             &function_blocks,
             file.selected_thread_runtime(),
+            Some(AssumptionWalk {
+                operations: &mut operations,
+                externals: &external_families,
+                virtual_methods: &mut virtual_methods,
+            }),
         )?;
-        let external = required
-            .intersection(&external_names)
-            .cloned()
+        let mut assumed = required
+            .iter()
+            .filter_map(|name| {
+                external_families.get(name).map(|family| ModelAssumption {
+                    family: *family,
+                    name: name.clone(),
+                })
+            })
+            .chain(virtual_methods.into_iter().map(|name| ModelAssumption {
+                family: ModelFamily::Extern,
+                name: crate::languages::display_source_names(&name).into_owned(),
+            }))
+            .chain(
+                operations
+                    .into_iter()
+                    .map(|(family, name)| ModelAssumption {
+                        family,
+                        name: name.to_string(),
+                    }),
+            )
             .collect::<Vec<_>>();
-        if !external.is_empty() {
-            dependencies.insert(function.signature().name().to_string(), external);
+        for name in file.c_library_values.keys() {
+            if required.iter().any(|callee| {
+                parsed_sources.get(callee).is_some_and(|(_, function)| {
+                    function
+                        .globals()
+                        .get(name)
+                        .is_some_and(syntax::CGlobal::is_library_value)
+                })
+            }) {
+                assumed.push(ModelAssumption {
+                    family: ModelFamily::CLibrary,
+                    name: name.clone(),
+                });
+            }
+        }
+        if !assumed.is_empty() {
+            assumed.sort();
+            assumed.dedup();
+            assumptions.insert(function.signature().name().to_string(), assumed);
         }
     }
-    Ok(dependencies)
+    Ok(assumptions)
 }
 
-fn is_c0_builtin_function(name: &str) -> bool {
-    matches!(name, "malloc" | "calloc" | "realloc" | "free")
+/// The allocator function `name` names, which the C front end models as an
+/// allocation rather than a call.
+fn c_allocator_function(name: &str) -> Option<&'static str> {
+    ["malloc", "calloc", "realloc", "free"]
+        .into_iter()
+        .find(|function| *function == name)
 }
 
 /// The functions the modeled-pthread runtime specifies instead of executing:
 /// assumed to terminate, since the trusted specification stands in for them.
 fn modeled_thread_runtime_names() -> impl Iterator<Item = String> {
-    use crate::languages::c::thread_runtime::{MODELED_PTHREAD_FUNCTIONS, PUBLICATION_OPERATIONS};
-    MODELED_PTHREAD_FUNCTIONS
-        .into_iter()
+    use crate::languages::c::thread_runtime::{PUBLICATION_OPERATIONS, modeled_pthread_functions};
+    modeled_pthread_functions()
         .chain(PUBLICATION_OPERATIONS)
         .map(str::to_string)
 }
 
-fn modeled_pthread_create_workers(function: &syntax::C0Function) -> BTreeSet<String> {
-    use syntax::{C0Expression as E, C0Statement as S};
+fn modeled_pthread_create_workers(
+    function: &crate::languages::interface::ImportedFunction,
+) -> BTreeSet<String> {
+    use syntax::{CExpression as E, CStatement as S};
     let mut workers = BTreeSet::new();
     let mut pending = vec![function.body()];
     while let Some(statement) = pending.pop() {
@@ -4236,11 +3794,11 @@ fn modeled_pthread_create_workers(function: &syntax::C0Function) -> BTreeSet<Str
                 arguments,
                 ..
             }
-            | S::CallAssign {
+            | S::CallResult {
                 function_name,
                 arguments,
                 ..
-            } if function_name == "pthread_create" => {
+            } if function_name == PthreadOperation::Create.name() => {
                 if let Some(E::FunctionAddress(name)) = arguments.get(2) {
                     workers.insert(name.clone());
                 }
@@ -4258,7 +3816,12 @@ fn modeled_pthread_create_workers(function: &syntax::C0Function) -> BTreeSet<Str
                 pending.push(else_branch);
                 pending.push(then_branch);
             }
-            S::While { body, .. } | S::DoWhile { body, .. } => pending.push(body),
+            S::While { test, body, .. } | S::DoWhile { test, body, .. } => {
+                pending.push(body);
+                if let Some(test) = test {
+                    pending.push(test);
+                }
+            }
             S::For {
                 initializer,
                 step,
@@ -4281,7 +3844,7 @@ fn modeled_pthread_create_workers(function: &syntax::C0Function) -> BTreeSet<Str
 fn with_modeled_pthread_workers(
     file: &ClickFile,
     mut selected: BTreeSet<String>,
-    parsed_sources: &BTreeMap<String, (String, syntax::C0Function)>,
+    parsed_sources: &BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
     runtime: crate::languages::c::thread_runtime::CThreadRuntime,
 ) -> Result<BTreeSet<String>, ClickError> {
     if runtime == crate::languages::c::thread_runtime::CThreadRuntime::ModeledPthread {
@@ -4303,26 +3866,61 @@ fn with_modeled_pthread_workers(
     Ok(selected)
 }
 
-pub(in crate::surface) fn c0_statement_calls(
-    function: &syntax::C0Function,
+pub(in crate::surface) fn c_statement_calls(
+    function: &crate::languages::interface::ImportedFunction,
+) -> Vec<BTreeSet<String>> {
+    c_statement_calls_recording(function, &mut BTreeSet::new())
+}
+
+fn source_struct_names(
+    bindings: &BTreeMap<crate::kernel::BindingName, String>,
+) -> BTreeMap<String, String> {
+    let mut names: BTreeMap<String, Option<String>> = BTreeMap::new();
+    for (binding, ty) in bindings {
+        let Some(spelling) = binding
+            .reference_referent()
+            .unwrap_or(binding)
+            .source_spelling()
+        else {
+            continue;
+        };
+        names
+            .entry(spelling.to_owned())
+            .and_modify(|previous| {
+                if previous.as_ref() != Some(ty) {
+                    *previous = None;
+                }
+            })
+            .or_insert_with(|| Some(ty.clone()));
+    }
+    names
+        .into_iter()
+        .filter_map(|(name, ty)| Some((name, ty?)))
+        .collect()
+}
+
+/// [`c_statement_calls`], with built-in operations recorded beside call dependencies.
+fn c_statement_calls_recording(
+    function: &crate::languages::interface::ImportedFunction,
+    operations: &mut BTreeSet<(ModelFamily, &'static str)>,
 ) -> Vec<BTreeSet<String>> {
     fn collect_function_pointer_names(
-        statement: &syntax::C0Statement,
+        statement: &syntax::CStatement,
         names: &mut BTreeSet<String>,
     ) {
         match statement {
-            syntax::C0Statement::Declare {
-                c_type: syntax::C0Type::FunctionPointer(_),
+            syntax::CStatement::Declare {
+                interface_type: crate::languages::interface::InterfaceType::FunctionPointer(_),
                 name,
                 ..
             } => {
-                names.insert(name.clone());
+                names.insert(name.source_name().to_owned());
             }
-            syntax::C0Statement::Seq(first, second) => {
+            syntax::CStatement::Seq(first, second) => {
                 collect_function_pointer_names(first, names);
                 collect_function_pointer_names(second, names);
             }
-            syntax::C0Statement::If {
+            syntax::CStatement::If {
                 then_branch,
                 else_branch,
                 ..
@@ -4330,10 +3928,15 @@ pub(in crate::surface) fn c0_statement_calls(
                 collect_function_pointer_names(then_branch, names);
                 collect_function_pointer_names(else_branch, names);
             }
-            syntax::C0Statement::While { body, .. } | syntax::C0Statement::DoWhile { body, .. } => {
+            syntax::CStatement::While { test, body, .. }
+            | syntax::CStatement::DoWhile { test, body, .. } => {
                 collect_function_pointer_names(body, names);
+                if let Some(test) = test {
+                    collect_function_pointer_names(test, names);
+                }
             }
-            syntax::C0Statement::For {
+            syntax::CStatement::For {
+                test,
                 initializer,
                 step,
                 body,
@@ -4342,45 +3945,58 @@ pub(in crate::surface) fn c0_statement_calls(
                 collect_function_pointer_names(initializer, names);
                 collect_function_pointer_names(body, names);
                 collect_function_pointer_names(step, names);
+                if let Some(test) = test {
+                    collect_function_pointer_names(test, names);
+                }
             }
-            syntax::C0Statement::Switch { cases, .. } => {
+            syntax::CStatement::Switch { cases, .. } => {
                 for case in cases {
                     collect_function_pointer_names(case.body(), names);
                 }
             }
-            syntax::C0Statement::Label { statement, .. } => {
+            syntax::CStatement::Label { statement, .. } => {
                 collect_function_pointer_names(statement, names)
             }
-            syntax::C0Statement::Skip
-            | syntax::C0Statement::Break
-            | syntax::C0Statement::Continue
-            | syntax::C0Statement::Goto { .. }
-            | syntax::C0Statement::Declare { .. }
-            | syntax::C0Statement::DeclareStructValue { .. }
-            | syntax::C0Statement::Assign { .. }
-            | syntax::C0Statement::CallAssign { .. }
-            | syntax::C0Statement::Call { .. }
-            | syntax::C0Statement::IndirectCall { .. }
-            | syntax::C0Statement::HeapAllocate { .. }
-            | syntax::C0Statement::HeapFree { .. }
-            | syntax::C0Statement::Return(_, _)
-            | syntax::C0Statement::Store { .. }
-            | syntax::C0Statement::SequentialStore { .. }
-            | syntax::C0Statement::AggregateCopy { .. }
-            | syntax::C0Statement::Update { .. }
-            | syntax::C0Statement::Assert { .. } => {}
+            syntax::CStatement::EndAggregateLifetimes { .. }
+            | syntax::CStatement::FillArrayTail { .. }
+            | syntax::CStatement::Skip
+            | syntax::CStatement::Break
+            | syntax::CStatement::Continue
+            | syntax::CStatement::Goto { .. }
+            | syntax::CStatement::Declare { .. }
+            | syntax::CStatement::DeclareStructValue { .. }
+            | syntax::CStatement::Assign { .. }
+            | syntax::CStatement::Call { .. }
+            | syntax::CStatement::CallResult { .. }
+            | syntax::CStatement::IndirectCall { .. }
+            | syntax::CStatement::HeapAllocate { .. }
+            | syntax::CStatement::HeapFree { .. }
+            | syntax::CStatement::Return(_, _)
+            | syntax::CStatement::Store { .. }
+            | syntax::CStatement::SequentialStore { .. }
+            | syntax::CStatement::AggregateCopy { .. }
+            | syntax::CStatement::Update { .. }
+            | syntax::CStatement::Assert { .. }
+            | syntax::CStatement::BuiltinConstantP { .. }
+            | syntax::CStatement::StepValue { .. }
+            | syntax::CStatement::LoopTest { .. } => {}
         }
     }
 
-    fn collect_function_addresses(expression: &syntax::C0Expression, names: &mut BTreeSet<String>) {
+    fn collect_function_addresses(expression: &syntax::CExpression, names: &mut BTreeSet<String>) {
         match expression {
-            syntax::C0Expression::ScalarUpdate { .. } => {}
-            syntax::C0Expression::Call { arguments, .. } => {
+            syntax::CExpression::ScalarUpdate { .. } => {}
+            syntax::CExpression::Call { arguments, .. } => {
                 for argument in arguments {
                     collect_function_addresses(argument, names);
                 }
             }
-            syntax::C0Expression::IndirectCall {
+            syntax::CExpression::VariableArguments(arguments) => {
+                for (_, argument) in arguments {
+                    collect_function_addresses(argument, names);
+                }
+            }
+            syntax::CExpression::IndirectCall {
                 function,
                 arguments,
                 ..
@@ -4390,51 +4006,54 @@ pub(in crate::surface) fn c0_statement_calls(
                     collect_function_addresses(argument, names);
                 }
             }
-            syntax::C0Expression::StatementExpression { value, .. } => {
+            syntax::CExpression::StatementExpression { value, .. } => {
                 collect_function_addresses(value, names);
             }
-            syntax::C0Expression::Assignment { value, .. } => {
+            syntax::CExpression::Assignment { target, value, .. } => {
+                if let Some(pointer) = target.pointer() {
+                    collect_function_addresses(pointer, names);
+                }
                 collect_function_addresses(value, names);
             }
-            syntax::C0Expression::FunctionAddress(name) => {
+            syntax::CExpression::FunctionAddress(name) => {
                 names.insert(name.clone());
             }
-            syntax::C0Expression::Cast { expression, .. }
-            | syntax::C0Expression::FloatNegate(expression)
-            | syntax::C0Expression::FloatClassification { expression, .. }
-            | syntax::C0Expression::AddressOf(expression)
-            | syntax::C0Expression::AggregateAddress {
+            syntax::CExpression::Cast { expression, .. }
+            | syntax::CExpression::FloatNegate(expression)
+            | syntax::CExpression::FloatClassification { expression, .. }
+            | syntax::CExpression::AddressOf(expression)
+            | syntax::CExpression::AggregateAddress {
                 pointer: expression,
                 ..
             }
-            | syntax::C0Expression::UnionAddress {
+            | syntax::CExpression::UnionAddress {
                 pointer: expression,
                 ..
             }
-            | syntax::C0Expression::PointerOffsetBytes {
+            | syntax::CExpression::PointerOffsetBytes {
                 pointer: expression,
                 ..
             }
-            | syntax::C0Expression::Subobject {
+            | syntax::CExpression::Subobject {
                 pointer: expression,
                 ..
             }
-            | syntax::C0Expression::CheckedArrayIndex {
+            | syntax::CExpression::CheckedArrayIndex {
                 index: expression, ..
             }
-            | syntax::C0Expression::Not(expression)
-            | syntax::C0Expression::BitwiseNot(expression)
-            | syntax::C0Expression::Load(expression, _)
-            | syntax::C0Expression::SequentialRead {
+            | syntax::CExpression::Not(expression)
+            | syntax::CExpression::BitwiseNot(expression)
+            | syntax::CExpression::Load(expression, _)
+            | syntax::CExpression::SequentialRead {
                 target: expression, ..
             } => {
                 collect_function_addresses(expression, names);
             }
-            syntax::C0Expression::SequentialWrite { target, value, .. } => {
+            syntax::CExpression::SequentialWrite { target, value, .. } => {
                 collect_function_addresses(target, names);
                 collect_function_addresses(value, names);
             }
-            syntax::C0Expression::Conditional {
+            syntax::CExpression::Ternary {
                 condition,
                 then_branch,
                 else_branch,
@@ -4443,75 +4062,91 @@ pub(in crate::surface) fn c0_statement_calls(
                 collect_function_addresses(then_branch, names);
                 collect_function_addresses(else_branch, names);
             }
-            syntax::C0Expression::LessThan(left, right)
-            | syntax::C0Expression::LessEqual(left, right)
-            | syntax::C0Expression::GreaterThan(left, right)
-            | syntax::C0Expression::GreaterEqual(left, right)
-            | syntax::C0Expression::Equal(left, right)
-            | syntax::C0Expression::NotEqual(left, right)
-            | syntax::C0Expression::And(left, right)
-            | syntax::C0Expression::Or(left, right)
-            | syntax::C0Expression::Add(left, right)
-            | syntax::C0Expression::Subtract(left, right)
-            | syntax::C0Expression::Multiply(left, right)
-            | syntax::C0Expression::Divide(left, right)
-            | syntax::C0Expression::Remainder(left, right)
-            | syntax::C0Expression::ShiftLeft(left, right)
-            | syntax::C0Expression::ShiftRight(left, right)
-            | syntax::C0Expression::BitwiseAnd(left, right)
-            | syntax::C0Expression::BitwiseOr(left, right)
-            | syntax::C0Expression::BitwiseXor(left, right)
-            | syntax::C0Expression::Index(left, right, _) => {
+            syntax::CExpression::LessThan(left, right)
+            | syntax::CExpression::LessEqual(left, right)
+            | syntax::CExpression::GreaterThan(left, right)
+            | syntax::CExpression::GreaterEqual(left, right)
+            | syntax::CExpression::Equal(left, right)
+            | syntax::CExpression::NotEqual(left, right)
+            | syntax::CExpression::And(left, right)
+            | syntax::CExpression::Or(left, right)
+            | syntax::CExpression::Add(left, right)
+            | syntax::CExpression::Subtract(left, right)
+            | syntax::CExpression::Multiply(left, right)
+            | syntax::CExpression::Divide(left, right)
+            | syntax::CExpression::Remainder(left, right)
+            | syntax::CExpression::ShiftLeft(left, right)
+            | syntax::CExpression::ShiftRight(left, right)
+            | syntax::CExpression::BitwiseAnd(left, right)
+            | syntax::CExpression::BitwiseOr(left, right)
+            | syntax::CExpression::BitwiseXor(left, right)
+            | syntax::CExpression::Index(left, right, _) => {
                 collect_function_addresses(left, names);
                 collect_function_addresses(right, names);
             }
-            syntax::C0Expression::Field { pointer, .. } => {
+            syntax::CExpression::Field { pointer, .. } => {
                 collect_function_addresses(pointer, names);
             }
-            syntax::C0Expression::UnionField { pointer, .. } => {
+            syntax::CExpression::UnionField { pointer, .. } => {
                 collect_function_addresses(pointer, names);
             }
-            syntax::C0Expression::Void
-            | syntax::C0Expression::Variable(_)
-            | syntax::C0Expression::Int32Literal(_)
-            | syntax::C0Expression::UInt8Literal(_)
-            | syntax::C0Expression::UInt32Literal(_)
-            | syntax::C0Expression::Int64Literal(_)
-            | syntax::C0Expression::UInt64Literal(_)
-            | syntax::C0Expression::Float32Literal(_)
-            | syntax::C0Expression::Float64Literal(_)
-            | syntax::C0Expression::SizeOfStruct { .. }
-            | syntax::C0Expression::SizeOfUnion { .. }
-            | syntax::C0Expression::SizeOfType { .. } => {}
+            syntax::CExpression::StringLiteral(_)
+            | CExpression::Void
+            | syntax::CExpression::Variable(_)
+            | syntax::CExpression::StepResult { .. }
+            | syntax::CExpression::BuiltinConstantP { .. }
+            | syntax::CExpression::Int32Literal(_)
+            | syntax::CExpression::UInt8Literal(_)
+            | syntax::CExpression::UInt32Literal(_)
+            | syntax::CExpression::Int64Literal(_)
+            | syntax::CExpression::UInt64Literal(_)
+            | syntax::CExpression::Float32Literal(_)
+            | syntax::CExpression::Float64Literal(_)
+            | syntax::CExpression::SizeOfStruct { .. }
+            | syntax::CExpression::SizeOfUnion { .. }
+            | syntax::CExpression::SizeOfType { .. } => {}
         }
     }
 
     let mut function_pointer_names = function
         .parameters()
         .iter()
-        .filter(|parameter| matches!(parameter.c_type(), syntax::C0Type::FunctionPointer(_)))
+        .filter(|parameter| {
+            matches!(
+                parameter.interface_type(),
+                crate::languages::interface::InterfaceType::FunctionPointer(_)
+            )
+        })
         .map(|parameter| parameter.name().to_string())
         .collect::<BTreeSet<_>>();
     collect_function_pointer_names(function.body(), &mut function_pointer_names);
 
     fn visit(
-        statement: &syntax::C0Statement,
+        statement: &syntax::CStatement,
         calls: &mut Vec<BTreeSet<String>>,
         function_pointer_names: &BTreeSet<String>,
+        operations: &mut BTreeSet<(ModelFamily, &'static str)>,
     ) {
         match statement {
-            syntax::C0Statement::Skip
-            | syntax::C0Statement::Break
-            | syntax::C0Statement::Continue => {}
-            syntax::C0Statement::Goto { .. } => calls.push(BTreeSet::new()),
-            syntax::C0Statement::Label { statement, .. } => {
-                visit(statement, calls, function_pointer_names)
+            syntax::CStatement::EndAggregateLifetimes { .. }
+            | syntax::CStatement::Skip
+            | syntax::CStatement::Break
+            | syntax::CStatement::Continue => {}
+            syntax::CStatement::BuiltinConstantP { .. } => {
+                operations.insert((ModelFamily::Primitive, "__builtin_constant_p"));
+                calls.push(BTreeSet::new());
             }
-            syntax::C0Statement::Seq(first, second) => {
-                visit(first, calls, function_pointer_names);
-                visit(second, calls, function_pointer_names);
+            syntax::CStatement::Goto { .. } | syntax::CStatement::FillArrayTail { .. } => {
+                calls.push(BTreeSet::new());
             }
-            syntax::C0Statement::If {
+            syntax::CStatement::Label { statement, .. } => {
+                visit(statement, calls, function_pointer_names, operations)
+            }
+            syntax::CStatement::Seq(first, second) => {
+                visit(first, calls, function_pointer_names, operations);
+                visit(second, calls, function_pointer_names, operations);
+            }
+            syntax::CStatement::If {
                 condition,
                 then_branch,
                 else_branch,
@@ -4520,21 +4155,35 @@ pub(in crate::surface) fn c0_statement_calls(
                 let mut dependencies = BTreeSet::new();
                 collect_function_addresses(condition, &mut dependencies);
                 calls.push(dependencies);
-                visit(then_branch, calls, function_pointer_names);
-                visit(else_branch, calls, function_pointer_names);
+                visit(then_branch, calls, function_pointer_names, operations);
+                visit(else_branch, calls, function_pointer_names, operations);
             }
-            syntax::C0Statement::While {
-                condition, body, ..
+            syntax::CStatement::While {
+                test,
+                condition,
+                body,
+                ..
             }
-            | syntax::C0Statement::DoWhile {
-                condition, body, ..
+            | syntax::CStatement::DoWhile {
+                test,
+                condition,
+                body,
+                ..
             } => {
                 let mut dependencies = BTreeSet::new();
                 collect_function_addresses(condition, &mut dependencies);
                 calls.push(dependencies);
-                visit(body, calls, function_pointer_names);
+                let post_test = matches!(statement, syntax::CStatement::DoWhile { .. });
+                if !post_test && let Some(test) = test {
+                    visit(test, calls, function_pointer_names, operations);
+                }
+                visit(body, calls, function_pointer_names, operations);
+                if post_test && let Some(test) = test {
+                    visit(test, calls, function_pointer_names, operations);
+                }
             }
-            syntax::C0Statement::For {
+            syntax::CStatement::For {
+                test,
                 initializer,
                 condition,
                 step,
@@ -4544,53 +4193,56 @@ pub(in crate::surface) fn c0_statement_calls(
                 let mut dependencies = BTreeSet::new();
                 collect_function_addresses(condition, &mut dependencies);
                 calls.push(dependencies);
-                visit(initializer, calls, function_pointer_names);
-                visit(body, calls, function_pointer_names);
-                visit(step, calls, function_pointer_names);
+                visit(initializer, calls, function_pointer_names, operations);
+                if let Some(test) = test {
+                    visit(test, calls, function_pointer_names, operations);
+                }
+                visit(body, calls, function_pointer_names, operations);
+                visit(step, calls, function_pointer_names, operations);
             }
-            syntax::C0Statement::Switch {
+            syntax::CStatement::Switch {
                 expression, cases, ..
             } => {
                 let mut dependencies = BTreeSet::new();
                 collect_function_addresses(expression, &mut dependencies);
                 calls.push(dependencies);
                 for case in cases {
-                    visit(case.body(), calls, function_pointer_names);
+                    visit(case.body(), calls, function_pointer_names, operations);
                 }
             }
-            syntax::C0Statement::CallAssign {
+            syntax::CStatement::Call {
                 function_name,
                 arguments,
+                callee,
+                ..
+            }
+            | syntax::CStatement::CallResult {
+                function_name,
+                arguments,
+                callee,
                 ..
             } => {
                 let mut dependencies = BTreeSet::new();
-                if !function_pointer_names.contains(function_name)
-                    && !is_c0_builtin_function(function_name)
-                {
-                    dependencies.insert(function_name.clone());
+                // A call through a function pointer names no function; the
+                // functions it may reach are the addresses it reads.
+                if let Some(callee) = callee {
+                    collect_function_addresses(&callee.pointer, &mut dependencies);
+                } else if !function_pointer_names.contains(function_name) {
+                    match c_allocator_function(function_name) {
+                        Some(function) => {
+                            operations.insert((ModelFamily::Allocator, function));
+                        }
+                        None => {
+                            dependencies.insert(function_name.clone());
+                        }
+                    }
                 }
                 for argument in arguments {
                     collect_function_addresses(argument, &mut dependencies);
                 }
                 calls.push(dependencies);
             }
-            syntax::C0Statement::Call {
-                function_name,
-                arguments,
-                ..
-            } => {
-                let mut dependencies = BTreeSet::new();
-                if !function_pointer_names.contains(function_name)
-                    && !is_c0_builtin_function(function_name)
-                {
-                    dependencies.insert(function_name.clone());
-                }
-                for argument in arguments {
-                    collect_function_addresses(argument, &mut dependencies);
-                }
-                calls.push(dependencies);
-            }
-            syntax::C0Statement::IndirectCall {
+            syntax::CStatement::IndirectCall {
                 function,
                 arguments,
                 ..
@@ -4602,46 +4254,66 @@ pub(in crate::surface) fn c0_statement_calls(
                 }
                 calls.push(dependencies);
             }
-            syntax::C0Statement::Declare {
-                initializer: None, ..
-            }
-            | syntax::C0Statement::DeclareStructValue { .. } => calls.push(BTreeSet::new()),
-            syntax::C0Statement::Declare {
-                initializer: Some(expression),
+            syntax::CStatement::DeclareStructValue { .. } => calls.push(BTreeSet::new()),
+            syntax::CStatement::Declare {
+                initializer,
+                zero_fill,
                 ..
+            } => {
+                let mut dependencies = BTreeSet::new();
+                for expression in initializer.iter().chain(
+                    zero_fill
+                        .iter()
+                        .flat_map(|fill| fill.written_elements.iter().map(|(_, value)| value)),
+                ) {
+                    collect_function_addresses(expression, &mut dependencies);
+                }
+                calls.push(dependencies);
             }
-            | syntax::C0Statement::Assign { expression, .. }
-            | syntax::C0Statement::HeapAllocate {
+            syntax::CStatement::Assign { expression, .. }
+            | syntax::CStatement::HeapAllocate {
                 bytes: expression, ..
             }
-            | syntax::C0Statement::HeapFree {
+            | syntax::CStatement::HeapFree {
                 pointer: expression,
                 ..
             }
-            | syntax::C0Statement::Return(expression, _) => {
+            | syntax::CStatement::Return(expression, _) => {
+                match statement {
+                    syntax::CStatement::HeapAllocate { zeroed, .. } => {
+                        operations.insert((
+                            ModelFamily::Allocator,
+                            if *zeroed { "calloc" } else { "malloc" },
+                        ));
+                    }
+                    syntax::CStatement::HeapFree { .. } => {
+                        operations.insert((ModelFamily::Allocator, "free"));
+                    }
+                    _ => {}
+                }
                 let mut dependencies = BTreeSet::new();
                 collect_function_addresses(expression, &mut dependencies);
                 calls.push(dependencies);
             }
-            syntax::C0Statement::Store { pointer, value, .. } => {
+            syntax::CStatement::Store { pointer, value, .. } => {
                 let mut dependencies = BTreeSet::new();
                 collect_function_addresses(pointer, &mut dependencies);
                 collect_function_addresses(value, &mut dependencies);
                 calls.push(dependencies);
             }
-            syntax::C0Statement::SequentialStore { target, value, .. } => {
+            syntax::CStatement::SequentialStore { target, value, .. } => {
                 let mut dependencies = BTreeSet::new();
                 collect_function_addresses(target, &mut dependencies);
                 collect_function_addresses(value, &mut dependencies);
                 calls.push(dependencies);
             }
-            syntax::C0Statement::AggregateCopy { target, source, .. } => {
+            syntax::CStatement::AggregateCopy { target, source, .. } => {
                 let mut dependencies = BTreeSet::new();
                 collect_function_addresses(target, &mut dependencies);
                 collect_function_addresses(source, &mut dependencies);
                 calls.push(dependencies);
             }
-            syntax::C0Statement::Update {
+            syntax::CStatement::Update {
                 target, operand, ..
             } => {
                 let mut dependencies = BTreeSet::new();
@@ -4649,7 +4321,12 @@ pub(in crate::surface) fn c0_statement_calls(
                 collect_function_addresses(operand, &mut dependencies);
                 calls.push(dependencies);
             }
-            syntax::C0Statement::Assert { condition, .. } => {
+            syntax::CStatement::Assert { condition, .. }
+            | syntax::CStatement::LoopTest { condition, .. }
+            | syntax::CStatement::StepValue {
+                expression: condition,
+                ..
+            } => {
                 let mut dependencies = BTreeSet::new();
                 collect_function_addresses(condition, &mut dependencies);
                 calls.push(dependencies);
@@ -4658,84 +4335,48 @@ pub(in crate::surface) fn c0_statement_calls(
     }
 
     let mut calls = Vec::new();
-    visit(function.body(), &mut calls, &function_pointer_names);
+    visit(
+        function.body(),
+        &mut calls,
+        &function_pointer_names,
+        operations,
+    );
     calls
 }
 
-/// Names the entry premise a contract context could not authorize, as a
-/// trailing clause on the kernel's refusal.
-///
-/// The kernel can only say what *kind* of premise it was — it has the lowered
-/// proposition and none of the names the sidecar wrote. A reader needs the
-/// premise itself: "assumed a pure fact at entry" is the same sentence whether
-/// the missing fact is `loadable(s[0..n])` or a separation, and the repair is
-/// completely different. The reconstruction is the same bounded one proof
-/// steps use, so what is printed is a proposition the user could write; when
-/// it cannot be reconstructed, the bounded kernel-vocabulary printer prints
-/// the same proposition rather than nothing.
-fn describe_unauthorized_entry_premise(
-    premise: Option<&Proposition>,
-    entry_resources: &[CResourceFact],
-    context_facts: &[Proposition],
-    parameter_binding: ParameterBinding<'_>,
-    state: &CState,
-) -> String {
-    use crate::surface::diagnostics::{describe_click_proposition, describe_pure_fact_spelled};
-    use crate::surface::proof_diagnostics::render::render_resource_facts_diagnostic;
-    let Some(premise) = premise else {
-        return String::new();
-    };
-    let described =
-        crate::surface::proof::synthesize_surface_proposition(premise, parameter_binding, state)
-            .map_or_else(
-                || describe_pure_fact_spelled(premise, parameter_binding),
-                |surface| describe_click_proposition(&surface),
-            );
-    // A loadability premise is a claim about the entry's memory resources;
-    // name them, so the reader sees what the refused range was compared to.
-    let held = if matches!(premise, Proposition::CMemoryLoadable { .. }) {
-        format!(
-            "; the contract entry holds {}",
-            render_resource_facts_diagnostic(entry_resources, parameter_binding)
-        )
-    } else {
-        String::new()
-    };
-    // The facts the premise was checked against,
-    // so the reader can tell a missing requirement from a missing rule.
-    const SHOWN_CONTEXT_FACTS: usize = 12;
-    let mut shown = context_facts
-        .iter()
-        .filter(|fact| !crate::kernel::is_load_variable_defining_fact(fact))
-        .map(|fact| format!("`{}`", describe_pure_fact_spelled(fact, parameter_binding)))
-        .collect::<Vec<_>>();
-    let hidden = shown.len().saturating_sub(SHOWN_CONTEXT_FACTS);
-    shown.truncate(SHOWN_CONTEXT_FACTS);
-    let context = if shown.is_empty() {
-        "; the contract context holds no pure facts".to_string()
-    } else if hidden > 0 {
-        format!(
-            "; the contract context holds {} and {hidden} more",
-            shown.join(", ")
-        )
-    } else {
-        format!("; the contract context holds {}", shown.join(", "))
-    };
-    format!(": `{described}`{held}{context}")
+#[derive(Clone, Copy)]
+enum TerminationRefusalKind {
+    IncompleteProof,
+    Contract,
+    IndirectCall,
 }
 
-/// Words one termination refusal for the function `name`. A refused callee
-/// is named by its source spelling and followed to the defect that refused
-/// it, so the report ends at something the user can repair, with the repairs
-/// the function that owns the defect has.
+impl TerminationRefusalKind {
+    fn classify(self, error: ClickError) -> ClickError {
+        use crate::surface::ProofRefusal;
+        match self {
+            Self::IncompleteProof | Self::IndirectCall => {
+                error.with_proof_refusal(ProofRefusal::IncompleteProof)
+            }
+            Self::Contract => error.with_proof_refusal(ProofRefusal::Contract),
+        }
+    }
+}
+
+/// Follow a refused callee to the proof or declaration that needs attention.
+/// In a strict callback check an indirect call identifies a documented
+/// limitation. In an ordinary return check it indicates a missing dependency
+/// on the program's callback proof.
 fn termination_refusal_report(
     name: &str,
-    refusal: &CTerminationRefusal,
-    refusals: &BTreeMap<String, CTerminationRefusal>,
+    refusal: &TerminationRefusal,
+    refusals: &BTreeMap<String, TerminationRefusal>,
     declared_diverging: &BTreeSet<String>,
-    unsuitable_callback: Option<&CUnsuitableCallback>,
+    unsuitable_callback: Option<&UnsuitableCallback>,
     tactics: &BTreeSet<String>,
-) -> String {
+) -> (String, TerminationRefusalKind) {
+    use TerminationRefusalKind as Kind;
+
     let spelling = |name: &str| {
         name.split_once('#')
             .map_or(name, |(name, _)| name)
@@ -4747,9 +4388,9 @@ fn termination_refusal_report(
     let mut current = refusal;
     loop {
         let callee = match current {
-            CTerminationRefusal::Callee { callee } => callee,
-            CTerminationRefusal::UnmeasuredRecursion { callee } => {
-                let shown = CTerminationRefusal::UnmeasuredRecursion {
+            TerminationRefusal::Callee { callee } => callee,
+            TerminationRefusal::UnmeasuredRecursion { callee } => {
+                let shown = TerminationRefusal::UnmeasuredRecursion {
                     callee: spelling(callee),
                 };
                 if tactics.contains(&owner) {
@@ -4762,21 +4403,21 @@ fn termination_refusal_report(
                         "{shown}; rank it with function-level `decreases` clauses, or declare `{owner}` `diverges`"
                     ));
                 }
-                return report;
+                return (report, Kind::IncompleteProof);
             }
-            CTerminationRefusal::UnrankedLoop { .. } => {
+            TerminationRefusal::UnrankedLoop { .. } => {
                 report.push_str(&format!(
                     "{current}; give it one, or mark it `loop diverges` and declare `{owner}` `diverges`"
                 ));
-                return report;
+                return (report, Kind::IncompleteProof);
             }
-            CTerminationRefusal::DivergingContract { .. } => {
+            TerminationRefusal::DivergingContract { .. } => {
                 report.push_str(&format!(
                     "{current}; declare `{owner}` `diverges` too, or require a contract without the marker"
                 ));
-                return report;
+                return (report, Kind::Contract);
             }
-            CTerminationRefusal::IndirectCall { .. } => {
+            TerminationRefusal::IndirectCall { .. } => {
                 report.push_str(&current.to_string());
                 if let Some(unsuitable) = unsuitable_callback {
                     report.push_str(&format!(
@@ -4785,14 +4426,14 @@ fn termination_refusal_report(
                         spelling(&unsuitable.callback)
                     ));
                 }
-                return report;
+                return (report, Kind::IndirectCall);
             }
-            CTerminationRefusal::DeclaredDiverging => {
+            TerminationRefusal::DeclaredDiverging => {
                 report.push_str(&current.to_string());
-                return report;
+                return (report, Kind::Contract);
             }
         };
-        let shown = CTerminationRefusal::Callee {
+        let shown = TerminationRefusal::Callee {
             callee: spelling(callee),
         };
         report.push_str(&shown.to_string());
@@ -4800,54 +4441,15 @@ fn termination_refusal_report(
             report.push_str(&format!(
                 ": it is declared `diverges`; declare `{owner}` `diverges` too"
             ));
-            return report;
+            return (report, Kind::Contract);
         }
         let Some(next) = refusals.get(callee).filter(|_| visited.insert(callee)) else {
-            return report;
+            return (report, Kind::IncompleteProof);
         };
         report.push_str(": ");
         owner = spelling(callee);
         current = next;
     }
-}
-
-pub(in crate::surface) fn termination_measure_name(
-    expression: &ContractExpression,
-    context: &str,
-) -> Result<String, ClickError> {
-    match expression {
-        ContractExpression::Binding(name)
-        | ContractExpression::CFragment(CExpression::Variable(name))
-        | ContractExpression::CBinding(name) => Ok(name.clone()),
-        _ => Err(ClickError::new(format!(
-            "{context} must name one int32 C variable; compound ranking expressions are not yet supported"
-        ))),
-    }
-}
-
-/// How the whole-function termination plan names each declared component.
-///
-/// The plan is built before specification lowering has an environment, so a
-/// component that is not a current-state C expression is named here by its
-/// declared spelling. The loop head, which is lowered with that environment,
-/// records the same spelling beside the expression it evaluates, and the
-/// termination check matches the two. Both sides read the one clause.
-pub(in crate::surface) fn termination_measure_keys(
-    measure: &TerminationMeasure,
-    _context: &str,
-) -> Result<Vec<crate::kernel::CRankingMeasureKey>, ClickError> {
-    Ok(measure
-        .components()
-        .iter()
-        .map(
-            |expression| match resource_argument_to_c_expression(expression) {
-                Ok(expression) => crate::kernel::CRankingMeasureKey::CExpression(expression),
-                Err(_) => {
-                    crate::kernel::CRankingMeasureKey::Pure(termination_measure_source(expression))
-                }
-            },
-        )
-        .collect())
 }
 
 /// The spelling a pure `decreases` component is named by.
@@ -4856,8 +4458,8 @@ pub(in crate::surface) fn termination_measure_keys(
 /// the plan and the loop head render the same clause, so the two agree by
 /// construction. It exists so a diagnostic can print what the user wrote,
 /// since a lowered specification expression has no source spelling.
-pub(in crate::surface) fn termination_measure_source(expression: &ContractExpression) -> String {
-    let binary = |left: &ContractExpression, right: &ContractExpression, operator: &str| {
+pub(in crate::surface) fn termination_measure_source(expression: &SyntaxTerm) -> String {
+    let binary = |left: &SyntaxTerm, right: &SyntaxTerm, operator: &str| {
         format!(
             "{} {operator} {}",
             termination_measure_source(left),
@@ -4865,17 +4467,17 @@ pub(in crate::surface) fn termination_measure_source(expression: &ContractExpres
         )
     };
     match expression {
-        ContractExpression::IntegerLiteral(literal) => literal.clone(),
-        ContractExpression::Binding(name)
-        | ContractExpression::CBinding(name)
-        | ContractExpression::QualifiedC { name, .. } => name.clone(),
-        ContractExpression::CFragment(expression) => crate::kernel::c_ranking_measure_identity(
-            &crate::kernel::CRankingComponent::CExpression(expression.clone()),
+        SyntaxTerm::IntegerLiteral(literal) => literal.clone(),
+        SyntaxTerm::Binding(name)
+        | SyntaxTerm::ProgramBinding(name)
+        | SyntaxTerm::QualifiedC { name, .. } => name.clone(),
+        SyntaxTerm::ProgramExpression(expression) => crate::kernel::ranking_measure_identity(
+            &crate::kernel::RankingComponent::ProgramExpression(expression.clone()),
         ),
-        ContractExpression::Field { base, field, .. } => {
+        SyntaxTerm::Field { base, field, .. } => {
             format!("{}.{field}", termination_measure_source(base))
         }
-        ContractExpression::Call { name, arguments } => format!(
+        SyntaxTerm::Call { name, arguments } => format!(
             "{name}({})",
             arguments
                 .iter()
@@ -4883,25 +4485,25 @@ pub(in crate::surface) fn termination_measure_source(expression: &ContractExpres
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
-        ContractExpression::ResourceField(access) => {
+        SyntaxTerm::ResourceField(access) => {
             format!("{}.{}", access.owner, access.field)
         }
-        ContractExpression::Old(inner) => format!("old({})", termination_measure_source(inner)),
-        ContractExpression::At {
+        SyntaxTerm::Old(inner) => format!("old({})", termination_measure_source(inner)),
+        SyntaxTerm::At {
             selector,
             expression,
         } => format!(
             "at({}, {})",
-            crate::surface::diagnostics::describe_snapshot_selector(selector),
+            crate::surface::diagnostics::describe_program_point_selector(selector),
             termination_measure_source(expression)
         ),
-        ContractExpression::Negate(inner) => format!("-{}", termination_measure_source(inner)),
-        ContractExpression::Add(left, right) => binary(left, right, "+"),
-        ContractExpression::Subtract(left, right) => binary(left, right, "-"),
-        ContractExpression::Multiply(left, right) => binary(left, right, "*"),
-        ContractExpression::Divide(left, right) => binary(left, right, "/"),
-        ContractExpression::Remainder(left, right) => binary(left, right, "%"),
-        ContractExpression::Index(base, index) => format!(
+        SyntaxTerm::Negate(inner) => format!("-{}", termination_measure_source(inner)),
+        SyntaxTerm::Add(left, right) => binary(left, right, "+"),
+        SyntaxTerm::Subtract(left, right) => binary(left, right, "-"),
+        SyntaxTerm::Multiply(left, right) => binary(left, right, "*"),
+        SyntaxTerm::Divide(left, right) => binary(left, right, "/"),
+        SyntaxTerm::Remainder(left, right) => binary(left, right, "%"),
+        SyntaxTerm::Index(base, index) => format!(
             "{}[{}]",
             termination_measure_source(base),
             termination_measure_source(index)
@@ -4910,7 +4512,7 @@ pub(in crate::surface) fn termination_measure_source(expression: &ContractExpres
         // both sides render the same clause. The fully parenthesized source
         // printer is one, and it is also what a diagnostic can show: the
         // structural `Debug` form it replaced read
-        // `BitwiseAnd(CFragment(Variable("n")), IntegerLiteral("7"))`.
+        // `BitwiseAnd(ProgramExpression(Variable("n")), IntegerLiteral("7"))`.
         expression => crate::surface::diagnostics::describe_contract_expression(expression),
     }
 }
@@ -4938,41 +4540,20 @@ fn termination_measure_binder_name(measure: &TerminationMeasure) -> Option<&str>
         return None;
     };
     match component {
-        ContractExpression::Binding(name)
-        | ContractExpression::CBinding(name)
-        | ContractExpression::CFragment(CExpression::Variable(name)) => Some(name),
+        SyntaxTerm::Binding(name)
+        | SyntaxTerm::ProgramBinding(name)
+        | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+            crate::kernel::BindingName::Named(name),
+        )) => Some(name),
         _ => None,
     }
 }
 
-/// Classifies one loop's `decreases` clause (D6).
-///
-/// The clause is one expression, and a loop's own `owns name: resource(args);`
-/// binders are the names that make it a structural measure; anything else is
-/// the existing int32 ranking measure. The decision reads this loop's own
-/// declarations, so it costs the clause and the loop header.
-pub(in crate::surface) fn loop_termination_measure(
-    clause: &StructuralClause,
-    context: &str,
-) -> Result<Option<crate::kernel::CLoopTerminationMeasure>, ClickError> {
-    let Some(measure) = clause.decreases() else {
-        return Ok(None);
-    };
-    if let Some(name) = loop_structural_measure_binder(clause) {
-        return Ok(Some(crate::kernel::CLoopTerminationMeasure::Structural(
-            name,
-        )));
-    }
-    Ok(Some(crate::kernel::CLoopTerminationMeasure::Ranking(
-        termination_measure_keys(measure, context)?,
-    )))
-}
-
 /// Maps each Click-visible C spelling to the name its body executes under.
-/// Only a header-provided `static inline` helper has two names; every other
-/// function maps to itself and is left out of the map.
+/// Internal-linkage functions use a translation-unit-qualified key.
+/// Functions whose execution key matches their source name need no entry.
 pub(in crate::surface) fn executing_function_names(
-    parsed_sources: &BTreeMap<String, (String, syntax::C0Function)>,
+    parsed_sources: &BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
     file: &ClickFile,
 ) -> Result<BTreeMap<String, String>, ClickError> {
     let mut names = BTreeMap::new();
@@ -5024,7 +4605,7 @@ pub(in crate::surface) fn executing_function_names(
                 return Err(ClickError::new(format!(
                     "contracts `{previous}` and `{}` select the same C definition; use one ordinary contract per definition",
                     signature.name()
-                )));
+                )).with_proof_refusal(ProofRefusal::Contract));
             }
             if signature.c_source.is_some() {
                 names.insert(signature.name().to_string(), kernel_name);
@@ -5043,13 +4624,60 @@ fn executing_function_name(names: &BTreeMap<String, String>, source_name: &str) 
         .unwrap_or_else(|| source_name.to_string())
 }
 
-pub(in crate::surface) fn c_function_termination_plans(
+pub(in crate::surface) fn function_recursion_resource_requirement(
+    function: &FunctionBlock,
+) -> Result<Option<usize>, ClickError> {
+    let Some(FunctionDecrease::Resource(measure)) = function.decreases() else {
+        return Ok(None);
+    };
+    let ResourceClause::Declared {
+        kind: ResourceKind::Composite,
+        name: measure_name,
+        arguments: measure_arguments,
+        ..
+    } = measure
+    else {
+        return Err(ClickError::new(format!(
+            "function-level `decreases` in `{}` must name one composite resource",
+            function.signature().name()
+        )));
+    };
+    let mut resource_index = 0;
+    let mut matched = None;
+    for requirement in function.requires() {
+        let Requirement::Resource(required) = requirement else {
+            continue;
+        };
+        if matches!(
+            required,
+            ResourceClause::Declared {
+                kind: ResourceKind::Composite,
+                name,
+                arguments,
+                ..
+            } if name == measure_name && arguments == measure_arguments
+        ) {
+            matched = Some(resource_index);
+            break;
+        }
+        resource_index += 1;
+    }
+    let index = matched.ok_or_else(|| {
+        ClickError::new(format!(
+            "function-level `decreases {measure_name}(...)` in `{}` must exactly match an owned or viewed entry resource",
+            function.signature().name()
+        )).with_proof_refusal(ProofRefusal::Contract)
+    })?;
+    Ok(Some(index))
+}
+
+pub(in crate::surface) fn program_function_termination_plans(
     file: &ClickFile,
     selected_functions: Option<&BTreeSet<String>>,
     executing_names: &BTreeMap<String, String>,
 ) -> Result<
     (
-        Vec<crate::kernel::CFunctionTerminationPlan>,
+        Vec<crate::kernel::FunctionTerminationPlan>,
         BTreeSet<String>,
     ),
     ClickError,
@@ -5065,91 +4693,25 @@ pub(in crate::surface) fn c_function_termination_plans(
         let recursive_measure = function
             .decreases()
             .map(|measure| match measure {
-                CFunctionDecrease::Unresolved(_) => Err(ClickError::new(format!(
+                FunctionDecrease::Unresolved(_) => Err(ClickError::new(format!(
                     "function-level `decreases` in `{}` was never classified; declared-resource expansion did not run",
                     function.signature().name()
                 ))),
-                // In a component of two or more, a binder measure is ranked at
-                // each call by the instance it passes, as an expression
-                // measure is: the body analysis below sees only self-calls.
-                CFunctionDecrease::Binder(binder) if !function.recursion_peers().is_empty() => {
-                    Ok(crate::kernel::CFunctionTerminationMeasure::Expression(
-                        binder.clone(),
+                // Every numeric or named structural measure is ranked by
+                // ordinary obligations at calls, using the entry authority
+                // captured on the function interface.
+                FunctionDecrease::Binder(binder) => {
+                    Ok(crate::kernel::FunctionTerminationMeasure::Expression(binder.clone()))
+                }
+                FunctionDecrease::Numeric(measure) => {
+                    Ok(crate::kernel::FunctionTerminationMeasure::Expression(
+                        termination_measure_source(measure),
                     ))
-                }
-                CFunctionDecrease::Binder(binder) => {
-                    // `decreases t;` names one of this contract's own resource
-                    // binders. The kernel measure is an index into the entry
-                    // resource requirements, so find the clause that declares
-                    // the binder and count the resource requirements before it.
-                    let mut resource_index = 0;
-                    let mut matched = None;
-                    for requirement in function.requires() {
-                        let Requirement::Resource(required) = requirement else {
-                            continue;
-                        };
-                        if matches!(
-                            required,
-                            ResourceClause::Named { binding, .. } if &binding.name == binder
-                        ) {
-                            matched = Some(resource_index);
-                            break;
-                        }
-                        resource_index += 1;
-                    }
-                    let index = matched.ok_or_else(|| {
-                        ClickError::new(format!(
-                            "function-level `decreases {binder}` in `{}` must name an owned or viewed entry resource binder",
-                            function.signature().name()
-                        ))
-                    })?;
-                    Ok(crate::kernel::CFunctionTerminationMeasure::ResourceRequirement(index))
-                }
-                CFunctionDecrease::Numeric(measure) => {
-                    // A bare name stays the measure it has always been: an
-                    // int32 parameter, resolved to an index the termination
-                    // checker analyses the body for, and refused by the same
-                    // message when it names nothing this function has. A
-                    // compound expression is ranked by obligations at the
-                    // recursive calls instead, so the plan carries only the
-                    // declared spelling and the lowered measure travels on the
-                    // contract interface.
-                    let context = format!(
-                        "function-level `decreases` in `{}`",
-                        function.signature().name()
-                    );
-                    let Ok(name) = termination_measure_name(measure, &context) else {
-                        return Ok(crate::kernel::CFunctionTerminationMeasure::Expression(
-                            termination_measure_source(measure),
-                        ));
-                    };
-                    let index = function
-                        .signature()
-                        .parameters()
-                        .iter()
-                        .position(|parameter| parameter.name() == name)
-                        .ok_or_else(|| {
-                            ClickError::new(format!(
-                                "function-level `decreases` in `{}` must name an int32 parameter, not `{name}`",
-                                function.signature().name()
-                            ))
-                        })?;
-                    // A parameter of another numeric type has no body
-                    // analysis; it is an expression measure, ranked by
-                    // obligations at the self-calls as `decreases b + 0`
-                    // would be. Lowering decides whether its type is one a
-                    // measure may have.
-                    if function.signature().parameters()[index].c_type() != C0Type::Int32 {
-                        return Ok(crate::kernel::CFunctionTerminationMeasure::Expression(
-                            termination_measure_source(measure),
-                        ));
-                    }
-                    Ok(crate::kernel::CFunctionTerminationMeasure::NumericParameter(index))
                 }
                 // A tuple is ranked by obligations at the self-calls, like
                 // any expression measure.
-                CFunctionDecrease::Lexicographic(components) => {
-                    Ok(crate::kernel::CFunctionTerminationMeasure::Expression(format!(
+                FunctionDecrease::Lexicographic(components) => {
+                    Ok(crate::kernel::FunctionTerminationMeasure::Expression(format!(
                         "({})",
                         components
                             .iter()
@@ -5158,46 +4720,11 @@ pub(in crate::surface) fn c_function_termination_plans(
                             .join(", ")
                     )))
                 }
-                CFunctionDecrease::Resource(measure) => {
-                    let ResourceClause::Declared {
-                        kind: ResourceKind::Composite,
-                        name: measure_name,
-                        arguments: measure_arguments,
-                        ..
-                    } = measure
-                    else {
-                        return Err(ClickError::new(format!(
-                            "function-level `decreases` in `{}` must name one composite resource",
-                            function.signature().name()
-                        )));
-                    };
-                    let mut resource_index = 0;
-                    let mut matched = None;
-                    for requirement in function.requires() {
-                        let Requirement::Resource(required) = requirement else {
-                            continue;
-                        };
-                        if matches!(
-                            required,
-                            ResourceClause::Declared {
-                                kind: ResourceKind::Composite,
-                                name,
-                                arguments,
-                                ..
-                            } if name == measure_name && arguments == measure_arguments
-                        ) {
-                            matched = Some(resource_index);
-                            break;
-                        }
-                        resource_index += 1;
-                    }
-                    let index = matched.ok_or_else(|| {
-                        ClickError::new(format!(
-                            "function-level `decreases {measure_name}(...)` in `{}` must exactly match an owned or viewed entry resource",
-                            function.signature().name()
-                        ))
-                    })?;
-                    Ok(crate::kernel::CFunctionTerminationMeasure::ResourceRequirement(index))
+                FunctionDecrease::Resource(measure) => {
+                    function_recursion_resource_requirement(function)?;
+                    Ok(crate::kernel::FunctionTerminationMeasure::Expression(
+                        describe_resource_clause(measure),
+                    ))
                 }
             })
             .transpose()?;
@@ -5220,7 +4747,7 @@ pub(in crate::surface) fn c_function_termination_plans(
             requested.insert(function.signature().name().to_string());
         }
         if selected && recursive_measure.is_some() {
-            plans.push(c_function_termination_plan(
+            plans.push(program_function_termination_plan(
                 executing_function_name(executing_names, function.signature().name()),
                 recursive_measure,
                 BTreeMap::new(),
@@ -5234,7 +4761,7 @@ pub(in crate::surface) fn c_function_termination_plans(
 /// a file-scope object by its bare name, or any object by its qualified
 /// `unit::name` spelling.
 ///
-/// An application is keyed on its argument values and the snapshots its
+/// An application is keyed on its argument values and the states its
 /// array-ref arguments carry, and a predicate fact on its arguments; nothing
 /// in either records the ambient memory. A body that read `counter` would make
 /// `read_counter(0)` one term before and after a store to `counter`, and a
@@ -5268,11 +4795,11 @@ fn reject_pure_bodies_reading_c_objects(
         .with_kind(ClickErrorKind::Type)
     }
     for definition in spec_definitions.functions.definitions.values() {
+        let Some(body) = definition.body() else {
+            continue;
+        };
         let mut referenced = BTreeSet::new();
-        super::lowering::collect_contract_expression_referenced_names(
-            definition.body(),
-            &mut referenced,
-        );
+        super::lowering::collect_contract_expression_referenced_names(body, &mut referenced);
         if let Some(object) = read_object(definition.parameters(), referenced, file_scope_objects) {
             return Err(refusal(
                 "pure function",
@@ -5296,13 +4823,20 @@ fn reject_pure_bodies_reading_c_objects(
 
 /// Looks up a C definition using the spelling visible to Click. Header-local
 /// inline bodies have a translation-unit-qualified kernel name, so sidecar
-/// contracts must match `C0Function::source_name()` rather than the execution
-/// identity returned by `C0Function::name()`.
+/// contracts must match `ImportedFunction::source_name()` rather than the execution
+/// identity returned by `ImportedFunction::name()`.
 fn parsed_function_for_source_name<'a>(
-    parsed_sources: &'a BTreeMap<String, (String, syntax::C0Function)>,
+    parsed_sources: &'a BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
     source_name: &str,
     signature: Option<&FunctionSignature>,
-) -> Result<Option<(&'a String, &'a String, &'a syntax::C0Function)>, ClickError> {
+) -> Result<
+    Option<(
+        &'a String,
+        &'a String,
+        &'a crate::languages::interface::ImportedFunction,
+    )>,
+    ClickError,
+> {
     let mut matches = parsed_sources
         .iter()
         .filter(|(_, (path, function))| {
@@ -5318,7 +4852,7 @@ fn parsed_function_for_source_name<'a>(
     if matches.next().is_some() {
         return Err(ClickError::new(format!(
             "source-named inline function `{source_name}` has multiple translation-unit-local definitions"
-        )));
+        )).with_kind(ClickErrorKind::Type));
     }
     Ok(Some(first))
 }
@@ -5329,7 +4863,7 @@ fn parsed_function_for_source_name<'a>(
 /// the parser later confirms.
 pub(in crate::surface) fn parse_c_layouts(
     click_source: &str,
-    c_sources: &CSourceContext<'_>,
+    c_sources: &ProgramSourceContext<'_>,
 ) -> Result<parser::ProgramLayouts, ClickError> {
     parse_c_layouts_for_target(
         click_source,
@@ -5343,31 +4877,61 @@ pub(in crate::surface) fn parse_c_layouts(
 /// rescanned from the entry module alone.
 pub(in crate::surface) fn parse_c_layouts_for_target(
     click_source: &str,
-    c_sources: &CSourceContext<'_>,
+    c_sources: &ProgramSourceContext<'_>,
     target: CTarget,
 ) -> Result<parser::ProgramLayouts, ClickError> {
     let verifying_paths = super::verifying_source_paths(click_source)?;
     if let ProgramSource::Program { import, execution } = &c_sources.source {
-        if verifying_paths != vec![import.logical_source().to_string()] {
+        let mut verifying = verifying_paths
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        let mut prepared = import.logical_sources();
+        verifying.sort_unstable();
+        prepared.sort_unstable();
+        if verifying != prepared {
             return Err(ClickError::new(format!(
                 "prepared {} import logical source must exactly match the verifying clause",
                 import.language()
             )));
         }
-        let mut layouts = parser::ProgramLayouts::of_execution(execution);
+        let mut layouts = parser::ProgramLayouts::of_execution(
+            execution,
+            import.language() == crate::languages::SourceLanguage::Cpp,
+        );
         layouts.language = Some(import.language());
         return Ok(layouts);
     }
     c_frontend::c_layouts(verifying_paths, c_sources, target)
 }
 
+/// A C++ method's receiver, its first parameter `this`.
+fn receiver(
+    function: &crate::languages::interface::ImportedFunction,
+) -> Option<&crate::languages::interface::ImportedParameter> {
+    function
+        .parameters()
+        .first()
+        .filter(|parameter| parameter.name() == "this")
+}
+
+/// Whether a C++ method's receiver is `const`.
+fn receiver_constant(function: &crate::languages::interface::ImportedFunction) -> bool {
+    receiver(function)
+        .is_some_and(crate::languages::interface::ImportedParameter::pointee_is_constant)
+}
+
 impl parser::ProgramLayouts {
     /// The layouts and per-function locals of a prepared program's
     /// execution. A prepared program exposes no globals or unions.
-    fn of_execution(execution: &crate::languages::PreparedExecution) -> Self {
+    fn of_execution(execution: &crate::languages::PreparedExecution, cpp: bool) -> Self {
         let mut tables = parser::ProgramLayouts {
             struct_layouts: execution.layouts.clone(),
             record_spellings: execution.record_spellings.clone(),
+            rust_binding_conversions: std::sync::Arc::new(
+                execution.rust_binding_conversions.clone(),
+            ),
+            cpp_binding_conversions: std::sync::Arc::new(execution.cpp_binding_conversions.clone()),
             ..Default::default()
         };
         let source_names = execution
@@ -5376,6 +4940,17 @@ impl parser::ProgramLayouts {
             .map(|function| (function.name(), function.source_name()))
             .collect::<BTreeMap<_, _>>();
         for function in &execution.functions {
+            if (cpp && function.prelowered_kernel_function().is_some())
+                || function
+                    .source_sites()
+                    .is_some_and(|sites| !sites.object_bindings.is_empty())
+            {
+                tables
+                    .reference_binding_functions
+                    .insert(function.source_name().to_string(), function.clone());
+            }
+            tables.register_local_bindings(function);
+            tables.register_string_literals(function.string_literals());
             let captures = function.closure_captures();
             if !captures.is_empty() {
                 tables.closure_captures.insert(
@@ -5383,7 +4958,7 @@ impl parser::ProgramLayouts {
                     captures
                         .iter()
                         .map(|capture| FunctionParameter {
-                            click_type: ClickType::C(capture.c_type()),
+                            click_type: ClickType::Program(capture.interface_type()),
                             name: capture.name().to_string(),
                             struct_name: None,
                             function_pointer_signature: None,
@@ -5396,7 +4971,7 @@ impl parser::ProgramLayouts {
             }
             tables.aggregate_objects.insert(
                 function.source_name().to_string(),
-                function.local_struct_values().clone(),
+                source_struct_names(function.local_struct_values()),
             );
             if let Some(interface) = function.trait_interface()
                 && let Some(interface) = source_names.get(interface)
@@ -5411,27 +4986,31 @@ impl parser::ProgramLayouts {
                     function
                         .receiver_calls()
                         .iter()
-                        .map(|(callee, holder)| {
-                            (
-                                source_names
-                                    .get(callee.as_str())
-                                    .map_or(callee.as_str(), |name| name)
-                                    .to_string(),
-                                holder.clone(),
-                            )
+                        .map(|call| crate::languages::interface::CppReceiverCall {
+                            method: execution
+                                .overload_paths
+                                .get(&call.method)
+                                .map(String::as_str)
+                                .or_else(|| source_names.get(call.method.as_str()).copied())
+                                .unwrap_or(&call.method)
+                                .to_string(),
+                            dispatch: call.dispatch,
+                            holder: call.holder.clone(),
                         })
                         .collect(),
                 );
             }
-            for c_type in function
+            for interface_type in function
                 .parameters()
                 .iter()
-                .map(|parameter| parameter.c_type())
+                .map(|parameter| parameter.interface_type())
                 .chain([function.return_type()])
             {
-                // An enum a parameter or result holds or refers to.
-                if let C0Type::Parameter(enum_type) | C0Type::ParameterPointer(enum_type) = c_type
-                    && enum_type.is_enum()
+                // An enum or a `Vec` a parameter or result holds or refers to.
+                if let InterfaceType::Parameter(enum_type)
+                | InterfaceType::ParameterPointer(enum_type) = interface_type
+                    && (enum_type.is_enum()
+                        || generics::primitive_instance_of(enum_type.name()).is_some())
                 {
                     tables
                         .rust_enum_types
@@ -5439,6 +5018,9 @@ impl parser::ProgramLayouts {
                 }
             }
             if let Some(generic) = function.generic_instance() {
+                if let Some(target) = &function.rust_destructor {
+                    tables.rust_destructor_instances.push(target.clone());
+                }
                 tables.rust_generic_instances.push((
                     function.source_name().to_string(),
                     source_names
@@ -5448,10 +5030,42 @@ impl parser::ProgramLayouts {
                     function
                         .parameters()
                         .iter()
-                        .map(|parameter| parameter.c_type())
+                        .map(|parameter| parameter.interface_type())
                         .collect(),
                     function.return_type(),
+                    function
+                        .parameters()
+                        .iter()
+                        .map(|parameter| {
+                            written_parameter_name(parameter.name(), parameter.is_reference())
+                                .to_string()
+                        })
+                        .collect(),
+                    receiver_constant(function),
                 ));
+            }
+            if let Some(signature) = &function.cpp_source_signature {
+                tables.cpp_signatures.insert(
+                    signature,
+                    function.name(),
+                    receiver(function).is_none() && function.closure_captures().is_empty(),
+                );
+            }
+            if let Some(path) = execution.overload_paths.get(function.name()) {
+                tables
+                    .cpp_overloads
+                    .entry(path.clone())
+                    .or_default()
+                    .push(parser::CppOverload {
+                        name: function.source_name().to_string(),
+                        constant: receiver_constant(function),
+                        parameters: function
+                            .parameters()
+                            .iter()
+                            .skip(usize::from(receiver(function).is_some()))
+                            .map(|parameter| parameter.interface_type())
+                            .collect(),
+                    });
             }
             if let Some((trait_name, arguments)) =
                 crate::languages::rust::names::interface_instance(function.name())
@@ -5462,19 +5076,27 @@ impl parser::ProgramLayouts {
                     .or_default()
                     .insert(arguments);
             }
-            if let Some(method) = function.dispatched_method()
-                && let Some(method) = source_names.get(method)
-            {
+            if function.has_cpp_virtual_call() {
                 tables
                     .virtual_dispatches
-                    .push((function.source_name().to_string(), method.to_string()));
+                    .insert(function.source_name().to_string());
             }
             tables.local_struct_pointers.insert(
                 function.source_name().to_string(),
                 parser::FunctionLocals {
                     execution_name: Some(function.name().to_string()),
-                    struct_pointers: function.local_struct_pointers().clone(),
-                    references: function.local_references().clone(),
+                    struct_pointers: source_struct_names(function.local_struct_pointers()),
+                    references: function
+                        .local_references()
+                        .iter()
+                        .filter_map(|name| name.source_spelling().map(str::to_owned))
+                        .collect(),
+                    pointers: function
+                        .local_pointers()
+                        .iter()
+                        .filter_map(|name| name.source_spelling().map(str::to_owned))
+                        .collect(),
+                    loop_iterators: function.loop_iterators().to_vec(),
                 },
             );
         }
@@ -5486,12 +5108,12 @@ impl parser::ProgramLayouts {
 pub(in crate::surface) fn parse_verified_sources(
     file: &ClickFile,
     c_sources: &BTreeMap<&str, &str>,
-) -> Result<BTreeMap<String, (String, syntax::C0Function)>, ClickError> {
+) -> Result<BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>, ClickError> {
     let sources = c_sources
         .iter()
         .map(|(path, source)| (*path, *source))
         .collect::<Vec<_>>();
-    let context = CSourceContext::bundle(&sources);
+    let context = ProgramSourceContext::bundle(&sources);
     parse_verified_sources_context(file, &context)
 }
 
@@ -5514,7 +5136,7 @@ pub(in crate::surface) fn parse_verified_sources(
 /// cached was computed while the name was still in the registry. No caller
 /// joins a session today, so this is a lock rather than a code path in use.
 fn record_never_address_taken_locals(
-    parsed_sources: &BTreeMap<String, (String, syntax::C0Function)>,
+    parsed_sources: &BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
     session_is_fresh: bool,
 ) {
     let summary = crate::languages::c::address_taken::summarize_address_taken(
@@ -5529,30 +5151,30 @@ fn record_never_address_taken_locals(
     }
 }
 
-/// A prepared declaration whose parameters the import knows only by
-/// position, a Rust `extern` block item, named by its sidecar `extern fn`
-/// head. Its types stay the declaration's, which the head is checked against.
+/// Names a prepared declaration's positional parameters from its sidecar
+/// contract. The head is still checked against the imported types.
 fn named_by_extern_head(
-    file: &ClickFile,
-    function: &syntax::C0Function,
-) -> Result<syntax::C0Function, ClickError> {
+    blocks: &BTreeMap<&str, &FunctionBlock>,
+    function: &crate::languages::interface::ImportedFunction,
+    language: crate::languages::SourceLanguage,
+) -> Result<crate::languages::interface::ImportedFunction, ClickError> {
     if !function.has_positional_parameters() {
         return Ok(function.clone());
     }
-    let Some(block) = file
-        .function_blocks()
-        .iter()
-        .find(|block| block.signature().name() == function.source_name())
-    else {
+    let Some(block) = blocks.get(function.source_name()) else {
         return Ok(function.clone());
     };
     if !block.is_external() {
-        return Err(ClickError::new(format!(
-            "`{}` is declared in an `extern` block and has no body to verify; state its contract with `extern fn`",
-            block.signature().name()
-        ))
-        .with_kind(ClickErrorKind::Type)
-        .at_declaration(block.signature().name()));
+        let reason = if language == crate::languages::SourceLanguage::Rust {
+            "is declared in an `extern` block and has no body to verify; state its contract with `extern fn`"
+        } else {
+            "is an external declaration and has no body to verify; state its contract with `extern`"
+        };
+        return Err(
+            ClickError::new(format!("`{}` {reason}", block.signature().name()))
+                .with_kind(ClickErrorKind::Type)
+                .at_declaration(block.signature().name()),
+        );
     }
     // A head of another arity keeps the declaration's positions, and the
     // signature check reports the difference.
@@ -5562,20 +5184,20 @@ fn named_by_extern_head(
                 .signature()
                 .parameters()
                 .iter()
-                .map(|parameter| parameter.name()),
+                .map(|parameter| (parameter.name(), parameter.binding_name())),
         )
         .unwrap_or_else(|| function.clone()))
 }
 
 pub(in crate::surface) fn parse_verified_sources_context(
     file: &ClickFile,
-    c_sources: &CSourceContext<'_>,
-) -> Result<BTreeMap<String, (String, syntax::C0Function)>, ClickError> {
+    c_sources: &ProgramSourceContext<'_>,
+) -> Result<BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>, ClickError> {
     parse_verified_sources_context_with_entry(file, c_sources, ProgramEntryStorage::Build)
 }
 
-/// Whether parsing the verifying sources also builds `main`'s program-entry
-/// storage. Storage is as large as the program's static objects; a caller
+/// Whether parsing the verifying sources also builds program-entry and
+/// callee static storage. Storage is as large as the program's static objects; a caller
 /// that reads only function names, signatures, and call graphs (the
 /// external-dependency summary) skips it. Static initializers are validated
 /// either way, so both report the same source errors.
@@ -5587,9 +5209,45 @@ pub(in crate::surface) enum ProgramEntryStorage {
 
 pub(in crate::surface) fn parse_verified_sources_context_with_entry(
     file: &ClickFile,
-    c_sources: &CSourceContext<'_>,
+    c_sources: &ProgramSourceContext<'_>,
     entry_storage: ProgramEntryStorage,
-) -> Result<BTreeMap<String, (String, syntax::C0Function)>, ClickError> {
+) -> Result<BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>, ClickError> {
+    let mut functions = import_verified_sources(file, c_sources, entry_storage)?;
+    if entry_storage == ProgramEntryStorage::Build {
+        attach_callee_static_storage(&mut functions);
+    }
+    Ok(functions)
+}
+
+/// Gives each imported function the static storage of the functions its body
+/// calls directly, beyond its own: its entry installs that storage with its
+/// own in one region, so none of its calls has storage to install.
+fn attach_callee_static_storage(
+    functions: &mut BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
+) {
+    let storage = functions
+        .iter()
+        .map(|(name, (_, function))| (name.clone(), function.kernel_static_storage()))
+        .collect::<BTreeMap<_, _>>();
+    for (name, (_, function)) in functions.iter_mut() {
+        let callees = match function.prelowered_kernel_function() {
+            Some(lowered) => crate::kernel::program_function_callees(lowered),
+            None => c_statement_calls(function).into_iter().flatten().collect(),
+        };
+        let own = &storage[name];
+        function.callee_static_storage = callees
+            .iter()
+            .filter(|callee| *callee != name)
+            .filter_map(|callee| storage.get(callee)?.static_storage_beyond(own))
+            .collect();
+    }
+}
+
+fn import_verified_sources(
+    file: &ClickFile,
+    c_sources: &ProgramSourceContext<'_>,
+    entry_storage: ProgramEntryStorage,
+) -> Result<BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>, ClickError> {
     let build_storage = entry_storage == ProgramEntryStorage::Build;
     if file.selected_thread_runtime()
         == crate::languages::c::thread_runtime::CThreadRuntime::ModeledPthread
@@ -5626,11 +5284,23 @@ pub(in crate::surface) fn parse_verified_sources_context_with_entry(
     }
 
     if let ProgramSource::Program { import, execution } = &c_sources.source {
-        if file.verifying_sources != vec![import.logical_source().to_string()] {
+        let mut verifying = file
+            .verifying_sources
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        let mut prepared = import.logical_sources();
+        verifying.sort_unstable();
+        prepared.sort_unstable();
+        if verifying != prepared {
             return Err(ClickError::new(format!(
                 "prepared {} import logical source must exactly match the verifying clause",
                 import.language()
             )));
+        }
+        let mut blocks = BTreeMap::new();
+        for block in file.function_blocks() {
+            blocks.entry(block.signature().name()).or_insert(block);
         }
         return execution
             .functions
@@ -5639,8 +5309,8 @@ pub(in crate::surface) fn parse_verified_sources_context_with_entry(
                 Ok((
                     function.name().to_string(),
                     (
-                        import.logical_source().to_string(),
-                        named_by_extern_head(file, function)?,
+                        import.source_of(function.name()).to_string(),
+                        named_by_extern_head(&blocks, function, import.language())?,
                     ),
                 ))
             })
@@ -5651,23 +5321,39 @@ pub(in crate::surface) fn parse_verified_sources_context_with_entry(
         .function_blocks()
         .iter()
         .filter(|function| function.is_external())
-        .map(|function| function.signature().name())
+        .map(|function| {
+            let variable_arguments = function
+                .signature()
+                .parameters()
+                .iter()
+                // A contract's `let` value parameters follow `...args`.
+                .any(|parameter| {
+                    matches!(
+                        parameter.click_type,
+                        ClickType::Program(InterfaceType::Parameter(parameter_type))
+                            if parameter_type
+                                == crate::languages::c::variadic::variable_arguments_type()
+                    )
+                });
+            (function.signature().name(), variable_arguments)
+        })
         .collect::<Vec<_>>();
     c_frontend::link_c_units(
         &file.verifying_sources,
         file.selected_c_target(),
         file.selected_thread_runtime(),
         &external_functions,
+        &file.c_library_values,
         c_sources,
         build_storage,
     )
 }
 
 fn validate_modeled_pthread_calls(
-    statement: &syntax::C0Statement,
+    statement: &syntax::CStatement,
     source_path: &str,
 ) -> Result<(), ClickError> {
-    use syntax::{C0Expression as E, C0Statement as S};
+    use syntax::{CExpression as E, CStatement as S};
     fn is_null(expression: &E) -> bool {
         match expression {
             E::Int32Literal(0) => true,
@@ -5681,12 +5367,12 @@ fn validate_modeled_pthread_calls(
             arguments,
             ..
         }
-        | S::CallAssign {
+        | S::CallResult {
             function_name,
             arguments,
             ..
-        } => match function_name.as_str() {
-            "pthread_create" => {
+        } => match PthreadOperation::for_name(function_name) {
+            Some(PthreadOperation::Create) => {
                 if arguments.len() != 4
                     || !is_null(&arguments[1])
                     || !matches!(&arguments[2], E::FunctionAddress(_))
@@ -5696,19 +5382,21 @@ fn validate_modeled_pthread_calls(
                     )));
                 }
             }
-            "pthread_join" if arguments.len() != 2 || !is_null(&arguments[1]) => {
+            Some(PthreadOperation::Join) if arguments.len() != 2 || !is_null(&arguments[1]) => {
                 return Err(ClickError::new(format!(
                     "modeled-pthread `pthread_join` in `{source_path}` requires a null result slot"
                 )));
             }
-            "pthread_mutex_init" if arguments.len() != 2 || !is_null(&arguments[1]) => {
+            Some(PthreadOperation::Mutex(MutexOperation::Init))
+                if arguments.len() != 2 || !is_null(&arguments[1]) =>
+            {
                 return Err(ClickError::new(format!(
                     "modeled-pthread `pthread_mutex_init` in `{source_path}` requires null attributes"
                 )));
             }
-            "pthread_mutex_lock" | "pthread_mutex_unlock" | "pthread_mutex_destroy"
-                if arguments.len() != 1 =>
-            {
+            Some(PthreadOperation::Mutex(
+                MutexOperation::Lock | MutexOperation::Unlock | MutexOperation::Destroy,
+            )) if arguments.len() != 1 => {
                 return Err(ClickError::new(format!(
                     "modeled-pthread `{function_name}` in `{source_path}` requires one mutex argument"
                 )));
@@ -5728,16 +5416,23 @@ fn validate_modeled_pthread_calls(
             validate_modeled_pthread_calls(then_branch, source_path)?;
             validate_modeled_pthread_calls(else_branch, source_path)?;
         }
-        S::While { body, .. } | S::DoWhile { body, .. } => {
+        S::While { test, body, .. } | S::DoWhile { test, body, .. } => {
+            if let Some(test) = test {
+                validate_modeled_pthread_calls(test, source_path)?;
+            }
             validate_modeled_pthread_calls(body, source_path)?;
         }
         S::For {
+            test,
             initializer,
             step,
             body,
             ..
         } => {
             validate_modeled_pthread_calls(initializer, source_path)?;
+            if let Some(test) = test {
+                validate_modeled_pthread_calls(test, source_path)?;
+            }
             validate_modeled_pthread_calls(step, source_path)?;
             validate_modeled_pthread_calls(body, source_path)?;
         }
@@ -5751,10 +5446,70 @@ fn validate_modeled_pthread_calls(
     Ok(())
 }
 
-pub(in crate::surface) fn external_c0_function(
+/// `function`, an `extern` declaration's interface, with the program's
+/// externally linked file-scope objects, which its contract may read as a
+/// verified function's contract reads them. Every defined function is linked
+/// to the same externally visible objects; a file-scope `static` belongs to
+/// its own translation unit, which an `extern` function is not in.
+fn with_linked_globals(
+    function: crate::languages::interface::ImportedFunction,
+    parsed_sources: &BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
+) -> crate::languages::interface::ImportedFunction {
+    let Some((_, defined)) = parsed_sources
+        .values()
+        .find(|(_, defined)| !defined.globals().is_empty() || !defined.global_arrays().is_empty())
+    else {
+        return function;
+    };
+    function
+        .with_globals(
+            defined
+                .globals()
+                .iter()
+                .filter(|(_, object)| !object.is_file_static())
+                .map(|(name, object)| (name.clone(), object.clone()))
+                .collect(),
+        )
+        .with_global_arrays(
+            defined
+                .global_arrays()
+                .iter()
+                .filter(|(_, object)| !object.is_file_static())
+                .map(|(name, object)| (name.clone(), object.clone()))
+                .collect(),
+        )
+        .with_global_aggregates(
+            defined
+                .global_aggregates()
+                .iter()
+                .filter(|(_, object)| !object.is_file_static())
+                .map(|(name, object)| (name.clone(), object.clone()))
+                .collect(),
+        )
+        .with_global_aggregate_arrays(
+            defined
+                .global_aggregate_arrays()
+                .iter()
+                .filter(|(_, object)| !object.is_file_static())
+                .map(|(name, object)| (name.clone(), object.clone()))
+                .collect(),
+        )
+}
+
+pub(in crate::surface) fn external_c_function(
     function_block: &FunctionBlock,
-) -> syntax::C0Function {
-    syntax::C0Function::external(
+) -> crate::languages::interface::ImportedFunction {
+    external_c_function_with_layouts(function_block, &BTreeMap::new())
+}
+
+/// The C interface of a bodiless function block. A struct passed by value
+/// carries its layout, as a parsed C declaration's parameter does: the
+/// call copies the argument into an object of that layout.
+pub(in crate::surface) fn external_c_function_with_layouts(
+    function_block: &FunctionBlock,
+    struct_layouts: &BTreeMap<String, crate::languages::interface::RecordLayout>,
+) -> crate::languages::interface::ImportedFunction {
+    crate::languages::interface::ImportedFunction::external(
         function_block.signature().return_type(),
         function_block.signature().name().to_string(),
         function_block
@@ -5762,23 +5517,63 @@ pub(in crate::surface) fn external_c0_function(
             .parameters()
             .iter()
             .map(|parameter| {
-                syntax::C0Parameter::new(
-                    parameter.c_type(),
-                    parameter.name().to_string(),
-                    parameter.struct_name().map(str::to_string),
-                )
-                .with_constant(parameter.is_constant())
-                .with_pointee_constant(parameter.pointee_is_constant())
-                .with_reference(parameter.is_reference())
+                let program_parameter =
+                    crate::languages::interface::ImportedParameter::from_binding(
+                        parameter.interface_type(),
+                        parameter.binding_name(),
+                        parameter.struct_name().map(str::to_string),
+                    );
+                let program_parameter = match parameter
+                    .struct_name()
+                    .filter(|_| program_parameter.is_struct_value())
+                    .and_then(|name| Some((name, struct_layouts.get(name)?)))
+                {
+                    Some((name, layout)) => {
+                        program_parameter.with_struct_value(name.to_string(), layout.clone())
+                    }
+                    None => program_parameter,
+                };
+                // A Rust reference or box to a symbolic struct designates
+                // its whole object, as the import states for the signature.
+                let program_parameter = match parameter
+                    .struct_name()
+                    .filter(|_| {
+                        !program_parameter.is_struct_value()
+                            && parameter.interface_type().is_pointer()
+                    })
+                    .and_then(|name| struct_layouts.get(name))
+                    .map(|layout| layout.size())
+                {
+                    Some(size @ crate::kernel::LayoutSize::Of(_)) => {
+                        program_parameter.with_fixed_reference_bounds(size)
+                    }
+                    _ => program_parameter,
+                };
+                program_parameter
+                    .with_constant(parameter.is_constant())
+                    .with_pointee_constant(parameter.pointee_is_constant())
+                    .with_reference(parameter.is_reference())
             })
             .collect(),
     )
     .with_return_pointee_constant(function_block.signature().return_pointee_is_constant())
     .with_return_reference(function_block.signature().returns_reference())
+    // A struct pointer's declared pointee is its element: `p[a..b]` counts
+    // whole structs in the contract's clauses, and raising reads the same
+    // layout back.
+    .with_parameter_pointee_layouts(struct_layouts)
 }
 
 /// An instance block's head for the generic interface `name`'s trait, at
 /// `i32`: `crate_name::Scale<i32>`.
+pub(in crate::surface) fn generic_interface_abstract_type_context(name: &str) -> String {
+    format!(
+        "the generic interface `{}` does not mean something at every type: a value of an abstract type has `==` and `!=` only, so a clause that needs more belongs in an instance's block, such as `trait {}`",
+        crate::languages::rust::names::rust_display_name(name).unwrap_or_else(|| name.to_string()),
+        generic_instance_example(name),
+    )
+}
+
 fn generic_instance_example(name: &str) -> String {
     let display =
         crate::languages::rust::names::rust_display_name(name).unwrap_or_else(|| name.to_string());
@@ -5795,16 +5590,21 @@ fn generic_instance_example(name: &str) -> String {
 }
 
 pub(in crate::surface) fn build_function_environment(
-    parsed_sources: &BTreeMap<String, (String, syntax::C0Function)>,
+    parsed_sources: &BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
     function_blocks: &[FunctionBlock],
-    contract_definitions: &[ContractDefinition],
+    file: &ClickFile,
     spec_definitions: SpecDefinitions<'_>,
     resource_environment: &ResourceEnvironment,
-) -> Result<CExecutionEnvironment, ClickError> {
-    let mut environment = CExecutionEnvironment::new();
-    for definition in contract_definitions {
+) -> Result<ExecutionEnvironment, ClickError> {
+    let mut environment = ExecutionEnvironment::new();
+    let lower_contract = |definition: &ContractDefinition,
+                          kind: &str|
+     -> Result<FunctionContract, ClickError> {
         let function_block = definition.function_block();
-        let parsed_function = external_c0_function(function_block);
+        let parsed_function = with_linked_globals(
+            external_c_function_with_layouts(function_block, resource_environment.struct_layouts()),
+            parsed_sources,
+        );
         let InitialClaimContext {
             state, arguments, ..
         } = initial_claim_context_with_caller_owner(
@@ -5812,15 +5612,12 @@ pub(in crate::surface) fn build_function_environment(
             &parsed_function,
             resource_environment,
             spec_definitions,
-            &format!("{}.named contract", definition.name()),
+            &format!("{}.{kind}", definition.name()),
             None,
         )
         .map_err(|error| {
             error
-                .with_context(format!(
-                    "could not prepare named contract `{}`",
-                    definition.name()
-                ))
+                .with_context(format!("could not prepare {kind} `{}`", definition.name()))
                 .at_declaration(definition.name())
         })?;
         let function = annotated_function(
@@ -5833,21 +5630,18 @@ pub(in crate::surface) fn build_function_environment(
         )
         .map_err(|error| {
             error
-                .with_context(format!(
-                    "could not lower named contract `{}`",
-                    definition.name()
-                ))
+                .with_context(format!("could not lower {kind} `{}`", definition.name()))
                 .at_declaration(definition.name())
         })?;
-        let contract = CFunctionContract::new(definition.name(), function)
+        let contract = FunctionContract::new(definition.name(), function)
             .and_then(|contract| {
                 contract.with_value_parameters(definition.value_parameters().len())
             })
             .ok_or_else(|| {
-                ClickError::new(format!(
-                    "named contract `{}` cannot be applied opaquely",
-                    definition.name()
-                ))
+                crate::surface::lowering::opaque_contract_refusal(
+                    definition.name(),
+                    format!("{kind} `{}` cannot be applied opaquely", definition.name()),
+                )
             })?;
         let proof_parameters = definition
             .proof_parameters()
@@ -5861,9 +5655,22 @@ pub(in crate::surface) fn build_function_environment(
                 )
             })
             .collect::<Result<Vec<_>, _>>()?;
+        Ok(contract.with_proof_parameters(proof_parameters))
+    };
+    for definition in file.contract_definitions() {
         environment =
-            environment.with_function_contract(contract.with_proof_parameters(proof_parameters));
+            environment.with_function_contract(lower_contract(definition, "named contract")?);
     }
+    let override_contracts = file
+        .override_contracts
+        .iter()
+        .map(|(method, definition)| {
+            Ok((
+                method.clone(),
+                lower_contract(definition, "implementation interface")?,
+            ))
+        })
+        .collect::<Result<BTreeMap<_, _>, ClickError>>()?;
     // A generic trait's interface, `trait p::Scale<T>`, holds for every
     // type: it is lowered once with its type parameters abstract, so a
     // clause that does not mean something at every type is refused here,
@@ -5873,7 +5680,10 @@ pub(in crate::surface) fn build_function_environment(
         .filter(|block| block.is_external() && block.signature().has_abstract_types())
     {
         let name = function_block.signature().name();
-        let parsed_function = external_c0_function(function_block);
+        let parsed_function = with_linked_globals(
+            external_c_function_with_layouts(function_block, resource_environment.struct_layouts()),
+            parsed_sources,
+        );
         let InitialClaimContext {
             state, arguments, ..
         } = initial_claim_context_with_caller_owner(
@@ -5905,7 +5715,7 @@ pub(in crate::surface) fn build_function_environment(
         let argument_values = arguments
             .iter()
             .map(|argument| match argument {
-                CExpression::Value(value) => Some(value.clone()),
+                ProgramExpression::Value(value) => Some(value.clone()),
                 _ => None,
             })
             .collect::<Option<Vec<_>>>()
@@ -5915,19 +5725,16 @@ pub(in crate::surface) fn build_function_environment(
                 ))
                 .at_declaration(name)
             })?;
-        crate::kernel::c_check_contract_clauses_lower(
+        crate::kernel::check_contract_argument_clauses_lower(
             &function,
             &state,
             &argument_values,
             &crate::kernel::PureFactContext::new(),
         )
         .map_err(|reason| {
-            ClickError::new(reason).with_context(format!(
-                "the generic interface `{}` does not mean something at every type: a value of an abstract type has `==` and `!=` only, so a clause that needs more belongs in an instance's block, such as `trait {}`",
-                crate::languages::rust::names::rust_display_name(name).unwrap_or_else(|| name.to_string()),
-                generic_instance_example(name),
-            ))
-            .at_declaration(name)
+            ClickError::new(reason)
+                .with_context(generic_interface_abstract_type_context(name))
+                .at_declaration(name)
         })?;
     }
     for (source_path, function) in parsed_sources.values() {
@@ -5989,6 +5796,7 @@ pub(in crate::surface) fn build_function_environment(
                 let mut function = function
                     .to_kernel_function()
                     .with_resource_summary(resource_requires, resource_ensures)
+                    .with_fresh_result_allocation(function_block.allocates_result())
                     .with_resource_constructors(resource_constructors)
                     .with_composite_resource_definitions(composite_resource_definitions(
                         resource_environment,
@@ -6010,18 +5818,20 @@ pub(in crate::surface) fn build_function_environment(
                 // ranks calls to, and a function without an expression measure ranks
                 // none.
                 let recursion_binder = match function_block.decreases() {
-                    Some(CFunctionDecrease::Binder(binder))
-                        if !function_block.recursion_peers().is_empty() =>
-                    {
-                        Some(binder.clone())
-                    }
+                    Some(FunctionDecrease::Binder(binder)) => Some(binder.clone()),
                     _ => None,
                 };
-                if !recursion_measure.is_empty() || recursion_binder.is_some() {
+                let recursion_resource = function_recursion_resource_requirement(function_block)?;
+                if !recursion_measure.is_empty()
+                    || recursion_binder.is_some()
+                    || recursion_resource.is_some()
+                {
                     function =
                         function.with_recursion_peers(function_block.recursion_peers().to_vec());
                 }
-                function = function.with_recursion_binder(recursion_binder);
+                function = function
+                    .with_recursion_binder(recursion_binder)
+                    .with_recursion_resource(recursion_resource);
                 function = function.with_recursion_measure(recursion_measure);
                 function = function
                     .with_trailing_value_parameters(function_block.witness_count())
@@ -6031,9 +5841,9 @@ pub(in crate::surface) fn build_function_environment(
                             function_block.signature().name()
                         ))
                     })?;
-                if function_block.signature().exceptional_type().is_some() {
+                if let Some(exceptional_type) = function_block.signature().exceptional_type() {
                     function = function
-                        .with_int32_exceptional_outcome()
+                        .with_exceptional_outcome(exceptional_type.to_kernel_type())
                         .with_exceptional_ensures(exceptional_ensures);
                 }
                 if resource_derived_mutable_frame {
@@ -6044,31 +5854,15 @@ pub(in crate::surface) fn build_function_environment(
             }
             None => function.to_kernel_function(),
         };
-        let unwritten_coercion = function_block.is_none() && is_object_coercion(function.name());
         if closure_captures > 0 {
-            environment = with_closure_instance(environment, &function, closure_captures)?;
-        }
-        // A trait's or class's object carries no state when its sidecar
-        // declares no functions: making one from a reference to the struct
-        // or derived class, or the reference back, moves nothing.
-        if unwritten_coercion {
-            let no_op = function.clone().with_contract(
-                vec![],
-                vec![],
-                vec![],
-                vec![CFunctionContractClaim::body_safety()],
-                true,
-            );
-            let rule = crate::kernel::c_external_function_rule(no_op.clone()).ok_or_else(|| {
-                ClickError::new(format!(
-                    "object coercion `{}` cannot be applied opaquely",
-                    function.name()
-                ))
-            })?;
-            environment = environment
-                .with_function(no_op)
-                .with_external_function_rule(rule);
-            continue;
+            let contract = FunctionContract::for_closure(function.clone(), closure_captures)
+                .ok_or_else(|| {
+                    ClickError::new(format!(
+                        "closure `{}` has a contract that cannot be applied opaquely",
+                        crate::languages::display_source_names(function.name())
+                    ))
+                })?;
+            environment = environment.with_function_contract(contract);
         }
         environment = environment.with_function(function);
     }
@@ -6078,7 +5872,7 @@ pub(in crate::surface) fn build_function_environment(
     // building one costs an entry construction.
     let mut referenced = BTreeSet::new();
     for (_, parsed) in parsed_sources.values() {
-        referenced.extend(c0_statement_calls(parsed).into_iter().flatten());
+        referenced.extend(c_statement_calls(parsed).into_iter().flatten());
     }
     // A prepared frontend's bodiless library function keeps its prepared
     // interface, which can return a constructed record by value; the
@@ -6091,9 +5885,15 @@ pub(in crate::surface) fn build_function_environment(
         .values()
         .filter_map(|(_, function)| function.trait_interface())
         .collect::<BTreeSet<_>>();
-    for function_block in function_blocks
+    for (function_block, dispatch) in function_blocks
         .iter()
         .filter(|function| function.is_external())
+        .map(|block| (block, crate::kernel::CallDispatch::Direct))
+        .chain(
+            file.cpp_virtual_interfaces
+                .values()
+                .map(|block| (block, crate::kernel::CallDispatch::CppVirtual)),
+        )
     {
         let name = function_block.signature().name();
         if !referenced.contains(name)
@@ -6102,8 +5902,17 @@ pub(in crate::surface) fn build_function_environment(
             continue;
         }
         let parsed_function = match prepared_interfaces.get(name) {
+            Some(prepared) if dispatch == crate::kernel::CallDispatch::CppVirtual => {
+                prepared.cpp_virtual_declaration()
+            }
             Some(prepared) => (*prepared).clone(),
-            None => external_c0_function(function_block),
+            None => with_linked_globals(
+                external_c_function_with_layouts(
+                    function_block,
+                    resource_environment.struct_layouts(),
+                ),
+                parsed_sources,
+            ),
         };
         let InitialClaimContext {
             state, arguments, ..
@@ -6124,19 +5933,25 @@ pub(in crate::surface) fn build_function_environment(
             resource_environment,
         )?;
         let mut rule =
-            crate::kernel::c_external_function_rule(function.clone()).ok_or_else(|| {
-                ClickError::new(format!(
-                    "external function `{}` has a contract that cannot be applied opaquely",
-                    function_block.signature().name()
-                ))
+            crate::kernel::program_external_function_rule(function.clone()).ok_or_else(|| {
+                crate::surface::lowering::opaque_contract_refusal(
+                    name,
+                    format!(
+                        "external function `{name}` has a contract that cannot be applied opaquely"
+                    ),
+                )
             })?;
+        if dispatch == crate::kernel::CallDispatch::CppVirtual {
+            environment = environment.with_cpp_virtual_rule(rule);
+            continue;
+        }
         // A crate trait method's interface is also the named contract its
         // implementations refine.
         if interfaces.contains(name) {
-            let contract = CFunctionContract::new(name, function.clone()).ok_or_else(|| {
-                ClickError::new(format!(
-                    "trait method interface `{name}` has a contract that cannot be applied opaquely"
-                ))
+            let contract = FunctionContract::new(name, function.clone()).ok_or_else(|| {
+                crate::surface::lowering::opaque_contract_refusal(
+                    name, format!("trait method interface `{name}` has a contract that cannot be applied opaquely"),
+                )
             })?;
             environment = environment.with_function_contract(contract);
         }
@@ -6154,18 +5969,177 @@ pub(in crate::surface) fn build_function_environment(
             .with_function(function)
             .with_external_function_rule(rule);
     }
-    check_trait_method_implementations(&environment, parsed_sources, function_blocks)?;
+    environment = install_reference_binding_contracts(
+        environment,
+        &file.binding_contracts,
+        parsed_sources,
+        spec_definitions,
+        resource_environment,
+    )?;
+    check_trait_method_implementations(
+        &environment,
+        parsed_sources,
+        function_blocks,
+        &override_contracts,
+    )?;
     Ok(environment)
 }
 
-/// Checks that each crate trait method implementation's contract refines the
-/// trait's interface for that method, which a call through the trait
-/// assumes of whichever implementation it reaches. An interface the sidecar
-/// does not declare has no contract, so no call through it verifies.
+/// Install one rule per typed binding contract. An unmodeled conversion
+/// still has a checked transition, but its interface transfers nothing.
+fn install_reference_binding_contracts(
+    mut environment: ExecutionEnvironment,
+    bindings: &ReferenceBindingContracts,
+    parsed_sources: &BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
+    spec_definitions: SpecDefinitions<'_>,
+    resources: &ResourceEnvironment,
+) -> Result<ExecutionEnvironment, ClickError> {
+    use crate::kernel::{
+        CppBindingContract, ReferenceBindingContract, ReferenceBindingKind, RustBindingContract,
+    };
+    use crate::languages::interface::{ImportedFunction, ImportedParameter};
+
+    let layouts = resources.struct_layouts();
+    let object_parameter = |derived: &str, rust: bool| {
+        let layout = layouts.get(derived).ok_or_else(|| {
+            ClickError::new(format!(
+                "reference binding from `{derived}` has no checked layout"
+            ))
+        })?;
+        let mut parameter = ImportedParameter::from_binding(
+            InterfaceType::Int32Pointer,
+            "object".to_string(),
+            Some(derived.to_owned()),
+        )
+        .with_pointee_struct_layout(derived.to_owned(), layout.clone())
+        .with_pointee_constant(true);
+        if rust && let size @ crate::kernel::LayoutSize::Of(_) = layout.size() {
+            parameter = parameter.with_fixed_reference_bounds(size);
+        }
+        Ok::<_, ClickError>(parameter)
+    };
+    for (contract, block) in &bindings.written {
+        let receiver = match contract {
+            ReferenceBindingContract::Cpp(cpp)
+                if bindings.conversions.contains(&cpp.conversion) =>
+            {
+                Some(cpp.conversion.derived.as_ref())
+            }
+            ReferenceBindingContract::Rust(rust)
+                if bindings.rust_conversions.contains(&rust.conversion) =>
+            {
+                Some(rust.conversion.record.as_str())
+            }
+            _ => None,
+        };
+        let declaration = if let Some(receiver) = receiver {
+            ImportedFunction::external(
+                InterfaceType::Void,
+                contract.to_string(),
+                vec![object_parameter(
+                    receiver,
+                    matches!(contract, ReferenceBindingContract::Rust(_)),
+                )?],
+            )
+        } else {
+            external_c_function_with_layouts(block, layouts)
+        };
+        let declaration = with_linked_globals(declaration, parsed_sources);
+        let InitialClaimContext {
+            state, arguments, ..
+        } = initial_claim_context_with_caller_owner(
+            block,
+            &declaration,
+            resources,
+            spec_definitions,
+            &contract.to_string(),
+            None,
+        )?;
+        let function = annotated_function(
+            block,
+            &declaration,
+            &state,
+            &arguments,
+            spec_definitions,
+            resources,
+        )?;
+        let rule = crate::kernel::program_external_function_rule(function).ok_or_else(|| {
+            ClickError::new(format!(
+                "contract for {contract} cannot be applied opaquely"
+            ))
+        })?;
+        environment = environment.with_reference_binding_rule(contract.clone(), rule);
+    }
+    let cpp = bindings.conversions.iter().flat_map(|conversion| {
+        ReferenceBindingKind::ALL.map(|kind| {
+            ReferenceBindingContract::Cpp(CppBindingContract {
+                conversion: conversion.clone(),
+                kind,
+            })
+        })
+    });
+    let rust = bindings.rust_conversions.iter().flat_map(|conversion| {
+        ReferenceBindingKind::ALL.map(|kind| {
+            ReferenceBindingContract::Rust(RustBindingContract {
+                conversion: conversion.clone(),
+                kind,
+            })
+        })
+    });
+    for contract in cpp.chain(rust) {
+        crate::instrumentation::record_deterministic_work(1);
+        let receiver = match &contract {
+            ReferenceBindingContract::Cpp(cpp) => cpp.conversion.derived.as_ref(),
+            ReferenceBindingContract::Rust(rust) => rust.conversion.record.as_str(),
+        };
+        if bindings.written.contains_key(&contract) {
+            continue;
+        }
+        let function = ImportedFunction::external(
+            InterfaceType::Void,
+            contract.to_string(),
+            vec![object_parameter(
+                receiver,
+                matches!(contract, ReferenceBindingContract::Rust(_)),
+            )?],
+        )
+        .to_kernel_function()
+        .with_contract(
+            vec![],
+            vec![],
+            vec![],
+            vec![FunctionContractClaim::body_safety()],
+            true,
+        );
+        let rule = crate::kernel::program_external_function_rule(function).ok_or_else(|| {
+            ClickError::new(format!(
+                "contract for {contract} cannot be applied opaquely"
+            ))
+        })?;
+        environment = environment.with_reference_binding_rule(contract, rule);
+    }
+    Ok(environment)
+}
+
+fn override_contract_for_method<'a>(
+    contracts: &'a BTreeMap<OverrideImplementation, FunctionContract>,
+    method: &str,
+) -> Option<&'a FunctionContract> {
+    crate::instrumentation::record_deterministic_work(1);
+    contracts.get(method)
+}
+
+#[cfg(test)]
+mod override_contract_scaling_tests {
+    include!("../scaling_tests/surface/verification/override_contracts.rs");
+}
+
+/// Checks that each Rust implementation or C++ override refines its interface.
 fn check_trait_method_implementations(
-    environment: &CExecutionEnvironment,
-    parsed_sources: &BTreeMap<String, (String, syntax::C0Function)>,
+    environment: &ExecutionEnvironment,
+    parsed_sources: &BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
     function_blocks: &[FunctionBlock],
+    override_contracts: &BTreeMap<OverrideImplementation, FunctionContract>,
 ) -> Result<(), ClickError> {
     for (_, function) in parsed_sources.values() {
         let Some(interface) = function.trait_interface() else {
@@ -6206,14 +6180,14 @@ fn check_trait_method_implementations(
         // through a reference to a class another derives from is checked
         // against the object class's interface, never the method's own
         // contract.
-        let iface = crate::surface::parser::implementation_interface_contract(function.name());
-        let on_memory = environment.get_function_contract(&iface).is_some();
-        let mut contracts = Vec::new();
-        if on_memory {
-            contracts.push(Some(iface.as_str()));
-        } else {
-            contracts.push(verified_interface.is_none().then_some(interface));
-        }
+        let refinement_interface = match (
+            override_contract_for_method(override_contracts, function.name()),
+            verified_interface,
+        ) {
+            (Some(contract), _) => crate::kernel::OverrideInterface::OnImplementation(contract),
+            (None, Some(interface)) => crate::kernel::OverrideInterface::Verified(interface),
+            (None, None) => crate::kernel::OverrideInterface::Named(interface),
+        };
         // An implementation without its own contract is never verified, so
         // no interface may stand for it.
         if !function_blocks
@@ -6238,23 +6212,17 @@ fn check_trait_method_implementations(
         let Some(implementation) = environment.get_function(function.name()) else {
             continue;
         };
-        let mut refines = true;
-        for contract in contracts {
-            refines &= match (contract, verified_interface) {
-                (None, Some(interface)) => crate::kernel::c_function_refines_function_contract(
-                    environment,
-                    interface,
-                    implementation,
-                ),
-                (contract, _) => crate::kernel::c_function_refines_named_contract(
-                    environment,
-                    contract.unwrap_or(interface),
-                    implementation,
-                ),
-            }
-            .map_err(ClickError::new)?;
-        }
-        if !refines {
+        let refusal = crate::kernel::program_override_refinement_failure(
+            environment,
+            refinement_interface,
+            implementation,
+        )
+        .map_err(|error| {
+            ClickError::new(format!("could not check override refinement: {error}"))
+                .with_kind(ClickErrorKind::Internal)
+                .at_declaration(function.name())
+        })?;
+        if let Some(refusal) = refusal {
             let (name, interface) = if rust {
                 (
                     function.name(),
@@ -6266,109 +6234,51 @@ fn check_trait_method_implementations(
                     format!("the virtual method `{interface_name}` it overrides"),
                 )
             };
+            let detail = match refusal {
+                crate::kernel::OverrideRefusal::InterfaceUnavailable => {
+                    return Err(ClickError::new(format!(
+                        "Click could not prepare {interface} for override checking"
+                    ))
+                    .with_kind(ClickErrorKind::Internal)
+                    .at_declaration(function.name()));
+                }
+                crate::kernel::OverrideRefusal::UnprovedRequirement(index) => {
+                    let written = implementation
+                        .contract_interface()
+                        .contract_requirement_source(index)
+                        .flatten()
+                        .and_then(|source_index| {
+                            function_blocks
+                                .iter()
+                                .find(|block| block.signature().name() == function.source_name())?
+                                .requires()
+                                .get(source_index)?
+                                .proposition()
+                        });
+                    match written {
+                        Some(proposition) => format!(
+                            "\n  override requirement not established by the interface: `{}`",
+                            crate::surface::diagnostics::describe_click_proposition(proposition),
+                        ),
+                        None => format!(
+                            "\n  override requirement {} is not established by the interface",
+                            index + 1
+                        ),
+                    }
+                }
+                crate::kernel::OverrideRefusal::Incompatible => String::new(),
+            };
             return Err(ClickError::new(format!(
                 "`{name}` does not refine {interface}: its contract must accept every call the \
                  interface allows; it inherits the interface's guarantees, and its `requires` \
                  must follow from the interface's, each clause read exactly or decided as a \
-                 bare comparison"
+                 bare comparison{detail}"
             ))
+            .with_proof_refusal(ProofRefusal::Contract)
             .at_declaration(function.name()));
         }
     }
     Ok(())
-}
-
-/// The functions that turn a crate struct reference into a crate trait's
-/// object, or a C++ class reference into its base's, and back. Each returns
-/// at once: it only moves resources.
-fn object_coercion_names(
-    parsed_sources: &BTreeMap<String, (String, syntax::C0Function)>,
-) -> impl Iterator<Item = String> + '_ {
-    parsed_sources
-        .values()
-        .map(|(_, function)| function.name())
-        .filter(|name| is_object_coercion(name))
-        .map(str::to_string)
-}
-
-/// Whether `name` is a function an importer places where a reference
-/// becomes a Rust trait's or a C++ base class's object, or back.
-fn is_object_coercion(name: &str) -> bool {
-    crate::languages::rust::names::is_object_coercion(name)
-        || crate::languages::cpp::names::is_object_coercion(name)
-}
-
-/// The functions that make instances of the program's capturing closures.
-/// Each returns at once: it only forms a function value.
-fn closure_instance_names(
-    parsed_sources: &BTreeMap<String, (String, syntax::C0Function)>,
-) -> impl Iterator<Item = String> + '_ {
-    parsed_sources
-        .values()
-        .filter(|(_, function)| !function.closure_captures().is_empty())
-        .map(|(_, function)| crate::languages::rust::names::closure_instance_name(function.name()))
-}
-
-/// Registers a capturing closure's contract and the function that makes an
-/// instance of it.
-///
-/// The closure's contract is a named contract under the closure's own name
-/// whose value parameters are its captures. The instance function takes the
-/// captured values and returns a fresh function value whose fact attaches
-/// that contract fixed to them, so a callee requiring another contract of
-/// the value is answered by contract-to-contract refinement.
-fn with_closure_instance(
-    environment: CExecutionEnvironment,
-    closure: &CFunction,
-    captures: usize,
-) -> Result<CExecutionEnvironment, ClickError> {
-    let contract = CFunctionContract::new(closure.name(), closure.clone())
-        .and_then(|contract| contract.with_leading_value_parameters(captures))
-        .ok_or_else(|| {
-            ClickError::new(format!(
-                "closure `{}` has a contract that cannot be applied opaquely",
-                closure.name()
-            ))
-        })?;
-    let parameters = contract.interface().value_parameters().to_vec();
-    let mut arguments = vec![SpecPredicateArgument::Value(SpecExpression::CExpression(
-        crate::kernel::c_variable(crate::kernel::C_CONTRACT_RESULT_NAME),
-    ))];
-    arguments.extend(parameters.iter().map(|parameter| {
-        SpecPredicateArgument::Value(SpecExpression::CExpression(crate::kernel::c_variable(
-            parameter.name(),
-        )))
-    }));
-    let instance = crate::kernel::c_function(
-        contract.function_pointer_type(),
-        crate::languages::rust::names::closure_instance_name(closure.name()),
-        parameters,
-        CStatement::Skip,
-    )
-    .with_contract(
-        vec![],
-        vec![SpecProposition::Predicate {
-            resource_state_dependent: false,
-            name: contract.predicate_name(),
-            arguments,
-        }],
-        vec![],
-        vec![
-            CFunctionContractClaim::body_safety(),
-            CFunctionContractClaim::ensure_proposition(0, 0),
-        ],
-        true,
-    );
-    let rule = crate::kernel::c_external_function_rule(instance.clone()).ok_or_else(|| {
-        ClickError::new(format!(
-            "closure `{}` cannot be made into a function value",
-            closure.name()
-        ))
-    })?;
-    Ok(environment
-        .with_function_contract(contract)
-        .with_function(instance)
-        .with_external_function_rule(rule))
 }
 
 /// Whether `function_block` is the standard-library declaration that carries
@@ -6384,12 +6294,62 @@ fn is_recognized_representation_copy_block(
     Ok(standard_library_function_block(name)?.as_ref() == Some(function_block))
 }
 
+/// An exact lowered range names one input clause, or records that multiple
+/// clauses wrote that range. Construct this index from the contract's own
+/// requirements before any call has an execution state.
+struct DirectViewInputs<'a>(BTreeMap<&'a crate::kernel::MemorySegment, Option<usize>>);
+
+impl<'a> DirectViewInputs<'a> {
+    fn new(requirements: &'a [ResourceSpec]) -> Self {
+        let mut inputs = BTreeMap::new();
+        for (index, spec) in requirements.iter().enumerate() {
+            crate::instrumentation::record_deterministic_work(1);
+            if spec.is_view()
+                && spec.guard().is_none()
+                && let Some(segment) = spec.memory_segment()
+            {
+                inputs
+                    .entry(segment)
+                    .and_modify(|source| *source = None)
+                    .or_insert(Some(index));
+            }
+        }
+        Self(inputs)
+    }
+
+    fn lookup(&self, output: &crate::kernel::MemorySegment) -> Option<Option<usize>> {
+        crate::instrumentation::record_deterministic_work(1);
+        self.0.get(output).copied()
+    }
+}
+
+#[cfg(test)]
+mod direct_view_inputs_scaling_tests {
+    include!("../scaling_tests/surface/verification/direct_view_inputs.rs");
+}
+
 pub(in crate::surface) fn function_resource_summary(
     function_block: &FunctionBlock,
-    parsed_function: &syntax::C0Function,
+    parsed_function: &crate::languages::interface::ImportedFunction,
     spec_definitions: SpecDefinitions<'_>,
     resource_environment: &ResourceEnvironment,
-) -> Result<(Vec<CResourceSpec>, Vec<CResourceSpec>), ClickError> {
+) -> Result<(Vec<ResourceSpec>, Vec<ResourceSpec>), ClickError> {
+    function_resource_summary_with_entry_ranges(
+        function_block,
+        parsed_function,
+        spec_definitions,
+        resource_environment,
+        None,
+    )
+}
+
+pub(super) fn function_resource_summary_with_entry_ranges(
+    function_block: &FunctionBlock,
+    parsed_function: &crate::languages::interface::ImportedFunction,
+    spec_definitions: SpecDefinitions<'_>,
+    _resource_environment: &ResourceEnvironment,
+    mut entry_ranges: Option<&mut BTreeMap<usize, ContractSegment>>,
+) -> Result<(Vec<ResourceSpec>, Vec<ResourceSpec>), ClickError> {
     let borrowed_resources = function_block
         .ensures()
         .iter()
@@ -6407,8 +6367,38 @@ pub(in crate::surface) fn function_resource_summary(
         .filter(|requirement| matches!(requirement, Requirement::Resource(_)))
         .count();
     let resource_positions = function_block.resource_requirement_positions();
+    let has_named_view_sources = function_block
+        .ensures()
+        .iter()
+        .any(|clause| clause.view_source.is_some());
+    let mut view_inputs = BTreeMap::new();
     let mut resource_clause_index = 0;
-    for requirement in function_block.requires() {
+    // Guards and specification arguments share the contract's global bindings.
+    let entry = std::cell::OnceCell::new();
+    let entry_state = || {
+        entry.get_or_init(|| {
+            crate::kernel::initialize_program_function_globals(
+                &ExecutionState::new(),
+                &parsed_function.to_kernel_function(),
+            )
+        })
+    };
+    let elaborate_guard = |condition: &SyntaxProposition, result_type: Option<ProgramType>| {
+        crate::surface::lowering::elaborate_contract_proposition(
+            ParameterBinding::new(parsed_function.parameters(), &[]),
+            entry_state(),
+            condition,
+            spec_definitions,
+            parsed_function.global_declarations(),
+            result_type,
+        )
+    };
+    let lower_argument = crate::surface::lowering::resource_argument_lowerer(
+        parsed_function,
+        entry_state,
+        spec_definitions,
+    );
+    for (index, requirement) in function_block.requires().iter().enumerate() {
         let Requirement::Resource(resource) = requirement else {
             continue;
         };
@@ -6417,36 +6407,96 @@ pub(in crate::surface) fn function_resource_summary(
             .copied()
             .unwrap_or((resource_clause_index, resource_clause_count));
         let first_spec = requires.len();
-        append_entry_resource_specs(
+        // A consumed resource under a condition the types leave open,
+        // `if sizeof(T) != 0 { consumes allocation(b, sizeof(T)); }`, is
+        // consumed exactly when its guard holds at the call.
+        let (resource, guard) = match resource {
+            ResourceClause::Conditional {
+                condition,
+                resource,
+            } => (resource.as_ref(), Some(elaborate_guard(condition, None)?)),
+            resource => (resource, None),
+        };
+        requires.extend(resource_clause_to_resource_specs_with_metadata(
             resource,
             parsed_function.parameters(),
-            resource_environment,
-            &mut requires,
-        )?;
+            None,
+            ResourceTransferRole::Borrow,
+            ResourceStateSource::Entry,
+            Some(&lower_argument),
+        )?);
+        if let Some(guard) = &guard {
+            for spec in &mut requires[first_spec..] {
+                *spec = spec.clone().with_guard(guard.clone());
+            }
+        }
+        if let Some(ranges) = entry_ranges.as_deref_mut() {
+            match resource {
+                ResourceClause::OwnMemory(segment) | ResourceClause::ViewMemory(segment) => {
+                    ranges.insert(first_spec, segment.clone());
+                }
+                ResourceClause::MemoryAggregate { segments, .. } => {
+                    ranges.extend(
+                        segments
+                            .iter()
+                            .cloned()
+                            .enumerate()
+                            .map(|(offset, segment)| (first_spec + offset, segment)),
+                    );
+                }
+                _ => {}
+            }
+        }
+        if has_named_view_sources
+            && matches!(
+                resource,
+                ResourceClause::ViewMemory(_) | ResourceClause::Declared { .. }
+            )
+            && requires.len() == first_spec + 1
+        {
+            let source = function_block
+                .requirement_source_clauses
+                .get(index)
+                .copied()
+                .unwrap_or(index);
+            view_inputs.insert(source, first_spec);
+        }
         let borrowed_index = borrowed_resources
             .iter()
             .enumerate()
             .find(|(index, borrowed)| !borrowed_requirements[*index] && **borrowed == resource)
             .map(|(index, _)| index);
-        let role = if requires[first_spec..].iter().any(CResourceSpec::is_view)
+        let role = if requires[first_spec..].iter().any(ResourceSpec::is_view)
             || borrowed_index.is_some()
         {
             if let Some(index) = borrowed_index {
                 borrowed_requirements[index] = true;
             }
-            CResourceTransferRole::Borrow
+            ResourceTransferRole::Borrow
         } else {
-            CResourceTransferRole::Consume
+            ResourceTransferRole::Consume
         };
         for spec in &mut requires[first_spec..] {
             *spec = spec
                 .clone()
                 .with_role(role)
-                .with_snapshot(CResourceSnapshot::Entry)
+                .with_state_source(ResourceStateSource::Entry)
                 .with_clause_position(clause_index, clause_count);
         }
         resource_clause_index += 1;
     }
+    let direct_view_inputs = function_block
+        .ensures()
+        .iter()
+        .any(|clause| {
+            clause.view_source.is_none()
+                && !clause.borrowed()
+                && matches!(
+                    clause.ensure(),
+                    Ensure::Resource(ResourceClause::ViewMemory(_))
+                )
+        })
+        .then(|| DirectViewInputs::new(&requires));
     let mut ensures = Vec::new();
     let ensure_clause_count = function_block
         .ensures()
@@ -6454,9 +6504,6 @@ pub(in crate::surface) fn function_resource_summary(
         .filter(|ensure| matches!(ensure.ensure(), Ensure::Resource(_)))
         .count();
     let ensure_positions = function_block.resource_ensure_positions();
-    // A guard elaborates over the function's file-scope bindings, as the
-    // contract summary's clauses do; built only when some guard needs it.
-    let guard_entry_state = std::cell::OnceCell::new();
     let mut ensure_clause_index = 0;
     for ensure in function_block.ensures() {
         let Ensure::Resource(resource) = ensure.ensure() else {
@@ -6467,19 +6514,19 @@ pub(in crate::surface) fn function_resource_summary(
             .copied()
             .unwrap_or((ensure_clause_index, ensure_clause_count));
         let role = if ensure.borrowed() {
-            CResourceTransferRole::Borrow
+            ResourceTransferRole::Borrow
         } else {
-            CResourceTransferRole::Produce
+            ResourceTransferRole::Produce
         };
-        let snapshot = if ensure.borrowed() {
-            CResourceSnapshot::Entry
+        let retained_state = if ensure.borrowed() {
+            ResourceStateSource::Entry
         } else {
-            CResourceSnapshot::Post
+            ResourceStateSource::Post
         };
         let result_binding = BTreeMap::from([(
             "result".to_string(),
-            ContractExpression::CFragment(CExpression::Variable(
-                crate::kernel::C_CONTRACT_RESULT_NAME.to_string(),
+            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::CONTRACT_RESULT,
             )),
         )]);
         let result_substitutions = ContractSubstitutions::for_contract_result(&result_binding);
@@ -6498,38 +6545,61 @@ pub(in crate::surface) fn function_resource_summary(
             parsed_function.parameters(),
             (!ensure.borrowed()).then(|| parsed_function.return_type().to_kernel_type()),
             role,
-            snapshot,
-            None,
+            retained_state,
+            Some(&lower_argument),
         )?;
         let guard = ensure
             .condition()
+            // A postcondition's guard names the contract result as `result`.
             .map(|condition| {
-                let condition = crate::surface::lowering::substitute_click_proposition_in(
+                elaborate_guard(
                     condition,
-                    &result_substitutions,
+                    Some(parsed_function.return_type().to_kernel_type()),
                 )
-                .map_err(ClickError::new)?;
-                crate::surface::lowering::elaborate_requirement_proposition(
-                    ParameterBinding::new(parsed_function.parameters(), &[]),
-                    guard_entry_state.get_or_init(|| {
-                        crate::kernel::initialize_c_function_globals(
-                            &CState::new(),
-                            &parsed_function.to_kernel_function(),
-                        )
-                    }),
-                    &condition,
-                    spec_definitions,
-                )
-                .map_err(ClickError::new)
             })
             .transpose()?;
         for mut spec in specs {
             // Instance ownership is identity-borrowed but field-produced: its
             // selected identity comes from entry while its declared fields are
             // checked against the post-call instance.  Keep that exceptional
-            // snapshot explicit in the normalized descriptor.
+            // state explicit in the normalized descriptor.
             if ensure.borrowed() && spec.is_instance() {
-                spec = spec.with_snapshot(CResourceSnapshot::Post);
+                spec = spec.with_state_source(ResourceStateSource::Post);
+            }
+            if let Some(source) = ensure.view_source {
+                let input = view_inputs.get(&source).ok_or_else(|| {
+                    ClickError::new(
+                        "the selected borrow source must lower to one memory range or composite",
+                    )
+                })?;
+                if !spec.is_view()
+                    && !matches!(spec.term(), crate::kernel::ResourceTerm::Composite { .. })
+                {
+                    return Err(ClickError::new(
+                        "`from` requires a produced view or an unnamed composite resource",
+                    ));
+                }
+                spec = spec.with_view_source(*input);
+            } else if !ensure.borrowed() && matches!(resource, ResourceClause::ViewMemory(_)) {
+                let input = direct_view_inputs
+                    .as_ref()
+                    .expect("index for abbreviated produced views")
+                    .lookup(spec.memory_segment().expect("produced memory view"));
+                let source = match input {
+                    Some(Some(source)) => source,
+                    result => {
+                        let problem = if result.is_none() {
+                            "has no direct match"
+                        } else {
+                            "matches multiple input views"
+                        };
+                        return Err(ClickError::new(format!(
+                            "produced view `{}` {problem}; name its input with `views ... as name` and write `from name`",
+                            crate::surface::printing::format_resource_target(resource)
+                        )).with_proof_refusal(ProofRefusal::Contract));
+                    }
+                };
+                spec = spec.with_view_source(source);
             }
             if let Some(guard) = &guard {
                 spec = spec.with_guard(guard.clone());
@@ -6540,39 +6610,50 @@ pub(in crate::surface) fn function_resource_summary(
     }
     if let Some(storage) = crate::surface::lowering::construction_result_resource(parsed_function)?
     {
-        requires.push(storage.clone().with_snapshot(CResourceSnapshot::Entry));
+        requires.push(
+            storage
+                .clone()
+                .with_state_source(ResourceStateSource::Entry),
+        );
         ensures.push(
             storage
-                .with_role(CResourceTransferRole::Produce)
-                .with_snapshot(CResourceSnapshot::Post),
+                .with_role(ResourceTransferRole::Produce)
+                .with_state_source(ResourceStateSource::Post),
         );
     }
-    if parsed_function.requires_read_only_contract()
-        && (!function_block.constructs().is_empty()
+    if parsed_function.requires_read_only_contract() {
+        if function_block.signature().diverges() {
+            return Err(ClickError::new(format!(
+                "expression observer `{}` requires a terminating contract",
+                parsed_function.name()
+            )));
+        }
+        if !function_block.constructs().is_empty()
             || requires
                 .iter()
                 .chain(&ensures)
-                .any(|resource| !resource.is_view()))
-    {
-        return Err(ClickError::new(format!(
-            "expression observer `{}` requires a read-only contract: use views, without ownership transfer or resource construction",
-            parsed_function.name()
-        )));
+                .any(|resource| !resource.is_view())
+        {
+            return Err(ClickError::new(format!(
+                "expression observer `{}` requires a read-only contract: use views, without ownership transfer or resource construction",
+                parsed_function.name()
+            )));
+        }
     }
     Ok((requires, ensures))
 }
 
 pub(in crate::surface) fn function_resource_constructors(
     function_block: &FunctionBlock,
-) -> Result<Vec<CResourceSpec>, ClickError> {
+) -> Result<Vec<ResourceSpec>, ClickError> {
     function_block
         .constructs()
         .iter()
         .map(|resource| {
             let result_binding = BTreeMap::from([(
                 "result".to_string(),
-                ContractExpression::CFragment(CExpression::Variable(
-                    crate::kernel::C_CONTRACT_RESULT_NAME.to_string(),
+                SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                    crate::kernel::CONTRACT_RESULT,
                 )),
             )]);
             let resource = substitute_resource_clause_for_summary_in(
@@ -6585,8 +6666,8 @@ pub(in crate::surface) fn function_resource_constructors(
                 &resource,
                 &[],
                 None,
-                CResourceTransferRole::Produce,
-                CResourceSnapshot::Current,
+                ResourceTransferRole::Produce,
+                ResourceStateSource::Current,
                 None,
             )
         })
@@ -6614,7 +6695,7 @@ pub(in crate::surface) fn ordinary_abstract_families(
                         | "publisher"
                         | "subscriber"
                 )
-                && definition.name() != crate::kernel::CResourceFact::ALLOCATION_RESOURCE_NAME
+                && definition.name() != crate::kernel::ResourceFact::ALLOCATION_RESOURCE_NAME
         })
         .map(|definition| definition.name().to_string())
         .collect()
@@ -6623,12 +6704,17 @@ pub(in crate::surface) fn ordinary_abstract_families(
 pub(in crate::surface) fn composite_resource_definitions(
     resource_environment: &ResourceEnvironment,
     spec_definitions: SpecDefinitions<'_>,
-) -> Result<Vec<CCompositeResourceDefinition>, ClickError> {
+) -> Result<Vec<CompositeResourceDefinition>, ClickError> {
     let mut definitions = Vec::new();
+    let mut fold_sources = resource_environment
+        .fold_sources
+        .get()
+        .is_none()
+        .then(BTreeMap::new);
     // Resource-match Integer binders are logical atoms in the lowered arm
     // facts. Allocate them once for the complete function environment so
     // unrelated resources cannot accidentally share a carrier identity.
-    let mut next_integer_binding_variable = 9_100_000_000u64;
+    let mut next_integer_binding_variable = 0u64;
     for definition in resource_environment.definitions.values() {
         // An unmatched body's named children are split out of its clauses
         // and facts, as each matched arm's are.
@@ -6641,6 +6727,10 @@ pub(in crate::surface) fn composite_resource_definitions(
         let Some(body) = definition.composite_body() else {
             continue;
         };
+        let mut fold_source = fold_sources.as_ref().map(|_| ResourceFoldSource {
+            body: body.clone(),
+            arms: BTreeMap::new(),
+        });
         // The body's memory clauses take their element widths from the
         // definition's own parameters and field types, as contract clauses
         // do, so a `uint64` field is one 8-byte element on both sides of
@@ -6649,18 +6739,32 @@ pub(in crate::surface) fn composite_resource_definitions(
             .parameters()
             .iter()
             .map(|parameter| {
-                syntax::C0Parameter::new(
-                    parameter.c_type(),
+                crate::languages::interface::ImportedParameter::new(
+                    parameter.interface_type(),
                     parameter.name().to_string(),
                     parameter.struct_name().map(str::to_string),
                 )
             })
+            .chain(definition.fields().iter().filter_map(|field| {
+                field.click_type().interface_type().map(|interface_type| {
+                    crate::languages::interface::ImportedParameter::new(
+                        interface_type,
+                        field.name().to_string(),
+                        None,
+                    )
+                })
+            }))
             .collect::<Vec<_>>();
         let contains = body
             .contains()
             .iter()
             .map(|resource| {
-                resource_clause_to_resource_spec_for_body(resource, &definition_parameters, None)
+                compile_resource_body_clause(
+                    resource,
+                    &definition_parameters,
+                    body,
+                    resource_environment,
+                )
             })
             .collect::<Result<Vec<_>, _>>()?;
         let recursive = body.contains().iter().any(|resource| {
@@ -6677,9 +6781,9 @@ pub(in crate::surface) fn composite_resource_definitions(
             .parameters()
             .iter()
             .map(|parameter| {
-                crate::kernel::CParameter::new(
+                crate::kernel::ProgramParameter::new(
                     parameter.name(),
-                    parameter.c_type().to_kernel_type(),
+                    parameter.interface_type().to_kernel_type(),
                 )
             })
             .collect();
@@ -6701,7 +6805,10 @@ pub(in crate::surface) fn composite_resource_definitions(
             .witnesses()
             .iter()
             .map(|witness| {
-                crate::kernel::CParameter::new(witness.name(), witness.c_type().to_kernel_type())
+                crate::kernel::ProgramParameter::new(
+                    witness.name(),
+                    witness.interface_type().to_kernel_type(),
+                )
             })
             .collect();
         let facts_read_counts = body.facts().iter().any(proposition_contains_resource_count);
@@ -6749,11 +6856,25 @@ pub(in crate::surface) fn composite_resource_definitions(
             )?;
             let mut arms = Vec::new();
             for (variant, bindings, arm) in scopes {
+                if let Some(source) = &mut fold_source {
+                    source.arms.insert(
+                        variant.clone(),
+                        (
+                            bindings.clone(),
+                            arm.composite_body()
+                                .expect("normalized resource arm has a body")
+                                .clone(),
+                        ),
+                    );
+                }
                 let mut integer_binding_variables = BTreeMap::new();
                 let mut binding_variables = Vec::with_capacity(bindings.len());
                 for (name, ty) in &bindings {
                     if *ty == ClickType::Integer {
-                        let variable = crate::kernel::Variable(next_integer_binding_variable);
+                        let variable = crate::kernel::Variable::produced(
+                            crate::kernel::Producer::ResourceIntegerBinding,
+                            next_integer_binding_variable,
+                        );
                         next_integer_binding_variable = next_integer_binding_variable
                             .checked_add(1)
                             .ok_or_else(|| {
@@ -6769,8 +6890,8 @@ pub(in crate::surface) fn composite_resource_definitions(
                     .parameters()
                     .iter()
                     .map(|parameter| {
-                        syntax::C0Parameter::new(
-                            parameter.c_type(),
+                        crate::languages::interface::ImportedParameter::new(
+                            parameter.interface_type(),
                             parameter.name().to_string(),
                             parameter.struct_name().map(str::to_string),
                         )
@@ -6782,7 +6903,12 @@ pub(in crate::surface) fn composite_resource_definitions(
                     .contains()
                     .iter()
                     .map(|resource| {
-                        resource_clause_to_resource_spec_for_body(resource, &parameters, None)
+                        compile_resource_body_clause(
+                            resource,
+                            &parameters,
+                            arm.composite_body().unwrap(),
+                            resource_environment,
+                        )
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 let LoweredResourceBody {
@@ -6801,7 +6927,7 @@ pub(in crate::surface) fn composite_resource_definitions(
                     .ok_or_else(|| ClickError::new("unknown resource match constructor"))?
                     .fields
                     .clone();
-                arms.push(crate::kernel::CResourceMatchArm {
+                arms.push(crate::kernel::ResourceMatchArm {
                     children,
                     variant,
                     bindings: bindings.into_iter().map(|(name, _)| name).collect(),
@@ -6811,7 +6937,7 @@ pub(in crate::surface) fn composite_resource_definitions(
                     facts,
                 });
             }
-            Some(crate::kernel::CResourceMatchBody {
+            Some(crate::kernel::ResourceMatchBody {
                 field_index,
                 algebraic_type: algebraic_type.clone(),
                 arms,
@@ -6833,7 +6959,7 @@ pub(in crate::surface) fn composite_resource_definitions(
             })
         });
         definitions.push(
-            CCompositeResourceDefinition::new(
+            CompositeResourceDefinition::new(
                 definition.name(),
                 parameters,
                 condition,
@@ -6855,8 +6981,8 @@ pub(in crate::surface) fn composite_resource_definitions(
                             parameter,
                             &definition_parameters,
                             None,
-                            CResourceTransferRole::Borrow,
-                            CResourceSnapshot::Current,
+                            ResourceTransferRole::Borrow,
+                            ResourceStateSource::Current,
                             None,
                         )
                     })
@@ -6879,53 +7005,45 @@ pub(in crate::surface) fn composite_resource_definitions(
             .with_matched_recursion(matched_recursive)
             .with_instance_schema(definition.field_schema().cloned()),
         );
+        if let (Some(sources), Some(source)) = (&mut fold_sources, fold_source) {
+            sources.insert(definition.name().to_owned(), source);
+        }
     }
     crate::kernel::propagate_population_reach(&mut definitions);
+    if let Some(sources) = fold_sources {
+        let _ = resource_environment.fold_sources.set(sources);
+    }
     Ok(definitions)
 }
 
 pub(in crate::surface) fn append_entry_resource_specs(
     resource: &ResourceClause,
-    parameters: &[syntax::C0Parameter],
+    parameters: &[crate::languages::interface::ImportedParameter],
     _resource_environment: &ResourceEnvironment,
-    specs: &mut Vec<CResourceSpec>,
+    specs: &mut Vec<ResourceSpec>,
 ) -> Result<(), ClickError> {
     specs.extend(resource_clause_to_resource_specs_with_metadata(
         resource,
         parameters,
         None,
-        CResourceTransferRole::Borrow,
-        CResourceSnapshot::Entry,
+        ResourceTransferRole::Borrow,
+        ResourceStateSource::Entry,
         None,
     )?);
     Ok(())
 }
 
-pub(in crate::surface) fn append_entry_resource_specs_with_pointer_types(
-    resource: &ResourceClause,
-    parameters: &[syntax::C0Parameter],
-    pointer_element_types: &BTreeMap<String, crate::kernel::CType>,
-    specs: &mut Vec<CResourceSpec>,
-) -> Result<(), ClickError> {
-    specs.extend(resource_clause_to_resource_specs_with_metadata(
-        resource,
-        parameters,
-        None,
-        CResourceTransferRole::Borrow,
-        CResourceSnapshot::Entry,
-        Some(pointer_element_types),
-    )?);
-    Ok(())
-}
+type ResourceArgumentLowerer<'a> = dyn Fn(&SyntaxTerm, Option<ProgramType>) -> Result<crate::kernel::SpecExpression, ClickError>
+    + 'a;
 
 fn resource_clause_to_resource_specs_with_metadata(
     resource: &ResourceClause,
-    parameters: &[syntax::C0Parameter],
-    result_type: Option<crate::kernel::CType>,
-    role: crate::kernel::CResourceTransferRole,
-    snapshot: crate::kernel::CResourceSnapshot,
-    pointer_element_types: Option<&BTreeMap<String, crate::kernel::CType>>,
-) -> Result<Vec<CResourceSpec>, ClickError> {
+    parameters: &[crate::languages::interface::ImportedParameter],
+    result_type: Option<crate::kernel::ProgramType>,
+    role: crate::kernel::ResourceTransferRole,
+    retained_state: crate::kernel::ResourceStateSource,
+    lower_argument: Option<&ResourceArgumentLowerer<'_>>,
+) -> Result<Vec<ResourceSpec>, ClickError> {
     if let ResourceClause::MemoryAggregate { access, segments } = resource {
         return segments
             .iter()
@@ -6939,8 +7057,8 @@ fn resource_clause_to_resource_specs_with_metadata(
                     parameters,
                     result_type,
                     role,
-                    snapshot,
-                    pointer_element_types,
+                    retained_state,
+                    lower_argument,
                 )
             })
             .collect();
@@ -6950,10 +7068,10 @@ fn resource_clause_to_resource_specs_with_metadata(
         parameters,
         result_type,
         role,
-        snapshot,
-        pointer_element_types,
+        retained_state,
+        lower_argument,
     )?;
-    fn declared_arguments(resource: &ResourceClause) -> Option<&[ContractExpression]> {
+    fn declared_arguments(resource: &ResourceClause) -> Option<&[SyntaxTerm]> {
         match resource {
             ResourceClause::Named { resource, .. }
             | ResourceClause::Quantified { resource, .. } => declared_arguments(resource),
@@ -6974,24 +7092,47 @@ fn resource_clause_to_resource_specs_with_metadata(
 
 fn resource_clause_to_resource_spec_with_parameters(
     resource: &ResourceClause,
-    parameters: &[syntax::C0Parameter],
-    result_type: Option<crate::kernel::CType>,
-) -> Result<CResourceSpec, ClickError> {
+    parameters: &[crate::languages::interface::ImportedParameter],
+    result_type: Option<crate::kernel::ProgramType>,
+) -> Result<ResourceSpec, ClickError> {
     resource_clause_to_resource_spec_with_metadata(
         resource,
         parameters,
         result_type,
-        crate::kernel::CResourceTransferRole::Borrow,
-        crate::kernel::CResourceSnapshot::Entry,
+        crate::kernel::ResourceTransferRole::Borrow,
+        crate::kernel::ResourceStateSource::Entry,
         None,
     )
 }
 
+fn compile_resource_body_clause(
+    resource: &ResourceClause,
+    parameters: &[crate::languages::interface::ImportedParameter],
+    body: &CompositeResourceBody,
+    environment: &ResourceEnvironment,
+) -> Result<ResourceSpec, ClickError> {
+    let mut spec = resource_clause_to_resource_spec_for_body(resource, parameters, None)?;
+    if let ResourceClause::OwnMemory(segment) | ResourceClause::ViewMemory(segment) = resource {
+        let mut layout = crate::surface::lowering::resource_cell_layout(
+            segment,
+            body.names_plain_scalar_body_at_entry(),
+        )?;
+        if let ContractSegmentSurface::Object(object) = &segment.surface
+            && let Some(record) = environment.struct_layouts().get(&object.name)
+            && record.symbolic_layout().is_none()
+        {
+            crate::surface::lowering::set_resource_record_layout(&mut layout, record);
+        }
+        spec.cell_layout = Some(std::sync::Arc::new(layout));
+    }
+    Ok(spec)
+}
+
 fn resource_clause_to_resource_spec_for_body(
     resource: &ResourceClause,
-    parameters: &[syntax::C0Parameter],
-    result_type: Option<crate::kernel::CType>,
-) -> Result<CResourceSpec, ClickError> {
+    parameters: &[crate::languages::interface::ImportedParameter],
+    result_type: Option<crate::kernel::ProgramType>,
+) -> Result<ResourceSpec, ClickError> {
     // Scalar model fields are bound by the instance-body evaluator, just as
     // they are for memory endpoints and child arguments. Keep this spelling
     // local to bodies: a field read in an ordinary contract still requires
@@ -7000,7 +7141,7 @@ fn resource_clause_to_resource_spec_for_body(
     let resource = if let ResourceClause::Quantified { quantity, resource } = resource {
         let no_values = BTreeMap::new();
         let substitutions =
-            crate::surface::lowering::ContractSubstitutions::with_body_fields_as_c_names(
+            crate::surface::lowering::ContractSubstitutions::with_body_fields_as_program_names(
                 &no_values,
             );
         lowered_quantity = ResourceClause::Quantified {
@@ -7022,16 +7163,14 @@ fn resource_clause_to_resource_spec_for_body(
             ));
         }
         ResourceClause::Named { .. } | ResourceClause::Quantified { .. } => {
-            CResourceTransferRole::Consume
+            ResourceTransferRole::Consume
         }
-        ResourceClause::ViewMemory(_) => CResourceTransferRole::Borrow,
-        ResourceClause::OwnMemory(_) | ResourceClause::Iterated(_) => {
-            CResourceTransferRole::Consume
-        }
+        ResourceClause::ViewMemory(_) => ResourceTransferRole::Borrow,
+        ResourceClause::OwnMemory(_) | ResourceClause::Iterated(_) => ResourceTransferRole::Consume,
         ResourceClause::MemoryAggregate { access, .. }
         | ResourceClause::Declared { access, .. } => match access {
-            ResourceAccessMode::Own => CResourceTransferRole::Consume,
-            ResourceAccessMode::View => CResourceTransferRole::Borrow,
+            ResourceAccessMode::Own => ResourceTransferRole::Consume,
+            ResourceAccessMode::View => ResourceTransferRole::Borrow,
         },
     };
     resource_clause_to_resource_spec_with_metadata(
@@ -7039,19 +7178,19 @@ fn resource_clause_to_resource_spec_for_body(
         parameters,
         result_type,
         role,
-        CResourceSnapshot::Current,
+        ResourceStateSource::Current,
         None,
     )
 }
 
 fn resource_clause_to_resource_spec_with_metadata(
     resource: &ResourceClause,
-    parameters: &[syntax::C0Parameter],
-    result_type: Option<crate::kernel::CType>,
-    role: crate::kernel::CResourceTransferRole,
-    snapshot: crate::kernel::CResourceSnapshot,
-    pointer_element_types: Option<&BTreeMap<String, crate::kernel::CType>>,
-) -> Result<CResourceSpec, ClickError> {
+    parameters: &[crate::languages::interface::ImportedParameter],
+    result_type: Option<crate::kernel::ProgramType>,
+    role: crate::kernel::ResourceTransferRole,
+    retained_state: crate::kernel::ResourceStateSource,
+    lower_argument: Option<&ResourceArgumentLowerer<'_>>,
+) -> Result<ResourceSpec, ClickError> {
     match resource {
         ResourceClause::Conditional { .. } => Err(ClickError::new(
             "conditional resource assertions require loop-contract lowering",
@@ -7062,28 +7201,26 @@ fn resource_clause_to_resource_spec_with_metadata(
                 parameters,
                 result_type,
                 role,
-                snapshot,
-                pointer_element_types,
+                retained_state,
+                lower_argument,
             )?;
-            if matches!(
-                inner.term(),
-                crate::kernel::CResourceTerm::MutexGuard { .. }
-                    | crate::kernel::CResourceTerm::MutexLive { .. }
-                    | crate::kernel::CResourceTerm::MutexUse { .. }
-            ) {
-                return inner
-                    .with_mutex_authority_binding(binding.identity, binding.name.clone())
-                    .map_err(|error| ClickError::new(error.to_string()));
-            }
-            CResourceSpec::instance(
-                binding.identity,
+            let identity = match binding.identity {
+                crate::kernel::ResourceBinder::MutexAuthority(identity) => {
+                    return inner
+                        .with_mutex_authority_binding(identity, binding.name.clone())
+                        .map_err(|error| ClickError::new(error.to_string()));
+                }
+                crate::kernel::ResourceBinder::Instance(identity) => identity,
+            };
+            ResourceSpec::instance(
+                identity,
                 binding.name.clone(),
                 binding.schema.clone().ok_or_else(|| {
                     ClickError::new("resource binding has no checked field schema")
                 })?,
                 inner,
                 role,
-                snapshot,
+                retained_state,
             )
             .map_err(|error| ClickError::new(error.to_string()))
         }
@@ -7093,70 +7230,63 @@ fn resource_clause_to_resource_spec_with_metadata(
                 parameters,
                 result_type,
                 role,
-                snapshot,
-                pointer_element_types,
+                retained_state,
+                lower_argument,
             )?;
-            let (quantity, quantity_snapshot) =
-                crate::surface::lowering::resource_argument_to_typed_c_expression_with_snapshot(
+            let (quantity, quantity_state_source) =
+                crate::surface::lowering::resource_argument_to_typed_program_expression_with_state(
                     quantity,
-                    syntax::C0Type::Int32,
+                    crate::languages::interface::InterfaceType::Int32,
                 )?;
-            CResourceSpec::quantified_with_quantity_snapshot(
+            ResourceSpec::quantified_with_quantity_state(
                 quantity,
                 inner,
                 role,
-                snapshot,
-                quantity_snapshot,
+                retained_state,
+                quantity_state_source,
             )
             .map_err(|error| ClickError::new(error.to_string()))
         }
-        ResourceClause::ViewMemory(segment) => Ok(CResourceSpec::memory(
-            CMemorySegment::new(
+        ResourceClause::ViewMemory(segment) => Ok(ResourceSpec::memory(
+            MemorySegment::new(
                 segment.base.clone(),
                 segment.start.clone(),
                 segment.end.clone(),
             )
-            .with_element_width(
-                crate::surface::lowering::contract_segment_element_width_with_pointer_types(
-                    parameters,
-                    segment,
-                    result_type,
-                    pointer_element_types,
-                ),
-            ),
-            CResourceAccessMode::View,
+            .with_element_width(crate::surface::lowering::segment_cell_width(segment)?)
+            .with_value_runs(crate::surface::lowering::contract_segment_value_runs(
+                parameters, segment,
+            )),
+            KernelResourceAccessMode::View,
             role,
-            snapshot,
+            retained_state,
         )),
-        ResourceClause::OwnMemory(segment) => Ok(CResourceSpec::memory(
-            CMemorySegment::new(
+        ResourceClause::OwnMemory(segment) => Ok(ResourceSpec::memory(
+            MemorySegment::new(
                 segment.base.clone(),
                 segment.start.clone(),
                 segment.end.clone(),
             )
-            .with_element_width(
-                crate::surface::lowering::contract_segment_element_width_with_pointer_types(
-                    parameters,
-                    segment,
-                    result_type,
-                    pointer_element_types,
-                ),
-            ),
-            CResourceAccessMode::Own,
+            .with_element_width(crate::surface::lowering::segment_cell_width(segment)?)
+            .with_uninitialized(segment.is_uninitialized())
+            .with_value_runs(crate::surface::lowering::contract_segment_value_runs(
+                parameters, segment,
+            )),
+            KernelResourceAccessMode::Own,
             role,
-            snapshot,
+            retained_state,
         )),
         ResourceClause::MemoryAggregate { .. } => Err(ClickError::new(
             "aggregate resource clauses must be expanded before one resource spec is required",
         )),
-        ResourceClause::Iterated(clause) => CResourceSpec::new(
-            crate::kernel::CResourceTerm::Iterated(Box::new(
-                crate::surface::lowering::iterated_clause_to_spec(clause, parameters)?,
+        ResourceClause::Iterated(clause) => ResourceSpec::new(
+            crate::kernel::ResourceTerm::Iterated(Box::new(
+                crate::surface::lowering::iterated_clause_to_spec(clause)?,
             )),
-            CResourceAccessMode::Own,
-            crate::kernel::CResourceQuantity::One,
+            KernelResourceAccessMode::Own,
+            crate::kernel::ResourceQuantity::One,
             role,
-            snapshot,
+            retained_state,
         )
         .map_err(|error| ClickError::new(error.to_string())),
         ResourceClause::Declared {
@@ -7178,21 +7308,26 @@ fn resource_clause_to_resource_spec_with_metadata(
                 return Err(ClickError::new("unsupported resource type arguments"));
             }
             let access = resource_access_to_kernel(*access);
-            let lowered_arguments = arguments
-                .iter()
-                .zip(parameter_types)
-                .map(|(argument, parameter_type)| {
-                    crate::surface::lowering::resource_argument_to_typed_c_expression_with_snapshot(
-                        argument,
-                        *parameter_type,
+            let lowered_arguments = arguments.iter().zip(parameter_types).map(|(term, ty)| {
+                let (inner, point) = crate::surface::lowering::resource_argument_source(term);
+                let value = if matches!(inner, SyntaxTerm::Call { .. }) {
+                    let lower = lower_argument.ok_or_else(|| {
+                        ClickError::new("specification calls in resource arguments require a function contract")
+                            .with_kind(ClickErrorKind::Unsupported)
+                    })?;
+                    lower(inner, result_type)?
+                } else {
+                    crate::kernel::SpecExpression::ProgramExpression(
+                        crate::surface::lowering::resource_argument_to_typed_program_expression(inner, *ty)?
                     )
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let (arguments, argument_snapshots): (Vec<_>, Vec<_>) =
+                };
+                Ok((value, point))
+            }).collect::<Result<Vec<_>, ClickError>>()?;
+            let (arguments, argument_state_sources): (Vec<_>, Vec<_>) =
                 lowered_arguments.into_iter().unzip();
             let parameter_types = parameter_types
                 .iter()
-                .map(|c_type| c_type.to_kernel_type())
+                .map(|ty| ty.to_kernel_type())
                 .collect();
             if name == "authority" {
                 let [protected] = resource_type_arguments.as_slice() else {
@@ -7233,8 +7368,8 @@ fn resource_clause_to_resource_spec_with_metadata(
                     parameters,
                     result_type,
                     role,
-                    snapshot,
-                    pointer_element_types,
+                    retained_state,
+                    lower_argument,
                 )?
                 .with_source_arguments(
                     protected_arguments
@@ -7243,56 +7378,61 @@ fn resource_clause_to_resource_spec_with_metadata(
                         .map(crate::surface::diagnostics::describe_contract_expression)
                         .collect(),
                 );
-                return CResourceSpec::new(
-                    crate::kernel::CResourceTerm::PopulationAuthority {
+                return ResourceSpec::new(
+                    crate::kernel::ResourceTerm::PopulationAuthority {
                         population_arity,
-                        protected: Box::new(crate::kernel::CResourceTypeSpec {
+                        protected: Box::new(crate::kernel::ResourceTypeSpec {
                             resource: Box::new(protected_spec),
                             schema: schema.clone(),
                         }),
-                        snapshot,
+                        state_source: retained_state,
                     },
                     access,
-                    crate::kernel::CResourceQuantity::One,
+                    crate::kernel::ResourceQuantity::One,
                     role,
-                    snapshot,
+                    retained_state,
                 )
                 .map_err(|error| ClickError::new(error.to_string()));
             }
             if name == "mutex_guard" {
-                let [mutex] = arguments.as_slice() else {
+                let [crate::kernel::SpecExpression::ProgramExpression(mutex)] =
+                    arguments.as_slice()
+                else {
                     return Err(ClickError::new("mutex_guard expects one mutex pointer"));
                 };
-                return CResourceSpec::new(
-                    crate::kernel::CResourceTerm::MutexGuard {
+                return ResourceSpec::new(
+                    crate::kernel::ResourceTerm::MutexGuard {
                         mutex: Box::new(mutex.clone()),
-                        snapshot: argument_snapshots[0],
+                        state_source: argument_state_sources[0],
                     },
                     access,
-                    crate::kernel::CResourceQuantity::One,
+                    crate::kernel::ResourceQuantity::One,
                     role,
-                    snapshot,
+                    retained_state,
                 )
                 .map_err(|error| ClickError::new(error.to_string()));
             }
             if name == "mutex_live" {
-                let [mutex] = arguments.as_slice() else {
+                let [crate::kernel::SpecExpression::ProgramExpression(mutex)] =
+                    arguments.as_slice()
+                else {
                     return Err(ClickError::new("mutex_live expects one mutex pointer"));
                 };
-                return CResourceSpec::new(
-                    crate::kernel::CResourceTerm::MutexLive {
+                return ResourceSpec::new(
+                    crate::kernel::ResourceTerm::MutexLive {
                         mutex: Box::new(mutex.clone()),
-                        snapshot: argument_snapshots[0],
+                        state_source: argument_state_sources[0],
                     },
                     access,
-                    crate::kernel::CResourceQuantity::One,
+                    crate::kernel::ResourceQuantity::One,
                     role,
-                    snapshot,
+                    retained_state,
                 )
                 .map_err(|error| ClickError::new(error.to_string()));
             }
             if let Some(side) = crate::kernel::PublicationSide::for_keyword(name) {
-                let [flag] = arguments.as_slice() else {
+                let [crate::kernel::SpecExpression::ProgramExpression(flag)] = arguments.as_slice()
+                else {
                     return Err(ClickError::new(format!(
                         "{name} expects one atomic flag pointer"
                     )));
@@ -7309,15 +7449,15 @@ fn resource_clause_to_resource_spec_with_metadata(
                         "{name} requires the published resource type"
                     )));
                 };
-                let payload = crate::kernel::CResourceTypeSpec {
+                let payload = crate::kernel::ResourceTypeSpec {
                     resource: Box::new(
                         resource_clause_to_resource_spec_with_metadata(
                             payload,
                             parameters,
                             result_type,
                             role,
-                            snapshot,
-                            pointer_element_types,
+                            retained_state,
+                            lower_argument,
                         )?
                         .with_source_arguments(
                             payload_arguments
@@ -7328,48 +7468,58 @@ fn resource_clause_to_resource_spec_with_metadata(
                     ),
                     schema: schema.clone(),
                 };
-                return CResourceSpec::new(
-                    crate::kernel::CResourceTerm::Publication {
+                return ResourceSpec::new(
+                    crate::kernel::ResourceTerm::Publication {
                         side,
                         payload: Box::new(payload),
                         flag: Box::new(flag.clone()),
-                        snapshot: argument_snapshots[0],
+                        state_source: argument_state_sources[0],
                     },
                     access,
-                    crate::kernel::CResourceQuantity::One,
+                    crate::kernel::ResourceQuantity::One,
                     role,
-                    snapshot,
+                    retained_state,
                 )
                 .map_err(|error| ClickError::new(error.to_string()));
             }
             if name == "mutex_use" {
-                let [mutex] = arguments.as_slice() else {
+                let [crate::kernel::SpecExpression::ProgramExpression(mutex)] =
+                    arguments.as_slice()
+                else {
                     return Err(ClickError::new("mutex_use expects one mutex pointer"));
                 };
-                return CResourceSpec::new(
-                    crate::kernel::CResourceTerm::MutexUse {
+                return ResourceSpec::new(
+                    crate::kernel::ResourceTerm::MutexUse {
                         protected: resource_type_arguments.first().map(|resource| {
-                            let ResourceClause::Declared { type_schema: Some(schema), .. } = resource else { return Err(ClickError::new("protected resource type has no checked schema")); };
-                            Ok(Box::new(crate::kernel::CResourceTypeSpec {
-                                resource: Box::new(resource_clause_to_resource_spec_with_metadata(resource, parameters, result_type, role, snapshot, pointer_element_types,
-)?.with_source_arguments(match resource {
-                                    ResourceClause::Declared { arguments, .. } => arguments.iter().map(crate::surface::diagnostics::describe_contract_expression).collect(),
-                                    _ => unreachable!(),
-                                })),
+                            let ResourceClause::Declared {
+                                type_schema: Some(schema), arguments, ..
+                            } = resource else {
+                                return Err(ClickError::new("protected resource type has no checked schema"));
+                            };
+                            let protected = resource_clause_to_resource_spec_with_metadata(
+                                resource, parameters, result_type, role, retained_state, lower_argument,
+                            )?.with_source_arguments(arguments.iter()
+                                .map(crate::surface::diagnostics::describe_contract_expression).collect());
+                            Ok(Box::new(crate::kernel::ResourceTypeSpec {
+                                resource: Box::new(protected),
                                 schema: schema.clone(),
                             }))
                         }).transpose()?,
                         mutex: Box::new(mutex.clone()),
-                        snapshot: argument_snapshots[0],
+                        state_source: argument_state_sources[0],
                     },
                     access,
-                    crate::kernel::CResourceQuantity::One,
+                    crate::kernel::ResourceQuantity::One,
                     role,
-                    snapshot,
+                    retained_state,
                 )
                 .map_err(|error| ClickError::new(error.to_string()));
             }
-            CResourceSpec::declared_with_argument_snapshots(
+            let resource_arguments = resource_arguments
+                .iter()
+                .map(ResourceInstanceBinding::instance)
+                .collect::<Result<Vec<_>, _>>()?;
+            ResourceSpec::declared_with_spec_arguments(
                 match kind {
                     ResourceKind::Composite => ResourceFamily::Composite,
                     ResourceKind::Token => ResourceFamily::Token,
@@ -7377,19 +7527,12 @@ fn resource_clause_to_resource_spec_with_metadata(
                 access,
                 name.clone(),
                 arguments,
-                argument_snapshots,
+                argument_state_sources,
                 parameter_types,
                 role,
-                snapshot,
+                retained_state,
             )
-            .map(|spec| {
-                spec.with_resource_arguments(
-                    resource_arguments
-                        .iter()
-                        .map(|reference| reference.identity)
-                        .collect(),
-                )
-            })
+            .map(|spec| spec.with_resource_arguments(resource_arguments))
             .map_err(|error| ClickError::new(error.to_string()))
         }
     }
@@ -7421,7 +7564,11 @@ pub(in crate::surface) fn substitute_resource_clause_for_summary_in(
             )?),
         }),
         ResourceClause::Named { binding, resource } => Ok(ResourceClause::Named {
-            binding: match substitutions.instance_rename(&binding.name, binding.identity) {
+            binding: match binding
+                .identity
+                .instance()
+                .and_then(|identity| substitutions.instance_rename(&binding.name, identity))
+            {
                 Some(name) => ResourceInstanceBinding {
                     name,
                     ..binding.clone()
@@ -7476,7 +7623,11 @@ pub(in crate::surface) fn substitute_resource_clause_for_summary_in(
             resource_arguments: resource_arguments
                 .iter()
                 .map(|binding| {
-                    match substitutions.instance_rename(&binding.name, binding.identity) {
+                    match binding
+                        .identity
+                        .instance()
+                        .and_then(|identity| substitutions.instance_rename(&binding.name, identity))
+                    {
                         Some(name) => ResourceInstanceBinding {
                             name,
                             ..binding.clone()
@@ -7524,22 +7675,24 @@ pub(in crate::surface) fn substitute_contract_segment(
         surface => surface.clone(),
     };
     // Preserve resolved C spellings unless a component actually refers to
-    // the return name. Its surface form then distinguishes `c(result)`.
+    // the return name. Its surface form then distinguishes `program::result`.
     if substitutions.is_contract_result_binding()
         && let ContractSegmentSurface::Range { base, start, end }
         | ContractSegmentSurface::StructRange {
             base, start, end, ..
         } = &surface
     {
-        let lower = |original: &CExpression, source: &ContractExpression| {
-            let rewritten = substitute_c_fragment_in(original, substitutions)?;
+        let lower = |original: &ProgramExpression, source: &SyntaxTerm| {
+            let rewritten = substitute_program_expression_in(original, substitutions)?;
             if rewritten == *original {
                 return Ok(original.clone());
             }
-            crate::surface::lowering::resource_argument_to_c_expression(source)
+            crate::surface::lowering::resource_argument_to_program_expression(source)
                 .map_err(|error| error.message().to_string())
         };
         return Ok(ContractSegment {
+            element_type: segment.element_type,
+            uninitialized: segment.uninitialized,
             state: segment.state,
             base: lower(&segment.base, base)?,
             start: lower(&segment.start, start)?,
@@ -7548,33 +7701,35 @@ pub(in crate::surface) fn substitute_contract_segment(
         });
     }
     Ok(ContractSegment {
+        element_type: segment.element_type,
+        uninitialized: segment.uninitialized,
         state: segment.state,
-        base: substitute_c_fragment_in(&segment.base, substitutions)?,
-        start: substitute_c_fragment_in(&segment.start, substitutions)?,
-        end: substitute_c_fragment_in(&segment.end, substitutions)?,
+        base: substitute_program_expression_in(&segment.base, substitutions)?,
+        start: substitute_program_expression_in(&segment.start, substitutions)?,
+        end: substitute_program_expression_in(&segment.end, substitutions)?,
         surface,
     })
 }
 
 pub(in crate::surface) fn resource_clause_to_resource_spec(
     resource: &ResourceClause,
-) -> Result<CResourceSpec, ClickError> {
+) -> Result<ResourceSpec, ClickError> {
     resource_clause_to_resource_spec_with_metadata(
         resource,
         &[],
         None,
-        crate::kernel::CResourceTransferRole::Borrow,
-        crate::kernel::CResourceSnapshot::Current,
+        crate::kernel::ResourceTransferRole::Borrow,
+        crate::kernel::ResourceStateSource::Current,
         None,
     )
 }
 
 pub(in crate::surface) fn resource_access_to_kernel(
     access: ResourceAccessMode,
-) -> CResourceAccessMode {
+) -> KernelResourceAccessMode {
     match access {
-        ResourceAccessMode::Own => CResourceAccessMode::Own,
-        ResourceAccessMode::View => CResourceAccessMode::View,
+        ResourceAccessMode::Own => KernelResourceAccessMode::Own,
+        ResourceAccessMode::View => KernelResourceAccessMode::View,
     }
 }
 
@@ -7584,7 +7739,7 @@ pub(in crate::surface) fn resource_access_to_kernel(
 pub(in crate::surface) fn function_claim_label(
     function_block: &FunctionBlock,
     claim: &FunctionClaimRef<'_>,
-) -> String {
+) -> crate::surface::ClaimId {
     match claim {
         FunctionClaimRef::Ensure(index, _) => function_block.ensure_claim_label(*index),
         FunctionClaimRef::ExceptionalEnsure(index, _) => {
@@ -7599,26 +7754,6 @@ pub(in crate::surface) fn implication_body(proposition: &Proposition) -> &Propos
         _ => proposition,
     }
 }
-
-/// Each distinct checked execution behind `verified`, in first-use order.
-///
-/// A grouped proof issues one theorem per path and claim, all sharing one
-/// execution. Finalization checks that read every path of an execution visit
-/// it once here instead of once per theorem, which would multiply their work
-/// by the number of paths. Identity is the shared allocation, so the lookup
-/// never compares executions structurally; two equal executions from
-/// separate proofs are merely both checked.
-pub(in crate::surface) fn distinct_checked_executions(
-    verified: &[VerifiedCTheorem],
-) -> Vec<&Arc<CCheckedFunctionExecution>> {
-    let mut seen = BTreeSet::new();
-    verified
-        .iter()
-        .map(|verified| &verified.checked_execution)
-        .filter(|execution| seen.insert(Arc::as_ptr(execution)))
-        .collect()
-}
-
 pub(in crate::surface) fn assumptions_from_propositions(
     propositions: &(impl PropositionSource + ?Sized),
 ) -> PureFactContext {
@@ -7628,11 +7763,11 @@ pub(in crate::surface) fn assumptions_from_propositions(
 /// `parsed_function` with the block's contract value parameters after its C
 /// parameters, as the block's signature has them. Lowering the contract
 /// reads them as it reads the C parameters; the lowered function moves them
-/// back out ([`crate::kernel::CFunction::with_trailing_value_parameters`]).
+/// back out ([`crate::kernel::ProgramFunction::with_trailing_value_parameters`]).
 pub(in crate::surface) fn witnessed_function<'a>(
-    parsed_function: &'a syntax::C0Function,
+    parsed_function: &'a crate::languages::interface::ImportedFunction,
     function_block: &FunctionBlock,
-) -> std::borrow::Cow<'a, syntax::C0Function> {
+) -> std::borrow::Cow<'a, crate::languages::interface::ImportedFunction> {
     if function_block.witness_count() == 0
         || parsed_function.parameters().len() == function_block.signature().parameters().len()
     {
@@ -7644,7 +7779,11 @@ pub(in crate::surface) fn witnessed_function<'a>(
                 [function_block.signature().parameters().len() - function_block.witness_count()..]
                 .iter()
                 .map(|parameter| {
-                    syntax::C0Parameter::new(parameter.c_type(), parameter.name().to_string(), None)
+                    crate::languages::interface::ImportedParameter::new(
+                        parameter.interface_type(),
+                        parameter.name().to_string(),
+                        None,
+                    )
                 }),
         ),
     )
@@ -7656,9 +7795,15 @@ pub(in crate::surface) fn witnessed_function<'a>(
 pub(in crate::surface) fn check_signature(
     signature: &FunctionSignature,
     witness_count: usize,
-    parsed_function: &syntax::C0Function,
+    parsed_function: &crate::languages::interface::ImportedFunction,
     source_path: &str,
 ) -> Result<(), ClickError> {
+    if parsed_function.requires_nonthrowing_contract() && signature.exceptional_type().is_some() {
+        return Err(ClickError::new(format!(
+            "noexcept C++ function `{}` requires a nonthrowing contract; omit `throws` and prove no exception escapes",
+            signature.name()
+        )).with_kind(ClickErrorKind::Type));
+    }
     let c_parameters = &signature.parameters()[..signature.parameters().len() - witness_count];
     // A head restates the C declaration, so its types are the declaration's
     // exact C types: `long` and `long long` are distinct, as in C.
@@ -7666,8 +7811,8 @@ pub(in crate::surface) fn check_signature(
         return Err(ClickError::new(format!(
             "signature mismatch for `{}` in `{source_path}`: .click return type is `{}`, C return type is `{}`",
             signature.name(),
-            signature.return_type().ranked_diagnostic_name(),
-            parsed_function.return_type().ranked_diagnostic_name()
+            signature.return_type().c_spelling(),
+            parsed_function.return_type().c_spelling()
         ))
         .with_kind(ClickErrorKind::Type));
     }
@@ -7675,6 +7820,15 @@ pub(in crate::surface) fn check_signature(
     if signature.returns_reference() != parsed_function.returns_reference() {
         return Err(ClickError::new(format!(
             "signature mismatch for `{}` in `{source_path}`: reference and pointer results are distinct",
+            signature.name()
+        )).with_kind(ClickErrorKind::Type));
+    }
+
+    if signature.returns_reference()
+        && signature.return_struct_name.as_deref() != parsed_function.return_pointer_struct_name()
+    {
+        return Err(ClickError::new(format!(
+            "signature mismatch for `{}` in `{source_path}`: reference result must retain its nominal record type",
             signature.name()
         )).with_kind(ClickErrorKind::Type));
     }
@@ -7704,7 +7858,7 @@ pub(in crate::surface) fn check_signature(
         .zip(parsed_function.parameters())
         .enumerate()
     {
-        if expected.c_type() != actual.c_type()
+        if expected.interface_type() != actual.interface_type()
             || expected.pointee_is_constant() != actual.pointee_is_constant()
             || expected.is_reference() != actual.is_reference()
             || expected.name() != actual.name()
@@ -7712,23 +7866,27 @@ pub(in crate::surface) fn check_signature(
             || expected.function_pointer_signature() != actual.function_pointer_signature()
         {
             return Err(ClickError::new(format!(
-                "signature mismatch for `{}` parameter {} in `{source_path}`: .click has {} {}, C has {} {}",
+                "signature mismatch for `{}` parameter {} in `{source_path}`: .click has `{}`, C has `{}`",
                 signature.name(),
                 index + 1,
-                describe_parameter_type(
-                    expected.c_type(),
-                    expected.struct_name(),
-                    expected.pointee_is_constant(),
-                    expected.is_reference(),
+                declaration_spelling(
+                    &describe_parameter_type(
+                        expected.interface_type(),
+                        expected.struct_name(),
+                        expected.pointee_is_constant(),
+                        expected.is_reference(),
+                    ),
+                    written_parameter_name(expected.name(), expected.is_reference()),
                 ),
-                written_parameter_name(expected.name(), expected.is_reference()),
-                describe_parameter_type(
-                    actual.c_type(),
-                    actual.struct_name(),
-                    actual.pointee_is_constant(),
-                    actual.is_reference(),
+                declaration_spelling(
+                    &describe_parameter_type(
+                        actual.interface_type(),
+                        actual.struct_name(),
+                        actual.pointee_is_constant(),
+                        actual.is_reference(),
+                    ),
+                    written_parameter_name(actual.name(), actual.is_reference()),
                 ),
-                written_parameter_name(actual.name(), actual.is_reference())
             ))
             .with_kind(ClickErrorKind::Type));
         }
@@ -7737,28 +7895,41 @@ pub(in crate::surface) fn check_signature(
     Ok(())
 }
 
+/// A parameter declared as C writes it: a pointer's `*` binds to the name,
+/// `int *p`, and any other type is followed by a space, `int n`, `int& r`.
+fn declaration_spelling(parameter_type: &str, name: &str) -> String {
+    if parameter_type.ends_with('*') {
+        format!("{parameter_type}{name}")
+    } else {
+        format!("{parameter_type} {name}")
+    }
+}
+
 /// A parameter's name as a signature writes it: a reference is written by
 /// its referent, not by the pointer that carries it.
 fn written_parameter_name(name: &str, reference: bool) -> &str {
-    syntax::referent_of_carrier(name)
-        .filter(|_| reference)
-        .unwrap_or(name)
+    let _ = reference;
+    name
 }
 
 pub(in crate::surface) fn describe_parameter_type(
-    c_type: C0Type,
+    interface_type: InterfaceType,
     struct_name: Option<&str>,
     pointee_constant: bool,
     reference: bool,
 ) -> String {
     let parameter_type = match struct_name {
-        Some(name) if matches!(c_type, C0Type::UInt8Array(_)) => format!("struct {name}"),
+        Some(name) if matches!(interface_type, InterfaceType::UInt8Array(_)) => {
+            format!("struct {name}")
+        }
         Some(name) if reference => format!("struct {name}&"),
-        Some(name) => format!("struct {name}*"),
-        None if matches!(c_type, C0Type::FunctionPointer(_)) => describe_c0_type(c_type),
-        None => match c_type.pointee_type().filter(|_| reference) {
-            Some(referent) => format!("{}&", referent.ranked_diagnostic_name()),
-            None => c_type.ranked_diagnostic_name(),
+        Some(name) => format!("struct {name} *"),
+        None if matches!(interface_type, InterfaceType::FunctionPointer(_)) => {
+            describe_interface_type(interface_type)
+        }
+        None => match interface_type.pointee_type().filter(|_| reference) {
+            Some(referent) => format!("{}&", referent.c_spelling()),
+            None => interface_type.c_spelling(),
         },
     };
     if pointee_constant {
@@ -7770,7 +7941,7 @@ pub(in crate::surface) fn describe_parameter_type(
 
 pub(in crate::surface) fn validate_region_proof_clauses(
     function_block: &FunctionBlock,
-    parsed_function: &syntax::C0Function,
+    parsed_function: &crate::languages::interface::ImportedFunction,
 ) -> Result<(), ClickError> {
     let loop_count = count_loop_regions(parsed_function);
     for region_proof_clause in function_block.structural_clauses() {
@@ -7810,7 +7981,21 @@ pub(in crate::surface) fn validate_region_proof_clause(
     }
 
     validate_loop_phase_proof("initialize", region_proof_clause.initialize_proof())?;
-    validate_loop_phase_proof("preserve", region_proof_clause.preserve_proof())
+    validate_loop_phase_proof("maintain", region_proof_clause.preserve_proof())?;
+    Ok(())
+}
+
+/// The fact-producing prefix and the optional private suffix of a loop guard.
+pub(in crate::surface) fn split_loop_otherwise(
+    tactics: &[ProofTactic],
+) -> (&[ProofTactic], Option<&[ProofTactic]>) {
+    match tactics
+        .iter()
+        .position(|tactic| matches!(tactic, ProofTactic::Finish))
+    {
+        Some(index) => (&tactics[..index], Some(&tactics[index + 1..])),
+        None => (tactics, None),
+    }
 }
 
 pub(in crate::surface) fn validate_loop_phase_proof(
@@ -7820,7 +8005,7 @@ pub(in crate::surface) fn validate_loop_phase_proof(
     let Some(SourceProof::Script(tactics)) = proof else {
         return Ok(());
     };
-    if phase == "preserve" {
+    if phase == "maintain" {
         return Ok(());
     }
     validate_loop_initialization_tactics(tactics)
@@ -7831,20 +8016,23 @@ pub(in crate::surface) fn validate_loop_initialization_tactics(
 ) -> Result<(), ClickError> {
     for tactic in tactics {
         match tactic {
+            ProofTactic::All(all) => {
+                for arm in &all.arms {
+                    validate_loop_initialization_tactics(&arm.tactics)?;
+                }
+            }
             ProofTactic::Both(both) => {
                 validate_loop_initialization_tactics(&both.left_tactics)?;
                 validate_loop_initialization_tactics(&both.right_tactics)?;
             }
-            ProofTactic::UnfoldPredicate(_)
-            | ProofTactic::UnfoldFunction(_)
+            ProofTactic::Reveal(_)
             | ProofTactic::ApplyTheorem(_)
-            | ProofTactic::ApplyTheoremUsing { .. }
+            | ProofTactic::PlannedStep(_)
             | ProofTactic::Have(_)
-            | ProofTactic::Assumption
-            | ProofTactic::Normalize
-            | ProofTactic::NormalizeUsing(_)
+            | ProofTactic::CloseByFact
+            | ProofTactic::Close
             | ProofTactic::Rewrite(_)
-            | ProofTactic::Simp => {}
+            | ProofTactic::Solve => {}
             ProofTactic::If(proof_if) => {
                 validate_loop_initialization_tactics(&proof_if.then_tactics)?;
                 validate_loop_initialization_tactics(&proof_if.else_tactics)?;
@@ -7894,9 +8082,9 @@ mod prepared_scaling_tests {
                 .map(|index| format!("int function{index}(int value) {{ return value; }}\n"))
                 .collect::<String>();
             let imports = [PreparedCImport::for_test("shared.c", &source)];
-            let sources = CSourceContext::prepared(&imports);
+            let sources = ProgramSourceContext::prepared(&imports);
             let click = "verifying \"shared.c\";\n";
-            let file = parse_c0_click_file_context(click, &sources).unwrap();
+            let file = parse_click_file_with_program_sources(click, &sources).unwrap();
             let functions = parse_verified_sources_context(&file, &sources).unwrap();
             assert_eq!(functions.len(), size);
             assert_eq!(sources.prepared_parse_count.get(), 1);
@@ -7909,10 +8097,10 @@ mod prepared_scaling_tests {
     fn prepared_translation_units_parse_once_and_cache_across_sizes() {
         for size in [16usize, 32, 64, 128] {
             let imports = imports(size);
-            let sources = CSourceContext::prepared(&imports);
+            let sources = ProgramSourceContext::prepared(&imports);
             parse_c_layouts(&click(size), &sources).expect("prepared layouts parse");
             assert_eq!(sources.prepared_parse_count.get(), size);
-            let file = parse_c0_click_file_context(&click(size), &sources)
+            let file = parse_click_file_with_program_sources(&click(size), &sources)
                 .expect("prepared click file parse");
             parse_verified_sources_context(&file, &sources)
                 .expect("prepared verified sources parse");
@@ -7930,15 +8118,15 @@ mod modeled_pthread_binding_tests {
 
     fn parse_binding(click: &str, source: &str) -> Result<(), ClickError> {
         let sources = [("fork_join.c", source)];
-        let context = CSourceContext::bundle(&sources);
-        let file = parse_c0_click_file_context(click, &context)?;
+        let context = ProgramSourceContext::bundle(&sources);
+        let file = parse_click_file_with_program_sources(click, &context)?;
         parse_verified_sources_context(&file, &context).map(|_| ())
     }
 
     #[test]
     fn frozen_calls_select_the_builtin_binding_on_mac() {
         parse_binding(CLICK, FROZEN).expect("frozen call shapes bind to the built-in projection");
-        let context = CSourceContext::bundle(&[("fork_join.c", FROZEN)]);
+        let context = ProgramSourceContext::bundle(&[("fork_join.c", FROZEN)]);
         assert_ne!(
             context.environment_identity(CTarget::X86_64LinuxUserspace),
             context.environment_identity_with_runtime(
@@ -7949,6 +8137,7 @@ mod modeled_pthread_binding_tests {
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 3s in the parallel gate"]
     fn frozen_worker_proof_retains_the_runtime_assumption() {
         let fixture = include_str!("../../mdtests/fork_join_worker_direct_contract.md");
@@ -7963,7 +8152,7 @@ mod modeled_pthread_binding_tests {
                 "verifying \"fill_range.c\";",
                 "runtime \"modeled-pthread\";\nverifying \"fork_join.c\";",
             );
-        let verified = verify_c0_sources(&click, &[("fork_join.c", FROZEN)])
+        let verified = verify_c_sources(&click, &[("fork_join.c", FROZEN)])
             .expect("the original worker proof verifies against the unchanged C source");
         assert!(!verified.is_empty());
         assert_eq!(verified[0].function_block.signature().name(), "fill_range");
@@ -7987,12 +8176,17 @@ mod modeled_pthread_binding_tests {
             binding,
             &crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin()
         );
-        assert_eq!(binding.mutex_storage_alignment, 8);
-        assert_eq!(binding.mutex_storage_bytes, 40);
+        assert_eq!(
+            crate::languages::c::thread_runtime::MUTEX_STORAGE_ALIGNMENT,
+            8
+        );
+        assert_eq!(crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES, 40);
         assert_eq!(binding.target, CTarget::X86_64LinuxUserspace);
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.6s in the parallel gate"]
     fn targeted_mutex_proof_uses_the_modeled_calls_without_c_definitions() {
         let fixture = include_str!("../../mdtests/guarded_resource_mutex_flow.md");
         let c = fixture
@@ -8009,7 +8203,7 @@ mod modeled_pthread_binding_tests {
             .split_once("\n```")
             .unwrap()
             .0;
-        verify_c0_sources_functions(
+        verify_c_sources_functions(
             click,
             &[("guarded_resource_mutex_flow.c", c)],
             ["read_counter".to_string()],
@@ -8018,23 +8212,31 @@ mod modeled_pthread_binding_tests {
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.9s in the parallel gate"]
     fn source_create_status_can_be_copied_and_tested_later() {
         let c = "#include <pthread.h>\n#include <stddef.h>\nstruct cell { int value; };\nvoid *worker(void *p) { struct cell *q = p; q->value = 77; return NULL; }\nint run(struct cell *p) { pthread_t h; int rc = pthread_create(&h, NULL, worker, p); int saved = rc; int unrelated = 7; if (saved != 0) return 0; pthread_join(h, NULL); return unrelated; }\n";
-        let click = "target \"x86_64-unknown-linux-gnu\";\nruntime \"modeled-pthread\";\nverifying \"fork_join.c\";\nvoid *worker(void *p) { owns ((struct cell *)p)->value; } by { execute(); simp(); }\nint32 run(struct cell *p) { owns p->value; ensures result == 0 or result == 7; } by { step(); step(); step(); step(); step(); step(); step(); branch { step(); simp(); } else {} step(); step(); simp(); }\n";
-        verify_c0_sources(click, &[("fork_join.c", c)])
+        let click = "target \"x86_64-unknown-linux-gnu\";\nruntime \"modeled-pthread\";\nverifying \"fork_join.c\";\nvoid *worker(void *p) { owns (p as (struct cell *))->value; }\nint32 run(struct cell *p) { owns p->value; ensures result == 0 or result == 7; } by { step(); step(); step(); step(); step(); step(); step(); step(); branch { true => { step(); close(); } false => {} } step(); step(); close(); }\n";
+        verify_c_sources(click, &[("fork_join.c", c)])
             .expect("a saved status should choose the checked create outcome");
-        let expanded =
-            expand_c0_claim_source(click, &[("fork_join.c", c)], "run", CProofClaim::Grouped)
-                .expect("delayed create status proof should expand");
-        verify_c0_sources(&expanded, &[("fork_join.c", c)])
+        let expanded = expand_c_claim_source(
+            click,
+            &[("fork_join.c", c)],
+            "run",
+            ContractProofClaim::Grouped,
+        )
+        .expect("delayed create status proof should expand");
+        verify_c_sources(&expanded, &[("fork_join.c", c)])
             .expect("expanded delayed status proof should certify");
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.6s in the parallel gate"]
     fn source_cannot_read_transferred_memory_before_status_and_join() {
         let c = "#include <pthread.h>\n#include <stddef.h>\nstruct cell { int value; };\nvoid *worker(void *p) { struct cell *q = p; q->value = 77; return NULL; }\nint run(struct cell *p) { pthread_t h; int rc = pthread_create(&h, NULL, worker, p); int early = p->value; if (rc != 0) return 0; pthread_join(h, NULL); return early; }\n";
-        let click = "target \"x86_64-unknown-linux-gnu\";\nruntime \"modeled-pthread\";\nverifying \"fork_join.c\";\nvoid *worker(void *p) { owns ((struct cell *)p)->value; } by { execute(); simp(); }\nint32 run(struct cell *p) { owns p->value; } by { step(); step(); step(); step(); step(); }\n";
-        let error = verify_c0_sources(click, &[("fork_join.c", c)])
+        let click = "target \"x86_64-unknown-linux-gnu\";\nruntime \"modeled-pthread\";\nverifying \"fork_join.c\";\nvoid *worker(void *p) { owns (p as (struct cell *))->value; }\nint32 run(struct cell *p) { owns p->value; } by { step(); step(); step(); step(); step(); }\n";
+        let error = verify_c_sources(click, &[("fork_join.c", c)])
             .expect_err("the task memory cannot be read while creation is pending");
         assert!(
             error
@@ -8048,8 +8250,8 @@ mod modeled_pthread_binding_tests {
     #[test]
     fn a_session_cannot_drop_the_modeled_runtime() {
         let c = "#include <pthread.h>\nint answer(void) { return 1; }\n";
-        let click = "target \"x86_64-unknown-linux-gnu\";\nruntime \"modeled-pthread\";\nverifying \"fork_join.c\";\nint32 answer() { ensures result == 1; } by { execute(); simp(); }\n";
-        let (session, _) = C0VerificationSession::new(click, &[("fork_join.c", c)])
+        let click = "target \"x86_64-unknown-linux-gnu\";\nruntime \"modeled-pthread\";\nverifying \"fork_join.c\";\nint32 answer() { ensures result == 1; }\n";
+        let (session, _) = ProgramVerificationSession::new(click, &[("fork_join.c", c)])
             .expect("baseline modeled proof");
         let changed = click.replace("runtime \"modeled-pthread\";\n", "");
         let error = session.verify_at(&changed, 3, 47).unwrap_err();
@@ -8077,8 +8279,8 @@ mod modeled_pthread_binding_tests {
             "# 1 \"/usr/include/pthread.h\" 1 3 4\ntypedef unsigned long pthread_t;\nint pthread_join(pthread_t thread, void **result);\n",
         );
         let imports = [import];
-        let context = CSourceContext::prepared(&imports);
-        let error = parse_c0_click_file_context(CLICK, &context)
+        let context = ProgramSourceContext::prepared(&imports);
+        let error = parse_click_file_with_program_sources(CLICK, &context)
             .and_then(|file| parse_verified_sources_context(&file, &context).map(|_| ()))
             .unwrap_err();
         assert!(
@@ -8169,8 +8371,8 @@ verifying "answer.c";
 int32 answer() {
     ensures result == 1;
 } by {
-    execute();
-    simp();
+    step_until(function.exit);
+    close();
 }
 
 
@@ -8192,10 +8394,10 @@ int32 answer() {
     #[test]
     fn direct_and_targeted_routes_attach_the_same_fixed_identity() {
         let sources = [("answer.c", C_SOURCE)];
-        let direct = verify_c0_sources(CLICK, &sources).expect("direct verification");
-        let (line, column) = position(CLICK, "execute();");
+        let direct = verify_c_sources(CLICK, &sources).expect("direct verification");
+        let (line, column) = position(CLICK, "step_until(function.exit);");
         let targeted =
-            verify_c0_sources_at(CLICK, &sources, line, column).expect("targeted verification");
+            verify_c_sources_at(CLICK, &sources, line, column).expect("targeted verification");
         assert_eq!(direct.len(), targeted.len());
         assert_eq!(direct[0].artifact_identity, targeted[0].artifact_identity);
         assert_eq!(
@@ -8206,7 +8408,7 @@ int32 answer() {
             crate::kernel::RESOURCE_SEMANTICS_VERSION
         );
         assert!(
-            std::mem::size_of::<CProofArtifactIdentity>() <= 64,
+            std::mem::size_of::<ProofArtifactIdentity>() <= 64,
             "artifact identity must remain a fixed-size comparison token"
         );
     }
@@ -8217,8 +8419,8 @@ int32 answer() {
         let helper = PreparedCImport::for_test("helper.c", "int helper(void) { return 1; }");
         let forward_imports = [first.clone(), helper.clone()];
         let reverse_imports = [helper, first];
-        let forward = CSourceContext::prepared(&forward_imports);
-        let reverse = CSourceContext::prepared(&reverse_imports);
+        let forward = ProgramSourceContext::prepared(&forward_imports);
+        let reverse = ProgramSourceContext::prepared(&reverse_imports);
         assert_eq!(
             forward.environment_identity(CTarget::SUPPORTED),
             reverse.environment_identity(CTarget::SUPPORTED)
@@ -8227,13 +8429,13 @@ int32 answer() {
 
     /// The pre-pass must see what verification parses, not what a standalone
     /// parse produces: a name whose address the C takes has to be refused on
-    /// the exact `C0Function` values the registry is built from.
+    /// the exact `ImportedFunction` values the registry is built from.
     #[test]
     fn the_address_taken_pass_reads_the_bodies_verification_parses() {
         const C: &str = "int32* echo(int32* p) { return p; }\nvoid v4(void) { int32 x; int32* q; x = 5; q = echo(&x); x = 1; }\n";
-        const SIDECAR: &str = "verifying \"a2.c\";\nint32* echo(int32* p) { ensures result == p; } by { execute(); simp(); }\nvoid v4() { ensures 1 == 1; } by { execute(); simp(); }\n";
+        const SIDECAR: &str = "verifying \"a2.c\";\nint32* echo(int32* p) { ensures result == p; }\nvoid v4() { ensures 1 == 1; }\n";
         let sources = [("a2.c", C)];
-        let context = CSourceContext::bundle(&sources);
+        let context = ProgramSourceContext::bundle(&sources);
         let file = super::selected_c_target(SIDECAR)
             .and_then(|target| {
                 let layouts = parse_c_layouts_for_target(SIDECAR, &context, target)?;
@@ -8245,7 +8447,7 @@ int32 answer() {
             parsed.values().map(|(_, function)| function),
         );
         assert!(
-            !summary.never_taken().contains("x"),
+            !summary.never_taken().contains(&("x").into()),
             "`&x` is written in v4, so `x` must not be reported: {:?}",
             summary.never_taken()
         );
@@ -8255,10 +8457,10 @@ int32 answer() {
     fn session_rejects_a_stale_identity_before_reverification() {
         let sources = [("answer.c", C_SOURCE)];
         let (mut session, _) =
-            C0VerificationSession::new(CLICK, &sources).expect("baseline verification");
-        let (line, column) = position(CLICK, "execute();");
+            ProgramVerificationSession::new(CLICK, &sources).expect("baseline verification");
+        let (line, column) = position(CLICK, "step_until(function.exit);");
         session.environment_identity =
-            CSourceContext::bundle(&[("answer.c", "int answer(void) { return 2; }")])
+            ProgramSourceContext::bundle(&[("answer.c", "int answer(void) { return 2; }")])
                 .environment_identity(CTarget::SUPPORTED);
         let error = session
             .verify_at(CLICK, line, column)
@@ -8270,9 +8472,9 @@ int32 answer() {
     fn session_identity_survives_a_proof_only_rewrite() {
         let sources = [("answer.c", C_SOURCE)];
         let (session, baseline) =
-            C0VerificationSession::new(CLICK, &sources).expect("baseline verification");
-        let rewritten = CLICK.replace("simp();", "simp();\n    ");
-        let (line, column) = position(&rewritten, "execute();");
+            ProgramVerificationSession::new(CLICK, &sources).expect("baseline verification");
+        let rewritten = CLICK.replace("close();", "close();\n    ");
+        let (line, column) = position(&rewritten, "step_until(function.exit);");
         let verified = session
             .verify_at(&rewritten, line, column)
             .expect("proof-only rewrite remains within the session identity");
@@ -8281,26 +8483,26 @@ int32 answer() {
 
     #[test]
     fn artifact_identity_binds_click_source_and_target_profile() {
-        let context = CSourceContext::bundle(&[("answer.c", C_SOURCE)]);
+        let context = ProgramSourceContext::bundle(&[("answer.c", C_SOURCE)]);
         let changed_click = context.artifact_identity("proof A", CTarget::SUPPORTED);
         let other_click = context.artifact_identity("proof B", CTarget::SUPPORTED);
         assert_ne!(changed_click, other_click);
 
         let c_digest = [1; 32];
         let click_digest = [2; 32];
-        let first_target = CProofArtifactIdentity::for_components(
+        let first_target = ProofArtifactIdentity::for_components(
             c_digest,
             click_digest,
             CTarget::X86_64LinuxKernel.name(),
         );
         let second_target =
-            CProofArtifactIdentity::for_components(c_digest, click_digest, "other-target-profile");
+            ProofArtifactIdentity::for_components(c_digest, click_digest, "other-target-profile");
         assert_ne!(first_target, second_target);
     }
 
     #[test]
     fn artifact_identity_separates_the_selected_c_targets() {
-        let context = CSourceContext::bundle(&[("answer.c", C_SOURCE)]);
+        let context = ProgramSourceContext::bundle(&[("answer.c", C_SOURCE)]);
         assert_ne!(
             context.artifact_identity(CLICK, CTarget::X86_64LinuxKernel),
             context.artifact_identity(CLICK, CTarget::X86_64LinuxUserspace)
@@ -8322,14 +8524,11 @@ mode "kernel";
 verifying "answer.c";
 int32 answer() {
     ensures result == 1;
-} by {
-    execute();
-    simp();
 }
 "#;
         let sources = [("answer.c", C_SOURCE)];
-        let userspace = verify_c0_sources(CLICK, &sources).expect("default target verification");
-        let kernel = verify_c0_sources(KERNEL_CLICK, &sources).expect("kernel target verification");
+        let userspace = verify_c_sources(CLICK, &sources).expect("default target verification");
+        let kernel = verify_c_sources(KERNEL_CLICK, &sources).expect("kernel target verification");
         assert_eq!(kernel.len(), userspace.len());
         assert_ne!(kernel[0].artifact_identity, userspace[0].artifact_identity);
         assert_eq!(kernel[0].target(), CTarget::X86_64LinuxKernel);
@@ -8337,14 +8536,16 @@ int32 answer() {
     }
 
     fn verify_sources(click: &str, source: &str) -> Result<(), ClickError> {
-        let sources = CSourceContext::bundle(&[("reader.c", source)]);
-        verify_c0_sources_with_context(click, &sources, None, None, None, None).map(|_| ())
+        let sources = ProgramSourceContext::bundle(&[("reader.c", source)]);
+        verify_program_with_context(click, &sources, None, None, None, None).map(|_| ())
     }
 
     /// A contract input view is caller-supplied shared authority: the body
     /// may write memory it owns beside it, and reads through the view stay
     /// stable across that write.
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.6s in the parallel gate"]
     fn root_view_permits_an_owned_write_beside_it() {
         let click = r#"
 verifying "reader.c";
@@ -8354,9 +8555,6 @@ int32 reader(int32 p[], int32 q[]) {
     owns q[0..1];
     ensures result == p[0];
     ensures q[0] == 1;
-} by {
-    execute();
-    simp();
 }
 "#;
         let source = "int reader(int *p, int *q) { q[0] = 1; return p[0]; }";
@@ -8366,7 +8564,7 @@ int32 reader(int32 p[], int32 q[]) {
     /// The viewed pointer itself carries no write authority. A pure view
     /// holds no owner for the store, so the ordinary owned-authority check
     /// refuses it first and the missing-ownership diagnostic is what the
-    /// verifier reports. The loan barrier is reserved for an
+    /// verifier reports. The borrow barrier is reserved for an
     /// owner-authorized write.
     #[test]
     fn root_view_reports_missing_ownership_for_an_unowned_write() {
@@ -8376,9 +8574,6 @@ verifying "reader.c";
 int32 reader(int32 p[]) {
     views p[0..1];
     ensures result == p[0];
-} by {
-    execute();
-    simp();
 }
 "#;
         let source = "int reader(int *p) { p[0] = 1; return p[0]; }";
@@ -8404,9 +8599,6 @@ int32 reader(int32 p[], int32 q[]) {
     views p[0..1];
     owns q[0..1];
     ensures result == p[0];
-} by {
-    execute();
-    simp();
 }
 "#;
         let source = "int reader(int *p, int *q) { q[0] = 1; return p[0]; }";
@@ -8418,6 +8610,10 @@ int32 reader(int32 p[], int32 q[]) {
                 .contains("could not establish stable authority for a contract input view"),
             "{}",
             error.message()
+        );
+        assert!(
+            error.concise_report().starts_with("contract error"),
+            "{error}"
         );
         // The refusal names the invariant and both clauses, so the contract
         // can be repaired without reading the ledger.
@@ -8437,18 +8633,29 @@ int32 reader(int32 p[], int32 q[]) {
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.7s in the parallel gate"]
     fn root_view_checks_pointer_offset_aliases() {
-        for equality in ["q == p + 1", "p == q - 1", "q == p - 1"] {
+        for (equality, separation) in [
+            ("q == p + 1", ""),
+            ("p == q - 1", ""),
+            ("q == p - 1", ""),
+            (
+                "q == p + 1",
+                "requires separate(memory(p[0..3]), memory(q[0..3]));",
+            ),
+        ] {
             let click = format!(
                 r#"
 verifying "reader.c";
 int32 reader(int32 p[], int32 q[]) {{
     requires {equality};
     requires p[1] == 3;
+    {separation}
     views p[0..3];
     consumes q[0..3];
     ensures result == 3;
-}} by {{ execute(); simp(); }}
+}}
 "#
             );
             let error = verify_sources(
@@ -8466,6 +8673,8 @@ int32 reader(int32 p[], int32 q[]) {{
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.7s in the parallel gate"]
     fn root_view_accepts_adjacent_pointer_offset_aliases() {
         let click = r#"
 verifying "reader.c";
@@ -8475,7 +8684,7 @@ int32 reader(int32 p[], int32 q[]) {
     views p[0..3];
     consumes q[0..1];
     ensures result == 3;
-} by { execute(); simp(); }
+}
 "#;
         verify_sources(
             click,
@@ -8502,9 +8711,6 @@ int32 read_entry(struct buffer* owner, int32* other) {
     owns owner->data;
     views owner->data[0..1];
     ensures result == owner->data[0];
-} by {
-    execute();
-    simp();
 }
 "#;
         verify_sources(click, RETARGET_SOURCE)
@@ -8526,9 +8732,6 @@ int32 read_retargeted(struct buffer* owner, int32* other) {
     owns owner->data;
     views owner->data[0..1];
     ensures result == owner->data[0];
-} by {
-    execute();
-    simp();
 }
 "#;
         let error = verify_sources(click, RETARGET_SOURCE)
@@ -8549,11 +8752,13 @@ int32 read_retargeted(struct buffer* owner, int32* other) {
     }
 
     /// A view of read-only storage is intrinsic read authority, so it needs
-    /// no borrowed root at entry and no loan at a call. A call that lends an
+    /// no borrowed root at entry and no borrow at a call. A call that lends an
     /// ordinary view therefore has to carry the caller's file-static const
     /// view across its return without a binding for it, and the caller can
     /// still read the table afterwards.
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.6s in the parallel gate"]
     fn carries_a_file_static_const_view_across_a_call() {
         let click = r#"
 verifying "reader.c";
@@ -8562,18 +8767,12 @@ int32 peek(const int32 values[], int32 q[]) {
     views values[0..2];
     views q[0..1];
     ensures result == q[0];
-} by {
-    execute();
-    simp();
 }
 
 int32 run(int32 q[]) {
     views table[0..2];
     views q[0..1];
     ensures result == table[1];
-} by {
-    execute();
-    simp();
 }
 "#;
         let source = "static const int32 table[2] = {5, 7};\n\
@@ -8588,8 +8787,8 @@ int32 run(int32 *q) { int32 seen = peek(table, q); return table[1]; }\n";
         header: &str,
         source: &str,
     ) -> Result<(), ClickError> {
-        let sources = CSourceContext::bundle(&[("include/h.h", header), ("t.c", source)]);
-        verify_c0_sources_with_context(click, &sources, None, None, None, None).map(|_| ())
+        let sources = ProgramSourceContext::bundle(&[("include/h.h", header), ("t.c", source)]);
+        verify_program_with_context(click, &sources, None, None, None, None).map(|_| ())
     }
 
     const INLINE_HELPERS: &str = "#ifndef H_H\n#define H_H\n\
@@ -8600,6 +8799,8 @@ static inline int set0(int *p) { p[0] = 9; return 0; }\n\
     /// An inline helper is call-site code: it reads through the caller's
     /// contract input view without lending, and the view stays bound.
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.5s in the parallel gate"]
     fn inline_helper_reads_through_the_callers_rooted_view() {
         let click = r#"
 verifying "t.c";
@@ -8607,9 +8808,6 @@ verifying "t.c";
 int32 run(int32 p[]) {
     views p[0..1];
     ensures result == p[0];
-} by {
-    execute();
-    simp();
 }
 "#;
         let source = "#include \"include/h.h\"\nint run(int *p) { return get0(p); }";
@@ -8628,9 +8826,6 @@ verifying "t.c";
 int32 run(int32 p[]) {
     views p[0..1];
     ensures result == 0;
-} by {
-    execute();
-    simp();
 }
 "#;
         let source = "#include \"include/h.h\"\nint run(int *p) { return set0(p); }";
@@ -8653,8 +8848,8 @@ verifying "reader.c";
 
 int32 reader(int32 p[]) {
     views p[0..1];
-    ensures exact_value: result == p[0] by auto();
-    ensures lower_bound: result >= p[0] by auto();
+    ensures exact_value: result == p[0];
+    ensures lower_bound: result >= p[0];
 }
 "#;
         let source = "int reader(int *p) { return p[0]; }";
@@ -8666,8 +8861,10 @@ int32 reader(int32 p[]) {
     /// write-authority check that precedes the ledger names the missing
     /// owner exactly. The ledger-level aggregate witness, an owner-authorized
     /// copy over a lent field, is
-    /// `owner_authorized_aggregate_copy_into_a_lent_range_is_refused`.
+    /// `owner_authorized_aggregate_copy_into_a_lent_range_requires_separation`.
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.5s in the parallel gate"]
     fn root_view_refuses_an_aggregate_copy_into_it() {
         let click = r#"
 verifying "reader.c";
@@ -8676,9 +8873,6 @@ int32 copy_pair(struct pair* s, struct pair* t) {
     views *s;
     owns *t;
     ensures result == 0;
-} by {
-    execute();
-    simp();
 }
 "#;
         let source = "struct pair { int a; int b; };\nint copy_pair(struct pair *s, struct pair *t) { *s = *t; return 0; }";
@@ -8694,12 +8888,14 @@ int32 copy_pair(struct pair* s, struct pair* t) {
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 1.1s in the parallel gate"]
     fn private_aggregate_parameters_can_lend_ownership_to_helpers() {
         let source = "struct packet { uint32 n; }; void change(uint32* n) { *n = 9; } uint32 consume(struct packet p) { uint32 before = p.n; change(&p.n); return before; } uint32 entry(uint32 x) { struct packet p = {x}; uint32 ignored = consume(p); return p.n; }";
         let proof = r#"verifying "reader.c";
-            void change(uint32* n) { owns n[0..1]; ensures *n == 9u32; } by { execute(); simp(); }
-            uint32 consume(struct packet p) { ensures result == old(p.n); } by { execute(); simp(); }
-            uint32 entry(uint32 x) { ensures result == x; } by { execute(); simp(); }
+            void change(uint32* n) { owns n[0..1]; ensures *n == 9u32; }
+            uint32 consume(struct packet p) { ensures result == old(p.n); }
+            uint32 entry(uint32 x) { ensures result == x; }
         "#;
         verify_sources(proof, source).unwrap();
         assert!(verify_sources(&proof.replace("result == x", "result != x"), source).is_err());
@@ -8719,11 +8915,13 @@ int32 copy_pair(struct pair* s, struct pair* t) {
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.8s in the parallel gate"]
     fn unsigned_array_field_returns_preserve_values_in_c_callers() {
         let source = "struct packet { uint32 words[4]; }; struct packet make(uint32 x) { struct packet p = {{x, x, x, x}}; return p; } uint32 read(uint32 x) { struct packet p = make(x); return p.words[3]; }";
         let proof = r#"verifying "reader.c";
-            struct packet make(uint32 x) { ensures result.words[3] == x; } by { execute(); simp(); }
-            uint32 read(uint32 x) { ensures result == x; } by { execute(); simp(); }
+            struct packet make(uint32 x) { ensures result.words[3] == x; }
+            uint32 read(uint32 x) { ensures result == x; }
         "#;
         verify_sources(proof, source).unwrap();
         assert!(verify_sources(&proof.replace("result == x", "result != x"), source).is_err());
@@ -8743,8 +8941,8 @@ resource box(p: struct s*) {
 extern int32 setup(struct s* p, int32 d[], int32 n) {
     requires 0 <= n;
     consumes *p;
-    views d[0..n];
-    produces box(p);
+    views d[0..n] as input;
+    produces box(p) from input;
     ensures p->b == n;
     ensures p->d == d;
 }
@@ -8762,6 +8960,8 @@ extern void drop_box(struct s* p) {
     /// write authority over the array while the box describes it (the
     /// write-authority check runs before the ledger, as in step 3).
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.9s in the parallel gate"]
     fn escaping_borrow_refuses_a_write_while_the_composite_lives() {
         let click = format!(
             "{BORROWING_BOX_PRELUDE}
@@ -8785,9 +8985,10 @@ int32 f(struct s* p, int32 d[], int32 n) {{
         );
     }
 
-    /// Consuming the composite releases its hold: the loan ends, the owner
+    /// Consuming the composite releases its hold: the borrow ends, the owner
     /// is recovered, and the same write is accepted afterwards.
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.6s in the parallel gate"]
     fn consuming_the_composite_recovers_the_owner() {
         let click = format!(
@@ -8810,6 +9011,7 @@ int32 f(struct s* p, int32 d[], int32 n) {{
     /// folding it back reuses that hold: the write stays refused while the
     /// piece is out, and one consumption still releases everything.
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 1.3s in the parallel gate"]
     fn unfold_keeps_the_escaped_borrow_held() {
         let refused = format!(
@@ -8825,15 +9027,15 @@ int32 f(struct s* p, int32 d[], int32 n) {{
     step();
     step();
     step();
-    simp();
+    close();
 }}
 "
         );
         let source = format!(
             "{BORROWING_BOX_HEADER}int32 f(struct s* p, int32 d[], int32 n) {{ setup(p, d, n); d[0] = 1; drop_box(p); return 0; }}"
         );
-        let error =
-            verify_sources(&refused, &source).expect_err("the unfolded piece still holds the loan");
+        let error = verify_sources(&refused, &source)
+            .expect_err("the unfolded piece still holds the borrow");
         assert!(
             error.message().contains("missing resource fact `owns "),
             "{}",
@@ -8854,7 +9056,7 @@ int32 f(struct s* p, int32 d[], int32 n) {{
     step();
     step();
     step();
-    simp();
+    close();
 }}
 "
         );
@@ -8868,6 +9070,8 @@ int32 f(struct s* p, int32 d[], int32 n) {{
     /// A produced composite whose viewed piece no viewed input of the call
     /// backs describes memory nothing stabilizes; the call is refused.
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.5s in the parallel gate"]
     fn produced_borrowing_composite_without_a_backing_input_is_refused() {
         let click = r#"
 verifying "reader.c";
@@ -8900,7 +9104,7 @@ int32 f(struct s* p, int32 n) {
         assert!(
             error
                 .message()
-                .contains("no viewed input of this call backs"),
+                .contains("needs an explicit borrow source declared with `from`"),
             "{}",
             error.message()
         );
@@ -8908,10 +9112,12 @@ int32 f(struct s* p, int32 n) {
 
     /// A callee whose contract leaves allocation continuity undecided may
     /// deallocate; retiring the allocation must consult the ledger that
-    /// carries this call's own loans, because lending has removed the owner
+    /// carries this call's own borrows, because lending has removed the owner
     /// from the preserved residual (docs/internals/stable-views.md).
     #[test]
-    fn undecided_continuity_retire_refuses_a_lent_allocation() {
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.7s in the parallel gate"]
+    fn call_retirement_requires_separation_from_its_own_borrow() {
         let click = r#"
 verifying "reader.c";
 
@@ -8938,13 +9144,18 @@ int32 f(int32 n) {
 }
 "#;
         let source = "uint8* external_alloc(int32 bytes);\nvoid realloc_like(uint8* p, int32 n);\nvoid drop_alloc(uint8* p, int32 n);\nint32 f(int32 n) { uint8* data; int32 value; data = external_alloc(4); data[0] = 7; realloc_like(data, n); value = data[0]; drop_alloc(data, n); return value; }";
-        let error = verify_sources(click, source)
-            .expect_err("a call that may deallocate a lent allocation must be refused");
-        assert!(
-            error.message().contains("active loan"),
-            "{}",
-            error.message()
-        );
+        let definite_free = click.replace("    produces allocation(p, n);\n", "");
+        for contract in [click, &definite_free] {
+            let error = verify_sources(contract, source)
+                .expect_err("a call that may deallocate a lent allocation must be refused");
+            assert!(
+                error
+                    .message()
+                    .contains("verified call allocation retirement separation"),
+                "{}",
+                error.message()
+            );
+        }
     }
 
     #[test]
@@ -8955,14 +9166,11 @@ verifying "reader.c";
 int32 reader(int32 p[]) {
     owns p[0..1];
     ensures result == p[0];
-} by {
-    execute();
-    simp();
 }
 "#;
         let source = "int reader(int *p) { return p[0]; }";
-        let sources = CSourceContext::bundle(&[("reader.c", source)]);
-        let verified = verify_c0_sources_with_context(click, &sources, None, None, None, None)
+        let sources = ProgramSourceContext::bundle(&[("reader.c", source)]);
+        let verified = verify_program_with_context(click, &sources, None, None, None, None)
             .expect("the surface route should use the kernel's stable view semantics");
         assert!(!verified.0.is_empty());
         assert_eq!(
@@ -8990,14 +9198,14 @@ contract const int *{goal}(const int *p) {{
 }}
 theorem lift(callback: const int* (*)(const int*)) executes callback(const int* p) {{
     requires Exact(callback);
-    ensures {goal}(callback) by {{ step(Exact); simp(); }}
+    ensures {goal}(callback) by {{ step(Exact); close(); }}
 }}
 verifying "main.c";
 int read_view(const int *(*f)(const int *), const int *p) {{
     requires Exact(f);
     views p[0..1];
     ensures result == p[0];
-}} by {{ apply(lift(f)); step({goal}); execute(); simp(); }}
+}} by {{ apply(lift(f)); step({goal}); step_until(function.exit); close(); }}
 "#
         )
     }
@@ -9006,6 +9214,8 @@ int read_view(const int *(*f)(const int *), const int *p) {{
         "int read_view(const int *(*f)(const int *), const int *p) { return f(p)[0]; }";
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.5s in the parallel gate"]
     fn one_call_execution_theorem_still_needs_its_target_obligation() {
         // Reusing the proof's entry state must not discharge an obligation the
         // one-call proof never established: this target promises a value the
@@ -9014,13 +9224,20 @@ int read_view(const int *(*f)(const int *), const int *p) {{
             "ensures result == p;\n}\ntheorem",
             "ensures result == p + 1;\n}\ntheorem",
         );
-        let sources = CSourceContext::bundle(&[("main.c", ONE_CALL_THEOREM_C_SOURCE)]);
-        let error = verify_c0_sources_with_context(&click, &sources, None, None, None, None)
+        let sources = ProgramSourceContext::bundle(&[("main.c", ONE_CALL_THEOREM_C_SOURCE)]);
+        let error = verify_program_with_context(&click, &sources, None, None, None, None)
             .expect_err("an unproved target obligation must still be refused");
+        // The obligation is named at the theorem's conclusion, the claim
+        // `click expand --claim` selects there.
+        let target = crate::surface::claim_labels::claim(
+            &click,
+            &[("main.c", ONE_CALL_THEOREM_C_SOURCE)],
+            "ensures Readable(callback)",
+        );
         assert!(
-            error
-                .message()
-                .contains("did not retain a complete proof for `lift.ensures_0`"),
+            error.message().contains(&format!(
+                "did not retain a complete proof for `{target} (in lift)`"
+            )),
             "unexpected diagnostic: {}",
             error.message()
         );
@@ -9029,9 +9246,11 @@ int read_view(const int *(*f)(const int *), const int *p) {{
 
 #[cfg(test)]
 mod retained_caller_tests {
+    #[cfg(not(feature = "fast-gate"))]
     use super::*;
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 3s in the parallel gate"]
     fn retained_session_reverifies_unchanged_static_array_caller() {
         let path =
@@ -9044,8 +9263,9 @@ mod retained_caller_tests {
             .iter()
             .map(|(name, source)| (name.as_str(), source.as_str()))
             .collect::<Vec<_>>();
-        let (session, _) = C0VerificationSession::new(&click, &sources).unwrap();
-        let position = expansion::position_at_offset(&click, click.rfind("auto();").unwrap());
+        let (session, _) = ProgramVerificationSession::new(&click, &sources).unwrap();
+        let position =
+            expansion::position_at_offset(&click, click.find("ensures result == 16").unwrap());
         for _ in 0..2 {
             session
                 .verify_at(&click, position.line, position.column)
@@ -9061,6 +9281,7 @@ mod retained_caller_tests {
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 3s in the parallel gate"]
     fn resumed_kernel_reverifies_static_array_caller_without_a_cached_environment() {
         let path =
@@ -9073,11 +9294,12 @@ mod retained_caller_tests {
             .iter()
             .map(|(name, source)| (name.as_str(), source.as_str()))
             .collect::<Vec<_>>();
-        let position = expansion::position_at_offset(&click, click.rfind("auto();").unwrap());
-        verify_c0_sources(&click, &sources).unwrap();
+        let position =
+            expansion::position_at_offset(&click, click.find("ensures result == 16").unwrap());
+        verify_c_sources(&click, &sources).unwrap();
         let _tables = crate::kernel::VerificationSession::resume();
         for _ in 0..2 {
-            verify_c0_sources_at(&click, &sources, position.line, position.column)
+            verify_c_sources_at(&click, &sources, position.line, position.column)
                 .expect("a fresh target in retained tables must keep the baseline verdict");
         }
     }
@@ -9087,35 +9309,231 @@ mod retained_caller_tests {
 mod construction_return_tests;
 
 /// The name a sidecar's Rust type resolves to for enum type `enum_type`: a
-/// crate enum's own name, or an `Option` instance's importer name.
+/// crate enum's own name, or an `Option` or `Result` instance's importer
+/// name.
 fn rust_enum_type_name(enum_type: crate::kernel::TypeParameterName) -> String {
     let algebraic_type = enum_type.algebraic_type();
     let spelling = |argument: &crate::kernel::AlgebraicValueType| -> String {
         match argument {
             // A value of a Rust type parameter is a C value of that type.
-            crate::kernel::AlgebraicValueType::C(crate::kernel::CType::Parameter(name)) => {
-                name.name().to_string()
+            crate::kernel::AlgebraicValueType::Program(crate::kernel::ProgramType::Parameter(
+                name,
+            )) => name.name().to_string(),
+            // A shared slice, one wide pointer: the chunk of
+            // `Option<&[u8]>`.
+            crate::kernel::AlgebraicValueType::Program(
+                crate::kernel::ProgramType::SlicePointer(slice),
+            ) => {
+                let element = match slice
+                    .thin_pointer_type()
+                    .pointee_type()
+                    .unwrap_or(crate::kernel::ProgramType::Void)
+                {
+                    crate::kernel::ProgramType::Int8 => "i8",
+                    crate::kernel::ProgramType::Int16 => "i16",
+                    crate::kernel::ProgramType::Int32 => "i32",
+                    crate::kernel::ProgramType::Int64 => "i64",
+                    crate::kernel::ProgramType::UInt8 => "u8",
+                    crate::kernel::ProgramType::UInt16 => "u16",
+                    crate::kernel::ProgramType::UInt32 => "u32",
+                    crate::kernel::ProgramType::UInt64 => "usize",
+                    _ => "?",
+                };
+                format!("&[{element}]")
             }
-            crate::kernel::AlgebraicValueType::C(c_type) => match c_type {
-                crate::kernel::CType::Int8 => "i8",
-                crate::kernel::CType::Int16 => "i16",
-                crate::kernel::CType::Int32 => "i32",
-                crate::kernel::CType::Int64 => "i64",
-                crate::kernel::CType::UInt8 => "u8",
-                crate::kernel::CType::UInt16 => "u16",
-                crate::kernel::CType::UInt32 => "u32",
-                crate::kernel::CType::UInt64 => "usize",
-                crate::kernel::CType::Bool => "bool",
+            // A crate enum payload is spelled by its name.
+            crate::kernel::AlgebraicValueType::Algebraic { name, .. } => name.clone(),
+            crate::kernel::AlgebraicValueType::Program(interface_type) => match interface_type {
+                crate::kernel::ProgramType::Int8 => "i8",
+                crate::kernel::ProgramType::Int16 => "i16",
+                crate::kernel::ProgramType::Int32 => "i32",
+                crate::kernel::ProgramType::Int64 => "i64",
+                crate::kernel::ProgramType::UInt8 => "u8",
+                crate::kernel::ProgramType::UInt16 => "u16",
+                crate::kernel::ProgramType::UInt32 => "u32",
+                crate::kernel::ProgramType::UInt64 => "usize",
+                crate::kernel::ProgramType::Bool => "bool",
+                // A shared reference to a scalar, the item of a slice
+                // iterator: `Option<&u8>`.
+                crate::kernel::ProgramType::Int8Pointer => "&i8",
+                crate::kernel::ProgramType::Int16Pointer => "&i16",
+                crate::kernel::ProgramType::Int32Pointer => "&i32",
+                crate::kernel::ProgramType::Int64Pointer => "&i64",
+                crate::kernel::ProgramType::UInt8Pointer => "&u8",
+                crate::kernel::ProgramType::UInt16Pointer => "&u16",
+                crate::kernel::ProgramType::UInt32Pointer => "&u32",
+                crate::kernel::ProgramType::UInt64Pointer => "&usize",
                 _ => "?",
             }
             .into(),
             _ => "?".into(),
         }
     };
+    if let Some((primitive, arguments)) = generics::primitive_instance_of(&algebraic_type.name)
+        && primitive == "Vec"
+        && let [element] = arguments.as_slice()
+    {
+        return crate::languages::rust::names::vec_type_name(&spelling(element));
+    }
     match algebraic_type.arguments.as_slice() {
         [argument] if algebraic_type.name == "Option" => {
             crate::languages::rust::names::option_type_name(&spelling(argument))
         }
+        [ok, err] if algebraic_type.name == "Result" => {
+            crate::languages::rust::names::result_type_name(&spelling(ok), &spelling(err))
+        }
         _ => algebraic_type.name.clone(),
+    }
+}
+
+pub(in crate::surface) fn termination_analysis_error(
+    error: &crate::kernel::TerminationError,
+    message: String,
+) -> ClickError {
+    use crate::kernel::TerminationErrorKind;
+    let located = ClickError::new(message);
+    let located = match error.function() {
+        Some(function) => {
+            located.at_declaration(function.split_once('#').map_or(function, |(name, _)| name))
+        }
+        None => located,
+    };
+    if located.verification_stopped() {
+        return located;
+    }
+    match error.kind() {
+        TerminationErrorKind::InvalidMeasure => {
+            located.with_proof_refusal(crate::surface::ProofRefusal::Contract)
+        }
+        TerminationErrorKind::Internal => located.with_kind(ClickErrorKind::Internal),
+    }
+}
+
+pub(in crate::surface) fn program_contract_failure(
+    failure: crate::kernel::ProgramContractFailure,
+    declared_diverging: &BTreeSet<String>,
+    tactic_names: &BTreeSet<String>,
+) -> ClickError {
+    use crate::kernel::{ProgramContractFailure, ProgramContractGoal};
+    use crate::surface::ProofRefusal;
+    match failure {
+        ProgramContractFailure::UnfinishedBody(name) => {
+            let name = name.split_once('#').map_or(name.as_str(), |(name, _)| name);
+            ClickError::new(format!(
+                "termination checking started before Click recorded a completed body proof for `{name}`"
+            ))
+            .at_declaration(name)
+            .with_kind(ClickErrorKind::Internal)
+        }
+        ProgramContractFailure::Analysis(error) => {
+            termination_analysis_error(&error, format!("could not certify C termination: {error}"))
+        }
+        ProgramContractFailure::Obligation { goal, verdicts } => {
+            let spelling = |name: &str| {
+                name.split_once('#')
+                    .map_or(name, |(name, _)| name)
+                    .to_string()
+            };
+            match goal {
+                ProgramContractGoal::DivergencePolicy(name) => {
+                    let name = spelling(&name);
+                    ClickError::new(format!("`{name}` is declared `diverges`, but every loop it runs is ranked and every call it makes descends; remove the marker")).at_declaration(&name).with_proof_refusal(ProofRefusal::Contract)
+                }
+                ProgramContractGoal::CallbackSafety => {
+                    let unsuitable = &verdicts.unsuitable_callbacks[0];
+                    let taker = spelling(&unsuitable.taker);
+                    let callback = spelling(&unsuitable.callback);
+                    let (lacks, cause) = verdicts.refusals.get(&unsuitable.callback).map_or_else(
+                        || {
+                            (
+                                "it has no termination evidence".to_string(),
+                                TerminationRefusalKind::IncompleteProof,
+                            )
+                        },
+                        |refusal| {
+                            termination_refusal_report(
+                                &callback,
+                                refusal,
+                                &verdicts.refusals,
+                                declared_diverging,
+                                None,
+                                tactic_names,
+                            )
+                        },
+                    );
+                    if matches!(cause, TerminationRefusalKind::IndirectCall) {
+                        return ClickError::new(format!(
+                            "`{taker}` takes the address of `{callback}`, and `{callback}` can call through a function pointer. Click's termination checker requires callbacks to return without indirect calls.\n{lacks}"
+                        ))
+                        .at_declaration(&taker)
+                        .with_kind(ClickErrorKind::Unsupported);
+                    }
+                    cause.classify(
+                        ClickError::new(format!(
+                            "could not certify termination for `{taker}`: it takes the address of `{callback}`, which lacks the required callback termination evidence: {lacks}"
+                        ))
+                        .at_declaration(&taker),
+                    )
+                }
+                ProgramContractGoal::Returns(name) => {
+                    let refusal = &verdicts.refusals[&name];
+                    let name = spelling(&name);
+                    let (detail, cause) = termination_refusal_report(
+                        &name,
+                        refusal,
+                        &verdicts.refusals,
+                        declared_diverging,
+                        verdicts.unsuitable_callbacks.first(),
+                        tactic_names,
+                    );
+                    cause.classify(
+                        ClickError::new(format!(
+                            "could not certify termination for `{name}`: {detail}"
+                        ))
+                        .at_declaration(&name),
+                    )
+                }
+                ProgramContractGoal::Program
+                | ProgramContractGoal::Body { .. }
+                | ProgramContractGoal::BodyOpening
+                | ProgramContractGoal::DeclaredBody(_) => {
+                    unreachable!("the program root was opened into its declared goals")
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod induction_dependency_tests {
+    use super::*;
+
+    #[test]
+    fn induction_hypothesis_is_local_only_after_its_declaration() {
+        let source = r#"
+            spec enum Chain { Nil, Link(Chain), }
+            theorem reflexive(xs: Chain) {
+                ensures xs == xs by {
+                    apply(ih());
+                    let ih = induct(xs);
+                    match xs {
+                        Chain::Nil => { apply(helper()); }
+                        Chain::Link(tail) => { apply(ih(tail)); }
+                    }
+                }
+            }
+        "#;
+        for (text, expected) in [
+            (source.to_string(), vec!["helper", "ih"]),
+            (source.replace("apply(ih());", ""), vec!["helper"]),
+        ] {
+            let file = crate::surface::parse(&text).unwrap();
+            let mut names = BTreeSet::new();
+            collect_applied_theorems_from_proof(
+                file.theorem_definitions()[0].ensures()[0].proof(),
+                &mut names,
+            );
+            assert_eq!(names, expected.into_iter().map(String::from).collect());
+        }
     }
 }

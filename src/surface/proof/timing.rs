@@ -36,6 +36,8 @@ impl SourceSiteKind {
 /// intrinsic tactic class.
 pub(in crate::surface) fn source_site_kind(tactic: &ProofTactic) -> SourceSiteKind {
     if let ProofTactic::Both(_)
+    | ProofTactic::All(_)
+    | ProofTactic::IntroBlock { .. }
     | ProofTactic::CloseInvariantsBy(_)
     | ProofTactic::StepProved { .. } = tactic
     {
@@ -47,7 +49,7 @@ pub(in crate::surface) fn source_site_kind(tactic: &ProofTactic) -> SourceSiteKi
         };
     }
     if let ProofTactic::Have(have) = tactic {
-        if smart_simp_unfold_prefix(&have.proof).is_some() {
+        if super::surface_construction::have_proof_is_smart_solve(&have.proof) {
             return SourceSiteKind::ExpandableAutomation;
         }
         if let SourceProof::Script(tactics) = &have.proof
@@ -75,6 +77,42 @@ pub(in crate::surface) fn source_site_kind(tactic: &ProofTactic) -> SourceSiteKi
         // set; map it structurally so timing attribution cannot mistake it
         // for expandable automation.
         TacticClass::Sorry => SourceSiteKind::ControlContainer,
+    }
+}
+
+/// A bare `close()` checks the available facts before spending search
+/// budget. A `have` with only that closer gets the same fast path.
+fn budget_class(tactic: &ProofTactic) -> &'static str {
+    if matches!(tactic, ProofTactic::Close)
+        || matches!(
+            tactic,
+            ProofTactic::Have(have)
+                if matches!(&have.proof, SourceProof::Script(tactics) if matches!(tactics.as_slice(), [ProofTactic::Close]))
+        )
+    {
+        return SourceSiteKind::SimpleOperation.profiling_label();
+    }
+    if let ProofTactic::Have(_) = tactic
+        && source_site_kind(tactic) == SourceSiteKind::ControlContainer
+        && ProofCertificate::from_proof_tactics(std::slice::from_ref(tactic)).is_err()
+    {
+        return SourceSiteKind::ExpandableAutomation.profiling_label();
+    }
+    source_site_kind(tactic).profiling_label()
+}
+
+/// Attributes the steps `tactic` checks to it in a proof trace: by name
+/// when it is a smart tactic or an elided form, whose search chose them.
+pub(super) fn trace_origin(tactic: &ProofTactic) -> crate::surface::proof_trace::TraceOrigin {
+    use crate::surface::proof_trace::TraceOrigin;
+    match tactic {
+        ProofTactic::Close => TraceOrigin::enter(None),
+        ProofTactic::SmartExecute | ProofTactic::ImplicitSolve => {
+            TraceOrigin::enter_implicit("implicit tail")
+        }
+        _ => TraceOrigin::enter(
+            matches!(tactic.class(), TacticClass::Smart(_)).then(|| tactic_name(tactic)),
+        ),
     }
 }
 
@@ -127,14 +165,18 @@ impl TacticTiming {
         )
     }
 
-    /// Times the implicit `auto` proving a simple tactic's open requirement
+    /// Times the implicit closer proving a simple tactic's open requirement
     /// as a smart tactic of its own at that tactic's site, so its search is
-    /// charged to a smart budget and profiled as `implicit auto`, not as the
+    /// charged to a smart budget and profiled as `implicit solve`, not as the
     /// simple tactic's certificate check.
-    pub(super) fn implicit_auto() -> Option<Self> {
+    pub(super) fn implicit_solve() -> Option<Self> {
+        Self::followup_search(crate::instrumentation::IMPLICIT_SOLVE_TACTIC)
+    }
+
+    pub(super) fn followup_search(name: &'static str) -> Option<Self> {
         let enclosing = current_timing_tactic()?;
         crate::instrumentation::enabled().then(|| {
-            let tactic_name = crate::instrumentation::IMPLICIT_AUTO_TACTIC.to_string();
+            let tactic_name = name.to_string();
             let tactic_class = SourceSiteKind::ExpandableAutomation.profiling_label();
             if crate::instrumentation::starts_enabled() {
                 crate::instrumentation::emit(
@@ -188,6 +230,58 @@ impl TacticTiming {
         )
     }
 
+    /// Times a written `match`, `if`, `cases`, or `branch` in a function
+    /// proof as the control tactic it is, so its own planning, case
+    /// partition, and arm joins charge its budget and are attributed to its
+    /// line rather than to an enclosing `loop` or to no tactic. Its arms'
+    /// tactics still charge their own budgets.
+    pub(super) fn structural_node(
+        claim_label: &str,
+        node: &InternalProofNode,
+        statement_index: usize,
+    ) -> Option<Self> {
+        let (name, index, source_index) = match node {
+            InternalProofNode::Match {
+                index,
+                source_index,
+                ..
+            } => ("match", *index, *source_index),
+            InternalProofNode::If {
+                index,
+                source_index,
+                ..
+            } => ("if", *index, *source_index),
+            InternalProofNode::Cases {
+                index,
+                source_index,
+                ..
+            } => ("cases", *index, *source_index),
+            InternalProofNode::Branch {
+                index,
+                source_index,
+                ..
+            }
+            | InternalProofNode::SwitchBranch {
+                index,
+                source_index,
+                ..
+            } => ("branch", *index, *source_index),
+            InternalProofNode::Done
+            | InternalProofNode::Linear { .. }
+            | InternalProofNode::Open { .. }
+            | InternalProofNode::CallOutcomes { .. } => return None,
+        };
+        Self::scoped(
+            claim_label,
+            name,
+            SourceSiteKind::ControlContainer.profiling_label(),
+            index,
+            source_index,
+            statement_index,
+            None,
+        )
+    }
+
     fn named_at_path(
         claim_label: &str,
         name: &str,
@@ -197,11 +291,30 @@ impl TacticTiming {
         statement_index: usize,
         source_tactic_path: Option<Vec<usize>>,
     ) -> Option<Self> {
+        Self::scoped(
+            claim_label,
+            name,
+            budget_class(tactic),
+            tactic_index,
+            source_index,
+            statement_index,
+            source_tactic_path,
+        )
+    }
+
+    fn scoped(
+        claim_label: &str,
+        name: &str,
+        tactic_class: &'static str,
+        tactic_index: usize,
+        source_index: usize,
+        statement_index: usize,
+        source_tactic_path: Option<Vec<usize>>,
+    ) -> Option<Self> {
         if source_index == usize::MAX {
             return None;
         }
         crate::instrumentation::enabled().then(|| {
-            let tactic_class = source_site_kind(tactic).profiling_label();
             if crate::instrumentation::starts_enabled() {
                 crate::instrumentation::emit(
                     crate::instrumentation::VerificationEvent::TacticStarted(

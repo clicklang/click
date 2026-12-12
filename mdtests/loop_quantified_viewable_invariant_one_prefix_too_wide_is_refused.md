@@ -5,9 +5,9 @@ The negative of
 This invariant covers one prefix more than the loop has visited:
 `forall (k: int32) { 0 <= k and k <= i + 1 implies viewable(a[0..k]) }`. It
 holds on entry, where `k <= 1 <= n`, but once `i == n` it claims
-`viewable(a[0..n + 1])`, and for `n == 1073741823` even its extent bound
+`viewable(a[0..n + 1])`, and for `n == 1073741823` even its span bound
 `n + 1 <=u 1073741823` is false. The binder is bounded only by `i + 1`, which
-`i <= n` and `n <= 1073741823` bound by `1073741824`, so the extent bound is
+`i <= n` and `n <= 1073741823` bound by `1073741824`, so the span bound is
 not decided for every `k` the invariant covers. The head assumes it as the
 invariant's content, so it is owed where the invariant is established, and the
 closer at the back edge is refused for it: the unproved bundle spells the
@@ -39,24 +39,23 @@ int32 count_up(int32 *a, int32 n) {
         decreases n - i;
         invariant 0 <= i;
         invariant i <= n;
-        invariant forall (k: int32) { 0 <= k and k <= i + 1 implies viewable(a[0..k]) };
+        invariant forall (k: int32) { 0 <= k and to_integer(k) <= to_integer(i + 1) implies viewable(a[0..k]) };
         initialize by {
-            have forall (k: int32) { 0 <= k and k <= i + 1 implies viewable(a[0..k]) } by {
-                intro();
-                intro();
-                extract(k <= i + 1);
-                simp();
+            have forall (k: int32) { 0 <= k and to_integer(k) <= to_integer(i + 1) implies viewable(a[0..k]) } by {
+                intro() {
+                    intro() {
+                        have to_integer(k) <= to_integer(i + 1);
+                        close();
+                    }
+                }
             }
-            simp();
+            close();
         }
-        preserve by {
+        maintain by {
             step();
             step();
-            close_invariants();
         }
     }
-    execute();
-    simp();
 }
 ```
 

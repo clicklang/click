@@ -51,6 +51,9 @@ struct packet {
     int32 tail;
 };
 
+struct packet choose_packet(int32 choose_left, struct packet left, struct packet right);
+int32 sum_packet(struct packet packet);
+
 int32 struct_conditional_value() {
     struct packet left = {3, {4, 1}, 5};
     struct packet right = {20, {30, 2}, 40};
@@ -82,8 +85,6 @@ struct packet choose_packet(int32 choose_left, struct packet left, struct packet
     ensures choose_left != 0 implies result.inner.enabled == left.inner.enabled;
     ensures choose_left == 0 implies result.tail == right.tail;
     ensures choose_left != 0 implies result.tail == left.tail;
-} by {
-    auto();
 }
 
 int32 sum_packet(struct packet packet) {
@@ -91,16 +92,14 @@ int32 sum_packet(struct packet packet) {
     requires packet.inner.value <= 1000;
     requires packet.tail >= -1000;
     requires packet.tail <= 1000;
-    ensures result == packet.tag + packet.inner.value + packet.inner.enabled + packet.tail;
-} by {
-    auto();
+    ensures to_integer(result) == to_integer(packet.tag + packet.inner.value + packet.inner.enabled + packet.tail);
 }
 
 int32 struct_conditional_value() {
     ensures result == 289;
 } by {
-    execute();
-    simp();
+    step_until(statement(11).entry);
+    have returned_value == 13;
 }
 ```
 

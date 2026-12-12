@@ -1,10 +1,12 @@
 # A refuted match arm's bridge at function exit is checked
 
-After `execute()` the proof stands at function exit, where an ordinary arm's
+After `step_until(function.exit)` the proof stands at function exit, where an ordinary arm's
 tactics are deferred to each outcome path. A refuted arm has no outcome path,
 so its bridge is checked where it is written: a deferred `have` would never
-run. The refusal of a false bridge step there is
-[`a_refuted_match_arm_bridge_at_function_exit_rejects_a_false_have.md`](a_refuted_match_arm_bridge_at_function_exit_rejects_a_false_have.md).
+run. A bridge justified by propagated false is checked in
+[`a_refuted_match_arm_bridge_at_function_exit_uses_propagated_false.md`](a_refuted_match_arm_bridge_at_function_exit_uses_propagated_false.md).
+Without a refuting assumption, the reachable-arm control refuses a false bridge:
+[`a_reachable_match_arm_bridge_at_function_exit_rejects_a_false_have.md`](a_reachable_match_arm_bridge_at_function_exit_rejects_a_false_have.md).
 
 ```c filename=a_refuted_match_arm_bridge_at_function_exit_is_checked.c
 int id(int x) { return x; }
@@ -22,12 +24,12 @@ int id(int x) {
     ensures result == x;
     ensures r.model == old(r.model);
 } by {
-    execute();
+    step_until(function.exit);
     match r.model ensuring { fact result == x; } {
-        Tag::A => { have x == x by simp(); contradiction(r.model == Tag::A); },
+        Tag::A => { have x == x by close(); close(); },
         Tag::B => { },
     }
-    simp();
+    close();
 }
 ```
 

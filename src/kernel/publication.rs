@@ -12,7 +12,7 @@
 
 use super::prelude::*;
 use crate::languages::c::thread_runtime::{
-    ATOMIC_INIT_NAME, ATOMIC_INIT_PAYLOAD_BINDER_ID, ATOMIC_LOAD_NAME, ATOMIC_STORE_NAME,
+    ATOMIC_INIT_NAME, ATOMIC_LOAD_NAME, ATOMIC_STORE_NAME, atomic_init_payload,
 };
 
 /// `memory_order_acquire` and `memory_order_release` as `<stdatomic.h>`
@@ -22,12 +22,12 @@ const MEMORY_ORDER_RELEASE: i64 = 3;
 /// The flag is an `int`.
 const FLAG_BYTES: u32 = 4;
 
-fn path(outcome: CStatementOutcome) -> CStatementExecutionPath {
-    CStatementExecutionPath::new(outcome, Vec::new().into(), Vec::new())
+fn path(outcome: StatementOutcome) -> StatementExecutionPath {
+    StatementExecutionPath::new(outcome, Vec::new().into(), Vec::new())
 }
 
-fn refusal(message: impl Into<String>) -> CStatementOutcome {
-    CStatementOutcome::RuntimeError(CRuntimeError::FunctionContract(message.into()))
+fn refusal(message: impl Into<String>) -> StatementOutcome {
+    StatementOutcome::RuntimeError(RuntimeError::FunctionContract(message.into()))
 }
 
 fn order_name(order: i64) -> &'static str {
@@ -44,17 +44,20 @@ fn order_name(order: i64) -> &'static str {
 
 /// The checked order argument, or the refusal that names it.
 fn required_order(
-    value: &CValue,
+    value: &ProgramValue,
     required: i64,
     operation: &str,
     assumptions: &PureFactContext,
-) -> Result<(), CStatementOutcome> {
-    let CValue::Int32(term) = value else {
+) -> Result<(), StatementOutcome> {
+    let ProgramValue::Int32(term) = value else {
         return Err(refusal(format!(
             "{operation} requires a constant memory order"
         )));
     };
-    let Some(order) = super::assumptions::exact_signed_constant(term, assumptions) else {
+    let Some(order) = super::assumptions::exact_signed_constant_view(
+        crate::kernel::MachineOperandView::Shared(term.operand_root()),
+        assumptions,
+    ) else {
         return Err(refusal(format!(
             "{operation} requires a constant memory order"
         )));
@@ -74,14 +77,14 @@ pub(super) fn is_publication_operation(function_name: &str) -> bool {
 }
 
 pub(super) fn execute_publication_paths(
-    state: &CState,
-    target: Option<&str>,
+    state: &ExecutionState,
+    target: Option<&BindingName>,
     function_name: &str,
-    arguments: &[CExpression],
+    arguments: &[ProgramExpression],
     assumptions: &PureFactContext,
-    environment: &CExecutionEnvironment,
+    environment: &ExecutionEnvironment,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<Vec<CStatementExecutionPath>> {
+) -> ExecutionResult<Vec<StatementExecutionPath>> {
     let arity = if function_name == ATOMIC_STORE_NAME {
         3
     } else {
@@ -94,7 +97,7 @@ pub(super) fn execute_publication_paths(
     let payload = transport.and_then(|transport| {
         transport
             .type_arguments
-            .get(&Variable(ATOMIC_INIT_PAYLOAD_BINDER_ID))
+            .get(&atomic_init_payload().variable())
     });
     if state.pending_thread_create.is_some()
         || environment.selected_call_contract.is_some()
@@ -117,7 +120,7 @@ pub(super) fn execute_publication_paths(
         )))]);
     }
     let mut paths = Vec::new();
-    for argument_path in super::functions::evaluate_c_arguments_paths(
+    for argument_path in super::functions::evaluate_program_arguments_paths(
         state,
         arguments,
         assumptions,
@@ -125,12 +128,12 @@ pub(super) fn execute_publication_paths(
         Some(environment),
     )? {
         if let Some(outcome) = argument_path.outcome {
-            paths.push(CStatementExecutionPath {
+            paths.push(StatementExecutionPath {
                 outcome: match outcome {
-                    CFunctionOutcome::UndefinedBehavior(error) => {
-                        CStatementOutcome::UndefinedBehavior(error)
+                    FunctionOutcome::UndefinedBehavior(error) => {
+                        StatementOutcome::UndefinedBehavior(error)
                     }
-                    CFunctionOutcome::RuntimeError(error) => CStatementOutcome::RuntimeError(error),
+                    FunctionOutcome::RuntimeError(error) => StatementOutcome::RuntimeError(error),
                     _ => refusal(format!("{function_name} argument did not evaluate")),
                 },
                 facts: argument_path.facts,
@@ -144,7 +147,7 @@ pub(super) fn execute_publication_paths(
             &argument_path.facts,
             &argument_path.obligations,
         );
-        let CValue::Pointer(flag) = &argument_path.values[0] else {
+        let ProgramValue::Pointer(flag) = &argument_path.values[0] else {
             paths.push(path(refusal(format!(
                 "{function_name} requires an atomic flag pointer"
             ))));
@@ -156,7 +159,7 @@ pub(super) fn execute_publication_paths(
             ))));
             continue;
         }
-        let flag = flag.pointer().clone();
+        let flag = flag.address().clone();
         let outcome = if function_name == ATOMIC_INIT_NAME {
             initialize(
                 state,
@@ -185,9 +188,11 @@ pub(super) fn execute_publication_paths(
         {
             let facts = argument_path.facts.clone();
             let mut obligations = argument_path.obligations.clone();
+            let mut call_result = None;
             let outcome = match outcome {
                 Err(outcome) => outcome,
                 Ok((mut next, loaded)) => {
+                    call_result = loaded.clone();
                     let assigned = match (target, loaded) {
                         (Some(target), Some(value)) => super::loops::assign_call_result(
                             &mut next,
@@ -196,16 +201,19 @@ pub(super) fn execute_publication_paths(
                             &mut obligations,
                             &current,
                         ),
-                        (Some(_), None) => Err(CRuntimeError::TypeMismatch),
+                        (Some(_), None) => Err(RuntimeError::TypeMismatch),
                         (None, _) => Ok(()),
                     };
                     match assigned {
-                        Ok(()) => CStatementOutcome::Normal(Box::new(next)),
-                        Err(error) => CStatementOutcome::RuntimeError(error),
+                        Ok(()) => StatementOutcome::Normal(Box::new(next)),
+                        Err(error) => StatementOutcome::RuntimeError(error),
                     }
                 }
             };
-            paths.push(CStatementExecutionPath::new(outcome, facts, obligations));
+            paths.push(
+                StatementExecutionPath::new(outcome, facts, obligations)
+                    .with_call_result(call_result),
+            );
         }
     }
     budget.check_path_width(paths.len())?;
@@ -214,13 +222,13 @@ pub(super) fn execute_publication_paths(
 
 /// Consumes the flag's explicit storage ownership and mints both rights.
 fn initialize(
-    state: &CState,
-    flag: &Pointer,
-    value: &CValue,
+    state: &ExecutionState,
+    flag: &Address,
+    value: &ProgramValue,
     payload: &crate::kernel::ResourceDescription,
     assumptions: &PureFactContext,
-) -> Result<CState, CStatementOutcome> {
-    if !matches!(value, CValue::Int32(term) if super::assumptions::exact_signed_constant(term, assumptions) == Some(0))
+) -> Result<ExecutionState, StatementOutcome> {
+    if !matches!(value, ProgramValue::Int32(term) if super::assumptions::exact_signed_constant_view(crate::kernel::MachineOperandView::Shared(term.operand_root()), assumptions) == Some(0))
     {
         return Err(refusal(
             "atomic_init of a publication flag stores 0: a nonzero flag means published",
@@ -231,13 +239,12 @@ fn initialize(
             "the published resource must have no fields in the one-shot publication subset",
         ));
     }
-    if assumptions.decide(&ConditionTerm::pointer_aligned(
-        flag.clone(),
-        u64::from(FLAG_BYTES),
-    )) != Some(true)
+    if assumptions.decide_boolean_operand(
+        StoredConditionTerm::pointer_aligned(flag.clone(), u64::from(FLAG_BYTES)).producer_view(),
+    ) != Some(true)
     {
-        return Err(CStatementOutcome::RuntimeError(
-            CRuntimeError::MissingMutexStorageAlignment {
+        return Err(StatementOutcome::RuntimeError(
+            RuntimeError::MissingMutexStorageAlignment {
                 mutex: flag.clone(),
                 alignment: FLAG_BYTES,
             },
@@ -248,9 +255,9 @@ fn initialize(
         .clone()
         .without_owned_storage_access(flag, FLAG_BYTES, assumptions)
         .ok_or_else(|| {
-            CStatementOutcome::RuntimeError(CRuntimeError::MissingResource {
-                resource: Box::new(CResourceFact::own_memory(
-                    CMemoryRange::new_with_element_width(
+            StatementOutcome::RuntimeError(RuntimeError::MissingResource {
+                resource: Box::new(ResourceFact::own_memory(
+                    MemoryRange::new_with_element_width(
                         flag.clone(),
                         0u32.into(),
                         FLAG_BYTES.into(),
@@ -260,7 +267,7 @@ fn initialize(
             })
         })?;
     let rights = [PublicationSide::Publisher, PublicationSide::Subscriber].map(|side| {
-        CResourceFact::own(CResource::Publication(PublicationRight::new(
+        ResourceFact::own(Resource::Publication(PublicationRight::new(
             side,
             flag.clone(),
             payload.clone(),
@@ -275,36 +282,42 @@ fn initialize(
 }
 
 /// The owned folded payload a right publishes.
-fn payload_fact(right: &PublicationRight) -> CResourceFact {
-    CResourceFact::own(CResource::Composite {
+fn payload_fact(right: &PublicationRight) -> ResourceFact {
+    ResourceFact::own(Resource::Composite {
         name: right.payload().family().to_string(),
-        arguments: right.payload().arguments().iter().cloned().collect(),
+        arguments: right
+            .payload()
+            .arguments()
+            .iter()
+            .map(ResourceFieldValue::into_native)
+            .collect(),
     })
 }
 
 /// Surrenders the publisher right and one folded payload, and forgets the
 /// payload's memory as an unlock forgets protected memory.
 fn release_store(
-    state: &CState,
-    flag: &Pointer,
-    desired: &CValue,
-    order: &CValue,
+    state: &ExecutionState,
+    flag: &Address,
+    desired: &ProgramValue,
+    order: &ProgramValue,
     assumptions: &PureFactContext,
-    environment: &CExecutionEnvironment,
+    environment: &ExecutionEnvironment,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<Result<CState, CStatementOutcome>> {
+) -> ExecutionResult<Result<ExecutionState, StatementOutcome>> {
     if let Err(outcome) =
         required_order(order, MEMORY_ORDER_RELEASE, ATOMIC_STORE_NAME, assumptions)
     {
         return Ok(Err(outcome));
     }
-    let CValue::Int32(desired) = desired else {
+    let ProgramValue::Int32(desired) = desired else {
         return Ok(Err(refusal("atomic_store_explicit stores an int")));
     };
-    if assumptions.decide(&ConditionTerm::Bitvector32Equal(
-        Box::new(desired.clone()),
-        Box::new(Bitvector32Term::Constant(0)),
-    )) != Some(false)
+    if desired.export_written_word().and_then(|word| {
+        assumptions.decide_boolean_operand(
+            StoredConditionTerm::written_int32_zero_test(&word).producer_view(),
+        )
+    }) != Some(false)
     {
         return Ok(Err(refusal(
             "a publishing store must store a value proven nonzero",
@@ -319,7 +332,7 @@ fn release_store(
             "a release store to a publication flag requires owns publisher(flag, P)",
         )));
     };
-    let CResource::Publication(right) = right_fact.resource() else {
+    let Resource::Publication(right) = right_fact.resource() else {
         unreachable!()
     };
     let payload = payload_fact(right);
@@ -335,8 +348,8 @@ fn release_store(
         .without_fact_delaying_normalization(&right_fact, assumptions)
         .and_then(|resources| resources.without_fact_delaying_normalization(&payload, assumptions))
     else {
-        return Ok(Err(CStatementOutcome::RuntimeError(
-            CRuntimeError::MissingResource {
+        return Ok(Err(StatementOutcome::RuntimeError(
+            RuntimeError::MissingResource {
                 resource: Box::new(payload),
             },
         )));
@@ -351,21 +364,20 @@ fn release_store(
     if !ranges.is_empty() {
         let kept = ranges
             .iter()
-            .any(CMemoryRange::is_unnamed_footprint)
+            .any(MemoryRange::is_unnamed_footprint)
             .then(|| {
                 super::functions::call_kept_ownership(
                     &next.resources,
                     &environment.modeled_mutex_definition_list,
-                    state,
                     assumptions,
                 )
             });
-        next.memory = state.memory.clone().with_call_memory_havoc(
+        next.set_memory_directly(state.memory().clone().with_call_memory_havoc(
             budget.allocate_kernel_variable()?,
             &ranges,
             assumptions,
             kept.as_ref(),
-        );
+        ));
     }
     Ok(Ok(next))
 }
@@ -376,18 +388,18 @@ fn release_store(
 /// ([`resolve_observed_publications`]). Without the right a load observes
 /// some value and receives nothing.
 fn acquire_load(
-    state: &CState,
-    flag: &Pointer,
-    order: &CValue,
+    state: &ExecutionState,
+    flag: &Address,
+    order: &ProgramValue,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<Result<(CState, CValue), CStatementOutcome>> {
+) -> ExecutionResult<Result<(ExecutionState, ProgramValue), StatementOutcome>> {
     if let Err(outcome) = required_order(order, MEMORY_ORDER_ACQUIRE, ATOMIC_LOAD_NAME, assumptions)
     {
         return Ok(Err(outcome));
     }
-    let value =
-        super::functions::symbolic_call_result(CType::Int32, budget.allocate_kernel_variable()?);
+    let variable = budget.allocate_kernel_variable()?;
+    let value = super::functions::symbolic_call_result(ProgramType::Int32, variable);
     let Some(right_fact) = state
         .resources
         .publication_right_at(PublicationSide::Subscriber, flag)
@@ -395,7 +407,7 @@ fn acquire_load(
     else {
         return Ok(Ok((state.clone(), value)));
     };
-    let CResource::Publication(right) = right_fact.resource() else {
+    let Resource::Publication(right) = right_fact.resource() else {
         unreachable!()
     };
     if right.observed.is_some() {
@@ -411,18 +423,29 @@ fn acquire_load(
         return Ok(Err(refusal("the subscriber right could not be consumed")));
     };
     let mut observed = right.clone();
-    observed.observed = Some(value.clone());
-    let Ok(resources) = resources.try_compose_with_facts_delaying_normalization(
-        [CResourceFact::own(CResource::Publication(observed))],
-        assumptions,
-    ) else {
-        return Ok(Err(refusal(
-            "the observed subscriber right conflicts with current resources",
-        )));
-    };
+    observed.observed = Some(StoredProgramValue::from(ExecutionValue::Shared(
+        KernelTerm::variable(KernelType::Program(ProgramType::Int32), variable),
+    )));
     let mut next = state.clone();
-    next.resources = resources;
+    // The load changes only the selected subscriber's observation value.
+    // The flag, side, and custody were already established by that right.
+    next.resources =
+        resources.unchecked_with_fact(ResourceFact::own(Resource::Publication(observed)));
     Ok(Ok((next, value)))
+}
+
+/// The nonzero acquire selects the unique release of this right's payload.
+/// Spending its subscriber occurrence authorizes installing the folded
+/// payload beside that occurrence's residual frame.
+pub(in crate::kernel) struct PublishedPayloadReceipt {
+    residual: ResourceContext,
+    payload: ResourceFact,
+}
+
+impl PublishedPayloadReceipt {
+    pub(in crate::kernel) fn into_parts(self) -> (ResourceContext, ResourceFact) {
+        (self.residual, self.payload)
+    }
 }
 
 /// Settles each subscriber right read by an acquire load whose value the
@@ -430,34 +453,27 @@ fn acquire_load(
 /// the published payload. Undecided rights stay observed. Only the flags of
 /// observed rights are consulted, through the publication index.
 pub(crate) fn resolve_observed_publications(
-    state: &CState,
+    state: &ExecutionState,
     assumptions: &PureFactContext,
-) -> CState {
+) -> ExecutionState {
     let observed = state.resources.observed_publication_rights();
     if observed.is_empty() {
         return state.clone();
     }
     let mut next = state.clone();
     for fact in observed {
-        let CResource::Publication(right) = fact.resource() else {
+        let Resource::Publication(right) = fact.resource() else {
             continue;
         };
-        let Some(CValue::Int32(term)) = &right.observed else {
+        let Some(ProgramValue::Int32(term)) = right.observed() else {
             continue;
         };
-        let zero = ConditionTerm::Bitvector32Equal(
-            Box::new(term.clone()),
-            Box::new(Bitvector32Term::Constant(0)),
-        );
-        let Some(unpublished) = assumptions.decide(&zero) else {
+        let Some(word) = term.export_written_word() else {
             continue;
         };
-        let replacement = if unpublished {
-            let mut kept = right.clone();
-            kept.observed = None;
-            CResourceFact::own(CResource::Publication(kept))
-        } else {
-            payload_fact(right)
+        let zero = StoredConditionTerm::written_int32_zero_test(&word);
+        let Some(unpublished) = assumptions.decide_boolean_operand(zero.producer_view()) else {
+            continue;
         };
         let Some(resources) = next
             .resources
@@ -466,10 +482,19 @@ pub(crate) fn resolve_observed_publications(
         else {
             continue;
         };
-        if let Ok(resources) =
-            resources.try_compose_with_facts_delaying_normalization([replacement], assumptions)
-        {
-            next.resources = resources;
+        if unpublished {
+            let mut kept = right.clone();
+            kept.observed = None;
+            next.resources =
+                resources.unchecked_with_fact(ResourceFact::own(Resource::Publication(kept)));
+        } else {
+            next.resources = ResourceContext::receive_published_payload(
+                PublishedPayloadReceipt {
+                    residual: resources,
+                    payload: payload_fact(right),
+                },
+                assumptions,
+            );
         }
     }
     next
@@ -480,23 +505,23 @@ mod tests {
     use super::*;
     use crate::kernel::{ResourceDescription, ResourceFieldSchema};
 
-    fn flag(index: usize) -> Pointer {
-        Pointer {
-            block: format!("publication-flag-{index}").into(),
-            offset: PointerOffsetTerm::Constant(0),
-        }
+    fn flag(index: usize) -> Address {
+        Address::new(
+            format!("publication-flag-{index}").into(),
+            AddressOffset::constant(0),
+        )
     }
 
     fn payload(index: usize) -> ResourceDescription {
         ResourceDescription::new(
             "ready_payload".to_string(),
-            vec![CValue::pointer(flag(index)).into()].into(),
+            vec![ProgramValue::pointer(flag(index)).into()].into(),
             ResourceFieldSchema::new(vec![]).expect("empty schema"),
         )
     }
 
-    fn right(side: PublicationSide, index: usize) -> CResourceFact {
-        CResourceFact::own(CResource::Publication(PublicationRight::new(
+    fn right(side: PublicationSide, index: usize) -> ResourceFact {
+        ResourceFact::own(Resource::Publication(PublicationRight::new(
             side,
             flag(index),
             payload(index),
@@ -505,31 +530,58 @@ mod tests {
 
     /// Subscriber rights for flags `0..subscribers`, beside `unrelated`
     /// other flags' publisher rights and as many owned cells.
-    fn state(subscribers: usize, unrelated: usize) -> CState {
-        let mut memory = CMemory::new();
+    fn state(subscribers: usize, unrelated: usize) -> ExecutionState {
+        let mut memory = SymbolicMemory::new();
         let mut resources = ResourceContext::new();
         for index in 0..subscribers {
             resources = resources.unchecked_with_fact(right(PublicationSide::Subscriber, index));
         }
         for index in subscribers..subscribers + unrelated {
-            let cell = Pointer {
-                block: format!("unrelated-cell-{index}").into(),
-                offset: PointerOffsetTerm::Constant(0),
-            };
+            let cell = Address::new(
+                format!("unrelated-cell-{index}").into(),
+                AddressOffset::constant(0),
+            );
             memory = memory
-                .with_block(cell.block.clone(), 4)
+                .with_block(cell.base.clone(), 4)
                 .store(cell.clone(), int32(0));
             resources = resources
                 .unchecked_with_fact(right(PublicationSide::Publisher, index))
-                .unchecked_with_fact(CResourceFact::own_memory(CMemoryRange::new(
+                .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
                     cell,
                     0.into(),
                     1.into(),
                 )));
         }
-        CState::new()
+        ExecutionState::new()
             .with_memory(memory)
             .with_resource_context(resources)
+    }
+
+    #[test]
+    fn acquire_observation_retains_the_minted_result_root() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let (next, value) = acquire_load(
+            &state(1, 0),
+            &flag(0),
+            &int32(2),
+            &PureFactContext::new(),
+            &mut ExecutionBudget::new(),
+        )
+        .unwrap()
+        .unwrap();
+        let right = next
+            .resources
+            .publication_right_at(PublicationSide::Subscriber, &flag(0))
+            .unwrap();
+        let Resource::Publication(right) = right.resource() else {
+            panic!("publication");
+        };
+        let stored = right.observed.as_ref().unwrap();
+        assert!(
+            stored.root().is_some(),
+            "the minted observation stays common"
+        );
+        assert_eq!(stored.old_form(), &value);
     }
 
     /// Acquire-loads every subscriber flag, then settles them all as
@@ -554,13 +606,12 @@ mod tests {
         let published = values
             .into_iter()
             .fold(PureFactContext::new(), |facts, value| {
-                let CValue::Int32(term) = value else {
+                let ProgramValue::Int32(term) = value else {
                     unreachable!()
                 };
-                facts.assume_proposition(Proposition::ConditionIs(
-                    ConditionTerm::Bitvector32Equal(
-                        Box::new(term),
-                        Box::new(Bitvector32Term::Constant(0)),
+                facts.assume_proposition(Proposition::condition_is(
+                    StoredConditionTerm::written_int32_zero_test(
+                        &term.export_written_word().unwrap(),
                     ),
                     false,
                 ))

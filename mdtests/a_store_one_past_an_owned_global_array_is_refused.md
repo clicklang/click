@@ -18,10 +18,10 @@ verifying "a_store_one_past_an_owned_global_array_is_refused.c";
 void set_upper(int32 j) {
     owns buf[0..1000];
     requires 500 <= j and j <= 1000;
-    ensures buf[j] == 5 by auto();
+    ensures buf[j] == 5;
 }
 ```
 
 ```expect
-fail: write to storage outside the owned footprint: the 4-byte store to `(char *)&buf + j * 4`; own the written cells or declare them in a `mutable` clause
+fail: write to storage outside the owned footprint: the 4-byte store to `(char *)&buf + j * 4`; own the written cells
 ```

@@ -49,15 +49,17 @@ function links_len(m: Links) -> Integer
 
 theorem links_len_is_nonnegative(m: Links) {
     ensures 0 <= links_len(m) by {
-        induct(m) as ih {
+        let ih = induct(m);
+        match m {
             Links::Nil => {
-                unfold(links_len(Links::Nil));
-                normalize();
+                reveal(links_len(Links::Nil));
+                close();
             }
             Links::Cons(rest) => {
                 apply(ih(rest));
-                unfold(links_len(Links::Cons(rest)));
-                arithmetic() using { 0 <= links_len(rest); };
+                reveal(links_len(Links::Cons(rest)));
+                rewrite(links_len(Links::Cons(rest)), links_len(rest) + 1);
+                deduce(0 <= links_len(rest));
             }
         }
     }
@@ -90,29 +92,30 @@ int32 walk_even(struct node* p) {
             let x = fold(list_at(p), { model: Links::Nil });
             step();
             step();
-            simp();
+            close();
         },
         Links::Cons(rest_model) => {
             let { rest: r } = unfold(x);
             apply(links_len_is_nonnegative(rest_model));
             have 0 <= links_len(r.model) by {
-                rewrite(r.model == rest_model);
-                assumption();
+                rewrite(r.model, rest_model);
+                close();
             }
             have links_len(old(x.model)) == links_len(rest_model) + 1 by {
-                rewrite(old(x.model) == Links::Cons(rest_model));
-                unfold(links_len(Links::Cons(rest_model)));
-                normalize();
+                rewrite(old(x.model), Links::Cons(rest_model));
+                reveal(links_len(Links::Cons(rest_model)));
+                close();
             }
             have links_len(r.model) < links_len(old(x.model)) by {
-                rewrite(r.model == rest_model);
-                arithmetic() using { links_len(old(x.model)) == links_len(rest_model) + 1; };
+                rewrite(r.model, rest_model);
+                deduce(links_len(old(x.model)) == links_len(rest_model) + 1);
             }
             step();
             step();
-            let x = fold(list_at(p), { model: Links::Cons(rest_model) }, { rest: r });
+            let x = fold(list_at(p), { model: Links::Cons(rest_model), rest: r });
             step();
-            simp();
+            step();
+            close();
         },
     }
 }
@@ -131,17 +134,17 @@ int32 walk_odd(struct node* p) {
             let x = fold(list_at(p), { model: Links::Nil });
             step();
             step();
-            simp();
+            close();
         },
         Links::Cons(rest_model) => {
             let { rest: r } = unfold(x);
             have p != 0;
-            let x = fold(list_at(p), { model: Links::Cons(rest_model) }, { rest: r });
+            let x = fold(list_at(p), { model: Links::Cons(rest_model), rest: r });
             apply(links_len_is_nonnegative(Links::Cons(rest_model)));
             step();
             step();
             step();
-            simp();
+            close();
         },
     }
 }

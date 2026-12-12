@@ -9,27 +9,27 @@ verifying "integer_equality_symmetry.c";
 
 theorem equal_arguments(a: Integer, b: Integer) {
     requires a == b;
-    ensures a == b by assumption();
+    ensures a == b by close();
 }
 
 theorem reverse_requirement(a: Integer, b: Integer) {
     requires b == a;
     ensures a == b by {
-        apply(equal_arguments(a, b)) using { b == a; };
+        apply(equal_arguments(a, b));
     }
 }
 
 theorem reverse_citation(a: Integer, b: Integer) {
     requires b == a;
     ensures a == b by {
-        apply(equal_arguments(a, b)) using { a == b; };
+        apply(equal_arguments(a, b));
     }
 }
 
-theorem reverse_transport(a: Integer, b: Integer) {
+theorem reverse_assumption(a: Integer, b: Integer) {
     requires b == a;
     ensures a == b by {
-        transport(b == a, a == b) using { b == a; };
+        close();
     }
 }
 
@@ -37,9 +37,9 @@ void unchanged(int32 x) {
     requires to_integer(x) == 10;
     ensures 10 == old(to_integer(x));
 } by {
-    execute();
-    apply(equal_arguments(10, old(to_integer(x)))) using { old(to_integer(x)) == 10; };
-    simp();
+    step_until(function.exit);
+    apply(equal_arguments(10, old(to_integer(x))));
+    close();
 }
 ```
 

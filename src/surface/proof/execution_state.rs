@@ -5,7 +5,6 @@ thread_local! {
 }
 #[cfg(test)]
 use crate::persistent::persistent_node_allocations;
-use crate::surface::planning::proposition_search::PropositionSearch;
 #[cfg(test)]
 use std::sync::Arc;
 
@@ -43,26 +42,57 @@ pub(super) struct ExpansionCursor {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct ProofMatchArmCase {
     pub(super) source: Arc<ProofMatch>,
-    pub(super) arm: usize,
+    pub(super) destination: ProofMatchDestination,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) enum ProofMatchDestination {
+    Constructor(usize),
+    /// Checked constructor prefixes for a shared continuation.
+    Continuation(Arc<[Option<ProofCertificate>]>),
 }
 
 #[derive(Clone)]
 pub(super) struct CaseAssumption {
+    pub(super) loop_guard: Option<usize>,
+    /// The split's disjunction and whether this is its left arm, separate
+    /// from the individual proposition assumed by this path.
+    pub(super) disjunction_arm: Option<Arc<(SyntaxProposition, bool)>>,
     pub(super) tactic_index: usize,
-    pub(super) condition: ClickProposition,
+    pub(super) condition: SyntaxProposition,
     pub(super) value: bool,
     pub(super) fact: Option<Proposition>,
-    pub(super) at_function_entry: bool,
     /// Set when this case is one arm of a proof `match` rather than one
     /// polarity of a condition.
     pub(super) match_arm: Option<ProofMatchArmCase>,
 }
 
-#[derive(Clone, Default)]
+impl CaseAssumption {
+    pub(super) fn is_match_continuation(&self) -> bool {
+        self.match_arm
+            .as_ref()
+            .is_some_and(|case| matches!(case.destination, ProofMatchDestination::Continuation(_)))
+    }
+}
+
+#[derive(Default)]
 pub(super) struct ProofCertificateBuilder {
     pub(super) steps: Vec<ProofStep>,
     pub(super) blocker: Option<String>,
     pub(super) path_choices: Vec<SurfacePathChoice>,
+}
+
+impl Clone for ProofCertificateBuilder {
+    fn clone(&self) -> Self {
+        crate::instrumentation::record_deterministic_work(
+            self.steps.len() + self.path_choices.len(),
+        );
+        Self {
+            steps: self.steps.clone(),
+            blocker: self.blocker.clone(),
+            path_choices: self.path_choices.clone(),
+        }
+    }
 }
 
 /// The path's surface record: what the constructed certificate's own check
@@ -71,15 +101,13 @@ pub(super) struct ProofCertificateBuilder {
 #[derive(Clone, Default)]
 pub(super) struct SurfaceRecord {
     /// The statement entry the most recent step recorded, which later
-    /// snapshot-qualified facts resolve against.
+    /// state-qualified facts resolve against.
     pub(super) last_step_entry: Option<ProgramPointRef>,
     pub(super) path_choices: Vec<SurfacePathChoice>,
     pub(super) blocker: Option<String>,
-    /// Exact facts established by ordinary checked `have` nodes on this
-    /// execution path. This separate persistent index lets a strict statement
-    /// retry recognize an explicitly retained prerequisite leaf without
-    /// scanning the ambient proof context.
-    pub(super) retained_have_facts: ProofFacts,
+    /// Source facts recorded by checked `have` nodes on this path. A prepared
+    /// step carries the suffix added while its prerequisites were proved.
+    pub(super) retained_have_facts: PersistentSequence<std::sync::Arc<Proposition>>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -138,7 +166,7 @@ fn undecided_tactic_expansion(
     )))
 }
 
-pub(in crate::surface) fn capture_c0_tactic_expansion(
+pub(in crate::surface) fn capture_program_tactic_expansion(
     click_source: &str,
     c_sources: &[(&str, &str)],
     site: ProofSite,
@@ -147,7 +175,7 @@ pub(in crate::surface) fn capture_c0_tactic_expansion(
 ) -> Result<Vec<ProofTactic>, ClickError> {
     let mut capture = ExpansionCapture::for_nested_tactic(site.clone(), source_index, nested_path);
     let verification =
-        verify_c0_sources_with_expansion_capture(click_source, c_sources, &mut capture);
+        verify_c_sources_with_expansion_capture(click_source, c_sources, &mut capture);
     if let Some(result) = decided_tactic_expansion(&capture) {
         return result;
     }
@@ -187,14 +215,14 @@ pub(in crate::surface) fn capture_project_tactic_expansion(
 /// Captures one tactic's expansion over compiler-prepared inputs.
 pub(in crate::surface) fn capture_prepared_tactic_expansion(
     click_source: &str,
-    sources: &CSourceContext<'_>,
+    sources: &ProgramSourceContext<'_>,
     site: ProofSite,
     source_index: usize,
     nested_path: &[usize],
 ) -> Result<Vec<ProofTactic>, ClickError> {
     let mut capture = ExpansionCapture::for_nested_tactic(site.clone(), source_index, nested_path);
     let verification =
-        verify_c0_sources_with_expansion_capture_context(click_source, sources, &mut capture);
+        verify_program_with_expansion_capture_context(click_source, sources, &mut capture);
     if let Some(result) = decided_tactic_expansion(&capture) {
         return result;
     }
@@ -214,12 +242,12 @@ pub(in crate::surface) fn capture_project_proof_site_expansion(
 /// Captures a whole proof site's expansion over compiler-prepared inputs.
 pub(in crate::surface) fn capture_prepared_proof_site_expansion(
     click_source: &str,
-    sources: &CSourceContext<'_>,
+    sources: &ProgramSourceContext<'_>,
     site: ProofSite,
 ) -> Result<Vec<ProofTactic>, ClickError> {
     let mut capture = ExpansionCapture::for_site(site.clone());
     let verification =
-        verify_c0_sources_with_expansion_capture_context(click_source, sources, &mut capture);
+        verify_program_with_expansion_capture_context(click_source, sources, &mut capture);
     retained_proof_site_expansion(capture, verification, &site)
 }
 
@@ -238,14 +266,14 @@ fn retained_proof_site_expansion<T>(
     )))
 }
 
-pub(in crate::surface) fn capture_c0_proof_site_expansion(
+pub(in crate::surface) fn capture_program_proof_site_expansion(
     click_source: &str,
     c_sources: &[(&str, &str)],
     site: ProofSite,
 ) -> Result<Vec<ProofTactic>, ClickError> {
     let mut capture = ExpansionCapture::for_site(site.clone());
     let verification =
-        verify_c0_sources_with_expansion_capture(click_source, c_sources, &mut capture);
+        verify_c_sources_with_expansion_capture(click_source, c_sources, &mut capture);
     retained_proof_site_expansion(capture, verification, &site)
 }
 
@@ -335,12 +363,12 @@ pub(super) fn proof_site_for_claims(
     grouped_contract: bool,
 ) -> Option<ProofSite> {
     let claim = if grouped_contract {
-        CProofClaim::Grouped
+        ContractProofClaim::Grouped
     } else {
         match claims {
-            [FunctionClaimRef::Ensure(index, _)] => CProofClaim::Ensure(*index),
+            [FunctionClaimRef::Ensure(index, _)] => ContractProofClaim::Ensure(*index),
             [FunctionClaimRef::ExceptionalEnsure(index, _)] => {
-                CProofClaim::ExceptionalEnsure(*index)
+                ContractProofClaim::ExceptionalEnsure(*index)
             }
             _ => return None,
         }
@@ -484,18 +512,33 @@ pub(super) struct SurfacePathChoice {
     pub(super) selector: SurfacePathSelector,
     pub(super) value: bool,
     pub(super) tactic_offset: usize,
+    pub(super) scope_end: Option<SurfaceScopeEnd>,
+}
+
+/// The checked lexical scope ends before the source continuation. Both offsets
+/// refer to the same path, including cases nested inside this scope.
+#[derive(Clone, Copy)]
+pub(super) struct SurfaceScopeEnd {
+    pub(super) step_offset: usize,
+    pub(super) nested_choices: usize,
+    pub(super) binds_locals: bool,
+    /// This path left the join to prove the enclosing goal.
+    pub(super) finishes: bool,
 }
 
 #[derive(Clone, PartialEq)]
 pub(super) enum SurfacePathSelector {
-    Proposition(ClickProposition),
+    Proposition(SyntaxProposition),
+    IfEnsuring(SyntaxProposition, Arc<[ProofAssertion]>),
     /// The arm of a `cases` split on this disjunction: `true` is its left
     /// side.
-    Disjunction(ClickProposition),
+    Disjunction(SyntaxProposition, Option<Arc<[ProofAssertion]>>),
     CallOutcome,
     /// The arm of a constructor `match`, by its index in the written arms.
     /// The choice's `value` is unused.
     MatchArm(Arc<ProofMatch>, usize),
+    /// A resource scope with one body on every outcome that reaches it.
+    Open(Arc<OpenTarget>),
 }
 
 impl SurfacePathSelector {
@@ -548,42 +591,99 @@ fn append_surface_step_to_certificate(proof: &mut ProofCertificate, step: &Proof
 /// lexical arms. Outcome suffixes must stay there so constructor bindings
 /// cannot escape the resource block. An `ensuring` match instead rejoins
 /// before scope close and leaves later operations outside the block.
-fn ends_in_terminal_match(mut steps: &[ProofStep]) -> bool {
+pub(super) fn ends_in_terminal_match(mut steps: &[ProofStep]) -> bool {
     loop {
         match steps.last() {
-            Some(ProofStep::Match { ensuring: None, .. }) => return true,
+            Some(ProofStep::Match { ensuring: None, .. })
+            | Some(ProofStep::Match {
+                continuation: Some(_),
+                ..
+            }) => return true,
             Some(ProofStep::Open { proof, .. }) => steps = proof.steps(),
             _ => return false,
         }
     }
 }
 
-/// A deferred `open` close that proved a body fact its closing fold left
-/// open is recorded as an `open` with no body and that proof (see
-/// `PostExecutionTactic::CloseOpen`). It is the `by` of the scope it closes,
-/// which is `steps`' last step. Return whether the close was attached; the
-/// caller retains an ordinary step when no matching scope was found.
-fn attach_deferred_close_proof(steps: &mut [ProofStep], step: &ProofStep) -> bool {
+/// Finish an exit-reaching open scope with its deferred operations and any
+/// restoration proof. Operations after the close are appended separately.
+fn attach_deferred_open_tail(
+    steps: &mut Vec<ProofStep>,
+    step: &ProofStep,
+    frontier_prefix_len: Option<usize>,
+) -> bool {
     let ProofStep::Open {
         resource,
         proof,
-        close_proof: Some(close_proof),
+        deferred_tail: Some(tail),
     } = step
     else {
         return false;
     };
-    if let Some(ProofStep::Open {
+    // The operations checked before this close have already been appended.
+    // Move them back into the scope where they were written.
+    let is_open = |step: &ProofStep| {
+        matches!(
+            step,
+            ProofStep::Open {
+                deferred_tail: None,
+                ..
+            }
+        )
+    };
+    // A newly synthesized outcome scope is already closed. Its siblings
+    // can still contain the deferred close of a scope from the C frontier.
+    let prefix_len = frontier_prefix_len.unwrap_or(steps.len()).min(steps.len());
+    let Some(scope_index) = steps[..prefix_len].iter().rposition(is_open) else {
+        return false;
+    };
+    let suffix = &steps[scope_index + 1..];
+    let ProofStep::Open {
         resource: scope,
-        close_proof: slot @ None,
+        proof: scope_body,
         ..
-    }) = steps.last_mut()
-        && proof.steps().is_empty()
-        && scope == resource
+    } = &steps[scope_index]
+    else {
+        unreachable!("matched open scope")
+    };
+    let mut body = scope_body.steps().to_vec();
+    if scope != resource {
+        // A nested scope reached return before its enclosing scope closed.
+        // Follow the enclosing certificate to the matching scope.
+        let nested_prefix_len =
+            frontier_prefix_len.map(|_| body.len() + prefix_len - scope_index - 1);
+        body.extend(suffix.iter().cloned());
+        if !attach_deferred_open_tail(&mut body, step, nested_prefix_len) {
+            return false;
+        }
+    } else if let OpenTarget::Composite(resource @ ResourceClause::Named { .. }) = resource
+        && ends_in_terminal_match(&body)
     {
-        *slot = Some(close_proof.clone());
-        return true;
+        for step in suffix.iter().chain(proof.steps()) {
+            append_surface_step_to_leaves_ref(&mut body, step);
+        }
+        if *tail == DeferredOpenTail::Restore {
+            append_surface_step_to_leaves_ref(
+                &mut body,
+                &ProofStep::FoldResource(resource.clone()),
+            );
+        }
+    } else {
+        body.extend(suffix.iter().cloned());
+        body.extend(proof.steps().iter().cloned());
     }
-    false
+    let Ok(body) = ProofCertificate::from_steps(body) else {
+        return false;
+    };
+    steps.truncate(scope_index + 1);
+    let ProofStep::Open {
+        proof: scope_body, ..
+    } = &mut steps[scope_index]
+    else {
+        unreachable!("matched open scope")
+    };
+    **scope_body = body;
+    true
 }
 
 pub(super) fn append_surface_step_to_leaves(steps: &mut Vec<ProofStep>, step: ProofStep) {
@@ -601,10 +701,24 @@ fn push_surface_step(steps: &mut Vec<ProofStep>, step: &ProofStep) {
 fn append_surface_step_to_leaves_ref(steps: &mut Vec<ProofStep>, step: &ProofStep) {
     #[cfg(test)]
     SURFACE_LEAF_VISITS.with(|visits| visits.set(visits.get() + 1));
-    if matches!(steps.last(), Some(ProofStep::Contradiction(_))) {
+    if steps.last().is_some_and(ProofStep::ends_refuted_path) {
         return;
     }
-    if attach_deferred_close_proof(steps, step) {
+    if let Some(ProofStep::Match {
+        arms,
+        continuation: Some(continuation),
+        ..
+    }) = steps.last_mut()
+    {
+        for arm in arms {
+            if matches!(arm.proof.steps().first(), Some(ProofStep::Finish)) {
+                append_surface_step_to_certificate(&mut arm.proof, step);
+            }
+        }
+        append_surface_step_to_certificate(continuation, step);
+        return;
+    }
+    if attach_deferred_open_tail(steps, step, None) {
         return;
     }
     if let Some(ProofStep::Open { proof, .. }) = steps.last_mut()
@@ -614,7 +728,10 @@ fn append_surface_step_to_leaves_ref(steps: &mut Vec<ProofStep>, step: &ProofSte
         return;
     }
     if let Some(ProofStep::Match {
-        scrutinee, arms, ..
+        scrutinee,
+        ensuring: None,
+        arms,
+        continuation: None,
     }) = steps.last_mut()
     {
         // The terminal join retains a path selector for deferred operations.
@@ -641,6 +758,7 @@ fn append_surface_step_to_leaves_ref(steps: &mut Vec<ProofStep>, step: &ProofSte
     }
     if let Some(ProofStep::If {
         condition: existing_condition,
+        ensuring: None,
         then_proof,
         else_proof,
         ..
@@ -664,14 +782,41 @@ fn append_surface_step_to_leaves_ref(steps: &mut Vec<ProofStep>, step: &ProofSte
         }
         append_surface_step_to_certificate(then_proof, step);
         append_surface_step_to_certificate(else_proof, step);
+    } else if let Some(ProofStep::Cases {
+        disjunction,
+        ensuring: None,
+        left_proof,
+        right_proof,
+    }) = steps.last_mut()
+    {
+        if let ProofStep::Cases {
+            disjunction: selected,
+            ensuring: None,
+            left_proof: selected_left,
+            right_proof: selected_right,
+        } = step
+            && selected == disjunction
+        {
+            for next in selected_left.steps() {
+                append_surface_step_to_certificate(left_proof, next);
+            }
+            for next in selected_right.steps() {
+                append_surface_step_to_certificate(right_proof, next);
+            }
+            return;
+        }
+        append_surface_step_to_certificate(left_proof, step);
+        append_surface_step_to_certificate(right_proof, step);
     } else if let Some(ProofStep::CallOutcomes {
         returned_proof,
         threw_proof,
+        ..
     }) = steps.last_mut()
     {
         if let ProofStep::CallOutcomes {
             returned_proof: selected_returned,
             threw_proof: selected_threw,
+            ..
         } = step
         {
             for next in selected_returned.steps() {
@@ -701,7 +846,7 @@ fn append_surface_step_to_leaves_ref(steps: &mut Vec<ProofStep>, step: &ProofSte
 /// making the certificate quadratic in the constructor count.
 fn match_arm_suffix(
     step: &ProofStep,
-    scrutinee: &ContractExpression,
+    scrutinee: &SyntaxTerm,
     arms: &[CertificateInductionArm],
     index: usize,
 ) -> Option<Vec<ProofStep>> {
@@ -742,43 +887,48 @@ fn match_arm_suffix(
 /// so a condition that selects all of them or none of them is not one, and
 /// keeping both sides for it preserves the earlier two-constructor rule.
 fn match_arm_selection(
-    condition: &ClickProposition,
-    scrutinee: &ContractExpression,
+    condition: &SyntaxProposition,
+    scrutinee: &SyntaxTerm,
     arms: &[CertificateInductionArm],
 ) -> Option<Vec<bool>> {
-    let ClickProposition::Comparison {
+    let SyntaxProposition::Comparison {
         left:
-            ContractExpression::AlgebraicMatch {
+            SyntaxTerm::AlgebraicMatch {
                 scrutinee: selected,
                 arms: selector_arms,
             },
         operator: ComparisonOperator::Equal,
-        right:
-            ContractExpression::CFragment(CExpression::Value(CValue::Int32(Bitvector32Term::Constant(
-                1,
-            )))),
+        right,
     } = condition
     else {
         return None;
     };
-    if arms.len() != selector_arms.len() || selected.as_ref() != scrutinee {
+    if !matches!(
+        right
+            .machine_word(MachineIntegerType::Int32)
+            .and_then(|word| word.written_literal_bits()),
+        Some((MachineIntegerType::Int32, 1))
+    ) || arms.len() != selector_arms.len()
+        || selected.as_ref() != scrutinee
+    {
         return None;
     }
     let selection = arms
         .iter()
         .zip(selector_arms)
         .map(|(arm, selector)| {
-            let ContractExpression::CFragment(CExpression::Value(CValue::Int32(
-                Bitvector32Term::Constant(value),
-            ))) = &selector.body
+            let (MachineIntegerType::Int32, bits) = selector
+                .body
+                .machine_word(MachineIntegerType::Int32)?
+                .written_literal_bits()?
             else {
                 return None;
             };
             (arm.type_name == selector.type_name
                 && arm.variant == selector.variant
                 && arm.bindings == selector.bindings
-                && *value <= 1)
-                .then_some(*value == 1)
+                && constant_u32(bits) <= 1)
+                .then_some(constant_u32(bits) == 1)
         })
         .collect::<Option<Vec<_>>>()?;
     (selection.iter().any(|selected| *selected) && selection.iter().any(|selected| !selected))
@@ -815,6 +965,7 @@ pub(super) fn append_surface_tactics_by_leaf(
         if let Some(ProofStep::CallOutcomes {
             returned_proof,
             threw_proof,
+            ..
         }) = steps.last_mut()
         {
             returned_proof
@@ -823,31 +974,16 @@ pub(super) fn append_surface_tactics_by_leaf(
             threw_proof.steps_mut().extend(threw_steps.iter().cloned());
             return Ok(());
         }
-        if !matches!(
-            steps.last(),
-            Some(ProofStep::If { .. } | ProofStep::Match { .. })
-        ) {
-            steps.push(ProofStep::CallOutcomes {
-                returned_proof: Box::new(
-                    ProofCertificate::from_steps(returned_steps.clone())
-                        .map_err(|error| error.raw_summary().to_string())?,
-                ),
-                threw_proof: Box::new(
-                    ProofCertificate::from_steps(threw_steps.clone())
-                        .map_err(|error| error.raw_summary().to_string())?,
-                ),
-            });
-            return Ok(());
-        }
     }
 
     fn append_certificate(
         proof: &mut ProofCertificate,
         path_steps: &[Vec<ProofStep>],
         next_path: &mut usize,
+        open_scope: Option<&OpenTarget>,
     ) {
         if !proof.is_pruned_execution_arm() {
-            append(proof.steps_mut(), path_steps, next_path);
+            append(proof.steps_mut(), path_steps, next_path, open_scope);
         }
     }
 
@@ -855,21 +991,67 @@ pub(super) fn append_surface_tactics_by_leaf(
         steps: &mut Vec<ProofStep>,
         path_steps: &[Vec<ProofStep>],
         next_path: &mut usize,
+        open_scope: Option<&OpenTarget>,
     ) {
         #[cfg(test)]
         SURFACE_LEAF_VISITS.with(|visits| visits.set(visits.get() + 1));
-        if matches!(steps.last(), Some(ProofStep::Contradiction(_))) {
+        if steps.last().is_some_and(ProofStep::ends_refuted_path) {
             return;
         }
-        if let Some(ProofStep::Open { proof, .. }) = steps.last_mut()
+        if let Some(ProofStep::Match {
+            arms,
+            continuation: Some(continuation),
+            ..
+        }) = steps.last_mut()
+        {
+            // Checked execution publishes the finishing constructors first,
+            // followed by the paths of the single continuing group.
+            for arm in arms {
+                if matches!(arm.proof.steps().first(), Some(ProofStep::Finish)) {
+                    append_certificate(&mut arm.proof, path_steps, next_path, open_scope);
+                }
+            }
+            append_certificate(continuation, path_steps, next_path, open_scope);
+            return;
+        }
+        if let Some(ProofStep::Open {
+            resource,
+            proof,
+            deferred_tail: None,
+        }) = steps.last_mut()
+            && matches!(
+                proof.steps().last(),
+                Some(ProofStep::If { .. } | ProofStep::CallOutcomes { .. })
+            )
+            && path_steps.get(*next_path).is_some_and(|suffix| {
+                suffix.iter().any(|step| {
+                    matches!(step, ProofStep::Open {
+                    resource: closing, deferred_tail: Some(_), ..
+                } if closing == resource)
+                })
+            })
+        {
+            // A scope shared by several return paths needs each path's
+            // restoration proof in its own arm, before its closing fold.
+            append_certificate(proof, path_steps, next_path, Some(resource));
+            return;
+        }
+        if let Some(ProofStep::Open {
+            resource, proof, ..
+        }) = steps.last_mut()
             && ends_in_terminal_match(proof.steps())
         {
-            append_certificate(proof, path_steps, next_path);
+            append_certificate(proof, path_steps, next_path, Some(resource));
             return;
         }
-        if let Some(ProofStep::Match { arms, .. }) = steps.last_mut() {
+        if let Some(ProofStep::Match {
+            ensuring: None,
+            arms,
+            ..
+        }) = steps.last_mut()
+        {
             for arm in arms {
-                append_certificate(&mut arm.proof, path_steps, next_path);
+                append_certificate(&mut arm.proof, path_steps, next_path, open_scope);
             }
             return;
         }
@@ -879,29 +1061,37 @@ pub(super) fn append_surface_tactics_by_leaf(
             ..
         }) = steps.last_mut()
         {
-            append_certificate(then_proof, path_steps, next_path);
-            append_certificate(else_proof, path_steps, next_path);
+            append_certificate(then_proof, path_steps, next_path, open_scope);
+            append_certificate(else_proof, path_steps, next_path, open_scope);
+        } else if let Some(ProofStep::Cases {
+            ensuring: None,
+            left_proof,
+            right_proof,
+            ..
+        }) = steps.last_mut()
+        {
+            append_certificate(left_proof, path_steps, next_path, open_scope);
+            append_certificate(right_proof, path_steps, next_path, open_scope);
         } else if let Some(ProofStep::CallOutcomes {
             returned_proof,
             threw_proof,
+            ..
         }) = steps.last_mut()
         {
             // A call fork joins its returned arm's paths before its threw
             // arm's, as a C `if` joins then before else.
-            append_certificate(returned_proof, path_steps, next_path);
-            append_certificate(threw_proof, path_steps, next_path);
+            append_certificate(returned_proof, path_steps, next_path, open_scope);
+            append_certificate(threw_proof, path_steps, next_path, open_scope);
         } else if let Some(suffix) = path_steps.get(*next_path) {
             for step in suffix {
-                if !attach_deferred_close_proof(steps, step) {
-                    push_surface_step(steps, step);
-                }
+                append_scoped_leaf_step(steps, step, open_scope);
             }
             *next_path += 1;
         }
     }
 
     let mut next_path = 0;
-    append(steps, &path_steps, &mut next_path);
+    append(steps, &path_steps, &mut next_path, None);
     if next_path == path_steps.len() {
         Ok(())
     } else {
@@ -912,13 +1102,43 @@ pub(super) fn append_surface_tactics_by_leaf(
     }
 }
 
+fn append_scoped_leaf_step(
+    steps: &mut Vec<ProofStep>,
+    step: &ProofStep,
+    open_scope: Option<&OpenTarget>,
+) {
+    if attach_deferred_open_tail(steps, step, None) {
+        return;
+    }
+    if let ProofStep::Open {
+        resource,
+        proof,
+        deferred_tail: Some(tail),
+    } = step
+        && open_scope == Some(resource)
+    {
+        steps.extend(proof.steps().iter().cloned());
+        if *tail == DeferredOpenTail::Restore
+            && let OpenTarget::Composite(resource @ ResourceClause::Named { .. }) = resource
+        {
+            steps.push(ProofStep::FoldResource(resource.clone()));
+        }
+    } else {
+        push_surface_step(steps, step);
+    }
+}
+
 /// The steps a branch path continues through when a certificate ends in a
 /// proof `match` with exactly one arm, such as a match on a single-variant
 /// model field: every path takes that arm, so it selects nothing and the
 /// path's later surface `if`s sit inside it. A match with several arms is a
 /// decision of its own and stops the walk.
 pub(super) fn through_single_arm_matches(mut steps: &[ProofStep]) -> &[ProofStep] {
-    while let Some(ProofStep::Match { arms, .. }) = steps.last()
+    while let Some(ProofStep::Match {
+        ensuring: None,
+        arms,
+        ..
+    }) = steps.last()
         && let [arm] = arms.as_slice()
     {
         steps = arm.proof.steps();
@@ -930,7 +1150,8 @@ pub(super) fn through_single_arm_matches(mut steps: &[ProofStep]) -> &[ProofStep
 pub(super) fn through_single_arm_matches_mut(
     mut steps: &mut Vec<ProofStep>,
 ) -> &mut Vec<ProofStep> {
-    while matches!(steps.last(), Some(ProofStep::Match { arms, .. }) if arms.len() == 1) {
+    while matches!(steps.last(), Some(ProofStep::Match { ensuring: None, arms, .. }) if arms.len() == 1)
+    {
         let Some(ProofStep::Match { arms, .. }) = steps.last_mut() else {
             unreachable!()
         };
@@ -940,38 +1161,109 @@ pub(super) fn through_single_arm_matches_mut(
 }
 
 /// Appends a suffix at the one leaf of a surface certificate selected by
-/// `branch_path`, following each terminal surface `if` outermost first. The
-/// leaf takes the suffix the way [`append_surface_step_to_leaves`] would.
+/// `branch_path`, following terminal proof cases and call outcomes outermost
+/// first. The leaf takes the suffix the way [`append_surface_step_to_leaves`] would.
 pub(super) fn append_surface_steps_at_step_branch_path(
     steps: &mut Vec<ProofStep>,
     branch_path: &[bool],
     suffix: Vec<ProofStep>,
+    keep_scopes: bool,
 ) -> Result<(), String> {
     let mut current = through_single_arm_matches_mut(steps);
-    for selected_then in branch_path {
-        let Some(ProofStep::If {
-            then_proof,
-            else_proof,
-            ..
-        }) = current.last_mut()
-        else {
-            return Err(
-                "execution path selects more surface branches than the certificate has".to_string(),
-            );
+    let mut open_scope = None;
+    for selected in branch_path {
+        if matches!(current.last(), Some(ProofStep::Open { proof, deferred_tail: None, .. })
+            if matches!(proof.steps().last(), Some(ProofStep::CallOutcomes { .. })))
+        {
+            let Some(ProofStep::Open {
+                resource, proof, ..
+            }) = current.last_mut()
+            else {
+                unreachable!("matched a scope with a terminal call split");
+            };
+            open_scope = Some(resource.clone());
+            current = proof.steps_mut();
+        }
+        let (first, second) = match current.last_mut() {
+            Some(ProofStep::If {
+                then_proof,
+                else_proof,
+                ..
+            })
+            | Some(ProofStep::Branch {
+                then_proof,
+                else_proof,
+                ..
+            }) => (then_proof, else_proof),
+            Some(ProofStep::Cases {
+                ensuring: None,
+                left_proof,
+                right_proof,
+                ..
+            }) => (left_proof, right_proof),
+            Some(ProofStep::CallOutcomes {
+                returned_proof,
+                threw_proof,
+                ..
+            }) => (returned_proof, threw_proof),
+            _ => {
+                return Err(
+                    "execution path selects more surface branches than the certificate has"
+                        .to_string(),
+                );
+            }
         };
-        current = through_single_arm_matches_mut(if *selected_then {
-            then_proof.steps_mut()
-        } else {
-            else_proof.steps_mut()
-        });
+        let arm = if *selected { first } else { second };
+        current = through_single_arm_matches_mut(arm.steps_mut());
     }
-    if matches!(current.last(), Some(ProofStep::If { .. })) {
+    if matches!(
+        current.last(),
+        Some(
+            ProofStep::If { .. }
+                | ProofStep::Branch { .. }
+                | ProofStep::Cases { ensuring: None, .. }
+                | ProofStep::CallOutcomes { .. }
+        )
+    ) {
         return Err("execution path stops before its surface branch leaf".to_string());
     }
-    for step in suffix {
-        append_surface_step_to_leaves(current, step);
+    if let Some(resource) = open_scope.as_ref() {
+        for step in &suffix {
+            append_scoped_leaf_step(current, step, Some(resource));
+        }
+    } else if keep_scopes {
+        append_surface_steps_in_order(current, suffix);
+    } else {
+        for step in suffix {
+            append_surface_step_to_leaves(current, step);
+        }
     }
     Ok(())
+}
+
+/// Append a checked suffix whose steps already carry their lexical scopes.
+/// Route into a terminal frontier split only before appending the suffix;
+/// a scope synthesized from checked outcome steps already has its exact end.
+pub(super) fn append_surface_steps_in_order(steps: &mut Vec<ProofStep>, suffix: Vec<ProofStep>) {
+    let mut frontier_prefix_len = steps.len();
+    for step in suffix {
+        if attach_deferred_open_tail(steps, &step, Some(frontier_prefix_len)) {
+            frontier_prefix_len = steps.len();
+        } else if steps.len() == frontier_prefix_len
+            && (ends_in_terminal_match(steps)
+                || matches!(
+                    steps.last(),
+                    Some(
+                        ProofStep::If { ensuring: None, .. }
+                            | ProofStep::Cases { ensuring: None, .. }
+                    )
+                ))
+        {
+            append_surface_step_to_leaves_ref(steps, &step);
+        } else {
+            steps.push(step);
+        }
+    }
 }
 
 /// Appends one context's post-execution surface tactics as a flat top-level
@@ -998,12 +1290,12 @@ pub(super) fn append_surface_tactics_flat(
     // A proof `match` is a branch choice whose arms bind names. The tactics
     // that follow it were written inside an arm and may read those names, so
     // they go back inside the arms the match left open, not after it.
-    if matches!(steps.last(), Some(ProofStep::Match { .. })) || ends_in_terminal_match(steps) {
+    if ends_in_terminal_match(steps) {
         for step in proof.into_steps() {
             append_surface_step_to_leaves(steps, step);
         }
     } else {
-        steps.extend(proof.into_steps());
+        append_surface_steps_in_order(steps, proof.into_steps());
     }
     Ok(())
 }
@@ -1099,67 +1391,6 @@ pub(super) fn append_surface_tactics_at_branch_path(
     append(tactics, branch_path, 0, suffix)
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn surface_branch_path_for_outcome(
-    tactics: &[ProofTactic],
-    available: &(impl PropositionSource + ?Sized),
-    parameter_binding: ParameterBinding<'_>,
-    pre_state: &CState,
-    post_state: &CState,
-    result: &CValue,
-    recorded_snapshots: &RecordedSnapshots,
-    spec_definitions: SpecDefinitions<'_>,
-) -> Result<Vec<bool>, String> {
-    let mut branch_path = Vec::new();
-    let mut current = tactics;
-    loop {
-        let Some(proof_if) = current.iter().rev().find_map(|tactic| match tactic {
-            ProofTactic::If(proof_if) => Some(proof_if),
-            _ => None,
-        }) else {
-            return Ok(branch_path);
-        };
-        let lowered = lower_outcome_proposition_with_recorded_snapshots(
-            parameter_binding,
-            pre_state,
-            post_state,
-            result,
-            available,
-            &proof_if.condition,
-            spec_definitions,
-            recorded_snapshots,
-        )?;
-        let assumptions = assumptions_from_propositions(available);
-        let is_true = exact_fact_is_available(&lowered, available) || assumptions.proves(&lowered);
-        let is_false = available
-            .propositions()
-            .any(|fact| propositions_are_exact_negations(fact, &lowered))
-            || fact_conflicts_with_assumptions(&lowered, &assumptions);
-        let selected_then = match (is_true, is_false) {
-            (true, false) => true,
-            (false, true) => false,
-            (false, false) => {
-                return Err(format!(
-                    "execution path does not decide surface branch `{}`",
-                    describe_click_proposition(&proof_if.condition)
-                ));
-            }
-            (true, true) => {
-                return Err(format!(
-                    "execution path proves both sides of surface branch `{}`",
-                    describe_click_proposition(&proof_if.condition)
-                ));
-            }
-        };
-        branch_path.push(selected_then);
-        current = if selected_then {
-            &proof_if.then_tactics
-        } else {
-            &proof_if.else_tactics
-        };
-    }
-}
-
 /// Keeps the outermost surface case split of an already-admitted certificate,
 /// recursively. Every retained step came from an admitted certificate.
 pub(super) fn surface_branch_skeleton(steps: &[ProofStep]) -> Vec<ProofStep> {
@@ -1188,9 +1419,13 @@ pub(super) fn surface_branch_skeleton(steps: &[ProofStep]) -> Vec<ProofStep> {
             else_proof: arm(else_proof),
         },
         ProofStep::CallOutcomes {
+            ensuring,
+            payload_bindings,
             returned_proof,
             threw_proof,
         } => ProofStep::CallOutcomes {
+            ensuring: ensuring.clone(),
+            payload_bindings: payload_bindings.clone(),
             returned_proof: arm(returned_proof),
             threw_proof: arm(threw_proof),
         },
@@ -1198,7 +1433,7 @@ pub(super) fn surface_branch_skeleton(steps: &[ProofStep]) -> Vec<ProofStep> {
     }]
 }
 
-/// Repeated guards need their original execution points: their snapshots
+/// Repeated guards need their original execution points: their states
 /// can denote different iterations by the time execution has returned.
 pub(super) fn surface_has_repeated_branch_conditions(steps: &[ProofStep]) -> bool {
     let mut pending = vec![steps];
@@ -1221,12 +1456,18 @@ pub(super) fn surface_has_repeated_branch_conditions(steps: &[ProofStep]) -> boo
                 ProofStep::CallOutcomes {
                     returned_proof,
                     threw_proof,
+                    ..
                 } => {
                     pending.push(returned_proof.steps());
                     pending.push(threw_proof.steps());
                 }
-                ProofStep::Match { arms, .. } => {
+                ProofStep::Match {
+                    arms, continuation, ..
+                } => {
                     pending.extend(arms.iter().map(|arm| arm.proof.steps()));
+                    if let Some(proof) = continuation {
+                        pending.push(proof.steps());
+                    }
                 }
                 _ => {}
             }
@@ -1238,26 +1479,31 @@ pub(super) fn surface_has_repeated_branch_conditions(steps: &[ProofStep]) -> boo
 pub(super) fn synthesize_surface_alternatives(
     paths: Vec<ProofCertificateBuilder>,
 ) -> Result<Vec<ProofStep>, String> {
+    synthesize_surface_alternatives_with_returns(paths, &[], &[])
+}
+
+pub(super) fn synthesize_surface_alternatives_with_returns(
+    paths: Vec<ProofCertificateBuilder>,
+    boolean_returns: &[Option<bool>],
+    terminal_choices: &[Result<Vec<SurfacePathChoice>, String>],
+) -> Result<Vec<ProofStep>, String> {
     if paths.is_empty() {
         return Err("certified alternatives contained no paths".to_string());
     }
     if let Some(blocker) = paths.iter().find_map(|path| path.blocker.clone()) {
         return Err(blocker);
     }
-    synthesize_surface_paths(paths)
-}
-
-pub(super) fn synthesize_surface_paths(
-    paths: Vec<ProofCertificateBuilder>,
-) -> Result<Vec<ProofStep>, String> {
     let steps = synthesize_surface_cursors(
         paths
             .iter()
-            .map(|path| SurfacePathCursor {
+            .enumerate()
+            .map(|(index, path)| SurfacePathCursor {
                 steps: &path.steps,
                 choices: &path.path_choices,
+                terminal_choices: terminal_choices.get(index),
                 step: 0,
                 choice: 0,
+                boolean_return: boolean_returns.get(index).copied().flatten(),
             })
             .collect(),
     )?;
@@ -1284,8 +1530,10 @@ pub(super) fn synthesize_surface_paths(
 struct SurfacePathCursor<'p> {
     steps: &'p [ProofStep],
     choices: &'p [SurfacePathChoice],
+    terminal_choices: Option<&'p Result<Vec<SurfacePathChoice>, String>>,
     step: usize,
     choice: usize,
+    boolean_return: Option<bool>,
 }
 
 impl<'p> SurfacePathCursor<'p> {
@@ -1299,22 +1547,64 @@ impl<'p> SurfacePathCursor<'p> {
 }
 
 fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<ProofStep>, String> {
-    // A lone path keeps the matches it went through: an arm's tactics name
-    // its bindings, so the `match` that binds them stays.
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    // Retain the splits that bind names used by the arm's tactics.
     if paths.len() == 1
-        && !paths[0]
-            .choices()
-            .iter()
-            .any(|choice| matches!(choice.selector, SurfacePathSelector::MatchArm(..)))
+        && !paths[0].choices().iter().any(|choice| {
+            choice
+                .scope_end
+                .is_some_and(|end| end.binds_locals || end.finishes)
+                || matches!(
+                    &choice.selector,
+                    SurfacePathSelector::MatchArm(..)
+                        | SurfacePathSelector::IfEnsuring(..)
+                        | SurfacePathSelector::Disjunction(_, Some(_))
+                        | SurfacePathSelector::Open(..)
+                )
+        })
     {
         return Ok(paths[0].steps().to_vec());
     }
-    if paths.iter().all(|path| path.choices().is_empty())
-        && paths
+    if paths.iter().all(|path| path.choices().is_empty()) {
+        if paths
             .windows(2)
             .all(|pair| pair[0].steps() == pair[1].steps())
-    {
-        return Ok(paths[0].steps().to_vec());
+        {
+            return Ok(paths[0].steps().to_vec());
+        }
+        if let Some(split) =
+            boolean_return_split(paths.iter().map(|path| (path.boolean_return, path.steps())))
+        {
+            return Ok(vec![split?]);
+        }
+        // A return expression can split execution within one leaf of the
+        // written proof. Use those choices at that leaf, after the recorded
+        // proof cases have routed each sibling to its own return statement.
+        if paths.iter().any(|path| {
+            path.terminal_choices
+                .is_some_and(|choices| !matches!(choices, Ok(choices) if choices.is_empty()))
+        }) {
+            let paths = paths
+                .into_iter()
+                .map(|path| {
+                    let choices = path
+                        .terminal_choices
+                        .map_or(Ok(&[][..]), |choices| choices.as_deref())
+                        .map_err(Clone::clone)?;
+                    Ok(SurfacePathCursor {
+                        steps: path.steps(),
+                        choices,
+                        terminal_choices: None,
+                        step: 0,
+                        choice: 0,
+                        boolean_return: path.boolean_return,
+                    })
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            return synthesize_surface_cursors(paths);
+        }
     }
     let first_choice = paths
         .first()
@@ -1360,16 +1650,33 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
             else_paths.push(path);
         }
     }
-    let prefix = prefix.to_vec();
+    let mut prefix = prefix.to_vec();
+
+    if let SurfacePathSelector::Open(resource) = &first_choice.selector {
+        let (body, continuations) = synthesize_scoped_body(then_paths, false)?;
+        prefix.push(ProofStep::Open {
+            resource: (**resource).clone(),
+            proof: body,
+            deferred_tail: None,
+        });
+        prefix.extend(synthesize_surface_cursors(continuations)?);
+        return Ok(prefix);
+    }
 
     // A match keeps every arm, so its binders stay bound; an arm no path
     // reached is pruned.
     if let SurfacePathSelector::MatchArm(source, _) = &first_choice.selector {
+        let scoped = first_choice.scope_end.is_some();
+        let mut continuations = Vec::new();
         let proofs = arm_paths
             .into_iter()
             .map(|paths| {
                 if paths.is_empty() {
                     Ok(ProofCertificate::pruned_execution_arm())
+                } else if scoped {
+                    let (body, rest) = synthesize_scoped_body(paths, true)?;
+                    continuations.extend(rest);
+                    Ok(*body)
                 } else {
                     ProofCertificate::from_steps_checking_arithmetic_later(
                         synthesize_surface_cursors(paths)?,
@@ -1379,8 +1686,60 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
             })
             .collect::<Result<Vec<_>, String>>()?;
         let mut steps = prefix;
-        steps.push(source.certificate_step(None, proofs));
+        steps.push(source.certificate_step(source.ensuring.clone(), proofs));
+        if scoped {
+            steps.extend(synthesize_surface_cursors(continuations)?);
+        }
         return Ok(steps);
+    }
+
+    // A preceding checked execution split may already isolate an arm
+    // that leaves its join. Its enclosing certificate will close this path
+    // separately, including resource restoration before the contract close.
+    if matches!(
+        &first_choice.selector,
+        SurfacePathSelector::Proposition(_)
+            | SurfacePathSelector::IfEnsuring(..)
+            | SurfacePathSelector::Disjunction(..)
+    ) && (then_paths.is_empty() || else_paths.is_empty())
+    {
+        let chosen = if then_paths.is_empty() {
+            &else_paths
+        } else {
+            &then_paths
+        };
+        if chosen.len() == 1
+            && chosen[0].choices[chosen[0].choice - 1]
+                .scope_end
+                .is_some_and(|end| end.finishes && !end.binds_locals)
+        {
+            let mut arm = synthesize_surface_cursors(chosen.clone())?;
+            if let Some(marker) = arm
+                .iter()
+                .position(|step| matches!(step, ProofStep::Finish))
+            {
+                arm.remove(marker);
+                prefix.extend(arm);
+                return Ok(prefix);
+            }
+        }
+    }
+
+    let needs_scope = then_paths.iter().chain(&else_paths).any(|path| {
+        path.choices[path.choice - 1]
+            .scope_end
+            .is_some_and(|end| end.binds_locals || end.finishes)
+    });
+    if matches!(
+        first_choice.selector,
+        SurfacePathSelector::IfEnsuring(..) | SurfacePathSelector::Disjunction(_, Some(_))
+    ) || needs_scope
+        && matches!(
+            first_choice.selector,
+            SurfacePathSelector::Proposition(_) | SurfacePathSelector::Disjunction(..)
+        )
+    {
+        return synthesize_scoped_split(prefix, &first_choice.selector, then_paths, else_paths);
     }
 
     if then_paths.is_empty() {
@@ -1414,18 +1773,137 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
             then_proof,
             else_proof,
         },
-        SurfacePathSelector::Disjunction(disjunction) => ProofStep::Cases {
+        SurfacePathSelector::Disjunction(disjunction, None) => ProofStep::Cases {
             disjunction,
+            ensuring: None,
             left_proof: then_proof,
             right_proof: else_proof,
         },
-        SurfacePathSelector::CallOutcome => ProofStep::CallOutcomes {
-            returned_proof: then_proof,
-            threw_proof: else_proof,
-        },
-        SurfacePathSelector::MatchArm(..) => unreachable!("a match synthesizes above"),
+        SurfacePathSelector::CallOutcome => {
+            return Err("call paths require the retained frontier outcomes arms".to_string());
+        }
+        SurfacePathSelector::MatchArm(..)
+        | SurfacePathSelector::IfEnsuring(..)
+        | SurfacePathSelector::Disjunction(_, Some(_))
+        | SurfacePathSelector::Open(..) => {
+            unreachable!("scoped splits synthesize above")
+        }
     });
     Ok(steps)
+}
+
+/// Keep bindings local to their arm and emit the checked continuation after
+/// the source scope, including when different outcomes select different arms.
+fn synthesize_scoped_split<'p>(
+    mut prefix: Vec<ProofStep>,
+    selector: &SurfacePathSelector,
+    then_paths: Vec<SurfacePathCursor<'p>>,
+    else_paths: Vec<SurfacePathCursor<'p>>,
+) -> Result<Vec<ProofStep>, String> {
+    let (then_proof, mut continuations) = synthesize_scoped_body(then_paths, true)?;
+    let (else_proof, else_continuations) = synthesize_scoped_body(else_paths, true)?;
+    continuations.extend(else_continuations);
+    let (condition, ensuring) = match selector {
+        SurfacePathSelector::Proposition(condition) => (condition, None),
+        SurfacePathSelector::IfEnsuring(condition, assertions) => {
+            (condition, Some(assertions.to_vec()))
+        }
+        SurfacePathSelector::Disjunction(disjunction, assertions) => {
+            prefix.push(ProofStep::Cases {
+                disjunction: disjunction.clone(),
+                ensuring: assertions.as_ref().map(|assertions| assertions.to_vec()),
+                left_proof: then_proof,
+                right_proof: else_proof,
+            });
+            prefix.extend(synthesize_surface_cursors(continuations)?);
+            return Ok(prefix);
+        }
+        _ => unreachable!("a scoped split requires a proposition"),
+    };
+    prefix.push(ProofStep::If {
+        ensuring,
+        condition: condition.clone(),
+        then_proof,
+        else_proof,
+    });
+    prefix.extend(synthesize_surface_cursors(continuations)?);
+    Ok(prefix)
+}
+
+/// Split each path at the checked end of this lexical scope.
+fn synthesize_scoped_body(
+    paths: Vec<SurfacePathCursor<'_>>,
+    retain_finishing_suffix: bool,
+) -> Result<(Box<ProofCertificate>, Vec<SurfacePathCursor<'_>>), String> {
+    let mut bodies = Vec::with_capacity(paths.len());
+    let mut continuations = Vec::with_capacity(paths.len());
+    for path in paths {
+        let end = path.choices[path.choice - 1]
+            .scope_end
+            .ok_or_else(|| "a retained proof scope has no checked end".to_string())?;
+        if retain_finishing_suffix && end.finishes {
+            // Its contract closer belongs to the private arm.
+            bodies.push(path);
+            continue;
+        }
+        let choice_end = path.choice + end.nested_choices;
+        bodies.push(SurfacePathCursor {
+            steps: &path.steps[..end.step_offset],
+            choices: &path.choices[..choice_end],
+            ..path
+        });
+        continuations.push(SurfacePathCursor {
+            step: end.step_offset,
+            choice: choice_end,
+            ..path
+        });
+    }
+    let body =
+        ProofCertificate::from_steps_checking_arithmetic_later(synthesize_surface_cursors(bodies)?)
+            .map_err(|error| error.raw_summary().to_string())?;
+    Ok((Box::new(body), continuations))
+}
+
+/// Distinguish certificates checked at the same surface leaf by the
+/// literal Boolean result of each completed execution. Each result must
+/// determine one suffix on its own.
+pub(super) fn boolean_return_split<'a>(
+    paths: impl Iterator<Item = (Option<bool>, &'a [ProofStep])>,
+) -> Option<Result<ProofStep, String>> {
+    let mut arms = [None, None];
+    for (result, steps) in paths {
+        let arm = &mut arms[usize::from(!result?)];
+        if arm.is_some_and(|previous| previous != steps) {
+            return None;
+        }
+        *arm = Some(steps);
+    }
+    let [Some(then_steps), Some(else_steps)] = arms else {
+        return None;
+    };
+    let admit = |steps: &[ProofStep]| {
+        ProofCertificate::from_steps_checking_arithmetic_later(steps.to_vec())
+            .map(Box::new)
+            .map_err(|error| error.raw_summary().to_string())
+    };
+    Some((|| {
+        Ok(ProofStep::If {
+            ensuring: None,
+            condition: crate::surface::bool_truth(SyntaxTerm::ProgramExpression(
+                ProgramExpression::Variable(crate::kernel::BindingName::ContractResult),
+            )),
+            then_proof: admit(then_steps)?,
+            else_proof: admit(else_steps)?,
+        })
+    })())
+}
+
+/// The representation a scoped resource operation must restore on exit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum OpenResourceRestoration {
+    Declared { preserve_exposed_body: bool },
+    Named(Arc<crate::kernel::ResourceInstance>),
+    Iterated(Arc<crate::kernel::IteratedStep>),
 }
 
 #[derive(Clone)]
@@ -1435,39 +1913,51 @@ pub(super) enum PostExecutionTactic {
     /// `ProofStep::from_leaf_tactic` gives it, exactly as in every other
     /// context that admits it.
     Leaf(ProofTactic),
-    Both(ProofBoth),
-    /// `fold(resource) by { ... }` or with `requires` entries: the fold and
-    /// the proofs of the body facts its fast path leaves open.
-    FoldProved(ProofTactic),
+    Both(ProofTactic),
+    /// A fold or user tactic application with written obligation proofs.
+    ResourceStepProved(ProofTactic),
+    Open {
+        resource: Arc<OpenTarget>,
+        body: DeferredArm,
+        close: Arc<DeferredPostExecutionTactic>,
+    },
     CloseOpen {
-        resource: ResourceClause,
-        preserve_exposed_body: bool,
-        /// The source's `open(r) { ... } by { ... }` proof.
-        written_close_proof: Option<Vec<ProofTactic>>,
+        resource: OpenTarget,
+        /// A frontier scope has a template already. A scope opened on the
+        /// outcome takes its template from the live scope stack.
+        restoration: Option<OpenResourceRestoration>,
+        retain_deferred_body: bool,
+        /// A maintenance scope split expands to an explicit unfold and its
+        /// per-path folds, including a fold after the C function returns.
+        emit_fold: bool,
     },
     Apply(TheoremApplication),
     Have(ProofHave),
-    /// A bare `transport`, which searches for its premises. A written
-    /// `transport using` is a leaf.
-    Transport {
-        source: ClickProposition,
-        target: ClickProposition,
+    /// An exhaustive split at a single returned state, checked as a
+    /// proposition proof while retaining the facts common to its live arms.
+    ReturnJoin {
+        have: ProofHave,
+        assertions: Arc<[ProofAssertion]>,
     },
+    /// A sole surviving arm checks its interface on each reached outcome.
+    Ensuring(Arc<[ProofAssertion]>),
     /// Surface-only control structure scheduled after terminal execution.
     /// The arms contain no semantic state: ordered finalization asks the
     /// focused outcome `Proof` to decide the condition, then applies only the
     /// selected arm's checked operations to that same descendant.
     If {
-        condition: ClickProposition,
+        condition: SyntaxProposition,
         /// The arms are the two sides of `condition`, a `cases` disjunction,
         /// rather than `condition` and its negation.
         disjunction: bool,
         /// A terminal join routes its deferred operations through this exact
         /// checked decision. Written post-execution cases have no such route.
         execution_route: Option<usize>,
+        ensuring: Option<Arc<DeferredPostExecutionTactic>>,
         then_tactics: DeferredArm,
         else_tactics: DeferredArm,
     },
+    /// Route proof operations deferred inside the arms of a checked call split.
     CallOutcomes {
         returned_tactics: DeferredArm,
         threw_tactics: DeferredArm,
@@ -1478,12 +1968,13 @@ pub(super) enum PostExecutionTactic {
     Match {
         source: Arc<ProofMatch>,
         arms: Vec<DeferredArm>,
+        routes_finish: bool,
     },
-    /// `auto` closing the pending claims: `simp`, then the rest of
-    /// `auto`'s search on each claim `simp` leaves open.
-    AutoClose,
-    Simp,
-    SimpUsing(ProofSimpUsing),
+    /// The implicit closer on the pending claims: `close()`, then the rest of
+    /// the closer's search on each claim `close()` leaves open.
+    ImplicitSolve,
+    Solve,
+    Deduce(ProofDeduce),
 }
 
 /// One arm of a deferred control tactic. A terminal join nests the arms it
@@ -1491,7 +1982,198 @@ pub(super) enum PostExecutionTactic {
 /// instead of copying every deeper join's arms again.
 pub(super) type DeferredArm = Arc<Vec<DeferredPostExecutionTactic>>;
 
+/// Value names introduced by a source tactic applied during outcome checking.
+pub(super) fn deferred_value_binders(tactic: &ProofTactic) -> impl Iterator<Item = &String> {
+    let (obtains, witnesses) = match tactic {
+        ProofTactic::LetSatisfy(binding) => (binding.bindings.as_slice(), &[][..]),
+        ProofTactic::UnfoldWitnesses { names, .. } => (&[][..], names.as_slice()),
+        _ => (&[][..], &[][..]),
+    };
+    obtains
+        .iter()
+        .map(|(name, _)| name)
+        .chain(witnesses.iter().map(|(_, name)| name))
+}
+
+#[derive(Clone, Default)]
+pub(super) struct DeferredValueBindings {
+    names: PersistentBinderMap<()>,
+}
+
+impl DeferredValueBindings {
+    pub(super) fn record(&mut self, tactic: &ProofTactic) {
+        for name in deferred_value_binders(tactic) {
+            self.names.insert(name.clone(), ());
+        }
+    }
+}
+
+/// Collects the names a `have` and its written proof read; see
+/// [`collect_script_referenced_names`].
+fn collect_have_referenced_names(have: &ProofHave, names: &mut BTreeSet<String>) -> bool {
+    crate::surface::lowering::collect_click_proposition_referenced_names(&have.proposition, names);
+    match &have.proof {
+        SourceProof::Script(script) => collect_script_referenced_names(script, names),
+        SourceProof::Default | SourceProof::Tactic(_) => true,
+    }
+}
+
+/// Collects the names a written proof script reads into `names`, walking each
+/// tactic once. Returns `false` when the script holds a tactic whose operands
+/// this walk does not read; the caller then treats the script as reading
+/// every deferred binding.
+fn collect_script_referenced_names(tactics: &[ProofTactic], names: &mut BTreeSet<String>) -> bool {
+    use crate::surface::lowering::{
+        collect_click_proposition_referenced_names as proposition,
+        collect_contract_expression_referenced_names as term,
+    };
+    let mut complete = true;
+    for tactic in tactics {
+        complete &= match tactic {
+            ProofTactic::Have(have) => collect_have_referenced_names(have, names),
+            ProofTactic::If(split) => {
+                proposition(&split.condition, names);
+                split.ensuring.is_none()
+                    && collect_script_referenced_names(&split.then_tactics, names)
+                    && collect_script_referenced_names(&split.else_tactics, names)
+            }
+            ProofTactic::Cases(cases) => {
+                cases.ensuring.is_none()
+                    && cases.arms().iter().all(|arm| {
+                        proposition(arm.assumption(), names);
+                        collect_script_referenced_names(arm.tactics(), names)
+                    })
+            }
+            ProofTactic::Both(both) => {
+                collect_script_referenced_names(&both.left_tactics, names)
+                    && collect_script_referenced_names(&both.right_tactics, names)
+            }
+            ProofTactic::All(all) => all.arms.iter().all(|arm| {
+                proposition(&arm.proposition, names);
+                collect_script_referenced_names(&arm.tactics, names)
+            }),
+            ProofTactic::ApplyFact(fact)
+            | ProofTactic::Rewrite(fact)
+            | ProofTactic::Preserve(fact) => {
+                proposition(fact, names);
+                true
+            }
+            ProofTactic::ApplyFactUsing { fact, premises } => {
+                proposition(fact, names);
+                premises
+                    .iter()
+                    .for_each(|premise| proposition(premise, names));
+                true
+            }
+            ProofTactic::ArithmeticUsing(premises) => {
+                premises
+                    .iter()
+                    .for_each(|premise| proposition(premise, names));
+                true
+            }
+            ProofTactic::Deduce(deduce) => {
+                deduce
+                    .premises
+                    .iter()
+                    .for_each(|premise| proposition(premise, names));
+                true
+            }
+            ProofTactic::ApplyTheorem(application) => {
+                application
+                    .arguments
+                    .iter()
+                    .for_each(|argument| term(argument, names));
+                true
+            }
+            ProofTactic::PlannedStep(step) => {
+                let super::super::proof_certificate::ProofStep::ApplyPlannedTheorem {
+                    application,
+                    premises,
+                } = step.as_ref()
+                else {
+                    return false;
+                };
+                application
+                    .arguments
+                    .iter()
+                    .for_each(|argument| term(argument, names));
+                premises
+                    .iter()
+                    .for_each(|premise| proposition(premise, names));
+                true
+            }
+            ProofTactic::Instantiate {
+                quantified,
+                arguments,
+            } => {
+                proposition(quantified, names);
+                arguments.iter().for_each(|argument| term(argument, names));
+                true
+            }
+            ProofTactic::Witness(witness) => {
+                witness.values().for_each(|value| term(value, names));
+                true
+            }
+            ProofTactic::Close
+            | ProofTactic::CloseByFact
+            | ProofTactic::CloseUnreachable
+            | ProofTactic::Solve
+            | ProofTactic::ImplicitSolve
+            | ProofTactic::Intro
+            | ProofTactic::Enumerate => true,
+            _ => false,
+        };
+        if !complete {
+            return false;
+        }
+    }
+    complete
+}
+
 impl PostExecutionTactic {
+    pub(super) fn have(&self) -> Option<(&ProofHave, Option<&[ProofAssertion]>)> {
+        match self {
+            Self::Have(have) => Some((have, None)),
+            Self::ReturnJoin { have, assertions } => Some((have, Some(assertions))),
+            _ => None,
+        }
+    }
+
+    pub(super) fn reads_deferred_binding(&self, bindings: &DeferredValueBindings) -> bool {
+        if bindings.names.is_empty() {
+            return false;
+        }
+        let mut names = BTreeSet::new();
+        match self {
+            Self::If {
+                condition,
+                disjunction: false,
+                execution_route: None,
+                ..
+            } => {
+                crate::surface::lowering::collect_click_proposition_referenced_names(
+                    condition, &mut names,
+                );
+            }
+            // The stated goal can be independent of a binding its written
+            // proof reads, as a fact join's is of its split: read the
+            // script too, so that proof is checked once the binding exists.
+            Self::Have(have) | Self::ReturnJoin { have, .. } => {
+                if !collect_have_referenced_names(have, &mut names) {
+                    return true;
+                }
+            }
+            Self::Match { source, .. } => {
+                crate::surface::lowering::collect_contract_expression_referenced_names(
+                    &source.scrutinee,
+                    &mut names,
+                );
+            }
+            _ => return false,
+        }
+        names.iter().any(|name| bindings.names.contains_key(name))
+    }
+
     /// The deferred tactics written in this control tactic's arms, every
     /// arm in source order; empty for a leaf.
     pub(super) fn nested_tactics(&self) -> impl Iterator<Item = &DeferredPostExecutionTactic> {
@@ -1504,8 +2186,10 @@ impl PostExecutionTactic {
             Self::CallOutcomes {
                 returned_tactics,
                 threw_tactics,
+                ..
             } => vec![returned_tactics.as_slice(), threw_tactics.as_slice()],
             Self::Match { arms, .. } => arms.iter().map(|arm| arm.as_slice()).collect(),
+            Self::Open { body, .. } => vec![body.as_slice()],
             _ => Vec::new(),
         };
         arms.into_iter().flatten()
@@ -1515,14 +2199,16 @@ impl PostExecutionTactic {
 #[derive(Clone)]
 pub(super) struct PlannedLoopReturns {
     pub(super) paths: Arc<Vec<Arc<LoopReturnProof>>>,
-    pub(super) entry_facts: ProofFacts,
+    pub(super) entry_facts: PureFactStore,
 }
 
 /// Surface ownership of one returned loop path. It grants no proof authority:
 /// finalization still checks the kernel outcome and all contract obligations.
 #[derive(Clone)]
 pub(super) struct LoopReturnProof {
+    pub(super) otherwise: Option<Arc<FinishingLoopOutcome>>,
     pub(super) loop_index: usize,
+    pub(super) source_occurrence: Option<usize>,
     pub(super) owners: PersistentSequence<(usize, usize)>,
     pub(super) case_path: Vec<ProofCaseChoice>,
     pub(super) tactics: PersistentSequence<DeferredPostExecutionTactic>,
@@ -1531,12 +2217,38 @@ pub(super) struct LoopReturnProof {
 }
 
 #[derive(Clone)]
+pub(super) struct FinishingLoopOutcome {
+    pub(super) evidence: OutcomeEvidence,
+    pub(super) facts: PureFactStore,
+    pub(super) ordinal: usize,
+    pub(super) branch_path: Option<Vec<bool>>,
+}
+
+#[derive(Clone)]
 pub(super) struct DeferredPostExecutionTactic {
-    pub(super) lexical_bindings:
-        Option<crate::persistent::PersistentMap<String, ContractExpression>>,
+    pub(super) lexical_bindings: Option<PersistentBinderMap<SyntaxTerm>>,
+    /// Whether case preparation must leave this proposition for the ordered
+    /// outcome checker, which has the bindings produced by earlier obtains.
+    pub(super) reads_deferred_binding: bool,
     pub(super) tactic_index: usize,
     pub(super) source_index: usize,
     pub(super) tactic: PostExecutionTactic,
+}
+
+impl DeferredPostExecutionTactic {
+    pub(super) fn interface_check(
+        assertions: Option<&[ProofAssertion]>,
+        tactic_index: usize,
+    ) -> Option<Arc<Self>> {
+        let assertions = assertions?;
+        Some(Arc::new(Self {
+            lexical_bindings: None,
+            reads_deferred_binding: false,
+            tactic_index,
+            source_index: usize::MAX,
+            tactic: PostExecutionTactic::Ensuring(Arc::from(assertions)),
+        }))
+    }
 }
 
 #[cfg(test)]
@@ -1547,10 +2259,10 @@ mod proof_fact_store_tests {
     fn outcome_suffix_placement_skips_pruned_arms_in_linear_work() {
         fn branch(then_proof: ProofCertificate, else_proof: ProofCertificate) -> ProofStep {
             ProofStep::If {
-                condition: ClickProposition::Comparison {
-                    left: ContractExpression::IntegerLiteral("0".into()),
+                condition: SyntaxProposition::Comparison {
+                    left: SyntaxTerm::IntegerLiteral("0".into()),
                     operator: ComparisonOperator::Equal,
-                    right: ContractExpression::IntegerLiteral("0".into()),
+                    right: SyntaxTerm::IntegerLiteral("0".into()),
                 },
                 ensuring: None,
                 then_proof: Box::new(then_proof),
@@ -1625,25 +2337,30 @@ mod proof_fact_store_tests {
 
     #[test]
     fn call_outcome_closers_keep_independent_certificates() {
-        let mut steps = vec![ProofStep::Step];
+        let mut steps = vec![ProofStep::CallOutcomes {
+            ensuring: None,
+            payload_bindings: [None, None],
+            returned_proof: Box::new(ProofCertificate::from_steps(Vec::new()).unwrap()),
+            threw_proof: Box::new(ProofCertificate::from_steps(Vec::new()).unwrap()),
+        }];
         append_surface_tactics_by_leaf(
             &mut steps,
-            &[vec![ProofTactic::Normalize], vec![ProofTactic::Assumption]],
-            Some(&[true, false]),
+            &[vec![ProofTactic::CloseByFact], vec![ProofTactic::Enumerate]],
+            Some(&[false, true]),
         )
         .unwrap();
         let [
-            ProofStep::Step,
             ProofStep::CallOutcomes {
                 returned_proof,
                 threw_proof,
+                ..
             },
         ] = steps.as_slice()
         else {
-            panic!("distinct call edges must retain a structured certificate");
+            panic!("distinct call edges must retain the existing call split");
         };
-        assert_eq!(returned_proof.steps(), &[ProofStep::Normalize]);
-        assert_eq!(threw_proof.steps(), &[ProofStep::Assumption]);
+        assert_eq!(returned_proof.steps(), &[ProofStep::Enumerate]);
+        assert_eq!(threw_proof.steps(), &[ProofStep::CloseByFact]);
     }
 
     #[test]
@@ -1686,9 +2403,9 @@ mod proof_fact_store_tests {
     #[test]
     fn execution_frontier_forks_share_remaining_c_and_continuation_history() {
         for size in [16_u32, 64, 256, 1024, 4096] {
-            let mut statement = CStatement::Skip;
+            let mut statement = ProgramStatement::Skip;
             for _ in 0..size {
-                statement = c_seq(CStatement::Skip, statement);
+                statement = program_seq(ProgramStatement::Skip, statement);
             }
             let remaining = Arc::new(statement);
             let mut frontier = ExecutionFrontier {
@@ -1699,9 +2416,10 @@ mod proof_fact_store_tests {
                 ..ExecutionFrontier::default()
             };
             frontier.continuations.push(ProofExecutionContinuation {
+                loop_control: None,
                 remaining: Some(remaining.clone()),
                 next_statement_index: 1,
-                loop_exit_statement_index: 2,
+                switch_exit: None,
                 exceptional: None,
             });
             let ancestor = frontier.clone();
@@ -1726,9 +2444,10 @@ mod proof_fact_store_tests {
             );
 
             frontier.continuations.push(ProofExecutionContinuation {
+                loop_control: None,
                 remaining: Some(remaining.clone()),
                 next_statement_index: 2,
-                loop_exit_statement_index: 3,
+                switch_exit: None,
                 exceptional: None,
             });
             assert!(
@@ -1805,7 +2524,7 @@ mod proof_fact_store_tests {
 
     #[test]
     fn shared_vec_suffix_since_reports_the_appended_entries() {
-        let mut history = SharedVec::from(vec![1u32, 2]);
+        let mut history = crate::kernel::proof::SharedVec::from(vec![1u32, 2]);
         let ancestor = history.clone();
         history.push(3);
         history.push(4);
@@ -1820,90 +2539,57 @@ pub(super) fn post_execution_tactic_timing(
     post_tactic: &PostExecutionTactic,
 ) -> (&'static str, &'static str) {
     match post_tactic {
-        PostExecutionTactic::Both(_) => ("both", "control"),
+        PostExecutionTactic::Both(_) => ("all", "control"),
         PostExecutionTactic::Apply(_) => ("apply", "smart"),
         PostExecutionTactic::Have(have) => (
             "have",
-            if smart_simp_unfold_prefix(&have.proof).is_some() {
+            if super::surface_construction::have_proof_is_smart_solve(&have.proof) {
                 "smart"
             } else {
                 "control"
             },
         ),
-        PostExecutionTactic::Transport { .. } => ("transport", "smart"),
-        PostExecutionTactic::Simp | PostExecutionTactic::SimpUsing(_) => ("simp", "smart"),
-        PostExecutionTactic::AutoClose => ("auto", "smart"),
+        PostExecutionTactic::Solve => ("solve", "smart"),
+        PostExecutionTactic::Deduce(_) => ("deduce", "smart"),
+        PostExecutionTactic::ImplicitSolve => ("implicit tail", "smart"),
         // `arithmetic()` searches for its certificate.
         PostExecutionTactic::Leaf(tactic @ ProofTactic::ArithmeticUsing(_)) => {
             (tactic_name(tactic), "smart")
         }
         PostExecutionTactic::Leaf(tactic) => (tactic_name(tactic), "simple"),
-        PostExecutionTactic::FoldProved(_) => ("fold", "control"),
-        PostExecutionTactic::CloseOpen { .. } => ("open", "control"),
+        PostExecutionTactic::ResourceStepProved(tactic) => (tactic_name(tactic), "control"),
+        PostExecutionTactic::Open { .. } | PostExecutionTactic::CloseOpen { .. } => {
+            ("with", "control")
+        }
+        PostExecutionTactic::Ensuring(_) => ("ensuring", "simple"),
+        PostExecutionTactic::ReturnJoin { .. } => ("ensuring", "control"),
         PostExecutionTactic::If { .. } => ("if", "control"),
         PostExecutionTactic::CallOutcomes { .. } => ("outcomes", "control"),
         PostExecutionTactic::Match { .. } => ("match", "control"),
     }
 }
 
-/// The execution data that lowering and fixed-state proofs read: the frontier,
-/// the recorded snapshots, the surface spellings, the effect
-/// facts, and the state `old(...)` resolves to. Owners build it from
-/// wherever they keep those fields, so consumers do not depend on the
+/// The execution data that lowering and fixed-state proofs read: the
+/// frontier, the recorded states and the surface spellings. Owners build it
+/// from wherever they keep those fields, so consumers do not depend on the
 /// check bag's layout.
 #[derive(Clone, Copy)]
 pub(super) struct ExecutionView<'a> {
     pub(super) frontier: &'a ExecutionFrontier,
-    pub(super) recorded_snapshots: &'a RecordedSnapshots,
+    pub(super) recorded_states: &'a RecordedStates,
     pub(super) surface_propositions: &'a SurfacePropositionMap,
-    pub(super) effect_facts: &'a ExecutionFacts,
-    function_entry_state: Option<&'a CState>,
-    /// Lexical names available where this certificate is emitted. They are
-    /// presentation hints, never proof authority.
-    pub(super) proof_bindings: Option<&'a PersistentMap<String, ContractExpression>>,
-}
-
-impl<'a> ExecutionView<'a> {
-    /// The state the current region started from, or the current state
-    /// when no region is open.
-    pub(super) fn execution_start_state<'s>(&self, current_state: &'s CState) -> &'s CState
-    where
-        'a: 's,
-    {
-        self.frontier
-            .execution_start_state
-            .as_ref()
-            .unwrap_or(current_state)
-    }
-
-    /// The state that `old(...)` and `at(function.entry, ...)` resolve to when
-    /// a contract clause is lowered here.
-    pub(super) fn old_reference_state<'s>(&self, current_state: &'s CState) -> &'s CState
-    where
-        'a: 's,
-    {
-        match self.function_entry_state {
-            Some(entry_state) => entry_state,
-            None => self.execution_start_state(current_state),
-        }
-    }
 }
 
 impl<'a> ExecutionView<'a> {
     pub(super) fn new(
         frontier: &'a ExecutionFrontier,
-        effect_facts: &'a ExecutionFacts,
-        recorded_snapshots: &'a RecordedSnapshots,
+        recorded_states: &'a RecordedStates,
         surface_propositions: &'a SurfacePropositionMap,
-        function_entry_state: Option<&'a CState>,
     ) -> Self {
         ExecutionView {
             frontier,
-            recorded_snapshots,
+            recorded_states,
             surface_propositions,
-            effect_facts,
-            function_entry_state,
-            proof_bindings: None,
         }
     }
 }
@@ -1919,11 +2605,33 @@ pub(super) fn append_loop_return_closers(
     fn arm<'a>(
         steps: &'a mut Vec<ProofStep>,
         choices: &[ProofCaseChoice],
+        mut start: usize,
     ) -> Result<&'a mut Vec<ProofStep>, ClickError> {
+        let mut choices = choices;
+        while let Some((choice, rest)) = choices.split_first()
+            && let Some(loop_index) = choice.loop_guard
+        {
+            let next = steps[start..].iter().position(|step| {
+                matches!(step, ProofStep::Loop(clause) if clause.region == CodeRegion::Loop(loop_index))
+            }).map(|offset| start + offset).ok_or_else(|| {
+                ClickError::new("loop return lost its nested guard phase")
+            })?;
+            if choice.value {
+                let ProofStep::Loop(clause) = &mut steps[next] else {
+                    unreachable!()
+                };
+                let otherwise = clause.otherwise_proof.as_mut().ok_or_else(|| {
+                    ClickError::new("loop return lost its nested otherwise proof")
+                })?;
+                return arm(otherwise.steps_mut(), rest, 0);
+            }
+            choices = rest;
+            start = next + 1;
+        }
         let Some((choice, rest)) = choices.split_first() else {
             return Ok(steps);
         };
-        let position = steps
+        let position = steps[start..]
             .iter()
             .position(|step| match step {
                 ProofStep::If { condition, .. } => {
@@ -1932,6 +2640,7 @@ pub(super) fn append_loop_return_closers(
                 ProofStep::Match { .. } => choice.match_arm.is_some(),
                 _ => false,
             })
+            .map(|offset| start + offset)
             .ok_or_else(|| ClickError::new("loop return lost its preservation arm"))?;
         match &mut steps[position] {
             ProofStep::If {
@@ -1945,67 +2654,122 @@ pub(super) fn append_loop_return_closers(
                     else_proof.steps_mut()
                 },
                 rest,
+                0,
             ),
-            ProofStep::Match { arms, .. } => arm(
-                arms.get_mut(choice.match_arm.as_ref().unwrap().arm)
-                    .ok_or_else(|| ClickError::new("loop return lost its match arm"))?
-                    .proof
-                    .steps_mut(),
-                rest,
-            ),
+            ProofStep::Match {
+                arms, continuation, ..
+            } => {
+                let case = choice.match_arm.as_ref().expect("matched by constructor");
+                let proof = match &case.destination {
+                    ProofMatchDestination::Constructor(index) => {
+                        &mut arms
+                            .get_mut(*index)
+                            .ok_or_else(|| ClickError::new("loop return lost its match arm"))?
+                            .proof
+                    }
+                    ProofMatchDestination::Continuation(_) => {
+                        continuation.as_mut().ok_or_else(|| {
+                            ClickError::new("loop return lost its match continuation")
+                        })?
+                    }
+                };
+                arm(proof.steps_mut(), rest, 0)
+            }
             _ => unreachable!(),
         }
     }
-    let mut by_loop = BTreeMap::<usize, Vec<(&LoopReturnProof, Vec<ProofTactic>)>>::new();
+    type LoopClosers<'a> =
+        BTreeMap<(usize, Option<usize>), Vec<(&'a LoopReturnProof, Vec<ProofTactic>)>>;
+    let mut by_loop = LoopClosers::new();
     for (returned, post, grouped, per_claim) in returns {
         let closer = claim_index.map_or(grouped, |index| &per_claim[index]);
         by_loop
-            .entry(returned.loop_index)
+            .entry((returned.loop_index, returned.source_occurrence))
             .or_default()
             .push((returned, post.iter().chain(closer).cloned().collect()));
     }
-    fn visit(
-        steps: &mut [ProofStep],
-        by_loop: &mut BTreeMap<usize, Vec<(&LoopReturnProof, Vec<ProofTactic>)>>,
-    ) -> Result<(), ClickError> {
+    fn visit(steps: &mut [ProofStep], by_loop: &mut LoopClosers<'_>) -> Result<(), ClickError> {
         for step in steps {
             crate::instrumentation::record_deterministic_work(1);
             match step {
                 ProofStep::Loop(clause) => {
-                    if let Some(preserve) = clause.preserve_proof.as_mut() {
-                        if let CodeRegion::Loop(index) = clause.region
-                            && let Some(returns) = by_loop.remove(&index)
-                        {
-                            for (returned, suffix) in returns {
-                                let target = arm(preserve.steps_mut(), &returned.case_path)?;
-                                let certificate = ProofCertificate::from_proof_tactics(&suffix)
-                                    .map_err(|error| {
-                                        ClickError::new(format!(
-                                            "loop return closer is not simple: {error}"
-                                        ))
-                                    })?;
+                    if let CodeRegion::Loop(index) = clause.region
+                        && let Some(returns) = by_loop.remove(&(index, clause.source_occurrence))
+                    {
+                        for (returned, suffix) in returns {
+                            let phase = if returned.otherwise.is_some() {
+                                clause.otherwise_proof.as_mut()
+                            } else {
+                                clause.preserve_proof.as_mut()
+                            }
+                            .ok_or_else(|| {
+                                ClickError::new("loop return lost its enclosing proof phase")
+                            })?;
+                            let target = arm(phase.steps_mut(), &returned.case_path, 0)?;
+                            let certificate = ProofCertificate::from_proof_tactics(&suffix)
+                                .map_err(|error| {
+                                    ClickError::new(format!(
+                                        "loop return closer is not simple: {error}"
+                                    ))
+                                })?;
+                            if let Some(path) = returned
+                                .otherwise
+                                .as_ref()
+                                .and_then(|guard| guard.branch_path.as_deref())
+                                && !path.is_empty()
+                            {
+                                append_surface_steps_at_step_branch_path(
+                                    target,
+                                    path,
+                                    certificate.into_steps(),
+                                    true,
+                                )
+                                .map_err(ClickError::new)?;
+                            } else {
                                 target.extend(certificate.into_steps());
                             }
                         }
+                    }
+                    if let Some(preserve) = clause.preserve_proof.as_mut() {
                         visit(preserve.steps_mut(), by_loop)?;
+                    }
+                    if let Some(otherwise) = clause.otherwise_proof.as_mut() {
+                        visit(otherwise.steps_mut(), by_loop)?;
                     }
                 }
                 ProofStep::If {
                     then_proof,
                     else_proof,
                     ..
+                }
+                | ProofStep::Branch {
+                    then_proof,
+                    else_proof,
+                    ..
+                }
+                | ProofStep::Cases {
+                    left_proof: then_proof,
+                    right_proof: else_proof,
+                    ..
                 } => {
                     visit(then_proof.steps_mut(), by_loop)?;
                     visit(else_proof.steps_mut(), by_loop)?;
                 }
-                ProofStep::Match { arms, .. } => {
+                ProofStep::Open { proof, .. } => visit(proof.steps_mut(), by_loop)?,
+                ProofStep::Match {
+                    arms, continuation, ..
+                } => {
                     for arm in arms {
                         visit(arm.proof.steps_mut(), by_loop)?;
+                    }
+                    if let Some(proof) = continuation {
+                        visit(proof.steps_mut(), by_loop)?;
                     }
                 }
                 ProofStep::CallOutcomes {
                     returned_proof,
                     threw_proof,
+                    ..
                 } => {
                     visit(returned_proof.steps_mut(), by_loop)?;
                     visit(threw_proof.steps_mut(), by_loop)?;
@@ -2052,60 +2816,98 @@ pub(super) fn complete_loop_return_expansion(
     }) else {
         return Ok(());
     };
-    fn find(steps: &[ProofStep], index: usize) -> Option<&ProofStep> {
-        for step in steps {
-            match step {
-                ProofStep::Loop(clause) if clause.region == CodeRegion::Loop(index) => {
-                    return Some(step);
-                }
-                ProofStep::Loop(clause) => {
-                    if let Some(found) = clause
-                        .preserve_proof
-                        .as_ref()
-                        .and_then(|proof| find(proof.steps(), index))
-                    {
-                        return Some(found);
-                    }
-                }
-                ProofStep::Match { arms, .. } => {
-                    for arm in arms {
-                        if let Some(found) = find(arm.proof.steps(), index) {
-                            return Some(found);
-                        }
-                    }
-                }
-                ProofStep::CallOutcomes {
-                    returned_proof,
-                    threw_proof,
-                } => {
-                    if let Some(found) = find(returned_proof.steps(), index)
-                        .or_else(|| find(threw_proof.steps(), index))
-                    {
-                        return Some(found);
-                    }
-                }
-                ProofStep::If {
-                    then_proof,
-                    else_proof,
-                    ..
-                } => {
-                    if let Some(found) =
-                        find(then_proof.steps(), index).or_else(|| find(else_proof.steps(), index))
-                    {
-                        return Some(found);
-                    }
-                }
-                _ => {}
-            }
-        }
-        None
-    }
-    let step = find(steps, loop_index)
+    let step = checked_loop_step(steps, loop_index, capture.source_index)
         .ok_or_else(|| ClickError::new("selected loop return expansion lost its loop"))?;
     capture.result = Some(Ok(
         ProofCertificate::from_steps(vec![step.clone()])?.to_proof_tactics()
     ));
     Ok(())
+}
+
+pub(super) fn checked_loop_step(
+    steps: &[ProofStep],
+    index: usize,
+    source: Option<usize>,
+) -> Option<&ProofStep> {
+    for step in steps {
+        match step {
+            ProofStep::Loop(clause)
+                if clause.region == CodeRegion::Loop(index)
+                    && source.is_none_or(|source| clause.source_occurrence == Some(source)) =>
+            {
+                return Some(step);
+            }
+            ProofStep::Loop(clause) => {
+                if let Some(found) = clause
+                    .preserve_proof
+                    .as_ref()
+                    .and_then(|proof| checked_loop_step(proof.steps(), index, source))
+                    .or_else(|| {
+                        clause
+                            .otherwise_proof
+                            .as_ref()
+                            .and_then(|proof| checked_loop_step(proof.steps(), index, source))
+                    })
+                {
+                    return Some(found);
+                }
+            }
+            ProofStep::Match {
+                arms, continuation, ..
+            } => {
+                for arm in arms {
+                    if let Some(found) = checked_loop_step(arm.proof.steps(), index, source) {
+                        return Some(found);
+                    }
+                }
+                if let Some(found) = continuation
+                    .as_ref()
+                    .and_then(|proof| checked_loop_step(proof.steps(), index, source))
+                {
+                    return Some(found);
+                }
+            }
+            ProofStep::CallOutcomes {
+                returned_proof,
+                threw_proof,
+                ..
+            } => {
+                if let Some(found) = checked_loop_step(returned_proof.steps(), index, source)
+                    .or_else(|| checked_loop_step(threw_proof.steps(), index, source))
+                {
+                    return Some(found);
+                }
+            }
+            ProofStep::If {
+                then_proof,
+                else_proof,
+                ..
+            }
+            | ProofStep::Branch {
+                then_proof,
+                else_proof,
+                ..
+            }
+            | ProofStep::Cases {
+                left_proof: then_proof,
+                right_proof: else_proof,
+                ..
+            } => {
+                if let Some(found) = checked_loop_step(then_proof.steps(), index, source)
+                    .or_else(|| checked_loop_step(else_proof.steps(), index, source))
+                {
+                    return Some(found);
+                }
+            }
+            ProofStep::Open { proof, .. } => {
+                if let Some(found) = checked_loop_step(proof.steps(), index, source) {
+                    return Some(found);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 #[cfg(test)]

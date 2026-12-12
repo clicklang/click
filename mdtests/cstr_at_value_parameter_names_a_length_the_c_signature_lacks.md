@@ -17,7 +17,7 @@ uint64 measure(const uint8 *src, uint64 n)
 ```
 
 ```click
-import click::cstr;
+import click::c::string;
 
 verifying "cstr_at_value_parameter_names_a_length_the_c_signature_lacks.c";
 
@@ -30,9 +30,6 @@ extern uint64 string_length(const uint8* s) {
 uint64 measure(const uint8* src, uint64 n) {
     views cstr_at(src, n);
     ensures result == n;
-} by {
-    execute();
-    simp();
 }
 ```
 

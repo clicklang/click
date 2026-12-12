@@ -16,27 +16,27 @@ function k(x: uint64) -> uint64 { x }
 
 theorem with_using(n: uint64) {
     ensures k(3u64) == 3u64 by {
-        induct(n) as ih;
+        let ih = induct(n);
         if n <= 0u64 {
-            unfold(k(3u64));
-            normalize();
+            reveal(k(3u64));
+            close();
         } else {
-            have 0u64 < n by simp();
-            have n - 1u64 < n by arithmetic() using { 0u64 < n; };
-            apply(ih(n - 1u64)) using { n - 1u64 < n; };
+            have 0u64 < n by close();
+            have to_integer(n - 1u64) < to_integer(n);
+            apply(ih(n - 1u64));
         }
     }
 }
 
 theorem bare(n: uint64) {
     ensures k(3u64) == 3u64 by {
-        induct(n) as ih;
+        let ih = induct(n);
         if n <= 0u64 {
-            unfold(k(3u64));
-            normalize();
+            reveal(k(3u64));
+            close();
         } else {
-            have 0u64 < n by simp();
-            have n - 1u64 < n by arithmetic() using { 0u64 < n; };
+            have 0u64 < n by close();
+            have to_integer(n - 1u64) < to_integer(n);
             apply(ih(n - 1u64));
         }
     }

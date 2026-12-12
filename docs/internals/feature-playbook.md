@@ -65,7 +65,7 @@ Checklist:
 Search for all matches on:
 
 ```console
-rg -n "ClickProposition|ContractExpression" src/surface.rs
+rg -n "SyntaxProposition|SyntaxTerm" src/surface.rs
 ```
 
 ## Adding C syntax
@@ -88,11 +88,16 @@ Prefer deterministic, narrow rules. Good examples:
 - expose one loop effect summary
 - instantiate one finite quantified pattern
 
-Avoid broad heuristic search unless it lives behind `auto`, advances proof
+Avoid broad heuristic search unless it lives behind `close()` or the implicit
+closer, advances proof
 state only through checked operations, and retains surface-expressible
-provenance when possible.
+evidence when possible.
 
 ## Adding standard library definitions
+
+This checklist is for a pure specification module, such as `click::list`. To
+support a function or type of a library the verified code calls, follow
+[library interfaces](../concepts/library-interfaces.md) instead.
 
 Checklist:
 

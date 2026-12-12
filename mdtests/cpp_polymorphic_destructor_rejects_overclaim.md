@@ -31,7 +31,7 @@ Square::Square(int32& out, int32 s) {
     owns this->side;
     ensures this->log == &out;
     ensures this->side == s;
-} by { execute(); simp(); }
+}
 Square::~Square() {
     owns this->log;
     owns this->side;
@@ -39,15 +39,15 @@ Square::~Square() {
     ensures this->log == old(this->log);
     ensures this->side == old(this->side);
     ensures this->log[0] == old(this->side);
-} by { execute(); simp(); }
+}
 int caller(int32& out, int scale) {
     owns out;
     requires 0 <= scale and scale <= 100;
     ensures result == 0;
     ensures out == 3;
-} by { execute(); simp(); }
+}
 ```
 
 ```expect
-fail: `ensures out == 3` failed for `caller.ensures_1`
+fail: `ensures out == 3` failed for `cpp_polymorphic_destructor_rejects_overclaim.md:47:5 (in caller)`
 ```

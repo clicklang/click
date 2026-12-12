@@ -52,23 +52,23 @@ int32 count_down(struct node* p, int32 n) {
     produces w: wrap_at(p);
     ensures w.model == Wrap::Wrap(old(c.model));
 } by {
-    let w = fold(wrap_at(p), { model: Wrap::Wrap(old(c.model)) }, { inner: c });
+    let w = fold(wrap_at(p), { model: Wrap::Wrap(old(c.model)), inner: c });
     match w.model {
         Wrap::Wrap(entry_model) => {
             have Wrap::Wrap(entry_model) == Wrap::Wrap(old(c.model)) by {
-                rewrite(Wrap::Wrap(entry_model) == w.model);
-                rewrite(w.model == Wrap::Wrap(old(c.model)));
-                normalize();
+                rewrite(Wrap::Wrap(entry_model), w.model);
+                rewrite(w.model, Wrap::Wrap(old(c.model)));
+                close();
             }
-            have entry_model == old(c.model) by extract(entry_model == old(c.model));
+            have entry_model == old(c.model) by close();
             loop {
                 decreases n;
                 owns w: wrap_at(p);
                 invariant n >= 0;
                 invariant w.model == Wrap::Wrap(entry_model);
             }
-            execute();
-            simp();
+            step_until(function.exit);
+            close();
         },
     }
 }

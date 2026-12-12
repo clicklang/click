@@ -21,9 +21,7 @@ int32 stable_view_fact_reader(int32 p[]) {
     views stable_cell(p);
     ensures result == 0;
 } by {
-    open(stable_cell(p)) {
-        execute();
-        simp();
+    with(stable_cell(p)) {
     }
 }
 ```

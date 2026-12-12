@@ -1,7 +1,70 @@
 use std::borrow::Borrow;
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
+
+/// Persistent union by size. A fork shares the maps, and a root lookup
+/// follows at most a logarithmic number of parent links.
+#[derive(Clone, Debug)]
+pub(crate) struct PersistentComponents<K: Ord> {
+    parents: PersistentMap<K, K>,
+    sizes: PersistentMap<K, usize>,
+}
+
+impl<K: Ord> Default for PersistentComponents<K> {
+    fn default() -> Self {
+        Self {
+            parents: PersistentMap::default(),
+            sizes: PersistentMap::default(),
+        }
+    }
+}
+
+impl<K: Ord + Clone> PersistentComponents<K> {
+    pub(crate) fn root<'a>(&'a self, mut key: &'a K) -> &'a K {
+        while let Some(parent) = self.parents.get(key) {
+            crate::instrumentation::record_deterministic_work(1);
+            key = parent;
+        }
+        key
+    }
+
+    pub(crate) fn parent(&self, key: &K) -> Option<&K> {
+        self.parents.get(key)
+    }
+
+    /// The changed links between two snapshots of the union forest.
+    pub(crate) fn parent_changes<'a>(
+        &'a self,
+        newer: &'a Self,
+    ) -> impl Iterator<Item = (&'a K, Option<&'a K>, Option<&'a K>)> + 'a
+    where
+        K: PartialEq,
+    {
+        self.parents.diff(&newer.parents)
+    }
+
+    /// Return the surviving root and the absorbed root when two classes join.
+    pub(crate) fn join(&mut self, left: &K, right: &K) -> Option<(K, K)> {
+        let mut left = self.root(left);
+        let mut right = self.root(right);
+        if left == right {
+            return None;
+        }
+        let mut a = self.sizes.get(left).copied().unwrap_or(1);
+        let mut b = self.sizes.get(right).copied().unwrap_or(1);
+        if a < b {
+            std::mem::swap(&mut left, &mut right);
+            std::mem::swap(&mut a, &mut b);
+        }
+        let (left, right) = (left.clone(), right.clone());
+        self.parents.insert(right.clone(), left.clone());
+        self.sizes.remove(&right);
+        self.sizes.insert(left.clone(), a + b);
+        Some((left, right))
+    }
+}
 
 #[cfg(test)]
 thread_local! {
@@ -31,6 +94,65 @@ struct Node<K, V> {
     left: Option<Arc<Node<K, V>>>,
     right: Option<Arc<Node<K, V>>>,
     height: u16,
+    subtree_len: usize,
+}
+
+/// A lazy maximum over a persistent map. Its owner chooses the value summary
+/// and the cache lifetime. Sharing either a subtree or its value shares the
+/// corresponding computation, without adding metadata to general map writes.
+pub(crate) struct PersistentMapMaxMemo<K, V, T> {
+    nodes: HashMap<usize, (Weak<Node<K, V>>, Option<T>)>,
+    values: HashMap<usize, (Weak<V>, Option<T>)>,
+    value_max: fn(&V) -> Option<T>,
+    next_sweep: usize,
+}
+
+impl<K, V, T: Copy + Ord> PersistentMapMaxMemo<K, V, T> {
+    pub(crate) fn new(value_max: fn(&V) -> Option<T>) -> Self {
+        Self {
+            nodes: HashMap::new(),
+            values: HashMap::new(),
+            value_max,
+            next_sweep: 1024,
+        }
+    }
+
+    pub(crate) fn clear(&mut self) {
+        *self = Self::new(self.value_max);
+    }
+
+    pub(crate) fn maximum(&mut self, map: &PersistentMap<K, V>) -> Option<T> {
+        let maximum = map.root.as_ref().and_then(|node| self.subtree(node));
+        if self.nodes.len() >= self.next_sweep {
+            self.nodes.retain(|_, (node, _)| node.strong_count() != 0);
+            self.values
+                .retain(|_, (value, _)| value.strong_count() != 0);
+            self.next_sweep = self.nodes.len().saturating_mul(2).max(1024);
+        }
+        maximum
+    }
+
+    fn subtree(&mut self, node: &Arc<Node<K, V>>) -> Option<T> {
+        // The weak handle keeps the address from being reused while it is a key.
+        let key = Arc::as_ptr(node) as usize;
+        if let Some((_, maximum)) = self.nodes.get(&key) {
+            return *maximum;
+        }
+        // Tree maintenance is indexed work. Charge the deterministic
+        // collection counter when a binding's payload is actually read.
+        record_persistent_work(1);
+        let value_key = Arc::as_ptr(&node.value) as usize;
+        let (_, value) = self.values.entry(value_key).or_insert_with(|| {
+            crate::instrumentation::record_deterministic_work(1);
+            let maximum = (self.value_max)(&node.value);
+            (Arc::downgrade(&node.value), maximum)
+        });
+        let maximum = (*value)
+            .max(node.left.as_ref().and_then(|child| self.subtree(child)))
+            .max(node.right.as_ref().and_then(|child| self.subtree(child)));
+        self.nodes.insert(key, (Arc::downgrade(node), maximum));
+        maximum
+    }
 }
 
 impl<K, V> Default for PersistentMap<K, V> {
@@ -52,32 +174,43 @@ impl<K: Ord, V> PersistentMap<K, V> {
     where
         K: Borrow<Q>,
     {
-        let mut node = self.root.as_ref();
-        while let Some(current) = node {
-            record_persistent_work(1);
-            match key.cmp(current.key.as_ref().borrow()) {
-                Ordering::Less => node = current.left.as_ref(),
-                Ordering::Equal => return Some(current.value.as_ref()),
-                Ordering::Greater => node = current.right.as_ref(),
-            }
-        }
-        None
+        self.get_by(|stored| key.cmp(stored.borrow()))
+    }
+
+    /// The comparator orders the query relative to a stored key, using K's ordering.
+    pub(crate) fn get_by(&self, compare: impl FnMut(&K) -> Ordering) -> Option<&V> {
+        self.get_key_value_by(compare).map(|(_, value)| value)
     }
 
     pub(crate) fn get_key_value<Q: Ord + ?Sized>(&self, key: &Q) -> Option<(&K, &V)>
     where
         K: Borrow<Q>,
     {
+        self.get_key_value_by(|stored| key.cmp(stored.borrow()))
+    }
+
+    pub(crate) fn get_key_value_by(
+        &self,
+        mut compare: impl FnMut(&K) -> Ordering,
+    ) -> Option<(&K, &V)> {
+        // The visited nodes are counted here and recorded once: the counter is
+        // a thread-local the test build cannot inline, and a lookup is the
+        // most frequent operation.
+        let mut visited = 0;
         let mut node = self.root.as_ref();
-        while let Some(current) = node {
-            record_persistent_work(1);
-            match key.cmp(current.key.as_ref().borrow()) {
+        let found = loop {
+            let Some(current) = node else {
+                break None;
+            };
+            visited += 1;
+            match compare(current.key.as_ref()) {
                 Ordering::Less => node = current.left.as_ref(),
-                Ordering::Equal => return Some((current.key.as_ref(), current.value.as_ref())),
+                Ordering::Equal => break Some((current.key.as_ref(), current.value.as_ref())),
                 Ordering::Greater => node = current.right.as_ref(),
             }
-        }
-        None
+        };
+        record_persistent_work(visited);
+        found
     }
 
     pub(crate) fn contains_key<Q: Ord + ?Sized>(&self, key: &Q) -> bool
@@ -85,6 +218,36 @@ impl<K: Ord, V> PersistentMap<K, V> {
         K: Borrow<Q>,
     {
         self.get(key).is_some()
+    }
+
+    /// Select by ordinal without enumerating the prefix.
+    pub(crate) fn get_index(&self, mut index: usize) -> Option<(&K, &V)> {
+        let mut node = self.root.as_deref();
+        while let Some(current) = node {
+            record_persistent_work(1);
+            let left = current.left.as_ref().map_or(0, |node| node.subtree_len);
+            match index.cmp(&left) {
+                Ordering::Less => node = current.left.as_deref(),
+                Ordering::Equal => return Some((current.key.as_ref(), current.value.as_ref())),
+                Ordering::Greater => {
+                    index -= left + 1;
+                    node = current.right.as_deref();
+                }
+            }
+        }
+        None
+    }
+
+    /// Greatest entry, found by the tree's right spine.
+    pub(crate) fn last(&self) -> Option<(&K, &V)> {
+        let mut node = self.root.as_deref()?;
+        loop {
+            record_persistent_work(1);
+            match node.right.as_deref() {
+                Some(right) => node = right,
+                None => return Some((node.key.as_ref(), node.value.as_ref())),
+            }
+        }
     }
 
     /// Returns the greatest entry whose key is strictly less than `key`.
@@ -188,10 +351,20 @@ impl<K: Ord, V> PersistentMap<K, V> {
     /// Subtrees and values the two maps share are skipped by identity, so
     /// for maps derived from one another, or from one base, by `k` updates
     /// the walk is proportional to the `k` changed paths, not to the maps.
-    pub(crate) fn diff<'a>(&'a self, other: &'a Self) -> PersistentMapDiff<'a, K, V>
+    pub(crate) fn diff<'a>(
+        &'a self,
+        other: &'a Self,
+    ) -> impl Iterator<Item = (&'a K, Option<&'a V>, Option<&'a V>)> + 'a
     where
         V: PartialEq,
     {
+        self.changed_entries(other)
+            .filter(|(_, left, right)| left != right)
+    }
+
+    /// Entries inserted, removed, or supplied a different value allocation.
+    /// Callers can compare producer identity even when logical values coincide.
+    pub(crate) fn changed_entries<'a>(&'a self, other: &'a Self) -> PersistentMapDiff<'a, K, V> {
         PersistentMapDiff {
             left: self.root.iter().map(DiffItem::Tree).collect(),
             right: other.root.iter().map(DiffItem::Tree).collect(),
@@ -226,7 +399,7 @@ fn expand<K, V>(stack: &mut Vec<DiffItem<'_, K, V>>) {
     }
 }
 
-impl<'a, K: Ord, V: PartialEq> Iterator for PersistentMapDiff<'a, K, V> {
+impl<'a, K: Ord, V> Iterator for PersistentMapDiff<'a, K, V> {
     type Item = (&'a K, Option<&'a V>, Option<&'a V>);
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -268,8 +441,7 @@ impl<'a, K: Ord, V: PartialEq> Iterator for PersistentMapDiff<'a, K, V> {
                         Ordering::Equal => {
                             self.left.pop();
                             self.right.pop();
-                            if !Arc::ptr_eq(&left.value, &right.value) && left.value != right.value
-                            {
+                            if !Arc::ptr_eq(&left.value, &right.value) {
                                 return Some((
                                     left.key.as_ref(),
                                     Some(left.value.as_ref()),
@@ -465,11 +637,32 @@ impl<T: Ord> PersistentSet<T> {
         }
     }
 
+    pub(crate) fn get<Q: Ord + ?Sized>(&self, value: &Q) -> Option<&T>
+    where
+        T: Borrow<Q>,
+    {
+        self.map.get_key_value(value).map(|(key, ())| key)
+    }
+
     pub(crate) fn contains<Q: Ord + ?Sized>(&self, value: &Q) -> bool
     where
         T: Borrow<Q>,
     {
         self.map.get(value).is_some()
+    }
+
+    pub(crate) fn last(&self) -> Option<&T> {
+        self.map.last().map(|(key, ())| key)
+    }
+
+    /// Greatest member strictly below `value`, without enumerating the set.
+    pub(crate) fn get_less_than(&self, value: &T) -> Option<&T> {
+        self.map.get_less_than(value).map(|(key, ())| key)
+    }
+
+    /// Least member strictly above `value`, without enumerating the set.
+    pub(crate) fn get_greater_than(&self, value: &T) -> Option<&T> {
+        self.map.get_greater_than(value).map(|(key, ())| key)
     }
 
     pub(crate) fn without_value(&self, value: &T) -> Self {
@@ -505,6 +698,16 @@ impl<T: Ord> PersistentSet<T> {
 
     pub(crate) fn shares_root_with(&self, other: &Self) -> bool {
         self.map.shares_root_with(&other.map)
+    }
+
+    /// The values only one of `self` and `other` holds, in ascending order,
+    /// each with whether `self` holds it. Shared subtrees are skipped, as in
+    /// [`PersistentMap::diff`], so for sets derived from one another the
+    /// walk is proportional to the changed paths.
+    pub(crate) fn diff<'a>(&'a self, other: &'a Self) -> impl Iterator<Item = (&'a T, bool)> + 'a {
+        self.map
+            .diff(&other.map)
+            .map(|(value, left, _)| (value, left.is_some()))
     }
 }
 
@@ -783,6 +986,9 @@ fn make_node<K, V>(
         key,
         value,
         height: 1 + node_height(left.as_ref()).max(node_height(right.as_ref())),
+        subtree_len: 1
+            + left.as_ref().map_or(0, |node| node.subtree_len)
+            + right.as_ref().map_or(0, |node| node.subtree_len),
         left,
         right,
     })
@@ -804,6 +1010,29 @@ pub(crate) fn measure_persistent_work<R>(operation: impl FnOnce() -> R) -> (R, u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ordinal_lookup_tracks_rotations_removals_and_forks() {
+        let mut root = PersistentMap::default();
+        for key in (0..200).map(|n| (n * 37) % 200) {
+            root.insert(key, key * 2);
+        }
+        let mut child = root.clone();
+        for key in (0..200).step_by(3) {
+            child.remove(&key);
+        }
+        for key in 200..240 {
+            child.insert(key, key * 2);
+        }
+        for map in [&root, &child] {
+            for (index, pair) in map.iter().enumerate() {
+                assert_eq!(map.get_index(index), Some(pair));
+            }
+            assert_eq!(map.get_index(map.len()), None);
+        }
+        assert_eq!(root.len(), 200);
+        assert!(PersistentMap::<u32, u32>::default().get_index(0).is_none());
+    }
 
     fn expected_diff(
         left: &std::collections::BTreeMap<u32, u32>,
@@ -889,6 +1118,26 @@ mod tests {
         assert_eq!(differences, 1);
         // The changed path on each side, not the 4096 entries.
         assert!(work <= 4 * 13, "a one-key diff opened {work} subtrees");
+    }
+
+    /// A set diff names each value only one side holds, with its side, and
+    /// walks only the changed paths: a loop exit merging the compositions
+    /// its incoming context stated reads the few added since, not all of
+    /// them.
+    #[test]
+    fn set_diff_names_each_side_and_walks_the_changed_paths() {
+        let base = (0..4096u32).fold(PersistentSet::default(), |set, value| set.with_value(value));
+        let changed = base.without_value(&7).with_value(5000);
+        let (differences, work) = measure_persistent_work(|| {
+            base.diff(&changed)
+                .map(|(v, left)| (*v, left))
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(differences, vec![(7, true), (5000, false)]);
+        assert!(
+            work <= 8 * 13,
+            "a two-value set diff opened {work} subtrees"
+        );
     }
 
     #[test]

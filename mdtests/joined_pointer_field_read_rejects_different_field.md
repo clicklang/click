@@ -64,54 +64,75 @@ void inspect(struct node* parent) {
     requires parent == parent_identity(tree_context.model);
     ensures 1 == 1;
 } by {
-    execute_until(loop(0));
+    step_until(loop(0).entry);
     loop {
         owns tree_context: parent_at(root);
         invariant parent == parent_identity(tree_context.model);
         decreases 0;
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             match tree_context.model {
                 Parent::At(pid, sm, fm) => {
-                    have parent == parent_identity(Parent::At(pid, sm, fm)) by { rewrite(Parent::At(pid, sm, fm) == tree_context.model); assumption(); }
-                    have parent == pid by { unfold(parent_identity(Parent::At(pid, sm, fm))); simp(); }
+                    have parent == parent_identity(Parent::At(pid, sm, fm)) by { rewrite(Parent::At(pid, sm, fm), tree_context.model); close(); }
+                    have parent == pid by { reveal(parent_identity(Parent::At(pid, sm, fm))); close(); }
                     let { c: c, f: f } = unfold(tree_context);
             match c.model {
                 Pair::At(model, lm) => {
                     let { l: l } = unfold(c);
+                    have parent->left == model by { close(); }
+                    have defined(parent->right) by { rewrite(parent, pid); close(); }
+                    mark before_sibling;
+                    have defined(at(before_sibling, pid->right)) by { close(); }
                     step();
+                    have separate(loop(0).statement(0).footprint, memory(parent->right)) by { close(); }
+                    have defined(parent->right) by {
+                        preserve(memory(parent->right), loop(0).statement(0));
+                    }
+                    have parent->right == at(before_sibling, parent->right) by {
+                        preserve(memory(parent->right), loop(0).statement(0));
+                    }
+                    have separate(loop(0).statement(0).footprint, memory(parent->left)) by { close(); }
+                    have parent->left == at(before_sibling, parent->left) by {
+                        preserve(memory(parent->left), loop(0).statement(0));
+                    }
+                    have separate(loop(0).statement(0).footprint, memory(parent->left->left)) by { close(); }
+                    have parent->left->left == at(before_sibling, parent->left->left) by {
+                        preserve(memory(parent->left->left), loop(0).statement(0));
+                    }
+                    have sibling == model by { close(); }
                     mark split;
                     match f.model ensuring {
-                        owns nf: focus_at(parent->right);
-                        fact nf.model == at(split, f.model);
+                        owns f: focus_at(parent->right);
+                        fact f.model == at(split, f.model);
                     } {
                         Focus::Empty => {
                             have at(split, f.model) == Focus::Empty;
-                            unfold(f);
-                            let nf = fold(focus_at(parent->right), { model: Focus::Empty });
-                            have nf.model == at(split, f.model);
+                            have f.model == at(split, f.model);
                         },
                         Focus::Live(identity) => {
                             have at(split, f.model) == Focus::Live(identity);
-                            unfold(f);
-                            let nf = fold(focus_at(parent->right), { model: Focus::Live(identity) });
-                            have nf.model == at(split, f.model);
+                            have f.model == at(split, f.model);
                         },
                     }
+                    have sibling->left == at(before_sibling, parent->left->left) by { close(); }
+                    mark before_child;
                     step();
+                    have child == at(before_child, sibling->left) by { close(); }
                     match lm {
                         Identity::At(leaf) => {
                             unfold(l);
                             have sibling == model;
-                            have child == leaf;
+                            have at(before_sibling, parent->left->left) == leaf by { close(); }
+                            have at(before_child, sibling->left) == at(before_sibling, parent->left->left) by { close(); }
+                            have child == leaf by { close(); }
                             have sibling->left == child;
                             have model->right == leaf by {
-                                normalize() using { sibling == model; sibling->left == child; child == leaf; };
+                                deduce(sibling == model, sibling->left == child, child == leaf);
                             }
-                            let l = fold(leaf_at(parent->left->left), { model: Identity::At(leaf) });
-                            let c = fold(cell(parent->left), { model: Pair::At(model, Identity::At(leaf)) }, { l: l });
-                            have nf.model == fm;
-                            let tree_context = fold(parent_at(root), { model: Parent::At(pid, Pair::At(model, Identity::At(leaf)), fm) }, { c: c, f: nf });
+                            let l = fold(leaf_at(pid->left->left), { model: Identity::At(leaf) });
+                            let c = fold(cell(pid->left), { model: Pair::At(model, Identity::At(leaf)), l: l });
+                            have f.model == fm;
+                            let tree_context = fold(parent_at(root), { model: Parent::At(pid, Pair::At(model, Identity::At(leaf)), fm), c: c, f: f });
                             step(); step();
                         },
                     }
@@ -121,10 +142,9 @@ void inspect(struct node* parent) {
             }
         }
     }
-    execute(); simp();
 }
 ```
 
 ```expect
-fail: `normalize using` goal did not normalize to true
+fail: `deduce` could not prove the current goal from only its listed premises
 ```

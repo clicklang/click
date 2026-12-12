@@ -1,11 +1,8 @@
 # A tactic other than a closer after a closed goal names what closed it
 
-Only `assumption`, `simp`, and `normalize` may follow a tactic that already
-closed a `have`'s goal. Here `color_bit(Color::Red) == 0` is established
-first, so unfolding `red_bit_value()` in the second body leaves exactly that
-fact and closes the goal at once; the `rewrite` after it has no goal to
-rewrite, and the refusal names the `unfold` rather than reporting a failed
-rewrite.
+Only a closer may follow a tactic that has discharged a `have` goal.
+Here `close()` proves the refreshed goal after unfolding, and the next
+`rewrite` reports which tactic closed it.
 
 ```c filename=tactic_after_closed_goal_is_named.c
 int32 red_bit(int32 n) {
@@ -33,19 +30,18 @@ int32 red_bit(int32 n) {
     ensures result == red_bit_value();
 } by {
     have color_bit(Color::Red) == 0 by {
-        unfold(color_bit(Color::Red));
-        normalize();
+        reveal(color_bit(Color::Red));
+        close();
     }
     have red_bit_value() == 0 by {
-        unfold(red_bit_value());
-        rewrite(color_bit(Color::Red) == 0);
-        assumption();
+        reveal(red_bit_value());
+        close();
+        rewrite(color_bit(Color::Red), 0);
+        close();
     }
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: `unfold` already closed this goal
+fail: `close` already closed this goal
 ```

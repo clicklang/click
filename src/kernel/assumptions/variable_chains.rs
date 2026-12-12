@@ -7,7 +7,7 @@ use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Debug, Default)]
 pub(in crate::kernel) struct VariableChains {
-    sources: PersistentMap<(Variable, Variable), usize>,
+    sources: PersistentMap<(Variable, Variable), ()>,
     graph: Arc<OnceLock<ChainGraph>>,
 }
 
@@ -124,40 +124,42 @@ impl ChainGraph {
 }
 
 impl VariableChains {
-    pub(super) fn adjust(&mut self, condition: &ConditionTerm, value: bool, insert: bool) {
-        let Some((Bitvector32Term::Variable(left), Bitvector32Term::Variable(right), true)) =
-            condition_as_order_fact(condition, value)
+    pub(super) fn adjust<'a>(&mut self, condition: impl Into<BooleanOperandView<'a>>, value: bool) {
+        let Some(view) = retained_order_bounds::order_view(condition, value) else {
+            return;
+        };
+        if view.format != MachineIntegerType::Int32
+            || view.relation != super::super::machine_integer::Relation::Less
+        {
+            return;
+        }
+        let [Some(left), Some(right)] = view
+            .operands
+            .each_ref()
+            .map(|operand| operand.operand_view().variable())
         else {
             return;
         };
-        if crate::kernel::is_load_variable(&left) || crate::kernel::is_load_variable(&right) {
+        if crate::kernel::is_load_variable(left) || crate::kernel::is_load_variable(right) {
             return;
         }
+        let (left, right) = (*left, *right);
         let edge = (left, right);
-        let count = self.sources.get(&edge).copied().unwrap_or(0);
-        if insert {
-            let graph = self
-                .graph
-                .get()
-                .cloned()
-                .or_else(|| self.sources.is_empty().then(ChainGraph::default));
-            self.sources.insert(edge, count + 1);
-            if count == 0 {
-                let updated = OnceLock::new();
-                if let Some(mut graph) = graph {
-                    graph.connect(left, right);
-                    let _ = updated.set(graph);
-                }
-                self.graph = Arc::new(updated);
-            }
-        } else if count > 1 {
-            self.sources.insert(edge, count - 1);
-        } else if count == 1 {
-            self.sources.remove(&edge);
-            // Removal can split a path. Rebuild only if a later query needs
-            // it, rather than rebuilding at every withdrawal in a batch.
-            self.graph = Arc::new(OnceLock::new());
+        if self.sources.contains_key(&edge) {
+            return;
         }
+        let graph = self
+            .graph
+            .get()
+            .cloned()
+            .or_else(|| self.sources.is_empty().then(ChainGraph::default));
+        self.sources.insert(edge, ());
+        let updated = OnceLock::new();
+        if let Some(mut graph) = graph {
+            graph.connect(left, right);
+            let _ = updated.set(graph);
+        }
+        self.graph = Arc::new(updated);
     }
 
     pub(in crate::kernel) fn span(&self, variable: Variable) -> Option<ChainSpan<'_>> {
@@ -186,39 +188,66 @@ impl VariableChains {
 }
 
 impl PureFactContext {
-    pub(super) fn decide_from_variable_chain(&self, condition: &ConditionTerm) -> Option<bool> {
-        if implicit_reasoning_provenance_capturing() {
+    pub(super) fn decide_from_variable_chain<'a>(
+        &self,
+        condition: impl Into<BooleanOperandView<'a>>,
+    ) -> Option<bool> {
+        if implicit_consulted_premises_capturing() {
             return None;
         }
-        let (lower, upper, strict) = condition_as_order_fact(condition, true)?;
-        let node = |term: &Bitvector32Term| match term {
-            Bitvector32Term::Variable(variable) => self.signed_variable_chains.span(*variable),
-            _ => None,
+        use crate::kernel::{
+            MachineOperandView as V,
+            machine_integer::{Relation, comparison::comparison_field_view},
         };
-        let lower_span = node(&lower);
-        let upper_span = node(&upper);
+        let view = comparison_field_view(condition.into(), true)?;
+        if view.format != MachineIntegerType::Int32 {
+            return None;
+        }
+        let strict = match view.relation {
+            Relation::Less => true,
+            Relation::LessEqual => false,
+            _ => return None,
+        };
+        let [lower, upper] = view
+            .operands
+            .each_ref()
+            .map(|operand| operand.operand_view());
+        let node = |term: V<'_>| {
+            term.variable()
+                .and_then(|variable| self.signed_variable_chains.span(*variable))
+        };
+        let lower_span = node(lower);
+        let upper_span = node(upper);
         if let (Some(left), Some(right)) = (&lower_span, &upper_span)
             && left.root == right.root
             && (left.rank < right.rank || (!strict && left.rank == right.rank))
         {
             return Some(true);
         }
-        let direct = |left: Bitvector32Term, right: Bitvector32Term| {
-            self.signed_order_bounds.get(&left).is_some_and(|bounds| {
-                bounds.iter().any(|((lower, upper, _, outgoing), _)| {
-                    *outgoing && lower == &left && upper == &right
+        let direct = |left: V<'_>, right: V<'_>| {
+            self.signed_order_bounds
+                .get_operand(left)
+                .is_some_and(|bounds| {
+                    use super::checked_scalar_facts::ScalarOperandKey as Key;
+                    let format = MachineIntegerType::Int32;
+                    let left = Key::for_format(format, left);
+                    let right = Key::for_format(format, right);
+                    bounds.operand_keys().any(|(lower, upper, _, outgoing)| {
+                        outgoing
+                            && Key::for_format(format, lower) == left
+                            && Key::for_format(format, upper) == right
+                    })
                 })
-            })
         };
         if let Some(span) = upper_span {
-            let first = Bitvector32Term::Variable(*span.members.front()?);
-            if first != upper && direct(lower.clone(), first) {
+            let first = OldMachineTerm::var(*span.members.front()?);
+            if upper.variable() != V::Old(&first).variable() && direct(lower, V::Old(&first)) {
                 return Some(true);
             }
         }
         if let Some(span) = lower_span {
-            let last = Bitvector32Term::Variable(*span.members.back()?);
-            if last != lower && direct(last, upper) {
+            let last = OldMachineTerm::var(*span.members.back()?);
+            if lower.variable() != V::Old(&last).variable() && direct(V::Old(&last), upper) {
                 return Some(true);
             }
         }
@@ -227,26 +256,25 @@ impl PureFactContext {
 }
 
 /// An exact symbolic array index. The base is returned separately so only
-/// cells spelling that same base participate in the indexed path.
+/// cells spelling that same base participate in the indexed path; `None`
+/// stands for a bare index, whose base is the constant zero.
 pub(in crate::kernel) fn array_index(
-    offset: &PointerOffsetTerm,
-) -> Option<(&PointerOffsetTerm, Variable, i64)> {
-    static ZERO: PointerOffsetTerm = PointerOffsetTerm::Constant(0);
-    let (base, index) = match offset {
-        PointerOffsetTerm::Add(base, index) => (base.as_ref(), index.as_ref()),
-        index => (&ZERO, index),
+    offset: &AddressOffset,
+) -> Option<(Option<&AddressOffset>, Variable, i64)> {
+    let (base, index) = match offset.view() {
+        OffsetView::Add(base, index) => (Some(base), index),
+        _ => (None, offset),
     };
-    let PointerOffsetTerm::Int32Scaled { value, byte_width } = index else {
+    let OffsetView::Int32Scaled {
+        index: value,
+        byte_width,
+    } = index.view()
+    else {
         return None;
     };
-    let Bitvector32Term::Variable(variable) = value.as_ref() else {
-        return None;
-    };
-    (*byte_width > 0 && !crate::kernel::is_load_variable(variable)).then_some((
-        base,
-        *variable,
-        *byte_width,
-    ))
+    let variable = value.operand_view().variable()?;
+    (byte_width > 0 && !crate::kernel::is_load_variable(variable))
+        .then_some((base, *variable, byte_width))
 }
 
 #[cfg(test)]
@@ -264,18 +292,20 @@ mod tests {
         ];
         for reverse in [false, true] {
             let mut context = PureFactContext::new();
+            let mut broken = PureFactContext::new();
             let mut edges = variables.windows(2).collect::<Vec<_>>();
             if reverse {
                 edges.reverse();
             }
             for pair in edges {
-                context = context.assume_condition(
-                    ConditionTerm::signed_less_than(
-                        Bitvector32Term::Variable(pair[0]),
-                        Bitvector32Term::Variable(pair[1]),
-                    ),
-                    true,
+                let edge = StoredConditionTerm::signed_less_than(
+                    OldMachineTerm::var(pair[0]),
+                    OldMachineTerm::var(pair[1]),
                 );
+                context = context.assume_condition_field(edge.clone(), true);
+                if pair[0] != variables[1] {
+                    broken = broken.assume_condition_field(edge, true);
+                }
             }
             let first = context.signed_variable_chains.span(variables[0]).unwrap();
             assert_eq!(first.members.iter().copied().collect::<Vec<_>>(), variables);
@@ -284,46 +314,43 @@ mod tests {
                 assert_eq!(span.root, first.root);
                 assert_eq!(span.rank, position);
             }
-            let query = ConditionTerm::signed_less_than(
-                Bitvector32Term::Variable(variables[0]),
-                Bitvector32Term::Variable(variables[4]),
+            let query = StoredConditionTerm::signed_less_than(
+                OldMachineTerm::var(variables[0]),
+                OldMachineTerm::var(variables[4]),
             );
-            assert_eq!(context.decide_from_variable_chain(&query), Some(true));
-            context.forget_condition_fact(
-                &ConditionTerm::signed_less_than(
-                    Bitvector32Term::Variable(variables[1]),
-                    Bitvector32Term::Variable(variables[2]),
-                ),
-                true,
+            assert_eq!(
+                context.decide_from_variable_chain(query.producer_view()),
+                Some(true)
             );
-            assert_eq!(context.decide_from_variable_chain(&query), None);
+            assert_eq!(
+                broken.decide_from_variable_chain(query.producer_view()),
+                None
+            );
         }
     }
 
     #[test]
     fn branching_orders_do_not_order_siblings() {
-        let variable = |id| Bitvector32Term::Variable(Variable(id));
+        let variable = |id| OldMachineTerm::var(Variable(id));
         let context = PureFactContext::new()
-            .assume_condition(
-                ConditionTerm::signed_less_than(variable(1), variable(3)),
+            .assume_condition_field(
+                StoredConditionTerm::signed_less_than(variable(1), variable(3)),
                 true,
             )
-            .assume_condition(
-                ConditionTerm::signed_less_than(variable(2), variable(3)),
+            .assume_condition_field(
+                StoredConditionTerm::signed_less_than(variable(2), variable(3)),
                 true,
             );
         assert_eq!(
-            context.decide_from_variable_chain(&ConditionTerm::signed_less_than(
-                variable(1),
-                variable(2)
-            )),
+            context.decide_from_variable_chain(
+                StoredConditionTerm::signed_less_than(variable(1), variable(2)).producer_view()
+            ),
             None
         );
         assert_eq!(
-            context.decide_from_variable_chain(&ConditionTerm::signed_less_than(
-                variable(2),
-                variable(1)
-            )),
+            context.decide_from_variable_chain(
+                StoredConditionTerm::signed_less_than(variable(2), variable(1)).producer_view()
+            ),
             None
         );
     }
@@ -334,7 +361,7 @@ mod memory_tests {
     use super::*;
 
     #[test]
-    fn ordered_store_filter_matches_scalar_reference_and_checks_wide_neighbors() {
+    fn ordered_store_filter_keeps_only_disjoint_ranks_and_checks_wide_neighbors() {
         let variables = [
             Variable(931),
             Variable(117),
@@ -348,47 +375,60 @@ mod memory_tests {
         ];
         let mut context = PureFactContext::new();
         for pair in variables.windows(2) {
-            context = context.assume_condition(
-                ConditionTerm::signed_less_than(
-                    Bitvector32Term::Variable(pair[0]),
-                    Bitvector32Term::Variable(pair[1]),
+            context = context.assume_condition_field(
+                StoredConditionTerm::signed_less_than(
+                    OldMachineTerm::var(pair[0]),
+                    OldMachineTerm::var(pair[1]),
                 ),
                 true,
             );
         }
         for (index, variable) in variables.iter().enumerate() {
-            context = context.assume_condition(
-                ConditionTerm::equal(
-                    Bitvector32Term::Variable(*variable),
-                    Bitvector32Term::Constant(index as u32 + 1),
+            context = context.assume_condition_field(
+                StoredConditionTerm::int32_equal(
+                    OldMachineTerm::var(*variable),
+                    OldMachineTerm::constant(index as u32 + 1),
                 ),
                 true,
             );
         }
-        let pointer = |variable, stride| Pointer {
-            block: PointerBlock::from("ordered"),
-            offset: PointerOffsetTerm::scale_int32(Bitvector32Term::Variable(variable), stride),
+        let pointer = |variable, stride| {
+            Address::new(
+                AddressBase::from("ordered"),
+                AddressOffset::scale_int32(OldMachineTerm::var(variable), stride),
+            )
         };
-        let mut memory = CMemory::new().with_block("ordered", 4096);
+        let mut memory = SymbolicMemory::new().with_block("ordered", 4096);
         for (index, variable) in variables.iter().enumerate() {
             memory = memory.store(pointer(*variable, 4), int32(index as u32));
         }
         for at in [0, 4, 8] {
             let address = pointer(variables[at], 4);
             let fast = memory.without_possible_aliasing_cells(&address, 4, &context);
-            let reference =
-                crate::kernel::reasoning::store_gap::with_store_gap_skip_disabled(|| {
-                    memory.without_possible_aliasing_cells(&address, 4, &context)
-                });
-            assert_eq!(fast, reference, "store at logical rank {at}");
+            // Indexed skips can preserve more than the direct scalar
+            // fallback, but a chunk that reaches the written rank may still
+            // forget other cells. Check soundness without requiring complete
+            // preservation from either path.
+            assert!(fast.cells.get(&address).is_none());
+            for (rank, variable) in variables.iter().enumerate() {
+                let value = fast.cells.get(&pointer(*variable, 4));
+                if let Some(value) = &value {
+                    assert_ne!(rank, at, "the written cell must be forgotten");
+                    assert_eq!(value, &int32(rank as u32));
+                }
+                if at == 0 && rank != at {
+                    assert_eq!(
+                        value,
+                        Some(int32(rank as u32)),
+                        "the wholly disjoint suffix is retained by its indexed skip"
+                    );
+                }
+            }
         }
         let near = pointer(variables[3], 4);
         let wide = memory
             .without_possible_aliasing_cells(&near, 8, &context)
-            .store(
-                near.clone(),
-                CValue::UInt64(Bitvector32Term::UInt64Constant(7)),
-            );
+            .store(near.clone(), ProgramValue::uint64_literal(7));
         let after = wide.without_possible_aliasing_cells(&pointer(variables[4], 4), 4, &context);
         assert!(
             after.cells.get(&near).is_none(),
@@ -396,11 +436,13 @@ mod memory_tests {
         );
         let mixed = pointer(variables[0], 8);
         let mixed_memory = memory.store(mixed.clone(), int32(11));
+        // The first index at stride eight and the second at stride four
+        // both name byte eight. Distinct logical ranks do not separate them.
         let after =
-            mixed_memory.without_possible_aliasing_cells(&pointer(variables[8], 4), 4, &context);
-        let reference = crate::kernel::reasoning::store_gap::with_store_gap_skip_disabled(|| {
-            mixed_memory.without_possible_aliasing_cells(&pointer(variables[8], 4), 4, &context)
-        });
-        assert_eq!(after, reference, "mixed strides require ordinary checks");
+            mixed_memory.without_possible_aliasing_cells(&pointer(variables[1], 4), 4, &context);
+        assert!(
+            after.cells.get(&mixed).is_none(),
+            "mixed strides alias here"
+        );
     }
 }

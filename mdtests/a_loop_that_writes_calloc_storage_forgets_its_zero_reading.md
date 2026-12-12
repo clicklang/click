@@ -41,10 +41,13 @@ int32 f() {
     step();
     branch ensuring {
         fact 1 == 1;
-    } then {
-        step();
-        simp();
-    } else {
+    } {
+        true => {
+            step();
+            close();
+        }
+        false => {
+        }
     }
     step();
     loop {
@@ -52,8 +55,6 @@ int32 f() {
         invariant i >= 0;
         invariant i <= 2;
     }
-    execute();
-    simp();
 }
 ```
 

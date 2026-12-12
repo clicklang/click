@@ -178,23 +178,23 @@ fn tactic_entries() -> Vec<TacticEntry> {
             entries[index].sections.push(text);
         }
     }
-    // `auto` is the default proof rather than a form in the table; its
-    // reference is the automation section.
+    // The implicit tail ends every script and is written as nothing, so it
+    // is not a form in the table; its reference is the automation section.
     if let Some(start) = lines
         .iter()
         .position(|line| *line == "## Automation and search")
     {
-        let index = entry(&mut entries, "auto");
-        entries[index]
-            .forms
-            .push(("`auto()`".to_owned(), TacticClass::Smart));
+        let index = entry(&mut entries, "implicit");
+        entries[index].forms.push((
+            "the implicit tail, written as nothing at the end of a script".to_owned(),
+            TacticClass::Smart,
+        ));
         entries[index].sections.push(section(&lines, start));
     }
     entries
 }
 
-/// The class of a written tactic, when its text selects one form class:
-/// `apply(t(x))` is smart and `apply(t(x)) using { ... }` simple.
+/// The class of a written tactic, when its text selects one form class.
 pub fn written_tactic_class(written: &str) -> Option<(String, TacticClass)> {
     let name = tactic_identifier(written)?;
     let entries = tactic_entries();
@@ -248,6 +248,15 @@ pub fn index() -> String {
 
 /// The documentation for `name`, or a message naming close matches.
 pub fn lookup(name: &str) -> Result<String, String> {
+    // The parser refuses these older spellings; their docs are the
+    // replacement's.
+    let name = match name {
+        "assumption" | "known" | "solve" => "close",
+        "arithmetic" => "deduce",
+        "execute_until" => "step_until",
+        "auto" | "execute" => "implicit",
+        name => name,
+    };
     let pages = pages();
     if let Some(entry) = tactic_entries()
         .into_iter()
@@ -420,7 +429,7 @@ mod tests {
         assert!(
             lookup("tracing")
                 .unwrap()
-                .starts_with("# Tracing a failed proof")
+                .starts_with("# Repairing a failed proof")
         );
         assert!(lookup("start").is_ok());
         assert!(lookup("concepts/tracing").is_ok());
@@ -442,33 +451,18 @@ mod tests {
 
     #[test]
     fn a_tactic_entry_lists_every_form_with_its_class() {
-        let normalize = lookup("normalize").unwrap();
-        assert!(
-            normalize.contains("- `normalize()`: simple;"),
-            "{normalize}"
-        );
-        assert!(
-            normalize.contains("- `normalize() using { P; ... }`: simple;"),
-            "{normalize}"
-        );
-        assert!(
-            normalize.contains("### Context-free normalization"),
-            "{normalize}"
-        );
-        assert!(normalize.contains("### Normalization with selected premises"));
+        assert!(lookup("normalize").is_err());
         let apply = lookup("apply").unwrap();
         assert!(
-            apply.contains("- `apply(theorem(args))`: smart;"),
+            apply.contains("- `apply(theorem(args))`: simple;"),
             "{apply}"
         );
-        assert!(apply.contains("- `apply(theorem(args)) using { P; ... }`: simple;"));
         let step = lookup("step").unwrap();
         assert!(
             step.contains("- `let { result: name } = step()`: simple;"),
             "{step}"
         );
         assert!(lookup("auto").unwrap().contains("## Automation and search"));
-        assert!(!normalize.contains("verified-example"), "{normalize}");
     }
 
     #[test]
@@ -476,11 +470,11 @@ mod tests {
         let pages = pages();
         assert_eq!(
             rewrite_links(
-                "see [Tracing a failed proof](tracing.md#outcomes) and [x](https://x.org)",
+                "see [Repairing a failed proof](tracing.md#outcomes) and [x](https://x.org)",
                 "concepts",
                 &pages
             ),
-            "see Tracing a failed proof (`click docs tracing`) and [x](https://x.org)"
+            "see Repairing a failed proof (`click docs tracing`) and [x](https://x.org)"
         );
         assert_eq!(
             rewrite_links("[verify](../reference/cli/verify.md)", "concepts", &pages),
@@ -498,31 +492,42 @@ mod tests {
 
     #[test]
     fn an_unknown_name_suggests_close_ones() {
-        let error = lookup("normalise").unwrap_err();
+        let error = lookup("rewrit").unwrap_err();
         assert!(
-            error.starts_with("no docs for `normalise`; did you mean"),
+            error.starts_with("no docs for `rewrit`; did you mean"),
             "{error}"
         );
-        assert!(error.contains("`normalize`"), "{error}");
+        assert!(error.contains("`rewrite`"), "{error}");
     }
 
     #[test]
     fn a_written_tactic_selects_its_class() {
         let class = |written| written_tactic_class(written).map(|(_, class)| class);
-        assert_eq!(class("normalize();"), Some(TacticClass::Simple));
-        assert_eq!(class("auto();"), Some(TacticClass::Smart));
-        assert_eq!(class("apply(t(x));"), Some(TacticClass::Smart));
+        assert_eq!(class("normalize();"), None);
+        assert_eq!(class("close();"), Some(TacticClass::Smart));
+        assert_eq!(class("apply(t(x));"), Some(TacticClass::Simple));
         assert_eq!(
-            class("apply(t(x)) using { a == b; };"),
+            class("apply(a == b implies c == d);"),
             Some(TacticClass::Simple)
         );
         assert_eq!(class("step();"), Some(TacticClass::Simple));
-        assert_eq!(class("step() by { auto(); }"), Some(TacticClass::Control));
+        assert_eq!(class("step() by { close(); }"), Some(TacticClass::Control));
         assert_eq!(
-            class("have x == 1 by { auto(); }"),
+            class("have x == 1 by { close(); }"),
             Some(TacticClass::Control)
         );
         assert_eq!(class("frobnicate();"), None);
+    }
+
+    #[test]
+    fn tactic_help_uses_the_form_class() {
+        let apply = lookup("apply").unwrap();
+        assert!(apply.contains("- `apply(fact)`: simple;"), "{apply}");
+        let deduce = lookup("deduce").unwrap();
+        assert!(
+            deduce.contains("- `deduce(P, ...)`: smart; it may miss;"),
+            "{deduce}"
+        );
     }
 
     #[test]
@@ -531,7 +536,7 @@ mod tests {
         let tactics = index.find("tactics:").unwrap();
         let topics = index.find("topics:").unwrap();
         assert!(tactics < topics);
-        assert!(index[tactics..topics].contains("  normalize "), "{index}");
+        assert!(index[tactics..topics].contains("  rewrite "), "{index}");
         assert!(index[topics..].contains("  tracing "), "{index}");
         assert!(index[topics..].contains("  cli/audit "), "{index}");
     }

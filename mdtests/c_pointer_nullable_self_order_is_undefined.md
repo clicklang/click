@@ -15,9 +15,9 @@ verifying "c_pointer_nullable_self_order_is_undefined.c";
 
 int32 self_order(int32* pointer) {
     ensures result == 1;
-} by { execute(); simp(); }
+}
 ```
 
 ```expect
-fail: undefined behavior: pointer arithmetic left the pointed-to object
+fail: requires proof excluding pointer arithmetic left the pointed-to object
 ```

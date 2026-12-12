@@ -1,5 +1,11 @@
 # Repeated retains cannot overflow the population count
 
+The entry bound permits the first retain. It does not permit a second one:
+if the initial count is `2147483646`, the first call raises it to
+`2147483647`, violating the next call's strict upper bound. Require the
+precondition refusal at tactic 1 (the second call), rather than a later
+failure while constructing returned resources.
+
 ```c filename=retain.c
 struct child {
     int32 refs;
@@ -49,8 +55,6 @@ void child_retain(struct child* obj) {
     step();
     fold(child_ref(obj));
     fold(child_control(obj));
-    execute();
-    simp();
 }
 
 void retain_many(struct child* obj) {
@@ -62,15 +66,15 @@ void retain_many(struct child* obj) {
     produces child_ref(obj);
     produces child_ref(obj);
 } by {
-    step(child_retain, {});
-    step(child_retain, {});
-    step(child_retain, {});
-    step(child_retain, {});
+    step(child_retain);
+    step(child_retain);
+    step(child_retain);
+    step(child_retain);
     step();
-    simp();
+    close();
 }
 ```
 
 ```expect
-fail: could not instantiate the checked returned resource bodies
+fail: `41:3 (in retain_many)` tactic 1: `step()` requires an explicit prerequisite proof (precondition clause 1 of `child_retain`)
 ```

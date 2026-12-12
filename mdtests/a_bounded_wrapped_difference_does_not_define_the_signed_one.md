@@ -41,12 +41,9 @@ verifying "a_bounded_wrapped_difference_does_not_define_the_signed_one.c";
 
 int32 difference(int32 a, int32 b) {
     ensures result >= 0;
-} by {
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: undefined behavior: signed overflow
+fail: requires proof excluding signed overflow
 ```

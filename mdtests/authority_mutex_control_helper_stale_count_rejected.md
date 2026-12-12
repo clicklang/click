@@ -47,7 +47,7 @@ void acquire(struct object *obj) {
 } by {
     let { guard: acquired, state: state } = step(pthread_mutex_lock, { access: access });
     step();
-    simp();
+    close();
 }
 
 void release(struct object *obj) {
@@ -57,15 +57,15 @@ void release(struct object *obj) {
 } by {
     step(pthread_mutex_unlock, { access: access, guard: guard, state: state });
     step();
-    simp();
+    close();
 }
 
 int32 run() {
-    ensures result == -1 or result == 0;
+    ensures to_integer(result) == -1 or result == 0;
 } by {
     step();
     step();
-    branch { step(); simp(); } else {}
+    branch { true => { step(); close(); } false => {} }
     step();
     fold(authority(reference(obj)));
     let control = fold(control(obj), { refs: 0 });
@@ -78,8 +78,8 @@ int32 run() {
     step(release, { access: lifetime, guard: first, state: retained });
     let { guard: second, state: reentered } = step(acquire, { access: lifetime });
     unfold(reentered);
-    have count(reference(obj)) == 0 by simp();
-    have count(reference(obj)) == 1 by simp();
+    have count(reference(obj)) == 0 by close();
+    have count(reference(obj)) == 1 by close();
     unfold(reference(obj));
     step();
     let released = fold(control(obj), { refs: 0 });
@@ -89,10 +89,10 @@ int32 run() {
     unfold(authority(reference(obj)));
     step();
     step();
-    simp();
+    close();
 }
 ```
 
 ```expect
-fail: could not establish `count(reference(obj)) == 0`
+fail: could not establish `to_integer(count(reference(obj))) == 0`
 ```

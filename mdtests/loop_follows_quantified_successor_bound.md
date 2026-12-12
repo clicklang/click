@@ -4,7 +4,7 @@
 to `n`. The loop never writes `next`, so the quantified invariant bounding every
 `next` element holds at the back edge, and its instance at the old `cur`, whose
 guard `0 <= cur and cur < n` the scalar invariants decide, bounds the new `cur`
-when `close_invariants()` closes the loop. This catches a loop-closing order
+when the back edge closes the loop. This catches a loop-closing order
 search that drops a guarded quantified instance whose guard the context already
 decides.
 
@@ -46,21 +46,18 @@ int32 chase(int32 *next, int32 n) {
             0 <= k and k < n implies 0 <= next[k] and next[k] < n
         };
         views next[0..n];
-        initialize by { simp(); }
-        preserve by {
+        initialize by { close(); }
+        maintain by {
             have 0 <= next[cur] and next[cur] < n by {
                 instantiate(forall (k: int32) {
                     0 <= k and k < n implies 0 <= next[k] and next[k] < n
-                }, cur) using { 0 <= cur; cur < n; };
-                assumption();
+                }, cur);
+                close();
             }
             step();
             step();
-            close_invariants();
         }
     }
-    execute();
-    simp();
 }
 ```
 

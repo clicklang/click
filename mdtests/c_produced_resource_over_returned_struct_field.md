@@ -36,14 +36,13 @@ struct holder wrap(int32* p) {
     produces cell(result.p);
     ensures result.p == p;
 } by {
-    execute();
+    step_until(function.exit);
+    have result.p == p;
 }
 
 int32 rewrap(int32* p) {
     owns cell(p);
     ensures result == 0;
-} by {
-    execute();
 }
 ```
 

@@ -21,8 +21,6 @@ int32 nested_branch_steps(int32 x) {
 ```
 
 ```click
-import click::machine_integer;
-
 verifying "nested_branch_steps.c";
 
 int32 nested_branch_steps(int32 x) {
@@ -32,29 +30,30 @@ int32 nested_branch_steps(int32 x) {
         step();
         branch ensuring {
             fact y >= 0;
-        } then {
-            step();
-            branch ensuring {
-                fact y >= 0;
-            } then {
+        } {
+            true => {
                 step();
-                have y >= 0 by {
-                    apply(int32_increment_greater_equal_lower_bound(at(statement(1).entry, x), at(statement(1).entry, 0), at(function.entry, 2147483647))) using {
-                        at(statement(1).entry, x) >= at(statement(1).entry, 0);
-                        at(function.entry, x < 2147483647);
-                    };
+                branch ensuring {
+                    fact y >= 0;
+                } {
+                    true => {
+                        step();
+                        have y >= 0;
+                    }
+                    false => {
+                        step();
+                    }
                 }
-            } else {
+            }
+            false => {
                 step();
             }
-        } else {
-            step();
         }
         step();
         have result >= 0 by {
-            assumption();
+            close();
         }
-        assumption();
+        close();
     }
 }
 ```

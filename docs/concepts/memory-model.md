@@ -7,17 +7,200 @@ memory, write footprints, stack memory, and Click array refs.
 The memory model is central to Click. Many proof failures are aliasing or frame
 failures, not arithmetic failures.
 
+## Version points
+
+A program point names where on a proof path an expression is evaluated; a
+version point is the point a read is lowered to for one cell. The two, and
+recorded symbolic states and memory states, are defined in
+[Program points](../reference/program-points.md#points-and-versions).
+This section describes how execution selects a read's version point.
+
+For an ordinary 8-, 16-, 32-, 64-, or 128-bit integer read at a fixed byte
+offset in an automatic object, a lookup by object, byte offset, and width can
+select a compatible write on the current execution path. A disjoint store
+preserves the entry, including a store to a sibling field in the same object.
+An overlapping store ends the previous version. The read retains the write's
+point, and its value equation comes from the recorded store. A store's fact
+claims nothing by itself: it carries the store's record, including that
+equation (the written cell, read at the store's point, is the stored value),
+which a reader registers when it needs it. Assuming the equation with every
+path context would walk the stored value at each publication. Which cells a
+store wrote is read from the memory history, not from its fact. When execution
+records a batch of effects at one point, the endpoint indexes the surviving
+stores by cell. Earlier disjoint versions remain available. An unclassified
+effect clears the accumulated entries, and a disconnected log cannot carry
+versions. A state with staged steps has no point and is never read.
+At a branch join, the index keeps a version when every arm carries the same
+recorded write. A second write of an equal value still has its own version.
+The join compares the changed branches of the persistent index. A checked call
+or loop footprint names the objects that can be written. The index drops
+entries for those objects and keeps entries for other, structurally disjoint
+objects. A footprint that may alias any automatic object clears the index.
+
+The arbitrary-iteration memory view is installed at a loop-head point.
+Replacing a modified local there retires its prior indexed version. A new
+indexed write comes from an execution store. The point after the loop keeps
+the indexed versions common to every checked exit.
+Signed and unsigned 64-bit reads share a version of the same 64 bits.
+Signed and unsigned 128-bit reads retain their distinct load kinds. At 8,
+16, 32 and 128 bits the equality graph relates the two reads of one cell at
+one read key by the sign cast.
+The same index serves ordinary Boolean and complete typed pointer reads of
+automatic objects. A Boolean read denotes the logical value of its cell. A symbolic Boolean
+read can use its certified observation point when there is no indexed write.
+An object-pointer read names its address, provenance and bounds owner by
+the same read, and the recorded store can supply its complete typed value.
+A function-pointer read has its declared callback signature and the store
+can supply the call target. Floating-point lowering still uses its existing
+rule that preserves stored bits, including signed zeros and NaNs. The
+typed evaluator can name a new symbolic float read by the point where
+the read is taken when that point has a certified view. Float resource cells
+and their named runs can use the certified point where they were observed.
+An explicit `exact(place)` of a float cell names its bits at the selected
+program point. A symbolic index into a copied run uses the same displacement
+within the captured source range and retains its recorded read version when
+available. A checked scalar-array copy captures unknown source slots at the
+point before the copy. A checked aggregate assignment from caller storage
+into a local uses that source point for compact `uint32` array fields and
+to name uncached scalar fields when the appropriate typed store, entry
+version, or float read point is available. A copied object pointer field can
+retain its complete typed store, including the stored provenance and bounds.
+The same source selectors apply to uncached integer and object pointer union
+members when the copy has a recorded caller source.
+A verified call also retains that source point when it copies caller storage
+into a fresh by-value parameter for the callee's contract.
+
+`exact(place)` keys the read by the selected program point when one is
+available. Raising uses `exact` at that point, even if another point has
+equal memory. Ordinary reads continue to select the version of the place.
+For indexed parameter and heap addresses, byte displacements from one
+symbolic origin can be compared directly. A write with a different origin
+retires that storage bucket. Parameter bases share one bucket because
+different parameters can alias. A freshly allocated heap object has its
+own bucket. Unclassified writes retire all buckets. Logical reads, resource
+expressions, and nonvolatile C loads can name a caller-supplied pointer cell
+at its verified function-entry point when the recorded effects preserve
+that cell. Its address, provenance, and bounds owner share that read identity.
+The same entry index names caller-supplied signed and unsigned 16-bit cells
+in logical reads, resource expressions, and nonvolatile C loads. An integer
+read through a pointer loaded at entry can use that entry version when the
+pointer's own read names that entry and the recorded effects leave caller
+storage unchanged.
+
+When a checked call initializes a whole integer local with an unknown value,
+Click and C name a matching typed read by the call's recorded output point.
+An effect that can write the local retires that version.
+
+A call whose contract states its result as the entry value of a place a
+parameter points at, `ensures result == old(*o)`, returns the caller's own
+load of `*o` at the call: the result is the value the caller already holds
+facts about, not a fresh one the ensure equates with it, so a branch on it is
+decided as a branch on that value would be. Only that shape in the contract's
+text binds the result
+(`mdtests/a_call_stating_its_result_as_an_entry_value_returns_the_callers_load.md`).
+
+An integer read of static storage uses the function-entry version when the
+whole-object index shows that the object is unchanged. This includes reads
+of array elements at symbolic indices. For fixed-offset reads, the index
+also retains the entry version across disjoint fixed-width writes and
+checked calls with concrete byte ranges in the same object. An effect with
+an unknown byte footprint invalidates that byte-level entry information
+for the affected object.
+An integer read of a static block with a scalar C access class uses the
+call's version when the whole block is the call's single checked write
+range.
+
+A declared little-endian `uint32` can be read as four complete indexed byte
+reads. Each byte uses its own version. Click spells it with the bitwise OR
+of four zero-extended and shifted unsigned bytes, using the same
+expression as `integer::uint32_from_le_bytes`. Reading the representation
+leaves access and definedness to the usual checks.
+
+An indexed or exact read of a recorded view takes its identity from the
+point. Rewritten and uncertified views keep their separate identity. During
+`preserve`, each typed observation is filed at the endpoint where the goal
+read it. Two endpoints with equal memory do not share observations.
+
+Naming existing cells during a resource proof can change the view at a
+point. The producer records which suffix only names cells and where it
+started. A view with this evidence retains the point's indexed versions
+when read directly and when execution next records a store. A replacement
+without that evidence cannot use those versions.
+
+A pending log of recorded transitions reaches a successor point even when
+its final memory contents equal its predecessor's. Repeatedly requesting that
+successor, or creating an evaluation frame there, retains its point ID. The
+predecessor point and log identity select it; snapshot equality does not.
+
+Use these terms in code, comments, diagnostics, and documentation. A model
+field's version is its symbolic value; comparing it uses a borrowed
+`StatePoint`, rather than inventing a memory version point for the field.
+
+A typed `defined(*p)` fact retains the evaluation point along with the
+address and type. Its memory view supplies the initialization and lifetime
+information. The point lets raising name the original observation, including
+when two recorded states have equal memory. A region footprint retains its
+before and after points, so `preserve` constructs the two definedness facts
+at the recorded endpoints of the region.
+
+## Memory history and resource context
+
+A proof state keeps what memory did apart from who may use it
+([state tactics and logical tactics](smart-and-simple-tactics.md#state-tactics-and-logical-tactics)).
+
+The **memory history**, part of the program state, records what happened to
+memory, independent of ownership: the program points a path reached and, for
+each step between them, what it may have written, freed, allocated, or
+initialized, and which block lifetimes ended. A step's write footprint is
+given as address ranges, as a resource that bounds it, or both. The history
+answers questions about memory between points: whether a cell can have
+changed from `p` to `q`, what a step or a run of steps may have written, and
+whether a block stays live from one point to another.
+
+The **resource context** records who may do what at a point: the resources
+the proof owns or views and their quantities, under the definitions of their
+families. It answers whether a read or write is permitted here and what a
+resource such as `list(child)` covers at this point.
+
+A resource can name a set of addresses in the history. A call whose contract
+says `consumes list(child)` may write anywhere in the list's nodes, which no
+finite set of ranges lists, so its step records the consumed and borrowed
+inputs as a bound: every write lies inside their footprint. That bound is a
+fact about the step, so it belongs to the history, not to the resource
+context, even though answering a question about it consults the resource
+context for what `list(child)` covers. The kernel records it on the call's
+`CallHavoc` step, and a region's footprint reads it from the steps between
+the region's two points. This is how a later
+`preserve(memory(*slot), statement(0))` carries a separate cell across such a
+call (`mdtests/a_call_that_consumes_a_recursive_resource_bounds_its_footprint_by_it.md`).
+
+A region's footprint, which `preserve` checks a separation against, is what
+the history records between the region's two points: each store, each call's
+and bounded loop's write ranges, each seeded run, and each allocation the
+region freed or retired. Some writes happen on no path to the point that
+follows them. A loop's iterations that return to its head lie on no exit's
+path, and a created thread writes on its own path, not its creator's. The
+point after each records those writes in the creator's or the loop's terms,
+so a footprint through it includes them. A region whose history does not say
+what it wrote is incomplete, and nothing is separated from it.
+
+Each structure changes only through its own tactics. Stepping extends the
+memory history and may change the resource context through a callee's
+contract; `fold`, `unfold`, `observe`, and `with` change only the resource
+context. Logical tactics change neither: they ask both questions and record
+the answers as facts.
+
 ## Blocks and pointers
 
 Kernel memory is a map of named byte-sized blocks plus known cells. A
 pointer is a semantic object:
 
 ```text
-Pointer { block, offset }
+Address { base, offset }
 ```
 
 These coordinates describe the raw address. A complete C pointer separately
-carries its designation and selected subobject extent. Numeric address equality
+carries its provenance and selected subobject bounds. Integer address equality
 does not equate those bounds. C pointer arithmetic is scaled by the pointee
 type: `int32*` adds four bytes per element, while `uint8*` adds one byte per
 element.
@@ -32,14 +215,22 @@ subobject bounds, beside its numeric address. `address(p)` observes only that
 address. Whole local, store/reload and aggregate copies retain a representation;
 ordinary arithmetic, changes of integer format and partial overwrites discard
 it. A lossless cast back preserves the selected bounds, including when the
-target is `void*` or a character pointer. It does not apply the widening rule
-for a direct pointer-to-pointer byte/void cast. Casts between character-pointer
-types and compiler-inserted pointer conversions retain the existing view,
-including its bounds. An explicit conversion from a non-character pointer to
-a character pointer, or any explicit cast to `void*`, selects the enclosing
-object's view.
+target is `void*` or a character pointer. It does not apply the byte-view rule
+for a direct pointer-to-pointer conversion. Converting a pointer from a
+non-character type, including `void *`, to a character pointer, written or
+implicit, forms the byte view of its allocation (C11 6.3.2.3p7, at TS 6010's
+allocation granularity), so the result is not bounded by the member it was
+formed from. GNU C arithmetic on `void *` is character arithmetic and forms the
+same view; Linux's `container_of` steps back from a member that way. A
+pointer to a struct's initial member, converted to a pointer to the struct,
+points to the struct (C11 6.7.2.1p15): when the operand's bounds are a member
+starting at its address and narrower than the struct, the result's bounds are
+the struct's `sizeof` bytes there. Every other pointer conversion keeps the
+value and its bounds, including an opaque pointer's: conversions between
+character-pointer types, and conversions to `void *` or another object pointer
+type.
 
-C pointer comparisons state only numeric address equality. Equal addresses do
+C pointer comparisons state only integer address equality. Equal addresses do
 not make equal pointer values or transfer bounds: one object's one-past address
 can coincide with another object's first element. Comparison with null is exact;
 null converts to integer zero, and a 64-bit word proven zero converts to the
@@ -53,21 +244,28 @@ the full relationship using existing cast syntax:
 
 <!-- verified-example: mdtests/a_cast_contract_preserves_an_incoming_packed_pointer.md -->
 ```click
-requires ((struct node*)(word & ~1)) == p;
+requires ((word & ~1) as (struct node *)) == p;
 ```
 
-This equality includes designation and selected extent. It lets a copied word
+This equality includes provenance and selected bounds. It lets a copied word
 reconstruct `p` with those bounds. A modular callee must explicitly preserve
 such a relationship when callers need it; `ensures result == word` preserves
 only the number. Mathematical integers, integer model fields and pure numeric
 function arguments carry no C representation.
 
-Numeric tag arithmetic remains a separate theory. Checked low-bit additions,
-sets and clears on retained pointer representations keep their source pointer.
+Numeric tag arithmetic remains a separate theory. Low-bit additions, sets and
+clears on retained pointer representations keep their source pointer whatever
+the facts say: the evaluated word is the C expression, and facts never decide
+whether the carrier survives. The conditions that make the carrier meaningful,
+a bounded variable tag or a carry-free addition, are checked when the word is
+cast back to a pointer: a fact or a cited tag bound discharges each, an
+undecided one becomes an obligation, and a refuted one refuses the cast.
 Mask identities require the corresponding alignment and tag bounds; casting
 back requires the tag cleared. Incoming opaque words retain their identity
 through low-bit masks; newly set tag bits must be cleared before a cast can use
-the retained carrier. An address equation such as `(word & ~3) == address(p)`
+the retained carrier. A logical read of a stored word names its version under
+any spelling of the address; its stored value comes from the read-over-write
+equation, not from the cell's carrier. An address equation such as `(word & ~3) == address(p)`
 can recover numeric coordinates, but does not establish the full relationship
 or authorize a dereference. Clearing a word known to contain only tag bits
 recovers the unique null pointer.
@@ -101,13 +299,13 @@ is unavailable uses explicitly identified byte units.
 
 Pointer arithmetic stays inside the pointed-to object (C11 6.5.6p8): the
 result must designate an element of the object or the position one past its
-end. For a block whose extent the kernel records, a local array or a heap
-allocation, the displacement is checked against that extent. For a block
-whose extent it does not record, which is every pointer parameter and every
+end. For a block whose size the kernel records, a local array or a heap
+allocation, the displacement is checked against that size. For a block
+whose size it does not record, which is every pointer parameter and every
 symbolic or loaded pointer, the ranges the state holds in that block are the
-extent it knows: forming `p + k` owes that the result lies within an `owns`
+only bounds it knows: forming `p + k` owes that the result lies within an `owns`
 or `views` range of the object, one-past end included, or inside a `viewable`
-extent. A range the facts exclude the result from drops out; when they
+span. A range the facts exclude the result from drops out; when they
 exclude it from every held range the formation is refused as pointer
 arithmetic that left the object, and when one range is left undecided its
 bounds are owed as an obligation on the path where they fail; the normal path
@@ -162,7 +360,7 @@ value `v` is `(v >> 8k) & 0xFF`:
 The containing cell is found by a bounded lookup of the at most seven
 preceding constant offsets in the accessed block; it does no work for cells
 elsewhere in memory. Byte view reads apply to C execution only: a
-specification load reads a snapshot's cells without it.
+specification load reads the cells at its version point without it.
 
 The following stay refused. A byte of a pointer cell has no view: its
 representation is opaque, so a one-byte read of a copied pointer fails as a
@@ -183,9 +381,9 @@ reinterpretations that stay refused is
 
 The supported `malloc`, `calloc`, and `realloc` forms have a null outcome and a
 successful outcome. Success creates a fresh block identity at offset zero, with either
-the exact LP64 size of `struct T`, a verified typed extent such as
+the exact LP64 size of `struct T`, a verified typed size such as
 `count * 4`, `count * sizeof(uint8)`, or `count * sizeof(struct T)`, or an
-arbitrary positive byte extent. Heap identities are not reused within a proof.
+arbitrary positive byte size. Heap identities are not reused within a proof.
 Fresh `malloc` bytes are
 uninitialized, so ownership permits stores but does not make an unstored cell
 readable; successful `calloc` cells read as zero or null until overwritten.
@@ -197,9 +395,17 @@ are uninitialized until stored, and the complete pointer-array range is
 reclaimed by `free`. Matching pointer-array `calloc` uses the same range and
 initializes each cell to the canonical null pointer until a store overwrites it.
 
-Initialization is recorded apart from values. Fresh heap bytes and automatic
-storage start uninitialized; a store initializes its bytes, and nothing but
-the end of the object's lifetime makes them uninitialized again. A store the
+Initialization is recorded apart from values. Fresh heap bytes, automatic
+storage, and memory a contract holds as `uninitialized(p[a..b])` start
+uninitialized
+([uninitialized owned memory](../reference/language/index.md#uninitialized-owned-memory)),
+and a plain `owns`, `views`, or `consumes` clause requires the caller to have
+initialized the bytes it lends. A store initializes its bytes. A recognized
+`memcpy` can transfer unwritten bytes over previously initialized storage. For a
+possibly unwritten source, the copy needs exact offsets and size and an automatic
+or heap destination. Only initialized source bytes make the corresponding
+destination bytes readable, and bytes outside that span keep their initialization.
+A store the
 facts cannot place (`a[u] = 7` where `u` may name several elements), a call or
 loop havoc, or a join forgets cached values, but the bytes those values
 occupied stay initialized, so a later read of them is an initialized value the
@@ -222,28 +428,42 @@ too; a member nothing wrote is still a read of uninitialized storage. A
 successful `realloc` keeps the old block's initialized bytes initialized up
 to the new size, and the bytes it grows by start uninitialized.
 
+For a directly admitted initialized input range of complete scalar or pointer
+cells, the entry also publishes a pure fact of the form
+`forall (k: int32) { lo <= k and k < hi implies defined(p[k]) }`
+(or `uint64` for a wide range). The binder ranges over the clause's element
+coordinates. Use ordinary `instantiate` with the two bounds to select a read.
+Publication constructs one quantified fact per admitted clause; it does not
+visit the cells or inspect memory history. The fact describes the entry
+state, not every later state. Inactive guarded clauses, `uninitialized(...)`
+inputs, and constructor destination storage do not supply it. Aggregate ranges
+with padding or multiple cell types do not supply a scalar-array fact.
+See [`initialized_input_ranges_publish_definedness.md`](https://github.com/clicklang/click/blob/master/mdtests/initialized_input_ranges_publish_definedness.md),
+[`uninitialized_input_does_not_publish_definedness.md`](https://github.com/clicklang/click/blob/master/mdtests/uninitialized_input_does_not_publish_definedness.md),
+and [`initialized_input_fact_does_not_survive_free.md`](https://github.com/clicklang/click/blob/master/mdtests/initialized_input_fact_does_not_survive_free.md).
+
 A checked call retains input propositions independently established by the
 incoming context's indexed facts and scalar condition checker. Retention does
 not repeat memory or ownership derivations, and a pending call obligation
 cannot establish its own premise. Retained read terms keep their pre-call
-snapshot; they describe the post-call value only when checked read preservation
-connects the snapshots. See `mdtests/call_checked_input_facts_keep_prestate.md`.
+version point; they describe the post-call value only when checked read preservation
+connects the two points. See `mdtests/call_checked_input_facts_keep_prestate.md`.
 
 Heap arrays of structs are byte-backed allocations whose indexed member
 addresses add `i * sizeof(struct T)` before applying the field offset. This
-keeps the allocation extent and field access aligned with the declared ABI,
+keeps the allocation size and field access aligned with the declared ABI,
 including structs whose size is not a multiple of four.
 
 A pending `realloc` keeps its old live block and resources in place until the
 result is refined. Failure removes only the pending result. Success records a
 free edge for the old block, allocates a fresh block, copies the initialized
-cells whose complete byte ranges fit in the new extent, and transfers the
+cells whose complete byte ranges fit in the new size, and transfers the
 complete allocation and memory resources to the fresh block. The old and new
-resources use typed logical units when the extents are exactly divisible by
+resources use typed logical units when the sizes are exactly divisible by
 the pointer's element width and byte units otherwise. This applies to every
 pointer type `realloc` accepts, listed in
 [Heap allocation](../reference/language/c.md#heap-allocation), including raw
-byte extents. A partial cell is conservatively not
+byte sizes. A partial cell is conservatively not
 reintroduced as initialized. For a bounded zeroed `calloc`
 source, the successful result also records the preserved zeroed prefix; any
 grown tail is uninitialized and is not treated as zero.
@@ -252,7 +472,7 @@ Click tracks two different facts on the successful branch:
 
 - owned memory for the complete object permits reads and writes;
 - `allocation(p, bytes)` is the exclusive authority and obligation to end that
-  allocation's lifetime; `bytes` may be a supported symbolic runtime extent.
+  allocation's lifetime; `bytes` may be a supported symbolic runtime size.
 
 `free(p)` requires both facts for the complete allocation and consumes them.
 `free(NULL)` changes nothing. An interior, stack, opaque, or already-freed
@@ -266,14 +486,14 @@ storing, or overwriting it is not (see
 that live allocation authority was returned through the contract or freed.
 
 The allocation/null refinement and allocation/free transitions are recorded
-as memory-snapshot edges. Registering the pending result has an explicit
+as memory-derivation edges. Registering the pending result has an explicit
 memory-preserving edge, allowing existing loads and memory resource facts to cross the
 unresolved state. Failed allocation removes that metadata and returns to the
 pre-allocation memory identity without producing allocation authority.
-Successful allocation starts from the pending snapshot but introduces only
-its fresh, uninitialized block. A successful `free` also emits a checked heap
-`CHeapAllocationFreed` effect connecting its before and after snapshots,
-exact base, and possibly symbolic byte extent. This is deliberately distinct
+Successful allocation starts from the pending memory but introduces only
+its fresh, uninitialized block. A successful `free` records a `HeapFreed`
+step in the memory history, with the block's exact base and possibly
+symbolic byte size. This is deliberately distinct
 from an owned byte range: deallocation changes which allocation identities
 are live, while an owned range bounds ordinary stores. Exact contract
 checking and modular call verification therefore use the same allocation
@@ -304,18 +524,18 @@ requires separate(memory(dst[0..n]), memory(src[0..n]));
 This is intentionally C-like. C functions can be called with aliased pointers
 unless their contract rules that out.
 
-Ownership is located by the address it names, not by the spelling that
-introduced it. A memory resource is held at a pointer, and two pointers an
+Ownership is located by the address it names, not by the written form
+that introduced it. A memory resource is held at a pointer, and two pointers an
 *exact* equality proves equal are one address, so where a proof has introduced
 ownership through a name the C program does not use — the pointer payload of a
 matched resource arm is the case that matters, since it is a fresh symbolic
 pointer at any frontier — the arm's clauses are instantiated at the equal
 pointer instead. The read, the write, the cell's load identity, the child
 resources' arguments, and the body a later `fold` requires then all name the
-one address under the program's own spelling. Only an assumed pointer equality
+one address as the program writes it. Only an assumed pointer equality
 between two blocks does this, read from the index those facts are filed in: a
 disequality or a disjunction is not an alias, an equality inside one block is a
-`PointerOffsetEqual` that cannot exchange a block at all, and the exchange
+`AddressOffsetEqual` that cannot exchange a block at all, and the exchange
 never moves an offset. See
 [resources](resources.md) for the rule as it appears at `unfold` and `fold`,
 `mdtests/binding_cell_read_through_equal_local.md` for the reduction with its
@@ -333,14 +553,38 @@ requires viewable(p[0..n]);
 requires viewable((p + 1)[0..n - 1]);
 ```
 
-Segment forms are half-open `int32` element ranges. For `int32 p[]`,
-`viewable(p[0..n])` means cells `p[0]` through `p[n - 1]` are available for
-four-byte `int32` access. For `uint8 p[]`, the same spelling covers `n`
-one-byte elements.
+Segment forms are half-open element ranges whose cells have the type the
+range's base points to. For `int32 p[]`, `viewable(p[0..n])` means cells
+`p[0]` through `p[n - 1]` are available for four-byte `int32` access. For
+`uint8 p[]`, the same form covers `n` one-byte elements. The element is the
+pointee of the base's type as the elaborator types the base where the range
+is written, whatever form the base takes, and lowering reads only that
+stored type: there is no shape-based or `int32` fallback. A range whose base
+points to no integer, float or pointer is refused. `owns o[0][0..3]` for
+`uint8 **o` covers three bytes of `*o`
+(see
+[`a_byte_range_through_a_pointer_to_pointer_ends_at_its_last_byte.md`](https://github.com/clicklang/click/blob/master/mdtests/a_byte_range_through_a_pointer_to_pointer_ends_at_its_last_byte.md)).
+A loop clause's range, written in the contract or in a proof's `loop { ... }`,
+elaborates in the scope of that loop's head (see
+[`a_proof_loop_byte_range_through_a_pointer_to_pointer_matches_the_held_bytes.md`](https://github.com/clicklang/click/blob/master/mdtests/a_proof_loop_byte_range_through_a_pointer_to_pointer_matches_the_held_bytes.md)).
+A range in a proof script (`observe`, `release_view`, `unfold`, a branch's
+`ensuring` interface) elaborates where the proof states it, as a `have` goal
+there does (see
+[`a_byte_range_observed_through_a_pointer_to_pointer_is_its_held_bytes.md`](https://github.com/clicklang/click/blob/master/mdtests/a_byte_range_observed_through_a_pointer_to_pointer_is_its_held_bytes.md)).
+Function contracts, extern and library contracts, theorems and resource
+bodies elaborate their ranges from their declarations: a qualified static
+(`owns data::bytes[0..3]` for `static unsigned char bytes[3]` steps by one
+byte, see
+[`a_byte_range_over_a_qualified_static_array_steps_by_one_byte.md`](https://github.com/clicklang/click/blob/master/mdtests/a_byte_range_over_a_qualified_static_array_steps_by_one_byte.md)),
+a row of a multidimensional array, a global an extern contract names, and a
+resource body's fields and witnesses. A field segment takes its field's
+declared type. A whole object (`owns *obj`) and a struct range are carried
+as `int32` words that the record layout splits into fields, and a whole
+object of a symbolic layout (`p[0..sizeof<T>]`) is its bytes.
 
 Native `uint64` element ranges preserve their full counts.
 A prefix of the suffix at `p + (whole - remaining)` retains read authority
-when `remaining <= whole` and the requested extent is at most `remaining`.
+when `remaining <= whole` and the requested span is at most `remaining`.
 The first-byte read additionally requires a positive remaining count; the
 native bounds are not replaced by their low words. See
 [`native_nonempty_suffix_first_byte.md`](https://github.com/clicklang/click/blob/master/mdtests/native_nonempty_suffix_first_byte.md).
@@ -348,18 +592,18 @@ native bounds are not replaced by their low words. See
 A same-base prefix
 can be proved from a held view and an explicitly selected unsigned coverage
 bound. For byte elements, `requested <= held` covers the prefix; for wider
-elements, compare the complete nonwrapping byte extents as well. The source
-view must remain live in the destination memory snapshot. A low-word bound
+elements, compare the complete nonwrapping byte spans as well. The source
+view must remain live at the destination point. A low-word bound
 supplies no full-width coverage.
 A shifted byte subrange additionally needs its exact nonnegative offset to
-fit the source extent, and the requested count to fit the source extent
+fit the source span, and the requested count to fit the source span
 minus that offset. This subtraction guard prevents unsigned wrap from
 creating coverage. The query uses structural parent addresses or an explicitly
 selected source; it does not scan other ranges in the block.
 
 See [the native prefix fixtures](https://github.com/clicklang/click/blob/master/mdtests/native_view_prefix_narrowing.md)
 and [native byte-window fixtures](https://github.com/clicklang/click/blob/master/mdtests/native_view_window.md)
-for explicit proofs with `simp() using { ... }`.
+for explicit proofs with `deduce(...)`.
 
 Symbolic memory access usually needs:
 
@@ -376,7 +620,7 @@ A checked universal fact that reads every `int32` cell under the exact guard
 `0 <= k and k < n` also certifies `viewable(p[0..n])` for that same memory and
 base. This lets a modular copy or initialization postcondition re-establish the
 initialized prefix without an extra ad-hoc viewability proposition. A narrower
-guard, another base, or another memory snapshot does not establish the range.
+guard, another base, or a read at another version point does not establish the range.
 
 Use `viewable(p[lo..hi])` for the same kind of viewability fact when Click
 expects a proposition, for example in a composite resource `fact`. `viewable`
@@ -384,19 +628,19 @@ does not grant read or write authority; it only supplies the pure fact needed
 to justify loads from that range when the index bounds are known.
 
 In an explicit proof, use proposition-level `at(...)` to refer to viewability
-at a recorded program point:
+at a recorded point:
 
 <!-- verified-example: mdtests/viewable_segment_forms.md -->
 ```click
-have at(statement(0).entry, viewable(p[0..n])) by {
-    assumption();
+have at(region(0).entry, viewable(p[0..n])) by {
+    close();
 }
 ```
 
-This snapshots the whole viewability proposition. In particular, its pointer,
-range bounds, and memory state are all interpreted at `statement(0).entry`.
-Writing `viewable(at(statement(0).entry, p)[0..n])` is not equivalent: that
-would snapshot the pointer expression but still ask whether it is viewable in
+This reads the whole viewability proposition at that point. In particular, its pointer,
+range bounds, and memory state are all interpreted at `region(0).entry`.
+Writing `viewable(at(region(0).entry, p)[0..n])` is not equivalent: that
+would read only the pointer expression there but still ask whether it is viewable in
 the current memory.
 
 ## Old memory
@@ -405,7 +649,7 @@ the current memory.
 
 <!-- verified-example: mdtests/c_fragments_in_contracts.md -->
 ```click
-ensures p[0] == old(p[0]) by auto();
+ensures p[0] == old(p[0]);
 ```
 
 For quantified old-memory postconditions:
@@ -414,7 +658,7 @@ For quantified old-memory postconditions:
 ```click
 ensures segment_unchanged: forall (k: int32) {
     0 <= k and k < n implies p[k] == old(p[k])
-} by auto();
+};
 ```
 
 Pointer-writing loops do not implicitly preserve old memory. Use explicit loop
@@ -426,9 +670,7 @@ When an array parameter is passed to a pure Click function or predicate,
 <!-- verified-example: mdtests/compare_swap2_permutation.md -->
 ```click
 ensures pair_permutation: permutation::permutation(p, old(p), 0, 2) by {
-    execute();
-    unfold(permutation::permutation);
-    simp();
+    reveal(permutation::permutation(p, old(p), 0, 2));
 }
 ```
 
@@ -437,18 +679,19 @@ carries function-entry memory. Both carry the same C pointer value unless the
 pointer variable itself changed.
 
 Freeing an allocation ends its lifetime only in the current and later states. A load
-inside `old(...)` remains a historical entry-state value when the entry
-permissions and bounds justified that load; the corresponding current-state
-load is still rejected as use-after-free.
+inside `old(...)` remains a historical entry-state value. A proof term's load is
+a logical read, which needs no permission in its state; only a load the state
+shows freed or ended is refused, so the corresponding current-state load is
+rejected as use-after-free.
 
 ## Write footprints and frames
 
 Caller-owned ranges retained across a checked call use the shared address-class
 owner selector. A transitive equality between native model pointers can select
-a retained field even when the pointer spellings have different symbolic
-blocks. Coverage still checks the complete byte extent; borrowed views do not
-become owned frames, and withdrawing an alias removes its lookup support.
-Recorded call snapshots can outlive the equality-input lineage that first
+a retained field even when the pointer representations have different symbolic
+blocks. Coverage still checks the complete byte span; borrowed views do not
+become owned frames, and a context without the alias has no lookup support.
+Recorded call states can outlive the equality-input lineage that first
 prepared their frame index. During recheck that index may identify a candidate
 owner, but the current equality graph must establish the candidate's address;
 the earlier graph supplies no equality evidence. This uses only the selected
@@ -509,6 +752,17 @@ int32 local_array_roundtrip() {
 The local array block is ordinary memory for load/store semantics, but it does
 not count as an external mutation.
 
+A local's frame owns its bytes, so a function can lend a local array, or a
+scalar's address, to a callee that owns its buffer, such as
+`snprintf(tmp, sizeof(tmp), ...)`. Owning memory lets a callee write it but
+does not say it did: a callee states the bytes it initialized with `ensures
+defined(...)`, which its own proof checks, and after the call the caller may
+read exactly those. The generated `snprintf` contract states `defined` for
+each character it writes. Without such a postcondition a never-written cell
+stays unreadable, even after a callee that owned it
+(`mdtests/a_local_lent_to_an_owning_callee_is_initialized_after_the_call.md`,
+`mdtests/a_local_no_callee_owned_is_still_uninitialized.md`).
+
 ## Click array refs
 
 A pure Click function or predicate parameter written as an array or pointer:
@@ -522,7 +776,7 @@ predicate same_first(a: int32[], b: int32[]) {
 
 receives pure array refs for `a` and `b`. Each ref carries:
 
-- a `CMemory` snapshot
+- the source program point and its memory view, or a bare memory view for a producer without a recorded point
 - a C pointer
 - an element type, currently `int32` or `uint8`
 
@@ -530,7 +784,11 @@ Indexing `a[k]` inside the predicate loads from `a`'s carried memory, not from
 some global ambient predicate memory. The element type decides pointer scaling
 and whether the load yields an `int32` or `uint8` value. This lets
 `same_first(p, old(p))`, or the standard `permutation::permutation(p, old(p), lo, hi)`,
-compare post-state `p` to entry-state `p` without copying a snapshot array.
+compare post-state `p` to entry-state `p` without copying an array.
+
+A recorded heap array can use its allocation point or a later write as its
+version. Effects on other known objects preserve that version. Releasing the
+allocation retires its indexed version.
 
 See [Surface Click and Kernel Click](surface-and-kernel.md) for the full C-pointer versus Click-array-ref
 model.

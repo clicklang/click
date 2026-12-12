@@ -3,9 +3,9 @@
 `run_suite` is verified against named contracts on its table fields alone, the
 way `c_named_function_contract_fields.md` verifies `use_callbacks`: two fields
 share a signature and carry different behavior. The caller passes
-`&suite`, so each required fact is discharged by concrete formation from the
-address the initializer named — `propagate` must refine `Propagate` and `copy`
-must refine `Copy`. Binding a field to the other function changes the result,
+`&suite`, so explicit refinement theorems establish `Propagate(&propagate)` and
+`Copy(&copy)`. Ordinary equality reasoning carries those contracts to the
+corresponding initialized fields before the call. Binding a field to the other function changes the result,
 so the two facts cannot be confused.
 
 ```c filename=abstract_table.c
@@ -57,18 +57,25 @@ contract int32 Copy() {
 }
 
 int32 propagate() {
-    ensures result == 3 by auto();
+    ensures result == 3;
 }
 
 int32 copy() {
-    ensures result == 5 by auto();
+    ensures result == 5;
 }
 
 int32 run_suite(const struct callbacks *callbacks) {
     views callbacks_storage(callbacks);
     requires Propagate(callbacks->propagate);
     requires Copy(callbacks->copy);
-    ensures result == 35 by auto();
+    ensures result == 35;
+}
+
+theorem propagate_contract() {
+    ensures Propagate(&propagate) by { reveal(Propagate(&propagate)); close(); }
+}
+theorem copy_contract() {
+    ensures Copy(&copy) by { reveal(Copy(&copy)); close(); }
 }
 
 int32 caller() {
@@ -76,9 +83,12 @@ int32 caller() {
     views suite.copy;
     ensures result == 35;
 } by {
+    apply(propagate_contract());
+    apply(copy_contract());
+    have Propagate(suite.propagate) by close();
+    have Copy(suite.copy) by close();
     fold(callbacks_storage(&suite));
-    execute();
-    simp();
+    step();
 }
 ```
 

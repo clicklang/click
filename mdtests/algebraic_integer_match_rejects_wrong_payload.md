@@ -8,13 +8,13 @@ function identity(b: Box) -> Box {
 theorem wrong(b: Box, n: Integer) {
     requires b == Box::Box(n);
     ensures identity(b) == Box::Box(n + 1) by {
-        unfold(identity(b));
-        rewrite(b == Box::Box(n));
-        normalize();
+        reveal(identity(b));
+        rewrite(b, Box::Box(n));
+        close();
     }
 }
 ```
 
 ```expect
-fail: `normalize` goal did not normalize to true
+fail: could not establish `identity(Box::Box(n)) == Box::Box((n + 1))`
 ```

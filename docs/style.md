@@ -68,20 +68,27 @@ diagnostic.
 
 ## Proof example conventions
 
-For a function whose proof needs only the default automation, omit the proof
-clause. Use `by auto();` when an example is explaining that automation explicitly.
-For a one-tactic proof, use `by T(args);`, such as `by simp();` or
-`by assumption();`. Braces are optional around that single tactic. Use
-`by { ... }` for a sequence of tactics. Call-style tactics always take
-parentheses, including `simp()` and `auto()`. Structural forms such as `if`,
-`match`, and `have` retain their own grammar. For binary proof splits
-(`if` and `branch`), write `then` exactly when an `ensuring` interface precedes
-the arms. Call modifiers follow the
-parenthesized head, as in `close_invariants() by { ... }`.
+For a function whose proof needs only the implicit tail, which runs the
+remaining C and closes every open goal, omit the proof clause. A script
+needs no final closer. Where work follows at function exit, step there with
+`step_until(function.exit);`, and where paths need different work, write
+`branch` at the C `if`, or a proof `if` before the C, with each arm stepping
+to exit. For a one-tactic
+proof, use `by T(args);`, such as `by close();`, or `by close();` for a
+claim with no C left, such as a `have` or a pure theorem. Braces
+are optional around that single tactic. Use `by { ... }` for a sequence of
+tactics. Call-style tactics always take parentheses, including `close()`.
+Write `close()`, `deduce`, and `step_until`. The parser refuses
+`known`, `solve`, `assumption`, `auto`, `arithmetic`, `execute`, and
+`execute_until`. Structural forms such as `if`, `match`, and `have` retain their
+own grammar. Write `then` after a proof `if`'s `ensuring` interface. In a
+`branch`, write `true => { ... }` and `false => { ... }` inside the arm block.
+Call modifiers follow the
+parenthesized head, as in `step() by { ... }`.
 
-End call statements with `;`, including calls with a `using { ... };` list.
+End call statements with `;`, including `deduce(P, Q);`.
 Do not add a trailing semicolon to proof-control blocks such as `by { ... }`,
-`if`, `both`, or `loop`. The parser still accepts redundant semicolons.
+`if`, `all`, or `loop`. The parser still accepts redundant semicolons.
 Generated premise lists put each premise on its own line. Wrap long premises
 and certificate entries near 100 columns with a further four-space indentation;
 keep quoted literals and individual tokens intact.
@@ -103,9 +110,15 @@ it is not an execution target. See
 - A **function head** (of a verified function, an `extern`, or a `contract`)
   restates a target-language declaration. Write it as the source writes the
   declaration: `long long` where the source says `long long`, `int` where it
-  says `int`. Click checks the head's exact types; the spelling is this
+  says `int`. Click checks the head's exact types; the written form is this
   convention.
 - **Kernel Click** is the explicit proof core. It has no textual user syntax.
+- **Lowering** turns a Surface term into a kernel term, **raising** turns a
+  kernel term into a Surface term, and **printing** turns a Surface term into
+  text. What an author or a target-language source wrote is its **source
+  text**. A kernel term **raises** when raising gives a Surface term that
+  lowers back to it. Do not write *spell*, *spelling*, or *spellable*: say
+  raise, print, source text, form, or name, whichever is meant.
 - A **C fragment** is C syntax embedded in Surface Click and elaborated into
   Kernel Click meaning.
 - A **sidecar** is a `.click` file that specifies one or more target-language
@@ -115,7 +128,7 @@ it is not an execution target. See
 - **Proof state** is the user-facing model of the current goals, facts,
   resources, and execution frontier.
 - A **proof object** is the kernel-owned persistent representation of semantic
-  proof state, open branches, and focus. **Proof provenance** is the separate
+  proof state, open branches, and focus. **Proof lineage** is the separate
   language-layer record of surface-expressible checked operations. Use both
   terms in Internals, not as artifacts that proof authors manipulate.
 - A **certificate** is a surface-expressible explicit proof used as
@@ -128,36 +141,49 @@ it is not an execution target. See
 - A **kernel derivation** is standalone trusted typed evidence produced by a
   kernel rule. A checked proof-object successor can also embody transition
   authority without retaining a separate derivation value. Don't call a
-  certificate, proof provenance, or an evolving proof object a kernel
+  certificate, proof lineage, or an evolving proof object a kernel
   derivation.
 - **Expansion** replaces smart proof source with an extracted explicit proof
   and verifies the complete rewritten source through ordinary verification.
 - Use **round-trip validation** for checking generated proof text through the
   ordinary verifier. Don't present it as a separate phase of ordinary
   verification.
-- A **program point** is a location in C. An **execution frontier** combines
-  one current program point with its symbolic state and pending continuations.
+- A **point** is a node in the code's region tree (`function.entry`,
+  `region(N).exit`, a statement's entry or exit, a label, a `mark` name). It
+  is only an identity and holds no data. A **location** is a position in the C
+  source text; use it only when talking about the source itself, as in
+  diagnostics. An **execution frontier** combines the current point with its
+  symbolic state and pending continuations.
   Use *frontier* only as its short form.
 - A **proof branch** is one independently evolving open proof. A **C branch**
   is source control flow with syntactic arms, and an **execution path** is one
   symbolic route through C. Do not use these terms interchangeably.
-- A **visit** is one execution path's arrival at a program point. A
-  **snapshot** is immutable symbolic state retained from a selected visit; a
-  **snapshot selector** names it using a program point or proof-local mark.
-  Don't call a proof mark a program point.
+- On a proof path, `at(x, e)` means `e` when the path was at point `x`; a
+  proof path reaches each point at most once. A **version point** is the point
+  a memory read is lowered to. *Program point* is a synonym for point, for
+  where *point* alone reads too vaguely. Neither word means the memory or
+  state at a place: "the memory at a point" is not an object a proof refers
+  to; what is known there is facts about reads there. Don't use *state*,
+  *memory state* or *visit* as user-facing concepts.
+- `old`, `at`, `exact`, `shadowed` and `defined` are the **special forms**:
+  built-in syntax that changes how its argument is read or lowered. `old`,
+  `at` and `exact` are **point selectors**; `shadowed` reads a proof binder's
+  history; `defined` is a proposition. Call them by
+  these names, not constructs, wrappers, operators or built-ins, and don't
+  extend either name to other built-in syntax such as `result` or `count`.
 - A **proposition** is a neutral logical statement. A **claim** is selected for
   verification, a **goal** is open in a proof, and an **obligation** is
   generated by a semantic rule.
 - A **fact** is an established proposition. An **assumption** is accepted as an
   input in the current context; a **premise** is consumed by one rule.
-- A **load term** reads one memory snapshot. Its **load variable** is the
+- A **load term** is a read at its version point. Its **load variable** is the
   canonical form shared across derivation steps that don't write the cell.
-  Crossing a write requires explicit **fact transport**, not a snapshot bridge.
+  Crossing a write requires explicit **fact transport**, not a state bridge.
 - An **execution fact** is produced while symbolically executing a path. A
   **memory-effect fact** is the retained subset that carries mutation, free, or
   transport evidence. Use the qualified term; bare *effect fact* is easily
   confused with a contract effect.
-- A **memory derivation DAG** records how memory snapshots were produced. Don't
+- A **memory derivation DAG** records how kernel memory values were produced. Don't
   shorten this to *memory DAG* in explanatory prose.
 
 Use the [glossary](reference/glossary.md) for the full vocabulary.
@@ -174,7 +200,7 @@ related entries.
 
 State syntax and variants, class, accepted proof state, consumed and produced
 state, checking behavior, smart-search failure behavior when applicable,
-expansion and profiling behavior, a verified example, and retired spellings.
+expansion and profiling behavior, a verified example, and retired forms.
 
 ### Command
 

@@ -1,10 +1,9 @@
 # conditional call ensure discharged by explicit modus ponens
 
 A callee's conditional ensure reaches the caller as an implication fact.
-Once the caller's branch establishes the antecedent, `simp() using` with
+Once the caller's branch establishes the antecedent, `deduce` with
 exactly the antecedent and the implication must prove the consequent, and
-its certificate must lower to the explicit bounded rule (`extract` of the
-discharged consequent, then `assumption`) rather than reporting a missing
+its certificate must lower to the explicit bounded rule (`apply(fact)`, then `known`) rather than reporting a missing
 simple proof rule.
 
 ```c filename=set_five.c
@@ -33,25 +32,26 @@ int32 set_five(int32* cell) {
     owns cell[0..1];
     ensures result == 0 or result == 1;
     ensures result == 1 implies cell[0] == 5;
-} by auto();
+}
 
 int32 use_five(int32* cell) {
     owns cell[0..1];
 } by {
     step();
     step();
-    if c(flag) == 1 {
+    step();
+    if program::flag == 1 {
         have cell[0] == 5 by {
-            simp() using {
-                c(flag) == 1;
-                c(flag) == 1 implies cell[0] == 5;
-            };
+            deduce(
+                program::flag == 1,
+                program::flag == 1 implies cell[0] == 5
+            );
         }
-        execute();
-        assumption();
+        step_until(function.exit);
+        close();
     } else {
-        execute();
-        assumption();
+        step_until(function.exit);
+        close();
     }
 }
 ```

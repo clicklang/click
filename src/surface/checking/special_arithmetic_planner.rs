@@ -1,24 +1,34 @@
-//! Bounded selection of typed certificates for pointer and finite-float facts.
-//! The kernel checker, not this selector, is authoritative.
+//! Bounded planning for pointer, finite-float, and native arithmetic facts.
+//! Plans expand into ordinary library applications and normalization.
 
 use super::*;
+#[cfg(test)]
+use crate::kernel::FloatCondition;
+use crate::kernel::MachineBinaryOp;
+#[cfg(test)]
+use crate::kernel::binary_node;
+use crate::kernel::binary_term;
+use crate::kernel::cast_term;
 use crate::kernel::proof::arithmetic_special::{
-    SpecialArithmeticCertificate as KernelCertificate, SpecialArithmeticNode as KernelNode,
-    signed_constant_bound_on, signed_definedness_operands,
+    SpecialArithmeticNode as KernelNode, SpecialArithmeticPlan as KernelPlan, float_bound_weakens,
+    is_float_bound, signed_constant_bound_on_view, signed_definedness_query,
 };
-use crate::kernel::{CFloatClassification, CFloatCondition, ConditionTerm, Proposition};
-use crate::surface::{ArithmeticCertificate, SpecialArithmeticCertificate, SpecialArithmeticNode};
+use crate::kernel::{CompareRelation, MachineIntegerType};
+use crate::kernel::{FloatClassification, Proposition};
+use crate::kernel::{OffsetTree as _, OffsetView};
+use crate::kernel::{constant_i64, constant_u32, constant_u64};
+use crate::surface::{SpecialArithmeticNode, SpecializedCompositionPlan};
 
-pub(super) fn plan_special_arithmetic_certificate(
+pub(super) fn plan_special_arithmetic(
     goal: &Proposition,
     premises: &[Proposition],
-) -> Option<KernelCertificate> {
+) -> Option<KernelPlan> {
     if !charge_proposition(goal) {
         return None;
     }
     if let Proposition::ConditionIs(condition, value) = goal
         && crate::kernel::PureFactContext::new()
-            .widened_unsigned_sum_bound_premises(condition)
+            .widened_unsigned_sum_bound_premises(condition.producer_view())
             .is_some()
     {
         let context = premises
@@ -26,8 +36,8 @@ pub(super) fn plan_special_arithmetic_certificate(
             .fold(crate::kernel::PureFactContext::new(), |context, premise| {
                 context.assume_proposition(premise.clone())
             });
-        if context.decide_widened_sum_bound(condition) == Some(*value) {
-            return Some(KernelCertificate {
+        if context.decide_widened_sum_bound(condition.producer_view()) == Some(*value) {
+            return Some(KernelPlan {
                 nodes: vec![KernelNode::UnsignedSumBound {
                     bounds: (0..premises.len()).collect(),
                     result: goal.clone(),
@@ -40,18 +50,20 @@ pub(super) fn plan_special_arithmetic_certificate(
     // exactly the listed premises that bound an operand by a constant of
     // the goal's width. The kernel recomputes the operand ranges and
     // refuses a result that can leave that width.
-    if let Some((width, left, right, _)) = signed_definedness_operands(goal) {
+    if let Some((width, operands, _)) = signed_definedness_query(goal) {
         let bounds = premises
             .iter()
             .enumerate()
             .filter_map(|(i, p)| {
                 (charge_proposition(p)
-                    && (signed_constant_bound_on(width, p, left).is_some()
-                        || signed_constant_bound_on(width, p, right).is_some()))
+                    && (signed_constant_bound_on_view(width, p, operands[0].operand_view())
+                        .is_some()
+                        || signed_constant_bound_on_view(width, p, operands[1].operand_view())
+                            .is_some()))
                 .then_some(i)
             })
             .collect();
-        return Some(KernelCertificate {
+        return Some(KernelPlan {
             nodes: vec![KernelNode::SignedDefined {
                 width,
                 bounds,
@@ -60,8 +72,21 @@ pub(super) fn plan_special_arithmetic_certificate(
             conclusion: 0,
         });
     }
+    if is_float_bound(goal)
+        && let Some(premise) = premises
+            .iter()
+            .position(|premise| charge_proposition(premise) && float_bound_weakens(premise, goal))
+    {
+        return Some(KernelPlan {
+            nodes: vec![KernelNode::FloatBound {
+                premise,
+                result: goal.clone(),
+            }],
+            conclusion: 0,
+        });
+    }
     if let Some(finite) = float_finite_premise(goal, premises) {
-        return Some(KernelCertificate {
+        return Some(KernelPlan {
             nodes: vec![KernelNode::FloatReflexive {
                 finite,
                 result: goal.clone(),
@@ -70,7 +95,7 @@ pub(super) fn plan_special_arithmetic_certificate(
         });
     }
     if is_alignment_goal(goal) {
-        return Some(KernelCertificate {
+        return Some(KernelPlan {
             nodes: vec![KernelNode::PointerAlignment {
                 premise: premises
                     .iter()
@@ -93,7 +118,7 @@ pub(super) fn plan_special_arithmetic_certificate(
                     .then_some(i)
             })
             .collect();
-        return Some(KernelCertificate {
+        return Some(KernelPlan {
             nodes: vec![KernelNode::PointerTranslation {
                 relation,
                 bounds,
@@ -119,7 +144,7 @@ pub(super) fn plan_special_arithmetic_certificate(
             })
             .collect();
         if !alignments.is_empty() {
-            return Some(KernelCertificate {
+            return Some(KernelPlan {
                 nodes: vec![KernelNode::PointerWordEquality {
                     relation,
                     alignments,
@@ -128,6 +153,15 @@ pub(super) fn plan_special_arithmetic_certificate(
                 conclusion: 0,
             });
         }
+    }
+    if let Some(bounds) = cast_identity_bounds(goal, premises) {
+        return Some(KernelPlan {
+            nodes: vec![KernelNode::IntegerCastIdentity {
+                bounds,
+                result: goal.clone(),
+            }],
+            conclusion: 0,
+        });
     }
     if is_bitvector64_goal(goal) {
         let alignments = premises
@@ -141,7 +175,7 @@ pub(super) fn plan_special_arithmetic_certificate(
             })
             .collect::<Vec<_>>();
         if !alignments.is_empty() {
-            return Some(KernelCertificate {
+            return Some(KernelPlan {
                 nodes: vec![KernelNode::PointerWordFromAlignment {
                     alignments,
                     result: goal.clone(),
@@ -153,11 +187,11 @@ pub(super) fn plan_special_arithmetic_certificate(
     None
 }
 
-pub(in crate::surface) fn special_plan_to_surface_certificate(
-    plan: &KernelCertificate,
-    premises: &[ClickProposition],
-    goal: &ClickProposition,
-) -> ArithmeticCertificate {
+pub(in crate::surface) fn special_plan_to_surface(
+    plan: &KernelPlan,
+    premises: &[SyntaxProposition],
+    goal: &SyntaxProposition,
+) -> SpecializedCompositionPlan {
     let nodes = plan
         .nodes
         .iter()
@@ -190,6 +224,10 @@ pub(in crate::surface) fn special_plan_to_surface_certificate(
                     result: goal.clone(),
                 }
             }
+            KernelNode::FloatBound { premise, .. } => SpecialArithmeticNode::FloatBound {
+                premise: *premise,
+                result: goal.clone(),
+            },
             KernelNode::FloatReflexive { finite, .. } => SpecialArithmeticNode::FloatReflexive {
                 finite: *finite,
                 result: goal.clone(),
@@ -206,60 +244,7 @@ pub(in crate::surface) fn special_plan_to_surface_certificate(
                     result: goal.clone(),
                 }
             }
-            KernelNode::IntegerOperationIdentity { bounds, .. } => {
-                SpecialArithmeticNode::IntegerOperationIdentity {
-                    bounds: bounds.clone(),
-                    result: goal.clone(),
-                }
-            }
-            KernelNode::IntegerProductBounds { bounds, .. } => {
-                SpecialArithmeticNode::IntegerProductBounds {
-                    bounds: bounds.clone(),
-                    result: goal.clone(),
-                }
-            }
-            KernelNode::IntegerDivisionBounds { bounds, .. } => {
-                SpecialArithmeticNode::IntegerDivisionBounds {
-                    bounds: bounds.clone(),
-                    result: goal.clone(),
-                }
-            }
-            KernelNode::IntegerMultiplyOrder { bounds, .. } => {
-                SpecialArithmeticNode::IntegerMultiplyOrder {
-                    bounds: bounds.clone(),
-                    result: goal.clone(),
-                }
-            }
-            KernelNode::IntegerQuotientBound { bounds, .. } => {
-                SpecialArithmeticNode::IntegerQuotientBound {
-                    bounds: bounds.clone(),
-                    result: goal.clone(),
-                }
-            }
-            KernelNode::IntegerBoundExclusion { bounds, .. } => {
-                SpecialArithmeticNode::IntegerBoundExclusion {
-                    bounds: bounds.clone(),
-                    result: goal.clone(),
-                }
-            }
-            KernelNode::IntegerRelationTransport { bounds, .. } => {
-                SpecialArithmeticNode::IntegerRelationTransport {
-                    bounds: bounds.clone(),
-                    result: goal.clone(),
-                }
-            }
-            KernelNode::IntegerPolynomialIdentity { bounds, .. } => {
-                SpecialArithmeticNode::IntegerPolynomialIdentity {
-                    bounds: bounds.clone(),
-                    result: goal.clone(),
-                }
-            }
-            KernelNode::IntegerQuotientShift { bounds, .. } => {
-                SpecialArithmeticNode::IntegerQuotientShift {
-                    bounds: bounds.clone(),
-                    result: goal.clone(),
-                }
-            }
+
             KernelNode::SignedDefined { width, bounds, .. } => {
                 SpecialArithmeticNode::SignedDefined {
                     width: *width,
@@ -270,26 +255,18 @@ pub(in crate::surface) fn special_plan_to_surface_certificate(
         })
         .collect();
     let (premises, nodes) = cited_premises_only(premises, nodes);
-    ArithmeticCertificate::special(SpecialArithmeticCertificate {
+    SpecializedCompositionPlan {
         premises,
         nodes,
         conclusion: plan.conclusion,
-    })
+    }
 }
 
 /// The premise indices a node cites, for renumbering.
 fn cited_premise_indices(node: &mut SpecialArithmeticNode) -> Vec<&mut usize> {
     match node {
-        SpecialArithmeticNode::IntegerProductBounds { bounds, .. }
-        | SpecialArithmeticNode::IntegerDivisionBounds { bounds, .. }
-        | SpecialArithmeticNode::IntegerMultiplyOrder { bounds, .. }
-        | SpecialArithmeticNode::IntegerQuotientBound { bounds, .. }
-        | SpecialArithmeticNode::IntegerBoundExclusion { bounds, .. }
-        | SpecialArithmeticNode::IntegerRelationTransport { bounds, .. }
-        | SpecialArithmeticNode::IntegerPolynomialIdentity { bounds, .. }
-        | SpecialArithmeticNode::IntegerQuotientShift { bounds, .. }
+        SpecialArithmeticNode::IntegerPolynomialIdentity { bounds, .. }
         | SpecialArithmeticNode::IntegerCastIdentity { bounds, .. }
-        | SpecialArithmeticNode::IntegerOperationIdentity { bounds, .. }
         | SpecialArithmeticNode::UnsignedSumBound { bounds, .. }
         | SpecialArithmeticNode::SignedDefined { bounds, .. } => bounds.iter_mut().collect(),
         SpecialArithmeticNode::PointerTranslation {
@@ -306,7 +283,10 @@ fn cited_premise_indices(node: &mut SpecialArithmeticNode) -> Vec<&mut usize> {
         SpecialArithmeticNode::PointerWordFromAlignment { alignments, .. } => {
             alignments.iter_mut().collect()
         }
-        SpecialArithmeticNode::FloatReflexive { finite, .. } => vec![finite],
+        SpecialArithmeticNode::FloatReflexive { finite, .. }
+        | SpecialArithmeticNode::FloatBound {
+            premise: finite, ..
+        } => vec![finite],
     }
 }
 
@@ -316,9 +296,9 @@ fn cited_premise_indices(node: &mut SpecialArithmeticNode) -> Vec<&mut usize> {
 /// require each to be exactly available again when it is rechecked, though
 /// the proof never depends on them.
 fn cited_premises_only(
-    premises: &[ClickProposition],
+    premises: &[SyntaxProposition],
     mut nodes: Vec<SpecialArithmeticNode>,
-) -> (Vec<ClickProposition>, Vec<SpecialArithmeticNode>) {
+) -> (Vec<SyntaxProposition>, Vec<SpecialArithmeticNode>) {
     let mut cited = vec![false; premises.len()];
     for node in &mut nodes {
         for index in cited_premise_indices(node) {
@@ -345,6 +325,56 @@ fn cited_premises_only(
     (kept, nodes)
 }
 
+/// For a goal `to_integer((T)x) == to_integer(x)`, either side first, the
+/// first premises `lo <= to_integer(x)` and `to_integer(x) <= hi`, as written
+/// or as a native comparison's Integer reading, with constant endpoints
+/// inside `T`'s range. A widening of a narrow binder `x` instead cites the
+/// range facts `x`'s introduction filed, matched exactly as filed.
+fn cast_identity_bounds(goal: &Proposition, premises: &[Proposition]) -> Option<Vec<usize>> {
+    use crate::kernel::IntegerTerm;
+    use crate::kernel::machine_integer::conversion::{cast_operands, narrow_widening};
+    let Some((crate::kernel::IntegerComparisonOperator::Equal, [a, b], true)) =
+        &goal.written_integer_comparison()
+    else {
+        return None;
+    };
+    let (observed, original): (&IntegerTerm, &IntegerTerm) = [(a, b), (b, a)]
+        .into_iter()
+        .map(|(observed, original)| (observed.as_ref(), original.as_ref()))
+        .find(|(observed, original)| {
+            narrow_widening(observed, original) || cast_operands(observed).contains(original)
+        })?;
+    // The identity's destination is the format of the observation's value
+    // reading (rule W), as `integer_cast_identity` checks it.
+    let IntegerTerm::Machine(machine) = observed.value_read() else {
+        return None;
+    };
+    let (min, max) = machine.ty().format().bounds();
+    let bound = |lower: bool| {
+        premises.iter().position(|premise| {
+            // A bound with an exact native spelling is filed natively, as
+            // `x <= 4294967295u64`; its Integer reading is the bound.
+            let readings =
+                crate::kernel::machine_integer::comparison::integer_observations_of_native_comparison(premise);
+            std::iter::once(premise).chain(&readings).any(|reading| {
+                let Some((crate::kernel::IntegerComparisonOperator::LessEqual, [left, right], true)) = &reading.written_integer_comparison() else {
+                    return false;
+                };
+                let (endpoint, operand) = if lower { (left, right) } else { (right, left) };
+                operand.as_ref() == original
+                    && endpoint.as_const().is_some_and(|endpoint| {
+                        if lower {
+                            endpoint >= &min
+                        } else {
+                            endpoint <= &max
+                        }
+                    })
+            })
+        })
+    };
+    Some(vec![bound(true)?, bound(false)?])
+}
+
 fn is_positive_alignment(p: &Proposition) -> bool {
     matches!(p, Proposition::ConditionIs(condition, true) if alignment_shape(condition).is_some())
 }
@@ -365,28 +395,37 @@ fn alignment_is_relevant(
 
 fn proposition_mentions_pointer(
     proposition: &Proposition,
-    target: &crate::kernel::Pointer,
+    target: &crate::kernel::Address,
 ) -> bool {
     let mut pending = vec![proposition];
+    let mut shared_seen = std::collections::HashSet::new();
     while let Some(current) = pending.pop() {
         match current {
             Proposition::ConditionIs(condition, _) => {
-                let mut terms = Vec::new();
-                match condition {
-                    ConditionTerm::Bitvector32Equal(left, right)
-                    | ConditionTerm::Bitvector64Equal(left, right)
-                    | ConditionTerm::Bitvector32SignedLessThan(left, right)
-                    | ConditionTerm::Bitvector32SignedLessEqual(left, right)
-                    | ConditionTerm::Bitvector32SignedGreaterThan(left, right)
-                    | ConditionTerm::Bitvector32SignedGreaterEqual(left, right) => {
-                        terms.push(left.as_ref());
-                        terms.push(right.as_ref());
-                    }
-                    _ => {}
-                }
-                for term in terms {
-                    if term_mentions_pointer(term, target) {
-                        return true;
+                if let Some(view) =
+                    crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(
+                        condition.producer_view(),
+                    )
+                {
+                    for operand in &view.operands {
+                        let mut pending = vec![operand.operand_view()];
+                        while let Some(term) = pending.pop() {
+                            if let crate::kernel::MachineOperandView::Shared(root) = term
+                                && !shared_seen.insert(root.id())
+                            {
+                                continue;
+                            }
+                            if crate::instrumentation::deadline_exceeded_with_work(1) {
+                                return false;
+                            }
+                            if let Some((_, _, children)) = term.binary() {
+                                pending.extend(children);
+                            } else if let Some(leaf) = term.read_source()
+                                && term_mentions_pointer(&leaf, target)
+                            {
+                                return true;
+                            }
+                        }
                     }
                 }
             }
@@ -403,31 +442,38 @@ fn proposition_mentions_pointer(
     false
 }
 
-fn term_mentions_pointer(term: &Bitvector32Term, target: &crate::kernel::Pointer) -> bool {
+fn term_mentions_pointer(term: &OldMachineTerm, target: &crate::kernel::Address) -> bool {
     let mut pending = vec![term];
     while let Some(current) = pending.pop() {
         match current {
-            Bitvector32Term::PointerAddress(pointer, _) => {
-                if bounded_pointer_equal(pointer, target) {
+            OldMachineTerm::IntegerAddress(pointer, _) => {
+                if bounded_address_equal(pointer, target) {
                     return true;
                 }
             }
-            Bitvector32Term::Add(left, right)
-            | Bitvector32Term::Subtract(left, right)
-            | Bitvector32Term::Multiply(left, right)
-            | Bitvector32Term::UInt64Add(left, right)
-            | Bitvector32Term::UInt64Subtract(left, right)
-            | Bitvector32Term::UInt64Multiply(left, right)
-            | Bitvector32Term::UInt64Divide(left, right)
-            | Bitvector32Term::UInt64Remainder(left, right)
-            | Bitvector32Term::UInt64BitwiseAnd(left, right)
-            | Bitvector32Term::UInt64BitwiseOr(left, right)
-            | Bitvector32Term::Float32Binary { left, right, .. }
-            | Bitvector32Term::Float64Binary { left, right, .. } => {
+            OldMachineTerm::FloatArithmetic(operation) => {
+                pending.extend(operation.written_operands())
+            }
+            binary_term!(Bits32, Add, left, right)
+            | binary_term!(Bits32, Subtract, left, right)
+            | binary_term!(Bits32, Multiply, left, right)
+            | OldMachineTerm::RetainedBinary {
+                format: MachineIntegerType::UInt64,
+                op:
+                    MachineBinaryOp::Add
+                    | MachineBinaryOp::Subtract
+                    | MachineBinaryOp::Multiply
+                    | MachineBinaryOp::Divide
+                    | MachineBinaryOp::Remainder
+                    | MachineBinaryOp::BitwiseAnd
+                    | MachineBinaryOp::BitwiseOr,
+                left,
+                right,
+            } => {
                 pending.push(left);
                 pending.push(right);
             }
-            Bitvector32Term::PureFunctionApplication { arguments, .. } => {
+            OldMachineTerm::PureFunctionApplication { arguments, .. } => {
                 pending.extend(arguments.iter());
             }
             _ => {}
@@ -436,8 +482,8 @@ fn term_mentions_pointer(term: &Bitvector32Term, target: &crate::kernel::Pointer
     false
 }
 
-fn bounded_pointer_equal(left: &crate::kernel::Pointer, right: &crate::kernel::Pointer) -> bool {
-    if !bounded_pointer_work(left) || !bounded_pointer_work(right) || left.block != right.block {
+fn bounded_address_equal(left: &crate::kernel::Address, right: &crate::kernel::Address) -> bool {
+    if !bounded_pointer_work(left) || !bounded_pointer_work(right) || left.base != right.base {
         return false;
     }
     let mut pending = vec![(&left.offset, &right.offset)];
@@ -445,57 +491,48 @@ fn bounded_pointer_equal(left: &crate::kernel::Pointer, right: &crate::kernel::P
         if crate::instrumentation::deadline_exceeded_with_work(1) {
             return false;
         }
-        match (left, right) {
-            (
-                crate::kernel::PointerOffsetTerm::Constant(a),
-                crate::kernel::PointerOffsetTerm::Constant(b),
-            ) => {
+        match (left.view(), right.view()) {
+            (OffsetView::Constant(a), OffsetView::Constant(b)) => {
                 if a != b {
                     return false;
                 }
             }
-            (
-                crate::kernel::PointerOffsetTerm::Variable(a),
-                crate::kernel::PointerOffsetTerm::Variable(b),
-            ) => {
+            (OffsetView::Variable(a), OffsetView::Variable(b)) => {
                 if a != b {
                     return false;
                 }
             }
-            (
-                crate::kernel::PointerOffsetTerm::Add(a, b),
-                crate::kernel::PointerOffsetTerm::Add(c, d),
-            ) => {
+            (OffsetView::Add(a, b), OffsetView::Add(c, d)) => {
                 pending.push((a, c));
                 pending.push((b, d));
             }
             (
-                crate::kernel::PointerOffsetTerm::Int32Scaled {
-                    value: a,
+                OffsetView::Int32Scaled {
+                    index: a,
                     byte_width: aw,
                 },
-                crate::kernel::PointerOffsetTerm::Int32Scaled {
-                    value: b,
+                OffsetView::Int32Scaled {
+                    index: b,
                     byte_width: bw,
                 },
             ) => {
-                if aw != bw || !bounded_term_equal(a, b) {
+                if aw != bw || !bounded_index_equal(&a, &b) {
                     return false;
                 }
             }
             (
-                crate::kernel::PointerOffsetTerm::Int64Scaled {
-                    value: a,
+                OffsetView::Int64Scaled {
+                    index: a,
                     byte_width: aw,
                     ..
                 },
-                crate::kernel::PointerOffsetTerm::Int64Scaled {
-                    value: b,
+                OffsetView::Int64Scaled {
+                    index: b,
                     byte_width: bw,
                     ..
                 },
             ) => {
-                if aw != bw || !bounded_term_equal(a, b) {
+                if aw != bw || !bounded_index_equal(&a, &b) {
                     return false;
                 }
             }
@@ -508,28 +545,10 @@ fn is_alignment_goal(p: &Proposition) -> bool {
     matches!(p, Proposition::ConditionIs(condition, _) if alignment_shape(condition).is_some())
 }
 fn is_pointer_relation(p: &Proposition) -> bool {
-    matches!(
-        p,
-        Proposition::ConditionIs(
-            ConditionTerm::PointerValueEqual(..)
-                | ConditionTerm::PointerEqual(_, _)
-                | ConditionTerm::PointerOffsetEqual(_, _),
-            true
-        )
-    )
+    matches!(p, Proposition::ConditionIs(field, true) if field.is_pointer_equality())
 }
 fn is_signed_scalar_bound(p: &Proposition) -> bool {
-    let Proposition::ConditionIs(
-        ConditionTerm::Bitvector32SignedLessThan(_, _)
-        | ConditionTerm::Bitvector32SignedLessEqual(_, _)
-        | ConditionTerm::Bitvector32SignedGreaterThan(_, _)
-        | ConditionTerm::Bitvector32SignedGreaterEqual(_, _),
-        true,
-    ) = p
-    else {
-        return false;
-    };
-    true
+    matches!(p.machine_comparison_kind(), Some((MachineIntegerType::Int32, relation, true)) if relation != CompareRelation::Equal)
 }
 /// A scalar bound a pointer translation may cite.
 fn is_pointer_translation_bound(p: &Proposition) -> bool {
@@ -537,85 +556,59 @@ fn is_pointer_translation_bound(p: &Proposition) -> bool {
 }
 /// An unsigned 64-bit order, which bounds a `uint64` index.
 fn is_unsigned64_bound(p: &Proposition) -> bool {
-    matches!(
-        p,
-        Proposition::ConditionIs(
-            ConditionTerm::Bitvector64UnsignedLessThan(_, _)
-                | ConditionTerm::Bitvector64UnsignedLessEqual(_, _)
-                | ConditionTerm::Bitvector64UnsignedGreaterThan(_, _)
-                | ConditionTerm::Bitvector64UnsignedGreaterEqual(_, _),
-            true,
-        )
-    )
+    matches!(p.machine_comparison_kind(), Some((MachineIntegerType::UInt64, relation, true)) if relation != CompareRelation::Equal)
 }
 fn is_bitvector64_equality(p: &Proposition) -> bool {
-    matches!(
-        p,
-        Proposition::ConditionIs(ConditionTerm::Bitvector64Equal(_, _), true)
-    )
+    word_comparison_truth(p) == Some(true)
 }
-
 fn is_bitvector64_goal(p: &Proposition) -> bool {
-    matches!(
-        p,
-        Proposition::ConditionIs(ConditionTerm::Bitvector64Equal(_, _), _)
-    )
+    word_comparison_truth(p).is_some()
 }
-
-/// Alignment facts are also encoded as 64-bit equalities.  They are evidence
-/// for the tagged-word rule, never the recorded word relation consumed by
-/// `PointerWordEquality`.
+fn word_comparison_truth(p: &Proposition) -> Option<bool> {
+    let Proposition::ConditionIs(condition, truth) = p else {
+        return None;
+    };
+    let view = crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(
+        condition.producer_view(),
+    )?;
+    (matches!(
+        view.format,
+        MachineIntegerType::Int64 | MachineIntegerType::UInt64
+    ) && view.relation == CompareRelation::Equal)
+        .then_some(*truth != view.negated)
+}
+/// Alignment equalities are evidence, not the recorded tagged-word relation.
 fn is_word_equality(p: &Proposition) -> bool {
-    let Proposition::ConditionIs(condition @ ConditionTerm::Bitvector64Equal(_, _), true) = p
-    else {
+    let Proposition::ConditionIs(condition, _) = p else {
         return false;
     };
-    alignment_shape(condition).is_none()
+    word_comparison_truth(p) == Some(true) && alignment_shape(condition).is_none()
 }
 fn float_finite_premise(goal: &Proposition, premises: &[Proposition]) -> Option<usize> {
     let Proposition::ConditionIs(condition, _) = goal else {
         return None;
     };
-    let (width, expression) = match condition {
-        ConditionTerm::Float32(CFloatCondition::Comparison { left, right, .. })
-            if bounded_term_equal(left, right) =>
-        {
-            (32, left.as_ref())
-        }
-        ConditionTerm::Float64(CFloatCondition::Comparison { left, right, .. })
-            if bounded_term_equal(left, right) =>
-        {
-            (64, left.as_ref())
-        }
-        _ => return None,
-    };
-    premises.iter().position(|p| {
-        if !charge_proposition(p) {
+    let (format, _, [left, right]) = condition.operand_view().float_comparison()?;
+    let expression = left.written_operand()?;
+    if !bounded_term_equal(expression, right.written_operand()?) {
+        return None;
+    }
+    premises.iter().position(|premise| {
+        if !charge_proposition(premise) {
             return false;
         }
-        match (width, p) {
-            (
-                32,
-                Proposition::ConditionIs(
-                    ConditionTerm::Float32(CFloatCondition::Classification {
-                        classification: CFloatClassification::Finite,
-                        value,
-                    }),
-                    true,
-                ),
-            )
-            | (
-                64,
-                Proposition::ConditionIs(
-                    ConditionTerm::Float64(CFloatCondition::Classification {
-                        classification: CFloatClassification::Finite,
-                        value,
-                    }),
-                    true,
-                ),
-            ) => bounded_term_equal(value, expression),
-            _ => false,
-        }
+        let Proposition::ConditionIs(field, true) = premise else {
+            return false;
+        };
+        let Some((ty, FloatClassification::Finite, operand)) =
+            field.operand_view().float_classification()
+        else {
+            return false;
+        };
+        ty == format
+            && operand
+                .written_operand()
+                .is_some_and(|value| bounded_term_equal(value, expression))
     })
 }
 
@@ -626,32 +619,37 @@ fn charge_proposition(proposition: &Proposition) -> bool {
     let Proposition::ConditionIs(condition, _) = proposition else {
         return true;
     };
-    match condition {
-        ConditionTerm::Bitvector32Equal(left, right)
-        | ConditionTerm::Bitvector64Equal(left, right)
-        | ConditionTerm::Bitvector32SignedLessThan(left, right)
-        | ConditionTerm::Bitvector32SignedLessEqual(left, right)
-        | ConditionTerm::Bitvector32SignedGreaterThan(left, right)
-        | ConditionTerm::Bitvector32SignedGreaterEqual(left, right) => {
-            bounded_term_work(left) && bounded_term_work(right)
+    if let Some((format, relation, _)) = proposition.machine_comparison_kind() {
+        if format == MachineIntegerType::Int32
+            || matches!(
+                format,
+                MachineIntegerType::UInt32 | MachineIntegerType::Int64
+            ) && relation == CompareRelation::Equal
+        {
+            return condition
+                .written_comparison_operands()
+                .is_some_and(|(_, _, [left, right])| {
+                    bounded_term_work(left) && bounded_term_work(right)
+                });
         }
-        ConditionTerm::PointerOffsetEqual(left, right) => {
-            bounded_offset_work(left) && bounded_offset_work(right)
-        }
-        ConditionTerm::PointerEqual(left, right) => {
-            bounded_pointer_work(left) && bounded_pointer_work(right)
-        }
-        ConditionTerm::Float32(float) | ConditionTerm::Float64(float) => match float {
-            CFloatCondition::Comparison { left, right, .. } => {
-                bounded_term_work(left) && bounded_term_work(right)
-            }
-            CFloatCondition::Classification { value, .. } => bounded_term_work(value),
-        },
-        _ => true,
+        return true;
     }
+    let view = condition.operand_view();
+    if let Some([left, right]) = view.written_offset_operands() {
+        return bounded_offset_work(left) && bounded_offset_work(right);
+    }
+    if let Some([left, right]) = view.written_address_operands() {
+        return bounded_pointer_work(left) && bounded_pointer_work(right);
+    }
+    if let Some(float) = view.float_predicate() {
+        return float
+            .operands()
+            .all(|operand| operand.written_operand().is_some_and(bounded_term_work));
+    }
+    true
 }
 
-fn bounded_offset_work(root: &crate::kernel::PointerOffsetTerm) -> bool {
+fn bounded_offset_work(root: &crate::kernel::AddressOffset) -> bool {
     let mut pending = vec![root];
     let mut count = 0usize;
     while let Some(offset) = pending.pop() {
@@ -659,14 +657,13 @@ fn bounded_offset_work(root: &crate::kernel::PointerOffsetTerm) -> bool {
         if count > 256 || crate::instrumentation::deadline_exceeded_with_work(1) {
             return false;
         }
-        match offset {
-            crate::kernel::PointerOffsetTerm::Add(left, right) => {
+        match offset.view() {
+            OffsetView::Add(left, right) => {
                 pending.push(left);
                 pending.push(right);
             }
-            crate::kernel::PointerOffsetTerm::Int32Scaled { value, .. }
-            | crate::kernel::PointerOffsetTerm::Int64Scaled { value, .. }
-                if !bounded_term_work(value) =>
+            OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. }
+                if !bounded_index_work(&index) =>
             {
                 return false;
             }
@@ -676,36 +673,46 @@ fn bounded_offset_work(root: &crate::kernel::PointerOffsetTerm) -> bool {
     true
 }
 
-fn bounded_term_work(root: &Bitvector32Term) -> bool {
+fn bounded_term_work(root: &OldMachineTerm) -> bool {
+    bounded_term_work_count(root, &mut 0)
+}
+
+fn bounded_term_work_count(root: &OldMachineTerm, count: &mut usize) -> bool {
     let mut pending = vec![root];
-    let mut count = 0usize;
     while let Some(term) = pending.pop() {
-        count = count.saturating_add(1);
-        if count > 256 || crate::instrumentation::deadline_exceeded_with_work(1) {
+        *count = count.saturating_add(1);
+        if *count > 256 || crate::instrumentation::deadline_exceeded_with_work(1) {
             return false;
         }
         match term {
-            Bitvector32Term::Add(left, right)
-            | Bitvector32Term::Subtract(left, right)
-            | Bitvector32Term::Multiply(left, right)
-            | Bitvector32Term::UInt64Add(left, right)
-            | Bitvector32Term::UInt64Subtract(left, right)
-            | Bitvector32Term::UInt64Multiply(left, right)
-            | Bitvector32Term::UInt64Divide(left, right)
-            | Bitvector32Term::UInt64Remainder(left, right)
-            | Bitvector32Term::UInt64BitwiseAnd(left, right)
-            | Bitvector32Term::UInt64BitwiseOr(left, right) => {
+            binary_term!(Bits32, Add, left, right)
+            | binary_term!(Bits32, Subtract, left, right)
+            | binary_term!(Bits32, Multiply, left, right)
+            | OldMachineTerm::RetainedBinary {
+                format: MachineIntegerType::UInt64,
+                op:
+                    MachineBinaryOp::Add
+                    | MachineBinaryOp::Subtract
+                    | MachineBinaryOp::Multiply
+                    | MachineBinaryOp::Divide
+                    | MachineBinaryOp::Remainder
+                    | MachineBinaryOp::BitwiseAnd
+                    | MachineBinaryOp::BitwiseOr,
+                left,
+                right,
+            } => {
                 pending.push(left);
                 pending.push(right);
             }
-            Bitvector32Term::UInt32From64(value) => pending.push(value),
-            Bitvector32Term::PointerAddress(pointer, _)
-                if !bounded_offset_work(&pointer.offset) =>
-            {
+            cast_term!(UInt32From64, value) => pending.push(value),
+            OldMachineTerm::MemoryLoad(_, pointer, _) if !bounded_pointer_work(pointer) => {
                 return false;
             }
-            Bitvector32Term::PointerAddress(pointer, _)
-                if !bounded_pointer_block_work(&pointer.block) =>
+            OldMachineTerm::IntegerAddress(pointer, _) if !bounded_offset_work(&pointer.offset) => {
+                return false;
+            }
+            OldMachineTerm::IntegerAddress(pointer, _)
+                if !bounded_address_base_work(&pointer.base) =>
             {
                 return false;
             }
@@ -715,47 +722,173 @@ fn bounded_term_work(root: &Bitvector32Term) -> bool {
     true
 }
 
-fn bounded_pointer_work(pointer: &crate::kernel::Pointer) -> bool {
-    bounded_pointer_block_work(&pointer.block) && bounded_offset_work(&pointer.offset)
+fn bounded_pointer_work(pointer: &crate::kernel::Address) -> bool {
+    bounded_address_base_work(&pointer.base) && bounded_offset_work(&pointer.offset)
 }
 
-fn bounded_pointer_block_work(block: &crate::kernel::PointerBlock) -> bool {
+fn bounded_address_base_work(block: &crate::kernel::AddressBase) -> bool {
     let size = match block {
-        crate::kernel::PointerBlock::Concrete(name)
-        | crate::kernel::PointerBlock::Function(name) => name.len(),
-        crate::kernel::PointerBlock::StringLiteral { identity, bytes } => {
-            identity.len().saturating_add(bytes.len())
+        crate::kernel::AddressBase::Concrete(name) | crate::kernel::AddressBase::Function(name) => {
+            name.len()
+        }
+        crate::kernel::AddressBase::StringLiteral { identity, bytes } => {
+            identity.payload_bytes().saturating_add(bytes.len())
         }
         _ => 1,
     };
     size <= 256 && !crate::instrumentation::deadline_exceeded_with_work(size.max(1))
 }
 
-fn bounded_term_equal(left: &Bitvector32Term, right: &Bitvector32Term) -> bool {
-    let mut pending = vec![(left, right)];
+fn bounded_index_work(root: &crate::kernel::SharedMachineIntegerTerm) -> bool {
+    let mut pending = vec![root.operand_view()];
     let mut count = 0usize;
-    while let Some((left, right)) = pending.pop() {
-        count = count.saturating_add(1);
+    while let Some(view) = pending.pop() {
+        if let Some(leaf) = view
+            .literal()
+            .map(std::borrow::Cow::Owned)
+            .or_else(|| view.read_source())
+        {
+            if !bounded_term_work_count(&leaf, &mut count) {
+                return false;
+            }
+            continue;
+        }
+        count += 1;
         if count > 256 || crate::instrumentation::deadline_exceeded_with_work(1) {
             return false;
         }
+        if let Some((format, op, operands)) = view.binary() {
+            use MachineBinaryOp::*;
+            if matches!(
+                (format, op),
+                (
+                    MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                    Add | Subtract | Multiply
+                ) | (
+                    MachineIntegerType::UInt64,
+                    Add | Subtract | Multiply | Divide | Remainder | BitwiseAnd | BitwiseOr
+                )
+            ) {
+                pending.extend(operands);
+            }
+        } else if let Some((crate::kernel::MachineCastSpelling::UInt32From64, _, _, operand)) =
+            view.cast()
+        {
+            pending.push(operand);
+        }
+    }
+    true
+}
+
+fn bounded_index_equal(
+    left: &crate::kernel::SharedMachineIntegerTerm,
+    right: &crate::kernel::SharedMachineIntegerTerm,
+) -> bool {
+    let mut pending = vec![(left.operand_view(), right.operand_view())];
+    let mut count = 0usize;
+    while let Some((left, right)) = pending.pop() {
+        let a = left
+            .literal()
+            .map(std::borrow::Cow::Owned)
+            .or_else(|| left.read_source());
+        let b = right
+            .literal()
+            .map(std::borrow::Cow::Owned)
+            .or_else(|| right.read_source());
+        if let (Some(a), Some(b)) = (a, b) {
+            if !bounded_term_equal_count(&a, &b, &mut count) {
+                return false;
+            }
+            continue;
+        }
+        count += 1;
+        if count > 256 || crate::instrumentation::deadline_exceeded_with_work(1) {
+            return false;
+        }
+        if let (
+            Some((crate::kernel::MachineCastSpelling::UInt32From64, _, _, a)),
+            Some((crate::kernel::MachineCastSpelling::UInt32From64, _, _, b)),
+        ) = (left.cast(), right.cast())
+        {
+            pending.push((a, b));
+            continue;
+        }
+        if let (Some((af, ao, [al, ar])), Some((bf, bo, [bl, br]))) =
+            (left.binary(), right.binary())
+        {
+            use MachineBinaryOp::*;
+            if (af, ao) != (bf, bo)
+                || !matches!(
+                    (af, ao),
+                    (MachineIntegerType::Int32, Add | Subtract | Multiply)
+                        | (
+                            MachineIntegerType::UInt64,
+                            Add | Subtract | Multiply | BitwiseAnd | BitwiseOr
+                        )
+                )
+            {
+                return false;
+            }
+            pending.push((al, bl));
+            pending.push((ar, br));
+        } else {
+            return false;
+        }
+    }
+    true
+}
+
+fn bounded_term_equal(left: &OldMachineTerm, right: &OldMachineTerm) -> bool {
+    bounded_term_equal_count(left, right, &mut 0)
+}
+
+fn bounded_term_equal_count(
+    left: &OldMachineTerm,
+    right: &OldMachineTerm,
+    count: &mut usize,
+) -> bool {
+    let mut pending = vec![(left, right)];
+    while let Some((left, right)) = pending.pop() {
+        *count = count.saturating_add(1);
+        if *count > 256 || crate::instrumentation::deadline_exceeded_with_work(1) {
+            return false;
+        }
         match (left, right) {
-            (Bitvector32Term::UInt32From64(left), Bitvector32Term::UInt32From64(right)) => {
+            (cast_term!(UInt32From64, left), cast_term!(UInt32From64, right)) => {
                 pending.push((left, right))
             }
-            (Bitvector32Term::Constant(a), Bitvector32Term::Constant(b)) if a == b => {}
-            (Bitvector32Term::Int64Constant(a), Bitvector32Term::Int64Constant(b)) if a == b => {}
-            (Bitvector32Term::UInt64Constant(a), Bitvector32Term::UInt64Constant(b)) if a == b => {}
-            (Bitvector32Term::Variable(a), Bitvector32Term::Variable(b)) if a == b => {}
-            (Bitvector32Term::PointerAddress(_, _), Bitvector32Term::PointerAddress(_, _)) => {
+            (left_word, right_word)
+                if let Some(a) = &left_word.written_word32_bits()
+                    && let Some(b) = &right_word.written_word32_bits()
+                    && constant_u32(*a) == constant_u32(*b) => {}
+            (left_word, right_word)
+                if let Some((crate::kernel::MachineIntegerType::Int64, a)) =
+                    &left_word.written_literal_bits()
+                    && let Some((crate::kernel::MachineIntegerType::Int64, b)) =
+                        &right_word.written_literal_bits()
+                    && constant_i64(*a) == constant_i64(*b) => {}
+            (left_word, right_word)
+                if let Some((crate::kernel::MachineIntegerType::UInt64, a)) =
+                    &left_word.written_literal_bits()
+                    && let Some((crate::kernel::MachineIntegerType::UInt64, b)) =
+                        &right_word.written_literal_bits()
+                    && constant_u64(*a) == constant_u64(*b) => {}
+            (OldMachineTerm::RetainedVariable(a), OldMachineTerm::RetainedVariable(b))
+                if a.variable() == b.variable() => {}
+            (OldMachineTerm::MemoryLoad(lm, lp, lk), OldMachineTerm::MemoryLoad(rm, rp, rk)) => {
+                if lm.point() != rm.point() || lk != rk || !bounded_address_equal(lp, rp) {
+                    return false;
+                }
+            }
+            (OldMachineTerm::IntegerAddress(_, _), OldMachineTerm::IntegerAddress(_, _)) => {
                 return false;
             }
             (
-                Bitvector32Term::PureFunctionApplication {
+                OldMachineTerm::PureFunctionApplication {
                     name: left_name,
                     arguments: left_arguments,
                 },
-                Bitvector32Term::PureFunctionApplication {
+                OldMachineTerm::PureFunctionApplication {
                     name: right_name,
                     arguments: right_arguments,
                 },
@@ -771,15 +904,23 @@ fn bounded_term_equal(left: &Bitvector32Term, right: &Bitvector32Term) -> bool {
                 };
                 let compared = matches!(
                     operator,
-                    Op::Add
-                        | Op::Subtract
-                        | Op::Multiply
-                        | Op::UInt64Add
-                        | Op::UInt64Subtract
-                        | Op::UInt64Multiply
-                        | Op::UInt64BitwiseAnd
-                        | Op::UInt64BitwiseOr
-                        | Op::Float32(_)
+                    Op::Machine(
+                        crate::kernel::MachineIntegerType::Int32,
+                        crate::kernel::MachineBinaryOp::Add
+                    ) | Op::Machine(
+                        crate::kernel::MachineIntegerType::Int32,
+                        crate::kernel::MachineBinaryOp::Subtract
+                    ) | Op::Machine(
+                        crate::kernel::MachineIntegerType::Int32,
+                        crate::kernel::MachineBinaryOp::Multiply
+                    ) | Op::Machine(
+                        MachineIntegerType::UInt64,
+                        MachineBinaryOp::Add
+                            | MachineBinaryOp::Subtract
+                            | MachineBinaryOp::Multiply
+                            | MachineBinaryOp::BitwiseAnd
+                            | MachineBinaryOp::BitwiseOr
+                    ) | Op::Float32(_)
                         | Op::Float64(_)
                 );
                 if operator != other || !compared {
@@ -793,52 +934,23 @@ fn bounded_term_equal(left: &Bitvector32Term, right: &Bitvector32Term) -> bool {
     true
 }
 
-fn bounded_u64_constant(term: &Bitvector32Term) -> Option<u64> {
-    match term {
-        Bitvector32Term::UInt64Constant(value) => Some(*value),
-        Bitvector32Term::Constant(value) => Some(u64::from(*value)),
-        Bitvector32Term::Int64Constant(value) if *value >= 0 => Some(*value as u64),
-        _ => None,
-    }
-}
-
-fn alignment_shape(condition: &ConditionTerm) -> Option<(&crate::kernel::Pointer, u64)> {
-    let ConditionTerm::Bitvector64Equal(left, right) = condition else {
-        return None;
-    };
-    let masked = if bounded_u64_constant(right) == Some(0) {
-        left.as_ref()
-    } else if bounded_u64_constant(left) == Some(0) {
-        right.as_ref()
-    } else {
-        return None;
-    };
-    let Bitvector32Term::UInt64BitwiseAnd(left, right) = masked else {
-        return None;
-    };
-    let (pointer, mask) = match (left.as_ref(), right.as_ref()) {
-        (Bitvector32Term::PointerAddress(pointer, _), mask)
-        | (mask, Bitvector32Term::PointerAddress(pointer, _)) => {
-            (pointer, bounded_u64_constant(mask)?)
-        }
-        _ => return None,
-    };
-    let alignment = mask.checked_add(1)?;
-    alignment
-        .is_power_of_two()
-        .then_some((pointer.as_ref(), alignment))
+fn alignment_shape(
+    condition: &crate::kernel::StoredConditionTerm,
+) -> Option<(&crate::kernel::Address, u64)> {
+    crate::kernel::proof::arithmetic_special::checked_pointer_alignment(condition)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{Bitvector32Term, CComparisonOperator, Variable};
+    use crate::kernel::{ComparisonOperator as KernelComparisonOperator, OldMachineTerm, Variable};
+    use crate::surface::tests::raw_machine_comparison;
 
-    fn bound(value: usize) -> ClickProposition {
-        ClickProposition::Comparison {
-            left: ContractExpression::IntegerLiteral("0".to_string()),
+    fn bound(value: usize) -> SyntaxProposition {
+        SyntaxProposition::Comparison {
+            left: SyntaxTerm::IntegerLiteral("0".to_string()),
             operator: ComparisonOperator::LessEqual,
-            right: ContractExpression::IntegerLiteral(value.to_string()),
+            right: SyntaxTerm::IntegerLiteral(value.to_string()),
         }
     }
 
@@ -887,61 +999,76 @@ mod tests {
 
     #[test]
     fn deep_float_candidate_is_rejected_before_recursive_helpers() {
-        let mut term = Bitvector32Term::Variable(Variable(1));
+        let mut term = OldMachineTerm::var(Variable(1));
         for _ in 0..300 {
-            term = Bitvector32Term::Add(Box::new(term), Box::new(Bitvector32Term::Constant(1)));
+            term = binary_node!(Int32, Add, term, OldMachineTerm::constant(1));
         }
-        let goal = Proposition::ConditionIs(
-            ConditionTerm::Float32(CFloatCondition::Comparison {
-                operator: CComparisonOperator::Equal,
-                left: Box::new(term.clone()),
-                right: Box::new(term.clone()),
-            }),
+        let goal = Proposition::condition_is(
+            crate::kernel::KernelFloatType::Float32.written_predicate(
+                &FloatCondition::Comparison {
+                    operator: KernelComparisonOperator::Equal,
+                    left: Box::new(term.clone()),
+                    right: Box::new(term.clone()),
+                },
+            ),
             true,
         );
-        let finite = Proposition::ConditionIs(
-            ConditionTerm::Float32(CFloatCondition::Classification {
-                classification: CFloatClassification::Finite,
-                value: Box::new(term),
-            }),
+        let finite = Proposition::condition_is(
+            crate::kernel::KernelFloatType::Float32.written_predicate(
+                &FloatCondition::Classification {
+                    classification: FloatClassification::Finite,
+                    value: Box::new(term),
+                },
+            ),
             true,
         );
-        assert!(plan_special_arithmetic_certificate(&goal, &[finite]).is_none());
+        assert!(plan_special_arithmetic(&goal, &[finite]).is_none());
     }
 
     #[test]
     fn finite_candidate_scan_charges_unrelated_premises() {
-        let value = Bitvector32Term::Variable(Variable(2));
-        let goal = Proposition::ConditionIs(
-            ConditionTerm::Float32(CFloatCondition::Comparison {
-                operator: CComparisonOperator::Equal,
-                left: Box::new(value.clone()),
-                right: Box::new(value.clone()),
-            }),
+        let value = OldMachineTerm::var(Variable(2));
+        let goal = Proposition::condition_is(
+            crate::kernel::KernelFloatType::Float32.written_predicate(
+                &FloatCondition::Comparison {
+                    operator: KernelComparisonOperator::Equal,
+                    left: Box::new(value.clone()),
+                    right: Box::new(value.clone()),
+                },
+            ),
             true,
         );
         let mut premises = (0..64)
             .map(|i| {
-                Proposition::ConditionIs(
-                    ConditionTerm::Bitvector32Equal(
-                        Box::new(Bitvector32Term::Variable(Variable(100 + i))),
-                        Box::new(Bitvector32Term::Constant(i as u32)),
+                Proposition::condition_is(
+                    raw_machine_comparison(
+                        MachineIntegerType::Int32,
+                        CompareRelation::Equal,
+                        &OldMachineTerm::var(Variable(100 + i)),
+                        &OldMachineTerm::constant(i as u32),
                     ),
                     true,
                 )
             })
             .collect::<Vec<_>>();
-        premises.push(Proposition::ConditionIs(
-            ConditionTerm::Float32(CFloatCondition::Classification {
-                classification: CFloatClassification::Finite,
-                value: Box::new(value),
-            }),
+        premises.push(Proposition::condition_is(
+            crate::kernel::KernelFloatType::Float32.written_predicate(
+                &FloatCondition::Classification {
+                    classification: FloatClassification::Finite,
+                    value: Box::new(value),
+                },
+            ),
             true,
         ));
-        let plan = plan_special_arithmetic_certificate(&goal, &premises).expect("finite plan");
+        let plan = plan_special_arithmetic(&goal, &premises).expect("finite plan");
         assert!(matches!(
             plan.nodes[0],
             KernelNode::FloatReflexive { finite: 64, .. }
         ));
     }
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../scaling_tests/surface/checking/special_arithmetic_planner/tests.rs");
 }

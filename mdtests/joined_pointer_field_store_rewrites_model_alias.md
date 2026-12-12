@@ -1,5 +1,11 @@
 # A joined loop rewrites a stored pointer through a model alias
 
+After `sibling->right = parent`, `normalize` reads the stored pointer back
+through the model alias `sibling == model`. A read follows at most one
+recorded transition, so explicit preservation steps carry the parent's `left` and
+`right` fields across that store, and the leaf and cell are folded at the
+identities their reads were established under.
+
 ```c filename=joined-pointer-field-store.c
 struct node { uint64 tag; struct node *right; struct node *left; };
 void inspect(struct node *parent) {
@@ -66,17 +72,20 @@ void inspect(struct node* parent) {
     requires parent == parent_identity(tree_context.model);
     ensures 1 == 1;
 } by {
-    execute_until(loop(0));
+    step_until(loop(0).entry);
     loop {
         owns tree_context: parent_at(root);
         invariant parent == parent_identity(tree_context.model);
         decreases 0;
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             match tree_context.model {
                 Parent::At(pid, sm, fm) => {
-                    have parent == parent_identity(Parent::At(pid, sm, fm)) by { rewrite(Parent::At(pid, sm, fm) == tree_context.model); assumption(); }
-                    have parent == pid by { unfold(parent_identity(Parent::At(pid, sm, fm))); simp(); }
+                    have tree_context.model == Parent::At(pid, sm, fm);
+                    have parent == parent_identity(Parent::At(pid, sm, fm)) by {
+                        deduce(parent == parent_identity(tree_context.model), tree_context.model == Parent::At(pid, sm, fm));
+                    }
+                    have parent == pid by { reveal(parent_identity(Parent::At(pid, sm, fm))); close(); }
                     let { c: c, f: f } = unfold(tree_context);
             match c.model {
                 Pair::At(model, lm) => {
@@ -84,19 +93,19 @@ void inspect(struct node* parent) {
                     step();
                     mark split;
                     match f.model ensuring {
-                        owns nf: focus_at(parent->right);
+                        owns nf: focus_at(pid->right);
                         fact nf.model == at(split, f.model);
                     } {
                         Focus::Empty => {
                             have at(split, f.model) == Focus::Empty;
                             unfold(f);
-                            let nf = fold(focus_at(parent->right), { model: Focus::Empty });
+                            let nf = fold(focus_at(pid->right), { model: Focus::Empty });
                             have nf.model == at(split, f.model);
                         },
                         Focus::Live(identity) => {
                             have at(split, f.model) == Focus::Live(identity);
                             unfold(f);
-                            let nf = fold(focus_at(parent->right), { model: Focus::Live(identity) });
+                            let nf = fold(focus_at(pid->right), { model: Focus::Live(identity) });
                             have nf.model == at(split, f.model);
                         },
                     }
@@ -108,17 +117,38 @@ void inspect(struct node* parent) {
                             have child == leaf;
                             have sibling->left == child;
                             have model->left == leaf by {
-                                normalize() using { sibling == model; sibling->left == child; child == leaf; };
+                                rewrite(model, sibling);
+                                rewrite(sibling->left, child); close();
                             }
+                            have pid->left == model;
+                            have pid->right == at(split, parent->right);
+                            have separate(memory(sibling->right), memory(pid->left));
+                            have separate(memory(sibling->right), memory(pid->right));
+                            let before_store = statement(3).statement(2).entry;
                             step();
+                            have pid->left == at(before_store, pid->left) by {
+                                have at(before_store, separate(loop(0).statement(2).footprint, memory(pid->left))) by {
+                                    close();
+                                }
+                                preserve(memory(pid->left), loop(0).statement(2));
+                            }
+                            have pid->left == model;
+                            have pid->right == at(before_store, pid->right) by {
+                                have at(before_store, separate(loop(0).statement(2).footprint, memory(pid->right))) by {
+                                    close();
+                                }
+                                preserve(memory(pid->right), loop(0).statement(2));
+                            }
+                            have pid->right == at(split, parent->right);
                             have sibling->right == parent;
                             have model->right == parent by {
-                                normalize();
+                                rewrite(model, sibling);
+                                close();
                             }
-                            let l = fold(leaf_at(parent->left->left), { model: Identity::At(leaf) });
-                            let c = fold(cell(parent->left), { model: Pair::At(model, Identity::At(leaf)) }, { l: l });
+                            let l = fold(leaf_at(leaf), { model: Identity::At(leaf) });
+                            let c = fold(cell(model), { model: Pair::At(model, Identity::At(leaf)), l: l });
                             have nf.model == fm;
-                            let tree_context = fold(parent_at(root), { model: Parent::At(pid, Pair::At(model, Identity::At(leaf)), fm) }, { c: c, f: nf });
+                            let tree_context = fold(parent_at(root), { model: Parent::At(pid, Pair::At(model, Identity::At(leaf)), fm), c: c, f: nf });
                             step(); step();
                         },
                     }
@@ -128,7 +158,6 @@ void inspect(struct node* parent) {
             }
         }
     }
-    execute(); simp();
 }
 ```
 

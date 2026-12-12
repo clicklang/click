@@ -44,7 +44,7 @@ void set_word(struct node* m, struct node* p) {
     ensures true;
 } by {
     unfold(w);
-    execute();
+    step_until(function.exit);
     let after = fold(word_at(m), { tag: 0 });
 }
 
@@ -80,16 +80,17 @@ void probe(struct node* g, struct node* n) {
             // made the transport below refuse.
             let { word: w } = unfold(state);
             let state = fold(frame(g,n), {
-                anchor: old(state.anchor)
-            }, { word: w });
+                anchor: old(state.anchor),
+                word: w
+            });
 
             loop {
                 owns state: frame(g,n);
                 invariant state.anchor == Anchor::At(gg, nn, tag);
                 invariant n == old(n);
                 decreases 0;
-                initialize by { assumption(); }
-                preserve by {
+                initialize by { close(); }
+                maintain by {
                     let { word: w } = unfold(state);
                     step(); step(); step(); step(); step(); step();
 
@@ -98,28 +99,22 @@ void probe(struct node* g, struct node* n) {
                         step(set_word, { w: w });
                     step();
 
-                    have n == old(n) by { assumption(); }
+                    have n == old(n) by { close(); }
 
                     have n->right == at(before_call,n->right) by {
-                        transport(
-                            at(before_call,n->right)
-                                == at(before_call,n->right),
-                            n->right == at(before_call,n->right)
-                        ) using {
-                            n == old(n);
-                        };
+                        close();
                     }
 
                     step(); step();
                 }
             }
 
-            execute(); assumption();
+            step_until(function.exit); close();
         },
     }
 }
 ```
 
 ```expect
-fail: `transport using` found no frame evidence carrying its source fact to the target's state
+fail: `close()` failed
 ```

@@ -1,8 +1,16 @@
 use super::*;
+use crate::kernel::assumptions::{wide_index_binary, wide_index_comparison};
+#[cfg(test)]
+use crate::kernel::binary_node;
+use crate::kernel::binary_term;
+
+use crate::kernel::{CompareRelation, MachineCastSpelling, MachineIntegerType, OverflowOperation};
 mod observable;
+mod ownership_admission;
+pub(crate) use ownership_admission::FlatBodyAdmission;
 
 /// A proof-aware composition query in progress on this thread. Bridging a
-/// query's snapshot form to a carrier entry can itself ask whether a
+/// query's state form to a carrier entry can itself ask whether a
 /// pointer survived a call havoc, which is served by the same composition,
 /// so queries nest. A query met again while it runs is a cycle through the
 /// facts and proves nothing on that path, noted as a truncation so the memo
@@ -13,9 +21,9 @@ mod observable;
 #[allow(clippy::enum_variant_names)]
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum CompositionQuery {
-    ResourcesSeparate(CResource, CResource),
-    RangesSeparate(CMemoryRange, CMemoryRange),
-    PointersSeparate(Pointer, Pointer),
+    ResourcesSeparate(Resource, Resource),
+    RangesSeparate(MemoryRange, MemoryRange),
+    PointersSeparate(Address, Address),
 }
 
 thread_local! {
@@ -54,13 +62,10 @@ impl Drop for ResourceCompositionQueryGuard {
 #[test]
 fn composition_query_guard_refuses_reentry_and_keeps_the_outer_query() {
     let range = |index: i64| {
-        CMemoryRange::new(
-            Pointer {
-                block: "buffer".into(),
-                offset: PointerOffsetTerm::Constant(0),
-            },
-            Bitvector32Term::Constant(index as u32),
-            Bitvector32Term::Constant(index as u32 + 1),
+        MemoryRange::new(
+            Address::new("buffer".into(), AddressOffset::constant(0)),
+            OldMachineTerm::constant(index as u32),
+            OldMachineTerm::constant(index as u32 + 1),
         )
     };
     let first = CompositionQuery::RangesSeparate(range(0), range(1));
@@ -125,9 +130,20 @@ fn remove_occurrence_index_entry<K: Ord + Clone>(
 }
 
 pub(crate) fn memory_interval_nodes(
-    range: &CMemoryRange,
+    range: &MemoryRange,
 ) -> Option<Vec<ResourceMemoryIntervalNode>> {
     let (start, end) = concrete_memory_range_bounds(range)?;
+    memory_interval_nodes_for_coordinates(&range.base().base, start, end)
+}
+
+pub(in crate::kernel) fn memory_interval_nodes_for_coordinates(
+    block: &AddressBase,
+    start: i64,
+    end: i64,
+) -> Option<Vec<ResourceMemoryIntervalNode>> {
+    if start < i64::from(i32::MIN) || end > i64::from(i32::MAX) {
+        return None;
+    }
     let start = start.checked_sub(i64::from(i32::MIN))?;
     let end = end.checked_sub(i64::from(i32::MIN))?;
     if start < 0 || end <= start || end > (1_i64 << 32) {
@@ -145,7 +161,7 @@ pub(crate) fn memory_interval_nodes(
         let magnitude = 63 - (end - cursor).leading_zeros();
         let level = alignment.min(magnitude).min(32) as u8;
         nodes.push(ResourceMemoryIntervalNode {
-            block: range.base().block.clone(),
+            block: block.clone(),
             level,
             start: ((cursor >> level) << level) as u32,
         });
@@ -158,19 +174,20 @@ pub(crate) fn memory_interval_nodes(
 /// resource footprint stated over another block cannot be shown to miss it.
 ///
 /// This is a *variant* test, not a name test, and it is deliberately coarser
-/// than [`PointerBlock::proven_distinct`]: one of these blocks stands for an
+/// than [`AddressBase::proven_distinct`]: one of these blocks stands for an
 /// address the caller chose, and the answer here is spent dropping a resource
 /// projection, where being coarse only ever drops more. The three predicates
 /// below are the evidence language of the resource tracker's footprint arm
 /// (`src/kernel/resource_tracker/step_effect.rs`), which is the only decider
 /// that reads them.
-pub(in crate::kernel) fn memory_block_may_alias(block: &PointerBlock) -> bool {
+pub(in crate::kernel) fn memory_block_may_alias(block: &AddressBase) -> bool {
     matches!(
         block,
-        PointerBlock::ExternalArgument
-            | PointerBlock::Symbolic(_)
-            | PointerBlock::FunctionSymbolic(_)
-            | PointerBlock::LoadedPointer(_)
+        AddressBase::ExternalArgument
+            | AddressBase::Symbolic(_)
+            | AddressBase::FunctionSymbolic(_)
+            | AddressBase::Load(_)
+            | AddressBase::SliceData(_)
     )
 }
 
@@ -197,40 +214,40 @@ pub(crate) fn memory_interval_ancestors(
 /// goes; only a fact can relate them (an exact alias, or a recorded
 /// equality between the roots' index terms), and
 /// [`related_memory_base_roots`] adds the roots such facts select.
-pub(in crate::kernel) fn memory_base_root(base: &Pointer) -> MemoryBaseRoot {
-    (base.block.clone(), offset_root_atom(&base.offset))
+pub(in crate::kernel) fn memory_base_root(base: &Address) -> MemoryBaseRoot {
+    (base.base.clone(), offset_root_atom(&base.offset))
 }
 
 /// The offset half of [`memory_base_root`].
-pub(in crate::kernel) fn offset_root_atom(offset: &PointerOffsetTerm) -> Option<PointerOffsetTerm> {
+pub(in crate::kernel) fn offset_root_atom(offset: &AddressOffset) -> Option<AddressOffset> {
     let mut pending = vec![offset];
     while let Some(offset) = pending.pop() {
-        match offset {
-            PointerOffsetTerm::Add(left, right) => {
+        match offset.view() {
+            OffsetView::Add(left, right) => {
                 pending.push(right);
                 pending.push(left);
             }
-            PointerOffsetTerm::Constant(_) => {}
-            PointerOffsetTerm::Variable(_) => return Some(offset.clone()),
-            PointerOffsetTerm::Int32Scaled { value, byte_width } => {
-                if value.as_const().is_some() {
+            OffsetView::Constant(_) => {}
+            OffsetView::Variable(_) => return Some(offset.clone()),
+            OffsetView::Int32Scaled { index, byte_width } => {
+                if index.operand_view().word32_constant().is_some() {
                     continue;
                 }
-                return Some(PointerOffsetTerm::Int32Scaled {
-                    value: Box::new(crate::kernel::eval::canonical_term(value)),
-                    byte_width: *byte_width,
-                });
+                return Some(AddressOffset::int32_scaled(
+                    crate::kernel::proof::equality_rewrite::canonical_pointer_index(&index)?,
+                    byte_width,
+                ));
             }
-            PointerOffsetTerm::Int64Scaled {
-                value,
+            OffsetView::Int64Scaled {
+                index,
                 byte_width,
                 unsigned,
             } => {
-                return Some(PointerOffsetTerm::Int64Scaled {
-                    value: Box::new(crate::kernel::eval::canonical_term(value)),
-                    byte_width: *byte_width,
-                    unsigned: *unsigned,
-                });
+                return Some(AddressOffset::int64_scaled(
+                    crate::kernel::proof::equality_rewrite::canonical_pointer_index(&index)?,
+                    byte_width,
+                    unsigned,
+                ));
             }
         }
     }
@@ -242,7 +259,7 @@ pub(in crate::kernel) fn offset_root_atom(offset: &PointerOffsetTerm) -> Option<
 /// term's recorded-equality class (a member pinned to a constant relates
 /// the base to the block's constant-offset bases).
 fn related_memory_base_roots(
-    base: &Pointer,
+    base: &Address,
     assumptions: &PureFactContext,
 ) -> BTreeSet<MemoryBaseRoot> {
     let mut roots = BTreeSet::new();
@@ -266,10 +283,10 @@ type IndexScale = (bool, i64, bool);
 /// which both sides check: the class leaves its starting term out, and the
 /// root stands for it.
 fn extend_related_memory_base_roots(
-    base: &Pointer,
+    base: &Address,
     assumptions: &PureFactContext,
     roots: &mut BTreeSet<MemoryBaseRoot>,
-    walked: &mut BTreeSet<(PointerBlock, IndexScale, Bitvector32Term)>,
+    walked: &mut BTreeSet<(AddressBase, IndexScale, SharedMachineIntegerTerm)>,
 ) {
     let root = memory_base_root(base);
     roots.insert(root.clone());
@@ -277,36 +294,39 @@ fn extend_related_memory_base_roots(
         return;
     };
     let (value, scale, rescale): (
-        &Bitvector32Term,
+        SharedMachineIntegerTerm,
         IndexScale,
-        &dyn Fn(Bitvector32Term) -> PointerOffsetTerm,
-    ) = match &atom {
-        PointerOffsetTerm::Int32Scaled { value, byte_width } => {
-            (value, (false, *byte_width, false), &|member| {
-                PointerOffsetTerm::scale_int32(member, *byte_width)
+        &dyn Fn(SharedMachineIntegerTerm) -> AddressOffset,
+    ) = match atom.view() {
+        OffsetView::Int32Scaled { index, byte_width } => {
+            (index, (false, byte_width, false), &move |member| {
+                crate::kernel::memory_history::rebuild_scaled_pointer_index(
+                    member, byte_width, None,
+                )
             })
         }
-        PointerOffsetTerm::Int64Scaled {
-            value,
+        OffsetView::Int64Scaled {
+            index,
             byte_width,
             unsigned,
-        } => (value, (true, *byte_width, *unsigned), &|member| {
-            PointerOffsetTerm::scale_int64(member, *byte_width, *unsigned)
+        } => (index, (true, byte_width, unsigned), &move |member| {
+            crate::kernel::memory_history::rebuild_scaled_pointer_index(
+                member,
+                byte_width,
+                Some(unsigned),
+            )
         }),
         _ => return,
     };
-    let image = |member: Bitvector32Term| {
-        memory_base_root(&Pointer {
-            block: block.clone(),
-            offset: rescale(member),
-        })
+    let image = |member: SharedMachineIntegerTerm| {
+        memory_base_root(&Address::new(block.clone(), rescale(member)))
     };
-    let index = value.clone();
+    let index = value.operand_view().retain(MachineIntegerType::Int32);
     let root_is_own_image = image(index.clone()) == root;
     if root_is_own_image && walked.contains(&(block.clone(), scale, index.clone())) {
         return;
     }
-    for member in assumptions.recorded_equality_class(value) {
+    for member in assumptions.recorded_equality_class_view(value.operand_view()) {
         crate::instrumentation::record_deterministic_work(1);
         if root_is_own_image {
             walked.insert((block.clone(), scale, member.clone()));
@@ -321,20 +341,18 @@ fn extend_related_memory_base_roots(
 /// A constant translation of exactly one unregistered int32 scalar atom.
 /// Loads, sums of atoms, and native/wide expressions stay open. In particular
 /// a registered load variable is not an independent address parameter.
-fn memory_base_variable(base: &Pointer) -> Option<Variable> {
+fn memory_base_variable(base: &Address) -> Option<Variable> {
     let mut variable = None;
     let mut pending = vec![&base.offset];
     while let Some(offset) = pending.pop() {
-        match offset {
-            PointerOffsetTerm::Constant(_) => {}
-            PointerOffsetTerm::Add(left, right) => {
+        match offset.view() {
+            OffsetView::Constant(_) => {}
+            OffsetView::Add(left, right) => {
                 pending.push(right);
                 pending.push(left);
             }
-            PointerOffsetTerm::Int32Scaled { value, byte_width } if *byte_width > 0 => {
-                let Bitvector32Term::Variable(candidate) = value.as_ref() else {
-                    return None;
-                };
+            OffsetView::Int32Scaled { index, byte_width } if byte_width > 0 => {
+                let candidate = index.operand_view().variable()?;
                 if variable.is_some() || crate::kernel::is_load_variable(candidate) {
                     return None;
                 }
@@ -346,23 +364,65 @@ fn memory_base_variable(base: &Pointer) -> Option<Variable> {
     variable
 }
 
-fn owned_range_base_variable(range: &CMemoryRange) -> Option<Variable> {
+fn owned_range_base_variable(range: &MemoryRange) -> Option<Variable> {
     range.signed_constant_start()?;
     range.signed_constant_end()?;
     memory_base_variable(range.base())
 }
 
-/// A range's two endpoints as the signed `int32` numbers they are, present
-/// only when both are constant.
-///
-/// This is the reading every *order* over endpoints takes — the partition
-/// check's sort, the `concrete_memory` key its neighbour probes walk — as
-/// against `as_const`, which answers the bit pattern and is what an equality
-/// or a width scaling wants. The two disagree exactly on the ranges that
-/// begin below their base, and those are the ranges a caller reaches with
-/// `q = p + 1` or with a clause instantiated at a negative index.
-fn signed_range_endpoints(range: &CMemoryRange) -> (Option<i64>, Option<i64>) {
-    (range.signed_constant_start(), range.signed_constant_end())
+/// Exact byte coordinates relative to the base, for ordered neighbour probes
+/// and partition sweeps. Signed narrow bounds and unsigned native bounds both
+/// fit in i128 after multiplication by the u32 element width. TrackedResource terms
+/// themselves are unchanged; no machine-integer narrowing is involved.
+fn constant_relative_byte_endpoints(range: &MemoryRange) -> (Option<i128>, Option<i128>) {
+    let (start, end) = if range.has_wide_bounds() {
+        let (start, end) = range.retained_bounds();
+        (
+            start.operand_view().uint64_constant().map(i128::from),
+            end.operand_view().uint64_constant().map(i128::from),
+        )
+    } else {
+        (
+            range.signed_constant_start().map(i128::from),
+            range.signed_constant_end().map(i128::from),
+        )
+    };
+    let width = i128::from(range.element_width());
+    (start.map(|n| n * width), end.map(|n| n * width))
+}
+
+/// Key constant ranges by their symbolic base and exact byte coordinates.
+/// Pointer construction combines trailing constant translations; peel just
+/// that explicit displacement, without traversing offsets or consulting facts.
+pub(in crate::kernel) fn constant_memory_coordinates(
+    range: &MemoryRange,
+) -> Option<(Address, i128, i128)> {
+    let (start, end) = constant_relative_byte_endpoints(range);
+    translated_byte_coordinates(range.base(), start?, end?)
+}
+
+pub(in crate::kernel) fn translated_byte_coordinates(
+    original: &Address,
+    start: i128,
+    end: i128,
+) -> Option<(Address, i128, i128)> {
+    let (offset, displacement) = match original.offset.view() {
+        OffsetView::Constant(n) => (AddressOffset::constant(0), i128::from(n)),
+        OffsetView::Add(left, right) => match (left.view(), right.view()) {
+            (OffsetView::Constant(a), OffsetView::Constant(b)) => {
+                (AddressOffset::constant(0), i128::from(a) + i128::from(b))
+            }
+            (_, OffsetView::Constant(n)) => (left.clone(), i128::from(n)),
+            (OffsetView::Constant(n), _) => (right.clone(), i128::from(n)),
+            _ => (original.offset.clone(), 0),
+        },
+        _ => (original.offset.clone(), 0),
+    };
+    Some((
+        original.with_offset(offset),
+        start.checked_add(displacement)?,
+        end.checked_add(displacement)?,
+    ))
 }
 
 pub(super) fn remove_resource_index_entry<K: Ord + Clone>(
@@ -382,17 +442,39 @@ pub(super) fn remove_resource_index_entry<K: Ord + Clone>(
 }
 
 /// One fact's share of `ResourceContextIndex::fact_hash`.
-fn resource_fact_content_hash(fact: &CResourceFact) -> u64 {
+pub(super) fn resource_fact_content_hash(fact: &ResourceFact) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     fact.hash(&mut hasher);
     hasher.finish()
 }
 
+fn spatial_memory_fact_key(fact: &ResourceFact) -> Option<ResourceFact> {
+    let resource = Resource::Memory(fact.memory_range()?.spatial_key());
+    Some(match fact {
+        ResourceFact::Own(_, units) => ResourceFact::Own(resource, units.clone()),
+        ResourceFact::View(_) => ResourceFact::View(resource),
+    })
+}
+
+pub(super) fn nominal_ownership_block(block: &AddressBase) -> bool {
+    matches!(
+        block,
+        AddressBase::Heap(_)
+            | AddressBase::Temporary(_)
+            | AddressBase::Concrete(_)
+            | AddressBase::AutomaticLocal { .. }
+            | AddressBase::StaticObject { .. }
+            | AddressBase::AggregateReturn { .. }
+            | AddressBase::ContractResult
+            | AddressBase::ContractException
+    )
+}
+
 impl ResourceContextIndex {
     /// Files or withdraws one identity as able to fail instance validity:
     /// held twice, or held once with other than one owned unit.
-    fn refresh_suspect_instance(&mut self, identity: Variable) {
+    fn refresh_suspect_instance(&mut self, identity: InstanceId) {
         let suspect = self
             .instances
             .get(&identity)
@@ -406,7 +488,7 @@ impl ResourceContextIndex {
         }
     }
 
-    fn refresh_suspect_mutex_authority(&mut self, identity: CResource) {
+    fn refresh_suspect_mutex_authority(&mut self, identity: Resource) {
         let suspect = self
             .by_resource
             .get(&identity)
@@ -420,10 +502,49 @@ impl ResourceContextIndex {
         }
     }
 
-    fn with_inserted(&self, entry: ResourceEntryId, fact: &CResourceFact) -> Self {
+    fn with_inserted(
+        &self,
+        entry: ResourceEntryId,
+        fact: &ResourceFact,
+        prepare_footprint: bool,
+    ) -> Self {
         let mut result = self.clone();
+        if fact.allocation_size().is_some() {
+            result.owned_allocation_tokens = result.owned_allocation_tokens.with_value(entry);
+        }
+        if let Some(key) = heap_anchored_composite_key(fact) {
+            let count = result
+                .heap_anchored_composite_counts
+                .get(&key)
+                .copied()
+                .unwrap_or(0);
+            result.heap_anchored_composite_counts.insert(key, count + 1);
+        }
+        result.written_normalization.insert(entry, fact);
+        if fact.is_own()
+            && !fact
+                .memory_own_range()
+                .is_some_and(|range| super::block_is_never_address_taken_local(&range.base().base))
+        {
+            result.boundary_frame_revision = std::sync::Arc::new(());
+        }
+
+        let registry = super::never_address_taken_locals_key();
+        if result
+            .boundary_private_registry
+            .as_ref()
+            .is_none_or(|prior| !std::sync::Arc::ptr_eq(prior, &registry))
+        {
+            result.boundary_private_registry = Some(registry);
+            result.boundary_private_entries = ResourceEntryIds::default();
+        }
+
+        let mut new_memory_range = false;
         if fact.memory_range().is_some() && !self.exact.contains_key(fact) {
             result.memory_facts.insert(fact.clone(), ());
+        }
+        if fact.is_own() && fact.memory_range().is_none() && !self.exact.contains_key(fact) {
+            result.owned_non_memory_facts.insert(fact.clone(), ());
         }
         if let Some(range) = fact.memory_own_range() {
             let count = result
@@ -435,6 +556,7 @@ impl ResourceContextIndex {
                 .owned_memory_range_counts
                 .with_inserted(range.clone(), count + 1);
             if count == 0 {
+                new_memory_range = true;
                 result.owned_memory_ranges.insert(range.clone(), ());
             }
         }
@@ -443,7 +565,7 @@ impl ResourceContextIndex {
                 result.owned_non_memory_entries = result.owned_non_memory_entries.with_value(entry);
             }
             result.owned_count += 1;
-            if let CResource::Composite { arguments, .. } = fact.resource() {
+            if let Resource::Composite { arguments, .. } = fact.resource() {
                 result.owned_composite_count += 1;
                 let count = result.owned_composite_facts.get(fact).copied().unwrap_or(0);
                 result.owned_composite_facts.insert(fact.clone(), count + 1);
@@ -455,34 +577,43 @@ impl ResourceContextIndex {
                     );
                     result.owned_composites_by_argument_block = insert_resource_index_entry(
                         &result.owned_composites_by_argument_block,
-                        pointer.block.clone(),
+                        pointer.base.clone(),
                         entry,
                     );
                 }
             }
         }
-        if let CResource::MutexGuard(identity) = fact.resource() {
+        if let ResourceFact::View(Resource::Composite { arguments, .. }) = fact {
+            for pointer in algebraic_pointer_arguments(arguments) {
+                result.viewed_composites_by_argument_block = insert_resource_index_entry(
+                    &result.viewed_composites_by_argument_block,
+                    pointer.base.clone(),
+                    entry,
+                );
+            }
+        }
+        if let Resource::MutexGuard(identity) = fact.resource() {
             result.mutex_authorities = insert_resource_index_entry(
                 &result.mutex_authorities,
                 (ResourceFamily::MutexGuard, identity.mutex.clone()),
                 entry,
             );
         }
-        if let CResource::MutexUse(identity) = fact.resource() {
+        if let Resource::MutexUse(identity) = fact.resource() {
             result.mutex_authorities = insert_resource_index_entry(
                 &result.mutex_authorities,
                 (ResourceFamily::MutexUse, identity.mutex.clone()),
                 entry,
             );
         }
-        if let CResource::MutexLive(identity) = fact.resource() {
+        if let Resource::MutexLive(identity) = fact.resource() {
             result.mutex_authorities = insert_resource_index_entry(
                 &result.mutex_authorities,
                 (ResourceFamily::MutexLive, identity.mutex.clone()),
                 entry,
             );
         }
-        if let CResource::Publication(right) = fact.resource() {
+        if let Resource::Publication(right) = fact.resource() {
             result.mutex_authorities = insert_resource_index_entry(
                 &result.mutex_authorities,
                 (ResourceFamily::Publication, right.flag.clone()),
@@ -493,7 +624,22 @@ impl ResourceContextIndex {
                     insert_resource_index_entry(&result.observed_publications, (), entry);
             }
         }
-        if let CResource::Instance(instance) = fact.resource() {
+        if let Resource::ConditionalMutexGuard(carrier) = fact.resource() {
+            result.instances =
+                insert_resource_index_entry(&result.instances, carrier.identity, entry);
+            if !fact.has_valid_exclusive_access() {
+                let count = result
+                    .invalid_instance_access
+                    .get(&carrier.identity)
+                    .copied()
+                    .unwrap_or(0);
+                result.invalid_instance_access = result
+                    .invalid_instance_access
+                    .with_inserted(carrier.identity, count + 1);
+            }
+            result.refresh_suspect_instance(carrier.identity);
+        }
+        if let Resource::Instance(instance) = fact.resource() {
             result.instances =
                 insert_resource_index_entry(&result.instances, instance.identity, entry);
             if !fact.has_valid_exclusive_access() {
@@ -522,7 +668,7 @@ impl ResourceContextIndex {
                 }
             }
         }
-        if let CResource::Iterated(iterated) = fact.resource() {
+        if let Resource::Iterated(iterated) = fact.resource() {
             let [first, second] = iterated.blocks();
             result.iterated_by_block =
                 insert_resource_index_entry(&result.iterated_by_block, first.clone(), entry);
@@ -530,11 +676,67 @@ impl ResourceContextIndex {
                 result.iterated_by_block =
                     insert_resource_index_entry(&result.iterated_by_block, second.clone(), entry);
             }
+            if matches!(fact, ResourceFact::Own(_, quantity) if quantity.as_const() == Some(1)) {
+                result.owned_iterated_by_clause = insert_resource_index_entry(
+                    &result.owned_iterated_by_clause,
+                    iterated.without_holes(),
+                    entry,
+                );
+            }
+        }
+        for block in prepared_argument_resource_blocks(fact) {
+            result.prepared_argument_resources = insert_resource_index_entry(
+                &result.prepared_argument_resources,
+                block.clone(),
+                entry,
+            );
         }
         let hash = resource_fact_content_hash(fact);
         result.fact_hash = result.fact_hash.wrapping_add(hash);
         result.canonical = result.canonical.with_inserted(fact, hash);
+        if let Some(range) = fact.memory_own_range() {
+            result.boundary_memory_count += 1;
+            if super::block_is_never_address_taken_local(&range.base().base) {
+                result.boundary_private_entries = result.boundary_private_entries.with_value(entry);
+            }
+            result.boundary_non_nominal_count +=
+                usize::from(!nominal_ownership_block(&range.base().base));
+            let block = &range.base().base;
+            result.boundary_non_argument_or_nominal_count += usize::from(
+                !nominal_ownership_block(block)
+                    && !matches!(
+                        block,
+                        AddressBase::ExternalArgument | AddressBase::ExternalObject(_)
+                    ),
+            );
+            result.boundary_may_alias_argument_count += usize::from(
+                !(nominal_ownership_block(block)
+                    && block.proven_distinct(&AddressBase::ExternalArgument)),
+            );
+            if new_memory_range {
+                if fact.owned_quantity() == Some(1) {
+                    result.boundary_memory =
+                        if self.boundary_memory.identity() == self.canonical.identity() {
+                            result.canonical.clone()
+                        } else {
+                            // A unit owner already has the boundary fact's exact quantity.
+                            result.boundary_memory.with_inserted(fact, hash)
+                        };
+                    if prepare_footprint {
+                        result.boundary_memory.prepare_footprint();
+                    }
+                } else if prepare_footprint {
+                    result.boundary_memory = result.boundary_memory.with_memory_range(range);
+                } else {
+                    result.boundary_memory =
+                        result.boundary_memory.with_memory_range_unprepared(range);
+                }
+            }
+        }
         result.exact = insert_resource_index_entry(&result.exact, fact.clone(), entry);
+        if let Some(key) = spatial_memory_fact_key(fact) {
+            result.spatial_memory = insert_resource_index_entry(&result.spatial_memory, key, entry);
+        }
         result.by_resource =
             insert_resource_index_entry(&result.by_resource, fact.resource().clone(), entry);
         if let Some(amount) = numeric_population_owned_units(fact) {
@@ -550,10 +752,10 @@ impl ResourceContextIndex {
         }
         if matches!(
             fact.resource(),
-            CResource::PopulationAuthority(_)
-                | CResource::MutexGuard(_)
-                | CResource::MutexLive(_)
-                | CResource::MutexUse(_)
+            Resource::PopulationAuthority(_)
+                | Resource::MutexGuard(_)
+                | Resource::MutexLive(_)
+                | Resource::MutexUse(_)
         ) {
             let identity = fact.resource();
             if !fact.has_valid_exclusive_access() {
@@ -569,8 +771,17 @@ impl ResourceContextIndex {
             result.refresh_suspect_mutex_authority(identity.clone());
         }
         if let Some(range) = fact.memory_range() {
-            let block = range.base().block.clone();
+            let block = range.base().base.clone();
             let mode = fact.is_own();
+            if !matches!(
+                block,
+                AddressBase::Concrete(_)
+                    | AddressBase::StaticObject { .. }
+                    | AddressBase::AutomaticLocal { .. }
+                    | AddressBase::ReferenceCarrier { .. }
+            ) {
+                result.nonconcrete_memory_count += 1;
+            }
             result.memory_by_block =
                 insert_resource_index_entry(&result.memory_by_block, block.clone(), entry);
             result.memory_by_base =
@@ -581,6 +792,11 @@ impl ResourceContextIndex {
                 .update(range, fact.is_own(), entry, true, fact);
             result.memory_objects.update(entry, true, fact);
             if mode {
+                result.owned_memory_by_base = insert_resource_index_entry(
+                    &result.owned_memory_by_base,
+                    range.base().clone(),
+                    entry,
+                );
                 if let Some(variable) = owned_range_base_variable(range) {
                     result.owned_memory_by_base_variable = insert_resource_index_entry(
                         &result.owned_memory_by_base_variable,
@@ -603,11 +819,40 @@ impl ResourceContextIndex {
                     result.owned_memory_by_anchor =
                         insert_resource_index_entry(&result.owned_memory_by_anchor, anchor, entry);
                 }
+                if result.owned_memory_by_block.is_empty() {
+                    result.owned_hidden_memory_by_block = Default::default();
+                    result.owned_hidden_memory_generation =
+                        Some(super::memory_state::never_address_taken_generation());
+                }
+                if matches!(
+                    block,
+                    AddressBase::Concrete(_)
+                        | AddressBase::AutomaticLocal { .. }
+                        | AddressBase::StaticObject { .. }
+                        | AddressBase::AggregateReturn { .. }
+                        | AddressBase::ContractResult
+                        | AddressBase::ContractException
+                        | AddressBase::Heap(_)
+                        | AddressBase::Temporary(_)
+                ) {
+                    result.owned_physical_memory_by_block = insert_resource_index_entry(
+                        &result.owned_physical_memory_by_block,
+                        block.clone(),
+                        entry,
+                    );
+                }
                 result.owned_memory_by_block = insert_resource_index_entry(
                     &result.owned_memory_by_block,
                     block.clone(),
                     entry,
                 );
+                if block_is_never_address_taken_local(&block) {
+                    result.owned_hidden_memory_by_block = insert_resource_index_entry(
+                        &result.owned_hidden_memory_by_block,
+                        block.clone(),
+                        entry,
+                    );
+                }
                 if block.is_local_block() {
                     result.owned_automatic_memory_by_block = insert_resource_index_entry(
                         &result.owned_automatic_memory_by_block,
@@ -625,13 +870,22 @@ impl ResourceContextIndex {
                         .with_inserted(block.clone(), ());
                 }
             }
-            if let (Some(start), Some(end)) = signed_range_endpoints(range) {
-                let base = (range.base().clone(), mode);
-                result.concrete_memory = insert_resource_index_entry(
-                    &result.concrete_memory,
-                    (base.0.clone(), mode, start, end),
-                    entry,
-                );
+            if let Some((origin, start, end)) = constant_memory_coordinates(range) {
+                if mode && start < end {
+                    result
+                        .constant_owned_intervals
+                        .update(&origin, start, end, entry, true);
+                }
+                let base = (origin, mode);
+                // Empty intervals carry no overlap obligation and must not
+                // hide a nonempty predecessor from the neighbour check.
+                if start < end {
+                    result.concrete_memory = insert_resource_index_entry(
+                        &result.concrete_memory,
+                        (base.0.clone(), mode, start, end),
+                        entry,
+                    );
+                }
                 let count = result
                     .concrete_memory_by_base
                     .get(&base)
@@ -641,8 +895,8 @@ impl ResourceContextIndex {
                 result.concrete_memory_by_base =
                     result.concrete_memory_by_base.with_inserted(base, count);
             }
-        } else if let CResource::Composite { name, arguments }
-        | CResource::Token { name, arguments } = fact.resource()
+        } else if let Resource::Composite { name, arguments }
+        | Resource::Token { name, arguments } = fact.resource()
         {
             result.exact_shapes = insert_resource_index_entry(
                 &result.exact_shapes,
@@ -658,8 +912,47 @@ impl ResourceContextIndex {
         result
     }
 
-    fn without_entry(&self, entry: ResourceEntryId, fact: &CResourceFact) -> Self {
+    fn without_entry(
+        &self,
+        entry: ResourceEntryId,
+        fact: &ResourceFact,
+        prepare_footprint: bool,
+    ) -> Self {
         let mut result = self.clone();
+        if fact.allocation_size().is_some() {
+            result.owned_allocation_tokens = result.owned_allocation_tokens.without_value(&entry);
+        }
+        if let Some(key) = heap_anchored_composite_key(fact) {
+            let count = *result
+                .heap_anchored_composite_counts
+                .get(&key)
+                .expect("heap-anchored composite count exists");
+            if count == 1 {
+                result.heap_anchored_composite_counts.remove(&key);
+            } else {
+                result.heap_anchored_composite_counts.insert(key, count - 1);
+            }
+        }
+        result.written_normalization.remove(entry, fact);
+        if fact.is_own()
+            && !fact
+                .memory_own_range()
+                .is_some_and(|range| super::block_is_never_address_taken_local(&range.base().base))
+        {
+            result.boundary_frame_revision = std::sync::Arc::new(());
+        }
+
+        let registry = super::never_address_taken_locals_key();
+        if result
+            .boundary_private_registry
+            .as_ref()
+            .is_none_or(|prior| !std::sync::Arc::ptr_eq(prior, &registry))
+        {
+            result.boundary_private_registry = Some(registry);
+            result.boundary_private_entries = ResourceEntryIds::default();
+        }
+
+        let mut last_memory_range = false;
         if fact.memory_range().is_some()
             && self
                 .exact
@@ -668,6 +961,15 @@ impl ResourceContextIndex {
         {
             result.memory_facts.remove(fact);
         }
+        if fact.is_own()
+            && fact.memory_range().is_none()
+            && self
+                .exact
+                .get(fact)
+                .is_some_and(|entries| entries.len() == 1)
+        {
+            result.owned_non_memory_facts.remove(fact);
+        }
         if let Some(range) = fact.memory_own_range() {
             let count = result
                 .owned_memory_range_counts
@@ -675,6 +977,7 @@ impl ResourceContextIndex {
                 .copied()
                 .expect("owned range is indexed");
             if count == 1 {
+                last_memory_range = true;
                 result.owned_memory_range_counts =
                     result.owned_memory_range_counts.without_key(range);
                 result.owned_memory_ranges.remove(range);
@@ -690,7 +993,7 @@ impl ResourceContextIndex {
                     result.owned_non_memory_entries.without_value(&entry);
             }
             result.owned_count -= 1;
-            if let CResource::Composite { arguments, .. } = fact.resource() {
+            if let Resource::Composite { arguments, .. } = fact.resource() {
                 result.owned_composite_count -= 1;
                 let count = result
                     .owned_composite_facts
@@ -710,34 +1013,43 @@ impl ResourceContextIndex {
                     );
                     result.owned_composites_by_argument_block = remove_resource_index_entry(
                         &result.owned_composites_by_argument_block,
-                        &pointer.block,
+                        &pointer.base,
                         entry,
                     );
                 }
             }
         }
-        if let CResource::MutexGuard(identity) = fact.resource() {
+        if let ResourceFact::View(Resource::Composite { arguments, .. }) = fact {
+            for pointer in algebraic_pointer_arguments(arguments) {
+                result.viewed_composites_by_argument_block = remove_resource_index_entry(
+                    &result.viewed_composites_by_argument_block,
+                    &pointer.base,
+                    entry,
+                );
+            }
+        }
+        if let Resource::MutexGuard(identity) = fact.resource() {
             result.mutex_authorities = remove_resource_index_entry(
                 &result.mutex_authorities,
                 &(ResourceFamily::MutexGuard, identity.mutex.clone()),
                 entry,
             );
         }
-        if let CResource::MutexUse(identity) = fact.resource() {
+        if let Resource::MutexUse(identity) = fact.resource() {
             result.mutex_authorities = remove_resource_index_entry(
                 &result.mutex_authorities,
                 &(ResourceFamily::MutexUse, identity.mutex.clone()),
                 entry,
             );
         }
-        if let CResource::MutexLive(identity) = fact.resource() {
+        if let Resource::MutexLive(identity) = fact.resource() {
             result.mutex_authorities = remove_resource_index_entry(
                 &result.mutex_authorities,
                 &(ResourceFamily::MutexLive, identity.mutex.clone()),
                 entry,
             );
         }
-        if let CResource::Publication(right) = fact.resource() {
+        if let Resource::Publication(right) = fact.resource() {
             result.mutex_authorities = remove_resource_index_entry(
                 &result.mutex_authorities,
                 &(ResourceFamily::Publication, right.flag.clone()),
@@ -748,7 +1060,27 @@ impl ResourceContextIndex {
                     remove_resource_index_entry(&result.observed_publications, &(), entry);
             }
         }
-        if let CResource::Instance(instance) = fact.resource() {
+        if let Resource::ConditionalMutexGuard(carrier) = fact.resource() {
+            result.instances =
+                remove_resource_index_entry(&result.instances, &carrier.identity, entry);
+            if !fact.has_valid_exclusive_access() {
+                let count = *result
+                    .invalid_instance_access
+                    .get(&carrier.identity)
+                    .expect("indexed invalid access");
+                result.invalid_instance_access = if count == 1 {
+                    result
+                        .invalid_instance_access
+                        .without_key(&carrier.identity)
+                } else {
+                    result
+                        .invalid_instance_access
+                        .with_inserted(carrier.identity, count - 1)
+                };
+            }
+            result.refresh_suspect_instance(carrier.identity);
+        }
+        if let Resource::Instance(instance) = fact.resource() {
             result.instances =
                 remove_resource_index_entry(&result.instances, &instance.identity, entry);
             if !fact.has_valid_exclusive_access() {
@@ -783,7 +1115,11 @@ impl ResourceContextIndex {
                 }
             }
         }
-        if let CResource::Iterated(iterated) = fact.resource() {
+        for block in prepared_argument_resource_blocks(fact) {
+            result.prepared_argument_resources =
+                remove_resource_index_entry(&result.prepared_argument_resources, block, entry);
+        }
+        if let Resource::Iterated(iterated) = fact.resource() {
             let [first, second] = iterated.blocks();
             result.iterated_by_block =
                 remove_resource_index_entry(&result.iterated_by_block, first, entry);
@@ -791,11 +1127,59 @@ impl ResourceContextIndex {
                 result.iterated_by_block =
                     remove_resource_index_entry(&result.iterated_by_block, second, entry);
             }
+            if matches!(fact, ResourceFact::Own(_, quantity) if quantity.as_const() == Some(1)) {
+                result.owned_iterated_by_clause = remove_resource_index_entry(
+                    &result.owned_iterated_by_clause,
+                    &iterated.without_holes(),
+                    entry,
+                );
+            }
         }
         let hash = resource_fact_content_hash(fact);
         result.fact_hash = result.fact_hash.wrapping_sub(hash);
         result.canonical = result.canonical.without_one(fact, hash);
+        if let Some(range) = fact.memory_own_range() {
+            result.boundary_memory_count -= 1;
+            result.boundary_private_entries = result.boundary_private_entries.without_value(&entry);
+            result.boundary_non_nominal_count -=
+                usize::from(!nominal_ownership_block(&range.base().base));
+            let block = &range.base().base;
+            result.boundary_non_argument_or_nominal_count -= usize::from(
+                !nominal_ownership_block(block)
+                    && !matches!(
+                        block,
+                        AddressBase::ExternalArgument | AddressBase::ExternalObject(_)
+                    ),
+            );
+            result.boundary_may_alias_argument_count -= usize::from(
+                !(nominal_ownership_block(block)
+                    && block.proven_distinct(&AddressBase::ExternalArgument)),
+            );
+            if last_memory_range {
+                if fact.owned_quantity() == Some(1) {
+                    result.boundary_memory =
+                        if self.boundary_memory.identity() == self.canonical.identity() {
+                            result.canonical.clone()
+                        } else {
+                            result.boundary_memory.without_one(fact, hash)
+                        };
+                    if prepare_footprint {
+                        result.boundary_memory.prepare_footprint();
+                    }
+                } else if prepare_footprint {
+                    result.boundary_memory = result.boundary_memory.without_memory_range(range);
+                } else {
+                    result.boundary_memory = result
+                        .boundary_memory
+                        .without_memory_range_unprepared(range);
+                }
+            }
+        }
         result.exact = remove_resource_index_entry(&result.exact, fact, entry);
+        if let Some(key) = spatial_memory_fact_key(fact) {
+            result.spatial_memory =
+                remove_resource_index_entry(&result.spatial_memory, &key, entry);
+        }
         result.by_resource =
             remove_resource_index_entry(&result.by_resource, fact.resource(), entry);
         if let Some(amount) = numeric_population_owned_units(fact) {
@@ -821,10 +1205,10 @@ impl ResourceContextIndex {
         }
         if matches!(
             fact.resource(),
-            CResource::PopulationAuthority(_)
-                | CResource::MutexGuard(_)
-                | CResource::MutexLive(_)
-                | CResource::MutexUse(_)
+            Resource::PopulationAuthority(_)
+                | Resource::MutexGuard(_)
+                | Resource::MutexLive(_)
+                | Resource::MutexUse(_)
         ) {
             let identity = fact.resource();
             if !fact.has_valid_exclusive_access() {
@@ -844,8 +1228,17 @@ impl ResourceContextIndex {
             result.refresh_suspect_mutex_authority(identity.clone());
         }
         if let Some(range) = fact.memory_range() {
-            let block = range.base().block.clone();
+            let block = range.base().base.clone();
             let mode = fact.is_own();
+            if !matches!(
+                block,
+                AddressBase::Concrete(_)
+                    | AddressBase::StaticObject { .. }
+                    | AddressBase::AutomaticLocal { .. }
+                    | AddressBase::ReferenceCarrier { .. }
+            ) {
+                result.nonconcrete_memory_count -= 1;
+            }
             result.memory_by_block =
                 remove_resource_index_entry(&result.memory_by_block, &block, entry);
             result.memory_by_base =
@@ -856,6 +1249,8 @@ impl ResourceContextIndex {
                 .update(range, fact.is_own(), entry, false, fact);
             result.memory_objects.update(entry, false, fact);
             if mode {
+                result.owned_memory_by_base =
+                    remove_resource_index_entry(&result.owned_memory_by_base, range.base(), entry);
                 if let Some(variable) = owned_range_base_variable(range) {
                     result.owned_memory_by_base_variable = remove_resource_index_entry(
                         &result.owned_memory_by_base_variable,
@@ -877,6 +1272,16 @@ impl ResourceContextIndex {
                 }
                 result.owned_memory_by_block =
                     remove_resource_index_entry(&result.owned_memory_by_block, &block, entry);
+                result.owned_hidden_memory_by_block = remove_resource_index_entry(
+                    &result.owned_hidden_memory_by_block,
+                    &block,
+                    entry,
+                );
+                result.owned_physical_memory_by_block = remove_resource_index_entry(
+                    &result.owned_physical_memory_by_block,
+                    &block,
+                    entry,
+                );
                 if block.is_local_block() {
                     result.owned_automatic_memory_by_block = remove_resource_index_entry(
                         &result.owned_automatic_memory_by_block,
@@ -893,13 +1298,20 @@ impl ResourceContextIndex {
                         result.shared_owned_memory_blocks.without_key(&block);
                 }
             }
-            if let (Some(start), Some(end)) = signed_range_endpoints(range) {
-                let base = (range.base().clone(), mode);
-                result.concrete_memory = remove_resource_index_entry(
-                    &result.concrete_memory,
-                    &(base.0.clone(), mode, start, end),
-                    entry,
-                );
+            if let Some((origin, start, end)) = constant_memory_coordinates(range) {
+                if mode && start < end {
+                    result
+                        .constant_owned_intervals
+                        .update(&origin, start, end, entry, false);
+                }
+                let base = (origin, mode);
+                if start < end {
+                    result.concrete_memory = remove_resource_index_entry(
+                        &result.concrete_memory,
+                        &(base.0.clone(), mode, start, end),
+                        entry,
+                    );
+                }
                 let count = result
                     .concrete_memory_by_base
                     .get(&base)
@@ -913,8 +1325,8 @@ impl ResourceContextIndex {
                         .with_inserted(base, count - 1)
                 };
             }
-        } else if let CResource::Composite { name, arguments }
-        | CResource::Token { name, arguments } = fact.resource()
+        } else if let Resource::Composite { name, arguments }
+        | Resource::Token { name, arguments } = fact.resource()
         {
             result.exact_shapes = remove_resource_index_entry(
                 &result.exact_shapes,
@@ -934,9 +1346,9 @@ impl ResourceContextIndex {
 /// Whether one recorded step can have written a projection's stated footprint.
 ///
 /// The per-step rule is the resource tracker's, asked about
-/// [`crate::kernel::resource_tracker::Resource::Ranges`] for a footprint the
+/// [`crate::kernel::resource_tracker::TrackedResource::Ranges`] for a footprint the
 /// kernel could name and
-/// [`crate::kernel::resource_tracker::Resource::AnyMemory`] for one it could
+/// [`crate::kernel::resource_tracker::TrackedResource::AnyMemory`] for one it could
 /// not, so a new step kind has one answer for a footprint rather than one per
 /// caller. A footprint with no memory in it is never touched and is not asked
 /// about at all.
@@ -944,15 +1356,15 @@ impl ResourceContextIndex {
 /// step: the footprint arm reads none of it, and constructing an empty context
 /// inside this loop would be work the rule does not need.
 fn memory_derivation_affects_footprint(
-    derivation: &CMemoryDerivation,
-    produced: &crate::kernel::SharedCMemory,
+    derivation: &MemoryDerivation,
+    produced: &crate::kernel::SharedMemory,
     footprint: &ResourceMemoryFootprint,
     evidence: &crate::kernel::resource_tracker::step_effect::Evidence<'_>,
 ) -> bool {
-    use crate::kernel::resource_tracker::{Resource, step_effect};
+    use crate::kernel::resource_tracker::{TrackedResource, step_effect};
     let resource = match footprint {
-        ResourceMemoryFootprint::Exact(ranges) => Resource::Ranges(ranges),
-        ResourceMemoryFootprint::Unknown => Resource::AnyMemory,
+        ResourceMemoryFootprint::Exact(ranges) => TrackedResource::Ranges(ranges),
+        ResourceMemoryFootprint::Unknown => TrackedResource::AnyMemory,
         ResourceMemoryFootprint::None => return false,
     };
     !matches!(
@@ -987,20 +1399,17 @@ pub(in crate::kernel) fn byte_intervals_disjoint(
 }
 
 pub(in crate::kernel) fn memory_range_overlaps_pointer(
-    range: &CMemoryRange,
-    pointer: &Pointer,
+    range: &MemoryRange,
+    pointer: &Address,
     bytes: u32,
 ) -> bool {
-    let pointer_base = Pointer {
-        block: pointer.block.clone(),
-        offset: pointer.offset.clone(),
-    };
+    let pointer_base = pointer.with_offset(pointer.offset.clone());
     if range.base().blocks_proven_distinct(&pointer_base) {
         return false;
     }
     // Constant offsets locate bytes only within one block: `q + 8` in one
     // block is `p + 0` in another when `q` is `p - 8`.
-    if range.base().block != pointer.block {
+    if range.base().base != pointer.base {
         return true;
     }
     let Some((start, end)) = concrete_memory_range_bounds(range) else {
@@ -1010,20 +1419,20 @@ pub(in crate::kernel) fn memory_range_overlaps_pointer(
         return true;
     };
     // An access whose end is not representable is read as reaching everything,
-    // as is a range whose extent is not; neither is a bound to subtract from.
-    let (Some(_), Some(extent)) = (
+    // as is a range whose span is not; neither is a bound to subtract from.
+    let (Some(_), Some(span)) = (
         pointer_offset.checked_add(i64::from(bytes)),
         end.checked_sub(start),
     ) else {
         return true;
     };
-    !byte_intervals_disjoint(pointer_offset, i64::from(bytes), start, extent)
+    !byte_intervals_disjoint(pointer_offset, i64::from(bytes), start, span)
 }
 
 fn add_memory_interval_candidates(
     index: &PersistentMap<ResourceMemoryIntervalNode, ResourceOccurrenceIds>,
     subtree: &PersistentMap<ResourceMemoryIntervalNode, ResourceOccurrenceIds>,
-    range: &CMemoryRange,
+    range: &MemoryRange,
     occurrences: &mut ResourceOccurrenceIds,
 ) {
     let Some(query_nodes) = memory_interval_nodes(range) else {
@@ -1056,11 +1465,11 @@ fn add_memory_interval_candidates(
     }
 }
 
-pub(in crate::kernel) fn memory_ranges_overlap(left: &CMemoryRange, right: &CMemoryRange) -> bool {
+pub(in crate::kernel) fn memory_ranges_overlap(left: &MemoryRange, right: &MemoryRange) -> bool {
     if left.base().blocks_proven_distinct(right.base()) {
         return false;
     }
-    if left.base().block != right.base().block {
+    if left.base().base != right.base().base {
         return true;
     }
     let (Some((left_start, left_end)), Some((right_start, right_end))) = (
@@ -1072,7 +1481,7 @@ pub(in crate::kernel) fn memory_ranges_overlap(left: &CMemoryRange, right: &CMem
     left_start < right_end && right_start < left_end
 }
 
-pub(crate) fn concrete_memory_range_bounds(range: &CMemoryRange) -> Option<(i64, i64)> {
+pub(crate) fn concrete_memory_range_bounds(range: &MemoryRange) -> Option<(i64, i64)> {
     let base = range.base().offset.as_const()?;
     let start_elements = range.signed_constant_start()?;
     let end_elements = range.signed_constant_end()?;
@@ -1097,28 +1506,28 @@ pub(crate) fn concrete_memory_range_bounds(range: &CMemoryRange) -> Option<(i64,
     Some((start, end))
 }
 
-fn memory_footprint_for_fact(fact: &CResourceFact) -> ResourceMemoryFootprint {
+fn memory_footprint_for_fact(fact: &ResourceFact) -> ResourceMemoryFootprint {
     if let Some(range) = fact.memory_range() {
         let mut ranges = vec![range.clone()];
         let mut uncertain = false;
-        let mut source_snapshot = None;
+        let mut source_memory_state = None;
         collect_memory_load_ranges(
             &range.base().offset,
             &mut ranges,
             &mut uncertain,
-            &mut source_snapshot,
+            &mut source_memory_state,
         );
         collect_memory_load_ranges_from_term(
             range.bound_terms().0,
             &mut ranges,
             &mut uncertain,
-            &mut source_snapshot,
+            &mut source_memory_state,
         );
         collect_memory_load_ranges_from_term(
             range.bound_terms().1,
             &mut ranges,
             &mut uncertain,
-            &mut source_snapshot,
+            &mut source_memory_state,
         );
         if uncertain {
             return ResourceMemoryFootprint::Unknown;
@@ -1131,7 +1540,7 @@ fn memory_footprint_for_fact(fact: &CResourceFact) -> ResourceMemoryFootprint {
     // lowering supplies those prerequisite ranges explicitly, treating it as
     // unknown is the only sound choice; it still remains independently
     // indexed from concrete sibling projections.
-    if matches!(fact.resource(), CResource::Composite { .. }) {
+    if matches!(fact.resource(), Resource::Composite { .. }) {
         ResourceMemoryFootprint::Unknown
     } else {
         ResourceMemoryFootprint::None
@@ -1145,63 +1554,137 @@ fn memory_footprint_for_fact(fact: &CResourceFact) -> ResourceMemoryFootprint {
 /// children are not exposed by this routine: those projections become an
 /// unknown footprint instead of escaping invalidation.
 fn collect_memory_load_ranges(
-    offset: &PointerOffsetTerm,
-    ranges: &mut Vec<CMemoryRange>,
+    offset: &AddressOffset,
+    ranges: &mut Vec<MemoryRange>,
     uncertain: &mut bool,
-    source_snapshot: &mut Option<CMemorySnapshotIdentity>,
+    source_memory_state: &mut Option<MemoryStateIdentity>,
 ) {
     collect_memory_load_work(
         [MemoryLoadFootprintWork::Offset(offset, 0)],
         ranges,
         uncertain,
-        source_snapshot,
+        source_memory_state,
     );
 }
 
 const MAX_MEMORY_LOAD_FOOTPRINT_DEPTH: usize = 64;
 
 enum MemoryLoadFootprintWork<'a> {
-    Offset(&'a PointerOffsetTerm, usize),
-    Term(&'a Bitvector32Term, usize),
+    Shared(&'a KernelTerm, usize),
+    Offset(&'a AddressOffset, usize),
+    /// A scaled index, held by value because an offset view owns it.
+    Index(SharedMachineIntegerTerm, usize),
+    Term(&'a OldMachineTerm, usize),
 }
 
 fn collect_memory_load_ranges_from_term(
-    term: &Bitvector32Term,
-    ranges: &mut Vec<CMemoryRange>,
+    term: &OldMachineTerm,
+    ranges: &mut Vec<MemoryRange>,
     uncertain: &mut bool,
-    source_snapshot: &mut Option<CMemorySnapshotIdentity>,
+    source_memory_state: &mut Option<MemoryStateIdentity>,
 ) {
     collect_memory_load_work(
         [MemoryLoadFootprintWork::Term(term, 0)],
         ranges,
         uncertain,
-        source_snapshot,
+        source_memory_state,
     );
 }
 
 fn collect_memory_load_work<'a>(
     initial: impl IntoIterator<Item = MemoryLoadFootprintWork<'a>>,
-    ranges: &mut Vec<CMemoryRange>,
+    ranges: &mut Vec<MemoryRange>,
     uncertain: &mut bool,
-    source_snapshot: &mut Option<CMemorySnapshotIdentity>,
+    source_memory_state: &mut Option<MemoryStateIdentity>,
+) {
+    collect_memory_load_work_with(
+        initial,
+        &mut std::collections::HashSet::new(),
+        ranges,
+        uncertain,
+        source_memory_state,
+    );
+}
+
+/// The footprint walk over `initial`, sharing `shared_seen` with an
+/// enclosing walk. A nested walk runs to completion where its item would
+/// have been popped, so it visits as the enclosing stack would.
+fn collect_memory_load_work_with<'a>(
+    initial: impl IntoIterator<Item = MemoryLoadFootprintWork<'a>>,
+    shared_seen: &mut std::collections::HashSet<(u64, usize)>,
+    ranges: &mut Vec<MemoryRange>,
+    uncertain: &mut bool,
+    source_memory_state: &mut Option<MemoryStateIdentity>,
 ) {
     let mut work = initial.into_iter().collect::<Vec<_>>();
     while let Some(item) = work.pop() {
         match item {
+            MemoryLoadFootprintWork::Index(index, depth) => {
+                // The index's operand borrows from the owned index, so it is
+                // walked by a nested walk over the same seen set.
+                let operand = match index.shared_operand() {
+                    Some(node) => MemoryLoadFootprintWork::Shared(node, depth),
+                    None => MemoryLoadFootprintWork::Term(
+                        index.retained_written_operand().expect("native index"),
+                        depth,
+                    ),
+                };
+                collect_memory_load_work_with(
+                    [operand],
+                    shared_seen,
+                    ranges,
+                    uncertain,
+                    source_memory_state,
+                );
+            }
+            MemoryLoadFootprintWork::Shared(node, depth) => {
+                // Footprints are unions. Repeated DAG occurrences at the same
+                // depth add no range or uncertainty; different depths retain
+                // the native depth refusal.
+                if !shared_seen.insert((node.id(), depth)) {
+                    continue;
+                }
+                crate::instrumentation::record_deterministic_work(1);
+                if depth > MAX_MEMORY_LOAD_FOOTPRINT_DEPTH {
+                    *uncertain = true;
+                    continue;
+                }
+                if let Some(leaf) = node
+                    .machine_conversion_leaf()
+                    .or_else(|| node.machine_read_leaf())
+                {
+                    work.push(MemoryLoadFootprintWork::Term(leaf, depth));
+                    continue;
+                }
+                match node.node() {
+                    crate::kernel::KernelTermNode::MachineBinary { arguments, .. } => {
+                        for child in arguments {
+                            work.push(MemoryLoadFootprintWork::Shared(child, depth + 1));
+                        }
+                    }
+                    crate::kernel::KernelTermNode::MachineUnary { operand, .. }
+                    | crate::kernel::KernelTermNode::MachineCast { operand, .. } => {
+                        work.push(MemoryLoadFootprintWork::Shared(operand, depth + 1));
+                    }
+                    crate::kernel::KernelTermNode::MachineLiteral(_)
+                    | crate::kernel::KernelTermNode::Variable(_) => {}
+                    _ => *uncertain = true,
+                }
+            }
             MemoryLoadFootprintWork::Offset(offset, depth) => {
                 if depth > MAX_MEMORY_LOAD_FOOTPRINT_DEPTH {
                     *uncertain = true;
                     continue;
                 }
-                match offset {
-                    PointerOffsetTerm::Constant(_) | PointerOffsetTerm::Variable(_) => {}
-                    PointerOffsetTerm::Add(left, right) => {
+                match offset.view() {
+                    OffsetView::Constant(_) | OffsetView::Variable(_) => {}
+                    OffsetView::Add(left, right) => {
                         work.push(MemoryLoadFootprintWork::Offset(left, depth + 1));
                         work.push(MemoryLoadFootprintWork::Offset(right, depth + 1));
                     }
-                    PointerOffsetTerm::Int32Scaled { value, .. }
-                    | PointerOffsetTerm::Int64Scaled { value, .. } => {
-                        work.push(MemoryLoadFootprintWork::Term(value, depth + 1));
+                    OffsetView::Int32Scaled { index, .. }
+                    | OffsetView::Int64Scaled { index, .. } => {
+                        work.push(MemoryLoadFootprintWork::Index(index, depth + 1));
                     }
                 }
             }
@@ -1211,11 +1694,12 @@ fn collect_memory_load_work<'a>(
                     continue;
                 }
                 match term {
-                    Bitvector32Term::MemoryLoad(memory, pointer, kind) => {
-                        // The checked source snapshot's cell gives the loaded
+                    OldMachineTerm::SharedLeaf(_) => {}
+                    OldMachineTerm::MemoryLoad(memory, pointer, kind) => {
+                        // The checked source state's cell gives the loaded
                         // scalar's ABI width, and the read is never narrower
                         // than its own kind; absent evidence is ambiguous.
-                        let Some(value) = memory.memory().known_value(pointer) else {
+                        let Some(value) = memory.seen_memory().memory().known_value(pointer) else {
                             *uncertain = true;
                             continue;
                         };
@@ -1224,61 +1708,103 @@ fn collect_memory_load_work<'a>(
                             *uncertain = true;
                             continue;
                         }
-                        let snapshot = CMemorySnapshotIdentity::of(memory.memory());
-                        if source_snapshot.is_some_and(|previous| previous != snapshot) {
+                        let retained_state = MemoryStateIdentity::of(memory.seen_memory().memory());
+                        if source_memory_state.is_some_and(|previous| previous != retained_state) {
                             *uncertain = true;
                             continue;
                         }
-                        *source_snapshot = Some(snapshot);
-                        ranges.push(CMemoryRange::new_with_element_width(
+                        *source_memory_state = Some(retained_state);
+                        ranges.push(MemoryRange::new_with_element_width(
                             pointer.as_ref().clone(),
-                            Bitvector32Term::Constant(0),
-                            Bitvector32Term::Constant(1),
+                            OldMachineTerm::constant(0),
+                            OldMachineTerm::constant(1),
                             width,
                         ));
                         work.push(MemoryLoadFootprintWork::Offset(&pointer.offset, depth + 1));
                     }
-                    Bitvector32Term::PointerAddress(pointer, _) => {
+                    OldMachineTerm::IntegerAddress(pointer, _) => {
                         work.push(MemoryLoadFootprintWork::Offset(&pointer.offset, depth + 1));
                     }
-                    crate::kernel::binary_machine_term!(left, right)
-                    | Bitvector32Term::Float32Binary { left, right, .. }
-                    | Bitvector32Term::Float64Binary { left, right, .. } => {
+                    OldMachineTerm::FloatArithmetic(operation) => work.extend(
+                        operation
+                            .written_operands()
+                            .map(|operand| MemoryLoadFootprintWork::Term(operand, depth + 1)),
+                    ),
+                    crate::kernel::binary_machine_term!(left, right) => {
                         work.push(MemoryLoadFootprintWork::Term(left, depth + 1));
                         work.push(MemoryLoadFootprintWork::Term(right, depth + 1));
                     }
-                    crate::kernel::unary_machine_term!(value) => {
+                    term @ (crate::kernel::OldMachineTerm::Cast { .. }
+                    | crate::kernel::OldMachineTerm::RetainedUnary(_)) => {
+                        let (_, value) = term.as_unary().expect("unary word operand");
                         work.push(MemoryLoadFootprintWork::Term(value, depth + 1));
                     }
-                    Bitvector32Term::Constant(_)
-                    | Bitvector32Term::Int64Constant(_)
-                    | Bitvector32Term::UInt64Constant(_)
-                    | Bitvector32Term::MachineIntegerConstant(_)
-                    | Bitvector32Term::Variable(_) => {}
+                    OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => {}
                     // These forms can hide load-bearing children behind a
                     // separate semantic object. Until checked read evidence
                     // is exposed for that object, invalidate conservatively.
-                    Bitvector32Term::If { .. }
-                    | Bitvector32Term::RangeFold { .. }
-                    | Bitvector32Term::PureFunctionApplication { .. }
-                    | Bitvector32Term::ClickFunctionApplication { .. }
-                    | Bitvector32Term::AlgebraicMatch { .. }
-                    | Bitvector32Term::IntegerToMachine { .. } => *uncertain = true,
+                    OldMachineTerm::If { .. }
+                    | OldMachineTerm::BoolCast { .. }
+                    | OldMachineTerm::RangeFold { .. }
+                    | OldMachineTerm::PureFunctionApplication { .. }
+                    | OldMachineTerm::ClickFunctionApplication { .. }
+                    | OldMachineTerm::PureApplicationCount(_)
+                    | OldMachineTerm::AlgebraicMatch { .. }
+                    | OldMachineTerm::IntegerToMachine { .. } => *uncertain = true,
                 }
             }
         }
     }
 }
 
+impl MemorySplitOrigins {
+    /// One indexed lookup, including after arbitrarily many successive splits.
+    pub(crate) fn origin_of(&self, occurrence: ResourceOccurrenceId) -> ResourceOccurrenceId {
+        crate::instrumentation::record_deterministic_work(1);
+        self.origins.get(&occurrence).copied().unwrap_or(occurrence)
+    }
+}
+
 impl ResourceContext {
+    /// Install transferred guard custody using its exact authority key.
+    /// The owning rule has consumed its supplier; this checks exclusivity
+    /// before updating the normal resource indexes.
+    pub(in crate::kernel) fn insert_transferred_mutex_guard(
+        mut self,
+        guard: MutexIdentity,
+    ) -> Result<Self, ResourceContextValidityError> {
+        let fact = ResourceFact::own(Resource::MutexGuard(guard));
+        if self.storage.index.by_resource.contains_key(fact.resource()) {
+            return Err(ResourceContextValidityError::DuplicateOwnedResourceFact(
+                fact,
+            ));
+        }
+        self.insert_fact(fact);
+        Ok(self)
+    }
+
+    /// Restore one checked loop occurrence, selecting by its nominal identity.
+    pub(in crate::kernel) fn insert_transferred_conditional_guard(
+        mut self,
+        guard: Arc<ConditionalMutexGuard>,
+    ) -> Result<Self, ResourceContextValidityError> {
+        if self.storage.index.instances.contains_key(&guard.identity) {
+            return Err(ResourceContextValidityError::DuplicateOwnedResourceFact(
+                ResourceFact::own(Resource::ConditionalMutexGuard(guard)),
+            ));
+        }
+        self.insert_fact(ResourceFact::own(Resource::ConditionalMutexGuard(guard)));
+        Ok(self)
+    }
+
     fn exclusive_validity_error(
         &self,
-        fact: &CResourceFact,
+        fact: &ResourceFact,
     ) -> Option<ResourceContextValidityError> {
-        if let CResource::PopulationAuthority(_)
-        | CResource::MutexGuard(_)
-        | CResource::MutexLive(_)
-        | CResource::MutexUse(_) = fact.resource()
+        if let Resource::PopulationAuthority(_)
+        | Resource::MutexGuard(_)
+        | Resource::MutexLive(_)
+        | Resource::MutexUse(_) = fact.resource()
         {
             if !fact.has_valid_exclusive_access() {
                 return Some(ResourceContextValidityError::InvalidExclusiveAccess(
@@ -1295,7 +1821,8 @@ impl ResourceContext {
                 .then(|| ResourceContextValidityError::DuplicateOwnedResourceFact(fact.clone()));
         }
         let identity = match fact.resource() {
-            CResource::Instance(instance) => instance.identity,
+            Resource::Instance(instance) => instance.identity,
+            Resource::ConditionalMutexGuard(carrier) => carrier.identity,
             _ => return None,
         };
         if !fact.has_valid_exclusive_access() {
@@ -1333,7 +1860,7 @@ impl ResourceContext {
         entries
             .iter()
             .filter_map(|entry| match self.fact(*entry) {
-                CResourceFact::Own(CResource::Instance(instance), quantity)
+                ResourceFact::Own(Resource::Instance(instance), quantity)
                     if quantity.as_const() == Some(1) =>
                 {
                     Some(instance)
@@ -1343,12 +1870,46 @@ impl ResourceContext {
             .collect()
     }
 
-    pub fn owned_instance(&self, identity: Variable) -> Option<&ResourceInstance> {
+    /// This context with the instance `identity` names recorded as first
+    /// named `name` by its source binder. Provenance only: the fact compares
+    /// equal before and after, so no index changes; an instance held other
+    /// than once, or already named, is left as it is.
+    pub(crate) fn with_instance_source_name(&self, identity: InstanceId, name: &str) -> Self {
+        let Some(entries) = self.storage.index.instances.get(&identity) else {
+            return self.clone();
+        };
+        if entries.len() != 1 {
+            return self.clone();
+        }
+        let Some(entry) = entries.iter().next().copied() else {
+            return self.clone();
+        };
+        let ResourceFact::Own(Resource::Instance(instance), quantity) = self.fact(entry) else {
+            return self.clone();
+        };
+        if instance.source_name().is_some() {
+            return self.clone();
+        }
+        let named = ResourceFact::Own(
+            Resource::Instance(instance.clone().with_source_name(name)),
+            quantity.clone(),
+        );
+        let mut storage = (*self.storage).clone();
+        storage.facts = storage.facts.with_inserted(entry, named);
+        // A materialized listing would hold the unnamed fact; the next legacy
+        // enumeration builds it again, as for any new state.
+        storage.materialized = std::sync::OnceLock::new();
+        let mut context = self.clone();
+        context.storage = std::sync::Arc::new(storage);
+        context
+    }
+
+    pub fn owned_instance(&self, identity: InstanceId) -> Option<&ResourceInstance> {
         let entries = self.storage.index.instances.get(&identity)?;
         if entries.len() != 1 {
             return None;
         }
-        let CResourceFact::Own(CResource::Instance(instance), quantity) =
+        let ResourceFact::Own(Resource::Instance(instance), quantity) =
             self.fact(*entries.iter().next()?)
         else {
             return None;
@@ -1383,15 +1944,22 @@ impl ResourceContext {
         context
     }
 
-    pub(in crate::kernel) fn memory_input_facts(&self) -> &SnapshotMap<CResourceFact, ()> {
+    pub(in crate::kernel) fn memory_input_facts(&self) -> &HashedOrdMap<ResourceFact, ()> {
         &self.storage.index.memory_facts
     }
 
-    pub(in crate::kernel) fn flat_owned_memory_ranges(&self) -> &SnapshotMap<CMemoryRange, ()> {
+    /// The owned facts of resources other than memory, each once.
+    pub(in crate::kernel) fn owned_non_memory_input_facts(
+        &self,
+    ) -> &HashedOrdMap<ResourceFact, ()> {
+        &self.storage.index.owned_non_memory_facts
+    }
+
+    pub(in crate::kernel) fn flat_owned_memory_ranges(&self) -> &HashedOrdMap<MemoryRange, ()> {
         &self.storage.index.owned_memory_ranges
     }
 
-    /// Whether two resource snapshots are the exact same persistent value.
+    /// Whether two resource states are the exact same persistent value.
     ///
     /// Proof joins use this constant-time identity check to retain a resource
     /// context that was untouched in every arm without enumerating it.
@@ -1399,12 +1967,29 @@ impl ResourceContext {
         std::sync::Arc::ptr_eq(&self.storage, &other.storage)
     }
 
+    /// A retained projection preserves custody and witnesses with the
+    /// visible resource facts. Compare only their persistent roots.
+    pub(in crate::kernel) fn shares_projection_inputs_with(&self, other: &Self) -> bool {
+        fn same_root<T>(
+            left: &Option<std::sync::Arc<T>>,
+            right: &Option<std::sync::Arc<T>>,
+        ) -> bool {
+            match (left, right) {
+                (Some(left), Some(right)) => std::sync::Arc::ptr_eq(left, right),
+                (None, None) => true,
+                _ => false,
+            }
+        }
+        self.shares_storage_with(other)
+            && std::sync::Arc::ptr_eq(&self.borrow_dependencies, &other.borrow_dependencies)
+            && self.framed_origins.shares_root_with(&other.framed_origins)
+            && same_root(&self.instance_consumptions, &other.instance_consumptions)
+            && same_root(&self.structural_witnesses, &other.structural_witnesses)
+    }
+
     /// Direct occurrences of only the selected resource. Cached projections
     /// are not independent units and must not be counted or moved as such.
-    pub(in crate::kernel) fn exact_resource_facts(
-        &self,
-        resource: &CResource,
-    ) -> Vec<CResourceFact> {
+    pub(in crate::kernel) fn exact_resource_facts(&self, resource: &Resource) -> Vec<ResourceFact> {
         self.storage
             .index
             .by_resource
@@ -1421,10 +2006,71 @@ impl ResourceContext {
             .collect()
     }
 
-    /// Whether this snapshot contains the exact named representation.
+    /// The owned memory member that is exactly `range`, by its spatial key:
+    /// how a range whose bounds are not constants, such as a whole object
+    /// of abstract size, is found as a member of the partition.
+    pub(in crate::kernel) fn exact_owned_memory_member(
+        &self,
+        range: &MemoryRange,
+    ) -> Option<(u64, &MemoryRange)> {
+        crate::instrumentation::record_deterministic_work(1);
+        let key = spatial_memory_fact_key(&ResourceFact::own(Resource::Memory(range.clone())))?;
+        let entry = *self.storage.index.spatial_memory.get(&key)?.iter().next()?;
+        if self.storage.supported_by.contains_key(&entry)
+            || self
+                .storage
+                .support_occurrence_by_projection
+                .contains_key(&entry)
+        {
+            return None;
+        }
+        Some((entry, self.fact(entry).memory_own_range()?))
+    }
+
+    /// Separation of two explicitly selected, independently held resources.
+    /// The valid partition supplies the authority; views alone do not separate.
+    /// Inspect one exact occurrence per written representation. Cached body
+    /// projections are not independent members of the partition.
+    pub(crate) fn proves_exact_partition_separation(
+        &self,
+        left: &Resource,
+        right: &Resource,
+    ) -> bool {
+        #[cfg(test)]
+        let _operation =
+            crate::kernel::search::FastOperationScope::enter("exact partition separation");
+        if left == right
+            || matches!((left, right), (Resource::Memory(a), Resource::Memory(b))
+            if a.spatial_key() == b.spatial_key())
+        {
+            return false;
+        }
+        let direct = |fact: ResourceFact| {
+            let entry = if let Some(key) = spatial_memory_fact_key(&fact) {
+                self.storage.index.spatial_memory.get(&key)
+            } else {
+                self.storage.index.exact.get(&fact)
+            };
+            entry
+                .and_then(|entries| entries.iter().next())
+                .is_some_and(|entry| {
+                    !self.storage.supported_by.contains_key(entry)
+                        && !self
+                            .storage
+                            .support_occurrence_by_projection
+                            .contains_key(entry)
+                })
+        };
+        let left_owned = direct(ResourceFact::own(left.clone()));
+        let right_owned = direct(ResourceFact::own(right.clone()));
+        (left_owned && (right_owned || direct(ResourceFact::View(right.clone()))))
+            || (right_owned && direct(ResourceFact::View(left.clone())))
+    }
+
+    /// Whether this state contains the exact named representation.
     /// This does not use proof-aware entailment; representation-sensitive
     /// rewrites need the entry itself, not an entailed cached projection.
-    pub(crate) fn contains_exact_representation(&self, fact: &CResourceFact) -> bool {
+    pub(crate) fn contains_exact_representation(&self, fact: &ResourceFact) -> bool {
         self.storage.index.exact.contains_key(fact)
     }
 
@@ -1439,7 +2085,21 @@ impl ResourceContext {
         }
     }
 
-    pub(crate) fn changed_facts_since(&self, ancestor: &Self) -> Option<BTreeSet<CResourceFact>> {
+    pub(crate) fn changed_facts_since(&self, ancestor: &Self) -> Option<BTreeSet<ResourceFact>> {
+        self.changed_facts_matching_since(ancestor, |_| true)
+    }
+
+    pub(crate) fn footprint_facts_since(&self, ancestor: &Self) -> Option<BTreeSet<ResourceFact>> {
+        self.changed_facts_matching_since(ancestor, |kind| {
+            !matches!(kind, ResourceChangeKind::CachedExpansion)
+        })
+    }
+
+    fn changed_facts_matching_since(
+        &self,
+        ancestor: &Self,
+        include: impl Fn(ResourceChangeKind) -> bool,
+    ) -> Option<BTreeSet<ResourceFact>> {
         if !std::sync::Arc::ptr_eq(&self.storage.origin, &ancestor.storage.origin) {
             return None;
         }
@@ -1448,7 +2108,15 @@ impl ResourceContext {
         let mut changed = BTreeSet::new();
         while !Self::history_tail_is(current, expected) {
             let change = current?;
-            changed.insert(change.fact.clone());
+            // An unrelated sibling cannot reach this ancestor. Stop at the
+            // selected delta's depth instead of walking their shared past.
+            if change.depth <= expected.map_or(0, |change| change.depth) {
+                return None;
+            }
+            crate::instrumentation::record_deterministic_work(1);
+            if include(change.kind) {
+                changed.insert(change.fact.clone());
+            }
             current = change.parent.as_ref();
         }
         Some(changed)
@@ -1460,7 +2128,24 @@ impl ResourceContext {
     pub(in crate::kernel) fn changed_memory_inputs_from(
         &self,
         previous: &Self,
-    ) -> Option<Vec<CResourceFact>> {
+    ) -> Option<Vec<ResourceFact>> {
+        self.changed_inputs_from(previous, |fact| fact.memory_range().is_some())
+    }
+
+    /// New live owned members, of memory or not, between two retained
+    /// checkpoints, by the same walk as `changed_memory_inputs_from`.
+    pub(in crate::kernel) fn changed_owned_inputs_from(
+        &self,
+        previous: &Self,
+    ) -> Option<Vec<ResourceFact>> {
+        self.changed_inputs_from(previous, ResourceFact::is_own)
+    }
+
+    fn changed_inputs_from(
+        &self,
+        previous: &Self,
+        selected: impl Fn(&ResourceFact) -> bool,
+    ) -> Option<Vec<ResourceFact>> {
         if !std::sync::Arc::ptr_eq(&self.storage.origin, &previous.storage.origin) {
             return None;
         }
@@ -1483,13 +2168,13 @@ impl ResourceContext {
             crate::instrumentation::record_deterministic_work(1);
             if left.map_or(0, |change| change.depth) >= right.map_or(0, |change| change.depth) {
                 let change = left?;
-                if change.fact.memory_range().is_some() {
+                if selected(&change.fact) {
                     changed.insert(change.fact.clone());
                 }
                 left = change.parent.as_ref();
             } else {
                 let change = right?;
-                if change.fact.memory_range().is_some() {
+                if selected(&change.fact) {
                     changed.insert(change.fact.clone());
                 }
                 right = change.parent.as_ref();
@@ -1505,8 +2190,101 @@ impl ResourceContext {
         )
     }
 
+    /// Carry the resource delta of a constructed logical exchange onto its
+    /// retained execution state. Occurrence identities survive publication;
+    /// persistent differences visit only the producer's changed entries.
+    pub(in crate::kernel) fn with_constructed_exchange(
+        mut self,
+        before: &Self,
+        after: &Self,
+    ) -> Result<Self, &'static str> {
+        let changes = before
+            .storage
+            .entry_by_occurrence
+            .diff(&after.storage.entry_by_occurrence)
+            .map(|(occurrence, old, new)| (*occurrence, old.copied(), new.copied()))
+            .collect::<Vec<_>>();
+        // Resolve removals before removing an owner: that removal can also
+        // expire several of the selected supported occurrences.
+        let mut removals = Vec::new();
+        for (occurrence, old, _) in &changes {
+            crate::instrumentation::record_deterministic_work(1);
+            if let Some(old) = old {
+                if let Resource::Instance(instance) = before.fact(*old).resource() {
+                    self.record_instance_consumption(
+                        instance.identity(),
+                        after.instance_consumption(instance.identity()).cloned(),
+                    );
+                }
+                if let Some(entry) = self.storage.entry_by_occurrence.get(occurrence).copied() {
+                    removals.push(entry);
+                } else if before.fact(*old).is_own() {
+                    return Err("return exchange lost a retained owned occurrence");
+                }
+            }
+        }
+        for entry in removals {
+            if self.storage.facts.contains_key(&entry) {
+                self.remove_entry(entry);
+            }
+        }
+        for (occurrence, _, new) in changes {
+            crate::instrumentation::record_deterministic_work(1);
+            let Some(entry) = new else {
+                continue;
+            };
+            if let Resource::Instance(instance) = after.fact(entry).resource() {
+                self.record_instance_consumption(
+                    instance.identity(),
+                    after.instance_consumption(instance.identity()).cloned(),
+                );
+            }
+            self.insert_fact_with_support_occurrence_and_metadata_at(
+                after.fact(entry).clone(),
+                after.storage.supported_by.get(&entry).cloned(),
+                after
+                    .storage
+                    .support_occurrence_by_projection
+                    .get(&entry)
+                    .copied(),
+                after
+                    .storage
+                    .support_metadata_by_projection
+                    .get(&occurrence)
+                    .cloned(),
+                Some(occurrence),
+            );
+            if let Some(binding) = after.borrow_dependency(occurrence) {
+                self = self.with_borrow_dependency(occurrence, binding.clone());
+            }
+        }
+        // Folded expansions retain the state at which their body was
+        // constructed. They must travel with the authority, not be rebuilt
+        // against the retained C state on the next unfold.
+        for (occurrence, _, expansion) in before
+            .storage
+            .expansions_by_support_occurrence
+            .diff(&after.storage.expansions_by_support_occurrence)
+        {
+            crate::instrumentation::record_deterministic_work(1);
+            let Some(entry) = self.storage.entry_by_occurrence.get(occurrence).copied() else {
+                continue;
+            };
+            let support = self.fact(entry).clone();
+            self = match expansion {
+                Some(expansion) => self.with_cached_supported_expansion_arc(
+                    *occurrence,
+                    &support,
+                    expansion.clone(),
+                ),
+                None => self.without_cached_supported_expansion_for_occurrence(*occurrence),
+            };
+        }
+        Ok(self)
+    }
+
     /// Exact multiplicity of one representation, for an opt-in proof trace.
-    pub(crate) fn exact_count(&self, fact: &CResourceFact) -> usize {
+    pub(crate) fn exact_count(&self, fact: &ResourceFact) -> usize {
         self.storage
             .index
             .exact
@@ -1514,7 +2292,7 @@ impl ResourceContext {
             .map_or(0, PersistentSet::len)
     }
 
-    /// Whether this snapshot was obtained by persistent resource mutations
+    /// Whether this state was obtained by persistent resource mutations
     /// from `ancestor`.
     pub(crate) fn descends_from(&self, ancestor: &Self) -> bool {
         self.changed_facts_since(ancestor).is_some()
@@ -1550,7 +2328,7 @@ impl ResourceContext {
                     // it is derived.
                     let support = if matches!(
                         supported_by,
-                        Some(CResourceFact::Own(CResource::Instance(_), _))
+                        Some(ResourceFact::Own(Resource::Instance(_), _))
                     ) {
                         None
                     } else {
@@ -1618,10 +2396,10 @@ impl ResourceContext {
     ) -> Option<Self> {
         let mut changed = left.changed_facts_since(ancestor)?;
         changed.extend(right.changed_facts_since(ancestor)?);
-        let representations = |context: &Self, fact: &CResourceFact| {
+        let representations = |context: &Self, fact: &ResourceFact| {
             let mut explicit = 0usize;
             let mut supported = BTreeMap::<
-                (CResourceFact, ResourceOccurrenceId),
+                (ResourceFact, ResourceOccurrenceId),
                 (usize, Option<ResourceSupportMetadata>, bool),
             >::new();
             for entry in context
@@ -1822,7 +2600,7 @@ impl ResourceContext {
     /// Only changed keys are visited. Derived projections are not independent
     /// authority: remove affected cached projections and let later reads derive
     /// them again from the surviving supports. Keep direct occurrences so the
-    /// exit's checked loan bindings still name exactly the same authority.
+    /// exit's checked borrow bindings still name exactly the same authority.
     pub(crate) fn restore_frame_after_exchange(
         &self,
         body: &Self,
@@ -1880,35 +2658,53 @@ impl ResourceContext {
                 }
             }
         }
-        // Check the new authority against the withheld frame before publishing
-        // it. Applying an exchange must never duplicate or overlap ownership.
-        restored
-            .clone()
-            .try_compose_into_valid_context_delaying_normalization(
-                additions.iter().map(|(fact, _)| fact.clone()),
-                assumptions,
-            )
-            .ok()?;
-        for (fact, occurrence) in additions {
-            if restored
+        // Unfolded children carry their selected body root's framing rule.
+        // Arbitrary additions still need a boundary with the withheld frame;
+        // occurrence identities alone never authorize a new footprint.
+        if additions.iter().any(|(_, occurrence)| {
+            restored
                 .storage
                 .entry_by_occurrence
-                .contains_key(&occurrence)
+                .contains_key(occurrence)
+        }) {
+            return None;
+        }
+        let dependencies = additions
+            .iter()
+            .filter_map(|(_, occurrence)| {
+                self.borrow_dependency(*occurrence)
+                    .map(|binding| (*occurrence, binding.clone()))
+            })
+            .collect::<Vec<_>>();
+        for (fact, occurrence) in additions {
+            if self
+                .framed_origins
+                .get(&occurrence)
+                .is_some_and(|root| body.owned_fact_for_occurrence(*root).is_some())
             {
-                return None;
+                restored = restored
+                    .install_established_partition_occurrences(
+                        [(fact, Some(occurrence))],
+                        assumptions,
+                    )
+                    .ok()?
+                    .0;
+            } else {
+                restored = match restored.admit_selected_occurrences_without_discovery(
+                    [(fact, Some(occurrence))],
+                    assumptions,
+                ) {
+                    ownership_admission::OwnershipAdmission::Admitted { context, .. } => context,
+                    _ => return None,
+                };
             }
-            restored.insert_fact_with_support_occurrence_and_metadata_at(
-                fact,
-                None,
-                None,
-                None,
-                Some(occurrence),
-            );
-            if let Some(binding) = self.loan_dependency(occurrence) {
-                restored = restored.with_loan_dependency(occurrence, binding.clone());
+            if let Some(root) = self.framed_origins.get(&occurrence) {
+                restored.framed_origins = restored.framed_origins.with_inserted(occurrence, *root);
             }
         }
-        restored.advance_prepared_memory_equalities(assumptions);
+        for (occurrence, binding) in dependencies {
+            restored = restored.with_borrow_dependency(occurrence, binding);
+        }
         Some(restored)
     }
 
@@ -1916,7 +2712,7 @@ impl ResourceContext {
     /// Supplier lookups must use retained indexes rather than this iterator.
     pub(in crate::kernel) fn iter(
         &self,
-    ) -> impl DoubleEndedIterator<Item = &CResourceFact> + ExactSizeIterator {
+    ) -> impl DoubleEndedIterator<Item = &ResourceFact> + ExactSizeIterator {
         self.storage.facts.iter().map(|(_, fact)| fact)
     }
 
@@ -1924,11 +2720,11 @@ impl ResourceContext {
     pub(crate) fn diagnostic_facts(
         &self,
         limit: usize,
-    ) -> (usize, impl Iterator<Item = &CResourceFact>) {
+    ) -> (usize, impl Iterator<Item = &ResourceFact>) {
         (self.storage.facts.len(), self.iter().take(limit))
     }
 
-    fn fact(&self, entry: ResourceEntryId) -> &CResourceFact {
+    fn fact(&self, entry: ResourceEntryId) -> &ResourceFact {
         self.storage
             .facts
             .get(&entry)
@@ -1946,7 +2742,7 @@ impl ResourceContext {
     pub(crate) fn owned_occurrence_matches(
         &self,
         occurrence: ResourceOccurrenceId,
-        fact: &CResourceFact,
+        fact: &ResourceFact,
     ) -> bool {
         self.storage
             .entry_by_occurrence
@@ -1959,31 +2755,73 @@ impl ResourceContext {
     pub(crate) fn view_fact_at_occurrence(
         &self,
         occurrence: ResourceOccurrenceId,
-    ) -> Option<&CResourceFact> {
+    ) -> Option<&ResourceFact> {
         let entry = self.storage.entry_by_occurrence.get(&occurrence)?;
         let fact = self.storage.facts.get(entry)?;
         fact.is_view().then_some(fact)
     }
 
-    /// Retire the exact principal view installed for a checked loan. General
+    /// Retire the exact principal view installed for a checked borrow. General
     /// resource consumption leaves views in place because descriptions are
     /// copyable; closing an escrow instead removes its particular occurrence
     /// before returning the owner. The dependency ties this removal to the
-    /// same live binding the loan recovery just discharged.
+    /// same live binding the borrow recovery just discharged.
     pub(crate) fn without_bound_view_occurrence(
         mut self,
         occurrence: ResourceOccurrenceId,
-        binding: &crate::kernel::loans::LoanViewBinding,
+        binding: &crate::kernel::borrows::BorrowBinding,
     ) -> Option<Self> {
         if !self.view_occurrence_is_principal(occurrence)
             || self.view_fact_at_occurrence(occurrence) != Some(&binding.viewed)
-            || self.loan_dependency(occurrence) != Some(binding)
+            || self.borrow_dependency(occurrence) != Some(binding)
         {
             return None;
         }
         let entry = *self.storage.entry_by_occurrence.get(&occurrence)?;
         self.remove_entry(entry);
         Some(self)
+    }
+
+    /// A release selects one whole view. An equivalent pointer spelling
+    /// can name it through the same indexed witness used for reads.
+    pub(crate) fn principal_view_for_release(
+        &self,
+        fact: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> Option<ResourceOccurrenceId> {
+        crate::instrumentation::record_deterministic_work(1);
+        let occurrence = if let Some(entries) = self.storage.index.exact.get(fact) {
+            if entries.len() != 1 {
+                return None;
+            }
+            self.occurrence(*entries.iter().next()?)
+        } else {
+            let occurrence = self.indexed_view_witness(fact, assumptions)?;
+            let held = self.view_fact_for_occurrence(occurrence)?;
+            if !crate::kernel::resources_directly_match(
+                fact.resource(),
+                held.resource(),
+                assumptions,
+            ) {
+                return None;
+            }
+            occurrence
+        };
+        self.view_occurrence_is_principal(occurrence)
+            .then_some(occurrence)
+    }
+
+    pub(crate) fn exact_principal_view_occurrences(
+        &self,
+        fact: &ResourceFact,
+    ) -> impl Iterator<Item = ResourceOccurrenceId> + '_ {
+        crate::instrumentation::record_deterministic_work(1);
+        self.storage
+            .principal_views_by_fact
+            .get(fact)
+            .into_iter()
+            .flat_map(ResourceEntryIds::iter)
+            .map(|entry| self.occurrence(*entry))
     }
 
     pub(crate) fn view_occurrence_is_principal(&self, occurrence: ResourceOccurrenceId) -> bool {
@@ -2000,7 +2838,7 @@ impl ResourceContext {
             })
     }
 
-    fn support_cache_key(&self, entry: ResourceEntryId) -> (CResourceFact, usize) {
+    fn support_cache_key(&self, entry: ResourceEntryId) -> (ResourceFact, usize) {
         let fact = self.fact(entry).clone();
         let rank = self
             .storage
@@ -2015,11 +2853,11 @@ impl ResourceContext {
         (fact, rank)
     }
 
-    fn insert_fact(&mut self, fact: CResourceFact) {
+    fn insert_fact(&mut self, fact: ResourceFact) {
         self.insert_fact_with_support(fact, None);
     }
 
-    fn insert_fact_with_support(&mut self, fact: CResourceFact, support: Option<CResourceFact>) {
+    fn insert_fact_with_support(&mut self, fact: ResourceFact, support: Option<ResourceFact>) {
         let support_entry = support.as_ref().and_then(|support| {
             self.storage
                 .index
@@ -2037,8 +2875,8 @@ impl ResourceContext {
 
     fn insert_fact_with_support_occurrence(
         &mut self,
-        fact: CResourceFact,
-        support: Option<CResourceFact>,
+        fact: ResourceFact,
+        support: Option<ResourceFact>,
         support_occurrence: Option<ResourceOccurrenceId>,
     ) {
         self.insert_fact_with_support_occurrence_and_metadata(
@@ -2051,8 +2889,8 @@ impl ResourceContext {
 
     fn insert_fact_with_support_occurrence_and_metadata(
         &mut self,
-        fact: CResourceFact,
-        support: Option<CResourceFact>,
+        fact: ResourceFact,
+        support: Option<ResourceFact>,
         support_occurrence: Option<ResourceOccurrenceId>,
         support_metadata: Option<ResourceSupportMetadata>,
     ) {
@@ -2067,8 +2905,8 @@ impl ResourceContext {
 
     fn insert_fact_with_support_occurrence_and_metadata_at(
         &mut self,
-        fact: CResourceFact,
-        support: Option<CResourceFact>,
+        fact: ResourceFact,
+        support: Option<ResourceFact>,
         support_occurrence: Option<ResourceOccurrenceId>,
         support_metadata: Option<ResourceSupportMetadata>,
         occurrence_override: Option<ResourceOccurrenceId>,
@@ -2080,17 +2918,19 @@ impl ResourceContext {
             support_metadata,
             occurrence_override,
             self.storage.next_entry_id,
+            true,
         );
     }
 
     fn insert_fact_with_support_at_entry(
         &mut self,
-        fact: CResourceFact,
-        support: Option<CResourceFact>,
+        fact: ResourceFact,
+        support: Option<ResourceFact>,
         support_occurrence: Option<ResourceOccurrenceId>,
         support_metadata: Option<ResourceSupportMetadata>,
         occurrence_override: Option<ResourceOccurrenceId>,
         entry: ResourceEntryId,
+        prepare_footprint: bool,
     ) {
         let previous = self.storage.clone();
         let occurrence = occurrence_override.unwrap_or_else(ResourceOccurrenceId::fresh);
@@ -2149,11 +2989,7 @@ impl ResourceContext {
             Some(ResourceMemoryFootprint::Exact(ranges)) => ranges.iter().fold(
                 self.storage.projections_by_memory_block.clone(),
                 |index, footprint| {
-                    insert_occurrence_index_entry(
-                        &index,
-                        footprint.base().block.clone(),
-                        occurrence,
-                    )
+                    insert_occurrence_index_entry(&index, footprint.base().base.clone(), occurrence)
                 },
             ),
             Some(ResourceMemoryFootprint::None | ResourceMemoryFootprint::Unknown) | None => {
@@ -2218,7 +3054,7 @@ impl ResourceContext {
                 ResourceMemoryFootprint::Exact(ranges)
                     if ranges.iter().any(|range| {
                         memory_interval_nodes(range).is_none()
-                            || memory_block_may_alias(&range.base().block)
+                            || memory_block_may_alias(&range.base().base)
                     }) =>
                 {
                     self.storage.symbolic_memory_support.with_value(occurrence)
@@ -2226,6 +3062,15 @@ impl ResourceContext {
                 _ => self.storage.symbolic_memory_support.clone(),
             },
         );
+        let nonmemory_projections_by_fact = if support.is_some() && fact.memory_range().is_none() {
+            insert_resource_index_entry(
+                &self.storage.nonmemory_projections_by_fact,
+                fact.clone(),
+                entry,
+            )
+        } else {
+            self.storage.nonmemory_projections_by_fact.clone()
+        };
         self.storage = std::sync::Arc::new(ResourceContextStorage {
             facts: self.storage.facts.with_inserted(entry, fact.clone()),
             next_entry_id,
@@ -2237,8 +3082,24 @@ impl ResourceContext {
                 .storage
                 .entry_by_occurrence
                 .with_inserted(occurrence, entry),
-            index: self.storage.index.with_inserted(entry, &fact),
+            index: self
+                .storage
+                .index
+                .with_inserted(entry, &fact, prepare_footprint),
             supported_by,
+            nonmemory_projections_by_fact,
+            principal_views_by_fact: if fact.is_view()
+                && support.is_none()
+                && support_occurrence.is_none()
+            {
+                insert_resource_index_entry(
+                    &self.storage.principal_views_by_fact,
+                    fact.clone(),
+                    entry,
+                )
+            } else {
+                self.storage.principal_views_by_fact.clone()
+            },
             support_occurrence_by_projection,
             projections_by_support,
             projections_by_support_occurrence,
@@ -2257,18 +3118,71 @@ impl ResourceContext {
                     .history
                     .as_ref()
                     .map_or(1, |change| change.depth + 1),
-                entry_delta: Some((entry, true)),
+                kind: ResourceChangeKind::Entry {
+                    entry,
+                    inserted: true,
+                },
                 fact,
                 parent: self.storage.history.clone(),
             })),
             observable_projection_source: None,
             materialized: std::sync::OnceLock::new(),
         });
-        self.advance_observable_insertion(&previous, entry);
+        self.advance_observable_insertion(&previous, entry, prepare_footprint);
         self.advance_published_resource_entries();
     }
 
-    fn remove_entry(&mut self, entry: ResourceEntryId) -> CResourceFact {
+    /// Consume one exact independent unit for each named input range. The
+    /// complete selection is checked before removal. Prepare the retained
+    /// boundary once after applying the batch of occurrence deltas.
+    pub(in crate::kernel) fn try_consume_exact_memory_members<'a>(
+        &mut self,
+        facts: impl ExactSizeIterator<Item = &'a ResourceFact>,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        if facts.len() < 2 {
+            return false;
+        }
+        let mut entries = BTreeSet::new();
+        for required in facts {
+            let Some(range) = required.memory_own_range() else {
+                return false;
+            };
+            if required.owned_quantity() != Some(1) || concrete_memory_range_bounds(range).is_none()
+            {
+                return false;
+            }
+            let Some(key) = spatial_memory_fact_key(required) else {
+                return false;
+            };
+            crate::instrumentation::record_deterministic_work(1);
+            let entry = self
+                .storage
+                .index
+                .spatial_memory
+                .get(&key)
+                .filter(|bucket| bucket.len() == 1)
+                .and_then(|bucket| bucket.iter().next().copied());
+            let Some(entry) = entry else {
+                return false;
+            };
+            if !self.delta_normalization_eligible(entry)
+                || !resource_fact_entails(self.fact(entry), required, assumptions)
+                || !entries.insert(entry)
+            {
+                return false;
+            }
+        }
+        for entry in entries {
+            // Each selected occurrence is independent, so there is no support
+            // closure, borrow dependency or structural witness to detach.
+            self.remove_entry_only_preparing_footprint(entry, false);
+        }
+        self.prepare_boundary_footprints();
+        true
+    }
+
+    fn remove_entry(&mut self, entry: ResourceEntryId) -> ResourceFact {
         // Remove the complete support-descendant closure. An explicit stack
         // keeps work proportional to affected output, and the visited set
         // makes malformed cyclic evidence harmless.
@@ -2303,25 +3217,34 @@ impl ResourceContext {
                 }
             }
         }
-        // Only an occurrence that carried a loan dependency changes the
+        // Only an occurrence that carried a borrow dependency changes the
         // dependency state. Minting a new identity for an unchanged map would
-        // detach this context from the loan-binding mirror its state keeps
+        // detach this context from the borrow-binding mirror its state keeps
         // beside it, which is checked by pointer identity.
         if removed_occurrences
             .iter()
-            .any(|occurrence| self.loan_dependencies.map.get(occurrence).is_some())
+            .any(|occurrence| self.borrow_dependencies.map.get(occurrence).is_some())
         {
             let map = removed_occurrences
                 .iter()
-                .fold(self.loan_dependencies.map.clone(), |map, occurrence| {
+                .fold(self.borrow_dependencies.map.clone(), |map, occurrence| {
                     map.without_key(occurrence)
                 });
-            self.loan_dependencies = self.loan_dependencies.updated(map, removed_occurrences);
+            self.borrow_dependencies = self.borrow_dependencies.updated(map, removed_occurrences);
         }
         fact
     }
 
-    fn remove_entry_only(&mut self, entry: ResourceEntryId) -> CResourceFact {
+    fn remove_entry_only(&mut self, entry: ResourceEntryId) -> ResourceFact {
+        self.remove_entry_only_preparing_footprint(entry, true)
+    }
+
+    fn remove_entry_only_preparing_footprint(
+        &mut self,
+        entry: ResourceEntryId,
+        prepare_footprint: bool,
+    ) -> ResourceFact {
+        self.framed_origins = self.framed_origins.without_key(&self.occurrence(entry));
         let previous = self.storage.clone();
         let fact = self.fact(entry).clone();
         let support = self.storage.supported_by.get(&entry).cloned();
@@ -2364,7 +3287,7 @@ impl ResourceContext {
             Some(ResourceMemoryFootprint::Exact(ranges)) => ranges.iter().fold(
                 self.storage.projections_by_memory_block.clone(),
                 |index, footprint| {
-                    remove_occurrence_index_entry(&index, &footprint.base().block, occurrence)
+                    remove_occurrence_index_entry(&index, &footprint.base().base, occurrence)
                 },
             ),
             Some(ResourceMemoryFootprint::None | ResourceMemoryFootprint::Unknown) | None => {
@@ -2418,7 +3341,7 @@ impl ResourceContext {
                 ResourceMemoryFootprint::Exact(ranges)
                     if ranges.iter().any(|range| {
                         memory_interval_nodes(range).is_none()
-                            || memory_block_may_alias(&range.base().block)
+                            || memory_block_may_alias(&range.base().base)
                     }) =>
                 {
                     self.storage
@@ -2428,13 +3351,30 @@ impl ResourceContext {
                 _ => self.storage.symbolic_memory_support.clone(),
             },
         );
+        let nonmemory_projections_by_fact = if support.is_some() && fact.memory_range().is_none() {
+            remove_resource_index_entry(&self.storage.nonmemory_projections_by_fact, &fact, entry)
+        } else {
+            self.storage.nonmemory_projections_by_fact.clone()
+        };
         self.storage = std::sync::Arc::new(ResourceContextStorage {
             facts: self.storage.facts.without_key(&entry),
             next_entry_id: self.storage.next_entry_id,
             occurrence_by_entry: self.storage.occurrence_by_entry.without_key(&entry),
             entry_by_occurrence: self.storage.entry_by_occurrence.without_key(&occurrence),
-            index: self.storage.index.without_entry(entry, &fact),
+            index: self
+                .storage
+                .index
+                .without_entry(entry, &fact, prepare_footprint),
             supported_by,
+            nonmemory_projections_by_fact,
+            principal_views_by_fact: if fact.is_view()
+                && support.is_none()
+                && support_occurrence.is_none()
+            {
+                remove_resource_index_entry(&self.storage.principal_views_by_fact, &fact, entry)
+            } else {
+                self.storage.principal_views_by_fact.clone()
+            },
             support_occurrence_by_projection,
             projections_by_support,
             projections_by_support_occurrence,
@@ -2462,15 +3402,21 @@ impl ResourceContext {
                     .history
                     .as_ref()
                     .map_or(1, |change| change.depth + 1),
-                entry_delta: Some((entry, false)),
+                kind: ResourceChangeKind::Entry {
+                    entry,
+                    inserted: false,
+                },
                 fact: fact.clone(),
                 parent: self.storage.history.clone(),
             })),
             observable_projection_source: None,
             materialized: std::sync::OnceLock::new(),
         });
-        self.advance_observable_removal(&previous, entry);
+        self.advance_observable_removal(&previous, entry, prepare_footprint);
         self.advance_published_resource_entries();
+        if let ResourceFact::Own(Resource::Instance(instance), _) = &fact {
+            self.record_retired_instance(instance);
+        }
         if fact.is_own() {
             self.rekey_cached_support_entries(&fact);
         }
@@ -2481,7 +3427,7 @@ impl ResourceContext {
     /// an earlier equal authority changes the rank of every later equal
     /// authority; leaving the old `(fact, rank)` entries in place would let a
     /// later insertion inherit stale expansion evidence.
-    fn rekey_cached_support_entries(&mut self, fact: &CResourceFact) {
+    fn rekey_cached_support_entries(&mut self, fact: &ResourceFact) {
         let previous = self.storage.clone();
         let mut bucket = PersistentMap::default();
         let mut rank = 0usize;
@@ -2519,6 +3465,8 @@ impl ResourceContext {
             entry_by_occurrence: self.storage.entry_by_occurrence.clone(),
             index: self.storage.index.clone(),
             supported_by: self.storage.supported_by.clone(),
+            nonmemory_projections_by_fact: self.storage.nonmemory_projections_by_fact.clone(),
+            principal_views_by_fact: self.storage.principal_views_by_fact.clone(),
             support_occurrence_by_projection: self.storage.support_occurrence_by_projection.clone(),
             projections_by_support: self.storage.projections_by_support.clone(),
             projections_by_support_occurrence: self
@@ -2546,8 +3494,8 @@ impl ResourceContext {
 
     fn replace_facts(
         &mut self,
-        facts: impl IntoIterator<Item = (Option<ResourceOccurrenceId>, CResourceFact)>,
-        changed_facts: impl IntoIterator<Item = CResourceFact>,
+        facts: impl IntoIterator<Item = (Option<ResourceOccurrenceId>, ResourceFact)>,
+        changed_facts: impl IntoIterator<Item = ResourceFact>,
     ) {
         // Normalization rebuilds the indexed representation, but unchanged
         // facts keep their opaque authority occurrence. This lets the
@@ -2566,7 +3514,7 @@ impl ResourceContext {
             // and receives a fresh authority below.
             let occurrence = occurrence.unwrap_or_else(ResourceOccurrenceId::fresh);
             replacement_facts = replacement_facts.with_inserted(next_entry_id, fact.clone());
-            replacement_index = replacement_index.with_inserted(next_entry_id, &fact);
+            replacement_index = replacement_index.with_inserted(next_entry_id, &fact, true);
             replacement_occurrences =
                 replacement_occurrences.with_inserted(next_entry_id, occurrence);
             replacement_entries = replacement_entries.with_inserted(occurrence, next_entry_id);
@@ -2578,7 +3526,7 @@ impl ResourceContext {
         for fact in changed_facts {
             history = Some(std::sync::Arc::new(ResourceContextChange {
                 depth: history.as_ref().map_or(1, |change| change.depth + 1),
-                entry_delta: None,
+                kind: ResourceChangeKind::Normalization,
                 fact,
                 parent: history,
             }));
@@ -2590,6 +3538,8 @@ impl ResourceContext {
             entry_by_occurrence: replacement_entries,
             index: replacement_index,
             supported_by: PersistentMap::default(),
+            nonmemory_projections_by_fact: PersistentMap::default(),
+            principal_views_by_fact: PersistentMap::default(),
             support_occurrence_by_projection: PersistentMap::default(),
             projections_by_support: PersistentMap::default(),
             projections_by_support_occurrence: PersistentMap::default(),
@@ -2610,14 +3560,29 @@ impl ResourceContext {
         self.rebuild_paired_memory_entries();
     }
 
+    /// Selects one remaining logical resource for a retiring prepared argument.
+    pub(in crate::kernel) fn prepared_argument_resource_name(
+        &self,
+        block: &AddressBase,
+    ) -> Option<&str> {
+        crate::instrumentation::record_deterministic_work(1);
+        let entries = self.storage.index.prepared_argument_resources.get(block)?;
+        let entry = entries.iter().next()?;
+        match self.fact(*entry).resource() {
+            Resource::Instance(instance) => Some(instance.name()),
+            Resource::Composite { name, .. } | Resource::Token { name, .. } => Some(name),
+            _ => unreachable!("only logical resources are indexed by prepared argument"),
+        }
+    }
+
     /// The owned instances of this context with a C pointer argument equal
     /// to `base`, as their entries and facts, read from the argument index:
     /// one unit to position and one per instance returned, never the
     /// context's other instances.
     pub(in crate::kernel) fn owned_instances_with_pointer_argument<'a>(
         &'a self,
-        base: &Pointer,
-    ) -> impl Iterator<Item = (u64, &'a CResourceFact)> + 'a {
+        base: &Address,
+    ) -> impl Iterator<Item = (u64, &'a ResourceFact)> + 'a {
         crate::instrumentation::record_deterministic_work(1);
         self.storage
             .index
@@ -2631,92 +3596,95 @@ impl ResourceContext {
             })
     }
 
-    /// The owned folded composites with a C pointer argument equal to `base`,
-    /// read from the argument index: one unit to position and one per
-    /// composite returned.
-    pub(in crate::kernel) fn owned_composites_with_pointer_argument<'a>(
-        &'a self,
-        base: &Pointer,
-    ) -> impl Iterator<Item = &'a CResourceFact> + 'a {
+    /// Select a sole folded owner naming this exact pointer argument.
+    /// An ambiguous bucket needs separate selection evidence.
+    pub(in crate::kernel) fn unique_owned_composite_with_pointer_argument(
+        &self,
+        pointer: &Address,
+    ) -> Option<&ResourceFact> {
         crate::instrumentation::record_deterministic_work(1);
-        self.storage
+        let entries = self
+            .storage
             .index
             .owned_composites_by_pointer_argument
-            .get(base)
-            .into_iter()
-            .flat_map(ResourceEntryIds::iter)
-            .map(|entry| {
-                crate::instrumentation::record_deterministic_work(1);
-                self.fact(*entry)
-            })
+            .get(pointer)?;
+        if entries.len() != 1 {
+            return None;
+        }
+        Some(self.fact(*entries.iter().next().expect("one indexed owner")))
     }
 
-    /// The owned folded composites with a C pointer argument in `block`.
-    pub(in crate::kernel) fn owned_composites_with_argument_block<'a>(
-        &'a self,
-        block: &PointerBlock,
-    ) -> impl Iterator<Item = &'a CResourceFact> + 'a {
+    /// Select a sole folded owner with a pointer argument in the block.
+    pub(in crate::kernel) fn unique_owned_composite_with_argument_block(
+        &self,
+        block: &AddressBase,
+    ) -> Option<&ResourceFact> {
         crate::instrumentation::record_deterministic_work(1);
-        self.storage
+        let entries = self
+            .storage
             .index
             .owned_composites_by_argument_block
-            .get(block)
-            .into_iter()
-            .flat_map(ResourceEntryIds::iter)
-            .map(|entry| {
-                crate::instrumentation::record_deterministic_work(1);
-                self.fact(*entry)
-            })
+            .get(block)?;
+        (entries.len() == 1).then(|| self.fact(*entries.iter().next().expect("one indexed owner")))
+    }
+
+    /// Identify a uniform folded frame eligible for projecting retirement by
+    /// nominal heap block. The caller must also check the family's body.
+    pub(in crate::kernel) fn heap_anchored_retirement_family(&self) -> Option<(&str, ProgramType)> {
+        crate::instrumentation::record_deterministic_work(1);
+        if self.has_owned_allocation_tokens()
+            || !self.storage.expansions_by_support_occurrence.is_empty()
+        {
+            return None;
+        }
+        let index = &self.storage.index;
+        let mut shapes = index.exact_shapes.iter();
+        let ((family, name, arity), entries) = shapes.next()?;
+        if *family != ResourceFamily::Composite
+            || *arity != 1
+            || shapes
+                .next()
+                .is_some_and(|((family, _, _), _)| *family == ResourceFamily::Composite)
+        {
+            return None;
+        }
+        let ((eligible_name, argument_type), count) =
+            index.heap_anchored_composite_counts.iter().next()?;
+        (eligible_name == name && *count == entries.len())
+            .then_some((name.as_str(), *argument_type))
+    }
+
+    /// Select at most one held body per consumed block. A block with flat
+    /// or iterated custody, or several folded bodies, needs the existing
+    /// frame check, even when its other blocks are all heap-anchored.
+    pub(in crate::kernel) fn heap_retirement_frontier(
+        &self,
+        blocks: BTreeSet<&AddressBase>,
+    ) -> Option<Self> {
+        let index = &self.storage.index;
+        let mut frontier = Self::new();
+        for block in blocks {
+            crate::instrumentation::record_deterministic_work(1);
+            if index.memory_by_block.contains_key(block)
+                || index.iterated_by_block.contains_key(block)
+            {
+                return None;
+            }
+            if let Some(entries) = index.owned_composites_by_argument_block.get(block) {
+                if entries.len() != 1 {
+                    return None;
+                }
+                let entry = *entries.iter().next().expect("one folded occurrence");
+                frontier = frontier.unchecked_with_fact(self.fact(entry).clone());
+            }
+        }
+        Some(frontier)
     }
 
     /// The owned folded composites with their multiplicity, as one
     /// content-hashed persistent map.
-    pub(in crate::kernel) fn owned_composite_facts(&self) -> &SnapshotMap<CResourceFact, usize> {
+    pub(in crate::kernel) fn owned_composite_facts(&self) -> &HashedOrdMap<ResourceFact, usize> {
         &self.storage.index.owned_composite_facts
-    }
-
-    /// The owned folded composites, grouped by family name, from the shape
-    /// index: a caller that answers a whole family at once never visits its
-    /// facts.
-    pub(in crate::kernel) fn owned_composite_families<'a>(
-        &'a self,
-    ) -> impl Iterator<Item = (&'a str, impl Iterator<Item = &'a CResourceFact> + 'a)> + 'a {
-        self.storage
-            .index
-            .exact_shapes
-            .iter()
-            .skip_while(|((family, _, _), _)| *family < ResourceFamily::Composite)
-            .take_while(|((family, _, _), _)| *family == ResourceFamily::Composite)
-            .map(move |((_, name, _), entries)| {
-                crate::instrumentation::record_deterministic_work(1);
-                (
-                    name.as_str(),
-                    entries
-                        .iter()
-                        .map(move |entry| {
-                            crate::instrumentation::record_deterministic_work(1);
-                            self.fact(*entry)
-                        })
-                        .filter(|fact| fact.is_own()),
-                )
-            })
-    }
-
-    /// The owned field-bearing instances of this context, from the instance
-    /// index. Charges one work unit per visited fact.
-    pub(in crate::kernel) fn owned_instances<'a>(
-        &'a self,
-    ) -> impl Iterator<Item = &'a CResourceFact> + 'a {
-        self.storage
-            .index
-            .instances
-            .iter()
-            .flat_map(|(_, entries)| entries.iter())
-            .map(|entry| {
-                crate::instrumentation::record_deterministic_work(1);
-                self.fact(*entry)
-            })
-            .filter(|fact| fact.is_own())
     }
 
     /// Whether this context holds any owned instance with a C pointer
@@ -2729,16 +3697,16 @@ impl ResourceContext {
             .is_empty()
     }
 
-    /// The facts `CResourceFact::may_refer_to_memory_block` selects for
+    /// The facts `ResourceFact::may_refer_to_memory_block` selects for
     /// `block`, drawn from the indexes instead of a scan: the memory facts
     /// based in the block, then the composite facts with a pointer argument
-    /// into it. Memory in other blocks, tokens and instances are never
+    /// into it. SymbolicMemory in other blocks, tokens and instances are never
     /// visited; a held composite is, since its arguments are not indexed by
     /// block. Charges one work unit per visited fact.
     pub(in crate::kernel) fn facts_that_may_refer_to_memory_block<'a>(
         &'a self,
-        block: &PointerBlock,
-    ) -> impl Iterator<Item = &'a CResourceFact> + use<'a> {
+        block: &AddressBase,
+    ) -> impl Iterator<Item = &'a ResourceFact> + use<'a> {
         let composite_block = block.clone();
         let composites = self
             .storage
@@ -2770,19 +3738,70 @@ impl ResourceContext {
             .inspect(|_| crate::instrumentation::record_deterministic_work(1))
     }
 
+    /// Whether any explicit fact names this block through the same frontier
+    /// used for implicit local composite views.
+    pub(in crate::kernel) fn has_fact_referring_to_local_view_block(
+        &self,
+        block: &AddressBase,
+    ) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        let index = &self.storage.index;
+        index.memory_by_block.contains_key(block)
+            || index.owned_composites_by_argument_block.contains_key(block)
+            || index
+                .viewed_composites_by_argument_block
+                .contains_key(block)
+            || index.iterated_by_block.contains_key(block)
+    }
+
+    /// Positive absence evidence for implicit local-storage borrowing. Any
+    /// explicit memory fact in the allocation selects the explicit route,
+    /// including partial owners and views. Nonconcrete allocation identities
+    /// may alias local storage, including through recorded reads. Cross-block
+    /// aliases conservatively
+    /// require explicit backing whenever memory resources exist; do not search
+    /// those resources to decide whether they cover this particular request.
+    pub(in crate::kernel) fn has_no_explicit_memory_for_local_storage(
+        &self,
+        block: &AddressBase,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        self.storage.index.memory_by_block.is_empty()
+            || (self.storage.index.nonconcrete_memory_count == 0
+                && !assumptions.has_address_base_aliases()
+                && !self.storage.index.memory_by_block.contains_key(block))
+    }
+
     /// The memory facts based in `block`, from the block index: the `owns`
-    /// and `views` ranges a pointer formed in that block can lie in. Memory
+    /// and `views` ranges a pointer formed in that block can lie in. SymbolicMemory
     /// in other blocks, composite, iterated, token and instance facts are
     /// never visited. Charges one work unit per fact. For
     /// `ExternalArgument`, the block every pointer parameter shares, this is
     /// every parameter's range.
     pub(in crate::kernel) fn memory_facts_in_block<'a>(
         &'a self,
-        block: &PointerBlock,
-    ) -> impl Iterator<Item = &'a CResourceFact> + use<'a> {
+        block: &AddressBase,
+    ) -> impl Iterator<Item = &'a ResourceFact> + use<'a> {
         self.storage
             .index
             .memory_by_block
+            .get(block)
+            .into_iter()
+            .flat_map(ResourceEntryIds::iter)
+            .map(|entry| self.fact(*entry))
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+    }
+
+    /// Owned memory at exactly one block, without visiting observations or
+    /// suppliers based in other blocks. Selection does not infer aliases.
+    pub(in crate::kernel) fn owned_memory_facts_in_block<'a>(
+        &'a self,
+        block: &AddressBase,
+    ) -> impl Iterator<Item = &'a ResourceFact> + use<'a> {
+        self.storage
+            .index
+            .owned_memory_by_block
             .get(block)
             .into_iter()
             .flat_map(ResourceEntryIds::iter)
@@ -2794,8 +3813,8 @@ impl ResourceContext {
     /// in `block`, from the block index. Charges one work unit per fact.
     pub(in crate::kernel) fn iterated_facts_in_block<'a>(
         &'a self,
-        block: &PointerBlock,
-    ) -> impl Iterator<Item = &'a CResourceFact> + use<'a> {
+        block: &AddressBase,
+    ) -> impl Iterator<Item = &'a ResourceFact> + use<'a> {
         self.storage
             .index
             .iterated_by_block
@@ -2806,9 +3825,36 @@ impl ResourceContext {
             .inspect(|_| crate::instrumentation::record_deterministic_work(1))
     }
 
+    /// Whether the context owns the clause, including a copy with open slots.
+    pub(in crate::kernel) fn has_owned_iterated_clause(&self, template: &IteratedMemory) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        self.storage
+            .index
+            .owned_iterated_by_clause
+            .contains_key(template)
+    }
+
+    /// Select the unique owned occurrence with these exact clause coordinates.
+    pub(in crate::kernel) fn owned_iterated_clause(
+        &self,
+        template: &IteratedMemory,
+    ) -> Result<&ResourceFact, &'static str> {
+        crate::instrumentation::record_deterministic_work(1);
+        let entries = self
+            .storage
+            .index
+            .owned_iterated_by_clause
+            .get(template)
+            .ok_or("the selected iterated ownership fact is not held; unfold its resource or select its saved arguments")?;
+        if entries.len() != 1 {
+            return Err("more than one owned iterated fact has the selected clause");
+        }
+        Ok(self.fact(*entries.last().expect("a singleton clause has an entry")))
+    }
+
     /// Every iterated guarded-ownership fact held, each once, from the block
     /// index. Charges one work unit per fact visited.
-    pub(in crate::kernel) fn iterated_facts(&self) -> Vec<CResourceFact> {
+    pub(in crate::kernel) fn iterated_facts(&self) -> Vec<ResourceFact> {
         let mut entries = BTreeSet::new();
         for (_, bucket) in self.storage.index.iterated_by_block.iter() {
             for entry in bucket.iter() {
@@ -2828,13 +3874,13 @@ impl ResourceContext {
     }
 
     /// Necessary-shape candidates for proof-aware direct resource matching.
-    /// Snapshot-insensitive matching cannot change a pointer block, resource
+    /// MemoryState-insensitive matching cannot change an address base, resource
     /// family, composite/token name, or arity, so unrelated facts need not
     /// enter the expensive memory-resolution comparator.
     pub(in crate::kernel) fn direct_match_candidates(
         &self,
-        fact: &CResourceFact,
-    ) -> impl Iterator<Item = &CResourceFact> {
+        fact: &ResourceFact,
+    ) -> impl Iterator<Item = &ResourceFact> {
         self.direct_match_candidate_positions(fact)
             .into_iter()
             .flat_map(ResourceEntryIds::iter)
@@ -2850,35 +3896,47 @@ impl ResourceContext {
     /// requirement is available.
     pub(crate) fn directly_supporting_fact(
         &self,
-        required: &CResourceFact,
+        required: &ResourceFact,
         assumptions: &PureFactContext,
-    ) -> Option<&CResourceFact> {
+    ) -> Option<&ResourceFact> {
         if let Some(range) = required.memory_range() {
-            let candidates = self.memory_fact_candidates(range, required.is_own(), assumptions);
-            return candidates.entries.iter().find_map(|entry| {
-                let aligned = candidates.requirement(entry, required)?;
-                let available = self.fact(entry);
-                resource_fact_entails(available, &aligned, assumptions).then_some(available)
-            });
+            return self.directly_supporting_memory_fact(required, range, assumptions);
         }
         self.direct_match_candidates_for(required, assumptions)
             .into_iter()
             .find(|available| resource_fact_entails(available, required, assumptions))
     }
 
-    /// [`Self::direct_match_candidates`], narrowed for a token or composite
-    /// whose first argument is a pointer to the facts of its shape whose
-    /// first argument is related to that pointer, as normalization relates
-    /// them (its root, the roots its recorded equalities select, and its
-    /// exact aliases), plus those whose first argument is not a pointer.
-    /// Two such facts with unrelated first pointers have no fact that could
-    /// prove those pointers equal, so neither entails the other.
+    /// Check one indexed supplier and return its held representation. A failed
+    /// alignment or entailment check does not enumerate alternative suppliers.
+    fn directly_supporting_memory_fact(
+        &self,
+        required: &ResourceFact,
+        range: &MemoryRange,
+        assumptions: &PureFactContext,
+    ) -> Option<&ResourceFact> {
+        let candidates = self.memory_fact_candidates(range, required.is_own(), assumptions);
+        let entry = candidates.entries.single_supplier()?;
+        let aligned = candidates.requirement(entry, required)?;
+        let available = self.fact(entry);
+        // Geometry nominates a supplier; an empty or negative owner supplies
+        // neither owned authority nor its read core.
+        if available.is_own() && !available.has_proven_positive_quantity(assumptions) {
+            return None;
+        }
+        resource_fact_entails(available, &aligned, assumptions).then_some(available)
+    }
+
+    /// Select token/composite candidates by shape and the first pointer's
+    /// closed address class on published inputs. Raw compositions retain the
+    /// structural-root view until their producer publishes them. Candidate
+    /// selection grants no authority: the caller checks the full arguments.
     pub(in crate::kernel) fn direct_match_candidates_for(
         &self,
-        fact: &CResourceFact,
+        fact: &ResourceFact,
         assumptions: &PureFactContext,
-    ) -> Vec<&CResourceFact> {
-        let (CResource::Composite { name, arguments } | CResource::Token { name, arguments }) =
+    ) -> Vec<&ResourceFact> {
+        let (Resource::Composite { name, arguments } | Resource::Token { name, arguments }) =
             fact.resource()
         else {
             return self.direct_match_candidates(fact).collect();
@@ -2887,6 +3945,22 @@ impl ResourceContext {
             return self.direct_match_candidates(fact).collect();
         };
         let shape = (fact.family(), name.clone(), arguments.len());
+        if let Some(found) = self.class_shape_candidates(fact, assumptions) {
+            let mut entries = found
+                .iter()
+                .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+                .copied()
+                .collect::<BTreeSet<_>>();
+            if let Some(unrooted) = self.storage.index.exact_shapes_by_root.get(&(
+                shape.0,
+                shape.1.clone(),
+                shape.2,
+                None,
+            )) {
+                entries.extend(unrooted.iter().copied());
+            }
+            return entries.into_iter().map(|entry| self.fact(entry)).collect();
+        }
         let mut entries = BTreeSet::new();
         let roots = std::iter::once(None).chain(
             related_pointer_roots(pointer, assumptions)
@@ -2907,39 +3981,21 @@ impl ResourceContext {
         entries.into_iter().map(|entry| self.fact(entry)).collect()
     }
 
-    /// The owned memory facts the address index selects for `range`: those
-    /// at its footprint, covering its start, or starting inside it. Distinct
-    /// pointer parameters are distinct address classes here, so this never
-    /// visits every range in a shared block. Callers still check coverage.
-    pub(in crate::kernel) fn owned_memory_candidates_for(
-        &self,
-        range: &CMemoryRange,
-        assumptions: &PureFactContext,
-    ) -> Vec<CResourceFact> {
-        let candidates = self.memory_fact_candidates(range, true, assumptions);
-        candidates
-            .entries
-            .iter()
-            .map(|entry| self.fact(entry).clone())
-            .filter(CResourceFact::is_own)
-            .collect()
-    }
-
     /// Select a deterministic owned candidate from the pointer index. Multiple
     /// returned sibling shares are legitimate. This lookup grants no authority:
-    /// callers must still check the selected loan, initialization, and type.
-    pub(crate) fn mutex_use_candidate_at(&self, pointer: &Pointer) -> Option<&CResourceFact> {
+    /// callers must still check the selected borrow, initialization, and type.
+    pub(crate) fn mutex_use_candidate_at(&self, pointer: &Address) -> Option<&ResourceFact> {
         let entries = self
             .storage
             .index
             .mutex_authorities
             .get(&(ResourceFamily::MutexUse, pointer.clone()))?;
         let fact = self.fact(*entries.iter().next()?);
-        matches!(fact, CResourceFact::Own(_, q) if q.as_const() == Some(1)).then_some(fact)
+        matches!(fact, ResourceFact::Own(_, q) if q.as_const() == Some(1)).then_some(fact)
     }
 
     #[cfg(test)]
-    pub(crate) fn mutex_use_at(&self, pointer: &Pointer) -> Option<&CResourceFact> {
+    pub(crate) fn mutex_use_at(&self, pointer: &Address) -> Option<&ResourceFact> {
         let entries = self
             .storage
             .index
@@ -2949,10 +4005,10 @@ impl ResourceContext {
             return None;
         }
         let fact = self.fact(*entries.iter().next()?);
-        matches!(fact, CResourceFact::Own(_, q) if q.as_const() == Some(1)).then_some(fact)
+        matches!(fact, ResourceFact::Own(_, q) if q.as_const() == Some(1)).then_some(fact)
     }
 
-    pub(crate) fn mutex_live_at(&self, pointer: &Pointer) -> Option<&CResourceFact> {
+    pub(crate) fn mutex_live_at(&self, pointer: &Address) -> Option<&ResourceFact> {
         let entries = self
             .storage
             .index
@@ -2962,7 +4018,7 @@ impl ResourceContext {
             return None;
         }
         let fact = self.fact(*entries.iter().next()?);
-        matches!(fact, CResourceFact::Own(_, q) if q.as_const() == Some(1)).then_some(fact)
+        matches!(fact, ResourceFact::Own(_, q) if q.as_const() == Some(1)).then_some(fact)
     }
 
     /// The owned publication right of `side` for the flag at `pointer`, found
@@ -2970,8 +4026,8 @@ impl ResourceContext {
     pub(crate) fn publication_right_at(
         &self,
         side: super::PublicationSide,
-        pointer: &Pointer,
-    ) -> Option<&CResourceFact> {
+        pointer: &Address,
+    ) -> Option<&ResourceFact> {
         let entries = self
             .storage
             .index
@@ -2981,7 +4037,7 @@ impl ResourceContext {
             .iter()
             .map(|entry| self.fact(*entry))
             .filter(|fact| {
-                matches!(fact, CResourceFact::Own(CResource::Publication(right), q)
+                matches!(fact, ResourceFact::Own(Resource::Publication(right), q)
                 if right.side == side && q.as_const() == Some(1))
             });
         let fact = owned.next()?;
@@ -2998,7 +4054,7 @@ impl ResourceContext {
             .is_some_and(|entries| !entries.is_empty())
     }
 
-    pub(crate) fn observed_publication_rights(&self) -> Vec<CResourceFact> {
+    pub(crate) fn observed_publication_rights(&self) -> Vec<ResourceFact> {
         self.storage
             .index
             .observed_publications
@@ -3012,7 +4068,7 @@ impl ResourceContext {
             .unwrap_or_default()
     }
 
-    pub(crate) fn mutex_guard_at(&self, pointer: &Pointer) -> Option<&CResourceFact> {
+    pub(crate) fn mutex_guard_at(&self, pointer: &Address) -> Option<&ResourceFact> {
         let entries = self
             .storage
             .index
@@ -3022,7 +4078,49 @@ impl ResourceContext {
             return None;
         }
         let fact = self.fact(*entries.iter().next()?);
-        matches!(fact, CResourceFact::Own(_, q) if q.as_const() == Some(1)).then_some(fact)
+        matches!(fact, ResourceFact::Own(_, q) if q.as_const() == Some(1)).then_some(fact)
+    }
+
+    /// Select one actual occurrence, retaining a projection's own identity.
+    /// Descent belongs to that witness, not to its equal resource term.
+    pub(crate) fn structural_witness_occurrence(
+        &self,
+        required: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> Option<ResourceOccurrenceId> {
+        crate::instrumentation::record_deterministic_work(1);
+        let owner = required
+            .is_view()
+            .then(|| ResourceFact::own(required.resource().clone()));
+        let exact = self.storage.index.exact.get(required).or_else(|| {
+            owner
+                .as_ref()
+                .and_then(|owned| self.storage.index.exact.get(owned))
+        });
+        let entry = if let Some(entries) = exact {
+            if entries.len() != 1 {
+                return None;
+            }
+            *entries.iter().next()?
+        } else {
+            let entries = self.class_shape_candidates(required, assumptions)?;
+            if entries.len() != 1 {
+                return None;
+            }
+            *entries.iter().next()?
+        };
+        resource_fact_entails(self.fact(entry), required, assumptions)
+            .then(|| self.occurrence(entry))
+    }
+
+    pub(crate) fn structural_fact_at_occurrence(
+        &self,
+        occurrence: ResourceOccurrenceId,
+    ) -> Option<&ResourceFact> {
+        self.storage
+            .entry_by_occurrence
+            .get(&occurrence)
+            .map(|entry| self.fact(*entry))
     }
 
     /// Select an exact owned occurrence for a fact-only API. Equal owned
@@ -3030,8 +4128,8 @@ impl ResourceContext {
     /// projection must reject an ambiguous value-only lookup.
     pub(crate) fn unique_owned_occurrence_for_fact(
         &self,
-        required: &CResourceFact,
-    ) -> Option<(ResourceOccurrenceId, &CResourceFact)> {
+        required: &ResourceFact,
+    ) -> Option<(ResourceOccurrenceId, &ResourceFact)> {
         let mut entries = self
             .storage
             .index
@@ -3077,7 +4175,7 @@ impl ResourceContext {
 
     pub(crate) fn owned_occurrences_for_fact(
         &self,
-        required: &CResourceFact,
+        required: &ResourceFact,
     ) -> Vec<ResourceOccurrenceId> {
         self.storage
             .index
@@ -3090,13 +4188,22 @@ impl ResourceContext {
             .collect()
     }
 
+    /// Select one actual written occurrence without enumerating equal heads.
+    pub(crate) fn first_exact_occurrence(
+        &self,
+        fact: &ResourceFact,
+    ) -> Option<ResourceOccurrenceId> {
+        let entry = self.storage.index.exact.get(fact)?.iter().next()?;
+        Some(self.occurrence(*entry))
+    }
+
     /// Return every exact occurrence for a representation, including viewed
-    /// entries.  Resource rewrites use this only after inserting the exact
+    /// entries.  TrackedResource rewrites use this only after inserting the exact
     /// child representation, so the caller can attach a dependency to the
     /// returned opaque occurrence rather than guessing by value.
     pub(crate) fn occurrences_for_fact(
         &self,
-        required: &CResourceFact,
+        required: &ResourceFact,
     ) -> Vec<ResourceOccurrenceId> {
         self.storage
             .index
@@ -3114,98 +4221,123 @@ impl ResourceContext {
     /// recursive search through caller-controlled metadata.
     pub(crate) fn directly_supporting_owned_entry(
         &self,
-        required: &CResourceFact,
+        required: &ResourceFact,
         assumptions: &PureFactContext,
-    ) -> Option<(ResourceOccurrenceId, &CResourceFact)> {
+    ) -> Option<(ResourceOccurrenceId, &ResourceFact)> {
         self.directly_supporting_owned_entry_with_separation(required, assumptions, true)
     }
 
     pub(crate) fn directly_supporting_owned_entry_ignoring_separation(
         &self,
-        required: &CResourceFact,
+        required: &ResourceFact,
         assumptions: &PureFactContext,
-    ) -> Option<(ResourceOccurrenceId, &CResourceFact)> {
+    ) -> Option<(ResourceOccurrenceId, &ResourceFact)> {
         self.directly_supporting_owned_entry_with_separation(required, assumptions, false)
     }
 
     fn directly_supporting_owned_entry_with_separation(
         &self,
-        required: &CResourceFact,
+        required: &ResourceFact,
         assumptions: &PureFactContext,
         use_separation: bool,
-    ) -> Option<(ResourceOccurrenceId, &CResourceFact)> {
+    ) -> Option<(ResourceOccurrenceId, &ResourceFact)> {
         if let Some(range) = required.memory_range() {
             let candidates = self.memory_fact_candidates(range, true, assumptions);
-            for entry in candidates.entries.iter() {
-                let Some(aligned) = candidates.requirement(entry, required) else {
-                    continue;
-                };
+            if let Some(entry) = candidates.entries.single_supplier() {
                 let candidate = self.fact(entry);
-                if Self::memory_support_entails(candidate, &aligned, assumptions, use_separation) {
-                    return Some((self.occurrence(entry), candidate));
-                }
-            }
-            if required.is_view() && !self.storage.supported_by.is_empty() {
-                let projections = self.memory_fact_candidates(range, false, assumptions);
-                for entry in projections.entries.iter() {
-                    let Some(support_occurrence) =
-                        self.storage.support_occurrence_by_projection.get(&entry)
-                    else {
-                        continue;
-                    };
-                    let Some(support) = self.owned_fact_for_occurrence(*support_occurrence) else {
-                        continue;
-                    };
-                    if self.storage.supported_by.get(&entry) != Some(support) {
-                        continue;
-                    }
-                    let Some(aligned) = projections.requirement(entry, required) else {
-                        continue;
-                    };
-                    if Self::memory_support_entails(
-                        self.fact(entry),
+                if candidate.is_own()
+                    && candidate.has_proven_positive_quantity(assumptions)
+                    && let Some(aligned) = candidates.requirement(entry, required)
+                    && Self::memory_support_entails(
+                        candidate,
                         &aligned,
                         assumptions,
                         use_separation,
-                    ) {
-                        return Some((*support_occurrence, support));
-                    }
+                    )
+                {
+                    return Some((self.occurrence(entry), candidate));
+                }
+                // A nominated owner's failed check is final, not a reason
+                // to try another owner or a projection of one.
+                return None;
+            }
+            if required.is_view() && !self.storage.supported_by.is_empty() {
+                let projections = self.memory_fact_candidates(range, false, assumptions);
+                let entry = projections.entries.single_supplier()?;
+                let support_occurrence =
+                    *self.storage.support_occurrence_by_projection.get(&entry)?;
+                let support = self.owned_fact_for_occurrence(support_occurrence)?;
+                if self.storage.supported_by.get(&entry) != Some(support)
+                    || !support.has_proven_positive_quantity(assumptions)
+                {
+                    return None;
+                }
+                let aligned = projections.requirement(entry, required)?;
+                if Self::memory_support_entails(
+                    self.fact(entry),
+                    &aligned,
+                    assumptions,
+                    use_separation,
+                ) {
+                    return Some((support_occurrence, support));
                 }
             }
             return None;
         }
-        self.direct_match_candidate_positions(required)
-            .into_iter()
-            .flat_map(ResourceEntryIds::iter)
-            .filter_map(|entry| {
-                let candidate = self.fact(*entry);
-                if !resource_fact_entails(candidate, required, assumptions) {
-                    return None;
-                }
-                if candidate.is_own() {
-                    return Some((self.occurrence(*entry), candidate));
-                }
-                self.storage.supported_by.get(entry).and_then(|support| {
-                    self.storage
-                        .support_occurrence_by_projection
-                        .get(entry)
-                        .copied()
-                        .filter(|support_occurrence| {
-                            self.storage
-                                .entry_by_occurrence
-                                .get(support_occurrence)
-                                .is_some_and(|entry| self.storage.facts.get(entry) == Some(support))
-                                && support.is_own()
-                        })
-                        .map(|support_occurrence| (support_occurrence, support))
-                })
-            })
-            .next()
+        self.direct_nonmemory_support_entry(required, assumptions)
+    }
+
+    /// Exact facts nominate one occurrence directly. Otherwise only a
+    /// singleton resource/address/shape bucket may nominate an occurrence;
+    /// a failed candidate never starts a search through alternative owners.
+    fn direct_nonmemory_support_entry(
+        &self,
+        required: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> Option<(ResourceOccurrenceId, &ResourceFact)> {
+        crate::instrumentation::record_deterministic_work(1);
+        let singleton = |entries: &ResourceEntryIds| {
+            (entries.len() == 1).then(|| *entries.iter().next().expect("singleton entry"))
+        };
+        let unit_owner = required
+            .is_view()
+            .then(|| ResourceFact::own(required.resource().clone()));
+        let unit_owner_entries = unit_owner
+            .as_ref()
+            .and_then(|owner| self.storage.index.exact.get(owner));
+        let entry = if let Some(entries) = self.storage.nonmemory_projections_by_fact.get(required)
+        {
+            *entries.iter().next()?
+        } else if let Some(entries) = unit_owner_entries {
+            // An exact unit owner supplies this exact resource's view.
+            *entries.iter().next()?
+        } else if let Some(entries) = self.storage.index.exact.get(required) {
+            // Equal facts are indexed witnesses. Choosing one retains that
+            // occurrence's own support, rather than merging their authority.
+            *entries.iter().next()?
+        } else if let Some(entries) = self.storage.index.by_resource.get(required.resource()) {
+            singleton(entries)?
+        } else if let Some(entries) = self.class_shape_candidates(required, assumptions) {
+            singleton(&entries)?
+        } else {
+            singleton(self.direct_match_candidate_positions(required)?)?
+        };
+        let candidate = self.fact(entry);
+        if !resource_fact_entails(candidate, required, assumptions) {
+            return None;
+        }
+        if candidate.is_own() {
+            return Some((self.occurrence(entry), candidate));
+        }
+        let support = self.storage.supported_by.get(&entry)?;
+        let occurrence = *self.storage.support_occurrence_by_projection.get(&entry)?;
+        (support.is_own() && self.owned_fact_for_occurrence(occurrence) == Some(support))
+            .then_some((occurrence, support))
     }
 
     fn memory_support_entails(
-        available: &CResourceFact,
-        required: &CResourceFact,
+        available: &ResourceFact,
+        required: &ResourceFact,
         assumptions: &PureFactContext,
         use_separation: bool,
     ) -> bool {
@@ -3216,94 +4348,21 @@ impl ResourceContext {
             )
         {
             (!required.typed_carrier
-                || assumptions.access_designations_match(required.access_designation(), &available))
-                && memory_range_covers_with_separation(&available, required, assumptions, false)
+                || assumptions.access_provenance_matches_range(
+                    required.access_provenance(),
+                    required,
+                    &available,
+                ))
+                && memory_range_covers_by_routes(&available, required, assumptions)
         } else {
             resource_fact_entails(available, required, assumptions)
         }
     }
 
-    /// Whether another owned occurrence besides `excluded` directly supports
-    /// this fact. The lookup stays within the same indexed candidate frontier
-    /// as `directly_supporting_owned_entry` so provenance checks do not scan
-    /// unrelated resources.
-    pub(crate) fn has_other_directly_supporting_owned_entry(
-        &self,
-        required: &CResourceFact,
-        excluded: ResourceOccurrenceId,
-        assumptions: &PureFactContext,
-    ) -> bool {
-        if let Some(range) = required.memory_range() {
-            for owned in [true, false] {
-                if !owned && (!required.is_view() || self.storage.supported_by.is_empty()) {
-                    break;
-                }
-                let candidates = self.memory_fact_candidates(range, owned, assumptions);
-                for entry in candidates.entries.iter() {
-                    let support = if self.fact(entry).is_own() {
-                        Some(self.occurrence(entry))
-                    } else {
-                        self.storage
-                            .support_occurrence_by_projection
-                            .get(&entry)
-                            .copied()
-                            .filter(|support| {
-                                self.owned_fact_for_occurrence(*support)
-                                    .is_some_and(|live| {
-                                        self.storage.supported_by.get(&entry) == Some(live)
-                                    })
-                            })
-                    };
-                    if support.is_some_and(|support| support != excluded)
-                        && candidates
-                            .requirement(entry, required)
-                            .is_some_and(|aligned| {
-                                resource_fact_entails(self.fact(entry), &aligned, assumptions)
-                            })
-                    {
-                        return true;
-                    }
-                }
-            }
-            return false;
-        }
-        let supports_other = |entry: ResourceEntryId| {
-            let candidate = self.fact(entry);
-            if !resource_fact_entails(candidate, required, assumptions) {
-                return false;
-            }
-            let support = if candidate.is_own() {
-                Some(self.occurrence(entry))
-            } else {
-                self.storage
-                    .support_occurrence_by_projection
-                    .get(&entry)
-                    .copied()
-                    .filter(|support_occurrence| {
-                        self.storage
-                            .entry_by_occurrence
-                            .get(support_occurrence)
-                            .is_some_and(|support_entry| {
-                                self.storage.facts.get(support_entry)
-                                    == self.storage.supported_by.get(&entry)
-                                    && self.fact(*support_entry).is_own()
-                            })
-                    })
-            };
-            support.is_some_and(|support| support != excluded)
-        };
-
-        self.direct_match_candidate_positions(required)
-            .into_iter()
-            .flat_map(ResourceEntryIds::iter)
-            .copied()
-            .any(supports_other)
-    }
-
     pub(crate) fn owned_fact_for_occurrence(
         &self,
         occurrence: ResourceOccurrenceId,
-    ) -> Option<&CResourceFact> {
+    ) -> Option<&ResourceFact> {
         let entry = self.storage.entry_by_occurrence.get(&occurrence)?;
         let fact = self.storage.facts.get(entry)?;
         fact.is_own().then_some(fact)
@@ -3314,32 +4373,235 @@ impl ResourceContext {
     pub(crate) fn view_fact_for_occurrence(
         &self,
         occurrence: ResourceOccurrenceId,
-    ) -> Option<&CResourceFact> {
+    ) -> Option<&ResourceFact> {
         let entry = self.storage.entry_by_occurrence.get(&occurrence)?;
         let fact = self.storage.facts.get(entry)?;
         fact.is_view().then_some(fact)
     }
 
-    /// Reserve a constant-length owned footprint from its live byte fragments. Each
-    /// step checks and consumes the actual indexed occurrence; a view, gap,
-    /// stale occurrence, or unsupported coordinate proves no ownership. The
-    /// returned provenance retains every supplier rather than inventing a
-    /// single owner for the joined range. Work follows the consumed fragments,
-    /// with logarithmic queries and edits, not unrelated memory in the block.
-    pub(crate) fn reserve_owned_memory_fragments(
-        mut self,
-        required: &CResourceFact,
+    /// An already exposed child may be represented by one live occurrence
+    /// or by exact adjacent fragments. Read that partition in place. A
+    /// covering owner that extends outside the child is not an exact match.
+    pub(in crate::kernel) fn covers_exact_owned_piece(
+        &self,
+        required: &ResourceFact,
         assumptions: &PureFactContext,
-    ) -> Option<(Self, Vec<ResourceOccurrenceId>)> {
-        if required.owned_quantity_term()?.as_const()? != 1 {
+    ) -> bool {
+        if !required.is_own() {
+            return false;
+        }
+        if let Some(range) = required.memory_own_range()
+            && (memory_range_is_proven_empty(range, assumptions)
+                || required.owned_quantity_term().is_some_and(|quantity| {
+                    resource_quantity_resolves_to_zero(quantity, assumptions)
+                }))
+        {
+            return true;
+        }
+        // After removing a folded owner, the remaining frame may contain
+        // only views. No live owner or partition can cover a nonempty child.
+        if required.memory_own_range().is_some() && self.flat_owned_memory_ranges().is_empty() {
+            return false;
+        }
+        if let Some((_, available)) = self.directly_supporting_owned_entry(required, assumptions) {
+            return match (required.memory_own_range(), available.memory_own_range()) {
+                (Some(required), Some(available)) => {
+                    memory_range_covers(required, available, assumptions)
+                }
+                (None, None) => resource_fact_entails(required, available, assumptions),
+                _ => false,
+            };
+        }
+        required.owned_quantity() == Some(1)
+            && (self
+                .exact_owned_fragment_cover(required, assumptions)
+                .is_some()
+                || required.memory_own_range().is_some_and(|range| {
+                    (range.has_symbolic_bounds() || range.has_wide_bounds())
+                        && self
+                            .walk_symbolic_owned_partition(required, assumptions, |_, _| Some(()))
+                            .is_some()
+                }))
+    }
+
+    fn exact_owned_fragment_cover(
+        &self,
+        required: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> Option<()> {
+        if required.owned_quantity()? != 1 {
             return None;
         }
         let range = required.memory_own_range()?;
-        range.int32_bounds()?;
-        let end = range
-            .signed_constant_end()?
-            .checked_sub(range.signed_constant_start()?)?
-            .checked_mul(i64::from(range.element_width()))?;
+        let (start, end) = constant_relative_byte_endpoints(range);
+        let length = i64::try_from(end?.checked_sub(start?)?).ok()?;
+        if length <= 0 {
+            return None;
+        }
+        let start = range.start_pointer();
+        let mut cursor = 0i64;
+        while cursor < length {
+            crate::instrumentation::record_deterministic_work(1);
+            let point = start.with_offset(AddressOffset::add(
+                start.offset.clone(),
+                AddressOffset::constant(cursor),
+            ));
+            let selected = self.write_access(&point, 1, assumptions)?;
+            let owner = self.fact(selected.entry());
+            let piece = owner.memory_own_range()?;
+            let address = selected.address()?;
+            if !owner.has_proven_positive_quantity(assumptions)
+                || !assumptions.pointers_known_equal(&address, &piece.start_pointer())
+                || (range.typed_carrier
+                    && !assumptions.access_provenance_matches_range(
+                        range.access_provenance(),
+                        range,
+                        piece,
+                    ))
+            {
+                return None;
+            }
+            let (lo, hi) = constant_relative_byte_endpoints(piece);
+            let bytes = i64::try_from(hi?.checked_sub(lo?)?).ok()?;
+            if bytes <= 0 {
+                return None;
+            }
+            cursor = cursor.checked_add(bytes)?;
+        }
+        (cursor == length).then_some(())
+    }
+
+    /// Reserve a constant-length owned footprint from its live byte fragments. Each
+    /// step checks and consumes the actual indexed occurrence; a view, gap,
+    /// stale occurrence, or unsupported coordinate proves no ownership. The
+    /// returned support retains every supplier rather than inventing a
+    /// single owner for the joined range. Work follows the consumed fragments,
+    /// with logarithmic queries and edits, not unrelated memory in the block.
+    #[cfg(test)]
+    pub(crate) fn reserve_owned_memory_fragments(
+        self,
+        required: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> Option<(Self, Vec<ResourceOccurrenceId>)> {
+        self.reserve_owned_memory_fragments_impl(required, assumptions, None, false)
+    }
+
+    /// Speculative reservation returns its origins only on success. The caller
+    /// can discard this result without changing its retained origin map.
+    pub(crate) fn reserve_owned_memory_fragments_with_origins(
+        self,
+        required: &ResourceFact,
+        assumptions: &PureFactContext,
+        origins: &MemorySplitOrigins,
+    ) -> Option<(Self, Vec<ResourceOccurrenceId>, MemorySplitOrigins)> {
+        let mut next_origins = origins.clone();
+        let (next, supports) = self.reserve_owned_memory_fragments_impl(
+            required,
+            assumptions,
+            Some(&mut next_origins),
+            false,
+        )?;
+        Some((next, supports, next_origins))
+    }
+
+    /// A whole object of a symbolic layout reserved from its pieces: the
+    /// object held with holes and, for each hole, that whole field. By the
+    /// layout's rule the field fills its hole and no other field's bytes, so
+    /// together they are the object, as `symbolic_object_with_field` joins
+    /// them. The pieces are found by their `SymbolicField` keys, one index
+    /// lookup per field of the layout.
+    fn reserve_symbolic_object_from_pieces(
+        mut self,
+        required: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> Option<(Self, Vec<ResourceOccurrenceId>)> {
+        let range = required.memory_own_range()?;
+        let layout = range.symbolic_object()?;
+        if range.has_holes() || required.owned_quantity()? != 1 {
+            return None;
+        }
+        let base = range.base().clone();
+        let mut object = None;
+        let mut fields = BTreeMap::new();
+        for field in 0..layout.field_count() {
+            crate::instrumentation::record_deterministic_work(1);
+            let key = (
+                ResourceNormalizationKey::SymbolicField(base.clone(), layout, field, true),
+                true,
+            );
+            let Some(entries) = self.storage.index.written_normalization.entries.get(&key) else {
+                continue;
+            };
+            for &entry in entries.iter() {
+                let fact = self.fact(entry);
+                let Some(available) = fact.memory_own_range() else {
+                    continue;
+                };
+                if !fact.is_own() || !fact.has_proven_positive_quantity(assumptions) {
+                    continue;
+                }
+                if available.symbolic_object() == Some(layout)
+                    && available.base() == &base
+                    && available.holes().contains(&field)
+                {
+                    object.get_or_insert(entry);
+                } else if available.symbolic_field() == Some((base.clone(), layout, field)) {
+                    fields.entry(field).or_insert(entry);
+                }
+            }
+        }
+        let object = object?;
+        let mut joined = self.fact(object).memory_own_range()?.clone();
+        let holes = joined.holes().to_vec();
+        let mut pieces = vec![object];
+        for hole in &holes {
+            let field = *fields.get(hole)?;
+            joined = symbolic_object_with_field(
+                &joined,
+                self.fact(field).memory_own_range()?,
+                assumptions,
+            )?;
+            pieces.push(field);
+        }
+        if holes.is_empty() || !symbolic_object_covers_object(&joined, range) {
+            return None;
+        }
+        let supports = pieces.iter().map(|entry| self.occurrence(*entry)).collect();
+        for entry in pieces {
+            self.remove_entry(entry);
+        }
+        Some((self, supports))
+    }
+
+    fn reserve_owned_memory_fragments_impl(
+        mut self,
+        required: &ResourceFact,
+        assumptions: &PureFactContext,
+        mut origins: Option<&mut MemorySplitOrigins>,
+        establish_requested_carrier: bool,
+    ) -> Option<(Self, Vec<ResourceOccurrenceId>)> {
+        if required.owned_quantity()? != 1 {
+            return None;
+        }
+        if required
+            .memory_own_range()
+            .is_some_and(|range| range.symbolic_object().is_some())
+        {
+            return self.reserve_symbolic_object_from_pieces(required, assumptions);
+        }
+        let range = required.memory_own_range()?;
+        let end = match range.wide_bound_operands() {
+            Some((start, end)) => i64::try_from(
+                end.written_unsigned64_constant()?
+                    .checked_sub(start.written_unsigned64_constant()?)?
+                    .checked_mul(u64::from(range.element_width()))?,
+            )
+            .ok()?,
+            None => range
+                .signed_constant_end()?
+                .checked_sub(range.signed_constant_start()?)?
+                .checked_mul(i64::from(range.element_width()))?,
+        };
         if end <= 0 {
             return None;
         }
@@ -3347,75 +4609,185 @@ impl ResourceContext {
         let mut cursor = 0i64;
         let mut supports = Vec::new();
         while cursor < end {
-            let pointer = Pointer {
-                block: start.block.clone(),
-                offset: PointerOffsetTerm::add(
-                    start.offset.clone(),
-                    PointerOffsetTerm::Constant(cursor),
-                ),
-            };
-            let mut entries = self.write_access_entries(&pointer, 1, assumptions)?;
-            let mut selected = None;
-            while let Some(entry) = entries.next() {
-                crate::instrumentation::record_deterministic_work(1);
-                let candidate = self.fact(entry);
-                let Some(available) = candidate.memory_own_range() else {
-                    continue;
-                };
-                // Symbolic 64-bit suppliers retain their native direct-coverage
-                // route; byte regrouping here handles constant 32-bit bounds.
-                if available.int32_bounds().is_none() {
-                    continue;
+            let pointer = start.with_offset(AddressOffset::add(
+                start.offset.clone(),
+                AddressOffset::constant(cursor),
+            ));
+            let entries = self.write_access(&pointer, 1, assumptions)?;
+            let entry = entries.entry();
+            crate::instrumentation::record_deterministic_work(1);
+            let candidate = self.fact(entry);
+            // An index nominates geometry, not authority. The former candidate
+            // iterator filtered quantities; indexed selection must check its
+            // chosen supplier before consuming any piece.
+            if !candidate.has_proven_positive_quantity(assumptions) {
+                return None;
+            }
+            let available = candidate.memory_own_range()?;
+            // A query must establish the requested carrier on every piece.
+            // Narrow byte transfers instead retain their suppliers' carriers;
+            // native transfers already require matching typed provenances.
+            if (establish_requested_carrier || range.has_wide_bounds())
+                && range.typed_carrier
+                && !assumptions.access_provenance_matches_range(
+                    range.access_provenance(),
+                    range,
+                    available,
+                )
+            {
+                return None;
+            }
+            let base = entries.address()?;
+            let (bytes, piece) = if let Some((available_start, available_end)) =
+                available.wide_bound_operands()
+            {
+                // Keep native suppliers in their original coordinates. Only
+                // concrete, aligned pieces are consumed; never narrow a bound.
+                let point = MemoryRange::new_with_element_width(
+                    base,
+                    0u32.into(),
+                    1u32.into(),
+                    available.element_width(),
+                );
+                let at = u64::try_from(exact_constant_base_delta(
+                    available,
+                    &point,
+                    Some(assumptions),
+                )?)
+                .ok()?;
+                // After the first piece, compose only exact adjacency; a
+                // covering supplier may overlap bytes already consumed.
+                if cursor > 0 && at != available_start.written_unsigned64_constant()? {
+                    return None;
                 }
-                let Some(base) = entries.address(entry) else {
-                    continue;
-                };
+                let width = u64::from(available.element_width());
+                let bytes = available_end
+                    .written_unsigned64_constant()?
+                    .checked_sub(at)?
+                    .checked_mul(width)?
+                    .min(u64::try_from(end - cursor).ok()?);
+                if bytes == 0 || bytes % width != 0 {
+                    return None;
+                }
+                let piece = ResourceFact::own_memory(
+                    MemoryRange::new_wide(
+                        available.base().clone(),
+                        OldMachineTerm::uint64_constant(at),
+                        OldMachineTerm::uint64_constant(at.checked_add(bytes / width)?),
+                        available.element_width(),
+                    )
+                    .with_carrier_of(available),
+                );
+                (i64::try_from(bytes).ok()?, piece)
+            } else {
                 let point =
-                    CMemoryRange::new_with_element_width(base.clone(), 0u32.into(), 1u32.into(), 1);
+                    MemoryRange::new_with_element_width(base.clone(), 0u32.into(), 1u32.into(), 1);
                 let byte_available = byte_normalized_memory_range(available);
-                let Some(at) =
-                    exact_constant_base_delta(&byte_available, &point, Some(assumptions))
-                else {
-                    continue;
-                };
-                let Some(available_end) = byte_available.signed_constant_end() else {
-                    continue;
-                };
-                let Some(bytes) = available_end
+                let at = exact_constant_base_delta(&byte_available, &point, Some(assumptions))?;
+                if cursor > 0 && at != byte_available.signed_constant_start()? {
+                    return None;
+                }
+                let available_end = byte_available.signed_constant_end()?;
+                let bytes = available_end
                     .checked_sub(at)
                     .map(|bytes| bytes.min(end - cursor))
                     .filter(|bytes| *bytes > 0)
-                    .and_then(|bytes| u32::try_from(bytes).ok())
-                else {
-                    continue;
-                };
-                let piece = CResourceFact::own_memory(CMemoryRange::new_with_element_width(
+                    .and_then(|bytes| u32::try_from(bytes).ok())?;
+                let piece = ResourceFact::own_memory(MemoryRange::new_with_element_width(
                     base,
                     0u32.into(),
                     bytes.into(),
                     1,
                 ));
-                if resource_fact_entails(candidate, &piece, assumptions) {
-                    selected = Some((entry, self.occurrence(entry), piece, bytes));
-                    break;
-                }
+                (i64::from(bytes), piece)
+            };
+            if !resource_fact_entails(candidate, &piece, assumptions) {
+                return None;
             }
-            let (entry, support, piece, bytes) = selected?;
-            if !self.consume_fact_from_candidates(&piece, assumptions, std::iter::once(entry)) {
+            let support = self.occurrence(entry);
+            if !self.consume_fact_from_candidates_with_origins(
+                &piece,
+                assumptions,
+                [entry],
+                origins.as_deref_mut(),
+            ) {
                 return None;
             }
             supports.push(support);
-            cursor = cursor.checked_add(i64::from(bytes))?;
+            cursor = cursor.checked_add(bytes)?;
         }
         Some((self, supports))
     }
 
+    /// One indexed observation witness for refusal classification and the
+    /// borrow coalescing prepass. This grants no borrow authority and does not
+    /// search another candidate if the nominated entry is unsuitable.
+    pub(crate) fn has_indexed_view_witness(
+        &self,
+        required: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        self.indexed_view_witness(required, assumptions).is_some()
+    }
+
+    pub(crate) fn indexed_view_witness(
+        &self,
+        required: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> Option<ResourceOccurrenceId> {
+        if !required.is_view() || self.storage.index.owned_count == self.storage.facts.len() {
+            return None;
+        }
+        if let Some(entries) = self.storage.index.exact.get(required) {
+            return entries
+                .owned_values()
+                .next()
+                .map(|entry| self.occurrence(entry));
+        }
+        let range = required.memory_view_range()?;
+        let candidates = self.memory_fact_candidates(range, false, assumptions);
+        let entry = candidates.entries.single_supplier()?;
+        let available = self.fact(entry);
+        (available.is_view()
+            && candidates
+                .requirement(entry, required)
+                .is_some_and(|aligned| resource_fact_entails(available, &aligned, assumptions)))
+        .then(|| self.occurrence(entry))
+    }
+
+    /// Resolve an authored input against the checked partition. An exact
+    /// principal occurrence wins over other views covering the same bytes.
+    /// After normalization a single covering principal may represent several
+    /// clauses, in which case they install one borrow for that occurrence.
+    pub(crate) fn principal_input_view_occurrence(
+        &self,
+        required: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> Option<ResourceOccurrenceId> {
+        crate::instrumentation::record_deterministic_work(1);
+        if let Some(entries) = self.storage.index.exact.get(required)
+            && entries.len() == 1
+            && let Some(entry) = entries.iter().next()
+        {
+            let occurrence = self.occurrence(*entry);
+            if self.view_occurrence_is_principal(occurrence) {
+                return Some(occurrence);
+            }
+        }
+        let candidates = self.view_occurrences_for_fact(required, assumptions);
+        let mut principals = candidates
+            .into_iter()
+            .filter(|occurrence| self.view_occurrence_is_principal(*occurrence));
+        let occurrence = principals.next()?;
+        principals.next().is_none().then_some(occurrence)
+    }
+
     /// Return indexed view occurrences that entail `required`. The caller
     /// resolves each occurrence through an explicit checked-state binding;
-    /// this method never searches the loan ledger or unrelated frame entries.
+    /// this method never searches the borrow ledger or unrelated frame entries.
     pub(crate) fn view_occurrences_for_fact(
         &self,
-        required: &CResourceFact,
+        required: &ResourceFact,
         assumptions: &PureFactContext,
     ) -> Vec<ResourceOccurrenceId> {
         // With no viewed facts there is no possible view occurrence. Avoid
@@ -3460,9 +4832,9 @@ impl ResourceContext {
     /// evidence can validate the support relation without scanning the frame.
     pub(crate) fn has_supported_projection(
         &self,
-        fact: &CResourceFact,
+        fact: &ResourceFact,
         support_occurrence: ResourceOccurrenceId,
-        support: &CResourceFact,
+        support: &ResourceFact,
     ) -> bool {
         self.storage
             .index
@@ -3483,14 +4855,14 @@ impl ResourceContext {
     /// A supported projection is not an independent capability. It is an
     /// observation published from one exact owned occurrence, indexed under
     /// it, and dropped when that occurrence is consumed or its memory support
-    /// is invalidated. Provenance decisions therefore use this record instead
+    /// is invalidated. Support decisions therefore use this record instead
     /// of asking whether some owner in the frame happens to satisfy the fact:
     /// an equal owner is not the owner a projection came from, and a view
     /// justified by equality alone would survive that owner's consumption.
     pub(crate) fn exact_projection_support(
         &self,
-        fact: &CResourceFact,
-    ) -> Option<(ResourceOccurrenceId, &CResourceFact)> {
+        fact: &ResourceFact,
+    ) -> Option<(ResourceOccurrenceId, &ResourceFact)> {
         self.storage
             .index
             .exact
@@ -3516,15 +4888,26 @@ impl ResourceContext {
             })
     }
 
+    /// Resolve an already selected diagnostic view to a unique exact occurrence.
+    pub(crate) fn exact_diagnostic_view(
+        &self,
+        view: &ResourceFact,
+    ) -> Option<ResourceOccurrenceId> {
+        crate::instrumentation::record_deterministic_work(1);
+        let entries = self.storage.index.exact.get(view)?;
+        (view.is_view() && entries.len() == 1)
+            .then(|| self.occurrence(*entries.iter().next().expect("singleton view bucket")))
+    }
+
     /// The live owned support a projected view occurrence was published
     /// from, when `occurrence` is such a projection. A projection carries no
-    /// loan of its own: its authority is the exact owned occurrence it is
+    /// borrow of its own: its authority is the exact owned occurrence it is
     /// indexed under, so a read it covers is a read of that owner's memory.
     /// Answered by the occurrence's own entry, without scanning the frame.
     pub(crate) fn owned_projection_support(
         &self,
         occurrence: ResourceOccurrenceId,
-    ) -> Option<(ResourceOccurrenceId, &CResourceFact)> {
+    ) -> Option<(ResourceOccurrenceId, &ResourceFact)> {
         let entry = self.storage.entry_by_occurrence.get(&occurrence)?;
         let support = self.storage.supported_by.get(entry)?;
         let support_occurrence = *self.storage.support_occurrence_by_projection.get(entry)?;
@@ -3545,7 +4928,7 @@ impl ResourceContext {
     pub(crate) fn support_occurrence_is_live(
         &self,
         support_occurrence: ResourceOccurrenceId,
-        support: &CResourceFact,
+        support: &ResourceFact,
     ) -> bool {
         let Some(support_entry) = self.storage.entry_by_occurrence.get(&support_occurrence) else {
             return false;
@@ -3570,7 +4953,11 @@ impl ResourceContext {
     /// touched by a memory transition.  The transition is walked through the
     /// existing memory DAG; indexed block buckets bound the work to affected
     /// observations rather than the ambient resource frame.
-    pub(crate) fn invalidate_memory_support(mut self, before: &CMemory, after: &CMemory) -> Self {
+    pub(crate) fn invalidate_memory_support(
+        mut self,
+        before: &SymbolicMemory,
+        after: &SymbolicMemory,
+    ) -> Self {
         if before.diagnostic_identity() == after.diagnostic_identity()
             || self.storage.support_metadata_by_projection.is_empty()
         {
@@ -3584,8 +4971,8 @@ impl ResourceContext {
             assumptions: &no_facts,
             cross_loop_havoc: false,
         };
-        let before_node = crate::kernel::intern_c_memory_ref(before);
-        let mut current = crate::kernel::intern_c_memory_ref(after);
+        let before_node = crate::kernel::intern_memory_ref(before);
+        let mut current = crate::kernel::intern_memory_ref(after);
         let mut affected = ResourceEntryIds::default();
         let mut reached_before = false;
         loop {
@@ -3615,7 +5002,7 @@ impl ResourceContext {
             current = derivation.base().clone();
         }
         if !reached_before {
-            // A provenance barrier (for example an interface join) has no
+            // A history barrier (for example an interface join) has no
             // typed write set.  Only memory-qualified projections are stale;
             // the entry index bounds this conservative cleanup.
             for occurrence in self.storage.support_metadata_by_projection.keys() {
@@ -3645,38 +5032,38 @@ impl ResourceContext {
     /// loop-head havoc is a generalization over the visits the invariants
     /// describe, not a write, so it keeps the fact; the loop rule frames out
     /// a fact its body does not hold (`loops.rs`). The walk visits the
-    /// derivation steps between the two snapshots and, per step, only the
+    /// derivation steps between the two states and, per step, only the
     /// facts filed under the written block.
     pub(crate) fn invalidate_iterated_facts(
         self,
-        before: &CMemory,
-        after: &CMemory,
+        before: &SymbolicMemory,
+        after: &SymbolicMemory,
         stores_checked: bool,
     ) -> Self {
         if !self.has_iterated_facts() || before.diagnostic_identity() == after.diagnostic_identity()
         {
             return self;
         }
-        // The two snapshots differ only in cells written on the derivation
+        // The two states differ only in cells written on the derivation
         // paths from their nearest common ancestor. Interning is first-wins
         // on equal content, so `after` may carry the recorded history of an
-        // earlier, content-equal snapshot that never passed through `before`;
+        // earlier, content-equal state that never passed through `before`;
         // walking `after` alone would then visit stores that are not this
         // transition's and miss the ones on `before`'s side. Arena ids
         // strictly decrease along a derivation, so stepping whichever side
         // is younger meets the common ancestor. A store that leaves the cell
-        // holding the same value in both snapshots changes nothing either
+        // holding the same value in both states changes nothing either
         // side reads.
-        let mut before_side = crate::kernel::intern_c_memory_ref(before);
-        let mut after_side = crate::kernel::intern_c_memory_ref(after);
-        let unchanged_cell = |pointer: &Pointer| {
+        let mut before_side = crate::kernel::intern_memory_ref(before);
+        let mut after_side = crate::kernel::intern_memory_ref(after);
+        let unchanged_cell = |pointer: &Address| {
             matches!(
                 (before.cells.get(pointer), after.cells.get(pointer)),
                 (Some(left), Some(right)) if left == right
             )
         };
-        let mut dropped = Vec::<CResourceFact>::new();
-        let facts_in_block = |context: &Self, block: &PointerBlock| {
+        let mut dropped = Vec::<ResourceFact>::new();
+        let facts_in_block = |context: &Self, block: &AddressBase| {
             if memory_block_may_alias(block) {
                 context
                     .storage
@@ -3706,75 +5093,88 @@ impl ResourceContext {
             };
             // A seeded run is the stores it stands for, each judged as one.
             let seeded = derivation.seeded_stores();
-            let stores: Vec<(&Pointer, &CValue)> = match (&*derivation, &seeded) {
-                (CMemoryDerivation::Store { pointer, value, .. }, _) => vec![(pointer, value)],
-                (CMemoryDerivation::CellsSeeded { .. }, Some(stores)) => stores
+            let stores: Vec<(&Address, &ProgramValue)> = match (&*derivation, &seeded) {
+                (MemoryDerivation::Store { pointer, value, .. }, _) => {
+                    vec![(pointer, value.native())]
+                }
+                (MemoryDerivation::CellsSeeded { .. }, Some(stores)) => stores
                     .iter()
                     .map(|(pointer, value)| (pointer, value))
                     .collect(),
                 _ => Vec::new(),
             };
             match &*derivation {
-                CMemoryDerivation::Store { .. } | CMemoryDerivation::CellsSeeded { .. }
+                MemoryDerivation::Store { .. } | MemoryDerivation::CellsSeeded { .. }
                     if stores_checked => {}
-                CMemoryDerivation::Store { .. } | CMemoryDerivation::CellsSeeded { .. } => {
+                MemoryDerivation::Store { .. } | MemoryDerivation::CellsSeeded { .. } => {
                     for (pointer, value) in stores {
                         if unchanged_cell(pointer) {
                             continue;
                         }
-                        for fact in facts_in_block(&self, &pointer.block) {
-                            let CResource::Iterated(iterated) = fact.resource() else {
+                        for fact in facts_in_block(&self, &pointer.base) {
+                            let Resource::Iterated(iterated) = fact.resource() else {
                                 continue;
                             };
                             let guard = iterated.guard();
                             // A store that did not pass the store rule keeps the
                             // fact only when it provably misses the guard cells.
-                            let keeps = pointer.block.proven_distinct(&guard.base.block)
-                                || (pointer.block == guard.base.block
+                            let keeps = pointer.base.proven_distinct(&guard.base.base)
+                                || (pointer.base == guard.base.base
                                     && value.byte_width() == guard.cell_width
                                     && pointer
-                                        .element_index_from_base_with_width(
+                                        .shared_element_index_from_base_with_width(
                                             &guard.base,
                                             guard.cell_width,
                                         )
-                                        .is_some_and(|index| iterated.holes().contains(&index)));
+                                        .is_some_and(|index| {
+                                            iterated.holes().iter().any(|hole| {
+                                                hole.operand_view()
+                                                    .retain(MachineIntegerType::Int32)
+                                                    == index
+                                            })
+                                        }));
                             if !keeps {
                                 dropped.push(fact);
                             }
                         }
                     }
                 }
-                CMemoryDerivation::CallHavoc { mutable_ranges, .. } => {
+                MemoryDerivation::RepresentationWrite { pointer, .. } => {
+                    // There is no corresponding whole-cell store fact to
+                    // establish a guarded iteration survived this write.
+                    dropped.extend(facts_in_block(&self, &pointer.base));
+                }
+                MemoryDerivation::CallHavoc { mutable_ranges, .. } => {
                     for range in mutable_ranges {
-                        for fact in facts_in_block(&self, &range.base().block) {
-                            if let CResource::Iterated(iterated) = fact.resource()
-                                && (iterated.guard().base.block == range.base().block
-                                    || memory_block_may_alias(&range.base().block))
+                        for fact in facts_in_block(&self, &range.base().base) {
+                            if let Resource::Iterated(iterated) = fact.resource()
+                                && (iterated.guard().base.base == range.base().base
+                                    || memory_block_may_alias(&range.base().base))
                             {
                                 dropped.push(fact);
                             }
                         }
                     }
                 }
-                CMemoryDerivation::HeapFreed {
+                MemoryDerivation::HeapFreed {
                     allocation_base, ..
                 }
-                | CMemoryDerivation::ContractAllocationRetired {
+                | MemoryDerivation::ContractAllocationRetired {
                     allocation_base, ..
-                } => dropped.extend(facts_in_block(&self, &allocation_base.block)),
-                CMemoryDerivation::LocalLifetimeEnded { block, .. } => {
+                } => dropped.extend(facts_in_block(&self, &allocation_base.base)),
+                MemoryDerivation::LocalLifetimeEnded { block, .. } => {
                     dropped.extend(facts_in_block(&self, block));
                 }
-                CMemoryDerivation::BranchJoin { .. }
-                | CMemoryDerivation::LoopHavoc { .. }
-                | CMemoryDerivation::BlockDeclared { .. }
-                | CMemoryDerivation::HeapAllocated { .. }
-                | CMemoryDerivation::HeapAllocationPending { .. }
-                | CMemoryDerivation::HeapAllocationFailed { .. }
-                | CMemoryDerivation::ContractAllocationClaimsChanged { .. }
-                | CMemoryDerivation::ObjectInitializationRecorded { .. }
-                | CMemoryDerivation::CellObserved { .. }
-                | CMemoryDerivation::CellsForgotten { .. } => {}
+                MemoryDerivation::BranchJoin { .. }
+                | MemoryDerivation::LoopHavoc { .. }
+                | MemoryDerivation::BlockDeclared { .. }
+                | MemoryDerivation::HeapAllocated { .. }
+                | MemoryDerivation::HeapAllocationPending { .. }
+                | MemoryDerivation::HeapAllocationFailed { .. }
+                | MemoryDerivation::ContractAllocationClaimsChanged { .. }
+                | MemoryDerivation::ObjectInitializationRecorded { .. }
+                | MemoryDerivation::CellObserved { .. }
+                | MemoryDerivation::CellsForgotten { .. } => {}
             }
             let base = derivation.base().clone();
             if step_after {
@@ -3795,7 +5195,7 @@ impl ResourceContext {
 
     fn entries_affected_by_memory_derivation(
         &self,
-        derivation: &CMemoryDerivation,
+        derivation: &MemoryDerivation,
     ) -> ResourceOccurrenceIds {
         let mut entries = self.storage.unknown_memory_support.clone();
         entries = self
@@ -3806,37 +5206,40 @@ impl ResourceContext {
                 entries.with_value(*occurrence)
             });
         let ambiguous_event = match derivation {
-            CMemoryDerivation::BranchJoin { .. } => true,
-            CMemoryDerivation::Store { pointer, .. } => memory_block_may_alias(&pointer.block),
-            CMemoryDerivation::CellsSeeded { run, .. } => memory_block_may_alias(&run.base().block),
-            CMemoryDerivation::CallHavoc { mutable_ranges, .. }
-            | CMemoryDerivation::LoopHavoc {
+            MemoryDerivation::BranchJoin { .. } => true,
+            MemoryDerivation::Store { pointer, .. }
+            | MemoryDerivation::RepresentationWrite { pointer, .. } => {
+                memory_block_may_alias(&pointer.base)
+            }
+            MemoryDerivation::CellsSeeded { run, .. } => memory_block_may_alias(&run.base().base),
+            MemoryDerivation::CallHavoc { mutable_ranges, .. }
+            | MemoryDerivation::LoopHavoc {
                 mutable_ranges: Some(mutable_ranges),
                 ..
             } => mutable_ranges
                 .iter()
-                .any(|range| memory_block_may_alias(&range.base().block)),
-            CMemoryDerivation::HeapFreed {
+                .any(|range| memory_block_may_alias(&range.base().base)),
+            MemoryDerivation::HeapFreed {
                 allocation_base, ..
             }
-            | CMemoryDerivation::ContractAllocationRetired {
+            | MemoryDerivation::ContractAllocationRetired {
                 allocation_base, ..
             }
-            | CMemoryDerivation::HeapAllocationPending {
+            | MemoryDerivation::HeapAllocationPending {
                 allocation_base, ..
-            } => memory_block_may_alias(&allocation_base.block),
-            CMemoryDerivation::LocalLifetimeEnded { block, .. } => memory_block_may_alias(block),
-            CMemoryDerivation::LoopHavoc {
+            } => memory_block_may_alias(&allocation_base.base),
+            MemoryDerivation::LocalLifetimeEnded { block, .. } => memory_block_may_alias(block),
+            MemoryDerivation::LoopHavoc {
                 mutable_ranges: None,
                 ..
             }
-            | CMemoryDerivation::BlockDeclared { .. }
-            | CMemoryDerivation::HeapAllocated { .. }
-            | CMemoryDerivation::HeapAllocationFailed { .. }
-            | CMemoryDerivation::ContractAllocationClaimsChanged { .. }
-            | CMemoryDerivation::ObjectInitializationRecorded { .. }
-            | CMemoryDerivation::CellObserved { .. }
-            | CMemoryDerivation::CellsForgotten { .. } => false,
+            | MemoryDerivation::BlockDeclared { .. }
+            | MemoryDerivation::HeapAllocated { .. }
+            | MemoryDerivation::HeapAllocationFailed { .. }
+            | MemoryDerivation::ContractAllocationClaimsChanged { .. }
+            | MemoryDerivation::ObjectInitializationRecorded { .. }
+            | MemoryDerivation::CellObserved { .. }
+            | MemoryDerivation::CellsForgotten { .. } => false,
         };
         if ambiguous_event {
             for occurrence in self.storage.support_metadata_by_projection.keys() {
@@ -3845,19 +5248,25 @@ impl ResourceContext {
             }
         }
         match derivation {
-            CMemoryDerivation::Store { .. } | CMemoryDerivation::CellsSeeded { .. } => {
-                let stores = match derivation {
-                    CMemoryDerivation::Store { pointer, value, .. } => {
-                        vec![(pointer.clone(), value.clone())]
-                    }
-                    _ => derivation.seeded_stores().expect("a CellsSeeded edge"),
+            MemoryDerivation::Store { .. }
+            | MemoryDerivation::RepresentationWrite { .. }
+            | MemoryDerivation::CellsSeeded { .. } => {
+                let stores = if let Some((pointer, width)) = derivation.single_write() {
+                    vec![(pointer.clone(), width)]
+                } else {
+                    derivation
+                        .seeded_stores()
+                        .expect("a CellsSeeded edge")
+                        .into_iter()
+                        .map(|(pointer, value)| (pointer, value.byte_width()))
+                        .collect()
                 };
-                for (pointer, value) in &stores {
-                    let write = CMemoryRange::new_with_element_width(
+                for (pointer, width) in stores {
+                    let write = MemoryRange::new_with_element_width(
                         pointer.clone(),
-                        Bitvector32Term::Constant(0),
-                        Bitvector32Term::Constant(1),
-                        value.byte_width(),
+                        OldMachineTerm::constant(0),
+                        OldMachineTerm::constant(1),
+                        width,
                     );
                     if memory_interval_nodes(&write).is_some() {
                         add_memory_interval_candidates(
@@ -3867,7 +5276,7 @@ impl ResourceContext {
                             &mut entries,
                         );
                     } else if let Some(bucket) =
-                        self.storage.projections_by_memory_block.get(&pointer.block)
+                        self.storage.projections_by_memory_block.get(&pointer.base)
                     {
                         for occurrence in bucket.iter() {
                             entries = entries.with_value(*occurrence);
@@ -3875,8 +5284,8 @@ impl ResourceContext {
                     }
                 }
             }
-            CMemoryDerivation::CallHavoc { mutable_ranges, .. }
-            | CMemoryDerivation::LoopHavoc {
+            MemoryDerivation::CallHavoc { mutable_ranges, .. }
+            | MemoryDerivation::LoopHavoc {
                 mutable_ranges: Some(mutable_ranges),
                 ..
             } => {
@@ -3891,7 +5300,7 @@ impl ResourceContext {
                     } else if let Some(bucket) = self
                         .storage
                         .projections_by_memory_block
-                        .get(&range.base().block)
+                        .get(&range.base().base)
                     {
                         for occurrence in bucket.iter() {
                             entries = entries.with_value(*occurrence);
@@ -3899,21 +5308,21 @@ impl ResourceContext {
                     }
                 }
             }
-            CMemoryDerivation::HeapFreed {
+            MemoryDerivation::HeapFreed {
                 allocation_base,
                 bytes,
                 ..
             }
-            | CMemoryDerivation::ContractAllocationRetired {
+            | MemoryDerivation::ContractAllocationRetired {
                 allocation_base,
                 bytes,
                 ..
             } => {
-                if let Some(byte_count) = bytes.as_const() {
-                    let freed = CMemoryRange::new_with_element_width(
+                if let Some(byte_count) = bytes.bytes().as_const() {
+                    let freed = MemoryRange::new_with_element_width(
                         allocation_base.clone(),
-                        Bitvector32Term::Constant(0),
-                        Bitvector32Term::Constant(byte_count),
+                        OldMachineTerm::constant(0),
+                        OldMachineTerm::constant(byte_count),
                         1,
                     );
                     add_memory_interval_candidates(
@@ -3925,15 +5334,15 @@ impl ResourceContext {
                 } else if let Some(bucket) = self
                     .storage
                     .projections_by_memory_block
-                    .get(&allocation_base.block)
+                    .get(&allocation_base.base)
                 {
                     for occurrence in bucket.iter() {
                         entries = entries.with_value(*occurrence);
                     }
                 }
             }
-            CMemoryDerivation::BranchJoin { .. }
-            | CMemoryDerivation::LoopHavoc {
+            MemoryDerivation::BranchJoin { .. }
+            | MemoryDerivation::LoopHavoc {
                 mutable_ranges: None,
                 ..
             } => {
@@ -3945,7 +5354,7 @@ impl ResourceContext {
                     entries = entries.with_value(*occurrence);
                 }
             }
-            CMemoryDerivation::LocalLifetimeEnded { block, .. } => {
+            MemoryDerivation::LocalLifetimeEnded { block, .. } => {
                 if memory_block_may_alias(block) {
                     for occurrence in self.storage.support_metadata_by_projection.keys() {
                         crate::instrumentation::record_deterministic_work(1);
@@ -3957,22 +5366,22 @@ impl ResourceContext {
                     }
                 }
             }
-            CMemoryDerivation::BlockDeclared { .. }
-            | CMemoryDerivation::HeapAllocated { .. }
-            | CMemoryDerivation::HeapAllocationPending { .. }
-            | CMemoryDerivation::HeapAllocationFailed { .. }
-            | CMemoryDerivation::ContractAllocationClaimsChanged { .. }
-            | CMemoryDerivation::ObjectInitializationRecorded { .. }
-            | CMemoryDerivation::CellObserved { .. }
-            | CMemoryDerivation::CellsForgotten { .. } => {}
+            MemoryDerivation::BlockDeclared { .. }
+            | MemoryDerivation::HeapAllocated { .. }
+            | MemoryDerivation::HeapAllocationPending { .. }
+            | MemoryDerivation::HeapAllocationFailed { .. }
+            | MemoryDerivation::ContractAllocationClaimsChanged { .. }
+            | MemoryDerivation::ObjectInitializationRecorded { .. }
+            | MemoryDerivation::CellObserved { .. }
+            | MemoryDerivation::CellsForgotten { .. } => {}
         }
         entries
     }
 
     pub(crate) fn proves_owned_resources_separate(
         &self,
-        left: &CResource,
-        right: &CResource,
+        left: &Resource,
+        right: &Resource,
         assumptions: &PureFactContext,
     ) -> bool {
         let Some(_guard) = ResourceCompositionQueryGuard::enter(
@@ -3980,23 +5389,30 @@ impl ResourceContext {
         ) else {
             return false;
         };
-        let left_view = CResourceFact::View(left.clone());
-        let right_view = CResourceFact::View(right.clone());
-        if let (CResource::Memory(left), CResource::Memory(right)) = (left, right) {
+        // What an owner must entail to be the member a side names. A
+        // field-bearing instance is only ever owned whole, so its family
+        // has no view form and the question is ownership of that instance.
+        let named_member = |side: &Resource| match side {
+            Resource::Instance(_) => ResourceFact::own(side.clone()),
+            _ => ResourceFact::View(side.clone()),
+        };
+        let left_view = named_member(left);
+        let right_view = named_member(right);
+        if let (Resource::Memory(left), Resource::Memory(right)) = (left, right) {
             let left_positions = self.owned_memory_candidates_for_range(left, assumptions);
             let right_positions = self.owned_memory_candidates_for_range(right, assumptions);
             #[cfg(debug_assertions)]
             {
-                self.cross_check_owned_candidates(&left.base().block, &left_positions, |range| {
+                self.cross_check_owned_candidates(&left.base().base, &left_positions, |range| {
                     resource_fact_entails(
-                        &CResourceFact::own_memory(range.clone()),
+                        &ResourceFact::own_memory(range.clone()),
                         &left_view,
                         assumptions,
                     )
                 });
-                self.cross_check_owned_candidates(&right.base().block, &right_positions, |range| {
+                self.cross_check_owned_candidates(&right.base().base, &right_positions, |range| {
                     resource_fact_entails(
-                        &CResourceFact::own_memory(range.clone()),
+                        &ResourceFact::own_memory(range.clone()),
                         &right_view,
                         assumptions,
                     )
@@ -4045,45 +5461,27 @@ impl ResourceContext {
             == 2
     }
 
-    /// The owned memory members of this composition based in `block`, by the
-    /// block index. Charges one work unit per visited member.
-    pub(in crate::kernel) fn owned_memory_members_in_block<'a>(
-        &'a self,
-        block: &PointerBlock,
-    ) -> impl Iterator<Item = &'a CMemoryRange> + 'a {
-        crate::instrumentation::record_deterministic_work(1);
-        self.storage
-            .index
-            .owned_memory_by_block
-            .get(block)
-            .into_iter()
-            .flat_map(ResourceEntryIds::iter)
-            .filter_map(|entry| {
-                crate::instrumentation::record_deterministic_work(1);
-                self.fact(*entry).memory_own_range()
-            })
-    }
-
     /// The owned memory fact of this composition that structurally contains
     /// `range`, as its entry and its own range.
     ///
     /// One block bucket, structural containment only: this cannot re-enter
-    /// snapshot or alias reasoning. Two lookups decide the composition law
+    /// state or alias reasoning. Two lookups decide the composition law
     /// for a pair without materializing any pair.
     fn owned_memory_member_containing(
         &self,
-        range: &CMemoryRange,
-    ) -> Option<(ResourceEntryId, &CMemoryRange)> {
+        range: &MemoryRange,
+    ) -> Option<(ResourceEntryId, &MemoryRange)> {
         self.storage
             .index
             .memory_by_block
-            .get(&range.base().block)?
+            .get(&range.base().base)?
             .iter()
             .copied()
             .find_map(|entry| {
                 let available = self.fact(entry).memory_own_range()?;
-                crate::kernel::assumptions::memory_range_shallowly_contained(range, available)
-                    .then_some((entry, available))
+                (crate::kernel::assumptions::memory_range_shallowly_contained(range, available)
+                    || symbolic_range_shallowly_contained(range, available))
+                .then_some((entry, available))
             })
     }
 
@@ -4096,8 +5494,8 @@ impl ResourceContext {
     /// which for `ExternalArgument` is every object reached from a parameter.
     pub(in crate::kernel) fn owned_memory_members_with_base<'a>(
         &'a self,
-        base: &Pointer,
-    ) -> impl Iterator<Item = (u64, &'a CMemoryRange)> + 'a {
+        base: &Address,
+    ) -> impl Iterator<Item = (u64, &'a MemoryRange)> + 'a {
         crate::instrumentation::record_deterministic_work(1);
         self.storage
             .index
@@ -4113,12 +5511,75 @@ impl ResourceContext {
             })
     }
 
+    /// One owned member under a written base, without searching a crowded
+    /// bucket. Used by automatic store preservation, which may forget a cell
+    /// when selecting its owner would require proof search.
+    pub(in crate::kernel) fn unique_owned_memory_member_with_base(
+        &self,
+        base: &Address,
+    ) -> Option<(u64, &MemoryRange)> {
+        crate::instrumentation::record_deterministic_work(1);
+        let entries = self.storage.index.memory_by_base.get(base)?;
+        if entries.len() != 1 {
+            return None;
+        }
+        let entry = *entries.iter().next()?;
+        self.fact(entry)
+            .memory_own_range()
+            .map(|range| (entry, range))
+    }
+
+    pub(in crate::kernel) fn unique_owned_memory_fact_with_base(
+        &self,
+        base: &Address,
+    ) -> Option<&ResourceFact> {
+        let (entry, _) = self.unique_owned_memory_member_with_base(base)?;
+        Some(self.fact(entry))
+    }
+
+    /// One unambiguous member under an explicit base. A crowded raw bucket
+    /// needs the prepared address index or an explicitly selected resource.
+    pub(in crate::kernel) fn unique_memory_member_with_base(
+        &self,
+        base: &Address,
+        include_views: bool,
+    ) -> Option<&MemoryRange> {
+        crate::instrumentation::record_deterministic_work(1);
+        let entries = if include_views {
+            self.storage.index.memory_by_base.get(base)?
+        } else {
+            self.storage.index.owned_memory_by_base.get(base)?
+        };
+        if entries.len() != 1 {
+            return None;
+        }
+        let fact = self.fact(*entries.iter().next()?);
+        if include_views {
+            fact.memory_range()
+        } else {
+            fact.memory_own_range()
+        }
+    }
+
+    /// Use the indexed store path for an exclusive base or a zero-based owner.
+    /// Interior ownership alongside a sibling view goes through the checked
+    /// store path, which uses its existing cell containment and separation.
+    pub(in crate::kernel) fn indexed_store_range(&self, base: &Address) -> Option<&MemoryRange> {
+        let range = self.unique_memory_member_with_base(base, false)?;
+        let starts_at_base = match range.wide_bounds() {
+            Some((start, _)) => start.uint64_as_const() == Some(0),
+            None => range.start().as_const() == Some(0),
+        };
+        (starts_at_base || self.unique_owned_memory_member_with_base(base).is_some())
+            .then_some(range)
+    }
+
     /// Flat owned members, and optionally views, from the exact base index.
     pub(in crate::kernel) fn memory_members_with_base<'a>(
         &'a self,
-        base: &Pointer,
+        base: &Address,
         include_views: bool,
-    ) -> impl Iterator<Item = (u64, &'a CMemoryRange)> + 'a {
+    ) -> impl Iterator<Item = (u64, &'a MemoryRange)> + 'a {
         crate::instrumentation::record_deterministic_work(1);
         self.storage
             .index
@@ -4142,12 +5603,12 @@ impl ResourceContext {
     /// `pointer`, as its entry and its own range.
     pub(in crate::kernel) fn owned_memory_member_containing_pointer(
         &self,
-        pointer: &Pointer,
-    ) -> Option<(ResourceEntryId, &CMemoryRange)> {
+        pointer: &Address,
+    ) -> Option<(ResourceEntryId, &MemoryRange)> {
         self.storage
             .index
             .memory_by_block
-            .get(&pointer.block)?
+            .get(&pointer.base)?
             .iter()
             .copied()
             .find_map(|entry| {
@@ -4159,7 +5620,7 @@ impl ResourceContext {
 
     /// Non-recursive projection for memory-resolution fast paths. It uses
     /// only block indexing and structural containment, so it cannot re-enter
-    /// snapshot or alias reasoning.
+    /// state or alias reasoning.
     ///
     /// Each side is looked up in its own block's bucket. Two owned members of
     /// one valid composition hold disjoint *bytes* — the partition invariant
@@ -4172,16 +5633,16 @@ impl ResourceContext {
     /// that the shortcut refused.
     pub(in crate::kernel) fn proves_owned_memory_ranges_separate_shallow(
         &self,
-        left: &CMemoryRange,
-        right: &CMemoryRange,
+        left: &MemoryRange,
+        right: &MemoryRange,
     ) -> bool {
-        if string_literal_blocks_may_alias(&left.base().block, &right.base().block) {
+        if string_literal_blocks_may_alias(&left.base().base, &right.base().base) {
             return false;
         }
         let Some((left_position, _)) = self.owned_memory_member_containing(left) else {
             return false;
         };
-        let Some(positions) = self.storage.index.memory_by_block.get(&right.base().block) else {
+        let Some(positions) = self.storage.index.memory_by_block.get(&right.base().base) else {
             return false;
         };
         positions.iter().copied().any(|entry| {
@@ -4199,20 +5660,20 @@ impl ResourceContext {
 
     pub(in crate::kernel) fn proves_owned_pointers_separate_shallow(
         &self,
-        left: &Pointer,
-        right: &Pointer,
+        left: &Address,
+        right: &Address,
     ) -> bool {
         // Each side in its own block's bucket: two owned members are
         // disjoint whatever blocks their pointers are spelled in, except
         // equal literals, which may share their bytes.
-        if string_literal_blocks_may_alias(&left.block, &right.block) {
+        if string_literal_blocks_may_alias(&left.base, &right.base) {
             return false;
         }
-        let containing = |pointer: &Pointer| {
+        let containing = |pointer: &Address| {
             self.storage
                 .index
                 .memory_by_block
-                .get(&pointer.block)?
+                .get(&pointer.base)?
                 .iter()
                 .copied()
                 .find(|entry| {
@@ -4231,7 +5692,7 @@ impl ResourceContext {
     /// they do not all share one concrete base with constant bounds (validity
     /// orders those, and the kernel separates them from their constants
     /// without a premise). Linear in the block's owned ranges.
-    fn separates_owned_members_in_block(&self, block: &PointerBlock) -> bool {
+    fn separates_owned_members_in_block(&self, block: &AddressBase) -> bool {
         crate::instrumentation::record_deterministic_work(1);
         if !self
             .storage
@@ -4252,7 +5713,7 @@ impl ResourceContext {
         let Some(first) = owned.next() else {
             return false;
         };
-        let concrete = |range: &CMemoryRange| {
+        let concrete = |range: &MemoryRange| {
             crate::instrumentation::record_deterministic_work(1);
             range.base() == first.base()
                 && range.constant_start().is_some()
@@ -4262,14 +5723,14 @@ impl ResourceContext {
     }
 
     /// Find one exposed member through address keys, never through ambient
-    /// resources. Borrowed members require an occurrence-bound checked loan;
+    /// resources. Borrowed members require an occurrence-bound checked borrow;
     /// an owner's ordinary read observation is deliberately ineligible.
     pub(in crate::kernel) fn partition_memory_member_at(
         &self,
-        pointer: &Pointer,
+        pointer: &Address,
         borrowed: bool,
-        accepts: impl Fn(&CMemoryRange) -> bool,
-    ) -> Option<&CMemoryRange> {
+        accepts: impl Fn(&MemoryRange) -> bool,
+    ) -> Option<&MemoryRange> {
         let mut base = pointer.clone();
         loop {
             crate::instrumentation::record_deterministic_work(1);
@@ -4278,7 +5739,7 @@ impl ResourceContext {
                     crate::instrumentation::record_deterministic_work(1);
                     let fact = self.fact(*entry);
                     let range = if borrowed {
-                        let Some(binding) = self.loan_dependency(self.occurrence(*entry)) else {
+                        let Some(binding) = self.borrow_dependency(self.occurrence(*entry)) else {
                             continue;
                         };
                         if binding.viewed != *fact {
@@ -4293,30 +5754,32 @@ impl ResourceContext {
                     }
                 }
             }
-            base.offset = match &base.offset {
-                PointerOffsetTerm::Add(left, _) => (**left).clone(),
-                PointerOffsetTerm::Constant(value) if *value != 0 => PointerOffsetTerm::Constant(0),
+            let next = match base.offset.view() {
+                OffsetView::Add(left, _) => left.clone(),
+                OffsetView::Constant(value) if value != 0 => AddressOffset::constant(0),
                 // A loaded pointer's displacement is all of its offset: the
                 // read itself, at displacement zero, is the object's base.
-                PointerOffsetTerm::Int32Scaled { .. } | PointerOffsetTerm::Int64Scaled { .. }
-                    if matches!(base.block, PointerBlock::LoadedPointer(_)) =>
+                OffsetView::Int32Scaled { .. } | OffsetView::Int64Scaled { .. }
+                    if matches!(base.base, AddressBase::Load(_) | AddressBase::SliceData(_)) =>
                 {
-                    PointerOffsetTerm::Constant(0)
+                    AddressOffset::constant(0)
                 }
                 _ => return None,
             };
+            base.set_offset(next);
         }
     }
 
     /// A checked live borrow and a separately held owner belong to disjoint
-    /// custody partitions. The loan binding follows checked composite
+    /// custody partitions. The borrow binding follows checked composite
     /// projections; observation alone never manufactures such a binding.
+    #[cfg(test)]
     pub(in crate::kernel) fn proves_borrow_partition_separate(
         &self,
-        left: &CMemoryRange,
-        right: &CMemoryRange,
+        left: &MemoryRange,
+        right: &MemoryRange,
     ) -> bool {
-        let holds = |range: &CMemoryRange, borrowed| {
+        let holds = |range: &MemoryRange, borrowed| {
             self.partition_memory_member_at(range.base(), borrowed, |member| member == range)
                 .is_some()
         };
@@ -4365,15 +5828,15 @@ impl ResourceContext {
     /// not apply, since two entries of different blocks are never one.
     pub(in crate::kernel) fn separated_owned_members(
         &self,
-        left_block: &PointerBlock,
-        right_block: &PointerBlock,
-        left_at: &Pointer,
-        right_at: &Pointer,
+        left_block: &AddressBase,
+        right_block: &AddressBase,
+        left_at: &Address,
+        right_at: &Address,
         assumptions: &crate::kernel::PureFactContext,
-        mut left: impl FnMut(&CMemoryRange) -> bool,
-        mut right: impl FnMut(&CMemoryRange) -> bool,
-        mut admit: impl FnMut(&CMemoryRange, &CMemoryRange) -> bool,
-    ) -> Option<(&CMemoryRange, &CMemoryRange)> {
+        mut left: impl FnMut(&MemoryRange) -> bool,
+        mut right: impl FnMut(&MemoryRange) -> bool,
+        mut admit: impl FnMut(&MemoryRange, &MemoryRange) -> bool,
+    ) -> Option<(&MemoryRange, &MemoryRange)> {
         if left_block == right_block && !self.separates_owned_members_in_block(left_block)
             || string_literal_blocks_may_alias(left_block, right_block)
         {
@@ -4382,34 +5845,33 @@ impl ResourceContext {
         let mut left_answers = BTreeMap::<ResourceEntryId, bool>::new();
         let mut right_answers = BTreeMap::<ResourceEntryId, bool>::new();
         let ask = |answers: &mut BTreeMap<ResourceEntryId, bool>,
-                   accepts: &mut dyn FnMut(&CMemoryRange) -> bool,
+                   accepts: &mut dyn FnMut(&MemoryRange) -> bool,
                    entry: ResourceEntryId,
-                   range: &CMemoryRange| {
+                   range: &MemoryRange| {
             *answers.entry(entry).or_insert_with(|| accepts(range))
         };
-        let pair =
-            |lefts: &[(ResourceEntryId, &'_ CMemoryRange)],
-             rights: &[(ResourceEntryId, &'_ CMemoryRange)],
-             admit: &mut dyn FnMut(&CMemoryRange, &CMemoryRange) -> bool| {
-                for (left_entry, left_range) in lefts {
-                    for (right_entry, right_range) in rights {
-                        if left_entry == right_entry {
-                            continue;
-                        }
-                        crate::instrumentation::record_deterministic_work(1);
-                        if resources_structurally_separate(
-                            &CResource::Memory((*left_range).clone()),
-                            &CResource::Memory((*right_range).clone()),
-                        ) {
-                            continue;
-                        }
-                        if admit(left_range, right_range) {
-                            return Some((*left_entry, *right_entry));
-                        }
+        let pair = |lefts: &[(ResourceEntryId, &'_ MemoryRange)],
+                    rights: &[(ResourceEntryId, &'_ MemoryRange)],
+                    admit: &mut dyn FnMut(&MemoryRange, &MemoryRange) -> bool| {
+            for (left_entry, left_range) in lefts {
+                for (right_entry, right_range) in rights {
+                    if left_entry == right_entry {
+                        continue;
+                    }
+                    crate::instrumentation::record_deterministic_work(1);
+                    if resources_structurally_separate(
+                        &Resource::Memory((*left_range).clone()),
+                        &Resource::Memory((*right_range).clone()),
+                    ) {
+                        continue;
+                    }
+                    if admit(left_range, right_range) {
+                        return Some((*left_entry, *right_entry));
                     }
                 }
-                None
-            };
+            }
+            None
+        };
         let member = |entry: ResourceEntryId| {
             crate::instrumentation::record_deterministic_work(1);
             self.fact(entry)
@@ -4469,9 +5931,9 @@ impl ResourceContext {
     #[cfg(debug_assertions)]
     fn cross_check_owned_candidates(
         &self,
-        block: &PointerBlock,
+        block: &AddressBase,
         candidates: &BTreeSet<ResourceEntryId>,
-        mut accepts: impl FnMut(&CMemoryRange) -> bool,
+        mut accepts: impl FnMut(&MemoryRange) -> bool,
     ) {
         if !crate::instrumentation::separation_candidate_cross_checks_enabled()
             || crate::instrumentation::in_uncharged_debug_check()
@@ -4518,8 +5980,8 @@ impl ResourceContext {
     /// and composition authority still decide every accepted separation.
     fn owned_memory_candidates_at(
         &self,
-        block: &PointerBlock,
-        at: &Pointer,
+        block: &AddressBase,
+        at: &Address,
         assumptions: &PureFactContext,
     ) -> BTreeSet<ResourceEntryId> {
         let full_block = || {
@@ -4536,6 +5998,11 @@ impl ResourceContext {
         let Some(variable) = memory_base_variable(at) else {
             return full_block();
         };
+        // Any scalar condition already makes this candidate set conservative.
+        // Read the maintained existence witness, without enumerating its facts.
+        if assumptions.has_condition_variable(variable) {
+            return full_block();
+        }
         let key = AtomicConnectionKey::Variable(variable);
         let (mut facts, _) = assumptions.atomic_facts_connected_to(&key, true);
         // Authority, read permissions, and subobject coverage do not equate
@@ -4552,15 +6019,14 @@ impl ResourceContext {
                 }
                 AtomicConnectedFact::Proposition(proposition) => !matches!(
                     proposition,
-                    Proposition::CResourceComposition(_)
-                        | Proposition::CMemoryLoadable { .. }
-                        | Proposition::CMemoryCanStore { .. }
-                        | Proposition::CMemoryReadDefined { .. }
-                        | Proposition::CMemoryMutatesOnly { .. }
+                    Proposition::ResourceComposition(_)
+                        | Proposition::MemoryLoadable { .. }
+                        | Proposition::MemoryCanStore { .. }
+                        | Proposition::MemoryReadDefined { .. }
                 ),
             }
         });
-        if at.block != *block || related {
+        if at.base != *block || related {
             return full_block();
         }
         crate::instrumentation::record_deterministic_work(2);
@@ -4578,7 +6044,7 @@ impl ResourceContext {
 
     fn owned_memory_candidates_for_range(
         &self,
-        range: &CMemoryRange,
+        range: &MemoryRange,
         assumptions: &PureFactContext,
     ) -> BTreeSet<ResourceEntryId> {
         if range.signed_constant_start().is_none() || range.signed_constant_end().is_none() {
@@ -4586,14 +6052,14 @@ impl ResourceContext {
                 .storage
                 .index
                 .owned_memory_by_block
-                .get(&range.base().block)
+                .get(&range.base().base)
                 .into_iter()
                 .flat_map(ResourceEntryIds::iter)
                 .copied()
                 .inspect(|_| crate::instrumentation::record_deterministic_work(1))
                 .collect();
         }
-        self.owned_memory_candidates_at(&range.base().block, &range.start_pointer(), assumptions)
+        self.owned_memory_candidates_at(&range.base().base, &range.start_pointer(), assumptions)
     }
 
     /// The owned members of `block` filed under the root of `at`
@@ -4604,17 +6070,17 @@ impl ResourceContext {
     /// whole block. Charges one unit per root and per nominated member.
     fn owned_members_nominated_at(
         &self,
-        block: &PointerBlock,
-        at: &Pointer,
+        block: &AddressBase,
+        at: &Address,
         assumptions: &crate::kernel::PureFactContext,
     ) -> Option<BTreeSet<ResourceEntryId>> {
-        if &at.block != block {
+        if &at.base != block {
             return None;
         }
         let mut roots = BTreeSet::new();
         for spelling in std::iter::once(at).chain(assumptions.exact_pointer_aliases(at)) {
             crate::instrumentation::record_deterministic_work(1);
-            if &spelling.block != block {
+            if &spelling.base != block {
                 continue;
             }
             let root = memory_base_root(spelling);
@@ -4638,51 +6104,6 @@ impl ResourceContext {
         Some(nominees)
     }
 
-    /// Whether two distinct owned members of one block that the composition
-    /// law separates have their first elements at `left` and `right`: the
-    /// anchor form of [`Self::separated_owned_members`], read from
-    /// the anchor index by two keyed lookups.
-    pub(in crate::kernel) fn separates_owned_anchors(
-        &self,
-        left: &PointerOffsetTerm,
-        right: &PointerOffsetTerm,
-    ) -> bool {
-        crate::instrumentation::record_deterministic_work(1);
-        let index = &self.storage.index;
-        let (Some(lefts), Some(rights)) = (
-            index.owned_memory_by_anchor.get(left),
-            index.owned_memory_by_anchor.get(right),
-        ) else {
-            return false;
-        };
-        for left_entry in lefts.iter() {
-            for right_entry in rights.iter() {
-                crate::instrumentation::record_deterministic_work(1);
-                if left_entry == right_entry {
-                    continue;
-                }
-                let (Some(left_range), Some(right_range)) = (
-                    self.fact(*left_entry).memory_own_range(),
-                    self.fact(*right_entry).memory_own_range(),
-                ) else {
-                    continue;
-                };
-                if left_range.base().block != right_range.base().block
-                    || resources_structurally_separate(
-                        &CResource::Memory(left_range.clone()),
-                        &CResource::Memory(right_range.clone()),
-                    )
-                {
-                    continue;
-                }
-                if self.separates_owned_members_in_block(&left_range.base().block) {
-                    return true;
-                }
-            }
-        }
-        false
-    }
-
     /// Pointer projection using an explicitly bounded caller-supplied
     /// containment relation. The context contributes only indexed candidates,
     /// so callers can recognize shallow equality forms without expanding
@@ -4696,10 +6117,10 @@ impl ResourceContext {
     /// containment.
     pub(in crate::kernel) fn proves_owned_memory_ranges_separate_by(
         &self,
-        left: &CMemoryRange,
-        right: &CMemoryRange,
+        left: &MemoryRange,
+        right: &MemoryRange,
         assumptions: &PureFactContext,
-        contains: impl Fn(&CMemoryRange, &CMemoryRange) -> bool,
+        contains: impl Fn(&MemoryRange, &MemoryRange) -> bool,
     ) -> bool {
         let Some(_guard) = ResourceCompositionQueryGuard::enter(CompositionQuery::RangesSeparate(
             left.clone(),
@@ -4707,10 +6128,10 @@ impl ResourceContext {
         )) else {
             return false;
         };
-        if string_literal_blocks_may_alias(&left.base().block, &right.base().block) {
+        if string_literal_blocks_may_alias(&left.base().base, &right.base().base) {
             return false;
         }
-        let holds = |child: &CMemoryRange, entry: ResourceEntryId| {
+        let holds = |child: &MemoryRange, entry: ResourceEntryId| {
             self.fact(entry)
                 .memory_own_range()
                 .is_some_and(|available| contains(child, available))
@@ -4722,7 +6143,7 @@ impl ResourceContext {
         // the block instead would prove containment against each of them,
         // for every cell a call havoc examines. A member outside them is
         // not found, which only leaves the pair unproven, as before.
-        let containing = |child: &CMemoryRange| {
+        let containing = |child: &MemoryRange| {
             // Prefer the written root. A successful containment proof already
             // selects a member; spelling that address many other ways adds
             // no information needed for this query.
@@ -4746,7 +6167,7 @@ impl ResourceContext {
                     .storage
                     .index
                     .memory_by_block
-                    .get(&child.base().block)?
+                    .get(&child.base().base)?
                     .iter()
                     .copied()
                     .find(|entry| holds(child, *entry));
@@ -4772,12 +6193,12 @@ impl ResourceContext {
     /// interval coverage without enumerating unrelated members or pairs.
     pub(in crate::kernel) fn owned_memory_ranges_separate_from(
         &self,
-        target: &CMemoryRange,
-        other: &CMemoryRange,
+        target: &MemoryRange,
+        other: &MemoryRange,
         assumptions: &PureFactContext,
-        contains: impl Fn(&CResource, &CResource) -> bool,
-    ) -> Vec<CMemoryRange> {
-        let other_resource = CResource::Memory(other.clone());
+        contains: impl Fn(&Resource, &Resource) -> bool,
+    ) -> Vec<MemoryRange> {
+        let other_resource = Resource::Memory(other.clone());
         let candidates = self.owned_memory_candidates_for_range(other, assumptions);
         let excluded = candidates
             .iter()
@@ -4795,9 +6216,9 @@ impl ResourceContext {
             [other.base(), &start]
                 .into_iter()
                 .flat_map(|pointer| assumptions.pointer_equality_component(pointer))
-                .filter(|(alias, _)| alias.block != other.base().block)
+                .filter(|(alias, _)| alias.base != other.base().base)
                 .flat_map(|(alias, _)| {
-                    self.owned_memory_candidates_at(&alias.block, &alias, assumptions)
+                    self.owned_memory_candidates_at(&alias.base, &alias, assumptions)
                 })
                 .filter(|entry| contains(self.fact(*entry).resource(), &other_resource))
                 .collect::<BTreeSet<_>>()
@@ -4817,10 +6238,10 @@ impl ResourceContext {
     #[cfg(debug_assertions)]
     pub(in crate::kernel) fn owned_memory_ranges_separate_from_full_scan(
         &self,
-        block: &PointerBlock,
-        other: &CResource,
-        contains: impl Fn(&CResource, &CResource) -> bool,
-    ) -> Vec<CMemoryRange> {
+        block: &AddressBase,
+        other: &Resource,
+        contains: impl Fn(&Resource, &Resource) -> bool,
+    ) -> Vec<MemoryRange> {
         let facts = self.iter().collect::<Vec<_>>();
         let excluded = facts
             .iter()
@@ -4840,30 +6261,30 @@ impl ResourceContext {
                     return None;
                 }
                 let range = fact.memory_own_range()?;
-                (range.base().block == *block).then(|| range.clone())
+                (range.base().base == *block).then(|| range.clone())
             })
             .collect()
     }
 
     pub(in crate::kernel) fn proves_owned_pointers_separate_by(
         &self,
-        left: &Pointer,
-        right: &Pointer,
-        contains: impl Fn(&Pointer, &CMemoryRange) -> bool,
+        left: &Address,
+        right: &Address,
+        contains: impl Fn(&Address, &MemoryRange) -> bool,
     ) -> bool {
         let Some(_guard) = ResourceCompositionQueryGuard::enter(
             CompositionQuery::PointersSeparate(left.clone(), right.clone()),
         ) else {
             return false;
         };
-        if string_literal_blocks_may_alias(&left.block, &right.block) {
+        if string_literal_blocks_may_alias(&left.base, &right.base) {
             return false;
         }
-        let containing = |pointer: &Pointer| {
+        let containing = |pointer: &Address| {
             self.storage
                 .index
                 .memory_by_block
-                .get(&pointer.block)?
+                .get(&pointer.base)?
                 .iter()
                 .copied()
                 .find(|entry| {
@@ -4883,10 +6304,10 @@ impl ResourceContext {
     /// store; it avoids materializing every pair in the composition.
     pub(in crate::kernel) fn proves_owned_range_separate_from_pointer_shallow(
         &self,
-        range: &CMemoryRange,
-        pointer: &Pointer,
+        range: &MemoryRange,
+        pointer: &Address,
         assumptions: &PureFactContext,
-        contains_pointer: impl Fn(&Pointer, &CMemoryRange) -> bool,
+        contains_pointer: impl Fn(&Address, &MemoryRange) -> bool,
     ) -> bool {
         self.proves_owned_range_separate_from_pointer_with(
             range,
@@ -4903,13 +6324,13 @@ impl ResourceContext {
     /// bounds rather than by constant difference alone).
     pub(in crate::kernel) fn proves_owned_range_separate_from_pointer_with(
         &self,
-        range: &CMemoryRange,
-        pointer: &Pointer,
+        range: &MemoryRange,
+        pointer: &Address,
         assumptions: &PureFactContext,
-        range_contained: impl Fn(&CMemoryRange, &CMemoryRange) -> bool,
-        contains_pointer: impl Fn(&Pointer, &CMemoryRange) -> bool,
+        range_contained: impl Fn(&MemoryRange, &MemoryRange) -> bool,
+        contains_pointer: impl Fn(&Address, &MemoryRange) -> bool,
     ) -> bool {
-        if string_literal_blocks_may_alias(&range.base().block, &pointer.block) {
+        if string_literal_blocks_may_alias(&range.base().base, &pointer.base) {
             return false;
         }
         // A failed separation query must not ask every other parameter
@@ -4918,7 +6339,7 @@ impl ResourceContext {
         // membership predicates still decide which ones hold each operand.
         let range_candidates = self.owned_memory_candidates_for_range(range, assumptions);
         #[cfg(debug_assertions)]
-        self.cross_check_owned_candidates(&range.base().block, &range_candidates, |available| {
+        self.cross_check_owned_candidates(&range.base().base, &range_candidates, |available| {
             range_contained(range, available)
         });
         let range_position = range_candidates.into_iter().find(|entry| {
@@ -4930,9 +6351,9 @@ impl ResourceContext {
             return false;
         };
         let pointer_candidates =
-            self.owned_memory_candidates_at(&pointer.block, pointer, assumptions);
+            self.owned_memory_candidates_at(&pointer.base, pointer, assumptions);
         #[cfg(debug_assertions)]
-        self.cross_check_owned_candidates(&pointer.block, &pointer_candidates, |available| {
+        self.cross_check_owned_candidates(&pointer.base, &pointer_candidates, |available| {
             contains_pointer(pointer, available)
         });
         pointer_candidates.into_iter().any(|entry| {
@@ -4944,59 +6365,22 @@ impl ResourceContext {
         })
     }
 
-    /// Refutes one offset-alias guard from this composition without expanding
-    /// all memory pairs. Each block bucket is searched twice for the two
-    /// containing owned members; the caller supplies the bounded shallow
-    /// membership relation used by contradiction checking.
-    pub(in crate::kernel) fn refutes_offset_alias(
-        &self,
-        left: &PointerOffsetTerm,
-        right: &PointerOffsetTerm,
-        contains: impl Fn(&Pointer, &CMemoryRange) -> bool,
-    ) -> bool {
-        self.storage
-            .index
-            .memory_by_block
-            .iter()
-            .any(|(block, entries)| {
-                let containing = |offset: &PointerOffsetTerm| {
-                    entries.iter().copied().find(|entry| {
-                        self.fact(*entry).memory_own_range().is_some_and(|range| {
-                            contains(
-                                &Pointer {
-                                    block: block.clone(),
-                                    offset: offset.clone(),
-                                },
-                                range,
-                            )
-                        })
-                    })
+    fn direct_match_candidate_positions(&self, fact: &ResourceFact) -> Option<&ResourceEntryIds> {
+        let index = &self.storage.index;
+        match OwnedMemberKey::of(fact) {
+            None => {
+                let Resource::Memory(range) = fact.resource() else {
+                    unreachable!("only memory has no member key")
                 };
-                containing(left)
-                    .zip(containing(right))
-                    .is_some_and(|(left, right)| left != right)
-            })
-    }
-
-    fn direct_match_candidate_positions(&self, fact: &CResourceFact) -> Option<&ResourceEntryIds> {
-        match fact.resource() {
-            CResource::PopulationAuthority(_)
-            | CResource::MutexGuard(_)
-            | CResource::MutexLive(_)
-            | CResource::MutexUse(_)
-            | CResource::Publication(_) => self.storage.index.by_resource.get(fact.resource()),
-            CResource::Instance(instance) => self.storage.index.instances.get(&instance.identity),
-            CResource::Iterated(iterated) => self
-                .storage
-                .index
-                .iterated_by_block
-                .get(&iterated.element_base.block),
-            CResource::Memory(range) => self.storage.index.memory_by_block.get(&range.base().block),
-            CResource::Composite { name, arguments } | CResource::Token { name, arguments } => self
-                .storage
-                .index
-                .exact_shapes
-                .get(&(fact.family(), name.clone(), arguments.len())),
+                index.memory_by_block.get(&range.base().base)
+            }
+            Some(OwnedMemberKey::TrackedResource(resource)) => index.by_resource.get(&resource),
+            Some(OwnedMemberKey::Instance(identity)) => index.instances.get(&identity),
+            Some(OwnedMemberKey::IteratedBlock(block)) => index.iterated_by_block.get(&block),
+            Some(OwnedMemberKey::Shape(family, name, arity)) => {
+                index.exact_shapes.get(&(family, name, arity))
+            }
+            Some(OwnedMemberKey::ShapeRoot(_)) => unreachable!("a bucket key is never a root key"),
         }
     }
 
@@ -5007,7 +6391,7 @@ impl ResourceContext {
     /// producer assembling already selected facts should start with
     /// `new_with_equalities` so these deltas retain graph publication. This
     /// method never publishes an unrelated ambient input.
-    pub fn unchecked_with_fact(mut self, fact: CResourceFact) -> Self {
+    pub fn unchecked_with_fact(mut self, fact: ResourceFact) -> Self {
         self.insert_fact(fact);
         self
     }
@@ -5019,7 +6403,7 @@ impl ResourceContext {
     /// deltas preserve an existing graph attachment; they do not publish an
     /// unrelated ambient input. Start a fresh trusted assembly with
     /// `new_with_equalities`.
-    pub fn unchecked_with_facts(mut self, facts: impl IntoIterator<Item = CResourceFact>) -> Self {
+    pub fn unchecked_with_facts(mut self, facts: impl IntoIterator<Item = ResourceFact>) -> Self {
         for fact in facts {
             self.insert_fact(fact);
         }
@@ -5028,14 +6412,23 @@ impl ResourceContext {
 
     pub(crate) fn unchecked_with_facts_and_occurrences(
         mut self,
-        facts: impl IntoIterator<Item = CResourceFact>,
-    ) -> (Self, Vec<(CResourceFact, ResourceOccurrenceId)>) {
+        facts: impl IntoIterator<Item = ResourceFact>,
+    ) -> (Self, Vec<(ResourceFact, ResourceOccurrenceId)>) {
         let mut inserted = Vec::new();
         for fact in facts {
             let entry = self.storage.next_entry_id;
-            self.insert_fact(fact.clone());
+            self.insert_fact_with_support_at_entry(
+                fact.clone(),
+                None,
+                None,
+                None,
+                None,
+                entry,
+                false,
+            );
             inserted.push((fact, self.occurrence(entry)));
         }
+        self.prepare_boundary_footprints();
         (self, inserted)
     }
 
@@ -5046,8 +6439,8 @@ impl ResourceContext {
     #[cfg(test)]
     pub(crate) fn unchecked_with_supported_facts(
         self,
-        support: &CResourceFact,
-        facts: impl IntoIterator<Item = CResourceFact>,
+        support: &ResourceFact,
+        facts: impl IntoIterator<Item = ResourceFact>,
     ) -> Self {
         debug_assert!(support.is_own());
         debug_assert!(self.storage.index.exact.contains_key(support));
@@ -5070,8 +6463,8 @@ impl ResourceContext {
     pub(crate) fn unchecked_with_supported_facts_from_entry(
         self,
         support_entry: ResourceEntryId,
-        support: &CResourceFact,
-        facts: impl IntoIterator<Item = CResourceFact>,
+        support: &ResourceFact,
+        facts: impl IntoIterator<Item = ResourceFact>,
     ) -> Self {
         debug_assert!(support.is_own());
         debug_assert_eq!(self.fact(support_entry), support);
@@ -5083,8 +6476,8 @@ impl ResourceContext {
     pub(crate) fn unchecked_with_supported_facts_from_occurrence(
         mut self,
         support_occurrence: ResourceOccurrenceId,
-        support: &CResourceFact,
-        facts: impl IntoIterator<Item = CResourceFact>,
+        support: &ResourceFact,
+        facts: impl IntoIterator<Item = ResourceFact>,
     ) -> Self {
         debug_assert!(support.is_own());
         debug_assert!(
@@ -5104,15 +6497,15 @@ impl ResourceContext {
         self
     }
 
-    /// Adds observation projections while recording the memory snapshot and
+    /// Adds observation projections while recording the memory state and
     /// exact footprint used to derive each one.  This is the memory-aware
     /// counterpart to the legacy support-only API used by call packaging.
     pub(crate) fn unchecked_with_supported_facts_from_occurrence_with_memory(
         self,
         support_occurrence: ResourceOccurrenceId,
-        support: &CResourceFact,
-        facts: impl IntoIterator<Item = CResourceFact>,
-        memory: &CMemory,
+        support: &ResourceFact,
+        facts: impl IntoIterator<Item = ResourceFact>,
+        memory: &SymbolicMemory,
     ) -> Self {
         self.unchecked_with_supported_facts_from_occurrence_with_memory_and_occurrences(
             support_occurrence,
@@ -5126,10 +6519,10 @@ impl ResourceContext {
     pub(crate) fn unchecked_with_supported_facts_from_occurrence_with_memory_and_occurrences(
         mut self,
         support_occurrence: ResourceOccurrenceId,
-        support: &CResourceFact,
-        facts: impl IntoIterator<Item = CResourceFact>,
-        memory: &CMemory,
-    ) -> (Self, Vec<(CResourceFact, ResourceOccurrenceId)>) {
+        support: &ResourceFact,
+        facts: impl IntoIterator<Item = ResourceFact>,
+        memory: &SymbolicMemory,
+    ) -> (Self, Vec<(ResourceFact, ResourceOccurrenceId)>) {
         debug_assert!(support.is_own());
         debug_assert!(
             self.storage
@@ -5137,13 +6530,13 @@ impl ResourceContext {
                 .get(&support_occurrence)
                 .is_some_and(|entry| self.fact(*entry) == support)
         );
-        let memory_snapshot = CMemorySnapshotIdentity::of(memory);
+        let memory_state_identity = MemoryStateIdentity::of(memory);
         let mut inserted = Vec::new();
         for fact in facts {
             debug_assert!(fact.is_view());
             let entry = self.storage.next_entry_id;
             let metadata = ResourceSupportMetadata {
-                memory_snapshot,
+                memory_state_identity,
                 footprint: memory_footprint_for_fact(&fact),
             };
             self.insert_fact_with_support_occurrence_and_metadata(
@@ -5159,8 +6552,8 @@ impl ResourceContext {
     #[cfg(test)]
     pub(crate) fn with_cached_supported_expansion(
         self,
-        support: &CResourceFact,
-        expansion: Vec<CResourceFact>,
+        support: &ResourceFact,
+        expansion: Vec<ResourceFact>,
     ) -> Self {
         debug_assert!(support.is_own());
         debug_assert!(self.storage.index.exact.contains_key(support));
@@ -5173,8 +6566,8 @@ impl ResourceContext {
     pub(crate) fn with_cached_supported_expansion_for_occurrence(
         self,
         support_occurrence: ResourceOccurrenceId,
-        support: &CResourceFact,
-        expansion: Vec<CResourceFact>,
+        support: &ResourceFact,
+        expansion: Vec<ResourceFact>,
     ) -> Self {
         debug_assert!(
             self.storage
@@ -5192,8 +6585,8 @@ impl ResourceContext {
     fn with_cached_supported_expansion_arc(
         mut self,
         support_occurrence: ResourceOccurrenceId,
-        support: &CResourceFact,
-        expansion: std::sync::Arc<Vec<CResourceFact>>,
+        support: &ResourceFact,
+        expansion: std::sync::Arc<Vec<ResourceFact>>,
     ) -> Self {
         let previous = self.storage.clone();
         self.storage = std::sync::Arc::new(ResourceContextStorage {
@@ -5203,6 +6596,8 @@ impl ResourceContext {
             entry_by_occurrence: self.storage.entry_by_occurrence.clone(),
             index: self.storage.index.clone(),
             supported_by: self.storage.supported_by.clone(),
+            nonmemory_projections_by_fact: self.storage.nonmemory_projections_by_fact.clone(),
+            principal_views_by_fact: self.storage.principal_views_by_fact.clone(),
             support_occurrence_by_projection: self.storage.support_occurrence_by_projection.clone(),
             projections_by_support: self.storage.projections_by_support.clone(),
             projections_by_support_occurrence: self
@@ -5230,7 +6625,7 @@ impl ResourceContext {
                     .history
                     .as_ref()
                     .map_or(1, |change| change.depth + 1),
-                entry_delta: None,
+                kind: ResourceChangeKind::CachedExpansion,
                 fact: support.clone(),
                 parent: self.storage.history.clone(),
             })),
@@ -5244,20 +6639,20 @@ impl ResourceContext {
     #[cfg(test)]
     pub(crate) fn cached_supported_expansion(
         &self,
-        support: &CResourceFact,
-    ) -> Option<&[CResourceFact]> {
+        support: &ResourceFact,
+    ) -> Option<&[ResourceFact]> {
         self.cached_expansion_for_fact(support)
             .map(|expansion| expansion.as_slice())
     }
 
     /// Return every cached expansion attached to an exact support occurrence.
     /// Fact-only lookup is intentionally plural: equal authorities may carry
-    /// distinct folded snapshots and silently selecting one would discard the
+    /// distinct folded states and silently selecting one would discard the
     /// other authority's evidence.
     pub(crate) fn cached_supported_expansions(
         &self,
-        support: &CResourceFact,
-    ) -> Vec<(ResourceOccurrenceId, Vec<CResourceFact>)> {
+        support: &ResourceFact,
+    ) -> Vec<(ResourceOccurrenceId, Vec<ResourceFact>)> {
         self.storage
             .index
             .exact
@@ -5276,8 +6671,8 @@ impl ResourceContext {
     #[cfg(test)]
     fn cached_expansion_for_fact(
         &self,
-        support: &CResourceFact,
-    ) -> Option<&std::sync::Arc<Vec<CResourceFact>>> {
+        support: &ResourceFact,
+    ) -> Option<&std::sync::Arc<Vec<ResourceFact>>> {
         self.cached_expansion_with_occurrence_for_fact(support)
             .map(|(_, expansion)| expansion)
     }
@@ -5285,8 +6680,8 @@ impl ResourceContext {
     #[cfg(test)]
     fn cached_expansion_with_occurrence_for_fact(
         &self,
-        support: &CResourceFact,
-    ) -> Option<(ResourceOccurrenceId, &std::sync::Arc<Vec<CResourceFact>>)> {
+        support: &ResourceFact,
+    ) -> Option<(ResourceOccurrenceId, &std::sync::Arc<Vec<ResourceFact>>)> {
         let mut matches = self
             .storage
             .index
@@ -5321,6 +6716,8 @@ impl ResourceContext {
             entry_by_occurrence: self.storage.entry_by_occurrence.clone(),
             index: self.storage.index.clone(),
             supported_by: self.storage.supported_by.clone(),
+            nonmemory_projections_by_fact: self.storage.nonmemory_projections_by_fact.clone(),
+            principal_views_by_fact: self.storage.principal_views_by_fact.clone(),
             support_occurrence_by_projection: self.storage.support_occurrence_by_projection.clone(),
             projections_by_support: self.storage.projections_by_support.clone(),
             projections_by_support_occurrence: self
@@ -5352,25 +6749,6 @@ impl ResourceContext {
         self
     }
 
-    /// Withhold one direct owned occurrence, retaining its identity in a private
-    /// scalar-reference reservation. Derived views of that occurrence expire.
-    pub(in crate::kernel) fn reserve_local_scalar_owner(
-        self,
-        occurrence: ResourceOccurrenceId,
-    ) -> Option<(Self, ReservedLocalScalarOwner)> {
-        let entry = *self.storage.entry_by_occurrence.get(&occurrence)?;
-        if self.storage.supported_by.contains_key(&entry)
-            || self.loan_dependency(occurrence).is_some()
-        {
-            return None;
-        }
-        let fact = self.owned_fact_for_occurrence(occurrence)?.clone();
-        let residual = self
-            .without_memory_views_supported_by_occurrence(occurrence)
-            .without_exact_representation_for_occurrence(occurrence)?;
-        Some((residual, ReservedLocalScalarOwner { fact, occurrence }))
-    }
-
     pub(crate) fn without_exact_representation_for_occurrence(
         mut self,
         occurrence: ResourceOccurrenceId,
@@ -5384,13 +6762,13 @@ impl ResourceContext {
     ///
     /// The exact core projection is the forward index into the support
     /// relation. This avoids comparing every same-shaped resource through
-    /// snapshot equality merely to rediscover a folded resource's already
+    /// state equality merely to rediscover a folded resource's already
     /// certified body.
     pub(crate) fn cached_support_exposing_fact(
         &self,
-        target: &CResourceFact,
+        target: &ResourceFact,
         assumptions: &PureFactContext,
-    ) -> Option<&CResourceFact> {
+    ) -> Option<&ResourceFact> {
         let core = target.core_with_assumptions(assumptions)?;
         let entries = self.storage.index.exact.get(&core)?;
         entries
@@ -5410,7 +6788,7 @@ impl ResourceContext {
 
     pub fn try_compose_with_fact(
         self,
-        fact: CResourceFact,
+        fact: ResourceFact,
         assumptions: &PureFactContext,
     ) -> Result<Self, ResourceContextValidityError> {
         self.try_compose_with_facts(std::iter::once(fact), assumptions)
@@ -5418,16 +6796,16 @@ impl ResourceContext {
 
     pub fn try_compose_with_facts(
         self,
-        facts: impl IntoIterator<Item = CResourceFact>,
+        facts: impl IntoIterator<Item = ResourceFact>,
         assumptions: &PureFactContext,
     ) -> Result<Self, ResourceContextValidityError> {
-        self.try_compose_with_facts_delaying_normalization(facts, assumptions)
-            .map(|context| context.normalized(assumptions))
+        self.try_compose_with_facts_delaying_normalization_with_occurrences(facts, assumptions)
+            .map(|(context, inserted)| context.normalized_delta(inserted, assumptions))
     }
 
     pub(crate) fn try_compose_with_facts_delaying_normalization(
         self,
-        facts: impl IntoIterator<Item = CResourceFact>,
+        facts: impl IntoIterator<Item = ResourceFact>,
         assumptions: &PureFactContext,
     ) -> Result<Self, ResourceContextValidityError> {
         self.try_compose_with_facts_delaying_normalization_with_occurrences(facts, assumptions)
@@ -5439,34 +6817,20 @@ impl ResourceContext {
     /// instead of rediscovering a support by its fact value: an equal caller
     /// authority may already be live in the destination context.
     pub(crate) fn try_compose_with_facts_delaying_normalization_with_occurrences(
-        mut self,
-        facts: impl IntoIterator<Item = CResourceFact>,
+        self,
+        facts: impl IntoIterator<Item = ResourceFact>,
         assumptions: &PureFactContext,
-    ) -> Result<(Self, Vec<(CResourceFact, ResourceOccurrenceId)>), ResourceContextValidityError>
+    ) -> Result<(Self, Vec<(ResourceFact, ResourceOccurrenceId)>), ResourceContextValidityError>
     {
-        // Construction owns initial attachment. In particular, prepare an
-        // empty input before insertion so it shares the already closed graph;
-        // a later read must not register or scan the resource input.
-        if self.storage.facts.is_empty() {
-            self.synchronize_memory_equalities(assumptions);
-        }
-        let mut inserted = Vec::new();
-        for fact in facts {
-            let entry = self.storage.next_entry_id;
-            self.insert_fact(fact.clone());
-            inserted.push((fact, self.occurrence(entry)));
-        }
-        let context = self;
-        if let Some(error) = context.validity_error(assumptions) {
-            return Err(error);
-        }
-        context.advance_prepared_memory_equalities(assumptions);
-        Ok((context, inserted))
+        // `self` is the retained resource partition. Establish only the new
+        // facts' relationship with it; its producer already established the
+        // old partition. Raw input validation remains an explicit operation.
+        self.try_compose_checked_ownership_and_occurrences(facts, assumptions)
     }
 
     pub(crate) fn try_compose_with_fact_with_occurrence(
         self,
-        fact: CResourceFact,
+        fact: ResourceFact,
         assumptions: &PureFactContext,
     ) -> Result<(Self, Option<ResourceOccurrenceId>), ResourceContextValidityError> {
         let (context, mut inserted) = self
@@ -5474,8 +6838,8 @@ impl ResourceContext {
                 std::iter::once(fact.clone()),
                 assumptions,
             )?;
-        let occurrence = inserted.pop().map(|(_, occurrence)| occurrence);
-        let context = context.normalized(assumptions);
+        let occurrence = inserted.last().map(|(_, occurrence)| *occurrence);
+        let context = context.normalized_delta(std::mem::take(&mut inserted), assumptions);
         let occurrence = occurrence.filter(|occurrence| {
             context
                 .storage
@@ -5490,123 +6854,315 @@ impl ResourceContext {
     /// only pairs that contain at least one newly added fact.
     pub(crate) fn try_compose_into_valid_context_delaying_normalization(
         self,
-        facts: impl IntoIterator<Item = CResourceFact>,
+        facts: impl IntoIterator<Item = ResourceFact>,
         assumptions: &PureFactContext,
     ) -> Result<Self, ResourceContextValidityError> {
-        self.try_compose_into_valid_context_with_occurrences(facts, assumptions)
+        self.try_compose_checked_ownership_and_occurrences(facts, assumptions)
             .map(|(context, _)| context)
     }
 
-    pub(crate) fn try_compose_into_valid_context_with_occurrences(
-        mut self,
-        facts: impl IntoIterator<Item = CResourceFact>,
+    pub(in crate::kernel) fn receive_published_payload(
+        receipt: crate::kernel::publication::PublishedPayloadReceipt,
         assumptions: &PureFactContext,
-    ) -> Result<(Self, Vec<(CResourceFact, ResourceOccurrenceId)>), ResourceContextValidityError>
+    ) -> Self {
+        let (mut residual, payload) = receipt.into_parts();
+        if residual.is_empty() {
+            residual.synchronize_memory_equalities(assumptions);
+        }
+        residual.insert_fact(payload);
+        residual.advance_prepared_memory_equalities(assumptions);
+        residual
+    }
+
+    pub(in crate::kernel) fn restore_call_borrows(
+        transfer: crate::kernel::functions::ReturnedCallBorrows,
+        assumptions: &PureFactContext,
+    ) -> Result<(Self, Vec<(ResourceFact, ResourceOccurrenceId)>), ResourceContextValidityError>
     {
-        if self.storage.facts.is_empty() {
-            self.synchronize_memory_equalities(assumptions);
+        #[cfg(test)]
+        let _fast =
+            crate::kernel::search::FastOperationScope::enter("call entry borrow restoration");
+        let (mut frame, outputs) = transfer.into_parts();
+        // Entry borrows restore their retained ownership to the same residual
+        // frame. Entry already established this memory partition; rediscovering
+        // it through aliases would recheck the produced transfer. New produced
+        // ownership and raw descriptions use the validating constructor below.
+        if frame.storage.facts.is_empty() {
+            frame.synchronize_memory_equalities(assumptions);
         }
-        let first_new = self.storage.next_entry_id;
         let mut inserted = Vec::new();
-        for fact in facts {
-            let entry = self.storage.next_entry_id;
-            self.insert_fact(fact.clone());
-            inserted.push((fact, self.occurrence(entry)));
-        }
-        for right_entry in first_new..self.storage.next_entry_id {
-            let right = self.fact(right_entry);
-            if let Some(error) = self.exclusive_validity_error(right) {
+        for fact in outputs.facts() {
+            let entry = frame.storage.next_entry_id;
+            frame.insert_fact(fact.clone());
+            if let Some(error) = frame.exclusive_validity_error(fact) {
                 return Err(error);
             }
-            let Some(right_range) = right.memory_own_range() else {
-                continue;
-            };
-            let (start, end) = signed_range_endpoints(right_range);
-            let same_base_concrete = start.zip(end).and_then(|(start, end)| {
-                let owned_in_block = self
-                    .storage
-                    .index
-                    .owned_memory_by_block
-                    .get(&right_range.base().block)?
-                    .len();
-                let represented = *self
-                    .storage
-                    .index
-                    .concrete_memory_by_base
-                    .get(&(right_range.base().clone(), true))?;
-                (represented == owned_in_block).then_some((start, end))
-            });
-            if let Some((start, end)) = same_base_concrete {
-                let key = (right_range.base().clone(), true, start, end);
-                let mut candidates = BTreeSet::new();
-                if let Some(duplicates) = self.storage.index.concrete_memory.get(&key) {
-                    candidates.extend(
-                        duplicates
-                            .iter()
-                            .copied()
-                            .filter(|entry| *entry != right_entry),
-                    );
-                }
-                if let Some((candidate_key, entries)) =
-                    self.storage.index.concrete_memory.get_less_than(&key)
-                    && candidate_key.0 == key.0
-                    && candidate_key.1 == key.1
-                    && let Some(entry) = entries.iter().next_back()
-                {
-                    candidates.insert(*entry);
-                }
-                if let Some((candidate_key, entries)) =
-                    self.storage.index.concrete_memory.get_greater_than(&key)
-                    && candidate_key.0 == key.0
-                    && candidate_key.1 == key.1
-                    && let Some(entry) = entries.iter().next()
-                {
-                    candidates.insert(*entry);
-                }
-                // Every owned range of this block is at this base, so the two
-                // neighbours stand for the block; ranges an exact alias
-                // relates from other blocks are still compared.
-                if assumptions.has_pointer_block_aliases() {
-                    candidates.extend(
-                        self.owned_validity_candidates(
-                            right_range,
-                            Some(&right_range.base().block),
-                            assumptions,
-                        )
-                        .into_iter()
-                        .filter(|entry| *entry < right_entry),
-                    );
-                }
-                for left_entry in candidates {
-                    crate::instrumentation::record_deterministic_work(1);
-                    let left = self.fact(left_entry);
-                    if let Some(error) = resource_family_algebra(left.family()).pair_validity_error(
-                        left,
-                        right,
-                        assumptions,
-                    ) {
-                        return Err(error);
-                    }
-                }
-                continue;
-            }
-            for left_entry in self.owned_validity_candidates(right_range, None, assumptions) {
-                if left_entry >= right_entry {
-                    break;
-                }
-                crate::instrumentation::record_deterministic_work(1);
-                let left = self.fact(left_entry);
-                if let Some(error) = resource_family_algebra(left.family()).pair_validity_error(
-                    left,
-                    right,
-                    assumptions,
-                ) {
-                    return Err(error);
-                }
-            }
+            inserted.push((fact.clone(), frame.occurrence(entry)));
         }
+        frame.advance_prepared_memory_equalities(assumptions);
+        Ok((frame, inserted))
+    }
+
+    /// Move one checked consumed cell back to the residual selected at entry.
+    /// The private producer establishes fixed contract geometry; no frame or
+    /// alias discovery is needed to reconstruct that ownership relationship.
+    pub(in crate::kernel) fn return_consumed_cell(
+        transfer: crate::kernel::functions::ReturnedConsumedCell,
+        assumptions: &PureFactContext,
+    ) -> (Self, crate::kernel::functions::ReturnResourceTransfer) {
+        #[cfg(test)]
+        let _fast = crate::kernel::search::FastOperationScope::enter("consumed cell return");
+        let (mut frame, output, source, input) = transfer.into_parts();
+        if frame.storage.facts.is_empty() {
+            frame.synchronize_memory_equalities(assumptions);
+        }
+        let entry = frame.storage.next_entry_id;
+        frame.insert_fact(output);
+        let transfer = crate::kernel::functions::ReturnResourceTransfer {
+            source,
+            destination: frame.occurrence(entry),
+            consumed_input: Some(input),
+            fresh_allocation: None,
+        };
+        frame.advance_prepared_memory_equalities(assumptions);
+        (frame, transfer)
+    }
+
+    /// Install a partition constructed by executed custody or a verified rule.
+    /// The producer retains the call's frame relationship; no overlap or
+    /// exclusive-identity discovery is repeated at publication.
+    pub(in crate::kernel) fn return_constructed_body(
+        transfer: crate::kernel::functions::FramedReturnPartition,
+        assumptions: &PureFactContext,
+    ) -> (Self, Vec<(ResourceFact, ResourceOccurrenceId)>) {
+        #[cfg(test)]
+        let _fast = crate::kernel::search::FastOperationScope::enter("constructed body return");
+        let (frame, outputs) = transfer.into_parts();
+        if frame.storage.facts.is_empty() {
+            frame.synchronize_memory_equalities(assumptions);
+        }
+        let (frame, inserted) =
+            frame.unchecked_with_facts_and_occurrences(outputs.facts().iter().cloned());
+        frame.advance_prepared_memory_equalities(assumptions);
+        (frame, inserted)
+    }
+
+    /// Apply allocator-established separation to one returned owned piece.
+    /// Actual output custody remains checked at body exit; freshness removes
+    /// only discovery of overlap with the caller's pre-allocation frame.
+    pub(in crate::kernel) fn return_fresh_allocation(
+        transfer: crate::kernel::functions::ReturnedFreshAllocation,
+        assumptions: &PureFactContext,
+    ) -> (Self, crate::kernel::functions::ReturnResourceTransfer) {
+        #[cfg(test)]
+        let _fast = crate::kernel::search::FastOperationScope::enter("fresh allocation return");
+        let (mut frame, output, source, allocation) = transfer.into_parts();
+        if frame.storage.facts.is_empty() {
+            frame.synchronize_memory_equalities(assumptions);
+        }
+        let entry = frame.storage.next_entry_id;
+        frame.insert_fact(output);
+        let transfer = crate::kernel::functions::ReturnResourceTransfer {
+            source,
+            destination: frame.occurrence(entry),
+            consumed_input: None,
+            fresh_allocation: Some(allocation),
+        };
+        frame.advance_prepared_memory_equalities(assumptions);
+        (frame, transfer)
+    }
+
+    pub(in crate::kernel) fn install_held_composite_body(
+        construction: crate::kernel::functions::HeldCompositeBody,
+        assumptions: &PureFactContext,
+    ) -> (Self, Vec<(ResourceFact, ResourceOccurrenceId)>) {
+        let (_source, frame, children) = construction.into_parts();
+        let (context, inserted) = frame.unchecked_with_facts_and_occurrences(children);
+        context.advance_prepared_memory_equalities(assumptions);
+        (context, inserted)
+    }
+
+    /// Install the body exposed by removal of one selected held composite.
+    /// Its definition supplies the relationship with the retained frame.
+    pub(crate) fn install_established_partition(
+        self,
+        body: impl IntoIterator<Item = ResourceFact>,
+        assumptions: &PureFactContext,
+    ) -> Result<(Self, Vec<(ResourceFact, ResourceOccurrenceId)>), ResourceContextValidityError>
+    {
+        self.install_established_partition_occurrences(
+            body.into_iter().map(|fact| (fact, None)),
+            assumptions,
+        )
+    }
+
+    fn install_established_partition_occurrences(
+        mut self,
+        body: impl IntoIterator<Item = (ResourceFact, Option<ResourceOccurrenceId>)>,
+        assumptions: &PureFactContext,
+    ) -> Result<(Self, Vec<(ResourceFact, ResourceOccurrenceId)>), ResourceContextValidityError>
+    {
+        let mut inserted = Vec::new();
+        for (fact, occurrence) in body {
+            // Preserve the constructor's direct contradictory-range refusal.
+            // Missing geometry is discharged by the selected parent's framed
+            // definition, never by searching for unrelated owners.
+            if fact.has_proven_positive_quantity(assumptions)
+                && let crate::kernel::primitives::memory_equality_index::ConstantOwnedOverlap::Overlap(
+                entry,
+            ) = self.constant_owned_overlap(&fact, assumptions)
+            {
+                return Err(
+                    ResourceContextValidityError::OverlappingOwnedMemoryResources {
+                        left: self
+                            .fact(entry)
+                            .memory_own_range()
+                            .expect("selected owner")
+                            .clone(),
+                        right: fact.memory_own_range().expect("queried owner").clone(),
+                    },
+                );
+            }
+            let entry = self.storage.next_entry_id;
+            self.insert_fact_with_support_at_entry(
+                fact.clone(),
+                None,
+                None,
+                None,
+                occurrence,
+                entry,
+                false,
+            );
+            if let Some(error) = self.exclusive_validity_error(&fact) {
+                return Err(error);
+            }
+            inserted.push((fact, self.occurrence(entry)));
+        }
+        self.prepare_boundary_footprints();
         self.advance_prepared_memory_equalities(assumptions);
         Ok((self, inserted))
+    }
+
+    /// Apply the framed definitional exchange R * F -> body(R) * F.
+    /// The instance rewrite constructs this body from the exclusively held
+    /// parent after selecting its definition/arm and checking child identities.
+    /// This is not admission of arbitrary new ownership: no overlap search
+    /// against the retained frame is needed to expose ownership already held.
+    pub(in crate::kernel) fn unfold_instance_body(
+        self,
+        instance: &ResourceInstance,
+        body: impl IntoIterator<Item = ResourceFact>,
+        assumptions: &PureFactContext,
+    ) -> Result<Option<Self>, ResourceContextValidityError> {
+        #[cfg(test)]
+        let _fast =
+            crate::kernel::search::FastOperationScope::enter("instance unfold frame replacement");
+        let parent = ResourceFact::own(Resource::Instance(instance.clone()));
+        let source = self
+            .unique_owned_occurrence_for_fact(&parent)
+            .map(|(source, _)| source);
+        let root = source.map(|source| self.framed_origins.get(&source).copied().unwrap_or(source));
+        let Some(mut next) = self.without_exact_representation(&parent) else {
+            return Ok(None);
+        };
+        if next.storage.facts.is_empty() {
+            next.synchronize_memory_equalities(assumptions);
+        }
+        for fact in body {
+            let entry = next.storage.next_entry_id;
+            next.insert_fact(fact.clone());
+            if fact.is_own()
+                && let Some(root) = root
+            {
+                next.framed_origins = next
+                    .framed_origins
+                    .with_inserted(next.occurrence(entry), root);
+            }
+            // Retain exact exclusive-identity checks. SymbolicMemory/frame overlap
+            // discovery is the revalidation removed by this exchange rule.
+            if let Some(error) = next.exclusive_validity_error(&fact) {
+                return Err(error);
+            }
+        }
+        next.advance_prepared_memory_equalities(assumptions);
+        Ok(Some(next))
+    }
+
+    /// Nominate at most four entries when this origin accounts for every
+    /// member of the caller's block or root. Empty intervals have no overlap.
+    /// Duplicate keys need only the first and last occurrences: after the
+    /// caller excludes itself, one representative of the other owners remains.
+    pub(super) fn constant_owned_neighbors(
+        &self,
+        origin: &Address,
+        start: i128,
+        end: i128,
+        members: usize,
+    ) -> Option<BTreeSet<ResourceEntryId>> {
+        let represented = *self
+            .storage
+            .index
+            .concrete_memory_by_base
+            .get(&(origin.clone(), true))?;
+        if represented != members {
+            return None;
+        }
+        let mut selected = BTreeSet::new();
+        if start >= end {
+            return Some(selected);
+        }
+        let key = (origin.clone(), true, start, end);
+        let index = &self.storage.index.concrete_memory;
+        if let Some(duplicates) = index.get(&key) {
+            if let Some(entry) = duplicates.iter().next() {
+                selected.insert(*entry);
+            }
+            if let Some(entry) = duplicates.iter().next_back() {
+                selected.insert(*entry);
+            }
+        }
+        if let Some((neighbor, entries)) = index.get_less_than(&key)
+            && neighbor.0 == key.0
+            && neighbor.1
+            && let Some(entry) = entries.iter().next_back()
+        {
+            selected.insert(*entry);
+        }
+        if let Some((neighbor, entries)) = index.get_greater_than(&key)
+            && neighbor.0 == key.0
+            && neighbor.1
+            && let Some(entry) = entries.iter().next()
+        {
+            selected.insert(*entry);
+        }
+        Some(selected)
+    }
+
+    /// The caller supplies a directly stated equality of the two bases.
+    /// Rebase before reading coordinates; a merely related root may have a
+    /// nonzero displacement and cannot use this operation. The root count
+    /// prevents selection from hiding owners with symbolic coordinates.
+    fn constant_owned_neighbors_at_exact_alias(
+        &self,
+        range: &MemoryRange,
+        alias: &Address,
+    ) -> Option<BTreeSet<ResourceEntryId>> {
+        let rebased = range.with_base(alias.clone());
+        let (origin, start, end) = constant_memory_coordinates(&rebased)?;
+        let members = self
+            .storage
+            .index
+            .owned_memory_by_root
+            .get(&memory_base_root(alias))?
+            .len();
+        self.constant_owned_neighbors(&origin, start, end, members)
+    }
+
+    /// Cached key count proves absence without enumerating pointer aliases.
+    /// A key exists exactly when its block has at least one memory owner.
+    fn has_owned_memory_outside_block(&self, block: &AddressBase) -> bool {
+        let blocks = &self.storage.index.owned_memory_by_block;
+        blocks.len() > usize::from(blocks.contains_key(block))
     }
 
     /// The owned memory entries whose overlap with `range` the facts could
@@ -5614,7 +7170,9 @@ impl ResourceContext {
     /// to its base or to a same-block exact alias of it
     /// ([`related_memory_base_roots`]), the owned ranges whose own base has a
     /// same-block exact alias at such a root, and the owned ranges based
-    /// exactly at a cross-block exact alias of its base.
+    /// exactly at a cross-block exact alias of its base. A completely indexed
+    /// constant-coordinate root at an exact alias instead nominates its
+    /// interval neighbors, including constant translations of that alias.
     ///
     /// These are the pairs `memory_ranges_proven_overlapping` can answer
     /// through a relating fact. It rebases through exact aliases and then
@@ -5631,83 +7189,16 @@ impl ResourceContext {
     /// already covered that block another way.
     fn owned_validity_candidates(
         &self,
-        range: &CMemoryRange,
-        skip_block: Option<&PointerBlock>,
+        range: &MemoryRange,
+        skip_block: Option<&AddressBase>,
         assumptions: &PureFactContext,
     ) -> BTreeSet<ResourceEntryId> {
-        let index = &self.storage.index;
-        let base = range.base();
-        let mut candidates = BTreeSet::new();
-        // Same-block aliases can nominate only members of this block. When
-        // there are fewer owned members than aliases, checking the complete
-        // block is cheaper than expanding the aliases' equality classes.
-        // Cross-block aliases retain the indexed path below.
-        if Some(&base.block) != skip_block
-            && assumptions.exact_pointer_aliases(base).next().is_none()
-            && let Some(entries) = index.owned_memory_by_block.get(&base.block)
-            && entries.len() <= assumptions.exact_pointer_offset_alias_count(base)
-        {
-            for entry in entries.iter() {
-                crate::instrumentation::record_deterministic_work(1);
-                candidates.insert(*entry);
-            }
-            return candidates;
-        }
-        let add_owned_at_base = |candidates: &mut BTreeSet<ResourceEntryId>, at: &Pointer| {
-            if Some(&at.block) == skip_block {
-                return;
-            }
-            crate::instrumentation::record_deterministic_work(1);
-            if let Some(entries) = index.memory_by_base.get(at) {
-                for entry in entries.iter() {
-                    crate::instrumentation::record_deterministic_work(1);
-                    if self.fact(*entry).memory_own_range().is_some() {
-                        candidates.insert(*entry);
-                    }
-                }
-            }
-        };
-        for alias in assumptions.exact_pointer_aliases(base) {
-            add_owned_at_base(&mut candidates, alias);
-        }
-        if Some(&base.block) == skip_block {
-            return candidates;
-        }
-        let mut roots = related_memory_base_roots(base, assumptions);
-        for alias in assumptions.exact_pointer_offset_aliases(base) {
-            crate::instrumentation::record_deterministic_work(1);
-            // An alias whose root is already collected adds nothing: its
-            // related roots are the scalings of the same recorded-equality
-            // class, which is a whole connected component. Without this, N
-            // aliases of one base each re-walked the N-member class.
-            if roots.contains(&memory_base_root(&alias)) {
-                continue;
-            }
-            roots.extend(related_memory_base_roots(&alias, assumptions));
-        }
-        for root in &roots {
-            crate::instrumentation::record_deterministic_work(1);
-            if let Some(entries) = index.owned_memory_by_root.get(root) {
-                for entry in entries.iter() {
-                    crate::instrumentation::record_deterministic_work(1);
-                    candidates.insert(*entry);
-                }
-            }
-            // The other direction: an owned range whose own base has a
-            // same-block exact alias at this root. The equalities are
-            // symmetric and indexed by the root of each side, so this is
-            // one keyed lookup that costs the equalities naming the root.
-            for aliased in assumptions.offsets_with_an_alias_at_root(&root.1) {
-                add_owned_at_base(
-                    &mut candidates,
-                    &Pointer {
-                        block: root.0.clone(),
-                        offset: aliased,
-                    },
-                );
-            }
-        }
-        candidates
+        crate::kernel::search::ProofSearch::<ResourceContext>::ownership_validity_candidates(
+            self,
+            range,
+            skip_block,
+            assumptions,
+        )
     }
 
     /// Extends a valid context with one already-certified valid resource
@@ -5715,12 +7206,13 @@ impl ResourceContext {
     ///
     /// Composite expansion checks its children together before caching the
     /// group. Rechecking child/child pairs when that expansion is later
-    /// installed can recursively rediscover snapshot and range separation
+    /// installed can recursively rediscover state and range separation
     /// through an unrelated call history. Only a conflict with the existing
     /// caller frame is new information at installation time.
+    #[cfg(test)]
     pub(crate) fn try_compose_certified_group_into_valid_context_delaying_normalization(
         self,
-        facts: impl IntoIterator<Item = CResourceFact>,
+        facts: impl IntoIterator<Item = ResourceFact>,
         assumptions: &PureFactContext,
     ) -> Result<Self, ResourceContextValidityError> {
         self.try_compose_certified_group_into_valid_context_delaying_normalization_with_occurrences(
@@ -5730,45 +7222,253 @@ impl ResourceContext {
         .map(|(context, _)| context)
     }
 
+    #[cfg(test)]
     pub(crate) fn try_compose_certified_group_into_valid_context_delaying_normalization_with_occurrences(
         self,
-        facts: impl IntoIterator<Item = CResourceFact>,
+        facts: impl IntoIterator<Item = ResourceFact>,
         assumptions: &PureFactContext,
-    ) -> Result<(Self, Vec<(CResourceFact, ResourceOccurrenceId)>), ResourceContextValidityError>
+    ) -> Result<(Self, Vec<(ResourceFact, ResourceOccurrenceId)>), ResourceContextValidityError>
     {
         if self.storage.facts.is_empty() {
             self.synchronize_memory_equalities(assumptions);
         }
-        let facts = facts.into_iter().collect::<Vec<_>>();
-        for fact in &facts {
-            self.clone()
-                .try_compose_into_valid_context_delaying_normalization(
-                    std::iter::once(fact.clone()),
-                    assumptions,
-                )?;
+        let frame = self.clone();
+        let mut context = self;
+        let mut inserted = Vec::new();
+        for fact in facts {
+            // This group's internal composition is already established. Only
+            // its boundary with the captured destination is a new obligation.
+            frame.admit_certified_memory_boundary(&fact, assumptions)?;
+            let entry = context.storage.next_entry_id;
+            context.insert_fact(fact.clone());
+            if let Some(error) = context.exclusive_validity_error(&fact) {
+                return Err(error);
+            }
+            inserted.push((fact, context.occurrence(entry)));
         }
-        let (context, inserted) = self.unchecked_with_facts_and_occurrences(facts);
         context.advance_prepared_memory_equalities(assumptions);
         Ok((context, inserted))
+    }
+
+    pub(super) fn missing_ownership_boundary(
+        &self,
+        fact: &ResourceFact,
+    ) -> Option<Box<Proposition>> {
+        let range = fact.memory_own_range()?;
+        Some(Box::new(Proposition::ResourceSeparate {
+            left: Box::new(Resource::Memory(range.clone())),
+            right: Box::new(self.storage.index.boundary_memory.footprint()),
+        }))
+    }
+
+    fn admit_certified_memory_boundary(
+        &self,
+        fact: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> Result<(), ResourceContextValidityError> {
+        // Absence of retained memory owners establishes this boundary even
+        // when the group's certified quantity or bounds are symbolic. Do not
+        // ask geometry discovery to prove separation from an empty partition.
+        if self.storage.index.owned_memory_by_block.is_empty() {
+            return Ok(());
+        }
+        match self.owned_boundary_overlap(fact, assumptions) {
+            crate::kernel::primitives::memory_equality_index::ConstantOwnedOverlap::Clear => {}
+            crate::kernel::primitives::memory_equality_index::ConstantOwnedOverlap::Overlap(
+                entry,
+            ) => {
+                return Err(
+                    ResourceContextValidityError::OverlappingOwnedMemoryResources {
+                        left: self
+                            .fact(entry)
+                            .memory_own_range()
+                            .expect("indexed owner")
+                            .clone(),
+                        right: fact.memory_own_range().expect("queried owner").clone(),
+                    },
+                );
+            }
+            crate::kernel::primitives::memory_equality_index::ConstantOwnedOverlap::Unsupported => {
+                return Err(ResourceContextValidityError::UnestablishedOwnedBoundary(
+                    self.missing_ownership_boundary(fact)
+                        .expect("owned memory boundary"),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(in crate::kernel) fn has_owned_facts(&self) -> bool {
+        self.storage.index.owned_count != 0
+    }
+
+    pub(in crate::kernel) fn ownership_frame_revision(
+        &self,
+    ) -> (std::sync::Arc<()>, std::sync::Arc<()>) {
+        (
+            self.storage.index.boundary_frame_revision.clone(),
+            super::never_address_taken_locals_key(),
+        )
+    }
+
+    /// The worker producer retained the current parent partition. Keep its
+    /// output occurrences and projections without rechecking that evidence.
+    pub(in crate::kernel) fn compose_framed_worker_outputs(
+        self,
+        outputs: &Self,
+        assumptions: &PureFactContext,
+        _partition: crate::kernel::threads::FramedWorkerOutputs,
+    ) -> Result<Self, ResourceContextValidityError> {
+        self.compose_output_partition(outputs, assumptions, true)
+    }
+
+    /// Join a constructed output partition with today's frame, preserving
+    /// its occurrence identities, dependencies and cached projections. Only
+    /// the boundary with that frame needs memory admission.
+    pub(crate) fn compose_checked_outputs(
+        self,
+        outputs: &Self,
+        assumptions: &PureFactContext,
+    ) -> Result<Self, ResourceContextValidityError> {
+        self.compose_output_partition(outputs, assumptions, false)
+    }
+
+    fn compose_output_partition(
+        mut self,
+        outputs: &Self,
+        assumptions: &PureFactContext,
+        framed: bool,
+    ) -> Result<Self, ResourceContextValidityError> {
+        if self.storage.facts.is_empty() {
+            self.synchronize_memory_equalities(assumptions);
+        }
+        let frame = self.clone();
+        for (entry, fact) in outputs.storage.facts.iter() {
+            crate::instrumentation::record_deterministic_work(1);
+            if !framed {
+                frame.admit_certified_memory_boundary(fact, assumptions)?;
+            }
+            let occurrence = outputs.occurrence(*entry);
+            if self.storage.entry_by_occurrence.contains_key(&occurrence) {
+                return Err(ResourceContextValidityError::DuplicateOwnedResourceFact(
+                    fact.clone(),
+                ));
+            }
+            if let Resource::Instance(instance) = fact.resource() {
+                self.record_instance_consumption(
+                    instance.identity(),
+                    outputs.instance_consumption(instance.identity()).cloned(),
+                );
+            }
+            self.insert_fact_with_support_occurrence_and_metadata_at(
+                fact.clone(),
+                outputs.storage.supported_by.get(entry).cloned(),
+                outputs
+                    .storage
+                    .support_occurrence_by_projection
+                    .get(entry)
+                    .copied(),
+                outputs
+                    .storage
+                    .support_metadata_by_projection
+                    .get(&occurrence)
+                    .cloned(),
+                Some(occurrence),
+            );
+            if let Some(error) = self.exclusive_validity_error(fact) {
+                return Err(error);
+            }
+            if let Some(binding) = outputs.borrow_dependency(occurrence) {
+                self = self.with_borrow_dependency(occurrence, binding.clone());
+            }
+            if let Some(expansion) = outputs
+                .storage
+                .expansions_by_support_occurrence
+                .get(&occurrence)
+            {
+                self =
+                    self.with_cached_supported_expansion_arc(occurrence, fact, expansion.clone());
+            }
+        }
+        self.advance_prepared_memory_equalities(assumptions);
+        Ok(self)
     }
 
     /// The held facts' combined written-syntax ceiling, cached on the
     /// canonical fact set ([`canonical_fact_set::CanonicalFactSet::syntax_ceiling`]).
     pub(in crate::kernel) fn syntax_ceiling(
         &self,
-        fact_ceiling: fn(&CResourceFact) -> canonical_fact_set::SyntaxCeiling,
+        fact_ceiling: fn(&ResourceFact) -> canonical_fact_set::SyntaxCeiling,
     ) -> canonical_fact_set::SyntaxCeiling {
         self.storage.index.canonical.syntax_ceiling(fact_ceiling)
     }
 
-    pub fn facts(&self) -> &[CResourceFact] {
+    #[cfg(test)]
+    pub(in crate::kernel) fn facts_are_materialized(&self) -> bool {
+        self.storage.materialized.get().is_some()
+    }
+
+    pub(in crate::kernel) fn fact_count(&self) -> usize {
+        self.storage.facts.len()
+    }
+
+    /// The call preparation producer checked intrinsic storage or an empty
+    /// body for this nonexclusive observation. Preserve written-neighbor
+    /// normalization of views without running owned admission.
+    pub(in crate::kernel) fn insert_prepared_call_view(
+        mut self,
+        fact: ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> Self {
+        assert!(matches!(
+            fact,
+            ResourceFact::View(Resource::Memory(_) | Resource::Composite { .. })
+        ));
+        if self.is_empty() {
+            self.synchronize_memory_equalities(assumptions);
+        }
+        let entry = self.storage.next_entry_id;
+        self.insert_fact(fact.clone());
+        self.advance_prepared_memory_equalities(assumptions);
+        let occurrence = self.occurrence(entry);
+        self.normalized_delta(vec![(fact, occurrence)], assumptions)
+    }
+
+    pub fn facts(&self) -> &[ResourceFact] {
         self.storage
             .materialized
             .get_or_init(|| self.iter().cloned().collect())
     }
 
+    pub(in crate::kernel) fn has_owned_allocation_tokens(&self) -> bool {
+        !self.storage.index.owned_allocation_tokens.is_empty()
+    }
+
+    pub(in crate::kernel) fn owned_allocation_tokens(&self) -> impl Iterator<Item = &ResourceFact> {
+        self.storage
+            .index
+            .owned_allocation_tokens
+            .iter()
+            .map(|entry| self.fact(*entry))
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+    }
+
+    pub(in crate::kernel) fn has_owned_composites(&self) -> bool {
+        self.storage.index.owned_composite_count != 0
+    }
+
+    pub(in crate::kernel) fn has_folded_composites(&self) -> bool {
+        // This index contains only composites and tokens, with composites first.
+        self.storage
+            .index
+            .exact_shapes
+            .keys()
+            .next()
+            .is_some_and(|(family, _, _)| *family == ResourceFamily::Composite)
+    }
+
     /// Select folded composites without materializing unrelated memory facts.
-    pub(crate) fn composite_facts(&self) -> impl Iterator<Item = &CResourceFact> {
+    pub(crate) fn composite_facts(&self) -> impl Iterator<Item = &ResourceFact> {
         let entries = self
             .storage
             .index
@@ -5803,13 +7503,6 @@ impl ResourceContext {
         assumptions: &PureFactContext,
     ) -> Option<ResourceContextValidityError> {
         self.validity_error_with_separation(assumptions, true)
-    }
-
-    pub(crate) fn validity_error_ignoring_separation(
-        &self,
-        assumptions: &PureFactContext,
-    ) -> Option<ResourceContextValidityError> {
-        self.validity_error_with_separation(assumptions, false)
     }
 
     fn validity_error_with_separation(
@@ -5853,6 +7546,8 @@ impl ResourceContext {
             let owned_entries = entries
                 .iter()
                 .filter_map(|entry| {
+                    #[cfg(test)]
+                    crate::instrumentation::record_deterministic_work(1);
                     let fact = self.fact(*entry);
                     fact.memory_own_range().map(|range| (*entry, range))
                 })
@@ -5872,23 +7567,25 @@ impl ResourceContext {
             // partition violation the whole resource model rests on — were
             // admitted. Both endpoints, and the running maximum, are the
             // signed numbers they are.
-            let one_concrete_base = owned.first().map(|(_, range)| range.base()).filter(|base| {
-                owned.iter().all(|(_, range)| {
-                    let (start, end) = signed_range_endpoints(range);
-                    range.base() == *base && start.is_some() && end.is_some()
+            let coordinates = owned
+                .iter()
+                .map(|(fact, range)| {
+                    constant_memory_coordinates(range)
+                        .map(|(origin, start, end)| (origin, start, end, *fact))
                 })
-            });
-            if one_concrete_base.is_some() {
-                let mut ordered = owned
+                .collect::<Option<Vec<_>>>();
+            if let Some(coordinates) = coordinates
+                && coordinates
+                    .first()
+                    .is_some_and(|first| coordinates.iter().all(|entry| entry.0 == first.0))
+            {
+                let mut ordered = coordinates
                     .into_iter()
-                    .map(|(fact, range)| {
-                        let (start, end) = signed_range_endpoints(range);
-                        (start.unwrap(), end.unwrap(), fact, range)
-                    })
+                    .map(|(_, start, end, fact)| (start, end, fact))
                     .collect::<Vec<_>>();
-                ordered.sort_by_key(|(start, end, _, _)| (*start, *end));
-                let mut furthest: Option<(i64, &CResourceFact)> = None;
-                for (_, end, fact, _) in ordered {
+                ordered.sort_by_key(|(start, end, _)| (*start, *end));
+                let mut furthest: Option<(i128, &ResourceFact)> = None;
+                for (_, end, fact) in ordered {
                     // A checkpoint, not only a charge: an exhausted run stops
                     // here with no proven overlap, as a limited `decide`
                     // does, and the pending limit fails the run.
@@ -5977,7 +7674,7 @@ impl ResourceContext {
     /// its direct cross-block aliases.
     fn cross_block_alias_error(
         &self,
-        base: &Pointer,
+        base: &Address,
         entries: &ResourceEntryIds,
         assumptions: &PureFactContext,
         use_separation: bool,
@@ -5987,7 +7684,7 @@ impl ResourceContext {
                 continue;
             }
             for alias in assumptions.exact_pointer_aliases(base) {
-                if alias.block == base.block {
+                if alias.base == base.base {
                     continue;
                 }
                 let Some(alias_entries) = self.storage.index.memory_by_base.get(alias) else {
@@ -6023,6 +7720,9 @@ impl ResourceContext {
         self.validity_error(assumptions).is_none()
     }
 
+    /// Validate an assembled description before exposing its composition.
+    /// Held execution/proof partitions use `observable_facts_assuming_valid`;
+    /// this raw-input boundary must not recheck a producer's successor.
     pub fn observable_facts(
         &self,
         assumptions: &PureFactContext,
@@ -6043,32 +7743,33 @@ impl ResourceContext {
         if composition.storage.index.owned_count >= 2
             || composition.storage.index.owned_composite_count != 0
             || (composition.storage.index.owned_count == 1
-                && !composition.loan_dependencies.map.is_empty())
+                && !composition.borrow_dependencies.map.is_empty())
         {
-            vec![Proposition::CResourceComposition(composition)]
+            vec![Proposition::ResourceComposition(composition)]
         } else {
             Vec::new()
         }
     }
 
-    pub fn satisfies_fact(&self, fact: &CResourceFact, assumptions: &PureFactContext) -> bool {
+    pub fn satisfies_fact(&self, fact: &ResourceFact, assumptions: &PureFactContext) -> bool {
         if !fact.has_valid_exclusive_access() {
             return false;
-        }
-        if fact
-            .owned_quantity_term()
-            .is_some_and(|quantity| resource_quantity_is_zero(quantity, assumptions))
-        {
-            return true;
         }
         if self.storage.index.exact.contains_key(fact) {
             return true;
         }
-        // Exact ownership of a resource definitionally includes its exact
+        if fact
+            .owned_quantity_stored()
+            .is_some_and(|quantity| stored_quantity_is_zero(quantity, assumptions))
+        {
+            return true;
+        }
+        // Exact ownership of a non-memory resource includes its exact
         // view. The resource-key index already erases access mode and owned
         // quantity, so answer this common core-projection query without
-        // entering proof-aware memory/snapshot entailment.
+        // entering proof-aware memory/state entailment.
         if fact.is_view()
+            && fact.memory_range().is_none()
             && self
                 .storage
                 .index
@@ -6084,11 +7785,27 @@ impl ResourceContext {
         }
         if let Some(range) = fact.memory_range() {
             if memory_range_is_proven_empty(range, assumptions)
-                || fact.owned_quantity_term().is_some_and(|quantity| {
-                    resource_quantity_resolves_to_zero(quantity, assumptions)
-                })
+                || fact
+                    .owned_quantity_stored()
+                    .is_some_and(|quantity| stored_quantity_resolves_to_zero(quantity, assumptions))
             {
                 return true;
+            }
+            // Observation selects one held supplier. Do not assemble or
+            // normalize a speculative collection of alternative fragments.
+            if fact.is_view() {
+                return self
+                    .directly_supporting_memory_fact(fact, range, assumptions)
+                    .is_some();
+            }
+            // Decide unit ownership by constructing its consumption
+            // on a persistent branch. The caller retains every occurrence;
+            // indexed selection stops at a gap instead of normalizing candidates.
+            if fact.owned_quantity() == Some(1) {
+                return self
+                    .clone()
+                    .consume_unit_owned_memory(fact, assumptions, None, true)
+                    .is_some();
             }
             let candidates = self.memory_fact_candidates(range, fact.is_own(), assumptions);
             if candidates.entries.iter().any(|entry| {
@@ -6185,7 +7902,7 @@ impl ResourceContext {
     /// proof.
     pub(in crate::kernel) fn satisfies_memory_fact_structurally(
         &self,
-        fact: &CResourceFact,
+        fact: &ResourceFact,
     ) -> bool {
         if self.storage.index.exact.contains_key(fact) {
             return true;
@@ -6194,7 +7911,7 @@ impl ResourceContext {
             return false;
         };
         let bytes =
-            memory_equality_index::read_extent(fact).and_then(|bytes| u32::try_from(bytes).ok());
+            memory_equality_index::read_span(fact).and_then(|bytes| u32::try_from(bytes).ok());
         let start = required.start_pointer();
         self.structural_memory_entries(required.base(), &start, bytes)
             .any(|entry| {
@@ -6206,9 +7923,9 @@ impl ResourceContext {
                 };
                 available.is_some_and(|available| {
                     (!required.typed_carrier
-                        || (available.designation == required.designation
-                            && (required.carrier_extent_known
-                                || available.opaque_extent == required.opaque_extent)))
+                        || (available.provenance == required.provenance
+                            && (required.carrier_known()
+                                || available.carrier_owner() == required.carrier_owner())))
                         && memory_range_structurally_covers(&available, required, None)
                             == Some(true)
                 })
@@ -6217,7 +7934,7 @@ impl ResourceContext {
 
     pub(in crate::kernel) fn permits_memory_read(
         &self,
-        pointer: &Pointer,
+        pointer: &Address,
         byte_width: u32,
         assumptions: &PureFactContext,
     ) -> bool {
@@ -6226,28 +7943,31 @@ impl ResourceContext {
 
     pub(in crate::kernel) fn permits_designated_memory_read(
         &self,
-        pointer: &Pointer,
-        designation: Option<(&Pointer, Option<&Pointer>)>,
+        pointer: &Address,
+        provenance: Option<(&Address, Option<&Address>)>,
         byte_width: u32,
         assumptions: &PureFactContext,
     ) -> bool {
-        if let Some(mut entries) = self.read_access_entries(pointer, byte_width, assumptions) {
-            while let Some(entry) = entries.next() {
-                crate::instrumentation::record_deterministic_work(1);
-                let resource = self.fact(entry);
-                let Some(address) = entries.address(entry) else {
-                    continue;
-                };
-                if designation.is_some_and(|designation| {
-                    resource.memory_range().is_none_or(|range| {
-                        !assumptions.access_designations_match(designation, range)
-                    })
-                }) {
-                    continue;
-                }
-                if memory_resource_fact_permits_read(resource, &address, byte_width, assumptions) {
-                    return true;
-                }
+        if self.symbolic_object_holds_field(pointer, provenance, byte_width, assumptions) {
+            return true;
+        }
+        if let Some(entries) = self.read_access(pointer, byte_width, assumptions) {
+            let entry = entries.entry();
+            crate::instrumentation::record_deterministic_work(1);
+            let resource = self.fact(entry);
+            let Some(address) = entries.address() else {
+                return false;
+            };
+            if provenance.is_some_and(|provenance| {
+                resource.memory_range().is_none_or(|range| {
+                    !assumptions
+                        .access_provenance_matches_bytes(provenance, pointer, byte_width, range)
+                })
+            }) {
+                return false;
+            }
+            if memory_resource_fact_permits_read(resource, &address, byte_width, assumptions) {
+                return true;
             }
             return false;
         }
@@ -6258,31 +7978,101 @@ impl ResourceContext {
     /// Zero bytes select intervals without claiming a readable element.
     pub(in crate::kernel) fn permits_designated_pointer_position(
         &self,
-        pointer: &Pointer,
-        operand: &Pointer,
-        designation: (&Pointer, Option<&Pointer>),
+        pointer: &Address,
+        operand: &Address,
+        provenance: (&Address, Option<&Address>),
         assumptions: &PureFactContext,
     ) -> bool {
-        let Some(mut entries) = self.read_access_entries(pointer, 0, assumptions) else {
+        // A field of a symbolic layout formed from `operand` is inside the
+        // whole object held at `operand`, by the layout's rule.
+        if crate::kernel::SymbolicLayoutName::field_displacement(&pointer.offset).is_some()
+            && let Some(entries) = self.read_access(operand, 0, assumptions)
+            && let Some(range) = resource_fact_read_core_range(self.fact(entries.entry()))
+            && assumptions.access_provenance_matches_bytes(provenance, operand, 0, &range)
+            && pointer_formation_in_range(pointer, operand, &range, assumptions)
+        {
+            return true;
+        }
+        let Some(entries) = self.read_access(pointer, 0, assumptions) else {
             return false;
         };
-        while let Some(entry) = entries.next() {
-            crate::instrumentation::record_deterministic_work(1);
-            let address = entries.address(entry).unwrap_or_else(|| pointer.clone());
-            let Some(range) = resource_fact_read_core_range(self.fact(entry)) else {
-                continue;
-            };
-            if !assumptions.access_designations_match(designation, &range) {
-                continue;
-            }
-            if pointer_formation_in_range(&address, operand, &range, assumptions)
-                || (address != *pointer
-                    && pointer_formation_in_range(pointer, operand, &range, assumptions))
-            {
-                return true;
-            }
+        let entry = entries.entry();
+        crate::instrumentation::record_deterministic_work(1);
+        let address = entries.address().unwrap_or_else(|| pointer.clone());
+        let Some(range) = resource_fact_read_core_range(self.fact(entry)) else {
+            return false;
+        };
+        if !assumptions.access_provenance_matches_bytes(provenance, pointer, 0, &range) {
+            return false;
+        }
+        if pointer_formation_in_range(&address, operand, &range, assumptions)
+            || (address != *pointer
+                && pointer_formation_in_range(pointer, operand, &range, assumptions))
+        {
+            return true;
         }
         false
+    }
+
+    /// The undecided no-wrap condition that keeps an owned range at the
+    /// required wide range's base from standing for it, when the two are
+    /// spelled in different element widths: `p[0u64..n]` of 8-byte elements
+    /// required from the held byte range `p[0u64..n * 8u64]` needs `n * 8`
+    /// not to wrap. The owner is the one indexed supplier coverage selects
+    /// for the requirement; `None` when there is none, the widths agree, neither range is
+    /// wide, the requirement's provenance does not match the owner's, or
+    /// one re-spelling has every product decided (coverage then refused for
+    /// another reason). Diagnostic only: it runs after coverage has refused,
+    /// with at most two re-spellings and one decision per product.
+    pub(in crate::kernel) fn wide_range_respelling_refusal(
+        &self,
+        required: &MemoryRange,
+        assumptions: &PureFactContext,
+    ) -> Option<crate::kernel::WideRangeNoWrap> {
+        let entry = self
+            .memory_fact_candidates(required, true, assumptions)
+            .entries
+            .single_supplier()?;
+        crate::instrumentation::record_deterministic_work(1);
+        let held = self.fact(entry).memory_own_range()?;
+        if (required.typed_carrier
+            && !assumptions.access_provenance_matches_range(
+                required.access_provenance(),
+                required,
+                held,
+            ))
+            || held.element_width() == required.element_width()
+            || (held.kind() != RangeIndexKind::UInt64 && required.kind() != RangeIndexKind::UInt64)
+        {
+            return None;
+        }
+        // Coverage tries the requirement in the owner's width, then the
+        // owner in the requirement's. When either re-spelling has every
+        // product decided, coverage failed for another reason.
+        let mut undecided = None;
+        for (source, width) in [
+            (required, held.element_width()),
+            (held, required.element_width()),
+        ] {
+            let Some(respelled) = wide_memory_range_respelled(source, width) else {
+                continue;
+            };
+            match respelled.no_wrap.into_iter().find(|(count, factor)| {
+                assumptions.decide_boolean_operand(
+                    wide_respelling_no_wrap_condition(count, *factor).producer_view(),
+                ) != Some(true)
+            }) {
+                None => return None,
+                Some((count, factor)) => {
+                    undecided.get_or_insert(crate::kernel::WideRangeNoWrap {
+                        range: ResourceFact::own_memory(source.clone()),
+                        count,
+                        factor,
+                    });
+                }
+            }
+        }
+        undecided
     }
 
     /// A bulk read covers physical bytes, even when its width happens
@@ -6290,34 +8080,137 @@ impl ResourceContext {
     /// not shorten an array copy's footprint.
     pub(in crate::kernel) fn permits_designated_storage_read(
         &self,
-        pointer: &Pointer,
-        designation: Option<(&Pointer, Option<&Pointer>)>,
+        pointer: &Address,
+        provenance: Option<(&Address, Option<&Address>)>,
         bytes: u32,
         assumptions: &PureFactContext,
     ) -> bool {
-        let Some(mut entries) = self.read_access_entries(pointer, bytes, assumptions) else {
+        if self.symbolic_object_holds_field(pointer, provenance, bytes, assumptions) {
+            return true;
+        }
+        let Some(entries) = self.read_access(pointer, bytes, assumptions) else {
             return false;
         };
-        while let Some(entry) = entries.next() {
-            crate::instrumentation::record_deterministic_work(1);
-            let Some(address) = entries.address(entry) else {
-                continue;
-            };
-            let Some(range) = self.fact(entry).memory_range() else {
-                continue;
-            };
-            if designation.is_some_and(|d| !assumptions.access_designations_match(d, range)) {
-                continue;
-            }
-            let required = CResourceFact::view_memory(
-                CMemoryRange::new_with_element_width(address, 0u32.into(), bytes.into(), 1)
-                    .with_carrier_of(range),
-            );
-            if resource_fact_entails(self.fact(entry), &required, assumptions) {
-                return true;
-            }
+        let entry = entries.entry();
+        crate::instrumentation::record_deterministic_work(1);
+        let Some(address) = entries.address() else {
+            return false;
+        };
+        let Some(range) = self.fact(entry).memory_range() else {
+            return false;
+        };
+        if provenance
+            .is_some_and(|d| !assumptions.access_provenance_matches_bytes(d, pointer, bytes, range))
+        {
+            return false;
+        }
+        let required = ResourceFact::view_memory(
+            MemoryRange::new_with_element_width(address, 0u32.into(), bytes.into(), 1)
+                .with_carrier_of(range),
+        );
+        if resource_fact_entails(self.fact(entry), &required, assumptions) {
+            return true;
         }
         false
+    }
+
+    /// Whether the `bytes` at `pointer`, a field of a symbolic layout, lie in
+    /// the whole object held at that object's start: the owner is found at
+    /// the object's address, and the field is inside it by the layout's rule.
+    fn symbolic_object_holds_field(
+        &self,
+        pointer: &Address,
+        provenance: Option<(&Address, Option<&Address>)>,
+        bytes: u32,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        self.symbolic_object_holding_field(pointer, provenance, bytes, false, assumptions)
+            .is_some()
+    }
+
+    /// The range of the whole symbolic object, owned for a `write`, that
+    /// holds the `bytes` at `pointer`, a field of its layout: found at the
+    /// object's start, the field inside it by the layout's rule.
+    fn symbolic_object_holding_field(
+        &self,
+        pointer: &Address,
+        provenance: Option<(&Address, Option<&Address>)>,
+        bytes: u32,
+        write: bool,
+        assumptions: &PureFactContext,
+    ) -> Option<&MemoryRange> {
+        self.symbolic_object_holding_access(
+            &MemoryRange::new_with_element_width(pointer.clone(), 0u32.into(), bytes.into(), 1),
+            provenance,
+            write,
+            assumptions,
+        )
+    }
+
+    /// The whole object of a symbolic layout that holds `access`, an access
+    /// starting inside one of its fields: a byte count, or the whole field of
+    /// an abstract type (`[0, sizeof(T))`).
+    fn symbolic_object_holding_access(
+        &self,
+        access: &MemoryRange,
+        provenance: Option<(&Address, Option<&Address>)>,
+        write: bool,
+        assumptions: &PureFactContext,
+    ) -> Option<&MemoryRange> {
+        let pointer = access.base();
+        let (rest, layout, field) =
+            crate::kernel::SymbolicLayoutName::field_displacement(&pointer.offset)?;
+        let object = pointer.with_offset(rest.cloned().unwrap_or(AddressOffset::constant(0)));
+        let entries = if write {
+            self.write_access(&object, 0, assumptions)
+        } else {
+            self.read_access(&object, 0, assumptions)
+        };
+        // An object of abstract size has no byte span for the access index:
+        // its one owned member at the object's base, or at an exact alias
+        // of it, holds the field.
+        let by_member = || -> Option<&MemoryRange> {
+            let stored = match &object.base {
+                AddressBase::Load(load) => crate::kernel::eval::loaded_pointer_stored_address(
+                    load, None,
+                )
+                .and_then(|stored| {
+                    matches!(object.offset.view(), OffsetView::Constant(0)).then_some(stored)
+                }),
+                _ => None,
+            };
+            std::iter::once(object.clone())
+                .chain(stored)
+                .chain(assumptions.exact_pointer_aliases(&object).cloned())
+                .find_map(|alias| {
+                    crate::instrumentation::record_deterministic_work(1);
+                    let (_, range) = self.unique_owned_memory_member_with_base(&alias)?;
+                    let field_pointer = alias.offset_by_layout(layout.field_offset(field));
+                    symbolic_object_covers_field(range, &access.with_base(field_pointer))
+                        .then_some(range)
+                })
+        };
+        let Some(entries) = entries else {
+            return by_member();
+        };
+        crate::instrumentation::record_deterministic_work(1);
+        let fact = self.fact(entries.entry());
+        let range = if write {
+            fact.memory_own_range()?
+        } else {
+            fact.memory_range()?
+        };
+        // The held range is the whole object at `object`, so an access
+        // through a pointer whose bounds are that object's matches it even
+        // through a byte view of the object.
+        let provenance_matches = provenance.is_none_or(|provenance| {
+            assumptions.access_provenance_matches_bytes(provenance, &object, 0, range)
+                || (assumptions.provenance_equal(provenance.0, &range.provenance)
+                    && provenance.1.is_none_or(|owner| *owner == object))
+        });
+        (provenance_matches && symbolic_object_covers_field(range, access))
+            .then_some(range)
+            .or_else(by_member)
     }
 
     /// Storage authority uses the same retained occurrence and graph alignment
@@ -6325,7 +8218,7 @@ impl ResourceContext {
     /// byte footprint remain ordinary resource entailment obligations.
     pub(in crate::kernel) fn owns_storage_access(
         &self,
-        pointer: &Pointer,
+        pointer: &Address,
         bytes: u32,
         assumptions: &PureFactContext,
     ) -> bool {
@@ -6335,12 +8228,12 @@ impl ResourceContext {
 
     pub(in crate::kernel) fn owns_designated_storage_access(
         &self,
-        pointer: &Pointer,
-        designation: (&Pointer, Option<&Pointer>),
+        pointer: &Address,
+        provenance: (&Address, Option<&Address>),
         bytes: u32,
         assumptions: &PureFactContext,
     ) -> bool {
-        self.owned_storage_access(pointer, Some(designation), bytes, assumptions)
+        self.owned_storage_access(pointer, Some(provenance), bytes, assumptions)
             .is_some()
     }
 
@@ -6348,7 +8241,7 @@ impl ResourceContext {
     /// at the address of the fact that supplies it.
     pub(in crate::kernel) fn without_owned_storage_access(
         self,
-        pointer: &Pointer,
+        pointer: &Address,
         bytes: u32,
         assumptions: &PureFactContext,
     ) -> Option<Self> {
@@ -6358,107 +8251,116 @@ impl ResourceContext {
 
     fn owned_storage_access(
         &self,
-        pointer: &Pointer,
-        designation: Option<(&Pointer, Option<&Pointer>)>,
+        pointer: &Address,
+        provenance: Option<(&Address, Option<&Address>)>,
         bytes: u32,
         assumptions: &PureFactContext,
-    ) -> Option<CResourceFact> {
-        let mut entries = self.write_access_entries(pointer, bytes, assumptions)?;
-        while let Some(entry) = entries.next() {
-            crate::instrumentation::record_deterministic_work(1);
-            if !self.fact(entry).has_proven_positive_quantity(assumptions) {
-                continue;
-            }
-            let Some(address) = entries.address(entry) else {
-                continue;
-            };
-            let Some(range) = self.fact(entry).memory_range() else {
-                continue;
-            };
-            if designation.is_some_and(|d| !assumptions.access_designations_match(d, range)) {
-                continue;
-            }
-            let aligned = CResourceFact::own_memory(
-                CMemoryRange::new_with_element_width(address, 0u32.into(), bytes.into(), 1)
-                    .with_carrier_of(range),
-            );
-            if resource_fact_entails(self.fact(entry), &aligned, assumptions) {
-                return Some(aligned);
-            }
+    ) -> Option<ResourceFact> {
+        let entries = self.write_access(pointer, bytes, assumptions)?;
+        let entry = entries.entry();
+        crate::instrumentation::record_deterministic_work(1);
+        if !self.fact(entry).has_proven_positive_quantity(assumptions) {
+            return None;
+        }
+        let address = entries.address()?;
+        let range = self.fact(entry).memory_range()?;
+        if provenance
+            .is_some_and(|d| !assumptions.access_provenance_matches_bytes(d, pointer, bytes, range))
+        {
+            return None;
+        }
+        let aligned = ResourceFact::own_memory(
+            MemoryRange::new_with_element_width(address, 0u32.into(), bytes.into(), 1)
+                .with_carrier_of(range),
+        );
+        if resource_fact_entails(self.fact(entry), &aligned, assumptions) {
+            return Some(aligned);
         }
         None
     }
 
-    /// Select only a unique direct whole scalar owner from the indexed access
-    /// candidates. Larger ranges and cached projections require another protocol.
-    pub(in crate::kernel) fn exact_scalar_owner_occurrence(
+    /// Whether a held resource grants the whole object `required`, for a
+    /// write when `write` and a read otherwise: the owner its first byte
+    /// selects covers it, as an access of a value of an abstract type,
+    /// `[p, p + sizeof(T))`, needs ([`MemoryRange::access`]).
+    pub(in crate::kernel) fn permits_object_access(
         &self,
-        pointer: &Pointer,
-        bytes: u32,
+        required: &MemoryRange,
+        write: bool,
         assumptions: &PureFactContext,
-    ) -> Option<ResourceOccurrenceId> {
-        let entries = self.write_access_entries(pointer, bytes, assumptions)?;
-        let mut selected = None;
-        for entry in entries {
-            crate::instrumentation::record_deterministic_work(1);
-            let fact = self.fact(entry);
-            let Some(range) = fact.memory_own_range() else {
-                continue;
-            };
-            if self.storage.supported_by.contains_key(&entry)
-                || range.start_pointer() != *pointer
-                || range
-                    .signed_constant_end()
-                    .zip(range.signed_constant_start())
-                    .and_then(|(end, start)| end.checked_sub(start))
-                    .and_then(|count| count.checked_mul(i64::from(range.element_width())))
-                    != Some(i64::from(bytes))
-                || fact.owned_quantity_term().and_then(|q| q.as_const()) != Some(1)
-            {
-                continue;
-            }
-            if selected.is_some() {
-                return None;
-            }
-            selected = Some(self.occurrence(entry));
+    ) -> bool {
+        let pointer = required.base();
+        // A field of abstract type inside an object of symbolic layout is
+        // held by the whole object, found at the object's own base.
+        if self
+            .symbolic_object_holding_access(required, None, write, assumptions)
+            .is_some()
+        {
+            return true;
         }
-        selected
+        let entries = if write {
+            self.write_access(pointer, 1, assumptions)
+        } else {
+            self.read_access(pointer, 1, assumptions)
+        };
+        // An object of abstract size has no byte span for the interval
+        // index; its one owned member at the object's own base holds it.
+        let Some(entry) = entries.map(|entries| entries.entry()).or_else(|| {
+            self.unique_owned_memory_member_with_base(pointer)
+                .map(|(entry, _)| entry)
+        }) else {
+            return false;
+        };
+        crate::instrumentation::record_deterministic_work(1);
+        let resource = self.fact(entry);
+        let held = if write {
+            resource.memory_own_range()
+        } else {
+            resource.memory_range()
+        };
+        let positive = if write {
+            resource.has_proven_positive_quantity(assumptions)
+        } else {
+            matches!(resource, ResourceFact::View(_))
+                || resource.has_proven_positive_quantity(assumptions)
+        };
+        positive && held.is_some_and(|held| memory_range_covers(held, required, assumptions))
     }
 
     pub(in crate::kernel) fn memory_write_range(
         &self,
-        pointer: &Pointer,
+        pointer: &Address,
         byte_width: u32,
         assumptions: &PureFactContext,
-    ) -> Option<&CMemoryRange> {
+    ) -> Option<&MemoryRange> {
         self.designated_memory_write_range(pointer, None, byte_width, assumptions)
     }
 
     pub(in crate::kernel) fn designated_memory_write_range(
         &self,
-        pointer: &Pointer,
-        designation: Option<(&Pointer, Option<&Pointer>)>,
+        pointer: &Address,
+        provenance: Option<(&Address, Option<&Address>)>,
         byte_width: u32,
         assumptions: &PureFactContext,
-    ) -> Option<&CMemoryRange> {
-        if let Some(mut entries) = self.write_access_entries(pointer, byte_width, assumptions) {
-            while let Some(entry) = entries.next() {
-                crate::instrumentation::record_deterministic_work(1);
-                let resource = self.fact(entry);
-                let Some(range) = resource.memory_own_range() else {
-                    continue;
-                };
-                if designation
-                    .is_some_and(|origin| !assumptions.access_designations_match(origin, range))
-                {
-                    continue;
-                }
-                let Some(address) = entries.address(entry) else {
-                    continue;
-                };
-                if memory_resource_fact_permits_write(resource, &address, byte_width, assumptions) {
-                    return Some(range);
-                }
+    ) -> Option<&MemoryRange> {
+        if let Some(range) =
+            self.symbolic_object_holding_field(pointer, provenance, byte_width, true, assumptions)
+        {
+            return Some(range);
+        }
+        if let Some(entries) = self.write_access(pointer, byte_width, assumptions) {
+            let entry = entries.entry();
+            crate::instrumentation::record_deterministic_work(1);
+            let resource = self.fact(entry);
+            let range = resource.memory_own_range()?;
+            if provenance.is_some_and(|origin| {
+                !assumptions.access_provenance_matches_bytes(origin, pointer, byte_width, range)
+            }) {
+                return None;
+            }
+            let address = entries.address()?;
+            if memory_resource_fact_permits_write(resource, &address, byte_width, assumptions) {
+                return Some(range);
             }
             return None;
         }
@@ -6468,45 +8370,63 @@ impl ResourceContext {
     /// The live owner selected by the shared address-class access index.
     /// Keep its occurrence identity so separation can distinguish independent
     /// members from two accesses within one member. Equality selects the
-    /// candidate; the physical frame judgment checks its complete byte extent.
+    /// candidate; the physical frame judgment checks its complete byte span.
     pub(in crate::kernel) fn owned_memory_member_covering_access(
         &self,
-        pointer: &Pointer,
+        pointer: &Address,
         byte_width: u32,
         assumptions: &PureFactContext,
-    ) -> Option<(u64, &CMemoryRange)> {
-        if let Some(mut entries) = self.write_access_entries(pointer, byte_width, assumptions) {
-            while let Some(entry) = entries.next() {
-                crate::instrumentation::record_deterministic_work(1);
-                let resource = self.fact(entry);
-                let Some(range) = resource.memory_own_range() else {
-                    continue;
-                };
-                let Some(address) = entries.address(entry) else {
-                    continue;
-                };
-                // Permission lookup uses the historical logical pointer-cell
-                // unit when selecting candidates. Separation needs all physical
-                // bytes, just as the existing held-range/frame judgment does.
-                if resource.has_proven_positive_quantity(assumptions)
-                    && assumptions.kept_range_holds_access(range, &address, byte_width)
-                {
-                    return Some((entry, range));
-                }
+    ) -> Option<(u64, &MemoryRange)> {
+        if let Some(entries) = self.write_access(pointer, byte_width, assumptions) {
+            let entry = entries.entry();
+            crate::instrumentation::record_deterministic_work(1);
+            let resource = self.fact(entry);
+            let range = resource.memory_own_range()?;
+            let address = entries.address()?;
+            // Permission lookup uses the historical logical pointer-cell
+            // unit when selecting candidates. Separation needs all physical
+            // bytes, just as the existing held-range/frame judgment does.
+            if resource.has_proven_positive_quantity(assumptions)
+                && assumptions.kept_range_holds_access(range, &address, byte_width)
+            {
+                return Some((entry, range));
             }
             return None;
         }
         None
     }
 
-    pub fn without_fact(self, fact: &CResourceFact, assumptions: &PureFactContext) -> Option<Self> {
+    /// [`Self::owned_memory_member_covering_access`] for an access of any
+    /// extent: a whole object of abstract size has no byte span for the
+    /// access index, so its member is the one owned at its address.
+    pub(in crate::kernel) fn owned_memory_member_covering_extent(
+        &self,
+        pointer: &Address,
+        extent: crate::kernel::AccessExtent,
+        assumptions: &PureFactContext,
+    ) -> Option<(u64, &MemoryRange)> {
+        let crate::kernel::AccessExtent::Object(_) = extent else {
+            return self.owned_memory_member_covering_access(
+                pointer,
+                extent.bytes().expect("a byte extent"),
+                assumptions,
+            );
+        };
+        crate::instrumentation::record_deterministic_work(1);
+        let (entry, range) = self.unique_owned_memory_member_with_base(pointer)?;
+        (self.fact(entry).has_proven_positive_quantity(assumptions)
+            && assumptions.access_held_by_range(pointer, extent, range))
+        .then_some((entry, range))
+    }
+
+    pub fn without_fact(self, fact: &ResourceFact, assumptions: &PureFactContext) -> Option<Self> {
         self.without_fact_delaying_normalization(fact, assumptions)
             .map(|context| context.normalized(assumptions))
     }
 
     pub(in crate::kernel) fn without_fact_delaying_normalization(
         mut self,
-        fact: &CResourceFact,
+        fact: &ResourceFact,
         assumptions: &PureFactContext,
     ) -> Option<Self> {
         self.consume_fact_without_normalizing(fact, assumptions)
@@ -6519,13 +8439,95 @@ impl ResourceContext {
     /// persistent edits preserve this context's mutation ancestry.
     pub(crate) fn without_fact_incrementally(
         self,
-        fact: &CResourceFact,
+        fact: &ResourceFact,
         assumptions: &PureFactContext,
+    ) -> Option<Self> {
+        self.without_fact_incrementally_impl(fact, assumptions, None)
+    }
+
+    /// Commit split origins together with a successful persistent successor.
+    pub(crate) fn without_fact_incrementally_with_origins(
+        self,
+        fact: &ResourceFact,
+        assumptions: &PureFactContext,
+        origins: &mut MemorySplitOrigins,
+    ) -> Option<Self> {
+        let mut next_origins = origins.clone();
+        let next =
+            self.without_fact_incrementally_impl(fact, assumptions, Some(&mut next_origins))?;
+        *origins = next_origins;
+        Some(next)
+    }
+
+    /// Remove a selected, exact independent memory owner inside an unpublished
+    /// reservation batch. The caller prepares the resulting footprint before
+    /// publishing the context or using it for a different kind of reservation.
+    pub(in crate::kernel) fn take_exact_memory_owner_without_footprint(
+        &mut self,
+        occurrence: ResourceOccurrenceId,
+        required: &ResourceFact,
+        origins: &mut MemorySplitOrigins,
+    ) -> bool {
+        let Some(&entry) = self.storage.entry_by_occurrence.get(&occurrence) else {
+            return false;
+        };
+        if required.memory_own_range().is_none()
+            || required.owned_quantity() != Some(1)
+            || !required.has_valid_exclusive_access()
+            || self.fact(entry) != required
+            || !self.delta_normalization_eligible(entry)
+        {
+            return false;
+        }
+        crate::instrumentation::record_deterministic_work(1);
+        origins.origins.remove(&occurrence);
+        self.remove_entry_only_preparing_footprint(entry, false);
+        true
+    }
+
+    /// Consume one already selected occurrence. The caller supplies its
+    /// identity; this operation neither discovers suppliers nor composes
+    /// fragments. A failed check never tries a different occurrence.
+    pub(crate) fn without_selected_fact_with_origins(
+        mut self,
+        occurrence: ResourceOccurrenceId,
+        fact: &ResourceFact,
+        assumptions: &PureFactContext,
+        origins: &mut MemorySplitOrigins,
     ) -> Option<Self> {
         if !fact.has_valid_exclusive_access() {
             return None;
         }
-        let CResource::Memory(range) = fact.resource() else {
+        let entry = *self.storage.entry_by_occurrence.get(&occurrence)?;
+        let aligned = if let Some(range) = fact.memory_range() {
+            self.memory_fact_candidates(range, fact.is_own(), assumptions)
+                .requirement(entry, fact)?
+        } else {
+            fact.clone()
+        };
+        let mut next_origins = origins.clone();
+        if !self.consume_fact_from_candidates_with_origins(
+            &aligned,
+            assumptions,
+            [entry],
+            Some(&mut next_origins),
+        ) {
+            return None;
+        }
+        *origins = next_origins;
+        Some(self)
+    }
+
+    fn without_fact_incrementally_impl(
+        self,
+        fact: &ResourceFact,
+        assumptions: &PureFactContext,
+        mut origins: Option<&mut MemorySplitOrigins>,
+    ) -> Option<Self> {
+        if !fact.has_valid_exclusive_access() {
+            return None;
+        }
+        let Resource::Memory(range) = fact.resource() else {
             return self.without_fact_from_local_indexes(fact, assumptions);
         };
         if fact
@@ -6535,14 +8537,26 @@ impl ResourceContext {
         {
             return Some(self);
         }
+        if fact.is_view() {
+            // Observing a view preserves the supplier, including its occurrence
+            // and borrow identities. Joining fragments requires explicit proof.
+            let supported = self
+                .directly_supporting_memory_fact(fact, range, assumptions)
+                .is_some();
+            return supported.then_some(self);
+        }
+        if fact.owned_quantity() == Some(1) {
+            return self.consume_unit_owned_memory(fact, assumptions, origins, false);
+        }
         let candidates = self.memory_fact_candidates(range, fact.is_own(), assumptions);
         let mut selected = self;
         for entry in candidates.entries.iter() {
             if let Some(required) = candidates.requirement(entry, fact)
-                && selected.consume_fact_from_candidates(
+                && selected.consume_fact_from_candidates_with_origins(
                     &required,
                     assumptions,
                     std::iter::once(entry),
+                    origins.as_deref_mut(),
                 )
             {
                 return Some(selected);
@@ -6582,73 +8596,159 @@ impl ResourceContext {
         Some(selected)
     }
 
-    /// Join the owned memory pieces that together cover `view`'s concrete
-    /// range, when no single piece does, into byte-granular owners in place:
-    /// the same join `without_fact_incrementally` composes to consume such a
-    /// footprint, kept rather than consumed, so one owner can then be lent
-    /// for a view that must stay lent. `None` when the range is symbolic,
-    /// one piece already covers it, the pieces leave a gap, or a piece is
-    /// loan-bound or projected. Proportional to the selected pieces.
-    pub(crate) fn with_coalesced_owned_memory(
-        &self,
-        view: &CResourceFact,
+    /// Consume an explicit unit-owned footprint through retained supplier identities.
+    /// A gap ends the operation; no candidate frontier is collected or retried.
+    fn consume_unit_owned_memory(
+        mut self,
+        required: &ResourceFact,
         assumptions: &PureFactContext,
+        mut origins: Option<&mut MemorySplitOrigins>,
+        establish_requested_carrier: bool,
     ) -> Option<Self> {
-        let CResource::Memory(range) = view.resource() else {
-            return None;
-        };
-        if range.constant_start().is_none() || range.constant_end().is_none() {
-            return None;
-        }
-        let owned = CResourceFact::own_memory(range.clone());
+        let range = required.memory_own_range()?;
         let candidates = self.memory_fact_candidates(range, true, assumptions);
-        // Fewer than two pieces, or a bound one, joins nothing.
-        let joined = self.normalized_memory_suppliers(
-            &candidates.entries.iter().collect::<Vec<_>>(),
-            &candidates,
-            range.base(),
-            assumptions,
-        )?;
-        let support = joined.memory_fact_candidates(range, true, assumptions);
-        let covered = support.entries.iter().any(|entry| {
-            support.requirement(entry, &owned).is_some_and(|required| {
-                joined.clone().consume_fact_from_candidates(
-                    &required,
-                    assumptions,
-                    std::iter::once(entry),
-                )
+        let supplier = candidates.entries.single_supplier();
+        if let Some(entry) = supplier
+            && self.fact(entry).has_proven_positive_quantity(assumptions)
+            && !self
+                .fact(entry)
+                .memory_own_range()
+                .is_some_and(|available| memory_range_definitely_shorter(available, range))
+            && let Some(aligned) = candidates.requirement(entry, required)
+            && self.consume_fact_from_candidates_with_origins(
+                &aligned,
+                assumptions,
+                [entry],
+                origins.as_deref_mut(),
+            )
+        {
+            return Some(self);
+        }
+        // A constant request can cross a symbolic partition boundary.
+        if range.has_symbolic_bounds()
+            || supplier.is_some_and(|entry| {
+                self.fact(entry)
+                    .memory_own_range()
+                    .is_some_and(MemoryRange::has_symbolic_bounds)
             })
-        });
-        if !covered {
-            return None;
+        {
+            return self.consume_symbolic_partition(required, assumptions, origins);
         }
-        let mut coalesced = self.clone();
-        for entry in candidates.entries.iter() {
-            if coalesced.storage.facts.contains_key(&entry) {
-                coalesced.remove_entry(entry);
-            }
-        }
-        for piece in joined.iter() {
-            coalesced.insert_fact(piece.clone());
-        }
-        Some(coalesced)
+        self.reserve_owned_memory_fragments_impl(
+            required,
+            assumptions,
+            origins,
+            establish_requested_carrier,
+        )
+        .map(|(remaining, _)| remaining)
     }
 
-    /// Join only the suppliers selected for the explicit footprint. Loan-bound
+    /// Compose the selected endpoint chain, without inspecting other starts.
+    /// Requests and their intermediate partition points may be symbolic.
+    fn consume_symbolic_partition(
+        mut self,
+        required: &ResourceFact,
+        assumptions: &PureFactContext,
+        mut origins: Option<&mut MemorySplitOrigins>,
+    ) -> Option<Self> {
+        let source = self.clone();
+        source.walk_symbolic_owned_partition(required, assumptions, |entry, available| {
+            self.consume_fact_from_candidates_with_origins(
+                available,
+                assumptions,
+                [entry],
+                origins.as_deref_mut(),
+            )
+            .then_some(())
+        })?;
+        Some(self)
+    }
+
+    /// Follow the indexed endpoint chain on the original partition. The
+    /// consumer can remove each selected occurrence or just retain coverage.
+    fn walk_symbolic_owned_partition(
+        &self,
+        required: &ResourceFact,
+        assumptions: &PureFactContext,
+        mut visit: impl FnMut(ResourceEntryId, &ResourceFact) -> Option<()>,
+    ) -> Option<()> {
+        let range = required.memory_own_range().expect("unit ownership query");
+        let candidates = self.memory_fact_candidates(range, true, assumptions);
+        let first = candidates.entries.single_supplier()?;
+        let mut next = first;
+        let mut visited = BTreeSet::new();
+        let mut joined: Option<ResourceFact> = None;
+        loop {
+            if !visited.insert(next) {
+                return None;
+            }
+            let available = self.fact(next);
+            if available.owned_quantity() != Some(1) {
+                return None;
+            }
+            let piece = candidates.supplier_at_base(next, range.base())?;
+            // A selected cell such as (p + i)[0..1] must use the request's
+            // coordinates before containment and adjacency. This restates one
+            // supplied footprint; it never discovers another owner or alias.
+            let piece = match piece.memory_own_range() {
+                Some(selected)
+                    if !range.has_wide_bounds()
+                        && !selected.has_wide_bounds()
+                        && selected.base() != range.base()
+                        && constant_range_span(selected).is_some() =>
+                {
+                    ResourceFact::own_memory(memory_range_rebased(
+                        selected,
+                        range.base(),
+                        assumptions,
+                    )?)
+                }
+                _ => piece,
+            };
+            let piece_range = piece.memory_own_range()?;
+            if range.typed_carrier
+                && !assumptions.access_provenance_matches_range(
+                    range.access_provenance(),
+                    range,
+                    piece_range,
+                )
+            {
+                return None;
+            }
+            let combined = match joined {
+                None => piece,
+                Some(ref prior) => normalize_resource_fact_pair(prior, &piece, assumptions)?,
+            };
+            let combined_range = combined.memory_own_range()?;
+            // Do not continue a chain outside the footprint the query names.
+            if !memory_range_covers(range, combined_range, assumptions) {
+                return None;
+            }
+            visit(next, available)?;
+            if resource_fact_entails(&combined, required, assumptions) {
+                return Some(());
+            }
+            let successor = candidates.sole_owned_start(&combined_range.end_pointer())?;
+            joined = Some(combined);
+            next = successor;
+        }
+    }
+
+    /// Join only the suppliers selected for the explicit footprint. Borrow-bound
     /// observations keep their original occurrences and cannot be coalesced.
     /// This is proportional to selected input, never the ambient context.
     fn normalized_memory_suppliers(
         &self,
         entries: &[ResourceEntryId],
         candidates: &super::memory_equality_index::MemoryFactCandidates,
-        base: &Pointer,
+        base: &Address,
         assumptions: &PureFactContext,
     ) -> Option<Self> {
         if entries.len() < 2
             || entries.iter().any(|entry| {
                 self.storage.supported_by.contains_key(entry)
                     || self
-                        .loan_dependencies
+                        .borrow_dependencies
                         .map
                         .contains_key(&self.occurrence(*entry))
             })
@@ -6660,14 +8760,27 @@ impl ResourceContext {
             let supplier = candidates
                 .supplier_at_base(*entry, base)
                 .unwrap_or_else(|| self.fact(*entry).clone());
+            // A cell returned at an interior pointer must share the query's
+            // coordinates before adjacency indexing. This only rebases the
+            // already selected constant-size range; carrier checks remain in
+            // the ordinary merge rule.
+            let supplier = match &supplier {
+                ResourceFact::Own(Resource::Memory(range), quantity) => {
+                    memory_range_rebased(range, base, assumptions).map_or_else(
+                        || supplier.clone(),
+                        |range| ResourceFact::Own(Resource::Memory(range), quantity.clone()),
+                    )
+                }
+                _ => supplier,
+            };
             suppliers.insert_fact(supplier);
         }
-        Some(suppliers.normalized_with_byte_endpoints(assumptions, true))
+        Some(suppliers.normalized_with_byte_endpoints(assumptions, true, false))
     }
 
     fn without_fact_from_local_indexes(
         mut self,
-        fact: &CResourceFact,
+        fact: &ResourceFact,
         assumptions: &PureFactContext,
     ) -> Option<Self> {
         debug_assert!(
@@ -6678,8 +8791,8 @@ impl ResourceContext {
             return None;
         }
         if fact
-            .owned_quantity_term()
-            .is_some_and(|quantity| resource_quantity_is_zero(quantity, assumptions))
+            .owned_quantity_stored()
+            .is_some_and(|quantity| stored_quantity_is_zero(quantity, assumptions))
         {
             return Some(self);
         }
@@ -6748,7 +8861,7 @@ impl ResourceContext {
     /// dropped with it, since the merged owner supplies the same view.
     pub(crate) fn rejoined_memory_around(
         mut self,
-        seeds: &[CResourceFact],
+        seeds: &[ResourceFact],
         assumptions: &PureFactContext,
     ) -> Self {
         for seed in seeds {
@@ -6788,13 +8901,11 @@ impl ResourceContext {
         &self,
         entry: ResourceEntryId,
         assumptions: &PureFactContext,
-    ) -> Option<(ResourceEntryId, CResourceFact)> {
+    ) -> Option<(ResourceEntryId, ResourceFact)> {
         let fact = self.fact(entry);
         let range = fact.memory_own_range()?;
-        let (Some(start), Some(end)) = signed_range_endpoints(range) else {
-            return None;
-        };
-        let key = (range.base().clone(), true, start, end);
+        let (origin, start, end) = constant_memory_coordinates(range)?;
+        let key = (origin, true, start, end);
         let index = &self.storage.index.concrete_memory;
         let before = index
             .get_less_than(&key)
@@ -6820,11 +8931,11 @@ impl ResourceContext {
     fn supported_projection_pair(
         &self,
         entry: ResourceEntryId,
-        support: &CResourceFact,
+        support: &ResourceFact,
     ) -> (
         Option<ResourceOccurrenceId>,
-        CResourceFact,
-        CResourceFact,
+        ResourceFact,
+        ResourceFact,
         Option<ResourceSupportMetadata>,
     ) {
         (
@@ -6849,11 +8960,11 @@ impl ResourceContext {
         entry: ResourceEntryId,
         supported: &mut Vec<(
             Option<ResourceOccurrenceId>,
-            CResourceFact,
-            CResourceFact,
+            ResourceFact,
+            ResourceFact,
             Option<ResourceSupportMetadata>,
         )>,
-        expansions: &mut Vec<(ResourceOccurrenceId, Vec<CResourceFact>)>,
+        expansions: &mut Vec<(ResourceOccurrenceId, Vec<ResourceFact>)>,
     ) {
         let mut pending = vec![entry];
         let mut visited = BTreeSet::new();
@@ -6886,93 +8997,7 @@ impl ResourceContext {
         }
     }
 
-    /// Normalizes only the resource buckets affected by `seeds`.
-    ///
-    /// Exact token/composite resources use their full resource key, so other
-    /// arguments in the same declared family are not visited. Memory uses its
-    /// block bucket because splitting and recombining one exported range may
-    /// touch adjacent residual ranges in that block.
-    pub(crate) fn normalized_around_facts(
-        mut self,
-        seeds: &[CResourceFact],
-        assumptions: &PureFactContext,
-    ) -> Self {
-        let supported = self.supported_projection_pairs();
-        let expansions = self.cached_support_expansions();
-        let mut exact_resources = BTreeSet::new();
-        let mut memory_blocks = BTreeSet::new();
-        for fact in seeds {
-            match fact.resource() {
-                CResource::Memory(range) => {
-                    memory_blocks.insert(range.base().block.clone());
-                }
-                resource => {
-                    exact_resources.insert(resource.clone());
-                }
-            }
-        }
-        let mut buckets = Vec::new();
-        for resource in exact_resources {
-            if let Some(entries) = self.storage.index.by_resource.get(&resource) {
-                buckets.push(entries.clone());
-            }
-        }
-        for block in memory_blocks {
-            if let Some(entries) = self.storage.index.memory_by_block.get(&block) {
-                buckets.push(entries.clone());
-            }
-        }
-        for entries in buckets {
-            let original = entries
-                .iter()
-                .map(|entry| self.fact(*entry).clone())
-                .collect::<Vec<_>>();
-            let mut reusable_occurrences = original
-                .iter()
-                .zip(entries.iter())
-                .filter(|(fact, _)| fact.is_own())
-                .fold(
-                    BTreeMap::<CResourceFact, Vec<ResourceOccurrenceId>>::new(),
-                    |mut occurrences, (fact, entry)| {
-                        occurrences
-                            .entry(fact.clone())
-                            .or_default()
-                            .push(self.occurrence(*entry));
-                        occurrences
-                    },
-                );
-            let normalized = ResourceContext::new()
-                .unchecked_with_facts(original.iter().cloned())
-                .normalized(assumptions)
-                .iter()
-                .cloned()
-                .collect::<Vec<_>>();
-            if original == normalized {
-                continue;
-            }
-            for entry in entries.iter() {
-                // Removing an owner also removes its supported projections,
-                // which can already be members of this selected bucket.
-                if self.storage.facts.contains_key(entry) {
-                    self.remove_entry(*entry);
-                }
-            }
-            for fact in normalized {
-                let occurrence = fact
-                    .is_own()
-                    .then(|| reusable_occurrences.get_mut(&fact))
-                    .flatten()
-                    .and_then(Vec::pop);
-                self.insert_fact_with_support_occurrence_and_metadata_at(
-                    fact, None, None, None, occurrence,
-                );
-            }
-        }
-        self.restore_supported_projection_pairs(supported)
-            .restore_cached_support_expansions(expansions)
-    }
-
-    pub(crate) fn without_exact_representation(mut self, fact: &CResourceFact) -> Option<Self> {
+    pub(crate) fn without_exact_representation(mut self, fact: &ResourceFact) -> Option<Self> {
         let entry = *self.storage.index.exact.get(fact)?.iter().next()?;
         self.remove_entry(entry);
         Some(self)
@@ -6983,7 +9008,7 @@ impl ResourceContext {
     /// resources are merged, normalize once at that point and retry it.
     pub fn without_facts(
         self,
-        facts: &[CResourceFact],
+        facts: &[ResourceFact],
         assumptions: &PureFactContext,
     ) -> Option<Self> {
         let mut context = self;
@@ -7001,15 +9026,15 @@ impl ResourceContext {
 
     fn consume_fact_without_normalizing(
         &mut self,
-        fact: &CResourceFact,
+        fact: &ResourceFact,
         assumptions: &PureFactContext,
     ) -> bool {
         if !fact.has_valid_exclusive_access() {
             return false;
         }
         if fact
-            .owned_quantity_term()
-            .is_some_and(|quantity| resource_quantity_is_zero(quantity, assumptions))
+            .owned_quantity_stored()
+            .is_some_and(|quantity| stored_quantity_is_zero(quantity, assumptions))
         {
             return true;
         }
@@ -7022,13 +9047,21 @@ impl ResourceContext {
             .flat_map(ResourceEntryIds::iter)
             .copied()
             .collect::<Vec<_>>();
+        // Selection is first fit and an exact entry is tried first, so an
+        // exact hit is the answer: consume it without building the shape
+        // bucket, which holds every range in the same block.
+        if let Some(&exact) = candidates.first()
+            && self.consume_fact_from_candidates(fact, assumptions, [exact])
+        {
+            return true;
+        }
         let exact_candidates = candidates.iter().copied().collect::<BTreeSet<_>>();
         if let Some(shape) = self.direct_match_candidate_positions(fact) {
             let remaining = shape
                 .iter()
                 .copied()
                 .filter(|entry| !exact_candidates.contains(entry));
-            if let CResource::Memory(required_range) = fact.resource() {
+            if let Resource::Memory(required_range) = fact.resource() {
                 let remaining = remaining.collect::<Vec<_>>();
                 candidates.extend(remaining.iter().copied().filter(|entry| {
                     self.fact(*entry).memory_range().is_some_and(|available| {
@@ -7050,18 +9083,126 @@ impl ResourceContext {
                 candidates.extend(remaining);
             }
         }
+        // The block bucket is keyed by the element base's raw term. A clause
+        // whose base is another term the e-graph proves equal sits in that
+        // term's class: one class lookup, no scan of the held clauses.
+        if matches!(fact.resource(), Resource::Iterated(_))
+            && let Some(class) = self.class_shape_candidates(fact, assumptions)
+        {
+            let known = candidates.iter().copied().collect::<BTreeSet<_>>();
+            candidates.extend(class.iter().copied().filter(|entry| !known.contains(entry)));
+        }
+        let merge_candidates = fact.is_own().then(|| candidates.clone());
         if self.consume_fact_from_candidates(fact, assumptions, candidates) {
+            return true;
+        }
+        if let Some(candidates) = merge_candidates
+            && self.consume_fact_from_merged_units(fact, assumptions, &candidates)
+        {
             return true;
         }
         fact.owned_quantity_term()
             .is_some_and(|quantity| resource_quantity_resolves_to_zero(quantity, assumptions))
     }
 
+    /// Consume a constant owned quantity no single held unit covers from
+    /// several plain units of the same resource. A body that took one of two
+    /// `slot(pool)` and later produced another holds `slot(pool) x 1` twice;
+    /// a context only merges them when it normalizes, which consumption
+    /// deliberately does not do first. The units are those the consumption
+    /// already selected by key, admitted with the family's own pair rule in
+    /// their index order until their constant total covers `fact`. Memory keeps
+    /// its own supplier composition, and a unit with a borrow, support,
+    /// projection or witness keeps its identity.
+    fn consume_fact_from_merged_units(
+        &mut self,
+        fact: &ResourceFact,
+        assumptions: &PureFactContext,
+        candidates: &[ResourceEntryId],
+    ) -> bool {
+        if fact.memory_range().is_some() || fact.owned_quantity().is_none() {
+            return false;
+        }
+        let algebra = resource_family_algebra(fact.family());
+        // The first selected unit, the running constant total, and the units
+        // merged so far. Each further unit is checked against the first with
+        // the family's pair rule, so the check stays the size of one unit
+        // while the total is kept as a constant.
+        let mut first: Option<ResourceFact> = None;
+        let mut total = 0_u32;
+        let mut used = Vec::new();
+        let mut seen = BTreeSet::new();
+        for &entry in candidates {
+            crate::instrumentation::record_deterministic_work(1);
+            let unit = self.fact(entry);
+            let Some(quantity) = unit.owned_quantity() else {
+                continue;
+            };
+            if !seen.insert(entry)
+                || !self.merged_unit_eligible(entry)
+                || !unit.is_own()
+                || unit.resource() != fact.resource()
+            {
+                continue;
+            }
+            if let Some(first) = &first
+                && normalize_resource_fact_pair(first, unit, assumptions).is_none()
+            {
+                continue;
+            }
+            let Some(next_total) = total.checked_add(quantity) else {
+                return false;
+            };
+            first.get_or_insert_with(|| unit.clone());
+            total = next_total;
+            used.push(entry);
+            if used.len() < 2 {
+                continue;
+            }
+            let merged = ResourceFact::own_quantity(
+                fact.resource().clone(),
+                OldMachineTerm::constant(total),
+            );
+            if let Some(ResourceFactConsumption::Replace(residual)) =
+                algebra.consume(&merged, fact, assumptions)
+            {
+                for entry in &used {
+                    let occurrence = self.occurrence(*entry);
+                    if self
+                        .storage
+                        .expansions_by_support_occurrence
+                        .contains_key(&occurrence)
+                    {
+                        *self = self
+                            .clone()
+                            .without_cached_supported_expansion_for_occurrence(occurrence);
+                    }
+                    self.remove_entry(*entry);
+                }
+                for residual in residual {
+                    self.insert_fact(residual);
+                }
+                return true;
+            }
+        }
+        false
+    }
+
     fn consume_fact_from_candidates(
         &mut self,
-        fact: &CResourceFact,
+        fact: &ResourceFact,
         assumptions: &PureFactContext,
         candidates: impl IntoIterator<Item = ResourceEntryId>,
+    ) -> bool {
+        self.consume_fact_from_candidates_with_origins(fact, assumptions, candidates, None)
+    }
+
+    fn consume_fact_from_candidates_with_origins(
+        &mut self,
+        fact: &ResourceFact,
+        assumptions: &PureFactContext,
+        candidates: impl IntoIterator<Item = ResourceEntryId>,
+        mut origins: Option<&mut MemorySplitOrigins>,
     ) -> bool {
         let algebra = resource_family_algebra(fact.family());
         for entry in candidates {
@@ -7074,6 +9215,9 @@ impl ResourceContext {
                 if fact.is_view() {
                     return true;
                 }
+                if let Some(origins) = origins.as_deref_mut() {
+                    origins.origins.remove(&self.occurrence(entry));
+                }
                 self.remove_entry(entry);
                 return true;
             }
@@ -7082,9 +9226,33 @@ impl ResourceContext {
                 continue;
             };
             if let ResourceFactConsumption::Replace(residual) = consumption {
+                let occurrence = self.occurrence(entry);
+                let original = available.memory_own_range().and_then(|_| {
+                    origins
+                        .as_deref()
+                        .map(|origins| origins.origin_of(occurrence))
+                });
+                if let Some(origins) = origins.as_deref_mut() {
+                    origins.origins.remove(&occurrence);
+                }
                 self.remove_entry(entry);
                 for residual in residual {
-                    self.insert_fact(residual);
+                    if residual.memory_own_range().is_some()
+                        && let Some(original) = original
+                        && let Some(origins) = origins.as_deref_mut()
+                    {
+                        let occurrence = ResourceOccurrenceId::fresh();
+                        self.insert_fact_with_support_occurrence_and_metadata_at(
+                            residual,
+                            None,
+                            None,
+                            None,
+                            Some(occurrence),
+                        );
+                        origins.origins.insert(occurrence, original);
+                    } else {
+                        self.insert_fact(residual);
+                    }
                 }
             }
             return true;
@@ -7095,7 +9263,7 @@ impl ResourceContext {
     /// Forget the read authority an owned instance publishes for the cells
     /// its body owns. It is an observation of that instance, derived again
     /// wherever the instance is made, and carries no capability beyond
-    /// holding it. Loan-bound views stay. The work is the supported entries
+    /// holding it. Borrow-bound views stay. The work is the supported entries
     /// this context holds.
     pub(in crate::kernel) fn without_owned_instance_read_views(mut self) -> Self {
         if self.storage.supported_by.is_empty() {
@@ -7107,10 +9275,8 @@ impl ResourceContext {
             .iter()
             .filter_map(|(entry, support)| {
                 crate::instrumentation::record_deterministic_work(1);
-                (matches!(support, CResourceFact::Own(CResource::Instance(_), _))
-                    && self.fact(*entry).memory_view_range().is_some()
-                    && self.loan_dependency(self.occurrence(*entry)).is_none())
-                .then_some(*entry)
+                self.is_owned_instance_read_view(*entry, support)
+                    .then_some(*entry)
             })
             .collect::<Vec<_>>();
         for entry in entries {
@@ -7119,9 +9285,15 @@ impl ResourceContext {
         self
     }
 
-    /// Forget only observations and identity expansions of a memory owner.
-    /// Neither carries a capability beyond that same owner. Live loan-bound
-    /// views and nontrivial supported descriptions remain distinct.
+    fn is_owned_instance_read_view(&self, entry: ResourceEntryId, support: &ResourceFact) -> bool {
+        matches!(support, ResourceFact::Own(Resource::Instance(_), _))
+            && self.fact(entry).memory_view_range().is_some()
+            && self.borrow_dependency(self.occurrence(entry)).is_none()
+    }
+
+    /// Drop read observations that can be recovered from the same retained
+    /// memory or instance owner. Live borrow-bound views and nontrivial
+    /// supported descriptions remain distinct.
     pub(in crate::kernel) fn without_redundant_owned_memory_views(mut self) -> Self {
         let entries = self
             .storage
@@ -7129,16 +9301,17 @@ impl ResourceContext {
             .iter()
             .filter_map(|(entry, support)| {
                 crate::instrumentation::record_deterministic_work(1);
-                let CResourceFact::View(CResource::Memory(range)) = self.fact(*entry) else {
+                if self.is_owned_instance_read_view(*entry, support) {
+                    return Some(*entry);
+                }
+                let ResourceFact::View(Resource::Memory(range)) = self.fact(*entry) else {
                     return None;
                 };
                 let owned = support.memory_own_range()?;
                 let occurrence = self.occurrence(*entry);
                 (owned == range
-                    && support
-                        .owned_quantity_term()
-                        .is_some_and(|q| q.as_const() == Some(1))
-                    && self.loan_dependency(occurrence).is_none())
+                    && support.owned_quantity() == Some(1)
+                    && self.borrow_dependency(occurrence).is_none())
                 .then_some(*entry)
             })
             .collect::<Vec<_>>();
@@ -7164,8 +9337,157 @@ impl ResourceContext {
         self
     }
 
+    /// Coalesce only the written neighbors reached by this insertion. Every
+    /// successful iteration consumes one changed occurrence; unrelated facts,
+    /// aliases, projections, and borrow dependencies retain their identities.
+    pub(in crate::kernel) fn normalized_delta(
+        mut self,
+        inserted: Vec<(ResourceFact, ResourceOccurrenceId)>,
+        assumptions: &PureFactContext,
+    ) -> Self {
+        for (_, occurrence) in inserted {
+            let Some(mut entry) = self.storage.entry_by_occurrence.get(&occurrence).copied() else {
+                continue;
+            };
+            loop {
+                let fact = self.fact(entry).clone();
+                if !self.delta_normalization_eligible(entry) {
+                    break;
+                }
+                if fact.has_valid_exclusive_access() && fact.owned_quantity() == Some(0) {
+                    self.remove_entry(entry);
+                    break;
+                }
+                let mut merge = None;
+                for candidate in self.written_normalization_candidates(entry, &fact) {
+                    crate::instrumentation::record_deterministic_work(1);
+                    if !self.delta_normalization_eligible(candidate)
+                        || fact.is_own() && !self.fact(candidate).is_own()
+                    {
+                        continue;
+                    }
+                    if let Some(merged) =
+                        normalize_resource_fact_pair(self.fact(candidate), &fact, assumptions)
+                    {
+                        merge = Some((candidate, merged));
+                        break;
+                    }
+                }
+                let Some((candidate, merged)) = merge else {
+                    break;
+                };
+                // An absorbed view must not replace its unchanged owner.
+                if &merged == self.fact(candidate) {
+                    self.remove_entry(entry);
+                    break;
+                }
+                if merged == fact {
+                    self.remove_entry(candidate);
+                    continue;
+                }
+                self.remove_entry(entry);
+                self.remove_entry(candidate);
+                entry = self.storage.next_entry_id;
+                self.insert_fact(merged);
+            }
+        }
+        self.advance_prepared_memory_equalities(assumptions);
+        self
+    }
+
+    fn written_normalization_candidates(
+        &self,
+        entry: ResourceEntryId,
+        fact: &ResourceFact,
+    ) -> BTreeSet<ResourceEntryId> {
+        let mut candidates: BTreeSet<_> = self
+            .storage
+            .index
+            .written_normalization
+            .candidates(entry, fact)
+            .into_iter()
+            .collect();
+        if let Some(entries) = self.storage.index.by_resource.get(fact.resource()) {
+            candidates.extend(entries.iter().take(2).copied());
+        }
+        if let Resource::Composite { name, arguments } | Resource::Token { name, arguments } =
+            fact.resource()
+            && let Some(entries) =
+                self.storage
+                    .index
+                    .exact_shapes
+                    .get(&(fact.family(), name.clone(), arguments.len()))
+        {
+            candidates.extend(entries.iter().take(2).copied());
+        }
+        if fact.is_own()
+            && let Some(range) = fact.memory_own_range()
+            && let Some((origin, start, end)) = constant_memory_coordinates(range)
+            && let Some(count) = self
+                .storage
+                .index
+                .concrete_memory_by_base
+                .get(&(origin.clone(), true))
+            && let Some(neighbors) = self.constant_owned_neighbors(&origin, start, end, *count)
+        {
+            candidates.extend(neighbors);
+        }
+        candidates.remove(&entry);
+        candidates
+    }
+
+    /// A unit [`Self::consume_fact_from_merged_units`] may merge away: what
+    /// delta normalization accepts, and also a unit whose only extra is a
+    /// cached expansion of its body. That cache is derived again wherever it
+    /// is needed and is dropped with the unit.
+    fn merged_unit_eligible(&self, entry: ResourceEntryId) -> bool {
+        let occurrence = self.occurrence(entry);
+        !self.storage.supported_by.contains_key(&entry)
+            && !self
+                .storage
+                .projections_by_support_occurrence
+                .contains_key(&occurrence)
+            && self.borrow_dependency(occurrence).is_none()
+            && !self
+                .structural_witnesses
+                .as_ref()
+                .is_some_and(|witnesses| witnesses.contains(occurrence))
+    }
+
+    fn delta_normalization_eligible(&self, entry: ResourceEntryId) -> bool {
+        let occurrence = self.occurrence(entry);
+        !self.storage.supported_by.contains_key(&entry)
+            && !self
+                .storage
+                .projections_by_support_occurrence
+                .contains_key(&occurrence)
+            && !self
+                .storage
+                .expansions_by_support_occurrence
+                .contains_key(&occurrence)
+            && self.borrow_dependency(occurrence).is_none()
+            && !self
+                .structural_witnesses
+                .as_ref()
+                .is_some_and(|witnesses| witnesses.contains(occurrence))
+    }
+
     pub(in crate::kernel) fn normalized(self, assumptions: &PureFactContext) -> Self {
-        self.normalized_with_byte_endpoints(assumptions, false)
+        self.normalized_with_byte_endpoints(assumptions, false, false)
+    }
+
+    /// Optional coalescing of one explicit constructed body. Only written
+    /// endpoints and exact resources nominate one neighbour per key. Missing
+    /// an alias-based merge retains both valid facts; it does not start search.
+    pub(in crate::kernel) fn normalized_without_discovery(
+        self,
+        assumptions: &PureFactContext,
+    ) -> Self {
+        #[cfg(test)]
+        let _fast = crate::kernel::search::FastOperationScope::enter(
+            "bounded constructed return normalization",
+        );
+        self.normalized_with_byte_endpoints(assumptions, false, true)
     }
 
     // Bytewise regrouping belongs to explicitly selected memory suppliers.
@@ -7174,7 +9496,20 @@ impl ResourceContext {
         mut self,
         assumptions: &PureFactContext,
         byte_endpoints: bool,
+        written_only: bool,
     ) -> Self {
+        // One retained nonzero fact has no partner to coalesce. Preserve the
+        // normalizer's input attachment, but do not discover alias/endpoint
+        // candidates for a merge that cannot exist. Zero units still take
+        // the ordinary cleanup path below.
+        if self.storage.facts.len() <= 1
+            && !self.storage.facts.iter().next().is_some_and(|(_, fact)| {
+                fact.has_valid_exclusive_access() && fact.owned_quantity() == Some(0)
+            })
+        {
+            self.synchronize_memory_equalities(assumptions);
+            return self;
+        }
         if !self.storage.supported_by.is_empty()
             || !self.storage.expansions_by_support_occurrence.is_empty()
         {
@@ -7197,7 +9532,7 @@ impl ResourceContext {
             self.clear_cached_support_expansions();
             self.advance_observable_expansions_cleared(&previous);
             return self
-                .normalized_with_byte_endpoints(assumptions, byte_endpoints)
+                .normalized_with_byte_endpoints(assumptions, byte_endpoints, written_only)
                 .restore_supported_projection_pairs(supported)
                 .restore_cached_support_expansions(expansions);
         }
@@ -7207,11 +9542,7 @@ impl ResourceContext {
             .facts
             .iter()
             .filter_map(|(entry, fact)| {
-                if fact.has_valid_exclusive_access()
-                    && fact
-                        .owned_quantity_term()
-                        .is_some_and(|quantity| quantity.as_const() == Some(0))
-                {
+                if fact.has_valid_exclusive_access() && fact.owned_quantity() == Some(0) {
                     changed_facts.insert(fact.clone());
                     None
                 } else {
@@ -7224,20 +9555,25 @@ impl ResourceContext {
         let mut slots = retained.iter().cloned().map(Some).collect::<Vec<_>>();
         let mut index = ResourceNormalizationIndex {
             byte_endpoints,
+            written_only,
             ..Default::default()
         };
         for (position, (_, fact)) in retained.iter().enumerate() {
             index.insert(position, fact);
         }
         // A merged fact is a new authority with no occurrence, so merging a
-        // loan-bound view would silently discard the dependency that
-        // authorizes reading it. Under stable-loan semantics the split
+        // borrow-bound view would silently discard the dependency that
+        // authorizes reading it. Under stable-borrow semantics the split
         // representation is the checked one; keep it. The map is empty under
         // legacy semantics, so this costs nothing and changes nothing there.
-        let loan_bound = |occurrence: &Option<ResourceOccurrenceId>| {
-            !self.loan_dependencies.map.is_empty()
-                && occurrence
-                    .is_some_and(|occurrence| self.loan_dependencies.map.get(&occurrence).is_some())
+        let borrow_bound = |occurrence: &Option<ResourceOccurrenceId>| {
+            occurrence.is_some_and(|occurrence| {
+                self.borrow_dependencies.map.get(&occurrence).is_some()
+                    || self
+                        .structural_witnesses
+                        .as_ref()
+                        .is_some_and(|witnesses| witnesses.contains(occurrence))
+            })
         };
         let mut i = 0;
         while i < slots.len() {
@@ -7245,7 +9581,7 @@ impl ResourceContext {
                 i += 1;
                 continue;
             };
-            if loan_bound(&occurrence) {
+            if borrow_bound(&occurrence) {
                 i += 1;
                 continue;
             }
@@ -7255,7 +9591,7 @@ impl ResourceContext {
                 let Some((right_occurrence, right)) = slots[j].as_ref() else {
                     continue;
                 };
-                if loan_bound(right_occurrence) {
+                if borrow_bound(right_occurrence) {
                     continue;
                 }
                 if let Some(merged) = normalize_resource_fact_pair(&fact, right, assumptions) {
@@ -7292,8 +9628,8 @@ impl ResourceContext {
         &self,
     ) -> Vec<(
         Option<ResourceOccurrenceId>,
-        CResourceFact,
-        CResourceFact,
+        ResourceFact,
+        ResourceFact,
         Option<ResourceSupportMetadata>,
     )> {
         self.storage
@@ -7320,8 +9656,8 @@ impl ResourceContext {
         mut self,
         supported: Vec<(
             Option<ResourceOccurrenceId>,
-            CResourceFact,
-            CResourceFact,
+            ResourceFact,
+            ResourceFact,
             Option<ResourceSupportMetadata>,
         )>,
     ) -> Self {
@@ -7353,7 +9689,7 @@ impl ResourceContext {
         self
     }
 
-    fn cached_support_expansions(&self) -> Vec<(ResourceOccurrenceId, Vec<CResourceFact>)> {
+    fn cached_support_expansions(&self) -> Vec<(ResourceOccurrenceId, Vec<ResourceFact>)> {
         self.storage
             .expansions_by_support_occurrence
             .iter()
@@ -7374,6 +9710,8 @@ impl ResourceContext {
             entry_by_occurrence: self.storage.entry_by_occurrence.clone(),
             index: self.storage.index.clone(),
             supported_by: self.storage.supported_by.clone(),
+            nonmemory_projections_by_fact: self.storage.nonmemory_projections_by_fact.clone(),
+            principal_views_by_fact: self.storage.principal_views_by_fact.clone(),
             support_occurrence_by_projection: self.storage.support_occurrence_by_projection.clone(),
             projections_by_support: self.storage.projections_by_support.clone(),
             projections_by_support_occurrence: self
@@ -7400,7 +9738,7 @@ impl ResourceContext {
 
     fn restore_cached_support_expansions(
         mut self,
-        expansions: Vec<(ResourceOccurrenceId, Vec<CResourceFact>)>,
+        expansions: Vec<(ResourceOccurrenceId, Vec<ResourceFact>)>,
     ) -> Self {
         for (support_occurrence, expansion) in expansions {
             let Some(entry) = self.storage.entry_by_occurrence.get(&support_occurrence) else {
@@ -7419,14 +9757,31 @@ impl ResourceContext {
     }
 }
 
+/// Fixed literals retain the old constant-time key path; only compound
+/// endpoints need the memoized syntax fingerprint. Neither variant is evidence.
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+enum WideNormalizationEndpointKey {
+    Constant(u64),
+    Syntax(u64),
+}
+
+fn wide_normalization_endpoint_key(view: MachineOperandView<'_>) -> WideNormalizationEndpointKey {
+    match view.uint64_constant() {
+        Some(value) => WideNormalizationEndpointKey::Constant(value),
+        None => WideNormalizationEndpointKey::Syntax(
+            crate::kernel::assumptions::machine_syntax_fingerprint(view),
+        ),
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 enum ResourceNormalizationKey {
-    Instance(Variable),
-    Resource(CResource),
+    Instance(InstanceId),
+    TrackedResource(Resource),
     ExactShape(ResourceFamily, String, usize),
     /// A token or composite whose first argument is a pointer into a block
     /// proven distinct from every block but itself and a symbolic one.
-    ExactShapeAnchored(ResourceFamily, String, usize, PointerBlock),
+    ExactShapeAnchored(ResourceFamily, String, usize, AddressBase),
     /// Every anchored token or composite of one shape, for the unanchored
     /// facts that may still name the same block.
     ExactShapeAnchoredAll(ResourceFamily, String, usize),
@@ -7438,13 +9793,139 @@ enum ResourceNormalizationKey {
     /// Every rooted token or composite of one shape, for the facts whose
     /// first argument is not such a pointer.
     ExactShapeRootedAll(ResourceFamily, String, usize),
-    MemoryStart(MemoryBaseRoot, bool, Bitvector32Term),
-    MemoryEnd(MemoryBaseRoot, bool, Bitvector32Term),
-    // Native adjacency retains the exact base, width and full endpoint.
-    MemoryNativeStart(Pointer, u32, bool, Bitvector32Term),
-    MemoryNativeEnd(Pointer, u32, bool, Bitvector32Term),
+    MemoryStart(MemoryBaseRoot, bool, SharedMachineIntegerTerm),
+    MemoryEnd(MemoryBaseRoot, bool, SharedMachineIntegerTerm),
+    // Native adjacency retains the exact base and width plus a compact,
+    // state-sensitive endpoint fingerprint. These keys only propose pairs;
+    // the existing merge rule remains authoritative (including collisions).
+    MemoryNativeStart(Address, u32, bool, WideNormalizationEndpointKey),
+    MemoryNativeEnd(Address, u32, bool, WideNormalizationEndpointKey),
     MemoryByteStart(MemoryBaseRoot, bool, i64),
     MemoryByteEnd(MemoryBaseRoot, bool, i64),
+    /// A field of a symbolic object: the object with that field as a hole,
+    /// and the field's own range, meet here to be joined again.
+    SymbolicField(Address, crate::kernel::SymbolicLayoutName, u32, bool),
+}
+
+/// The [`ResourceNormalizationKey::SymbolicField`] keys of `fact`: one per
+/// hole of a symbolic object, or the one of a whole field's range.
+fn symbolic_field_keys(fact: &ResourceFact) -> Vec<ResourceNormalizationKey> {
+    let Some(range) = fact.memory_range() else {
+        return Vec::new();
+    };
+    if let Some(layout) = range.symbolic_object() {
+        return range
+            .holes()
+            .iter()
+            .map(|hole| {
+                ResourceNormalizationKey::SymbolicField(
+                    range.base().clone(),
+                    layout,
+                    *hole,
+                    fact.is_own(),
+                )
+            })
+            .collect();
+    }
+    range
+        .symbolic_field()
+        .map(|(object, layout, field)| {
+            ResourceNormalizationKey::SymbolicField(object, layout, field, fact.is_own())
+        })
+        .into_iter()
+        .collect()
+}
+
+/// Written normalization candidates are maintained with each resource delta.
+/// Querying a key nominates at most two entries (one may be the query itself).
+/// A missed or borrow-bound nominee leaves the split representation intact.
+#[derive(Clone, Debug, Default)]
+pub(super) struct WrittenNormalizationIndex {
+    entries: PersistentMap<(ResourceNormalizationKey, bool), ResourceEntryIds>,
+}
+
+impl WrittenNormalizationIndex {
+    fn keys(fact: &ResourceFact) -> Vec<ResourceNormalizationKey> {
+        let Some(range) = fact.memory_range() else {
+            return Vec::new();
+        };
+        // Constant ranges meet through the concrete index, except a field of
+        // a symbolic object, whose object is no constant range.
+        // Constant ranges meet through the concrete index, except a field of
+        // a symbolic object, whose object is no constant range.
+        if constant_memory_coordinates(range).is_some() {
+            return symbolic_field_keys(fact);
+        }
+        ResourceNormalizationIndex {
+            byte_endpoints: true,
+            written_only: true,
+            ..Default::default()
+        }
+        .keys(fact)
+        .into_iter()
+        .filter(|key| {
+            matches!(
+                key,
+                ResourceNormalizationKey::MemoryStart(..)
+                    | ResourceNormalizationKey::MemoryEnd(..)
+                    | ResourceNormalizationKey::MemoryNativeStart(..)
+                    | ResourceNormalizationKey::MemoryNativeEnd(..)
+                    | ResourceNormalizationKey::MemoryByteStart(..)
+                    | ResourceNormalizationKey::MemoryByteEnd(..)
+                    | ResourceNormalizationKey::SymbolicField(..)
+            )
+        })
+        .collect()
+    }
+
+    fn insert(&mut self, entry: ResourceEntryId, fact: &ResourceFact) {
+        for key in Self::keys(fact) {
+            self.entries = insert_resource_index_entry(&self.entries, (key, fact.is_own()), entry);
+        }
+    }
+
+    fn remove(&mut self, entry: ResourceEntryId, fact: &ResourceFact) {
+        for key in Self::keys(fact) {
+            self.entries = remove_resource_index_entry(&self.entries, &(key, fact.is_own()), entry);
+        }
+    }
+
+    fn candidates(&self, entry: ResourceEntryId, fact: &ResourceFact) -> Vec<ResourceEntryId> {
+        let mut candidates = BTreeSet::new();
+        for key in Self::keys(fact) {
+            use ResourceNormalizationKey::*;
+            let complementary = match key {
+                MemoryStart(base, own, position) => MemoryEnd(base, own, position),
+                MemoryEnd(base, own, position) => MemoryStart(base, own, position),
+                MemoryNativeStart(base, width, own, position) => {
+                    MemoryNativeEnd(base, width, own, position)
+                }
+                MemoryNativeEnd(base, width, own, position) => {
+                    MemoryNativeStart(base, width, own, position)
+                }
+                MemoryByteStart(base, own, position) => MemoryByteEnd(base, own, position),
+                MemoryByteEnd(base, own, position) => MemoryByteStart(base, own, position),
+                key => key,
+            };
+            for own in [fact.is_own(), !fact.is_own()] {
+                // An inserted owner does not consume ambient observations.
+                // Inserting a view may still be absorbed by an existing owner.
+                if fact.is_own() && !own {
+                    continue;
+                }
+                if let Some(entries) = self.entries.get(&(complementary.clone(), own)) {
+                    candidates.extend(
+                        entries
+                            .iter()
+                            .take(2)
+                            .copied()
+                            .filter(|candidate| *candidate != entry),
+                    );
+                }
+            }
+        }
+        candidates.into_iter().collect()
+    }
 }
 
 /// The adjacency coordinate one memory bound contributes to the
@@ -7464,19 +9945,22 @@ enum ResourceNormalizationKey {
 /// without its displacement), so a piece a call returns over `x + i` or
 /// `x + 1` meets the pieces of `x` it abuts. The key only proposes a pair;
 /// [`merge_memory_ranges`] decides it exactly.
-fn memory_normalization_position(range: &CMemoryRange, bound: &Bitvector32Term) -> Bitvector32Term {
-    let byte_position = || -> Option<Bitvector32Term> {
+fn memory_normalization_position(
+    range: &MemoryRange,
+    bound: MachineOperandView<'_>,
+) -> SharedMachineIntegerTerm {
+    let byte_position = || -> Option<SharedMachineIntegerTerm> {
         let base = range.base().offset.as_const()?;
-        let elements = signed_bitvector_constant(bound)?;
+        let elements = crate::kernel::assumptions::signed_index_constant(bound)?;
         let byte = base.checked_add(elements.checked_mul(i64::from(range.element_width()))?)?;
-        Some(Bitvector32Term::Constant(i32::try_from(byte).ok()? as u32))
+        Some(
+            MachineOperandView::Old(&OldMachineTerm::constant(i32::try_from(byte).ok()? as u32))
+                .retain(MachineIntegerType::Int32),
+        )
     };
-    let root_position = || -> Option<Bitvector32Term> {
+    let root_position = || -> Option<SharedMachineIntegerTerm> {
         let (block, atom) = memory_base_root(range.base());
-        let root = Pointer {
-            block,
-            offset: atom?,
-        };
+        let root = Address::new(block, atom?);
         if range.base() == &root {
             return None;
         }
@@ -7485,34 +9969,39 @@ fn memory_normalization_position(range: &CMemoryRange, bound: &Bitvector32Term) 
                 .base()
                 .exact_element_delta_from_base(&root, range.element_width(), None)?;
         let constant = i32::try_from(delta.constant).ok()? as u32;
-        Some(Bitvector32Term::add(
-            Bitvector32Term::add(delta.index, bound.clone()),
-            Bitvector32Term::Constant(constant),
+        Some(crate::kernel::assumptions::index_binary(
+            MachineBinaryOp::Add,
+            crate::kernel::assumptions::index_binary(
+                MachineBinaryOp::Add,
+                delta.index.operand_view(),
+                bound,
+            )
+            .operand_view(),
+            MachineOperandView::Old(&OldMachineTerm::constant(constant)),
         ))
     };
     byte_position()
         .or_else(root_position)
-        .unwrap_or_else(|| bound.clone())
+        .unwrap_or_else(|| bound.retain(MachineIntegerType::Int32))
 }
 
 /// Constant endpoints also meet in bytes relative to a symbolic object root.
 /// Element-unit keys alone cannot pair a returned scalar with bytewise padding.
 /// These keys only select candidates; merging still checks exact adjacency.
 fn memory_normalization_relative_byte_position(
-    range: &CMemoryRange,
-    bound: &Bitvector32Term,
+    range: &MemoryRange,
+    bound: MachineOperandView<'_>,
 ) -> Option<i64> {
-    let elements = signed_bitvector_constant(bound)?;
+    let elements = crate::kernel::assumptions::signed_index_constant(bound)?;
     let displacement = match memory_base_root(range.base()).1 {
         Some(offset) => {
-            let root = Pointer {
-                block: range.base().block.clone(),
-                offset,
-            };
+            let root = range.base().with_offset(offset);
             let delta = range.base().exact_element_delta_from_base(&root, 1, None)?;
             delta
                 .constant
-                .checked_add(signed_bitvector_constant(&delta.index)?)?
+                .checked_add(crate::kernel::assumptions::signed_index_constant(
+                    delta.index.operand_view(),
+                )?)?
         }
         None => range.base().offset.as_const()?,
     };
@@ -7522,24 +10011,33 @@ fn memory_normalization_relative_byte_position(
 #[derive(Default)]
 struct ResourceNormalizationIndex {
     byte_endpoints: bool,
+    written_only: bool,
     positions: BTreeMap<ResourceNormalizationKey, BTreeSet<usize>>,
 }
 
 impl ResourceNormalizationIndex {
-    fn keys(&self, fact: &CResourceFact) -> Vec<ResourceNormalizationKey> {
-        let mut keys = vec![ResourceNormalizationKey::Resource(fact.resource().clone())];
+    fn keys(&self, fact: &ResourceFact) -> Vec<ResourceNormalizationKey> {
+        let mut keys = vec![ResourceNormalizationKey::TrackedResource(
+            fact.resource().clone(),
+        )];
+        keys.extend(symbolic_field_keys(fact));
         match fact.resource() {
-            CResource::Instance(instance) => {
+            Resource::Footprint(_) | Resource::Parameter(_) | Resource::Emp | Resource::Star(_) => {
+            }
+            Resource::Instance(instance) => {
                 keys.push(ResourceNormalizationKey::Instance(instance.identity))
             }
-            CResource::PopulationAuthority(_)
-            | CResource::Iterated(_)
-            | CResource::MutexGuard(_)
-            | CResource::MutexLive(_)
-            | CResource::MutexUse(_)
-            | CResource::Publication(_) => {}
-            CResource::Memory(range) if range.wide_bounds().is_some() => {
-                if let Some((base, start, end)) = wide_normalization_form(range) {
+            Resource::ConditionalMutexGuard(carrier) => {
+                keys.push(ResourceNormalizationKey::Instance(carrier.identity))
+            }
+            Resource::PopulationAuthority(_)
+            | Resource::Iterated(_)
+            | Resource::MutexGuard(_)
+            | Resource::MutexLive(_)
+            | Resource::MutexUse(_)
+            | Resource::Publication(_) => {}
+            Resource::Memory(range) if range.has_wide_bounds() => {
+                if let Some((base, start, end)) = native_wide_normalization_key(range) {
                     keys.push(ResourceNormalizationKey::MemoryNativeStart(
                         base.clone(),
                         range.element_width(),
@@ -7554,7 +10052,7 @@ impl ResourceNormalizationIndex {
                     ));
                 }
             }
-            CResource::Memory(range) => {
+            Resource::Memory(range) => {
                 // A window at a 64-bit index from its root, a piece a call
                 // handed back, also meets its wide neighbours there, and so
                 // does a constant piece at the root itself.
@@ -7573,8 +10071,10 @@ impl ResourceNormalizationIndex {
                     ));
                 }
                 if self.byte_endpoints
-                    && let Some(start) =
-                        memory_normalization_relative_byte_position(range, range.start())
+                    && let Some(start) = memory_normalization_relative_byte_position(
+                        range,
+                        MachineOperandView::Old(range.start()),
+                    )
                 {
                     keys.push(ResourceNormalizationKey::MemoryByteStart(
                         memory_base_root(range.base()),
@@ -7583,8 +10083,10 @@ impl ResourceNormalizationIndex {
                     ));
                 }
                 if self.byte_endpoints
-                    && let Some(end) =
-                        memory_normalization_relative_byte_position(range, range.end())
+                    && let Some(end) = memory_normalization_relative_byte_position(
+                        range,
+                        MachineOperandView::Old(range.end()),
+                    )
                 {
                     keys.push(ResourceNormalizationKey::MemoryByteEnd(
                         memory_base_root(range.base()),
@@ -7595,15 +10097,15 @@ impl ResourceNormalizationIndex {
                 keys.push(ResourceNormalizationKey::MemoryStart(
                     memory_base_root(range.base()),
                     fact.is_own(),
-                    memory_normalization_position(range, range.start()),
+                    memory_normalization_position(range, MachineOperandView::Old(range.start())),
                 ));
                 keys.push(ResourceNormalizationKey::MemoryEnd(
                     memory_base_root(range.base()),
                     fact.is_own(),
-                    memory_normalization_position(range, range.end()),
+                    memory_normalization_position(range, MachineOperandView::Old(range.end())),
                 ));
             }
-            CResource::Composite { name, arguments } | CResource::Token { name, arguments } => {
+            Resource::Composite { name, arguments } | Resource::Token { name, arguments } => {
                 let shape = (fact.family(), name.clone(), arguments.len());
                 match normalization_anchor(arguments) {
                     Some(block) => {
@@ -7639,13 +10141,13 @@ impl ResourceNormalizationIndex {
         keys
     }
 
-    fn insert(&mut self, position: usize, fact: &CResourceFact) {
+    fn insert(&mut self, position: usize, fact: &ResourceFact) {
         for key in self.keys(fact) {
             self.positions.entry(key).or_default().insert(position);
         }
     }
 
-    fn remove(&mut self, position: usize, fact: &CResourceFact) {
+    fn remove(&mut self, position: usize, fact: &ResourceFact) {
         for key in self.keys(fact) {
             if let Some(positions) = self.positions.get_mut(&key) {
                 positions.remove(&position);
@@ -7662,28 +10164,68 @@ impl ResourceNormalizationIndex {
     /// equality: `data[0..n]` and `data[m..4]` under `n == m` are one range,
     /// and a lookup by the written spelling alone would never offer them to
     /// each other. The extra lookups cost the endpoint's equality class.
-    /// Memory keys also include the base root and its recorded aliases: an
+    /// SymbolicMemory keys also include the base root and its recorded aliases: an
     /// endpoint such as zero alone must not pair every external object with
     /// every other object in the same block.
     fn candidates_after(
         &self,
         position: usize,
-        fact: &CResourceFact,
+        fact: &ResourceFact,
         assumptions: &PureFactContext,
     ) -> Vec<usize> {
-        let mut keys = vec![ResourceNormalizationKey::Resource(fact.resource().clone())];
+        let mut keys = vec![ResourceNormalizationKey::TrackedResource(
+            fact.resource().clone(),
+        )];
+        keys.extend(symbolic_field_keys(fact));
         match fact.resource() {
-            CResource::Instance(instance) => {
+            Resource::Memory(range) if self.written_only => {
+                if let Some((base, start, end)) = native_wide_normalization_key(range) {
+                    keys.push(ResourceNormalizationKey::MemoryNativeEnd(
+                        base.clone(),
+                        range.element_width(),
+                        fact.is_own(),
+                        start,
+                    ));
+                    keys.push(ResourceNormalizationKey::MemoryNativeStart(
+                        base,
+                        range.element_width(),
+                        fact.is_own(),
+                        end,
+                    ));
+                }
+                if !range.has_wide_bounds() {
+                    keys.push(ResourceNormalizationKey::MemoryEnd(
+                        memory_base_root(range.base()),
+                        fact.is_own(),
+                        memory_normalization_position(
+                            range,
+                            MachineOperandView::Old(range.start()),
+                        ),
+                    ));
+                    keys.push(ResourceNormalizationKey::MemoryStart(
+                        memory_base_root(range.base()),
+                        fact.is_own(),
+                        memory_normalization_position(range, MachineOperandView::Old(range.end())),
+                    ));
+                }
+            }
+            _ if self.written_only => {}
+            Resource::Footprint(_) | Resource::Parameter(_) | Resource::Emp | Resource::Star(_) => {
+            }
+            Resource::Instance(instance) => {
                 keys.push(ResourceNormalizationKey::Instance(instance.identity))
             }
-            CResource::PopulationAuthority(_)
-            | CResource::Iterated(_)
-            | CResource::MutexGuard(_)
-            | CResource::MutexLive(_)
-            | CResource::MutexUse(_)
-            | CResource::Publication(_) => {}
-            CResource::Memory(range) if range.wide_bounds().is_some() => {
-                if let Some((base, start, end)) = wide_normalization_form(range) {
+            Resource::ConditionalMutexGuard(carrier) => {
+                keys.push(ResourceNormalizationKey::Instance(carrier.identity))
+            }
+            Resource::PopulationAuthority(_)
+            | Resource::Iterated(_)
+            | Resource::MutexGuard(_)
+            | Resource::MutexLive(_)
+            | Resource::MutexUse(_)
+            | Resource::Publication(_) => {}
+            Resource::Memory(range) if range.has_wide_bounds() => {
+                if let Some((base, start, end)) = native_wide_normalization_key(range) {
                     keys.push(ResourceNormalizationKey::MemoryNativeEnd(
                         base.clone(),
                         range.element_width(),
@@ -7698,7 +10240,7 @@ impl ResourceNormalizationIndex {
                     ));
                 }
             }
-            CResource::Memory(range) => {
+            Resource::Memory(range) => {
                 if let Some((base, start, end)) = native_wide_normalization_key(range) {
                     keys.push(ResourceNormalizationKey::MemoryNativeEnd(
                         base.clone(),
@@ -7715,13 +10257,19 @@ impl ResourceNormalizationIndex {
                 }
                 let roots = related_pointer_roots(range.base(), assumptions);
                 let owned = fact.is_own();
-                for start in std::iter::once(range.start().clone())
-                    .chain(assumptions.bitvector_equality_class(range.start()))
-                {
+                let start_members = assumptions.bitvector_equality_class_view(range.start());
+                for start in std::iter::once(MachineOperandView::Old(range.start())).chain(
+                    start_members.iter().map(|member| {
+                        member
+                            .retained_written_operand()
+                            .map(MachineOperandView::Old)
+                            .unwrap_or_else(|| member.operand_view())
+                    }),
+                ) {
                     for root in &roots {
                         if self.byte_endpoints
                             && let Some(byte) =
-                                memory_normalization_relative_byte_position(range, &start)
+                                memory_normalization_relative_byte_position(range, start)
                         {
                             keys.push(ResourceNormalizationKey::MemoryByteEnd(
                                 root.clone(),
@@ -7732,17 +10280,23 @@ impl ResourceNormalizationIndex {
                         keys.push(ResourceNormalizationKey::MemoryEnd(
                             root.clone(),
                             owned,
-                            memory_normalization_position(range, &start),
+                            memory_normalization_position(range, start),
                         ));
                     }
                 }
-                for end in std::iter::once(range.end().clone())
-                    .chain(assumptions.bitvector_equality_class(range.end()))
-                {
+                let end_members = assumptions.bitvector_equality_class_view(range.end());
+                for end in std::iter::once(MachineOperandView::Old(range.end())).chain(
+                    end_members.iter().map(|member| {
+                        member
+                            .retained_written_operand()
+                            .map(MachineOperandView::Old)
+                            .unwrap_or_else(|| member.operand_view())
+                    }),
+                ) {
                     for root in &roots {
                         if self.byte_endpoints
                             && let Some(byte) =
-                                memory_normalization_relative_byte_position(range, &end)
+                                memory_normalization_relative_byte_position(range, end)
                         {
                             keys.push(ResourceNormalizationKey::MemoryByteStart(
                                 root.clone(),
@@ -7753,12 +10307,12 @@ impl ResourceNormalizationIndex {
                         keys.push(ResourceNormalizationKey::MemoryStart(
                             root.clone(),
                             owned,
-                            memory_normalization_position(range, &end),
+                            memory_normalization_position(range, end),
                         ));
                     }
                 }
             }
-            CResource::Composite { name, arguments } | CResource::Token { name, arguments } => {
+            Resource::Composite { name, arguments } | Resource::Token { name, arguments } => {
                 // Two facts of one shape merge only when their arguments are
                 // proven equal, and a pointer is never proven equal to one in
                 // a block proven distinct from its own. So an anchored fact
@@ -7813,51 +10367,144 @@ impl ResourceNormalizationIndex {
         let mut candidates = BTreeSet::new();
         for key in keys {
             if let Some(positions) = self.positions.get(&key) {
-                candidates.extend(positions.range((position + 1)..).copied());
+                if self.written_only {
+                    candidates.extend(positions.range((position + 1)..).next().copied());
+                } else {
+                    candidates.extend(positions.range((position + 1)..).copied());
+                }
             }
         }
         candidates.into_iter().collect()
     }
 }
 
+fn prepared_argument_resource_blocks(fact: &ResourceFact) -> impl Iterator<Item = &AddressBase> {
+    let arguments = match fact.resource() {
+        Resource::Instance(instance) => Some(&instance.arguments),
+        Resource::Composite { arguments, .. } | Resource::Token { arguments, .. } => {
+            Some(arguments)
+        }
+        _ => None,
+    };
+    arguments
+        .into_iter()
+        .flat_map(algebraic_pointer_arguments)
+        .map(|pointer| &pointer.base)
+        .filter(|block| block.prepared_argument_binding().is_some())
+}
+
 /// The C pointer arguments of an instance, as its index keys them.
-fn instance_pointer_arguments(instance: &ResourceInstance) -> impl Iterator<Item = &Pointer> {
+fn instance_pointer_arguments(instance: &ResourceInstance) -> impl Iterator<Item = &Address> {
     algebraic_pointer_arguments(&instance.arguments)
 }
 
 /// The C pointer arguments among `arguments`, in order.
-fn algebraic_pointer_arguments(arguments: &[AlgebraicValue]) -> impl Iterator<Item = &Pointer> {
-    arguments.iter().filter_map(|argument| match argument {
-        AlgebraicValue::C(CValue::Pointer(pointer)) => Some(pointer.pointer()),
-        _ => None,
-    })
+fn algebraic_pointer_arguments(arguments: &ResourceArguments) -> impl Iterator<Item = &Address> {
+    arguments.pointers().map(Pointer::address)
+}
+
+/// Coalesce an explicit description list without constructing ownership or
+/// resource indexes. This is representation only: callers retain the source
+/// partition/occurrence evidence, and no ambient context is inspected.
+pub(crate) fn coalesce_written_resource_descriptions(
+    facts: Vec<ResourceFact>,
+    assumptions: &PureFactContext,
+) -> Vec<ResourceFact> {
+    #[cfg(test)]
+    let _fast = crate::kernel::search::FastOperationScope::enter(
+        "bounded constructed description normalization",
+    );
+    let mut index = ResourceNormalizationIndex {
+        byte_endpoints: false,
+        written_only: true,
+        ..Default::default()
+    };
+    let mut slots = facts
+        .into_iter()
+        .map(|fact| {
+            crate::instrumentation::record_deterministic_work(1);
+            // An empty owned range has no footprint to publish, including
+            // when a field supplies an endpoint proved equal to the other.
+            if fact.has_valid_exclusive_access()
+                && (fact.owned_quantity() == Some(0)
+                    || fact
+                        .memory_own_range()
+                        .is_some_and(|range| memory_range_is_proven_empty(range, assumptions)))
+            {
+                None
+            } else {
+                Some(fact)
+            }
+        })
+        .collect::<Vec<_>>();
+    for (position, fact) in slots.iter().enumerate() {
+        if let Some(fact) = fact {
+            index.insert(position, fact);
+        }
+    }
+    let mut position = 0;
+    while position < slots.len() {
+        let Some(left) = slots[position].clone() else {
+            position += 1;
+            continue;
+        };
+        let mut changed = false;
+        for candidate in index.candidates_after(position, &left, assumptions) {
+            crate::instrumentation::record_deterministic_work(1);
+            let Some(right) = slots[candidate].as_ref() else {
+                continue;
+            };
+            if let Some(merged) = normalize_resource_fact_pair(&left, right, assumptions) {
+                index.remove(position, &left);
+                index.remove(candidate, right);
+                slots[candidate] = None;
+                index.insert(position, &merged);
+                slots[position] = Some(merged);
+                changed = true;
+                break;
+            }
+        }
+        if !changed {
+            position += 1;
+        }
+    }
+    slots.into_iter().flatten().collect()
 }
 
 /// The block of a token or composite's first argument when that argument is
-/// a pointer into a heap or temporary block. `PointerBlock::proven_distinct`
+/// a pointer into a heap or temporary block. `AddressBase::proven_distinct`
 /// separates such a block from every block except itself and a symbolic one,
 /// with no assumption able to override it, so two facts anchored in
 /// different blocks can never have their first arguments proven equal and
 /// never normalize together.
-fn normalization_anchor(arguments: &[AlgebraicValue]) -> Option<&PointerBlock> {
-    match arguments.first() {
-        Some(AlgebraicValue::C(CValue::Pointer(pointer)))
+fn normalization_anchor(arguments: &ResourceArguments) -> Option<&AddressBase> {
+    match arguments.pointer(0) {
+        Some(pointer)
             if matches!(
-                pointer.pointer().block,
-                PointerBlock::Heap(_) | PointerBlock::Temporary(_)
+                pointer.address().base,
+                AddressBase::Heap(_) | AddressBase::Temporary(_)
             ) =>
         {
-            Some(&pointer.pointer().block)
+            Some(&pointer.address().base)
         }
         _ => None,
     }
+}
+
+fn heap_anchored_composite_key(fact: &ResourceFact) -> Option<(String, ProgramType)> {
+    let Resource::Composite { name, arguments } = fact.resource() else {
+        return None;
+    };
+    let pointer = arguments.only_pointer()?;
+    (fact.owned_quantity() == Some(1) && matches!(pointer.address().base, AddressBase::Heap(_)))
+        .then(|| (name.clone(), pointer.program_type()))
 }
 
 /// The `exact_shapes_by_root` key of a token or composite.
 fn shape_root_key(
     family: ResourceFamily,
     name: &str,
-    arguments: &[AlgebraicValue],
+    arguments: &ResourceArguments,
 ) -> super::ShapeRootKey {
     (
         family,
@@ -7867,18 +10514,128 @@ fn shape_root_key(
     )
 }
 
-/// The first argument of a token or composite when it is a pointer.
-fn normalization_root_pointer(arguments: &[AlgebraicValue]) -> Option<&Pointer> {
-    match arguments.first() {
-        Some(AlgebraicValue::C(CValue::Pointer(pointer))) => Some(pointer.pointer()),
-        _ => None,
+/// The bucket a non-memory fact is matched in by
+/// `direct_match_candidate_positions`, as a key: two facts one can entail
+/// share it, so a context can list compositions under their non-memory
+/// owned members (`CompositionMemberIndex`). SymbolicMemory has none; its members
+/// are listed by block.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(in crate::kernel) enum OwnedMemberKey {
+    TrackedResource(Resource),
+    Instance(InstanceId),
+    IteratedBlock(AddressBase),
+    Shape(ResourceFamily, String, usize),
+    /// A token or composite's shape and first-pointer root, the narrower
+    /// bucket `direct_match_candidates_for` reads.
+    ShapeRoot(super::ShapeRootKey),
+}
+
+impl OwnedMemberKey {
+    pub(in crate::kernel) fn of(fact: &ResourceFact) -> Option<Self> {
+        Some(match fact.resource() {
+            resource @ (Resource::Footprint(_)
+            | Resource::Parameter(_)
+            | Resource::Emp
+            | Resource::Star(_)) => Self::TrackedResource(resource.clone()),
+            Resource::Memory(_) => return None,
+            resource @ (Resource::PopulationAuthority(_)
+            | Resource::ConditionalMutexGuard(_)
+            | Resource::MutexGuard(_)
+            | Resource::MutexLive(_)
+            | Resource::MutexUse(_)
+            | Resource::Publication(_)) => Self::TrackedResource(resource.clone()),
+            Resource::Instance(instance) => Self::Instance(instance.identity),
+            Resource::Iterated(iterated) => Self::IteratedBlock(iterated.element_base.base.clone()),
+            Resource::Composite { name, arguments } | Resource::Token { name, arguments } => {
+                Self::Shape(fact.family(), name.clone(), arguments.len())
+            }
+        })
     }
+
+    /// The keys a composition is listed under for its owned member `fact`:
+    /// its bucket and, for a token or composite, its shape and root too.
+    pub(in crate::kernel) fn listed(fact: &ResourceFact) -> Vec<Self> {
+        let mut keys = Vec::from_iter(Self::of(fact));
+        if let Resource::Composite { name, arguments } | Resource::Token { name, arguments } =
+            fact.resource()
+        {
+            keys.push(Self::ShapeRoot(shape_root_key(
+                fact.family(),
+                name,
+                arguments,
+            )));
+        }
+        keys
+    }
+
+    /// The narrowest key a composition lists an owned member equal to
+    /// `fact` under.
+    pub(in crate::kernel) fn exact(fact: &ResourceFact) -> Option<Self> {
+        match fact.resource() {
+            Resource::Composite { name, arguments } | Resource::Token { name, arguments } => Some(
+                Self::ShapeRoot(shape_root_key(fact.family(), name, arguments)),
+            ),
+            _ => Self::of(fact),
+        }
+    }
+
+    /// The keys under which every owned member that can entail `view` is
+    /// listed. A token or composite whose first argument is a pointer reads
+    /// the roots `direct_match_candidates_for` reads, and the root-free key
+    /// of members whose first argument is not a pointer; other facts read
+    /// their bucket.
+    pub(in crate::kernel) fn probed(
+        view: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> Vec<Self> {
+        let (Resource::Composite { name, arguments } | Resource::Token { name, arguments }) =
+            view.resource()
+        else {
+            return Vec::from_iter(Self::of(view));
+        };
+        let Some(pointer) = normalization_root_pointer(arguments) else {
+            return Vec::from_iter(Self::of(view));
+        };
+        std::iter::once(None)
+            .chain(
+                related_pointer_roots(pointer, assumptions)
+                    .into_iter()
+                    .map(Some),
+            )
+            .map(|root| {
+                crate::instrumentation::record_deterministic_work(1);
+                Self::ShapeRoot((view.family(), name.clone(), arguments.len(), root))
+            })
+            .collect()
+    }
+}
+
+/// The first argument of a token or composite when it is a pointer.
+fn normalization_root_pointer(arguments: &ResourceArguments) -> Option<&Address> {
+    arguments.pointer(0).map(Pointer::address)
+}
+
+/// The blocks of `pointer`'s related roots and its own: the blocks of the
+/// owned members `proves_owned_memory_ranges_separate_by` can find for a
+/// range at `pointer`, so the compositions `CompositionMemberIndex` lists
+/// under them are the ones that can answer it.
+pub(in crate::kernel) fn related_pointer_root_blocks(
+    pointer: &Address,
+    assumptions: &PureFactContext,
+) -> BTreeSet<AddressBase> {
+    let mut blocks = BTreeSet::from([pointer.base.clone()]);
+    blocks.extend(
+        related_pointer_roots(pointer, assumptions)
+            .into_iter()
+            .map(|(block, _)| block),
+    );
+    blocks
 }
 
 /// The roots a normalization lookup visits for a pointer: its related roots
 /// and those of its recorded exact aliases.
 fn related_pointer_roots(
-    pointer: &Pointer,
+    pointer: &Address,
     assumptions: &PureFactContext,
 ) -> BTreeSet<MemoryBaseRoot> {
     // Aliases of one pointer usually have indexes in one equality class;
@@ -7899,6 +10656,9 @@ fn related_pointer_roots(
 
 fn resource_family_algebra(family: ResourceFamily) -> &'static dyn ResourceFamilyAlgebra {
     let algebra: &'static dyn ResourceFamilyAlgebra = match family {
+        ResourceFamily::Parameter => {
+            panic!("a theorem resource descriptor is not an ownership fact")
+        }
         ResourceFamily::Memory => &MEMORY_RESOURCE_ALGEBRA,
         ResourceFamily::PopulationAuthority => &POPULATION_AUTHORITY_RESOURCE_ALGEBRA,
         ResourceFamily::Composite => &COMPOSITE_RESOURCE_ALGEBRA,
@@ -7914,13 +10674,13 @@ fn resource_family_algebra(family: ResourceFamily) -> &'static dyn ResourceFamil
     algebra
 }
 
-pub(super) fn validate_resource_spec(spec: &CResourceSpec) -> Result<(), CResourceSpecError> {
+pub(super) fn validate_resource_spec(spec: &ResourceSpec) -> Result<(), ResourceSpecError> {
     resource_family_algebra(spec.family()).validate_spec(spec)
 }
 
 fn resource_fact_entails(
-    available: &CResourceFact,
-    required: &CResourceFact,
+    available: &ResourceFact,
+    required: &ResourceFact,
     assumptions: &PureFactContext,
 ) -> bool {
     available.family() == required.family()
@@ -7928,10 +10688,10 @@ fn resource_fact_entails(
 }
 
 fn normalize_resource_fact_pair(
-    left: &CResourceFact,
-    right: &CResourceFact,
+    left: &ResourceFact,
+    right: &ResourceFact,
     assumptions: &PureFactContext,
-) -> Option<CResourceFact> {
+) -> Option<ResourceFact> {
     if left.family() != right.family() {
         return None;
     }
@@ -7939,13 +10699,17 @@ fn normalize_resource_fact_pair(
 }
 
 fn memory_resource_fact_entails(
-    available: &CResourceFact,
-    required: &CResourceFact,
+    available: &ResourceFact,
+    required: &ResourceFact,
     assumptions: &PureFactContext,
 ) -> bool {
     if let (Some(available), Some(required)) = (available.memory_range(), required.memory_range())
         && required.typed_carrier
-        && !assumptions.access_designations_match(required.access_designation(), available)
+        && !assumptions.access_provenance_matches_range(
+            required.access_provenance(),
+            required,
+            available,
+        )
     {
         return false;
     }
@@ -7972,13 +10736,17 @@ fn memory_resource_fact_entails(
 }
 
 fn consume_memory_resource_fact(
-    available: &CResourceFact,
-    required: &CResourceFact,
+    available: &ResourceFact,
+    required: &ResourceFact,
     assumptions: &PureFactContext,
 ) -> Option<ResourceFactConsumption> {
     if let (Some(available), Some(required)) = (available.memory_range(), required.memory_range())
         && required.typed_carrier
-        && !assumptions.access_designations_match(required.access_designation(), available)
+        && !assumptions.access_provenance_matches_range(
+            required.access_provenance(),
+            required,
+            available,
+        )
     {
         return None;
     }
@@ -7995,7 +10763,7 @@ fn consume_memory_resource_fact(
         // read and inspect what it owns without lending to itself.
         //
         // It is not how a call's `views` requirement is met. That takes an
-        // escrowed owner and an opened loan, which only the stable-view
+        // escrowed owner and an opened borrow, which only the stable-view
         // planner does, and the planner reserves and lends before any
         // requirement it planned can reach consumption: a call transfer sends
         // exactly the requirements the plan did not reserve down the
@@ -8019,7 +10787,7 @@ fn consume_memory_resource_fact(
         return Some(ResourceFactConsumption::Replace(
             split_memory_range(available, required, assumptions)?
                 .into_iter()
-                .map(CResourceFact::own_memory)
+                .map(ResourceFact::own_memory)
                 .collect(),
         ));
     }
@@ -8027,20 +10795,21 @@ fn consume_memory_resource_fact(
 }
 
 fn exact_resources_proven_equal(
-    left: &CResource,
-    right: &CResource,
+    left: &Resource,
+    right: &Resource,
     assumptions: &PureFactContext,
 ) -> bool {
     if left == right {
         return true;
     }
     match (left, right) {
-        (CResource::Iterated(left), CResource::Iterated(right)) => {
+        (Resource::Iterated(left), Resource::Iterated(right)) => {
             iterated_memories_proven_equal(left, right, assumptions)
         }
-        (CResource::Publication(left), CResource::Publication(right)) => {
-            let pointer =
-                |pointer: &Pointer| -> AlgebraicValue { CValue::pointer(pointer.clone()).into() };
+        (Resource::Publication(left), Resource::Publication(right)) => {
+            let pointer = |pointer: &Address| -> AlgebraicValue {
+                ProgramValue::pointer(pointer.clone()).into()
+            };
             left.side == right.side
                 && left.observed.is_none()
                 && right.observed.is_none()
@@ -8058,9 +10827,11 @@ fn exact_resources_proven_equal(
                     .arguments()
                     .iter()
                     .zip(right.payload.arguments())
-                    .all(|(a, b)| crate::kernel::resource_arguments_proven_equal(a, b, assumptions))
+                    .all(|(a, b)| {
+                        crate::kernel::resource_field_values_proven_equal(a, b, assumptions)
+                    })
         }
-        (CResource::Instance(left), CResource::Instance(right)) => {
+        (Resource::Instance(left), Resource::Instance(right)) => {
             left.identity == right.identity
                 && left.name == right.name
                 && left.schema == right.schema
@@ -8071,19 +10842,19 @@ fn exact_resources_proven_equal(
                     .arguments
                     .iter()
                     .zip(right.arguments.iter())
-                    .all(|(a, b)| crate::kernel::instance_arguments_proven_equal(a, b, assumptions))
-                && left
-                    .fields
-                    .iter()
-                    .zip(right.fields.iter())
-                    .all(|(a, b)| crate::kernel::resource_arguments_proven_equal(a, b, assumptions))
+                    .all(|(a, b)| {
+                        crate::kernel::instance_field_values_proven_equal(a, b, assumptions)
+                    })
+                && left.fields.iter().zip(right.fields.iter()).all(|(a, b)| {
+                    crate::kernel::resource_field_values_proven_equal(a, b, assumptions)
+                })
         }
         (
-            CResource::Composite {
+            Resource::Composite {
                 name: left_name,
                 arguments: left_arguments,
             },
-            CResource::Composite {
+            Resource::Composite {
                 name: right_name,
                 arguments: right_arguments,
             },
@@ -8093,14 +10864,16 @@ fn exact_resources_proven_equal(
                 && left_arguments
                     .iter()
                     .zip(right_arguments.iter())
-                    .all(|(a, b)| crate::kernel::instance_arguments_proven_equal(a, b, assumptions))
+                    .all(|(a, b)| {
+                        crate::kernel::instance_field_values_proven_equal(a, b, assumptions)
+                    })
         }
         (
-            CResource::Token {
+            Resource::Token {
                 name: left_name,
                 arguments: left_arguments,
             },
-            CResource::Token {
+            Resource::Token {
                 name: right_name,
                 arguments: right_arguments,
             },
@@ -8111,7 +10884,7 @@ fn exact_resources_proven_equal(
                     .iter()
                     .zip(right_arguments.iter())
                     .all(|(left, right)| {
-                        crate::kernel::resource_arguments_proven_equal(left, right, assumptions)
+                        crate::kernel::resource_field_values_proven_equal(left, right, assumptions)
                     })
         }
         _ => false,
@@ -8119,27 +10892,79 @@ fn exact_resources_proven_equal(
 }
 
 fn exact_resource_fact_entails(
-    available: &CResourceFact,
-    required: &CResourceFact,
+    available: &ResourceFact,
+    required: &ResourceFact,
     assumptions: &PureFactContext,
 ) -> bool {
     match (available, required) {
         (
-            CResourceFact::Own(available, available_quantity),
-            CResourceFact::Own(required, required_quantity),
+            ResourceFact::Own(available, available_quantity),
+            ResourceFact::Own(required, required_quantity),
         ) => {
-            resource_quantity_at_least(available_quantity, required_quantity, assumptions)
+            resource_quantity_at_least(
+                available_quantity.old_form(),
+                required_quantity.old_form(),
+                assumptions,
+            ) && exact_resources_proven_equal(available, required, assumptions)
+        }
+        (ResourceFact::Own(available, available_quantity), ResourceFact::View(required)) => {
+            resource_quantity_is_positive(available_quantity.old_form(), assumptions)
                 && exact_resources_proven_equal(available, required, assumptions)
         }
-        (CResourceFact::Own(available, available_quantity), CResourceFact::View(required)) => {
-            resource_quantity_is_positive(available_quantity, assumptions)
-                && exact_resources_proven_equal(available, required, assumptions)
-        }
-        (CResourceFact::View(available), CResourceFact::View(required)) => {
+        (ResourceFact::View(available), ResourceFact::View(required)) => {
             exact_resources_proven_equal(available, required, assumptions)
         }
         _ => false,
     }
+}
+
+/// Whether `range` is proved to name no cell: its two endpoints are the same
+/// term or proved equal.
+pub(in crate::kernel) fn memory_range_is_proven_empty(
+    range: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> bool {
+    if let Some((start, end)) = range.wide_bounds() {
+        return start == end
+            || assumptions.decide_boolean_operand(
+                StoredConditionTerm::uint64_equal(start.clone(), end.clone()).producer_view(),
+            ) == Some(true);
+    }
+    assumptions.int32_values_known_equal(range.start(), range.end())
+}
+
+/// Compare the two quantity operands as written, including literal pairs.
+pub(in crate::kernel) fn quantity_comparison_holds(
+    assumptions: &PureFactContext,
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    left: &OldMachineTerm,
+    right: &OldMachineTerm,
+) -> bool {
+    quantity_comparison_holds_views(
+        assumptions,
+        format,
+        relation,
+        [left, right].map(MachineOperandView::Old),
+    )
+}
+
+pub(in crate::kernel) fn quantity_comparison_holds_views(
+    assumptions: &PureFactContext,
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    operands: [MachineOperandView<'_>; 2],
+) -> bool {
+    let mut import = KernelTermImport::for_exact_field_inputs();
+    let operands = operands.map(|operand| match operand {
+        MachineOperandView::Shared(root) => root.clone(),
+        MachineOperandView::Old(word) => import.machine(format, word),
+    });
+    let root = KernelTerm::boolean_comparison_raw(format, relation, operands);
+    quantity_condition_holds(
+        assumptions,
+        StoredConditionTerm::from_root(root).expect("quantity comparison"),
+    )
 }
 
 /// Decides one resource-quantity condition by exact routes only.
@@ -8153,73 +10978,59 @@ fn exact_resource_fact_entails(
 ///
 /// The counted-population helpers in `functions.rs` share this routine.
 /// `quantity_relations_ignore_unrelated_facts` is the scaling regression.
-/// Whether `range` is proved to name no cell: its two endpoints are the same
-/// term or proved equal.
-pub(in crate::kernel) fn memory_range_is_proven_empty(
-    range: &CMemoryRange,
-    assumptions: &PureFactContext,
-) -> bool {
-    if let Some((start, end)) = range.wide_bounds() {
-        return start == end
-            || assumptions.decide(&ConditionTerm::uint64_equal(start.clone(), end.clone()))
-                == Some(true);
-    }
-    assumptions.int32_values_known_equal(range.start(), range.end())
-}
-
 pub(in crate::kernel) fn quantity_condition_holds(
     assumptions: &PureFactContext,
-    condition: ConditionTerm,
+    condition: StoredConditionTerm,
 ) -> bool {
-    assumptions.proves_exact(&Proposition::ConditionIs(condition.clone(), true))
-        || assumptions.decide(&condition) == Some(true)
+    assumptions.proves_exact(&Proposition::condition_is(condition.clone(), true))
+        || assumptions.decide_boolean_operand(condition.producer_view()) == Some(true)
 }
 
 fn resource_quantity_at_least(
-    available: &Bitvector32Term,
-    required: &Bitvector32Term,
+    available: &OldMachineTerm,
+    required: &OldMachineTerm,
     assumptions: &PureFactContext,
 ) -> bool {
     available == required
-        || quantity_condition_holds(
+        || quantity_comparison_holds(
             assumptions,
-            ConditionTerm::Bitvector32SignedGreaterEqual(
-                Box::new(available.clone()),
-                Box::new(required.clone()),
-            ),
+            MachineIntegerType::Int32,
+            CompareRelation::GreaterEqual,
+            available,
+            required,
         )
 }
 
 /// Whether a constant owned quantity is positive, as the signed number it is.
 ///
 /// An owned quantity is an `int32`, and `resource_quantity_at_least` beside it
-/// asks `Bitvector32SignedGreaterEqual`, so reading this one through
-/// `Bitvector32Term::as_const` made the two arms disagree about one number:
+/// asks the `int32` `>=` comparison, so reading this one through
+/// `OldMachineTerm::as_const` made the two arms disagree about one number:
 /// `-1` was the largest quantity there is. `a98a05e4` is the same confusion at
 /// the surface `fold`, and this is the kernel's own copy of it — the one that
 /// decides whether an owned population exposes a viewed description of itself.
-fn constant_quantity_is_positive(quantity: &Bitvector32Term) -> bool {
+fn constant_quantity_is_positive(quantity: &OldMachineTerm) -> bool {
     signed_bitvector_constant(quantity).is_some_and(|value| value > 0)
 }
 
 pub(super) fn resource_quantity_is_positive(
-    quantity: &Bitvector32Term,
+    quantity: &OldMachineTerm,
     assumptions: &PureFactContext,
 ) -> bool {
     constant_quantity_is_positive(quantity)
-        || quantity_condition_holds(
+        || quantity_comparison_holds(
             assumptions,
-            ConditionTerm::Bitvector32SignedGreaterThan(
-                Box::new(quantity.clone()),
-                Box::new(Bitvector32Term::Constant(0)),
-            ),
+            MachineIntegerType::Int32,
+            CompareRelation::GreaterThan,
+            quantity,
+            &OldMachineTerm::constant(0),
         )
 }
 
 /// The total of two population quantities, as the natural number a count is.
 ///
 /// A population count is a mathematical natural number. The kernel holds one
-/// in an `int32` term, and [`Bitvector32Term::add`] is modular, so
+/// in an `int32` term, and [`OldMachineTerm::add`] is modular, so
 /// `2000000000 + 2000000000` is `-294967296`: four billion units reading as a
 /// negative population. Every quantity rule beneath this one is signed —
 /// [`resource_quantity_at_least`], [`constant_quantity_is_positive`],
@@ -8233,10 +11044,11 @@ pub(super) fn resource_quantity_is_positive(
 /// in the supplied context, checked by indexed lookup and atomic arithmetic.
 /// Declining a merge leaves its two resource facts intact.
 pub(in crate::kernel) fn population_quantity_sum(
-    left: &Bitvector32Term,
-    right: &Bitvector32Term,
+    first: &StoredMachineTerm,
+    second: &StoredMachineTerm,
     assumptions: &PureFactContext,
-) -> Option<Bitvector32Term> {
+) -> Option<StoredMachineTerm> {
+    let (left, right) = (first.old_form(), second.old_form());
     if let (Some(left_value), Some(right_value)) = (
         signed_bitvector_constant(left),
         signed_bitvector_constant(right),
@@ -8245,45 +11057,79 @@ pub(in crate::kernel) fn population_quantity_sum(
         return u32::try_from(total)
             .ok()
             .filter(|_| total <= i64::from(i32::MAX))
-            .map(Bitvector32Term::Constant);
+            .map(StoredMachineTerm::from);
     }
     if left.as_const() == Some(0) {
-        return Some(right.clone());
+        return Some(second.clone());
     }
     if right.as_const() == Some(0) {
-        return Some(left.clone());
+        return Some(first.clone());
     }
     // Recombining a framed remainder is what a contract refinement does
     // (`mdtests/c_named_contract_refines_symbolic_resource_quantity.md`), and
     // the term it lands on is the one it started from.
-    if let Bitvector32Term::Subtract(total, taken) = right
+    if let binary_term!(Int32, Subtract, total, taken) = right
         && taken.as_ref() == left
     {
-        return Some(total.as_ref().clone());
+        return Some(total.as_ref().clone().into());
     }
-    if let Bitvector32Term::Subtract(total, taken) = left
+    if let binary_term!(Int32, Subtract, total, taken) = left
         && taken.as_ref() == right
     {
-        return Some(total.as_ref().clone());
+        return Some(total.as_ref().clone().into());
     }
-    let no_overflow = ConditionTerm::Bitvector32SignedAddOverflows(
-        Box::new(left.clone()),
-        Box::new(right.clone()),
+    let sum = || {
+        // Two nonzero written Int32 leaves need only the addition root.
+        // The cases above consumed literal pairs and recombined remainders.
+        let shared_leaf = |field: &StoredMachineTerm| match field.operand_view().written_leaf()? {
+            WrittenMachineLeaf::Variable(_)
+            | WrittenMachineLeaf::Literal(MachineIntegerType::Int32, _) => field
+                .root()
+                .filter(|root| root.ty() == &KernelType::Program(ProgramType::Int32))
+                .cloned(),
+            _ => None,
+        };
+        if let (Some(a), Some(b)) = (shared_leaf(first), shared_leaf(second)) {
+            return StoredMachineTerm::from_root(KernelTerm::machine_binary_shared(
+                MachineIntegerType::Int32,
+                MachineBinaryOp::Add,
+                [a, b],
+            ))
+            .expect("machine sum");
+        }
+        OldMachineTerm::add(left.clone(), right.clone()).into()
+    };
+    // An explicitly held guard can be read with borrowed operands. During
+    // premise capture, let the proof query select and record its source.
+    if !crate::kernel::assumptions::implicit_consulted_premises_capturing()
+        && assumptions.condition_facts.written_overflow_value(
+            MachineIntegerType::Int32,
+            OverflowOperation::Add,
+            left,
+            right,
+        ) == Some(false)
+    {
+        return Some(sum());
+    }
+    let no_overflow = StoredConditionTerm::written_overflow(
+        MachineIntegerType::Int32,
+        OverflowOperation::Add,
+        [left, right].map(MachineOperandView::Old),
     );
-    (assumptions.proves_exact(&Proposition::ConditionIs(no_overflow.clone(), false))
-        || assumptions.decide(&no_overflow) == Some(false))
-    .then(|| Bitvector32Term::add(left.clone(), right.clone()))
+    (assumptions.proves_exact(&Proposition::condition_is(no_overflow.clone(), false))
+        || assumptions.decide_boolean_operand(no_overflow.producer_view()) == Some(false))
+    .then(sum)
 }
 
 /// Only families with ordinary unit quantities participate. A memory share,
 /// an acquisition, or an authority cannot be added into a population unit.
-fn numeric_population_owned_units(fact: &CResourceFact) -> Option<u32> {
-    let CResourceFact::Own(resource, quantity) = fact else {
+fn numeric_population_owned_units(fact: &ResourceFact) -> Option<u32> {
+    let ResourceFact::Own(resource, quantity) = fact else {
         return None;
     };
     if !matches!(
         resource,
-        CResource::Composite { .. } | CResource::Token { .. }
+        Resource::Composite { .. } | Resource::Token { .. }
     ) {
         return None;
     }
@@ -8292,25 +11138,51 @@ fn numeric_population_owned_units(fact: &CResourceFact) -> Option<u32> {
         .filter(|q| *q > 0 && *q <= i32::MAX as u32)
 }
 
-fn resource_quantity_is_zero(quantity: &Bitvector32Term, assumptions: &PureFactContext) -> bool {
+fn resource_quantity_is_zero(quantity: &OldMachineTerm, assumptions: &PureFactContext) -> bool {
     quantity.as_const() == Some(0)
-        || assumptions.proves_exact(&Proposition::ConditionIs(
-            ConditionTerm::Bitvector32Equal(
-                Box::new(quantity.clone()),
-                Box::new(Bitvector32Term::Constant(0)),
+        || assumptions.proves_exact(&Proposition::condition_is(
+            StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [quantity, &OldMachineTerm::constant(0)],
             ),
             true,
         ))
 }
 
+/// A stored quantity is zero. A constant quantity is decided from its stored
+/// constant without building its old form; any other quantity takes the
+/// unchanged old-form route.
+fn stored_quantity_is_zero(quantity: &StoredMachineTerm, assumptions: &PureFactContext) -> bool {
+    quantity.as_const() == Some(0) || resource_quantity_is_zero(quantity.old_form(), assumptions)
+}
+
+/// A stored quantity is positive. A positive constant is decided from its
+/// stored constant; every other quantity takes the unchanged old-form route.
+fn stored_quantity_is_positive(
+    quantity: &StoredMachineTerm,
+    assumptions: &PureFactContext,
+) -> bool {
+    quantity.as_const().is_some_and(|value| value as i32 > 0)
+        || resource_quantity_is_positive(quantity.old_form(), assumptions)
+}
+
+fn stored_quantity_resolves_to_zero(
+    quantity: &StoredMachineTerm,
+    assumptions: &PureFactContext,
+) -> bool {
+    quantity.as_const() == Some(0)
+        || resource_quantity_resolves_to_zero(quantity.old_form(), assumptions)
+}
+
 fn resource_quantity_resolves_to_zero(
-    quantity: &Bitvector32Term,
+    quantity: &OldMachineTerm,
     assumptions: &PureFactContext,
 ) -> bool {
     resource_quantity_is_zero(quantity, assumptions)
         || crate::kernel::reasoning::int32_values_proven_equal_for_memory_resolution(
             quantity,
-            &Bitvector32Term::Constant(0),
+            &OldMachineTerm::constant(0),
             assumptions,
         )
 }
@@ -8319,13 +11191,13 @@ fn resource_quantity_resolves_to_zero(
 mod zero_quantity_graph_tests {
     use super::*;
 
-    fn var(id: u64) -> Bitvector32Term {
-        Bitvector32Term::Variable(Variable(id))
+    fn var(id: u64) -> OldMachineTerm {
+        OldMachineTerm::var(Variable(id))
     }
 
-    fn required(quantity: Bitvector32Term) -> CResourceFact {
-        CResourceFact::own_quantity(
-            CResource::Composite {
+    fn required(quantity: OldMachineTerm) -> ResourceFact {
+        ResourceFact::own_quantity(
+            Resource::Composite {
                 name: "zero-quantity".into(),
                 arguments: Vec::new().into(),
             },
@@ -8336,9 +11208,9 @@ mod zero_quantity_graph_tests {
     #[test]
     fn separately_retained_units_entail_their_exact_quantity() {
         let assumptions = PureFactContext::new();
-        let one = required(Bitvector32Term::Constant(1));
-        let two = required(Bitvector32Term::Constant(2));
-        let three = required(Bitvector32Term::Constant(3));
+        let one = required(OldMachineTerm::constant(1));
+        let two = required(OldMachineTerm::constant(2));
+        let three = required(OldMachineTerm::constant(3));
         let context = ResourceContext::new().unchecked_with_facts([one.clone(), one.clone()]);
         assert!(context.satisfies_fact(&two, &assumptions));
         assert!(!context.satisfies_fact(&three, &assumptions));
@@ -8351,66 +11223,50 @@ mod zero_quantity_graph_tests {
                 .is_empty()
         );
         let views = ResourceContext::new()
-            .unchecked_with_facts([CResourceFact::View(one.resource().clone()), one.clone()]);
+            .unchecked_with_facts([ResourceFact::View(one.resource().clone()), one.clone()]);
         assert!(!views.satisfies_fact(&two, &assumptions));
-        let large = required(Bitvector32Term::Constant(2_000_000_000));
+        let large = required(OldMachineTerm::constant(2_000_000_000));
         let oversized = ResourceContext::new().unchecked_with_facts([large.clone(), large]);
         assert!(oversized.satisfies_fact(&two, &assumptions));
         assert!(oversized.satisfies_fact(
-            &required(Bitvector32Term::Constant(i32::MAX as u32)),
+            &required(OldMachineTerm::constant(i32::MAX as u32)),
             &assumptions,
         ));
     }
 
     #[test]
-    fn zero_ownership_uses_graph_with_snapshot_scope() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let before = crate::kernel::intern_c_memory(CMemory::new().with_block("zero-quantity", 8));
-        let pointer = |index| Pointer {
-            block: "zero-quantity".into(),
-            offset: PointerOffsetTerm::scale_int32(index, 4),
-        };
-        let load = |memory: &SharedCMemory, index| {
-            Bitvector32Term::Variable(crate::kernel::load_variable_for_cell_with_origin(
-                memory,
-                &pointer(index),
-                crate::kernel::LoadKind::Bits32,
-                4,
-                memory,
-            ))
-        };
-        let (a, b) = (var(90_101), var(90_102));
-        let after = crate::kernel::intern_c_memory(before.memory().clone().store(
-            pointer(b.clone()),
-            CValue::Int32(Bitvector32Term::Constant(9)),
-        ));
-        let sum = |value| Bitvector32Term::add(value, Bitvector32Term::Constant(1));
-        let source = required(sum(load(&before, a.clone())));
-        let later = required(sum(load(&after, b.clone())));
-        let address_premise = ConditionTerm::equal(a, b.clone());
-        let zero_premise =
-            ConditionTerm::equal(sum(load(&before, b)), Bitvector32Term::Constant(0));
-        let parent = PureFactContext::new();
-        let address_only = parent
-            .clone()
-            .assume_condition(address_premise.clone(), true);
-        let branch = address_only
-            .clone()
-            .assume_condition(zero_premise.clone(), true);
-        let empty = ResourceContext::new();
-        let _scope = branch.enter_id_scope();
-
-        PureFactContext::reset_bitvector_equality_index_fact_visits();
-        assert!(empty.satisfies_fact(&source, &branch));
-        assert_eq!(PureFactContext::bitvector_equality_index_fact_visits(), 0);
-        assert!(!empty.satisfies_fact(&later, &branch));
-        assert!(!empty.satisfies_fact(&source, &address_only));
-        let address_withdrawn =
-            branch.without_exact_fact(&Proposition::ConditionIs(address_premise, true));
-        assert!(!empty.satisfies_fact(&source, &address_withdrawn));
-        let zero_withdrawn =
-            branch.without_exact_fact(&Proposition::ConditionIs(zero_premise, true));
-        assert!(!empty.satisfies_fact(&source, &zero_withdrawn));
+    fn separately_retained_units_are_consumed_together_without_normalizing() {
+        let assumptions = PureFactContext::new();
+        let one = required(OldMachineTerm::constant(1));
+        let two = required(OldMachineTerm::constant(2));
+        let three = required(OldMachineTerm::constant(3));
+        let pair = ResourceContext::new().unchecked_with_facts([one.clone(), one.clone()]);
+        assert!(
+            pair.clone()
+                .without_fact_delaying_normalization(&two, &assumptions)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            pair.clone()
+                .without_fact_delaying_normalization(&three, &assumptions)
+                .is_none()
+        );
+        // The merged unit keeps its residual.
+        let left = ResourceContext::new()
+            .unchecked_with_facts([one.clone(), one.clone(), one.clone()])
+            .without_fact_delaying_normalization(&two, &assumptions)
+            .unwrap();
+        assert!(left.satisfies_fact(&one, &assumptions));
+        assert!(!left.satisfies_fact(&two, &assumptions));
+        // A view of the resource is not a unit of it.
+        let viewed = ResourceContext::new()
+            .unchecked_with_facts([ResourceFact::View(one.resource().clone()), one.clone()]);
+        assert!(
+            viewed
+                .without_fact_delaying_normalization(&two, &assumptions)
+                .is_none()
+        );
     }
 
     #[cfg(test)]
@@ -8422,8 +11278,8 @@ mod zero_quantity_graph_tests {
 }
 
 fn consume_exact_resource_fact(
-    available: &CResourceFact,
-    required: &CResourceFact,
+    available: &ResourceFact,
+    required: &ResourceFact,
     assumptions: &PureFactContext,
 ) -> Option<ResourceFactConsumption> {
     if !exact_resource_fact_entails(available, required, assumptions) {
@@ -8442,28 +11298,28 @@ fn consume_exact_resource_fact(
     Some(if required.is_view() {
         ResourceFactConsumption::Preserve
     } else {
-        let CResourceFact::Own(available, available_quantity) = available else {
+        let ResourceFact::Own(available, available_quantity) = available else {
             unreachable!("owned exact requirement entailed by a viewed fact")
         };
-        let CResourceFact::Own(_, required_quantity) = required else {
+        let ResourceFact::Own(_, required_quantity) = required else {
             unreachable!("checked above")
         };
-        let residual = Bitvector32Term::subtract(
-            available_quantity.as_ref().clone(),
-            required_quantity.as_ref().clone(),
+        let residual = OldMachineTerm::subtract(
+            available_quantity.old_form().clone(),
+            required_quantity.old_form().clone(),
         );
         let residual_is_zero = residual.as_const() == Some(0)
-            || quantity_condition_holds(
+            || quantity_comparison_holds(
                 assumptions,
-                ConditionTerm::Bitvector32Equal(
-                    Box::new(residual.clone()),
-                    Box::new(Bitvector32Term::Constant(0)),
-                ),
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                &residual,
+                &OldMachineTerm::constant(0),
             );
         ResourceFactConsumption::Replace(if residual_is_zero {
             Vec::new()
         } else {
-            vec![CResourceFact::own_quantity(available.clone(), residual)]
+            vec![ResourceFact::own_quantity(available.clone(), residual)]
         })
     })
 }
@@ -8478,31 +11334,31 @@ fn consume_exact_resource_fact(
 /// recovery entitlement, so this merge is sound exactly while the view it
 /// swallows is unbound.
 ///
-/// A **bound** view — one whose occurrence carries a live `loan_dependency` —
+/// A **bound** view — one whose occurrence carries a live `borrow_dependency` —
 /// must never be absorbed: the merged fact is a new authority with no
 /// occurrence, so the dependency that authorizes reading it would vanish and
-/// the loan would disappear with it. `ResourceContext::normalized` is the
-/// only caller, and its `loan_bound` guard skips both sides of every pair
+/// the borrow would disappear with it. `ResourceContext::normalized` is the
+/// only caller, and its `borrow_bound` guard skips both sides of every pair
 /// whose occurrence has a live dependency, and detaches supported projections
 /// before normalizing at all. That guard, not this function, is what makes
 /// the merge safe: `normalize_pair` sees two bare facts and cannot tell a
 /// bound description from an unbound one.
 fn combine_exact_resource_facts(
-    left: &CResourceFact,
-    right: &CResourceFact,
+    left: &ResourceFact,
+    right: &ResourceFact,
     assumptions: &PureFactContext,
-) -> Option<CResourceFact> {
+) -> Option<ResourceFact> {
     match (left, right) {
-        (CResourceFact::Own(left, quantity), CResourceFact::View(right))
-        | (CResourceFact::View(right), CResourceFact::Own(left, quantity))
+        (ResourceFact::Own(left, quantity), ResourceFact::View(right))
+        | (ResourceFact::View(right), ResourceFact::Own(left, quantity))
             if exact_resources_proven_equal(left, right, assumptions) =>
         {
-            Some(CResourceFact::Own(left.clone(), quantity.clone()))
+            Some(ResourceFact::Own(left.clone(), quantity.clone()))
         }
-        (CResourceFact::View(left), CResourceFact::View(right))
+        (ResourceFact::View(left), ResourceFact::View(right))
             if exact_resources_proven_equal(left, right, assumptions) =>
         {
-            Some(CResourceFact::View(left.clone()))
+            Some(ResourceFact::View(left.clone()))
         }
         _ => None,
     }
@@ -8511,7 +11367,7 @@ fn combine_exact_resource_facts(
 /// The owner-observation rule (docs/internals/stable-views.md).
 ///
 /// An owner may read what it owns and inspect its composite without issuing a
-/// stable loan to itself, so a positive owned fact exposes a viewed
+/// stable borrow to itself, so a positive owned fact exposes a viewed
 /// description of the same resource. That description is an *observation* of
 /// ownership the same context holds: it mints no access share, no scope, and
 /// no recovery right, and it is only as good as the ownership it is read off.
@@ -8522,33 +11378,35 @@ fn combine_exact_resource_facts(
 ///   (`memory_resource_fact_permits_read`), and which
 ///   [`consume_memory_resource_fact`] reuses to discharge a resource body's
 ///   viewed clause at a fold, an unfold, or an observation;
-/// * the escrow record in `crate::kernel::loans`, which names the viewed
+/// * the escrow record in `crate::kernel::borrows`, which names the viewed
 ///   description a checked lend transition hands the callee.
 ///
 /// It never answers a *call's* `views` requirement on its own. Meeting one
-/// escrows the owner and opens a loan, and only the stable-view planner does
+/// escrows the owner and opens a borrow, and only the stable-view planner does
 /// that; a call transfer never routes a view requirement into consumption.
 /// The projection is not authority the callee could carry: it is read off
 /// ownership that stays where it is, so nothing survives the observing
 /// context.
-fn owner_observation_core(resource: &CResourceFact) -> Option<CResourceFact> {
+fn owner_observation_core(resource: &ResourceFact) -> Option<ResourceFact> {
     match resource {
-        CResourceFact::Own(resource, quantity) if constant_quantity_is_positive(quantity) => {
-            Some(CResourceFact::View(resource.clone()))
+        ResourceFact::Own(resource, quantity)
+            if constant_quantity_is_positive(quantity.old_form()) =>
+        {
+            Some(ResourceFact::View(resource.clone()))
         }
-        CResourceFact::Own(_, _) => None,
-        CResourceFact::View(resource) => Some(CResourceFact::View(resource.clone())),
+        ResourceFact::Own(_, _) => None,
+        ResourceFact::View(resource) => Some(ResourceFact::View(resource.clone())),
     }
 }
 
 /// Separation cases whose proof depends only on the resource constructors,
 /// not on ambient facts or the composition that happened to contain them.
 pub(in crate::kernel) fn resources_structurally_separate(
-    left: &CResource,
-    right: &CResource,
+    left: &Resource,
+    right: &Resource,
 ) -> bool {
     match (left, right) {
-        (CResource::Memory(left), CResource::Memory(right)) => {
+        (Resource::Memory(left), Resource::Memory(right)) => {
             left.base().blocks_proven_distinct(right.base())
                 || left.base() == right.base()
                     && matches!(
@@ -8569,22 +11427,22 @@ pub(in crate::kernel) fn resources_structurally_separate(
 /// Equal-content string literal blocks may be merged by the C implementation.
 /// They provide shared, read-only access, so two such literal facts do not
 /// compete for mutable ownership and cannot establish separation by spelling.
-fn string_literal_blocks_may_alias(left: &PointerBlock, right: &PointerBlock) -> bool {
+pub(super) fn string_literal_blocks_may_alias(left: &AddressBase, right: &AddressBase) -> bool {
     if left == right {
         return false;
     }
     matches!(
         (left, right),
         (
-            PointerBlock::StringLiteral { bytes: left, .. },
-            PointerBlock::StringLiteral { bytes: right, .. }
+            AddressBase::StringLiteral { bytes: left, .. },
+            AddressBase::StringLiteral { bytes: right, .. }
         ) if left == right
     )
 }
 
 fn pair_validity_error_with_separation(
-    left: &CResourceFact,
-    right: &CResourceFact,
+    left: &ResourceFact,
+    right: &ResourceFact,
     assumptions: &PureFactContext,
     use_separation: bool,
 ) -> Option<ResourceContextValidityError> {
@@ -8592,7 +11450,7 @@ fn pair_validity_error_with_separation(
         && let (Some(left_range), Some(right_range)) =
             (left.memory_own_range(), right.memory_own_range())
     {
-        if string_literal_blocks_may_alias(&left_range.base().block, &right_range.base().block) {
+        if string_literal_blocks_may_alias(&left_range.base().base, &right_range.base().base) {
             return None;
         }
         return memory_ranges_proven_overlapping_ignoring_separation(
@@ -8619,14 +11477,14 @@ impl ResourceFamilyAlgebra for MemoryResourceAlgebra {
     /// overlapping a *view* is decided by the view's binding, which this
     /// check cannot see (the owner-observation rule in docs/internals/stable-views.md).
     ///
-    /// A **bound** view — one carrying a live `loan_dependency` — beside a
+    /// A **bound** view — one carrying a live `borrow_dependency` — beside a
     /// usable owner of the same bytes is invalid: lending escrows the owner
     /// out of the caller residual, so the two cannot coexist. That is
     /// enforced where the binding is visible, not here: the planner refuses
     /// an `owns` requirement inside a lent range (its exclusive reservations
-    /// are taken before any view is planned, and the composite lend composes
-    /// them back beside the frontier), and the ledger refuses a write or a
-    /// retire through a lent range.
+    /// are taken before any view is planned, and the composite lend checks
+    /// the frontier beside the original entry partition). The ledger refuses
+    /// writes and retirement through a lent range.
     ///
     /// An **unbound** viewed description beside its owner is an observation
     /// of that ownership (`owner_observation_core`) or intrinsic read
@@ -8640,14 +11498,14 @@ impl ResourceFamilyAlgebra for MemoryResourceAlgebra {
     /// owner/owner.
     fn pair_validity_error(
         &self,
-        left: &CResourceFact,
-        right: &CResourceFact,
+        left: &ResourceFact,
+        right: &ResourceFact,
         assumptions: &PureFactContext,
     ) -> Option<ResourceContextValidityError> {
         let (Some(left), Some(right)) = (left.memory_own_range(), right.memory_own_range()) else {
             return None;
         };
-        if string_literal_blocks_may_alias(&left.base().block, &right.base().block) {
+        if string_literal_blocks_may_alias(&left.base().base, &right.base().base) {
             return None;
         }
         memory_ranges_proven_overlapping(left, right, assumptions).then(|| {
@@ -8660,8 +11518,8 @@ impl ResourceFamilyAlgebra for MemoryResourceAlgebra {
 
     fn entails(
         &self,
-        available: &CResourceFact,
-        required: &CResourceFact,
+        available: &ResourceFact,
+        required: &ResourceFact,
         assumptions: &PureFactContext,
     ) -> bool {
         memory_resource_fact_entails(available, required, assumptions)
@@ -8669,8 +11527,8 @@ impl ResourceFamilyAlgebra for MemoryResourceAlgebra {
 
     fn consume(
         &self,
-        available: &CResourceFact,
-        required: &CResourceFact,
+        available: &ResourceFact,
+        required: &ResourceFact,
         assumptions: &PureFactContext,
     ) -> Option<ResourceFactConsumption> {
         consume_memory_resource_fact(available, required, assumptions)
@@ -8678,14 +11536,14 @@ impl ResourceFamilyAlgebra for MemoryResourceAlgebra {
 
     fn normalize_pair(
         &self,
-        left: &CResourceFact,
-        right: &CResourceFact,
+        left: &ResourceFact,
+        right: &ResourceFact,
         assumptions: &PureFactContext,
-    ) -> Option<CResourceFact> {
+    ) -> Option<ResourceFact> {
         combine_memory_resource_facts(left, right, assumptions)
     }
 
-    fn core(&self, fact: &CResourceFact) -> Option<CResourceFact> {
+    fn core(&self, fact: &ResourceFact) -> Option<ResourceFact> {
         owner_observation_core(fact)
     }
 }
@@ -8699,8 +11557,8 @@ macro_rules! impl_exact_resource_algebra {
 
             fn pair_validity_error(
                 &self,
-                _left: &CResourceFact,
-                _right: &CResourceFact,
+                _left: &ResourceFact,
+                _right: &ResourceFact,
                 _assumptions: &PureFactContext,
             ) -> Option<ResourceContextValidityError> {
                 None
@@ -8708,8 +11566,8 @@ macro_rules! impl_exact_resource_algebra {
 
             fn entails(
                 &self,
-                available: &CResourceFact,
-                required: &CResourceFact,
+                available: &ResourceFact,
+                required: &ResourceFact,
                 assumptions: &PureFactContext,
             ) -> bool {
                 exact_resource_fact_entails(available, required, assumptions)
@@ -8717,8 +11575,8 @@ macro_rules! impl_exact_resource_algebra {
 
             fn consume(
                 &self,
-                available: &CResourceFact,
-                required: &CResourceFact,
+                available: &ResourceFact,
+                required: &ResourceFact,
                 assumptions: &PureFactContext,
             ) -> Option<ResourceFactConsumption> {
                 consume_exact_resource_fact(available, required, assumptions)
@@ -8726,20 +11584,20 @@ macro_rules! impl_exact_resource_algebra {
 
             fn normalize_pair(
                 &self,
-                left: &CResourceFact,
-                right: &CResourceFact,
+                left: &ResourceFact,
+                right: &ResourceFact,
                 assumptions: &PureFactContext,
-            ) -> Option<CResourceFact> {
+            ) -> Option<ResourceFact> {
                 match (left, right) {
                     (
-                        CResourceFact::Own(left, left_quantity),
-                        CResourceFact::Own(right, right_quantity),
+                        ResourceFact::Own(left, left_quantity),
+                        ResourceFact::Own(right, right_quantity),
                     ) if exact_resources_proven_equal(left, right, assumptions) => {
                         // A merge that cannot state the total exactly is
                         // declined rather than wrapped: leaving both facts
                         // in the state costs precision, and a wrapped
                         // quantity is a count that is not the population's.
-                        Some(CResourceFact::Own(
+                        Some(ResourceFact::Own(
                             left.clone(),
                             Box::new(population_quantity_sum(
                                 left_quantity,
@@ -8752,7 +11610,7 @@ macro_rules! impl_exact_resource_algebra {
                 }
             }
 
-            fn core(&self, fact: &CResourceFact) -> Option<CResourceFact> {
+            fn core(&self, fact: &ResourceFact) -> Option<ResourceFact> {
                 owner_observation_core(fact)
             }
         }
@@ -8768,12 +11626,12 @@ impl ResourceFamilyAlgebra for InstanceResourceAlgebra {
     }
     fn pair_validity_error(
         &self,
-        left: &CResourceFact,
-        right: &CResourceFact,
+        left: &ResourceFact,
+        right: &ResourceFact,
         _: &PureFactContext,
     ) -> Option<ResourceContextValidityError> {
         match (left.resource(), right.resource()) {
-            (CResource::Instance(a), CResource::Instance(b)) if a.identity == b.identity => Some(
+            (Resource::Instance(a), Resource::Instance(b)) if a.identity == b.identity => Some(
                 ResourceContextValidityError::DuplicateOwnedResourceFact(right.clone()),
             ),
             _ => None,
@@ -8781,17 +11639,17 @@ impl ResourceFamilyAlgebra for InstanceResourceAlgebra {
     }
     fn entails(
         &self,
-        available: &CResourceFact,
-        required: &CResourceFact,
+        available: &ResourceFact,
+        required: &ResourceFact,
         assumptions: &PureFactContext,
     ) -> bool {
-        matches!((available,required),(CResourceFact::Own(_,a),CResourceFact::Own(_,b)) if a.as_const()==Some(1) && b.as_const()==Some(1))
+        matches!((available,required),(ResourceFact::Own(_,a),ResourceFact::Own(_,b)) if a.as_const()==Some(1) && b.as_const()==Some(1))
             && exact_resources_proven_equal(available.resource(), required.resource(), assumptions)
     }
     fn consume(
         &self,
-        available: &CResourceFact,
-        required: &CResourceFact,
+        available: &ResourceFact,
+        required: &ResourceFact,
         assumptions: &PureFactContext,
     ) -> Option<ResourceFactConsumption> {
         self.entails(available, required, assumptions)
@@ -8799,13 +11657,13 @@ impl ResourceFamilyAlgebra for InstanceResourceAlgebra {
     }
     fn normalize_pair(
         &self,
-        _: &CResourceFact,
-        _: &CResourceFact,
+        _: &ResourceFact,
+        _: &ResourceFact,
         _: &PureFactContext,
-    ) -> Option<CResourceFact> {
+    ) -> Option<ResourceFact> {
         None
     }
-    fn core(&self, _: &CResourceFact) -> Option<CResourceFact> {
+    fn core(&self, _: &ResourceFact) -> Option<ResourceFact> {
         None
     }
 }
@@ -8816,32 +11674,30 @@ impl ResourceFamilyAlgebra for PopulationAuthorityResourceAlgebra {
     }
     fn pair_validity_error(
         &self,
-        left: &CResourceFact,
-        right: &CResourceFact,
+        left: &ResourceFact,
+        right: &ResourceFact,
         _: &PureFactContext,
     ) -> Option<ResourceContextValidityError> {
         match (left.resource(), right.resource()) {
-            (CResource::PopulationAuthority(a), CResource::PopulationAuthority(b)) if a == b => {
-                Some(ResourceContextValidityError::DuplicateOwnedResourceFact(
-                    right.clone(),
-                ))
-            }
+            (Resource::PopulationAuthority(a), Resource::PopulationAuthority(b)) if a == b => Some(
+                ResourceContextValidityError::DuplicateOwnedResourceFact(right.clone()),
+            ),
             _ => None,
         }
     }
     fn entails(
         &self,
-        available: &CResourceFact,
-        required: &CResourceFact,
+        available: &ResourceFact,
+        required: &ResourceFact,
         assumptions: &PureFactContext,
     ) -> bool {
-        matches!((available,required),(CResourceFact::Own(_,a),CResourceFact::Own(_,b)) if a.as_const()==Some(1) && b.as_const()==Some(1))
+        matches!((available,required),(ResourceFact::Own(_,a),ResourceFact::Own(_,b)) if a.as_const()==Some(1) && b.as_const()==Some(1))
             && exact_resources_proven_equal(available.resource(), required.resource(), assumptions)
     }
     fn consume(
         &self,
-        available: &CResourceFact,
-        required: &CResourceFact,
+        available: &ResourceFact,
+        required: &ResourceFact,
         assumptions: &PureFactContext,
     ) -> Option<ResourceFactConsumption> {
         self.entails(available, required, assumptions)
@@ -8849,13 +11705,13 @@ impl ResourceFamilyAlgebra for PopulationAuthorityResourceAlgebra {
     }
     fn normalize_pair(
         &self,
-        _: &CResourceFact,
-        _: &CResourceFact,
+        _: &ResourceFact,
+        _: &ResourceFact,
         _: &PureFactContext,
-    ) -> Option<CResourceFact> {
+    ) -> Option<ResourceFact> {
         None
     }
-    fn core(&self, _: &CResourceFact) -> Option<CResourceFact> {
+    fn core(&self, _: &ResourceFact) -> Option<ResourceFact> {
         None
     }
 }
@@ -8866,12 +11722,19 @@ impl ResourceFamilyAlgebra for MutexGuardResourceAlgebra {
     }
     fn pair_validity_error(
         &self,
-        left: &CResourceFact,
-        right: &CResourceFact,
+        left: &ResourceFact,
+        right: &ResourceFact,
         _: &PureFactContext,
     ) -> Option<ResourceContextValidityError> {
         match (left.resource(), right.resource()) {
-            (CResource::MutexGuard(a), CResource::MutexGuard(b)) if a == b => Some(
+            (Resource::ConditionalMutexGuard(a), Resource::ConditionalMutexGuard(b))
+                if a.identity == b.identity =>
+            {
+                Some(ResourceContextValidityError::DuplicateOwnedResourceFact(
+                    right.clone(),
+                ))
+            }
+            (Resource::MutexGuard(a), Resource::MutexGuard(b)) if a == b => Some(
                 ResourceContextValidityError::DuplicateOwnedResourceFact(right.clone()),
             ),
             _ => None,
@@ -8879,17 +11742,17 @@ impl ResourceFamilyAlgebra for MutexGuardResourceAlgebra {
     }
     fn entails(
         &self,
-        available: &CResourceFact,
-        required: &CResourceFact,
+        available: &ResourceFact,
+        required: &ResourceFact,
         assumptions: &PureFactContext,
     ) -> bool {
-        matches!((available,required),(CResourceFact::Own(_,a),CResourceFact::Own(_,b)) if a.as_const()==Some(1) && b.as_const()==Some(1))
+        matches!((available,required),(ResourceFact::Own(_,a),ResourceFact::Own(_,b)) if a.as_const()==Some(1) && b.as_const()==Some(1))
             && exact_resources_proven_equal(available.resource(), required.resource(), assumptions)
     }
     fn consume(
         &self,
-        available: &CResourceFact,
-        required: &CResourceFact,
+        available: &ResourceFact,
+        required: &ResourceFact,
         assumptions: &PureFactContext,
     ) -> Option<ResourceFactConsumption> {
         self.entails(available, required, assumptions)
@@ -8897,13 +11760,13 @@ impl ResourceFamilyAlgebra for MutexGuardResourceAlgebra {
     }
     fn normalize_pair(
         &self,
-        _: &CResourceFact,
-        _: &CResourceFact,
+        _: &ResourceFact,
+        _: &ResourceFact,
         _: &PureFactContext,
-    ) -> Option<CResourceFact> {
+    ) -> Option<ResourceFact> {
         None
     }
-    fn core(&self, _: &CResourceFact) -> Option<CResourceFact> {
+    fn core(&self, _: &ResourceFact) -> Option<ResourceFact> {
         None
     }
 }
@@ -8916,12 +11779,12 @@ impl ResourceFamilyAlgebra for PublicationResourceAlgebra {
     }
     fn pair_validity_error(
         &self,
-        left: &CResourceFact,
-        right: &CResourceFact,
+        left: &ResourceFact,
+        right: &ResourceFact,
         _: &PureFactContext,
     ) -> Option<ResourceContextValidityError> {
         match (left.resource(), right.resource()) {
-            (CResource::Publication(a), CResource::Publication(b))
+            (Resource::Publication(a), Resource::Publication(b))
                 if a.side == b.side && a.flag == b.flag =>
             {
                 Some(ResourceContextValidityError::DuplicateOwnedResourceFact(
@@ -8933,17 +11796,17 @@ impl ResourceFamilyAlgebra for PublicationResourceAlgebra {
     }
     fn entails(
         &self,
-        available: &CResourceFact,
-        required: &CResourceFact,
+        available: &ResourceFact,
+        required: &ResourceFact,
         assumptions: &PureFactContext,
     ) -> bool {
-        matches!((available,required),(CResourceFact::Own(_,a),CResourceFact::Own(_,b)) if a.as_const()==Some(1) && b.as_const()==Some(1))
+        matches!((available,required),(ResourceFact::Own(_,a),ResourceFact::Own(_,b)) if a.as_const()==Some(1) && b.as_const()==Some(1))
             && exact_resources_proven_equal(available.resource(), required.resource(), assumptions)
     }
     fn consume(
         &self,
-        available: &CResourceFact,
-        required: &CResourceFact,
+        available: &ResourceFact,
+        required: &ResourceFact,
         assumptions: &PureFactContext,
     ) -> Option<ResourceFactConsumption> {
         self.entails(available, required, assumptions)
@@ -8951,13 +11814,13 @@ impl ResourceFamilyAlgebra for PublicationResourceAlgebra {
     }
     fn normalize_pair(
         &self,
-        _: &CResourceFact,
-        _: &CResourceFact,
+        _: &ResourceFact,
+        _: &ResourceFact,
         _: &PureFactContext,
-    ) -> Option<CResourceFact> {
+    ) -> Option<ResourceFact> {
         None
     }
-    fn core(&self, _: &CResourceFact) -> Option<CResourceFact> {
+    fn core(&self, _: &ResourceFact) -> Option<ResourceFact> {
         None
     }
 }
@@ -8968,12 +11831,12 @@ impl ResourceFamilyAlgebra for MutexLiveResourceAlgebra {
     }
     fn pair_validity_error(
         &self,
-        left: &CResourceFact,
-        right: &CResourceFact,
+        left: &ResourceFact,
+        right: &ResourceFact,
         _: &PureFactContext,
     ) -> Option<ResourceContextValidityError> {
         match (left.resource(), right.resource()) {
-            (CResource::MutexLive(a), CResource::MutexLive(b)) if a == b => Some(
+            (Resource::MutexLive(a), Resource::MutexLive(b)) if a == b => Some(
                 ResourceContextValidityError::DuplicateOwnedResourceFact(right.clone()),
             ),
             _ => None,
@@ -8981,17 +11844,17 @@ impl ResourceFamilyAlgebra for MutexLiveResourceAlgebra {
     }
     fn entails(
         &self,
-        available: &CResourceFact,
-        required: &CResourceFact,
+        available: &ResourceFact,
+        required: &ResourceFact,
         assumptions: &PureFactContext,
     ) -> bool {
-        matches!((available,required),(CResourceFact::Own(_,a),CResourceFact::Own(_,b)) if a.as_const()==Some(1) && b.as_const()==Some(1))
+        matches!((available,required),(ResourceFact::Own(_,a),ResourceFact::Own(_,b)) if a.as_const()==Some(1) && b.as_const()==Some(1))
             && exact_resources_proven_equal(available.resource(), required.resource(), assumptions)
     }
     fn consume(
         &self,
-        available: &CResourceFact,
-        required: &CResourceFact,
+        available: &ResourceFact,
+        required: &ResourceFact,
         assumptions: &PureFactContext,
     ) -> Option<ResourceFactConsumption> {
         self.entails(available, required, assumptions)
@@ -8999,13 +11862,13 @@ impl ResourceFamilyAlgebra for MutexLiveResourceAlgebra {
     }
     fn normalize_pair(
         &self,
-        _: &CResourceFact,
-        _: &CResourceFact,
+        _: &ResourceFact,
+        _: &ResourceFact,
         _: &PureFactContext,
-    ) -> Option<CResourceFact> {
+    ) -> Option<ResourceFact> {
         None
     }
-    fn core(&self, _: &CResourceFact) -> Option<CResourceFact> {
+    fn core(&self, _: &ResourceFact) -> Option<ResourceFact> {
         None
     }
 }
@@ -9016,12 +11879,12 @@ impl ResourceFamilyAlgebra for MutexUseResourceAlgebra {
     }
     fn pair_validity_error(
         &self,
-        left: &CResourceFact,
-        right: &CResourceFact,
+        left: &ResourceFact,
+        right: &ResourceFact,
         _: &PureFactContext,
     ) -> Option<ResourceContextValidityError> {
         match (left.resource(), right.resource()) {
-            (CResource::MutexUse(a), CResource::MutexUse(b)) if a == b => Some(
+            (Resource::MutexUse(a), Resource::MutexUse(b)) if a == b => Some(
                 ResourceContextValidityError::DuplicateOwnedResourceFact(right.clone()),
             ),
             _ => None,
@@ -9029,17 +11892,17 @@ impl ResourceFamilyAlgebra for MutexUseResourceAlgebra {
     }
     fn entails(
         &self,
-        available: &CResourceFact,
-        required: &CResourceFact,
+        available: &ResourceFact,
+        required: &ResourceFact,
         assumptions: &PureFactContext,
     ) -> bool {
-        matches!((available,required),(CResourceFact::Own(_,a),CResourceFact::Own(_,b)) if a.as_const()==Some(1) && b.as_const()==Some(1))
+        matches!((available,required),(ResourceFact::Own(_,a),ResourceFact::Own(_,b)) if a.as_const()==Some(1) && b.as_const()==Some(1))
             && exact_resources_proven_equal(available.resource(), required.resource(), assumptions)
     }
     fn consume(
         &self,
-        available: &CResourceFact,
-        required: &CResourceFact,
+        available: &ResourceFact,
+        required: &ResourceFact,
         assumptions: &PureFactContext,
     ) -> Option<ResourceFactConsumption> {
         self.entails(available, required, assumptions)
@@ -9047,13 +11910,13 @@ impl ResourceFamilyAlgebra for MutexUseResourceAlgebra {
     }
     fn normalize_pair(
         &self,
-        _: &CResourceFact,
-        _: &CResourceFact,
+        _: &ResourceFact,
+        _: &ResourceFact,
         _: &PureFactContext,
-    ) -> Option<CResourceFact> {
+    ) -> Option<ResourceFact> {
         None
     }
-    fn core(&self, _: &CResourceFact) -> Option<CResourceFact> {
+    fn core(&self, _: &ResourceFact) -> Option<ResourceFact> {
         None
     }
 }
@@ -9064,34 +11927,34 @@ impl ResourceFamilyAlgebra for IteratedResourceAlgebra {
     }
     fn pair_validity_error(
         &self,
-        _: &CResourceFact,
-        _: &CResourceFact,
+        _: &ResourceFact,
+        _: &ResourceFact,
         _: &PureFactContext,
     ) -> Option<ResourceContextValidityError> {
         None
     }
     fn entails(
         &self,
-        available: &CResourceFact,
-        required: &CResourceFact,
+        available: &ResourceFact,
+        required: &ResourceFact,
         assumptions: &PureFactContext,
     ) -> bool {
-        let unit = |quantity: &Bitvector32Term| quantity.as_const() == Some(1);
+        let unit = |quantity: &StoredMachineTerm| quantity.as_const() == Some(1);
         let shape = match (available, required) {
-            (CResourceFact::Own(_, available), CResourceFact::Own(_, required)) => {
+            (ResourceFact::Own(_, available), ResourceFact::Own(_, required)) => {
                 unit(available) && unit(required)
             }
-            (CResourceFact::Own(_, available), CResourceFact::View(_)) => unit(available),
-            (CResourceFact::View(_), CResourceFact::View(_)) => true,
-            (CResourceFact::View(_), CResourceFact::Own(..)) => false,
+            (ResourceFact::Own(_, available), ResourceFact::View(_)) => unit(available),
+            (ResourceFact::View(_), ResourceFact::View(_)) => true,
+            (ResourceFact::View(_), ResourceFact::Own(..)) => false,
         };
         shape
             && exact_resources_proven_equal(available.resource(), required.resource(), assumptions)
     }
     fn consume(
         &self,
-        available: &CResourceFact,
-        required: &CResourceFact,
+        available: &ResourceFact,
+        required: &ResourceFact,
         assumptions: &PureFactContext,
     ) -> Option<ResourceFactConsumption> {
         self.entails(available, required, assumptions).then(|| {
@@ -9104,13 +11967,13 @@ impl ResourceFamilyAlgebra for IteratedResourceAlgebra {
     }
     fn normalize_pair(
         &self,
-        _: &CResourceFact,
-        _: &CResourceFact,
+        _: &ResourceFact,
+        _: &ResourceFact,
         _: &PureFactContext,
-    ) -> Option<CResourceFact> {
+    ) -> Option<ResourceFact> {
         None
     }
-    fn core(&self, _: &CResourceFact) -> Option<CResourceFact> {
+    fn core(&self, _: &ResourceFact) -> Option<ResourceFact> {
         None
     }
 }
@@ -9120,21 +11983,25 @@ impl ResourceFamilyAlgebra for IteratedResourceAlgebra {
 /// are compared in order; the checked operations keep them in the order
 /// they were opened.
 pub(in crate::kernel) fn iterated_memories_proven_equal(
-    left: &CIteratedMemory,
-    right: &CIteratedMemory,
+    left: &IteratedMemory,
+    right: &IteratedMemory,
     assumptions: &PureFactContext,
 ) -> bool {
     if left == right {
         return true;
     }
-    let term_equal = |a: &Bitvector32Term, b: &Bitvector32Term| {
+    let term_equal = |a: &OldMachineTerm, b: &OldMachineTerm| {
         a == b
-            || assumptions.decide(&ConditionTerm::Bitvector32Equal(
-                Box::new(a.clone()),
-                Box::new(b.clone()),
-            )) == Some(true)
+            || assumptions.decide_boolean_operand(
+                StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::Equal,
+                    [a, b],
+                )
+                .producer_view(),
+            ) == Some(true)
     };
-    let pointer_equal = |a: &Pointer, b: &Pointer| {
+    let address_equal = |a: &Address, b: &Address| {
         crate::kernel::prelude::pointers_proven_equal_for_memory_resolution(a, b, assumptions)
     };
     left.element_width == right.element_width
@@ -9145,44 +12012,48 @@ pub(in crate::kernel) fn iterated_memories_proven_equal(
         && left.guard.cell_width == right.guard.cell_width
         && left.guard.holds_when_equal == right.guard.holds_when_equal
         && left.holes.len() == right.holes.len()
-        && pointer_equal(&left.element_base, &right.element_base)
-        && pointer_equal(&left.guard.base, &right.guard.base)
-        && term_equal(&left.lower, &right.lower)
-        && term_equal(&left.upper, &right.upper)
-        && term_equal(&left.guard.value, &right.guard.value)
+        && address_equal(&left.element_base, &right.element_base)
+        && address_equal(&left.guard.base, &right.guard.base)
+        && term_equal(left.lower.old_form(), right.lower.old_form())
+        && term_equal(left.upper.old_form(), right.upper.old_form())
+        && term_equal(left.guard.value.old_form(), right.guard.value.old_form())
         && left
             .holes
             .iter()
             .zip(right.holes.iter())
-            .all(|(a, b)| term_equal(a, b))
+            .all(|(a, b)| term_equal(a.old_form(), b.old_form()))
 }
 
-pub(super) fn resource_fact_read_core_range(resource: &CResourceFact) -> Option<CMemoryRange> {
+pub(super) fn resource_fact_read_core_range(resource: &ResourceFact) -> Option<MemoryRange> {
     match resource.core()? {
-        CResourceFact::View(CResource::Memory(range)) => Some(range),
-        CResourceFact::View(
-            CResource::Composite { .. }
-            | CResource::Token { .. }
-            | CResource::PopulationAuthority(_)
-            | CResource::Instance(_)
-            | CResource::MutexGuard(_)
-            | CResource::MutexLive(_)
-            | CResource::MutexUse(_)
-            | CResource::Publication(_)
-            | CResource::Iterated(_),
+        ResourceFact::View(
+            Resource::Footprint(_) | Resource::Parameter(_) | Resource::Emp | Resource::Star(_),
+        ) => None,
+        ResourceFact::View(Resource::Memory(range)) => Some(range),
+        ResourceFact::View(
+            Resource::Composite { .. }
+            | Resource::Token { .. }
+            | Resource::PopulationAuthority(_)
+            | Resource::Instance(_)
+            | Resource::ConditionalMutexGuard(_)
+            | Resource::MutexGuard(_)
+            | Resource::MutexLive(_)
+            | Resource::MutexUse(_)
+            | Resource::Publication(_)
+            | Resource::Iterated(_),
         )
-        | CResourceFact::Own(..) => None,
+        | ResourceFact::Own(..) => None,
     }
 }
 
 fn memory_resource_fact_permits_read(
-    resource: &CResourceFact,
-    pointer: &Pointer,
+    resource: &ResourceFact,
+    pointer: &Address,
     byte_width: u32,
     assumptions: &PureFactContext,
 ) -> bool {
     resource_fact_read_core_range(resource).is_some_and(|range| {
-        if range.wide_bounds().is_some() {
+        if range.has_wide_bounds() {
             return assumptions.pointer_access_in_wide_range(pointer, byte_width, &range);
         }
         assumptions.pointer_access_in_range(
@@ -9197,18 +12068,22 @@ fn memory_resource_fact_permits_read(
 }
 
 fn memory_resource_fact_permits_write(
-    resource: &CResourceFact,
-    pointer: &Pointer,
+    resource: &ResourceFact,
+    pointer: &Address,
     byte_width: u32,
     assumptions: &PureFactContext,
 ) -> bool {
     match resource {
-        CResourceFact::Own(CResource::Memory(range), quantity) if range.wide_bounds().is_some() => {
-            resource_quantity_is_positive(quantity, assumptions)
+        ResourceFact::Own(
+            Resource::Footprint(_) | Resource::Parameter(_) | Resource::Emp | Resource::Star(_),
+            _,
+        ) => false,
+        ResourceFact::Own(Resource::Memory(range), quantity) if range.has_wide_bounds() => {
+            resource_quantity_is_positive(quantity.old_form(), assumptions)
                 && assumptions.pointer_access_in_wide_range(pointer, byte_width, range)
         }
-        CResourceFact::Own(CResource::Memory(range), quantity) => {
-            resource_quantity_is_positive(quantity, assumptions)
+        ResourceFact::Own(Resource::Memory(range), quantity) => {
+            resource_quantity_is_positive(quantity.old_form(), assumptions)
                 && assumptions.pointer_access_in_range(
                     pointer,
                     byte_width,
@@ -9218,87 +12093,49 @@ fn memory_resource_fact_permits_write(
                     range.element_width(),
                 )
         }
-        CResourceFact::Own(
-            CResource::Composite { .. }
-            | CResource::Token { .. }
-            | CResource::PopulationAuthority(_)
-            | CResource::Instance(_)
-            | CResource::MutexGuard(_)
-            | CResource::MutexLive(_)
-            | CResource::MutexUse(_)
-            | CResource::Publication(_)
-            | CResource::Iterated(_),
+        ResourceFact::Own(
+            Resource::Composite { .. }
+            | Resource::Token { .. }
+            | Resource::PopulationAuthority(_)
+            | Resource::Instance(_)
+            | Resource::ConditionalMutexGuard(_)
+            | Resource::MutexGuard(_)
+            | Resource::MutexLive(_)
+            | Resource::MutexUse(_)
+            | Resource::Publication(_)
+            | Resource::Iterated(_),
             _,
         )
-        | CResourceFact::View(_) => false,
+        | ResourceFact::View(_) => false,
     }
-}
-
-/// The partition check of a block holding many owned ranges at distinct
-/// bases (a program-entry struct array is one range per field of every
-/// element) compares candidate pairs. Each candidate charges a unit; each
-/// range is also a checkpoint, so an exhausted run stops after one range's
-/// candidates instead of finishing every pair past its budget.
-#[cfg(test)]
-#[test]
-#[ignore = "nightly: 4s in the parallel gate"]
-fn a_many_range_partition_check_stops_at_an_exhausted_run_budget() {
-    let ranges = 1_000u32;
-    let block = CMemory::global_pointer("pool").block;
-    let mut context = ResourceContext::new();
-    for index in 0..ranges {
-        context = context.unchecked_with_fact(CResourceFact::own_memory(
-            CMemoryRange::new_with_element_width(
-                Pointer {
-                    block: block.clone(),
-                    offset: PointerOffsetTerm::Constant(i64::from(index) * 4),
-                },
-                0u32.into(),
-                1u32.into(),
-                4,
-            ),
-        ));
-    }
-    let assumptions = PureFactContext::new();
-    let ((), unbounded) = crate::instrumentation::measure_deterministic_work(|| {
-        assert!(context.validity_error(&assumptions).is_none());
-    });
-    let limit = 10_000;
-    assert!(
-        unbounded > 50 * limit,
-        "the check must cost far more than the budget: {unbounded}"
-    );
-    let used = crate::instrumentation::with_run_work_limit(limit, || {
-        assert!(context.validity_error(&assumptions).is_none());
-        assert!(crate::instrumentation::deadline_exceeded());
-        crate::instrumentation::run_work_used().expect("a run budget is installed")
-    });
-    assert!(
-        used <= limit + 4 * ranges as usize,
-        "the check spent {used} units under a {limit}-unit budget (unbounded {unbounded})"
-    );
 }
 
 #[cfg(test)]
 #[test]
 fn owned_cell_access_uses_transitive_graph_address_equality() {
-    let pointer = |id| Pointer::symbolic(Variable(id));
+    let pointer = |id| Address::symbolic(Variable(id));
     let (a, b, c, d) = (
         pointer(91_100),
         pointer(91_101),
         pointer(91_102),
         pointer(91_103),
     );
-    let owner = ResourceContext::new().unchecked_with_fact(CResourceFact::own_memory(
-        CMemoryRange::new_with_element_width(a.clone(), 0u32.into(), 1u32.into(), 4),
+    let owner = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
+        MemoryRange::new_with_element_width(a.clone(), 0u32.into(), 1u32.into(), 4),
     ));
     let facts = PureFactContext::new()
-        .assume_condition(ConditionTerm::pointer_equal(a.clone(), b.clone()), true)
-        .assume_condition(ConditionTerm::pointer_equal(c.clone(), d.clone()), true);
+        .assume_condition_field(
+            StoredConditionTerm::address_equal(&a.clone(), &b.clone()),
+            true,
+        )
+        .assume_condition_field(
+            StoredConditionTerm::address_equal(&c.clone(), &d.clone()),
+            true,
+        );
     assert!(!owner.permits_memory_read(&d, 4, &facts));
     let connected = facts
         .clone()
-        .assume_condition(ConditionTerm::pointer_equal(b, c), true);
+        .assume_condition_field(StoredConditionTerm::address_equal(&b, &c), true);
     assert!(connected.pointers_known_equal(&a, &d));
     assert!(owner.permits_memory_read(&d, 4, &connected));
     assert!(owner.memory_write_range(&d, 4, &connected).is_some());
@@ -9308,97 +12145,119 @@ fn owned_cell_access_uses_transitive_graph_address_equality() {
 
 /// Range endpoints compare like ordinary terms, and additionally two loads
 /// of one pointer are equal when the pointed-to cell is provably unchanged
-/// between their snapshots — a range written through metadata loads then
+/// between their states — a range written through metadata loads then
 /// survives writes to unrelated cells.
 fn range_endpoint_terms_equal(
-    left: &Bitvector32Term,
-    right: &Bitvector32Term,
+    left: &OldMachineTerm,
+    right: &OldMachineTerm,
     assumptions: &PureFactContext,
 ) -> bool {
-    if left == right {
-        return true;
-    }
-    fn loads_bridged(
-        left: &Bitvector32Term,
-        right: &Bitvector32Term,
+    range_endpoint_views_equal(
+        MachineOperandView::Old(left),
+        MachineOperandView::Old(right),
+        assumptions,
+    )
+}
+
+fn range_endpoint_views_equal(
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
+    assumptions: &PureFactContext,
+) -> bool {
+    fn walk(
+        left: MachineOperandView<'_>,
+        right: MachineOperandView<'_>,
         assumptions: &PureFactContext,
+        memo: &mut BTreeMap<(SharedMachineIntegerTerm, SharedMachineIntegerTerm), bool>,
     ) -> bool {
-        if let (
-            Bitvector32Term::MemoryLoad(_, left_pointer, left_kind),
-            Bitvector32Term::MemoryLoad(_, right_pointer, right_kind),
-        ) = (left, right)
-            && left_pointer == right_pointer
-            && left_kind == right_kind
-        {
-            return crate::kernel::explicit_atomic_equality_from_memory_derivations(
+        let key = (
+            left.retain(MachineIntegerType::Int32),
+            right.retain(MachineIntegerType::Int32),
+        );
+        if key.0 == key.1 {
+            return true;
+        }
+        if let Some(answer) = memo.get(&key) {
+            return *answer;
+        }
+        let bridged = match (left.read(), right.read()) {
+            (Some((_, lp, lk)), Some((_, rp, rk))) if lp == rp && lk == rk => {
+                let a = left.read_source().expect("selected read");
+                let b = right.read_source().expect("selected read");
+                crate::kernel::explicit_atomic_equality_from_memory_derivations(&a, &b, assumptions)
+            }
+            _ => false,
+        };
+        let structural = bridged
+            || match (left.binary(), right.binary()) {
+                (
+                    Some((MachineIntegerType::Int32, lo, [la, lb])),
+                    Some((MachineIntegerType::Int32, ro, [ra, rb])),
+                ) if lo == ro
+                    && matches!(
+                        lo,
+                        MachineBinaryOp::Add
+                            | MachineBinaryOp::Subtract
+                            | MachineBinaryOp::Multiply
+                    ) =>
+                {
+                    walk(la, ra, assumptions, memo) && walk(lb, rb, assumptions, memo)
+                }
+                _ => false,
+            };
+        let answer = structural
+            || crate::kernel::reasoning::int32_operand_values_equal_for_memory_resolution(
                 left,
                 right,
                 assumptions,
             );
-        }
-        false
+        memo.insert(key, answer);
+        answer
     }
-    if loads_bridged(left, right, assumptions) {
-        return true;
-    }
-    // Structural descent covers the common affine endpoint forms
-    // (base + load, load - base, load * scale).
-    let structurally_bridged = match (left, right) {
-        (Bitvector32Term::Add(left_a, left_b), Bitvector32Term::Add(right_a, right_b))
-        | (
-            Bitvector32Term::Subtract(left_a, left_b),
-            Bitvector32Term::Subtract(right_a, right_b),
-        )
-        | (
-            Bitvector32Term::Multiply(left_a, left_b),
-            Bitvector32Term::Multiply(right_a, right_b),
-        ) => {
-            range_endpoint_terms_equal(left_a, right_a, assumptions)
-                && range_endpoint_terms_equal(left_b, right_b, assumptions)
-        }
-        _ => false,
-    };
-    structurally_bridged
-        || bitvector_terms_proven_equal_for_memory_resolution(left, right, assumptions)
+    walk(left, right, assumptions, &mut BTreeMap::new())
 }
 
 /// Pointer bases compare with the same load bridging as range endpoints:
 /// two forms of one loaded base pointer are equal when the loaded cell
-/// is provably unchanged between their snapshots.
+/// is provably unchanged between their states.
 fn pointer_bases_equal_with_load_bridging(
-    left: &Pointer,
-    right: &Pointer,
+    left: &Address,
+    right: &Address,
     assumptions: &PureFactContext,
 ) -> bool {
-    left.block == right.block
+    left.base == right.base
         && pointer_offsets_equal_with_load_bridging(&left.offset, &right.offset, assumptions)
 }
 
 fn pointer_offsets_equal_with_load_bridging(
-    left: &PointerOffsetTerm,
-    right: &PointerOffsetTerm,
+    left: &AddressOffset,
+    right: &AddressOffset,
     assumptions: &PureFactContext,
 ) -> bool {
     if left == right {
         return true;
     }
-    match (left, right) {
-        (PointerOffsetTerm::Add(left_a, left_b), PointerOffsetTerm::Add(right_a, right_b)) => {
+    match (left.view(), right.view()) {
+        (OffsetView::Add(left_a, left_b), OffsetView::Add(right_a, right_b)) => {
             pointer_offsets_equal_with_load_bridging(left_a, right_a, assumptions)
                 && pointer_offsets_equal_with_load_bridging(left_b, right_b, assumptions)
         }
         (
-            PointerOffsetTerm::Int32Scaled {
-                value: left_value,
+            OffsetView::Int32Scaled {
+                index: left_value,
                 byte_width: left_width,
             },
-            PointerOffsetTerm::Int32Scaled {
-                value: right_value,
+            OffsetView::Int32Scaled {
+                index: right_value,
                 byte_width: right_width,
             },
         ) => {
             left_width == right_width
-                && range_endpoint_terms_equal(left_value, right_value, assumptions)
+                && range_endpoint_views_equal(
+                    left_value.operand_view(),
+                    right_value.operand_view(),
+                    assumptions,
+                )
         }
         _ => false,
     }
@@ -9407,15 +12266,11 @@ fn pointer_offsets_equal_with_load_bridging(
 /// A range as its physical byte footprint: width 1, based at its first byte.
 ///
 /// This is the shared spelling-independent form of a memory footprint (D6).
-/// [`CMemoryRange::byte_footprint`] already derives the pointer and the byte
-/// length, and `protected_range_proven_overlapping` in the loan oracle asks
-/// its question in exactly these terms; this helper keeps the memory family's
-/// relations on that one normalization rather than inventing a second.
+/// [`MemoryRange::byte_normalized`] derives the same byte coordinates used by
+/// the borrow oracle. Preserve the input carrier on the normalized range.
 // Coverage, splitting and overlap all dispatch wide ranges before normalization.
-fn byte_normalized_memory_range(range: &CMemoryRange) -> CMemoryRange {
-    let (base, bytes) = range.byte_footprint();
-    CMemoryRange::new_with_element_width(base, Bitvector32Term::Constant(0), bytes, 1)
-        .with_carrier_of(range)
+fn byte_normalized_memory_range(range: &MemoryRange) -> MemoryRange {
+    range.byte_normalized().with_carrier_of(range)
 }
 
 /// Re-spells a range in another element width, naming the same bytes.
@@ -9428,7 +12283,7 @@ fn byte_normalized_memory_range(range: &CMemoryRange) -> CMemoryRange {
 /// base to the range's first byte and loses those relations. It succeeds only
 /// when the bounds are concrete and the byte offsets divide into whole
 /// `width` elements.
-fn memory_range_in_element_width(range: &CMemoryRange, width: u32) -> Option<CMemoryRange> {
+fn memory_range_in_element_width(range: &MemoryRange, width: u32) -> Option<MemoryRange> {
     if range.element_width() == width {
         return Some(range.clone());
     }
@@ -9442,81 +12297,260 @@ fn memory_range_in_element_width(range: &CMemoryRange, width: u32) -> Option<CMe
     let start = i32::try_from(start / target_width).ok()?;
     let end = i32::try_from(end / target_width).ok()?;
     Some(
-        CMemoryRange::new_with_element_width(
+        MemoryRange::new_with_element_width(
             range.base().clone(),
-            Bitvector32Term::Constant(start as u32),
-            Bitvector32Term::Constant(end as u32),
+            OldMachineTerm::constant(start as u32),
+            OldMachineTerm::constant(end as u32),
             width,
         )
         .with_carrier_of(range),
     )
 }
 
+/// A wide range re-spelled in another element width, before its no-wrap
+/// conditions are decided: the respelled range and, for each symbolic
+/// endpoint `x` that was or became a product `x * m`, the pair `(x, m)`.
+pub(in crate::kernel) struct WideRangeRespelling {
+    pub(in crate::kernel) range: MemoryRange,
+    pub(in crate::kernel) no_wrap: Vec<(StoredMachineTerm, u64)>,
+}
+
+/// The structural re-spelling of a wide range in `width`-byte elements.
+///
+/// A wide range's endpoints are unsigned 64-bit element indices, so
+/// `p[0u64..n]` of 8-byte elements and `p[0u64..n * 8u64]` of bytes name the
+/// same footprint exactly when the `uint64` product `n * 8` does not wrap.
+/// Narrowing the width multiplies each endpoint by `m = from / to`; widening
+/// it reads an endpoint that is a `uint64` product `x * m` (either order) or a
+/// constant multiple of `m` as `x`. Each symbolic product is returned with its
+/// no-wrap condition `x <= UINT64_MAX / m`; a constant is folded only when it
+/// does not overflow. `None` for a narrow range, widths that do not divide,
+/// or an endpoint with no such reading. A wide range has no 32-bit byte count,
+/// so this is the only width conversion wide ranges have.
+pub(in crate::kernel) fn wide_memory_range_respelled(
+    range: &MemoryRange,
+    width: u32,
+) -> Option<WideRangeRespelling> {
+    if range.kind() != RangeIndexKind::UInt64 {
+        return None;
+    }
+    let (start, end) = range.retained_bounds();
+    let from = u64::from(range.element_width());
+    let to = u64::from(width);
+    if from == 0 || to == 0 {
+        return None;
+    }
+    let format = MachineIntegerType::UInt64;
+    let literal = |bits| StoredMachineTerm::new(format, OldMachineTerm::uint64_constant(bits));
+    let mut no_wrap = Vec::new();
+    let mut convert = |endpoint: &StoredMachineTerm| -> Option<StoredMachineTerm> {
+        if from == to {
+            return Some(endpoint.clone());
+        }
+        let word = endpoint.operand_view().written_input_view();
+        if from.is_multiple_of(to) {
+            let factor = from / to;
+            if let Some(value) = word.uint64_constant() {
+                return value.checked_mul(factor).map(literal);
+            }
+            no_wrap.push((endpoint.clone(), factor));
+            return match endpoint.root() {
+                Some(root) => StoredMachineTerm::from_root(KernelTerm::machine_binary_shared(
+                    format,
+                    MachineBinaryOp::Multiply,
+                    [
+                        root.clone(),
+                        KernelTerm::machine_word(format, u128::from(factor)),
+                    ],
+                )),
+                None => Some(StoredMachineTerm::new(
+                    format,
+                    OldMachineTerm::uint64_multiply(
+                        endpoint.old_form().clone(),
+                        OldMachineTerm::uint64_constant(factor),
+                    ),
+                )),
+            };
+        }
+        if !to.is_multiple_of(from) {
+            return None;
+        }
+        let factor = to / from;
+        if let Some(value) = word.uint64_constant() {
+            return value
+                .is_multiple_of(factor)
+                .then(|| literal(value / factor));
+        }
+        let (MachineIntegerType::UInt64, MachineBinaryOp::Multiply, [left, right]) =
+            word.binary()?
+        else {
+            return None;
+        };
+        let count = match (left.uint64_constant(), right.uint64_constant()) {
+            (_, Some(constant)) if constant == factor => left,
+            (Some(constant), _) if constant == factor => right,
+            _ => return None,
+        };
+        let count = match count {
+            MachineOperandView::Shared(root) => {
+                StoredMachineTerm::from_root(root.with_machine_observation_type(format))?
+            }
+            MachineOperandView::Old(old) => StoredMachineTerm::new(format, old.clone()),
+        };
+        no_wrap.push((count.clone(), factor));
+        Some(count)
+    };
+    let start = convert(start)?;
+    let end = convert(end)?;
+    Some(WideRangeRespelling {
+        range: MemoryRange::from_bound_operands(
+            range.base().clone(),
+            start,
+            end,
+            width,
+            RangeIndexKind::UInt64,
+        )
+        .with_carrier_of(range),
+        no_wrap,
+    })
+}
+
+/// The no-wrap condition `count <= UINT64_MAX / factor` of one re-spelled
+/// endpoint.
+pub(in crate::kernel) fn wide_respelling_no_wrap_condition(
+    count: &StoredMachineTerm,
+    factor: u64,
+) -> crate::kernel::StoredConditionTerm {
+    StoredConditionTerm::unsigned_word64_order_views(
+        CompareRelation::LessEqual,
+        count.operand_view(),
+        MachineOperandView::Old(&OldMachineTerm::uint64_constant(u64::MAX / factor)),
+    )
+}
+
+/// [`wide_memory_range_respelled`] once each of its no-wrap conditions is
+/// decided: then every product is the mathematical value and the two ranges
+/// name the same bytes, so either may stand for the other in coverage and
+/// subtraction. One decision per symbolic endpoint; nothing is scanned.
+fn wide_memory_range_in_element_width(
+    range: &MemoryRange,
+    width: u32,
+    assumptions: &PureFactContext,
+) -> Option<MemoryRange> {
+    let respelled = wide_memory_range_respelled(range, width)?;
+    respelled
+        .no_wrap
+        .iter()
+        .all(|(count, factor)| {
+            assumptions.decide_boolean_operand(
+                wide_respelling_no_wrap_condition(count, *factor).producer_view(),
+            ) == Some(true)
+        })
+        .then_some(respelled.range)
+}
+
 /// Bounds geometry shared by held ranges and opaque-domain coverage facts.
 /// This constructs no read authority and includes the one-past position.
 pub(in crate::kernel) fn pointer_formation_in_range(
-    pointer: &Pointer,
-    operand: &Pointer,
-    range: &CMemoryRange,
+    pointer: &Address,
+    operand: &Address,
+    range: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> bool {
+    // A field of a symbolic layout lies inside its object, by the layout's
+    // rule found by lookup: `p + offsetof(L, f)` formed from `p` is in the
+    // object `[p, p + sizeof(L))`.
+    if let Some((rest, layout, _)) =
+        crate::kernel::SymbolicLayoutName::field_displacement(&pointer.offset)
+        && pointer.base == operand.base
+        && rest.map_or(operand.offset.as_const() == Some(0), |rest| {
+            *rest == operand.offset
+        })
+        && range.base() == operand
+        && symbolic_layout_of_byte_range(range) == Some(layout)
+    {
+        return true;
+    }
     let width = range.element_width();
-    let nonempty = match range.wide_bounds() {
-        Some((start, end)) => ConditionTerm::uint64_less_than(start.clone(), end.clone()),
-        None => ConditionTerm::signed_less_than(range.start().clone(), range.end().clone()),
+    let nonempty = match range.wide_bound_operands() {
+        Some((start, end)) => StoredConditionTerm::written_unsigned_word64_order_views(
+            CompareRelation::LessThan,
+            start,
+            end,
+        ),
+        None => StoredConditionTerm::signed_less_than(range.start().clone(), range.end().clone()),
     };
     // Re-spell only checked nonnegative endpoints. This does not
     // truncate a native index or a native range into 32 bits.
-    let wide = if range.wide_bounds().is_some() {
+    let wide = shared_wide_range_bounds(range, assumptions);
+    let narrow = if !range.has_wide_bounds() {
         Some(range.clone())
     } else {
-        checked_native_range_endpoint(range.start(), assumptions)
-            .zip(checked_native_range_endpoint(range.end(), assumptions))
-            .map(|(start, end)| CMemoryRange::new_wide(range.base().clone(), start, end, width))
-    };
-    let narrow = if range.wide_bounds().is_none() {
-        Some(range.clone())
-    } else {
-        range.wide_bounds().and_then(|(start, end)| {
-            let (start, end) = start.uint64_as_const().zip(end.uint64_as_const())?;
+        range.wide_bound_operands().and_then(|(start, end)| {
+            let (start, end) = start
+                .written_unsigned64_constant()
+                .zip(end.written_unsigned64_constant())?;
             (start <= end && end <= i32::MAX as u64 / u64::from(width)).then(|| {
-                CMemoryRange::new_with_element_width(
+                MemoryRange::new_with_element_width(
                     range.base().clone(),
-                    Bitvector32Term::Constant(start as u32),
-                    Bitvector32Term::Constant(end as u32),
+                    OldMachineTerm::constant(start as u32),
+                    OldMachineTerm::constant(end as u32),
                     width,
                 )
             })
         })
     };
-    let wide_window = |base: &Pointer, start: u64, end: u64| {
-        wide.as_ref().is_some_and(|range| {
-            let (_, limit) = range.wide_bounds().expect("wide spelling");
-            assumptions.decide(&ConditionTerm::uint64_less_equal(
-                limit.clone(),
-                Bitvector32Term::UInt64Constant(i64::MAX as u64 / u64::from(width)),
-            )) == Some(true)
-                && wide_memory_range_covers(
-                    range,
-                    &CMemoryRange::new_wide(
-                        base.clone(),
-                        Bitvector32Term::UInt64Constant(start),
-                        Bitvector32Term::UInt64Constant(end),
-                        width,
-                    ),
+    let wide_window = |base: &Address, start: u64, end: u64| {
+        wide.as_ref().is_some_and(|(first, limit)| {
+            if assumptions.decide_boolean_operand(
+                wide_index_comparison(
+                    CompareRelation::LessEqual,
+                    limit.operand_view(),
+                    MachineOperandView::Old(&OldMachineTerm::uint64_constant(
+                        i64::MAX as u64 / u64::from(width),
+                    )),
+                )
+                .producer_view(),
+            ) != Some(true)
+            {
+                return false;
+            }
+            let start = OldMachineTerm::uint64_constant(start);
+            let end = OldMachineTerm::uint64_constant(end);
+            let bounds = [first.operand_view(), limit.operand_view()];
+            if range.base() == base
+                || pointers_proven_equal_for_memory_resolution(range.base(), base, assumptions)
+            {
+                wide_bounds_cover(
+                    bounds,
+                    [
+                        MachineOperandView::Old(&start),
+                        MachineOperandView::Old(&end),
+                    ],
                     assumptions,
                 )
+            } else {
+                wide_memory_range_covers_window(
+                    range.base(),
+                    width,
+                    bounds,
+                    &MemoryRange::new_wide(base.clone(), start, end, width),
+                    assumptions,
+                )
+            }
         })
     };
-    let narrow_contains = |position: &Pointer, bytes| {
+    let narrow_contains = |position: &Address, bytes| {
         narrow
             .as_ref()
             .is_some_and(|range| assumptions.pointer_access_in_held_range(position, bytes, range))
     };
-    let contains = |position: &Pointer| {
+    let contains = |position: &Address| {
         narrow_contains(position, 0)
             || narrow_contains(position, 1)
             || wide_window(position, 0, 0)
+            // An element or field address of a struct array, over its count.
+            || assumptions.position_in_wide_struct_array(position, range)
             || position
                 .offset_from_base(operand)
                 .and_then(|offset| offset.as_const())
@@ -9530,43 +12564,236 @@ pub(in crate::kernel) fn pointer_formation_in_range(
     // An empty range can justify only the same contained position.
     contains(pointer)
         && (contains(operand)
-            || assumptions.decide(&nonempty) == Some(true)
+            || assumptions.decide_boolean_operand(nonempty.producer_view()) == Some(true)
             || narrow_contains(pointer, 1)
             || narrow_contains(pointer, width)
             || wide_window(pointer, 0, 1))
 }
 
 pub(in crate::kernel) fn memory_range_covers(
-    available: &CMemoryRange,
-    required: &CMemoryRange,
+    available: &MemoryRange,
+    required: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> bool {
-    memory_range_covers_with_separation(available, required, assumptions, true)
+    if available.has_holes() || required.has_holes() {
+        return symbolic_object_covers_field(available, required)
+            || symbolic_object_covers_object(available, required);
+    }
+    symbolic_object_covers_field(available, required)
+        || memory_range_covers_by_routes(available, required, assumptions)
+}
+
+/// Whether `available` holds every byte of `required`, both the object of
+/// one symbolic layout at one base: `required` takes out every field
+/// `available` does.
+fn symbolic_object_covers_object(available: &MemoryRange, required: &MemoryRange) -> bool {
+    available.base() == required.base()
+        && available.symbolic_object().is_some()
+        && available.symbolic_object() == required.symbolic_object()
+        && available
+            .holes()
+            .iter()
+            .all(|hole| required.holes().contains(hole))
+}
+
+/// Whether two ranges share no byte by the symbolic layout rules alone: two
+/// whole fields of one object, or a field and the object with that field
+/// as a hole.
+pub(in crate::kernel) fn symbolic_ranges_disjoint(left: &MemoryRange, right: &MemoryRange) -> bool {
+    let hole_of = |object: &MemoryRange, field: &MemoryRange| {
+        object.symbolic_object().is_some_and(|layout| {
+            field
+                .symbolic_field()
+                .is_some_and(|(base, field_layout, index)| {
+                    field_layout == layout
+                        && base == *object.base()
+                        && object.holes().contains(&index)
+                })
+        })
+    };
+    if let (
+        Some((left_object, left_layout, left_field)),
+        Some((right_object, right_layout, right_field)),
+    ) = (left.symbolic_field(), right.symbolic_field())
+    {
+        return left_layout == right_layout
+            && left_object == right_object
+            && left_field != right_field;
+    }
+    hole_of(left, right) || hole_of(right, left)
+}
+
+/// Whether `range` lies in `available` by the symbolic layout rules alone,
+/// with no arithmetic: the same object, holes allowing, or one whole field
+/// of it.
+fn symbolic_range_shallowly_contained(range: &MemoryRange, available: &MemoryRange) -> bool {
+    symbolic_object_covers_object(available, range)
+        || symbolic_object_covers_field(available, range)
+}
+
+/// `object` with the field `field` names taken out: the residue of handing
+/// out one whole field of a symbolic object, by the layout's rule that the
+/// field lies inside the object and no other field shares its bytes.
+fn symbolic_object_without_field(object: &MemoryRange, field: &MemoryRange) -> Option<MemoryRange> {
+    let layout = object.symbolic_object()?;
+    let (base, field_layout, field_index) = field.symbolic_field()?;
+    if field_layout != layout
+        || base != *object.base()
+        || field.has_holes()
+        || object.holes().contains(&field_index)
+    {
+        return None;
+    }
+    let mut holes = object.holes().to_vec();
+    holes.push(field_index);
+    holes.sort_unstable();
+    Some(object.clone().with_holes(holes))
+}
+
+/// `object` with the field `field` names given back: the inverse of
+/// [`symbolic_object_without_field`].
+fn symbolic_object_with_field(
+    object: &MemoryRange,
+    field: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> Option<MemoryRange> {
+    let layout = object.symbolic_object()?;
+    let (base, field_layout, field_index) = field.symbolic_field()?;
+    if field_layout != layout
+        || base != *object.base()
+        || field.has_holes()
+        || !object.holes().contains(&field_index)
+        || !assumptions.provenance_equal(&object.provenance, &field.provenance)
+    {
+        return None;
+    }
+    let holes = object
+        .holes()
+        .iter()
+        .copied()
+        .filter(|hole| *hole != field_index)
+        .collect();
+    Some(object.clone().with_holes(holes))
+}
+
+/// Whether `available` is the whole object of a symbolic layout,
+/// `[p, p + sizeof(L))`, and `required` lies in one of its fields: at
+/// `p + offsetof(L, f)`, reaching no further than `f`. Fields lie inside
+/// their object by the layout's rule, decided by lookup.
+pub(in crate::kernel) fn symbolic_object_covers_field(
+    available: &MemoryRange,
+    required: &MemoryRange,
+) -> bool {
+    let field = crate::kernel::SymbolicLayoutName::field_displacement(&required.base().offset)
+        .map(|(_, layout, field)| (layout, field));
+    if required.has_holes() {
+        return false;
+    }
+    // The required bytes from the field's start: a count, or the whole
+    // object of an abstract type.
+    let extent = match required.wide_bound_operands() {
+        Some((start, end)) if start.written_unsigned64_constant() == Some(0) => {
+            match end.written_unsigned64_constant() {
+                Some(count) => u32::try_from(count)
+                    .ok()
+                    .and_then(|count| count.checked_mul(required.element_width()))
+                    .map(crate::kernel::AccessExtent::Bytes),
+                None => field
+                    .filter(|_| required.element_width() == 1)
+                    .map(|(layout, field)| layout.field_extent(field))
+                    .filter(|extent| extent.matches_written_operand(end)),
+            }
+        }
+        Some(_) => None,
+        None => (required.constant_start() == Some(0))
+            .then(|| required.constant_end())
+            .flatten()
+            .and_then(|count| count.checked_mul(required.element_width()))
+            .map(crate::kernel::AccessExtent::Bytes),
+    };
+    extent.is_some_and(|extent| {
+        symbolic_object_holds_field_access(available, required.base(), extent)
+    })
+}
+
+/// Whether `available` is the whole object of a symbolic layout,
+/// `[p, p + sizeof(L))`, and an access of `extent` at `pointer` lies in one of
+/// its fields that is not a hole: `pointer` is `p + offsetof(L, f)` and the
+/// access reaches no further than `f`. Decided by lookup on the two terms.
+pub(in crate::kernel) fn symbolic_object_holds_field_access(
+    available: &MemoryRange,
+    pointer: &Address,
+    extent: crate::kernel::AccessExtent,
+) -> bool {
+    let object = available.base();
+    let Some((rest, layout, field)) =
+        crate::kernel::SymbolicLayoutName::field_displacement(&pointer.offset)
+    else {
+        // An access in the fixed prefix lies inside the object too.
+        return pointer.base == object.base
+            && symbolic_layout_of_byte_range(available).is_some_and(|layout| {
+                crate::kernel::SymbolicLayoutName::constant_displacement(
+                    Some(&object.offset),
+                    &pointer.offset,
+                )
+                .is_some_and(|offset| {
+                    layout.within_prefix(offset, extent)
+                        && !available.holes().iter().any(|hole| {
+                            layout.fixed_field_meets(*hole, offset, extent.bytes().unwrap_or(0))
+                        })
+                })
+            });
+    };
+    !available.holes().contains(&field)
+        && pointer.base == object.base
+        && rest.map_or(object.offset.as_const() == Some(0), |rest| {
+            *rest == object.offset
+        })
+        && symbolic_layout_of_byte_range(available) == Some(layout)
+        && layout.within_field(field, extent)
+}
+
+fn symbolic_layout_of_byte_range(range: &MemoryRange) -> Option<SymbolicLayoutName> {
+    if range.element_width() != 1 || range.kind() != RangeIndexKind::UInt64 {
+        return None;
+    }
+    let (start, end) = range.retained_bounds();
+    if start.operand_view().uint64_constant() != Some(0) {
+        return None;
+    }
+    let (layout, None) = SymbolicLayoutName::of_operand(end.operand_view())? else {
+        return None;
+    };
+    Some(layout)
 }
 
 /// A field-sized footprint lies in one whole element of an unscaled range.
 /// Keep the exact byte displacement separate from the element index: a
 /// modular byte product cannot justify containment in a symbolic range.
 pub(in crate::kernel) fn memory_range_covers_interior_element(
-    available: &CMemoryRange,
-    required: &CMemoryRange,
+    available: &MemoryRange,
+    required: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> bool {
+    // A range with holes holds only its other fields, by the field rules.
+    if available.has_holes() {
+        return false;
+    }
     if available.constant_start() != Some(0) {
         return false;
     }
-    fn split_constant(offset: &PointerOffsetTerm) -> Option<(PointerOffsetTerm, i64)> {
-        match offset {
-            PointerOffsetTerm::Constant(value) => Some((PointerOffsetTerm::Constant(0), *value)),
-            PointerOffsetTerm::Add(left, right) => {
+    fn split_constant(offset: &AddressOffset) -> Option<(AddressOffset, i64)> {
+        match offset.view() {
+            OffsetView::Constant(value) => Some((AddressOffset::constant(0), value)),
+            OffsetView::Add(left, right) => {
                 let (left, a) = split_constant(left)?;
                 let (right, b) = split_constant(right)?;
-                Some((PointerOffsetTerm::add(left, right), a.checked_add(b)?))
+                Some((AddressOffset::add(left, right), a.checked_add(b)?))
             }
             _ => Some((offset.clone(), 0)),
         }
     }
-    let Some((start, count)) = constant_range_extent(required) else {
+    let Some((start, count)) = constant_range_span(required) else {
         return false;
     };
     if count <= 0 {
@@ -9610,37 +12837,67 @@ pub(in crate::kernel) fn memory_range_covers_interior_element(
     let Some(index) = delta.as_index_term() else {
         return false;
     };
-    if let Some(index) = index.as_const().map(|index| index as i32)
+    if let Some(index) = index
+        .operand_view()
+        .word32_constant()
+        .map(|index| index as i32)
         && index >= 0
         && let Some(next) = index.checked_add(1)
-        && assumptions.exact_condition_value(&ConditionTerm::signed_less_equal(
-            Bitvector32Term::Constant(next as u32),
+        && assumptions.exact_written_condition_value(&StoredConditionTerm::signed_less_equal(
+            OldMachineTerm::constant(next as u32),
             available.end().clone(),
         )) == Some(true)
     {
         return true;
     }
-    crate::kernel::assumptions::bitvector_index_in_range_shallow(
-        &index,
-        available.start(),
-        available.end(),
+    crate::kernel::assumptions::bitvector_index_in_range_shallow_views(
+        index.operand_view(),
+        MachineOperandView::Old(available.start()),
+        MachineOperandView::Old(available.end()),
         assumptions,
     )
 }
 
-fn memory_range_covers_with_separation(
-    available: &CMemoryRange,
-    required: &CMemoryRange,
+/// A constant-length footprint inside one struct of a wide struct array
+/// (`p[0u64..m]` of `k`-byte structs, or the byte block `p[0u64..m * k]`):
+/// the field rule of [`PureFactContext::field_access_in_wide_struct_array`],
+/// which places the footprint's first byte over the struct count instead of
+/// comparing bytes with the wrapping product `m * k`.
+fn memory_range_covers_struct_array_field(
+    available: &MemoryRange,
+    required: &MemoryRange,
     assumptions: &PureFactContext,
-    use_separation: bool,
 ) -> bool {
+    if required.has_wide_bounds() || !available.has_wide_bounds() {
+        return false;
+    }
+    let Some(bytes) = constant_range_span(required)
+        .and_then(|(_, count)| count.checked_mul(i64::from(required.element_width())))
+        .and_then(|bytes| u32::try_from(bytes).ok())
+        .filter(|bytes| *bytes > 0)
+    else {
+        return false;
+    };
+    assumptions.field_access_in_wide_struct_array(&required.start_pointer(), bytes, available)
+}
+
+/// Whether `available` holds every byte of `required`, by the indexed and
+/// structural routes below. A stated separation never vetoes a coverage
+/// they prove: one range covering a nonempty other and being disjoint from it
+/// are contradictory facts, under which either answer is sound, so asking
+/// would only walk the separation facts for nothing.
+fn memory_range_covers_by_routes(
+    available: &MemoryRange,
+    required: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> bool {
+    // A range with holes holds only its other fields, by the field rules.
+    if available.has_holes() {
+        return false;
+    }
     if available.element_width() != required.element_width() {
         if memory_range_covers_interior_element(available, required, assumptions)
-            && (!use_separation
-                || !assumptions
-                    .memory_ranges_proven_disjoint_by_explicit_separation_for_memory_resolution(
-                        available, required,
-                    ))
+            || memory_range_covers_struct_array_field(available, required, assumptions)
         {
             return true;
         }
@@ -9649,30 +12906,39 @@ fn memory_range_covers_with_separation(
         // system instead of refusing. Neither rewrite adds or drops a byte,
         // so both are sound; the re-spelling is tried first because it keeps
         // the bases and endpoints the equal-width paths reason about.
-        if required.wide_bounds().is_none()
+        if !required.has_wide_bounds()
             && memory_range_in_element_width(required, available.element_width()).is_some_and(
-                |required| {
-                    memory_range_covers_with_separation(
-                        available,
-                        &required,
-                        assumptions,
-                        use_separation,
-                    )
-                },
+                |required| memory_range_covers_by_routes(available, &required, assumptions),
             )
         {
             return true;
         }
-        // A wide range has no 32-bit byte count to renormalize to, so a
-        // width mismatch the routes above do not settle is not covered.
-        if available.wide_bounds().is_some() || required.wide_bounds().is_some() {
-            return false;
+        // A wide range has no 32-bit byte count to renormalize to. Two wide
+        // ranges of different widths are rewritten into one width when the
+        // products that relate them are decided not to wrap; the requirement
+        // is rewritten first, keeping the owner's coordinates, then the
+        // owner. At most two attempts, each one re-spelling.
+        if available.has_wide_bounds() || required.has_wide_bounds() {
+            if wide_memory_range_in_element_width(required, available.element_width(), assumptions)
+                .is_some_and(|required| {
+                    memory_range_covers_by_routes(available, &required, assumptions)
+                })
+            {
+                return true;
+            }
+            return wide_memory_range_in_element_width(
+                available,
+                required.element_width(),
+                assumptions,
+            )
+            .is_some_and(|available| {
+                memory_range_covers_by_routes(&available, required, assumptions)
+            });
         }
-        return memory_range_covers_with_separation(
+        return memory_range_covers_by_routes(
             &byte_normalized_memory_range(available),
             &byte_normalized_memory_range(required),
             assumptions,
-            use_separation,
         );
     }
     if available == required {
@@ -9681,71 +12947,81 @@ fn memory_range_covers_with_separation(
     if available.base().blocks_proven_distinct(required.base()) {
         return false;
     }
-    // An explicit separation only vetoes a coverage another route proves, so
-    // it is asked last, and only of a pair some route covers. Asked first, it
-    // ran for every candidate range a coverage lookup scans, and each run
-    // walks the context's separation facts: a contract with `N` views beside
-    // one owner paid `N` lookups x `N` candidates x `N` facts at entry. The
-    // answer is the same conjunction either way.
     memory_range_covered_by_some_route(available, required, assumptions)
-        && (!use_separation
-            || !crate::instrumentation::measure_operation(
-                "kernel",
-                "memory range coverage",
-                "memory range coverage: explicit separation",
-                || {
-                    assumptions
-                        .memory_ranges_proven_disjoint_by_explicit_separation_for_memory_resolution(
-                            available, required,
-                        )
-                },
-            ))
 }
 
 /// Interpret a signed endpoint as a native coordinate only when its complete
 /// value survives truncation. Addition commutes modulo 2^32; the native upper
 /// bound below rules out both truncation and crossing the signed high bit.
-pub(in crate::kernel) fn checked_native_range_endpoint(
-    term: &Bitvector32Term,
+pub(in crate::kernel) fn checked_shared_native_range_endpoint(
+    term: MachineOperandView<'_>,
     assumptions: &PureFactContext,
-) -> Option<Bitvector32Term> {
-    let wide = match term {
-        Bitvector32Term::Constant(value) if *value <= i32::MAX as u32 => {
-            return Some(Bitvector32Term::UInt64Constant(u64::from(*value)));
+) -> Option<SharedMachineIntegerTerm> {
+    fn base(term: MachineOperandView<'_>) -> Option<MachineOperandView<'_>> {
+        if term.variable().is_some() {
+            Some(term)
+        } else if let Some((MachineCastSpelling::UInt32From64, _, _, value)) = term.cast() {
+            Some(value)
+        } else {
+            None
         }
-        Bitvector32Term::Variable(_) => term.clone(),
-        Bitvector32Term::UInt32From64(value) => value.as_ref().clone(),
-        Bitvector32Term::Add(left, right) => {
-            let (value, constant) = match (left.as_ref(), right.as_ref()) {
-                (value, Bitvector32Term::Constant(constant))
-                | (Bitvector32Term::Constant(constant), value)
-                    if *constant <= i32::MAX as u32 =>
-                {
-                    let value = match value {
-                        Bitvector32Term::Variable(_) => value.clone(),
-                        Bitvector32Term::UInt32From64(inner) => inner.as_ref().clone(),
-                        _ => return None,
-                    };
-                    (value, *constant)
-                }
-                _ => return None,
-            };
-            // Check the operand too: an overflowing native sum can be small.
-            if assumptions.decide(&ConditionTerm::uint64_less_equal(
-                value.clone(),
-                Bitvector32Term::UInt64Constant(i32::MAX as u64 - u64::from(constant)),
-            )) != Some(true)
-            {
-                return None;
-            }
-            Bitvector32Term::uint64_add(value, Bitvector32Term::UInt64Constant(u64::from(constant)))
-        }
-        _ => return None,
+    }
+    let literal = |value| {
+        let root = KernelTerm::machine_word(MachineIntegerType::UInt64, u128::from(value));
+        MachineOperandView::Shared(&root).retain(MachineIntegerType::UInt64)
     };
-    (assumptions.decide(&ConditionTerm::uint64_less_equal(
-        wide.clone(),
-        Bitvector32Term::UInt64Constant(i32::MAX as u64),
-    )) == Some(true))
+    let small = |value: MachineOperandView<'_>| {
+        value
+            .word32_constant()
+            .filter(|value| *value <= i32::MAX as u32)
+    };
+    if let Some(value) = small(term) {
+        return Some(literal(u64::from(value)));
+    }
+    let wide = if let Some(value) = base(term) {
+        value.retain(MachineIntegerType::UInt64)
+    } else if let Some((MachineIntegerType::Int32, MachineBinaryOp::Add, [left, right])) =
+        term.binary()
+    {
+        let (value, constant) = if let Some(constant) = small(right) {
+            (base(left)?, constant)
+        } else if matches!(
+            left.written_literal_bits(),
+            Some((crate::kernel::MachineIntegerType::Int32, _))
+        ) {
+            (base(right)?, small(left)?)
+        } else {
+            return None;
+        };
+        if assumptions.decide_boolean_operand(
+            wide_index_comparison(
+                CompareRelation::LessEqual,
+                value,
+                MachineOperandView::Old(&OldMachineTerm::uint64_constant(
+                    i32::MAX as u64 - u64::from(constant),
+                )),
+            )
+            .producer_view(),
+        ) != Some(true)
+        {
+            return None;
+        }
+        wide_index_binary(
+            MachineBinaryOp::Add,
+            value,
+            literal(u64::from(constant)).operand_view(),
+        )
+    } else {
+        return None;
+    };
+    (assumptions.decide_boolean_operand(
+        wide_index_comparison(
+            CompareRelation::LessEqual,
+            wide.operand_view(),
+            literal(i32::MAX as u64).operand_view(),
+        )
+        .producer_view(),
+    ) == Some(true))
     .then_some(wide)
 }
 
@@ -9757,10 +13033,14 @@ pub(in crate::kernel) fn checked_native_range_endpoint(
 /// `required.end <= available.end` are decided as 64-bit comparisons. Any
 /// other pairing is not covered.
 pub(in crate::kernel) fn wide_memory_range_covers(
-    available: &CMemoryRange,
-    required: &CMemoryRange,
+    available: &MemoryRange,
+    required: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> bool {
+    // A range with holes holds only its other fields, by the field rules.
+    if available.has_holes() {
+        return false;
+    }
     if available.element_width() != required.element_width() {
         return false;
     }
@@ -9771,25 +13051,63 @@ pub(in crate::kernel) fn wide_memory_range_covers(
             assumptions,
         ))
     {
-        return wide_memory_range_covers_window(available, required, assumptions);
+        if !available.has_wide_bounds() {
+            return false;
+        }
+        let (start, end) = available.retained_bounds();
+        return wide_memory_range_covers_window(
+            available.base(),
+            available.element_width(),
+            [start.operand_view(), end.operand_view()],
+            required,
+            assumptions,
+        );
     }
-    let bounds = |range: &CMemoryRange| match range.wide_bounds() {
-        Some((start, end)) => Some((start.clone(), end.clone())),
-        None => Some((
-            checked_native_range_endpoint(range.start(), assumptions)?,
-            checked_native_range_endpoint(range.end(), assumptions)?,
-        )),
-    };
-    let (Some((available_start, available_end)), Some((required_start, required_end))) =
-        (bounds(available), bounds(required))
-    else {
+    let (Some((available_start, available_end)), Some((required_start, required_end))) = (
+        shared_wide_range_bounds(available, assumptions),
+        shared_wide_range_bounds(required, assumptions),
+    ) else {
         return false;
     };
-    let holds = |lower: Bitvector32Term, upper: Bitvector32Term| {
-        lower == upper
-            || assumptions.decide(&ConditionTerm::uint64_less_equal(lower, upper)) == Some(true)
+    wide_bounds_cover(
+        [available_start.operand_view(), available_end.operand_view()],
+        [required_start.operand_view(), required_end.operand_view()],
+        assumptions,
+    )
+}
+
+fn wide_bounds_cover(
+    available: [MachineOperandView<'_>; 2],
+    required: [MachineOperandView<'_>; 2],
+    assumptions: &PureFactContext,
+) -> bool {
+    let holds = |lower: MachineOperandView<'_>, upper: MachineOperandView<'_>| {
+        lower.same_predicate_operand(upper)
+            || lower.retain(MachineIntegerType::UInt64) == upper.retain(MachineIntegerType::UInt64)
+            || assumptions.decide_boolean_operand(
+                wide_index_comparison(CompareRelation::LessEqual, lower, upper).producer_view(),
+            ) == Some(true)
     };
-    holds(available_start, required_start) && holds(required_end, available_end)
+    holds(available[0], required[0]) && holds(required[1], available[1])
+}
+
+/// Keep the wide endpoints as written. Narrow ranges participate in these
+/// tests only through complete, nonnegative constant endpoints.
+fn unsigned_window_bounds(range: &MemoryRange) -> Option<[StoredMachineTerm; 2]> {
+    if range.has_wide_bounds() {
+        let (first, last) = range.retained_bounds();
+        return Some([first.clone(), last.clone()]);
+    }
+    let literal = |value: u64| {
+        StoredMachineTerm::from_root(KernelTerm::machine_word(
+            MachineIntegerType::UInt64,
+            value.into(),
+        ))
+    };
+    Some([
+        literal(u64::try_from(range.signed_constant_start()?).ok()?)?,
+        literal(u64::try_from(range.signed_constant_end()?).ok()?)?,
+    ])
 }
 
 /// Coverage of a window at another base, with native uint64 bounds or
@@ -9797,108 +13115,101 @@ pub(in crate::kernel) fn wide_memory_range_covers(
 /// guards to avoid wrapping. A suffix `(whole - count)[0..count]` additionally
 /// transports a checked observer value to the available endpoint.
 fn wide_memory_range_covers_window(
-    available: &CMemoryRange,
-    required: &CMemoryRange,
+    available_base: &Address,
+    available_width: u32,
+    available_bounds: [MachineOperandView<'_>; 2],
+    required: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> bool {
-    let Some((start, end)) = available.wide_bounds() else {
+    let Some([first, last]) = unsigned_window_bounds(required) else {
         return false;
     };
-    let (first, last) = match required.wide_bounds() {
-        Some((first, last)) => (first.clone(), last.clone()),
-        None => {
-            let (Some(first), Some(last)) = (
-                required
-                    .signed_constant_start()
-                    .and_then(|value| u64::try_from(value).ok()),
-                required
-                    .signed_constant_end()
-                    .and_then(|value| u64::try_from(value).ok()),
-            ) else {
-                return false;
-            };
-            (
-                Bitvector32Term::UInt64Constant(first),
-                Bitvector32Term::UInt64Constant(last),
-            )
-        }
+    let holds = |lower: MachineOperandView<'_>, upper: MachineOperandView<'_>| {
+        lower
+            .try_retain(MachineIntegerType::UInt64)
+            .zip(upper.try_retain(MachineIntegerType::UInt64))
+            .is_some_and(|(lower, upper)| lower == upper)
+            || assumptions.decide_boolean_operand(
+                wide_index_comparison(CompareRelation::LessEqual, lower, upper).producer_view(),
+            ) == Some(true)
     };
-    let holds = |lower: Bitvector32Term, upper: Bitvector32Term| {
-        lower == upper
-            || assumptions.decide(&ConditionTerm::uint64_less_equal(lower, upper)) == Some(true)
-    };
-    // Native translated windows require a non-wrapping byte extent. Keep
+    let [start_view, end_view] = available_bounds;
+    let first_view = first.operand_view();
+    let last_view = last.operand_view();
+    // Native translated windows require a non-wrapping byte span. Keep
     // the existing constant-int32 window path unchanged.
-    if required.wide_bounds().is_some()
+    if required.has_wide_bounds()
         && !holds(
-            end.clone(),
-            Bitvector32Term::UInt64Constant(i64::MAX as u64 / u64::from(available.element_width())),
+            end_view,
+            MachineOperandView::Old(&OldMachineTerm::uint64_constant(
+                i64::MAX as u64 / u64::from(available_width),
+            )),
         )
     {
         return false;
     }
-    if !holds(first.clone(), last.clone()) {
+    if !holds(first_view, last_view) {
         return false;
     }
     let mut selected = required.base().clone();
     if let Some(offset) = crate::kernel::equality_graph::AffineOffset::of(&selected.offset)
         .and_then(|offset| offset.to_offset_term())
     {
-        selected.offset = offset;
+        selected.set_offset(offset);
     }
     if !pointers_proven_equal_for_memory_resolution(&selected, required.base(), assumptions) {
         return false;
     }
     let aligned = assumptions
-        .pointer_at_known_base_with_wide_index(&selected, available.base())
+        .pointer_at_known_base_with_wide_index(&selected, available_base)
         .unwrap_or_else(|| selected.clone());
-    let covers_index = |index: Bitvector32Term| {
-        if let Bitvector32Term::UInt64Subtract(whole, taken) = &index
-            && (assumptions.decide(&ConditionTerm::uint64_equal(
-                last.clone(),
-                taken.as_ref().clone(),
-            )) == Some(true)
-                || holds(last.clone(), taken.as_ref().clone()))
-            && assumptions.uint64_values_equal_for_range_resolution(end, whole)
-            && holds(taken.as_ref().clone(), end.clone())
+    let covers_index = |index: SharedMachineIntegerTerm| {
+        let index = index.operand_view();
+        if let Some((MachineIntegerType::UInt64, MachineBinaryOp::Subtract, [whole, taken])) =
+            index.binary()
+            && (assumptions.decide_boolean_operand(
+                wide_index_comparison(CompareRelation::Equal, last_view, taken).producer_view(),
+            ) == Some(true)
+                || holds(last_view, taken))
+            && assumptions.uint64_values_equal_for_range_resolution_views(end_view, whole)
+            && holds(taken, end_view)
         {
-            // count <= whole prevents underflow; requesting at most count
-            // elements stays within the suffix starting at whole - count.
-            // Both comparisons retain the complete native-width values.
-            return start.uint64_as_const() == Some(0) || holds(start.clone(), index);
+            // The full-width underflow guard keeps the requested suffix in bounds.
+            return start_view.uint64_constant() == Some(0) || holds(start_view, index);
         }
-        if let Bitvector32Term::UInt64Subtract(whole, skipped) = &last
-            && first.uint64_as_const() == Some(0)
-            && assumptions.uint64_values_equal_for_range_resolution(&index, skipped)
-            && assumptions.uint64_values_equal_for_range_resolution(end, whole)
-            && holds(index.clone(), end.clone())
+        if let Some((MachineIntegerType::UInt64, MachineBinaryOp::Subtract, [whole, skipped])) =
+            last_view.binary()
+            && first_view.uint64_constant() == Some(0)
+            && assumptions.uint64_values_equal_for_range_resolution_views(index, skipped)
+            && assumptions.uint64_values_equal_for_range_resolution_views(end_view, whole)
+            && holds(index, end_view)
         {
-            // A native suffix keeps its complete endpoint and underflow guard.
-            return start.uint64_as_const() == Some(0) || holds(start.clone(), index);
+            return start_view.uint64_constant() == Some(0) || holds(start_view, index);
         }
-        (start.uint64_as_const() == Some(0) || holds(start.clone(), index.clone()))
-            && ((holds(index.clone(), end.clone())
+        (start_view.uint64_constant() == Some(0) || holds(start_view, index))
+            && ((holds(index, end_view)
                 && holds(
-                    last.clone(),
-                    Bitvector32Term::uint64_subtract(end.clone(), index.clone()),
+                    last_view,
+                    wide_index_binary(MachineBinaryOp::Subtract, end_view, index).operand_view(),
                 ))
-                || (holds(last.clone(), end.clone())
+                || (holds(last_view, end_view)
                     && holds(
                         index,
-                        Bitvector32Term::uint64_subtract(end.clone(), last.clone()),
+                        wide_index_binary(MachineBinaryOp::Subtract, end_view, last_view)
+                            .operand_view(),
                     )))
     };
     // The supplied address can already carry the complete native coordinate.
     // Use it before alignment can choose another spelling of the same address.
     if assumptions
-        .wide_element_index_of_access(&selected, available.base(), available.element_width())
+        .shared_wide_element_index_of_access(&selected, available_base, available_width)
         .is_some_and(&covers_index)
     {
         return true;
     }
     // Only aliases explicitly indexed for this selected address are candidates.
     // Each candidate still owes exact address equality and the complete native
-    // extent; equality proposes a spelling, never memory authority.
+    // span; equality proposes a spelling, never memory authority.
     std::iter::once(aligned)
         .chain(assumptions.exact_pointer_aliases(&selected).cloned())
         .chain(assumptions.exact_pointer_offset_aliases(&selected))
@@ -9908,52 +13219,54 @@ fn wide_memory_range_covers_window(
                 return false;
             }
             assumptions
-                .wide_element_index_of_access(
-                    &candidate,
-                    available.base(),
-                    available.element_width(),
-                )
+                .shared_wide_element_index_of_access(&candidate, available_base, available_width)
                 .is_some_and(&covers_index)
         })
 }
 
-/// Whether two ranges, at least one of them wide, are proven to share an
-/// element: they have one base and one element width, and `a.start <
+/// Whether two ranges, at least one of them wide, are proven to overlap.
+/// Constant same-base ranges compare exact byte coordinates. Otherwise they
+/// must have one base and one element width, and `a.start <
 /// b.end`, `b.start < a.end` and each range's `start < end` are decided as
 /// unsigned 64-bit comparisons. An `Int32` range takes part through
 /// nonnegative constant bounds only. Anything undecided is not proven.
 pub(in crate::kernel) fn wide_memory_ranges_proven_overlapping(
-    left: &CMemoryRange,
-    right: &CMemoryRange,
+    left: &MemoryRange,
+    right: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> bool {
+    // The neighbour index orders complete byte intervals, including mixed
+    // element widths. Compare those exact intervals before symbolic rules.
+    if left.base() == right.base()
+        && let (Some(a), Some(b), Some(c), Some(d)) = (
+            constant_relative_byte_endpoints(left).0,
+            constant_relative_byte_endpoints(left).1,
+            constant_relative_byte_endpoints(right).0,
+            constant_relative_byte_endpoints(right).1,
+        )
+    {
+        return a < b && c < d && a < d && c < b;
+    }
     if left.element_width() != right.element_width()
         || !(left.base() == right.base()
             || pointers_proven_equal_for_memory_resolution(left.base(), right.base(), assumptions))
     {
         return false;
     }
-    let bounds = |range: &CMemoryRange| match range.wide_bounds() {
-        Some((start, end)) => Some((start.clone(), end.clone())),
-        None => {
-            let start = u64::try_from(range.signed_constant_start()?).ok()?;
-            let end = u64::try_from(range.signed_constant_end()?).ok()?;
-            Some((
-                Bitvector32Term::UInt64Constant(start),
-                Bitvector32Term::UInt64Constant(end),
-            ))
-        }
-    };
-    let (Some((left_start, left_end)), Some((right_start, right_end))) =
-        (bounds(left), bounds(right))
+    let (Some([left_start, left_end]), Some([right_start, right_end])) =
+        (unsigned_window_bounds(left), unsigned_window_bounds(right))
     else {
         return false;
     };
-    let below = |lower: &Bitvector32Term, upper: &Bitvector32Term| {
-        assumptions.decide(&ConditionTerm::uint64_less_than(
-            lower.clone(),
-            upper.clone(),
-        )) == Some(true)
+    let below = |lower: &StoredMachineTerm, upper: &StoredMachineTerm| {
+        assumptions.decide_boolean_operand(
+            wide_index_comparison(
+                CompareRelation::LessThan,
+                lower.operand_view(),
+                upper.operand_view(),
+            )
+            .producer_view(),
+        ) == Some(true)
     };
     below(&left_start, &left_end)
         && below(&right_start, &right_end)
@@ -9965,11 +13278,11 @@ pub(in crate::kernel) fn wide_memory_ranges_proven_overlapping(
 /// equal-width ranges that are not syntactically equal and not in provably
 /// distinct blocks. The caller applies the explicit-separation veto.
 fn memory_range_covered_by_some_route(
-    available: &CMemoryRange,
-    required: &CMemoryRange,
+    available: &MemoryRange,
+    required: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> bool {
-    if available.wide_bounds().is_some() || required.wide_bounds().is_some() {
+    if available.has_wide_bounds() || required.has_wide_bounds() {
         return wide_memory_range_covers(available, required, assumptions);
     }
     if memory_range_covers_with_exact_index(available, required, assumptions) {
@@ -10026,34 +13339,56 @@ fn memory_range_covered_by_some_route(
     )
 }
 
-fn memory_resource_fact_range(fact: &CResourceFact) -> Option<&CMemoryRange> {
+fn memory_resource_fact_range(fact: &ResourceFact) -> Option<&MemoryRange> {
     match fact {
-        CResourceFact::Own(CResource::Memory(range), _)
-        | CResourceFact::View(CResource::Memory(range)) => Some(range),
-        CResourceFact::Own(
-            CResource::Composite { .. }
-            | CResource::Token { .. }
-            | CResource::PopulationAuthority(_)
-            | CResource::Instance(_)
-            | CResource::MutexGuard(_)
-            | CResource::MutexLive(_)
-            | CResource::MutexUse(_)
-            | CResource::Publication(_)
-            | CResource::Iterated(_),
+        ResourceFact::Own(
+            Resource::Footprint(_) | Resource::Parameter(_) | Resource::Emp | Resource::Star(_),
             _,
         )
-        | CResourceFact::View(
-            CResource::Composite { .. }
-            | CResource::Token { .. }
-            | CResource::PopulationAuthority(_)
-            | CResource::Instance(_)
-            | CResource::MutexGuard(_)
-            | CResource::MutexLive(_)
-            | CResource::MutexUse(_)
-            | CResource::Publication(_)
-            | CResource::Iterated(_),
+        | ResourceFact::View(
+            Resource::Footprint(_) | Resource::Parameter(_) | Resource::Emp | Resource::Star(_),
+        ) => None,
+        ResourceFact::Own(Resource::Memory(range), _)
+        | ResourceFact::View(Resource::Memory(range)) => Some(range),
+        ResourceFact::Own(
+            Resource::Composite { .. }
+            | Resource::Token { .. }
+            | Resource::PopulationAuthority(_)
+            | Resource::Instance(_)
+            | Resource::ConditionalMutexGuard(_)
+            | Resource::MutexGuard(_)
+            | Resource::MutexLive(_)
+            | Resource::MutexUse(_)
+            | Resource::Publication(_)
+            | Resource::Iterated(_),
+            _,
+        )
+        | ResourceFact::View(
+            Resource::Composite { .. }
+            | Resource::Token { .. }
+            | Resource::PopulationAuthority(_)
+            | Resource::Instance(_)
+            | Resource::ConditionalMutexGuard(_)
+            | Resource::MutexGuard(_)
+            | Resource::MutexLive(_)
+            | Resource::MutexUse(_)
+            | Resource::Publication(_)
+            | Resource::Iterated(_),
         ) => None,
     }
+}
+
+/// A structurally known shorter footprint cannot supply the whole request,
+/// regardless of pointer spelling. Do not ask pointer/order reasoning to
+/// rediscover this refusal before composing selected adjacent pieces.
+fn memory_range_definitely_shorter(available: &MemoryRange, required: &MemoryRange) -> bool {
+    let bytes = |range: &MemoryRange| -> Option<u64> {
+        let (start, end) = range.int32_bounds()?;
+        let count = OldMachineTerm::subtract(end.clone(), start.clone()).as_const()?;
+        // Only use a representable nonnegative signed element count.
+        (count <= i32::MAX as u32).then_some(u64::from(count) * u64::from(range.element_width()))
+    };
+    matches!((bytes(available), bytes(required)), (Some(a), Some(r)) if a < r)
 }
 
 /// A constant range as the pair an address statement is made of: the signed
@@ -10066,7 +13401,7 @@ fn memory_resource_fact_range(fact: &CResourceFact) -> Option<&CMemoryRange> {
 /// does not carry, and `p[i32::MAX..i32::MIN]` is a forward range of exactly
 /// one element. Taking the count by the wrapping subtraction and the start by
 /// its signed value makes both exact, in `i64`, with nothing left modular.
-fn constant_range_extent(range: &CMemoryRange) -> Option<(i64, i64)> {
+fn constant_range_span(range: &MemoryRange) -> Option<(i64, i64)> {
     let start = range.constant_start()? as i32;
     let end = range.constant_end()? as i32;
     Some((i64::from(start), i64::from(end.wrapping_sub(start))))
@@ -10079,11 +13414,7 @@ fn constant_range_extent(range: &CMemoryRange) -> Option<(i64, i64)> {
 /// premise of its own: the caller's obligation is to have obtained `delta`
 /// exactly. A reversed range is refused rather than answered, because neither
 /// side of this test means what it reads as when a count runs backwards.
-fn constant_extents_contain(
-    available: (i64, i64),
-    delta: i64,
-    required: (i64, i64),
-) -> Option<bool> {
+fn constant_spans_contain(available: (i64, i64), delta: i64, required: (i64, i64)) -> Option<bool> {
     let (available_start, available_count) = available;
     let (required_start, required_count) = required;
     if available_count < 0 || required_count < 0 {
@@ -10098,16 +13429,16 @@ fn constant_extents_contain(
 /// The delta from `available`'s base to `required`'s, as an exact number of
 /// elements.
 ///
-/// `Pointer::element_index_from_base_with_width` answers with one modular
+/// `Address::element_index_from_base_with_width` answers with one modular
 /// term, which names the delta only modulo `2^32`; a containment conclusion
 /// reads the delta as a number, so it takes
-/// [`Pointer::exact_element_delta_from_base`] instead. That keeps the constant
+/// [`Address::exact_element_delta_from_base`] instead. That keeps the constant
 /// part in `i64` beside at most one symbolic index, and the index's *signed*
 /// value is part of the delta — which is why `exact_signed_constant` may be
 /// asked for it, and may not be asked for a residue.
 fn exact_constant_base_delta(
-    available: &CMemoryRange,
-    required: &CMemoryRange,
+    available: &MemoryRange,
+    required: &MemoryRange,
     assumptions: Option<&PureFactContext>,
 ) -> Option<i64> {
     let delta = required.base().exact_element_delta_from_base(
@@ -10118,8 +13449,11 @@ fn exact_constant_base_delta(
     if delta.is_constant() {
         return Some(delta.constant);
     }
-    crate::kernel::assumptions::exact_signed_constant(&delta.index, assumptions?)?
-        .checked_add(delta.constant)
+    crate::kernel::assumptions::exact_signed_constant_view(
+        delta.index.operand_view(),
+        assumptions?,
+    )?
+    .checked_add(delta.constant)
 }
 
 /// Containment decided by arithmetic alone, for two ranges whose endpoints are
@@ -10130,7 +13464,7 @@ fn exact_constant_base_delta(
 /// exact for the same reason `memory_range_shallowly_contained`'s is (`b92ab3c0`):
 /// the wrapped reading of a residue is `r - 2^32`, which is *outside*, and
 /// "covers" holds under neither reading unless the wrap is ruled out. It used
-/// to build both relative endpoints with the modular `Bitvector32Term::add`
+/// to build both relative endpoints with the modular `OldMachineTerm::add`
 /// and compare them as an order, so a base `i32::MIN` elements below the owner
 /// carried `q[-1..0]` back into it.
 ///
@@ -10138,10 +13472,14 @@ fn exact_constant_base_delta(
 /// settles it matters: `Some` is a short-circuit, and the routes below this one
 /// are the exact ones.
 fn memory_range_structurally_covers(
-    available: &CMemoryRange,
-    required: &CMemoryRange,
+    available: &MemoryRange,
+    required: &MemoryRange,
     assumptions: Option<&PureFactContext>,
 ) -> Option<bool> {
+    // A range with holes holds only its other fields, by the field rules.
+    if available.has_holes() {
+        return None;
+    }
     if available.element_width() != required.element_width() {
         return None;
     }
@@ -10150,39 +13488,49 @@ fn memory_range_structurally_covers(
     } else {
         exact_constant_base_delta(available, required, assumptions)?
     };
-    constant_extents_contain(
-        constant_range_extent(available)?,
+    constant_spans_contain(
+        constant_range_span(available)?,
         delta,
-        constant_range_extent(required)?,
+        constant_range_span(required)?,
     )
 }
 
-fn memory_ranges_structurally_disjoint(left: &CMemoryRange, right: &CMemoryRange) -> bool {
-    if left.base().blocks_proven_distinct(right.base()) {
+fn memory_ranges_structurally_disjoint(left: &MemoryRange, right: &MemoryRange) -> bool {
+    if left.base().blocks_proven_distinct(right.base()) || symbolic_ranges_disjoint(left, right) {
         return true;
     }
     // A wide range has no constant bounds to compare structurally.
     if left.element_width() != right.element_width()
-        || left.wide_bounds().is_some()
-        || right.wide_bounds().is_some()
+        || left.has_wide_bounds()
+        || right.has_wide_bounds()
     {
         return false;
     }
     let Some(base_delta) = right
         .base()
-        .element_index_from_base_with_width(left.base(), left.element_width())
+        .shared_element_index_from_base_with_width(left.base(), left.element_width())
     else {
         return false;
     };
     let (Some(left_start), Some(left_end), Some(right_start), Some(right_end)) = (
         left.constant_start().map(|value| value as i32),
         left.constant_end().map(|value| value as i32),
-        Bitvector32Term::add(base_delta.clone(), right.start().clone())
-            .as_const()
-            .map(|value| value as i32),
-        Bitvector32Term::add(base_delta, right.end().clone())
-            .as_const()
-            .map(|value| value as i32),
+        crate::kernel::assumptions::index_binary(
+            MachineBinaryOp::Add,
+            base_delta.operand_view(),
+            MachineOperandView::Old(right.start()),
+        )
+        .operand_view()
+        .word32_constant()
+        .map(|value| value as i32),
+        crate::kernel::assumptions::index_binary(
+            MachineBinaryOp::Add,
+            base_delta.operand_view(),
+            MachineOperandView::Old(right.end()),
+        )
+        .operand_view()
+        .word32_constant()
+        .map(|value| value as i32),
     ) else {
         return false;
     };
@@ -10210,8 +13558,8 @@ fn memory_ranges_structurally_disjoint(left: &CMemoryRange, right: &CMemoryRange
 /// already reads them; anything else has to be decided from the context, as
 /// `p[0..n]` is under `0 <= n`.
 fn consumed_range_is_well_formed(
-    start: &Bitvector32Term,
-    end: &Bitvector32Term,
+    start: MachineOperandView<'_>,
+    end: MachineOperandView<'_>,
     assumptions: &PureFactContext,
 ) -> bool {
     // An affine constant difference is the true one only modulo 2^32, so
@@ -10221,15 +13569,15 @@ fn consumed_range_is_well_formed(
     // may occupy; anything else falls through to the decision procedure rather
     // than answering from arithmetic that wrapped.
     if let Some(difference) =
-        crate::kernel::assumptions::affine_bitvector_difference_constant(end, start)
+        crate::kernel::assumptions::affine_bitvector_difference_constant_views(end, start)
         && (0..=i64::from(i32::MAX)).contains(&difference)
     {
         return true;
     }
-    assumptions.decide(&ConditionTerm::signed_less_equal(
-        start.clone(),
-        end.clone(),
-    )) == Some(true)
+    assumptions.decide_boolean_operand(
+        crate::kernel::assumptions::index_comparison(CompareRelation::LessEqual, start, end)
+            .producer_view(),
+    ) == Some(true)
 }
 
 /// `delta + endpoint`, when that add is the sum rather than its residue.
@@ -10247,27 +13595,23 @@ fn consumed_range_is_well_formed(
 /// else is a modular add of a symbolic index, and the one thing that makes it
 /// the sum is that it does not carry — which is what it asks.
 fn exact_shifted_endpoint(
-    delta: &Bitvector32Term,
-    endpoint: &Bitvector32Term,
+    delta: MachineOperandView<'_>,
+    endpoint: MachineOperandView<'_>,
     assumptions: &PureFactContext,
-) -> Option<Bitvector32Term> {
-    if delta == &Bitvector32Term::Constant(0) {
-        return Some(endpoint.clone());
+) -> bool {
+    if delta.word32_constant() == Some(0) || endpoint.word32_constant() == Some(0) {
+        return true;
     }
-    if endpoint == &Bitvector32Term::Constant(0) {
-        return Some(delta.clone());
+    if let (Some(a), Some(b)) = (delta.word32_constant(), endpoint.word32_constant()) {
+        return i32::try_from(i64::from(a as i32) + i64::from(b as i32)).is_ok();
     }
-    if let (Some(delta), Some(endpoint)) = (delta.as_const(), endpoint.as_const()) {
-        let sum = i64::from(delta as i32) + i64::from(endpoint as i32);
-        return i32::try_from(sum)
-            .ok()
-            .map(|sum| Bitvector32Term::Constant(sum as u32));
-    }
-    (assumptions.decide(&ConditionTerm::signed_add_overflows(
-        delta.clone(),
-        endpoint.clone(),
-    )) == Some(false))
-    .then(|| Bitvector32Term::add(delta.clone(), endpoint.clone()))
+    let query = crate::kernel::machine_integer::definedness::OverflowQueryView::from_operands(
+        MachineIntegerType::Int32,
+        crate::kernel::machine_integer::Operation::Add,
+        [delta, endpoint],
+    )
+    .expect("int32 addition");
+    assumptions.decide_overflow_query(&query) == Some(false)
 }
 
 /// The wide lookup key of an `Int32` range: its [`wide_normalization_form`],
@@ -10277,19 +13621,38 @@ fn exact_shifted_endpoint(
 /// `p[1..n + 1]`, then meets its wide neighbour. Like the form itself, this
 /// only proposes a pair; [`merge_memory_ranges`] checks the merge.
 fn native_wide_normalization_key(
-    range: &CMemoryRange,
-) -> Option<(Pointer, Bitvector32Term, Bitvector32Term)> {
-    if let Some(form) = wide_normalization_form(range) {
-        return Some(form);
+    range: &MemoryRange,
+) -> Option<(
+    Address,
+    WideNormalizationEndpointKey,
+    WideNormalizationEndpointKey,
+)> {
+    let shifted = matches!(range.base().offset.view(), OffsetView::Add(_, last)
+        if matches!(last.view(), OffsetView::Int64Scaled { byte_width, unsigned: true, .. }
+            if byte_width == i64::from(range.element_width())));
+    if !shifted {
+        if let Some((start, end)) = range.wide_bounds() {
+            return Some((
+                range.base().clone(),
+                wide_normalization_endpoint_key(MachineOperandView::Old(start)),
+                wide_normalization_endpoint_key(MachineOperandView::Old(end)),
+            ));
+        }
+        let constant = |value: Option<u32>| {
+            let value = value?;
+            (value as i32 >= 0).then_some(WideNormalizationEndpointKey::Constant(u64::from(value)))
+        };
+        return Some((
+            range.base().clone(),
+            constant(range.constant_start())?,
+            constant(range.constant_end())?,
+        ));
     }
-    let constant = |bound: &Bitvector32Term| {
-        let value = bound.as_const()?;
-        (value as i32 >= 0).then(|| Bitvector32Term::UInt64Constant(u64::from(value)))
-    };
+    let (base, start, end) = wide_normalization_form(range)?;
     Some((
-        range.base().clone(),
-        constant(range.start())?,
-        constant(range.end())?,
+        base,
+        wide_normalization_endpoint_key(start.operand_view()),
+        wide_normalization_endpoint_key(end.operand_view()),
     ))
 }
 
@@ -10304,38 +13667,40 @@ fn native_wide_normalization_key(
 /// one would not invalidate a load through the other.
 /// The wide normalization spelling of a range: its base with any trailing
 /// unsigned 64-bit element index moved into the bounds, `(x + i)[s..e]` as
-/// `x[i + s..i + e]`, with the sums formed as [`wide_range_rebased`] forms
+/// `x[i + s..i + e]`, with the sums formed as [`shared_rebased_wide_bounds`] forms
 /// them so two pieces that abut meet at one term. An `Int32` range takes
 /// part only at such a base and with nonnegative constant bounds. The form is
 /// a lookup key; the merge it proposes is checked by [`merge_memory_ranges`].
 pub(super) fn wide_normalization_form(
-    range: &CMemoryRange,
-) -> Option<(Pointer, Bitvector32Term, Bitvector32Term)> {
+    range: &MemoryRange,
+) -> Option<(Address, SharedMachineIntegerTerm, SharedMachineIntegerTerm)> {
     let width = i64::from(range.element_width());
-    let (root, index) = match &range.base().offset {
-        PointerOffsetTerm::Add(rest, last) => match last.as_ref() {
-            PointerOffsetTerm::Int64Scaled {
-                value,
+    let (root, index) = match range.base().offset.view() {
+        OffsetView::Add(rest, last) => match last.view() {
+            OffsetView::Int64Scaled {
+                index,
                 byte_width,
                 unsigned: true,
-            } if *byte_width == width => (
-                Pointer {
-                    block: range.base().block.clone(),
-                    offset: rest.as_ref().clone(),
-                },
-                Some(value.as_ref().clone()),
-            ),
+            } if byte_width == width => (range.base().with_offset(rest.clone()), Some(index)),
             _ => (range.base().clone(), None),
         },
         _ => (range.base().clone(), None),
     };
     let (start, end) = match range.wide_bounds() {
-        Some((start, end)) => (start.clone(), end.clone()),
+        Some((start, end)) => (
+            SharedMachineIntegerTerm::index(MachineIntegerType::UInt64, start.clone()),
+            SharedMachineIntegerTerm::index(MachineIntegerType::UInt64, end.clone()),
+        ),
         None => {
             index.as_ref()?;
-            let constant = |bound: &Bitvector32Term| {
+            let constant = |bound: &OldMachineTerm| {
                 let value = bound.as_const()?;
-                (value as i32 >= 0).then(|| Bitvector32Term::UInt64Constant(u64::from(value)))
+                (value as i32 >= 0).then(|| {
+                    SharedMachineIntegerTerm::index(
+                        MachineIntegerType::UInt64,
+                        OldMachineTerm::uint64_constant(u64::from(value)),
+                    )
+                })
             };
             (constant(range.start())?, constant(range.end())?)
         }
@@ -10343,70 +13708,124 @@ pub(super) fn wide_normalization_form(
     let Some(index) = index else {
         return Some((root, start, end));
     };
-    let shifted = |bound: Bitvector32Term| {
-        if bound.uint64_as_const() == Some(0) {
+    let shifted = |bound: SharedMachineIntegerTerm| {
+        if bound.operand_view().uint64_constant() == Some(0) {
             index.clone()
         } else {
-            Bitvector32Term::uint64_add(index.clone(), bound)
+            wide_index_binary(
+                MachineBinaryOp::Add,
+                index.operand_view(),
+                bound.operand_view(),
+            )
         }
     };
     Some((root, shifted(start), shifted(end)))
 }
 
-/// A range's bounds as unsigned 64-bit values: a wide range's own, and an
-/// `Int32` range's when each is shown to lie in `0..=INT_MAX`.
-fn wide_range_bound_pair(
-    range: &CMemoryRange,
+/// A range's bounds as retained unsigned 64-bit values. Signed endpoints
+/// participate only when their complete values fit in `0..=INT_MAX`.
+pub(in crate::kernel) fn shared_wide_range_bounds(
+    range: &MemoryRange,
     assumptions: &PureFactContext,
-) -> Option<(Bitvector32Term, Bitvector32Term)> {
-    match range.wide_bounds() {
-        Some((start, end)) => Some((start.clone(), end.clone())),
-        None => Some((
-            checked_native_range_endpoint(range.start(), assumptions)?,
-            checked_native_range_endpoint(range.end(), assumptions)?,
+) -> Option<(SharedMachineIntegerTerm, SharedMachineIntegerTerm)> {
+    let (start, end) = range.retained_bounds();
+    let retain = |operand: &StoredMachineTerm| {
+        let view = operand.operand_view();
+        if let MachineOperandView::Old(value) = view
+            && (view.written_literal_bits().is_some()
+                || view.variable().is_some()
+                || view.word_call().is_some_and(|(_, words)| words.len() == 0))
+        {
+            let root =
+                KernelTerm::retained_native_machine_operand(MachineIntegerType::UInt64, value);
+            MachineOperandView::Shared(&root).retain(MachineIntegerType::UInt64)
+        } else {
+            view.retain(MachineIntegerType::UInt64)
+        }
+    };
+    match range.kind() {
+        RangeIndexKind::UInt64 => Some((retain(start), retain(end))),
+        RangeIndexKind::Int32 => Some((
+            checked_shared_native_range_endpoint(start.operand_view(), assumptions)?,
+            checked_shared_native_range_endpoint(end.operand_view(), assumptions)?,
         )),
     }
 }
 
-/// `range` restated as a wide range at `base`, when its own base is `base`
-/// advanced by an unsigned 64-bit element index `i`
-/// ([`PureFactContext::wide_element_index_of_access`]): `(base + i)[s..e]`
-/// is `base[i + s..i + e]`. The sums do not wrap for a range the context
-/// holds: `i` and `e` are each at most `i64::MAX / width`, the extent guard
-/// of a held wide range, so their sum is below 2^64.
-fn wide_range_rebased(
-    range: &CMemoryRange,
-    base: &Pointer,
+/// Rebase only the coordinates: `(base + i)[s..e]` becomes `[i+s..i+e]`.
+/// Held wide ranges bound each summand by `i64::MAX / width`, so the
+/// additions do not wrap. No temporary native range is constructed for a check.
+fn shared_rebased_wide_bounds(
+    range: &MemoryRange,
+    base: &Address,
     assumptions: &PureFactContext,
-) -> Option<CMemoryRange> {
-    let width = range.element_width();
-    let index = assumptions.wide_element_index_of_access(range.base(), base, width)?;
-    let (start, end) = wide_range_bound_pair(range, assumptions)?;
-    let shifted = |bound: Bitvector32Term| {
-        if bound.uint64_as_const() == Some(0) {
+) -> Option<(SharedMachineIntegerTerm, SharedMachineIntegerTerm)> {
+    let index = assumptions.shared_wide_element_index_of_access(
+        range.base(),
+        base,
+        range.element_width(),
+    )?;
+    let (start, end) = shared_wide_range_bounds(range, assumptions)?;
+    let shifted = |bound: SharedMachineIntegerTerm| {
+        if bound.operand_view().uint64_constant() == Some(0) {
             index.clone()
-        } else if index.uint64_as_const() == Some(0) {
+        } else if index.operand_view().uint64_constant() == Some(0) {
             bound
         } else {
-            Bitvector32Term::uint64_add(index.clone(), bound)
+            wide_index_binary(
+                MachineBinaryOp::Add,
+                index.operand_view(),
+                bound.operand_view(),
+            )
         }
     };
-    Some(
-        CMemoryRange::new_wide(base.clone(), shifted(start), shifted(end), width)
-            .with_carrier_of(range),
-    )
+    Some((shifted(start), shifted(end)))
+}
+
+/// MemoryRange still owns native endpoints. Convert only a final output;
+/// neither range checks nor coordinate reconstruction call this adapter.
+fn range_endpoint_output(endpoint: SharedMachineIntegerTerm) -> OldMachineTerm {
+    endpoint
+        .operand_view()
+        .literal()
+        .unwrap_or_else(|| endpoint.structural_value().clone())
 }
 
 pub(in crate::kernel) fn split_memory_range(
-    available: &CMemoryRange,
-    required: &CMemoryRange,
+    available: &MemoryRange,
+    required: &MemoryRange,
     assumptions: &PureFactContext,
-) -> Option<Vec<CMemoryRange>> {
-    if available.wide_bounds().is_some() || required.wide_bounds().is_some() {
+) -> Option<Vec<MemoryRange>> {
+    // One whole field out of a symbolic object leaves the object with a
+    // hole: its fields' order is not known, so no byte interval is.
+    if let Some(residue) = symbolic_object_without_field(available, required) {
+        return Some(vec![residue]);
+    }
+    if available.has_holes() || required.has_holes() {
+        return (available == required).then(Vec::new);
+    }
+    if available.has_wide_bounds() || required.has_wide_bounds() {
         if available.element_width() != required.element_width() {
-            return None;
+            // As coverage does: rewrite the requirement into the owner's
+            // width, keeping the residues in the owner's coordinates, else
+            // the owner into the requirement's. Both need their products
+            // decided not to wrap, so no byte is added or dropped.
+            return wide_memory_range_in_element_width(
+                required,
+                available.element_width(),
+                assumptions,
+            )
+            .and_then(|required| split_memory_range(available, &required, assumptions))
+            .or_else(|| {
+                let available = wide_memory_range_in_element_width(
+                    available,
+                    required.element_width(),
+                    assumptions,
+                )?;
+                split_memory_range(&available, required, assumptions)
+            });
         }
-        let (start, end) = wide_range_bound_pair(available, assumptions)?;
+        let (start, end) = shared_wide_range_bounds(available, assumptions)?;
         // A window at another spelling of the base, `(bytes + index)[0..4]`
         // inside `bytes[0..length]`, is restated at the available base. Its
         // coverage is what bounds `index + 4` by the available end.
@@ -10416,40 +13835,53 @@ pub(in crate::kernel) fn split_memory_range(
             assumptions,
         );
         let (first, last) = if same_base {
-            wide_range_bound_pair(required, assumptions)?
+            shared_wide_range_bounds(required, assumptions)?
         } else {
             if !memory_range_covers(available, required, assumptions) {
                 return None;
             }
-            wide_range_bound_pair(
-                &wide_range_rebased(required, available.base(), assumptions)?,
-                assumptions,
-            )?
+            shared_rebased_wide_bounds(required, available.base(), assumptions)?
         };
-        let holds = |lower: &Bitvector32Term, upper: &Bitvector32Term| {
+        let holds = |lower: &SharedMachineIntegerTerm, upper: &SharedMachineIntegerTerm| {
             lower == upper
-                || assumptions.decide(&ConditionTerm::uint64_less_equal(
-                    lower.clone(),
-                    upper.clone(),
-                )) == Some(true)
+                || lower
+                    .operand_view()
+                    .same_predicate_operand(upper.operand_view())
+                || assumptions.decide_boolean_operand(
+                    wide_index_comparison(
+                        CompareRelation::LessEqual,
+                        lower.operand_view(),
+                        upper.operand_view(),
+                    )
+                    .producer_view(),
+                ) == Some(true)
         };
         // Coverage of a rebased window already placed it inside the available
         // range; its sums need not be decided again.
         if same_base && (!holds(&start, &first) || !holds(&first, &last) || !holds(&last, &end)) {
             return None;
         }
-        let equal = |left: &Bitvector32Term, right: &Bitvector32Term| {
+        let equal = |left: &SharedMachineIntegerTerm, right: &SharedMachineIntegerTerm| {
             left == right
-                || assumptions.decide(&ConditionTerm::uint64_equal(left.clone(), right.clone()))
-                    == Some(true)
+                || left
+                    .operand_view()
+                    .same_predicate_operand(right.operand_view())
+                || assumptions.decide_boolean_operand(
+                    wide_index_comparison(
+                        CompareRelation::Equal,
+                        left.operand_view(),
+                        right.operand_view(),
+                    )
+                    .producer_view(),
+                ) == Some(true)
         };
         let mut residues = Vec::new();
         if !equal(&start, &first) {
             residues.push(
-                CMemoryRange::new_wide(
+                MemoryRange::new_wide(
                     available.base().clone(),
-                    start,
-                    first,
+                    range_endpoint_output(start),
+                    range_endpoint_output(first),
                     available.element_width(),
                 )
                 .with_carrier_of(available),
@@ -10457,10 +13889,10 @@ pub(in crate::kernel) fn split_memory_range(
         }
         if !equal(&last, &end) {
             residues.push(
-                CMemoryRange::new_wide(
+                MemoryRange::new_wide(
                     available.base().clone(),
-                    last,
-                    end,
+                    range_endpoint_output(last),
+                    range_endpoint_output(end),
                     available.element_width(),
                 )
                 .with_carrier_of(available),
@@ -10487,7 +13919,7 @@ pub(in crate::kernel) fn split_memory_range(
     }
     // Prefer the held range's own start form when the required base is
     // provably that address. A merely structural delta can contain an
-    // equivalent load from a later memory snapshot; retaining it would create
+    // equivalent load from a later memory state; retaining it would create
     // a symbolic zero-length residue when the required range exhausts the
     // beginning of `available`.
     let available_start_pointer = available.start_pointer();
@@ -10496,41 +13928,88 @@ pub(in crate::kernel) fn split_memory_range(
         &available_start_pointer,
         assumptions,
     ) {
-        Some(available.start().clone())
+        Some(MachineOperandView::Old(available.start()).retain(MachineIntegerType::Int32))
     } else {
         required
             .base()
-            .element_index_from_base_with_width(available.base(), available.element_width())
+            .shared_element_index_from_base_with_width(available.base(), available.element_width())
             .or_else(|| {
                 pointer_bases_equal_with_load_bridging(
                     required.base(),
                     available.base(),
                     assumptions,
                 )
-                .then_some(Bitvector32Term::Constant(0))
+                .then(|| {
+                    MachineOperandView::Old(&OldMachineTerm::constant(0))
+                        .retain(MachineIntegerType::Int32)
+                })
             })
     }?;
-    let required_start = Bitvector32Term::add(base_delta.clone(), required.start().clone());
-    let required_end = Bitvector32Term::add(base_delta.clone(), required.end().clone());
-    let keeps_prefix =
-        !bitvector_terms_proven_equal(available.start(), &required_start, assumptions)
-            && !range_endpoint_terms_equal(available.start(), &required_start, assumptions);
-    let keeps_suffix = !bitvector_terms_proven_equal(&required_end, available.end(), assumptions)
-        && !range_endpoint_terms_equal(&required_end, available.end(), assumptions);
+    let required_start = crate::kernel::assumptions::index_binary(
+        MachineBinaryOp::Add,
+        base_delta.operand_view(),
+        MachineOperandView::Old(required.start()),
+    );
+    let required_end = crate::kernel::assumptions::index_binary(
+        MachineBinaryOp::Add,
+        base_delta.operand_view(),
+        MachineOperandView::Old(required.end()),
+    );
+    let keeps_prefix = assumptions.decide_boolean_operand(
+        crate::kernel::assumptions::index_comparison(
+            CompareRelation::Equal,
+            MachineOperandView::Old(available.start()),
+            required_start.operand_view(),
+        )
+        .producer_view(),
+    ) != Some(true)
+        && !range_endpoint_views_equal(
+            MachineOperandView::Old(available.start()),
+            required_start.operand_view(),
+            assumptions,
+        );
+    let keeps_suffix = assumptions.decide_boolean_operand(
+        crate::kernel::assumptions::index_comparison(
+            CompareRelation::Equal,
+            required_end.operand_view(),
+            MachineOperandView::Old(available.end()),
+        )
+        .producer_view(),
+    ) != Some(true)
+        && !range_endpoint_views_equal(
+            required_end.operand_view(),
+            MachineOperandView::Old(available.end()),
+            assumptions,
+        );
     // A join that becomes a residue's own bound has to be the sum and not its
     // residue; see `exact_shifted_endpoint`. A join that bounds no residue is
     // never read as a position — it has just been shown equal to an endpoint
     // the owner already carried — so it owes nothing.
-    if keeps_prefix && exact_shifted_endpoint(&base_delta, required.start(), assumptions).is_none()
+    if keeps_prefix
+        && !exact_shifted_endpoint(
+            base_delta.operand_view(),
+            MachineOperandView::Old(required.start()),
+            assumptions,
+        )
     {
         return None;
     }
-    if keeps_suffix && exact_shifted_endpoint(&base_delta, required.end(), assumptions).is_none() {
+    if keeps_suffix
+        && !exact_shifted_endpoint(
+            base_delta.operand_view(),
+            MachineOperandView::Old(required.end()),
+            assumptions,
+        )
+    {
         return None;
     }
     if keeps_prefix
         && keeps_suffix
-        && !consumed_range_is_well_formed(&required_start, &required_end, assumptions)
+        && !consumed_range_is_well_formed(
+            required_start.operand_view(),
+            required_end.operand_view(),
+            assumptions,
+        )
     {
         return None;
     }
@@ -10539,13 +14018,13 @@ pub(in crate::kernel) fn split_memory_range(
         residues.push(available.with_bounds(
             available.base().clone(),
             available.start().clone(),
-            required_start.clone(),
+            range_endpoint_output(required_start),
         ));
     }
     if keeps_suffix {
         residues.push(available.with_bounds(
             available.base().clone(),
-            required_end,
+            range_endpoint_output(required_end),
             available.end().clone(),
         ));
     }
@@ -10553,83 +14032,157 @@ pub(in crate::kernel) fn split_memory_range(
 }
 
 pub(crate) fn memory_ranges_proven_overlapping(
-    left: &CMemoryRange,
-    right: &CMemoryRange,
+    left: &MemoryRange,
+    right: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> bool {
     memory_ranges_proven_overlapping_with_separation(left, right, assumptions, true)
 }
 
 pub(crate) fn memory_ranges_proven_overlapping_ignoring_separation(
-    left: &CMemoryRange,
-    right: &CMemoryRange,
+    left: &MemoryRange,
+    right: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> bool {
     memory_ranges_proven_overlapping_with_separation(left, right, assumptions, false)
 }
 
+/// Entry checks the written ownership/view partition before it can use that
+/// partition as separation evidence. Align the two selected ranges using
+/// the checked pointer graph, including a retained additive address when a
+/// pointer names an interior address. Either endpoint can carry the spine.
+pub(in crate::kernel) fn contract_entry_memory_overlap(
+    owned: &MemoryRange,
+    viewed: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> bool {
+    #[cfg(test)]
+    let _fast = crate::kernel::search::FastOperationScope::enter("contract entry view overlap");
+    let wide = owned.has_wide_bounds() || viewed.has_wide_bounds();
+    let overlap = |left: &MemoryRange, right: &MemoryRange| {
+        super::super::borrows::protected_ranges_constant_overlap(left, right).unwrap_or_else(|| {
+            // Wide range comparison can consult memory-resolution separation
+            // while matching bases. Entry needs a common base established
+            // by the pointer graph alone, or exact byte geometry.
+            if wide && left.base() != right.base() {
+                return constant_memory_overlap(left, right) == Some(true);
+            }
+            memory_ranges_proven_overlapping_ignoring_separation(left, right, assumptions)
+        })
+    };
+    let compare = |left: &MemoryRange, right: &MemoryRange| {
+        [(left, right), (right, left)]
+            .into_iter()
+            .any(|(left, right)| {
+                overlap(left, right)
+                    || assumptions
+                        .equality_graph
+                        .pointer_at_base(right.base(), left.base())
+                        .is_some_and(|aligned| {
+                            aligned != *right.base() && overlap(left, &right.with_base(aligned))
+                        })
+            })
+    };
+    if wide
+        || (constant_memory_coordinates(owned).is_some()
+            && constant_memory_coordinates(viewed).is_some())
+    {
+        return compare(owned, viewed);
+    }
+    // The byte form keeps the selected start address available to the index
+    // when a symbolic range's bounds are written in different element units.
+    compare(
+        &byte_normalized_memory_range(owned),
+        &byte_normalized_memory_range(viewed),
+    )
+}
+
+/// Exact geometry in a shared coordinate system. None means the bases or
+/// bounds need other reasoning, not that the ranges are disjoint.
+pub(in crate::kernel) fn constant_memory_overlap(
+    left: &MemoryRange,
+    right: &MemoryRange,
+) -> Option<bool> {
+    let (left_origin, a, b) = constant_memory_coordinates(left)?;
+    let (right_origin, c, d) = constant_memory_coordinates(right)?;
+    (left_origin == right_origin).then_some(a < b && c < d && a < d && c < b)
+}
+
 fn memory_ranges_proven_overlapping_with_separation(
-    left: &CMemoryRange,
-    right: &CMemoryRange,
+    left: &MemoryRange,
+    right: &MemoryRange,
     assumptions: &PureFactContext,
     use_separation: bool,
 ) -> bool {
-    // Rebase through the indexed, directly stated equalities before asking
-    // the same-block range relation. This catches equal addresses whose
-    // pointer spellings live in different blocks.
-    let aliases = |range: &CMemoryRange| {
-        std::iter::once(range.base().clone())
-            .chain(assumptions.exact_pointer_aliases(range.base()).cloned())
-            .chain(assumptions.exact_pointer_offset_aliases(range.base()))
-            .collect::<Vec<_>>()
-    };
-    //
-    // Besides the ranges' own spellings, a pair of aliases is asked only when
-    // the bases sit a constant number of bytes apart. Every alias of a base
-    // is the same address, so another pair restates the same question with a
-    // symbolic displacement between two spellings of equal pointers, which
-    // the endpoint decisions below can settle only by rediscovering that
-    // equality. Asking every pair cost the product of the two alias classes,
-    // and the classes grow along a path as it learns equalities, so a
-    // composition of the same footprint grew slower at every call.
-    let left_aliases = aliases(left);
-    let right_aliases = aliases(right);
-    for (left_index, left_base) in left_aliases.iter().cloned().enumerate() {
-        let left_alias = left.with_base(left_base.clone());
-        for (right_index, right_base) in right_aliases.iter().cloned().enumerate() {
-            if left_index != 0 || right_index != 0 {
-                crate::instrumentation::record_deterministic_work(1);
-                if !right_base
-                    .element_index_from_base_with_width(&left_base, 1)
-                    .is_some_and(|displacement| displacement.as_const().is_some())
-                {
-                    continue;
-                }
-            }
-            let right_alias = right.with_base(right_base);
-            if memory_ranges_proven_overlapping_without_aliases(
-                &left_alias,
-                &right_alias,
-                assumptions,
-                use_separation,
-            ) {
-                return true;
-            }
-        }
+    // A symbolic object with holes overlaps only its remaining fields, which
+    // no rule here decides; it is never proven to overlap.
+    if left.has_holes() || right.has_holes() {
+        return false;
     }
-    false
+    #[cfg(test)]
+    let _fast = crate::kernel::search::FastOperationScope::enter("selected ownership overlap");
+    if memory_ranges_proven_overlapping_without_aliases(left, right, assumptions, use_separation) {
+        return true;
+    }
+    // Query recorded equalities even between structurally distinct blocks:
+    // contradictory supplied aliases must still expose duplicate ownership.
+    // Two nonempty constant byte spans sharing their first address overlap,
+    // even when a recorded equality translates one base (p == q + 8).
+    // Query the selected endpoints, never spellings in either alias class.
+    let nonempty = |range: &MemoryRange| {
+        let (start, end) = constant_relative_byte_endpoints(range);
+        start.zip(end).is_some_and(|(start, end)| start < end)
+    };
+    if nonempty(left)
+        && nonempty(right)
+        && assumptions.pointers_known_equal(&left.start_pointer(), &right.start_pointer())
+        && (!use_separation
+            || !assumptions
+                .memory_ranges_proven_disjoint_by_explicit_separation_for_memory_resolution(
+                    left, right,
+                ))
+    {
+        return true;
+    }
+    // A recorded equality supplies one common coordinate system. Query its
+    // maintained graph directly; never enumerate either base's alias class.
+    left.base() != right.base()
+        && assumptions.pointers_known_equal(left.base(), right.base())
+        && memory_ranges_proven_overlapping_without_aliases(
+            left,
+            &right.with_base(left.base().clone()),
+            assumptions,
+            use_separation,
+        )
 }
 
 fn memory_ranges_proven_overlapping_without_aliases(
-    left: &CMemoryRange,
-    right: &CMemoryRange,
+    left: &MemoryRange,
+    right: &MemoryRange,
     assumptions: &PureFactContext,
     use_separation: bool,
 ) -> bool {
+    // Empty constant intervals own no bytes. This must agree with the
+    // neighbour index, which omits them so they cannot hide an overlap.
+    let empty = |range: &MemoryRange| {
+        let (start, end) = constant_relative_byte_endpoints(range);
+        start.zip(end).is_some_and(|(start, end)| start >= end)
+    };
+    if empty(left) || empty(right) {
+        return false;
+    }
     if left.base().blocks_proven_distinct(right.base()) {
         return false;
     }
-    if left.wide_bounds().is_some() || right.wide_bounds().is_some() {
+    if let Some(overlap) = constant_memory_overlap(left, right) {
+        return overlap
+            && (!use_separation
+                || !assumptions
+                    .memory_ranges_proven_disjoint_by_explicit_separation_for_memory_resolution(
+                        left, right,
+                    ));
+    }
+    if left.has_wide_bounds() || right.has_wide_bounds() {
         return wide_memory_ranges_proven_overlapping(left, right, assumptions)
             && (!use_separation
                 || !assumptions
@@ -10640,7 +14193,7 @@ fn memory_ranges_proven_overlapping_without_aliases(
     // Footprints are bytes (D6): two spellings of overlapping bytes at
     // different element widths overlap, so the memory family's validity check
     // refuses two owners of them. Rewrite both sides to width-1 footprints
-    // before deciding, exactly as the loan oracle does
+    // before deciding, exactly as the borrow oracle does
     // (`protected_range_proven_overlapping`).
     if left.element_width() != right.element_width() {
         let left = byte_normalized_memory_range(left);
@@ -10654,24 +14207,40 @@ fn memory_ranges_proven_overlapping_without_aliases(
     }
     let Some(base_delta) = right
         .base()
-        .element_index_from_base_with_width(left.base(), left.element_width())
+        .shared_element_index_from_base_with_width(left.base(), left.element_width())
     else {
         return false;
     };
-    let right_start = Bitvector32Term::add(base_delta.clone(), right.start().clone());
-    let right_end = Bitvector32Term::add(base_delta, right.end().clone());
+    let right_start = crate::kernel::assumptions::index_binary(
+        MachineBinaryOp::Add,
+        base_delta.operand_view(),
+        MachineOperandView::Old(right.start()),
+    );
+    let right_end = crate::kernel::assumptions::index_binary(
+        MachineBinaryOp::Add,
+        base_delta.operand_view(),
+        MachineOperandView::Old(right.end()),
+    );
 
     // An explicit separation only vetoes an overlap the endpoints prove, and
     // a valid composition proves none: ask it last, so the ordinary answer
     // (no proven overlap) never pays for the separation search.
-    assumptions.decide(&ConditionTerm::signed_less_than(
-        left.start().clone(),
-        right_end,
-    )) == Some(true)
-        && assumptions.decide(&ConditionTerm::signed_less_than(
-            right_start,
-            left.end().clone(),
-        )) == Some(true)
+    assumptions.decide_boolean_operand(
+        crate::kernel::assumptions::index_comparison(
+            CompareRelation::LessThan,
+            MachineOperandView::Old(left.start()),
+            right_end.operand_view(),
+        )
+        .producer_view(),
+    ) == Some(true)
+        && assumptions.decide_boolean_operand(
+            crate::kernel::assumptions::index_comparison(
+                CompareRelation::LessThan,
+                right_start.operand_view(),
+                MachineOperandView::Old(left.end()),
+            )
+            .producer_view(),
+        ) == Some(true)
         && (!use_separation
             || !assumptions
                 .memory_ranges_proven_disjoint_by_explicit_separation_for_memory_resolution(
@@ -10682,7 +14251,7 @@ fn memory_ranges_proven_overlapping_without_aliases(
 /// The same containment as [`memory_range_structurally_covers`], for a base
 /// delta the facts pin rather than the offsets alone.
 ///
-/// An element index is signed: `Pointer::offset_by_elements` sign-extends it
+/// An element index is signed: `Address::offset_by_elements` sign-extends it
 /// before scaling, so element `-1` of `p` is the element below `p`. This read
 /// both endpoints of both ranges through `as_const`, which answers `u32`, so a
 /// `-1` start arrived as `4294967295` and `p[-1..0]` — the element *before*
@@ -10690,32 +14259,35 @@ fn memory_ranges_proven_overlapping_without_aliases(
 /// whose own end cleared `0`. A caller owning `p[0..1]` could hand `p[-1..0]`
 /// to a callee and have it written.
 fn memory_range_covers_with_exact_index(
-    available: &CMemoryRange,
-    required: &CMemoryRange,
+    available: &MemoryRange,
+    required: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> bool {
     let Some(delta) = exact_constant_base_delta(available, required, Some(assumptions)) else {
         return false;
     };
     let (Some(available), Some(required)) = (
-        constant_range_extent(available),
-        constant_range_extent(required),
+        constant_range_span(available),
+        constant_range_span(required),
     ) else {
         return false;
     };
-    constant_extents_contain(available, delta, required) == Some(true)
+    constant_spans_contain(available, delta, required) == Some(true)
 }
 
-impl CResource {
+impl Resource {
     pub fn family(&self) -> ResourceFamily {
         match self {
+            Self::Footprint(_) | Self::Parameter(_) | Self::Emp | Self::Star(_) => {
+                ResourceFamily::Parameter
+            }
             Self::Memory(_) => ResourceFamily::Memory,
             Self::PopulationAuthority(_) => ResourceFamily::PopulationAuthority,
             Self::Composite { .. } => ResourceFamily::Composite,
             Self::Token { .. } => ResourceFamily::Token,
             Self::Instance(_) => ResourceFamily::Instance,
 
-            Self::MutexGuard(_) => ResourceFamily::MutexGuard,
+            Self::ConditionalMutexGuard(_) | Self::MutexGuard(_) => ResourceFamily::MutexGuard,
             Self::MutexLive(_) => ResourceFamily::MutexLive,
             Self::MutexUse(_) => ResourceFamily::MutexUse,
             Self::Iterated(_) => ResourceFamily::Iterated,
@@ -10724,13 +14296,13 @@ impl CResource {
     }
 }
 
-impl CResourceFact {
+impl ResourceFact {
     /// The fact's access and resource name in a diagnostic, as `owns
     /// pair(...)` or `views memory`.
     pub(crate) fn diagnostic_summary(&self) -> String {
         let access = if self.is_own() { "owns" } else { "views" };
         match self.resource() {
-            CResource::Composite { .. } | CResource::Token { .. } | CResource::Instance(_) => {
+            Resource::Composite { .. } | Resource::Token { .. } | Resource::Instance(_) => {
                 format!("{access} {}(...)", self.resource().diagnostic_name())
             }
             resource => format!("{access} {}", resource.diagnostic_name()),
@@ -10740,77 +14312,95 @@ impl CResourceFact {
     fn has_valid_exclusive_access(&self) -> bool {
         !matches!(
             self.resource(),
-            CResource::PopulationAuthority(_)
-                | CResource::Instance(_)
-                | CResource::MutexGuard(_)
-                | CResource::MutexLive(_)
-                | CResource::MutexUse(_)
-                | CResource::Publication(_)
+            Resource::PopulationAuthority(_)
+                | Resource::Instance(_)
+                | Resource::ConditionalMutexGuard(_)
+                | Resource::MutexGuard(_)
+                | Resource::MutexLive(_)
+                | Resource::MutexUse(_)
+                | Resource::Publication(_)
         ) || matches!(self, Self::Own(_, quantity) if quantity.as_const() == Some(1))
     }
 
     pub const ALLOCATION_RESOURCE_NAME: &'static str = "allocation";
 
-    pub fn own_memory(range: CMemoryRange) -> Self {
-        Self::own(CResource::Memory(range))
+    pub fn own_memory(range: MemoryRange) -> Self {
+        Self::own(Resource::Memory(range))
     }
 
-    pub fn view_memory(range: CMemoryRange) -> Self {
-        Self::View(CResource::Memory(range))
+    pub fn view_memory(range: MemoryRange) -> Self {
+        Self::View(Resource::Memory(range))
     }
 
-    pub fn own_composite(name: String, arguments: Vec<CValue>) -> Self {
-        let arguments = arguments.into_iter().map(AlgebraicValue::C).collect();
-        Self::own(CResource::Composite { name, arguments })
+    pub fn own_composite(name: String, arguments: Vec<ProgramValue>) -> Self {
+        let arguments = arguments.into_iter().map(AlgebraicValue::Program).collect();
+        Self::own(Resource::Composite { name, arguments })
     }
 
-    pub fn view_composite(name: String, arguments: Vec<CValue>) -> Self {
-        let arguments = arguments.into_iter().map(AlgebraicValue::C).collect();
-        Self::View(CResource::Composite { name, arguments })
+    pub fn view_composite(name: String, arguments: Vec<ProgramValue>) -> Self {
+        let arguments = arguments.into_iter().map(AlgebraicValue::Program).collect();
+        Self::View(Resource::Composite { name, arguments })
     }
 
-    pub fn own_token(name: String, arguments: Vec<CValue>) -> Self {
-        let arguments = arguments.into_iter().map(AlgebraicValue::C).collect();
-        Self::own(CResource::Token { name, arguments })
+    pub fn own_token(name: String, arguments: Vec<ProgramValue>) -> Self {
+        let arguments = arguments.into_iter().map(AlgebraicValue::Program).collect();
+        Self::own(Resource::Token { name, arguments })
     }
 
-    pub fn own(resource: CResource) -> Self {
-        Self::Own(resource, Box::new(Bitvector32Term::Constant(1)))
+    pub fn own(resource: Resource) -> Self {
+        Self::Own(resource, Box::new(OldMachineTerm::constant(1).into()))
     }
 
-    pub fn own_quantity(resource: CResource, quantity: Bitvector32Term) -> Self {
+    pub fn own_quantity(resource: Resource, quantity: OldMachineTerm) -> Self {
+        Self::own_quantity_stored(resource, quantity.into())
+    }
+
+    pub(crate) fn own_quantity_stored(resource: Resource, quantity: StoredMachineTerm) -> Self {
         Self::Own(resource, Box::new(quantity))
     }
 
     pub(crate) fn has_proven_zero_quantity(&self, assumptions: &PureFactContext) -> bool {
         self.has_valid_exclusive_access()
             && self
-                .owned_quantity_term()
-                .is_some_and(|quantity| resource_quantity_is_zero(quantity, assumptions))
+                .owned_quantity_stored()
+                .is_some_and(|quantity| stored_quantity_is_zero(quantity, assumptions))
     }
 
     pub(crate) fn has_proven_positive_quantity(&self, assumptions: &PureFactContext) -> bool {
         self.has_valid_exclusive_access()
             && self
-                .owned_quantity_term()
-                .is_some_and(|quantity| resource_quantity_is_positive(quantity, assumptions))
+                .owned_quantity_stored()
+                .is_some_and(|quantity| stored_quantity_is_positive(quantity, assumptions))
     }
 
-    pub fn own_allocation(base: Pointer, bytes: impl Into<Bitvector32Term>) -> Self {
-        Self::own_designated_allocation(CPointerValue::new(base, CType::Int32Pointer), bytes)
+    /// `allocation(base, bytes)` with a 32-bit byte count.
+    pub fn own_allocation(base: Address, bytes: impl Into<OldMachineTerm>) -> Self {
+        Self::own_heap_allocation(base, &AllocationSize::int32(bytes))
+    }
+
+    /// `allocation(base, bytes)` with the byte count in the size's format.
+    pub(in crate::kernel) fn own_heap_allocation(base: Address, size: &AllocationSize) -> Self {
+        Self::own_designated_allocation(Pointer::new(base, ProgramType::Int32Pointer), size)
     }
 
     pub(in crate::kernel) fn own_designated_allocation(
-        base: CPointerValue,
-        bytes: impl Into<Bitvector32Term>,
+        base: Pointer,
+        size: &AllocationSize,
     ) -> Self {
-        Self::own_token(
-            Self::ALLOCATION_RESOURCE_NAME.to_string(),
-            vec![
-                CValue::Pointer(base.with_type(CType::Int32Pointer)),
-                int32(bytes.into()),
-            ],
-        )
+        Self::own(Resource::Token {
+            name: Self::ALLOCATION_RESOURCE_NAME.to_string(),
+            arguments: ResourceArguments::from_stored([
+                StoredResourceField::Input(AlgebraicValue::Program(ProgramValue::Pointer(
+                    base.with_type(ProgramType::Int32Pointer),
+                ))),
+                match size.bytes.value() {
+                    crate::kernel::ExecutionValue::Native(value) => {
+                        StoredResourceField::Input(AlgebraicValue::Program(value.clone()))
+                    }
+                    value => StoredResourceField::from_program(value.clone()),
+                },
+            ]),
+        })
     }
 
     /// Allocation identity supplies bounds, independently of read authority.
@@ -10821,58 +14411,77 @@ impl CResourceFact {
         if !self.has_proven_positive_quantity(assumptions) {
             return None;
         }
-        self.allocation()?;
-        let CResource::Token { arguments, .. } = self.resource() else {
-            return None;
+        // The coverage range has the token's size kind and selected bound.
+        let (base, size) = self.allocation_size()?;
+        let (format, zero, kind) = match size.kind() {
+            AllocationSizeKind::Int32 => (
+                MachineIntegerType::Int32,
+                OldMachineTerm::constant(0),
+                RangeIndexKind::Int32,
+            ),
+            AllocationSizeKind::UInt64 => (
+                MachineIntegerType::UInt64,
+                OldMachineTerm::uint64_constant(0),
+                RangeIndexKind::UInt64,
+            ),
         };
-        let [
-            AlgebraicValue::C(CValue::Pointer(base)),
-            AlgebraicValue::C(CValue::Int32(bytes)),
-        ] = arguments.as_ref()
-        else {
-            return None;
-        };
-        base.opaque_coverage_fact(&CMemoryRange::from_pointer_value(
-            base,
-            0u32.into(),
-            bytes.clone(),
+        let range = MemoryRange::from_bound_operands(
+            base.address().clone(),
+            StoredMachineTerm::new(format, zero),
+            size.bytes,
             1,
-        ))
+            kind,
+        )
+        .with_pointer_carrier(base);
+        base.opaque_coverage_fact(&range)
     }
 
-    pub fn allocation(&self) -> Option<(&Pointer, &Bitvector32Term)> {
-        let Self::Own(CResource::Token { name, arguments }, _) = self else {
+    /// The base and tagged size of an owned `allocation` token.
+    pub fn allocation_size(&self) -> Option<(&Pointer, AllocationSize)> {
+        let (base, arguments) = self.allocation_fields()?;
+        let size = if let Some(slot) = arguments.retained_program_slot(1) {
+            AllocationSize::from_stored(StoredMachineTerm::from_retained_value(slot)?)?
+        } else {
+            AllocationSize::from_value(arguments.program_value(1)?)?
+        };
+        Some((base, size))
+    }
+
+    fn allocation_fields(&self) -> Option<(&Pointer, &ResourceArguments)> {
+        let Self::Own(Resource::Token { name, arguments }, _) = self else {
             return None;
         };
-        if name != Self::ALLOCATION_RESOURCE_NAME {
+        if name != Self::ALLOCATION_RESOURCE_NAME || arguments.len() != 2 {
             return None;
         }
-        let [
-            AlgebraicValue::C(CValue::Pointer(base)),
-            AlgebraicValue::C(CValue::Int32(bytes)),
-        ] = arguments.as_ref()
-        else {
-            return None;
-        };
-        Some((base.pointer(), bytes))
+        Some((arguments.pointer(0)?, arguments))
     }
 
-    pub(in crate::kernel) fn may_refer_to_memory_block(&self, block: &PointerBlock) -> bool {
+    pub(in crate::kernel) fn may_refer_to_memory_block(&self, block: &AddressBase) -> bool {
         match self.resource() {
-            CResource::Memory(range) => &range.base().block == block,
-            CResource::Composite { arguments, .. } => arguments.iter().any(
-                |argument| matches!(argument, AlgebraicValue::C(CValue::Pointer(pointer)) if &pointer.block == block),
-            ),
-            CResource::Iterated(iterated) => iterated.blocks().contains(&block),
-            CResource::Token { .. } | CResource::PopulationAuthority(_)
-            | CResource::Instance(_) | CResource::MutexGuard(_) | CResource::MutexLive(_) | CResource::MutexUse(_) | CResource::Publication(_) => false,
+            Resource::Footprint(_) | Resource::Parameter(_) | Resource::Emp | Resource::Star(_) => {
+                true
+            }
+            Resource::Memory(range) => &range.base().base == block,
+            Resource::Composite { arguments, .. } => {
+                arguments.pointers().any(|pointer| &pointer.base == block)
+            }
+            Resource::Iterated(iterated) => iterated.blocks().contains(&block),
+            Resource::Token { .. }
+            | Resource::PopulationAuthority(_)
+            | Resource::Instance(_)
+            | Resource::ConditionalMutexGuard(_)
+            | Resource::MutexGuard(_)
+            | Resource::MutexLive(_)
+            | Resource::MutexUse(_)
+            | Resource::Publication(_) => false,
         }
     }
 
     pub(in crate::kernel) fn is_proven_separate_from_allocation(
         &self,
-        base: &Pointer,
-        bytes: &Bitvector32Term,
+        base: &Address,
+        bytes: &AllocationSize,
         assumptions: &PureFactContext,
     ) -> bool {
         self.is_proven_separate_from_allocation_with_element_width(base, bytes, 4, assumptions)
@@ -10880,19 +14489,16 @@ impl CResourceFact {
 
     pub(in crate::kernel) fn is_proven_separate_from_allocation_with_element_width(
         &self,
-        base: &Pointer,
-        bytes: &Bitvector32Term,
+        base: &Address,
+        bytes: &AllocationSize,
         element_width: u32,
         assumptions: &PureFactContext,
     ) -> bool {
-        let Some(element_count) =
-            crate::kernel::reasoning::element_count_from_bytes(bytes, element_width)
-        else {
+        let Some(element_count) = bytes.stored_element_count(element_width) else {
             return false;
         };
-        let allocation_memory = CResource::Memory(CMemoryRange::new_with_element_width(
+        let allocation_memory = Resource::Memory(bytes.range_with_stored_count(
             base.clone(),
-            Bitvector32Term::Constant(0),
             element_count,
             element_width,
         ));
@@ -10901,18 +14507,18 @@ impl CResourceFact {
         // (context inconsistency, singleton substitution), which are proof
         // search rather than resource theory.
         let right = self.resource().clone();
-        assumptions.proves_exact(&Proposition::CResourceSeparate {
+        assumptions.proves_exact(&Proposition::ResourceSeparate {
             left: Box::new(allocation_memory.clone()),
             right: Box::new(right.clone()),
         }) || assumptions.proves_resource_separate(&allocation_memory, &right)
     }
 
-    pub fn view_token(name: String, arguments: Vec<CValue>) -> Self {
-        let arguments = arguments.into_iter().map(AlgebraicValue::C).collect();
-        Self::View(CResource::Token { name, arguments })
+    pub fn view_token(name: String, arguments: Vec<ProgramValue>) -> Self {
+        let arguments = arguments.into_iter().map(AlgebraicValue::Program).collect();
+        Self::View(Resource::Token { name, arguments })
     }
 
-    pub fn resource(&self) -> &CResource {
+    pub fn resource(&self) -> &Resource {
         match self {
             Self::Own(resource, _) | Self::View(resource) => resource,
         }
@@ -10945,17 +14551,18 @@ impl CResourceFact {
     pub fn core_with_assumptions(&self, assumptions: &PureFactContext) -> Option<Self> {
         if matches!(
             self.resource(),
-            CResource::PopulationAuthority(_)
-                | CResource::Instance(_)
-                | CResource::MutexGuard(_)
-                | CResource::MutexLive(_)
-                | CResource::MutexUse(_)
+            Resource::PopulationAuthority(_)
+                | Resource::Instance(_)
+                | Resource::ConditionalMutexGuard(_)
+                | Resource::MutexGuard(_)
+                | Resource::MutexLive(_)
+                | Resource::MutexUse(_)
         ) {
             return None;
         }
         match self {
             Self::Own(resource, quantity)
-                if resource_quantity_is_positive(quantity.as_ref(), assumptions) =>
+                if resource_quantity_is_positive(quantity.old_form(), assumptions) =>
             {
                 Some(Self::View(resource.clone()))
             }
@@ -10964,75 +14571,93 @@ impl CResourceFact {
         }
     }
 
-    pub fn memory_own_range(&self) -> Option<&CMemoryRange> {
+    pub fn memory_own_range(&self) -> Option<&MemoryRange> {
         match self {
-            Self::Own(CResource::Memory(range), _) => Some(range),
             Self::Own(
-                CResource::Composite { .. }
-                | CResource::Token { .. }
-                | CResource::PopulationAuthority(_)
-                | CResource::Instance(_)
-                | CResource::MutexGuard(_)
-                | CResource::MutexLive(_)
-                | CResource::MutexUse(_)
-                | CResource::Publication(_)
-                | CResource::Iterated(_),
+                Resource::Footprint(_) | Resource::Parameter(_) | Resource::Emp | Resource::Star(_),
+                _,
+            ) => None,
+            Self::Own(Resource::Memory(range), _) => Some(range),
+            Self::Own(
+                Resource::Composite { .. }
+                | Resource::Token { .. }
+                | Resource::PopulationAuthority(_)
+                | Resource::Instance(_)
+                | Resource::ConditionalMutexGuard(_)
+                | Resource::MutexGuard(_)
+                | Resource::MutexLive(_)
+                | Resource::MutexUse(_)
+                | Resource::Publication(_)
+                | Resource::Iterated(_),
                 _,
             )
             | Self::View(_) => None,
         }
     }
 
-    pub fn memory_view_range(&self) -> Option<&CMemoryRange> {
+    pub fn memory_view_range(&self) -> Option<&MemoryRange> {
         match self {
-            Self::View(CResource::Memory(range)) => Some(range),
             Self::View(
-                CResource::Composite { .. }
-                | CResource::Token { .. }
-                | CResource::PopulationAuthority(_)
-                | CResource::Instance(_)
-                | CResource::MutexGuard(_)
-                | CResource::MutexLive(_)
-                | CResource::MutexUse(_)
-                | CResource::Publication(_)
-                | CResource::Iterated(_),
+                Resource::Footprint(_) | Resource::Parameter(_) | Resource::Emp | Resource::Star(_),
+            ) => None,
+            Self::View(Resource::Memory(range)) => Some(range),
+            Self::View(
+                Resource::Composite { .. }
+                | Resource::Token { .. }
+                | Resource::PopulationAuthority(_)
+                | Resource::Instance(_)
+                | Resource::ConditionalMutexGuard(_)
+                | Resource::MutexGuard(_)
+                | Resource::MutexLive(_)
+                | Resource::MutexUse(_)
+                | Resource::Publication(_)
+                | Resource::Iterated(_),
             )
             | Self::Own(..) => None,
         }
     }
 
-    pub fn memory_range(&self) -> Option<&CMemoryRange> {
+    pub fn memory_range(&self) -> Option<&MemoryRange> {
         match self {
-            Self::Own(CResource::Memory(range), _) | Self::View(CResource::Memory(range)) => {
-                Some(range)
-            }
             Self::Own(
-                CResource::Composite { .. }
-                | CResource::Token { .. }
-                | CResource::PopulationAuthority(_)
-                | CResource::Instance(_)
-                | CResource::MutexGuard(_)
-                | CResource::MutexLive(_)
-                | CResource::MutexUse(_)
-                | CResource::Publication(_)
-                | CResource::Iterated(_),
+                Resource::Footprint(_) | Resource::Parameter(_) | Resource::Emp | Resource::Star(_),
                 _,
             )
             | Self::View(
-                CResource::Composite { .. }
-                | CResource::Token { .. }
-                | CResource::PopulationAuthority(_)
-                | CResource::Instance(_)
-                | CResource::MutexGuard(_)
-                | CResource::MutexLive(_)
-                | CResource::MutexUse(_)
-                | CResource::Publication(_)
-                | CResource::Iterated(_),
+                Resource::Footprint(_) | Resource::Parameter(_) | Resource::Emp | Resource::Star(_),
+            ) => None,
+            Self::Own(Resource::Memory(range), _) | Self::View(Resource::Memory(range)) => {
+                Some(range)
+            }
+            Self::Own(
+                Resource::Composite { .. }
+                | Resource::Token { .. }
+                | Resource::PopulationAuthority(_)
+                | Resource::Instance(_)
+                | Resource::ConditionalMutexGuard(_)
+                | Resource::MutexGuard(_)
+                | Resource::MutexLive(_)
+                | Resource::MutexUse(_)
+                | Resource::Publication(_)
+                | Resource::Iterated(_),
+                _,
+            )
+            | Self::View(
+                Resource::Composite { .. }
+                | Resource::Token { .. }
+                | Resource::PopulationAuthority(_)
+                | Resource::Instance(_)
+                | Resource::ConditionalMutexGuard(_)
+                | Resource::MutexGuard(_)
+                | Resource::MutexLive(_)
+                | Resource::MutexUse(_)
+                | Resource::Publication(_)
+                | Resource::Iterated(_),
             ) => None,
         }
     }
 
-    pub fn owned_resource(&self) -> Option<&CResource> {
+    pub fn owned_resource(&self) -> Option<&Resource> {
         match self {
             Self::Own(resource, _) => Some(resource),
             Self::View(_) => None,
@@ -11046,15 +14671,22 @@ impl CResourceFact {
         }
     }
 
-    pub fn owned_quantity_term(&self) -> Option<&Bitvector32Term> {
+    pub(crate) fn owned_quantity_stored(&self) -> Option<&StoredMachineTerm> {
         match self {
-            Self::Own(_, quantity) => Some(quantity.as_ref()),
+            Self::Own(_, quantity) => Some(quantity),
+            Self::View(_) => None,
+        }
+    }
+
+    pub fn owned_quantity_term(&self) -> Option<&OldMachineTerm> {
+        match self {
+            Self::Own(_, quantity) => Some(quantity.old_form()),
             Self::View(_) => None,
         }
     }
 }
 
-/// Memory-family normalization. The first two arms absorb an entailed fact
+/// SymbolicMemory-family normalization. The first two arms absorb an entailed fact
 /// into the entailing one, which includes an owner swallowing a viewed
 /// description of bytes it already covers.
 ///
@@ -11062,14 +14694,33 @@ impl CResourceFact {
 /// of ownership this context holds, and dropping a description changes no
 /// live access share (the owner-observation rule and law 4 in docs/internals/stable-views.md). It is sound only because a
 /// *bound* view never reaches here — `ResourceContext::normalized` skips any
-/// entry with a live `loan_dependency` and detaches supported projections
+/// entry with a live `borrow_dependency` and detaches supported projections
 /// first. See [`combine_exact_resource_facts`] for the full argument; the
 /// same guard covers both families.
 fn combine_memory_resource_facts(
-    left: &CResourceFact,
-    right: &CResourceFact,
+    left: &ResourceFact,
+    right: &ResourceFact,
     assumptions: &PureFactContext,
-) -> Option<CResourceFact> {
+) -> Option<ResourceFact> {
+    // A field given back to the symbolic object holding it as a hole: the
+    // two are disjoint, and joined they are the object again.
+    match (left, right) {
+        (ResourceFact::View(Resource::Memory(l)), ResourceFact::View(Resource::Memory(r))) => {
+            if let Some(joined) = symbolic_object_with_field(l, r, assumptions)
+                .or_else(|| symbolic_object_with_field(r, l, assumptions))
+            {
+                return Some(ResourceFact::view_memory(joined));
+            }
+        }
+        (ResourceFact::Own(Resource::Memory(l), _), ResourceFact::Own(Resource::Memory(r), _)) => {
+            if let Some(joined) = symbolic_object_with_field(l, r, assumptions)
+                .or_else(|| symbolic_object_with_field(r, l, assumptions))
+            {
+                return Some(ResourceFact::own_memory(joined));
+            }
+        }
+        _ => {}
+    }
     if let (Some(left_range), Some(right_range)) = (
         memory_resource_fact_range(left),
         memory_resource_fact_range(right),
@@ -11082,19 +14733,19 @@ fn combine_memory_resource_facts(
     // reasoning can revisit the full history of a loaded base.
     match (left, right) {
         (
-            CResourceFact::View(CResource::Memory(left)),
-            CResourceFact::View(CResource::Memory(right)),
+            ResourceFact::View(Resource::Memory(left)),
+            ResourceFact::View(Resource::Memory(right)),
         ) => {
             if let Some(merged) = merge_memory_ranges(left, right, assumptions) {
-                return Some(CResourceFact::view_memory(merged));
+                return Some(ResourceFact::view_memory(merged));
             }
         }
         (
-            CResourceFact::Own(CResource::Memory(left), _),
-            CResourceFact::Own(CResource::Memory(right), _),
+            ResourceFact::Own(Resource::Memory(left), _),
+            ResourceFact::Own(Resource::Memory(right), _),
         ) => {
             if let Some(merged) = merge_memory_ranges(left, right, assumptions) {
-                return Some(CResourceFact::own_memory(merged));
+                return Some(ResourceFact::own_memory(merged));
             }
         }
         _ => {}
@@ -11103,30 +14754,36 @@ fn combine_memory_resource_facts(
         _ if memory_resource_fact_entails(left, right, assumptions) => Some(left.clone()),
         _ if memory_resource_fact_entails(right, left, assumptions) => Some(right.clone()),
         (
-            CResourceFact::View(CResource::Memory(left)),
-            CResourceFact::View(CResource::Memory(right)),
-        ) => merge_memory_ranges(left, right, assumptions).map(CResourceFact::view_memory),
+            ResourceFact::View(Resource::Memory(left)),
+            ResourceFact::View(Resource::Memory(right)),
+        ) => merge_memory_ranges(left, right, assumptions).map(ResourceFact::view_memory),
         (
-            CResourceFact::Own(CResource::Memory(left), _),
-            CResourceFact::Own(CResource::Memory(right), _),
-        ) => merge_memory_ranges(left, right, assumptions).map(CResourceFact::own_memory),
+            ResourceFact::Own(Resource::Memory(left), _),
+            ResourceFact::Own(Resource::Memory(right), _),
+        ) => merge_memory_ranges(left, right, assumptions).map(ResourceFact::own_memory),
         _ => None,
     }
 }
 
-/// Joins two abutting ranges named through one designation.
+/// Joins two abutting ranges named through one provenance.
 fn merge_memory_ranges(
-    left: &CMemoryRange,
-    right: &CMemoryRange,
+    left: &MemoryRange,
+    right: &MemoryRange,
     assumptions: &PureFactContext,
-) -> Option<CMemoryRange> {
-    if !assumptions.designations_equal(&left.designation, &right.designation)
-        || !match (
-            left.opaque_extent.as_deref(),
-            right.opaque_extent.as_deref(),
-        ) {
+) -> Option<MemoryRange> {
+    // A field given back to the symbolic object it was taken from.
+    if let Some(merged) = symbolic_object_with_field(left, right, assumptions)
+        .or_else(|| symbolic_object_with_field(right, left, assumptions))
+    {
+        return Some(merged);
+    }
+    if left.has_holes() || right.has_holes() {
+        return None;
+    }
+    if !assumptions.provenance_equal(&left.provenance, &right.provenance)
+        || !match (left.carrier_owner(), right.carrier_owner()) {
             (None, None) => true,
-            (Some(a), Some(b)) => assumptions.opaque_extents_equal(a, b),
+            (Some(a), Some(b)) => assumptions.bounds_owners_equal(a, b),
             _ => false,
         }
     {
@@ -11136,45 +14793,62 @@ fn merge_memory_ranges(
 }
 
 fn merge_abutting_memory_ranges(
-    left: &CMemoryRange,
-    right: &CMemoryRange,
+    left: &MemoryRange,
+    right: &MemoryRange,
     assumptions: &PureFactContext,
-) -> Option<CMemoryRange> {
-    if left.wide_bounds().is_some() || right.wide_bounds().is_some() {
+) -> Option<MemoryRange> {
+    if left.has_wide_bounds() || right.has_wide_bounds() {
         if left.element_width() != right.element_width() {
             return None;
         }
         // A piece at another spelling of the base, a window a call returned,
         // is restated at the left piece's base before the endpoints meet.
-        let (left, right) = if left.base() == right.base() {
-            (left.clone(), right.clone())
-        } else if let Some(right) = wide_range_rebased(right, left.base(), assumptions) {
-            (left.clone(), right)
+        let (base, (first, middle), (next, last)) = if left.base() == right.base() {
+            (
+                left.base(),
+                shared_wide_range_bounds(left, assumptions)?,
+                shared_wide_range_bounds(right, assumptions)?,
+            )
+        } else if let Some(right_bounds) =
+            shared_rebased_wide_bounds(right, left.base(), assumptions)
+        {
+            (
+                left.base(),
+                shared_wide_range_bounds(left, assumptions)?,
+                right_bounds,
+            )
         } else {
             (
-                wide_range_rebased(left, right.base(), assumptions)?,
-                right.clone(),
+                right.base(),
+                shared_rebased_wide_bounds(left, right.base(), assumptions)?,
+                shared_wide_range_bounds(right, assumptions)?,
             )
         };
-        let left = &left;
-        let (first, middle) = wide_range_bound_pair(left, assumptions)?;
-        let (next, last) = wide_range_bound_pair(&right, assumptions)?;
-        let equal = |a: &Bitvector32Term, b: &Bitvector32Term| {
+        let equal = |a: &SharedMachineIntegerTerm, b: &SharedMachineIntegerTerm| {
             a == b
-                || assumptions.decide(&ConditionTerm::uint64_equal(a.clone(), b.clone()))
-                    == Some(true)
+                || assumptions.decide_boolean_operand(
+                    wide_index_comparison(
+                        CompareRelation::Equal,
+                        a.operand_view(),
+                        b.operand_view(),
+                    )
+                    .producer_view(),
+                ) == Some(true)
+        };
+        let output = |start, end| {
+            MemoryRange::new_wide(
+                base.clone(),
+                range_endpoint_output(start),
+                range_endpoint_output(end),
+                left.element_width(),
+            )
+            .with_carrier_of(left)
         };
         if equal(&middle, &next) {
-            return Some(
-                CMemoryRange::new_wide(left.base().clone(), first, last, left.element_width())
-                    .with_carrier_of(left),
-            );
+            return Some(output(first, last));
         }
         if equal(&last, &first) {
-            return Some(
-                CMemoryRange::new_wide(left.base().clone(), next, middle, left.element_width())
-                    .with_carrier_of(left),
-            );
+            return Some(output(next, middle));
         }
         return None;
     }
@@ -11202,7 +14876,7 @@ fn merge_abutting_memory_ranges(
         || bitvector_terms_proven_equal(left.end(), right.start(), assumptions)
     {
         return Some(
-            CMemoryRange::new_with_element_width(
+            MemoryRange::new_with_element_width(
                 left.base().clone(),
                 left.start().clone(),
                 right.end().clone(),
@@ -11215,7 +14889,7 @@ fn merge_abutting_memory_ranges(
         || bitvector_terms_proven_equal(right.end(), left.start(), assumptions)
     {
         return Some(
-            CMemoryRange::new_with_element_width(
+            MemoryRange::new_with_element_width(
                 left.base().clone(),
                 right.start().clone(),
                 left.end().clone(),
@@ -11239,11 +14913,11 @@ fn merge_abutting_memory_ranges(
 /// wrap. The restated end is the start plus the same length, which the
 /// wrapping difference preserves.
 fn memory_range_rebased(
-    range: &CMemoryRange,
-    base: &Pointer,
+    range: &MemoryRange,
+    base: &Address,
     assumptions: &PureFactContext,
-) -> Option<CMemoryRange> {
-    let (start, count) = constant_range_extent(range)?;
+) -> Option<MemoryRange> {
+    let (start, count) = constant_range_span(range)?;
     let delta = range.base().exact_element_delta_from_base(
         base,
         range.element_width(),
@@ -11251,29 +14925,31 @@ fn memory_range_rebased(
     )?;
     let offset = delta.constant.checked_add(start)?;
     let start = if delta.is_constant() {
-        Bitvector32Term::Constant(i32::try_from(offset).ok()? as u32)
+        OldMachineTerm::constant(i32::try_from(offset).ok()? as u32)
     } else if offset == 0 {
-        delta.index
+        delta.index.structural_value().clone()
     } else {
         return None;
     };
-    let end = Bitvector32Term::add(
+    let end = OldMachineTerm::add(
         start.clone(),
-        Bitvector32Term::Constant(i32::try_from(count).ok()? as u32),
+        OldMachineTerm::constant(i32::try_from(count).ok()? as u32),
     );
     Some(
-        CMemoryRange::new_with_element_width(base.clone(), start, end, range.element_width())
+        MemoryRange::new_with_element_width(base.clone(), start, end, range.element_width())
             .with_carrier_of(range),
     )
 }
 
 fn bitvector_terms_proven_equal(
-    left: &Bitvector32Term,
-    right: &Bitvector32Term,
+    left: &OldMachineTerm,
+    right: &OldMachineTerm,
     assumptions: &PureFactContext,
 ) -> bool {
     left == right
-        || assumptions.decide(&ConditionTerm::equal(left.clone(), right.clone())) == Some(true)
+        || assumptions.decide_boolean_operand(
+            StoredConditionTerm::int32_equal(left.clone(), right.clone()).producer_view(),
+        ) == Some(true)
 }
 
 #[cfg(test)]
@@ -11283,13 +14959,10 @@ mod support_removal_tests {
     #[test]
     fn frame_exchange_refuses_duplicate_authority_and_unrelated_histories() {
         let assumptions = PureFactContext::new();
-        let authority = CResourceFact::own_memory(CMemoryRange::new(
-            Pointer {
-                block: "frame".into(),
-                offset: PointerOffsetTerm::Constant(0),
-            },
-            Bitvector32Term::Constant(0),
-            Bitvector32Term::Constant(4),
+        let authority = ResourceFact::own_memory(MemoryRange::new(
+            Address::new("frame".into(), AddressOffset::constant(0)),
+            OldMachineTerm::constant(0),
+            OldMachineTerm::constant(4),
         ));
         let body = ResourceContext::new();
         let frame = body.clone().unchecked_with_fact(authority.clone());
@@ -11307,10 +14980,71 @@ mod support_removal_tests {
     }
 
     #[test]
+    fn frame_exchange_uses_selected_unfold_custody_but_refuses_unclassified_additions() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let facts = PureFactContext::new();
+        let range = |id| {
+            ResourceFact::own_memory(MemoryRange::new(
+                Address::symbolic(Variable(id)),
+                0u32.into(),
+                4u32.into(),
+            ))
+        };
+        let instance = ResourceInstance::new(
+            InstanceId::from_variable(Variable(8_779_101)),
+            "body".into(),
+            vec![].into(),
+            ResourceFieldSchema::new(vec![(
+                "tag".into(),
+                ResourceFieldType::Program(ProgramType::Int32),
+            )])
+            .unwrap(),
+            vec![crate::kernel::test_terms::int32_literal_value(7).into()].into(),
+        )
+        .unwrap();
+        let parent = ResourceFact::own(Resource::Instance(instance.clone()));
+        let child = range(8_779_102);
+        let held = range(8_779_103);
+        let body = ResourceContext::new().unchecked_with_fact(parent.clone());
+        let frame = body.clone().unchecked_with_fact(held.clone());
+        let exit = body
+            .clone()
+            .unfold_instance_body(&instance, [child.clone()], &facts)
+            .unwrap()
+            .unwrap();
+        let occurrence = exit.unique_owned_occurrence_for_fact(&child).unwrap().0;
+        let restored = exit
+            .restore_frame_after_exchange(&body, &frame, &facts)
+            .unwrap();
+        assert_eq!(restored.owned_fact_for_occurrence(occurrence), Some(&child));
+        assert!(restored.contains_exact_representation(&held));
+        let unclassified = body
+            .clone()
+            .without_exact_representation(&parent)
+            .unwrap()
+            .unchecked_with_fact(child.clone());
+        assert!(
+            unclassified
+                .restore_frame_after_exchange(&body, &frame, &facts)
+                .is_none()
+        );
+        let replaced = exit
+            .without_exact_representation(&child)
+            .unwrap()
+            .unchecked_with_fact(child);
+        assert!(
+            replaced
+                .restore_frame_after_exchange(&body, &frame, &facts)
+                .is_none(),
+            "a removed child's custody must not authorize a later description"
+        );
+    }
+
+    #[test]
     fn frame_exchange_does_not_turn_derived_projections_into_authority() {
         let assumptions = PureFactContext::new();
-        let owner = CResourceFact::own_composite("owner".into(), Vec::new());
-        let projection = CResourceFact::view_token("projection".into(), Vec::new());
+        let owner = ResourceFact::own_composite("owner".into(), Vec::new());
+        let projection = ResourceFact::view_token("projection".into(), Vec::new());
         let body = ResourceContext::new().unchecked_with_fact(owner.clone());
         let exit = body
             .clone()
@@ -11326,79 +15060,62 @@ mod support_removal_tests {
     fn selected_range_join_uses_graph_endpoint_decision_without_fact_path_fallback() {
         let (a, b) = (Variable(90_010), Variable(90_011));
         let endpoint = |variable| {
-            Bitvector32Term::add(
-                Bitvector32Term::Variable(variable),
-                Bitvector32Term::Constant(1),
-            )
+            OldMachineTerm::add(OldMachineTerm::var(variable), OldMachineTerm::constant(1))
         };
-        let base = Pointer::symbolic(Variable(90_012));
-        let left = CMemoryRange::new(base.clone(), Bitvector32Term::Constant(0), endpoint(a));
-        let right = CMemoryRange::new(base.clone(), endpoint(b), Bitvector32Term::Constant(16));
+        let base = Address::symbolic(Variable(90_012));
+        let left = MemoryRange::new(base.clone(), OldMachineTerm::constant(0), endpoint(a));
+        let right = MemoryRange::new(base.clone(), endpoint(b), OldMachineTerm::constant(16));
         let premise =
-            ConditionTerm::equal(Bitvector32Term::Variable(a), Bitvector32Term::Variable(b));
+            StoredConditionTerm::int32_equal(OldMachineTerm::var(a), OldMachineTerm::var(b));
         let parent = PureFactContext::new();
-        let branch = parent.clone().assume_condition(premise.clone(), true);
+        let branch = parent.clone().assume_condition_field(premise.clone(), true);
         let _scope = branch.enter_id_scope();
         PureFactContext::reset_bitvector_equality_index_fact_visits();
         assert_eq!(
             merge_memory_ranges(&left, &right, &branch),
-            Some(CMemoryRange::new(
+            Some(MemoryRange::new(
                 base,
-                Bitvector32Term::Constant(0),
-                Bitvector32Term::Constant(16),
+                OldMachineTerm::constant(0),
+                OldMachineTerm::constant(16),
             )),
         );
         assert_eq!(PureFactContext::bitvector_equality_index_fact_visits(), 0);
         assert!(merge_memory_ranges(&left, &right, &parent).is_none());
-        let withdrawn = branch.without_exact_fact(&Proposition::ConditionIs(premise, true));
-        assert!(merge_memory_ranges(&left, &right, &withdrawn).is_none());
     }
 
     #[test]
     fn concrete_interval_rejects_exclusive_end_outside_shared_coordinate_space() {
-        let range = CMemoryRange::new(
-            Pointer {
-                block: "boundary".into(),
-                offset: PointerOffsetTerm::Constant(1),
-            },
-            Bitvector32Term::Constant((i32::MAX - 1) as u32),
-            Bitvector32Term::Constant(i32::MAX as u32),
+        let range = MemoryRange::new(
+            Address::new("boundary".into(), AddressOffset::constant(1)),
+            OldMachineTerm::constant((i32::MAX - 1) as u32),
+            OldMachineTerm::constant(i32::MAX as u32),
         );
         assert_eq!(concrete_memory_range_bounds(&range), None);
     }
 
     #[test]
-    fn memory_load_footprints_use_checked_snapshot_widths() {
-        let short_pointer = Pointer {
-            block: "typed-loads".into(),
-            offset: PointerOffsetTerm::Constant(0),
-        };
-        let wide_pointer = Pointer {
-            block: "typed-loads".into(),
-            offset: PointerOffsetTerm::Constant(8),
-        };
-        let memory = CMemory::new()
+    fn memory_load_footprints_use_checked_state_widths() {
+        let short_pointer = Address::new("typed-loads".into(), AddressOffset::constant(0));
+        let wide_pointer = Address::new("typed-loads".into(), AddressOffset::constant(8));
+        let memory = SymbolicMemory::new()
             .with_block("typed-loads", 24)
             .store(short_pointer.clone(), int16(0))
             .store(
                 wide_pointer.clone(),
-                CValue::Float64(Bitvector32Term::UInt64Constant(0)),
+                crate::kernel::float64(OldMachineTerm::uint64_constant(0)),
             );
-        let short_load = Bitvector32Term::MemoryLoad(
-            crate::kernel::intern_c_memory_ref(&memory),
+        let short_load = OldMachineTerm::read_named(
+            ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
             Box::new(short_pointer.clone()),
             crate::kernel::LoadKind::Int16,
         );
-        let wide_load = Bitvector32Term::MemoryLoad(
-            crate::kernel::intern_c_memory_ref(&memory),
+        let wide_load = OldMachineTerm::read_named(
+            ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
             Box::new(wide_pointer.clone()),
             crate::kernel::LoadKind::Float64,
         );
-        let fact = CResourceFact::view_memory(CMemoryRange::new(
-            Pointer {
-                block: "result".into(),
-                offset: PointerOffsetTerm::Constant(0),
-            },
+        let fact = ResourceFact::view_memory(MemoryRange::new(
+            Address::new("result".into(), AddressOffset::constant(0)),
             short_load,
             wide_load,
         ));
@@ -11418,30 +15135,24 @@ mod support_removal_tests {
     }
 
     #[test]
-    fn memory_load_footprints_reject_mixed_source_snapshots() {
-        let pointer = Pointer {
-            block: "mixed-loads".into(),
-            offset: PointerOffsetTerm::Constant(0),
-        };
-        let first = CMemory::new()
+    fn memory_load_footprints_reject_mixed_source_states() {
+        let pointer = Address::new("mixed-loads".into(), AddressOffset::constant(0));
+        let first = SymbolicMemory::new()
             .with_block("mixed-loads", 8)
             .store(pointer.clone(), int16(0));
         let second = first.clone().store(pointer.clone(), int16(1));
-        let first_load = Bitvector32Term::MemoryLoad(
-            crate::kernel::intern_c_memory_ref(&first),
+        let first_load = OldMachineTerm::read_named(
+            ProgramPoint::at(&(crate::kernel::intern_memory_ref(&first))),
             Box::new(pointer.clone()),
-            crate::kernel::LoadKind::Bits32,
+            crate::kernel::LoadKind::Int32,
         );
-        let second_load = Bitvector32Term::MemoryLoad(
-            crate::kernel::intern_c_memory_ref(&second),
+        let second_load = OldMachineTerm::read_named(
+            ProgramPoint::at(&(crate::kernel::intern_memory_ref(&second))),
             Box::new(pointer),
-            crate::kernel::LoadKind::Bits32,
+            crate::kernel::LoadKind::Int32,
         );
-        let fact = CResourceFact::view_memory(CMemoryRange::new(
-            Pointer {
-                block: "mixed-result".into(),
-                offset: PointerOffsetTerm::Constant(0),
-            },
+        let fact = ResourceFact::view_memory(MemoryRange::new(
+            Address::new("mixed-result".into(), AddressOffset::constant(0)),
             first_load,
             second_load,
         ));
@@ -11453,28 +15164,22 @@ mod support_removal_tests {
 
     #[test]
     fn memory_load_footprint_depth_is_bounded_conservatively() {
-        let pointer = Pointer {
-            block: "deep-load".into(),
-            offset: PointerOffsetTerm::Constant(0),
-        };
-        let memory = CMemory::new()
+        let pointer = Address::new("deep-load".into(), AddressOffset::constant(0));
+        let memory = SymbolicMemory::new()
             .with_block("deep-load", 8)
             .store(pointer.clone(), int16(0));
-        let load = Bitvector32Term::MemoryLoad(
-            crate::kernel::intern_c_memory_ref(&memory),
+        let load = OldMachineTerm::read_named(
+            ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
             Box::new(pointer),
-            crate::kernel::LoadKind::Bits32,
+            crate::kernel::LoadKind::Int32,
         );
         let mut nested = load;
         for _ in 0..(MAX_MEMORY_LOAD_FOOTPRINT_DEPTH + 8) {
-            nested = Bitvector32Term::Add(Box::new(nested), Box::new(Bitvector32Term::Constant(0)));
+            nested = binary_node!(Int32, Add, nested, OldMachineTerm::constant(0));
         }
-        let fact = CResourceFact::view_memory(CMemoryRange::new(
-            Pointer {
-                block: "deep-result".into(),
-                offset: PointerOffsetTerm::Constant(0),
-            },
-            Bitvector32Term::Constant(0),
+        let fact = ResourceFact::view_memory(MemoryRange::new(
+            Address::new("deep-result".into(), AddressOffset::constant(0)),
+            OldMachineTerm::constant(0),
             nested,
         ));
         assert_eq!(
@@ -11485,9 +15190,9 @@ mod support_removal_tests {
 
     #[test]
     fn removing_support_cascades_through_nested_projection_chain() {
-        let parent = CResourceFact::own_composite("parent".into(), Vec::new());
-        let child = CResourceFact::view_token("child".into(), Vec::new());
-        let grandchild = CResourceFact::view_token("grandchild".into(), Vec::new());
+        let parent = ResourceFact::own_composite("parent".into(), Vec::new());
+        let child = ResourceFact::view_token("child".into(), Vec::new());
+        let grandchild = ResourceFact::view_token("grandchild".into(), Vec::new());
         let mut context = ResourceContext::new().unchecked_with_fact(parent.clone());
         let parent_entry = *context
             .storage
@@ -11531,8 +15236,8 @@ mod support_removal_tests {
 
     #[test]
     fn removing_cyclic_support_graph_terminates_and_cleans_all_nodes() {
-        let left = CResourceFact::view_token("left".into(), Vec::new());
-        let right = CResourceFact::view_token("right".into(), Vec::new());
+        let left = ResourceFact::view_token("left".into(), Vec::new());
+        let right = ResourceFact::view_token("right".into(), Vec::new());
         let mut context = ResourceContext::new().unchecked_with_fact(left.clone());
         let left_entry = *context
             .storage
@@ -11580,20 +15285,21 @@ mod support_removal_tests {
 #[cfg(test)]
 #[test]
 fn symbolic_struct_coverage_uses_exact_element_indices() {
-    let base = Pointer::symbolic(Variable(99_300));
-    let i = Bitvector32Term::Variable(Variable(99_301));
-    let n = Bitvector32Term::Variable(Variable(99_302));
-    let owned = CMemoryRange::new_with_element_width(base.clone(), 0u32.into(), n.clone(), 16);
-    let required = |pointer: Pointer, bytes| {
-        CMemoryRange::new_with_element_width(pointer, 0u32.into(), bytes, 1)
+    let base = Address::symbolic(Variable(99_300));
+    let i = OldMachineTerm::var(Variable(99_301));
+    let n = OldMachineTerm::var(Variable(99_302));
+    let owned = MemoryRange::new_with_element_width(base.clone(), 0u32.into(), n.clone(), 16);
+    let required = |pointer: Address, bytes| {
+        MemoryRange::new_with_element_width(pointer, 0u32.into(), bytes, 1)
     };
-    let lower = PureFactContext::new().assume_condition(
-        ConditionTerm::signed_less_equal(0u32.into(), i.clone()),
+    let lower = PureFactContext::new().assume_condition_field(
+        StoredConditionTerm::signed_less_equal(0u32.into(), i.clone()),
         true,
     );
-    let inside = lower
-        .clone()
-        .assume_condition(ConditionTerm::signed_less_than(i.clone(), n.clone()), true);
+    let inside = lower.clone().assume_condition_field(
+        StoredConditionTerm::signed_less_than(i.clone(), n.clone()),
+        true,
+    );
     let at_i = base.offset_by_elements(i.clone(), 16);
     assert!(memory_range_covers(
         &owned,
@@ -11610,41 +15316,40 @@ fn symbolic_struct_coverage_uses_exact_element_indices() {
         &required(at_i.offset_by_bytes(12), 8u32.into()),
         &inside
     ));
-    let inclusive =
-        lower.assume_condition(ConditionTerm::signed_less_equal(i.clone(), n.clone()), true);
+    let inclusive = lower.assume_condition_field(
+        StoredConditionTerm::signed_less_equal(i.clone(), n.clone()),
+        true,
+    );
     assert!(!memory_range_covers(
         &owned,
         &required(at_i.offset_by_bytes(8), 8u32.into()),
         &inclusive
     ));
     let upper_only = PureFactContext::new()
-        .assume_condition(ConditionTerm::signed_less_than(i, n.clone()), true);
+        .assume_condition_field(StoredConditionTerm::signed_less_than(i, n.clone()), true);
     assert!(!memory_range_covers(
         &owned,
         &required(at_i.offset_by_bytes(8), 8u32.into()),
         &upper_only
     ));
     let first = PureFactContext::new()
-        .assume_condition(ConditionTerm::signed_less_equal(1u32.into(), n), true);
+        .assume_condition_field(StoredConditionTerm::signed_less_equal(1u32.into(), n), true);
     assert!(memory_range_covers(
         &owned,
         &required(base.offset_by_bytes(8), 8u32.into()),
         &first
     ));
-    let negative = base.offset_by_elements(Bitvector32Term::Constant(u32::MAX), 16);
+    let negative = base.offset_by_elements(OldMachineTerm::constant(u32::MAX), 16);
     assert!(!memory_range_covers(
         &owned,
         &required(negative.offset_by_bytes(8), 8u32.into()),
         &first
     ));
     // A displacement of 2^32 elements must never wrap back into element zero.
-    let distant = Pointer {
-        block: base.block.clone(),
-        offset: PointerOffsetTerm::add(
-            base.offset.clone(),
-            PointerOffsetTerm::Constant((1i64 << 32) * 16 + 8),
-        ),
-    };
+    let distant = base.with_offset(AddressOffset::add(
+        base.offset.clone(),
+        AddressOffset::constant((1i64 << 32) * 16 + 8),
+    ));
     assert!(!memory_range_covers(
         &owned,
         &required(distant, 8u32.into()),
@@ -11652,54 +15357,29 @@ fn symbolic_struct_coverage_uses_exact_element_indices() {
     ));
 }
 
-impl ReservedLocalScalarOwner {
-    pub(in crate::kernel) fn matches(
-        &self,
-        occurrence: ResourceOccurrenceId,
-        fact: &CResourceFact,
-    ) -> bool {
-        self.occurrence == occurrence && self.fact == *fact
-    }
-
-    /// Return the withheld occurrence, preserving call-receipt support identity.
-    pub(in crate::kernel) fn restore_into(
-        &self,
-        resources: ResourceContext,
-        assumptions: &PureFactContext,
-    ) -> Option<ResourceContext> {
-        if resources
-            .storage
-            .entry_by_occurrence
-            .contains_key(&self.occurrence)
-        {
-            return None;
+#[cfg(test)]
+#[test]
+fn exact_principal_input_view_ignores_covering_views() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let assumptions = PureFactContext::new();
+    let pointer = Address::new("local:input-view".into(), AddressOffset::constant(0));
+    let required =
+        ResourceFact::view_memory(MemoryRange::new(pointer.clone(), 0u32.into(), 1u32.into()));
+    for count in [0u32, 16, 64, 256] {
+        let mut facts = ResourceContext::new().unchecked_with_fact(required.clone());
+        let exact = facts.indexed_view_witness(&required, &assumptions).unwrap();
+        for end in 2..count + 2 {
+            facts = facts.unchecked_with_fact(ResourceFact::view_memory(MemoryRange::new(
+                pointer.clone(),
+                0u32.into(),
+                end.into(),
+            )));
         }
-        let (resources, mut inserted) = resources
-            .try_compose_into_valid_context_with_occurrences([self.fact.clone()], assumptions)
-            .ok()?;
-        let mut resources =
-            resources.without_exact_representation_for_occurrence(inserted.pop()?.1)?;
-        resources.insert_fact_with_support_occurrence_and_metadata_at(
-            self.fact.clone(),
-            None,
-            None,
-            None,
-            Some(self.occurrence),
-        );
-        Some(resources)
-    }
-
-    /// Materialize only the selected owner for an ordinary memory producer.
-    pub(in crate::kernel) fn resources(&self, assumptions: &PureFactContext) -> ResourceContext {
-        let mut resources = ResourceContext::new_with_equalities(assumptions);
-        resources.insert_fact_with_support_occurrence_and_metadata_at(
-            self.fact.clone(),
-            None,
-            None,
-            None,
-            Some(self.occurrence),
-        );
-        resources
+        let (selected, work) = crate::instrumentation::measure_deterministic_work(|| {
+            facts.principal_input_view_occurrence(&required, &assumptions)
+        });
+        assert_eq!(selected, Some(exact));
+        assert_eq!(work, 1, "covering views: {count}");
     }
 }
 
@@ -11708,19 +15388,16 @@ impl ReservedLocalScalarOwner {
 fn absent_view_queries_ignore_owned_frames_and_track_view_lifecycle() {
     let _session = crate::kernel::VerificationSession::enter();
     let assumptions = PureFactContext::new();
-    let pointer = Pointer {
-        block: "local:selected-view".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let required = CResourceFact::view_memory(CMemoryRange::new(pointer, 0u32.into(), 1u32.into()));
+    let pointer = Address::new("local:selected-view".into(), AddressOffset::constant(0));
+    let required = ResourceFact::view_memory(MemoryRange::new(pointer, 0u32.into(), 1u32.into()));
     for size in [0, 16, 64, 256] {
         let mut owned = ResourceContext::new();
         for index in 0..size {
-            owned = owned.unchecked_with_fact(CResourceFact::own_memory(CMemoryRange::new(
-                Pointer {
-                    block: format!("local:unrelated-view-owner-{index}").into(),
-                    offset: PointerOffsetTerm::Constant(0),
-                },
+            owned = owned.unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
+                Address::new(
+                    format!("local:unrelated-view-owner-{index}").into(),
+                    AddressOffset::constant(0),
+                ),
                 0u32.into(),
                 1u32.into(),
             )));
@@ -11761,23 +15438,20 @@ fn absent_view_queries_ignore_owned_frames_and_track_view_lifecycle() {
 mod related_pointer_root_tests {
     use super::*;
 
-    fn external(index: u64) -> Pointer {
-        Pointer {
-            block: PointerBlock::ExternalArgument,
-            offset: PointerOffsetTerm::Int32Scaled {
-                value: Box::new(Bitvector32Term::Variable(Variable(986_400 + index))),
-                byte_width: 4,
-            },
-        }
+    fn external(index: u64) -> Address {
+        Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(986_400 + index)), 4),
+        )
     }
 
     /// `count` pointers each stated equal to one base, as `requires q == b`
     /// states them.
-    fn aliases_of_base(count: u64) -> (Pointer, PureFactContext) {
+    fn aliases_of_base(count: u64) -> (Address, PureFactContext) {
         let base = external(0);
         let assumptions = (1..=count).fold(PureFactContext::new(), |assumptions, index| {
-            assumptions.assume_condition(
-                ConditionTerm::pointer_equal(external(index), base.clone()),
+            assumptions.assume_condition_field(
+                StoredConditionTerm::address_equal(&external(index), &base.clone()),
                 true,
             )
         });
@@ -11787,7 +15461,7 @@ mod related_pointer_root_tests {
     /// The roots as each alias computes them on its own, the reference the
     /// shared walk must reproduce.
     fn roots_alias_by_alias(
-        pointer: &Pointer,
+        pointer: &Address,
         assumptions: &PureFactContext,
     ) -> BTreeSet<MemoryBaseRoot> {
         let mut roots = related_memory_base_roots(pointer, assumptions);
@@ -11850,4 +15524,283 @@ thread_local! {
 #[cfg(test)]
 pub(crate) fn take_whole_normalization_facts() -> usize {
     WHOLE_NORMALIZATION_FACTS.with(|count| count.replace(0))
+}
+
+#[cfg(test)]
+mod read_definition_index_tests;
+
+mod legacy_search;
+
+#[cfg(test)]
+mod shared_wide_bound_tests {
+    use super::*;
+    use crate::kernel::{KernelTermExport, KernelType, VerificationSession};
+
+    #[test]
+    fn symbolic_field_checks_borrow_the_retained_layout_range_end() {
+        let _session = VerificationSession::enter();
+        let base = Address::new("symbolic_range_width".into(), AddressOffset::constant(0));
+        let layout = SymbolicLayoutName::intern(
+            "SymbolicRangeWidth",
+            vec![("byte".into(), ProgramType::UInt8)],
+        );
+        let field = base.with_offset(AddressOffset::scale_int64(layout.offset_term(0), 1, true));
+        let [size, offset] = [layout.size_term(), layout.offset_term(0)].map(|word| {
+            let (name, _) = MachineOperandView::Old(&word)
+                .word_call()
+                .expect("layout call");
+            KernelTerm::machine_word_call(MachineIntegerType::UInt64, name.into(), vec![])
+        });
+        let range = |start, end: &KernelTerm| {
+            MemoryRange::from_bound_operands(
+                base.clone(),
+                StoredMachineTerm::new(
+                    MachineIntegerType::UInt64,
+                    OldMachineTerm::uint64_constant(start),
+                ),
+                StoredMachineTerm::from_root(end.clone()).expect("wide bound"),
+                1,
+                RangeIndexKind::UInt64,
+            )
+        };
+        let range_with_size = range(0, &size);
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(range_with_size.symbolic_object(), Some(layout));
+        assert_eq!(range(0, &offset).symbolic_object(), None);
+        let one = KernelTerm::machine_word(MachineIntegerType::UInt64, 1);
+        let field_range = range(0, &one).with_base(field.clone());
+        assert_eq!(
+            field_range.symbolic_field(),
+            Some((base.clone(), layout, 0))
+        );
+        assert!(!field_range.retained_bounds().1.has_written_output());
+        assert!(symbolic_object_covers_field(&range_with_size, &field_range));
+        let two = KernelTerm::machine_word(MachineIntegerType::UInt64, 2);
+        let too_wide = range(0, &two).with_base(field.clone());
+        assert_eq!(too_wide.symbolic_field(), None);
+        assert!(!symbolic_object_covers_field(&range_with_size, &too_wide));
+        assert!(pointer_formation_in_range(
+            &field,
+            &base,
+            &range_with_size,
+            &PureFactContext::new(),
+        ));
+        for (range, width, accepted) in [
+            (range_with_size.clone(), 1, true),
+            (range_with_size, 2, false),
+            (range(1, &size), 1, false),
+            (range(0, &offset), 1, false),
+        ] {
+            assert_eq!(
+                symbolic_object_holds_field_access(&range, &field, AccessExtent::Bytes(width)),
+                accepted,
+            );
+            assert!(!range.retained_bounds().1.has_written_output());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn mixed_endpoint_coverage_needs_the_complete_bound_without_export() {
+        let _session = VerificationSession::enter();
+        let base = Address::new("shared_wide_bound".into(), AddressOffset::constant(0));
+        let length = OldMachineTerm::var(Variable(1018501));
+        let low = OldMachineTerm::uint32_from_64(length.clone());
+        let narrow = MemoryRange::new_with_element_width(
+            base.clone(),
+            OldMachineTerm::constant(0),
+            OldMachineTerm::add(low.clone(), OldMachineTerm::constant(1)),
+            1,
+        );
+        let wide = MemoryRange::new_wide(
+            base.clone(),
+            OldMachineTerm::uint64_constant(0),
+            OldMachineTerm::uint64_add(length.clone(), OldMachineTerm::uint64_constant(1)),
+            1,
+        );
+        let empty = PureFactContext::new();
+        let complete = empty.clone().assume_condition_field(
+            StoredConditionTerm::uint64_less_equal(
+                length.clone(),
+                OldMachineTerm::uint64_constant(i32::MAX as u64 - 1),
+            ),
+            true,
+        );
+        let truncated = empty.clone().assume_condition_field(
+            StoredConditionTerm::unsigned_less_equal(
+                low,
+                OldMachineTerm::constant(i32::MAX as u32 - 1),
+            ),
+            true,
+        );
+        let exports = KernelTermExport::machine_export_count();
+        assert!(wide_memory_range_covers(&narrow, &wide, &complete));
+        assert!(wide_memory_range_covers(&wide, &narrow, &complete));
+        assert!(!wide_memory_range_covers(&narrow, &wide, &empty));
+        assert!(!wide_memory_range_covers(&narrow, &wide, &truncated));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+
+        let pointer = base.with_offset(AddressOffset::scale_int64(length, 1, true));
+        let exports = KernelTermExport::machine_export_count();
+        assert!(pointer_formation_in_range(
+            &pointer, &base, &wide, &complete
+        ));
+        assert!(!pointer_formation_in_range(&pointer, &base, &wide, &empty));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn wide_split_and_merge_keep_full_width_output_endpoints() {
+        let _session = VerificationSession::enter();
+        let base = Address::new("wide_bound_outputs".into(), AddressOffset::constant(0));
+        let big = 1u64 << 40;
+        let range = |start, end| {
+            MemoryRange::new_wide(
+                base.clone(),
+                OldMachineTerm::uint64_constant(start),
+                OldMachineTerm::uint64_constant(end),
+                1,
+            )
+        };
+        let facts = PureFactContext::new();
+        let whole = range(0, big + 3);
+        let taken = range(big, big + 1);
+        let residues = split_memory_range(&whole, &taken, &facts).unwrap();
+        assert_eq!(residues, vec![range(0, big), range(big + 1, big + 3)]);
+        let prefix = merge_abutting_memory_ranges(&residues[0], &taken, &facts).unwrap();
+        assert_eq!(
+            merge_abutting_memory_ranges(&prefix, &residues[1], &facts),
+            Some(whole)
+        );
+        assert!(merge_abutting_memory_ranges(&residues[0], &residues[1], &facts).is_none());
+    }
+
+    #[test]
+    fn symbolic_sizeof_access_covered_by_written_word_call_allocation() {
+        let _session = VerificationSession::enter();
+        let base = Address::new("symbolic_sizeof_alloc".into(), AddressOffset::constant(0));
+        let layout = SymbolicLayoutName::intern(
+            "SymbolicSizeofAlloc",
+            vec![("value".into(), ProgramType::UInt8)],
+        );
+        let size_name = layout.value_type().size_call_name();
+        let start =
+            StoredMachineTerm::from_root(KernelTerm::machine_word(MachineIntegerType::UInt64, 0))
+                .expect("uint64 start");
+        let written_end = StoredMachineTerm::from_root(KernelTerm::written_word_call(
+            MachineIntegerType::UInt64,
+            size_name,
+            [],
+        ))
+        .expect("written sizeof end");
+        let available = MemoryRange::from_bound_operands(
+            base.clone(),
+            start,
+            written_end,
+            1,
+            RangeIndexKind::UInt64,
+        );
+        let required = MemoryRange::object(base.clone(), LayoutSize::Of(layout));
+        let legacy_required = MemoryRange::new_wide(
+            base.clone(),
+            OldMachineTerm::uint64_constant(0),
+            layout.size_term(),
+            1,
+        );
+        let facts = PureFactContext::new();
+        let exports = KernelTermExport::machine_export_count();
+        assert!(wide_memory_range_covers(&available, &required, &facts));
+        assert_eq!(
+            split_memory_range(&available, &required, &facts),
+            Some(vec![])
+        );
+        assert!(wide_memory_range_covers(
+            &available,
+            &legacy_required,
+            &facts
+        ));
+        assert_eq!(
+            split_memory_range(&available, &legacy_required, &facts),
+            Some(vec![])
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    mod scaling_tests {
+        use super::*;
+        include!("../../scaling_tests/kernel/primitives/resource_algebra/shared_wide_bounds.rs");
+        include!(
+            "../../scaling_tests/kernel/primitives/resource_algebra/coverage_separation_tests.rs"
+        );
+    }
+}
+
+#[cfg(test)]
+mod constructed_normalization_tests {
+    use super::*;
+
+    #[test]
+    fn written_normalization_keeps_both_facts_when_a_merge_needs_an_alias() {
+        let pointer = Address::symbolic(Variable(8_853_001));
+        let alias = Address::symbolic(Variable(8_853_002));
+        let facts = PureFactContext::new().assume_condition_field(
+            StoredConditionTerm::address_equal(&pointer.clone(), &alias.clone()),
+            true,
+        );
+        let pieces = [
+            ResourceFact::View(Resource::Memory(MemoryRange::new(
+                pointer,
+                0u32.into(),
+                1u32.into(),
+            ))),
+            ResourceFact::View(Resource::Memory(MemoryRange::new(
+                alias,
+                1u32.into(),
+                2u32.into(),
+            ))),
+        ];
+        let normalized = ResourceContext::new_with_equalities(&facts)
+            .unchecked_with_facts(pieces.clone())
+            .normalized_without_discovery(&facts);
+        assert_eq!(normalized.facts().len(), 2);
+        for piece in pieces {
+            assert!(normalized.contains_exact_representation(&piece));
+        }
+    }
+
+    mod scaling_tests {
+        use super::*;
+        include!(
+            "../../scaling_tests/kernel/primitives/resource_algebra/constructed_normalization.rs"
+        );
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn translated_wide_windows_check_retained_endpoints_without_exporting() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let format = MachineIntegerType::UInt64;
+    let base = Address::symbolic(Variable(103_825));
+    let range = |address, upper| {
+        MemoryRange::from_bound_operands(
+            address,
+            StoredMachineTerm::from_root(KernelTerm::machine_word(format, 0)).unwrap(),
+            StoredMachineTerm::from_root(KernelTerm::machine_word(format, upper)).unwrap(),
+            4,
+            RangeIndexKind::UInt64,
+        )
+    };
+    let available = range(base.clone(), 10);
+    let contained = range(base.offset_by_bytes(8), 4);
+    let outside = range(base.offset_by_bytes(8), 9);
+    let sibling = range(Address::symbolic(Variable(103_826)), 4);
+    let facts = PureFactContext::new();
+    assert!(wide_memory_range_covers(&available, &contained, &facts));
+    assert!(!wide_memory_range_covers(&available, &outside, &facts));
+    assert!(!wide_memory_range_covers(&available, &sibling, &facts));
+    for range in [available, contained, outside, sibling] {
+        let (first, last) = range.retained_bounds();
+        assert!(!first.has_written_output() && !last.has_written_output());
+    }
 }

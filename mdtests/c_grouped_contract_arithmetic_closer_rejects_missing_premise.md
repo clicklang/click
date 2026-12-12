@@ -1,4 +1,4 @@
-# The grouped `arithmetic() using` closer cites exactly its premises
+# The grouped `deduce` closer cites exactly its premises
 
 `result <= 101` needs both caller bounds: without `n <= 100` the step is a
 prompt, local arithmetic failure on the focused claim, not an ambient search
@@ -16,11 +16,11 @@ int32 bump(int32 n) {
     requires n <= 100;
     ensures result <= 101;
 } by {
-    execute();
-    arithmetic() using { 0 <= n; };
+    step_until(function.exit);
+    deduce(0 <= n);
 }
 ```
 
 ```expect
-fail: `arithmetic` did not prove the current goal `result <= 101`
+fail: could not be proved from only the listed premises
 ```

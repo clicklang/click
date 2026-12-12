@@ -4,9 +4,9 @@ A function stores a pointer's address with its low bit set into a `uint64`
 field, then calls a function that owns only the neighbouring field. A fact
 about the word recorded before the call, named through the resource model's
 identity rather than the C parameter, still holds after the call: the load is
-transported to the memory after the call through the wide bitwise-or. This
-catches frame transport that gives up on, or wrongly rewrites, a stored
-`uint64` or of a pointer address.
+preserved across the call by an explicit read equality, then rewritten through
+the wide bitwise-or. The proof uses the call's footprint containment and the
+separation of the two fields, without recovering the tagged value from memory.
 
 ```c filename=a_tagged_address_word_survives_a_call_framing_its_neighbour.c
 struct node { uint64 tag; uint64 count; };
@@ -41,39 +41,44 @@ resource cell(p: struct node*) {
 void set_count(struct node *p) {
     owns p->count;
     ensures p->count == 1;
-} by { execute(); simp(); }
+}
 
 void tag_then_count(struct node *p) {
     consumes c: cell(p);
     ensures 1 == 1;
 } by {
-    execute_until(loop(0));
+    step_until(loop(0).entry);
     loop {
         owns c: cell(p);
         decreases 0;
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             match c.model {
                 Identity::At(identity) => {
                     unfold(c);
                     step();
                     have identity->tag == (address(identity) | 1) by {
-                        simp() using { p->tag == (address(p) | 1); p == identity; };
+                        deduce(p->tag == (address(p) | 1), p == identity);
                     }
-                    mark before_call;
-                    step(set_count, {});
+                    have separate(memory(p->count), memory(p->tag)) by { close(); }
+                    have contains(memory(p->tag), memory(p->tag)) by { apply(click::separation::contains_refl(memory(p->tag))); }
+                    step(set_count);
+                    have separate(statement(0).statement(1).footprint, memory(p->tag)) by {
+                        apply(click::separation::separate_restrict(memory(p->count), memory(p->tag), statement(0).statement(1).footprint, memory(p->tag)));
+                    }
+                    have p->tag == at(statement(0).statement(1).entry, p->tag) by {
+                        preserve(memory(p->tag), statement(0).statement(1));
+                    }
                     have identity->tag == (address(identity) | 1) by {
-                        normalize() using {
-                            at(before_call, identity->tag == (address(identity) | 1));
-                            p == identity;
-                        };
+                        rewrite(identity, p);
+                        rewrite(p->tag, at(statement(0).statement(1).entry, p->tag));
+                        close();
                     }
                     step();
                 },
             }
         }
     }
-    execute(); simp();
 }
 ```
 

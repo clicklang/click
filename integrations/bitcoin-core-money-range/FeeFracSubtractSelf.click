@@ -7,6 +7,8 @@ void FeeFrac::operator-=(const FeeFrac& other) {
     ensures this->fee == 0i64;
     ensures this->size == 0;
 } by {
-    execute();
-    simp();
+    step();
+    have other.size == this->size by { rewrite(&other, this); close(); }
+    step_until(function.exit);
+    close();
 }

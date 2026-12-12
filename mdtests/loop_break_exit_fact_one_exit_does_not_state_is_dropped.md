@@ -62,26 +62,26 @@ int32 inspect(struct node* p) {
         owns x: cell_at(p);
         invariant x.model == old(x.model);
 
-        preserve by {
+        maintain by {
             match x.model {
                 Cell::Missing => {
                     have Cell::Missing == old(x.model) by {
-                        rewrite(Cell::Missing == x.model);
-                        assumption();
+                        rewrite(Cell::Missing, x.model);
+                        close();
                     }
                     unfold(x);
                     let x = fold(cell_at(p), { model: Cell::Missing });
                     have x.model == old(x.model) by {
-                        rewrite(x.model == Cell::Missing);
-                        assumption();
+                        rewrite(x.model, Cell::Missing);
+                        close();
                     }
                     step();
                     step();
                 },
                 Cell::Red(identity) => {
                     have Cell::Red(identity) == old(x.model) by {
-                        rewrite(Cell::Red(identity) == x.model);
-                        assumption();
+                        rewrite(Cell::Red(identity), x.model);
+                        close();
                     }
                     unfold(x);
                     step();
@@ -89,8 +89,8 @@ int32 inspect(struct node* p) {
                     step();
                     let x = fold(cell_at(p), { model: Cell::Red(identity) });
                     have x.model == old(x.model) by {
-                        rewrite(x.model == Cell::Red(identity));
-                        assumption();
+                        rewrite(x.model, Cell::Red(identity));
+                        close();
                     }
                     step();
                 },
@@ -106,7 +106,7 @@ int32 inspect(struct node* p) {
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 

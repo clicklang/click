@@ -11,10 +11,10 @@ void keep(int32 a, int32 b, int32 c) {
     requires a == b;
     requires defined(a + c);
     requires defined(b + c);
-    ensures a + c == b + c;
+    ensures to_integer(a + c) == to_integer(b + c);
 } by {
-    execute();
-    normalize() using { };
+    step_until(function.exit);
+    close();
 }
 
 theorem offsets(p: int32*, a: int32, b: int32, c: int32) {
@@ -22,7 +22,7 @@ theorem offsets(p: int32*, a: int32, b: int32, c: int32) {
     requires defined(a + c);
     requires defined(b + c);
     ensures p + (a + c) == p + (b + c) by {
-        normalize() using { };
+        close();
     }
 }
 
@@ -30,8 +30,8 @@ theorem choose(a: int32, b: int32, c: int32) {
     requires a == b;
     requires defined(a + c);
     requires defined(b + c);
-    ensures (if a + c == b + c { 7 } else { 0 }) == 7 by {
-        normalize() using { };
+    ensures (if to_integer(a + c) == to_integer(b + c) { 7 } else { 0 }) == 7 by {
+        close();
     }
 }
 ```

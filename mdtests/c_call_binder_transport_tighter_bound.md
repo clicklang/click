@@ -6,7 +6,7 @@ knows only `c.revision < 999` has to bridge the two bounds itself. The bridge
 is a `have` written in the grouped contract proof, so a grouped proof accepts
 `have` wherever an execution step may stand — before the first step
 (`advance_once`) and between two steps (`run_twice`) — with the scoping it has
-after `execute()`.
+at function exit.
 
 ```c filename=c_call_binder_transport_tighter_bound.c
 void increment(int32* state) { }
@@ -27,9 +27,9 @@ void increment(int32* state) {
     ensures first.revision == 1;
 } by {
     unfold(first);
-    execute();
+    step_until(function.exit);
     let first = fold(Counter(), { model: Mark::Set, revision: 1 });
-    simp();
+    close();
 }
 
 void advance(int32* state) {
@@ -39,9 +39,9 @@ void advance(int32* state) {
     ensures first.revision == old(first.revision) + 1;
 } by {
     unfold(first);
-    execute();
+    step_until(function.exit);
     let first = fold(Counter(), { model: old(first.model), revision: old(first.revision) + 1 });
-    simp();
+    close();
 }
 
 void advance_once(int32* state) {
@@ -52,8 +52,6 @@ void advance_once(int32* state) {
 } by {
     have c.revision < 1000;
     step(advance, { first: c });
-    execute();
-    simp();
 }
 
 void run_twice(int32* state) {
@@ -65,8 +63,6 @@ void run_twice(int32* state) {
     step(increment, { first: c });
     have c.revision == 1;
     step(increment, { first: c });
-    execute();
-    simp();
 }
 ```
 

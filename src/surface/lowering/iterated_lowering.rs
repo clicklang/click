@@ -21,9 +21,9 @@ use super::*;
 /// fragments over the body's parameters and fields; none mentions the index.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::surface) struct IteratedClauseShape {
-    pub(in crate::surface) lower: CExpression,
-    pub(in crate::surface) upper: CExpression,
-    pub(in crate::surface) element_base: CExpression,
+    pub(in crate::surface) lower: ProgramExpression,
+    pub(in crate::surface) upper: ProgramExpression,
+    pub(in crate::surface) element_base: ProgramExpression,
     pub(in crate::surface) stride: u32,
     pub(in crate::surface) start_offset: i32,
     pub(in crate::surface) end_offset: i32,
@@ -32,9 +32,9 @@ pub(in crate::surface) struct IteratedClauseShape {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::surface) struct IteratedGuardShape {
-    pub(in crate::surface) base: CExpression,
+    pub(in crate::surface) base: ProgramExpression,
     pub(in crate::surface) holds_when_equal: bool,
-    pub(in crate::surface) value: CExpression,
+    pub(in crate::surface) value: ProgramExpression,
 }
 
 /// An affine form `coefficient * index + constant` with integer constants.
@@ -44,44 +44,47 @@ struct Affine {
     constant: i64,
 }
 
-fn c_expression_constant(expression: &CExpression) -> Option<i64> {
+fn program_expression_constant(expression: &ProgramExpression) -> Option<i64> {
     match expression {
-        CExpression::Value(CValue::Int32(term)) => term.as_const().map(|value| value as i32 as i64),
-        CExpression::Cast { expression, .. } => c_expression_constant(expression),
+        ProgramExpression::Value(term) => term
+            .int32_word()?
+            .word32_constant()
+            .map(|value| value as i32 as i64),
+        ProgramExpression::Cast { expression, .. } => program_expression_constant(expression),
         _ => None,
     }
 }
 
 /// Reads `expression` as an affine function of `index` with constant
 /// coefficients, or `None` when it is not one.
-fn affine_in(expression: &CExpression, index: &str) -> Option<Affine> {
-    if let Some(constant) = c_expression_constant(expression) {
+fn affine_in(expression: &ProgramExpression, index: &SurfaceBinder) -> Option<Affine> {
+    if let Some(constant) = program_expression_constant(expression) {
         return Some(Affine {
             coefficient: 0,
             constant,
         });
     }
     match expression {
-        CExpression::Variable(name) if name == index => Some(Affine {
+        ProgramExpression::Variable(name) if name == &index.kernel_name() => Some(Affine {
             coefficient: 1,
             constant: 0,
         }),
-        CExpression::Cast { expression, .. } => affine_in(expression, index),
-        CExpression::Add(left, right) => {
+        ProgramExpression::Cast { expression, .. } => affine_in(expression, index),
+        ProgramExpression::Add(left, right) => {
             let (left, right) = (affine_in(left, index)?, affine_in(right, index)?);
             Some(Affine {
                 coefficient: left.coefficient.checked_add(right.coefficient)?,
                 constant: left.constant.checked_add(right.constant)?,
             })
         }
-        CExpression::Subtract(left, right) => {
+        ProgramExpression::Subtract(left, right) => {
             let (left, right) = (affine_in(left, index)?, affine_in(right, index)?);
             Some(Affine {
                 coefficient: left.coefficient.checked_sub(right.coefficient)?,
                 constant: left.constant.checked_sub(right.constant)?,
             })
         }
-        CExpression::Multiply(left, right) => {
+        ProgramExpression::Multiply(left, right) => {
             let (left, right) = (affine_in(left, index)?, affine_in(right, index)?);
             match (left.coefficient, right.coefficient) {
                 (0, _) => Some(Affine {
@@ -101,27 +104,31 @@ fn affine_in(expression: &CExpression, index: &str) -> Option<Affine> {
 
 /// `base[index]` as the C fragment a comparison side lowers to: the base
 /// pointer expression, when the load's address is exactly `base + index`.
-fn indexed_load_base<'a>(expression: &'a CExpression, index: &str) -> Option<&'a CExpression> {
+fn indexed_load_base<'a>(
+    expression: &'a ProgramExpression,
+    index: &SurfaceBinder,
+) -> Option<&'a ProgramExpression> {
     match expression {
-        CExpression::Index(base, offset) => {
-            matches!(offset.as_ref(), CExpression::Variable(name) if name == index).then_some(base)
+        ProgramExpression::Index(base, offset) => {
+            matches!(offset.as_ref(), ProgramExpression::Variable(name) if name == &index.kernel_name())
+                .then_some(base)
         }
-        CExpression::TypedLoad { pointer, .. } | CExpression::Load(pointer) => {
+        ProgramExpression::TypedLoad { pointer, .. } | ProgramExpression::Load(pointer) => {
             match pointer.as_ref() {
-                CExpression::Add(base, offset) if matches!(offset.as_ref(), CExpression::Variable(name) if name == index) => {
+                ProgramExpression::Add(base, offset) if matches!(offset.as_ref(), ProgramExpression::Variable(name) if name == &index.kernel_name()) => {
                     Some(base)
                 }
-                CExpression::Index(..) => indexed_load_base(pointer, index),
+                ProgramExpression::Index(..) => indexed_load_base(pointer, index),
                 _ => None,
             }
         }
-        CExpression::Cast { expression, .. } => indexed_load_base(expression, index),
+        ProgramExpression::Cast { expression, .. } => indexed_load_base(expression, index),
         _ => None,
     }
 }
 
-fn side_as_c(expression: &ContractExpression) -> Result<CExpression, String> {
-    resource_body_c_fragment(expression).ok_or_else(|| {
+fn side_as_c(expression: &SyntaxTerm) -> Result<ProgramExpression, String> {
+    resource_body_program_expression(expression).ok_or_else(|| {
         format!(
             "`{}` is not a C expression",
             crate::surface::diagnostics::describe_contract_expression(expression)
@@ -129,17 +136,34 @@ fn side_as_c(expression: &ContractExpression) -> Result<CExpression, String> {
     })
 }
 
-fn is_index(expression: &CExpression, index: &str) -> bool {
-    matches!(expression, CExpression::Variable(name) if name == index)
+/// Both sides of a range or guard comparison as C fragments. A comparison
+/// the parser read as an Integer one, because a side has no C value or the
+/// sides' C types differ, has none: the clause compares C values.
+fn c_comparison_sides(
+    proposition: &SyntaxProposition,
+    left: &SyntaxTerm,
+    right: &SyntaxTerm,
+) -> Result<(ProgramExpression, ProgramExpression), String> {
+    match (side_as_c(left), side_as_c(right)) {
+        (Ok(left), Ok(right)) => Ok((left, right)),
+        _ => Err(format!(
+            "`{}` is not a comparison of C values; an iterated clause's range and guard compare C values of one type, with no `to_integer(...)` or mixed widths",
+            crate::surface::diagnostics::describe_click_proposition(proposition)
+        )),
+    }
+}
+
+fn is_index(expression: &ProgramExpression, index: &SurfaceBinder) -> bool {
+    matches!(expression, ProgramExpression::Variable(name) if name == &index.kernel_name())
 }
 
 /// One bound of the `where` proposition: `Ok(Some((true, lo)))` for a lower
 /// bound `lo <= k`, `Ok(Some((false, hi)))` for an upper bound `k < hi`.
 fn range_bound(
-    proposition: &ClickProposition,
-    index: &str,
-) -> Result<Option<(bool, CExpression)>, String> {
-    let ClickProposition::Comparison {
+    proposition: &SyntaxProposition,
+    index: &SurfaceBinder,
+) -> Result<Option<(bool, ProgramExpression)>, String> {
+    let SyntaxProposition::Comparison {
         left,
         operator,
         right,
@@ -147,7 +171,7 @@ fn range_bound(
     else {
         return Ok(None);
     };
-    let (left, right) = (side_as_c(left)?, side_as_c(right)?);
+    let (left, right) = c_comparison_sides(proposition, left, right)?;
     Ok(match operator {
         ComparisonOperator::LessEqual if is_index(&right, index) => Some((true, left)),
         ComparisonOperator::GreaterEqual if is_index(&left, index) => Some((true, right)),
@@ -159,15 +183,13 @@ fn range_bound(
 
 /// The `where` proposition's bounds as written: `(lo, hi)` for `lo <= k and
 /// k < hi` in any of the accepted spellings.
-fn written_range_bounds(
-    clause: &IteratedResourceClause,
-) -> Option<(ContractExpression, ContractExpression)> {
-    let index = clause.binder.as_str();
-    let ClickProposition::And(first, second) = &clause.range else {
+fn written_range_bounds(clause: &IteratedResourceClause) -> Option<(SyntaxTerm, SyntaxTerm)> {
+    let index = &clause.binder;
+    let SyntaxProposition::And(first, second) = &clause.range else {
         return None;
     };
-    let bound = |proposition: &ClickProposition| {
-        let ClickProposition::Comparison {
+    let bound = |proposition: &SyntaxProposition| {
+        let SyntaxProposition::Comparison {
             left,
             operator,
             right,
@@ -175,8 +197,7 @@ fn written_range_bounds(
         else {
             return None;
         };
-        let at =
-            |side: &ContractExpression| side_as_c(side).is_ok_and(|side| is_index(&side, index));
+        let at = |side: &SyntaxTerm| side_as_c(side).is_ok_and(|side| is_index(&side, index));
         match operator {
             ComparisonOperator::LessEqual if at(right) => Some((true, left.clone())),
             ComparisonOperator::GreaterEqual if at(left) => Some((true, right.clone())),
@@ -215,6 +236,8 @@ pub(in crate::surface) fn unguarded_iterated_clause_as_range(
         ));
     }
     Ok(ContractSegment {
+        element_type: clause.element.element_type,
+        uninitialized: clause.element.uninitialized,
         state: clause.element.state,
         base: clause.element.base.clone(),
         start: shape.lower,
@@ -232,13 +255,13 @@ pub(in crate::surface) fn unguarded_iterated_clause_as_range(
 pub(in crate::surface) fn iterated_clause_shape(
     clause: &IteratedResourceClause,
 ) -> Result<IteratedClauseShape, String> {
-    let index = clause.binder.as_str();
+    let index = &clause.binder;
     let bounded = || {
         format!(
             "the index range must be written `lo <= {index} and {index} < hi` with bounds that do not mention `{index}`"
         )
     };
-    let ClickProposition::And(first, second) = &clause.range else {
+    let SyntaxProposition::And(first, second) = &clause.range else {
         return Err(bounded());
     };
     let (Some(first), Some(second)) = (range_bound(first, index)?, range_bound(second, index)?)
@@ -249,18 +272,18 @@ pub(in crate::surface) fn iterated_clause_shape(
         ((true, lower), (false, upper)) | ((false, upper), (true, lower)) => (lower, upper),
         _ => return Err(bounded()),
     };
-    if crate::surface::validation::c_expression_uses_variable(&lower, index)
-        || crate::surface::validation::c_expression_uses_variable(&upper, index)
+    if crate::surface::validation::program_expression_uses_variable(&lower, index)
+        || crate::surface::validation::program_expression_uses_variable(&upper, index)
     {
         return Err(bounded());
     }
     let element = &clause.element;
-    if crate::surface::validation::c_expression_uses_variable(&element.base, index) {
+    if crate::surface::validation::program_expression_uses_variable(&element.base, index) {
         return Err(format!(
             "the element base must not depend on `{index}`; write the index in the range, `base[{index}..{index} + 1]`"
         ));
     }
-    let affine = |expression: &CExpression, which: &str| {
+    let affine = |expression: &ProgramExpression, which: &str| {
         affine_in(expression, index).ok_or_else(|| {
             format!(
                 "the element range's {which} must be `s * {index} + c` with integer constants `s` and `c`"
@@ -304,7 +327,7 @@ pub(in crate::surface) fn iterated_clause_shape(
                     "the guard must compare one guard cell at the index with a value, `g[{index}] == v` or `g[{index}] != v`"
                 )
             };
-            let ClickProposition::Comparison {
+            let SyntaxProposition::Comparison {
                 left,
                 operator,
                 right,
@@ -317,7 +340,7 @@ pub(in crate::surface) fn iterated_clause_shape(
                 ComparisonOperator::NotEqual => false,
                 _ => return Err(refusal()),
             };
-            let (left, right) = (side_as_c(left)?, side_as_c(right)?);
+            let (left, right) = c_comparison_sides(guard, left, right)?;
             let (base, value) = match (
                 indexed_load_base(&left, index),
                 indexed_load_base(&right, index),
@@ -326,7 +349,7 @@ pub(in crate::surface) fn iterated_clause_shape(
                 (None, Some(base)) => (base.clone(), left),
                 _ => return Err(refusal()),
             };
-            if crate::surface::validation::c_expression_uses_variable(&base, index) || crate::surface::validation::c_expression_uses_variable(&value, index)
+            if crate::surface::validation::program_expression_uses_variable(&base, index) || crate::surface::validation::program_expression_uses_variable(&value, index)
             {
                 return Err(refusal());
             }
@@ -352,22 +375,22 @@ pub(in crate::surface) fn iterated_clause_shape(
 /// reuse the hygienic binder handling of `forall`: the element segment rides
 /// along as a `loadable(...)` atom and is read back by
 /// [`iterated_clause_from_proposition`].
-fn iterated_clause_as_proposition(clause: &IteratedResourceClause) -> ClickProposition {
-    let element = ClickProposition::Loadable {
+fn iterated_clause_as_proposition(clause: &IteratedResourceClause) -> SyntaxProposition {
+    let element = SyntaxProposition::Loadable {
         segment: clause.element.clone(),
     };
     let body = match &clause.guard {
-        Some(guard) => ClickProposition::And(
+        Some(guard) => SyntaxProposition::And(
             Box::new(clause.range.clone()),
-            Box::new(ClickProposition::And(
+            Box::new(SyntaxProposition::And(
                 Box::new(guard.clone()),
                 Box::new(element),
             )),
         ),
-        None => ClickProposition::And(Box::new(clause.range.clone()), Box::new(element)),
+        None => SyntaxProposition::And(Box::new(clause.range.clone()), Box::new(element)),
     };
-    ClickProposition::ForAll {
-        click_type: ClickType::C(C0Type::Int32),
+    SyntaxProposition::ForAll {
+        click_type: ClickType::Program(InterfaceType::Int32),
         name: clause.binder.clone(),
         written_name: None,
         body: Box::new(body),
@@ -375,22 +398,22 @@ fn iterated_clause_as_proposition(clause: &IteratedResourceClause) -> ClickPropo
 }
 
 fn iterated_clause_from_proposition(
-    proposition: ClickProposition,
+    proposition: SyntaxProposition,
     template: &IteratedResourceClause,
 ) -> Result<IteratedResourceClause, String> {
     let malformed = || "iterated ownership clause changed shape under substitution".to_string();
-    let ClickProposition::ForAll { name, body, .. } = proposition else {
+    let SyntaxProposition::ForAll { name, body, .. } = proposition else {
         return Err(malformed());
     };
-    let ClickProposition::And(range, rest) = *body else {
+    let SyntaxProposition::And(range, rest) = *body else {
         return Err(malformed());
     };
     let (guard, element) = match (*rest, template.guard.is_some()) {
-        (ClickProposition::And(guard, element), true) => (Some(*guard), *element),
+        (SyntaxProposition::And(guard, element), true) => (Some(*guard), *element),
         (element, false) => (None, element),
         _ => return Err(malformed()),
     };
-    let ClickProposition::Loadable { segment } = element else {
+    let SyntaxProposition::Loadable { segment } = element else {
         return Err(malformed());
     };
     Ok(IteratedResourceClause {
@@ -416,23 +439,21 @@ pub(in crate::surface) fn substitute_iterated_clause(
 /// The kernel specification of one iterated clause in a resource body.
 pub(in crate::surface) fn iterated_clause_to_spec(
     clause: &IteratedResourceClause,
-    parameters: &[syntax::C0Parameter],
-) -> Result<crate::kernel::CIteratedSpec, ClickError> {
+) -> Result<crate::kernel::IteratedSpec, ClickError> {
     let shape = iterated_clause_shape(clause).map_err(ClickError::new)?;
     let guard = shape.guard.ok_or_else(|| {
         ClickError::new("an unguarded iterated ownership clause lowers to a plain memory range")
     })?;
-    let element_width =
-        contract_segment_element_width_for_result_type(parameters, &clause.element, None);
-    Ok(crate::kernel::CIteratedSpec {
+    let element_width = segment_cell_width(&clause.element)?;
+    Ok(crate::kernel::IteratedSpec {
         owner: clause.owner.clone(),
-        element: CMemorySegment::new(shape.element_base, shape.lower, shape.upper)
+        element: MemorySegment::new(shape.element_base, shape.lower, shape.upper)
             .with_element_width(element_width),
         stride: shape.stride,
         start_offset: shape.start_offset,
         end_offset: shape.end_offset,
         guard_base: guard.base,
-        guard_cell_type: crate::kernel::CType::Int32,
+        guard_cell_type: crate::kernel::ProgramType::Int32,
         guard_cell_width: 4,
         holds_when_equal: guard.holds_when_equal,
         guard_value: guard.value,
@@ -443,24 +464,74 @@ pub(in crate::surface) fn iterated_clause_to_spec(
 /// read once through the kernel evaluator.
 pub(in crate::surface) fn lower_iterated_clause_with_values(
     clause: &IteratedResourceClause,
-    parameters: &[syntax::C0Parameter],
-    values: &BTreeMap<String, CValue>,
-    state: &CState,
-    result: Option<&CValue>,
+    parameters: &[crate::languages::interface::ImportedParameter],
+    values: &ProgramValueBindings,
+    state: &ExecutionState,
+    result: Option<FixedStateResult<'_>>,
     assumptions: &PureFactContext,
-) -> Result<CResourceFact, ClickError> {
+) -> Result<ResourceFact, ClickError> {
     let shape = iterated_clause_shape(clause).map_err(ClickError::new)?;
-    let guard = shape.guard.clone().ok_or_else(|| {
+    let element_width = segment_cell_width(&clause.element)?;
+    let array_refs = array_refs_for_parameters(parameters, values, &state.program_point());
+    let iterated = lower_iterated_shape(
+        clause,
+        &shape,
+        element_width,
+        ContractEnvironment::new(values, &array_refs),
+        state,
+        result,
+        assumptions,
+    )?;
+    Ok(ResourceFact::own(Resource::iterated(iterated)))
+}
+
+/// A proof tactic reads only the operands of its selected clause.
+pub(in crate::surface) fn lower_iterated_clause_at_current_locals(
+    clause: &IteratedResourceClause,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    result: Option<FixedStateResult<'_>>,
+    assumptions: &PureFactContext,
+) -> Result<crate::kernel::IteratedMemory, ClickError> {
+    let shape = iterated_clause_shape(clause).map_err(ClickError::new)?;
+    let mut names = BTreeSet::new();
+    for expression in [&shape.lower, &shape.upper, &shape.element_base] {
+        collect_program_expression_referenced_names(expression, &mut names);
+    }
+    if let Some(guard) = &shape.guard {
+        collect_program_expression_referenced_names(&guard.base, &mut names);
+        collect_program_expression_referenced_names(&guard.value, &mut names);
+    }
+    let (values, array_refs) = contract_environment_for_names(parameter_binding, &names, state)?;
+    let element_width = segment_cell_width(&clause.element)?;
+    lower_iterated_shape(
+        clause,
+        &shape,
+        element_width,
+        ContractEnvironment::new(&values, &array_refs),
+        state,
+        result,
+        assumptions,
+    )
+}
+
+fn lower_iterated_shape(
+    clause: &IteratedResourceClause,
+    shape: &IteratedClauseShape,
+    element_width: u32,
+    environment: ContractEnvironment<'_>,
+    state: &ExecutionState,
+    result: Option<FixedStateResult<'_>>,
+    assumptions: &PureFactContext,
+) -> Result<crate::kernel::IteratedMemory, ClickError> {
+    let guard = shape.guard.as_ref().ok_or_else(|| {
         ClickError::new("an unguarded iterated ownership clause lowers to a plain memory range")
     })?;
-    let element_width =
-        contract_segment_element_width_for_result_type(parameters, &clause.element, None);
-    let array_refs = array_refs_for_parameters(parameters, values, state.memory());
-    let evaluate = |expression: &CExpression, what: &str| {
+    let evaluate = |expression: &ProgramExpression, what: &str| {
         crate::surface::proof::evaluate_resource_fragment_through_kernel(
             expression,
             assumptions,
-            ContractEnvironment::new(values, &array_refs),
+            environment,
             state,
             result,
         )
@@ -471,27 +542,29 @@ pub(in crate::surface) fn lower_iterated_clause_with_values(
             ))
         })
     };
-    let pointer = |value: CValue, what: &str| match value {
-        CValue::Pointer(pointer) => Ok(pointer.into_pointer()),
-        other => Err(ClickError::new(format!(
-            "the {what} of the iterated ownership clause of `{}` evaluated to `{}`, not a pointer",
-            clause.owner,
-            crate::surface::diagnostics::describe_c_value(
-                &other,
-                crate::surface::ParameterBinding::default()
-            )
-        ))),
+    let describe = |value: &crate::kernel::ExecutionValue| {
+        crate::surface::diagnostics::describe_execution_value(
+            value,
+            crate::surface::ParameterBinding::default(),
+        )
     };
-    let int32 = |value: CValue, what: &str| match value {
-        CValue::Int32(term) => Ok(term),
-        other => Err(ClickError::new(format!(
+    let pointer = |value: crate::kernel::ExecutionValue, what: &str| {
+        value.pointer().map(|pointer| pointer.address().clone()).ok_or_else(|| ClickError::new(format!(
+            "the {what} of the iterated ownership clause of `{}` evaluated to `{}`, not a pointer",
+            clause.owner, describe(&value)
+        )))
+    };
+    let int32 = |value: crate::kernel::ExecutionValue, what: &str| {
+        if value.program_type() == ProgramType::Int32 && value.written_machine().is_some() {
+            return Ok(
+                crate::kernel::StoredMachineTerm::from_value(value).expect("int32 machine operand")
+            );
+        }
+        Err(ClickError::new(format!(
             "the {what} of the iterated ownership clause of `{}` evaluated to `{}`, not an `int32`",
             clause.owner,
-            crate::surface::diagnostics::describe_c_value(
-                &other,
-                crate::surface::ParameterBinding::default()
-            )
-        ))),
+            describe(&value)
+        )))
     };
     let element_base = pointer(
         evaluate(&shape.element_base, "element base")?,
@@ -501,7 +574,7 @@ pub(in crate::surface) fn lower_iterated_clause_with_values(
     let upper = int32(evaluate(&shape.upper, "upper bound")?, "upper bound")?;
     let guard_base = pointer(evaluate(&guard.base, "guard base")?, "guard base")?;
     let guard_value = int32(evaluate(&guard.value, "guard value")?, "guard value")?;
-    let iterated = crate::kernel::CIteratedMemory::new(
+    crate::kernel::IteratedMemory::new_stored(
         &clause.owner,
         element_base,
         element_width,
@@ -510,16 +583,15 @@ pub(in crate::surface) fn lower_iterated_clause_with_values(
         shape.end_offset,
         lower,
         upper,
-        crate::kernel::CIteratedGuard::new(
+        crate::kernel::IteratedGuard::new_stored(
             guard_base,
-            crate::kernel::CType::Int32,
+            crate::kernel::ProgramType::Int32,
             4,
             guard.holds_when_equal,
             guard_value,
         ),
     )
-    .ok_or_else(|| ClickError::new("iterated ownership clause has an invalid element shape"))?;
-    Ok(CResourceFact::own(CResource::iterated(iterated)))
+    .ok_or_else(|| ClickError::new("iterated ownership clause has an invalid element shape"))
 }
 
 /// The clause as written, for printing and diagnostics.

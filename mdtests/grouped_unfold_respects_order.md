@@ -1,4 +1,4 @@
-# A later predicate unfold does not affect an earlier simp
+# A later predicate unfold does not affect an earlier solve
 
 Predicate unfolding and claim closing follow source order in a grouped proof.
 
@@ -19,9 +19,9 @@ int32 identity(int32 x) {
     requires nonnegative(x);
     ensures result >= 0;
 } by {
-    execute();
-    simp();
-    unfold(nonnegative);
+    step_until(function.exit);
+    close();
+    reveal(nonnegative(x));
 }
 ```
 

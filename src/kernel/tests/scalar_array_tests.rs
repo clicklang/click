@@ -1,24 +1,23 @@
 //! Compact scalar arrays keep checked authority independent of logical length.
 use super::*;
 
-fn pointer(block: &str, offset: i64) -> Pointer {
-    Pointer {
-        block: block.into(),
-        offset: PointerOffsetTerm::Constant(offset),
-    }
+fn pointer(block: &str, offset: i64) -> Address {
+    Address::new(block.into(), AddressOffset::constant(offset))
 }
-fn fresh(count: u32) -> CMemory {
-    CMemory::new()
+fn fresh(count: u32) -> SymbolicMemory {
+    SymbolicMemory::new()
         .with_block("local:array-source", count * 4)
         .with_block("local:array-target", count * 4)
 }
-fn seeded(count: u32) -> CMemory {
+fn seeded(count: u32) -> SymbolicMemory {
     fresh(count)
         .initialize_scalar_array(
             &pointer("local:array-source", 0),
-            CType::UInt32,
+            ProgramType::UInt32,
             count,
-            CValue::UInt32(Bitvector32Term::Variable(Variable(912_345))),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::var(Variable(912_345)),
+            )),
             false,
         )
         .unwrap()
@@ -28,7 +27,7 @@ fn seeded(count: u32) -> CMemory {
 fn scalar_array_copy_after_partial_call_keeps_known_lanes_and_rejects_bad_storage() {
     let source = pointer("local:array-source", 0);
     let target = pointer("local:array-target", 0);
-    let range = CMemoryRange::new_with_element_width(source.clone(), 4u32.into(), 12u32.into(), 1);
+    let range = MemoryRange::new_with_element_width(source.clone(), 4u32.into(), 12u32.into(), 1);
     let after_call = seeded(4).with_call_memory_havoc(
         Variable(912_348),
         std::slice::from_ref(&range),
@@ -39,15 +38,19 @@ fn scalar_array_copy_after_partial_call_keeps_known_lanes_and_rejects_bad_storag
         .clone()
         .initialize_scalar_array(
             &target,
-            CType::UInt32,
+            ProgramType::UInt32,
             4,
-            CValue::pointer(source.clone()),
+            ProgramValue::pointer(source.clone()),
             true,
         )
         .unwrap();
     assert_eq!(
         copied.load(&target),
-        CExpressionOutcome::Value(CValue::UInt32(Bitvector32Term::Variable(Variable(912_345)),))
+        ExpressionOutcome::Value(ProgramValue::UInt32(
+            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(Variable(
+                912_345
+            ))),
+        ))
     );
     assert_ne!(
         copied.load(&pointer("local:array-target", 4)),
@@ -55,20 +58,26 @@ fn scalar_array_copy_after_partial_call_keeps_known_lanes_and_rejects_bad_storag
     );
     for invalid in [
         fresh(4)
-            .store(source.clone(), CValue::UInt32(7u32.into()))
+            .store(
+                source.clone(),
+                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                    7u32.into(),
+                )),
+            )
             .with_call_memory_havoc(Variable(912_349), &[range], &PureFactContext::new(), None),
-        after_call
-            .clone()
-            .store(source.clone(), CValue::Int32(7u32.into())),
-        after_call.store(pointer("local:array-source", 1), CValue::UInt8(7u32.into())),
+        after_call.clone().store(
+            source.clone(),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
+        ),
+        after_call.store(pointer("local:array-source", 1), crate::kernel::uint8(7u32)),
     ] {
         assert!(
             invalid
                 .initialize_scalar_array(
                     &target,
-                    CType::UInt32,
+                    ProgramType::UInt32,
                     4,
-                    CValue::pointer(source.clone()),
+                    ProgramValue::pointer(source.clone()),
                     true,
                 )
                 .is_err()
@@ -84,9 +93,9 @@ fn compact_scalar_arrays_reject_uninitialized_and_partial_storage() {
         fresh(4)
             .initialize_scalar_array(
                 &target,
-                CType::UInt32,
+                ProgramType::UInt32,
                 4,
-                CValue::pointer(source.clone()),
+                ProgramValue::pointer(source.clone()),
                 true,
             )
             .is_err()
@@ -95,9 +104,9 @@ fn compact_scalar_arrays_reject_uninitialized_and_partial_storage() {
         seeded(4)
             .initialize_scalar_array(
                 &target,
-                CType::UInt32,
+                ProgramType::UInt32,
                 3,
-                CValue::pointer(source.clone()),
+                ProgramValue::pointer(source.clone()),
                 true
             )
             .is_err()
@@ -106,23 +115,31 @@ fn compact_scalar_arrays_reject_uninitialized_and_partial_storage() {
         seeded(4)
             .initialize_scalar_array(
                 &target,
-                CType::Int32,
+                ProgramType::Int32,
                 4,
-                CValue::pointer(source.clone()),
+                ProgramValue::pointer(source.clone()),
                 true
             )
             .is_err()
     );
     let initialized = seeded(4)
-        .initialize_scalar_array(&target, CType::UInt32, 4, CValue::pointer(source), true)
+        .initialize_scalar_array(
+            &target,
+            ProgramType::UInt32,
+            4,
+            ProgramValue::pointer(source),
+            true,
+        )
         .unwrap();
     assert!(
         initialized
             .initialize_scalar_array(
                 &target,
-                CType::UInt32,
+                ProgramType::UInt32,
                 4,
-                CValue::UInt32(9u32.into()),
+                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                    9u32.into()
+                )),
                 false
             )
             .is_err()
@@ -131,9 +148,11 @@ fn compact_scalar_arrays_reject_uninitialized_and_partial_storage() {
         fresh(4)
             .initialize_scalar_array(
                 &pointer("local:array-target", 4),
-                CType::UInt32,
+                ProgramType::UInt32,
                 3,
-                CValue::UInt32(9u32.into()),
+                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                    9u32.into()
+                )),
                 false
             )
             .is_err()
@@ -154,52 +173,53 @@ fn compact_scalar_array_operations_require_complete_read_and_write_authority() {
             if copy {
                 resources.push(view_memory_fact(source.clone(), 0, 4));
             }
-            let state = CState::new()
+            let state = ExecutionState::new()
                 .with_memory(if copy { seeded(4) } else { fresh(4) })
                 .with_resource_context(ResourceContext::new().unchecked_with_facts(resources));
-            let statement = c_initialize_scalar_array(
-                c_pointer_value(target.clone()),
+            let statement = program_initialize_scalar_array(
+                crate::kernel::program_expression::pointer_value(target.clone()),
                 if copy {
-                    c_pointer_value(source.clone())
+                    crate::kernel::program_expression::pointer_value(source.clone())
                 } else {
-                    c_uint32_literal(7)
+                    crate::kernel::program_expression::uint32_literal(7)
                 },
-                CType::UInt32,
+                ProgramType::UInt32,
                 4,
                 copy,
             );
-            let theorem = prove_c_statement_execution(state, statement).unwrap();
-            let Proposition::CStatementExecutes { outcome, .. } = theorem.proposition() else {
+            let theorem = prove_execution_statement_execution(state, statement).unwrap();
+            let Proposition::ProgramStatementVerifies { outcome, .. } = theorem.proposition()
+            else {
                 panic!()
             };
             if complete {
                 assert!(
-                    matches!(outcome, CStatementOutcome::Normal(_)),
+                    matches!(outcome, StatementOutcome::Normal(_)),
                     "{outcome:?}"
                 );
             } else {
                 assert!(
                     matches!(
                         outcome,
-                        CStatementOutcome::RuntimeError(CRuntimeError::MissingResource { .. })
+                        StatementOutcome::RuntimeError(RuntimeError::MissingResource { .. })
                     ),
                     "{outcome:?}"
                 );
             }
         }
     }
-    let state = CState::new().with_memory(seeded(4)).with_resource_context(
-        ResourceContext::new().unchecked_with_facts(vec![
+    let state = ExecutionState::new()
+        .with_memory(seeded(4))
+        .with_resource_context(ResourceContext::new().unchecked_with_facts(vec![
             own_memory_fact(target.clone(), 0, 4),
             view_memory_fact(source.clone(), 0, 3),
-        ]),
-    );
-    let theorem = prove_c_statement_execution(
+        ]));
+    let theorem = prove_execution_statement_execution(
         state,
-        c_initialize_scalar_array(
-            c_pointer_value(target),
-            c_pointer_value(source),
-            CType::UInt32,
+        program_initialize_scalar_array(
+            crate::kernel::program_expression::pointer_value(target),
+            crate::kernel::program_expression::pointer_value(source),
+            ProgramType::UInt32,
             4,
             true,
         ),
@@ -207,8 +227,8 @@ fn compact_scalar_array_operations_require_complete_read_and_write_authority() {
     .unwrap();
     assert!(matches!(
         theorem.proposition(),
-        Proposition::CStatementExecutes {
-            outcome: CStatementOutcome::RuntimeError(CRuntimeError::MissingResource { .. }),
+        Proposition::ProgramStatementVerifies {
+            outcome: StatementOutcome::RuntimeError(RuntimeError::MissingResource { .. }),
             ..
         }
     ));
@@ -216,69 +236,65 @@ fn compact_scalar_array_operations_require_complete_read_and_write_authority() {
 
 #[test]
 fn compact_scalar_array_zero_length_needs_no_byte_authority() {
-    let state = CState::new().with_memory(fresh(0));
-    let statement = c_seq(
-        c_initialize_scalar_array(
-            c_pointer_value(pointer("local:array-source", 0)),
-            c_uint32_literal(7),
-            CType::UInt32,
+    let state = ExecutionState::new().with_memory(fresh(0));
+    let statement = program_seq(
+        program_initialize_scalar_array(
+            crate::kernel::program_expression::pointer_value(pointer("local:array-source", 0)),
+            crate::kernel::program_expression::uint32_literal(7),
+            ProgramType::UInt32,
             0,
             false,
         ),
-        c_initialize_scalar_array(
-            c_pointer_value(pointer("local:array-target", 0)),
-            c_pointer_value(pointer("local:array-source", 0)),
-            CType::UInt32,
+        program_initialize_scalar_array(
+            crate::kernel::program_expression::pointer_value(pointer("local:array-target", 0)),
+            crate::kernel::program_expression::pointer_value(pointer("local:array-source", 0)),
+            ProgramType::UInt32,
             0,
             true,
         ),
     );
-    let theorem = prove_c_statement_execution(state, statement).unwrap();
+    let theorem = prove_execution_statement_execution(state, statement).unwrap();
     assert!(matches!(
         theorem.proposition(),
-        Proposition::CStatementExecutes {
-            outcome: CStatementOutcome::Normal(_),
+        Proposition::ProgramStatementVerifies {
+            outcome: StatementOutcome::Normal(_),
             ..
         }
     ));
 }
 
 #[test]
-fn compact_scalar_array_initialization_rejects_readonly_storage_and_pointer_qualifiers() {
+fn compact_scalar_array_initialization_rejects_readonly_storage() {
     let target = pointer("local:array-target", 0);
-    for readonly_block in [false, true] {
-        let memory =
-            CMemory::new().with_block_or_read_only(target.block.clone(), 16, readonly_block);
-        let state = CState::new()
-            .with_memory(memory)
-            .with_resource_context(own_memory_context(target.clone(), 0, 4));
-        let pointer = CPointerValue::new(target.clone(), CType::UInt32Pointer)
-            .with_pointee_constant(!readonly_block);
-        let theorem = prove_c_statement_execution(
-            state,
-            c_initialize_scalar_array(
-                CExpression::Value(CValue::Pointer(pointer)),
-                c_uint32_literal(7),
-                CType::UInt32,
-                4,
-                false,
-            ),
-        )
-        .unwrap();
-        assert!(matches!(
-            theorem.proposition(),
-            Proposition::CStatementExecutes {
-                outcome: CStatementOutcome::UndefinedBehavior(CUndefinedBehavior::InvalidMemory),
-                ..
-            }
-        ));
-    }
-    let theorem = prove_c_statement_execution(
-        CState::new().with_memory(fresh(0)),
-        c_initialize_scalar_array(
-            c_pointer_value(target),
-            c_void_value(),
-            CType::Void,
+    let memory = SymbolicMemory::new().with_block_or_read_only(target.base.clone(), 16, true);
+    let state = ExecutionState::new()
+        .with_memory(memory)
+        .with_resource_context(own_memory_context(target.clone(), 0, 4));
+    let pointer = Pointer::new(target.clone(), ProgramType::UInt32Pointer);
+    let theorem = prove_execution_statement_execution(
+        state,
+        program_initialize_scalar_array(
+            ProgramExpression::value(ProgramValue::Pointer(pointer)),
+            crate::kernel::program_expression::uint32_literal(7),
+            ProgramType::UInt32,
+            4,
+            false,
+        ),
+    )
+    .unwrap();
+    assert!(matches!(
+        theorem.proposition(),
+        Proposition::ProgramStatementVerifies {
+            outcome: StatementOutcome::UndefinedBehavior(UndefinedBehavior::InvalidMemory),
+            ..
+        }
+    ));
+    let theorem = prove_execution_statement_execution(
+        ExecutionState::new().with_memory(fresh(0)),
+        program_initialize_scalar_array(
+            crate::kernel::program_expression::pointer_value(target),
+            program_void_value(),
+            ProgramType::Void,
             0,
             false,
         ),
@@ -286,30 +302,30 @@ fn compact_scalar_array_initialization_rejects_readonly_storage_and_pointer_qual
     .unwrap();
     assert!(matches!(
         theorem.proposition(),
-        Proposition::CStatementExecutes {
-            outcome: CStatementOutcome::RuntimeError(CRuntimeError::TypeMismatch),
+        Proposition::ProgramStatementVerifies {
+            outcome: StatementOutcome::RuntimeError(RuntimeError::TypeMismatch),
             ..
         }
     ));
 }
 
 #[test]
-fn compact_scalar_array_initialization_cannot_bypass_an_active_view_loan() {
+fn compact_scalar_array_initialization_cannot_bypass_an_active_view_borrow() {
     let target = pointer("local:array-target", 0);
     let viewed = view_memory_fact(target.clone(), 0, 4);
     let resources = ResourceContext::new()
         .unchecked_with_facts([own_memory_fact(target.clone(), 0, 4), viewed.clone()]);
     let support = resources.occurrences_for_fact(&viewed)[0];
-    let ledger = crate::kernel::loans::LoanLedger::new();
+    let ledger = crate::kernel::borrows::BorrowLedger::new();
     let participant = ledger.fresh_participant().unwrap();
     let opening = ledger
         .borrowed_contract_input(participant, support, viewed.clone(), None)
         .unwrap();
     let ledger = ledger.apply(&opening.transition).unwrap();
-    let bindings = crate::kernel::loans::LoanViewBindings::default().with_inserted(
+    let bindings = crate::kernel::borrows::BorrowBindings::default().with_inserted(
         support,
-        crate::kernel::loans::LoanViewBinding {
-            loan: opening.loan,
+        crate::kernel::borrows::BorrowBinding {
+            borrow: opening.borrow,
             scope: opening.scope,
             share: opening.root_share,
             support,
@@ -317,64 +333,164 @@ fn compact_scalar_array_initialization_cannot_bypass_an_active_view_loan() {
             hold: None,
         },
     );
-    let state = CState::new()
+    let state = ExecutionState::new()
         .with_memory(fresh(4))
         .with_resource_context(resources)
-        .with_loan_ledger(Some(ledger))
-        .with_loan_participant(Some(participant))
-        .with_loan_view_bindings(bindings);
-    for fresh in [true, false] {
-        let statement = if fresh {
-            c_initialize_scalar_array(
-                c_pointer_value(target.clone()),
-                c_uint32_literal(7),
-                CType::UInt32,
+        .with_borrow_ledger(Some(ledger))
+        .with_borrow_participant(Some(participant))
+        .with_borrow_bindings(bindings);
+    let statement = program_initialize_scalar_array(
+        crate::kernel::program_expression::pointer_value(target),
+        crate::kernel::program_expression::uint32_literal(7),
+        ProgramType::UInt32,
+        4,
+        false,
+    );
+    let theorem = prove_execution_statement_execution(state, statement).unwrap();
+    assert!(matches!(
+        theorem.proposition(),
+        Proposition::ProgramStatementVerifies {
+            outcome: StatementOutcome::RuntimeError(RuntimeError::BorrowRefusal(_)),
+            ..
+        }
+    ));
+}
+
+fn scalar_array_region_state() -> ExecutionState {
+    ExecutionState::new()
+        .with_memory(seeded(4))
+        .with_resource_context(ResourceContext::new().unchecked_with_facts([
+            own_memory_fact(pointer("local:array-source", 0), 0, 4),
+            own_memory_fact(pointer("local:array-target", 0), 0, 4),
+        ]))
+}
+
+fn execute_test_scalar_array_write(
+    state: &ExecutionState,
+    count: u32,
+    copy: bool,
+    assumptions: &PureFactContext,
+) -> StatementExecutionPath {
+    let value = if copy {
+        crate::kernel::program_expression::pointer_value(pointer("local:array-source", 0))
+    } else {
+        crate::kernel::program_expression::uint32_literal(7)
+    };
+    let [path]: [StatementExecutionPath; 1] = execute_execution_statement_paths(
+        state,
+        &program_write_scalar_array_region(
+            ProgramExpression::value(ProgramValue::typed_pointer(
+                pointer("local:array-target", 0),
+                ProgramType::UInt32Pointer,
+            )),
+            value,
+            ProgramType::UInt32,
+            count,
+            copy,
+        ),
+        assumptions,
+        ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
+        &mut ExecutionBudget::default(),
+    )
+    .unwrap()
+    .try_into()
+    .expect("one compact write path");
+    path
+}
+
+#[test]
+fn scalar_array_region_writes_require_separation_for_the_entire_destination() {
+    use crate::kernel::borrows::BorrowLedger;
+
+    let state = scalar_array_region_state();
+    let assumptions = PureFactContext::new();
+    for (block, separate) in [("local:array-target", false), ("local:array-source", true)] {
+        // The borrow covers only the last element of the block.
+        let range = crate::kernel::test_terms::int32_literal_range(pointer(block, 12), 0, 1);
+        let backing = ResourceFact::own_memory(range.clone());
+        let occurrence = ResourceContext::new()
+            .unchecked_with_fact(backing.clone())
+            .unique_owned_occurrence_for_fact(&backing)
+            .unwrap()
+            .0;
+        let ledger = BorrowLedger::new();
+        let lender = ledger.fresh_participant().unwrap();
+        let reader = ledger.fresh_participant().unwrap();
+        let opening = ledger.lend(lender, reader, occurrence, backing).unwrap();
+        let state = state
+            .clone()
+            .with_borrow_ledger(Some(ledger.apply(&opening.transition).unwrap()));
+
+        let borrowed = Resource::Memory(range);
+        for copy in [true, false] {
+            let write = execute_test_scalar_array_write(&state, 4, copy, &assumptions);
+            let [obligation] = write.obligations.as_slice() else {
+                panic!("expected one separation obligation for the entire write");
+            };
+            let Proposition::ResourceSeparate { left, right } = obligation.proposition() else {
+                panic!("expected a borrow separation obligation");
+            };
+            let expected = MemoryRange::from_pointer_value(
+                &Pointer::new(pointer("local:array-target", 0), ProgramType::UInt32Pointer),
+                0u32.into(),
+                4u32.into(),
                 4,
-                false,
-            )
-        } else {
-            c_write_scalar_array_region(
-                c_pointer_value(target.clone()),
-                c_uint32_literal(7),
-                CType::UInt32,
-                4,
-                false,
-            )
-        };
-        let theorem = prove_c_statement_execution(state.clone(), statement).unwrap();
-        assert!(matches!(
-            theorem.proposition(),
-            Proposition::CStatementExecutes {
-                outcome: CStatementOutcome::RuntimeError(CRuntimeError::LoanRefusal(_)),
-                ..
-            }
-        ));
+            );
+            assert_eq!(left.as_ref(), &Resource::Memory(expected));
+            assert_eq!(right.as_ref(), &borrowed);
+            assert_eq!(assumptions.proves_resource_separate(left, right), separate);
+            let StatementOutcome::Normal(after) = write.outcome else {
+                panic!("expected a write path conditional on separation");
+            };
+            let expected_value = if copy {
+                state.memory().load(&pointer("local:array-source", 12))
+            } else {
+                ExpressionOutcome::Value(crate::kernel::uint32(7u32))
+            };
+            assert_eq!(
+                after.memory().load(&pointer("local:array-target", 12)),
+                expected_value,
+            );
+
+            let empty = execute_test_scalar_array_write(&state, 0, copy, &assumptions);
+            assert!(empty.obligations.is_empty());
+            let StatementOutcome::Normal(after_empty) = empty.outcome else {
+                panic!("an empty region has no destination write");
+            };
+            assert_eq!(after_empty.memory(), state.memory());
+        }
     }
 }
 
 #[test]
-fn compact_array_regions_check_source_type_extent_alignment_and_initialization() {
+fn compact_array_regions_check_source_type_size_alignment_and_initialization() {
     let context = PureFactContext::new();
     let source = pointer("local:source", 4);
     let target = pointer("local:target", 4);
-    let memory = CMemory::new()
-        .with_block(source.block.clone(), 24)
-        .with_block(target.block.clone(), 24)
+    let memory = SymbolicMemory::new()
+        .with_block(source.base.clone(), 24)
+        .with_block(target.base.clone(), 24)
         .write_scalar_array_region(
             &source,
-            CType::UInt32,
+            ProgramType::UInt32,
             4,
-            CValue::UInt32(7u32.into()),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                7u32.into(),
+            )),
             false,
             false,
             &context,
         )
         .unwrap();
     for (at, element, count) in [
-        (target.clone(), CType::Int32, 4),
-        (pointer("local:target", 5), CType::UInt32, 4),
-        (pointer("local:target", i64::MAX - 3), CType::UInt32, 4),
-        (target.clone(), CType::UInt32, 6),
+        (target.clone(), ProgramType::Int32, 4),
+        (pointer("local:target", 5), ProgramType::UInt32, 4),
+        (
+            pointer("local:target", i64::MAX - 3),
+            ProgramType::UInt32,
+            4,
+        ),
+        (target.clone(), ProgramType::UInt32, 6),
     ] {
         assert!(
             memory
@@ -383,7 +499,7 @@ fn compact_array_regions_check_source_type_extent_alignment_and_initialization()
                     &at,
                     element,
                     count,
-                    CValue::pointer(source.clone()),
+                    ProgramValue::pointer(source.clone()),
                     true,
                     false,
                     &context
@@ -391,15 +507,18 @@ fn compact_array_regions_check_source_type_extent_alignment_and_initialization()
                 .is_err()
         );
     }
-    let changed = memory
-        .clone()
-        .store(source.clone(), CValue::UInt32(9u32.into()));
+    let changed = memory.clone().store(
+        source.clone(),
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+            9u32.into(),
+        )),
+    );
     let copied = changed
         .write_scalar_array_region(
             &target,
-            CType::UInt32,
+            ProgramType::UInt32,
             4,
-            CValue::pointer(source.clone()),
+            ProgramValue::pointer(source.clone()),
             true,
             false,
             &context,
@@ -407,31 +526,33 @@ fn compact_array_regions_check_source_type_extent_alignment_and_initialization()
         .unwrap();
     assert_eq!(
         copied.load(&target),
-        CExpressionOutcome::Value(CValue::UInt32(9u32.into()))
+        ExpressionOutcome::Value(ProgramValue::UInt32(
+            crate::kernel::RetainedUInt32::from_written_word(9u32.into())
+        ))
     );
-    let fresh = CMemory::new()
-        .with_block(source.block.clone(), 24)
-        .with_block(target.block.clone(), 24);
+    let fresh = SymbolicMemory::new()
+        .with_block(source.base.clone(), 24)
+        .with_block(target.base.clone(), 24);
     assert!(
         fresh
             .write_scalar_array_region(
                 &target,
-                CType::UInt32,
+                ProgramType::UInt32,
                 4,
-                CValue::pointer(source.clone()),
+                ProgramValue::pointer(source.clone()),
                 true,
                 false,
                 &context
             )
             .is_err()
     );
-    // Reading the old uniform value first makes overlapping/self copies snapshots.
+    // Reading the old uniform value first makes overlapping/self copies states.
     let copied = memory
         .write_scalar_array_region(
             &pointer("local:source", 8),
-            CType::UInt32,
+            ProgramType::UInt32,
             3,
-            CValue::pointer(source),
+            ProgramValue::pointer(source),
             true,
             false,
             &context,
@@ -439,7 +560,9 @@ fn compact_array_regions_check_source_type_extent_alignment_and_initialization()
         .unwrap();
     assert_eq!(
         copied.load(&pointer("local:source", 16)),
-        CExpressionOutcome::Value(CValue::UInt32(7u32.into()))
+        ExpressionOutcome::Value(ProgramValue::UInt32(
+            crate::kernel::RetainedUInt32::from_written_word(7u32.into())
+        ))
     );
 }
 
@@ -457,22 +580,26 @@ fn compact_array_region_execution_requires_full_authority_and_mutable_storage() 
         } else {
             view_memory_fact(target.clone(), 0, 4)
         };
-        let state = CState::new()
-            .with_memory(CMemory::new().with_block_or_read_only(target.block.clone(), 24, readonly))
+        let state = ExecutionState::new()
+            .with_memory(SymbolicMemory::new().with_block_or_read_only(
+                target.base.clone(),
+                24,
+                readonly,
+            ))
             .with_resource_context(ResourceContext::new().unchecked_with_facts(vec![resource]));
-        let statement = c_write_scalar_array_region(
-            c_pointer_value(target),
-            c_uint32_literal(7),
-            CType::UInt32,
+        let statement = program_write_scalar_array_region(
+            crate::kernel::program_expression::pointer_value(target),
+            crate::kernel::program_expression::uint32_literal(7),
+            ProgramType::UInt32,
             4,
             false,
         );
-        let theorem = prove_c_statement_execution(state, statement).unwrap();
-        let Proposition::CStatementExecutes { outcome, .. } = theorem.proposition() else {
+        let theorem = prove_execution_statement_execution(state, statement).unwrap();
+        let Proposition::ProgramStatementVerifies { outcome, .. } = theorem.proposition() else {
             panic!()
         };
         assert_eq!(
-            matches!(outcome, CStatementOutcome::Normal(_)),
+            matches!(outcome, StatementOutcome::Normal(_)),
             writable && complete && !readonly
         );
     }
@@ -480,16 +607,19 @@ fn compact_array_region_execution_requires_full_authority_and_mutable_storage() 
 
 #[test]
 fn compact_array_region_write_refreshes_an_addressed_scalar_local() {
-    let declaration = prove_c_statement_execution(
-        CState::new(),
-        c_seq(
-            c_declare("value", CType::UInt32),
-            c_assign("value", c_uint32_literal(42)),
+    let declaration = prove_execution_statement_execution(
+        ExecutionState::new(),
+        program_seq(
+            program_declare("value", ProgramType::UInt32),
+            program_assign(
+                "value",
+                crate::kernel::program_expression::uint32_literal(42),
+            ),
         ),
     )
     .unwrap();
-    let Proposition::CStatementExecutes {
-        outcome: CStatementOutcome::Normal(state),
+    let Proposition::ProgramStatementVerifies {
+        outcome: StatementOutcome::Normal(state),
         ..
     } = declaration.proposition()
     else {
@@ -499,64 +629,68 @@ fn compact_array_region_write_refreshes_an_addressed_scalar_local() {
     let state = state.clone().with_resource_context(
         ResourceContext::new().unchecked_with_facts([own_memory_fact(target, 0, 1)]),
     );
-    let theorem = prove_c_statement_execution(
+    let theorem = prove_execution_statement_execution(
         state,
-        c_write_scalar_array_region(
-            c_addr_of("value"),
-            c_uint32_literal(7),
-            CType::UInt32,
+        program_write_scalar_array_region(
+            crate::kernel::program_expression::addr_of("value"),
+            crate::kernel::program_expression::uint32_literal(7),
+            ProgramType::UInt32,
             1,
             false,
         ),
     )
     .unwrap();
-    let Proposition::CStatementExecutes {
-        outcome: CStatementOutcome::Normal(state),
+    let Proposition::ProgramStatementVerifies {
+        outcome: StatementOutcome::Normal(state),
         ..
     } = theorem.proposition()
     else {
         panic!("authorized region write must execute");
     };
     assert_eq!(
-        state.locals().get("value"),
-        Some(&CValue::UInt32(7u32.into()))
+        state.locals().get_native("value").as_deref(),
+        Some(&crate::kernel::uint32(7u32))
     );
 }
 
 #[test]
-fn scalar_array_snapshots_check_explicit_coverage_types_and_overlap() {
+fn scalar_array_states_check_explicit_coverage_types_and_overlap() {
     let source = pointer("local:array-source", 0);
     let target = pointer("local:array-target", 0);
     let mut memory = fresh(4);
     for index in 0..4 {
         memory = memory.store(
             pointer("local:array-source", index * 4),
-            CValue::UInt32((index as u32 + 1).into()),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                (index as u32 + 1).into(),
+            )),
         );
     }
     let copied = memory
         .clone()
         .initialize_scalar_array(
             &target,
-            CType::UInt32,
+            ProgramType::UInt32,
             4,
-            CValue::pointer(source.clone()),
+            ProgramValue::pointer(source.clone()),
             true,
         )
         .unwrap();
     for index in 0..4 {
         assert_eq!(
             copied.load(&pointer("local:array-target", index * 4)),
-            CExpressionOutcome::Value(CValue::UInt32((index as u32 + 1).into()))
+            ExpressionOutcome::Value(ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_written_word((index as u32 + 1).into())
+            ))
         );
     }
     let overlap = memory
         .clone()
         .write_scalar_array_region(
             &pointer("local:array-source", 4),
-            CType::UInt32,
+            ProgramType::UInt32,
             3,
-            CValue::pointer(source.clone()),
+            ProgramValue::pointer(source.clone()),
             true,
             false,
             &PureFactContext::new(),
@@ -565,22 +699,30 @@ fn scalar_array_snapshots_check_explicit_coverage_types_and_overlap() {
     for index in 1..4 {
         assert_eq!(
             overlap.load(&pointer("local:array-source", index * 4)),
-            CExpressionOutcome::Value(CValue::UInt32((index as u32).into()))
+            ExpressionOutcome::Value(ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_written_word((index as u32).into())
+            ))
         );
     }
-    let wrong_type = memory
-        .clone()
-        .store(pointer("local:array-source", 4), CValue::Int32(2.into()));
-    let missing = fresh(4).store(source.clone(), CValue::UInt32(1u32.into()));
-    let misaligned = memory.store(pointer("local:array-source", 1), CValue::UInt8(3u32.into()));
+    let wrong_type = memory.clone().store(
+        pointer("local:array-source", 4),
+        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(2.into())),
+    );
+    let missing = fresh(4).store(
+        source.clone(),
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+            1u32.into(),
+        )),
+    );
+    let misaligned = memory.store(pointer("local:array-source", 1), crate::kernel::uint8(3u32));
     for invalid in [wrong_type, missing, misaligned] {
         assert!(
             invalid
                 .initialize_scalar_array(
                     &target,
-                    CType::UInt32,
+                    ProgramType::UInt32,
                     4,
-                    CValue::pointer(source.clone()),
+                    ProgramValue::pointer(source.clone()),
                     true
                 )
                 .is_err()

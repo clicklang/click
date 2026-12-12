@@ -63,8 +63,8 @@ verifying "runner.c";
 int32 bump_shared() {
     requires shared_table[1].value < 1000;
     owns shared_table[1].value;
-    ensures result == old(shared_table[1].value) + 1 by auto();
-    ensures shared_table[1].value == old(shared_table[1].value) + 1 by auto();
+    ensures to_integer(result) == to_integer(old(shared_table[1].value) + 1);
+    ensures to_integer(shared_table[1].value) == to_integer(old(shared_table[1].value) + 1);
 }
 
 int32 increment_private() {
@@ -74,9 +74,9 @@ int32 increment_private() {
     requires local_table[0].value < 1000;
     owns private_table[1].value;
     owns local_table[0].value;
-    ensures result == old(private_table[1].value) + old(local_table[0].value) + 2 by auto();
-    ensures private_table[1].value == old(private_table[1].value) + 1 by auto();
-    ensures local_table[0].value == old(local_table[0].value) + 1 by auto();
+    ensures to_integer(result) == to_integer(old(private_table[1].value) + old(local_table[0].value) + 2);
+    ensures to_integer(private_table[1].value) == to_integer(old(private_table[1].value) + 1);
+    ensures to_integer(local_table[0].value) == to_integer(old(local_table[0].value) + 1);
 }
 
 int32 run() {
@@ -93,34 +93,34 @@ int32 run() {
     requires private_file::increment_private::local_table[0].value < 1000;
     ensures result == 4;
 } by {
-    have shared_table[1].value == 2 by simp();
-    have shared_table[1].value < 1000 by simp();
-    have private_file::private_table[1].value == 5 by simp();
-    have private_file::private_table[1].value > -1000 by simp();
-    have private_file::private_table[1].value < 1000 by simp();
-    have private_file::increment_private::local_table[0].value == 2 by simp();
-    have private_file::increment_private::local_table[0].value > -1000 by simp();
-    have private_file::increment_private::local_table[0].value < 1000 by simp();
+    have shared_table[1].value == 2 by close();
+    have shared_table[1].value < 1000 by close();
+    have private_file::private_table[1].value == 5 by close();
+    have private_file::private_table[1].value > -1000 by close();
+    have private_file::private_table[1].value < 1000 by close();
+    have private_file::increment_private::local_table[0].value == 2 by close();
+    have private_file::increment_private::local_table[0].value > -1000 by close();
+    have private_file::increment_private::local_table[0].value < 1000 by close();
     step();
-    have shared_table[1].value == 3 by simp();
-    have shared_table[1].value < 1000 by simp();
+    have shared_table[1].value == 3 by close();
+    have shared_table[1].value < 1000 by close();
     step();
-    have private_file::private_table[1].value == 5 by simp();
-    have private_file::private_table[1].value > -1000 by simp();
-    have private_file::private_table[1].value < 1000 by simp();
-    have private_file::increment_private::local_table[0].value == 2 by simp();
-    have private_file::increment_private::local_table[0].value > -1000 by simp();
-    have private_file::increment_private::local_table[0].value < 1000 by simp();
+    have private_file::private_table[1].value == 5 by close();
+    have private_file::private_table[1].value > -1000 by close();
+    have private_file::private_table[1].value < 1000 by close();
+    have private_file::increment_private::local_table[0].value == 2 by close();
+    have private_file::increment_private::local_table[0].value > -1000 by close();
+    have private_file::increment_private::local_table[0].value < 1000 by close();
     step();
-    have private_file::private_table[1].value == 6 by simp();
-    have private_file::private_table[1].value > -1000 by simp();
-    have private_file::private_table[1].value < 1000 by simp();
-    have private_file::increment_private::local_table[0].value == 3 by simp();
-    have private_file::increment_private::local_table[0].value > -1000 by simp();
-    have private_file::increment_private::local_table[0].value < 1000 by simp();
+    have private_file::private_table[1].value == 6 by close();
+    have private_file::private_table[1].value > -1000 by close();
+    have private_file::private_table[1].value < 1000 by close();
+    have private_file::increment_private::local_table[0].value == 3 by close();
+    have private_file::increment_private::local_table[0].value > -1000 by close();
+    have private_file::increment_private::local_table[0].value < 1000 by close();
     step();
     step();
-    simp();
+    close();
 }
 ```
 

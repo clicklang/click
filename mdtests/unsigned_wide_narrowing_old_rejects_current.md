@@ -13,8 +13,8 @@ unsigned int take(struct state *p) {
 verifying "old.c";
 unsigned int take(struct state *p) {
     owns p->value;
-    ensures result == (uint32)p->value;
-} by { execute(); simp(); }
+    ensures result == p->value as uint32;
+}
 ```
 
 ```expect

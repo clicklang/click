@@ -14,18 +14,18 @@ verifying "pair.c";
 int32 first(int32 x, int32 y) {
     requires x > 0;
     requires y > 0;
-    ensures 1 == 1 by auto();
+    ensures 1 == 1;
 }
 int32 caller(int32 a, int32 b) {
     requires a <= 0;
     requires b > 0;
     ensures 1 == 1 by {
-        have b > 0 or a > 0 by simp();
-        step(); step(); simp();
+        have b > 0 or a > 0 by close();
+        step(); step(); close();
     }
 }
 ```
 
 ```expect
-fail: tactic 1: `step()` is missing prerequisite (precondition clause 1 of `first`)
+fail: unproved obligation: `a > 0`
 ```

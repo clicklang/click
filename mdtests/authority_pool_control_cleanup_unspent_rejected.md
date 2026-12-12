@@ -48,12 +48,12 @@ void pool_destroy(struct pool* pool) {
     ensures valid_pool(pool);
 } by {
     unfold(pool_control(pool));
-    have count(pool_object(pool, _)) == 0 by simp();
-    have pool->capacity == count(pool_slot(pool)) by simp();
+    have count(pool_object(pool, _)) == 0 by close();
+    have pool->capacity == count(pool_slot(pool)) by close();
     step();
     unfold(authority(pool_slot(pool)));
     unfold(authority(pool_object(pool, _)));
-    execute(); unfold(valid_pool); simp();
+    step_until(function.exit); reveal(valid_pool(pool)); close();
 }
 ```
 

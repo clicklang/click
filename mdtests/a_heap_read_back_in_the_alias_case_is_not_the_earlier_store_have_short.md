@@ -34,8 +34,6 @@ int32 read_back(int32 u) {
     step();
     step();
     if buf == 0 {
-        execute();
-        simp();
     } else {
         step();
         step();
@@ -46,12 +44,12 @@ int32 read_back(int32 u) {
             have r == 3;
             step();
             step();
-            simp();
+            close();
         } else {
             step();
             step();
             step();
-            simp();
+            close();
         }
     }
 }

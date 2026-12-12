@@ -37,21 +37,30 @@ contract int32 PositiveStep(int32 input) {
 int32 increment_from_ten(int32 value) {
     requires 10 <= value;
     requires value <= 100;
-    ensures result == value + 1 by auto();
+    ensures result == value + 1;
 }
 
 int32 apply_step(int32 (*callback)(int32), int32 input) {
     requires PositiveStep(callback);
     requires 0 <= input;
     requires input <= 100;
-    ensures result == input + 1 by auto();
+    ensures result == input + 1;
+}
+
+theorem proposed_increment_from_ten_contract() {
+    ensures PositiveStep(&increment_from_ten) by {
+        reveal(PositiveStep(&increment_from_ten));
+        close();
+    }
 }
 
 int32 strong_precondition_caller() {
-    ensures result == 42 by auto();
+    ensures result == 42;
+} by {
+    apply(proposed_increment_from_ten_contract());
 }
 ```
 
 ```expect
-fail: function `increment_from_ten` does not satisfy named contract `PositiveStep`
+fail: contract-refinement proof does not establish `PositiveStep(&increment_from_ten)`
 ```

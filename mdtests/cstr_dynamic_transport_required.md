@@ -12,21 +12,21 @@ uint64 read_terminator(uint8 bytes[], uint64 known_len) {
 verifying "cstr_dynamic_transport_required.c";
 
 uint64 read_terminator(uint8 bytes[], uint64 known_len) {
-    requires click::cstr::readable(bytes);
-    requires click::cstr::readable_len(bytes, known_len);
+    requires click::c::string::readable(bytes);
+    requires click::c::string::readable_len(bytes, known_len);
     requires known_len < 18446744073709551615u64;
     requires viewable(bytes[0..known_len + 1u64]);
     ensures result < 18446744073709551615u64 by {
-        unfold(click::cstr::readable);
-        unfold(click::cstr::readable_len);
-        execute_until(statement(1));
+        reveal(click::c::string::readable(bytes));
+        reveal(click::c::string::readable_len(bytes, known_len));
+        step_until(region(1).entry);
         have viewable(bytes[0..known_len + 1u64]) by {
-            assumption();
+            close();
         }
     }
 }
 ```
 
 ```expect
-fail: assumption` requires the current goal as an available semantic fact
+fail: call to `strlen` needs a held `cstr_at` instance
 ```

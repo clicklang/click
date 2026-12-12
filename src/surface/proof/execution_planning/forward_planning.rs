@@ -1,16 +1,17 @@
 use super::*;
+use crate::surface::expansion::LoopEntryBranches;
 
 pub(in crate::surface::proof) fn verify_execution_proofs_forward(
     mut expansion_capture: Option<&mut ExpansionCapture>,
-    statement: &CStatement,
+    statement: &ProgramStatement,
     contexts: Vec<PlanningExecutionContext>,
     next_statement_index: &mut usize,
     next_loop_index: &mut usize,
     environment: &ExecutionProofEnvironment<'_>,
-    verified_loop_rules: &mut Vec<CVerifiedLoopRule>,
+    verified_loop_rules: &mut Vec<VerifiedLoopRule>,
 ) -> Result<Vec<PlanningExecutionContext>, ClickError> {
     match statement {
-        CStatement::Seq(statements) => {
+        ProgramStatement::Seq(statements) => {
             let mut contexts = contexts;
             for statement in statements.iter() {
                 contexts = verify_execution_proofs_forward(
@@ -25,13 +26,13 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
             }
             Ok(contexts)
         }
-        CStatement::If {
+        ProgramStatement::If {
             condition,
             then_branch,
             else_branch,
         } => {
             let statement_index = *next_statement_index;
-            let _site_scope = crate::surface::diagnostics::CStatementSiteScope::enter(
+            let _site_scope = crate::surface::diagnostics::StatementSiteScope::enter(
                 environment.source_layout,
                 statement_index,
                 environment.parsed_function,
@@ -41,7 +42,7 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                 .statement(statement_index)
                 .ok_or_else(|| {
                     ClickError::new(format!(
-                        "execution proof traversal could not resolve source statement({statement_index})"
+                        "execution proof traversal could not resolve region({statement_index})"
                     ))
                 })?;
             let SourceStatementKind::If {
@@ -50,7 +51,7 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
             } = source_region.kind
             else {
                 return Err(ClickError::new(format!(
-                    "execution proof traversal expected source statement({statement_index}) to be an `if`"
+                    "execution proof traversal expected region({statement_index}) to be an `if`"
                 )));
             };
             let mut active = Vec::new();
@@ -99,19 +100,21 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
             *next_statement_index = source_region.continuation_node;
             Ok(joined)
         }
-        CStatement::While {
-            condition,
+        ProgramStatement::Loop {
+            test: loop_test,
+            update,
             invariant_checks,
             effect_checks,
             resource_specs,
             ranking_measures,
             structural_measure,
             body,
-            do_while,
             ..
         } => {
+            let condition = loop_test.entry_condition();
+            let test = Some(loop_test);
             let statement_index = *next_statement_index;
-            let _site_scope = crate::surface::diagnostics::CStatementSiteScope::enter(
+            let _site_scope = crate::surface::diagnostics::StatementSiteScope::enter(
                 environment.source_layout,
                 statement_index,
                 environment.parsed_function,
@@ -123,26 +126,27 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                 .statement(statement_index)
                 .ok_or_else(|| {
                     ClickError::new(format!(
-                        "execution proof traversal could not resolve source statement({statement_index})"
+                        "execution proof traversal could not resolve region({statement_index})"
                     ))
                 })?;
             if !matches!(source_region.kind, SourceStatementKind::Loop { loop_index: found } if found == loop_index)
             {
                 return Err(ClickError::new(format!(
-                    "execution proof traversal source statement({statement_index}) does not match loop({loop_index})"
+                    "execution proof traversal region({statement_index}) does not match loop({loop_index})"
                 )));
             }
-            // An early refusal: the kernel checks every certified loop's
-            // measures against the function again when it records
-            // termination, so the function-wide walk is shared by the loops.
-            crate::kernel::c_reject_address_escaped_loop_measures(
-                environment.function_block.signature().name(),
-                ranking_measures,
-                environment.source_layout.address_taken_locals(|| {
-                    crate::kernel::c_address_taken_locals(environment.function.source_body())
-                }),
-            )
-            .map_err(ClickError::new)?;
+            let opening = match environment.loop_owner {
+                Some(owner) => owner.open_loop_proof(loop_index, statement.clone()),
+                None => environment
+                    .loop_source
+                    .open_loop_proof(loop_index, statement.clone()),
+            }
+            .map_err(|error| {
+                crate::surface::verification::termination_analysis_error(
+                    &error,
+                    error.message().to_owned(),
+                )
+            })?;
             let loop_clause = environment
                 .function_block
                 .structural_clauses()
@@ -160,12 +164,22 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
             let mut checked_initializations = Vec::new();
             let mut preservation_path_certificates = Vec::new();
             let mut final_exit_candidates_by_context = Vec::with_capacity(contexts.len());
-            let mut break_exits_by_context = Vec::with_capacity(contexts.len());
+            let mut early_exits_by_context = Vec::with_capacity(contexts.len());
+            let mut back_edges_by_context = Vec::with_capacity(contexts.len());
             let mut return_exits_by_context = Vec::with_capacity(contexts.len());
+            let mut exit_points_by_context = Vec::with_capacity(contexts.len());
+            let mut guard_points_by_context = Vec::with_capacity(contexts.len());
+            let has_otherwise = loop_clause
+                .and_then(StructuralClause::otherwise_proof)
+                .and_then(SourceProof::tactics)
+                .is_some_and(|tactics| !tactics.is_empty());
             for context in &contexts {
                 let mut final_exit_candidates = Vec::new();
-                let mut break_exits = Vec::new();
+                let mut early_exits = Vec::new();
+                let mut back_edges = Vec::new();
                 let mut return_exits = Vec::new();
+                let mut exit_points = Vec::new();
+                let mut guard_points = Vec::new();
                 let assumptions = assumptions_from_propositions(&context.pure_facts);
                 if let Some((clause, proof)) = initialization_proof {
                     let initialization = verify_loop_initialization_pure_proof(
@@ -191,76 +205,75 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                     });
                     checked_initializations.push(initialization);
                 } else {
-                    c_loop_invariants_hold_at_entry(&context.state, invariant_checks, &assumptions)
+                    loop_invariants_hold_at_entry(&context.state, invariant_checks, &assumptions)
                         .map_err(|message| {
-                            ClickError::new(format!(
-                                "`{}`: {message}",
-                                crate::surface::claim_labels::loop_phase_claim_label(
-                                    environment.function_block.signature().name(),
-                                    loop_index,
-                                    "initialize",
-                                )
-                            ))
-                        })?;
+                        ClickError::new(format!(
+                            "{}, `initialize` phase: {message}{}",
+                            environment.frontier_loop_source.loop_place(),
+                            crate::surface::diagnostics::describe_execution_statement_site()
+                        ))
+                    })?;
                 }
                 // The loop head invents identities for everything the body can
                 // change, from this execution's counter rather than from the
                 // base of the identity range.
-                let preservation_contexts = if *do_while {
-                    c_do_while_preservation_contexts(
-                        &context.state,
-                        condition,
-                        invariant_checks,
-                        effect_checks,
-                        resource_specs,
-                        environment.function.composite_resource_definitions(),
-                        body,
-                        &assumptions,
-                        context.next_kernel_variable,
-                    )
-                } else {
-                    c_loop_preservation_contexts(
-                        &context.state,
-                        condition,
-                        invariant_checks,
-                        effect_checks,
-                        resource_specs,
-                        environment.function.composite_resource_definitions(),
-                        body,
-                        &assumptions,
-                        context.next_kernel_variable,
-                    )
-                }
+                let pass_body = crate::kernel::program_loop_pass(body, update.as_deref(), test);
+                let preservation_contexts = crate::kernel::loop_phase_preservation_contexts(
+                    &context.state,
+                    condition,
+                    invariant_checks,
+                    effect_checks,
+                    resource_specs,
+                    environment.function.composite_resource_definitions(),
+                    &pass_body,
+                    &assumptions,
+                    context.next_kernel_variable,
+                )
                 .map_err(|refusal| {
-                    ClickError::new(format!(
-                        "`{}`: {}{}",
-                        crate::surface::claim_labels::loop_phase_claim_label(
-                            environment.function_block.signature().name(),
-                            loop_index,
-                            "preserve",
-                        ),
+                    let diagnostic = ClickError::new(format!(
+                        "{}, `maintain` phase: {}{}",
+                        environment.frontier_loop_source.loop_place(),
                         crate::surface::diagnostics::describe_loop_head_refusal(&refusal),
-                        crate::surface::diagnostics::describe_c_statement_site()
-                    ))
+                        crate::surface::diagnostics::describe_execution_statement_site()
+                    ));
+                    match refusal {
+                        crate::kernel::LoopHeadRefusal::UnheldResource { .. }
+                        | crate::kernel::LoopHeadRefusal::MissingPrerequisite { .. }
+                        | crate::kernel::LoopHeadRefusal::ResourceEvaluation(_) => {
+                            diagnostic.with_proof_refusal(ProofRefusal::IncompleteProof)
+                        }
+                        crate::kernel::LoopHeadRefusal::Contract(_) => {
+                            diagnostic.with_proof_refusal(ProofRefusal::Contract)
+                        }
+                        crate::kernel::LoopHeadRefusal::Tactic(_)
+                        | crate::kernel::LoopHeadRefusal::GuardEvaluation(_) => {
+                            diagnostic.with_proof_refusal(ProofRefusal::Tactic)
+                        }
+                        crate::kernel::LoopHeadRefusal::Message(_) => diagnostic,
+                    }
                 })?;
-                for preservation in preservation_contexts {
+                let multiple_entries = preservation_contexts.len() > 1;
+                let mut entry_certificates = Vec::new();
+                let mut entry_captures = Vec::new();
+                for preservation in &preservation_contexts {
                     // Retain the checked graph prefix paired with the head's
                     // resources. The preservation assumptions are its explicit
                     // delta, not a newly rebuilt equality namespace.
                     let mut pure_facts = context.pure_facts.clone();
                     pure_facts.extend(preservation.pure_facts().iter().cloned());
                     if let Some(clause) = loop_clause {
-                        let mut joined_apart = false;
                         let (preservation_tactics, first_generated_tactic_index) =
                             if let Some(tactics) = explicit_tactics {
-                                (tactics.to_vec(), tactics.len())
+                                (tactics.to_vec(), None)
                             } else {
                                 let planned = plan_automatic_loop_preservation_body(
                                     loop_index,
-                                    &preservation,
+                                    preservation,
                                     &pure_facts,
-                                    &context.recorded_snapshots,
+                                    &context.recorded_states,
                                     body,
+                                    update.as_ref(),
+                                    test,
                                     environment,
                                 )
                                 .map_err(|error| {
@@ -270,42 +283,46 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                                         LoopPhasePlace::PlannedPreservation,
                                     )
                                 })?;
-                                joined_apart = planned.joined_apart;
                                 let body_certificate = planned.certificate;
                                 let mut tactics = clause
                                     .preserve_proof()
                                     .and_then(SourceProof::tactics)
                                     .unwrap_or_default()
                                     .iter()
-                                    .filter(|tactic| {
-                                        matches!(tactic, ProofTactic::UnfoldPredicate(_))
-                                    })
+                                    .filter(|tactic| matches!(tactic, ProofTactic::Reveal(_)))
                                     .cloned()
                                     .collect::<Vec<_>>();
                                 let first_generated_tactic_index = tactics.len();
                                 tactics.extend(body_certificate.to_proof_tactics().iter().cloned());
-                                tactics.push(ProofTactic::Simp);
-                                (tactics, first_generated_tactic_index)
+                                (tactics, Some(first_generated_tactic_index))
                             };
-                        // While the planned body is checked, a failure to
-                        // close an invariant says that the closer joined a
-                        // C `if` whose arms ended apart, when it did.
-                        let _joined_apart =
-                            crate::surface::proof::note_automatic_body_joined_apart(joined_apart);
+                        let mut path_capture = multiple_entries
+                            .then(|| {
+                                expansion_capture
+                                    .as_deref()
+                                    .map(ExpansionCapture::fork_loop_entry)
+                            })
+                            .flatten();
                         let result = verify_one_loop_preservation_proof(
-                            expansion_capture.as_deref_mut(),
+                            if multiple_entries {
+                                path_capture.as_mut()
+                            } else {
+                                expansion_capture.as_deref_mut()
+                            },
                             loop_index,
                             &preservation_tactics,
                             first_generated_tactic_index,
-                            &preservation,
+                            preservation,
                             &pure_facts,
-                            &context.recorded_snapshots,
+                            &context.recorded_states,
                             invariant_checks,
                             ranking_measures,
                             structural_measure.as_deref(),
                             condition,
                             body,
-                            *do_while,
+                            update.as_ref(),
+                            test,
+                            has_otherwise.then_some(&mut guard_points),
                             environment,
                         )
                         .map_err(|error| {
@@ -313,7 +330,7 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                                 environment,
                                 error,
                                 if explicit_tactics.is_some() {
-                                    LoopPhasePlace::Script("preserve")
+                                    LoopPhasePlace::Script("maintain")
                                 } else {
                                     LoopPhasePlace::PlannedPreservation
                                 },
@@ -321,41 +338,86 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                         })?;
                         verified_loop_rules.extend(result.nested_loop_rules);
                         final_exit_candidates.extend(result.final_exit_candidates);
-                        break_exits.extend(result.break_exits);
+                        early_exits.extend(result.early_exits);
+                        back_edges.push(result.back_edges);
                         return_exits.extend(result.return_exits);
+                        exit_points.extend(result.exit_points);
                         environment
                             .frontier_loop_certificates
                             .borrow_mut()
                             .returns
                             .extend(result.return_proofs);
-                        preservation_path_certificates.push(PathCertificate {
-                            case_path: context.case_path.clone(),
-                            case_offsets: None,
-                            certificate: result.certificate,
-                        });
+                        if let Some(capture) = path_capture {
+                            entry_captures.push(capture);
+                        }
+                        entry_certificates.push(result.certificate);
                     }
                     iteration_contexts.push(PlanningExecutionContext {
                         state: preservation.state().clone(),
                         pure_facts,
                         surface_propositions: context.surface_propositions.clone(),
-                        recorded_snapshots: context.recorded_snapshots.clone(),
+                        recorded_states: context.recorded_states.clone(),
                         case_path: context.case_path.clone(),
                         next_opaque_call: context.next_opaque_call,
                         // The head state this context carries holds the
                         // identities the head invented; continue from where
                         // that left the counter, not from where it started.
                         next_kernel_variable: preservation.next_kernel_variable(),
+                        finishes_loop_guard: context.finishes_loop_guard,
                         resume_at_statement: context.resume_at_statement,
                     });
                 }
+                // Keep the existing identical-certificate path. Only differing
+                // proofs need a tree of the guard decisions that distinguish them.
+                let identical = entry_certificates.first().is_none_or(|first| {
+                    entry_certificates.iter().skip(1).all(|certificate| {
+                        crate::instrumentation::record_deterministic_work(
+                            certificate.steps().len(),
+                        );
+                        certificate == first
+                    })
+                });
+                let entry_branches = if identical {
+                    LoopEntryBranches::Leaf((0..entry_certificates.len()).collect())
+                } else {
+                    loop_entry_branches(&preservation_contexts, environment, loop_index)?
+                };
+                if let Some(capture) = expansion_capture.as_deref_mut()
+                    && !entry_captures.is_empty()
+                {
+                    capture.merge_loop_entries(
+                        &entry_captures.iter().collect::<Vec<_>>(),
+                        &entry_branches,
+                    );
+                }
+                if !entry_certificates.is_empty() {
+                    preservation_path_certificates.push(PathCertificate {
+                        case_path: context.case_path.clone(),
+                        case_offsets: None,
+                        certificate: entry_branches.certificate(
+                            &entry_certificates,
+                            environment.frontier_loop_source.claim_label.as_str(),
+                        )?,
+                    });
+                }
                 final_exit_candidates_by_context.push(final_exit_candidates);
-                break_exits_by_context.push(break_exits);
+                early_exits_by_context.push(early_exits);
+                back_edges_by_context.push(back_edges);
                 return_exits_by_context.push(return_exits);
+                environment
+                    .frontier_loop_certificates
+                    .borrow_mut()
+                    .exit_points
+                    .entry(loop_index)
+                    .or_default()
+                    .extend(exit_points.iter().cloned());
+                exit_points_by_context.push(exit_points);
+                guard_points_by_context.push(guard_points);
             }
             let source = environment.frontier_loop_source;
             if initialization_proof.is_some() {
                 let initialization_certificate = merge_path_aligned_certificates(
-                    &source.claim_label,
+                    source.claim_label.printed(),
                     initialization_path_certificates,
                 )?;
                 environment
@@ -387,20 +449,20 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
             }
             if !preservation_path_certificates.is_empty() {
                 let preservation_certificate = merge_path_aligned_certificates(
-                    &source.claim_label,
+                    source.claim_label.printed(),
                     preservation_path_certificates,
                 )?;
                 environment.frontier_loop_certificates.borrow_mut().preserve =
                     Some(preservation_certificate.clone());
-                // `preserve by simp();` is one smart tactic standing for the
-                // whole phase, exactly as `initialize by simp();` is: the
+                // `maintain by close();` is one smart tactic standing for the
+                // whole phase, exactly as `initialize by close();` is: the
                 // planned preservation certificate is its expansion. The
                 // driver's own tactics are all generated here, so no
                 // source-indexed step claims the occurrence.
                 if let Some(preserve_source_index) = source.preserve_source_index
                     && matches!(
                         loop_clause.and_then(StructuralClause::preserve_proof),
-                        Some(SourceProof::Tactic(SmartTactic::Simp))
+                        Some(SourceProof::Tactic(SmartTactic::Solve))
                     )
                     && let Some(site) = source.proof_site.as_ref()
                     && capture_selects_source(
@@ -410,7 +472,7 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                     )
                 {
                     record_proof_site_tactic_expansion(
-                        expansion_capture,
+                        expansion_capture.as_deref_mut(),
                         site,
                         preserve_source_index,
                         &preservation_certificate.to_proof_tactics(),
@@ -420,10 +482,12 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
             *next_statement_index = source_region.continuation_node;
 
             advance_execution_proof_statement(
+                expansion_capture,
                 statement,
                 contexts,
                 statement_index,
                 Some(loop_index),
+                Some(&opening),
                 environment,
                 verified_loop_rules,
                 if loop_clause.is_some() {
@@ -433,11 +497,14 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                 },
                 initialization_proof.map(|_| checked_initializations.as_slice()),
                 Some(&final_exit_candidates_by_context),
-                Some(&break_exits_by_context),
+                Some(&early_exits_by_context),
                 Some(&return_exits_by_context),
+                Some(&back_edges_by_context),
+                Some(&exit_points_by_context),
+                Some(&guard_points_by_context),
             )
         }
-        CStatement::Return(_) => {
+        ProgramStatement::Return(_) => {
             let statement_index = *next_statement_index;
             *next_statement_index = environment
                 .source_layout
@@ -445,7 +512,7 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                 .map(|region| region.continuation_node)
                 .ok_or_else(|| {
                     ClickError::new(format!(
-                        "execution proof traversal could not resolve source statement({statement_index})"
+                        "execution proof traversal could not resolve region({statement_index})"
                     ))
                 })?;
             let mut bypassed = Vec::new();
@@ -465,7 +532,7 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
         }
         _ => {
             let statement_index = *next_statement_index;
-            let _site_scope = crate::surface::diagnostics::CStatementSiteScope::enter(
+            let _site_scope = crate::surface::diagnostics::StatementSiteScope::enter(
                 environment.source_layout,
                 statement_index,
                 environment.parsed_function,
@@ -476,7 +543,7 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                 .map(|region| region.continuation_node)
                 .ok_or_else(|| {
                     ClickError::new(format!(
-                        "execution proof traversal could not resolve source statement({statement_index})"
+                        "execution proof traversal could not resolve region({statement_index})"
                     ))
                 })?;
             let mut active = Vec::new();
@@ -497,13 +564,18 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                 }
             }
             let advanced = advance_execution_proof_statement(
+                None,
                 statement,
                 active,
                 statement_index,
                 None,
+                None,
                 environment,
                 verified_loop_rules,
                 LoopPreservationSource::Automatic,
+                None,
+                None,
+                None,
                 None,
                 None,
                 None,
@@ -516,7 +588,7 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
 }
 
 fn split_execution_proof_branch_contexts(
-    condition: &CExpression,
+    condition: &ProgramExpression,
     contexts: Vec<PlanningExecutionContext>,
 ) -> Result<(Vec<PlanningExecutionContext>, Vec<PlanningExecutionContext>), ClickError> {
     let mut then_contexts = Vec::new();
@@ -534,11 +606,17 @@ fn split_execution_proof_branch_contexts(
                 state: context.state.clone(),
                 pure_facts: transition.pure_facts,
                 surface_propositions: context.surface_propositions.clone(),
-                recorded_snapshots: context.recorded_snapshots.clone(),
+                recorded_states: context.recorded_states.clone(),
                 case_path: {
                     let mut case_path = context.case_path.clone();
                     case_path.push(ProofCaseChoice {
-                        condition: surface_c_condition(condition, &context.state),
+                        loop_guard: None,
+                        disjunction: false,
+                        condition: surface_program_condition(
+                            condition,
+                            &context.state,
+                            Some(&context.recorded_states),
+                        )?,
                         value: transition.is_true,
                         match_arm: None,
                     });
@@ -546,6 +624,7 @@ fn split_execution_proof_branch_contexts(
                 },
                 next_opaque_call: context.next_opaque_call,
                 next_kernel_variable: context.next_kernel_variable,
+                finishes_loop_guard: context.finishes_loop_guard,
                 resume_at_statement: context.resume_at_statement,
             };
             if transition.is_true {
@@ -559,28 +638,35 @@ fn split_execution_proof_branch_contexts(
 }
 
 fn advance_execution_proof_statement(
-    statement: &CStatement,
+    mut expansion_capture: Option<&mut ExpansionCapture>,
+    statement: &ProgramStatement,
     contexts: Vec<PlanningExecutionContext>,
     statement_index: usize,
     loop_index: Option<usize>,
+    opening: Option<&crate::kernel::StatementProofInput>,
     environment: &ExecutionProofEnvironment<'_>,
-    verified_loop_rules: &mut Vec<CVerifiedLoopRule>,
+    verified_loop_rules: &mut Vec<VerifiedLoopRule>,
     loop_preservation_source: LoopPreservationSource,
     initializations: Option<&[CheckedLoopInitialization]>,
-    loop_final_exit_candidates: Option<&[Vec<CLoopFinalExitCandidate>]>,
-    loop_break_exits: Option<&[Vec<CLoopBreakExit>]>,
-    loop_return_exits: Option<&[Vec<CLoopReturnExit>]>,
+    loop_final_exit_candidates: Option<&[Vec<LoopFinalExitCandidate>]>,
+    loop_early_exits: Option<&[Vec<LoopEarlyExit>]>,
+    loop_return_exits: Option<&[Vec<LoopReturnExit>]>,
+    loop_back_edges: Option<&[Vec<crate::kernel::LoopBackEdges>]>,
+    loop_exit_points: Option<&[Vec<RecordedRegionPoints>]>,
+    guard_points_by_context: Option<&[Vec<RecordedRegionPoints>]>,
 ) -> Result<Vec<PlanningExecutionContext>, ClickError> {
+    let input = opening.cloned().unwrap_or_else(|| statement.into());
     let mut advanced = Vec::new();
+    let mut otherwise_certificates = Vec::new();
     for (context_index, mut context) in contexts.into_iter().enumerate() {
-        record_code_region_program_snapshot_state(
-            &mut context.recorded_snapshots,
+        record_code_region_program_state(
+            &mut context.recorded_states,
             environment.function_block,
             CodeRegion::Statement(statement_index),
             ProgramPointKind::Entry,
             context.state.clone(),
         );
-        let label = format!("execution proof traversal at statement({statement_index})");
+        let label = format!("execution proof traversal at region({statement_index})");
         let preservation_proven = matches!(
             loop_preservation_source,
             LoopPreservationSource::ExecutionProof
@@ -589,12 +675,16 @@ fn advance_execution_proof_statement(
             .and_then(|candidates| candidates.get(context_index))
             .map(Vec::as_slice)
             .unwrap_or(&[]);
-        let break_exits = loop_break_exits
+        let early_exits = loop_early_exits
             .and_then(|exits| exits.get(context_index))
             .map(Vec::as_slice)
             .unwrap_or(&[]);
         let return_exits = loop_return_exits
             .and_then(|exits| exits.get(context_index))
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let back_edges = loop_back_edges
+            .and_then(|edges| edges.get(context_index))
             .map(Vec::as_slice)
             .unwrap_or(&[]);
         let initialization_proven = match initializations {
@@ -611,41 +701,128 @@ fn advance_execution_proof_statement(
             }
             None => false,
         };
-        let (transitions, loop_rule) = match (initialization_proven, preservation_proven) {
+        let otherwise = loop_index.and_then(|index| {
+            environment
+                .function_block
+                .structural_clauses()
+                .for_loop(index)
+                .and_then(StructuralClause::otherwise_proof)
+                .and_then(SourceProof::tactics)
+                .filter(|tactics| !tactics.is_empty())
+                .map(|tactics| (index, tactics))
+        });
+        let mut otherwise_error = None;
+        let mut otherwise_certificate = None;
+        let mut prove_otherwise = |loop_entry: &ExecutionState,
+                                   exit_state: &ExecutionState,
+                                   facts: &crate::kernel::ExecutionFacts,
+                                   points_index: Option<usize>| {
+            let guard_points = points_index.map(|index| {
+                &guard_points_by_context.expect("checked guard point records")[context_index][index]
+            });
+            let (index, tactics) = otherwise.expect("only installed for an otherwise block");
+            let (prefix, finishing) = crate::surface::verification::split_loop_otherwise(tactics);
+            match verify_loop_otherwise(
+                expansion_capture.as_deref_mut(),
+                index,
+                prefix,
+                loop_entry,
+                exit_state,
+                facts,
+                guard_points,
+                &context,
+                environment,
+            ) {
+                Ok((facts, certificate)) => {
+                    otherwise_certificate = Some(certificate);
+                    Some(if finishing.is_some() {
+                        crate::kernel::LoopOtherwiseExit::Finishing(facts)
+                    } else {
+                        crate::kernel::LoopOtherwiseExit::Joining(facts)
+                    })
+                }
+                Err(error) => {
+                    otherwise_error = Some(locate_loop_phase_error(
+                        environment,
+                        error,
+                        LoopPhasePlace::Script("otherwise"),
+                    ));
+                    None
+                }
+            }
+        };
+        let scope_exit_facts = |state: &ExecutionState,
+                                iterations: &crate::kernel::IntegerTerm,
+                                exits: &[(ExecutionState, crate::kernel::ExecutionFacts)],
+                                facts: &crate::kernel::ExecutionFacts,
+                                check_interface| {
+            scoped_loop_exit_facts(
+                loop_index.expect("selected loop"),
+                state,
+                iterations,
+                exits,
+                facts,
+                &context,
+                environment,
+                check_interface,
+            )
+        };
+        let exit_fact_scope = loop_index
+            .is_some()
+            .then_some(&scope_exit_facts as &crate::kernel::LoopExitFactScope<'_>);
+        let mut next_opaque_call = context.next_opaque_call;
+        let mut next_kernel_variable = context.next_kernel_variable;
+        let transitions_result = match (initialization_proven, preservation_proven) {
             (false, false) => certified_statement_transitions(
                 &context.state,
                 &context.pure_facts,
-                statement,
+                input.clone(),
                 environment.function_environment,
                 Some(environment.spec_definitions.predicates),
-                CExecutionSemantics::APPLY_CALL_RULES_AND_VERIFY_LOOPS,
+                ExecutionSemantics::APPLY_CALL_RULES_AND_VERIFY_LOOPS,
                 &label,
-                &mut context.next_opaque_call,
-                &mut context.next_kernel_variable,
+                &mut next_opaque_call,
+                &mut next_kernel_variable,
                 StatementPrerequisitePolicy::Fast,
-                StatementFactTransportPolicy::Automatic,
                 None,
-            )?,
+            ),
             _ => certified_loop_exit_transitions_with_proven_phases(
                 &context.state,
                 &context.pure_facts,
-                statement,
+                input.clone(),
                 environment.function_environment,
                 Some(environment.spec_definitions.predicates),
                 &label,
                 initialization_proven,
                 preservation_proven,
                 final_exit_candidates,
-                break_exits,
+                early_exits,
                 return_exits,
-                &mut context.next_opaque_call,
-                &mut context.next_kernel_variable,
-            )?,
+                back_edges,
+                otherwise
+                    .map(|_| &mut prove_otherwise as &mut crate::kernel::LoopOtherwiseProof<'_>),
+                exit_fact_scope,
+                &mut next_opaque_call,
+                &mut next_kernel_variable,
+            ),
         };
-        if matches!(statement, CStatement::While { .. }) {
+        if let Some(error) = otherwise_error {
+            return Err(error);
+        }
+        let (transitions, loop_rule) = transitions_result?;
+        context.next_opaque_call = next_opaque_call;
+        context.next_kernel_variable = next_kernel_variable;
+        if let Some(certificate) = otherwise_certificate {
+            otherwise_certificates.push(PathCertificate {
+                case_path: context.case_path.clone(),
+                case_offsets: None,
+                certificate,
+            });
+        }
+        if matches!(statement, ProgramStatement::Loop { .. }) {
             let loop_index = loop_index.ok_or_else(|| {
                 ClickError::new(format!(
-                    "execution proof traversal source statement({statement_index}) is a loop without a loop index"
+                    "execution proof traversal region({statement_index}) is a loop without a loop index"
                 ))
             })?;
             let loop_rule = loop_rule.ok_or_else(|| {
@@ -664,35 +841,49 @@ fn advance_execution_proof_statement(
                 unresolved.sort();
                 unresolved.dedup();
                 ClickError::new(format!(
-                    "`{}` loop({loop_index}) did not produce an obligation-free verified loop rule{}",
+                    "`{}` loop({loop_index}) did not produce a verified loop rule{}",
                     environment.function_block.signature().name(),
                     if unresolved.is_empty() {
                         String::new()
                     } else {
-                        format!("; unresolved verification conditions: {}", unresolved.join(", "))
+                        format!(
+                            "; unresolved verification conditions: {}",
+                            unresolved.join(", ")
+                        )
                     }
                 ))
             })?;
-            verified_loop_rules.push(loop_rule.with_loop_index(loop_index));
+            verified_loop_rules.push(loop_rule);
         }
         for transition in transitions {
             let mut surface_propositions = context.surface_propositions.clone();
-            let mut recorded_snapshots = context.recorded_snapshots.clone();
-            if let CStatementOutcome::Normal(exit_state)
-            | CStatementOutcome::Return {
+            let mut recorded_states = context.recorded_states.clone();
+            if let StatementOutcome::Normal(exit_state)
+            | StatementOutcome::Return {
                 state: exit_state, ..
             } = &transition.outcome
             {
-                record_code_region_program_snapshot_state(
-                    &mut recorded_snapshots,
+                let footprint = crate::kernel::RegionFootprint::statement_transition(
+                    format!("region({statement_index}).footprint"),
+                    statement,
+                    &context.state,
+                    exit_state,
+                );
+                recorded_states.record_effect(Some(&footprint));
+                record_code_region_program_state(
+                    &mut recorded_states,
                     environment.function_block,
                     CodeRegion::Statement(statement_index),
                     ProgramPointKind::Exit,
                     *exit_state.clone(),
                 );
+                recorded_states.record_read_events(statement_index, &transition.execution_facts);
+                if let Some(result) = &transition.call_result {
+                    recorded_states.record_call_transition_result(statement_index, result.clone());
+                }
             }
-            if matches!(statement, CStatement::While { .. }) {
-                let loop_index = loop_index.expect("a while statement has a checked loop index");
+            if matches!(statement, ProgramStatement::Loop { .. }) {
+                let loop_index = loop_index.expect("a loop statement has a checked loop index");
                 let loop_labels = environment
                     .function_block
                     .structural_clauses()
@@ -702,19 +893,44 @@ fn advance_execution_proof_statement(
                     .map(str::to_string)
                     .collect::<Vec<_>>();
                 for label in &loop_labels {
-                    recorded_snapshots.label_loop(loop_index, label);
+                    recorded_states.label_loop(loop_index, label);
                 }
                 let entry_point = ProgramPointRef {
                     region: CodeRegionRef::Loop(loop_index),
                     kind: ProgramPointKind::Entry,
                 };
-                recorded_snapshots.insert(entry_point, context.state.clone());
-                if let CStatementOutcome::Normal(exit_state) = &transition.outcome {
+                recorded_states.insert(entry_point, context.state.clone());
+                if let StatementOutcome::Normal(exit_state) = &transition.outcome {
                     let exit_point = ProgramPointRef {
                         region: CodeRegionRef::Loop(loop_index),
                         kind: ProgramPointKind::Exit,
                     };
-                    recorded_snapshots.insert(exit_point.clone(), *exit_state.clone());
+                    // The head goes first, so a name the exit shares with
+                    // it stays the exit's.
+                    if let Some(head) = &transition.loop_head {
+                        record_loop_program_state(
+                            &mut recorded_states,
+                            environment.function_block,
+                            loop_index,
+                            ProgramPointKind::Head,
+                            head.clone(),
+                        );
+                    }
+                    recorded_states.insert(exit_point.clone(), *exit_state.clone());
+                    // A loop that leaves on one path names that pass's
+                    // points after it: its calls, its test, its body's
+                    // statements, as the pass recorded them. Several leaving
+                    // paths would give one name several states, so then
+                    // none is recorded.
+                    if let Some([points]) = loop_exit_points
+                        .and_then(|points| points.get(context_index))
+                        .map(Vec::as_slice)
+                    {
+                        recorded_states.record_region_points(points);
+                    }
+                    if let Some(iterations) = &transition.loop_iterations {
+                        recorded_states.record_loop_iterations_root(loop_index, iterations.clone());
+                    }
                     if let Some(loop_clause) = environment
                         .function_block
                         .structural_clauses()
@@ -727,24 +943,39 @@ fn advance_execution_proof_statement(
                             loop_index,
                         )?;
                     }
-                    if let CStatement::While { condition, .. } = statement {
-                        let exit_condition = ClickProposition::Not(Box::new(surface_c_condition(
-                            condition, exit_state,
-                        )));
+                    if let ProgramStatement::Loop {
+                        test: loop_test, ..
+                    } = statement
+                    {
+                        let Some(condition) = loop_test.entry_condition() else {
+                            continue;
+                        };
+                        let exit_condition =
+                            SyntaxProposition::Not(Box::new(surface_program_condition(
+                                condition,
+                                exit_state,
+                                Some(&recorded_states),
+                            )?));
                         let lowered_exit_condition = lower_fixed_state_proposition(
                             &exit_condition,
                             &transition.pure_facts,
-                            ParameterBinding::new(environment.parsed_function.parameters(), environment.arguments),
-                            FixedStateFrame::new(environment.initial_state, exit_state, None, &recorded_snapshots),
+                            environment.parameter_binding(),
+                            FixedStateFrame::new(
+                                environment.initial_state,
+                                exit_state,
+                                None,
+                                &recorded_states,
+                            ),
                             environment.spec_definitions,
                         )
                         .map_err(|message| {
                             ClickError::new(format!(
-                                "could not lower loop({loop_index}) exit condition provenance: {message}"
+                                "could not lower loop({loop_index}) exit condition: {message}"
                             ))
                         })?;
                         if transition.pure_facts.contains(&lowered_exit_condition) {
-                            let exit_surface = surface_at_snapshot(&exit_condition, &exit_point)?;
+                            let exit_surface =
+                                surface_at_program_point(&exit_condition, &exit_point)?;
                             surface_propositions
                                 .record_lowering(&exit_surface, &lowered_exit_condition)?;
                         }
@@ -752,17 +983,19 @@ fn advance_execution_proof_statement(
                 }
             }
             match transition.outcome {
-                CStatementOutcome::Normal(state) => advanced.push(PlanningExecutionContext {
+                StatementOutcome::Normal(state) => advanced.push(PlanningExecutionContext {
                     state: *state,
                     pure_facts: transition.pure_facts,
                     surface_propositions,
-                    recorded_snapshots,
+                    recorded_states,
                     case_path: context.case_path.clone(),
                     next_opaque_call: context.next_opaque_call,
                     next_kernel_variable: context.next_kernel_variable,
+                    finishes_loop_guard: context.finishes_loop_guard
+                        || transition.native_step.finishes_loop_guard(),
                     resume_at_statement: None,
                 }),
-                CStatementOutcome::Jump { target, state } => {
+                StatementOutcome::Jump { target, state } => {
                     let target = environment.function.control_target(target).ok_or_else(|| {
                         ClickError::new("execution proof traversal produced an unknown goto target")
                     })?;
@@ -770,38 +1003,49 @@ fn advance_execution_proof_statement(
                         state: *state,
                         pure_facts: transition.pure_facts,
                         surface_propositions,
-                        recorded_snapshots,
+                        recorded_states,
                         case_path: context.case_path.clone(),
                         next_opaque_call: context.next_opaque_call,
                         next_kernel_variable: context.next_kernel_variable,
+                        finishes_loop_guard: context.finishes_loop_guard,
                         resume_at_statement: Some(target.statement_index),
                     });
                 }
-                CStatementOutcome::Break(_)
-                | CStatementOutcome::Continue(_)
-                | CStatementOutcome::Throw { .. }
-                | CStatementOutcome::Return { .. } => {}
-                CStatementOutcome::VerificationDiverges => {}
-                CStatementOutcome::UndefinedBehavior(kind) => {
+                StatementOutcome::LoopTestFalse(_)
+                | StatementOutcome::Break(_)
+                | StatementOutcome::Continue(_)
+                | StatementOutcome::Throw { .. }
+                | StatementOutcome::Return { .. } => {}
+                StatementOutcome::VerificationDiverges => {}
+                StatementOutcome::UndefinedBehavior(kind) => {
                     return Err(ClickError::new(format!(
-                        "execution proof traversal for {} statement({statement_index}) produced undefined behavior: {}{}",
+                        "execution proof traversal for {} region({statement_index}) produced undefined behavior: {}{}",
                         environment.function_block.signature().name(),
                         kind.description(),
-                        crate::surface::diagnostics::describe_c_statement_site()
-                    )));
+                        crate::surface::diagnostics::describe_execution_statement_site()
+                    )).with_reported_assertion_goal(kind.required_goal().cloned()));
                 }
-                CStatementOutcome::RuntimeError(error) => {
+                StatementOutcome::RuntimeError(error) => {
                     return Err(ClickError::new(format!(
-                        "execution proof traversal for {} statement({statement_index}) could not verify C operation: {}{}\nresource facts in context: {}",
+                        "execution proof traversal for {} region({statement_index}) could not verify C operation: {}{}\nresource facts in context: {}",
                         environment.function_block.signature().name(),
                         describe_runtime_error(&error, ParameterBinding::default()),
-                        crate::surface::diagnostics::describe_c_statement_site(),
+                        crate::surface::diagnostics::describe_execution_statement_site(),
                         context.state.resources().facts().len()
                     ))
                     .with_kind(crate::surface::diagnostics::runtime_refusal_kind(&error)));
                 }
             }
         }
+    }
+    if !otherwise_certificates.is_empty() {
+        environment
+            .frontier_loop_certificates
+            .borrow_mut()
+            .otherwise = Some(merge_path_aligned_certificates(
+            environment.frontier_loop_source.claim_label.printed(),
+            otherwise_certificates,
+        )?);
     }
     Ok(advanced)
 }
@@ -816,4 +1060,105 @@ fn locate_loop_phase_error(
     environment
         .frontier_loop_source
         .locate_phase_error(error, phase)
+}
+
+/// Rebuild the decision tree from the guard facts produced by the entry check.
+/// Only these explicit deltas are indexed; ambient proof facts are never read.
+fn loop_entry_branches(
+    entries: &[crate::kernel::LoopPreservationContext],
+    environment: &ExecutionProofEnvironment<'_>,
+    loop_index: usize,
+) -> Result<LoopEntryBranches, ClickError> {
+    let guards = entries
+        .iter()
+        .map(|entry| {
+            crate::instrumentation::record_deterministic_work(entry.entry_guard().len());
+            entry.entry_guard().iter().cloned().collect::<BTreeSet<_>>()
+        })
+        .collect::<Vec<_>>();
+    fn build(
+        entries: &[crate::kernel::LoopPreservationContext],
+        guards: &[BTreeSet<Proposition>],
+        indices: Vec<usize>,
+        mut decided: BTreeSet<crate::kernel::StoredConditionTerm>,
+        environment: &ExecutionProofEnvironment<'_>,
+        loop_index: usize,
+    ) -> Result<LoopEntryBranches, ClickError> {
+        if indices.len() < 2 {
+            return Ok(LoopEntryBranches::Leaf(indices));
+        }
+        for fact in &guards[indices[0]] {
+            crate::instrumentation::record_deterministic_work(1);
+            let Proposition::ConditionIs(condition, _) = fact else {
+                continue;
+            };
+            if decided.contains(condition) {
+                continue;
+            }
+            let positive = Proposition::condition_is(condition.clone(), true);
+            let negative = Proposition::condition_is(condition.clone(), false);
+            let (mut yes, mut no) = (Vec::new(), Vec::new());
+            for index in &indices {
+                crate::instrumentation::record_deterministic_work(1);
+                if guards[*index].contains(&positive) {
+                    yes.push(*index);
+                } else if guards[*index].contains(&negative) {
+                    no.push(*index);
+                }
+            }
+            if yes.len() + no.len() != indices.len() {
+                continue;
+            }
+            decided.insert(condition.clone());
+            if yes.is_empty() || no.is_empty() {
+                continue;
+            }
+            let surface = crate::surface::proof::surface_synthesis::synthesize_surface_proposition(
+                &positive,
+                environment.parameter_binding(),
+                entries[indices[0]].state(),
+            )
+            .ok_or_else(|| ClickError::new("loop entry guard has no source spelling"))?;
+            let condition = surface_at_program_point(
+                &surface,
+                &ProgramPointRef {
+                    region: CodeRegionRef::Region(
+                        environment
+                            .source_layout
+                            .loop_body_entry(loop_index)
+                            .expect("loop body"),
+                    ),
+                    kind: ProgramPointKind::Entry,
+                },
+            )?;
+            return Ok(LoopEntryBranches::Split {
+                condition,
+                yes: Box::new(build(
+                    entries,
+                    guards,
+                    yes,
+                    decided.clone(),
+                    environment,
+                    loop_index,
+                )?),
+                no: Box::new(build(
+                    entries,
+                    guards,
+                    no,
+                    decided,
+                    environment,
+                    loop_index,
+                )?),
+            });
+        }
+        Ok(LoopEntryBranches::Leaf(indices))
+    }
+    build(
+        entries,
+        &guards,
+        (0..entries.len()).collect(),
+        BTreeSet::new(),
+        environment,
+        loop_index,
+    )
 }

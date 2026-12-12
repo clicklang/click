@@ -24,16 +24,16 @@ verifying "main.c";
 void reset() {
     owns counter::count;
     ensures counter::count == 0;
-} by { execute(); simp(); }
+}
 
 int read_cache() {
     owns cache::count[0..2];
     ensures result == old(cache::count[1]);
-} by { execute(); simp(); }
+}
 
 int main() {
     ensures result == 12;
-} by { execute(); simp(); }
+}
 ```
 
 ```expect

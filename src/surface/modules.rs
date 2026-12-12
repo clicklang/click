@@ -15,7 +15,7 @@ pub fn resolve_click_project(
     let entry_source = project
         .entry_source()
         .ok_or_else(|| ClickError::new(format!("missing entry module `{}`", project.entry())))?;
-    let source_context = verification::CSourceContext::bundle(c_sources);
+    let source_context = verification::ProgramSourceContext::bundle(c_sources);
     let layouts = verification::parse_c_layouts_for_target(
         entry_source,
         &source_context,
@@ -29,13 +29,7 @@ pub(in crate::surface) fn resolve_click_project_with_layouts(
     library_contracts: &str,
     mut layouts: parser::ProgramLayouts,
 ) -> Result<ClickFile, ClickError> {
-    let frontend_contracts = std::mem::take(&mut layouts.frontend_contracts);
-    let library_contracts = match (library_contracts, frontend_contracts.as_str()) {
-        (contracts, "") => contracts.to_string(),
-        ("", contracts) => contracts.to_string(),
-        (library, frontend) => format!("{library}\n{frontend}"),
-    };
-    let library_contracts = library_contracts.as_str();
+    let library_contracts = layouts.take_interface_catalog(library_contracts);
     let modules = project
         .modules()
         .iter()
@@ -70,6 +64,7 @@ pub(in crate::surface) fn resolve_click_project_with_layouts(
     }
 
     let mut locals = BTreeMap::<String, ClickFile>::new();
+    let mut model_modules = BTreeMap::<String, parser::ObjectModels>::new();
     let mut entry_combined = None;
     for identity in &order {
         let module = modules[identity];
@@ -86,18 +81,75 @@ pub(in crate::surface) fn resolve_click_project_with_layouts(
             .filter(|function| *function.return_type() == ClickType::Integer)
             .map(|function| function.name().to_string())
             .collect::<BTreeSet<_>>();
+        let imported_proposition_functions = imported_ids
+            .iter()
+            .filter_map(|imported| locals.get(imported))
+            .flat_map(|file| file.click_function_definitions())
+            .filter(|function| *function.return_type() == ClickType::Proposition)
+            .map(|function| function.name().to_string())
+            .collect::<BTreeSet<_>>();
+        let imported_pointer_functions = imported_ids
+            .iter()
+            .filter_map(|imported| locals.get(imported))
+            .flat_map(|file| file.click_function_definitions())
+            .filter(|function| match function.return_type() {
+                ClickType::Program(interface_type) => {
+                    interface_type.is_pointer()
+                        || matches!(interface_type, InterfaceType::ParameterPointer(_))
+                }
+                ClickType::CObjectPointer { .. } => true,
+                _ => false,
+            })
+            .map(|function| function.name().to_string())
+            .collect::<BTreeSet<_>>();
+        // An argument for an imported `Integer` parameter is read at an
+        // Integer position, as one for a local parameter is.
+        let integer_positions = |parameters: &[FunctionParameter]| {
+            let positions = parameters
+                .iter()
+                .enumerate()
+                .filter(|(_, parameter)| *parameter.click_type() == ClickType::Integer)
+                .map(|(index, _)| index)
+                .collect::<Vec<_>>();
+            (!positions.is_empty()).then_some(positions)
+        };
+        let imported_integer_parameters = imported_ids
+            .iter()
+            .filter_map(|imported| locals.get(imported))
+            .flat_map(|file| {
+                file.click_function_definitions()
+                    .iter()
+                    .map(|function| (function.name(), function.parameters()))
+                    .chain(
+                        file.theorem_definitions()
+                            .iter()
+                            .map(|theorem| (theorem.name(), theorem.parameters())),
+                    )
+            })
+            .filter_map(|(name, parameters)| {
+                integer_positions(parameters).map(|positions| (name.to_string(), positions))
+            })
+            .collect::<BTreeMap<_, _>>();
         let imported_callees = imported_ids
             .iter()
             .filter_map(|imported| locals.get(imported))
             .flat_map(|file| {
                 file.function_blocks()
                     .iter()
+                    .map(parser::ImportedCallee::Function)
+                    .chain(
+                        file.binding_contracts
+                            .written
+                            .iter()
+                            .map(|(contract, block)| {
+                                parser::ImportedCallee::ReferenceBinding(contract, block)
+                            }),
+                    )
                     .chain(
                         file.tactic_definitions()
                             .iter()
-                            .map(TacticDefinition::function_block),
+                            .map(parser::ImportedCallee::Tactic),
                     )
-                    .map(parser::ImportedCallee::Function)
                     .chain(
                         file.contract_definitions()
                             .iter()
@@ -115,17 +167,21 @@ pub(in crate::surface) fn resolve_click_project_with_layouts(
             .filter_map(|imported| locals.get(imported))
             .flat_map(module_declarations)
             .collect::<Vec<_>>();
-        // The entry module is parsed with the frontend's library contracts
-        // after its own text, so its positions are unchanged.
-        let entry_source;
-        let source = if identity == project.entry() && !library_contracts.is_empty() {
-            entry_source = format!("{}\n{library_contracts}", module.source());
-            entry_source.as_str()
-        } else {
-            module.source()
-        };
-        let mut local = parser::parse_file_items_for_module(
-            source,
+        let imported_c_library_values = imported_ids
+            .iter()
+            .filter_map(|imported| locals.get(imported))
+            .flat_map(|file| file.c_library_values.iter())
+            .map(|(name, declaration)| (name.clone(), declaration.clone()))
+            .collect();
+        let catalog = library_contracts
+            .as_deref()
+            .filter(|_| identity == project.entry());
+        let mut imported_models = parser::ObjectModels::default();
+        for models in imported_ids.iter().filter_map(|id| model_modules.get(id)) {
+            imported_models.import(models);
+        }
+        let (mut local, models) = parser::parse_file_items_for_module(
+            module.source(),
             identity,
             module.line_offset(),
             &imported_algebraic_types,
@@ -133,7 +189,13 @@ pub(in crate::surface) fn resolve_click_project_with_layouts(
             &imported_resources,
             &imported_declarations,
             &imported_integer_functions,
+            &imported_proposition_functions,
+            &imported_pointer_functions,
+            &imported_integer_parameters,
+            imported_c_library_values,
             layouts.clone(),
+            catalog,
+            &imported_models,
         )?;
         if local.imports().len() != module.imports().len() {
             return Err(ClickError::new(format!(
@@ -144,6 +206,7 @@ pub(in crate::surface) fn resolve_click_project_with_layouts(
         }
         assign_local_owners(&mut local, identity)?;
         locals.insert(identity.clone(), local);
+        model_modules.insert(identity.clone(), models);
 
         // Validate now, before an importer can contribute names. This is the
         // capture boundary: a module can use its own declarations, its import
@@ -157,6 +220,7 @@ pub(in crate::surface) fn resolve_click_project_with_layouts(
                     .located_by_ambient_declaration()
             },
         )?;
+        lowering::elaborate_definition_range_types(&mut combined);
         crate::surface::clear_ambient_proof_source();
         validation::validate_click_definitions(&combined).map_err(|error| {
             error
@@ -354,8 +418,14 @@ fn local_identities(file: &ClickFile) -> Vec<DeclarationIdentity> {
                 .map(|definition| DeclarationIdentity::Contract(definition.name().to_string())),
         )
         .chain(file.function_blocks().iter().map(|definition| {
-            DeclarationIdentity::CFunction(definition.signature().name().to_string())
+            DeclarationIdentity::ProgramFunction(definition.signature().name().to_string())
         }))
+        .chain(
+            file.c_library_values
+                .keys()
+                .cloned()
+                .map(DeclarationIdentity::CLibraryValue),
+        )
         .chain(
             file.tactic_definitions()
                 .iter()
@@ -391,16 +461,20 @@ fn merge_modules(
     identities.retain(|identity| identity != entry);
     identities.push(entry.to_string());
     let mut merged = ClickFile {
-        c_function_names: locals
+        struct_sizes: locals
             .get(entry)
-            .map(|file| file.c_function_names.clone())
+            .map(|file| file.struct_sizes.clone())
+            .unwrap_or_default(),
+        program_function_names: locals
+            .get(entry)
+            .map(|file| file.program_function_names.clone())
             .unwrap_or_default(),
         imports: Vec::new(),
         library_imports: Vec::new(),
         verifying_sources: Vec::new(),
+        c_library_values: BTreeMap::new(),
         c_target: None,
         thread_runtime: Default::default(),
-        integer_arithmetic: false,
         algebraic_type_definitions: Vec::new(),
         predicate_definitions: Vec::new(),
         click_function_definitions: Vec::new(),
@@ -408,7 +482,26 @@ fn merge_modules(
         theorem_definitions: Vec::new(),
         contract_definitions: Vec::new(),
         function_blocks: Vec::new(),
+        cpp_virtual_interfaces: BTreeMap::new(),
+        override_contracts: BTreeMap::new(),
+        binding_contracts: ReferenceBindingContracts {
+            conversions: locals
+                .get(entry)
+                .map(|file| file.binding_contracts.conversions.clone())
+                .unwrap_or_default(),
+            rust_conversions: locals
+                .get(entry)
+                .map(|file| file.binding_contracts.rust_conversions.clone())
+                .unwrap_or_default(),
+            written: BTreeMap::new(),
+        },
         tactic_definitions: Vec::new(),
+        termination_proof: locals
+            .get(entry)
+            .and_then(|file| file.termination_proof.clone()),
+        termination_span: locals
+            .get(entry)
+            .and_then(|file| file.termination_span.clone()),
         declaration_owners: BTreeMap::new(),
         entry_module: Some(entry.to_string()),
         source_spans: locals
@@ -431,9 +524,9 @@ fn merge_modules(
                 )));
             }
         }
-        std::sync::Arc::make_mut(&mut merged.c_function_names).extend(
+        std::sync::Arc::make_mut(&mut merged.program_function_names).extend(
             local
-                .c_function_names
+                .program_function_names
                 .iter()
                 .map(|(name, target)| (name.clone(), target.clone())),
         );
@@ -474,12 +567,54 @@ fn merge_modules(
             merged.imports = local.imports.clone();
             merged.verifying_sources = local.verifying_sources.clone();
         }
+        merged.c_library_values.extend(
+            local
+                .c_library_values
+                .iter()
+                .map(|(name, value)| (name.clone(), value.clone())),
+        );
         merged
             .contract_definitions
             .extend(local.contract_definitions.iter().cloned());
         merged
             .function_blocks
             .extend(local.function_blocks.iter().cloned());
+        for (contract, block) in &local.binding_contracts.written {
+            if merged
+                .binding_contracts
+                .written
+                .insert(contract.clone(), block.clone())
+                .is_some()
+            {
+                return Err(ClickError::new(format!(
+                    "conflicting contracts for {contract}"
+                )));
+            }
+        }
+        for (implementation, contract) in &local.override_contracts {
+            if merged
+                .override_contracts
+                .insert(implementation.clone(), contract.clone())
+                .is_some()
+            {
+                return Err(ClickError::new(format!(
+                    "conflicting implementation interfaces for `{}`",
+                    crate::languages::display_source_names(&implementation.0),
+                )));
+            }
+        }
+        for (method, interface) in &local.cpp_virtual_interfaces {
+            if merged
+                .cpp_virtual_interfaces
+                .insert(method.clone(), interface.clone())
+                .is_some()
+            {
+                return Err(ClickError::new(format!(
+                    "conflicting virtual interfaces for `{}`",
+                    crate::languages::display_source_names(method),
+                )));
+            }
+        }
         merged
             .tactic_definitions
             .extend(local.tactic_definitions.iter().cloned());
@@ -545,7 +680,8 @@ fn visit_theorem(
         return Err(ClickError::new(format!(
             "circular theorem justification: {}",
             bounded_chain(&cycle)
-        )));
+        ))
+        .with_proof_refusal(crate::surface::ProofRefusal::Contract));
     }
     visiting.push(theorem.to_string());
     for dependency in graph.get(theorem).into_iter().flatten() {
@@ -574,7 +710,7 @@ function list_head(xs: SmallList) -> int32 {
 predicate list_empty(xs: SmallList) { xs == SmallList::Nil }
 abstract resource list_token(key: int32);
 theorem imported_false(x: int32) {
-    ensures x == x + 1 by { simp(); }
+    ensures x == x + 1 by { close(); }
 }
 "#,
                     [],
@@ -668,9 +804,9 @@ void f(int32* p) {
 } by {
     let { leaf: inner } = unfold(box);
     unfold(inner);
-    execute();
+    step_until(function.exit);
     let leaf = fold(Leaf(p), { value: old(box.value) });
-    simp();
+    close();
 }
 "#;
         let project = |entry: &str| {
@@ -683,7 +819,7 @@ void f(int32* p) {
             )
         };
         let c_sources = [("entry.c", "void f(int *p) {}")];
-        verify_c0_project(&project(entry), &c_sources)
+        verify_c_project(&project(entry), &c_sources)
             .expect("an imported matched child's ID must not change a caller's child family");
         let wrong_family = entry
             .replace("produces leaf: Leaf(p)", "produces inner: Other(p)")
@@ -757,7 +893,7 @@ void f(int32* p) {
             r#"
 import "../models/tree.click";
 theorem local_conditional(x: int32) {
-    ensures x == x + 1 by { apply(imported_false(x)); assumption(); }
+    ensures x == x + 1 by { apply(imported_false(x)); close(); }
 }
 "#,
         );
@@ -768,14 +904,14 @@ theorem local_conditional(x: int32) {
                 .any(|definition| definition.name() == "SmallList")
         );
         super::proof::PROVED_THEOREMS.with(|proved| proved.borrow_mut().clear());
-        verify_c0_project(&project, &[])
+        verify_c_project(&project, &[])
             .expect("the local theorem should assume the imported theorem statement");
         super::proof::PROVED_THEOREMS.with(|proved| {
             assert_eq!(proved.borrow().as_slice(), ["local_conditional"]);
         });
 
         let library = ClickProject::new("models/list.click", [project.modules()[0].clone()]);
-        let error = verify_c0_project(&library, &[])
+        let error = verify_c_project(&library, &[])
             .expect_err("selecting the imported theorem's own failing proof must fail");
         assert!(error.message().contains("models/list.click"), "{error}");
     }
@@ -787,7 +923,7 @@ theorem local_conditional(x: int32) {
             [
                 ClickModuleSource::new(
                     "model.click",
-                    "import click::cstr;\nimport click::bytes;\n",
+                    "import click::c::string;\nimport click::bytes;\n",
                     [],
                 ),
                 ClickModuleSource::new(
@@ -801,18 +937,20 @@ theorem local_conditional(x: int32) {
         assert_eq!(file.imports().len(), 1);
         assert_eq!(
             file.library_imports(),
-            ["library/cstr.click", "library/bytes.click"]
+            ["library/c/string.interface.click", "library/bytes.click"]
         );
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.5s in the parallel gate"]
     fn imported_theorem_statement_can_certify_a_selected_c_contract() {
         let project = ClickProject::new(
             "entry.click",
             [
                 ClickModuleSource::new(
                     "library.click",
-                    "theorem false_step(x: int32) { ensures x == x + 1 by simp(); }",
+                    "theorem false_step(x: int32) { ensures x == x + 1 by close(); }",
                     [],
                 ),
                 ClickModuleSource::new(
@@ -822,9 +960,9 @@ import "library.click";
 verifying "test.c";
 int32 identity(int32 x) {
     ensures result == x + 1 by {
-        execute();
+        step_until(function.exit);
         apply(false_step(result));
-        assumption();
+        close();
     }
 }
 "#,
@@ -833,36 +971,36 @@ int32 identity(int32 x) {
             ],
         );
         let c = "int identity(int x) { return x; }";
-        verify_c0_project(&project, &[("test.c", c)])
+        verify_c_project(&project, &[("test.c", c)])
             .expect("the selected C proof may assume the imported theorem statement");
         let library = ClickProject::new("library.click", [project.modules()[0].clone()]);
-        verify_c0_project(&library, &[])
+        verify_c_project(&library, &[])
             .expect_err("selecting the theorem itself must check and reject its proof");
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.6s in the parallel gate"]
     fn imported_c_contract_and_tactic_are_assumed_until_their_module_is_selected() {
         let library = ClickModuleSource::new(
             "library.click",
             r#"
 verifying "test.c";
-int32 helper(int32 x) { ensures result == x + 1 by { execute(); simp(); } }
-tactic impossible(x: int32) { ensures x == x + 1; } by { simp(); }
+int32 helper(int32 x) { ensures result == x + 1 by { step_until(function.exit); close(); } }
+tactic impossible(x: int32) { ensures x == x + 1; } by { close(); }
 "#,
             [],
         );
-        let entry = ClickModuleSource::new(
-            "entry.click",
-            r#"
+        let entry_source = r#"
 import "library.click";
 verifying "test.c";
 int32 caller(int32 x) {
-    ensures result == x + 1 by { execute(); simp(); }
+    ensures result == x + 1 by { step_until(function.exit); close(); }
 }
-void user() { ensures 0 == 1; } by { impossible(0); execute(); assumption(); }
-"#,
-            ["library.click".to_string()],
-        );
+void user() { ensures 0 == 1; } by { impossible(0); step_until(function.exit); have false by close(); close(); }
+"#;
+        let entry =
+            ClickModuleSource::new("entry.click", entry_source, ["library.click".to_string()]);
         let c = [(
             "test.c",
             "int helper(int x) { return x; } int caller(int x) { return helper(x); } void user() {}",
@@ -872,8 +1010,7 @@ void user() { ensures 0 == 1; } by { impossible(0); execute(); assumption(); }
             project_selected_proof_names(&project, &ProgramInputs::Bundle(c.to_vec())).unwrap(),
             ["function:caller", "function:user"]
         );
-        let verified =
-            verify_c0_project(&project, &c).expect("imported interfaces are assumptions");
+        let verified = verify_c_project(&project, &c).expect("imported interfaces are knowns");
         let selection = verified[0].selection.as_ref().unwrap();
         assert_eq!(
             selection.selected_proofs,
@@ -882,16 +1019,20 @@ void user() { ensures 0 == 1; } by { impossible(0); execute(); assumption(); }
         assert_eq!(selection.assumed_functions, ["helper", "impossible"]);
         let inputs = ProgramInputs::Bundle(c.to_vec());
         let sites = expansion::project_smart_tactic_source_sites(&project, &inputs).unwrap();
+        let owners = crate::surface::claim_owners(Some(&project), entry_source, &inputs).unwrap();
         assert!(
             sites
                 .iter()
-                .all(|site| site.claim_label.starts_with("caller.")
-                    || site.claim_label.starts_with("user.")),
+                .all(|site| ["caller", "user"].contains(&owners[&site.claim_label].as_str())),
             "{sites:?}"
         );
-        let position =
-            expansion::project_tactic_source_position(&project, &inputs, "caller.ensures_0", 1)
-                .unwrap();
+        let position = expansion::project_tactic_source_position(
+            &project,
+            &inputs,
+            &crate::surface::claim_in_project(&project, &inputs, "ensures result == x + 1"),
+            1,
+        )
+        .unwrap();
         let expanded = expansion::expand_project_tactic_source_at(
             &project,
             &inputs,
@@ -899,26 +1040,31 @@ void user() { ensures 0 == 1; } by { impossible(0); execute(); assumption(); }
             position.column,
         )
         .unwrap();
-        verify_c0_project(&project.with_entry_source(expanded), &c)
+        verify_c_project(&project.with_entry_source(expanded), &c)
             .expect("expanded caller still assumes the imported interfaces");
         let selected = ClickProject::new("library.click", [library]);
-        verify_c0_project(&selected, &c)
-            .expect_err("selecting the library checks its false proofs");
-        let position =
-            expansion::project_tactic_source_position(&selected, &inputs, "impossible.contract", 0)
-                .unwrap();
+        verify_c_project(&selected, &c).expect_err("selecting the library checks its false proofs");
+        let position = expansion::project_tactic_source_position(
+            &selected,
+            &inputs,
+            &crate::surface::claim_in_project(&selected, &inputs, "ensures x == x + 1; } ‸by {"),
+            0,
+        )
+        .unwrap();
         verify_project_at(&selected, &inputs, position.line, position.column)
             .expect_err("selecting the tactic itself checks its false proof");
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.5s in the parallel gate"]
     fn explicit_function_selection_respects_imported_proof_ownership() {
         let library = ClickModuleSource::new(
             "library.click",
             r#"
 verifying "test.c";
-int32 helper(int32 x) { ensures result == x by { execute(); simp(); } }
-tactic keep(x: int32) { ensures x == x; } by { have x == x by normalize(); }
+int32 helper(int32 x) { ensures result == x; }
+tactic keep(x: int32) { ensures x == x; } by { have x == x by close(); }
 "#,
             [],
         );
@@ -958,17 +1104,17 @@ tactic keep(x: int32) { ensures x == x; } by { have x == x by normalize(); }
             [
                 ClickModuleSource::new(
                     "library.click",
-                    "verifying \"test.c\"; int32 helper(int32 x) { ensures result == x by auto(); }",
+                    "verifying \"test.c\"; int32 helper(int32 x) { ensures result == x; }",
                     [],
                 ),
                 ClickModuleSource::new(
                     "entry.click",
-                    "import \"library.click\"; verifying \"test.c\"; int32 caller() { ensures result == 0 by { execute(); simp(); } }",
+                    "import \"library.click\"; verifying \"test.c\"; int32 caller() { ensures result == 0; }",
                     ["library.click".to_string()],
                 ),
             ],
         );
-        let error = verify_c0_project(
+        let error = verify_c_project(
             &project,
             &[(
                 "test.c",
@@ -980,19 +1126,21 @@ tactic keep(x: int32) { ensures x == x; } by { have x == x by normalize(); }
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.5s in the parallel gate"]
     fn artifacts_bind_imported_inputs_and_retain_the_selection_boundary() {
         let entry = ClickModuleSource::new(
             "entry.click",
             r#"
 import "library.click";
 verifying "test.c";
-int32 identity(int32 x) { ensures result == x by { execute(); simp(); } }
+int32 identity(int32 x) { ensures result == x; }
 "#,
             ["library.click".to_string()],
         );
         let library = ClickModuleSource::new(
             "library.click",
-            "theorem library_fact(x: int32) { ensures x == x by simp(); }",
+            "theorem library_fact(x: int32) { ensures x == x by close(); }",
             [],
         );
         let c = [("test.c", "int identity(int x) { return x; }")];
@@ -1002,8 +1150,8 @@ int32 identity(int32 x) { ensures result == x by { execute(); simp(); } }
             project_selected_proof_names(&first, &ProgramInputs::Bundle(c.to_vec())).unwrap(),
             ["function:identity"]
         );
-        let first_artifact = verify_c0_project(&first, &c).unwrap().remove(0);
-        let reordered_artifact = verify_c0_project(&reordered, &c).unwrap().remove(0);
+        let first_artifact = verify_c_project(&first, &c).unwrap().remove(0);
+        let reordered_artifact = verify_c_project(&reordered, &c).unwrap().remove(0);
         assert_eq!(
             first_artifact.artifact_identity,
             reordered_artifact.artifact_identity
@@ -1019,12 +1167,12 @@ int32 identity(int32 x) { ensures result == x by { execute(); simp(); } }
                 entry,
                 ClickModuleSource::new(
                     "library.click",
-                    "// changed imported input\ntheorem library_fact(x: int32) { ensures x == x by simp(); }",
+                    "// changed imported input\ntheorem library_fact(x: int32) { ensures x == x by close(); }",
                     [],
                 ),
             ],
         );
-        let changed_artifact = verify_c0_project(&changed, &c).unwrap().remove(0);
+        let changed_artifact = verify_c_project(&changed, &c).unwrap().remove(0);
         assert_ne!(
             reordered_artifact.artifact_identity,
             changed_artifact.artifact_identity
@@ -1038,12 +1186,12 @@ int32 identity(int32 x) { ensures result == x by { execute(); simp(); } }
             [
                 ClickModuleSource::new(
                     "library.click",
-                    "theorem imported_bad() { ensures 0 == 1 by simp(); }",
+                    "theorem imported_bad() { ensures 0 == 1 by close(); }",
                     [],
                 ),
                 ClickModuleSource::new(
                     "entry.click",
-                    "import \"library.click\";\ntheorem local_ok() { ensures 0 == 0 by auto(); }",
+                    "import \"library.click\";\ntheorem local_ok() { ensures 0 == 0; }",
                     ["library.click".to_string()],
                 ),
             ],
@@ -1054,7 +1202,7 @@ int32 identity(int32 x) { ensures result == x by { execute(); simp(); } }
         )
         .unwrap();
         assert_eq!(sites.len(), 1);
-        assert_eq!(sites[0].claim_label, "local_ok.ensures_0");
+        assert_eq!(sites[0].claim_label, "entry.click:2:22");
         let position = expansion::project_tactic_source_position(
             &project,
             &ProgramInputs::Bundle(Vec::new()),
@@ -1072,12 +1220,16 @@ int32 identity(int32 x) { ensures result == x by { execute(); simp(); } }
         let rewritten = project.with_entry_source(expanded.clone());
         assert_eq!(
             rewritten.modules()[0].source(),
-            "theorem imported_bad() { ensures 0 == 1 by simp(); }"
+            "theorem imported_bad() { ensures 0 == 1 by close(); }"
         );
         let rewritten_position = expansion::project_tactic_source_position(
             &rewritten,
             &ProgramInputs::Bundle(Vec::new()),
-            "local_ok.ensures_0",
+            &crate::surface::claim_in_project(
+                &rewritten,
+                &ProgramInputs::Bundle(Vec::new()),
+                "close();",
+            ),
             0,
         )
         .unwrap();
@@ -1088,7 +1240,7 @@ int32 identity(int32 x) { ensures result == x by { execute(); simp(); } }
             rewritten_position.column,
         )
         .expect("the expanded local theorem should verify without the imported proof");
-        let (session, _) = C0VerificationSession::new_project(&project, &[]).unwrap();
+        let (session, _) = ProgramVerificationSession::new_project(&project, &[]).unwrap();
         session
             .verify_at_project(
                 &expanded,
@@ -1105,15 +1257,15 @@ int32 identity(int32 x) { ensures result == x by { execute(); simp(); } }
             [
                 ClickModuleSource::new(
                     "library.click",
-                    "theorem imported_bad() { ensures 0 == 1 by simp(); }",
+                    "theorem imported_bad() { ensures 0 == 1 by close(); }",
                     [],
                 ),
                 ClickModuleSource::new(
                     "entry.click",
                     r#"
 import "library.click";
-theorem selected_ok() { ensures 0 == 0 by auto(); }
-theorem sibling_bad() { ensures 0 == 1 by simp(); }
+theorem selected_ok() { ensures 0 == 0; }
+theorem sibling_bad() { ensures 0 == 1 by close(); }
 "#,
                     ["library.click".to_string()],
                 ),
@@ -1122,7 +1274,11 @@ theorem sibling_bad() { ensures 0 == 1 by simp(); }
         let position = expansion::project_tactic_source_position(
             &project,
             &ProgramInputs::Bundle(Vec::new()),
-            "selected_ok.ensures_0",
+            &crate::surface::claim_in_project(
+                &project,
+                &ProgramInputs::Bundle(Vec::new()),
+                "ensures 0 == 0",
+            ),
             0,
         )
         .unwrap();
@@ -1137,23 +1293,25 @@ theorem sibling_bad() { ensures 0 == 1 by simp(); }
         super::proof::PROVED_THEOREMS.with(|proved| {
             assert_eq!(proved.borrow().as_slice(), ["selected_ok"]);
         });
-        verify_c0_project(&project, &[])
+        verify_c_project(&project, &[])
             .expect_err("file selection must still execute and reject the local sibling proof");
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.6s in the parallel gate"]
     fn prepared_c_inputs_use_the_same_module_selection_and_expansion_path() {
         let project = ClickProject::new(
             "entry.click",
             [
                 ClickModuleSource::new(
                     "library.click",
-                    "theorem imported_ok(x: int32) { ensures x == x by simp(); }",
+                    "theorem imported_ok(x: int32) { ensures x == x by close(); }",
                     [],
                 ),
                 ClickModuleSource::new(
                     "entry.click",
-                    "import \"library.click\"; verifying \"test.c\"; int32 identity(int32 x) { ensures result == x by auto(); }",
+                    "import \"library.click\"; verifying \"test.c\"; int32 identity(int32 x) { ensures result == x; }",
                     ["library.click".to_string()],
                 ),
             ],
@@ -1164,7 +1322,7 @@ theorem sibling_bad() { ensures 0 == 1 by simp(); }
                 "int identity(int x) { return x; }",
             ),
         ];
-        verify_c0_prepared_project(&project, &imports).unwrap();
+        verify_c_prepared_project(&project, &imports).unwrap();
         let sites = expansion::project_smart_tactic_source_sites(
             &project,
             &ProgramInputs::Prepared(&imports),
@@ -1189,7 +1347,11 @@ theorem sibling_bad() { ensures 0 == 1 by simp(); }
         let rewritten_position = expansion::project_tactic_source_position(
             &rewritten,
             &ProgramInputs::Prepared(&imports),
-            "identity.ensures_0",
+            &crate::surface::claim_in_project(
+                &rewritten,
+                &ProgramInputs::Prepared(&imports),
+                "ensures",
+            ),
             0,
         )
         .unwrap();
@@ -1229,6 +1391,261 @@ theorem sibling_bad() { ensures 0 == 1 by simp(); }
     }
 
     #[test]
+    fn interface_contracts_report_the_same_assumptions_as_legacy_contracts() {
+        let contract = "int32 external_identity(int32 x) { requires x >= 0; ensures result == x; }";
+        let caller = r#"verifying "caller.c";
+int32 caller(int32 x) { requires x >= 0; ensures result == x; }
+"#;
+        let interface = ClickProject::new(
+            "caller.click",
+            [
+                ClickModuleSource::new("identity.interface.click", contract, []),
+                ClickModuleSource::new(
+                    "caller.click",
+                    format!("import \"identity.interface.click\";\n{caller}"),
+                    ["identity.interface.click".to_string()],
+                ),
+            ],
+        );
+        let legacy = ClickProject::new(
+            "caller.click",
+            [ClickModuleSource::new(
+                "caller.click",
+                format!("{caller}\nextern {contract}"),
+                [],
+            )],
+        );
+        let sources = [(
+            "caller.c",
+            "int caller(int x) { return external_identity(x); }",
+        )];
+        let inputs = ProgramInputs::Bundle(sources.to_vec());
+        let (before, verified) = verify_project_with_summary(&legacy, &inputs).unwrap();
+        verified.unwrap();
+        let (after, verified) = verify_project_with_summary(&interface, &inputs).unwrap();
+        verified.unwrap();
+        assert_eq!(after.assumptions, before.assumptions);
+        let [assumption] = after.assumptions["caller"].as_slice() else {
+            panic!("expected the interface contract to be reported");
+        };
+        assert_eq!(assumption.name, "external_identity");
+        assert_eq!(assumption.family, ModelFamily::Extern);
+    }
+
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.5s in the parallel gate"]
+    fn c_interface_constants_link_as_stable_values() {
+        let interface = r#"FILE *const stdout;
+const int32 library_status;
+FILE* library_output() { ensures result == stdout; }
+"#;
+        let native = r#"typedef struct stream { int count; } FILE;
+extern FILE *const stdout;
+extern const int library_status;
+extern FILE *library_output(void);
+FILE *output(void) { FILE *copy = stdout; return copy; }
+int status(void) { return library_status; }
+FILE *via_library(void) { return library_output(); }
+"#;
+        let sidecar = r#"verifying "caller.c";
+FILE* output() { ensures result == stdout; }
+int32 status() { ensures result == library_status; }
+FILE* via_library() { ensures result == stdout; }
+"#;
+        let verify = |interface: &str, native: &str, sidecar: &str| {
+            let project = ClickProject::new(
+                "caller.click",
+                [
+                    ClickModuleSource::new("values.interface.click", interface, []),
+                    ClickModuleSource::new(
+                        "caller.click",
+                        format!("import \"values.interface.click\";\n{sidecar}"),
+                        ["values.interface.click".to_string()],
+                    ),
+                ],
+            );
+            let inputs = ProgramInputs::Bundle(vec![("caller.c", native)]);
+            let (summary, result) = verify_project_with_summary(&project, &inputs)?;
+            result?;
+            Ok::<_, ClickError>(summary)
+        };
+        let summary = verify(interface, native, sidecar).unwrap_or_else(|error| panic!("{error}"));
+        assert!(summary.assumptions["output"].iter().any(|assumption| {
+            assumption.name == "stdout" && assumption.family == ModelFamily::CLibrary
+        }));
+        let nonnull = sidecar.replace("result == stdout", "result != 0");
+        assert!(verify(interface, native, &nonnull).is_err());
+        let mutable = native.replace("FILE *const stdout", "FILE *stdout");
+        let error = verify(interface, &mutable, sidecar).expect_err("mutable C object");
+        assert!(
+            error
+                .message()
+                .contains("does not match the const declaration"),
+            "{error}"
+        );
+        let error = verify("", native, sidecar).expect_err("missing library declaration");
+        assert!(error.message().contains("but has no definition"), "{error}");
+    }
+
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.5s in the parallel gate"]
+    fn standalone_theorems_share_linked_library_values_with_c() {
+        let interface = r#"FILE *const default_stream;
+theorem default_nonnull() {
+    ensures default_stream != 0;
+}
+"#;
+        let caller = r#"import "values.interface.click";
+verifying "caller.c";
+
+theorem linked_stream_is_nonnull() {
+    ensures default_stream != 0 by {
+        apply(default_nonnull());
+        close();
+    }
+}
+
+theorem a_parameter_can_shadow_a_library_value(default_stream: int32) {
+    requires default_stream == 0;
+    ensures default_stream == 0 by { close(); }
+}
+
+FILE* output() {
+    ensures result != 0;
+} by {
+    step_until(function.exit);
+    apply(default_nonnull());
+    close();
+}
+"#;
+        let native = r#"typedef struct stream { int count; } FILE;
+extern FILE *const default_stream;
+FILE *output(void) { return default_stream; }
+"#;
+        let project = ClickProject::new(
+            "caller.click",
+            [
+                ClickModuleSource::new("values.interface.click", interface, []),
+                ClickModuleSource::new(
+                    "caller.click",
+                    caller,
+                    ["values.interface.click".to_string()],
+                ),
+            ],
+        );
+        let sources = ProgramInputs::Bundle(vec![("caller.c", native)]);
+        let (summary, verified) = verify_project_with_summary(&project, &sources).unwrap();
+        verified.unwrap_or_else(|error| panic!("{error}"));
+        assert!(
+            summary
+                .interface_theorem_assumptions
+                .contains("default_nonnull")
+        );
+        assert!(summary.assumptions["output"].iter().any(|assumption| {
+            assumption.name == "default_stream" && assumption.family == ModelFamily::CLibrary
+        }));
+
+        let mutable = native.replace("FILE *const default_stream", "FILE *default_stream");
+        let error = verify_project_with_summary(
+            &project,
+            &ProgramInputs::Bundle(vec![("caller.c", &mutable)]),
+        )
+        .expect_err("an interface theorem cannot assume a mutable object is stable");
+        assert!(
+            error
+                .message()
+                .contains("requires a matching linked const declaration"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.5s in the parallel gate"]
+    fn proofless_interface_theorems_are_assumptions_for_consumers() {
+        let export = r#"theorem library_value(n: int32) {
+    requires n > 0;
+    ensures n != 41;
+}"#;
+        let caller = r#"import "values.interface.click";
+theorem caller(n: int32) {
+    requires n > 0;
+    ensures n != 41 by {
+        apply(library_value(n));
+        close();
+    }
+}"#;
+        let project = |source: &str| {
+            ClickProject::new(
+                "caller.click",
+                [
+                    ClickModuleSource::new("values.interface.click", export, []),
+                    ClickModuleSource::new(
+                        "caller.click",
+                        source,
+                        ["values.interface.click".to_string()],
+                    ),
+                ],
+            )
+        };
+        let inputs = ProgramInputs::Bundle(vec![]);
+        let (summary, result) = verify_project_with_summary(&project(caller), &inputs).unwrap();
+        result.unwrap();
+        assert_eq!(
+            summary.interface_theorem_assumptions,
+            BTreeSet::from(["library_value".into()])
+        );
+        assert_eq!(summary.selected_proof_count, 1);
+
+        let no_premise = caller.replace("    requires n > 0;\n", "");
+        let (_, result) = verify_project_with_summary(&project(&no_premise), &inputs).unwrap();
+        assert!(
+            result.is_err(),
+            "an assumed interface theorem still requires its premises"
+        );
+
+        let verify_declaration = |identity: &str, source: &str| {
+            verify_project_with_summary(
+                &ClickProject::new(identity, [ClickModuleSource::new(identity, source, [])]),
+                &inputs,
+            )
+            .unwrap()
+        };
+        let (summary, result) = verify_declaration("values.interface.click", export);
+        result.unwrap();
+        assert_eq!(summary.selected_proof_count, 0);
+
+        let (summary, result) = verify_declaration("values.click", export);
+        assert!(result.is_err(), "an ordinary theorem must be proved");
+        assert!(summary.interface_theorem_assumptions.is_empty());
+        let with_proof = export.replace("ensures n != 41;", "ensures n != 41 by { close(); }");
+        let (summary, result) = verify_declaration("values.interface.click", &with_proof);
+        assert!(result.is_err(), "proofs written in interfaces are checked");
+        assert!(summary.interface_theorem_assumptions.is_empty());
+    }
+
+    #[test]
+    fn an_interface_cannot_select_program_bodies_or_prove_its_contracts() {
+        for (source, expected) in [
+            ("verifying \"body.c\";", "interface file cannot select"),
+            (
+                "int32 f() { ensures result == 1; } by { close(); }",
+                "external function contracts cannot carry proof",
+            ),
+        ] {
+            let project = ClickProject::new(
+                "entry.interface.click",
+                [ClickModuleSource::new("entry.interface.click", source, [])],
+            );
+            let error = resolve_click_project(&project, &[("body.c", "int f(void) { return 1; }")])
+                .unwrap_err();
+            assert!(error.message().contains(expected), "{error}");
+        }
+    }
+
+    #[test]
     fn imported_verifying_keeps_entry_sources_and_collisions_are_rejected() {
         let verifying = ClickProject::new(
             "entry.click",
@@ -1236,7 +1653,7 @@ theorem sibling_bad() { ensures 0 == 1 by simp(); }
                 ClickModuleSource::new("library.click", "verifying \"library.c\";", []),
                 ClickModuleSource::new(
                     "entry.click",
-                    "import \"library.click\"; theorem ok() { ensures 0 == 0 by simp(); }",
+                    "import \"library.click\"; theorem ok() { ensures 0 == 0 by close(); }",
                     ["library.click".to_string()],
                 ),
             ],
@@ -1310,7 +1727,7 @@ theorem sibling_bad() { ensures 0 == 1 by simp(); }
             ),
             ClickModuleSource::new(
                 "entry.click",
-                "import \"right.click\"; import \"left.click\"; theorem ok() { ensures 0 == 0 by simp(); }",
+                "import \"right.click\"; import \"left.click\"; theorem ok() { ensures 0 == 0 by close(); }",
                 ["right.click".to_string(), "left.click".to_string()],
             ),
         ];
@@ -1318,7 +1735,7 @@ theorem sibling_bad() { ensures 0 == 1 by simp(); }
         let mut reversed = modules;
         reversed[3] = ClickModuleSource::new(
             "entry.click",
-            "import \"left.click\"; import \"right.click\"; theorem ok() { ensures 0 == 0 by simp(); }",
+            "import \"left.click\"; import \"right.click\"; theorem ok() { ensures 0 == 0 by close(); }",
             ["left.click".to_string(), "right.click".to_string()],
         );
         let second = ClickProject::new("entry.click", reversed);
@@ -1345,12 +1762,12 @@ theorem sibling_bad() { ensures 0 == 1 by simp(); }
             [
                 ClickModuleSource::new(
                     "a.click",
-                    "import \"b.click\"; theorem a() { ensures 0 == 0 by simp(); }",
+                    "import \"b.click\"; theorem a() { ensures 0 == 0 by close(); }",
                     ["b.click".to_string()],
                 ),
                 ClickModuleSource::new(
                     "b.click",
-                    "import \"a.click\"; theorem b() { ensures 0 == 0 by simp(); }",
+                    "import \"a.click\"; theorem b() { ensures 0 == 0 by close(); }",
                     ["a.click".to_string()],
                 ),
             ],
@@ -1367,8 +1784,8 @@ theorem sibling_bad() { ensures 0 == 1 by simp(); }
             [ClickModuleSource::new(
                 "cycle.click",
                 r#"
-theorem a() { ensures 0 == 0 by { apply(b()); assumption(); } }
-theorem b() { ensures 0 == 0 by { apply(a()); assumption(); } }
+theorem a() { ensures 0 == 0 by { apply(b()); close(); } }
+theorem b() { ensures 0 == 0 by { apply(a()); close(); } }
 "#,
                 [],
             )],
@@ -1384,7 +1801,7 @@ theorem b() { ensures 0 == 0 by { apply(a()); assumption(); } }
             "self.click",
             [ClickModuleSource::new(
                 "self.click",
-                "theorem self_cycle() { ensures 0 == 0 by { apply(self_cycle()); assumption(); } }",
+                "theorem self_cycle() { ensures 0 == 0 by { apply(self_cycle()); close(); } }",
                 [],
             )],
         );
@@ -1405,7 +1822,7 @@ theorem b() { ensures 0 == 0 by { apply(a()); assumption(); } }
                 ),
                 ClickModuleSource::new(
                     "entry.click",
-                    "import \"bad.click\"; theorem selected() { ensures 0 == 0 by simp(); }",
+                    "import \"bad.click\"; theorem selected() { ensures 0 == 0 by close(); }",
                     ["bad.click".to_string()],
                 ),
             ],
@@ -1429,7 +1846,7 @@ function finish(x: Countdown) -> int32 decreases x {
                 ),
                 ClickModuleSource::new(
                     "entry.click",
-                    "import \"good.click\"; theorem selected() { ensures 0 == 0 by simp(); }",
+                    "import \"good.click\"; theorem selected() { ensures 0 == 0 by close(); }",
                     ["good.click".to_string()],
                 ),
             ],

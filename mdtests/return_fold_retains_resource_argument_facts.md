@@ -21,10 +21,10 @@ int32 f(int32* p) {
     ensures result == 0;
 } by {
     unfold(before);
-    execute();
-    have result == 0 by normalize();
+    step_until(function.exit);
+    have result == 0 by close();
     let after = fold(Cell(p), { tag: 1 });
-    simp();
+    close();
 }
 ```
 ```expect

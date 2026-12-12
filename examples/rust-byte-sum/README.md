@@ -8,16 +8,16 @@ The `Integer` specification folds the input at function entry. A prefix-sum
 invariant connects that specification to the accumulator. A mathematical
 bound `0 <= total <= 255 * i` proves every signed addition is safe; the
 native 64-bit `usize` counter retains checked indexing and increment checks.
-The measure `bytes_len - i` proves termination. The contract views the input,
+The measure `bytes.len() - i` proves termination. The contract views the input,
 so the function has no authority to modify it.
 
-The sidecar uses Integer specification arithmetic (`arithmetic "integer";`):
+The sidecar uses Integer specification arithmetic:
 the contract and invariants compare exact Integers, so it imports no library
-bridge. The loop body's arithmetic is `have P by auto();`: the solver reads
+bridge. The loop body's arithmetic is `have P;`: the solver reads
 the `uint64` and `int32` facts as Integer facts, proves the addition defined,
 relates each machine sum to its Integer sum, and closes each bound by a
 checked certificate. What remains explicit is memory transport for the read
-and the fold laws (`peel`).
+and the fold laws (`unfold`).
 
 The sidecar uses explicit low-word casts for the fold endpoints. Checked
 full-width order and range premises justify those casts; truncation alone
@@ -28,7 +28,7 @@ not a proof of a checksum library.
 Build the pinned Charon with `scripts/build-charon.sh --install-toolchain`, then run:
 
 ```sh
-cargo run --bin click -- import lock examples/rust-byte-sum/sum.click
+cargo run --bin click -- capture examples/rust-byte-sum/sum.click
 cargo run --bin click -- verify examples/rust-byte-sum/sum.click
 cargo run --bin click -- profile examples/rust-byte-sum/sum.click
 cargo run --bin click -- audit examples/rust-byte-sum/sum.click

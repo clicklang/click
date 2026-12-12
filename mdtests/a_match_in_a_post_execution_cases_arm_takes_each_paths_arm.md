@@ -21,16 +21,16 @@ int read(int* p) {
     ensures result == p[0];
     ensures c.model == old(c.model);
 } by {
-    execute();
+    step_until(function.exit);
     cases {
         result > 0 => {
             match old(c.model) {
-                Tri::Zero => { simp(); },
-                Tri::One => { simp(); },
+                Tri::Zero => { close(); },
+                Tri::One => { close(); },
                 Tri::Other(value) => { have old(c.model) == Tri::Other(value); },
             }
         }
-        result <= 0 => { simp(); }
+        result <= 0 => { close(); }
     }
 }
 ```

@@ -48,21 +48,20 @@ void walk(struct Node* p, int32* marker) {
         owns c: path(p);
         decreases t;
         invariant p != 0;
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             match t.model {
-                Chain::Empty => { unfold(t); contradiction(p == 0); },
+                Chain::Empty => { unfold(t); close(); },
                 Chain::Node(identity, rest) => {
                     let { tail: next } = unfold(t);
-                    let frame = fold(path(p->next), { model: Path::Step(identity, c.model) }, { up: c });
+                    let frame = fold(path(p->next), { model: Path::Step(identity, c.model), up: c });
                     step();
                     step();
                 },
             }
         }
     }
-    have c.model != Path::Top by normalize();
-    execute(); simp();
+    have c.model != Path::Top by close();
 }
 ```
 ```expect

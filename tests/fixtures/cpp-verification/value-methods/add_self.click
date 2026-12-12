@@ -11,8 +11,12 @@ void FeeFrac::operator+=(const FeeFrac& other) {
     ensures this->fee == old(this->fee) + old(this->fee);
     ensures this->size == old(this->size) + old(this->size);
 } by {
-    execute();
-    simp();
+    step();
+    have this->size == old(this->size) by { close(); }
+    have -1073741824 <= this->size by { close(); }
+    have this->size <= 1073741823 by { close(); }
+    step_until(function.exit);
+    close();
 }
 
 int32 double_size(struct FeeFrac& value, int32& untouched) {
@@ -27,7 +31,4 @@ int32 double_size(struct FeeFrac& value, int32& untouched) {
     ensures value.fee == old(value.fee) + old(value.fee);
     ensures value.size == old(value.size) + old(value.size);
     ensures result == value.size;
-} by {
-    execute();
-    simp();
 }

@@ -20,6 +20,8 @@ pub struct ProofCertificate {
     pub(super) steps: std::sync::Arc<Vec<ProofStep>>,
     // Presentation only: the checked C split proved this arm unreachable.
     pub(super) pruned_execution_arm: bool,
+    // Synthetic entry steps for replay when this arm is written under a proof `if`.
+    checked_branch_entry_steps: Option<u8>,
 }
 
 impl PartialEq for ProofCertificate {
@@ -28,25 +30,42 @@ impl PartialEq for ProofCertificate {
     }
 }
 
-/// One explicit, surface-expressible step in a [`ProofCertificate`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CertificateConjunct {
+    proposition: SyntaxProposition,
+    proof: ProofCertificate,
+}
+
+/// One checked step in a [`ProofCertificate`].
 ///
 /// Unlike [`ProofTactic`], this representation has no smart-tactic variants.
 /// Structured steps own recursively explicit child certificates, so a
 /// certificate's checkable shape is enforced by the Rust type rather than
-/// recovered later from [`ProofTactic::class`].
+/// recovered later from [`ProofTactic::class`]. Compatibility normalization
+/// is retained for verification and is refused when exporting a proof.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProofStep {
+    Finish,
     Match {
-        scrutinee: ContractExpression,
+        scrutinee: SyntaxTerm,
         ensuring: Option<Vec<ProofAssertion>>,
         arms: Vec<CertificateInductionArm>,
+        /// The checked shared tail of an execution match with finishing arms.
+        continuation: Option<Box<ProofCertificate>>,
     },
     CloseInvariantsBy(Box<ProofCertificate>),
+    All(Vec<CertificateConjunct>),
     Both {
+        conjuncts: [Option<std::sync::Arc<SyntaxProposition>>; 2],
         left_proof: Box<ProofCertificate>,
         right_proof: Box<ProofCertificate>,
     },
     Mark(String),
+    /// `let name = <point>;`; it changes no state.
+    PointLet {
+        name: String,
+        point: crate::surface::ProgramPointRef,
+    },
     /// A checked step and the explicit proofs of its open obligations.
     StepProved {
         step: Box<ProofStep>,
@@ -59,14 +78,7 @@ pub enum ProofStep {
     StepCall(CallBinderTransport),
     /// One application of a user-defined tactic's verified contract.
     UserTactic(CallBinderTransport),
-    UnfoldPredicate(String),
-    UnfoldFunction(ClickFunctionApplication),
-    /// `peel(f(args)) using { ... }`: the same defining equation, plus
-    /// the range-fold law the listed guards select, stated over `f(args)`.
-    PeelFunction {
-        application: ClickFunctionApplication,
-        premises: Vec<ClickProposition>,
-    },
+    Reveal(SyntaxProposition),
     UnfoldResource(ResourceClause),
     /// `let { witness: name, ... } = unfold(resource)` on a declared
     /// resource: the unfold, with each named `let ... where` witness of the
@@ -76,72 +88,78 @@ pub enum ProofStep {
         names: Vec<(String, String)>,
     },
     FoldResource(ResourceClause),
+    ReleaseView(ResourceClause),
     Induct {
         parameter: String,
         hypothesis: String,
     },
-    StructuralInduct {
-        parameter: String,
+    ApplyInduction {
         hypothesis: String,
-        arms: Vec<CertificateInductionArm>,
+        arguments: Vec<SyntaxTerm>,
     },
-    ApplyInductionUsing {
-        hypothesis: String,
-        arguments: Vec<ContractExpression>,
-        premises: Vec<ClickProposition>,
+    ApplyFact(SyntaxProposition),
+    ApplyFactUsing {
+        fact: SyntaxProposition,
+        premises: Vec<SyntaxProposition>,
     },
-    ApplyTheoremUsing {
+    ApplyTheorem(TheoremApplication),
+    /// A planner candidate carrying the exact evidence it selected.
+    /// Successful checking records a bare application whose premises replay.
+    ApplyPlannedTheorem {
         application: TheoremApplication,
-        premises: Vec<ClickProposition>,
+        premises: Vec<SyntaxProposition>,
     },
     ObserveResource(ResourceClause),
-    /// `take`, `give`, `gather`, or `scatter` on iterated guarded ownership.
+    ObserveSubject(ResourceSubject),
+    /// Checked operation on iterated guarded ownership.
     Iterated(IteratedTactic),
-    ConstructResource(ResourceClause),
     Witness(ProofWitness),
     LetSatisfy(ProofLetSatisfy),
     Choose(ProofChoice),
-    Assumption,
-    Extract(ClickProposition),
-    Normalize,
-    NormalizeUsing(Vec<ClickProposition>),
-    ArithmeticUsing(Vec<ClickProposition>),
-    ArithmeticCertificate(ArithmeticCertificate),
+    CheckTerminationLocal(String),
+    CheckTerminationComponent {
+        function: String,
+        strict: bool,
+    },
+    CheckTerminationCallbacks,
+    CloseByFact,
+    ArithmeticUsing(Vec<SyntaxProposition>),
+
     Intro,
     IntroAs(String),
-    Enumerate,
-    Contradiction(ClickProposition),
-    Rewrite(ClickProposition),
-    TransportUsing {
-        source: ClickProposition,
-        target: ClickProposition,
-        premises: Vec<ClickProposition>,
+    IntroBinder(SurfaceBinder),
+    IntroBlock {
+        binder: Option<SurfaceBinder>,
+        body: Box<ProofCertificate>,
     },
-    /// `instantiate(F, value)`, with `premises` the written `using` list.
-    /// Without a list, each instantiated guard must itself be an exact fact.
-    InstantiateUsing {
-        quantified: ClickProposition,
-        argument: ContractExpression,
-        premises: Option<Vec<ClickProposition>>,
+    Enumerate,
+    CloseUnreachable,
+    Rewrite(SyntaxProposition),
+    Preserve(SyntaxProposition),
+    /// Substitute consecutive universal binders, preserving the residual body and guards.
+    Instantiate {
+        quantified: SyntaxProposition,
+        arguments: Vec<SyntaxTerm>,
     },
     Have {
-        proposition: ClickProposition,
+        proposition: SyntaxProposition,
         proof: Box<ProofCertificate>,
     },
     Open {
-        resource: ResourceClause,
+        resource: OpenTarget,
         proof: Box<ProofCertificate>,
         /// The closing fold's proof of its one open body fact.
-        close_proof: Option<Box<ProofCertificate>>,
+        deferred_tail: Option<DeferredOpenTail>,
     },
     If {
-        condition: ClickProposition,
+        condition: SyntaxProposition,
         ensuring: Option<Vec<ProofAssertion>>,
         then_proof: Box<ProofCertificate>,
         else_proof: Box<ProofCertificate>,
     },
     Cases {
-        disjunction: ClickProposition,
+        disjunction: SyntaxProposition,
+        ensuring: Option<Vec<ProofAssertion>>,
         left_proof: Box<ProofCertificate>,
         right_proof: Box<ProofCertificate>,
     },
@@ -150,7 +168,13 @@ pub enum ProofStep {
         then_proof: Box<ProofCertificate>,
         else_proof: Box<ProofCertificate>,
     },
+    SwitchBranch {
+        ensuring: Option<Vec<ProofAssertion>>,
+        arms: Vec<(Option<i64>, ProofCertificate)>,
+    },
     CallOutcomes {
+        ensuring: Option<Vec<ProofAssertion>>,
+        payload_bindings: [Option<String>; 2],
         returned_proof: Box<ProofCertificate>,
         threw_proof: Box<ProofCertificate>,
     },
@@ -160,6 +184,7 @@ pub enum ProofStep {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CertificateStructuralClause {
     pub(super) region: CodeRegion,
+    pub(super) source_occurrence: Option<usize>,
     pub(super) label: Option<String>,
     pub(super) decreases: Option<TerminationMeasure>,
     pub(super) diverges: bool,
@@ -167,11 +192,13 @@ pub struct CertificateStructuralClause {
     pub(super) resources: Vec<ResourceClause>,
     pub(super) initialize_proof: Option<Box<ProofCertificate>>,
     pub(super) preserve_proof: Option<Box<ProofCertificate>>,
+    pub(super) otherwise_proof: Option<Box<ProofCertificate>>,
+    pub(super) ensuring: Option<Vec<ProofAssertion>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct CertificateStructuralItem {
-    pub(super) claim: ClickProposition,
+    pub(super) claim: SyntaxProposition,
     pub(super) name: Option<String>,
 }
 
@@ -179,6 +206,7 @@ pub(super) struct CertificateStructuralItem {
 pub enum CertificatePathSegment {
     MatchArm(usize),
     InvariantBody,
+    Conjunct(usize),
     LeftConjunct,
     RightConjunct,
     Tactic(usize),
@@ -190,11 +218,11 @@ pub enum CertificatePathSegment {
     ThrewBranch,
     LeftCase,
     RightCase,
-    InductionArm(usize),
     LoopInitialize,
     LoopPreserve,
-    LoopItem(usize),
+    LoopOtherwise,
     StepBody,
+    IntroBody,
     StepRequirement(usize),
 }
 
@@ -209,6 +237,7 @@ impl ProofCertificate {
         validate_certificate_tactics(tactics, &mut Vec::new())?;
         Ok(Self {
             pruned_execution_arm: false,
+            checked_branch_entry_steps: None,
             steps: std::sync::Arc::new(
                 tactics
                     .iter()
@@ -223,6 +252,7 @@ impl ProofCertificate {
         Self {
             steps: std::sync::Arc::new(Vec::new()),
             pruned_execution_arm: true,
+            checked_branch_entry_steps: None,
         }
     }
 
@@ -255,23 +285,24 @@ impl ProofCertificate {
         std::sync::Arc::ptr_eq(&self.steps, &other.steps)
     }
 
-    /// Serializes checked proof provenance as a certificate.
+    /// Serializes checked proof lineage as a certificate.
     ///
     /// This is the same admission rule [`Self::from_proof_tactics`] applies to
     /// source tactics: a certificate leaf must be surface-expressible and
     /// simple, and a structured step must own complete explicit child proofs.
     /// The two constructors share [`certificate_step_class`] and
-    /// [`CertificateError`] so provenance cannot smuggle in a leaf that source
+    /// [`CertificateError`] so lineage cannot smuggle in a leaf that source
     /// text could not spell.
     pub(crate) fn from_steps(steps: Vec<ProofStep>) -> Result<Self, ClickError> {
         validate_certificate_steps(&steps, &mut Vec::new()).map_err(|error| {
             ClickError::new(format!(
-                "proof provenance produced {error} as a certificate step, which no explicit \
+                "proof lineage produced {error} as a certificate step, which no explicit \
                  proof can spell"
             ))
         })?;
         let certificate = Self {
             pruned_execution_arm: false,
+            checked_branch_entry_steps: None,
             steps: std::sync::Arc::new(steps),
         };
         if certificate.contains_arithmetic_using() {
@@ -291,7 +322,7 @@ impl ProofCertificate {
     ) -> Result<Self, ClickError> {
         validate_certificate_steps(&steps, &mut Vec::new()).map_err(|error| {
             ClickError::new(format!(
-                "proof provenance produced {error} as a certificate step, which no explicit \
+                "proof lineage produced {error} as a certificate step, which no explicit \
                  proof can spell"
             ))
         })?;
@@ -304,12 +335,111 @@ impl ProofCertificate {
     pub(super) fn from_validated_steps(steps: Vec<ProofStep>) -> Self {
         Self {
             pruned_execution_arm: false,
+            checked_branch_entry_steps: None,
             steps: std::sync::Arc::new(steps),
         }
     }
 
+    pub(super) fn with_checked_branch_entry_steps(mut self, count: u8) -> Self {
+        self.checked_branch_entry_steps = Some(count);
+        self
+    }
+
     pub fn to_proof_tactics(&self) -> Vec<ProofTactic> {
-        self.steps.iter().map(ProofStep::to_proof_tactic).collect()
+        Self::steps_to_proof_tactics(self.steps())
+    }
+
+    fn steps_to_proof_tactics(steps: &[ProofStep]) -> Vec<ProofTactic> {
+        let mut tactics = Vec::with_capacity(steps.len());
+        for step in steps {
+            // A loop's back edge closes as a function's exit does: a bundle
+            // closed member by member, `have m by { ... }` for each and then
+            // the bundle from those facts, is written as those `have`s, and
+            // the end of the `maintain` script closes each member from them.
+            if let ProofStep::CloseInvariantsBy(body) = step
+                && let Some(members) = body.invariant_member_tactics()
+            {
+                tactics.extend(members);
+                continue;
+            }
+            tactics.push(step.to_proof_tactic());
+            if let ProofStep::Match {
+                continuation: Some(proof),
+                ..
+            } = step
+            {
+                tactics.extend(proof.to_proof_tactics());
+            }
+        }
+        tactics
+    }
+
+    /// Export a checked invariant bundle's members in declaration order.
+    /// The bundle planner may split conjunctions and introduce the guards
+    /// contributed by earlier invariants before reaching each member's `have`.
+    /// At the back edge those earlier members are already established, so the
+    /// written proof needs their `have`s, not the bundle's `both`/`intro` shell,
+    /// nor the `intro` blocks that open a member's own guards. Keep each
+    /// member body otherwise opaque: introductions inside it still belong to
+    /// that member's proof. Only walk this selected certificate, once.
+    fn invariant_member_tactics(&self) -> Option<Vec<ProofTactic>> {
+        let mut pending = vec![self.steps()];
+        let mut members = Vec::new();
+        while let Some(steps) = pending.pop() {
+            let steps = &steps[steps
+                .iter()
+                .take_while(|step| matches!(step, ProofStep::Intro))
+                .count()..];
+            let haves = steps
+                .iter()
+                .take_while(|step| matches!(step, ProofStep::Have { .. }))
+                .count();
+            if haves > 0 {
+                // As in a flat bundle, the trailing operations close the
+                // bundle from its published members; they are not source
+                // operations at an execution frontier.
+                for step in &steps[..haves] {
+                    let ProofStep::Have { proposition, proof } = step else {
+                        unreachable!()
+                    };
+                    if matches!(proof.steps(), [ProofStep::CloseByFact]) {
+                        continue;
+                    }
+                    // A member the planner guarded by earlier members, `have
+                    // g implies m by { intro() { ... } }`, is written as `have
+                    // m`: its guards are established here, and later proofs
+                    // at the back edge, such as the ranking measure's, cite
+                    // the member itself, as the bundle closure publishes it.
+                    let (mut proposition, mut proof) = (proposition, &**proof);
+                    while let SyntaxProposition::Implies(_, consequent) = proposition
+                        && let [ProofStep::IntroBlock { binder: None, body }] = proof.steps()
+                    {
+                        (proposition, proof) = (consequent, body);
+                    }
+                    members.push(ProofTactic::Have(ProofHave {
+                        proposition: proposition.clone(),
+                        proof: proof.to_source_proof(),
+                    }));
+                }
+                continue;
+            }
+            match steps {
+                [ProofStep::CloseByFact] => {}
+                [ProofStep::IntroBlock { binder: None, body }] => pending.push(body.steps()),
+                [
+                    ProofStep::Both {
+                        left_proof,
+                        right_proof,
+                        ..
+                    },
+                ] => {
+                    pending.push(right_proof.steps());
+                    pending.push(left_proof.steps());
+                }
+                _ => return None,
+            }
+        }
+        Some(members)
     }
 
     /// Returns whether this certificate contains the source-only arithmetic
@@ -336,26 +466,20 @@ pub(crate) fn proof_step_contains_arithmetic_using(step: &ProofStep) -> bool {
         while let Some(step) = pending.pop() {
             match step {
                 ProofStep::ArithmeticUsing(_) => return true,
-                ProofStep::Match { arms, .. } | ProofStep::StructuralInduct { arms, .. } => {
+                ProofStep::Match {
+                    arms, continuation, ..
+                } => {
                     for arm in arms {
                         pending.extend(arm.proof.steps.iter());
                     }
+                    if let Some(proof) = continuation {
+                        pending.extend(proof.steps.iter());
+                    }
                 }
                 ProofStep::CloseInvariantsBy(proof)
+                | ProofStep::IntroBlock { body: proof, .. }
                 | ProofStep::Have { proof, .. }
-                | ProofStep::Open {
-                    proof,
-                    close_proof: None,
-                    ..
-                } => pending.extend(proof.steps.iter()),
-                ProofStep::Open {
-                    proof,
-                    close_proof: Some(close_proof),
-                    ..
-                } => {
-                    pending.extend(proof.steps.iter());
-                    pending.extend(close_proof.steps.iter());
-                }
+                | ProofStep::Open { proof, .. } => pending.extend(proof.steps.iter()),
                 ProofStep::StepProved { step, proof } => {
                     pending.push(step);
                     match proof {
@@ -367,9 +491,15 @@ pub(crate) fn proof_step_contains_arithmetic_using(step: &ProofStep) -> bool {
                         }
                     }
                 }
+                ProofStep::All(arms) => {
+                    for arm in arms {
+                        pending.extend(arm.proof.steps.iter());
+                    }
+                }
                 ProofStep::Both {
                     left_proof,
                     right_proof,
+                    ..
                 }
                 | ProofStep::Cases {
                     left_proof,
@@ -389,15 +519,24 @@ pub(crate) fn proof_step_contains_arithmetic_using(step: &ProofStep) -> bool {
                 | ProofStep::CallOutcomes {
                     returned_proof: left_proof,
                     threw_proof: right_proof,
+                    ..
                 } => {
                     pending.extend(left_proof.steps.iter());
                     pending.extend(right_proof.steps.iter());
+                }
+                ProofStep::SwitchBranch { arms, .. } => {
+                    for (_, proof) in arms {
+                        pending.extend(proof.steps.iter());
+                    }
                 }
                 ProofStep::Loop(clause) => {
                     if let Some(proof) = clause.initialize_proof.as_deref() {
                         pending.extend(proof.steps.iter());
                     }
                     if let Some(proof) = clause.preserve_proof.as_deref() {
+                        pending.extend(proof.steps.iter());
+                    }
+                    if let Some(proof) = clause.otherwise_proof.as_deref() {
                         pending.extend(proof.steps.iter());
                     }
                 }
@@ -415,6 +554,7 @@ impl ProofCertificate {
         };
         Self {
             pruned_execution_arm: false,
+            checked_branch_entry_steps: None,
             steps: std::sync::Arc::new(
                 tactics
                     .iter()
@@ -430,6 +570,27 @@ impl ProofCertificate {
 }
 
 impl ProofStep {
+    pub(in crate::surface) fn ends_refuted_path(&self) -> bool {
+        match self {
+            Self::CloseUnreachable => true,
+            Self::Match { arms, .. } => {
+                !arms.is_empty()
+                    && arms.iter().all(|arm| {
+                        arm.proof
+                            .steps()
+                            .last()
+                            .is_some_and(Self::ends_refuted_path)
+                    })
+            }
+            Self::Open {
+                proof,
+                deferred_tail: None,
+                ..
+            } => proof.steps().last().is_some_and(Self::ends_refuted_path),
+            _ => false,
+        }
+    }
+
     pub(super) fn from_validated_tactic(tactic: &ProofTactic) -> Self {
         match tactic {
             ProofTactic::CloseInvariantsBy(body) => {
@@ -437,7 +598,22 @@ impl ProofStep {
                     body.iter().map(Self::from_validated_tactic).collect(),
                 )))
             }
+            ProofTactic::All(all) => Self::All(
+                all.arms
+                    .iter()
+                    .map(|arm| CertificateConjunct {
+                        proposition: arm.proposition.clone(),
+                        proof: ProofCertificate::from_validated_steps(
+                            arm.tactics
+                                .iter()
+                                .map(Self::from_validated_tactic)
+                                .collect(),
+                        ),
+                    })
+                    .collect(),
+            ),
             ProofTactic::Both(both) => Self::Both {
+                conjuncts: [None, None],
                 left_proof: Box::new(ProofCertificate::from_validated_steps(
                     both.left_tactics
                         .iter()
@@ -476,6 +652,7 @@ impl ProofStep {
             ProofTactic::Match(proof_match) => Self::Match {
                 scrutinee: proof_match.scrutinee.clone(),
                 ensuring: proof_match.ensuring.clone(),
+                continuation: None,
                 arms: proof_match
                     .arms
                     .iter()
@@ -492,34 +669,15 @@ impl ProofStep {
                     })
                     .collect(),
             },
-            ProofTactic::StructuralInduct {
-                parameter,
-                hypothesis,
-                arms,
-            } => Self::StructuralInduct {
-                parameter: parameter.clone(),
-                hypothesis: hypothesis.clone(),
-                arms: arms
-                    .iter()
-                    .map(|arm| CertificateInductionArm {
-                        type_name: arm.type_name.clone(),
-                        variant: arm.variant.clone(),
-                        bindings: arm.bindings.clone(),
-                        proof: Box::new(ProofCertificate::from_validated_steps(
-                            arm.tactics
-                                .iter()
-                                .map(Self::from_validated_tactic)
-                                .collect(),
-                        )),
-                    })
-                    .collect(),
-            },
-            ProofTactic::ApplyInduction { .. } => {
-                unreachable!("bare induction application is smart")
-            }
             ProofTactic::CloseInvariants => {
                 unreachable!("bare invariant closure is smart")
             }
+            ProofTactic::IntroBlock { binder, body } => Self::IntroBlock {
+                binder: binder.clone(),
+                body: Box::new(ProofCertificate::from_validated_steps(
+                    body.iter().map(Self::from_validated_tactic).collect(),
+                )),
+            },
             ProofTactic::Have(proof_have) => Self::Have {
                 proposition: proof_have.proposition.clone(),
                 proof: Box::new(ProofCertificate::from_validated_proof(&proof_have.proof)),
@@ -533,11 +691,7 @@ impl ProofStep {
                         .map(Self::from_validated_tactic)
                         .collect(),
                 )),
-                close_proof: proof_open.close_proof.as_ref().map(|body| {
-                    Box::new(ProofCertificate::from_validated_steps(
-                        body.iter().map(Self::from_validated_tactic).collect(),
-                    ))
-                }),
+                deferred_tail: proof_open.deferred_tail,
             },
             ProofTactic::If(proof_if) => Self::If {
                 condition: proof_if.condition.clone(),
@@ -561,6 +715,7 @@ impl ProofStep {
                 let (disjunction, left, right) = proof_cases.binary();
                 Self::Cases {
                     disjunction,
+                    ensuring: proof_cases.ensuring.clone(),
                     left_proof: Box::new(ProofCertificate::from_validated_steps(
                         left.iter().map(Self::from_validated_tactic).collect(),
                     )),
@@ -569,6 +724,24 @@ impl ProofStep {
                     )),
                 }
             }
+            ProofTactic::SwitchBranch(branch) => Self::SwitchBranch {
+                ensuring: branch.ensuring.clone(),
+                arms: branch
+                    .arms
+                    .iter()
+                    .map(|arm| {
+                        (
+                            arm.label,
+                            ProofCertificate::from_validated_steps(
+                                arm.tactics
+                                    .iter()
+                                    .map(Self::from_validated_tactic)
+                                    .collect(),
+                            ),
+                        )
+                    })
+                    .collect(),
+            },
             ProofTactic::Branch(proof_branch) => Self::Branch {
                 ensuring: proof_branch.ensuring.clone(),
                 then_proof: Box::new(ProofCertificate::from_validated_steps(
@@ -587,6 +760,8 @@ impl ProofStep {
                 )),
             },
             ProofTactic::CallOutcomes(proof_outcomes) => Self::CallOutcomes {
+                ensuring: proof_outcomes.ensuring.clone(),
+                payload_bindings: proof_outcomes.payload_bindings.clone(),
                 returned_proof: Box::new(ProofCertificate::from_validated_steps(
                     proof_outcomes
                         .returned_tactics
@@ -604,9 +779,11 @@ impl ProofStep {
             },
             ProofTactic::Loop(clause) => Self::Loop(CertificateStructuralClause {
                 region: clause.region,
+                source_occurrence: clause.source_occurrence,
                 label: clause.label.clone(),
                 decreases: clause.decreases.clone(),
                 diverges: clause.diverges,
+                ensuring: clause.ensuring.clone(),
                 resources: clause.resources.clone(),
                 items: clause
                     .items
@@ -624,6 +801,9 @@ impl ProofStep {
                     .preserve_proof
                     .as_ref()
                     .map(|proof| Box::new(ProofCertificate::from_validated_proof(proof))),
+                otherwise_proof: clause
+                    .otherwise_proof()
+                    .map(|proof| Box::new(ProofCertificate::from_validated_proof(proof))),
             }),
             _ => Self::from_leaf_tactic(tactic)
                 .expect("certificate validation admitted a non-surface tactic"),
@@ -637,28 +817,25 @@ impl ProofStep {
     /// never how one converts. A structured or smart tactic is `None`.
     pub(crate) fn from_leaf_tactic(tactic: &ProofTactic) -> Option<Self> {
         Some(match tactic {
+            ProofTactic::Finish => Self::Finish,
             ProofTactic::Mark(name) => Self::Mark(name.clone()),
+            ProofTactic::PointLet { name, point } => Self::PointLet {
+                name: name.clone(),
+                point: point.clone(),
+            },
             ProofTactic::Step => Self::Step,
             ProofTactic::StepBind(name) => Self::StepBind(name.clone()),
             ProofTactic::StepContract(name) => Self::StepContract(name.clone()),
             ProofTactic::StepCall(transport) => Self::StepCall(transport.clone()),
             ProofTactic::UserTactic(application) => Self::UserTactic(application.clone()),
-            ProofTactic::UnfoldPredicate(name) => Self::UnfoldPredicate(name.clone()),
-            ProofTactic::UnfoldFunction(application) => Self::UnfoldFunction(application.clone()),
-            ProofTactic::PeelFunction {
-                application,
-                premises,
-            } => Self::PeelFunction {
-                application: application.clone(),
-                premises: premises.clone(),
-            },
+            ProofTactic::Reveal(target) => Self::Reveal(target.clone()),
             ProofTactic::UnfoldResource(resource) => Self::UnfoldResource(resource.clone()),
             ProofTactic::UnfoldWitnesses { resource, names } => Self::UnfoldWitnesses {
                 resource: resource.clone(),
                 names: names.clone(),
             },
             ProofTactic::FoldResource(resource) => Self::FoldResource(resource.clone()),
-            ProofTactic::ConstructResource(resource) => Self::ConstructResource(resource.clone()),
+            ProofTactic::ReleaseView(resource) => Self::ReleaseView(resource.clone()),
             ProofTactic::Induct {
                 parameter,
                 hypothesis,
@@ -666,59 +843,86 @@ impl ProofStep {
                 parameter: parameter.clone(),
                 hypothesis: hypothesis.clone(),
             },
-            ProofTactic::ApplyInductionUsing {
+            ProofTactic::ApplyInduction {
                 hypothesis,
                 arguments,
-                premises,
-            } => Self::ApplyInductionUsing {
+            } => Self::ApplyInduction {
                 hypothesis: hypothesis.clone(),
                 arguments: arguments.clone(),
-                premises: premises.clone(),
             },
-            ProofTactic::ApplyTheoremUsing {
-                application,
-                premises,
-            } => Self::ApplyTheoremUsing {
-                application: application.clone(),
-                premises: premises.clone(),
-            },
+            ProofTactic::ApplyTheorem(application) => Self::ApplyTheorem(application.clone()),
+            ProofTactic::PlannedStep(step) => step.as_ref().clone(),
             ProofTactic::ObserveResource(resource) => Self::ObserveResource(resource.clone()),
+            ProofTactic::ObserveSubject(resource) => Self::ObserveSubject(resource.clone()),
             ProofTactic::Iterated(tactic) => Self::Iterated(tactic.clone()),
             ProofTactic::Witness(witness) => Self::Witness(witness.clone()),
             ProofTactic::LetSatisfy(binding) => Self::LetSatisfy(binding.clone()),
             ProofTactic::Choose(choice) => Self::Choose(choice.clone()),
-            ProofTactic::Assumption => Self::Assumption,
-            ProofTactic::Extract(proposition) => Self::Extract(proposition.clone()),
-            ProofTactic::Normalize => Self::Normalize,
-            ProofTactic::NormalizeUsing(premises) => Self::NormalizeUsing(premises.clone()),
-            ProofTactic::ArithmeticUsing(premises) => Self::ArithmeticUsing(premises.clone()),
-            ProofTactic::ArithmeticCertificate(certificate) => {
-                Self::ArithmeticCertificate(certificate.clone())
+            ProofTactic::CheckTerminationLocal(function) => {
+                Self::CheckTerminationLocal(function.clone())
             }
+            ProofTactic::CheckTerminationComponent { function, strict } => {
+                Self::CheckTerminationComponent {
+                    function: function.clone(),
+                    strict: *strict,
+                }
+            }
+            ProofTactic::CheckTerminationCallbacks => Self::CheckTerminationCallbacks,
+            ProofTactic::ApplyFact(fact) => Self::ApplyFact(fact.clone()),
+            ProofTactic::ApplyFactUsing { fact, premises } => Self::ApplyFactUsing {
+                fact: fact.clone(),
+                premises: premises.clone(),
+            },
+            ProofTactic::CloseByFact => Self::CloseByFact,
+            ProofTactic::CloseUnreachable => Self::CloseUnreachable,
+            ProofTactic::ArithmeticUsing(premises) => Self::ArithmeticUsing(premises.clone()),
+
             ProofTactic::Intro => Self::Intro,
             ProofTactic::IntroAs(name) => Self::IntroAs(name.clone()),
+            ProofTactic::IntroBinder(name) => Self::IntroBinder(name.clone()),
             ProofTactic::Enumerate => Self::Enumerate,
-            ProofTactic::Contradiction(proposition) => Self::Contradiction(proposition.clone()),
+            ProofTactic::Preserve(proposition) => Self::Preserve(proposition.clone()),
             ProofTactic::Rewrite(proposition) => Self::Rewrite(proposition.clone()),
-            ProofTactic::TransportUsing {
-                source,
-                target,
-                premises,
-            } => Self::TransportUsing {
-                source: source.clone(),
-                target: target.clone(),
-                premises: premises.clone(),
-            },
-            ProofTactic::InstantiateUsing {
+            ProofTactic::Instantiate {
                 quantified,
-                argument,
-                premises,
-            } => Self::InstantiateUsing {
+                arguments,
+            } => Self::Instantiate {
                 quantified: quantified.clone(),
-                argument: argument.clone(),
-                premises: premises.clone(),
+                arguments: arguments.clone(),
             },
             _ => return None,
+        })
+    }
+
+    /// Flatten a consecutive conjunction split using the surface goals
+    /// carried by its leaves. Unspelled children can replay internally but
+    /// cannot be printed as a source certificate.
+    fn named_conjunction_tactic(&self) -> Option<ProofAll> {
+        let mut pending = vec![(None, std::slice::from_ref(self))];
+        let mut leaves = Vec::new();
+        while let Some((label, steps)) = pending.pop() {
+            match steps {
+                [
+                    Self::Both {
+                        conjuncts,
+                        left_proof,
+                        right_proof,
+                    },
+                ] => {
+                    pending.push((conjuncts[1].as_deref(), right_proof.steps()));
+                    pending.push((conjuncts[0].as_deref(), left_proof.steps()));
+                }
+                _ => leaves.push((label?, steps)),
+            }
+        }
+        Some(ProofAll {
+            arms: leaves
+                .into_iter()
+                .map(|(label, steps)| ProofAllArm {
+                    proposition: label.clone(),
+                    tactics: ProofCertificate::steps_to_proof_tactics(steps),
+                })
+                .collect(),
         })
     }
 
@@ -727,14 +931,35 @@ impl ProofStep {
             Self::CloseInvariantsBy(body) => {
                 ProofTactic::CloseInvariantsBy(body.to_proof_tactics())
             }
+            Self::All(arms) => ProofTactic::All(ProofAll {
+                arms: arms
+                    .iter()
+                    .map(|arm| ProofAllArm {
+                        proposition: arm.proposition.clone(),
+                        tactics: arm.proof.to_proof_tactics(),
+                    })
+                    .collect(),
+            }),
             Self::Both {
                 left_proof,
                 right_proof,
-            } => ProofTactic::Both(ProofBoth {
-                left_tactics: left_proof.to_proof_tactics(),
-                right_tactics: right_proof.to_proof_tactics(),
-            }),
+                ..
+            } => {
+                if let Some(all) = self.named_conjunction_tactic() {
+                    ProofTactic::All(all)
+                } else {
+                    ProofTactic::Both(ProofBoth {
+                        left_tactics: left_proof.to_proof_tactics(),
+                        right_tactics: right_proof.to_proof_tactics(),
+                    })
+                }
+            }
+            Self::Finish => ProofTactic::Finish,
             Self::Mark(name) => ProofTactic::Mark(name.clone()),
+            Self::PointLet { name, point } => ProofTactic::PointLet {
+                name: name.clone(),
+                point: point.clone(),
+            },
             Self::StepProved { step, proof } => ProofTactic::StepProved {
                 step: Box::new(step.to_proof_tactic()),
                 proof: match proof {
@@ -758,22 +983,14 @@ impl ProofStep {
             Self::StepContract(name) => ProofTactic::StepContract(name.clone()),
             Self::StepCall(transport) => ProofTactic::StepCall(transport.clone()),
             Self::UserTactic(application) => ProofTactic::UserTactic(application.clone()),
-            Self::UnfoldPredicate(name) => ProofTactic::UnfoldPredicate(name.clone()),
-            Self::UnfoldFunction(application) => ProofTactic::UnfoldFunction(application.clone()),
-            Self::PeelFunction {
-                application,
-                premises,
-            } => ProofTactic::PeelFunction {
-                application: application.clone(),
-                premises: premises.clone(),
-            },
+            Self::Reveal(target) => ProofTactic::Reveal(target.clone()),
             Self::UnfoldResource(resource) => ProofTactic::UnfoldResource(resource.clone()),
             Self::UnfoldWitnesses { resource, names } => ProofTactic::UnfoldWitnesses {
                 resource: resource.clone(),
                 names: names.clone(),
             },
             Self::FoldResource(resource) => ProofTactic::FoldResource(resource.clone()),
-            Self::ConstructResource(resource) => ProofTactic::ConstructResource(resource.clone()),
+            Self::ReleaseView(resource) => ProofTactic::ReleaseView(resource.clone()),
             Self::Induct {
                 parameter,
                 hypothesis,
@@ -785,6 +1002,7 @@ impl ProofStep {
                 scrutinee,
                 ensuring,
                 arms,
+                ..
             } => ProofTactic::Match(std::sync::Arc::new(ProofMatch {
                 scrutinee: scrutinee.clone(),
                 ensuring: ensuring.clone(),
@@ -798,74 +1016,58 @@ impl ProofStep {
                     })
                     .collect(),
             })),
-            Self::StructuralInduct {
-                parameter,
-                hypothesis,
-                arms,
-            } => ProofTactic::StructuralInduct {
-                parameter: parameter.clone(),
-                hypothesis: hypothesis.clone(),
-                arms: arms
-                    .iter()
-                    .map(|arm| ProofInductionArm {
-                        type_name: arm.type_name.clone(),
-                        variant: arm.variant.clone(),
-                        bindings: arm.bindings.clone(),
-                        tactics: arm.proof.to_proof_tactics(),
-                    })
-                    .collect(),
-            },
-            Self::ApplyInductionUsing {
+            Self::ApplyInduction {
                 hypothesis,
                 arguments,
-                premises,
-            } => ProofTactic::ApplyInductionUsing {
+            } => ProofTactic::ApplyInduction {
                 hypothesis: hypothesis.clone(),
                 arguments: arguments.clone(),
-                premises: premises.clone(),
             },
-            Self::ApplyTheoremUsing {
-                application,
-                premises,
-            } => ProofTactic::ApplyTheoremUsing {
-                application: application.clone(),
-                premises: premises.clone(),
-            },
+            Self::ApplyTheorem(application) => ProofTactic::ApplyTheorem(application.clone()),
+            Self::ApplyPlannedTheorem { .. } => {
+                ProofTactic::PlannedStep(std::sync::Arc::new(self.clone()))
+            }
             Self::ObserveResource(resource) => ProofTactic::ObserveResource(resource.clone()),
+            Self::ObserveSubject(resource) => ProofTactic::ObserveSubject(resource.clone()),
             Self::Iterated(tactic) => ProofTactic::Iterated(tactic.clone()),
             Self::Witness(witness) => ProofTactic::Witness(witness.clone()),
             Self::LetSatisfy(binding) => ProofTactic::LetSatisfy(binding.clone()),
             Self::Choose(choice) => ProofTactic::Choose(choice.clone()),
-            Self::Assumption => ProofTactic::Assumption,
-            Self::Extract(proposition) => ProofTactic::Extract(proposition.clone()),
-            Self::Normalize => ProofTactic::Normalize,
-            Self::NormalizeUsing(premises) => ProofTactic::NormalizeUsing(premises.clone()),
-            Self::ArithmeticUsing(premises) => ProofTactic::ArithmeticUsing(premises.clone()),
-            Self::ArithmeticCertificate(certificate) => {
-                ProofTactic::ArithmeticCertificate(certificate.clone())
+            Self::CheckTerminationLocal(function) => {
+                ProofTactic::CheckTerminationLocal(function.clone())
             }
-            Self::Intro => ProofTactic::Intro,
-            Self::IntroAs(name) => ProofTactic::IntroAs(name.clone()),
-            Self::Enumerate => ProofTactic::Enumerate,
-            Self::Contradiction(proposition) => ProofTactic::Contradiction(proposition.clone()),
-            Self::Rewrite(proposition) => ProofTactic::Rewrite(proposition.clone()),
-            Self::TransportUsing {
-                source,
-                target,
-                premises,
-            } => ProofTactic::TransportUsing {
-                source: source.clone(),
-                target: target.clone(),
+            Self::CheckTerminationComponent { function, strict } => {
+                ProofTactic::CheckTerminationComponent {
+                    function: function.clone(),
+                    strict: *strict,
+                }
+            }
+            Self::CheckTerminationCallbacks => ProofTactic::CheckTerminationCallbacks,
+            Self::ApplyFact(fact) => ProofTactic::ApplyFact(fact.clone()),
+            Self::ApplyFactUsing { fact, premises } => ProofTactic::ApplyFactUsing {
+                fact: fact.clone(),
                 premises: premises.clone(),
             },
-            Self::InstantiateUsing {
+            Self::CloseByFact => ProofTactic::CloseByFact,
+            Self::CloseUnreachable => ProofTactic::CloseUnreachable,
+            Self::ArithmeticUsing(premises) => ProofTactic::ArithmeticUsing(premises.clone()),
+
+            Self::IntroBlock { binder, body } => ProofTactic::IntroBlock {
+                binder: binder.clone(),
+                body: body.to_proof_tactics(),
+            },
+            Self::Intro => ProofTactic::Intro,
+            Self::IntroAs(name) => ProofTactic::IntroAs(name.clone()),
+            Self::IntroBinder(name) => ProofTactic::IntroBinder(name.clone()),
+            Self::Enumerate => ProofTactic::Enumerate,
+            Self::Preserve(proposition) => ProofTactic::Preserve(proposition.clone()),
+            Self::Rewrite(proposition) => ProofTactic::Rewrite(proposition.clone()),
+            Self::Instantiate {
                 quantified,
-                argument,
-                premises,
-            } => ProofTactic::InstantiateUsing {
+                arguments,
+            } => ProofTactic::Instantiate {
                 quantified: quantified.clone(),
-                argument: argument.clone(),
-                premises: premises.clone(),
+                arguments: arguments.clone(),
             },
             Self::Have { proposition, proof } => ProofTactic::Have(ProofHave {
                 proposition: proposition.clone(),
@@ -874,12 +1076,32 @@ impl ProofStep {
             Self::Open {
                 resource,
                 proof,
-                close_proof,
+                deferred_tail,
             } => ProofTactic::Open(ProofOpen {
                 resource: resource.clone(),
                 tactics: proof.to_proof_tactics(),
-                close_proof: close_proof.as_ref().map(|body| body.to_proof_tactics()),
+                deferred_tail: *deferred_tail,
             }),
+            Self::If {
+                ensuring,
+                then_proof,
+                else_proof,
+                ..
+            } if let (Some(then_entry), Some(else_entry)) = (
+                then_proof.checked_branch_entry_steps,
+                else_proof.checked_branch_entry_steps,
+            ) =>
+            {
+                ProofTactic::Branch(ProofBranch {
+                    ensuring: ensuring.clone(),
+                    then_tactics: ProofCertificate::steps_to_proof_tactics(
+                        &then_proof.steps()[usize::from(then_entry)..],
+                    ),
+                    else_tactics: ProofCertificate::steps_to_proof_tactics(
+                        &else_proof.steps()[usize::from(else_entry)..],
+                    ),
+                })
+            }
             Self::If {
                 condition,
                 ensuring,
@@ -893,13 +1115,27 @@ impl ProofStep {
             }),
             Self::Cases {
                 disjunction,
+                ensuring,
                 left_proof,
                 right_proof,
-            } => ProofTactic::Cases(ProofCases::from_binary(
+            } => ProofTactic::Cases(ProofCases::from_binary_with_ensuring(
                 disjunction,
+                ensuring.clone(),
                 left_proof.to_proof_tactics(),
                 right_proof.to_proof_tactics(),
             )),
+            Self::SwitchBranch { ensuring, arms } => {
+                ProofTactic::SwitchBranch(std::sync::Arc::new(ProofSwitchBranch {
+                    ensuring: ensuring.clone(),
+                    arms: arms
+                        .iter()
+                        .map(|(label, proof)| ProofSwitchArm {
+                            label: *label,
+                            tactics: proof.to_proof_tactics(),
+                        })
+                        .collect(),
+                }))
+            }
             Self::Branch {
                 ensuring,
                 then_proof,
@@ -910,17 +1146,23 @@ impl ProofStep {
                 else_tactics: else_proof.to_proof_tactics(),
             }),
             Self::CallOutcomes {
+                ensuring,
+                payload_bindings,
                 returned_proof,
                 threw_proof,
             } => ProofTactic::CallOutcomes(ProofCallOutcomes {
+                ensuring: ensuring.clone(),
+                payload_bindings: payload_bindings.clone(),
                 returned_tactics: returned_proof.to_proof_tactics(),
                 threw_tactics: threw_proof.to_proof_tactics(),
             }),
             Self::Loop(clause) => ProofTactic::Loop(StructuralClause::from(StructuralClauseData {
                 region: clause.region,
+                source_occurrence: clause.source_occurrence,
                 label: clause.label.clone(),
                 decreases: clause.decreases.clone(),
                 diverges: clause.diverges,
+                ensuring: clause.ensuring.clone(),
                 resources: clause.resources.clone(),
                 items: clause
                     .items
@@ -938,7 +1180,11 @@ impl ProofStep {
                     .preserve_proof
                     .as_ref()
                     .map(|proof| proof.to_source_proof()),
-                scope: BTreeMap::new(),
+                otherwise_proof: clause
+                    .otherwise_proof
+                    .as_ref()
+                    .map(|proof| proof.to_source_proof()),
+                scope: BinderMap::new(),
             })),
         }
     }
@@ -965,7 +1211,8 @@ impl CertificateError {
     /// is required; saying which one and where is the whole diagnostic.
     pub fn message(&self) -> String {
         let tactic = match self.tactic_class {
-            TacticClass::Smart(kind) => format!("smart tactic `{}`", smart_tactic_spelling(kind)),
+            TacticClass::Smart(SmartSite::Implicit) => "the implicit closer".to_string(),
+            TacticClass::Smart(site) => format!("smart tactic `{}`", smart_site_spelling(site)),
             TacticClass::Control(_) => "a control tactic".to_string(),
             TacticClass::Simple(_) => "a step with no certificate form".to_string(),
             TacticClass::Sorry => "a `sorry` admission".to_string(),
@@ -975,21 +1222,22 @@ impl CertificateError {
             let segment = match segment {
                 CertificatePathSegment::MatchArm(index) => format!("match arm {index}"),
                 CertificatePathSegment::InvariantBody => "invariant body".to_string(),
+                CertificatePathSegment::Conjunct(index) => format!("conjunct {}", index + 1),
                 CertificatePathSegment::LeftConjunct => "left conjunct".to_string(),
                 CertificatePathSegment::RightConjunct => "right conjunct".to_string(),
                 CertificatePathSegment::Tactic(index) => format!("tactic {index}"),
                 CertificatePathSegment::HaveBody => "`have` body".to_string(),
-                CertificatePathSegment::OpenBody => "open scope".to_string(),
+                CertificatePathSegment::OpenBody => "with scope".to_string(),
                 CertificatePathSegment::ThenBranch => "then branch".to_string(),
                 CertificatePathSegment::ElseBranch => "else branch".to_string(),
                 CertificatePathSegment::ReturnedBranch => "returned branch".to_string(),
                 CertificatePathSegment::ThrewBranch => "threw branch".to_string(),
                 CertificatePathSegment::LeftCase => "left case".to_string(),
                 CertificatePathSegment::RightCase => "right case".to_string(),
-                CertificatePathSegment::InductionArm(index) => format!("induction arm {index}"),
                 CertificatePathSegment::LoopInitialize => "loop `initialize`".to_string(),
-                CertificatePathSegment::LoopPreserve => "loop `preserve`".to_string(),
-                CertificatePathSegment::LoopItem(index) => format!("loop item {index}"),
+                CertificatePathSegment::LoopPreserve => "loop `maintain`".to_string(),
+                CertificatePathSegment::LoopOtherwise => "loop `otherwise`".to_string(),
+                CertificatePathSegment::IntroBody => "intro body".to_string(),
                 CertificatePathSegment::StepBody => "step `by` body".to_string(),
                 CertificatePathSegment::StepRequirement(index) => {
                     format!("step `requires` entry {index}")
@@ -1008,17 +1256,14 @@ impl CertificateError {
     }
 }
 
-/// The source spelling of a smart tactic, for diagnostics.
-pub(super) fn smart_tactic_spelling(kind: SmartTacticKind) -> &'static str {
-    match kind {
-        SmartTacticKind::CloseInvariants => "close_invariants",
-        SmartTacticKind::Auto => "auto",
-        SmartTacticKind::ApplyTheorem => "apply",
-        SmartTacticKind::Arithmetic => "arithmetic",
-        SmartTacticKind::FactTransport => "transport",
-        SmartTacticKind::SmartExecute => "execute",
-        SmartTacticKind::ExecuteUntil => "execute_until",
-        SmartTacticKind::Simp => "simp",
+/// The source spelling of a smart site, for diagnostics.
+pub(super) fn smart_site_spelling(site: SmartSite) -> &'static str {
+    match site {
+        SmartSite::Engine(SmartTacticKind::Arithmetic) => "arithmetic",
+        SmartSite::Engine(SmartTacticKind::Solve) => "solve",
+        SmartSite::Engine(SmartTacticKind::Execute) => "implicit tail",
+        SmartSite::CloseInvariants => "close_invariants",
+        SmartSite::Implicit => "implicit tail",
     }
 }
 
@@ -1031,52 +1276,60 @@ pub(super) fn smart_tactic_spelling(kind: SmartTacticKind) -> &'static str {
 /// so validating a certificate costs one pass over its own steps.
 pub(super) fn certificate_step_class(step: &ProofStep) -> TacticClass {
     match step {
+        ProofStep::Finish => TacticClass::Control(ControlTactic::Finish),
         ProofStep::Mark(_) => TacticClass::Simple(SimpleTactic::Mark),
+        ProofStep::PointLet { .. } => TacticClass::Simple(SimpleTactic::PointLet),
         ProofStep::Step
         | ProofStep::StepBind(_)
         | ProofStep::StepContract(_)
         | ProofStep::StepCall(_) => TacticClass::Simple(SimpleTactic::StatementTransition),
         ProofStep::UserTactic(_) => TacticClass::Simple(SimpleTactic::UserTactic),
-        ProofStep::UnfoldPredicate(_) => TacticClass::Simple(SimpleTactic::UnfoldPredicate),
-        ProofStep::UnfoldFunction(_) | ProofStep::PeelFunction { .. } => {
-            TacticClass::Simple(SimpleTactic::UnfoldFunction)
-        }
+        ProofStep::Reveal(_) => TacticClass::Simple(SimpleTactic::Reveal),
         ProofStep::UnfoldResource(_) | ProofStep::UnfoldWitnesses { .. } => {
             TacticClass::Simple(SimpleTactic::UnfoldResource)
         }
-        ProofStep::ObserveResource(_) => TacticClass::Simple(SimpleTactic::ObserveResource),
+        ProofStep::ObserveResource(_) | ProofStep::ObserveSubject(_) => {
+            TacticClass::Simple(SimpleTactic::ObserveResource)
+        }
         ProofStep::Iterated(_) => TacticClass::Simple(SimpleTactic::IteratedOwnership),
         ProofStep::FoldResource(_) => TacticClass::Simple(SimpleTactic::FoldResource),
-        ProofStep::ConstructResource(_) => TacticClass::Simple(SimpleTactic::ConstructResource),
+        ProofStep::ReleaseView(_) => TacticClass::Simple(SimpleTactic::ReleaseView),
         ProofStep::Induct { .. } => TacticClass::Simple(SimpleTactic::Induct),
-        ProofStep::ApplyInductionUsing { .. } => TacticClass::Simple(SimpleTactic::ApplyInduction),
-        ProofStep::ApplyTheoremUsing { .. } => TacticClass::Simple(SimpleTactic::ApplyTheorem),
+        ProofStep::ApplyInduction { .. } => TacticClass::Simple(SimpleTactic::ApplyInduction),
+        ProofStep::ApplyFact(_)
+        | ProofStep::ApplyFactUsing { .. }
+        | ProofStep::ApplyTheorem(_)
+        | ProofStep::ApplyPlannedTheorem { .. } => TacticClass::Simple(SimpleTactic::ApplyTheorem),
         ProofStep::Witness(_) => TacticClass::Simple(SimpleTactic::Witness),
         ProofStep::LetSatisfy(_) => TacticClass::Simple(SimpleTactic::LetSatisfy),
         ProofStep::Choose(_) => TacticClass::Simple(SimpleTactic::Choose),
-        ProofStep::Assumption => TacticClass::Simple(SimpleTactic::Assumption),
-        ProofStep::Extract(_) => TacticClass::Simple(SimpleTactic::Extract),
-        ProofStep::Normalize | ProofStep::NormalizeUsing(_) => {
-            TacticClass::Simple(SimpleTactic::Normalize)
+        ProofStep::CheckTerminationLocal(_)
+        | ProofStep::CheckTerminationComponent { .. }
+        | ProofStep::CheckTerminationCallbacks => TacticClass::Simple(SimpleTactic::Termination),
+        ProofStep::CloseByFact | ProofStep::CloseUnreachable => {
+            TacticClass::Simple(SimpleTactic::CloseByFact)
         }
-        ProofStep::ArithmeticUsing(_) => TacticClass::Smart(SmartTacticKind::Arithmetic),
-        ProofStep::ArithmeticCertificate(_) => TacticClass::Simple(SimpleTactic::Arithmetic),
-        ProofStep::Intro | ProofStep::IntroAs(_) => TacticClass::Simple(SimpleTactic::Intro),
+        ProofStep::ArithmeticUsing(_) => TacticClass::smart(SmartTacticKind::Arithmetic),
+
+        ProofStep::Preserve(_) => TacticClass::Simple(SimpleTactic::FactTransport),
+        ProofStep::Intro | ProofStep::IntroAs(_) | ProofStep::IntroBinder(_) => {
+            TacticClass::Simple(SimpleTactic::Intro)
+        }
+        ProofStep::IntroBlock { .. } => TacticClass::Control(ControlTactic::Intro),
         ProofStep::Enumerate => TacticClass::Simple(SimpleTactic::Enumerate),
-        ProofStep::Contradiction(_) => TacticClass::Simple(SimpleTactic::Contradiction),
         ProofStep::Rewrite(_) => TacticClass::Simple(SimpleTactic::Rewrite),
-        ProofStep::TransportUsing { .. } => TacticClass::Simple(SimpleTactic::FactTransport),
-        ProofStep::InstantiateUsing { .. } => TacticClass::Simple(SimpleTactic::Instantiate),
+        ProofStep::Instantiate { .. } => TacticClass::Simple(SimpleTactic::Instantiate),
         ProofStep::CloseInvariantsBy(_) => TacticClass::Control(ControlTactic::CloseInvariants),
         ProofStep::StepProved { .. } => TacticClass::Control(ControlTactic::StepProofs),
-        ProofStep::Both { .. } => TacticClass::Control(ControlTactic::Both),
+        ProofStep::Both { .. } | ProofStep::All(_) => TacticClass::Control(ControlTactic::Both),
         ProofStep::Have { .. } => TacticClass::Control(ControlTactic::Have),
         ProofStep::Open { .. } => TacticClass::Control(ControlTactic::Open),
         ProofStep::If { .. } => TacticClass::Control(ControlTactic::If),
         ProofStep::Cases { .. } => TacticClass::Control(ControlTactic::Cases),
         ProofStep::Match { .. } => TacticClass::Control(ControlTactic::Match),
-        ProofStep::StructuralInduct { .. } => TacticClass::Control(ControlTactic::StructuralInduct),
-        ProofStep::Branch { .. } => TacticClass::Control(ControlTactic::Branch),
+        ProofStep::Branch { .. } | ProofStep::SwitchBranch { .. } => {
+            TacticClass::Control(ControlTactic::Branch)
+        }
         ProofStep::CallOutcomes { .. } => TacticClass::Control(ControlTactic::CallOutcomes),
         ProofStep::Loop(_) => TacticClass::Control(ControlTactic::Loop),
     }
@@ -1108,9 +1361,8 @@ pub(crate) fn validate_certificate_step(
 ) -> Result<(), CertificateError> {
     {
         path.push(CertificatePathSegment::Tactic(index));
-        // ArithmeticUsing remains accepted by the source-tactic constructor
-        // as a smart request, but generated certificate steps must already
-        // carry the checked structural ArithmeticCertificate provenance.
+        // Smart requests can be temporary source-constructor inputs, but
+        // retained proofs contain only their ordinary expanded steps.
         let result = match certificate_step_class(step) {
             tactic_class @ (TacticClass::Smart(_) | TacticClass::Sorry) => Err(CertificateError {
                 tactic_class,
@@ -1131,7 +1383,7 @@ pub(crate) fn validate_certificate_step(
                     if phase.is_none() {
                         path.push(segment);
                         result = Err(CertificateError {
-                            tactic_class: TacticClass::Smart(SmartTacticKind::Auto),
+                            tactic_class: TacticClass::Smart(SmartSite::Implicit),
                             path: path.clone(),
                         });
                         path.pop();
@@ -1171,6 +1423,15 @@ pub(super) fn validate_certificate_tactics(
                     result
                 }
                 TacticClass::Simple(_) => Ok(()),
+                TacticClass::Control(ControlTactic::Intro) => {
+                    let ProofTactic::IntroBlock { body, .. } = tactic else {
+                        unreachable!()
+                    };
+                    path.push(CertificatePathSegment::IntroBody);
+                    let result = validate_certificate_tactics(body, path);
+                    path.pop();
+                    result
+                }
                 TacticClass::Control(ControlTactic::StepProofs) => {
                     let ProofTactic::StepProved { proof, .. } = tactic else {
                         unreachable!("tactic class and variant must agree")
@@ -1196,18 +1457,27 @@ pub(super) fn validate_certificate_tactics(
                         }
                     }
                 }
-                TacticClass::Control(ControlTactic::Both) => {
-                    let ProofTactic::Both(both) = tactic else {
-                        unreachable!()
-                    };
-                    path.push(CertificatePathSegment::LeftConjunct);
-                    validate_certificate_tactics(&both.left_tactics, path)?;
-                    path.pop();
-                    path.push(CertificatePathSegment::RightConjunct);
-                    let result = validate_certificate_tactics(&both.right_tactics, path);
-                    path.pop();
-                    result
-                }
+                TacticClass::Control(ControlTactic::Both) => match tactic {
+                    ProofTactic::All(all) => {
+                        for (index, arm) in all.arms.iter().enumerate() {
+                            path.push(CertificatePathSegment::Conjunct(index));
+                            validate_certificate_tactics(&arm.tactics, path)?;
+                            path.pop();
+                        }
+                        Ok(())
+                    }
+                    ProofTactic::Both(both) => {
+                        path.push(CertificatePathSegment::LeftConjunct);
+                        validate_certificate_tactics(&both.left_tactics, path)?;
+                        path.pop();
+                        path.push(CertificatePathSegment::RightConjunct);
+                        let result = validate_certificate_tactics(&both.right_tactics, path);
+                        path.pop();
+                        result
+                    }
+                    _ => unreachable!("tactic class and variant must agree"),
+                },
+                TacticClass::Control(ControlTactic::Finish) => Ok(()),
                 tactic_class @ (TacticClass::Smart(_) | TacticClass::Sorry) => {
                     Err(CertificateError {
                         tactic_class,
@@ -1228,17 +1498,9 @@ pub(super) fn validate_certificate_tactics(
                         unreachable!("tactic class and variant must agree")
                     };
                     path.push(CertificatePathSegment::OpenBody);
-                    validate_certificate_tactics(&proof_open.tactics, path)?;
+                    let result = validate_certificate_tactics(&proof_open.tactics, path);
                     path.pop();
-                    match &proof_open.close_proof {
-                        Some(close_proof) => {
-                            path.push(CertificatePathSegment::StepBody);
-                            let result = validate_certificate_tactics(close_proof, path);
-                            path.pop();
-                            result
-                        }
-                        None => Ok(()),
-                    }
+                    result
                 }
                 TacticClass::Control(ControlTactic::If) => {
                     let ProofTactic::If(proof_if) = tactic else {
@@ -1289,22 +1551,17 @@ pub(super) fn validate_certificate_tactics(
                     }
                     result
                 }
-                TacticClass::Control(ControlTactic::StructuralInduct) => {
-                    let ProofTactic::StructuralInduct { arms, .. } = tactic else {
-                        unreachable!("tactic class and variant must agree")
-                    };
-                    let mut result = Ok(());
-                    for (arm_index, arm) in arms.iter().enumerate() {
-                        path.push(CertificatePathSegment::InductionArm(arm_index));
-                        result = validate_certificate_tactics(&arm.tactics, path);
-                        path.pop();
-                        if result.is_err() {
-                            break;
-                        }
-                    }
-                    result
-                }
                 TacticClass::Control(ControlTactic::Branch) => {
+                    if let ProofTactic::SwitchBranch(branch) = tactic {
+                        for (index, arm) in branch.arms.iter().enumerate() {
+                            path.push(CertificatePathSegment::MatchArm(index));
+                            let result = validate_certificate_tactics(&arm.tactics, path);
+                            path.pop();
+                            result?;
+                        }
+                        path.pop();
+                        continue;
+                    }
                     let ProofTactic::Branch(proof_branch) = tactic else {
                         unreachable!("tactic class and variant must agree")
                     };
@@ -1347,7 +1604,7 @@ pub(super) fn validate_certificate_tactics(
                     result = match loop_clause.initialize_proof() {
                         Some(proof) => validate_certificate_proof(proof, path),
                         None => Err(CertificateError {
-                            tactic_class: TacticClass::Smart(SmartTacticKind::Auto),
+                            tactic_class: TacticClass::Smart(SmartSite::Implicit),
                             path: path.clone(),
                         }),
                     };
@@ -1357,10 +1614,17 @@ pub(super) fn validate_certificate_tactics(
                         result = match loop_clause.preserve_proof() {
                             Some(proof) => validate_certificate_proof(proof, path),
                             None => Err(CertificateError {
-                                tactic_class: TacticClass::Smart(SmartTacticKind::Auto),
+                                tactic_class: TacticClass::Smart(SmartSite::Implicit),
                                 path: path.clone(),
                             }),
                         };
+                        path.pop();
+                    }
+                    if result.is_ok()
+                        && let Some(proof) = loop_clause.otherwise_proof()
+                    {
+                        path.push(CertificatePathSegment::LoopOtherwise);
+                        result = validate_certificate_proof(proof, path);
                         path.pop();
                     }
                     result
@@ -1379,11 +1643,11 @@ pub(super) fn validate_certificate_proof(
 ) -> Result<(), CertificateError> {
     match proof {
         SourceProof::Default => Err(CertificateError {
-            tactic_class: TacticClass::Smart(SmartTacticKind::Auto),
+            tactic_class: TacticClass::Smart(SmartSite::Implicit),
             path: path.clone(),
         }),
         SourceProof::Tactic(smart_tactic) => Err(CertificateError {
-            tactic_class: TacticClass::Smart(smart_tactic.kind()),
+            tactic_class: TacticClass::Smart(smart_tactic.site()),
             path: path.clone(),
         }),
         SourceProof::Script(tactics) => validate_certificate_tactics(tactics, path),

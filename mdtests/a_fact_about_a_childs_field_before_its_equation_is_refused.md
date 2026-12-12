@@ -42,9 +42,9 @@ int32 get(struct pair* p) {
     ensures result == x.first_v;
 } by {
     let { first: c, first_v: v } = unfold(x);
-    execute();
-    let x = fold(pair(p), { first_v: v }, { first: c });
-    simp();
+    step_until(function.exit);
+    let x = fold(pair(p), { first_v: v, first: c });
+    close();
 }
 ```
 

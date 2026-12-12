@@ -2,14 +2,14 @@ use super::*;
 
 fn nonnegative_i() -> SpecProposition {
     SpecProposition::Comparison {
-        left: SpecExpression::Value(CValue::Int32(Bitvector32Term::Constant(0))),
-        operator: CComparisonOperator::LessEqual,
-        right: SpecExpression::CExpression(c_variable("i")),
+        left: SpecExpression::value(crate::kernel::test_terms::int32_literal_value(0)),
+        operator: ComparisonOperator::LessEqual,
+        right: SpecExpression::ProgramExpression(crate::kernel::program_expression::variable("i")),
     }
 }
 
-fn check(proposition: SpecProposition) -> CLoopInvariantCheck {
-    CLoopInvariantCheck::new(proposition, None, None)
+fn check(proposition: SpecProposition) -> LoopInvariantCheck {
+    LoopInvariantCheck::new(proposition, None, None)
 }
 
 /// A loop head that cannot assume its invariants names the first declaration
@@ -17,7 +17,7 @@ fn check(proposition: SpecProposition) -> CLoopInvariantCheck {
 #[test]
 fn head_refusal_names_the_invariant_that_contradicts_the_ones_before_it() {
     let state =
-        CState::new().with_local("i", CValue::Int32(Bitvector32Term::Variable(Variable(7))));
+        ExecutionState::new().with_local("i", crate::kernel::test_terms::int32_variable_value(7));
     let checks = [
         check(nonnegative_i()),
         check(SpecProposition::Not(Box::new(nonnegative_i()))),
@@ -26,6 +26,7 @@ fn head_refusal_names_the_invariant_that_contradicts_the_ones_before_it() {
         &state,
         &state,
         &checks,
+        &IntegerTerm::var(Variable(9_999)),
         &PureFactContext::new(),
         &ExecutionFacts::new(),
         &[],
@@ -45,6 +46,7 @@ fn head_refusal_names_the_invariant_that_contradicts_the_ones_before_it() {
         &state,
         &state,
         &checks[..1],
+        &IntegerTerm::var(Variable(9_999)),
         &PureFactContext::new(),
         &ExecutionFacts::new(),
         &[],

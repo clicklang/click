@@ -5,19 +5,18 @@
 //! branch's obligation and semantic payload, but cannot construct or reuse
 //! identities independently of this collection.
 
-use super::{PersistentOrderedSet, ProofFacts};
+use super::PureFactStore;
 use crate::persistent::PersistentMap;
 use std::sync::Arc;
 
 /// Path-local state shared by one open proof branch.
 ///
 /// `E` is an opaque language attachment during the boundary migration. The
-/// kernel owns the fact and unfold state and the persistent branch shape; it
+/// kernel owns the facts and the persistent branch shape; it
 /// never interprets `E` as evidence.
 #[derive(Clone)]
 pub(crate) struct ProofBranchState<E> {
-    pub(crate) facts: ProofFacts,
-    pub(crate) unfolded_predicates: PersistentOrderedSet<String>,
+    pub(crate) facts: PureFactStore,
     pub(crate) execution: Option<Arc<E>>,
 }
 
@@ -55,25 +54,37 @@ impl BranchId {
 
 /// Identity of one audited split within a proof lineage.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct SplitId(u64);
+pub(crate) struct SplitId {
+    index: u64,
+    parent: BranchId,
+    exhaustive_cases: bool,
+}
 
 impl SplitId {
     pub(crate) fn owns<const ARMS: usize>(&self, branches: [BranchId; ARMS]) -> bool {
+        self.owns_slice(&branches)
+    }
+
+    pub(super) fn owns_slice(&self, branches: &[BranchId]) -> bool {
         branches
             .iter()
             .enumerate()
-            .all(|(arm, branch)| branch.0 == self.0 + 1 + arm as u64)
+            .all(|(arm, branch)| branch.0 == self.index + 1 + arm as u64)
     }
 
     pub(crate) fn follows(&self, branch: BranchId) -> bool {
-        branch.0 < self.0
+        self.parent == branch
+    }
+
+    pub(super) fn is_exhaustive_cases(&self) -> bool {
+        self.exhaustive_cases
     }
 
     /// Whether `branch` is one of the `arms` identities this split reserved.
     /// A decided fixed-width split joins its one feasible arm in both
     /// positions, so this is the per-arm form of [`Self::owns`].
     pub(crate) fn reserves(&self, branch: BranchId, arms: usize) -> bool {
-        branch.0 > self.0 && branch.0 <= self.0 + arms as u64
+        branch.0 > self.index && branch.0 <= self.index + arms as u64
     }
 }
 
@@ -89,6 +100,7 @@ pub(crate) struct ProofBranches<B> {
     /// exactly which judgment the completed proof discharged.
     root: Arc<B>,
     next_id: u64,
+    has_closed_branch: bool,
 }
 
 impl<B: Clone> ProofBranches<B> {
@@ -98,11 +110,16 @@ impl<B: Clone> ProofBranches<B> {
             open: PersistentMap::default().with_inserted(BranchId::ROOT, branch.clone()),
             root: Arc::new(branch),
             next_id: BranchId::ROOT.0 + 1,
+            has_closed_branch: false,
         }
     }
 
     pub(crate) fn root_branch(&self) -> &B {
         &self.root
+    }
+
+    pub(super) fn same_lineage(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.root, &other.root)
     }
 
     pub(crate) fn get(&self, at: BranchId) -> Option<&B> {
@@ -134,6 +151,7 @@ impl<B: Clone> ProofBranches<B> {
             open: self.open.with_inserted(at, branch),
             root: self.root.clone(),
             next_id: self.next_id,
+            has_closed_branch: self.has_closed_branch,
         }
     }
 
@@ -147,6 +165,7 @@ impl<B: Clone> ProofBranches<B> {
             open: self.open.without_key(&at),
             root: self.root.clone(),
             next_id: self.next_id,
+            has_closed_branch: self.has_closed_branch,
         }
     }
 
@@ -160,12 +179,21 @@ impl<B: Clone> ProofBranches<B> {
             open: self.open.with_inserted(at, branch),
             root: self.root.clone(),
             next_id: self.next_id,
+            has_closed_branch: self.has_closed_branch,
         }
     }
 
     /// Closes a branch. Its identity remains retired in this lineage.
     pub(crate) fn close_at(&self, at: BranchId) -> Self {
-        self.without_at(at)
+        Self {
+            has_closed_branch: true,
+            ..self.without_at(at)
+        }
+    }
+
+    /// Whether any judgment in this lineage has already been discharged.
+    pub(crate) fn has_closed_branch(&self) -> bool {
+        self.has_closed_branch
     }
 
     /// Replaces one branch with a fixed number of labeled sibling branches.
@@ -174,11 +202,66 @@ impl<B: Clone> ProofBranches<B> {
         at: BranchId,
         arms: [B; ARMS],
     ) -> (SplitId, [BranchId; ARMS], Self) {
+        self.split_at_inner(at, arms, false)
+    }
+
+    pub(super) fn split_cases_at(
+        &self,
+        at: BranchId,
+        arms: [B; 2],
+    ) -> (SplitId, [BranchId; 2], Self) {
+        self.split_at_inner(at, arms, true)
+    }
+
+    pub(super) fn split_match_cases_at(
+        &self,
+        at: BranchId,
+        arms: Vec<B>,
+    ) -> (SplitId, Vec<BranchId>, Self) {
+        debug_assert!(self.open.contains_key(&at));
+        let split = SplitId {
+            index: self.next_id,
+            parent: at,
+            exhaustive_cases: true,
+        };
+        let mut open = self.open.without_key(&at);
+        let ids = arms
+            .into_iter()
+            .enumerate()
+            .map(|(offset, arm)| {
+                let id = BranchId(self.next_id + 1 + offset as u64);
+                open = open.with_inserted(id, arm);
+                id
+            })
+            .collect::<Vec<_>>();
+        let next_id = self.next_id + 1 + ids.len() as u64;
+        (
+            split,
+            ids,
+            Self {
+                open,
+                root: self.root.clone(),
+                next_id,
+                has_closed_branch: self.has_closed_branch,
+            },
+        )
+    }
+
+    fn split_at_inner<const ARMS: usize>(
+        &self,
+        at: BranchId,
+        arms: [B; ARMS],
+        exhaustive_cases: bool,
+    ) -> (SplitId, [BranchId; ARMS], Self) {
         debug_assert!(
             self.open.contains_key(&at),
             "an audited split requires the addressed open branch"
         );
-        let split = SplitId(self.next_id);
+        let split = SplitId {
+            index: self.next_id,
+            parent: at,
+            exhaustive_cases,
+        };
         let ids = std::array::from_fn(|arm| BranchId(self.next_id + 1 + arm as u64));
         let mut open = self.open.without_key(&at);
         for (id, branch) in ids.iter().zip(arms) {
@@ -191,6 +274,7 @@ impl<B: Clone> ProofBranches<B> {
                 open,
                 root: self.root.clone(),
                 next_id: self.next_id + 1 + ARMS as u64,
+                has_closed_branch: self.has_closed_branch,
             },
         )
     }
@@ -205,7 +289,11 @@ impl<B: Clone> ProofBranches<B> {
             self.open.contains_key(&at),
             "an audited split requires the addressed open branch"
         );
-        let split = SplitId(self.next_id);
+        let split = SplitId {
+            index: self.next_id,
+            parent: at,
+            exhaustive_cases: false,
+        };
         let ids = std::array::from_fn(|arm| BranchId(self.next_id + 1 + arm as u64));
         (
             split,
@@ -214,6 +302,7 @@ impl<B: Clone> ProofBranches<B> {
                 open: self.open.without_key(&at),
                 root: self.root.clone(),
                 next_id: self.next_id + 1 + ARMS as u64,
+                has_closed_branch: self.has_closed_branch,
             },
         )
     }
@@ -227,6 +316,7 @@ impl<B: Clone> ProofBranches<B> {
                 open: self.open.with_inserted(id, branch),
                 root: self.root.clone(),
                 next_id: self.next_id + 1,
+                has_closed_branch: self.has_closed_branch,
             },
         )
     }
@@ -258,6 +348,7 @@ impl<B: Clone> ProofBranches<B> {
             open: open.with_inserted(parent, branch),
             root: self.root.clone(),
             next_id: self.next_id,
+            has_closed_branch: self.has_closed_branch,
         })
     }
 
@@ -284,6 +375,7 @@ impl<B: Clone> ProofBranches<B> {
             open: open.with_inserted(parent, branch),
             root: self.root.clone(),
             next_id: self.next_id,
+            has_closed_branch: self.has_closed_branch,
         })
     }
 
@@ -319,7 +411,14 @@ mod tests {
         let (split, ids, branches) = branches.begin_split::<2>(BranchId::ROOT);
         let branches = branches.insert_existing_at(ids[0], "then");
 
-        assert_eq!(split, SplitId(2));
+        assert_eq!(
+            split,
+            SplitId {
+                index: 2,
+                parent: BranchId::ROOT,
+                exhaustive_cases: false,
+            }
+        );
         assert_eq!(ids, [BranchId(3), BranchId(4)]);
         assert_eq!(branches.get(ids[0]), Some(&"then"));
         assert_eq!(branches.get(ids[1]), None);

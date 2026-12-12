@@ -1,0 +1,180 @@
+{
+  "schema": 1,
+  "units": {
+    "copies": {
+      "language": "rust",
+      "lock": {
+        "envelope": 1,
+        "frontend": {
+          "identity": "df7480f0d0ff533c4239edccb00ca77727d5743387aaa485ac5aff933eabca9c",
+          "name": "charon"
+        },
+        "rust": {
+          "frontend": {
+            "click_version": "0.1.0",
+            "compiler_commit": "923c95cdf5ba65cea505aa2ea829f578e1506ed8",
+            "extractor_revision": "5d6b812e5f77dbf3d7f66c21b9b57091f0e084cb",
+            "extractor_version": "0.1.279",
+            "profile": "cd1ca7859f005e20d5211850322a37059b3c50e734584f64d53d513b0210fe76"
+          },
+          "schema": 9,
+          "source": "5bd9c68a1828650d102163e5f1b7d16537faeabf630b4c3d429d366b000d8604"
+        },
+        "sources": {
+          "copies.rs": {
+            "artifact": {
+              "bytes": 53953,
+              "path": ".click/captures/copies/copies.rs.ullbc",
+              "sha256": "0caa0f33eca6f30c233fdbd53e95c3d02e9638a9307735cdabdbc99901dab60e"
+            },
+            "identity": "af9866035777aff912cc4bcee332e97f2f4c7437eb3fb9fb7e93ac32d90d15f0",
+            "inputs": {
+              "copies.rs": "5bd9c68a1828650d102163e5f1b7d16537faeabf630b4c3d429d366b000d8604"
+            }
+          }
+        },
+        "unit": "0deeb80580f7482b7887e1c482540250b2d2f6f746afb579fb6e42920cde7538"
+      }
+    },
+    "mutable": {
+      "language": "rust",
+      "lock": {
+        "envelope": 1,
+        "frontend": {
+          "identity": "df7480f0d0ff533c4239edccb00ca77727d5743387aaa485ac5aff933eabca9c",
+          "name": "charon"
+        },
+        "rust": {
+          "frontend": {
+            "click_version": "0.1.0",
+            "compiler_commit": "923c95cdf5ba65cea505aa2ea829f578e1506ed8",
+            "extractor_revision": "5d6b812e5f77dbf3d7f66c21b9b57091f0e084cb",
+            "extractor_version": "0.1.279",
+            "profile": "cd1ca7859f005e20d5211850322a37059b3c50e734584f64d53d513b0210fe76"
+          },
+          "schema": 9,
+          "source": "02a4446b8c4409074ba8c5b5dde3f47501c76c3f03aace0b39a276531f37191b"
+        },
+        "sources": {
+          "mutable.rs": {
+            "artifact": {
+              "bytes": 64920,
+              "path": ".click/captures/mutable/mutable.rs.ullbc",
+              "sha256": "356c5f893bce2d22fa24aa4f2ea45ab6171a929b31ac9e939e14962a384ed304"
+            },
+            "identity": "01dc7b8988d57a4c657f21ebb8e71b71a68b42beeff884dd6ea166e2b68e086f",
+            "inputs": {
+              "mutable.rs": "02a4446b8c4409074ba8c5b5dde3f47501c76c3f03aace0b39a276531f37191b"
+            }
+          }
+        },
+        "unit": "6d331e82c1668df2fbb5ec73783277fcf969d368e46f7d687116a7e0e05c5e62"
+      }
+    },
+    "retained": {
+      "language": "rust",
+      "lock": {
+        "envelope": 1,
+        "frontend": {
+          "identity": "df7480f0d0ff533c4239edccb00ca77727d5743387aaa485ac5aff933eabca9c",
+          "name": "charon"
+        },
+        "rust": {
+          "frontend": {
+            "click_version": "0.1.0",
+            "compiler_commit": "923c95cdf5ba65cea505aa2ea829f578e1506ed8",
+            "extractor_revision": "5d6b812e5f77dbf3d7f66c21b9b57091f0e084cb",
+            "extractor_version": "0.1.279",
+            "profile": "cd1ca7859f005e20d5211850322a37059b3c50e734584f64d53d513b0210fe76"
+          },
+          "schema": 9,
+          "source": "3c08d1a067e05051670f547a6f5b3603748a6109a37edfd1799e26c07e9c1660"
+        },
+        "sources": {
+          "retained.rs": {
+            "artifact": {
+              "bytes": 104736,
+              "path": ".click/captures/retained/retained.rs.ullbc",
+              "sha256": "299fb011f47b76c4f8116f6060f97db1f515d143c26963d54f52b93e5db5f02d"
+            },
+            "identity": "b7fcb3035986c587cb101b7005c6c1b13fd823d654a67672bfb9f5af634113f2",
+            "inputs": {
+              "retained.rs": "3c08d1a067e05051670f547a6f5b3603748a6109a37edfd1799e26c07e9c1660"
+            }
+          }
+        },
+        "unit": "1a6c6c68faa694c2698450a880f2c4cd7085141c179e75a9a78df092f66f4d87"
+      }
+    },
+    "split": {
+      "language": "rust",
+      "lock": {
+        "envelope": 1,
+        "frontend": {
+          "identity": "df7480f0d0ff533c4239edccb00ca77727d5743387aaa485ac5aff933eabca9c",
+          "name": "charon"
+        },
+        "rust": {
+          "frontend": {
+            "click_version": "0.1.0",
+            "compiler_commit": "923c95cdf5ba65cea505aa2ea829f578e1506ed8",
+            "extractor_revision": "5d6b812e5f77dbf3d7f66c21b9b57091f0e084cb",
+            "extractor_version": "0.1.279",
+            "profile": "cd1ca7859f005e20d5211850322a37059b3c50e734584f64d53d513b0210fe76"
+          },
+          "schema": 9,
+          "source": "ee4d1e1be97add652cf9f7afe320b9c7623cc4e8e0c316ad73ba9ca938d1b76d"
+        },
+        "sources": {
+          "split.rs": {
+            "artifact": {
+              "bytes": 56186,
+              "path": ".click/captures/split/split.rs.ullbc",
+              "sha256": "0fd71f994aaa62ebc036547844bfd425a6415eac366cf0bb56766af327577674"
+            },
+            "identity": "bf2eff2978b51519bd0e51f3f62706e4a47807382ce7af8e06ad7dad23be40e2",
+            "inputs": {
+              "split.rs": "ee4d1e1be97add652cf9f7afe320b9c7623cc4e8e0c316ad73ba9ca938d1b76d"
+            }
+          }
+        },
+        "unit": "8b7c6eec1c9665f966b500277915ec2b939e1829545bb54b5d45722e0e3e7aef"
+      }
+    },
+    "widths": {
+      "language": "rust",
+      "lock": {
+        "envelope": 1,
+        "frontend": {
+          "identity": "df7480f0d0ff533c4239edccb00ca77727d5743387aaa485ac5aff933eabca9c",
+          "name": "charon"
+        },
+        "rust": {
+          "frontend": {
+            "click_version": "0.1.0",
+            "compiler_commit": "923c95cdf5ba65cea505aa2ea829f578e1506ed8",
+            "extractor_revision": "5d6b812e5f77dbf3d7f66c21b9b57091f0e084cb",
+            "extractor_version": "0.1.279",
+            "profile": "cd1ca7859f005e20d5211850322a37059b3c50e734584f64d53d513b0210fe76"
+          },
+          "schema": 9,
+          "source": "1158abf65d154d87fd67f4547861e1f1f74ba6648b3a7b8b761836c398a782c3"
+        },
+        "sources": {
+          "widths.rs": {
+            "artifact": {
+              "bytes": 135016,
+              "path": ".click/captures/widths/widths.rs.ullbc",
+              "sha256": "2a7648723d3a8a094ac40bdac8db75efd7ff92625f656fa64b1a8df89c7af460"
+            },
+            "identity": "980c365225e4e1dbac12125e5aefb37e138e1aa5aee6fd9e7547efa777212c6f",
+            "inputs": {
+              "widths.rs": "1158abf65d154d87fd67f4547861e1f1f74ba6648b3a7b8b761836c398a782c3"
+            }
+          }
+        },
+        "unit": "8e6cf48970c4deff8cba5e5de1610afd77dd14d74e67bf5eddbf4ce3ec9576dc"
+      }
+    }
+  }
+}

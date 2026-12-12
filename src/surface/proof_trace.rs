@@ -1,19 +1,24 @@
 //! Opt-in observations of checked proof steps for CLI diagnostics.
 //! The trace is diagnostic only; no recorded text participates in checking.
 
-use crate::kernel::ContractPathPreparationFailure;
+#[cfg(test)]
+use crate::kernel::CompareRelation;
 use crate::kernel::proof::BranchId;
-use crate::kernel::{Bitvector32Term, ConditionTerm, Pointer, Proposition, SharedCMemory};
+use crate::kernel::{
+    Address, KernelTerm, LoadKind, MachineIntegerType, ProgramPoint, Proposition, SharedMemory,
+};
 use crate::source::SourcePosition;
 use crate::surface::proof_diagnostics::ProofDiagnosticState;
-use crate::surface::proof_diagnostics::render::{self, SnapshotLabels};
+use crate::surface::proof_diagnostics::render::{self, MemoryStateLabels};
 use std::any::Any;
-use std::cell::{LazyCell, RefCell};
+use std::cell::{Cell, LazyCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 struct Capture {
     function: String,
+    node_keys: HashMap<usize, Box<dyn Any>>,
     steps: HashMap<usize, TraceStep>,
     branches: HashMap<usize, TraceBranch>,
     joins: HashMap<usize, TraceJoin>,
@@ -25,7 +30,7 @@ struct Capture {
 
 struct TraceRetainedPath {
     names: Option<Box<dyn ProofDiagnosticState>>,
-    claim: String,
+    claim: crate::surface::ClaimId,
     completed: bool,
     /// A loop phase's path, recorded while the function's own
     /// path is still being driven. It is rendered only for a target that
@@ -33,7 +38,7 @@ struct TraceRetainedPath {
     nested: bool,
     path_index: usize,
     lineage: Vec<TracePathNode>,
-    /// Retain the checked provenance chain until the CLI has rendered it.
+    /// Retain the checked lineage chain until the CLI has rendered it.
     _retained: Box<dyn Any>,
 }
 
@@ -76,7 +81,12 @@ pub(super) struct TraceJoin {
     pub more_facts: usize,
     /// One arm ran the source continuation before a terminal join.
     pub continuation_arm: Option<usize>,
-    /// Keeps arm provenance alive so later proof attempts cannot recycle its
+    /// How many function outcome paths each arm of a terminal join
+    /// contributes, then-arm paths first; `None` for a join whose arms
+    /// continue. Recorded only while tracing, it selects the arm that holds
+    /// a failing path.
+    pub arm_paths: Option<[usize; 2]>,
+    /// Keeps arm evidence alive so later proof attempts cannot recycle its
     /// pointer identities.
     pub _retained: Box<dyn Any>,
 }
@@ -135,28 +145,56 @@ pub(super) struct TraceStep {
     pub transport: Option<[TraceFact; 2]>,
     pub resources: Vec<TraceResourceChange>,
     pub more_resources: usize,
+    /// The written smart tactic, or elided form, whose search produced this
+    /// step ([`smart_origin`]); `None` for a step the script wrote.
+    pub origin: Option<&'static str>,
+    /// The step as `click expand` would write it, when a search chose one of
+    /// its arguments (a `using` list).
+    pub chosen: Option<String>,
+    /// Cached cells this step's stores dropped, each beside the cell it
+    /// wrote, with the index disequality the store reads to keep one.
+    pub forgotten_cells: Vec<TraceForgottenCell>,
+}
+
+/// A cached cell a checked step's store dropped. Read from the step's own
+/// memory delta, the same bounded inspection the implicit tail's store
+/// search makes; the store itself records nothing.
+pub(super) struct TraceForgottenCell {
+    pub cell: Address,
+    pub store: Address,
+    /// The two cells as the statement's C locals spelled them, `q[0]`.
+    pub spelled: [Option<String>; 2],
+    pub indices_differ: Proposition,
 }
 
 /// Values observed at one accepted load statement. The retained theorem's
-/// entry state supplies the snapshot; the outcome supplies the produced value.
+/// entry state supplies the state; the outcome supplies the produced value.
 pub(super) struct TraceLoad {
     pub target: String,
-    pub value: crate::kernel::CValue,
-    pub address: crate::kernel::CValue,
-    pub memory: SharedCMemory,
+    pub value: crate::kernel::StoredProgramValue,
+    pub address: crate::kernel::StoredProgramValue,
+    pub memory: SharedMemory,
 }
 
 impl TraceLoad {
-    fn append(&self, output: &mut String, labels: &mut SnapshotLabels, indent: &str) {
-        let snapshot = labels.snapshot_name(self.memory.memory());
-        let identity = |value: &crate::kernel::CValue, labels: &mut SnapshotLabels| match value {
-            crate::kernel::CValue::Pointer(pointer) => labels.pointer_value_name(pointer.pointer()),
-            _ => render::render_c_value_labeled(value, labels),
+    fn append(&self, output: &mut String, labels: &mut MemoryStateLabels, indent: &str) {
+        let retained_state = labels.memory_state_name(self.memory.memory());
+        let identity = |value: &crate::kernel::StoredProgramValue,
+                        labels: &mut MemoryStateLabels| {
+            if let Some(pointer) = value.root().and_then(|root| root.pointer_payload())
+                && let Ok(address) = pointer.node().address.written()
+            {
+                return labels.pointer_value_name(address);
+            }
+            if let Some(pointer) = value.pointer() {
+                return labels.pointer_value_name(pointer.address());
+            }
+            render::source_stored_value(value, labels)
         };
         let value = identity(&self.value, labels);
         let address = identity(&self.address, labels);
         output.push_str(&format!(
-            "\n{indent}produces {} = {value}\n{indent}read: at({snapshot}, load_function_pointer({address}))",
+            "\n{indent}produces {} = {value}\n{indent}read: load_function_pointer({address}) in {retained_state}",
             trace_text(&self.target, 240),
         ));
     }
@@ -177,25 +215,21 @@ pub(super) struct TraceFact {
 }
 
 /// Source spelling recovered against the read's own state. The memory is
-/// retained until report rendering so unnamed snapshots share report labels.
+/// retained until report rendering so unnamed states share report labels.
 #[derive(Clone)]
 pub(super) struct PointerTraceView {
     pub text: String,
-    pub snapshot: Option<(SharedCMemory, Option<String>)>,
+    pub retained_state: Option<(ProgramPoint, Option<String>)>,
 }
 
 impl PointerTraceView {
-    fn point(&self, labels: &mut SnapshotLabels) -> Option<String> {
-        self.snapshot.as_ref().map(|(memory, name)| {
-            name.clone()
-                .unwrap_or_else(|| labels.snapshot_name(memory.memory()))
-        })
-    }
-
-    fn render(&self, labels: &mut SnapshotLabels) -> String {
+    fn render(&self, labels: &mut MemoryStateLabels) -> String {
         let text = trace_text(&self.text, 240);
-        match self.point(labels) {
-            Some(point) => format!("at({}, {text})", trace_text(&point, 128)),
+        match &self.retained_state {
+            Some((_, Some(point))) => format!("at({}, {text})", trace_text(point, 128)),
+            Some((point, None)) => {
+                format!("{text} in {}", labels.read_state_name(point))
+            }
             None => text,
         }
     }
@@ -206,10 +240,10 @@ impl PointerTraceView {
 pub(super) struct ChildArgumentTrace {
     child: String,
     index: usize,
-    actual: Pointer,
-    required: Pointer,
-    related: Vec<Pointer>,
-    views: HashMap<Pointer, PointerTraceView>,
+    actual: Address,
+    required: Address,
+    related: Vec<Address>,
+    views: HashMap<Address, PointerTraceView>,
 }
 
 impl ChildArgumentTrace {
@@ -227,9 +261,9 @@ impl ChildArgumentTrace {
             return None;
         };
         let (
-            Some(crate::kernel::CValue::Pointer(actual)),
-            Some(crate::kernel::CValue::Pointer(required)),
-        ) = (actual.as_c_value(), required.as_c_value())
+            Some(crate::kernel::ProgramValue::Pointer(actual)),
+            Some(crate::kernel::ProgramValue::Pointer(required)),
+        ) = (actual.as_program_value(), required.as_program_value())
         else {
             return None;
         };
@@ -237,10 +271,10 @@ impl ChildArgumentTrace {
             views: HashMap::new(),
             child: child.clone(),
             index: *index,
-            actual: actual.pointer().clone(),
-            required: required.pointer().clone(),
+            actual: actual.address().clone(),
+            required: required.address().clone(),
             related: assumptions
-                .exact_pointer_aliases(actual.pointer())
+                .exact_pointer_aliases(actual.address())
                 .take(4)
                 .cloned()
                 .collect(),
@@ -249,7 +283,7 @@ impl ChildArgumentTrace {
 
     pub(super) fn name_values(
         &mut self,
-        mut name: impl FnMut(&Pointer, &Pointer) -> Option<[PointerTraceView; 2]>,
+        mut name: impl FnMut(&Address, &Address) -> Option<[PointerTraceView; 2]>,
     ) {
         for other in std::iter::once(&self.required).chain(&self.related) {
             if let Some([actual, required]) = name(&self.actual, other) {
@@ -259,30 +293,30 @@ impl ChildArgumentTrace {
         }
     }
 
-    fn value(&self, pointer: &Pointer, labels: &mut SnapshotLabels) -> String {
+    fn value(&self, pointer: &Address, labels: &mut MemoryStateLabels) -> String {
         if let Some(view) = self.views.get(pointer) {
             view.render(labels)
-        } else if pointer == &Pointer::null() {
+        } else if pointer == &Address::null() {
             "0 (null pointer)".into()
-        } else if let Some(Bitvector32Term::MemoryLoad(memory, address, _)) =
-            pointer_definition(pointer)
+        } else if let Some(definition) = pointer_definition(pointer)
+            && let Some((point, address, _)) = definition.borrowed_read_descriptor()
         {
             format!(
-                "at({}, pointer_read(address {}))",
-                labels.snapshot_name(memory.memory()),
-                labels.pointer_value_name(&address)
+                "pointer_read(address {}, memory {})",
+                labels.pointer_value_name(address),
+                labels.read_state_name(point)
             )
         } else {
             labels.pointer_value_name(pointer)
         }
     }
 
-    pub(super) fn append_to(&self, trace: &mut String, labels: &mut SnapshotLabels) {
+    pub(super) fn append_to(&self, trace: &mut String, labels: &mut MemoryStateLabels) {
         let comparison = self.render(labels);
         trace.push_str(&comparison);
     }
 
-    pub(super) fn render(&self, labels: &mut SnapshotLabels) -> String {
+    pub(super) fn render(&self, labels: &mut MemoryStateLabels) -> String {
         let _typed = crate::surface::proof_diagnostics::render::TypedNotationScope::enter();
         let actual = self.value(&self.actual, labels);
         let required = self.value(&self.required, labels);
@@ -296,8 +330,8 @@ impl ChildArgumentTrace {
                 "\n    potentially relevant known equalities (selected by shared supplied value):",
             );
             for pointer in &self.related {
-                let fact = Proposition::ConditionIs(
-                    ConditionTerm::pointer_equal(self.actual.clone(), pointer.clone()),
+                let fact = Proposition::condition_is(
+                    crate::kernel::StoredConditionTerm::address_equal(&self.actual, pointer),
                     true,
                 );
                 output.push_str(&format!(
@@ -309,22 +343,16 @@ impl ChildArgumentTrace {
                 "\n    selection is diagnostic guidance, not an explanation of why equality failed",
             );
         }
-        output.push_str("\n    defining snapshots identify original reads; different snapshots alone do not establish unequal values");
+        output.push_str("\n    defining memory states identify original reads; different states alone do not establish unequal values");
         output
     }
 }
 
-pub(super) fn pointer_definition(pointer: &Pointer) -> Option<Bitvector32Term> {
-    crate::kernel::logical_pointer_read_term(pointer).or_else(|| {
-        let read = pointer.as_loaded_value()?;
-        (read.displacement == crate::kernel::PointerOffsetTerm::Constant(0)).then(|| {
-            Bitvector32Term::MemoryLoad(
-                read.defining_memory,
-                Box::new(read.defining_address),
-                crate::kernel::LoadKind::Bits32,
-            )
-        })
-    })
+pub(super) fn pointer_definition(pointer: &Address) -> Option<KernelTerm> {
+    Some(
+        crate::kernel::logical_pointer_read_cell(pointer)?
+            .scalar_operand(MachineIntegerType::Int32, LoadKind::Int32),
+    )
 }
 
 /// The generated equation connecting a canonical load value to its raw
@@ -335,121 +363,60 @@ pub(super) fn visible_checked_fact(fact: &Proposition) -> bool {
     !crate::kernel::is_load_variable_defining_fact(fact) && !fact.is_kernel_authority()
 }
 
-/// The exact check that failed after the written proof completed. A completed
-/// script has no failing proof node, so it cannot use a node-lineage trace.
-/// These facts come from the certification context at the failed check.
-pub(super) struct CertificationTraceState {
-    goal: Proposition,
-    available: Vec<Proposition>,
-    available_count: usize,
-}
-
-impl CertificationTraceState {
-    pub(super) fn from_failure(failure: &ContractPathPreparationFailure) -> Option<Self> {
-        Some(Self {
-            goal: failure.obligation.clone()?,
-            available: failure.available.clone(),
-            available_count: failure.available_count,
-        })
-    }
-}
-
-fn traced_read(term: &Bitvector32Term) -> Option<(SharedCMemory, Pointer)> {
-    match term {
-        Bitvector32Term::MemoryLoad(memory, pointer, _) => {
-            Some((memory.clone(), pointer.as_ref().clone()))
-        }
-        Bitvector32Term::Variable(variable) => {
-            crate::kernel::registered_load_for_variable(variable)
-        }
-        _ => None,
-    }
-}
-
-impl ProofDiagnosticState for CertificationTraceState {
-    fn kernel_goal(&self) -> Option<&Proposition> {
-        Some(&self.goal)
-    }
-
-    fn premises(&self, _limit: usize) -> Vec<&Proposition> {
-        Vec::new()
-    }
-
-    fn premise_count(&self) -> usize {
-        0
-    }
-
-    fn proof_trace(
-        &self,
-        _claim: &str,
-        labels: &mut SnapshotLabels,
-        _tactic_location: &dyn Fn(&[usize]) -> Option<(String, SourcePosition)>,
-        _branch_arm: &dyn Fn(&[usize], &SourcePosition) -> Option<usize>,
-        _have_body_contains: &dyn Fn(&[usize], &SourcePosition) -> bool,
-        _target: Option<&SourcePosition>,
-    ) -> Option<String> {
-        let mut output =
-            String::from("  certification trace (facts available at the failed check):");
-        let mut relevant = Vec::new();
-        let mut different_snapshots = false;
-        if let Proposition::ConditionIs(
-            ConditionTerm::Bitvector32Equal(needed_left, needed_right),
-            true,
-        ) = &self.goal
-            && let Some((needed_memory, needed_pointer)) = traced_read(needed_left)
-        {
-            let needed_snapshot = labels.snapshot_name(needed_memory.memory());
-            for fact in &self.available {
-                let Proposition::ConditionIs(ConditionTerm::Bitvector32Equal(left, right), true) =
-                    fact
-                else {
-                    continue;
-                };
-                let Some((known_memory, known_pointer)) = traced_read(left) else {
-                    continue;
-                };
-                if known_pointer == needed_pointer && right == needed_right {
-                    relevant.push(fact);
-                    if known_memory != needed_memory {
-                        different_snapshots = true;
-                        output.push_str(&format!(
-                            "\n    same address and required value: known at {}, needed at {}",
-                            labels.snapshot_name(known_memory.memory()),
-                            needed_snapshot,
-                        ));
-                    }
-                }
-            }
-            if different_snapshots {
-                output.push_str(
-                    "\n    certification did not establish that these snapshot reads agree",
-                );
-            }
-        }
-        if relevant.is_empty() {
-            relevant.extend(self.available.iter().take(8));
-        }
-        let shown = relevant.len();
-        output.push_str(&format!(
-            "\n    checked facts (showing {} of {}):",
-            shown, self.available_count,
-        ));
-        for fact in relevant {
-            let description = render::render_proposition_labeled(fact, labels);
-            let description = trace_text(&description, 512);
-            output.push_str("\n    fact: ");
-            output.push_str(&description);
-        }
-        if shown < self.available_count {
-            output.push_str("\n    … <other available facts omitted>");
-        }
-        append_legend(&mut output, labels);
-        Some(output)
-    }
-}
-
 thread_local! {
     static CAPTURE: RefCell<Option<Capture>> = const { RefCell::new(None) };
+    static IMPLICIT_STEP: Cell<Option<&'static str>> = const { Cell::new(None) };
+    /// The written tactics running under a trace, innermost last: the name
+    /// of a smart tactic or elided form, or `None` for a simple tactic,
+    /// whose checked steps are its own.
+    static ORIGINS: RefCell<Vec<Option<&'static str>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Attributes checked steps and errors to the proof operation running them.
+pub(super) struct TraceOrigin {
+    tracing: bool,
+    previous_implicit_step: Option<&'static str>,
+}
+
+impl TraceOrigin {
+    pub(super) fn enter(smart: Option<&'static str>) -> Self {
+        Self::enter_step(smart, None)
+    }
+
+    pub(super) fn enter_implicit(step: &'static str) -> Self {
+        Self::enter_step(Some(step), Some(step))
+    }
+
+    fn enter_step(smart: Option<&'static str>, implicit_step: Option<&'static str>) -> Self {
+        let tracing = CAPTURE.with(|slot| slot.borrow().is_some());
+        if tracing {
+            ORIGINS.with(|origins| origins.borrow_mut().push(smart));
+        }
+        Self {
+            tracing,
+            previous_implicit_step: IMPLICIT_STEP.replace(implicit_step),
+        }
+    }
+}
+
+impl Drop for TraceOrigin {
+    fn drop(&mut self) {
+        if self.tracing {
+            ORIGINS.with(|origins| origins.borrow_mut().pop());
+        }
+        IMPLICIT_STEP.set(self.previous_implicit_step);
+    }
+}
+
+/// The current implicit operation, even when proof tracing is disabled.
+pub(super) fn implicit_step() -> Option<&'static str> {
+    IMPLICIT_STEP.get()
+}
+
+/// The smart tactic or elided form whose search is checking steps now: the
+/// innermost written tactic, when it is one.
+pub(super) fn smart_origin() -> Option<&'static str> {
+    ORIGINS.with(|origins| origins.borrow().last().copied().flatten())
 }
 
 /// Scope tracing to one named function on the verification thread.
@@ -465,6 +432,7 @@ pub fn with_proof_trace<R>(function: &str, verify: impl FnOnce() -> R) -> R {
     let prior = CAPTURE.with(|slot| {
         slot.replace(Some(Capture {
             function: function.to_owned(),
+            node_keys: HashMap::new(),
             steps: HashMap::new(),
             branches: HashMap::new(),
             joins: HashMap::new(),
@@ -478,14 +446,35 @@ pub fn with_proof_trace<R>(function: &str, verify: impl FnOnce() -> R) -> R {
     verify()
 }
 
-pub(super) fn enabled_for(claim: &str) -> bool {
+pub(super) fn enabled_for(claim: &crate::surface::ClaimId) -> bool {
     CAPTURE.with(|slot| {
         slot.borrow().as_ref().is_some_and(|capture| {
-            claim
-                .strip_prefix(&capture.function)
-                .is_some_and(|tail| tail.starts_with('.') || tail.is_empty())
+            // No declaration owns program termination; its trace unit is
+            // named by the claim itself.
+            let unit = if claim.is_program_termination() {
+                claim.as_str()
+            } else {
+                claim.owner()
+            };
+            unit == capture.function
         })
     })
+}
+
+/// Keep a recorded node's allocation reserved until the trace ends. A discarded
+/// search candidate can drop its node and ancestors immediately, but a later
+/// checked node must never inherit its observations through address reuse.
+pub(super) fn trace_node_key<T: 'static>(node: &Arc<T>) -> usize {
+    let key = Arc::as_ptr(node) as usize;
+    CAPTURE.with(|slot| {
+        if let Some(capture) = slot.borrow_mut().as_mut() {
+            capture
+                .node_keys
+                .entry(key)
+                .or_insert_with(|| Box::new(Arc::downgrade(node)));
+        }
+    });
+    key
 }
 
 pub(super) fn has_recorded_step(node: usize) -> bool {
@@ -583,7 +572,7 @@ pub(super) fn register_scope(root: usize, parent_lineage: TraceLineage, retained
 }
 
 pub(super) fn record_accepted_path(
-    claim: &str,
+    claim: &crate::surface::ClaimId,
     path_index: usize,
     nested: bool,
     lineage: Vec<TracePathNode>,
@@ -594,7 +583,7 @@ pub(super) fn record_accepted_path(
 }
 
 pub(super) fn record_unfinished_path(
-    claim: &str,
+    claim: &crate::surface::ClaimId,
     path_index: usize,
     lineage: Vec<TracePathNode>,
     retained: Box<dyn Any>,
@@ -603,10 +592,10 @@ pub(super) fn record_unfinished_path(
     record_retained_path(claim, path_index, true, false, lineage, retained, names);
 }
 
-/// Written steps whose final certification was refused are a checked prefix,
+/// Written steps preceding a refused contract completion are a checked prefix,
 /// not an accepted path and not an abandoned search candidate.
 pub(super) fn record_certification_failure_path(
-    claim: &str,
+    claim: &crate::surface::ClaimId,
     path_index: usize,
     lineage: Vec<TracePathNode>,
     retained: Box<dyn Any>,
@@ -616,7 +605,7 @@ pub(super) fn record_certification_failure_path(
 }
 
 fn record_retained_path(
-    claim: &str,
+    claim: &crate::surface::ClaimId,
     path_index: usize,
     nested: bool,
     completed: bool,
@@ -629,7 +618,7 @@ fn record_retained_path(
         let Some(capture) = slot.as_mut() else { return };
         capture.retained_paths.push(TraceRetainedPath {
             names,
-            claim: claim.to_owned(),
+            claim: claim.clone(),
             completed,
             nested,
             path_index,
@@ -643,13 +632,14 @@ fn record_retained_path(
 /// arm lineages it replaced, so an earlier call remains visible without
 /// including abandoned smart-search candidates.
 pub(super) fn render(
-    claim: &str,
+    claim: &crate::surface::ClaimId,
     lineage: &[TracePathNode],
-    labels: &mut SnapshotLabels,
+    labels: &mut MemoryStateLabels,
     tactic_location: &dyn Fn(&[usize]) -> Option<(String, SourcePosition)>,
     branch_arm: &dyn Fn(&[usize], &SourcePosition) -> Option<usize>,
     have_body_contains: &dyn Fn(&[usize], &SourcePosition) -> bool,
     target: Option<&SourcePosition>,
+    failing_path: Option<usize>,
 ) -> Option<String> {
     let _typed = crate::surface::proof_diagnostics::render::TypedNotationScope::enter();
     CAPTURE.with(|slot| {
@@ -666,6 +656,7 @@ pub(super) fn render(
             branch_arm,
             have_body_contains,
             target,
+            failing_path,
         );
         if let Some(target) = target
             && !reached
@@ -676,9 +667,9 @@ pub(super) fn render(
             for path in capture
                 .retained_paths
                 .iter()
-                .filter(|path| path.claim == claim)
+                .filter(|path| &path.claim == claim)
             {
-                let mut path_labels = SnapshotLabels::default();
+                let mut path_labels = MemoryStateLabels::default();
                 if let Some(names) = &path.names {
                     names.register_names(&mut path_labels);
                 }
@@ -690,6 +681,7 @@ pub(super) fn render(
                     branch_arm,
                     have_body_contains,
                     Some(target),
+                    None,
                 );
                 if reached {
                     *labels = path_labels;
@@ -706,7 +698,7 @@ pub(super) fn render(
 /// certification. A target inside one path selects that path; without a
 /// target, the first accepted path is a representative execution route.
 pub(crate) fn render_accepted(
-    labels: &mut SnapshotLabels,
+    labels: &mut MemoryStateLabels,
     tactic_location: &dyn Fn(&str, &[usize]) -> Option<(String, SourcePosition)>,
     branch_arm: &dyn Fn(&str, &[usize], &SourcePosition) -> Option<usize>,
     have_body_contains: &dyn Fn(&str, &[usize], &SourcePosition) -> bool,
@@ -736,18 +728,18 @@ pub(crate) fn render_accepted(
                     .filter(|path| path.completed && path.nested && target.is_some()),
             );
         for path in paths {
-            let locate = |indices: &[usize]| tactic_location(&path.claim, indices);
+            let locate = |indices: &[usize]| tactic_location(path.claim.as_str(), indices);
             let arm = |indices: &[usize], position: &SourcePosition| {
-                branch_arm(&path.claim, indices, position)
+                branch_arm(path.claim.as_str(), indices, position)
             };
             let body = |indices: &[usize], position: &SourcePosition| {
-                have_body_contains(&path.claim, indices, position)
+                have_body_contains(path.claim.as_str(), indices, position)
             };
             let mut path_labels = if path.completed {
-                SnapshotLabels::default()
+                MemoryStateLabels::default()
             } else {
                 // The rejected fact was printed before this prefix. Its
-                // snapshot and value identities must remain the same here.
+                // state and value identities must remain the same here.
                 labels.clone()
             };
             if let Some(names) = &path.names {
@@ -761,6 +753,7 @@ pub(crate) fn render_accepted(
                 &arm,
                 &body,
                 target,
+                None,
             );
             if target.is_none() || reached {
                 *labels = path_labels;
@@ -790,14 +783,18 @@ pub(crate) fn render_accepted(
     })
 }
 
+/// `failing_path` is the index of the function outcome path a failure
+/// lies on, when the failure names one: a terminal join shows the arm that
+/// holds it.
 fn render_lineage(
     capture: &Capture,
     lineage: &[TracePathNode],
-    labels: &mut SnapshotLabels,
+    labels: &mut MemoryStateLabels,
     tactic_location: &dyn Fn(&[usize]) -> Option<(String, SourcePosition)>,
     branch_arm: &dyn Fn(&[usize], &SourcePosition) -> Option<usize>,
     have_body_contains: &dyn Fn(&[usize], &SourcePosition) -> bool,
     target: Option<&SourcePosition>,
+    failing_path: Option<usize>,
 ) -> (String, bool) {
     let mut output = String::from("  proof trace (checked tactics and branch facts):");
     let mut segments = vec![lineage];
@@ -826,6 +823,7 @@ fn render_lineage(
             branch_arm,
             have_body_contains,
             target,
+            failing_path,
             depth,
             &mut shown,
             &mut done,
@@ -854,11 +852,12 @@ fn append_path(
     output: &mut String,
     capture: &Capture,
     lineage: &[TracePathNode],
-    labels: &mut SnapshotLabels,
+    labels: &mut MemoryStateLabels,
     tactic_location: &dyn Fn(&[usize]) -> Option<(String, SourcePosition)>,
     branch_arm: &dyn Fn(&[usize], &SourcePosition) -> Option<usize>,
     have_body_contains: &dyn Fn(&[usize], &SourcePosition) -> bool,
     target: Option<&SourcePosition>,
+    failing_path: Option<usize>,
     mut depth: usize,
     shown: &mut usize,
     done: &mut bool,
@@ -925,6 +924,7 @@ fn append_path(
                     branch_arm,
                     have_body_contains,
                     target,
+                    None,
                     depth + 1,
                     shown,
                     done,
@@ -966,7 +966,24 @@ fn append_path(
                                 .flatten()
                         })
                     });
+                // A failure on one outcome path of a terminal join lies in
+                // the arm that contributed that path; within the arm, its
+                // index counts from the arm's first path.
+                let failing_arm = failing_path.zip(join.arm_paths).and_then(|(path, counts)| {
+                    if path < counts[0] {
+                        Some((0, path))
+                    } else {
+                        (path - counts[0] < counts[1]).then(|| (1, path - counts[0]))
+                    }
+                });
+                let continues = selected_arm.is_none() && failing_arm.is_some();
+                let selected_arm = selected_arm.or(failing_arm.map(|(arm, _)| arm));
                 if let Some(arm) = selected_arm {
+                    let arm_failing_path = match failing_arm {
+                        Some((failing, index)) if failing == arm => Some(index),
+                        _ if join.arm_paths.is_none() => failing_path,
+                        _ => None,
+                    };
                     detail.push_str(&format!(
                         "\n{indent}{header} ({} arm)",
                         branch.arm_names[arm]
@@ -988,14 +1005,20 @@ fn append_path(
                         branch_arm,
                         have_body_contains,
                         target,
+                        arm_failing_path,
                         depth + 1,
                         shown,
                         done,
                         reached,
                     );
-                    *done = true;
+                    // The arm a target selected ran the rest of the source;
+                    // the arm a failing path selected ends at function exit,
+                    // and the outcome proof's own steps follow the join.
+                    if !continues {
+                        *done = true;
+                    }
                 } else {
-                    detail.push_str(&format!("\n{indent}{header}"));
+                    detail.push_str(&format!("\n{indent}{header} (joined)"));
                     append_added_facts(&mut detail, &join.facts, labels, &format!("{indent}  "));
                     if join.more_facts > 0 {
                         detail.push_str(&format!(
@@ -1065,18 +1088,31 @@ fn append_path(
                 *done = true;
                 break;
             }
+            let header = trace_header(
+                step.header.trim(),
+                step.source_tactic_path.as_deref(),
+                tactic_location,
+            );
+            let origin = step
+                .origin
+                .filter(|origin| {
+                    header
+                        .rsplit_once(": ")
+                        .is_none_or(|(_, kind)| kind != *origin)
+                })
+                .map(|origin| format!(" (from `{origin}`)"))
+                .unwrap_or_default();
             detail.push_str(&format!(
                 "\n{indent}{}",
-                trace_text(
-                    &trace_header(
-                        step.header.trim(),
-                        step.source_tactic_path.as_deref(),
-                        tactic_location,
-                    ),
-                    240
-                )
+                trace_text(&format!("{header}{origin}"), 240)
             ));
             let detail_indent = format!("{indent}  ");
+            if let Some(chosen) = &step.chosen {
+                detail.push_str(&format!(
+                    "\n{detail_indent}chosen: {}",
+                    trace_text(chosen, 480)
+                ));
+            }
             if let Some([source, target]) = &step.transport {
                 for (name, fact) in [("source", source), ("target", target)] {
                     detail.push_str(&format!(
@@ -1107,6 +1143,26 @@ fn append_path(
             if step.load.is_some() && step.read_equalities.is_empty() {
                 detail.push_str(&format!(
                     "\n{detail_indent}no checked read equalities admitted by this step"
+                ));
+            }
+            for forgotten in &step.forgotten_cells {
+                let [cell, store] = [
+                    (&forgotten.spelled[0], &forgotten.cell),
+                    (&forgotten.spelled[1], &forgotten.store),
+                ]
+                .map(|(spelled, pointer)| match spelled {
+                    Some(spelled) => format!("`{spelled}`"),
+                    None => render::render_cell_address(pointer, labels),
+                });
+                let fact = render::render_proposition_labeled(&forgotten.indices_differ, labels);
+                detail.push_str(&format!(
+                    "\n{detail_indent}{}",
+                    trace_text(
+                        &format!(
+                            "forgets cached {cell} beside the store to {store}: the store keeps it only on the stated fact {fact}"
+                        ),
+                        480
+                    )
                 ));
             }
             for resource in &step.resources {
@@ -1170,6 +1226,7 @@ fn append_path(
                 branch_arm,
                 have_body_contains,
                 target,
+                None,
                 depth + 1,
                 shown,
                 done,
@@ -1214,7 +1271,7 @@ fn source_same(position: &SourcePosition, target: &SourcePosition) -> bool {
 fn append_read_equalities(
     output: &mut String,
     equalities: &[TraceFact],
-    labels: &mut SnapshotLabels,
+    labels: &mut MemoryStateLabels,
     indent: &str,
 ) {
     let _typed = crate::surface::proof_diagnostics::render::TypedNotationScope::enter();
@@ -1229,7 +1286,7 @@ fn append_read_equalities(
 fn append_added_facts(
     output: &mut String,
     facts: &[TraceFact],
-    labels: &mut SnapshotLabels,
+    labels: &mut MemoryStateLabels,
     indent: &str,
 ) {
     let _typed = crate::surface::proof_diagnostics::render::TypedNotationScope::enter();
@@ -1244,7 +1301,7 @@ fn append_added_facts(
     }
 }
 
-pub(super) fn append_legend(trace: &mut String, labels: &mut SnapshotLabels) {
+pub(super) fn append_legend(trace: &mut String, labels: &mut MemoryStateLabels) {
     let _typed = crate::surface::proof_diagnostics::render::TypedNotationScope::enter();
     let legend = labels.trace_legend();
     if legend.is_empty() {
@@ -1267,18 +1324,120 @@ fn trace_text(text: &str, max_bytes: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{Bitvector32Term, CMemory, Pointer, PointerBlock, PointerOffsetTerm};
+    use crate::kernel::StoredConditionTerm;
+    use crate::surface::tests::raw_machine_comparison;
+
+    #[test]
+    fn a_recorded_node_keeps_its_address_after_the_candidate_is_dropped() {
+        with_proof_trace("f", || {
+            let payload = Arc::new(());
+            let node = Arc::new(payload.clone());
+            let key = trace_node_key(&node);
+            assert_eq!(trace_node_key(&node), key);
+            assert_eq!(Arc::weak_count(&node), 1);
+            drop(node);
+            assert_eq!(Arc::strong_count(&payload), 1);
+            CAPTURE.with(|capture| {
+                let capture = capture.borrow();
+                let reservation = capture.as_ref().unwrap().node_keys[&key]
+                    .downcast_ref::<std::sync::Weak<Arc<()>>>()
+                    .unwrap();
+                assert_eq!(reservation.as_ptr() as usize, key);
+                assert!(reservation.upgrade().is_none());
+            });
+        });
+    }
+
+    use crate::kernel::{Address, AddressBase, AddressOffset, OldMachineTerm, SymbolicMemory};
+
+    #[test]
+    fn pointer_trace_definitions_keep_equal_memory_reads_at_their_own_points() {
+        use crate::kernel::{ExecutionState, KernelTermExport, Variable};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let first = ExecutionState::new().begin_function_entry_memory();
+        let second = first.clone().begin_function_entry_memory();
+        assert!(first.memory().same_storage_roots(second.memory()));
+        let cell = Address::symbolic(Variable(303_068));
+        let pointers =
+            [&first, &second].map(|state| Address::loaded_value_at(&state.program_point(), &cell));
+        let exports = KernelTermExport::machine_export_count();
+        let definitions = pointers.each_ref().map(|pointer| {
+            let selected = pointer.as_loaded_value().expect("pointer read");
+            let root = pointer_definition(pointer).expect("trace read definition");
+            let (point, address, kind) = root.borrowed_read_descriptor().expect("same read cell");
+            assert!(point.read_version_id().is_some());
+            assert_eq!(point.read_version_id(), selected.point.read_version_id());
+            assert_eq!(address, &cell);
+            assert_eq!(kind, LoadKind::Int32);
+            assert!(!root.has_cached_machine_leaf());
+            assert!(pointer_definition(&pointer.offset_by_bytes(1)).is_none());
+            root
+        });
+        assert_ne!(definitions[0], definitions[1]);
+        let mut labels = MemoryStateLabels::default();
+        let names = definitions.each_ref().map(|definition| {
+            labels.read_state_name(definition.borrowed_read_descriptor().unwrap().0)
+        });
+        assert_ne!(names[0], names[1]);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn a_load_trace_names_captured_pointer_values_without_native_output() {
+        use crate::kernel::{
+            ExecutionValue, KernelTerm, Pointer, ProgramPoint, ProgramType, Variable,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let memory = SymbolicMemory::new();
+        let point = ProgramPoint::starting_at(&memory).for_exact_read();
+        let root = |id, ty| {
+            let pointer = Pointer::new(Address::symbolic(Variable(id)), ty);
+            KernelTerm::shared_pointer_read(
+                pointer.shared().clone(),
+                point.clone(),
+                Address::symbolic(Variable(id + 2)).shared().clone(),
+            )
+        };
+        let function_type = ProgramType::FunctionPointer(ProgramType::function_pointer_signature(
+            ProgramType::Void,
+            &[],
+        ));
+        let value = root(303_010, function_type);
+        let address = root(303_011, ProgramType::VoidPointer);
+        let trace = TraceLoad {
+            target: "callback".into(),
+            value: ExecutionValue::Shared(value.clone()).into(),
+            address: ExecutionValue::Shared(address.clone()).into(),
+            memory: crate::kernel::intern_memory_ref(&memory),
+        };
+        let mut labels = MemoryStateLabels::default();
+        let state = labels.memory_state_name(&memory);
+        let mut output = String::new();
+        trace.append(&mut output, &mut labels, "");
+        assert_eq!(
+            output,
+            format!(
+                "\nproduces callback = value#1\nread: load_function_pointer(value#2) in {state}"
+            )
+        );
+        assert!(!value.has_cached_native_argument());
+        assert!(!address.has_cached_native_argument());
+    }
 
     #[test]
     fn admitted_read_equalities_share_the_fact_printer_and_read_labels() {
-        let address = Pointer::symbolic(crate::kernel::Variable(303_000));
-        let memory = crate::kernel::intern_c_memory(CMemory::new());
-        let read = Pointer::loaded_value(&memory, &address);
-        let target = Pointer::function("callback");
+        let address = Address::symbolic(crate::kernel::Variable(303_000));
+        let memory = crate::kernel::intern_memory(SymbolicMemory::new());
+        let read = Address::loaded_value(&memory, &address);
+        let target = Address::function("callback");
         let fact = TraceFact {
-            kernel: Proposition::ConditionIs(ConditionTerm::pointer_equal(read, target), true),
+            kernel: Proposition::condition_is(
+                StoredConditionTerm::address_equal(&read, &target),
+                true,
+            ),
         };
-        let mut labels = SnapshotLabels::default();
+        let mut labels = MemoryStateLabels::default();
         let mut ordinary = String::new();
         append_added_facts(
             &mut ordinary,
@@ -1296,14 +1455,14 @@ mod tests {
         );
         let mut report = format!("{ordinary}{admitted}");
         append_legend(&mut report, &mut labels);
-        assert!(report.contains("pointer read at snapshot#1"), "{report}");
+        assert!(report.contains("pointer read at state#1"), "{report}");
         assert!(report.contains("function `callback`"), "{report}");
     }
 
     #[test]
     fn legend_preserves_long_trace_and_line_boundaries() {
-        let mut labels = SnapshotLabels::default();
-        labels.pointer_value_name(&Pointer::null());
+        let mut labels = MemoryStateLabels::default();
+        labels.pointer_value_name(&Address::null());
         let mut text = "é".repeat(64 * 1024);
         text.push_str("\nfailed child argument comparison\nrequired: value#1");
         let original = text.clone();
@@ -1316,31 +1475,31 @@ mod tests {
     // refusal must reuse the same value labels as the preceding facts.
     #[test]
     fn child_comparison_keeps_read_values_distinct_from_source_spelling() {
-        let address = Pointer::symbolic(crate::kernel::Variable(700_001));
-        let first = crate::kernel::intern_c_memory(CMemory::new());
-        let second = crate::kernel::intern_c_memory(CMemory::new().store(
+        let address = Address::symbolic(crate::kernel::Variable(700_001));
+        let first = crate::kernel::intern_memory(SymbolicMemory::new());
+        let second = crate::kernel::intern_memory(SymbolicMemory::new().store(
             address.clone(),
-            crate::kernel::CValue::Int32(Bitvector32Term::Constant(1)),
+            crate::kernel::test_terms::int32_literal_value(1),
         ));
-        let a = Pointer::loaded_value(&first, &address);
-        let b = Pointer::loaded_value(&second, &address);
-        let rid = Pointer::symbolic(crate::kernel::Variable(700_002));
+        let a = Address::loaded_value(&first, &address);
+        let b = Address::loaded_value(&second, &address);
+        let rid = Address::symbolic(crate::kernel::Variable(700_002));
         let facts = [a.clone(), b.clone()].map(|value| TraceFact {
-            kernel: Proposition::ConditionIs(
-                ConditionTerm::pointer_equal(value, rid.clone()),
+            kernel: Proposition::condition_is(
+                StoredConditionTerm::address_equal(&value, &rid.clone()),
                 true,
             ),
         });
-        let mut labels = SnapshotLabels::default();
-        // A proof-local name must not hide the read's defining snapshot.
+        let mut labels = MemoryStateLabels::default();
+        // A proof-local name must not hide the read's defining state.
         labels.immutable_pointer_name(&a, "saved");
         let mut report = String::new();
         append_added_facts(&mut report, &facts, &mut labels, "  ");
         assert!(report.contains("adds: value#1 = value#2"), "{report}");
         assert!(report.contains("adds: value#3 = value#2"), "{report}");
         append_legend(&mut report, &mut labels);
-        assert!(report.contains("snapshot#1"), "{report}");
-        assert!(report.contains("snapshot#2"), "{report}");
+        assert!(report.contains("state#1"), "{report}");
+        assert!(report.contains("state#2"), "{report}");
         let comparison = ChildArgumentTrace {
             child: "sibling".into(),
             index: 0,
@@ -1352,7 +1511,7 @@ mod tests {
         .render(&mut labels);
         assert!(comparison.contains("supplied: value#2"), "{comparison}");
         assert!(
-            comparison.contains("required: at(snapshot#2, pointer_read(address value#4))"),
+            comparison.contains("required: pointer_read(address value#4, memory state#2)"),
             "{comparison}"
         );
         assert!(
@@ -1360,13 +1519,13 @@ mod tests {
             "{comparison}"
         );
         assert!(comparison.contains("potentially relevant"));
-        assert!(comparison.contains("different snapshots alone do not establish unequal values"));
+        assert!(comparison.contains("different states alone do not establish unequal values"));
         assert!(!comparison.contains("Missing:"));
         let comparison = ChildArgumentTrace {
             child: "λ".repeat(64 * 1024),
             index: 0,
-            actual: Pointer::null(),
-            required: Pointer::null(),
+            actual: Address::null(),
+            required: Address::null(),
             related: vec![],
             views: HashMap::new(),
         };
@@ -1393,17 +1552,17 @@ mod tests {
         );
         assert_eq!(
             trace_header(
-                "tactic 3 > have body tactic 1: assumption()",
+                "tactic 3 > have body tactic 1: close()",
                 Some(&[3, 1]),
                 &label,
             ),
-            "tactic@475: assumption()"
+            "tactic@475: close()"
         );
     }
 
     #[test]
     fn facts_requirements_and_goals_share_read_identity_display() {
-        use crate::kernel::{CValue, LoadKind, Variable};
+        use crate::kernel::{LoadKind, ProgramValue, Variable};
         use crate::surface::proof_diagnostics::{
             ProofDiagnosticOrigin, ProofFailureDiagnostic, render_terminal_message,
             render_trace_context_labeled,
@@ -1423,21 +1582,22 @@ mod tests {
                 1
             }
         }
-        let pointer = Pointer::symbolic(Variable(782001));
-        let first = CMemory::new();
-        let second = first.clone().store(
-            pointer.clone(),
-            CValue::UInt64(Bitvector32Term::UInt64Constant(9)),
-        );
+        let pointer = Address::symbolic(Variable(782001));
+        let first = SymbolicMemory::new();
+        let second = first
+            .clone()
+            .store(pointer.clone(), ProgramValue::uint64_literal(9));
         let fact = |memory| {
-            Proposition::ConditionIs(
-                ConditionTerm::Bitvector64Equal(
-                    Box::new(Bitvector32Term::MemoryLoad(
-                        crate::kernel::intern_c_memory(memory),
-                        Box::new(pointer.clone()),
+            Proposition::condition_is(
+                raw_machine_comparison(
+                    MachineIntegerType::Int64,
+                    CompareRelation::Equal,
+                    &crate::kernel::OldMachineTerm::read_named(
+                        crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
+                        pointer.clone(),
                         LoadKind::Bits64,
-                    )),
-                    Box::new(Bitvector32Term::UInt64Constant(3)),
+                    ),
+                    &OldMachineTerm::uint64_constant(3),
                 ),
                 true,
             )
@@ -1445,9 +1605,10 @@ mod tests {
         let earlier = fact(first);
         let later = fact(second);
         let diagnostic = ProofFailureDiagnostic {
+            failing_path: None,
             checks: None,
             origin: ProofDiagnosticOrigin {
-                stage: "proof step".into(),
+                stage: crate::surface::proof_diagnostics::ProofDiagnosticStage::CheckedStep,
                 location: "test".into(),
                 source_tactic_path: None,
             },
@@ -1456,7 +1617,7 @@ mod tests {
             state: Some(std::sync::Arc::new(State(earlier.clone()))),
         };
         let ordinary = render_terminal_message("missing", &diagnostic, &[]);
-        let mut labels = SnapshotLabels::default();
+        let mut labels = MemoryStateLabels::default();
         let context = render_trace_context_labeled(&diagnostic, &[], &mut labels);
         let mut added = String::new();
         append_added_facts(
@@ -1470,7 +1631,7 @@ mod tests {
             .find_map(|l| l.strip_prefix("goal: "))
             .unwrap();
         assert!(
-            goal.contains("read<Bits64>(snapshot#1, pointer=value#1)"),
+            goal.contains("read<Bits64>(state#1, pointer=value#1)"),
             "{goal}"
         );
         // The ordinary report spells the same read in source terms, one
@@ -1479,7 +1640,7 @@ mod tests {
             .lines()
             .find_map(|l| l.trim_start().strip_prefix("goal: "))
             .unwrap();
-        assert!(!ordinary_goal.contains("snapshot#"), "{ordinary}");
+        assert!(!ordinary_goal.contains("state#"), "{ordinary}");
         assert!(
             ordinary.contains(&format!("required: {ordinary_goal}")),
             "{ordinary}"
@@ -1490,7 +1651,7 @@ mod tests {
         );
         assert!(added.contains(&format!("adds: {goal}")), "{added}");
         assert!(
-            added.contains("read<Bits64>(snapshot#2, pointer=value#1)"),
+            added.contains("read<Bits64>(state#2, pointer=value#1)"),
             "{added}"
         );
         assert!(
@@ -1499,23 +1660,21 @@ mod tests {
         );
     }
 
-    fn loadable_at(memory: CMemory) -> Proposition {
-        Proposition::CMemoryLoadable {
+    fn loadable_at(memory: SymbolicMemory) -> Proposition {
+        Proposition::MemoryLoadable {
+            point: Default::default(),
             memory,
-            base: Pointer {
-                block: PointerBlock::ExternalArgument,
-                offset: PointerOffsetTerm::Constant(0),
-            },
-            bytes: Bitvector32Term::Constant(1),
+            base: Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0)),
+            bytes: (OldMachineTerm::constant(1)).into(),
             wide: false,
         }
     }
 
     #[test]
-    fn trace_and_goal_share_snapshot_labels_without_conflating_distinct_memories() {
+    fn trace_and_goal_share_state_labels_without_conflating_distinct_memories() {
         with_proof_trace("f", || {
-            let first = CMemory::default();
-            let second = CMemory::new().with_block("different", 1);
+            let first = SymbolicMemory::default();
+            let second = SymbolicMemory::new().with_block("different", 1);
             record(
                 1,
                 TraceStep {
@@ -1545,13 +1704,16 @@ mod tests {
                     ]),
                     resources: Vec::new(),
                     more_resources: 0,
+                    origin: None,
+                    chosen: None,
+                    forgotten_cells: Vec::new(),
                 },
             );
-            let mut labels = SnapshotLabels::default();
+            let mut labels = MemoryStateLabels::default();
             let goal =
                 render::render_internal_proposition_labeled(&loadable_at(first), &mut labels);
             let trace = render(
-                "f",
+                crate::surface::ClaimId::test("f"),
                 &[TracePathNode {
                     node: 1,
                     selected_arm: None,
@@ -1561,17 +1723,18 @@ mod tests {
                 &|_, _| None,
                 &|_, _| false,
                 None,
+                None,
             )
             .unwrap();
-            assert!(goal.contains("snapshot#1"), "{goal}");
+            assert!(goal.contains("state#1"), "{goal}");
             assert!(trace.matches("adds: viewable(").count() == 2, "{trace}");
-            assert!(trace.contains("snapshot#2"), "{trace}");
+            assert!(trace.contains("state#2"), "{trace}");
             assert!(
-                trace.contains("checked transport source: viewable(memory=snapshot#1"),
+                trace.contains("checked transport source: viewable(memory=state#1"),
                 "{trace}"
             );
             assert!(
-                trace.contains("checked transport target: viewable(memory=snapshot#2"),
+                trace.contains("checked transport target: viewable(memory=state#2"),
                 "{trace}"
             );
         });
@@ -1581,11 +1744,11 @@ mod tests {
     fn trace_integer_observations_do_not_hide_unspelled_theorem_facts() {
         use crate::kernel::{IntegerTerm, MachineIntegerType, Variable};
         let fact = TraceFact {
-            kernel: Proposition::ConditionIs(
-                ConditionTerm::integer_equal(
+            kernel: Proposition::condition_is(
+                crate::kernel::IntegerComparisonOperator::Equal.condition(
                     IntegerTerm::from_machine(
                         MachineIntegerType::UInt32,
-                        Bitvector32Term::Variable(Variable(981_702)),
+                        OldMachineTerm::var(Variable(981_702)),
                     )
                     .unwrap(),
                     IntegerTerm::constant_i64(17),
@@ -1594,7 +1757,12 @@ mod tests {
             ),
         };
         let mut output = String::new();
-        append_added_facts(&mut output, &[fact], &mut SnapshotLabels::default(), "  ");
+        append_added_facts(
+            &mut output,
+            &[fact],
+            &mut MemoryStateLabels::default(),
+            "  ",
+        );
         assert!(output.contains("adds:"), "{output}");
         assert!(!output.contains("no exact Click spelling"), "{output}");
         assert!(output.len() < 1024, "{output}");
@@ -1616,6 +1784,9 @@ mod tests {
                 transport: None,
                 resources: Vec::new(),
                 more_resources: 0,
+                origin: None,
+                chosen: None,
+                forgotten_cells: Vec::new(),
             };
             record(1, step("\n    source tactic 0: step".into()));
             record(3, step("\n    have body tactic 0: normalize".into()));
@@ -1630,7 +1801,7 @@ mod tests {
                 Box::new(()),
             );
             let trace = render(
-                "f",
+                crate::surface::ClaimId::test("f"),
                 &[
                     TracePathNode {
                         node: 2,
@@ -1641,10 +1812,11 @@ mod tests {
                         selected_arm: None,
                     },
                 ],
-                &mut SnapshotLabels::default(),
+                &mut MemoryStateLabels::default(),
                 &|_| None,
                 &|_, _| None,
                 &|_, _| false,
+                None,
                 None,
             )
             .unwrap();
@@ -1655,26 +1827,26 @@ mod tests {
 
     #[test]
     fn trace_omits_generated_load_binding_beside_surface_branch_fact() {
-        let memory = crate::kernel::intern_c_memory(CMemory::new());
-        let pointer = Pointer {
-            block: PointerBlock::ExternalArgument,
-            offset: PointerOffsetTerm::Constant(0),
-        };
-        let Bitvector32Term::Variable(variable) = crate::kernel::canonical_form_of_load(
-            memory.clone(),
-            pointer.clone(),
-            crate::kernel::LoadKind::Bits32,
-        ) else {
-            panic!("an unresolved external read has a load variable");
-        };
-        let defining = Proposition::ConditionIs(
-            ConditionTerm::Bitvector32Equal(
-                Box::new(Bitvector32Term::Variable(variable)),
-                Box::new(Bitvector32Term::MemoryLoad(
-                    memory,
-                    Box::new(pointer),
-                    crate::kernel::LoadKind::Bits32,
-                )),
+        let memory = crate::kernel::intern_memory(SymbolicMemory::new());
+        let pointer = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+        let variable =
+            crate::kernel::load_variable_for_term(&crate::kernel::OldMachineTerm::read_named(
+                crate::kernel::ProgramPoint::at(&memory),
+                pointer.clone(),
+                crate::kernel::LoadKind::Int32,
+            ))
+            .unwrap()
+            .0;
+        let defining = Proposition::condition_is(
+            raw_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                &OldMachineTerm::var(variable),
+                &crate::kernel::OldMachineTerm::read_named(
+                    crate::kernel::ProgramPoint::at(&memory),
+                    pointer,
+                    crate::kernel::LoadKind::Int32,
+                ),
             ),
             true,
         );
@@ -1683,11 +1855,14 @@ mod tests {
             &mut output,
             &[
                 TraceFact {
-                    kernel: Proposition::ConditionIs(ConditionTerm::Constant(true), true),
+                    kernel: Proposition::condition_is(
+                        crate::kernel::StoredConditionTerm::constant(true),
+                        true,
+                    ),
                 },
                 TraceFact { kernel: defining },
             ],
-            &mut SnapshotLabels::default(),
+            &mut MemoryStateLabels::default(),
             "  ",
         );
         assert_eq!(output, "\n  adds: true");
@@ -1709,6 +1884,9 @@ mod tests {
                 transport: None,
                 resources: Vec::new(),
                 more_resources: 0,
+                origin: None,
+                chosen: None,
+                forgotten_cells: Vec::new(),
             };
             record(2, step("then step"));
             record(3, step("else step"));
@@ -1723,8 +1901,8 @@ mod tests {
                         (
                             BranchId::ROOT,
                             vec![TraceFact {
-                                kernel: Proposition::ConditionIs(
-                                    ConditionTerm::Constant(true),
+                                kernel: Proposition::condition_is(
+                                    crate::kernel::StoredConditionTerm::constant(true),
                                     true,
                                 ),
                             }],
@@ -1732,8 +1910,8 @@ mod tests {
                         (
                             BranchId::ROOT,
                             vec![TraceFact {
-                                kernel: Proposition::ConditionIs(
-                                    ConditionTerm::Constant(false),
+                                kernel: Proposition::condition_is(
+                                    crate::kernel::StoredConditionTerm::constant(false),
                                     true,
                                 ),
                             }],
@@ -1756,24 +1934,29 @@ mod tests {
                         }],
                     ],
                     facts: vec![TraceFact {
-                        kernel: Proposition::ConditionIs(ConditionTerm::Constant(true), true),
+                        kernel: Proposition::condition_is(
+                            crate::kernel::StoredConditionTerm::constant(true),
+                            true,
+                        ),
                     }],
                     more_facts: 0,
                     continuation_arm: None,
+                    arm_paths: None,
                     _retained: Box::new(()),
                 },
             );
             let trace = render(
-                "f",
+                crate::surface::ClaimId::test("f"),
                 &[TracePathNode {
                     node: 5,
                     selected_arm: None,
                 }],
-                &mut SnapshotLabels::default(),
+                &mut MemoryStateLabels::default(),
                 &|_| Some(("tactic@1".into(), SourcePosition::new(1, 1))),
                 &|_, _| Some(0),
                 &|_, _| false,
                 Some(&SourcePosition::new(2, 1)),
+                None,
             )
             .unwrap();
             assert!(trace.contains("tactic@1: branch (then arm)"), "{trace}");
@@ -1783,16 +1966,17 @@ mod tests {
             assert!(!trace.contains("else step"), "{trace}");
             assert!(!trace.contains("discarded candidate"), "{trace}");
             let summary = render(
-                "f",
+                crate::surface::ClaimId::test("f"),
                 &[TracePathNode {
                     node: 5,
                     selected_arm: None,
                 }],
-                &mut SnapshotLabels::default(),
+                &mut MemoryStateLabels::default(),
                 &|_| Some(("tactic@1".into(), SourcePosition::new(1, 1))),
                 &|_, _| None,
                 &|_, _| false,
                 Some(&SourcePosition::new(3, 1)),
+                None,
             )
             .unwrap();
             assert!(summary.contains("adds: true"), "{summary}");
@@ -1804,7 +1988,8 @@ mod tests {
     #[test]
     fn completed_have_shows_only_its_exported_fact_unless_target_is_inside() {
         with_proof_trace("f", || {
-            let fact = Proposition::ConditionIs(ConditionTerm::Constant(true), true);
+            let fact =
+                Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
             record(
                 1,
                 TraceStep {
@@ -1820,6 +2005,9 @@ mod tests {
                     transport: None,
                     resources: Vec::new(),
                     more_resources: 0,
+                    origin: None,
+                    chosen: None,
+                    forgotten_cells: Vec::new(),
                 },
             );
             record(
@@ -1837,6 +2025,9 @@ mod tests {
                     transport: None,
                     resources: Vec::new(),
                     more_resources: 0,
+                    origin: None,
+                    chosen: None,
+                    forgotten_cells: Vec::new(),
                 },
             );
             record_body(
@@ -1850,15 +2041,16 @@ mod tests {
                 },
             );
             let report = render(
-                "f",
+                crate::surface::ClaimId::test("f"),
                 &[TracePathNode {
                     node: 1,
                     selected_arm: None,
                 }],
-                &mut SnapshotLabels::default(),
+                &mut MemoryStateLabels::default(),
                 &|_| None,
                 &|_, _| None,
                 &|_, _| false,
+                None,
                 None,
             )
             .unwrap();
@@ -1869,12 +2061,12 @@ mod tests {
                 "{report}"
             );
             let inside = render(
-                "f",
+                crate::surface::ClaimId::test("f"),
                 &[TracePathNode {
                     node: 1,
                     selected_arm: None,
                 }],
-                &mut SnapshotLabels::default(),
+                &mut MemoryStateLabels::default(),
                 &|path| match path {
                     [2] => Some(("tactic@2".into(), SourcePosition::new(2, 1))),
                     [2, 1] => Some(("tactic@3".into(), SourcePosition::new(3, 1))),
@@ -1883,6 +2075,7 @@ mod tests {
                 &|_, _| None,
                 &|path, _| path == [2],
                 Some(&SourcePosition::new(3, 1)),
+                None,
             )
             .unwrap();
             assert!(inside.contains("tactic@3: normalize()"), "{inside}");
@@ -1905,19 +2098,22 @@ mod tests {
                 transport: None,
                 resources: Vec::new(),
                 more_resources: 0,
+                origin: None,
+                chosen: None,
+                forgotten_cells: Vec::new(),
             };
             record(
                 1,
                 TraceStep {
                     source_tactic_path: Some(vec![0]),
                     facts: vec![TraceFact {
-                        kernel: Proposition::ConditionIs(
-                            ConditionTerm::pointer_equal(
-                                Pointer::loaded_value(
-                                    &crate::kernel::intern_c_memory(CMemory::new()),
-                                    &Pointer::null(),
+                        kernel: Proposition::condition_is(
+                            StoredConditionTerm::address_equal(
+                                &Address::loaded_value(
+                                    &crate::kernel::intern_memory(SymbolicMemory::new()),
+                                    &Address::null(),
                                 ),
-                                Pointer::null(),
+                                &Address::null(),
                             ),
                             true,
                         ),
@@ -1934,7 +2130,7 @@ mod tests {
             );
             record(3, step("source tactic 0: mark".into()));
             record_accepted_path(
-                "f.contract",
+                crate::surface::ClaimId::test("f"),
                 0,
                 false,
                 vec![
@@ -1960,21 +2156,22 @@ mod tests {
             assert!(report.contains("accepted"), "{report}");
             assert!(report.contains("label definitions"), "{report}");
             assert!(report.contains("value#1 ="), "{report}");
-            assert!(report.contains("snapshot#1 ="), "{report}");
+            assert!(report.contains("state#1 ="), "{report}");
             assert!(report.contains("initial empty memory"), "{report}");
             assert!(!report.contains("abandoned candidate"), "{report}");
             assert!(!report.contains(": mark"), "{report}");
             let targeted = render(
-                "f.contract",
+                crate::surface::ClaimId::test("f"),
                 &[TracePathNode {
                     node: 3,
                     selected_arm: None,
                 }],
-                &mut SnapshotLabels::default(),
+                &mut MemoryStateLabels::default(),
                 &|_| Some(("tactic@2".into(), SourcePosition::new(2, 1))),
                 &|_, _| None,
                 &|_, _| false,
                 Some(&SourcePosition::new(2, 1)),
+                None,
             )
             .unwrap();
             assert!(targeted.contains("accepted"), "{targeted}");
@@ -1987,7 +2184,7 @@ mod tests {
                 },
             );
             record_unfinished_path(
-                "f.contract",
+                crate::surface::ClaimId::test("f"),
                 0,
                 vec![TracePathNode {
                     node: 4,
@@ -2003,7 +2200,7 @@ mod tests {
             let target = SourcePosition::new(3, 1);
             assert!(
                 render_accepted(
-                    &mut SnapshotLabels::default(),
+                    &mut MemoryStateLabels::default(),
                     &|_, path| locate(path),
                     &|_, _, _| None,
                     &|_, _, _| false,
@@ -2013,19 +2210,20 @@ mod tests {
                 "an unfinished arm cannot become an accepted proof trace"
             );
             let unfinished = render(
-                "f.contract",
+                crate::surface::ClaimId::test("f"),
                 &[],
-                &mut SnapshotLabels::default(),
+                &mut MemoryStateLabels::default(),
                 &locate,
                 &|_, _| None,
                 &|_, _| false,
                 Some(&target),
+                None,
             )
             .unwrap();
             assert!(unfinished.contains("unfinished arm"), "{unfinished}");
             assert!(!unfinished.contains("abandoned candidate"), "{unfinished}");
             record_certification_failure_path(
-                "f.contract",
+                crate::surface::ClaimId::test("f"),
                 0,
                 vec![TracePathNode {
                     node: 4,
@@ -2034,8 +2232,8 @@ mod tests {
                 Box::new(()),
                 None,
             );
-            let mut shared_labels = SnapshotLabels::default();
-            let rejected_address = Pointer::symbolic(crate::kernel::Variable(987_771));
+            let mut shared_labels = MemoryStateLabels::default();
+            let rejected_address = Address::symbolic(crate::kernel::Variable(987_771));
             shared_labels.immutable_pointer_name(&rejected_address, "rejected_fact_address");
             shared_labels.pointer_value_name(&rejected_address);
             let failed_prefix = render_accepted(

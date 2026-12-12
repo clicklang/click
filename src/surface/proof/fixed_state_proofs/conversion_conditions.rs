@@ -14,7 +14,7 @@
 //! caller already reached.
 
 use super::*;
-use crate::surface::planning::proposition_search::PropositionSearch;
+use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::surface::proof_diagnostics::render;
 
 #[cfg(test)]
@@ -28,11 +28,11 @@ const ESTABLISHED_LIMIT: usize = 4;
 /// What was being lowered, in the spelling the user wrote.
 pub(in crate::surface::proof) enum StatedForm<'a> {
     /// A written proposition: an `ensures` or `requires` clause, a `have` goal.
-    Proposition(&'a ClickProposition),
+    Proposition(&'a SyntaxProposition),
     /// A written contract expression: a witness value, a theorem argument.
-    Expression(&'a ContractExpression),
+    Expression(&'a SyntaxTerm),
     /// A written C fragment: a segment bound, a resource quantity.
-    CFragment(&'a CExpression),
+    ProgramExpression(&'a ProgramExpression),
 }
 
 impl StatedForm<'_> {
@@ -44,8 +44,8 @@ impl StatedForm<'_> {
             Self::Expression(expression) => {
                 crate::surface::diagnostics::describe_contract_expression(expression)
             }
-            Self::CFragment(expression) => {
-                crate::surface::diagnostics::describe_c_expression(expression)
+            Self::ProgramExpression(expression) => {
+                crate::surface::diagnostics::describe_program_expression(expression)
             }
         }
     }
@@ -53,7 +53,7 @@ impl StatedForm<'_> {
     fn noun(&self) -> &'static str {
         match self {
             Self::Proposition(_) => "the proposition",
-            Self::Expression(_) | Self::CFragment(_) => "the expression",
+            Self::Expression(_) | Self::ProgramExpression(_) => "the expression",
         }
     }
 }
@@ -66,23 +66,25 @@ impl StatedForm<'_> {
 /// message; without it the reader sees `v2` and an argument-memory expression.
 pub(in crate::surface::proof) struct StatedSite<'a> {
     form: StatedForm<'a>,
-    state: &'a CState,
-    values: &'a BTreeMap<String, CValue>,
+    state: &'a ExecutionState,
+    values: &'a ProgramValueBindings,
     /// The `Integer` bindings in scope where the statement is written, which
     /// name a theorem's `Integer` binders.
-    integer_values:
-        Option<&'a crate::persistent::PersistentMap<String, crate::kernel::SpecIntegerExpression>>,
+    integer_values: Option<&'a PersistentBinderMap<crate::kernel::SpecIntegerExpression>>,
     // Built only when a message is spelled: most lowerings raise nothing,
     // and one per resource clause must not cost every value in scope.
-    naming: std::cell::OnceCell<(Vec<syntax::C0Parameter>, Vec<CExpression>)>,
+    naming: std::cell::OnceCell<(
+        Vec<crate::languages::interface::ImportedParameter>,
+        Vec<ProgramExpression>,
+    )>,
 }
 
 impl<'a> StatedSite<'a> {
     /// The site of a lowering whose names come from a value environment.
     pub(in crate::surface::proof) fn new(
         form: StatedForm<'a>,
-        state: &'a CState,
-        values: &'a BTreeMap<String, CValue>,
+        state: &'a ExecutionState,
+        values: &'a ProgramValueBindings,
     ) -> Self {
         Self {
             form,
@@ -97,10 +99,7 @@ impl<'a> StatedSite<'a> {
     /// under.
     pub(in crate::surface::proof) fn with_integer_values(
         mut self,
-        integer_values: &'a crate::persistent::PersistentMap<
-            String,
-            crate::kernel::SpecIntegerExpression,
-        >,
+        integer_values: &'a PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     ) -> Self {
         self.integer_values = Some(integer_values);
         self
@@ -111,43 +110,38 @@ impl<'a> StatedSite<'a> {
     /// its source name. A name a machine value in scope also has is left
     /// out: which of the two the source name denotes there is not this
     /// report's to say.
-    fn labels(&self) -> render::SnapshotLabels {
-        let mut labels = render::SnapshotLabels::ambient();
+    fn labels(&self) -> render::MemoryStateLabels {
+        let mut labels = render::MemoryStateLabels::ambient();
         for (name, value) in self
             .integer_values
             .into_iter()
             .flat_map(|values| values.iter())
         {
-            if let crate::kernel::SpecIntegerExpression::Term(crate::kernel::IntegerTerm::Variable(
-                variable,
-            )) = value
-                && !self.values.contains_key(name)
+            if let crate::kernel::SpecIntegerExpression::Term(term) = value
+                && let Some(variable) = term.as_variable()
+                && !name
+                    .written()
+                    .is_some_and(|name| self.values.contains_key(name))
             {
-                labels.integer_source_name(*variable, name.clone());
+                labels.integer_source_name(variable, name.to_string());
             }
         }
         labels
     }
 
-    fn naming(&self) -> &(Vec<syntax::C0Parameter>, Vec<CExpression>) {
+    fn naming(
+        &self,
+    ) -> &(
+        Vec<crate::languages::interface::ImportedParameter>,
+        Vec<ProgramExpression>,
+    ) {
         self.naming
             .get_or_init(|| crate::surface::diagnostics::value_naming_tables(self.values))
     }
 
-    /// One kernel machine term in the user's spelling.
-    fn spell_term(&self, term: &Bitvector32Term) -> Option<String> {
-        let (parameters, arguments) = self.naming();
-        synthesize_surface_machine_expression(
-            term,
-            ParameterBinding::new(parameters, arguments),
-            self.state,
-        )
-        .map(|expression| spelled_alone(&expression))
-    }
-
     /// One kernel proposition as the user would write it, when reconstruction
     /// can name every value it mentions.
-    fn spell_proposition(&self, proposition: &Proposition) -> Option<ClickProposition> {
+    fn spell_proposition(&self, proposition: &Proposition) -> Option<SyntaxProposition> {
         let (parameters, arguments) = self.naming();
         synthesize_surface_proposition(
             proposition,
@@ -173,18 +167,35 @@ struct SpelledCondition {
 /// machinery, which is what turns an argument-memory offset back into
 /// `p[hi - 1..hi]`; the cell it names is that range's base and start. An
 /// overflow guard names its own operation. Anything else falls back to the
-/// bounded printer, which never dumps the snapshot a term is indexed by.
+/// bounded printer, which never dumps the state a term is indexed by.
 fn spell_condition(
     condition: &Proposition,
     site: &StatedSite<'_>,
-    labels: &mut render::SnapshotLabels,
+    labels: &mut render::MemoryStateLabels,
 ) -> SpelledCondition {
+    let ordinary_query =
+        crate::kernel::machine_integer::definedness::ordinary_arithmetic_guard(condition)
+            .map(|query| Proposition::condition_is(query, false));
+    let guard = ordinary_query.as_ref().unwrap_or(condition);
+    if let Proposition::ConditionIs(field, false) = guard
+        && field.producer_view().overflow().is_some()
+        && let Some(SyntaxProposition::Defined { expression }) = site.spell_proposition(guard)
+    {
+        let operation = spelled_alone(&expression);
+        return SpelledCondition {
+            requirement: format!("`{operation}` must not overflow"),
+            subterm: Some(operation.clone()),
+            repair: Some(format!(
+                "state its definedness as a premise in this scope: `defined({operation})`"
+            )),
+        };
+    }
     let surface = site.spell_proposition(condition);
     let spelled = surface.as_ref().map_or_else(
         || render::render_proposition_labeled(condition, labels),
         crate::surface::diagnostics::describe_click_proposition,
     );
-    if let Proposition::CMemoryLoadable { bytes, .. } = condition {
+    if let Proposition::MemoryLoadable { bytes, .. } = condition {
         let width = bytes
             .as_const()
             .map_or_else(|| "the".to_string(), |bytes| format!("the {bytes}"));
@@ -208,21 +219,7 @@ fn spell_condition(
             },
         };
     }
-    if let Proposition::ConditionIs(condition, false) = condition
-        && let Some(operation) = overflowing_operation(condition)
-        && let Some(operation) = site.spell_term(&operation)
-    {
-        return SpelledCondition {
-            requirement: format!("`{operation}` must not overflow"),
-            subterm: Some(operation.clone()),
-            repair: Some(format!(
-                "state its definedness as a premise in this scope: `defined({operation})`"
-            )),
-        };
-    }
-    if let Proposition::ConditionIs(condition, true) = condition
-        && let Some((side, value, bound)) = conversion_bound(condition, labels)
-    {
+    if let Some((side, value, bound)) = conversion_bound(condition, labels) {
         // The bound remains actionable even when this lowering supplied no
         // exact source names for the converted Integer value.
         return SpelledCondition {
@@ -242,12 +239,13 @@ fn spell_condition(
         // the same reconstruction for the loadability of that cell, which is
         // where the array-index spelling lives.
         let cell = loadable_cell(
-            site.spell_proposition(&Proposition::CMemoryLoadable {
-                memory: site.state.memory().clone(),
-                base: pointer.clone(),
-                bytes: Bitvector32Term::Constant(4),
-                wide: false,
-            })
+            site.spell_proposition(&Proposition::memory_loadable(
+                site.state.memory(),
+                site.state.memory_point(),
+                pointer.clone(),
+                OldMachineTerm::constant(4).into(),
+                false,
+            ))
             .as_ref(),
         );
         return SpelledCondition {
@@ -282,17 +280,17 @@ struct Cell {
 /// zero-based `(p + (hi - 1))[0..1]`, whose index has been folded into the
 /// base; splitting that add back out is what turns the message's subterm into
 /// the `p[hi - 1]` the reader wrote.
-fn loadable_cell(surface: Option<&ClickProposition>) -> Option<Cell> {
-    let ClickProposition::Loadable { segment } = surface? else {
+fn loadable_cell(surface: Option<&SyntaxProposition>) -> Option<Cell> {
+    let SyntaxProposition::Loadable { segment } = surface? else {
         return None;
     };
     let (base, start, _) = segment.surface_range()?;
     if constant_index(start) == Some(0)
-        && let ContractExpression::CFragment(CExpression::Add(pointer, index)) = base
+        && let SyntaxTerm::ProgramExpression(ProgramExpression::Add(pointer, index)) = base
     {
         return Some(Cell {
-            base: spelled_alone(&ContractExpression::CFragment(pointer.as_ref().clone())),
-            index: spelled_alone(&ContractExpression::CFragment(index.as_ref().clone())),
+            base: spelled_alone(&SyntaxTerm::ProgramExpression(pointer.as_ref().clone())),
+            index: spelled_alone(&SyntaxTerm::ProgramExpression(index.as_ref().clone())),
         });
     }
     Some(Cell {
@@ -302,11 +300,11 @@ fn loadable_cell(surface: Option<&ClickProposition>) -> Option<Cell> {
 }
 
 /// The constant an index expression is, when it is one.
-fn constant_index(expression: &ContractExpression) -> Option<u32> {
-    let ContractExpression::CFragment(CExpression::Value(CValue::Int32(term))) = expression else {
+fn constant_index(expression: &SyntaxTerm) -> Option<u32> {
+    let SyntaxTerm::ProgramExpression(ProgramExpression::Value(term)) = expression else {
         return None;
     };
-    term.as_const()
+    term.int32_word()?.word32_constant()
 }
 
 /// One expression spelling without the parentheses the expression printer adds
@@ -314,7 +312,7 @@ fn constant_index(expression: &ContractExpression) -> Option<u32> {
 ///
 /// The printer parenthesizes because it composes; a subterm named on its own in
 /// a sentence does not, and `hi - 1` is what the reader wrote.
-fn spelled_alone(expression: &ContractExpression) -> String {
+fn spelled_alone(expression: &SyntaxTerm) -> String {
     let rendered = crate::surface::diagnostics::describe_contract_expression(expression);
     let Some(inner) = rendered
         .strip_prefix('(')
@@ -339,87 +337,92 @@ fn spelled_alone(expression: &ContractExpression) -> String {
 /// The side, converted value, and limit of a machine-range bound on an
 /// `Integer` conversion.
 fn conversion_bound(
-    condition: &ConditionTerm,
-    labels: &mut render::SnapshotLabels,
+    condition: &Proposition,
+    labels: &mut render::MemoryStateLabels,
 ) -> Option<(&'static str, String, String)> {
-    let (side, value, bound) = match condition {
-        ConditionTerm::IntegerGreaterEqual(value, bound) => ("lower", value, bound),
-        ConditionTerm::IntegerLessEqual(value, bound) => ("upper", value, bound),
+    let (operator, [value, bound], true) = condition.written_integer_comparison()? else {
+        return None;
+    };
+    let side = match operator {
+        crate::kernel::IntegerComparisonOperator::GreaterEqual => "lower",
+        crate::kernel::IntegerComparisonOperator::LessEqual => "upper",
         _ => return None,
     };
     Some((
         side,
-        render::render_integer_term_labeled(value, labels),
-        render::render_integer_term_labeled(bound, labels),
+        render::render_integer_term_labeled(&value, labels),
+        render::render_integer_term_labeled(&bound, labels),
     ))
-}
-
-/// The machine operation a signed-overflow guard is about.
-fn overflowing_operation(condition: &ConditionTerm) -> Option<Bitvector32Term> {
-    match condition {
-        ConditionTerm::Bitvector32SignedAddOverflows(left, right) => {
-            Some(Bitvector32Term::Add(left.clone(), right.clone()))
-        }
-        ConditionTerm::Bitvector32SignedSubtractOverflows(left, right) => {
-            Some(Bitvector32Term::Subtract(left.clone(), right.clone()))
-        }
-        ConditionTerm::Bitvector32SignedMultiplyOverflows(left, right) => {
-            Some(Bitvector32Term::Multiply(left.clone(), right.clone()))
-        }
-        ConditionTerm::Bitvector64SignedAddOverflows(left, right) => {
-            Some(Bitvector32Term::Int64Add(left.clone(), right.clone()))
-        }
-        ConditionTerm::Bitvector64SignedSubtractOverflows(left, right) => {
-            Some(Bitvector32Term::Int64Subtract(left.clone(), right.clone()))
-        }
-        ConditionTerm::Bitvector64SignedMultiplyOverflows(left, right) => {
-            Some(Bitvector32Term::Int64Multiply(left.clone(), right.clone()))
-        }
-        _ => None,
-    }
 }
 
 /// The cell read by the equation naming one memory read, when this condition
 /// is such an equation.
-fn load_definition_cell(condition: &Proposition) -> Option<&Pointer> {
-    let Proposition::ConditionIs(ConditionTerm::Bitvector32Equal(left, right), true) = condition
+fn load_definition_cell(condition: &Proposition) -> Option<&Address> {
+    let Proposition::ConditionIs(field, true) = condition else {
+        return None;
+    };
+    let (
+        MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+        CompareRelation::Equal,
+        [left, right],
+    ) = field.producer_view().comparison()?
     else {
         return None;
     };
-    match (left.as_ref(), right.as_ref()) {
-        (Bitvector32Term::Variable(_), Bitvector32Term::MemoryLoad(_, pointer, _))
-        | (Bitvector32Term::MemoryLoad(_, pointer, _), Bitvector32Term::Variable(_)) => {
-            Some(pointer)
-        }
-        _ => None,
+    let read = if left.variable().is_some() {
+        right
+    } else if right.variable().is_some() {
+        left
+    } else {
+        return None;
+    };
+    Some(read.read()?.1)
+}
+
+/// A bounded sample for all the refusals raised at one site in one fact
+/// context. Reuse display text only for reports starting from the same
+/// source names and finished with their numbering of anonymous values.
+struct PremiseSample {
+    entries: Vec<PremiseSpelling>,
+    total: usize,
+    fresh_display: std::cell::OnceCell<Vec<String>>,
+}
+
+enum PremiseSpelling {
+    Source(String),
+    Unnamed(Proposition),
+}
+
+fn consulted_premises(assumptions: &PureFactContext, site: &StatedSite<'_>) -> PremiseSample {
+    let (premises, total) = assumptions.diagnostic_fact_sample(PREMISE_LIMIT, 0);
+    let entries = premises
+        .into_iter()
+        .map(|premise| match site.spell_proposition(&premise) {
+            Some(surface) => PremiseSpelling::Source(
+                crate::surface::diagnostics::describe_click_proposition(&surface),
+            ),
+            None => PremiseSpelling::Unnamed(premise),
+        })
+        .collect();
+    PremiseSample {
+        entries,
+        total,
+        fresh_display: Default::default(),
     }
 }
 
-/// The premises the refusing lowering consulted, in source spelling.
-///
-/// The set is read through the context's own fact indexes and the rendering is
-/// clipped to [`PREMISE_LIMIT`]; nothing here clones the fact set.
-fn consulted_premises(
-    assumptions: &PureFactContext,
-    site: &StatedSite<'_>,
-    labels: &mut render::SnapshotLabels,
-) -> (Vec<String>, usize) {
-    let mut total = 0;
-    let mut shown = Vec::new();
-    let conditions = assumptions
-        .condition_fact_pairs()
-        .map(|(condition, value)| Proposition::ConditionIs(condition.clone(), value));
-    for premise in conditions.chain(assumptions.proposition_facts().cloned()) {
-        total += 1;
-        if shown.len() < PREMISE_LIMIT {
-            let spelled = site.spell_proposition(&premise).map_or_else(
-                || render::render_proposition_labeled(&premise, labels),
-                |surface| crate::surface::diagnostics::describe_click_proposition(&surface),
-            );
-            shown.push(format!("`{spelled}`"));
-        }
+impl PremiseSample {
+    fn render(&self, labels: &mut render::MemoryStateLabels) -> Vec<String> {
+        self.entries
+            .iter()
+            .map(|entry| match entry {
+                PremiseSpelling::Source(text) => format!("`{text}`"),
+                PremiseSpelling::Unnamed(premise) => {
+                    format!("`{}`", render::render_proposition_labeled(premise, labels))
+                }
+            })
+            .collect()
     }
-    (shown, total)
 }
 
 /// Why a loadability condition over one cell was not established, when a
@@ -432,22 +435,23 @@ fn loadability_explanation(
     missing: &Proposition,
     assumptions: &PureFactContext,
     site: &StatedSite<'_>,
-    labels: &mut render::SnapshotLabels,
+    labels: &mut render::MemoryStateLabels,
 ) -> Option<String> {
-    let Proposition::CMemoryLoadable { base, bytes, .. } = missing else {
+    let Proposition::MemoryLoadable { base, bytes, .. } = missing else {
         return None;
     };
     // A wider range over the same object is the interesting case: it is what
     // the reader believes covers the cell, and the one the kernel wants index
     // bounds for.
     let covering = assumptions
-        .memory_loadable_fact_propositions()
+        .memory_loadable_candidates_for_base(base)
+        .take(PREMISE_LIMIT)
         .find(|fact| match fact {
-            Proposition::CMemoryLoadable {
+            Proposition::MemoryLoadable {
                 base: range_base,
                 bytes: range_bytes,
                 ..
-            } => range_base.block == base.block && range_bytes != bytes,
+            } => range_base.base == base.base && range_bytes != bytes,
             _ => false,
         })?;
     let spelled = site.spell_proposition(covering).map_or_else(
@@ -455,21 +459,21 @@ fn loadability_explanation(
         |surface| crate::surface::diagnostics::describe_click_proposition(&surface),
     );
     // Reading that range at element granularity needs it to be a valid 32-bit
-    // byte extent. A range stated in this scope carries that; one this proof
+    // byte span. A range stated in this scope carries that; one this proof
     // established itself does not, and saying which fact is missing is the
     // difference between a usable refusal and "not true".
-    let missing_extent = crate::kernel::stated_loadable_extent_guards(covering)
+    let missing_span = crate::kernel::stated_loadable_span_guards(covering)
         .into_iter()
-        .find(|guard| !assumptions.proves(guard));
-    if let Some(guard) = missing_extent {
+        .find(|guard| !established_condition(assumptions, guard));
+    if let Some(guard) = missing_span {
         let guard = site.spell_proposition(&guard).map_or_else(
             || render::render_proposition_labeled(&guard, labels),
             |surface| crate::surface::diagnostics::describe_click_proposition(&surface),
         );
         return Some(format!(
             "`{spelled}` is a premise here and was consulted, but it is not a valid 32-bit byte \
-             extent in this scope: `{guard}` is not an established fact. A range's extent is \
-             `(end - start) * width` in 32-bit arithmetic, so without that bound the extent can \
+             span in this scope: `{guard}` is not an established fact. A range's span is \
+             `(end - start) * width` in 32-bit arithmetic, so without that bound the span can \
              wrap to fewer bytes than its element count names — a count of `1 << 30` four-byte \
              elements scales to `0` — and the range would not cover the cell it appears to. \
              State that bound where the range is stated"
@@ -483,6 +487,45 @@ fn loadability_explanation(
     ))
 }
 
+thread_local! {
+    static OWED_DEFINEDNESS: std::cell::RefCell<Option<Vec<crate::kernel::ProofObligation>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `lowering` with every evaluation condition the premises in scope do
+/// not establish returned beside its result instead of refused: the
+/// definedness obligations the lowered term owes. Facts only drop an
+/// obligation they establish; the term is lowered before they are read.
+/// Only a presentation that reports what a spelling owes, such as the
+/// raise-lower audit, uses this; every other caller refuses.
+pub(in crate::surface::proof) fn owing_definedness<R>(
+    lowering: impl FnOnce() -> R,
+) -> (R, Vec<crate::kernel::ProofObligation>) {
+    struct Restore(Option<Vec<crate::kernel::ProofObligation>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            OWED_DEFINEDNESS.with(|owed| *owed.borrow_mut() = self.0.take());
+        }
+    }
+    let restore = Restore(OWED_DEFINEDNESS.with(|owed| owed.borrow_mut().replace(Vec::new())));
+    let result = lowering();
+    let owed = OWED_DEFINEDNESS
+        .with(|owed| owed.borrow_mut().take())
+        .unwrap_or_default();
+    drop(restore);
+    (result, owed)
+}
+
+/// Records `obligation` as owed when [`owing_definedness`] is collecting.
+fn owe_definedness(obligation: &crate::kernel::ProofObligation) -> bool {
+    OWED_DEFINEDNESS.with(|owed| {
+        owed.borrow_mut()
+            .as_mut()
+            .map(|owed| owed.push(obligation.clone()))
+            .is_some()
+    })
+}
+
 /// Refuse the first mandatory evaluation condition the premises in scope do
 /// not establish, saying which written subterm raised it, what it requires in
 /// the user's names, what was consulted, why that was not enough, and what to
@@ -492,30 +535,64 @@ pub(in crate::surface::proof) fn refuse_unproved_conversion_bounds(
     assumptions: &PureFactContext,
     site: &StatedSite<'_>,
 ) -> Result<(), String> {
+    let premises = std::cell::OnceCell::new();
     for obligation in obligations {
-        if obligation.is_assumable() || assumptions.proves(obligation.proposition()) {
+        if obligation.is_assumable() || established_condition(assumptions, obligation.proposition())
+        {
             continue;
         }
-        return Err(describe_refusal(
-            obligation.proposition(),
-            assumptions,
-            site,
-        ));
+        if obligation.is_invalid_mutex_held_observation() {
+            let context = obligation
+                .context()
+                .expect("an invalid held observation has a cause");
+            let message = format!(
+                "{context} in {} `{}`",
+                site.form.noun(),
+                site.form.describe()
+            );
+            crate::surface::proof::execution_planning::record_terminal_lowering_refusal(
+                ClickError::new(message.clone()).with_proof_refusal(ProofRefusal::Tactic),
+            );
+            return Err(message);
+        }
+        if owe_definedness(obligation) {
+            continue;
+        }
+        let message = if crate::surface::proof::theorem_application::preparing_application() {
+            "theorem argument has an evaluation obligation".to_owned()
+        } else {
+            describe_refusal(obligation.proposition(), assumptions, site, &premises)
+        };
+        crate::surface::proof::execution_planning::refuse_or_record_open_obligation(
+            ClickError::new(message.clone()).with_unresolved_requirement(obligation),
+        )
+        .map_err(|_| message)?;
     }
     Ok(())
+}
+
+// Use the same indexed requirement rule as kernel-issued contract goals.
+fn established_condition(assumptions: &PureFactContext, goal: &Proposition) -> bool {
+    crate::kernel::ProofObligation::evaluation_requirement_is_established(assumptions, goal)
 }
 
 fn describe_refusal(
     obligation: &Proposition,
     assumptions: &PureFactContext,
     site: &StatedSite<'_>,
+    premises: &std::cell::OnceCell<PremiseSample>,
 ) -> String {
     let mut labels = site.labels();
     let mut conjuncts = Vec::new();
     let mut pending = vec![obligation];
     while let Some(proposition) = pending.pop() {
         match proposition {
-            Proposition::And(left, right) => {
+            Proposition::And(left, right)
+                if crate::kernel::machine_integer::definedness::ordinary_arithmetic_guard(
+                    proposition,
+                )
+                .is_none() =>
+            {
                 pending.push(right);
                 pending.push(left);
             }
@@ -524,12 +601,12 @@ fn describe_refusal(
     }
     let unproved = conjuncts
         .iter()
-        .find(|conjunct| !assumptions.proves(conjunct))
+        .find(|conjunct| !established_condition(assumptions, conjunct))
         .copied()
         .unwrap_or(obligation);
     let established = conjuncts
         .iter()
-        .filter(|conjunct| assumptions.proves(conjunct))
+        .filter(|conjunct| established_condition(assumptions, conjunct))
         .copied()
         .collect::<Vec<_>>();
     let missing = spell_condition(unproved, site, &mut labels);
@@ -571,7 +648,22 @@ fn describe_refusal(
         message.push_str(&format!("\n  established: {}", names.join("; ")));
     }
 
-    let (premises, premise_total) = consulted_premises(assumptions, site, &mut labels);
+    let sample = premises.get_or_init(|| consulted_premises(assumptions, site));
+    let premise_total = sample.total;
+    // Loadability explanations below can introduce more labels in this report.
+    // Every other refusal is finished naming its values after the sample.
+    let premises = if !matches!(unproved, Proposition::MemoryLoadable { .. })
+        && labels.has_fresh_source_labels()
+    {
+        std::borrow::Cow::Borrowed(
+            sample
+                .fresh_display
+                .get_or_init(|| sample.render(&mut labels))
+                .as_slice(),
+        )
+    } else {
+        std::borrow::Cow::Owned(sample.render(&mut labels))
+    };
     if premise_total == 0 {
         message.push_str(
             "\n  premises consulted: none — the premise set this lowering was given is empty, so \
@@ -693,7 +785,9 @@ pub(in crate::surface::proof) fn describe_dropped_fold_body(
         ));
     }
 
-    let (premises, premise_total) = consulted_premises(assumptions, site, &mut labels);
+    let sample = consulted_premises(assumptions, site);
+    let premise_total = sample.total;
+    let premises = sample.render(&mut labels);
     if premise_total == 0 {
         message.push_str(
             "\n  premises consulted: none — the premise set this lowering was given is empty, so \
@@ -732,7 +826,7 @@ pub(in crate::surface::proof) fn describe_dropped_fold_body(
 /// One written range fold, in the spelling of its source.
 struct WrittenRangeFold {
     /// The fold's item binder name.
-    item: String,
+    item: SurfaceBinder,
     /// The fold's body, as written.
     body: String,
     /// The whole fold, as written.
@@ -744,8 +838,8 @@ struct WrittenRangeFold {
 /// The first range fold written in the stated form, if it contains one.
 fn written_range_fold(form: &StatedForm<'_>) -> Option<WrittenRangeFold> {
     let mut fold = None;
-    let mut take_first_fold = |expression: &ContractExpression| {
-        if fold.is_none() && matches!(expression, ContractExpression::RangeFold { .. }) {
+    let mut take_first_fold = |expression: &SyntaxTerm| {
+        if fold.is_none() && matches!(expression, SyntaxTerm::RangeFold { .. }) {
             fold = Some(expression.clone());
         }
     };
@@ -756,17 +850,17 @@ fn written_range_fold(form: &StatedForm<'_>) -> Option<WrittenRangeFold> {
         StatedForm::Expression(expression) => {
             walk_written_expressions(expression, &mut take_first_fold);
         }
-        StatedForm::CFragment(_) => {}
+        StatedForm::ProgramExpression(_) => {}
     }
     let expression = fold?;
-    let ContractExpression::RangeFold { item, body, .. } = &expression else {
+    let SyntaxTerm::RangeFold { item, body, .. } = &expression else {
         return None;
     };
     let mut reads = Vec::new();
     walk_written_expressions(body, &mut |inner| {
         if matches!(
             inner,
-            ContractExpression::ArrayIndex { .. } | ContractExpression::Index(_, _)
+            SyntaxTerm::ArrayIndex { .. } | SyntaxTerm::Index(_, _)
         ) {
             reads.push(spelled_alone(inner));
         }
@@ -786,53 +880,83 @@ fn written_range_fold(form: &StatedForm<'_>) -> Option<WrittenRangeFold> {
 /// Every variant is listed, so a new one is a compile error here rather than
 /// a subterm a diagnostic silently walks past.
 pub(in crate::surface) fn walk_written_expressions(
-    expression: &ContractExpression,
-    visit: &mut impl FnMut(&ContractExpression),
+    expression: &SyntaxTerm,
+    visit: &mut impl FnMut(&SyntaxTerm),
 ) {
     visit(expression);
-    let mut children: Vec<&ContractExpression> = Vec::new();
+    let mut children: Vec<&SyntaxTerm> = Vec::new();
     match expression {
-        ContractExpression::IntegerLiteral(_)
-        | ContractExpression::ResourceField(_)
-        | ContractExpression::AlgebraicVariable { .. }
-        | ContractExpression::Binding(_)
-        | ContractExpression::QualifiedC { .. }
-        | ContractExpression::CFragment(_)
-        | ContractExpression::CBinding(_)
-        | ContractExpression::ResourceWildcard
-        | ContractExpression::ResourceCount(_) => {}
-        ContractExpression::CUnary { operand: inner, .. }
-        | ContractExpression::Negate(inner)
-        | ContractExpression::BitwiseNot(inner)
-        | ContractExpression::Old(inner)
-        | ContractExpression::At {
+        SyntaxTerm::IntegerContext(value) => children.push(value),
+
+        SyntaxTerm::Proposition(proposition) => {
+            walk_written_expressions_in_proposition(proposition, visit)
+        }
+        SyntaxTerm::Resource(_) => {}
+        SyntaxTerm::Lambda { .. } => {}
+        SyntaxTerm::Apply {
+            function,
+            arguments,
+        } => {
+            children.push(function);
+            children.extend(arguments);
+        }
+
+        SyntaxTerm::IntegerLiteral(_)
+        | SyntaxTerm::ResourceField(_)
+        | SyntaxTerm::AlgebraicVariable { .. }
+        | SyntaxTerm::Binding(_)
+        | SyntaxTerm::QualifiedC { .. }
+        | SyntaxTerm::ProgramExpression(_)
+        | SyntaxTerm::ProgramBinding(_)
+        | SyntaxTerm::RegionResult(_)
+        | SyntaxTerm::RegionAllocation(_)
+        | SyntaxTerm::RegionParameter { .. }
+        | SyntaxTerm::ResourceWildcard
+        | SyntaxTerm::ResourceCount(_) => {}
+        SyntaxTerm::CUnary { operand: inner, .. }
+        | SyntaxTerm::MemoryLoad { pointer: inner, .. }
+        | SyntaxTerm::Negate(inner)
+        | SyntaxTerm::BitwiseNot(inner)
+        | SyntaxTerm::Old(inner)
+        | SyntaxTerm::Exact(inner)
+        | SyntaxTerm::At {
             expression: inner, ..
         }
-        | ContractExpression::Field { base: inner, .. }
-        | ContractExpression::ArrayIndex { base: inner, .. } => children.push(inner),
-        ContractExpression::AlgebraicConstructor { arguments, .. }
-        | ContractExpression::SequenceLiteral(arguments)
-        | ContractExpression::Call { arguments, .. } => children.extend(arguments),
-        ContractExpression::AlgebraicMatch { scrutinee, arms } => {
+        | SyntaxTerm::Field { base: inner, .. }
+        | SyntaxTerm::ArrayIndex { base: inner, .. } => children.push(inner),
+        SyntaxTerm::AlgebraicConstructor { arguments, .. }
+        | SyntaxTerm::SequenceLiteral(arguments)
+        | SyntaxTerm::Call { arguments, .. } => children.extend(arguments),
+        SyntaxTerm::MethodCall {
+            receiver,
+            arguments,
+            ..
+        } => {
+            children.push(receiver);
+            children.extend(arguments);
+        }
+        SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
             children.push(scrutinee);
             children.extend(arms.iter().map(|arm| &arm.body));
         }
-        ContractExpression::SequenceConcat(left, right)
-        | ContractExpression::Add(left, right)
-        | ContractExpression::Subtract(left, right)
-        | ContractExpression::Multiply(left, right)
-        | ContractExpression::Divide(left, right)
-        | ContractExpression::Remainder(left, right)
-        | ContractExpression::ShiftLeft(left, right)
-        | ContractExpression::ShiftRight(left, right)
-        | ContractExpression::BitwiseAnd(left, right)
-        | ContractExpression::BitwiseOr(left, right)
-        | ContractExpression::BitwiseXor(left, right)
-        | ContractExpression::Index(left, right) => {
+        SyntaxTerm::SequenceConcat(left, right)
+        | SyntaxTerm::Add(left, right)
+        | SyntaxTerm::Subtract(left, right)
+        | SyntaxTerm::Multiply(left, right)
+        | SyntaxTerm::Divide(left, right)
+        | SyntaxTerm::Remainder(left, right)
+        | SyntaxTerm::ShiftLeft(left, right)
+        | SyntaxTerm::RustShiftLeft(left, right)
+        | SyntaxTerm::ShiftRight(left, right)
+        | SyntaxTerm::RustShiftRight(left, right)
+        | SyntaxTerm::BitwiseAnd(left, right)
+        | SyntaxTerm::BitwiseOr(left, right)
+        | SyntaxTerm::BitwiseXor(left, right)
+        | SyntaxTerm::Index(left, right) => {
             children.push(left);
             children.push(right);
         }
-        ContractExpression::If {
+        SyntaxTerm::If {
             condition,
             then_branch,
             else_branch,
@@ -841,7 +965,7 @@ pub(in crate::surface) fn walk_written_expressions(
             children.push(then_branch);
             children.push(else_branch);
         }
-        ContractExpression::RangeFold {
+        SyntaxTerm::RangeFold {
             start,
             end,
             initial,
@@ -853,7 +977,7 @@ pub(in crate::surface) fn walk_written_expressions(
             children.push(initial);
             children.push(body);
         }
-        ContractExpression::Let { value, body, .. } => {
+        SyntaxTerm::Let { value, body, .. } => {
             children.push(value);
             children.push(body);
         }
@@ -868,47 +992,53 @@ pub(in crate::surface) fn walk_written_expressions(
 /// A resource subject and a memory segment are written in C fragments, which
 /// carry no fold and no `Integer` read, so they are leaves here.
 pub(in crate::surface) fn walk_written_expressions_in_proposition(
-    proposition: &ClickProposition,
-    visit: &mut impl FnMut(&ContractExpression),
+    proposition: &SyntaxProposition,
+    visit: &mut impl FnMut(&SyntaxTerm),
 ) {
     match proposition {
-        ClickProposition::Comparison { left, right, .. } => {
+        SyntaxProposition::Value(expression) => walk_written_expressions(expression, visit),
+        SyntaxProposition::Comparison { left, right, .. } => {
             walk_written_expressions(left, visit);
             walk_written_expressions(right, visit);
         }
-        ClickProposition::FloatClassification { expression, .. }
-        | ClickProposition::Defined { expression } => walk_written_expressions(expression, visit),
-        ClickProposition::At { proposition, .. }
-        | ClickProposition::Not(proposition)
-        | ClickProposition::ForAll {
+        SyntaxProposition::FloatClassification { expression, .. }
+        | SyntaxProposition::Defined { expression }
+        | SyntaxProposition::IsA {
+            pointer: expression,
+            ..
+        } => walk_written_expressions(expression, visit),
+        SyntaxProposition::At { proposition, .. }
+        | SyntaxProposition::Not(proposition)
+        | SyntaxProposition::ForAll {
             body: proposition, ..
         }
-        | ClickProposition::Exists {
+        | SyntaxProposition::Exists {
             body: proposition, ..
         } => walk_written_expressions_in_proposition(proposition, visit),
-        ClickProposition::And(left, right)
-        | ClickProposition::Or(left, right)
-        | ClickProposition::Implies(left, right) => {
+        SyntaxProposition::And(left, right)
+        | SyntaxProposition::Or(left, right)
+        | SyntaxProposition::Implies(left, right) => {
             walk_written_expressions_in_proposition(left, visit);
             walk_written_expressions_in_proposition(right, visit);
         }
-        ClickProposition::RangeAll {
+        SyntaxProposition::RangeAll {
             start, end, body, ..
         }
-        | ClickProposition::RangeAny {
+        | SyntaxProposition::RangeAny {
             start, end, body, ..
         } => {
             walk_written_expressions(start, visit);
             walk_written_expressions(end, visit);
             walk_written_expressions_in_proposition(body, visit);
         }
-        ClickProposition::PredicateCall { arguments, .. } => {
+        SyntaxProposition::PredicateCall { arguments, .. } => {
             for argument in arguments {
                 walk_written_expressions(argument, visit);
             }
         }
-        ClickProposition::Separate { .. }
-        | ClickProposition::Contains { .. }
-        | ClickProposition::Loadable { .. } => {}
+        SyntaxProposition::Separate { .. }
+        | SyntaxProposition::ResourceViewable { .. }
+        | SyntaxProposition::Contains { .. }
+        | SyntaxProposition::Loadable { .. } => {}
     }
 }

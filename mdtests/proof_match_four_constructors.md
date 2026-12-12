@@ -40,47 +40,47 @@ int read(int* p) {
     match c.model {
         Quad::Zero => {
             unfold(c);
-            execute();
-            let c = fold(cell(p), { model: Quad::Zero }, {});
+            step_until(function.exit);
+            let c = fold(cell(p), { model: Quad::Zero });
             have quad_code(old(c.model)) == 0 by {
-                rewrite(old(c.model) == Quad::Zero);
-                unfold(quad_code(Quad::Zero));
-                normalize();
+                rewrite(old(c.model), Quad::Zero);
+                reveal(quad_code(Quad::Zero));
+                close();
             }
-            simp();
+            close();
         },
         Quad::One => {
             unfold(c);
-            execute();
-            let c = fold(cell(p), { model: Quad::One }, {});
+            step_until(function.exit);
+            let c = fold(cell(p), { model: Quad::One });
             have quad_code(old(c.model)) == 1 by {
-                rewrite(old(c.model) == Quad::One);
-                unfold(quad_code(Quad::One));
-                normalize();
+                rewrite(old(c.model), Quad::One);
+                reveal(quad_code(Quad::One));
+                close();
             }
-            simp();
+            close();
         },
         Quad::Two => {
             unfold(c);
-            execute();
-            let c = fold(cell(p), { model: Quad::Two }, {});
+            step_until(function.exit);
+            let c = fold(cell(p), { model: Quad::Two });
             have quad_code(old(c.model)) == 2 by {
-                rewrite(old(c.model) == Quad::Two);
-                unfold(quad_code(Quad::Two));
-                normalize();
+                rewrite(old(c.model), Quad::Two);
+                reveal(quad_code(Quad::Two));
+                close();
             }
-            simp();
+            close();
         },
         Quad::Other(value) => {
             unfold(c);
-            execute();
-            let c = fold(cell(p), { model: Quad::Other(value) }, {});
+            step_until(function.exit);
+            let c = fold(cell(p), { model: Quad::Other(value) });
             have quad_code(old(c.model)) == value by {
-                rewrite(old(c.model) == Quad::Other(value));
-                unfold(quad_code(Quad::Other(value)));
-                normalize();
+                rewrite(old(c.model), Quad::Other(value));
+                reveal(quad_code(Quad::Other(value)));
+                close();
             }
-            simp();
+            close();
         },
     }
 }

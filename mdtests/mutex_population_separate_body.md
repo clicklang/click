@@ -67,10 +67,10 @@ resource counter_state(counter: struct mutex_counter*) {
 }
 
 void* increment_counter(void* argument) {
-    owns contribution((struct mutex_counter*)argument);
+    owns contribution(argument as (struct mutex_counter *));
     owns access: mutex_use(
-        &((struct mutex_counter*)argument)->mutex,
-        counter_state((struct mutex_counter*)argument)
+        &(argument as (struct mutex_counter *))->mutex,
+        counter_state(argument as (struct mutex_counter *))
     );
     ensures result == 0;
 } by {
@@ -84,13 +84,13 @@ void* increment_counter(void* argument) {
         access: access, guard: guard, state: restored
     });
     step();
-    simp();
+    close();
 }
 
 int32 increment_twice(struct mutex_counter* counter) {
     owns authority(contribution(counter));
     consumes 2 of contribution(counter);
-    requires count(contribution(counter)) == 2;
+    requires to_integer(count(contribution(counter))) == 2;
     owns counter->mutex;
     requires aligned(&counter->mutex, 8);
     owns counter->value;
@@ -102,44 +102,53 @@ int32 increment_twice(struct mutex_counter* counter) {
     let state = fold(counter_state(counter), { value: counter->value });
     let { lifetime: lifetime } = step(pthread_mutex_init, { state: state });
     branch {
-        have count(contribution(counter)) == 2;
-        unfold(contribution(counter));
-        unfold(contribution(counter));
-        unfold(state);
-        step();
-        simp();
-    } else {}
+        true => {
+            have to_integer(count(contribution(counter))) == 2;
+            unfold(contribution(counter));
+            unfold(contribution(counter));
+            unfold(state);
+            step();
+            close();
+        }
+        false => {}
+    }
     step();
     branch {
-        have count(contribution(counter)) == 2;
-        unfold(contribution(counter));
-        unfold(contribution(counter));
-        step(pthread_mutex_destroy, { lifetime: lifetime });
-        unfold(state);
-        step();
-        simp();
-    } else {}
+        true => {
+            have to_integer(count(contribution(counter))) == 2;
+            unfold(contribution(counter));
+            unfold(contribution(counter));
+            step(pthread_mutex_destroy, { lifetime: lifetime });
+            unfold(state);
+            step();
+            close();
+        }
+        false => {}
+    }
     step();
     branch {
-        step();
-        unfold(contribution(counter));
-        unfold(contribution(counter));
-        have count(contribution(counter)) == 0;
-        step(pthread_mutex_destroy, { lifetime: lifetime });
-        unfold(state);
-        step();
-        simp();
-    } else {}
+        true => {
+            step();
+            unfold(contribution(counter));
+            unfold(contribution(counter));
+            have to_integer(count(contribution(counter))) == 0;
+            step(pthread_mutex_destroy, { lifetime: lifetime });
+            unfold(state);
+            step();
+            close();
+        }
+        false => {}
+    }
     step();
     unfold(contribution(counter));
-    have count(contribution(counter)) == 1;
+    have to_integer(count(contribution(counter))) == 1;
     step();
     unfold(contribution(counter));
-    have count(contribution(counter)) == 0;
+    have to_integer(count(contribution(counter))) == 0;
     step(pthread_mutex_destroy, { lifetime: lifetime });
     unfold(state);
     step();
-    simp();
+    close();
 }
 ```
 

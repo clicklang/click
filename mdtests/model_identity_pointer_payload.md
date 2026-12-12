@@ -14,17 +14,17 @@ proposition can appear:
 
 - `have p == identity`, a proposition mixing a C parameter with an arm
   binding, lowered against C state on one path;
-- `rewrite(identity == p)`, which replaces the payload with the C pointer
+- `rewrite(identity, p)`, which replaces the payload with the C pointer
   inside a goal, leaving a same-block pointer equality the listed premise
   `address(p) == address(q)` closes;
-- `normalize() using { address(identity) == address(q); }` inside a nested `branch` arm, where
-  the arm bindings are still in scope; and
+- `deduce(address(identity) == address(q))` inside a nested
+  `branch` arm that can still use those bindings; and
 - the postcondition `result == cell_member(old(c.model), q)`, where
   `cell_member` compares the payload with a C pointer inside a pure function.
 
 The payload retains the full pointer value through `p == identity`. The model
 compares numeric addresses to match the C branch; it does not infer equal
-designations from that branch. The payload carries no ownership of its own.
+provenances from that branch. The payload carries no ownership of its own.
 
 ```c filename=pointer_payload.c
 struct cell {
@@ -75,31 +75,36 @@ int cell_same(struct cell* p, struct cell* q) {
     ensures result == cell_member(old(c.model), q);
 } by {
     match c.model {
-        CellModel::Missing => { contradiction(c.model == CellModel::Missing); },
+        CellModel::Missing => { close(); },
         CellModel::Present(identity, value) => {
             unfold(c);
             have p == identity;
             have p->value == value;
             branch {
-                step();
-                let c = fold(cell_at(p), { model: old(c.model) });
-                have address(identity) == address(q) by { rewrite(identity == p); normalize() using { address(p) == address(q); }; }
-                have result == cell_member(old(c.model), q) by {
-                    rewrite(old(c.model) == CellModel::Present(identity, value));
-                    unfold(cell_member(CellModel::Present(identity, value), q));
-                    normalize() using { address(identity) == address(q); };
+                true => {
+                    step();
+                    let c = fold(cell_at(p), { model: old(c.model) });
+                    have address(identity) == address(q) by { rewrite(identity, p); deduce(address(p) == address(q)); }
+                    have result == cell_member(old(c.model), q) by {
+                        rewrite(old(c.model), CellModel::Present(identity, value));
+                        reveal(cell_member(CellModel::Present(identity, value), q));
+                        rewrite(cell_member(CellModel::Present(identity, value), q), ((if address(identity) == address(q) { 1 } else { 0 }) as int32));
+                        deduce(address(identity) == address(q));
+                    }
+                    close();
                 }
-                simp();
-            } else {}
+                false => {}
+            }
             step();
             let c = fold(cell_at(p), { model: old(c.model) });
-            have not(address(identity) == address(q)) by { rewrite(identity == p); normalize() using { not(address(p) == address(q)); }; }
+            have not(address(identity) == address(q)) by { rewrite(identity, p); deduce(not(address(p) == address(q))); }
             have result == cell_member(old(c.model), q) by {
-                rewrite(old(c.model) == CellModel::Present(identity, value));
-                unfold(cell_member(CellModel::Present(identity, value), q));
-                normalize() using { not(address(identity) == address(q)); };
+                rewrite(old(c.model), CellModel::Present(identity, value));
+                reveal(cell_member(CellModel::Present(identity, value), q));
+                rewrite(cell_member(CellModel::Present(identity, value), q), ((if address(identity) == address(q) { 1 } else { 0 }) as int32));
+                deduce(not(address(identity) == address(q)));
             }
-            simp();
+            close();
         },
     }
 }

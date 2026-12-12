@@ -13,9 +13,9 @@ void inspect(int32* p) {
     produces tag: marker();
     ensures tag.value == 1;
 } by {
-    open(cell(p)) { execute(); }
+    with(cell(p)) { step_until(function.exit); }
     let tag = fold(marker(), { value: 1 });
-    simp();
+    close();
 }
 ```
 

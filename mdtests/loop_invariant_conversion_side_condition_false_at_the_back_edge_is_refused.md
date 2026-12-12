@@ -31,16 +31,15 @@ int32 walk(int32 n) {
         decreases n - i;
         invariant 0 <= i;
         invariant to_integer(i + 1) == to_integer(i + 1);
-        preserve by {
+        maintain by {
             step();
-            close_invariants();
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 
 ```expect
-fail: `defined((i + 1))` remained open
+fail: `(to_integer((i as int32)) + 1) <= 2147483647` remained open
 ```

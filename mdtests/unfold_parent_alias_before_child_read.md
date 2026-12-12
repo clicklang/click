@@ -26,7 +26,7 @@ resource frame(p: struct node*) {
         },
     }
 }
-void helper(struct node *q) { owns q->tag; } by { execute(); simp(); }
+void helper(struct node *q) { owns q->tag; } by { step_until(function.exit); close(); }
 void probe(struct node *p, struct node *q) {
     owns q->tag; owns q->next; owns q->other;
     consumes a: frame(p);
@@ -36,10 +36,42 @@ void probe(struct node *p, struct node *q) {
     match a.model {
         Tag::At(id, cm) => {
             let {kid: kid} = unfold(a);
-            have p == id by assumption();
-            step(); step(); step();
-            let b = fold(frame(p), {model: Tag::At(id, cm)}, {kid: kid});
-            execute(); simp();
+            have p == id by close();
+            have separate(memory(q->next), memory(id->other));
+            have separate(memory(q->tag), memory(id->other));
+            have separate(memory(q->other), memory(id->other));
+            step();
+            have separate(statement(0).footprint, memory(id->other)) by {
+                deduce(separate(memory(q->next), memory(id->other)));
+            }
+            have id->other == at(statement(0).entry, id->other) by {
+                preserve(memory(id->other), statement(0));
+            }
+            step();
+            have separate(statement(1).footprint, memory(id->other)) by {
+                deduce(separate(memory(q->tag), memory(id->other)));
+            }
+            have id->other == at(statement(1).entry, id->other) by {
+                preserve(memory(id->other), statement(1));
+            }
+            have id->other == at(statement(0).entry, id->other) by {
+                rewrite(id->other, at(statement(1).entry, id->other));
+                close();
+            }
+            step();
+            have separate(statement(2).footprint, memory(id->other)) by {
+                deduce(separate(memory(q->other), memory(id->other)));
+            }
+            have id->other == at(statement(2).entry, id->other) by {
+                preserve(memory(id->other), statement(2));
+            }
+            have id->other == at(statement(0).entry, id->other) by {
+                rewrite(id->other, at(statement(2).entry, id->other));
+                close();
+            }
+
+            let b = fold(frame(p), { model: Tag::At(id, cm), kid: kid });
+            step_until(function.exit); close();
         },
     }
 }

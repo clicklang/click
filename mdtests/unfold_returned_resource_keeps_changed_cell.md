@@ -18,7 +18,6 @@ void keep(int32* anchor) {
     unfold(a);
     step();
     let b = fold(cell(anchor), { tag: old(a.tag) });
-    execute(); simp();
 }
 void call(int32* anchor, int32* other) {
     consumes c: cell(anchor);
@@ -29,10 +28,9 @@ void call(int32* anchor, int32* other) {
     let { b: d } = step(keep, { a: c });
     unfold(d);
     have *anchor == old(*anchor);
-    execute(); simp();
 }
 ```
 
 ```expect
-fail: `simp` failed
+fail: `close()` failed
 ```

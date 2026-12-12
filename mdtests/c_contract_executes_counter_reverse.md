@@ -22,7 +22,7 @@ theorem lift(callback: int32 (*)()) executes callback() {
     requires Progress(callback);
     ensures Exact(callback) as { cell: k } by {
         step(Progress, { cell: k });
-        simp();
+        close();
     }
 }
 verifying "counter.c";
@@ -38,8 +38,6 @@ int32 invoke(int32 (*callback)()) {
 } by {
     apply(lift(callback));
     step(Progress, { cell: first });
-    execute();
-    simp();
 }
 ```
 

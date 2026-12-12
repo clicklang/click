@@ -13,23 +13,24 @@ void probe(struct holder* h, int32 n) {
     requires 0 <= n;
     requires n <= 536870911;
     views h->data;
+    requires separate(memory(h->data[0..n]), memory(h->data));
     owns cells(h->data, n);
 } by {
     step(); step();
+    have separate(memory(h->data[0..n]), memory(h->data)) by { close(); }
     loop {
         owns cells(h->data, n);
         decreases n - i;
         invariant 0 <= i;
         invariant i <= n;
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             unfold(cells(h->data, n));
+            have separate(memory(h->data[i]), memory(h->data));
             step(); step();
             fold(cells(h->data, n));
-            close_invariants();
         }
     }
-    execute(); simp();
 }
 ```
 ```expect

@@ -16,11 +16,9 @@ verifying "quantity.c";
 void inspect(struct pool* pool) {
     owns authority(slot(pool));
     owns pool->capacity of slot(pool);
-} by {
-    execute(); simp();
 }
 ```
 
 ```expect
-fail: access outside the subobject the pointer designates
+fail: cannot read `pool->capacity` at entry
 ```

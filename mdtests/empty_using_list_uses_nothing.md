@@ -1,18 +1,17 @@
-# an empty using list uses nothing
+# Deduction without premises
 
-`using { }` is accepted wherever a list is, and means the tactic uses no
-premises. That differs from leaving `using` off: `simp()` would find the
-precondition below in the context, while `simp() using { }` may not use it.
+`close()` can use the precondition below. Calling `deduce()` with zero
+arguments requires a proof independent of that precondition.
 
 ```click
 theorem empty_using_uses_nothing(x: int32) {
     requires 0 <= x;
     ensures 0 <= x by {
-        simp() using { };
+        deduce();
     }
 }
 ```
 
 ```expect
-fail: `simp() using` could not prove the current goal from only its listed premises
+fail: `deduce` could not prove the current goal from only its listed premises
 ```

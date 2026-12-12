@@ -6,11 +6,79 @@ orchestration. Both the specification language and each target language have
 frontend stages such as parsing, validation, and lowering; *frontend* names a stage, not either
 language's role.
 
+The shared kernel loop node is `ProgramStatement::Loop`: it represents structured
+loops and checked natural cycles. Source ASTs retain their language-specific
+`While` forms; `program_while` and `program_do_while` construct the corresponding
+pre-test and post-test forms of the shared node.
+
+A loop owns its optional update and one mandatory `LoopTestRegion`. Every
+test has a placement before or after the body and a shared code region. A
+pure test contains just `LoopTest`, which owns its condition and temporary
+cleanup. A prepared test prefixes that same decision with its calls or other
+preparation. The loop has no separate condition or `do_while` flag.
+Every loop executes the same test/body/update phases. Its test placement
+selects the starting phase and remains unchanged on every iteration. The
+shared iteration runner keeps a pre-test outside the body's lifetime scope;
+a false pre-test never retires declarations in an unentered body. Pure test
+decisions have semantic positions appended after all written operations and
+their end boundary. Source-layout metadata keeps existing body numbers and can
+group a decision with its loop-head step. Test footprints and exit states never
+alias those of the whole loop.
+This scheduling rule changes no test representation and invents no entry guard.
+Preservation proofs may preselect a pure pre-test's entry facts and start at
+the selected body phase; the canonical executable pass retains its test region.
+`program_loop_pass` assembles the shared phase references for checked source
+execution; `program_loop_continuation` selects the update and post-test owed
+by a continuing edge. Normal body completion and `continue` leave the body
+scopes before entering that continuation. A `break` or function exit skips it.
+The evaluator and execution frontier follow the same regions; invariant and ranking
+obligations close only after the continuation reaches the backedge. A false
+post-test instead supplies a loop exit with its own state and facts.
+A test's false decision produces `StatementOutcome::LoopTestFalse`, separately
+from a written `break`. Both leave the selected loop, but the proof boundary
+retains the reason directly as `TestFalse` or `Break`. Sequences, scopes and
+switches preserve a test exit; only its loop consumes it. Test temporaries end
+on either decision before its outcome is published.
+
+Preservation proofs use the frontier's typed exit reason before planning a
+bundle. Normal body completion retains its rebound state, the condition's
+feasible decisions, and the exit representation as `LoopBoundary`. Generated and
+written preservation proofs consume this same result. Compatible exits use
+the invariant-head summary. An established false-guard exit with a distinct
+resource partition retains its own state; a feasible continuing edge with
+different ownership is an error, never an exit signal. Bundle closure adds
+proof facts without repeating the rebound or ownership comparison. The
+Surface bundle and the direct kernel summary select numeric ranking members
+from the same guard feasibility rule. A false next test leaves those members
+out of the bundle.
+Preselecting a pure guard is a premise rather than a source transition, so it
+records the selected body's entry, not fabricated test-entry/exit states.
+
+Checked concrete loop entry records a structural `LoopEntry` event and explicit
+`continue` and `break` destinations. The event retains the entered source pass;
+it needs neither a `Skip` theorem nor a rewritten post-test loop. Each keeps
+the driver's local source position separately from
+the kernel's full evidence cursor, which includes enclosing loop and function
+tails. The continuation code comes from that checked source construction.
+Transfers discard only the inner lexical continuations they leave, restore the
+recorded try-stack depth, and follow the chosen destination; they do not search
+remaining statements for a structurally matching loop. Continuing through an
+update retains the loop frame until that continuation finishes.
+
+Source layout indexes each update/test once and records the continuation entry
+directly. Persistent lexical-scope exit lists distinguish leaving the body on
+`continue` from leaving the function on `return`, including transfers emitted
+by an atomically executed switch. For-initializer storage remains live across
+updates and tests and ends when the loop exits.
+
 ## Repository map
 
 | Path | Responsibility |
 | --- | --- |
-| `src/languages.rs`, `src/languages/c.rs`, `src/languages/c/` | Parse, represent, and lower supported C. The C++ and Rust importers live in the sibling `src/languages/cpp/` and `src/languages/rust/` modules. |
+| `src/languages.rs` | Select target languages and package prepared program execution. |
+| `src/languages/interface.rs` | Shared imported declarations, interface types, callback metadata and record layouts. |
+| `src/languages/c.rs`, `src/languages/c/` | Parse supported C and implement C compatibility and lowering. |
+| `src/languages/cpp/`, `src/languages/rust/` | Import native compiler artifacts and lower them to shared program execution. |
 | `src/surface.rs` | Define Surface Click forms and connect its checking, lowering, proof, and presentation modules. |
 | `src/surface/parser.rs` | Tokenize and parse Surface Click; share exact token spans with source tools. |
 | `src/surface/names.rs` | Resolve library imports and theorem shadowing; share those bindings with source printing. |
@@ -30,50 +98,101 @@ language's role.
 
 ## Data flow
 
-The C target-language and Surface Click specification-language parsers
-retain source spans. Validation builds a `C0VerificationSession`, which owns checked declarations and function blocks.
+Surface Click parsing and target-language imports retain source locations. Validation builds a `ProgramVerificationSession`, which owns checked declarations and function blocks.
 Lowering records the relationship between surface propositions and kernel
 propositions so diagnostics and expansion can return to source language.
 Those records are presentation hints, not evidence that a fact is available.
 Loop-head lowering returns one selected proposition per declared invariant,
 including duplicates, separately from the new-fact delta. A preservation
-proof records generated iteration-entry spellings against those selected
-propositions in its local scope; an unqualified source spelling continues to
-lower against the current C state. Certificate generation checks a candidate
-spelling at its output location and validates the selected kernel premise,
-never whichever available fact happens to share that spelling.
+proof records generated iteration-entry forms against those selected
+propositions in its local scope; an unqualified source form continues to
+lower against the current execution state. Certificate generation checks a candidate
+raised term at its output location and validates the selected kernel premise,
+never whichever available fact happens to raise to that same text.
 
 The kernel's persistent `ProofObject` owns typed obligations, facts, symbolic
-C execution, resources, focus, and checked successor authority. A
+program execution, resources, focus, and checked successor authority. A
 Surface-layer `Proof` pairs that opaque handle with checking context and
-Surface provenance. Explicit tactics request named simple or structural
+Surface lineage. Explicit tactics request named simple or structural
 operations. Smart planners try the same operations transactionally on
 persistent `Proof` descendants; they can't construct semantic successors
 directly. Kernel APIs expose the primitive logical, execution, memory, and
 resource operations needed for that checking.
 
-The checked drivers are the single verification engine: a source or generated
-proof tree is checked by advancing a persistent `Proof`, and a shape no driver
+`ProofDriver` interprets source and generated proof trees over the persistent
+`Proof`. It chooses explicit operations or `ProofSearch`, including implicit
+solving for obligations without written proof blocks. Omitted obligation proofs
+invoke the same solver as explicit `close()`; only scheduling and source
+attribution differ. `Proof::prepare_step`
+produces the existing candidate and obligations; the driver proves them at the
+original frontier and publishes the retained result through `finish_prepared_step`.
+Completion never reruns the operation. A preparation refusal is final; code that
+needs a premise must emit an obligation while retaining its conditional result.
+Assertion failure obligations retain their producer tag, so preparation can
+select the sole successful assertion arm without reconstructing its Boolean
+meaning. Definedness preparation retains the sole defined arm and emits its
+path guard. Neither candidate supplies evidence for its own prerequisites.
+This is one
+engine switching between operations and search as it interprets the proof. Remaining operation calls
+back into the driver are frozen in the
+[dependency inventory](https://github.com/clicklang/click/blob/master/build_support/proof_search_edges.tsv); the split
+does not yet establish search-free explicit operations. A proof shape no driver
 accepts is a terminal error, never a reason to run a second engine.
-`ExecutionProofState` is the typed execution snapshot inside a `Proof`: the
+`ExecutionProofState` is the typed execution state inside a `Proof`: the
 frontier, path state, and surface record it owns are the execution model, and
 the only cursor it carries is where a source tactic's expansion is being
 captured.
 
+For a tactic admitted in multiple contexts, its checked meaning and expansion
+should agree. The context supplies the frontier and admission rules. Expansion
+reads the checked steps, including each arm's steps and the facts common to
+the arms that rejoin.
+
 `ProofCertificate` is the current structured form for a surface-expressible
 explicit proof. In the intended architecture it is serialization: expansion
-extracts attributed operations from checked `Proof` provenance only when proof
+extracts attributed operations from checked `Proof` lineage only when proof
 text or an inspection result is requested. Scalar return expressions can
 produce distinct outcomes without a written C branch; certificate synthesis
 separates their different endings with a guard each outcome decides. Guards
 from conditional result claims retain their written field places when used as
 normalization premises.
 
+### Fact-stable obligation generation
+
+Adding available facts should preserve a valid written proof. A verifier
+improvement may establish a fact earlier, so a tactic's explicit proof
+interface must be stable under that change.
+
+The tactic's inputs, the selected operation, and its resource context
+determine the obligations. With those inputs fixed, adding known facts
+preserves the number and meaning of the obligations and how written proofs
+address them. Known facts can discharge an obligation, including by an
+inline check for a tactic with an omitted proof. An author can still
+supply a proof of that same obligation explicitly. When a bare step needs
+an expanded proof, its certificate uses the written obligation interface.
+
+Preparing a step can use its recorded entry conditions to construct a candidate
+successor. The verifier proves each condition at the original frontier before
+publishing the successor.
+
+Conditional execution follows the same rule. For a statement that evaluates
+`flag ? x + 1 : 0`, the overflow obligation for the addition is guarded by
+`flag`. A fact that `flag` is false discharges the guarded obligation.
+An explicit proof at that statement can still address it. A proof that
+reaches a different statement has that statement's own obligations.
+
+A primitive can discharge a condition during preparation when its written
+inputs and recorded layout establish it. Internal arithmetic, such as the
+coordinate calculation for a pointer difference, is checked as part of the
+operation. See
+[statement obligations](../reference/tactics/index.md#one-statement-obligation)
+and [fact-stable lowering](raise-lower-principle.md).
+
 ### Contracts and callbacks
 
 One body-independent contract interface carries a function's typed
 parameters and result, proof binders, pure requirements and guarantees,
-normalized resource clauses with their access, transfer role, and snapshot,
+normalized resource clauses with their access, transfer role, and state,
 composite definitions, and predicate unfoldings. Verified functions, external
 assumptions, named callback contracts, and execution theorems all apply
 through it; their evidence stays distinct (a callback fact is tied to an exact
@@ -82,14 +201,19 @@ pointer value, an external assumption is never a verified body).
 Each application prepares one resource transition: borrowed and consumed
 inputs, the caller residual, the callee's context, the memory-effect
 projection, and the post outputs. It has two purposes. A call site lends, so
-the views it passes become loans and recovery returns them. A function
+the views it passes become borrows and recovery returns them. A function
 boundary, the verified-body executors, the contract entry-state builder, and
 the outcome-through-contract applier, consumes the declared requirements
-definitionally; its input-view loan roots come from the proof's entry
+definitionally; its input-view borrow roots come from the proof's entry
 construction, so nothing is lent twice. The two agree on what the callee
 receives. The callee's pure preconditions and its returned borrows are read
 against the transferred clause set opened through its definitions, the way the
 callee's own entry reads it.
+
+An explicitly proved call uses its checked owned inputs to state borrow
+separation. A declared resource guard can discharge that input's separation
+obligation when false. The explicit proof can still address the obligation
+when the actual write footprint is empty.
 
 The memory-effect projection of that transition is the only write footprint:
 modular call havoc, refinement containment, certification's effect claims,
@@ -100,8 +224,8 @@ havoc opens an owned composite one level, the boundary a composite lend and
 
 Instance binders reach one kernel map whether a proof writes a call map or a
 named contract's proof arguments; an execution theorem's `as` map only renames
-spellings before binding through one of those. The loan ledger, its laws, and
-the call boundary's lending and recovery are in
+written names before binding through one of those. The borrow ledger, its laws,
+and the call boundary's lending and recovery are in
 [stable views](stable-views.md).
 
 ## Selected control-flow and C++ cleanup model
@@ -111,11 +235,22 @@ forward C edges and C++ cleanup edges. A frontier carries its path state and
 obligations to the next source operation; a transfer does not execute skipped
 statements. C forward `goto` keeps its target and source attribution, while the
 C++ importer supplies checked destructor operations on normal returns and
-exceptional unwinding edges. The language frontends decide which edges are
-legal; the kernel does not infer cleanup or loan recovery from lexical scope
-alone.
+exceptional unwinding edges. A statement that may throw while destructible
+locals live is `ProgramStatement::UnwindCleanup { body, cleanup }`: on an
+`int32` exceptional exit from `body`, `cleanup` runs and the same exception
+continues (`program_unwind_continuation`). It is not a `try`: nothing is
+caught, no payload is bound, and traces show `body`. The source layout numbers
+its cleanup and the point where the exception continues, so a proof steps
+through them as statements; the proof cursor and evidence checking enter it as
+an `ExceptionalEntry::Unwind` frame, distinct from a source `try`'s
+`ExceptionalEntry::Catch(binding)`. The language frontends decide which edges are
+legal; the kernel does not infer cleanup or borrow recovery from lexical scope
+alone. Extending this model to more edge shapes must keep edge checking shared
+and legality language-specific. Rust conditional drops and borrow expiration
+are distinct effects. A return value is captured before cleanup, and the
+certificate retains the source attribution of implicit effects.
 
-The selected C++ exception profile is deliberately closed: C++20 on the pinned
+The `scalar_int32` C++ exception profile is deliberately closed: C++20 on the pinned
 Clang/LLVM 19.1.7 `x86_64-unknown-linux-gnu` profile, exceptions enabled,
 RTTI disabled, one `int32` exceptional payload, a matching `catch (int)`, and
 non-throwing constructors and destructors. `throws int32` is part of the
@@ -124,6 +259,60 @@ separate claim families; a missing exceptional declaration is non-throwing,
 not an unconstrained promise. The locked exporter artifact records the
 compiler profile and semantic input, so an exporter change cannot silently
 broaden a normal-only import.
+
+The separate `ios_failure` profile propagates the exact opaque
+`std::ios_base::failure` class, without handlers or user cleanup. Its pinned
+standard-library constructor is modeled by producing a fresh abstract value
+at the throw. The runtime owns storage and destruction, and allocation failure
+is assumed to terminate. Direct exceptional interfaces can borrow raw memory:
+normal and throwing call successors share footprint-bounded havoc, but receive
+only their own postcondition family. Both successors use the existing joint
+resource-return and borrow-recovery operations. Outcome claim cells keep borrowed
+resource ensures open on throws instead of marking every normal-family cell
+vacuous. Named callback refinement remains pure `int32`.
+
+The `typed` profile also admits ordinary trivial aggregate prvalues and
+empty exception tags. It evaluates explicit scalar field initializers in
+source order through ordinary value steps, then `ThrowOpaque` allocates a
+fresh value of the imported nominal type and returns the current state.
+Class types use an elaborated `struct Name` identity distinct from generic
+type parameters. Construction has no trusted user-constructor contract;
+nontrivial copying, destruction and class handlers remain refused.
+
+C++ references use a typed `BindingName::ReferenceCarrier` of the referent
+binding. Carrier values and their frame/lifetime storage retain that structural
+identity; the source name remains `name` and its address still spells `&name`.
+Record-reference locals retain the record layout in the imported function's
+local struct-pointer metadata.
+Surface therefore resolves `name.field` as a record place, without treating the
+alias as a new object or granting memory authority. Binding through a record
+pointer uses checked address formation on a byte-array lvalue of the complete
+record size, followed by the adapter's existing record-pointer representation.
+The address rule validates storage without reading the array or its fields.
+Record-reference results retain their nominal layout in the existing pointer
+result metadata and keep the separate reference-result flag and pointee const.
+Calls carry the referent's address; they do not use aggregate-result copying.
+Signature checking compares the written reference result's nominal record.
+Automatic destructor cleanup emits the existing storage-lifetime-end operation
+after the destructor returns, so an alias cannot keep a scoped record alive.
+
+C++ `declared_noexcept` is retained in the shared imported declaration as
+`requires_nonthrowing_contract`, including dispatch aliases. Signature
+checking refuses `throws` on that interface; the existing nonthrowing body
+judgment proves that all reachable exits are normal. A guarded call may use
+its callee's exceptional guarantees to refute the exceptional path. Modular
+eligibility depends on the interface, while checked body safety establishes
+that internal throws are caught or excluded by its preconditions. No
+termination behavior is assumed from a `noexcept` spelling. Opaque exception
+profiles still refuse automatic destruction in potentially throwing functions;
+the already-built lifetime plan detects that restriction in nested scopes too.
+A caught scalar throw retains the after-try continuation in both the Surface
+frontier and checked statement-evidence cursor, so a normally completing
+handler resumes the enclosing function.
+
+C++ void fallthrough lowers to an explicit kernel return, as C void fallthrough
+does. This gives a final maybe-throwing call a normal continuation for `outcomes`
+without adding a statement to the original source.
 
 The C++ exporter uses Clang's typed AST and checked source CFG to identify the
 throw, handler, payload, and constructed objects. It emits destructor calls as

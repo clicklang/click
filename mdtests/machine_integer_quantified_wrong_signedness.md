@@ -3,8 +3,8 @@
 ```click
 theorem bad(n: int8) {
     ensures exists (x: uint8) { x == x } by {
-        witness { x: n };
-        simp();
+        witness(n);
+        close();
     }
 }
 ```

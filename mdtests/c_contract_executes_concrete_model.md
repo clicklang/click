@@ -55,32 +55,24 @@ contract void Preserve(struct tree_node* node) {
 void touch(struct tree_node* node) {
     owns t: tree_at(node);
     ensures t.model == old(t.model);
-} by {
-    execute();
-    simp();
 }
 
 theorem touch_preserves() executes touch(struct tree_node* node) {
     ensures Preserve(&touch) as { root: r } by {
         step(touch, { t: r });
-        simp();
+        close();
     }
 }
 
 int accept(void (*callback)(struct tree_node*)) {
     requires Preserve(callback);
     ensures result == 0;
-} by {
-    execute();
-    simp();
 }
 
 int caller() {
     ensures result == 0;
 } by {
     apply(touch_preserves());
-    execute();
-    simp();
 }
 ```
 

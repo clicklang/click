@@ -1,0 +1,31 @@
+# A call footprint must not treat ownership rejoining as a memory write
+
+```c filename=call_frame.c
+struct box { unsigned long tag; int *data; };
+void update(struct box *q) { q->tag = 1; }
+void caller(struct box *q) { update(q); }
+```
+
+```click
+verifying "call_frame.c";
+void update(struct box *q) { owns q->tag; } by { step(); step(); close(); }
+void caller(struct box *q) {
+    owns *q;
+    ensures q->data == old(q->data);
+} by {
+    have separate(memory(q->tag), memory(q->data));
+    step();
+    have separate(statement(0).footprint, memory(q->data)) by {
+        deduce(separate(memory(q->tag), memory(q->data)));
+    }
+    have q->data == at(statement(0).entry, q->data) by {
+        preserve(memory(q->data), statement(0));
+    }
+    step();
+    close();
+}
+```
+
+```expect
+pass
+```

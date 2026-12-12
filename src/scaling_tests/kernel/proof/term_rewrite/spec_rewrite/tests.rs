@@ -10,19 +10,21 @@ fn checked_spec_rewrite_match_bindings_scale_with_arity() {
     for arity in [4usize, 8, 16, 32] {
         let arm = SpecIntegerMatchArm {
             variant: "Node".into(),
-            bindings: (0..arity).map(|index| format!("v{index}")).collect(),
+            bindings: (0..arity).map(|index| format!("v{index}").into()).collect(),
             binding_types: vec![AlgebraicValueType::Integer; arity],
             binding_variables: (0..arity)
                 .map(|index| Some(Variable(100 + index as u64)))
                 .collect(),
-            body: Box::new(SpecIntegerExpression::Term(IntegerTerm::constant_i64(0))),
+            body: Box::new(SpecIntegerExpression::Term(
+                IntegerTerm::constant_i64(0).into(),
+            )),
         };
-        let c_replacements = BTreeMap::new();
+        let program_replacements = BTreeMap::new();
         let integer_replacements = BTreeMap::new();
         let algebraic_replacements = BTreeMap::new();
         let (rewritten, work) = crate::instrumentation::measure_deterministic_work(|| {
             let mut rewrite = TermRewrite::for_checked_typed_variables(
-                &c_replacements,
+                &program_replacements,
                 &integer_replacements,
                 &algebraic_replacements,
             );
@@ -46,19 +48,19 @@ fn checked_spec_rewrite_scales_with_nested_spec_nodes() {
     let mut samples = Vec::new();
     for depth in [8usize, 16, 32, 64] {
         let mut proposition = SpecProposition::IntegerComparison {
-            left: SpecIntegerExpression::Term(IntegerTerm::var(source)),
+            left: SpecIntegerExpression::Term(IntegerTerm::var(source).into()),
             operator: IntegerComparisonOperator::Equal,
-            right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(7)),
+            right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(7).into()),
         };
         for _ in 0..depth {
             proposition = SpecProposition::Not(Box::new(proposition));
         }
-        let c_replacements = BTreeMap::new();
+        let program_replacements = BTreeMap::new();
         let integer_replacements = BTreeMap::from([(source, IntegerTerm::constant_i64(7))]);
         let algebraic_replacements = BTreeMap::new();
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
             let mut rewrite = TermRewrite::for_checked_typed_variables(
-                &c_replacements,
+                &program_replacements,
                 &integer_replacements,
                 &algebraic_replacements,
             );

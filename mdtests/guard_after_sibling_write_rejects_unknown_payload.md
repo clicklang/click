@@ -64,9 +64,9 @@ void run_frame(struct link* x, struct link* y, struct link* z, int32* out) {
     ensures out[0] == 1;
 } by {
     unfold(f);
-    execute();
-    let g = fold(frame_at(z), { model: old(f.model) }, {});
-    simp();
+    step_until(function.exit);
+    let g = fold(frame_at(z), { model: old(f.model) });
+    close();
 }
 ```
 

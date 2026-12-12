@@ -18,20 +18,19 @@ int f(char *buf, int len)
 ```
 
 ```click
-import click::cstr;
+import click::c::string;
 target "x86_64-unknown-linux-gnu";
 mode "kernel";
 verifying "step_value_map_names_a_parameter_the_callee_lacks.c";
 
 int32 f(char buf[], int32 len) {
     requires 9 <= len;
-    owns buf[0..(uint64) len];
+    owns buf[0..len as uint64];
     ensures result >= 0;
 } by {
     step();
     step();
     step(snprintf, { n0: 0u64 });
-    execute();
 }
 ```
 

@@ -3,169 +3,139 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::OldMachineTerm;
 
+/// A narrow value's 32-bit widening is identified with the value in work
+/// independent of the ambient premises, when the certificate cites bounds on
+/// the value inside its own format; bounds past that format, a premise that
+/// is not a bound, and a 32-bit word that is not the value's widening are
+/// refused.
 #[test]
-fn integer_cast_identity_promotes_only_canonical_unsigned_subword_carriers() {
-    let word = Bitvector32Term::Variable(Variable(168_010));
+fn integer_cast_identity_identifies_only_the_widening_of_a_narrow_value() {
+    let word = OldMachineTerm::var(Variable(168_010));
     let observation = |ty, value| IntegerTerm::from_machine(ty, value).unwrap();
-    let claim = |source, destination, carrier: Bitvector32Term| {
-        let original = observation(source, carrier.clone());
-        let goal = Proposition::ConditionIs(
-            ConditionTerm::integer_equal(observation(destination, carrier), original.clone()),
+    let equal = |left, right| {
+        Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::Equal.condition(left, right),
             true,
-        );
-        let premises = vec![
-            le(IntegerTerm::constant_i64(0), original.clone()),
-            le(original, IntegerTerm::constant_i64(65535)),
-        ];
-        (premises, goal)
+        )
     };
-    for source in [Ty::UInt8, Ty::UInt16] {
+    for source in [Ty::UInt8, Ty::UInt16, Ty::Int8, Ty::Int16] {
+        let narrow = OldMachineTerm::machine_integer_cast(Ty::Int32, source, word.clone());
+        let original = observation(source, narrow.clone());
+        let bounds = |lo: num_bigint::BigInt, hi: num_bigint::BigInt| {
+            vec![
+                le(IntegerTerm::constant(lo), original.clone()),
+                le(original.clone(), IntegerTerm::constant(hi)),
+            ]
+        };
+        let (lo, hi) = source.format().bounds();
         let mask = (1u32 << source.format().bits()) - 1;
         for destination in [Ty::Int32, Ty::UInt32] {
-            for reversed in [false, true] {
-                let carrier = if reversed {
-                    Bitvector32Term::bitwise_and(Bitvector32Term::Constant(mask), word.clone())
-                } else {
-                    Bitvector32Term::bitwise_and(word.clone(), Bitvector32Term::Constant(mask))
-                };
-                let (mut premises, goal) = claim(source, destination, carrier);
-                let mut costs = Vec::new();
-                for ambient in [0, 16, 64, 256, 1024] {
-                    premises.resize_with(ambient + 2, || {
-                        Proposition::ConditionIs(ConditionTerm::Variable(Variable(168_011)), true)
-                    });
-                    let cert = certificate(goal.clone(), vec![0, 1]);
-                    let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-                        cert.check(&goal, &premises)
-                    });
-                    result.unwrap();
-                    costs.push(work);
-                    assert!(
-                        certificate(goal.clone(), vec![0, 2])
-                            .check(&goal, &premises)
-                            .is_err()
-                    );
-                }
-                assert!(costs.iter().all(|cost| *cost == costs[0]), "{costs:?}");
+            if !destination.format().contains(source.format()) {
+                continue;
             }
+            let widened = OldMachineTerm::machine_integer_cast(source, destination, narrow.clone());
+            let goal = equal(observation(destination, widened), original.clone());
+            let mut premises = bounds(lo.clone(), hi.clone());
+            // Measure ambient premises separately from the selected operands'
+            // one-time cache preparation.
+            check_rule(vec![0, 1], &goal, &premises).unwrap();
+            let mut costs = Vec::new();
+            for ambient in [0, 16, 64, 256, 1024] {
+                premises.resize_with(ambient + 2, || {
+                    Proposition::condition_is(
+                        crate::kernel::StoredConditionTerm::variable(Variable(168_011)),
+                        true,
+                    )
+                });
+
+                let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+                    check_rule(vec![0, 1], &goal, &premises)
+                });
+                result.unwrap();
+                costs.push(work);
+                assert!(check_rule(vec![0, 2], &goal, &premises).is_err());
+            }
+            assert!(costs.iter().all(|cost| *cost == costs[0]), "{costs:?}");
+            for (lower, upper) in [(lo.clone() - 1, hi.clone()), (lo.clone(), hi.clone() + 1)] {
+                assert!(
+                    check_rule(vec![0, 1], &goal, &bounds(lower, upper)).is_err(),
+                    "{source:?} -> {destination:?}"
+                );
+            }
+            // A bare word, a mask of it by anything but the format's mask,
+            // or a word built by 32-bit arithmetic is no widening of the
+            // value, whatever bounds are cited.
             for carrier in [
                 word.clone(),
-                Bitvector32Term::bitwise_and(word.clone(), Bitvector32Term::Constant(mask + 1)),
+                OldMachineTerm::bitwise_and(word.clone(), OldMachineTerm::constant(mask)),
+                OldMachineTerm::bitwise_and(word.clone(), OldMachineTerm::constant(mask + 1)),
+                OldMachineTerm::add(word.clone(), OldMachineTerm::constant(1)),
+                OldMachineTerm::add(
+                    OldMachineTerm::bitwise_and(word.clone(), OldMachineTerm::constant(mask)),
+                    OldMachineTerm::constant(1),
+                ),
             ] {
-                let (premises, goal) = claim(source, destination, carrier);
+                let goal = equal(observation(destination, carrier), original.clone());
                 assert!(
-                    certificate(goal.clone(), vec![0, 1])
-                        .check(&goal, &premises)
-                        .is_err()
+                    check_rule(vec![0, 1], &goal, &bounds(lo.clone(), hi.clone())).is_err(),
+                    "{source:?} -> {destination:?}"
                 );
             }
         }
     }
-    // A signed sub-word observation of 0xffff is negative, while a raw
-    // word promotion of that mask is positive. Never admit that retagging.
-    let (premises, goal) = claim(
-        Ty::Int16,
-        Ty::Int32,
-        Bitvector32Term::bitwise_and(word, Bitvector32Term::Constant(65535)),
-    );
-    assert!(
-        certificate(goal.clone(), vec![0, 1])
-            .check(&goal, &premises)
-            .is_err()
-    );
 }
 
+/// `to_integer(to_T(z)) == z` is checked in work independent of unrelated
+/// premises and of the size of the converted operand `z`: one match on the
+/// observation's root, one identity comparison of `z`, two endpoint
+/// comparisons.
 #[test]
-fn legacy_integer_cast_identity_work_depends_on_nodes_and_explicit_bounds() {
-    let value = Bitvector32Term::Variable(Variable(168_001));
-    let original = IntegerTerm::from_machine(Ty::Int64, value.clone()).unwrap();
-    let observed =
-        IntegerTerm::from_machine(Ty::UInt64, Bitvector32Term::UInt64FromInt64(value.into()))
+fn integer_conversion_identity_ignores_unrelated_premises_and_operand_size() {
+    let equal = |left, right| {
+        Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::Equal.condition(left, right),
+            true,
+        )
+    };
+    for destination in [Ty::Int8, Ty::UInt64, Ty::UInt128] {
+        let (lo, hi) = destination.format().bounds();
+        let mut costs = Vec::new();
+        for (ambient, depth) in [(0usize, 1usize), (16, 4), (256, 16), (1024, 64)] {
+            let mut z = IntegerTerm::Variable(Variable(168_201));
+            for step in 0..depth {
+                z = IntegerTerm::add(z, IntegerTerm::Variable(Variable(168_300 + step as u64)));
+            }
+            let converted = IntegerTerm::from_machine(
+                destination,
+                OldMachineTerm::IntegerToMachine {
+                    value: z.clone().into(),
+                    destination,
+                },
+            )
             .unwrap();
-    let goal = Proposition::ConditionIs(
-        ConditionTerm::integer_equal(observed, original.clone()),
-        true,
-    );
-    let mut premises = vec![
-        le(IntegerTerm::constant_i64(0), original.clone()),
-        le(original, IntegerTerm::constant_i64(i64::MAX)),
-    ];
-    let mut samples = Vec::new();
-    for size in [16, 64, 256, 1024] {
-        premises.resize_with(size, || {
-            Proposition::ConditionIs(ConditionTerm::Variable(Variable(168_003)), true)
-        });
-        let cert = certificate(goal.clone(), vec![0, 1]);
-        let (result, work) =
-            crate::instrumentation::measure_deterministic_work(|| cert.check(&goal, &premises));
-        result.unwrap();
-        samples.push(work);
-    }
-    assert!(
-        samples.iter().max().unwrap() - samples.iter().min().unwrap() <= 32,
-        "{samples:?}"
-    );
-    let mut previous = None;
-    for size in [2usize, 8, 32, 128] {
-        let cert = SpecialArithmeticCertificate {
-            nodes: vec![
-                SpecialArithmeticNode::IntegerCastIdentity {
-                    bounds: vec![0, 1],
-                    result: goal.clone()
-                };
-                size
-            ],
-            conclusion: size - 1,
-        };
-        let (result, work) =
-            crate::instrumentation::measure_deterministic_work(|| cert.check(&goal, &premises));
-        result.unwrap();
-        assert!(work <= 4096 * size, "{size}: {work}");
-        if let Some(before) = previous {
-            assert!(work <= 4 * before + 64);
-        }
-        previous = Some(work);
-    }
-}
+            let goal = equal(converted, z.clone());
+            let mut premises = vec![
+                le(IntegerTerm::constant(lo.clone()), z.clone()),
+                le(z.clone(), IntegerTerm::constant(hi.clone())),
+            ];
+            premises.resize_with(ambient + 2, || {
+                Proposition::condition_is(
+                    crate::kernel::StoredConditionTerm::variable(Variable(168_202)),
+                    true,
+                )
+            });
 
-#[test]
-fn integer_cast_identity_checks_only_explicit_premises_and_scales_with_nodes() {
-    let (mut premises, goal) = inputs(Ty::Int128, Ty::Int64);
-    let mut samples = Vec::new();
-    for size in [16, 64, 256, 1024] {
-        premises.resize_with(size, || {
-            Proposition::ConditionIs(ConditionTerm::Variable(Variable(168_003)), true)
-        });
-        let cert = certificate(goal.clone(), vec![0, 1]);
-        let (result, work) =
-            crate::instrumentation::measure_deterministic_work(|| cert.check(&goal, &premises));
-        result.unwrap();
-        samples.push(work);
-    }
-    assert!(
-        samples.iter().max().unwrap() - samples.iter().min().unwrap() <= 32,
-        "{samples:?}"
-    );
-    let mut previous = None;
-    for size in [2usize, 8, 32, 128] {
-        let cert = SpecialArithmeticCertificate {
-            nodes: vec![
-                SpecialArithmeticNode::IntegerCastIdentity {
-                    bounds: vec![0, 1],
-                    result: goal.clone()
-                };
-                size
-            ],
-            conclusion: size - 1,
-        };
-        let (result, work) =
-            crate::instrumentation::measure_deterministic_work(|| cert.check(&goal, &premises));
-        result.unwrap();
-        assert!(work <= 4096 * size, "{size}: {work}");
-        if let Some(before) = previous {
-            assert!(work <= 4 * before + 64);
+            let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+                check_rule(vec![0, 1], &goal, &premises)
+            });
+            result.unwrap_or_else(|error| panic!("{destination:?}: {error:?}"));
+            costs.push(work);
         }
-        previous = Some(work);
+        assert!(
+            costs.iter().all(|cost| *cost == costs[0]),
+            "{destination:?}: {costs:?}"
+        );
     }
 }

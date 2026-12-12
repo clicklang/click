@@ -43,17 +43,22 @@ pub(crate) fn modeled_header_names(target: CTarget) -> &'static [&'static str] {
     match target {
         CTarget::X86_64LinuxKernel => &["inttypes.h", "limits.h", "stdbool.h", "stdint.h"],
         CTarget::X86_64LinuxUserspace => &[
+            "assert.h",
+            "errno.h",
             "inttypes.h",
             "limits.h",
+            "math.h",
             "pthread.h",
             "stdarg.h",
             "stdatomic.h",
             "stdbool.h",
             "stddef.h",
             "stdint.h",
+            "stdio.h",
             "stdlib.h",
             "string.h",
             "sys/types.h",
+            "unistd.h",
         ],
     }
 }
@@ -70,13 +75,11 @@ const RUNTIME_ONLY: &[&str] = &["pthread.h", "stdatomic.h"];
 const HOSTED_UNMODELED: &[&str] = &[
     "aio.h",
     "arpa/inet.h",
-    "assert.h",
     "complex.h",
     "cpio.h",
     "ctype.h",
     "dirent.h",
     "dlfcn.h",
-    "errno.h",
     "fcntl.h",
     "fenv.h",
     "float.h",
@@ -90,7 +93,6 @@ const HOSTED_UNMODELED: &[&str] = &[
     "langinfo.h",
     "libgen.h",
     "locale.h",
-    "math.h",
     "monetary.h",
     "mqueue.h",
     "ndbm.h",
@@ -109,7 +111,6 @@ const HOSTED_UNMODELED: &[&str] = &[
     "signal.h",
     "spawn.h",
     "stdalign.h",
-    "stdio.h",
     "stdnoreturn.h",
     "strings.h",
     "stropts.h",
@@ -138,7 +139,6 @@ const HOSTED_UNMODELED: &[&str] = &[
     "trace.h",
     "uchar.h",
     "ulimit.h",
-    "unistd.h",
     "utime.h",
     "utmpx.h",
     "wchar.h",
@@ -222,6 +222,21 @@ fn refusal(name: &str, reason: &str) -> String {
     format!("/* Click refuses <{name}> in a compiler import. */\n#error \"{reason}\"\n")
 }
 
+pub(super) fn declaration_header(name: &str) -> &'static str {
+    match name {
+        "assert.h" => include_str!("modeled_assert.h"),
+        "errno.h" => include_str!("modeled_errno.h"),
+        "math.h" => include_str!("modeled_math.h"),
+        "stdio.h" => include_str!("modeled_stdio.h"),
+        "string.h" => include_str!("modeled_string.h"),
+        "stdlib.h" => include_str!("modeled_stdlib.h"),
+        "stdarg.h" => include_str!("modeled_stdarg.h"),
+        "sys/types.h" => include_str!("modeled_sys_types.h"),
+        "unistd.h" => include_str!("modeled_unistd.h"),
+        _ => unreachable!("modeled declaration header `{name}` has no source"),
+    }
+}
+
 fn modeled_text(name: &str, target: CTarget) -> String {
     match name {
         "stdint.h" | "inttypes.h" | "stdbool.h" => format!(
@@ -244,11 +259,7 @@ fn modeled_text(name: &str, target: CTarget) -> String {
             }
             text
         }
-        "string.h" => include_str!("modeled_string.h").to_string(),
-        "stdlib.h" => include_str!("modeled_stdlib.h").to_string(),
-        "stdarg.h" => include_str!("modeled_stdarg.h").to_string(),
-        "sys/types.h" => include_str!("modeled_sys_types.h").to_string(),
-        _ => unreachable!("modeled header `{name}` has no compiler-import text"),
+        _ => declaration_header(name).to_string(),
     }
 }
 
@@ -297,7 +308,8 @@ mod tests {
                 .text
                 .contains("#define CHAR_MIN (-128)\n")
         );
-        assert!(by_name["stdio.h"].text.contains("#error"));
+        assert_eq!(by_name["stdio.h"].text, include_str!("modeled_stdio.h"));
+        assert!(by_name["ctype.h"].text.contains("#error"));
         assert!(
             by_name["pthread.h"]
                 .text

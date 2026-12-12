@@ -44,18 +44,18 @@ int32 cycle(int32* (*acquire)(int32*), void (*release)(int32*, int32*), int32* p
     owns Available(pool);
 } by {
     step();
-    step(Acquire);
-    if c(cell) != 0 {
-        unfold(Acquisition(pool, c(cell)));
-        unfold(Unavailable(pool, c(cell)));
+    step(Acquire); step();
+    if program::cell != 0 {
+        unfold(Acquisition(pool, program::cell));
+        unfold(Unavailable(pool, program::cell));
         step();
         step();
         step(Release);
-        execute(); simp();
+        step_until(function.exit); close();
     } else {
-        unfold(Acquisition(pool, c(cell)));
-        unfold(Unavailable(pool, c(cell)));
-        execute(); simp();
+        unfold(Acquisition(pool, program::cell));
+        unfold(Unavailable(pool, program::cell));
+        step_until(function.exit); close();
     }
 }
 ```

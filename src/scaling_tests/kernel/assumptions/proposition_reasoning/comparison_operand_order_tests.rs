@@ -4,24 +4,24 @@ use super::*;
 
 #[test]
 fn rejecting_comparison_bound_ignores_unrelated_getter_payload() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let x = Bitvector32Term::Variable(Variable(9_991_011));
-    let y = Bitvector32Term::Variable(Variable(9_991_012));
+    let x = OldMachineTerm::var(Variable(9_991_011));
+    let y = OldMachineTerm::var(Variable(9_991_012));
     for mirrored in [false, true] {
         let mut baseline = None;
         for size in [4, 16, 64, 256] {
-            let fact = ConditionTerm::signed_less_equal(
+            let _session = crate::kernel::VerificationSession::enter();
+            let fact = StoredConditionTerm::signed_less_equal(
                 getter(size),
-                Bitvector32Term::Constant(2147483646),
+                OldMachineTerm::constant(2147483646),
             );
             let goal = if mirrored {
-                ConditionTerm::signed_greater_equal(y.clone(), x.clone())
+                StoredConditionTerm::signed_greater_equal(y.clone(), x.clone())
             } else {
-                ConditionTerm::signed_less_equal(x.clone(), y.clone())
+                StoredConditionTerm::signed_less_equal(x.clone(), y.clone())
             };
-            let context = PureFactContext::new().assume_condition(fact.clone(), true);
+            let context = PureFactContext::new().assume_condition_field(fact.clone(), true);
             let (matched, work) = crate::instrumentation::measure_deterministic_work(|| {
-                context.condition_matches(&fact, &goal)
+                context.stored_condition_matches(&fact, goal.producer_view())
             });
             assert!(!matched);
             if let Some(baseline) = baseline {

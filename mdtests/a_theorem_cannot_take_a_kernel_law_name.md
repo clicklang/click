@@ -8,12 +8,12 @@ without meeting the file theorem's requirement `x == 5`.
 ```click
 theorem integer_range_fold_empty(x: Integer) {
     requires x == 5;
-    ensures x == 5 by assumption();
+    ensures x == 5 by close();
 }
 
 theorem uses(n: Integer) {
     ensures (0..0).fold(n, |acc, k| { acc + 1 }) == n by {
-        apply(integer_range_fold_empty((0..0).fold(n, |acc, k| { acc + 1 }))) using { 0 <= 0; };
+        apply(integer_range_fold_empty((0..0).fold(n, |acc, k| { acc + 1 })));
     }
 }
 ```

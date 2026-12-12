@@ -55,30 +55,27 @@ target "x86_64-unknown-linux-gnu";
 verifying "main.c";
 
 uint64 *sizes(uint64 *p) {
-    ensures result == p by auto();
+    ensures result == p;
 }
 
 uint64 *counts(uint64 *p) {
-    ensures result == p by auto();
+    ensures result == p;
 }
 
 int64 *values(int64 *p) {
-    ensures result == p by auto();
+    ensures result == p;
 }
 
 uint64 *words(uint64 *p) {
-    ensures result == p by auto();
+    ensures result == p;
 }
 
 int32 allocate() {
     ensures result == 0 or result == 1;
-} by {
-    execute();
-    simp();
 }
 
 int32 identities() {
-    ensures result == 1 by { execute(); normalize(); }
+    ensures result == 1 by { step_until(function.exit); close(); }
 }
 ```
 

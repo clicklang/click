@@ -35,7 +35,7 @@ resource counter_state(counter: struct counter*) {
     fact counter->value == value;
 }
 void* worker(void* argument) {
-    owns access: mutex_use(&((struct counter*)argument)->mu, counter_state((struct counter*)argument));
+    owns access: mutex_use(&(argument as (struct counter *))->mu, counter_state(argument as (struct counter *)));
     ensures result == 0;
 } by {
     step();
@@ -46,7 +46,7 @@ void* worker(void* argument) {
     let restored = fold(counter_state(counter), { value: counter->value });
     step(pthread_mutex_unlock, { access: access, guard: guard, state: restored });
     step();
-    simp();
+    close();
 }
 uint32 run(struct counter* counter) {
     owns counter->mu;
@@ -58,17 +58,20 @@ uint32 run(struct counter* counter) {
     let { lifetime: lifetime } = step(pthread_mutex_init, { state: initial });
     step();
     branch {
-        step(pthread_mutex_destroy, { lifetime: lifetime });
-        let { value: observed } = unfold(initial);
-        step();
-        let initial = fold(counter_state(counter), { value: observed });
-        simp();
-    } else {}
+        true => {
+            step(pthread_mutex_destroy, { lifetime: lifetime });
+            let { value: observed } = unfold(initial);
+            step();
+            let initial = fold(counter_state(counter), { value: observed });
+            close();
+        }
+        false => {}
+    }
     step(pthread_mutex_destroy, { lifetime: lifetime });
     let { value: final_observed } = unfold(initial);
     step();
     let initial = fold(counter_state(counter), { value: final_observed });
-    simp();
+    close();
 }
 ```
 

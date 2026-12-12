@@ -1,11 +1,9 @@
-arithmetic "integer";
-
 verifying "rbtree_size_copy.c";
 
 resource size_metadata(node: struct rb_node*) {
     field value: int32;
-    owns ((struct sized_node*)(void*)node)->size;
-    fact ((struct sized_node*)(void*)node)->size == value;
+    owns (node as (uint8 *) as (struct sized_node *))->size;
+    fact (node as (uint8 *) as (struct sized_node *))->size == value;
 }
 
 void sized_copy(struct rb_node* rb_old, struct rb_node* rb_new) {
@@ -16,10 +14,10 @@ void sized_copy(struct rb_node* rb_old, struct rb_node* rb_new) {
 } by {
     unfold(source);
     unfold(target);
-    execute();
+    step_until(function.exit);
     fold(source);
     let target = fold(size_metadata(rb_new), { value: old(source.value) });
-    simp();
+    close();
 }
 
 contract void CopySize(struct rb_node* rb_old, struct rb_node* rb_new) {
@@ -33,6 +31,6 @@ theorem sized_copy_has_size_contract()
     executes sized_copy(struct rb_node* rb_old, struct rb_node* rb_new) {
     ensures CopySize(&sized_copy) as { source: s, target: t } by {
         step(sized_copy, { source: s, target: t });
-        simp();
+        close();
     }
 }

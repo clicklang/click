@@ -1,33 +1,32 @@
-// Scaling tests of `src/surface/proof/smart_execution.rs`: argument guard
-// selection must visit the selected argument and indexed evidence, not ambient
-// facts, source forms, or values.
+// Scaling tests of `src/surface/proof/smart_execution.rs`: preparing a
+// theorem application's argument guards must visit the selected argument and
+// indexed evidence, not ambient facts, source forms, or values.
 use super::*;
 use crate::surface::proof::pure_theorems::PureTheoremContext;
 
 #[test]
-fn model_argument_guard_selection_is_independent_of_unrelated_facts() {
+fn prepared_pure_application_ignores_unrelated_facts() {
     let parsed = crate::surface::parse(
-        "spec enum Count { At(int32) } theorem accept(model: Count) { ensures model == model by simp(); }",
+        "spec enum Count { At(int32) } theorem accept(model: Count) { ensures model == model by close(); }",
     ).unwrap();
-    let theorem = &parsed.theorem_definitions()[0];
     let application = TheoremApplication {
         name: "accept".into(),
-        arguments: vec![ContractExpression::AlgebraicConstructor {
+        arguments: vec![SyntaxTerm::AlgebraicConstructor {
             algebraic_type: AlgebraicTypeApplication {
                 rigid: false,
                 name: "Count".into(),
                 arguments: vec![],
             },
             variant: "At".into(),
-            arguments: vec![ContractExpression::Subtract(
-                Box::new(ContractExpression::Binding("x".into())),
-                Box::new(ContractExpression::IntegerLiteral("1".into())),
+            arguments: vec![SyntaxTerm::Subtract(
+                Box::new(SyntaxTerm::Binding("x".into())),
+                Box::new(SyntaxTerm::IntegerLiteral("1".into())),
             )],
         }],
     };
-    let guard = ClickProposition::Defined {
+    let guard = SyntaxProposition::Defined {
         expression: match &application.arguments[0] {
-            ContractExpression::AlgebraicConstructor { arguments, .. } => arguments[0].clone(),
+            SyntaxTerm::AlgebraicConstructor { arguments, .. } => arguments[0].clone(),
             _ => unreachable!(),
         },
     };
@@ -40,19 +39,19 @@ fn model_argument_guard_selection_is_independent_of_unrelated_facts() {
     let theorems = TheoremEnvironment::new(parsed.theorem_definitions());
     let mut baseline = None;
     for size in [4usize, 16, 64, 256] {
-        let mut values = BTreeMap::from([(
+        let mut values = ProgramValueBindings::from([(
             "x".into(),
-            CValue::Int32(crate::kernel::Bitvector32Term::Variable(
-                crate::kernel::Variable(90_000),
-            )),
+            crate::kernel::int32(crate::kernel::OldMachineTerm::var(crate::kernel::Variable(
+                90_000,
+            ))),
         )]);
-        let memory = crate::kernel::CMemory::new();
+        let point = crate::kernel::ProgramPoint::starting_at(&crate::kernel::SymbolicMemory::new());
         let arrays = ClickArrayRefs::new();
         let lowered = lower_pure_theorem_proposition(
             "argument guard scaling",
             &guard,
             ContractEnvironment::new(&values, &arrays),
-            &memory,
+            &point,
             definitions,
         )
         .unwrap();
@@ -61,20 +60,20 @@ fn model_argument_guard_selection_is_independent_of_unrelated_facts() {
         forms.record_lowering(&guard, &lowered).unwrap();
         for index in 0..size {
             let name = format!("unused_{index}");
-            let value = CValue::Int32(crate::kernel::Bitvector32Term::Variable(
+            let value = crate::kernel::int32(crate::kernel::OldMachineTerm::var(
                 crate::kernel::Variable(100_000 + index as u64),
             ));
             values.insert(name.clone(), value);
-            let surface = ClickProposition::Comparison {
-                left: ContractExpression::Binding(name),
+            let surface = SyntaxProposition::Comparison {
+                left: SyntaxTerm::Binding(name),
                 operator: ComparisonOperator::Equal,
-                right: ContractExpression::IntegerLiteral(index.to_string()),
+                right: SyntaxTerm::IntegerLiteral(index.to_string()),
             };
             let fact = lower_pure_theorem_proposition(
                 "unrelated guard fact",
                 &surface,
                 ContractEnvironment::new(&values, &arrays),
-                &memory,
+                &point,
                 definitions,
             )
             .unwrap();
@@ -84,39 +83,31 @@ fn model_argument_guard_selection_is_independent_of_unrelated_facts() {
         let context = PureTheoremContext {
             diagnostic_names: Default::default(),
             declaration_bindings: BTreeMap::new(),
-            memory: memory.clone(),
+            let_definitions: Vec::new(),
+            point: point.clone(),
             values,
             integer_values: Default::default(),
             array_refs: arrays,
             requires: requires.clone(),
             surface_requirements: forms,
+            native_parameter_types: Default::default(),
         };
         let root = Proof::for_pure_goal(
-            "argument guard scaling",
+            crate::surface::ClaimId::test("argument guard scaling"),
             &requires,
-            Proposition::ConditionIs(crate::kernel::ConditionTerm::Constant(false), true),
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true),
             &context,
             definitions,
             &theorems,
         );
-        let state = CState::new().with_memory(memory);
-        let algebraic = BTreeMap::new();
-        let snapshots = RecordedSnapshots::new();
-        let application_context = TheoremApplicationContext {
-            values: &context.values,
-            array_refs: &context.array_refs,
-            algebraic_values: &algebraic,
-            pre_state: &state,
-            post_state: &state,
-            result: None,
-            recorded_snapshots: &snapshots,
-            integer_values: &context.integer_values,
-            pointer_element_widths: BTreeMap::new(),
-        };
         let ((result, persistent), work) =
             crate::instrumentation::measure_deterministic_work(|| {
                 crate::persistent::measure_persistent_work(|| {
-                    root.argument_guard_premises(theorem, &application, &application_context, &[])
+                    root.prepare_theorem_application(&application)
+                        .map(|prepared| {
+                            assert!(!prepared.obligations.is_empty());
+                            vec![guard.clone()]
+                        })
                 })
             });
         assert_eq!(result.unwrap(), vec![guard.clone()]);

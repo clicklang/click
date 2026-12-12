@@ -11,6 +11,7 @@ fn loop_return_closer_routing_scales_with_certificate_size() {
         let mut returns = Vec::new();
         for index in 0..size {
             steps.push(ProofStep::Loop(CertificateStructuralClause {
+                source_occurrence: None,
                 region: CodeRegion::Loop(index),
                 label: None,
                 decreases: None,
@@ -18,12 +19,16 @@ fn loop_return_closer_routing_scales_with_certificate_size() {
                 items: Vec::new(),
                 resources: Vec::new(),
                 initialize_proof: None,
+                ensuring: None,
+                otherwise_proof: None,
                 preserve_proof: Some(Box::new(
                     ProofCertificate::from_steps(vec![ProofStep::Step]).unwrap(),
                 )),
             }));
             returns.push((
                 Arc::new(LoopReturnProof {
+                    source_occurrence: None,
+                    otherwise: None,
                     loop_index: index,
                     owners: PersistentSequence::default(),
                     case_path: Vec::new(),
@@ -32,7 +37,7 @@ fn loop_return_closer_routing_scales_with_certificate_size() {
                     batch_captures: imbl::OrdMap::new(),
                 }),
                 Vec::new(),
-                vec![ProofTactic::Assumption],
+                vec![ProofTactic::CloseByFact],
                 Vec::new(),
             ));
         }
@@ -47,7 +52,7 @@ fn loop_return_closer_routing_scales_with_certificate_size() {
             };
             assert!(matches!(
                 clause.preserve_proof.unwrap().steps(),
-                [ProofStep::Step, ProofStep::Assumption]
+                [ProofStep::Step, ProofStep::CloseByFact]
             ));
         }
     }
@@ -63,19 +68,16 @@ fn surface_suffix_append_borrows_steps_on_a_small_stack() {
                 .spawn(move || {
                     // All fixture steps are already simple. Build their
                     // shared lists directly so this test isolates appending.
-                    let certificate = |steps| ProofCertificate {
-                        steps: Arc::new(steps),
-                        pruned_execution_arm: false,
-                    };
+                    let certificate = ProofCertificate::from_validated_steps;
                     let mut existing = certificate(vec![ProofStep::Step]);
-                    let mut suffix = certificate(vec![ProofStep::Normalize]);
+                    let mut suffix = certificate(vec![ProofStep::CloseByFact]);
                     for index in 0..depth {
-                        let condition = ClickProposition::Comparison {
-                            left: ContractExpression::CFragment(CExpression::Variable(format!(
-                                "b{index}"
-                            ))),
+                        let condition = SyntaxProposition::Comparison {
+                            left: SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                                format!("b{index}").into(),
+                            )),
                             operator: ComparisonOperator::Equal,
-                            right: ContractExpression::CFragment(CExpression::Value(
+                            right: SyntaxTerm::ProgramExpression(ProgramExpression::value(
                                 crate::kernel::int32(1),
                             )),
                         };
@@ -90,7 +92,7 @@ fn surface_suffix_append_borrows_steps_on_a_small_stack() {
                                 condition,
                                 ensuring: None,
                                 then_proof: Box::new(suffix),
-                                else_proof: Box::new(certificate(vec![ProofStep::Normalize])),
+                                else_proof: Box::new(certificate(vec![ProofStep::CloseByFact])),
                             }]);
                         }
                     }
@@ -114,7 +116,7 @@ fn surface_suffix_append_borrows_steps_on_a_small_stack() {
                                 pending.push(then_proof.steps());
                                 pending.push(else_proof.steps());
                             }
-                            [ProofStep::Step, ProofStep::Normalize] => leaves += 1,
+                            [ProofStep::Step, ProofStep::CloseByFact] => leaves += 1,
                             _ => panic!("unexpected appended leaf"),
                         }
                     }

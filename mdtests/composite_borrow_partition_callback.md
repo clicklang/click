@@ -22,9 +22,19 @@ void update(struct node* p, const struct callbacks* cb) {
     ensures p->value == 1;
 } by {
     unfold(node_cell(p));
-    open(callback_table(cb)) { execute(); }
+    with(callback_table(cb)) {
+        have separate(memory(cb->invoke), memory(p->value));
+        step();
+        have separate(statement(0).footprint, memory(cb->invoke)) by {
+            deduce(separate(memory(cb->invoke), memory(p->value)));
+        }
+        have cb->invoke == at(statement(0).entry, cb->invoke) by {
+            preserve(memory(cb->invoke), statement(0));
+        }
+        step_until(function.exit);
+    }
     fold(node_cell(p));
-    simp();
+    close();
 }
 ```
 ```expect

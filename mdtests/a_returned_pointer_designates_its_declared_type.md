@@ -21,14 +21,12 @@ verifying "returns.c";
 long *as_long(void *v) {
     ensures address(result) == address(v);
 } by {
-    execute();
-    normalize();
+    step_until(function.exit);
+    close();
 }
 
 long long read_back(void *raw) {
     ensures true;
-} by {
-    execute();
 }
 ```
 

@@ -5,22 +5,25 @@
 use super::*;
 
 #[test]
-fn construction_recording_cost_is_independent_of_snapshot_size() {
+fn construction_recording_cost_is_independent_of_state_size() {
     let _session = crate::kernel::VerificationSession::enter();
     let mut costs = Vec::new();
     for size in [16, 64, 256, 1024] {
-        let mut memory = CMemory::new();
+        let mut memory = SymbolicMemory::new();
         for i in 0..size {
             memory = memory.store(
-                Pointer {
-                    block: "local:scale".into(),
-                    offset: PointerOffsetTerm::Constant(i * 4),
-                },
-                CValue::Int32((i as u32).into()),
+                Address::new("local:scale".into(), AddressOffset::constant(i * 4)),
+                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+                    (i as u32).into(),
+                )),
             );
         }
         let (_, cost) = crate::instrumentation::measure_deterministic_work(|| {
-            memory.record_diagnostic_transform("diagnostic test", vec![CMemory::new()], Vec::new());
+            memory.record_diagnostic_transform(
+                "diagnostic test",
+                vec![SymbolicMemory::new()],
+                Vec::new(),
+            );
         });
         costs.push(cost);
     }

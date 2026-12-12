@@ -20,11 +20,11 @@ void keep(struct node* p) {
     produces held: token(p);
     ensures true;
 } by {
-    execute();
+    step_until(function.exit);
     let held = fold(token(p), { model: 0 });
 }
 ```
 
 ```expect
-fail: instance body fact needs an unsupported conditional proof
+fail: resource body fact 1 of 1 in resource body has an unproved prerequisite
 ```

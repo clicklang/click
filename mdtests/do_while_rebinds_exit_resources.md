@@ -1,4 +1,8 @@
 # A do-while exports its rebound resource-model fields
+
+The empty proof arms rejoin before the loop test. The implicit tail must split on
+the read of `p->next` selected before the assignment and replay both successors.
+
 ```c filename=walk.c
 struct Node { struct Node *next; };
 void walk(struct Node *p) {
@@ -46,26 +50,25 @@ void walk(struct Node* p) {
         owns c: path(p);
         decreases t;
         invariant p != 0;
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             match t.model {
-                Chain::Empty => { unfold(t); contradiction(p == 0); },
+                Chain::Empty => { unfold(t); close(); },
                 Chain::Node(identity, rest) => {
                     let { tail: next } = unfold(t);
-                    let frame = fold(path(p->next), { model: Path::Step(identity, c.model) }, { up: c });
+                    let frame = fold(path(p->next), { model: Path::Step(identity, c.model), up: c });
                     step();
                     if p == 0 {
                     } else {
-                        close_invariants();
                     }
                 },
             }
         }
     }
-    have c.model != Path::Top by normalize();
+    have c.model != Path::Top by close();
     match c.model {
-        Path::Top => { contradiction(c.model == Path::Top); },
-        Path::Step(identity, before) => { execute(); simp(); },
+        Path::Top => { close(); },
+        Path::Step(identity, before) => { step_until(function.exit); close(); },
     }
 }
 ```

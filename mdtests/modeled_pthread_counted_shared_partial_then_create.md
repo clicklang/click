@@ -30,7 +30,7 @@ verifying "modeled_pthread_counted_shared_partial_then_create.c";
 authorized resource ticket(p: void*) {}
 void* worker(void* argument) {
     owns ticket(argument);
-} by { execute(); simp(); }
+}
 int32 run(void* p, void* q) {
     owns authority(ticket(p));
     owns authority(ticket(q));
@@ -45,32 +45,41 @@ int32 run(void* p, void* q) {
     step();
     step();
     branch {
-        have count(ticket(p)) == 3;
-        unfold(ticket(p));
-        unfold(ticket(p));
-        unfold(ticket(p));
-        step(); simp();
-    } else {}
+        true => {
+            have count(ticket(p)) == 3;
+            unfold(ticket(p));
+            unfold(ticket(p));
+            unfold(ticket(p));
+            step(); close();
+        }
+        false => {}
+    }
     step();
     branch {
-        step();
-        unfold(ticket(p));
-        unfold(ticket(p));
-        unfold(ticket(p));
-        have count(ticket(q)) == 1;
-        step(); simp();
-    } else {}
+        true => {
+            step();
+            unfold(ticket(p));
+            unfold(ticket(p));
+            unfold(ticket(p));
+            have count(ticket(q)) == 1;
+            step(); close();
+        }
+        false => {}
+    }
     step();
     unfold(ticket(p));
     have count(ticket(p)) == 2;
     step();
     branch {
-        step();
-        unfold(ticket(p));
-        unfold(ticket(p));
-        have count(ticket(p)) == 0;
-        step(); simp();
-    } else {}
+        true => {
+            step();
+            unfold(ticket(p));
+            unfold(ticket(p));
+            have count(ticket(p)) == 0;
+            step(); close();
+        }
+        false => {}
+    }
     step();
     unfold(ticket(p));
     have count(ticket(p)) == 1;
@@ -78,7 +87,7 @@ int32 run(void* p, void* q) {
     unfold(ticket(p));
     have count(ticket(p)) == 0;
     have count(ticket(q)) == 1;
-    step(); simp();
+    step(); close();
 }
 ```
 

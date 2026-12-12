@@ -29,15 +29,15 @@ void helper(struct Node* p, struct Node* q, struct Root* root) {
     produces after: link(q, root);
     ensures p->tag == old(p->tag);
 } by {
-    unfold(before); execute();
-    let after = fold(link(q, root), { model: Tag::Here }); simp();
+    unfold(before); step_until(function.exit);
+    let after = fold(link(q, root), { model: Tag::Here }); close();
 }
 struct Node* choose(struct Node* q) {
     consumes q->next;
     requires q->next == 0;
     produces result->next;
     ensures result->next == 0;
-} by { execute(); simp(); }
+}
 void caller(struct Node* p, struct Node* q, struct Node* t, struct Root* root) {
     consumes before: link(p, root);
     owns p->tag;
@@ -48,17 +48,28 @@ void caller(struct Node* p, struct Node* q, struct Node* t, struct Root* root) {
     requires t->next == 0;
     produces after: link(q, root);
 } by {
-    step(); step(); step(); step(); step(); step();
-    have r->next == 0;
+    step_until(call(helper, 0).entry);
+    // `p->next = q` stores through another owned cell: carry `r->next` over it.
+    have at(statement(3).entry, r->next) == 0 by close();
+    have separate(memory(r->next), memory(p->next)) by close();
+    have separate(statement(3).footprint, memory(r->next)) by {
+        deduce(separate(memory(r->next), memory(p->next)));
+    }
+    have at(statement(3).exit, r->next) == at(statement(3).entry, r->next) by {
+        preserve(memory(r->next), statement(3));
+    }
+    have r->next == 0 by {
+        rewrite(at(statement(3).exit, r->next), at(statement(3).entry, r->next));
+        close();
+    }
     mark call_entry;
     let {after: after} = step(helper, {before: before});
     step();
-    have r->next == at(call_entry, r->next) by normalize();
+    have r->next == at(call_entry, r->next) by close();
     have r->next == 0;
-    execute(); simp();
 }
 ```
 
 ```expect
-fail: normalize
+fail: could not establish `r->next == at(call_entry, r->next)`
 ```

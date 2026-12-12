@@ -33,15 +33,13 @@ void roundtrip(struct node* p, struct node* q) {
     ensures t.model == old(t.model);
 } by {
     match t.model {
-        Tree::Empty => { contradiction(t.model == Tree::Empty); },
+        Tree::Empty => { close(); },
         Tree::Node(id, lm, rm) => {
             let { left: l, right: r } = unfold(t);
             mark m;
             step();
             have p->right == at(m, p->right);
-            let t = fold(tree(p), { model: Tree::Node(id, lm, rm) }, { left: l, right: r });
-            execute();
-            simp();
+            let t = fold(tree(p), { model: Tree::Node(id, lm, rm), left: l, right: r });
         },
     }
 }

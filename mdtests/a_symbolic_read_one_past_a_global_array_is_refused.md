@@ -25,12 +25,9 @@ verifying "a_symbolic_read_one_past_a_global_array_is_refused.c";
 int32 global_past(int32 x) {
     owns values[0..4];
     ensures result == result;
-} by {
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: missing prerequisite (array subobject index must be at least 0 and less than 4): could not show `x >= 0 && x < 4`
+fail: array subobject index must be at least 0 and less than 4
 ```

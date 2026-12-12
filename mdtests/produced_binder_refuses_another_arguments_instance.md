@@ -32,16 +32,13 @@ void write(struct cell* c, int32 v) {
     ensures after.value == v;
 } by {
     let {} = unfold(before);
-    execute();
-    let after = fold(cell_at(c), { value: v }, {});
+    step_until(function.exit);
+    let after = fold(cell_at(c), { value: v });
 }
 
 void move_out(struct cell* c, struct cell* d, int32 x) {
     consumes before: cell_at(d);
     produces after: cell_at(c);
-} by {
-    execute();
-    simp();
 }
 ```
 

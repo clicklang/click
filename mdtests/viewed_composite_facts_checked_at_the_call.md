@@ -5,8 +5,8 @@ that `views` the composite. The call materializes the composite from those
 pieces, which is sound only if the composite's facts already hold in the
 caller, since `observe` publishes them inside the callee. Here the caller's
 precondition establishes `c->len <= c->cap` at the call, so the adapter
-admits the loan. This exercises the fact check of the materialized lending
-form, and catches an adapter that refuses a loan whose facts do hold.
+admits the borrow. This exercises the fact check of the materialized lending
+form, and catches an adapter that refuses a borrow whose facts do hold.
 
 ```c filename=viewed_composite_facts_checked_at_the_call.c
 struct counter {
@@ -35,9 +35,6 @@ verifying "viewed_composite_facts_checked_at_the_call.c";
 int32 counter_len(struct counter* c) {
     views counter_storage(c);
     ensures result == c->len;
-} by {
-    execute();
-    simp();
 }
 
 int32 counter_len_caller(struct counter* c) {
@@ -45,9 +42,6 @@ int32 counter_len_caller(struct counter* c) {
     owns c->cap;
     requires c->len <= c->cap;
     ensures result == c->len;
-} by {
-    execute();
-    simp();
 }
 ```
 

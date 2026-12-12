@@ -5,26 +5,38 @@
 use super::*;
 
 #[test]
-fn retained_run_reads_refresh_load_origins_without_scanning_the_run() {
+fn retained_run_reads_keep_their_source_point_without_scanning_the_run() {
     let mut samples = Vec::new();
     for count in [16, 64, 65, 256, 1024] {
         let _session = crate::kernel::VerificationSession::enter();
-        let source = source(99);
-        let base = constant(&PointerBlock::from("cell-store-source-99"), 0);
-        let run = run(base.clone(), 4, count, &source);
+        let base = constant(&AddressBase::from("cell-store-source-99"), 0);
+        let memory = SymbolicMemory::new().with_block(base.base.clone(), 4 * count);
+        let source = crate::kernel::ExecutionState::new()
+            .with_memory(memory)
+            .begin_function_entry_memory()
+            .program_point();
+        let source_id = source.id().expect("run source has a program point");
+        let run = CellRun::new_at(
+            base.clone(),
+            4,
+            ProgramType::Int32,
+            count,
+            source,
+            RunValueMode::Load,
+            IndexIntervals::default(),
+        );
         let first = run.value(0);
-        let CValue::Int32(crate::kernel::Bitvector32Term::Variable(variable)) = first else {
+        let ProgramValue::Int32(word) = &first else {
             panic!("a seeded scalar names its source load");
         };
-        assert!(crate::kernel::eval::registered_load_origin_for_variable(&variable).is_some());
+        let (point, address, _) = word
+            .operand_view()
+            .written_read_parts()
+            .expect("source load");
+        assert_eq!(point.read_version_id(), Some(source_id));
+        assert_eq!(address, &base);
         crate::kernel::eval::begin_load_origin_epoch();
-        assert!(crate::kernel::eval::registered_load_origin_for_variable(&variable).is_none());
         assert_eq!(run.value(0), first);
-        assert_eq!(
-            crate::kernel::eval::registered_load_origin_for_variable(&variable),
-            Some((source, base)),
-            "a retained {count}-cell run must observe the load in this epoch"
-        );
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..16 {
                 assert_eq!(run.value(0), first);
@@ -34,6 +46,6 @@ fn retained_run_reads_refresh_load_origins_without_scanning_the_run() {
     }
     assert!(
         samples.iter().all(|(_, work)| *work == samples[0].1),
-        "repeated seeded reads must use the epoch cache without scanning the run: {samples:?}"
+        "repeated seeded reads must not scan the run: {samples:?}"
     );
 }

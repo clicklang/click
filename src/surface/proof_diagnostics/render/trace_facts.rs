@@ -1,19 +1,42 @@
 //! Typed diagnostic forms for facts without an exact source spelling.
 use super::*;
+#[cfg(test)]
+use crate::kernel::OldMachineTerm;
+#[cfg(test)]
+use crate::kernel::binary_node;
+#[cfg(test)]
+use crate::kernel::{CompareRelation, MachineBinaryOp, MachineIntegerType};
 
 impl Renderer<'_> {
-    pub(super) fn resource_arguments(&mut self, arguments: &[AlgebraicValue]) {
+    pub(super) fn resource_arguments(&mut self, arguments: &ResourceFieldValues) {
         self.push("(");
-        for (index, argument) in arguments.iter().enumerate() {
+        for index in 0..arguments.len() {
             if !self.visit() {
                 break;
             }
             if index > 0 {
                 self.push(", ");
             }
-            self.algebraic_value(argument);
+            self.resource_field(arguments, index);
         }
         self.push(")");
+    }
+
+    pub(super) fn resource_field(&mut self, fields: &ResourceFieldValues, index: usize) {
+        if !self.visit() {
+            return;
+        }
+        self.depth += 1;
+        if let Some(value) = fields.retained_program_slot(index) {
+            self.stored_cvalue(value);
+        } else {
+            match fields.get(index).expect("displayed resource field") {
+                ResourceFieldValue::Program(value) => self.cvalue(value),
+                ResourceFieldValue::Integer(value) => self.integer(value),
+                ResourceFieldValue::Algebraic(value) => self.algebraic(value),
+            }
+        }
+        self.depth -= 1;
     }
 
     pub(super) fn resource_composition(&mut self, context: &crate::kernel::ResourceContext) {
@@ -28,13 +51,13 @@ impl Renderer<'_> {
                 self.push("; ");
             }
             match fact {
-                CResourceFact::Own(resource, quantity) => {
+                ResourceFact::Own(resource, quantity) => {
                     self.push("owns ");
                     self.resource(resource);
                     self.push(" x ");
-                    self.bitvector(quantity);
+                    self.bitvector_operand(quantity.operand_view());
                 }
-                CResourceFact::View(resource) => {
+                ResourceFact::View(resource) => {
                     self.push("views ");
                     self.resource(resource);
                 }
@@ -51,79 +74,39 @@ impl Renderer<'_> {
 
     /// Spell the operator as well as its numeric interpretation. A shared
     /// term arena does not make signed/unsigned or 32/64-bit operations equal.
-    pub(super) fn machine_operation(&mut self, value: &Bitvector32Term) -> bool {
-        use Bitvector32Term::*;
-        let binary = match value {
-            Divide(a, b) => Some((a, b, "bits32", "sdiv")),
-            UnsignedDivide(a, b) => Some((a, b, "bits32", "udiv")),
-            Remainder(a, b) => Some((a, b, "bits32", "srem")),
-            UnsignedRemainder(a, b) => Some((a, b, "bits32", "urem")),
-            ShiftLeft(a, b) => Some((a, b, "bits32", "<<")),
-            ArithmeticShiftRight(a, b) => Some((a, b, "bits32", "ashr")),
-            LogicalShiftRight(a, b) => Some((a, b, "bits32", "lshr")),
-            BitwiseAnd(a, b) => Some((a, b, "bits32", "&")),
-            BitwiseOr(a, b) => Some((a, b, "bits32", "|")),
-            BitwiseXor(a, b) => Some((a, b, "bits32", "^")),
-            Int64Add(a, b) => Some((a, b, "int64", "+")),
-            Int64Subtract(a, b) => Some((a, b, "int64", "-")),
-            Int64Multiply(a, b) => Some((a, b, "int64", "*")),
-            Int64Divide(a, b) => Some((a, b, "int64", "/")),
-            Int64Remainder(a, b) => Some((a, b, "int64", "%")),
-            Int64ShiftLeft(a, b) => Some((a, b, "int64", "<<")),
-            Int64ArithmeticShiftRight(a, b) => Some((a, b, "int64", ">>")),
-            Int64BitwiseAnd(a, b) => Some((a, b, "int64", "&")),
-            Int64BitwiseOr(a, b) => Some((a, b, "int64", "|")),
-            Int64BitwiseXor(a, b) => Some((a, b, "int64", "^")),
-            UInt64Add(a, b) => Some((a, b, "uint64", "+")),
-            UInt64Subtract(a, b) => Some((a, b, "uint64", "-")),
-            UInt64Multiply(a, b) => Some((a, b, "uint64", "*")),
-            UInt64Divide(a, b) => Some((a, b, "uint64", "/")),
-            UInt64Remainder(a, b) => Some((a, b, "uint64", "%")),
-            UInt64ShiftLeft(a, b) => Some((a, b, "uint64", "<<")),
-            UInt64LogicalShiftRight(a, b) => Some((a, b, "uint64", ">>")),
-            UInt64BitwiseAnd(a, b) => Some((a, b, "uint64", "&")),
-            UInt64BitwiseOr(a, b) => Some((a, b, "uint64", "|")),
-            UInt64BitwiseXor(a, b) => Some((a, b, "uint64", "^")),
-            _ => None,
-        };
-        if let Some((a, b, kind, operator)) = binary {
+    pub(super) fn machine_operation(&mut self, value: MachineOperandView<'_>) -> bool {
+        use crate::kernel::{MachineBinaryOp as Op, MachineIntegerType as M, MachineUnaryOp};
+        if let Some((format, op, [left, right])) = value.binary() {
+            let (kind, symbol) = match (format, op) {
+                (M::Int32, Op::Add | Op::Subtract | Op::Multiply) => {
+                    self.binary_bv(op.program_symbol(), left, right);
+                    return true;
+                }
+                (M::Int32, Op::Divide) => ("bits32", "sdiv"),
+                (M::UInt32, Op::Divide) => ("bits32", "udiv"),
+                (M::Int32, Op::Remainder) => ("bits32", "srem"),
+                (M::UInt32, Op::Remainder) => ("bits32", "urem"),
+                (M::Int32, Op::ShiftRight) => ("bits32", "ashr"),
+                (M::UInt32, Op::ShiftRight) => ("bits32", "lshr"),
+                (M::Int32, Op::ShiftLeft | Op::BitwiseAnd | Op::BitwiseOr | Op::BitwiseXor) => {
+                    ("bits32", op.program_symbol())
+                }
+                _ => (format.name(), op.program_symbol()),
+            };
             self.push(kind);
             self.push("(");
-            self.binary_bv(operator, a, b);
+            self.binary_bv(symbol, left, right);
             self.push(")");
             return true;
         }
-        let unary = match value {
-            Int64From32(inner) => Some((inner, "Int64From32")),
-            UInt64From32(inner) => Some((inner, "UInt64From32")),
-            UInt32From64(inner) => Some((inner, "UInt32From64")),
-            Int64FromUInt32(inner) => Some((inner, "Int64FromUInt32")),
-            UInt64FromInt32(inner) => Some((inner, "UInt64FromInt32")),
-            UInt64FromInt64(inner) => Some((inner, "UInt64FromInt64")),
-            BitwiseNot(inner) => Some((inner, "BitwiseNot")),
-            Int64BitwiseNot(inner) => Some((inner, "Int64BitwiseNot")),
-            UInt64BitwiseNot(inner) => Some((inner, "UInt64BitwiseNot")),
-            _ => None,
-        };
-        if let Some((inner, name)) = unary {
-            self.push(name);
+        if let Some((format, MachineUnaryOp::BitwiseNot, inner)) = value.unary() {
+            self.push(match format {
+                M::Int32 => "BitwiseNot",
+                M::UInt64 => "UInt64BitwiseNot",
+                _ => "Int64BitwiseNot",
+            });
             self.push("(");
-            self.bitvector(inner);
-            self.push(")");
-            return true;
-        }
-        if let If {
-            condition,
-            then_term,
-            else_term,
-        } = value
-        {
-            self.push("if(");
-            self.condition(condition);
-            self.push(", ");
-            self.bitvector(then_term);
-            self.push(", ");
-            self.bitvector(else_term);
+            self.bitvector_operand(inner);
             self.push(")");
             return true;
         }
@@ -134,114 +117,133 @@ impl Renderer<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{AlgebraicType, CMemoryRange, CValue, LoadKind, ResourceContext};
+    use crate::kernel::{AlgebraicType, LoadKind, MemoryRange, ProgramValue, ResourceContext};
 
     fn render(fact: &Proposition) -> String {
-        render_trace_fact_labeled(fact, &mut SnapshotLabels::default())
+        render_trace_fact_labeled(fact, &mut MemoryStateLabels::default())
     }
 
     #[test]
     fn inventory_fact_kinds_show_operands_instead_of_opaque_counts() {
-        let p = Pointer::symbolic(Variable(986_700));
-        let memory = CMemory::new();
-        let word = Bitvector32Term::MemoryLoad(
-            crate::kernel::intern_c_memory_ref(&memory),
+        let p = Address::symbolic(Variable(986_700));
+        let memory = SymbolicMemory::new();
+        let word = OldMachineTerm::read_named(
+            crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
             Box::new(p.clone()),
             LoadKind::Bits64,
         );
-        let field = CResource::Memory(CMemoryRange::new_with_element_width(
+        let field = Resource::Memory(MemoryRange::new_with_element_width(
             p.clone(),
-            Bitvector32Term::Constant(0),
-            Bitvector32Term::Constant(1),
+            OldMachineTerm::constant(0),
+            OldMachineTerm::constant(1),
             8,
         ));
-        let composite = CResource::Composite {
+        let composite = Resource::Composite {
             name: "rb_child_links".into(),
-            arguments: std::sync::Arc::from([AlgebraicValue::C(CValue::Int32(
-                Bitvector32Term::Constant(7),
-            ))]),
+            arguments: Vec::from([AlgebraicValue::Program(crate::kernel::int32(
+                OldMachineTerm::constant(7),
+            ))])
+            .into(),
         };
         let model = AlgebraicTerm {
             algebraic_type: AlgebraicType::parameter("Tree".into()),
             node: AlgebraicTermNode::Variable(Variable(986_701)),
         };
-        let context = ResourceContext::new().unchecked_with_fact(CResourceFact::Own(
+        let context = ResourceContext::new().unchecked_with_fact(ResourceFact::Own(
             field.clone(),
-            Box::new(Bitvector32Term::Constant(1)),
+            Box::new(OldMachineTerm::constant(1).into()),
         ));
         let facts = [
             (
-                Proposition::ConditionIs(
-                    ConditionTerm::Bitvector64Equal(
-                        Box::new(Bitvector32Term::UInt64BitwiseAnd(
-                            Box::new(word),
-                            Box::new(Bitvector32Term::UInt64Constant(1)),
-                        )),
-                        Box::new(Bitvector32Term::UInt64Constant(0)),
+                Proposition::condition_is(
+                    StoredConditionTerm::written_machine_comparison(
+                        MachineIntegerType::Int64,
+                        CompareRelation::Equal,
+                        [
+                            &OldMachineTerm::written_binary(
+                                MachineIntegerType::UInt64,
+                                MachineBinaryOp::BitwiseAnd,
+                                word,
+                                OldMachineTerm::uint64_constant(1),
+                            ),
+                            &OldMachineTerm::uint64_constant(0),
+                        ]
+                        .map(MachineOperandView::Old),
                     ),
                     true,
                 ),
                 "read<Bits64>",
             ),
             (
-                Proposition::ConditionIs(
-                    ConditionTerm::Bitvector32Equal(
-                        Box::new(Bitvector32Term::ClickFunctionApplication {
-                            name: "rb_root_black".into(),
-                            arguments: vec![PureFunctionArgument::Algebraic(model.clone())],
-                        }),
-                        Box::new(Bitvector32Term::Constant(1)),
+                Proposition::condition_is(
+                    StoredConditionTerm::written_machine_comparison(
+                        MachineIntegerType::Int32,
+                        CompareRelation::Equal,
+                        [
+                            &OldMachineTerm::ClickFunctionApplication {
+                                name: "rb_root_black".into(),
+                                arguments: vec![PureFunctionArgument::algebraic(model.clone())],
+                                declared: crate::kernel::DeclaredResultType::int32(),
+                            },
+                            &OldMachineTerm::constant(1),
+                        ]
+                        .map(MachineOperandView::Old),
                     ),
                     true,
                 ),
                 "rb_root_black(",
             ),
             (
-                Proposition::ConditionIs(
-                    ConditionTerm::PointerEqual(Box::new(p.clone()), Box::new(Pointer::null())),
+                Proposition::condition_is(
+                    StoredConditionTerm::written_address_equal(&p.clone(), &Address::null()),
                     false,
                 ),
                 "is false",
             ),
             (
-                Proposition::Equal(Term::Algebraic(model.clone()), Term::Algebraic(model)),
+                Proposition::Equal(
+                    Term::Algebraic(model.clone().into()),
+                    Term::Algebraic(model.into()),
+                ),
                 ":Tree",
             ),
             (
-                Proposition::ConditionIs(
-                    ConditionTerm::PointerOffsetEqual(
-                        Box::new(p.offset.clone()),
-                        Box::new(PointerOffsetTerm::Constant(16)),
+                Proposition::condition_is(
+                    StoredConditionTerm::written_offset_equal(
+                        &p.offset.clone(),
+                        &AddressOffset::constant(16),
                     ),
                     true,
                 ),
                 "16",
             ),
             (
-                Proposition::CMemoryLoadable {
+                Proposition::MemoryLoadable {
+                    point: Default::default(),
                     memory,
                     base: p,
-                    bytes: Bitvector32Term::Constant(8),
+                    bytes: (OldMachineTerm::constant(8)).into(),
                     wide: false,
                 },
                 "bytes:uint32=8",
             ),
-            (Proposition::CResourceComposition(context), "owns memory("),
+            (Proposition::ResourceComposition(context), "owns memory("),
             (
-                Proposition::CResourceContains {
+                Proposition::ResourceContains {
                     parent: Box::new(composite),
                     child: Box::new(field),
                 },
                 "rb_child_links(int32(7)) contains",
             ),
             (
-                Proposition::Predicate {
-                    name: "__click_volatile_write_123".into(),
-                    arguments: vec![Term::CValue(CValue::UInt64(
-                        Bitvector32Term::UInt64Constant(1),
-                    ))],
-                },
-                "volatile-write-event#123(uint64(1u64))",
+                Proposition::VolatileAccess(std::sync::Arc::new(crate::kernel::VolatileAccess {
+                    id: crate::kernel::VolatileEventId(123),
+                    kind: crate::kernel::VolatileAccessKind::Write,
+                    pointer: Address::symbolic(Variable(986_703)),
+                    value_type: crate::kernel::ProgramType::UInt64,
+                    value: ProgramValue::uint64_literal(1).into(),
+                })),
+                "volatile-write-event#123(",
             ),
         ];
         for (fact, expected) in facts {
@@ -257,27 +259,29 @@ mod tests {
     }
 
     #[test]
-    fn trace_reads_preserve_snapshot_and_load_kind_without_current_pointer_names() {
-        let address = Pointer::symbolic(Variable(986_702));
-        let first = crate::kernel::intern_c_memory(CMemory::new());
-        let second = crate::kernel::intern_c_memory(CMemory::new().with_block("trace_changed", 4));
+    fn trace_reads_preserve_state_and_load_kind_without_current_pointer_names() {
+        let address = Address::symbolic(Variable(986_702));
+        let first = crate::kernel::intern_memory(SymbolicMemory::new());
+        let second =
+            crate::kernel::intern_memory(SymbolicMemory::new().with_block("trace_changed", 4));
         let load = |memory, kind| {
-            Term::Bitvector32(Bitvector32Term::MemoryLoad(
-                memory,
-                Box::new(address.clone()),
-                kind,
-            ))
+            Term::Bitvector32(
+                OldMachineTerm::read_named(memory, Box::new(address.clone()), kind).into(),
+            )
         };
-        let fact = Proposition::Equal(load(first, LoadKind::UInt8), load(second, LoadKind::Bits64));
-        let mut labels = SnapshotLabels::default();
+        let fact = Proposition::Equal(
+            load(crate::kernel::ProgramPoint::at(&first), LoadKind::UInt8),
+            load(crate::kernel::ProgramPoint::at(&second), LoadKind::Bits64),
+        );
+        let mut labels = MemoryStateLabels::default();
         labels.source_name(Variable(986_702), "mutable_local".into());
         let text = render_trace_fact_labeled(&fact, &mut labels);
         assert!(
-            text.contains("read<UInt8>(snapshot#1, pointer=value#1)"),
+            text.contains("read<UInt8>(state#1, pointer=value#1)"),
             "{text}"
         );
         assert!(
-            text.contains("read<Bits64>(snapshot#2, pointer=value#1)"),
+            text.contains("read<Bits64>(state#2, pointer=value#1)"),
             "{text}"
         );
         assert!(!text.contains("mutable_local"));
@@ -287,12 +291,12 @@ mod tests {
     fn resource_composition_lists_bounded_entries_and_explicit_omissions() {
         for count in [8, 64, 512] {
             let context = ResourceContext::new().unchecked_with_facts((0..count).map(|id| {
-                CResourceFact::View(CResource::Token {
+                ResourceFact::View(Resource::Token {
                     name: format!("token_{id}"),
-                    arguments: std::sync::Arc::from([]),
+                    arguments: Vec::<AlgebraicValue>::new().into(),
                 })
             }));
-            let text = render(&Proposition::CResourceComposition(context));
+            let text = render(&Proposition::ResourceComposition(context));
             assert_eq!(text.matches("views token_").count(), 8, "{text}");
             assert_eq!(text.contains("more entries"), count > 8, "{text}");
             assert!(text.contains("support details omitted"));
@@ -301,25 +305,111 @@ mod tests {
     }
 
     #[test]
+    fn owned_quantity_in_a_composition_keeps_its_written_cast() {
+        use crate::kernel::{KernelTerm, KernelTermExport, MachineCastSpelling, StoredMachineTerm};
+        let _session = crate::kernel::VerificationSession::enter();
+        let root = KernelTerm::machine_cast_shared(
+            MachineCastSpelling::UInt64FromInt32,
+            MachineIntegerType::Int32,
+            MachineIntegerType::UInt64,
+            KernelTerm::int32_literal(17),
+        );
+        let quantity = StoredMachineTerm::from_value(root.clone().into()).unwrap();
+        let context = ResourceContext::new().unchecked_with_facts([ResourceFact::Own(
+            Resource::Token {
+                name: "portion".into(),
+                arguments: Vec::<AlgebraicValue>::new().into(),
+            },
+            Box::new(quantity),
+        )]);
+        let exports = KernelTermExport::machine_export_count();
+        let text = render(&Proposition::ResourceComposition(context));
+        assert!(text.contains("UInt64FromInt32(17)"), "{text}");
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn retained_cast_trace_keeps_both_spellings_at_the_same_formats() {
+        use crate::kernel::{KernelTerm, KernelTermExport, StoredMachineTerm};
+        use MachineIntegerType as Ty;
+        let _session = crate::kernel::VerificationSession::enter();
+        let source = KernelTerm::int32_literal(u32::MAX);
+        let word = |spelling| {
+            let root =
+                KernelTerm::machine_cast_shared(spelling, Ty::Int32, Ty::UInt64, source.clone());
+            Term::Bitvector32(StoredMachineTerm::from_value(root.into()).unwrap())
+        };
+        let proposition = Proposition::Equal(
+            word(MachineCastSpelling::Generic),
+            word(MachineCastSpelling::UInt64FromInt32),
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let text = render(&proposition);
+        assert!(text.contains("uint64(4294967295)"), "{text}");
+        assert!(text.contains("UInt64FromInt32(4294967295)"), "{text}");
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn retained_conditional_trace_visits_the_guard_and_both_written_arms() {
+        use crate::kernel::{KernelTerm, KernelTermExport, StoredMachineTerm};
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let guard = KernelTerm::boolean_literal(false);
+        let root = KernelTerm::machine_if_shared(
+            format,
+            [
+                guard.clone(),
+                KernelTerm::int32_literal(81),
+                KernelTerm::int32_literal(37),
+            ],
+        );
+        let fact = Proposition::Equal(
+            Term::Bitvector32(StoredMachineTerm::from_value(root.into()).unwrap()),
+            Term::Bitvector32(0.into()),
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let text = render(&fact);
+        assert!(text.contains("if(false, 81, 37)"), "{text}");
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
     fn machine_operations_keep_width_signedness_and_casts() {
-        let a = Box::new(Bitvector32Term::Variable(Variable(986_703)));
-        let b = Box::new(Bitvector32Term::Constant(2));
+        let a = OldMachineTerm::var(Variable(986_703));
+        let b = OldMachineTerm::constant(2);
         for (value, expected) in [
-            (Bitvector32Term::Int64Divide(a.clone(), b.clone()), "int64("),
             (
-                Bitvector32Term::UInt64Divide(a.clone(), b.clone()),
+                OldMachineTerm::written_binary(
+                    MachineIntegerType::Int64,
+                    MachineBinaryOp::Divide,
+                    a.clone(),
+                    b.clone(),
+                ),
+                "int64(",
+            ),
+            (
+                OldMachineTerm::written_binary(
+                    MachineIntegerType::UInt64,
+                    MachineBinaryOp::Divide,
+                    a.clone(),
+                    b.clone(),
+                ),
                 "uint64(",
             ),
             (
-                Bitvector32Term::LogicalShiftRight(a.clone(), b.clone()),
+                binary_node!(UInt32, ShiftRight, a.clone(), b.clone()),
                 "lshr",
             ),
-            (Bitvector32Term::ArithmeticShiftRight(a.clone(), b), "ashr"),
-            (Bitvector32Term::UInt64FromInt32(a), "UInt64FromInt32("),
+            (binary_node!(Int32, ShiftRight, a.clone(), b), "ashr"),
+            (
+                OldMachineTerm::legacy_cast(MachineCastSpelling::UInt64FromInt32, Box::new(a)),
+                "UInt64FromInt32(",
+            ),
         ] {
             let text = render(&Proposition::Equal(
-                Term::Bitvector32(value),
-                Term::Bitvector32(Bitvector32Term::Constant(0)),
+                Term::Bitvector32(value.into()),
+                Term::Bitvector32(OldMachineTerm::constant(0).into()),
             ));
             assert!(text.contains(expected), "{text}");
         }
@@ -327,24 +417,25 @@ mod tests {
 }
 
 #[cfg(test)]
-mod extended_snapshot_tests {
+mod extended_state_tests {
     use super::*;
 
     #[test]
-    fn trace_labels_retain_late_snapshot_identities_without_more_structural_comparisons() {
-        let mut labels = SnapshotLabels::default();
-        let fact = Proposition::ConditionIs(ConditionTerm::Constant(true), true);
+    fn trace_labels_retain_late_state_identities_without_more_structural_comparisons() {
+        let mut labels = MemoryStateLabels::default();
+        let fact =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
         render_trace_fact_labeled(&fact, &mut labels);
         let memories: Vec<_> = (0..64)
-            .map(|i| CMemory::new().with_block(format!("late_{i}"), 8))
+            .map(|i| SymbolicMemory::new().with_block(format!("late_{i}"), 8))
             .collect();
         for (i, memory) in memories.iter().enumerate() {
-            assert_eq!(labels.snapshot_name(memory), format!("snapshot#{}", i + 1));
+            assert_eq!(labels.memory_state_name(memory), format!("state#{}", i + 1));
         }
         for (i, memory) in memories.iter().enumerate().rev() {
             assert_eq!(
-                labels.snapshot_name(&memory.clone()),
-                format!("snapshot#{}", i + 1)
+                labels.memory_state_name(&memory.clone()),
+                format!("state#{}", i + 1)
             );
         }
         assert!(

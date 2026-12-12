@@ -4,7 +4,7 @@ The proof establishes `parent_is(t.model, node_parent) == 1` inside a match
 arm and cites it with `apply(parent_is_holds(t.model, node_parent))`. The
 selector uses the theorem's own requirement to retain a checked source
 spelling of that premise. The certificate preserves the written arguments
-instead of replacing the named pointer with an unspellable kernel value.
+instead of replacing the named pointer with an unraisable kernel value.
 
 ```c filename=parent_value.c
 struct node {
@@ -37,7 +37,7 @@ function parent_is(tree: Tree, q: struct node*) -> int32 {
 theorem parent_is_holds(tree: Tree, q: struct node*) {
     requires parent_is(tree, q) == 1;
 
-    ensures parent_is(tree, q) == 1 by assumption();
+    ensures parent_is(tree, q) == 1 by close();
 }
 
 resource tree_at(p: struct node*) {
@@ -62,23 +62,23 @@ int read_parent_value(struct node* n) {
     ensures result == 0;
 } by {
     match t.model {
-        Tree::Empty => { contradiction(t.model == Tree::Empty); },
+        Tree::Empty => { close(); },
         Tree::Node(identity, node_parent, value) => {
             have parent_is(t.model, node_parent) == 1 by {
-                rewrite(t.model == Tree::Node(identity, node_parent, value));
-                unfold(parent_is(Tree::Node(identity, node_parent, value), node_parent));
-                normalize();
+                rewrite(t.model, Tree::Node(identity, node_parent, value));
+                reveal(parent_is(Tree::Node(identity, node_parent, value), node_parent));
+                close();
             }
             have parent_is(t.model, node_parent) == 1 by {
                 apply(parent_is_holds(t.model, node_parent));
-                assumption();
+                close();
             }
             unfold(t);
             step();
             step();
-            let u = fold(tree_at(n), { model: old(t.model) });
-            execute();
-            simp();
+            let u = fold(tree_at(n), { model: Tree::Node(identity, node_parent, value) });
+            step_until(function.exit);
+            close();
         },
     }
 }

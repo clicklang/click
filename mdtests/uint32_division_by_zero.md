@@ -1,7 +1,7 @@
 # uint32 division by zero
 
-Unsigned division and remainder retain C's division-by-zero undefined
-behavior; unsigned arithmetic does not turn a zero divisor into a value.
+The literal zero refutes the step's nonzero-divisor obligation. The driver
+reports division by zero at the operation.
 
 ```c filename=uint32_division_by_zero.c
 uint32 uint32_division_by_zero() {
@@ -13,7 +13,7 @@ uint32 uint32_division_by_zero() {
 verifying "uint32_division_by_zero.c";
 
 uint32 uint32_division_by_zero() {
-    ensures no_result: result == 0u32 by auto();
+    ensures no_result: result == 0u32;
 }
 ```
 

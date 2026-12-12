@@ -54,7 +54,7 @@ def main():
         "--lock",
         type=Path,
         required=True,
-        help="the project's click.project.lock.json, locked over the full checkout",
+        help="the project's .click/captures/manifest.json, locked over the full checkout",
     )
     parser.add_argument("--compilation-database", type=Path, required=True)
     args = parser.parse_args()
@@ -202,7 +202,7 @@ def main():
         "input_file_count": len(files),
         "input_closure_sha256": digest(archive_bytes),
     }
-    (here / "fixture-provenance.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    (here / "fixture-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
 
 
 if __name__ == "__main__":

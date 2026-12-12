@@ -15,21 +15,21 @@ function identity(word: int32) -> int32 { word }
 theorem zero_word(word: uint64) {
     requires word == 0;
     ensures is_zero(word) == 1 by {
-        rewrite(word == 0);
-        unfold(is_zero(0));
-        simp();
+        rewrite(word, 0);
+        reveal(is_zero(0));
+        close();
     }
 }
 theorem byte_call() {
     ensures byte_plus_one(42) == 43 by {
-        unfold(byte_plus_one(42)); simp();
+        reveal(byte_plus_one(42)); close();
     }
 }
 theorem nested_call(word: int32) {
     requires word == 0;
-    ensures is_zero((uint64) identity(word)) == 1 by {
-        unfold(is_zero((uint64) identity(word)));
-        unfold(identity(word)); simp();
+    ensures is_zero(identity(word) as uint64) == 1 by {
+        reveal(is_zero(identity(word) as uint64));
+        reveal(identity(word)); close();
     }
 }
 ```

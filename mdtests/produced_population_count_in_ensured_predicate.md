@@ -27,8 +27,6 @@ void produce_population_pipeline(struct owner* owner, int32 amount) {
 ```
 
 ```click
-import click::machine_integer;
-
 authorized resource slot(owner: struct owner*) {
 }
 
@@ -51,13 +49,10 @@ void produce_population(struct owner* owner, int32 amount) {
     step();
     if 0 < amount {
         fold(amount of slot(owner));
-        execute(); simp();
+        step_until(function.exit); close();
     } else {
-        apply(int32_greater_equal_and_not_greater_than_implies_equal(amount, 0)) using {
-            0 <= amount;
-            not (0 < amount);
-        };
-        execute(); simp();
+        have amount == 0;
+        step_until(function.exit); close();
     }
 }
 
@@ -69,7 +64,7 @@ void produce_population_pipeline(struct owner* owner, int32 amount) {
     produces amount of slot(owner);
 
     ensures valid_capacity(owner);
-} by auto();
+}
 ```
 
 ```expect

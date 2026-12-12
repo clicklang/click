@@ -45,20 +45,17 @@ int32 item_destroy(struct item* item) {
 } by {
     if item != 0 {
         unfold(owned_item(item));
-        execute();
-        simp();
+        step_until(function.exit);
+        close();
     } else {
         unfold(owned_item(item));
-        execute();
-        simp();
+        step_until(function.exit);
+        close();
     }
 }
 
 int32 destroy_null() {
     ensures result == 0;
-} by {
-    execute();
-    simp();
 }
 ```
 

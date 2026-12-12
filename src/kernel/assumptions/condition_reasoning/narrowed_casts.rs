@@ -2,8 +2,8 @@
 //! destination's range.
 //!
 //! C converts an integer to a narrower type, or between the two signednesses
-//! of one width, modulo 2^N (`Bitvector32Term::MachineIntegerCast`; see
-//! `MachineIntegerType::convert_modulo_value`). When the operand's value
+//! of one width, modulo 2^N (the generic `OldMachineTerm::Cast`; see
+//! `conversion::convert_value`). When the operand's value
 //! lies in the destination's range the conversion changes nothing, and its result is the
 //! operand's own carrier: the same 32-bit word for a source that fits in 32
 //! bits, the low word for a 64-bit source. This module states that identity
@@ -24,6 +24,8 @@
 //! in the source's own comparison. Each is one memoized decision about the
 //! operand; nothing else in the context is visited.
 use super::*;
+use crate::kernel::CompareRelation;
+use crate::kernel::MachineCastSpelling;
 use crate::kernel::MachineIntegerType as Ty;
 
 /// One bound a narrowing conversion's operand must meet to be unchanged.
@@ -31,7 +33,7 @@ use crate::kernel::MachineIntegerType as Ty;
 /// unsigned value may be stated in either order.
 pub(in crate::kernel) struct NarrowedCastBound {
     pub(in crate::kernel) lower: bool,
-    pub(in crate::kernel) conditions: Vec<ConditionTerm>,
+    pub(in crate::kernel) conditions: Vec<StoredConditionTerm>,
 }
 
 /// The bounds under which `cast(value)` from `source` to `destination`
@@ -42,10 +44,10 @@ pub(in crate::kernel) struct NarrowedCastBound {
 /// that cannot change the value (whose node `IntegerTerm::from_machine`
 /// already unwraps).
 pub(in crate::kernel) fn narrowed_cast_identity(
-    value: &Bitvector32Term,
+    value: &OldMachineTerm,
     source: Ty,
     destination: Ty,
-) -> Option<(Vec<NarrowedCastBound>, Bitvector32Term)> {
+) -> Option<(Vec<NarrowedCastBound>, OldMachineTerm)> {
     let bits = destination.format().bits();
     if !matches!(bits, 8 | 16)
         || destination.format().contains(source.format())
@@ -69,65 +71,96 @@ pub(in crate::kernel) fn narrowed_cast_identity(
         (1i128 << source_bits) - 1
     };
     let needs_upper = source_max > i128::from(hi);
-    let word = |bound: i64| Bitvector32Term::Constant(bound as i32 as u32);
+    let word = |bound: i64| OldMachineTerm::constant(bound as i32 as u32);
+    let written_bound = |format, relation, left: &OldMachineTerm, right: &OldMachineTerm| {
+        StoredConditionTerm::written_machine_comparison(
+            format,
+            relation,
+            [left, right].map(MachineOperandView::Old),
+        )
+    };
     // A constant operand keeps its comparison unfolded, so a checked
     // conversion that fails on it names the value and the endpoint rather
     // than `false`; a symbolic one keeps the established spelling.
     let constant = value.as_const().is_some()
         || value.int64_as_const().is_some()
-        || value.uint64_as_const().is_some();
-    let signed_ge = |v: &Bitvector32Term, b: i64| {
+        || value.uint64_as_const().is_some()
+        || source.constant_from_term(value).is_some();
+    let signed_ge = |v: &OldMachineTerm, b: i64| {
         if constant {
-            ConditionTerm::Bitvector32SignedGreaterEqual(v.clone().into(), word(b).into())
+            written_bound(Ty::Int32, CompareRelation::GreaterEqual, v, &word(b))
         } else {
-            ConditionTerm::signed_greater_equal(v.clone(), word(b))
+            StoredConditionTerm::signed_greater_equal(v.clone(), word(b))
         }
     };
-    let signed_le = |v: &Bitvector32Term, b: i64| {
+    let signed_le = |v: &OldMachineTerm, b: i64| {
         if constant {
-            ConditionTerm::Bitvector32SignedLessEqual(v.clone().into(), word(b).into())
+            written_bound(Ty::Int32, CompareRelation::LessEqual, v, &word(b))
         } else {
-            ConditionTerm::signed_less_equal(v.clone(), word(b))
+            StoredConditionTerm::signed_less_equal(v.clone(), word(b))
         }
     };
-    let unsigned_le = |v: &Bitvector32Term, b: i64| match v.as_const() {
-        Some(c) => ConditionTerm::Bitvector64UnsignedLessEqual(
-            Bitvector32Term::UInt64Constant(u64::from(c)).into(),
-            Bitvector32Term::UInt64Constant(b as u64).into(),
+    let unsigned_le = |v: &OldMachineTerm, b: i64| match v.as_const() {
+        Some(c) => written_bound(
+            Ty::UInt64,
+            CompareRelation::LessEqual,
+            &OldMachineTerm::uint64_constant(u64::from(c)),
+            &OldMachineTerm::uint64_constant(b as u64),
         ),
-        None => ConditionTerm::unsigned_less_equal(v.clone(), word(b)),
+        None => StoredConditionTerm::unsigned_less_equal(v.clone(), word(b)),
     };
-    let int64_ge = |v: &Bitvector32Term, b: i64| {
+    let int64_ge = |v: &OldMachineTerm, b: i64| {
         if constant {
-            ConditionTerm::Bitvector64SignedGreaterEqual(
-                v.clone().into(),
-                Bitvector32Term::Int64Constant(b).into(),
+            written_bound(
+                Ty::Int64,
+                CompareRelation::GreaterEqual,
+                v,
+                &OldMachineTerm::int64_constant(b),
             )
         } else {
-            ConditionTerm::int64_signed_greater_equal(v.clone(), Bitvector32Term::Int64Constant(b))
+            crate::kernel::StoredConditionTerm::int64_signed_greater_equal(
+                v.clone(),
+                OldMachineTerm::int64_constant(b),
+            )
         }
     };
-    let int64_le = |v: &Bitvector32Term, b: i64| {
+    let int64_le = |v: &OldMachineTerm, b: i64| {
         if constant {
-            ConditionTerm::Bitvector64SignedLessEqual(
-                v.clone().into(),
-                Bitvector32Term::Int64Constant(b).into(),
+            written_bound(
+                Ty::Int64,
+                CompareRelation::LessEqual,
+                v,
+                &OldMachineTerm::int64_constant(b),
             )
         } else {
-            ConditionTerm::int64_signed_less_equal(v.clone(), Bitvector32Term::Int64Constant(b))
+            crate::kernel::StoredConditionTerm::int64_signed_less_equal(
+                v.clone(),
+                OldMachineTerm::int64_constant(b),
+            )
         }
     };
-    let uint64_le = |v: &Bitvector32Term, b: i64| {
+    let uint64_le = |v: &OldMachineTerm, b: i64| {
         if constant {
-            ConditionTerm::Bitvector64UnsignedLessEqual(
-                v.clone().into(),
-                Bitvector32Term::UInt64Constant(b as u64).into(),
+            written_bound(
+                Ty::UInt64,
+                CompareRelation::LessEqual,
+                v,
+                &OldMachineTerm::uint64_constant(b as u64),
             )
         } else {
-            ConditionTerm::uint64_less_equal(v.clone(), Bitvector32Term::UInt64Constant(b as u64))
+            StoredConditionTerm::uint64_less_equal(
+                v.clone(),
+                OldMachineTerm::uint64_constant(b as u64),
+            )
         }
     };
-    let value = value.clone();
+    // An 8- or 16-bit operand is native: its bounds and carrier read its
+    // 32-bit widening, the word C's promotion gives it.
+    let value = if source_bits < 32 {
+        OldMachineTerm::machine_integer_cast(source, Ty::Int32, value.clone())
+    } else {
+        value.clone()
+    };
     let (lower, upper, carrier) = match source {
         Ty::Int8 | Ty::Int16 | Ty::Int32 => (
             vec![signed_ge(&value, lo)],
@@ -145,12 +178,12 @@ pub(in crate::kernel) fn narrowed_cast_identity(
         Ty::Int64 => (
             vec![int64_ge(&value, lo)],
             vec![int64_le(&value, hi)],
-            Bitvector32Term::uint32_from_64(value),
+            OldMachineTerm::uint32_from_64(value),
         ),
         Ty::UInt64 => (
             Vec::new(),
             vec![uint64_le(&value, hi)],
-            Bitvector32Term::uint32_from_64(value),
+            OldMachineTerm::uint32_from_64(value),
         ),
         Ty::Int128 | Ty::UInt128 => return None,
     };
@@ -171,17 +204,22 @@ pub(in crate::kernel) fn narrowed_cast_identity(
 }
 
 impl PureFactContext {
-    /// The carrier a narrowing conversion equals when the context decides
-    /// every range condition of [`narrowed_cast_identity`].
+    /// The 32-bit word the widening of a narrowing conversion,
+    /// `widen(conv(v))` into `int32` or `uint32`, equals when the context
+    /// decides every range condition of [`narrowed_cast_identity`]: the
+    /// operand's own word. The narrowing itself is a value of its own width
+    /// and has no other carrier; its widening is where C reads it as a word.
     pub(in crate::kernel) fn narrowed_cast_carrier(
         &self,
-        term: &Bitvector32Term,
-    ) -> Option<Bitvector32Term> {
-        let Bitvector32Term::MachineIntegerCast {
+        term: &OldMachineTerm,
+    ) -> Option<OldMachineTerm> {
+        let (_, narrowed) = term.narrow_widening32_operand()?;
+        let OldMachineTerm::Cast {
+            spelling: MachineCastSpelling::Generic,
             value,
-            source,
-            destination,
-        } = term
+            from: source,
+            to: destination,
+        } = narrowed
         else {
             return None;
         };
@@ -189,10 +227,9 @@ impl PureFactContext {
         bounds
             .iter()
             .all(|bound| {
-                bound
-                    .conditions
-                    .iter()
-                    .any(|condition| self.decide(condition) == Some(true))
+                bound.conditions.iter().any(|condition| {
+                    self.decide_boolean_operand(condition.producer_view()) == Some(true)
+                })
             })
             .then_some(carrier)
     }
@@ -201,16 +238,19 @@ impl PureFactContext {
     /// 32 bits: the operand's interval moved by the multiple of 2^N that
     /// brings it into the destination range, when one multiple does for the
     /// whole interval, and otherwise the destination range.
-    pub(super) fn narrowed_cast_interval(&self, term: &Bitvector32Term) -> Option<(i64, i64)> {
-        let Bitvector32Term::MachineIntegerCast {
-            value,
-            source,
-            destination,
-        } = term
-        else {
+    pub(super) fn narrowed_cast_interval_view(
+        &self,
+        term: MachineOperandView<'_>,
+    ) -> Option<(i64, i64)> {
+        let (MachineCastSpelling::Generic, source, destination, value) = term.cast()? else {
             return None;
         };
-        narrowed_cast_identity(value, *source, *destination)?;
+        if !matches!(destination.format().bits(), 8 | 16)
+            || destination.format().contains(source.format())
+            || source.format().bits() > 64
+        {
+            return None;
+        }
         let bits = destination.format().bits();
         let modulus = 1i64 << bits;
         let lo = if destination.format().is_signed() {
@@ -221,11 +261,13 @@ impl PureFactContext {
         let full = (lo, lo + modulus - 1);
         let operand = match source {
             Ty::Int8 | Ty::Int16 | Ty::Int32 | Ty::UInt8 | Ty::UInt16 => {
-                self.signed_interval(value)
+                self.signed_interval_view(value)
             }
             // A nonnegative signed reading of a 32-bit unsigned word is its
             // value; a word whose sign bit may be set is not bounded here.
-            Ty::UInt32 => self.signed_interval(value).filter(|(lower, _)| *lower >= 0),
+            Ty::UInt32 => self
+                .signed_interval_view(value)
+                .filter(|(lower, _)| *lower >= 0),
             _ => None,
         };
         let Some((lower, upper)) = operand else {
@@ -256,7 +298,7 @@ mod tests {
         Ty::UInt64,
     ];
 
-    fn constant(ty: Ty, value: i128) -> Option<Bitvector32Term> {
+    fn constant(ty: Ty, value: i128) -> Option<OldMachineTerm> {
         ty.constant_term(MachineIntegerConstant::from_signed(ty.format(), value)?)
     }
 
@@ -277,12 +319,32 @@ mod tests {
     #[test]
     fn narrowed_cast_bounds_hold_exactly_inside_the_destination_range() {
         let _session = crate::kernel::VerificationSession::enter();
+        let wide_bits = OldMachineTerm::uint32_constant(u32::MAX);
+        let (bounds, _) = narrowed_cast_identity(&wide_bits, Ty::UInt32, Ty::Int8).unwrap();
+        let [upper] = bounds.as_slice() else {
+            panic!("an unsigned input owes only the upper bound");
+        };
+        assert!(!upper.lower);
+        let [bound] = upper.conditions.as_slice() else {
+            panic!("a word-sized unsigned input has one comparison");
+        };
+        let (format, relation, [left, right]) = bound.producer_view().comparison().unwrap();
+        assert_eq!((format, relation), (Ty::UInt64, CompareRelation::LessEqual));
+        assert_eq!(
+            left.written_predicate_operand().as_ref(),
+            &OldMachineTerm::uint64_constant(u64::from(u32::MAX)),
+        );
+        assert_eq!(
+            right.written_predicate_operand().as_ref(),
+            &OldMachineTerm::uint64_constant(i8::MAX as u64),
+        );
+
         for source in SOURCES {
             for destination in NARROW {
                 if destination.format().contains(source.format()) {
                     assert!(
                         narrowed_cast_identity(
-                            &Bitvector32Term::Variable(Variable(1)),
+                            &OldMachineTerm::var(Variable(1)),
                             source,
                             destination
                         )
@@ -298,17 +360,26 @@ mod tests {
                         narrowed_cast_identity(&term, source, destination).unwrap();
                     let holds = bounds.iter().all(|bound| {
                         bound.conditions.iter().any(|condition| {
-                            PureFactContext::decide_intrinsically(condition) == Some(true)
+                            PureFactContext::decide_intrinsic_operand(condition.producer_view())
+                                == Some(true)
                         })
                     });
                     let inside = (lo..=hi).contains(&value);
                     assert_eq!(holds, inside, "{source:?} -> {destination:?} at {value}");
                     if inside {
                         let converted =
-                            Bitvector32Term::machine_integer_cast(source, destination, term);
+                            OldMachineTerm::machine_integer_cast(source, destination, term);
+                        // The narrowing is native; its widening is the
+                        // operand's word.
                         assert_eq!(
-                            PureFactContext::new().simplify_bitvector_under_assumptions(&carrier),
-                            converted,
+                            PureFactContext::new()
+                                .simplify_bitvector_under_assumptions(&carrier)
+                                .into_word32(),
+                            OldMachineTerm::machine_integer_cast(
+                                destination,
+                                Ty::Int32,
+                                converted.clone()
+                            ),
                             "{source:?} -> {destination:?} at {value}"
                         );
                         assert_eq!(converted, constant(destination, value).unwrap());
@@ -324,11 +395,11 @@ mod tests {
     #[test]
     fn byte_conversions_are_the_one_byte_one_name_terms() {
         let _session = crate::kernel::VerificationSession::enter();
-        let byte = Bitvector32Term::Variable(Variable(170_010));
-        let signed = Bitvector32Term::machine_integer_cast(Ty::UInt8, Ty::Int8, byte.clone());
-        assert_eq!(signed, Bitvector32Term::signed_byte(byte.clone()));
+        let byte = OldMachineTerm::var(Variable(170_010));
+        let signed = OldMachineTerm::machine_integer_cast(Ty::UInt8, Ty::Int8, byte.clone());
+        assert_eq!(signed, OldMachineTerm::signed_byte(byte.clone()));
         assert_eq!(
-            Bitvector32Term::machine_integer_cast(Ty::Int8, Ty::UInt8, signed),
+            OldMachineTerm::machine_integer_cast(Ty::Int8, Ty::UInt8, signed),
             byte
         );
     }
@@ -336,40 +407,57 @@ mod tests {
     #[test]
     fn a_narrowed_cast_is_its_operand_only_when_the_context_proves_the_range() {
         let _session = crate::kernel::VerificationSession::enter();
-        let x = Bitvector32Term::Variable(Variable(170_001));
-        let byte = Bitvector32Term::machine_integer_cast(Ty::Int32, Ty::UInt8, x.clone());
-        let is_x = ConditionTerm::equal(byte.clone(), x.clone());
+        let x = OldMachineTerm::var(Variable(170_001));
+        // The narrowing's widening is its word.
+        let byte = OldMachineTerm::machine_integer_cast(
+            Ty::UInt8,
+            Ty::Int32,
+            OldMachineTerm::machine_integer_cast(Ty::Int32, Ty::UInt8, x.clone()),
+        );
+        let is_x = StoredConditionTerm::int32_equal(byte.clone(), x.clone());
         let at_least_zero =
-            ConditionTerm::signed_greater_equal(x.clone(), Bitvector32Term::Constant(0));
+            StoredConditionTerm::signed_greater_equal(x.clone(), OldMachineTerm::constant(0));
         let at_most_255 =
-            ConditionTerm::signed_less_equal(x.clone(), Bitvector32Term::Constant(255));
+            StoredConditionTerm::signed_less_equal(x.clone(), OldMachineTerm::constant(255));
         let at_most_256 =
-            ConditionTerm::signed_less_equal(x.clone(), Bitvector32Term::Constant(256));
+            StoredConditionTerm::signed_less_equal(x.clone(), OldMachineTerm::constant(256));
         let bounded = PureFactContext::new()
-            .assume_condition(at_least_zero.clone(), true)
-            .assume_condition(at_most_255, true);
-        assert_eq!(bounded.decide(&is_x), Some(true));
+            .assume_condition_field(at_least_zero.clone(), true)
+            .assume_condition_field(at_most_255, true);
+        assert_eq!(
+            bounded.decide_boolean_operand(is_x.producer_view()),
+            Some(true)
+        );
         // One bound short, or a bound one past the range, is not enough.
-        let lower_only = PureFactContext::new().assume_condition(at_least_zero.clone(), true);
-        assert_ne!(lower_only.decide(&is_x), Some(true));
+        let lower_only = PureFactContext::new().assume_condition_field(at_least_zero.clone(), true);
+        assert_ne!(
+            lower_only.decide_boolean_operand(is_x.producer_view()),
+            Some(true)
+        );
         let past = PureFactContext::new()
-            .assume_condition(at_least_zero, true)
-            .assume_condition(at_most_256, true);
-        assert_ne!(past.decide(&is_x), Some(true));
+            .assume_condition_field(at_least_zero, true)
+            .assume_condition_field(at_most_256, true);
+        assert_ne!(
+            past.decide_boolean_operand(is_x.producer_view()),
+            Some(true)
+        );
         // A known value outside the range converts to its residue.
-        let wrapped = PureFactContext::new().assume_condition(
-            ConditionTerm::equal(x.clone(), Bitvector32Term::Constant(300)),
+        let wrapped = PureFactContext::new().assume_condition_field(
+            StoredConditionTerm::int32_equal(x.clone(), OldMachineTerm::constant(300)),
             true,
         );
         assert_eq!(
-            wrapped.decide(&ConditionTerm::equal(
-                byte.clone(),
-                Bitvector32Term::Constant(44)
-            )),
+            wrapped.decide_boolean_operand(
+                StoredConditionTerm::int32_equal(byte.clone(), OldMachineTerm::constant(44))
+                    .producer_view()
+            ),
             Some(true)
         );
         assert_eq!(
-            wrapped.decide(&ConditionTerm::equal(byte, Bitvector32Term::Constant(300))),
+            wrapped.decide_boolean_operand(
+                StoredConditionTerm::int32_equal(byte, OldMachineTerm::constant(300))
+                    .producer_view()
+            ),
             Some(false)
         );
     }
@@ -380,65 +468,91 @@ mod tests {
     #[test]
     fn an_equality_with_an_in_range_conversion_relates_its_operand() {
         let _session = crate::kernel::VerificationSession::enter();
-        let y = Bitvector32Term::Variable(Variable(170_020));
-        let result = Bitvector32Term::Variable(Variable(170_021));
-        let byte = Bitvector32Term::machine_integer_cast(Ty::Int32, Ty::UInt8, y.clone());
+        let y = OldMachineTerm::var(Variable(170_020));
+        let result = OldMachineTerm::var(Variable(170_021));
+        // The narrowing's widening is its word.
+        let byte = OldMachineTerm::machine_integer_cast(
+            Ty::UInt8,
+            Ty::Int32,
+            OldMachineTerm::machine_integer_cast(Ty::Int32, Ty::UInt8, y.clone()),
+        );
         let bounded = |upper: u32| {
             PureFactContext::new()
-                .assume_condition(
-                    ConditionTerm::signed_less_equal(Bitvector32Term::Constant(0), y.clone()),
+                .assume_condition_field(
+                    StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), y.clone()),
                     true,
                 )
-                .assume_condition(
-                    ConditionTerm::signed_less_equal(y.clone(), Bitvector32Term::Constant(upper)),
+                .assume_condition_field(
+                    StoredConditionTerm::signed_less_equal(
+                        y.clone(),
+                        OldMachineTerm::constant(upper),
+                    ),
                     true,
                 )
-                .assume_condition(ConditionTerm::equal(result.clone(), byte.clone()), true)
+                .assume_condition_field(
+                    StoredConditionTerm::int32_equal(result.clone(), byte.clone()),
+                    true,
+                )
         };
-        let same = ConditionTerm::equal(result.clone(), y.clone());
-        assert_eq!(bounded(255).decide(&same), Some(true));
-        assert_ne!(bounded(300).decide(&same), Some(true));
+        let same = StoredConditionTerm::int32_equal(result.clone(), y.clone());
+        assert_eq!(
+            bounded(255).decide_boolean_operand(same.producer_view()),
+            Some(true)
+        );
+        assert_ne!(
+            bounded(300).decide_boolean_operand(same.producer_view()),
+            Some(true)
+        );
         let known = PureFactContext::new()
-            .assume_condition(
-                ConditionTerm::equal(y.clone(), Bitvector32Term::Constant(44)),
+            .assume_condition_field(
+                StoredConditionTerm::int32_equal(y.clone(), OldMachineTerm::constant(44)),
                 true,
             )
-            .assume_condition(ConditionTerm::equal(result.clone(), byte.clone()), true);
-        assert_eq!(known.decide(&same), Some(true));
+            .assume_condition_field(
+                StoredConditionTerm::int32_equal(result.clone(), byte.clone()),
+                true,
+            );
         assert_eq!(
-            known.decide(&ConditionTerm::equal(
-                result.clone(),
-                Bitvector32Term::Constant(44)
-            )),
+            known.decide_boolean_operand(same.producer_view()),
+            Some(true)
+        );
+        assert_eq!(
+            known.decide_boolean_operand(
+                StoredConditionTerm::int32_equal(result.clone(), OldMachineTerm::constant(44))
+                    .producer_view()
+            ),
             Some(true)
         );
         let wrapped = PureFactContext::new()
-            .assume_condition(
-                ConditionTerm::equal(y.clone(), Bitvector32Term::Constant(300)),
+            .assume_condition_field(
+                StoredConditionTerm::int32_equal(y.clone(), OldMachineTerm::constant(300)),
                 true,
             )
-            .assume_condition(ConditionTerm::equal(result.clone(), byte), true);
-        assert_ne!(wrapped.decide(&same), Some(true));
+            .assume_condition_field(StoredConditionTerm::int32_equal(result.clone(), byte), true);
+        assert_ne!(
+            wrapped.decide_boolean_operand(same.producer_view()),
+            Some(true)
+        );
     }
 
     #[test]
     fn a_narrowed_cast_interval_moves_one_residue_class_or_covers_the_range() {
         let _session = crate::kernel::VerificationSession::enter();
-        let x = Bitvector32Term::Variable(Variable(170_002));
-        let signed = Bitvector32Term::machine_integer_cast(Ty::Int32, Ty::Int8, x.clone());
+        let x = OldMachineTerm::var(Variable(170_002));
+        let signed = OldMachineTerm::machine_integer_cast(Ty::Int32, Ty::Int8, x.clone());
         let within = |lower: i32, upper: i32| {
             PureFactContext::new()
-                .assume_condition(
-                    ConditionTerm::signed_greater_equal(
+                .assume_condition_field(
+                    StoredConditionTerm::signed_greater_equal(
                         x.clone(),
-                        Bitvector32Term::Constant(lower as u32),
+                        OldMachineTerm::constant(lower as u32),
                     ),
                     true,
                 )
-                .assume_condition(
-                    ConditionTerm::signed_less_equal(
+                .assume_condition_field(
+                    StoredConditionTerm::signed_less_equal(
                         x.clone(),
-                        Bitvector32Term::Constant(upper as u32),
+                        OldMachineTerm::constant(upper as u32),
                     ),
                     true,
                 )
@@ -455,26 +569,35 @@ mod tests {
     #[test]
     fn cited_bounds_reduce_a_narrowed_cast_and_missing_ones_do_not() {
         let _session = crate::kernel::VerificationSession::enter();
-        let x = Bitvector32Term::Variable(Variable(170_003));
-        let short = Bitvector32Term::machine_integer_cast(Ty::Int32, Ty::Int16, x.clone());
-        let goal = Proposition::ConditionIs(ConditionTerm::equal(short, x.clone()), true);
-        let lower = ConditionTerm::signed_greater_equal(
-            x.clone(),
-            Bitvector32Term::Constant(-32768i32 as u32),
+        let x = OldMachineTerm::var(Variable(170_003));
+        let short = OldMachineTerm::machine_integer_cast(
+            Ty::Int16,
+            Ty::Int32,
+            OldMachineTerm::machine_integer_cast(Ty::Int32, Ty::Int16, x.clone()),
         );
-        let upper = ConditionTerm::signed_less_equal(x.clone(), Bitvector32Term::Constant(32767));
+        let goal =
+            Proposition::condition_is(StoredConditionTerm::int32_equal(short, x.clone()), true);
+        let lower = StoredConditionTerm::signed_greater_equal(
+            x.clone(),
+            OldMachineTerm::constant(-32768i32 as u32),
+        );
+        let upper =
+            StoredConditionTerm::signed_less_equal(x.clone(), OldMachineTerm::constant(32767));
         let guards = crate::kernel::proof::term_rewrite::TermRewrite::conditional_guards(&goal);
         assert!(guards.contains(&lower) && guards.contains(&upper));
-        let rewrite = |conditions: &std::collections::HashMap<ConditionTerm, bool>| {
-            crate::kernel::proof::term_rewrite::TermRewrite::for_conditions(conditions)
-                .proposition(&goal)
+        let rewrite = |conditions: &crate::kernel::ConditionFacts| {
+            crate::kernel::proof::term_rewrite::TermRewrite::for_conditions(
+                &std::collections::HashMap::new(),
+            )
+            .with_machine_citations(conditions)
+            .proposition(&goal)
         };
-        let both = std::collections::HashMap::from([(lower.clone(), true), (upper.clone(), true)]);
+        let one = crate::kernel::ConditionFacts::default().with_inserted(lower, true);
+        let both = one.with_inserted(upper, true);
         assert_eq!(
             rewrite(&both),
-            Proposition::ConditionIs(ConditionTerm::equal(x.clone(), x.clone()), true)
+            Proposition::condition_is(StoredConditionTerm::int32_equal(x.clone(), x.clone()), true)
         );
-        let one = std::collections::HashMap::from([(lower, true)]);
         assert_eq!(rewrite(&one), goal);
     }
 

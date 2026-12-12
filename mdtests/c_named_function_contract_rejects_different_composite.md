@@ -38,9 +38,6 @@ contract int32 UseBundle(int32 key, int32 other) {
 int32 use_other_bundle(int32 key, int32 other) {
     owns bundle(other);
     ensures result == key;
-} by {
-    execute();
-    simp();
 }
 
 int32 apply_bundle(
@@ -51,20 +48,23 @@ int32 apply_bundle(
     requires UseBundle(callback);
     owns bundle(key);
     ensures result == key;
-} by {
-    execute();
-    simp();
+}
+
+theorem proposed_use_other_bundle_contract() {
+    ensures UseBundle(&use_other_bundle) by {
+        reveal(UseBundle(&use_other_bundle));
+        close();
+    }
 }
 
 int32 different_bundle_caller(int32 key, int32 other) {
     owns bundle(key);
     ensures result == key;
 } by {
-    execute();
-    simp();
+    apply(proposed_use_other_bundle_contract());
 }
 ```
 
 ```expect
-fail: function `use_other_bundle` does not satisfy named contract `UseBundle`
+fail: contract-refinement proof does not establish `UseBundle(&use_other_bundle)`
 ```

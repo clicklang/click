@@ -12,17 +12,17 @@ verifying "algebraic_generic_theorem_in_c_proof.c";
 theorem symmetric<T>(left: T, right: T) {
     requires left == right;
     ensures right == left by {
-        rewrite(left == right);
-        normalize();
+        rewrite(left, right);
+        close();
     }
 }
 
 int32 passthrough(int32 value) {
     ensures value == result;
 } by {
-    execute();
+    step_until(function.exit);
     apply(symmetric(result, value));
-    simp();
+    close();
 }
 ```
 

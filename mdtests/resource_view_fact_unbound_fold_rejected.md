@@ -25,11 +25,11 @@ int32 make_readback(int32 p[]) {
     consumes p[0..1];
     produces readback(p);
 } by {
-    execute();
+    step_until(function.exit);
     fold(readback(p));
 }
 ```
 
 ```expect
-fail: missing pure fact: old(p[0]) == 0
+fail: body views memory this context owns
 ```

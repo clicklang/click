@@ -31,17 +31,15 @@ int32 spent_count() {
 } by {
     step();
     step();
-    branch { step(); simp(); } else {}
+    branch { true => { step(); close(); } false => {} }
     step();
     fold(authority(reference(obj)));
     fold(control(obj));
     unfold(control(obj));
     unfold(authority(reference(obj)));
-    have count(reference(obj)) == 0 by simp();
+    have count(reference(obj)) == 0 by close();
     step();
-    have count(reference(obj)) == 0 by simp();
-    execute();
-    simp();
+    have count(reference(obj)) == 0 by close();
 }
 ```
 

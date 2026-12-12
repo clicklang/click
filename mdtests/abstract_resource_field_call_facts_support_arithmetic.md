@@ -1,7 +1,7 @@
 # A callee's `ensures` about an abstract resource's field supports arithmetic
 
 `grow`'s `ensures o.size == old(o.size) + delta` relates the new field to the
-old one. Through two calls, `simp` substitutes the equalities in turn: the
+old one. Through two calls, `close()` substitutes the equalities in turn: the
 caller states the size two steps on, bounds it, and reads it back as an
 offset from entry, none of which restates `grow`'s postcondition.
 
@@ -27,7 +27,7 @@ void bump(int32* s) {
     ensures o.size == old(o.size) + 2;
     ensures o.size - 2 == old(o.size);
     ensures o.size <= 502;
-} by { execute(); simp(); }
+}
 ```
 
 ```expect

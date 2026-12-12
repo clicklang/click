@@ -35,16 +35,16 @@ void recombine(struct node *p) {
 } by {
  match tree.model { Triple::At(pid,qid,rid) => {
  unfold(tree);
- have p->left == qid by { simp(); }
+ have p->left == qid by { close(); }
  fold(links(qid,pid));
  unfold(links(qid,pid));
- have qid->left == pid by { assumption(); }
+ have qid->left == pid by { close(); }
  let check = fold(fields(qid), { model: Triple::At(rid,qid,rid) });
- execute(); normalize();
+ step_until(function.exit); close();
  }, }
 }
 ```
 
 ```expect
-fail: fact 2 of 2 of arm `At` is not established
+fail: unproved obligation: `qid->left == rid`
 ```

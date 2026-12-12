@@ -57,23 +57,23 @@ void copy_tag(struct node* parent, struct node* sibling) {
     owns sibling->tag;
     ensures sibling->tag == old(parent->tag);
     ensures parent->tag == 1;
-} by { execute(); simp(); }
+}
 void inspect(struct node* parent) {
     consumes tree_context: parent_at(parent);
     requires parent == parent_identity(tree_context.model);
     ensures 1 == 1;
 } by {
-    execute_until(loop(0));
+    step_until(loop(0).entry);
     loop {
         owns tree_context: parent_at(root);
         invariant parent == parent_identity(tree_context.model);
         decreases 0;
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             match tree_context.model {
                 Parent::At(pid, sm) => {
-                    have parent == parent_identity(Parent::At(pid, sm)) by { rewrite(Parent::At(pid, sm) == tree_context.model); assumption(); }
-                    have parent == pid by { unfold(parent_identity(Parent::At(pid, sm))); simp(); }
+                    have parent == parent_identity(Parent::At(pid, sm)) by { rewrite(Parent::At(pid, sm), tree_context.model); close(); }
+                    have parent == pid by { reveal(parent_identity(Parent::At(pid, sm))); close(); }
                     let { c: c } = unfold(tree_context);
                     have parent->tag == address(pid) + (parent->tag & 1);
                     have (parent->tag & 1) == 1;
@@ -84,16 +84,18 @@ void inspect(struct node* parent) {
                     step();
                     have sibling == model;
                     have parent->tag == at(tag_inputs, parent->tag);
-                    have parent->tag == address(pid) + (parent->tag & 1) by { rewrite(parent->tag == at(tag_inputs, parent->tag)); assumption(); }
-                    have (parent->tag & 1) == 1 by { rewrite(parent->tag == at(tag_inputs, parent->tag)); assumption(); }
+                    have parent->tag == address(pid) + (parent->tag & 1) by { rewrite(parent->tag, at(tag_inputs, parent->tag)); close(); }
+                    have (parent->tag & 1) == 1 by { rewrite(parent->tag, at(tag_inputs, parent->tag)); close(); }
                     mark rotation;
-                    step(copy_tag, {});
+                    step(copy_tag);
                     have sibling->tag == at(rotation, parent->tag);
-                    have model->tag == sibling->tag by { normalize() using { sibling == model; }; }
-                    have model->tag == at(rotation, parent->tag) by { rewrite(model->tag == sibling->tag); assumption(); }
-                    have model->tag == address(pid) + (model->tag & 1) by { rewrite(model->tag == at(rotation, parent->tag)); assumption(); }
-                    have (model->tag & 1) == 1 by { rewrite(model->tag == at(rotation, parent->tag)); assumption(); }
-                    let packed = fold(tagged_at(model), {model: Tagged::At(model, 0)});
+                    have model->tag == sibling->tag by { deduce(sibling == model); }
+                    have model->tag == at(rotation, parent->tag) by { rewrite(model->tag, sibling->tag); close(); }
+                    have model->tag == address(pid) + (model->tag & 1) by { rewrite(model->tag, at(rotation, parent->tag)); close(); }
+                    have (model->tag & 1) == 1 by { rewrite(model->tag, at(rotation, parent->tag)); close(); }
+                    let packed = fold(tagged_at(model), {model: Tagged::At(model, 0)}) {
+                        requires model->tag == address(0) + (model->tag & 1) by close();
+                    }
                     step(); step();
                 },
             }
@@ -101,10 +103,9 @@ void inspect(struct node* parent) {
             }
         }
     }
-    execute(); simp();
 }
 ```
 
 ```expect
-fail: fold requires the instance body facts
+fail: `have` failed for `model->tag == (address(0) + (model->tag & 1))`
 ```

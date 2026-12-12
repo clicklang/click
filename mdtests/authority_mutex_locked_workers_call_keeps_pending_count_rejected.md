@@ -58,8 +58,8 @@ resource control(obj: struct object*) {
     fact refs == count(reference(obj));
 }
 void* release(void* argument) {
-    owns access: mutex_use(&((struct object*)argument)->mu, control((struct object*)argument));
-    consumes reference((struct object*)argument);
+    owns access: mutex_use(&(argument as (struct object *))->mu, control(argument as (struct object *)));
+    consumes reference(argument as (struct object *));
 } by {
     step();
     step();
@@ -70,11 +70,11 @@ void* release(void* argument) {
     let restored = fold(control(obj), { refs: obj->refs });
     step(pthread_mutex_unlock, { access: access, guard: guard, state: restored });
     step();
-    simp();
+    close();
 }
 void nothing() {
     ensures 1 == 1;
-} by { execute(); simp(); }
+}
 int32 run() {
     ensures result == -1 or result == 0 or result == 1;
 } by {
@@ -82,7 +82,7 @@ int32 run() {
     step();
     step();
     step();
-    branch { step(); simp(); } else {}
+    branch { true => { step(); close(); } false => {} }
     step();
     fold(authority(reference(obj)));
     fold(reference(obj));
@@ -91,28 +91,34 @@ int32 run() {
     let { lifetime: lifetime } = step(pthread_mutex_init, { state: control });
     step();
     branch {
-        step(pthread_mutex_destroy, { lifetime: lifetime });
-        unfold(control);
-        unfold(reference(obj));
-        unfold(reference(obj));
-        have count(reference(obj)) == 0 by simp();
-        unfold(authority(reference(obj)));
-        step();
-        step();
-        simp();
-    } else {}
+        true => {
+            step(pthread_mutex_destroy, { lifetime: lifetime });
+            unfold(control);
+            unfold(reference(obj));
+            unfold(reference(obj));
+            have count(reference(obj)) == 0 by close();
+            unfold(authority(reference(obj)));
+            step();
+            step();
+            close();
+        }
+        false => {}
+    }
     step();
     branch {
-        step();
-        step(pthread_mutex_destroy, { lifetime: lifetime });
-        unfold(control);
-        unfold(reference(obj));
-        have count(reference(obj)) == 0 by simp();
-        unfold(authority(reference(obj)));
-        step();
-        step();
-        simp();
-    } else {}
+        true => {
+            step();
+            step(pthread_mutex_destroy, { lifetime: lifetime });
+            unfold(control);
+            unfold(reference(obj));
+            have count(reference(obj)) == 0 by close();
+            unfold(authority(reference(obj)));
+            step();
+            step();
+            close();
+        }
+        false => {}
+    }
     step();
     step();
     unfold(control);
@@ -122,11 +128,11 @@ int32 run() {
     step();
     step(pthread_mutex_destroy, { lifetime: lifetime });
     unfold(control);
-    have count(reference(obj)) == 0 by simp();
+    have count(reference(obj)) == 0 by close();
     unfold(authority(reference(obj)));
     step();
     step();
-    simp();
+    close();
 }
 ```
 

@@ -18,15 +18,12 @@ contract int32 Positive() {
 
 int32 return_zero() {
     ensures result == 0;
-} by {
-    execute();
-    simp();
 }
 
 theorem zero_is_positive() {
     ensures Positive(&return_zero) by {
-        unfold(Positive);
-        simp();
+        reveal(Positive(&return_zero));
+        close();
     }
 }
 ```

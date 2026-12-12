@@ -30,28 +30,23 @@ uint32 contribute_early(struct counter* p) {
     consumes remaining(p);
     requires count(remaining(p)) > 1;
 } by {
-    open(control(p)) { have count(remaining(p)) <= 3; }
-    open(control(p)) {
+    with(control(p)) { have count(remaining(p)) <= 3; }
+    with(control(p)) {
         have count(remaining(p)) - 1 >= 1 by {
-            arithmetic() using {
-                count(remaining(p)) > 1;
-                count(remaining(p)) <= 3;
-            };
+            deduce(
+                count(remaining(p)) > 1,
+                count(remaining(p)) <= 3
+            );
         }
-        have (3 - count(remaining(p))) + 1 == 3 - (count(remaining(p)) - 1) by {
-            arithmetic() using {
-                count(remaining(p)) > 1;
-                count(remaining(p)) <= 3;
-            };
-        }
+        have to_integer(p->value + 1u32) == 3 - to_integer(count(remaining(p)) - 1);
         have count(remaining(p)) - 1 <= 3 by {
-            arithmetic() using { count(remaining(p)) > 1; count(remaining(p)) <= 3; };
+            deduce(count(remaining(p)) > 1, count(remaining(p)) <= 3);
         }
         unfold(remaining(p));
         step();
     }
-    open(control(p)) { step(); }
-    simp();
+    with(control(p)) { step(); }
+    close();
 }
 uint32 overconsume(struct counter* p) {
     owns control(p);
@@ -59,31 +54,26 @@ uint32 overconsume(struct counter* p) {
     consumes remaining(p);
     requires count(remaining(p)) > 2;
 } by {
-    have count(remaining(p)) > 1 by { arithmetic() using { count(remaining(p)) > 2; }; }
-    open(control(p)) { have count(remaining(p)) <= 3; }
-    open(control(p)) {
+    have count(remaining(p)) > 1 by { deduce(count(remaining(p)) > 2); }
+    with(control(p)) { have count(remaining(p)) <= 3; }
+    with(control(p)) {
         have count(remaining(p)) - 1 >= 1 by {
-            arithmetic() using {
-                count(remaining(p)) > 1;
-                count(remaining(p)) <= 3;
-            };
+            deduce(
+                count(remaining(p)) > 1,
+                count(remaining(p)) <= 3
+            );
         }
-        have (3 - count(remaining(p))) + 1 == 3 - (count(remaining(p)) - 1) by {
-            arithmetic() using {
-                count(remaining(p)) > 1;
-                count(remaining(p)) <= 3;
-            };
-        }
+        have to_integer(p->value + 1u32) == 3 - to_integer(count(remaining(p)) - 1);
         have count(remaining(p)) - 1 <= 3 by {
-            arithmetic() using { count(remaining(p)) > 1; count(remaining(p)) <= 3; };
+            deduce(count(remaining(p)) > 1, count(remaining(p)) <= 3);
         }
-        have count(remaining(p)) - 1 > 1 by { arithmetic() using { count(remaining(p)) > 2; count(remaining(p)) <= 3; }; }
+        have count(remaining(p)) - 1 > 1 by { deduce(count(remaining(p)) > 2, count(remaining(p)) <= 3); }
         unfold(remaining(p));
         step();
     }
     step();
     step();
-    simp();
+    close();
 }
 ```
 

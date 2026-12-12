@@ -55,20 +55,20 @@ int32 tree_spin(struct node* root) {
     match t.model {
         HeapTree::Empty => {
             unfold(t);
-            execute();
+            step_until(function.exit);
             let t = fold(tree_at(root), { model: HeapTree::Empty });
-            simp();
+            close();
         },
         HeapTree::Node(identity, value, left_model, right_model) => {
-            branch { step(); simp(); } else {}
+            branch { true => { step(); close(); } false => {} }
             step(tree_spin, { t: t });
             step();
-            simp();
+            close();
         },
     }
 }
 ```
 
 ```expect
-fail: does not pass a direct contained child
+fail: tree_spin recursion measure `decreases t` does not descend
 ```

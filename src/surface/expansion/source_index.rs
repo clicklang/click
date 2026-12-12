@@ -26,6 +26,7 @@ struct IndexedTactic {
 /// Queries never tokenize or scan source.
 pub struct ProofSourceIndex {
     tokens: Vec<SourceToken>,
+    parsed: Arc<ParsedBlocks>,
     characters: Vec<usize>,
     lines: Vec<usize>,
     positions: Vec<SourcePosition>,
@@ -52,7 +53,7 @@ impl ProofSourceIndex {
         project: &ClickProject,
         inputs: &ProgramInputs<'_>,
     ) -> Result<Self, ClickError> {
-        let sources = CSourceContext::of(inputs)?.with_click_project(project);
+        let sources = ProgramSourceContext::of(inputs)?.with_click_project(project);
         let file = resolve_click_project_context(project, &sources)?;
         let source = project.entry_source().ok_or_else(|| {
             ClickError::new(format!("missing entry module `{}`", project.entry()))
@@ -65,8 +66,8 @@ impl ProofSourceIndex {
     /// The index of a sidecar that is not part of a project, built from its
     /// verification parse as [`Self::for_project`] builds a project's.
     pub fn for_sidecar(click_source: &str, inputs: &ProgramInputs<'_>) -> Result<Self, ClickError> {
-        let sources = CSourceContext::of(inputs)?;
-        let file = parse_source_with_c_layouts_context(click_source, &sources)?;
+        let sources = ProgramSourceContext::of(inputs)?;
+        let file = parse_source_with_program_layouts_context(click_source, &sources)?;
         let mut index = Self::build(click_source, file.source_spans())?;
         index.file = Some(file);
         Ok(index)
@@ -82,7 +83,7 @@ impl ProofSourceIndex {
     pub(super) fn build(source: &str, spans: &SourceSpans) -> Result<Self, ClickError> {
         crate::instrumentation::record_deterministic_work(source.len());
         let tokens = proof_source_tokens(source, &spans.implicit_proofs)?;
-        let parsed = ParsedBlocks::new(&tokens, spans);
+        let parsed = Arc::new(ParsedBlocks::new(&tokens, spans));
         let mut characters = Vec::new();
         let mut lines = vec![0];
         for (offset, character) in source.char_indices() {
@@ -97,6 +98,7 @@ impl ProofSourceIndex {
             by_offset: HashMap::new(),
             starts: vec![Vec::new(); lines.len()],
             tokens,
+            parsed: parsed.clone(),
             characters,
             lines,
             blocks: HashMap::new(),
@@ -140,17 +142,24 @@ impl ProofSourceIndex {
             ..Default::default()
         };
         match self.tokens[range.start].text.as_str() {
-            "have" | "open" => result.body = parsed.child_blocks(range).first().copied(),
-            kind @ ("if" | "branch" | "both") => {
+            "have" | "with" => result.body = parsed.child_blocks(range).first().copied(),
+            "if" => {
                 result.arms = parsed
-                    .two_arms(range, kind)
+                    .two_arms(range, "if")
                     .map(|arms| arms.to_vec())
                     .unwrap_or_default();
             }
-            "cases" | "match" => result.arms = parsed.child_blocks(range),
-            "outcomes" => {
+            "cases" | "match" | "all" => result.arms = parsed.child_blocks(range),
+            // An `intro` body is its one arm, as the verifier addresses it
+            // (`in_arm(0, "intro", _)`) and expansion selects it.
+            "intro" => result.arms = parsed.child_blocks(range).into_iter().take(1).collect(),
+            kind @ ("branch" | "outcomes") => {
+                let labels = match kind {
+                    "branch" => ["true", "false"],
+                    _ => ["returned", "threw"],
+                };
                 result.arms = parsed
-                    .outcomes_arms(&self.tokens, range)
+                    .labeled_arms(&self.tokens, range, labels)
                     .map(|arms| arms.to_vec())
                     .unwrap_or_default();
             }
@@ -213,19 +222,80 @@ impl ProofSourceIndex {
     /// Claim roots use the same token stream as nested paths and containment.
     pub fn project_tactic_positions(
         &self,
-        project: &ClickProject,
+        _project: &ClickProject,
         claim: &str,
     ) -> Result<Vec<SourcePosition>, ClickError> {
+        self.tactic_positions(claim)
+    }
+
+    /// The outer tactic occurrences of a claim in this resolved source.
+    pub fn tactic_positions(&self, claim: &str) -> Result<Vec<SourcePosition>, ClickError> {
+        let (file, tokens) = self.proof_tokens()?;
+        Ok(tactic_source_offsets(file, claim, &tokens)?
+            .into_iter()
+            .map(|offset| self.position_at(offset))
+            .collect())
+    }
+
+    /// The declaration that owns each claim of `click_source`, the source
+    /// this index was built from, by the claim's identity. It reads the
+    /// claims from the index's own resolved project, as [`super::claim_owners`]
+    /// does from a fresh one.
+    pub fn claim_owners(
+        &self,
+        click_source: &str,
+    ) -> Result<std::collections::BTreeMap<String, String>, ClickError> {
+        let (file, _) = self.proof_tokens()?;
+        Ok(super::claim_owners_of(super::claim_source_regions(
+            click_source,
+            file,
+            super::ClaimLocationScope::Innermost,
+        )?))
+    }
+
+    /// Counts lines with written tokens in the selected claim's tactics,
+    /// including operands and nested bodies, and excluding comments and blanks.
+    pub fn written_proof_lines(&self, claim: &str) -> Result<usize, ClickError> {
+        let (file, tokens) = self.proof_tokens()?;
+        let mut lines = BTreeSet::new();
+        for offset in tactic_source_offsets(file, claim, &tokens)? {
+            let Some(&start) = self.by_offset.get(&offset) else {
+                continue;
+            };
+            if let Some(tactic) = self.tactics.get(&start) {
+                for index in start..=tactic.end {
+                    if !self.tokens[index].span.is_empty() {
+                        lines.insert(self.positions[index].line);
+                    }
+                }
+            }
+        }
+        Ok(lines.len())
+    }
+
+    /// The expansion sites in the same source used for position lookups.
+    pub fn smart_tactic_sites(
+        &self,
+        click_source: &str,
+    ) -> Result<Vec<SmartTacticSourceSite>, ClickError> {
+        let (file, tokens) = self.proof_tokens()?;
+        smart_tactic_sites_from_entries(
+            click_source,
+            source_tactic_entries_with_tokens(file, &tokens)?,
+        )
+    }
+
+    fn proof_tokens(&self) -> Result<(&ClickFile, ProofTokens<'_>), ClickError> {
         let file = self
             .file
             .as_ref()
             .ok_or_else(|| ClickError::new("the source index has no resolved project"))?;
-        c0_tactic_source_positions_with_tokens(
-            file,
-            project.entry_source().expect("resolved entry source"),
-            claim,
-            &self.tokens,
-        )
+        let tokens = ProofTokens {
+            tokens: &self.tokens,
+            blocks: self.parsed.clone(),
+            spans: file.source_spans().clone(),
+        };
+        Ok((file, tokens))
     }
 
     pub fn nested_position(
@@ -235,31 +305,45 @@ impl ProofSourceIndex {
     ) -> Result<SourcePosition, ClickError> {
         let mut current = self.token(outer)?;
         let mut indices = nested.iter().copied();
+        // Each refusal names the written tactic the path stopped at, so a
+        // reader can tell a step the verifier generated there from a written
+        // tactic this index failed to find.
+        let at = |current: usize, what: &str| {
+            let position = &self.positions[current];
+            ClickError::new(format!(
+                "the `{}` at line {}, column {} {what}",
+                self.tokens[current].text, position.line, position.column
+            ))
+        };
         while let Some(index) = indices.next() {
             crate::instrumentation::record_deterministic_work(1);
             let tactic = self
                 .tactics
                 .get(&current)
-                .ok_or_else(|| ClickError::new("source tactic has no nested body"))?;
+                .ok_or_else(|| at(current, "is not an indexed tactic"))?;
             let (open, child) = if matches!(
                 self.tokens[current].text.as_str(),
-                "if" | "cases" | "both" | "match"
+                "if" | "cases" | "all" | "match" | "intro"
             ) {
-                let &(open, _) = tactic
-                    .arms
-                    .get(index)
-                    .ok_or_else(|| ClickError::new("source arm is missing"))?;
+                let &(open, _) = tactic.arms.get(index).ok_or_else(|| {
+                    at(
+                        current,
+                        &format!("has no written arm {}", index.saturating_add(1)),
+                    )
+                })?;
                 (
                     open,
                     indices
                         .next()
-                        .ok_or_else(|| ClickError::new("source arm tactic is missing"))?,
+                        .ok_or_else(|| at(current, "path names an arm but no step in it"))?,
                 )
             } else {
                 (
                     tactic
                         .body
-                        .ok_or_else(|| ClickError::new("source tactic body is missing"))?
+                        .ok_or_else(|| {
+                            at(current, "has no written body; the step is one the verifier generated inside it")
+                        })?
                         .0,
                     index,
                 )
@@ -268,7 +352,15 @@ impl ProofSourceIndex {
                 .blocks
                 .get(&open)
                 .and_then(|children| children.get(child))
-                .ok_or_else(|| ClickError::new("nested source tactic is missing"))?;
+                .ok_or_else(|| {
+                    at(
+                        current,
+                        &format!(
+                            "has no written step {} in its body; the step is one the verifier generated there",
+                            child.saturating_add(1)
+                        ),
+                    )
+                })?;
         }
         Ok(self.positions[current].clone())
     }

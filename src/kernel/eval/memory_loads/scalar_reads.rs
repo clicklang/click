@@ -1,0 +1,221 @@
+//! Exact read descriptions and the version identities used to compare them.
+//!
+//! A read names the producer's point, cell and kind. The version used for
+//! comparisons can be selected independently without changing the exact read.
+
+use super::*;
+
+/// A borrowed view of the exact memory, address, and kind written in a read.
+/// Constructing this view performs no version selection or registry lookup.
+#[derive(Clone, Copy)]
+pub(super) struct ScalarReadDescriptor<'a> {
+    input: Option<&'a OldMachineTerm>,
+    point: &'a ProgramPoint,
+    pointer: &'a Address,
+    kind: LoadKind,
+}
+
+impl<'a> ScalarReadDescriptor<'a> {
+    pub(super) fn kind(self) -> LoadKind {
+        self.kind
+    }
+
+    pub(super) fn lookup_key(self) -> (Load, LoadKind) {
+        let load = match self.input {
+            Some(OldMachineTerm::MemoryLoad(_, cell, _)) => cell.load().clone(),
+            _ => Load::at(self.point.clone(), self.pointer),
+        };
+        (load, self.kind)
+    }
+
+    /// The read's own point.
+    pub(super) fn point(&self) -> &'a ProgramPoint {
+        self.point
+    }
+
+    pub(super) fn address(&self) -> &'a Address {
+        self.pointer
+    }
+
+    pub(super) fn narrow_bytes(&self) -> Option<u32> {
+        match self.kind {
+            LoadKind::Int8 | LoadKind::UInt8 => Some(1),
+            LoadKind::Int16 | LoadKind::UInt16 => Some(2),
+            _ => None,
+        }
+    }
+
+    pub(super) fn new(point: &'a ProgramPoint, pointer: &'a Address, kind: LoadKind) -> Self {
+        Self {
+            point,
+            pointer,
+            kind,
+            input: None,
+        }
+    }
+
+    pub(super) fn from_term(term: &'a OldMachineTerm) -> Option<Self> {
+        let (point, pointer, kind) = crate::kernel::MachineOperandView::Old(term).read_point()?;
+        Some(Self {
+            input: Some(term),
+            ..Self::new(point, pointer, kind)
+        })
+    }
+
+    fn written(self) -> std::borrow::Cow<'a, OldMachineTerm> {
+        self.input.map_or_else(
+            || {
+                std::borrow::Cow::Owned(
+                    crate::kernel::KernelMemoryRead::at(self.point.clone(), self.pointer)
+                        .written_scalar(self.kind),
+                )
+            },
+            std::borrow::Cow::Borrowed,
+        )
+    }
+
+    fn holds_integer_arithmetic(self) -> bool {
+        use crate::kernel::{KernelTermNode, MachineOperandView};
+        let seen_memory = self.point.seen_memory();
+        let Some((format, word)) = seen_memory
+            .memory()
+            .cells
+            .concrete()
+            .get(self.address())
+            .and_then(|cell| cell.value().machine())
+        else {
+            return false;
+        };
+        if format.format().bits() > 64
+            || LoadKind::of_type(format.program_type()) != Some(self.kind)
+        {
+            return false;
+        }
+        match word {
+            MachineOperandView::Old(term) => matches!(
+                term,
+                OldMachineTerm::RetainedBinary { .. } | OldMachineTerm::RetainedUnary(_)
+            ),
+            MachineOperandView::Shared(term) => matches!(
+                term.node(),
+                KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. }
+            ),
+        }
+    }
+
+    /// Only a read of this same cell, or a variable naming such a read, can
+    /// select another version. Integer arithmetic keeps its operator when
+    /// atomic loads are canonicalized, irrespective of its children.
+    fn comparison_source(self, bits: &OldMachineTerm) -> Option<WrittenMachineRead> {
+        let original_pointer = self.address();
+        let original_kind = self.kind;
+        if !self.point.is_entry_read()
+            && self.holds_integer_arithmetic()
+            && (matches!(
+                original_pointer.offset.view(),
+                OffsetView::Constant(_) | OffsetView::Variable(_)
+            ) || crate::kernel::memory_history::canonicalize_pointer_loads(original_pointer)
+                == *original_pointer)
+        {
+            return None;
+        }
+        let canonical = crate::kernel::memory_history::canonicalize_atomic_loads(bits);
+        let same_cell = |candidate: &WrittenMachineRead| {
+            let (_, address, kind) = candidate.written_read_parts();
+            address == original_pointer && kind == original_kind
+        };
+        if let Some(variable) = canonical.written_variable() {
+            return registered_load_read_for_variable(variable).filter(same_cell);
+        }
+        let canonical = WrittenMachineRead::from_word(canonical)
+            .ok()
+            .filter(same_cell)?;
+        let (point, address, _) = canonical.written_read_parts();
+        point
+            .seen_memory()
+            .memory()
+            .known_value(address)
+            .and_then(|value| crate::kernel::spec::program_value_bitvector_term(&value))
+            .and_then(|value| viewed_as_written_read(&value))
+            .filter(same_cell)
+            .or(Some(canonical))
+    }
+}
+
+/// A selected read's comparison identity, distinct from the exact descriptor.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct ScalarReadComparisonIdentity {
+    cell: crate::kernel::KernelMemoryRead,
+    kind: LoadKind,
+}
+
+impl ScalarReadComparisonIdentity {
+    pub(super) fn new(point: ProgramPoint, address: &Address, kind: LoadKind) -> Self {
+        Self {
+            cell: crate::kernel::KernelMemoryRead::new(point, address.shared().clone()),
+            kind,
+        }
+    }
+
+    pub(super) fn parts(&self) -> (&ProgramPoint, &Address, LoadKind) {
+        let (point, address) = self.cell.parts();
+        (
+            point,
+            address.written().expect("selected read address"),
+            self.kind,
+        )
+    }
+
+    /// A cached comparison chooses the version. The current producer supplies
+    /// the spelling of its cell, even when another declaration has its key.
+    pub(super) fn cell_at(&self, address: &Address) -> crate::kernel::KernelMemoryRead {
+        crate::kernel::KernelMemoryRead::at(self.cell.parts().0.clone(), address)
+    }
+}
+
+/// The existing cold version-selection route, with no new callers or walks.
+/// This does not publish the selected read's observation; the compatibility
+/// adapter does so once, after selection and before filling its cache.
+/// `observed_bytes` is the read's intrinsic narrow width, when it has one; a
+/// read without one is selected at its kind's conservative width. The result
+/// depends on the read alone, so the adapter caches it unconditionally.
+pub(super) fn select_comparison_identity(
+    read: ScalarReadDescriptor<'_>,
+) -> (ScalarReadComparisonIdentity, Option<u32>) {
+    let original_pointer = read.address();
+    let narrow_bytes = read.narrow_bytes();
+    let bits = read.written();
+    let selected = read.comparison_source(&bits);
+    let (memory, pointer, kind) = selected.as_ref().map_or_else(
+        || {
+            MachineOperandView::Old(&bits)
+                .read_point()
+                .expect("selected scalar read")
+        },
+        WrittenMachineRead::written_read_parts,
+    );
+    let bytes = narrow_bytes.unwrap_or_else(|| kind.unrecorded_access_byte_width());
+    let version = memory
+        .unchanged_since(pointer, bytes)
+        .unwrap_or_else(|| memory.clone().for_exact_read());
+    (
+        ScalarReadComparisonIdentity::new(version, original_pointer, kind),
+        narrow_bytes,
+    )
+}
+
+/// Publish width, defining state, and live origin for a selected identity.
+/// This is bookkeeping, not the construction or selection of the read term.
+pub(super) fn record_comparison_observation(
+    identity: &ScalarReadComparisonIdentity,
+    origin: &ProgramPoint,
+    observed_bytes: Option<u32>,
+) {
+    let (memory, pointer, kind) = identity.parts();
+    // The identity is already named at its point: record it there.
+    let id = match observed_bytes {
+        Some(bytes) => read_observations::record_at(memory, pointer, kind, origin, bytes),
+        None => read_observations::record_untyped_at(memory, pointer, kind, origin),
+    };
+    read_observations::select(id);
+}

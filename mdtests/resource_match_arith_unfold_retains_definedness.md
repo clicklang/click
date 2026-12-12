@@ -20,7 +20,7 @@ resource box(p: int32*) {
     match tag {
         Tag::T(x) => {
             owns p[0..1];
-            fact x + 2 <= 10;
+            fact to_integer(x + 2) <= 10;
         },
     }
 }
@@ -35,11 +35,11 @@ int32 keep(int32* p) {
         Tag::T(x) => {
             unfold(b);
             have defined(x + 2) by {
-                assumption();
+                close();
             }
-            execute();
+            step_until(function.exit);
             let b = fold(box(p), { tag: Tag::T(x) });
-            simp();
+            close();
         },
     }
 }

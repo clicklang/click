@@ -53,18 +53,18 @@ int32 read_value(struct cell* p) {
     ensures result >= 0;
 } by {
     match c.model {
-        Shape::Top => { contradiction(c.model == Shape::Top); },
+        Shape::Top => { close(); },
         Shape::Left(value) => {
             unfold(c);
-            execute();
+            step_until(function.exit);
             let c = fold(cell_at(p), { model: Shape::Left(value) });
-            simp();
+            close();
         },
         Shape::Right(value) => {
             unfold(c);
-            execute();
+            step_until(function.exit);
             let c = fold(cell_at(p), { model: Shape::Right(value) });
-            simp();
+            close();
         },
     }
 }

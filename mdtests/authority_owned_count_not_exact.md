@@ -8,8 +8,8 @@ void inspect(int32* p) {
     owns authority(token(p));
     owns token(p);
     ensures count(token(p)) == 1;
-} by { execute(); simp(); }
+}
 ```
 ```expect
-fail: count(token(p)) == 1
+fail: to_integer(count(token(p))) == 1
 ```

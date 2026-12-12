@@ -16,7 +16,21 @@ int32 touch(struct packet input) {
     ensures result == 7;
     ensures input.data[0] == 7;
     ensures old(input.data[0]) == 3;
-} by { execute(); simp(); }
+} by {
+    have old(input.data[0]) == 3 by { close(); }
+    have old(input.data) == at(function.entry, input.data);
+    have old(input.data[0]) == at(function.entry, input.data[0]) by { close(); }
+    have at(function.entry, input.data[0]) == 3 by {
+        rewrite(at(function.entry, input.data[0]), old(input.data[0]));
+        close();
+    }
+    step_until(function.exit);
+    have old(input.data) == at(function.entry, input.data);
+    have old(input.data[0]) == at(function.entry, input.data[0]) by {
+        close();
+    }
+    have old(input.data[0]) == 3;
+}
 
 ```
 

@@ -32,15 +32,14 @@ void release(struct root* root) {
     produces leaf: cell(root->node);
 } by {
     match state.shape {
-        Shape::Empty => { unfold(state); contradiction(0 == 1); },
-        Shape::Node => { let { leaf: leaf } = unfold(state); execute(); },
+        Shape::Empty => { unfold(state); close(); },
+        Shape::Node => { let { leaf: leaf } = unfold(state); step_until(function.exit); },
     }
 }
 struct node* caller(struct root* root) {
     consumes state: bundled(root);
 } by {
     let { leaf: leaf } = step(release, { state: state });
-    execute();
 }
 ```
 

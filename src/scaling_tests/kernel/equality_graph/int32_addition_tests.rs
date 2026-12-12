@@ -5,6 +5,7 @@
 use super::*;
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
 fn int32_addition_late_merge_and_fork_work_is_indexed() {
     for size in [16u64, 64, 256, 1024] {
@@ -49,14 +50,14 @@ fn int32_addition_nested_registration_and_literal_propagation_scale() {
         let _session = crate::kernel::VerificationSession::enter();
         let mut term = var(1);
         for _ in 0..size {
-            term = add(term, Bitvector32Term::Constant(1));
+            term = add(term, OldMachineTerm::constant(1));
         }
         let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
                 let mut graph = EqualityGraph::default();
                 graph.add_int32_equality(&term, &var(10));
-                graph.add_int32_equality(&var(1), &Bitvector32Term::Constant(0));
-                assert!(graph.are_int32_equal(&var(10), &Bitvector32Term::Constant(size as u32)));
+                graph.add_int32_equality(&var(1), &OldMachineTerm::constant(0));
+                assert!(graph.are_int32_equal(&var(10), &OldMachineTerm::constant(size as u32)));
             })
         });
         assert!(work < 200 * size as usize, "size={size}, work={work}");

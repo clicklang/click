@@ -44,12 +44,24 @@ void set_word(struct node* m, struct node* p) {
     ensures true;
 } by {
     unfold(w);
-    execute();
+    step_until(function.exit);
     let after = fold(word_at(m), { tag: 0 });
 }
 
 spec enum Anchor {
     At(struct node*, struct node*, struct node*, int32)
+}
+
+spec enum SavedPointer { At(struct node*) }
+
+resource saved_right(n: struct node*) {
+    field value: SavedPointer;
+    match value {
+        SavedPointer::At(saved) => {
+            owns n->right;
+            fact n->right == saved;
+        },
+    }
 }
 
 resource frame(g: struct node*, n: struct node*) {
@@ -79,41 +91,42 @@ void probe(struct node* g, struct node* n) {
         Anchor::At(gg, nn, saved, tag) => {
             let { word: w } = unfold(state);
             let state = fold(frame(g,n), {
-                anchor: old(state.anchor)
-            }, { word: w });
+                anchor: old(state.anchor),
+                word: w
+            });
 
             loop {
                 owns state: frame(g,n);
                 invariant state.anchor == Anchor::At(gg, nn, saved, tag);
                 invariant n == old(n);
                 decreases 0;
-                initialize by { assumption(); }
-                preserve by {
+                initialize by { close(); }
+                maintain by {
                     let { word: w } = unfold(state);
+                    let kept = fold(saved_right(n), { value: SavedPointer::At(saved) });
                     step(); step(); step(); step(); step(); step();
+                    unfold(kept);
 
+                    have n->right == saved;
                     mark before_call;
                     let { after: after } =
                         step(set_word, { w: w });
                     step();
 
                     have n->right == saved by {
-                        transport(at(before_call, n->right == saved), n->right == saved) using {
-                            at(before_call, n->right == saved);
-                            n == old(n);
-                        };
+                        close();
                     }
 
                     step(); step();
                 }
             }
 
-            execute(); assumption();
+            step_until(function.exit); close();
         },
     }
 }
 ```
 
 ```expect
-fail: `transport using` found no frame evidence carrying its source fact to the target's state
+fail: `close()` failed
 ```

@@ -12,14 +12,14 @@ void preserve(int32* pool) {
     owns authority(ticket(pool, _));
     ensures count(ticket(pool, _)) == old(count(ticket(pool, _)));
     ensures count(ticket(pool, 7)) == old(count(ticket(pool, 7)));
-} by { execute(); simp(); }
+}
 int32 run() { ensures result == 0; } by {
     step(); step();
     fold(authority(ticket(&pool, _)));
     let first = fold(ticket(&pool, 7), { serial: 1 });
     let second = fold(ticket(&pool, 7), { serial: 2 });
     let framed = fold(ticket(&pool, 8), { serial: 3 });
-    step(preserve, {});
+    step(preserve);
     have first.serial == 1;
     have second.serial == 2;
     have count(ticket(&pool, _)) == 3;
@@ -28,7 +28,6 @@ int32 run() { ensures result == 0; } by {
     have framed.serial == 3;
     unfold(first); unfold(second); unfold(framed);
     unfold(authority(ticket(&pool, _)));
-    execute(); simp();
 }
 ```
 

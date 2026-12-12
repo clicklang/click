@@ -25,14 +25,12 @@ void probe(int32 amount, int32 n) {
     requires amount == 0;
     owns amount of bundle(n);
     ensures n == 3;
-} by {
-    execute();
 }
 int32 caller() {
     ensures 1 == 0;
-} by auto();
+}
 ```
 
 ```expect
-fail: `probe.ensures_0`
+fail: `11:1 (in probe)`
 ```

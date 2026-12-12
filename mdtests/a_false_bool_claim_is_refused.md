@@ -4,16 +4,16 @@
 which means `positive(-1) == true`, does not hold.
 
 ```click
-function positive(x: int32) -> bool { x > 0 }
+function positive(x: int32) -> Bool { x > 0 }
 
 theorem minus_one_is_positive() {
     ensures positive(-1) by {
-        unfold(positive(-1));
-        normalize();
+        reveal(positive(-1));
+        close();
     }
 }
 ```
 
 ```expect
-fail: `normalize` goal did not normalize to true
+fail: could not establish `positive(-1) == true`
 ```

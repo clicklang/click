@@ -1,18 +1,18 @@
 #[test]
 fn balanced_unit_sum_domain_requires_all_three_original_domains() {
-    use crate::kernel::ConditionTerm;
-    let a = Bitvector32Term::Variable(Variable(100));
-    let b = Bitvector32Term::Variable(Variable(101));
-    let one = Bitvector32Term::Constant(1);
+    use crate::kernel::StoredConditionTerm;
+    let a = OldMachineTerm::var(Variable(100));
+    let b = OldMachineTerm::var(Variable(101));
+    let one = OldMachineTerm::constant(1);
     let guards = [
-        ConditionTerm::signed_add_overflows(a.clone(), b.clone()),
-        ConditionTerm::signed_add_overflows(a.clone(), one.clone()),
-        ConditionTerm::signed_subtract_overflows(b.clone(), one.clone()),
+        StoredConditionTerm::signed_add_overflows(a.clone(), b.clone()),
+        StoredConditionTerm::signed_add_overflows(a.clone(), one.clone()),
+        StoredConditionTerm::signed_subtract_overflows(b.clone(), one.clone()),
     ];
-    let goal = Proposition::ConditionIs(
-        ConditionTerm::signed_add_overflows(
-            Bitvector32Term::add(a.clone(), one.clone()),
-            Bitvector32Term::subtract(b.clone(), one.clone()),
+    let goal = Proposition::condition_is(
+        StoredConditionTerm::signed_add_overflows(
+            OldMachineTerm::add(a.clone(), one.clone()),
+            OldMachineTerm::subtract(b.clone(), one.clone()),
         ),
         false,
     );
@@ -22,17 +22,14 @@ fn balanced_unit_sum_domain_requires_all_three_original_domains() {
             .enumerate()
             .filter(|(i, _)| *i != missing)
             .fold(PureFactContext::new(), |facts, (_, condition)| {
-                facts.assume_condition(condition.clone(), false)
+                facts.assume_condition_field(condition.clone(), false)
             });
-        assert_eq!(
-            super::authority_control_evaluation_condition_proven(&facts, &goal),
-            missing == 3
-        );
+        assert_eq!(facts.settles_exactly(&goal), missing == 3);
     }
     // Return reverses the two original summands. Commutativity must
     // preserve the check without dropping either child-domain premise.
     let reversed_guards = [
-        ConditionTerm::signed_add_overflows(b.clone(), a.clone()),
+        StoredConditionTerm::signed_add_overflows(b.clone(), a.clone()),
         guards[1].clone(),
         guards[2].clone(),
     ];
@@ -42,12 +39,9 @@ fn balanced_unit_sum_domain_requires_all_three_original_domains() {
             .enumerate()
             .filter(|(i, _)| *i != missing)
             .fold(PureFactContext::new(), |facts, (_, condition)| {
-                facts.assume_condition(condition.clone(), false)
+                facts.assume_condition_field(condition.clone(), false)
             });
-        assert_eq!(
-            super::authority_control_evaluation_condition_proven(&facts, &goal),
-            missing == 3
-        );
+        assert_eq!(facts.settles_exactly(&goal), missing == 3);
     }
     // The original sum fits, but the increment wraps at MAX, or the
     // predecessor wraps at MIN. Modular equality must not certify either.
@@ -62,42 +56,41 @@ fn balanced_unit_sum_domain_requires_all_three_original_domains() {
 }
 
 use super::*;
-// The proposition search is Surface planning now; see
-// `src/surface/planning/proposition_search.rs`. Only these tests reach
-// it from inside the kernel.
+use crate::kernel::StoredConditionTerm;
+use crate::kernel::{CompareRelation, MachineIntegerType};
+// These operation tests also exercise kernel proposition search explicitly.
 use crate::kernel::{
-    Bitvector32Term, CComparisonOperator, CCompositeResourceDefinition, CMemory,
-    CResourceAccessMode, CResourceFact, CResourceSpec, CType, CValue, Pointer, PointerBlock,
-    PointerOffsetTerm, SpecExpression, c_function, int32,
+    Address, AddressBase, AddressOffset, ComparisonOperator, CompositeResourceDefinition,
+    OldMachineTerm, ProgramType, ProgramValue, ResourceAccessMode, ResourceFact, ResourceSpec,
+    SpecExpression, SymbolicMemory, int32, program_function,
 };
-use crate::surface::planning::proposition_search::PropositionSearch;
 
-/// One arm state holding a checked view rooted in a fresh loan.
-fn arm_holding_a_view(name: &str) -> (CState, crate::kernel::loans::LoanViewBinding) {
-    let support_fact = CResourceFact::own_token(format!("{name}_support"), Vec::new());
-    let viewed = CResourceFact::view_token(format!("{name}_view"), Vec::new());
+/// One arm state holding a checked view rooted in a fresh borrow.
+fn arm_holding_a_view(name: &str) -> (ExecutionState, crate::kernel::borrows::BorrowBinding) {
+    let support_fact = ResourceFact::own_token(format!("{name}_support"), Vec::new());
+    let viewed = ResourceFact::view_token(format!("{name}_view"), Vec::new());
     let resources = crate::kernel::ResourceContext::new()
         .unchecked_with_facts([support_fact.clone(), viewed.clone()]);
     let support = resources.owned_occurrences_for_fact(&support_fact)[0];
     let occurrence = resources.occurrences_for_fact(&viewed)[0];
-    let ledger = crate::kernel::loans::LoanLedger::new();
+    let ledger = crate::kernel::borrows::BorrowLedger::new();
     let owner = ledger.fresh_participant().expect("owner identity");
     let reader = ledger.fresh_participant().expect("reader identity");
     let opening = ledger
         .lend(owner, reader, support, support_fact)
-        .expect("the arm's view is backed by a fresh loan");
-    let binding = crate::kernel::loans::LoanViewBinding {
-        loan: opening.loan,
+        .expect("the arm's view is backed by a fresh borrow");
+    let binding = crate::kernel::borrows::BorrowBinding {
+        borrow: opening.borrow,
         scope: opening.scope,
         share: opening.root_share,
         support,
         viewed,
         hold: None,
     };
-    let state = CState::new()
-        .with_loan_ledger(Some(ledger))
-        .with_loan_participant(Some(reader))
-        .with_resource_context_and_loan_dependencies(resources, [(occurrence, binding.clone())]);
+    let state = ExecutionState::new()
+        .with_borrow_ledger(Some(ledger))
+        .with_borrow_participant(Some(reader))
+        .with_resource_context_and_borrow_dependencies(resources, [(occurrence, binding.clone())]);
     (state, binding)
 }
 
@@ -112,69 +105,118 @@ fn frame_exchange_retains_the_exits_exact_stable_view_dependency() {
         .unwrap()
         .unchecked_with_facts_and_occurrences([binding.viewed.clone()]);
     let final_occurrence = inserted[0].1;
-    let exit = exit.with_loan_dependency(final_occurrence, binding.clone());
-    let outside = CResourceFact::own_composite("outside".into(), Vec::new());
+    let exit = exit.with_borrow_dependency(final_occurrence, binding.clone());
+    let outside = ResourceFact::own_composite("outside".into(), Vec::new());
     let frame = body.clone().unchecked_with_fact(outside.clone());
     let restored = exit
         .restore_frame_after_exchange(body, &frame, &PureFactContext::new())
         .unwrap();
     assert!(restored.contains_exact_representation(&outside));
-    assert_eq!(restored.loan_dependency(final_occurrence), Some(&binding));
-    assert!(restored.loan_dependency(original).is_none());
+    assert_eq!(restored.borrow_dependency(final_occurrence), Some(&binding));
+    assert!(restored.borrow_dependency(original).is_none());
     assert!(restored.view_fact_at_occurrence(original).is_none());
 }
 
-fn successor_carrying(binding: &crate::kernel::loans::LoanViewBinding) -> CState {
+fn successor_carrying(binding: &crate::kernel::borrows::BorrowBinding) -> ExecutionState {
     let resources =
         crate::kernel::ResourceContext::new().unchecked_with_facts([binding.viewed.clone()]);
     let occurrence = resources.occurrences_for_fact(&binding.viewed)[0];
     // A fresh interface context: the occurrence is new, so only the
     // binding's own content can connect it to an arm's authority.
-    CState::new()
-        .with_resource_context_and_loan_dependencies(resources, [(occurrence, binding.clone())])
+    ExecutionState::new()
+        .with_resource_context_and_borrow_dependencies(resources, [(occurrence, binding.clone())])
 }
 
 #[test]
-fn an_interface_successor_may_only_carry_a_loan_an_arm_held() {
+fn an_interface_successor_may_only_carry_a_borrow_an_arm_held() {
     let (left, left_binding) = arm_holding_a_view("left");
     let (right, right_binding) = arm_holding_a_view("right");
 
     // No claimed authority at all is always inherited.
-    assert!(interface_successor_loans_are_inherited(
-        &CState::new(),
+    assert!(interface_successor_borrows_are_inherited(
+        &ExecutionState::new(),
         [&left, &right]
     ));
     // Either arm's own root is, whichever arm held it.
-    assert!(interface_successor_loans_are_inherited(
+    assert!(interface_successor_borrows_are_inherited(
         &successor_carrying(&left_binding),
         [&left, &right]
     ));
-    assert!(interface_successor_loans_are_inherited(
+    assert!(interface_successor_borrows_are_inherited(
         &successor_carrying(&right_binding),
         [&left, &right]
     ));
     // A root neither arm reached is not admitted by the join.
     let (_, outside) = arm_holding_a_view("outside");
-    assert!(!interface_successor_loans_are_inherited(
+    assert!(!interface_successor_borrows_are_inherited(
         &successor_carrying(&outside),
         [&left, &right]
     ));
     // Nor is one arm's root once that arm is not part of the join.
-    assert!(!interface_successor_loans_are_inherited(
+    assert!(!interface_successor_borrows_are_inherited(
         &successor_carrying(&right_binding),
         [&left, &left]
+    ));
+}
+
+#[test]
+fn interface_inheritance_tracks_duplicate_bindings_and_replacement() {
+    let (arm, binding) = arm_holding_a_view("same_spelling");
+    let (_, replacement) = arm_holding_a_view("same_spelling");
+    assert_eq!(binding.viewed, replacement.viewed);
+    assert_ne!(binding, replacement);
+    let claim = successor_carrying(&binding);
+    let replacement_claim = successor_carrying(&replacement);
+    assert!(!interface_successor_borrows_are_inherited(
+        &replacement_claim,
+        [&arm, &arm],
+    ));
+
+    let original = arm.resources().occurrences_for_fact(&binding.viewed)[0];
+    let (duplicated, inserted) = arm
+        .resources()
+        .clone()
+        .unchecked_with_facts_and_occurrences([binding.viewed.clone()]);
+    let duplicate = inserted[0].1;
+    let once = duplicated
+        .with_borrow_dependency(duplicate, binding.clone())
+        .without_bound_view_occurrence(original, &binding)
+        .expect("the original binding can be removed independently");
+    let once = arm.clone().with_resource_context(once);
+    assert!(interface_successor_borrows_are_inherited(
+        &claim,
+        [&once, &once]
+    ));
+
+    let rebound_bindings = once.borrow_bindings().with_inserted(duplicate, replacement);
+    let rebound = once.clone().with_resource_context(
+        once.resources()
+            .clone()
+            .with_borrow_dependency_state(rebound_bindings.state()),
+    );
+    assert!(!interface_successor_borrows_are_inherited(
+        &claim,
+        [&rebound, &rebound],
+    ));
+    assert!(interface_successor_borrows_are_inherited(
+        &replacement_claim,
+        [&rebound, &rebound],
+    ));
+    assert!(interface_successor_borrows_are_inherited(
+        &claim,
+        [&arm, &arm]
     ));
 }
 
 fn constructor_partition_fixture(
     width: usize,
 ) -> (ExecutionProofCore, crate::kernel::AlgebraicTerm) {
-    constructor_partition_fixture_with_type(width, CType::Int32)
+    constructor_partition_fixture_with_type(width, ProgramType::Int32)
 }
 
 fn constructor_partition_fixture_with_type(
     width: usize,
-    payload_type: CType,
+    payload_type: ProgramType,
 ) -> (ExecutionProofCore, crate::kernel::AlgebraicTerm) {
     use crate::kernel::{
         AlgebraicSchemas, AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValueType,
@@ -183,7 +225,7 @@ fn constructor_partition_fixture_with_type(
     let variants: Arc<[AlgebraicVariantType]> = (0..width)
         .map(|index| AlgebraicVariantType {
             name: format!("C{index}"),
-            fields: vec![AlgebraicValueType::C(payload_type)],
+            fields: vec![AlgebraicValueType::Program(payload_type)],
         })
         .collect::<Vec<_>>()
         .into();
@@ -201,13 +243,13 @@ fn constructor_partition_fixture_with_type(
         },
         node: AlgebraicTermNode::Variable(Variable(8)),
     };
-    let state = CState::new();
-    let function = c_function(
-        CType::Int32,
+    let state = ExecutionState::new();
+    let function = program_function(
+        ProgramType::Int32,
         "entry",
         vec![],
-        CStatement::Return(CExpression::Value(CValue::Int32(
-            Bitvector32Term::Variable(Variable(4_000_000)),
+        ProgramStatement::Return(ProgramExpression::value(crate::kernel::int32(
+            OldMachineTerm::var(algebraic_binder(0)),
         ))),
     );
     let mut core = ExecutionProofCore::at_entry(state.clone(), ExecutionFrontier::default());
@@ -222,16 +264,14 @@ fn constructor_partition_fixture_with_type(
 fn constructor_partition_checks_complete_coverage_and_exact_scopes() {
     for width in [1, 2, 4, 16] {
         let (core, value) = constructor_partition_fixture(width);
-        let root = ProofFacts::default();
-        let (partition, fields, _) = core
+        let root = PureFactStore::default();
+        let (partition, fields) = core
             .algebraic_case_partition(
                 &root,
                 &value,
-                &crate::kernel::CExecutionEnvironment::new(),
                 &[],
                 None,
-                4_000_000,
-                65_536,
+                &CaseBinderAllocator::for_proof_session(),
             )
             .unwrap();
         assert_eq!(fields.len(), width);
@@ -262,21 +302,19 @@ fn constructor_partition_checks_complete_coverage_and_exact_scopes() {
             arguments: vec![],
         });
         assert!(!wrong.record_proof_case_arm(partition.clone(), 0, extra));
-        wrong.state = CState::new().with_local("changed", int32(1)).into();
+        wrong.state = ExecutionState::new().with_local("changed", int32(1)).into();
         // A witness belongs to the exact state its partition was issued
         // against, so the moved frontier cannot take an arm of the old one.
         assert!(!wrong.record_proof_case_arm(partition.clone(), 0, facts));
         // It can issue its own, though: a proof `match` runs at any
         // frontier the proof has reached, not only at an unchanged entry.
-        let (moved, _, _) = wrong
+        let (moved, _) = wrong
             .algebraic_case_partition(
                 &root,
                 &value,
-                &crate::kernel::CExecutionEnvironment::new(),
                 &[],
                 None,
-                4_000_000,
-                65_536,
+                &CaseBinderAllocator::for_proof_session(),
             )
             .expect("a frontier that has moved still issues its partition");
         let moved_facts = root.with_fact(moved.case_fact(0).unwrap().clone());
@@ -285,42 +323,28 @@ fn constructor_partition_checks_complete_coverage_and_exact_scopes() {
 }
 
 #[test]
-fn constructor_partition_exclusion_requires_its_exact_contradiction() {
+fn constructor_partition_exclusion_requires_false_in_that_arm() {
     let (core, mut value) = constructor_partition_fixture(2);
     value.node = crate::kernel::AlgebraicTermNode::Constructor {
         variant: "C0".into(),
-        fields: vec![crate::kernel::AlgebraicValue::C(int32(11))],
+        fields: vec![crate::kernel::AlgebraicValue::Program(int32(11))],
     };
-    let root = ProofFacts::default();
-    let (partition, _, _) = core
+    let root = PureFactStore::default();
+    let (partition, _) = core
         .algebraic_case_partition(
             &root,
             &value,
-            &crate::kernel::CExecutionEnvironment::new(),
             &[],
             None,
-            4_000_000,
-            65_536,
+            &CaseBinderAllocator::for_proof_session(),
         )
         .unwrap();
-    let live = partition.case_fact(0).unwrap().clone();
-    let dead = partition.case_fact(1).unwrap().clone();
-    assert!(
-        partition
-            .excluding_constructor_case(0, live.clone())
-            .is_none()
-    );
-    assert!(
-        partition
-            .excluding_constructor_case(1, live.clone())
-            .is_none()
-    );
-    assert!(
-        partition
-            .excluding_constructor_case(2, dead.clone())
-            .is_none()
-    );
-    let excluded = partition.excluding_constructor_case(1, dead).unwrap();
+    let live = partition.facts_for_case(0).unwrap();
+    let dead = partition.facts_for_case(1).unwrap();
+    assert!(partition.excluding_constructor_case_in(0, &live).is_none());
+    assert!(partition.excluding_constructor_case_in(1, &live).is_none());
+    assert!(partition.excluding_constructor_case_in(2, &dead).is_none());
+    let excluded = partition.excluding_constructor_case_in(1, &dead).unwrap();
     assert!(!Arc::ptr_eq(&partition.identity, &excluded.identity));
     let mut old_arm = core.clone();
     let live_facts = partition.facts_for_case(0).unwrap();
@@ -343,74 +367,85 @@ fn constructor_partition_exclusion_requires_its_exact_contradiction() {
     ));
 }
 
-#[test]
-fn constructor_partition_witnesses_avoid_source_facts_and_previous_matches() {
-    let (core, value) = constructor_partition_fixture(2);
-    let occupied = Variable(4_065_536);
-    let root = ProofFacts::from_ordered(&[Proposition::Equal(
-        crate::kernel::Term::CValue(CValue::Int32(Bitvector32Term::Variable(occupied))),
-        crate::kernel::Term::CValue(int32(0)),
-    )]);
-    let env = crate::kernel::CExecutionEnvironment::new();
-    let (partition, fields, next) = core
-        .algebraic_case_partition(&root, &value, &env, &[], None, 4_000_000, 65_536)
-        .unwrap();
-    assert!(fields.iter().flatten().all(|(var, _)| var.0 > occupied.0));
-    let facts = root.with_fact(partition.case_fact(0).unwrap().clone());
-    let (_, later, _) = core
-        .algebraic_case_partition(&facts, &value, &env, &[], None, next, 65_536)
-        .unwrap();
-    assert!(later.iter().flatten().all(|(var, _)| var.0 >= next));
-    assert!(
-        core.algebraic_case_partition(&root, &value, &env, &[], None, u64::MAX, 1)
-            .is_none()
-    );
-    assert!(
-        core.algebraic_case_partition(&root, &value, &env, &[], None, 0, 0)
-            .is_none()
-    );
+fn algebraic_binder(index: u64) -> Variable {
+    Variable::produced(crate::kernel::Producer::AlgebraicBinder, index)
 }
 
-/// A frontier that is not a function entry reserves the region's own entry
-/// state and everything the kernel has issued since, so a witness can
-/// neither name a value the region started with nor one issued inside it.
-#[test]
-fn constructor_partition_witnesses_avoid_the_region_state_and_issued_variables() {
-    let (_, value) = constructor_partition_fixture(2);
-    let occupied = Variable(4_000_000);
-    let state =
-        CState::new().with_local("cursor", CValue::Int32(Bitvector32Term::Variable(occupied)));
-    let core = ExecutionProofCore::at_entry(state, ExecutionFrontier::default());
-    let root = ProofFacts::default();
-    let env = crate::kernel::CExecutionEnvironment::new();
-    let (_, fields, _) = core
-        .algebraic_case_partition(&root, &value, &env, &[], None, 4_000_000, 65_536)
-        .expect("a loop-body frontier issues its partition");
-    assert!(fields.iter().flatten().all(|(var, _)| *var != occupied));
+fn issued_binders(fields: &[Vec<(Variable, crate::kernel::Sort)>]) -> Vec<Variable> {
+    fields
+        .iter()
+        .flatten()
+        .map(|(variable, _)| *variable)
+        .collect()
+}
 
-    // `next_kernel_variable` is execution-relative, so an execution that
-    // has issued 200_000 identities occupies
-    // `1_000_000 .. 1_200_000` and a probe starting inside that range
-    // must walk out of it. The field used to be set here as if it were an
-    // absolute id, which is how the comparison against it stayed vacuous:
-    // the partition's own candidates start at 4_000_000, above every
-    // identity an execution can issue.
-    let mut issued = core.clone();
-    issued
-        .advance_kernel_variable_mark(200_000)
-        .expect("the counter moves forward");
-    assert_eq!(issued.issued_kernel_variable_bound(), 1_200_000);
-    let (_, fields, _) = issued
-        .algebraic_case_partition(&root, &value, &env, &[], None, 1_000_000, 65_536)
-        .expect("a partition skips the issued range");
-    assert!(fields.iter().flatten().all(|(var, _)| var.0 >= 1_200_000));
-    // The same probe at the range the surface actually uses is unaffected:
-    // 4_000_000 is above `KERNEL_VARIABLE_CEILING`, so range separation
-    // already covers it and the first candidate is taken.
-    let (_, fields, _) = issued
-        .algebraic_case_partition(&root, &value, &env, &[], None, 4_065_536, 65_536)
-        .expect("a partition above the execution range is unconstrained by it");
-    assert!(fields.iter().flatten().any(|(var, _)| var.0 == 4_065_536));
+/// Two `match`es of one proof session never share a binder, even when the
+/// second runs in another region -- the code after a loop -- on a state that
+/// carries a binder the first issued inside the loop body. That region's
+/// entry state and facts never saw the first match, so freshness cannot be
+/// checked against them; it holds because the session's allocator never
+/// issues a binder twice.
+#[test]
+fn case_binders_are_never_reissued_across_regions_of_a_session() {
+    let (body, value) = constructor_partition_fixture(2);
+    let binders = CaseBinderAllocator::for_proof_session();
+    let root = PureFactStore::default();
+    let (_, in_body) = body
+        .algebraic_case_partition(&root, &value, &[], None, &binders)
+        .unwrap();
+    let escaped = issued_binders(&in_body)[0];
+    let exit_state = ExecutionState::new()
+        .with_local("model", crate::kernel::int32(OldMachineTerm::var(escaped)));
+    let after_loop = ExecutionProofCore::at_entry(exit_state, ExecutionFrontier::default());
+    let (_, after) = after_loop
+        .algebraic_case_partition(&root, &value, &[], None, &binders)
+        .unwrap();
+    let after = issued_binders(&after);
+    assert!(!after.contains(&escaped));
+    assert!(
+        issued_binders(&in_body)
+            .iter()
+            .all(|binder| !after.contains(binder))
+    );
+    assert_eq!(binders.issued(), 4);
+}
+
+/// Case binders are numbered above every written algebraic binder index, so
+/// a scrutinee or fact naming a written binder never meets an issued one.
+#[test]
+fn case_binders_stay_above_every_written_binder_index() {
+    let (core, mut value) = constructor_partition_fixture(2);
+    value.node = crate::kernel::AlgebraicTermNode::Variable(algebraic_binder(1));
+    let root = PureFactStore::from_ordered(&[Proposition::Equal(
+        crate::kernel::Term::ProgramValue(
+            crate::kernel::int32(OldMachineTerm::var(algebraic_binder(0))).into(),
+        ),
+        crate::kernel::Term::ProgramValue(int32(0).into()),
+    )]);
+    let (_, fields) = core
+        .algebraic_case_partition(
+            &root,
+            &value,
+            &[],
+            None,
+            &CaseBinderAllocator::for_proof_session(),
+        )
+        .unwrap();
+    assert!(issued_binders(&fields).iter().all(|binder| {
+        binder.algebraic_binder_index().unwrap() >= CaseBinderAllocator::FIRST_BINDER
+    }));
+}
+
+/// An allocator that has run out of numbers issues no partition rather than
+/// wrapping around to a binder it already issued.
+#[test]
+fn an_exhausted_case_binder_allocator_issues_no_partition() {
+    let (core, value) = constructor_partition_fixture(2);
+    let binders = CaseBinderAllocator::starting_at(u64::MAX - 1);
+    assert!(
+        core.algebraic_case_partition(&PureFactStore::default(), &value, &[], None, &binders)
+            .is_none()
+    );
 }
 
 /// The counter is the kernel's: it moves forward through
@@ -418,7 +453,8 @@ fn constructor_partition_witnesses_avoid_the_region_state_and_issued_variables()
 /// refused rather than silently re-issuing identities a live value carries.
 #[test]
 fn an_execution_counter_cannot_be_rewound() {
-    let mut core = ExecutionProofCore::at_entry(CState::new(), ExecutionFrontier::default());
+    let mut core =
+        ExecutionProofCore::at_entry(ExecutionState::new(), ExecutionFrontier::default());
     assert_eq!(core.kernel_variable_mark(), 0);
     assert_eq!(
         core.issued_kernel_variable_bound(),
@@ -439,91 +475,29 @@ fn an_execution_counter_cannot_be_rewound() {
 }
 
 #[test]
-fn constructor_partition_reserves_algebraic_variables_in_opaque_environment_terms() {
-    use crate::kernel::{AlgebraicTermNode, CExecutionEnvironment, PureFunctionArgument};
-    let (core, mut value) = constructor_partition_fixture(2);
-    value.node = AlgebraicTermNode::Variable(Variable(4_065_536));
-    let function = c_function(
-        CType::Int32,
-        "opaque_environment",
-        vec![],
-        CStatement::Return(CExpression::Value(CValue::Int32(
-            Bitvector32Term::ClickFunctionApplication {
-                name: "opaque".into(),
-                arguments: vec![PureFunctionArgument::Algebraic(value.clone())],
-            },
-        ))),
-    );
-    let environment = CExecutionEnvironment::new().with_function(function);
-    value.node = AlgebraicTermNode::Variable(Variable(8));
-    let (_, fields, _) = core
-        .algebraic_case_partition(
-            &ProofFacts::default(),
-            &value,
-            &environment,
-            &[],
-            None,
-            4_000_000,
-            65_536,
-        )
-        .unwrap();
-    assert!(fields.iter().flatten().all(|(var, _)| var.0 > 4_065_536));
-}
-
-#[test]
-fn constructor_partition_freshness_is_indexed_and_output_linear() {
-    for size in [16, 64, 256] {
-        let (core, value) = constructor_partition_fixture(2);
-        let mut facts = ProofFacts::from_ordered(
-            &(0..size)
-                .map(|index| Proposition::Predicate {
-                    name: format!("ambient{index}"),
-                    arguments: vec![],
-                })
-                .collect::<Vec<_>>(),
-        );
-        let environment = crate::kernel::CExecutionEnvironment::new();
-        let builds = MATCH_SCOPE_INDEX_BUILDS.with(std::cell::Cell::get);
-        let probes = MATCH_FRESHNESS_PROBES.with(std::cell::Cell::get);
-        let mut next = 4_000_000;
-        for _ in 0..size {
-            let (partition, fields, successor) = core
-                .algebraic_case_partition(&facts, &value, &environment, &[], None, next, 65_536)
-                .unwrap();
-            assert_eq!(fields.iter().map(Vec::len).sum::<usize>(), 2);
-            facts = facts.with_fact(partition.case_fact(0).unwrap().clone());
-            next = successor;
-        }
-        assert_eq!(
-            MATCH_SCOPE_INDEX_BUILDS.with(std::cell::Cell::get) - builds,
-            1
-        );
-        assert_eq!(
-            MATCH_FRESHNESS_PROBES.with(std::cell::Cell::get) - probes,
-            2 * size + 1
-        );
-    }
-}
-
-#[test]
-fn cached_body_loadability_preserves_exact_range_and_snapshot_barriers() {
-    let before = CMemory::new();
-    let at = |block: &str| Pointer {
-        block: block.into(),
-        offset: crate::kernel::PointerOffsetTerm::Constant(0),
-    };
+fn cached_body_loadability_preserves_exact_range_and_state_barriers() {
+    let before = SymbolicMemory::new();
+    let at = |block: &str| Address::new(block.into(), AddressOffset::constant(0));
     let cached = before.clone().with_seeded_cells(
         at("cache"),
         4,
-        crate::kernel::CType::Int32,
+        crate::kernel::ProgramType::Int32,
         0,
         8,
-        crate::kernel::intern_c_memory_ref(&before),
+        crate::kernel::intern_memory_ref(&before),
     );
-    let view = |memory, pointer, width, wide| Proposition::CMemoryLoadable {
+    let view = |memory, pointer, width, wide| Proposition::MemoryLoadable {
+        point: Default::default(),
         memory,
         base: pointer,
-        bytes: Bitvector32Term::Constant(width),
+        bytes: crate::kernel::StoredMachineTerm::new(
+            if wide {
+                crate::kernel::MachineIntegerType::UInt64
+            } else {
+                crate::kernel::MachineIntegerType::Int32
+            },
+            OldMachineTerm::constant(width),
+        ),
         wide,
     };
     let allowed = [view(before.clone(), at("body"), 8, false)]
@@ -543,7 +517,8 @@ fn cached_body_loadability_preserves_exact_range_and_snapshot_barriers() {
     let havoc =
         cached.with_call_memory_havoc(Variable(901_020), &[], &PureFactContext::new(), None);
     assert!(!check(view(havoc, at("body"), 8, false)));
-    assert!(!check(Proposition::CMemoryCanStore {
+    assert!(!check(Proposition::MemoryCanStore {
+        point: Default::default(),
         memory: before.clone(),
         pointer: at("body"),
         byte_width: 8
@@ -553,44 +528,44 @@ fn cached_body_loadability_preserves_exact_range_and_snapshot_barriers() {
 #[test]
 fn instance_rewrite_refusal_retains_rejected_and_allowed_facts() {
     use crate::kernel::{
-        CComparisonOperator, ResourceFieldSchema, ResourceFieldType, ResourceInstance,
+        ComparisonOperator, ResourceFieldSchema, ResourceFieldType, ResourceInstance,
         SpecExpression,
     };
     let schema = ResourceFieldSchema::new(vec![(
         "value".into(),
-        ResourceFieldType::C(crate::kernel::CType::Int32),
+        ResourceFieldType::Program(crate::kernel::ProgramType::Int32),
     )])
     .unwrap();
     let instance = ResourceInstance::new(
-        Variable(901_001),
+        InstanceId::from_variable(Variable(901_001)),
         "cell".into(),
         vec![].into(),
         schema.clone(),
         vec![int32(7).into()].into(),
     )
     .unwrap();
-    let definition = CCompositeResourceDefinition::new(
+    let definition = CompositeResourceDefinition::new(
         "cell",
         vec![],
         None,
         false,
         vec![],
         vec![SpecProposition::Comparison {
-            left: SpecExpression::Value(int32(7)),
-            operator: CComparisonOperator::Equal,
-            right: SpecExpression::Value(int32(7)),
+            left: SpecExpression::value(int32(7)),
+            operator: ComparisonOperator::Equal,
+            right: SpecExpression::value(int32(7)),
         }],
     )
     .with_instance_schema(Some(schema));
-    let selected = CResourceFact::own(CResource::Instance(instance.clone()));
-    let before = CState::new()
+    let selected = ResourceFact::own(Resource::Instance(instance.clone()));
+    let before = ExecutionState::new()
         .with_resource_context(ResourceContext::new().unchecked_with_fact(selected.clone()));
-    let facts = ProofFacts::default();
-    let function = c_function(
-        crate::kernel::CType::Int32,
+    let facts = PureFactStore::default();
+    let function = program_function(
+        crate::kernel::ProgramType::Int32,
         "refusal",
         vec![],
-        CStatement::Return(CExpression::Value(int32(0))),
+        ProgramStatement::Return(ProgramExpression::value(int32(0))),
     )
     .with_composite_resource_definitions(vec![definition.clone()]);
     let (after, allowed) = crate::kernel::rewrite_resource_instance(
@@ -652,17 +627,17 @@ fn instance_rewrite_refusal_retains_rejected_and_allowed_facts() {
 }
 
 fn returned_proposition_trace(
-    state: &CState,
-    facts: &ProofFacts,
-) -> (CFunction, Vec<CheckedExecutionEvent>) {
-    let statement = CStatement::Return(CExpression::Value(int32(0)));
-    let function = c_function(CType::Int32, "test", vec![], statement.clone());
+    state: &ExecutionState,
+    facts: &PureFactStore,
+) -> (ProgramFunction, Vec<CheckedExecutionEvent>) {
+    let statement = ProgramStatement::Return(ProgramExpression::value(int32(0)));
+    let function = program_function(ProgramType::Int32, "test", vec![], statement.clone());
     let events = vec![
-        CheckedExecutionEvent::Statement(Theorem::new(Proposition::CStatementVerifies {
+        CheckedExecutionEvent::Statement(Theorem::new(Proposition::ProgramStatementVerifies {
             state: Box::new(state.clone()),
             statement: Box::new(statement),
-            outcome: CStatementOutcome::Return {
-                value: int32(0),
+            outcome: StatementOutcome::Return {
+                value: int32(0).into(),
                 state: Box::new(state.clone()),
             },
         })),
@@ -676,40 +651,41 @@ fn return_proof_publication_shares_candidate_fact_and_effect_objects() {
     for size in [4, 64, 1024] {
         let facts: ExecutionFacts = (0..size)
             .map(|index| {
-                ExecutionPureFact::new(Proposition::ConditionIs(
-                    crate::kernel::ConditionTerm::equal(
-                        crate::kernel::Bitvector32Term::Variable(crate::kernel::Variable(index)),
-                        crate::kernel::Bitvector32Term::Constant(0),
+                ExecutionPureFact::new(Proposition::condition_is(
+                    crate::kernel::StoredConditionTerm::int32_equal(
+                        crate::kernel::OldMachineTerm::var(crate::kernel::Variable(index)),
+                        crate::kernel::OldMachineTerm::constant(0),
                     ),
                     false,
                 ))
             })
             .collect();
-        let state = CState::new();
-        let effects: ExecutionFacts = [ExecutionPureFact::certified(
-            Proposition::CMemoryMutatesOnly {
-                before: state.memory().clone(),
-                after: state.memory().clone(),
-                writes: vec![],
-            },
-        )]
+        let state = ExecutionState::new();
+        let effects: ExecutionFacts = [ExecutionPureFact::certified(Proposition::condition_is(
+            crate::kernel::StoredConditionTerm::int32_equal(
+                crate::kernel::OldMachineTerm::var(crate::kernel::Variable(1_000_000)),
+                crate::kernel::OldMachineTerm::constant(0),
+            ),
+            true,
+        ))]
         .into();
-        let candidate = crate::kernel::CFunctionExecutionCandidate {
-            data: Arc::new(crate::kernel::CFunctionExecutionCandidateData {
-                outcome: Arc::new(CFunctionOutcome::Return {
-                    value: int32(0),
+        let candidate = crate::kernel::FunctionExecutionCandidate {
+            data: Arc::new(crate::kernel::FunctionExecutionCandidateData {
+                completion_delta: None,
+                outcome: Arc::new(FunctionOutcome::Return {
+                    value: int32(0).into(),
                     state: Box::new(state.clone()),
                 }),
                 facts: facts.clone(),
                 effect_facts: effects.clone(),
                 effects_public_first: true,
                 obligations: Arc::new(vec![]),
-                loan_evidence: crate::kernel::loans::empty_checked_loan_evidence_sequence(),
+                borrow_evidence: crate::kernel::borrows::empty_checked_borrow_evidence_sequence(),
             }),
         };
         let context = CheckedReturnContext::from_candidate(
-            CStatementOutcome::Return {
-                value: int32(0),
+            StatementOutcome::Return {
+                value: int32(0).into(),
                 state: Box::new(state),
             },
             &candidate,
@@ -727,14 +703,14 @@ fn return_proof_publication_shares_candidate_fact_and_effect_objects() {
     }
 }
 
-fn returned_proposition_context(state: &CState) -> Arc<CheckedReturnContext> {
+fn returned_proposition_context(state: &ExecutionState) -> Arc<CheckedReturnContext> {
     Arc::new(CheckedReturnContext {
-        origin: CStatementOutcome::Return {
-            value: int32(0),
+        origin: StatementOutcome::Return {
+            value: int32(0).into(),
             state: Box::new(state.clone()),
         },
-        published: CFunctionOutcome::Return {
-            value: int32(0),
+        published: FunctionOutcome::Return {
+            value: int32(0).into(),
             state: Box::new(state.clone()),
         },
         facts: ExecutionFacts::new(),
@@ -743,9 +719,9 @@ fn returned_proposition_context(state: &CState) -> Arc<CheckedReturnContext> {
 
 fn returned_proposition_event(
     context: &Arc<CheckedReturnContext>,
-    state: &CState,
-    base: &ProofFacts,
-    roots: &ProofFacts,
+    state: &ExecutionState,
+    base: &PureFactStore,
+    roots: &PureFactStore,
     proposition: Proposition,
 ) -> CheckedExecutionEvent {
     CheckedExecutionEvent::ReturnProposition(Box::new(CheckedReturnProposition {
@@ -755,13 +731,15 @@ fn returned_proposition_event(
             proposition,
             roots.clone(),
             Some(super::super::OutcomeProofCore {
+                publication: None,
                 identity: super::super::OutcomeIdentity::fresh(),
-                result: Arc::new(int32(0)),
+                result: int32(0).into(),
                 state: state.clone().into(),
                 store_consequences_available: false,
                 is_exceptional: false,
                 effect_facts: ExecutionFacts::new().into(),
             }),
+            None,
             None,
         ),
     }))
@@ -769,15 +747,15 @@ fn returned_proposition_event(
 
 #[test]
 fn return_proposition_rejects_sibling_assumptions_and_other_memory() {
-    let fact = Proposition::ConditionIs(
-        crate::kernel::ConditionTerm::equal(
-            Bitvector32Term::Variable(Variable(42)),
-            Bitvector32Term::Constant(0),
+    let fact = Proposition::condition_is(
+        crate::kernel::StoredConditionTerm::int32_equal(
+            OldMachineTerm::var(Variable(42)),
+            OldMachineTerm::constant(0),
         ),
         true,
     );
-    let state = CState::new();
-    let empty = ProofFacts::default();
+    let state = ExecutionState::new();
+    let empty = PureFactStore::default();
     let sibling = empty.clone().with_fact(fact.clone());
     let (function, original) = returned_proposition_trace(&state, &empty);
     let context = returned_proposition_context(&state);
@@ -811,15 +789,15 @@ fn return_proposition_rejects_sibling_assumptions_and_other_memory() {
     }
     let (function, mut events) = returned_proposition_trace(&state, &sibling);
     let mut other_state = state.clone();
-    other_state.memory = CMemory::new().with_block("other_snapshot", 4);
+    *other_state.memory_mut() = SymbolicMemory::new().with_block("other_memory_state", 4);
     let other_context = returned_proposition_context(&other_state);
-    let wrong_snapshot =
+    let wrong_state =
         returned_proposition_event(&other_context, &other_state, &sibling, &sibling, fact);
-    let CheckedExecutionEvent::ReturnProposition(retained) = &wrong_snapshot else {
+    let CheckedExecutionEvent::ReturnProposition(retained) = &wrong_state else {
         unreachable!()
     };
     assert!(CheckedReturnProposition::check(retained.proof.clone(), &sibling, context,).is_err());
-    events.push(wrong_snapshot);
+    events.push(wrong_state);
     assert_eq!(
         trace_completion(&function, &events, sibling.assumptions(), false).err(),
         Some("return proof belongs to a different execution path")
@@ -828,24 +806,23 @@ fn return_proposition_rejects_sibling_assumptions_and_other_memory() {
 
 #[test]
 fn return_proposition_checks_resource_compositions_without_granting_ownership() {
-    let state = CState::new();
-    let base = ProofFacts::default();
+    let state = ExecutionState::new();
+    let base = PureFactStore::default();
     let context = returned_proposition_context(&state);
     for overlaps in [false, true] {
-        let pointer = crate::kernel::Pointer::symbolic(Variable(42));
-        let fact =
-            Proposition::CResourceComposition(ResourceContext::new().unchecked_with_facts([
-                CResourceFact::own_memory(crate::kernel::CMemoryRange::new(
-                    pointer.clone(),
-                    0.into(),
-                    1.into(),
-                )),
-                CResourceFact::own_memory(crate::kernel::CMemoryRange::new(
-                    pointer,
-                    if overlaps { 0.into() } else { 1.into() },
-                    2.into(),
-                )),
-            ]));
+        let pointer = crate::kernel::Address::symbolic(Variable(42));
+        let fact = Proposition::ResourceComposition(ResourceContext::new().unchecked_with_facts([
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+                pointer.clone(),
+                0,
+                1,
+            )),
+            ResourceFact::own_memory(crate::kernel::MemoryRange::new(
+                pointer,
+                if overlaps { 0.into() } else { 1.into() },
+                2.into(),
+            )),
+        ]));
         let roots = base.clone().with_fact(fact.clone());
         let (function, mut events) = returned_proposition_trace(&state, &base);
         events.push(returned_proposition_event(
@@ -858,7 +835,7 @@ fn return_proposition_checks_resource_compositions_without_granting_ownership() 
                 Some("return proof assumes an unjustified path fact")
             );
         } else {
-            let (CStatementOutcome::Return { state: after, .. }, _, _) = result.unwrap() else {
+            let (StatementOutcome::Return { state: after, .. }, _, _) = result.unwrap() else {
                 panic!("expected a returned state");
             };
             assert_eq!(after.resources(), state.resources());
@@ -868,61 +845,54 @@ fn return_proposition_checks_resource_compositions_without_granting_ownership() 
 
 #[test]
 fn return_proposition_accepts_materialized_reads_without_widening_or_value_facts() {
-    let pointer = Pointer::symbolic(Variable(42));
-    let memory = CMemory::new().store(pointer.clone(), int32(7));
-    let state = CState::new().with_memory(memory.clone());
-    let empty = ProofFacts::default();
+    let pointer = Address::symbolic(Variable(42));
+    let memory = SymbolicMemory::new().store(pointer.clone(), int32(7));
+    let state = ExecutionState::new().with_memory(memory.clone());
+    let empty = PureFactStore::default();
     let (function, original) = returned_proposition_trace(&state, &empty);
     let context = returned_proposition_context(&state);
-    let read = |memory, base, bytes| Proposition::CMemoryLoadable {
+    let read = |memory, base, bytes: OldMachineTerm| Proposition::MemoryLoadable {
+        point: Default::default(),
         memory,
         base,
-        bytes,
+        bytes: (bytes).into(),
         wide: false,
     };
-    let valid = read(
-        memory.clone(),
-        pointer.clone(),
-        Bitvector32Term::Constant(4),
-    );
-    let bad_value = Proposition::ConditionIs(
-        crate::kernel::ConditionTerm::equal(
-            Bitvector32Term::Variable(Variable(43)),
-            Bitvector32Term::Constant(7),
+    let valid = read(memory.clone(), pointer.clone(), OldMachineTerm::constant(4));
+    let bad_value = Proposition::condition_is(
+        crate::kernel::StoredConditionTerm::int32_equal(
+            OldMachineTerm::var(Variable(43)),
+            OldMachineTerm::constant(7),
         ),
         true,
     );
     let cases = [
         (valid, true),
         (
-            read(
-                memory.clone(),
-                pointer.clone(),
-                Bitvector32Term::Constant(8),
-            ),
+            read(memory.clone(), pointer.clone(), OldMachineTerm::constant(8)),
             false,
         ),
         (
             read(
                 memory.clone(),
-                Pointer::symbolic(Variable(44)),
-                Bitvector32Term::Constant(4),
+                Address::symbolic(Variable(44)),
+                OldMachineTerm::constant(4),
             ),
             false,
         ),
         (
             read(
-                CMemory::new(),
+                SymbolicMemory::new(),
                 pointer.clone(),
-                Bitvector32Term::Constant(4),
+                OldMachineTerm::constant(4),
             ),
             false,
         ),
         (
             read(
-                memory.without_local_block(&pointer.block),
+                memory.without_local_block(&pointer.base),
                 pointer,
-                Bitvector32Term::Constant(4),
+                OldMachineTerm::constant(4),
             ),
             false,
         ),
@@ -936,7 +906,7 @@ fn return_proposition_accepts_materialized_reads_without_widening_or_value_facts
         ));
         let result = trace_completion(&function, &events, empty.assumptions(), false);
         assert_eq!(result.is_ok(), accepted);
-        if let Ok((CStatementOutcome::Return { state: after, .. }, _, _)) = result {
+        if let Ok((StatementOutcome::Return { state: after, .. }, _, _)) = result {
             assert_eq!(after.resources(), state.resources());
             assert_eq!(after.memory(), state.memory());
         }
@@ -949,14 +919,14 @@ fn return_proposition_accepts_materialized_reads_without_widening_or_value_facts
 /// an unjustified path fact once a post-return `have` imported it.
 #[test]
 fn return_proposition_accepts_the_store_loadability_of_a_pointer_cell() {
-    let pointer = Pointer::symbolic(Variable(42));
-    let value = CValue::pointer(Pointer::symbolic(Variable(43)));
-    let memory = CMemory::new().store(pointer.clone(), value.clone());
-    let state = CState::new().with_memory(memory.clone());
-    let empty = ProofFacts::default();
+    let pointer = Address::symbolic(Variable(42));
+    let value = ProgramValue::pointer(Address::symbolic(Variable(43)));
+    let memory = SymbolicMemory::new().store(pointer.clone(), value.clone());
+    let state = ExecutionState::new().with_memory(memory.clone());
+    let empty = PureFactStore::default();
     let store = crate::kernel::ExecutionPureFact::certified_store(
-        CMemory::new(),
-        memory,
+        SymbolicMemory::new(),
+        crate::kernel::ProgramPoint::of_memory(&memory),
         pointer,
         value,
         None,
@@ -975,32 +945,29 @@ fn return_proposition_accepts_the_store_loadability_of_a_pointer_cell() {
 
 #[test]
 fn return_argument_facts_require_an_ordinary_positive_or_viewed_resource() {
-    use crate::kernel::{
-        CComparisonOperator, SpecExpression, SpecProposition, c_parameter, c_variable,
-    };
-    let value = CValue::Int32(Bitvector32Term::Variable(Variable(42)));
-    let fact = Proposition::ConditionIs(
-        crate::kernel::ConditionTerm::signed_less_equal(
-            1.into(),
-            Bitvector32Term::Variable(Variable(42)),
-        ),
+    use crate::kernel::{ComparisonOperator, SpecExpression, SpecProposition, program_parameter};
+    let value = crate::kernel::test_terms::int32_variable_value(42);
+    let fact = Proposition::condition_is(
+        StoredConditionTerm::signed_less_equal(1.into(), OldMachineTerm::var(Variable(42))),
         true,
     );
-    let definition = CCompositeResourceDefinition::new(
+    let definition = CompositeResourceDefinition::new(
         "positive",
-        vec![c_parameter("n", CType::Int32)],
+        vec![program_parameter("n", ProgramType::Int32)],
         None,
         false,
         vec![],
         vec![SpecProposition::Comparison {
-            left: SpecExpression::Value(int32(1)),
-            operator: CComparisonOperator::LessEqual,
-            right: SpecExpression::CExpression(c_variable("n")),
+            left: SpecExpression::value(int32(1)),
+            operator: ComparisonOperator::LessEqual,
+            right: SpecExpression::ProgramExpression(crate::kernel::program_expression::variable(
+                "n",
+            )),
         }],
     );
-    let owned = CResourceFact::own_composite("positive".into(), vec![value.clone()]);
-    let viewed = CResourceFact::view_composite("positive".into(), vec![value]);
-    let zero = CResourceFact::Own(owned.resource().clone(), Box::new(0.into()));
+    let owned = ResourceFact::own_composite("positive".into(), vec![value.clone()]);
+    let viewed = ResourceFact::view_composite("positive".into(), vec![value]);
+    let zero = ResourceFact::Own(owned.resource().clone(), Box::new(0.into()));
     for (resource, authorized, accepted) in [
         (Some(owned.clone()), false, true),
         (Some(viewed), false, true),
@@ -1013,8 +980,8 @@ fn return_argument_facts_require_an_ordinary_positive_or_viewed_resource() {
             .fold(ResourceContext::new(), |r, fact| {
                 r.unchecked_with_fact(fact)
             });
-        let state = CState::new().with_resource_context(resources);
-        let empty = ProofFacts::default();
+        let state = ExecutionState::new().with_resource_context(resources);
+        let empty = PureFactStore::default();
         let roots = empty.with_fact(fact.clone());
         let (function, mut events) = returned_proposition_trace(&state, &empty);
         let function = function.with_composite_resource_definitions(vec![
@@ -1030,7 +997,7 @@ fn return_argument_facts_require_an_ordinary_positive_or_viewed_resource() {
         ));
         let result = trace_completion(&function, &events, empty.assumptions(), false);
         assert_eq!(result.is_ok(), accepted);
-        if let Ok((CStatementOutcome::Return { state: after, .. }, _, _)) = result {
+        if let Ok((StatementOutcome::Return { state: after, .. }, _, _)) = result {
             assert_eq!(after.resources(), state.resources());
         }
     }
@@ -1039,46 +1006,50 @@ fn return_argument_facts_require_an_ordinary_positive_or_viewed_resource() {
 #[test]
 fn return_argument_facts_do_not_project_mutable_memory_invariants() {
     use crate::kernel::{
-        CComparisonOperator, CMemorySegment, SpecExpression, SpecProposition, c_index,
-        c_int32_literal, c_parameter, c_variable,
+        ComparisonOperator, MemorySegment, SpecExpression, SpecProposition, program_parameter,
     };
-    let pointer = Pointer::symbolic(Variable(42));
-    let held = CResourceFact::own_composite(
+    let pointer = Address::symbolic(Variable(42));
+    let held = ResourceFact::own_composite(
         "cell".into(),
-        vec![CValue::typed_pointer(pointer.clone(), CType::Int32Pointer)],
+        vec![ProgramValue::typed_pointer(
+            pointer.clone(),
+            ProgramType::Int32Pointer,
+        )],
     );
-    let definition = CCompositeResourceDefinition::new(
+    let definition = CompositeResourceDefinition::new(
         "cell",
-        vec![c_parameter("p", CType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32Pointer)],
         None,
         false,
-        vec![CResourceSpec::owned_memory(CMemorySegment::new(
-            c_variable("p"),
-            c_int32_literal(0),
-            c_int32_literal(1),
+        vec![ResourceSpec::owned_memory(MemorySegment::new(
+            crate::kernel::program_expression::variable("p"),
+            crate::kernel::program_expression::int32_literal(0),
+            crate::kernel::program_expression::int32_literal(1),
         ))],
         vec![SpecProposition::Comparison {
-            left: SpecExpression::CExpression(c_index(c_variable("p"), c_int32_literal(0))),
-            operator: CComparisonOperator::Equal,
-            right: SpecExpression::Value(int32(7)),
+            left: SpecExpression::ProgramExpression(crate::kernel::program_expression::index(
+                crate::kernel::program_expression::variable("p"),
+                crate::kernel::program_expression::int32_literal(0),
+            )),
+            operator: ComparisonOperator::Equal,
+            right: SpecExpression::value(int32(7)),
         }],
     );
     assert!(
-        crate::kernel::functions::evaluate_composite_resource_fact_propositions(
+        crate::kernel::functions::evaluate_composite_resource_fact_propositions_at_no_state(
             &held,
             std::slice::from_ref(&definition),
-            &CMemory::new(),
             &ResourceContext::new(),
             &PureFactContext::new().require_owned_expression_loads()
         )
         .is_none()
     );
-    let state = CState::new()
-        .with_memory(CMemory::new().store(pointer, int32(9)))
+    let state = ExecutionState::new()
+        .with_memory(SymbolicMemory::new().store(pointer, int32(9)))
         .with_resource_context(ResourceContext::new().unchecked_with_fact(held));
-    let empty = ProofFacts::default();
-    let false_fact = Proposition::ConditionIs(
-        crate::kernel::ConditionTerm::equal(9.into(), 7.into()),
+    let empty = PureFactStore::default();
+    let false_fact = Proposition::condition_is(
+        crate::kernel::StoredConditionTerm::int32_equal(9.into(), 7.into()),
         true,
     );
     let roots = empty.with_fact(false_fact.clone());
@@ -1093,14 +1064,13 @@ fn return_argument_facts_do_not_project_mutable_memory_invariants() {
 
 #[test]
 fn return_composite_presentations_reject_other_execution_paths() {
-    let before = CState::new();
-    let selected = CResourceFact::own_composite("empty".into(), vec![]);
+    let before = ExecutionState::new();
+    let selected = ResourceFact::own_composite("empty".into(), vec![]);
     let after = before
         .clone()
         .with_resource_context(ResourceContext::new().unchecked_with_fact(selected.clone()));
-    let facts = ProofFacts::default();
-    let definition =
-        CCompositeResourceDefinition::new("empty", vec![], None, false, vec![], vec![]);
+    let facts = PureFactStore::default();
+    let definition = CompositeResourceDefinition::new("empty", vec![], None, false, vec![], vec![]);
     let (function, events) = returned_proposition_trace(&before, &facts);
     let function = function.with_composite_resource_definitions(vec![definition]);
     let checked = CheckedResourceRewrite::check_with_children(
@@ -1116,6 +1086,7 @@ fn return_composite_presentations_reject_other_execution_paths() {
     .unwrap();
     let mut rewrite = checked.clone();
     rewrite.return_presentation = Some(Arc::new(CheckedReturnPresentation {
+        published_facts: Vec::new(),
         context: returned_proposition_context(&before),
         selected,
         rewrite: checked,
@@ -1127,33 +1098,97 @@ fn return_composite_presentations_reject_other_execution_paths() {
     };
     assert!(check_trace(Box::new(rewrite.clone())).is_ok());
     Arc::make_mut(rewrite.return_presentation.as_mut().unwrap()).context =
-        returned_proposition_context(&before.with_memory(CMemory::new().with_block("other", 4)));
+        returned_proposition_context(
+            &before.with_memory(SymbolicMemory::new().with_block("other", 4)),
+        );
     assert_eq!(
         check_trace(Box::new(rewrite)).err(),
         Some("return composite presentation belongs to a different execution path")
     );
 }
 
+pub(super) fn bound_return_producer() -> (ExecutionProofCore, ProgramFunction, PureFactStore) {
+    let state = ExecutionState::new();
+    let facts = PureFactStore::from_ordered(&[Proposition::condition_is(
+        crate::kernel::StoredConditionTerm::constant(true),
+        true,
+    )]);
+    let (function, events) = returned_proposition_trace(&state, &facts);
+    let mut core = ExecutionProofCore::at_entry(state.clone(), ExecutionFrontier::default());
+    let mut trace = ExecutionEvidence::default();
+    for event in events {
+        trace.push(event);
+    }
+    core.execution_evidence = vec![trace].into();
+    core.evidence_completed = true;
+    let candidates = crate::kernel::program_function_execution_candidates_from_outcomes(
+        state.clone(),
+        function.clone(),
+        vec![],
+        vec![(
+            FunctionOutcome::Return {
+                value: int32(0).into(),
+                state: Box::new(state),
+            },
+            vec![],
+            vec![],
+        )],
+    );
+    let execution = core
+        .checked_function_execution(
+            &candidates,
+            &function,
+            facts.assumptions().clone(),
+            crate::kernel::ExecutionEnvironment::new(),
+            crate::kernel::ExecutionSemantics::APPLY_VERIFIED_RULES,
+            crate::kernel::FunctionContractExecutionMode::VerifyLoops,
+        )
+        .unwrap();
+    core.open_return_outcome(0, &execution.open_outcome(0).unwrap(), &facts);
+    (core, function, facts)
+}
+
 #[test]
-fn return_resource_observations_reject_extra_facts_and_other_snapshots() {
+fn return_producer_rejects_foreign_fact_lineage_at_the_operation() {
+    let (mut core, _, facts) = bound_return_producer();
+    let sibling = PureFactStore::from_ordered(&[Proposition::condition_is(
+        crate::kernel::StoredConditionTerm::constant(false),
+        true,
+    )]);
+    assert!(core.retain_return_facts(0, &sibling).is_err());
+    assert!(
+        core.retain_return_facts(0, &facts).is_ok(),
+        "a refused operation does not change the producer"
+    );
+    core.execution_evidence[0].events = Default::default();
+    assert!(
+        core.return_producers.get(&0).unwrap().finish().is_ok(),
+        "publication uses the checked completion, not the C event history"
+    );
+}
+
+#[test]
+fn return_resource_observations_construct_successors_and_reject_other_paths() {
     use crate::kernel::{ResourceFieldSchema, ResourceFieldType, ResourceInstance};
-    let schema =
-        ResourceFieldSchema::new(vec![("model".into(), ResourceFieldType::C(CType::Int32))])
-            .unwrap();
+    let schema = ResourceFieldSchema::new(vec![(
+        "model".into(),
+        ResourceFieldType::Program(ProgramType::Int32),
+    )])
+    .unwrap();
     let instance = ResourceInstance::new(
-        Variable(1),
+        InstanceId::from_variable(Variable(1)),
         "cell".into(),
         vec![].into(),
         schema.clone(),
         vec![int32(7).into()].into(),
     )
     .unwrap();
-    let definition = CCompositeResourceDefinition::new("cell", vec![], None, false, vec![], vec![])
+    let definition = CompositeResourceDefinition::new("cell", vec![], None, false, vec![], vec![])
         .with_instance_schema(Some(schema));
-    let selected = CResourceFact::own(CResource::Instance(instance.clone()));
-    let before = CState::new()
+    let selected = ResourceFact::own(Resource::Instance(instance.clone()));
+    let before = ExecutionState::new()
         .with_resource_context(ResourceContext::new().unchecked_with_fact(selected.clone()));
-    let facts = ProofFacts::default();
+    let facts = PureFactStore::default();
     let (after, _) = crate::kernel::rewrite_resource_instance(
         &before,
         &instance,
@@ -1164,13 +1199,71 @@ fn return_resource_observations_reject_extra_facts_and_other_snapshots() {
     .unwrap();
     let (function, events) = returned_proposition_trace(&before, &facts);
     let function = function.with_composite_resource_definitions(vec![definition]);
-    let observation = Arc::new(ReturnResourceObservation {
-        context: returned_proposition_context(&before),
-        before: before.clone(),
-        after: after.clone(),
-    });
-    let check = |after_facts: &ProofFacts, observation| {
-        CheckedResourceRewrite::check_with_return_observation(
+    let mut core = ExecutionProofCore::at_entry(before.clone(), ExecutionFrontier::default());
+    let mut trace = ExecutionEvidence::default();
+    for event in &events {
+        trace.push(event.clone());
+    }
+    core.execution_evidence = vec![trace].into();
+    core.evidence_completed = true;
+    let candidates = crate::kernel::program_function_execution_candidates_from_outcomes(
+        before.clone(),
+        function.clone(),
+        vec![],
+        vec![(
+            FunctionOutcome::Return {
+                value: int32(0).into(),
+                state: Box::new(before.clone()),
+            },
+            vec![],
+            vec![],
+        )],
+    );
+    let execution = core
+        .checked_function_execution(
+            &candidates,
+            &function,
+            facts.assumptions().clone(),
+            crate::kernel::ExecutionEnvironment::new(),
+            crate::kernel::ExecutionSemantics::APPLY_VERIFIED_RULES,
+            crate::kernel::FunctionContractExecutionMode::VerifyLoops,
+        )
+        .unwrap();
+    core.open_return_outcome(0, &execution.open_outcome(0).unwrap(), &facts);
+    core.return_proof_contexts = core
+        .return_proof_contexts
+        .with_inserted(0, returned_proposition_context(&before));
+    let (produced, produced_facts) = core
+        .rewrite_return_resource_instance_with_children(&function, 0, &facts, &instance, true, None)
+        .unwrap();
+    assert_eq!(produced.state, after);
+    assert_eq!(
+        produced_facts.introduced_since(&facts).unwrap().len(),
+        produced.semantic_facts.len()
+    );
+    let mut without_history = core.clone();
+    without_history.execution_evidence[0].events = Default::default();
+    let returned = without_history
+        .checked_return_path(0)
+        .unwrap_or_else(|error| panic!("{}", error.reason));
+    assert!(matches!(returned.path().completion_origin.as_ref(),
+        Some(FunctionOutcome::Return { state, .. }) if state.resources() == produced.state.resources()));
+    let retained = core.return_resource_rewrites.get(&0).unwrap().to_vec();
+    let CheckedExecutionEvent::ResourceRewrite(constructed) = retained.last().unwrap() else {
+        panic!("the constructor retains its exchange");
+    };
+    assert!(matches!(
+        constructed
+            .after_state
+            .resources()
+            .instance_consumption(instance.identity()),
+        Some(crate::kernel::primitives::InstanceConsumption::Opened { .. })
+    ));
+    let observation = constructed.return_observation.clone().unwrap();
+    assert_eq!(observation.after, produced.state);
+    assert_eq!(observation.semantic_facts, produced.semantic_facts);
+    let check = |after_facts: &PureFactStore, observation| {
+        CheckedResourceRewrite::check_with_children_recording(
             &function,
             &before,
             &facts,
@@ -1179,8 +1272,10 @@ fn return_resource_observations_reject_extra_facts_and_other_snapshots() {
             after_facts,
             &CheckedCallEvents::default(),
             None,
+            &mut None,
             Some(observation),
             &[],
+            None,
         )
     };
     let checked = check(&facts, observation.clone()).unwrap();
@@ -1190,26 +1285,20 @@ fn return_resource_observations_reject_extra_facts_and_other_snapshots() {
     )));
     assert!(trace_completion(&function, &valid, facts.assumptions(), false).is_ok());
     for extra in [
-        Proposition::CMemoryLoadable {
+        Proposition::MemoryLoadable {
+            point: Default::default(),
             memory: before.memory().clone(),
-            base: Pointer::symbolic(Variable(42)),
+            base: Address::symbolic(Variable(42)),
             bytes: 4.into(),
             wide: false,
         },
-        Proposition::ConditionIs(crate::kernel::ConditionTerm::Constant(false), true),
+        Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true),
     ] {
         assert!(check(&facts.with_fact(extra), observation.clone()).is_err());
     }
-    let mut changed = (*observation).clone();
-    changed.after.memory = changed
-        .after
-        .memory()
-        .clone()
-        .store(Pointer::symbolic(Variable(42)), int32(9));
-    assert!(check(&facts, Arc::new(changed)).is_err());
     let mut wrong_path = checked;
     let mut other = before.clone();
-    other.memory = CMemory::new().with_block("other", 4);
+    *other.memory_mut() = SymbolicMemory::new().with_block("other", 4);
     Arc::make_mut(wrong_path.return_observation.as_mut().unwrap()).context =
         returned_proposition_context(&other);
     let mut invalid = events;
@@ -1221,11 +1310,97 @@ fn return_resource_observations_reject_extra_facts_and_other_snapshots() {
 }
 
 #[test]
+fn return_exchange_keeps_the_published_body_state() {
+    use crate::kernel::{
+        Pointer, ResourceFieldSchema, ResourceFieldType, ResourceInstance, SpecPoint,
+    };
+    let pointer = Address::symbolic(Variable(810_000));
+    let schema = ResourceFieldSchema::new(vec![(
+        "model".into(),
+        ResourceFieldType::Program(ProgramType::Int32),
+    )])
+    .unwrap();
+    let instance = ResourceInstance::new(
+        InstanceId::from_variable(Variable(810_001)),
+        "observed".into(),
+        vec![].into(),
+        schema.clone(),
+        vec![int32(7).into()].into(),
+    )
+    .unwrap();
+    let definition = CompositeResourceDefinition::new(
+        "observed",
+        vec![],
+        None,
+        false,
+        vec![],
+        vec![SpecProposition::Comparison {
+            left: SpecExpression::MemoryLoad {
+                point: SpecPoint::Current,
+                pointer: Box::new(SpecExpression::value(ProgramValue::Pointer(Pointer::new(
+                    pointer.clone(),
+                    ProgramType::Int32Pointer,
+                )))),
+                value_type: ProgramType::Int32,
+                exact: false,
+            },
+            operator: ComparisonOperator::Equal,
+            right: SpecExpression::value(int32(7)),
+        }],
+    )
+    .with_instance_schema(Some(schema));
+    let physical = ExecutionState::new();
+    // Publication may materialize an observed value without modifying the
+    // retained execution state. The exchange belongs to that publication.
+    let published = physical
+        .clone()
+        .with_memory(physical.memory().clone().store(pointer, int32(7)));
+    let facts = PureFactStore::default();
+    assert!(
+        crate::kernel::rewrite_resource_instance(
+            &physical,
+            &instance,
+            &definition,
+            facts.assumptions(),
+            false,
+        )
+        .is_err()
+    );
+    let (function, events) = returned_proposition_trace(&physical, &facts);
+    let function = function.with_composite_resource_definitions(vec![definition]);
+    let mut core = ExecutionProofCore::at_entry(physical.clone(), ExecutionFrontier::default());
+    let mut trace = ExecutionEvidence::default();
+    for event in events {
+        trace.push(event);
+    }
+    core.execution_evidence = vec![trace].into();
+    core.evidence_completed = true;
+    let mut context = returned_proposition_context(&physical);
+    Arc::make_mut(&mut context).published = FunctionOutcome::Return {
+        value: int32(0).into(),
+        state: Box::new(published.clone()),
+    };
+    core.return_proof_contexts = core.return_proof_contexts.with_inserted(0, context);
+    let (produced, _) = core
+        .rewrite_return_resource_instance_with_children(
+            &function, 0, &facts, &instance, false, None,
+        )
+        .unwrap();
+    let events = core.return_resource_rewrites.get(&0).unwrap().to_vec();
+    let (outcome, _, _) = trace_completion(&function, &events, facts.assumptions(), false).unwrap();
+    let StatementOutcome::Return { state, .. } = outcome else {
+        panic!("return expected")
+    };
+    assert_eq!(state.memory(), physical.memory());
+    assert_eq!(state.resources(), produced.state.resources());
+}
+
+#[test]
 fn return_instance_guard_and_body_cannot_use_sibling_assumptions() {
     use crate::kernel::{
         AlgebraicSchemas, AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValue,
-        AlgebraicValueType, AlgebraicVariantType, CResourceMatchArm, CResourceMatchBody,
-        ConditionTerm, ResourceFieldSchema, ResourceFieldType, ResourceInstance, Term, Variable,
+        AlgebraicValueType, AlgebraicVariantType, ResourceFieldSchema, ResourceFieldType,
+        ResourceInstance, ResourceMatchArm, ResourceMatchBody, Term, Variable,
     };
     let variants: std::sync::Arc<[AlgebraicVariantType]> = vec![
         AlgebraicVariantType {
@@ -1256,29 +1431,32 @@ fn return_instance_guard_and_body_cannot_use_sibling_assumptions() {
         node: AlgebraicTermNode::Variable(Variable(43)),
     };
     let schema = ResourceFieldSchema::new(vec![
-        ("value".into(), ResourceFieldType::C(CType::Int32)),
+        (
+            "value".into(),
+            ResourceFieldType::Program(ProgramType::Int32),
+        ),
         ("model".into(), ResourceFieldType::Algebraic(ty.clone())),
     ])
     .unwrap();
     let instance = ResourceInstance::new(
-        Variable(1),
+        InstanceId::from_variable(Variable(1)),
         "cell".into(),
         vec![].into(),
         schema.clone(),
         vec![int32(7).into(), AlgebraicValue::Algebraic(model.clone())].into(),
     )
     .unwrap();
-    let word = Bitvector32Term::Variable(Variable(42));
-    let guard = ConditionTerm::equal(word.clone(), Bitvector32Term::Constant(0));
+    let word = OldMachineTerm::var(Variable(42));
+    let guard = StoredConditionTerm::int32_equal(word.clone(), OldMachineTerm::constant(0));
     let condition = SpecProposition::Comparison {
-        left: SpecExpression::Value(CValue::Int32(word)),
-        operator: CComparisonOperator::Equal,
-        right: SpecExpression::Value(int32(0)),
+        left: SpecExpression::value(crate::kernel::int32(word)),
+        operator: ComparisonOperator::Equal,
+        right: SpecExpression::value(int32(0)),
     };
     for mode in 0..3 {
         let guarded = mode == 0;
         let matched = mode == 2;
-        let definition = CCompositeResourceDefinition::new(
+        let definition = CompositeResourceDefinition::new(
             "cell",
             vec![],
             guarded.then(|| condition.clone()),
@@ -1292,12 +1470,12 @@ fn return_instance_guard_and_body_cannot_use_sibling_assumptions() {
         )
         .with_instance_schema(Some(schema.clone()))
         .with_resource_match_body(matched.then(|| {
-            CResourceMatchBody {
+            ResourceMatchBody {
                 field_index: 1,
                 algebraic_type: ty.clone(),
                 arms: ["Left", "Right"]
                     .into_iter()
-                    .map(|variant| CResourceMatchArm {
+                    .map(|variant| ResourceMatchArm {
                         children: vec![],
                         variant: variant.into(),
                         bindings: vec![],
@@ -1309,30 +1487,33 @@ fn return_instance_guard_and_body_cannot_use_sibling_assumptions() {
                     .collect(),
             }
         }));
-        let selected = CResourceFact::own(CResource::Instance(instance.clone()));
-        let before = CState::new()
+        let selected = ResourceFact::own(Resource::Instance(instance.clone()));
+        let before = ExecutionState::new()
             .with_resource_context(ResourceContext::new().unchecked_with_fact(selected.clone()));
         let case_fact = |variant: &str| {
             Proposition::Equal(
-                Term::Algebraic(model.clone()),
-                Term::Algebraic(AlgebraicTerm {
-                    algebraic_type: ty.clone(),
-                    node: AlgebraicTermNode::Constructor {
-                        variant: variant.into(),
-                        fields: vec![],
-                    },
-                }),
+                Term::Algebraic(model.clone().into()),
+                Term::Algebraic(
+                    AlgebraicTerm {
+                        algebraic_type: ty.clone(),
+                        node: AlgebraicTermNode::Constructor {
+                            variant: variant.into(),
+                            fields: vec![],
+                        },
+                    }
+                    .into(),
+                ),
             )
         };
-        let left = ProofFacts::default().with_fact(if matched {
+        let left = PureFactStore::default().with_fact(if matched {
             case_fact("Left")
         } else {
-            Proposition::ConditionIs(guard.clone(), true)
+            Proposition::condition_is(guard.clone(), true)
         });
-        let right = ProofFacts::default().with_fact(if matched {
+        let right = PureFactStore::default().with_fact(if matched {
             case_fact("Right")
         } else {
-            Proposition::ConditionIs(guard.clone(), false)
+            Proposition::condition_is(guard.clone(), false)
         });
         let (open, _) = crate::kernel::rewrite_resource_instance(
             &before,
@@ -1342,17 +1523,17 @@ fn return_instance_guard_and_body_cannot_use_sibling_assumptions() {
             true,
         )
         .unwrap();
-        let statement = CStatement::Return(CExpression::Value(int32(0)));
-        let function = c_function(CType::Int32, "test", vec![], statement.clone())
+        let statement = ProgramStatement::Return(ProgramExpression::value(int32(0)));
+        let function = program_function(ProgramType::Int32, "test", vec![], statement.clone())
             .with_composite_resource_definitions(vec![definition]);
         let mut core = ExecutionProofCore::at_entry(before, ExecutionFrontier::default());
-        let mut trace = PersistentSequence::default();
+        let mut trace = ExecutionEvidence::default();
         trace.push(CheckedExecutionEvent::Statement(Theorem::new(
-            Proposition::CStatementVerifies {
+            Proposition::ProgramStatementVerifies {
                 state: Box::new(open.clone()),
                 statement: Box::new(statement),
-                outcome: CStatementOutcome::Return {
-                    value: int32(0),
+                outcome: StatementOutcome::Return {
+                    value: int32(0).into(),
                     state: Box::new(open),
                 },
             },
@@ -1386,27 +1567,25 @@ fn return_instance_guard_and_body_cannot_use_sibling_assumptions() {
     }
 }
 
-fn condition_event(state: &CState, condition: &CExpression, value: bool) -> CheckedExecutionEvent {
-    CheckedExecutionEvent::Condition(Theorem::new(Proposition::CConditionEvaluates {
+fn condition_event(
+    state: &ExecutionState,
+    condition: &ProgramExpression,
+    value: bool,
+) -> CheckedExecutionEvent {
+    CheckedExecutionEvent::Condition(Theorem::new(Proposition::ProgramConditionEvaluates {
         state: Box::new(state.clone()),
         condition: condition.clone(),
-        outcome: CConditionOutcome::Value(value),
+        outcome: ConditionOutcome::Value(value),
     }))
 }
 
 #[test]
 fn checked_call_event_must_name_a_call_introduced_by_its_statement() {
     let assumptions = PureFactContext::new();
-    let pointer = Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let range = CMemoryRange::new(
-        pointer,
-        Bitvector32Term::Constant(0),
-        Bitvector32Term::Constant(1),
-    );
-    let before = CState::new().with_memory(CMemory::new().with_block("arg-memory", 4));
+    let pointer = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+    let range = crate::kernel::test_terms::int32_literal_range(pointer, 0, 1);
+    let before =
+        ExecutionState::new().with_memory(SymbolicMemory::new().with_block("arg-memory", 4));
     let after = before
         .clone()
         .with_memory(before.memory().clone().with_call_memory_havoc(
@@ -1415,10 +1594,10 @@ fn checked_call_event_must_name_a_call_introduced_by_its_statement() {
             &assumptions,
             None,
         ));
-    let theorem = Theorem::new(Proposition::CStatementVerifies {
+    let theorem = Theorem::new(Proposition::ProgramStatementVerifies {
         state: Box::new(before.clone()),
-        statement: Box::new(CStatement::Skip),
-        outcome: CStatementOutcome::Normal(Box::new(after)),
+        statement: Box::new(ProgramStatement::Skip),
+        outcome: StatementOutcome::Normal(Box::new(after)),
     });
     let views = statement_call_havoc_views(&theorem);
     let [view] = views.as_slice() else {
@@ -1440,7 +1619,7 @@ fn checked_call_event_must_name_a_call_introduced_by_its_statement() {
         &assumptions,
         None,
     );
-    let unrelated = CheckedCallEvent::new(crate::kernel::intern_c_memory(unrelated));
+    let unrelated = CheckedCallEvent::new(crate::kernel::intern_memory(unrelated));
     assert_eq!(
         validate_checked_event_shapes(&[
             CheckedExecutionEvent::Statement(theorem),
@@ -1453,9 +1632,9 @@ fn checked_call_event_must_name_a_call_introduced_by_its_statement() {
 
 #[test]
 fn checked_call_authority_is_path_local_across_forks() {
-    let ancestor_view = crate::kernel::intern_c_memory(CMemory::new());
-    let sibling_view = crate::kernel::intern_c_memory(
-        CMemory::new().with_block_without_derivation("local:sibling", 4),
+    let ancestor_view = crate::kernel::intern_memory(SymbolicMemory::new());
+    let sibling_view = crate::kernel::intern_memory(
+        SymbolicMemory::new().with_block_without_derivation("local:sibling", 4),
     );
     let mut ancestor = CheckedCallEvents::default();
     ancestor.new_event(ancestor_view);
@@ -1477,8 +1656,9 @@ fn checked_call_view_lookup_does_not_scan_unrelated_events() {
         let mut events = CheckedCallEvents::new();
         let mut selected = None;
         for index in 0..event_count {
-            let view = crate::kernel::intern_c_memory(
-                CMemory::new().with_block_without_derivation(format!("local:call-{index}"), 4),
+            let view = crate::kernel::intern_memory(
+                SymbolicMemory::new()
+                    .with_block_without_derivation(format!("local:call-{index}"), 4),
             );
             let event = events.new_event(view.clone());
             if index + 1 == event_count {
@@ -1500,13 +1680,16 @@ fn checked_call_view_lookup_does_not_scan_unrelated_events() {
 
 #[test]
 fn interface_pointer_congruence_preserves_scope_and_read_obligations() {
-    let a = Pointer::symbolic(Variable(95_700));
-    let b = Pointer::symbolic(Variable(95_701));
-    let c = Pointer::symbolic(Variable(95_702));
-    let equal = |a: Pointer, b: Pointer| {
-        Proposition::ConditionIs(crate::kernel::ConditionTerm::pointer_equal(a, b), true)
+    let a = Address::symbolic(Variable(95_700));
+    let b = Address::symbolic(Variable(95_701));
+    let c = Address::symbolic(Variable(95_702));
+    let equal = |a: Address, b: Address| {
+        Proposition::ConditionIs(
+            crate::kernel::StoredConditionTerm::address_equal(&a, &b),
+            true,
+        )
     };
-    let parent = ProofFacts::from_ordered(&[equal(a.clone(), b.clone())]);
+    let parent = PureFactStore::from_ordered(&[equal(a.clone(), b.clone())]);
     let arm = parent.with_fact(equal(b, c.clone()));
     let goal = equal(a.clone(), c.clone());
     assert!(checked_interface_pointer_equality(&arm, &goal));
@@ -1521,10 +1704,11 @@ fn interface_pointer_congruence_preserves_scope_and_read_obligations() {
     ));
     assert!(!checked_interface_pointer_equality(
         &arm,
-        &Proposition::CMemoryLoadable {
-            memory: CMemory::new(),
+        &Proposition::MemoryLoadable {
+            point: Default::default(),
+            memory: SymbolicMemory::new(),
             base: a,
-            bytes: Bitvector32Term::Constant(8),
+            bytes: (OldMachineTerm::constant(8)).into(),
             wide: false,
         }
     ));
@@ -1532,21 +1716,22 @@ fn interface_pointer_congruence_preserves_scope_and_read_obligations() {
 
 #[test]
 fn entry_interface_materialization_retains_source_and_does_not_rebind() {
-    let caller = CState::new();
-    let function = c_function(
-        CType::Int32,
+    let caller = ExecutionState::new();
+    let function = program_function(
+        ProgramType::Int32,
         "entry_interface",
-        vec![crate::kernel::c_parameter("n", CType::Int32)],
-        CStatement::Return(crate::kernel::c_variable("n")),
+        vec![crate::kernel::program_parameter("n", ProgramType::Int32)],
+        ProgramStatement::Return(crate::kernel::program_expression::variable("n")),
     );
-    let arguments = [CExpression::Value(int32(7))];
-    let bound = crate::kernel::c_function_entry_state(&caller, &function, &arguments).unwrap();
+    let arguments = [ProgramExpression::value(int32(7))];
+    let bound =
+        crate::kernel::program_function_entry_state(&caller, &function, &arguments).unwrap();
     let mut core = ExecutionProofCore::at_entry(caller.clone(), ExecutionFrontier::default());
     assert!(core.materialize_function_entry().is_err());
     core.record_checked_function_entry(&function, &arguments, &bound, PureFactContext::new())
         .unwrap();
     let mut unrelated = core.clone();
-    unrelated.evidence_state = Some(CState::new().with_local("different", int32(1)));
+    unrelated.evidence_state = Some(ExecutionState::new().with_local("different", int32(1)));
     assert!(unrelated.materialize_function_entry().is_err());
     core.materialize_function_entry().unwrap();
     assert_eq!(&*core.state, &bound);
@@ -1562,27 +1747,29 @@ fn entry_interface_materialization_retains_source_and_does_not_rebind() {
 
 #[test]
 fn checked_entry_accepts_only_body_annotations_with_identical_entry_metadata() {
-    let returned = CStatement::Return(CExpression::Value(CValue::Void));
-    let condition = CExpression::Value(int32(1));
-    let function = c_function(
-        CType::Void,
+    let returned = ProgramStatement::Return(ProgramExpression::value(ProgramValue::Void));
+    let condition = ProgramExpression::value(int32(1));
+    let function = program_function(
+        ProgramType::Void,
         "entry_annotations",
         Vec::new(),
-        crate::kernel::api::c_while(condition.clone(), Vec::new(), returned.clone()),
+        crate::kernel::api::program_while(condition.clone(), Vec::new(), returned.clone()),
     );
-    let caller = CState::new();
-    let state = crate::kernel::c_function_entry_state(&caller, &function, &[]).unwrap();
+    let caller = ExecutionState::new();
+    let state = crate::kernel::program_function_entry_state(&caller, &function, &[]).unwrap();
     let entry =
         CheckedFunctionEntry::check(&caller, &function, &[], &state, PureFactContext::new())
             .unwrap();
-    let annotated = function.clone().with_body(crate::kernel::api::c_while(
-        condition.clone(),
-        vec![Proposition::ConditionIs(
-            crate::kernel::ConditionTerm::Constant(true),
-            true,
-        )],
-        returned.clone(),
-    ));
+    let annotated = function
+        .clone()
+        .with_body(crate::kernel::api::program_while(
+            condition.clone(),
+            vec![Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::constant(true),
+                true,
+            )],
+            returned.clone(),
+        ));
     assert_ne!(annotated, function);
     assert_eq!(entry.trace_entry_state(&annotated, &[]), Some(&state));
     assert!(
@@ -1593,11 +1780,11 @@ fn checked_entry_accepts_only_body_annotations_with_identical_entry_metadata() {
     for changed in [
         annotated.clone().with_source_body(returned),
         annotated.clone().with_recursion_measure(vec![
-            crate::kernel::CRankingComponent::CExpression(condition),
+            crate::kernel::RankingComponent::ProgramExpression(condition),
         ]),
-        annotated.with_global_variables(vec![crate::kernel::CGlobal::new(
+        annotated.with_global_variables(vec![crate::kernel::Global::new(
             "g",
-            CType::Int32,
+            ProgramType::Int32,
             int32(7),
         )]),
     ] {
@@ -1607,31 +1794,27 @@ fn checked_entry_accepts_only_body_annotations_with_identical_entry_metadata() {
 
 #[test]
 fn checked_function_entry_rebase_rejects_semantic_memory_and_population_changes() {
-    let function = c_function(
-        CType::Void,
+    let function = program_function(
+        ProgramType::Void,
         "checked_entry",
         Vec::new(),
-        CStatement::Return(CExpression::Value(CValue::Void)),
+        ProgramStatement::Return(ProgramExpression::value(ProgramValue::Void)),
     )
-    .with_composite_resource_definitions(vec![
-        CCompositeResourceDefinition::authority_control(
-            "item",
-            Vec::new(),
-            None,
-            Vec::new(),
-            Vec::new(),
-        ),
-    ]);
-    let pointer = Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let caller = CState::new()
-        .with_memory(
-            CMemory::new().store(pointer.clone(), CValue::Int32(Bitvector32Term::Constant(1))),
-        )
+    .with_composite_resource_definitions(vec![CompositeResourceDefinition::authority_control(
+        "item",
+        Vec::new(),
+        None,
+        Vec::new(),
+        Vec::new(),
+    )]);
+    let pointer = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+    let caller = ExecutionState::new()
+        .with_memory(SymbolicMemory::new().store(
+            pointer.clone(),
+            crate::kernel::test_terms::int32_literal_value(1),
+        ))
         .with_observed_population_family("item");
-    let entry_state = crate::kernel::c_function_entry_state(&caller, &function, &[])
+    let entry_state = crate::kernel::program_function_entry_state(&caller, &function, &[])
         .expect("the empty argument list should bind");
     let checked = CheckedFunctionEntry::check(
         &caller,
@@ -1648,9 +1831,9 @@ fn checked_function_entry_rebase_rejects_semantic_memory_and_population_changes(
         Some(entry_state)
     );
 
-    let changed_memory = caller
-        .clone()
-        .with_memory(CMemory::new().store(pointer, CValue::Int32(Bitvector32Term::Constant(2))));
+    let changed_memory = caller.clone().with_memory(
+        SymbolicMemory::new().store(pointer, crate::kernel::test_terms::int32_literal_value(2)),
+    );
     assert!(
         checked
             .entry_state_for(&changed_memory, &function, &[], &assumptions)
@@ -1669,13 +1852,13 @@ fn checked_function_entry_rebase_rejects_semantic_memory_and_population_changes(
 
 #[test]
 fn checked_composite_events_reject_forged_resources_facts_memory_and_definitions() {
-    let child_spec = CResourceSpec::token(
-        CResourceAccessMode::Own,
+    let child_spec = ResourceSpec::token(
+        ResourceAccessMode::Own,
         "child".to_string(),
         Vec::new(),
         Vec::new(),
     );
-    let definition = CCompositeResourceDefinition::new(
+    let definition = CompositeResourceDefinition::new(
         "bundle",
         Vec::new(),
         None,
@@ -1683,90 +1866,52 @@ fn checked_composite_events_reject_forged_resources_facts_memory_and_definitions
         vec![child_spec],
         Vec::new(),
     );
-    let function = c_function(
-        CType::Void,
+    let function = program_function(
+        ProgramType::Void,
         "resource_events",
         Vec::new(),
-        CStatement::Return(CExpression::Value(CValue::Void)),
+        ProgramStatement::Return(ProgramExpression::value(ProgramValue::Void)),
     )
     .with_composite_resource_definitions(vec![definition.clone()]);
-    let selected = CResourceFact::own_composite("bundle".to_string(), Vec::new());
-    let child = CResourceFact::own_token("child".to_string(), Vec::new());
-    let child_view = CResourceFact::view_token("child".to_string(), Vec::new());
-    let before = CState::new()
+    let selected = ResourceFact::own_composite("bundle".to_string(), Vec::new());
+    let child = ResourceFact::own_token("child".to_string(), Vec::new());
+    let child_view = ResourceFact::view_token("child".to_string(), Vec::new());
+    let before = ExecutionState::new()
         .with_resource_context(ResourceContext::new().unchecked_with_fact(selected.clone()));
-    let facts = ProofFacts::default();
+    let facts = PureFactStore::default();
 
-    let observed = before.clone().with_resource_context(
-        before
-            .resources()
-            .clone()
-            .unchecked_with_supported_facts(&selected, [child_view.clone()]),
-    );
-    let observation = CheckedResourceObservation::check(
+    let observation = CheckedResourceObservation::certify(
         &function,
         &before,
         &facts,
         &selected,
-        &observed,
         &facts,
         &PersistentOrderedSet::default(),
         &CheckedCallEvents::default(),
     )
     .expect("the exact one-layer child view should check");
 
-    let untracked_observation = before.clone().with_resource_context(
-        before
-            .resources()
-            .clone()
-            .unchecked_with_fact(child_view.clone()),
-    );
+    let support = before
+        .resources()
+        .first_exact_occurrence(&selected)
+        .unwrap();
     assert!(
-        CheckedResourceObservation::check(
-            &function,
-            &before,
-            &facts,
-            &selected,
-            &untracked_observation,
-            &facts,
-            &PersistentOrderedSet::default(),
-            &CheckedCallEvents::default(),
-        )
-        .is_err(),
-        "observation evidence must retain the owned support relation"
-    );
-
-    let forged_resource = observed.clone().with_resource_context(
-        observed
+        observation
+            .after_state
             .resources()
-            .clone()
-            .unchecked_with_fact(CResourceFact::view_token("forged".to_string(), Vec::new())),
+            .has_supported_projection(&child_view, support, &selected)
     );
-    assert!(
-        CheckedResourceObservation::check(
-            &function,
-            &before,
-            &facts,
-            &selected,
-            &forged_resource,
-            &facts,
-            &PersistentOrderedSet::default(),
-            &CheckedCallEvents::default(),
-        )
-        .is_err(),
-        "observation must not invent an unrelated child view"
-    );
-    let forged_fact = facts.with_fact(Proposition::ConditionIs(
-        crate::kernel::ConditionTerm::Constant(false),
+    assert_eq!(observation.after_state.memory(), before.memory());
+    let forged_fact = facts.with_fact(Proposition::condition_is(
+        crate::kernel::StoredConditionTerm::constant(false),
         true,
     ));
     assert!(
-        CheckedResourceObservation::check(
+        CheckedResourceObservation::certify(
             &function,
             &before,
             &facts,
             &selected,
-            &observed,
             &forged_fact,
             &PersistentOrderedSet::default(),
             &CheckedCallEvents::default(),
@@ -1774,28 +1919,6 @@ fn checked_composite_events_reject_forged_resources_facts_memory_and_definitions
         .is_err(),
         "observation must not invent an unrelated pure fact"
     );
-    let pointer = Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let changed_memory = observed
-        .clone()
-        .with_memory(CMemory::new().store(pointer, CValue::Int32(Bitvector32Term::Constant(1))));
-    assert!(
-        CheckedResourceObservation::check(
-            &function,
-            &before,
-            &facts,
-            &selected,
-            &changed_memory,
-            &facts,
-            &PersistentOrderedSet::default(),
-            &CheckedCallEvents::default(),
-        )
-        .is_err(),
-        "observation must not change C memory"
-    );
-
     let unfolded = before
         .clone()
         .with_resource_context(ResourceContext::new().unchecked_with_fact(child.clone()));
@@ -1809,29 +1932,28 @@ fn checked_composite_events_reject_forged_resources_facts_memory_and_definitions
         &CheckedCallEvents::default(),
     )
     .expect("the exact folded-to-body representation change should check");
-    let variable = Bitvector32Term::Variable(Variable(400));
-    let strong = Proposition::ConditionIs(
-        crate::kernel::ConditionTerm::signed_greater_than(
-            variable.clone(),
-            Bitvector32Term::Constant(0),
-        ),
+    let variable = OldMachineTerm::var(Variable(400));
+    let strong = Proposition::condition_is(
+        StoredConditionTerm::signed_greater_than(variable.clone(), OldMachineTerm::constant(0)),
         true,
     );
-    let weak = Proposition::ConditionIs(
-        crate::kernel::ConditionTerm::signed_greater_equal(variable, Bitvector32Term::Constant(0)),
+    let weak = Proposition::condition_is(
+        StoredConditionTerm::signed_greater_equal(variable, OldMachineTerm::constant(0)),
         true,
     );
     let premise = facts.with_fact(strong);
     let derivable_delta = premise.with_fact(weak.clone());
-    assert!(premise.assumptions().proves(&weak));
+    assert!(crate::kernel::search::ProofSearch::proves(
+        premise.assumptions(),
+        &weak
+    ));
     assert!(!premise.assumptions().proves_exact(&weak));
     assert!(
-        CheckedResourceObservation::check(
+        CheckedResourceObservation::certify(
             &function,
             &before,
             &premise,
             &selected,
-            &observed,
             &derivable_delta,
             &PersistentOrderedSet::default(),
             &CheckedCallEvents::default(),
@@ -1840,13 +1962,13 @@ fn checked_composite_events_reject_forged_resources_facts_memory_and_definitions
         "observation must not discover an unrecorded implication"
     );
 
-    let changed_definition = c_function(
-        CType::Void,
+    let changed_definition = program_function(
+        ProgramType::Void,
         "resource_events",
         Vec::new(),
-        CStatement::Return(CExpression::Value(CValue::Void)),
+        ProgramStatement::Return(ProgramExpression::value(ProgramValue::Void)),
     )
-    .with_composite_resource_definitions(vec![CCompositeResourceDefinition::new(
+    .with_composite_resource_definitions(vec![CompositeResourceDefinition::new(
         "bundle",
         Vec::new(),
         None,
@@ -1867,416 +1989,15 @@ fn checked_composite_events_reject_forged_resources_facts_memory_and_definitions
 }
 
 #[test]
-fn checked_join_effects_require_exact_arm_deltas_and_summarize_alternatives() {
-    let before = CState::new();
-    let left_pointer = Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let right_pointer = Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::Constant(4),
-    };
-    let left = before.clone().with_memory(
-        before
-            .memory()
-            .clone()
-            .store(left_pointer.clone(), crate::kernel::int64(1)),
-    );
-    let right = before.clone().with_memory(
-        before
-            .memory()
-            .clone()
-            .store(right_pointer.clone(), int32(2)),
-    );
-    let left_effect = ExecutionPureFact::certified(Proposition::CMemoryMutatesOnly {
-        before: before.memory().clone(),
-        after: left.memory().clone(),
-        writes: vec![(left_pointer.clone(), 8)],
-    });
-    let right_effect = ExecutionPureFact::certified(Proposition::CMemoryMutatesOnly {
-        before: before.memory().clone(),
-        after: right.memory().clone(),
-        writes: vec![(right_pointer.clone(), 4)],
-    });
-    let parent = ExecutionProofCore::at_entry(before.clone(), ExecutionFrontier::default());
-    let mut left_core = parent.clone();
-    left_core.state = left.clone().into();
-    left_core.effect_facts.push(left_effect.clone());
-    let mut right_core = parent.clone();
-    right_core.state = right.clone().into();
-    right_core.effect_facts.push(right_effect.clone());
-
-    assert!(!arm_effect_deltas_are_exact(
-        &parent,
-        [&left_core, &right_core],
-        [&[], &[]],
-    ));
-    let supplied = [
-        std::slice::from_ref(&left_effect),
-        std::slice::from_ref(&right_effect),
-    ];
-    assert!(arm_effect_deltas_are_exact(
-        &parent,
-        [&left_core, &right_core],
-        supplied,
-    ));
-
-    let joined =
-        crate::kernel::abstract_c_state_for_interface_join_across(&left, &[&left, &right], 0)
-            .expect("alternative memories should have one deterministic abstraction")
-            .state;
-    let facts = ProofFacts::default();
-    let summaries = checked_interface_effect_facts(
-        &before,
-        &joined,
-        [&left_core, &right_core],
-        [&facts, &facts],
-        supplied,
-    )
-    .expect("the two exact alternative stores should summarize");
-    assert!(matches!(
-        summaries.to_vec().as_slice(),
-        [fact] if matches!(
-            fact.proposition(),
-            Proposition::CMemoryMutatesOnly { before: effect_before, after, writes }
-                if effect_before == before.memory()
-                    && after == joined.memory()
-                    && writes == &vec![(left_pointer, 8), (right_pointer, 4)]
-        )
-    ));
-}
-
-#[test]
-fn checked_interface_effects_reject_uncertified_memory_effects() {
-    let before = CState::new();
-    let pointer = Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let after = before
-        .clone()
-        .with_memory(before.memory().clone().store(pointer.clone(), int32(1)));
-    let effect = ExecutionPureFact::new(Proposition::CMemoryMutatesOnly {
-        before: before.memory().clone(),
-        after: after.memory().clone(),
-        writes: vec![(pointer, 4)],
-    });
-    let parent = ExecutionProofCore::at_entry(before.clone(), ExecutionFrontier::default());
-    let mut changed_core = parent.clone();
-    changed_core.state = after.clone().into();
-    changed_core.effect_facts.push(effect.clone());
-
-    assert_eq!(
-        checked_interface_effect_facts(
-            &before,
-            &after,
-            [&changed_core, &parent],
-            [&ProofFacts::default(), &ProofFacts::default()],
-            [std::slice::from_ref(&effect), &[]],
-        ),
-        Err("an interface arm contains an uncertified memory effect")
-    );
-}
-
-#[test]
-fn checked_interface_effects_require_memory_diff_coverage() {
-    let before = CState::new();
-    let changed_pointer = Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::Constant(4),
-    };
-    let declared_pointer = Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let after = before.clone().with_memory(
-        before
-            .memory()
-            .clone()
-            .store(changed_pointer.clone(), int32(1)),
-    );
-    let parent = ExecutionProofCore::at_entry(before.clone(), ExecutionFrontier::default());
-
-    let mutation = ExecutionPureFact::certified(Proposition::CMemoryMutatesOnly {
-        before: before.memory().clone(),
-        after: after.memory().clone(),
-        writes: vec![(declared_pointer.clone(), 4)],
-    });
-    let mut mutation_core = parent.clone();
-    mutation_core.state = after.clone().into();
-    mutation_core.effect_facts.push(mutation.clone());
-    assert_eq!(
-        checked_interface_effect_facts(
-            &before,
-            &after,
-            [&mutation_core, &parent],
-            [&ProofFacts::default(), &ProofFacts::default()],
-            [std::slice::from_ref(&mutation), &[]],
-        ),
-        Err("an interface arm memory effect does not cover its memory diff")
-    );
-
-    let summary = ExecutionPureFact::certified(Proposition::CMemoryEffectSummary {
-        before: before.memory().clone(),
-        after: after.memory().clone(),
-        mutable_ranges: vec![CMemoryRange::new(
-            declared_pointer.clone(),
-            Bitvector32Term::Constant(0),
-            Bitvector32Term::Constant(1),
-        )],
-    });
-    let mut summary_core = parent.clone();
-    summary_core.state = after.clone().into();
-    summary_core.effect_facts.push(summary.clone());
-    assert_eq!(
-        checked_interface_effect_facts(
-            &before,
-            &after,
-            [&summary_core, &parent],
-            [&ProofFacts::default(), &ProofFacts::default()],
-            [std::slice::from_ref(&summary), &[]],
-        ),
-        Err("an interface arm memory effect does not cover its memory diff")
-    );
-
-    let erased_before =
-        CState::new().with_memory(CMemory::new().store(changed_pointer.clone(), int32(1)));
-    let erased_after = erased_before.clone().with_memory(
-        erased_before
-            .memory()
-            .clone()
-            .without_cell(&changed_pointer),
-    );
-    let erased_parent =
-        ExecutionProofCore::at_entry(erased_before.clone(), ExecutionFrontier::default());
-    let erased_summary = ExecutionPureFact::certified(Proposition::CMemoryEffectSummary {
-        before: erased_before.memory().clone(),
-        after: erased_after.memory().clone(),
-        mutable_ranges: vec![CMemoryRange::new(
-            declared_pointer.clone(),
-            Bitvector32Term::Constant(0),
-            Bitvector32Term::Constant(1),
-        )],
-    });
-    let mut erased_core = erased_parent.clone();
-    erased_core.state = erased_after.clone().into();
-    erased_core.effect_facts.push(erased_summary.clone());
-    assert_eq!(
-        checked_interface_effect_facts(
-            &erased_before,
-            &erased_after,
-            [&erased_core, &erased_parent],
-            [&ProofFacts::default(), &ProofFacts::default()],
-            [std::slice::from_ref(&erased_summary), &[]],
-        ),
-        Err("an interface arm memory effect does not cover its memory diff")
-    );
-}
-
-#[test]
-fn conditional_heap_free_is_checked_as_a_guarded_lifetime_join() {
-    let allocation_base = Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let before = CState::new().with_memory(
-        CMemory::new()
-            .with_heap_allocation_claim(allocation_base.clone(), 16)
-            .expect("the allocation claim should be fresh"),
-    );
-    let freed = before.clone().with_memory(
-        before
-            .memory()
-            .clone()
-            .free_heap_block(&allocation_base, &PureFactContext::new())
-            .expect("the freed arm should retire the allocation"),
-    );
-    let retained = before.clone();
-    let parent = ExecutionProofCore::at_entry(before.clone(), ExecutionFrontier::default());
-    let free_effect = ExecutionPureFact::certified(Proposition::CHeapAllocationFreed {
-        before: before.memory().clone(),
-        after: freed.memory().clone(),
-        allocation_base: allocation_base.clone(),
-        bytes: Bitvector32Term::Constant(16),
-    });
-    let mut freed_core = parent.clone();
-    freed_core.state = freed.clone().into();
-    freed_core.effect_facts.push(free_effect.clone());
-    let retained_core = parent.clone();
-    let siblings = [&freed, &retained];
-    let joined = crate::kernel::abstract_c_state_for_interface_join_across(&freed, &siblings, 0)
-        .expect("the conditional heap states should abstract")
-        .state;
-    let facts = ProofFacts::default();
-    let summaries = checked_interface_effect_facts(
-        &before,
-        &joined,
-        [&freed_core, &retained_core],
-        [&facts, &facts],
-        [std::slice::from_ref(&free_effect), &[]],
-    )
-    .expect("a conditional free should be checked at the branch boundary");
-    assert!(summaries.is_empty());
-
-    let function = c_function(
-        CType::Void,
-        "conditional_heap_free",
-        Vec::new(),
-        CStatement::Return(CExpression::Value(CValue::Void)),
-    );
-    let free_facts = [
-        Vec::new(),
-        vec![CResourceFact::own_allocation(allocation_base.clone(), 16)],
-    ];
-    let states = [&freed, &retained];
-    assert!(interface_resources_guard_heap_frees(
-        &function,
-        &free_facts,
-        states,
-        [&facts, &facts],
-        &conditional_heap_frees([std::slice::from_ref(&free_effect), &[],]),
-    ));
-    assert!(!interface_resources_guard_heap_frees(
-        &function,
-        &[Vec::new(), Vec::new()],
-        states,
-        [&facts, &facts],
-        &conditional_heap_frees([std::slice::from_ref(&free_effect), &[],]),
-    ));
-}
-
-#[test]
-fn ground_comparison_premises_check_signed_literals_and_both_polarities() {
-    use crate::kernel::ConditionTerm;
-    for left in [i32::MIN, -1, 0, 1, i32::MAX] {
-        for right in [i32::MIN, -1, 0, 1, i32::MAX] {
-            let l = Box::new(Bitvector32Term::Constant(left as u32));
-            let r = Box::new(Bitvector32Term::Constant(right as u32));
-            for (condition, actual) in [
-                (
-                    ConditionTerm::Bitvector32SignedLessThan(l.clone(), r.clone()),
-                    left < right,
-                ),
-                (
-                    ConditionTerm::Bitvector32SignedLessEqual(l.clone(), r.clone()),
-                    left <= right,
-                ),
-                (
-                    ConditionTerm::Bitvector32SignedGreaterThan(l.clone(), r.clone()),
-                    left > right,
-                ),
-                (
-                    ConditionTerm::Bitvector32SignedGreaterEqual(l.clone(), r.clone()),
-                    left >= right,
-                ),
-                (
-                    ConditionTerm::Bitvector32Equal(l.clone(), r.clone()),
-                    left == right,
-                ),
-            ] {
-                assert!(ground_comparison_premise_holds(&Proposition::ConditionIs(
-                    condition.clone(),
-                    actual
-                )));
-                assert!(!ground_comparison_premise_holds(&Proposition::ConditionIs(
-                    condition, !actual
-                )));
-            }
-        }
-    }
-    // Literal sums canonicalize when constructed; a symbolic operand
-    // keeps this an actual compound term at the checking boundary.
-    let symbolic_expression = Proposition::ConditionIs(
-        ConditionTerm::Bitvector32Equal(
-            Box::new(Bitvector32Term::Add(
-                Box::new(Bitvector32Term::Variable(crate::kernel::Variable(990))),
-                Box::new(Bitvector32Term::Constant(1)),
-            )),
-            Box::new(Bitvector32Term::Constant(1)),
-        ),
-        true,
-    );
-    assert!(!ground_comparison_premise_holds(&symbolic_expression));
-}
-
-#[test]
-fn checked_event_premises_require_exact_facts_or_ground_comparisons() {
-    use crate::kernel::{ConditionTerm, Variable};
-    let theorem = |premise| {
-        Theorem::new(Proposition::Implies(
-            Box::new(premise),
-            Box::new(Proposition::ConditionIs(
-                ConditionTerm::Constant(true),
-                true,
-            )),
-        ))
-    };
-    let required = Proposition::ConditionIs(
-        ConditionTerm::Bitvector32SignedGreaterEqual(
-            Box::new(Bitvector32Term::Variable(Variable(991))),
-            Box::new(Bitvector32Term::Constant(0)),
-        ),
-        true,
-    );
-    let stronger = Proposition::ConditionIs(
-        ConditionTerm::Bitvector32SignedGreaterThan(
-            Box::new(Bitvector32Term::Variable(Variable(991))),
-            Box::new(Bitvector32Term::Constant(0)),
-        ),
-        true,
-    );
-    let empty = ProofFacts::default();
-    assert!(!checked_evidence_premises_hold(
-        &theorem(required.clone()),
-        &empty
-    ));
-    assert!(checked_evidence_premises_hold(
-        &theorem(required.clone()),
-        &empty.with_fact(required.clone())
-    ));
-    let derived = empty.with_fact(stronger);
-    assert!(
-        derived.assumptions().proves(&required),
-        "the retired fallback would find this proof"
-    );
-    assert!(!checked_evidence_premises_hold(
-        &theorem(required.clone()),
-        &derived
-    ));
-    let unrelated = empty.with_fact(Proposition::ConditionIs(
-        ConditionTerm::Variable(Variable(992)),
-        true,
-    ));
-    assert!(!checked_evidence_premises_hold(
-        &theorem(required),
-        &unrelated
-    ));
-    for (left, right, accepted) in [(1, 1, true), (0, 1, false)] {
-        let premise = Proposition::ConditionIs(
-            ConditionTerm::Bitvector32SignedGreaterEqual(
-                Box::new(Bitvector32Term::Constant(left)),
-                Box::new(Bitvector32Term::Constant(right)),
-            ),
-            true,
-        );
-        assert_eq!(
-            checked_evidence_premises_hold(&theorem(premise), &empty),
-            accepted
-        );
-    }
-}
-
-#[test]
 fn checked_condition_evidence_preserves_the_tail_for_empty_if_arms() {
-    let state = CState::new();
-    let condition = CExpression::Variable("x".to_string());
-    let branch = CStatement::If {
+    let state = ExecutionState::new();
+    let condition = ProgramExpression::Variable(("x".to_string()).into());
+    let branch = ProgramStatement::If {
         condition: condition.clone(),
-        then_branch: Box::new(CStatement::Skip),
-        else_branch: Box::new(CStatement::Skip),
+        then_branch: Box::new(ProgramStatement::Skip),
+        else_branch: Box::new(ProgramStatement::Skip),
     };
-    let tail = CStatement::Return(CExpression::Variable("x".to_string()));
+    let tail = ProgramStatement::Return(ProgramExpression::Variable(("x".to_string()).into()));
     let source = prepend_checked_evidence_statement(branch, Some(tail.clone()));
 
     for value in [true, false] {
@@ -2294,13 +2015,13 @@ fn checked_condition_evidence_preserves_the_tail_for_empty_if_arms() {
 
 #[test]
 fn checked_condition_evidence_rejects_a_different_source_condition() {
-    let state = CState::new();
-    let source_condition = CExpression::Variable("x".to_string());
-    let theorem_condition = CExpression::Variable("y".to_string());
-    let source = CStatement::If {
+    let state = ExecutionState::new();
+    let source_condition = ProgramExpression::Variable(("x".to_string()).into());
+    let theorem_condition = ProgramExpression::Variable(("y".to_string()).into());
+    let source = ProgramStatement::If {
         condition: source_condition,
-        then_branch: Box::new(CStatement::Skip),
-        else_branch: Box::new(CStatement::Skip),
+        then_branch: Box::new(ProgramStatement::Skip),
+        else_branch: Box::new(ProgramStatement::Skip),
     };
     assert!(
         check_evidence_events(
@@ -2314,29 +2035,33 @@ fn checked_condition_evidence_rejects_a_different_source_condition() {
 
 #[test]
 fn a_summarized_loop_matches_only_a_less_annotated_source_loop() {
-    fn loop_statement(invariant: Vec<Proposition>, body: CStatement) -> CStatement {
-        CStatement::While {
-            condition: CExpression::Variable("c".to_string()),
+    fn loop_statement(invariant: Vec<Proposition>, body: ProgramStatement) -> ProgramStatement {
+        ProgramStatement::Loop {
+            test: crate::kernel::LoopTestRegion::expression(
+                ProgramExpression::Variable(("c".to_string()).into()),
+                crate::kernel::LoopTestPosition::BeforeBody,
+            ),
+            update: None,
             invariant,
             invariant_checks: Vec::new(),
             effect_checks: Vec::new(),
             resource_specs: Vec::new(),
             ranking_measures: Vec::new(),
             structural_measure: None,
-            do_while: false,
             backedge_target: None,
             natural_exit_target: None,
             body: Box::new(body),
         }
     }
-    let clause = Proposition::ConditionIs(
-        crate::kernel::ConditionTerm::Bitvector32SignedGreaterEqual(
-            Box::new(Bitvector32Term::Constant(0)),
-            Box::new(Bitvector32Term::Constant(0)),
+    let clause = Proposition::condition_is(
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::MachineIntegerType::Int32,
+            crate::kernel::CompareRelation::GreaterEqual,
+            [&OldMachineTerm::constant(0), &OldMachineTerm::constant(0)],
         ),
         true,
     );
-    let body = CStatement::Skip;
+    let body = ProgramStatement::Skip;
     let bare = loop_statement(Vec::new(), body.clone());
     let annotated = loop_statement(vec![clause], body.clone());
 
@@ -2350,42 +2075,53 @@ fn a_summarized_loop_matches_only_a_less_annotated_source_loop() {
     assert!(!checked_source_statement_matches(&bare, &annotated));
     // The C itself is still exact.
     assert!(!checked_source_statement_matches(
-        &loop_statement(Vec::new(), CStatement::Break),
+        &loop_statement(Vec::new(), ProgramStatement::Break),
         &bare
     ));
     let mut other_condition = bare.clone();
-    if let CStatement::While { condition, .. } = &mut other_condition {
-        *condition = CExpression::Variable("d".to_string());
+    if let ProgramStatement::Loop {
+        test: loop_test, ..
+    } = &mut other_condition
+    {
+        *loop_test = crate::kernel::LoopTestRegion::expression(
+            ProgramExpression::Variable(("d".to_string()).into()),
+            loop_test.position,
+        );
     }
     assert!(!checked_source_statement_matches(&other_condition, &bare));
     let mut do_while = bare.clone();
-    if let CStatement::While { do_while: flag, .. } = &mut do_while {
-        *flag = true;
+    if let ProgramStatement::Loop {
+        test: loop_test, ..
+    } = &mut do_while
+    {
+        loop_test.position = crate::kernel::LoopTestPosition::AfterBody;
     }
     assert!(!checked_source_statement_matches(&do_while, &bare));
     // Only loops have proof clauses; nothing else relaxes.
     assert!(!checked_source_statement_matches(
-        &CStatement::Skip,
-        &CStatement::Break
+        &ProgramStatement::Skip,
+        &ProgramStatement::Break
     ));
 }
 
 #[test]
 fn checked_branch_join_accepts_empty_arms_only_at_the_artifact_tail() {
-    let function = c_function(
-        CType::Void,
+    let function = program_function(
+        ProgramType::Void,
         "branch",
         Vec::new(),
-        CStatement::Return(CExpression::Value(CValue::Void)),
+        ProgramStatement::Return(ProgramExpression::value(ProgramValue::Void)),
     );
-    let state = CState::new();
-    let condition = CExpression::Variable("x".to_string());
-    let branch_statement = CStatement::If {
+    let state = ExecutionState::new();
+    let condition = ProgramExpression::Variable(("x".to_string()).into());
+    let branch_statement = ProgramStatement::If {
         condition: condition.clone(),
-        then_branch: Box::new(CStatement::Skip),
-        else_branch: Box::new(CStatement::Skip),
+        then_branch: Box::new(ProgramStatement::Skip),
+        else_branch: Box::new(ProgramStatement::Skip),
     };
-    let continuation = Some(CStatement::Return(CExpression::Variable("x".to_string())));
+    let continuation = Some(ProgramStatement::Return(ProgramExpression::Variable(
+        ("x".to_string()).into(),
+    )));
     let then_theorem = match condition_event(&state, &condition, true) {
         CheckedExecutionEvent::Condition(theorem) => theorem,
         _ => unreachable!(),
@@ -2394,7 +2130,7 @@ fn checked_branch_join_accepts_empty_arms_only_at_the_artifact_tail() {
         CheckedExecutionEvent::Condition(theorem) => theorem,
         _ => unreachable!(),
     };
-    let root_facts = ProofFacts::default();
+    let root_facts = PureFactStore::default();
     let split = CheckedBranchSplit {
         state: state.clone(),
         branch_statement,
@@ -2403,13 +2139,13 @@ fn checked_branch_join_accepts_empty_arms_only_at_the_artifact_tail() {
         root_facts: root_facts.clone(),
         paths: vec![
             CheckedBranchPath {
-                outcome: CConditionOutcome::Value(true),
+                outcome: ConditionOutcome::Value(true),
                 facts: Vec::new().into(),
                 obligations: Vec::new(),
                 theorem: then_theorem.clone(),
             },
             CheckedBranchPath {
-                outcome: CConditionOutcome::Value(false),
+                outcome: ConditionOutcome::Value(false),
                 facts: Vec::new().into(),
                 obligations: Vec::new(),
                 theorem: else_theorem.clone(),
@@ -2418,7 +2154,7 @@ fn checked_branch_join_accepts_empty_arms_only_at_the_artifact_tail() {
     };
     let parent = ExecutionProofCore::at_entry(state.clone(), ExecutionFrontier::default());
     let at_branch = FrontierPosition::StatementEntry {
-        remaining: Arc::new(crate::kernel::c_seq(
+        remaining: Arc::new(crate::kernel::program_seq(
             split.branch_statement.clone(),
             split.continuation.clone().expect("a continuation"),
         )),
@@ -2489,29 +2225,29 @@ fn checked_branch_join_accepts_empty_arms_only_at_the_artifact_tail() {
 
 #[test]
 fn branch_split_obligations_require_evidence_on_each_named_arm() {
-    use crate::kernel::{ConditionTerm, ProofObligation};
-    let state = CState::new();
-    let condition = CExpression::Value(int32(1));
-    let x = Bitvector32Term::Variable(Variable(930_000));
-    let strong = Proposition::ConditionIs(
-        ConditionTerm::signed_greater_than(x.clone(), Bitvector32Term::Constant(0)),
+    use crate::kernel::ProofObligation;
+    let state = ExecutionState::new();
+    let condition = ProgramExpression::value(int32(1));
+    let x = OldMachineTerm::var(Variable(930_000));
+    let strong = Proposition::condition_is(
+        StoredConditionTerm::signed_greater_than(x.clone(), OldMachineTerm::constant(0)),
         true,
     );
-    let required = Proposition::ConditionIs(
-        ConditionTerm::signed_greater_equal(x, Bitvector32Term::Constant(0)),
+    let required = Proposition::condition_is(
+        StoredConditionTerm::signed_greater_equal(x, OldMachineTerm::constant(0)),
         true,
     );
-    let root = ProofFacts::default().with_fact(strong);
+    let root = PureFactStore::default().with_fact(strong);
     let theorems = [true, false].map(|value| match condition_event(&state, &condition, value) {
         CheckedExecutionEvent::Condition(theorem) => theorem,
         _ => unreachable!(),
     });
     let split = CheckedBranchSplit {
         state: state.clone(),
-        branch_statement: CStatement::If {
+        branch_statement: ProgramStatement::If {
             condition: condition.clone(),
-            then_branch: Box::new(CStatement::Skip),
-            else_branch: Box::new(CStatement::Skip),
+            then_branch: Box::new(ProgramStatement::Skip),
+            else_branch: Box::new(ProgramStatement::Skip),
         },
         continuation: None,
         condition: condition.clone(),
@@ -2520,7 +2256,7 @@ fn branch_split_obligations_require_evidence_on_each_named_arm() {
             .into_iter()
             .enumerate()
             .map(|(index, value)| CheckedBranchPath {
-                outcome: CConditionOutcome::Value(value),
+                outcome: ConditionOutcome::Value(value),
                 facts: Vec::new().into(),
                 obligations: vec![ProofObligation::new(required.clone())],
                 theorem: theorems[index].clone(),
@@ -2554,8 +2290,8 @@ fn branch_split_obligations_require_evidence_on_each_named_arm() {
         !validate([Some(&exact), None]),
         "an omitted arm is not exhaustive"
     );
-    let unrelated = ProofFacts::default().with_fact(Proposition::ConditionIs(
-        ConditionTerm::Constant(true),
+    let unrelated = PureFactStore::default().with_fact(Proposition::condition_is(
+        crate::kernel::StoredConditionTerm::constant(true),
         true,
     ));
     assert!(
@@ -2566,23 +2302,21 @@ fn branch_split_obligations_require_evidence_on_each_named_arm() {
 
 #[test]
 fn interface_logical_read_does_not_establish_validity() {
-    use crate::kernel::{CPointerValue, SpecMemory};
-    let state = CState::new();
-    let pointer = crate::kernel::Pointer {
-        block: "interface_cell".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
+    use crate::kernel::{Pointer, SpecPoint};
+    let state = ExecutionState::new();
+    let pointer = Address::new("interface_cell".into(), AddressOffset::constant(0));
     let load = SpecExpression::MemoryLoad {
-        memory: SpecMemory::Current,
-        pointer: Box::new(SpecExpression::Value(CValue::Pointer(CPointerValue::new(
+        point: SpecPoint::Current,
+        pointer: Box::new(SpecExpression::value(ProgramValue::Pointer(Pointer::new(
             pointer,
-            CType::Int32Pointer,
+            ProgramType::Int32Pointer,
         )))),
-        value_type: CType::Int32,
+        value_type: ProgramType::Int32,
+        exact: false,
     };
     let spec = SpecProposition::Comparison {
         left: load.clone(),
-        operator: CComparisonOperator::Equal,
+        operator: ComparisonOperator::Equal,
         right: load.clone(),
     };
     let path = interface_spec_paths(&spec, &state, &state, &PureFactContext::new())
@@ -2590,7 +2324,7 @@ fn interface_logical_read_does_not_establish_validity() {
         .remove(0);
     assert!(path.facts.is_empty());
     assert!(path.obligations.is_empty());
-    let mut facts = ProofFacts::default().with_fact(path.proposition.clone());
+    let mut facts = PureFactStore::default().with_fact(path.proposition.clone());
     for fact in &path.facts {
         facts = facts.with_fact(fact.proposition().clone());
     }
@@ -2623,7 +2357,7 @@ fn interface_logical_read_does_not_establish_validity() {
         1 + path.facts.len() + path.obligations.len()
     );
     assert!(checked.facts.shares_premises_with(&facts));
-    assert_eq!(checked.snapshot, state);
+    assert_eq!(checked.retained_state, state);
     assert_eq!(checked.reference, state);
     assert_eq!(checked.spec.as_ref(), &spec);
     let copy = checked.clone();
@@ -2637,24 +2371,23 @@ fn interface_logical_read_does_not_establish_validity() {
 
 #[test]
 fn interface_assertion_requires_an_available_proof_not_derivability() {
-    use crate::kernel::ConditionTerm;
-    let term = Bitvector32Term::Variable(Variable(949_000));
-    let state = CState::new().with_local("x", CValue::Int32(term.clone()));
+    let term = OldMachineTerm::var(Variable(949_000));
+    let state = ExecutionState::new().with_local("x", crate::kernel::int32(term.clone()));
     let spec = SpecProposition::Comparison {
-        left: SpecExpression::CExpression(CExpression::Variable("x".into())),
-        operator: CComparisonOperator::GreaterEqual,
-        right: SpecExpression::Value(int32(0)),
+        left: SpecExpression::ProgramExpression(ProgramExpression::Variable("x".into())),
+        operator: ComparisonOperator::GreaterEqual,
+        right: SpecExpression::value(int32(0)),
     };
-    let goal = Proposition::ConditionIs(
-        ConditionTerm::signed_greater_equal(term.clone(), Bitvector32Term::Constant(0)),
+    let goal = Proposition::condition_is(
+        StoredConditionTerm::signed_greater_equal(term.clone(), OldMachineTerm::constant(0)),
         true,
     );
-    let facts = ProofFacts::default().with_fact(Proposition::ConditionIs(
-        ConditionTerm::signed_greater_than(term, Bitvector32Term::Constant(0)),
+    let facts = PureFactStore::default().with_fact(Proposition::condition_is(
+        StoredConditionTerm::signed_greater_than(term, OldMachineTerm::constant(0)),
         true,
     ));
     assert!(
-        facts.assumptions().proves(&goal),
+        crate::kernel::search::ProofSearch::proves(facts.assumptions(), &goal),
         "the removed contextual checker could derive this consequence"
     );
     assert!(
@@ -2682,72 +2415,108 @@ fn interface_assertion_requires_an_available_proof_not_derivability() {
 }
 
 #[test]
-fn interface_load_definition_rejects_wrong_variable_address_and_snapshot() {
-    use crate::kernel::{CMemory, ConditionTerm, Pointer};
-    let memory = crate::kernel::intern_c_memory(CMemory::new());
-    let pointer = Pointer {
-        block: "interface_definition".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let variable = crate::kernel::eval::load_variable_for_cell(
-        &memory,
-        &pointer,
-        crate::kernel::LoadKind::Bits32,
-    );
-    let equation = |variable, memory, pointer| {
-        Proposition::ConditionIs(
-            ConditionTerm::Bitvector32Equal(
-                Box::new(Bitvector32Term::Variable(variable)),
-                Box::new(Bitvector32Term::MemoryLoad(
-                    memory,
-                    Box::new(pointer),
-                    crate::kernel::LoadKind::Bits32,
-                )),
-            ),
-            true,
-        )
-    };
-    let correct = equation(variable, memory.clone(), pointer.clone());
-    let definition = CheckedInterfaceLoadDefinition::check(&correct).unwrap();
-    assert!(definition.matches_goal_exactly(&correct));
-    let wrong_variable = equation(Variable(17), memory.clone(), pointer.clone());
-    let wrong_address = equation(
-        variable,
-        memory,
-        Pointer {
-            block: "other".into(),
-            offset: PointerOffsetTerm::Constant(0),
-        },
-    );
-    let wrong_snapshot = equation(
-        variable,
-        crate::kernel::intern_c_memory(CMemory::new().with_block("different", 4)),
-        pointer,
-    );
-    for wrong in [wrong_variable, wrong_address, wrong_snapshot] {
-        assert!(CheckedInterfaceLoadDefinition::check(&wrong).is_none());
-        assert!(!definition.matches_goal_exactly(&wrong));
+fn interface_successor_fact_checks_pay_for_exported_resources_once() {
+    use crate::instrumentation::{VerificationEvent, collect, measure_deterministic_work};
+
+    let arm = PureFactStore::default();
+    let written = std::collections::BTreeSet::new();
+    let assumptions = PureFactContext::new();
+    let memory = SymbolicMemory::new();
+    for size in [4usize, 16, 64] {
+        let ranges = (0..size)
+            .map(|index| {
+                crate::kernel::test_terms::int32_literal_range(
+                    Address::new(
+                        crate::kernel::AddressBase::ExternalArgument,
+                        AddressOffset::constant(index as i64 * 8),
+                    ),
+                    0,
+                    1,
+                )
+            })
+            .collect::<Vec<_>>();
+        let intrinsic = ranges
+            .iter()
+            .map(|range| range.loadable_fact(&memory, Default::default()))
+            .collect::<Vec<_>>();
+        let exported = ranges
+            .into_iter()
+            .map(ResourceFact::own_memory)
+            .collect::<Vec<_>>();
+        let check = |introduced: &[Proposition]| {
+            let ((result, work), events) = collect(|| {
+                measure_deterministic_work(|| {
+                    check_interface_successor_facts(
+                        introduced,
+                        [&arm, &arm],
+                        &written,
+                        &exported,
+                        &intrinsic,
+                        &assumptions,
+                    )
+                })
+            });
+            let assemblies = events
+                .iter()
+                .filter(|event| {
+                    matches!(
+                        event,
+                        VerificationEvent::OperationFinished { name, .. }
+                            if name == "branch interface exported composition"
+                    )
+                })
+                .count();
+            (result, work, assemblies)
+        };
+        let (result, intrinsic_work, assemblies) = check(&intrinsic);
+        assert!(result.is_ok());
+        assert_eq!(assemblies, 0);
+        assert!(
+            intrinsic_work <= 8 * size,
+            "{size} facts used {intrinsic_work} work"
+        );
+
+        let resources = ResourceContext::new_with_equalities(&assumptions)
+            .unchecked_with_facts(exported.iter().cloned());
+        let mut introduced = intrinsic.clone();
+        introduced.extend(resources.observable_facts_assuming_valid(&assumptions));
+        assert_eq!(introduced.len(), size + 1);
+        let (result, _, assemblies) = check(&introduced);
+        assert!(result.is_ok());
+        assert_eq!(assemblies, 1);
+
+        let with_unexported = resources
+            .unchecked_with_fact(ResourceFact::own_token("unexported".to_owned(), Vec::new()));
+        introduced.extend(with_unexported.observable_facts_assuming_valid(&assumptions));
+        let (result, _, assemblies) = check(&introduced);
+        assert_eq!(
+            result,
+            Err("the interface successor contains an unchecked new fact")
+        );
+        assert_eq!(assemblies, 1);
     }
 }
 
 #[test]
 fn interface_branch_constructs_resources_and_rejects_unproved_facts() {
-    let function = c_function(
-        CType::Void,
+    let function = program_function(
+        ProgramType::Void,
         "interface",
         Vec::new(),
-        CStatement::Return(CExpression::Value(CValue::Void)),
+        ProgramStatement::Return(ProgramExpression::value(ProgramValue::Void)),
     );
-    let state = CState::new()
+    let state = ExecutionState::new()
         .with_local("x", int32(7))
         .with_local("flag", int32(0));
-    let condition = CExpression::Variable("flag".to_string());
-    let branch_statement = CStatement::If {
+    let condition = ProgramExpression::Variable(("flag".to_string()).into());
+    let branch_statement = ProgramStatement::If {
         condition: condition.clone(),
-        then_branch: Box::new(CStatement::Skip),
-        else_branch: Box::new(CStatement::Skip),
+        then_branch: Box::new(ProgramStatement::Skip),
+        else_branch: Box::new(ProgramStatement::Skip),
     };
-    let continuation = Some(CStatement::Return(CExpression::Variable("x".to_string())));
+    let continuation = Some(ProgramStatement::Return(ProgramExpression::Variable(
+        ("x".to_string()).into(),
+    )));
     let then_theorem = match condition_event(&state, &condition, true) {
         CheckedExecutionEvent::Condition(theorem) => theorem,
         _ => unreachable!(),
@@ -2756,7 +2525,7 @@ fn interface_branch_constructs_resources_and_rejects_unproved_facts() {
         CheckedExecutionEvent::Condition(theorem) => theorem,
         _ => unreachable!(),
     };
-    let root_facts = ProofFacts::default();
+    let root_facts = PureFactStore::default();
     let split = CheckedBranchSplit {
         state: state.clone(),
         branch_statement,
@@ -2765,13 +2534,13 @@ fn interface_branch_constructs_resources_and_rejects_unproved_facts() {
         root_facts: root_facts.clone(),
         paths: vec![
             CheckedBranchPath {
-                outcome: CConditionOutcome::Value(true),
+                outcome: ConditionOutcome::Value(true),
                 facts: Vec::new().into(),
                 obligations: Vec::new(),
                 theorem: then_theorem.clone(),
             },
             CheckedBranchPath {
-                outcome: CConditionOutcome::Value(false),
+                outcome: ConditionOutcome::Value(false),
                 facts: Vec::new().into(),
                 obligations: Vec::new(),
                 theorem: else_theorem.clone(),
@@ -2780,7 +2549,7 @@ fn interface_branch_constructs_resources_and_rejects_unproved_facts() {
     };
     let parent = ExecutionProofCore::at_entry(state.clone(), ExecutionFrontier::default());
     let at_branch = FrontierPosition::StatementEntry {
-        remaining: Arc::new(crate::kernel::c_seq(
+        remaining: Arc::new(crate::kernel::program_seq(
             split.branch_statement.clone(),
             split.continuation.clone().expect("a continuation"),
         )),
@@ -2814,9 +2583,13 @@ fn interface_branch_constructs_resources_and_rejects_unproved_facts() {
     else_arm.frontier.region = ExecutionRegionKind::BranchArm;
     else_arm.frontier.position = FrontierPosition::RegionBoundary;
     let spec = SpecProposition::Comparison {
-        left: SpecExpression::CExpression(CExpression::Variable("x".to_string())),
-        operator: CComparisonOperator::Equal,
-        right: SpecExpression::CExpression(CExpression::Variable("x".to_string())),
+        left: SpecExpression::ProgramExpression(ProgramExpression::Variable(
+            ("x".to_string()).into(),
+        )),
+        operator: ComparisonOperator::Equal,
+        right: SpecExpression::ProgramExpression(ProgramExpression::Variable(
+            ("x".to_string()).into(),
+        )),
     };
     let checked_fact = interface_spec_paths(&spec, &state, &state, &PureFactContext::new())
         .expect("the simple interface should lower")
@@ -2868,10 +2641,10 @@ fn interface_branch_constructs_resources_and_rejects_unproved_facts() {
         "only the validated successor delta gains execution-fact authority"
     );
 
-    let forged_fact = Proposition::ConditionIs(
-        crate::kernel::ConditionTerm::signed_less_than(
-            Bitvector32Term::Constant(1),
-            Bitvector32Term::Constant(0),
+    let forged_fact = Proposition::condition_is(
+        StoredConditionTerm::signed_less_than(
+            OldMachineTerm::constant(1),
+            OldMachineTerm::constant(0),
         ),
         true,
     );
@@ -2896,7 +2669,7 @@ fn interface_branch_constructs_resources_and_rejects_unproved_facts() {
         "an unrelated successor fact must not gain interface authority"
     );
 
-    let forged_resource = CResourceFact::own_token("missing".to_string(), Vec::new());
+    let forged_resource = ResourceFact::own_token("missing".to_string(), Vec::new());
     let forged_state = state
         .clone()
         .with_resource_context(ResourceContext::new().unchecked_with_fact(forged_resource));
@@ -2926,4 +2699,443 @@ fn interface_branch_constructs_resources_and_rejects_unproved_facts() {
 #[cfg(test)]
 mod scaling_tests {
     include!("../../../scaling_tests/kernel/proof/execution/tests.rs");
+}
+
+#[test]
+fn opened_contract_entry_selects_premises_before_body_execution() {
+    use crate::kernel::proof::PropositionSource;
+    let state = ExecutionState::new();
+    let function = crate::kernel::program_function(
+        crate::kernel::ProgramType::Int32,
+        "entry_owner",
+        vec![],
+        crate::kernel::program_return(crate::kernel::program_expression::int32_literal(0)),
+    )
+    .with_contract(
+        vec![SpecProposition::Predicate {
+            name: "entry_requirement".into(),
+            arguments: vec![],
+            resource_state_dependent: false,
+            resource_snapshot: None,
+        }],
+        vec![],
+        vec![],
+        vec![],
+        true,
+    );
+    let environment = crate::kernel::ExecutionEnvironment::new();
+    let foreign = Proposition::Predicate {
+        name: "not_a_requirement".into(),
+        arguments: vec![],
+    };
+    let contract = crate::kernel::program_function_contract_entry(&state, &function, &[]).unwrap();
+    let requirement = contract
+        .facts()
+        .iter()
+        .find(|fact| {
+            matches!(
+                fact.origin(),
+                crate::kernel::ContractEntryFactOrigin::Requirement(0)
+            )
+        })
+        .expect("the declared requirement is an entry fact")
+        .proposition()
+        .clone();
+    let opened = OpenedContractEntry::open(
+        &state,
+        &function,
+        &[],
+        &vec![foreign.clone(), requirement.clone(), requirement.clone()],
+        &environment,
+    )
+    .unwrap();
+    assert!(opened.facts().contains(&requirement));
+    let admitted = opened.facts().propositions().zip(opened.source_origins());
+    assert_eq!(
+        admitted
+            .filter(|(fact, _)| **fact == requirement)
+            .map(|(_, origin)| *origin)
+            .collect::<Vec<_>>(),
+        vec![Some(OpenedEntryFactSource::SourceFact(1))]
+    );
+    assert!(!opened.facts().contains(&foreign));
+    assert!(opened.facts().contains(&environment.byte_order_fact()));
+    assert_eq!(
+        opened.facts().propositions().count(),
+        opened.source_origins().len()
+    );
+    let entry = opened.entry.clone();
+    let facts = opened.facts.clone();
+    let core = opened.into_execution_core();
+    assert!(Arc::ptr_eq(core.function_entry.as_ref().unwrap(), &entry));
+    assert_eq!(&*core.state, &state);
+    assert!(
+        core.entry_facts_at_entry()
+            .unwrap()
+            .contains(&environment.byte_order_fact())
+    );
+    assert_eq!(
+        facts.assumptions(),
+        core.function_entry.as_ref().unwrap().assumptions()
+    );
+    assert!(
+        OpenedContractEntry::open(
+            &state,
+            &function,
+            &[crate::kernel::program_expression::variable(
+                "not_a_bound_argument"
+            )],
+            &Vec::<Proposition>::new(),
+            &environment,
+        )
+        .is_err(),
+        "invalid argument binding fails before a body proof exists"
+    );
+}
+
+#[test]
+fn branch_interface_comparisons_retain_exact_shared_source_authority() {
+    use crate::kernel::machine_integer::comparison::condition_for_operand_views;
+    use crate::kernel::{KernelTermExport, KernelTermImport, MachineBinaryOp, MachineOperandView};
+    for format in [
+        MachineIntegerType::Int32,
+        MachineIntegerType::UInt32,
+        MachineIntegerType::Int64,
+        MachineIntegerType::UInt64,
+    ] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let variable = |id| OldMachineTerm::var(Variable(id));
+        let expression = OldMachineTerm::written_binary(
+            format,
+            MachineBinaryOp::Add,
+            variable(919001),
+            variable(919002),
+        );
+        let root = KernelTermImport::default()
+            .machine_arithmetic(format, &expression)
+            .unwrap();
+        let right = variable(919003);
+        let observed = |relation| {
+            condition_for_operand_views(
+                format,
+                relation,
+                [
+                    MachineOperandView::Shared(&root),
+                    MachineOperandView::Old(&right),
+                ],
+            )
+        };
+        for relation in [
+            CompareRelation::Equal,
+            CompareRelation::LessThan,
+            CompareRelation::GreaterEqual,
+        ] {
+            for truth in [false, true] {
+                let source = Proposition::condition_is(
+                    StoredConditionTerm::machine_compare(
+                        format,
+                        relation,
+                        expression.clone(),
+                        right.clone(),
+                    ),
+                    truth,
+                );
+                let goal = Proposition::condition_is(observed(relation), truth);
+                let empty = PureFactStore::default();
+                let facts = empty.with_fact(source.clone());
+                let exports = KernelTermExport::machine_export_count();
+                assert!(checked_branch_fact_is_available(&facts, &goal));
+                assert!(!checked_branch_fact_is_available(&empty, &goal));
+                assert!(!checked_branch_fact_is_available(
+                    &facts,
+                    &Proposition::condition_is(observed(relation), !truth)
+                ));
+                assert!(facts.contains(&source));
+                assert!(!facts.contains(&goal));
+                if relation == CompareRelation::LessThan && truth {
+                    assert!(!checked_branch_fact_is_available(
+                        &facts,
+                        &Proposition::condition_is(observed(CompareRelation::LessEqual), true)
+                    ));
+                }
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+            }
+        }
+    }
+}
+
+#[test]
+fn common_arm_effects_read_only_the_two_deltas() {
+    use crate::kernel::execution_facts::take_fact_reads;
+
+    let fact = |number| Proposition::Predicate {
+        name: format!("arm_effect_{number}"),
+        arguments: vec![],
+    };
+    let retained = ExecutionPureFact::certified(fact(0));
+    for size in [4, 16, 64, 256] {
+        let left: ExecutionFacts = std::iter::once(retained.clone())
+            .chain((1..=size).map(|number| ExecutionPureFact::certified(fact(number))))
+            .collect();
+        let right: ExecutionFacts = (1..=size)
+            .map(|number| ExecutionPureFact::new(fact(number)))
+            .chain(std::iter::once(retained.clone()))
+            .collect();
+        take_fact_reads();
+        let (common, work) = crate::instrumentation::measure_deterministic_work(|| {
+            common_non_memory_effect_facts([&left, &right])
+        });
+        let reads = take_fact_reads();
+        assert_eq!(common.to_vec(), vec![retained.clone()]);
+        assert_eq!(work, size + 1);
+        assert!(
+            reads <= 2 * (size + 1),
+            "read {reads} facts for {size} effects"
+        );
+    }
+}
+
+#[test]
+fn retained_condition_theorem_preserves_the_standalone_premises() {
+    let ambient = PureFactContext::new()
+        .assume_condition_field(crate::kernel::StoredConditionTerm::constant(true), true)
+        .assume_proposition(Proposition::Predicate {
+            name: "ambient".into(),
+            arguments: vec![],
+        });
+    let state = ExecutionState::new();
+    let condition = ProgramExpression::value(crate::kernel::int32(1));
+    let evaluation = crate::kernel::prove_symbolic_program_condition_evaluation(
+        state.clone(),
+        condition.clone(),
+        ambient.clone(),
+    );
+    let [path] = evaluation.paths() else {
+        panic!("constant condition must have one path");
+    };
+    let conclusion = Proposition::ProgramConditionEvaluates {
+        state: Box::new(state),
+        condition,
+        outcome: ConditionOutcome::Value(true),
+    };
+    assert_eq!(path.theorem().execution_conclusion(), &conclusion);
+    let premises = crate::kernel::reasoning::path_facts::wrap_proof_facts(
+        conclusion,
+        &ambient,
+        path.facts(),
+        path.obligations(),
+    );
+    let standalone = Theorem::new(premises.clone());
+    assert_eq!(path.theorem().proposition(), &premises);
+    assert_eq!(path.theorem(), &standalone);
+    assert_eq!(path.theorem().cmp(&standalone), std::cmp::Ordering::Equal);
+}
+
+#[test]
+fn opening_a_pointer_cell_names_its_full_width_after_an_upper_word_store() {
+    use crate::kernel::{Pointer, ResourceCellLayout};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let slot = Address::symbolic(Variable(92_399));
+    let ty = ProgramType::Int32Pointer;
+    let entry = ExecutionState::new().begin_function_entry_memory();
+    let changed = entry.memory().clone().store(
+        slot.offset_by_bytes(4),
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+            0u32.into(),
+        )),
+    );
+    let before = entry.with_memory(changed);
+    let point = before.program_point();
+    assert!(point.ordinary_typed_version(&slot, ty).is_none());
+    let range = MemoryRange::new_with_element_width(
+        slot.clone(),
+        0u32.into(),
+        1u32.into(),
+        ty.byte_width(),
+    );
+    let layout = ResourceCellLayout {
+        element_type: ty,
+        field_count: None,
+        fields: None,
+        plain_integer: false,
+    };
+    let after = before.naming_resource_cells([(&layout, &range)]);
+    let expected = Pointer::from_point_read(point.pointer_read_point(&slot), ty, &slot);
+    assert_eq!(
+        after.memory().known_value(&slot),
+        Some(ProgramValue::Pointer(expected))
+    );
+}
+
+#[test]
+fn observation_names_the_declared_fields_at_the_input_point() {
+    use crate::kernel::{AlgebraicTermNode, ResourceCellLayout, TypeParameterName};
+    let _session = crate::kernel::VerificationSession::enter();
+    let base = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+    let parameter = TypeParameterName::intern("T");
+    let pointer_type = ProgramType::Int32Pointer;
+    let mut spec = ResourceSpec::owned_memory(crate::kernel::MemorySegment::new(
+        ProgramExpression::value(ProgramValue::typed_pointer(base.clone(), pointer_type)),
+        ProgramExpression::value(crate::kernel::int32(0)),
+        ProgramExpression::value(crate::kernel::int32(8)),
+    ));
+    spec.cell_layout = Some(Arc::new(ResourceCellLayout {
+        element_type: ProgramType::Int32,
+        field_count: None,
+        fields: Some(Arc::from([
+            (0, ProgramType::Int32, 1),
+            (8, pointer_type, 1),
+            (16, ProgramType::Parameter(parameter), 1),
+            (24, ProgramType::Float32, 1),
+        ])),
+        plain_integer: false,
+    }));
+    let definition =
+        CompositeResourceDefinition::new("record", vec![], None, false, vec![spec], vec![]);
+    let function = program_function(
+        ProgramType::Void,
+        "observe_record",
+        vec![],
+        ProgramStatement::Skip,
+    )
+    .with_composite_resource_definitions(vec![definition]);
+    let head = ResourceFact::own_composite("record".into(), vec![]);
+    let before = ExecutionState::new()
+        .begin_function_entry_memory()
+        .with_resource_context(ResourceContext::new().unchecked_with_fact(head.clone()));
+    let facts = PureFactStore::default();
+    let after = CheckedResourceObservation::certify(
+        &function,
+        &before,
+        &facts,
+        &head,
+        &facts,
+        &PersistentOrderedSet::default(),
+        &CheckedCallEvents::default(),
+    )
+    .unwrap()
+    .into_observed_state();
+    let point = before.program_point();
+    assert_eq!(after.observation_point_id(), before.observation_point_id());
+    let name = |address: &Address, kind| {
+        OldMachineTerm::read_named(
+            point.entry_integer_version(address, kind).unwrap(),
+            Box::new(address.clone()),
+            kind,
+        )
+    };
+    assert_eq!(
+        after.memory().known_value(&base),
+        Some(crate::kernel::int32(name(&base, LoadKind::Int32)))
+    );
+    assert_eq!(after.memory().known_value(&base.offset_by_bytes(4)), None);
+    let slot = base.offset_by_bytes(8);
+    assert_eq!(
+        after.memory().known_value(&slot),
+        Some(ProgramValue::Pointer(
+            crate::kernel::eval::point_named_pointer_cell_read(&point, &slot, pointer_type)
+                .unwrap()
+        ))
+    );
+    let slot = base.offset_by_bytes(16);
+    assert_eq!(
+        after.memory().known_value(&slot),
+        Some(AlgebraicTermNode::parameter_cell_load(
+            &point,
+            slot.clone(),
+            parameter
+        ))
+    );
+    let slot = base.offset_by_bytes(24);
+    assert_eq!(
+        after.memory().known_value(&slot),
+        Some(crate::kernel::float32(OldMachineTerm::read_named(
+            point.for_exact_read(),
+            Box::new(slot),
+            LoadKind::Float32
+        )))
+    );
+}
+
+#[test]
+fn interface_load_definition_checks_the_selected_read_without_exporting_the_predicate() {
+    use crate::kernel::{KernelMemoryRead, KernelTerm, KernelTermExport, KernelType};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let cell = Address::symbolic(Variable(982_927));
+    let other_cell = Address::symbolic(Variable(982_928));
+    let state = ExecutionState::new().begin_function_entry_memory();
+    let entry = state.program_point().for_exact_read();
+    let later = state
+        .clone()
+        .with_memory(state.memory().clone().store(
+            cell.clone(),
+            crate::kernel::test_terms::int32_literal_value(17),
+        ))
+        .program_point()
+        .for_exact_read();
+    let variable =
+        crate::kernel::eval::mint_load_variable_at(&entry, &cell, LoadKind::Int32, &entry, 4);
+    let check = |format: MachineIntegerType,
+                 point: &crate::kernel::ProgramPoint,
+                 address: &Address,
+                 kind,
+                 name,
+                 reverse,
+                 truth,
+                 expected| {
+        let name = KernelTerm::variable(KernelType::Program(format.program_type()), name);
+        let read = KernelMemoryRead::at(point.clone(), address).scalar_operand(format, kind);
+        let arguments = if reverse { [read, name] } else { [name, read] };
+        let root = KernelTerm::boolean_comparison_raw(format, CompareRelation::Equal, arguments);
+        let condition = StoredConditionTerm::from_root(root.clone()).unwrap();
+        let fact = Proposition::condition_is(condition, truth);
+        let before = KernelTermExport::machine_export_count();
+        let checked = CheckedInterfaceLoadDefinition::check(&fact);
+        assert_eq!(checked.is_some(), expected);
+        if let Some(checked) = checked {
+            assert!(checked.matches_goal_exactly(&fact));
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+        assert!(root.cached_predicate_operands().is_none());
+    };
+    for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
+        check(
+            format,
+            &entry,
+            &cell,
+            LoadKind::Int32,
+            variable,
+            false,
+            true,
+            true,
+        );
+    }
+    for (point, address, kind, name, reverse, truth) in [
+        (&entry, &cell, LoadKind::Int32, variable, true, true),
+        (&entry, &cell, LoadKind::Int32, variable, false, false),
+        (&entry, &cell, LoadKind::UInt32, variable, false, true),
+        (&entry, &other_cell, LoadKind::Int32, variable, false, true),
+        (&later, &cell, LoadKind::Int32, variable, false, true),
+        (
+            &entry,
+            &cell,
+            LoadKind::Int32,
+            Variable(982_929),
+            false,
+            true,
+        ),
+    ] {
+        check(
+            MachineIntegerType::Int32,
+            point,
+            address,
+            kind,
+            name,
+            reverse,
+            truth,
+            false,
+        );
+    }
 }

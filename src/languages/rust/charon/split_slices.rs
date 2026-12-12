@@ -1,13 +1,22 @@
-//! Compiler-resolved shared byte split_at, with explicit tuple component storage.
-use super::protocol::{local, variable};
+//! `<[T]>::split_at` on a shared slice of integers and `<[T]>::split_at_mut`
+//! on a mutable one: calls of the library's `slice::split_at<T>` and
+//! `slice::split_at_mut<T>`, whose contracts return the pair of subslices
+//! (`library/rust/core.interface.click`, `design/tuples.md`, step T3). The
+//! callee is checked by identity and signature, as every core method is.
+use super::protocol::variable;
 use super::*;
 
-fn shared_slice(ty: &a::Ty, template: bool) -> bool {
-    matches!(ty.kind(), a::TyKind::Ref(_, pointee, a::RefKind::Shared)
-        if matches!(pointee.kind(), a::TyKind::Slice(element, _) if if template { variable(element) } else { byte_slice(pointee) }))
+/// Whether `ty` is a slice of the declaration's type parameter borrowed
+/// as `kind`, `&[T]` or `&mut [T]`.
+fn generic_slice(ty: &a::Ty, kind: a::RefKind) -> bool {
+    matches!(ty.kind(), a::TyKind::Ref(_, pointee, k) if *k == kind
+        && matches!(pointee.kind(), a::TyKind::Slice(element, _) if variable(element)))
 }
+
 impl Adapter<'_> {
-    pub(super) fn shared_slice_pair(&self, ty: &a::Ty, template: bool) -> bool {
+    /// Whether `ty` is the builtin pair whose components both satisfy
+    /// `component`.
+    fn builtin_pair(&self, ty: &a::Ty, component: impl Fn(&a::Ty) -> bool) -> bool {
         let a::TyKind::Adt(r) = ty.kind() else {
             return false;
         };
@@ -27,107 +36,48 @@ impl Adapter<'_> {
             && r.generics.regions.is_empty()
             && r.generics.const_generics.is_empty()
             && r.generics.types.len() == 2
-            && r.generics.types.iter().all(|ty| shared_slice(ty, template))
+            && r.generics.types.iter().all(component)
     }
-}
-impl BodyAdapter<'_, '_> {
-    pub(super) fn slice_pair_statement(&self, s: &u::Statement) -> Result<Option<Vec<S>>, String> {
-        if let u::StatementKind::StorageDead(id) = &s.kind
-            && let Some(pair) = self.slice_pairs.get(id)
-        {
-            return Ok(Some(
-                pair.iter()
-                    .map(|local| S::EndStorage {
-                        local: local.clone(),
-                    })
-                    .collect(),
-            ));
-        }
-        let u::StatementKind::Assign(target, value) = &s.kind else {
-            return Ok(None);
+
+    /// The external function a call of `<[T]>::split_at` on a shared slice
+    /// of integers, or of `<[T]>::split_at_mut` on a mutable one, calls: the
+    /// library's `slice::split_at<T>` or `slice::split_at_mut<T>` at the
+    /// element type.
+    pub(super) fn slice_split_at_call(
+        &self,
+        callee: &a::FunDecl,
+        pointer: &a::FnPtr,
+        call: &a::Call,
+    ) -> Result<Option<String>, String> {
+        let mutable = match callee.item_meta.name.name.last() {
+            _ if callee.item_meta.is_local => return Ok(None),
+            Some(a::PathElem::Ident(name, _)) if name == "split_at" => false,
+            Some(a::PathElem::Ident(name, _)) if name == "split_at_mut" => true,
+            _ => return Ok(None),
         };
-        if !self.adapter.shared_slice_pair(&target.ty, false) {
-            return Ok(None);
-        }
-        let a::Rvalue::Use(a::Operand::Copy(source) | a::Operand::Move(source), _) = value else {
-            return Err(unsupported(
-                "shared slice pair assignment outside complete copy/move",
-            ));
+        let (method_name, kind, core_method) = if mutable {
+            (
+                "split_at_mut",
+                a::RefKind::Mut,
+                super::super::standard_library::SLICE_SPLIT_AT_MUT,
+            )
+        } else {
+            (
+                "split_at",
+                a::RefKind::Shared,
+                super::super::standard_library::SLICE_SPLIT_AT,
+            )
         };
-        if !self.adapter.shared_slice_pair(&source.ty, false) {
-            return Err(unsupported("shared slice pair copy type"));
-        }
-        let target = self
-            .slice_pairs
-            .get(&local(target)?)
-            .ok_or_else(|| unsupported("shared slice pair destination"))?;
-        let source = self
-            .slice_pairs
-            .get(&local(source)?)
-            .ok_or_else(|| unsupported("shared slice pair source"))?;
-        // Complete copies preserve component order. The disjoint component
-        // slots mean sequential assignments also handle a self-copy safely.
-        Ok(Some(
-            target
-                .iter()
-                .zip(source)
-                .map(|(target, source)| S::Assign {
-                    target: E::Local {
-                        name: target.clone(),
-                    },
-                    value: E::Local {
-                        name: source.clone(),
-                    },
-                })
-                .collect(),
-        ))
-    }
-    pub(super) fn slice_pair_projection(&self, p: &a::Place) -> Result<Option<E>, String> {
-        let a::PlaceKind::Projection(base, a::ProjectionElem::Field(variant, field)) = &p.kind
-        else {
-            return Ok(None);
-        };
-        if !self.adapter.shared_slice_pair(&base.ty, false) {
-            return Ok(None);
-        }
-        let id = local(base)?;
-        let pair = self
-            .slice_pairs
-            .get(&id)
-            .ok_or_else(|| unsupported("shared slice pair storage"))?;
-        if variant.is_some()
-            || field.index() >= 2
-            || !shared_slice(&p.ty, false)
-            || !self
-                .adapter
-                .shared_slice_pair(&self.body.locals.locals[id].ty, false)
-        {
-            return Err(unsupported("shared slice pair projection type/index"));
-        }
-        Ok(Some(E::Local {
-            name: pair[field.index()].clone(),
-        }))
-    }
-    pub(super) fn split_slice_call(&self, t: &u::Terminator) -> Result<Option<S>, String> {
-        let u::TerminatorKind::Call { call, .. } = &t.kind else {
-            return Ok(None);
-        };
-        let a::FnOperand::Regular(ptr) = &call.func else {
-            return Ok(None);
-        };
-        let callee = &self.adapter.krate.fun_decls[self.adapter.resolve(ptr)?];
-        if callee.item_meta.is_local
-            || !matches!(callee.item_meta.name.name.last(), Some(a::PathElem::Ident(name, _)) if name == "split_at")
-        {
-            return Ok(None);
-        }
-        let path = &callee.item_meta.name.name;
-        let identity = matches!(path.as_slice(), [a::PathElem::Ident(core, c), a::PathElem::Ident(slice, s), a::PathElem::Impl(a::ImplElem::Ty(receiver)), a::PathElem::Ident(method, m)]
-            if core == "core" && slice == "slice" && method == "split_at"
+        let refused = || unsupported(&format!("{method_name} declaration/type mismatch"));
+        let declared = matches!(callee.item_meta.name.name.as_slice(), [
+                a::PathElem::Ident(core, c),
+                a::PathElem::Ident(slice, s),
+                a::PathElem::Impl(a::ImplElem::Ty(receiver)),
+                a::PathElem::Ident(method, m),
+            ] if core == "core" && slice == "slice" && method == method_name
                 && c.is_zero() && s.is_zero() && m.is_zero()
                 && matches!(receiver.skip_binder.kind(), a::TyKind::Slice(element, _) if variable(element)));
-        if !identity
-            || callee.item_meta.is_local
+        if !declared
             || !matches!(callee.src, a::FunSource::Normal)
             || callee.signature.is_unsafe
             || callee.signature.is_variadic
@@ -136,41 +86,73 @@ impl BodyAdapter<'_, '_> {
             || callee.generics.regions.len() != 1
             || callee.generics.types.len() != 1
             || !callee.generics.const_generics.is_empty()
-            || ptr.generics.regions.len() != 1
-            || ptr.generics.types.len() != 1
-            || !ptr.generics.const_generics.is_empty()
-            || self.adapter.ty(&ptr.generics.types[0])? != Type::U8
-            || !matches!(callee.signature.inputs.as_slice(), [slice, size] if shared_slice(slice, true) && self.adapter.ty(size).ok() == Some(Type::Usize))
-            || !self
-                .adapter
-                .shared_slice_pair(&callee.signature.output, true)
-            || !self.adapter.shared_slice_pair(&call.dest.ty, false)
-            || !matches!(callee.signature.output.kind(), a::TyKind::Adt(r) if r.generics.types.iter().all(|output| output == &callee.signature.inputs[0]))
+            || pointer.generics.regions.len() != 1
+            || pointer.generics.types.len() != 1
+            || !pointer.generics.const_generics.is_empty()
+            || !matches!(callee.signature.inputs.as_slice(), [slice, size]
+                if generic_slice(slice, kind) && self.ty(size).ok() == Some(Type::Usize))
+            || !self.builtin_pair(&callee.signature.output, |component| {
+                component == &callee.signature.inputs[0]
+            })
         {
-            return Err(unsupported("split_at declaration/type mismatch"));
+            return Err(refused());
         }
-        let [slice, midpoint] = call.args.as_slice() else {
-            return Err(unsupported("split_at arity"));
+        // The contract is generic: a slice of any integer element splits,
+        // a byte slice as a `ByteSlice` and any other as a `ScalarSlice`,
+        // the types `&[T]` and `&mut [T]` parameters have.
+        let element = self.ty(&pointer.generics.types[0])?;
+        let slice = match element {
+            Type::U8 => Type::ByteSlice { mutable },
+            _ if element.is_integer() => Type::ScalarSlice {
+                element: Box::new(element.clone()),
+                mutable,
+            },
+            _ => {
+                return Err(unsupported(&format!(
+                    "{method_name} of a slice of other than integers"
+                )));
+            }
         };
-        if !shared_slice(slice.ty(), false) || self.adapter.ty(midpoint.ty())? != Type::Usize {
-            return Err(unsupported("split_at argument types"));
+        let [receiver, midpoint] = call.args.as_slice() else {
+            return Err(unsupported(&format!("{method_name} arity")));
+        };
+        if self.ty(receiver.ty())? != slice || self.ty(midpoint.ty())? != Type::Usize {
+            return Err(unsupported(&format!("{method_name} argument types")));
         }
-        let id = local(&call.dest)?;
-        if !self
-            .adapter
-            .shared_slice_pair(&self.body.locals.locals[id].ty, false)
+        let pair = Type::Tuple {
+            components: vec![slice.clone(), slice.clone()],
+        };
+        if !self.builtin_pair(&call.dest.ty, |component| {
+            self.ty(component).ok().as_ref() == Some(&slice)
+        }) || self.ty(&call.dest.ty)? != pair
         {
-            return Err(unsupported("split_at destination storage type"));
+            return Err(unsupported(&format!("{method_name} destination type")));
         }
-        let [left, right] = self
-            .slice_pairs
-            .get(&id)
-            .ok_or_else(|| unsupported("split_at destination storage"))?;
-        Ok(Some(S::SliceSplit {
-            slice: self.operand(slice)?,
-            midpoint: self.operand(midpoint)?,
-            left: left.clone(),
-            right: right.clone(),
-        }))
+        let type_name = element.scalar_name().expect("an integer");
+        let mut function = super::super::names::qualified_name(["slice", method_name]);
+        super::super::names::push_type_argument(&mut function, type_name);
+        let parameter = |name: &str, value_type: Type| out::Place {
+            name: name.into(),
+            value_type,
+            span: span(callee.item_meta.span),
+        };
+        self.core_methods.borrow_mut().insert(
+            function.clone(),
+            out::Function {
+                sites: Vec::new(),
+                name: function.clone(),
+                return_type: pair,
+                parameters: vec![parameter("s", slice), parameter("mid", Type::Usize)],
+                body: vec![],
+                mir: None,
+                external: true,
+                captures: 0,
+                implements: None,
+                instance_of: None,
+                core_method: Some(core_method.into()),
+                span: span(callee.item_meta.span),
+            },
+        );
+        Ok(Some(function))
     }
 }

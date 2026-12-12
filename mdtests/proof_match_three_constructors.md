@@ -42,36 +42,36 @@ int read(int* p) {
     match c.model {
         Tri::Zero => {
             unfold(c);
-            execute();
-            let c = fold(cell(p), { model: Tri::Zero }, {});
+            step_until(function.exit);
+            let c = fold(cell(p), { model: Tri::Zero });
             have tri_code(old(c.model)) == 0 by {
-                rewrite(old(c.model) == Tri::Zero);
-                unfold(tri_code(Tri::Zero));
-                normalize();
+                rewrite(old(c.model), Tri::Zero);
+                reveal(tri_code(Tri::Zero));
+                close();
             }
-            simp();
+            close();
         },
         Tri::One => {
             unfold(c);
-            execute();
-            let c = fold(cell(p), { model: Tri::One }, {});
+            step_until(function.exit);
+            let c = fold(cell(p), { model: Tri::One });
             have tri_code(old(c.model)) == 1 by {
-                rewrite(old(c.model) == Tri::One);
-                unfold(tri_code(Tri::One));
-                normalize();
+                rewrite(old(c.model), Tri::One);
+                reveal(tri_code(Tri::One));
+                close();
             }
-            simp();
+            close();
         },
         Tri::Other(value) => {
             unfold(c);
-            execute();
-            let c = fold(cell(p), { model: Tri::Other(value) }, {});
+            step_until(function.exit);
+            let c = fold(cell(p), { model: Tri::Other(value) });
             have tri_code(old(c.model)) == value by {
-                rewrite(old(c.model) == Tri::Other(value));
-                unfold(tri_code(Tri::Other(value)));
-                normalize();
+                rewrite(old(c.model), Tri::Other(value));
+                reveal(tri_code(Tri::Other(value)));
+                close();
             }
-            simp();
+            close();
         },
     }
 }

@@ -2,19 +2,21 @@
 
 `buf[0] = 3; buf[u] = 7; r = buf[0];` reads `7` when `u == 0` and the `3`
 otherwise, whichever object `buf` is. The twins below are the same program
-over a file-scope array and over a `malloc` buffer, each proved twice: by
-`execute()`, and with the case split written as a proof `if` after the store
-has run, so the case `u != 0` is learned only after `buf[u] = 7` dropped the
-cached `buf[0]`.
+over a file-scope array and over a `malloc` buffer, each proved twice: as a
+`planned` proof that steps past the store and lets the implicit tail finish,
+and as a `stepped` proof with the case split written as a proof `if` after
+the store has run, so the case `u != 0` is learned only after `buf[u] = 7`
+dropped the cached `buf[0]`.
 
-In that case the load reads the cell from the recorded history under the
-path's facts: `u != 0` places the store off `buf[0]`, and the cell's value
-before it is the `3`. Before, only the file-scope twin verified, and only
-because its reduced memory happened to equal the snapshot before the store;
-the heap store also records the bytes it initialized, so the heap twin's
-`have r == 3` was refused. A `calloc` buffer reads the same `3`, not the zero
-it was allocated with: the store `buf[0] = 3` replaced that zero, and the
-history says so.
+In that case the load reads the cell as it was before the store, and the
+proof says why: `separation::separate_elements` places `buf[u]` off
+`buf[0]` when `u != 0`, `deduce` carries that to the store's footprint, and
+`preserve` equates `buf[0]` with its value at the mark before the store,
+which is the `3`. Checking does not search memory history for an older
+store. The heap store also records the bytes it initialized; its footprint
+is still separate from `buf[0]`. A `calloc` buffer reads the same `3`, not
+the zero it was allocated with: the store `buf[0] = 3` replaced that zero
+before the mark.
 
 ```c filename=a_read_back_across_a_store_that_misses_its_cell_is_the_earlier_store.c
 int32 g[4];
@@ -78,6 +80,7 @@ int32 zeroed_heap_planned(int32 u) {
 ```
 
 ```click
+import click::separation;
 verifying "a_read_back_across_a_store_that_misses_its_cell_is_the_earlier_store.c";
 
 int32 global_planned(int32 u) {
@@ -87,8 +90,26 @@ int32 global_planned(int32 u) {
     ensures u != 0 or result == 7;
     ensures u == 0 or result == 3;
 } by {
-    execute();
-    simp();
+    step();
+    step();
+    step();
+    step();
+    have u != 0 implies g[0] == at(statement(2).region(1).entry, g[0]) by {
+        if u == 0 {
+            close();
+        } else {
+            have separate(memory(g[u]), memory(g[0])) by {
+                apply(separation::separate_elements(g, u, 0));
+            }
+            have separate(statement(2).footprint, memory(g[0])) by {
+                deduce(separate(memory(g[u]), memory(g[0])));
+            }
+            have g[0] == at(statement(2).region(1).entry, g[0]) by {
+                preserve(memory(g[0]), statement(2));
+            }
+            close();
+        }
+    }
 }
 
 int32 global_stepped(int32 u) {
@@ -105,12 +126,21 @@ int32 global_stepped(int32 u) {
         step();
         have r == 7;
         step();
-        simp();
+        close();
     } else {
+        have separate(memory(g[u]), memory(g[0])) by {
+            apply(separation::separate_elements(g, u, 0));
+        }
+        have separate(statement(2).footprint, memory(g[0])) by {
+            deduce(separate(memory(g[u]), memory(g[0])));
+        }
+        have g[0] == at(statement(2).region(1).entry, g[0]) by {
+            preserve(memory(g[0]), statement(2));
+        }
         step();
         have r == 3;
         step();
-        simp();
+        close();
     }
 }
 
@@ -120,8 +150,33 @@ int32 heap_planned(int32 u) {
     ensures result == 0 or u != 0 or result == 7;
     ensures result == 0 or u == 0 or result == 3;
 } by {
-    execute();
-    simp();
+    step();
+    step();
+    step();
+    if buf == 0 {
+        finish();
+    } else {
+        step();
+        step();
+        step();
+        step();
+        have u != 0 implies buf[0] == at(statement(5).entry, buf[0]) by {
+            if u == 0 {
+                close();
+            } else {
+                have separate(memory(buf[u]), memory(buf[0])) by {
+                    apply(separation::separate_elements(buf, u, 0));
+                }
+                have separate(statement(5).footprint, memory(buf[0])) by {
+                    deduce(separate(memory(buf[u]), memory(buf[0])));
+                }
+                have buf[0] == at(statement(5).entry, buf[0]) by {
+                    preserve(memory(buf[0]), statement(5));
+                }
+                close();
+            }
+        }
+    }
 }
 
 int32 heap_stepped(int32 u) {
@@ -133,8 +188,7 @@ int32 heap_stepped(int32 u) {
     step();
     step();
     if buf == 0 {
-        execute();
-        simp();
+        finish();
     } else {
         step();
         step();
@@ -145,13 +199,22 @@ int32 heap_stepped(int32 u) {
             have r == 7;
             step();
             step();
-            simp();
+            close();
         } else {
+            have separate(memory(buf[u]), memory(buf[0])) by {
+                apply(separation::separate_elements(buf, u, 0));
+            }
+            have separate(statement(5).footprint, memory(buf[0])) by {
+                deduce(separate(memory(buf[u]), memory(buf[0])));
+            }
+            have buf[0] == at(statement(5).entry, buf[0]) by {
+                preserve(memory(buf[0]), statement(5));
+            }
             step();
             have r == 3;
             step();
             step();
-            simp();
+            close();
         }
     }
 }
@@ -161,8 +224,33 @@ int32 zeroed_heap_planned(int32 u) {
     ensures result == 0 or u != 0 or result == 7;
     ensures result == 0 or u == 0 or result == 3;
 } by {
-    execute();
-    simp();
+    step();
+    step();
+    step();
+    if buf == 0 {
+        finish();
+    } else {
+        step();
+        step();
+        step();
+        step();
+        have u != 0 implies buf[0] == at(statement(5).entry, buf[0]) by {
+            if u == 0 {
+                close();
+            } else {
+                have separate(memory(buf[u]), memory(buf[0])) by {
+                    apply(separation::separate_elements(buf, u, 0));
+                }
+                have separate(statement(5).footprint, memory(buf[0])) by {
+                    deduce(separate(memory(buf[u]), memory(buf[0])));
+                }
+                have buf[0] == at(statement(5).entry, buf[0]) by {
+                    preserve(memory(buf[0]), statement(5));
+                }
+                close();
+            }
+        }
+    }
 }
 ```
 

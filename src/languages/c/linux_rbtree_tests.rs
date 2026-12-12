@@ -10,52 +10,55 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+#[cfg(not(feature = "fast-gate"))]
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use sha2::{Digest, Sha256};
 
 use super::compiler_import::PreparedCImport;
-use super::{provenance::CSourceMap, syntax};
-use crate::project::{self, Project};
+use super::{source_map::CSourceMap, syntax};
+use crate::project;
+#[cfg(not(feature = "fast-gate"))]
+use crate::project::Project;
 use crate::source::SourcePosition;
 
 /// The first rejection of the complete pinned translation unit: the
-/// anonymous union member of `struct ftrace_branch_data`, the artifact's
-/// first declaration.
+/// anonymous struct inside the union member of `struct ftrace_branch_data`,
+/// the artifact's first declaration.
 const FIRST_REJECTION: &str =
-    "././include/linux/compiler_types.h:172: expected union name, got `{`";
+    "././include/linux/compiler_types.h:176: expected union field name, got `;`";
 
 /// The functions the dependency-closure projection of the pinned unit
 /// defines: every function in `lib/rbtree.c` and every inline helper they
 /// reach, by kernel identity.
 const PROJECTED_FUNCTIONS: &[&str] = &[
-    "____rb_erase_color#inline:lib/rbtree.c",
-    "__rb_change_child#inline:lib/rbtree.c",
-    "__rb_change_child_rcu#inline:lib/rbtree.c",
-    "__rb_erase_augmented#inline:lib/rbtree.c",
+    r#""lib/rbtree.c"::____rb_erase_color"#,
+    r#""lib/rbtree.c"::__rb_change_child"#,
+    r#""lib/rbtree.c"::__rb_change_child_rcu"#,
+    r#""lib/rbtree.c"::__rb_erase_augmented"#,
     "__rb_erase_color",
-    "__rb_insert#inline:lib/rbtree.c",
+    r#""lib/rbtree.c"::__rb_insert"#,
     "__rb_insert_augmented",
-    "__rb_rotate_set_parents#inline:lib/rbtree.c",
-    "dummy_copy#inline:lib/rbtree.c",
-    "dummy_propagate#inline:lib/rbtree.c",
-    "dummy_rotate#inline:lib/rbtree.c",
+    r#""lib/rbtree.c"::__rb_rotate_set_parents"#,
+    r#""lib/rbtree.c"::dummy_copy"#,
+    r#""lib/rbtree.c"::dummy_propagate"#,
+    r#""lib/rbtree.c"::dummy_rotate"#,
     "rb_erase",
     "rb_first",
     "rb_first_postorder",
     "rb_insert_color",
     "rb_last",
-    "rb_left_deepest_node#inline:lib/rbtree.c",
+    r#""lib/rbtree.c"::rb_left_deepest_node"#,
     "rb_next",
     "rb_next_postorder",
     "rb_prev",
-    "rb_red_parent#inline:lib/rbtree.c",
+    r#""lib/rbtree.c"::rb_red_parent"#,
     "rb_replace_node",
     "rb_replace_node_rcu",
-    "rb_set_black#inline:lib/rbtree.c",
-    "rb_set_parent#inline:lib/rbtree.c",
-    "rb_set_parent_color#inline:lib/rbtree.c",
+    r#""lib/rbtree.c"::rb_set_black"#,
+    r#""lib/rbtree.c"::rb_set_parent"#,
+    r#""lib/rbtree.c"::rb_set_parent_color"#,
 ];
 
 /// File-scope items the projection keeps and omits.
@@ -69,7 +72,7 @@ const REQUIRE_TOOLCHAIN: &str = "CLICK_LINUX_RBTREE_REQUIRE_TOOLCHAIN";
 const INVENTORY: &str = "CLICK_LINUX_RBTREE_INVENTORY";
 
 /// The unit's prepared artifact and the sidecar, relative to the project.
-const ARTIFACT: &str = ".click/linux/lib/rbtree.c.i";
+const ARTIFACT: &str = ".click/captures/linux/lib/rbtree.c.i";
 const SIDECAR: &str = "rbtree.click";
 
 fn fixture() -> PathBuf {
@@ -92,8 +95,8 @@ fn unit_lock(root: &Path) -> serde_json::Value {
 fn load(root: &Path) -> Result<Vec<PreparedCImport>, String> {
     let sidecar = root.join(SIDECAR);
     let source = fs::read_to_string(&sidecar).unwrap();
-    match crate::cli::read_c_inputs(&sidecar, &source)? {
-        crate::cli::CInput::Prepared(imports) => Ok(imports),
+    match crate::cli::read_verification_inputs(&sidecar, &source)? {
+        crate::cli::VerificationInput::Prepared(imports) => Ok(imports),
         _ => Err("expected the project's prepared C unit".into()),
     }
 }
@@ -105,15 +108,15 @@ fn sha256(bytes: &[u8]) -> String {
         .collect()
 }
 
-fn provenance() -> serde_json::Value {
-    serde_json::from_slice(&fs::read(fixture().join("provenance.json")).unwrap()).unwrap()
+fn manifest() -> serde_json::Value {
+    serde_json::from_slice(&fs::read(fixture().join("manifest.json")).unwrap()).unwrap()
 }
 
 fn text<'a>(value: &'a serde_json::Value, path: &[&str]) -> &'a str {
     path.iter()
         .fold(value, |value, key| &value[*key])
         .as_str()
-        .unwrap_or_else(|| panic!("provenance has no string at {path:?}"))
+        .unwrap_or_else(|| panic!("manifest has no string at {path:?}"))
 }
 
 /// The closure extracted into a fresh directory, removed on drop.
@@ -126,27 +129,27 @@ impl Drop for Closure {
 }
 
 /// Extracts the checked-in archive after checking it, member by member,
-/// against the provenance record.
-fn extract_closure(provenance: &serde_json::Value) -> Closure {
+/// against the manifest.
+fn extract_closure(manifest: &serde_json::Value) -> Closure {
     let archive = fs::read(fixture().join("input-closure.tar.gz")).unwrap();
-    extract_archive(provenance, &archive, true)
+    extract_archive(manifest, &archive, true)
 }
 
 /// `check_archive_hash` is false only for the tamper regressions, which
 /// reach the per-member checks behind the whole-archive hash.
 fn extract_archive(
-    provenance: &serde_json::Value,
+    manifest: &serde_json::Value,
     archive: &[u8],
     check_archive_hash: bool,
 ) -> Closure {
     if check_archive_hash {
         assert_eq!(
             sha256(archive),
-            text(provenance, &["closure", "archive_sha256"]),
-            "input-closure.tar.gz differs from provenance.json"
+            text(manifest, &["closure", "archive_sha256"]),
+            "input-closure.tar.gz differs from manifest.json"
         );
     }
-    let mut expected = provenance["closure"]["files"]
+    let mut expected = manifest["closure"]["files"]
         .as_array()
         .unwrap()
         .iter()
@@ -160,7 +163,7 @@ fn extract_archive(
             )
         })
         .collect::<BTreeMap<_, _>>();
-    let notices = provenance["closure"]["notices"]
+    let notices = manifest["closure"]["notices"]
         .as_array()
         .unwrap()
         .iter()
@@ -215,8 +218,8 @@ fn extract_archive(
 
 /// A project laid out as the committed import expects: the checked closure
 /// extracted into `inputs/`, beside the named fixture files.
-fn import_layout(provenance: &serde_json::Value, files: &[&str]) -> Closure {
-    let extracted = extract_closure(provenance);
+fn import_layout(manifest: &serde_json::Value, files: &[&str]) -> Closure {
+    let extracted = extract_closure(manifest);
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let root = fs::canonicalize(std::env::temp_dir())
         .unwrap()
@@ -241,11 +244,11 @@ fn read_lock(path: &Path) -> serde_json::Value {
 }
 
 /// Whether the host compiler driver and `cc1` are the recorded binaries.
-fn recorded_toolchain(provenance: &serde_json::Value) -> Result<(), String> {
+fn recorded_toolchain(manifest: &serde_json::Value) -> Result<(), String> {
     for tool in ["gcc", "cc1"] {
-        let path = text(provenance, &["toolchain", tool, "path"]);
+        let path = text(manifest, &["toolchain", tool, "path"]);
         let bytes = fs::read(path).map_err(|error| format!("{path}: {error}"))?;
-        if sha256(&bytes) != text(provenance, &["toolchain", tool, "sha256"]) {
+        if sha256(&bytes) != text(manifest, &["toolchain", tool, "sha256"]) {
             return Err(format!("{path} is not the recorded binary"));
         }
     }
@@ -255,11 +258,8 @@ fn recorded_toolchain(provenance: &serde_json::Value) -> Result<(), String> {
 /// `Ok(None)` when the host has the recorded compiler. Otherwise the
 /// frontier checks cannot run: that is a notice to print, or an error when
 /// the recorded compiler is required.
-fn toolchain_gate(
-    provenance: &serde_json::Value,
-    required: bool,
-) -> Result<Option<String>, String> {
-    match recorded_toolchain(provenance) {
+fn toolchain_gate(manifest: &serde_json::Value, required: bool) -> Result<Option<String>, String> {
+    match recorded_toolchain(manifest) {
         Ok(()) => Ok(None),
         Err(reason) if required => Err(format!("{REQUIRE_TOOLCHAIN} is set, but {reason}")),
         Err(reason) => Ok(Some(format!(
@@ -269,32 +269,33 @@ fn toolchain_gate(
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2.1s in the parallel gate"]
 fn linux_rbtree_gate_reports_or_refuses_another_compiler() {
     // Another compiler is simulated by recording a different identity.
-    let mut other_binary = provenance();
+    let mut other_binary = manifest();
     other_binary["toolchain"]["cc1"]["sha256"] = "0".repeat(64).into();
-    let mut missing = provenance();
+    let mut missing = manifest();
     missing["toolchain"]["gcc"]["path"] = "/nonexistent/click-linux-rbtree-gcc".into();
-    for (provenance, reason) in [
+    for (manifest, reason) in [
         (other_binary, "is not the recorded binary"),
         (missing, "/nonexistent/click-linux-rbtree-gcc"),
     ] {
         // The reason does not depend on whether this host has the recorded
         // compiler: an unreadable recorded `gcc` path is also "another compiler".
-        let Err(actual) = recorded_toolchain(&provenance) else {
+        let Err(actual) = recorded_toolchain(&manifest) else {
             panic!("a changed identity must not match the host compiler");
         };
-        if fs::metadata(text(&provenance, &["toolchain", "gcc", "path"])).is_ok()
-            && fs::metadata(text(&provenance, &["toolchain", "cc1", "path"])).is_ok()
+        if fs::metadata(text(&manifest, &["toolchain", "gcc", "path"])).is_ok()
+            && fs::metadata(text(&manifest, &["toolchain", "cc1", "path"])).is_ok()
         {
             assert!(actual.contains(reason), "{actual}");
         }
-        let notice = toolchain_gate(&provenance, false)
+        let notice = toolchain_gate(&manifest, false)
             .expect("another compiler is not a failure by default")
             .expect("another compiler must be reported, not silently accepted");
         assert!(notice.contains("NOT CHECKED"), "{notice}");
-        let refusal = toolchain_gate(&provenance, true)
+        let refusal = toolchain_gate(&manifest, true)
             .expect_err("a required recorded compiler must fail the gate");
         assert!(refusal.contains(REQUIRE_TOOLCHAIN), "{refusal}");
     }
@@ -310,9 +311,10 @@ fn panic_message(result: std::thread::Result<Closure>) -> String {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn linux_rbtree_gate_refuses_a_tampered_closure() {
-    let provenance = provenance();
+    let manifest = manifest();
     let archive = fs::read(fixture().join("input-closure.tar.gz")).unwrap();
 
     // One flipped byte anywhere changes the archive hash.
@@ -320,12 +322,9 @@ fn linux_rbtree_gate_refuses_a_tampered_closure() {
     let middle = flipped.len() / 2;
     flipped[middle] ^= 1;
     let message = panic_message(std::panic::catch_unwind(|| {
-        extract_archive(&provenance, &flipped, true)
+        extract_archive(&manifest, &flipped, true)
     }));
-    assert!(
-        message.contains("differs from provenance.json"),
-        "{message}"
-    );
+    assert!(message.contains("differs from manifest.json"), "{message}");
 
     // Behind the archive hash, each member is checked on its own: a changed
     // file, a missing file, and an unrecorded file are each refused.
@@ -383,20 +382,20 @@ fn linux_rbtree_gate_refuses_a_tampered_closure() {
     ];
     for (tampered, expected) in cases {
         let message = panic_message(std::panic::catch_unwind(|| {
-            extract_archive(&provenance, &tampered, false)
+            extract_archive(&manifest, &tampered, false)
         }));
         assert!(message.contains(expected), "{expected}: {message}");
     }
 }
 
 #[test]
-fn linux_rbtree_closure_matches_its_provenance() {
-    let provenance = provenance();
-    let closure = extract_closure(&provenance);
-    let files = provenance["closure"]["files"].as_array().unwrap();
+fn linux_rbtree_closure_matches_its_manifest() {
+    let manifest = manifest();
+    let closure = extract_closure(&manifest);
+    let files = manifest["closure"]["files"].as_array().unwrap();
     assert_eq!(
         files.len() as u64,
-        provenance["closure"]["file_count"].as_u64().unwrap()
+        manifest["closure"]["file_count"].as_u64().unwrap()
     );
     assert!(closure.0.join("lib/rbtree.c").is_file());
 
@@ -409,7 +408,7 @@ fn linux_rbtree_closure_matches_its_provenance() {
         config["sources"]["lib/rbtree.c"],
         serde_json::json!({"projection": "dependency-closure"})
     );
-    let mut recorded = provenance["preprocess"]["argv"]
+    let mut recorded = manifest["preprocess"]["argv"]
         .as_array()
         .unwrap()
         .iter()
@@ -426,24 +425,25 @@ fn linux_rbtree_closure_matches_its_provenance() {
     assert_eq!(configured, recorded);
     assert_eq!(
         config["compiler"].as_str().unwrap(),
-        text(&provenance, &["preprocess", "program"])
+        text(&manifest, &["preprocess", "program"])
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4s in the parallel gate"]
 fn linux_rbtree_pinned_translation_unit_locks_and_reproduces_its_frontier() {
-    let provenance = provenance();
-    let closure = import_layout(&provenance, &[SIDECAR, project::FILE_NAME]);
+    let manifest = manifest();
+    let closure = import_layout(&manifest, &[SIDECAR, project::FILE_NAME]);
     let required = std::env::var_os(REQUIRE_TOOLCHAIN).is_some_and(|value| !value.is_empty());
     if let Some(notice) =
-        toolchain_gate(&provenance, required).unwrap_or_else(|error| panic!("{error}"))
+        toolchain_gate(&manifest, required).unwrap_or_else(|error| panic!("{error}"))
     {
         eprintln!("{notice}");
         return;
     }
 
-    // The import route: `click import lock` runs the unit's vector under
+    // The import route: `click capture` runs the unit's vector under
     // the option profile and reproduces the committed lock.
     Project::load(&closure.0.join(project::FILE_NAME))
         .and_then(|project| project.lock())
@@ -451,7 +451,7 @@ fn linux_rbtree_pinned_translation_unit_locks_and_reproduces_its_frontier() {
     let artifact = fs::read(closure.0.join(ARTIFACT)).unwrap();
     assert_eq!(
         sha256(&artifact),
-        text(&provenance, &["preprocess", "output", "sha256"]),
+        text(&manifest, &["preprocess", "output", "sha256"]),
         "the importer's artifact differs from the recorded preprocessed output"
     );
     let produced = unit_lock(&closure.0);
@@ -503,12 +503,12 @@ fn linux_rbtree_pinned_translation_unit_locks_and_reproduces_its_frontier() {
 
     // The recorded preprocessing, run directly, reproduces the recorded
     // artifact from the closure alone.
-    let mut command = Command::new(text(&provenance, &["preprocess", "program"]));
+    let mut command = Command::new(text(&manifest, &["preprocess", "program"]));
     command.current_dir(&inputs).env_clear();
-    for argument in provenance["preprocess"]["argv"].as_array().unwrap() {
+    for argument in manifest["preprocess"]["argv"].as_array().unwrap() {
         command.arg(argument.as_str().unwrap());
     }
-    for (name, value) in provenance["preprocess"]["environment"].as_object().unwrap() {
+    for (name, value) in manifest["preprocess"]["environment"].as_object().unwrap() {
         command.env(name, value.as_str().unwrap());
     }
     let output = command.output().expect("run the recorded compiler");
@@ -519,13 +519,11 @@ fn linux_rbtree_pinned_translation_unit_locks_and_reproduces_its_frontier() {
     );
     assert_eq!(
         output.stdout.len() as u64,
-        provenance["preprocess"]["output"]["bytes"]
-            .as_u64()
-            .unwrap()
+        manifest["preprocess"]["output"]["bytes"].as_u64().unwrap()
     );
     assert_eq!(
         sha256(&output.stdout),
-        text(&provenance, &["preprocess", "output", "sha256"]),
+        text(&manifest, &["preprocess", "output", "sha256"]),
         "the preprocessed translation unit differs from the recorded artifact"
     );
 }
@@ -535,11 +533,12 @@ fn linux_rbtree_pinned_translation_unit_locks_and_reproduces_its_frontier() {
 /// dependency-closure projection is applied, and the projected unit parses
 /// with the optimizer-promise attributes refused.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.5s in the parallel gate"]
 fn linux_rbtree_locked_import_loads_offline() {
-    let provenance = provenance();
+    let manifest = manifest();
     let layout = import_layout(
-        &provenance,
+        &manifest,
         &[SIDECAR, project::FILE_NAME, project::LOCK_NAME, ARTIFACT],
     );
     let imports = load(&layout.0).expect("load the committed lock offline");
@@ -577,7 +576,7 @@ fn linux_rbtree_locked_import_loads_offline() {
         functions,
         PROJECTED_FUNCTIONS
             .iter()
-            .map(|name| name.replace("#inline:lib/", "#inline:inputs/lib/"))
+            .map(|name| name.replace(r#""lib/"#, r#""inputs/lib/"#))
             .collect::<BTreeSet<_>>()
     );
 
@@ -593,6 +592,82 @@ fn linux_rbtree_locked_import_loads_offline() {
     load(&layout.0).unwrap();
 }
 
+/// The committed contracts against the pinned Linux `lib/rbtree.c` translation
+/// unit verify offline from the locked artifact without invoking GCC.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verifies pinned lib/rbtree.c contracts offline"]
+fn linux_rbtree_locked_contracts_verify_offline() {
+    let manifest = manifest();
+    let sidecars = [
+        ("rbtree_helpers.click", 12usize),
+        ("rbtree_postorder.click", 19usize),
+        ("rbtree_replace.click", 5usize),
+        ("rbtree_rotate.click", 2usize),
+        ("rbtree_traversal.click", 13usize),
+        ("rbtree_insert_helpers.click", 7usize),
+        ("rbtree_insert.click", 25usize),
+        ("rbtree_erase_callbacks.click", 7usize),
+        ("rbtree_change_child.click", 1usize),
+        ("rbtree_erase_augmented.click", 4usize),
+        ("rbtree_erase_color.click", 48usize),
+        ("rbtree_erase.click", 2usize),
+    ];
+    let layout = import_layout(
+        &manifest,
+        &[
+            SIDECAR,
+            "rbtree_base.click",
+            "rbtree_model.click",
+            "rbtree_context_depth.click",
+            "rbtree_erase_splice.click",
+            "rbtree_erase_root.click",
+            "rbtree_erase_child.click",
+            "rbtree_erase_one_child.click",
+            "rbtree_spine_model.click",
+            "rbtree_spine_resources.click",
+            "rbtree_refold_to_root.click",
+            "rbtree_helpers.click",
+            "rbtree_postorder.click",
+            "rbtree_replace.click",
+            "rbtree_rotate.click",
+            "rbtree_traversal.click",
+            "rbtree_insert_helpers.click",
+            "rbtree_insert.click",
+            "rbtree_erase_callbacks.click",
+            "rbtree_change_child.click",
+            "rbtree_erase_augmented.click",
+            "rbtree_erase_color.click",
+            "rbtree_erase.click",
+            project::FILE_NAME,
+            project::LOCK_NAME,
+            ARTIFACT,
+        ],
+    );
+    let root = layout.0.clone();
+    std::thread::Builder::new()
+        .stack_size(256 << 20)
+        .spawn(move || {
+            for (name, expected_proofs) in sidecars {
+                let sidecar = root.join(name);
+                let (_, project, inputs) =
+                    crate::cli::load_sidecar_inputs_for_verify(&sidecar, None, true)
+                        .unwrap_or_else(|error| panic!("load `{name}` offline: {error}"));
+                let (summary, verified) =
+                    crate::surface::verify_project_with_summary(&project, &inputs.program_inputs())
+                        .unwrap_or_else(|error| panic!("prepare `{name}`: {}", error.report()));
+                verified.unwrap_or_else(|error| panic!("verify `{name}`: {}", error.report()));
+                assert_eq!(
+                    summary.selected_proof_count, expected_proofs,
+                    "unexpected selected proof count in `{name}`"
+                );
+            }
+        })
+        .expect("spawn offline pinned rbtree verification")
+        .join()
+        .expect("offline pinned rbtree verification finishes");
+}
+
 /// The locked artifact's frontier: the whole unit stops at its first
 /// unsupported declaration, and the projection keeps what the rbtree
 /// functions need.
@@ -600,7 +675,7 @@ fn linux_rbtree_locked_import_loads_offline() {
 fn linux_rbtree_locked_artifact_frontier() {
     assert_eq!(
         sha256(&fs::read(fixture().join(ARTIFACT)).unwrap()),
-        text(&provenance(), &["preprocess", "output", "sha256"]),
+        text(&manifest(), &["preprocess", "output", "sha256"]),
         "the committed artifact is the recorded preprocessed output"
     );
     let artifact = fs::read_to_string(fixture().join(ARTIFACT)).expect("the locked artifact");
@@ -618,12 +693,12 @@ fn linux_rbtree_locked_artifact_frontier() {
     };
     assert_eq!(
         error, FIRST_REJECTION,
-        "the first rejection moved; update the pin and the inventory in roadmap/kernel-scale-preprocessing.md"
+        "the first rejection moved; update the pin and the inventory in design/kernel-preprocessing-inventory.md"
     );
 
     // The dependency-closure projection keeps the definitions in
     // `lib/rbtree.c` and what they name; everything it keeps must parse.
-    let projection = super::projection::project_dependency_closure(&source, &map)
+    let projection = super::projection::project_dependency_closure(&source, &map, &[])
         .expect("project the pinned translation unit");
     let projected = projection.text.clone();
     let projected_map = map.clone();

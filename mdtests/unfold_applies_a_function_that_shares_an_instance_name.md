@@ -1,7 +1,7 @@
-# `unfold(f(args))` applies a function that shares an instance's name
+# `reveal(f(args))` applies a function that shares an instance's name
 
 The instance `cell2` and the pure function `cell2` share a name. A bare
-`unfold(cell2)` opens the instance; `unfold(cell2(pv))` applies the function,
+`unfold(cell2)` opens the instance; `reveal(cell2(pv))` applies the function,
 as its arguments say. Before, the application was read as the instance and
 refused with "expected `)`, got `(`".
 
@@ -18,17 +18,17 @@ resource cell(p: int32*) {
     fact p[0] == v;
 }
 
-function cell2(x: int32) -> int32 { x + 1 }
+function cell2(x: int32) -> Integer { to_integer(x) + 1 }
 
 int32 get(int32* p) {
     owns cell2: cell(p);
     ensures result + 1 == cell2(cell2.v);
 } by {
     let { v: pv } = unfold(cell2);
-    execute();
+    step_until(function.exit);
     let cell2 = fold(cell(p), { v: pv });
-    unfold(cell2(pv));
-    simp();
+    reveal(cell2(pv));
+    close();
 }
 ```
 

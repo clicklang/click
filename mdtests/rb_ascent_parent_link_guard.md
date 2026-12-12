@@ -9,7 +9,7 @@ is the context, `decreases c;`.
 
 The packed-word facts also state the full masked pointer cast, not only its
 numeric address. After `parent = rb_parent(node)`, that relationship identifies
-the held outer frame at the new parent with its designation and bounds intact.
+the held outer frame at the new parent with its provenance and bounds intact.
 
 What is new is where the guard reads. `parent->rb_right` is not the focused
 node's own cell; it belongs to the folded frame `c`, and at a loop head no arm
@@ -114,7 +114,7 @@ resource rb_at(p: struct rb_node*, parent: struct rb_node*) {
             fact aligned(p, 8);
             fact aligned(parent, 8);
             fact p->__rb_parent_color == address(parent) + (p->__rb_parent_color & 1);
-            fact ((struct rb_node*)(p->__rb_parent_color & ~3)) == parent;
+            fact ((p->__rb_parent_color & ~3) as (struct rb_node *)) == parent;
             fact (p->__rb_parent_color & 1) == color_bit(color);
             fact left.model == left_model;
             fact right.model == right_model;
@@ -145,7 +145,7 @@ resource ctx_at(child: struct rb_node*, parent: struct rb_node*,
             fact parent->rb_left == child;
             fact parent->__rb_parent_color
                 == address(grandparent) + (parent->__rb_parent_color & 1);
-            fact ((struct rb_node*)(parent->__rb_parent_color & ~3)) == grandparent;
+            fact ((parent->__rb_parent_color & ~3) as (struct rb_node *)) == grandparent;
             fact (parent->__rb_parent_color & 1) == color_bit(color);
             fact sibling.model == sibling_model;
             fact up.model == up_model;
@@ -163,7 +163,7 @@ resource ctx_at(child: struct rb_node*, parent: struct rb_node*,
             fact parent->rb_right == child;
             fact parent->__rb_parent_color
                 == address(grandparent) + (parent->__rb_parent_color & 1);
-            fact ((struct rb_node*)(parent->__rb_parent_color & ~3)) == grandparent;
+            fact ((parent->__rb_parent_color & ~3) as (struct rb_node *)) == grandparent;
             fact (parent->__rb_parent_color & 1) == color_bit(color);
             fact sibling.model == sibling_model;
             fact up.model == up_model;
@@ -197,63 +197,60 @@ struct rb_node* rb_up_while_right_child(struct rb_node* node, struct rb_node* pa
         invariant t.model != RbTree::Empty;
         invariant plug(c.model, t.model) == plug(old(c.model), old(t.model));
 
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             match c.model {
-                Context::Top => { contradiction(c.model == Context::Top); },
+                Context::Top => { close(); },
                 Context::Left(identity, grandparent, color, sibling_model, up_model) => {
                     have plug(up_model,
                               RbTree::Node(identity, color, t.model, sibling_model))
                         == plug(old(c.model), old(t.model)) by {
-                        unfold(plug(Context::Left(identity, grandparent, color,
+                        reveal(plug(Context::Left(identity, grandparent, color,
                                                   sibling_model, up_model), t.model));
                         rewrite(plug(up_model,
-                                     RbTree::Node(identity, color, t.model, sibling_model))
-                            == plug(Context::Left(identity, grandparent, color,
+                                     RbTree::Node(identity, color, t.model, sibling_model)), plug(Context::Left(identity, grandparent, color,
                                                   sibling_model, up_model), t.model));
                         rewrite(Context::Left(identity, grandparent, color,
-                                              sibling_model, up_model) == c.model);
-                        assumption();
+                                              sibling_model, up_model), c.model);
+                        close();
                     }
                     let { sibling: s, up: u } = unfold(c);
-                    step();
-                    step();
+                    // Finish the assignment from the inlined rb_parent call before folding.
+                    step_until(loop(0).back_edge);
                     let lifted = fold(rb_at(node, parent), {
-                        model: RbTree::Node(identity, color, t.model, sibling_model)
-                    }, { left: t, right: s });
-                    close_invariants();
+                        model: RbTree::Node(identity, color, t.model, sibling_model),
+                        left: t, right: s
+                    });
                 },
                 Context::Right(identity, grandparent, color, sibling_model, up_model) => {
                     have plug(up_model,
                               RbTree::Node(identity, color, sibling_model, t.model))
                         == plug(old(c.model), old(t.model)) by {
-                        unfold(plug(Context::Right(identity, grandparent, color,
+                        reveal(plug(Context::Right(identity, grandparent, color,
                                                    sibling_model, up_model), t.model));
                         rewrite(plug(up_model,
-                                     RbTree::Node(identity, color, sibling_model, t.model))
-                            == plug(Context::Right(identity, grandparent, color,
+                                     RbTree::Node(identity, color, sibling_model, t.model)), plug(Context::Right(identity, grandparent, color,
                                                    sibling_model, up_model), t.model));
                         rewrite(Context::Right(identity, grandparent, color,
-                                               sibling_model, up_model) == c.model);
-                        assumption();
+                                               sibling_model, up_model), c.model);
+                        close();
                     }
                     let { sibling: s, up: u } = unfold(c);
-                    step();
-                    step();
+                    step_until(loop(0).back_edge);
                     let lifted = fold(rb_at(node, parent), {
-                        model: RbTree::Node(identity, color, sibling_model, t.model)
-                    }, { left: s, right: t });
-                    close_invariants();
+                        model: RbTree::Node(identity, color, sibling_model, t.model),
+                        left: s, right: t
+                    });
                 },
             }
         }
     }
     match t.model {
-        RbTree::Empty => { contradiction(t.model == RbTree::Empty); },
+        RbTree::Empty => { close(); },
         RbTree::Node(identity, color, left_model, right_model) => {
             let { left: l, right: r } = unfold(t);
             step();
-            simp();
+            close();
         },
     }
 }

@@ -1,16 +1,18 @@
 //! Selected source queries; enumeration carries exact premises, not new authority.
 use super::*;
-use crate::kernel::assumptions::load_snapshot_and_pointer;
+use crate::kernel::MachineIntegerType;
+use crate::kernel::Proposition;
+use crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey;
+use crate::kernel::assumptions::load_state_and_pointer;
 use crate::kernel::assumptions::{parameter_alias_bucket, parameter_partition_variable};
 use crate::kernel::reasoning::memories_match_for_pointer_load;
-use crate::kernel::{ConditionTerm, Proposition, PureFunctionArgument};
 use std::collections::BTreeSet;
 
 impl EqualityGraph {
     pub(in crate::kernel) fn offsets_with_an_alias_at_root(
         &self,
-        root: &Option<PointerOffsetTerm>,
-    ) -> Vec<PointerOffsetTerm> {
+        root: &Option<AddressOffset>,
+    ) -> Vec<AddressOffset> {
         self.admitted
             .pointer_offset_aliases_by_root
             .get(root)
@@ -23,27 +25,24 @@ impl EqualityGraph {
             .collect()
     }
 
-    pub(in crate::kernel) fn has_pointer_block_aliases(&self) -> bool {
-        !self.admitted.pointer_block_aliases.is_empty()
+    pub(in crate::kernel) fn has_address_base_aliases(&self) -> bool {
+        !self.admitted.address_base_aliases.is_empty()
     }
 
     pub(in crate::kernel) fn exact_pointer_offset_aliases(
         &self,
-        pointer: &Pointer,
-    ) -> impl Iterator<Item = Pointer> + '_ {
-        let block = pointer.block.clone();
+        pointer: &Address,
+    ) -> impl Iterator<Item = Address> + '_ {
+        let block = pointer.base.clone();
         self.admitted
             .pointer_offset_aliases
             .get(&pointer.offset)
             .into_iter()
             .flat_map(|aliases| aliases.iter())
-            .map(move |offset| Pointer {
-                block: block.clone(),
-                offset: offset.clone(),
-            })
+            .map(move |offset| Address::new(block.clone(), offset.clone()))
     }
 
-    pub(in crate::kernel) fn exact_pointer_offset_alias_count(&self, pointer: &Pointer) -> usize {
+    pub(in crate::kernel) fn exact_pointer_offset_alias_count(&self, pointer: &Address) -> usize {
         self.admitted
             .pointer_offset_aliases
             .get(&pointer.offset)
@@ -52,16 +51,43 @@ impl EqualityGraph {
 
     pub(in crate::kernel) fn exactly_aliased_pointers(
         &self,
-    ) -> impl ExactSizeIterator<Item = &Pointer> {
-        self.admitted.pointer_block_aliases.keys()
+    ) -> impl ExactSizeIterator<Item = &Address> {
+        self.admitted.address_base_aliases.keys()
+    }
+
+    /// A unique directly stated alias, selected by cached bucket length.
+    /// Multiple alternatives belong to premise search, not checked lookup.
+    pub(in crate::kernel) fn unique_exact_pointer_alias(
+        &self,
+        pointer: &Address,
+    ) -> Option<&Address> {
+        let aliases = self.admitted.address_base_aliases.get(pointer)?;
+        if aliases.len() != 1 {
+            return None;
+        }
+        aliases.iter().next().map(|(alias, _)| alias)
+    }
+
+    /// The one string-literal address `pointer` is stated equal to, by a
+    /// keyed get and the bucket's cached length: none when it is stated equal
+    /// to no literal, or to two different ones.
+    pub(in crate::kernel) fn unique_string_literal_alias(
+        &self,
+        pointer: &Address,
+    ) -> Option<&Address> {
+        let literals = self.admitted.string_literal_aliases.get(pointer)?;
+        if literals.len() != 1 {
+            return None;
+        }
+        literals.iter().next().map(|(literal, _)| literal)
     }
 
     pub(in crate::kernel) fn exact_pointer_aliases(
         &self,
-        pointer: &Pointer,
-    ) -> impl Iterator<Item = &Pointer> {
+        pointer: &Address,
+    ) -> impl Iterator<Item = &Address> {
         self.admitted
-            .pointer_block_aliases
+            .address_base_aliases
             .get(pointer)
             .into_iter()
             .flat_map(|aliases| aliases.iter().map(|(alias, _)| alias))
@@ -69,13 +95,39 @@ impl EqualityGraph {
 
     pub(in crate::kernel) fn exact_uint64_equalities(
         &self,
-        term: &Bitvector32Term,
-    ) -> impl Iterator<Item = (&Bitvector32Term, &ConditionTerm)> {
+        term: crate::kernel::MachineOperandView<'_>,
+    ) -> impl Iterator<Item = (MachineOperandView<'_>, &Proposition)> {
+        self.wide_citations_for_key(&ScalarOperandKey::for_format(
+            MachineIntegerType::UInt64,
+            term,
+        ))
+    }
+
+    fn wide_citations_for_key<'a>(
+        &'a self,
+        key: &ScalarOperandKey,
+    ) -> impl Iterator<Item = (MachineOperandView<'a>, &'a Proposition)> + use<'a> {
         self.admitted
             .bitvector64_equality_facts
-            .get(term)
+            .get(key)
             .into_iter()
-            .flat_map(|neighbors| neighbors.iter())
+            .flat_map(super::admitted::WideCitations::neighbors)
+    }
+
+    /// Shared Integer observations also admit normalized equalities, including
+    /// comparisons expressed at the mathematical Integer sort.
+    pub(super) fn wide_constant_neighbors(
+        &self,
+        term: MachineOperandView<'_>,
+    ) -> impl Iterator<Item = (MachineOperandView<'_>, &Proposition)> {
+        let key = ScalarOperandKey::for_format(MachineIntegerType::UInt64, term);
+        let normalized = matches!(term, MachineOperandView::Shared(_)).then(|| {
+            self.admitted
+                .wide_constant_sources
+                .normalized_neighbors(&key)
+        });
+        self.wide_citations_for_key(&key)
+            .chain(normalized.into_iter().flatten())
     }
 
     pub(in crate::kernel) fn algebraic_constructor_field_sources(
@@ -91,110 +143,57 @@ impl EqualityGraph {
 }
 
 impl EqualityGraph {
-    pub(in crate::kernel) fn rebuild_from_inputs(&mut self) {
-        let mut classes = EqualityGraph::default();
-        for (left, aliases) in self.admitted.pointer_block_aliases.iter() {
-            for (right, _) in aliases.iter() {
-                if left < right {
-                    classes.add_equality(left, right);
-                }
-            }
-        }
-        for (left, aliases) in self.admitted.pointer_offset_aliases.iter() {
-            for right in aliases.iter() {
-                if left < right {
-                    classes.add_offset_equality(left, right);
-                }
-            }
-        }
-        for ((left, right), _) in self.admitted.uint64_graph_equalities.iter() {
-            classes.add_uint64_equality(left.value(), right.value());
-        }
-        for ((left, right), _) in self.admitted.algebraic_graph_equalities.iter() {
-            let PureFunctionArgument::Algebraic(left) = &left.arguments()[0] else {
-                unreachable!()
-            };
-            let PureFunctionArgument::Algebraic(right) = &right.arguments()[0] else {
-                unreachable!()
-            };
-            classes.add_algebraic_equality(left, right);
-        }
-        for (left, right) in self.admitted.pointer_value_equalities.iter() {
-            classes.add_pointer_value_equality(left, right);
-        }
-        for ((left, right), _) in self.admitted.int32_graph_equalities.iter() {
-            classes.add_int32_equality(left.value(), right.value());
-        }
-        for (_, definitions) in self.admitted.typed_pointer_read_definitions.iter() {
-            for ((_, address), (value, memory)) in definitions.iter() {
-                classes.add_equality(value, &Pointer::loaded_value(memory, address));
-            }
-        }
-        for ((pointer, alignment), _) in self.admitted.pointer_alignment_facts.iter() {
-            classes.register_alignment(pointer, *alignment);
-        }
-        for (condition, value) in self.admitted.congruence_conditions.iter() {
-            classes.add_condition(condition, *value);
-        }
-        let sources = {
-            let state = self.state.lock().expect("equality graph");
-            (
-                state.pointer_fact_inputs.clone(),
-                state.condition_pointer_fact_inputs.clone(),
-            )
-        };
-        for (_, source) in sources.0.iter().chain(sources.1.iter()) {
-            classes.adjust_pointer_fact_source(source, true);
-        }
-        classes.admitted = self.admitted.clone();
-        *self = classes;
-    }
-}
-
-impl EqualityGraph {
+    #[cfg(test)]
     pub(in crate::kernel) fn recorded_uint64_equals(
         &self,
-        term: &Bitvector32Term,
-    ) -> Vec<(Bitvector32Term, ConditionTerm)> {
-        let exact = self
-            .admitted
-            .bitvector64_equality_facts
-            .get(term)
-            .map(|neighbors| {
-                neighbors
-                    .iter()
-                    .map(|(equal, fact)| (equal.clone(), fact.clone()))
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
+        term: MachineOperandView<'_>,
+    ) -> Vec<(MachineOperandView<'_>, &Proposition)> {
+        let exact: Vec<_> = self.exact_uint64_equalities(term).collect();
         if !exact.is_empty() {
             return exact;
         }
-        let Some((query_memory, pointer, kind)) = load_snapshot_and_pointer(term) else {
-            return exact;
+        self.transported_uint64_equals(term)
+    }
+
+    /// [`Self::recorded_uint64_equals`], keeping of the exact equals only
+    /// those that mention a pointer address, from their admission index.
+    /// The load transport applies, as there, when the word has no exact equal.
+    pub(in crate::kernel) fn recorded_uint64_address_equals(
+        &self,
+        term: MachineOperandView<'_>,
+    ) -> Vec<(MachineOperandView<'_>, &Proposition)> {
+        let key = ScalarOperandKey::for_format(MachineIntegerType::UInt64, term);
+        if self.admitted.bitvector64_equality_facts.contains_key(&key) {
+            return self
+                .admitted
+                .wide_address_citations
+                .get(&key)
+                .into_iter()
+                .flat_map(super::admitted::WideCitations::neighbors)
+                .collect();
+        }
+        self.transported_uint64_equals(term)
+    }
+
+    fn transported_uint64_equals(
+        &self,
+        term: MachineOperandView<'_>,
+    ) -> Vec<(MachineOperandView<'_>, &Proposition)> {
+        let Some((query_memory, pointer, kind)) = load_state_and_pointer(term) else {
+            return Vec::new();
         };
         let mut transported = Vec::new();
         let candidates = self
             .admitted
             .wide_load_sources
             .get(&(pointer.clone(), kind));
-        for condition in candidates.into_iter().flat_map(|sources| sources.iter()) {
+        for (_, citation) in candidates.into_iter().flat_map(|sources| sources.iter()) {
             crate::instrumentation::record_deterministic_work(1);
-            let ConditionTerm::Bitvector64Equal(left, right) = condition else {
-                continue;
-            };
-            for (side, other) in [(left, right), (right, left)] {
-                let Some((fact_memory, fact_pointer, fact_kind)) = load_snapshot_and_pointer(side)
-                else {
-                    continue;
-                };
-                if fact_pointer != pointer
-                    || fact_kind != kind
-                    || !memories_match_for_pointer_load(&fact_memory, &query_memory, &pointer)
-                {
-                    continue;
-                }
-                transported.push((other.as_ref().clone(), condition.clone()));
+            let [side, other] = citation.operands();
+            if let Some((fact_memory, _, _)) = load_state_and_pointer(side)
+                && memories_match_for_pointer_load(&fact_memory, &query_memory, &pointer)
+            {
+                transported.push((other, citation.source.as_ref()));
             }
         }
         transported
@@ -202,22 +201,59 @@ impl EqualityGraph {
 }
 
 impl EqualityGraph {
-    pub(in crate::kernel) fn has_uint64_source(&self, term: &Bitvector32Term) -> bool {
-        self.admitted.bitvector64_equality_facts.contains_key(term)
-    }
-    pub(in crate::kernel) fn exact_literal_sources(
+    pub(in crate::kernel) fn exact_literal_sources<'a>(
         &self,
-        term: &Bitvector32Term,
-    ) -> Option<&crate::persistent::PersistentMap<ConditionTerm, i64>> {
-        self.admitted.exact_constant_equalities.get(term)
+        term: impl Into<MachineOperandView<'a>>,
+    ) -> Option<&crate::persistent::PersistentMap<crate::kernel::StoredConditionTerm, i64>> {
+        self.admitted.exact_constant_equalities.get(
+            &crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey::new(term.into()),
+        )
     }
 }
 
 impl EqualityGraph {
+    pub(in crate::kernel) fn has_parameter_store_alias_sources(&self, pointer: &Address) -> bool {
+        let bucket = parameter_alias_bucket(pointer);
+        self.admitted
+            .wide_pointer_alias_endpoints_by_object
+            .contains_key(&bucket)
+            || self
+                .admitted
+                .pointer_alias_endpoints_by_object
+                .contains_key(&bucket)
+            || parameter_partition_variable(&bucket).is_some_and(|variable| {
+                self.exact_uint64_equalities(MachineOperandView::Old(&OldMachineTerm::var(
+                    variable,
+                )))
+                .next()
+                .is_some()
+            })
+    }
+
+    pub(in crate::kernel) fn parameter_store_numeric_connectivity(
+        &self,
+        base: Option<&Address>,
+    ) -> Option<&super::NumericAddressConnectivity> {
+        // A write can use the numeric projection unless its own component
+        // can reach an exact pointer edge or a raw coordinate equality.
+        // Cache warm-up names no write.
+        let connectivity = &self.admitted.numeric_address_connectivity;
+        base.is_none_or(|base| {
+            !connectivity.reaches_raw_store_coordinate(base)
+                && (self.admitted.address_base_aliases.is_empty()
+                    || (!self
+                        .admitted
+                        .pointer_alias_endpoints_by_object
+                        .contains_key(base)
+                        && !connectivity.reaches_pointer_alias(base)))
+        })
+        .then_some(connectivity)
+    }
+
     pub(in crate::kernel) fn parameter_store_alias_bases(
         &self,
-        base: &Pointer,
-    ) -> Option<BTreeSet<Pointer>> {
+        base: &Address,
+    ) -> Option<BTreeSet<Address>> {
         let mut pending = vec![base.clone()];
         let mut seen = BTreeSet::new();
         let mut bases = BTreeSet::new();
@@ -229,11 +265,12 @@ impl EqualityGraph {
             }
             crate::instrumentation::record_deterministic_work(1);
             if let Some(variable) = parameter_partition_variable(&pointer) {
-                if self
-                    .admitted
-                    .bitvector64_equality_facts
-                    .contains_key(&Bitvector32Term::Variable(*variable))
-                {
+                if self.admitted.bitvector64_equality_facts.contains_key(
+                    &crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey::for_format(
+                        MachineIntegerType::UInt64,
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(variable)),
+                    ),
+                ) {
                     return None;
                 }
                 bases.insert(pointer.clone());
@@ -243,18 +280,30 @@ impl EqualityGraph {
                 .wide_pointer_alias_endpoints_by_object
                 .get(&pointer)
                 .into_iter()
-                .flat_map(|endpoints| endpoints.iter().cloned())
+                .flat_map(|endpoints| {
+                    endpoints
+                        .iter()
+                        .map(|(key, address)| (key.clone(), Some(address.clone())))
+                })
                 .collect();
-            while let Some(term) = terms.pop() {
-                if !visited_terms.insert(term.clone()) {
+            while let Some((key, address)) = terms.pop() {
+                if let Some(address) = address {
+                    pending.push(address);
+                }
+                if !visited_terms.insert(key.clone()) {
                     continue;
                 }
                 crate::instrumentation::record_deterministic_work(1);
-                if let Some(address) = term.address_pointer() {
-                    pending.push(address.clone());
-                }
-                if let Some(neighbors) = self.admitted.bitvector64_equality_facts.get(&term) {
-                    terms.extend(neighbors.keys().cloned());
+                if let Some(neighbors) = self.admitted.bitvector64_equality_facts.get(&key) {
+                    terms.extend(neighbors.iter().map(|(key, citation)| {
+                        (
+                            key.clone(),
+                            citation
+                                .neighbor()
+                                .integer_address()
+                                .and_then(|address| address.export().ok()),
+                        )
+                    }));
                 }
             }
             if let Some(endpoints) = self
@@ -264,7 +313,7 @@ impl EqualityGraph {
             {
                 for endpoint in endpoints.iter() {
                     crate::instrumentation::record_deterministic_work(1);
-                    if let Some(aliases) = self.admitted.pointer_block_aliases.get(endpoint) {
+                    if let Some(aliases) = self.admitted.address_base_aliases.get(endpoint) {
                         pending.extend(aliases.keys().cloned());
                     }
                 }
@@ -273,49 +322,14 @@ impl EqualityGraph {
         Some(bases)
     }
 
-    pub(in crate::kernel) fn address_connected_objects(
+    pub(in crate::kernel) fn addresses_numerically_connected(
         &self,
-        pointer: &Pointer,
-    ) -> BTreeSet<Pointer> {
-        let mut reached_objects = BTreeSet::new();
-        if self
-            .admitted
-            .wide_pointer_alias_endpoints_by_object
-            .is_empty()
-        {
-            return reached_objects;
-        }
-        let mut pending = vec![parameter_alias_bucket(pointer)];
-        let mut seen = BTreeSet::new();
-        let mut visited_terms = BTreeSet::new();
-        while let Some(bucket) = pending.pop() {
-            if !seen.insert(bucket.clone()) {
-                continue;
-            }
-            crate::instrumentation::record_deterministic_work(1);
-            let mut terms: Vec<_> = self
-                .admitted
-                .wide_pointer_alias_endpoints_by_object
-                .get(&bucket)
-                .into_iter()
-                .flat_map(|endpoints| endpoints.iter().cloned())
-                .collect();
-            while let Some(term) = terms.pop() {
-                if !visited_terms.insert(term.clone()) {
-                    continue;
-                }
-                crate::instrumentation::record_deterministic_work(1);
-                if let Some(address) = term.address_pointer() {
-                    let reached = parameter_alias_bucket(address);
-                    reached_objects.insert(reached.clone());
-                    pending.push(reached);
-                }
-                if let Some(neighbors) = self.admitted.bitvector64_equality_facts.get(&term) {
-                    terms.extend(neighbors.keys().cloned());
-                }
-            }
-        }
-        reached_objects
+        left: &Address,
+        right: &Address,
+    ) -> bool {
+        self.admitted
+            .numeric_address_connectivity
+            .connected(left, right)
     }
 }
 
@@ -347,22 +361,6 @@ impl EqualityGraph {
 }
 
 impl EqualityGraph {
-    pub(in crate::kernel) fn exact_offset_aliases(
-        &self,
-        offset: &PointerOffsetTerm,
-    ) -> Option<&crate::persistent::PersistentSet<PointerOffsetTerm>> {
-        self.admitted.pointer_offset_aliases.get(offset)
-    }
-    pub(in crate::kernel) fn alias_endpoints_at_offset(
-        &self,
-        offset: &PointerOffsetTerm,
-    ) -> impl Iterator<Item = &Pointer> {
-        self.admitted
-            .pointer_block_aliases_by_offset
-            .get(offset)
-            .into_iter()
-            .flat_map(|pointers| pointers.iter())
-    }
     pub(in crate::kernel) fn has_wide_pointer_sources(&self) -> bool {
         !self
             .admitted

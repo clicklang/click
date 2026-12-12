@@ -39,8 +39,7 @@ int32 peek(struct node* q) {
     owns t: tree(q->left);
     ensures result == 0;
 } by {
-    have keep(Ref::At(q->left)) == 1 by { unfold(keep(Ref::At(q->left))); normalize(); }
-    execute();
+    have keep(Ref::At(q->left)) == 1 by { reveal(keep(Ref::At(q->left))); close(); }
 }
 ```
 

@@ -13,26 +13,23 @@ int32 returning_branch(int32 x) {
 ```
 
 ```click
-import click::machine_integer;
-
 verifying "returning_branch.c";
 
 int32 returning_branch(int32 x) {
     ensures result >= 0 by {
         branch ensuring {
             fact x >= 0;
-        } then {
-            step();
-            simp();
-        } else {
-            have x >= 0 by {
-                apply(int32_not_less_than_implies_greater_equal(at(function.entry, x), at(function.entry, 0))) using {
-                    not at(function.entry, x) < at(function.entry, 0);
-                };
+        } {
+            true => {
+                step();
+                close();
+            }
+            false => {
+                have x >= 0;
             }
         }
         step();
-        simp();
+        close();
     }
 }
 ```

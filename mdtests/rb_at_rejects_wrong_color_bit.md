@@ -81,23 +81,37 @@ void set_parent_black(struct rb_node* node, struct rb_node* old_parent, struct r
     produces u: rb_at(node);
 } by {
     match t.model {
-        RbTree::Empty => { contradiction(t.model == RbTree::Empty); },
+        RbTree::Empty => { close(); },
         RbTree::Node(identity, model_parent, color, left_model, right_model) => {
             let { left: l, right: r } = unfold(t);
             have color_bit(Color::Red) == 0 by {
-                unfold(color_bit(Color::Red));
-                normalize();
+                reveal(color_bit(Color::Red));
+                close();
             }
-            execute();
+            step_until(function.exit);
+            // The read names its version; the store gives its value.
+            have node->__rb_parent_color == (address(parent) | 1u64) by close();
+            have (node->__rb_parent_color & 1) == 1 by {
+                rewrite(node->__rb_parent_color, address(parent) | 1u64);
+                close();
+            }
+            have node->__rb_parent_color == address(parent) + (node->__rb_parent_color & 1) by {
+                have (address(parent) & 1u64) == 0u64 by { deduce(aligned(parent, 8)); }
+                apply(click::integer::uint64_or_disjoint(address(parent), 1u64));
+                rewrite(node->__rb_parent_color & 1, 1);
+                rewrite(node->__rb_parent_color, address(parent) | 1u64);
+                close();
+            }
             let u = fold(rb_at(node), {
-                model: RbTree::Node(identity, parent, Color::Red, left_model, right_model)
-            }, { left: l, right: r });
-            simp();
+                model: RbTree::Node(identity, parent, Color::Red, left_model, right_model),
+                left: l, right: r
+            });
+            close();
         },
     }
 }
 ```
 
 ```expect
-fail: fold requires the instance body facts for the proposed fields: fact 6 of 6 of arm `Node` is not established
+fail: unproved obligation: `(node->__rb_parent_color & 1) == color_bit(Color::Red())`
 ```

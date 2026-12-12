@@ -3,6 +3,43 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::MachineCastSpelling;
+
+#[test]
+fn preparing_a_selected_machine_slot_ignores_other_arguments() {
+    let mut samples = Vec::new();
+    for size in [8, 64, 512] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let arguments = (0..size)
+            .map(|i| {
+                PureFunctionArgument::Value(crate::kernel::test_terms::int32_variable_value(
+                    998900 + i,
+                ))
+            })
+            .collect();
+        let application = SharedPureApplication::intern("selected_word".into(), arguments);
+        let index = application.arity() - 1;
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            let root = application.common_argument(index).unwrap();
+            assert!(
+                matches!(root.node(), KernelTermNode::Variable(v) if *v == Variable(998900 + index as u64))
+            );
+            assert_eq!(application.common_argument(index), Some(root));
+        });
+        assert!(application.0.native_output.get().is_none());
+        let ApplicationArguments::Slots { slots, .. } = &application.0.arguments else {
+            panic!("retained machine slots");
+        };
+        assert!(slots[..index].iter().all(
+            |slot| matches!(slot, ApplicationSlot::Scalar { output, .. } if output.get().is_none())
+        ));
+        samples.push(work);
+    }
+    assert!(
+        samples.windows(2).all(|pair| pair[0] == pair[1]),
+        "{samples:?}"
+    );
+}
 
 #[test]
 fn exact_integer_numeric_work_has_explicit_size_scaling() {
@@ -59,12 +96,16 @@ fn truncating_integer_congruence_visits_shared_nodes_once() {
                 IntegerTerm::TruncatingRemainder(term.clone(), term).into()
             };
         }
-        let goal = Proposition::ConditionIs(ConditionTerm::IntegerEqual(term.clone(), term), true);
+        let goal = Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::Equal.written(term.clone(), term),
+            true,
+        );
         let (rewritten, work) = crate::instrumentation::measure_deterministic_work(|| {
             crate::kernel::substitute_integer_term_in_proposition(&goal, &from, &to).unwrap()
         });
         assert!(work <= 4 * depth + 8, "depth={depth}, work={work}");
-        let Proposition::ConditionIs(ConditionTerm::IntegerEqual(left, right), true) = rewritten
+        let Some((crate::kernel::IntegerComparisonOperator::Equal, [left, right], true)) =
+            &rewritten.written_integer_comparison()
         else {
             unreachable!()
         };
@@ -78,9 +119,9 @@ fn truncating_integer_congruence_visits_shared_nodes_once() {
                 _ => unreachable!(),
             };
             assert_eq!(left.id(), right.id());
-            node = left.clone();
+            node = left;
         }
-        assert_eq!(node, to);
+        assert_eq!(node, &to);
     }
 }
 
@@ -101,5 +142,243 @@ fn truncating_integer_constant_work_scales_with_operand_bits() {
     for pair in work.windows(2) {
         assert!(pair[1] > 3 * pair[0]);
         assert!(pair[1] <= 4 * pair[0] + 16);
+    }
+}
+
+/// `n` observations of `int32` widenings of distinct `uint8` variables, and
+/// the same observations read through rule W, each summed left to right.
+fn widened_and_read_sums(n: u32) -> (SharedIntegerTerm, SharedIntegerTerm) {
+    let mut widened: Option<SharedIntegerTerm> = None;
+    let mut read: Option<SharedIntegerTerm> = None;
+    for k in 0..n {
+        let byte = OldMachineTerm::var(Variable(940_000 + u64::from(k)));
+        let widening = OldMachineTerm::Cast {
+            spelling: MachineCastSpelling::Generic,
+            value: Box::new(byte.clone()),
+            from: MachineIntegerType::UInt8,
+            to: MachineIntegerType::Int32,
+        };
+        let observed: SharedIntegerTerm =
+            IntegerTerm::from_machine(MachineIntegerType::Int32, widening)
+                .expect("a widening has an observation")
+                .into();
+        let original: SharedIntegerTerm =
+            IntegerTerm::from_machine(MachineIntegerType::UInt8, byte)
+                .expect("a byte has an observation")
+                .into();
+        assert_ne!(observed, original, "the observation keeps its widening");
+        widened = Some(match widened {
+            Some(sum) => IntegerTerm::Add(sum, observed).into(),
+            None => observed,
+        });
+        read = Some(match read {
+            Some(sum) => IntegerTerm::Add(sum, original).into(),
+            None => original,
+        });
+    }
+    (widened.expect("n > 0"), read.expect("n > 0"))
+}
+
+/// Rule W's reading of a term through its observations' widenings is
+/// computed when each node is interned, from its children's readings, so
+/// reading an `n`-term sum, and the identity, hash and order of a comparison
+/// over it, cost no work at any size; building the sum costs the same work
+/// per term at every size.
+#[test]
+fn widening_value_reading_is_computed_once_per_node() {
+    use std::hash::{Hash, Hasher};
+    let hash = |condition: &crate::kernel::StoredConditionTerm| {
+        let mut state = std::collections::hash_map::DefaultHasher::new();
+        condition.hash(&mut state);
+        state.finish()
+    };
+    let mut built = Vec::new();
+    for n in [16u32, 64, 256, 1024] {
+        let ((widened, read), work) =
+            crate::instrumentation::measure_deterministic_work(|| widened_and_read_sums(n));
+        built.push((n, work));
+        let (reading, reading_work) =
+            crate::instrumentation::measure_deterministic_work(|| widened.read_through());
+        assert_eq!(reading, read, "n={n}");
+        assert_eq!(reading_work, 0, "n={n}: the reading is a lookup");
+        let bound = |value: SharedIntegerTerm| {
+            crate::kernel::IntegerComparisonOperator::LessEqual
+                .written(value, IntegerTerm::constant_i64(7).into())
+        };
+        let (written, stated) = (bound(widened.clone()), bound(read.clone()));
+        let (same, identity_work) = crate::instrumentation::measure_deterministic_work(|| {
+            written == stated
+                && written.cmp(&stated) == std::cmp::Ordering::Equal
+                && hash(&written) == hash(&stated)
+        });
+        assert!(same, "n={n}: one fact up to rule W");
+        assert_eq!(identity_work, 0, "n={n}: identity reads cached readings");
+    }
+    assert!(
+        built.iter().all(|(n, work)| *work <= 64 * *n as usize),
+        "{built:?}"
+    );
+}
+
+/// Each step between sizes costs the same work per added term.
+fn assert_linear(costs: &[(u32, usize)]) {
+    let rate = |(small, small_work): (u32, usize), (large, large_work): (u32, usize)| {
+        assert!(large_work >= small_work, "{costs:?}");
+        ((large_work - small_work) as f64) / f64::from(large - small)
+    };
+    let first = rate(costs[0], costs[1]);
+    assert!(first >= 1.0, "{costs:?}");
+    for pair in costs.windows(2).skip(1) {
+        assert!((rate(pair[0], pair[1]) - first).abs() < 1e-9, "{costs:?}");
+    }
+}
+
+/// The Integer engines read an observation through rule W at its atom, so
+/// `sum(to_integer(widen(v_k))) == sum(to_integer(v_k))` is the trivial claim,
+/// in work linear in the number of terms.
+#[test]
+fn widened_observations_are_one_affine_atom_with_their_operands() {
+    let mut costs = Vec::new();
+    for n in [16u32, 64, 256, 1024] {
+        let (widened, read) = widened_and_read_sums(n);
+        let equality = Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::Equal.written(widened, read),
+            true,
+        );
+        let (claim, work) = crate::instrumentation::measure_deterministic_work(|| {
+            crate::kernel::proof::integer_arithmetic::integer_affine_claim(&equality)
+        });
+        let claim = claim.expect("an affine claim");
+        assert!(claim.terms.is_empty(), "n={n}: {claim:?}");
+        assert!(claim.constant.is_zero(), "n={n}");
+        costs.push((n, work));
+    }
+    assert_linear(&costs);
+}
+
+#[test]
+fn importing_an_opposite_numeric_reading_reuses_the_retained_word_dag() {
+    for (signed, unsigned) in [
+        (MachineIntegerType::Int32, MachineIntegerType::UInt32),
+        (MachineIntegerType::Int64, MachineIntegerType::UInt64),
+    ] {
+        for size in [16, 64, 256] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let mut native = OldMachineTerm::var(Variable(993281));
+            for index in 0..size {
+                native = OldMachineTerm::written_binary(
+                    signed,
+                    MachineBinaryOp::Multiply,
+                    native,
+                    OldMachineTerm::var(Variable(993282 + index)),
+                );
+            }
+            let original = SharedMachineIntegerTerm::intern(unsigned, native.clone());
+            let exports = crate::kernel::KernelTermExport::machine_export_count();
+            let (reinterpreted, work) = crate::instrumentation::measure_deterministic_work(|| {
+                SharedMachineIntegerTerm::import_arithmetic(signed, &native).unwrap()
+            });
+            assert!(work <= 3, "{signed:?} depth {size}: {work}");
+            assert_eq!(
+                reinterpreted.shared_operand().unwrap().node(),
+                original.shared_operand().unwrap().node()
+            );
+            assert!(!reinterpreted.has_boxed_operand());
+            assert_eq!(
+                crate::kernel::KernelTermExport::machine_export_count(),
+                exports
+            );
+        }
+    }
+}
+
+#[test]
+fn shared_call_argument_readers_keep_dags_through_collection_and_rewrite() {
+    let mut samples = Vec::new();
+    for depth in [16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let variable = Variable(998_720);
+        let replacement_variable = Variable(998_721);
+        let mut root = KernelTerm::variable(KernelType::Program(ProgramType::Int32), variable);
+        for _ in 0..depth {
+            root = KernelTerm::machine_binary_shared(
+                format,
+                MachineBinaryOp::Add,
+                [root.clone(), root],
+            );
+        }
+        let exports = KernelTermExport::machine_export_count();
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            let argument = PureFunctionArgument::SharedMachine(
+                SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap(),
+            );
+            let application =
+                SharedPureApplication::intern("retained_argument".into(), vec![argument]);
+            let original = IntegerTerm::PureFunctionApplication(application);
+            let imported = KernelTermImport::default().integer(&original.clone().into());
+            let KernelTermNode::Call { arguments, .. } = imported.node() else {
+                panic!("common call");
+            };
+            assert_eq!(arguments[0], root);
+            let source = OldMachineTerm::var(variable);
+            let target = OldMachineTerm::var(replacement_variable);
+            let mut rewrite =
+                crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(&source, &target);
+            let result = rewrite.term(&Term::Integer(original.into()));
+            assert!(rewrite.refusal().is_none());
+            let Term::Integer(result) = result else {
+                panic!("Integer call");
+            };
+            let mut variables = BTreeSet::new();
+            crate::kernel::prelude::collect_integer_variables(result.old_form(), &mut variables);
+            assert!(variables.contains(&replacement_variable));
+            assert!(!variables.contains(&variable));
+        });
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        samples.push(work);
+    }
+    for pair in samples.windows(2) {
+        assert!(
+            pair[1] <= pair[0] * 5 + 512,
+            "retained call work: {samples:?}"
+        );
+    }
+}
+
+#[test]
+fn repeated_call_payloads_share_identity_without_accumulating_versions() {
+    for count in [16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut interner = PureApplicationInterner {
+            buckets: HashMap::new(),
+            cleanup: VecDeque::new(),
+            next_id: 0,
+        };
+        let variable = Variable(998_730);
+        let native = PureFunctionArgument::Value(ProgramValue::UInt32(
+            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(variable)),
+        ));
+        let shared = PureFunctionArgument::SharedMachine(
+            SharedMachineIntegerTerm::from_shared(
+                MachineIntegerType::UInt32,
+                KernelTerm::variable(KernelType::Program(ProgramType::UInt32), variable),
+            )
+            .unwrap(),
+        );
+        let original = interner.intern("same_call".into(), vec![native.clone()]);
+        let mut versions = Vec::new();
+        for index in 0..count {
+            let argument = if index % 2 == 0 { &native } else { &shared };
+            let (version, work) = crate::instrumentation::measure_deterministic_work(|| {
+                interner.intern("same_call".into(), vec![argument.clone()])
+            });
+            assert_eq!(version.id(), original.id());
+            assert_eq!(version.arguments(), std::slice::from_ref(argument));
+            assert!(work < 32, "version {index}/{count}: {work}");
+            versions.push(version);
+        }
+        assert_eq!(interner.buckets.values().map(Vec::len).sum::<usize>(), 1);
+        assert_eq!(interner.cleanup.len(), 1);
     }
 }

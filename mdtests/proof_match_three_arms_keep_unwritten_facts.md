@@ -70,21 +70,21 @@ void change_child(struct rb_node* old_child, struct rb_node* new_child,
     match c.model {
         Frame::Top => {
             unfold(c);
-            execute();
-            let d = fold(ctx_at(new_child, parent, root), { model: Frame::Top }, {});
-            simp();
+            step_until(function.exit);
+            let d = fold(ctx_at(new_child, parent, root), { model: Frame::Top });
+            close();
         },
         Frame::RedParent => {
             unfold(c);
-            execute();
-            let d = fold(ctx_at(new_child, parent, root), { model: Frame::RedParent }, {});
-            simp();
+            step_until(function.exit);
+            let d = fold(ctx_at(new_child, parent, root), { model: Frame::RedParent });
+            close();
         },
         Frame::BlackParent => {
             unfold(c);
-            execute();
-            let d = fold(ctx_at(new_child, parent, root), { model: Frame::BlackParent }, {});
-            simp();
+            step_until(function.exit);
+            let d = fold(ctx_at(new_child, parent, root), { model: Frame::BlackParent });
+            close();
         },
     }
 }

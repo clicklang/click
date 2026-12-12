@@ -40,8 +40,9 @@ impl Gen {
 
     fn projection(&mut self) -> ResourceFieldProjection {
         ResourceFieldProjection {
-            identity: Variable(900_200 + self.pick(2)),
+            identity: InstanceId::from_variable(Variable(900_200 + self.pick(2))).into(),
             children: vec![],
+            field_name: None,
             field_index: 0,
             at_entry: false,
         }
@@ -83,47 +84,46 @@ impl Gen {
         }
     }
 
-    fn memory(&mut self) -> SpecMemory {
+    fn memory(&mut self) -> SpecPoint {
         match self.pick(4) {
-            0 => SpecMemory::Current,
-            1 => SpecMemory::FunctionEntry,
-            2 => SpecMemory::LoopEntry,
-            _ => SpecMemory::Fixed(CMemory::new()),
+            0 => SpecPoint::Current,
+            1 => SpecPoint::FunctionEntry,
+            2 => SpecPoint::LoopEntry,
+            _ => SpecPoint::At(ProgramPoint::of_memory(&SymbolicMemory::new())),
         }
     }
 
-    fn c(&mut self) -> CExpression {
+    fn c(&mut self) -> ProgramExpression {
         const NAMES: [&str; 6] = ["x", "x", "n", "v", "acc", "i"];
-        match self.pick(4) {
-            0 => CExpression::Variable(NAMES[self.pick(6) as usize].into()),
-            1 => CExpression::Value(CValue::Int32(Bitvector32Term::Constant(1))),
-            2 => CExpression::Value(CValue::Int32(Bitvector32Term::Variable(self.variable()))),
-            _ => CExpression::Load(Box::new(CExpression::Variable("p".into()))),
+        match self.pick(5) {
+            4 => ProgramExpression::Negate(Box::new(ProgramExpression::Variable("n".into()))),
+            0 => ProgramExpression::Variable(NAMES[self.pick(6) as usize].into()),
+            1 => ProgramExpression::value(ProgramValue::int32_literal(1)),
+            2 => ProgramExpression::value(ProgramValue::int32_variable(self.variable())),
+            _ => ProgramExpression::Load(Box::new(ProgramExpression::Variable("p".into()))),
         }
     }
 
     fn expr_leaf(&mut self) -> SpecExpression {
         match self.pick(5) {
-            0 => SpecExpression::Value(CValue::Int32(Bitvector32Term::Constant(7))),
-            1 => SpecExpression::Value(CValue::Int32(Bitvector32Term::Variable(self.variable()))),
+            0 => SpecExpression::value(ProgramValue::int32_literal(7)),
+            1 => SpecExpression::value(ProgramValue::int32_variable(self.variable())),
             2 => SpecExpression::ResourceField {
                 projection: self.projection(),
-                c_type: CType::Int32,
+                program_type: ProgramType::Int32,
             },
-            _ => SpecExpression::CExpression(self.c()),
+            _ => SpecExpression::ProgramExpression(self.c()),
         }
     }
 
     /// A load address: often a constant offset from the parameter `x`.
     fn pointer(&mut self, depth: u32) -> SpecExpression {
-        let parameter = SpecExpression::CExpression(CExpression::Variable("x".into()));
+        let parameter = SpecExpression::ProgramExpression(ProgramExpression::Variable("x".into()));
         match self.pick(3) {
             0 => parameter,
             1 => SpecExpression::PointerOffset {
                 pointer: Box::new(parameter),
-                elements: Box::new(SpecExpression::Value(CValue::Int32(
-                    Bitvector32Term::Constant(2),
-                ))),
+                elements: Box::new(SpecExpression::value(ProgramValue::int32_literal(2))),
                 byte_width: 4,
             },
             _ => self.expr(depth),
@@ -135,18 +135,44 @@ impl Gen {
             return self.expr_leaf();
         }
         let d = depth - 1;
-        match self.pick(20) {
+        match self.pick(26) {
+            25 => SpecExpression::PointerWithAddress {
+                pointer: Box::new(self.pointer(d)),
+                address: Box::new(self.expr(d)),
+            },
+            22 => SpecExpression::SliceLength(Box::new(self.expr(d))),
+            23 => SpecExpression::SliceData(Box::new(self.expr(d))),
+            24 => SpecExpression::SliceFromRawParts {
+                data: Box::new(self.pointer(d)),
+                count: Box::new(self.expr(d)),
+            },
+            21 => SpecExpression::ObjectAddress(Box::new(SpecObjectAddress {
+                base: Box::new(self.pointer(d)),
+                steps: vec![
+                    SpecAddressStep::Subobject { width: 4 },
+                    SpecAddressStep::OffsetBytes { bytes: 8.into() },
+                ],
+                value_type: ProgramType::Int32,
+                volatile: false,
+                pointee_constant: false,
+                access_class: None,
+                source: Default::default(),
+                checked: false,
+            })),
             0 => self.expr_leaf(),
-            1 => SpecExpression::CExpression(self.c()),
+            1 => SpecExpression::ProgramExpression(self.c()),
             2 => SpecExpression::IntegerToMachine {
                 value: Box::new(self.int(d)),
                 destination: MachineIntegerType::Int32,
             },
             3 => SpecExpression::Add(Box::new(self.expr(d)), Box::new(self.expr(d))),
+            20 => SpecExpression::Negate(Box::new(self.expr(d))),
             4 => SpecExpression::BitwiseNot(Box::new(self.expr(d))),
-            19 => SpecExpression::PointerCoercion(Box::new(self.expr(d)), CType::UInt8Pointer),
-            5 => SpecExpression::Cast(Box::new(self.expr(d)), CType::Int32),
-            6 => SpecExpression::LoopEntrySnapshot(Box::new(self.expr(d))),
+            19 => {
+                SpecExpression::PointerCoercion(Box::new(self.expr(d)), ProgramType::UInt8Pointer)
+            }
+            5 => SpecExpression::Cast(Box::new(self.expr(d)), ProgramType::Int32),
+            6 => SpecExpression::LoopEntryState(Box::new(self.expr(d))),
             7 => SpecExpression::If {
                 condition: Box::new(self.prop(d)),
                 then_branch: Box::new(self.expr(d)),
@@ -168,7 +194,7 @@ impl Gen {
             10 => SpecExpression::PureFunctionApplication {
                 name: "f".into(),
                 arguments: vec![self.arg(d), self.arg(d)],
-                result_type: CType::Int32,
+                result_type: ProgramType::Int32,
                 pointer_result: None,
                 result_object_class: None,
             },
@@ -178,14 +204,15 @@ impl Gen {
                 byte_width: 4,
             },
             12 => SpecExpression::MemoryLoad {
-                memory: self.memory(),
+                point: self.memory(),
                 pointer: Box::new(self.pointer(d)),
-                value_type: CType::Int32,
+                value_type: ProgramType::Int32,
+                exact: false,
             },
             13 => SpecExpression::AggregateFieldValue {
                 parameter: "s".into(),
                 pointer: Box::new(self.pointer(d)),
-                value_type: CType::Int32,
+                value_type: ProgramType::Int32,
             },
             14 => SpecExpression::CountedResourceCount {
                 name: "member".into(),
@@ -217,13 +244,13 @@ impl Gen {
     pub(in crate::kernel) fn int(&mut self, depth: u32) -> SpecIntegerExpression {
         if depth == 0 || self.pick(8) == 0 {
             return match self.pick(3) {
-                0 => SpecIntegerExpression::Term(IntegerTerm::constant_i64(3)),
-                1 => SpecIntegerExpression::Term(IntegerTerm::var(self.variable())),
+                0 => SpecIntegerExpression::Term(IntegerTerm::constant_i64(3).into()),
+                1 => SpecIntegerExpression::Term(IntegerTerm::var(self.variable()).into()),
                 _ => SpecIntegerExpression::ResourceField(self.projection()),
             };
         }
         let d = depth - 1;
-        match self.pick(10) {
+        match self.pick(11) {
             0 => SpecIntegerExpression::AlgebraicMatch {
                 scrutinee: Box::new(self.alg(d)),
                 arms: vec![SpecIntegerMatchArm {
@@ -246,6 +273,7 @@ impl Gen {
                 arguments: vec![self.arg(d)],
             },
             6 => SpecIntegerExpression::RangeFold {
+                names: Default::default(),
                 index: match self.pick(2) {
                     0 => SpecIntegerRangeFoldIndex::Int32 {
                         start: Box::new(self.expr(d)),
@@ -263,6 +291,11 @@ impl Gen {
             },
             7 => SpecIntegerExpression::Multiply(Box::new(self.int(d)), Box::new(self.int(d))),
             8 => SpecIntegerExpression::Subtract(Box::new(self.int(d)), Box::new(self.int(d))),
+            9 => SpecIntegerExpression::If {
+                condition: Box::new(self.prop(d)),
+                then_branch: Box::new(self.int(d)),
+                else_branch: Box::new(self.int(d)),
+            },
             _ => SpecIntegerExpression::TruncatingRemainder(
                 Box::new(self.int(d)),
                 Box::new(self.int(d)),
@@ -291,7 +324,7 @@ impl Gen {
                 1 => SpecAlgebraicExpressionNode::Constructor {
                     variant: "One".into(),
                     fields: vec![match self.pick(3) {
-                        0 => SpecAlgebraicValue::C(self.expr(d)),
+                        0 => SpecAlgebraicValue::Program(self.expr(d)),
                         1 => SpecAlgebraicValue::Integer(self.int(d)),
                         _ => SpecAlgebraicValue::Algebraic(self.alg(d)),
                     }],
@@ -348,9 +381,9 @@ impl Gen {
             1 => SpecPureFunctionArgument::Integer(self.int(depth)),
             2 => SpecPureFunctionArgument::Algebraic(self.alg(depth)),
             _ => SpecPureFunctionArgument::ArrayRef {
-                memory: self.memory(),
+                point: Some(self.memory()),
                 pointer: self.expr(depth),
-                element_type: CType::Int32,
+                element_type: ProgramType::Int32,
             },
         }
     }
@@ -386,12 +419,12 @@ impl Gen {
         let choice = if depth == 0 {
             self.pick(2)
         } else {
-            self.pick(17)
+            self.pick(19)
         };
         match choice {
             0 => SpecProposition::Comparison {
                 left: self.expr(d),
-                operator: CComparisonOperator::LessThan,
+                operator: ComparisonOperator::LessThan,
                 right: self.expr(d),
             },
             1 => SpecProposition::Defined(self.expr(d)),
@@ -438,18 +471,19 @@ impl Gen {
                 arguments: vec![
                     SpecPredicateArgument::Value(self.expr(d)),
                     SpecPredicateArgument::ArrayRef {
-                        memory: self.memory(),
+                        point: self.memory(),
                         pointer: self.expr(d),
                     },
                 ],
                 resource_state_dependent: self.pick(2) == 0,
+                resource_snapshot: None,
             },
             12 => SpecProposition::ResourceSeparate {
                 left: self.resource(d),
                 right: self.resource(d),
             },
             13 => SpecProposition::MemoryLoadable {
-                memory: self.memory(),
+                point: self.memory(),
                 base: self.expr(d),
                 start: self.expr(d),
                 end: self.expr(d),
@@ -457,9 +491,14 @@ impl Gen {
             },
             14 => SpecProposition::FloatClassification {
                 expression: self.expr(d),
-                classification: CFloatClassification::Finite,
+                classification: FloatClassification::Finite,
             },
             15 => SpecProposition::Or(Box::new(self.prop(d)), Box::new(self.prop(d))),
+            18 => SpecProposition::MutexHeld(Box::new(self.expr(d))),
+            16 => SpecProposition::ResourceViewable {
+                point: self.memory(),
+                resource: self.resource(d),
+            },
             _ => SpecProposition::ResourceContains {
                 parent: self.resource(d),
                 child: self.resource(d),

@@ -20,17 +20,20 @@ int apply(int (*f)(int), int x) {
     requires Doubling(f);
     requires 0 <= x and x <= 1000;
     ensures result == x + x;
-} by { execute(); simp(); }
-int caller::(lambda#0)(int y) {
+}
+int caller.statement(0).call(0).argument(0)(int y) {
     requires 0 <= y and y <= 1000;
     ensures result >= y;
-} by { execute(); simp(); }
+}
+theorem proposed_lambda_doubles() {
+    ensures Doubling(&caller.statement(0).call(0).argument(0)) by { reveal(Doubling(&caller.statement(0).call(0).argument(0))); close(); }
+}
 int caller(int x) {
     requires 0 <= x and x <= 1000;
     ensures result == x + x;
-} by { execute(); simp(); }
+}
 ```
 
 ```expect
-fail: does not satisfy named contract `Doubling`
+fail: contract-refinement proof does not establish `Doubling(&caller.statement(0).call(0).argument(0))`
 ```

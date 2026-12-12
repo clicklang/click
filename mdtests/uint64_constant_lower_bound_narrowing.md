@@ -14,10 +14,9 @@ uint64 identity(uint64 mid) {
     requires mid <= 2147483647u64;
     ensures result == mid;
 } by {
-    have 0 < (int32)(uint32)mid by {
-        simp() using { 0u64 < mid; mid <= 2147483647u64; };
+    have 0 < mid as uint32 as int32 by {
+        deduce(0u64 < mid, mid <= 2147483647u64);
     }
-    execute(); simp();
 }
 ```
 

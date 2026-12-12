@@ -16,8 +16,9 @@ about a memory is compared as before, which is why a write no binder describes
 ([`loop_break_exit_unowned_cell_rejected.md`](loop_break_exit_unowned_cell_rejected.md))
 is still refused.
 
-The claim after the loop is proved from the exported disjunction, so both
-exits reach the successor.
+Both exits prove the colour disjunction for the binder they hold. After
+the join, each model case opens the rebound instance and checks the value
+of its cell before closing the instance again.
 
 ```c filename=paint_or_leave.c
 struct node { int32 shade; };
@@ -57,33 +58,43 @@ void paint(struct node* p, int32 flag) {
         owns c: painted(p);
         invariant c.color == Color::Black;
 
-        preserve by {
+        maintain by {
             if flag == 0 {
                 unfold(c);
                 step();
                 step();
                 let c = fold(painted(p), { color: Color::Red });
+                have c.color == Color::Red or c.color == Color::Black by close();
                 step();
             } else {
                 unfold(c);
                 step();
                 let c = fold(painted(p), { color: Color::Black });
+                have c.color == Color::Red or c.color == Color::Black by close();
                 step();
             }
         }
     }
-    step();
-    have c.color == Color::Red or c.color == Color::Black by {
-        cases {
-            (flag == 0 and c.color == Color::Red and p->shade == 0) => {
-                simp();
-            }
-            (p->shade == 1 and c.color == Color::Black) => {
-                simp();
-            }
-        }
+    have c.color == Color::Red or c.color == Color::Black;
+    match c.color ensuring {
+        owns c: painted(p);
+        fact c.color == Color::Red or c.color == Color::Black;
+    } {
+        Color::Red => {
+            unfold(c);
+            have p->shade == 0 by close();
+            let c = fold(painted(p), { color: Color::Red });
+            have c.color == Color::Red or c.color == Color::Black by close();
+        },
+        Color::Black => {
+            unfold(c);
+            have p->shade == 1 by close();
+            let c = fold(painted(p), { color: Color::Black });
+            have c.color == Color::Red or c.color == Color::Black by close();
+        },
     }
-    simp();
+    step();
+    close();
 }
 ```
 

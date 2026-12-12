@@ -9,18 +9,12 @@ impl Drop for Guard {
         ensures self.slot == old(self.slot);
         ensures self.saved == old(self.saved);
         ensures *self.slot == old(self.saved);
-    } by {
-        execute();
-        simp();
     }
 }
 
 fn increment(x: u16) -> u16 {
     requires x < 65535;
     ensures result == x + 1;
-} by {
-    execute();
-    simp();
 }
 
 fn guarded_increment(x: u16, value: &mut i32, early: bool) -> u16 {
@@ -29,6 +23,42 @@ fn guarded_increment(x: u16, value: &mut i32, early: bool) -> u16 {
     ensures result == x + 1;
     ensures value[0] == old(value[0]);
 } by {
-    execute();
-    simp();
+    step_until(statement(4).entry);
+    if early {
+        step_until(call(Guard_drop, 1).entry);
+        have guard.slot == value by { close(); }
+        have guard.saved == old(value[0]) by { close(); }
+        mark before_drop;
+        step(Guard_drop);
+        have guard.slot == value by { close(); }
+        have guard.slot[0] == at(before_drop, guard.saved) by { close(); }
+        have value[0] == at(before_drop, guard.saved) by {
+            rewrite(value, guard.slot);
+            close();
+        }
+        have value[0] == old(value[0]) by {
+            rewrite(value[0], at(before_drop, guard.saved));
+            close();
+        }
+        step_until(function.exit);
+        close();
+    } else {
+        step_until(call(Guard_drop, 0).entry);
+        have moved.slot == value by { close(); }
+        have moved.saved == old(value[0]) by { close(); }
+        mark before_drop;
+        step(Guard_drop);
+        have moved.slot == value by { close(); }
+        have moved.slot[0] == at(before_drop, moved.saved) by { close(); }
+        have value[0] == at(before_drop, moved.saved) by {
+            rewrite(value, moved.slot);
+            close();
+        }
+        have value[0] == old(value[0]) by {
+            rewrite(value[0], at(before_drop, moved.saved));
+            close();
+        }
+        step_until(function.exit);
+        close();
+    }
 }

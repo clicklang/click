@@ -27,7 +27,7 @@
 //! it and whether its whole subtree came from that table. Two pure trees of
 //! one table are equal exactly when their roots are one node; any other pair
 //! is compared fact by fact.
-use super::{CResourceFact, Variable};
+use super::{ResourceFact, Variable};
 use std::cmp::Ordering;
 use std::sync::{Arc, Weak};
 
@@ -37,7 +37,7 @@ pub(in crate::kernel) struct CanonicalFactSet {
 }
 
 struct Node {
-    fact: CResourceFact,
+    fact: ResourceFact,
     count: u32,
     priority: u64,
     left: Option<Arc<Node>>,
@@ -48,10 +48,11 @@ struct Node {
     pure: bool,
     /// [`CanonicalFactSet::syntax_ceiling`] of this subtree, once asked.
     ceiling: std::sync::OnceLock<SyntaxCeiling>,
+    footprint: std::sync::OnceLock<super::Resource>,
 }
 
 /// The greatest execution-range variable a fact's written syntax names, and
-/// whether that syntax names a snapshot.
+/// whether that syntax names a state.
 pub(in crate::kernel) type SyntaxCeiling = (Option<Variable>, bool);
 
 type Key = (u64, u32, usize, usize);
@@ -60,6 +61,8 @@ type Key = (u64, u32, usize, usize);
 thread_local! {
     /// Sets walked fact by fact, for the scaling regression.
     static WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static FOOTPRINT_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static FOOTPRINT_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -101,7 +104,7 @@ fn subtree_pure(node: &Option<Arc<Node>>, domain: u64) -> bool {
 /// The node holding `fact` `count` times over `left` and `right`: the live
 /// one this thread's table already made, or a new one.
 fn make(
-    fact: &CResourceFact,
+    fact: &ResourceFact,
     count: u32,
     priority: u64,
     left: Option<Arc<Node>>,
@@ -124,6 +127,7 @@ fn make(
         }
         let pure = subtree_pure(&left, domain) && subtree_pure(&right, domain);
         let node = Arc::new(Node {
+            footprint: std::sync::OnceLock::new(),
             fact: fact.clone(),
             count,
             priority,
@@ -163,7 +167,7 @@ fn remake(node: &Node, left: Option<Arc<Node>>, right: Option<Arc<Node>>) -> Arc
 /// The subtrees of `node` before `fact`, holding `fact`, and after it.
 fn split(
     node: &Option<Arc<Node>>,
-    fact: &CResourceFact,
+    fact: &ResourceFact,
 ) -> (Option<Arc<Node>>, Option<Arc<Node>>, Option<Arc<Node>>) {
     let Some(current) = node else {
         return (None, None, None);
@@ -211,8 +215,92 @@ fn merge(left: Option<Arc<Node>>, right: Option<Arc<Node>>) -> Option<Arc<Node>>
 }
 
 impl CanonicalFactSet {
+    /// Canonical root identity retained by explicit boundary certificates.
+    /// The certificate holds a clone of this set, so its address cannot be reused.
+    pub(in crate::kernel) fn identity(&self) -> usize {
+        address(&self.root)
+    }
+
+    /// Prepare only new producer nodes. Existing subtrees retain their
+    /// cached footprint; queries never force this construction.
+    pub(in crate::kernel) fn prepare_footprint(&self) {
+        fn prepare(node: &Arc<Node>) -> super::Resource {
+            #[cfg(test)]
+            FOOTPRINT_VISITS.with(|visits| visits.set(visits.get() + 1));
+            node.footprint
+                .get_or_init(|| {
+                    #[cfg(test)]
+                    FOOTPRINT_BUILDS.with(|builds| builds.set(builds.get() + 1));
+                    let combine = |a, b| match (a, b) {
+                        (super::Resource::Emp, b) => b,
+                        (a, super::Resource::Emp) => a,
+                        (a, b) => super::Resource::star(a, b),
+                    };
+                    let left = node.left.as_ref().map_or(super::Resource::Emp, prepare);
+                    let right = node.right.as_ref().map_or(super::Resource::Emp, prepare);
+                    combine(combine(left, node.fact.resource().clone()), right)
+                })
+                .clone()
+        }
+        crate::instrumentation::measure_operation(
+            "ownership",
+            "publication",
+            "prepare ownership footprint",
+            || {
+                if let Some(node) = &self.root {
+                    prepare(node);
+                }
+            },
+        );
+    }
+
+    pub(in crate::kernel) fn footprint(&self) -> super::Resource {
+        self.root.as_ref().map_or(super::Resource::Emp, |node| {
+            node.footprint
+                .get()
+                .expect("producer-prepared memory footprint")
+                .clone()
+        })
+    }
+
+    pub(in crate::kernel) fn with_memory_range(&self, range: &super::MemoryRange) -> Self {
+        let next = self.with_memory_range_unprepared(range);
+        next.prepare_footprint();
+        next
+    }
+
+    /// Defer footprint preparation until the caller publishes the batch.
+    pub(in crate::kernel) fn with_memory_range_unprepared(
+        &self,
+        range: &super::MemoryRange,
+    ) -> Self {
+        let fact = ResourceFact::own_memory(range.clone());
+        self.with_inserted(
+            &fact,
+            super::resource_algebra::resource_fact_content_hash(&fact),
+        )
+    }
+
+    pub(in crate::kernel) fn without_memory_range(&self, range: &super::MemoryRange) -> Self {
+        let next = self.without_memory_range_unprepared(range);
+        next.prepare_footprint();
+        next
+    }
+
+    /// Defer footprint preparation until the caller publishes the batch.
+    pub(in crate::kernel) fn without_memory_range_unprepared(
+        &self,
+        range: &super::MemoryRange,
+    ) -> Self {
+        let fact = ResourceFact::own_memory(range.clone());
+        self.without_one(
+            &fact,
+            super::resource_algebra::resource_fact_content_hash(&fact),
+        )
+    }
+
     /// One more occurrence of `fact`, whose content hash is `hash`.
-    pub(in crate::kernel) fn with_inserted(&self, fact: &CResourceFact, hash: u64) -> Self {
+    pub(in crate::kernel) fn with_inserted(&self, fact: &ResourceFact, hash: u64) -> Self {
         let (less, equal, greater) = split(&self.root, fact);
         let count = equal.as_ref().map_or(0, |node| node.count) + 1;
         let node = make(fact, count, hash, None, None);
@@ -222,7 +310,7 @@ impl CanonicalFactSet {
     }
 
     /// One occurrence of `fact` fewer; unchanged when it holds none.
-    pub(in crate::kernel) fn without_one(&self, fact: &CResourceFact, hash: u64) -> Self {
+    pub(in crate::kernel) fn without_one(&self, fact: &ResourceFact, hash: u64) -> Self {
         let (less, equal, greater) = split(&self.root, fact);
         let Some(equal) = equal else {
             return self.clone();
@@ -238,7 +326,7 @@ impl CanonicalFactSet {
     }
 
     /// The held facts' combined [`SyntaxCeiling`]: the greatest of their
-    /// variables, and whether any names a snapshot. Each node caches its
+    /// variables, and whether any names a state. Each node caches its
     /// subtree's answer, and interned nodes are shared by every context that
     /// holds them, so a context derived by one insertion computes only the
     /// nodes along that insertion's path rather than every held fact.
@@ -247,11 +335,11 @@ impl CanonicalFactSet {
     /// cache does not record which function filled it.
     pub(in crate::kernel) fn syntax_ceiling(
         &self,
-        fact_ceiling: fn(&CResourceFact) -> SyntaxCeiling,
+        fact_ceiling: fn(&ResourceFact) -> SyntaxCeiling,
     ) -> SyntaxCeiling {
         fn subtree(
             node: &Option<Arc<Node>>,
-            fact_ceiling: fn(&CResourceFact) -> SyntaxCeiling,
+            fact_ceiling: fn(&ResourceFact) -> SyntaxCeiling,
         ) -> SyntaxCeiling {
             let Some(node) = node else {
                 return (None, false);
@@ -259,12 +347,12 @@ impl CanonicalFactSet {
             // Uncharged: a node fills its cache at most once, and every node
             // was made by an insertion that its context already paid for.
             *node.ceiling.get_or_init(|| {
-                let (variable, snapshot) = fact_ceiling(&node.fact);
-                let (left, left_snapshot) = subtree(&node.left, fact_ceiling);
-                let (right, right_snapshot) = subtree(&node.right, fact_ceiling);
+                let (variable, retained_state) = fact_ceiling(&node.fact);
+                let (left, left_state) = subtree(&node.left, fact_ceiling);
+                let (right, right_state) = subtree(&node.right, fact_ceiling);
                 (
                     variable.max(left).max(right),
-                    snapshot || left_snapshot || right_snapshot,
+                    retained_state || left_state || right_state,
                 )
             })
         }
@@ -338,7 +426,7 @@ impl<'a> Sorted<'a> {
 }
 
 impl<'a> Iterator for Sorted<'a> {
-    type Item = &'a CResourceFact;
+    type Item = &'a ResourceFact;
 
     fn next(&mut self) -> Option<Self::Item> {
         loop {
@@ -362,4 +450,9 @@ impl std::fmt::Debug for CanonicalFactSet {
             .field("len", &self.len())
             .finish()
     }
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../scaling_tests/kernel/primitives/canonical_fact_set.rs");
 }

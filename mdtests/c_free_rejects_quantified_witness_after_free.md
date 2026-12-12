@@ -1,8 +1,8 @@
 # a quantified load fact does not witness viewability after free
 
 `zero_one` publishes `forall k. 0 <= k and k < 1 implies p[k] == 0`, a
-fact about loads in the snapshot before `free(p)`. That fact must not
-certify that `result[j]` is viewable in the final snapshot, where the
+fact about loads in the state before `free(p)`. That fact must not
+certify that `result[j]` is viewable in the final state, where the
 allocation is gone.
 
 ```c filename=zero_one.c
@@ -31,11 +31,8 @@ verifying "zero_one.c";
 verifying "uaf_local.c";
 
 int32 zero_one(int32 p[]) {
-    owns p[0..1];
+    owns uninitialized(p[0..1]);
     ensures forall (k: int32) { 0 <= k and k < 1 implies p[k] == 0 };
-} by {
-    execute();
-    simp();
 }
 
 int32* uaf_local(int32 fallback[], int32 j) {
@@ -44,11 +41,24 @@ int32* uaf_local(int32 fallback[], int32 j) {
     views fallback[0..1];
     ensures defined(result[j]);
 } by {
-    execute();
-    simp();
+    step_until(statement(3).entry);
+    if p == 0 {
+        step_until(function.exit);
+        have j == 0;
+        have defined(result[j]) by {
+            rewrite(j, 0);
+            close();
+        }
+    } else {
+        step();
+        have separate(memory((p as (uint8*))[0..4]), memory(fallback[0..1])) by { close(); }
+        step();
+        step_until(function.exit);
+        close();
+    }
 }
 ```
 
 ```expect
-fail: checked outcome `simp` search did not retain a complete proof
+fail: `ensures defined(result[j])` failed for `13:5 (in uaf_local)` path 1: unclosed goal: defined(result[j])
 ```

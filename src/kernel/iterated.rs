@@ -1,4 +1,4 @@
-//! Checked operations on iterated guarded ownership (`CResource::Iterated`).
+//! Checked operations on iterated guarded ownership (`Resource::Iterated`).
 //!
 //! The fact itself is defined in `primitives/iterated.rs`. Everything here
 //! answers a question about one index or one C store, so each operation reads
@@ -13,37 +13,43 @@
 //! [`plan_iterated_guard_store`] or drops the fact.
 
 use super::*;
+use crate::kernel::{CompareRelation, MachineIntegerType};
 
 /// The element-level proof steps and the whole-range conversions.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum IteratedStep {
-    /// `take(base[a..b])`: move one element out of the fact.
-    Take { element: CMemoryRange },
-    /// `give(base[a..b])`: move one element back into the fact.
-    Give { element: CMemoryRange },
-    /// `gather(resource)`: form `template` (a hole-free fact) from the
+    /// The named clause supplies the range at the written index.
+    UnfoldSlot {
+        template: IteratedMemory,
+        index: OldMachineTerm,
+    },
+    FoldSlot {
+        template: IteratedMemory,
+        index: OldMachineTerm,
+    },
+    /// `fold(resource[..])`: form `template` (a hole-free fact) from the
     /// covering owned range when every guard is known true, or from nothing
     /// when every guard is known false.
-    Gather { template: CIteratedMemory },
-    /// `scatter(resource)`: the converse of `gather`.
-    Scatter { template: CIteratedMemory },
+    FoldClause { template: IteratedMemory },
+    /// `unfold(resource[..])`: the converse of `fold(resource[..])`.
+    UnfoldClause { template: IteratedMemory },
 }
 
 /// Decides one condition from the fact context: `Some(true)`, `Some(false)`,
 /// or `None` when neither is established.
-fn decide(assumptions: &PureFactContext, condition: ConditionTerm) -> Option<bool> {
+fn decide(assumptions: &PureFactContext, condition: StoredConditionTerm) -> Option<bool> {
     crate::instrumentation::record_deterministic_work(1);
-    assumptions.decide(&condition)
+    assumptions.decide_boolean_operand(condition.producer_view())
 }
 
-fn proves(assumptions: &PureFactContext, condition: ConditionTerm) -> bool {
+fn proves(assumptions: &PureFactContext, condition: StoredConditionTerm) -> bool {
     decide(assumptions, condition) == Some(true)
 }
 
 fn terms_equal(
     assumptions: &PureFactContext,
-    left: &Bitvector32Term,
-    right: &Bitvector32Term,
+    left: &OldMachineTerm,
+    right: &OldMachineTerm,
 ) -> bool {
     left == right
         // `2 * index` and `index * 2` are one element offset: their affine
@@ -51,42 +57,41 @@ fn terms_equal(
         || crate::kernel::assumptions::affine_bitvector_difference_constant(left, right) == Some(0)
         || proves(
             assumptions,
-            ConditionTerm::Bitvector32Equal(Box::new(left.clone()), Box::new(right.clone())),
+            StoredConditionTerm::from_written_machine_comparison(MachineIntegerType::Int32, CompareRelation::Equal, [left, right]),
         )
 }
 
 fn terms_distinct(
     assumptions: &PureFactContext,
-    left: &Bitvector32Term,
-    right: &Bitvector32Term,
+    left: &OldMachineTerm,
+    right: &OldMachineTerm,
 ) -> bool {
     left != right
         && decide(
             assumptions,
-            ConditionTerm::Bitvector32Equal(Box::new(left.clone()), Box::new(right.clone())),
+            StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [left, right],
+            ),
         ) == Some(false)
-}
-
-fn pointers_equal(assumptions: &PureFactContext, left: &Pointer, right: &Pointer) -> bool {
-    // Resource selection asks whether these reads name the same address;
-    // use the shared checked snapshot/read comparison, not just pure facts.
-    crate::kernel::prelude::pointers_proven_equal_for_memory_resolution(left, right, assumptions)
 }
 
 /// Whether `index` lies in the fact's range, by the fact context.
 fn index_in_range(
     assumptions: &PureFactContext,
-    iterated: &CIteratedMemory,
-    index: &Bitvector32Term,
+    iterated: &IteratedMemory,
+    index: &OldMachineTerm,
 ) -> bool {
     proves(
         assumptions,
-        ConditionTerm::signed_less_equal(iterated.lower().clone(), index.clone()),
+        StoredConditionTerm::signed_less_equal(iterated.lower().clone(), index.clone()),
     ) && proves(
         assumptions,
-        ConditionTerm::Bitvector32SignedLessThan(
-            Box::new(index.clone()),
-            Box::new(iterated.upper().clone()),
+        StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::LessThan,
+            [index, iterated.upper()],
         ),
     )
 }
@@ -94,59 +99,86 @@ fn index_in_range(
 /// Whether `index` lies outside the fact's range, by the fact context.
 fn index_out_of_range(
     assumptions: &PureFactContext,
-    iterated: &CIteratedMemory,
-    index: &Bitvector32Term,
+    iterated: &IteratedMemory,
+    index: &OldMachineTerm,
 ) -> bool {
     proves(
         assumptions,
-        ConditionTerm::Bitvector32SignedLessThan(
-            Box::new(index.clone()),
-            Box::new(iterated.lower().clone()),
+        StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::LessThan,
+            [index, iterated.lower()],
         ),
     ) || proves(
         assumptions,
-        ConditionTerm::signed_less_equal(iterated.upper().clone(), index.clone()),
+        StoredConditionTerm::signed_less_equal(iterated.upper().clone(), index.clone()),
     )
 }
 
 /// The guard's truth for a guard cell holding `cell`.
 fn guard_holds_for(
     assumptions: &PureFactContext,
-    iterated: &CIteratedMemory,
-    cell: &Bitvector32Term,
+    iterated: &IteratedMemory,
+    cell: &OldMachineTerm,
 ) -> Option<bool> {
     let equal = decide(
         assumptions,
-        ConditionTerm::Bitvector32Equal(
-            Box::new(cell.clone()),
-            Box::new(iterated.guard().value().clone()),
+        StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [cell, iterated.guard().value()],
         ),
     )?;
     Some(equal == iterated.guard().holds_when_equal())
 }
 
-/// The logical guard value in this snapshot. Gathering ownership does not
+/// The logical guard value in this state. Folding the clause does not
 /// execute a C read: it needs the guard's truth, while the surrounding rule
 /// separately requires ownership of the guard range. A logical value fact
 /// never establishes that a subsequent C load is initialized.
 fn guard_cell_value(
-    state: &CState,
-    iterated: &CIteratedMemory,
-    index: &Bitvector32Term,
+    state: &ExecutionState,
+    iterated: &IteratedMemory,
+    index: &OldMachineTerm,
     assumptions: &PureFactContext,
-) -> Result<Bitvector32Term, String> {
-    let paths = crate::kernel::eval::evaluate_logical_memory_load_paths(
-        state.memory(),
-        iterated.guard_cell(index),
-        iterated.guard().cell_type,
-        Vec::new().into(),
-        Vec::new(),
-        assumptions,
-    );
+) -> Result<OldMachineTerm, String> {
+    // A guard cell holding a value is that value (the read-over-write
+    // authority); only an unknown cell is read as a named load.
+    let cell = iterated.guard_cell(index);
+    if let Some(ProgramValue::Int32(value)) = state
+        .memory()
+        .known_value(&cell)
+        .and_then(|stored| iterated.guard().cell_type.read_cell(&stored))
+    {
+        return value
+            .export_written_word()
+            .ok_or_else(|| "the iterated guard does not denote one logical int32 value".into());
+    }
+    let point = state.program_point();
+    let value_type = iterated.guard().cell_type;
+    let paths = if let Some(version) = point.ordinary_typed_version(&cell, value_type) {
+        vec![crate::kernel::eval::evaluate_indexed_read(
+            version,
+            &point,
+            cell,
+            value_type,
+            ExecutionFacts::new(),
+            Vec::new(),
+        )]
+    } else {
+        crate::kernel::eval::evaluate_logical_memory_load_paths_at(
+            &point,
+            cell,
+            value_type,
+            ExecutionFacts::new(),
+            Vec::new(),
+            assumptions,
+        )
+    };
     match paths.as_slice() {
         [
-            CExpressionPath {
-                outcome: CExpressionOutcome::Value(CValue::Int32(value)),
+            ExpressionPath {
+                outcome: ExpressionOutcome::Value(ProgramValue::Int32(value)),
                 facts,
                 obligations,
             },
@@ -155,7 +187,9 @@ fn guard_cell_value(
             .all(|fact| assumptions.proves_exact(fact.proposition()))
             && obligations.is_empty() =>
         {
-            Ok(value.clone())
+            value
+                .export_written_word()
+                .ok_or_else(|| "the iterated guard does not denote one logical int32 value".into())
         }
         _ => Err("the iterated guard does not denote one logical int32 value".into()),
     }
@@ -165,9 +199,9 @@ fn guard_cell_value(
 /// context proves it holds, `Some(false)` when it proves it fails, and
 /// `None` when neither is established.
 pub(crate) fn iterated_guard_at(
-    state: &CState,
-    iterated: &CIteratedMemory,
-    index: &Bitvector32Term,
+    state: &ExecutionState,
+    iterated: &IteratedMemory,
+    index: &OldMachineTerm,
     assumptions: &PureFactContext,
 ) -> Result<Option<bool>, String> {
     let cell = guard_cell_value(state, iterated, index, assumptions)?;
@@ -180,16 +214,16 @@ pub(crate) fn iterated_guard_at(
 /// ("may hold") otherwise. This is the containment and separation question
 /// for one element, answered from one guard cell and the holes.
 pub(crate) fn iterated_holds_element(
-    state: &CState,
-    iterated: &CIteratedMemory,
-    index: &Bitvector32Term,
+    state: &ExecutionState,
+    iterated: &IteratedMemory,
+    index: &OldMachineTerm,
     assumptions: &PureFactContext,
 ) -> Option<bool> {
     if index_out_of_range(assumptions, iterated, index)
         || iterated
             .holes()
             .iter()
-            .any(|hole| terms_equal(assumptions, hole, index))
+            .any(|hole| terms_equal(assumptions, hole.old_form(), index))
     {
         return Some(false);
     }
@@ -201,7 +235,7 @@ pub(crate) fn iterated_holds_element(
                 && iterated
                     .holes()
                     .iter()
-                    .all(|hole| terms_distinct(assumptions, hole, index)) =>
+                    .all(|hole| terms_distinct(assumptions, hole.old_form(), index)) =>
         {
             Some(true)
         }
@@ -213,8 +247,8 @@ pub(crate) fn iterated_holds_element(
 /// another block, or the element block's elements of the fact lie entirely
 /// outside it by constant bounds. Constant in the fact's range size.
 pub(crate) fn iterated_separate_from_range(
-    iterated: &CIteratedMemory,
-    range: &CMemoryRange,
+    iterated: &IteratedMemory,
+    range: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> bool {
     if range.base().blocks_proven_distinct(iterated.element_base()) {
@@ -223,13 +257,13 @@ pub(crate) fn iterated_separate_from_range(
     let Some(covering) = iterated.covering_range().or_else(|| {
         // Gapped elements are covered by the range from the first element's
         // start to the last element's end.
-        // CIteratedMemory::element_range always constructs signed int32 bounds.
+        // IteratedMemory::element_range always constructs signed int32 bounds.
         let first = iterated.element_range(iterated.lower());
-        let last = iterated.element_range(&Bitvector32Term::subtract(
+        let last = iterated.element_range(&OldMachineTerm::subtract(
             iterated.upper().clone(),
-            Bitvector32Term::Constant(1),
+            OldMachineTerm::constant(1),
         ));
-        Some(CMemoryRange::new_with_element_width(
+        Some(MemoryRange::new_with_element_width(
             iterated.element_base().clone(),
             first.start().clone(),
             last.end().clone(),
@@ -239,301 +273,261 @@ pub(crate) fn iterated_separate_from_range(
         return false;
     };
     assumptions.proves_resource_separate(
-        &CResource::Memory(covering),
-        &CResource::Memory(range.clone()),
+        &Resource::Memory(covering),
+        &Resource::Memory(range.clone()),
     )
-}
-
-fn owned_iterated_candidates(
-    resources: &ResourceContext,
-    block: PointerBlock,
-) -> impl Iterator<Item = (&CResourceFact, &CIteratedMemory)> {
-    resources
-        .iterated_facts_in_block(&block)
-        .filter_map(move |fact| match fact {
-            CResourceFact::Own(CResource::Iterated(iterated), quantity)
-                if quantity.as_const() == Some(1) && iterated.element_base().block == block =>
-            {
-                Some((fact, iterated.as_ref()))
-            }
-            _ => None,
-        })
-}
-
-/// The one owned iterated fact whose elements live at `element`'s base.
-fn iterated_fact_for_element<'a>(
-    resources: &'a ResourceContext,
-    element: &CMemoryRange,
-    assumptions: &PureFactContext,
-) -> Result<(&'a CResourceFact, &'a CIteratedMemory), String> {
-    let mut found = None;
-    for (fact, iterated) in owned_iterated_candidates(resources, element.base().block.clone()) {
-        if iterated.element_width() != element.element_width()
-            || !pointers_equal(assumptions, iterated.element_base(), element.base())
-        {
-            continue;
-        }
-        if found.replace((fact, iterated)).is_some() {
-            return Err("two iterated ownership facts share this element base".to_string());
-        }
-    }
-    found.ok_or_else(|| {
-        "no iterated ownership fact holds elements at this base; `unfold` the resource that declares it first"
-            .to_string()
-    })
-}
-
-/// The index whose element `element` claims to be: its start with the
-/// clause's constant offset removed and, for a stride above one, the stride
-/// factored out of the term as written. [`check_element_at`] then decides
-/// that the whole range is that element.
-fn element_index(
-    iterated: &CIteratedMemory,
-    element: &CMemoryRange,
-) -> Result<Bitvector32Term, String> {
-    let Some((start, _)) = element.int32_bounds() else {
-        return Err("iterated ownership requires a signed 32-bit element range".into());
-    };
-    let scaled = Bitvector32Term::subtract(
-        start.clone(),
-        Bitvector32Term::Constant(iterated.start_offset as u32),
-    );
-    if iterated.stride == 1 {
-        return Ok(scaled);
-    }
-    // The element's start is `stride * index + offset` in any spelling
-    // (`index * 2`, `2 * index`, `index + index`): its affine form has one
-    // atom, the index, with the stride as coefficient.
-    match crate::kernel::assumptions::affine_bitvector_single_atom(&scaled) {
-        Some((index, coefficient, 0)) if coefficient == i64::from(iterated.stride) => Ok(index),
-        _ => Err(format!(
-            "write the element as `base[index * {} + {}..]`, the clause's element at `index`",
-            iterated.stride, iterated.start_offset
-        )),
-    }
-}
-
-/// Checks that `element` is exactly the fact's element at `index`.
-fn check_element_at(
-    iterated: &CIteratedMemory,
-    element: &CMemoryRange,
-    index: &Bitvector32Term,
-    assumptions: &PureFactContext,
-) -> Result<(), String> {
-    if element.int32_bounds().is_none() {
-        return Err("iterated ownership requires a signed 32-bit element range".into());
-    }
-    let expected = iterated.element_range(index);
-    if terms_equal(assumptions, element.start(), expected.start())
-        && terms_equal(assumptions, element.end(), expected.end())
-    {
-        Ok(())
-    } else {
-        Err("the range is not one element of the iterated ownership fact".to_string())
-    }
 }
 
 fn replace_iterated(
     resources: ResourceContext,
-    current: &CResourceFact,
-    next: CIteratedMemory,
+    current: &ResourceFact,
+    next: IteratedMemory,
 ) -> Result<ResourceContext, String> {
     resources
         .without_exact_representation(current)
-        .map(|resources| {
-            resources.unchecked_with_fact(CResourceFact::own(CResource::iterated(next)))
-        })
+        .map(|resources| resources.unchecked_with_fact(ResourceFact::own(Resource::iterated(next))))
         .ok_or_else(|| "the iterated ownership fact is not held".to_string())
+}
+
+fn unfold_slot(
+    state: &ExecutionState,
+    current: &ResourceFact,
+    iterated: &IteratedMemory,
+    index: &OldMachineTerm,
+    assumptions: &PureFactContext,
+) -> Result<ExecutionState, String> {
+    if !index_in_range(assumptions, iterated, index) {
+        return Err(
+            "the index is not known to lie in the iterated range; establish `lo <= index` and `index < hi` first"
+                .to_string(),
+        );
+    }
+    if let Some(hole) = iterated
+        .holes()
+        .iter()
+        .find(|hole| !terms_distinct(assumptions, hole.old_form(), index))
+    {
+        let _ = hole;
+        return Err(
+            "this element may already be taken out: the index is not known to differ from an element taken out earlier"
+                .to_string(),
+        );
+    }
+    match iterated_guard_at(state, iterated, index, assumptions)? {
+        Some(true) => {}
+        Some(false) => {
+            return Err(
+                "the guard is false at this index, so the iterated ownership fact holds no element there"
+                    .to_string(),
+            );
+        }
+        None => {
+            return Err(
+                "the guard at this index is not known to hold; state the guard cell's value as a fact first"
+                    .to_string(),
+            );
+        }
+    }
+    let next = iterated.with_hole(index.clone());
+    let resources = replace_iterated(state.resources().clone(), current, next)?;
+    // The checked owner lost exactly this element to its new hole.
+    // Guard stores preserve that partition; exposing the element is
+    // construction in this same frame, not new ownership admission.
+    // Keep unrelated occurrences and support metadata untouched.
+    let resources =
+        resources.unchecked_with_fact(ResourceFact::own_memory(iterated.element_range(index)));
+    Ok(state.clone().with_resource_context(resources))
+}
+
+fn fold_slot(
+    state: &ExecutionState,
+    current: &ResourceFact,
+    iterated: &IteratedMemory,
+    index: &OldMachineTerm,
+    assumptions: &PureFactContext,
+) -> Result<ExecutionState, String> {
+    match iterated_guard_at(state, iterated, index, assumptions)? {
+        Some(true) => {}
+        Some(false) => {
+            return Err(
+                "the guard is false at this index, so the iterated ownership fact cannot hold the element; set the guard cell first"
+                    .to_string(),
+            );
+        }
+        None => {
+            return Err(
+                "the guard at this index is not known to hold; state the guard cell's value as a fact first"
+                    .to_string(),
+            );
+        }
+    }
+    let Some(position) = iterated
+        .holes()
+        .iter()
+        .position(|hole| terms_equal(assumptions, hole.old_form(), index))
+    else {
+        return Err(
+            "this element was not taken out of the iterated ownership fact; only an element taken out, or whose guard a store just made true, can be given back"
+                .to_string(),
+        );
+    };
+    let next = iterated.without_hole_at(position);
+    // Selection checked the base and exact element shape. Consume in
+    // that clause's coordinates instead of rediscovering its held
+    // supplier through a later pointer-read spelling.
+    let owned_element = iterated.element_range(index);
+    let resources = state
+        .resources()
+        .clone()
+        .without_fact_incrementally(&ResourceFact::own_memory(owned_element), assumptions)
+        .ok_or_else(|| "the element is not owned here".to_string())?;
+    let resources = replace_iterated(resources, current, next)?;
+    Ok(state.clone().with_resource_context(resources))
+}
+
+/// Checks whether the clause or slot captured by a `with` is already held.
+pub(crate) fn iterated_scope_is_restored(
+    state: &ExecutionState,
+    restoration: &IteratedStep,
+    assumptions: &PureFactContext,
+) -> bool {
+    let (template, index) = match restoration {
+        IteratedStep::FoldSlot { template, index } => (template, Some(index)),
+        IteratedStep::FoldClause { template } => (template, None),
+        _ => unreachable!("an iterated scope restores with fold"),
+    };
+    let Ok(current) = state.resources().owned_iterated_clause(template) else {
+        return false;
+    };
+    let Resource::Iterated(iterated) = current.resource() else {
+        unreachable!("the iterated clause index holds only iterated facts");
+    };
+    match index {
+        Some(index) => iterated_holds_element(state, iterated, index, assumptions) == Some(true),
+        None => iterated.holes().is_empty(),
+    }
 }
 
 /// Applies one checked iterated-ownership step to `state`. Each step reads
 /// the one fact it names, one guard cell, the fact's holes, and the element
 /// it moves; the index range is never enumerated.
 pub(crate) fn apply_iterated_step(
-    state: &CState,
+    state: &ExecutionState,
     step: &IteratedStep,
     assumptions: &PureFactContext,
-) -> Result<CState, String> {
+) -> Result<ExecutionState, String> {
     match step {
-        IteratedStep::Take { element } => {
-            let (current, iterated) =
-                iterated_fact_for_element(state.resources(), element, assumptions)?;
-            let index = &element_index(iterated, element)?;
-            check_element_at(iterated, element, index, assumptions)?;
-            if !index_in_range(assumptions, iterated, index) {
-                return Err(
-                    "the index is not known to lie in the iterated range; establish `lo <= index` and `index < hi` first"
-                        .to_string(),
-                );
-            }
-            if let Some(hole) = iterated
-                .holes()
-                .iter()
-                .find(|hole| !terms_distinct(assumptions, hole, index))
-            {
-                let _ = hole;
-                return Err(
-                    "this element may already be taken out: the index is not known to differ from an element taken out earlier"
-                        .to_string(),
-                );
-            }
-            match iterated_guard_at(state, iterated, index, assumptions)? {
-                Some(true) => {}
-                Some(false) => {
-                    return Err(
-                        "the guard is false at this index, so the iterated ownership fact holds no element there"
-                            .to_string(),
-                    );
-                }
-                None => {
-                    return Err(
-                        "the guard at this index is not known to hold; state the guard cell's value as a fact first"
-                            .to_string(),
-                    );
-                }
-            }
-            let next = iterated.with_hole(index.clone());
-            let resources = replace_iterated(state.resources().clone(), current, next)?;
-            // The context was valid and the iterated fact only gained a hole,
-            // so only pairs with the element need checking, and only its
-            // block needs normalizing: unrelated holdings cost nothing.
-            let taken = CResourceFact::own_memory(element.clone());
-            let resources = resources
-                .try_compose_into_valid_context_delaying_normalization([taken.clone()], assumptions)
-                .map_err(|error| {
-                    format!("the element overlaps memory this context already owns: {error}")
-                })?
-                .normalized_around_facts(&[taken], assumptions);
-            Ok(state.clone().with_resource_context(resources))
-        }
-        IteratedStep::Give { element } => {
-            let (current, iterated) =
-                iterated_fact_for_element(state.resources(), element, assumptions)?;
-            let index = &element_index(iterated, element)?;
-            check_element_at(iterated, element, index, assumptions)?;
-            match iterated_guard_at(state, iterated, index, assumptions)? {
-                Some(true) => {}
-                Some(false) => {
-                    return Err(
-                        "the guard is false at this index, so the iterated ownership fact cannot hold the element; set the guard cell first"
-                            .to_string(),
-                    );
-                }
-                None => {
-                    return Err(
-                        "the guard at this index is not known to hold; state the guard cell's value as a fact first"
-                            .to_string(),
-                    );
-                }
-            }
-            let Some(position) = iterated
-                .holes()
-                .iter()
-                .position(|hole| terms_equal(assumptions, hole, index))
-            else {
-                return Err(
-                    "this element was not taken out of the iterated ownership fact; only an element taken out, or whose guard a store just made true, can be given back"
-                        .to_string(),
-                );
+        IteratedStep::UnfoldSlot { template, index }
+        | IteratedStep::FoldSlot { template, index } => {
+            let current = state.resources().owned_iterated_clause(template)?;
+            let Resource::Iterated(iterated) = current.resource() else {
+                unreachable!("the iterated clause index holds only iterated facts");
             };
-            let next = iterated.without_hole_at(position);
-            // Selection checked the base and exact element shape. Consume in
-            // that clause's coordinates instead of rediscovering its held
-            // supplier through a later pointer-read spelling.
-            let owned_element = iterated.element_range(index);
-            let resources = state
-                .resources()
-                .clone()
-                .without_fact_incrementally(&CResourceFact::own_memory(owned_element), assumptions)
-                .ok_or_else(|| "the element is not owned here".to_string())?;
-            let resources = replace_iterated(resources, current, next)?;
-            Ok(state.clone().with_resource_context(resources))
+            match step {
+                IteratedStep::UnfoldSlot { .. } => {
+                    unfold_slot(state, current, iterated, index, assumptions)
+                }
+                _ => fold_slot(state, current, iterated, index, assumptions),
+            }
         }
-        IteratedStep::Gather { template } => {
+        IteratedStep::FoldClause { template } => {
             if !template.holes().is_empty() {
-                return Err("a gathered iterated fact has no elements taken out".to_string());
+                return Err(
+                    "folding the whole clause requires a template with no open slots".to_string(),
+                );
+            }
+            if state.resources().has_owned_iterated_clause(template) {
+                return Err("the selected iterated ownership clause is already held".to_string());
             }
             // The guard is read against cells this context owns, exactly as
             // a declaration's guard reads cells its own body owns; otherwise
             // someone else could change which elements the fact claims.
             if !state.resources().satisfies_fact(
-                &CResourceFact::own_memory(template.guard_range()),
+                &ResourceFact::own_memory(template.guard_range()),
                 assumptions,
             ) {
                 return Err(
-                    "gathering needs ownership of every guard cell of the range".to_string()
+                    "folding the whole clause needs ownership of every guard cell of the range"
+                        .to_string(),
                 );
             }
             match every_guard(state, template, assumptions)? {
                 Some(true) => {
                     let covering = template.covering_range().ok_or_else(|| {
-                        "the elements do not tile one range, so they cannot be gathered from one"
+                        "the elements do not tile one range"
                             .to_string()
                     })?;
                     let resources = state
                         .resources()
                         .clone()
-                        .without_fact_incrementally(&CResourceFact::own_memory(covering), assumptions)
+                        .without_fact_incrementally(&ResourceFact::own_memory(covering), assumptions)
                         .ok_or_else(|| {
-                            "gathering needs ownership of every element's cells".to_string()
+                            "folding the whole clause needs ownership of every element's cells".to_string()
                         })?;
                     Ok(state.clone().with_resource_context(resources.unchecked_with_fact(
-                        CResourceFact::own(CResource::iterated(template.clone())),
+                        ResourceFact::own(Resource::iterated(template.clone())),
                     )))
                 }
                 Some(false) => Ok(state.clone().with_resource_context(
-                    state.resources().clone().unchecked_with_fact(CResourceFact::own(
-                        CResource::iterated(template.clone()),
+                    state.resources().clone().unchecked_with_fact(ResourceFact::own(
+                        Resource::iterated(template.clone()),
                     )),
                 )),
                 None => Err(
-                    "gathering needs every guard known: a fact `forall (k: int32) { lo <= k and k < hi implies guard }` or its negation"
+                    "folding the whole clause needs every guard known: a fact `forall (k: int32) { lo <= k and k < hi implies guard }` or its negation"
                         .to_string(),
                 ),
             }
         }
-        IteratedStep::Scatter { template } => {
-            let required = CResourceFact::own(CResource::iterated(template.clone()));
-            let resources = state
-                .resources()
-                .clone()
-                .without_fact_incrementally(&required, assumptions)
-                .ok_or_else(|| {
-                    "scattering needs the iterated ownership fact with no element taken out"
-                        .to_string()
-                })?;
-            match every_guard(state, template, assumptions)? {
-                Some(true) => {
-                    let covering = template.covering_range().ok_or_else(|| {
-                        "the elements do not tile one range, so they cannot be scattered into one"
-                            .to_string()
-                    })?;
-                    // As for `Take`: the fact consumed above overlapped
-                    // nothing, so only pairs with the covering range and its
-                    // block's normalization remain.
-                    let covering = CResourceFact::own_memory(covering);
-                    let resources = resources
-                        .try_compose_into_valid_context_delaying_normalization(
-                            [covering.clone()],
-                            assumptions,
-                        )
-                        .map_err(|error| {
-                            format!("the elements overlap memory this context already owns: {error}")
-                        })?
-                        .normalized_around_facts(&[covering], assumptions);
-                    Ok(state.clone().with_resource_context(resources))
-                }
-                Some(false) => Ok(state.clone().with_resource_context(resources)),
-                None => Err(
-                    "scattering needs every guard known: a fact `forall (k: int32) { lo <= k and k < hi implies guard }` or its negation"
-                        .to_string(),
-                ),
-            }
+        IteratedStep::UnfoldClause { template } => Ok(state.clone().with_resource_context(
+            prepare_iterated_clause_unfold(state, template, assumptions)?.install(),
+        )),
+    }
+}
+
+/// The checked whole-clause unfold retains the exact residual frame. Installation
+/// consumes that construction; it neither repeats guard reasoning nor admits a
+/// newly described range beside an independently supplied frame.
+struct ConstructedIteratedExposure {
+    frame: ResourceContext,
+    range: Option<MemoryRange>,
+}
+
+impl ConstructedIteratedExposure {
+    fn install(self) -> ResourceContext {
+        match self.range {
+            Some(range) => self
+                .frame
+                .unchecked_with_fact(ResourceFact::own_memory(range)),
+            None => self.frame,
         }
     }
 }
 
-/// The reserved identity of the arbitrary index `gather` and `scatter`
+fn prepare_iterated_clause_unfold(
+    state: &ExecutionState,
+    template: &IteratedMemory,
+    assumptions: &PureFactContext,
+) -> Result<ConstructedIteratedExposure, String> {
+    let required = ResourceFact::own(Resource::iterated(template.clone()));
+    let frame = state
+        .resources()
+        .clone()
+        .without_fact_incrementally(&required, assumptions)
+        .ok_or_else(|| {
+            "unfolding the whole clause needs the iterated ownership fact with no element taken out"
+                .to_string()
+        })?;
+    let range = match every_guard(state, template, assumptions)? {
+        Some(true) => Some(template.covering_range().ok_or_else(||
+            "the elements do not tile one range".to_string())?),
+        Some(false) => None,
+        None => return Err("unfolding the whole clause needs every guard known: a fact `forall (k: int32) { lo <= k and k < hi implies guard }` or its negation".to_string()),
+    };
+    Ok(ConstructedIteratedExposure { frame, range })
+}
+
+/// The reserved identity of the arbitrary index whole-clause folding and unfolding
 /// instantiate the range's guard at. It is bound only inside the one
 /// hypothetical fact context those checks build.
 const ITERATED_GUARD_INDEX: Variable = Variable(u64::MAX - 0x6974_6572);
@@ -543,21 +537,22 @@ const ITERATED_GUARD_INDEX: Variable = Variable(u64::MAX - 0x6974_6572);
 /// instantiated once and decided under the range hypotheses. One decision,
 /// independent of the range's size.
 fn every_guard(
-    state: &CState,
-    iterated: &CIteratedMemory,
+    state: &ExecutionState,
+    iterated: &IteratedMemory,
     assumptions: &PureFactContext,
 ) -> Result<Option<bool>, String> {
-    let index = Bitvector32Term::Variable(ITERATED_GUARD_INDEX);
+    let index = OldMachineTerm::var(ITERATED_GUARD_INDEX);
     let hypotheses = assumptions
         .clone()
-        .assume_proposition(Proposition::ConditionIs(
-            ConditionTerm::signed_less_equal(iterated.lower().clone(), index.clone()),
+        .assume_proposition(Proposition::condition_is(
+            StoredConditionTerm::signed_less_equal(iterated.lower().clone(), index.clone()),
             true,
         ))
-        .assume_proposition(Proposition::ConditionIs(
-            ConditionTerm::Bitvector32SignedLessThan(
-                Box::new(index.clone()),
-                Box::new(iterated.upper().clone()),
+        .assume_proposition(Proposition::condition_is(
+            StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::LessThan,
+                [&index, iterated.upper()],
             ),
             true,
         ));
@@ -565,30 +560,33 @@ fn every_guard(
     if let Some(value) = guard_holds_for(&hypotheses, iterated, &cell) {
         return Ok(Some(value));
     }
-    // The guard over the whole range is a universally quantified fact;
-    // instantiating it at the arbitrary index is the one scan over the
-    // context's quantified facts this whole-range step makes.
-    let instantiated = instantiate_guard(&hypotheses, iterated, &cell);
-    Ok(guard_holds_for(&instantiated, iterated, &cell))
-}
-
-/// `hypotheses` with every universally quantified fact instantiated at the
-/// guard comparison of `cell`.
-fn instantiate_guard(
-    hypotheses: &PureFactContext,
-    iterated: &CIteratedMemory,
-    cell: &Bitvector32Term,
-) -> PureFactContext {
-    let equal = ConditionTerm::Bitvector32Equal(
-        Box::new(cell.clone()),
-        Box::new(iterated.guard().value().clone()),
+    let antecedent = Proposition::And(
+        Box::new(Proposition::condition_is(
+            StoredConditionTerm::signed_less_equal(iterated.lower().clone(), index.clone()),
+            true,
+        )),
+        Box::new(Proposition::condition_is(
+            StoredConditionTerm::signed_less_than(index, iterated.upper().clone()),
+            true,
+        )),
     );
-    hypotheses
-        .instantiated_universal_consequents(&equal)
-        .into_iter()
-        .fold(hypotheses.clone(), |facts, consequent| {
-            facts.assume_proposition(consequent)
-        })
+    let Some((value, equal)) = hypotheses.selected_universal_equality_value(
+        ITERATED_GUARD_INDEX,
+        antecedent,
+        &cell,
+        iterated.guard().value(),
+    ) else {
+        return Ok(None);
+    };
+    if equal {
+        Ok(guard_holds_for(&hypotheses, iterated, &value))
+    } else {
+        Ok((hypotheses.decide_boolean_operand(
+            StoredConditionTerm::int32_equal(value, iterated.guard().value().clone())
+                .producer_view(),
+        ) == Some(true))
+        .then_some(!iterated.guard().holds_when_equal()))
+    }
 }
 
 /// The frame of a loop that declares its own resources, without the iterated
@@ -599,22 +597,22 @@ fn instantiate_guard(
 /// nobody checked. Dropping the fact is the sound answer: the elements are
 /// lost to this frame, never claimed twice.
 pub(crate) fn frame_out_iterated_facts_written_by_loop(
-    state: CState,
-    written: Option<&[CMemoryRange]>,
-) -> CState {
+    state: ExecutionState,
+    written: Option<&[MemoryRange]>,
+) -> ExecutionState {
     if !state.resources().has_iterated_facts() {
         return state;
     }
     let mut resources = state.resources().clone();
     for fact in state.resources().iterated_facts() {
-        let CResource::Iterated(iterated) = fact.resource() else {
+        let Resource::Iterated(iterated) = fact.resource() else {
             continue;
         };
-        let guard_block = &iterated.guard().base().block;
+        let guard_block = &iterated.guard().base().base;
         let written_here = written.is_none_or(|ranges| {
             ranges.iter().any(|range| {
-                &range.base().block == guard_block
-                    || !range.base().block.proven_distinct(guard_block)
+                &range.base().base == guard_block
+                    || !range.base().base.proven_distinct(guard_block)
                         && (range.base().has_symbolic_block()
                             || iterated.guard().base().has_symbolic_block())
             })
@@ -630,7 +628,7 @@ pub(crate) fn frame_out_iterated_facts_written_by_loop(
 /// share its block: for each fact, the representation to hold while the store
 /// writes and the one to hold after it.
 pub(crate) struct IteratedStorePlan {
-    replacements: Vec<(CResourceFact, CIteratedMemory, CIteratedMemory)>,
+    replacements: Vec<(ResourceFact, IteratedMemory, IteratedMemory)>,
 }
 
 impl IteratedStorePlan {
@@ -661,7 +659,7 @@ impl IteratedStorePlan {
                 }
                 replace_iterated(
                     resources,
-                    &CResourceFact::own(CResource::iterated(during.clone())),
+                    &ResourceFact::own(Resource::iterated(during.clone())),
                     after.clone(),
                 )
             })
@@ -686,12 +684,12 @@ impl IteratedStorePlan {
 /// writes, so the store cannot change what it holds. After the store `j`
 /// stays a hole unless it is out of range or the stored value makes the guard
 /// known false; a store that makes the guard true therefore leaves `j` a hole
-/// until `give` returns the element. A store at an index whose element the
+/// until indexed `fold` restores the element. A store at an index whose element the
 /// fact may still hold is refused: it would silently change the fact.
-pub(crate) fn plan_iterated_guard_store(
-    state: &CState,
-    pointer: &Pointer,
-    value: &CValue,
+pub(in crate::kernel) fn plan_iterated_guard_store(
+    state: &ExecutionState,
+    pointer: &Address,
+    value: &CertifiedStoreValue,
     assumptions: &PureFactContext,
 ) -> Result<IteratedStorePlan, String> {
     let resources = state.resources();
@@ -699,31 +697,31 @@ pub(crate) fn plan_iterated_guard_store(
     if !resources.has_iterated_facts() {
         return Ok(IteratedStorePlan { replacements });
     }
-    for fact in resources.iterated_facts_in_block(&pointer.block) {
-        let CResourceFact::Own(CResource::Iterated(iterated), _) = fact else {
+    for fact in resources.iterated_facts_in_block(&pointer.base) {
+        let ResourceFact::Own(Resource::Iterated(iterated), _) = fact else {
             continue;
         };
-        if iterated.guard().base().block != pointer.block {
+        if iterated.guard().base().base != pointer.base {
             continue;
         }
         // Owned memory is a partition: a cell one owned range authorizes
         // cannot be a guard cell another owned range holds.
-        let written = CResource::Memory(CMemoryRange::new_with_element_width(
+        let written = Resource::Memory(MemoryRange::new_with_element_width(
             pointer.clone(),
-            Bitvector32Term::Constant(0),
-            Bitvector32Term::Constant(1),
+            OldMachineTerm::constant(0),
+            OldMachineTerm::constant(1),
             value.byte_width().max(1),
         ));
         if resources.proves_owned_resources_separate(
             &written,
-            &CResource::Memory(iterated.guard_range()),
+            &Resource::Memory(iterated.guard_range()),
             assumptions,
         ) {
             continue;
         }
         let refusal = |reason: &str| {
             format!(
-                "this store may change a guard cell of the iterated ownership of `{}`, which would change the elements it holds: {reason}; `take` the element at this index first, or establish that its guard is false",
+                "this store may change a guard cell of the iterated ownership of `{}`, which would change the elements it holds: {reason}; unfold the iterated slot at this index first, or establish that its guard is false",
                 iterated.owner()
             )
         };
@@ -738,14 +736,14 @@ pub(crate) fn plan_iterated_guard_store(
         if value.byte_width() != iterated.guard().cell_width {
             return Err(refusal("the store does not write one whole guard cell"));
         }
-        let CValue::Int32(stored) = value else {
+        let CertifiedStoreValue::Native(ProgramValue::Int32(stored)) = value else {
             return Err(refusal("the stored value is not an `int32`"));
         };
         let out_of_range = index_out_of_range(assumptions, iterated, &index);
         let hole = iterated
             .holes()
             .iter()
-            .position(|hole| terms_equal(assumptions, hole, &index));
+            .position(|hole| terms_equal(assumptions, hole.old_form(), &index));
         let during = match hole {
             // Respell the hole as the stored index so the write's own
             // derivation names it structurally.
@@ -755,7 +753,7 @@ pub(crate) fn plan_iterated_guard_store(
             // a partition, so the fact cannot hold it: at this index it
             // claims nothing, whatever the guard cell says.
             None if resources.satisfies_fact(
-                &CResourceFact::own_memory(iterated.element_range(&index)),
+                &ResourceFact::own_memory(iterated.element_range(&index)),
                 assumptions,
             ) =>
             {
@@ -775,7 +773,9 @@ pub(crate) fn plan_iterated_guard_store(
                 }
             },
         };
-        let stored_guard = guard_holds_for(assumptions, iterated, stored);
+        let stored_guard = stored
+            .export_written_word()
+            .and_then(|word| guard_holds_for(assumptions, iterated, &word));
         let after = if out_of_range || stored_guard == Some(false) {
             let position = during.holes().len() - 1;
             during.without_hole_at(position)
@@ -788,45 +788,55 @@ pub(crate) fn plan_iterated_guard_store(
 }
 
 #[cfg(test)]
-mod wide_range_reader_tests {
+mod tests {
     use super::*;
-    // Native requested elements are refused by both signed iterated rules.
+
     #[test]
-    fn wide_elements_do_not_enter_iterated_index_arithmetic() {
-        let base = Pointer::symbolic(Variable(984_900));
-        let iterated = CIteratedMemory::new(
-            "items",
-            base.clone(),
+    fn a_static_guard_read_keeps_its_recorded_entry_point() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let guard = SymbolicMemory::global_pointer("guard");
+        let iterated = IteratedMemory::new(
+            "slots",
+            SymbolicMemory::global_pointer("elements"),
             4,
             1,
             0,
             1,
             0u32.into(),
-            4u32.into(),
-            CIteratedGuard {
-                base: base.clone(),
-                cell_type: CType::Int32,
+            2u32.into(),
+            IteratedGuard {
+                base: guard.clone(),
+                cell_type: ProgramType::Int32,
                 cell_width: 4,
                 holds_when_equal: true,
-                value: 1u32.into(),
+                value: OldMachineTerm::constant(1).into(),
             },
         )
-        .unwrap();
-        let wide = CMemoryRange::new_wide(
-            base,
-            Bitvector32Term::UInt64Constant(0),
-            Bitvector32Term::UInt64Constant(1 << 33),
-            4,
-        );
-        assert!(
-            element_index(&iterated, &wide)
-                .unwrap_err()
-                .contains("signed 32-bit")
-        );
-        assert!(
-            check_element_at(&iterated, &wide, &0u32.into(), &PureFactContext::new())
-                .unwrap_err()
-                .contains("signed 32-bit")
-        );
+        .expect("one guard per element");
+        let entry = ExecutionState::new().begin_function_entry_memory();
+        let memory = entry.memory().clone().with_block(guard.base.clone(), 8);
+        let entry = entry.with_function_entry_memory(memory);
+        let written = entry.clone().with_memory(entry.memory().clone().store(
+            guard.offset_by_bytes(4),
+            crate::kernel::test_terms::int32_literal_value(7),
+        ));
+        let read = guard_cell_value(
+            &written,
+            &iterated,
+            &OldMachineTerm::constant(0),
+            &PureFactContext::new(),
+        )
+        .expect("ordinary guard load");
+        let OldMachineTerm::MemoryLoad(point, address, LoadKind::Int32) = read else {
+            panic!("expected a symbolic integer guard read");
+        };
+        assert_eq!(*address, guard);
+        assert_eq!(point.read_version_id(), entry.program_point_id());
+        assert_ne!(point.read_version_id(), written.program_point_id());
     }
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../scaling_tests/kernel/iterated.rs");
 }

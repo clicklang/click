@@ -31,18 +31,22 @@ void consume_cell(int32* state) {
 void apply_step(void (*step)(int32*), int32* cell) {
     requires Preserve(step);
     owns cell[0..1];
-} by {
-    execute();
-    simp();
+}
+
+theorem proposed_consume_cell_contract() {
+    ensures Preserve(&consume_cell) by {
+        reveal(Preserve(&consume_cell));
+        close();
+    }
 }
 
 void missing_resource_return_caller(int32* cell) {
     owns cell[0..1];
 } by {
-    execute();
+    apply(proposed_consume_cell_contract());
 }
 ```
 
 ```expect
-fail: function `consume_cell` does not satisfy named contract `Preserve`
+fail: contract-refinement proof does not establish `Preserve(&consume_cell)`
 ```

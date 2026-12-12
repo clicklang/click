@@ -14,11 +14,11 @@ verifying "intro_does_not_refute_an_order_comparison.c";
 theorem order(x: int32, y: int32) {
     requires x < y;
     ensures x < y by {
-        intro();
+        intro() {}
     }
 }
 ```
 
 ```expect
-fail: `intro` requires an implication, negation, or universal goal
+fail: `intro` requires an implication or universal goal
 ```

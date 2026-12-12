@@ -47,40 +47,36 @@ void object_retain(struct object *obj) {
 } by {
     let { guard: guard, state: state } = step(pthread_mutex_lock, { access: access });
     let { refs: refs, slack: slack } = unfold(state);
-    have count(permit(obj)) >= 1 by simp();
-    have slack == count(permit(obj)) by simp();
-    have 1 <= slack by simp();
-    have to_integer(1) <= to_integer(slack) by apply(int32_less_equal_to_integer(1, slack));
-    have to_integer(refs) + to_integer(slack) == 3 by simp();
-    have to_integer(refs) <= to_integer(2) by arithmetic() using {
-        to_integer(refs) + to_integer(slack) == 3;
-        to_integer(1) <= to_integer(slack);
-    };
-    have refs <= 2 by apply(int32_to_integer_less_equal_implies_less_equal(refs, 2));
-    have defined(refs + 1) by simp();
-    have defined(slack - 1) by simp();
-    have to_integer(refs + 1) == to_integer(refs) + to_integer(1) by {
-        apply(int32_add_to_integer(refs, 1));
-    }
-    have to_integer(slack - 1) == to_integer(slack) - to_integer(1) by {
-        apply(int32_subtract_to_integer(slack, 1));
-    }
-    have to_integer(refs + 1) + to_integer(slack - 1) == 3 by arithmetic() using {
-        to_integer(refs + 1) == to_integer(refs) + to_integer(1);
-        to_integer(slack - 1) == to_integer(slack) - to_integer(1);
-        to_integer(refs) + to_integer(slack) == 3;
-    };
-    have obj->refs == refs by simp();
+    have count(permit(obj)) >= 1 by close();
+    have slack == count(permit(obj)) by close();
+    have 1 <= slack by close();
+    have to_integer(1) <= to_integer(slack);
+    have to_integer(refs) + to_integer(slack) == 3 by close();
+    have to_integer(refs) <= to_integer(2) by deduce(
+        to_integer(refs) + to_integer(slack) == 3,
+        to_integer(1) <= to_integer(slack)
+    );
+    have refs <= 2;
+    have defined(refs + 1) by close();
+    have defined(slack - 1) by close();
+    have to_integer(refs + 1) == to_integer(refs) + to_integer(1);
+    have to_integer(slack - 1) == to_integer(slack) - to_integer(1);
+    have to_integer(refs + 1) + to_integer(slack - 1) == 3 by deduce(
+        to_integer(refs + 1) == to_integer(refs) + to_integer(1),
+        to_integer(slack - 1) == to_integer(slack) - to_integer(1),
+        to_integer(refs) + to_integer(slack) == 3
+    );
+    have obj->refs == refs by close();
     fold(reference(obj));
-    have obj->refs <= 2 by simp();
+    have obj->refs <= 2 by close();
     step();
     let restored = fold(control(obj), { refs: refs + 1, slack: slack - 1 });
     step(pthread_mutex_unlock, { access: access, guard: guard, state: restored });
     step();
-    simp();
+    close();
 }
 ```
 
 ```expect
-fail: fact 3 of 4 of the resource body is not established: `slack == count(permit(obj))`
+fail: unproved obligation: `to_integer(((slack - 1) as int32)) == to_integer(count(permit(obj)))`
 ```

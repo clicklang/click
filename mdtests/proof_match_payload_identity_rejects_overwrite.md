@@ -37,20 +37,19 @@ void probe(struct node *p) {
     match a.model {
         Tag::At(id, color) => {
             have p == id by {
-                rewrite(p == identity(a.model));
-                rewrite(a.model == Tag::At(id, color));
-                unfold(identity(Tag::At(id, color))); normalize();
+                rewrite(p, identity(a.model));
+                rewrite(a.model, Tag::At(id, color));
+                reveal(identity(Tag::At(id, color))); close();
             }
             let {kid: original_kid} = unfold(a);
-            let joined = fold(frame(), {model: Tag::At(id, color)}, {kid: original_kid});
+            let joined = fold(frame(), { model: Tag::At(id, color), kid: original_kid });
             match joined.model {
                 Tag::At(other, other_color) => {
                     have joined.model == Tag::At(other, other_color);
                     let {kid: kid} = unfold(joined);
                     step();
                     have (other->tag & 1) == 1;
-                    let b = fold(frame(), {model: Tag::At(id, color)}, {kid: kid});
-                    execute(); simp();
+                    let b = fold(frame(), { model: Tag::At(id, color), kid: kid });
                 },
             }
         },

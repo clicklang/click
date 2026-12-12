@@ -1,4 +1,4 @@
-# `arithmetic()` substitutes an atom through a listed equality
+# `deduce` substitutes an atom through a listed equality
 
 `y == x` and `0 <= x` give `0 <= y`: the certificate weakens the equality to
 the direction `x - y <= 0` and adds it to `-x <= 0`, both steps the kernel's
@@ -21,11 +21,11 @@ int32 same(int32 x, int32 y) {
     requires x < 10;
     ensures result == 0;
 } by {
-    have 0 <= y by { arithmetic() using { y == x; 0 <= x; }; }
-    have y >= 0 by { arithmetic() using { x == y; 0 <= x; }; }
-    have y < 10 by { arithmetic() using { x < 10; y == x; }; }
+    have 0 <= y by { deduce(y == x, 0 <= x); }
+    have y >= 0 by { deduce(x == y, 0 <= x); }
+    have y < 10 by { deduce(x < 10, y == x); }
     step();
-    simp();
+    close();
 }
 ```
 

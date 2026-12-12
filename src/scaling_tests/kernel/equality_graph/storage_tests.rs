@@ -5,32 +5,44 @@
 use super::*;
 
 #[test]
-fn concrete_storage_lookup_does_not_walk_alias_history() {
-    let root = Pointer::symbolic(Variable(896_100));
-    let storage = Pointer {
-        block: "local:indexed".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
+fn automatic_storage_lookup_does_not_walk_alias_history() {
+    let root = Address::symbolic(Variable(896_100));
+    let storage = Address::new(
+        AddressBase::AutomaticLocal {
+            binding: crate::kernel::LocalBindingId::new(
+                crate::kernel::LocalFunctionId::new(Some("indexed.c".into()), "f".into()),
+                false,
+                0,
+                Some("indexed".into()),
+            ),
+            instance: crate::kernel::LocalStorageInstance::Implicit,
+        },
+        AddressOffset::constant(0),
+    );
     let mut samples = Vec::new();
     for size in [16u64, 64, 256, 1024] {
-        let mut facts = PureFactContext::new().assume_condition(
-            ConditionTerm::pointer_equal(root.clone(), storage.clone()),
+        let mut facts = PureFactContext::new().assume_condition_field(
+            StoredConditionTerm::address_equal(&root.clone(), &storage.clone()),
             true,
         );
         for id in 1..=size {
-            facts = facts.assume_condition(
-                ConditionTerm::pointer_equal(
-                    root.clone(),
-                    Pointer::symbolic(Variable(897_000 + id)),
+            facts = facts.assume_condition_field(
+                StoredConditionTerm::address_equal(
+                    &root.clone(),
+                    &Address::symbolic(Variable(897_000 + id)),
                 ),
                 true,
             );
         }
-        let query = Pointer::symbolic(Variable(897_000 + size)).offset_by_bytes(8);
+        let query = Address::symbolic(Variable(897_000 + size)).offset_by_bytes(8);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             assert_eq!(
                 facts.equality_graph.storage_address(&query),
                 storage.offset_by_bytes(8)
+            );
+            assert_eq!(
+                facts.equality_graph.local_slot_alias_blocks(&query),
+                vec![storage.base.clone()]
             );
         });
         samples.push(work);
@@ -43,29 +55,34 @@ fn concrete_storage_lookup_does_not_walk_alias_history() {
 
 #[test]
 fn declared_alignment_lookup_does_not_walk_alias_history() {
-    let root = Pointer::symbolic(Variable(899_100));
+    let root = Address::symbolic(Variable(899_100));
     let mut work = Vec::new();
     for size in [16u64, 64, 256, 1024] {
         let mut facts = PureFactContext::new();
         for id in 1..=size {
-            facts = facts.assume_condition(
-                ConditionTerm::pointer_equal(
-                    root.clone(),
-                    Pointer::symbolic(Variable(900_000 + id)),
+            facts = facts.assume_condition_field(
+                StoredConditionTerm::address_equal(
+                    &root.clone(),
+                    &Address::symbolic(Variable(900_000 + id)),
                 ),
                 true,
             );
         }
         // Register after all equality merges as well as before them above.
-        facts = facts.assume_condition(ConditionTerm::pointer_aligned(root.clone(), 16), true);
-        let query = Pointer::symbolic(Variable(900_000 + size)).offset_by_bytes(8);
+        facts = facts
+            .assume_condition_field(StoredConditionTerm::pointer_aligned(root.clone(), 16), true);
+        let query = Address::symbolic(Variable(900_000 + size)).offset_by_bytes(8);
         let (_, units) = crate::instrumentation::measure_deterministic_work(|| {
             assert_eq!(
-                facts.decide(&ConditionTerm::pointer_aligned(query.clone(), 8)),
+                facts.decide_boolean_operand(
+                    StoredConditionTerm::pointer_aligned(query.clone(), 8).producer_view()
+                ),
                 Some(true)
             );
             assert_eq!(
-                facts.decide(&ConditionTerm::pointer_aligned(query, 16)),
+                facts.decide_boolean_operand(
+                    StoredConditionTerm::pointer_aligned(query, 16).producer_view()
+                ),
                 Some(false)
             );
         });

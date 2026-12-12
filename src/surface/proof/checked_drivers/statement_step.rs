@@ -2,7 +2,7 @@ use super::*;
 
 pub(in crate::surface::proof) struct CheckedStatementStep {
     pub(in crate::surface::proof) execution: ExecutionProofState,
-    pub(in crate::surface::proof) facts: ProofFacts,
+    pub(in crate::surface::proof) facts: PureFactStore,
     pub(in crate::surface::proof) added_facts: Vec<Proposition>,
 }
 
@@ -12,23 +12,22 @@ pub(in crate::surface::proof) struct CheckedStatementStep {
 pub(in crate::surface::proof) fn check_statement_step_with_policy(
     execution: &mut ExecutionProofState,
     proof_context: &ExecutionProofContext<'_>,
-    requirement_pure_facts: &ProofFacts,
-    context: Option<&PureFactContext>,
+    requirement_pure_facts: &PureFactStore,
     prerequisite_policy: StatementPrerequisitePolicy,
 ) -> Result<CheckedStatementStep, ClickError> {
     let function_block = proof_context.function_block;
     let function = proof_context.function;
     let parsed_function = proof_context.parsed_function;
     let arguments = proof_context.arguments;
-    let predicate_environment = proof_context.spec_definitions.predicates;
-    let click_function_environment = proof_context.spec_definitions.functions;
     let claim_label = proof_context.claim_label;
     let tactic_index = proof_context.tactic_index;
 
-    let checked_case_context = execution
-        .core
-        .checked_step_case_context(execution.presentation.case_assumptions.len());
-    let state: &mut CState = &mut execution.core.state;
+    // The proof's premises and observable resources are those it had before
+    // this statement. The checked entry supplies the bound C state for the
+    // statement itself and for its entry program point.
+    let incoming_state = execution.core.state.clone();
+    let state = &*incoming_state;
+    execution.core.materialize_original_entry();
     let assumptions = requirement_pure_facts.assumptions();
     // A bare `step()` executes in the whole proof context: prerequisites
     // are proved from it, and nothing is transported per step because the
@@ -36,11 +35,11 @@ pub(in crate::surface::proof) fn check_statement_step_with_policy(
     let tactic_name = proof_context.step_tactic_name;
     let loop_step_policy = LoopStepPolicy::EnterBody;
     // Resuming from a completed branch region reaches this statement without
-    // recording its entry snapshot. Later facts may still name this boundary.
+    // recording its entry state. Later facts may still name this boundary.
     record_current_statement_entry(
         &execution.core.frontier,
-        &mut execution.presentation.recorded_snapshots,
-        state,
+        &mut execution.presentation.recorded_states,
+        &execution.core.state,
         function_block,
         function,
         arguments,
@@ -52,10 +51,18 @@ pub(in crate::surface::proof) fn check_statement_step_with_policy(
         .old_reference_state(&execution.core.frontier, state)
         .clone();
     let mut step_facts = Vec::new();
-    // Membership of the list as it grows: a step lists every case of its
-    // path, and scanning the list for each would cost the cases' square.
+    // Membership of the list as it grows, without scanning it per entry.
     let mut listed = std::collections::HashSet::new();
-    for case in &execution.presentation.case_assumptions {
+    // Cases listed by an earlier statement on this path are already in its
+    // facts and presentation; list only those opened since.
+    let opened_cases = execution
+        .presentation
+        .case_assumptions
+        .suffix_after_shared(&execution.presentation.listed_case_assumptions);
+    for case in &opened_cases {
+        if case.is_match_continuation() {
+            continue;
+        }
         let branch_fact = if let Some(fact) = &case.fact {
             fact.clone()
         } else {
@@ -63,8 +70,8 @@ pub(in crate::surface::proof) fn check_statement_step_with_policy(
                 &case.condition,
                 assumptions,
                 ParameterBinding::new(parsed_function.parameters(), arguments),
-                FixedStateFrame::new(&pre_state, state, None, &execution.presentation.recorded_snapshots),
-                SpecDefinitions::new(predicate_environment, click_function_environment),
+                FixedStateFrame::new(&pre_state, state, None, &execution.presentation.recorded_states),
+                proof_context.spec_definitions.without_termination(),
             )
             .map_err(|message| {
                 ClickError::new(format!(
@@ -76,7 +83,7 @@ pub(in crate::surface::proof) fn check_statement_step_with_policy(
             } else {
                 match proposition {
                     Proposition::ConditionIs(condition, value) => {
-                        Proposition::ConditionIs(condition, !value)
+                        Proposition::condition_is(condition, !value)
                     }
                     Proposition::Not(body) => *body,
                     proposition => Proposition::Not(Box::new(proposition)),
@@ -90,53 +97,30 @@ pub(in crate::surface::proof) fn check_statement_step_with_policy(
             step_facts.push(branch_fact);
         }
     }
-    // Reuse only the kernel-admitted case prefix when all written cases
-    // selected one distinct available fact each. Other producers and dropped
-    // or duplicate cases keep the ordinary ordered fold.
-    let mut local_context = checked_case_context.filter(|cases| {
-        step_facts.len() == execution.presentation.case_assumptions.len()
-            && step_facts.iter().all(|fact| cases.proves_exact(fact))
-    });
-    let step_assumptions = match context {
-        Some(context) => context.clone(),
-        None => assumptions_from_propositions(&step_facts),
-    };
     for resource_fact in state
         .resources()
-        .observable_facts_assuming_valid(&step_assumptions)
+        .observable_facts_assuming_valid(assumptions)
     {
         if listed.insert(resource_fact.clone()) {
-            if let Some(local) = &mut local_context {
-                crate::kernel::reasoning::path_facts::count_context_rebuild_entries(1);
-                *local = local.clone().assume_proposition(resource_fact.clone());
-            }
             step_facts.push(resource_fact);
         }
     }
-    let step_facts = match local_context {
-        Some(context) => PureFactList::with_checked_context(step_facts, context),
-        None => PureFactList::from(step_facts),
-    };
-    let apply = |policy, selected_context| {
-        execute_step_successor_from_frontier_position(
-            execution,
-            proof_context,
-            &step_facts,
-            tactic_name,
-            policy,
-            // A step transports nothing: the kernel keeps the names of cells it
-            // proves unwritten from the whole context, and ambient facts are
-            // restored below at their original snapshots.
-            StatementFactTransportPolicy::None,
-            loop_step_policy,
-            selected_context,
-        )
-    };
+    let step_facts = PureFactList::for_statement(step_facts, requirement_pure_facts);
     let previous_effect_count = execution.core.effect_facts.len();
-    let successor = apply(prerequisite_policy, context)?;
+    let successor = execute_step_successor_from_frontier_position(
+        execution,
+        proof_context,
+        &step_facts,
+        tactic_name,
+        prerequisite_policy,
+        loop_step_policy,
+        Some(assumptions),
+    )?;
     let mut completed = successor.execution;
-    let mut facts = requirement_pure_facts.with_statement_facts_retaining_prefix(
-        successor.pure_facts.into_vec(),
+    completed.presentation.listed_case_assumptions =
+        completed.presentation.case_assumptions.clone();
+    let mut facts = requirement_pure_facts.publish_statement_view(
+        successor.pure_facts.into_store(),
         &completed.core.publication_case_prefix(),
     );
     // The checked core appends the selected statement's certified evidence.
@@ -150,14 +134,8 @@ pub(in crate::surface::proof) fn check_statement_step_with_policy(
     for fact in completed.core.effect_facts.iter().rev().take(effect_delta) {
         facts.retain_checked_read_fact(fact);
     }
-    let effect_leaf = super::super::proof_object::EffectLeaf::after_statement(
-        completed.presentation.effect_leaf.as_deref(),
-        &facts,
-        &completed.core.effect_facts,
-    );
-    // This is checked semantic state, shared by both source and Proof drivers.
     // A statement with several outcomes cannot attach one branch's facts to
-    // every candidate; loop-return producers likewise keep their own bases.
+    // every candidate. Loop-return producers also keep their own premises.
     completed.presentation.checked_leaf_facts = completed
         .core
         .frontier
@@ -165,16 +143,26 @@ pub(in crate::surface::proof) fn check_statement_step_with_policy(
         .filter(|paths| paths.path_count() == 1)
         .filter(|_| completed.core.frontier_loop_rules.is_empty())
         .map(|paths| {
+            let candidate = paths.candidate_at(0).expect("one checked outcome");
+            let indexed =
+                completed
+                    .core
+                    .checked_outcome_facts(candidate, requirement_pure_facts, &facts);
+            let holds_effects = indexed.is_some();
             Arc::new((
-                paths.candidate_at(0).expect("one checked outcome").clone(),
-                effect_leaf.facts.clone(),
-                true,
+                candidate.clone(),
+                indexed.unwrap_or_else(|| facts.clone()),
+                holds_effects,
             ))
         });
-    completed.presentation.effect_leaf = Some(Arc::new(effect_leaf));
     Ok(CheckedStatementStep {
         execution: completed,
         facts,
         added_facts: successor.introduced_facts,
     })
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../../scaling_tests/surface/proof/checked_drivers/statement_step_tests.rs");
 }

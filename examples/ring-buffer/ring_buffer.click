@@ -1,5 +1,3 @@
-arithmetic "integer";
-
 resource ring_frame(owner: struct ring_buffer*) {
     owns owner->head;
     owns owner->data;
@@ -43,10 +41,10 @@ int32 ring_buffer_init_linear(
     ensures owner->tail == 4;
     ensures owner->data == data;
 } by {
-    execute();
+    step_until(function.exit);
     fold(ring_frame(owner));
     fold(linear_ring(owner));
-    simp();
+    close();
 }
 
 int32 ring_buffer_push_wrap(
@@ -67,8 +65,31 @@ int32 ring_buffer_push_wrap(
     ensures owner->data[0] == value;
     ensures owner->tail == 1;
 } by {
-    execute();
-    simp();
+    step(); step();
+    have old(owner->data) == data by { close(); }
+    have separate(memory(data[0]), memory(owner->data));
+    have separate(memory(data[0]), memory(owner->tail));
+    have separate(memory(owner->tail), memory(owner->data));
+    step();
+    have data[0] == value by { close(); }
+    step();
+    have separate(statement(3).footprint, memory(data[0])) by {
+        deduce(separate(memory(data[0]), memory(owner->tail)));
+    }
+    have data[0] == at(statement(3).entry, data[0]) by {
+        preserve(memory(data[0]), statement(3));
+    }
+    have data[0] == value by {
+        close();
+    }
+    have owner->data == data by {
+        close();
+    }
+    have owner->data[0] == value by {
+        rewrite(owner->data, data);
+        close();
+    }
+    step(); close();
 }
 
 int32 ring_buffer_wrapped_tail(
@@ -80,8 +101,6 @@ int32 ring_buffer_wrapped_tail(
 } by {
     observe(wrapped_ring(owner));
     observe(ring_frame(owner));
-    execute();
-    simp();
 }
 
 int32 ring_buffer_pop_to_linear(
@@ -98,9 +117,6 @@ int32 ring_buffer_pop_to_linear(
 
     ensures result == old(owner->data[0]);
     ensures owner->tail == 4;
-} by {
-    execute();
-    simp();
 }
 
 int32 ring_buffer_pipeline(
@@ -117,24 +133,26 @@ int32 ring_buffer_pipeline(
 } by {
     unfold(linear_ring(owner));
     unfold(ring_frame(owner));
-    execute();
+    step_until(statement(3).entry);
+    fold(ring_frame(owner));
+    unfold(ring_frame(owner));
+    step_until(function.exit);
     fold(ring_frame(owner));
     fold(linear_ring(owner));
     have result == replacement by {
-        rewrite(at(statement(4).entry, pushed) ==
-            at(statement(4).entry, replacement));
-        normalize();
+        rewrite(at(region(4).entry, pushed), at(region(4).entry, replacement));
+        close();
     }
     have owner->tail == 4 by {
-        assumption();
+        close();
     }
     have owner->data[0] == replacement by {
-        assumption();
+        close();
     }
-    assumption();
-    assumption();
-    normalize();
-    assumption();
-    assumption();
-    assumption();
+    close();
+    close();
+    close();
+    close();
+    close();
+    close();
 }

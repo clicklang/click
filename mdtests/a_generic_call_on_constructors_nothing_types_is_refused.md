@@ -7,8 +7,8 @@ names the constructor and asks for the written form.
 ```click
 theorem append_nothing(xs: List<int32>) {
     ensures xs == xs by {
-        unfold(list::append(List::Nil, List::Nil));
-        normalize();
+        reveal(list::append(List::Nil, List::Nil));
+        close();
     }
 }
 ```

@@ -16,10 +16,10 @@ verifying "c_decreases_rejects_same_measure.c";
 
 int32 stuck(int32 n) {
     decreases n;
-    ensures result == 0 by auto();
+    ensures result == 0;
 }
 ```
 
 ```expect
-fail: recursive call to `stuck` must pass `n - K`
+fail: stuck recursion measure: `n` decreases at the recursive call
 ```

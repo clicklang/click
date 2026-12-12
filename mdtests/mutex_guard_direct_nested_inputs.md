@@ -21,16 +21,16 @@ verifying "guard_inputs.c";
 void inner(struct holder *left, struct holder *right) {
     owns mutex_guard(&left->mu);
     owns mutex_guard(&right->mu);
-} by { execute(); simp(); }
+}
 
 void outer(struct holder *left, struct holder *right) {
     owns mutex_guard(&left->mu);
     owns mutex_guard(&right->mu);
 } by {
-    step(inner, {});
-    step(inner, {});
+    step(inner);
+    step(inner);
     step();
-    simp();
+    close();
 }
 ```
 

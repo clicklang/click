@@ -32,9 +32,6 @@ void needs_two_cells(int32* state) {
     views state[1..2];
     owns state[0..1];
     ensures state[0] == old(state[0]) + 1;
-} by {
-    execute();
-    simp();
 }
 
 void apply_step(void (*step)(int32*), int32* cells) {
@@ -42,9 +39,13 @@ void apply_step(void (*step)(int32*), int32* cells) {
     requires cells[0] < 100;
     owns cells[0..1];
     ensures old(cells[0]) < cells[0];
-} by {
-    execute();
-    simp();
+}
+
+theorem proposed_needs_two_cells_contract() {
+    ensures Progress(&needs_two_cells) by {
+        reveal(Progress(&needs_two_cells));
+        close();
+    }
 }
 
 void extra_resource_caller(int32* cells) {
@@ -52,11 +53,10 @@ void extra_resource_caller(int32* cells) {
     owns cells[0..1];
     ensures old(cells[0]) < cells[0];
 } by {
-    execute();
-    simp();
+    apply(proposed_needs_two_cells_contract());
 }
 ```
 
 ```expect
-fail: function `needs_two_cells` does not satisfy named contract `Progress`
+fail: contract-refinement proof does not establish `Progress(&needs_two_cells)`
 ```

@@ -34,9 +34,6 @@ int get_u(unsigned char* u, int i) {
     requires i < 4;
     views u[0..4];
     ensures result == u[i];
-} by {
-    execute();
-    simp();
 }
 
 int compare(signed char* s, int i) {
@@ -44,12 +41,9 @@ int compare(signed char* s, int i) {
     requires i < 4;
     views s[0..4];
     ensures result == 1;
-} by {
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: `ensures result == 1` failed for `compare.ensures_0`
+fail: `ensures result == 1` failed for `14:5 (in compare)`
 ```

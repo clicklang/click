@@ -2,14 +2,11 @@
 
 The program of
 [`a_parent_cast_fact_is_not_carried_across_a_store_through_another_node.md`](a_parent_cast_fact_is_not_carried_across_a_store_through_another_node.md),
-with the cast fact restated after the store through `o`:
-`have ((struct rb_node*)(g->__rb_parent_color & ~3)) == xid by simp();`.
-`simp` carries the unfolded fact across the store, which `o`'s separately
-held cell does not overlap, and the restated fact names the read the C cast
-makes next. The cast result then designates `xid`, whose cells are held, and
-`p->rb_left` is formed and read. Where a branch join lies between the unfold
-and the cast, carry the fact through the join's `ensuring` clause, as
-`examples/rbtree/rbtree-insert/rbtree_insert.click` does before each rotation.
+with explicit complete-word preservation across the store through `o` and the
+local declaration. Each certificate cites the selected statement footprint and
+its separation from `g->__rb_parent_color`. The pointer-typed observation
+preserves provenance as well as the numeric word. The cast then denotes `xid`,
+whose cells are held, so the final `p->rb_left` access is justified.
 
 ```c filename=rbtree.h
 #ifndef RBTREE_H
@@ -67,7 +64,7 @@ resource node_at(p: struct rb_node*) {
             fact p == identity;
             fact aligned(parent, 8);
             fact p->__rb_parent_color == address(parent) + (p->__rb_parent_color & 1);
-            fact ((struct rb_node*)(p->__rb_parent_color & ~3)) == parent;
+            fact ((p->__rb_parent_color & ~3) as (struct rb_node *)) == parent;
         },
     }
 }
@@ -98,28 +95,58 @@ struct rb_node* peek(struct rb_node* g, struct rb_node* o) {
             match u.model {
                 Up::Frame(xid, xc) => {
                     have node_parent(Node::Inner(gid, gp)) == gp by {
-                        unfold(node_parent(Node::Inner(gid, gp)));
-                        normalize();
+                        reveal(node_parent(Node::Inner(gid, gp)));
+                        close();
                     }
                     have up_identity(Up::Frame(xid, xc)) == xid by {
-                        unfold(up_identity(Up::Frame(xid, xc)));
-                        normalize();
+                        reveal(up_identity(Up::Frame(xid, xc)));
+                        close();
                     }
                     have gp == xid by {
-                        rewrite(gp == node_parent(Node::Inner(gid, gp)));
-                        rewrite(Node::Inner(gid, gp) == n.model);
-                        rewrite(xid == up_identity(Up::Frame(xid, xc)));
-                        rewrite(Up::Frame(xid, xc) == u.model);
-                        assumption();
+                        rewrite(gp, node_parent(Node::Inner(gid, gp)));
+                        rewrite(Node::Inner(gid, gp), n.model);
+                        rewrite(xid, up_identity(Up::Frame(xid, xc)));
+                        rewrite(Up::Frame(xid, xc), u.model);
+                        close();
                     }
                     unfold(n);
                     unfold(u);
+                    have separate(memory(o->__rb_parent_color), memory(g->__rb_parent_color)) by { close(); }
                     step();
-                    have ((struct rb_node*)(g->__rb_parent_color & ~3)) == xid by simp();
+                    have separate(statement(0).footprint, memory(g->__rb_parent_color)) by {
+                        deduce(separate(memory(o->__rb_parent_color), memory(g->__rb_parent_color)));
+                    }
+                    have *((&g->__rb_parent_color) as (int32 **)) == at(statement(0).entry, *((&g->__rb_parent_color) as (int32 **))) by {
+                        preserve(memory(g->__rb_parent_color), statement(0));
+                    }
+                    have ((g->__rb_parent_color & ~3) as (struct rb_node *)) == xid by {
+                        have ((g->__rb_parent_color & ~3) as (struct rb_node *)) == at(statement(0).entry, ((g->__rb_parent_color & ~3) as (struct rb_node *))) by {
+                            rewrite(g->__rb_parent_color, at(statement(0).entry, g->__rb_parent_color));
+                            close();
+                        }
+                        rewrite(((g->__rb_parent_color & ~3) as (struct rb_node *)), at(statement(0).entry, ((g->__rb_parent_color & ~3) as (struct rb_node *))));
+                        close();
+                    }
+                    step();
+                    have separate(statement(1).region(0).footprint, memory(g->__rb_parent_color)) by {
+                        deduce();
+                    }
+                    have *((&g->__rb_parent_color) as (int32 **)) == at(statement(1).entry, *((&g->__rb_parent_color) as (int32 **))) by {
+                        preserve(memory(g->__rb_parent_color), statement(1).region(0));
+                    }
+                    have ((g->__rb_parent_color & ~3) as (struct rb_node *)) == xid by {
+                        have ((g->__rb_parent_color & ~3) as (struct rb_node *)) == at(statement(1).entry, ((g->__rb_parent_color & ~3) as (struct rb_node *))) by {
+                            rewrite(g->__rb_parent_color, at(statement(1).entry, g->__rb_parent_color));
+                            close();
+                        }
+                        rewrite(((g->__rb_parent_color & ~3) as (struct rb_node *)), at(statement(1).entry, ((g->__rb_parent_color & ~3) as (struct rb_node *))));
+                        close();
+                    }
                     step();
                     step();
+                    have p == xid by { close(); }
                     step();
-                    simp();
+                    close();
                 },
             }
         },

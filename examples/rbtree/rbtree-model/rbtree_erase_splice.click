@@ -1,5 +1,3 @@
-arithmetic "integer";
-
 import "rbtree_model.click";
 
 // The minimum's identity, original color, and right child. The parent is
@@ -39,16 +37,21 @@ function rb_min_context(tree: RbTree, up: Context) -> Context
 
 theorem rb_reparent_twice(tree: RbTree, first: struct rb_node*, last: struct rb_node*) {
     ensures rb_reparent(rb_reparent(tree, first), last) == rb_reparent(tree, last) by {
-        induct(tree) as tree_cases {
+        let tree_cases = induct(tree);
+        match tree {
             RbTree::Empty => {
-                unfold(rb_reparent(RbTree::Empty, first));
-                normalize();
+                reveal(rb_reparent(RbTree::Empty, first));
+                rewrite(rb_reparent(RbTree::Empty, first), RbTree::Empty());
+                close();
             }
             RbTree::Node(node, parent, color, left, right) => {
-                unfold(rb_reparent(RbTree::Node(node, parent, color, left, right), first));
-                unfold(rb_reparent(RbTree::Node(node, first, color, left, right), last));
-                unfold(rb_reparent(RbTree::Node(node, parent, color, left, right), last));
-                normalize();
+                reveal(rb_reparent(RbTree::Node(node, parent, color, left, right), first));
+                rewrite(rb_reparent(RbTree::Node(node, parent, color, left, right), first), RbTree::Node(node, first, color, left, right));
+                reveal(rb_reparent(RbTree::Node(node, first, color, left, right), last));
+                rewrite(rb_reparent(RbTree::Node(node, first, color, left, right), last), RbTree::Node(node, last, color, left, right));
+                reveal(rb_reparent(RbTree::Node(node, parent, color, left, right), last));
+                rewrite(rb_reparent(RbTree::Node(node, parent, color, left, right), last), RbTree::Node(node, last, color, left, right));
+                close();
             }
         }
     }
@@ -56,16 +59,21 @@ theorem rb_reparent_twice(tree: RbTree, first: struct rb_node*, last: struct rb_
 
 theorem rb_reparent_preserves_color(tree: RbTree, parent: struct rb_node*) {
     ensures rb_color(rb_reparent(tree, parent)) == rb_color(tree) by {
-        induct(tree) as tree_cases {
+        let tree_cases = induct(tree);
+        match tree {
             RbTree::Empty => {
-                unfold(rb_reparent(RbTree::Empty, parent));
-                normalize();
+                reveal(rb_reparent(RbTree::Empty, parent));
+                rewrite(rb_reparent(RbTree::Empty, parent), RbTree::Empty());
+                close();
             }
             RbTree::Node(node, old_parent, color, left, right) => {
-                unfold(rb_reparent(RbTree::Node(node, old_parent, color, left, right), parent));
-                unfold(rb_color(RbTree::Node(node, parent, color, left, right)));
-                unfold(rb_color(RbTree::Node(node, old_parent, color, left, right)));
-                normalize();
+                reveal(rb_reparent(RbTree::Node(node, old_parent, color, left, right), parent));
+                rewrite(rb_reparent(RbTree::Node(node, old_parent, color, left, right), parent), RbTree::Node(node, parent, color, left, right));
+                reveal(rb_color(RbTree::Node(node, parent, color, left, right)));
+                rewrite(rb_color(RbTree::Node(node, parent, color, left, right)), color);
+                reveal(rb_color(RbTree::Node(node, old_parent, color, left, right)));
+                rewrite(rb_color(RbTree::Node(node, old_parent, color, left, right)), color);
+                close();
             }
         }
     }
@@ -73,16 +81,19 @@ theorem rb_reparent_preserves_color(tree: RbTree, parent: struct rb_node*) {
 
 theorem rb_minimum_reparent(tree: RbTree, new_parent: struct rb_node*) {
     ensures rb_minimum(rb_reparent(tree, new_parent)) == rb_minimum(tree) by {
-        induct(tree) as tree_cases {
+        let tree_cases = induct(tree);
+        match tree {
             RbTree::Empty => {
-                unfold(rb_reparent(RbTree::Empty, new_parent));
-                normalize();
+                reveal(rb_reparent(RbTree::Empty, new_parent));
+                rewrite(rb_reparent(RbTree::Empty, new_parent), RbTree::Empty());
+                close();
             }
             RbTree::Node(node, parent, color, left, right) => {
-                unfold(rb_reparent(RbTree::Node(node, parent, color, left, right), new_parent));
-                unfold(rb_minimum(RbTree::Node(node, parent, color, left, right)));
-                unfold(rb_minimum(RbTree::Node(node, new_parent, color, left, right)));
-                normalize();
+                reveal(rb_reparent(RbTree::Node(node, parent, color, left, right), new_parent));
+                rewrite(rb_reparent(RbTree::Node(node, parent, color, left, right), new_parent), RbTree::Node(node, new_parent, color, left, right));
+                reveal(rb_minimum(RbTree::Node(node, parent, color, left, right)));
+                reveal(rb_minimum(RbTree::Node(node, new_parent, color, left, right)));
+                close();
             }
         }
     }
@@ -92,26 +103,38 @@ theorem rb_remove_min_node_reparent(node: struct rb_node*, parent: struct rb_nod
         color: Color, left: RbTree, right: RbTree, new_parent: struct rb_node*) {
     ensures rb_remove_min(rb_reparent(RbTree::Node(node, parent, color, left, right), new_parent))
         == rb_reparent(rb_remove_min(RbTree::Node(node, parent, color, left, right)), new_parent) by {
-        induct(left) as left_cases {
+        let left_cases = induct(left);
+        match left {
             RbTree::Empty => {
-                unfold(rb_reparent(RbTree::Node(node, parent, color, RbTree::Empty, right), new_parent));
-                unfold(rb_remove_min(RbTree::Node(node, new_parent, color, RbTree::Empty, right)));
-                unfold(rb_remove_min(RbTree::Node(node, parent, color, RbTree::Empty, right)));
+                reveal(rb_reparent(RbTree::Node(node, parent, color, RbTree::Empty, right), new_parent));
+                rewrite(rb_reparent(RbTree::Node(node, parent, color, RbTree::Empty, right), new_parent), RbTree::Node(node, new_parent, color, RbTree::Empty(), right));
+                reveal(rb_remove_min(RbTree::Node(node, new_parent, color, RbTree::Empty, right)));
+                rewrite(rb_remove_min(RbTree::Node(node, new_parent, color, RbTree::Empty, right)), rb_reparent(right, new_parent));
+                reveal(rb_remove_min(RbTree::Node(node, parent, color, RbTree::Empty, right)));
+                rewrite(rb_remove_min(RbTree::Node(node, parent, color, RbTree::Empty, right)), rb_reparent(right, parent));
                 apply(rb_reparent_twice(right, parent, new_parent));
-                rewrite(rb_reparent(rb_reparent(right, parent), new_parent) == rb_reparent(right,
+                rewrite(rb_reparent(rb_reparent(right, parent), new_parent), rb_reparent(right,
                     new_parent));
-                normalize();
+                close();
             }
             RbTree::Node(a, b, c, l, r) => {
-                unfold(rb_reparent(RbTree::Node(node, parent, color,
+                reveal(rb_reparent(RbTree::Node(node, parent, color,
                     RbTree::Node(a, b, c, l, r), right), new_parent));
-                unfold(rb_remove_min(RbTree::Node(node, new_parent, color,
+                rewrite(rb_reparent(RbTree::Node(node, parent, color,
+                    RbTree::Node(a, b, c, l, r), right), new_parent), RbTree::Node(node, new_parent, color, RbTree::Node(a, b, c, l, r), right));
+                reveal(rb_remove_min(RbTree::Node(node, new_parent, color,
                     RbTree::Node(a, b, c, l, r), right)));
-                unfold(rb_remove_min(RbTree::Node(node, parent, color,
+                rewrite(rb_remove_min(RbTree::Node(node, new_parent, color,
+                    RbTree::Node(a, b, c, l, r), right)), RbTree::Node(node, new_parent, color, rb_remove_min(RbTree::Node(a, b, c, l, r)), right));
+                reveal(rb_remove_min(RbTree::Node(node, parent, color,
                     RbTree::Node(a, b, c, l, r), right)));
-                unfold(rb_reparent(RbTree::Node(node, parent, color,
+                rewrite(rb_remove_min(RbTree::Node(node, parent, color,
+                    RbTree::Node(a, b, c, l, r), right)), RbTree::Node(node, parent, color, rb_remove_min(RbTree::Node(a, b, c, l, r)), right));
+                reveal(rb_reparent(RbTree::Node(node, parent, color,
                     rb_remove_min(RbTree::Node(a, b, c, l, r)), right), new_parent));
-                normalize();
+                rewrite(rb_reparent(RbTree::Node(node, parent, color,
+                    rb_remove_min(RbTree::Node(a, b, c, l, r)), right), new_parent), RbTree::Node(node, new_parent, color, rb_remove_min(RbTree::Node(a, b, c, l, r)), right));
+                close();
             }
         }
     }
@@ -120,16 +143,20 @@ theorem rb_remove_min_node_reparent(node: struct rb_node*, parent: struct rb_nod
 theorem rb_remove_min_reparent(tree: RbTree, new_parent: struct rb_node*) {
     ensures rb_remove_min(rb_reparent(tree, new_parent))
         == rb_reparent(rb_remove_min(tree), new_parent) by {
-        induct(tree) as tree_cases {
+        let tree_cases = induct(tree);
+        match tree {
             RbTree::Empty => {
-                unfold(rb_reparent(RbTree::Empty, new_parent));
-                unfold(rb_remove_min(RbTree::Empty));
-                unfold(rb_reparent(RbTree::Empty, new_parent));
-                normalize();
+                reveal(rb_reparent(RbTree::Empty, new_parent));
+                rewrite(rb_reparent(RbTree::Empty, new_parent), RbTree::Empty());
+                reveal(rb_remove_min(RbTree::Empty));
+                rewrite(rb_remove_min(RbTree::Empty), RbTree::Empty());
+                reveal(rb_reparent(RbTree::Empty, new_parent));
+                rewrite(rb_reparent(RbTree::Empty, new_parent), RbTree::Empty());
+                close();
             }
             RbTree::Node(node, parent, color, left, right) => {
                 apply(rb_remove_min_node_reparent(node, parent, color, left, right, new_parent));
-                assumption();
+                close();
             }
         }
     }
@@ -140,15 +167,18 @@ theorem rb_min_list_nonempty_left(node: struct rb_node*, parent: struct rb_node*
     requires not(left == RbTree::Empty);
 
     ensures rb_min_list(RbTree::Node(node, parent, color, left, right)) == rb_min_list(left) by {
-        induct(left) as ih {
+        let ih = induct(left);
+        match left {
             RbTree::Empty => {
-                have RbTree::Empty == RbTree::Empty by auto();
-                contradiction(RbTree::Empty == RbTree::Empty);
+                have RbTree::Empty == RbTree::Empty;
+                close();
             }
             RbTree::Node(a, b, c, l, r) => {
-                unfold(rb_min_list(RbTree::Node(node, parent, color,
+                reveal(rb_min_list(RbTree::Node(node, parent, color,
                     RbTree::Node(a, b, c, l, r), right)));
-                normalize();
+                rewrite(rb_min_list(RbTree::Node(node, parent, color,
+                    RbTree::Node(a, b, c, l, r), right)), rb_min_list(RbTree::Node(a, b, c, l, r)));
+                close();
             }
         }
     }
@@ -160,15 +190,18 @@ theorem rb_remove_min_nonempty_left(node: struct rb_node*, parent: struct rb_nod
 
     ensures rb_remove_min(RbTree::Node(node, parent, color, left, right)) == RbTree::Node(node, parent,
         color, rb_remove_min(left), right) by {
-        induct(left) as ih {
+        let ih = induct(left);
+        match left {
             RbTree::Empty => {
-                have RbTree::Empty == RbTree::Empty by auto();
-                contradiction(RbTree::Empty == RbTree::Empty);
+                have RbTree::Empty == RbTree::Empty;
+                close();
             }
             RbTree::Node(a, b, c, l, r) => {
-                unfold(rb_remove_min(RbTree::Node(node, parent, color,
+                reveal(rb_remove_min(RbTree::Node(node, parent, color,
                     RbTree::Node(a, b, c, l, r), right)));
-                normalize();
+                rewrite(rb_remove_min(RbTree::Node(node, parent, color,
+                    RbTree::Node(a, b, c, l, r), right)), RbTree::Node(node, parent, color, rb_remove_min(RbTree::Node(a, b, c, l, r)), right));
+                close();
             }
         }
     }
@@ -179,15 +212,18 @@ theorem rb_minimum_nonempty_left(node: struct rb_node*, parent: struct rb_node*,
     requires not(left == RbTree::Empty);
 
     ensures rb_minimum(RbTree::Node(node, parent, color, left, right)) == rb_minimum(left) by {
-        induct(left) as ih {
+        let ih = induct(left);
+        match left {
             RbTree::Empty => {
-                have RbTree::Empty == RbTree::Empty by auto();
-                contradiction(RbTree::Empty == RbTree::Empty);
+                have RbTree::Empty == RbTree::Empty;
+                close();
             }
             RbTree::Node(a, b, c, l, r) => {
-                unfold(rb_minimum(RbTree::Node(node, parent, color,
+                reveal(rb_minimum(RbTree::Node(node, parent, color,
                     RbTree::Node(a, b, c, l, r), right)));
-                normalize();
+                rewrite(rb_minimum(RbTree::Node(node, parent, color,
+                    RbTree::Node(a, b, c, l, r), right)), rb_minimum(RbTree::Node(a, b, c, l, r)));
+                close();
             }
         }
     }
@@ -199,15 +235,18 @@ theorem rb_min_context_nonempty_left(node: struct rb_node*, parent: struct rb_no
 
     ensures rb_min_context(RbTree::Node(node, parent, color, left, right), up) == rb_min_context(left,
         Context::Left(node, parent, color, right, up)) by {
-        induct(left) as ih {
+        let ih = induct(left);
+        match left {
             RbTree::Empty => {
-                have RbTree::Empty == RbTree::Empty by auto();
-                contradiction(RbTree::Empty == RbTree::Empty);
+                have RbTree::Empty == RbTree::Empty;
+                close();
             }
             RbTree::Node(a, b, c, l, r) => {
-                unfold(rb_min_context(RbTree::Node(node, parent, color,
+                reveal(rb_min_context(RbTree::Node(node, parent, color,
                     RbTree::Node(a, b, c, l, r), right), up));
-                normalize();
+                rewrite(rb_min_context(RbTree::Node(node, parent, color,
+                    RbTree::Node(a, b, c, l, r), right), up), rb_min_context(RbTree::Node(a, b, c, l, r), Context::Left(node, parent, color, right, up)));
+                close();
             }
         }
     }
@@ -217,41 +256,42 @@ theorem rb_minimum_list(tree: RbTree, successor: struct rb_node*, color: Color, 
     requires rb_minimum(tree) == RbMinimum::Found(successor, color, child);
 
     ensures rb_min_list(tree) == List::Cons(successor, List::Nil) by {
-        induct(tree) as ih {
+        let ih = induct(tree);
+        match tree {
             RbTree::Empty => {
-                have rb_minimum(RbTree::Empty) != RbMinimum::Found(successor, color, child) by auto();
-                contradiction(rb_minimum(RbTree::Empty) == RbMinimum::Found(successor, color, child));
+                have rb_minimum(RbTree::Empty) != RbMinimum::Found(successor, color, child);
+                close();
             }
             RbTree::Node(node, parent, ncolor, left, right) => {
                 if left == RbTree::Empty {
                     have rb_minimum(RbTree::Node(node, parent, ncolor, left, right))
                         == RbMinimum::Found(node, ncolor, right) by {
-                        rewrite(left == RbTree::Empty);
-                        unfold(rb_minimum(RbTree::Node(node, parent, ncolor, RbTree::Empty, right)));
-                        normalize();
+                        rewrite(left, RbTree::Empty);
+                        reveal(rb_minimum(RbTree::Node(node, parent, ncolor, RbTree::Empty, right)));
+                        rewrite(rb_minimum(RbTree::Node(node, parent, ncolor, RbTree::Empty, right)), RbMinimum::Found(node, ncolor, right));
+                        close();
                     }
                     have RbMinimum::Found(node, ncolor, right)
                         == RbMinimum::Found(successor, color, child) by {
-                        rewrite(RbMinimum::Found(node, ncolor, right)
-                            == rb_minimum(RbTree::Node(node, parent, ncolor, left, right)));
-                        assumption();
+                        rewrite(RbMinimum::Found(node, ncolor, right), rb_minimum(RbTree::Node(node, parent, ncolor, left, right)));
+                        close();
                     }
-                    extract(node == successor);
-                    rewrite(left == RbTree::Empty);
-                    unfold(rb_min_list(RbTree::Node(node, parent, ncolor, RbTree::Empty, right)));
-                    rewrite(node == successor);
-                    normalize();
+                    have node == successor;
+                    rewrite(left, RbTree::Empty);
+                    reveal(rb_min_list(RbTree::Node(node, parent, ncolor, RbTree::Empty, right)));
+                    rewrite(rb_min_list(RbTree::Node(node, parent, ncolor, RbTree::Empty, right)), List<struct rb_node*>::Cons(node, List<struct rb_node*>::Nil()));
+                    rewrite(node, successor);
+                    close();
                 } else {
                     have rb_minimum(RbTree::Node(node, parent, ncolor, left, right))
                         == rb_minimum(left) by {
                         apply(rb_minimum_nonempty_left(node, parent, ncolor, left, right));
-                        assumption();
+                        close();
                     }
                     apply(ih(left, successor, color, child));
                     apply(rb_min_list_nonempty_left(node, parent, ncolor, left, right));
-                    rewrite(rb_min_list(RbTree::Node(node, parent, ncolor, left, right))
-                        == rb_min_list(left));
-                    assumption();
+                    rewrite(rb_min_list(RbTree::Node(node, parent, ncolor, left, right)), rb_min_list(left));
+                    close();
                 }
             }
         }
@@ -268,13 +308,13 @@ theorem rb_minimum_child_empty_left(node: struct rb_node*, parent: struct rb_nod
         == RbMinimum::Found(successor, min_color, child) by {
         have rb_minimum(RbTree::Node(node, parent, color, left, right))
             == RbMinimum::Found(node, color, right) by {
-            rewrite(left == RbTree::Empty);
-            unfold(rb_minimum(RbTree::Node(node, parent, color, RbTree::Empty, right)));
-            normalize();
+            rewrite(left, RbTree::Empty);
+            reveal(rb_minimum(RbTree::Node(node, parent, color, RbTree::Empty, right)));
+            rewrite(rb_minimum(RbTree::Node(node, parent, color, RbTree::Empty, right)), RbMinimum::Found(node, color, right));
+            close();
         }
-        rewrite(RbMinimum::Found(node, color, right)
-            == rb_minimum(RbTree::Node(node, parent, color, left, right)));
-        assumption();
+        rewrite(RbMinimum::Found(node, color, right), rb_minimum(RbTree::Node(node, parent, color, left, right)));
+        close();
     }
 }
 
@@ -289,13 +329,13 @@ theorem rb_minimum_empty_left(node: struct rb_node*, parent: struct rb_node*,
         == RbMinimum::Found(successor, min_color, RbTree::Empty) by {
         have rb_minimum(RbTree::Node(node, parent, color, left, right))
             == RbMinimum::Found(node, color, right) by {
-            rewrite(left == RbTree::Empty);
-            unfold(rb_minimum(RbTree::Node(node, parent, color, RbTree::Empty, right)));
-            normalize();
+            rewrite(left, RbTree::Empty);
+            reveal(rb_minimum(RbTree::Node(node, parent, color, RbTree::Empty, right)));
+            rewrite(rb_minimum(RbTree::Node(node, parent, color, RbTree::Empty, right)), RbMinimum::Found(node, color, right));
+            close();
         }
-        rewrite(RbMinimum::Found(node, color, right)
-            == rb_minimum(RbTree::Node(node, parent, color, left, right)));
-        assumption();
+        rewrite(RbMinimum::Found(node, color, right), rb_minimum(RbTree::Node(node, parent, color, left, right)));
+        close();
     }
 }
 
@@ -303,40 +343,42 @@ theorem rb_min_context_cut_leaf(tree: RbTree, up: Context, successor: struct rb_
     requires rb_minimum(tree) == RbMinimum::Found(successor, min_color, RbTree::Empty);
 
     ensures plug(rb_min_context(tree, up), RbTree::Empty) == plug(up, rb_remove_min(tree)) by {
-        induct(tree) as ih {
+        let ih = induct(tree);
+        match tree {
             RbTree::Empty => {
                 have not(rb_minimum(RbTree::Empty) == RbMinimum::Found(successor, min_color, RbTree::Empty))
                     by {
-                    unfold(rb_minimum(RbTree::Empty));
-                    normalize();
+                    reveal(rb_minimum(RbTree::Empty));
+                    rewrite(rb_minimum(RbTree::Empty), RbMinimum::Absent());
+                    close();
                 }
-                contradiction(rb_minimum(RbTree::Empty) == RbMinimum::Found(successor, min_color,
-                    RbTree::Empty));
+                close();
             }
             RbTree::Node(node, parent, color, left, right) => {
                 if left == RbTree::Empty {
                     apply(rb_minimum_empty_left(node, parent, color, left, right, successor, min_color));
-                    extract(right == RbTree::Empty);
-                    rewrite(left == RbTree::Empty);
-                    unfold(rb_min_context(RbTree::Node(node, parent, color, RbTree::Empty, right), up));
-                    unfold(rb_remove_min(RbTree::Node(node, parent, color, RbTree::Empty, right)));
-                    rewrite(right == RbTree::Empty);
-                    unfold(rb_reparent(RbTree::Empty, parent));
-                    normalize();
+                    have right == RbTree::Empty;
+                    rewrite(left, RbTree::Empty);
+                    reveal(rb_min_context(RbTree::Node(node, parent, color, RbTree::Empty, right), up));
+                    rewrite(rb_min_context(RbTree::Node(node, parent, color, RbTree::Empty, right), up), up);
+                    reveal(rb_remove_min(RbTree::Node(node, parent, color, RbTree::Empty, right)));
+                    rewrite(rb_remove_min(RbTree::Node(node, parent, color, RbTree::Empty, right)), rb_reparent(right, parent));
+                    rewrite(right, RbTree::Empty);
+                    reveal(rb_reparent(RbTree::Empty, parent));
+                    rewrite(rb_reparent(RbTree::Empty, parent), RbTree::Empty());
+                    close();
                 } else {
                     apply(rb_minimum_nonempty_left(node, parent, color, left, right));
                     apply(ih(left, Context::Left(node, parent, color, right, up), successor, min_color));
                     apply(rb_remove_min_nonempty_left(node, parent, color, left, right));
-                    rewrite(rb_remove_min(RbTree::Node(node, parent, color, left, right))
-                        == RbTree::Node(node, parent, color, rb_remove_min(left), right));
+                    rewrite(rb_remove_min(RbTree::Node(node, parent, color, left, right)), RbTree::Node(node, parent, color, rb_remove_min(left), right));
                     apply(rb_min_context_nonempty_left(node, parent, color, left, right, up));
-                    rewrite(rb_min_context(RbTree::Node(node, parent, color, left, right), up)
-                        == rb_min_context(left, Context::Left(node, parent, color, right, up)));
+                    rewrite(rb_min_context(RbTree::Node(node, parent, color, left, right), up), rb_min_context(left, Context::Left(node, parent, color, right, up)));
                     rewrite(plug(rb_min_context(left, Context::Left(node, parent, color, right, up)),
-                        RbTree::Empty)
-                        == plug(Context::Left(node, parent, color, right, up), rb_remove_min(left)));
-                    unfold(plug(Context::Left(node, parent, color, right, up), rb_remove_min(left)));
-                    normalize();
+                        RbTree::Empty), plug(Context::Left(node, parent, color, right, up), rb_remove_min(left)));
+                    reveal(plug(Context::Left(node, parent, color, right, up), rb_remove_min(left)));
+                    rewrite(plug(Context::Left(node, parent, color, right, up), rb_remove_min(left)), plug(up, RbTree::Node(node, parent, color, rb_remove_min(left), right)));
+                    close();
                 }
             }
         }
@@ -349,34 +391,36 @@ theorem rb_min_context_child(tree: RbTree, up: Context, successor: struct rb_nod
     requires ctx_rb(up, black_height(tree), rb_color(tree)) == 1;
 
     ensures ctx_rb(rb_min_context(tree, up), frame_black_height(min_color, Nat::Zero), min_color) == 1 by {
-        induct(tree) as ih {
+        let ih = induct(tree);
+        match tree {
             RbTree::Empty => {
                 have not(rb_minimum(RbTree::Empty) == RbMinimum::Found(successor, min_color,
                     child)) by {
-                    unfold(rb_minimum(RbTree::Empty));
-                    normalize();
+                    reveal(rb_minimum(RbTree::Empty));
+                    rewrite(rb_minimum(RbTree::Empty), RbMinimum::Absent());
+                    close();
                 }
-                contradiction(rb_minimum(RbTree::Empty) == RbMinimum::Found(successor, min_color,
-                    child));
+                close();
             }
             RbTree::Node(node, parent, color, left, right) => {
                 if left == RbTree::Empty {
                     apply(rb_minimum_child_empty_left(node, parent, color, left, right, successor, min_color, child));
-                    extract(color == min_color);
+                    have color == min_color;
                     apply(black_height_node_frame(node, parent, color, left, right));
                     have black_height(RbTree::Node(node, parent, color, left, right))
                         == frame_black_height(min_color, Nat::Zero) by {
-                        rewrite(black_height(RbTree::Node(node, parent, color, left, right))
-                            == frame_black_height(color, black_height(left)));
-                        rewrite(color == min_color);
-                        rewrite(left == RbTree::Empty);
-                        unfold(black_height(RbTree::Empty));
-                        normalize();
+                        rewrite(black_height(RbTree::Node(node, parent, color, left, right)), frame_black_height(color, black_height(left)));
+                        rewrite(color, min_color);
+                        rewrite(left, RbTree::Empty);
+                        reveal(black_height(RbTree::Empty));
+                        rewrite(black_height(RbTree::Empty), Nat::Zero());
+                        close();
                     }
-                    have rb_color(RbTree::Node(node, parent, color, left, right)) == min_color by auto();
-                    rewrite(left == RbTree::Empty);
-                    unfold(rb_min_context(RbTree::Node(node, parent, color, RbTree::Empty, right), up));
-                    assumption();
+                    have rb_color(RbTree::Node(node, parent, color, left, right)) == min_color;
+                    rewrite(left, RbTree::Empty);
+                    reveal(rb_min_context(RbTree::Node(node, parent, color, RbTree::Empty, right), up));
+                    rewrite(rb_min_context(RbTree::Node(node, parent, color, RbTree::Empty, right), up), up);
+                    close();
                 } else {
                     apply(rb_minimum_nonempty_left(node, parent, color, left, right));
                     apply(is_rb_node_left(node, parent, color, left, right));
@@ -388,18 +432,17 @@ theorem rb_min_context_child(tree: RbTree, up: Context, successor: struct rb_nod
                     have ctx_rb(up, black_height(RbTree::Node(node, parent, color, left, right)),
                             rb_color(RbTree::Node(node, parent, color, left, right)))
                         == ctx_rb(up, frame_black_height(color, black_height(left)), color) by {
-                        rewrite(black_height(RbTree::Node(node, parent, color, left, right))
-                            == frame_black_height(color, black_height(left)));
-                        rewrite(rb_color(RbTree::Node(node, parent, color, left, right)) == color);
-                        normalize();
+                        rewrite(black_height(RbTree::Node(node, parent, color, left, right)), frame_black_height(color, black_height(left)));
+                        rewrite(rb_color(RbTree::Node(node, parent, color, left, right)), color);
+                        close();
                     }
+                    have ctx_rb(up, frame_black_height(color, black_height(left)), color) == 1;
                     apply(ctx_rb_left_frame(node, parent, color, right, up, black_height(left),
                         rb_color(left)));
                     apply(ih(left, Context::Left(node, parent, color, right, up), successor, min_color, child));
                     apply(rb_min_context_nonempty_left(node, parent, color, left, right, up));
-                    rewrite(rb_min_context(RbTree::Node(node, parent, color, left, right), up)
-                        == rb_min_context(left, Context::Left(node, parent, color, right, up)));
-                    assumption();
+                    rewrite(rb_min_context(RbTree::Node(node, parent, color, left, right), up), rb_min_context(left, Context::Left(node, parent, color, right, up)));
+                    close();
                 }
             }
         }
@@ -412,7 +455,7 @@ theorem rb_min_context_leaf(tree: RbTree, up: Context, successor: struct rb_node
     requires is_rb(tree) == 1;
     requires ctx_rb(up, black_height(tree), rb_color(tree)) == 1;
     ensures ctx_rb(rb_min_context(tree, up), frame_black_height(min_color, Nat::Zero), min_color) == 1 by {
-        apply(rb_min_context_child(tree, up, successor, min_color, RbTree::Empty)); assumption();
+        apply(rb_min_context_child(tree, up, successor, min_color, RbTree::Empty)); close();
     }
 }
 
@@ -422,9 +465,9 @@ theorem rb_min_context_black_deficit(tree: RbTree, up: Context, successor: struc
     requires ctx_rb(up, black_height(tree), rb_color(tree)) == 1;
     ensures ctx_rb(rb_min_context(tree, up), Nat::Succ(Nat::Zero), Color::Black) == 1 by {
         apply(rb_min_context_leaf(tree, up, successor, Color::Black));
-        unfold(frame_black_height(Color::Black, Nat::Zero));
-        rewrite(Nat::Succ(Nat::Zero) == frame_black_height(Color::Black, Nat::Zero));
-        assumption();
+        reveal(frame_black_height(Color::Black, Nat::Zero));
+        rewrite(Nat::Succ(Nat::Zero), frame_black_height(Color::Black, Nat::Zero));
+        close();
     }
 }
 
@@ -434,9 +477,10 @@ theorem rb_min_context_red_exit(tree: RbTree, up: Context, successor: struct rb_
     requires ctx_rb(up, black_height(tree), rb_color(tree)) == 1;
     ensures ctx_rb(rb_min_context(tree, up), Nat::Zero, Color::Black) == 1 by {
         apply(rb_min_context_leaf(tree, up, successor, Color::Red));
-        unfold(frame_black_height(Color::Red, Nat::Zero));
+        reveal(frame_black_height(Color::Red, Nat::Zero));
+        have ctx_rb(rb_min_context(tree, up), Nat::Zero(), Color::Red()) == 1;
         apply(ctx_rb_black_focus(rb_min_context(tree, up), Nat::Zero, Color::Red));
-        assumption();
+        close();
     }
 }
 
@@ -465,16 +509,14 @@ theorem ctx_rb_node_right_summary(node: struct rb_node*, parent: struct rb_node*
         have ctx_rb(up, black_height(RbTree::Node(node, parent, color, left, right)),
                 rb_color(RbTree::Node(node, parent, color, left, right)))
             == ctx_rb(up, frame_black_height(color, black_height(right)), color) by {
-            rewrite(black_height(RbTree::Node(node, parent, color, left, right))
-                == frame_black_height(color, black_height(left)));
-            rewrite(rb_color(RbTree::Node(node, parent, color, left, right)) == color);
-            rewrite(black_height(left) == black_height(right));
-            normalize();
+            rewrite(black_height(RbTree::Node(node, parent, color, left, right)), frame_black_height(color, black_height(left)));
+            rewrite(rb_color(RbTree::Node(node, parent, color, left, right)), color);
+            rewrite(black_height(left), black_height(right));
+            close();
         }
-        rewrite(ctx_rb(up, frame_black_height(color, black_height(right)), color)
-            == ctx_rb(up, black_height(RbTree::Node(node, parent, color, left, right)),
+        rewrite(ctx_rb(up, frame_black_height(color, black_height(right)), color), ctx_rb(up, black_height(RbTree::Node(node, parent, color, left, right)),
                 rb_color(RbTree::Node(node, parent, color, left, right))));
-        assumption();
+        close();
     }
 }
 
@@ -495,26 +537,26 @@ theorem ctx_rb_successor_right(erased: struct rb_node*, successor: struct rb_nod
         apply(rb_reparent_preserves_black_height(right, successor));
         apply(rb_reparent_preserves_color(left, successor));
         apply(rb_reparent_preserves_color(right, successor));
-        have is_rb(rb_reparent(left, successor)) == 1 by auto();
+        have is_rb(rb_reparent(left, successor)) == 1;
         have black_height(rb_reparent(left, successor)) == black_height(rb_reparent(right, successor)) by {
-            rewrite(black_height(rb_reparent(left, successor)) == black_height(left));
-            rewrite(black_height(rb_reparent(right, successor)) == black_height(right));
-            assumption();
+            rewrite(black_height(rb_reparent(left, successor)), black_height(left));
+            rewrite(black_height(rb_reparent(right, successor)), black_height(right));
+            close();
         }
         have node_color_ok(color, rb_color(rb_reparent(left, successor)),
             rb_color(rb_reparent(right, successor))) == 1 by {
-            rewrite(rb_color(rb_reparent(left, successor)) == rb_color(left));
-            rewrite(rb_color(rb_reparent(right, successor)) == rb_color(right));
-            assumption();
+            rewrite(rb_color(rb_reparent(left, successor)), rb_color(left));
+            rewrite(rb_color(rb_reparent(right, successor)), rb_color(right));
+            close();
         }
         have ctx_rb(up, frame_black_height(color, black_height(rb_reparent(right, successor))), color) == 1
             by {
-            rewrite(black_height(rb_reparent(right, successor)) == black_height(right));
-            assumption();
+            rewrite(black_height(rb_reparent(right, successor)), black_height(right));
+            close();
         }
         apply(ctx_rb_right_frame(successor, parent, color, rb_reparent(left, successor), up,
             black_height(rb_reparent(right, successor)), rb_color(rb_reparent(right, successor))));
-        assumption();
+        close();
     }
 }
 
@@ -527,24 +569,27 @@ theorem rb_successor_splice_cut(successor: struct rb_node*, parent: struct rb_no
         apply(rb_minimum_reparent(right, successor));
         have rb_minimum(rb_reparent(right, successor))
             == RbMinimum::Found(successor, min_color, RbTree::Empty) by {
-            rewrite(rb_minimum(rb_reparent(right, successor)) == rb_minimum(right));
-            assumption();
+            rewrite(rb_minimum(rb_reparent(right, successor)), rb_minimum(right));
+            close();
         }
         apply(rb_min_context_cut_leaf(rb_reparent(right, successor),
             Context::Right(successor, parent, color, rb_reparent(left, successor), up),
             successor, min_color));
         apply(rb_remove_min_reparent(right, successor));
-        unfold(rb_successor_context(successor, parent, color, left, right, up));
+        reveal(rb_successor_context(successor, parent, color, left, right, up));
+        rewrite(rb_successor_context(successor, parent, color, left, right, up), rb_min_context(rb_reparent(right, successor), Context::Right(successor, parent, color, rb_reparent(left, successor), up)));
         rewrite(plug(rb_min_context(rb_reparent(right, successor),
-                Context::Right(successor, parent, color, rb_reparent(left, successor), up)), RbTree::Empty)
-            == plug(Context::Right(successor, parent, color, rb_reparent(left, successor), up),
+                Context::Right(successor, parent, color, rb_reparent(left, successor), up)), RbTree::Empty), plug(Context::Right(successor, parent, color, rb_reparent(left, successor), up),
                 rb_remove_min(rb_reparent(right, successor))));
-        unfold(plug(Context::Right(successor, parent, color, rb_reparent(left, successor), up),
+        reveal(plug(Context::Right(successor, parent, color, rb_reparent(left, successor), up),
             rb_remove_min(rb_reparent(right, successor))));
-        rewrite(rb_remove_min(rb_reparent(right, successor)) == rb_reparent(rb_remove_min(right),
+        rewrite(plug(Context::Right(successor, parent, color, rb_reparent(left, successor), up),
+            rb_remove_min(rb_reparent(right, successor))), plug(up, RbTree::Node(successor, parent, color, rb_reparent(left, successor), rb_remove_min(rb_reparent(right, successor)))));
+        rewrite(rb_remove_min(rb_reparent(right, successor)), rb_reparent(rb_remove_min(right),
             successor));
-        unfold(rb_successor_splice(successor, parent, color, left, right));
-        normalize();
+        reveal(rb_successor_splice(successor, parent, color, left, right));
+        rewrite(rb_successor_splice(successor, parent, color, left, right), RbTree::Node(successor, parent, color, rb_reparent(left, successor), rb_reparent(rb_remove_min(right), successor)));
+        close();
     }
 }
 
@@ -567,27 +612,30 @@ theorem rb_erase_black_successor_splice(erased: struct rb_node*, successor: stru
         apply(rb_minimum_reparent(right, successor));
         have rb_minimum(rb_reparent(right, successor))
             == RbMinimum::Found(successor, Color::Black, RbTree::Empty) by {
-            rewrite(rb_minimum(rb_reparent(right, successor)) == rb_minimum(right));
-            assumption();
+            rewrite(rb_minimum(rb_reparent(right, successor)), rb_minimum(right));
+            close();
         }
+        have is_rb(rb_reparent(right, successor)) == 1;
         apply(rb_min_context_black_deficit(rb_reparent(right, successor),
             Context::Right(successor, parent, color, rb_reparent(left, successor), up), successor));
-        unfold(rb_successor_context(successor, parent, color, left, right, up));
-        assumption();
+        reveal(rb_successor_context(successor, parent, color, left, right, up));
+        rewrite(rb_successor_context(successor, parent, color, left, right, up), rb_min_context(rb_reparent(right, successor), Context::Right(successor, parent, color, rb_reparent(left, successor), up)));
+        close();
     }
 
     ensures plug(rb_successor_context(successor, parent, color, left, right, up), RbTree::Empty)
         == plug(up, rb_successor_splice(successor, parent, color, left, right)) by {
         apply(rb_successor_splice_cut(successor, parent, color, left, right, up, Color::Black));
-        assumption();
+        close();
     }
 
     ensures rb_inorder(rb_successor_splice(successor, parent, color, left, right))
         == list::append(rb_inorder(left), rb_inorder(right)) by {
         apply(rb_minimum_list(right, successor, Color::Black, RbTree::Empty));
         apply(rb_erase_two_child_splice(erased, successor, parent, color, left, right));
-        unfold(rb_successor_splice(successor, parent, color, left, right));
-        assumption();
+        reveal(rb_successor_splice(successor, parent, color, left, right));
+        rewrite(rb_successor_splice(successor, parent, color, left, right), RbTree::Node(successor, parent, color, rb_reparent(left, successor), rb_reparent(rb_remove_min(right), successor)));
+        close();
     }
 
     ensures ctx_consistent(rb_successor_context(successor, parent, color, left, right, up),
@@ -599,8 +647,9 @@ theorem rb_erase_black_successor_splice(erased: struct rb_node*, successor: stru
             left, right, parent));
         have rb_parent_consistent(rb_successor_splice(successor, parent, color, left, right), parent) == 1
             by {
-            unfold(rb_successor_splice(successor, parent, color, left, right));
-            assumption();
+            reveal(rb_successor_splice(successor, parent, color, left, right));
+            rewrite(rb_successor_splice(successor, parent, color, left, right), RbTree::Node(successor, parent, color, rb_reparent(left, successor), rb_reparent(rb_remove_min(right), successor)));
+            close();
         }
         apply(ctx_consistent_swap(up, erased, parent, color, left, right,
             rb_successor_splice(successor, parent, color, left, right), root_parent));
@@ -610,13 +659,12 @@ theorem rb_erase_black_successor_splice(erased: struct rb_node*, successor: stru
         have rb_parent_consistent(
             plug(rb_successor_context(successor, parent, color, left, right, up), RbTree::Empty),
                 root_parent) == 1 by {
-            rewrite(plug(rb_successor_context(successor, parent, color, left, right, up), RbTree::Empty)
-                == plug(up, rb_successor_splice(successor, parent, color, left, right)));
-            assumption();
+            rewrite(plug(rb_successor_context(successor, parent, color, left, right, up), RbTree::Empty), plug(up, rb_successor_splice(successor, parent, color, left, right)));
+            close();
         }
         apply(plug_parent_consistent_ctx(rb_successor_context(successor, parent, color, left, right, up),
             RbTree::Empty, root_parent));
-        assumption();
+        close();
     }
 }
 
@@ -638,29 +686,32 @@ theorem rb_erase_red_successor_splice(erased: struct rb_node*, successor: struct
         apply(rb_minimum_reparent(right, successor));
         have rb_minimum(rb_reparent(right, successor))
             == RbMinimum::Found(successor, Color::Red, RbTree::Empty) by {
-            rewrite(rb_minimum(rb_reparent(right, successor)) == rb_minimum(right)); assumption();
+            rewrite(rb_minimum(rb_reparent(right, successor)), rb_minimum(right)); close();
         }
+        have is_rb(rb_reparent(right, successor)) == 1;
         apply(rb_min_context_red_exit(rb_reparent(right, successor),
             Context::Right(successor, parent, color, rb_reparent(left, successor), up), successor));
         have ctx_rb(rb_successor_context(successor, parent, color, left, right, up),
             black_height(RbTree::Empty), rb_color(RbTree::Empty)) == 1 by {
-            unfold(rb_successor_context(successor, parent, color, left, right, up));
-            unfold(black_height(RbTree::Empty)); unfold(rb_color(RbTree::Empty)); assumption();
+            reveal(rb_successor_context(successor, parent, color, left, right, up));
+            rewrite(rb_successor_context(successor, parent, color, left, right, up), rb_min_context(rb_reparent(right, successor), Context::Right(successor, parent, color, rb_reparent(left, successor), up)));
+            reveal(black_height(RbTree::Empty));
+            rewrite(black_height(RbTree::Empty), Nat::Zero()); reveal(rb_color(RbTree::Empty)); rewrite(rb_color(RbTree::Empty), Color::Black()); close();
         }
-        unfold(is_rb(RbTree::Empty));
+        reveal(is_rb(RbTree::Empty));
         apply(plug_rb_from_ctx_rb(rb_successor_context(successor, parent, color, left, right, up),
             RbTree::Empty));
         apply(rb_successor_splice_cut(successor, parent, color, left, right, up, Color::Red));
-        rewrite(plug(up, rb_successor_splice(successor, parent, color, left, right))
-            == plug(rb_successor_context(successor, parent, color, left, right, up), RbTree::Empty));
-        assumption();
+        rewrite(plug(up, rb_successor_splice(successor, parent, color, left, right)), plug(rb_successor_context(successor, parent, color, left, right, up), RbTree::Empty));
+        close();
     }
 
     ensures rb_inorder(rb_successor_splice(successor, parent, color, left, right))
         == list::append(rb_inorder(left), rb_inorder(right)) by {
         apply(rb_minimum_list(right, successor, Color::Red, RbTree::Empty));
         apply(rb_erase_two_child_splice(erased, successor, parent, color, left, right));
-        unfold(rb_successor_splice(successor, parent, color, left, right)); assumption();
+        reveal(rb_successor_splice(successor, parent, color, left, right));
+        rewrite(rb_successor_splice(successor, parent, color, left, right), RbTree::Node(successor, parent, color, rb_reparent(left, successor), rb_reparent(rb_remove_min(right), successor))); close();
     }
 
     ensures rb_parent_consistent(plug(up, rb_successor_splice(successor, parent, color, left, right)),
@@ -671,13 +722,14 @@ theorem rb_erase_red_successor_splice(erased: struct rb_node*, successor: struct
         apply(rb_erase_two_child_splice_parent_consistent(erased, successor, parent, color,
             left, right, parent));
         have rb_parent_consistent(rb_successor_splice(successor, parent, color, left, right), parent) == 1 by {
-            unfold(rb_successor_splice(successor, parent, color, left, right)); assumption();
+            reveal(rb_successor_splice(successor, parent, color, left, right));
+            rewrite(rb_successor_splice(successor, parent, color, left, right), RbTree::Node(successor, parent, color, rb_reparent(left, successor), rb_reparent(rb_remove_min(right), successor))); close();
         }
         apply(ctx_consistent_swap(up, erased, parent, color, left, right,
             rb_successor_splice(successor, parent, color, left, right), root_parent));
         apply(plug_parent_consistent_transport(up,
             rb_successor_splice(successor, parent, color, left, right), root_parent));
-        assumption();
+        close();
     }
 }
 
@@ -723,14 +775,17 @@ theorem rb_min_parent_nonempty_left(node: struct rb_node*, parent: struct rb_nod
         color: Color, left: RbTree, right: RbTree) {
     requires not(left == RbTree::Empty);
     ensures rb_min_parent(RbTree::Node(node, parent, color, left, right)) == rb_min_parent(left) by {
-        induct(left) as cases {
+        let cases = induct(left);
+        match left {
             RbTree::Empty => {
-                have RbTree::Empty == RbTree::Empty by auto();
-                contradiction(RbTree::Empty == RbTree::Empty);
+                have RbTree::Empty == RbTree::Empty;
+                close();
             }
             RbTree::Node(a, b, c, l, r) => {
-                unfold(rb_min_parent(RbTree::Node(node, parent, color,
-                    RbTree::Node(a, b, c, l, r), right))); normalize();
+                reveal(rb_min_parent(RbTree::Node(node, parent, color,
+                    RbTree::Node(a, b, c, l, r), right)));
+                rewrite(rb_min_parent(RbTree::Node(node, parent, color,
+                    RbTree::Node(a, b, c, l, r), right)), rb_min_parent(RbTree::Node(a, b, c, l, r))); close();
             }
         }
     }
@@ -742,36 +797,38 @@ theorem rb_min_context_cut_child(tree: RbTree, up: Context, successor: struct rb
     requires rb_minimum(tree) == RbMinimum::Found(successor, min_color, child);
     ensures plug(rb_min_context(tree, up), rb_reparent(child, rb_min_parent(tree)))
         == plug(up, rb_remove_min(tree)) by {
-        induct(tree) as ih {
+        let ih = induct(tree);
+        match tree {
             RbTree::Empty => {
-                have not(rb_minimum(RbTree::Empty) == RbMinimum::Found(successor, min_color, child)) by auto();
-                contradiction(rb_minimum(RbTree::Empty) == RbMinimum::Found(successor, min_color, child));
+                have not(rb_minimum(RbTree::Empty) == RbMinimum::Found(successor, min_color, child));
+                close();
             }
             RbTree::Node(node, parent, color, left, right) => {
                 if left == RbTree::Empty {
                     apply(rb_minimum_child_empty_left(node, parent, color, left, right,
                         successor, min_color, child));
-                    extract(right == child);
-                    rewrite(left == RbTree::Empty);
-                    unfold(rb_min_context(RbTree::Node(node, parent, color, RbTree::Empty, right), up));
-                    unfold(rb_min_parent(RbTree::Node(node, parent, color, RbTree::Empty, right)));
-                    unfold(rb_remove_min(RbTree::Node(node, parent, color, RbTree::Empty, right)));
-                    rewrite(right == child); normalize();
+                    have right == child;
+                    rewrite(left, RbTree::Empty);
+                    reveal(rb_min_context(RbTree::Node(node, parent, color, RbTree::Empty, right), up));
+                    rewrite(rb_min_context(RbTree::Node(node, parent, color, RbTree::Empty, right), up), up);
+                    reveal(rb_min_parent(RbTree::Node(node, parent, color, RbTree::Empty, right)));
+                    rewrite(rb_min_parent(RbTree::Node(node, parent, color, RbTree::Empty, right)), parent);
+                    reveal(rb_remove_min(RbTree::Node(node, parent, color, RbTree::Empty, right)));
+                    rewrite(rb_remove_min(RbTree::Node(node, parent, color, RbTree::Empty, right)), rb_reparent(right, parent));
+                    rewrite(right, child); close();
                 } else {
                     apply(rb_minimum_nonempty_left(node, parent, color, left, right));
                     apply(ih(left, Context::Left(node, parent, color, right, up), successor, min_color, child));
                     apply(rb_remove_min_nonempty_left(node, parent, color, left, right));
                     apply(rb_min_context_nonempty_left(node, parent, color, left, right, up));
                     apply(rb_min_parent_nonempty_left(node, parent, color, left, right));
-                    rewrite(rb_min_parent(RbTree::Node(node, parent, color, left, right)) == rb_min_parent(left));
-                    rewrite(rb_min_context(RbTree::Node(node, parent, color, left, right), up)
-                        == rb_min_context(left, Context::Left(node, parent, color, right, up)));
+                    rewrite(rb_min_parent(RbTree::Node(node, parent, color, left, right)), rb_min_parent(left));
+                    rewrite(rb_min_context(RbTree::Node(node, parent, color, left, right), up), rb_min_context(left, Context::Left(node, parent, color, right, up)));
                     rewrite(plug(rb_min_context(left, Context::Left(node, parent, color, right, up)),
-                        rb_reparent(child, rb_min_parent(left)))
-                        == plug(Context::Left(node, parent, color, right, up), rb_remove_min(left)));
-                    unfold(plug(Context::Left(node, parent, color, right, up), rb_remove_min(left)));
-                    rewrite(rb_remove_min(RbTree::Node(node, parent, color, left, right))
-                        == RbTree::Node(node, parent, color, rb_remove_min(left), right)); normalize();
+                        rb_reparent(child, rb_min_parent(left))), plug(Context::Left(node, parent, color, right, up), rb_remove_min(left)));
+                    reveal(plug(Context::Left(node, parent, color, right, up), rb_remove_min(left)));
+                    rewrite(plug(Context::Left(node, parent, color, right, up), rb_remove_min(left)), plug(up, RbTree::Node(node, parent, color, rb_remove_min(left), right)));
+                    rewrite(rb_remove_min(RbTree::Node(node, parent, color, left, right)), RbTree::Node(node, parent, color, rb_remove_min(left), right)); close();
                 }
             }
         }

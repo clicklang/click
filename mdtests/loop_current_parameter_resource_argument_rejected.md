@@ -25,14 +25,11 @@ void advance(int32* rb, int32* stop) {
         decreases remaining(rb, stop);
         owns cell: Cell(rb);
         invariant cell.value == old(cell.value);
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             step();
-            close_invariants();
         }
     }
-    execute();
-    simp();
 }
 ```
 ```expect

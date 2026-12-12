@@ -6,11 +6,12 @@ theorem independent_integer_choice() {
     ensures forall (arbitrary: Integer) {
         exists (found: Integer) { found == 0 and arbitrary == arbitrary }
     } by {
-        intro();
-        obtain (chosen: Integer) { chosen == 0 }
-        have arbitrary == arbitrary by { normalize(); }
-        witness { found: chosen };
-        assumption();
+        intro() {
+            let chosen = obtain(exists (chosen: Integer) { chosen == 0 });
+            have arbitrary == arbitrary by { close(); }
+            witness(chosen);
+            close();
+        }
     }
 }
 ```

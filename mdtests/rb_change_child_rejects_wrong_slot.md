@@ -155,9 +155,9 @@ void change_child_left(struct rb_node* old_child, struct rb_node* new_child,
     ensures s.model == old(s.model);
 } by {
     let { sibling: sib, up: u } = unfold(c);
-    execute();
-    let d = fold(ctx_at(new_child, root), { model: old(c.model) }, { sibling: sib, up: u });
-    simp();
+    step_until(function.exit);
+    let d = fold(ctx_at(new_child, root), { model: old(c.model), sibling: sib, up: u });
+    close();
 }
 ```
 

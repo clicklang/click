@@ -1,7 +1,7 @@
 # A changed covered load invalidates a matched quantified fact
 
 Matching a folded resource publishes its selected arm's bounded universal
-fact, but the fact remains tied to the memory snapshot it describes. Writing a
+fact, but the fact remains tied to the memory state it describes. Writing a
 different value into the covered interval invalidates that fact, so folding
 the unchanged model back is rejected.
 
@@ -42,20 +42,17 @@ int32 write_one(struct buffer* buffer) {
     match prefix.tag {
         PrefixTag::End(end) => {
             have 0 <= 0 by {
-                normalize();
+                close();
             }
             have 0 < end by {
-                rewrite(end == 1);
-                normalize();
+                rewrite(end, 1);
+                close();
             }
             have buffer->data[0] == 0 by {
                 instantiate(forall (k: int32) {
                     0 <= k and k < end implies buffer->data[k] == 0
-                }, 0) using {
-                    0 <= 0;
-                    0 < end;
-                };
-                assumption();
+                }, 0);
+                close();
             }
             unfold(prefix);
             step();
@@ -63,12 +60,12 @@ int32 write_one(struct buffer* buffer) {
                 tag: PrefixTag::End(end)
             });
             step();
-            simp();
+            close();
         },
     }
 }
 ```
 
 ```expect
-fail: fold requires the instance body facts for the proposed fields
+fail: fact 2 of 2 of arm `End` is not established: `forall (k: int32) { 0 <= k and k < end implies buffer->data[k] == 0 }`
 ```

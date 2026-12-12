@@ -75,24 +75,24 @@ function head_or(xs: List<int32>, fallback: int32) -> int32 {
 int head(Node* node) {
     views *node;
     ensures result == node->value;
-} by { execute(); simp(); }
+}
 
 Node* rest(Node* node) {
     views *node;
     ensures result == node->next;
-} by { execute(); simp(); }
+}
 
 Node* link(Node* node, Node* next) {
     owns *node;
     ensures result == node;
     ensures node->next == next;
     ensures node->value == old(node->value);
-} by { execute(); simp(); }
+}
 
 bool is_empty(Node* node) {
     ensures result implies node == 0;
     ensures node == 0 implies result;
-} by { execute(); simp(); }
+}
 
 int first_or(Node* node, int fallback) {
     consumes nodes: list_at(node);
@@ -103,13 +103,13 @@ int first_or(Node* node, int fallback) {
     match nodes.items {
         List::Nil => {
             unfold(nodes);
-            execute();
+            step_until(function.exit);
             let after = fold(list_at(node), { items: List<int32>::Nil });
         },
         List::Cons(value, rest) => {
             let { tail: tail } = unfold(nodes);
-            execute();
-            let after = fold(list_at(node), { items: List::Cons(value, rest) }, { tail: tail });
+            step_until(function.exit);
+            let after = fold(list_at(node), { items: List::Cons(value, rest), tail: tail });
         },
     }
 }
@@ -122,9 +122,17 @@ int relink(Node* first, Node* second) {
     ensures result == second->value;
 } by {
     let empty = fold(list_at(first->next), { items: List<int32>::Nil });
-    execute();
-    unfold(head_or(List<int32>::Nil, second->value));
-    simp();
+    step_until(call(first_or, 0).entry);
+    have first->next == second;
+    step_until(function.exit);
+    have separate(memory(first->next), at(call(first_or, 0).entry, empty)) by { close(); }
+    have contains(at(call(first_or, 0).entry, empty), call(first_or, 0).footprint) by { close(); }
+    have separate(memory(first->next), call(first_or, 0).footprint) by { close(); }
+    have at(region(11).exit, first->next) == at(region(11).entry, first->next) by {
+        preserve(memory(first->next), region(11));
+    }
+    reveal(head_or(List<int32>::Nil, second->value));
+    close();
 }
 ```
 

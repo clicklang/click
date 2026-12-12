@@ -1,0 +1,34 @@
+# Signed element separation frames a byte store
+
+```c filename=keep.c
+void keep(unsigned char *bytes, int i, int k) { bytes[i] = 0; }
+```
+
+```click
+import click::separation;
+verifying "keep.c";
+void keep(uint8* bytes, int32 i, int32 k) {
+    owns bytes[0..4];
+    requires 0 <= k and k < i and i < 4;
+} by {
+    have separate(memory(*(bytes + i)), memory(*(bytes + k))) by {
+        have i != k by { deduce(k < i); }
+        apply(separation::separate_elements(bytes, i, k));
+        close();
+    }
+    step();
+    have separate(statement(0).footprint, memory(*(bytes + k))) by {
+        deduce(separate(memory(*(bytes + i)), memory(*(bytes + k))));
+    }
+    have bytes[k] == at(statement(0).entry, bytes[k]) by {
+        preserve(memory(*(bytes + k)), statement(0));
+    }
+    step_until(function.exit);
+    close();
+    close(); close(); close();
+}
+```
+
+```expect
+pass
+```

@@ -49,24 +49,23 @@ int32 enters_either_way(int32 a, int32 b) {
         invariant a <= 1;
         invariant b >= 0;
         invariant b <= 1;
-        preserve by {
-            have 0 < a + b by {
+        maintain by {
+            have 0 < to_integer(a + b) by {
                 cases {
                     a > 0 => {
-                        arithmetic() using { a > 0; b >= 0; a <= 1; b <= 1; };
+                        deduce(a > 0, b >= 0, a <= 1, b <= 1);
                     }
                     b > 0 => {
-                        arithmetic() using { b > 0; a >= 0; a <= 1; b <= 1; };
+                        deduce(b > 0, a >= 0, a <= 1, b <= 1);
                     }
                 }
             }
             step();
             step();
-            close_invariants();
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 

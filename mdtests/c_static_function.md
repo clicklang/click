@@ -5,8 +5,8 @@
 way: the function is local to its translation unit. A call applies its
 verified contract, as for any function, so `run` must meet `add_one`'s
 precondition at both calls: `value < 99` makes the inner result less than 100.
-The proof steps the inner call on its own, naming its result `r`, and states
-that bound before the outer call.
+The proof uses `let { result: r } = step();` to name the inner call's result
+and states the bound before the outer call.
 A forward `static` prototype and file-scope `static` objects may surround it.
 
 ```c filename=c_static_function.c
@@ -27,25 +27,28 @@ int32 run(int32 value) {
 ```
 
 ```click
-import click::machine_integer;
-
 verifying "c_static_function.c";
 
 int32 add_one(int32 value) {
     requires value < 100;
-    ensures result == value + 1 by auto();
+    ensures to_integer(result) == to_integer(value + 1);
 }
 
 int32 run(int32 value) {
     requires value < 99;
-    ensures result == value + 2;
+    ensures to_integer(result) == to_integer(value + 2);
 } by {
-    let { result: r } = step(add_one, {});
-    apply(int32_increment_upper_bound(value, 99)) using { value < 99; };
-    have r < 100 by { arithmetic() using { r == value + 1; value + 1 <= 99; }; }
+    let { result: r } = step();
+    have to_integer(r) == to_integer(value + 1) by close();
+    have to_integer(value + 1) <= to_integer(99);
+    have r < 100 by { deduce(to_integer(r) == to_integer(value + 1), to_integer(value + 1) <= 99); }
     step();
     step();
-    simp();
+    have to_integer(result) == to_integer(r + 1) by close();
+    have to_integer(r + 1) == to_integer(value + 2) by {
+        deduce(to_integer(r) == to_integer(value + 1));
+    }
+    close();
 }
 ```
 

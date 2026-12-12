@@ -33,7 +33,7 @@ class Shape {
 extern int Shape::area(int scale) const {
     requires 0 <= scale and scale <= 100;
     requires 0 <= size(this) and size(this) <= 100;
-    ensures result == size(this) + scale;
+    ensures to_integer(result) == to_integer(size(this) + scale);
 }
 class Square : Shape {
     function size(this) -> int32 { this->side }
@@ -41,18 +41,23 @@ class Square : Shape {
 Square::Square(int32 s) {
     owns this->side;
     ensures this->side == s;
-} by { execute(); simp(); }
+}
 int Square::area(int scale) const {
-} by { execute(); simp(); }
+}
 int total(const Shape& shape, int scale) {
     requires 0 <= scale and scale <= 100;
     requires 0 <= size(shape) and size(shape) <= 100;
-    ensures result == size(shape) + scale;
-} by { execute(); simp(); }
+    ensures to_integer(result) == to_integer(size(shape) + scale);
+}
 int caller(int scale) {
     requires 0 <= scale and scale <= 100;
     ensures result == 3;
-} by { execute(); simp(); }
+} by {
+    step();
+    step();
+    step();
+    let { object_resource(): packed } = step(call(total, 0).argument(0).binding);
+}
 ```
 
 ```expect

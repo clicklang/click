@@ -37,12 +37,12 @@ void clear(struct pair* p) {
     owns x: pair(p);
 } by {
     let { first: c } = unfold(x);
-    execute();
+    step_until(function.exit);
     let x = fold(pair(p), { first: c });
-    simp();
+    close();
 }
 ```
 
 ```expect
-fail: fold requires the instance body facts for the proposed fields
+fail: unproved obligation: `p->n == (c.v as int32)`
 ```

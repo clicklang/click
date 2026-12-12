@@ -5,25 +5,28 @@ use crate::kernel::effective_type::{CAccessClass, CStructClass};
 fn class() -> CAccessClass {
     CAccessClass::Struct(CStructClass::opaque("node"))
 }
-fn value(index: u64) -> CValue {
-    CValue::typed_pointer(Pointer::symbolic(Variable(index)), CType::Int32Pointer)
+fn value(index: u64) -> ProgramValue {
+    ProgramValue::typed_pointer(
+        Address::symbolic(Variable(index)),
+        ProgramType::Int32Pointer,
+    )
 }
-fn clause(value: CValue) -> SpecProposition {
+fn clause(value: ProgramValue) -> SpecProposition {
     SpecProposition::Comparison {
         left: SpecExpression::PureFunctionApplication {
             name: "typed".into(),
-            result_type: CType::Int32,
+            result_type: ProgramType::Int32,
             pointer_result: None,
             result_object_class: None,
             arguments: vec![SpecPureFunctionArgument::ObjectPointer {
-                argument: Box::new(SpecPureFunctionArgument::Value(SpecExpression::Value(
+                argument: Box::new(SpecPureFunctionArgument::Value(SpecExpression::value(
                     value,
                 ))),
                 object_class: class(),
             }],
         },
-        operator: CComparisonOperator::Equal,
-        right: SpecExpression::Value(CValue::Int32(Bitvector32Term::Constant(1))),
+        operator: ComparisonOperator::Equal,
+        right: SpecExpression::value(crate::kernel::test_terms::int32_literal_value(1)),
     }
 }
 fn lower(
@@ -32,7 +35,7 @@ fn lower(
     held: bool,
 ) -> Vec<SpecPropositionPath> {
     let mut budget = ExecutionBudget::beside_live_state();
-    let state = CState::new();
+    let state = ExecutionState::new();
     if held {
         lower_held_resource_body_clause(&state, source, context, &BTreeMap::new(), &mut budget)
     } else {
@@ -47,12 +50,18 @@ fn lower(
     }
     .unwrap()
 }
+/// A typed pointer input with no evidence owes `is_a<node>(p)` on its path.
+fn owes_nominal_domain(paths: &[SpecPropositionPath]) -> bool {
+    let [path] = paths else { return false };
+    path.obligations.len() == 1
+        && crate::kernel::object_types::is_checked_call_type_fact(path.obligations[0].proposition())
+}
 #[test]
-fn held_call_domains_are_explicit_scoped_and_withdrawable() {
+fn held_call_domains_are_explicit_and_scoped() {
     let _session = VerificationSession::enter();
     let source = clause(value(945_001));
     let parent = PureFactContext::new();
-    assert!(lower(&source, &parent, false).is_empty());
+    assert!(owes_nominal_domain(&lower(&source, &parent, false)));
     let paths = lower(&source, &parent, true);
     let [path] = paths.as_slice() else {
         panic!("one selected body path expected")
@@ -67,10 +76,15 @@ fn held_call_domains_are_explicit_scoped_and_withdrawable() {
         .collect();
     assert_eq!(receipts.len(), 1);
     let opened = parent.clone().assume_proposition(receipts[0].clone());
-    assert_eq!(lower(&source, &opened, false).len(), 1);
-    assert!(lower(&source, &parent, false).is_empty());
-    assert!(lower(&source, &opened.without_exact_fact(&receipts[0]), false).is_empty());
-    assert!(lower(&clause(value(945_002)), &opened, false).is_empty());
+    let discharged = lower(&source, &opened, false);
+    assert_eq!(discharged.len(), 1);
+    assert!(discharged[0].obligations.is_empty());
+    assert!(owes_nominal_domain(&lower(&source, &parent, false)));
+    assert!(owes_nominal_domain(&lower(
+        &clause(value(945_002)),
+        &opened,
+        false
+    )));
 }
 #[test]
 fn held_call_domains_do_not_replace_incompatible_positive_evidence() {
@@ -85,3 +99,78 @@ fn held_call_domains_do_not_replace_incompatible_positive_evidence() {
 #[cfg(test)]
 #[path = "../../scaling_tests/kernel/spec/resource_call_type_tests.rs"]
 mod scaling_tests;
+
+fn constructor_clause(payload: ProgramValue) -> SpecProposition {
+    use std::sync::Arc;
+    let variants: Arc<[AlgebraicVariantType]> = vec![AlgebraicVariantType {
+        name: "At".into(),
+        fields: vec![AlgebraicValueType::ObjectPointer(
+            ProgramType::Int32Pointer,
+            class(),
+        )],
+    }]
+    .into();
+    let ty = AlgebraicType {
+        rigid: false,
+        name: "Ref".into(),
+        arguments: vec![],
+        variants: variants.clone(),
+        schemas: Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
+            AlgebraicValueType::Algebraic {
+                name: "Ref".into(),
+                arguments: vec![],
+            },
+            variants,
+        )]))),
+    };
+    let constructor = SpecAlgebraicExpression {
+        algebraic_type: ty,
+        node: SpecAlgebraicExpressionNode::Constructor {
+            variant: "At".into(),
+            fields: vec![SpecAlgebraicValue::Program(SpecExpression::value(payload))],
+        },
+    };
+    SpecProposition::AlgebraicComparison {
+        left: SpecAlgebraicExpression {
+            algebraic_type: constructor.algebraic_type.clone(),
+            node: SpecAlgebraicExpressionNode::Variable(Variable(945_099)),
+        },
+        equal: true,
+        right: constructor,
+    }
+}
+
+#[test]
+fn held_constructor_domains_are_scoped_and_require_compatible_evidence() {
+    let _session = VerificationSession::enter();
+    let source = constructor_clause(value(945_011));
+    let parent = PureFactContext::new();
+    assert!(owes_nominal_domain(&lower(&source, &parent, false)));
+    let paths = lower(&source, &parent, true);
+    assert_eq!(paths.len(), 1);
+    let receipts: Vec<_> = paths[0]
+        .facts
+        .iter()
+        .map(|fact| {
+            assert!(fact.is_certified());
+            fact.proposition().clone()
+        })
+        .collect();
+    assert!(!receipts.is_empty());
+    let mut opened = parent.clone();
+    for receipt in &receipts {
+        opened = opened.assume_proposition(receipt.clone());
+    }
+    let discharged = lower(&source, &opened, false);
+    assert_eq!(discharged.len(), 1);
+    assert!(discharged[0].obligations.is_empty());
+    assert!(owes_nominal_domain(&lower(&source, &parent, false)));
+    assert!(owes_nominal_domain(&lower(
+        &constructor_clause(value(945_012)),
+        &opened,
+        false
+    )));
+    let wrong = value(945_011)
+        .with_pointer_object_class(Some(CAccessClass::Struct(CStructClass::opaque("other"))));
+    assert!(lower(&constructor_clause(wrong), &parent, true).is_empty());
+}

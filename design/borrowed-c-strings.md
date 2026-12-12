@@ -15,7 +15,7 @@ proposal. Assembly from viewed bytes is deferred (see
 [(d)](#d-call-site-assembly-of-a-viewed-composite)). M3 landed: `memcpy` and
 `memcmp` read under `views`.
 
-`click::cstr` declares the C string:
+`click::c::string` declares the C string:
 
 ```click
 resource cstr_at(p: const uint8*, len: uint64) {
@@ -329,7 +329,7 @@ step 2 is deferred.
      states the string's facts with `have` before
      `step(strlen(bytes), { s: cstr_at(bytes, 2u64) })`, which assembles the
      string.
-   - The transport tests keep their `cstr::readable` witnesses and
+   - The transport tests keep their `string::readable` witnesses and
      transports: the positive ones add the viewed string the call uses, the
      refusals that fail before the call are unchanged, and
      `cstr_dynamic_indexed_read_requires_permission.md` and
@@ -344,7 +344,7 @@ step 2 is deferred.
    `separate(memory(dst[0u64..32u64]), memory(src[0u64..s.len + 1u64]))`,
    opens the string to lend `memcpy` its prefix, and keeps
    `dst[result] == '\0'`. The obtain-and-transport proof became
-   `step`s, an `open` and `execute()`. With M3 the contract's `owns` and
+   `step`s, a `with` and `step_until(function.exit)`. With M3 the contract's `owns` and
    `views` already keep `dst` and the string apart, so the `separate` is
    implied; it stays, unchanged. The copied bytes are stated too (2026-10-16):
    `ensures bytes::equal(dst, 0u64, src, 0u64, result)`, proved by marking
@@ -352,7 +352,8 @@ step 2 is deferred.
    the unfolded postcondition to a `have` over `n`. Three gaps between that
    proof and the verifier were found with M3; the first two were fixed then:
    a bare `transport` in a `have` selects its premises at the frontier the
-   `have` was opened on (`mdtests/bare_transport_inside_have.md`), and a
+   `have` was opened on (`mdtests/bare_transport_inside_have.md` now uses
+   `close()` for the unchanged read), and a
    `char *` argument to `bytes::equal`'s `uint8[]` parameters unfolds to the
    same `uint8` reads as `memcpy`'s postcondition
    (`mdtests/char_argument_to_byte_predicate_unfolds_as_bytes.md`). The third
@@ -378,7 +379,7 @@ step 2 is deferred.
    `mdtests/memcpy_then_terminator_keeps_copied_bytes.md` and
    `memcpy_then_terminator_keeps_copied_unsigned_bytes.md` keep the
    pattern; `a_store_inside_the_copy_does_not_keep_copied_bytes.md` refuses
-   a store at `dst[n - 1]`. A smart `simp()` proves the claim stated over the
+   a store at `dst[n - 1]`. A smart `close()` proves the claim stated over the
    count but not over `result`, which only function exit can name
    (`copied_bytes_through_result_need_an_explicit_transport.md`).
 5. Done: in `src/surface/tests/expansion_tests.rs`, the `read_terminator`
@@ -387,7 +388,7 @@ step 2 is deferred.
    assembly fixture, since assembly from viewed bytes is deferred.
 6. Open. The strlen-shaped tests in `src/surface/proof/surface_synthesis/tests.rs`
    synthesize the guarded quantified `loadable` carrier of
-   `cstr::readable`, which no longer depends on `strlen`. Revisit them with
+   `string::readable`, which no longer depends on `strlen`. Revisit them with
    M3: rename them to C-string shapes if `memcmp`'s guarded `defined` range
    still produces that carrier, otherwise retire them.
 7. Done: M3, `memcpy` views its source and `memcmp` both operands, and

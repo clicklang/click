@@ -2,17 +2,84 @@
 
 use super::*;
 
+#[derive(Debug)]
+pub(crate) enum ContractRefinementPreparationError {
+    Unsupported(String),
+    Incompatible(&'static str),
+    Evaluation {
+        clause: &'static str,
+        detail: Option<String>,
+    },
+    Stopped(ExecutionLimit),
+}
+
+impl From<ExecutionLimit> for ContractRefinementPreparationError {
+    fn from(limit: ExecutionLimit) -> Self {
+        Self::Stopped(limit)
+    }
+}
+
+impl ContractRefinementPreparationError {
+    pub(super) fn evaluating(clause: &'static str) -> Self {
+        Self::Evaluation {
+            clause,
+            detail: None,
+        }
+    }
+
+    fn evaluation_detail(clause: &'static str, detail: impl std::fmt::Display) -> Self {
+        Self::Evaluation {
+            clause,
+            detail: Some(detail.to_string()),
+        }
+    }
+}
+
+/// Automatic compatibility only needs the verdict. Preserve evaluator stops
+/// for callers that already distinguish them from ordinary incompatibility.
+fn compatibility(result: Result<(), ContractRefinementPreparationError>) -> ExecutionResult<bool> {
+    match result {
+        Ok(()) => Ok(true),
+        Err(ContractRefinementPreparationError::Stopped(limit)) => Err(limit),
+        Err(_) => Ok(false),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn compatible_resource_and_effect_interfaces(
-    contract: &CFunctionContractInterface,
-    function: &CFunctionContractInterface,
-    contract_entry: &CState,
-    function_entry: &CState,
-    contract_post: &CState,
-    function_post: &CState,
+    contract: &FunctionContractInterface,
+    function: &FunctionContractInterface,
+    contract_entry: &ExecutionState,
+    function_entry: &ExecutionState,
+    contract_post: &ExecutionState,
+    function_post: &ExecutionState,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<bool> {
-    if !resource_transition_is_compatible(
+    compatibility(check_refinement_interfaces(
+        contract,
+        function,
+        contract_entry,
+        function_entry,
+        contract_post,
+        function_post,
+        assumptions,
+        budget,
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn check_refinement_interfaces(
+    contract: &FunctionContractInterface,
+    function: &FunctionContractInterface,
+    contract_entry: &ExecutionState,
+    function_entry: &ExecutionState,
+    contract_post: &ExecutionState,
+    function_post: &ExecutionState,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> Result<(), ContractRefinementPreparationError> {
+    if !exact_resource_interfaces_match(
         contract,
         function,
         contract_entry,
@@ -22,9 +89,18 @@ pub(super) fn compatible_resource_and_effect_interfaces(
         assumptions,
         budget,
     )? {
-        return Ok(false);
+        framed_resource_transition_refines(
+            contract,
+            function,
+            contract_entry,
+            function_entry,
+            contract_post,
+            function_post,
+            assumptions,
+            budget,
+        )?;
     }
-    mutable_footprint_is_compatible_for_interfaces(
+    check_refinement_write_ranges(
         contract,
         function,
         contract_entry,
@@ -37,7 +113,7 @@ pub(super) fn compatible_resource_and_effect_interfaces(
 /// Check an access-mode variance at a refinement boundary with the same
 /// checked transfer used by calls.  The algebraic framed-refinement check is
 /// intentionally not sufficient here: it can establish that a view's value
-/// is contained in an owned value without recording the loan scope that makes
+/// is contained in an owned value without recording the borrow scope that makes
 /// the implementation's observation valid.
 ///
 /// `Some(true)` means an owned target requirement was adapted to a viewed
@@ -45,11 +121,11 @@ pub(super) fn compatible_resource_and_effect_interfaces(
 /// `Some(false)` is an explicit view-to-own refusal.  `None` means the two
 /// interfaces have no access-mode variance that this adapter handles.
 pub(super) fn checked_access_mode_refinement_adapter(
-    contract: &CFunctionContractInterface,
-    function: &CFunctionContractInterface,
-    contract_entry: &CState,
-    function_entry: &CState,
-    function_post: &CState,
+    contract: &FunctionContractInterface,
+    function: &FunctionContractInterface,
+    contract_entry: &ExecutionState,
+    function_entry: &ExecutionState,
+    function_post: &ExecutionState,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Option<bool>> {
@@ -60,7 +136,7 @@ pub(super) fn checked_access_mode_refinement_adapter(
         contract_entry,
         contract.resource_requires(),
         contract.composite_resource_definitions(),
-        &assumptions.clone().assume_entry_clause_extents(),
+        &assumptions.clone().assume_entry_clause_spans(),
         budget,
     )?
     else {
@@ -70,13 +146,13 @@ pub(super) fn checked_access_mode_refinement_adapter(
         function_entry,
         function.resource_requires(),
         function.composite_resource_definitions(),
-        &assumptions.clone().assume_entry_clause_extents(),
+        &assumptions.clone().assume_entry_clause_spans(),
         budget,
     )?
     else {
         return Ok(Some(false));
     };
-    let satisfied_by_mode = |required: &CResourceFact, view: bool| {
+    let satisfied_by_mode = |required: &ResourceFact, view: bool| {
         contract_resources.facts().iter().any(|available| {
             available.is_view() == view
                 && ResourceContext::new_with_equalities(assumptions)
@@ -88,7 +164,7 @@ pub(super) fn checked_access_mode_refinement_adapter(
     for implementation in function_resources.facts() {
         if implementation.is_view() {
             // A same-mode view is already a shared capability.  Invoke the
-            // loan adapter only when this exact requirement is supplied by
+            // borrow adapter only when this exact requirement is supplied by
             // ownership, including proper subranges; comparing resource
             // terms for equality would miss that common refinement.
             own_to_view |= !satisfied_by_mode(implementation, true)
@@ -136,9 +212,11 @@ pub(super) fn checked_access_mode_refinement_adapter(
         .with_resource_context(function_resources);
     let ContractReturnResources {
         output_resources: _,
+        escrow_boundary,
         return_resources: returned,
         ensured_views: returned_views,
         produced_borrowing_pieces,
+        returned_entry_partition,
     } = match evaluate_contract_return_resources(
         &transfer.caller_resources_after_requirements,
         escrowed_owners(&transfer),
@@ -150,12 +228,14 @@ pub(super) fn checked_access_mode_refinement_adapter(
         "refinement",
         function,
         &[],
+        ReturnResourceComposition::ValidateDescriptions,
         assumptions,
         budget,
     )? {
         Ok(result) => result,
         Err(_) => return Ok(Some(false)),
     };
+    transfer.returned_entry_partition = returned_entry_partition;
     transfer.candidate_output_views = returned_views;
     transfer.produced_borrowing_pieces = produced_borrowing_pieces;
     if recover_candidate_stable_view_resources(
@@ -163,6 +243,7 @@ pub(super) fn checked_access_mode_refinement_adapter(
         &callee,
         &transfer,
         returned,
+        escrow_boundary,
         assumptions,
         assumptions,
         &[],
@@ -175,48 +256,13 @@ pub(super) fn checked_access_mode_refinement_adapter(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn resource_transition_is_compatible(
-    contract: &CFunctionContractInterface,
-    function: &CFunctionContractInterface,
-    contract_entry: &CState,
-    function_entry: &CState,
-    contract_post: &CState,
-    function_post: &CState,
-    assumptions: &PureFactContext,
-    budget: &mut ExecutionBudget,
-) -> ExecutionResult<bool> {
-    if exact_resource_interfaces_match(
-        contract,
-        function,
-        contract_entry,
-        function_entry,
-        contract_post,
-        function_post,
-        assumptions,
-        budget,
-    )? {
-        return Ok(true);
-    }
-    framed_resource_transition_refines(
-        contract,
-        function,
-        contract_entry,
-        function_entry,
-        contract_post,
-        function_post,
-        assumptions,
-        budget,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
 pub(super) fn exact_resource_interfaces_match(
-    contract: &CFunctionContractInterface,
-    function: &CFunctionContractInterface,
-    contract_entry: &CState,
-    function_entry: &CState,
-    contract_post: &CState,
-    function_post: &CState,
+    contract: &FunctionContractInterface,
+    function: &FunctionContractInterface,
+    contract_entry: &ExecutionState,
+    function_entry: &ExecutionState,
+    contract_post: &ExecutionState,
+    function_post: &ExecutionState,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<bool> {
@@ -259,9 +305,9 @@ pub(super) fn exact_resource_interfaces_match(
         .iter()
         .zip(function.resource_ensures())
     {
-        let contract_state = match contract_resource.snapshot() {
-            CResourceSnapshot::Entry => contract_entry,
-            CResourceSnapshot::Current | CResourceSnapshot::Post => contract_post,
+        let contract_state = match contract_resource.state_source() {
+            ResourceStateSource::Entry => contract_entry,
+            ResourceStateSource::Current | ResourceStateSource::Post => contract_post,
         };
         let contract_resource = match evaluate_function_resource_spec_with_entry(
             contract_entry,
@@ -273,9 +319,9 @@ pub(super) fn exact_resource_interfaces_match(
             Ok(resource) => resource,
             Err(_) => return Ok(false),
         };
-        let function_state = match function_resource.snapshot() {
-            CResourceSnapshot::Entry => function_entry,
-            CResourceSnapshot::Current | CResourceSnapshot::Post => function_post,
+        let function_state = match function_resource.state_source() {
+            ResourceStateSource::Entry => function_entry,
+            ResourceStateSource::Current | ResourceStateSource::Post => function_post,
         };
         let function_resource = match evaluate_function_resource_spec_with_entry(
             function_entry,
@@ -294,47 +340,33 @@ pub(super) fn exact_resource_interfaces_match(
     Ok(true)
 }
 
-pub(super) fn context_contains_only_refinable_resources(resources: &ResourceContext) -> bool {
-    resources.facts().iter().all(|resource| {
-        matches!(
-            resource,
-            CResourceFact::Own(CResource::Memory(_) | CResource::Instance(_), quantity)
-                if quantity.as_const() == Some(1)
-        ) || matches!(
-            resource,
-            CResourceFact::Own(CResource::Composite { .. } | CResource::Token { .. }, _)
-        ) || matches!(
-            resource,
-            CResourceFact::View(
-                CResource::Memory(_) | CResource::Composite { .. } | CResource::Token { .. }
-            )
-        )
-    })
-}
-
-pub(super) fn resource_spec_supports_framed_refinement(resource: &CResourceSpec) -> bool {
-    if resource.is_instance() {
-        return resource
-            .instance_resource_spec()
-            .is_some_and(|inner| resource_spec_supports_framed_refinement(&inner));
-    }
+fn resource_fact_supports_framed_refinement(resource: &ResourceFact) -> bool {
     matches!(
-        resource.family(),
-        ResourceFamily::Memory | ResourceFamily::Composite | ResourceFamily::Token
+        resource,
+        ResourceFact::Own(Resource::Memory(_) | Resource::Instance(_), quantity)
+            if quantity.as_const() == Some(1)
+    ) || matches!(
+        resource,
+        ResourceFact::Own(Resource::Composite { .. } | Resource::Token { .. }, _)
+            | ResourceFact::View(
+                Resource::Memory(_) | Resource::Composite { .. } | Resource::Token { .. }
+            )
     )
 }
 
-pub(super) fn evaluate_refinement_resource_context(
-    state: &CState,
-    resources: &[CResourceSpec],
-    definitions: &[CCompositeResourceDefinition],
-    assumptions: &PureFactContext,
-    budget: &mut ExecutionBudget,
-) -> ExecutionResult<Option<ResourceContext>> {
-    Ok(
-        (evaluate_function_resource_context(state, resources, definitions, assumptions, budget)?)
-            .ok(),
-    )
+fn unsupported_framing_family(resource: &ResourceSpec) -> Option<ResourceFamily> {
+    if resource.is_instance() {
+        return match resource.instance_resource_spec() {
+            Some(inner) => unsupported_framing_family(&inner),
+            None => Some(ResourceFamily::Instance),
+        };
+    }
+    let family = resource.family();
+    (!matches!(
+        family,
+        ResourceFamily::Memory | ResourceFamily::Composite | ResourceFamily::Token
+    ))
+    .then_some(family)
 }
 
 /// Checks that the named requirements can supply the concrete requirements,
@@ -345,98 +377,122 @@ pub(super) fn evaluate_refinement_resource_context(
 /// exact token and folded-composite identity, and scoped borrowing; no project
 /// functions, composite definitions, or unrelated proof state are inspected.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn framed_resource_transition_refines(
-    contract: &CFunctionContractInterface,
-    function: &CFunctionContractInterface,
-    contract_entry: &CState,
-    function_entry: &CState,
-    contract_post: &CState,
-    function_post: &CState,
+fn framed_resource_transition_refines(
+    contract: &FunctionContractInterface,
+    function: &FunctionContractInterface,
+    contract_entry: &ExecutionState,
+    function_entry: &ExecutionState,
+    contract_post: &ExecutionState,
+    function_post: &ExecutionState,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<bool> {
-    if !contract
+) -> Result<(), ContractRefinementPreparationError> {
+    use ContractRefinementPreparationError::{Incompatible, Unsupported};
+    if let Some(family) = contract
         .resource_requires()
         .iter()
         .chain(contract.resource_ensures())
         .chain(function.resource_requires())
         .chain(function.resource_ensures())
-        .all(resource_spec_supports_framed_refinement)
+        .find_map(unsupported_framing_family)
     {
-        return Ok(false);
+        return Err(Unsupported(format!(
+            "Click cannot frame a resource of family `{}` in contract refinement",
+            family.describe()
+        )));
     }
-    let Some(contract_requires) = evaluate_refinement_resource_context(
+    let evaluate = |state, specs, definitions, clause, budget: &mut ExecutionBudget| {
+        evaluate_function_resource_context(state, specs, definitions, assumptions, budget)?
+            .map_err(|error| ContractRefinementPreparationError::evaluation_detail(clause, error))
+    };
+    let contract_requires = evaluate(
         contract_entry,
         contract.resource_requires(),
         contract.composite_resource_definitions(),
-        assumptions,
+        "the target contract's required resources",
         budget,
-    )?
-    else {
-        return Ok(false);
-    };
-    let Some(function_requires) = evaluate_refinement_resource_context(
+    )?;
+    let function_requires = evaluate(
         function_entry,
         function.resource_requires(),
         function.composite_resource_definitions(),
-        assumptions,
+        "the source contract's required resources",
         budget,
-    )?
-    else {
-        return Ok(false);
-    };
-    let Some(function_ensures) = evaluate_refinement_resource_context(
+    )?;
+    let function_ensures = evaluate(
         function_post,
         function.resource_ensures(),
         function.composite_resource_definitions(),
-        assumptions,
+        "the source contract's returned resources",
         budget,
-    )?
-    else {
-        return Ok(false);
-    };
-    let Some(contract_ensures) = evaluate_refinement_resource_context(
+    )?;
+    let contract_ensures = evaluate(
         contract_post,
         contract.resource_ensures(),
         contract.composite_resource_definitions(),
-        assumptions,
+        "the target contract's returned resources",
         budget,
-    )?
-    else {
-        return Ok(false);
-    };
-    if [
+    )?;
+    if let Some(resource) = [
         &contract_requires,
         &function_requires,
         &function_ensures,
         &contract_ensures,
     ]
     .into_iter()
-    .any(|resources| !context_contains_only_refinable_resources(resources))
+    .flat_map(|resources| resources.facts())
+    .find(|resource| !resource_fact_supports_framed_refinement(resource))
     {
-        return Ok(false);
+        let detail = match resource {
+            ResourceFact::Own(Resource::Memory(_) | Resource::Instance(_), quantity) => {
+                let quantity = quantity.as_const().map_or_else(
+                    || "a symbolic quantity".to_owned(),
+                    |value| format!("quantity {value}"),
+                );
+                format!(
+                    "the framed resource `{}` must have unit ownership, but has {quantity}",
+                    resource.diagnostic_summary()
+                )
+            }
+            _ => format!(
+                "Click cannot frame `{}` in contract refinement",
+                resource.diagnostic_summary()
+            ),
+        };
+        return Err(Unsupported(detail));
     }
 
     let Some(frame) = contract_requires
         .clone()
         .without_facts(function_requires.facts(), assumptions)
     else {
-        return Ok(false);
+        return Err(Incompatible(
+            "the target contract does not supply the resources required by the source contract",
+        ));
     };
     let concrete_output = match frame.try_compose_with_facts_delaying_normalization(
         function_ensures.facts().iter().cloned(),
         assumptions,
     ) {
         Ok(resources) => resources,
-        Err(_) => return Ok(false),
+        Err(_) => {
+            return Err(Incompatible(
+                "the source contract's returned resources cannot be combined with the resources it leaves untouched",
+            ));
+        }
     };
-    Ok(resource_context_definitionally_contains(
+    if !resource_context_definitionally_contains(
         &concrete_output,
         &contract_ensures,
         &[],
-        contract_post.memory(),
+        &contract_post.program_point(),
         assumptions,
-    ))
+    ) {
+        return Err(Incompatible(
+            "the source contract does not return the resources promised by the target contract",
+        ));
+    }
+    Ok(())
 }
 
 /// Checks that every range the implementation may write lies inside the
@@ -463,13 +519,31 @@ pub(super) fn framed_resource_transition_refines(
 /// finite disjunction over the declared segments would spell a choice that
 /// nothing consumes.
 pub(super) fn mutable_footprint_is_compatible_for_interfaces(
-    contract: &CFunctionContractInterface,
-    function: &CFunctionContractInterface,
-    contract_entry: &CState,
-    function_entry: &CState,
+    contract: &FunctionContractInterface,
+    function: &FunctionContractInterface,
+    contract_entry: &ExecutionState,
+    function_entry: &ExecutionState,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<bool> {
+    compatibility(check_refinement_write_ranges(
+        contract,
+        function,
+        contract_entry,
+        function_entry,
+        assumptions,
+        budget,
+    ))
+}
+
+fn check_refinement_write_ranges(
+    contract: &FunctionContractInterface,
+    function: &FunctionContractInterface,
+    contract_entry: &ExecutionState,
+    function_entry: &ExecutionState,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> Result<(), ContractRefinementPreparationError> {
     if !contract.resource_derived_mutable_frame()
         && !function.resource_derived_mutable_frame()
         && (contract
@@ -481,7 +555,7 @@ pub(super) fn mutable_footprint_is_compatible_for_interfaces(
                 .iter()
                 .any(|segment| segment.guard().is_some()))
     {
-        return explicit_refinement_effects_are_compatible(
+        return check_guarded_refinement_write_ranges(
             contract,
             function,
             contract_entry,
@@ -491,14 +565,23 @@ pub(super) fn mutable_footprint_is_compatible_for_interfaces(
         );
     }
     let contract_projection =
-        project_refinement_effects(contract, contract_entry, assumptions, budget)?;
+        project_refinement_effects(contract, contract_entry, assumptions, budget)?.map_err(
+            |reason| {
+                ContractRefinementPreparationError::evaluation_detail(
+                    "the target contract's permitted writes",
+                    reason,
+                )
+            },
+        )?;
     let function_projection =
-        project_refinement_effects(function, function_entry, assumptions, budget)?;
-    let (Ok(contract_projection), Ok(function_projection)) =
-        (contract_projection, function_projection)
-    else {
-        return Ok(false);
-    };
+        project_refinement_effects(function, function_entry, assumptions, budget)?.map_err(
+            |reason| {
+                ContractRefinementPreparationError::evaluation_detail(
+                    "the source contract's permitted writes",
+                    reason,
+                )
+            },
+        )?;
     // Range containment is indexed by memory family and element width before
     // the proof-sensitive endpoint check. This avoids comparing every
     // implementation range with every unrelated target range while retaining
@@ -509,28 +592,27 @@ pub(super) fn mutable_footprint_is_compatible_for_interfaces(
     if contract_projection
         .ranges()
         .iter()
-        .any(CMemoryRange::is_unnamed_footprint)
+        .any(MemoryRange::is_unnamed_footprint)
     {
-        return Ok(true);
+        return Ok(());
     }
     if function_projection
         .ranges()
         .iter()
-        .any(CMemoryRange::is_unnamed_footprint)
+        .any(MemoryRange::is_unnamed_footprint)
     {
-        return Ok(false);
+        return Err(write_ranges_do_not_refine());
     }
-    let mut available_by_family: BTreeMap<(PointerBlock, u32), Vec<&CMemoryRange>> =
-        BTreeMap::new();
+    let mut available_by_family: BTreeMap<(AddressBase, u32), Vec<&MemoryRange>> = BTreeMap::new();
     for available in contract_projection.ranges() {
         available_by_family
-            .entry((available.base.block.clone(), available.element_width))
+            .entry((available.base.base.clone(), available.element_width))
             .or_default()
             .push(available);
     }
-    Ok(function_projection.ranges().iter().all(|required_range| {
+    if !function_projection.ranges().iter().all(|required_range| {
         if let Some(candidates) = available_by_family.get(&(
-            required_range.base.block.clone(),
+            required_range.base.base.clone(),
             required_range.element_width,
         )) {
             candidates.iter().any(|available_range| {
@@ -541,21 +623,31 @@ pub(super) fn mutable_footprint_is_compatible_for_interfaces(
                 memory_range_covers(available_range, required_range, assumptions)
             })
         }
-    }))
+    }) {
+        return Err(write_ranges_do_not_refine());
+    }
+    Ok(())
+}
+
+fn write_ranges_do_not_refine() -> ContractRefinementPreparationError {
+    ContractRefinementPreparationError::Incompatible(
+        "the target contract does not cover all writes permitted by the source contract",
+    )
 }
 
 /// Guarded explicit effects need one projection per implementation guard: the
 /// implementation's guard is the active path assumption, while a target guard
 /// must already be established on that path. Range lowering itself still goes
 /// through the shared projection evaluator.
-pub(super) fn explicit_refinement_effects_are_compatible(
-    contract: &CFunctionContractInterface,
-    function: &CFunctionContractInterface,
-    contract_entry: &CState,
-    function_entry: &CState,
+fn check_guarded_refinement_write_ranges(
+    contract: &FunctionContractInterface,
+    function: &FunctionContractInterface,
+    contract_entry: &ExecutionState,
+    function_entry: &ExecutionState,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<bool> {
+) -> Result<(), ContractRefinementPreparationError> {
+    use ContractRefinementPreparationError as Refusal;
     let mut guard_assumptions = assumptions.clone();
     let Some(contract_guards) = lower_refinement_mutable_guards_for_interface(
         contract,
@@ -564,7 +656,9 @@ pub(super) fn explicit_refinement_effects_are_compatible(
         budget,
     )?
     else {
-        return Ok(false);
+        return Err(Refusal::evaluating(
+            "a guard on the target contract's writes",
+        ));
     };
     let Some(function_guards) = lower_refinement_mutable_guards_for_interface(
         function,
@@ -573,7 +667,9 @@ pub(super) fn explicit_refinement_effects_are_compatible(
         budget,
     )?
     else {
-        return Ok(false);
+        return Err(Refusal::evaluating(
+            "a guard on the source contract's writes",
+        ));
     };
     for (required_segment, required_guard) in
         function.contract_mutable().iter().zip(function_guards)
@@ -590,20 +686,21 @@ pub(super) fn explicit_refinement_effects_are_compatible(
         if let Some(guard) = required_guard {
             active_assumptions = active_assumptions.assume_proposition(guard);
         }
-        let Ok((required_ranges, _)) = project_explicit_memory_segments(
+        let required = project_explicit_memory_segments(
             function_entry,
             std::slice::from_ref(required_segment),
             &active_assumptions,
             budget,
             true,
         )?
-        else {
-            return Ok(false);
-        };
-        let Some(required_range) = required_ranges.first() else {
-            return Ok(false);
+        .map_err(|reason| {
+            Refusal::evaluation_detail("a write range in the source contract", reason)
+        })?;
+        let Some(required_range) = required.ranges.first() else {
+            return Err(Refusal::evaluating("a write range in the source contract"));
         };
         let mut covered = false;
+        let mut evaluation_failure = None;
         for (available_segment, available_guard) in
             contract.contract_mutable().iter().zip(&contract_guards)
         {
@@ -614,17 +711,20 @@ pub(super) fn explicit_refinement_effects_are_compatible(
             }
             let mut available_segment = available_segment.clone();
             available_segment.guard = None;
-            let Ok((available_ranges, _)) = project_explicit_memory_segments(
+            let available = match project_explicit_memory_segments(
                 contract_entry,
                 std::slice::from_ref(&available_segment),
                 &active_assumptions,
                 budget,
                 true,
-            )?
-            else {
-                continue;
+            )? {
+                Ok(available) => available,
+                Err(reason) => {
+                    evaluation_failure.get_or_insert(reason);
+                    continue;
+                }
             };
-            if available_ranges.iter().any(|available_range| {
+            if available.ranges.iter().any(|available_range| {
                 memory_range_covers(available_range, required_range, &active_assumptions)
             }) {
                 covered = true;
@@ -632,18 +732,23 @@ pub(super) fn explicit_refinement_effects_are_compatible(
             }
         }
         if !covered {
-            return Ok(false);
+            return Err(match evaluation_failure {
+                Some(reason) => {
+                    Refusal::evaluation_detail("a write range in the target contract", reason)
+                }
+                None => write_ranges_do_not_refine(),
+            });
         }
     }
-    Ok(true)
+    Ok(())
 }
 
 pub(super) fn project_refinement_effects(
-    interface: &CFunctionContractInterface,
-    entry: &CState,
+    interface: &FunctionContractInterface,
+    entry: &ExecutionState,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<Result<CFunctionMemoryEffectProjection, String>> {
+) -> ExecutionResult<Result<FunctionMemoryEffectProjection, String>> {
     let mut projection_assumptions = assumptions.clone();
     // Explicit guards retain refinement's exact-route refusal semantics. The
     // resource-derived projection has no independent surface guard list and
@@ -679,7 +784,7 @@ pub(super) fn project_refinement_effects(
             // lowering itself remains identical to call/certification paths.
             let mut segment = segment.clone();
             segment.guard = None;
-            let Ok((segment_ranges, segment_evidence)) = project_explicit_memory_segments(
+            let Ok(projected) = project_explicit_memory_segments(
                 entry,
                 std::slice::from_ref(&segment),
                 &active_assumptions,
@@ -689,13 +794,13 @@ pub(super) fn project_refinement_effects(
             else {
                 return Ok(Err("could not evaluate mutable footprint".to_string()));
             };
-            ranges.extend(segment_ranges);
-            evidence_facts.extend(segment_evidence);
+            ranges.extend(projected.ranges);
+            evidence_facts.extend(projected.evidence_facts);
         }
-        return Ok(Ok(CFunctionMemoryEffectProjection {
+        return Ok(Ok(FunctionMemoryEffectProjection {
             ranges,
             evidence_facts: evidence_facts.into(),
-            // Explicit segments carry no requirement provenance.
+            // Explicit segments carry no requirement source.
             range_sources: Vec::new(),
         }));
     }
@@ -711,10 +816,10 @@ pub(super) fn project_refinement_effects(
 
 #[cfg(test)]
 pub(super) fn mutable_footprint_is_compatible(
-    contract: &CFunction,
-    function: &CFunction,
-    contract_entry: &CState,
-    function_entry: &CState,
+    contract: &ProgramFunction,
+    function: &ProgramFunction,
+    contract_entry: &ExecutionState,
+    function_entry: &ExecutionState,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<bool> {
@@ -729,8 +834,8 @@ pub(super) fn mutable_footprint_is_compatible(
 }
 
 pub(super) fn lower_refinement_mutable_guards_for_interface(
-    interface: &CFunctionContractInterface,
-    entry: &CState,
+    interface: &FunctionContractInterface,
+    entry: &ExecutionState,
     assumptions: &mut PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Option<Vec<Option<Proposition>>>> {

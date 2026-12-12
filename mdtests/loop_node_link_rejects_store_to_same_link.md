@@ -48,30 +48,30 @@ void rotate(struct node* parent) {
     requires parent->right != 0;
     requires parent->right->left != 0;
 } by {
-    execute_until(loop(0));
+    step_until(loop(0).entry);
     loop {
         owns t: tree(parent);
         invariant t.model != Tree::Empty;
         invariant parent->right != 0;
         invariant parent->right->left != 0;
         decreases 0;
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             match t.model {
-                Tree::Empty => { contradiction(t.model == Tree::Empty); },
+                Tree::Empty => { close(); },
                 Tree::Node(id, lm, rm) => {
                     let { left: l, right: s } = unfold(t);
                     match s.model {
                         Tree::Empty => {
                             unfold(s);
-                            contradiction(parent->right == 0);
+                            close();
                         },
                         Tree::Node(sid, slm, srm) => {
                             let { left: sl, right: sr } = unfold(s);
                             match sl.model {
                                 Tree::Empty => {
                                     unfold(sl);
-                                    contradiction(parent->right->left == 0);
+                                    close();
                                 },
                                 Tree::Node(iid, ilm, irm) => {
                                     let { left: il, right: ir } = unfold(sl);
@@ -80,8 +80,7 @@ void rotate(struct node* parent) {
                                     have tmp2 == iid;
                                     mark inner_inputs;
                                     step(); step(); step(); // The three link stores.
-                                    have sid->right == at(inner_inputs, sid->right) by assumption();
-                                    execute();
+                                    have sid->right == at(inner_inputs, sid->right) by close();
                                 },
                             }
                         },
@@ -90,10 +89,9 @@ void rotate(struct node* parent) {
             }
         }
     }
-    execute();
 }
 ```
 
 ```expect
-fail: `assumption` requires the current goal as an available semantic fact
+fail: could not establish `sid->right == at(inner_inputs, sid->right)`
 ```

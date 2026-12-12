@@ -25,7 +25,7 @@ verifying "modeled_pthread_counted_shared_stale.c";
 authorized resource ticket(p: void*) {}
 void* worker(void* argument) {
     owns ticket(argument);
-} by { execute(); simp(); }
+}
 int32 run(void* p, void* q) {
     owns authority(ticket(p));
     owns authority(ticket(q));
@@ -40,28 +40,34 @@ int32 run(void* p, void* q) {
     step();
     step();
     branch {
-        have count(ticket(p)) == 2;
-        unfold(ticket(p));
-        unfold(ticket(p));
-        step(); simp();
-    } else {}
+        true => {
+            have count(ticket(p)) == 2;
+            unfold(ticket(p));
+            unfold(ticket(p));
+            step(); close();
+        }
+        false => {}
+    }
     step();
     branch {
-        step();
-        unfold(ticket(p));
-        unfold(ticket(p));
-        have count(ticket(q)) == 1;
-        step(); simp();
-    } else {}
+        true => {
+            step();
+            unfold(ticket(p));
+            unfold(ticket(p));
+            have count(ticket(q)) == 1;
+            step(); close();
+        }
+        false => {}
+    }
     step();
     unfold(ticket(p));
     step();
     unfold(ticket(p));
     have count(ticket(p)) == 2;
-    step(); simp();
+    step(); close();
 }
 ```
 
 ```expect
-fail: could not establish `count(ticket(p)) == 2`
+fail: could not establish `to_integer(count(ticket(p))) == 2`
 ```

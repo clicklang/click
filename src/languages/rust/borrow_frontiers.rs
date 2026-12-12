@@ -1,8 +1,10 @@
 //! Checked absence of future uses for a selected scalar-reference binding.
 //! This is source evidence for subsequent local authority integration; it
-//! neither grants memory authority nor ends a production loan.
+//! neither grants memory authority nor ends a production borrow.
 
-use super::schema::{Expression as E, Function, MirStatement as S, MirTerminator as T, Type};
+use super::schema::{
+    Expression as E, Function, MirCallee, MirLocalId, MirStatement as S, MirTerminator as T, Type,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -40,44 +42,40 @@ pub struct CheckedScalarReferenceAccess<'a> {
 pub struct CheckedExecutedScalarReferenceAccess<'a, 'e> {
     access: &'a CheckedScalarReferenceAccess<'a>,
     event: crate::kernel::ExecutedReferenceAccess<'e>,
-    execution: &'e crate::kernel::SymbolicCExecution,
+    execution: &'e crate::kernel::SymbolicExecution,
 }
 
 /// A completed borrow assignment and its checked store ending on one selected
-/// execution path. This is execution provenance, not a loan-recovery right.
+/// execution path. This is an execution record, not a borrow-recovery right.
 #[derive(Debug)]
-pub struct CheckedExecutedScalarReferenceEnd<'a, 'e> {
-    certificate: &'a CheckedScalarReferenceEnd<'a>,
-    pointer: &'e crate::kernel::Pointer,
+pub struct CheckedExecutedScalarReferenceEnd<'e> {
+    pointer: &'e crate::kernel::Address,
     ending: crate::kernel::ExecutedReferenceAccess<'e>,
-    execution: &'e crate::kernel::SymbolicCExecution,
+    execution: &'e crate::kernel::SymbolicExecution,
     path_index: usize,
 }
-impl CheckedExecutedScalarReferenceEnd<'_, '_> {
-    pub fn source_certificate(&self) -> &CheckedScalarReferenceEnd<'_> {
-        self.certificate
-    }
-    pub fn pointer(&self) -> &crate::kernel::Pointer {
+impl CheckedExecutedScalarReferenceEnd<'_> {
+    pub fn address(&self) -> &crate::kernel::Address {
         self.pointer
     }
-    pub fn execution(&self) -> &crate::kernel::SymbolicCExecution {
+    pub fn execution(&self) -> &crate::kernel::SymbolicExecution {
         self.execution
     }
     pub fn path_index(&self) -> usize {
         self.path_index
     }
-    pub fn ending_pointer(&self) -> &crate::kernel::Pointer {
-        self.ending.pointer()
+    pub fn ending_pointer(&self) -> &crate::kernel::Address {
+        self.ending.address()
     }
 }
 impl CheckedExecutedScalarReferenceAccess<'_, '_> {
     pub fn source_access(&self) -> &CheckedScalarReferenceAccess<'_> {
         self.access
     }
-    pub fn pointer(&self) -> &crate::kernel::Pointer {
-        self.event.pointer()
+    pub fn address(&self) -> &crate::kernel::Address {
+        self.event.address()
     }
-    pub fn execution(&self) -> &crate::kernel::SymbolicCExecution {
+    pub fn execution(&self) -> &crate::kernel::SymbolicExecution {
         self.execution
     }
 }
@@ -137,12 +135,12 @@ impl CheckedScalarReferenceEnd<'_> {
     /// observations is not evidence of a particular dynamic invocation.
     pub fn bind_executed_endings<'a, 'e>(
         &'a self,
-        execution: &'e crate::kernel::SymbolicCExecution,
-    ) -> Vec<CheckedExecutedScalarReferenceEnd<'a, 'e>> {
+        execution: &'e crate::kernel::SymbolicExecution,
+    ) -> Vec<CheckedExecutedScalarReferenceEnd<'e>> {
         use crate::kernel::ExecutedReferenceBoundary;
         #[derive(Default)]
         struct Candidate<'e> {
-            birth: Option<(&'e crate::kernel::Pointer, usize)>,
+            birth: Option<(&'e crate::kernel::Address, usize)>,
             ending: Option<(crate::kernel::ExecutedReferenceAccess<'e>, usize)>,
             births: usize,
             endings: usize,
@@ -159,6 +157,9 @@ impl CheckedScalarReferenceEnd<'_> {
             return Vec::new();
         };
         let E::Local { name: parent } = reference.as_ref() else {
+            return Vec::new();
+        };
+        let (Some(parent), Some(child)) = (parent.source_name(), child.source_name()) else {
             return Vec::new();
         };
         let mut candidates = BTreeMap::<usize, Candidate<'e>>::new();
@@ -214,9 +215,8 @@ impl CheckedScalarReferenceEnd<'_> {
                 }
                 let (pointer, birth_order) = candidate.birth?;
                 let (ending, end_order) = candidate.ending?;
-                (birth_order < end_order && pointer == ending.pointer()).then_some(
+                (birth_order < end_order && pointer == ending.address()).then_some(
                     CheckedExecutedScalarReferenceEnd {
-                        certificate: self,
                         pointer,
                         ending,
                         execution,
@@ -248,7 +248,7 @@ impl CheckedScalarReferenceEnd<'_> {
     /// sufficient. Each lookup uses the selected certificate's index.
     pub fn bind_executed_accesses<'a, 'e>(
         &'a self,
-        execution: &'e crate::kernel::SymbolicCExecution,
+        execution: &'e crate::kernel::SymbolicExecution,
     ) -> Vec<CheckedExecutedScalarReferenceAccess<'a, 'e>> {
         execution
             .executed_reference_accesses()
@@ -290,7 +290,9 @@ pub(super) fn mir_expression_nodes(statement: &S) -> BTreeMap<usize, usize> {
         let children: Vec<&E> = match expr {
             E::Borrow { place, .. } => vec![place],
             E::Deref { reference, .. } => vec![reference],
-            E::Field { base, .. } | E::EnumField { base, .. } => vec![base],
+            E::Field { base, .. } | E::EnumField { base, .. } | E::TupleField { base, .. } => {
+                vec![base]
+            }
             E::Index { slice, index } => vec![slice, index],
             E::IntegerFrom { value, .. }
             | E::Not { value }
@@ -305,6 +307,9 @@ pub(super) fn mir_expression_nodes(statement: &S) -> BTreeMap<usize, usize> {
                 ..
             }
             | E::EnumConstruct {
+                fields: arguments, ..
+            }
+            | E::TupleConstruct {
                 fields: arguments, ..
             } => arguments.iter().collect(),
             _ => vec![],
@@ -321,7 +326,7 @@ pub(super) fn mir_expression_nodes(statement: &S) -> BTreeMap<usize, usize> {
     nodes
 }
 
-fn direct_alias_source(expr: &E) -> Option<&str> {
+fn direct_alias_source(expr: &E) -> Option<&MirLocalId> {
     match expr {
         E::Local { name } => Some(name),
         E::Borrow { place, .. } => match place.as_ref() {
@@ -340,8 +345,8 @@ struct AccessCollector<'a, 'b> {
     import_identity: &'a str,
     borrow: MirPoint,
     point: MirPoint,
-    types: &'b BTreeMap<&'a str, &'a Type>,
-    aliases: &'b BTreeSet<&'a str>,
+    types: &'b BTreeMap<&'a MirLocalId, &'a Type>,
+    aliases: &'b BTreeSet<&'a MirLocalId>,
     nodes: &'b BTreeMap<usize, usize>,
     accesses: Vec<CheckedScalarReferenceAccess<'a>>,
 }
@@ -357,24 +362,24 @@ impl<'a> AccessCollector<'a, '_> {
         use ScalarReferenceAccessKind::Read;
         crate::instrumentation::record_deterministic_work(1);
         let children: Vec<(&E, Option<ScalarReferenceAccessKind>)> = match expr {
-            E::Local { name } => return Ok(self.aliases.contains(name.as_str())),
+            E::Local { name } => return Ok(self.aliases.contains(name)),
             E::Borrow { place, .. } => return self.expression(place, None),
             E::Deref {
                 reference,
                 value_type,
             } => {
-                let selected = matches!(reference.as_ref(), E::Local { name } if self.aliases.contains(name.as_str()));
+                let selected = matches!(reference.as_ref(), E::Local { name } if self.aliases.contains(name));
                 if selected {
                     let E::Local { name } = reference.as_ref() else {
                         unreachable!()
                     };
-                    if !matches!(self.types.get(name.as_str()), Some(Type::Reference { pointee, .. }) if pointee.as_ref() == value_type)
+                    if !matches!(self.types.get(name), Some(Type::Reference { pointee, .. }) if pointee.as_ref() == value_type)
                     {
                         return Err(FrontierRefusal::UnsupportedFlow);
                     }
                     if kind == Some(ScalarReferenceAccessKind::Write)
                         && !matches!(
-                            self.types.get(name.as_str()),
+                            self.types.get(name),
                             Some(Type::Reference { mutable: true, .. })
                         )
                     {
@@ -389,7 +394,7 @@ impl<'a> AccessCollector<'a, '_> {
                             occurrence: self.accesses.len(),
                             source_node: self.nodes[&(expr as *const E as usize)],
                             place: expr,
-                            reference: name,
+                            reference: name.source_name().ok_or(FrontierRefusal::UnsupportedFlow)?,
                             kind,
                         });
                     }
@@ -424,7 +429,10 @@ impl<'a> AccessCollector<'a, '_> {
             | E::UnsignedInteger { .. }
             | E::SignedInteger { .. }
             | E::UsizeInteger { .. }
-            | E::Boolean { .. } => return Ok(false),
+            | E::Boolean { .. }
+            // A call step's result is a scalar or enum value, which holds
+            // no reference.
+            | E::CallResult { .. } => return Ok(false),
             _ => return Err(FrontierRefusal::UnsupportedFlow),
         };
         let mut used = false;
@@ -440,7 +448,7 @@ fn scalar_reference(ty: &Type) -> bool {
         if matches!(pointee.as_ref(), Type::I32 | Type::U8 | Type::U16 | Type::U32 | Type::Bool))
 }
 
-fn scalar_value(expr: &E, types: &BTreeMap<&str, &Type>) -> bool {
+fn scalar_value(expr: &E, types: &BTreeMap<&MirLocalId, &Type>) -> bool {
     crate::instrumentation::record_deterministic_work(1);
     let scalar = |ty: &Type| {
         matches!(
@@ -453,7 +461,7 @@ fn scalar_value(expr: &E, types: &BTreeMap<&str, &Type>) -> bool {
         | E::UnsignedInteger { .. }
         | E::SignedInteger { .. }
         | E::Boolean { .. } => true,
-        E::Local { name } => types.get(name.as_str()).is_some_and(|ty| scalar(ty)),
+        E::Local { name } => types.get(name).is_some_and(|ty| scalar(ty)),
         E::Deref { value_type, .. } => scalar(value_type),
         E::Not { value } | E::BitwiseNot { value, .. } => scalar_value(value, types),
         E::Cast { value, value_type } => scalar(value_type) && scalar_value(value, types),
@@ -475,10 +483,13 @@ fn scalar_value(expr: &E, types: &BTreeMap<&str, &Type>) -> bool {
 
 // Each operand is visited once. The second bit detects opaque alias capture,
 // including calls/aggregates nested inside otherwise scalar expressions.
-fn alias_effect(expr: &E, aliases: &BTreeSet<&str>) -> Result<(bool, bool), FrontierRefusal> {
+fn alias_effect(
+    expr: &E,
+    aliases: &BTreeSet<&MirLocalId>,
+) -> Result<(bool, bool), FrontierRefusal> {
     crate::instrumentation::record_deterministic_work(1);
     let children: Vec<&E> = match expr {
-        E::Local { name } => return Ok((aliases.contains(name.as_str()), false)),
+        E::Local { name } => return Ok((aliases.contains(name), false)),
         E::IntegerFrom { value, .. }
         | E::Not { value }
         | E::BitwiseNot { value, .. }
@@ -486,7 +497,9 @@ fn alias_effect(expr: &E, aliases: &BTreeSet<&str>) -> Result<(bool, bool), Fron
         | E::Repeat { value, .. } => vec![value],
         E::Borrow { place, .. } => vec![place],
         E::Deref { reference, .. } => vec![reference],
-        E::Field { base, .. } | E::EnumField { base, .. } => vec![base],
+        E::Field { base, .. } | E::EnumField { base, .. } | E::TupleField { base, .. } => {
+                vec![base]
+            }
         E::SliceLength { slice } | E::ArrayToSlice { array: slice, .. } => vec![slice],
         E::Index { slice, index } => vec![slice, index],
         E::Binary { left, right, .. } => vec![left, right],
@@ -501,6 +514,9 @@ fn alias_effect(expr: &E, aliases: &BTreeSet<&str>) -> Result<(bool, bool), Fron
         }
         | E::EnumConstruct {
             fields: arguments, ..
+        }
+        | E::TupleConstruct {
+            fields: arguments, ..
         } => arguments.iter().collect(),
         E::FunctionAddress { .. }
         | E::Integer { .. }
@@ -508,8 +524,13 @@ fn alias_effect(expr: &E, aliases: &BTreeSet<&str>) -> Result<(bool, bool), Fron
         | E::SignedInteger { .. }
         | E::UsizeInteger { .. }
         | E::Boolean { .. }
-        | E::NoneBox => return Ok((false, false)),
+        | E::NoneBox
+        // A call step's result is a scalar or enum value, which holds no
+        // reference.
+        | E::CallResult { .. } => return Ok((false, false)),
+        E::VariantIs { value, .. } => vec![value],
         E::SharedArrayHasNext { .. }
+        | E::RangeHasNext { .. }
         | E::SharedArrayOptionElement { .. }
         | E::SharedArrayOptionTag { .. }
         | E::ChunkHasNext { .. }
@@ -532,6 +553,7 @@ fn alias_effect(expr: &E, aliases: &BTreeSet<&str>) -> Result<(bool, bool), Fron
             expr,
             E::Call { .. }
                 | E::Array { .. }
+                | E::TupleConstruct { .. }
                 | E::Repeat { .. }
                 | E::Cast { .. }
                 | E::IntegerFrom { .. }
@@ -541,8 +563,8 @@ fn alias_effect(expr: &E, aliases: &BTreeSet<&str>) -> Result<(bool, bool), Fron
 
 fn transfer<'a>(
     statement: &'a S,
-    types: &BTreeMap<&str, &Type>,
-    aliases: &mut BTreeSet<&'a str>,
+    types: &BTreeMap<&MirLocalId, &Type>,
+    aliases: &mut BTreeSet<&'a MirLocalId>,
     after_end: bool,
 ) -> Result<(), FrontierRefusal> {
     crate::instrumentation::record_deterministic_work(1);
@@ -564,9 +586,7 @@ fn transfer<'a>(
                 return Err(FrontierRefusal::FutureUse);
             }
             if let E::Local { name } = target {
-                let ty = types
-                    .get(name.as_str())
-                    .ok_or(FrontierRefusal::UnsupportedFlow)?;
+                let ty = types.get(name).ok_or(FrontierRefusal::UnsupportedFlow)?;
                 if scalar_reference(ty) {
                     if source_uses {
                         // A scalar read used to choose another address does
@@ -581,7 +601,7 @@ fn transfer<'a>(
                         }
                         aliases.insert(name);
                     } else {
-                        aliases.remove(name.as_str());
+                        aliases.remove(name);
                     }
                 } else if source_uses
                     && (!matches!(
@@ -598,10 +618,12 @@ fn transfer<'a>(
             Ok(())
         }
         S::BeginStorage { .. } | S::EndStorage { .. } => {
-            // Storage events alone prove no loan ending. Retain aliases until
+            // Storage events alone prove no borrow ending. Retain aliases until
             // an actual definition replaces them, even across StorageDead.
             Ok(())
         }
+        // A source site runs nothing.
+        S::Site { .. } => Ok(()),
         // Aggregate and iterator alias transport needs separate evidence.
         _ => Err(FrontierRefusal::UnsupportedFlow),
     }
@@ -637,10 +659,7 @@ pub(super) fn certify_scalar_reference_end<'a>(
     let mut types = BTreeMap::new();
     for local in function.parameters.iter().chain(&mir.locals) {
         crate::instrumentation::record_deterministic_work(1);
-        if types
-            .insert(local.name.as_str(), &local.value_type)
-            .is_some()
-        {
+        if types.insert(&local.name, &local.value_type).is_some() {
             return Err(FrontierRefusal::UnsupportedFlow);
         }
     }
@@ -653,7 +672,7 @@ pub(super) fn certify_scalar_reference_end<'a>(
     };
     if !matches!(value_type, Type::Reference { mutable: true, .. })
         || !scalar_reference(value_type)
-        || types.get(name.as_str()).copied() != Some(value_type)
+        || types.get(name).copied() != Some(value_type)
     {
         return Err(FrontierRefusal::UnsupportedBorrow);
     }
@@ -667,13 +686,13 @@ pub(super) fn certify_scalar_reference_end<'a>(
     let E::Local { name: parent } = reference.as_ref() else {
         return Err(FrontierRefusal::UnsupportedBorrow);
     };
-    if !matches!(types.get(parent.as_str()), Some(Type::Reference { mutable: true, pointee: parent_ty })
+    if !matches!(types.get(parent), Some(Type::Reference { mutable: true, pointee: parent_ty })
         if parent_ty.as_ref() == pointee)
         || !matches!(value_type, Type::Reference { pointee: child_ty, .. } if child_ty.as_ref() == pointee)
     {
         return Err(FrontierRefusal::UnsupportedBorrow);
     }
-    let mut aliases = BTreeSet::from([name.as_str()]);
+    let mut aliases = BTreeSet::from([name]);
     let mut accesses = BTreeMap::new();
     let mut access_index = BTreeMap::new();
     for (offset, statement) in block.statements[borrow.statement + 1..end.statement]
@@ -721,7 +740,7 @@ pub(super) fn certify_scalar_reference_end<'a>(
             transfer(statement, &types, &mut aliases, true)?;
         }
         match &block.terminator {
-            T::Return | T::Unreachable => break,
+            T::Return | T::ReturnValue { .. } | T::Unreachable | T::Panic { .. } => break,
             T::Goto { target } => {
                 point = MirPoint {
                     block: *target,
@@ -734,12 +753,14 @@ pub(super) fn certify_scalar_reference_end<'a>(
                 destination,
                 target,
                 function,
-                through_pointer,
+                ..
             } => {
-                let mut used = *through_pointer && aliases.contains(function.as_str());
+                let mut used =
+                    matches!(function, MirCallee::Pointer { local } if aliases.contains(local));
                 used |= owned_arguments
                     .iter()
-                    .any(|arg| aliases.contains(arg.local.as_str()));
+                    .filter_map(|arg| arg.local.as_ref())
+                    .any(|local| aliases.contains(local));
                 for argument in arguments {
                     used |= alias_effect(argument, &aliases)?.0;
                 }
@@ -748,17 +769,15 @@ pub(super) fn certify_scalar_reference_end<'a>(
                 }
                 // A call whose inputs contain no selected alias cannot carry
                 // that alias into its result; earlier aggregate escapes were refused.
-                aliases.remove(destination.as_str());
+                if let Some(destination) = destination {
+                    aliases.remove(destination);
+                }
                 point = MirPoint {
                     block: *target,
                     statement: 0,
                 };
             }
-            T::If { .. }
-            | T::Switch { .. }
-            | T::Drop { .. }
-            | T::BoxNew { .. }
-            | T::BoxFree { .. } => {
+            T::If { .. } | T::Switch { .. } | T::Drop { .. } | T::BoxFree { .. } => {
                 return Err(FrontierRefusal::UnsupportedFlow);
             }
         }
@@ -811,6 +830,7 @@ mod tests {
     }
     fn function() -> Function {
         Function {
+            sites: Vec::new(),
             name: "test::reuse".into(),
             return_type: Type::Unit,
             parameters: vec![
@@ -822,14 +842,22 @@ mod tests {
             captures: 0,
             implements: None,
             instance_of: None,
+            core_method: None,
             span: Span { line: 1, column: 1 },
             mir: Some(MirBody {
+                object_bindings: Vec::new(),
+                return_place: "__rust_mir_0".into(),
+                spellings: Default::default(),
+                unnamed_locals: Default::default(),
+                compound_literals: Default::default(),
+                borrowed_scalars: Default::default(),
                 locals: vec![
                     place("child", reference_type()),
                     place("alias", reference_type()),
                     place("x", Type::I32),
                 ],
                 blocks: vec![MirBlock {
+                    terminator_site: None,
                     statements: vec![
                         assign(local("child"), borrow_parent()),
                         assign(deref("child"), E::Integer { value: 7 }),
@@ -967,11 +995,12 @@ mod tests {
             function: "observe_parent".into(),
             arguments: vec![local("parent")],
             owned_arguments: vec![],
-            destination: "x".into(),
+            destination: Some("x".into()),
             target: 1,
-            through_pointer: false,
+            result: None,
         };
         f.mir.as_mut().unwrap().blocks.push(MirBlock {
+            terminator_site: None,
             statements: vec![],
             terminator: T::Return,
         });
@@ -1166,7 +1195,7 @@ mod tests {
         export: &super::super::schema::RustExport,
         identity: &str,
         owned: bool,
-    ) -> crate::kernel::SymbolicCExecution {
+    ) -> crate::kernel::SymbolicExecution {
         execute_export_repeated(export, identity, owned, false)
     }
     fn execute_export_repeated(
@@ -1174,30 +1203,27 @@ mod tests {
         identity: &str,
         owned: bool,
         twice: bool,
-    ) -> crate::kernel::SymbolicCExecution {
+    ) -> crate::kernel::SymbolicExecution {
         use crate::kernel::*;
         let (functions, _) =
             super::super::lowering::lower_with_identity(export, Some(identity)).unwrap();
-        let pointer = Pointer {
-            block: "executed-child".into(),
-            offset: crate::kernel::PointerOffsetTerm::Constant(0),
-        };
-        let memory = CMemory::new()
-            .with_block(pointer.block.clone(), if owned { 4 } else { 0 })
+        let pointer = Address::new("executed-child".into(), AddressOffset::constant(0));
+        let memory = SymbolicMemory::new()
+            .with_block(pointer.base.clone(), if owned { 4 } else { 0 })
             .store(pointer.clone(), int32(4));
-        let state = CState::new()
+        let state = ExecutionState::new()
             .with_memory(memory)
             .with_local(
                 "parent",
-                CValue::typed_pointer(pointer.clone(), CType::Int32Pointer),
+                ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32Pointer),
             )
             .with_local(
                 "other",
-                CValue::typed_pointer(pointer.clone(), CType::Int32Pointer),
+                ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32Pointer),
             );
         let state = if owned {
             state.with_resource_context(ResourceContext::new().unchecked_with_fact(
-                CResourceFact::own_memory(CMemoryRange::new_with_element_width(
+                ResourceFact::own_memory(MemoryRange::new_with_element_width(
                     pointer,
                     0.into(),
                     1.into(),
@@ -1208,22 +1234,24 @@ mod tests {
             state
         };
         let body = functions[0].to_kernel_function().body().clone();
-        fn fragment(body: &CStatement, remove_declarations: bool) -> CStatement {
+        fn fragment(body: &ProgramStatement, remove_declarations: bool) -> ProgramStatement {
             match body {
-                CStatement::Seq(statements) => CStatement::Seq(statements.map(|statement| {
-                    std::sync::Arc::new(fragment(statement, remove_declarations))
-                })),
-                CStatement::Return(_) => c_skip(),
-                CStatement::Declare { .. } if remove_declarations => c_skip(),
+                ProgramStatement::Seq(statements) => {
+                    ProgramStatement::Seq(statements.map(|statement| {
+                        std::sync::Arc::new(fragment(statement, remove_declarations))
+                    }))
+                }
+                ProgramStatement::Return(_) => program_skip(),
+                ProgramStatement::Declare { .. } if remove_declarations => program_skip(),
                 other => other.clone(),
             }
         }
         let body = if twice {
-            c_seq(fragment(&body, false), fragment(&body, true))
+            program_seq(fragment(&body, false), fragment(&body, true))
         } else {
             body
         };
-        prove_symbolic_c_execution_paths(state, body, PureFactContext::new())
+        prove_symbolic_program_execution_paths(state, body, PureFactContext::new())
     }
 
     #[test]
@@ -1241,7 +1269,7 @@ mod tests {
         assert_eq!(bindings.len(), 2, "{execution:?}");
         let endings = certificate.bind_executed_endings(&execution);
         assert_eq!(endings.len(), 1, "{execution:?}");
-        assert_eq!(endings[0].pointer(), endings[0].ending_pointer());
+        assert_eq!(endings[0].address(), endings[0].ending_pointer());
         assert!(std::ptr::eq(endings[0].execution(), &execution));
         assert_eq!(endings[0].path_index(), 0);
         let mut kinds: Vec<_> = bindings
@@ -1258,11 +1286,11 @@ mod tests {
         );
         for binding in bindings {
             assert_eq!(
-                binding.pointer(),
-                &crate::kernel::Pointer {
-                    block: "executed-child".into(),
-                    offset: crate::kernel::PointerOffsetTerm::Constant(0)
-                }
+                binding.address(),
+                &crate::kernel::Address::new(
+                    "executed-child".into(),
+                    crate::kernel::AddressOffset::constant(0)
+                )
             );
             assert!(std::ptr::eq(binding.execution(), &execution));
             assert_eq!(binding.source_access().borrow_point(), point(0));
@@ -1361,81 +1389,8 @@ mod tests {
         assert_eq!(occurrences, vec![0, 1, 2]);
     }
 
-    #[test]
-    fn scalar_lease_forest_matches_independent_frontier_checks() {
-        let reborrow = || E::Borrow {
-            place: Box::new(deref("child")),
-            value_type: reference_type(),
-        };
-        for statements in [
-            vec![
-                assign(local("child"), borrow_parent()),
-                assign(local("alias"), reborrow()),
-                assign(deref("alias"), E::Integer { value: 7 }),
-                assign(deref("parent"), E::Integer { value: 8 }),
-            ],
-            vec![
-                assign(local("child"), borrow_parent()),
-                assign(local("alias"), reborrow()),
-                assign(deref("alias"), E::Integer { value: 7 }),
-                assign(deref("child"), E::Integer { value: 8 }),
-                assign(deref("parent"), E::Integer { value: 9 }),
-            ],
-            vec![
-                assign(local("child"), borrow_parent()),
-                assign(local("alias"), reborrow()),
-                assign(deref("parent"), E::Integer { value: 8 }),
-            ],
-            vec![
-                assign(local("child"), borrow_parent()),
-                assign(local("alias"), local("child")),
-                assign(local("child"), local("other")),
-                assign(deref("alias"), E::Integer { value: 7 }),
-                assign(deref("parent"), E::Integer { value: 8 }),
-            ],
-        ] {
-            let mut f = function();
-            f.mir.as_mut().unwrap().blocks[0].statements = statements;
-            let forest = lease_forest::certify(&f, Some("locked"), &[1]).unwrap();
-            for birth in forest.births.values() {
-                certify_scalar_reference_end(
-                    &f,
-                    "locked",
-                    point(birth.key.borrow),
-                    point(birth.key.end),
-                )
-                .unwrap();
-                for earlier in birth.key.borrow + 1..birth.key.end {
-                    assert!(
-                        certify_scalar_reference_end(
-                            &f,
-                            "locked",
-                            point(birth.key.borrow),
-                            point(earlier)
-                        )
-                        .is_err()
-                    );
-                }
-            }
-        }
-        let mut f = function();
-        f.mir.as_mut().unwrap().blocks[0].statements = vec![
-            assign(local("child"), borrow_parent()),
-            assign(local("alias"), reborrow()),
-            assign(deref("alias"), E::Integer { value: 7 }),
-        ];
-        let forest = lease_forest::certify(&f, Some("locked"), &[1]).unwrap();
-        let endings = &forest.endings[&point(3)];
-        assert_eq!(
-            endings.iter().map(|key| key.borrow).collect::<Vec<_>>(),
-            vec![1, 0]
-        );
-    }
-
     #[cfg(test)]
     mod scaling_tests {
         include!("../../scaling_tests/languages/rust/borrow_frontiers/tests.rs");
     }
 }
-
-pub(super) mod lease_forest;

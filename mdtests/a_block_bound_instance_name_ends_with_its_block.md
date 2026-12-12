@@ -35,8 +35,7 @@ void f(int32* q) {
     } else {
         let { k: kk } = unfold(b);
     }
-    let b = fold(box(q), { v: 3 }, { k: kk });
-    execute();
+    let b = fold(box(q), { v: 3, k: kk });
 }
 ```
 

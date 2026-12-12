@@ -1,6 +1,9 @@
 # epoch attack 4: a branch join where one arm writes the array
 
 One arm of the join writes `a[0]`, so at the join the array may have changed.
+A proof `if flag != 0` splits the proof where the C splits, and each case
+steps to exit with `step_until(function.exit)` and restates the fact; the
+case whose arm wrote `a[0]` refuses it.
 
 The fact carries content: `icount(a, 0, 1) == 5` comes from
 `requires a[0] == 5` through the fold's defining equation, and it reads the
@@ -30,17 +33,22 @@ void maybe_mark(int32 a[], int32 n, int32 flag) {
 } by {
     have 0 <= 0;
     have icount(a, 0, 0) == 0 by {
-        peel(icount(a, 0, 0)) using { 0 <= 0; };
-        normalize();
+        apply(integer_range_fold_empty(icount(a, 0, 0)));
+        close();
     }
-    have to_integer(a[0]) == 5 by { simp() using { a[0] == 5; }; }
+    have to_integer(a[0]) == 5 by { deduce(a[0] == 5); }
     have icount(a, 0, 1) == 5 by {
-        peel(icount(a, 0, 1)) using { 0 <= 0; 0 < 2147483647; };
-        arithmetic() using { icount(a, 0, 0) == 0; to_integer(a[0]) == 5; };
+        apply(integer_range_fold_append(icount(a, 0, 0)));
+        rewrite(icount(a, 0, 1), icount(a, 0, 0) + to_integer(a[0]));
+        deduce(icount(a, 0, 0) == 0, to_integer(a[0]) == 5);
     }
-    execute();
-    have icount(a, 0, 1) == 5;
-    simp();
+    if flag != 0 {
+        step_until(function.exit);
+        have icount(a, 0, 1) == 5;
+    } else {
+        step_until(function.exit);
+        have icount(a, 0, 1) == 5;
+    }
 }
 ```
 

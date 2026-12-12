@@ -4,28 +4,49 @@
 
 use super::*;
 
+/// The claim of `sample`'s grouped proof, as `--claim` selects it at its `by`.
+fn sample_contract(target: &click::cli::LoadedTarget) -> String {
+    let offset = target.click_source.find("} by {").unwrap() + 2;
+    let before = &target.click_source[..offset];
+    let line = before.matches('\n').count() + 1;
+    let column = offset - before.rfind('\n').map_or(0, |newline| newline + 1) + 1;
+    click::surface::claim_at(
+        Some(&target.project),
+        &target.click_source,
+        &target.inputs.program_inputs(),
+        line,
+        Some(column),
+        click::surface::ClaimLocationScope::Innermost,
+    )
+    .unwrap()
+    .label
+    .as_str()
+    .to_string()
+}
+
 #[test]
 fn trace_source_locations_resolve_each_claim_once() {
     let mut cold_work = Vec::new();
     for size in [16, 64, 256] {
         let source = format!(
-            "verifying \"program.c\";\nvoid sample() {{ ensures 1 == 1; }} by {{\n{}\nexecute(); simp();\n}}",
-            "have 1 == 1 by { normalize(); }\n".repeat(size)
+            "verifying \"program.c\";\nvoid sample() {{ ensures 1 == 1; }} by {{\n{}\nstep_until(function.exit); close();\n}}",
+            "have 1 == 1 by { close(); }\n".repeat(size)
         );
         let (root, path) = temporary_project("trace-source-cache", "void sample() {}", &source);
         let target = load_target_inputs(&path, Some(&root)).unwrap();
         let locations = ProofSourceLocations::new(&target.project, &target.inputs);
+        let contract = sample_contract(&target);
         let (first, work) = click::instrumentation::measure_deterministic_work(|| {
-            locations.position("sample.contract", &[0])
+            locations.position(&contract, &[0])
         });
         assert!(first.is_some());
         cold_work.push(work);
         let (_, repeated_work) = click::instrumentation::measure_deterministic_work(|| {
             for index in 0..size {
-                assert!(locations.position("sample.contract", &[index]).is_some());
+                assert!(locations.position(&contract, &[index]).is_some());
             }
             for index in [size + 100, usize::MAX] {
-                assert!(locations.position("sample.contract", &[index]).is_none());
+                assert!(locations.position(&contract, &[index]).is_none());
             }
         });
         assert_eq!(locations.outer.borrow().len(), 1);
@@ -48,18 +69,19 @@ fn trace_source_locations_share_the_index_across_distinct_nested_sites() {
     let mut measured = Vec::new();
     for size in [16, 64, 256] {
         let source = format!(
-            "verifying \"program.c\";\nvoid sample() {{ ensures 1 == 1; }} by {{\n{}\nexecute(); simp();\n}}",
-            "have 1 == 1 by { normalize(); }\n".repeat(size)
+            "verifying \"program.c\";\nvoid sample() {{ ensures 1 == 1; }} by {{\n{}\nstep_until(function.exit); close();\n}}",
+            "have 1 == 1 by { close(); }\n".repeat(size)
         );
         let (root, path) = temporary_project("trace-nested-index", "void sample() {}", &source);
         let target = load_target_inputs(&path, Some(&root)).unwrap();
         let locations = ProofSourceLocations::new(&target.project, &target.inputs);
-        locations.position("sample.contract", &[0]).unwrap();
+        let contract = sample_contract(&target);
+        locations.position(&contract, &[0]).unwrap();
         let tokenization = ProofSourceIndex::tokenization_work();
         let (_, work) = click::instrumentation::measure_deterministic_work(|| {
             for step in 0..size {
-                let have = locations.position("sample.contract", &[step]).unwrap();
-                let nested = locations.position("sample.contract", &[step, 0]).unwrap();
+                let have = locations.position(&contract, &[step]).unwrap();
+                let nested = locations.position(&contract, &[step, 0]).unwrap();
                 assert_eq!(nested.line, step + 3);
                 assert_eq!(nested.column, 18);
                 assert!(

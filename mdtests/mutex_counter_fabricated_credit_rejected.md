@@ -71,10 +71,10 @@ resource counter_control(counter: struct mutex_counter*) {
 
 void* increment_counter(void* argument) {
     owns access: mutex_use(
-        &((struct mutex_counter*)argument)->mutex,
-        counter_control((struct mutex_counter*)argument)
+        &(argument as (struct mutex_counter *))->mutex,
+        counter_control(argument as (struct mutex_counter *))
     );
-    produces contribution((struct mutex_counter*)argument);
+    produces contribution(argument as (struct mutex_counter *));
     ensures result == 0;
 } by {
     step();
@@ -84,37 +84,31 @@ void* increment_counter(void* argument) {
     have count(credit(counter)) >= 1;
     have slack == count(credit(counter));
     have 1 <= slack;
-    have to_integer(1) <= to_integer(slack) by apply(int32_less_equal_to_integer(1, slack));
-    have to_integer(done) <= to_integer(1) by arithmetic() using {
-        to_integer(done) + to_integer(slack) == 2;
-        to_integer(1) <= to_integer(slack);
-    };
-    have done <= 1 by apply(int32_to_integer_less_equal_implies_less_equal(done, 1));
+    have to_integer(1) <= to_integer(slack);
+    have to_integer(done) <= to_integer(1) by deduce(
+        to_integer(done) + to_integer(slack) == 2,
+        to_integer(1) <= to_integer(slack)
+    );
+    have done <= 1;
     have defined(done + 1);
     have defined(slack - 1);
-    have to_integer(done + 1) == to_integer(done) + to_integer(1) by {
-        apply(int32_add_to_integer(done, 1));
-    }
-    have to_integer(slack - 1) == to_integer(slack) - to_integer(1) by {
-        apply(int32_subtract_to_integer(slack, 1));
-    }
-    have to_integer(done + 1) + to_integer(slack - 1) == 2 by arithmetic() using {
-        to_integer(done + 1) == to_integer(done) + to_integer(1);
-        to_integer(slack - 1) == to_integer(slack) - to_integer(1);
-        to_integer(done) + to_integer(slack) == 2;
-    };
-    have to_integer(counter->value) + to_integer(1u32) <= 4294967295 by arithmetic() using {
-        to_integer(counter->value) == to_integer(done);
-        to_integer(done) <= to_integer(1);
-    };
-    have to_integer(counter->value + 1u32) == to_integer(counter->value) + to_integer(1u32) by {
-        apply(uint32_add_to_integer(counter->value, 1u32));
-    }
-    have to_integer(counter->value + 1u32) == to_integer(done + 1) by arithmetic() using {
-        to_integer(counter->value + 1u32) == to_integer(counter->value) + to_integer(1u32);
-        to_integer(counter->value) == to_integer(done);
-        to_integer(done + 1) == to_integer(done) + to_integer(1);
-    };
+    have to_integer(done + 1) == to_integer(done) + to_integer(1);
+    have to_integer(slack - 1) == to_integer(slack) - to_integer(1);
+    have to_integer(done + 1) + to_integer(slack - 1) == 2 by deduce(
+        to_integer(done + 1) == to_integer(done) + to_integer(1),
+        to_integer(slack - 1) == to_integer(slack) - to_integer(1),
+        to_integer(done) + to_integer(slack) == 2
+    );
+    have to_integer(counter->value) + to_integer(1u32) <= 4294967295 by deduce(
+        to_integer(counter->value) == to_integer(done),
+        to_integer(done) <= to_integer(1)
+    );
+    have to_integer(counter->value + 1u32) == to_integer(counter->value) + to_integer(1u32);
+    have to_integer(counter->value + 1u32) == to_integer(done + 1) by deduce(
+        to_integer(counter->value + 1u32) == to_integer(counter->value) + to_integer(1u32),
+        to_integer(counter->value) == to_integer(done),
+        to_integer(done + 1) == to_integer(done) + to_integer(1)
+    );
     unfold(credit(counter));
     fold(contribution(counter));
     step();
@@ -123,7 +117,7 @@ void* increment_counter(void* argument) {
         access: access, guard: guard, state: restored
     });
     step();
-    simp();
+    close();
 }
 
 int32 increment_twice(struct mutex_counter* counter) {
@@ -147,31 +141,40 @@ int32 increment_twice(struct mutex_counter* counter) {
     let state = fold(counter_control(counter), { done: 0, slack: 2 });
     let { lifetime: lifetime } = step(pthread_mutex_init, { state: state });
     branch {
-        unfold(state);
-        unfold(credit(counter));
-        unfold(credit(counter));
-        step();
-        simp();
-    } else {}
+        true => {
+            unfold(state);
+            unfold(credit(counter));
+            unfold(credit(counter));
+            step();
+            close();
+        }
+        false => {}
+    }
     step();
     branch {
-        step(pthread_mutex_destroy, { lifetime: lifetime });
-        unfold(state);
-        unfold(credit(counter));
-        unfold(credit(counter));
-        step();
-        simp();
-    } else {}
+        true => {
+            step(pthread_mutex_destroy, { lifetime: lifetime });
+            unfold(state);
+            unfold(credit(counter));
+            unfold(credit(counter));
+            step();
+            close();
+        }
+        false => {}
+    }
     step();
     branch {
-        step();
-        step(pthread_mutex_destroy, { lifetime: lifetime });
-        unfold(state);
-        unfold(contribution(counter));
-        unfold(credit(counter));
-        step();
-        simp();
-    } else {}
+        true => {
+            step();
+            step(pthread_mutex_destroy, { lifetime: lifetime });
+            unfold(state);
+            unfold(contribution(counter));
+            unfold(credit(counter));
+            step();
+            close();
+        }
+        false => {}
+    }
     step();
     step();
     step(pthread_mutex_destroy, { lifetime: lifetime });
@@ -180,32 +183,32 @@ int32 increment_twice(struct mutex_counter* counter) {
     have done == 2;
     have done <= 2;
     have 2 <= done;
-    have to_integer(done) <= to_integer(2) by apply(int32_less_equal_to_integer(done, 2));
-    have to_integer(2) <= to_integer(done) by apply(int32_less_equal_to_integer(2, done));
+    have to_integer(done) <= to_integer(2);
+    have to_integer(2) <= to_integer(done);
     have to_integer(2) == 2;
-    have to_integer(done) == 2 by arithmetic() using {
-        to_integer(done) <= to_integer(2);
-        to_integer(2) <= to_integer(done);
-        to_integer(2) == 2;
-    };
+    have to_integer(done) == 2 by deduce(
+        to_integer(done) <= to_integer(2),
+        to_integer(2) <= to_integer(done),
+        to_integer(2) == 2
+    );
     have to_integer(counter->value) == to_integer(done);
-    have to_integer(counter->value) == 2 by arithmetic() using {
-        to_integer(counter->value) == to_integer(done);
-        to_integer(done) == 2;
-    };
+    have to_integer(counter->value) == 2 by deduce(
+        to_integer(counter->value) == to_integer(done),
+        to_integer(done) == 2
+    );
     have to_integer(2u32) == 2;
-    have to_integer(counter->value) == to_integer(2u32) by arithmetic() using {
-        to_integer(counter->value) == 2;
-        to_integer(2u32) == 2;
-    };
-    have counter->value == 2u32 by apply(uint32_to_integer_equal_implies_equal(counter->value, 2u32));
+    have to_integer(counter->value) == to_integer(2u32) by deduce(
+        to_integer(counter->value) == 2,
+        to_integer(2u32) == 2
+    );
+    have counter->value == 2u32;
     unfold(contribution(counter));
     unfold(contribution(counter));
     step();
-    simp();
+    close();
 }
 ```
 
 ```expect
-fail: could not establish `count(credit(counter)) >= 1`
+fail: could not establish `to_integer(count(credit(counter))) >= 1`
 ```

@@ -15,16 +15,24 @@ verifying "historical_cast.c";
 int32 bump(int32 x) {
     requires 0 <= x;
     requires x <= 100;
-    ensures result == old(x) + 1;
+    ensures to_integer(result) == to_integer(old(x) + 1);
 } by {
-    mark before;
     step();
-    mark after;
-    execute();
-    have ((int32)old(x)) == at(before, x) by normalize();
-    have ((int64)at(before, x)) == old((int64)x) by normalize();
-    have ((int32)(at(after, x) - at(before, x))) == 1 by normalize();
-    simp();
+    step_until(function.exit);
+    have (old(x) as int32) == at(statement(0).entry, x) by close();
+    have (at(statement(0).entry, x) as int64) == old(x as int64) by close();
+    have at(statement(1).entry, x) == at(statement(0).entry, x) + 1 by { close(); }
+    have to_integer(at(statement(1).entry, x)) == to_integer(at(statement(0).entry, x)) + 1 by {
+        rewrite(at(statement(1).entry, x), at(statement(0).entry, x) + 1);
+        apply(click::integer::int32_add_to_integer(at(statement(0).entry, x), 1));
+        close();
+    }
+    have to_integer(at(statement(1).entry, x)) - to_integer(at(statement(0).entry, x)) == 1 by {
+        rewrite(to_integer(at(statement(1).entry, x)), to_integer(at(statement(0).entry, x)) + 1);
+        close();
+    }
+    have ((at(statement(1).entry, x) - at(statement(0).entry, x)) as int32) == 1 by { close(); }
+    close();
 }
 ```
 

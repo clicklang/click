@@ -50,12 +50,10 @@ int probe(struct rb_node* node, struct rb_node* parent) {
     have reparent(
             RbTree::Node(node, node, Color::Red, RbTree::Empty, RbTree::Empty), parent)
         == RbTree::Node(node, parent, Color::Red, RbTree::Empty, RbTree::Empty) by {
-        unfold(reparent(
+        reveal(reparent(
             RbTree::Node(node, node, Color::Red, RbTree::Empty, RbTree::Empty), parent));
-        normalize();
+        close();
     }
-    execute();
-    simp();
 }
 ```
 

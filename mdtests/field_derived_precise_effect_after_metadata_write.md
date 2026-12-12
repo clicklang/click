@@ -61,26 +61,58 @@ resource owned_buffer(owner: struct buffer*) {
 
 int32 buffer_push(struct buffer* owner, int32 value) {
     requires 1 <= owner->len;
-    requires owner->len + 1 < owner->cap;
+    requires to_integer(owner->len + 1) < to_integer(owner->cap);
     owns owned_buffer(owner);
 
-    ensures result == old(owner->len) + 1;
+    ensures to_integer(result) == to_integer(old(owner->len) + 1);
     ensures owner->cap == old(owner->cap);
     ensures owner->data == old(owner->data);
     ensures owner->data[0] == old(owner->data[0]);
 } by {
     unfold(owned_buffer(owner));
-    execute();
+    step_until(function.exit);
+    have 0 != (old(owner->len) + 1) by {
+        deduce(1 <= old(owner->len));
+    }
+    have separate(memory(old(owner->data)[0]), memory(old(owner->data)[old(owner->len) + 1])) by {
+        apply(click::separation::separate_elements(old(owner->data), 0, old(owner->len) + 1));
+    }
+    have at(statement(4).entry, separate(statement(4).footprint, memory(owner->data[0]))) by { close(); }
+    have at(statement(4).exit, owner->data[0]) == at(statement(4).entry, owner->data[0]) by {
+        preserve(at(statement(4).entry, memory(owner->data[0])), statement(4));
+    }
+    have separate(memory(old(owner->data)[0]), memory(old(owner->data)[old(owner->len)])) by {
+        apply(click::separation::separate_elements(old(owner->data), 0, old(owner->len)));
+    }
+    have at(statement(2).entry, separate(statement(2).footprint, memory(owner->data[0]))) by {
+        deduce(separate(memory(old(owner->data)[0]), memory(old(owner->data)[old(owner->len)])));
+    }
+    have at(statement(2).exit, owner->data[0]) == at(statement(2).entry, owner->data[0]) by {
+        preserve(at(statement(2).entry, memory(owner->data[0])), statement(2));
+    }
+    have at(statement(3).entry, separate(memory(owner->len), memory(owner->data[0]))) by close();
+    have at(statement(3).entry, separate(statement(3).footprint, memory(owner->data[0]))) by {
+        deduce(at(statement(3).entry, separate(memory(owner->len), memory(owner->data[0]))));
+    }
+    have at(statement(3).exit, owner->data[0]) == at(statement(3).entry, owner->data[0]) by {
+        preserve(at(statement(3).entry, memory(owner->data[0])), statement(3));
+    }
+    have owner->data[0] == old(owner->data[0]) by {
+        rewrite(at(statement(4).exit, owner->data[0]), at(statement(4).entry, owner->data[0]));
+        rewrite(at(statement(3).exit, owner->data[0]), at(statement(3).entry, owner->data[0]));
+        rewrite(at(statement(2).exit, owner->data[0]), at(statement(2).entry, owner->data[0]));
+        close();
+    }
     have 0 <= owner->len by {
-        simp();
+        close();
     }
     have owner->len < owner->cap by {
-        simp() using {
-            old(owner->len) + 1 < old(owner->cap);
-        };
+        deduce(
+            to_integer(old(owner->len) + 1) < to_integer(old(owner->cap))
+        );
     }
     fold(owned_buffer(owner));
-    simp();
+    close();
 }
 
 int32 buffer_push_preserves_first(
@@ -89,14 +121,11 @@ int32 buffer_push_preserves_first(
     int32 value
 ) {
     requires 1 <= owner->len;
-    requires owner->len + 1 < owner->cap;
+    requires to_integer(owner->len + 1) < to_integer(owner->cap);
     requires owner->data == data;
     owns owned_buffer(owner);
 
     ensures data[0] == old(data[0]);
-} by {
-    execute();
-    simp();
 }
 ```
 

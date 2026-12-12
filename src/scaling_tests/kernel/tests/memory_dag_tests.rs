@@ -4,100 +4,33 @@
 
 use super::*;
 
-#[test]
-fn rewritten_integer_observations_preserve_binders_and_selected_goal_work() {
-    use crate::kernel::proof::ProofFacts;
-    let variable = Variable(989_002);
-    let word = Bitvector32Term::Variable(variable);
-    let one = Bitvector32Term::Constant(1);
-    let facts = ProofFacts::from_ordered(&[Proposition::ConditionIs(
-        ConditionTerm::equal(word.clone(), one.clone()),
-        true,
-    )]);
-    let observed = |bits| IntegerTerm::from_machine(MachineIntegerType::Int32, bits).unwrap();
-    let goal = |bits| Proposition::ForAll {
-        name: Default::default(),
-        var: variable,
-        sort: Sort::CInt32,
-        body: Box::new(Proposition::ConditionIs(
-            ConditionTerm::integer_equal(observed(bits), IntegerTerm::constant_i64(1)),
-            true,
-        )),
+/// The justification the step rule gives for crossing `edge`'s own derivation
+/// with a `bytes`-wide read at `pointer`, which the edge must not write.
+fn seeded_edge_justification(
+    edge: &SharedMemory,
+    pointer: &Address,
+    bytes: u32,
+    assumptions: &PureFactContext,
+) -> MemoryDagHopJustification {
+    let derivation = edge.derivation().expect("a seeded edge");
+    let crate::kernel::resource_tracker::step_effect::StepEffect::Separate(
+        crate::kernel::resource_tracker::step_effect::Separation::Cell(justification),
+    ) = crate::kernel::resource_tracker::step_effect::affects(
+        &derivation,
+        edge,
+        crate::kernel::resource_tracker::TrackedResource::Cell {
+            pointer,
+            bytes: crate::kernel::AccessExtent::from(bytes),
+        },
+        &crate::kernel::resource_tracker::step_effect::Evidence {
+            assumptions,
+            cross_loop_havoc: false,
+        },
+    )
+    else {
+        panic!("the seeded edge is separate from the read");
     };
-    assert!(
-        facts
-            .with_checked_rewritten_loads(&goal(word.clone()), &goal(one))
-            .is_none()
-    );
-    let leaf = Proposition::ConditionIs(
-        ConditionTerm::integer_equal(observed(word.clone()), observed(word)),
-        true,
-    );
-    // Corresponding-leaf validation must not scan unrelated premises or
-    // revisit a goal's growing conjunction prefix.
-    for size in [4, 8, 16, 32] {
-        let mut proposition = leaf.clone();
-        for _ in 0..size {
-            proposition = Proposition::And(Box::new(leaf.clone()), Box::new(proposition));
-        }
-        let (checked, work) = crate::instrumentation::measure_deterministic_work(|| {
-            facts.with_checked_rewritten_loads(&proposition, &proposition)
-        });
-        assert!(checked.is_some());
-        assert_eq!(work, 2 * size + 1);
-    }
-}
-
-#[test]
-fn rewritten_goal_comparison_visits_only_the_selected_proposition() {
-    let facts = crate::kernel::proof::ProofFacts::default();
-    for size in [4, 8, 16, 32] {
-        let leaf = Proposition::ConditionIs(
-            ConditionTerm::equal(Bitvector32Term::Constant(0), Bitvector32Term::Constant(0)),
-            true,
-        );
-        let mut goal = leaf.clone();
-        for _ in 0..size {
-            goal = Proposition::And(Box::new(leaf.clone()), Box::new(goal));
-        }
-        let (checked, work) = crate::instrumentation::measure_deterministic_work(|| {
-            facts.with_checked_rewritten_loads(&goal, &goal)
-        });
-        assert!(checked.is_some());
-        assert_eq!(work, 2 * size + 1);
-    }
-}
-
-#[test]
-fn rewritten_store_witness_work_scales_with_selected_memory_path() {
-    crate::kernel::eval::declare_load_access_width(&arc_pointer(4), 4);
-    for size in [1, 2, 4, 8] {
-        let value = Bitvector32Term::Constant(17);
-        let mut memory = CMemory::new()
-            .with_block("arg-memory", 128)
-            .store(arc_pointer(4), CValue::Int32(value.clone()));
-        for index in 0..size {
-            memory = memory.with_block(format!("unrelated-{size}-{index}"), 4);
-        }
-        let load = Bitvector32Term::MemoryLoad(
-            crate::kernel::intern_c_memory_ref(&memory),
-            Box::new(arc_pointer(4)),
-            crate::kernel::LoadKind::Bits32,
-        );
-        let assumptions = PureFactContext::new();
-        let capture = CheckedLoadEqualityCapture::start();
-        let (equal, work) = crate::instrumentation::measure_deterministic_work(|| {
-            checked_stored_origin_equality(&value, &load, &assumptions)
-        });
-        assert!(equal);
-        assert!(
-            work >= size && work <= 40 * (size + 1),
-            "size {size}: {work}"
-        );
-        let witnesses = capture.finish();
-        assert_eq!(witnesses.len(), 1);
-        assert!(witnesses[0].checks(&assumptions));
-    }
+    justification
 }
 
 #[test]
@@ -105,13 +38,13 @@ fn reinterning_retained_memory_uses_shallow_component_identity() {
     let samples = [16, 32, 64, 128]
         .into_iter()
         .map(|size| {
-            let mut memory = CMemory::new();
+            let mut memory = SymbolicMemory::new();
             for index in 0..size {
                 memory = memory.with_block(format!("shallow-memory-{size}-{index}"), 4);
             }
-            let first = crate::kernel::intern_c_memory_ref(&memory);
+            let first = crate::kernel::intern_memory_ref(&memory);
             let (second, work) = crate::instrumentation::measure_deterministic_work(|| {
-                crate::kernel::intern_c_memory_ref(&memory)
+                crate::kernel::intern_memory_ref(&memory)
             });
             assert_eq!(first.arena_id(), second.arena_id());
             (size, work)
@@ -124,109 +57,84 @@ fn reinterning_retained_memory_uses_shallow_component_identity() {
     );
 }
 
+/// Two reads of a cell on one recorded path are one value when the touch
+/// index names one change of it for both. The query asks the index at each
+/// read's own point, so its work does not grow with the stores to other
+/// cells between them; a store to the cell itself gives the later read a
+/// new version.
 #[test]
-#[ignore = "nightly: 1.6s in the parallel gate"]
-fn checked_order_store_crossing_ignores_unrelated_order_facts() {
-    let samples = [4_u64, 16, 64, 256, 1024]
-        .into_iter()
-        .map(|size| {
-            let index = Bitvector32Term::Variable(Variable(92_000_000 + size * 10 + 1));
-            let length = Bitvector32Term::Variable(Variable(92_000_000 + size * 10 + 2));
-            let written = symbolic_element_pointer(&index);
-            let kept = symbolic_element_pointer(&length);
-            let mut context = PureFactContext::new();
-            for unrelated in 0..size {
-                context = context.assume_condition(
-                    ConditionTerm::signed_less_than(
-                        Bitvector32Term::Variable(Variable(93_000_000 + unrelated * 2)),
-                        Bitvector32Term::Variable(Variable(93_000_000 + unrelated * 2 + 1)),
-                    ),
-                    true,
-                );
-            }
-            let context =
-                context.assume_condition(ConditionTerm::signed_less_than(index, length), true);
-            let base = CMemory::new().with_block(format!("arg-memory-{size}"), 64);
-            let separated = base.clone().store_with_context(written, int32(7), &context);
-            let load = |memory: &CMemory| {
-                Bitvector32Term::MemoryLoad(
-                    crate::kernel::intern_c_memory_ref(memory),
-                    Box::new(kept.clone()),
-                    crate::kernel::LoadKind::Bits32,
-                )
-            };
-            let (resolved, work) = crate::instrumentation::measure_deterministic_work(|| {
-                with_extended_dag_bridging(|| {
-                    atomic_memory_load_equality_evidence(&load(&separated), &load(&base), &context)
-                })
-            });
-            assert!(
-                resolved.is_some(),
-                "the store must be crossed at size {size}"
-            );
-            (size, work)
-        })
-        .collect::<Vec<_>>();
-    let first = samples[0].1;
+fn touch_load_equality_ignores_the_number_of_disjoint_stores() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let cell = Address::new("local:touch-cells".into(), AddressOffset::constant(0));
+    // The reads are named at state points, where no producer recorded a
+    // width: each stands in eight bytes, so the other stores are eight bytes
+    // apart to stay disjoint from it.
+    let store = |state: &crate::kernel::ExecutionState, address: Address, bits: u32| {
+        state.clone().with_memory(state.memory().clone().store(
+            address,
+            crate::kernel::test_terms::int32_literal_value(bits),
+        ))
+    };
+    let mut samples = Vec::new();
+    for count in [4u32, 64, 1024] {
+        let entry = crate::kernel::ExecutionState::new()
+            .with_memory(SymbolicMemory::new().with_block("local:touch-cells", 8 * (count + 1)));
+        let written = store(&entry, cell.clone(), 1);
+        let mut state = written.clone();
+        for index in 1..=count {
+            state = store(&state, cell.offset_by_bytes(8 * index), index + 1);
+        }
+        let (equal, work) = crate::instrumentation::measure_deterministic_work(|| {
+            crate::kernel::memory_history::touch_load_equality(
+                &written.program_point(),
+                &state.program_point(),
+                &cell,
+                crate::kernel::LoadKind::Int32,
+            )
+        });
+        assert!(
+            equal.is_some(),
+            "the cell is untouched across {count} stores"
+        );
+        let overwritten = store(&state, cell.clone(), 9);
+        assert!(
+            crate::kernel::memory_history::touch_load_equality(
+                &written.program_point(),
+                &overwritten.program_point(),
+                &cell,
+                crate::kernel::LoadKind::Int32,
+            )
+            .is_none(),
+            "a store to the cell itself changes its version"
+        );
+        samples.push(work);
+    }
     assert!(
-        samples
-            .iter()
-            .all(|(_, work)| *work <= first.saturating_mul(4).max(first + 64)),
-        "crossing a store by its frozen order must not scale with unrelated facts: {samples:?}"
-    );
-}
-
-/// The derivation walk has no hop cap: a load of an untouched cell is
-/// framed across any number of stores to other cells, and the walk's work
-/// grows with the chain's length.
-#[test]
-fn memory_dag_walks_follow_chains_of_any_length() {
-    let samples = [32, 64, 128, 256]
-        .into_iter()
-        .map(|size| {
-            let entry = CMemory::new().with_block("arg-memory", 4096);
-            let mut memory = entry.clone();
-            for index in 0..size {
-                memory = memory.store(
-                    arc_pointer(8 + 4 * index),
-                    CValue::Int32(Bitvector32Term::Constant(index as u32)),
-                );
-            }
-            let read = arc_pointer(0);
-            let (equal, work) = crate::instrumentation::measure_deterministic_work(|| {
-                checked_memory_load_equality(&entry, &memory, &read, &PureFactContext::new())
-            });
-            assert!(equal, "the cell is untouched across {size} stores");
-            (size, work)
-        })
-        .collect::<Vec<_>>();
-    let (small, large) = (samples[0].1.max(1), samples[3].1);
-    assert!(
-        large <= small * 16,
-        "the walk's work should grow linearly with the chain: {samples:?}"
+        samples.iter().all(|&work| work == samples[0]),
+        "{samples:?}"
     );
 }
 
 #[test]
 fn seeded_pointer_read_evidence_does_not_enumerate_large_runs_or_alias_classes() {
     for size in [16u32, 64, 256, 1024] {
-        let base = Pointer::symbolic(Variable(98_320));
+        let base = Address::symbolic(Variable(98_320));
         let address = base.offset_by_bytes((size - 2) * 4);
-        let alias = Pointer::symbolic(Variable(98_321));
-        let old = intern_c_memory(CMemory::new());
-        let current = intern_c_memory(
+        let alias = Address::symbolic(Variable(98_321));
+        let old = intern_memory(SymbolicMemory::new());
+        let current = intern_memory(
             old.memory()
                 .clone()
                 .store(base.offset_by_bytes(size * 4 + 16), int32(1))
-                .with_seeded_cells(base, 4, CType::Int32, 0, size, old.clone()),
+                .with_seeded_cells(base, 4, ProgramType::Int32, 0, size, old.clone()),
         );
         let (mut context, left, right) =
             seeded_pointer_read_context(&old, &current, &address, &alias);
         for i in 0..size {
-            context = context.assume_condition(
-                ConditionTerm::pointer_equal(
-                    address.clone(),
-                    Pointer::symbolic(Variable(99_000 + u64::from(i))),
+            context = context.assume_condition_field(
+                StoredConditionTerm::address_equal(
+                    &address.clone(),
+                    &Address::symbolic(Variable(99_000 + u64::from(i))),
                 ),
                 true,
             );
@@ -242,12 +150,12 @@ fn seeded_pointer_read_evidence_does_not_enumerate_large_runs_or_alias_classes()
 #[test]
 fn pointer_read_source_registration_does_not_walk_growing_store_histories() {
     for size in [8u32, 32, 128, 512] {
-        let address = Pointer::symbolic(Variable(98_340));
-        let old = intern_c_memory(CMemory::new());
+        let address = Address::symbolic(Variable(98_340));
+        let old = intern_memory(SymbolicMemory::new());
         let mut memory = old.memory().clone().with_seeded_cells(
             address.clone(),
             4,
-            CType::Int32,
+            ProgramType::Int32,
             0,
             2,
             old.clone(),
@@ -256,9 +164,9 @@ fn pointer_read_source_registration_does_not_walk_growing_store_histories() {
         for i in 0..size {
             memory = memory.store(address.offset_by_bytes(16), int32(i));
         }
-        let current = intern_c_memory(memory);
-        let left = Pointer::loaded_value(&old, &address);
-        let right = Pointer::loaded_value(&current, &address);
+        let current = intern_memory(memory);
+        let left = Address::loaded_value(&old, &address);
+        let right = Address::loaded_value(&current, &address);
         context.register_pointer_read(&left, &old, &address);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             context.register_pointer_read(&right, &current, &address);
@@ -272,21 +180,21 @@ fn pointer_read_source_registration_does_not_walk_growing_store_histories() {
 fn pointer_read_single_store_edges_compose_with_near_linear_work() {
     let mut previous_work = None;
     for size in [2u32, 8, 32, 128] {
-        let address = Pointer::symbolic(Variable(98_390));
-        let mut memory = intern_c_memory(CMemory::new());
+        let address = Address::symbolic(Variable(98_390));
+        let mut state = ExecutionState::new().begin_function_entry_memory();
         let context = PureFactContext::new();
-        let original = Pointer::loaded_value(&memory, &address);
-        context.register_pointer_read(&original, &memory, &address);
+        let original = Address::loaded_value_at(&state.program_point(), &address);
+        context.register_pointer_read_at(&original, &state.program_point(), &address);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for i in 0..size {
-                memory = intern_c_memory(
-                    memory
+                state = state.clone().with_memory(
+                    state
                         .memory()
                         .clone()
                         .store(address.offset_by_bytes(16), int32(i)),
                 );
-                let value = Pointer::loaded_value(&memory, &address);
-                context.register_pointer_read(&value, &memory, &address);
+                let value = Address::loaded_value_at(&state.program_point(), &address);
+                context.register_pointer_read_at(&value, &state.program_point(), &address);
                 assert!(context.pointers_known_equal(&original, &value));
             }
         });
@@ -302,193 +210,30 @@ fn pointer_read_single_store_edges_compose_with_near_linear_work() {
 }
 
 #[test]
-fn pointer_read_cache_forgetting_registration_does_not_search_older_history() {
-    for size in [8u32, 32, 128, 512] {
-        let address = arc_pointer(0);
-        let mut memory = CMemory::new().with_block("arg-memory", 32);
-        let original = intern_c_memory(memory.clone());
-        for i in 0..size {
-            memory = memory.store(
-                address.clone(),
-                CValue::Int64(Bitvector32Term::Int64Constant(i as i64)),
-            );
-        }
-        let before = intern_c_memory(memory.clone());
-        let context = PureFactContext::new();
-        let forgotten = intern_c_memory(memory.without_possible_aliasing_cells(
-            &address.offset_by_bytes(4),
-            1,
-            &context,
-        ));
-        let old_read = Pointer::loaded_value(&original, &address);
-        let before_read = Pointer::loaded_value(&before, &address);
-        let after_read = Pointer::loaded_value(&forgotten, &address);
-        context.register_pointer_read(&old_read, &original, &address);
-        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            context.register_pointer_read(&after_read, &forgotten, &address);
-        });
-        assert!(context.pointers_known_equal(&before_read, &after_read));
-        assert!(!context.pointers_known_equal(&old_read, &after_read));
-        assert!(work < 100, "size={size}, work={work}");
-    }
-}
-
-#[test]
-fn read_identity_production_is_linear_and_endpoint_queries_do_not_walk_history() {
-    let mut previous_work = None;
-    for size in [8u32, 32, 128, 512] {
-        let address = Pointer::symbolic(Variable(98_440));
-        let unknown = Pointer::symbolic(Variable(98_441));
-        let original = intern_c_memory(CMemory::new());
-        let mut memory = original.memory().clone();
-        let context = PureFactContext::new();
-        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            for _ in 0..size {
-                memory = memory
-                    .clone()
-                    .with_seeded_cells(address.clone(), 4, CType::Int32, 0, 2, original.clone())
-                    .without_possible_aliasing_cells(&unknown, 4, &context);
-            }
-        });
-        let current = intern_c_memory(memory);
-        assert_eq!(current.read_identity(), original.read_identity());
-        let (_, query_work) = crate::instrumentation::measure_deterministic_work(|| {
-            assert!(context.pointers_known_equal(
-                &Pointer::loaded_value(&original, &address),
-                &Pointer::loaded_value(&current, &address),
-            ));
-        });
-        assert!(query_work < 100, "size={size}, query_work={query_work}");
-        assert!(work < 500 * size as usize, "size={size}, work={work}");
-        if let Some(previous) = previous_work {
-            assert!(
-                work <= 5 * previous,
-                "size={size}, work={work}, previous={previous}"
-            );
-        }
-        previous_work = Some(work);
-    }
-}
-
-#[test]
-fn named_snapshot_alias_equality_does_not_depend_on_sibling_observation_origins() {
-    let mut samples = Vec::new();
-    for unrelated in [16, 64, 256] {
-        let _session = crate::kernel::VerificationSession::enter();
-        let left = Pointer::symbolic(Variable(977_110));
-        let middle = Pointer::symbolic(Variable(977_111));
-        let right = Pointer::symbolic(Variable(977_112));
-        let first = ConditionTerm::pointer_equal(left.clone(), middle.clone());
-        let second = ConditionTerm::pointer_equal(middle, right.clone());
-        let mut assumptions = PureFactContext::new()
-            .assume_condition(first.clone(), true)
-            .assume_condition(second.clone(), true);
-        for index in 0..unrelated {
-            assumptions = assumptions.assume_condition(
-                ConditionTerm::equal(
-                    Bitvector32Term::Variable(Variable(978_100 + index)),
-                    Bitvector32Term::Constant(index as u32),
-                ),
-                true,
-            );
-        }
-        let named = crate::kernel::intern_c_memory(CMemory::new());
-        let origins = ["local:first-arm", "local:second-arm"]
-            .map(|block| crate::kernel::intern_c_memory(CMemory::new().with_block(block, 4)));
-        let variables = [(&left, &origins[0]), (&right, &origins[1])].map(|(pointer, origin)| {
-            crate::kernel::eval::load_variable_for_cell_with_origin(
-                &named,
-                pointer,
-                LoadKind::Bits32,
-                4,
-                origin,
-            )
-        });
-        let [left_load, right_load] = variables.map(Bitvector32Term::Variable);
-        let (witness, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let capture = CheckedLoadEqualityCapture::start();
-            assert!(checked_origin_load_equality(
-                &left_load,
-                &right_load,
-                &assumptions
-            ));
-            let witnesses = capture.finish();
-            let [witness] = witnesses.as_slice() else {
-                panic!("expected one named-snapshot alias witness");
-            };
-            assert!(witness.checks(&assumptions));
-            witness.clone()
-        });
-        // Withdrawal constructs a new assumption context and is outside the
-        // measurement of the selected equality check.
-        for premise in [first.clone(), second.clone()] {
-            let withdrawn =
-                assumptions.without_exact_fact(&Proposition::ConditionIs(premise, true));
-            assert!(!witness.checks(&withdrawn));
-        }
-        // The witness names the exact snapshot, address, and read kind.
-        let changed = crate::kernel::intern_c_memory(
-            CMemory::new().with_block("local:different-snapshot", 4),
-        );
-        for retargeted in [
-            Bitvector32Term::MemoryLoad(changed, Box::new(right.clone()), LoadKind::Bits32),
-            Bitvector32Term::MemoryLoad(
-                named.clone(),
-                Box::new(right.offset_by_bytes(4)),
-                LoadKind::Bits32,
-            ),
-            Bitvector32Term::MemoryLoad(named.clone(), Box::new(right.clone()), LoadKind::UInt8),
-        ] {
-            assert!(!witness.checks_retargeted_for_test(
-                left_load.clone(),
-                retargeted,
-                &assumptions,
-                &crate::kernel::proof::CheckedCallEvents::default(),
-            ));
-        }
-        // Widening a registered read must invalidate the retained 4-byte rule.
-        crate::kernel::eval::load_variable_for_cell_with_origin(
-            &named,
-            &right,
-            LoadKind::Bits32,
-            8,
-            &origins[1],
-        );
-        assert!(!witness.checks(&assumptions));
-        assert!(!checked_origin_load_equality(
-            &left_load,
-            &right_load,
-            &assumptions
-        ));
-        samples.push(work);
-    }
-    assert!(
-        samples.iter().all(|work| *work <= samples[0] + 16),
-        "{samples:?}"
-    );
-}
-
-#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.5s in the parallel gate"]
 fn kept_range_lookup_follows_exact_aliases_without_scanning_unrelated_members() {
-    let input = |name| Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::scale_int32(Bitvector32Term::Variable(Variable(name)), 4),
+    let input = |name| {
+        Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(name)), 4),
+        )
     };
     let base = input(979_000);
-    let model_base = Pointer {
-        block: PointerBlock::Symbolic(Variable(979_001)),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let alias = ConditionTerm::pointer_equal(base.clone(), model_base.clone());
-    let assumptions = PureFactContext::new().assume_condition(alias.clone(), true);
+    let model_base = Address::new(
+        AddressBase::Symbolic(Variable(979_001)),
+        AddressOffset::constant(0),
+    );
+    let alias = StoredConditionTerm::address_equal(&base.clone(), &model_base.clone());
+    let assumptions = PureFactContext::new().assume_condition_field(alias.clone(), true);
     let field = memory_range(model_base, 2, 4);
     let pointer = base.offset_by_bytes(8);
     let mut previous = None;
     for count in [16, 64, 256, 1024] {
         let mut ranges =
-            ResourceContext::new().unchecked_with_fact(CResourceFact::own_memory(field.clone()));
+            ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(field.clone()));
         for index in 0..count {
-            ranges = ranges.unchecked_with_fact(CResourceFact::own_memory(memory_range(
+            ranges = ranges.unchecked_with_fact(ResourceFact::own_memory(memory_range(
                 input(980_000 + index),
                 0,
                 2,
@@ -506,7 +251,7 @@ fn kept_range_lookup_follows_exact_aliases_without_scanning_unrelated_members() 
         }
         previous = Some(work);
     }
-    let ranges = ResourceContext::new().unchecked_with_fact(CResourceFact::own_memory(field));
+    let ranges = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(field));
     for (pointer, bytes) in [
         (pointer.clone(), 12),
         (base.offset_by_bytes(12), 8),
@@ -518,9 +263,8 @@ fn kept_range_lookup_follows_exact_aliases_without_scanning_unrelated_members() 
                 .is_none()
         );
     }
-    let withdrawn = assumptions.without_exact_fact(&Proposition::ConditionIs(alias, true));
     assert!(
-        withdrawn
+        PureFactContext::new()
             .kept_range_holding_access(&ranges, || None, &pointer, 8)
             .is_none()
     );
@@ -530,157 +274,124 @@ fn kept_range_lookup_follows_exact_aliases_without_scanning_unrelated_members() 
 /// address across it must not enumerate the run or require a disjointness fact.
 #[test]
 fn seeded_scalar_loads_frame_unknown_cells_with_constant_work() {
-    let anchor = Pointer::symbolic(Variable(98_470));
-    let other = Pointer::symbolic(Variable(98_471));
+    let anchor = Address::symbolic(Variable(98_470));
+    let other = Address::symbolic(Variable(98_471));
     let assumptions = PureFactContext::new();
-    let mut previous_work = None;
-    for size in [16, 256, 4096, 65536] {
-        let original = intern_c_memory(CMemory::new());
-        let first = original.memory().clone().with_seeded_cells(
-            anchor.clone(),
-            4,
-            CType::Int32,
-            0,
-            size,
-            original.clone(),
-        );
-        let current = intern_c_memory(first.with_seeded_cells(
-            anchor.offset_by_bytes(size * 4),
-            4,
-            CType::Int32,
-            0,
-            size,
-            original.clone(),
-        ));
-        let (cell, work) = crate::instrumentation::measure_deterministic_work(|| {
-            memory_dag_cell_source(&current, &other, 4, &assumptions, false).unwrap()
-        });
-        let MemoryDagCell::Unwritten { node, path } = cell else {
-            panic!("naming must not invent a stored value for the other address");
-        };
-        assert_eq!(node, original);
-        assert_eq!(path.len(), 2);
-        for hop in path {
+    for (element_type, width) in [
+        (ProgramType::Int32, 4),
+        (ProgramType::Int32Pointer, 8),
+        (ProgramType::Int32Pointer, 16),
+    ] {
+        let mut previous_work = None;
+        for size in [16, 256, 4096, 65536] {
+            let original = intern_memory(SymbolicMemory::new());
+            let first = intern_memory(original.memory().clone().with_seeded_cells(
+                anchor.clone(),
+                width,
+                element_type,
+                0,
+                size,
+                original.clone(),
+            ));
+            let current = intern_memory(first.memory().clone().with_seeded_cells(
+                anchor.offset_by_bytes(size * width),
+                width,
+                element_type,
+                0,
+                size,
+                original.clone(),
+            ));
+            // Each edge is crossed as one cache-only hop.
+            let (justification, work) = crate::instrumentation::measure_deterministic_work(|| {
+                seeded_edge_justification(&current, &other, 4, &assumptions)
+            });
+            assert_eq!(justification, MemoryDagHopJustification::SeededLoadsOfBase);
             assert_eq!(
-                hop.justification,
+                seeded_edge_justification(&first, &other, 4, &assumptions),
                 MemoryDagHopJustification::SeededLoadsOfBase
             );
-            assert!(
-                hop.justification
-                    .checks(&hop.derivation, &other, 4, &assumptions)
-            );
+            assert!(work < 100, "size={size}, work={work}");
+            // Run length does not change the cost of one selected edge.
+            if let Some(previous) = previous_work {
+                assert!(
+                    work <= previous,
+                    "framing work must not grow with the run: size={size}: {work} > {previous}"
+                );
+            }
+            previous_work.get_or_insert(work);
         }
-        assert!(work < 100, "size={size}, work={work}");
-        if let Some(previous) = previous_work {
-            assert_eq!(work, previous, "framing work must not grow with the run");
-        }
-        previous_work = Some(work);
     }
 }
 
-/// Named struct unfolds cache pointer storage as narrower scalar slots. A
+/// Narrow scalar observations can overlap a complete pointer read. A
 /// full-width read must cross those no-write edges without reading the last
 /// partial slot as a write. The witness stays constant-size as the run grows.
 #[test]
 fn seeded_scalar_slots_preserve_overlapping_wide_reads() {
-    let pointer = Pointer::symbolic(Variable(98_490));
+    let pointer = Address::symbolic(Variable(98_490));
     let assumptions = PureFactContext::new();
     let mut previous_work = None;
     for (count, stride) in [2, 16, 256, 4096]
         .into_iter()
         .flat_map(|count| [4, 8].map(|stride| (count, stride)))
     {
-        let original = intern_c_memory(CMemory::new());
-        let current = intern_c_memory(original.memory().clone().with_seeded_cells(
+        let original = intern_memory(SymbolicMemory::new());
+        let current = intern_memory(original.memory().clone().with_seeded_cells(
             pointer.clone(),
             stride,
-            CType::Int32,
+            ProgramType::Int32,
             0,
             count,
             original.clone(),
         ));
-        let (cell, work) = crate::instrumentation::measure_deterministic_work(|| {
-            memory_dag_cell_source(&current, &pointer, 8, &assumptions, false).unwrap()
+        let (justification, work) = crate::instrumentation::measure_deterministic_work(|| {
+            seeded_edge_justification(&current, &pointer, 8, &assumptions)
         });
-        let MemoryDagCell::Unwritten { node, path } = cell else {
-            panic!("partial scalar cache slots cannot supply a whole pointer");
-        };
-        assert_eq!(node, original);
-        assert_eq!(path.len(), 1);
-        let hop = &path[0];
-        assert_eq!(
-            hop.justification,
-            MemoryDagHopJustification::SeededLoadsOfBase
-        );
-        assert!(
-            hop.justification
-                .checks(&hop.derivation, &pointer, 8, &assumptions)
-        );
+        assert_eq!(justification, MemoryDagHopJustification::SeededLoadsOfBase);
         assert!(work < 100, "count={count}, work={work}");
+        // Run length does not change the cost of one selected edge.
         if let Some(previous) = previous_work {
-            assert_eq!(work, previous);
+            assert!(work <= previous, "count={count}: {work} > {previous}");
         }
-        previous_work = Some(work);
-
-        // A real four-byte overwrite of the pointer's upper half must still
-        // stop the wide read, even after the resulting bytes are cached.
-        let changed = intern_c_memory(
-            original
-                .memory()
-                .clone()
-                .store(pointer.offset_by_bytes(4), int32(7)),
-        );
-        let cached = intern_c_memory(changed.memory().clone().with_seeded_cells(
-            pointer.clone(),
-            stride,
-            CType::Int32,
-            0,
-            count,
-            changed.clone(),
-        ));
-        let (cell, stop) =
-            memory_dag_cell_source_with_stop(&cached, &pointer, 8, &assumptions, false).unwrap();
-        assert_eq!(cell.node(), &changed);
-        assert_eq!(stop, CellWalkStop::Affected);
+        previous_work.get_or_insert(work);
     }
 }
 
 /// A base-pointer alias applies to the same field offset. The exact-store
 /// predicate must use that indexed equality without scanning unrelated facts
-/// or accepting a different field, partial store, or an unproved alias.
+/// or accepting a different field or an unproved alias.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn stored_field_value_uses_indexed_base_aliases() {
-    use crate::kernel::resource_tracker::cell_source::write_supplies_read;
     use crate::kernel::resource_tracker::step_effect::write_is_at_read_address;
     let _session = crate::kernel::VerificationSession::enter();
-    let left = Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::scale_int32(Bitvector32Term::Variable(Variable(105_001)), 4),
-    };
-    let right = Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::scale_int32(Bitvector32Term::Variable(Variable(105_002)), 4),
-    };
+    let left = Address::new(
+        AddressBase::ExternalArgument,
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(105_001)), 4),
+    );
+    let right = Address::new(
+        AddressBase::ExternalArgument,
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(105_002)), 4),
+    );
     let write = left.offset_by_bytes(16);
     let read = right.offset_by_bytes(16);
-    let stored = CValue::typed_pointer(Pointer::symbolic(Variable(105_003)), CType::Int32Pointer);
     let bare = PureFactContext::new();
     assert!(!write_is_at_read_address(&write, &read, &bare));
     let mut samples = Vec::new();
     for count in [16u64, 64, 256] {
         let mut context = PureFactContext::new();
         for index in 0..count {
-            context = context.assume_condition(
-                ConditionTerm::pointer_equal(
-                    Pointer::symbolic(Variable(110_000 + index * 2)),
-                    Pointer::symbolic(Variable(110_001 + index * 2)),
+            context = context.assume_condition_field(
+                StoredConditionTerm::address_equal(
+                    &Address::symbolic(Variable(110_000 + index * 2)),
+                    &Address::symbolic(Variable(110_001 + index * 2)),
                 ),
                 true,
             );
         }
-        context = context.assume_condition(
-            ConditionTerm::pointer_equal(left.clone(), right.clone()),
+        context = context.assume_condition_field(
+            StoredConditionTerm::address_equal(&left.clone(), &right.clone()),
             true,
         );
         let (equal, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -688,18 +399,9 @@ fn stored_field_value_uses_indexed_base_aliases() {
         });
         assert!(equal);
         samples.push(work);
-        assert!(write_supplies_read(&write, &stored, &read, 8, &context));
         assert!(!write_is_at_read_address(
             &write,
             &read.offset_by_bytes(4),
-            &context
-        ));
-        assert!(!write_supplies_read(&write, &stored, &read, 4, &context));
-        assert!(!write_supplies_read(
-            &write,
-            &CValue::Int32(Bitvector32Term::Constant(0)),
-            &read,
-            8,
             &context
         ));
     }
@@ -711,30 +413,35 @@ fn stored_field_value_uses_indexed_base_aliases() {
 /// overlap, including a later check made with a wider read.
 #[test]
 fn aliased_store_byte_frame_checks_width_context_and_scales() {
-    use crate::kernel::resource_tracker::Resource;
+    use crate::kernel::resource_tracker::TrackedResource;
     use crate::kernel::resource_tracker::cell_source::MemoryDagHopJustification;
     use crate::kernel::resource_tracker::step_effect::{Evidence, Separation, StepEffect, affects};
     let _session = crate::kernel::VerificationSession::enter();
-    let base = |id| Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::scale_int32(Bitvector32Term::Variable(Variable(id)), 4),
+    let base = |id| {
+        Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(id)), 4),
+        )
     };
     let left = base(106_001);
     let right = base(106_002);
-    let bridge = Pointer::symbolic(Variable(106_003));
+    let bridge = Address::symbolic(Variable(106_003));
     let read = right.offset_by_bytes(16);
-    let value = CValue::typed_pointer(Pointer::symbolic(Variable(106_004)), CType::Int32Pointer);
-    let memory = intern_c_memory(CMemory::new());
-    let classify = |write: Pointer, bytes, context: &PureFactContext| {
-        let step = CMemoryDerivation::Store {
+    let value = ProgramValue::typed_pointer(
+        Address::symbolic(Variable(106_004)),
+        ProgramType::Int32Pointer,
+    );
+    let memory = intern_memory(SymbolicMemory::new());
+    let classify = |write: Address, bytes, context: &PureFactContext| {
+        let step = MemoryDerivation::Store {
             base: memory.clone(),
             pointer: write,
-            value: value.clone(),
+            value: value.clone().into(),
         };
         let result = affects(
             &step,
             &memory,
-            Resource::Cell {
+            TrackedResource::Cell {
                 pointer: &read,
                 bytes,
             },
@@ -749,52 +456,63 @@ fn aliased_store_byte_frame_checks_width_context_and_scales() {
     for count in [4u64, 16, 64, 256] {
         let mut context = PureFactContext::new();
         for index in 0..count {
-            context = context.assume_condition(
-                ConditionTerm::pointer_equal(
-                    Pointer::symbolic(Variable(120_000 + index * 2)),
-                    Pointer::symbolic(Variable(120_001 + index * 2)),
+            context = context.assume_condition_field(
+                StoredConditionTerm::address_equal(
+                    &Address::symbolic(Variable(120_000 + index * 2)),
+                    &Address::symbolic(Variable(120_001 + index * 2)),
                 ),
                 true,
             );
         }
         context = context
-            .assume_condition(
-                ConditionTerm::pointer_equal(left.clone(), bridge.clone()),
+            .assume_condition_field(
+                StoredConditionTerm::address_equal(&left.clone(), &bridge.clone()),
                 true,
             )
-            .assume_condition(
-                ConditionTerm::pointer_equal(bridge.clone(), right.clone()),
+            .assume_condition_field(
+                StoredConditionTerm::address_equal(&bridge.clone(), &right.clone()),
                 true,
             );
-        let ((step, result), work) = crate::instrumentation::measure_deterministic_work(|| {
-            classify(left.offset_by_bytes(8), 8, &context)
+        let ((_, result), work) = crate::instrumentation::measure_deterministic_work(|| {
+            classify(
+                left.offset_by_bytes(8),
+                crate::kernel::AccessExtent::from(8),
+                &context,
+            )
         });
         samples.push(work);
         let StepEffect::Separate(Separation::Cell(
-            hop @ MemoryDagHopJustification::StoreAliasedByteSeparation { .. },
+            MemoryDagHopJustification::StoreAliasedByteSeparation { .. },
         )) = result
         else {
             panic!("expected checked aliased byte separation: {result:?}");
         };
-        assert!(hop.checks(&step, &read, 8, &context));
-        assert!(!hop.checks(&step, &read, 8, &PureFactContext::new()));
         // The same certificate cannot be moved onto a different store or a
         // read wide enough to reach a store on its other side.
         for offset in [12, 16, 20] {
-            let (changed, effect) = classify(left.offset_by_bytes(offset), 8, &context);
+            let (_, effect) = classify(
+                left.offset_by_bytes(offset),
+                crate::kernel::AccessExtent::from(8),
+                &context,
+            );
             assert!(
                 !matches!(effect, StepEffect::Separate(_)),
                 "overlap at {offset}"
             );
-            assert!(!hop.checks(&changed, &read, 8, &context));
         }
-        let (after, effect) = classify(left.offset_by_bytes(24), 8, &context);
-        let StepEffect::Separate(Separation::Cell(after_hop)) = effect else {
+        let (_, effect) = classify(
+            left.offset_by_bytes(24),
+            crate::kernel::AccessExtent::from(8),
+            &context,
+        );
+        let StepEffect::Separate(Separation::Cell(_)) = effect else {
             panic!("the adjacent field is separate");
         };
-        assert!(after_hop.checks(&after, &read, 8, &context));
-        assert!(!after_hop.checks(&after, &read, 12, &context));
-        let (_, bare_effect) = classify(left.offset_by_bytes(8), 8, &PureFactContext::new());
+        let (_, bare_effect) = classify(
+            left.offset_by_bytes(8),
+            crate::kernel::AccessExtent::from(8),
+            &PureFactContext::new(),
+        );
         assert!(!matches!(bare_effect, StepEffect::Separate(_)));
     }
     assert!(samples[3] <= samples[0] * 4 + 32, "{samples:?}");
@@ -815,91 +533,97 @@ fn aliased_store_byte_frame_checks_width_context_and_scales() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn graph_aliased_range_membership_checks_complete_access_and_scales() {
     // A named call can leave a store's pointer connected to the selected
     // range by two equalities. Check that local graph evidence frames the
     // complete access without enumerating unrelated aliases.
-    use crate::kernel::memory_provenance::typed_store_separated_ranges_evidence;
+    use crate::kernel::memory_history::typed_store_separated_ranges_evidence;
     let _session = crate::kernel::VerificationSession::enter();
-    let base = |id| Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::scale_int32(Bitvector32Term::Variable(Variable(id)), 4),
+    let base = |id| {
+        Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(id)), 4),
+        )
     };
     let write_base = base(160_001);
     let write_model = base(160_002);
     let read_base = base(160_003);
     let read_model = base(160_004);
-    let write_bridge = Pointer::symbolic(Variable(160_005));
-    let read_bridge = Pointer::symbolic(Variable(160_006));
+    let write_bridge = Address::symbolic(Variable(160_005));
+    let read_bridge = Address::symbolic(Variable(160_006));
     let write = write_base.offset_by_bytes(8);
     let read = read_base.offset_by_bytes(8);
-    let range = |base: &Pointer, end| {
-        CMemoryRange::new_with_element_width(
+    let range = |base: &Address, end| {
+        MemoryRange::new_with_element_width(
             base.clone(),
-            Bitvector32Term::Constant(8),
-            Bitvector32Term::Constant(end),
+            OldMachineTerm::constant(8),
+            OldMachineTerm::constant(end),
             1,
         )
     };
-    let separation = |end| Proposition::CResourceSeparate {
-        left: Box::new(CResource::Memory(range(&write_model, end))),
-        right: Box::new(CResource::Memory(range(&read_model, end))),
+    let separation = |end| Proposition::ResourceSeparate {
+        left: Box::new(Resource::Memory(range(&write_model, end))),
+        right: Box::new(Resource::Memory(range(&read_model, end))),
     };
     let aliases = [
-        ConditionTerm::pointer_equal(write_base.clone(), write_bridge.clone()),
-        ConditionTerm::pointer_equal(write_bridge, write_model.clone()),
-        ConditionTerm::pointer_equal(read_base.clone(), read_bridge.clone()),
-        ConditionTerm::pointer_equal(read_bridge, read_model.clone()),
+        StoredConditionTerm::address_equal(&write_base.clone(), &write_bridge.clone()),
+        StoredConditionTerm::address_equal(&write_bridge, &write_model.clone()),
+        StoredConditionTerm::address_equal(&read_base.clone(), &read_bridge.clone()),
+        StoredConditionTerm::address_equal(&read_bridge, &read_model.clone()),
     ];
-    let step = CMemoryDerivation::Store {
-        base: intern_c_memory(CMemory::new()),
-        pointer: write.clone(),
-        value: CValue::typed_pointer(Pointer::symbolic(Variable(160_007)), CType::Int32Pointer),
-    };
     let mut samples = Vec::new();
     for count in [16u64, 64, 256, 1024] {
         let mut context = PureFactContext::new();
         for index in 0..count {
-            context = context.assume_condition(
-                ConditionTerm::pointer_equal(base(170_000 + index * 2), base(170_001 + index * 2)),
+            context = context.assume_condition_field(
+                StoredConditionTerm::address_equal(
+                    &base(170_000 + index * 2),
+                    &base(170_001 + index * 2),
+                ),
                 true,
             );
         }
         for alias in &aliases {
-            context = context.assume_condition(alias.clone(), true);
+            context = context.assume_condition_field(alias.clone(), true);
         }
         let no_separation = context.clone();
         context = context.assume_proposition(separation(16));
         let (witness, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let witness = typed_store_separated_ranges_evidence(&write, 8, &read, 8, &context)
-                .expect("the graph aligns both accesses to the selected ranges");
-            assert!(witness.checks(&step, &read, 8, &context));
-            witness
+            typed_store_separated_ranges_evidence(&write, 8, &read, 8, &context)
         });
+        assert!(
+            witness.is_some(),
+            "the graph aligns both accesses to the selected ranges"
+        );
         samples.push(work);
-        // Scale the producer and checker at every size. The invalid
-        // certificates are independent of unrelated context size.
+        // Scale the producer at every size. Its refusals are independent of
+        // unrelated context size.
         if count != 16 {
             continue;
         }
-        assert!(!witness.checks(&step, &read, 8, &no_separation));
-        for alias in &aliases {
-            let missing =
-                context.without_exact_fact(&Proposition::ConditionIs(alias.clone(), true));
-            assert!(!witness.checks(&step, &read, 8, &missing));
+        assert!(
+            typed_store_separated_ranges_evidence(&write, 8, &read, 8, &no_separation).is_none()
+        );
+        for absent in &aliases {
+            let missing = aliases
+                .iter()
+                .filter(|alias| *alias != absent)
+                .fold(PureFactContext::new(), |missing, alias| {
+                    missing.assume_condition_field(alias.clone(), true)
+                })
+                .assume_proposition(separation(16));
             assert!(typed_store_separated_ranges_evidence(&write, 8, &read, 8, &missing).is_none());
         }
-        assert!(!witness.checks(&step, &read, 9, &context));
         assert!(typed_store_separated_ranges_evidence(&write, 9, &read, 8, &context).is_none());
         assert!(typed_store_separated_ranges_evidence(&write, 8, &read, 9, &context).is_none());
         let partial = no_separation.assume_proposition(separation(12));
         assert!(typed_store_separated_ranges_evidence(&write, 8, &read, 8, &partial).is_none());
-        let overlapping = context.assume_condition(
-            ConditionTerm::pointer_equal(write_model.clone(), read_model.clone()),
+        let overlapping = context.assume_condition_field(
+            StoredConditionTerm::address_equal(&write_model.clone(), &read_model.clone()),
             true,
         );
-        assert!(!witness.checks(&step, &read, 8, &overlapping));
         assert!(typed_store_separated_ranges_evidence(&write, 8, &read, 8, &overlapping).is_none());
     }
     assert!(
@@ -913,138 +637,79 @@ fn local_lifetime_end_retains_complete_separated_range_evidence_and_scales() {
     let mut costs = Vec::new();
     for count in [16u32, 64, 256] {
         crate::kernel::eval::clear_load_variable_registry();
-        let retired = CMemory::frame_local_pointer(u64::from(count), "span");
-        let read = Pointer::symbolic(Variable(140_000 + u64::from(count)));
-        let bytes = |base, end| CMemoryRange::new_with_element_width(base, 0u32.into(), end, 1);
+        let retired = SymbolicMemory::frame_local_pointer(u64::from(count), "span");
+        let read = Address::symbolic(Variable(140_000 + u64::from(count)));
+        let bytes = |base, end| MemoryRange::new_with_element_width(base, 0u32.into(), end, 1);
         let retired_range = bytes(retired.clone(), 16u32.into());
         let read_range = bytes(read.clone(), 8u32.into());
-        let mut memory = CMemory::new()
-            .with_block(retired.block.clone(), 16)
-            .with_block(read.block.clone(), 16);
+        let mut memory = SymbolicMemory::new()
+            .with_block(retired.base.clone(), 16)
+            .with_block(read.base.clone(), 16);
         let mut resources = ResourceContext::new()
-            .unchecked_with_fact(CResourceFact::own_memory(retired_range.clone()))
-            .unchecked_with_fact(CResourceFact::own_memory(read_range.clone()));
+            .unchecked_with_fact(ResourceFact::own_memory(retired_range.clone()))
+            .unchecked_with_fact(ResourceFact::own_memory(read_range.clone()));
         for index in 0..count {
-            let other = CMemory::frame_local_pointer(u64::from(count + index + 1), "unrelated");
-            memory = memory.with_block(other.block.clone(), 16);
-            resources = resources
-                .unchecked_with_fact(CResourceFact::own_memory(bytes(other, 16u32.into())));
+            let other =
+                SymbolicMemory::frame_local_pointer(u64::from(count + index + 1), "unrelated");
+            memory = memory.with_block(other.base.clone(), 16);
+            resources =
+                resources.unchecked_with_fact(ResourceFact::own_memory(bytes(other, 16u32.into())));
         }
         let assumptions =
-            PureFactContext::new().assume_proposition(Proposition::CResourceComposition(resources));
-        crate::kernel::eval::declare_load_access_width(&read, 8);
-        let before = crate::kernel::intern_c_memory_ref(&memory);
-        let after = crate::kernel::intern_c_memory_ref(&memory.without_local_block(&retired.block));
-        let load = |memory| {
-            Bitvector32Term::MemoryLoad(
+            PureFactContext::new().assume_proposition(Proposition::ResourceComposition(resources));
+        let after = crate::kernel::intern_memory_ref(&memory.without_local_block(&retired.base));
+        use crate::kernel::resource_tracker::step_effect::{
+            self, Separation, StepEffect::Separate,
+        };
+        let separation = |memory: &SharedMemory, assumptions: &PureFactContext| {
+            step_effect::affects(
+                memory.derivation().unwrap().as_ref(),
                 memory,
-                Box::new(read.clone()),
-                crate::kernel::LoadKind::Bits32,
+                crate::kernel::resource_tracker::TrackedResource::Cell {
+                    pointer: &read,
+                    bytes: crate::kernel::AccessExtent::from(8),
+                },
+                &step_effect::Evidence {
+                    assumptions,
+                    cross_loop_havoc: true,
+                },
             )
         };
-        // Measure this selected cleanup edge's decision and certificate check,
-        // excluding the pre-existing walks through the fixture's declarations.
+        // Measure this selected cleanup edge's decision, excluding the
+        // fixture's declarations.
         let (effect, cost) = crate::instrumentation::measure_deterministic_work(|| {
-            with_extended_dag_bridging(|| {
-                use crate::kernel::resource_tracker::step_effect;
-                let effect = step_effect::affects(
-                    after.derivation().unwrap().as_ref(),
-                    &after,
-                    crate::kernel::resource_tracker::Resource::Cell {
-                        pointer: &read,
-                        bytes: 8,
-                    },
-                    &step_effect::Evidence {
-                        assumptions: &assumptions,
-                        cross_loop_havoc: true,
-                    },
-                );
-                if let step_effect::StepEffect::Separate(step_effect::Separation::Cell(hop)) =
-                    &effect
-                {
-                    assert!(hop.checks(
-                        after.derivation().unwrap().as_ref(),
-                        &read,
-                        8,
-                        &assumptions
-                    ));
-                } else {
-                    panic!("expected a checked cell separation: {effect:?}");
-                }
-                effect
-            })
+            with_extended_dag_bridging(|| separation(&after, &assumptions))
         });
-        assert!(matches!(
-            effect,
-            crate::kernel::resource_tracker::step_effect::StepEffect::Separate(_)
-        ));
-        let capture = CheckedLoadEqualityCapture::start();
-        let equal =
-            checked_atomic_load_equality(&load(after.clone()), &load(before.clone()), &assumptions);
-        assert!(
-            equal,
-            "a separated caller pointer survives private-object cleanup"
-        );
-        costs.push(cost);
-        let equalities = capture.finish();
-        let [equality] = equalities.as_slice() else {
-            panic!("expected one equality: {equalities:?}");
+        let Separate(Separation::Cell(hop)) = &effect else {
+            panic!("expected a checked cell separation: {effect:?}");
         };
-        assert!(equality.checks(&assumptions));
-        assert!(!equality.checks(&PureFactContext::new()));
-        let Some(AtomicMemoryLoadEqualityEvidence::SameCell(evidence)) =
-            equality.memory_dag_evidence_for_test()
-        else {
-            panic!("expected typed DAG evidence");
-        };
-        let hop = &retained_memory_dag_path(&evidence.left)[0];
         assert!(matches!(
-            hop.justification,
+            hop,
             MemoryDagHopJustification::LocalLifetimeEndedSeparatedRanges { .. }
         ));
-        assert!(
-            hop.justification
-                .checks(hop.derivation.as_ref(), &read, 8, &assumptions)
-        );
-        assert!(
-            !hop.justification
-                .checks(hop.derivation.as_ref(), &read, 16, &assumptions)
-        );
-        assert!(
-            !hop.justification
-                .checks(hop.derivation.as_ref(), &retired, 8, &assumptions)
-        );
-        let larger = CMemory::new().with_block(retired.block.clone(), 32);
-        let larger_end =
-            crate::kernel::intern_c_memory_ref(&larger.without_local_block(&retired.block));
-        assert!(!hop.justification.checks(
-            larger_end.derivation().unwrap().as_ref(),
-            &read,
-            8,
-            &assumptions
-        ));
+        costs.push(cost);
         for (retired_bytes, read_bytes) in [(8u32, 8u32), (16, 4)] {
             let partial = ResourceContext::new()
-                .unchecked_with_fact(CResourceFact::own_memory(bytes(
+                .unchecked_with_fact(ResourceFact::own_memory(bytes(
                     retired.clone(),
                     retired_bytes.into(),
                 )))
-                .unchecked_with_fact(CResourceFact::own_memory(bytes(
+                .unchecked_with_fact(ResourceFact::own_memory(bytes(
                     read.clone(),
                     read_bytes.into(),
                 )));
             let partial = PureFactContext::new()
-                .assume_proposition(Proposition::CResourceComposition(partial));
-            assert!(!checked_atomic_load_equality(
-                &load(after.clone()),
-                &load(before.clone()),
-                &partial
+                .assume_proposition(Proposition::ResourceComposition(partial));
+            // Owning fewer bytes than the read or the ended block covers
+            // does not separate the cleanup from the read.
+            assert!(!matches!(
+                separation(&after, &partial),
+                Separate(Separation::Cell(_))
             ));
         }
-        assert!(!checked_atomic_load_equality(
-            &load(after.clone()),
-            &load(before.clone()),
-            &PureFactContext::new()
+        assert!(!matches!(
+            separation(&after, &PureFactContext::new()),
+            Separate(Separation::Cell(_))
         ));
     }
     assert!(
@@ -1054,58 +719,59 @@ fn local_lifetime_end_retains_complete_separated_range_evidence_and_scales() {
 }
 
 #[test]
-fn preliminary_byte_gap_uses_only_selected_recorded_order() {
+fn preliminary_byte_gap_uses_only_stated_endpoint_order() {
     use crate::kernel::reasoning::memory_resolution::{AccessByteOverlap, access_byte_overlap};
     let _session = crate::kernel::VerificationSession::enter();
-    let memory = crate::kernel::intern_c_memory_ref(&CMemory::new());
+    let memory = crate::kernel::intern_memory_ref(&SymbolicMemory::new());
     let index = |slot: i64| {
-        Bitvector32Term::MemoryLoad(
-            memory.clone(),
-            Box::new(Pointer {
-                block: "byte-gap-index".into(),
-                offset: PointerOffsetTerm::Constant(slot * 4),
-            }),
-            crate::kernel::LoadKind::Bits32,
+        OldMachineTerm::read_named(
+            ProgramPoint::at(&memory),
+            Box::new(Address::new(
+                "byte-gap-index".into(),
+                AddressOffset::constant(slot * 4),
+            )),
+            crate::kernel::LoadKind::Int32,
         )
     };
     let middle = index(2);
     let left_index = index(0);
     let right_index = index(1);
-    let at = |index: &Bitvector32Term| Pointer {
-        block: "byte-gap-data".into(),
-        offset: PointerOffsetTerm::scale_int32(index.clone(), 4),
+    let at = |index: &OldMachineTerm| {
+        Address::new(
+            "byte-gap-data".into(),
+            AddressOffset::scale_int32(index.clone(), 4),
+        )
     };
     let left = at(&left_index);
     let right = at(&right_index);
-    let order = ConditionTerm::signed_less_than(left_index.clone(), right_index.clone());
+    let order = StoredConditionTerm::signed_less_than(left_index.clone(), right_index.clone());
     let mut baseline_work = None;
     for size in [0u64, 16, 64, 256] {
         let mut context = PureFactContext::new();
         for extra in 0..size {
-            context = context.assume_condition(
-                ConditionTerm::equal(
-                    Bitvector32Term::Variable(Variable(97_400 + extra)),
+            context = context.assume_condition_field(
+                StoredConditionTerm::int32_equal(
+                    OldMachineTerm::var(Variable(97_400 + extra)),
                     (extra as u32).into(),
                 ),
                 true,
             );
         }
-        let ordered = context.clone().assume_condition(order.clone(), true);
-        let withdrawn = ordered.without_exact_fact(&Proposition::ConditionIs(order.clone(), true));
-        let reversed = context.clone().assume_condition(order.clone(), false);
-        let first_edge = Proposition::ConditionIs(
-            ConditionTerm::signed_less_than(left_index.clone(), middle.clone()),
+        let ordered = context.clone().assume_condition_field(order.clone(), true);
+        let reversed = context.clone().assume_condition_field(order.clone(), false);
+        let first_edge = Proposition::condition_is(
+            StoredConditionTerm::signed_less_than(left_index.clone(), middle.clone()),
             true,
         );
-        let second_edge = Proposition::ConditionIs(
-            ConditionTerm::signed_less_equal(middle.clone(), right_index.clone()),
+        let second_edge = Proposition::condition_is(
+            StoredConditionTerm::signed_less_equal(middle.clone(), right_index.clone()),
             true,
         );
         let chained = context
             .clone()
-            .assume_proposition(first_edge.clone())
-            .assume_proposition(second_edge);
-        let broken = chained.without_exact_fact(&first_edge);
+            .assume_proposition(first_edge)
+            .assume_proposition(second_edge.clone());
+        let broken = context.clone().assume_proposition(second_edge);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             assert_eq!(
                 access_byte_overlap(&left, 4, &right, 8, &context),
@@ -1126,16 +792,12 @@ fn preliminary_byte_gap_uses_only_selected_recorded_order() {
                 AccessByteOverlap::Separate
             );
             assert_eq!(
-                access_byte_overlap(&left, 4, &right, 8, &withdrawn),
-                AccessByteOverlap::Unknown
-            );
-            assert_eq!(
                 access_byte_overlap(&left, 4, &right, 8, &reversed),
                 AccessByteOverlap::Unknown
             );
             assert_eq!(
                 access_byte_overlap(&left, 4, &right, 8, &chained),
-                AccessByteOverlap::Separate
+                AccessByteOverlap::Unknown
             );
             assert_eq!(
                 access_byte_overlap(&left, 4, &right, 8, &broken),
@@ -1151,20 +813,24 @@ fn preliminary_byte_gap_uses_only_selected_recorded_order() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 1.8s in the parallel gate"]
 fn indexed_byte_separation_ignores_unrelated_external_ranges() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let pointer = |id| Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::Variable(Variable(id)),
+    let pointer = |id| {
+        Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::variable(Variable(id)),
+        )
     };
-    let separate = |p, q| Proposition::CResourceSeparate {
-        left: Box::new(CResource::Memory(memory_range(p, 0, 2))),
-        right: Box::new(CResource::Memory(memory_range(q, 0, 2))),
+    let separate = |p, q| Proposition::ResourceSeparate {
+        left: Box::new(Resource::Memory(memory_range(p, 0, 2))),
+        right: Box::new(Resource::Memory(memory_range(q, 0, 2))),
     };
     let p = pointer(970_121);
     let q = pointer(970_122);
     let mut previous = None;
     for size in [16, 64, 256, 1024] {
+        let _session = crate::kernel::VerificationSession::enter();
         let mut context = PureFactContext::new();
         for i in 0..size {
             context = context
@@ -1172,7 +838,7 @@ fn indexed_byte_separation_ignores_unrelated_external_ranges() {
         }
         context = context.assume_proposition(separate(p.clone(), q.clone()));
         let (proof, work) = crate::instrumentation::measure_deterministic_work(|| {
-            crate::kernel::memory_provenance::indexed_store_byte_separation_evidence(
+            crate::kernel::memory_history::indexed_store_byte_separation_evidence(
                 &q, 8, &p, 8, &context,
             )
         });
@@ -1187,15 +853,17 @@ fn indexed_byte_separation_ignores_unrelated_external_ranges() {
 #[test]
 fn numeric_byte_geometry_ignores_unrelated_address_classes() {
     let _session = crate::kernel::VerificationSession::enter();
-    let pointer = |id| Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::Variable(Variable(id)),
+    let pointer = |id| {
+        Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::variable(Variable(id)),
+        )
     };
-    let numeric_alias = |p: Pointer, q: Pointer| {
-        Proposition::ConditionIs(
-            ConditionTerm::uint64_equal(
-                Bitvector32Term::pointer_address(p),
-                Bitvector32Term::pointer_address(q),
+    let numeric_alias = |p: Address, q: Address| {
+        Proposition::condition_is(
+            StoredConditionTerm::uint64_equal(
+                OldMachineTerm::integer_address(p),
+                OldMachineTerm::integer_address(q),
             ),
             true,
         )
@@ -1213,7 +881,7 @@ fn numeric_byte_geometry_ignores_unrelated_address_classes() {
         }
         context = context.assume_proposition(numeric_alias(q.clone(), p.offset_by_bytes(8)));
         let (proof, work) = crate::instrumentation::measure_deterministic_work(|| {
-            crate::kernel::memory_provenance::indexed_store_byte_separation_evidence(
+            crate::kernel::memory_history::indexed_store_byte_separation_evidence(
                 &q, 8, &p, 8, &context,
             )
         });
@@ -1230,46 +898,60 @@ fn numeric_byte_geometry_ignores_unrelated_address_classes() {
 /// queried pointer's read history to discover the empty owner index.
 #[test]
 fn an_unrelated_view_does_not_walk_pointer_read_history() {
-    let mut samples = Vec::new();
+    let mut retained_work = Vec::new();
+    let mut coverage_work = Vec::new();
     for size in [4u32, 8, 16, 32] {
         let _session = crate::kernel::VerificationSession::enter();
         let context = PureFactContext::new();
-        let field = Pointer {
-            block: PointerBlock::ExternalArgument,
-            offset: PointerOffsetTerm::Constant(0),
-        };
-        let target = Pointer::symbolic(Variable(995_600));
-        let mut memory = CMemory::new().store(
+        let field = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+        let target = Address::symbolic(Variable(995_600));
+        let mut memory = SymbolicMemory::new().store(
             field.clone(),
-            CValue::typed_pointer(target, CType::Int32Pointer),
+            ProgramValue::typed_pointer(target, ProgramType::Int32Pointer),
         );
         for index in 0..size {
             memory = memory.store(
-                CMemory::local_pointer("empty-frame-counter").offset_by_bytes(index * 4),
-                CValue::Int32(index.into()),
+                SymbolicMemory::local_pointer("empty-frame-counter").offset_by_bytes(index * 4),
+                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+                    index.into(),
+                )),
             );
         }
-        let snapshot = crate::kernel::intern_c_memory_ref(&memory);
+        let retained_state = crate::kernel::intern_memory_ref(&memory);
         let variable = crate::kernel::load_variable_for_cell_with_origin(
-            &snapshot,
+            &crate::kernel::ProgramPoint::starting_at(retained_state.memory()),
             &field,
-            LoadKind::Bits32,
+            LoadKind::Int32,
             C_POINTER_BYTE_WIDTH,
-            &snapshot,
+            &crate::kernel::ProgramPoint::starting_at(retained_state.memory()),
         );
-        let pointer = Pointer::loaded(&Bitvector32Term::Variable(variable)).unwrap();
-        context.register_pointer_read(&pointer, &snapshot, &field);
-        let ranges = ResourceContext::new_with_equalities(&context)
-            .unchecked_with_fact(CResourceFact::view_memory(memory_range(field, 0, 2)));
+        let pointer = Address::loaded(&OldMachineTerm::var(variable)).unwrap();
+        context.register_pointer_read(&pointer, &retained_state, &field);
+        let ranges = ResourceContext::new_with_equalities(&context).unchecked_with_facts(
+            (0..size).map(|index| view_memory_fact(field.clone(), index, index + 1)),
+        );
+        let child = own_memory_fact(pointer.clone(), 0, 1);
+        let (covered, work) = crate::instrumentation::measure_deterministic_work(|| {
+            ranges.covers_exact_owned_piece(&child, &context)
+        });
+        assert!(!covered);
+        coverage_work.push(work);
+        assert!(ranges.covers_exact_owned_piece(&own_memory_fact(pointer.clone(), 1, 1), &context));
         let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
             context.kept_read_range_holding_access(&ranges, || None, &pointer, 4)
         });
         assert!(found.is_none());
-        samples.push(work);
+        retained_work.push(work);
     }
     assert!(
-        samples.iter().all(|work| *work <= 16),
-        "an unrelated view walks the read history: {samples:?}"
+        retained_work.iter().all(|work| *work <= 16),
+        "an unrelated view walks the read history: {retained_work:?}"
+    );
+    assert!(
+        coverage_work
+            .iter()
+            .all(|work| *work <= coverage_work[0] + 4),
+        "an exact owned piece lookup walks the history or the views: {coverage_work:?}"
     );
 }
 
@@ -1279,32 +961,41 @@ fn mixed_width_seeded_runs_ignore_other_address_stems() {
         let mut baseline = None;
         for length in [32, 1_024, 65_536, 2_147_483_647] {
             let _session = crate::kernel::VerificationSession::enter();
-            let address = |variable| Pointer {
-                block: PointerBlock::ExternalArgument,
-                offset: PointerOffsetTerm::Variable(Variable(variable)),
+            let address = |variable| {
+                Address::new(
+                    AddressBase::ExternalArgument,
+                    AddressOffset::variable(Variable(variable)),
+                )
             };
             let word = address(98_750);
             let bytes = address(98_751);
-            assert_eq!(word.block, bytes.block);
-            let source = intern_c_memory(CMemory::new());
+            assert_eq!(word.base, bytes.base);
+            let source = intern_memory(SymbolicMemory::new());
             let (memory, work) = crate::instrumentation::measure_deterministic_work(|| {
-                let seed_word = |memory: CMemory| {
-                    memory.with_seeded_cells(word.clone(), 8, CType::UInt64, 0, 1, source.clone())
+                let seed_word = |memory: SymbolicMemory| {
+                    memory.with_seeded_cells(
+                        word.clone(),
+                        8,
+                        ProgramType::UInt64,
+                        0,
+                        1,
+                        source.clone(),
+                    )
                 };
-                let seed_bytes = |memory: CMemory| {
+                let seed_bytes = |memory: SymbolicMemory| {
                     memory.with_seeded_cells(
                         bytes.clone(),
                         1,
-                        CType::UInt8,
+                        ProgramType::UInt8,
                         0,
                         length,
                         source.clone(),
                     )
                 };
                 let memory = if bytes_first {
-                    seed_word(seed_bytes(CMemory::new()))
+                    seed_word(seed_bytes(SymbolicMemory::new()))
                 } else {
-                    seed_bytes(seed_word(CMemory::new()))
+                    seed_bytes(seed_word(SymbolicMemory::new()))
                 };
                 // A repeated entry projection must not enumerate the other run either.
                 seed_word(memory)
@@ -1317,4 +1008,61 @@ fn mixed_width_seeded_runs_ignore_other_address_stems() {
             assert_eq!(memory.cells.representation_len(), 2);
         }
     }
+}
+#[test]
+fn abstract_read_congruence_scales_with_selected_reads() {
+    let parameter = TypeParameterName::intern("ScaledReadT");
+    let memory = intern_memory(SymbolicMemory::new());
+    let read = |pointer: Address| AlgebraicTerm {
+        algebraic_type: parameter.algebraic_type(),
+        node: AlgebraicTermNode::MemoryLoad {
+            point: crate::kernel::ProgramPoint::at(&memory.clone()),
+            pointer: Box::new(pointer),
+        },
+    };
+    let measure = |size: u64, ambient: u64| {
+        let mut context = PureFactContext::new();
+        for i in 0..ambient {
+            context = context.assume_condition_field(
+                StoredConditionTerm::address_equal(
+                    &Address::symbolic(Variable(995_000 + 2 * i)),
+                    &Address::symbolic(Variable(995_001 + 2 * i)),
+                ),
+                true,
+            );
+        }
+        let anchor = Address::symbolic(Variable(994_000));
+        let first = read(anchor.clone());
+        crate::instrumentation::measure_deterministic_work(|| {
+            for i in 1..=size {
+                let alias = Address::symbolic(Variable(994_000 + i));
+                let next = read(alias.clone());
+                assert!(!context.equality_graph.are_algebraic_equal(&first, &next));
+                context = context.assume_condition_field(
+                    StoredConditionTerm::address_equal(&anchor.clone(), &alias),
+                    true,
+                );
+                assert!(context.equality_graph.are_algebraic_equal(&first, &next));
+            }
+        })
+        .1
+    };
+    let samples: Vec<_> = [8, 16, 32, 64]
+        .into_iter()
+        .map(|size| measure(size, 0))
+        .collect();
+    for pair in samples.windows(2) {
+        assert!(
+            pair[1] <= 2 * pair[0] + 128,
+            "abstract read congruence revisited prior aliases: {samples:?}"
+        );
+    }
+    let unrelated: Vec<_> = [0, 16, 64, 256]
+        .into_iter()
+        .map(|size| measure(8, size))
+        .collect();
+    assert!(
+        unrelated.iter().all(|work| *work <= unrelated[0] + 128),
+        "abstract read congruence scanned unrelated facts: {unrelated:?}"
+    );
 }

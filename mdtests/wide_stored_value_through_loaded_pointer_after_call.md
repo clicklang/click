@@ -15,11 +15,12 @@ void caller(struct Node *p, struct Node *q) {
 ```
 
 ```click
+import click::separation;
 verifying "flat.c";
 spec enum Tag { Here }
 resource tag(p: struct Node*) { field model: Tag; owns p->tag; fact model == Tag::Here; }
 void helper(struct Node *p) { consumes before: tag(p); produces after: tag(p); }
-by { unfold(before); execute(); let after = fold(tag(p), {model: Tag::Here}); simp(); }
+by { unfold(before); step_until(function.exit); let after = fold(tag(p), {model: Tag::Here}); close(); }
 void caller(struct Node *p, struct Node *q) {
     consumes before: tag(p); produces after: tag(p);
     owns p->next; owns q->tag;
@@ -29,10 +30,24 @@ void caller(struct Node *p, struct Node *q) {
     step(); step(); step();
     have r->tag == 7;
     have r == q;
+    have q->tag == 7 by {
+        rewrite(q, r);
+        close();
+    }
+    have separate(before, memory(q->tag)) by close();
     let {after: after} = step(helper, {before: before});
+    have contains(at(statement(2).entry, before), statement(2).footprint) by close();
+    apply(separation::contains_refl(memory(q->tag)));
+    apply(separation::separate_restrict(at(statement(2).entry, before), memory(q->tag), statement(2).footprint, memory(q->tag)));
+    have q->tag == at(statement(2).entry, q->tag) by {
+        preserve(memory(q->tag), statement(2));
+    }
     have r == q;
-    have r->tag == 7 by { normalize() using { r == q; }; }
-    execute(); simp();
+    have r->tag == 7 by {
+        rewrite(r, q);
+        rewrite(q->tag, at(statement(2).entry, q->tag));
+        close();
+    }
 }
 ```
 

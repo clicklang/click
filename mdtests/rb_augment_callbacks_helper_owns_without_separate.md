@@ -3,8 +3,9 @@
 This is `rb_augment_callbacks_helper_owns.md` without its explicit separation
 requirement. The opened table carries checked borrowed projections, while the
 helper owns the node links passed to each callback. The validated composition
-separates those footprints, preserving subsequent callback reads across the
-owned calls. No extra separation premise is needed.
+separates those footprints. No extra separation premise is needed; the proof
+carries each later callback field across the preceding calls with explicit
+`preserve` steps.
 
 ```c filename=rb_augment_callbacks.c
 struct node {
@@ -43,6 +44,8 @@ void erase_dummy(struct node *node, struct node *parent) {
 ```
 
 ```click
+import click::separation;
+
 verifying "rb_augment_callbacks.c";
 
 contract void Propagate(struct node* node, struct node* stop) {
@@ -85,10 +88,44 @@ void erase_augmented(struct node* node, struct node* parent,
     ensures parent->left == old(parent->left);
     ensures parent->right == old(parent->right);
 } by {
-    open(callback_suite(augment)) {
-        execute();
-        simp();
+    have separate(callback_suite(augment), memory(*parent)) by { close(); }
+    observe(callback_suite(augment));
+    apply(separation::contains_refl(memory(*parent)));
+    apply(separation::separate_restrict(callback_suite(augment), memory(*parent), memory(augment->propagate), memory(*parent)));
+    apply(separation::separate_restrict(callback_suite(augment), memory(*parent), memory(augment->copy), memory(*parent)));
+    apply(separation::separate_restrict(callback_suite(augment), memory(*parent), memory(augment->rotate), memory(*parent)));
+    apply(separation::separate_star(memory(augment->propagate), memory(augment->copy), memory(*parent)));
+    apply(separation::contains_joined_ranges(augment as (int32 *), 0, 2, 4));
+    apply(separation::separate_restrict(
+        memory(augment->propagate) * memory(augment->copy), memory(*parent),
+        memory((augment as (int32 *))[0..4]), memory(*parent)
+    ));
+    apply(separation::separate_star(memory((augment as (int32 *))[0..4]), memory(augment->rotate), memory(*parent)));
+    apply(separation::contains_joined_ranges(augment as (int32 *), 0, 4, 6));
+    apply(separation::separate_restrict(
+        memory((augment as (int32 *))[0..4]) * memory(augment->rotate), memory(*parent),
+        memory(*augment), memory(*parent)
+    ));
+    apply(separation::contains_subrange(parent as (int32 *), 0, 4, 0, 2));
+    apply(separation::contains_subrange(parent as (int32 *), 0, 4, 2, 4));
+    apply(separation::contains_refl(memory(*augment)));
+    apply(separation::separate_restrict(memory(*augment), memory(*parent), memory(*augment), memory(parent->left)));
+    apply(separation::separate_restrict(memory(*augment), memory(*parent), memory(*augment), memory(parent->right)));
+    step();
+    have separate(statement(0).footprint, memory(augment->copy)) by { close(); }
+    have at(statement(0).exit, augment->copy) == at(statement(0).entry, augment->copy) by {
+        preserve(memory(augment->copy), statement(0));
     }
+    step();
+    have separate(statement(0).footprint, memory(augment->rotate)) by { close(); }
+    have at(statement(0).exit, augment->rotate) == at(statement(0).entry, augment->rotate) by {
+        preserve(memory(augment->rotate), statement(0));
+    }
+    have separate(statement(1).footprint, memory(augment->rotate)) by { close(); }
+    have at(statement(1).exit, augment->rotate) == at(statement(1).entry, augment->rotate) by {
+        preserve(memory(augment->rotate), statement(1));
+    }
+    step();
 }
 ```
 

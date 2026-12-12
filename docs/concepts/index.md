@@ -8,6 +8,7 @@ fits into verification.
 
 - [What Click proves](what-click-proves.md)
 - [What Click trusts](trust.md)
+- [Library interfaces](library-interfaces.md)
 - [Your first proof](first-proof.md)
 - [Verify a function in your own project](own-project.md)
 - [Files and sidecars](sidecars.md)
@@ -16,7 +17,7 @@ fits into verification.
 - [Propositions](propositions.md)
 - [Proof scripts](proof-scripts.md)
 - [Proof workflow](proof-workflow.md)
-- [Tracing a failed proof](tracing.md)
+- [Repairing a failed proof](tracing.md)
 - [Proof-failure triage](proof-failure-triage.md)
 
 ## Proof and execution models

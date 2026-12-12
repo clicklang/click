@@ -24,7 +24,7 @@ resource tree(p: struct node*) {
         Wrapped::Node(id, parent, left, right) => {
             owns p->word;
             fact p == id;
-            fact ((struct node*)(p->word & ~3)) == parent;
+            fact ((p->word & ~3) as (struct node *)) == parent;
         },
     }
 }
@@ -37,16 +37,16 @@ int parent(struct node* node) {
         Wrapped::Node(id, unp, left, right) => {
             unfold(t);
             step(); step();
-            have unp == gparent by { simp(); }
+            have unp == gparent by { close(); }
             have Wrapped::Node(id, unp, left, right) == Wrapped::Node(id, gparent, left, right) by {
-                rewrite(unp == gparent);
-                normalize();
+                rewrite(unp, gparent);
+                close();
             }
+            have ((node->word & ~3) as (struct node *)) == unp by { close(); }
             let t = fold(tree(node), { model: Wrapped::Node(id, unp, left, right) });
-            execute();
+            step_until(function.exit);
         },
     }
-    simp();
 }
 ```
 

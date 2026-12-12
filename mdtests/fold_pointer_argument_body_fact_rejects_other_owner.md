@@ -3,7 +3,7 @@
 The negative for
 [`fold_pointer_argument_body_fact.md`](fold_pointer_argument_body_fact.md).
 Anchoring a memory-free pure function's pointer arguments to one canonical
-snapshot makes the body fact's term *stable*; it does not make the fact free.
+state makes the body fact's term *stable*; it does not make the fact free.
 Here the proposed model names `other`, a second pointer the contract never
 relates to `c`, so `is_owner(Owned::Held(other, 0), c) == 1` is not available
 and the fold refuses.
@@ -55,17 +55,17 @@ void clear(struct cell* c, struct cell* other) {
     produces u: cell_at(c);
 } by {
     match t.model {
-        Owned::Free => { contradiction(t.model == Owned::Free); },
+        Owned::Free => { close(); },
         Owned::Held(owner, v) => {
             unfold(t);
-            execute();
+            step_until(function.exit);
             let u = fold(cell_at(c), { model: Owned::Held(other, 0) });
-            simp();
+            close();
         },
     }
 }
 ```
 
 ```expect
-fail: fold requires the instance body facts for the proposed fields
+fail: unproved obligation: `is_owner(Owned::Held(other, 0), c) == 1`
 ```

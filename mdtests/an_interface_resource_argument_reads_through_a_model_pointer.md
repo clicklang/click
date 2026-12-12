@@ -2,9 +2,10 @@
 
 Each arm holds `list(id->next)`, where `id` is the pointer the model binds
 and the resource states `p == id`. No cell is filed under `id`: the cell is
-under `n`. The join reads the argument in the joined state by following the
-stated equality from `id` to `n`. `next` is the second field, so the read is
-at an offset from the object.
+under `n`. After `a = 0`, each arm rewrites `id` to `n` to prove that
+the two reads of `next` agree. The interface exports that equality so the
+joined state can use the list at `n->next` as `list(id->next)`. The read
+is at an offset because `next` is the second field.
 
 ```c filename=nl.c
 struct node { int32 val; struct node *next; };
@@ -49,27 +50,50 @@ int32 peek(struct node* n, int32 x) {
     match l.model {
         Chain::Nil => {
             unfold(l);
-            contradiction(n == 0);
+            close();
         },
         Chain::Cons(id, value, rest) => {
             let { tail: t } = unfold(l);
             match t.model ensuring {
+                fact id->next == n->next;
                 owns t: list(id->next);
             } {
                 Chain::Nil => {
                     unfold(t);
                     step();
+                    have separate(statement(2).footprint, memory(n->next)) by {
+                        deduce();
+                    }
+                    have n->next == at(statement(2).entry, n->next) by {
+                        preserve(memory(n->next), statement(2));
+                    }
+                    have defined(id->next) by { rewrite(id, n); close(); }
+                    have id->next == n->next by { rewrite(id, n); close(); }
                     let t = fold(list(0), { model: Chain::Nil });
                 },
                 Chain::Cons(tid, w, more) => {
                     let { tail: u } = unfold(t);
                     step();
-                    let t = fold(list(n->next), { model: Chain::Cons(tid, w, more) }, { tail: u });
+                    have separate(statement(2).footprint, memory(n->next)) by {
+                        deduce();
+                    }
+                    have n->next == at(statement(2).entry, n->next) by {
+                        preserve(memory(n->next), statement(2));
+                    }
+                    have separate(statement(2).footprint, memory(n->next->next)) by {
+                        deduce();
+                    }
+                    have n->next->next == at(statement(2).entry, n->next->next) by {
+                        preserve(memory(n->next->next), statement(2));
+                    }
+                    have defined(id->next) by { rewrite(id, n); close(); }
+                    have id->next == n->next by { rewrite(id, n); close(); }
+                    let t = fold(list(n->next), { model: Chain::Cons(tid, w, more), tail: u });
                 },
             }
             step();
             step();
-            simp();
+            close();
         },
     }
 }

@@ -3,12 +3,12 @@
 ```click
 theorem bad(n: uint8) {
     ensures exists (x: uint8) { x + 1 == n } by {
-        witness { x: n };
-        normalize();
+        witness(n);
+        close();
     }
 }
 ```
 
 ```expect
-fail: did not normalize to true
+fail: could not establish `(to_integer(n) + 1) == to_integer(n)`
 ```

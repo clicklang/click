@@ -1,13 +1,40 @@
-arithmetic "integer";
+import click::separation;
 
-import click::machine_integer;
+theorem selected_array_cell(whole: Resource, kept: Resource, p: int32*, len: int32, i: int32) {
+    requires separate(whole, memory(p[0..len]));
+    requires contains(whole, kept);
+    requires 0 <= i;
+    requires i < len;
+    ensures separate(kept, memory(p[i])) by {
+        have contains(memory(p[0..len]), memory(p[i])) by {
+            apply(separation::contains_element(p, 0, len, i));
+        }
+        apply(separation::separate_restrict(whole, memory(p[0..len]), kept, memory(p[i])));
+    }
+}
 
 theorem int32_equality_transitive(first: int32, second: int32, third: int32) {
     requires first == second;
     requires second == third;
 
     ensures first == third by {
-        simp();
+        close();
+    }
+}
+
+theorem vector_nonnegative_as_uint32_bound(value: int32, limit: uint32) {
+    requires 0 <= to_integer(value);
+    requires to_integer(value) <= to_integer(limit);
+    ensures (value as uint32) <= limit by {
+        have to_integer(value) <= 2147483647;
+        have to_integer(value as uint32) == to_integer(value) by {
+            deduce(0 <= to_integer(value), to_integer(value) <= 2147483647);
+        }
+        have to_integer(value as uint32) <= to_integer(limit) by {
+            rewrite(to_integer(value as uint32), to_integer(value));
+            close();
+        }
+        apply(click::integer::uint32_to_integer_less_equal_implies_less_equal(value as uint32, limit));
     }
 }
 
@@ -74,10 +101,10 @@ int32 vector_copy(
     requires length <= src_capacity;
     requires 1 <= dst_capacity;
     requires 1 <= src_capacity;
-    requires ((uint32)length) <= 1073741823u32;
-    requires ((uint32)dst_capacity) <= 1073741823u32;
-    requires ((uint32)src_capacity) <= 1073741823u32;
-    owns dst[0..dst_capacity];
+    requires (length as uint32) <= 1073741823u32;
+    requires (dst_capacity as uint32) <= 1073741823u32;
+    requires (src_capacity as uint32) <= 1073741823u32;
+    owns uninitialized(dst[0..dst_capacity]);
     views src[0..src_capacity];
     requires separate(memory(dst[0..dst_capacity]), memory(src[0..src_capacity]));
     ensures result == length;
@@ -90,64 +117,206 @@ int32 vector_copy(
 } by {
     step();
     step();
+    have contains(memory(dst[0..dst_capacity]), memory(dst[0..length])) by {
+        apply(separation::contains_subrange(dst, 0, dst_capacity, 0, length));
+    }
+    have contains(memory(src[0..src_capacity]), memory(src[0..src_capacity])) by { apply(click::separation::contains_refl(memory(src[0..src_capacity]))); }
+    have separate(memory(dst[0..length]), memory(src[0..src_capacity])) by {
+        apply(separation::separate_restrict(memory(dst[0..dst_capacity]), memory(src[0..src_capacity]), memory(dst[0..length]), memory(src[0..src_capacity])));
+    }
     loop {
         decreases length - i;
+        invariant forall (k: int32) { 0 <= k and k < length implies src[k] == old(src[k]) };
         invariant 0 <= i;
         invariant i <= length;
         invariant forall (k: int32) { 0 <= k and k < i implies dst[k] == old(src[k]) };
         owns dst[0..length];
         initialize by {
-            have 0 <= i by auto();
-            have i <= length by auto();
+            have forall (k: int32) { 0 <= k and k < length implies src[k] == old(src[k]) } by {
+                intro() {
+                    intro() {
+                        close();
+                    }
+                }
+            }
+            have 0 <= i;
+            have i <= length;
             have forall (k: int32) { 0 <= k and k < i implies dst[k] == old(src[k]) } by {
-                intro();
-                intro();
-                extract(0 <= k);
-                extract(k < i);
-                contradiction(0 <= k);
+                intro() {
+                    intro() {
+                        have 0 <= k;
+                        have k < i;
+                        close();
+                    }
+                }
             }
         }
-        preserve by {
+        maintain by {
+            have i < dst_capacity by { close(); }
+            have contains(memory(dst[0..dst_capacity]), memory(dst[i])) by {
+                apply(separation::contains_element(dst, 0, dst_capacity, i));
+            }
+            apply(separation::separate_restrict(
+                memory(dst[0..dst_capacity]), memory(src[0..src_capacity]),
+                memory(dst[i]), memory(src[0..src_capacity])));
             step();
+            // Establish the source frame before incrementing the write index.
+            have forall (k: int32) { 0 <= k and k < length implies src[k] == old(src[k]) } by {
+                intro() {
+                    intro() {
+                        have at(region(3).entry, 0) <= at(region(3).entry, k) and at(region(3).entry, k) < at(region(3).entry, length);
+                        instantiate(forall (k: int32) { at(region(3).entry, 0) <= at(region(3).entry, k) and at(region(3).entry, k) < at(region(3).entry, length) implies at(region(3).entry, src[k]) == old(src[k]) }, k);
+                        have at(region(3).entry, src[k]) == src[k] by {
+                            have k < src_capacity by { deduce(k < length, length <= src_capacity); }
+                            have contains(memory(dst[i]), memory(dst[i])) by { apply(click::separation::contains_refl(memory(dst[i]))); }
+                            have contains(memory(src[0..src_capacity]), memory(src[k])) by {
+                                apply(separation::contains_element(src, 0, src_capacity, k));
+                            }
+                            have separate(memory(dst[i]), memory(src[k])) by {
+                                apply(separation::separate_restrict(memory(dst[i]), memory(src[0..src_capacity]), memory(dst[i]), memory(src[k])));
+                            }
+                            have separate(loop(0).statement(0).footprint, memory(src[k])) by {
+                                deduce(separate(memory(dst[i]), memory(src[k])));
+                            }
+                            have at(loop(0).statement(0).exit, src[k]) == at(loop(0).statement(0).entry, src[k]) by {
+                                preserve(memory(src[k]), loop(0).statement(0));
+                            }
+                            close();
+                        }
+                        have src[k] == at(region(3).entry, src[k]) by {
+                            rewrite(at(region(3).entry, src[k]), src[k]);
+                            close();
+                        }
+                        rewrite(src[k], at(region(3).entry, src[k]));
+                        close();
+                    }
+                }
+            }
             step();
-            simp();
+            have 0 <= i by {
+                deduce((at(region(3).entry, 0) as int32) <= (at(region(3).entry, i) as int32), (at(region(3).entry, i) as int32) < (at(region(3).entry, length) as int32));
+            }
+            have i <= length by {
+                deduce((at(region(3).entry, i) as int32) < (at(region(3).entry, length) as int32));
+            }
+            have forall (k: int32) { 0 <= k and k < i implies dst[k] == old(src[k]) } by {
+                intro() {
+                    intro() {
+                        have 0 <= k;
+                        have k < i;
+                        if at(region(4).entry, k) < at(region(4).entry, (i as int32)) {
+                            have at(region(4).entry, k) != at(region(4).entry, (i as int32)) by {
+                                have at(region(4).entry, k) < at(region(4).entry, (i as int32)) by {
+                                    close();
+                                }
+                                if at(region(4).entry, k) == at(region(4).entry, (i as int32)) {
+                                    have false by {
+                                        deduce(at(region(4).entry, k) < at(region(4).entry, (i as int32)), at(region(4).entry, k) == at(region(4).entry, (i as int32)));
+                                    }
+                                    close();
+                                } else {
+                                    close();
+                                }
+                            }
+                            have 0 <= k and k < i;
+                            instantiate(at(region(3).entry, forall (k: int32) { 0 <= k and k < i implies dst[k] == old(src[k]) }), k);
+                            have at(region(3).entry, separate(memory(dst[k]), memory(dst[i]))) by {
+                                apply(separation::separate_elements(dst, k, at(region(3).entry, i)));
+                            }
+                            have separate(loop(0).statement(0).footprint, memory(dst[k])) by {
+                                deduce(at(region(3).entry, separate(memory(dst[k]), memory(dst[i]))));
+                            }
+                            have at(loop(0).statement(0).exit, dst[k]) == at(loop(0).statement(0).entry, dst[k]) by {
+                                preserve(memory(dst[k]), loop(0).statement(0));
+                            }
+                            close();
+                        } else {
+                            have at(region(4).entry, k) == at(region(4).entry, (i as int32)) by {
+                                have at(region(4).entry, k) <= at(region(4).entry, (i as int32)) by {
+                                    deduce( (at(region(3).entry, i) as int32) < (at(region(3).entry, length) as
+                                            int32), (k as int32) < (i as int32), (at(region(3).entry, 0) as int32) <= (at(region(3).entry, i) as
+                                            int32), (at(function.entry, length) as int32) <= (at(function.entry,
+                                            dst_capacity) as int32), (at(function.entry, dst_capacity) as int32) <= (at(function.entry,
+                                            1073741823) as int32), (at(function.entry, i) as int32) <= (at(function.entry, length) as
+                                            int32) );
+                                }
+                                deduce(at(region(4).entry, k) <= at(region(4).entry, (i as int32)), not k < at(region(3).entry, i));
+                            }
+                            rewrite(at(region(4).entry, k), at(region(4).entry, (i as int32)));
+                            have 0 <= k and k < length;
+                            instantiate(forall (k: int32) { 0 <= k and k < length implies src[k] == old(src[k]) }, k);
+                            have 0 <= (at(region(3).entry, i)) and (at(region(3).entry, i)) < length;
+                            instantiate(at(region(3).entry, forall (k: int32) { 0 <= k and k < length implies src[k] == old(src[k]) }), at(region(3).entry, i));
+                            close();
+                        }
+                    }
+                }
+            }
+            have forall (k: int32) { 0 <= k and k < length implies src[k] == old(src[k]) } implies 0 <= i by {
+                intro() {
+                    close();
+                }
+            }
+            have forall (k: int32) { 0 <= k and k < length implies src[k] == old(src[k]) } implies 0 <= i implies i <= length by {
+                intro() {
+                    intro() {
+                        close();
+                    }
+                }
+            }
+            have forall (k: int32) { 0 <= k and k < length implies src[k] == old(src[k]) } implies 0 <= i implies i <= length implies forall (k: int32) { 0 <= k and k < i implies dst[k] == old(src[k]) } by {
+                intro() {
+                    intro() {
+                        intro() {
+                            close();
+                        }
+                    }
+                }
+            }
+            have (let integer_value: Integer = 0; integer_value) <= (to_integer((length as int32)) - to_integer((i as int32))) by {
+                deduce(to_integer((i as int32)) <= to_integer((length as int32)));
+            }
+            have (let integer_value: Integer = (to_integer((length as int32)) - to_integer((i as int32))); integer_value) < (to_integer((length as int32)) - to_integer(at(region(3).entry, (i as int32)))) by {
+                have -2147483648 <= (to_integer(at(region(3).entry, (i as int32))) + 1) by {
+                    deduce(0 <= to_integer(at(region(3).entry, (i as int32))));
+                }
+                have (to_integer(at(region(3).entry, (i as int32))) + 1) <= 2147483647 by {
+                    deduce( to_integer(at(region(3).entry, (i as int32))) <
+                            to_integer(at(region(3).entry, length)), to_integer(at(region(3).entry, length)) <= 1073741823 );
+                }
+                have to_integer((i as int32)) == (to_integer(at(region(3).entry, (i as int32))) + 1) by {
+                    deduce(-2147483648 <= (to_integer(at(region(3).entry, (i as int32))) + 1), (to_integer(at(region(3).entry, (i as int32))) + 1) <= 2147483647);
+                }
+                deduce(to_integer((i as int32)) == (to_integer(at(region(3).entry, (i as int32))) + 1));
+            }
         }
     }
-    have i == length by auto();
+    have i == length;
     have forall (k: int32) { 0 <= k and k < length implies dst[k] == old(src[k]) } by {
-        intro();
-        intro();
-        instantiate(forall (k: int32) { at(loop(0).exit, 0) <= at(loop(0).exit, k) and at(loop(0).exit, k) < at(loop(0).exit, i) implies at(loop(0).exit, dst[k]) == old(src[k]) }, k) using {
-            0 <= k and k < length;
-            i == length;
-        };
-        assumption();
+        intro() {
+            intro() {
+                have at(loop(0).exit, 0) <= at(loop(0).exit, k) and at(loop(0).exit, k) < at(loop(0).exit, i);
+                instantiate(forall (k: int32) { at(loop(0).exit, 0) <= at(loop(0).exit, k) and at(loop(0).exit, k) < at(loop(0).exit, i) implies at(loop(0).exit, dst[k]) == old(src[k]) }, k);
+                close();
+            }
+        }
+    }
+    have forall (k: int32) { 0 <= k and k < length implies src[k] == old(src[k]) } by {
+        intro() {
+            intro() {
+                instantiate(at(loop(0).exit, forall (k: int32) { 0 <= k and k < length implies src[k] == old(src[k]) }), k);
+                close();
+            }
+        }
     }
     step();
-    have forall (k: int32) { 0 <= k and k < length implies src[k] == old(src[k]) } by {
-        intro();
-        intro();
-        extract(0 <= k);
-        extract(k < length);
-        transport(old(src[k]) == old(src[k]), src[k] == old(src[k])) using {
-            0 <= length;
-            0 <= k;
-            k < length;
-            length <= dst_capacity;
-            length <= src_capacity;
-            1 <= dst_capacity;
-            1 <= src_capacity;
-            separate(memory(dst[0..dst_capacity]), memory(src[0..src_capacity]));
-        };
-        assumption();
-    }
     have forall (k: int32) { 0 <= k and k < length implies dst[k] == old(src[k]) } by {
-        assumption();
+        close();
     }
-    assumption();
-    assumption();
-    assumption();
-    assumption();
+    close();
+    close();
+    close();
+    close();
 }
 
 int32 vector_grow(struct vector* owner) {
@@ -177,66 +346,135 @@ int32 vector_grow(struct vector* owner) {
     step();
     step();
     have 0 <= old_capacity by {
-        rewrite(old_capacity == owner->cap);
-        apply(int32_less_equal_transitive(0, 1, owner->cap)) using {
-            1 <= owner->cap;
-        };
-        assumption();
+        rewrite(old_capacity, owner->cap);
+        have 0 <= owner->cap;
+        close();
     }
-    have ((uint32)old_capacity) <= 1073741823u32 by {
-        rewrite(old_capacity == owner->cap);
-        arithmetic() using {
-            1 <= owner->cap;
-            owner->cap <= 536870910;
-        };
+    have (old_capacity as uint32) <= 1073741823u32 by {
+        rewrite(old_capacity, owner->cap);
+        have 0 <= to_integer(owner->cap);
+        have to_integer(owner->cap) <= to_integer(1073741823u32);
+        apply(vector_nonnegative_as_uint32_bound(owner->cap, 1073741823u32));
     }
     if new_data == 0 {
         step();
         step();
         have forall (k: int32) { 0 <= k and k < old(owner->len) implies owner->data[k] == old(owner->data[k]) } by {
-            intro();
-            intro();
-            extract(0 <= k);
-            extract(k < old(owner->len));
-            transport(old(owner->data[k]) == old(owner->data[k]), owner->data[k] == old(owner->data[k])) using {
-                0 <= k;
-                k < old(owner->len);
-            };
-            assumption();
+            intro() {
+                intro() {
+                    have 0 <= k;
+                    have k < old(owner->len);
+                    have owner->data[k] == old(owner->data[k]) by { close(); }
+                    close();
+                }
+            }
         }
         fold(allocated_vector(owner));
-        have result == 0 by auto();
-        have result == 0 implies owner->cap == old(owner->cap) by auto();
-        have result == 0 implies owner->data == old(owner->data) by auto();
-        have result == 1 implies owner->cap == (old(owner->cap) + 1) by auto();
-        assumption();
-        assumption();
-        assumption();
-        assumption();
-        assumption();
-        assumption();
-        assumption();
+        have result == 0;
+        have result == 0 implies owner->cap == old(owner->cap);
+        have result == 0 implies owner->data == old(owner->data);
+        have result == 1 implies owner->cap == (old(owner->cap) + 1);
+        close();
+        close();
+        close();
+        close();
+        close();
+        close();
+        close();
     } else {
+        have 1 <= new_capacity by { deduce(1 <= old_capacity, old_capacity <= 536870911); }
+        have new_capacity <= 536870912 by { deduce(1 <= old_capacity, old_capacity <= 536870911); }
+        have (new_capacity as uint32) <= 1073741823u32 by {
+            deduce(1 <= new_capacity, new_capacity <= 536870912);
+        }
+        have (owner->len as uint32) <= 1073741823u32 by {
+            have 0 <= to_integer(owner->len);
+            have to_integer(owner->len) <= to_integer(1073741823u32);
+            apply(vector_nonnegative_as_uint32_bound(owner->len, 1073741823u32));
+        }
+        step();
+        step();
+        step() { requires (new_capacity as uint32) <= 1073741823u32 by close(); }
         step();
         step();
         step();
         step();
+        have owner->cap == at(region(9).entry, new_capacity);
+        have owner->data == at(region(14).entry, new_data);
+        have forall (k: int32) { 0 <= k and k < old(owner->len) implies owner->data[k] == old(owner->data[k]) } by {
+            intro() {
+                intro() {
+                    have at(statement(10).call(vector_copy, 0).entry, 0) <= at(statement(10).call(vector_copy, 0).entry, k) and at(statement(10).call(vector_copy, 0).entry, k) < at(statement(10).call(vector_copy, 0).entry, owner->len);
+                    instantiate(forall (copy_index: int32) { at(statement(10).call(vector_copy, 0).entry, 0) <= at(statement(10).call(vector_copy, 0).entry, copy_index) and at(statement(10).call(vector_copy, 0).entry, copy_index) < at(statement(10).call(vector_copy, 0).entry, owner->len) implies at(statement(10).call(vector_copy, 0).exit, new_data[copy_index]) == at(statement(10).call(vector_copy, 0).entry, old_data[copy_index]) }, k);
+                    have &owner->data[k] == at(region(14).entry, &new_data[k]) by {
+                        close();
+                    }
+                    have separate(memory(owner->data[k]), memory(old(owner->data)[0..old(owner->cap)]));
+                    have at(statement(10).call(vector_copy, 0).entry, old_data[k]) == old(owner->data[k]) by { close(); }
+                    have k < new_capacity by { close(); }
+                    have separate(memory(*owner), memory(new_data[0..new_capacity])) by { close(); }
+                    have contains(memory(*owner), memory(owner->data)) by { close(); }
+                    have contains(memory(*owner), memory(owner->cap)) by { close(); }
+                    have separate(memory(owner->data), memory(new_data[k])) by {
+                        apply(selected_array_cell(memory(*owner), memory(owner->data), new_data, new_capacity, k));
+                    }
+                    have separate(memory(owner->cap), memory(new_data[k])) by {
+                        apply(selected_array_cell(memory(*owner), memory(owner->cap), new_data, new_capacity, k));
+                    }
+                    // Keep the copied cell across the two field writes and old-buffer release.
+                    have separate(statement(11).footprint, memory(new_data[k])) by {
+                        deduce(separate(memory(owner->data), memory(new_data[k])));
+                    }
+                    have at(statement(11).exit, new_data[k]) == at(statement(11).entry, new_data[k]) by {
+                        preserve(memory(new_data[k]), statement(11));
+                    }
+                    have separate(statement(12).footprint, memory(new_data[k])) by {
+                        deduce(separate(memory(owner->cap), memory(new_data[k])));
+                    }
+                    have at(statement(12).exit, new_data[k]) == at(statement(12).entry, new_data[k]) by {
+                        preserve(memory(new_data[k]), statement(12));
+                    }
+                    have separate(statement(13).footprint, memory(new_data[k])) by {
+                        close();
+                    }
+                    have at(statement(13).exit, new_data[k]) == at(statement(13).entry, new_data[k]) by {
+                        preserve(memory(new_data[k]), statement(13));
+                    }
+                    have owner->data == new_data by { close(); }
+                    have new_data[k] == at(statement(10).call(vector_copy, 0).exit, new_data[k]) by { close(); }
+                    have at(statement(10).call(vector_copy, 0).exit, new_data[k]) == at(statement(10).call(vector_copy, 0).entry, old_data[k]) by {
+                        apply(at(statement(10).call(vector_copy, 0).entry, 0) <= at(statement(10).call(vector_copy, 0).entry, k) and at(statement(10).call(vector_copy, 0).entry, k) < at(statement(10).call(vector_copy, 0).entry, owner->len) implies at(statement(10).call(vector_copy, 0).exit, new_data[k]) == at(statement(10).call(vector_copy, 0).entry, old_data[k]));
+                    }
+                    have new_data[k] == old(owner->data[k]) by {
+                        rewrite(new_data[k], at(statement(10).call(vector_copy, 0).exit, new_data[k]));
+                        rewrite(old(owner->data[k]), at(statement(10).call(vector_copy, 0).entry, old_data[k]));
+                        close();
+                    }
+                    rewrite(owner->data, new_data);
+                    rewrite(new_data[k], old(owner->data[k]));
+                    close();
+                }
+            }
+        }
         step();
-        step();
-        step();
-        have owner->cap == at(statement(9).entry, new_capacity) by auto();
-        have forall (k: int32) { 0 <= k and k < old(owner->len) implies owner->data[k] == old(owner->data[k]) } by simp();
         fold(allocated_vector(owner));
-        have result == 0 implies owner->cap == old(owner->cap) by auto();
-        have result == 0 implies owner->data == old(owner->data) by auto();
-        have result == 1 implies owner->cap == (old(owner->cap) + 1) by auto();
-        assumption();
-        assumption();
-        assumption();
-        assumption();
-        assumption();
-        assumption();
-        assumption();
+        have result == 0 implies owner->cap == old(owner->cap);
+        have result == 0 implies owner->data == old(owner->data);
+        have owner->cap == old(owner->cap) + 1 by {
+            rewrite(owner->cap, at(region(9).entry, new_capacity));
+            have at(region(9).entry, new_capacity) == at(region(5).exit, old_capacity) + 1;
+            rewrite(at(region(9).entry, new_capacity), at(region(5).exit, old_capacity) + 1);
+            have at(region(5).exit, old_capacity) == old(owner->cap);
+            rewrite(at(region(5).exit, old_capacity), old(owner->cap));
+            close();
+        }
+        close();
+        close();
+        close();
+        close();
+        close();
+        close();
+        close();
     }
 }
 
@@ -260,27 +498,62 @@ int32 vector_push(struct vector* owner, int32 value) {
     step();
     step();
     step();
+    have forall (k: int32) { 0 <= k and k < old(owner->len) implies owner->data[k] == old(owner->data[k]) } by {
+        intro() {
+            intro() {
+                have 0 <= k;
+                have k < old(owner->len);
+                // The append writes at the old length, beyond this prefix element.
+                have old(owner->len) != k by {
+                    if old(owner->len) == k {
+                        have not (k < old(owner->len)) by {
+                            rewrite(old(owner->len), k);
+                            close();
+                        }
+                        close();
+                    } else {
+                        close();
+                    }
+                }
+                have separate(memory(old(owner->data)[old(owner->len)]), memory(old(owner->data)[k])) by {
+                    apply(click::separation::separate_elements(old(owner->data), old(owner->len), k));
+                }
+                have separate(statement(4).footprint, memory(old(owner->data)[k])) by {
+                    deduce(separate(memory(old(owner->data)[old(owner->len)]), memory(old(owner->data)[k])));
+                }
+                have at(statement(4).exit, owner->data[k]) == at(statement(4).entry, owner->data[k]) by {
+                    preserve(memory(old(owner->data)[k]), statement(4));
+                }
+                // Restrict the struct/array separation to the length field and element.
+                have k < old(owner->cap) by {
+                    apply(click::integer::int32_less_than_less_equal_transitive(k, old(owner->len), old(owner->cap)));
+                }
+                have contains(memory(*owner), memory(owner->len)) by { close(); }
+                have contains(memory(old(owner->data)[0..old(owner->cap)]), memory(old(owner->data)[k])) by {
+                    apply(click::separation::contains_element(old(owner->data), 0, old(owner->cap), k));
+                }
+                have separate(memory(owner->len), memory(old(owner->data)[k])) by {
+                    apply(click::separation::separate_restrict(memory(*owner), memory(old(owner->data)[0..old(owner->cap)]), memory(owner->len), memory(old(owner->data)[k])));
+                }
+                have separate(statement(5).footprint, memory(old(owner->data)[k])) by {
+                    deduce(separate(memory(owner->len), memory(old(owner->data)[k])));
+                }
+                have at(statement(5).exit, owner->data[k]) == at(statement(5).entry, owner->data[k]) by {
+                    preserve(memory(old(owner->data)[k]), statement(5));
+                }
+                close();
+            }
+        }
+    }
     step();
     have owner->data == old(owner->data) by {
-        simp();
+        close();
     }
     have owner->data[old(owner->len)] == value by {
-        simp();
+        close();
     }
     fold(vector_storage(owner));
-    have forall (k: int32) { 0 <= k and k < old(owner->len) implies owner->data[k] == old(owner->data[k]) } by {
-        intro();
-        intro();
-        extract(0 <= k);
-        extract(k < old(owner->len));
-        transport(old(owner->data[k]) == old(owner->data[k]), owner->data[k] == old(owner->data[k])) using {
-            at(statement(5).entry, owner->len) <= at(statement(5).entry, owner->cap);
-            0 <= k;
-            k < old(owner->len);
-        };
-        assumption();
-    }
-    auto();
+    close();
 }
 
 int32 allocated_vector_push(struct vector* owner, int32 value) {
@@ -303,250 +576,277 @@ int32 allocated_vector_push(struct vector* owner, int32 value) {
         owner->data == old(owner->data);
 } by {
     if owner->len == owner->cap {
-        open(allocated_vector(owner)) {
+        with(allocated_vector(owner)) {
             step();
+            have separate(statement(0).footprint, memory(owner->data)) by { deduce(); }
+            have owner->data == at(statement(0).entry, owner->data) by {
+                preserve(memory(owner->data), statement(0));
+            }
             step();
+            have separate(statement(1).footprint, memory(owner->data)) by { deduce(); }
+            have owner->data == at(statement(1).entry, owner->data) by {
+                preserve(memory(owner->data), statement(1));
+            }
             step();
         }
         step();
-        if c(grown) == 0 {
+        step();
+        have separate(memory(grown), memory(owner->data)) by { close(); }
+        have separate(statement(2).statement(0).assignment(grown, 0).footprint, memory(owner->data)) by {
+            deduce(separate(memory(grown), memory(owner->data)));
+        }
+        have owner->data == at(statement(2).statement(0).region(1).entry, owner->data) by {
+            preserve(memory(owner->data), statement(2).statement(0).assignment(grown, 0));
+        }
+        have program::grown == 0 implies owner->data == at(statement(2).statement(0).entry, owner->data) by {
+            intro() {
+                have at(statement(2).statement(0).region(1).entry, owner->data) == at(statement(2).statement(0).entry, owner->data);
+                close();
+            }
+        }
+        if program::grown == 0 {
             step();
+            unfold(allocated_vector(owner));
+            fold(allocated_vector(owner));
             step();
             have not old(owner->len) < old(owner->cap) by {
-                rewrite(at(function.entry, owner->len == owner->cap));
-                normalize();
+                rewrite(at(function.entry, owner->len), at(function.entry, owner->cap));
+                close();
             }
             have result == 0 by {
-                normalize();
+                close();
             }
             have result == 0 or result == 1 by {
-                assumption();
+                close();
             }
             have result == 0 implies owner->len == old(owner->len) by {
-                intro();
-                transport(old(owner->len) == old(owner->len), owner->len == old(owner->len)) using {
-                };
-                assumption();
+                intro() {
+                    have owner->len == old(owner->len) by { close(); }
+                    close();
+                }
             }
             have result == 0 implies owner->cap == old(owner->cap) by {
-                intro();
-                extract(at(statement(4).entry, owner->cap) == at(statement(3).entry, owner->cap));
-                assumption();
+                intro() {
+                    have at(region(5).entry, owner->cap) == at(region(3).entry, owner->cap);
+                    close();
+                }
             }
             have result == 0 implies owner->data == old(owner->data) by {
-                intro();
-                extract(at(statement(4).entry, owner->data) == at(statement(3).entry, owner->data));
-                assumption();
+                intro() {
+                    have at(region(5).entry, owner->data) == at(region(3).entry, owner->data);
+                    close();
+                }
             }
             have result == 1 implies owner->len == (old(owner->len) + 1) by {
-                intro();
-                contradiction(result == 1);
+                intro() {
+                    close();
+                }
             }
             have result == 1 implies owner->data[old(owner->len)] == value by {
-                intro();
-                contradiction(result == 1);
+                intro() {
+                    close();
+                }
             }
             have forall (k: int32) { 0 <= k and k < old(owner->len) implies owner->data[k] == old(owner->data[k]) } by {
-                assumption();
+                close();
             }
             have old(owner->len) < old(owner->cap) implies result == 1 by {
-                intro();
-                contradiction(old(owner->len) < old(owner->cap));
+                intro() {
+                    close();
+                }
             }
             have old(owner->len) < old(owner->cap) implies owner->cap == old(owner->cap) by {
-                intro();
-                contradiction(old(owner->len) < old(owner->cap));
+                intro() {
+                    close();
+                }
             }
             have old(owner->len) < old(owner->cap) implies owner->data == old(owner->data) by {
-                intro();
-                contradiction(old(owner->len) < old(owner->cap));
+                intro() {
+                    close();
+                }
             }
-            assumption();
-            assumption();
-            assumption();
-            assumption();
-            assumption();
-            assumption();
-            assumption();
-            assumption();
-            assumption();
-            assumption();
-            assumption();
+            close();
+            close();
+            close();
+            close();
+            close();
+            close();
+            close();
+            close();
+            close();
+            close();
+            close();
         } else {
             step();
             step();
             unfold(allocated_vector(owner));
-            have c(grown) == 1 by {
+            have program::grown == 1 by {
                 cases {
-                    c(grown) == 0 => {
-                        contradiction(c(grown) == 0);
+                    program::grown == 0 => {
+                        close();
                     }
-                    c(grown) == 1 => {
-                        assumption();
+                    program::grown == 1 => {
+                        close();
                     }
                 }
             }
             have owner->len == old(owner->len) by {
-                assumption();
+                close();
             }
-            have owner->cap == (old(owner->cap) + 1) by {
-                extract(owner->cap == (old(owner->cap) + 1));
-                assumption();
-            }
-            have owner->len < owner->cap by auto();
+            have owner->cap == (old(owner->cap) + 1) by close();
+            have owner->len < owner->cap;
             fold(vector_storage(owner));
             step();
-            have at(statement(8).exit, owner->data[at(statement(8).entry, owner->len)]) == at(statement(8).exit, value) by {
-                assumption();
+            step();
+            have at(statement(3).exit, owner->data[at(statement(3).entry, owner->len)]) == at(statement(3).exit, value) by {
+                close();
             }
             unfold(vector_storage(owner));
             have 0 <= owner->len by {
-                assumption();
+                close();
             }
             have owner->len <= owner->cap by {
-                assumption();
+                close();
             }
-            have owner->cap == at(statement(8).entry, owner->cap) by {
-                assumption();
+            have owner->cap == at(statement(3).entry, owner->cap) by {
+                close();
             }
-            have 1 <= at(statement(8).entry, owner->cap) by {
-                assumption();
+            have 1 <= at(statement(3).entry, owner->cap) by {
+                close();
             }
-            have at(statement(8).entry, owner->cap) <= 536870911 by {
-                assumption();
+            have at(statement(3).entry, owner->cap) <= 536870911 by {
+                close();
             }
             have 1 <= owner->cap by {
-                rewrite(owner->cap == at(statement(8).entry, owner->cap));
-                assumption();
+                rewrite(owner->cap, at(statement(3).entry, owner->cap));
+                close();
             }
             have owner->cap <= 536870911 by {
-                rewrite(owner->cap == at(statement(8).entry, owner->cap));
-                assumption();
+                rewrite(owner->cap, at(statement(3).entry, owner->cap));
+                close();
             }
             fold(allocated_vector(owner));
             step();
             have not old(owner->len) < old(owner->cap) by {
-                rewrite(at(function.entry, owner->len == owner->cap));
-                normalize();
+                rewrite(at(function.entry, owner->len), at(function.entry, owner->cap));
+                close();
             }
             have result == 0 or result == 1 by {
-                have result == 1 by normalize();
-                assumption();
+                have result == 1 by close();
+                close();
             }
             have result == 0 implies owner->len == old(owner->len) by {
-                simp();
+                close();
             }
             have result == 0 implies owner->cap == old(owner->cap) by {
-                simp();
+                close();
             }
             have result == 0 implies owner->data == old(owner->data) by {
-                simp();
+                close();
             }
-            have at(statement(8).entry, owner->len) == old(owner->len) by {
-                assumption();
+            have at(statement(3).entry, owner->len) == old(owner->len) by {
+                close();
             }
             have owner->len == (old(owner->len) + 1) by {
-                rewrite(owner->len == (at(statement(8).entry, owner->len) + 1));
-                rewrite(at(statement(8).entry, owner->len) == old(owner->len));
-                normalize();
+                rewrite(owner->len, (at(statement(3).entry, owner->len) + 1));
+                rewrite(at(statement(3).entry, owner->len), old(owner->len));
+                close();
             }
             have result == 1 implies owner->len == (old(owner->len) + 1) by {
-                intro();
-                assumption();
+                intro() {
+                    close();
+                }
             }
-            have at(statement(8).entry, owner->len) < at(statement(8).entry, owner->cap) by {
-                assumption();
+            have at(statement(3).entry, owner->len) < at(statement(3).entry, owner->cap) by {
+                close();
             }
-            have at(statement(8).entry, owner->len) == old(owner->len) by {
-                assumption();
+            have at(statement(3).entry, owner->len) == old(owner->len) by {
+                close();
             }
-            have owner->cap == at(statement(8).entry, owner->cap) by {
-                assumption();
+            have owner->cap == at(statement(3).entry, owner->cap) by {
+                close();
             }
             have old(owner->len) < owner->cap by {
-                transport(at(statement(8).entry, owner->len) < at(statement(8).entry, owner->cap), old(owner->len) < owner->cap) using {
-                    at(statement(8).entry, owner->len) < at(statement(8).entry, owner->cap);
-                    at(statement(8).entry, owner->len) == old(owner->len);
-                    owner->cap == at(statement(8).entry, owner->cap);
-                };
-                assumption();
+
+                close();
             }
             have owner->data[old(owner->len)] == value by {
-                rewrite(old(owner->len) == at(statement(8).entry, owner->len));
-                assumption();
+                rewrite(old(owner->len), at(statement(3).entry, owner->len));
+                close();
             }
             have result == 1 implies owner->data[old(owner->len)] == value by {
-                intro();
-                assumption();
+                intro() {
+                    close();
+                }
             }
             have forall (k: int32) { 0 <= k and k < old(owner->len) implies owner->data[k] == old(owner->data[k]) } by {
-                intro();
-                intro();
-                extract(0 <= k);
-                extract(k < old(owner->len));
-                instantiate(forall (j: int32) { 0 <= j and j < old(owner->len) implies at(statement(4).entry, owner->data[j]) == old(owner->data[j]) }, k);
-                have k < at(statement(8).entry, owner->len) by {
-                    rewrite(at(statement(8).entry, owner->len) == old(owner->len));
-                    assumption();
+                intro() {
+                    intro() {
+                        have 0 <= k;
+                        have k < old(owner->len);
+                        instantiate(forall (j: int32) { 0 <= j and j < old(owner->len) implies at(region(5).entry, owner->data[j]) == old(owner->data[j]) }, k);
+                        have k < at(statement(3).entry, owner->len) by {
+                            rewrite(at(statement(3).entry, owner->len), old(owner->len));
+                            close();
+                        }
+                        instantiate(forall (j: int32) { 0 <= j and j < at(statement(3).entry, owner->len) implies at(statement(3).exit, owner->data[j]) == at(statement(3).entry, owner->data[j]) }, k);
+                        have owner->data[k] == at(statement(3).entry, owner->data[k]) by {
+                            deduce(
+                                at(statement(3).exit, owner->data[k]) == at(statement(3).entry, owner->data[k]),
+                                0 <= k,
+                                k < at(statement(3).entry, owner->len)
+                            );
+                        }
+                        have at(statement(3).entry, owner->data[k]) == old(owner->data[k]) by {
+                            deduce(
+                                at(region(5).entry, owner->data[k]) == old(owner->data[k]),
+                                0 <= k,
+                                k < old(owner->len)
+                            );
+                        }
+                        rewrite(owner->data[k], at(statement(3).entry, owner->data[k]));
+                        close();
+                    }
                 }
-                instantiate(forall (j: int32) { 0 <= j and j < at(statement(8).entry, owner->len) implies at(statement(8).exit, owner->data[j]) == at(statement(8).entry, owner->data[j]) }, k) using {
-                    0 <= k;
-                    k < at(statement(8).entry, owner->len);
-                };
-                transport(at(statement(8).exit, owner->data[k]) == at(statement(8).entry, owner->data[k]), owner->data[k] == at(statement(8).entry, owner->data[k])) using {
-                    at(statement(8).exit, owner->data[k]) == at(statement(8).entry, owner->data[k]);
-                    0 <= k;
-                    k < at(statement(8).entry, owner->len);
-                };
-                transport(at(statement(4).entry, owner->data[k]) == old(owner->data[k]), at(statement(8).entry, owner->data[k]) == old(owner->data[k])) using {
-                    at(statement(4).entry, owner->data[k]) == old(owner->data[k]);
-                    0 <= k;
-                    k < old(owner->len);
-                };
-                rewrite(owner->data[k] == at(statement(8).entry, owner->data[k]));
-                assumption();
             }
             have old(owner->len) < old(owner->cap) implies result == 1 by {
-                intro();
-                contradiction(old(owner->len) < old(owner->cap));
+                intro() {
+                    close();
+                }
             }
             have old(owner->len) < old(owner->cap) implies owner->cap == old(owner->cap) by {
-                intro();
-                contradiction(old(owner->len) < old(owner->cap));
+                intro() {
+                    close();
+                }
             }
             have old(owner->len) < old(owner->cap) implies owner->data == old(owner->data) by {
-                intro();
-                contradiction(old(owner->len) < old(owner->cap));
+                intro() {
+                    close();
+                }
             }
-            assumption();
-            assumption();
-            assumption();
-            assumption();
-            assumption();
-            assumption();
-            assumption();
-            assumption();
-            assumption();
-            assumption();
-            assumption();
+            close();
+            close();
+            close();
+            close();
+            close();
+            close();
+            close();
+            close();
+            close();
+            close();
+            close();
         }
     } else {
         observe(allocated_vector(owner));
         have owner->len <= owner->cap by {
-            assumption();
+            close();
         }
         have not owner->len == owner->cap by {
-            assumption();
+            close();
         }
-        have owner->len < owner->cap by {
-            apply(int32_less_equal_and_not_equal_implies_less_than(owner->len, owner->cap)) using {
-                owner->len <= owner->cap;
-                not owner->len == owner->cap;
-            };
-            assumption();
-        }
+        have owner->len < owner->cap by close();
         have old(owner->len) < old(owner->cap) by {
-            assumption();
+            close();
         }
         step();
         step();
@@ -555,88 +855,94 @@ int32 allocated_vector_push(struct vector* owner, int32 value) {
         unfold(allocated_vector(owner));
         fold(vector_storage(owner));
         step();
+        step();
         unfold(vector_storage(owner));
         have 0 <= owner->len by {
-            assumption();
+            close();
         }
         have owner->len <= owner->cap by {
-            assumption();
+            close();
         }
         have 1 <= owner->cap by {
-            rewrite(owner->cap == at(statement(0).entry, owner->cap));
-            assumption();
+            rewrite(owner->cap, at(region(0).entry, owner->cap));
+            close();
         }
         have owner->cap <= 536870911 by {
-            rewrite(owner->cap == at(statement(0).entry, owner->cap));
-            assumption();
+            rewrite(owner->cap, at(region(0).entry, owner->cap));
+            close();
         }
         fold(allocated_vector(owner));
         step();
         have 0 == 0 by {
-            normalize();
+            close();
         }
-        have at(statement(0).entry, 0) <= at(statement(0).entry, owner->len) by {
-            assumption();
+        have at(region(0).entry, 0) <= at(region(0).entry, owner->len) by {
+            close();
         }
-        have at(statement(0).entry, (owner->len + 1)) <= at(statement(0).entry, owner->cap) by auto();
+        have at(region(0).entry, (owner->len + 1)) <= at(region(0).entry, owner->cap);
         have result == 1 by {
-            normalize();
+            close();
         }
         have result == 0 or result == 1 by {
-            assumption();
+            close();
         }
         have result == 0 implies owner->len == old(owner->len) by {
-            simp();
+            close();
         }
         have result == 0 implies owner->cap == old(owner->cap) by {
-            simp();
+            close();
         }
         have result == 0 implies owner->data == old(owner->data) by {
-            simp();
+            close();
         }
         have result == 1 implies owner->len == (old(owner->len) + 1) by {
-            intro();
-            assumption();
+            intro() {
+                close();
+            }
         }
         have owner->data[old(owner->len)] == value by {
-            assumption();
+            close();
         }
         have result == 1 implies owner->data[old(owner->len)] == value by {
-            intro();
-            assumption();
+            intro() {
+                close();
+            }
         }
         have forall (k: int32) { 0 <= k and k < old(owner->len) implies owner->data[k] == old(owner->data[k]) } by {
-            assumption();
+            close();
         }
         have owner->cap == old(owner->cap) by {
-            assumption();
+            close();
         }
         have owner->data == old(owner->data) by {
-            assumption();
+            close();
         }
         have old(owner->len) < old(owner->cap) implies result == 1 by {
-            intro();
-            assumption();
+            intro() {
+                close();
+            }
         }
         have old(owner->len) < old(owner->cap) implies owner->cap == old(owner->cap) by {
-            intro();
-            assumption();
+            intro() {
+                close();
+            }
         }
         have old(owner->len) < old(owner->cap) implies owner->data == old(owner->data) by {
-            intro();
-            assumption();
+            intro() {
+                close();
+            }
         }
-        assumption();
-        assumption();
-        assumption();
-        assumption();
-        assumption();
-        assumption();
-        assumption();
-        assumption();
-        assumption();
-        assumption();
-        assumption();
+        close();
+        close();
+        close();
+        close();
+        close();
+        close();
+        close();
+        close();
+        close();
+        close();
+        close();
     }
 }
 
@@ -656,12 +962,12 @@ int32 vector_init(struct vector* owner, int32 data[], int32 capacity) {
     step();
     step();
     fold(empty_vector(owner));
-    have result == 0 by auto();
-    assumption();
-    assumption();
-    assumption();
-    assumption();
-    assumption();
+    have result == 0;
+    close();
+    close();
+    close();
+    close();
+    close();
 }
 
 int32 vector_len(struct vector* owner) {
@@ -669,7 +975,7 @@ int32 vector_len(struct vector* owner) {
 
     ensures result == owner->len by {
         step();
-        assumption();
+        close();
     }
 }
 
@@ -684,8 +990,8 @@ int32 vector_get(struct vector* owner, int32 index) {
     step();
     step();
     step();
-    assumption();
-    assumption();
+    close();
+    close();
 }
 
 int32 vector_set(struct vector* owner, int32 index, int32 value) {
@@ -704,12 +1010,12 @@ int32 vector_set(struct vector* owner, int32 index, int32 value) {
     step();
     step();
     fold(nonempty_vector(owner));
-    assumption();
-    assumption();
-    assumption();
-    assumption();
-    assumption();
-    assumption();
+    close();
+    close();
+    close();
+    close();
+    close();
+    close();
 }
 
 int32 vector_fill(struct vector* owner, int32 value) {
@@ -719,25 +1025,58 @@ int32 vector_fill(struct vector* owner, int32 value) {
     unfold(nonempty_vector(owner));
     step();
     step();
-    have i >= 0 by auto();
-    have i <= owner->len by auto();
-    loop as fill_cells {
+    have i >= 0;
+    have i <= owner->len;
+    loop fill_cells {
         decreases owner->len - i;
         invariant i >= 0 and i <= owner->len;
+        invariant owner->len == old(owner->len);
         invariant owner->data == old(owner->data);
         owns owner->data[0..owner->len];
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
+            let before_fill = statement(2).statement(0).entry;
+            have i < owner->cap;
+            have contains(memory(*owner), memory(owner->data)) by { close(); }
+            have separate(memory(owner->data), memory(owner->data[i])) by {
+                apply(selected_array_cell(memory(*owner), memory(owner->data),
+                    owner->data, owner->cap, i));
+            }
+            have contains(memory(*owner), memory(owner->len)) by { close(); }
+            have separate(memory(owner->len), memory(owner->data[i])) by {
+                apply(selected_array_cell(memory(*owner), memory(owner->len), owner->data, owner->cap, i));
+            }
             step();
+            have separate(loop(0).statement(0).footprint, memory(owner->data)) by {
+                deduce(
+                    at(before_fill, separate(memory(owner->data), memory(owner->data[i])))
+                );
+            }
+            have owner->data == at(before_fill, owner->data) by {
+                preserve(memory(owner->data), loop(0).statement(0));
+            }
+            have owner->data == old(owner->data) by {
+                deduce(
+                    owner->data == at(before_fill, owner->data),
+                    at(before_fill, owner->data) == old(owner->data)
+                );
+            }
+            have separate(loop(0).statement(0).footprint, memory(owner->len)) by {
+                deduce(at(before_fill, separate(memory(owner->len), memory(owner->data[i]))));
+            }
+            have owner->len == at(before_fill, owner->len) by {
+                preserve(memory(owner->len), loop(0).statement(0));
+            }
+            have owner->len == old(owner->len) by { close(); }
             step();
-            have 0 - at(statement(3).entry, i) + owner->len - 1
-                < 0 - at(statement(3).entry, i) + owner->len by auto();
+            have 0 - at(region(3).entry, i) + owner->len - 1
+                < 0 - at(region(3).entry, i) + owner->len;
         }
     }
     step();
     fold(nonempty_vector(owner));
-    assumption();
-    assumption();
+    close();
+    close();
 }
 
 int32 vector_replace_if(
@@ -755,19 +1094,26 @@ int32 vector_replace_if(
     step();
     step();
     step();
+    step();
     branch {
-        step();
-        have replace != 0 implies selected == replacement by auto();
-    } else {
-        step();
-        have replace != 0 implies selected == replacement by {
-            intro();
-            contradiction(not replace != 0);
+        true => {
+            step();
+            step();
+            have replace != 0 implies selected == replacement;
+        }
+        false => {
+            step();
+            step();
+            have replace != 0 implies selected == replacement by {
+                intro() {
+                    close();
+                }
+            }
         }
     }
     step();
-    assumption();
-    assumption();
+    close();
+    close();
 }
 
 int32 vector_clear(struct vector* owner) {
@@ -779,18 +1125,13 @@ int32 vector_clear(struct vector* owner) {
     unfold(nonempty_vector(owner));
     step();
     step();
-    have owner->len == 0 by auto();
-    apply(int32_less_equal_transitive(1, at(statement(0).entry, owner->len), at(statement(0).entry, owner->cap))) using {
-        at(statement(0).entry, 1) <= at(statement(0).entry, owner->len);
-        at(statement(0).entry, owner->len) <= at(statement(0).entry, owner->cap);
-    };
-    transport(at(statement(0).entry, 1) <= at(statement(0).entry, owner->cap), 1 <= owner->cap) using {
-        at(statement(0).entry, 1) <= at(statement(0).entry, owner->cap);
-    };
-    assumption();
+    have owner->len == 0;
+    have 1 <= at(region(0).entry, owner->cap);
+    have 1 <= owner->cap by { close(); }
+    close();
     fold(empty_vector(owner));
-    assumption();
-    assumption();
+    close();
+    close();
 }
 
 int32 vector_pipeline(
@@ -811,21 +1152,25 @@ int32 vector_pipeline(
     step();
     step();
     step();
+    step();
     unfold(empty_vector(owner));
     fold(vector_storage(owner));
+    step();
     step();
     unfold(vector_storage(owner));
     fold(nonempty_vector(owner));
     step();
     step();
-    observe(nonempty_vector(owner));
-    step();
-    apply(int32_equality_transitive(observed, owner->data[0], replacement)) using {
-        observed == owner->data[0];
-        owner->data[0] == replacement;
-    };
     step();
     step();
-    assumption();
-    assumption();
+    unfold(nonempty_vector(owner));
+    fold(nonempty_vector(owner));
+    step();
+    step();
+    apply(int32_equality_transitive(observed, owner->data[0], replacement));
+    step();
+    step();
+    step();
+    close();
+    close();
 }

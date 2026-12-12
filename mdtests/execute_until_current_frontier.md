@@ -1,7 +1,7 @@
-# execute until from the current frontier
+# step until from the current frontier
 
-`execute_until` composes with earlier execution steps and selected branches.
-It records the same statement snapshots as repeated
+`step_until` composes with earlier execution steps and selected branches.
+It records the same statement states as repeated
 `step` calls.
 
 ```c filename=execute_until_after_step.c
@@ -49,12 +49,12 @@ int32 execute_until_after_step(int32 x) {
     requires x == 4;
 
     ensures result == 5
-        and at(statement(2).exit, y) == 5
-        and at(statement(3).entry, y) == 5 by {
+        and at(region(2).exit, y) == 5
+        and at(region(3).entry, y) == 5 by {
         step();
-        execute_until(statement(3));
+        step_until(region(3).entry);
         step();
-        simp();
+        close();
     }
 }
 
@@ -62,14 +62,14 @@ int32 execute_until_selected_branch(int32 flag) {
     requires flag != 0;
 
     ensures result == 2
-        and at(statement(3).entry, y) == 1
-        and at(statement(5).entry, y) == 2 by {
+        and at(region(3).entry, y) == 1
+        and at(region(5).entry, y) == 2 by {
         step();
         step();
-        execute_until(statement(3));
-        execute_until(statement(5));
+        step_until(region(3).entry);
+        step_until(region(5).entry);
         step();
-        simp();
+        close();
     }
 }
 
@@ -78,14 +78,17 @@ int32 execute_until_after_advance(int32 flag) {
         step();
         branch ensuring {
             fact y >= 0;
-        } then {
-            step();
-        } else {
-            step();
+        } {
+            true => {
+                step();
+            }
+            false => {
+                step();
+            }
         }
-        execute_until(statement(6));
+        step_until(region(6).entry);
         step();
-        simp();
+        close();
     }
 }
 ```

@@ -15,7 +15,7 @@ void cut(uint8 *s, uint64 n) { s[0] = 0; }
 ```
 
 ```click
-import click::cstr;
+import click::c::string;
 
 verifying "cstr_at_owns_clause_cannot_shorten_the_string.c";
 
@@ -26,29 +26,32 @@ void cut(uint8* s, uint64 n) {
     unfold(cstr_at(s, n));
     step();
     have forall (k: uint64) { 0u64 <= k and k < 0u64 implies s[k] != '\0' } by {
-        intro();
-        intro();
-        contradiction(false);
+        intro() {
+            intro() {
+                close();
+            }
+        }
     }
     have s[0u64] == '\0' by {
-        simp();
+        close();
     }
     have forall (k: uint64) { 0u64 <= k and k < 0u64 + 1u64 implies defined(s[k]) } by {
-        intro();
-        intro();
-        have k == 0u64 by {
-            arithmetic() using {
-                k < 1u64;
-            };
+        intro() {
+            intro() {
+                have k == 0u64 by {
+                    deduce(
+                        k < 1u64
+                    );
+                }
+                rewrite(k, 0u64);
+                close();
+            }
         }
-        rewrite(k == 0u64);
-        simp();
     }
     fold(cstr_at(s, 0u64));
-    execute();
 }
 ```
 
 ```expect
-fail: left `cut.owns_0` unproved
+fail: left `6:5 (in cut)` unproved
 ```

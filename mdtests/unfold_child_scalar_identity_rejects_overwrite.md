@@ -2,7 +2,7 @@
 
 The frame initially states an odd tag word. A C write clears it through the
 parameter proven equal to the model pointer; the old scalar fact must not
-justify a claim about the new snapshot.
+justify a claim about the new state.
 
 ```c filename=probe.c
 struct node { unsigned long tag; struct node *other; struct node *next; };
@@ -43,17 +43,17 @@ void probe(struct node *p) {
     match a.model {
         Tag::At(id, gp, child_model) => {
             let {kid: kid} = unfold(a);
-            execute();
-            have (id->tag & 1) == 1 by assumption();
-            have p != 0 by { rewrite(p == id); assumption(); }
-            have aligned(p, 8) by { rewrite(p == id); assumption(); }
-            let b = fold(frame(p), {model: Tag::At(id, gp, child_model)}, {kid: kid});
-            simp();
+            step_until(function.exit);
+            have (id->tag & 1) == 1 by close();
+            have p != 0 by { rewrite(p, id); close(); }
+            have aligned(p, 8) by { rewrite(p, id); close(); }
+            let b = fold(frame(p), { model: Tag::At(id, gp, child_model), kid: kid });
+            close();
         },
     }
 }
 ```
 
 ```expect
-fail: `assumption` requires the current goal as an available semantic fact
+fail: could not establish `(id->tag & 1) == 1`
 ```

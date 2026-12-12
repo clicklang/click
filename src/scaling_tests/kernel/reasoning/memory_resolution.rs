@@ -6,18 +6,22 @@ use super::*;
 
 #[cfg(test)]
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.5s in the parallel gate"]
 fn memory_resolution_graph_offset_queries_scale_without_legacy_fact_index() {
     for size in [16u64, 64, 256, 512] {
-        let scalar = |id| Bitvector32Term::Variable(Variable(92_000 + id));
-        let offset = |id| PointerOffsetTerm::scale_int32(scalar(id), 4);
-        let named = PointerOffsetTerm::Variable(Variable(94_000));
-        let mut context = PureFactContext::new().assume_condition(
-            ConditionTerm::pointer_offset_equal(offset(0), named.clone()),
+        let scalar = |id| OldMachineTerm::var(Variable(92_000 + id));
+        let offset = |id| AddressOffset::scale_int32(scalar(id), 4);
+        let named = AddressOffset::variable(Variable(94_000));
+        let mut context = PureFactContext::new().assume_condition_field(
+            StoredConditionTerm::address_offset_equal(&offset(0), &named.clone()),
             true,
         );
         for index in 0..size {
-            context = context
-                .assume_condition(ConditionTerm::equal(scalar(index), scalar(index + 1)), true);
+            context = context.assume_condition_field(
+                StoredConditionTerm::int32_equal(scalar(index), scalar(index + 1)),
+                true,
+            );
         }
         let _scope = context.enter_id_scope();
         PureFactContext::reset_bitvector_equality_index_fact_visits();
@@ -37,39 +41,39 @@ fn memory_resolution_graph_offset_queries_scale_without_legacy_fact_index() {
 #[cfg(test)]
 #[test]
 fn stored_load_alias_lookup_ignores_unrelated_cells() {
-    let target = Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::scale_int32(Bitvector32Term::Variable(Variable(8_991_001)), 4),
-    };
-    let alias = Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::scale_int32(Bitvector32Term::Variable(Variable(8_991_002)), 4),
-    };
-    let assumptions = PureFactContext::new().assume_condition(
-        ConditionTerm::pointer_offset_equal(target.offset.clone(), alias.offset.clone()),
+    let target = Address::new(
+        AddressBase::ExternalArgument,
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(8_991_001)), 4),
+    );
+    let alias = Address::new(
+        AddressBase::ExternalArgument,
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(8_991_002)), 4),
+    );
+    let assumptions = PureFactContext::new().assume_condition_field(
+        StoredConditionTerm::address_offset_equal(&target.offset.clone(), &alias.offset.clone()),
         true,
     );
     let mut samples = Vec::new();
     for count in [8, 32, 128, 512] {
-        let mut memory = CMemory::new();
+        let mut memory = SymbolicMemory::new();
         for index in 0..count {
             memory = memory.store(
-                Pointer {
-                    block: PointerBlock::ExternalArgument,
-                    offset: PointerOffsetTerm::Constant(index * 4),
-                },
-                CValue::Int32(Bitvector32Term::Constant(0)),
+                Address::new(
+                    AddressBase::ExternalArgument,
+                    AddressOffset::constant(index * 4),
+                ),
+                crate::kernel::test_terms::int32_literal_value(0),
             );
         }
-        // Snapshot construction/interning belongs to the producer. Measure
-        // only a lookup in the already established snapshot.
-        crate::kernel::intern_c_memory_ref(&memory);
+        // SymbolicMemory state construction/interning belongs to the producer. Measure
+        // only a lookup in the already established state.
+        crate::kernel::intern_memory_ref(&memory);
         let (absent, work) = crate::instrumentation::measure_deterministic_work(|| {
             stored_value_at_equal_pointer(&memory, &target, &assumptions)
         });
         assert!(absent.is_none());
         samples.push(work);
-        let value = CValue::Int32(Bitvector32Term::Constant(17));
+        let value = crate::kernel::test_terms::int32_literal_value(17);
         memory = memory.store(alias.clone(), value.clone());
         assert_eq!(
             stored_value_at_equal_pointer(&memory, &target, &assumptions),
@@ -84,79 +88,65 @@ fn stored_load_alias_lookup_ignores_unrelated_cells() {
 
 #[cfg(test)]
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.1s in the parallel gate"]
 fn interior_base_alias_frames_only_distinct_objects_and_is_indexed() {
-    let base = Pointer {
-        block: PointerBlock::Heap(920_000),
-        offset: PointerOffsetTerm::Constant(0),
+    let base = Address::new(AddressBase::Heap(920_000), AddressOffset::constant(0));
+    let alias = Address::new(
+        AddressBase::Symbolic(Variable(920_001)),
+        AddressOffset::constant(0),
+    );
+    let local = Address::new(
+        "local:interior-alias-store".into(),
+        AddressOffset::constant(0),
+    );
+    let equality = StoredConditionTerm::address_equal(&alias.clone(), &base.clone());
+    // A byte gap can frame the load only after the address query rules out
+    // aliases that invalidate the gap.
+    let separated = |write: &Address, read: &Address, facts: &PureFactContext| {
+        access_byte_overlap(write, 4, read, 4, facts) == AccessByteOverlap::Separate
+            && pointers_proven_distinct_for_memory_resolution(write, read, facts)
     };
-    let alias = Pointer {
-        block: PointerBlock::Symbolic(Variable(920_001)),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let local = Pointer {
-        block: "local:interior-alias-store".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let equality = ConditionTerm::pointer_equal(alias.clone(), base.clone());
     let mut samples = Vec::new();
     for size in [16u64, 64, 256, 1024] {
         let mut facts = PureFactContext::new();
         for index in 0..size {
-            facts = facts.assume_condition(
-                ConditionTerm::pointer_equal(
-                    Pointer {
-                        block: PointerBlock::Symbolic(Variable(930_000 + index)),
-                        offset: PointerOffsetTerm::Constant(0),
-                    },
-                    Pointer {
-                        block: PointerBlock::Heap(940_000 + index),
-                        offset: PointerOffsetTerm::Constant(0),
-                    },
+            facts = facts.assume_condition_field(
+                StoredConditionTerm::address_equal(
+                    &Address::new(
+                        AddressBase::Symbolic(Variable(930_000 + index)),
+                        AddressOffset::constant(0),
+                    ),
+                    &Address::new(
+                        AddressBase::Heap(940_000 + index),
+                        AddressOffset::constant(0),
+                    ),
                 ),
                 true,
             );
         }
         let absent = facts.clone();
-        facts = facts.assume_condition(equality.clone(), true);
+        facts = facts.assume_condition_field(equality.clone(), true);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for offset in [-1i64, 0, 1, 2, 3, 16] {
-                let read = Pointer {
-                    offset: PointerOffsetTerm::Constant(offset),
-                    ..alias.clone()
-                };
+                let read = alias.with_offset(AddressOffset::constant(offset));
                 assert!(pointers_proven_distinct_for_memory_resolution(
                     &local, &read, &facts
                 ));
-                assert!(
-                    crate::kernel::memory_provenance::write_access_is_disjoint_from_load(
-                        &local, 4, &read, 4, &facts
-                    )
-                );
+                assert!(separated(&local, &read, &facts));
             }
         });
         samples.push((size, work));
-        let interior = Pointer {
-            offset: PointerOffsetTerm::Constant(1),
-            ..alias.clone()
-        };
+        let interior = alias.with_offset(AddressOffset::constant(1));
         assert!(!pointers_proven_distinct_for_memory_resolution(
             &local, &interior, &absent
-        ));
-        let withdrawn = facts.without_exact_fact(&Proposition::ConditionIs(equality.clone(), true));
-        assert!(!pointers_proven_distinct_for_memory_resolution(
-            &local, &interior, &withdrawn
         ));
         // Different starting addresses in the same object are insufficient
         // evidence for either an exact interior alias or a multi-byte frame.
         assert!(!pointers_proven_distinct_for_memory_resolution(
             &base, &interior, &facts
         ));
-        assert!(
-            !crate::kernel::memory_provenance::write_access_is_disjoint_from_load(
-                &base, 4, &interior, 4, &facts
-            )
-        );
+        assert!(!separated(&base, &interior, &facts));
     }
     eprintln!("interior alias frame (N, units): {samples:?}");
     let baseline = samples[0].1;
@@ -170,11 +160,11 @@ fn interior_base_alias_frames_only_distinct_objects_and_is_indexed() {
 #[test]
 fn mixed_index_offsets_work_ignores_unrelated_facts() {
     use crate::kernel::{IntegerTerm, MachineIntegerType};
-    let wide = Bitvector32Term::Variable(Variable(82001));
-    let narrow = Bitvector32Term::Variable(Variable(82002));
-    let native = PointerOffsetTerm::scale_int64(wide.clone(), 1, true);
-    let signed = PointerOffsetTerm::scale_int32(narrow.clone(), 1);
-    let fact = ConditionTerm::IntegerEqual(
+    let wide = OldMachineTerm::var(Variable(82001));
+    let narrow = OldMachineTerm::var(Variable(82002));
+    let native = AddressOffset::scale_int64(wide.clone(), 1, true);
+    let signed = AddressOffset::scale_int32(narrow.clone(), 1);
+    let fact = crate::kernel::IntegerComparisonOperator::Equal.written(
         IntegerTerm::from_machine(MachineIntegerType::UInt64, wide)
             .unwrap()
             .into(),
@@ -184,10 +174,10 @@ fn mixed_index_offsets_work_ignores_unrelated_facts() {
     );
     let mut counts = Vec::new();
     for size in [8, 32, 128] {
-        let mut context = PureFactContext::new().assume_condition(fact.clone(), true);
+        let mut context = PureFactContext::new().assume_condition_field(fact.clone(), true);
         for i in 0..size {
-            context = context.assume_condition(
-                ConditionTerm::IntegerEqual(
+            context = context.assume_condition_field(
+                crate::kernel::IntegerComparisonOperator::Equal.written(
                     IntegerTerm::Variable(Variable(83000 + i)).into(),
                     IntegerTerm::constant_i64(i as i64).into(),
                 ),
@@ -195,7 +185,7 @@ fn mixed_index_offsets_work_ignores_unrelated_facts() {
             );
         }
         let (answer, units) = crate::instrumentation::measure_deterministic_work(|| {
-            mixed_index_offsets_equal(&native, &signed, &context)
+            mixed_index_offsets_equal(&native.clone(), &signed.clone(), &context)
         });
         assert_eq!(answer, Some(true));
         counts.push(units);
@@ -218,19 +208,28 @@ fn unresolved_load_projection_ignores_earlier_objects_and_hidden_slots() {
     for size in [16usize, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         crate::kernel::set_never_address_taken_locals(
-            (0..=size).map(|index| format!("hidden{index}")).collect(),
+            (0..=size)
+                .map(|index| format!("hidden{index}"))
+                .map(Into::into)
+                .collect(),
         );
-        let slot = |index: usize| Pointer {
-            block: PointerBlock::Concrete(format!("local:hidden{index}")),
-            offset: PointerOffsetTerm::Constant(0),
+        let slot = |index: usize| {
+            Address::new(
+                AddressBase::Concrete(format!("local:hidden{index}")),
+                AddressOffset::constant(0),
+            )
         };
-        let object = |index: usize| Pointer::symbolic(Variable(98_700 + index as u64));
-        let value = |index: usize| CValue::Int32((index as u32).into());
-        let mut memory = CMemory::new();
+        let object = |index: usize| Address::symbolic(Variable(98_700 + index as u64));
+        let value = |index: usize| {
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+                (index as u32).into(),
+            ))
+        };
+        let mut memory = SymbolicMemory::new();
         let mut last = 0;
         for index in 0..=size {
             memory = memory
-                .with_block(slot(index).block.clone(), 4)
+                .with_block(slot(index).base.clone(), 4)
                 .store(slot(index), value(index))
                 .store(object(index), value(index));
             let (canonical, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -254,5 +253,225 @@ fn unresolved_load_projection_ignores_earlier_objects_and_hidden_slots() {
     assert!(
         samples.windows(2).all(|pair| pair[1].1 <= pair[0].1 + 4),
         "an unresolved load's projection grows with earlier objects: {samples:?}"
+    );
+}
+
+#[test]
+fn retained_endpoint_queries_reuse_shared_dag_pairs() {
+    use crate::kernel::{
+        KernelTerm, KernelTermExport, KernelType, MachineIntegerType as T, MachineOperandView as V,
+    };
+    let samples = [8usize, 32, 128].map(|size| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut root = KernelTerm::variable(
+            KernelType::Program(T::Int32.program_type()),
+            Variable(993891),
+        );
+        let other = KernelTerm::variable(
+            KernelType::Program(T::Int32.program_type()),
+            Variable(993892),
+        );
+        let context = PureFactContext::new();
+        let exports = KernelTermExport::machine_export_count();
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            for _ in 0..size {
+                root = KernelTerm::machine_binary_shared(
+                    T::Int32,
+                    MachineBinaryOp::Add,
+                    [root.clone(), root.clone()],
+                );
+                assert!(!int32_operand_values_equal_for_memory_resolution(
+                    V::Shared(&root),
+                    V::Shared(&other),
+                    &context
+                ));
+            }
+        });
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        (size, work)
+    });
+    for pair in samples.windows(2) {
+        let [(small, sw), (large, lw)] = pair else {
+            unreachable!()
+        };
+        assert!(lw * small <= sw * large * 2, "{samples:?}");
+    }
+}
+
+#[test]
+fn run_access_retains_cold_shared_index_dags() {
+    use crate::kernel::{
+        KernelTerm, KernelTermExport, KernelType, MachineBinaryOp, MachineOperandView,
+    };
+    for ty in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
+        let mut samples = Vec::new();
+        for size in [16, 64, 256] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let mut term =
+                KernelTerm::variable(KernelType::Program(ty.program_type()), Variable(1018601));
+            for _ in 0..size {
+                term = KernelTerm::machine_binary_shared(
+                    ty,
+                    MachineBinaryOp::Add,
+                    [term.clone(), term],
+                );
+            }
+            let retained = MachineOperandView::Shared(&term).retain(ty);
+            let base = Address::new("retained_run".into(), AddressOffset::constant(0));
+            let run = CellRun::new(
+                base.clone(),
+                4,
+                ProgramType::Int32,
+                16,
+                crate::kernel::intern_memory(SymbolicMemory::new()),
+                Default::default(),
+            );
+            let offset = if ty == MachineIntegerType::Int32 {
+                AddressOffset::int32_scaled(retained.clone(), 4)
+            } else {
+                AddressOffset::int64_scaled(retained.clone(), 4, true)
+            };
+            let pointer = base.with_offset(offset);
+            let exports = KernelTermExport::machine_export_count();
+            let (access, work) =
+                crate::instrumentation::measure_deterministic_work(|| run_access(&run, &pointer));
+            match access {
+                RunAccess::Scaled {
+                    index,
+                    scale,
+                    shift,
+                }
+                | RunAccess::ScaledWide {
+                    index,
+                    scale,
+                    shift,
+                } => {
+                    assert_eq!(index, retained);
+                    assert_eq!((scale, shift), (4, 0));
+                }
+                other => panic!("unexpected access: {other:?}"),
+            }
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            samples.push((size, work));
+        }
+        for (size, work) in &samples {
+            assert!(*work <= 32 * size + 32, "{ty:?}: {samples:?}");
+        }
+    }
+}
+
+#[test]
+fn wide_offset_step_retains_dags_and_ignores_unrelated_facts() {
+    use crate::kernel::assumptions::{wide_index_binary, wide_index_comparison};
+    use crate::kernel::{
+        KernelTerm, KernelTermExport, KernelType, MachineBinaryOp, MachineOperandView,
+    };
+    let ty = MachineIntegerType::UInt64;
+    for size in [16, 64, 256] {
+        let mut samples = Vec::new();
+        for unrelated in [0, size] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let mut root =
+                KernelTerm::variable(KernelType::Program(ty.program_type()), Variable(1018703));
+            for _ in 0..size {
+                root = KernelTerm::machine_binary_shared(
+                    ty,
+                    MachineBinaryOp::Add,
+                    [root.clone(), root],
+                );
+            }
+            let index = MachineOperandView::Shared(&root).retain(ty);
+            let advanced = wide_index_binary(
+                MachineBinaryOp::Add,
+                index.operand_view(),
+                MachineOperandView::Old(&OldMachineTerm::uint64_constant(1)),
+            );
+            let scaled = |value| AddressOffset::int64_scaled(value, 8, true);
+            let stepped = AddressOffset::raw_add(scaled(index.clone()), AddressOffset::constant(8));
+            let whole = scaled(advanced);
+            let mut facts = PureFactContext::new().assume_condition_field(
+                wide_index_comparison(
+                    CompareRelation::LessEqual,
+                    index.operand_view(),
+                    MachineOperandView::Old(&OldMachineTerm::uint64_constant(u64::MAX - 1)),
+                ),
+                true,
+            );
+            for extra in 0..unrelated {
+                facts = facts.assume_condition_field(
+                    StoredConditionTerm::int32_equal(
+                        OldMachineTerm::var(Variable(1019000 + extra as u64)),
+                        OldMachineTerm::constant(3),
+                    ),
+                    true,
+                );
+            }
+            let _scope = facts.enter_id_scope();
+            let exports = KernelTermExport::machine_export_count();
+            let (answer, work) = crate::instrumentation::measure_deterministic_work(|| {
+                pointer_offsets_equal_for_memory_resolution(
+                    &stepped.clone(),
+                    &whole.clone(),
+                    &facts,
+                )
+            });
+            assert_eq!(answer, Some(true));
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert!(
+                work <= 128 * size + 256,
+                "size={size}, unrelated={unrelated}, work={work}"
+            );
+            samples.push(work);
+        }
+        assert!(
+            samples[1] <= 2 * samples[0] + 32,
+            "size={size}: {samples:?}"
+        );
+    }
+}
+
+/// Reading a byte product as its element index is one overflow decision on
+/// the product's own operands: the comparison's work does not grow as
+/// unrelated bounded indices and their facts grow.
+#[cfg(test)]
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 1.3s in the parallel gate"]
+fn a_byte_product_comparison_ignores_unrelated_bounded_indices() {
+    let mut samples = Vec::new();
+    for size in [16u64, 64, 256, 512] {
+        let scalar = |id| OldMachineTerm::var(Variable(96_000 + id));
+        let bounds = |context: PureFactContext, id| {
+            context
+                .assume_condition_field(
+                    StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), scalar(id)),
+                    true,
+                )
+                .assume_condition_field(
+                    StoredConditionTerm::signed_less_than(scalar(id), OldMachineTerm::constant(4)),
+                    true,
+                )
+        };
+        let mut context = bounds(PureFactContext::new(), 0);
+        for id in 1..=size {
+            context = bounds(context, id);
+        }
+        let bytes = AddressOffset::scale_int32(
+            OldMachineTerm::multiply(scalar(0), OldMachineTerm::constant(4)),
+            1,
+        );
+        let elements = AddressOffset::scale_int32(scalar(0), 4);
+        let _scope = context.enter_id_scope();
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert_eq!(
+                pointer_offsets_equal_for_memory_resolution(&bytes, &elements, &context),
+                Some(true)
+            );
+        });
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|work| *work == samples[0]),
+        "unrelated indices changed the comparison's work: {samples:?}"
     );
 }

@@ -12,9 +12,9 @@ void write(const struct base* p) {
 ```click
 verifying "const.c";
 void write(const struct base* p) {
-    views ((struct item*)(void*)p)->value;
-    ensures ((struct item*)(void*)p)->value == 1;
-} by { execute(); simp(); }
+    views (p as (void *) as (struct item *))->value;
+    ensures (p as (void *) as (struct item *))->value == 1;
+}
 ```
 
 ```expect

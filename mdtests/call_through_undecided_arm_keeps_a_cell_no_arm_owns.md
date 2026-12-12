@@ -75,15 +75,15 @@ void overwrite(struct node* p) {
     match s.model {
         Slot::Empty => {
             unfold(s);
-            execute();
+            step_until(function.exit);
             let s = fold(slot_at(p), { model: Slot::Empty });
-            simp();
+            close();
         },
         Slot::Full(v) => {
             let { rest: r } = unfold(s);
-            execute();
-            let s = fold(slot_at(p), { model: Slot::Full(v) }, { rest: r });
-            simp();
+            step_until(function.exit);
+            let s = fold(slot_at(p), { model: Slot::Full(v), rest: r });
+            close();
         },
     }
 }
@@ -97,24 +97,23 @@ int32 caller(struct node* p) {
     let { tag: ot0 } = unfold(oc0);
     step();
     step();
-    let oc0 = fold(spare0(p), { tag: ot0 }, {});
-    let o = fold(spare1(p), { tag: ot1 }, { child: oc0 });
-    mark before;
+    let oc0 = fold(spare0(p), { tag: ot0 });
+    let o = fold(spare1(p), { tag: ot1, child: oc0 });
     step(overwrite, { s: s });
-    have p->spare == at(before, p->spare) by {
-        transport(
-            at(before, p->spare) == at(before, p->spare),
-            p->spare == at(before, p->spare)
-        ) using { };
+    have p->spare == at(statement(1).entry, p->spare) by {
+        have p->spare == at(statement(1).entry, p->spare) by {
+            deduce(
+                at(statement(1).entry, p->spare) == at(statement(1).entry, p->spare)
+            );
+        }
+        close();
     }
     let { tag: rt1, child: rc0 } = unfold(o);
     let { tag: rt0 } = unfold(rc0);
     step();
     step();
-    let rc0 = fold(spare0(p), { tag: rt0 }, {});
-    let o = fold(spare1(p), { tag: rt1 }, { child: rc0 });
-    execute();
-    simp();
+    let rc0 = fold(spare0(p), { tag: rt0 });
+    let o = fold(spare1(p), { tag: rt1, child: rc0 });
 }
 ```
 

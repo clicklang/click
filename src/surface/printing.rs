@@ -1,26 +1,226 @@
 use super::diagnostics::{
-    aligned_sugar, describe_c_expression, describe_contract_expression, describe_contract_segment,
-    describe_resource_subject, describe_snapshot_selector, snapshot_aligned_sugar,
-    unsigned_order_sugar,
+    NullLiteralSourceScope, aligned_sugar, describe_code_region_ref, describe_contract_expression,
+    describe_contract_segment, describe_program_expression, describe_program_point_ref,
+    describe_program_point_selector, describe_resource_subject, object_at_address,
+    program_point_aligned_sugar,
 };
 use super::*;
 
-/// Click source that parses back. Every spelling is chosen by its caller;
-/// no output depends on who else is printing.
-pub(in crate::surface) fn source_click_proposition(proposition: &ClickProposition) -> String {
+thread_local! {
+    static CONTRACT_VALUE_PARAMETERS: std::cell::RefCell<Option<std::sync::Arc<ContractValueParameters>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+use super::proof::program_termination::TerminationSourceNames;
+
+struct TerminationSpelling {
+    names: std::sync::Arc<TerminationSourceNames>,
+    missing: Option<String>,
+}
+
+thread_local! {
+    static TERMINATION_SPELLING: std::cell::RefCell<Option<TerminationSpelling>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn termination_function_source(function: &str) -> String {
+    TERMINATION_SPELLING.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if let Some(spelling) = slot.as_mut() {
+            match spelling.names.spelling(function) {
+                Ok(Some(written)) => return written.to_owned(),
+                Ok(None) => {}
+                Err(path) => {
+                    spelling.missing.get_or_insert(path);
+                }
+            }
+        }
+        format!("{function:?}")
+    })
+}
+
+pub(super) fn format_termination_certificate(
+    certificate: &ProofCertificate,
+    names: std::sync::Arc<TerminationSourceNames>,
+) -> Result<String, ClickError> {
+    struct Restore(Option<TerminationSpelling>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TERMINATION_SPELLING.with(|slot| slot.replace(self.0.take()));
+        }
+    }
+    let _restore = Restore(TERMINATION_SPELLING.with(|slot| {
+        slot.replace(Some(TerminationSpelling {
+            names,
+            missing: None,
+        }))
+    }));
+    let output = format_proof_certificate(certificate);
+    if let Some(path) = TERMINATION_SPELLING.with(|slot| {
+        slot.borrow_mut()
+            .as_mut()
+            .and_then(|spelling| spelling.missing.take())
+    }) {
+        return Err(ClickError::new(format!(
+            "cannot expand termination for `{path}` without a unique C++ declaration signature. Refresh older captures with `click capture`"
+        )));
+    }
+    Ok(output)
+}
+
+pub(super) const CLOSE_CALL: &str = "close();";
+
+/// The contract declaration names available while writing a checked proof.
+pub(super) struct ContractValueParameterScope(Option<std::sync::Arc<ContractValueParameters>>);
+
+impl ContractValueParameterScope {
+    pub(super) fn enter(parameters: &std::sync::Arc<ContractValueParameters>) -> Self {
+        Self(CONTRACT_VALUE_PARAMETERS.with(|slot| slot.replace(Some(parameters.clone()))))
+    }
+
+    pub(super) fn for_file(file: &ClickFile) -> Option<Self> {
+        contract_value_parameter_names(file.contract_definitions())
+            .as_ref()
+            .map(Self::enter)
+    }
+}
+
+/// The contract value-parameter names in force, kept with a failure so its
+/// lazily rendered report spells contract facts as written.
+pub(super) fn contract_value_parameters_in_scope() -> Option<std::sync::Arc<ContractValueParameters>>
+{
+    CONTRACT_VALUE_PARAMETERS.with(|slot| slot.borrow().clone())
+}
+
+/// The value parameters of the named contract `name` in force, if any.
+pub(super) fn contract_value_parameters_of(name: &str) -> Option<Vec<String>> {
+    CONTRACT_VALUE_PARAMETERS.with(|slot| slot.borrow().as_ref()?.get(name).cloned())
+}
+
+impl Drop for ContractValueParameterScope {
+    fn drop(&mut self) {
+        CONTRACT_VALUE_PARAMETERS.with(|slot| slot.replace(self.0.take()));
+    }
+}
+
+fn source_contract_application(name: &str, arguments: &[SyntaxTerm]) -> Option<String> {
+    CONTRACT_VALUE_PARAMETERS.with(|slot| {
+        let scope = slot.borrow();
+        let parameters = scope.as_ref()?.get(name)?;
+        let (function, values) = arguments.split_first()?;
+        if values.len() != parameters.len() {
+            return None;
+        }
+        let bindings = parameters
+            .iter()
+            .zip(values)
+            .map(|(parameter, value)| {
+                format!("{parameter}: {}", describe_contract_expression(value))
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let function = describe_contract_expression(function);
+        Some(format!("{name}({function}, {{ {bindings} }})"))
+    })
+}
+
+/// Diagnostic spelling for a kernel conjunction without complete Surface labels.
+pub(super) const UNRAISED_CONJUNCT: &str = "<unraised conjunct>";
+
+/// Click source that parses back. The caller supplies the spelling.
+pub(in crate::surface) fn source_click_proposition(proposition: &SyntaxProposition) -> String {
+    with_lexical_binder_names(|| identity_click_proposition(proposition))
+}
+
+/// Internal comparison spelling that preserves generated binder identities.
+pub(in crate::surface) fn identity_click_proposition(proposition: &SyntaxProposition) -> String {
+    let _null_literals = NullLiteralSourceScope::enter();
     print_proposition(proposition, PropositionSpelling::Source)
+}
+
+// The checker retains equality evidence internally. The Surface operation
+// states its directed endpoints separately, preserving the same source type
+// barriers as an equality comparison.
+fn source_rewrite_arguments(equality: &SyntaxProposition) -> String {
+    fn operands(equality: &SyntaxProposition, positive: bool) -> (String, String) {
+        match equality {
+            SyntaxProposition::Comparison {
+                left,
+                operator,
+                right,
+            } if (*operator == ComparisonOperator::Equal && positive)
+                || (*operator == ComparisonOperator::NotEqual && !positive) =>
+            {
+                (
+                    comparison_operand(left, right, PropositionSpelling::Source),
+                    comparison_operand(right, left, PropositionSpelling::Source),
+                )
+            }
+            SyntaxProposition::At {
+                selector,
+                proposition,
+            } => {
+                let (left, right) = operands(proposition, positive);
+                let selector = describe_program_point_selector(selector);
+                (
+                    format!("at({selector}, {left})"),
+                    format!("at({selector}, {right})"),
+                )
+            }
+            SyntaxProposition::Not(inner) => operands(inner, !positive),
+            _ => unreachable!("a checked rewrite must carry equality evidence"),
+        }
+    }
+    let (left, right) = operands(equality, true);
+    format!("{left}, {right}")
+}
+
+// Preserve retains its exact separation evidence internally. Its public
+// arguments select the kept resource and the transition independently.
+fn source_preserve_arguments(separation: &SyntaxProposition) -> String {
+    fn operands(separation: &SyntaxProposition) -> (String, String) {
+        match separation {
+            SyntaxProposition::Separate { left, right } => {
+                let (region, resource) = match (left, right) {
+                    (ResourceSubject::Footprint(region), resource)
+                    | (resource, ResourceSubject::Footprint(region)) => (region, resource),
+                    _ => unreachable!("a checked preserve must cite a region footprint"),
+                };
+                (
+                    describe_resource_subject(resource),
+                    describe_code_region_ref(region),
+                )
+            }
+            SyntaxProposition::At {
+                selector,
+                proposition,
+            } => {
+                let (resource, region) = operands(proposition);
+                (
+                    format!(
+                        "at({}, {resource})",
+                        describe_program_point_selector(selector)
+                    ),
+                    region,
+                )
+            }
+            _ => unreachable!("a checked preserve must carry separation evidence"),
+        }
+    }
+    let (resource, region) = operands(separation);
+    format!("{resource}, {region}")
 }
 
 /// A proposition spelled for a refusal a person reads. It may print a term
 /// as what it means, such as an unsigned order, in a form that is not Click
 /// source, so it never reaches generated source.
-pub(in crate::surface) fn refusal_click_proposition(proposition: &ClickProposition) -> String {
+pub(in crate::surface) fn refusal_click_proposition(proposition: &SyntaxProposition) -> String {
     print_proposition(proposition, PropositionSpelling::Refusal)
 }
 
 // Diagnostic quotations retain the declaration's spelling; certificate-only
 // type barriers must not change messages about an authored proposition.
-pub(in crate::surface) fn authored_click_proposition(proposition: &ClickProposition) -> String {
+pub(in crate::surface) fn authored_click_proposition(proposition: &SyntaxProposition) -> String {
     print_proposition(proposition, PropositionSpelling::Authored)
 }
 
@@ -33,24 +233,38 @@ pub(super) enum PropositionSpelling {
 }
 
 // Population counts are int32 values. An unobserved machine comparison
-// must keep that type when reparsed in a file using `arithmetic "integer"`;
-// that directive otherwise promotes a comparison containing `count(...)`.
-fn comparison_operand(expression: &ContractExpression, mode: PropositionSpelling) -> String {
-    fn typed_count_reference(expression: &ContractExpression) -> Option<String> {
+// must keep that type when reparsed: Integer specification arithmetic
+// otherwise promotes a comparison containing `count(...)`.
+fn comparison_operand(
+    expression: &SyntaxTerm,
+    other: &SyntaxTerm,
+    mode: PropositionSpelling,
+) -> String {
+    // A pointer comparison supplies the type of the null pointer constant.
+    // The diagnostic spelling `NULL` requires a C macro that Click source
+    // cannot assume.
+    if mode == PropositionSpelling::Source
+        && let Some(pointer) = expression.pointer_literal()
+        && pointer.is_null()
+    {
+        return "0".into();
+    }
+    fn typed_count_reference(expression: &SyntaxTerm) -> Option<String> {
         match expression {
-            ContractExpression::ResourceCount(_) => Some(format!(
-                "((int32){})",
-                describe_contract_expression(expression)
+            SyntaxTerm::ResourceCount(_) => Some(format!(
+                "({})",
+                crate::surface::diagnostics::click_cast(
+                    &describe_contract_expression(expression),
+                    "int32"
+                )
             )),
-            ContractExpression::Old(inner) => {
-                Some(format!("old({})", typed_count_reference(inner)?))
-            }
-            ContractExpression::At {
+            SyntaxTerm::Old(inner) => Some(format!("old({})", typed_count_reference(inner)?)),
+            SyntaxTerm::At {
                 selector,
                 expression,
             } => Some(format!(
                 "at({}, {})",
-                describe_snapshot_selector(selector),
+                describe_program_point_selector(selector),
                 typed_count_reference(expression)?,
             )),
             _ => None,
@@ -61,102 +275,412 @@ fn comparison_operand(expression: &ContractExpression, mode: PropositionSpelling
     {
         return rendered;
     }
+    // Generated machine arithmetic must retain its type when reparsed as
+    // specification syntax, including arithmetic outside a state.
+    if mode == PropositionSpelling::Source
+        && let Some(machine_type) = machine_arithmetic(expression, integer_comparison_type(other))
+    {
+        return crate::surface::diagnostics::click_cast(
+            &describe_contract_expression(expression),
+            machine_type,
+        );
+    }
     describe_contract_expression(expression)
 }
 
+/// The integer type a comparison operand fixes for the comparison: a typed
+/// machine constant, or arithmetic the barrier below already types. An
+/// `int32` zero is not one, since it also spells the null pointer. A
+/// comparison with such an operand compares integer words, so its other
+/// operand's `+` or `-` is word arithmetic, never pointer arithmetic.
+fn integer_comparison_type(other: &SyntaxTerm) -> Option<&'static str> {
+    let mut inner = other;
+    while let SyntaxTerm::Old(next)
+    | SyntaxTerm::At {
+        expression: next, ..
+    } = inner
+    {
+        inner = next;
+    }
+    match inner {
+        SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => {
+            match value.program_type() {
+                ProgramType::UInt32 => Some("uint32"),
+                ProgramType::Int64 => Some("int64"),
+                ProgramType::UInt64 => Some("uint64"),
+                ProgramType::Int32
+                    if value
+                        .int32_word()?
+                        .written_input_view()
+                        .written_word32()
+                        .is_some_and(|n| n != 0) =>
+                {
+                    Some("int32")
+                }
+                _ => None,
+            }
+        }
+        _ => machine_arithmetic(other, None),
+    }
+}
+
+/// Preserve the existing machine-arithmetic type barrier both at states
+/// and in current-state comparison operands. Mathematical Integer operands
+/// do not receive a machine cast. `comparison` is the integer type the
+/// comparison's other operand fixes, if it fixes one: then a current-state
+/// `+` or `-` is word arithmetic too, and receives the barrier, since the
+/// parser reads a comparison operand that does arithmetic as an Integer.
+fn machine_arithmetic(
+    expression: &SyntaxTerm,
+    comparison: Option<&'static str>,
+) -> Option<&'static str> {
+    let mut inner = expression;
+    let mut retained_state = false;
+    while let SyntaxTerm::Old(next)
+    | SyntaxTerm::At {
+        expression: next, ..
+    } = inner
+    {
+        retained_state = true;
+        inner = next;
+    }
+    // A negative literal prints with a unary minus. Specification parsing
+    // reads that as Integer arithmetic, so retain its machine type explicitly.
+    if matches!(inner.machine_word(crate::kernel::MachineIntegerType::Int64).and_then(|word| word.written_literal_bits()), Some((crate::kernel::MachineIntegerType::Int64, bits)) if crate::kernel::constant_i64(bits) < 0)
+    {
+        return Some("int64");
+    }
+    // Surface addition/subtraction may be pointer arithmetic. A typed
+    // literal nested inside it does not determine the result type, even
+    // under a state selector: `at(mark, p + 1u64)` can be a pointer.
+    // Generated C arithmetic still receives the machine barrier below.
+    if comparison.is_none() && matches!(inner, SyntaxTerm::Add(..) | SyntaxTerm::Subtract(..)) {
+        return None;
+    }
+    fn c_arithmetic(expression: &ProgramExpression) -> bool {
+        matches!(
+            expression,
+            ProgramExpression::Add(..)
+                | ProgramExpression::Subtract(..)
+                | ProgramExpression::Multiply(..)
+                | ProgramExpression::Divide(..)
+                | ProgramExpression::Remainder(..)
+                | ProgramExpression::ShiftLeft(..)
+                | ProgramExpression::RustShiftLeft(..)
+                | ProgramExpression::ShiftRight(..)
+                | ProgramExpression::RustShiftRight(..)
+                | ProgramExpression::BitwiseAnd(..)
+                | ProgramExpression::BitwiseOr(..)
+                | ProgramExpression::BitwiseXor(..)
+                | ProgramExpression::BitwiseNot(..)
+        )
+    }
+    // The operation's operands, read under the same state.
+    let mut machine = false;
+    let mut interface_types = Vec::new();
+    let mut contract_pending = vec![inner];
+    let mut c_pending = Vec::new();
+    let mut top = true;
+    let mut opaque = false;
+    while let Some(expression) = contract_pending.pop() {
+        match expression {
+            SyntaxTerm::Add(left, right)
+            | SyntaxTerm::Subtract(left, right)
+            | SyntaxTerm::Multiply(left, right)
+            | SyntaxTerm::Divide(left, right)
+            | SyntaxTerm::Remainder(left, right)
+            | SyntaxTerm::ShiftLeft(left, right)
+            | SyntaxTerm::RustShiftLeft(left, right)
+            | SyntaxTerm::ShiftRight(left, right)
+            | SyntaxTerm::RustShiftRight(left, right)
+            | SyntaxTerm::BitwiseAnd(left, right)
+            | SyntaxTerm::BitwiseOr(left, right)
+            | SyntaxTerm::BitwiseXor(left, right) => {
+                contract_pending.push(left);
+                contract_pending.push(right);
+            }
+            SyntaxTerm::Negate(operand) | SyntaxTerm::BitwiseNot(operand) => {
+                contract_pending.push(operand)
+            }
+            SyntaxTerm::IntegerLiteral(_) => return None,
+            SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) if !top => {
+                machine = true;
+                interface_types.push(value.clone());
+            }
+            SyntaxTerm::ProgramExpression(fragment) => {
+                if top && !c_arithmetic(fragment) {
+                    return None;
+                }
+                machine |= top;
+                c_pending.push(fragment);
+            }
+            _ if top => return None,
+            _ => opaque = true,
+        }
+        top = false;
+    }
+    // Arithmetic over C operands alone, in a comparison of integer words,
+    // is word arithmetic even with no typed operand of its own.
+    if !machine && (comparison.is_none() || opaque || c_pending.is_empty()) {
+        return None;
+    }
+    while let Some(expression) = c_pending.pop() {
+        match expression {
+            ProgramExpression::Value(value) => interface_types.push(value.clone()),
+            ProgramExpression::Add(left, right)
+            | ProgramExpression::Subtract(left, right)
+            | ProgramExpression::Multiply(left, right)
+            | ProgramExpression::Divide(left, right)
+            | ProgramExpression::Remainder(left, right)
+            | ProgramExpression::ShiftLeft(left, right)
+            | ProgramExpression::RustShiftLeft(left, right)
+            | ProgramExpression::ShiftRight(left, right)
+            | ProgramExpression::RustShiftRight(left, right)
+            | ProgramExpression::BitwiseAnd(left, right)
+            | ProgramExpression::BitwiseOr(left, right)
+            | ProgramExpression::BitwiseXor(left, right) => {
+                c_pending.push(left);
+                c_pending.push(right);
+            }
+            ProgramExpression::BitwiseNot(operand) => c_pending.push(operand),
+            _ => {}
+        }
+    }
+    // Current-state expressions without typed operands need their type
+    // retained by the producer; do not infer it from variable spellings.
+    if !retained_state && interface_types.is_empty() {
+        return comparison;
+    }
+    let mut machine_type = "int32";
+    for value in interface_types {
+        machine_type = match value.program_type() {
+            ProgramType::Int32 => continue,
+            ProgramType::UInt32 => "uint32",
+            ProgramType::Int64 => "int64",
+            ProgramType::UInt64 => "uint64",
+            _ => return None,
+        };
+    }
+    Some(machine_type)
+}
+
+/// `value` cast to its direct part `direct_part`, `(b as *mut u32)`: a
+/// cast of a value read in another state is written inside that state,
+/// `old(b as *mut u32)`, as the parser reads a cast.
+fn direct_part_operand(value: &SyntaxTerm, direct_part: &str) -> String {
+    match value {
+        SyntaxTerm::Old(inner) => format!(
+            "old({} as {direct_part})",
+            describe_contract_expression(inner)
+        ),
+        SyntaxTerm::At {
+            selector,
+            expression,
+        } => format!(
+            "at({}, {} as {direct_part})",
+            describe_program_point_selector(selector),
+            describe_contract_expression(expression)
+        ),
+        _ => format!("({} as {direct_part})", describe_contract_expression(value)),
+    }
+}
+
+/// The two values `proposition` states equal, when it is the conjunction
+/// the parser reads `left == right` as for two values whose type owns a cell
+/// through itself: their direct parts' comparison and their cells'
+/// equality, each cell read in its value's state. `left == right` lowers to
+/// the same conjunction and is printed for it.
+fn value_equality(proposition: &SyntaxProposition) -> Option<(&SyntaxTerm, &SyntaxTerm)> {
+    let SyntaxProposition::And(direct, cells) = proposition else {
+        return None;
+    };
+    let SyntaxProposition::Comparison {
+        left,
+        operator: ComparisonOperator::Equal,
+        right,
+    } = direct.as_ref()
+    else {
+        return None;
+    };
+    if !super::diagnostics::compares_owned_cells(left, right) {
+        return None;
+    }
+    let (cell_left, cell_right) = match cells.as_ref() {
+        SyntaxProposition::Comparison {
+            left,
+            operator: ComparisonOperator::Equal,
+            right,
+        } => (left, right),
+        nested => value_equality(nested)?,
+    };
+    let cell = |value: &SyntaxTerm| match value {
+        SyntaxTerm::Old(inner) => format!("old(*{})", describe_contract_expression(inner)),
+        SyntaxTerm::At {
+            selector,
+            expression,
+        } => format!(
+            "at({}, *{})",
+            describe_program_point_selector(selector),
+            describe_contract_expression(expression)
+        ),
+        _ if crate::surface::parser::names_parameter(value) => {
+            format!("old(*{})", describe_contract_expression(value))
+        }
+        _ => format!("*{}", describe_contract_expression(value)),
+    };
+    (describe_contract_expression(cell_left) == cell(left)
+        && describe_contract_expression(cell_right) == cell(right))
+    .then_some((left, right))
+}
+
 pub(super) fn print_proposition(
-    proposition: &ClickProposition,
+    proposition: &SyntaxProposition,
     mode: PropositionSpelling,
 ) -> String {
     if let Some((pointer, alignment)) = aligned_sugar(proposition) {
-        return format!("aligned({}, {alignment})", describe_c_expression(pointer));
-    }
-    if let Some((selector, pointer, alignment)) = snapshot_aligned_sugar(proposition) {
         return format!(
-            "at({}, aligned({}, {alignment}))",
-            describe_snapshot_selector(selector),
-            describe_c_expression(pointer)
+            "aligned({}, {alignment})",
+            describe_program_expression(pointer)
         );
     }
-    if mode == PropositionSpelling::Refusal
-        && let Some(unsigned) = unsigned_order_sugar(proposition)
-    {
-        return unsigned;
+    if let Some((selector, pointer, alignment)) = program_point_aligned_sugar(proposition) {
+        return format!(
+            "at({}, aligned({}, {alignment}))",
+            describe_program_point_selector(selector),
+            describe_program_expression(pointer)
+        );
     }
     match proposition {
-        ClickProposition::Comparison {
+        SyntaxProposition::Value(expression) => describe_contract_expression(expression),
+        SyntaxProposition::Comparison {
             left,
             operator,
             right,
-        } => format!(
-            "{} {operator} {}",
-            comparison_operand(left, mode),
-            comparison_operand(right, mode)
-        ),
-        ClickProposition::FloatClassification {
+        } => {
+            // Two values whose type owns a cell through itself, compared
+            // by their direct parts alone: `left` is cast to that part, so
+            // the comparison reads back as itself.
+            let left_operand = match matches!(
+                operator,
+                ComparisonOperator::Equal | ComparisonOperator::NotEqual
+            )
+            .then(|| super::diagnostics::direct_part_cast(left, right))
+            .flatten()
+            {
+                Some(direct_part) => direct_part_operand(left, &direct_part),
+                None => comparison_operand(left, right, mode),
+            };
+            format!(
+                "{left_operand} {operator} {}",
+                comparison_operand(right, left, mode)
+            )
+        }
+        SyntaxProposition::FloatClassification {
             expression,
             classification,
         } => format!(
             "{}({})",
             match classification {
-                syntax::C0FloatClassification::Finite => "isfinite",
-                syntax::C0FloatClassification::Infinite => "isinf",
-                syntax::C0FloatClassification::Zero => "iszero",
-                syntax::C0FloatClassification::Subnormal => "issubnormal",
-                syntax::C0FloatClassification::Nan => "isnan",
+                syntax::CFloatClassification::Finite => "isfinite",
+                syntax::CFloatClassification::Infinite => "isinf",
+                syntax::CFloatClassification::Zero => "iszero",
+                syntax::CFloatClassification::Subnormal => "issubnormal",
+                syntax::CFloatClassification::Nan => "isnan",
             },
             describe_contract_expression(expression)
         ),
-        ClickProposition::Separate { left, right } => format!(
+        SyntaxProposition::Separate { left, right } => format!(
             "separate({}, {})",
             describe_resource_subject(left),
             describe_resource_subject(right)
         ),
-        ClickProposition::Contains { parent, child } => format!(
+        SyntaxProposition::Contains { parent, child } => format!(
             "contains({}, {})",
             describe_resource_subject(parent),
             describe_resource_subject(child)
         ),
-        ClickProposition::Loadable { segment } => {
+        SyntaxProposition::ResourceViewable { resource } => {
+            format!("viewable({})", describe_resource_subject(resource))
+        }
+        SyntaxProposition::Loadable { segment } => {
             format!("viewable({})", describe_contract_segment(segment))
         }
-        ClickProposition::Defined { expression } => {
+        SyntaxProposition::IsA { class, pointer } => format!(
+            "is_a<{}>({})",
+            crate::kernel::object_class_spelling(class),
+            describe_contract_expression(pointer)
+        ),
+        SyntaxProposition::Defined { expression } => {
+            // Keep the indexed read when its base is an object address.
+            // A bare local can lower to a held value and lose the typed
+            // read-definedness fact that this proposition establishes.
+            let indexed = match expression {
+                SyntaxTerm::Index(base, index) => Some((
+                    describe_contract_expression(base),
+                    describe_contract_expression(index),
+                )),
+                SyntaxTerm::ProgramExpression(ProgramExpression::Index(base, index)) => Some((
+                    describe_program_expression(base),
+                    describe_program_expression(index),
+                )),
+                _ => None,
+            };
+            if let Some((base, index)) = indexed
+                && index == "0"
+                && object_at_address(&base).is_some()
+            {
+                return format!("defined(({base})[0])");
+            }
             format!("defined({})", describe_contract_expression(expression))
         }
-        ClickProposition::At {
+        SyntaxProposition::At {
             selector,
             proposition,
         } => format!(
             "at({}, {})",
-            describe_snapshot_selector(selector),
+            describe_program_point_selector(selector),
             print_proposition(proposition, mode)
         ),
         // Connectives print as the sidecar writes them, with only the
         // parentheses Click's precedence needs (`docs/reference/language/
         // grammar.md`): `implies` binds loosest and to the right, then `or`,
         // `and`, and prefix `not`.
-        ClickProposition::And(left, right) => format!(
+        SyntaxProposition::And(..) if let Some((left, right)) = value_equality(proposition) => {
+            format!(
+                "{} == {}",
+                comparison_operand(left, right, mode),
+                comparison_operand(right, left, mode)
+            )
+        }
+        SyntaxProposition::Not(inner) if let Some((left, right)) = value_equality(inner) => {
+            format!(
+                "{} != {}",
+                comparison_operand(left, right, mode),
+                comparison_operand(right, left, mode)
+            )
+        }
+        SyntaxProposition::And(left, right) => format!(
             "{} and {}",
             proposition_operand(left, CONNECTIVE_AND, mode),
             proposition_operand(right, CONNECTIVE_NOT, mode)
         ),
-        ClickProposition::Or(left, right) => format!(
+        SyntaxProposition::Or(left, right) => format!(
             "{} or {}",
             proposition_operand(left, CONNECTIVE_OR, mode),
             proposition_operand(right, CONNECTIVE_AND, mode)
         ),
-        ClickProposition::Not(proposition) => {
+        SyntaxProposition::Not(proposition) => {
             format!(
                 "not {}",
                 proposition_operand(proposition, CONNECTIVE_NOT, mode)
             )
         }
-        ClickProposition::Implies(left, right) => format!(
+        SyntaxProposition::Implies(left, right) => format!(
             "{} implies {}",
             proposition_operand(left, CONNECTIVE_OR, mode),
             proposition_operand(right, CONNECTIVE_IMPLIES, mode)
         ),
-        ClickProposition::ForAll {
+        SyntaxProposition::ForAll {
             click_type,
             name,
             body,
@@ -166,7 +690,7 @@ pub(super) fn print_proposition(
             validation::describe_click_type(click_type),
             print_proposition(body, mode)
         ),
-        ClickProposition::Exists {
+        SyntaxProposition::Exists {
             click_type,
             name,
             body,
@@ -176,7 +700,23 @@ pub(super) fn print_proposition(
             validation::describe_click_type(click_type),
             print_proposition(body, mode)
         ),
-        ClickProposition::RangeAll {
+        SyntaxProposition::RangeAll { start, end, .. }
+        | SyntaxProposition::RangeAny { start, end, .. }
+            if let Some(predicate) = lambdas::range_predicate(proposition) =>
+        {
+            let method = if matches!(proposition, SyntaxProposition::RangeAll { .. }) {
+                "all"
+            } else {
+                "any"
+            };
+            format!(
+                "({}..{}).{method}({})",
+                describe_contract_expression(start),
+                describe_contract_expression(end),
+                describe_contract_expression(predicate)
+            )
+        }
+        SyntaxProposition::RangeAll {
             start,
             end,
             item,
@@ -197,7 +737,7 @@ pub(super) fn print_proposition(
                 format!("({start}..{end}).all({item} => {body})")
             }
         }
-        ClickProposition::RangeAny {
+        SyntaxProposition::RangeAny {
             start,
             end,
             item,
@@ -218,14 +758,36 @@ pub(super) fn print_proposition(
                 format!("({start}..{end}).any({item} => {body})")
             }
         }
-        ClickProposition::PredicateCall { name, arguments } => format!(
-            "{name}({})",
-            arguments
+        SyntaxProposition::PredicateCall { name, arguments }
+            if crate::kernel::TerminationAtomKind::from_spelling(name).is_some() =>
+        {
+            let arguments = arguments
                 .iter()
-                .map(describe_contract_expression)
+                .map(|argument| {
+                    let SyntaxTerm::Binding(name) = argument else {
+                        unreachable!("termination labels are quoted names")
+                    };
+                    termination_function_source(name)
+                })
                 .collect::<Vec<_>>()
-                .join(", ")
-        ),
+                .join(", ");
+            format!("{name}({arguments})")
+        }
+        SyntaxProposition::PredicateCall { name, arguments } => {
+            if mode == PropositionSpelling::Source
+                && let Some(application) = source_contract_application(name, arguments)
+            {
+                return application;
+            }
+            format!(
+                "{name}({})",
+                arguments
+                    .iter()
+                    .map(describe_contract_expression)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        }
     }
 }
 
@@ -237,15 +799,15 @@ const CONNECTIVE_NOT: u8 = 4;
 /// A proposition as an operand of a connective that needs at least
 /// `minimum` precedence there, parenthesized when it binds more loosely.
 fn proposition_operand(
-    proposition: &ClickProposition,
+    proposition: &SyntaxProposition,
     minimum: u8,
     mode: PropositionSpelling,
 ) -> String {
     let precedence = match proposition {
-        ClickProposition::Implies(..) => CONNECTIVE_IMPLIES,
-        ClickProposition::Or(..) => CONNECTIVE_OR,
-        ClickProposition::And(..) => CONNECTIVE_AND,
-        ClickProposition::Not(..) => CONNECTIVE_NOT,
+        SyntaxProposition::Implies(..) => CONNECTIVE_IMPLIES,
+        SyntaxProposition::Or(..) => CONNECTIVE_OR,
+        SyntaxProposition::And(..) => CONNECTIVE_AND,
+        SyntaxProposition::Not(..) => CONNECTIVE_NOT,
         _ => u8::MAX,
     };
     let text = print_proposition(proposition, mode);
@@ -261,27 +823,144 @@ pub fn format_proof_tactics(tactics: &[ProofTactic]) -> Result<String, Certifica
     Ok(format_proof_certificate(&certificate))
 }
 
+#[derive(Default)]
+struct CertificateBinderNames {
+    reserved: BTreeSet<String>,
+    names: BTreeMap<crate::kernel::GeneratedBinderId, std::rc::Rc<str>>,
+    next: usize,
+}
+
+impl CertificateBinderNames {
+    fn reserve_source(&mut self, source: &str) {
+        for word in source.split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_') {
+            if word.starts_with(|ch: char| ch.is_ascii_alphabetic() || ch == '_') {
+                self.reserved.insert(word.to_owned());
+            }
+        }
+    }
+
+    fn assign(&mut self, id: crate::kernel::GeneratedBinderId) {
+        if self.names.contains_key(&id) {
+            return;
+        }
+        loop {
+            self.next += 1;
+            let candidate = if self.next == 1 {
+                "x".to_string()
+            } else {
+                format!("x{}", self.next)
+            };
+            if self.reserved.insert(candidate.clone()) {
+                self.names.insert(id, candidate.into());
+                return;
+            }
+        }
+    }
+}
+
+type SharedCertificateBinderNames = std::rc::Rc<std::cell::RefCell<CertificateBinderNames>>;
+
+thread_local! {
+    static CERTIFICATE_BINDER_NAMES: std::cell::RefCell<Option<SharedCertificateBinderNames>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Share spellings between edits of one source and reserve surrounding
+/// specification names and the program names its parser protects.
+pub(super) struct CertificateBinderScope(Option<SharedCertificateBinderNames>);
+
+impl CertificateBinderScope {
+    pub(super) fn enter<'a>(
+        source: &str,
+        blocks: impl IntoIterator<Item = &'a FunctionBlock>,
+    ) -> Self {
+        let mut names = CertificateBinderNames::default();
+        names.reserve_source(source);
+        for block in blocks {
+            names
+                .reserved
+                .extend(block.program_object_names.iter().cloned());
+            names.reserved.extend(
+                block
+                    .signature()
+                    .parameters()
+                    .iter()
+                    .map(|parameter| parameter.name().to_owned()),
+            );
+        }
+        Self(
+            CERTIFICATE_BINDER_NAMES
+                .with(|slot| slot.replace(Some(std::rc::Rc::new(std::cell::RefCell::new(names))))),
+        )
+    }
+}
+
+impl Drop for CertificateBinderScope {
+    fn drop(&mut self) {
+        CERTIFICATE_BINDER_NAMES.with(|slot| slot.replace(self.0.take()));
+    }
+}
+
+fn with_lexical_binder_names(render: impl Fn() -> String) -> String {
+    use crate::kernel::GeneratedBinderSpellingScope;
+    if GeneratedBinderSpellingScope::is_active() {
+        return render();
+    }
+    let encountered = std::rc::Rc::new(std::cell::RefCell::new((BTreeSet::new(), Vec::new())));
+    let observed = encountered.clone();
+    let draft = {
+        let _spelling = GeneratedBinderSpellingScope::enter(move |id| {
+            let mut observed = observed.borrow_mut();
+            if observed.0.insert(id) {
+                observed.1.push(id);
+            }
+            None
+        });
+        render()
+    };
+    let encountered = encountered.borrow();
+    if encountered.1.is_empty() {
+        return draft;
+    }
+    let names = CERTIFICATE_BINDER_NAMES
+        .with(|slot| slot.borrow().clone())
+        .unwrap_or_default();
+    {
+        let mut names = names.borrow_mut();
+        names.reserve_source(&draft);
+        for &id in &encountered.1 {
+            names.assign(id);
+        }
+    }
+    let _spelling =
+        GeneratedBinderSpellingScope::enter(move |id| names.borrow().names.get(&id).cloned());
+    render()
+}
+
 pub(super) fn format_partial_tactic_sequence(tactics: &[ProofTactic]) -> String {
-    let mut output = String::new();
-    write_tactics(&mut output, tactics, 0);
-    output.pop();
-    output
+    with_lexical_binder_names(|| {
+        let _null_literals = NullLiteralSourceScope::enter();
+        let mut output = String::new();
+        write_tactics(&mut output, tactics, 0);
+        output.pop();
+        output
+    })
 }
 
 pub fn format_proof_certificate(certificate: &ProofCertificate) -> String {
-    let mut output = String::from("by {\n");
-    write_tactics(&mut output, &certificate.to_proof_tactics(), 1);
-    output.push('}');
-    output
+    format_proof_block(&certificate.to_proof_tactics())
 }
 
 /// A whole proof block holding `tactics`, as [`format_proof_certificate`]
 /// writes a certificate's.
 pub(in crate::surface) fn format_proof_block(tactics: &[ProofTactic]) -> String {
-    let mut output = String::from("by {\n");
-    write_tactics(&mut output, tactics, 1);
-    output.push('}');
-    output
+    with_lexical_binder_names(|| {
+        let _null_literals = NullLiteralSourceScope::enter();
+        let mut output = String::from("by {\n");
+        write_tactics(&mut output, tactics, 1);
+        output.push('}');
+        output
+    })
 }
 
 /// The assertions of a join's `ensuring` block, one per line.
@@ -304,17 +983,22 @@ fn write_join_interface(output: &mut String, assertions: &[ProofAssertion], inde
 }
 
 fn write_tactics(output: &mut String, tactics: &[ProofTactic], indent: usize) {
-    for tactic in tactics {
-        write_tactic(output, tactic, indent);
+    for (index, tactic) in tactics.iter().enumerate() {
+        write_tactic(output, tactic, indent, index + 1 < tactics.len());
     }
 }
 
-fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize) {
+fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize, followed: bool) {
     let prefix = "    ".repeat(indent);
     match tactic {
         // A synthetic tactic was never written; it prints as what it wraps.
-        ProofTactic::Synthetic(inner) => write_tactic(output, inner, indent),
+        ProofTactic::Synthetic(inner) => write_tactic(output, inner, indent, followed),
         ProofTactic::Mark(name) => line(output, &prefix, &format!("mark {name};")),
+        ProofTactic::PointLet { name, point } => line(
+            output,
+            &prefix,
+            &format!("let {name} = {};", describe_program_point_ref(point)),
+        ),
         ProofTactic::Sorry => line(output, &prefix, "sorry();"),
         ProofTactic::Step
         | ProofTactic::StepContract(_)
@@ -323,15 +1007,31 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize) {
             line(output, &prefix, &format!("{};", step_head_spelling(tactic)))
         }
         ProofTactic::StepProved { step, proof } => {
-            let head = step_head_spelling(step);
+            let (head, record) = if matches!(
+                step.as_ref(),
+                ProofTactic::FoldResource(_) | ProofTactic::UserTactic(_)
+            ) {
+                let mut written = String::new();
+                write_tactic(&mut written, step, 0, false);
+                let written = written.trim_end();
+                // The standalone fold's own suffix is a line comment. Put
+                // the proof opener before it, so the comment cannot swallow
+                // `by {` or the opening brace of `requires` entries.
+                match written.rsplit_once("; // record ") {
+                    Some((head, record)) => (head.to_owned(), format!(" // record {record}")),
+                    None => (written.trim_end_matches(';').to_owned(), String::new()),
+                }
+            } else {
+                (step_head_spelling(step), String::new())
+            };
             match proof {
                 StepProof::By(body) => {
-                    line(output, &prefix, &format!("{head} by {{"));
+                    line(output, &prefix, &format!("{head} by {{{record}"));
                     write_tactics(output, body, indent + 1);
                     line(output, &prefix, "}");
                 }
                 StepProof::Requires(entries) => {
-                    line(output, &prefix, &format!("{head} {{"));
+                    line(output, &prefix, &format!("{head} {{{record}"));
                     let entry_prefix = "    ".repeat(indent + 1);
                     for entry in entries {
                         output.push_str(&entry_prefix);
@@ -354,32 +1054,16 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize) {
             &prefix,
             &format!("{};", application.tactic_spelling()),
         ),
-        ProofTactic::UnfoldPredicate(name) => {
-            line(output, &prefix, &format!("unfold({name});"));
-        }
-        ProofTactic::UnfoldFunction(application) => line(
+        ProofTactic::ReleaseView(resource) => line(
             output,
             &prefix,
-            &format!(
-                "unfold({});",
-                format_click_function_application(application)
-            ),
+            &format!("release_view({});", format_resource_target(resource)),
         ),
-        ProofTactic::PeelFunction {
-            application,
-            premises,
-        } => {
-            line(
-                output,
-                &prefix,
-                &format!(
-                    "peel({}) using {{",
-                    format_click_function_application(application)
-                ),
-            );
-            write_premise_list(output, premises, indent + 1);
-            line(output, &prefix, "};");
-        }
+        ProofTactic::Reveal(target) => line(
+            output,
+            &prefix,
+            &format!("reveal({});", source_click_proposition(target)),
+        ),
         ProofTactic::UnfoldResource(resource @ ResourceClause::Named { binding, .. })
             if binding.child_bindings.is_some() =>
         {
@@ -408,9 +1092,18 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize) {
                 names
                     .iter()
                     .map(|(slot, name)| format!("{slot}: {name}"))
+                    .chain(
+                        match resource {
+                            ResourceClause::Named { binding, .. } =>
+                                binding.child_bindings.as_deref().unwrap_or(&[]),
+                            _ => &[],
+                        }
+                        .iter()
+                        .map(|(slot, name, _)| format!("{slot}: {name}"))
+                    )
                     .collect::<Vec<_>>()
                     .join(", "),
-                format_resource_target(resource)
+                format_resource_call(resource)
             ),
         ),
         ProofTactic::UnfoldResource(resource) => line(
@@ -433,36 +1126,20 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize) {
             let fields = binding.fold_fields.as_ref().unwrap();
             let only_hidden =
                 !fields.is_empty() && fields.iter().all(|(name, _)| name.contains('.'));
-            let children = binding
-                .child_bindings
-                .as_ref()
-                .map(|children| {
-                    children
+            let inputs = fields
+                .iter()
+                .filter(|(name, _)| !name.contains('.'))
+                .map(|(name, value)| format!("{name}: {}", describe_contract_expression(value)))
+                .chain(
+                    binding
+                        .child_bindings
                         .iter()
-                        .map(|(slot, name, _)| format!("{slot}: {name}"))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                })
-                .unwrap_or_default();
-            let inputs = if only_hidden {
-                format!("{{ {children} }}")
-            } else {
-                let visible = fields
-                    .iter()
-                    .filter(|(name, _)| !name.contains('.'))
-                    .map(|(name, value)| format!("{name}: {}", describe_contract_expression(value)))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                format!(
-                    "{{ {visible} }}{}",
-                    if children.is_empty() {
-                        String::new()
-                    } else {
-                        format!(", {{ {children} }}")
-                    }
+                        .flat_map(|children| children.iter())
+                        .map(|(slot, name, _)| format!("{slot}: {name}")),
                 )
-            };
-            let result = if binding.name.starts_with('#') {
+                .collect::<Vec<_>>()
+                .join(", ");
+            let result = if binding.unnamed {
                 String::new()
             } else {
                 format!("let {} = ", binding.name)
@@ -489,7 +1166,7 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize) {
                 output,
                 &prefix,
                 &format!(
-                    "{result}fold({}, {inputs});{record}",
+                    "{result}fold({}, {{ {inputs} }});{record}",
                     format_resource_target(resource)
                 ),
             );
@@ -506,18 +1183,13 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize) {
                 }
             ),
         ),
-        ProofTactic::ConstructResource(resource) => line(
-            output,
-            &prefix,
-            &format!("construct({});", format_resource_target(resource)),
-        ),
         ProofTactic::Induct {
             parameter,
             hypothesis,
         } => line(
             output,
             &prefix,
-            &format!("induct({parameter}) as {hypothesis};"),
+            &format!("let {hypothesis} = induct({parameter});"),
         ),
         ProofTactic::Match(proof_match) => {
             let scrutinee = describe_contract_expression(&proof_match.scrutinee);
@@ -529,52 +1201,22 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize) {
                 line(output, &prefix, &format!("match {scrutinee} {{"));
             }
             for arm in &proof_match.arms {
-                let arguments = if arm.bindings.is_empty() {
-                    String::new()
+                let pattern = if tuples::arity(&arm.type_name).is_some() {
+                    tuples::spell(&arm.bindings)
                 } else {
-                    format!("({})", arm.bindings.join(", "))
-                };
-                line(
-                    output,
-                    &format!("{prefix}    "),
-                    &format!("{}::{}{arguments} => {{", arm.type_name, arm.variant),
-                );
-                for tactic in &arm.tactics {
-                    write_tactic(output, tactic, indent + 2);
-                }
-                line(output, &format!("{prefix}    "), "}");
-            }
-            line(output, &prefix, "}");
-        }
-        ProofTactic::StructuralInduct {
-            parameter,
-            hypothesis,
-            arms,
-        } => {
-            line(
-                output,
-                &prefix,
-                &format!("induct({parameter}) as {hypothesis} {{"),
-            );
-            for arm in arms {
-                let pattern = if arm.bindings.is_empty() {
-                    format!("{}::{}", arm.type_name, arm.variant)
-                } else {
-                    format!(
-                        "{}::{}({})",
-                        arm.type_name,
-                        arm.variant,
-                        arm.bindings.join(", ")
-                    )
+                    let arguments = if arm.bindings.is_empty() {
+                        String::new()
+                    } else {
+                        format!("({})", arm.bindings.join(", "))
+                    };
+                    format!("{}::{}{arguments}", arm.type_name, arm.variant)
                 };
                 line(
                     output,
                     &format!("{prefix}    "),
                     &format!("{pattern} => {{"),
                 );
-                for tactic in &arm.tactics {
-                    write_tactic(output, tactic, indent + 2);
-                }
+                write_tactics(output, &arm.tactics, indent + 2);
                 line(output, &format!("{prefix}    "), "}");
             }
             line(output, &prefix, "}");
@@ -590,41 +1232,22 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize) {
                 describe_induction_arguments(arguments)
             ),
         ),
-        ProofTactic::ApplyInductionUsing {
-            hypothesis,
-            arguments,
-            premises,
-        } => {
-            line(
-                output,
-                &prefix,
-                &format!(
-                    "apply({hypothesis}({})) using {{",
-                    describe_induction_arguments(arguments)
-                ),
-            );
-            write_premise_list(output, premises, indent + 1);
-            line(output, &prefix, "};");
-        }
         ProofTactic::ApplyTheorem(application) => line(
             output,
             &prefix,
             &format!("apply({});", format_theorem_application(application)),
         ),
-        ProofTactic::ApplyTheoremUsing {
-            application,
-            premises,
-        } => {
+        ProofTactic::PlannedStep(step) => {
+            let super::proof_certificate::ProofStep::ApplyPlannedTheorem { application, .. } =
+                step.as_ref()
+            else {
+                unreachable!("only planned theorem applications appear in generated scripts");
+            };
             line(
                 output,
                 &prefix,
-                &format!(
-                    "apply({}) using {{",
-                    format_theorem_application(application)
-                ),
+                &format!("apply({});", format_theorem_application(application)),
             );
-            write_premise_list(output, premises, indent + 1);
-            line(output, &prefix, "};");
         }
         ProofTactic::Have(have) => {
             output.push_str(&prefix);
@@ -638,22 +1261,29 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize) {
             line(
                 output,
                 &prefix,
-                &format!("open({}) {{", format_resource_call(&open.resource)),
+                &format!("with({}) {{", format_open_target(&open.resource)),
             );
             write_tactics(output, &open.tactics, indent + 1);
-            match &open.close_proof {
-                Some(close_proof) => {
-                    line(output, &prefix, "} by {");
-                    write_tactics(output, close_proof, indent + 1);
-                    line(output, &prefix, "}");
-                }
-                None => line(output, &prefix, "}"),
-            }
+            line(output, &prefix, "}");
         }
         ProofTactic::If(proof_if) => {
             output.push_str(&prefix);
             output.push_str("if ");
-            output.push_str(&source_click_proposition(&proof_if.condition));
+            {
+                // A flattened C branch with a continuation replays by exact
+                // guard spelling. Keep the typed loads the C check raises.
+                let _places = (followed
+                    && proof_if.ensuring.is_none()
+                    && matches!(
+                        super::proof::surface_program_point_selector(&proof_if.condition),
+                        Some(ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                            region: CodeRegionRef::Region(_),
+                            kind: ProgramPointKind::Entry,
+                        }))
+                    ))
+                .then(super::diagnostics::ParameterPlaceScope::without_places);
+                output.push_str(&source_click_proposition(&proof_if.condition));
+            }
             if let Some(assertions) = &proof_if.ensuring {
                 output.push_str(" ensuring {\n");
                 write_join_interface(output, assertions, indent + 1);
@@ -666,15 +1296,29 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize) {
             write_tactics(output, &proof_if.else_tactics, indent + 1);
             line(output, &prefix, "}");
         }
-        ProofTactic::Both(both) => {
-            line(output, &prefix, "both {");
-            write_tactics(output, &both.left_tactics, indent + 1);
-            line(output, &prefix, "} and {");
-            write_tactics(output, &both.right_tactics, indent + 1);
+        ProofTactic::All(all) => {
+            line(output, &prefix, "all {");
+            let arm_prefix = "    ".repeat(indent + 1);
+            for arm in &all.arms {
+                line(
+                    output,
+                    &arm_prefix,
+                    &format!("{} => {{", source_click_proposition(&arm.proposition)),
+                );
+                write_tactics(output, &arm.tactics, indent + 2);
+                line(output, &arm_prefix, "}");
+            }
             line(output, &prefix, "}");
         }
+        ProofTactic::Both(_) => line(output, &prefix, UNRAISED_CONJUNCT),
         ProofTactic::Cases(proof_cases) => {
-            line(output, &prefix, "cases {");
+            if let Some(assertions) = &proof_cases.ensuring {
+                line(output, &prefix, "cases ensuring {");
+                write_join_interface(output, assertions, indent + 1);
+                line(output, &prefix, "} {");
+            } else {
+                line(output, &prefix, "cases {");
+            }
             let arm_prefix = "    ".repeat(indent + 1);
             for arm in proof_cases.arms() {
                 line(
@@ -687,47 +1331,86 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize) {
             }
             line(output, &prefix, "}");
         }
+        ProofTactic::SwitchBranch(branch) => {
+            if let Some(assertions) = &branch.ensuring {
+                line(output, &prefix, "branch ensuring {");
+                write_join_interface(output, assertions, indent + 1);
+                line(output, &prefix, "} {");
+            } else {
+                line(output, &prefix, "branch {");
+            }
+            let arm_prefix = "    ".repeat(indent + 1);
+            for arm in &branch.arms {
+                let label = arm
+                    .label
+                    .map_or_else(|| "default".to_string(), |value| value.to_string());
+                line(output, &arm_prefix, &format!("{label} => {{"));
+                write_tactics(output, &arm.tactics, indent + 2);
+                line(output, &arm_prefix, "}");
+            }
+            line(output, &prefix, "}");
+        }
         ProofTactic::Branch(proof_branch) => {
             if let Some(assertions) = &proof_branch.ensuring {
                 line(output, &prefix, "branch ensuring {");
                 write_join_interface(output, assertions, indent + 1);
-                line(output, &prefix, "} then {");
+                line(output, &prefix, "} {");
             } else {
                 line(output, &prefix, "branch {");
             }
-            write_tactics(output, &proof_branch.then_tactics, indent + 1);
-            line(output, &prefix, "} else {");
-            write_tactics(output, &proof_branch.else_tactics, indent + 1);
+            let arm_prefix = "    ".repeat(indent + 1);
+            line(output, &arm_prefix, "true => {");
+            write_tactics(output, &proof_branch.then_tactics, indent + 2);
+            line(output, &arm_prefix, "}");
+            line(output, &arm_prefix, "false => {");
+            write_tactics(output, &proof_branch.else_tactics, indent + 2);
+            line(output, &arm_prefix, "}");
             line(output, &prefix, "}");
         }
         ProofTactic::CallOutcomes(outcomes) => {
             let arm_prefix = "    ".repeat(indent + 1);
-            line(output, &prefix, "outcomes {");
-            line(output, &arm_prefix, "returned => {");
-            write_tactics(output, &outcomes.returned_tactics, indent + 2);
-            line(output, &arm_prefix, "}");
-            line(output, &arm_prefix, "threw => {");
-            write_tactics(output, &outcomes.threw_tactics, indent + 2);
-            line(output, &arm_prefix, "}");
+            if let Some(assertions) = &outcomes.ensuring {
+                line(output, &prefix, "outcomes ensuring {");
+                write_join_interface(output, assertions, indent + 1);
+                line(output, &prefix, "} {");
+            } else {
+                line(output, &prefix, "outcomes {");
+            }
+            for ((label, tactics), binding) in [
+                ("returned", &outcomes.returned_tactics),
+                ("threw", &outcomes.threw_tactics),
+            ]
+            .into_iter()
+            .zip(&outcomes.payload_bindings)
+            {
+                let payload = binding
+                    .as_ref()
+                    .map(|name| format!("({name})"))
+                    .unwrap_or_default();
+                line(output, &arm_prefix, &format!("{label}{payload} => {{"));
+                write_tactics(output, tactics, indent + 2);
+                line(output, &arm_prefix, "}");
+            }
             line(output, &prefix, "}");
         }
         ProofTactic::Loop(loop_clause) => {
-            line(
-                output,
-                &prefix,
-                &format!(
-                    "loop{}{} {{",
-                    loop_clause
-                        .label()
-                        .map(|label| format!(" as {label}"))
-                        .unwrap_or_default(),
-                    if loop_clause.diverges() {
-                        " diverges"
-                    } else {
-                        ""
-                    }
-                ),
-            );
+            let label = loop_clause
+                .label()
+                .map(|label| format!(" {label}"))
+                .unwrap_or_default();
+            let diverges = if loop_clause.diverges() {
+                " diverges"
+            } else {
+                ""
+            };
+            let head = format!("loop{label}{diverges}");
+            if let Some(assertions) = &loop_clause.ensuring {
+                line(output, &prefix, &format!("{head} ensuring {{"));
+                write_join_interface(output, assertions, indent + 1);
+                line(output, &prefix, "} {");
+            } else {
+                line(output, &prefix, &format!("{head} {{"));
+            }
             let body_prefix = "    ".repeat(indent + 1);
             if let Some(decreases) = loop_clause.decreases() {
                 let components = decreases
@@ -772,16 +1455,33 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize) {
             }
             if let Some(proof) = loop_clause.preserve_proof() {
                 output.push_str(&body_prefix);
-                output.push_str("preserve ");
+                output.push_str("maintain ");
                 write_proof(output, proof, indent + 1);
                 output.push('\n');
             }
+            if let Some(tactics) = loop_clause.otherwise_proof().and_then(SourceProof::tactics) {
+                line(output, &body_prefix, "otherwise {");
+                write_tactics(output, tactics, indent + 2);
+                line(output, &body_prefix, "}");
+            }
             line(output, &prefix, "}");
         }
+        ProofTactic::ObserveSubject(resource) => line(
+            output,
+            &prefix,
+            &format!("observe({});", describe_resource_subject(resource)),
+        ),
         ProofTactic::ObserveResource(resource) => line(
             output,
             &prefix,
-            &format!("observe({});", format_resource_target(resource)),
+            &format!(
+                "observe({});",
+                if matches!(resource, ResourceClause::Named { .. }) {
+                    format_resource_call(resource)
+                } else {
+                    format_resource_target(resource)
+                }
+            ),
         ),
         ProofTactic::Iterated(tactic) => line(
             output,
@@ -792,10 +1492,10 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize) {
             output,
             &prefix,
             &format!(
-                "witness {{ {} }};",
+                "witness({});",
                 witness
-                    .bindings()
-                    .map(|(name, value)| format!("{name}: {}", describe_contract_expression(value)))
+                    .values()
+                    .map(describe_contract_expression)
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
@@ -810,875 +1510,104 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize) {
             ),
         ),
         ProofTactic::LetSatisfy(binding) => {
-            let bindings = binding
+            let names = binding
                 .bindings
                 .iter()
-                .map(|(name, click_type)| {
-                    format!("{name}: {}", validation::describe_click_type(click_type))
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
-            let (snapshot, mut body) = match &binding.proposition {
-                ClickProposition::At {
-                    selector,
-                    proposition,
-                } => (Some(selector), proposition.as_ref()),
-                proposition => (None, proposition),
+                .map(|(name, _)| name.as_str())
+                .collect::<Vec<_>>();
+            let pattern = match names.as_slice() {
+                [name] => name.to_string(),
+                _ => format!("({})", names.join(", ")),
             };
-            for _ in &binding.bindings {
-                let ClickProposition::Exists { body: inner, .. } = body else {
-                    unreachable!("let-satisfy source contains its declared binders")
-                };
-                body = inner;
-            }
-            let body = if let Some(selector) = snapshot {
-                format!(
-                    "at({}, {})",
-                    describe_snapshot_selector(selector),
-                    source_click_proposition(body)
-                )
-            } else {
-                source_click_proposition(body)
-            };
+            let source = source_click_proposition(&binding.proposition);
             line(
                 output,
                 &prefix,
-                &format!("obtain ({bindings}) {{ {body} }}"),
+                &format!("let {pattern} = obtain({source});"),
             );
         }
-        ProofTactic::Assumption => line(output, &prefix, "assumption();"),
-        ProofTactic::Extract(proposition) => line(
+        ProofTactic::CheckTerminationLocal(function) => line(
             output,
             &prefix,
-            &format!("extract({});", source_click_proposition(proposition)),
+            &format!(
+                "check_termination_local({});",
+                termination_function_source(function)
+            ),
         ),
-        ProofTactic::Normalize => line(output, &prefix, "normalize();"),
-        ProofTactic::NormalizeUsing(premises) => {
-            write_using_premises(output, "normalize()", premises, indent)
+        ProofTactic::CheckTerminationComponent { function, strict } => line(
+            output,
+            &prefix,
+            &format!(
+                "check_termination_component({}, {});",
+                termination_function_source(function),
+                if *strict { "strict" } else { "normal" }
+            ),
+        ),
+        ProofTactic::CheckTerminationCallbacks => {
+            line(output, &prefix, "check_termination_callbacks();")
         }
-        ProofTactic::ArithmeticUsing(premises) if premises.is_empty() => {
-            line(output, &prefix, "arithmetic();")
+        ProofTactic::ApplyFact(fact) | ProofTactic::ApplyFactUsing { fact, .. } => line(
+            output,
+            &prefix,
+            &format!("apply({});", source_click_proposition(fact)),
+        ),
+        ProofTactic::Finish => line(output, &prefix, "finish();"),
+        ProofTactic::Close | ProofTactic::CloseUnreachable | ProofTactic::CloseByFact => {
+            line(output, &prefix, CLOSE_CALL)
         }
-        ProofTactic::ArithmeticUsing(premises) => {
-            write_using_premises(output, "arithmetic()", premises, indent)
+        ProofTactic::ArithmeticUsing(premises) => write_deduce(output, premises, indent),
+        ProofTactic::IntroBlock { binder, body } => {
+            let name = binder.as_ref().map(ToString::to_string).unwrap_or_default();
+            line(output, &prefix, &format!("intro({name}) {{"));
+            write_tactics(output, body, indent + 1);
+            line(output, &prefix, "}");
         }
         ProofTactic::Intro => line(output, &prefix, "intro();"),
-        ProofTactic::IntroAs(name) => line(output, &prefix, &format!("intro() as {name};")),
+        ProofTactic::IntroAs(name) => line(output, &prefix, &format!("let {name} = intro();")),
+        ProofTactic::IntroBinder(name) => line(output, &prefix, &format!("let {name} = intro();")),
         ProofTactic::Enumerate => line(output, &prefix, "enumerate();"),
-        ProofTactic::Contradiction(fact) => line(
-            output,
-            &prefix,
-            &format!("contradiction({});", source_click_proposition(fact)),
-        ),
-        ProofTactic::SimpUsing(simp) => {
-            write_using_premises(output, "simp()", &simp.premises, indent)
-        }
-        ProofTactic::ArithmeticCertificate(certificate) => {
-            write_arithmetic_certificate(output, certificate, indent)
-        }
+        ProofTactic::Deduce(deduce) => write_deduce(output, &deduce.premises, indent),
+
         ProofTactic::CloseInvariants => line(output, &prefix, "close_invariants();"),
         ProofTactic::CloseInvariantsBy(body) => {
             line(output, &prefix, "close_invariants() by {");
             write_tactics(output, body, indent + 1);
             line(output, &prefix, "}");
         }
+        ProofTactic::Preserve(separation) => line(
+            output,
+            &prefix,
+            &format!("preserve({});", source_preserve_arguments(separation)),
+        ),
         ProofTactic::Rewrite(equality) => line(
             output,
             &prefix,
-            &format!("rewrite({});", source_click_proposition(equality)),
+            &format!("rewrite({});", source_rewrite_arguments(equality)),
         ),
-        ProofTactic::Transport { source, target } => line(
-            output,
-            &prefix,
-            &format!(
-                "transport({}, {});",
-                source_click_proposition(source),
-                source_click_proposition(target)
-            ),
-        ),
-        ProofTactic::TransportUsing {
-            source,
-            target,
-            premises,
+        ProofTactic::Instantiate {
+            quantified,
+            arguments,
         } => {
             line(
                 output,
                 &prefix,
                 &format!(
-                    "transport({}, {}) using {{",
-                    source_click_proposition(source),
-                    source_click_proposition(target)
+                    "instantiate({}, {});",
+                    source_click_proposition(quantified),
+                    arguments
+                        .iter()
+                        .map(describe_contract_expression)
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 ),
             );
-            write_premise_list(output, premises, indent + 1);
-            line(output, &prefix, "};");
-        }
-        ProofTactic::InstantiateUsing {
-            quantified,
-            argument,
-            premises,
-        } => {
-            let instantiate = format!(
-                "instantiate({}, {})",
-                source_click_proposition(quantified),
-                describe_contract_expression(argument)
-            );
-            match premises {
-                Some(premises) => {
-                    line(output, &prefix, &format!("{instantiate} using {{"));
-                    write_premise_list(output, premises, indent + 1);
-                    line(output, &prefix, "};");
-                }
-                None => line(output, &prefix, &format!("{instantiate};")),
-            }
         }
         ProofTactic::SmartExecute
         | ProofTactic::ExecuteUntil(_)
-        | ProofTactic::Simp
-        | ProofTactic::AutoClose => {
+        | ProofTactic::Solve
+        | ProofTactic::ImplicitSolve => {
             unreachable!("certificate validation rejects this tactic")
         }
-    }
-}
-
-fn write_arithmetic_certificate(
-    output: &mut String,
-    certificate: &ArithmeticCertificate,
-    indent: usize,
-) {
-    if let ArithmeticCertificateFamily::SignedInt32(certificate) = &certificate.family {
-        write_signed_int32_certificate(output, certificate, indent);
-        return;
-    }
-    if let ArithmeticCertificateFamily::Special(certificate) = &certificate.family {
-        write_special_arithmetic_certificate(output, certificate, indent);
-        return;
-    }
-    let ArithmeticCertificateFamily::Integer(certificate) = &certificate.family else {
-        unreachable!("signed_int32 certificates are printed above")
-    };
-    let certificate = compact_integer_certificate(certificate);
-    let prefix = "    ".repeat(indent);
-    wrapped_line(output, &prefix, "arithmetic_certificate {");
-    let body = "    ".repeat(indent + 1);
-    for node in &certificate.nodes {
-        wrapped_line(output, &body, &integer_certificate_node_text(node));
-    }
-    wrapped_line(
-        output,
-        &body,
-        &format!("conclusion {};", certificate.conclusion),
-    );
-    wrapped_line(output, &prefix, "}");
-}
-
-fn integer_certificate_node_text(node: &IntegerCertificateNode) -> String {
-    match node {
-        IntegerCertificateNode::Premise {
-            index,
-            proposition,
-            result,
-        } => format!(
-            "premise {index}: {} => {};",
-            source_click_proposition(proposition),
-            source_click_proposition(result)
-        ),
-        IntegerCertificateNode::Scale {
-            source,
-            coefficient,
-            result,
-        } => format!(
-            "scale {source} by {} => {};",
-            describe_contract_expression(coefficient),
-            source_click_proposition(result)
-        ),
-        IntegerCertificateNode::Add {
-            left,
-            right,
-            result,
-        } => format!(
-            "add {left}, {right} => {};",
-            source_click_proposition(result)
-        ),
-        IntegerCertificateNode::EqualityToLessEqual {
-            source,
-            reverse,
-            result,
-        } => format!(
-            "less_equal_from_equal {source}{} => {};",
-            if *reverse { " reverse" } else { "" },
-            source_click_proposition(result)
-        ),
-        IntegerCertificateNode::EqualityFromBounds {
-            lower,
-            upper,
-            result,
-        } => format!(
-            "equal_from_bounds {lower}, {upper} => {};",
-            source_click_proposition(result)
-        ),
-        IntegerCertificateNode::Trivial { result } => {
-            format!("trivial => {};", source_click_proposition(result))
-        }
-        IntegerCertificateNode::TypeRange { result } => {
-            format!("type_range => {};", source_click_proposition(result))
-        }
-        IntegerCertificateNode::OperationBound { result } => {
-            format!("operation_bound => {};", source_click_proposition(result))
-        }
-        IntegerCertificateNode::ExcludedTypeBound {
-            index,
-            proposition,
-            result,
-        } => format!(
-            "excluded_bound {index}: {} => {};",
-            source_click_proposition(proposition),
-            source_click_proposition(result)
-        ),
-        IntegerCertificateNode::NegatedGoal { result } => {
-            format!("negated_goal => {};", source_click_proposition(result))
-        }
-        IntegerCertificateNode::Divide {
-            source,
-            divisor,
-            result,
-        } => format!(
-            "divide {source} by {} => {};",
-            describe_contract_expression(divisor),
-            source_click_proposition(result)
-        ),
-    }
-}
-
-fn write_special_arithmetic_certificate(
-    output: &mut String,
-    certificate: &SpecialArithmeticCertificate,
-    indent: usize,
-) {
-    let prefix = "    ".repeat(indent);
-    wrapped_line(output, &prefix, "arithmetic_certificate rules {");
-    let body = "    ".repeat(indent + 1);
-    for (index, premise) in certificate.premises.iter().enumerate() {
-        wrapped_line(
-            output,
-            &body,
-            &format!(
-                "premise {index}: {} => {};",
-                source_click_proposition(premise),
-                source_click_proposition(premise)
-            ),
-        );
-    }
-    for node in &certificate.nodes {
-        let text = match node {
-            SpecialArithmeticNode::IntegerCastIdentity { bounds, result } => format!(
-                "integer_cast_identity bounds [{}] => {};",
-                bounds
-                    .iter()
-                    .map(usize::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                source_click_proposition(result)
-            ),
-            SpecialArithmeticNode::IntegerOperationIdentity { bounds, result } => format!(
-                "integer_operation_identity bounds [{}] => {};",
-                bounds
-                    .iter()
-                    .map(usize::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                source_click_proposition(result)
-            ),
-            SpecialArithmeticNode::IntegerProductBounds { bounds, result } => format!(
-                "integer_product_bounds bounds [{}] => {};",
-                bounds
-                    .iter()
-                    .map(usize::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                source_click_proposition(result)
-            ),
-            SpecialArithmeticNode::IntegerDivisionBounds { bounds, result } => format!(
-                "integer_division_bounds bounds [{}] => {};",
-                bounds
-                    .iter()
-                    .map(usize::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                source_click_proposition(result)
-            ),
-            SpecialArithmeticNode::IntegerMultiplyOrder { bounds, result } => format!(
-                "integer_multiply_order bounds [{}] => {};",
-                bounds
-                    .iter()
-                    .map(usize::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                source_click_proposition(result)
-            ),
-            SpecialArithmeticNode::IntegerQuotientBound { bounds, result } => format!(
-                "integer_quotient_bound bounds [{}] => {};",
-                bounds
-                    .iter()
-                    .map(usize::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                source_click_proposition(result)
-            ),
-            SpecialArithmeticNode::IntegerBoundExclusion { bounds, result } => format!(
-                "integer_bound_exclusion bounds [{}] => {};",
-                bounds
-                    .iter()
-                    .map(usize::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                source_click_proposition(result)
-            ),
-            SpecialArithmeticNode::IntegerRelationTransport { bounds, result } => format!(
-                "integer_relation_transport bounds [{}] => {};",
-                bounds
-                    .iter()
-                    .map(usize::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                source_click_proposition(result)
-            ),
-            SpecialArithmeticNode::IntegerPolynomialIdentity { bounds, result } => format!(
-                "integer_polynomial_identity bounds [{}] => {};",
-                bounds
-                    .iter()
-                    .map(usize::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                source_click_proposition(result)
-            ),
-            SpecialArithmeticNode::IntegerQuotientShift { bounds, result } => format!(
-                "integer_quotient_shift bounds [{}] => {};",
-                bounds
-                    .iter()
-                    .map(usize::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                source_click_proposition(result)
-            ),
-            SpecialArithmeticNode::PointerTranslation {
-                relation,
-                bounds,
-                result,
-            } => format!(
-                "pointer_translation relation {relation} bounds [{}] => {};",
-                bounds
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                source_click_proposition(result)
-            ),
-            SpecialArithmeticNode::PointerAlignment { premise, result } => format!(
-                "pointer_alignment premise {} => {};",
-                premise.map_or_else(|| "intrinsic".to_owned(), |i| i.to_string()),
-                source_click_proposition(result)
-            ),
-            SpecialArithmeticNode::PointerWordEquality {
-                relation,
-                alignments,
-                result,
-            } => format!(
-                "pointer_word_equality relation {relation} alignments [{}] => {};",
-                alignments
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                source_click_proposition(result)
-            ),
-            SpecialArithmeticNode::PointerWordFromAlignment { alignments, result } => format!(
-                "pointer_word_from_alignment alignments [{}] => {};",
-                alignments
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                source_click_proposition(result)
-            ),
-            SpecialArithmeticNode::FloatReflexive { finite, result } => format!(
-                "float_reflexive finite {finite} => {};",
-                source_click_proposition(result)
-            ),
-            SpecialArithmeticNode::UnsignedSumBound { bounds, result } => format!(
-                "unsigned_sum_bound bounds [{}] => {};",
-                bounds
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                source_click_proposition(result)
-            ),
-            SpecialArithmeticNode::SignedDefined {
-                width,
-                bounds,
-                result,
-            } => format!(
-                "{}_defined bounds [{}] => {};",
-                width.name(),
-                bounds
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                source_click_proposition(result)
-            ),
-        };
-        wrapped_line(output, &body, &text);
-    }
-    wrapped_line(
-        output,
-        &body,
-        &format!("conclusion {};", certificate.conclusion),
-    );
-    wrapped_line(output, &prefix, "}");
-}
-
-fn write_signed_int32_certificate(
-    output: &mut String,
-    certificate: &SignedInt32Certificate,
-    indent: usize,
-) {
-    let certificate = compact_signed_int32_certificate(certificate);
-    let prefix = "    ".repeat(indent);
-    wrapped_line(output, &prefix, "arithmetic_certificate signed_int32 {");
-    let body = "    ".repeat(indent + 1);
-    for node in &certificate.nodes {
-        wrapped_line(output, &body, &signed_arithmetic_step_text(node));
-    }
-    wrapped_line(
-        output,
-        &body,
-        &format!("conclusion {};", certificate.conclusion),
-    );
-    wrapped_line(output, &prefix, "}");
-}
-
-fn signed_arithmetic_step_text(node: &SignedArithmeticStep) -> String {
-    match node {
-        SignedArithmeticStep::Premise {
-            index,
-            proposition,
-            result,
-        } => format!(
-            "premise {index}: {} => {};",
-            source_click_proposition(proposition),
-            source_click_proposition(result)
-        ),
-        SignedArithmeticStep::Scale {
-            source,
-            coefficient,
-            result,
-        } => format!(
-            "scale {source} by {} => {};",
-            describe_contract_expression(coefficient),
-            source_click_proposition(result)
-        ),
-        SignedArithmeticStep::Add {
-            left,
-            right,
-            result,
-        } => format!(
-            "add {left}, {right} => {};",
-            source_click_proposition(result)
-        ),
-        SignedArithmeticStep::EqualityToLessEqual {
-            source,
-            reverse,
-            result,
-        } => format!(
-            "less_equal_from_equal {source}{} => {};",
-            if *reverse { " reverse" } else { "" },
-            source_click_proposition(result)
-        ),
-        SignedArithmeticStep::EqualityFromBounds {
-            lower,
-            upper,
-            result,
-        } => format!(
-            "equal_from_bounds {lower}, {upper} => {};",
-            source_click_proposition(result)
-        ),
-        SignedArithmeticStep::StrictFromDisequal {
-            bound,
-            disequal,
-            result,
-        } => format!(
-            "less_than_from_not_equal {bound}, {disequal} => {};",
-            source_click_proposition(result)
-        ),
-        SignedArithmeticStep::Trivial { result } => {
-            format!("trivial => {};", source_click_proposition(result))
-        }
-        SignedArithmeticStep::Int32Range { result } => {
-            format!("int32_range => {};", source_click_proposition(result))
-        }
-        SignedArithmeticStep::IntervalFromAffine {
-            source,
-            term,
-            lower,
-            upper,
-        } => format!(
-            "interval_from_affine {source} ({}) ({lower}) ({upper});",
-            describe_contract_expression(term)
-        ),
-        SignedArithmeticStep::IntervalFromAffineDirect {
-            source,
-            term,
-            lower,
-            upper,
-        } => format!(
-            "interval_from_affine_direct {source} ({}) ({lower}) ({upper});",
-            describe_contract_expression(term)
-        ),
-        SignedArithmeticStep::IntervalAtom { term, lower, upper } => format!(
-            "interval_atom ({}) ({lower}) ({upper});",
-            describe_contract_expression(term)
-        ),
-        SignedArithmeticStep::DefinedPremise { index, term } => {
-            format!("defined {index} ({});", describe_contract_expression(term))
-        }
-        SignedArithmeticStep::IntervalIntersect {
-            left,
-            right,
-            result,
-        } => format!(
-            "interval_intersect {left}, {right} ({}) ({});",
-            result.lower, result.upper
-        ),
-        SignedArithmeticStep::IntervalAdd {
-            left,
-            right,
-            defined,
-            result,
-        } => format!(
-            "interval_add {left}, {right} {defined} ({}) ({});",
-            result.lower, result.upper
-        ),
-        SignedArithmeticStep::IntervalAddBounded {
-            left,
-            right,
-            result,
-        } => format!(
-            "interval_add_bounded {left}, {right} ({}) ({});",
-            result.lower, result.upper
-        ),
-        SignedArithmeticStep::IntervalSubtract {
-            left,
-            right,
-            defined,
-            result,
-        } => format!(
-            "interval_subtract {left}, {right} {defined} ({}) ({});",
-            result.lower, result.upper
-        ),
-        SignedArithmeticStep::IntervalMultiply {
-            left,
-            right,
-            defined,
-            result,
-        } => format!(
-            "interval_multiply {left}, {right} {defined} ({}) ({});",
-            result.lower, result.upper
-        ),
-        SignedArithmeticStep::IntervalRemainderAdd {
-            operand,
-            remainder,
-            addend,
-            divisor,
-            result,
-        } => format!(
-            "interval_remainder_add {operand}, {remainder} ({addend}) ({divisor}) ({}) ({});",
-            result.lower, result.upper
-        ),
-        SignedArithmeticStep::IntervalRemainder {
-            operand,
-            divisor,
-            defined,
-            result,
-        } => format!(
-            "interval_remainder {operand} {divisor} {defined} ({}) ({});",
-            result.lower, result.upper
-        ),
-        SignedArithmeticStep::IntervalShiftLeft {
-            operand,
-            shift,
-            defined,
-            result,
-        } => format!(
-            "interval_shift_left {operand} {shift} {defined} ({}) ({});",
-            result.lower, result.upper
-        ),
-        SignedArithmeticStep::IntervalArithmeticShiftRight {
-            operand,
-            shift,
-            result,
-        } => format!(
-            "interval_arithmetic_shift_right {operand} {shift} ({}) ({});",
-            result.lower, result.upper
-        ),
-        SignedArithmeticStep::IntervalBitwiseAnd {
-            operand,
-            mask,
-            result,
-        } => format!(
-            "interval_bitwise_and {operand} {mask} ({}) ({});",
-            result.lower, result.upper
-        ),
-        SignedArithmeticStep::IntervalSignBitFlip { operand, result } => format!(
-            "interval_sign_bit_flip {operand} ({}) ({});",
-            result.lower, result.upper
-        ),
-        SignedArithmeticStep::IntervalNarrowedCast {
-            operand,
-            source,
-            destination,
-            result,
-        } => format!(
-            "interval_narrowed_cast {operand} {} {} ({}) ({});",
-            machine_integer_type_name(*source),
-            machine_integer_type_name(*destination),
-            result.lower,
-            result.upper
-        ),
-        SignedArithmeticStep::IntervalCompare {
-            left,
-            right,
-            comparison,
-            result,
-        } => format!(
-            "interval_compare {left}, {right} {} => {};",
-            signed_comparison_name(*comparison),
-            source_click_proposition(result)
-        ),
-        SignedArithmeticStep::AffinePremise {
-            source,
-            left_evidence,
-            right_evidence,
-            result,
-        } => format!(
-            "affine_premise {source} {left_evidence} {right_evidence} => {};",
-            source_click_proposition(result)
-        ),
-        SignedArithmeticStep::AffineConclusion {
-            source,
-            evidence,
-            result,
-        } => format!(
-            "affine_conclusion {source} {evidence} => {};",
-            source_click_proposition(result)
-        ),
-        SignedArithmeticStep::AffineConclusionWithEvidence {
-            source,
-            left_evidence,
-            right_evidence,
-            result,
-        } => format!(
-            "affine_conclusion_pair {source} {left_evidence} {right_evidence} => {};",
-            source_click_proposition(result)
-        ),
-    }
-}
-
-/// A certificate's nodes with each repeated derivation written once and
-/// every derivation the conclusion does not use dropped, references
-/// renumbered to match. Premise nodes stay: their indices must remain
-/// contiguous, and the caller names any other node that must stay. Two nodes are the same derivation when they print the same
-/// after renumbering, which is what checking them reads. A certificate
-/// with a reference that does not point at an earlier node is returned
-/// unchanged, so checking still reports it.
-fn compact_certificate_nodes<N: Clone>(
-    nodes: &[N],
-    conclusion: usize,
-    is_premise: impl Fn(&N) -> bool,
-    references: impl Fn(&mut N) -> Vec<&mut usize>,
-    text: impl Fn(&N) -> String,
-) -> Option<(Vec<N>, usize)> {
-    // Forward pass: renumber each node's references onto the derivations
-    // already kept, and send a repeat to its first occurrence.
-    let mut kept = Vec::with_capacity(nodes.len());
-    let mut kept_index = Vec::with_capacity(nodes.len());
-    let mut first = std::collections::HashMap::new();
-    for (index, node) in nodes.iter().enumerate() {
-        let mut node = node.clone();
-        for reference in references(&mut node) {
-            *reference = *kept_index.get(*reference).filter(|_| *reference < index)?;
-        }
-        if is_premise(&node) {
-            kept_index.push(kept.len());
-            kept.push(node);
-            continue;
-        }
-        let spelled = text(&node);
-        let target = *first.entry(spelled).or_insert_with(|| {
-            kept.push(node);
-            kept.len() - 1
-        });
-        kept_index.push(target);
-    }
-    let conclusion = *kept_index.get(conclusion)?;
-    // Backward pass: references point at earlier nodes, so one sweep from
-    // the conclusion marks every derivation it uses.
-    let mut used = vec![false; kept.len()];
-    used[conclusion] = true;
-    for index in (0..kept.len()).rev() {
-        if !used[index] {
-            continue;
-        }
-        let mut node = kept[index].clone();
-        for reference in references(&mut node) {
-            used[*reference] = true;
-        }
-    }
-    let mut renumbered = vec![usize::MAX; kept.len()];
-    let mut compact = Vec::with_capacity(kept.len());
-    for (index, mut node) in kept.into_iter().enumerate() {
-        if !used[index] && !is_premise(&node) {
-            continue;
-        }
-        for reference in references(&mut node) {
-            *reference = renumbered[*reference];
-        }
-        renumbered[index] = compact.len();
-        compact.push(node);
-    }
-    Some((compact, renumbered[conclusion]))
-}
-
-fn compact_signed_int32_certificate(
-    certificate: &SignedInt32Certificate,
-) -> std::borrow::Cow<'_, SignedInt32Certificate> {
-    match compact_certificate_nodes(
-        &certificate.nodes,
-        certificate.conclusion,
-        |node| {
-            matches!(
-                node,
-                SignedArithmeticStep::Premise { .. } | SignedArithmeticStep::DefinedPremise { .. }
-            )
-        },
-        signed_arithmetic_step_references,
-        signed_arithmetic_step_text,
-    ) {
-        Some((nodes, conclusion)) => {
-            std::borrow::Cow::Owned(SignedInt32Certificate { nodes, conclusion })
-        }
-        None => std::borrow::Cow::Borrowed(certificate),
-    }
-}
-
-fn compact_integer_certificate(
-    certificate: &IntegerCertificate,
-) -> std::borrow::Cow<'_, IntegerCertificate> {
-    match compact_certificate_nodes(
-        &certificate.nodes,
-        certificate.conclusion,
-        // A negated goal makes the certificate a refutation; it stays even
-        // when unread.
-        |node| {
-            matches!(
-                node,
-                IntegerCertificateNode::Premise { .. } | IntegerCertificateNode::NegatedGoal { .. }
-            )
-        },
-        integer_certificate_node_references,
-        integer_certificate_node_text,
-    ) {
-        Some((nodes, conclusion)) => {
-            std::borrow::Cow::Owned(IntegerCertificate { nodes, conclusion })
-        }
-        None => std::borrow::Cow::Borrowed(certificate),
-    }
-}
-
-/// The node indices a signed_int32 step reads.
-fn signed_arithmetic_step_references(node: &mut SignedArithmeticStep) -> Vec<&mut usize> {
-    match node {
-        SignedArithmeticStep::Premise { .. }
-        | SignedArithmeticStep::DefinedPremise { .. }
-        | SignedArithmeticStep::Trivial { .. }
-        | SignedArithmeticStep::Int32Range { .. }
-        | SignedArithmeticStep::IntervalAtom { .. } => Vec::new(),
-        SignedArithmeticStep::Scale { source, .. }
-        | SignedArithmeticStep::EqualityToLessEqual { source, .. }
-        | SignedArithmeticStep::IntervalFromAffine { source, .. }
-        | SignedArithmeticStep::IntervalFromAffineDirect { source, .. } => vec![source],
-        SignedArithmeticStep::IntervalArithmeticShiftRight { operand, .. }
-        | SignedArithmeticStep::IntervalBitwiseAnd { operand, .. }
-        | SignedArithmeticStep::IntervalSignBitFlip { operand, .. }
-        | SignedArithmeticStep::IntervalNarrowedCast { operand, .. } => vec![operand],
-        SignedArithmeticStep::Add { left, right, .. }
-        | SignedArithmeticStep::IntervalIntersect { left, right, .. }
-        | SignedArithmeticStep::IntervalAddBounded { left, right, .. }
-        | SignedArithmeticStep::IntervalCompare { left, right, .. } => vec![left, right],
-        SignedArithmeticStep::EqualityFromBounds { lower, upper, .. } => vec![lower, upper],
-        SignedArithmeticStep::StrictFromDisequal {
-            bound, disequal, ..
-        } => vec![bound, disequal],
-        SignedArithmeticStep::IntervalAdd {
-            left,
-            right,
-            defined,
-            ..
-        }
-        | SignedArithmeticStep::IntervalSubtract {
-            left,
-            right,
-            defined,
-            ..
-        }
-        | SignedArithmeticStep::IntervalMultiply {
-            left,
-            right,
-            defined,
-            ..
-        } => vec![left, right, defined],
-        SignedArithmeticStep::IntervalRemainderAdd {
-            operand, remainder, ..
-        } => vec![operand, remainder],
-        SignedArithmeticStep::IntervalRemainder {
-            operand, defined, ..
-        }
-        | SignedArithmeticStep::IntervalShiftLeft {
-            operand, defined, ..
-        } => vec![operand, defined],
-        SignedArithmeticStep::AffineConclusion {
-            source, evidence, ..
-        } => vec![source, evidence],
-        SignedArithmeticStep::AffinePremise {
-            source,
-            left_evidence,
-            right_evidence,
-            ..
-        }
-        | SignedArithmeticStep::AffineConclusionWithEvidence {
-            source,
-            left_evidence,
-            right_evidence,
-            ..
-        } => vec![source, left_evidence, right_evidence],
-    }
-}
-
-/// The node indices an Integer certificate node reads.
-fn integer_certificate_node_references(node: &mut IntegerCertificateNode) -> Vec<&mut usize> {
-    match node {
-        IntegerCertificateNode::Premise { .. }
-        | IntegerCertificateNode::Trivial { .. }
-        | IntegerCertificateNode::TypeRange { .. }
-        | IntegerCertificateNode::OperationBound { .. }
-        | IntegerCertificateNode::ExcludedTypeBound { .. }
-        | IntegerCertificateNode::NegatedGoal { .. } => Vec::new(),
-        IntegerCertificateNode::Scale { source, .. }
-        | IntegerCertificateNode::EqualityToLessEqual { source, .. }
-        | IntegerCertificateNode::Divide { source, .. } => vec![source],
-        IntegerCertificateNode::Add { left, right, .. } => vec![left, right],
-        IntegerCertificateNode::EqualityFromBounds { lower, upper, .. } => vec![lower, upper],
     }
 }
 
@@ -1701,35 +1630,6 @@ pub(in crate::surface) fn machine_integer_type_name(
     }
 }
 
-pub(in crate::surface) fn machine_integer_type_from_name(
-    name: &str,
-) -> Option<crate::kernel::MachineIntegerType> {
-    use crate::kernel::MachineIntegerType as Ty;
-    [
-        Ty::Int8,
-        Ty::UInt8,
-        Ty::Int16,
-        Ty::UInt16,
-        Ty::Int32,
-        Ty::UInt32,
-        Ty::Int64,
-        Ty::UInt64,
-        Ty::Int128,
-        Ty::UInt128,
-    ]
-    .into_iter()
-    .find(|ty| machine_integer_type_name(*ty) == name)
-}
-
-fn signed_comparison_name(comparison: SignedInt32Comparison) -> &'static str {
-    match comparison {
-        SignedInt32Comparison::LessThan => "lt",
-        SignedInt32Comparison::LessEqual => "le",
-        SignedInt32Comparison::Equal => "eq",
-        SignedInt32Comparison::Disequal => "ne",
-    }
-}
-
 /// The spelling of a `step` or `fold` form without its terminating `;`.
 fn step_head_spelling(step: &ProofTactic) -> String {
     match step {
@@ -1740,7 +1640,7 @@ fn step_head_spelling(step: &ProofTactic) -> String {
         // A `fold` prints as it does alone, without its `;`.
         ProofTactic::FoldResource(_) => {
             let mut written = String::new();
-            write_tactic(&mut written, step, 0);
+            write_tactic(&mut written, step, 0, false);
             written.trim_end().trim_end_matches(';').to_string()
         }
         _ => unreachable!("a step proof wraps a `step` or `fold` form"),
@@ -1755,41 +1655,31 @@ fn write_proof(output: &mut String, proof: &SourceProof, indent: usize) {
     if tactics.is_empty() {
         // A `by` block must hold a tactic. A generated proof with no step,
         // such as the `initialize` phase of a loop with no invariant, keeps
-        // `assumption();`, the step a phase with nothing to prove is
+        // `close();`, the step a phase with nothing to prove is
         // checked by.
-        line(output, &"    ".repeat(indent + 1), "assumption();");
+        line(output, &"    ".repeat(indent + 1), CLOSE_CALL);
     }
     write_tactics(output, tactics, indent + 1);
     output.push_str(&"    ".repeat(indent));
     output.push('}');
 }
 
-fn write_using_premises(
-    output: &mut String,
-    name: &str,
-    premises: &[ClickProposition],
-    indent: usize,
-) {
-    let prefix = "    ".repeat(indent);
-    line(output, &prefix, &format!("{name} using {{"));
-    write_premise_list(output, premises, indent + 1);
-    line(output, &prefix, "};");
-}
-
-fn write_premise_list(output: &mut String, facts: &[ClickProposition], indent: usize) {
-    let prefix = "    ".repeat(indent);
-    for fact in facts {
-        wrapped_line(
-            output,
-            &prefix,
-            &format!("{};", source_click_proposition(fact)),
-        );
-    }
+fn write_deduce(output: &mut String, premises: &[SyntaxProposition], indent: usize) {
+    let arguments = premises
+        .iter()
+        .map(source_click_proposition)
+        .collect::<Vec<_>>()
+        .join(", ");
+    wrapped_line(
+        output,
+        &"    ".repeat(indent),
+        &format!("deduce({arguments});"),
+    );
 }
 
 pub(in crate::surface) fn format_resource_call(resource: &ResourceClause) -> String {
     if let ResourceClause::Named { binding, resource } = resource {
-        return if binding.name.starts_with('#') {
+        return if binding.unnamed {
             format_resource_call(resource)
         } else {
             binding.name.clone()
@@ -1806,6 +1696,9 @@ pub(in crate::surface) fn format_resource_call(resource: &ResourceClause) -> Str
     else {
         unreachable!("fold, unfold, and observe use declared resources")
     };
+    // A resource instance at Rust types, as the sidecar writes it.
+    let name = crate::languages::rust::names::resource_instance_display(name)
+        .unwrap_or_else(|| name.clone());
     format!(
         "{name}({})",
         arguments
@@ -1822,20 +1715,32 @@ pub(in crate::surface) fn format_resource_call(resource: &ResourceClause) -> Str
     )
 }
 
-/// One iterated-ownership tactic as it is written: `take(data[j..j + 1])`.
+/// Write one iterated-ownership tactic.
 pub(in crate::surface) fn describe_iterated_tactic(tactic: &IteratedTactic) -> String {
-    format!(
-        "{}({})",
-        tactic.name(),
-        match tactic {
-            IteratedTactic::Take(segment) | IteratedTactic::Give(segment) => {
-                describe_contract_segment(segment)
-            }
-            IteratedTactic::Gather(resource) | IteratedTactic::Scatter(resource) => {
-                format_resource_target(resource)
-            }
-        }
-    )
+    let target = match tactic {
+        IteratedTactic::Unfold(target) | IteratedTactic::Fold(target) => target,
+    };
+    format!("{}({})", tactic.name(), format_iterated_target(target))
+}
+
+pub(in crate::surface) fn format_open_target(target: &OpenTarget) -> String {
+    match target {
+        OpenTarget::Composite(resource) => format_resource_call(resource),
+        OpenTarget::Iterated(target) => format_iterated_target(target),
+    }
+}
+
+fn format_iterated_target(target: &IteratedTarget) -> String {
+    let resource = format_resource_call(&target.resource);
+    let selection = match &target.point {
+        Some(point) => format!("at({}, {resource})", describe_program_point_selector(point)),
+        None => resource,
+    };
+    let index = target
+        .index
+        .as_ref()
+        .map_or_else(|| "..".to_string(), describe_contract_expression);
+    format!("{selection}[{index}]")
 }
 
 pub(in crate::surface) fn format_resource_target(resource: &ResourceClause) -> String {
@@ -1854,8 +1759,11 @@ pub(in crate::surface) fn format_resource_target(resource: &ResourceClause) -> S
             format_resource_target(resource)
         ),
         ResourceClause::Named { binding, resource } => {
-            if binding.name.starts_with('#') {
+            if binding.unnamed {
                 format_resource_target(resource)
+            } else if binding.from_call {
+                // A step's produced instance is written by its binder alone.
+                binding.name.clone()
             } else {
                 format!("{}: {}", binding.name, format_resource_target(resource))
             }
@@ -1898,7 +1806,7 @@ fn resource_access(resource: &ResourceClause) -> ResourceAccessMode {
 
 /// An induction hypothesis is applied at the theorem's parameter list, so its
 /// arguments print exactly like an ordinary theorem application's.
-fn describe_induction_arguments(arguments: &[ContractExpression]) -> String {
+fn describe_induction_arguments(arguments: &[SyntaxTerm]) -> String {
     arguments
         .iter()
         .map(describe_contract_expression)
@@ -1919,23 +1827,9 @@ fn format_theorem_application(application: &TheoremApplication) -> String {
     )
 }
 
-fn format_click_function_application(application: &ClickFunctionApplication) -> String {
-    format!(
-        "{}({})",
-        application.name,
-        application
-            .arguments
-            .iter()
-            .map(describe_contract_expression)
-            .collect::<Vec<_>>()
-            .join(", ")
-    )
-}
-
 fn format_fact_source(source: &ProofFactSource) -> String {
     match source {
         ProofFactSource::Requirement(index) => format!("requirement {index}"),
-        ProofFactSource::Invariant(index) => format!("invariant {index}"),
     }
 }
 
@@ -2051,8 +1945,98 @@ mod tests {
     use super::*;
 
     #[test]
+    fn typed_let_source_preserves_right_associated_sums() {
+        let source = "theorem grouping(a:Integer,b:Integer,c:Integer) { requires (let value:Integer=a+(b+c);value)==a+(b+c); ensures true; }";
+        let parsed = parser::parse(source).unwrap();
+        let Requirement::Proposition(original) = &parsed.theorem_definitions()[0].requires()[0]
+        else {
+            panic!("expected a requirement");
+        };
+        let written = source_click_proposition(original);
+        let reparsed = parser::parse(&format!(
+            "theorem grouping(a:Integer,b:Integer,c:Integer) {{ requires {written}; ensures true; }}"
+        ))
+        .unwrap();
+        let Requirement::Proposition(roundtrip) = &reparsed.theorem_definitions()[0].requires()[0]
+        else {
+            panic!("expected a requirement");
+        };
+        assert_eq!(original, roundtrip, "{written}");
+    }
+
+    #[test]
+    fn negative_int64_source_barrier_does_not_change_diagnostic_spelling() {
+        let word = |n| {
+            SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::Int64(
+                crate::kernel::RetainedInt64::from_test_word(
+                    crate::kernel::OldMachineTerm::int64_constant(n),
+                ),
+            )))
+        };
+        let proposition = SyntaxProposition::Comparison {
+            left: word(-9),
+            operator: ComparisonOperator::LessEqual,
+            right: word(100),
+        };
+        assert_eq!(
+            source_click_proposition(&proposition),
+            "-9i64 as int64 <= 100i64"
+        );
+        for mode in [
+            PropositionSpelling::Authored,
+            PropositionSpelling::Diagnostic,
+            PropositionSpelling::Refusal,
+        ] {
+            assert_eq!(print_proposition(&proposition, mode), "-9i64 <= 100i64");
+        }
+    }
+
+    #[test]
+    fn nested_null_pointer_constants_reparse_in_generated_propositions() {
+        let parsed = parser::parse(
+            "void f(int32* p) { requires aligned(p, 8); requires address(p) == 0u64; ensures true; }",
+        )
+        .unwrap();
+        let mut requirements = parsed.function_blocks()[0].requires().to_vec();
+        for (requirement, expected_source) in requirements.iter_mut().zip([
+            "aligned((0u64 as (int32 *)), 8)",
+            "address((0u64 as (int32 *))) == 0u64",
+        ]) {
+            let Requirement::Proposition(proposition) = requirement else {
+                panic!("expected a proposition");
+            };
+            let SyntaxProposition::Comparison { left, .. } = proposition else {
+                panic!("expected an address comparison");
+            };
+            let address = match left {
+                SyntaxTerm::BitwiseAnd(address, _) => address.as_mut(),
+                address => address,
+            };
+            let SyntaxTerm::ProgramExpression(ProgramExpression::Cast { expression, .. }) = address
+            else {
+                panic!("expected a pointer-to-address cast");
+            };
+            **expression = ProgramExpression::value(ProgramValue::typed_pointer(
+                Address::null(),
+                ProgramType::Int32Pointer,
+            ));
+
+            let source = source_click_proposition(proposition);
+            assert_eq!(source, expected_source);
+            assert!(authored_click_proposition(proposition).contains("NULL"));
+            let sidecar = format!(
+                r#"verifying "null.c"; void f() {{
+                    ensures {source};
+                }} by {{ step_until(function.exit); close(); }}"#
+            );
+            verify_c_sources(&sidecar, &[("null.c", "void f(void) {}")])
+                .expect("the generated proposition should prove a fact about the null address");
+        }
+    }
+
+    #[test]
     fn population_count_comparisons_preserve_their_numeric_type_when_reparsed() {
-        fn requirement(source: &str) -> ClickProposition {
+        fn requirement(source: &str) -> SyntaxProposition {
             let parsed = parser::parse(source).unwrap();
             let Requirement::Proposition(proposition) = &parsed.function_blocks()[0].requires()[0]
             else {
@@ -2065,210 +2049,117 @@ mod tests {
             "old(count(token()))",
             "at(function.entry, count(token()))",
         ] {
-            for arithmetic in ["", "arithmetic \"integer\";"] {
-                let original = requirement(&format!(
-                    "{arithmetic} authorized resource token() {{}} void f(int32 value) {{ requires value == {count}; ensures value == value; }}"
-                ));
-                let rendered = source_click_proposition(&original);
-                let reparsed = requirement(&format!(
-                    "arithmetic \"integer\"; authorized resource token() {{}} void f(int32 value) {{ requires {rendered}; ensures value == value; }}"
-                ));
-                let (
-                    ClickProposition::Comparison { left: original, .. },
-                    ClickProposition::Comparison { left: reparsed, .. },
-                ) = (original, reparsed)
-                else {
-                    panic!("expected comparisons before and after printing");
-                };
-                assert_eq!(original, reparsed, "{rendered}");
-            }
+            let original = requirement(&format!(
+                "authorized resource token() {{}} void f(int32 value) {{ requires value == {count}; ensures value == value; }}"
+            ));
+            let rendered = source_click_proposition(&original);
+            let reparsed = requirement(&format!(
+                "authorized resource token() {{}} void f(int32 value) {{ requires {rendered}; ensures value == value; }}"
+            ));
+            let (
+                SyntaxProposition::Comparison { left: original, .. },
+                SyntaxProposition::Comparison { left: reparsed, .. },
+            ) = (original, reparsed)
+            else {
+                panic!("expected comparisons before and after printing");
+            };
+            assert_eq!(original, reparsed, "{rendered}");
         }
     }
 
-    fn certificate_variable(name: &str) -> ContractExpression {
-        ContractExpression::CFragment(CExpression::Variable(name.into()))
-    }
-
-    fn certificate_literal(value: &str) -> ContractExpression {
-        ContractExpression::IntegerLiteral(value.into())
-    }
-
-    fn certificate_comparison(
-        left: ContractExpression,
-        operator: ComparisonOperator,
-        right: ContractExpression,
-    ) -> ClickProposition {
-        ClickProposition::Comparison {
-            left,
-            operator,
-            right,
+    // A word's `+` or `-` compared with a typed word prints with its type
+    // barrier, so it reparses as the word operation: bare, `n - 1u64 != 0u64`
+    // reparses as the Integer comparison `to_integer(n) - 1 != 0`. The store
+    // search spells its `size_t` index fact this way
+    // (`mdtests/a_size_t_store_search_miss_names_the_word_fact.md`).
+    #[test]
+    fn word_arithmetic_compared_with_a_typed_word_reparses_as_the_word() {
+        fn requirement(source: &str) -> SyntaxProposition {
+            let parsed = parser::parse(source).unwrap();
+            let Requirement::Proposition(proposition) = &parsed.function_blocks()[0].requires()[0]
+            else {
+                panic!("expected a comparison requirement");
+            };
+            proposition.clone()
         }
-    }
-
-    #[test]
-    fn printed_signed_certificates_write_each_derivation_once() {
-        let j = certificate_variable("j");
-        let lower = certificate_comparison(
-            j.clone(),
-            ComparisonOperator::GreaterEqual,
-            certificate_literal("0"),
-        );
-        let upper = certificate_comparison(
-            j.clone(),
-            ComparisonOperator::LessThan,
-            certificate_literal("2"),
-        );
-        let interval = |lower, upper| SignedInt32Interval { lower, upper };
-        let atom = |value: i64| SignedArithmeticStep::IntervalAtom {
-            term: certificate_literal(&value.to_string()),
-            lower: value,
-            upper: value,
+        let word = |value: u64| {
+            SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::uint64_literal(
+                value,
+            )))
         };
-        let goal = certificate_comparison(
-            certificate_literal("0"),
-            ComparisonOperator::LessEqual,
-            certificate_literal("1"),
-        );
-        let nodes = vec![
-            SignedArithmeticStep::Premise {
-                index: 0,
-                proposition: lower.clone(),
-                result: lower,
-            },
-            SignedArithmeticStep::Premise {
-                index: 1,
-                proposition: upper.clone(),
-                result: upper,
-            },
-            atom(0),
-            SignedArithmeticStep::IntervalFromAffine {
-                source: 0,
-                term: j.clone(),
-                lower: 0,
-                upper: 2147483647,
-            },
-            SignedArithmeticStep::IntervalFromAffine {
-                source: 1,
-                term: j,
-                lower: -2147483648,
-                upper: 1,
-            },
-            SignedArithmeticStep::IntervalIntersect {
-                left: 3,
-                right: 4,
-                result: interval(0, 1),
-            },
-            SignedArithmeticStep::IntervalSubtract {
-                left: 2,
-                right: 5,
-                defined: 2,
-                result: interval(-1, 0),
-            },
-            // Read by nothing.
-            atom(7),
-            // A repeat of node 6.
-            SignedArithmeticStep::IntervalSubtract {
-                left: 2,
-                right: 5,
-                defined: 2,
-                result: interval(-1, 0),
-            },
-            atom(1),
-            // Reads the repeat, so it moves to node 6.
-            SignedArithmeticStep::IntervalAddBounded {
-                left: 8,
-                right: 9,
-                result: interval(0, 1),
-            },
-            SignedArithmeticStep::Trivial {
-                result: goal.clone(),
-            },
-            SignedArithmeticStep::AffineConclusionWithEvidence {
-                source: 11,
-                left_evidence: 6,
-                right_evidence: 10,
-                result: goal,
-            },
-        ];
-        let certificate = SignedInt32Certificate {
-            nodes,
-            conclusion: 12,
-        };
-        let mut output = String::new();
-        write_signed_int32_certificate(&mut output, &certificate, 0);
-        let lines = output.lines().map(str::trim).collect::<Vec<_>>();
-        assert_eq!(
-            lines[1..lines.len() - 1],
-            [
-                "premise 0: j >= 0 => j >= 0;",
-                "premise 1: j < 2 => j < 2;",
-                "interval_atom (0) (0) (0);",
-                "interval_from_affine 0 (j) (0) (2147483647);",
-                "interval_from_affine 1 (j) (-2147483648) (1);",
-                "interval_intersect 3, 4 (0) (1);",
-                "interval_subtract 2, 5 2 (-1) (0);",
-                "interval_atom (1) (1) (1);",
-                "interval_add_bounded 6, 7 (0) (1);",
-                "trivial => 0 <= 1;",
-                "affine_conclusion_pair 9 6 8 => 0 <= 1;",
-                "conclusion 10;",
-            ],
-            "{output}"
-        );
-    }
-
-    #[test]
-    fn printed_certificates_keep_unused_premises_and_malformed_references() {
-        let x = certificate_variable("x");
-        let premise = |index: usize, bound: &str| {
-            let proposition = certificate_comparison(
-                x.clone(),
-                ComparisonOperator::LessEqual,
-                certificate_literal(bound),
+        let n = || SyntaxTerm::ProgramExpression(ProgramExpression::Variable("n".into()));
+        for (arithmetic, spelled, bare) in [
+            (
+                SyntaxTerm::Subtract(Box::new(n()), Box::new(word(1))),
+                "(n - 1u64) as uint64 != 0u64",
+                "n - 1u64 != 0u64",
+            ),
+            (
+                SyntaxTerm::Add(Box::new(n()), Box::new(n())),
+                "(n + n) as uint64 != 0u64",
+                "n + n != 0u64",
+            ),
+        ] {
+            let synthesized = SyntaxProposition::Comparison {
+                left: arithmetic,
+                operator: ComparisonOperator::NotEqual,
+                right: word(0),
+            };
+            let rendered = source_click_proposition(&synthesized);
+            assert_eq!(rendered, spelled);
+            let context =
+                |text: &str| format!("void f(uint64 n) {{ requires {text}; ensures n == n; }}");
+            let reparsed = requirement(&context(&rendered));
+            let bare = requirement(&context(bare));
+            assert!(
+                !format!("{reparsed:?}").contains("to_integer"),
+                "{rendered} reparsed as an Integer comparison: {reparsed:?}"
             );
-            IntegerCertificateNode::Premise {
-                index,
-                proposition: proposition.clone(),
-                result: proposition,
-            }
-        };
-        let goal = certificate_comparison(
-            x.clone(),
-            ComparisonOperator::LessEqual,
-            certificate_literal("6"),
-        );
-        let certificate = IntegerCertificate {
-            nodes: vec![
-                premise(0, "3"),
-                premise(1, "9"),
-                IntegerCertificateNode::Trivial {
-                    result: certificate_comparison(
-                        certificate_literal("0"),
-                        ComparisonOperator::LessEqual,
-                        certificate_literal("3"),
-                    ),
-                },
-                IntegerCertificateNode::Add {
-                    left: 0,
-                    right: 2,
-                    result: goal.clone(),
-                },
-            ],
-            conclusion: 3,
-        };
-        let compact = compact_integer_certificate(&certificate);
-        assert_eq!(compact.nodes.len(), 4, "the unused premise 1 stays");
-        // Node 3 reading itself is not a reference to an earlier node.
-        let mut forward = certificate.clone();
-        forward.nodes[3] = IntegerCertificateNode::Add {
-            left: 0,
-            right: 3,
-            result: goal,
-        };
-        assert!(matches!(
-            compact_integer_certificate(&forward),
-            std::borrow::Cow::Borrowed(_)
-        ));
+            assert!(
+                format!("{bare:?}").contains("to_integer"),
+                "the bare spelling no longer reads as an Integer comparison: {bare:?}"
+            );
+            // The reparsed cast is the parser's own `as` form; it prints
+            // and reparses to itself.
+            let again = requirement(&context(&source_click_proposition(&reparsed)));
+            assert_eq!(again, reparsed, "{rendered}");
+        }
+    }
+
+    #[test]
+    fn recorded_pointer_arithmetic_expands_and_replays() {
+        let c = [("pointer.c", "int32 same_byte(uint8 *p) { return 0; }")];
+        for (left, right) in [
+            ("at(second, &p[1])", "at(first, p + 1u64)"),
+            ("at(second, p + 1u64)", "old(p + 1u64)"),
+        ] {
+            let source = format!(
+                r#"verifying "pointer.c";
+                int32 same_byte(uint8* p) {{
+                    requires viewable(p[0u64..2u64]);
+                    ensures result == 0;
+                }} by {{
+                    mark first;
+                    mark second;
+                    have {left} == {right} by close();
+                    step();
+                    close();
+                }}"#
+            );
+            let label = "mark first;";
+            let selected_claim = crate::surface::claim_labels::claim(&source, &c, label);
+            let expanded = super::super::expansion::expand_c_claim_source_by_label(
+                &source,
+                &c,
+                &selected_claim,
+            )
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+            assert!(!expanded.contains("as uint64"), "{expanded}");
+            super::super::check_audit_claim(&selected_claim, true, || {
+                verify_c_sources(&expanded, &c).map_err(|error| error.report())
+            })
+            .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+        }
     }
 
     #[test]
@@ -2288,80 +2179,75 @@ mod tests {
     }
 
     #[test]
-    fn only_refusal_spelling_prints_unsigned_sugar() {
-        let expression =
-            |text: &str| ContractExpression::CFragment(CExpression::Variable(text.into()));
-        let flipped = ContractExpression::BitwiseXor(
-            Box::new(ContractExpression::CFragment(CExpression::Value(
-                CValue::Int32(Bitvector32Term::Constant(0x8000_0000)),
-            ))),
-            Box::new(expression("x")),
-        );
-        let proposition = ClickProposition::And(
-            Box::new(ClickProposition::Comparison {
-                left: flipped,
-                operator: ComparisonOperator::LessThan,
-                right: ContractExpression::CFragment(CExpression::Value(CValue::Int32(
-                    Bitvector32Term::Constant(0),
-                ))),
-            }),
-            Box::new(ClickProposition::Comparison {
-                left: expression("x"),
-                operator: ComparisonOperator::Equal,
-                right: expression("x"),
-            }),
-        );
-        let conditional = ClickProposition::Comparison {
-            left: ContractExpression::If {
-                condition: Box::new(proposition.clone()),
-                then_branch: Box::new(expression("x")),
-                else_branch: Box::new(expression("y")),
-            },
-            operator: ComparisonOperator::Equal,
-            right: expression("x"),
-        };
-        let conditional_source = source_click_proposition(&conditional);
-        assert!(!conditional_source.contains("(unsigned)"));
-        let source = source_click_proposition(&proposition);
-        assert!(!source.contains("(unsigned)"));
-        assert!(!diagnostics::describe_click_proposition(&proposition).contains("(unsigned)"));
-        let refusal = refusal_click_proposition(&proposition);
-        assert!(refusal.contains("(unsigned)"), "{refusal}");
-        assert!(parser::has_valid_source_tokens(&source));
-        let file = format!(
-            "theorem rendered(x: int32, y: int32) {{ requires {source}; ensures 0 == 0 by simp(); }}"
-        );
-        parser::parse(&file).unwrap();
+    fn a_read_through_a_checked_object_address_spells_the_original_place() {
+        let address = ProgramExpression::CheckedObjectAddress(Box::new(
+            ProgramExpression::Variable("value".into()),
+        ));
+        let zero = ProgramExpression::value(crate::kernel::test_terms::int32_literal_value(0));
+        // Call substitution retains a Surface index; lowered C expressions
+        // can also carry the read. Both must print the original lvalue.
+        for read in [
+            SyntaxTerm::Index(
+                Box::new(SyntaxTerm::ProgramExpression(address.clone())),
+                Box::new(SyntaxTerm::ProgramExpression(zero.clone())),
+            ),
+            SyntaxTerm::ProgramExpression(ProgramExpression::Index(
+                Box::new(address),
+                Box::new(zero),
+            )),
+        ] {
+            let proposition = SyntaxProposition::Comparison {
+                left: read,
+                operator: ComparisonOperator::LessEqual,
+                right: SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                    crate::kernel::test_terms::int32_literal_value(10),
+                )),
+            };
+            let source = source_click_proposition(&proposition);
+            assert_eq!(source, "value <= 10");
+            let parsed = parser::parse(&format!(
+                "void f(int32 value) {{ requires {source}; ensures true; }}"
+            ))
+            .unwrap();
+            let Requirement::Proposition(proposition) = &parsed.function_blocks()[0].requires()[0]
+            else {
+                panic!("expected the read comparison requirement");
+            };
+            assert_eq!(source_click_proposition(proposition), source);
+        }
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.7s in the parallel gate"]
     fn array_field_read_through_an_erased_pointer_keeps_its_element_type() {
-        let read = ContractExpression::Index(
-            Box::new(ContractExpression::Field {
+        let read = SyntaxTerm::Index(
+            Box::new(SyntaxTerm::Field {
                 pointee_struct: None,
-                base: Box::new(ContractExpression::CFragment(CExpression::Variable(
+                base: Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                     "p".into(),
                 ))),
                 field: "items".into(),
-                lowered: CExpression::TypedLoad {
-                    pointer: Box::new(CExpression::PointerOffsetBytes {
-                        pointer: Box::new(CExpression::Variable("p".into())),
-                        bytes: 4,
+                field_type: None,
+                lowered: ProgramExpression::TypedLoad {
+                    pointer: Box::new(ProgramExpression::PointerOffsetBytes {
+                        pointer: Box::new(ProgramExpression::Variable("p".into())),
+                        bytes: 4.into(),
                     }),
-                    value_type: CType::UInt32Array(3),
+                    value_type: ProgramType::UInt32Array(3),
                     volatile: false,
                     pointee_constant: false,
                     access_class: None,
                     source: Default::default(),
                 },
-                offset_bytes: 4,
+                offset_bytes: 4.into(),
             }),
-            Box::new(ContractExpression::CFragment(CExpression::Variable(
+            Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 "index".into(),
             ))),
         );
-        let goal = ClickProposition::Comparison {
-            left: ContractExpression::CFragment(CExpression::Variable("result".into())),
+        let goal = SyntaxProposition::Comparison {
+            left: SyntaxTerm::ProgramExpression(ProgramExpression::Variable("result".into())),
             operator: ComparisonOperator::Equal,
             right: read,
         };
@@ -2375,30 +2261,34 @@ mod tests {
                 requires index == 1;
                 views p[0..4];
                 ensures {printed};
-            }} by {{ execute(); rewrite(index == 1); simp(); }}
+            }} by {{ step_until(function.exit); rewrite(index, 1); close(); }}
         "#
         );
         let sources = [(
             "read.c",
             "uint32 read(uint32* p, int32 index) { return p[index + 1]; }",
         )];
-        verify_c0_sources(&sidecar, &sources)
+        verify_c_sources(&sidecar, &sources)
             .expect("the printed read must preserve its offset, width and unsigned type");
         let false_claim = sidecar.replace("ensures result ==", "ensures result + 1u32 ==");
-        assert!(verify_c0_sources(&false_claim, &sources).is_err());
-        assert!(verify_c0_sources(&sidecar.replace("views p[0..4];", ""), &sources).is_err());
+        assert!(verify_c_sources(&false_claim, &sources).is_err());
+        assert!(verify_c_sources(&sidecar.replace("views p[0..4];", ""), &sources).is_err());
     }
 
     #[test]
     fn marked_conjunction_uses_parseable_click_connectives() {
-        let equality = |name: &str| ClickProposition::Comparison {
-            left: ContractExpression::CFragment(CExpression::Variable(name.to_string())),
+        let equality = |name: &str| SyntaxProposition::Comparison {
+            left: SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                (name.to_string()).into(),
+            )),
             operator: ComparisonOperator::Equal,
-            right: ContractExpression::CFragment(CExpression::Variable(name.to_string())),
+            right: SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                (name.to_string()).into(),
+            )),
         };
-        let proposition = ClickProposition::At {
-            selector: SnapshotSelector::Mark("checkpoint".to_string()),
-            proposition: Box::new(ClickProposition::And(
+        let proposition = SyntaxProposition::At {
+            selector: ProgramPointSelector::Mark("checkpoint".to_string()),
+            proposition: Box::new(SyntaxProposition::And(
                 Box::new(equality("left")),
                 Box::new(equality("right")),
             )),

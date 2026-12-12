@@ -15,10 +15,10 @@ signed char narrow_return_missing_range(int32 value) {
 verifying "int8_narrowing_equals_its_source_only_in_range.c";
 
 signed char narrow_return_missing_range(int32 value) {
-    ensures narrowed_return: result == value by auto();
+    ensures narrowed_return: result == value;
 }
 ```
 
 ```expect
-fail: `ensures result == value` failed for `narrow_return_missing_range.narrowed_return`
+fail: `ensures result == value` failed for `4:5 (narrowed_return in narrow_return_missing_range)`
 ```

@@ -1,5 +1,28 @@
+mod ordinary;
+pub(crate) use ordinary::{
+    OrdinaryTerminationScope, TerminationAtomKind, TerminationCause, TerminationCheck,
+    TerminationCheckReport, termination_predicate_spelling,
+};
+pub(in crate::kernel) mod descent_completion;
+mod execution;
+pub(in crate::kernel) mod inputs;
+pub(crate) use inputs::IndependentTerminationInputs;
+pub(in crate::kernel) mod loop_evidence;
+mod recursion_authority;
+pub(crate) mod resource_descent;
+pub(crate) use loop_evidence::StatementProofInput;
+mod obligations;
+pub(in crate::kernel) use completion::ProgramBodyOwner;
+pub(in crate::kernel) mod completion;
+pub(crate) use completion::{
+    ProgramContractBodies, ProgramContractFailure, ProgramContractGoal, ProgramContractProof,
+    ProgramTerminationInputs, ProgramTerminationProof, ProvedProgramContracts,
+};
+
 use super::prelude::*;
 use super::spec::walk::{SpecNode, Visit, WalkBudget, Walked, walk_spec};
+use crate::kernel::binary_term;
+use crate::kernel::constant_u32;
 use std::sync::Arc;
 
 /// Charges `units` of termination work to the ambient deterministic-work
@@ -18,59 +41,64 @@ pub(in crate::kernel) fn charge_termination_work(units: usize) {
 /// Charges a walk that visits a sequence's statements in turn for the pair
 /// nodes beyond the first that the pair tree it stands for held, so the walk
 /// costs what it cost on that tree.
-fn charge_seq_spine(statements: &CStatementSequence) {
+fn charge_seq_spine(statements: &ProgramStatementSequence) {
     charge_termination_work(statements.len() - 2);
 }
 
 /// The one library call the execution model implements itself instead of
-/// looking up a function; see `c0_statement_calls`.
+/// looking up a function; see `c_statement_calls`.
 const MODELED_REALLOC: &str = "realloc";
 
-fn error(message: impl Into<String>) -> CTerminationError {
-    CTerminationError {
+fn error(message: impl Into<String>) -> TerminationError {
+    TerminationError {
         message: message.into(),
         function: None,
-        superfluous_recursive_measure: false,
+        kind: TerminationErrorKind::Internal,
     }
 }
 
-fn int32_literal(expression: &CExpression) -> Option<i64> {
-    let CExpression::Value(CValue::Int32(value)) = expression else {
+fn int32_literal(expression: &ProgramExpression) -> Option<i64> {
+    let ProgramExpression::Value(value) = expression else {
         return None;
     };
-    Some(value.as_const()? as i32 as i64)
+    Some(value.int32_word()?.word32_constant()? as i32 as i64)
 }
 
-fn variable_minus_positive(expression: &CExpression, variable: &str) -> Option<i64> {
-    let CExpression::Subtract(left, right) = expression else {
+fn variable_minus_positive(expression: &ProgramExpression, variable: &BindingName) -> Option<i64> {
+    let ProgramExpression::Subtract(left, right) = expression else {
         return None;
     };
-    if left.as_ref() != &CExpression::Variable(variable.to_string()) {
+    if left.as_ref() != &ProgramExpression::Variable(variable.clone()) {
         return None;
     }
     int32_literal(right).filter(|step| *step > 0)
 }
 
-fn substitute_c_expression_variables(
-    expression: &CExpression,
-    substitutions: &BTreeMap<String, CExpression>,
-) -> CExpression {
-    use CExpression::*;
-    let unary =
-        |body: &CExpression| Box::new(substitute_c_expression_variables(body, substitutions));
-    let binary = |left: &CExpression, right: &CExpression| {
+fn substitute_program_expression_variables(
+    expression: &ProgramExpression,
+    substitutions: &BTreeMap<BindingName, ProgramExpression>,
+) -> ProgramExpression {
+    use ProgramExpression::*;
+    let unary = |body: &ProgramExpression| {
+        Box::new(substitute_program_expression_variables(body, substitutions))
+    };
+    let binary = |left: &ProgramExpression, right: &ProgramExpression| {
         (
-            Box::new(substitute_c_expression_variables(left, substitutions)),
-            Box::new(substitute_c_expression_variables(right, substitutions)),
+            Box::new(substitute_program_expression_variables(left, substitutions)),
+            Box::new(substitute_program_expression_variables(
+                right,
+                substitutions,
+            )),
         )
     };
     match expression {
-        Value(_) | FunctionAddress(_) => expression.clone(),
+        StringLiteral(_) | Value(_) | FunctionAddress(_) | StepResult { .. } => expression.clone(),
         Cast {
             expression: body,
             target_type,
             integer_mode,
             pointee_struct,
+            pointee_struct_size,
             pointee_volatile,
             pointee_constant,
             explicit_qualification,
@@ -79,6 +107,7 @@ fn substitute_c_expression_variables(
             target_type: *target_type,
             integer_mode: *integer_mode,
             pointee_struct: pointee_struct.clone(),
+            pointee_struct_size: *pointee_struct_size,
             pointee_volatile: *pointee_volatile,
             pointee_constant: *pointee_constant,
             explicit_qualification: *explicit_qualification,
@@ -90,6 +119,7 @@ fn substitute_c_expression_variables(
             expression: unary(body),
             classification: *classification,
         },
+        Negate(body) => Negate(unary(body)),
         FloatNegate(body) => FloatNegate(unary(body)),
         EnumConstruct {
             enum_type,
@@ -100,7 +130,7 @@ fn substitute_c_expression_variables(
             variant: variant.clone(),
             fields: fields
                 .iter()
-                .map(|field| substitute_c_expression_variables(field, substitutions))
+                .map(|field| substitute_program_expression_variables(field, substitutions))
                 .collect(),
         },
         EnumField {
@@ -116,11 +146,17 @@ fn substitute_c_expression_variables(
             value: unary(value),
             variant: variant.clone(),
         },
-        Conditional {
+        SliceLength(slice) => SliceLength(unary(slice)),
+        SliceData(slice) => SliceData(unary(slice)),
+        SliceFromRawParts { data, count } => {
+            let (data, count) = binary(data, count);
+            SliceFromRawParts { data, count }
+        }
+        Ternary {
             condition,
             then_branch,
             else_branch,
-        } => Conditional {
+        } => Ternary {
             condition: unary(condition),
             then_branch: unary(then_branch),
             else_branch: unary(else_branch),
@@ -197,9 +233,17 @@ fn substitute_c_expression_variables(
             let (left, right) = binary(left, right);
             ShiftLeft(left, right)
         }
+        RustShiftLeft(left, right) => {
+            let (left, right) = binary(left, right);
+            RustShiftLeft(left, right)
+        }
         ShiftRight(left, right) => {
             let (left, right) = binary(left, right);
             ShiftRight(left, right)
+        }
+        RustShiftRight(left, right) => {
+            let (left, right) = binary(left, right);
+            RustShiftRight(left, right)
         }
         BitwiseAnd(left, right) => {
             let (left, right) = binary(left, right);
@@ -239,13 +283,13 @@ fn substitute_c_expression_variables(
     }
 }
 
-fn resolve_c_expression_aliases(
-    expression: &CExpression,
-    aliases: &BTreeMap<String, CExpression>,
-) -> CExpression {
+fn resolve_program_expression_aliases(
+    expression: &ProgramExpression,
+    aliases: &BTreeMap<BindingName, ProgramExpression>,
+) -> ProgramExpression {
     let mut resolved = expression.clone();
     for _ in 0..=aliases.len() {
-        let next = substitute_c_expression_variables(&resolved, aliases);
+        let next = substitute_program_expression_variables(&resolved, aliases);
         if next == resolved {
             break;
         }
@@ -256,7 +300,7 @@ fn resolve_c_expression_aliases(
 
 fn instantiate_structural_guard(
     proposition: &SpecProposition,
-    substitutions: &BTreeMap<String, CExpression>,
+    substitutions: &BTreeMap<BindingName, ProgramExpression>,
 ) -> Option<SpecProposition> {
     let SpecProposition::Comparison {
         left,
@@ -267,9 +311,9 @@ fn instantiate_structural_guard(
         return None;
     };
     let instantiate = |expression: &SpecExpression| match expression {
-        SpecExpression::Value(value) => Some(SpecExpression::Value(value.clone())),
-        SpecExpression::CExpression(expression) => Some(SpecExpression::CExpression(
-            substitute_c_expression_variables(expression, substitutions),
+        SpecExpression::Value(value) => Some(SpecExpression::value(value.clone())),
+        SpecExpression::ProgramExpression(expression) => Some(SpecExpression::ProgramExpression(
+            substitute_program_expression_variables(expression, substitutions),
         )),
         _ => None,
     };
@@ -282,14 +326,14 @@ fn instantiate_structural_guard(
 
 #[derive(Clone)]
 struct StructuralRecursionPath {
-    aliases: BTreeMap<String, CExpression>,
-    conditions: Vec<(CExpression, bool)>,
+    aliases: BTreeMap<BindingName, ProgramExpression>,
+    conditions: Vec<(ProgramExpression, bool)>,
 }
 
 struct StructuralResourceMeasure {
     /// The measured resource family.
     family: String,
-    arguments: Vec<CExpression>,
+    arguments: Vec<ProgramExpression>,
     /// One entry per body the definition can take. An `if`-guarded body is
     /// the single arm, guarded by the definition's own condition; a
     /// `match model` body contributes one arm per matched variant whose own
@@ -303,23 +347,23 @@ struct StructuralResourceArm {
     /// Any one of these, established on the path, selects this arm. They are
     /// instantiated at the measure's arguments, so they are conditions about
     /// this call's own C expressions.
-    guards: Vec<CExpression>,
+    guards: Vec<ProgramExpression>,
     /// Whether the function's own `requires` already establishes a guard, so
     /// every path into the body starts inside this arm.
     guard_is_precondition: bool,
-    children: Vec<Vec<CExpression>>,
+    children: Vec<Vec<ProgramExpression>>,
     /// Direct recursive children named through a `let` witness of the
     /// definition rather than a C expression of its parameters.
     witness_children: Vec<WitnessChildMeasure>,
 }
 
 struct WitnessChildMeasure {
-    definition: CCompositeResourceDefinition,
+    definition: CompositeResourceDefinition,
     /// Each child argument: a witness of `definition`, or a body expression.
-    arguments: Vec<CExpression>,
+    arguments: Vec<ProgramExpression>,
 }
 
-fn structural_guard_expression(proposition: &SpecProposition) -> Option<CExpression> {
+fn structural_guard_expression(proposition: &SpecProposition) -> Option<ProgramExpression> {
     let SpecProposition::Comparison {
         left,
         operator,
@@ -329,35 +373,35 @@ fn structural_guard_expression(proposition: &SpecProposition) -> Option<CExpress
         return None;
     };
     let expression = |expression: &SpecExpression| match expression {
-        SpecExpression::Value(value) => Some(CExpression::Value(value.clone())),
-        SpecExpression::CExpression(expression) => Some(expression.clone()),
+        SpecExpression::Value(value) => Some(ProgramExpression::value(value.clone())),
+        SpecExpression::ProgramExpression(expression) => Some(expression.clone()),
         _ => None,
     };
     let left = Box::new(expression(left)?);
     let right = Box::new(expression(right)?);
     Some(match operator {
-        CComparisonOperator::Equal => CExpression::Equal(left, right),
-        CComparisonOperator::NotEqual => CExpression::NotEqual(left, right),
-        CComparisonOperator::LessThan => CExpression::LessThan(left, right),
-        CComparisonOperator::LessEqual => CExpression::LessEqual(left, right),
-        CComparisonOperator::GreaterThan => CExpression::GreaterThan(left, right),
-        CComparisonOperator::GreaterEqual => CExpression::GreaterEqual(left, right),
+        ComparisonOperator::Equal => ProgramExpression::Equal(left, right),
+        ComparisonOperator::NotEqual => ProgramExpression::NotEqual(left, right),
+        ComparisonOperator::LessThan => ProgramExpression::LessThan(left, right),
+        ComparisonOperator::LessEqual => ProgramExpression::LessEqual(left, right),
+        ComparisonOperator::GreaterThan => ProgramExpression::GreaterThan(left, right),
+        ComparisonOperator::GreaterEqual => ProgramExpression::GreaterEqual(left, right),
     })
 }
 
 fn branch_establishes_structural_guard(
-    branch_condition: &CExpression,
+    branch_condition: &ProgramExpression,
     branch_value: bool,
-    guard: &CExpression,
+    guard: &ProgramExpression,
 ) -> bool {
     #[derive(Eq, PartialEq)]
     enum ConditionAtom {
-        Equal(CExpression, CExpression),
-        LessThan(CExpression, CExpression),
+        Equal(ProgramExpression, ProgramExpression),
+        LessThan(ProgramExpression, ProgramExpression),
     }
 
-    fn normalized(expression: &CExpression, value: bool) -> (ConditionAtom, bool) {
-        let ordered = |left: &CExpression, right: &CExpression| {
+    fn normalized(expression: &ProgramExpression, value: bool) -> (ConditionAtom, bool) {
+        let ordered = |left: &ProgramExpression, right: &ProgramExpression| {
             if left <= right {
                 (left.clone(), right.clone())
             } else {
@@ -365,35 +409,35 @@ fn branch_establishes_structural_guard(
             }
         };
         match expression {
-            CExpression::Not(body) => normalized(body, !value),
-            CExpression::Equal(left, right) => {
+            ProgramExpression::Not(body) => normalized(body, !value),
+            ProgramExpression::Equal(left, right) => {
                 let (left, right) = ordered(left, right);
                 (ConditionAtom::Equal(left, right), value)
             }
-            CExpression::NotEqual(left, right) => {
+            ProgramExpression::NotEqual(left, right) => {
                 let (left, right) = ordered(left, right);
                 (ConditionAtom::Equal(left, right), !value)
             }
-            CExpression::LessThan(left, right) => (
+            ProgramExpression::LessThan(left, right) => (
                 ConditionAtom::LessThan(left.as_ref().clone(), right.as_ref().clone()),
                 value,
             ),
-            CExpression::GreaterEqual(left, right) => (
+            ProgramExpression::GreaterEqual(left, right) => (
                 ConditionAtom::LessThan(left.as_ref().clone(), right.as_ref().clone()),
                 !value,
             ),
-            CExpression::GreaterThan(left, right) => (
+            ProgramExpression::GreaterThan(left, right) => (
                 ConditionAtom::LessThan(right.as_ref().clone(), left.as_ref().clone()),
                 value,
             ),
-            CExpression::LessEqual(left, right) => (
+            ProgramExpression::LessEqual(left, right) => (
                 ConditionAtom::LessThan(right.as_ref().clone(), left.as_ref().clone()),
                 !value,
             ),
             expression => {
                 let (left, right) = ordered(
                     expression,
-                    &CExpression::Value(CValue::Int32(Bitvector32Term::Constant(0))),
+                    &ProgramExpression::value(ProgramValue::int32_literal(0)),
                 );
                 (ConditionAtom::Equal(left, right), !value)
             }
@@ -402,19 +446,20 @@ fn branch_establishes_structural_guard(
 
     // A subobject narrowing does not change the value a comparison reads, as
     // it does not change which child a call passes.
-    let structural =
-        |expression: &CExpression| substitute_c_expression_variables(expression, &BTreeMap::new());
+    let structural = |expression: &ProgramExpression| {
+        substitute_program_expression_variables(expression, &BTreeMap::new())
+    };
     normalized(&structural(branch_condition), branch_value) == normalized(&structural(guard), true)
 }
 
 fn check_structural_recursive_call(
     function_name: &str,
-    arguments: &[CExpression],
-    function: &CFunction,
+    arguments: &[ProgramExpression],
+    function: &ProgramFunction,
     measure: &StructuralResourceMeasure,
     callees: &BTreeMap<String, StructuralCallee>,
     path: &StructuralRecursionPath,
-) -> Result<(), CTerminationError> {
+) -> Result<(), TerminationError> {
     // A call to a member of the recursive component passes, for that
     // member's own measured requirement, the arguments its measure is
     // written over; they must name a direct child of this function's measured
@@ -458,7 +503,7 @@ fn check_structural_recursive_call(
         .map(|(parameter, argument)| {
             (
                 parameter.clone(),
-                resolve_c_expression_aliases(argument, &path.aliases),
+                resolve_program_expression_aliases(argument, &path.aliases),
             )
         })
         .collect::<BTreeMap<_, _>>();
@@ -467,12 +512,12 @@ fn check_structural_recursive_call(
     let call_measure_arguments = callee
         .arguments
         .iter()
-        .map(|argument| substitute_c_expression_variables(argument, &parameter_substitutions))
+        .map(|argument| substitute_program_expression_variables(argument, &parameter_substitutions))
         .collect::<Vec<_>>();
-    let structural = |arguments: &[CExpression]| {
+    let structural = |arguments: &[ProgramExpression]| {
         arguments
             .iter()
-            .map(|argument| substitute_c_expression_variables(argument, &BTreeMap::new()))
+            .map(|argument| substitute_program_expression_variables(argument, &BTreeMap::new()))
             .collect::<Vec<_>>()
     };
     let call_children = structural(&call_measure_arguments);
@@ -496,7 +541,7 @@ fn check_structural_recursive_call(
 /// why this shares [`walk_termination_paths`] with the `int32` measure's walk
 /// rather than spelling the control flow a second time.
 struct StructuralMeasureWalk<'a> {
-    function: &'a CFunction,
+    function: &'a ProgramFunction,
     measure: &'a StructuralResourceMeasure,
     callees: &'a BTreeMap<String, StructuralCallee>,
 }
@@ -506,10 +551,10 @@ impl TerminationWalk for StructuralMeasureWalk<'_> {
 
     fn step(
         &self,
-        statement: &CStatement,
+        statement: &ProgramStatement,
         paths: Vec<Self::Path>,
-    ) -> Result<Vec<Self::Path>, CTerminationError> {
-        let forget = |name: &str, paths: Vec<Self::Path>| {
+    ) -> Result<Vec<Self::Path>, TerminationError> {
+        let forget = |name: &BindingName, paths: Vec<Self::Path>| {
             paths
                 .into_iter()
                 .map(|mut path| {
@@ -519,42 +564,46 @@ impl TerminationWalk for StructuralMeasureWalk<'_> {
                 .collect()
         };
         match statement {
-            CStatement::EndAutomaticLifetimes { names } => {
+            ProgramStatement::EndAutomaticLifetimes { names, .. } => {
                 Ok(names.iter().fold(paths, |paths, name| forget(name, paths)))
             }
-            CStatement::Skip
-            | CStatement::Continue
-            | CStatement::Goto { .. }
-            | CStatement::Assert { .. }
-            | CStatement::HeapFree { .. }
-            | CStatement::Store { .. }
-            | CStatement::TypedStore { .. }
-            | CStatement::CopyAggregate { .. }
-            | CStatement::InitializeScalarArray { .. }
-            | CStatement::Update { .. } => Ok(paths),
-            CStatement::Declare {
+            ProgramStatement::ThrowOpaque(_)
+            | ProgramStatement::Skip
+            | ProgramStatement::Continue
+            | ProgramStatement::Goto { .. }
+            | ProgramStatement::Assert { .. }
+            | ProgramStatement::HeapFree { .. }
+            | ProgramStatement::Store { .. }
+            | ProgramStatement::TypedStore { .. }
+            | ProgramStatement::CopyAggregate { .. }
+            | ProgramStatement::InitializeScalarArray { .. }
+            | ProgramStatement::Update { .. } => Ok(paths),
+            ProgramStatement::Declare {
                 name,
                 initializer: None,
                 ..
             }
-            | CStatement::DeclareAggregate { name, .. } => Ok(forget(name, paths)),
-            CStatement::HeapAllocate { target, .. } => Ok(forget(target, paths)),
-            CStatement::Declare {
+            | ProgramStatement::DeclareAggregate { name, .. } => Ok(forget(name, paths)),
+            ProgramStatement::HeapAllocate { target, .. } => Ok(forget(target, paths)),
+            ProgramStatement::Declare {
                 name,
                 initializer: Some(expression),
                 ..
-            }
-            | CStatement::Assign {
+            } => self.step(
+                &crate::kernel::program_assign(name.binding(), expression.clone()),
+                paths,
+            ),
+            ProgramStatement::Assign {
                 name, expression, ..
             } => Ok(paths
                 .into_iter()
                 .map(|mut path| {
-                    let expression = resolve_c_expression_aliases(expression, &path.aliases);
+                    let expression = resolve_program_expression_aliases(expression, &path.aliases);
                     path.aliases.insert(name.clone(), expression);
                     path
                 })
                 .collect()),
-            CStatement::CallAssign {
+            ProgramStatement::CallConstruct {
                 target,
                 function_name,
                 arguments,
@@ -571,9 +620,23 @@ impl TerminationWalk for StructuralMeasureWalk<'_> {
                 }
                 Ok(forget(target, paths))
             }
-            CStatement::Call {
+            ProgramStatement::Call {
+                dispatch: CallDispatch::CppVirtual,
+                ..
+            }
+            | ProgramStatement::CallResult {
+                dispatch: CallDispatch::CppVirtual,
+                ..
+            } => Ok(paths),
+            ProgramStatement::Call {
                 function_name,
                 arguments,
+                ..
+            }
+            | ProgramStatement::CallResult {
+                function_name,
+                arguments,
+                ..
             } => {
                 for path in &paths {
                     check_structural_recursive_call(
@@ -593,21 +656,21 @@ impl TerminationWalk for StructuralMeasureWalk<'_> {
 
     fn refine(
         &self,
-        condition: &CExpression,
+        condition: &ProgramExpression,
         taken: bool,
         paths: Vec<Self::Path>,
     ) -> Vec<Self::Path> {
         paths
             .into_iter()
             .map(|mut path| {
-                let condition = resolve_c_expression_aliases(condition, &path.aliases);
+                let condition = resolve_program_expression_aliases(condition, &path.aliases);
                 path.conditions.push((condition, taken));
                 path
             })
             .collect()
     }
 
-    fn unbind(&self, binding: &str, paths: Vec<Self::Path>) -> Vec<Self::Path> {
+    fn unbind(&self, binding: &BindingName, paths: Vec<Self::Path>) -> Vec<Self::Path> {
         paths
             .into_iter()
             .map(|mut path| {
@@ -619,12 +682,12 @@ impl TerminationWalk for StructuralMeasureWalk<'_> {
 }
 
 fn structural_recursion_paths(
-    statement: &CStatement,
-    function: &CFunction,
+    statement: &ProgramStatement,
+    function: &ProgramFunction,
     measure: &StructuralResourceMeasure,
     callees: &BTreeMap<String, StructuralCallee>,
     paths: Vec<StructuralRecursionPath>,
-) -> Result<Vec<StructuralRecursionPath>, CTerminationError> {
+) -> Result<Vec<StructuralRecursionPath>, TerminationError> {
     Ok(walk_termination_paths(
         &StructuralMeasureWalk {
             function,
@@ -637,12 +700,12 @@ fn structural_recursion_paths(
     .continuing)
 }
 
-fn c_expression_mentions_variable(expression: &CExpression, variable: &str) -> bool {
+fn program_expression_mentions_variable(expression: &ProgramExpression, variable: &str) -> bool {
     // Substitution also normalizes subobject wrappers, even when no variable
     // is replaced. Such normalization cannot establish a free occurrence.
     let mut variables = BTreeSet::new();
-    collect_c_expression_variables(expression, &mut variables);
-    variables.contains(variable)
+    collect_program_expression_variables(expression, &mut variables);
+    variables.contains(&BindingName::from(variable))
 }
 
 /// Assumes one evaluation path's facts. Loadability obligations are the
@@ -662,9 +725,9 @@ fn assume_structural_path(
     for obligation in obligations {
         let proposition = obligation.proposition();
         let decided = match proposition {
-            Proposition::CMemoryLoadable { .. } => true,
+            Proposition::MemoryLoadable { .. } => true,
             Proposition::ConditionIs(condition, value) => {
-                assumptions.decide(condition) == Some(*value)
+                assumptions.decide_boolean_operand(condition.producer_view()) == Some(*value)
             }
             proposition => assumptions.proves_exact(proposition),
         };
@@ -681,21 +744,28 @@ fn assume_structural_path(
     Some(())
 }
 
-fn evaluate_structural_c_expression(
-    state: &CState,
-    expression: &CExpression,
+fn evaluate_structural_program_expression(
+    state: &ExecutionState,
+    expression: &ProgramExpression,
     assumptions: &mut PureFactContext,
     budget: &mut ExecutionBudget,
-) -> Option<CValue> {
-    let paths = evaluate_c_expression_paths(state, expression, assumptions, budget).ok()?;
-    let [path] = paths.as_slice() else {
+) -> Option<ExecutionValue> {
+    let mut paths = crate::kernel::eval::evaluate_expression_value_paths(
+        state,
+        expression,
+        assumptions,
+        budget,
+    )
+    .ok()?;
+    if paths.len() != 1 {
         return None;
-    };
-    let CExpressionOutcome::Value(value) = &path.outcome else {
+    }
+    let path = paths.pop()?;
+    let ExpressionOutcome::Value(value) = path.outcome else {
         return None;
     };
     assume_structural_path(assumptions, &path.facts, &path.obligations)?;
-    Some(value.clone())
+    Some(value)
 }
 
 /// Whether a recursive call's measure arguments name a witness child of the
@@ -705,13 +775,11 @@ fn evaluate_structural_c_expression(
 /// the pure kernel decides the argument is the witness pointer. Loads are
 /// the same uninterpreted reads the syntactic child comparison relies on.
 fn call_passes_witness_child(
-    function: &CFunction,
+    function: &ProgramFunction,
     measure: &StructuralResourceMeasure,
     arm: &StructuralResourceArm,
-    call_measure_arguments: &[CExpression],
+    call_measure_arguments: &[ProgramExpression],
 ) -> bool {
-    const PARAMETER_VARIABLE_BASE: u64 = 4_200_000_000;
-    const WITNESS_VARIABLE_BASE: u64 = 4_250_000_000;
     if arm.witness_children.is_empty() {
         return false;
     }
@@ -721,24 +789,26 @@ fn call_passes_witness_child(
         .prefer_symbolic_external_loads()
         // This scope compares symbolic child identities. The ordinary
         // contract execution separately checks the call and its accesses.
-        .assume_entry_clause_extents();
-    let mut parameter_state = CState::new();
+        .assume_entry_clause_spans();
+    let mut parameter_state = ExecutionState::new();
     for (index, parameter) in function.parameters().iter().enumerate() {
-        let variable = Variable(PARAMETER_VARIABLE_BASE + index as u64);
-        let value = if parameter.c_type().is_pointer() {
-            CValue::typed_pointer(
-                Pointer {
-                    block: PointerBlock::ExternalArgument,
-                    offset: PointerOffsetTerm::scale_int32(Bitvector32Term::Variable(variable), 1),
-                },
-                parameter.c_type(),
+        let variable = Variable::produced(Producer::TerminationParameter, index as u64);
+        let value = if parameter.program_type().is_pointer() {
+            ProgramValue::typed_pointer(
+                Address::new(
+                    AddressBase::ExternalArgument,
+                    AddressOffset::scale_int32(OldMachineTerm::var(variable), 1),
+                ),
+                parameter.program_type(),
             )
         } else {
-            symbolic_call_result(parameter.c_type(), variable)
+            symbolic_call_result(parameter.program_type(), variable)
         };
-        parameter_state
-            .locals
-            .set_typed(parameter.name().to_string(), value, parameter.c_type());
+        parameter_state.locals.set_typed(
+            parameter.binding_name().clone(),
+            value,
+            parameter.program_type(),
+        );
     }
     'children: for child in &arm.witness_children {
         let definition = &child.definition;
@@ -746,9 +816,9 @@ fn call_passes_witness_child(
             continue;
         }
         let mut assumptions = entry_assumptions.clone();
-        let mut body_state = CState::new();
+        let mut body_state = ExecutionState::new();
         for (parameter, argument) in definition.parameters().iter().zip(&measure.arguments) {
-            let Some(value) = evaluate_structural_c_expression(
+            let Some(value) = evaluate_structural_program_expression(
                 &parameter_state,
                 argument,
                 &mut assumptions,
@@ -756,19 +826,28 @@ fn call_passes_witness_child(
             ) else {
                 continue 'children;
             };
-            if value.c_type() != parameter.c_type() {
+            if value.program_type() != parameter.program_type() {
                 continue 'children;
             }
-            body_state
-                .locals
-                .set_typed(parameter.name().to_string(), value, parameter.c_type());
+            body_state.locals.set_retained_typed_with_all_qualifiers(
+                parameter.binding_name().clone(),
+                value,
+                parameter.program_type(),
+                false,
+                false,
+                false,
+                false,
+            );
         }
         for (index, witness) in definition.witnesses().iter().enumerate() {
-            let pointer = Pointer::symbolic(Variable(WITNESS_VARIABLE_BASE + index as u64));
+            let pointer = Address::symbolic(Variable::produced(
+                Producer::TerminationWitness,
+                index as u64,
+            ));
             body_state.locals.set_typed(
                 witness.name().to_string(),
-                CValue::typed_pointer(pointer, witness.c_type()),
-                witness.c_type(),
+                ProgramValue::typed_pointer(pointer, witness.program_type()),
+                witness.program_type(),
             );
         }
         for fact in definition.condition().into_iter().chain(definition.facts()) {
@@ -790,7 +869,7 @@ fn call_passes_witness_child(
             assumptions = assumptions.assume_proposition(path.proposition.clone());
         }
         for (expected, actual) in child.arguments.iter().zip(call_measure_arguments) {
-            let Some(expected) = evaluate_structural_c_expression(
+            let Some(expected) = evaluate_structural_program_expression(
                 &body_state,
                 expected,
                 &mut assumptions,
@@ -798,7 +877,7 @@ fn call_passes_witness_child(
             ) else {
                 continue 'children;
             };
-            let Some(actual) = evaluate_structural_c_expression(
+            let Some(actual) = evaluate_structural_program_expression(
                 &parameter_state,
                 actual,
                 &mut assumptions,
@@ -806,16 +885,15 @@ fn call_passes_witness_child(
             ) else {
                 continue 'children;
             };
-            let (CValue::Pointer(expected), CValue::Pointer(actual)) = (expected, actual) else {
+            let (Some(expected), Some(actual)) = (expected.pointer(), actual.pointer()) else {
                 continue 'children;
             };
-            let expected = expected.pointer();
-            let actual = actual.pointer();
+            let expected = expected.address();
+            let actual = actual.address();
             if expected != actual
-                && assumptions.decide(&ConditionTerm::pointer_equal(
-                    actual.clone(),
-                    expected.clone(),
-                )) != Some(true)
+                && assumptions.decide_boolean_operand(
+                    StoredConditionTerm::address_equal(actual, expected).producer_view(),
+                ) != Some(true)
             {
                 continue 'children;
             }
@@ -838,10 +916,35 @@ fn call_passes_witness_child(
 ///
 /// Work is the definition's own clauses: each arm's facts are compared only
 /// with the other arms' facts of this one definition.
+fn measure_parameter_references(
+    function: &ProgramFunction,
+    arguments: &[SpecExpression],
+) -> Option<Vec<ProgramExpression>> {
+    let substitutions = function
+        .parameters()
+        .iter()
+        .map(|parameter| {
+            (
+                BindingName::from(parameter.name()),
+                ProgramExpression::Variable(parameter.binding_name().clone()),
+            )
+        })
+        .collect();
+    arguments
+        .iter()
+        .map(|argument| {
+            Some(substitute_program_expression_variables(
+                argument.as_program()?,
+                &substitutions,
+            ))
+        })
+        .collect()
+}
+
 fn structural_resource_children(
-    function: &CFunction,
+    function: &ProgramFunction,
     requirement_index: usize,
-) -> Result<StructuralResourceMeasure, CTerminationError> {
+) -> Result<StructuralResourceMeasure, TerminationError> {
     let Some(resource) = function.resource_requires().get(requirement_index) else {
         return Err(error(format!(
             "structural resource measure index is invalid for `{}`",
@@ -860,6 +963,8 @@ fn structural_resource_children(
             function.name()
         )));
     };
+    let arguments = measure_parameter_references(function, arguments)
+        .ok_or_else(|| error("structural measures require program arguments".to_string()))?;
     let definition = function
         .composite_resource_definitions()
         .iter()
@@ -882,23 +987,23 @@ fn structural_resource_children(
     let substitutions = definition
         .parameters()
         .iter()
-        .zip(arguments)
-        .map(|(parameter, argument)| (parameter.name().to_string(), argument.clone()))
+        .zip(&arguments)
+        .map(|(parameter, argument)| (parameter.binding_name().clone(), argument.clone()))
         .collect::<BTreeMap<_, _>>();
-    let mentions_witness = |expression: &CExpression| {
+    let mentions_witness = |expression: &ProgramExpression| {
         definition
             .witnesses()
             .iter()
-            .any(|witness| c_expression_mentions_variable(expression, witness.name()))
+            .any(|witness| program_expression_mentions_variable(expression, witness.name()))
     };
-    let mentions_binding = |expression: &CExpression, bound: &BTreeSet<String>| {
+    let mentions_binding = |expression: &ProgramExpression, bound: &BTreeSet<String>| {
         bound
             .iter()
-            .any(|binding| c_expression_mentions_variable(expression, binding))
+            .any(|binding| program_expression_mentions_variable(expression, binding))
     };
-    let structural_children = |contained: &[CResourceSpec],
+    let structural_children = |contained: &[ResourceSpec],
                                bound: &BTreeSet<String>|
-     -> (Vec<Vec<CExpression>>, Vec<WitnessChildMeasure>) {
+     -> (Vec<Vec<ProgramExpression>>, Vec<WitnessChildMeasure>) {
         let mut children = Vec::new();
         let mut witness_children = Vec::new();
         for spec in contained {
@@ -910,6 +1015,13 @@ fn structural_resource_children(
             if child_name != name {
                 continue;
             }
+            let Some(child_arguments) = child_arguments
+                .iter()
+                .map(|a| a.as_program().cloned())
+                .collect::<Option<Vec<_>>>()
+            else {
+                continue;
+            };
             if child_arguments
                 .iter()
                 .any(|argument| mentions_binding(argument, bound))
@@ -919,13 +1031,15 @@ fn structural_resource_children(
             if child_arguments.iter().any(mentions_witness) {
                 witness_children.push(WitnessChildMeasure {
                     definition: definition.clone(),
-                    arguments: child_arguments.to_vec(),
+                    arguments: child_arguments,
                 });
             } else {
                 children.push(
                     child_arguments
                         .iter()
-                        .map(|argument| substitute_c_expression_variables(argument, &substitutions))
+                        .map(|argument| {
+                            substitute_program_expression_variables(argument, &substitutions)
+                        })
                         .collect::<Vec<_>>(),
                 );
             }
@@ -942,7 +1056,7 @@ fn structural_resource_children(
                     continue;
                 }
                 if child.arguments.iter().any(|argument| match argument {
-                    SpecExpression::CExpression(argument) => {
+                    SpecExpression::ProgramExpression(argument) => {
                         mentions_binding(argument, &bound) || mentions_witness(argument)
                     }
                     _ => true,
@@ -954,9 +1068,9 @@ fn structural_resource_children(
                         .arguments
                         .iter()
                         .filter_map(|argument| match argument {
-                            SpecExpression::CExpression(argument) => {
-                                Some(substitute_c_expression_variables(argument, &substitutions))
-                            }
+                            SpecExpression::ProgramExpression(argument) => Some(
+                                substitute_program_expression_variables(argument, &substitutions),
+                            ),
                             _ => None,
                         })
                         .collect::<Vec<_>>(),
@@ -1045,7 +1159,7 @@ fn structural_resource_children(
     }
     Ok(StructuralResourceMeasure {
         family: name.to_string(),
-        arguments: arguments.to_vec(),
+        arguments,
         arms,
     })
 }
@@ -1054,17 +1168,17 @@ fn structural_resource_children(
 /// recursive component it may call: the parameters the member's measure is
 /// written over, and the measured family and arguments.
 struct StructuralCallee {
-    parameters: Vec<String>,
+    parameters: Vec<BindingName>,
     family: String,
-    arguments: Vec<CExpression>,
+    arguments: Vec<ProgramExpression>,
 }
 
 /// The measured family and arguments of `function`'s structural measure,
 /// without the arm analysis [`structural_resource_children`] performs.
 fn structural_callee(
-    function: &CFunction,
+    function: &ProgramFunction,
     requirement_index: usize,
-) -> Result<StructuralCallee, CTerminationError> {
+) -> Result<StructuralCallee, TerminationError> {
     let invalid = || {
         error(format!(
             "structural resource measure index is invalid for `{}`",
@@ -1086,42 +1200,43 @@ fn structural_callee(
         parameters: function
             .parameters()
             .iter()
-            .map(|parameter| parameter.name().to_string())
+            .map(|parameter| parameter.binding_name().clone())
             .collect(),
         family: family.to_string(),
-        arguments: arguments.to_vec(),
+        arguments: measure_parameter_references(function, arguments).ok_or_else(invalid)?,
     })
 }
 
-fn refined_lower_bound(condition: &CExpression, variable: &str, branch: bool, current: i64) -> i64 {
-    use CExpression::*;
+fn refined_lower_bound(
+    condition: &ProgramExpression,
+    variable: &BindingName,
+    branch: bool,
+    current: i64,
+) -> i64 {
+    use ProgramExpression::*;
     let direct = match condition {
-        GreaterThan(left, right) if left.as_ref() == &Variable(variable.to_string()) && branch => {
+        GreaterThan(left, right) if left.as_ref() == &Variable(variable.clone()) && branch => {
             int32_literal(right).map(|value| value + 1)
         }
-        GreaterEqual(left, right) if left.as_ref() == &Variable(variable.to_string()) && branch => {
+        GreaterEqual(left, right) if left.as_ref() == &Variable(variable.clone()) && branch => {
             int32_literal(right)
         }
-        LessThan(left, right) if left.as_ref() == &Variable(variable.to_string()) && !branch => {
+        LessThan(left, right) if left.as_ref() == &Variable(variable.clone()) && !branch => {
             int32_literal(right)
         }
-        LessEqual(left, right) if left.as_ref() == &Variable(variable.to_string()) && !branch => {
+        LessEqual(left, right) if left.as_ref() == &Variable(variable.clone()) && !branch => {
             int32_literal(right).map(|value| value + 1)
         }
-        LessThan(left, right) if right.as_ref() == &Variable(variable.to_string()) && branch => {
+        LessThan(left, right) if right.as_ref() == &Variable(variable.clone()) && branch => {
             int32_literal(left).map(|value| value + 1)
         }
-        LessEqual(left, right) if right.as_ref() == &Variable(variable.to_string()) && branch => {
+        LessEqual(left, right) if right.as_ref() == &Variable(variable.clone()) && branch => {
             int32_literal(left)
         }
-        GreaterThan(left, right)
-            if right.as_ref() == &Variable(variable.to_string()) && !branch =>
-        {
+        GreaterThan(left, right) if right.as_ref() == &Variable(variable.clone()) && !branch => {
             int32_literal(left)
         }
-        GreaterEqual(left, right)
-            if right.as_ref() == &Variable(variable.to_string()) && !branch =>
-        {
+        GreaterEqual(left, right) if right.as_ref() == &Variable(variable.clone()) && !branch => {
             int32_literal(left).map(|value| value + 1)
         }
         And(left, right) if branch => Some(
@@ -1139,26 +1254,32 @@ fn refined_lower_bound(condition: &CExpression, variable: &str, branch: bool, cu
 }
 
 /// Whether `expression` takes the address of the local `name`.
-fn expression_address_taken_locals(expression: &CExpression, names: &mut BTreeSet<String>) {
-    use CExpression::*;
-    let mut inner = |body: &CExpression| expression_address_taken_locals(body, names);
+fn expression_address_taken_locals(
+    expression: &ProgramExpression,
+    names: &mut BTreeSet<BindingName>,
+) {
+    use ProgramExpression::*;
+    let mut inner = |body: &ProgramExpression| expression_address_taken_locals(body, names);
     match expression {
-        Value(_) | Variable(_) | FunctionAddress(_) => {}
+        StringLiteral(_) | Value(_) | Variable(_) | FunctionAddress(_) | StepResult { .. } => {}
         Cast { expression, .. } => inner(expression),
-        FloatNegate(expression)
+        Negate(expression)
+        | FloatNegate(expression)
         | FloatClassification { expression, .. }
         | EnumField {
             value: expression, ..
         }
         | EnumIs {
             value: expression, ..
-        } => inner(expression),
+        }
+        | SliceLength(expression)
+        | SliceData(expression) => inner(expression),
         EnumConstruct { fields, .. } => {
             for field in fields {
                 inner(field);
             }
         }
-        Conditional {
+        Ternary {
             condition,
             then_branch,
             else_branch,
@@ -1192,24 +1313,35 @@ fn expression_address_taken_locals(expression: &CExpression, names: &mut BTreeSe
         | Divide(left, right)
         | Remainder(left, right)
         | ShiftLeft(left, right)
+        | RustShiftLeft(left, right)
+        | RustShiftRight(left, right)
         | ShiftRight(left, right)
         | BitwiseAnd(left, right)
         | BitwiseOr(left, right)
         | BitwiseXor(left, right)
-        | Index(left, right) => {
+        | Index(left, right)
+        | SliceFromRawParts {
+            data: left,
+            count: right,
+        } => {
             inner(left);
             inner(right);
         }
     }
 }
 
-fn collect_c_expression_variables(expression: &CExpression, names: &mut BTreeSet<String>) {
-    use CExpression::*;
+pub(in crate::kernel) fn collect_program_expression_variables(
+    expression: &ProgramExpression,
+    names: &mut BTreeSet<BindingName>,
+) {
+    use ProgramExpression::*;
     match expression {
         Variable(name) => {
             names.insert(name.clone());
         }
+        StepResult { .. } => {}
         Cast { expression, .. }
+        | Negate(expression)
         | FloatNegate(expression)
         | FloatClassification { expression, .. }
         | EnumField {
@@ -1218,6 +1350,8 @@ fn collect_c_expression_variables(expression: &CExpression, names: &mut BTreeSet
         | EnumIs {
             value: expression, ..
         }
+        | SliceLength(expression)
+        | SliceData(expression)
         | AddressOf(expression)
         | CheckedObjectAddress(expression)
         | PointerOffsetBytes {
@@ -1230,20 +1364,20 @@ fn collect_c_expression_variables(expression: &CExpression, names: &mut BTreeSet
         }
         | Not(expression)
         | BitwiseNot(expression)
-        | Load(expression) => collect_c_expression_variables(expression, names),
+        | Load(expression) => collect_program_expression_variables(expression, names),
         EnumConstruct { fields, .. } => {
             for field in fields {
-                collect_c_expression_variables(field, names);
+                collect_program_expression_variables(field, names);
             }
         }
-        Conditional {
+        Ternary {
             condition,
             then_branch,
             else_branch,
         } => {
-            collect_c_expression_variables(condition, names);
-            collect_c_expression_variables(then_branch, names);
-            collect_c_expression_variables(else_branch, names);
+            collect_program_expression_variables(condition, names);
+            collect_program_expression_variables(then_branch, names);
+            collect_program_expression_variables(else_branch, names);
         }
         LessThan(left, right)
         | LessEqual(left, right)
@@ -1259,16 +1393,22 @@ fn collect_c_expression_variables(expression: &CExpression, names: &mut BTreeSet
         | Divide(left, right)
         | Remainder(left, right)
         | ShiftLeft(left, right)
+        | RustShiftLeft(left, right)
+        | RustShiftRight(left, right)
         | ShiftRight(left, right)
         | BitwiseAnd(left, right)
         | BitwiseOr(left, right)
         | BitwiseXor(left, right)
-        | Index(left, right) => {
-            collect_c_expression_variables(left, names);
-            collect_c_expression_variables(right, names);
+        | Index(left, right)
+        | SliceFromRawParts {
+            data: left,
+            count: right,
+        } => {
+            collect_program_expression_variables(left, names);
+            collect_program_expression_variables(right, names);
         }
-        TypedLoad { pointer, .. } => collect_c_expression_variables(pointer, names),
-        Value(_) | FunctionAddress(_) => {}
+        TypedLoad { pointer, .. } => collect_program_expression_variables(pointer, names),
+        StringLiteral(_) | Value(_) | FunctionAddress(_) => {}
     }
 }
 
@@ -1278,69 +1418,89 @@ fn collect_c_expression_variables(expression: &CExpression, names: &mut BTreeSet
 /// for "a store or a callee might change this local without assigning it by
 /// name". One walk of the function answers every local the checks below ask
 /// about.
-pub(super) fn address_taken_locals(statement: &CStatement) -> BTreeSet<String> {
+pub(super) fn address_taken_locals(statement: &ProgramStatement) -> BTreeSet<BindingName> {
     let mut names = BTreeSet::new();
     collect_address_taken_locals(statement, &mut names);
     names
 }
 
-fn collect_address_taken_locals(statement: &CStatement, names: &mut BTreeSet<String>) {
+fn collect_address_taken_locals(statement: &ProgramStatement, names: &mut BTreeSet<BindingName>) {
     charge_termination_work(1);
-    let mut escapes = |expression: &CExpression| expression_address_taken_locals(expression, names);
+    let mut escapes =
+        |expression: &ProgramExpression| expression_address_taken_locals(expression, names);
     match statement {
-        CStatement::Skip
-        | CStatement::EndScalarReference(_)
-        | CStatement::ScalarReferenceScope(_)
-        | CStatement::EndAutomaticLifetimes { .. }
-        | CStatement::Break
-        | CStatement::Continue
-        | CStatement::Goto { .. }
-        | CStatement::Declare {
-            initializer: None, ..
+        ProgramStatement::ThrowOpaque(_)
+        | ProgramStatement::BuiltinConstantP { .. }
+        | ProgramStatement::Skip
+        | ProgramStatement::EndAutomaticLifetimes { .. }
+        | ProgramStatement::Break
+        | ProgramStatement::Continue
+        | ProgramStatement::Goto { .. }
+        | ProgramStatement::DeclareAggregate { .. } => {}
+
+        ProgramStatement::Declare {
+            initializer,
+            zero_fill,
+            ..
+        } => {
+            for expression in initializer
+                .iter()
+                .chain(zero_fill.iter().flat_map(ZeroFill::expressions))
+            {
+                escapes(expression);
+            }
         }
-        | CStatement::DeclareAggregate { .. } => {}
-        CStatement::ForStep { step, .. } => collect_address_taken_locals(step, names),
-        CStatement::Declare {
-            initializer: Some(expression),
+        ProgramStatement::Assign { expression, .. }
+        | ProgramStatement::Return(expression)
+        | ProgramStatement::Throw(expression) => escapes(expression),
+        ProgramStatement::CreateClosure {
+            captures: arguments,
             ..
         }
-        | CStatement::Assign { expression, .. }
-        | CStatement::Return(expression)
-        | CStatement::Throw(expression) => escapes(expression),
-        CStatement::CallAssign { arguments, .. } | CStatement::Call { arguments, .. } => {
-            arguments.iter().for_each(escapes)
-        }
-        CStatement::HeapAllocate { bytes, .. } => escapes(bytes),
-        CStatement::HeapFree { pointer } => escapes(pointer),
-        CStatement::Assert { condition, .. } => escapes(condition),
-        CStatement::Store { pointer, value } | CStatement::TypedStore { pointer, value, .. } => {
+        | ProgramStatement::CallConstruct { arguments, .. }
+        | ProgramStatement::Call { arguments, .. }
+        | ProgramStatement::CallResult { arguments, .. } => arguments.iter().for_each(escapes),
+        ProgramStatement::HeapAllocate { bytes, .. } => escapes(bytes),
+        ProgramStatement::HeapFree { pointer } => escapes(pointer),
+        ProgramStatement::Assert { condition, .. }
+        | ProgramStatement::LoopTest { condition, .. }
+        | ProgramStatement::StepValue {
+            expression: condition,
+            ..
+        } => escapes(condition),
+        ProgramStatement::Store { pointer, value }
+        | ProgramStatement::TypedStore { pointer, value, .. } => {
             escapes(pointer);
             escapes(value);
         }
-        CStatement::CopyAggregate { target, source, .. }
-        | CStatement::InitializeScalarArray { target, source, .. } => {
+        ProgramStatement::CopyAggregate { target, source, .. }
+        | ProgramStatement::InitializeScalarArray { target, source, .. } => {
             escapes(target);
             escapes(source);
         }
-        CStatement::Update {
+        ProgramStatement::Update {
             target, operand, ..
         } => {
             escapes(target);
             escapes(operand);
         }
-        CStatement::Seq(statements) => {
+        ProgramStatement::Seq(statements) => {
             charge_seq_spine(statements);
             for statement in statements.iter() {
                 collect_address_taken_locals(statement, names);
             }
         }
-        CStatement::TryCatchInt32 {
+        ProgramStatement::TryCatchInt32 {
             try_body, handler, ..
+        }
+        | ProgramStatement::UnwindCleanup {
+            body: try_body,
+            cleanup: handler,
         } => {
             collect_address_taken_locals(try_body, names);
             collect_address_taken_locals(handler, names);
         }
-        CStatement::If {
+        ProgramStatement::If {
             condition,
             then_branch,
             else_branch,
@@ -1349,13 +1509,26 @@ fn collect_address_taken_locals(statement: &CStatement, names: &mut BTreeSet<Str
             collect_address_taken_locals(then_branch, names);
             collect_address_taken_locals(else_branch, names);
         }
-        CStatement::While {
-            condition, body, ..
+        ProgramStatement::Loop {
+            test: loop_test,
+            update,
+            body,
+            ..
         } => {
-            escapes(condition);
+            let condition = loop_test.source_condition();
+            let test = loop_test.source_region();
+            if let Some(condition) = condition {
+                escapes(condition);
+            }
             collect_address_taken_locals(body, names);
+            if let Some(test) = test {
+                collect_address_taken_locals(&test.statement, names);
+            }
+            if let Some(update) = update {
+                collect_address_taken_locals(update, names);
+            }
         }
-        CStatement::Switch { expression, cases } => {
+        ProgramStatement::Switch { expression, cases } => {
             escapes(expression);
             for case in cases {
                 collect_address_taken_locals(&case.body, names);
@@ -1369,41 +1542,26 @@ fn collect_address_taken_locals(statement: &CStatement, names: &mut BTreeSet<Str
 /// or by a callee, without any ranked update. Such measures are rejected.
 fn reject_address_escaped_measure(
     function_name: &str,
-    measure: &str,
-    addressed: &BTreeSet<String>,
-) -> Result<(), CTerminationError> {
+    measure: &BindingName,
+    addressed: &BTreeSet<BindingName>,
+) -> Result<(), TerminationError> {
     if addressed.contains(measure) {
         return Err(error(format!(
             "termination measure `{measure}` in `{function_name}` has its address taken; a store \
              through that pointer could change the measure without a ranked update"
-        )));
-    }
-    Ok(())
-}
-
-/// Rejects a loop `decreases` component naming a variable whose address
-/// escapes, before the back-edge bundle is built. A store through that
-/// pointer, here or inside a callee, could change the component without a
-/// ranked update, so the declaration is refused rather than proved.
-pub(super) fn c_reject_address_escaped_loop_measures(
-    function_name: &str,
-    measures: &[CRankingComponent],
-    addressed: &BTreeSet<String>,
-) -> Result<(), String> {
-    for measure in measures {
-        reject_address_escaped_ranking_component(function_name, measure, addressed)
-            .map_err(|error| error.message)?;
+        ))
+        .with_invalid_measure(function_name));
     }
     Ok(())
 }
 
 fn reject_address_escaped_expression_measure(
     function_name: &str,
-    measure: &CExpression,
-    addressed: &BTreeSet<String>,
-) -> Result<(), CTerminationError> {
+    measure: &ProgramExpression,
+    addressed: &BTreeSet<BindingName>,
+) -> Result<(), TerminationError> {
     let mut variables = BTreeSet::new();
-    collect_c_expression_variables(measure, &mut variables);
+    collect_program_expression_variables(measure, &mut variables);
     for variable in variables {
         reject_address_escaped_measure(function_name, &variable, addressed)?;
     }
@@ -1415,14 +1573,14 @@ fn reject_address_escaped_expression_measure(
 /// it reads the algebraic model of a resource binder.
 #[derive(Default)]
 struct MeasureReads {
-    variables: BTreeSet<String>,
+    variables: BTreeSet<BindingName>,
     memory: bool,
     model: bool,
 }
 
 impl MeasureReads {
     /// The first C read, by spelling, for a refusal that names it.
-    fn first_c_read(&self) -> Option<String> {
+    fn first_program_read(&self) -> Option<String> {
         self.variables
             .iter()
             .next()
@@ -1446,26 +1604,27 @@ impl MeasureReads {
 /// rebound binders' models, and nothing else may move between them.
 fn reject_address_escaped_ranking_component(
     function_name: &str,
-    component: &CRankingComponent,
-    addressed: &BTreeSet<String>,
-) -> Result<(), CTerminationError> {
+    component: &RankingComponent,
+    addressed: &BTreeSet<BindingName>,
+) -> Result<(), TerminationError> {
     let (source, collected) = match component {
-        CRankingComponent::CExpression(expression) => {
+        RankingComponent::ProgramExpression(expression) => {
             return reject_address_escaped_expression_measure(function_name, expression, addressed);
         }
-        CRankingComponent::Pure { source, expression } => {
+        RankingComponent::Pure { source, expression } => {
             let mut reads = MeasureReads::default();
             (
                 source,
-                collect_spec_c_variables(SpecNode::Expression(expression), &mut reads)
+                collect_spec_program_variables(SpecNode::Expression(expression), &mut reads)
                     .map(|()| reads),
             )
         }
-        CRankingComponent::PureInteger { source, expression } => {
+        RankingComponent::PureInteger { source, expression } => {
             let mut reads = MeasureReads::default();
             (
                 source,
-                collect_spec_c_variables(SpecNode::Integer(expression), &mut reads).map(|()| reads),
+                collect_spec_program_variables(SpecNode::Integer(expression), &mut reads)
+                    .map(|()| reads),
             )
         }
     };
@@ -1477,13 +1636,14 @@ fn reject_address_escaped_ranking_component(
         ))
     })?;
     if reads.model
-        && let Some(read) = reads.first_c_read()
+        && let Some(read) = reads.first_program_read()
     {
         return Err(error(format!(
             "the `decreases` component `{source}` in `{function_name}` reads a resource binder's \
              model and also {read}; a measure over a model may read only the loop's resource \
              binders' models and fields, constants, and pure functions of them"
-        )));
+        ))
+        .with_invalid_measure(function_name));
     }
     for variable in reads.variables {
         reject_address_escaped_measure(function_name, &variable, addressed)?;
@@ -1508,7 +1668,7 @@ type UncollectedForm = &'static str;
 ///
 /// Work is linear in the expression, which is the declared component; nothing
 /// ambient is scanned.
-fn collect_spec_c_variables(
+fn collect_spec_program_variables(
     root: SpecNode<'_>,
     reads: &mut MeasureReads,
 ) -> Result<(), UncollectedForm> {
@@ -1517,8 +1677,8 @@ fn collect_spec_c_variables(
             SpecNode::Expression(expression) => {
                 charge_termination_work(1);
                 match expression {
-                    SpecExpression::CExpression(expression) => {
-                        collect_c_expression_variables(expression, &mut reads.variables);
+                    SpecExpression::ProgramExpression(expression) => {
+                        collect_program_expression_variables(expression, &mut reads.variables);
                     }
                     SpecExpression::MemoryLoad { .. } => reads.memory = true,
                     SpecExpression::Value(_)
@@ -1526,9 +1686,15 @@ fn collect_spec_c_variables(
                     | crate::kernel::binary_spec_expression!(_, _)
                     | SpecExpression::Subobject { .. }
                     | SpecExpression::PointerOffset { .. }
+                    | SpecExpression::Negate(_)
                     | SpecExpression::BitwiseNot(_)
+                    | SpecExpression::NarrowArithmetic(_, _)
                     | SpecExpression::Cast(_, _)
                     | SpecExpression::PointerCoercion(_, _)
+                    | SpecExpression::SliceLength(_)
+                    | SpecExpression::SliceData(_)
+                    | SpecExpression::SliceFromRawParts { .. }
+                    | SpecExpression::PointerWithAddress { .. }
                     | SpecExpression::PureFunctionApplication { .. }
                     | SpecExpression::IntegerToMachine { .. }
                     | SpecExpression::AlgebraicMatch { .. } => {}
@@ -1538,10 +1704,14 @@ fn collect_spec_c_variables(
                     SpecExpression::If { .. } => {
                         return Visit::Stop("a conditional `if` expression");
                     }
+                    SpecExpression::Requires { .. } => {
+                        return Visit::Stop("a subslice's bounds requirement");
+                    }
                     SpecExpression::RangeFold { .. } => return Visit::Stop("a range fold"),
+                    SpecExpression::ObjectAddress(_) => return Visit::Stop("an object address"),
                     SpecExpression::Let { .. } => return Visit::Stop("a `let` expression"),
-                    SpecExpression::LoopEntrySnapshot(_) => {
-                        return Visit::Stop("a loop-entry snapshot");
+                    SpecExpression::LoopEntryState(_) => {
+                        return Visit::Stop("a loop-entry state");
                     }
                     SpecExpression::AggregateFieldValue { .. } => {
                         return Visit::Stop("a by-value aggregate field");
@@ -1558,6 +1728,9 @@ fn collect_spec_c_variables(
                     | crate::kernel::binary_spec_integer_expression!(_, _)
                     | SpecIntegerExpression::PureFunctionApplication { .. }
                     | SpecIntegerExpression::AlgebraicMatch { .. } => {}
+                    SpecIntegerExpression::If { .. } => {
+                        return Visit::Stop("a conditional `if` expression");
+                    }
                     SpecIntegerExpression::RangeFold { .. } => return Visit::Stop("a range fold"),
                 }
             }
@@ -1570,7 +1743,7 @@ fn collect_spec_c_variables(
                     | SpecAlgebraicExpressionNode::Constructor { .. }
                     | SpecAlgebraicExpressionNode::Match { .. }
                     | SpecAlgebraicExpressionNode::PureFunctionApplication { .. }
-                    | SpecAlgebraicExpressionNode::CValue(_) => {}
+                    | SpecAlgebraicExpressionNode::ProgramValue(_) => {}
                     SpecAlgebraicExpressionNode::If { .. } => {
                         return Visit::Stop("a conditional `if` expression");
                     }
@@ -1594,49 +1767,138 @@ fn collect_spec_c_variables(
     }
 }
 
-fn statement_calls(statement: &CStatement, calls: &mut BTreeSet<String>) {
+/// Virtual interface edges must remain distinct from edges to method bodies.
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub(crate) enum CallDependency {
+    Named(String),
+    CppVirtual(String),
+}
+
+impl From<String> for CallDependency {
+    fn from(name: String) -> Self {
+        Self::Named(name)
+    }
+}
+
+impl From<&str> for CallDependency {
+    fn from(name: &str) -> Self {
+        Self::Named(name.to_owned())
+    }
+}
+
+fn statement_calls(statement: &ProgramStatement, calls: &mut BTreeSet<CallDependency>) {
     statement_calls_visiting(statement, calls, &mut |_| true);
 }
 
+/// The functions `function`'s body calls by name: the call graph of a body a
+/// typed frontend lowered itself, which has no C syntax to read calls from.
+pub fn program_function_callees(function: &ProgramFunction) -> BTreeSet<String> {
+    program_function_call_dependencies(function)
+        .into_iter()
+        .map(|callee| match callee {
+            CallDependency::Named(name) | CallDependency::CppVirtual(name) => name,
+        })
+        .collect()
+}
+
+pub(crate) fn program_function_call_dependencies(
+    function: &ProgramFunction,
+) -> BTreeSet<CallDependency> {
+    statement_callees(&function.source_body)
+}
+
+pub(in crate::kernel) fn statement_callees(
+    statement: &ProgramStatement,
+) -> BTreeSet<CallDependency> {
+    let mut calls = BTreeSet::new();
+    statement_calls(statement, &mut calls);
+    calls
+}
+
 /// Identity memoization visits a shared summary body once even when distinct
-/// checked theorems apply it at different snapshots. The evidence keeps every
+/// checked theorems apply it at different states. The evidence keeps every
 /// node alive for the traversal; no deep structural key is constructed.
 pub(in crate::kernel) fn checked_statement_calls(
-    statement: &CStatement,
+    statement: &ProgramStatement,
     seen: &mut std::collections::HashSet<usize>,
-    calls: &mut BTreeSet<String>,
+    calls: &mut BTreeSet<CallDependency>,
 ) {
     statement_calls_visiting(statement, calls, &mut |node| {
-        seen.insert(node as *const CStatement as usize)
+        seen.insert(node as *const ProgramStatement as usize)
     });
 }
 
+fn statement_direct_call_dependency(statement: &ProgramStatement) -> Option<CallDependency> {
+    match statement {
+        // Reference bindings run a checked resource transition, which has no
+        // callee body and cannot diverge.
+        ProgramStatement::Call {
+            reference_binding: Some(_),
+            ..
+        } => None,
+        // A call through a function pointer reaches whatever the pointer
+        // holds, which no function name says.
+        ProgramStatement::Call {
+            function_name,
+            callee: Some(_),
+            ..
+        }
+        | ProgramStatement::CallResult {
+            function_name,
+            callee: Some(_),
+            ..
+        } => Some(format!("{function_name}#indirect").into()),
+        ProgramStatement::Call {
+            function_name,
+            dispatch: CallDispatch::CppVirtual,
+            ..
+        }
+        | ProgramStatement::CallResult {
+            function_name,
+            dispatch: CallDispatch::CppVirtual,
+            ..
+        } => Some(CallDependency::CppVirtual(function_name.clone())),
+        ProgramStatement::CallConstruct { function_name, .. }
+        | ProgramStatement::Call { function_name, .. }
+        | ProgramStatement::CallResult { function_name, .. } => Some(function_name.clone().into()),
+        _ => None,
+    }
+}
+
 fn statement_calls_visiting(
-    statement: &CStatement,
-    calls: &mut BTreeSet<String>,
-    visit: &mut impl FnMut(&CStatement) -> bool,
+    statement: &ProgramStatement,
+    calls: &mut BTreeSet<CallDependency>,
+    visit: &mut impl FnMut(&ProgramStatement) -> bool,
 ) {
     charge_termination_work(1);
     if !visit(statement) {
         return;
     }
+    if let Some(dependency) = statement_direct_call_dependency(statement) {
+        calls.insert(dependency);
+        return;
+    }
     match statement {
-        CStatement::CallAssign { function_name, .. } | CStatement::Call { function_name, .. } => {
-            calls.insert(function_name.clone());
-        }
-        CStatement::Seq(statements) => {
+        ProgramStatement::Call { .. }
+        | ProgramStatement::CallResult { .. }
+        | ProgramStatement::CallConstruct { .. } => {}
+        ProgramStatement::Seq(statements) => {
             charge_seq_spine(statements);
             for statement in statements.iter() {
                 statement_calls_visiting(statement, calls, visit);
             }
         }
-        CStatement::TryCatchInt32 {
+        ProgramStatement::TryCatchInt32 {
             try_body, handler, ..
+        }
+        | ProgramStatement::UnwindCleanup {
+            body: try_body,
+            cleanup: handler,
         } => {
             statement_calls_visiting(try_body, calls, visit);
             statement_calls_visiting(handler, calls, visit);
         }
-        CStatement::If {
+        ProgramStatement::If {
             then_branch,
             else_branch,
             ..
@@ -1644,8 +1906,22 @@ fn statement_calls_visiting(
             statement_calls_visiting(then_branch, calls, visit);
             statement_calls_visiting(else_branch, calls, visit);
         }
-        CStatement::While { body, .. } => statement_calls_visiting(body, calls, visit),
-        CStatement::Switch {
+        ProgramStatement::Loop {
+            test: loop_test,
+            update,
+            body,
+            ..
+        } => {
+            let test = loop_test.source_region();
+            statement_calls_visiting(body, calls, visit);
+            if let Some(test) = test {
+                statement_calls_visiting(&test.statement, calls, visit);
+            }
+            if let Some(update) = update {
+                statement_calls_visiting(update, calls, visit);
+            }
+        }
+        ProgramStatement::Switch {
             expression: _,
             cases,
         } => {
@@ -1653,58 +1929,72 @@ fn statement_calls_visiting(
                 statement_calls_visiting(&case.body, calls, visit);
             }
         }
-        CStatement::ForStep { step, .. } => statement_calls_visiting(step, calls, visit),
-        CStatement::Skip
-        | CStatement::EndScalarReference(_)
-        | CStatement::ScalarReferenceScope(_)
-        | CStatement::EndAutomaticLifetimes { .. }
-        | CStatement::Break
-        | CStatement::Continue
-        | CStatement::Goto { .. }
-        | CStatement::Declare { .. }
-        | CStatement::DeclareAggregate { .. }
-        | CStatement::Assign { .. }
-        | CStatement::HeapAllocate { .. }
-        | CStatement::HeapFree { .. }
-        | CStatement::Assert { .. }
-        | CStatement::Throw(_)
-        | CStatement::Return(_)
-        | CStatement::Store { .. }
-        | CStatement::TypedStore { .. }
-        | CStatement::CopyAggregate { .. }
-        | CStatement::InitializeScalarArray { .. }
-        | CStatement::Update { .. } => {}
+        ProgramStatement::ThrowOpaque(_)
+        | ProgramStatement::CreateClosure { .. }
+        | ProgramStatement::BuiltinConstantP { .. }
+        | ProgramStatement::Skip
+        | ProgramStatement::EndAutomaticLifetimes { .. }
+        | ProgramStatement::Break
+        | ProgramStatement::Continue
+        | ProgramStatement::Goto { .. }
+        | ProgramStatement::Declare { .. }
+        | ProgramStatement::DeclareAggregate { .. }
+        | ProgramStatement::Assign { .. }
+        | ProgramStatement::HeapAllocate { .. }
+        | ProgramStatement::HeapFree { .. }
+        | ProgramStatement::Assert { .. }
+        | ProgramStatement::StepValue { .. }
+        | ProgramStatement::LoopTest { .. }
+        | ProgramStatement::Throw(_)
+        | ProgramStatement::Return(_)
+        | ProgramStatement::Store { .. }
+        | ProgramStatement::TypedStore { .. }
+        | ProgramStatement::CopyAggregate { .. }
+        | ProgramStatement::InitializeScalarArray { .. }
+        | ProgramStatement::Update { .. } => {}
     }
 }
 
 /// Collects the names this body declares, so a call through one of them is
 /// not mistaken for a call to a like-named function.
-fn statement_declared_variables(statement: &CStatement, names: &mut BTreeSet<String>) {
+fn statement_declared_variables(statement: &ProgramStatement, names: &mut BTreeSet<String>) {
     charge_termination_work(1);
     match statement {
-        CStatement::Declare { name, .. }
-        | CStatement::DeclareAggregate { name, .. }
-        | CStatement::CallAssign { target: name, .. }
-        | CStatement::HeapAllocate { target: name, .. } => {
-            names.insert(name.clone());
+        ProgramStatement::Declare { name, .. }
+        | ProgramStatement::DeclareAggregate { name, .. } => {
+            if let Some(spelling) = name.source_spelling() {
+                names.insert(spelling.to_owned());
+            }
         }
-        CStatement::Seq(statements) => {
+        ProgramStatement::CallConstruct { target: name, .. }
+        | ProgramStatement::HeapAllocate { target: name, .. } => {
+            if let Some(spelling) = name.source_spelling() {
+                names.insert(spelling.to_owned());
+            }
+        }
+        ProgramStatement::Seq(statements) => {
             charge_seq_spine(statements);
             for statement in statements.iter() {
                 statement_declared_variables(statement, names);
             }
         }
-        CStatement::TryCatchInt32 {
+        ProgramStatement::TryCatchInt32 {
             try_body,
             binding,
             handler,
             ..
         } => {
             statement_declared_variables(try_body, names);
-            names.insert(binding.clone());
+            if let Some(name) = binding.source_spelling() {
+                names.insert(name.to_owned());
+            }
             statement_declared_variables(handler, names);
         }
-        CStatement::If {
+        ProgramStatement::UnwindCleanup { body, cleanup } => {
+            statement_declared_variables(body, names);
+            statement_declared_variables(cleanup, names);
+        }
+        ProgramStatement::If {
             then_branch,
             else_branch,
             ..
@@ -1712,37 +2002,54 @@ fn statement_declared_variables(statement: &CStatement, names: &mut BTreeSet<Str
             statement_declared_variables(then_branch, names);
             statement_declared_variables(else_branch, names);
         }
-        CStatement::While { body, .. } => statement_declared_variables(body, names),
-        CStatement::Switch { cases, .. } => {
+        ProgramStatement::Loop {
+            test: loop_test,
+            update,
+            body,
+            ..
+        } => {
+            let test = loop_test.source_region();
+            statement_declared_variables(body, names);
+            if let Some(test) = test {
+                statement_declared_variables(&test.statement, names);
+            }
+            if let Some(update) = update {
+                statement_declared_variables(update, names);
+            }
+        }
+        ProgramStatement::Switch { cases, .. } => {
             for case in cases {
                 statement_declared_variables(&case.body, names);
             }
         }
-        CStatement::ForStep { step, .. } => statement_declared_variables(step, names),
-        CStatement::Skip
-        | CStatement::EndScalarReference(_)
-        | CStatement::ScalarReferenceScope(_)
-        | CStatement::EndAutomaticLifetimes { .. }
-        | CStatement::Break
-        | CStatement::Continue
-        | CStatement::Goto { .. }
-        | CStatement::Assign { .. }
-        | CStatement::Update { .. }
-        | CStatement::Call { .. }
-        | CStatement::HeapFree { .. }
-        | CStatement::Assert { .. }
-        | CStatement::Throw(_)
-        | CStatement::Return(_)
-        | CStatement::Store { .. }
-        | CStatement::TypedStore { .. }
-        | CStatement::CopyAggregate { .. }
-        | CStatement::InitializeScalarArray { .. } => {}
+        ProgramStatement::ThrowOpaque(_)
+        | ProgramStatement::CreateClosure { .. }
+        | ProgramStatement::BuiltinConstantP { .. }
+        | ProgramStatement::Skip
+        | ProgramStatement::EndAutomaticLifetimes { .. }
+        | ProgramStatement::Break
+        | ProgramStatement::Continue
+        | ProgramStatement::Goto { .. }
+        | ProgramStatement::Assign { .. }
+        | ProgramStatement::Update { .. }
+        | ProgramStatement::Call { .. }
+        | ProgramStatement::CallResult { .. }
+        | ProgramStatement::HeapFree { .. }
+        | ProgramStatement::Assert { .. }
+        | ProgramStatement::StepValue { .. }
+        | ProgramStatement::LoopTest { .. }
+        | ProgramStatement::Throw(_)
+        | ProgramStatement::Return(_)
+        | ProgramStatement::Store { .. }
+        | ProgramStatement::TypedStore { .. }
+        | ProgramStatement::CopyAggregate { .. }
+        | ProgramStatement::InitializeScalarArray { .. } => {}
     }
 }
 
 /// The names `function` binds as objects: its parameters and everything its
 /// body declares.
-fn function_object_names(function: &CFunction) -> BTreeSet<String> {
+fn function_object_names(function: &ProgramFunction) -> BTreeSet<String> {
     let mut names = function
         .parameters()
         .iter()
@@ -1779,7 +2086,7 @@ fn weakest_lower_bound(paths: Vec<i64>) -> Vec<i64> {
 /// empty list, which is right for a loop body, where the loop discards its
 /// body's answer anyway, and wrong for a `switch`, where it is the ordinary
 /// way a case ends. An empty list then propagates: `Seq` keeps it empty, and
-/// `If` and `While` iterate over it, so every later branch and loop body in
+/// `If` and `Loop` iterate over it, so every later branch and loop body in
 /// the function went unwalked.
 struct WalkPaths<P> {
     continuing: Vec<P>,
@@ -1822,21 +2129,21 @@ trait TerminationWalk {
     /// never reach it.
     fn step(
         &self,
-        statement: &CStatement,
+        statement: &ProgramStatement,
         paths: Vec<Self::Path>,
-    ) -> Result<Vec<Self::Path>, CTerminationError>;
+    ) -> Result<Vec<Self::Path>, TerminationError>;
 
     /// The paths entering a branch arm or a loop body, refined by the
     /// condition that selects it.
     fn refine(
         &self,
-        condition: &CExpression,
+        condition: &ProgramExpression,
         taken: bool,
         paths: Vec<Self::Path>,
     ) -> Vec<Self::Path>;
 
     /// Drops a binding a `try`/`catch` handler does not see.
-    fn unbind(&self, binding: &str, paths: Vec<Self::Path>) -> Vec<Self::Path>;
+    fn unbind(&self, binding: &BindingName, paths: Vec<Self::Path>) -> Vec<Self::Path>;
 
     /// The paths that continue past a join, as the form prefers to hold them.
     /// Narrowing here must keep every refusal the unnarrowed list would make.
@@ -1853,29 +2160,30 @@ trait TerminationWalk {
 /// the refusals that do not compare against a path and no others.
 fn walk_termination_paths<W: TerminationWalk>(
     walk: &W,
-    statement: &CStatement,
+    statement: &ProgramStatement,
     paths: Vec<W::Path>,
-) -> Result<WalkPaths<W::Path>, CTerminationError> {
-    let descend = |statement: &CStatement, paths: Vec<W::Path>| {
+) -> Result<WalkPaths<W::Path>, TerminationError> {
+    let descend = |statement: &ProgramStatement, paths: Vec<W::Path>| {
         walk_termination_paths(walk, statement, paths)
     };
     match statement {
-        CStatement::ForStep { step, .. } => descend(step, paths),
-        CStatement::Return(_) | CStatement::Throw(_) => Ok(WalkPaths::none()),
+        ProgramStatement::Return(_)
+        | ProgramStatement::Throw(_)
+        | ProgramStatement::ThrowOpaque(_) => Ok(WalkPaths::none()),
         // A `break` leaves the innermost `switch` or loop and resumes after
         // it, carrying what it holds here. It does not reach the next
         // statement in this body, which is what `continuing` is empty for.
-        CStatement::Break => Ok(WalkPaths {
+        ProgramStatement::Break => Ok(WalkPaths {
             continuing: Vec::new(),
             broken: paths,
         }),
-        CStatement::Seq(statements) => {
+        ProgramStatement::Seq(statements) => {
             let first = descend(statements.first(), paths)?;
             let mut second = descend(&statements.rest(), first.continuing)?;
             second.broken.extend(first.broken);
             Ok(second)
         }
-        CStatement::TryCatchInt32 {
+        ProgramStatement::TryCatchInt32 {
             try_body,
             binding,
             handler,
@@ -1893,7 +2201,21 @@ fn walk_termination_paths<W: TerminationWalk>(
                 broken: walk.join(broken),
             })
         }
-        CStatement::If {
+        // The cleanup starts where the body may throw; it binds nothing.
+        ProgramStatement::UnwindCleanup { body, cleanup } => {
+            let cleanup_paths = paths.clone();
+            let try_body = descend(body, paths)?;
+            let handler = descend(cleanup, cleanup_paths)?;
+            let mut continuing = try_body.continuing;
+            continuing.extend(handler.continuing);
+            let mut broken = try_body.broken;
+            broken.extend(handler.broken);
+            Ok(WalkPaths {
+                continuing: walk.join(continuing),
+                broken: walk.join(broken),
+            })
+        }
+        ProgramStatement::If {
             condition,
             then_branch,
             else_branch,
@@ -1910,16 +2232,31 @@ fn walk_termination_paths<W: TerminationWalk>(
                 broken: walk.join(broken),
             })
         }
-        CStatement::While {
-            condition, body, ..
+        ProgramStatement::Loop {
+            test: loop_test,
+            update,
+            body,
+            ..
         } => {
+            let condition = loop_test.source_condition();
+            let test = loop_test.source_region();
             // A `break` in the body lands where the loop's own exit lands,
             // carrying what the incoming paths already carry, so it is
             // covered by the incoming paths this returns.
-            descend(body, walk.refine(condition, true, paths.clone()))?;
+            if let Some(test) = test {
+                descend(&test.statement, paths.clone())?;
+            }
+            let entered = condition.map_or_else(
+                || paths.clone(),
+                |condition| walk.refine(condition, true, paths.clone()),
+            );
+            let body_paths = descend(body, entered.clone())?;
+            if let Some(update) = update {
+                descend(update, body_paths.continuing)?;
+            }
             Ok(WalkPaths::continuing(paths))
         }
-        CStatement::Switch { cases, .. } => {
+        ProgramStatement::Switch { cases, .. } => {
             // Every way out of a `switch` continues at the statement after it:
             // a case body that ends normally (falling into the next case, and
             // out of the last one), a `break`, and — when no case matches and
@@ -1948,7 +2285,7 @@ fn walk_termination_paths<W: TerminationWalk>(
 /// The `int32`-parameter measure walk: one lower bound on the measure per way
 /// of reaching a statement, checked against every recursive edge.
 struct Int32MeasureWalk<'a> {
-    measure: &'a str,
+    measure: &'a BindingName,
     component: &'a BTreeSet<String>,
     parameter_indices: &'a BTreeMap<String, usize>,
 }
@@ -1957,9 +2294,9 @@ impl Int32MeasureWalk<'_> {
     fn check_recursive_call(
         &self,
         function_name: &str,
-        arguments: &[CExpression],
+        arguments: &[ProgramExpression],
         lower_bounds: &[i64],
-    ) -> Result<(), CTerminationError> {
+    ) -> Result<(), TerminationError> {
         if !self.component.contains(function_name) {
             return Ok(());
         }
@@ -1989,12 +2326,12 @@ impl TerminationWalk for Int32MeasureWalk<'_> {
 
     fn step(
         &self,
-        statement: &CStatement,
+        statement: &ProgramStatement,
         lower_bounds: Vec<i64>,
-    ) -> Result<Vec<i64>, CTerminationError> {
+    ) -> Result<Vec<i64>, TerminationError> {
         let measure = self.measure;
         match statement {
-            CStatement::EndAutomaticLifetimes { names } => {
+            ProgramStatement::EndAutomaticLifetimes { names, .. } => {
                 if names.iter().any(|name| name == measure) {
                     return Err(error(format!(
                         "termination measure `{measure}` leaves its lifetime"
@@ -2002,33 +2339,36 @@ impl TerminationWalk for Int32MeasureWalk<'_> {
                 }
                 Ok(lower_bounds)
             }
-            CStatement::Skip
-            | CStatement::Continue
-            | CStatement::Goto { .. }
-            | CStatement::Declare { .. }
-            | CStatement::DeclareAggregate { .. }
-            | CStatement::Assert { .. }
-            | CStatement::HeapFree { .. }
-            | CStatement::Store { .. }
-            | CStatement::TypedStore { .. }
-            | CStatement::CopyAggregate { .. }
-            | CStatement::InitializeScalarArray { .. } => Ok(lower_bounds),
-            CStatement::Assign { name, .. } if name == measure => Err(error(format!(
+            ProgramStatement::ThrowOpaque(_)
+            | ProgramStatement::Skip
+            | ProgramStatement::Continue
+            | ProgramStatement::Goto { .. }
+            | ProgramStatement::Declare { .. }
+            | ProgramStatement::DeclareAggregate { .. }
+            | ProgramStatement::Assert { .. }
+            | ProgramStatement::HeapFree { .. }
+            | ProgramStatement::Store { .. }
+            | ProgramStatement::TypedStore { .. }
+            | ProgramStatement::CopyAggregate { .. }
+            | ProgramStatement::InitializeScalarArray { .. } => Ok(lower_bounds),
+            ProgramStatement::Assign { name, .. } if name == measure => Err(error(format!(
                 "termination measure `{measure}` is reassigned; this first implementation requires an unchanged function parameter"
             ))),
-            CStatement::Assign { .. } => Ok(lower_bounds),
-            CStatement::Update {
-                target: CExpression::Variable(name),
+            ProgramStatement::Assign { .. } => Ok(lower_bounds),
+            ProgramStatement::Update {
+                target: ProgramExpression::Variable(name),
                 ..
             } if name == measure => Err(error(format!(
                 "termination measure `{measure}` is updated; this first implementation requires an unchanged function parameter"
             ))),
-            CStatement::Update { .. } => Ok(lower_bounds),
-            CStatement::HeapAllocate { target, .. } if target == measure => Err(error(format!(
-                "recursive termination measure `{measure}` is overwritten by an allocation result"
-            ))),
-            CStatement::HeapAllocate { .. } => Ok(lower_bounds),
-            CStatement::CallAssign {
+            ProgramStatement::Update { .. } => Ok(lower_bounds),
+            ProgramStatement::HeapAllocate { target, .. } if target == measure => {
+                Err(error(format!(
+                    "recursive termination measure `{measure}` is overwritten by an allocation result"
+                )))
+            }
+            ProgramStatement::HeapAllocate { .. } => Ok(lower_bounds),
+            ProgramStatement::CallConstruct {
                 target,
                 function_name,
                 arguments,
@@ -2041,9 +2381,23 @@ impl TerminationWalk for Int32MeasureWalk<'_> {
                 self.check_recursive_call(function_name, arguments, &lower_bounds)?;
                 Ok(lower_bounds)
             }
-            CStatement::Call {
+            ProgramStatement::Call {
+                dispatch: CallDispatch::CppVirtual,
+                ..
+            }
+            | ProgramStatement::CallResult {
+                dispatch: CallDispatch::CppVirtual,
+                ..
+            } => Ok(lower_bounds),
+            ProgramStatement::Call {
                 function_name,
                 arguments,
+                ..
+            }
+            | ProgramStatement::CallResult {
+                function_name,
+                arguments,
+                ..
             } => {
                 self.check_recursive_call(function_name, arguments, &lower_bounds)?;
                 Ok(lower_bounds)
@@ -2052,14 +2406,19 @@ impl TerminationWalk for Int32MeasureWalk<'_> {
         }
     }
 
-    fn refine(&self, condition: &CExpression, taken: bool, lower_bounds: Vec<i64>) -> Vec<i64> {
+    fn refine(
+        &self,
+        condition: &ProgramExpression,
+        taken: bool,
+        lower_bounds: Vec<i64>,
+    ) -> Vec<i64> {
         lower_bounds
             .into_iter()
             .map(|bound| refined_lower_bound(condition, self.measure, taken, bound))
             .collect()
     }
 
-    fn unbind(&self, _binding: &str, lower_bounds: Vec<i64>) -> Vec<i64> {
+    fn unbind(&self, _binding: &BindingName, lower_bounds: Vec<i64>) -> Vec<i64> {
         lower_bounds
     }
 
@@ -2069,12 +2428,12 @@ impl TerminationWalk for Int32MeasureWalk<'_> {
 }
 
 fn recursion_paths(
-    statement: &CStatement,
-    measure: &str,
+    statement: &ProgramStatement,
+    measure: &BindingName,
     component: &BTreeSet<String>,
     parameter_indices: &BTreeMap<String, usize>,
     lower_bounds: Vec<i64>,
-) -> Result<Vec<i64>, CTerminationError> {
+) -> Result<Vec<i64>, TerminationError> {
     let walk = Int32MeasureWalk {
         measure,
         component,
@@ -2088,9 +2447,9 @@ fn recursion_paths(
 /// component's source is built from. It must keep telling different measures
 /// apart, so a form it has no spelling for stays structural. Diagnostics use
 /// [`termination_measure_display`] instead.
-fn termination_measure_key(measure: &CExpression) -> String {
-    use CExpression::*;
-    let binary = |left: &CExpression, right: &CExpression, operator: &str| {
+fn termination_measure_key(measure: &ProgramExpression) -> String {
+    use ProgramExpression::*;
+    let binary = |left: &ProgramExpression, right: &ProgramExpression, operator: &str| {
         format!(
             "{} {operator} {}",
             termination_measure_key(left),
@@ -2098,11 +2457,16 @@ fn termination_measure_key(measure: &CExpression) -> String {
         )
     };
     match measure {
-        Variable(name) => name.clone(),
-        Value(CValue::Int32(term)) | Value(CValue::UInt8(term)) => match term.as_const() {
-            Some(value) => format!("{}", value as i32),
-            None => format!("{measure:?}"),
-        },
+        Variable(name) => name.to_string(),
+        Value(value)
+            if let Some((MachineIntegerType::Int32 | MachineIntegerType::UInt8, word)) =
+                value.value().written_machine() =>
+        {
+            match word.written_input_view().word32_constant() {
+                Some(value) => format!("{}", value as i32),
+                None => format!("{measure:?}"),
+            }
+        }
         Add(left, right) => binary(left, right, "+"),
         Subtract(left, right) => binary(left, right, "-"),
         Multiply(left, right) => binary(left, right, "*"),
@@ -2131,31 +2495,38 @@ fn termination_measure_key(measure: &CExpression) -> String {
 /// a value only the lowering has a name for — reads `…`, never as a kernel
 /// term dump. This is presentation only; declarations are identified by
 /// [`termination_measure_key`].
-fn termination_measure_display(measure: &CExpression) -> String {
-    use CExpression::*;
-    let binary = |left: &CExpression, right: &CExpression, operator: &str| {
+fn termination_measure_display(measure: &ProgramExpression) -> String {
+    use ProgramExpression::*;
+    let binary = |left: &ProgramExpression, right: &ProgramExpression, operator: &str| {
         format!(
             "{} {operator} {}",
             termination_measure_display(left),
             termination_measure_display(right)
         )
     };
-    let unary = |operand: &CExpression, operator: &str| {
+    let unary = |operand: &ProgramExpression, operator: &str| {
         format!("{operator}({})", termination_measure_display(operand))
     };
     match measure {
-        Variable(name) => name.clone(),
-        Value(CValue::Int32(term)) | Value(CValue::UInt8(term)) => match term.as_const() {
-            Some(value) => format!("{}", value as i32),
-            None => "…".to_string(),
-        },
+        Variable(name) => name.to_string(),
+        Value(value)
+            if let Some((MachineIntegerType::Int32 | MachineIntegerType::UInt8, word)) =
+                value.value().written_machine() =>
+        {
+            match word.written_input_view().word32_constant() {
+                Some(value) => format!("{}", value as i32),
+                None => "…".to_string(),
+            }
+        }
         Add(left, right) => binary(left, right, "+"),
         Subtract(left, right) => binary(left, right, "-"),
         Multiply(left, right) => binary(left, right, "*"),
         Divide(left, right) => binary(left, right, "/"),
         Remainder(left, right) => binary(left, right, "%"),
         ShiftLeft(left, right) => binary(left, right, "<<"),
+        RustShiftLeft(left, right) => binary(left, right, "<<"),
         ShiftRight(left, right) => binary(left, right, ">>"),
+        RustShiftRight(left, right) => binary(left, right, ">>"),
         BitwiseAnd(left, right) => binary(left, right, "&"),
         BitwiseOr(left, right) => binary(left, right, "|"),
         BitwiseXor(left, right) => binary(left, right, "^"),
@@ -2167,6 +2538,7 @@ fn termination_measure_display(measure: &CExpression) -> String {
         NotEqual(left, right) => binary(left, right, "!="),
         And(left, right) => binary(left, right, "&&"),
         Or(left, right) => binary(left, right, "||"),
+        Negate(operand) => unary(operand, "-"),
         BitwiseNot(operand) => unary(operand, "~"),
         Not(operand) => unary(operand, "!"),
         AddressOf(operand) => unary(operand, "&"),
@@ -2189,13 +2561,22 @@ fn termination_measure_display(measure: &CExpression) -> String {
             termination_measure_display(base),
             termination_measure_display(index)
         ),
+        SliceLength(slice) => format!("{}.len()", termination_measure_display(slice)),
+        SliceData(slice) => format!("{}.as_ptr()", termination_measure_display(slice)),
+        SliceFromRawParts { data, count } => format!(
+            "slice::from_raw_parts({}, {})",
+            termination_measure_display(data),
+            termination_measure_display(count)
+        ),
         Cast { expression, .. } => termination_measure_display(expression),
-        Conditional { .. }
+        Ternary { .. }
         | FloatNegate(_)
         | FloatClassification { .. }
         | EnumConstruct { .. }
         | EnumField { .. }
         | EnumIs { .. }
+        | StepResult { .. }
+        | StringLiteral(_)
         | Value(_) => "…".to_string(),
     }
 }
@@ -2204,17 +2585,17 @@ fn termination_measure_display(measure: &CExpression) -> String {
 /// facts the evaluator published and the obligations it could not discharge
 /// itself, which are the reads' loadability.
 #[derive(Default)]
-pub(super) struct CRankingMeasureReads {
+pub(super) struct RankingMeasureReads {
     pub(super) facts: crate::kernel::ExecutionFacts,
     pub(super) obligations: Vec<ProofObligation>,
 }
 
 /// Where a measure's memory reads are evaluated. A measure over locals alone
 /// needs none of it and is read from the state by itself.
-pub(super) struct CRankingMeasureReader<'a> {
+pub(super) struct RankingMeasureReader<'a> {
     pub(super) assumptions: &'a PureFactContext,
     pub(super) budget: &'a mut ExecutionBudget,
-    pub(super) reads: CRankingMeasureReads,
+    pub(super) reads: RankingMeasureReads,
 }
 
 /// The kernel term for one `decreases` component at one C state.
@@ -2233,11 +2614,11 @@ pub(super) struct CRankingMeasureReader<'a> {
 /// the memory's content at that state. Its loadability is still returned as
 /// an obligation, so the value a proof reasons about is one the program could
 /// observe. A volatile read is refused, since it is not a function of state.
-pub(super) fn c_ranking_measure_term(
-    component: &CRankingComponent,
-    state: &CState,
-    reader: &mut CRankingMeasureReader<'_>,
-) -> Result<CRankingMeasureValue, String> {
+pub(super) fn ranking_measure_term(
+    component: &RankingComponent,
+    state: &ExecutionState,
+    reader: &mut RankingMeasureReader<'_>,
+) -> Result<RankingMeasureValue, String> {
     match component {
         // The declared measure is read as one affine form over the state's
         // own values. Folding it keeps `n - (i + 1)` from carrying an
@@ -2245,16 +2626,16 @@ pub(super) fn c_ranking_measure_term(
         // measure never claims, and makes the member a stable function of the
         // declaration rather than of the assignment order that produced the
         // state.
-        CRankingComponent::CExpression(expression) => {
-            c_ranking_measure_term_unfolded(expression, state, reader)
+        RankingComponent::ProgramExpression(expression) => {
+            ranking_measure_term_unfolded(expression, state, reader)
                 .map(RankingMachineTerm::folded_measure_value)
         }
-        CRankingComponent::Pure { expression, .. } => {
+        RankingComponent::Pure { expression, .. } => {
             pure_ranking_measure_term(expression, state, reader)
         }
-        CRankingComponent::PureInteger { expression, .. } => {
+        RankingComponent::PureInteger { expression, .. } => {
             pure_integer_ranking_measure_term(expression, state, reader)
-                .map(CRankingMeasureValue::Integer)
+                .map(RankingMeasureValue::Integer)
         }
     }
 }
@@ -2266,25 +2647,29 @@ pub(super) fn c_ranking_measure_term(
 /// without asking a proof for anything. The Integer image `to_integer(n)` of
 /// a `Nat` is the same case: the checked conversion law
 /// `nat::to_integer_nonnegative` states exactly this member.
-pub(super) fn ranking_nonnegative_proposition(value: &CRankingMeasureValue) -> Proposition {
-    Proposition::ConditionIs(
+pub(super) fn ranking_nonnegative_proposition(value: &RankingMeasureValue) -> Proposition {
+    Proposition::condition_is(
         match value {
-            CRankingMeasureValue::Machine(term) => {
-                ConditionTerm::signed_less_equal(Bitvector32Term::Constant(0), term.clone())
-            }
-            // A signed 64-bit reading owes its lower bound as an int32 does.
-            CRankingMeasureValue::Signed64(term) => ConditionTerm::int64_signed_less_equal(
-                Bitvector32Term::Int64Constant(0),
-                term.clone(),
+            RankingMeasureValue::Machine(term) => StoredConditionTerm::signed_less_equal(
+                OldMachineTerm::constant(0),
+                term.old_form().clone(),
             ),
-            CRankingMeasureValue::Unsigned32(_) | CRankingMeasureValue::Unsigned64(_) => {
-                ConditionTerm::Constant(true)
+            // A signed 64-bit reading owes its lower bound as an int32 does.
+            RankingMeasureValue::Signed64(term) => {
+                crate::kernel::StoredConditionTerm::int64_signed_less_equal(
+                    OldMachineTerm::int64_constant(0),
+                    term.old_form().clone(),
+                )
             }
-            CRankingMeasureValue::Integer(term) if crate::kernel::is_nat_integer_image(term) => {
-                ConditionTerm::Constant(true)
+            RankingMeasureValue::Unsigned32(_) | RankingMeasureValue::Unsigned64(_) => {
+                crate::kernel::StoredConditionTerm::constant(true)
             }
-            CRankingMeasureValue::Integer(term) => {
-                ConditionTerm::integer_less_equal(IntegerTerm::constant_i64(0), term.clone())
+            RankingMeasureValue::Integer(term) if crate::kernel::is_nat_integer_image(term) => {
+                crate::kernel::StoredConditionTerm::constant(true)
+            }
+            RankingMeasureValue::Integer(term) => {
+                crate::kernel::IntegerComparisonOperator::LessEqual
+                    .condition(IntegerTerm::constant_i64(0), term.clone())
             }
         },
         true,
@@ -2299,33 +2684,47 @@ pub(super) fn ranking_nonnegative_proposition(value: &CRankingMeasureValue) -> P
 /// carriers would be a different relation than the one the declaration asked
 /// for.
 pub(super) fn ranking_decrease_proposition(
-    post: &CRankingMeasureValue,
-    pre: &CRankingMeasureValue,
-    component: &CRankingComponent,
+    post: &RankingMeasureValue,
+    pre: &RankingMeasureValue,
+    component: &RankingComponent,
 ) -> Result<Proposition, String> {
-    Ok(Proposition::ConditionIs(
+    Ok(Proposition::condition_is(
         match (post, pre) {
-            (CRankingMeasureValue::Machine(post), CRankingMeasureValue::Machine(pre)) => {
-                ConditionTerm::signed_less_than(post.clone(), pre.clone())
+            (RankingMeasureValue::Machine(post), RankingMeasureValue::Machine(pre)) => {
+                StoredConditionTerm::signed_less_than(
+                    post.old_form().clone(),
+                    pre.old_form().clone(),
+                )
             }
             // Unsigned descent compares the two wrapped values C computes.
             // Strict `<` on the naturals below 2^32 (or 2^64) is well founded,
             // so a measure that wraps is still ranked soundly: a back edge
             // whose wrapped value grows simply fails this member.
-            (CRankingMeasureValue::Unsigned32(post), CRankingMeasureValue::Unsigned32(pre)) => {
-                ConditionTerm::unsigned_less_than(post.clone(), pre.clone())
+            (RankingMeasureValue::Unsigned32(post), RankingMeasureValue::Unsigned32(pre)) => {
+                StoredConditionTerm::unsigned_less_than(
+                    post.old_form().clone(),
+                    pre.old_form().clone(),
+                )
             }
-            (CRankingMeasureValue::Unsigned64(post), CRankingMeasureValue::Unsigned64(pre)) => {
-                ConditionTerm::uint64_less_than(post.clone(), pre.clone())
+            (RankingMeasureValue::Unsigned64(post), RankingMeasureValue::Unsigned64(pre)) => {
+                StoredConditionTerm::unsigned_word64_order_views(
+                    crate::kernel::CompareRelation::LessThan,
+                    post.operand_view().written_input_view(),
+                    pre.operand_view().written_input_view(),
+                )
             }
             // Signed descent below a value that is at least zero: strict `<`
             // on the nonnegative int64 values is well founded, and the
             // bundle's `0 <= m` member keeps each reading among them.
-            (CRankingMeasureValue::Signed64(post), CRankingMeasureValue::Signed64(pre)) => {
-                ConditionTerm::int64_signed_less_than(post.clone(), pre.clone())
+            (RankingMeasureValue::Signed64(post), RankingMeasureValue::Signed64(pre)) => {
+                crate::kernel::StoredConditionTerm::int64_signed_less_than(
+                    post.old_form().clone(),
+                    pre.old_form().clone(),
+                )
             }
-            (CRankingMeasureValue::Integer(post), CRankingMeasureValue::Integer(pre)) => {
-                ConditionTerm::integer_less_than(post.clone(), pre.clone())
+            (RankingMeasureValue::Integer(post), RankingMeasureValue::Integer(pre)) => {
+                crate::kernel::IntegerComparisonOperator::LessThan
+                    .condition(post.clone(), pre.clone())
             }
             _ => return Err(mixed_ranking_carrier_message(component)),
         },
@@ -2335,24 +2734,24 @@ pub(super) fn ranking_decrease_proposition(
 
 /// `post == pre`, the tie an outer lexicographic pivot stands on.
 pub(super) fn ranking_tie_proposition(
-    post: &CRankingMeasureValue,
-    pre: &CRankingMeasureValue,
-    component: &CRankingComponent,
+    post: &RankingMeasureValue,
+    pre: &RankingMeasureValue,
+    component: &RankingComponent,
 ) -> Result<Proposition, String> {
-    Ok(Proposition::ConditionIs(
+    Ok(Proposition::condition_is(
         match (post, pre) {
-            (CRankingMeasureValue::Machine(post), CRankingMeasureValue::Machine(pre))
-            | (CRankingMeasureValue::Unsigned32(post), CRankingMeasureValue::Unsigned32(pre)) => {
-                ConditionTerm::equal(post.clone(), pre.clone())
+            (RankingMeasureValue::Machine(post), RankingMeasureValue::Machine(pre))
+            | (RankingMeasureValue::Unsigned32(post), RankingMeasureValue::Unsigned32(pre)) => {
+                StoredConditionTerm::int32_equal(post.old_form().clone(), pre.old_form().clone())
             }
-            (CRankingMeasureValue::Unsigned64(post), CRankingMeasureValue::Unsigned64(pre)) => {
-                ConditionTerm::uint64_equal(post.clone(), pre.clone())
+            (RankingMeasureValue::Unsigned64(post), RankingMeasureValue::Unsigned64(pre)) => {
+                StoredConditionTerm::uint64_equal(post.old_form().clone(), pre.old_form().clone())
             }
-            (CRankingMeasureValue::Signed64(post), CRankingMeasureValue::Signed64(pre)) => {
-                ConditionTerm::int64_equal(post.clone(), pre.clone())
+            (RankingMeasureValue::Signed64(post), RankingMeasureValue::Signed64(pre)) => {
+                StoredConditionTerm::int64_equal(post.old_form().clone(), pre.old_form().clone())
             }
-            (CRankingMeasureValue::Integer(post), CRankingMeasureValue::Integer(pre)) => {
-                ConditionTerm::integer_equal(post.clone(), pre.clone())
+            (RankingMeasureValue::Integer(post), RankingMeasureValue::Integer(pre)) => {
+                crate::kernel::IntegerComparisonOperator::Equal.condition(post.clone(), pre.clone())
             }
             _ => return Err(mixed_ranking_carrier_message(component)),
         },
@@ -2362,12 +2761,12 @@ pub(super) fn ranking_tie_proposition(
 
 /// The component is rendered here rather than by the caller, so a tuple pays
 /// for a display string only on the refusal path.
-fn mixed_ranking_carrier_message(component: &CRankingComponent) -> String {
+fn mixed_ranking_carrier_message(component: &RankingComponent) -> String {
     format!(
         "the `decreases` component `{}` read in different carriers at the two states (a machine \
          int32, uint32, int64, or uint64, or a mathematical Integer), so its two values cannot be ranked \
          against each other",
-        c_ranking_measure_display(component)
+        ranking_measure_display(component)
     )
 }
 
@@ -2380,8 +2779,8 @@ fn mixed_ranking_carrier_message(component: &CRankingComponent) -> String {
 /// paths is refused rather than guessed, exactly as in the machine carrier.
 fn pure_integer_ranking_measure_term(
     expression: &SpecIntegerExpression,
-    state: &CState,
-    reader: &mut CRankingMeasureReader<'_>,
+    state: &ExecutionState,
+    reader: &mut RankingMeasureReader<'_>,
 ) -> Result<IntegerTerm, String> {
     let paths = crate::kernel::spec::evaluate_spec_integer_measure_paths(
         state,
@@ -2403,7 +2802,7 @@ fn pure_integer_ranking_measure_term(
     };
     reader.reads.obligations.extend(path.obligations.clone());
     reader.reads.facts.extend_shared(&path.facts);
-    Ok(path.value.clone())
+    Ok(path.value.clone().into_native_compat())
 }
 
 /// The kernel term for one pure `decreases` component at one C state.
@@ -2422,9 +2821,9 @@ fn pure_integer_ranking_measure_term(
 /// rather than guessed.
 fn pure_ranking_measure_term(
     expression: &SpecExpression,
-    state: &CState,
-    reader: &mut CRankingMeasureReader<'_>,
-) -> Result<CRankingMeasureValue, String> {
+    state: &ExecutionState,
+    reader: &mut RankingMeasureReader<'_>,
+) -> Result<RankingMeasureValue, String> {
     let paths = crate::kernel::spec::evaluate_spec_expression_paths_with_loop_entry(
         state,
         expression,
@@ -2444,7 +2843,7 @@ fn pure_ranking_measure_term(
             paths.len()
         ));
     };
-    let Some(value) = RankingMachineTerm::from_value(&path.value) else {
+    let Some(value) = RankingMachineTerm::from_execution(&path.value) else {
         return Err(RANKING_MEASURE_TYPE_MESSAGE.into());
     };
     reader.reads.obligations.extend(path.obligations.clone());
@@ -2476,51 +2875,74 @@ enum RankingMachineType {
 /// comparison take the signedness of that common type.
 struct RankingMachineTerm {
     machine_type: RankingMachineType,
-    term: Bitvector32Term,
+    term: OldMachineTerm,
 }
 
 impl RankingMachineTerm {
-    fn from_value(value: &CValue) -> Option<Self> {
-        let (machine_type, term) = match value.numeric_value() {
-            CValue::PointerInteger(_) => unreachable!("numeric projection"),
-            CValue::Bool(term)
-            | CValue::Int8(term)
-            | CValue::Int16(term)
-            | CValue::Int32(term)
-            | CValue::UInt8(term)
-            | CValue::UInt16(term) => (RankingMachineType::Int32, term),
-            CValue::UInt32(term) => (RankingMachineType::UInt32, term),
-            CValue::Int64(term) => (RankingMachineType::Int64, term),
-            CValue::UInt64(term) => (RankingMachineType::UInt64, term),
-            CValue::Int128(_)
-            | CValue::UInt128(_)
-            | CValue::Void
-            | CValue::Float32(_)
-            | CValue::Float64(_)
-            | CValue::Pointer(_)
-            | CValue::Parameter(_) => return None,
+    fn from_execution(value: &crate::kernel::ExecutionValue) -> Option<Self> {
+        use crate::kernel::ExecutionValue;
+        let format = match value.program_type() {
+            ProgramType::Bool => {
+                let value = value.native();
+                let ProgramValue::Bool(word) = value.numeric_value() else {
+                    return None;
+                };
+                return Some(Self {
+                    machine_type: RankingMachineType::Int32,
+                    term: OldMachineTerm::bool_word_as(MachineIntegerType::Int32, word.old_form()),
+                });
+            }
+            ProgramType::Int128 | ProgramType::UInt128 => return None,
+            ty => MachineIntegerType::from_program_type(ty)?,
         };
-        Some(Self {
-            machine_type,
-            term: term.clone(),
-        })
+        // A pointer-sized integer ranks by its carried numeric word.
+        let word = match value.written_machine() {
+            Some((_, word)) => word.written_input_view(),
+            None => {
+                let written = match value {
+                    ExecutionValue::Native(value) => value,
+                    ExecutionValue::Shared(root) => match root.written_argument()? {
+                        PureFunctionArgument::Value(value) => value,
+                        _ => return None,
+                    },
+                };
+                written.numeric_value().written_integer_operand()?.1
+            }
+        };
+        // The affine and C arithmetic readers consume written machine syntax.
+        let term = word.written_predicate_operand().into_owned();
+        let (machine_type, term) = match format {
+            MachineIntegerType::Int8
+            | MachineIntegerType::Int16
+            | MachineIntegerType::UInt8
+            | MachineIntegerType::UInt16 => (
+                RankingMachineType::Int32,
+                OldMachineTerm::machine_integer_cast(format, MachineIntegerType::Int32, term),
+            ),
+            MachineIntegerType::Int32 => (RankingMachineType::Int32, term),
+            MachineIntegerType::UInt32 => (RankingMachineType::UInt32, term),
+            MachineIntegerType::Int64 => (RankingMachineType::Int64, term),
+            MachineIntegerType::UInt64 => (RankingMachineType::UInt64, term),
+            MachineIntegerType::Int128 | MachineIntegerType::UInt128 => return None,
+        };
+        Some(Self { machine_type, term })
     }
 
     /// This value converted to `target`, as C converts an integer.
-    fn convert(self, target: RankingMachineType) -> Bitvector32Term {
+    fn convert(self, target: RankingMachineType) -> OldMachineTerm {
         use RankingMachineType::*;
         match (self.machine_type, target) {
             (Int32 | UInt32, Int32 | UInt32) | (UInt64, UInt64) | (Int64, Int64) => self.term,
-            (Int32, UInt64) => Bitvector32Term::uint64_from_int32(self.term),
-            (UInt32, UInt64) => Bitvector32Term::uint64_from_32(self.term),
+            (Int32, UInt64) => OldMachineTerm::uint64_from_int32(self.term),
+            (UInt32, UInt64) => OldMachineTerm::uint64_from_32(self.term),
             // Widening to the signed type keeps the value: a signed word is
             // sign-extended and an unsigned one zero-extended.
-            (Int32, Int64) => Bitvector32Term::int64_from_32(self.term),
-            (UInt32, Int64) => Bitvector32Term::int64_from_uint32(self.term),
+            (Int32, Int64) => OldMachineTerm::int64_from_32(self.term),
+            (UInt32, Int64) => OldMachineTerm::int64_from_uint32(self.term),
             // Between the two 64-bit types C keeps the bits.
-            (Int64, UInt64) => Bitvector32Term::uint64_from_int64(self.term),
-            (UInt64, Int64) => Bitvector32Term::int64_from_uint64_bits(self.term),
-            (UInt64 | Int64, Int32 | UInt32) => Bitvector32Term::uint32_from_64(self.term),
+            (Int64, UInt64) => OldMachineTerm::uint64_from_int64(self.term),
+            (UInt64, Int64) => OldMachineTerm::int64_from_uint64_bits(self.term),
+            (UInt64 | Int64, Int32 | UInt32) => OldMachineTerm::uint32_from_64(self.term),
         }
     }
 
@@ -2542,31 +2964,47 @@ impl RankingMachineTerm {
     /// than of the assignment order that produced the state; the two 32-bit
     /// carriers share that form because they share wrapping arithmetic
     /// modulo 2^32.
-    fn folded_measure_value(self) -> CRankingMeasureValue {
+    fn folded_measure_value(self) -> RankingMeasureValue {
         match self.machine_type {
-            RankingMachineType::Int32 => {
-                CRankingMeasureValue::Machine(canonical_ranking_term(&self.term))
-            }
-            RankingMachineType::UInt32 => {
-                CRankingMeasureValue::Unsigned32(canonical_ranking_term(&self.term))
-            }
-            RankingMachineType::Int64 => CRankingMeasureValue::Signed64(self.term),
-            RankingMachineType::UInt64 => CRankingMeasureValue::Unsigned64(self.term),
+            RankingMachineType::Int32 => RankingMeasureValue::Machine(StoredMachineTerm::new(
+                MachineIntegerType::Int32,
+                canonical_ranking_term(&self.term),
+            )),
+            RankingMachineType::UInt32 => RankingMeasureValue::Unsigned32(StoredMachineTerm::new(
+                MachineIntegerType::UInt32,
+                canonical_ranking_term(&self.term),
+            )),
+            RankingMachineType::Int64 => RankingMeasureValue::Signed64(StoredMachineTerm::new(
+                MachineIntegerType::Int64,
+                self.term,
+            )),
+            RankingMachineType::UInt64 => RankingMeasureValue::Unsigned64(StoredMachineTerm::new(
+                MachineIntegerType::UInt64,
+                self.term,
+            )),
         }
     }
 }
 
 /// The value of one memory read inside a measure, at `state`.
-fn c_ranking_measure_read(
-    expression: &CExpression,
-    state: &CState,
-    reader: &mut CRankingMeasureReader<'_>,
+fn ranking_measure_read(
+    expression: &ProgramExpression,
+    state: &ExecutionState,
+    reader: &mut RankingMeasureReader<'_>,
 ) -> Result<RankingMachineTerm, String> {
-    if matches!(expression, CExpression::TypedLoad { volatile: true, .. }) {
+    if matches!(
+        expression,
+        ProgramExpression::TypedLoad { volatile: true, .. }
+    ) {
         return Err("a termination measure may not read a volatile object".into());
     }
-    let paths = evaluate_c_expression_paths(state, expression, reader.assumptions, reader.budget)
-        .map_err(|error| {
+    let paths = crate::kernel::eval::evaluate_expression_value_paths(
+        state,
+        expression,
+        reader.assumptions,
+        reader.budget,
+    )
+    .map_err(|error| {
         format!(
             "could not evaluate a termination measure's read: it stopped at {}",
             error.describe()
@@ -2577,10 +3015,10 @@ fn c_ranking_measure_read(
             "a termination measure's read must have exactly one value at this state".into(),
         );
     };
-    let CExpressionOutcome::Value(value) = &path.outcome else {
+    let ExpressionOutcome::Value(value) = &path.outcome else {
         return Err(RANKING_MEASURE_TYPE_MESSAGE.into());
     };
-    let Some(value) = RankingMachineTerm::from_value(value) else {
+    let Some(value) = RankingMachineTerm::from_execution(value) else {
         return Err(RANKING_MEASURE_TYPE_MESSAGE.into());
     };
     reader.reads.facts.extend_shared(&path.facts);
@@ -2591,24 +3029,24 @@ fn c_ranking_measure_read(
     Ok(value)
 }
 
-fn c_ranking_measure_term_unfolded(
-    expression: &CExpression,
-    state: &CState,
-    reader: &mut CRankingMeasureReader<'_>,
+fn ranking_measure_term_unfolded(
+    expression: &ProgramExpression,
+    state: &ExecutionState,
+    reader: &mut RankingMeasureReader<'_>,
 ) -> Result<RankingMachineTerm, String> {
-    use CExpression::*;
+    use ProgramExpression::*;
     use RankingMachineType::*;
-    type Operation = fn(Bitvector32Term, Bitvector32Term) -> Bitvector32Term;
+    type Operation = fn(OldMachineTerm, OldMachineTerm) -> OldMachineTerm;
     /// One arithmetic operator, as C applies it at each common type.
     fn binary(
-        left: &CExpression,
-        right: &CExpression,
-        state: &CState,
-        reader: &mut CRankingMeasureReader<'_>,
+        left: &ProgramExpression,
+        right: &ProgramExpression,
+        state: &ExecutionState,
+        reader: &mut RankingMeasureReader<'_>,
         operations: (Operation, Operation, Operation, Operation),
     ) -> Result<RankingMachineTerm, String> {
-        let left = c_ranking_measure_term_unfolded(left, state, reader)?;
-        let right = c_ranking_measure_term_unfolded(right, state, reader)?;
+        let left = ranking_measure_term_unfolded(left, state, reader)?;
+        let right = ranking_measure_term_unfolded(right, state, reader)?;
         let machine_type = RankingMachineTerm::common_type(&left, &right);
         let operation = match machine_type {
             Int32 => operations.0,
@@ -2624,14 +3062,14 @@ fn c_ranking_measure_term_unfolded(
     /// A shift has its promoted left operand's type; the count is read as a
     /// 32-bit quantity whatever its own type.
     fn shift(
-        left: &CExpression,
-        right: &CExpression,
-        state: &CState,
-        reader: &mut CRankingMeasureReader<'_>,
+        left: &ProgramExpression,
+        right: &ProgramExpression,
+        state: &ExecutionState,
+        reader: &mut RankingMeasureReader<'_>,
         operations: (Operation, Operation),
     ) -> Result<RankingMachineTerm, String> {
-        let left = c_ranking_measure_term_unfolded(left, state, reader)?;
-        let right = c_ranking_measure_term_unfolded(right, state, reader)?;
+        let left = ranking_measure_term_unfolded(left, state, reader)?;
+        let right = ranking_measure_term_unfolded(right, state, reader)?;
         let operation = match left.machine_type {
             Int32 => operations.0,
             UInt32 => operations.1,
@@ -2646,11 +3084,10 @@ fn c_ranking_measure_term_unfolded(
         })
     }
     match expression {
-        Value(value) => {
-            RankingMachineTerm::from_value(value).ok_or_else(|| RANKING_MEASURE_TYPE_MESSAGE.into())
-        }
+        Value(value) => RankingMachineTerm::from_execution(value.value())
+            .ok_or_else(|| RANKING_MEASURE_TYPE_MESSAGE.into()),
         Variable(name) => match state.locals().get(name) {
-            Some(value) => RankingMachineTerm::from_value(value).ok_or_else(|| {
+            Some(value) => RankingMachineTerm::from_execution(value).ok_or_else(|| {
                 format!(
                     "termination measure variable `{name}` does not hold an int32, int64 or \
                      unsigned integer value"
@@ -2664,10 +3101,10 @@ fn c_ranking_measure_term_unfolded(
         // operand's own value, as an int32.
         Cast {
             expression,
-            target_type: CType::Int32 | CType::UInt8,
+            target_type: ProgramType::Int32 | ProgramType::UInt8,
             ..
         } => {
-            let value = c_ranking_measure_term_unfolded(expression, state, reader)?;
+            let value = ranking_measure_term_unfolded(expression, state, reader)?;
             Ok(RankingMachineTerm {
                 machine_type: Int32,
                 term: value.convert(Int32),
@@ -2675,15 +3112,15 @@ fn c_ranking_measure_term_unfolded(
         }
         Cast {
             expression,
-            target_type: target @ (CType::UInt32 | CType::UInt64 | CType::Int64),
+            target_type: target @ (ProgramType::UInt32 | ProgramType::UInt64 | ProgramType::Int64),
             ..
         } => {
             let machine_type = match target {
-                CType::UInt32 => UInt32,
-                CType::Int64 => Int64,
+                ProgramType::UInt32 => UInt32,
+                ProgramType::Int64 => Int64,
                 _ => UInt64,
             };
-            let value = c_ranking_measure_term_unfolded(expression, state, reader)?;
+            let value = ranking_measure_term_unfolded(expression, state, reader)?;
             Ok(RankingMachineTerm {
                 machine_type,
                 term: value.convert(machine_type),
@@ -2692,14 +3129,15 @@ fn c_ranking_measure_term_unfolded(
         EnumConstruct { .. } | EnumField { .. } | EnumIs { .. } => {
             Err("termination measures may not read Rust enum values".into())
         }
-        Conditional {
+        StepResult { .. } => Err("termination measures may not read a call's result".into()),
+        Ternary {
             condition,
             then_branch,
             else_branch,
         } => {
-            let (condition, value) = c_ranking_measure_condition_term(condition, state, reader)?;
-            let then_value = c_ranking_measure_term_unfolded(then_branch, state, reader)?;
-            let else_value = c_ranking_measure_term_unfolded(else_branch, state, reader)?;
+            let (condition, value) = ranking_measure_condition_term(condition, state, reader)?;
+            let then_value = ranking_measure_term_unfolded(then_branch, state, reader)?;
+            let else_value = ranking_measure_term_unfolded(else_branch, state, reader)?;
             let machine_type = RankingMachineTerm::common_type(&then_value, &else_value);
             if matches!(machine_type, UInt64 | Int64) {
                 return Err(
@@ -2719,8 +3157,8 @@ fn c_ranking_measure_term_unfolded(
             };
             Ok(RankingMachineTerm {
                 machine_type,
-                term: Bitvector32Term::If {
-                    condition: Box::new(condition),
+                term: OldMachineTerm::If {
+                    condition,
                     then_term: Box::new(then_term),
                     else_term: Box::new(else_term),
                 },
@@ -2732,10 +3170,22 @@ fn c_ranking_measure_term_unfolded(
             state,
             reader,
             (
-                Bitvector32Term::add,
-                Bitvector32Term::add,
-                Bitvector32Term::uint64_add,
-                Bitvector32Term::int64_add,
+                OldMachineTerm::add,
+                OldMachineTerm::add,
+                OldMachineTerm::uint64_add,
+                OldMachineTerm::int64_add,
+            ),
+        ),
+        Negate(right) => binary(
+            &crate::kernel::program_expression::int32_literal(0),
+            right,
+            state,
+            reader,
+            (
+                OldMachineTerm::subtract,
+                OldMachineTerm::subtract,
+                OldMachineTerm::uint64_subtract,
+                OldMachineTerm::int64_subtract,
             ),
         ),
         Subtract(left, right) => binary(
@@ -2744,10 +3194,10 @@ fn c_ranking_measure_term_unfolded(
             state,
             reader,
             (
-                Bitvector32Term::subtract,
-                Bitvector32Term::subtract,
-                Bitvector32Term::uint64_subtract,
-                Bitvector32Term::int64_subtract,
+                OldMachineTerm::subtract,
+                OldMachineTerm::subtract,
+                OldMachineTerm::uint64_subtract,
+                OldMachineTerm::int64_subtract,
             ),
         ),
         Multiply(left, right) => binary(
@@ -2756,10 +3206,10 @@ fn c_ranking_measure_term_unfolded(
             state,
             reader,
             (
-                Bitvector32Term::multiply,
-                Bitvector32Term::multiply,
-                Bitvector32Term::uint64_multiply,
-                Bitvector32Term::int64_multiply,
+                OldMachineTerm::multiply,
+                OldMachineTerm::multiply,
+                OldMachineTerm::uint64_multiply,
+                OldMachineTerm::int64_multiply,
             ),
         ),
         Divide(left, right) => binary(
@@ -2768,10 +3218,10 @@ fn c_ranking_measure_term_unfolded(
             state,
             reader,
             (
-                Bitvector32Term::divide,
-                Bitvector32Term::unsigned_divide,
-                Bitvector32Term::uint64_divide,
-                Bitvector32Term::int64_divide,
+                OldMachineTerm::divide,
+                OldMachineTerm::unsigned_divide,
+                OldMachineTerm::uint64_divide,
+                OldMachineTerm::int64_divide,
             ),
         ),
         Remainder(left, right) => binary(
@@ -2780,18 +3230,19 @@ fn c_ranking_measure_term_unfolded(
             state,
             reader,
             (
-                Bitvector32Term::remainder,
-                Bitvector32Term::unsigned_remainder,
-                Bitvector32Term::uint64_remainder,
-                Bitvector32Term::int64_remainder,
+                OldMachineTerm::remainder,
+                OldMachineTerm::unsigned_remainder,
+                OldMachineTerm::uint64_remainder,
+                OldMachineTerm::int64_remainder,
             ),
         ),
+        RustShiftLeft(..) | RustShiftRight(..) => ranking_measure_read(expression, state, reader),
         ShiftLeft(left, right) => shift(
             left,
             right,
             state,
             reader,
-            (Bitvector32Term::shift_left, Bitvector32Term::shift_left),
+            (OldMachineTerm::shift_left, OldMachineTerm::shift_left),
         ),
         ShiftRight(left, right) => shift(
             left,
@@ -2799,8 +3250,8 @@ fn c_ranking_measure_term_unfolded(
             state,
             reader,
             (
-                Bitvector32Term::arithmetic_shift_right,
-                Bitvector32Term::logical_shift_right,
+                OldMachineTerm::arithmetic_shift_right,
+                OldMachineTerm::logical_shift_right,
             ),
         ),
         BitwiseAnd(left, right) => binary(
@@ -2809,10 +3260,10 @@ fn c_ranking_measure_term_unfolded(
             state,
             reader,
             (
-                Bitvector32Term::bitwise_and,
-                Bitvector32Term::bitwise_and,
-                Bitvector32Term::uint64_bitwise_and,
-                Bitvector32Term::uint64_bitwise_and,
+                OldMachineTerm::bitwise_and,
+                OldMachineTerm::bitwise_and,
+                OldMachineTerm::uint64_bitwise_and,
+                OldMachineTerm::uint64_bitwise_and,
             ),
         ),
         BitwiseOr(left, right) => binary(
@@ -2821,10 +3272,10 @@ fn c_ranking_measure_term_unfolded(
             state,
             reader,
             (
-                Bitvector32Term::bitwise_or,
-                Bitvector32Term::bitwise_or,
-                Bitvector32Term::uint64_bitwise_or,
-                Bitvector32Term::uint64_bitwise_or,
+                OldMachineTerm::bitwise_or,
+                OldMachineTerm::bitwise_or,
+                OldMachineTerm::uint64_bitwise_or,
+                OldMachineTerm::uint64_bitwise_or,
             ),
         ),
         BitwiseXor(left, right) => binary(
@@ -2833,25 +3284,26 @@ fn c_ranking_measure_term_unfolded(
             state,
             reader,
             (
-                Bitvector32Term::bitwise_xor,
-                Bitvector32Term::bitwise_xor,
-                Bitvector32Term::uint64_bitwise_xor,
-                Bitvector32Term::uint64_bitwise_xor,
+                OldMachineTerm::bitwise_xor,
+                OldMachineTerm::bitwise_xor,
+                OldMachineTerm::uint64_bitwise_xor,
+                OldMachineTerm::uint64_bitwise_xor,
             ),
         ),
         BitwiseNot(value) => {
-            let value = c_ranking_measure_term_unfolded(value, state, reader)?;
+            let value = ranking_measure_term_unfolded(value, state, reader)?;
             let machine_type = value.machine_type;
             let term = if matches!(machine_type, UInt64 | Int64) {
-                Bitvector32Term::uint64_bitwise_not(value.term)
+                OldMachineTerm::uint64_bitwise_not(value.term)
             } else {
-                Bitvector32Term::bitwise_not(value.term)
+                OldMachineTerm::bitwise_not(value.term)
             };
             Ok(RankingMachineTerm { machine_type, term })
         }
         Cast { .. }
         | FloatNegate(_)
         | FloatClassification { .. }
+        | StringLiteral(_)
         | FunctionAddress(_)
         | AddressOf(_)
         | CheckedObjectAddress(_)
@@ -2859,9 +3311,12 @@ fn c_ranking_measure_term_unfolded(
         | Subobject { .. } => Err(
             "termination measures may only use scalar int32 or unsigned integer expressions".into(),
         ),
-        Load(_) | TypedLoad { .. } | Index(_, _) => {
-            c_ranking_measure_read(expression, state, reader)
-        }
+        Load(_) | TypedLoad { .. } | Index(_, _) => ranking_measure_read(expression, state, reader),
+        // A slice's length is a `u64` the evaluator reads in place.
+        SliceLength(_) => ranking_measure_read(expression, state, reader),
+        SliceData(_) | SliceFromRawParts { .. } => Err(
+            "termination measures may only use scalar int32 or unsigned integer expressions".into(),
+        ),
         LessThan(_, _)
         | LessEqual(_, _)
         | GreaterThan(_, _)
@@ -2876,12 +3331,12 @@ fn c_ranking_measure_term_unfolded(
     }
 }
 
-fn c_ranking_measure_condition_term(
-    expression: &CExpression,
-    state: &CState,
-    reader: &mut CRankingMeasureReader<'_>,
-) -> Result<(ConditionTerm, bool), String> {
-    use CExpression::*;
+fn ranking_measure_condition_term(
+    expression: &ProgramExpression,
+    state: &ExecutionState,
+    reader: &mut RankingMeasureReader<'_>,
+) -> Result<(crate::kernel::StoredConditionTerm, bool), String> {
+    use ProgramExpression::*;
     use RankingMachineType::*;
     /// The relation `left < right` (or `<=`, or `==`) at the operands' common
     /// type, so an unsigned pair compares as C compares it.
@@ -2894,36 +3349,48 @@ fn c_ranking_measure_condition_term(
         Equal,
     }
     fn compare(
-        left: &CExpression,
-        right: &CExpression,
-        state: &CState,
-        reader: &mut CRankingMeasureReader<'_>,
+        left: &ProgramExpression,
+        right: &ProgramExpression,
+        state: &ExecutionState,
+        reader: &mut RankingMeasureReader<'_>,
         relation: Relation,
-    ) -> Result<ConditionTerm, String> {
-        let left = c_ranking_measure_term_unfolded(left, state, reader)?;
-        let right = c_ranking_measure_term_unfolded(right, state, reader)?;
+    ) -> Result<crate::kernel::StoredConditionTerm, String> {
+        let left = ranking_measure_term_unfolded(left, state, reader)?;
+        let right = ranking_measure_term_unfolded(right, state, reader)?;
         let machine_type = RankingMachineTerm::common_type(&left, &right);
         let (left, right) = (left.convert(machine_type), right.convert(machine_type));
         Ok(match (machine_type, relation) {
-            (Int32, Relation::Less) => ConditionTerm::signed_less_than(left, right),
-            (Int32, Relation::LessEqual) => ConditionTerm::signed_less_equal(left, right),
-            (Int32, Relation::Greater) => ConditionTerm::signed_greater_than(left, right),
-            (Int32, Relation::GreaterEqual) => ConditionTerm::signed_greater_equal(left, right),
-            (UInt32, Relation::Less) => ConditionTerm::unsigned_less_than(left, right),
-            (UInt32, Relation::LessEqual) => ConditionTerm::unsigned_less_equal(left, right),
-            (UInt32, Relation::Greater) => ConditionTerm::unsigned_less_than(right, left),
-            (UInt32, Relation::GreaterEqual) => ConditionTerm::unsigned_less_equal(right, left),
-            (Int32 | UInt32, Relation::Equal) => ConditionTerm::equal(left, right),
-            (UInt64, Relation::Less) => ConditionTerm::uint64_less_than(left, right),
-            (UInt64, Relation::LessEqual) => ConditionTerm::uint64_less_equal(left, right),
-            (UInt64, Relation::Greater) => ConditionTerm::uint64_less_than(right, left),
-            (UInt64, Relation::GreaterEqual) => ConditionTerm::uint64_less_equal(right, left),
-            (UInt64, Relation::Equal) => ConditionTerm::uint64_equal(left, right),
-            (Int64, Relation::Less) => ConditionTerm::int64_signed_less_than(left, right),
-            (Int64, Relation::LessEqual) => ConditionTerm::int64_signed_less_equal(left, right),
-            (Int64, Relation::Greater) => ConditionTerm::int64_signed_less_than(right, left),
-            (Int64, Relation::GreaterEqual) => ConditionTerm::int64_signed_less_equal(right, left),
-            (Int64, Relation::Equal) => ConditionTerm::int64_equal(left, right),
+            (Int32, Relation::Less) => StoredConditionTerm::signed_less_than(left, right),
+            (Int32, Relation::LessEqual) => StoredConditionTerm::signed_less_equal(left, right),
+            (Int32, Relation::Greater) => StoredConditionTerm::signed_greater_than(left, right),
+            (Int32, Relation::GreaterEqual) => {
+                StoredConditionTerm::signed_greater_equal(left, right)
+            }
+            (UInt32, Relation::Less) => StoredConditionTerm::unsigned_less_than(left, right),
+            (UInt32, Relation::LessEqual) => StoredConditionTerm::unsigned_less_equal(left, right),
+            (UInt32, Relation::Greater) => StoredConditionTerm::unsigned_less_than(right, left),
+            (UInt32, Relation::GreaterEqual) => {
+                StoredConditionTerm::unsigned_less_equal(right, left)
+            }
+            (Int32 | UInt32, Relation::Equal) => StoredConditionTerm::int32_equal(left, right),
+            (UInt64, Relation::Less) => StoredConditionTerm::uint64_less_than(left, right),
+            (UInt64, Relation::LessEqual) => StoredConditionTerm::uint64_less_equal(left, right),
+            (UInt64, Relation::Greater) => StoredConditionTerm::uint64_less_than(right, left),
+            (UInt64, Relation::GreaterEqual) => StoredConditionTerm::uint64_less_equal(right, left),
+            (UInt64, Relation::Equal) => StoredConditionTerm::uint64_equal(left, right),
+            (Int64, Relation::Less) => {
+                crate::kernel::StoredConditionTerm::int64_signed_less_than(left, right)
+            }
+            (Int64, Relation::LessEqual) => {
+                crate::kernel::StoredConditionTerm::int64_signed_less_equal(left, right)
+            }
+            (Int64, Relation::Greater) => {
+                crate::kernel::StoredConditionTerm::int64_signed_less_than(right, left)
+            }
+            (Int64, Relation::GreaterEqual) => {
+                crate::kernel::StoredConditionTerm::int64_signed_less_equal(right, left)
+            }
+            (Int64, Relation::Equal) => StoredConditionTerm::int64_equal(left, right),
         })
     }
     match expression {
@@ -2943,19 +3410,22 @@ fn c_ranking_measure_condition_term(
         Equal(left, right) => Ok((compare(left, right, state, reader, Relation::Equal)?, true)),
         NotEqual(left, right) => Ok((compare(left, right, state, reader, Relation::Equal)?, false)),
         Not(inner) => {
-            let (condition, value) = c_ranking_measure_condition_term(inner, state, reader)?;
+            let (condition, value) = ranking_measure_condition_term(inner, state, reader)?;
             Ok((condition, !value))
         }
         And(_, _) | Or(_, _) => {
             Err("compound boolean conditions are not atomic ranking measure conditions".into())
         }
         _ => {
-            let value = c_ranking_measure_term_unfolded(expression, state, reader)?;
+            let value = ranking_measure_term_unfolded(expression, state, reader)?;
             Ok((
                 if matches!(value.machine_type, UInt64 | Int64) {
-                    ConditionTerm::uint64_equal(value.term, Bitvector32Term::UInt64Constant(0))
+                    StoredConditionTerm::uint64_equal(
+                        value.term,
+                        OldMachineTerm::uint64_constant(0),
+                    )
                 } else {
-                    ConditionTerm::equal(value.term, Bitvector32Term::Constant(0))
+                    StoredConditionTerm::int32_equal(value.term, OldMachineTerm::constant(0))
                 },
                 false,
             ))
@@ -2966,7 +3436,7 @@ fn c_ranking_measure_condition_term(
 /// The recursion anchor for one C function at its own entry state, or `None`
 /// when the function declares no expression `decreases` measure.
 ///
-/// This is the only construction of a [`CRecursionAnchor`]. The measure is
+/// This is the only construction of a [`RecursionAnchor`]. The measure is
 /// read off `function`'s contract interface, never from a caller argument, so
 /// asking for an anchor cannot choose what the anchor ranks; the caller
 /// chooses only which function and which entry. Reading it once here, at the
@@ -2979,47 +3449,69 @@ fn c_ranking_measure_condition_term(
 ///
 /// Work is the declared measure, and the evaluation it needs; nothing
 /// ambient is scanned.
-pub(super) fn c_function_recursion_anchor(
-    function: &CFunction,
-    entry_state: &CState,
+pub(super) fn program_function_recursion_anchor(
+    function: &ProgramFunction,
+    entry_state: &ExecutionState,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-) -> Result<Option<CRecursionAnchor>, String> {
+) -> Result<Option<RecursionAnchor>, TerminationError> {
     let interface = function.contract_interface();
+    if let Some(requirement) = interface.recursion_resource() {
+        let descent = resource_descent::ResourceDescent::open(
+            function,
+            entry_state,
+            requirement,
+            assumptions,
+            budget,
+        )
+        .map_err(error)?;
+        return Ok(Some(RecursionAnchor {
+            function: function.name().to_string(),
+            components: Vec::new(),
+            peers: interface.recursion_peers().to_vec(),
+            measure: Vec::new(),
+            structural_entry: None,
+            structural_resource: Some(descent),
+            entry_obligations: Vec::new(),
+        }));
+    }
     if let Some(binder) = interface.recursion_binder() {
         // A structural measure is the instance the binder holds at entry; the
         // descent at each call compares the instance it passes with this one.
         let identity = interface.resource_binder_identity(binder).ok_or_else(|| {
-            format!(
+            error(format!(
                 "the `decreases {binder}` measure of `{}` names no resource binder of its \
                  contract",
                 function.name()
-            )
+            ))
+            .with_invalid_measure(function.name())
         })?;
         let entry = entry_state
             .resources()
             .owned_instance(identity)
             .cloned()
             .ok_or_else(|| {
-                format!(
+                error(format!(
                     "the `decreases {binder}` measure of `{}` names a binder with no owned \
                      instance at the function's entry",
                     function.name()
-                )
+                ))
+                .with_invalid_measure(function.name())
             })?;
-        return Ok(Some(CRecursionAnchor {
+        return Ok(Some(RecursionAnchor {
             function: function.name().to_string(),
             components: Vec::new(),
             peers: interface.recursion_peers().to_vec(),
             measure: Vec::new(),
             structural_entry: Some(entry),
+            structural_resource: None,
             entry_obligations: Vec::new(),
         }));
     }
     let Some(components) = interface.recursion_measure() else {
         return Ok(None);
     };
-    let mut reader = CRankingMeasureReader {
+    let mut reader = RankingMeasureReader {
         assumptions,
         budget,
         reads: Default::default(),
@@ -3027,13 +3519,43 @@ pub(super) fn c_function_recursion_anchor(
     let measure = components
         .iter()
         .map(|component| {
-            c_ranking_measure_term(component, entry_state, &mut reader).map_err(|error| {
-                format!(
-                    "the `decreases` measure `{}` of `{}` could not be read at its own entry \
-                     state: {error}",
-                    c_ranking_measure_display(component),
-                    function.name()
-                )
+            ranking_measure_term(component, entry_state, &mut reader).map_err(|cause| {
+                let mut reads = MeasureReads::default();
+                match component {
+                    RankingComponent::ProgramExpression(expression) => {
+                        collect_program_expression_variables(expression, &mut reads.variables);
+                    }
+                    RankingComponent::Pure { expression, .. } => {
+                        let _ = collect_spec_program_variables(
+                            SpecNode::Expression(expression),
+                            &mut reads,
+                        );
+                    }
+                    RankingComponent::PureInteger { expression, .. } => {
+                        let _ = collect_spec_program_variables(
+                            SpecNode::Integer(expression),
+                            &mut reads,
+                        );
+                    }
+                }
+                let message = format!(
+                    "the `decreases` measure `{}` of `{}` could not be read at its own entry state",
+                    ranking_measure_display(component),
+                    function.name(),
+                );
+                if let Some(name) = reads.variables.iter().find(|name| {
+                    (name.named().is_some()
+                        || name.local_id().is_some_and(|local| !local.is_parameter()))
+                        && entry_state.locals().object_type(*name).is_none()
+                        && entry_state.locals().get(*name).is_none()
+                }) {
+                    error(format!(
+                        "{message}: `{name}` is not available at function entry"
+                    ))
+                    .with_invalid_measure(function.name())
+                } else {
+                    error(format!("{message}: {cause}"))
+                }
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -3049,12 +3571,13 @@ pub(super) fn c_function_recursion_anchor(
             None,
         );
     }
-    Ok(Some(CRecursionAnchor {
+    Ok(Some(RecursionAnchor {
         function: function.name().to_string(),
         components: components.to_vec(),
         peers: function.contract_interface().recursion_peers().to_vec(),
         measure,
         structural_entry: None,
+        structural_resource: None,
         entry_obligations,
     }))
 }
@@ -3077,10 +3600,10 @@ pub(super) fn c_function_recursion_anchor(
 /// gave. A recursion whose every step satisfies both cannot be infinite,
 /// whatever the measure counts.
 pub(super) fn collect_recursion_descent_obligations(
-    anchor: &CRecursionAnchor,
+    anchor: &RecursionAnchor,
     callee: &str,
-    components: &[CRankingComponent],
-    state: &CState,
+    components: &[RankingComponent],
+    state: &ExecutionState,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> Result<Vec<ProofObligation>, String> {
@@ -3088,13 +3611,13 @@ pub(super) fn collect_recursion_descent_obligations(
         return Err(format!(
             "`{callee}`'s `decreases` measure `{}` has {} components, but `{}`'s has {}; the \
              members of a recursive component must declare measures of one shape",
-            c_ranking_measures_display(components),
+            ranking_measures_display(components),
             components.len(),
             anchor.function(),
             anchor.measure().len()
         ));
     }
-    let mut reader = CRankingMeasureReader {
+    let mut reader = RankingMeasureReader {
         assumptions,
         budget,
         reads: Default::default(),
@@ -3102,11 +3625,11 @@ pub(super) fn collect_recursion_descent_obligations(
     let called = components
         .iter()
         .map(|component| {
-            c_ranking_measure_term(component, state, &mut reader).map_err(|error| {
+            ranking_measure_term(component, state, &mut reader).map_err(|error| {
                 format!(
                     "the `decreases` measure `{}` of `{callee}` could not be read at the recursive \
                      call: {error}",
-                    c_ranking_measure_display(component)
+                    ranking_measure_display(component)
                 )
             })
         })
@@ -3134,7 +3657,7 @@ pub(super) fn collect_recursion_descent_obligations(
                 .with_introductions(LoweringIntroductions::new())
                 .with_context(format!(
                     "{context}: `{}` is nonnegative at the recursive call",
-                    c_ranking_measure_display(component)
+                    ranking_measure_display(component)
                 )),
         );
     }
@@ -3147,7 +3670,7 @@ pub(super) fn collect_recursion_descent_obligations(
         .with_introductions(LoweringIntroductions::new())
         .with_context(format!(
             "{context}: `{}` decreases at the recursive call",
-            c_ranking_measures_display(components)
+            ranking_measures_display(components)
         )),
     );
     Ok(obligations)
@@ -3163,9 +3686,9 @@ pub(super) fn collect_recursion_descent_obligations(
 /// no coercion: each arm is built in its own component's carrier. Work is
 /// quadratic in the declared tuple's length, which the source fixes.
 pub(super) fn ranking_lexicographic_decrease_proposition(
-    post: &[CRankingMeasureValue],
-    pre: &[CRankingMeasureValue],
-    components: &[CRankingComponent],
+    post: &[RankingMeasureValue],
+    pre: &[RankingMeasureValue],
+    components: &[RankingComponent],
 ) -> Result<Proposition, String> {
     let arm = |pivot: usize| -> Result<Proposition, String> {
         let strict = ranking_decrease_proposition(&post[pivot], &pre[pivot], &components[pivot])?;
@@ -3192,29 +3715,29 @@ pub(super) fn ranking_lexicographic_decrease_proposition(
 }
 
 /// The display form of one `decreases` component, for bundle member contexts.
-pub(super) fn c_ranking_measure_display(measure: &CRankingComponent) -> String {
+pub(super) fn ranking_measure_display(measure: &RankingComponent) -> String {
     match measure {
-        CRankingComponent::CExpression(expression) => termination_measure_display(expression),
+        RankingComponent::ProgramExpression(expression) => termination_measure_display(expression),
         // A pure component is shown as it was declared: its lowered form is a
         // specification tree with no source spelling of its own.
-        CRankingComponent::Pure { source, .. } | CRankingComponent::PureInteger { source, .. } => {
+        RankingComponent::Pure { source, .. } | RankingComponent::PureInteger { source, .. } => {
             source.clone()
         }
     }
 }
 
 /// The display form of a whole `decreases` clause.
-pub(super) fn c_ranking_measures_display(measures: &[CRankingComponent]) -> String {
-    join_measure_components(measures.iter().map(c_ranking_measure_display))
+pub(super) fn ranking_measures_display(measures: &[RankingComponent]) -> String {
+    join_measure_components(measures.iter().map(ranking_measure_display))
 }
 
 /// The identity spelling of one `decreases` component: what a pure
 /// component's written source is built from and compared with (see
 /// [`termination_measure_key`]).
-pub(super) fn c_ranking_measure_key(measure: &CRankingComponent) -> String {
+pub(super) fn ranking_measure_key(measure: &RankingComponent) -> String {
     match measure {
-        CRankingComponent::CExpression(expression) => termination_measure_key(expression),
-        CRankingComponent::Pure { source, .. } | CRankingComponent::PureInteger { source, .. } => {
+        RankingComponent::ProgramExpression(expression) => termination_measure_key(expression),
+        RankingComponent::Pure { source, .. } | RankingComponent::PureInteger { source, .. } => {
             source.clone()
         }
     }
@@ -3226,23 +3749,20 @@ pub(super) fn c_ranking_measure_key(measure: &CRankingComponent) -> String {
 /// name) resolves at the loop head to the value it stands for and is carried
 /// as a pure component under its written spelling, while the plan, built from
 /// the written clause before any proof runs, reads that spelling as C. As the
-/// `CRankingMeasureKey` documentation explains, this comparison identifies a
+/// `RankingMeasureKey` documentation explains, this comparison identifies a
 /// declaration; the termination evidence is the certified back-edge bundle.
 fn loop_measures_name_same_declaration(
-    certified: &CLoopTerminationMeasure,
-    planned: &CLoopTerminationMeasure,
+    certified: &LoopTerminationMeasure,
+    planned: &LoopTerminationMeasure,
 ) -> bool {
     match (certified, planned) {
-        (
-            CLoopTerminationMeasure::Ranking(certified),
-            CLoopTerminationMeasure::Ranking(planned),
-        ) => {
+        (LoopTerminationMeasure::Ranking(certified), LoopTerminationMeasure::Ranking(planned)) => {
             certified.len() == planned.len()
                 && certified.iter().zip(planned).all(|(certified, planned)| {
                     match (certified, planned) {
                         (
-                            CRankingMeasureKey::Pure(source),
-                            CRankingMeasureKey::CExpression(written),
+                            RankingMeasureKey::Pure(source),
+                            RankingMeasureKey::ProgramExpression(written),
                         ) => *source == termination_measure_key(written),
                         (certified, planned) => certified == planned,
                     }
@@ -3253,17 +3773,17 @@ fn loop_measures_name_same_declaration(
 }
 
 /// The display form of one loop's declared measure, for plan diagnostics.
-fn loop_termination_measure_display(measure: &CLoopTerminationMeasure) -> String {
+fn loop_termination_measure_display(measure: &LoopTerminationMeasure) -> String {
     match measure {
-        CLoopTerminationMeasure::Ranking(measures) => {
+        LoopTerminationMeasure::Ranking(measures) => {
             join_measure_components(measures.iter().map(|measure| match measure {
-                CRankingMeasureKey::CExpression(expression) => {
+                RankingMeasureKey::ProgramExpression(expression) => {
                     termination_measure_display(expression)
                 }
-                CRankingMeasureKey::Pure(source) => source.clone(),
+                RankingMeasureKey::Pure(source) => source.clone(),
             }))
         }
-        CLoopTerminationMeasure::Structural(binder) => binder.clone(),
+        LoopTerminationMeasure::Structural(binder) => binder.clone(),
     }
 }
 
@@ -3279,26 +3799,39 @@ fn join_measure_components(components: impl Iterator<Item = String>) -> String {
 /// The function's loops in the order `check_loops` numbers them: a loop
 /// before the loops in its body, then the rest in source order. One walk,
 /// so looking up every verified loop rule costs the function once.
-fn loops_in_order(statement: &CStatement) -> Vec<&CStatement> {
+#[cfg(test)]
+fn loops_in_order(statement: &ProgramStatement) -> Vec<&ProgramStatement> {
     let mut loops = Vec::new();
     collect_loops_in_order(statement, &mut loops);
     loops
 }
 
-fn collect_loops_in_order<'a>(statement: &'a CStatement, loops: &mut Vec<&'a CStatement>) {
+#[cfg(test)]
+fn collect_loops_in_order<'a>(
+    statement: &'a ProgramStatement,
+    loops: &mut Vec<&'a ProgramStatement>,
+) {
     charge_termination_work(1);
     match statement {
-        CStatement::While { body, .. } => {
+        ProgramStatement::Loop {
+            test: loop_test,
+            update,
+            body,
+            ..
+        } => {
+            let test = loop_test.source_region();
             loops.push(statement);
-            collect_loops_in_order(body, loops);
+            for region in program_loop_regions(body, update.as_deref(), test) {
+                collect_loops_in_order(region, loops);
+            }
         }
-        CStatement::Seq(statements) => {
+        ProgramStatement::Seq(statements) => {
             charge_seq_spine(statements);
             for statement in statements.iter() {
                 collect_loops_in_order(statement, loops);
             }
         }
-        CStatement::If {
+        ProgramStatement::If {
             then_branch,
             else_branch,
             ..
@@ -3306,43 +3839,51 @@ fn collect_loops_in_order<'a>(statement: &'a CStatement, loops: &mut Vec<&'a CSt
             collect_loops_in_order(then_branch, loops);
             collect_loops_in_order(else_branch, loops);
         }
-        CStatement::Switch { cases, .. } => {
+        ProgramStatement::Switch { cases, .. } => {
             for case in cases {
                 collect_loops_in_order(&case.body, loops);
             }
         }
-        CStatement::TryCatchInt32 {
+        ProgramStatement::TryCatchInt32 {
             try_body, handler, ..
+        }
+        | ProgramStatement::UnwindCleanup {
+            body: try_body,
+            cleanup: handler,
         } => {
             collect_loops_in_order(try_body, loops);
             collect_loops_in_order(handler, loops);
         }
-        CStatement::ForStep { step, .. } => collect_loops_in_order(step, loops),
+
         // Spelled out, as in `check_loops`: the two walks number the same
         // loops only while they descend into the same statements, so a new
         // statement kind must be placed in both.
-        CStatement::Skip
-        | CStatement::EndScalarReference(_)
-        | CStatement::ScalarReferenceScope(_)
-        | CStatement::EndAutomaticLifetimes { .. }
-        | CStatement::Break
-        | CStatement::Continue
-        | CStatement::Goto { .. }
-        | CStatement::Declare { .. }
-        | CStatement::DeclareAggregate { .. }
-        | CStatement::Assign { .. }
-        | CStatement::CallAssign { .. }
-        | CStatement::Call { .. }
-        | CStatement::HeapAllocate { .. }
-        | CStatement::HeapFree { .. }
-        | CStatement::Assert { .. }
-        | CStatement::Throw(_)
-        | CStatement::Return(_)
-        | CStatement::Store { .. }
-        | CStatement::TypedStore { .. }
-        | CStatement::CopyAggregate { .. }
-        | CStatement::InitializeScalarArray { .. }
-        | CStatement::Update { .. } => {}
+        ProgramStatement::ThrowOpaque(_)
+        | ProgramStatement::CreateClosure { .. }
+        | ProgramStatement::Skip
+        | ProgramStatement::EndAutomaticLifetimes { .. }
+        | ProgramStatement::Break
+        | ProgramStatement::Continue
+        | ProgramStatement::Goto { .. }
+        | ProgramStatement::Declare { .. }
+        | ProgramStatement::DeclareAggregate { .. }
+        | ProgramStatement::Assign { .. }
+        | ProgramStatement::CallConstruct { .. }
+        | ProgramStatement::Call { .. }
+        | ProgramStatement::CallResult { .. }
+        | ProgramStatement::HeapAllocate { .. }
+        | ProgramStatement::HeapFree { .. }
+        | ProgramStatement::Assert { .. }
+        | ProgramStatement::StepValue { .. }
+        | ProgramStatement::LoopTest { .. }
+        | ProgramStatement::Throw(_)
+        | ProgramStatement::Return(_)
+        | ProgramStatement::Store { .. }
+        | ProgramStatement::TypedStore { .. }
+        | ProgramStatement::CopyAggregate { .. }
+        | ProgramStatement::InitializeScalarArray { .. }
+        | ProgramStatement::BuiltinConstantP { .. }
+        | ProgramStatement::Update { .. } => {}
     }
 }
 
@@ -3350,19 +3891,19 @@ fn collect_loops_in_order<'a>(statement: &'a CStatement, loops: &mut Vec<&'a CSt
 /// frontier rule may carry nested invariant checks that the partial function
 /// used for contract certification intentionally omits; its executable shape
 /// must still be the exact loop shape from the source body.
-fn same_statement_shape(left: &CStatement, right: &CStatement) -> bool {
+fn same_statement_shape(left: &ProgramStatement, right: &ProgramStatement) -> bool {
     match (left, right) {
-        (CStatement::Seq(left), CStatement::Seq(right)) => {
+        (ProgramStatement::Seq(left), ProgramStatement::Seq(right)) => {
             same_statement_shape(left.first(), right.first())
                 && same_statement_shape(&left.rest(), &right.rest())
         }
         (
-            CStatement::If {
+            ProgramStatement::If {
                 condition: left_condition,
                 then_branch: left_then,
                 else_branch: left_else,
             },
-            CStatement::If {
+            ProgramStatement::If {
                 condition: right_condition,
                 then_branch: right_then,
                 else_branch: right_else,
@@ -3373,29 +3914,29 @@ fn same_statement_shape(left: &CStatement, right: &CStatement) -> bool {
                 && same_statement_shape(left_else, right_else)
         }
         (
-            CStatement::While {
-                condition: left_condition,
-                do_while: left_do_while,
+            ProgramStatement::Loop {
+                test: left_loop_test,
+                update: left_update,
                 body: left_body,
                 ..
             },
-            CStatement::While {
-                condition: right_condition,
-                do_while: right_do_while,
+            ProgramStatement::Loop {
+                test: right_loop_test,
+                update: right_update,
                 body: right_body,
                 ..
             },
         ) => {
-            left_condition == right_condition
-                && left_do_while == right_do_while
+            left_loop_test == right_loop_test
+                && left_update == right_update
                 && same_statement_shape(left_body, right_body)
         }
         (
-            CStatement::Switch {
+            ProgramStatement::Switch {
                 expression: left_expression,
                 cases: left_cases,
             },
-            CStatement::Switch {
+            ProgramStatement::Switch {
                 expression: right_expression,
                 cases: right_cases,
             },
@@ -3406,102 +3947,51 @@ fn same_statement_shape(left: &CStatement, right: &CStatement) -> bool {
                     left.value == right.value && same_statement_shape(&left.body, &right.body)
                 })
         }
-        (
-            CStatement::ForStep {
-                step: left_step,
-                exited_locals: left_locals,
-                continue_after: left_continue,
-            },
-            CStatement::ForStep {
-                step: right_step,
-                exited_locals: right_locals,
-                continue_after: right_continue,
-            },
-        ) => {
-            left_locals == right_locals
-                && left_continue == right_continue
-                && same_statement_shape(left_step, right_step)
-        }
+
         _ => left == right,
     }
 }
 
-/// The declared `decreases` measure each verified loop rule certified.
-///
-/// A rule's loop head carries the measure whose back-edge members its bundle
-/// closed. Matching the rule to the source loop by index and executable shape
-/// is what binds that certification to this function's loop.
+/// Consume the identity and eligible measure retained by each successful loop
+/// producer. No source reconstruction or measure checking takes place here.
 fn verified_loop_ranking_measures(
-    function_name: &str,
-    source_body: &CStatement,
-    rules: &[CVerifiedLoopRule],
-) -> Result<(BTreeMap<usize, CLoopTerminationMeasure>, BTreeSet<usize>), CTerminationError> {
-    let mut certified: BTreeMap<usize, CLoopTerminationMeasure> = BTreeMap::new();
+    rules: &[VerifiedLoopRule],
+) -> (
+    BTreeMap<usize, Vec<LoopTerminationMeasure>>,
+    BTreeSet<usize>,
+) {
+    let mut certified: BTreeMap<usize, Vec<LoopTerminationMeasure>> = BTreeMap::new();
     let mut unranked = BTreeSet::new();
-    let loops = loops_in_order(source_body);
-    let addressed = address_taken_locals(source_body);
     for rule in rules {
-        let Some(index) = rule.loop_index else {
+        charge_termination_work(1);
+        let Some(evidence) = &rule.loop_evidence else {
             continue;
         };
-        let Some(&source_loop) = loops.get(index) else {
-            return Err(error(format!(
-                "verified loop rule for `{function_name}` refers to nonexistent loop {index}"
-            )));
-        };
-        if !same_statement_shape(source_loop, &rule.loop_statement) {
-            return Err(error(format!(
-                "verified loop rule for `{function_name}` does not match loop {index}'s source shape"
-            )));
-        }
-        let CStatement::While {
-            ranking_measures,
-            structural_measure,
-            ..
-        } = &rule.loop_statement
-        else {
-            return Err(error(format!(
-                "verified loop rule for `{function_name}` is not a while loop"
-            )));
-        };
-        for component in ranking_measures {
-            reject_address_escaped_ranking_component(function_name, component, &addressed)?;
-        }
-        let measure = match structural_measure {
-            Some(binder) => CLoopTerminationMeasure::Structural(binder.clone()),
-            None if ranking_measures.is_empty() => {
-                unranked.insert(index);
-                continue;
+        match &evidence.measure {
+            Some(measure) => certified
+                .entry(evidence.index)
+                .or_default()
+                .push(measure.clone()),
+            None => {
+                unranked.insert(evidence.index);
             }
-            None => CLoopTerminationMeasure::Ranking(
-                ranking_measures
-                    .iter()
-                    .map(CRankingComponent::key)
-                    .collect(),
-            ),
-        };
-        if let Some(existing) = certified.get(&index) {
-            if existing != &measure {
-                return Err(error(format!(
-                    "verified loop rules for `{function_name}` disagree on loop {index} `decreases`"
-                )));
-            }
-        } else {
-            certified.insert(index, measure);
         }
     }
-    // Termination needs every summarized path to carry a ranking proof. A
-    // ranked sibling cannot stand in for an unranked execution of this loop.
+    // Every summarized strategy must carry a ranking proof.
     for index in &unranked {
         certified.remove(index);
     }
-    Ok((certified, unranked))
+    (certified, unranked)
 }
 
-fn ranking_affine_form(term: &Bitvector32Term) -> (BTreeMap<Bitvector32Term, i64>, i64) {
+fn ranking_affine_form(
+    term: &OldMachineTerm,
+) -> (BTreeMap<crate::kernel::StoredMachineTerm, i64>, i64) {
     match term {
-        Bitvector32Term::Constant(value) => (BTreeMap::new(), i64::from(*value as i32)),
-        Bitvector32Term::Add(left, right) => {
+        literal_word if let Some(value) = &literal_word.written_word32_bits() => {
+            (BTreeMap::new(), i64::from(constant_u32(*value) as i32))
+        }
+        binary_term!(Int32, Add, left, right) => {
             let (mut terms, constant) = ranking_affine_form(left);
             let (right_terms, right_constant) = ranking_affine_form(right);
             let constant = constant.saturating_add(right_constant);
@@ -3519,7 +4009,7 @@ fn ranking_affine_form(term: &Bitvector32Term) -> (BTreeMap<Bitvector32Term, i64
             }
             (terms, constant)
         }
-        Bitvector32Term::Subtract(left, right) => {
+        binary_term!(Int32, Subtract, left, right) => {
             let (mut terms, constant) = ranking_affine_form(left);
             let (right_terms, right_constant) = ranking_affine_form(right);
             let constant = constant.saturating_sub(right_constant);
@@ -3537,7 +4027,7 @@ fn ranking_affine_form(term: &Bitvector32Term) -> (BTreeMap<Bitvector32Term, i64
             }
             (terms, constant)
         }
-        Bitvector32Term::Multiply(left, right) => {
+        binary_term!(Int32, Multiply, left, right) => {
             let left_constant = left.as_const().map(|value| i64::from(value as i32));
             let right_constant = right.as_const().map(|value| i64::from(value as i32));
             if let Some(constant) = left_constant {
@@ -3562,59 +4052,68 @@ fn ranking_affine_form(term: &Bitvector32Term) -> (BTreeMap<Bitvector32Term, i64
                 )
             } else {
                 let mut atom = BTreeMap::new();
-                atom.insert(term.clone(), 1);
+                atom.insert(crate::kernel::StoredMachineTerm::from(term.clone()), 1);
                 (atom, 0)
             }
         }
         _ => {
             let mut atom = BTreeMap::new();
-            atom.insert(term.clone(), 1);
+            atom.insert(crate::kernel::StoredMachineTerm::from(term.clone()), 1);
             (atom, 0)
         }
     }
 }
 
-fn canonical_ranking_term(term: &Bitvector32Term) -> Bitvector32Term {
+fn canonical_ranking_term(term: &OldMachineTerm) -> OldMachineTerm {
     let (terms, constant) = ranking_affine_form(term);
-    let mut result = Bitvector32Term::Constant(0);
+    let mut result = OldMachineTerm::constant(0);
     for (term, coefficient) in terms {
         let magnitude = coefficient.unsigned_abs();
+        let term = term.old_form().clone();
         let factor = if magnitude == 1 {
             term
         } else {
-            Bitvector32Term::multiply(Bitvector32Term::Constant(magnitude as u32), term)
+            OldMachineTerm::multiply(OldMachineTerm::constant(magnitude as u32), term)
         };
         result = if coefficient < 0 {
-            Bitvector32Term::subtract(result, factor)
+            OldMachineTerm::subtract(result, factor)
         } else {
-            Bitvector32Term::add(result, factor)
+            OldMachineTerm::add(result, factor)
         };
     }
     if constant < 0 {
-        Bitvector32Term::subtract(
+        OldMachineTerm::subtract(
             result,
-            Bitvector32Term::Constant(constant.unsigned_abs() as u32),
+            OldMachineTerm::constant(constant.unsigned_abs() as u32),
         )
     } else {
-        Bitvector32Term::add(result, Bitvector32Term::Constant(constant as u32))
+        OldMachineTerm::add(result, OldMachineTerm::constant(constant as u32))
     }
 }
 
 /// Every loop of `statement`, in the order `check_loops` numbers them.
-fn collect_loops<'a>(statement: &'a CStatement, loops: &mut Vec<&'a CStatement>) {
+fn collect_loops<'a>(statement: &'a ProgramStatement, loops: &mut Vec<&'a ProgramStatement>) {
     charge_termination_work(1);
     match statement {
-        CStatement::While { body, .. } => {
+        ProgramStatement::Loop {
+            test: loop_test,
+            update,
+            body,
+            ..
+        } => {
+            let test = loop_test.source_region();
             loops.push(statement);
-            collect_loops(body, loops);
+            for region in program_loop_regions(body, update.as_deref(), test) {
+                collect_loops(region, loops);
+            }
         }
-        CStatement::Seq(statements) => {
+        ProgramStatement::Seq(statements) => {
             charge_seq_spine(statements);
             for statement in statements.iter() {
                 collect_loops(statement, loops);
             }
         }
-        CStatement::If {
+        ProgramStatement::If {
             then_branch,
             else_branch,
             ..
@@ -3622,40 +4121,47 @@ fn collect_loops<'a>(statement: &'a CStatement, loops: &mut Vec<&'a CStatement>)
             collect_loops(then_branch, loops);
             collect_loops(else_branch, loops);
         }
-        CStatement::TryCatchInt32 {
+        ProgramStatement::TryCatchInt32 {
             try_body, handler, ..
+        }
+        | ProgramStatement::UnwindCleanup {
+            body: try_body,
+            cleanup: handler,
         } => {
             collect_loops(try_body, loops);
             collect_loops(handler, loops);
         }
-        CStatement::Switch { cases, .. } => {
+        ProgramStatement::Switch { cases, .. } => {
             for case in cases {
                 collect_loops(&case.body, loops);
             }
         }
-        CStatement::ForStep { step, .. } => collect_loops(step, loops),
-        CStatement::Skip
-        | CStatement::EndScalarReference(_)
-        | CStatement::ScalarReferenceScope(_)
-        | CStatement::EndAutomaticLifetimes { .. }
-        | CStatement::Break
-        | CStatement::Continue
-        | CStatement::Goto { .. }
-        | CStatement::Declare { .. }
-        | CStatement::DeclareAggregate { .. }
-        | CStatement::Assign { .. }
-        | CStatement::CallAssign { .. }
-        | CStatement::Call { .. }
-        | CStatement::HeapAllocate { .. }
-        | CStatement::HeapFree { .. }
-        | CStatement::Assert { .. }
-        | CStatement::Throw(_)
-        | CStatement::Return(_)
-        | CStatement::Store { .. }
-        | CStatement::TypedStore { .. }
-        | CStatement::CopyAggregate { .. }
-        | CStatement::InitializeScalarArray { .. }
-        | CStatement::Update { .. } => {}
+        ProgramStatement::ThrowOpaque(_)
+        | ProgramStatement::CreateClosure { .. }
+        | ProgramStatement::BuiltinConstantP { .. }
+        | ProgramStatement::Skip
+        | ProgramStatement::EndAutomaticLifetimes { .. }
+        | ProgramStatement::Break
+        | ProgramStatement::Continue
+        | ProgramStatement::Goto { .. }
+        | ProgramStatement::Declare { .. }
+        | ProgramStatement::DeclareAggregate { .. }
+        | ProgramStatement::Assign { .. }
+        | ProgramStatement::CallConstruct { .. }
+        | ProgramStatement::Call { .. }
+        | ProgramStatement::CallResult { .. }
+        | ProgramStatement::HeapAllocate { .. }
+        | ProgramStatement::HeapFree { .. }
+        | ProgramStatement::Assert { .. }
+        | ProgramStatement::StepValue { .. }
+        | ProgramStatement::LoopTest { .. }
+        | ProgramStatement::Throw(_)
+        | ProgramStatement::Return(_)
+        | ProgramStatement::Store { .. }
+        | ProgramStatement::TypedStore { .. }
+        | ProgramStatement::CopyAggregate { .. }
+        | ProgramStatement::InitializeScalarArray { .. }
+        | ProgramStatement::Update { .. } => {}
     }
 }
 
@@ -3679,11 +4185,11 @@ fn collect_loops<'a>(statement: &'a CStatement, loops: &mut Vec<&'a CStatement>)
 /// `Verify`, it may have been summarized, and nothing is granted. Nothing is
 /// granted either unless the certified body's loops are the source body's
 /// loops, shape for shape, since the indices name source loops.
-fn loops_executed_to_exit(
-    function: &CFunction,
-    loop_semantics: CLoopSemantics,
+fn independent_loop_exit_evidence(
+    function: &ProgramFunction,
+    loop_semantics: LoopSemantics,
     ruled_loops: &BTreeSet<usize>,
-) -> BTreeSet<usize> {
+) -> Arc<loop_evidence::ConcreteLoopExits> {
     let source_body = if contains_natural_control_loop(function.body()) {
         function.body()
     } else {
@@ -3699,16 +4205,16 @@ fn loops_executed_to_exit(
             .zip(&certified_loops)
             .any(|(source, certified)| !same_statement_shape(source, certified))
     {
-        return BTreeSet::new();
+        return loop_evidence::ConcreteLoopExits::independent(source_loops.len(), BTreeSet::new());
     }
-    certified_loops
+    let concrete = certified_loops
         .iter()
         .enumerate()
         .filter(|(index, certified)| {
             if ruled_loops.contains(index) {
                 return false;
             }
-            let CStatement::While {
+            let ProgramStatement::Loop {
                 invariant,
                 invariant_checks,
                 effect_checks,
@@ -3733,36 +4239,82 @@ fn loops_executed_to_exit(
             }
             effect_checks
                 .iter()
-                .all(|check| check.origin() == CLoopEffectOrigin::InheritedResourceDerived)
-                && loop_semantics == CLoopSemantics::ApplyVerifiedRules
+                .all(|check| check.origin() == LoopEffectOrigin::InheritedResourceDerived)
+                && loop_semantics == LoopSemantics::ApplyVerifiedRules
         })
         .map(|(index, _)| index)
+        .collect();
+    loop_evidence::ConcreteLoopExits::independent(source_loops.len(), concrete)
+}
+
+/// Independent API inputs have no ordinary body owner. Adapt those inputs
+/// before generating the proof; an owned rule's retained authority is consumed
+/// directly and never compared with source again.
+pub(in crate::kernel) fn prepare_independent_loop_exits(
+    rules: &[VerifiedFunctionRule],
+    summaries: &BTreeMap<String, Vec<VerifiedLoopRule>>,
+) -> Vec<VerifiedFunctionRule> {
+    rules
+        .iter()
+        .map(|rule| {
+            charge_termination_work(1);
+            let mut rule = rule.clone();
+            if rule.concrete_loop_exits.is_none() {
+                let summarized = summaries
+                    .get(rule.function.name())
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|rule| rule.loop_evidence.as_ref().map(|evidence| evidence.index))
+                    .collect();
+                rule.concrete_loop_exits = Some(independent_loop_exit_evidence(
+                    &rule.function,
+                    rule.loop_semantics,
+                    &summarized,
+                ));
+            }
+            rule
+        })
         .collect()
 }
 
-fn contains_natural_control_loop(statement: &CStatement) -> bool {
+#[cfg(test)]
+fn loops_executed_to_exit(
+    function: &ProgramFunction,
+    semantics: LoopSemantics,
+    rules: &BTreeSet<usize>,
+) -> BTreeSet<usize> {
+    independent_loop_exit_evidence(function, semantics, rules)
+        .concrete
+        .clone()
+}
+
+fn contains_natural_control_loop(statement: &ProgramStatement) -> bool {
     match statement {
-        CStatement::While {
+        ProgramStatement::Loop {
             backedge_target: Some(_),
             ..
         } => true,
-        CStatement::Seq(statements) => statements
+        ProgramStatement::Seq(statements) => statements
             .iter()
             .any(|statement| contains_natural_control_loop(statement)),
-        CStatement::If {
+        ProgramStatement::If {
             then_branch,
             else_branch,
             ..
         } => {
             contains_natural_control_loop(then_branch) || contains_natural_control_loop(else_branch)
         }
-        CStatement::TryCatchInt32 {
+        ProgramStatement::TryCatchInt32 {
             try_body, handler, ..
+        }
+        | ProgramStatement::UnwindCleanup {
+            body: try_body,
+            cleanup: handler,
         } => contains_natural_control_loop(try_body) || contains_natural_control_loop(handler),
-        CStatement::Switch { cases, .. } => cases
+        ProgramStatement::Switch { cases, .. } => cases
             .iter()
             .any(|case| contains_natural_control_loop(&case.body)),
-        CStatement::ForStep { step, .. } => contains_natural_control_loop(step),
+
         _ => false,
     }
 }
@@ -3775,166 +4327,156 @@ fn contains_natural_control_loop(statement: &CStatement) -> bool {
 /// This pass proves nothing. A loop's nonnegativity and lexicographic
 /// decrease obligations are members of its `close_invariants` bundle, which
 /// the loop's own verified rule already certified; the rule carries the
-/// declared measure on its loop head, so matching it against the plan is the
-/// whole of the check here.
+/// declared measure on its loop head. Every strategy owns its own ranking;
+/// an optional plan names one of them, without constraining its siblings.
+#[cfg(test)]
 fn check_loops(
-    statement: &CStatement,
-    supplied: &BTreeMap<usize, CLoopTerminationMeasure>,
-    certified: &BTreeMap<usize, CLoopTerminationMeasure>,
+    statement: &ProgramStatement,
+    supplied: &BTreeMap<usize, LoopTerminationMeasure>,
+    certified: &BTreeMap<usize, Vec<LoopTerminationMeasure>>,
     function_name: &str,
     next_index: &mut usize,
     unranked: &mut Vec<usize>,
-) -> Result<(), CTerminationError> {
+) -> Result<(), TerminationError> {
+    visit_loop_obligations(statement, next_index, &mut |index| {
+        prove_loop_obligation(index, supplied, certified, function_name, unranked)
+    })
+}
+
+/// Allocate source loop identities in the existing order, without checking a
+/// ranking proof. Children precede their parent in proof execution order.
+fn visit_loop_obligations(
+    statement: &ProgramStatement,
+    next_index: &mut usize,
+    visit: &mut impl FnMut(usize) -> Result<(), TerminationError>,
+) -> Result<(), TerminationError> {
     charge_termination_work(1);
     match statement {
-        CStatement::Seq(statements) => {
-            check_loops(
-                statements.first(),
-                supplied,
-                certified,
-                function_name,
-                next_index,
-                unranked,
-            )?;
-            check_loops(
-                &statements.rest(),
-                supplied,
-                certified,
-                function_name,
-                next_index,
-                unranked,
-            )
+        ProgramStatement::Seq(statements) => {
+            visit_loop_obligations(statements.first(), next_index, visit)?;
+            visit_loop_obligations(&statements.rest(), next_index, visit)
         }
-        CStatement::If {
+        ProgramStatement::If {
             then_branch,
             else_branch,
             ..
         } => {
-            check_loops(
-                then_branch,
-                supplied,
-                certified,
-                function_name,
-                next_index,
-                unranked,
-            )?;
-            check_loops(
-                else_branch,
-                supplied,
-                certified,
-                function_name,
-                next_index,
-                unranked,
-            )
+            visit_loop_obligations(then_branch, next_index, visit)?;
+            visit_loop_obligations(else_branch, next_index, visit)
         }
-        CStatement::TryCatchInt32 {
+        ProgramStatement::TryCatchInt32 {
             try_body, handler, ..
-        } => {
-            check_loops(
-                try_body,
-                supplied,
-                certified,
-                function_name,
-                next_index,
-                unranked,
-            )?;
-            check_loops(
-                handler,
-                supplied,
-                certified,
-                function_name,
-                next_index,
-                unranked,
-            )
         }
-        CStatement::While { body, .. } => {
+        | ProgramStatement::UnwindCleanup {
+            body: try_body,
+            cleanup: handler,
+        } => {
+            visit_loop_obligations(try_body, next_index, visit)?;
+            visit_loop_obligations(handler, next_index, visit)
+        }
+        ProgramStatement::Loop {
+            test: loop_test,
+            update,
+            body,
+            ..
+        } => {
+            let test = loop_test.source_region();
             let index = *next_index;
             *next_index += 1;
-            check_loops(
-                body,
-                supplied,
-                certified,
-                function_name,
-                next_index,
-                unranked,
-            )?;
-            // Frontier-local proofs already certify their ranking components on
-            // the exact source loop. They need no speculative syntax-order
-            // plan; explicit plans remain demands checked against that rule.
-            let Some(measures) = supplied.get(&index).or_else(|| certified.get(&index)) else {
-                unranked.push(index);
-                return Ok(());
-            };
-            if matches!(measures, CLoopTerminationMeasure::Ranking(components) if components.is_empty())
-            {
-                return Err(error(format!(
-                    "loop {index} has an empty termination measure"
-                )));
+            for region in program_loop_regions(body, update.as_deref(), test) {
+                visit_loop_obligations(region, next_index, visit)?;
             }
-            match certified.get(&index) {
-                Some(checked) if loop_measures_name_same_declaration(checked, measures) => Ok(()),
-                Some(checked) => Err(error(format!(
-                    "loop {index} in `{function_name}` was certified for `{}`, not the planned `{}`",
-                    loop_termination_measure_display(checked),
-                    loop_termination_measure_display(measures)
-                ))),
-                None => Err(error(format!(
-                    "loop {index} in `{function_name}` has no verified loop rule carrying its \
-                     `decreases` measure, so its back-edge ranking obligations were never checked"
-                ))),
-            }
+            visit(index)
         }
-        CStatement::Switch { cases, .. } => {
+        ProgramStatement::Switch { cases, .. } => {
             for case in cases {
-                check_loops(
-                    &case.body,
-                    supplied,
-                    certified,
-                    function_name,
-                    next_index,
-                    unranked,
-                )?;
+                visit_loop_obligations(&case.body, next_index, visit)?;
             }
             Ok(())
         }
-        CStatement::ForStep { step, .. } => check_loops(
-            step,
-            supplied,
-            certified,
-            function_name,
-            next_index,
-            unranked,
-        ),
-        CStatement::Skip
-        | CStatement::EndScalarReference(_)
-        | CStatement::ScalarReferenceScope(_)
-        | CStatement::EndAutomaticLifetimes { .. }
-        | CStatement::Break
-        | CStatement::Continue
-        | CStatement::Goto { .. }
-        | CStatement::Declare { .. }
-        | CStatement::DeclareAggregate { .. }
-        | CStatement::Assign { .. }
-        | CStatement::CallAssign { .. }
-        | CStatement::Call { .. }
-        | CStatement::HeapAllocate { .. }
-        | CStatement::HeapFree { .. }
-        | CStatement::Assert { .. }
-        | CStatement::Throw(_)
-        | CStatement::Return(_)
-        | CStatement::Store { .. }
-        | CStatement::TypedStore { .. }
-        | CStatement::CopyAggregate { .. }
-        | CStatement::InitializeScalarArray { .. }
-        | CStatement::Update { .. } => Ok(()),
+        ProgramStatement::ThrowOpaque(_)
+        | ProgramStatement::CreateClosure { .. }
+        | ProgramStatement::BuiltinConstantP { .. }
+        | ProgramStatement::Skip
+        | ProgramStatement::EndAutomaticLifetimes { .. }
+        | ProgramStatement::Break
+        | ProgramStatement::Continue
+        | ProgramStatement::Goto { .. }
+        | ProgramStatement::Declare { .. }
+        | ProgramStatement::DeclareAggregate { .. }
+        | ProgramStatement::Assign { .. }
+        | ProgramStatement::CallConstruct { .. }
+        | ProgramStatement::Call { .. }
+        | ProgramStatement::CallResult { .. }
+        | ProgramStatement::HeapAllocate { .. }
+        | ProgramStatement::HeapFree { .. }
+        | ProgramStatement::Assert { .. }
+        | ProgramStatement::StepValue { .. }
+        | ProgramStatement::LoopTest { .. }
+        | ProgramStatement::Throw(_)
+        | ProgramStatement::Return(_)
+        | ProgramStatement::Store { .. }
+        | ProgramStatement::TypedStore { .. }
+        | ProgramStatement::CopyAggregate { .. }
+        | ProgramStatement::InitializeScalarArray { .. }
+        | ProgramStatement::Update { .. } => Ok(()),
+    }
+}
+
+/// Discharge one previously generated loop-ranking requirement.
+fn prove_loop_obligation(
+    index: usize,
+    supplied: &BTreeMap<usize, LoopTerminationMeasure>,
+    certified: &BTreeMap<usize, Vec<LoopTerminationMeasure>>,
+    function_name: &str,
+    unranked: &mut Vec<usize>,
+) -> Result<(), TerminationError> {
+    charge_termination_work(1);
+    // Frontier-local proofs already certify their ranking components on
+    // the exact source loop. They need no speculative syntax-order
+    // plan; explicit plans remain demands checked against that rule.
+    let Some(measures) = supplied
+        .get(&index)
+        .or_else(|| certified.get(&index)?.first())
+    else {
+        unranked.push(index);
+        return Ok(());
+    };
+    if matches!(measures, LoopTerminationMeasure::Ranking(components) if components.is_empty()) {
+        return Err(error(format!(
+            "loop {index} has an empty termination measure"
+        )));
+    }
+    match certified.get(&index) {
+        Some(checked)
+            if checked.iter().any(|owned| {
+                charge_termination_work(1);
+                loop_measures_name_same_declaration(owned, measures)
+            }) =>
+        {
+            Ok(())
+        }
+        Some(checked) => Err(error(format!(
+            "loop {index} in `{function_name}` was certified for `{}`, not the planned `{}`",
+            checked
+                .iter()
+                .map(loop_termination_measure_display)
+                .collect::<Vec<_>>()
+                .join("` or `"),
+            loop_termination_measure_display(measures)
+        ))),
+        None => Err(error(format!(
+            "loop {index} in `{function_name}` has no verified loop rule carrying its \
+             `decreases` measure, so its back-edge ranking obligations were never checked"
+        ))),
     }
 }
 
 /// Union each shared dependency set once at a certification boundary. Missing
 /// evidence is contagious: it must never be interpreted as an empty call set.
 pub(in crate::kernel) fn merge_checked_callees<'a>(
-    sets: impl IntoIterator<Item = Option<&'a Arc<BTreeSet<String>>>>,
-) -> Option<Arc<BTreeSet<String>>> {
+    sets: impl IntoIterator<Item = Option<&'a Arc<BTreeSet<CallDependency>>>>,
+) -> Option<Arc<BTreeSet<CallDependency>>> {
     let mut unique = BTreeMap::new();
     for set in sets {
         charge_termination_work(1);
@@ -3962,24 +4504,25 @@ pub(in crate::kernel) fn merge_checked_callees<'a>(
 /// parameter or local, so such a call goes through that object. Resolving it
 /// to the function would hand the call that function's ranking proof, so it is
 /// left unranked, which is the treatment every indirect call gets.
-fn termination_callees(function: &CFunction) -> BTreeSet<String> {
+pub(in crate::kernel) fn termination_callees(
+    function: &ProgramFunction,
+) -> BTreeSet<CallDependency> {
     let mut found = BTreeSet::new();
     statement_calls(&function.source_body, &mut found);
     classify_termination_callees(function, found.into_iter())
 }
 
 fn classify_termination_callees(
-    function: &CFunction,
-    found: impl Iterator<Item = String>,
-) -> BTreeSet<String> {
+    function: &ProgramFunction,
+    found: impl Iterator<Item = CallDependency>,
+) -> BTreeSet<CallDependency> {
     let objects = function_object_names(function);
     found
-        .map(|callee| {
-            if objects.contains(&callee) {
-                format!("{callee}#indirect")
-            } else {
-                callee
+        .map(|callee| match callee {
+            CallDependency::Named(name) if objects.contains(&name) => {
+                format!("{name}#indirect").into()
             }
+            _ => callee,
         })
         .collect()
 }
@@ -3994,13 +4537,13 @@ fn classify_termination_callees(
 /// such a contract is this function's own admission that a pointer call of
 /// its may not return, read from its own clauses with work linear in them.
 fn diverging_contract_objects(
-    function: &CFunction,
+    function: &ProgramFunction,
     diverging_contracts: &BTreeSet<String>,
-) -> BTreeMap<String, String> {
+) -> BTreeMap<BindingName, String> {
     fn collect(
         requirement: &SpecProposition,
         diverging_contracts: &BTreeSet<String>,
-        found: &mut BTreeMap<String, String>,
+        found: &mut BTreeMap<BindingName, String>,
     ) {
         charge_termination_work(1);
         match requirement {
@@ -4011,7 +4554,7 @@ fn diverging_contract_objects(
             SpecProposition::Predicate {
                 name, arguments, ..
             } => {
-                let Some(contract) = CFunctionContract::surface_name_from_predicate(name) else {
+                let Some(contract) = FunctionContract::surface_name_from_predicate(name) else {
                     return;
                 };
                 if !diverging_contracts.contains(contract) {
@@ -4020,8 +4563,8 @@ fn diverging_contract_objects(
                 // The function value comes first; any values after it fix
                 // the contract's value parameters.
                 let [
-                    SpecPredicateArgument::Value(SpecExpression::CExpression(
-                        CExpression::Variable(object),
+                    SpecPredicateArgument::Value(SpecExpression::ProgramExpression(
+                        ProgramExpression::Variable(object),
                     )),
                     ..,
                 ] = arguments.as_slice()
@@ -4045,29 +4588,37 @@ fn diverging_contract_objects(
 }
 
 /// The function a pointer value names, if it names one.
-fn value_function_address(value: &CValue) -> Option<&str> {
-    let CValue::Pointer(pointer) = value else {
+fn value_function_address(value: &ProgramValue) -> Option<&str> {
+    let ProgramValue::Pointer(pointer) = value else {
         return None;
     };
-    match &pointer.pointer().block {
-        PointerBlock::Function(name) => Some(name),
+    pointer_function_address(pointer)
+}
+
+fn pointer_function_address(pointer: &Pointer) -> Option<&str> {
+    match &pointer.address().base {
+        AddressBase::Function(name) => Some(name),
         _ => None,
     }
 }
 
-fn expression_function_addresses(expression: &CExpression, taken: &mut BTreeSet<String>) {
-    use CExpression::*;
+fn expression_function_addresses(expression: &ProgramExpression, taken: &mut BTreeSet<String>) {
+    use ProgramExpression::*;
     match expression {
+        StringLiteral(_) => {}
         FunctionAddress(name) => {
             taken.insert(name.clone());
         }
         Value(value) => {
-            if let Some(name) = value_function_address(value) {
+            if let Some(pointer) = value.value().pointer()
+                && let AddressBase::Function(name) = &pointer.address().base
+            {
                 taken.insert(name.to_string());
             }
         }
-        Variable(_) => {}
+        Variable(_) | StepResult { .. } => {}
         Cast { expression, .. }
+        | Negate(expression)
         | FloatNegate(expression)
         | FloatClassification { expression, .. }
         | EnumField {
@@ -4076,6 +4627,8 @@ fn expression_function_addresses(expression: &CExpression, taken: &mut BTreeSet<
         | EnumIs {
             value: expression, ..
         }
+        | SliceLength(expression)
+        | SliceData(expression)
         | AddressOf(expression)
         | CheckedObjectAddress(expression)
         | PointerOffsetBytes {
@@ -4098,7 +4651,7 @@ fn expression_function_addresses(expression: &CExpression, taken: &mut BTreeSet<
                 expression_function_addresses(field, taken);
             }
         }
-        Conditional {
+        Ternary {
             condition,
             then_branch,
             else_branch,
@@ -4121,74 +4674,102 @@ fn expression_function_addresses(expression: &CExpression, taken: &mut BTreeSet<
         | Divide(left, right)
         | Remainder(left, right)
         | ShiftLeft(left, right)
+        | RustShiftLeft(left, right)
+        | RustShiftRight(left, right)
         | ShiftRight(left, right)
         | BitwiseAnd(left, right)
         | BitwiseOr(left, right)
         | BitwiseXor(left, right)
-        | Index(left, right) => {
+        | Index(left, right)
+        | SliceFromRawParts {
+            data: left,
+            count: right,
+        } => {
             expression_function_addresses(left, taken);
             expression_function_addresses(right, taken);
         }
     }
 }
 
-fn statement_function_addresses(statement: &CStatement, taken: &mut BTreeSet<String>) {
+fn statement_function_addresses(statement: &ProgramStatement, taken: &mut BTreeSet<String>) {
     charge_termination_work(1);
-    let mut visit = |expression: &CExpression| expression_function_addresses(expression, taken);
+    let mut visit =
+        |expression: &ProgramExpression| expression_function_addresses(expression, taken);
     match statement {
-        CStatement::Skip
-        | CStatement::EndScalarReference(_)
-        | CStatement::ScalarReferenceScope(_)
-        | CStatement::EndAutomaticLifetimes { .. }
-        | CStatement::Break
-        | CStatement::Continue
-        | CStatement::Goto { .. }
-        | CStatement::Declare {
-            initializer: None, ..
+        ProgramStatement::ThrowOpaque(_)
+        | ProgramStatement::BuiltinConstantP { .. }
+        | ProgramStatement::Skip
+        | ProgramStatement::EndAutomaticLifetimes { .. }
+        | ProgramStatement::Break
+        | ProgramStatement::Continue
+        | ProgramStatement::Goto { .. }
+        | ProgramStatement::DeclareAggregate { .. } => {}
+        ProgramStatement::Declare {
+            initializer,
+            zero_fill,
+            ..
+        } => {
+            for expression in initializer
+                .iter()
+                .chain(zero_fill.iter().flat_map(ZeroFill::expressions))
+            {
+                visit(expression);
+            }
         }
-        | CStatement::DeclareAggregate { .. } => {}
-        CStatement::Declare {
-            initializer: Some(expression),
+        ProgramStatement::Assign { expression, .. }
+        | ProgramStatement::Return(expression)
+        | ProgramStatement::Throw(expression) => visit(expression),
+        ProgramStatement::CreateClosure {
+            captures: arguments,
             ..
         }
-        | CStatement::Assign { expression, .. }
-        | CStatement::Return(expression)
-        | CStatement::Throw(expression) => visit(expression),
-        CStatement::CallAssign { arguments, .. } | CStatement::Call { arguments, .. } => {
+        | ProgramStatement::CallConstruct { arguments, .. }
+        | ProgramStatement::Call { arguments, .. }
+        | ProgramStatement::CallResult { arguments, .. } => {
             arguments.iter().for_each(visit);
         }
-        CStatement::HeapAllocate { bytes, .. } => visit(bytes),
-        CStatement::HeapFree { pointer } => visit(pointer),
-        CStatement::Assert { condition, .. } => visit(condition),
-        CStatement::Store { pointer, value } | CStatement::TypedStore { pointer, value, .. } => {
+        ProgramStatement::HeapAllocate { bytes, .. } => visit(bytes),
+        ProgramStatement::HeapFree { pointer } => visit(pointer),
+        ProgramStatement::Assert { condition, .. }
+        | ProgramStatement::LoopTest { condition, .. }
+        | ProgramStatement::StepValue {
+            expression: condition,
+            ..
+        } => visit(condition),
+        ProgramStatement::Store { pointer, value }
+        | ProgramStatement::TypedStore { pointer, value, .. } => {
             visit(pointer);
             visit(value);
         }
-        CStatement::CopyAggregate { target, source, .. }
-        | CStatement::InitializeScalarArray { target, source, .. } => {
+        ProgramStatement::CopyAggregate { target, source, .. }
+        | ProgramStatement::InitializeScalarArray { target, source, .. } => {
             visit(target);
             visit(source);
         }
-        CStatement::Update {
+        ProgramStatement::Update {
             target, operand, ..
         } => {
             visit(target);
             visit(operand);
         }
-        CStatement::ForStep { step, .. } => statement_function_addresses(step, taken),
-        CStatement::Seq(statements) => {
+
+        ProgramStatement::Seq(statements) => {
             charge_seq_spine(statements);
             for statement in statements.iter() {
                 statement_function_addresses(statement, taken);
             }
         }
-        CStatement::TryCatchInt32 {
+        ProgramStatement::TryCatchInt32 {
             try_body, handler, ..
+        }
+        | ProgramStatement::UnwindCleanup {
+            body: try_body,
+            cleanup: handler,
         } => {
             statement_function_addresses(try_body, taken);
             statement_function_addresses(handler, taken);
         }
-        CStatement::If {
+        ProgramStatement::If {
             condition,
             then_branch,
             else_branch,
@@ -4197,13 +4778,26 @@ fn statement_function_addresses(statement: &CStatement, taken: &mut BTreeSet<Str
             statement_function_addresses(then_branch, taken);
             statement_function_addresses(else_branch, taken);
         }
-        CStatement::While {
-            condition, body, ..
+        ProgramStatement::Loop {
+            test: loop_test,
+            update,
+            body,
+            ..
         } => {
-            visit(condition);
+            let condition = loop_test.source_condition();
+            let test = loop_test.source_region();
+            if let Some(condition) = condition {
+                visit(condition);
+            }
             statement_function_addresses(body, taken);
+            if let Some(test) = test {
+                statement_function_addresses(&test.statement, taken);
+            }
+            if let Some(update) = update {
+                statement_function_addresses(update, taken);
+            }
         }
-        CStatement::Switch { expression, cases } => {
+        ProgramStatement::Switch { expression, cases } => {
             visit(expression);
             for case in cases {
                 statement_function_addresses(&case.body, taken);
@@ -4216,7 +4810,7 @@ fn statement_function_addresses(statement: &CStatement, taken: &mut BTreeSet<Str
 /// initial values of the static storage it links, which is where a `const`
 /// callback table names its entries. These are all the ways a function in
 /// the verified set becomes the target of a function pointer.
-fn function_address_taken(function: &CFunction, taken: &mut BTreeSet<String>) {
+fn function_address_taken(function: &ProgramFunction, taken: &mut BTreeSet<String>) {
     statement_function_addresses(&function.source_body, taken);
     let scalars = function
         .global_variables()
@@ -4261,9 +4855,12 @@ fn function_address_taken(function: &CFunction, taken: &mut BTreeSet<String>) {
                 .flat_map(|aggregate| &aggregate.initializers),
         )
         .map(|initializer| &initializer.value);
-    for value in scalars.chain(arrays).chain(aggregates) {
+    for name in scalars
+        .map(|value| value.pointer().and_then(pointer_function_address))
+        .chain(arrays.chain(aggregates).map(value_function_address))
+    {
         charge_termination_work(1);
-        if let Some(name) = value_function_address(value) {
+        if let Some(name) = name {
             taken.insert(name.to_string());
         }
     }
@@ -4278,13 +4875,13 @@ fn function_address_taken(function: &CFunction, taken: &mut BTreeSet<String>) {
 /// verified rule and stays that node; only the contract-less ones are added,
 /// only the ones the verified bodies actually reach, and each is read once.
 type TerminationCallGraph<'a> = (
-    BTreeMap<String, &'a CFunction>,
-    BTreeMap<String, BTreeSet<String>>,
+    BTreeMap<String, &'a ProgramFunction>,
+    BTreeMap<String, BTreeSet<CallDependency>>,
 );
 
 fn termination_call_graph<'a>(
-    partial_rules: &'a [CVerifiedFunctionRule],
-    inline_bodies: &[&'a CFunction],
+    partial_rules: &'a [VerifiedFunctionRule],
+    inline_bodies: &[&'a ProgramFunction],
 ) -> TerminationCallGraph<'a> {
     let mut functions = partial_rules
         .iter()
@@ -4307,7 +4904,7 @@ fn termination_call_graph<'a>(
         .iter()
         .map(|rule| (rule.function.name(), rule.checked_callees.as_ref()))
         .collect::<BTreeMap<_, _>>();
-    let mut calls = BTreeMap::<String, BTreeSet<String>>::new();
+    let mut calls = BTreeMap::<String, BTreeSet<CallDependency>>::new();
     let mut pending = functions.keys().cloned().collect::<Vec<_>>();
     while let Some(name) = pending.pop() {
         charge_termination_work(1);
@@ -4326,10 +4923,13 @@ fn termination_call_graph<'a>(
         };
         if let Some(tactics) = applied_tactics.get(&name) {
             charge_termination_work(tactics.len());
-            found.extend(tactics.iter().cloned());
+            found.extend(tactics.iter().cloned().map(CallDependency::from));
         }
         for callee in &found {
             charge_termination_work(1);
+            let CallDependency::Named(callee) = callee else {
+                continue;
+            };
             if functions.contains_key(callee) {
                 continue;
             }
@@ -4362,91 +4962,19 @@ fn termination_call_graph<'a>(
     (functions, calls)
 }
 
-/// What an expression `decreases` measure asks of the function that declares
-/// it (D6, slice 1: direct self-recursion).
-///
-/// The other two function-level measures are analyses of the body: the
-/// checker walks the recursion paths itself and decides that the named
-/// parameter or resource descends. This one is not. The descent is an
-/// ordinary proof obligation, emitted by the kernel at every application of
-/// this function's contract while this function is being certified, and
-/// discharged in the proof like any other. So the only thing left for this
-/// judgment is to check that those obligations were reachable and complete:
-///
-/// * the certified function's own contract interface carries the measure.
-///   The plan is untrusted and names only a spelling; the interface is what
-///   [`crate::kernel::c_execution_environment_with_recursion_anchor`] reads
-///   to build the anchor, and the certified [`CFunction`] here is the one the
-///   rule was issued for, so a measure present here is a measure that was
-///   anchored. A plan claiming a measure the interface does not carry is a
-///   plan for obligations nobody emitted, and it is refused.
-/// * every recursive edge of this function is a self-call or a call to a
-///   member its own interface names as a recursion peer, and that member
-///   declares an expression measure too. The anchor is read off the same
-///   interface, so a call to a named peer owed the peer's measure below this
-///   function's entry reading; a call to an unnamed member would owe
-///   nothing, and a cycle through it would be certified with no descent, so
-///   it is refused by name. Every member of a component is checked this
-///   way, so every edge of the cycle was ranked, each in the one
-///   lexicographic order all the members' measures share.
-/// * every loop a recursive call sits inside was certified under this function's
-///   anchor. A loop is verified once as its own judgment and then applied as
-///   a summary, so a call the summary swallowed owes nothing at the step that
-///   applies it; what makes it owe the descent is that the loop's own body
-///   was stepped under the anchor. The certified [`CVerifiedLoopRule`] records
-///   which anchor that was — the kernel writes it from the environment the
-///   paths were produced in, and the surface has no way to set it — so this
-///   reads the rule, never the plan, which names only a spelling.
-///
-/// Work is the component's own members and this function's own statement
-/// tree; nothing ambient is scanned.
+/// Remaining expression-recursion proof coverage: every enclosing loop
+/// summary must answer for the function's recursion anchor. The declaration,
+/// peer permissions, and measure-kind authority were established at opening
+/// (`recursion_authority`); this operation does not reread those declarations.
+/// Migrating this source/summary walk to the producers is separate work.
 fn check_expression_measure_recursion(
     name: &str,
     source: &str,
-    function: &CFunction,
+    declaration: &FunctionContractInterface,
+    function: &ProgramFunction,
     recursive_callees: &BTreeSet<String>,
-    plans: &BTreeMap<String, &CFunctionTerminationPlan>,
-    loop_rules: &[CVerifiedLoopRule],
-) -> Result<(), CTerminationError> {
-    if !function.contract_interface().has_call_ranked_recursion() {
-        return Err(error(format!(
-            "the termination plan ranks `{name}` by the expression measure `{source}`, but the \
-             certified `{name}` carries no declared measure, so no recursive call of it owed a \
-             descent obligation"
-        )));
-    }
-    let peers = function.contract_interface().recursion_peers();
-    for callee in recursive_callees {
-        charge_termination_work(1);
-        if callee == name {
-            continue;
-        }
-        if peers
-            .binary_search_by(|peer| peer.as_str().cmp(callee))
-            .is_err()
-        {
-            return Err(error(format!(
-                "`{name}` declares the expression `decreases` measure `{source}` and is in a \
-                 recursive component with `{callee}`, but its certified interface does not name \
-                 `{callee}` as a recursion peer, so a call to `{callee}` would be ranked by \
-                 nothing"
-            )));
-        }
-    }
-    // Every member of a settled component agrees on its measure kind.
-    for member in std::iter::once(name).chain(recursive_callees.iter().map(String::as_str)) {
-        charge_termination_work(1);
-        if !matches!(
-            plans
-                .get(member)
-                .and_then(|plan| plan.recursive_measure.as_ref()),
-            Some(CFunctionTerminationMeasure::Expression(_))
-        ) {
-            return Err(error(
-                "a recursive component cannot mix an expression measure with another measure kind",
-            ));
-        }
-    }
+    loop_rules: &[VerifiedLoopRule],
+) -> Result<(), TerminationError> {
     // A loop is verified once, as its own judgment, and then applied as a
     // summary, so a self-call the summary swallowed owes nothing at the step
     // that applies it. What makes it owe the descent is the loop's own body
@@ -4466,24 +4994,16 @@ fn check_expression_measure_recursion(
         &mut enclosing,
         &mut self_call_loops,
     );
-    let loops = loops_in_order(&function.source_body);
     for index in self_call_loops {
         charge_termination_work(1);
-        // The rule is bound to this source loop the way
-        // `verified_loop_ranking_measures` binds one: by index and executable
-        // shape. Reading the shape here too keeps this check standing on its
-        // own rather than on that later pass's ordering. The loops are
-        // listed once, so each index is a lookup.
-        let source_loop = loops.get(index).copied();
         let anchored = loop_rules.iter().any(|rule| {
-            rule.loop_index == Some(index)
+            rule.loop_evidence
+                .as_ref()
+                .is_some_and(|evidence| evidence.index == index)
                 && rule
                     .recursion_anchor
                     .as_ref()
-                    .is_some_and(|anchor| anchor.ranks(name, function.contract_interface()))
-                && source_loop.is_some_and(|source_loop| {
-                    same_statement_shape(source_loop, &rule.loop_statement)
-                })
+                    .is_some_and(|anchor| anchor.ranks(name, declaration))
         });
         if !anchored {
             return Err(error(format!(
@@ -4500,55 +5020,6 @@ fn check_expression_measure_recursion(
     Ok(())
 }
 
-/// Whether `statement` contains a call to `callee`, at any depth.
-///
-/// Work is the statement tree handed in; nothing outside it is read.
-pub(super) fn statement_calls_function(statement: &CStatement, callee: &str) -> bool {
-    charge_termination_work(1);
-    let both = |left: &CStatement, right: &CStatement| {
-        statement_calls_function(left, callee) || statement_calls_function(right, callee)
-    };
-    match statement {
-        CStatement::Call { function_name, .. } | CStatement::CallAssign { function_name, .. } => {
-            function_name == callee
-        }
-        CStatement::While { body, .. } => statement_calls_function(body, callee),
-        CStatement::Seq(statements) => both(statements.first(), &statements.rest()),
-        CStatement::If {
-            then_branch,
-            else_branch,
-            ..
-        } => both(then_branch, else_branch),
-        CStatement::TryCatchInt32 {
-            try_body, handler, ..
-        } => both(try_body, handler),
-        CStatement::Switch { cases, .. } => cases
-            .iter()
-            .any(|case| statement_calls_function(&case.body, callee)),
-        CStatement::ForStep { step, .. } => statement_calls_function(step, callee),
-        CStatement::Skip
-        | CStatement::EndScalarReference(_)
-        | CStatement::ScalarReferenceScope(_)
-        | CStatement::EndAutomaticLifetimes { .. }
-        | CStatement::Break
-        | CStatement::Continue
-        | CStatement::Goto { .. }
-        | CStatement::Declare { .. }
-        | CStatement::DeclareAggregate { .. }
-        | CStatement::Assign { .. }
-        | CStatement::HeapAllocate { .. }
-        | CStatement::HeapFree { .. }
-        | CStatement::Assert { .. }
-        | CStatement::Throw(_)
-        | CStatement::Return(_)
-        | CStatement::Store { .. }
-        | CStatement::TypedStore { .. }
-        | CStatement::CopyAggregate { .. }
-        | CStatement::InitializeScalarArray { .. }
-        | CStatement::Update { .. } => false,
-    }
-}
-
 /// The source loop indices of every loop in `body` that contains a call to
 /// `callee`, an enclosing loop as well as the innermost one.
 ///
@@ -4560,36 +5031,62 @@ pub(super) fn statement_calls_function(statement: &CStatement, callee: &str) -> 
 /// Work is the statement tree, which is this function's own body; nothing
 /// outside it is read.
 fn self_call_loop_indices(
-    statement: &CStatement,
+    statement: &ProgramStatement,
     callee: &BTreeSet<String>,
     next_index: &mut usize,
     enclosing: &mut Vec<usize>,
     found: &mut BTreeSet<usize>,
 ) {
     charge_termination_work(1);
-    let mut descend = |statement: &CStatement, next_index: &mut usize| {
+    let mut descend = |statement: &ProgramStatement, next_index: &mut usize| {
         self_call_loop_indices(statement, callee, next_index, enclosing, found);
     };
     match statement {
-        CStatement::Call { function_name, .. } | CStatement::CallAssign { function_name, .. } => {
+        ProgramStatement::Call {
+            dispatch: CallDispatch::CppVirtual,
+            ..
+        }
+        | ProgramStatement::CallResult {
+            dispatch: CallDispatch::CppVirtual,
+            ..
+        } => {}
+        ProgramStatement::Call {
+            function_name,
+            dispatch: CallDispatch::Direct,
+            ..
+        }
+        | ProgramStatement::CallResult {
+            function_name,
+            dispatch: CallDispatch::Direct,
+            ..
+        }
+        | ProgramStatement::CallConstruct { function_name, .. } => {
             if callee.contains(function_name) {
                 found.extend(enclosing.iter().copied());
             }
         }
-        CStatement::While { body, .. } => {
+        ProgramStatement::Loop {
+            test: loop_test,
+            update,
+            body,
+            ..
+        } => {
+            let test = loop_test.source_region();
             let index = *next_index;
             *next_index += 1;
             enclosing.push(index);
-            self_call_loop_indices(body, callee, next_index, enclosing, found);
+            for region in program_loop_regions(body, update.as_deref(), test) {
+                self_call_loop_indices(region, callee, next_index, enclosing, found);
+            }
             enclosing.pop();
         }
-        CStatement::Seq(statements) => {
+        ProgramStatement::Seq(statements) => {
             charge_seq_spine(statements);
             for statement in statements.iter() {
                 descend(statement, next_index);
             }
         }
-        CStatement::If {
+        ProgramStatement::If {
             then_branch,
             else_branch,
             ..
@@ -4597,41 +5094,48 @@ fn self_call_loop_indices(
             descend(then_branch, next_index);
             descend(else_branch, next_index);
         }
-        CStatement::TryCatchInt32 {
+        ProgramStatement::TryCatchInt32 {
             try_body, handler, ..
+        }
+        | ProgramStatement::UnwindCleanup {
+            body: try_body,
+            cleanup: handler,
         } => {
             descend(try_body, next_index);
             descend(handler, next_index);
         }
-        CStatement::Switch { cases, .. } => {
+        ProgramStatement::Switch { cases, .. } => {
             for case in cases {
                 descend(&case.body, next_index);
             }
         }
-        CStatement::ForStep { step, .. } => descend(step, next_index),
+
         // Spelled out, as in `loop_at_index` and `check_loops`: these walks
         // number the same loops only while they descend into the same
         // statements, so a new statement kind must be placed in all of them.
-        CStatement::Skip
-        | CStatement::EndScalarReference(_)
-        | CStatement::ScalarReferenceScope(_)
-        | CStatement::EndAutomaticLifetimes { .. }
-        | CStatement::Break
-        | CStatement::Continue
-        | CStatement::Goto { .. }
-        | CStatement::Declare { .. }
-        | CStatement::DeclareAggregate { .. }
-        | CStatement::Assign { .. }
-        | CStatement::HeapAllocate { .. }
-        | CStatement::HeapFree { .. }
-        | CStatement::Assert { .. }
-        | CStatement::Throw(_)
-        | CStatement::Return(_)
-        | CStatement::Store { .. }
-        | CStatement::TypedStore { .. }
-        | CStatement::CopyAggregate { .. }
-        | CStatement::InitializeScalarArray { .. }
-        | CStatement::Update { .. } => {}
+        ProgramStatement::ThrowOpaque(_)
+        | ProgramStatement::CreateClosure { .. }
+        | ProgramStatement::BuiltinConstantP { .. }
+        | ProgramStatement::Skip
+        | ProgramStatement::EndAutomaticLifetimes { .. }
+        | ProgramStatement::Break
+        | ProgramStatement::Continue
+        | ProgramStatement::Goto { .. }
+        | ProgramStatement::Declare { .. }
+        | ProgramStatement::DeclareAggregate { .. }
+        | ProgramStatement::Assign { .. }
+        | ProgramStatement::HeapAllocate { .. }
+        | ProgramStatement::HeapFree { .. }
+        | ProgramStatement::Assert { .. }
+        | ProgramStatement::StepValue { .. }
+        | ProgramStatement::LoopTest { .. }
+        | ProgramStatement::Throw(_)
+        | ProgramStatement::Return(_)
+        | ProgramStatement::Store { .. }
+        | ProgramStatement::TypedStore { .. }
+        | ProgramStatement::CopyAggregate { .. }
+        | ProgramStatement::InitializeScalarArray { .. }
+        | ProgramStatement::Update { .. } => {}
     }
 }
 
@@ -4640,16 +5144,16 @@ fn self_call_loop_indices(
 /// callee outside its own recursive cycle. The members of a cycle share a
 /// height.
 ///
-/// The result is untrusted. [`c_verified_function_termination_rules`] checks
+/// The result is untrusted. The termination check checks
 /// at every call site that the callee is not above its caller, and treats
 /// every call between equal heights as a recursive edge that a declared
 /// measure must rank, so a wrong height can only refuse a function or fail
 /// the check; it cannot certify one. This is Tarjan's algorithm with an
 /// explicit stack, so a call chain as deep as the project is long costs heap
 /// and not machine stack. Work is linear in the nodes and their call edges.
-pub fn c_termination_height_plan(
-    partial_rules: &[CVerifiedFunctionRule],
-    inline_bodies: &[&CFunction],
+pub fn program_termination_height_plan(
+    partial_rules: &[VerifiedFunctionRule],
+    inline_bodies: &[&ProgramFunction],
 ) -> BTreeMap<String, usize> {
     let (functions, calls) = termination_call_graph(partial_rules, inline_bodies);
     let names = functions.keys().collect::<Vec<_>>();
@@ -4665,7 +5169,10 @@ pub fn c_termination_height_plan(
             calls[*name]
                 .iter()
                 .inspect(|_| charge_termination_work(1))
-                .filter_map(|callee| node_of.get(callee.as_str()).copied())
+                .filter_map(|callee| match callee {
+                    CallDependency::Named(callee) => node_of.get(callee.as_str()).copied(),
+                    CallDependency::CppVirtual(_) => None,
+                })
                 .collect::<Vec<_>>()
         })
         .collect::<Vec<_>>();
@@ -4743,7 +5250,7 @@ pub fn c_termination_height_plan(
 /// reported per function: its own first unranked loop if it has one, and
 /// otherwise the first call that is not shown to descend.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum CTerminationRefusal {
+pub enum TerminationRefusal {
     /// The loop at this index, in source order, declares no measure.
     UnrankedLoop { index: usize },
     /// A call to `callee` closes a recursive cycle, and the caller or
@@ -4763,7 +5270,7 @@ pub enum CTerminationRefusal {
     DeclaredDiverging,
 }
 
-impl std::fmt::Display for CTerminationRefusal {
+impl std::fmt::Display for TerminationRefusal {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::UnrankedLoop { index } => {
@@ -4793,7 +5300,7 @@ impl std::fmt::Display for CTerminationRefusal {
 /// function pointer, although it is not shown to return without going through
 /// a function pointer itself.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CUnsuitableCallback {
+pub struct UnsuitableCallback {
     pub taker: String,
     pub callback: String,
 }
@@ -4801,9 +5308,9 @@ pub struct CUnsuitableCallback {
 /// The outcome of one termination check: evidence for the functions shown to
 /// return, and one reason for each function that was not.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CTerminationVerdicts {
-    pub rules: Vec<CVerifiedFunctionTerminationRule>,
-    pub refusals: BTreeMap<String, CTerminationRefusal>,
+pub struct TerminationVerdicts {
+    pub rules: Vec<VerifiedFunctionTerminationRule>,
+    pub refusals: BTreeMap<String, TerminationRefusal>,
     /// Functions declared diverging that this check would otherwise have
     /// certified: every loop ranked and every call descending. They receive
     /// no evidence, and the caller of this check decides what an unjustified
@@ -4812,14 +5319,16 @@ pub struct CTerminationVerdicts {
     /// Address-takings that keep every call through a function pointer
     /// refused. While this is nonempty the verdicts are the strict ones, and
     /// `refusals` says why each named callback does not qualify.
-    pub unsuitable_callbacks: Vec<CUnsuitableCallback>,
+    pub unsuitable_callbacks: Vec<UnsuitableCallback>,
 }
 
 /// Checks untrusted ranking plans against exact partially-correct function
-/// rules and returns the independently usable subset proved to terminate.
+/// rules and returns the subset proved to terminate. This test fixture runs
+/// the check program completion runs, for rules with no completed contract
+/// bodies.
 ///
 /// The judgment is local descent. `heights` is an untrusted proposal, as
-/// [`c_termination_height_plan`] makes one: every call must reach a callee
+/// [`program_termination_height_plan`] makes one: every call must reach a callee
 /// that is not above its caller, a strictly lower callee must already have
 /// evidence, and a callee at the caller's own height is a recursive edge that
 /// the caller's declared measure must rank. Soundness is one induction on the
@@ -4829,7 +5338,7 @@ pub struct CTerminationVerdicts {
 ///
 /// `assumed_terminating` names callees outside the verified set whose
 /// declarations promise that they return: an external contract, or a function
-/// this run did not select. They are assumptions in the same sense as those
+/// this run did not select. They are knowns in the same sense as those
 /// callees' postconditions.
 ///
 /// `declared_diverging` names verified functions whose declarations say they
@@ -4842,20 +5351,18 @@ pub struct CTerminationVerdicts {
 /// a pointer may assume, so a function that requires one of these admits an
 /// execution of its pointer calls that never returns, and receives no
 /// evidence whatever its callees do.
-pub fn c_verified_function_termination_rules(
-    partial_rules: &[CVerifiedFunctionRule],
-    plan_entries: &[CFunctionTerminationPlan],
-    verified_loop_rules: &BTreeMap<String, Vec<CVerifiedLoopRule>>,
-    inline_bodies: &[&CFunction],
+#[cfg(test)]
+pub(crate) fn program_verified_function_termination_rules(
+    partial_rules: &[VerifiedFunctionRule],
+    plan_entries: &[FunctionTerminationPlan],
+    verified_loop_rules: &BTreeMap<String, Vec<VerifiedLoopRule>>,
+    inline_bodies: &[&ProgramFunction],
     heights: &BTreeMap<String, usize>,
     assumed_terminating: &BTreeSet<String>,
     declared_diverging: &BTreeSet<String>,
     diverging_contracts: &BTreeSet<String>,
-) -> Result<CTerminationVerdicts, CTerminationError> {
-    // The function being decided, kept only to say where a failed check
-    // was: one name per function visited.
-    let deciding = std::cell::Cell::new(None);
-    termination_rules_recording_function(
+) -> Result<TerminationVerdicts, TerminationError> {
+    obligations::TerminationObligations::generate_for_rules(
         partial_rules,
         plan_entries,
         verified_loop_rules,
@@ -4864,470 +5371,9 @@ pub fn c_verified_function_termination_rules(
         assumed_terminating,
         declared_diverging,
         diverging_contracts,
-        &deciding,
-    )
-    .map_err(|mut error| {
-        error.function = deciding.get().map(str::to_owned);
-        error
-    })
-}
-
-#[allow(clippy::too_many_arguments)]
-fn termination_rules_recording_function<'a>(
-    partial_rules: &'a [CVerifiedFunctionRule],
-    plan_entries: &[CFunctionTerminationPlan],
-    verified_loop_rules: &BTreeMap<String, Vec<CVerifiedLoopRule>>,
-    inline_bodies: &[&'a CFunction],
-    heights: &BTreeMap<String, usize>,
-    assumed_terminating: &BTreeSet<String>,
-    declared_diverging: &BTreeSet<String>,
-    diverging_contracts: &BTreeSet<String>,
-    deciding: &std::cell::Cell<Option<&'a str>>,
-) -> Result<CTerminationVerdicts, CTerminationError> {
-    let (functions, calls) = termination_call_graph(partial_rules, inline_bodies);
-    let ruled = partial_rules
-        .iter()
-        .map(|rule| (rule.function.name(), rule))
-        .collect::<BTreeMap<_, _>>();
-    charge_termination_work(plan_entries.len());
-    let plans = plan_entries
-        .iter()
-        .map(|plan| (plan.function_name.clone(), plan))
-        .collect::<BTreeMap<_, _>>();
-    if plans.len() != plan_entries.len() {
-        return Err(error("termination plans contain a duplicate function"));
-    }
-
-    let height_of = |name: &str| {
-        heights.get(name).copied().ok_or_else(|| {
-            error(format!(
-                "the termination height plan assigns no height to `{name}`"
-            ))
-        })
-    };
-
-    // Ascending height visits every strictly lower callee before its caller,
-    // so a caller reads a verdict and never computes one. Functions of equal
-    // height are one level, settled together below.
-    let mut levels = BTreeMap::<usize, Vec<&String>>::new();
-    for name in functions.keys() {
-        charge_termination_work(1);
-        levels.entry(height_of(name)?).or_default().push(name);
-    }
-
-    type Settled = (
-        BTreeSet<String>,
-        BTreeMap<String, CTerminationRefusal>,
-        Vec<String>,
-    );
-    let settle = |allow_pointer_calls: bool| -> Result<Settled, CTerminationError> {
-        let mut terminating = BTreeSet::<String>::new();
-        let mut refusals = BTreeMap::<String, CTerminationRefusal>::new();
-        let mut unjustified_diverging = Vec::new();
-        for (height, level) in &levels {
-            // The calls a function makes at its own height are its recursive
-            // edges: the height does not rank them, so its declared measure must.
-            let mut level_callers = BTreeMap::<&str, Vec<&String>>::new();
-            let mut settled = Vec::<&String>::new();
-            for name in level {
-                charge_termination_work(1);
-                let name = *name;
-                let function = functions[name];
-                deciding.set(Some(function.name()));
-                let mut refusal = None;
-                let mut recursive_callees = BTreeSet::<String>::new();
-                let diverging_objects = diverging_contract_objects(function, diverging_contracts);
-                for callee in &calls[name] {
-                    charge_termination_work(1);
-                    // `realloc` is a call in the syntax and a primitive in the
-                    // semantics: execution models it before it looks for any
-                    // function of that name, as it models the allocation and
-                    // free statements, so it returns like they do.
-                    if callee == MODELED_REALLOC {
-                        continue;
-                    }
-                    if let Some(object) = callee.strip_suffix("#indirect") {
-                        // A requirement names the object it constrains, and a
-                        // pointer held in another of this function's objects
-                        // may carry the same value, so one diverging contract
-                        // withholds evidence from every pointer call here.
-                        // The refusal names the contract the requirement puts
-                        // on the object called, when there is one.
-                        let diverging = diverging_objects
-                            .get(object)
-                            .or_else(|| diverging_objects.values().next());
-                        if let Some(contract) = diverging {
-                            if refusal.is_none()
-                                || matches!(refusal, Some(CTerminationRefusal::IndirectCall { .. }))
-                            {
-                                refusal = Some(CTerminationRefusal::DivergingContract {
-                                    object: object.to_string(),
-                                    contract: contract.clone(),
-                                });
-                            }
-                        } else if !allow_pointer_calls && refusal.is_none() {
-                            refusal = Some(CTerminationRefusal::IndirectCall {
-                                object: object.to_string(),
-                            });
-                        }
-                        continue;
-                    }
-                    if !functions.contains_key(callee) {
-                        if !assumed_terminating.contains(callee) && refusal.is_none() {
-                            refusal = Some(CTerminationRefusal::Callee {
-                                callee: callee.clone(),
-                            });
-                        }
-                        continue;
-                    }
-                    let callee_height = height_of(callee)?;
-                    if callee_height > *height {
-                        return Err(error(format!(
-                            "the termination height plan places callee `{callee}` at height {callee_height}, above its caller `{name}` at height {height}"
-                        )));
-                    }
-                    if callee_height == *height {
-                        recursive_callees.insert(callee.clone());
-                        level_callers.entry(callee.as_str()).or_default().push(name);
-                    } else if !terminating.contains(callee) && refusal.is_none() {
-                        refusal = Some(CTerminationRefusal::Callee {
-                            callee: callee.clone(),
-                        });
-                    }
-                }
-
-                let plan = plans.get(name);
-                let recursive_measure = plan.and_then(|plan| plan.recursive_measure.clone());
-                // A recursion carried by a tactic application has no C call
-                // for a structural or parameter measure to read: the
-                // recursive edge lives in the certified proof, not the body.
-                // Only an expression measure answers for it, because its
-                // descent was owed, under the recursion anchor, at the very
-                // application that recursed.
-                if let Some(rule) = ruled.get(name.as_str())
-                    && rule
-                        .applied_tactics
-                        .iter()
-                        .any(|tactic| recursive_callees.contains(tactic))
-                    && !matches!(
-                        recursive_measure,
-                        None | Some(CFunctionTerminationMeasure::Expression(_))
-                    )
-                {
-                    return Err(error(format!(
-                        "`{name}` recurses through a tactic application, which only an expression \
-                         `decreases` measure can rank: its descent is owed at each application. \
-                         Rank `{name}` by an expression over its parameters or its binders' models"
-                    )));
-                }
-                let mut parameter_indices = BTreeMap::new();
-                let mut structural_requirement = None;
-                // The function's address-taken locals, walked once for every
-                // measure checked below.
-                let addressed = std::cell::OnceCell::new();
-                if recursive_callees.is_empty() {
-                    if recursive_measure.is_some() {
-                        let mut refused = error(format!(
-                            "function-level `decreases` on nonrecursive function `{name}` has no recursive edge to rank"
-                        ));
-                        refused.superfluous_recursive_measure = true;
-                        return Err(refused);
-                    }
-                } else if let Some(unmeasured) = std::iter::once(name)
-                    .chain(recursive_callees.iter())
-                    .inspect(|_| charge_termination_work(1))
-                    .find(|member| {
-                        plans
-                            .get(*member)
-                            .and_then(|plan| plan.recursive_measure.as_ref())
-                            .is_none()
-                    })
-                {
-                    if refusal.is_none() {
-                        refusal = Some(CTerminationRefusal::UnmeasuredRecursion {
-                            callee: if unmeasured == name {
-                                recursive_callees
-                                    .first()
-                                    .expect("a recursive function has a recursive callee")
-                                    .clone()
-                            } else {
-                                unmeasured.clone()
-                            },
-                        });
-                    }
-                } else if let Some(CFunctionTerminationMeasure::ResourceRequirement(index)) =
-                    recursive_measure
-                {
-                    // Every member of the component is ranked structurally,
-                    // so each one's walk checks its own edges.
-                    for member in &recursive_callees {
-                        charge_termination_work(1);
-                        if !matches!(
-                            plans[member].recursive_measure,
-                            Some(CFunctionTerminationMeasure::ResourceRequirement(_))
-                        ) {
-                            return Err(error(
-                                "a recursive component cannot mix structural and other measures",
-                            ));
-                        }
-                    }
-                    structural_requirement = Some(index);
-                } else if let Some(CFunctionTerminationMeasure::Expression(source)) =
-                    &recursive_measure
-                {
-                    check_expression_measure_recursion(
-                        name,
-                        source,
-                        function,
-                        &recursive_callees,
-                        &plans,
-                        verified_loop_rules.get(name).map_or(&[], Vec::as_slice),
-                    )?;
-                } else {
-                    for member in std::iter::once(name).chain(recursive_callees.iter()) {
-                        charge_termination_work(1);
-                        let Some(CFunctionTerminationMeasure::NumericParameter(index)) =
-                            plans[member].recursive_measure
-                        else {
-                            return Err(error(
-                                "a recursive component cannot mix numeric and structural measures",
-                            ));
-                        };
-                        let parameter =
-                            functions[member].parameters().get(index).ok_or_else(|| {
-                                error(format!(
-                                    "termination parameter index is invalid for `{member}`"
-                                ))
-                            })?;
-                        if parameter.c_type != CType::Int32 {
-                            return Err(error(format!(
-                                "termination parameter `{}` in `{member}` must have type int32",
-                                parameter.name
-                            )));
-                        }
-                        parameter_indices.insert(member.clone(), index);
-                    }
-                }
-
-                let empty = BTreeMap::new();
-                let loop_measures = plan.map_or(&empty, |plan| &plan.loop_measures);
-                for measures in loop_measures.values() {
-                    let CLoopTerminationMeasure::Ranking(measures) = measures else {
-                        continue;
-                    };
-                    for measure in measures {
-                        // A pure component reaches this pass only as the
-                        // spelling the plan names it by; the lowered
-                        // expression, and so its escape check, lives on the
-                        // certified loop head that
-                        // `verified_loop_ranking_measures` reads below.
-                        let CRankingMeasureKey::CExpression(measure) = measure else {
-                            continue;
-                        };
-                        reject_address_escaped_expression_measure(
-                            name,
-                            measure,
-                            addressed.get_or_init(|| address_taken_locals(&function.source_body)),
-                        )?;
-                    }
-                }
-                let loop_source_body = if contains_natural_control_loop(function.body()) {
-                    function.body()
-                } else {
-                    &function.source_body
-                };
-                let (certified, uncertified_paths) = match verified_loop_rules.get(name) {
-                    Some(rules) => verified_loop_ranking_measures(name, loop_source_body, rules)?,
-                    None => (BTreeMap::new(), BTreeSet::new()),
-                };
-                // A presentation clause may come from a ranked proof branch,
-                // while a sibling honestly declares only partial correctness.
-                // Preserve that as an unranked-loop refusal (and allow an
-                // explicit `diverges` contract), not a plan for its sibling.
-                let complete_path_measures;
-                let loop_measures = if uncertified_paths.is_empty() {
-                    loop_measures
-                } else {
-                    complete_path_measures = loop_measures
-                        .iter()
-                        .filter(|(index, _)| !uncertified_paths.contains(index))
-                        .map(|(index, measure)| (*index, measure.clone()))
-                        .collect::<BTreeMap<_, _>>();
-                    &complete_path_measures
-                };
-                let mut next_loop = 0;
-                let mut unranked = Vec::new();
-                check_loops(
-                    loop_source_body,
-                    loop_measures,
-                    &certified,
-                    name,
-                    &mut next_loop,
-                    &mut unranked,
-                )?;
-                if loop_measures.keys().any(|index| *index >= next_loop) {
-                    return Err(error(format!(
-                        "termination plan for `{name}` refers to a nonexistent loop"
-                    )));
-                }
-                // Only a function certified on its own is known to have had
-                // this body executed; a linked body with no rule is not.
-                if let Some(rule) = ruled.get(name.as_str()) {
-                    let ruled_loops = verified_loop_rules
-                        .get(name)
-                        .map(|rules| {
-                            rules
-                                .iter()
-                                .filter_map(|rule| rule.loop_index)
-                                .collect::<BTreeSet<_>>()
-                        })
-                        .unwrap_or_default();
-                    let executed =
-                        loops_executed_to_exit(function, rule.loop_semantics(), &ruled_loops);
-                    unranked.retain(|index| !executed.contains(index));
-                }
-                if let Some(index) = unranked.first() {
-                    // An unranked loop is the function's own defect, so it is
-                    // reported ahead of anything a callee lacks.
-                    refusal = Some(CTerminationRefusal::UnrankedLoop { index: *index });
-                }
-
-                if let Some(requirement_index) = structural_requirement {
-                    let measure = structural_resource_children(function, requirement_index)?;
-                    let mut callees = BTreeMap::new();
-                    for member in &recursive_callees {
-                        charge_termination_work(1);
-                        let Some(CFunctionTerminationMeasure::ResourceRequirement(index)) =
-                            plans[member].recursive_measure
-                        else {
-                            continue;
-                        };
-                        callees
-                            .insert(member.clone(), structural_callee(functions[member], index)?);
-                    }
-                    // An arm the function's own requirements already select is
-                    // active on every path; the check reads that from the arm
-                    // rather than seeding a synthetic path condition.
-                    structural_recursion_paths(
-                        &function.source_body,
-                        function,
-                        &measure,
-                        &callees,
-                        vec![StructuralRecursionPath {
-                            aliases: BTreeMap::new(),
-                            conditions: Vec::new(),
-                        }],
-                    )?;
-                } else if let Some(index) = parameter_indices.get(name) {
-                    let measure = &function.parameters()[*index].name;
-                    reject_address_escaped_measure(
-                        name,
-                        measure,
-                        addressed.get_or_init(|| address_taken_locals(&function.source_body)),
-                    )?;
-                    recursion_paths(
-                        &function.source_body,
-                        measure,
-                        &recursive_callees,
-                        &parameter_indices,
-                        vec![i64::MIN / 2],
-                    )?;
-                }
-
-                match refusal {
-                    Some(refusal) => {
-                        refusals.insert(name.clone(), refusal);
-                        settled.push(name);
-                    }
-                    None => {
-                        terminating.insert(name.clone());
-                    }
-                }
-            }
-
-            // A recursive edge is sound only if its callee terminates too. Each
-            // refused member withdraws the callers that reach it at this height,
-            // once per edge, which leaves the largest set whose every call
-            // descends.
-            while let Some(refused) = settled.pop() {
-                charge_termination_work(1);
-                for caller in level_callers.remove(refused.as_str()).unwrap_or_default() {
-                    charge_termination_work(1);
-                    if terminating.remove(caller) {
-                        refusals.insert(
-                            caller.clone(),
-                            CTerminationRefusal::Callee {
-                                callee: refused.clone(),
-                            },
-                        );
-                        settled.push(caller);
-                    }
-                }
-            }
-
-            // Only a settled level says whether a declaration was needed. The
-            // evidence is withdrawn before any higher caller can read it.
-            for name in level {
-                charge_termination_work(1);
-                if declared_diverging.contains(*name) && terminating.remove(*name) {
-                    refusals.insert((*name).clone(), CTerminationRefusal::DeclaredDiverging);
-                    unjustified_diverging.push((*name).clone());
-                }
-            }
-        }
-
-        Ok((terminating, refusals, unjustified_diverging))
-    };
-
-    // A call through a function pointer reaches some function whose address
-    // was taken. The strict walk refuses every such call, so the functions it
-    // certifies return without going through any function pointer, in their
-    // own bodies or below. When every address taken in this run names one of
-    // those, no pointer call can re-enter its caller, and a second walk may
-    // let pointer calls return. Otherwise the strict verdicts stand.
-    let strict = settle(false)?;
-    let mut unsuitable_callbacks = Vec::new();
-    for (taker, function) in &functions {
-        let mut taken = BTreeSet::new();
-        function_address_taken(function, &mut taken);
-        for callback in taken {
-            charge_termination_work(1);
-            // A function this run did not select is an assumption, as
-            // everywhere else, even when its unverified body was linked.
-            let returns_pointer_free =
-                strict.0.contains(&callback) || assumed_terminating.contains(&callback);
-            if !returns_pointer_free {
-                unsuitable_callbacks.push(CUnsuitableCallback {
-                    taker: taker.clone(),
-                    callback,
-                });
-            }
-        }
-    }
-    let makes_pointer_calls = calls
-        .values()
-        .flatten()
-        .any(|callee| callee.ends_with("#indirect"));
-    let (terminating, refusals, unjustified_diverging) =
-        if makes_pointer_calls && unsuitable_callbacks.is_empty() {
-            settle(true)?
-        } else {
-            strict
-        };
-
-    Ok(CTerminationVerdicts {
-        rules: partial_rules
-            .iter()
-            .inspect(|_| charge_termination_work(1))
-            .filter(|rule| terminating.contains(rule.function.name()))
-            .map(|rule| CVerifiedFunctionTerminationRule {
-                function: rule.function.clone(),
-            })
-            .collect(),
-        refusals,
-        unjustified_diverging,
-        unsuitable_callbacks,
-    })
+        false,
+    )?
+    .prove_implicitly()
 }
 
 #[cfg(test)]
@@ -5336,92 +5382,109 @@ mod address_escape_tests {
 
     #[test]
     fn subobject_child_mentions_only_its_actual_source_variables() {
-        let child = CExpression::TypedLoad {
-            pointer: Box::new(CExpression::Subobject {
-                pointer: Box::new(CExpression::PointerOffsetBytes {
-                    pointer: Box::new(CExpression::Variable("p".into())),
-                    bytes: 8,
+        let child = ProgramExpression::TypedLoad {
+            pointer: Box::new(ProgramExpression::Subobject {
+                pointer: Box::new(ProgramExpression::PointerOffsetBytes {
+                    pointer: Box::new(ProgramExpression::Variable("p".into())),
+                    bytes: 8.into(),
                 }),
                 width: 8,
             }),
-            value_type: CType::Int32Pointer,
+            value_type: ProgramType::Int32Pointer,
             volatile: false,
             pointee_constant: false,
             access_class: None,
-            source: CExpressionLoadSource::none(),
+            source: ExpressionLoadSource::none(),
         };
-        assert!(c_expression_mentions_variable(&child, "p"));
+        assert!(program_expression_mentions_variable(&child, "p"));
         for name in ["identity", "value", "left_model", "right_model"] {
-            assert!(!c_expression_mentions_variable(&child, name));
+            assert!(!program_expression_mentions_variable(&child, name));
         }
     }
 
     use std::sync::Arc;
 
-    fn variable(name: &str) -> CExpression {
-        CExpression::Variable(name.to_string())
+    fn variable(name: &str) -> ProgramExpression {
+        ProgramExpression::Variable((name.to_string()).into())
     }
 
-    fn address_of(name: &str) -> CExpression {
-        CExpression::AddressOf(Box::new(variable(name)))
+    fn address_of(name: &str) -> ProgramExpression {
+        ProgramExpression::AddressOf(Box::new(variable(name)))
     }
 
     #[test]
     fn store_through_escaped_address_is_detected() {
         // p = &i; *p = q;
-        let escape = CStatement::Assign {
+        let escape = ProgramStatement::Assign {
             source: Default::default(),
-            name: "p".to_string(),
+            name: ("p".to_string()).into(),
             expression: address_of("i"),
+            prior_result: None,
         };
-        let store = CStatement::Store {
+        let store = ProgramStatement::Store {
             pointer: variable("p"),
             value: variable("q"),
         };
-        let body = CStatement::seq(Arc::new(escape), Arc::new(store));
-        assert!(address_taken_locals(&body).contains("i"));
-        assert!(!address_taken_locals(&body).contains("q"));
-        assert!(reject_address_escaped_measure("spin", "i", &address_taken_locals(&body)).is_err());
-        assert!(reject_address_escaped_measure("spin", "q", &address_taken_locals(&body)).is_ok());
+        let body = ProgramStatement::seq(Arc::new(escape), Arc::new(store));
+        assert!(address_taken_locals(&body).contains(&("i").into()));
+        assert!(!address_taken_locals(&body).contains(&("q").into()));
+        assert!(
+            reject_address_escaped_measure("spin", &("i").into(), &address_taken_locals(&body))
+                .is_err()
+        );
+        assert!(
+            reject_address_escaped_measure("spin", &("q").into(), &address_taken_locals(&body))
+                .is_ok()
+        );
     }
 
     #[test]
     fn helper_call_receiving_the_address_is_detected() {
-        let call = CStatement::Call {
+        let call = ProgramStatement::Call {
+            dispatch: crate::kernel::CallDispatch::Direct,
+            reference_binding: None,
             function_name: "reset".to_string(),
             arguments: vec![address_of("n")],
+            callee: None,
         };
-        assert!(address_taken_locals(&call).contains("n"));
-        assert!(reject_address_escaped_measure("f", "n", &address_taken_locals(&call)).is_err());
+        assert!(address_taken_locals(&call).contains(&("n").into()));
+        assert!(
+            reject_address_escaped_measure("f", &("n").into(), &address_taken_locals(&call))
+                .is_err()
+        );
     }
 
     #[test]
     fn escape_inside_a_loop_or_branch_body_is_detected() {
-        let escape = CStatement::Assign {
+        let escape = ProgramStatement::Assign {
             source: Default::default(),
-            name: "p".to_string(),
-            expression: CExpression::Add(Box::new(address_of("n")), Box::new(variable("k"))),
+            name: ("p".to_string()).into(),
+            expression: ProgramExpression::Add(Box::new(address_of("n")), Box::new(variable("k"))),
+            prior_result: None,
         };
-        let branch = CStatement::If {
+        let branch = ProgramStatement::If {
             condition: variable("c"),
-            then_branch: Box::new(CStatement::Skip),
+            then_branch: Box::new(ProgramStatement::Skip),
             else_branch: Box::new(escape),
         };
-        let body = CStatement::While {
+        let body = ProgramStatement::Loop {
+            test: crate::kernel::LoopTestRegion::expression(
+                variable("c"),
+                crate::kernel::LoopTestPosition::BeforeBody,
+            ),
+            update: None,
             ranking_measures: Vec::new(),
             structural_measure: None,
-            condition: variable("c"),
             invariant: Vec::new(),
             invariant_checks: Vec::new(),
             effect_checks: Vec::new(),
             resource_specs: Vec::new(),
-            do_while: false,
             backedge_target: None,
             natural_exit_target: None,
             body: Box::new(branch),
         };
-        assert!(address_taken_locals(&body).contains("n"));
-        assert!(!address_taken_locals(&body).contains("c"));
+        assert!(address_taken_locals(&body).contains(&("n").into()));
+        assert!(!address_taken_locals(&body).contains(&("c").into()));
     }
 }
 
@@ -5429,13 +5492,53 @@ mod address_escape_tests {
 mod ranking_member_tests {
     use super::*;
 
-    fn scalar_state(bindings: &[(&str, Bitvector32Term)]) -> CState {
-        let mut state = CState::new();
+    #[test]
+    fn structural_measure_argument_keeps_the_retained_match() {
+        use crate::kernel::{KernelMatch, KernelTermExport};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let term = OldMachineTerm::AlgebraicMatch {
+            scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
+            arms: vec![crate::kernel::AlgebraicBitvectorMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![],
+                binding_names: Default::default(),
+                body: OldMachineTerm::constant(5),
+            }],
+        };
+        let root = KernelTerm::retained_machine_operand(MachineIntegerType::Int32, (&term).into());
+        let mut state = ExecutionState::new();
+        state.locals.set_retained_typed_with_all_qualifiers(
+            "rank",
+            ExecutionValue::Shared(root.clone()),
+            ProgramType::Int32,
+            false,
+            false,
+            false,
+            false,
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let outputs = KernelMatch::scalar_output_count();
+        let value = evaluate_structural_program_expression(
+            &state,
+            &ProgramExpression::Variable("rank".into()),
+            &mut PureFactContext::new(),
+            &mut ExecutionBudget::new(),
+        )
+        .unwrap();
+        assert_eq!(value.shared().unwrap().id(), root.id());
+        assert!(value.pointer().is_none());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelMatch::scalar_output_count(), outputs);
+    }
+
+    fn scalar_state(bindings: &[(&str, OldMachineTerm)]) -> ExecutionState {
+        let mut state = ExecutionState::new();
         for (name, value) in bindings {
             state.locals.set_typed(
                 (*name).to_string(),
-                CValue::Int32(value.clone()),
-                CType::Int32,
+                crate::kernel::int32(value.clone()),
+                ProgramType::Int32,
             );
         }
         state
@@ -5450,22 +5553,25 @@ mod ranking_member_tests {
     /// cannot be read from it, and the refusal says so.
     #[test]
     fn a_measure_may_not_read_a_volatile_object() {
-        let state = scalar_state(&[("i", Bitvector32Term::Variable(Variable(1)))]);
-        let volatile_read = CExpression::TypedLoad {
-            pointer: Box::new(CExpression::Variable("device".to_string())),
-            value_type: CType::Int32,
+        let state = scalar_state(&[("i", OldMachineTerm::var(Variable(1)))]);
+        let volatile_read = ProgramExpression::TypedLoad {
+            pointer: Box::new(ProgramExpression::Variable(("device".to_string()).into())),
+            value_type: ProgramType::Int32,
             volatile: true,
             pointee_constant: false,
             access_class: None,
-            source: CExpressionLoadSource::none(),
+            source: ExpressionLoadSource::none(),
         };
-        let measures = vec![CRankingComponent::CExpression(CExpression::Subtract(
-            Box::new(volatile_read),
-            Box::new(CExpression::Variable("i".to_string())),
-        ))];
+        let measures = vec![RankingComponent::ProgramExpression(
+            ProgramExpression::Subtract(
+                Box::new(volatile_read),
+                Box::new(ProgramExpression::Variable(("i".to_string()).into())),
+            ),
+        )];
         let error = collect_loop_ranking_obligations(
             &state,
             &state,
+            None,
             &measures,
             &PureFactContext::default(),
             &mut ExecutionBudget::default(),
@@ -5476,19 +5582,24 @@ mod ranking_member_tests {
 
     #[test]
     fn ranking_members_are_ordered_and_right_nested() {
-        let outer = Bitvector32Term::Variable(Variable(1));
-        let inner = Bitvector32Term::Variable(Variable(2));
+        let outer = OldMachineTerm::var(Variable(1));
+        let inner = OldMachineTerm::var(Variable(2));
         let entry = scalar_state(&[("i", outer.clone()), ("j", inner.clone())]);
-        let post_outer = Bitvector32Term::subtract(outer.clone(), Bitvector32Term::Constant(1));
-        let post_inner = Bitvector32Term::add(inner.clone(), Bitvector32Term::Constant(1));
+        let post_outer = OldMachineTerm::subtract(outer.clone(), OldMachineTerm::constant(1));
+        let post_inner = OldMachineTerm::add(inner.clone(), OldMachineTerm::constant(1));
         let back_edge = scalar_state(&[("i", post_outer.clone()), ("j", post_inner.clone())]);
         let measures = vec![
-            CRankingComponent::CExpression(CExpression::Variable("i".to_string())),
-            CRankingComponent::CExpression(CExpression::Variable("j".to_string())),
+            RankingComponent::ProgramExpression(ProgramExpression::Variable(
+                ("i".to_string()).into(),
+            )),
+            RankingComponent::ProgramExpression(ProgramExpression::Variable(
+                ("j".to_string()).into(),
+            )),
         ];
         let obligations = collect_loop_ranking_obligations(
             &back_edge,
             &entry,
+            None,
             &measures,
             &PureFactContext::default(),
             &mut ExecutionBudget::default(),
@@ -5502,8 +5613,8 @@ mod ranking_member_tests {
         {
             assert_eq!(
                 obligation.proposition(),
-                &Proposition::ConditionIs(
-                    ConditionTerm::signed_less_equal(Bitvector32Term::Constant(0), post),
+                &Proposition::condition_is(
+                    StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), post),
                     true,
                 )
             );
@@ -5516,17 +5627,17 @@ mod ranking_member_tests {
             );
         }
 
-        let pivot_first = Proposition::ConditionIs(
-            ConditionTerm::signed_less_than(post_outer.clone(), outer.clone()),
+        let pivot_first = Proposition::condition_is(
+            StoredConditionTerm::signed_less_than(post_outer.clone(), outer.clone()),
             true,
         );
         let pivot_second = Proposition::And(
-            Box::new(Proposition::ConditionIs(
-                ConditionTerm::equal(post_outer, outer),
+            Box::new(Proposition::condition_is(
+                StoredConditionTerm::int32_equal(post_outer, outer),
                 true,
             )),
-            Box::new(Proposition::ConditionIs(
-                ConditionTerm::signed_less_than(post_inner, inner),
+            Box::new(Proposition::condition_is(
+                StoredConditionTerm::signed_less_than(post_inner, inner),
                 true,
             )),
         );
@@ -5540,16 +5651,17 @@ mod ranking_member_tests {
     /// and no equality prefix to choose between.
     #[test]
     fn one_component_takes_a_bare_decrease_member() {
-        let value = Bitvector32Term::Variable(Variable(7));
+        let value = OldMachineTerm::var(Variable(7));
         let entry = scalar_state(&[("n", value.clone())]);
-        let post = Bitvector32Term::subtract(value.clone(), Bitvector32Term::Constant(1));
+        let post = OldMachineTerm::subtract(value.clone(), OldMachineTerm::constant(1));
         let back_edge = scalar_state(&[("n", post.clone())]);
-        let measures = vec![CRankingComponent::CExpression(CExpression::Variable(
-            "n".to_string(),
-        ))];
+        let measures = vec![RankingComponent::ProgramExpression(
+            ProgramExpression::Variable(("n".to_string()).into()),
+        )];
         let obligations = collect_loop_ranking_obligations(
             &back_edge,
             &entry,
+            None,
             &measures,
             &PureFactContext::default(),
             &mut ExecutionBudget::default(),
@@ -5558,27 +5670,28 @@ mod ranking_member_tests {
         assert_eq!(obligations.len(), 2);
         assert_eq!(
             obligations[1].proposition(),
-            &Proposition::ConditionIs(ConditionTerm::signed_less_than(post, value), true)
+            &Proposition::condition_is(StoredConditionTerm::signed_less_than(post, value), true)
         );
     }
 
-    fn int32_cell(name: &str) -> Pointer {
-        Pointer {
-            block: PointerBlock::Concrete(name.to_string()),
-            offset: PointerOffsetTerm::Constant(0),
-        }
+    fn int32_cell(name: &str) -> Address {
+        Address::new(
+            AddressBase::Concrete(name.to_string()),
+            AddressOffset::constant(0),
+        )
     }
 
     /// A pure component that reads memory: the load is against the state the
     /// component is read at, not a state the surface named.
-    fn current_load(cell: &Pointer) -> SpecExpression {
+    fn current_load(cell: &Address) -> SpecExpression {
         SpecExpression::MemoryLoad {
-            memory: SpecMemory::Current,
-            pointer: Box::new(SpecExpression::Value(CValue::Pointer(CPointerValue::new(
+            point: SpecPoint::Current,
+            pointer: Box::new(SpecExpression::value(ProgramValue::Pointer(Pointer::new(
                 cell.clone(),
-                CType::Int32Pointer,
+                ProgramType::Int32Pointer,
             )))),
-            value_type: CType::Int32,
+            value_type: ProgramType::Int32,
+            exact: false,
         }
     }
 
@@ -5589,13 +5702,15 @@ mod ranking_member_tests {
     #[test]
     fn a_pure_component_is_read_at_both_states() {
         let cell = int32_cell("counter");
-        let value = Bitvector32Term::Variable(Variable(11));
-        let post = Bitvector32Term::subtract(value.clone(), Bitvector32Term::Constant(1));
-        let mut entry = CState::new();
-        entry.memory = CMemory::new().store(cell.clone(), CValue::Int32(value.clone()));
-        let mut back_edge = CState::new();
-        back_edge.memory = CMemory::new().store(cell.clone(), CValue::Int32(post.clone()));
-        let measures = vec![CRankingComponent::Pure {
+        let value = OldMachineTerm::var(Variable(11));
+        let post = OldMachineTerm::subtract(value.clone(), OldMachineTerm::constant(1));
+        let entry = ExecutionState::new().with_memory(
+            SymbolicMemory::new().store(cell.clone(), crate::kernel::int32(value.clone())),
+        );
+        let back_edge = ExecutionState::new().with_memory(
+            SymbolicMemory::new().store(cell.clone(), crate::kernel::int32(post.clone())),
+        );
+        let measures = vec![RankingComponent::Pure {
             source: "count(counter)".to_string(),
             expression: current_load(&cell),
         }];
@@ -5603,6 +5718,7 @@ mod ranking_member_tests {
         let obligations = collect_loop_ranking_obligations(
             &back_edge,
             &entry,
+            None,
             &measures,
             &PureFactContext::default(),
             &mut ExecutionBudget::default(),
@@ -5610,17 +5726,22 @@ mod ranking_member_tests {
         .expect("a pure measure reads at both ends");
 
         assert_eq!(obligations.len(), 2);
+        // Each member reads a stored cell, which names its version; compare
+        // through the read-over-write authority.
+        let resolved = |proposition: &Proposition| {
+            crate::kernel::eval::comparison_form(proposition).unwrap_or_else(|| proposition.clone())
+        };
         assert_eq!(
-            obligations[0].proposition(),
-            &Proposition::ConditionIs(
-                ConditionTerm::signed_less_equal(Bitvector32Term::Constant(0), post.clone()),
+            resolved(obligations[0].proposition()),
+            Proposition::condition_is(
+                StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), post.clone()),
                 true,
             ),
             "the nonnegativity member reads the back-edge state"
         );
         assert_eq!(
-            obligations[1].proposition(),
-            &Proposition::ConditionIs(ConditionTerm::signed_less_than(post, value), true),
+            resolved(obligations[1].proposition()),
+            Proposition::condition_is(StoredConditionTerm::signed_less_than(post, value), true),
             "the decrease member compares the back edge against the iteration entry"
         );
         // A pure component has no source spelling of its own once lowered, so
@@ -5635,23 +5756,31 @@ mod ranking_member_tests {
     }
 
     fn current_integer_local(name: &str) -> SpecIntegerExpression {
-        SpecIntegerExpression::FromMachine(Box::new(SpecExpression::CExpression(
-            CExpression::Variable(name.to_string()),
+        SpecIntegerExpression::FromMachine(Box::new(SpecExpression::ProgramExpression(
+            ProgramExpression::Variable((name.to_string()).into()),
         )))
+    }
+
+    fn observed_word(value: OldMachineTerm) -> SharedIntegerTerm {
+        IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+            MachineIntegerType::Int32,
+            value,
+        ))
+        .into()
     }
 
     /// An `Integer`-valued component owes the same two members, `0 <= m` and
     /// `m_post < m_pre`, built from the two readings of the one declared
     /// component. An observation of one machine value compared with a
-    /// constant or another observation of its type is stated in its one
-    /// native form.
+    /// constant or another observation of its type retains that machine
+    /// carrier in an Integer comparison.
     #[test]
     fn an_integer_component_builds_integer_members() {
-        let value = Bitvector32Term::Variable(Variable(13));
-        let post = Bitvector32Term::subtract(value.clone(), Bitvector32Term::Constant(1));
+        let value = OldMachineTerm::var(Variable(13));
+        let post = OldMachineTerm::subtract(value.clone(), OldMachineTerm::constant(1));
         let entry = scalar_state(&[("n", value.clone())]);
         let back_edge = scalar_state(&[("n", post.clone())]);
-        let measures = vec![CRankingComponent::PureInteger {
+        let measures = vec![RankingComponent::PureInteger {
             source: "level(n)".to_string(),
             expression: current_integer_local("n"),
         }];
@@ -5659,6 +5788,7 @@ mod ranking_member_tests {
         let obligations = collect_loop_ranking_obligations(
             &back_edge,
             &entry,
+            None,
             &measures,
             &PureFactContext::default(),
             &mut ExecutionBudget::default(),
@@ -5668,19 +5798,23 @@ mod ranking_member_tests {
         assert_eq!(obligations.len(), 2);
         assert_eq!(
             obligations[0].proposition(),
-            &Proposition::ConditionIs(
-                ConditionTerm::signed_less_equal(Bitvector32Term::Constant(0), post.clone()),
+            &Proposition::condition_is(
+                crate::kernel::IntegerComparisonOperator::LessEqual.written(
+                    observed_word(OldMachineTerm::constant(0)),
+                    observed_word(post.clone())
+                ),
                 true,
             ),
-            "the nonnegativity member is the native comparison at the back edge"
+            "the nonnegativity member is the retained comparison at the back edge"
         );
         assert_eq!(
             obligations[1].proposition(),
-            &Proposition::ConditionIs(
-                ConditionTerm::signed_less_than(post.clone(), value.clone()),
+            &Proposition::condition_is(
+                crate::kernel::IntegerComparisonOperator::LessThan
+                    .written(observed_word(post.clone()), observed_word(value.clone())),
                 true,
             ),
-            "the decrease member is the native comparison against the iteration entry"
+            "the decrease member is the retained comparison against the iteration entry"
         );
         assert!(
             obligations[1]
@@ -5694,18 +5828,20 @@ mod ranking_member_tests {
     /// A tuple may mix carriers. A pivot arm only ever compares one
     /// component's two readings, so each member is built in that component's
     /// own carrier and no comparison crosses them; an Integer member over one
-    /// int32 observation is stated in its native form.
+    /// int32 observation retains that carrier in an Integer comparison.
     #[test]
     fn a_mixed_tuple_builds_each_member_in_its_own_carrier() {
-        let outer = Bitvector32Term::Variable(Variable(17));
-        let inner = Bitvector32Term::Variable(Variable(19));
-        let post_outer = Bitvector32Term::subtract(outer.clone(), Bitvector32Term::Constant(1));
-        let post_inner = Bitvector32Term::subtract(inner.clone(), Bitvector32Term::Constant(1));
+        let outer = OldMachineTerm::var(Variable(17));
+        let inner = OldMachineTerm::var(Variable(19));
+        let post_outer = OldMachineTerm::subtract(outer.clone(), OldMachineTerm::constant(1));
+        let post_inner = OldMachineTerm::subtract(inner.clone(), OldMachineTerm::constant(1));
         let entry = scalar_state(&[("i", outer.clone()), ("n", inner.clone())]);
         let back_edge = scalar_state(&[("i", post_outer.clone()), ("n", post_inner.clone())]);
         let measures = vec![
-            CRankingComponent::CExpression(CExpression::Variable("i".to_string())),
-            CRankingComponent::PureInteger {
+            RankingComponent::ProgramExpression(ProgramExpression::Variable(
+                ("i".to_string()).into(),
+            )),
+            RankingComponent::PureInteger {
                 source: "level(n)".to_string(),
                 expression: current_integer_local("n"),
             },
@@ -5714,6 +5850,7 @@ mod ranking_member_tests {
         let obligations = collect_loop_ranking_obligations(
             &back_edge,
             &entry,
+            None,
             &measures,
             &PureFactContext::default(),
             &mut ExecutionBudget::default(),
@@ -5723,29 +5860,36 @@ mod ranking_member_tests {
         assert_eq!(obligations.len(), 3);
         assert_eq!(
             obligations[0].proposition(),
-            &Proposition::ConditionIs(
-                ConditionTerm::signed_less_equal(Bitvector32Term::Constant(0), post_outer.clone()),
+            &Proposition::condition_is(
+                StoredConditionTerm::signed_less_equal(
+                    OldMachineTerm::constant(0),
+                    post_outer.clone()
+                ),
                 true,
             )
         );
         assert_eq!(
             obligations[1].proposition(),
-            &Proposition::ConditionIs(
-                ConditionTerm::signed_less_equal(Bitvector32Term::Constant(0), post_inner.clone()),
+            &Proposition::condition_is(
+                crate::kernel::IntegerComparisonOperator::LessEqual.written(
+                    observed_word(OldMachineTerm::constant(0)),
+                    observed_word(post_inner.clone())
+                ),
                 true,
             )
         );
-        let pivot_first = Proposition::ConditionIs(
-            ConditionTerm::signed_less_than(post_outer.clone(), outer.clone()),
+        let pivot_first = Proposition::condition_is(
+            StoredConditionTerm::signed_less_than(post_outer.clone(), outer.clone()),
             true,
         );
         let pivot_second = Proposition::And(
-            Box::new(Proposition::ConditionIs(
-                ConditionTerm::equal(post_outer, outer),
+            Box::new(Proposition::condition_is(
+                StoredConditionTerm::int32_equal(post_outer, outer),
                 true,
             )),
-            Box::new(Proposition::ConditionIs(
-                ConditionTerm::signed_less_than(post_inner, inner),
+            Box::new(Proposition::condition_is(
+                crate::kernel::IntegerComparisonOperator::LessThan
+                    .written(observed_word(post_inner), observed_word(inner)),
                 true,
             )),
         );
@@ -5760,9 +5904,9 @@ mod ranking_member_tests {
     #[test]
     fn a_pure_component_does_not_publish_read_validity() {
         let cell = int32_cell("counter");
-        let entry = CState::new();
-        let back_edge = CState::new();
-        let measures = vec![CRankingComponent::Pure {
+        let entry = ExecutionState::new();
+        let back_edge = ExecutionState::new();
+        let measures = vec![RankingComponent::Pure {
             source: "count(counter)".to_string(),
             expression: current_load(&cell),
         }];
@@ -5770,6 +5914,7 @@ mod ranking_member_tests {
         let obligations = collect_loop_ranking_obligations(
             &back_edge,
             &entry,
+            None,
             &measures,
             &PureFactContext::default(),
             &mut ExecutionBudget::default(),
@@ -5779,10 +5924,7 @@ mod ranking_member_tests {
         let loadable = obligations
             .iter()
             .filter(|obligation| {
-                matches!(
-                    obligation.proposition(),
-                    Proposition::CMemoryLoadable { .. }
-                )
+                matches!(obligation.proposition(), Proposition::MemoryLoadable { .. })
             })
             .count();
         assert_eq!(loadable, 0, "logical ranking terms grant no validity");
@@ -5793,21 +5935,24 @@ mod ranking_member_tests {
         );
     }
 
-    fn typed_state(name: &str, value: CValue, c_type: CType) -> CState {
-        let mut state = CState::new();
-        state.locals.set_typed(name.to_string(), value, c_type);
+    fn typed_state(name: &str, value: ProgramValue, program_type: ProgramType) -> ExecutionState {
+        let mut state = ExecutionState::new();
+        state
+            .locals
+            .set_typed(name.to_string(), value, program_type);
         state
     }
 
     fn ranking_members(
-        back_edge: &CState,
-        entry: &CState,
-        measure: CExpression,
+        back_edge: &ExecutionState,
+        entry: &ExecutionState,
+        measure: ProgramExpression,
     ) -> Result<Vec<Proposition>, String> {
         collect_loop_ranking_obligations(
             back_edge,
             entry,
-            &[CRankingComponent::CExpression(measure)],
+            None,
+            &[RankingComponent::ProgramExpression(measure)],
             &PureFactContext::default(),
             &mut ExecutionBudget::default(),
         )
@@ -5819,16 +5964,20 @@ mod ranking_member_tests {
         })
     }
 
-    fn uint32_state(value: Bitvector32Term) -> CState {
-        typed_state("x", CValue::UInt32(value), CType::UInt32)
+    fn uint32_state(value: OldMachineTerm) -> ExecutionState {
+        typed_state(
+            "x",
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(value)),
+            ProgramType::UInt32,
+        )
     }
 
-    fn four_minus_x() -> CExpression {
-        CExpression::Subtract(
-            Box::new(CExpression::Value(CValue::Int32(
-                Bitvector32Term::Constant(4),
-            ))),
-            Box::new(CExpression::Variable("x".to_string())),
+    fn four_minus_x() -> ProgramExpression {
+        ProgramExpression::Subtract(
+            Box::new(ProgramExpression::value(
+                crate::kernel::test_terms::int32_literal_value(4),
+            )),
+            Box::new(ProgramExpression::Variable(("x".to_string()).into())),
         )
     }
 
@@ -5838,26 +5987,26 @@ mod ranking_member_tests {
     /// comparison of the two wrapped differences.
     #[test]
     fn an_unsigned_component_ranks_by_unsigned_order() {
-        let value = Bitvector32Term::Variable(Variable(21));
+        let value = OldMachineTerm::var(Variable(21));
         let entry = uint32_state(value.clone());
-        let back_edge = uint32_state(Bitvector32Term::add(
+        let back_edge = uint32_state(OldMachineTerm::add(
             value.clone(),
-            Bitvector32Term::Constant(1),
+            OldMachineTerm::constant(1),
         ));
         let members = ranking_members(&back_edge, &entry, four_minus_x())
             .expect("a uint32 measure reads at both ends");
         assert_eq!(
             members,
             vec![
-                Proposition::ConditionIs(ConditionTerm::Constant(true), true),
-                Proposition::ConditionIs(
-                    ConditionTerm::unsigned_less_than(
-                        canonical_ranking_term(&Bitvector32Term::subtract(
-                            Bitvector32Term::Constant(3),
+                Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
+                Proposition::condition_is(
+                    StoredConditionTerm::unsigned_less_than(
+                        canonical_ranking_term(&OldMachineTerm::subtract(
+                            OldMachineTerm::constant(3),
                             value.clone(),
                         )),
-                        canonical_ranking_term(&Bitvector32Term::subtract(
-                            Bitvector32Term::Constant(4),
+                        canonical_ranking_term(&OldMachineTerm::subtract(
+                            OldMachineTerm::constant(4),
                             value,
                         )),
                     ),
@@ -5876,8 +6025,8 @@ mod ranking_member_tests {
     fn an_unsigned_component_that_wraps_upward_does_not_descend() {
         let decrease = |before: u32, after: u32| {
             ranking_members(
-                &uint32_state(Bitvector32Term::Constant(after)),
-                &uint32_state(Bitvector32Term::Constant(before)),
+                &uint32_state(OldMachineTerm::constant(after)),
+                &uint32_state(OldMachineTerm::constant(before)),
                 four_minus_x(),
             )
             .expect("a uint32 measure reads at both ends")
@@ -5886,11 +6035,11 @@ mod ranking_member_tests {
         };
         assert_eq!(
             decrease(0, 1),
-            Proposition::ConditionIs(ConditionTerm::Constant(true), true)
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true)
         );
         assert_eq!(
             decrease(4, 5),
-            Proposition::ConditionIs(ConditionTerm::Constant(false), true)
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true)
         );
     }
 
@@ -5901,38 +6050,56 @@ mod ranking_member_tests {
         let state = |value: u64| {
             typed_state(
                 "x",
-                CValue::UInt64(Bitvector32Term::UInt64Constant(value)),
-                CType::UInt64,
+                ProgramValue::UInt64(crate::kernel::RetainedUInt64::literal(value)),
+                ProgramType::UInt64,
             )
         };
-        let x = || CExpression::Variable("x".to_string());
+        let x = || ProgramExpression::Variable(("x".to_string()).into());
         let down = ranking_members(&state(4), &state(5), x()).expect("uint64 measure");
         assert_eq!(
             down,
             vec![
-                Proposition::ConditionIs(ConditionTerm::Constant(true), true),
-                Proposition::ConditionIs(ConditionTerm::Constant(true), true),
+                Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
+                Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
             ]
         );
         let wrapped = ranking_members(&state(u64::MAX), &state(0), x()).expect("uint64 measure");
         assert_eq!(
             wrapped[1],
-            Proposition::ConditionIs(ConditionTerm::Constant(false), true)
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true)
         );
     }
 
     /// A `uint8` operand is promoted to `int`, as C promotes it, so a measure
-    /// over a `uint8` counter is an int32 measure and owes the signed members.
+    /// over a `uint8` counter is an int32 measure over the counter's `int32`
+    /// widening and owes the signed members.
     #[test]
     fn a_narrow_unsigned_component_is_promoted_to_int32() {
-        let value = Bitvector32Term::Variable(Variable(22));
-        let state = typed_state("x", CValue::UInt8(value.clone()), CType::UInt8);
-        let members = ranking_members(&state, &state, CExpression::Variable("x".to_string()))
-            .expect("a uint8 measure reads at both ends");
+        let value = OldMachineTerm::var(Variable(22));
+        let state = typed_state(
+            "x",
+            ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
+                value.clone(),
+            )),
+            ProgramType::UInt8,
+        );
+        let members = ranking_members(
+            &state,
+            &state,
+            ProgramExpression::Variable(("x".to_string()).into()),
+        )
+        .expect("a uint8 measure reads at both ends");
         assert_eq!(
             members[0],
-            Proposition::ConditionIs(
-                ConditionTerm::signed_less_equal(Bitvector32Term::Constant(0), value),
+            Proposition::condition_is(
+                StoredConditionTerm::signed_less_equal(
+                    OldMachineTerm::constant(0),
+                    OldMachineTerm::machine_integer_cast(
+                        MachineIntegerType::UInt8,
+                        MachineIntegerType::Int32,
+                        value
+                    ),
+                ),
                 true,
             )
         );
@@ -5943,14 +6110,17 @@ mod ranking_member_tests {
     /// value read from a C expression does.
     #[test]
     fn a_pure_uint32_component_ranks_by_unsigned_order() {
-        let value = Bitvector32Term::Variable(Variable(23));
-        let state = CState::new();
+        let value = OldMachineTerm::var(Variable(23));
+        let state = ExecutionState::new();
         let obligations = collect_loop_ranking_obligations(
             &state,
             &state,
-            &[CRankingComponent::Pure {
+            None,
+            &[RankingComponent::Pure {
                 source: "x".to_string(),
-                expression: SpecExpression::Value(CValue::UInt32(value.clone())),
+                expression: SpecExpression::value(ProgramValue::UInt32(
+                    crate::kernel::RetainedUInt32::from_written_word(value.clone()),
+                )),
             }],
             &PureFactContext::default(),
             &mut ExecutionBudget::default(),
@@ -5958,12 +6128,12 @@ mod ranking_member_tests {
         .expect("a pure uint32 value reads at both ends");
         assert_eq!(
             obligations[0].proposition(),
-            &Proposition::ConditionIs(ConditionTerm::Constant(true), true)
+            &Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true)
         );
         assert_eq!(
             obligations[1].proposition(),
-            &Proposition::ConditionIs(
-                ConditionTerm::unsigned_less_than(value.clone(), value),
+            &Proposition::condition_is(
+                StoredConditionTerm::unsigned_less_than(value.clone(), value),
                 true
             )
         );
@@ -5974,15 +6144,12 @@ mod ranking_member_tests {
     /// member, and a reading that grows fails the decrease.
     #[test]
     fn an_int64_component_ranks_by_signed_order_and_owes_its_lower_bound() {
-        let state = |value: i64| {
-            typed_state(
-                "x",
-                CValue::Int64(Bitvector32Term::Int64Constant(value)),
-                CType::Int64,
-            )
+        let state =
+            |value: i64| typed_state("x", ProgramValue::int64_literal(value), ProgramType::Int64);
+        let x = || ProgramExpression::Variable(("x".to_string()).into());
+        let holds = |value| {
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(value), true)
         };
-        let x = || CExpression::Variable("x".to_string());
-        let holds = |value| Proposition::ConditionIs(ConditionTerm::Constant(value), true);
         let down = ranking_members(&state(4), &state(5), x()).expect("int64 measure");
         assert_eq!(down, vec![holds(true), holds(true)]);
         let negative = ranking_members(&state(-1), &state(5), x()).expect("int64 measure");
@@ -6001,17 +6168,17 @@ mod ranking_member_tests {
     /// used to accept here by selecting the arm.
     #[test]
     fn structural_path_refuses_an_obligation_no_exact_route_settles() {
-        let left = Proposition::ConditionIs(
-            ConditionTerm::signed_less_equal(
-                Bitvector32Term::Constant(0),
-                Bitvector32Term::Variable(Variable(1)),
+        let left = Proposition::condition_is(
+            StoredConditionTerm::signed_less_equal(
+                OldMachineTerm::constant(0),
+                OldMachineTerm::var(Variable(1)),
             ),
             true,
         );
-        let right = Proposition::ConditionIs(
-            ConditionTerm::signed_less_equal(
-                Bitvector32Term::Constant(0),
-                Bitvector32Term::Variable(Variable(2)),
+        let right = Proposition::condition_is(
+            StoredConditionTerm::signed_less_equal(
+                OldMachineTerm::constant(0),
+                OldMachineTerm::var(Variable(2)),
             ),
             true,
         );
@@ -6048,46 +6215,48 @@ mod local_descent_tests {
 
     /// A loop the proof summarized: it carries an invariant, so execution
     /// never ran it to its exit and only a measure can rank it.
-    fn summarized_loop(condition: u32) -> CStatement {
-        crate::kernel::c_while(
-            crate::kernel::c_int32_literal(condition),
-            vec![Proposition::ConditionIs(
-                ConditionTerm::Constant(true),
+    fn summarized_loop(condition: u32) -> ProgramStatement {
+        crate::kernel::program_while(
+            crate::kernel::program_expression::int32_literal(condition),
+            vec![Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::constant(true),
                 true,
             )],
-            CStatement::Skip,
+            ProgramStatement::Skip,
         )
     }
 
     /// A verified rule whose body calls `callees` in order and then holds the
     /// given loops, which is all the termination check reads of a function.
-    fn rule(name: &str, callees: &[&str], loops: usize) -> CVerifiedFunctionRule {
-        let mut body = CStatement::Skip;
+    fn rule(name: &str, callees: &[&str], loops: usize) -> VerifiedFunctionRule {
+        let mut body = ProgramStatement::Skip;
         for callee in callees {
-            body = CStatement::seq(
+            body = ProgramStatement::seq(
                 Arc::new(body),
-                Arc::new(crate::kernel::c_call(*callee, Vec::new())),
+                Arc::new(crate::kernel::program_call(*callee, Vec::new())),
             );
         }
         for _ in 0..loops {
-            body = CStatement::seq(Arc::new(body), Arc::new(summarized_loop(1)));
+            body = ProgramStatement::seq(Arc::new(body), Arc::new(summarized_loop(1)));
         }
-        CVerifiedFunctionRule {
+        VerifiedFunctionRule {
             pointer_result: None,
-            function: CFunction::new(CType::Void, name, Vec::new(), body),
-            loop_semantics: CLoopSemantics::ApplyVerifiedRules,
+            function: ProgramFunction::new(ProgramType::Void, name, Vec::new(), body),
+            descent_completion: None,
+            concrete_loop_exits: None,
+            loop_semantics: LoopSemantics::ApplyVerifiedRules,
             checked_callees: None,
             applied_tactics: Default::default(),
         }
     }
 
     fn check(
-        rules: &[CVerifiedFunctionRule],
-        plans: &[CFunctionTerminationPlan],
+        rules: &[VerifiedFunctionRule],
+        plans: &[FunctionTerminationPlan],
         heights: &BTreeMap<String, usize>,
         assumed: &[&str],
-    ) -> Result<CTerminationVerdicts, CTerminationError> {
-        c_verified_function_termination_rules(
+    ) -> Result<TerminationVerdicts, TerminationError> {
+        program_verified_function_termination_rules(
             rules,
             plans,
             &BTreeMap::new(),
@@ -6099,7 +6268,7 @@ mod local_descent_tests {
         )
     }
 
-    fn terminating(verdicts: &CTerminationVerdicts) -> BTreeSet<&str> {
+    fn terminating(verdicts: &TerminationVerdicts) -> BTreeSet<&str> {
         verdicts
             .rules
             .iter()
@@ -6124,7 +6293,7 @@ mod local_descent_tests {
             rule("pong", &["ping", "leaf"], 0),
         ];
         assert_eq!(
-            c_termination_height_plan(&rules, &[]),
+            program_termination_height_plan(&rules, &[]),
             heights(&[
                 ("leaf", 0),
                 ("middle", 1),
@@ -6155,7 +6324,7 @@ mod local_descent_tests {
         assert_eq!(terminating(&verdicts), BTreeSet::from(["callee"]));
         assert_eq!(
             verdicts.refusals["caller"],
-            CTerminationRefusal::UnmeasuredRecursion {
+            TerminationRefusal::UnmeasuredRecursion {
                 callee: "callee".to_string()
             }
         );
@@ -6177,16 +6346,16 @@ mod local_descent_tests {
             rule("pong", &["ping"], 0),
             rule("bystander", &[], 0),
         ];
-        let plan = c_termination_height_plan(&rules, &[]);
+        let plan = program_termination_height_plan(&rules, &[]);
         let verdicts = check(&rules, &[], &plan, &[]).expect("the plan checks");
         assert_eq!(terminating(&verdicts), BTreeSet::from(["bystander"]));
         assert!(matches!(
             verdicts.refusals["ping"],
-            CTerminationRefusal::UnmeasuredRecursion { .. }
+            TerminationRefusal::UnmeasuredRecursion { .. }
         ));
         assert_eq!(
             verdicts.refusals["top"],
-            CTerminationRefusal::Callee {
+            TerminationRefusal::Callee {
                 callee: "ping".to_string()
             }
         );
@@ -6195,11 +6364,11 @@ mod local_descent_tests {
     #[test]
     fn a_callee_outside_the_run_terminates_only_when_assumed() {
         let rules = [rule("caller", &["outside"], 0)];
-        let plan = c_termination_height_plan(&rules, &[]);
+        let plan = program_termination_height_plan(&rules, &[]);
         let refused = check(&rules, &[], &plan, &[]).expect("the plan checks");
         assert_eq!(
             refused.refusals["caller"],
-            CTerminationRefusal::Callee {
+            TerminationRefusal::Callee {
                 callee: "outside".to_string()
             }
         );
@@ -6214,8 +6383,8 @@ mod local_descent_tests {
             rule("spins", &[], 1),
             rule("idle", &[], 0),
         ];
-        let plan = c_termination_height_plan(&rules, &[]);
-        let verdicts = c_verified_function_termination_rules(
+        let plan = program_termination_height_plan(&rules, &[]);
+        let verdicts = program_verified_function_termination_rules(
             &rules,
             &[],
             &BTreeMap::new(),
@@ -6230,12 +6399,12 @@ mod local_descent_tests {
         // `spins` needs its marker for its loop; `idle` has nothing to justify one.
         assert_eq!(
             verdicts.refusals["spins"],
-            CTerminationRefusal::UnrankedLoop { index: 0 }
+            TerminationRefusal::UnrankedLoop { index: 0 }
         );
         assert_eq!(verdicts.unjustified_diverging, ["idle".to_string()]);
         assert_eq!(
             verdicts.refusals["caller"],
-            CTerminationRefusal::Callee {
+            TerminationRefusal::Callee {
                 callee: "spins".to_string()
             }
         );
@@ -6249,55 +6418,57 @@ mod local_descent_tests {
     fn a_refused_cycle_member_withdraws_the_measured_member_that_calls_it() {
         // `void NAME(int32 n) { if (n > 0) { CALLEE(n - 1); } LOOPS }`
         let countdown = |name: &str, callee: &str, loops: usize| {
-            let mut body = crate::kernel::c_if(
-                crate::kernel::c_greater_than(
-                    crate::kernel::c_variable("n"),
-                    crate::kernel::c_int32_literal(0),
+            let mut body = crate::kernel::program_if(
+                crate::kernel::program_expression::greater_than(
+                    crate::kernel::program_expression::variable("n"),
+                    crate::kernel::program_expression::int32_literal(0),
                 ),
-                crate::kernel::c_call(
+                crate::kernel::program_call(
                     callee,
-                    vec![crate::kernel::c_subtract(
-                        crate::kernel::c_variable("n"),
-                        crate::kernel::c_int32_literal(1),
+                    vec![crate::kernel::program_expression::subtract(
+                        crate::kernel::program_expression::variable("n"),
+                        crate::kernel::program_expression::int32_literal(1),
                     )],
                 ),
-                CStatement::Skip,
+                ProgramStatement::Skip,
             );
             for _ in 0..loops {
-                body = CStatement::seq(Arc::new(body), Arc::new(summarized_loop(1)));
+                body = ProgramStatement::seq(Arc::new(body), Arc::new(summarized_loop(1)));
             }
-            CVerifiedFunctionRule {
+            VerifiedFunctionRule {
                 pointer_result: None,
-                loop_semantics: CLoopSemantics::ApplyVerifiedRules,
+                descent_completion: None,
+                concrete_loop_exits: None,
+                loop_semantics: LoopSemantics::ApplyVerifiedRules,
                 checked_callees: None,
                 applied_tactics: Default::default(),
-                function: CFunction::new(
-                    CType::Void,
+                function: ProgramFunction::new(
+                    ProgramType::Void,
                     name,
-                    vec![crate::kernel::c_parameter("n", CType::Int32)],
+                    vec![crate::kernel::program_parameter("n", ProgramType::Int32)],
                     body,
                 ),
             }
         };
-        let measured = |name: &str| CFunctionTerminationPlan {
+        let measured = |name: &str| FunctionTerminationPlan {
             function_name: name.to_string(),
-            recursive_measure: Some(CFunctionTerminationMeasure::NumericParameter(0)),
+            recursive_measure: Some(FunctionTerminationMeasure::NumericParameter(0)),
             loop_measures: BTreeMap::new(),
         };
         // Both visiting orders: the refused member sorts first, then last.
         for (sound, spins) in [("ping", "a_spins"), ("ping", "z_spins")] {
             let rules = [countdown(sound, spins, 0), countdown(spins, sound, 1)];
-            let plan = c_termination_height_plan(&rules, &[]);
+            let plan = program_termination_height_plan(&rules, &[]);
             let verdicts = check(&rules, &[measured(sound), measured(spins)], &plan, &[])
                 .expect("both recursive edges descend");
             assert!(terminating(&verdicts).is_empty(), "{verdicts:?}");
             assert_eq!(
                 verdicts.refusals[spins],
-                CTerminationRefusal::UnrankedLoop { index: 0 }
+                TerminationRefusal::UnrankedLoop { index: 0 }
             );
             assert_eq!(
                 verdicts.refusals[sound],
-                CTerminationRefusal::Callee {
+                TerminationRefusal::Callee {
                     callee: spins.to_string()
                 }
             );
@@ -6306,18 +6477,18 @@ mod local_descent_tests {
 
     #[test]
     fn checked_frontier_measure_needs_no_plan_but_does_not_cover_other_loops() {
-        let source_loop = crate::kernel::c_while(
-            crate::kernel::c_int32_literal(1),
+        let source_loop = crate::kernel::program_while(
+            crate::kernel::program_expression::int32_literal(1),
             Vec::new(),
-            CStatement::Skip,
+            ProgramStatement::Skip,
         );
-        let body = CStatement::seq(Arc::new(source_loop.clone()), Arc::new(source_loop));
+        let body = ProgramStatement::seq(Arc::new(source_loop.clone()), Arc::new(source_loop));
         let ranking = |value| {
-            CLoopTerminationMeasure::Ranking(vec![CRankingMeasureKey::CExpression(
-                crate::kernel::c_int32_literal(value),
+            LoopTerminationMeasure::Ranking(vec![RankingMeasureKey::ProgramExpression(
+                crate::kernel::program_expression::int32_literal(value),
             )])
         };
-        let certified = BTreeMap::from([(0, ranking(1))]);
+        let certified = BTreeMap::from([(0, vec![ranking(1)])]);
         let mut next = 0;
         let mut unranked = Vec::new();
         check_loops(
@@ -6343,18 +6514,17 @@ mod local_descent_tests {
     #[test]
     fn loop_lookup_numbers_loops_inside_try_catch_as_the_check_does() {
         let spin = |condition: u32| {
-            crate::kernel::c_while(
-                crate::kernel::c_int32_literal(condition),
+            crate::kernel::program_while(
+                crate::kernel::program_expression::int32_literal(condition),
                 Vec::new(),
-                CStatement::Skip,
+                ProgramStatement::Skip,
             )
         };
-        let body = CStatement::seq(
-            Arc::new(CStatement::TryCatchInt32 {
+        let body = ProgramStatement::seq(
+            Arc::new(ProgramStatement::TryCatchInt32 {
                 try_body: Box::new(spin(1)),
-                binding: "code".to_string(),
+                binding: "code".into(),
                 handler: Box::new(spin(2)),
-                cleanup_unwind: false,
             }),
             Arc::new(spin(3)),
         );
@@ -6392,41 +6562,44 @@ mod local_descent_tests {
         callees: &[&str],
         through: Option<&str>,
         takes: &[&str],
-    ) -> CVerifiedFunctionRule {
-        let mut body = CStatement::Skip;
+    ) -> VerifiedFunctionRule {
+        let mut body = ProgramStatement::Skip;
         for callee in callees {
-            body = CStatement::seq(
+            body = ProgramStatement::seq(
                 Arc::new(body),
-                Arc::new(crate::kernel::c_call(*callee, Vec::new())),
+                Arc::new(crate::kernel::program_call(*callee, Vec::new())),
             );
         }
         for taken in takes {
-            body = CStatement::seq(
+            body = ProgramStatement::seq(
                 Arc::new(body),
-                Arc::new(CStatement::Assign {
+                Arc::new(ProgramStatement::Assign {
                     source: Default::default(),
-                    name: "slot".to_string(),
-                    expression: crate::kernel::c_function_address(*taken),
+                    name: ("slot".to_string()).into(),
+                    expression: crate::kernel::program_expression::function_address(*taken),
+                    prior_result: None,
                 }),
             );
         }
         let parameters = match through {
             Some(object) => {
-                body = CStatement::seq(
+                body = ProgramStatement::seq(
                     Arc::new(body),
-                    Arc::new(crate::kernel::c_call(object, Vec::new())),
+                    Arc::new(crate::kernel::program_call(object, Vec::new())),
                 );
-                vec![crate::kernel::c_parameter(
+                vec![crate::kernel::program_parameter(
                     object,
-                    CType::FunctionPointer(CallbackSignature::UNSPECIFIED),
+                    ProgramType::FunctionPointer(CallbackSignature::UNSPECIFIED),
                 )]
             }
             None => Vec::new(),
         };
-        CVerifiedFunctionRule {
+        VerifiedFunctionRule {
             pointer_result: None,
-            function: CFunction::new(CType::Void, name, parameters, body),
-            loop_semantics: CLoopSemantics::ApplyVerifiedRules,
+            function: ProgramFunction::new(ProgramType::Void, name, parameters, body),
+            descent_completion: None,
+            concrete_loop_exits: None,
+            loop_semantics: LoopSemantics::ApplyVerifiedRules,
             checked_callees: None,
             applied_tactics: Default::default(),
         }
@@ -6442,13 +6615,40 @@ mod local_descent_tests {
             pointer_rule("sort", &[], Some("callback"), &[]),
             pointer_rule("compare", &[], None, &[]),
         ];
-        let plan = c_termination_height_plan(&rules, &[]);
+        let plan = program_termination_height_plan(&rules, &[]);
         let verdicts = check(&rules, &[], &plan, &[]).expect("the plan checks");
         assert_eq!(
             terminating(&verdicts),
             BTreeSet::from(["caller", "compare", "sort"])
         );
         assert!(verdicts.unsuitable_callbacks.is_empty());
+    }
+
+    #[test]
+    fn program_completion_requires_callback_safety_even_without_requested_returns() {
+        let rules = [
+            pointer_rule("spin", &["apply"], None, &["spin"]),
+            pointer_rule("apply", &[], Some("callback"), &[]),
+        ];
+        let owner = ProgramContractProof::open(BTreeSet::new(), BTreeSet::new(), &BTreeSet::new());
+        let result = owner
+            .generate_termination(ProgramTerminationInputs {
+                independent: crate::kernel::IndependentTerminationInputs {
+                    rules: &rules,
+                    bodies: &[],
+                },
+                plans: &[],
+                assumed_terminating: &BTreeSet::new(),
+                cpp_virtual_terminating: &BTreeSet::new(),
+                diverging_contracts: &BTreeSet::new(),
+                has_unselected_functions: false,
+            })
+            .map_err(|_| "termination generation failed".to_string())
+            .and_then(|proof| proof.prove_through_native_root());
+        let error = result
+            .err()
+            .expect("callback safety must close before completion");
+        assert_eq!(error, "the checked termination facts do not close the root");
     }
 
     /// `spin` hands itself to `apply`. No direct call closes the cycle, and
@@ -6460,19 +6660,19 @@ mod local_descent_tests {
             pointer_rule("spin", &["apply"], None, &["spin"]),
             pointer_rule("apply", &[], Some("callback"), &[]),
         ];
-        let plan = c_termination_height_plan(&rules, &[]);
+        let plan = program_termination_height_plan(&rules, &[]);
         let verdicts = check(&rules, &[], &plan, &[]).expect("the plan checks");
         assert!(terminating(&verdicts).is_empty(), "{verdicts:?}");
         assert_eq!(
             verdicts.unsuitable_callbacks,
-            [CUnsuitableCallback {
+            [UnsuitableCallback {
                 taker: "spin".to_string(),
                 callback: "spin".to_string(),
             }]
         );
         assert_eq!(
             verdicts.refusals["apply"],
-            CTerminationRefusal::IndirectCall {
+            TerminationRefusal::IndirectCall {
                 object: "callback".to_string()
             }
         );
@@ -6491,7 +6691,7 @@ mod local_descent_tests {
             pointer_rule("handler", &["dispatch"], None, &[]),
             pointer_rule("bystander", &[], None, &[]),
         ];
-        let plan = c_termination_height_plan(&rules, &[]);
+        let plan = program_termination_height_plan(&rules, &[]);
         let verdicts = check(&rules, &[], &plan, &[]).expect("the plan checks");
         // Taking an address is not a call, so `install` itself returns.
         assert_eq!(
@@ -6500,7 +6700,7 @@ mod local_descent_tests {
         );
         assert_eq!(
             verdicts.unsuitable_callbacks,
-            [CUnsuitableCallback {
+            [UnsuitableCallback {
                 taker: "install".to_string(),
                 callback: "handler".to_string(),
             }]
@@ -6517,13 +6717,13 @@ mod local_descent_tests {
             pointer_rule("apply", &[], Some("callback"), &[]),
             rule("loops", &[], 1),
         ];
-        let plan = c_termination_height_plan(&rules, &[]);
+        let plan = program_termination_height_plan(&rules, &[]);
         let verdicts = check(&rules, &[], &plan, &[]).expect("the plan checks");
         assert!(terminating(&verdicts).is_empty(), "{verdicts:?}");
         assert_eq!(verdicts.unsuitable_callbacks.len(), 1);
         assert_eq!(
             verdicts.refusals["loops"],
-            CTerminationRefusal::UnrankedLoop { index: 0 }
+            TerminationRefusal::UnrankedLoop { index: 0 }
         );
     }
 
@@ -6540,13 +6740,16 @@ mod local_descent_tests {
             .contract_requires
             .push(SpecProposition::Predicate {
                 resource_state_dependent: true,
-                name: CFunctionContract::predicate_name_for("Spinner"),
-                arguments: vec![SpecPredicateArgument::Value(SpecExpression::CExpression(
-                    CExpression::Variable("callback".to_string()),
-                ))],
+                resource_snapshot: None,
+                name: FunctionContract::predicate_name_for("Spinner"),
+                arguments: vec![SpecPredicateArgument::Value(
+                    SpecExpression::ProgramExpression(ProgramExpression::Variable(
+                        ("callback".to_string()).into(),
+                    )),
+                )],
             });
         let rules = [pointer_rule("caller", &["applies"], None, &[]), applies];
-        let plan = c_termination_height_plan(&rules, &[]);
+        let plan = program_termination_height_plan(&rules, &[]);
         let contracts = BTreeSet::from(["Spinner".to_string()]);
 
         // A contract with no marker leaves the pointer call authorized.
@@ -6556,7 +6759,7 @@ mod local_descent_tests {
             BTreeSet::from(["applies", "caller"])
         );
 
-        let verdicts = c_verified_function_termination_rules(
+        let verdicts = program_verified_function_termination_rules(
             &rules,
             &[],
             &BTreeMap::new(),
@@ -6570,14 +6773,14 @@ mod local_descent_tests {
         assert!(terminating(&verdicts).is_empty(), "{verdicts:?}");
         assert_eq!(
             verdicts.refusals["applies"],
-            CTerminationRefusal::DivergingContract {
+            TerminationRefusal::DivergingContract {
                 object: "callback".to_string(),
                 contract: "Spinner".to_string(),
             }
         );
         assert_eq!(
             verdicts.refusals["caller"],
-            CTerminationRefusal::Callee {
+            TerminationRefusal::Callee {
                 callee: "applies".to_string()
             }
         );
@@ -6585,7 +6788,7 @@ mod local_descent_tests {
 
         // The marker on `applies` answers for exactly this call, so it is
         // needed, not redundant.
-        let verdicts = c_verified_function_termination_rules(
+        let verdicts = program_verified_function_termination_rules(
             &rules,
             &[],
             &BTreeMap::new(),
@@ -6598,7 +6801,7 @@ mod local_descent_tests {
         .expect("the plan checks");
         assert_eq!(
             verdicts.refusals["applies"],
-            CTerminationRefusal::DivergingContract {
+            TerminationRefusal::DivergingContract {
                 object: "callback".to_string(),
                 contract: "Spinner".to_string(),
             }
@@ -6613,29 +6816,31 @@ mod local_descent_tests {
     /// loop the proof summarized, still does.
     #[test]
     fn a_loop_certification_executed_to_its_exit_owes_no_measure() {
-        let bare = |name: &str| CVerifiedFunctionRule {
+        let bare = |name: &str| VerifiedFunctionRule {
             pointer_result: None,
-            loop_semantics: CLoopSemantics::ApplyVerifiedRules,
+            descent_completion: None,
+            concrete_loop_exits: None,
+            loop_semantics: LoopSemantics::ApplyVerifiedRules,
             checked_callees: None,
             applied_tactics: Default::default(),
-            function: CFunction::new(
-                CType::Void,
+            function: ProgramFunction::new(
+                ProgramType::Void,
                 name,
                 Vec::new(),
-                crate::kernel::c_while(
-                    crate::kernel::c_int32_literal(0),
+                crate::kernel::program_while(
+                    crate::kernel::program_expression::int32_literal(0),
                     Vec::new(),
-                    CStatement::Skip,
+                    ProgramStatement::Skip,
                 ),
             ),
         };
         let rules = [bare("counts"), rule("summarized", &[], 1)];
-        let plan = c_termination_height_plan(&rules, &[]);
+        let plan = program_termination_height_plan(&rules, &[]);
         let verdicts = check(&rules, &[], &plan, &[]).expect("the plan checks");
         assert_eq!(terminating(&verdicts), BTreeSet::from(["counts"]));
         assert_eq!(
             verdicts.refusals["summarized"],
-            CTerminationRefusal::UnrankedLoop { index: 0 }
+            TerminationRefusal::UnrankedLoop { index: 0 }
         );
 
         // The same bare loop in a body with no rule of its own: a helper the
@@ -6643,8 +6848,8 @@ mod local_descent_tests {
         let helper = bare("helper").function.with_inline_body();
         let caller = [rule("caller", &["helper"], 0)];
         let bodies = [&helper];
-        let plan = c_termination_height_plan(&caller, &bodies);
-        let verdicts = c_verified_function_termination_rules(
+        let plan = program_termination_height_plan(&caller, &bodies);
+        let verdicts = program_verified_function_termination_rules(
             &caller,
             &[],
             &BTreeMap::new(),
@@ -6657,7 +6862,7 @@ mod local_descent_tests {
         .expect("the plan checks");
         assert_eq!(
             verdicts.refusals["helper"],
-            CTerminationRefusal::UnrankedLoop { index: 0 }
+            TerminationRefusal::UnrankedLoop { index: 0 }
         );
     }
 
@@ -6667,48 +6872,48 @@ mod local_descent_tests {
     /// summarized, and a loop a rule names was.
     #[test]
     fn a_frame_checked_loop_is_granted_only_from_a_concrete_certification() {
-        let framed = crate::kernel::c_while_with_invariant_and_effect_checks(
-            crate::kernel::c_int32_literal(0),
+        let framed = crate::kernel::program_while_with_invariant_and_effect_checks(
+            crate::kernel::program_expression::int32_literal(0),
             Vec::new(),
             Vec::new(),
-            vec![crate::kernel::CLoopEffectCheck::new_with_origin(
-                crate::kernel::CLoopEffect::Mutable(Vec::new()),
-                crate::kernel::CLoopEffectSpan::Whole,
-                CLoopEffectOrigin::InheritedResourceDerived,
+            vec![crate::kernel::LoopEffectCheck::new_with_origin(
+                crate::kernel::LoopEffect::Mutable(Vec::new()),
+                crate::kernel::LoopEffectSpan::Whole,
+                LoopEffectOrigin::InheritedResourceDerived,
                 None,
             )],
-            CStatement::Skip,
+            ProgramStatement::Skip,
         );
-        let function = CFunction::new(CType::Void, "f", Vec::new(), framed);
+        let function = ProgramFunction::new(ProgramType::Void, "f", Vec::new(), framed);
         let none = BTreeSet::new();
         assert_eq!(
-            loops_executed_to_exit(&function, CLoopSemantics::ApplyVerifiedRules, &none),
+            loops_executed_to_exit(&function, LoopSemantics::ApplyVerifiedRules, &none),
             BTreeSet::from([0])
         );
-        assert!(loops_executed_to_exit(&function, CLoopSemantics::Verify, &none).is_empty());
+        assert!(loops_executed_to_exit(&function, LoopSemantics::Verify, &none).is_empty());
         assert!(
             loops_executed_to_exit(
                 &function,
-                CLoopSemantics::ApplyVerifiedRules,
+                LoopSemantics::ApplyVerifiedRules,
                 &BTreeSet::from([0])
             )
             .is_empty()
         );
-        let explicit = crate::kernel::c_while_with_invariant_and_effect_checks(
-            crate::kernel::c_int32_literal(0),
+        let explicit = crate::kernel::program_while_with_invariant_and_effect_checks(
+            crate::kernel::program_expression::int32_literal(0),
             Vec::new(),
             Vec::new(),
-            vec![crate::kernel::CLoopEffectCheck::new_with_origin(
-                crate::kernel::CLoopEffect::Mutable(Vec::new()),
-                crate::kernel::CLoopEffectSpan::Whole,
-                CLoopEffectOrigin::Explicit,
+            vec![crate::kernel::LoopEffectCheck::new_with_origin(
+                crate::kernel::LoopEffect::Mutable(Vec::new()),
+                crate::kernel::LoopEffectSpan::Whole,
+                LoopEffectOrigin::Explicit,
                 None,
             )],
-            CStatement::Skip,
+            ProgramStatement::Skip,
         );
-        let function = CFunction::new(CType::Void, "f", Vec::new(), explicit);
+        let function = ProgramFunction::new(ProgramType::Void, "f", Vec::new(), explicit);
         assert!(
-            loops_executed_to_exit(&function, CLoopSemantics::ApplyVerifiedRules, &none).is_empty()
+            loops_executed_to_exit(&function, LoopSemantics::ApplyVerifiedRules, &none).is_empty()
         );
     }
 
@@ -6717,27 +6922,27 @@ mod local_descent_tests {
     #[test]
     fn executed_loops_are_granted_only_when_the_bodies_agree() {
         let spin = |condition: u32| {
-            crate::kernel::c_while(
-                crate::kernel::c_int32_literal(condition),
+            crate::kernel::program_while(
+                crate::kernel::program_expression::int32_literal(condition),
                 Vec::new(),
-                CStatement::Skip,
+                ProgramStatement::Skip,
             )
         };
-        let agrees = CFunction::new(CType::Void, "f", Vec::new(), spin(0));
+        let agrees = ProgramFunction::new(ProgramType::Void, "f", Vec::new(), spin(0));
         assert_eq!(
-            loops_executed_to_exit(&agrees, CLoopSemantics::Verify, &BTreeSet::new()),
+            loops_executed_to_exit(&agrees, LoopSemantics::Verify, &BTreeSet::new()),
             BTreeSet::from([0])
         );
-        let differs =
-            CFunction::new(CType::Void, "f", Vec::new(), spin(0)).with_source_body(spin(1));
+        let differs = ProgramFunction::new(ProgramType::Void, "f", Vec::new(), spin(0))
+            .with_source_body(spin(1));
         assert!(
-            loops_executed_to_exit(&differs, CLoopSemantics::Verify, &BTreeSet::new()).is_empty()
+            loops_executed_to_exit(&differs, LoopSemantics::Verify, &BTreeSet::new()).is_empty()
         );
-        let summarized = CFunction::new(CType::Void, "f", Vec::new(), summarized_loop(0))
-            .with_source_body(spin(0));
+        let summarized =
+            ProgramFunction::new(ProgramType::Void, "f", Vec::new(), summarized_loop(0))
+                .with_source_body(spin(0));
         assert!(
-            loops_executed_to_exit(&summarized, CLoopSemantics::Verify, &BTreeSet::new())
-                .is_empty()
+            loops_executed_to_exit(&summarized, LoopSemantics::Verify, &BTreeSet::new()).is_empty()
         );
     }
 
@@ -6745,13 +6950,13 @@ mod local_descent_tests {
     /// not evidence that concrete execution ran every path to an exit.
     #[test]
     fn an_empty_checked_loop_rule_is_not_concrete_termination_evidence() {
-        let body = crate::kernel::c_while(
-            crate::kernel::c_int32_literal(1),
+        let body = crate::kernel::program_while(
+            crate::kernel::program_expression::int32_literal(1),
             Vec::new(),
-            CStatement::Skip,
+            ProgramStatement::Skip,
         );
-        let function = CFunction::new(CType::Void, "spin", Vec::new(), body);
-        for semantics in [CLoopSemantics::Verify, CLoopSemantics::ApplyVerifiedRules] {
+        let function = ProgramFunction::new(ProgramType::Void, "spin", Vec::new(), body);
+        for semantics in [LoopSemantics::Verify, LoopSemantics::ApplyVerifiedRules] {
             assert!(loops_executed_to_exit(&function, semantics, &BTreeSet::from([0])).is_empty());
         }
     }
@@ -6761,7 +6966,7 @@ mod local_descent_tests {
     #[test]
     fn the_modeled_realloc_returns_without_being_assumed() {
         let rules = [rule("grows", &["realloc"], 0)];
-        let plan = c_termination_height_plan(&rules, &[]);
+        let plan = program_termination_height_plan(&rules, &[]);
         let verdicts = check(&rules, &[], &plan, &[]).expect("the plan checks");
         assert_eq!(terminating(&verdicts), BTreeSet::from(["grows"]));
         assert!(verdicts.refusals.is_empty());
@@ -6773,22 +6978,22 @@ mod local_descent_tests {
     #[test]
     fn an_unranked_loop_does_not_hide_the_loops_after_it() {
         let rules = [rule("two_loops", &[], 2)];
-        let plan = c_termination_height_plan(&rules, &[]);
+        let plan = program_termination_height_plan(&rules, &[]);
         let verdicts = check(&rules, &[], &plan, &[]).expect("the plan checks");
         assert_eq!(
             verdicts.refusals["two_loops"],
-            CTerminationRefusal::UnrankedLoop { index: 0 }
+            TerminationRefusal::UnrankedLoop { index: 0 }
         );
 
-        let mut ranks_second = CFunctionTerminationPlan {
+        let mut ranks_second = FunctionTerminationPlan {
             function_name: "two_loops".to_string(),
             recursive_measure: None,
             loop_measures: BTreeMap::new(),
         };
         ranks_second.extend_loop_measures([(
             1,
-            CLoopTerminationMeasure::Ranking(vec![CRankingMeasureKey::CExpression(
-                CExpression::Variable("n".to_string()),
+            LoopTerminationMeasure::Ranking(vec![RankingMeasureKey::ProgramExpression(
+                ProgramExpression::Variable(("n".to_string()).into()),
             )]),
         )]);
         let error = check(&rules, &[ranks_second], &plan, &[])
@@ -6803,6 +7008,7 @@ mod local_descent_tests {
     /// once, so a call chain as long as the project is neither a machine
     /// stack overflow nor a quadratic walk.
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 1.0s in the parallel gate"]
     fn a_long_call_chain_plans_and_checks() {
         const LENGTH: usize = 20_000;
@@ -6816,7 +7022,7 @@ mod local_descent_tests {
                 }
             })
             .collect::<Vec<_>>();
-        let plan = c_termination_height_plan(&rules, &[]);
+        let plan = program_termination_height_plan(&rules, &[]);
         assert_eq!(plan[&name(0)], LENGTH - 1);
         assert_eq!(plan[&name(LENGTH - 1)], 0);
         let verdicts = check(&rules, &[], &plan, &[]).expect("the plan checks");
@@ -6832,40 +7038,48 @@ mod local_descent_tests {
         measure: bool,
         inline: bool,
         in_loop: bool,
-    ) -> CVerifiedFunctionRule {
-        let mut body = CStatement::Skip;
+    ) -> VerifiedFunctionRule {
+        let mut body = ProgramStatement::Skip;
         for callee in std::iter::once(&name).chain(callees) {
-            let call = crate::kernel::c_call(*callee, Vec::new());
+            let call = crate::kernel::program_call(*callee, Vec::new());
             let call = if in_loop {
-                crate::kernel::c_while(crate::kernel::c_int32_literal(1), Vec::new(), call)
+                crate::kernel::program_while(
+                    crate::kernel::program_expression::int32_literal(1),
+                    Vec::new(),
+                    call,
+                )
             } else {
                 call
             };
-            body = CStatement::seq(Arc::new(body), Arc::new(call));
+            body = ProgramStatement::seq(Arc::new(body), Arc::new(call));
         }
-        let mut function = CFunction::new(CType::Void, name, Vec::new(), body);
+        let mut function = ProgramFunction::new(ProgramType::Void, name, Vec::new(), body);
         if measure {
-            function = function.with_recursion_measure(vec![CRankingComponent::Pure {
+            function = function.with_recursion_measure(vec![RankingComponent::Pure {
                 source: "level(n)".to_string(),
-                expression: SpecExpression::CExpression(CExpression::Variable("n".to_string())),
+                expression: SpecExpression::ProgramExpression(ProgramExpression::Variable(
+                    ("n".to_string()).into(),
+                )),
             }]);
         }
         if inline {
             function = function.with_inline_body();
         }
-        CVerifiedFunctionRule {
+        VerifiedFunctionRule {
             pointer_result: None,
             function,
-            loop_semantics: CLoopSemantics::ApplyVerifiedRules,
+            descent_completion: None,
+            concrete_loop_exits: None,
+            loop_semantics: LoopSemantics::ApplyVerifiedRules,
             checked_callees: None,
             applied_tactics: Default::default(),
         }
     }
 
-    fn expression_plan(name: &str) -> CFunctionTerminationPlan {
-        CFunctionTerminationPlan {
+    fn expression_plan(name: &str) -> FunctionTerminationPlan {
+        FunctionTerminationPlan {
             function_name: name.to_string(),
-            recursive_measure: Some(CFunctionTerminationMeasure::Expression(
+            recursive_measure: Some(FunctionTerminationMeasure::Expression(
                 "level(n)".to_string(),
             )),
             loop_measures: BTreeMap::new(),
@@ -6874,23 +7088,27 @@ mod local_descent_tests {
 
     /// A tactic rule: a procedure whose body runs no code, recursing only
     /// through the applications its certified proof recorded.
-    fn tactic_rule(name: &str, measure: bool) -> CVerifiedFunctionRule {
-        let mut function = CFunction::new(
-            CType::Void,
+    fn tactic_rule(name: &str, measure: bool) -> VerifiedFunctionRule {
+        let mut function = ProgramFunction::new(
+            ProgramType::Void,
             name,
-            Vec::new(),
-            CStatement::Return(CExpression::Value(CValue::Void)),
+            vec![crate::kernel::program_parameter("n", ProgramType::Int32)],
+            ProgramStatement::Return(ProgramExpression::value(ProgramValue::Void)),
         );
         if measure {
-            function = function.with_recursion_measure(vec![CRankingComponent::Pure {
+            function = function.with_recursion_measure(vec![RankingComponent::Pure {
                 source: "level(n)".to_string(),
-                expression: SpecExpression::CExpression(CExpression::Variable("n".to_string())),
+                expression: SpecExpression::ProgramExpression(ProgramExpression::Variable(
+                    ("n".to_string()).into(),
+                )),
             }]);
         }
-        CVerifiedFunctionRule {
+        VerifiedFunctionRule {
             pointer_result: None,
             function,
-            loop_semantics: CLoopSemantics::ApplyVerifiedRules,
+            descent_completion: None,
+            concrete_loop_exits: None,
+            loop_semantics: LoopSemantics::ApplyVerifiedRules,
             checked_callees: None,
             applied_tactics: BTreeSet::from([name.to_string()]),
         }
@@ -6902,12 +7120,12 @@ mod local_descent_tests {
     #[test]
     fn a_tactic_recursing_through_its_applications_needs_a_measure() {
         let rules = [tactic_rule("convert", false)];
-        let plan = c_termination_height_plan(&rules, &[]);
+        let plan = program_termination_height_plan(&rules, &[]);
         let verdicts = check(&rules, &[], &plan, &[]).expect("the plan checks");
         assert!(terminating(&verdicts).is_empty());
         assert!(matches!(
             verdicts.refusals.get("convert"),
-            Some(CTerminationRefusal::UnmeasuredRecursion { .. })
+            Some(TerminationRefusal::UnmeasuredRecursion { .. })
         ));
     }
 
@@ -6916,12 +7134,12 @@ mod local_descent_tests {
     #[test]
     fn a_tactic_recursing_through_its_applications_refuses_a_parameter_measure() {
         let rules = [tactic_rule("convert", false)];
-        let plan = c_termination_height_plan(&rules, &[]);
+        let plan = program_termination_height_plan(&rules, &[]);
         let error = check(
             &rules,
-            &[CFunctionTerminationPlan {
+            &[FunctionTerminationPlan {
                 function_name: "convert".to_string(),
-                recursive_measure: Some(CFunctionTerminationMeasure::NumericParameter(0)),
+                recursive_measure: Some(FunctionTerminationMeasure::NumericParameter(0)),
                 loop_measures: BTreeMap::new(),
             }],
             &plan,
@@ -6941,7 +7159,7 @@ mod local_descent_tests {
     #[test]
     fn a_tactic_recursing_through_its_applications_is_ranked_by_an_expression() {
         let rules = [tactic_rule("convert", true)];
-        let plan = c_termination_height_plan(&rules, &[]);
+        let plan = program_termination_height_plan(&rules, &[]);
         let verdicts = check(&rules, &[expression_plan("convert")], &plan, &[])
             .expect("the expression measure ranks the recorded recursion");
         assert_eq!(terminating(&verdicts), BTreeSet::from(["convert"]));
@@ -6953,7 +7171,7 @@ mod local_descent_tests {
     #[test]
     fn an_expression_measure_ranks_direct_self_recursion() {
         let rules = [recursive_rule("drain", &[], true, false, false)];
-        let plan = c_termination_height_plan(&rules, &[]);
+        let plan = program_termination_height_plan(&rules, &[]);
         let verdicts =
             check(&rules, &[expression_plan("drain")], &plan, &[]).expect("the plan checks");
         assert_eq!(terminating(&verdicts), BTreeSet::from(["drain"]));
@@ -6965,7 +7183,7 @@ mod local_descent_tests {
     #[test]
     fn an_expression_plan_without_a_declared_measure_is_rejected() {
         let rules = [recursive_rule("drain", &[], false, false, false)];
-        let plan = c_termination_height_plan(&rules, &[]);
+        let plan = program_termination_height_plan(&rules, &[]);
         let error = check(&rules, &[expression_plan("drain")], &plan, &[])
             .expect_err("an undeclared measure must not check");
         assert!(
@@ -7033,7 +7251,7 @@ mod local_descent_tests {
     #[test]
     fn an_expression_measure_ranks_an_inline_bodied_helper_with_a_rule() {
         let rules = [recursive_rule("drain", &[], true, true, false)];
-        let plan = c_termination_height_plan(&rules, &[]);
+        let plan = program_termination_height_plan(&rules, &[]);
         let verdicts = check(&rules, &[expression_plan("drain")], &plan, &[])
             .expect("a ruled inline helper is ranked like any function");
         assert_eq!(terminating(&verdicts), BTreeSet::from(["drain"]));
@@ -7041,23 +7259,29 @@ mod local_descent_tests {
 
     /// The `decreases` component `recursive_rule` declares, which is also the
     /// one its ranked loop is ranked by.
-    fn declared_component() -> CRankingComponent {
-        CRankingComponent::Pure {
+    fn declared_component() -> RankingComponent {
+        RankingComponent::Pure {
             source: "level(n)".to_string(),
-            expression: SpecExpression::CExpression(CExpression::Variable("n".to_string())),
+            expression: SpecExpression::ProgramExpression(ProgramExpression::Variable(
+                ("n".to_string()).into(),
+            )),
         }
     }
 
     /// A rule for `drain`, whose self-call sits inside one summarized loop
     /// ranked by the same component. `loop_measures` is the plan side of that
     /// ranking, so the two agree and the loop is not refused as unranked.
-    fn self_call_in_loop_rule(name: &str) -> CVerifiedFunctionRule {
-        let body = CStatement::seq(
-            Arc::new(CStatement::Skip),
-            Arc::new(CStatement::While {
-                condition: crate::kernel::c_int32_literal(1),
-                invariant: vec![Proposition::ConditionIs(
-                    ConditionTerm::Constant(true),
+    fn self_call_in_loop_rule(name: &str) -> VerifiedFunctionRule {
+        let body = ProgramStatement::seq(
+            Arc::new(ProgramStatement::Skip),
+            Arc::new(ProgramStatement::Loop {
+                test: crate::kernel::LoopTestRegion::expression(
+                    crate::kernel::program_expression::int32_literal(1),
+                    crate::kernel::LoopTestPosition::BeforeBody,
+                ),
+                update: None,
+                invariant: vec![Proposition::condition_is(
+                    crate::kernel::StoredConditionTerm::constant(true),
                     true,
                 )],
                 invariant_checks: Vec::new(),
@@ -7065,17 +7289,18 @@ mod local_descent_tests {
                 resource_specs: Vec::new(),
                 ranking_measures: vec![declared_component()],
                 structural_measure: None,
-                do_while: false,
                 backedge_target: None,
                 natural_exit_target: None,
-                body: Box::new(crate::kernel::c_call(name, Vec::new())),
+                body: Box::new(crate::kernel::program_call(name, Vec::new())),
             }),
         );
-        CVerifiedFunctionRule {
+        VerifiedFunctionRule {
             pointer_result: None,
-            function: CFunction::new(CType::Void, name, Vec::new(), body)
+            function: ProgramFunction::new(ProgramType::Void, name, Vec::new(), body)
                 .with_recursion_measure(vec![declared_component()]),
-            loop_semantics: CLoopSemantics::ApplyVerifiedRules,
+            descent_completion: None,
+            concrete_loop_exits: None,
+            loop_semantics: LoopSemantics::ApplyVerifiedRules,
             checked_callees: None,
             applied_tactics: Default::default(),
         }
@@ -7083,11 +7308,11 @@ mod local_descent_tests {
 
     /// The plan for [`self_call_in_loop_rule`]: the expression measure for the
     /// recursion, and the same component as loop 0's own ranking.
-    fn self_call_in_loop_plan(name: &str) -> CFunctionTerminationPlan {
-        CFunctionTerminationPlan {
+    fn self_call_in_loop_plan(name: &str) -> FunctionTerminationPlan {
+        FunctionTerminationPlan {
             loop_measures: BTreeMap::from([(
                 0,
-                CLoopTerminationMeasure::Ranking(vec![declared_component().key()]),
+                LoopTerminationMeasure::Ranking(vec![declared_component().key()]),
             )]),
             ..expression_plan(name)
         }
@@ -7098,44 +7323,190 @@ mod local_descent_tests {
     /// Only the kernel writes `recursion_anchor`, from the environment the
     /// paths were produced in; the struct is assembled directly here because
     /// this test is inside the kernel.
-    fn loop_rule_for(function: &CFunction, anchor: Option<CRecursionAnchor>) -> CVerifiedLoopRule {
-        let CStatement::Seq(statements) = &function.source_body else {
+    fn loop_rule_for(
+        function: &ProgramFunction,
+        anchor: Option<RecursionAnchor>,
+    ) -> VerifiedLoopRule {
+        let ProgramStatement::Seq(statements) = &function.source_body else {
             unreachable!("`self_call_in_loop_rule` builds a sequence");
         };
-        CVerifiedLoopRule {
-            symbolic_entry_state: CState::default(),
-            loop_statement: statements.rest().as_ref().clone(),
-            loop_index: Some(0),
+        let opening = function
+            .open_loop_proof(0, statements.rest().as_ref().clone())
+            .unwrap();
+        VerifiedLoopRule {
+            symbolic_entry_state: ExecutionState::new(),
+            loop_statement: opening.statement,
+            loop_evidence: opening.loop_evidence,
             required_assumptions: PureFactContext::new(),
             paths: Vec::new(),
-            composite_resource_definitions: Vec::new(),
+            composite_resource_definitions: Default::default(),
             recursion_anchor: anchor.map(Arc::new),
             variable_index: Default::default(),
         }
     }
 
-    fn anchor_for(name: &str) -> CRecursionAnchor {
-        CRecursionAnchor {
+    #[test]
+    fn loop_strategies_own_independent_measures_and_need_every_path_ranked() {
+        let function = self_call_in_loop_rule("drain").function;
+        let first = loop_rule_for(&function, None);
+        let mut second = first.clone();
+        let ProgramStatement::Loop {
+            ranking_measures, ..
+        } = &mut second.loop_statement
+        else {
+            unreachable!();
+        };
+        *ranking_measures = vec![RankingComponent::Pure {
+            source: "other_level(n)".into(),
+            expression: SpecExpression::ProgramExpression(ProgramExpression::Variable("n".into())),
+        }];
+        second.loop_evidence = function
+            .open_loop_proof(0, second.loop_statement.clone())
+            .unwrap()
+            .loop_evidence;
+        let (ranked, unranked) = verified_loop_ranking_measures(&[first.clone(), second.clone()]);
+        assert_eq!(ranked[&0].len(), 2);
+        assert!(unranked.is_empty());
+        check_loops(
+            &function.source_body,
+            &BTreeMap::new(),
+            &ranked,
+            "drain",
+            &mut 0,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        // A separately supplied declaration can name either owned measure.
+        for measure in &ranked[&0] {
+            check_loops(
+                &function.source_body,
+                &BTreeMap::from([(0, measure.clone())]),
+                &ranked,
+                "drain",
+                &mut 0,
+                &mut Vec::new(),
+            )
+            .unwrap();
+        }
+        let ProgramStatement::Loop {
+            ranking_measures, ..
+        } = &mut second.loop_statement
+        else {
+            unreachable!();
+        };
+        ranking_measures.clear();
+        second.loop_evidence = function
+            .open_loop_proof(0, second.loop_statement.clone())
+            .unwrap()
+            .loop_evidence;
+        for rules in [[first.clone(), second.clone()], [second, first]] {
+            let (ranked, unranked) = verified_loop_ranking_measures(&rules);
+            assert!(ranked.is_empty(), "a ranked sibling cannot cover this path");
+            assert_eq!(unranked, BTreeSet::from([0]));
+        }
+    }
+
+    #[test]
+    fn generation_opens_recursion_and_loop_requirements_without_proving_them() {
+        let rules = [self_call_in_loop_rule("drain")];
+        let plans = [self_call_in_loop_plan("drain")];
+        let goals = obligations::TerminationObligations::generate_for_rules(
+            &rules,
+            &plans,
+            &BTreeMap::new(),
+            &[],
+            &program_termination_height_plan(&rules, &[]),
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            false,
+        )
+        .expect("generation does not attempt the missing loop-anchor proof");
+        let function = &goals.function_goals["drain"];
+        assert_eq!(function.loop_indices, [0]);
+        assert_eq!(
+            function.recursive_callees,
+            BTreeSet::from(["drain".to_string()])
+        );
+        assert!(
+            matches!(&function.calls[0], obligations::TerminationCallObligation::Callee { callee, recursive: true } if callee == "drain")
+        );
+        let error = goals
+            .prove_implicitly()
+            .expect_err("execution must prove the already opened loop-anchor requirement");
+        assert!(
+            error
+                .message
+                .contains("certified without `drain`'s recursion anchor"),
+            "{error}"
+        );
+        assert_eq!(error.function(), Some("drain"));
+    }
+
+    fn anchor_for(name: &str) -> RecursionAnchor {
+        RecursionAnchor {
             function: name.to_string(),
             components: vec![declared_component()],
             peers: Vec::new(),
             structural_entry: None,
-            measure: vec![CRankingMeasureValue::Machine(Bitvector32Term::Constant(7))],
+            structural_resource: None,
+            measure: vec![RankingMeasureValue::Machine(7u32.into())],
             entry_obligations: Vec::new(),
         }
     }
 
+    #[test]
+    fn retained_recursion_measures_keep_the_written_read_at_each_anchor() {
+        let _session = crate::kernel::VerificationSession::enter();
+        for exact_first in [false, true] {
+            let point = ExecutionState::new()
+                .begin_function_entry_memory()
+                .program_point();
+            let address = Address::symbolic(Variable(993284));
+            let anchors = [exact_first, !exact_first].map(|exact| {
+                let selected = if exact {
+                    point.clone().for_exact_read()
+                } else {
+                    point.clone().for_indexed_cell_read()
+                };
+                let term = OldMachineTerm::read_named(selected, address.clone(), LoadKind::Bits64);
+                let mut anchor = anchor_for("selected_measure");
+                anchor.measure = vec![
+                    RankingMachineTerm {
+                        machine_type: RankingMachineType::UInt64,
+                        term,
+                    }
+                    .folded_measure_value(),
+                ];
+                anchor
+            });
+            assert_eq!(anchors[0].measure(), anchors[1].measure());
+            for (anchor, exact) in anchors.iter().zip([exact_first, !exact_first]).rev() {
+                let [RankingMeasureValue::Unsigned64(term)] = anchor.measure() else {
+                    panic!("unsigned64 recursion measure");
+                };
+                let (selected, loaded, kind) = term
+                    .operand_view()
+                    .written_read_point()
+                    .expect("selected measure read");
+                assert_eq!(loaded, address);
+                assert_eq!(kind, LoadKind::Bits64);
+                assert_eq!(selected.is_exact_read(), exact);
+            }
+        }
+    }
+
     fn check_with_loop_rules(
-        rules: &[CVerifiedFunctionRule],
-        plans: &[CFunctionTerminationPlan],
-        loop_rules: &BTreeMap<String, Vec<CVerifiedLoopRule>>,
-    ) -> Result<CTerminationVerdicts, CTerminationError> {
-        c_verified_function_termination_rules(
+        rules: &[VerifiedFunctionRule],
+        plans: &[FunctionTerminationPlan],
+        loop_rules: &BTreeMap<String, Vec<VerifiedLoopRule>>,
+    ) -> Result<TerminationVerdicts, TerminationError> {
+        program_verified_function_termination_rules(
             rules,
             plans,
             loop_rules,
             &[],
-            &c_termination_height_plan(rules, &[]),
+            &program_termination_height_plan(rules, &[]),
             &BTreeSet::new(),
             &BTreeSet::new(),
             &BTreeSet::new(),
@@ -7219,10 +7590,10 @@ mod local_descent_tests {
     #[test]
     fn a_parameter_measure_is_unaffected_by_a_declared_expression_measure() {
         let rules = [recursive_rule("drain", &[], false, false, false)];
-        let plan = c_termination_height_plan(&rules, &[]);
-        let numeric = CFunctionTerminationPlan {
+        let plan = program_termination_height_plan(&rules, &[]);
+        let numeric = FunctionTerminationPlan {
             function_name: "drain".to_string(),
-            recursive_measure: Some(CFunctionTerminationMeasure::NumericParameter(0)),
+            recursive_measure: Some(FunctionTerminationMeasure::NumericParameter(0)),
             loop_measures: BTreeMap::new(),
         };
         let error = check(&rules, &[numeric], &plan, &[])
@@ -7268,13 +7639,13 @@ mod termination_scaling_tests {
     /// sites; only its nesting depth changes. The termination walks are
     /// recursive, so a 4,000-call fan-out root built as a spine would measure
     /// the host's stack rather than the checker's work.
-    fn calls_body(callees: &[String]) -> CStatement {
+    fn calls_body(callees: &[String]) -> ProgramStatement {
         match callees {
-            [] => CStatement::Skip,
-            [only] => crate::kernel::c_call(only.clone(), Vec::new()),
+            [] => ProgramStatement::Skip,
+            [only] => crate::kernel::program_call(only.clone(), Vec::new()),
             _ => {
                 let (left, right) = callees.split_at(callees.len() / 2);
-                CStatement::seq(Arc::new(calls_body(left)), Arc::new(calls_body(right)))
+                ProgramStatement::seq(Arc::new(calls_body(left)), Arc::new(calls_body(right)))
             }
         }
     }
@@ -7282,11 +7653,18 @@ mod termination_scaling_tests {
     /// A verified rule whose body calls `callees` and nothing else, which is
     /// all the termination check reads of a function carrying no loops and no
     /// measures.
-    fn rule(name: &str, callees: &[String]) -> CVerifiedFunctionRule {
-        CVerifiedFunctionRule {
+    fn rule(name: &str, callees: &[String]) -> VerifiedFunctionRule {
+        VerifiedFunctionRule {
             pointer_result: None,
-            function: CFunction::new(CType::Void, name, Vec::new(), calls_body(callees)),
-            loop_semantics: CLoopSemantics::ApplyVerifiedRules,
+            function: ProgramFunction::new(
+                ProgramType::Void,
+                name,
+                Vec::new(),
+                calls_body(callees),
+            ),
+            descent_completion: None,
+            concrete_loop_exits: None,
+            loop_semantics: LoopSemantics::ApplyVerifiedRules,
             checked_callees: None,
             applied_tactics: Default::default(),
         }
@@ -7306,14 +7684,14 @@ mod termination_scaling_tests {
     /// curve cannot be flattened by a run that decides nothing.
     fn sample(
         size: usize,
-        rules: &[CVerifiedFunctionRule],
-        inspect: impl FnOnce(&BTreeMap<String, usize>, &CTerminationVerdicts),
+        rules: &[VerifiedFunctionRule],
+        inspect: impl FnOnce(&BTreeMap<String, usize>, &TerminationVerdicts),
     ) -> Sample {
         let (heights, plan_work) = crate::instrumentation::measure_deterministic_work(|| {
-            c_termination_height_plan(rules, &[])
+            program_termination_height_plan(rules, &[])
         });
         let (verdicts, check_work) = crate::instrumentation::measure_deterministic_work(|| {
-            c_verified_function_termination_rules(
+            program_verified_function_termination_rules(
                 rules,
                 &[],
                 &BTreeMap::new(),
@@ -7382,22 +7760,24 @@ mod checked_callee_certification_tests {
 
     #[test]
     fn checked_callee_graph_distinguishes_missing_and_empty_evidence() {
-        let rule = |checked_callees| CVerifiedFunctionRule {
+        let rule = |checked_callees| VerifiedFunctionRule {
             pointer_result: None,
-            function: CFunction::new(
-                CType::Void,
+            function: ProgramFunction::new(
+                ProgramType::Void,
                 "caller",
                 vec![],
-                crate::kernel::c_call("callee", vec![]),
+                crate::kernel::program_call("callee", vec![]),
             ),
-            loop_semantics: CLoopSemantics::ApplyVerifiedRules,
+            descent_completion: None,
+            concrete_loop_exits: None,
+            loop_semantics: LoopSemantics::ApplyVerifiedRules,
             applied_tactics: Default::default(),
             checked_callees,
         };
         let empty = rule(Some(Arc::new(BTreeSet::new())));
         let missing = rule(None);
         assert!(termination_call_graph(std::slice::from_ref(&empty), &[]).1["caller"].is_empty());
-        let expected = BTreeSet::from(["callee".to_string()]);
+        let expected = BTreeSet::from(["callee".into()]);
         assert_eq!(
             termination_call_graph(std::slice::from_ref(&missing), &[]).1["caller"],
             expected

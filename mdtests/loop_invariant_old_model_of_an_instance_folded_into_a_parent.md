@@ -70,15 +70,13 @@ int32 count_down(struct node* p, int32 n) {
     produces w: wrap_at(p);
     ensures w.model == Wrap::Wrap(old(c.model));
 } by {
-    let w = fold(wrap_at(p), { model: Wrap::Wrap(old(c.model)) }, { inner: c });
+    let w = fold(wrap_at(p), { model: Wrap::Wrap(old(c.model)), inner: c });
     loop {
         decreases n;
         owns w: wrap_at(p);
         invariant n >= 0;
         invariant w.model == Wrap::Wrap(old(c.model));
     }
-    execute();
-    simp();
 }
 ```
 

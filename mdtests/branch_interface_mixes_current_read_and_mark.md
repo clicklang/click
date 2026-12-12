@@ -25,14 +25,22 @@ void put(struct pair *p, struct pair *q, int32 x) {
     mark before;
     branch ensuring {
         fact child->tag == at(before, child->tag);
-    } then {
-        step();
-        have child->tag == at(before, child->tag);
-    } else {
-        step();
-        have child->tag == at(before, child->tag);
+    } {
+        true => {
+            step();
+            have separate(statement(1).statement(0).footprint, memory(child->tag)) by { close(); }
+            have child->tag == at(before, child->tag) by {
+                preserve(memory(child->tag), statement(1).statement(0));
+            }
+        }
+        false => {
+            step();
+            have separate(statement(1).statement(1).footprint, memory(child->tag)) by { close(); }
+            have child->tag == at(before, child->tag) by {
+                preserve(memory(child->tag), statement(1).statement(1));
+            }
+        }
     }
-    execute(); simp();
 }
 ```
 

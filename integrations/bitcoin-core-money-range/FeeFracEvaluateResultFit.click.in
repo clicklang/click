@@ -18,13 +18,11 @@ int64 FeeFrac::EvaluateFee<@INSTANCE@>(int32 at_size) const {
 } by {
     if this->fee >= 0i64 {
         if this->fee < 8589934592i64 {
-            apply(int64_greater_equal_to_integer(this->fee, 0i64));
-            have 0 <= to_integer(this->fee) by { arithmetic() using { to_integer(this->fee) >= 0; } }
-            apply(int64_less_than_to_integer(this->fee, 8589934592i64));
-            have to_integer(this->fee) <= 8589934591 by { arithmetic() using { to_integer(this->fee) < 8589934592; } }
+            have 0 <= to_integer(this->fee) by { deduce(this->fee >= 0i64); }
+            have to_integer(this->fee) <= 8589934591 by { deduce(this->fee < 8589934592i64); }
 @FAST_PROOF@
-            have -9223372036854775808 <= to_integer(result) by { arithmetic() using { 0 <= to_integer(result); } }
-            simp();
+            have -9223372036854775808 <= to_integer(result) by { deduce(0 <= to_integer(result)); }
+            close();
         } else {
 @WIDE_POSITIVE_PROOF@
         }
@@ -50,7 +48,7 @@ int64 FeeFrac::EvaluateFee@MODE@(int32 at_size) const {
     ensures to_integer(result) <= 9223372036854775807;
     ensures @CALLER_BOUND_1@;
     ensures @CALLER_BOUND_2@;
-} by { execute(); simp(); }
+}
 
 contract int64 FastOversizeFee(const struct FeeFrac* this, int32 at_size) {
     requires this->fee == 7i64;
@@ -75,7 +73,7 @@ contract int64 FastOversizeFee(const struct FeeFrac* this, int32 at_size) {
 }
 
 theorem fastoversizefee_evaluation() executes FeeFrac::EvaluateFee@MODE@(const struct FeeFrac* this, int32 at_size) {
-    ensures FastOversizeFee(&FeeFrac::EvaluateFee@MODE@) by { execute(); simp(); }
+    ensures FastOversizeFee(&FeeFrac::EvaluateFee@MODE@) by { step_until(function.exit); close(); }
 }
 
 contract int64 FastLargeFee(const struct FeeFrac* this, int32 at_size) {
@@ -101,7 +99,7 @@ contract int64 FastLargeFee(const struct FeeFrac* this, int32 at_size) {
 }
 
 theorem fastlargefee_evaluation() executes FeeFrac::EvaluateFee@MODE@(const struct FeeFrac* this, int32 at_size) {
-    ensures FastLargeFee(&FeeFrac::EvaluateFee@MODE@) by { execute(); simp(); }
+    ensures FastLargeFee(&FeeFrac::EvaluateFee@MODE@) by { step_until(function.exit); close(); }
 }
 
 contract int64 PositiveWideOversizeFee(const struct FeeFrac* this, int32 at_size) {
@@ -127,7 +125,7 @@ contract int64 PositiveWideOversizeFee(const struct FeeFrac* this, int32 at_size
 }
 
 theorem positivewideoversizefee_evaluation() executes FeeFrac::EvaluateFee@MODE@(const struct FeeFrac* this, int32 at_size) {
-    ensures PositiveWideOversizeFee(&FeeFrac::EvaluateFee@MODE@) by { execute(); simp(); }
+    ensures PositiveWideOversizeFee(&FeeFrac::EvaluateFee@MODE@) by { step_until(function.exit); close(); }
 }
 
 contract int64 NegativeOversizeFee(const struct FeeFrac* this, int32 at_size) {
@@ -153,5 +151,5 @@ contract int64 NegativeOversizeFee(const struct FeeFrac* this, int32 at_size) {
 }
 
 theorem negativeoversizefee_evaluation() executes FeeFrac::EvaluateFee@MODE@(const struct FeeFrac* this, int32 at_size) {
-    ensures NegativeOversizeFee(&FeeFrac::EvaluateFee@MODE@) by { execute(); simp(); }
+    ensures NegativeOversizeFee(&FeeFrac::EvaluateFee@MODE@) by { step_until(function.exit); close(); }
 }

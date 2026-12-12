@@ -1,12 +1,13 @@
-//! Explicit certificates for linear arithmetic over mathematical integers.
-//!
-//! A planner supplies a flat, topologically ordered certificate. Checking
-//! validates only the referenced premises and local nodes; it does not invoke
-//! the machine signed arithmetic checker or search ambient facts.
-
+//! Affine Integer claims and internal arithmetic search plans.
+//! Plans are expanded into ordinary proof steps; they are not proof objects.
+use super::fact_keys::retained_integer_fold_alpha_key;
 pub(crate) use super::integer_affine_atoms::IntegerAffineAtom;
-use super::integer_affine_atoms::{IntegerFoldAtomRecord, intern_integer_fold_atom};
-use crate::kernel::{ConditionTerm, IntegerTerm, Proposition};
+use super::integer_affine_atoms::{IntegerFoldAtomRecord, intern_integer_fold_key};
+
+use crate::kernel::{
+    IntegerComparisonOperator, IntegerTerm, KernelIntegerOperator, KernelTerm, KernelTermNode,
+    Proposition, SharedIntegerTerm, StoredConditionTerm,
+};
 use num_bigint::BigInt;
 use num_traits::{One, Zero};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -19,9 +20,7 @@ pub(crate) enum IntegerAffineRelation {
     Equal,
 }
 
-/// A claimed local affine result. The checker recomputes this value at every
-/// node, making changes to terms, coefficients, operators, or constants
-/// visible to the certificate boundary.
+/// A normalized affine result used while selecting an ordinary derivation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct IntegerAffineClaim {
     pub(crate) relation: IntegerAffineRelation,
@@ -63,14 +62,7 @@ pub(crate) enum IntegerArithmeticNode {
     /// `t <= 0`, the claim `-t + 1 <= 0`. A certificate that uses it must
     /// conclude with the goal or with a contradiction.
     NegatedGoal { result: IntegerAffineClaim },
-    /// Divide a non-strict claim by a positive common factor of its
-    /// coefficients and round the constant up (a Chvatal-Gomory step):
-    /// `g*t + k <= 0` gives `t + ceil(k / g) <= 0` over the integers.
-    Divide {
-        source: usize,
-        divisor: BigInt,
-        result: IntegerAffineClaim,
-    },
+
     /// A machine value lies in its type's range: `MIN <= to_integer(v)`,
     /// or with `upper`, `to_integer(v) <= MAX`. `value` is the machine
     /// observation `to_integer(v)`; any other term is refused.
@@ -96,308 +88,25 @@ pub(crate) enum IntegerArithmeticNode {
         index: usize,
         result: IntegerAffineClaim,
     },
+    /// A non-strict bound and a disequality of the same difference give the
+    /// strict bound: from node `bound`, `t <= 0`, and premise `disequal`,
+    /// `l != r` with `l - r` equal to `t` or `-t`, the claim `t + 1 <= 0`
+    /// ([`integer_disequality_claims`]). Over the integers `t <= 0` and
+    /// `t != 0` leave `t <= -1`. The Integer counterpart of the
+    /// `signed_int32` certificate's `less_than_from_not_equal`, stated once
+    /// for every format and for plain `Integer`.
+    StrictFromDisequal {
+        bound: usize,
+        disequal: usize,
+        result: IntegerAffineClaim,
+    },
 }
 
-/// A flat, locally checkable linear arithmetic certificate.
+/// A flat Integer arithmetic search plan.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct IntegerArithmeticCertificate {
+pub(crate) struct IntegerArithmeticPlan {
     pub(crate) nodes: Vec<IntegerArithmeticNode>,
     pub(crate) conclusion: usize,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum IntegerArithmeticCheckError {
-    InvalidPremise(usize),
-    InvalidNodeReference(usize),
-    UnsupportedPremise(usize),
-    UnsupportedGoal,
-    NodeResultMismatch(usize),
-    InvalidCoefficient(usize),
-    InvalidRelation(usize),
-    InvalidDivisor(usize),
-    NegatedGoalUnsupported(usize),
-    WorkLimitExceeded,
-    DoesNotFollow,
-}
-
-impl IntegerArithmeticCertificate {
-    pub(crate) fn check(
-        &self,
-        goal: &Proposition,
-        premises: &[Proposition],
-    ) -> Result<(), IntegerArithmeticCheckError> {
-        let mut collection_context = IntegerAffineCollectionContext::default();
-        // Keep fold alpha keys scoped to this checked certificate. This
-        // reuses one key for shared source nodes across the goal and all
-        // explicitly selected premises without retaining a process-wide
-        // source-id cache.
-        let goal_claims = integer_affine_claims_with_context(goal, &mut collection_context);
-        let expected = goal_claims
-            .first()
-            .cloned()
-            .ok_or(IntegerArithmeticCheckError::UnsupportedGoal)?;
-        let mut checked: Vec<IntegerAffineClaim> = Vec::with_capacity(self.nodes.len());
-        // A premise can be referenced by many nodes. Cache by its explicit
-        // index so a large expression is normalized once per check.
-        #[derive(Clone)]
-        enum CachedPremise {
-            Unknown,
-            Supported(Vec<IntegerAffineClaim>),
-            Unsupported,
-        }
-        let mut premise_cache = vec![CachedPremise::Unknown; premises.len()];
-        for (node_index, node) in self.nodes.iter().enumerate() {
-            if crate::instrumentation::deadline_exceeded_with_work(1) {
-                return Err(IntegerArithmeticCheckError::WorkLimitExceeded);
-            }
-            let result = match node {
-                IntegerArithmeticNode::Premise { index, result } => {
-                    let premise = premises
-                        .get(*index)
-                        .ok_or(IntegerArithmeticCheckError::InvalidPremise(*index))?;
-                    if matches!(premise_cache[*index], CachedPremise::Unknown) {
-                        let claims =
-                            integer_affine_claims_with_context(premise, &mut collection_context);
-                        if claims.is_empty() {
-                            premise_cache[*index] = CachedPremise::Unsupported;
-                            return Err(IntegerArithmeticCheckError::UnsupportedPremise(*index));
-                        }
-                        premise_cache[*index] = CachedPremise::Supported(claims);
-                    }
-                    let claims = match &premise_cache[*index] {
-                        CachedPremise::Supported(claims) => claims,
-                        CachedPremise::Unsupported => {
-                            return Err(IntegerArithmeticCheckError::UnsupportedPremise(*index));
-                        }
-                        CachedPremise::Unknown => unreachable!(),
-                    };
-                    // A premise is cited by any one of its exact readings.
-                    let Some(expected) = claims.iter().find(|claim| *claim == result) else {
-                        return Err(IntegerArithmeticCheckError::NodeResultMismatch(node_index));
-                    };
-                    if !charge_claim_work(expected) {
-                        return Err(IntegerArithmeticCheckError::WorkLimitExceeded);
-                    }
-                    expected.clone()
-                }
-                IntegerArithmeticNode::Scale {
-                    source,
-                    coefficient,
-                    result,
-                } => {
-                    let source = checked
-                        .get(*source)
-                        .ok_or(IntegerArithmeticCheckError::InvalidNodeReference(*source))?;
-                    if matches!(source.relation, IntegerAffineRelation::LessEqual)
-                        && coefficient < &BigInt::zero()
-                    {
-                        return Err(IntegerArithmeticCheckError::InvalidCoefficient(node_index));
-                    }
-                    let expected = scale_claim(source, coefficient)
-                        .ok_or(IntegerArithmeticCheckError::WorkLimitExceeded)?;
-                    if &expected != result {
-                        return Err(IntegerArithmeticCheckError::NodeResultMismatch(node_index));
-                    }
-                    expected
-                }
-                IntegerArithmeticNode::Add {
-                    left,
-                    right,
-                    result,
-                } => {
-                    let left = checked
-                        .get(*left)
-                        .ok_or(IntegerArithmeticCheckError::InvalidNodeReference(*left))?;
-                    let right = checked
-                        .get(*right)
-                        .ok_or(IntegerArithmeticCheckError::InvalidNodeReference(*right))?;
-                    if left.relation != right.relation {
-                        return Err(IntegerArithmeticCheckError::InvalidRelation(node_index));
-                    }
-                    if !charge_claim_work(left) || !charge_claim_work(right) {
-                        return Err(IntegerArithmeticCheckError::WorkLimitExceeded);
-                    }
-                    let expected = add_claim(left, right);
-                    if &expected != result {
-                        return Err(IntegerArithmeticCheckError::NodeResultMismatch(node_index));
-                    }
-                    expected
-                }
-                IntegerArithmeticNode::EqualityToLessEqual {
-                    source,
-                    reverse,
-                    result,
-                } => {
-                    let source = checked
-                        .get(*source)
-                        .ok_or(IntegerArithmeticCheckError::InvalidNodeReference(*source))?;
-                    if source.relation != IntegerAffineRelation::Equal {
-                        return Err(IntegerArithmeticCheckError::InvalidRelation(node_index));
-                    }
-                    if !charge_claim_work(source) {
-                        return Err(IntegerArithmeticCheckError::WorkLimitExceeded);
-                    }
-                    let expected = if *reverse {
-                        negate_claim(source, IntegerAffineRelation::LessEqual)
-                    } else {
-                        IntegerAffineClaim {
-                            relation: IntegerAffineRelation::LessEqual,
-                            terms: source.terms.clone(),
-                            constant: source.constant.clone(),
-                        }
-                    };
-                    if &expected != result {
-                        return Err(IntegerArithmeticCheckError::NodeResultMismatch(node_index));
-                    }
-                    expected
-                }
-                IntegerArithmeticNode::EqualityFromBounds {
-                    lower,
-                    upper,
-                    result,
-                } => {
-                    let lower = checked
-                        .get(*lower)
-                        .ok_or(IntegerArithmeticCheckError::InvalidNodeReference(*lower))?;
-                    let upper = checked
-                        .get(*upper)
-                        .ok_or(IntegerArithmeticCheckError::InvalidNodeReference(*upper))?;
-                    if lower.relation != IntegerAffineRelation::LessEqual
-                        || upper.relation != IntegerAffineRelation::LessEqual
-                    {
-                        return Err(IntegerArithmeticCheckError::InvalidRelation(node_index));
-                    }
-                    if !charge_claim_work(lower) || !charge_claim_work(upper) {
-                        return Err(IntegerArithmeticCheckError::WorkLimitExceeded);
-                    }
-                    let expected = IntegerAffineClaim {
-                        relation: IntegerAffineRelation::Equal,
-                        terms: lower.terms.clone(),
-                        constant: lower.constant.clone(),
-                    };
-                    if !claims_are_opposites(lower, upper) || &expected != result {
-                        return Err(IntegerArithmeticCheckError::NodeResultMismatch(node_index));
-                    }
-                    expected
-                }
-                IntegerArithmeticNode::Trivial { result } => {
-                    if !charge_claim_work(result) {
-                        return Err(IntegerArithmeticCheckError::WorkLimitExceeded);
-                    }
-                    if !claim_is_trivial(result) {
-                        return Err(IntegerArithmeticCheckError::NodeResultMismatch(node_index));
-                    }
-                    result.clone()
-                }
-                IntegerArithmeticNode::NegatedGoal { result } => {
-                    if expected.relation != IntegerAffineRelation::LessEqual {
-                        return Err(IntegerArithmeticCheckError::NegatedGoalUnsupported(
-                            node_index,
-                        ));
-                    }
-                    if !charge_claim_work(&expected) {
-                        return Err(IntegerArithmeticCheckError::WorkLimitExceeded);
-                    }
-                    let mut negated = negate_claim(&expected, IntegerAffineRelation::LessEqual);
-                    negated.constant += BigInt::one();
-                    if &negated != result {
-                        return Err(IntegerArithmeticCheckError::NodeResultMismatch(node_index));
-                    }
-                    negated
-                }
-                IntegerArithmeticNode::TypeRange {
-                    value,
-                    upper,
-                    result,
-                } => {
-                    let IntegerTerm::Machine(value) = value else {
-                        return Err(IntegerArithmeticCheckError::NodeResultMismatch(node_index));
-                    };
-                    let expected = machine_type_range_claim(value, *upper)
-                        .ok_or(IntegerArithmeticCheckError::WorkLimitExceeded)?;
-                    if &expected != result {
-                        return Err(IntegerArithmeticCheckError::NodeResultMismatch(node_index));
-                    }
-                    expected
-                }
-                IntegerArithmeticNode::OperationBound {
-                    value,
-                    upper,
-                    result,
-                } => {
-                    let IntegerTerm::Machine(value) = value else {
-                        return Err(IntegerArithmeticCheckError::NodeResultMismatch(node_index));
-                    };
-                    let expected = operation_bound(value, *upper)
-                        .and_then(|bound| integer_affine_claim(&bound))
-                        .ok_or(IntegerArithmeticCheckError::NodeResultMismatch(node_index))?;
-                    if &expected != result {
-                        return Err(IntegerArithmeticCheckError::NodeResultMismatch(node_index));
-                    }
-                    expected
-                }
-                IntegerArithmeticNode::ExcludedTypeBound { index, result } => {
-                    let premise = premises
-                        .get(*index)
-                        .ok_or(IntegerArithmeticCheckError::InvalidPremise(*index))?;
-                    let expected = excluded_type_bound(premise)
-                        .and_then(|bound| integer_affine_claim(&bound))
-                        .ok_or(IntegerArithmeticCheckError::UnsupportedPremise(*index))?;
-                    if &expected != result {
-                        return Err(IntegerArithmeticCheckError::NodeResultMismatch(node_index));
-                    }
-                    expected
-                }
-                IntegerArithmeticNode::Divide {
-                    source,
-                    divisor,
-                    result,
-                } => {
-                    let source = checked
-                        .get(*source)
-                        .ok_or(IntegerArithmeticCheckError::InvalidNodeReference(*source))?;
-                    if source.relation != IntegerAffineRelation::LessEqual {
-                        return Err(IntegerArithmeticCheckError::InvalidRelation(node_index));
-                    }
-                    if !charge_claim_work(source) {
-                        return Err(IntegerArithmeticCheckError::WorkLimitExceeded);
-                    }
-                    let expected = divide_claim(source, divisor)
-                        .ok_or(IntegerArithmeticCheckError::InvalidDivisor(node_index))?;
-                    if &expected != result {
-                        return Err(IntegerArithmeticCheckError::NodeResultMismatch(node_index));
-                    }
-                    expected
-                }
-            };
-            if !charge_claim_work(&result) {
-                return Err(IntegerArithmeticCheckError::WorkLimitExceeded);
-            }
-            checked.push(result);
-        }
-        let actual = checked.get(self.conclusion).ok_or(
-            IntegerArithmeticCheckError::InvalidNodeReference(self.conclusion),
-        )?;
-        if !charge_claim_work(actual) || !charge_claim_work(&expected) {
-            return Err(IntegerArithmeticCheckError::WorkLimitExceeded);
-        }
-        // A contradiction proves any supported goal: either the premises
-        // are inconsistent, or they are inconsistent with the negated goal,
-        // and then the goal holds.
-        (goal_claims.contains(actual) || claim_is_contradiction(actual))
-            .then_some(())
-            .ok_or(IntegerArithmeticCheckError::DoesNotFollow)
-    }
-}
-
-fn charge_claim_work(claim: &IntegerAffineClaim) -> bool {
-    let mut bits = claim.constant.bits() as usize;
-    for coefficient in claim.terms.values() {
-        bits = bits.saturating_add(1 + coefficient.bits() as usize);
-    }
-    !crate::instrumentation::deadline_exceeded_with_work(
-        bits.saturating_add(claim.terms.len()).max(1),
-    )
 }
 
 fn charge_integer_product(left: &BigInt, right: &BigInt) -> bool {
@@ -469,183 +178,115 @@ pub(crate) fn negate_claim(
     }
 }
 
-/// Divide every coefficient exactly by `divisor` and round the constant up.
-/// Over the integers, `g*t + k <= 0` means `t <= -k/g`, so `t <= floor(-k/g)`,
-/// which is `t + ceil(k/g) <= 0`.
-fn divide_claim(claim: &IntegerAffineClaim, divisor: &BigInt) -> Option<IntegerAffineClaim> {
-    if divisor <= &BigInt::zero() {
-        return None;
-    }
-    let mut terms = BTreeMap::new();
-    for (term, value) in &claim.terms {
-        if !charge_integer_product(value, divisor) {
-            return None;
-        }
-        if !(value % divisor).is_zero() {
-            return None;
-        }
-        terms.insert(term.clone(), value / divisor);
-    }
-    if !charge_integer_product(&claim.constant, divisor) {
-        return None;
-    }
-    // BigInt division truncates toward zero; ceil(k/g) = -floor(-k/g).
-    let negated = -&claim.constant;
-    let mut floor = &negated / divisor;
-    if (&floor * divisor) > negated {
-        floor -= BigInt::one();
-    }
-    Some(IntegerAffineClaim {
-        relation: IntegerAffineRelation::LessEqual,
-        terms,
-        constant: -floor,
-    })
-}
-
-fn claim_is_contradiction(claim: &IntegerAffineClaim) -> bool {
-    claim.terms.is_empty()
-        && match claim.relation {
-            IntegerAffineRelation::LessEqual => claim.constant > BigInt::zero(),
-            IntegerAffineRelation::Equal => !claim.constant.is_zero(),
-        }
-}
-
-fn claims_are_opposites(lower: &IntegerAffineClaim, upper: &IntegerAffineClaim) -> bool {
-    lower.terms.len() == upper.terms.len()
-        && lower
-            .terms
-            .iter()
-            .zip(&upper.terms)
-            .all(|((left, a), (right, b))| left == right && -a == *b)
-        && -&lower.constant == upper.constant
-}
-
-/// The bound a machine value's type puts on its Integer value:
-/// `MIN <= to_integer(value)`, or with `upper`, `to_integer(value) <= MAX`.
-pub(crate) fn machine_type_range(
-    value: &crate::kernel::SharedMachineIntegerTerm,
-    upper: bool,
-) -> Proposition {
-    let (min, max) = value.ty().format().bounds();
-    let observed = IntegerTerm::Machine(value.clone());
-    let condition = if upper {
-        ConditionTerm::integer_less_equal(observed, IntegerTerm::constant(max))
-    } else {
-        ConditionTerm::integer_less_equal(IntegerTerm::constant(min), observed)
-    };
-    Proposition::ConditionIs(condition, true)
-}
-
-/// The constant a machine term spells, as an Integer.
-fn machine_constant(term: &crate::kernel::Bitvector32Term) -> Option<BigInt> {
-    use crate::kernel::Bitvector32Term;
-    match term {
-        Bitvector32Term::Constant(value) => Some(BigInt::from(*value)),
-        Bitvector32Term::Int64Constant(value) => Some(BigInt::from(*value)),
-        Bitvector32Term::UInt64Constant(value) => Some(BigInt::from(*value)),
-        _ => None,
-    }
-}
-
-/// The bound an unsigned machine quotient, logical shift, or remainder by a
-/// constant takes from its operand, as an Integer comparison. For
-/// `q = x / c`, or `q = x >> k` with `c = 2^k`, the lower bound is
-/// `c * q <= x` and the upper `x <= c * q + (c - 1)`: truncating unsigned
-/// division is the floor. For `r = x % c` only the upper bound
-/// `r <= c - 1` is given; the type range already says `0 <= r`. Any other
-/// value, a signed operation, a zero divisor, or a shift by the width or
-/// more has none.
-pub(crate) fn operation_bound(
-    value: &crate::kernel::SharedMachineIntegerTerm,
-    upper: bool,
-) -> Option<Proposition> {
-    use crate::kernel::{Bitvector32Term, MachineIntegerType};
-    enum Operation<'a> {
-        Quotient(&'a Bitvector32Term, BigInt),
-        Remainder(BigInt),
-    }
-    let ty = value.ty();
-    let width = ty.format().bits();
-    let shift = |amount: &Bitvector32Term| {
-        let amount = usize::try_from(machine_constant(amount)?).ok()?;
-        (amount < usize::try_from(width).ok()?).then(|| BigInt::one() << amount)
-    };
-    let positive = |divisor: &Bitvector32Term| {
-        machine_constant(divisor).filter(|divisor| divisor > &BigInt::zero())
-    };
-    let operation = match (ty, value.value()) {
-        (MachineIntegerType::UInt64, Bitvector32Term::UInt64Divide(operand, divisor))
-        | (MachineIntegerType::UInt32, Bitvector32Term::UnsignedDivide(operand, divisor)) => {
-            Operation::Quotient(operand, positive(divisor)?)
-        }
-        (MachineIntegerType::UInt64, Bitvector32Term::UInt64LogicalShiftRight(operand, amount))
-        | (MachineIntegerType::UInt32, Bitvector32Term::LogicalShiftRight(operand, amount)) => {
-            Operation::Quotient(operand, shift(amount)?)
-        }
-        (MachineIntegerType::UInt64, Bitvector32Term::UInt64Remainder(_, divisor))
-        | (MachineIntegerType::UInt32, Bitvector32Term::UnsignedRemainder(_, divisor)) => {
-            Operation::Remainder(positive(divisor)?)
-        }
-        _ => return None,
-    };
-    let observed = IntegerTerm::Machine(value.clone());
-    let condition = match operation {
-        Operation::Quotient(operand, divisor) => {
-            let operand = IntegerTerm::from_machine(ty, operand.clone())?;
-            let scaled = IntegerTerm::Multiply(
-                IntegerTerm::constant(divisor.clone()).into(),
-                observed.into(),
-            );
-            if upper {
-                ConditionTerm::integer_less_equal(
-                    operand,
-                    IntegerTerm::Add(
-                        scaled.into(),
-                        IntegerTerm::constant(divisor - BigInt::one()).into(),
-                    ),
-                )
-            } else {
-                ConditionTerm::integer_less_equal(scaled, operand)
-            }
-        }
-        Operation::Remainder(divisor) if upper => ConditionTerm::integer_less_equal(
-            observed,
-            IntegerTerm::constant(divisor - BigInt::one()),
-        ),
-        Operation::Remainder(_) => return None,
-    };
-    Some(Proposition::ConditionIs(condition, true))
-}
-
 /// The machine value and constant of a disequality `v != m`, read as an
 /// Integer comparison: natively, `x != 0u64`, or as written,
 /// `to_integer(v) != m`, either side first.
 fn integer_disequality(
     proposition: &Proposition,
 ) -> Option<(crate::kernel::SharedMachineIntegerTerm, BigInt)> {
+    let (condition, _) = affine_condition(proposition)?;
+    if let Some((_, arguments)) = retained_integer_comparison(condition)
+        && arguments.iter().all(|operand| {
+            matches!(
+                operand.node(),
+                KernelTermNode::Fold(_)
+                    | KernelTermNode::Variable(_)
+                    | KernelTermNode::IntegerLiteral(_)
+                    | KernelTermNode::IntegerOperation { .. }
+            )
+        })
+    {
+        // A machine type endpoint requires a top-level machine observation.
+        return None;
+    }
     let readings =
-        crate::kernel::assumptions::integer_observations_of_native_comparison(proposition);
+        crate::kernel::machine_integer::comparison::integer_observations_of_native_comparison(
+            proposition,
+        );
     let reading = readings.first().unwrap_or(proposition);
-    let (left, right) = match reading {
-        Proposition::ConditionIs(ConditionTerm::IntegerEqual(left, right), false)
-        | Proposition::ConditionIs(ConditionTerm::IntegerNotEqual(left, right), true) => {
-            (left, right)
+    let [left, right] = match reading {
+        Proposition::Not(body) => {
+            let (IntegerComparisonOperator::Equal, operands, true) =
+                body.written_integer_comparison()?
+            else {
+                return None;
+            };
+            operands
         }
-        Proposition::Not(body) => match body.as_ref() {
-            Proposition::ConditionIs(ConditionTerm::IntegerEqual(left, right), true) => {
-                (left, right)
-            }
-            _ => return None,
-        },
-        _ => return None,
+        _ => written_integer_disequality(reading)?,
     };
+    // The written constant may be literal arithmetic, such as INT_MIN spelled
+    // `-2147483647 - 1`. Read its value from this selected premise; do not rely
+    // on admission having filed a folded native copy of the disequality.
     match (left.as_ref(), right.as_ref()) {
-        (IntegerTerm::Machine(value), IntegerTerm::Constant(constant))
-        | (IntegerTerm::Constant(constant), IntegerTerm::Machine(value)) => {
-            Some((value.clone(), constant.clone()))
-        }
+        (IntegerTerm::Machine(value), _) => Some((value.clone(), literal_integer_value(&right)?)),
+        (_, IntegerTerm::Machine(value)) => Some((value.clone(), literal_integer_value(&left)?)),
         _ => None,
     }
+}
+
+fn written_integer_disequality(claim: &Proposition) -> Option<[SharedIntegerTerm; 2]> {
+    match claim.written_integer_comparison()? {
+        (IntegerComparisonOperator::NotEqual, operands, true)
+        | (IntegerComparisonOperator::Equal, operands, false) => Some(operands),
+        _ => None,
+    }
+}
+
+/// The differences `l - r` of a disequality `l != r`, as `Equal` claims
+/// whose terms and constant are the difference's, one per exact reading (a
+/// native disequality of 32- or 64-bit words has two, as for
+/// [`integer_affine_claims`]). Empty when the proposition is no
+/// disequality, or one whose difference has no atom: a disequality of
+/// constants is already a claim. `StrictFromDisequal` reads it.
+pub(crate) fn integer_disequality_claims(proposition: &Proposition) -> Vec<IntegerAffineClaim> {
+    let Some((condition, value)) = affine_condition(proposition) else {
+        return Vec::new();
+    };
+    if let Some((operator, _)) = retained_integer_comparison(condition)
+        && !matches!(
+            (operator, value),
+            (IntegerComparisonOperator::NotEqual, true) | (IntegerComparisonOperator::Equal, false)
+        )
+    {
+        return Vec::new();
+    }
+    let mut context = IntegerAffineCollectionContext::default();
+    if let Some((_, arguments)) = retained_integer_comparison(condition)
+        && let Some(difference) =
+            affine_difference(arguments.each_ref(), |operand, weight, terms, constant| {
+                collect_retained_affine_operand(operand, weight, terms, constant, &mut context)
+            })
+    {
+        return (!difference.terms.is_empty())
+            .then_some(difference)
+            .into_iter()
+            .collect();
+    }
+    if crate::instrumentation::deadline_exceeded_with_work(0) {
+        return Vec::new();
+    }
+    let readings = if condition.operand_view().is_integer_comparison() {
+        vec![Proposition::condition_is(condition.clone(), value)]
+    } else {
+        crate::kernel::machine_integer::comparison::integer_readings_with_promotions(
+            &Proposition::condition_is(condition.clone(), value),
+        )
+    };
+    let mut differences = Vec::with_capacity(readings.len());
+    for reading in &readings {
+        let Some(operands) = written_integer_disequality(reading) else {
+            continue;
+        };
+        if let Some(difference) = affine_difference(operands, |operand, weight, terms, constant| {
+            collect_retained_affine_operand(operand.root(), weight, terms, constant, &mut context)
+        }) && !difference.terms.is_empty()
+            && !differences.contains(&difference)
+        {
+            differences.push(difference);
+        }
+    }
+    differences
 }
 
 /// The bound a disequality with a machine type's endpoint gives:
@@ -656,20 +297,24 @@ pub(crate) fn excluded_type_bound(premise: &Proposition) -> Option<Proposition> 
     let (min, max) = value.ty().format().bounds();
     let observed = IntegerTerm::Machine(value);
     let condition = if constant == min {
-        ConditionTerm::integer_less_equal(IntegerTerm::constant(min + BigInt::one()), observed)
+        crate::kernel::IntegerComparisonOperator::LessEqual
+            .condition(IntegerTerm::constant(min + BigInt::one()), observed)
     } else if constant == max {
-        ConditionTerm::integer_less_equal(observed, IntegerTerm::constant(max - BigInt::one()))
+        crate::kernel::IntegerComparisonOperator::LessEqual
+            .condition(observed, IntegerTerm::constant(max - BigInt::one()))
     } else {
         return None;
     };
-    Some(Proposition::ConditionIs(condition, true))
+    Some(Proposition::condition_is(condition, true))
 }
 
 pub(crate) fn machine_type_range_claim(
     value: &crate::kernel::SharedMachineIntegerTerm,
     upper: bool,
 ) -> Option<IntegerAffineClaim> {
-    integer_affine_claim(&machine_type_range(value, upper))
+    integer_affine_claim(&crate::kernel::machine_integer::range::range_fact(
+        value, upper,
+    ))
 }
 
 /// The machine values that are atoms of `proposition`'s affine claim, each
@@ -685,61 +330,61 @@ pub(crate) fn integer_affine_machine_values(
         },
         _ => return Vec::new(),
     };
+    if let Some((operator, operands)) = retained_integer_comparison(condition) {
+        return if *operator == IntegerComparisonOperator::NotEqual {
+            Vec::new()
+        } else {
+            retained_affine_machine_values(operands.each_ref())
+        };
+    }
+    if crate::instrumentation::deadline_exceeded_with_work(0) {
+        return Vec::new();
+    }
     // A native comparison observes the machine values its Integer reading
     // does, as `integer_affine_claim` reads it.
-    if !matches!(
-        condition,
-        crate::kernel::integer_comparison_condition!(_, _)
-    ) && let Some(reading) =
-        crate::kernel::assumptions::integer_observations_of_native_comparison(
-            &Proposition::ConditionIs(condition.clone(), value),
-        )
-        .into_iter()
-        .next()
-    {
-        return integer_affine_machine_values(&reading);
-    }
-    let (left, right) = match condition {
-        ConditionTerm::IntegerLessThan(left, right)
-        | ConditionTerm::IntegerLessEqual(left, right)
-        | ConditionTerm::IntegerGreaterThan(left, right)
-        | ConditionTerm::IntegerGreaterEqual(left, right)
-        | ConditionTerm::IntegerEqual(left, right) => (left, right),
-        _ => return Vec::new(),
-    };
+    crate::kernel::machine_integer::comparison::integer_readings_with_promotions(
+        &Proposition::condition_is(condition.clone(), value),
+    )
+    .first()
+    .map(integer_affine_machine_values)
+    .unwrap_or_default()
+}
+
+fn retained_affine_machine_values(
+    [left, right]: [&KernelTerm; 2],
+) -> Vec<crate::kernel::SharedMachineIntegerTerm> {
     let mut seen = HashSet::new();
     let mut values = Vec::new();
-    let mut stack = vec![right.clone(), left.clone()];
-    while let Some(node) = stack.pop() {
-        if !seen.insert(node.id()) {
+    let mut pending = vec![right, left];
+    while let Some(root) = pending.pop() {
+        if !seen.insert(root.id()) {
             continue;
         }
-        match node.as_ref() {
-            IntegerTerm::Machine(value) => values.push(value.clone()),
-            IntegerTerm::Negate(child) => stack.push(child.clone()),
-            IntegerTerm::Add(left, right) | IntegerTerm::Subtract(left, right) => {
-                stack.push(right.clone());
-                stack.push(left.clone());
-            }
-            IntegerTerm::Multiply(left, right) => {
-                if left.as_const().is_some() {
-                    stack.push(right.clone());
-                } else if right.as_const().is_some() {
-                    stack.push(left.clone());
+        match root.node() {
+            KernelTermNode::MachineObservation { .. } => {
+                if let Some(observation) = root.exact_shared_integer_observation() {
+                    values.push(observation);
                 }
             }
+            KernelTermNode::IntegerOperation {
+                operator: KernelIntegerOperator::Multiply,
+                arguments,
+            } => match (arguments[0].node(), arguments[1].node()) {
+                (KernelTermNode::IntegerLiteral(_), _) => pending.push(&arguments[1]),
+                (_, KernelTermNode::IntegerLiteral(_)) => pending.push(&arguments[0]),
+                _ => {}
+            },
+            KernelTermNode::IntegerOperation {
+                operator:
+                    KernelIntegerOperator::Negate
+                    | KernelIntegerOperator::Add
+                    | KernelIntegerOperator::Subtract,
+                arguments,
+            } => pending.extend(arguments.iter().rev()),
             _ => {}
         }
     }
     values
-}
-
-fn claim_is_trivial(claim: &IntegerAffineClaim) -> bool {
-    claim.terms.is_empty()
-        && match claim.relation {
-            IntegerAffineRelation::LessEqual => claim.constant <= BigInt::zero(),
-            IntegerAffineRelation::Equal => claim.constant.is_zero(),
-        }
 }
 
 /// Per-claim cache for fold identities.  This is deliberately scoped to one
@@ -748,54 +393,23 @@ fn claim_is_trivial(claim: &IntegerAffineClaim) -> bool {
 /// process-wide source-id cache stale.
 #[derive(Default)]
 struct IntegerAffineCollectionContext {
-    fold_atoms: HashMap<crate::kernel::SharedIntegerTerm, Arc<IntegerFoldAtomRecord>>,
-}
-
-#[cfg(test)]
-thread_local! {
-    static INTEGER_FOLD_ALPHA_CONSTRUCTIONS: std::cell::Cell<usize> = const {
-        std::cell::Cell::new(0)
-    };
-}
-
-#[cfg(test)]
-fn reset_fold_alpha_constructions() {
-    INTEGER_FOLD_ALPHA_CONSTRUCTIONS.with(|count| count.set(0));
-}
-
-#[cfg(test)]
-fn fold_alpha_constructions() -> usize {
-    INTEGER_FOLD_ALPHA_CONSTRUCTIONS.with(std::cell::Cell::get)
-}
-
-fn fold_atom_for_claim(
-    context: &mut IntegerAffineCollectionContext,
-    term: &crate::kernel::SharedIntegerTerm,
-) -> Option<Arc<IntegerFoldAtomRecord>> {
-    if let Some(atom) = context.fold_atoms.get(term) {
-        if crate::instrumentation::deadline_exceeded_with_work(1) {
-            return None;
-        }
-        return Some(atom.clone());
-    }
-    #[cfg(test)]
-    INTEGER_FOLD_ALPHA_CONSTRUCTIONS.with(|count| count.set(count.get() + 1));
-    let atom = intern_integer_fold_atom(term)?;
-    context.fold_atoms.insert(term.clone(), atom.clone());
-    Some(atom)
+    constants: HashMap<u64, Option<BigInt>>,
+    retained_fold_atoms: HashMap<u64, Arc<IntegerFoldAtomRecord>>,
 }
 
 /// Normalize one integer proposition for use in a certificate node.
 ///
 /// This is intentionally a small, context-free conversion. The returned
 /// atom map contains only checked source identities: variables, machine
-/// observations, pure applications, snapshot-aware opaque folds, and complete
+/// observations, pure applications, state-aware opaque folds, and complete
 /// symbolic products and truncating terms. An
 /// arbitrary deep Integer term is never used directly as a map key.
 /// Every Integer affine claim `proposition` holds exactly when. A native
 /// equality of 32- or 64-bit words does not say whether its operands are
 /// signed, and both readings are exact, so it has two; any other proposition
-/// has at most one. The kernel accepts a premise or goal as any of them.
+/// has at most one. A promoted `int32` comparison of widenings (C's
+/// comparison of an 8- or 16-bit value) is the Integer comparison of its
+/// sides' values. The kernel accepts a premise or goal as any of them.
 pub(crate) fn integer_affine_claims(proposition: &Proposition) -> Vec<IntegerAffineClaim> {
     let mut context = IntegerAffineCollectionContext::default();
     integer_affine_claims_with_context(proposition, &mut context)
@@ -807,12 +421,11 @@ fn integer_affine_claims_with_context(
 ) -> Vec<IntegerAffineClaim> {
     let readings = match proposition {
         Proposition::ConditionIs(condition, _)
-            if !matches!(
-                condition,
-                crate::kernel::integer_comparison_condition!(_, _)
-            ) =>
+            if !condition.operand_view().is_integer_comparison() =>
         {
-            crate::kernel::assumptions::integer_observations_of_native_comparison(proposition)
+            crate::kernel::machine_integer::comparison::integer_readings_with_promotions(
+                proposition,
+            )
         }
         _ => Vec::new(),
     };
@@ -838,16 +451,25 @@ fn integer_affine_claims_with_context(
 pub(crate) fn written_integer_affine_claim(proposition: &Proposition) -> bool {
     let native = match proposition {
         Proposition::Not(inner) => match inner.as_ref() {
-            Proposition::ConditionIs(condition, value) => {
-                !crate::kernel::assumptions::integer_observations_of_native_comparison(
-                    &Proposition::ConditionIs(condition.clone(), !value),
+            Proposition::ConditionIs(condition, value)
+                if !condition.operand_view().is_integer_comparison() =>
+            {
+                !crate::kernel::machine_integer::comparison::integer_readings_with_promotions(
+                    &Proposition::condition_is(condition.clone(), !value),
                 )
                 .is_empty()
             }
             _ => false,
         },
-        _ => !crate::kernel::assumptions::integer_observations_of_native_comparison(proposition)
-            .is_empty(),
+        Proposition::ConditionIs(condition, _)
+            if !condition.operand_view().is_integer_comparison() =>
+        {
+            !crate::kernel::machine_integer::comparison::integer_readings_with_promotions(
+                proposition,
+            )
+            .is_empty()
+        }
+        _ => false,
     };
     !native && integer_affine_claim(proposition).is_some()
 }
@@ -861,152 +483,133 @@ fn integer_affine_claim_with_context(
     proposition: &Proposition,
     context: &mut IntegerAffineCollectionContext,
 ) -> Option<IntegerAffineClaim> {
-    let (condition, value) = match proposition {
-        Proposition::ConditionIs(condition, value) => (condition, *value),
-        Proposition::Not(body) => match body.as_ref() {
-            Proposition::ConditionIs(condition, value) => (condition, !value),
-            _ => return None,
-        },
-        _ => return None,
-    };
-    // A native comparison of machine values holds exactly when the Integer
-    // comparison of their exact observations does, so it is that Integer
-    // claim. One constant-size reading; nothing else is consulted.
-    if !matches!(
-        condition,
-        crate::kernel::integer_comparison_condition!(_, _) | ConditionTerm::Constant(_)
-    ) && let Some(reading) =
-        crate::kernel::assumptions::integer_observations_of_native_comparison(
-            &Proposition::ConditionIs(condition.clone(), value),
-        )
-        .into_iter()
-        .next()
-    {
-        return integer_affine_claim_with_context(&reading, context);
+    let (condition, value) = affine_condition(proposition)?;
+    if let Some((operator, arguments)) = retained_integer_comparison(condition) {
+        return integer_affine_comparison_claim(*operator, value, arguments.each_ref(), context);
     }
-    if let ConditionTerm::Constant(actual) = condition {
+    if crate::instrumentation::deadline_exceeded_with_work(0) {
+        return None;
+    }
+    if let Some(actual) = condition.operand_view().constant() {
         return Some(IntegerAffineClaim {
             relation: IntegerAffineRelation::Equal,
             terms: BTreeMap::new(),
-            constant: if *actual == value {
+            constant: if actual == value {
                 BigInt::zero()
             } else {
                 BigInt::one()
             },
         });
     }
-    let (left, right, relation, strict) = match condition {
-        ConditionTerm::IntegerLessThan(left, right) if value => {
-            (left, right, IntegerAffineRelation::LessEqual, true)
-        }
-        ConditionTerm::IntegerLessEqual(left, right) if value => {
-            (left, right, IntegerAffineRelation::LessEqual, false)
-        }
-        ConditionTerm::IntegerGreaterThan(left, right) if value => {
-            (right, left, IntegerAffineRelation::LessEqual, true)
-        }
-        ConditionTerm::IntegerGreaterEqual(left, right) if value => {
-            (right, left, IntegerAffineRelation::LessEqual, false)
-        }
-        ConditionTerm::IntegerEqual(left, right) if value => {
-            (left, right, IntegerAffineRelation::Equal, false)
-        }
-        ConditionTerm::IntegerLessThan(left, right) => {
-            (right, left, IntegerAffineRelation::LessEqual, false)
-        }
-        ConditionTerm::IntegerLessEqual(left, right) => {
-            (right, left, IntegerAffineRelation::LessEqual, true)
-        }
-        ConditionTerm::IntegerGreaterThan(left, right) => {
-            (left, right, IntegerAffineRelation::LessEqual, false)
-        }
-        ConditionTerm::IntegerGreaterEqual(left, right) => {
-            (left, right, IntegerAffineRelation::LessEqual, true)
-        }
-        ConditionTerm::IntegerEqual(left, right) => {
-            // Disequality is outside this fragment, except for constants.
-            let mut terms = BTreeMap::new();
-            let mut constant = BigInt::zero();
-            collect_integer_affine_terms(left, &BigInt::one(), &mut terms, &mut constant, context)?;
-            collect_integer_affine_terms(
-                right,
-                &BigInt::from(-1),
-                &mut terms,
-                &mut constant,
-                context,
-            )?;
-            return (terms.is_empty() && !constant.is_zero()).then_some(IntegerAffineClaim {
-                relation: IntegerAffineRelation::LessEqual,
-                terms,
-                constant: BigInt::from(-1),
-            });
-        }
-        ConditionTerm::IntegerNotEqual(left, right) if value => {
-            let mut terms = BTreeMap::new();
-            let mut constant = BigInt::zero();
-            collect_integer_affine_terms(left, &BigInt::one(), &mut terms, &mut constant, context)?;
-            collect_integer_affine_terms(
-                right,
-                &BigInt::from(-1),
-                &mut terms,
-                &mut constant,
-                context,
-            )?;
-            return (terms.is_empty() && !constant.is_zero()).then_some(IntegerAffineClaim {
-                relation: IntegerAffineRelation::LessEqual,
-                terms,
-                constant: BigInt::from(-1),
-            });
-        }
-        ConditionTerm::IntegerNotEqual(left, right) => {
-            let mut terms = BTreeMap::new();
-            let mut constant = BigInt::zero();
-            collect_integer_affine_terms(left, &BigInt::one(), &mut terms, &mut constant, context)?;
-            collect_integer_affine_terms(
-                right,
-                &BigInt::from(-1),
-                &mut terms,
-                &mut constant,
-                context,
-            )?;
-            return (terms.is_empty() && constant.is_zero()).then_some(IntegerAffineClaim {
-                relation: IntegerAffineRelation::Equal,
-                terms,
-                constant,
-            });
-        }
-        _ => return None,
+    // A machine comparison contributes the affine claim of its first Integer reading.
+    let readings = crate::kernel::machine_integer::comparison::integer_readings_with_promotions(
+        &Proposition::condition_is(condition.clone(), value),
+    );
+    integer_affine_claim_with_context(readings.first()?, context)
+}
+
+fn retained_integer_comparison(
+    condition: &StoredConditionTerm,
+) -> Option<(&IntegerComparisonOperator, &[KernelTerm; 2])> {
+    let KernelTermNode::IntegerCompare {
+        operator,
+        arguments,
+    } = condition.root()?.node()
+    else {
+        return None;
     };
+    Some((operator, arguments))
+}
+
+fn affine_condition(proposition: &Proposition) -> Option<(&StoredConditionTerm, bool)> {
+    match proposition {
+        Proposition::ConditionIs(condition, value) => Some((condition, *value)),
+        Proposition::Not(body) => match body.as_ref() {
+            Proposition::ConditionIs(condition, value) => Some((condition, !value)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn affine_difference<T>(
+    [left, right]: [T; 2],
+    mut collect: impl FnMut(
+        T,
+        &BigInt,
+        &mut BTreeMap<IntegerAffineAtom, BigInt>,
+        &mut BigInt,
+    ) -> Option<()>,
+) -> Option<IntegerAffineClaim> {
     let mut terms = BTreeMap::new();
     let mut constant = BigInt::zero();
-    collect_integer_affine_terms(left, &BigInt::one(), &mut terms, &mut constant, context)?;
-    collect_integer_affine_terms(right, &BigInt::from(-1), &mut terms, &mut constant, context)?;
-    if strict {
-        if crate::instrumentation::deadline_exceeded_with_work(constant.bits() as usize + 1) {
-            return None;
-        }
-        constant += BigInt::one();
-    }
+    collect(left, &BigInt::one(), &mut terms, &mut constant)?;
+    collect(right, &BigInt::from(-1), &mut terms, &mut constant)?;
     Some(IntegerAffineClaim {
-        relation,
+        relation: IntegerAffineRelation::Equal,
         terms,
         constant,
     })
 }
 
-fn collect_integer_affine_terms(
-    term: &crate::kernel::SharedIntegerTerm,
+fn integer_affine_comparison_claim(
+    operator: IntegerComparisonOperator,
+    value: bool,
+    [left, right]: [&KernelTerm; 2],
+    context: &mut IntegerAffineCollectionContext,
+) -> Option<IntegerAffineClaim> {
+    use IntegerComparisonOperator as Op;
+    let (reverse, strict) = match (operator, value) {
+        (Op::LessThan, true) | (Op::GreaterEqual, false) => (false, true),
+        (Op::GreaterThan, true) | (Op::LessEqual, false) => (true, true),
+        (Op::GreaterEqual, true) | (Op::LessThan, false) => (true, false),
+        _ => (false, false),
+    };
+    let operands = if reverse {
+        [right, left]
+    } else {
+        [left, right]
+    };
+    let mut difference = affine_difference(operands, |operand, weight, terms, constant| {
+        collect_retained_affine_operand(operand, weight, terms, constant, context)
+    })?;
+
+    let relation = match (operator, value) {
+        (Op::Equal, true) | (Op::NotEqual, false) => IntegerAffineRelation::Equal,
+        (Op::Equal, false) | (Op::NotEqual, true) => {
+            return (difference.terms.is_empty() && !difference.constant.is_zero()).then_some(
+                IntegerAffineClaim {
+                    relation: IntegerAffineRelation::LessEqual,
+                    terms: difference.terms,
+                    constant: BigInt::from(-1),
+                },
+            );
+        }
+        _ => IntegerAffineRelation::LessEqual,
+    };
+    if strict {
+        if crate::instrumentation::deadline_exceeded_with_work(
+            difference.constant.bits() as usize + 1,
+        ) {
+            return None;
+        }
+        difference.constant += BigInt::one();
+    }
+    difference.relation = relation;
+    Some(difference)
+}
+
+fn collect_retained_affine_operand(
+    root: &KernelTerm,
     coefficient: &BigInt,
     terms: &mut BTreeMap<IntegerAffineAtom, BigInt>,
     constant: &mut BigInt,
     context: &mut IntegerAffineCollectionContext,
 ) -> Option<()> {
-    // First collect the reachable DAG in postorder.  The interner gives each
-    // node a stable identity, so this schedules a shared node exactly once.
     let mut scheduled = HashSet::new();
-    let mut stack = vec![(term.clone(), false)];
+    let mut pending = vec![(root, false)];
     let mut order = Vec::new();
-    while let Some((node, expanded)) = stack.pop() {
+    while let Some((node, expanded)) = pending.pop() {
         if expanded {
             order.push(node);
             continue;
@@ -1017,42 +620,47 @@ fn collect_integer_affine_terms(
         if crate::instrumentation::deadline_exceeded_with_work(1) {
             return None;
         }
-        stack.push((node.clone(), true));
-        match node.as_ref() {
-            IntegerTerm::Negate(child) => stack.push((child.clone(), false)),
-            IntegerTerm::Add(left, right) | IntegerTerm::Subtract(left, right) => {
-                stack.push((right.clone(), false));
-                stack.push((left.clone(), false));
+        pending.push((node, true));
+        if node.is_literal_integer_arithmetic() {
+            collect_integer_constants(node, &mut context.constants)?;
+            if context
+                .constants
+                .get(&node.id())
+                .and_then(Option::as_ref)
+                .is_some()
+            {
+                continue;
             }
-            IntegerTerm::Multiply(left, right) => {
-                // A symbolic product is one opaque atom. Only a literal
-                // coefficient has an affine child to schedule.
-                if left.as_const().is_some() {
-                    stack.push((right.clone(), false));
-                } else if right.as_const().is_some() {
-                    stack.push((left.clone(), false));
+        }
+        if let KernelTermNode::IntegerOperation {
+            operator,
+            arguments,
+        } = node.node()
+        {
+            match operator {
+                KernelIntegerOperator::Negate
+                | KernelIntegerOperator::Add
+                | KernelIntegerOperator::Subtract => {
+                    pending.extend(arguments.iter().rev().map(|child| (child, false)));
                 }
+                KernelIntegerOperator::Multiply => {
+                    for child in arguments {
+                        if child.is_literal_integer_arithmetic() {
+                            collect_integer_constants(child, &mut context.constants)?;
+                        }
+                    }
+                    if let Some((_, child)) = affine_factor(arguments, &context.constants) {
+                        pending.push((child, false));
+                    }
+                }
+                _ => {}
             }
-            IntegerTerm::TruncatingQuotient(_, _) | IntegerTerm::TruncatingRemainder(_, _) => {}
-            IntegerTerm::Constant(_)
-            | IntegerTerm::Variable(_)
-            | IntegerTerm::Machine(_)
-            | IntegerTerm::PureFunctionApplication(_)
-            | IntegerTerm::AlgebraicMatch { .. } => {}
-            // A RangeFold is a checked opaque atom.  Its body and endpoints
-            // are represented by the kernel-issued alpha key below; affine
-            // normalization must never enumerate or lower the range here.
-            IntegerTerm::RangeFold { .. } => {}
         }
     }
 
-    // Propagate the coefficient from each root toward the leaves.  This
-    // keeps only one scalar per reachable node; no internal node constructs
-    // or clones a complete affine map.
-    let mut weights = HashMap::new();
-    weights.insert(term.id(), coefficient.clone());
-    for node in order.into_iter().rev() {
-        let Some(weight) = weights.remove(&node.id()) else {
+    let mut weights = HashMap::from([(root.id(), coefficient.clone())]);
+    for term in order.into_iter().rev() {
+        let Some(weight) = weights.remove(&term.id()) else {
             continue;
         };
         if crate::instrumentation::deadline_exceeded_with_work(weight.bits() as usize + 1) {
@@ -1061,79 +669,256 @@ fn collect_integer_affine_terms(
         if weight.is_zero() {
             continue;
         }
-        match node.as_ref() {
-            IntegerTerm::Constant(value) => {
-                if !charge_integer_product(&weight, value) {
-                    return None;
-                }
-                if crate::instrumentation::deadline_exceeded_with_work(
-                    weight.bits() as usize + value.bits() as usize + 1,
-                ) {
-                    return None;
-                }
-                *constant += &weight * value;
+        if let Some(value) = context.constants.get(&term.id()).and_then(Option::as_ref) {
+            if !charge_integer_product(&weight, value)
+                || crate::instrumentation::deadline_exceeded_with_work(
+                    constant.bits() as usize + value.bits() as usize + weight.bits() as usize + 1,
+                )
+            {
+                return None;
             }
-            IntegerTerm::Variable(_)
-            | IntegerTerm::Machine(_)
-            | IntegerTerm::PureFunctionApplication(_)
-            | IntegerTerm::AlgebraicMatch { .. }
-            | IntegerTerm::TruncatingQuotient(_, _)
-            | IntegerTerm::TruncatingRemainder(_, _) => {
-                let atom = match node.as_ref() {
-                    IntegerTerm::Variable(variable) => IntegerAffineAtom::Variable(*variable),
-                    IntegerTerm::Machine(source) => IntegerAffineAtom::Machine(source.clone()),
-                    IntegerTerm::AlgebraicMatch { .. } => return None,
-                    IntegerTerm::TruncatingQuotient(_, _)
-                    | IntegerTerm::TruncatingRemainder(_, _) => {
-                        IntegerAffineAtom::Nonlinear(node.id())
-                    }
-                    IntegerTerm::PureFunctionApplication(application) => {
-                        IntegerAffineAtom::Application(application.id())
-                    }
-                    _ => unreachable!(),
-                };
-                add_atom_weight(terms, atom, weight)?;
-            }
-            IntegerTerm::RangeFold { .. } => {
-                let atom = IntegerAffineAtom::Fold(fold_atom_for_claim(context, &node)?);
-                add_atom_weight(terms, atom, weight)?;
-            }
-            IntegerTerm::Negate(child) => {
-                if !add_weight(&mut weights, child.id(), -weight) {
-                    return None;
-                }
-            }
-            IntegerTerm::Add(left, right) => {
-                if !add_weight(&mut weights, left.id(), weight.clone())
-                    || !add_weight(&mut weights, right.id(), weight)
-                {
-                    return None;
-                }
-            }
-            IntegerTerm::Subtract(left, right) => {
-                if !add_weight(&mut weights, left.id(), weight.clone())
-                    || !add_weight(&mut weights, right.id(), -weight)
-                {
-                    return None;
-                }
-            }
-            IntegerTerm::Multiply(left, right) => {
-                let (child, factor) = if let Some(value) = left.as_const() {
-                    (right, value)
-                } else if let Some(value) = right.as_const() {
-                    (left, value)
-                } else {
-                    add_atom_weight(terms, IntegerAffineAtom::Nonlinear(node.id()), weight)?;
-                    continue;
-                };
-                if !charge_integer_product(&weight, factor) {
-                    return None;
-                }
-                if !add_weight(&mut weights, child.id(), weight * factor) {
-                    return None;
-                }
-            }
+            *constant += weight * value;
+            continue;
         }
+        let KernelTermNode::IntegerOperation {
+            operator,
+            arguments,
+        } = term.node()
+        else {
+            collect_retained_affine_leaf(term, &weight, terms, constant, context)?;
+            continue;
+        };
+        let ok = match operator {
+            KernelIntegerOperator::Negate => add_weight(&mut weights, arguments[0].id(), -weight),
+            KernelIntegerOperator::Add | KernelIntegerOperator::Subtract => {
+                add_weight(&mut weights, arguments[0].id(), weight.clone())
+                    && add_weight(
+                        &mut weights,
+                        arguments[1].id(),
+                        if *operator == KernelIntegerOperator::Subtract {
+                            -weight
+                        } else {
+                            weight
+                        },
+                    )
+            }
+            KernelIntegerOperator::Multiply
+                if let Some((factor, child)) = affine_factor(arguments, &context.constants) =>
+            {
+                charge_integer_product(&weight, factor)
+                    && add_weight(&mut weights, child.id(), weight * factor)
+            }
+            _ => {
+                let reading = SharedIntegerTerm::from_root(term.clone()).read_through();
+                add_atom_weight(terms, IntegerAffineAtom::nonlinear(&reading), weight)?;
+                true
+            }
+        };
+        if !ok {
+            return None;
+        }
+    }
+    Some(())
+}
+
+fn affine_factor<'term, 'constant>(
+    arguments: &'term [KernelTerm],
+    constants: &'constant HashMap<u64, Option<BigInt>>,
+) -> Option<(&'constant BigInt, &'term KernelTerm)> {
+    let [left, right] = arguments else {
+        return None;
+    };
+    constants
+        .get(&left.id())
+        .and_then(Option::as_ref)
+        .map(|factor| (factor, right))
+        .or_else(|| {
+            constants
+                .get(&right.id())
+                .and_then(Option::as_ref)
+                .map(|factor| (factor, left))
+        })
+}
+
+fn collect_retained_affine_leaf(
+    operand: &KernelTerm,
+    coefficient: &BigInt,
+    terms: &mut BTreeMap<IntegerAffineAtom, BigInt>,
+    constant: &mut BigInt,
+    context: &mut IntegerAffineCollectionContext,
+) -> Option<()> {
+    if crate::instrumentation::deadline_exceeded_with_work(1) {
+        return None;
+    }
+    match operand.node() {
+        KernelTermNode::Fold(fold) => {
+            let atom = if let Some(atom) = context.retained_fold_atoms.get(&operand.id()) {
+                atom.clone()
+            } else {
+                let atom = intern_integer_fold_key(retained_integer_fold_alpha_key(fold)?)?;
+                context
+                    .retained_fold_atoms
+                    .insert(operand.id(), atom.clone());
+                atom
+            };
+            add_atom_weight(terms, IntegerAffineAtom::Fold(atom), coefficient.clone())
+        }
+        KernelTermNode::Variable(variable) => add_atom_weight(
+            terms,
+            IntegerAffineAtom::Variable(*variable),
+            coefficient.clone(),
+        ),
+        KernelTermNode::MachineObservation { .. } => {
+            let observation = operand.exact_shared_integer_observation()?;
+            collect_affine_observation(&observation, coefficient, terms, constant)
+        }
+        KernelTermNode::IntegerIf { .. } => add_atom_weight(
+            terms,
+            IntegerAffineAtom::nonlinear(&SharedIntegerTerm::from_root(operand.clone())),
+            coefficient.clone(),
+        ),
+        KernelTermNode::Call { .. } => add_atom_weight(
+            terms,
+            IntegerAffineAtom::application(&operand.integer_application()?),
+            coefficient.clone(),
+        ),
+        _ => None,
+    }
+}
+
+fn collect_affine_observation(
+    source: &crate::kernel::SharedMachineIntegerTerm,
+    weight: &BigInt,
+    terms: &mut BTreeMap<IntegerAffineAtom, BigInt>,
+    constant: &mut BigInt,
+) -> Option<()> {
+    let atom = match source.value_reading() {
+        Some(IntegerTerm::Machine(read)) => read.clone(),
+        Some(IntegerTerm::Constant(value)) => {
+            if !charge_integer_product(weight, value) {
+                return None;
+            }
+            *constant += weight * value;
+            return Some(());
+        }
+        _ => source.clone(),
+    };
+    add_atom_weight(terms, IntegerAffineAtom::Machine(atom), weight.clone())
+}
+
+/// A constant value for checking, with a shallow refusal for symbolic terms.
+pub(crate) fn literal_integer_value(term: &crate::kernel::SharedIntegerTerm) -> Option<BigInt> {
+    if !term.is_literal_arithmetic() {
+        return None;
+    }
+    let mut cache = HashMap::new();
+    collect_integer_constants(term.root(), &mut cache)?;
+    cache.remove(&term.root().id())?
+}
+
+/// Literal arithmetic is builtin proof checking, not a lowering rewrite.
+/// Cached shape flags refuse symbolic operands in constant time.
+pub(crate) fn literal_integer_comparison_value(
+    condition: crate::kernel::BooleanOperandView<'_>,
+) -> Option<bool> {
+    let (operator, [left, right]) =
+        crate::kernel::machine_integer::comparison::written_integer_comparison(condition)?;
+    if !left.is_literal_arithmetic() || !right.is_literal_arithmetic() {
+        return None;
+    }
+    let mut cache = HashMap::new();
+    collect_integer_constants(left.root(), &mut cache)?;
+    collect_integer_constants(right.root(), &mut cache)?;
+    let left = cache.get(&left.root().id())?.as_ref()?;
+    let right = cache.get(&right.root().id())?.as_ref()?;
+    if crate::instrumentation::deadline_exceeded_with_work(
+        left.bits() as usize + right.bits() as usize + 1,
+    ) {
+        return None;
+    }
+    Some(operator.accepts_order(left.cmp(right)))
+}
+
+/// Evaluate only the explicit arithmetic DAG, once per node and under the
+/// checker's numeric budget. None in the cache means a symbolic or undefined
+/// value, not zero. Lowering and rewriting never call this evaluator.
+fn collect_integer_constants(
+    root: &KernelTerm,
+    cache: &mut HashMap<u64, Option<BigInt>>,
+) -> Option<()> {
+    let mut stack = vec![(root, false)];
+    while let Some((node, expanded)) = stack.pop() {
+        if cache.contains_key(&node.id()) {
+            continue;
+        }
+        if crate::instrumentation::deadline_exceeded_with_work(1) {
+            return None;
+        }
+        if !node.is_literal_integer_arithmetic() {
+            cache.insert(node.id(), None);
+            continue;
+        }
+        if !expanded && let KernelTermNode::IntegerOperation { arguments, .. } = node.node() {
+            stack.push((node, true));
+            stack.extend(arguments.iter().rev().map(|child| (child, false)));
+            continue;
+        }
+        use KernelIntegerOperator as Op;
+        let value = match node.node() {
+            KernelTermNode::IntegerLiteral(value) => {
+                if crate::instrumentation::deadline_exceeded_with_work(value.bits() as usize + 1) {
+                    return None;
+                }
+                Some(value.clone())
+            }
+            KernelTermNode::MachineObservation { .. } => node
+                .exact_shared_integer_observation()?
+                .literal_conversion_value()
+                .map(|value| value.to_integer()),
+            KernelTermNode::IntegerOperation {
+                operator,
+                arguments,
+            } => {
+                let value =
+                    |index: usize| cache.get(&arguments[index].id()).and_then(Option::as_ref);
+                let left = value(0);
+                if *operator == Op::Negate {
+                    if let Some(value) = left {
+                        if crate::instrumentation::deadline_exceeded_with_work(
+                            value.bits() as usize + 1,
+                        ) {
+                            return None;
+                        }
+                        Some(-value)
+                    } else {
+                        None
+                    }
+                } else if let (Some(left), Some(right)) = (left, value(1)) {
+                    let left_work = left.bits() as usize + 1;
+                    let right_work = right.bits() as usize + 1;
+                    let work = if matches!(operator, Op::Add | Op::Subtract) {
+                        left_work.saturating_add(right_work)
+                    } else {
+                        left_work.saturating_mul(right_work)
+                    };
+                    if crate::instrumentation::numeric_operation_work_exceeded(work) {
+                        return None;
+                    }
+                    match operator {
+                        Op::Add => Some(left + right),
+                        Op::Subtract => Some(left - right),
+                        Op::Multiply => Some(left * right),
+                        Op::TruncatingQuotient if !right.is_zero() => Some(left / right),
+                        Op::TruncatingRemainder if !right.is_zero() => Some(left % right),
+                        _ => None,
+                    }
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        cache.insert(node.id(), value);
     }
     Some(())
 }
@@ -1168,30 +953,10 @@ fn add_weight(weights: &mut HashMap<u64, BigInt>, id: u64, weight: BigInt) -> bo
 
 #[cfg(test)]
 mod tests {
+
     use crate::kernel::Variable;
 
     use super::*;
-
-    #[test]
-    fn truncating_integer_nodes_are_not_affine_division_laws() {
-        let x: crate::kernel::SharedIntegerTerm = IntegerTerm::var(Variable(91003)).into();
-        for term in [
-            IntegerTerm::TruncatingQuotient(x.clone(), x.clone()),
-            IntegerTerm::TruncatingRemainder(x.clone(), x),
-        ] {
-            let proposition = Proposition::ConditionIs(
-                ConditionTerm::IntegerEqual(term.into(), IntegerTerm::constant_i64(1).into()),
-                true,
-            );
-            let claim = integer_affine_claim(&proposition).unwrap();
-            assert_eq!(claim.terms.len(), 1);
-            let certificate = IntegerArithmeticCertificate {
-                nodes: vec![IntegerArithmeticNode::Trivial { result: claim }],
-                conclusion: 0,
-            };
-            assert!(certificate.check(&proposition, &[]).is_err());
-        }
-    }
 
     #[test]
     fn integer_affine_graph_collection_stops_at_the_active_budget() {
@@ -1200,10 +965,10 @@ mod tests {
         for _ in 0..64 {
             expression = IntegerTerm::add(expression.clone(), expression.clone());
         }
-        let goal = proposition(ConditionTerm::integer_less_equal(
-            expression,
-            IntegerTerm::constant_i64(0),
-        ));
+        let goal = proposition(
+            crate::kernel::IntegerComparisonOperator::LessEqual
+                .condition(expression, IntegerTerm::constant_i64(0)),
+        );
         instrumentation::with_tactic_work_limits(
             TacticWorkLimits {
                 simple: 16,
@@ -1215,7 +980,7 @@ mod tests {
                     source_tactic_path: None,
                     claim: "integer budget".into(),
                     tactic_index: 0,
-                    tactic_name: "arithmetic_certificate".into(),
+                    tactic_name: "normalize".into(),
                     class: "simple".into(),
                     statement_index: 0,
                     source_index: 0,
@@ -1231,60 +996,12 @@ mod tests {
         IntegerTerm::Variable(Variable(id))
     }
 
-    fn proposition(condition: ConditionTerm) -> Proposition {
-        Proposition::ConditionIs(condition, true)
+    fn proposition(condition: impl Into<crate::kernel::StoredConditionTerm>) -> Proposition {
+        Proposition::condition_is(condition, true)
     }
 
     fn claim(proposition: &Proposition) -> IntegerAffineClaim {
         integer_affine_claim(proposition).expect("integer proposition should be affine")
-    }
-
-    fn premise(index: usize, proposition: &Proposition) -> IntegerArithmeticNode {
-        IntegerArithmeticNode::Premise {
-            index,
-            result: claim(proposition),
-        }
-    }
-
-    #[test]
-    fn machine_observations_are_sorted_opaque_affine_atoms() {
-        use crate::kernel::{Bitvector32Term, MachineIntegerType};
-        let observe = |ty, bits| IntegerTerm::from_machine(ty, bits).unwrap();
-        let bits = Bitvector32Term::Variable(Variable(490));
-        let x = observe(MachineIntegerType::Int32, bits.clone());
-        let same = observe(MachineIntegerType::Int32, bits.clone());
-        let unsigned = observe(MachineIntegerType::UInt32, bits.clone());
-        let goal = proposition(ConditionTerm::integer_equal(
-            IntegerTerm::subtract(IntegerTerm::add(x.clone(), variable(491)), same),
-            variable(491),
-        ));
-        let certificate = IntegerArithmeticCertificate {
-            nodes: vec![IntegerArithmeticNode::Trivial {
-                result: claim(&goal),
-            }],
-            conclusion: 0,
-        };
-        assert!(certificate.check(&goal, &[]).is_ok());
-        let wrong_signedness = proposition(ConditionTerm::integer_equal(x.clone(), unsigned));
-        assert!(certificate.check(&wrong_signedness, &[]).is_err());
-
-        let y_bits = Bitvector32Term::Variable(Variable(492));
-        let y = observe(MachineIntegerType::Int32, y_bits.clone());
-        let machine_sum = observe(
-            MachineIntegerType::Int32,
-            Bitvector32Term::Add(Box::new(bits), Box::new(y_bits)),
-        );
-        let unchecked_distribution = proposition(ConditionTerm::integer_equal(
-            machine_sum,
-            IntegerTerm::add(x, y),
-        ));
-        let forged = IntegerArithmeticCertificate {
-            nodes: vec![IntegerArithmeticNode::Trivial {
-                result: claim(&unchecked_distribution),
-            }],
-            conclusion: 0,
-        };
-        assert!(forged.check(&unchecked_distribution, &[]).is_err());
     }
 
     fn int32_fold(
@@ -1297,10 +1014,10 @@ mod tests {
         use crate::kernel::{IntegerRangeFoldIndex, SharedIntegerRangeEndpoint};
         IntegerTerm::range_fold(
             IntegerRangeFoldIndex::Int32 {
-                start: SharedIntegerRangeEndpoint::intern(
-                    crate::kernel::Bitvector32Term::Constant(start),
-                ),
-                end: SharedIntegerRangeEndpoint::intern(crate::kernel::Bitvector32Term::Constant(
+                start: SharedIntegerRangeEndpoint::intern(crate::kernel::OldMachineTerm::constant(
+                    start,
+                )),
+                end: SharedIntegerRangeEndpoint::intern(crate::kernel::OldMachineTerm::constant(
                     end,
                 )),
             },
@@ -1341,29 +1058,13 @@ mod tests {
     fn machine_item(item: u64) -> IntegerTerm {
         IntegerTerm::from_machine(
             crate::kernel::MachineIntegerType::Int32,
-            crate::kernel::Bitvector32Term::Variable(Variable(item)),
+            crate::kernel::OldMachineTerm::var(Variable(item)),
         )
         .expect("a symbolic Int32 item should be a machine observation")
     }
 
     fn machine_fold_body(accumulator: u64, item: u64) -> IntegerTerm {
         IntegerTerm::add(IntegerTerm::var(Variable(accumulator)), machine_item(item))
-    }
-
-    #[test]
-    fn alpha_renamed_folds_cancel_as_one_checked_affine_atom() {
-        let left = int32_fold(0, 8, 100, 101, machine_fold_body(100, 101));
-        let right = int32_fold(0, 8, 200, 201, machine_fold_body(200, 201));
-        let goal = proposition(ConditionTerm::IntegerEqual(left.into(), right.into()));
-        let normalized = claim(&goal);
-        assert!(normalized.terms.is_empty());
-        assert!(normalized.constant.is_zero());
-
-        let certificate = IntegerArithmeticCertificate {
-            nodes: vec![IntegerArithmeticNode::Trivial { result: normalized }],
-            conclusion: 0,
-        };
-        certificate.check(&goal, &[]).unwrap();
     }
 
     #[test]
@@ -1380,73 +1081,46 @@ mod tests {
         let changed_carrier = integer_fold(0, 8, 300, 301, fold_body(300, 301));
 
         for other in [changed_end, changed_body, changed_carrier] {
-            let goal = proposition(ConditionTerm::IntegerEqual(
-                baseline.clone().into(),
-                other.into(),
-            ));
+            let goal = proposition(
+                IntegerComparisonOperator::Equal.written(baseline.clone().into(), other.into()),
+            );
             assert_eq!(claim(&goal).terms.len(), 2);
         }
     }
 
     #[test]
-    fn fold_atom_tampering_is_rejected_at_the_certificate_boundary() {
-        let source_fold = int32_fold(0, 8, 400, 401, machine_fold_body(400, 401));
-        let changed_fold = int32_fold(0, 9, 400, 401, machine_fold_body(400, 401));
-        let source = proposition(ConditionTerm::IntegerLessEqual(
-            source_fold.into(),
-            IntegerTerm::constant_i64(0).into(),
-        ));
-        let forged = proposition(ConditionTerm::IntegerLessEqual(
-            changed_fold.into(),
-            IntegerTerm::constant_i64(0).into(),
-        ));
-        let certificate = IntegerArithmeticCertificate {
-            nodes: vec![IntegerArithmeticNode::Premise {
-                index: 0,
-                result: claim(&forged),
-            }],
-            conclusion: 0,
-        };
-        assert_eq!(
-            certificate.check(&source, std::slice::from_ref(&source)),
-            Err(IntegerArithmeticCheckError::NodeResultMismatch(0))
-        );
-    }
-
-    #[test]
-    fn fold_atom_identity_retains_the_exact_memory_snapshot() {
+    fn fold_atom_identity_retains_the_exact_memory_state() {
         use crate::kernel::{
-            Bitvector32Term, CMemory, CValue, IntegerRangeFoldIndex, MachineIntegerType, Pointer,
-            PointerOffsetTerm, SharedIntegerRangeEndpoint, SharedMachineIntegerTerm,
+            Address, AddressOffset, IntegerRangeFoldIndex, MachineIntegerType, OldMachineTerm,
+            SharedIntegerRangeEndpoint, SharedMachineIntegerTerm, SymbolicMemory,
         };
-        let pointer = Pointer {
-            block: "affine-fold-snapshot".into(),
-            offset: PointerOffsetTerm::Constant(0),
-        };
-        let before =
-            crate::kernel::intern_c_memory(CMemory::new().with_block("affine-fold-snapshot", 8));
-        let after = crate::kernel::intern_c_memory(
-            before
-                .as_ref()
-                .clone()
-                .store(pointer.clone(), CValue::Int32(Bitvector32Term::Constant(7))),
+        let pointer = Address::new(
+            "affine-fold-retained_state".into(),
+            AddressOffset::constant(0),
         );
+        let before = crate::kernel::intern_memory(
+            SymbolicMemory::new().with_block("affine-fold-retained_state", 8),
+        );
+        let after = crate::kernel::intern_memory(before.as_ref().clone().store(
+            pointer.clone(),
+            crate::kernel::test_terms::int32_literal_value(7),
+        ));
         let load_fold =
-            |memory: &crate::kernel::SharedCMemory, accumulator: u64, item: u64| -> IntegerTerm {
+            |memory: &crate::kernel::SharedMemory, accumulator: u64, item: u64| -> IntegerTerm {
                 IntegerTerm::range_fold(
                     IntegerRangeFoldIndex::Int32 {
-                        start: SharedIntegerRangeEndpoint::intern(Bitvector32Term::Constant(0)),
-                        end: SharedIntegerRangeEndpoint::intern(Bitvector32Term::Constant(2)),
+                        start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(0)),
+                        end: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(2)),
                     },
                     IntegerTerm::constant_i64(0),
                     Variable(accumulator),
                     Variable(item),
                     IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
                         MachineIntegerType::Int32,
-                        Bitvector32Term::MemoryLoad(
-                            memory.clone(),
+                        OldMachineTerm::read_named(
+                            crate::kernel::ProgramPoint::at(memory),
                             Box::new(pointer.clone()),
-                            crate::kernel::LoadKind::Bits32,
+                            crate::kernel::LoadKind::Int32,
                         ),
                     )),
                 )
@@ -1455,188 +1129,35 @@ mod tests {
         let renamed_before_fold = load_fold(&before, 800, 801);
         let after_fold = load_fold(&after, 800, 801);
 
-        let renamed_goal = proposition(ConditionTerm::IntegerEqual(
-            before_fold.clone().into(),
-            renamed_before_fold.into(),
-        ));
+        let renamed_goal = proposition(
+            IntegerComparisonOperator::Equal
+                .written(before_fold.clone().into(), renamed_before_fold.into()),
+        );
         assert!(claim(&renamed_goal).terms.is_empty());
 
-        let changed_snapshot_goal = proposition(ConditionTerm::IntegerEqual(
-            before_fold.into(),
-            after_fold.into(),
-        ));
-        assert_eq!(claim(&changed_snapshot_goal).terms.len(), 2);
+        let changed_state_goal = proposition(
+            IntegerComparisonOperator::Equal.written(before_fold.into(), after_fold.into()),
+        );
+        assert_eq!(claim(&changed_state_goal).terms.len(), 2);
     }
 
     #[test]
-    fn context_free_trivial_integer_claims_check() {
-        let x = variable(1);
-        let successor = IntegerTerm::Add(
-            crate::kernel::SharedIntegerTerm::from(x.clone()),
-            crate::kernel::SharedIntegerTerm::from(IntegerTerm::constant_i64(1)),
+    fn negated_integer_disequality_keeps_its_affine_equality() {
+        let left = crate::kernel::SharedIntegerTerm::from(variable(995480));
+        let right = crate::kernel::SharedIntegerTerm::from(variable(995481));
+        let equality = Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::Equal.written(left.clone(), right.clone()),
+            true,
         );
-        let increasing = proposition(ConditionTerm::IntegerGreaterThan(
-            crate::kernel::SharedIntegerTerm::from(successor),
-            crate::kernel::SharedIntegerTerm::from(x.clone()),
-        ));
-        let certificate = IntegerArithmeticCertificate {
-            nodes: vec![IntegerArithmeticNode::Trivial {
-                result: claim(&increasing),
-            }],
-            conclusion: 0,
-        };
-        certificate.check(&increasing, &[]).unwrap();
-
-        let zero = IntegerTerm::Subtract(
-            crate::kernel::SharedIntegerTerm::from(x.clone()),
-            crate::kernel::SharedIntegerTerm::from(x),
-        );
-        let identity = proposition(ConditionTerm::IntegerEqual(
-            crate::kernel::SharedIntegerTerm::from(zero),
-            crate::kernel::SharedIntegerTerm::from(IntegerTerm::constant_i64(0)),
-        ));
-        let certificate = IntegerArithmeticCertificate {
-            nodes: vec![IntegerArithmeticNode::Trivial {
-                result: claim(&identity),
-            }],
-            conclusion: 0,
-        };
-        certificate.check(&identity, &[]).unwrap();
-    }
-
-    #[test]
-    fn scaled_bounds_can_close_an_integer_equality() {
-        let x = variable(2);
-        let lower = proposition(ConditionTerm::IntegerLessEqual(
-            crate::kernel::SharedIntegerTerm::from(IntegerTerm::constant_i64(0)),
-            crate::kernel::SharedIntegerTerm::from(x.clone()),
-        ));
-        let upper = proposition(ConditionTerm::IntegerLessEqual(
-            crate::kernel::SharedIntegerTerm::from(x.clone()),
-            crate::kernel::SharedIntegerTerm::from(IntegerTerm::constant_i64(0)),
-        ));
-        let goal = proposition(ConditionTerm::IntegerEqual(
-            crate::kernel::SharedIntegerTerm::from(x),
-            crate::kernel::SharedIntegerTerm::from(IntegerTerm::constant_i64(0)),
-        ));
-        let lower_node = premise(0, &lower);
-        let upper_node = premise(1, &upper);
-        let equality = IntegerAffineClaim {
-            relation: IntegerAffineRelation::Equal,
-            terms: BTreeMap::from([(IntegerAffineAtom::Variable(Variable(2)), BigInt::one())]),
-            constant: BigInt::zero(),
-        };
-        let certificate = IntegerArithmeticCertificate {
-            nodes: vec![
-                lower_node,
-                upper_node,
-                IntegerArithmeticNode::EqualityFromBounds {
-                    lower: 1,
-                    upper: 0,
-                    result: equality,
-                },
-            ],
-            conclusion: 2,
-        };
-        certificate.check(&goal, &[lower, upper]).unwrap();
-    }
-
-    #[test]
-    fn equality_can_supply_one_order_direction_and_be_added() {
-        let x = IntegerTerm::Variable(Variable(4));
-        let y = IntegerTerm::Variable(Variable(5));
-        let equality = proposition(ConditionTerm::IntegerEqual(
-            crate::kernel::SharedIntegerTerm::from(x.clone()),
-            crate::kernel::SharedIntegerTerm::from(y.clone()),
-        ));
-        let goal = proposition(ConditionTerm::IntegerLessEqual(
-            crate::kernel::SharedIntegerTerm::from(IntegerTerm::Add(
-                crate::kernel::SharedIntegerTerm::from(x),
-                crate::kernel::SharedIntegerTerm::from(IntegerTerm::constant_i64(1)),
-            )),
-            crate::kernel::SharedIntegerTerm::from(IntegerTerm::Add(
-                crate::kernel::SharedIntegerTerm::from(y),
-                crate::kernel::SharedIntegerTerm::from(IntegerTerm::constant_i64(1)),
-            )),
-        ));
-        let equality_node = premise(0, &equality);
-        let direction = IntegerAffineClaim {
-            relation: IntegerAffineRelation::LessEqual,
-            terms: BTreeMap::from([
-                (IntegerAffineAtom::Variable(Variable(4)), BigInt::one()),
-                (IntegerAffineAtom::Variable(Variable(5)), BigInt::from(-1)),
-            ]),
-            constant: BigInt::zero(),
-        };
-        let certificate = IntegerArithmeticCertificate {
-            nodes: vec![
-                equality_node,
-                IntegerArithmeticNode::EqualityToLessEqual {
-                    source: 0,
-                    reverse: false,
-                    result: direction.clone(),
-                },
-                IntegerArithmeticNode::Trivial {
-                    result: IntegerAffineClaim {
-                        relation: IntegerAffineRelation::LessEqual,
-                        terms: BTreeMap::new(),
-                        constant: BigInt::zero(),
-                    },
-                },
-                IntegerArithmeticNode::Add {
-                    left: 1,
-                    right: 2,
-                    result: direction,
-                },
-            ],
-            conclusion: 3,
-        };
-        certificate.check(&goal, &[equality]).unwrap();
-    }
-
-    #[test]
-    fn tampering_with_premise_result_or_inequality_scale_is_rejected() {
-        let x = variable(3);
-        let premise_proposition = proposition(ConditionTerm::IntegerLessEqual(
-            crate::kernel::SharedIntegerTerm::from(x.clone()),
-            crate::kernel::SharedIntegerTerm::from(IntegerTerm::constant_i64(5)),
-        ));
-        let goal = premise_proposition.clone();
-        let mut bad_claim = claim(&premise_proposition);
-        bad_claim.constant += BigInt::one();
-        let certificate = IntegerArithmeticCertificate {
-            nodes: vec![IntegerArithmeticNode::Premise {
-                index: 0,
-                result: bad_claim,
-            }],
-            conclusion: 0,
-        };
-        assert_eq!(
-            certificate.check(&goal, std::slice::from_ref(&premise_proposition)),
-            Err(IntegerArithmeticCheckError::NodeResultMismatch(0))
-        );
-
-        let source = premise(0, &premise_proposition);
-        let scaled_result = IntegerAffineClaim {
-            relation: IntegerAffineRelation::LessEqual,
-            terms: BTreeMap::from([(IntegerAffineAtom::Variable(Variable(3)), BigInt::from(2))]),
-            constant: BigInt::from(-10),
-        };
-        let certificate = IntegerArithmeticCertificate {
-            nodes: vec![
-                source,
-                IntegerArithmeticNode::Scale {
-                    source: 0,
-                    coefficient: BigInt::from(-2),
-                    result: scaled_result,
-                },
-            ],
-            conclusion: 1,
-        };
-        assert_eq!(
-            certificate.check(&goal, &[premise_proposition]),
-            Err(IntegerArithmeticCheckError::InvalidCoefficient(1))
-        );
+        let unequal = IntegerComparisonOperator::NotEqual.written(left, right);
+        let expected = integer_affine_claim(&equality).unwrap();
+        for premise in [
+            Proposition::condition_is(unequal.clone(), false),
+            Proposition::Not(Box::new(Proposition::condition_is(unequal.clone(), true))),
+        ] {
+            assert_eq!(integer_affine_claim(&premise), Some(expected.clone()));
+        }
+        assert!(integer_affine_claim(&Proposition::condition_is(unequal, true)).is_none());
     }
 
     #[test]
@@ -1649,7 +1170,7 @@ mod tests {
                 crate::kernel::SharedIntegerTerm::from(IntegerTerm::constant_i64(1)),
             );
         }
-        let goal = proposition(ConditionTerm::IntegerLessEqual(
+        let goal = proposition(IntegerComparisonOperator::LessEqual.written(
             crate::kernel::SharedIntegerTerm::from(expression),
             crate::kernel::SharedIntegerTerm::from(x),
         ));
@@ -1658,224 +1179,17 @@ mod tests {
         assert_eq!(result.constant, BigInt::from(2_048));
     }
 
-    #[test]
-    fn nonlinear_integer_terms_are_opaque_and_not_zero() {
-        let left = variable(10);
-        let right = variable(11);
-        let goal = proposition(ConditionTerm::IntegerLessEqual(
-            crate::kernel::SharedIntegerTerm::from(IntegerTerm::Multiply(
-                crate::kernel::SharedIntegerTerm::from(left),
-                crate::kernel::SharedIntegerTerm::from(right),
-            )),
-            crate::kernel::SharedIntegerTerm::from(IntegerTerm::constant_i64(0)),
-        ));
-        assert_eq!(
-            IntegerArithmeticCertificate {
-                nodes: vec![IntegerArithmeticNode::Trivial {
-                    result: claim(&goal)
-                }],
-                conclusion: 0,
-            }
-            .check(&goal, &[]),
-            Err(IntegerArithmeticCheckError::NodeResultMismatch(0))
-        );
-    }
-
-    #[test]
-    fn large_integer_scale_accounts_for_product_bit_work() {
-        let x = IntegerTerm::Variable(Variable(12));
-        let premise_proposition = proposition(ConditionTerm::IntegerLessEqual(
-            crate::kernel::SharedIntegerTerm::from(x.clone()),
-            crate::kernel::SharedIntegerTerm::from(IntegerTerm::constant_i64(0)),
-        ));
-        let narrow_goal = proposition(ConditionTerm::IntegerLessEqual(
-            crate::kernel::SharedIntegerTerm::from(x.clone()),
-            crate::kernel::SharedIntegerTerm::from(IntegerTerm::constant_i64(0)),
-        ));
-        let wide: BigInt = BigInt::one() << 1_024usize;
-        let wide_goal = proposition(ConditionTerm::IntegerLessEqual(
-            crate::kernel::SharedIntegerTerm::from(IntegerTerm::Multiply(
-                crate::kernel::SharedIntegerTerm::from(IntegerTerm::Constant(wide.clone())),
-                crate::kernel::SharedIntegerTerm::from(x),
-            )),
-            crate::kernel::SharedIntegerTerm::from(IntegerTerm::constant_i64(0)),
-        ));
-        let narrow_claim = claim(&narrow_goal);
-        let wide_claim = claim(&wide_goal);
-        let narrow_certificate = IntegerArithmeticCertificate {
-            nodes: vec![
-                premise(0, &premise_proposition),
-                IntegerArithmeticNode::Scale {
-                    source: 0,
-                    coefficient: BigInt::one(),
-                    result: narrow_claim,
-                },
-            ],
-            conclusion: 1,
-        };
-        let wide_certificate = IntegerArithmeticCertificate {
-            nodes: vec![
-                premise(0, &premise_proposition),
-                IntegerArithmeticNode::Scale {
-                    source: 0,
-                    coefficient: wide.clone(),
-                    result: wide_claim,
-                },
-            ],
-            conclusion: 1,
-        };
-        let (_, narrow_work) = crate::instrumentation::measure_deterministic_work(|| {
-            narrow_certificate.check(&narrow_goal, std::slice::from_ref(&premise_proposition))
-        });
-        let (_, wide_work) = crate::instrumentation::measure_deterministic_work(|| {
-            wide_certificate.check(&wide_goal, std::slice::from_ref(&premise_proposition))
-        });
-        assert!(wide_work > narrow_work);
-    }
-
     fn less_equal(left: IntegerTerm, right: IntegerTerm) -> Proposition {
-        proposition(ConditionTerm::integer_less_equal(left, right))
-    }
-
-    fn scaled(id: u64, coefficient: i64) -> IntegerTerm {
-        IntegerTerm::multiply(IntegerTerm::constant_i64(coefficient), variable(id))
-    }
-
-    fn constant_claim(relation: IntegerAffineRelation, constant: i64) -> IntegerAffineClaim {
-        IntegerAffineClaim {
-            relation,
-            terms: BTreeMap::new(),
-            constant: BigInt::from(constant),
-        }
-    }
-
-    fn negated_goal_claim(goal: &Proposition) -> IntegerAffineClaim {
-        let mut negated = negate_claim(&claim(goal), IntegerAffineRelation::LessEqual);
-        negated.constant += BigInt::one();
-        negated
-    }
-
-    #[test]
-    fn operation_bounds_hold_only_for_unsigned_operations_by_constants() {
-        use crate::kernel::{Bitvector32Term, MachineIntegerType, SharedMachineIntegerTerm};
-        let x = || Box::new(Bitvector32Term::Variable(Variable(97201)));
-        let operand = IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
-            MachineIntegerType::UInt64,
-            *x(),
-        ));
-        let machine = |ty, value| SharedMachineIntegerTerm::intern(ty, value);
-        let quotient = machine(
-            MachineIntegerType::UInt64,
-            Bitvector32Term::UInt64Divide(x(), Box::new(Bitvector32Term::UInt64Constant(1000))),
-        );
-        let observed = IntegerTerm::Machine(quotient.clone());
-        let thousand = |term: IntegerTerm| {
-            IntegerTerm::Multiply(IntegerTerm::constant_i64(1000).into(), term.into())
-        };
-        // `1000 * (x / 1000) <= x` and `x <= 1000 * (x / 1000) + 999`.
-        assert_eq!(
-            operation_bound(&quotient, false),
-            Some(less_equal(thousand(observed.clone()), operand.clone()))
-        );
-        assert_eq!(
-            operation_bound(&quotient, true),
-            Some(less_equal(
-                operand.clone(),
-                IntegerTerm::Add(
-                    thousand(observed.clone()).into(),
-                    IntegerTerm::constant_i64(999).into()
-                )
-            ))
-        );
-        // `x >> 32` is `x / 2^32`.
-        let shifted = machine(
-            MachineIntegerType::UInt64,
-            Bitvector32Term::UInt64LogicalShiftRight(
-                x(),
-                Box::new(Bitvector32Term::Int64Constant(32)),
-            ),
-        );
-        let two_to_32 = IntegerTerm::Multiply(
-            IntegerTerm::constant_i64(4_294_967_296).into(),
-            IntegerTerm::Machine(shifted.clone()).into(),
-        );
-        assert_eq!(
-            operation_bound(&shifted, false),
-            Some(less_equal(two_to_32, operand.clone()))
-        );
-        // A remainder has only its upper bound; the type range is its lower.
-        let remainder = machine(
-            MachineIntegerType::UInt64,
-            Bitvector32Term::UInt64Remainder(x(), Box::new(Bitvector32Term::UInt64Constant(10))),
-        );
-        assert_eq!(
-            operation_bound(&remainder, true),
-            Some(less_equal(
-                IntegerTerm::Machine(remainder.clone()),
-                IntegerTerm::constant_i64(9)
-            ))
-        );
-        assert_eq!(operation_bound(&remainder, false), None);
-        // No bound for a zero divisor, a shift by the width or more, a
-        // symbolic divisor, or a signed quotient.
-        for value in [
-            machine(
-                MachineIntegerType::UInt64,
-                Bitvector32Term::UInt64Divide(x(), Box::new(Bitvector32Term::UInt64Constant(0))),
-            ),
-            machine(
-                MachineIntegerType::UInt64,
-                Bitvector32Term::UInt64LogicalShiftRight(
-                    x(),
-                    Box::new(Bitvector32Term::Int64Constant(64)),
-                ),
-            ),
-            machine(
-                MachineIntegerType::UInt64,
-                Bitvector32Term::UInt64Divide(
-                    x(),
-                    Box::new(Bitvector32Term::Variable(Variable(97202))),
-                ),
-            ),
-            machine(
-                MachineIntegerType::Int32,
-                Bitvector32Term::Divide(x(), Box::new(Bitvector32Term::Constant(1000))),
-            ),
-        ] {
-            assert_eq!(operation_bound(&value, false), None);
-            assert_eq!(operation_bound(&value, true), None);
-        }
-        // The checker recomputes the bound: a tighter claim is refused.
-        let goal = less_equal(operand.clone(), IntegerTerm::constant_i64(0));
-        let forged = claim(&less_equal(
-            operand.clone(),
-            IntegerTerm::Add(
-                thousand(observed.clone()).into(),
-                IntegerTerm::constant_i64(998).into(),
-            ),
-        ));
-        let certificate = IntegerArithmeticCertificate {
-            nodes: vec![IntegerArithmeticNode::OperationBound {
-                value: observed,
-                upper: true,
-                result: forged,
-            }],
-            conclusion: 0,
-        };
-        assert_eq!(
-            certificate.check(&goal, &[]),
-            Err(IntegerArithmeticCheckError::NodeResultMismatch(0))
-        );
+        proposition(crate::kernel::IntegerComparisonOperator::LessEqual.condition(left, right))
     }
 
     #[test]
     fn a_disequality_bounds_only_at_a_type_endpoint() {
-        use crate::kernel::{Bitvector32Term, MachineIntegerType, SharedMachineIntegerTerm};
-        let value =
-            |ty| SharedMachineIntegerTerm::intern(ty, Bitvector32Term::Variable(Variable(97301)));
+        use crate::kernel::{MachineIntegerType, OldMachineTerm, SharedMachineIntegerTerm};
+        let value = |ty| SharedMachineIntegerTerm::intern(ty, OldMachineTerm::var(Variable(97301)));
         let differs = |ty, constant: i64| {
-            Proposition::ConditionIs(
-                ConditionTerm::integer_equal(
+            Proposition::condition_is(
+                crate::kernel::IntegerComparisonOperator::Equal.condition(
                     IntegerTerm::Machine(value(ty)),
                     IntegerTerm::constant_i64(constant),
                 ),
@@ -1905,313 +1219,38 @@ mod tests {
             excluded_type_bound(&differs(MachineIntegerType::Int32, 0)),
             None
         );
+        let minimum = IntegerTerm::Subtract(
+            IntegerTerm::constant_i64(-2147483647).into(),
+            IntegerTerm::constant_i64(1).into(),
+        );
+        for reversed in [false, true] {
+            let mut sides = [observed(MachineIntegerType::Int32), minimum.clone()];
+            if reversed {
+                sides.swap(0, 1);
+            }
+            let [left, right] = sides;
+            let premise = Proposition::condition_is(
+                crate::kernel::IntegerComparisonOperator::NotEqual
+                    .written(left.into(), right.into()),
+                true,
+            );
+            assert_eq!(
+                excluded_type_bound(&premise),
+                Some(less_equal(
+                    IntegerTerm::constant_i64(-2147483647),
+                    observed(MachineIntegerType::Int32),
+                ))
+            );
+        }
         // An equality is no disequality.
-        let equal = Proposition::ConditionIs(
-            ConditionTerm::integer_equal(
+        let equal = Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::Equal.condition(
                 observed(MachineIntegerType::UInt64),
                 IntegerTerm::constant_i64(0),
             ),
             true,
         );
         assert_eq!(excluded_type_bound(&equal), None);
-    }
-
-    #[test]
-    fn type_range_nodes_state_exactly_the_machine_type_bounds() {
-        use crate::kernel::{Bitvector32Term, MachineIntegerType, SharedMachineIntegerTerm};
-        let word = SharedMachineIntegerTerm::intern(
-            MachineIntegerType::UInt32,
-            Bitvector32Term::Variable(Variable(97101)),
-        );
-        let observed = IntegerTerm::Machine(word.clone());
-        // `x <= 4294967295` and `0 <= x` give `x - 4294967295 <= 0` from the
-        // negated goal `x >= 4294967296`.
-        let goal = less_equal(observed.clone(), IntegerTerm::constant_i64(4_294_967_295));
-        let upper = machine_type_range_claim(&word, true).unwrap();
-        let certificate = |value: IntegerTerm, upper_bound: bool, result: IntegerAffineClaim| {
-            IntegerArithmeticCertificate {
-                nodes: vec![IntegerArithmeticNode::TypeRange {
-                    value,
-                    upper: upper_bound,
-                    result,
-                }],
-                conclusion: 0,
-            }
-        };
-        assert_eq!(
-            certificate(observed.clone(), true, upper.clone()).check(&goal, &[]),
-            Ok(())
-        );
-        // A tighter bound than the type gives is not a type range.
-        let tighter = less_equal(observed.clone(), IntegerTerm::constant_i64(4_294_967_294));
-        assert!(
-            certificate(observed.clone(), true, claim(&tighter))
-                .check(&tighter, &[])
-                .is_err()
-        );
-        // The lower bound does not stand for the upper one, and a term that
-        // is not a machine observation has no type range.
-        assert!(
-            certificate(observed.clone(), false, upper.clone())
-                .check(&goal, &[])
-                .is_err()
-        );
-        assert!(
-            certificate(variable(97102), true, upper)
-                .check(&goal, &[])
-                .is_err()
-        );
-        // A signed observation of the same carrier has its own range.
-        let signed = SharedMachineIntegerTerm::intern(
-            MachineIntegerType::Int32,
-            Bitvector32Term::Variable(Variable(97101)),
-        );
-        let signed_goal = less_equal(
-            IntegerTerm::constant_i64(-2_147_483_648),
-            IntegerTerm::Machine(signed.clone()),
-        );
-        assert_eq!(
-            certificate(
-                IntegerTerm::Machine(signed.clone()),
-                false,
-                machine_type_range_claim(&signed, false).unwrap(),
-            )
-            .check(&signed_goal, &[]),
-            Ok(())
-        );
-    }
-
-    #[test]
-    fn negated_goal_refutation_proves_the_goal() {
-        // 2x <= 10 proves x <= 5: assume x >= 6, double it, and add.
-        let goal = less_equal(variable(97001), IntegerTerm::constant_i64(5));
-        let premise_proposition = less_equal(scaled(97001, 2), IntegerTerm::constant_i64(10));
-        let negated = negated_goal_claim(&goal);
-        let doubled = scale_claim(&negated, &BigInt::from(2)).unwrap();
-        let premise_claim = claim(&premise_proposition);
-        let certificate = IntegerArithmeticCertificate {
-            nodes: vec![
-                premise(0, &premise_proposition),
-                IntegerArithmeticNode::NegatedGoal { result: negated },
-                IntegerArithmeticNode::Scale {
-                    source: 1,
-                    coefficient: BigInt::from(2),
-                    result: doubled.clone(),
-                },
-                IntegerArithmeticNode::Add {
-                    left: 0,
-                    right: 2,
-                    result: add_claim(&premise_claim, &doubled),
-                },
-            ],
-            conclusion: 3,
-        };
-        assert_eq!(
-            certificate.nodes.last().map(|node| match node {
-                IntegerArithmeticNode::Add { result, .. } => result.clone(),
-                _ => unreachable!(),
-            }),
-            Some(constant_claim(IntegerAffineRelation::LessEqual, 2))
-        );
-        assert_eq!(
-            certificate.check(&goal, std::slice::from_ref(&premise_proposition)),
-            Ok(())
-        );
-        // The same refutation does not prove a stronger goal.
-        let stronger = less_equal(variable(97001), IntegerTerm::constant_i64(4));
-        assert!(
-            certificate
-                .check(&stronger, std::slice::from_ref(&premise_proposition))
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn negated_goal_must_state_the_exact_integer_negation() {
-        let goal = less_equal(variable(97002), IntegerTerm::constant_i64(5));
-        // `x >= 5` is the rational negation, not the integer one (`x >= 6`).
-        let weak = negate_claim(&claim(&goal), IntegerAffineRelation::LessEqual);
-        let certificate = IntegerArithmeticCertificate {
-            nodes: vec![IntegerArithmeticNode::NegatedGoal { result: weak }],
-            conclusion: 0,
-        };
-        assert_eq!(
-            certificate.check(&goal, &[]),
-            Err(IntegerArithmeticCheckError::NodeResultMismatch(0))
-        );
-    }
-
-    #[test]
-    fn negated_goal_refuses_an_equality_goal() {
-        let goal = proposition(ConditionTerm::integer_equal(
-            variable(97003),
-            IntegerTerm::constant_i64(5),
-        ));
-        let certificate = IntegerArithmeticCertificate {
-            nodes: vec![IntegerArithmeticNode::NegatedGoal {
-                result: constant_claim(IntegerAffineRelation::LessEqual, 0),
-            }],
-            conclusion: 0,
-        };
-        assert_eq!(
-            certificate.check(&goal, &[]),
-            Err(IntegerArithmeticCheckError::NegatedGoalUnsupported(0))
-        );
-    }
-
-    #[test]
-    fn contradictory_premises_prove_any_supported_goal() {
-        let x = || variable(97004);
-        let low = less_equal(x(), IntegerTerm::constant_i64(0));
-        let high = less_equal(IntegerTerm::constant_i64(1), x());
-        let goal = less_equal(variable(97005), IntegerTerm::constant_i64(-7));
-        let certificate = IntegerArithmeticCertificate {
-            nodes: vec![
-                premise(0, &low),
-                premise(1, &high),
-                IntegerArithmeticNode::Add {
-                    left: 0,
-                    right: 1,
-                    result: constant_claim(IntegerAffineRelation::LessEqual, 1),
-                },
-            ],
-            conclusion: 2,
-        };
-        assert_eq!(
-            certificate.check(&goal, &[low.clone(), high.clone()]),
-            Ok(())
-        );
-        // A consistent non-goal conclusion still does not follow.
-        let consistent = IntegerArithmeticCertificate {
-            nodes: vec![premise(0, &low)],
-            conclusion: 0,
-        };
-        assert_eq!(
-            consistent.check(&goal, &[low, high]),
-            Err(IntegerArithmeticCheckError::DoesNotFollow)
-        );
-    }
-
-    #[test]
-    fn divide_rounds_the_constant_toward_the_integer_bound() {
-        // 2x <= 5 gives x <= 2 over the integers.
-        let premise_proposition = less_equal(scaled(97006, 2), IntegerTerm::constant_i64(5));
-        let goal = less_equal(variable(97006), IntegerTerm::constant_i64(2));
-        let certificate = IntegerArithmeticCertificate {
-            nodes: vec![
-                premise(0, &premise_proposition),
-                IntegerArithmeticNode::Divide {
-                    source: 0,
-                    divisor: BigInt::from(2),
-                    result: claim(&goal),
-                },
-            ],
-            conclusion: 1,
-        };
-        assert_eq!(
-            certificate.check(&goal, std::slice::from_ref(&premise_proposition)),
-            Ok(())
-        );
-        // Claiming the unrounded x <= 3 is a different result and is refused,
-        // as is a stronger x <= 1.
-        for wrong in [3, 1] {
-            let wrong_goal = less_equal(variable(97006), IntegerTerm::constant_i64(wrong));
-            let certificate = IntegerArithmeticCertificate {
-                nodes: vec![
-                    premise(0, &premise_proposition),
-                    IntegerArithmeticNode::Divide {
-                        source: 0,
-                        divisor: BigInt::from(2),
-                        result: claim(&wrong_goal),
-                    },
-                ],
-                conclusion: 1,
-            };
-            assert_eq!(
-                certificate.check(&wrong_goal, std::slice::from_ref(&premise_proposition)),
-                Err(IntegerArithmeticCheckError::NodeResultMismatch(1))
-            );
-        }
-    }
-
-    #[test]
-    fn divide_requires_a_positive_exact_common_factor() {
-        let premise_proposition = less_equal(scaled(97007, 3), IntegerTerm::constant_i64(5));
-        for divisor in [2, 0, -3] {
-            let certificate = IntegerArithmeticCertificate {
-                nodes: vec![
-                    premise(0, &premise_proposition),
-                    IntegerArithmeticNode::Divide {
-                        source: 0,
-                        divisor: BigInt::from(divisor),
-                        result: claim(&premise_proposition),
-                    },
-                ],
-                conclusion: 1,
-            };
-            assert_eq!(
-                certificate.check(
-                    &premise_proposition,
-                    std::slice::from_ref(&premise_proposition)
-                ),
-                Err(IntegerArithmeticCheckError::InvalidDivisor(1)),
-                "divisor {divisor}"
-            );
-        }
-        let equality = proposition(ConditionTerm::integer_equal(
-            scaled(97007, 2),
-            IntegerTerm::constant_i64(4),
-        ));
-        let certificate = IntegerArithmeticCertificate {
-            nodes: vec![
-                premise(0, &equality),
-                IntegerArithmeticNode::Divide {
-                    source: 0,
-                    divisor: BigInt::from(2),
-                    result: claim(&equality),
-                },
-            ],
-            conclusion: 1,
-        };
-        assert_eq!(
-            certificate.check(&equality, std::slice::from_ref(&equality)),
-            Err(IntegerArithmeticCheckError::InvalidRelation(1))
-        );
-    }
-
-    #[test]
-    fn divide_preserves_every_small_integer_model() {
-        // For c*x + k <= 0 and every x in a window, the divided claim holds
-        // whenever its source does, and is no weaker than the integer bound.
-        let atom = IntegerAffineAtom::Variable(Variable(97008));
-        for coefficient in [-6i64, -4, -3, -2, 2, 3, 4, 6] {
-            for divisor in [2i64, 3] {
-                if coefficient % divisor != 0 {
-                    continue;
-                }
-                for constant in -13i64..=13 {
-                    let source = IntegerAffineClaim {
-                        relation: IntegerAffineRelation::LessEqual,
-                        terms: BTreeMap::from([(atom.clone(), BigInt::from(coefficient))]),
-                        constant: BigInt::from(constant),
-                    };
-                    let divided = divide_claim(&source, &BigInt::from(divisor)).unwrap();
-                    let reduced = coefficient / divisor;
-                    let rounded: i64 = divided.constant.clone().try_into().unwrap();
-                    assert_eq!(divided.terms.get(&atom), Some(&BigInt::from(reduced)));
-                    for x in -40i64..=40 {
-                        let source_holds = coefficient * x + constant <= 0;
-                        let result_holds = reduced * x + rounded <= 0;
-                        // Sound: the source implies the result. Tight: over
-                        // the integers they are equivalent.
-                        assert_eq!(
-                            source_holds, result_holds,
-                            "{coefficient}x + {constant} <= 0 divided by {divisor}, x = {x}"
-                        );
-                    }
-                }
-            }
-        }
     }
 
     #[cfg(test)]

@@ -2,7 +2,7 @@
 
 The caller initializes a local struct and lends its fields through the existing
 `views` clauses. A nested call reborrows the same fields. Both calls close their
-loans before the caller writes the job again and leaves its scope.
+borrows before the caller writes the job again and leaves its scope.
 
 ```c filename=local_job.c
 struct local_job {
@@ -33,25 +33,16 @@ int read_local_job(struct local_job *job) {
     views job->first;
     views job->second;
     ensures result == job->first;
-} by {
-    execute();
-    simp();
 }
 
 int relay_local_job(struct local_job *job) {
     views job->first;
     views job->second;
     ensures result == job->first;
-} by {
-    execute();
-    simp();
 }
 
 int use_local_job() {
     ensures result == 7;
-} by {
-    execute();
-    simp();
 }
 ```
 

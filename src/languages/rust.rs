@@ -8,6 +8,8 @@ pub mod names;
 mod profile;
 mod runtime;
 pub mod schema;
+pub(crate) mod source_statements;
+pub(crate) mod standard_library;
 pub(crate) use crate_inputs::CrateConfig;
 pub use import::PreparedRustImport;
 pub(crate) use import::{UnitConfig, load_unit, prepare_unit};
@@ -18,11 +20,32 @@ pub(crate) fn prepare_execution(
 ) -> Result<std::sync::Arc<crate::languages::PreparedExecution>, String> {
     let (functions, layouts) =
         lowering::lower_with_identity(import.export(), Some(import.identity()))?;
+    let (contracts, library_models) = standard_library::contracts(import.export());
     Ok(std::sync::Arc::new(crate::languages::PreparedExecution {
         functions,
         layouts,
-        library_contracts: enum_declarations(import.export()),
+        library_contracts: enum_declarations(import.export()) + &contracts,
+        library_models,
         record_spellings: Default::default(),
+        overload_paths: Default::default(),
+        rust_binding_conversions: import
+            .export()
+            .functions
+            .iter()
+            .filter_map(|function| function.mir.as_ref())
+            .flat_map(|mir| &mir.blocks)
+            .filter_map(|block| match &block.terminator {
+                schema::MirTerminator::Call {
+                    function: schema::MirCallee::Binding { binding },
+                    ..
+                } => {
+                    crate::instrumentation::record_deterministic_work(1);
+                    Some(binding.conversion.clone())
+                }
+                _ => None,
+            })
+            .collect(),
+        cpp_binding_conversions: Default::default(),
     }))
 }
 

@@ -3,7 +3,7 @@
 `left[0..n]` is viewed and `visited[0..n]` owned, so the contract's entry
 partition separates them. The store `visited[cur] = 1` and the call, whose
 checked write set is `visited[0..n]`, both miss every `left[k]` the guard
-admits, so the entry values of `left` carry across both, and `simp` finds
+admits, so the entry values of `left` carry across both, and the omitted proof of the `have` finds
 the transport.
 
 ```c filename=quantified_frame_carries_a_separated_array_past_a_store_and_a_call.c
@@ -23,9 +23,6 @@ verifying "quantified_frame_carries_a_separated_array_past_a_store_and_a_call.c"
 void touch(int32 *visited, int32 n) {
     requires 0 < n;
     owns visited[0..n];
-} by {
-    execute();
-    simp();
 }
 
 void walk(int32 *left, int32 *visited, int32 n, int32 cur) {
@@ -35,11 +32,18 @@ void walk(int32 *left, int32 *visited, int32 n, int32 cur) {
     owns visited[0..n];
     ensures forall (k: int32) { 0 <= k and k < n implies left[k] == old(left[k]) };
 } by {
+    have contains(memory(visited[0..n]), memory(visited[cur])) by {
+        apply(click::separation::contains_element(visited, 0, n, cur));
+    }
+    have contains(memory(left[0..n]), memory(left[0..n])) by {
+        apply(click::separation::contains_refl(memory(left[0..n])));
+    }
+    have separate(memory(visited[cur]), memory(left[0..n])) by {
+        apply(click::separation::separate_restrict(memory(visited[0..n]), memory(left[0..n]), memory(visited[cur]), memory(left[0..n])));
+    }
     step();
     step();
     have forall (k: int32) { 0 <= k and k < n implies left[k] == old(left[k]) };
-    execute();
-    simp();
 }
 ```
 

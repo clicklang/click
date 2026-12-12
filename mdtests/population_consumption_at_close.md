@@ -52,34 +52,94 @@ uint32 contribute_early(struct counter* p) {
     ensures count(remaining(p)) == old(count(remaining(p))) - 1;
     ensures p->value == old(p->value) + 1;
 } by {
-    open(control(p)) { have count(remaining(p)) <= 3; }
-    open(control(p)) {
-        have count(remaining(p)) - 1 >= 1 by {
-            arithmetic() using {
-                count(remaining(p)) > 1;
-                count(remaining(p)) <= 3;
-            };
+    with(control(p)) {
+        have to_integer(count(remaining(p))) <= 3 by {
+            close();
         }
-        have (3 - count(remaining(p))) + 1 == 3 - (count(remaining(p)) - 1) by {
-            arithmetic() using {
-                count(remaining(p)) > 1;
-                count(remaining(p)) <= 3;
-            };
+    }
+    with(control(p)) {
+        have (to_integer(count(remaining(p))) - 1) >= 1 by {
+            deduce(to_integer(count(remaining(p))) > 1);
         }
-        have count(remaining(p)) - 1 <= 3 by {
-            arithmetic() using { count(remaining(p)) > 1; count(remaining(p)) <= 3; };
+        have (to_integer(count(remaining(p))) - 1) <= 3 by {
+            deduce(to_integer(count(remaining(p))) <= 3);
         }
         unfold(remaining(p));
         step();
+        have to_integer(p->value) == (3 - to_integer(count(remaining(p)))) by {
+            have to_integer(p->value) == to_integer(old(p->value)) + 1 by {
+                have to_integer(old(p->value)) <= 3 by {
+                    rewrite(to_integer(old(p->value)), 3 - to_integer(old(count(remaining(p)))));
+                    close();
+                }
+                have to_integer(old(p->value)) + 1 <= 4 by {
+                    apply(click::integer::add_le(to_integer(old(p->value)), 3, 1, 1));
+                    close();
+                }
+                have to_integer(old(p->value)) + 1 <= 4294967295 by {
+                    apply(click::integer::le_transitive(to_integer(old(p->value)) + 1, 4, 4294967295));
+                }
+                apply(click::integer::uint32_add_to_integer(old(p->value), 1u32));
+                have p->value == old(p->value) + 1u32;
+                rewrite(p->value, old(p->value) + 1u32);
+                close();
+            }
+            have -2147483648 <= (to_integer(old(count(remaining(p)))) - 1) by {
+                deduce( at(function.entry, (to_integer(count(remaining(p))) - 1)) >=
+                        at(function.entry, 1) );
+            }
+            have (to_integer(old(count(remaining(p)))) - 1) <= 2147483647 by {
+                apply(click::integer::le_transitive(to_integer(old(count(remaining(p)))) - 1, 3, 2147483647));
+            }
+            have to_integer(count(remaining(p))) == (to_integer(old(count(remaining(p)))) - 1) by {
+                deduce(-2147483648 <= (to_integer(old(count(remaining(p)))) - 1), (to_integer(old(count(remaining(p)))) - 1) <= 2147483647);
+            }
+            have to_integer(p->value) <= (3 - to_integer(count(remaining(p)))) by {
+                deduce( at(function.entry, to_integer(p->value)) == at(function.entry, (3 -
+                        to_integer(count(remaining(p))))), to_integer(count(remaining(p))) ==
+                        (to_integer(old(count(remaining(p)))) - 1), to_integer(p->value) == (to_integer(old(p->value)) + 1) );
+            }
+            have (3 - to_integer(count(remaining(p)))) <= to_integer(p->value) by {
+                deduce( at(function.entry, to_integer(p->value)) == at(function.entry, (3 -
+                        to_integer(count(remaining(p))))), to_integer(count(remaining(p))) ==
+                        (to_integer(old(count(remaining(p)))) - 1), to_integer(p->value) == (to_integer(old(p->value)) + 1) );
+            }
+            deduce(to_integer(p->value) <= (3 - to_integer(count(remaining(p)))), (3 - to_integer(count(remaining(p)))) <= to_integer(p->value));
+        }
     }
-    open(control(p)) { step(); }
-    simp();
+    with(control(p)) {
+        step();
+    }
+    close();
+    have to_integer(count(remaining(p))) == (to_integer(old(count(remaining(p)))) - 1) by {
+        have -2147483648 <= (to_integer(old(count(remaining(p)))) - 1) by {
+            deduce( at(function.entry, (to_integer(count(remaining(p))) - 1)) >=
+                    at(function.entry, 1) );
+        }
+        have (to_integer(old(count(remaining(p)))) - 1) <= 2147483647 by {
+            apply(click::integer::le_transitive(to_integer(old(count(remaining(p)))) - 1, 3, 2147483647));
+        }
+        have to_integer(count(remaining(p))) == (to_integer(old(count(remaining(p)))) - 1) by {
+            deduce(-2147483648 <= (to_integer(old(count(remaining(p)))) - 1), (to_integer(old(count(remaining(p)))) - 1) <= 2147483647);
+        }
+        close();
+    }
+    have to_integer(p->value) == (to_integer(old(p->value)) + 1) by {
+        rewrite(at(function.entry, to_integer(p->value)), at(function.entry, (3 - to_integer(count(remaining(p))))));
+        rewrite(to_integer(p->value), (3 - to_integer(count(remaining(p)))));
+        rewrite(to_integer(count(remaining(p))), (to_integer(old(count(remaining(p)))) - 1));
+        close();
+    }
+    close();
+    close();
 }
 uint32 read_current(struct counter* p) {
     owns control(p);
 } by {
-    open(control(p)) { execute(); }
-    simp();
+    with(control(p)) {
+        step();
+    }
+    close();
 }
 uint32 contribute_nested(struct counter* p) {
     owns control(p);
@@ -88,28 +148,110 @@ uint32 contribute_nested(struct counter* p) {
     ensures count(remaining(p)) == old(count(remaining(p))) - 1;
     ensures p->value == old(p->value) + 1;
 } by {
-    open(control(p)) {
-        have count(remaining(p)) - 1 >= 1 by {
-            arithmetic() using {
-                count(remaining(p)) > 1;
-                count(remaining(p)) <= 3;
-            };
+    with(control(p)) {
+        have (to_integer(count(remaining(p))) - 1) >= 1 by {
+            deduce(to_integer(count(remaining(p))) > 1);
         }
-        have (3 - count(remaining(p))) + 1 == 3 - (count(remaining(p)) - 1) by {
-            arithmetic() using {
-                count(remaining(p)) > 1;
-                count(remaining(p)) <= 3;
-            };
-        }
-        have count(remaining(p)) - 1 <= 3 by {
-            arithmetic() using { count(remaining(p)) > 1; count(remaining(p)) <= 3; };
+        have (to_integer(count(remaining(p))) - 1) <= 3 by {
+            deduce(to_integer(count(remaining(p))) <= 3);
         }
         unfold(remaining(p));
         step();
+        have to_integer(p->value) == (3 - to_integer(count(remaining(p)))) by {
+            have to_integer(p->value) == to_integer(old(p->value)) + 1 by {
+                have to_integer(old(p->value)) <= 3 by {
+                    rewrite(to_integer(old(p->value)), 3 - to_integer(old(count(remaining(p)))));
+                    close();
+                }
+                have to_integer(old(p->value)) + 1 <= 4 by {
+                    apply(click::integer::add_le(to_integer(old(p->value)), 3, 1, 1));
+                    close();
+                }
+                have to_integer(old(p->value)) + 1 <= 4294967295 by {
+                    apply(click::integer::le_transitive(to_integer(old(p->value)) + 1, 4, 4294967295));
+                }
+                apply(click::integer::uint32_add_to_integer(old(p->value), 1u32));
+                have p->value == old(p->value) + 1u32;
+                rewrite(p->value, old(p->value) + 1u32);
+                close();
+            }
+            have -2147483648 <= (to_integer(old(count(remaining(p)))) - 1) by {
+                deduce( at(function.entry, (to_integer(count(remaining(p))) - 1)) >=
+                        at(function.entry, 1) );
+            }
+            have (to_integer(old(count(remaining(p)))) - 1) <= 2147483647 by {
+                apply(click::integer::le_transitive(to_integer(old(count(remaining(p)))) - 1, 3, 2147483647));
+            }
+            have to_integer(count(remaining(p))) == (to_integer(old(count(remaining(p)))) - 1) by {
+                deduce(-2147483648 <= (to_integer(old(count(remaining(p)))) - 1), (to_integer(old(count(remaining(p)))) - 1) <= 2147483647);
+            }
+            have to_integer(p->value) <= (3 - to_integer(count(remaining(p)))) by {
+                deduce( at(function.entry, to_integer(p->value)) == at(function.entry, (3 -
+                        to_integer(count(remaining(p))))), to_integer(count(remaining(p))) ==
+                        (to_integer(old(count(remaining(p)))) - 1), to_integer(p->value) == (to_integer(old(p->value)) + 1) );
+            }
+            have (3 - to_integer(count(remaining(p)))) <= to_integer(p->value) by {
+                deduce( at(function.entry, to_integer(p->value)) == at(function.entry, (3 -
+                        to_integer(count(remaining(p))))), to_integer(count(remaining(p))) ==
+                        (to_integer(old(count(remaining(p)))) - 1), to_integer(p->value) == (to_integer(old(p->value)) + 1) );
+            }
+            deduce(to_integer(p->value) <= (3 - to_integer(count(remaining(p)))), (3 - to_integer(count(remaining(p)))) <= to_integer(p->value));
+        }
     }
     step();
+    with(control(p)) {
+        have to_integer(p->value) == (to_integer(old(p->value)) + 1) by {
+            have to_integer(p->value) <= (to_integer(old(p->value)) + 1) by {
+                have -2147483648 <= (to_integer(old(count(remaining(p)))) - 1) by {
+                    deduce( at(function.entry, (to_integer(count(remaining(p))) - 1)) >=
+                            at(function.entry, 1) );
+                }
+                have (to_integer(old(count(remaining(p)))) - 1) <= 2147483647 by {
+                    apply(click::integer::le_transitive(to_integer(old(count(remaining(p)))) - 1, 3, 2147483647));
+                }
+                have to_integer(count(remaining(p))) == (to_integer(old(count(remaining(p)))) - 1) by {
+                    deduce(-2147483648 <= (to_integer(old(count(remaining(p)))) - 1), (to_integer(old(count(remaining(p)))) - 1) <= 2147483647);
+                }
+                deduce( at(function.entry, to_integer(p->value)) == at(function.entry, (3 -
+                        to_integer(count(remaining(p))))), to_integer(count(remaining(p))) ==
+                        (to_integer(old(count(remaining(p)))) - 1), to_integer(p->value) == (3 - to_integer(count(remaining(p)))) );
+            }
+            have (to_integer(old(p->value)) + 1) <= to_integer(p->value) by {
+                have -2147483648 <= (to_integer(old(count(remaining(p)))) - 1) by {
+                    deduce( at(function.entry, (to_integer(count(remaining(p))) - 1)) >=
+                            at(function.entry, 1) );
+                }
+                have (to_integer(old(count(remaining(p)))) - 1) <= 2147483647 by {
+                    apply(click::integer::le_transitive(to_integer(old(count(remaining(p)))) - 1, 3, 2147483647));
+                }
+                have to_integer(count(remaining(p))) == (to_integer(old(count(remaining(p)))) - 1) by {
+                    deduce(-2147483648 <= (to_integer(old(count(remaining(p)))) - 1), (to_integer(old(count(remaining(p)))) - 1) <= 2147483647);
+                }
+                deduce( at(function.entry, to_integer(p->value)) == at(function.entry, (3 -
+                        to_integer(count(remaining(p))))), to_integer(count(remaining(p))) ==
+                        (to_integer(old(count(remaining(p)))) - 1), to_integer(p->value) == (3 - to_integer(count(remaining(p)))) );
+            }
+            deduce(to_integer(p->value) <= (to_integer(old(p->value)) + 1), (to_integer(old(p->value)) + 1) <= to_integer(p->value));
+        }
+    }
     step();
-    simp();
+    close();
+    have to_integer(count(remaining(p))) == (to_integer(old(count(remaining(p)))) - 1) by {
+        have to_integer(count(remaining(p))) <= (to_integer(old(count(remaining(p)))) - 1) by {
+            deduce( at(function.entry, to_integer(p->value)) == at(function.entry, (3 -
+                    to_integer(count(remaining(p))))), to_integer(p->value) == (3 - to_integer(count(remaining(p)))), to_integer(p->value) == (to_integer(old(p->value)) + 1) );
+        }
+        have (to_integer(old(count(remaining(p)))) - 1) <= to_integer(count(remaining(p))) by {
+            deduce( at(function.entry, to_integer(p->value)) == at(function.entry, (3 -
+                    to_integer(count(remaining(p))))), to_integer(p->value) == (3 - to_integer(count(remaining(p)))), to_integer(p->value) == (to_integer(old(p->value)) + 1) );
+        }
+        deduce(to_integer(count(remaining(p))) <= (to_integer(old(count(remaining(p)))) - 1), (to_integer(old(count(remaining(p)))) - 1) <= to_integer(count(remaining(p))));
+    }
+    have to_integer(p->value) == (to_integer(old(p->value)) + 1) by {
+        close();
+    }
+    close();
+    close();
 }
 uint32 contribute_branch(struct counter* p, int32 report) {
     owns control(p);
@@ -118,31 +260,109 @@ uint32 contribute_branch(struct counter* p, int32 report) {
     ensures count(remaining(p)) == old(count(remaining(p))) - 1;
     ensures p->value == old(p->value) + 1;
 } by {
-    open(control(p)) {
-        have count(remaining(p)) - 1 >= 1 by {
-            arithmetic() using {
-                count(remaining(p)) > 1;
-                count(remaining(p)) <= 3;
-            };
+    with(control(p)) {
+        have (to_integer(count(remaining(p))) - 1) >= 1 by {
+            deduce(to_integer(count(remaining(p))) > 1);
         }
-        have (3 - count(remaining(p))) + 1 == 3 - (count(remaining(p)) - 1) by {
-            arithmetic() using {
-                count(remaining(p)) > 1;
-                count(remaining(p)) <= 3;
-            };
-        }
-        have count(remaining(p)) - 1 <= 3 by {
-            arithmetic() using { count(remaining(p)) > 1; count(remaining(p)) <= 3; };
+        have (to_integer(count(remaining(p))) - 1) <= 3 by {
+            deduce(to_integer(count(remaining(p))) <= 3);
         }
         unfold(remaining(p));
         step();
+        have to_integer(p->value) == (3 - to_integer(count(remaining(p)))) by {
+            have to_integer(p->value) == to_integer(old(p->value)) + 1 by {
+                have to_integer(old(p->value)) <= 3 by {
+                    rewrite(to_integer(old(p->value)), 3 - to_integer(old(count(remaining(p)))));
+                    close();
+                }
+                have to_integer(old(p->value)) + 1 <= 4 by {
+                    apply(click::integer::add_le(to_integer(old(p->value)), 3, 1, 1));
+                    close();
+                }
+                have to_integer(old(p->value)) + 1 <= 4294967295 by {
+                    apply(click::integer::le_transitive(to_integer(old(p->value)) + 1, 4, 4294967295));
+                }
+                apply(click::integer::uint32_add_to_integer(old(p->value), 1u32));
+                have p->value == old(p->value) + 1u32;
+                rewrite(p->value, old(p->value) + 1u32);
+                close();
+            }
+            have -2147483648 <= (to_integer(old(count(remaining(p)))) - 1) by {
+                deduce( at(function.entry, (to_integer(count(remaining(p))) - 1)) >=
+                        at(function.entry, 1) );
+            }
+            have (to_integer(old(count(remaining(p)))) - 1) <= 2147483647 by {
+                apply(click::integer::le_transitive(to_integer(old(count(remaining(p)))) - 1, 3, 2147483647));
+            }
+            have to_integer(count(remaining(p))) == (to_integer(old(count(remaining(p)))) - 1) by {
+                deduce(-2147483648 <= (to_integer(old(count(remaining(p)))) - 1), (to_integer(old(count(remaining(p)))) - 1) <= 2147483647);
+            }
+            have to_integer(p->value) <= (3 - to_integer(count(remaining(p)))) by {
+                deduce( at(function.entry, to_integer(p->value)) == at(function.entry, (3 -
+                        to_integer(count(remaining(p))))), to_integer(count(remaining(p))) ==
+                        (to_integer(old(count(remaining(p)))) - 1), to_integer(p->value) == (to_integer(old(p->value)) + 1) );
+            }
+            have (3 - to_integer(count(remaining(p)))) <= to_integer(p->value) by {
+                deduce( at(function.entry, to_integer(p->value)) == at(function.entry, (3 -
+                        to_integer(count(remaining(p))))), to_integer(count(remaining(p))) ==
+                        (to_integer(old(count(remaining(p)))) - 1), to_integer(p->value) == (to_integer(old(p->value)) + 1) );
+            }
+            deduce(to_integer(p->value) <= (3 - to_integer(count(remaining(p)))), (3 - to_integer(count(remaining(p)))) <= to_integer(p->value));
+        }
     }
     if report != 0 {
-        open(control(p)) { execute(); }
-        simp();
+        with(control(p)) {
+            step();
+            step();
+        }
+        close();
+        have to_integer(count(remaining(p))) == (to_integer(old(count(remaining(p)))) - 1) by {
+            have -2147483648 <= (to_integer(old(count(remaining(p)))) - 1) by {
+                deduce( at(function.entry, (to_integer(count(remaining(p))) - 1)) >=
+                        at(function.entry, 1) );
+            }
+            have (to_integer(old(count(remaining(p)))) - 1) <= 2147483647 by {
+                apply(click::integer::le_transitive(to_integer(old(count(remaining(p)))) - 1, 3, 2147483647));
+            }
+            have to_integer(count(remaining(p))) == (to_integer(old(count(remaining(p)))) - 1) by {
+                deduce(-2147483648 <= (to_integer(old(count(remaining(p)))) - 1), (to_integer(old(count(remaining(p)))) - 1) <= 2147483647);
+            }
+            close();
+        }
+        have to_integer(p->value) == (to_integer(old(p->value)) + 1) by {
+            rewrite(at(function.entry, to_integer(p->value)), at(function.entry, (3 - to_integer(count(remaining(p))))));
+            rewrite(to_integer(p->value), (3 - to_integer(count(remaining(p)))));
+            rewrite(to_integer(count(remaining(p))), (to_integer(old(count(remaining(p)))) - 1));
+            close();
+        }
+        close();
+        close();
     } else {
-        execute();
-        simp();
+        step();
+        step();
+        step();
+        close();
+        have to_integer(count(remaining(p))) == (to_integer(old(count(remaining(p)))) - 1) by {
+            have -2147483648 <= (to_integer(old(count(remaining(p)))) - 1) by {
+                deduce( at(function.entry, (to_integer(count(remaining(p))) - 1)) >=
+                        at(function.entry, 1) );
+            }
+            have (to_integer(old(count(remaining(p)))) - 1) <= 2147483647 by {
+                apply(click::integer::le_transitive(to_integer(old(count(remaining(p)))) - 1, 3, 2147483647));
+            }
+            have to_integer(count(remaining(p))) == (to_integer(old(count(remaining(p)))) - 1) by {
+                deduce(-2147483648 <= (to_integer(old(count(remaining(p)))) - 1), (to_integer(old(count(remaining(p)))) - 1) <= 2147483647);
+            }
+            close();
+        }
+        have to_integer(p->value) == (to_integer(old(p->value)) + 1) by {
+            rewrite(at(function.entry, to_integer(p->value)), at(function.entry, (3 - to_integer(count(remaining(p))))));
+            rewrite(to_integer(p->value), (3 - to_integer(count(remaining(p)))));
+            rewrite(to_integer(count(remaining(p))), (to_integer(old(count(remaining(p)))) - 1));
+            close();
+        }
+        close();
+        close();
     }
 }
 uint32 sequential_early(struct counter* p) {
@@ -153,14 +373,42 @@ uint32 sequential_early(struct counter* p) {
     unfold(storage(p));
     step();
     fold(3 of remaining(p));
+    have to_integer(p->value) == (3 - to_integer(count(remaining(p)))) by {
+        have -2147483648 <= (to_integer(old(count(remaining(p)))) + 3) by {
+            deduce(0 <= to_integer(old(count(remaining(p)))));
+        }
+        have (to_integer(old(count(remaining(p)))) + 3) <= 2147483647 by {
+            deduce(to_integer(old(count(remaining(p)))) == 0);
+        }
+        have to_integer(count(remaining(p))) == (to_integer(old(count(remaining(p)))) + 3) by {
+            deduce(-2147483648 <= (to_integer(old(count(remaining(p)))) + 3), (to_integer(old(count(remaining(p)))) + 3) <= 2147483647);
+        }
+        have to_integer(p->value) <= (3 - to_integer(count(remaining(p)))) by {
+            deduce( to_integer(count(remaining(p))) == (to_integer(old(count(remaining(p))))
+                    + 3), to_integer(old(count(remaining(p)))) == 0, to_integer(p->value) == 0 );
+        }
+        have (3 - to_integer(count(remaining(p)))) <= to_integer(p->value) by {
+            deduce( to_integer(count(remaining(p))) == (to_integer(old(count(remaining(p))))
+                    + 3), 0 <= to_integer(old(count(remaining(p)))), to_integer(p->value) == 0 );
+        }
+        deduce(to_integer(p->value) <= (3 - to_integer(count(remaining(p)))), (3 - to_integer(count(remaining(p)))) <= to_integer(p->value));
+    }
     fold(control(p));
-    step();
-    step();
+    step() by {
+        deduce(old((count(remaining(p)) as int32)) >= at(function.entry, 0), at(function.entry, to_integer(count(remaining(p)))) == at(function.entry, 0));
+    }
+    step() by {
+        deduce(old((count(remaining(p)) as int32)) >= at(function.entry, 0), at(function.entry, to_integer(count(remaining(p)))) == at(function.entry, 0));
+    }
     unfold(control(p));
     unfold(remaining(p));
     unfold(authority(remaining(p)));
     step();
-    simp();
+    close();
+    have result == 2 by {
+        close();
+    }
+    close();
 }
 ```
 

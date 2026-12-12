@@ -6,22 +6,22 @@ fn an_index_sum_offset_reads_only_the_cited_premise_and_its_own_terms() {
     let _session = VerificationSession::enter();
     let cited = exact_sum();
     // One run first, so term interning is not charged to the first size.
-    let facts = crate::kernel::proof::ProofFacts::from_ordered(std::slice::from_ref(&cited));
+    let facts = crate::kernel::proof::PureFactStore::from_ordered(std::slice::from_ref(&cited));
     normalize_using_conditions(&address_goal(0, 1), std::slice::from_ref(&cited), &facts).unwrap();
     // Unrelated held facts grow; the work stays the same.
     let mut unrelated = Vec::new();
     for size in [8, 32, 128] {
         let mut premises = vec![cited.clone()];
         premises.extend((0..size).map(|id| {
-            Proposition::ConditionIs(
-                ConditionTerm::integer_equal(
+            Proposition::condition_is(
+                crate::kernel::IntegerComparisonOperator::Equal.condition(
                     observed(993_000 + id),
                     IntegerTerm::add(observed(994_000 + id), observed(995_000 + id)),
                 ),
                 true,
             )
         }));
-        let facts = crate::kernel::proof::ProofFacts::from_ordered(&premises);
+        let facts = crate::kernel::proof::PureFactStore::from_ordered(&premises);
         let goal = address_goal(0, 1);
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
             normalize_using_conditions(&goal, std::slice::from_ref(&cited), &facts)
@@ -39,13 +39,12 @@ fn an_index_sum_offset_reads_only_the_cited_premise_and_its_own_terms() {
     // `normalize using` tries first on the same goal has its own curve.
     let mut selected = PureFactContext::new();
     if let Proposition::ConditionIs(condition, value) = &cited {
-        selected = selected.assume_condition(condition.clone(), *value);
+        selected = selected.assume_condition_field(condition.clone(), *value);
     }
     let mut shared = Vec::new();
     for size in [4, 16, 64] {
-        let Proposition::ConditionIs(ConditionTerm::PointerEqual(left, right), true) =
-            address_goal(size, 1)
-        else {
+        let condition_source = address_goal(size, 1);
+        let Some(([left, right], true)) = condition_source.written_address_equality() else {
             unreachable!("the goal is a pointer equality");
         };
         let (equal, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -65,25 +64,21 @@ fn offset_equality_work_is_linear_in_shared_offset_terms() {
     let _session = VerificationSession::enter();
     let mut selected = PureFactContext::new();
     if let Proposition::ConditionIs(condition, value) = exact_sum() {
-        selected = selected.assume_condition(condition, value);
+        selected = selected.assume_condition_field(condition, value);
     }
     // The pair the general check leaves open, and an unequal one: the same
     // sums with a constant byte added to one side.
     let pairs = |size: u64| {
-        let Proposition::ConditionIs(ConditionTerm::PointerEqual(left, right), true) =
-            address_goal(size, 1)
-        else {
+        let condition_source = address_goal(size, 1);
+        let Some(([left, right], true)) = condition_source.written_address_equality() else {
             unreachable!("the goal is a pointer equality");
         };
-        let unequal = PointerOffsetTerm::Add(
-            Box::new(right.offset.clone()),
-            Box::new(PointerOffsetTerm::Constant(1)),
-        );
-        let summed = PointerOffsetTerm::Add(
-            Box::new(left.offset.clone()),
-            Box::new(PointerOffsetTerm::Constant(0)),
-        );
-        [(left.offset, right.offset), (summed, unequal)]
+        let unequal = AddressOffset::raw_add(right.offset.clone(), AddressOffset::constant(1));
+        let summed = AddressOffset::raw_add(left.offset.clone(), AddressOffset::constant(0));
+        [
+            (left.offset.clone(), right.offset.clone()),
+            (summed, unequal),
+        ]
     };
     let mut equal_work = Vec::new();
     let mut unequal_work = Vec::new();

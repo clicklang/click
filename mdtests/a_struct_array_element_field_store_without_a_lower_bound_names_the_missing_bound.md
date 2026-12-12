@@ -27,10 +27,9 @@ int32 fill_first_fields_unbounded_below() {
 } by {
     step(); step(); step();
     loop { decreases 2 - i; invariant i <= 2; }
-    execute(); simp();
 }
 ```
 
 ```expect
-fail: could not show `i >= 0 && i < 4` from the facts `i < 2`, `i <= 2`
+fail: array subobject index must be at least 0 and less than 4
 ```

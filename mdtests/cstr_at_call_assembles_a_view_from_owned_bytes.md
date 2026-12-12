@@ -20,7 +20,7 @@ uint64 measure(uint8 *src, uint64 n)
 ```
 
 ```click
-import click::cstr;
+import click::c::string;
 
 verifying "cstr_at_call_assembles_a_view_from_owned_bytes.c";
 
@@ -34,11 +34,8 @@ uint64 measure(uint8* src, uint64 n) {
     requires n < 18446744073709551615u64;
     requires forall (k: uint64) { 0u64 <= k and k < n implies src[k] != '\0' };
     requires src[n] == '\0';
-    requires forall (k: uint64) { 0u64 <= k and k < n + 1u64 implies defined(src[k]) };
+    requires forall (k: uint64) { 0u64 <= k and to_integer(k) < to_integer(n + 1u64) implies defined(src[k]) };
     ensures result == n;
-} by {
-    execute();
-    simp();
 }
 ```
 

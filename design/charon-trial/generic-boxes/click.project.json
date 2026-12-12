@@ -1,0 +1,24 @@
+{
+  "units": {
+    "generic_boxes": {
+      "language": "rust",
+      "sources": {
+        "boxes.rs": {}
+      },
+      "crate": {
+        "name": "generic_boxes",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "generic_boxes::boxed",
+          "generic_boxes::unboxed",
+          "generic_boxes::round_trip",
+          "generic_boxes::marker_trip"
+        ],
+        "files": [
+          "boxes.rs"
+        ]
+      }
+    }
+  }
+}

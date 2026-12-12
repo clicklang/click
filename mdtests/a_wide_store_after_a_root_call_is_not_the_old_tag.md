@@ -9,6 +9,11 @@ memory histories and stored values in both directions, so claiming the old
 value is refused. This catches a wide-read congruence that equates a fresh
 store with the overwritten value.
 
+A read follows at most one recorded transition, so explicit transport
+certificates carry `nid->right` across the store to `p->right` and across the
+helper call, whose footprint the consumed `context` bounds. `near == rid` is
+then a short step from the reloaded cursor.
+
 ```c filename=a_wide_store_after_a_root_call_is_not_the_old_tag.c
 struct node { unsigned long tag; struct node *left; struct node *right; };
 struct root { struct node *node; };
@@ -25,6 +30,7 @@ void probe(struct node *p, struct root *root) {
 ```
 
 ```click
+import click::separation;
 verifying "a_wide_store_after_a_root_call_is_not_the_old_tag.c";
 spec enum Leaf { At(struct node*) }
 spec enum Branch { At(struct node*, Leaf) }
@@ -52,7 +58,7 @@ resource context(p: struct node*, root: struct root*) { field model: Context; ma
 void helper(struct node *p, struct node *q, struct root *root) {
  consumes before: context(p, root);
  produces after: context(q, root);
-} by { match before.model { Context::Top => { unfold(before); execute(); let after = fold(context(q, root), {model: Context::Top}); simp(); } } }
+} by { match before.model { Context::Top => { unfold(before); step_until(function.exit); let after = fold(context(q, root), {model: Context::Top}); close(); } } }
 void probe(struct node *p, struct root *root) {
  owns p->right;
  consumes b: shell(p->right); consumes c: context(p, root);
@@ -67,8 +73,28 @@ void probe(struct node *p, struct root *root) {
   have p->right == sid;
   have sid->left == nid;
   have nid->right == rid;
-  step(); step(); step(); step(); step();
+  step(); step(); step(); step();
+  have separate(memory(p->right), memory(nid->right));
+  mark before_store;
+  step();
+  mark after_store;
+  have nid->right == at(before_store, nid->right) by {
+   have separate(statement(2).footprint, memory(nid->right)) by {
+       close();
+   }
+   preserve(memory(nid->right), statement(2));
+  }
+  have separate(c, memory(near->right));
+  have nid == near;
+  have separate(c, memory(nid->right)) by { rewrite(nid, near); close(); }
+  mark before_call;
   let { after: c } = step(helper, { before: c });
+  have contains(at(before_call, c), statement(3).footprint) by { close(); }
+  apply(separation::contains_refl(memory(nid->right)));
+  apply(separation::separate_restrict(at(before_call, c), memory(nid->right), statement(3).footprint, memory(nid->right)));
+  have nid->right == at(before_call, nid->right) by {
+   preserve(memory(nid->right), statement(3));
+  }
   step();
   have cursor == nid;
   have cursor->right == rid;
@@ -76,8 +102,7 @@ void probe(struct node *p, struct root *root) {
   have near == rid;
   mark before_write;
   step();
-  have near->tag == at(before_write, rid->tag) by { normalize() using { near == rid; }; }
-  execute(); simp();
+  have near->tag == at(before_write, rid->tag) by { deduce(near == rid); }
  } }
  } }
  } }
@@ -85,5 +110,5 @@ void probe(struct node *p, struct root *root) {
 ```
 
 ```expect
-fail: `normalize using` goal did not normalize to true using the listed conditions
+fail: `deduce` could not prove the current goal from only its listed premises
 ```

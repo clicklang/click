@@ -18,9 +18,9 @@ theorem at_least_input_is_identity(
 ) {
     requires AtLeastInput(callback);
     ensures Identity(callback) by {
-        unfold(AtLeastInput);
-        unfold(Identity);
-        simp();
+        reveal(AtLeastInput(callback));
+        reveal(Identity(callback));
+        close();
     }
 }
 ```

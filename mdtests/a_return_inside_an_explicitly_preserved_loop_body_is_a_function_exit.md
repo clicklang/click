@@ -1,6 +1,6 @@
 # a `return` inside an explicitly preserved loop body is a function exit
 
-The explicit `preserve by { ... }` form of
+The explicit `maintain by { ... }` form of
 [`a_return_inside_a_summarized_loop_body_is_a_function_exit.md`](a_return_inside_a_summarized_loop_body_is_a_function_exit.md):
 the `if i == 2` arm steps to the `return 7`, the other arm closes the
 invariants. The returned arm is a function exit of `f`, so `ensures result ==
@@ -32,8 +32,8 @@ int32 f(int32 n) {
         decreases n - i;
         invariant i >= 0;
         invariant i <= n;
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             if i == 2 {
                 step();
                 step();
@@ -41,12 +41,11 @@ int32 f(int32 n) {
                 step();
                 step();
                 step();
-                close_invariants();
             }
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 

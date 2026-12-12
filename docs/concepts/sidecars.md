@@ -27,13 +27,18 @@ verifying "increment.c";
 
 int32 increment(int32 x) {
     requires x < 2147483647;
-    ensures increments: result == x + 1 by auto();
+    ensures increments: result == x + 1;
 }
 ```
 
 The function signature in the `.click` file must match the C function. The body
 of the Click function is not executable C; it is the contract and proof surface
 for the C function.
+
+Use a `*.interface.click` file for contracts whose implementations are outside
+the proof. A sidecar imports the interface by path. It must prove the
+interface's preconditions at calls and can then use its guarantees. Click
+reports that dependency among the caller's assumptions.
 
 ## The `verifying` clause
 
@@ -57,11 +62,11 @@ verifying "first.c" as first;
 verifying "second.c" as second;
 int32 first::helper() {
     ensures result == 1;
-} by { execute(); simp(); }
+}
 ```
 
 `first::helper` selects `helper` from `first.c`; calls in that translation unit
-use this contract. Call binder maps use the same qualified spelling, as in
+use this contract. Call binder maps use the same qualified name, as in
 `step(first::helper, { before: input })`; the selected definition must be
 the actual call at the execution frontier. The alias is resolved in the declaring sidecar and keeps
 that binding when the contract is imported. An unqualified head still works
@@ -75,7 +80,7 @@ A directory can set the C target and modeled runtime once for its sidecars in
 example, `{"target":"x86_64-unknown-linux-gnu","runtime":"modeled-pthread"}`
 selects the conditional pthread model. A sidecar in a subdirectory without
 its own file uses the nearest one above it. The file can also declare the
-project's compiler-import units ([Project units](../reference/cli/import.md#project-units)).
+project's compiler-import units ([Project units](../reference/cli/capture.md#project-units)).
 Existing `target` and `runtime`
 directives in `.click` files remain valid when they agree with the project
 config. The selected profile is bound to proof artifacts and incremental
@@ -120,38 +125,39 @@ selection boundary.
 
 ## Click library imports
 
-A Click library module is named by a `click::` path that mirrors its file
-under `library/`:
+A Click library module has a `click::` path that mirrors its file under
+`library/`.
 
 <!-- verified-example: mdtests/click_library_import.md -->
 ```click
-import click::cstr;
+import click::c::string;
 ```
 
-`click::cstr` is `library/cstr.click`, and `click::c::string` is
-`library/c/string.click`. Importing a module twice is accepted. An unknown
+`click::c::string` names `library/c/string.interface.click`. Importing a module twice is accepted. An unknown
 module, or a path outside the `click` root such as `std::list`, is refused at
 the import. A project file is always imported by a quoted path. A module's
 library imports reach the files that import it, like its other declarations.
 
-Without an import a file sees the implicit modules: `click::primitives`,
-`click::nat`, `click::list` and `click::c::builtins`. Library contracts come
+Without an import a file sees the implicit modules: `click::nat`,
+`click::list`, `click::option` and `click::result`, and the
+[verifier primitives](../reference/language/index.md#verifier-primitives),
+declared in `click::primitives` and `click::c::builtins`. Library contracts come
 with the code instead of an import: when the verified C declares or calls
 `memcpy`, `memcmp`, `memset` or `strlen`, through `<string.h>` or its own
-prototype, the file sees `click::c::string` and the modules its contracts are
-stated in, `click::bytes` and `click::cstr`
-(`mdtests/a_string_function_call_brings_the_c_string_contracts.md`). Every
-other module—`click::bytes` and `click::cstr` without such a call,
-`click::machine_integer`, `click::integer` and `click::permutation`—must be
-imported before a file names one of its declarations by a bare name or a
-short path such as `cstr::readable`; a full `click::` path needs no import
+prototype, the file sees the C string contracts and proof declarations in
+`click::c::string`, along with the shared `click::bytes` predicates used by
+the contracts
+(`mdtests/a_string_function_call_brings_the_c_string_contracts.md`).
+A short path such as `string::readable` requires an import of its module. A
+selective import can bring `readable` into scope by itself, and the full
+`click::c::string::readable` path can be used directly
 (`mdtests/string_predicates_need_an_import_without_a_string_function.md`).
 The C++ and Rust library contracts are generated for the calls a program
 makes, so they too arrive with the code.
 
 <!-- verified-example: mdtests/a_cited_library_theorem_is_available_after_its_import.md -->
 ```click
-import click::machine_integer;
+import click::integer;
 ```
 
 A proof that cites a theorem of a module the file does not import is refused
@@ -163,16 +169,17 @@ either, so a file may declare its own declaration with that name
 `mdtests/an_unimported_library_resource_name_is_free_for_a_user_definition.md`).
 A resource named in a contract without its module's import is refused with
 the import to add (`mdtests/a_library_resource_needs_its_module_import.md`).
-Built-in tactics such as `simp`, `arithmetic` and loop-invariant closing
+Built-in closers such as `close()`, its arithmetic, and loop-invariant closing
 apply library theorems as part of their own reasoning, whatever the file
 imports. They name a library theorem by its qualified identity, such as
-`click::machine_integer::uint32_less_than_transitive`, so a file may declare
+`click::integer::int32_less_equal_transitive`, so a file may declare
 a theorem with a library theorem's bare name: a bare citation then names the
 file's theorem, a path names the library's, and the tactics keep the
 library's (`mdtests/a_file_theorem_may_share_a_library_theorem_name.md`).
-When `click expand` writes such a step out, it spells the theorem by its bare
-name and adds the import it needs, or by its full path when the file declares
-a theorem of that name. Diagnostics name a library theorem by its qualified
+When `click expand` writes such a step out, it writes the theorem by the
+shortest name that resolves to it in the file: its bare name after a
+selective import, `integer::name` when the module is in scope, and otherwise
+the full `click::integer::name` path, which needs no import. Diagnostics name a library theorem by its qualified
 identity.
 
 ### Qualified library names
@@ -211,7 +218,7 @@ theorem append_nil_by_bare_names(xs: List<int32>) {
 ```
 
 Without a path or a selective import, a function, predicate or theorem of
-`click::nat`, `click::list`, `click::bytes`, `click::cstr` or
+`click::nat`, `click::list`, `click::bytes`, `click::c::string` or
 `click::permutation` is not in scope by its bare name, even when the module is implicit
 (`mdtests/a_bare_library_name_needs_a_path_or_selective_import.md`,
 `mdtests/a_bare_list_theorem_citation_needs_a_path_or_selective_import.md`).
@@ -228,13 +235,15 @@ bring, is refused, as Rust refuses a clashing `use`
 (`mdtests/a_selective_import_cannot_clash_with_a_file_declaration.md`).
 Types and constructors such as `Nat`, `List` and `List::Cons` keep their
 bare names, as does the primitive conversion `to_nat`. When `click expand`
-writes out a theorem of these modules, it spells it by its bare name when a
-selective import brings it, and otherwise as `module::name`, such as
-`list::append_cons`, adding the module's import when the file lacks it.
-The `machine_integer` and `integer` modules still carry bare names, such
-as `int32_positive_is_nonnegative`, and they keep working until each is
-renamed; see
-[`roadmap/standard-library.md`](https://github.com/clicklang/click/blob/master/roadmap/standard-library.md).
+writes out a theorem of these modules, it writes it by its bare name when a
+selective import brings it, otherwise as `module::name`, such as
+`list::append_cons`, when the module is in scope, and otherwise by its full
+`click::` path.
+Every library module with theorems, functions or predicates now uses
+these qualified names; the native-width integer lemmas and wrapping
+operations are `click::integer` declarations, such as
+`integer::int32_positive_is_nonnegative`, and keep their width prefixes
+(generic width-free names were not taken, maintainer, 2026-11-09).
 
 ## Contracts are per function
 
@@ -244,7 +253,7 @@ Each function block in a sidecar describes one C function:
 ```click
 int32 increment(int32 x) {
     requires x < 2147483647;
-    ensures increments: result == x + 1 by auto();
+    ensures increments: result == x + 1;
 }
 ```
 

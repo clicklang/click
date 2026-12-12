@@ -19,11 +19,11 @@ void keep(struct node* p) {
     ensures held.model == old(held.model);
 } by {
     unfold(held);
-    execute();
+    step_until(function.exit);
     let out = fold(output(), { model: Ref::At(p) });
 }
 ```
 
 ```expect
-fail: algebraic initializer must denote one symbolic value
+fail: algebraic initializer passes a pointer argument not shown to satisfy `is_a<struct node>`
 ```

@@ -15,17 +15,17 @@ int32 unproved_have_case(int32 x) {
     ensures result == x by {
         have x <= 0 by {
             if x <= 0 {
-                simp();
+                close();
             } else {
-                simp();
+                close();
             }
         }
         step();
-        simp();
+        close();
     }
 }
 ```
 
 ```expect
-fail: have body tactic 1 > else arm tactic 1: `simp` failed for `unproved_have_case.ensures_0`: could not establish `x <= 0`
+fail: have body tactic 1 > else arm tactic 1: `close()` failed for `4:5 (in unproved_have_case)`: could not establish `x <= 0`
 ```

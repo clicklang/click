@@ -34,12 +34,9 @@ int low_byte(int32_t* q, int i) {
     requires i < 4;
     views q[0..4];
     ensures result == 1;
-} by {
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: `ensures result == 1` failed for `low_byte.ensures_0`
+fail: `ensures result == 1` failed for `7:5 (in low_byte)`
 ```

@@ -5,9 +5,10 @@ A simple tactic must cost work proportional to its own input and the C
 operation it executes (docs/internals/verification-efficiency.md). Each shape
 below generates one natural C function and an explicit one-`step()`-per-
 statement proof at several sizes N, verifies it with `CLICK_TIMINGS`, and
-prints every step's deterministic work. A shape whose per-step work stays flat
-as N grows is fine; one whose largest step grows is a perverse function: a
-program `step` cannot check at a cost proportional to the line being checked.
+reports the total and maximum deterministic step work. A shape whose per-step
+operation and effect stay fixed should show roughly flat step work as N grows.
+When the maximum grows, inspect which step grew and whether its own input or
+effect grew with the shape.
 
     python3 scripts/step-scaling-hunt.py [SHAPE ...] [--sizes 1,4,16,64,128]
 
@@ -55,8 +56,8 @@ void touch(int32* flags, int32* data, int32 k) {{
     owns flags[0..k];
     owns data[0..k];
 }} by {{
-    execute();
-    simp();
+    step();
+    close();
 }}
 
 int32 caller(int32* flags, int32* data, int32 k, struct box* b) {{
@@ -66,7 +67,7 @@ int32 caller(int32* flags, int32* data, int32 k, struct box* b) {{
     ensures result == 5;
 }} by {{
 {steps}
-    simp();
+    close();
 }}"""
     return mdtest(f"many calls {n}", c, click)
 
@@ -100,8 +101,8 @@ void touch(int32* flags, int32* data, int32 k) {{
     owns flags[0..k];
     owns data[0..k];
 }} by {{
-    execute();
-    simp();
+    step();
+    close();
 }}
 
 int32 caller(int32* flags, int32* data, int32 k, {params}) {{
@@ -111,7 +112,7 @@ int32 caller(int32* flags, int32* data, int32 k, {params}) {{
     ensures result == {expected};
 }} by {{
 {steps}
-    simp();
+    close();
 }}"""
     return mdtest(f"many objects {n}", c, click)
 
@@ -127,8 +128,8 @@ TOUCH_CLICK = """void touch(int32* flags, int32* data, int32 k) {
     owns flags[0..k];
     owns data[0..k];
 } by {
-    execute();
-    simp();
+    step();
+    close();
 }"""
 
 def aliases(n):
@@ -161,7 +162,7 @@ int32 caller(int32* flags, int32* data, int32 k, struct box* b, {params}) {{
     ensures result == {n};
 }} by {{
 {steps}
-    simp();
+    close();
 }}"""
     return mdtest(f"aliases {n}", c, click)
 
@@ -176,7 +177,16 @@ def order_chain(n):
     return first;
 }}"""
     requires = "\n".join(f"    requires x{i} < x{i+1};" for i in range(n))
-    steps = "\n".join("    step();" for _ in range(1 + 1 + n + 2))
+    # Give each store its order relative to x0 using the preceding bound.
+    # The final read needs these bounds to recover the first store's value.
+    stores_proof = []
+    for i in range(1, n + 1):
+        if i > 1:
+            stores_proof.append(
+                f"    have x0 < x{i} by deduce(x0 < x{i-1}, x{i-1} < x{i});"
+            )
+        stores_proof.append("    step();")
+    steps = "\n".join(stores_proof)
     click = f"""verifying "hunt.c";
 
 int32 caller(int32* data, int32 len, {params}) {{
@@ -186,8 +196,12 @@ int32 caller(int32* data, int32 len, {params}) {{
     requires x{n} < len;
     ensures result == 100;
 }} by {{
+    step();
+    step();
 {steps}
-    simp();
+    step();
+    step();
+    close();
 }}"""
     return mdtest(f"order chain {n}", c, click)
 
@@ -223,7 +237,7 @@ int32 caller(int32* flags, int32* data, int32 k, {params}) {{
     ensures result == 9;
 }} by {{
 {steps}
-    simp();
+    close();
 }}"""
     return mdtest(f"deep chain {n}", c, click)
 
@@ -245,12 +259,15 @@ def branches(n):
         f"""        branch ensuring {{
             fact 0 <= s;
             fact s <= {i + 1};
-        }} then {{
-            step();
-            have 0 <= s by {{ simp(); }}
-            have s <= {i + 1} by {{ simp(); }}
-        }} else {{
-            have s <= {i + 1} by {{ simp(); }}
+        }} {{
+            true => {{
+                step();
+                have 0 <= s by {{ close(); }}
+                have s <= {i + 1} by {{ close(); }}
+            }}
+            false => {{
+                have s <= {i + 1} by {{ close(); }}
+            }}
         }}"""
         for i in range(n)
     )
@@ -262,7 +279,7 @@ int32 caller({params}) {{
         step();
 {arms}
         step();
-        simp();
+        close();
     }}
 }}"""
     return mdtest(f"branches {n}", c, click)
@@ -285,7 +302,7 @@ int32 caller(int32 x0) {{
     ensures result == x0 + {n};
 }} by {{
 {steps}
-    simp();
+    close();
 }}"""
     return mdtest(f"straight line {n}", c, click)
 
@@ -315,7 +332,7 @@ int32 caller(int32* p) {{
     step();
 {proof}
     step();
-    simp();
+    close();
 }}"""
     return mdtest(f"loops {n}", c, click)
 
@@ -336,7 +353,7 @@ int32 caller(int32* data) {{
     ensures result == 0;
 }} by {{
 {steps}
-    simp();
+    close();
 }}"""
     return mdtest(f"constant-index array {n}", c, click)
 
@@ -357,8 +374,8 @@ int32 caller(int32* data, struct box* b) {{
     callees_click = "\n\n".join(f"""void touch{i}(int32* data) {{
     owns data[0..4];
 }} by {{
-    execute();
-    simp();
+    step();
+    close();
 }}""" for i in range(n))
     steps = "\n".join("    step();" for _ in range(n + 2))
     click = f"""verifying "hunt.c";
@@ -371,7 +388,7 @@ int32 caller(int32* data, struct box* b) {{
     ensures result == 5;
 }} by {{
 {steps}
-    simp();
+    close();
 }}"""
     return mdtest(f"many callees {n}", c, click)
 
@@ -404,7 +421,7 @@ int32 caller(int32* flags, int32* data, int32 k, struct box* b, {params}) {{
     step();
     step();
     step();
-    simp();
+    close();
 }}"""
     return mdtest(f"unrelated facts {n}", c, click)
 
@@ -438,6 +455,7 @@ int32 caller() {{
 }}"""
     make_proof = "\n".join(
         f"""    step();
+    step();
     unfold(boxed(p{i}));
     step();
     fold(boxed(p{i}));"""
@@ -465,7 +483,7 @@ int32 caller() {{
 {make_proof}
 {steps}
     step();
-    simp();
+    close();
 }}"""
     return mdtest(f"heap objects {n}", c, click)
 
@@ -504,6 +522,7 @@ def main():
     if not os.access(CLICK, os.X_OK):
         sys.exit(f"error: no optimized verifier at {CLICK}; run `cargo build --profile profiling --bin click`")
     directory = tempfile.mkdtemp(prefix="click-step-hunt.")
+    failed = False
     for shape in args.shapes:
         largest = []
         largest_control = []
@@ -514,6 +533,7 @@ def main():
                 handle.write(SHAPES[shape](n))
             ok, steps, controls, output = verify(path)
             if not ok or not steps:
+                failed = True
                 print(f"{shape:18} N={n:<4} did not verify: {path}")
                 print(output[-1500:])
                 break
@@ -544,7 +564,8 @@ def main():
                 f"N={sizes[len(largest) - 1]}: {verdict}"
             )
     print(f"generated mdtests: {directory}")
+    return int(failed)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

@@ -15,13 +15,13 @@ fn callable_signature_mismatch_displays_both_signatures() {
     let mismatched = SIDECAR
         .replacen("f: fn(i32) -> i32", "f: fn(u32) -> u32", 1)
         .replacen("    requires Doubling(f);\n", "", 1);
-    let error = C0VerificationSession::new_program_prepared(&mismatched, &prepared)
+    let error = ProgramVerificationSession::new_program_prepared(&mismatched, &prepared)
         .err()
         .expect("the callable signature mismatch must be refused");
     assert!(
         error
             .message()
-            .contains(".click has uint32 (*)(uint32) f, C has int32 (*)(int32) f"),
+            .contains(".click has `uint32 (*)(uint32) f`, C has `int32 (*)(int32) f`"),
         "{}",
         error.message()
     );
@@ -36,11 +36,12 @@ fn callable_signature_mismatch_displays_both_signatures() {
 // forwards its own `f` to `apply`, and `caller` and `forward` pass `twice`,
 // whose own contract meets that contract. Each piece is needed.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.3s in the parallel gate"]
 fn charon_calls_through_a_function_pointer_meet_its_named_contract() {
     let p = function_pointer_project();
     let prepared = p.prepared().unwrap();
-    C0VerificationSession::new_program_prepared(SIDECAR, &prepared)
+    ProgramVerificationSession::new_program_prepared(SIDECAR, &prepared)
         .unwrap_or_else(|error| panic!("{error:?}"));
     let twice = "fn function_pointers::twice(x: i32) -> i32 {\n    requires 0 <= x and x <= 1000;\n    ensures result == x + x;";
     let doubling = "contract fn Doubling(x: i32) -> i32 {\n    requires 0 <= x and x <= 1000;\n    ensures result == x + x;";
@@ -60,7 +61,7 @@ fn charon_calls_through_a_function_pointer_meet_its_named_contract() {
             Some("fn function_pointers::relay("),
             relay,
             &relay.replace("    requires Doubling(f);\n", ""),
-            "is missing prerequisite (precondition clause 1 of",
+            "requires an explicit prerequisite proof (precondition clause 1 of",
         ),
         (
             Some("fn function_pointers::caller("),
@@ -81,7 +82,7 @@ fn charon_calls_through_a_function_pointer_meet_its_named_contract() {
             verify_rust_proof_after(&invalid, &prepared, head)
                 .expect_err("a missing or unmet callback contract must fail")
         } else {
-            C0VerificationSession::new_program_prepared(&invalid, &prepared)
+            ProgramVerificationSession::new_program_prepared(&invalid, &prepared)
                 .err()
                 .expect("a missing or unmet callback contract must fail")
         };
@@ -89,19 +90,20 @@ fn charon_calls_through_a_function_pointer_meet_its_named_contract() {
     }
 }
 
+#[cfg(not(feature = "fast-gate"))]
 #[test]
 #[ignore = "nightly: 3.7s in the parallel gate"]
 fn charon_function_pointer_tools_recheck_expanded_certificates() {
     let p = function_pointer_project();
-    for command in ["profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
     for claim in [
-        "__rust_q_I17_function_pointers_I5_apply.contract",
-        "__rust_q_I17_function_pointers_I6_caller.contract",
-        "__rust_q_I17_function_pointers_I5_relay.contract",
+        "fn function_pointers::apply(f: fn(i32) -> i32, x: i32) -> i32 {\n    requires Doubling(f);\n    requires 0 <= x and x <= 1000;\n    ‸ensures result == x + x;",
+        "fn function_pointers::caller(x: i32) -> i32 {\n    requires 0 <= x and x <= 1000;\n    ‸ensures result == x + x;",
+        "fn function_pointers::relay(f: fn(i32) -> i32, x: i32) -> i32 {\n    requires Doubling(f);\n    requires 0 <= x and x <= 1000;\n    ‸ensures result == x + x;",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
 }
@@ -111,6 +113,8 @@ fn charon_function_pointer_tools_recheck_expanded_certificates() {
 // which verifies as suggested; a function that does not meet the contract is
 // refused by the same theorem.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 2.4s in the parallel gate"]
 fn charon_refinement_theorems_name_crate_functions_as_values() {
     let p = function_pointer_project();
     let prepared = p.prepared().unwrap();
@@ -120,27 +124,31 @@ fn charon_refinement_theorems_name_crate_functions_as_values() {
         "fn function_pointers::twice(x: i32) -> i32 {\n    requires 0 <= x and x <= 2000 and x <= 1000;",
         1,
     );
-    let error = C0VerificationSession::new_program_prepared(&equivalent, &prepared)
+    let error = ProgramVerificationSession::new_program_prepared(&equivalent, &prepared)
         .err()
         .expect("an inexact contract needs an explicit refinement proof");
-    let theorem = "theorem twice_is_doubling() {\n    ensures Doubling(function_pointers::twice) by {\n        unfold(Doubling);\n        simp();\n    }\n}";
+    let theorem = "theorem twice_is_doubling() {\n    ensures Doubling(function_pointers::twice) by {\n        reveal(Doubling(function_pointers::twice));\n        close();\n    }\n}";
     let shown = click::languages::rust::names::display_rust_names(error.message()).into_owned();
     assert!(shown.contains(theorem), "{shown}");
     let applied = |sidecar: &str| {
         let mut sidecar = sidecar.to_string();
         for caller in ["caller", "forward"] {
             let head = format!(
-                "fn function_pointers::{caller}(x: i32) -> i32 {{\n    requires 0 <= x and x <= 1000;\n    ensures result == x + x;\n}} by {{ "
+                "fn function_pointers::{caller}(x: i32) -> i32 {{\n    requires 0 <= x and x <= 1000;\n    ensures result == x + x;\n}}"
             );
             assert!(sidecar.contains(&head), "{caller}");
-            sidecar = sidecar.replacen(&head, &format!("{head}apply(twice_is_doubling()); "), 1);
+            sidecar = sidecar.replacen(
+                &head,
+                &format!("{head} by {{ apply(twice_is_doubling()); }}"),
+                1,
+            );
         }
         format!("{sidecar}\n{theorem}\n")
     };
-    C0VerificationSession::new_program_prepared(&applied(&equivalent), &prepared)
+    ProgramVerificationSession::new_program_prepared(&applied(&equivalent), &prepared)
         .unwrap_or_else(|error| panic!("{error:?}"));
     let weaker = SIDECAR.replacen(twice, &format!("{twice}\n    requires x != 7;"), 1);
-    let error = C0VerificationSession::new_program_prepared(&applied(&weaker), &prepared)
+    let error = ProgramVerificationSession::new_program_prepared(&applied(&weaker), &prepared)
         .err()
         .expect("a function that does not meet the contract is refused");
     assert!(

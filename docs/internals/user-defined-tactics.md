@@ -5,7 +5,7 @@ Click, certified once, and applied in C proofs.
 
 Status: delivery steps 1, 2, and 5 are implemented: declarations,
 certification, application in C proofs before function exit, self-recursion
-ranked by an expression measure (see
+ranked by numeric measures or named structural binders (see
 [User-defined tactics](../reference/language/index.md#user-defined-tactics)),
 and the consumer, `refold_to_root` in `examples/rbtree/rbtree-insert`, which gives
 `__rb_insert` its root-form contract. Steps 3 and 4 remain.
@@ -50,7 +50,7 @@ tactic refold_to_root(focus: struct rb_node*, root: struct rb_root*) {
         Context::Left(identity, grandparent, color, sibling_model, up_model) => {
             ... derive rb_parent_is(t.model, identity) from parent consistency ...
             let { sibling: s, up: u } = unfold(c);
-            let sub = fold(rb_at(identity), { ... }, { left: t, right: s });
+            let sub = fold(rb_at(identity), { ..., left: t, right: s });
             ... establish the measure's descent ...
             let { whole: whole } = refold_to_root(identity, root, { c: u, t: sub });
         },
@@ -85,8 +85,8 @@ let { tree: tr } = refold_to_root(node, root, { c: c, t: t });
   itself and earlier tactics only, so tactics are never mutually recursive.
 - **Language neutrality.** Nothing in a declaration names a C construct
   beyond the pointer and scalar types the shared contract language already
-  spells. A tactic may live in a theorem-only `.click` file and be imported by
-  C, C++, and Rust sidecars alike: all three frontends lower to one execution
+  expresses. A tactic may live in a theorem-only `.click` file and be imported
+  by C, C++, and Rust sidecars alike: all three frontends lower to one execution
   IR and share the kernel, and a tactic is defined over that shared proof
   state.
 
@@ -95,7 +95,7 @@ let { tree: tr } = refold_to_root(node, root, { c: c, t: t });
 The `by` block is an ordinary proof at a fixed execution point. It may use
 `match`, `unfold`, `fold`, `have`, theorem application, applications of
 tactics (itself included), `if`/`cases` on propositions, and smart tactics
-such as `simp`. It may not use `step`, `execute`, `branch`, `loop`, or any
+such as `close()`. It may not use `step`, `step_until`, `branch`, `loop`, or any
 other tactic that advances C. The proof ends when every produced instance and
 every `ensures` is established; there is no exit statement to step to.
 
@@ -105,28 +105,31 @@ measure at the application is nonnegative and strictly smaller than at entry.
 These are emitted by the same recursion anchor that ranks a recursive C
 function's expression measure.
 
-A structural (`decreases x;`) or parameter measure is refused for a tactic.
-Those measures are checked by reading the arguments of recursive calls in a C
-body, and a tactic's recursion is in its proof. Checking structural descent at
-the application, from the unfolds the path performed, as structural loop
-measures do, is future work.
+A bare numeric parameter also uses these ordinary application obligations.
+A structural measure (`decreases x;`) ranks the instance passed for that
+resource binder: its model must be strictly contained in the entry model,
+through constructor arms established on the proof path. Unfolding the entry
+instance exposes the child to pass, as with structural loop measures.
+Anonymous resource applications use the finite-witness evidence retained by
+the resource operations that supply their calls.
 
 ## Application
 
 - **Where.** Anywhere a proof has a current state: a C function proof before
-  and after its exit, loop `initialize` and `preserve`, `branch` and proof
+  and after its exit, loop `initialize` and `maintain`, `branch` and proof
   `if` arms, other tactic bodies, and pure theorem proofs when the tactic has
   no resource clauses.
-- **What it checks.** Every `requires`, and every consumed or owned binder
-  bound to an instance the proof holds, of the declared resource type and
-  arguments. Nothing is searched: the binder map and output pattern are the
-  only bindings, as for call steps.
+- **What it checks.** The map selects held resource instances of the
+  declared types and arguments. The step driver proves argument evaluation
+  obligations and instantiated `requires` clauses at the caller's frontier
+  using the existing statement obligation proofs.
 - **What it does.** Removes the consumed instances, adds the produced ones
   under the output names, adds the `ensures` facts. Memory is unchanged, and
   every fact the proof holds about cells remains valid.
-- **Classification.** An application is a simple tactic. `click expand` never
-  expands it, and `click audit` inventories the smart sites inside tactic
-  bodies like those in any proof.
+- **Classification.** The application is a checked step. `click expand`
+  keeps the application and writes the proofs of its call-site obligations.
+  `click audit` inventories the smart sites inside tactic bodies like those
+  in any proof.
 
 ## Kernel
 
@@ -139,11 +142,15 @@ application.
   contract transfers, so its contract holds of a proof state exactly when the
   tactic's does. Certifying it reuses every existing check: the contract's
   entry state, resource transfer, recursion hypotheses, termination, rule
-  packaging (`c_verified_function_rule`), and the audit's targeted runs. The
+  packaging at the completed contract root, and the audit's targeted runs. The
   surface proves it with the tactic's script followed by the one `return`
-  step and one `assumption` per claim, so the script itself must leave each
-  produced instance held and each `ensures` available on every live path.
-  A terminal `contradiction` in a proof `match` arm instead refutes that
+  step and one direct closure per claim and per contract-closing goal, so the
+  script itself must leave each produced instance held and each `ensures`
+  available on every live path. This ending does not depend on the implicit
+  closer, so a tactic's expansion, which leaves it out, is checked the same
+  way with that closer off. The script runs no code: it may not `step`, but a
+  `fold` may prove its instance facts with `by { ... }`.
+  A terminal `close()` in a proof `match` arm instead refutes that
   path with a checked fact and its negation; no return or postcondition
   suffix is added there, and expansion preserves the refutation. The IR is the one all
   three frontends lower to, so nothing about this is specific to C.
@@ -151,16 +158,15 @@ application.
   applied. The kernel collects those names from the checked traces into the
   certified claims and the verified rule (`applied_tactics`), and the
   termination call graph reads them as the rule's call edges, since its body
-  has none. A recursion carried by such an edge is accepted only under an
-  expression measure, whose descent was owed at the application.
+  has none. A recursion carried by such an edge owes its numeric or modeled
+  structural descent at the application, through the ordinary recursion anchor.
 - **Application event.** `CheckedExecutionEvent::TacticApplication` records a
-  tactic application at a frontier. The kernel builds it only through
-  `apply_verified_tactic_rule`, which refuses any procedure whose body is not
-  exactly `return;` and applies the procedure's verified rule (or, in a
-  targeted run, its scoped assumption) through the ordinary call boundary,
-  with the proof's binder map. Inserting a call to a procedure that runs no
-  code changes nothing the program does, which is why the rule may be applied
-  with no C statement. Every precondition must already be an available fact.
+  tactic application at a frontier. `prepare_verified_tactic_rule` requires a
+  procedure whose body is `return;` and prepares the transition from its
+  verified rule or scoped assumption through the ordinary call boundary.
+  The step driver proves the requirements at the original frontier before
+  the kernel appends the event. The retained transition applies without a
+  C statement.
   The empty write frame is what leaves memory unchanged: the boundary havocs
   only the frame, and the frame was certified against the body. Trace
   certification connects the event's before and after states like any other
@@ -176,10 +182,9 @@ One design, delivered in pull requests on it:
 1. Declaration, parsing, validation, certification of a non-recursive tactic,
    and application in C proofs, with the event and no-havoc transfer. The
    tactic expand/audit inventory and every per-variant tactic table join here.
-2. Recursion: self-recursion ranked by an expression measure, the tactic
-   call edges, and refusal of unranked recursion, structural and parameter
-   measures, and `diverges`. (Structural descent at the application is
-   deferred.)
+2. Recursion: self-recursion ranked by numeric measures or named structural
+   binders, the tactic call edges, and refusal of unranked recursion,
+   and `diverges`. Anonymous resources use retained finite-witness evidence.
 3. Cross-backend regressions: one imported tactic applied in a C proof, a C++
    proof, and a Rust proof, with a refusal in each.
 4. Click-typed logical parameters (`Integer`, `Nat`, models), application in
@@ -205,7 +210,7 @@ One design, delivered in pull requests on it:
 
 ## Decisions
 
-- Application is spelled like every other tactic, `name(args)`, with an
+- Application is written like every other tactic, `name(args)`, with an
   optional binder map and output pattern:
   `let { tree: tr } = refold_to_root(node, root, { c: c, t: t });`. `apply` stays
   for applying theorems, which are not tactics. A tactic name may not shadow a

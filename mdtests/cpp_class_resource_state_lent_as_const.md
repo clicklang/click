@@ -52,18 +52,23 @@ class Boxed : Store {
 int Boxed::get() const {
 } by {
     unfold(state);
-    execute();
+    step_until(function.exit);
     let state = fold(cell(this->slot), { value: old(state.value) });
 }
 int read(const Store& store) {
     ensures result == held(store);
-} by { execute(); simp(); }
+}
 int peek(const Boxed& boxed) {
     owns boxed;
     owns state: cell(boxed.slot);
     ensures result == state.value;
     ensures state.value == old(state.value);
-} by { execute(); simp(); }
+} by {
+    step_until(call(read, 0).argument(0).binding.entry);
+    let { object_resource(): packed } = step(call(read, 0).argument(0).binding, { state: state });
+    step_until(call(read, 0).argument(0).binding.release.entry);
+    let { state: state } = step(call(read, 0).argument(0).binding.release, { object_resource(): packed });
+}
 ```
 
 ```expect

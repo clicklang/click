@@ -40,19 +40,22 @@ int32 parent(int32 *a, int32 *b, int32 n, int32 i) {
     requires separate(memory(a[0..n]), memory(b[0..1]));
     ensures result == result;
 } by {
-    mark before_call;
-    let { result: r } = step(child, {});
-    have defined(at(before_call, a[i]));
+    have defined(a[i]) by {
+        instantiate(forall (k: int32) { 0 <= k and k < n implies defined(old(a[k])) }, i);
+        close();
+    }
+    let { result: r } = step(child);
+    have defined(at(statement(0).entry, a[i]));
     have exists (path: Path) {
-        pick(at(before_call, a[i]), path) == r
+        pick(at(statement(0).entry, a[i]), path) == r
     } by {
-        assumption();
+        close();
     }
-    obtain (rest: Path) {
-        pick(at(before_call, a[i]), rest) == r
-    }
+    let rest = obtain(exists (rest: Path) {
+        pick(at(statement(0).entry, a[i]), rest) == r
+    });
     step();
-    simp();
+    close();
 }
 ```
 

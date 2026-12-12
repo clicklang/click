@@ -13,17 +13,16 @@ void preserve(int32* pool) {
     owns right: ticket(pool);
     ensures left.serial == old(left.serial);
     ensures right.serial == old(right.serial);
-} by { execute(); simp(); }
+}
 int32 run() { ensures result == 0; } by {
     step(); step();
     fold(authority(ticket(&pool)));
     let first = fold(ticket(&pool), { serial: 1 });
     step(preserve, { left: first, right: first });
-    have first.serial == 1 by simp();
-    have count(ticket(&pool)) == 1 by simp();
+    have first.serial == 1 by close();
+    have count(ticket(&pool)) == 1 by close();
     unfold(first);
     unfold(authority(ticket(&pool)));
-    execute(); simp();
 }
 ```
 

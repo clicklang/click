@@ -71,10 +71,15 @@ fn collect_spec_proposition_carriers(
             }
             collect_spec_expression_carriers(right, variables, integer_seen);
         }
-        SpecProposition::FloatClassification { expression, .. }
-        | SpecProposition::Defined(expression) => {
+        SpecProposition::MutexHeld(expression) => {
             collect_spec_expression_carriers(expression, variables, integer_seen);
         }
+        SpecProposition::FloatClassification { expression, .. }
+        | SpecProposition::Defined(expression)
+        | SpecProposition::OperationDefined(expression) => {
+            collect_spec_expression_carriers(expression, variables, integer_seen);
+        }
+        SpecProposition::Truth(_) => {}
         SpecProposition::And(left, right)
         | SpecProposition::Or(left, right)
         | SpecProposition::Implies(left, right) => {
@@ -93,7 +98,7 @@ fn collect_spec_proposition_carriers(
         | SpecProposition::ExistsInt32 { variable, body, .. }
         | SpecProposition::ForAllPointer { variable, body, .. }
         | SpecProposition::ExistsPointer { variable, body, .. } => {
-            variables.c.insert(*variable);
+            variables.program_values.insert(*variable);
             collect_spec_proposition_carriers(body, variables, integer_seen);
         }
         SpecProposition::ForAllInteger { variable, body, .. }
@@ -120,6 +125,9 @@ fn collect_spec_proposition_carriers(
                     }
                 }
             }
+        }
+        SpecProposition::ResourceViewable { resource, .. } => {
+            collect_spec_resource_carriers(resource, variables, integer_seen)
         }
         SpecProposition::ResourceSeparate { left, right }
         | SpecProposition::ResourceContains {
@@ -157,9 +165,8 @@ fn collect_spec_integer_carriers(
         return;
     }
     match expression {
-        SpecIntegerExpression::ResourceField(projection) => {
-            variables.c.insert(projection.identity);
-        }
+        // A projection's instance identity is not a value a binder can capture.
+        SpecIntegerExpression::ResourceField(_) => {}
         SpecIntegerExpression::Term(term) => {
             collect_integer_carriers(term, variables, integer_seen)
         }
@@ -170,6 +177,21 @@ fn collect_spec_integer_carriers(
                 }
                 collect_spec_argument_carriers(argument, variables, integer_seen);
             }
+        }
+        SpecIntegerExpression::If {
+            condition,
+            then_branch,
+            else_branch,
+        } => {
+            collect_spec_proposition_carriers(condition, variables, integer_seen);
+            if variables.exhausted() {
+                return;
+            }
+            collect_spec_integer_carriers(then_branch, variables, integer_seen);
+            if variables.exhausted() {
+                return;
+            }
+            collect_spec_integer_carriers(else_branch, variables, integer_seen);
         }
         SpecIntegerExpression::AlgebraicMatch { scrutinee, arms } => {
             collect_spec_algebraic_carriers(scrutinee, variables, integer_seen);
@@ -188,8 +210,9 @@ fn collect_spec_integer_carriers(
                             AlgebraicValueType::Integer => {
                                 variables.integer.insert(*variable);
                             }
-                            AlgebraicValueType::C(_) | AlgebraicValueType::ObjectPointer(_, _) => {
-                                variables.c.insert(*variable);
+                            AlgebraicValueType::Program(_)
+                            | AlgebraicValueType::ObjectPointer(_, _) => {
+                                variables.program_values.insert(*variable);
                             }
                             AlgebraicValueType::Algebraic { .. }
                             | AlgebraicValueType::Parameter(_) => {
@@ -220,6 +243,7 @@ fn collect_spec_integer_carriers(
             accumulator,
             item,
             body,
+            ..
         } => {
             match index {
                 SpecIntegerRangeFoldIndex::Int32 { start, end }
@@ -253,7 +277,7 @@ fn collect_spec_integer_carriers(
             match index {
                 SpecIntegerRangeFoldIndex::Int32 { .. }
                 | SpecIntegerRangeFoldIndex::UInt64 { .. } => {
-                    variables.c.insert(*item);
+                    variables.program_values.insert(*item);
                 }
                 SpecIntegerRangeFoldIndex::Integer { .. } => {
                     variables.integer.insert(*item);
@@ -272,13 +296,14 @@ fn collect_spec_expression_carriers(
         return;
     }
     match expression {
-        SpecExpression::Value(value) => collect_c_value_carriers(value, variables),
+        SpecExpression::ObjectAddress(address) => {
+            collect_spec_expression_carriers(&address.base, variables, integer_seen)
+        }
+        SpecExpression::Value(value) => collect_stored_program_carriers(value, variables),
         SpecExpression::IntegerToMachine { value, .. } => {
             collect_spec_integer_carriers(value, variables, integer_seen)
         }
-        SpecExpression::ResourceField { projection, .. } => {
-            variables.c.insert(projection.identity);
-        }
+        SpecExpression::ResourceField { .. } => {}
         SpecExpression::AlgebraicMatch { scrutinee, arms } => {
             collect_spec_algebraic_carriers(scrutinee, variables, integer_seen);
             if variables.exhausted() {
@@ -291,8 +316,8 @@ fn collect_spec_expression_carriers(
                 collect_spec_expression_carriers(&arm.body, variables, integer_seen);
             }
         }
-        SpecExpression::CExpression(expression) => {
-            collect_spec_c_expression_carriers(expression, variables)
+        SpecExpression::ProgramExpression(expression) => {
+            collect_spec_program_expression_carriers(expression, variables)
         }
         SpecExpression::CountedResourceCount { arguments, .. } => {
             for argument in arguments.iter().flatten() {
@@ -309,10 +334,28 @@ fn collect_spec_expression_carriers(
             }
             collect_spec_expression_carriers(right, variables, integer_seen);
         }
-        SpecExpression::BitwiseNot(value)
+        SpecExpression::Negate(value)
+        | SpecExpression::BitwiseNot(value)
+        | SpecExpression::NarrowArithmetic(value, _)
         | SpecExpression::Cast(value, _)
-        | SpecExpression::PointerCoercion(value, _) => {
+        | SpecExpression::PointerCoercion(value, _)
+        | SpecExpression::SliceLength(value)
+        | SpecExpression::SliceData(value) => {
             collect_spec_expression_carriers(value, variables, integer_seen)
+        }
+        SpecExpression::SliceFromRawParts {
+            data: first,
+            count: second,
+        }
+        | SpecExpression::PointerWithAddress {
+            pointer: first,
+            address: second,
+        } => {
+            collect_spec_expression_carriers(first, variables, integer_seen);
+            if variables.exhausted() {
+                return;
+            }
+            collect_spec_expression_carriers(second, variables, integer_seen);
         }
         SpecExpression::If {
             condition,
@@ -328,6 +371,13 @@ fn collect_spec_expression_carriers(
                 return;
             }
             collect_spec_expression_carriers(else_branch, variables, integer_seen);
+        }
+        SpecExpression::Requires { requirement, value } => {
+            collect_spec_proposition_carriers(requirement, variables, integer_seen);
+            if variables.exhausted() {
+                return;
+            }
+            collect_spec_expression_carriers(value, variables, integer_seen);
         }
         SpecExpression::RangeFold {
             start,
@@ -365,7 +415,7 @@ fn collect_spec_expression_carriers(
                 collect_spec_argument_carriers(argument, variables, integer_seen);
             }
         }
-        SpecExpression::LoopEntrySnapshot(value) => {
+        SpecExpression::LoopEntryState(value) => {
             collect_spec_expression_carriers(value, variables, integer_seen)
         }
         SpecExpression::PointerOffset {
@@ -385,65 +435,78 @@ fn collect_spec_expression_carriers(
     }
 }
 
-fn collect_spec_c_expression_carriers(expression: &CExpression, variables: &mut CarrierVariables) {
+fn collect_spec_program_expression_carriers(
+    expression: &ProgramExpression,
+    variables: &mut CarrierVariables,
+) {
     if !variables.visit() {
         return;
     }
     match expression {
-        CExpression::Value(value) => collect_c_value_carriers(value, variables),
-        CExpression::Variable(_) | CExpression::FunctionAddress(_) => {}
-        CExpression::Cast { expression, .. }
-        | CExpression::FloatNegate(expression)
-        | CExpression::FloatClassification { expression, .. }
-        | CExpression::EnumField {
+        ProgramExpression::Value(value) => collect_stored_program_carriers(value, variables),
+        ProgramExpression::Variable(_)
+        | ProgramExpression::StringLiteral(_)
+        | ProgramExpression::FunctionAddress(_)
+        | ProgramExpression::StepResult { .. } => {}
+        ProgramExpression::Cast { expression, .. }
+        | ProgramExpression::Negate(expression)
+        | ProgramExpression::FloatNegate(expression)
+        | ProgramExpression::FloatClassification { expression, .. }
+        | ProgramExpression::EnumField {
             value: expression, ..
         }
-        | CExpression::EnumIs {
+        | ProgramExpression::EnumIs {
             value: expression, ..
         }
-        | CExpression::AddressOf(expression)
-        | CExpression::CheckedObjectAddress(expression)
-        | CExpression::Not(expression)
-        | CExpression::Load(expression)
-        | CExpression::BitwiseNot(expression) => {
-            collect_spec_c_expression_carriers(expression, variables)
+        | ProgramExpression::SliceLength(expression)
+        | ProgramExpression::SliceData(expression)
+        | ProgramExpression::AddressOf(expression)
+        | ProgramExpression::CheckedObjectAddress(expression)
+        | ProgramExpression::Not(expression)
+        | ProgramExpression::Load(expression)
+        | ProgramExpression::BitwiseNot(expression) => {
+            collect_spec_program_expression_carriers(expression, variables)
         }
-        CExpression::EnumConstruct { fields, .. } => {
+        ProgramExpression::EnumConstruct { fields, .. } => {
             for field in fields {
-                collect_spec_c_expression_carriers(field, variables);
+                collect_spec_program_expression_carriers(field, variables);
                 if variables.exhausted() {
                     return;
                 }
             }
         }
-        CExpression::PointerOffsetBytes { pointer, .. }
-        | CExpression::Subobject { pointer, .. } => {
-            collect_spec_c_expression_carriers(pointer, variables)
+        ProgramExpression::PointerOffsetBytes { pointer, .. }
+        | ProgramExpression::Subobject { pointer, .. } => {
+            collect_spec_program_expression_carriers(pointer, variables)
         }
-        CExpression::Conditional {
+        ProgramExpression::Ternary {
             condition,
             then_branch,
             else_branch,
         } => {
-            collect_spec_c_expression_carriers(condition, variables);
+            collect_spec_program_expression_carriers(condition, variables);
             if variables.exhausted() {
                 return;
             }
-            collect_spec_c_expression_carriers(then_branch, variables);
+            collect_spec_program_expression_carriers(then_branch, variables);
             if variables.exhausted() {
                 return;
             }
-            collect_spec_c_expression_carriers(else_branch, variables);
+            collect_spec_program_expression_carriers(else_branch, variables);
         }
-        crate::kernel::binary_c_expression!(left, right) => {
-            collect_spec_c_expression_carriers(left, variables);
+        crate::kernel::binary_c_expression!(left, right)
+        | ProgramExpression::SliceFromRawParts {
+            data: left,
+            count: right,
+        } => {
+            collect_spec_program_expression_carriers(left, variables);
             if variables.exhausted() {
                 return;
             }
-            collect_spec_c_expression_carriers(right, variables);
+            collect_spec_program_expression_carriers(right, variables);
         }
-        CExpression::TypedLoad { pointer, .. } => {
-            collect_spec_c_expression_carriers(pointer, variables)
+        ProgramExpression::TypedLoad { pointer, .. } => {
+            collect_spec_program_expression_carriers(pointer, variables)
         }
     }
 }
@@ -461,10 +524,8 @@ fn collect_spec_algebraic_carriers(
             variables.algebraic.insert(*variable);
         }
         SpecAlgebraicExpressionNode::Binding(_) => {}
-        SpecAlgebraicExpressionNode::ResourceField(projection) => {
-            variables.c.insert(projection.identity);
-        }
-        SpecAlgebraicExpressionNode::CValue(value) => {
+        SpecAlgebraicExpressionNode::ResourceField(_) => {}
+        SpecAlgebraicExpressionNode::ProgramValue(value) => {
             collect_spec_expression_carriers(value, variables, integer_seen)
         }
         SpecAlgebraicExpressionNode::Constructor { fields, .. } => {
@@ -473,7 +534,7 @@ fn collect_spec_algebraic_carriers(
                     return;
                 }
                 match field {
-                    SpecAlgebraicValue::C(value) => {
+                    SpecAlgebraicValue::Program(value) => {
                         collect_spec_expression_carriers(value, variables, integer_seen)
                     }
                     SpecAlgebraicValue::Integer(value) => {
@@ -589,6 +650,12 @@ fn collect_spec_resource_carriers(
         return;
     }
     let arguments = match resource {
+        SpecResource::Star(a, b) => {
+            collect_spec_resource_carriers(a, variables, integer_seen);
+            collect_spec_resource_carriers(b, variables, integer_seen);
+            return;
+        }
+        SpecResource::Instance { .. } | SpecResource::Value(_) => return,
         SpecResource::Memory {
             base, start, end, ..
         } => {
@@ -603,9 +670,12 @@ fn collect_spec_resource_carriers(
             collect_spec_expression_carriers(end, variables, integer_seen);
             return;
         }
-        SpecResource::Composite { arguments, .. } | SpecResource::Token { arguments, .. } => {
-            arguments
-        }
+        SpecResource::Composite { arguments, .. }
+        | SpecResource::Token { arguments, .. }
+        | SpecResource::Iterated { arguments, .. } => arguments.as_slice(),
+        SpecResource::MutexGuard { mutex: anchor, .. }
+        | SpecResource::MutexLive { mutex: anchor, .. }
+        | SpecResource::PopulationAuthority { anchor, .. } => std::slice::from_ref(anchor.as_ref()),
     };
     for argument in arguments {
         if variables.exhausted() {
@@ -680,7 +750,7 @@ impl<'a> TermRewrite<'a> {
     /// machine casts, C payloads, algebraic fields, and range-fold bodies;
     /// reserving only the first Integer leaf lets a later free source ID be
     /// captured by an earlier fresh binder.  The shared bound-identity
-    /// collector also keeps captured snapshots opaque and memoizes shared
+    /// collector also keeps captured states opaque and memoizes shared
     /// Integer DAG nodes.
     fn reserve_spec_source_variables_once<'p, I>(&mut self, propositions: I)
     where
@@ -692,7 +762,7 @@ impl<'a> TermRewrite<'a> {
 
         // Use the same carrier-aware collector as ordinary checked term
         // rewriting.  In particular, its C walker follows registered load
-        // pointers with a scoped cycle set while leaving memory snapshots
+        // pointers with a scoped cycle set while leaving memory states
         // opaque.  The Spec adapter below only supplies the Spec node
         // structure; it never reimplements the carrier terms themselves.
         let mut variables = self.new_carrier_variables();
@@ -775,6 +845,7 @@ impl<'a> TermRewrite<'a> {
     ) -> Result<SpecProposition, SpecRewriteError> {
         self.spec_visit()?;
         let result = match proposition {
+            SpecProposition::Truth(value) => SpecProposition::Truth(*value),
             SpecProposition::IntegerComparison {
                 left,
                 operator,
@@ -857,7 +928,7 @@ impl<'a> TermRewrite<'a> {
                 body,
             } => {
                 let (variable, body) =
-                    self.with_spec_scope(BindingCarrier::C, *variable, |rewrite| {
+                    self.with_spec_scope(BindingCarrier::Program, *variable, |rewrite| {
                         rewrite.rewrite_spec_proposition(body)
                     })?;
                 SpecProposition::ForAllMachineInteger {
@@ -873,7 +944,7 @@ impl<'a> TermRewrite<'a> {
                 body,
             } => {
                 let (variable, body) =
-                    self.with_spec_scope(BindingCarrier::C, *variable, |rewrite| {
+                    self.with_spec_scope(BindingCarrier::Program, *variable, |rewrite| {
                         rewrite.rewrite_spec_proposition(body)
                     })?;
                 SpecProposition::ForAllInt32 {
@@ -917,17 +988,17 @@ impl<'a> TermRewrite<'a> {
             SpecProposition::ForAllPointer {
                 name,
                 variable,
-                c_type,
+                program_type,
                 body,
             } => {
                 let (variable, body) =
-                    self.with_spec_scope(BindingCarrier::C, *variable, |rewrite| {
+                    self.with_spec_scope(BindingCarrier::Program, *variable, |rewrite| {
                         rewrite.rewrite_spec_proposition(body)
                     })?;
                 SpecProposition::ForAllPointer {
                     name: name.clone(),
                     variable,
-                    c_type: *c_type,
+                    program_type: *program_type,
                     body: Box::new(body),
                 }
             }
@@ -938,7 +1009,7 @@ impl<'a> TermRewrite<'a> {
                 body,
             } => {
                 let (variable, body) =
-                    self.with_spec_scope(BindingCarrier::C, *variable, |rewrite| {
+                    self.with_spec_scope(BindingCarrier::Program, *variable, |rewrite| {
                         rewrite.rewrite_spec_proposition(body)
                     })?;
                 SpecProposition::ExistsMachineInteger {
@@ -954,7 +1025,7 @@ impl<'a> TermRewrite<'a> {
                 body,
             } => {
                 let (variable, body) =
-                    self.with_spec_scope(BindingCarrier::C, *variable, |rewrite| {
+                    self.with_spec_scope(BindingCarrier::Program, *variable, |rewrite| {
                         rewrite.rewrite_spec_proposition(body)
                     })?;
                 SpecProposition::ExistsInt32 {
@@ -998,17 +1069,17 @@ impl<'a> TermRewrite<'a> {
             SpecProposition::ExistsPointer {
                 name,
                 variable,
-                c_type,
+                program_type,
                 body,
             } => {
                 let (variable, body) =
-                    self.with_spec_scope(BindingCarrier::C, *variable, |rewrite| {
+                    self.with_spec_scope(BindingCarrier::Program, *variable, |rewrite| {
                         rewrite.rewrite_spec_proposition(body)
                     })?;
                 SpecProposition::ExistsPointer {
                     name: name.clone(),
                     variable,
-                    c_type: *c_type,
+                    program_type: *program_type,
                     body: Box::new(body),
                 }
             }
@@ -1016,8 +1087,10 @@ impl<'a> TermRewrite<'a> {
                 name,
                 arguments,
                 resource_state_dependent,
+                resource_snapshot,
             } => SpecProposition::Predicate {
                 resource_state_dependent: *resource_state_dependent,
+                resource_snapshot: resource_snapshot.clone(),
                 name: name.clone(),
                 arguments: arguments
                     .iter()
@@ -1030,6 +1103,13 @@ impl<'a> TermRewrite<'a> {
                     right: self.rewrite_spec_resource(right)?,
                 }
             }
+            SpecProposition::ResourceViewable {
+                point: memory,
+                resource,
+            } => SpecProposition::ResourceViewable {
+                point: memory.clone(),
+                resource: self.rewrite_spec_resource(resource)?,
+            },
             SpecProposition::ResourceContains { parent, child } => {
                 SpecProposition::ResourceContains {
                     parent: self.rewrite_spec_resource(parent)?,
@@ -1037,24 +1117,40 @@ impl<'a> TermRewrite<'a> {
                 }
             }
             SpecProposition::MemoryLoadable {
-                memory,
+                point: memory,
                 base,
                 start,
                 end,
                 element_width,
             } => SpecProposition::MemoryLoadable {
-                memory: memory.clone(),
+                point: memory.clone(),
                 base: self.rewrite_spec_expression(base)?,
                 start: self.rewrite_spec_expression(start)?,
                 end: self.rewrite_spec_expression(end)?,
                 element_width: *element_width,
             },
+            SpecProposition::MutexHeld(expression) => {
+                SpecProposition::MutexHeld(Box::new(self.rewrite_spec_expression(expression)?))
+            }
             SpecProposition::Defined(expression) => {
                 SpecProposition::Defined(self.rewrite_spec_expression(expression)?)
+            }
+            SpecProposition::OperationDefined(expression) => {
+                SpecProposition::OperationDefined(self.rewrite_spec_expression(expression)?)
             }
         };
         self.spec_status()?;
         Ok(result)
+    }
+
+    fn rewrite_value_expression(&mut self, value: &StoredProgramValue) -> StoredProgramValue {
+        if let Some(root) = value.root()
+            && let Some(rewritten) = self.shared_machine_operand(root)
+        {
+            ExecutionValue::Shared(rewritten).into()
+        } else {
+            self.value(value.old_form()).into()
+        }
     }
 
     fn rewrite_spec_expression(
@@ -1063,16 +1159,24 @@ impl<'a> TermRewrite<'a> {
     ) -> Result<SpecExpression, SpecRewriteError> {
         self.spec_visit()?;
         let result = match expression {
-            SpecExpression::Value(value) => SpecExpression::Value(self.value(value)),
+            SpecExpression::ObjectAddress(address) => SpecExpression::ObjectAddress(Box::new(
+                address.with_base(self.rewrite_spec_expression(&address.base)?),
+            )),
+            SpecExpression::Value(value) => {
+                SpecExpression::Value(self.rewrite_value_expression(value))
+            }
             SpecExpression::IntegerToMachine { value, destination } => {
                 SpecExpression::IntegerToMachine {
                     value: Box::new(self.rewrite_spec_integer(value)?),
                     destination: *destination,
                 }
             }
-            SpecExpression::ResourceField { projection, c_type } => SpecExpression::ResourceField {
+            SpecExpression::ResourceField {
+                projection,
+                program_type,
+            } => SpecExpression::ResourceField {
                 projection: projection.clone(),
-                c_type: *c_type,
+                program_type: *program_type,
             },
             SpecExpression::AlgebraicMatch { scrutinee, arms } => SpecExpression::AlgebraicMatch {
                 scrutinee: Box::new(self.rewrite_spec_algebraic(scrutinee)?),
@@ -1088,8 +1192,8 @@ impl<'a> TermRewrite<'a> {
                     })
                     .collect::<Result<Vec<_>, SpecRewriteError>>()?,
             },
-            SpecExpression::CExpression(value) => {
-                SpecExpression::CExpression(self.rewrite_c_expression(value)?)
+            SpecExpression::ProgramExpression(value) => {
+                SpecExpression::ProgramExpression(self.rewrite_program_expression(value)?)
             }
             SpecExpression::CountedResourceCount { name, arguments } => {
                 SpecExpression::CountedResourceCount {
@@ -1129,7 +1233,15 @@ impl<'a> TermRewrite<'a> {
                 Box::new(self.rewrite_spec_expression(left)?),
                 Box::new(self.rewrite_spec_expression(right)?),
             ),
+            SpecExpression::RustShiftLeft(left, right) => SpecExpression::RustShiftLeft(
+                Box::new(self.rewrite_spec_expression(left)?),
+                Box::new(self.rewrite_spec_expression(right)?),
+            ),
             SpecExpression::ShiftRight(left, right) => SpecExpression::ShiftRight(
+                Box::new(self.rewrite_spec_expression(left)?),
+                Box::new(self.rewrite_spec_expression(right)?),
+            ),
+            SpecExpression::RustShiftRight(left, right) => SpecExpression::RustShiftRight(
                 Box::new(self.rewrite_spec_expression(left)?),
                 Box::new(self.rewrite_spec_expression(right)?),
             ),
@@ -1145,9 +1257,16 @@ impl<'a> TermRewrite<'a> {
                 Box::new(self.rewrite_spec_expression(left)?),
                 Box::new(self.rewrite_spec_expression(right)?),
             ),
+            SpecExpression::Negate(value) => {
+                SpecExpression::Negate(Box::new(self.rewrite_spec_expression(value)?))
+            }
             SpecExpression::BitwiseNot(value) => {
                 SpecExpression::BitwiseNot(Box::new(self.rewrite_spec_expression(value)?))
             }
+            SpecExpression::NarrowArithmetic(value, format) => SpecExpression::NarrowArithmetic(
+                Box::new(self.rewrite_spec_expression(value)?),
+                *format,
+            ),
             SpecExpression::Cast(value, target_type) => {
                 SpecExpression::Cast(Box::new(self.rewrite_spec_expression(value)?), *target_type)
             }
@@ -1155,6 +1274,24 @@ impl<'a> TermRewrite<'a> {
                 Box::new(self.rewrite_spec_expression(value)?),
                 *target_type,
             ),
+            SpecExpression::SliceLength(slice) => {
+                SpecExpression::SliceLength(Box::new(self.rewrite_spec_expression(slice)?))
+            }
+            SpecExpression::SliceData(slice) => {
+                SpecExpression::SliceData(Box::new(self.rewrite_spec_expression(slice)?))
+            }
+            SpecExpression::SliceFromRawParts { data, count } => {
+                SpecExpression::SliceFromRawParts {
+                    data: Box::new(self.rewrite_spec_expression(data)?),
+                    count: Box::new(self.rewrite_spec_expression(count)?),
+                }
+            }
+            SpecExpression::PointerWithAddress { pointer, address } => {
+                SpecExpression::PointerWithAddress {
+                    pointer: Box::new(self.rewrite_spec_expression(pointer)?),
+                    address: Box::new(self.rewrite_spec_expression(address)?),
+                }
+            }
             SpecExpression::If {
                 condition,
                 then_branch,
@@ -1163,6 +1300,10 @@ impl<'a> TermRewrite<'a> {
                 condition: Box::new(self.rewrite_spec_proposition(condition)?),
                 then_branch: Box::new(self.rewrite_spec_expression(then_branch)?),
                 else_branch: Box::new(self.rewrite_spec_expression(else_branch)?),
+            },
+            SpecExpression::Requires { requirement, value } => SpecExpression::Requires {
+                requirement: Box::new(self.rewrite_spec_proposition(requirement)?),
+                value: Box::new(self.rewrite_spec_expression(value)?),
             },
             SpecExpression::RangeFold {
                 start,
@@ -1200,8 +1341,8 @@ impl<'a> TermRewrite<'a> {
                 pointer_result: pointer_result.clone(),
                 result_object_class: result_object_class.clone(),
             },
-            SpecExpression::LoopEntrySnapshot(value) => {
-                SpecExpression::LoopEntrySnapshot(Box::new(self.rewrite_spec_expression(value)?))
+            SpecExpression::LoopEntryState(value) => {
+                SpecExpression::LoopEntryState(Box::new(self.rewrite_spec_expression(value)?))
             }
             SpecExpression::Subobject { pointer, width } => SpecExpression::Subobject {
                 pointer: Box::new(self.rewrite_spec_expression(pointer)?),
@@ -1226,13 +1367,15 @@ impl<'a> TermRewrite<'a> {
                 value_type: *value_type,
             },
             SpecExpression::MemoryLoad {
-                memory,
+                point: memory,
                 pointer,
                 value_type,
+                exact,
             } => SpecExpression::MemoryLoad {
-                memory: memory.clone(),
+                point: memory.clone(),
                 pointer: Box::new(self.rewrite_spec_expression(pointer)?),
                 value_type: *value_type,
+                exact: *exact,
             },
         };
         self.spec_status()?;
@@ -1248,7 +1391,9 @@ impl<'a> TermRewrite<'a> {
             SpecIntegerExpression::ResourceField(projection) => {
                 SpecIntegerExpression::ResourceField(projection.clone())
             }
-            SpecIntegerExpression::Term(term) => SpecIntegerExpression::Term(self.integer(term)),
+            SpecIntegerExpression::Term(term) => {
+                SpecIntegerExpression::Term(self.integer(term).into())
+            }
             SpecIntegerExpression::PureFunctionApplication { name, arguments } => {
                 SpecIntegerExpression::PureFunctionApplication {
                     name: name.clone(),
@@ -1267,6 +1412,15 @@ impl<'a> TermRewrite<'a> {
                         .collect::<Result<Vec<_>, _>>()?,
                 }
             }
+            SpecIntegerExpression::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => SpecIntegerExpression::If {
+                condition: Box::new(self.rewrite_spec_proposition(condition)?),
+                then_branch: Box::new(self.rewrite_spec_integer(then_branch)?),
+                else_branch: Box::new(self.rewrite_spec_integer(else_branch)?),
+            },
             SpecIntegerExpression::FromMachine(value) => {
                 SpecIntegerExpression::FromMachine(Box::new(self.rewrite_spec_expression(value)?))
             }
@@ -1303,6 +1457,7 @@ impl<'a> TermRewrite<'a> {
                 accumulator,
                 item,
                 body,
+                names,
             } => {
                 let index = match index {
                     SpecIntegerRangeFoldIndex::Int32 { start, end } => {
@@ -1327,7 +1482,7 @@ impl<'a> TermRewrite<'a> {
                 let initial = self.rewrite_spec_integer(initial)?;
                 let item_carrier = match index {
                     SpecIntegerRangeFoldIndex::Int32 { .. }
-                    | SpecIntegerRangeFoldIndex::UInt64 { .. } => BindingCarrier::C,
+                    | SpecIntegerRangeFoldIndex::UInt64 { .. } => BindingCarrier::Program,
                     SpecIntegerRangeFoldIndex::Integer { .. } => BindingCarrier::Integer,
                 };
                 let (accumulator, (item, body)) =
@@ -1337,6 +1492,7 @@ impl<'a> TermRewrite<'a> {
                         })
                     })?;
                 SpecIntegerExpression::RangeFold {
+                    names: names.clone(),
                     index,
                     initial: Box::new(initial),
                     accumulator,
@@ -1460,8 +1616,10 @@ impl<'a> TermRewrite<'a> {
             SpecAlgebraicExpressionNode::ResourceField(projection) => {
                 SpecAlgebraicExpressionNode::ResourceField(projection.clone())
             }
-            SpecAlgebraicExpressionNode::CValue(value) => {
-                SpecAlgebraicExpressionNode::CValue(Box::new(self.rewrite_spec_expression(value)?))
+            SpecAlgebraicExpressionNode::ProgramValue(value) => {
+                SpecAlgebraicExpressionNode::ProgramValue(Box::new(
+                    self.rewrite_spec_expression(value)?,
+                ))
             }
             SpecAlgebraicExpressionNode::Constructor { variant, fields } => {
                 SpecAlgebraicExpressionNode::Constructor {
@@ -1523,8 +1681,8 @@ impl<'a> TermRewrite<'a> {
         value: &SpecAlgebraicValue,
     ) -> Result<SpecAlgebraicValue, SpecRewriteError> {
         Ok(match value {
-            SpecAlgebraicValue::C(value) => {
-                SpecAlgebraicValue::C(self.rewrite_spec_expression(value)?)
+            SpecAlgebraicValue::Program(value) => {
+                SpecAlgebraicValue::Program(self.rewrite_spec_expression(value)?)
             }
             SpecAlgebraicValue::Integer(value) => {
                 SpecAlgebraicValue::Integer(self.rewrite_spec_integer(value)?)
@@ -1557,11 +1715,11 @@ impl<'a> TermRewrite<'a> {
                 SpecPureFunctionArgument::Algebraic(self.rewrite_spec_algebraic(value)?)
             }
             SpecPureFunctionArgument::ArrayRef {
-                memory,
+                point: memory,
                 pointer,
                 element_type,
             } => SpecPureFunctionArgument::ArrayRef {
-                memory: memory.clone(),
+                point: memory.clone(),
                 pointer: self.rewrite_spec_expression(pointer)?,
                 element_type: *element_type,
             },
@@ -1576,12 +1734,13 @@ impl<'a> TermRewrite<'a> {
             SpecPredicateArgument::Value(value) => {
                 SpecPredicateArgument::Value(self.rewrite_spec_expression(value)?)
             }
-            SpecPredicateArgument::ArrayRef { memory, pointer } => {
-                SpecPredicateArgument::ArrayRef {
-                    memory: memory.clone(),
-                    pointer: self.rewrite_spec_expression(pointer)?,
-                }
-            }
+            SpecPredicateArgument::ArrayRef {
+                point: memory,
+                pointer,
+            } => SpecPredicateArgument::ArrayRef {
+                point: memory.clone(),
+                pointer: self.rewrite_spec_expression(pointer)?,
+            },
         })
     }
 
@@ -1608,6 +1767,11 @@ impl<'a> TermRewrite<'a> {
         resource: &SpecResource,
     ) -> Result<SpecResource, SpecRewriteError> {
         Ok(match resource {
+            SpecResource::Star(a, b) => SpecResource::Star(
+                Box::new(self.rewrite_spec_resource(a)?),
+                Box::new(self.rewrite_spec_resource(b)?),
+            ),
+            SpecResource::Instance { .. } | SpecResource::Value(_) => resource.clone(),
             SpecResource::Memory {
                 base,
                 start,
@@ -1633,192 +1797,258 @@ impl<'a> TermRewrite<'a> {
                     .map(|argument| self.rewrite_spec_expression(argument))
                     .collect::<Result<Vec<_>, _>>()?,
             },
+            SpecResource::Iterated {
+                projection,
+                arguments,
+                point,
+            } => SpecResource::Iterated {
+                projection: projection.clone(),
+                arguments: arguments
+                    .iter()
+                    .map(|argument| self.rewrite_spec_expression(argument))
+                    .collect::<Result<Vec<_>, _>>()?,
+                point: point.clone(),
+            },
+            SpecResource::MutexGuard { mutex, at_entry } => SpecResource::MutexGuard {
+                mutex: Box::new(self.rewrite_spec_expression(mutex)?),
+                at_entry: *at_entry,
+            },
+            SpecResource::MutexLive { mutex, at_entry } => SpecResource::MutexLive {
+                mutex: Box::new(self.rewrite_spec_expression(mutex)?),
+                at_entry: *at_entry,
+            },
+            SpecResource::PopulationAuthority {
+                family,
+                anchor,
+                schema,
+                population_arity,
+            } => SpecResource::PopulationAuthority {
+                family: family.clone(),
+                anchor: Box::new(self.rewrite_spec_expression(anchor)?),
+                schema: schema.clone(),
+                population_arity: *population_arity,
+            },
         })
     }
 
-    fn rewrite_c_expression(
+    fn rewrite_program_expression(
         &mut self,
-        expression: &CExpression,
-    ) -> Result<CExpression, SpecRewriteError> {
+        expression: &ProgramExpression,
+    ) -> Result<ProgramExpression, SpecRewriteError> {
         self.spec_visit()?;
         let result = match expression {
-            CExpression::Value(value) => CExpression::Value(self.value(value)),
-            CExpression::Variable(name) => CExpression::Variable(name.clone()),
-            CExpression::FunctionAddress(name) => CExpression::FunctionAddress(name.clone()),
-            CExpression::Cast {
+            ProgramExpression::StringLiteral(_) => expression.clone(),
+            ProgramExpression::Value(value) => {
+                ProgramExpression::value(self.rewrite_value_expression(value))
+            }
+            ProgramExpression::Variable(name) => ProgramExpression::Variable(name.clone()),
+            ProgramExpression::FunctionAddress(name) => {
+                ProgramExpression::FunctionAddress(name.clone())
+            }
+            ProgramExpression::StepResult { .. } => expression.clone(),
+            ProgramExpression::Cast {
                 expression,
                 target_type,
                 integer_mode,
                 pointee_struct,
+                pointee_struct_size,
                 pointee_volatile,
                 pointee_constant,
                 explicit_qualification,
-            } => CExpression::Cast {
-                expression: Box::new(self.rewrite_c_expression(expression)?),
+            } => ProgramExpression::Cast {
+                expression: Box::new(self.rewrite_program_expression(expression)?),
                 target_type: *target_type,
                 integer_mode: *integer_mode,
                 pointee_struct: pointee_struct.clone(),
+                pointee_struct_size: *pointee_struct_size,
                 pointee_volatile: *pointee_volatile,
                 pointee_constant: *pointee_constant,
                 explicit_qualification: *explicit_qualification,
             },
-            CExpression::Conditional {
+            ProgramExpression::Ternary {
                 condition,
                 then_branch,
                 else_branch,
-            } => CExpression::Conditional {
-                condition: Box::new(self.rewrite_c_expression(condition)?),
-                then_branch: Box::new(self.rewrite_c_expression(then_branch)?),
-                else_branch: Box::new(self.rewrite_c_expression(else_branch)?),
+            } => ProgramExpression::Ternary {
+                condition: Box::new(self.rewrite_program_expression(condition)?),
+                then_branch: Box::new(self.rewrite_program_expression(then_branch)?),
+                else_branch: Box::new(self.rewrite_program_expression(else_branch)?),
             },
-            CExpression::FloatNegate(value) => {
-                CExpression::FloatNegate(Box::new(self.rewrite_c_expression(value)?))
+            ProgramExpression::Negate(value) => {
+                ProgramExpression::Negate(Box::new(self.rewrite_program_expression(value)?))
             }
-            CExpression::EnumConstruct {
+            ProgramExpression::FloatNegate(value) => {
+                ProgramExpression::FloatNegate(Box::new(self.rewrite_program_expression(value)?))
+            }
+            ProgramExpression::EnumConstruct {
                 enum_type,
                 variant,
                 fields,
-            } => CExpression::EnumConstruct {
+            } => ProgramExpression::EnumConstruct {
                 enum_type: *enum_type,
                 variant: variant.clone(),
                 fields: fields
                     .iter()
-                    .map(|field| self.rewrite_c_expression(field))
+                    .map(|field| self.rewrite_program_expression(field))
                     .collect::<Result<_, _>>()?,
             },
-            CExpression::EnumField {
+            ProgramExpression::EnumField {
                 value,
                 variant,
                 index,
-            } => CExpression::EnumField {
-                value: Box::new(self.rewrite_c_expression(value)?),
+            } => ProgramExpression::EnumField {
+                value: Box::new(self.rewrite_program_expression(value)?),
                 variant: variant.clone(),
                 index: *index,
             },
-            CExpression::EnumIs { value, variant } => CExpression::EnumIs {
-                value: Box::new(self.rewrite_c_expression(value)?),
+            ProgramExpression::EnumIs { value, variant } => ProgramExpression::EnumIs {
+                value: Box::new(self.rewrite_program_expression(value)?),
                 variant: variant.clone(),
             },
-            CExpression::FloatClassification {
+            ProgramExpression::SliceLength(slice) => {
+                ProgramExpression::SliceLength(Box::new(self.rewrite_program_expression(slice)?))
+            }
+            ProgramExpression::SliceData(slice) => {
+                ProgramExpression::SliceData(Box::new(self.rewrite_program_expression(slice)?))
+            }
+            ProgramExpression::SliceFromRawParts { data, count } => {
+                ProgramExpression::SliceFromRawParts {
+                    data: Box::new(self.rewrite_program_expression(data)?),
+                    count: Box::new(self.rewrite_program_expression(count)?),
+                }
+            }
+            ProgramExpression::FloatClassification {
                 expression,
                 classification,
-            } => CExpression::FloatClassification {
-                expression: Box::new(self.rewrite_c_expression(expression)?),
+            } => ProgramExpression::FloatClassification {
+                expression: Box::new(self.rewrite_program_expression(expression)?),
                 classification: *classification,
             },
-            CExpression::AddressOf(value) => {
-                CExpression::AddressOf(Box::new(self.rewrite_c_expression(value)?))
+            ProgramExpression::AddressOf(value) => {
+                ProgramExpression::AddressOf(Box::new(self.rewrite_program_expression(value)?))
             }
-            CExpression::CheckedObjectAddress(value) => {
-                CExpression::CheckedObjectAddress(Box::new(self.rewrite_c_expression(value)?))
+            ProgramExpression::CheckedObjectAddress(value) => {
+                ProgramExpression::CheckedObjectAddress(Box::new(
+                    self.rewrite_program_expression(value)?,
+                ))
             }
-            CExpression::PointerOffsetBytes { pointer, bytes } => CExpression::PointerOffsetBytes {
-                pointer: Box::new(self.rewrite_c_expression(pointer)?),
-                bytes: *bytes,
-            },
-            CExpression::Subobject { pointer, width } => CExpression::Subobject {
-                pointer: Box::new(self.rewrite_c_expression(pointer)?),
+            ProgramExpression::PointerOffsetBytes { pointer, bytes } => {
+                ProgramExpression::PointerOffsetBytes {
+                    pointer: Box::new(self.rewrite_program_expression(pointer)?),
+                    bytes: *bytes,
+                }
+            }
+            ProgramExpression::Subobject { pointer, width } => ProgramExpression::Subobject {
+                pointer: Box::new(self.rewrite_program_expression(pointer)?),
                 width: *width,
             },
-            CExpression::LessThan(left, right) => CExpression::LessThan(
-                Box::new(self.rewrite_c_expression(left)?),
-                Box::new(self.rewrite_c_expression(right)?),
+            ProgramExpression::LessThan(left, right) => ProgramExpression::LessThan(
+                Box::new(self.rewrite_program_expression(left)?),
+                Box::new(self.rewrite_program_expression(right)?),
             ),
-            CExpression::LessEqual(left, right) => CExpression::LessEqual(
-                Box::new(self.rewrite_c_expression(left)?),
-                Box::new(self.rewrite_c_expression(right)?),
+            ProgramExpression::LessEqual(left, right) => ProgramExpression::LessEqual(
+                Box::new(self.rewrite_program_expression(left)?),
+                Box::new(self.rewrite_program_expression(right)?),
             ),
-            CExpression::GreaterThan(left, right) => CExpression::GreaterThan(
-                Box::new(self.rewrite_c_expression(left)?),
-                Box::new(self.rewrite_c_expression(right)?),
+            ProgramExpression::GreaterThan(left, right) => ProgramExpression::GreaterThan(
+                Box::new(self.rewrite_program_expression(left)?),
+                Box::new(self.rewrite_program_expression(right)?),
             ),
-            CExpression::GreaterEqual(left, right) => CExpression::GreaterEqual(
-                Box::new(self.rewrite_c_expression(left)?),
-                Box::new(self.rewrite_c_expression(right)?),
+            ProgramExpression::GreaterEqual(left, right) => ProgramExpression::GreaterEqual(
+                Box::new(self.rewrite_program_expression(left)?),
+                Box::new(self.rewrite_program_expression(right)?),
             ),
-            CExpression::Equal(left, right) => CExpression::Equal(
-                Box::new(self.rewrite_c_expression(left)?),
-                Box::new(self.rewrite_c_expression(right)?),
+            ProgramExpression::Equal(left, right) => ProgramExpression::Equal(
+                Box::new(self.rewrite_program_expression(left)?),
+                Box::new(self.rewrite_program_expression(right)?),
             ),
-            CExpression::NotEqual(left, right) => CExpression::NotEqual(
-                Box::new(self.rewrite_c_expression(left)?),
-                Box::new(self.rewrite_c_expression(right)?),
+            ProgramExpression::NotEqual(left, right) => ProgramExpression::NotEqual(
+                Box::new(self.rewrite_program_expression(left)?),
+                Box::new(self.rewrite_program_expression(right)?),
             ),
-            CExpression::Not(value) => {
-                CExpression::Not(Box::new(self.rewrite_c_expression(value)?))
+            ProgramExpression::Not(value) => {
+                ProgramExpression::Not(Box::new(self.rewrite_program_expression(value)?))
             }
-            CExpression::And(left, right) => CExpression::And(
-                Box::new(self.rewrite_c_expression(left)?),
-                Box::new(self.rewrite_c_expression(right)?),
+            ProgramExpression::And(left, right) => ProgramExpression::And(
+                Box::new(self.rewrite_program_expression(left)?),
+                Box::new(self.rewrite_program_expression(right)?),
             ),
-            CExpression::Or(left, right) => CExpression::Or(
-                Box::new(self.rewrite_c_expression(left)?),
-                Box::new(self.rewrite_c_expression(right)?),
+            ProgramExpression::Or(left, right) => ProgramExpression::Or(
+                Box::new(self.rewrite_program_expression(left)?),
+                Box::new(self.rewrite_program_expression(right)?),
             ),
-            CExpression::Add(left, right) => CExpression::Add(
-                Box::new(self.rewrite_c_expression(left)?),
-                Box::new(self.rewrite_c_expression(right)?),
+            ProgramExpression::Add(left, right) => ProgramExpression::Add(
+                Box::new(self.rewrite_program_expression(left)?),
+                Box::new(self.rewrite_program_expression(right)?),
             ),
-            CExpression::Subtract(left, right) => CExpression::Subtract(
-                Box::new(self.rewrite_c_expression(left)?),
-                Box::new(self.rewrite_c_expression(right)?),
+            ProgramExpression::Subtract(left, right) => ProgramExpression::Subtract(
+                Box::new(self.rewrite_program_expression(left)?),
+                Box::new(self.rewrite_program_expression(right)?),
             ),
-            CExpression::Multiply(left, right) => CExpression::Multiply(
-                Box::new(self.rewrite_c_expression(left)?),
-                Box::new(self.rewrite_c_expression(right)?),
+            ProgramExpression::Multiply(left, right) => ProgramExpression::Multiply(
+                Box::new(self.rewrite_program_expression(left)?),
+                Box::new(self.rewrite_program_expression(right)?),
             ),
-            CExpression::Divide(left, right) => CExpression::Divide(
-                Box::new(self.rewrite_c_expression(left)?),
-                Box::new(self.rewrite_c_expression(right)?),
+            ProgramExpression::Divide(left, right) => ProgramExpression::Divide(
+                Box::new(self.rewrite_program_expression(left)?),
+                Box::new(self.rewrite_program_expression(right)?),
             ),
-            CExpression::Remainder(left, right) => CExpression::Remainder(
-                Box::new(self.rewrite_c_expression(left)?),
-                Box::new(self.rewrite_c_expression(right)?),
+            ProgramExpression::Remainder(left, right) => ProgramExpression::Remainder(
+                Box::new(self.rewrite_program_expression(left)?),
+                Box::new(self.rewrite_program_expression(right)?),
             ),
-            CExpression::ShiftLeft(left, right) => CExpression::ShiftLeft(
-                Box::new(self.rewrite_c_expression(left)?),
-                Box::new(self.rewrite_c_expression(right)?),
+            ProgramExpression::ShiftLeft(left, right) => ProgramExpression::ShiftLeft(
+                Box::new(self.rewrite_program_expression(left)?),
+                Box::new(self.rewrite_program_expression(right)?),
             ),
-            CExpression::ShiftRight(left, right) => CExpression::ShiftRight(
-                Box::new(self.rewrite_c_expression(left)?),
-                Box::new(self.rewrite_c_expression(right)?),
+            ProgramExpression::RustShiftLeft(left, right) => ProgramExpression::RustShiftLeft(
+                Box::new(self.rewrite_program_expression(left)?),
+                Box::new(self.rewrite_program_expression(right)?),
             ),
-            CExpression::BitwiseAnd(left, right) => CExpression::BitwiseAnd(
-                Box::new(self.rewrite_c_expression(left)?),
-                Box::new(self.rewrite_c_expression(right)?),
+            ProgramExpression::ShiftRight(left, right) => ProgramExpression::ShiftRight(
+                Box::new(self.rewrite_program_expression(left)?),
+                Box::new(self.rewrite_program_expression(right)?),
             ),
-            CExpression::BitwiseOr(left, right) => CExpression::BitwiseOr(
-                Box::new(self.rewrite_c_expression(left)?),
-                Box::new(self.rewrite_c_expression(right)?),
+            ProgramExpression::RustShiftRight(left, right) => ProgramExpression::RustShiftRight(
+                Box::new(self.rewrite_program_expression(left)?),
+                Box::new(self.rewrite_program_expression(right)?),
             ),
-            CExpression::BitwiseXor(left, right) => CExpression::BitwiseXor(
-                Box::new(self.rewrite_c_expression(left)?),
-                Box::new(self.rewrite_c_expression(right)?),
+            ProgramExpression::BitwiseAnd(left, right) => ProgramExpression::BitwiseAnd(
+                Box::new(self.rewrite_program_expression(left)?),
+                Box::new(self.rewrite_program_expression(right)?),
             ),
-            CExpression::BitwiseNot(value) => {
-                CExpression::BitwiseNot(Box::new(self.rewrite_c_expression(value)?))
+            ProgramExpression::BitwiseOr(left, right) => ProgramExpression::BitwiseOr(
+                Box::new(self.rewrite_program_expression(left)?),
+                Box::new(self.rewrite_program_expression(right)?),
+            ),
+            ProgramExpression::BitwiseXor(left, right) => ProgramExpression::BitwiseXor(
+                Box::new(self.rewrite_program_expression(left)?),
+                Box::new(self.rewrite_program_expression(right)?),
+            ),
+            ProgramExpression::BitwiseNot(value) => {
+                ProgramExpression::BitwiseNot(Box::new(self.rewrite_program_expression(value)?))
             }
-            CExpression::Load(value) => {
-                CExpression::Load(Box::new(self.rewrite_c_expression(value)?))
+            ProgramExpression::Load(value) => {
+                ProgramExpression::Load(Box::new(self.rewrite_program_expression(value)?))
             }
-            CExpression::TypedLoad {
+            ProgramExpression::TypedLoad {
                 pointer,
                 value_type,
                 volatile,
                 pointee_constant,
                 access_class,
                 source,
-            } => CExpression::TypedLoad {
-                pointer: Box::new(self.rewrite_c_expression(pointer)?),
+            } => ProgramExpression::TypedLoad {
+                pointer: Box::new(self.rewrite_program_expression(pointer)?),
                 value_type: *value_type,
                 volatile: *volatile,
                 pointee_constant: *pointee_constant,
                 access_class: access_class.clone(),
                 source: source.clone(),
             },
-            CExpression::Index(left, right) => CExpression::Index(
-                Box::new(self.rewrite_c_expression(left)?),
-                Box::new(self.rewrite_c_expression(right)?),
+            ProgramExpression::Index(left, right) => ProgramExpression::Index(
+                Box::new(self.rewrite_program_expression(left)?),
+                Box::new(self.rewrite_program_expression(right)?),
             ),
         };
         self.spec_status()?;
@@ -1838,7 +2068,7 @@ impl<'a> TermRewrite<'a> {
             .as_ref()
             .is_some_and(|replacement| replacement.contains(carrier, variable));
         let existing_scope = match carrier {
-            BindingCarrier::C => self.scope.c.contains_key(&variable),
+            BindingCarrier::Program => self.scope.program_values.contains_key(&variable),
             BindingCarrier::Integer => self.scope.integer.contains_key(&variable),
             BindingCarrier::Algebraic => self.scope.algebraic.contains_key(&variable),
         };
@@ -1880,11 +2110,11 @@ impl<'a> TermRewrite<'a> {
     /// behavior; the Spec resource path must participate in the active
     /// tactic deadline from replacement collection onward.
     pub(crate) fn for_checked_typed_variables(
-        c: &'a BTreeMap<Variable, TypedCReplacement>,
+        program_values: &'a BTreeMap<Variable, TypedProgramValueReplacement>,
         integer: &'a BTreeMap<Variable, IntegerTerm>,
         algebraic: &'a BTreeMap<Variable, AlgebraicTerm>,
     ) -> Self {
-        let mut rewrite = Self::for_typed_variables(c, integer, algebraic);
+        let mut rewrite = Self::for_typed_variables(program_values, integer, algebraic);
         rewrite.enforce_integer_work_limit = true;
         rewrite.ensure_replacement_carriers();
         rewrite
@@ -1901,11 +2131,11 @@ mod tests {
         replacement: IntegerTerm,
         proposition: &SpecProposition,
     ) -> Result<SpecProposition, SpecRewriteError> {
-        let c_replacements = BTreeMap::new();
+        let program_replacements = BTreeMap::new();
         let integer_replacements = BTreeMap::from([(source, replacement)]);
         let algebraic_replacements = BTreeMap::new();
         let mut rewrite = TermRewrite::for_checked_typed_variables(
-            &c_replacements,
+            &program_replacements,
             &integer_replacements,
             &algebraic_replacements,
         );
@@ -1917,11 +2147,11 @@ mod tests {
         let source = Variable(41);
         let proposition = SpecProposition::Comparison {
             left: SpecExpression::IntegerToMachine {
-                value: Box::new(SpecIntegerExpression::Term(IntegerTerm::var(source))),
+                value: Box::new(SpecIntegerExpression::Term(IntegerTerm::var(source).into())),
                 destination: MachineIntegerType::Int32,
             },
-            operator: CComparisonOperator::Equal,
-            right: SpecExpression::Value(CValue::Int32(Bitvector32Term::Constant(7))),
+            operator: ComparisonOperator::Equal,
+            right: SpecExpression::value(crate::kernel::test_terms::int32_literal_value(7)),
         };
         let rewritten =
             rewrite_with_integer_replacement(source, IntegerTerm::constant_i64(7), &proposition)
@@ -1939,7 +2169,7 @@ mod tests {
         };
         assert_eq!(
             *value,
-            SpecIntegerExpression::Term(IntegerTerm::constant_i64(7))
+            SpecIntegerExpression::Term(IntegerTerm::constant_i64(7).into())
         );
     }
 
@@ -1951,9 +2181,9 @@ mod tests {
             name: "q".into(),
             variable: free,
             body: Box::new(SpecProposition::IntegerComparison {
-                left: SpecIntegerExpression::Term(IntegerTerm::var(source)),
+                left: SpecIntegerExpression::Term(IntegerTerm::var(source).into()),
                 operator: IntegerComparisonOperator::GreaterEqual,
-                right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(0)),
+                right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(0).into()),
             }),
         };
         let rewritten =
@@ -1965,7 +2195,10 @@ mod tests {
         let SpecProposition::IntegerComparison { left, .. } = *body else {
             panic!("the Integer quantifier body changed carrier")
         };
-        assert_eq!(left, SpecIntegerExpression::Term(IntegerTerm::var(free)));
+        assert_eq!(
+            left,
+            SpecIntegerExpression::Term(IntegerTerm::var(free).into())
+        );
     }
 
     #[test]
@@ -1977,9 +2210,9 @@ mod tests {
             name: "q".into(),
             variable: binder,
             body: Box::new(SpecProposition::IntegerComparison {
-                left: SpecIntegerExpression::Term(IntegerTerm::var(source)),
+                left: SpecIntegerExpression::Term(IntegerTerm::var(source).into()),
                 operator: IntegerComparisonOperator::Equal,
-                right: SpecIntegerExpression::Term(IntegerTerm::var(free_source)),
+                right: SpecIntegerExpression::Term(IntegerTerm::var(free_source).into()),
             }),
         };
 
@@ -1998,15 +2231,18 @@ mod tests {
         let SpecProposition::IntegerComparison { left, right, .. } = *body else {
             panic!("the checked rewrite dropped the Integer comparison")
         };
-        assert_eq!(left, SpecIntegerExpression::Term(IntegerTerm::var(binder)));
+        assert_eq!(
+            left,
+            SpecIntegerExpression::Term(IntegerTerm::var(binder).into())
+        );
         assert_eq!(
             right,
-            SpecIntegerExpression::Term(IntegerTerm::var(free_source))
+            SpecIntegerExpression::Term(IntegerTerm::var(free_source).into())
         );
     }
 
     #[test]
-    fn checked_spec_rewrite_reserves_free_c_source_ids_before_freshening() {
+    fn checked_spec_rewrite_reserves_free_program_source_ids_before_freshening() {
         let source = Variable(100);
         let binder = Variable(99);
         let free_source = Variable(0);
@@ -2014,19 +2250,19 @@ mod tests {
             name: "q".into(),
             variable: binder,
             body: Box::new(SpecProposition::Comparison {
-                left: SpecExpression::Value(CValue::Int32(Bitvector32Term::Variable(source))),
-                operator: CComparisonOperator::Equal,
-                right: SpecExpression::Value(CValue::Int32(Bitvector32Term::Variable(free_source))),
+                left: SpecExpression::value(ProgramValue::int32_variable(source)),
+                operator: ComparisonOperator::Equal,
+                right: SpecExpression::value(ProgramValue::int32_variable(free_source)),
             }),
         };
-        let c_replacements = BTreeMap::from([(
+        let program_replacements = BTreeMap::from([(
             source,
-            TypedCReplacement::Bitvector(Bitvector32Term::Variable(binder)),
+            TypedProgramValueReplacement::Bitvector(OldMachineTerm::var(binder)),
         )]);
         let integer_replacements = BTreeMap::new();
         let algebraic_replacements = BTreeMap::new();
         let mut rewrite = TermRewrite::for_checked_typed_variables(
-            &c_replacements,
+            &program_replacements,
             &integer_replacements,
             &algebraic_replacements,
         );
@@ -2043,34 +2279,34 @@ mod tests {
         };
         assert_eq!(
             left,
-            SpecExpression::Value(CValue::Int32(Bitvector32Term::Variable(binder)))
+            SpecExpression::value(ProgramValue::int32_variable(binder))
         );
         assert_eq!(
             right,
-            SpecExpression::Value(CValue::Int32(Bitvector32Term::Variable(free_source)))
+            SpecExpression::value(ProgramValue::int32_variable(free_source))
         );
     }
 
     #[test]
     fn checked_spec_rewrite_reserves_integer_ids_hidden_in_registered_load_offsets() {
-        let memory: SharedCMemory = CMemory::new().into();
-        let pointer = Pointer {
-            block: PointerBlock::Symbolic(Variable(101)),
-            offset: PointerOffsetTerm::Int32Scaled {
-                value: Box::new(Bitvector32Term::IntegerToMachine {
+        let memory: SharedMemory = SymbolicMemory::new().into();
+        let pointer = Address::new(
+            AddressBase::Symbolic(Variable(101)),
+            AddressOffset::scaled_int32_node(
+                OldMachineTerm::IntegerToMachine {
                     value: IntegerTerm::var(Variable(0)).into(),
                     destination: MachineIntegerType::Int32,
-                }),
-                byte_width: 4,
-            },
-        };
-        // The visible C term contains only the registered load variable.  Its
+                },
+                4,
+            ),
+        );
+        // The visible program term contains only the registered load variable.  Its
         // pointer offset retains the free Integer ID 0, which must still be
-        // reserved before a C binder is freshened.
+        // reserved before a program-value binder is freshened.
         let load = crate::kernel::eval::load_variable_for_cell(
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &pointer,
-            crate::kernel::LoadKind::Bits32,
+            crate::kernel::LoadKind::Int32,
         );
         let source = Variable(100);
         let binder = Variable(99);
@@ -2079,19 +2315,19 @@ mod tests {
             name: "q".into(),
             variable: binder,
             body: Box::new(SpecProposition::Comparison {
-                left: SpecExpression::Value(CValue::Int32(Bitvector32Term::Variable(source))),
-                operator: CComparisonOperator::Equal,
-                right: SpecExpression::Value(CValue::Int32(Bitvector32Term::Variable(load))),
+                left: SpecExpression::value(ProgramValue::int32_variable(source)),
+                operator: ComparisonOperator::Equal,
+                right: SpecExpression::value(ProgramValue::int32_variable(load)),
             }),
         };
-        let c_replacements = BTreeMap::from([(
+        let program_replacements = BTreeMap::from([(
             source,
-            TypedCReplacement::Bitvector(Bitvector32Term::Variable(binder)),
+            TypedProgramValueReplacement::Bitvector(OldMachineTerm::var(binder)),
         )]);
         let integer_replacements = BTreeMap::new();
         let algebraic_replacements = BTreeMap::new();
         let mut rewrite = TermRewrite::for_checked_typed_variables(
-            &c_replacements,
+            &program_replacements,
             &integer_replacements,
             &algebraic_replacements,
         );
@@ -2117,25 +2353,25 @@ mod tests {
             name: "first".into(),
             variable: binder,
             body: Box::new(SpecProposition::IntegerComparison {
-                left: SpecIntegerExpression::Term(IntegerTerm::var(source)),
+                left: SpecIntegerExpression::Term(IntegerTerm::var(source).into()),
                 operator: IntegerComparisonOperator::Equal,
-                right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(0)),
+                right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(0).into()),
             }),
         };
         let second = SpecProposition::ForAllInteger {
             name: "second".into(),
             variable: binder,
             body: Box::new(SpecProposition::IntegerComparison {
-                left: SpecIntegerExpression::Term(IntegerTerm::var(source)),
+                left: SpecIntegerExpression::Term(IntegerTerm::var(source).into()),
                 operator: IntegerComparisonOperator::Equal,
-                right: SpecIntegerExpression::Term(IntegerTerm::var(later_free_source)),
+                right: SpecIntegerExpression::Term(IntegerTerm::var(later_free_source).into()),
             }),
         };
-        let c_replacements = BTreeMap::new();
+        let program_replacements = BTreeMap::new();
         let integer_replacements = BTreeMap::from([(source, IntegerTerm::var(binder))]);
         let algebraic_replacements = BTreeMap::new();
         let mut rewrite = TermRewrite::for_checked_typed_variables(
-            &c_replacements,
+            &program_replacements,
             &integer_replacements,
             &algebraic_replacements,
         );
@@ -2154,7 +2390,7 @@ mod tests {
         };
         assert_eq!(
             right,
-            SpecIntegerExpression::Term(IntegerTerm::var(later_free_source))
+            SpecIntegerExpression::Term(IntegerTerm::var(later_free_source).into())
         );
     }
 
@@ -2165,30 +2401,31 @@ mod tests {
         let fold_item = free_machine;
         let replacement = IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
             MachineIntegerType::Int32,
-            Bitvector32Term::Variable(free_machine),
+            OldMachineTerm::var(free_machine),
         ));
         let proposition = SpecProposition::IntegerComparison {
             left: SpecIntegerExpression::RangeFold {
+                names: Default::default(),
                 index: SpecIntegerRangeFoldIndex::Int32 {
-                    start: Box::new(SpecExpression::Value(CValue::Int32(
-                        Bitvector32Term::Constant(0),
-                    ))),
-                    end: Box::new(SpecExpression::Value(CValue::Int32(
-                        Bitvector32Term::Constant(1),
-                    ))),
+                    start: Box::new(SpecExpression::value(
+                        crate::kernel::test_terms::int32_literal_value(0),
+                    )),
+                    end: Box::new(SpecExpression::value(
+                        crate::kernel::test_terms::int32_literal_value(1),
+                    )),
                 },
-                initial: Box::new(SpecIntegerExpression::Term(IntegerTerm::var(source))),
+                initial: Box::new(SpecIntegerExpression::Term(IntegerTerm::var(source).into())),
                 accumulator: Variable(46),
                 item: fold_item,
                 body: Box::new(SpecIntegerExpression::Add(
-                    Box::new(SpecIntegerExpression::Term(IntegerTerm::var(source))),
+                    Box::new(SpecIntegerExpression::Term(IntegerTerm::var(source).into())),
                     Box::new(SpecIntegerExpression::FromMachine(Box::new(
-                        SpecExpression::Value(CValue::Int32(Bitvector32Term::Variable(fold_item))),
+                        SpecExpression::value(ProgramValue::int32_variable(fold_item)),
                     ))),
                 )),
             },
             operator: IntegerComparisonOperator::Equal,
-            right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(0)),
+            right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(0).into()),
         };
         let rewritten =
             rewrite_with_integer_replacement(source, replacement, &proposition).unwrap();
@@ -2207,30 +2444,37 @@ mod tests {
         assert_ne!(item, fold_item, "the Int32 item captured a machine payload");
         assert_eq!(
             *initial,
-            SpecIntegerExpression::Term(IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
-                MachineIntegerType::Int32,
-                Bitvector32Term::Variable(free_machine),
-            ),))
+            SpecIntegerExpression::Term(
+                IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+                    MachineIntegerType::Int32,
+                    OldMachineTerm::var(free_machine),
+                ),)
+                .into()
+            )
         );
         let SpecIntegerExpression::Add(left, right) = *body else {
             panic!("the checked rewrite dropped the fold body")
         };
         assert_eq!(
             *left,
-            SpecIntegerExpression::Term(IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
-                MachineIntegerType::Int32,
-                Bitvector32Term::Variable(free_machine),
-            ),))
+            SpecIntegerExpression::Term(
+                IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+                    MachineIntegerType::Int32,
+                    OldMachineTerm::var(free_machine),
+                ),)
+                .into()
+            )
         );
         let SpecIntegerExpression::FromMachine(value) = *right else {
             panic!("the Int32 item lost its machine carrier")
         };
-        let SpecExpression::Value(CValue::Int32(Bitvector32Term::Variable(rewritten_item))) =
-            *value
-        else {
+        let SpecExpression::Value(rewritten) = *value else {
             panic!("the Int32 item was not rewritten as a C value")
         };
-        assert_eq!(rewritten_item, item);
+        assert_eq!(
+            rewritten.int32_word().and_then(|word| word.variable()),
+            Some(&item)
+        );
     }
 
     #[test]
@@ -2256,9 +2500,9 @@ mod tests {
                 );
                 let source = Variable(48);
                 let proposition = SpecProposition::IntegerComparison {
-                    left: SpecIntegerExpression::Term(IntegerTerm::var(source)),
+                    left: SpecIntegerExpression::Term(IntegerTerm::var(source).into()),
                     operator: IntegerComparisonOperator::Equal,
-                    right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(7)),
+                    right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(7).into()),
                 };
                 let result = rewrite_with_integer_replacement(
                     source,

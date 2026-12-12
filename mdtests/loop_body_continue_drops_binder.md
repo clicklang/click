@@ -52,24 +52,23 @@ int32 spin(struct cell* node, int32 n) {
         invariant c.model == old(c.model);
         invariant c.model != Maybe::None;
 
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             match c.model {
-                Maybe::None => { contradiction(c.model == Maybe::None); },
+                Maybe::None => { close(); },
                 Maybe::Some(value) => {
                     have Maybe::Some(value) == old(c.model) by {
-                        simp() using { c.model == Maybe::Some(value); c.model == old(c.model); };
+                        deduce(c.model == Maybe::Some(value), c.model == old(c.model));
                     }
                     unfold(c);
                     step();
                     step();
-                    close_invariants();
                 },
             }
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 

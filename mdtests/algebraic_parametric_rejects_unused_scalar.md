@@ -2,10 +2,10 @@
 
 ```click
 theorem invalid<T>() {
-    ensures 0 == 1 by normalize();
+    ensures 0 == 1 by close();
 }
 ```
 
 ```expect
-fail: invalid.ensures_0
+fail: 2:5 (in invalid)
 ```

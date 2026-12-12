@@ -11,6 +11,10 @@ unconditionally through the original child pointer after clearing the parent
 field. These contracts preserve the original inputs and strengthen the
 resource return guarantee without changing C or the payload claim.
 
+After the release call, `parent_detach` uses the callee's payload guarantee.
+It opens the returned control resource to show that clearing the parent link
+writes a separate cell, then carries the same payload across that store.
+
 `parent_attach` stores `kid` in its typed model `ParentLink::Linked(kid)`, so
 its interface requires `kid`'s original object class to be `struct child`.
 A C pointer declaration does not supply that evidence, so `caller` states it
@@ -46,7 +50,8 @@ int32 caller(struct parent* first, struct parent* second, struct child* kid) {
 ```
 
 ```click
-import click::machine_integer;
+import click::integer;
+import click::separation;
 
 spec enum ParentLink {
     Empty,
@@ -67,19 +72,19 @@ resource parent(p: struct parent*) {
 
 authorized resource child_ref(obj: struct child*) {}
 
-function child_object(obj: struct child*) -> bool { true }
+function child_object(obj: struct child*) -> Bool { true }
 
 resource child_control(obj: struct child*) {
     owns allocation(obj, sizeof(struct child));
     owns *obj;
     owns authority(child_ref(obj));
-    fact obj->refs == count(child_ref(obj));
+    fact to_integer(obj->refs) == to_integer(count(child_ref(obj)));
 }
 
 verifying "shared_heap_two_parent_caller.c";
 
 void child_retain(struct child* obj) {
-    requires count(child_ref(obj)) < 2147483647;
+    requires to_integer(count(child_ref(obj))) < 2147483647;
     owns child_control(obj);
     produces child_ref(obj);
 } by {
@@ -87,12 +92,12 @@ void child_retain(struct child* obj) {
     step();
     fold(child_ref(obj));
     fold(child_control(obj));
-    execute();
-    simp();
+    step_until(function.exit);
+    close();
 }
 
 void child_release(struct child* obj) {
-    requires 1 < count(child_ref(obj));
+    requires 1 < to_integer(count(child_ref(obj)));
     owns child_control(obj);
     consumes child_ref(obj);
     ensures obj->payload == old(obj->payload);
@@ -100,17 +105,15 @@ void child_release(struct child* obj) {
     unfold(child_control(obj));
     unfold(child_ref(obj));
     have 1 < obj->refs;
-    have obj->refs - 1 >= 1 by {
-        apply(int32_above_one_predecessor_is_at_least_one(obj->refs)) using { 1 < obj->refs; };
-    }
+    have to_integer(obj->refs - 1) >= 1;
     step();
     fold(child_control(obj));
-    execute();
-    simp();
+    step_until(function.exit);
+    close();
 }
 
 void parent_attach(struct parent* p, struct child* kid) {
-    requires count(child_ref(kid)) < 2147483647;
+    requires to_integer(count(child_ref(kid))) < 2147483647;
     requires kid != 0;
     consumes p->kid;
     owns child_control(kid);
@@ -120,10 +123,23 @@ void parent_attach(struct parent* p, struct child* kid) {
     ensures link.link == ParentLink::Linked(kid);
 } by {
     step();
+    have p->kid == kid by close();
     step();
+    have separate(at(statement(1).entry, child_control(kid)), memory(p->kid)) by close();
+    have contains(at(statement(1).entry, child_control(kid)), statement(1).footprint) by close();
+    apply(separation::contains_refl(memory(p->kid)));
+    apply(separation::separate_restrict(at(statement(1).entry, child_control(kid)), memory(p->kid),
+        statement(1).footprint, memory(p->kid)));
+    have p->kid == at(statement(1).entry, p->kid) by {
+        preserve(memory(p->kid), statement(1));
+    }
+    have p->kid == kid by {
+        rewrite(p->kid, at(statement(1).entry, p->kid));
+        close();
+    }
     let link = fold(parent(p), { link: ParentLink::Linked(kid) });
-    execute();
-    simp();
+    step_until(function.exit);
+    close();
 }
 
 int32 parent_read_payload(struct parent* p) {
@@ -137,13 +153,13 @@ int32 parent_read_payload(struct parent* p) {
 } by {
     match link.link {
         ParentLink::Empty => {
-            contradiction(link.link == ParentLink::Empty);
+            close();
         },
         ParentLink::Linked(entry_child) => {
             unfold(link);
-            open(child_control(p->kid)) { execute(); }
+            with(child_control(p->kid)) { step_until(function.exit); }
             let link = fold(parent(p), { link: ParentLink::Linked(p->kid) });
-            simp();
+            close();
         },
     }
 }
@@ -160,20 +176,38 @@ void parent_detach(struct parent* p) {
 } by {
     match link.link {
         ParentLink::Empty => {
-            contradiction(link.link == ParentLink::Empty);
+            close();
         },
         ParentLink::Linked(entry_child) => {
             unfold(link);
-            have 2 <= old(count(child_ref(p->kid)));
-            have old(count(child_ref(p->kid))) > 1 by {
-                simp() using { 2 <= old(count(child_ref(p->kid))); };
+            have 2 <= to_integer(old(count(child_ref(p->kid))));
+            have to_integer(old(count(child_ref(p->kid)))) > 1 by {
+                deduce(2 <= to_integer(old(count(child_ref(p->kid)))));
             }
             step();
             step();
             step();
+            have old(p->kid) == kid by { close(); }
+            have kid->payload == old(p->kid->payload) by { close(); }
+            with(child_control(kid)) {
+                have separate(memory(p->kid), memory(*kid)) by { close(); }
+                have contains(memory(*kid), memory(kid->payload)) by { close(); }
+                apply(separation::contains_refl(memory(p->kid)));
+                apply(separation::separate_restrict(
+                    memory(p->kid), memory(*kid), memory(p->kid), memory(kid->payload)));
+                step();
+                have at(statement(2).entry, separate(statement(2).footprint, memory(kid->payload))) by { close(); }
+                have kid->payload == at(statement(2).entry, kid->payload) by {
+                    preserve(memory(kid->payload), statement(2));
+                }
+                have kid->payload == old(p->kid->payload) by {
+                    rewrite(kid->payload, at(statement(2).entry, kid->payload));
+                    close();
+                }
+            }
             let out = fold(parent(p), { link: ParentLink::Empty });
-            execute();
-            simp();
+            step_until(function.exit);
+            close();
         },
     }
 }
@@ -183,31 +217,37 @@ int32 caller(struct parent* first, struct parent* second, struct child* kid) {
     consumes first->kid;
     consumes second->kid;
     requires kid != 0;
-    requires count(child_ref(kid)) == 1;
+    requires to_integer(count(child_ref(kid))) == 1;
     owns child_control(kid);
     owns child_ref(kid);
     ensures result == kid->payload;
 } by {
-    let { link: first_link } = step(parent_attach, {});
-    let { link: second_link } = step(parent_attach, {});
+    let { link: first_link } = step(parent_attach);
+    let { link: second_link } = step(parent_attach);
     let { out: first_out } = step(parent_detach, { link: first_link });
     step();
     step(parent_read_payload, { link: second_link });
-    have second->kid == kid;
-    have observed == kid->payload;
-    have observed == second->kid->payload by { rewrite(second->kid == kid); simp(); }
-    mark detaching;
-    let { out: second_out } = step(parent_detach, { link: second_link });
-    have at(detaching, second->kid) == kid by assumption();
-    have at(detaching, second->kid)->payload == at(detaching, second->kid->payload);
-    have observed == at(detaching, second->kid->payload) by assumption();
-    have kid == at(detaching, second->kid) by { simp() using { at(detaching, second->kid) == kid; }; }
-    have kid->payload == at(detaching, second->kid->payload) by {
-        rewrite(kid == at(detaching, second->kid));
-        assumption();
+    // The read returns a linked parent, which the following detach consumes.
+    have second_link.link == ParentLink::Linked(at(statement(3).call(parent_read_payload, 0).entry, second->kid)) by { close(); }
+    have second_link.link != ParentLink::Empty by {
+        rewrite(second_link.link, ParentLink::Linked(at(statement(3).call(parent_read_payload, 0).entry, second->kid)));
+        close();
     }
     step();
-    simp();
+    have second->kid == kid;
+    have observed == kid->payload;
+    have observed == second->kid->payload by { rewrite(second->kid, kid); close(); }
+    let { out: second_out } = step(parent_detach, { link: second_link });
+    have at(statement(4).entry, second->kid) == kid by close();
+    have at(statement(4).entry, second->kid)->payload == at(statement(4).entry, second->kid->payload);
+    have observed == at(statement(4).entry, second->kid->payload) by close();
+    have kid == at(statement(4).entry, second->kid) by { deduce(at(statement(4).entry, second->kid) == kid); }
+    have kid->payload == at(statement(4).entry, second->kid->payload) by {
+        rewrite(kid, at(statement(4).entry, second->kid));
+        close();
+    }
+    step();
+    close();
 }
 ```
 

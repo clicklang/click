@@ -27,11 +27,20 @@ int32 sorted_pair_count(int32 p[2], int32 x) {
     requires p[0] <= p[1];
     requires p[0] == x;
     ensures sorted_pair: sorted(p, 2) by {
-        execute();
-        unfold(sorted);
-        simp();
+        step_until(function.exit);
+        reveal(sorted(p, 2));
+        close();
     }
-    ensures counted: count_matches(p, 0, 1, x) == 1 by auto();
+    ensures counted: count_matches(p, 0, 1, x) == 1 by {
+        step_until(function.exit);
+        reveal(count_matches(p, 0, 1, x));
+        have (if old(p[0]) == x { 1 } else { 0 }) == 1 by close();
+        have to_integer(0 + (if old(p[0]) == x { 1 } else { 0 })) == 1 by {
+            rewrite((if old(p[0]) == x { 1 } else { 0 }), 1);
+            close();
+        }
+        close();
+    }
 }
 ```
 

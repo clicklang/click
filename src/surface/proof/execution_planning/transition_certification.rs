@@ -1,7 +1,6 @@
 use super::*;
 use crate::kernel::ExecutionFactSource;
 use crate::kernel::proof::{CheckedBranchSplit, CheckedBranchSplitError};
-use crate::surface::planning::proposition_search::PropositionSearch;
 
 /// Record only associations retained by the loop producer. Missing entries
 /// are normal when a break path does not retain an invariant at the exit.
@@ -20,61 +19,65 @@ pub(in crate::surface::proof) fn record_loop_exit_invariants(
             .items()
             .get(*index)
             .ok_or_else(|| ClickError::new("loop-exit invariant index exceeds declared clauses"))?;
-        let surface = surface_at_snapshot(item.proposition(), &exit_point)?;
+        let surface = surface_at_program_point(item.proposition(), &exit_point)?;
         presentation.record_lowering(&surface, target)?;
     }
     Ok(())
-}
-
-/// Carry source correspondence through the exact same checked transport
-/// sequence as the facts. Index only this output-sized collection; repeated
-/// declarations share the index entry and each keeps its own association.
-fn transport_loop_invariant_correspondence<'a>(
-    correspondence: &mut [(usize, Proposition)],
-    transports: impl Iterator<Item = (&'a Proposition, &'a Proposition)>,
-) {
-    let mut indices = BTreeMap::<Proposition, Vec<usize>>::new();
-    for (position, (_, proposition)) in correspondence.iter().enumerate() {
-        indices
-            .entry(proposition.clone())
-            .or_default()
-            .push(position);
-    }
-    for (source, target) in transports {
-        if let Some(mut positions) = indices.remove(source) {
-            match indices.entry(target.clone()) {
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(positions);
-                }
-                std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    // Move the smaller group when two facts converge. A long
-                    // transport chain must not revisit every duplicate clause
-                    // at every hop.
-                    if entry.get().len() < positions.len() {
-                        std::mem::swap(entry.get_mut(), &mut positions);
-                    }
-                    entry.get_mut().extend(positions);
-                }
-            }
-        }
-    }
-    for (target, positions) in indices {
-        for position in positions {
-            correspondence[position].1 = target.clone();
-        }
-    }
 }
 
 fn missing_prerequisite_error(
     message: impl Into<String>,
     obligation: &ProofObligation,
 ) -> ClickError {
-    let error = ClickError::new(message);
+    let error = ClickError::new(message).with_proof_refusal(crate::surface::ProofRefusal::Tactic);
     if obligation.is_assumable() {
         error
     } else {
         error.with_unresolved_requirement(obligation)
     }
+}
+
+fn reject_known_undefined_behavior<'a>(
+    obligations: &[ProofObligation],
+    facts: impl Fn(&ProofObligation) -> &'a PureFactContext,
+    context_label: &str,
+) -> Result<(), ClickError> {
+    if let Some(kind) = obligations
+        .iter()
+        .find_map(|obligation| obligation.known_undefined_behavior(facts(obligation)))
+    {
+        return Err(ClickError::new(format!(
+            "{context_label} produced {}{}",
+            crate::surface::diagnostics::describe_execution_safety_refusal(&kind),
+            crate::surface::diagnostics::describe_execution_statement_site()
+        ))
+        .with_kind(crate::surface::diagnostics::undefined_behavior_refusal_kind(&kind))
+        .with_proof_refusal(crate::surface::ProofRefusal::Tactic));
+    }
+    Ok(())
+}
+
+/// A live-view write can use the named goal, its symmetric form, or an exact
+/// indexed byte-span witness. Nearby separations are premises for the proof
+/// of the requirement, never candidates for execution to try.
+fn states_write_separation(proposition: &Proposition, facts: &PureFactContext) -> bool {
+    let _checking = crate::instrumentation::CheckingWorkScope::new("stated write separation", 1);
+    let Proposition::ResourceSeparate { left, right } = proposition else {
+        return false;
+    };
+    facts.contains_assumed_exact(proposition)
+        || facts.contains_assumed_exact(&Proposition::ResourceSeparate {
+            left: right.clone(),
+            right: left.clone(),
+        })
+        || facts.states_prepared_memory_separation(proposition)
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!(
+        "../../../scaling_tests/surface/proof/execution_planning/transition_certification/tests.rs"
+    );
 }
 
 /// What a probing `Fast` step met while [`probe_open_obligations`] ran.
@@ -84,6 +87,10 @@ pub(in crate::surface) struct OpenObligationProbe {
     pub(in crate::surface) recorded: Vec<UnresolvedRequirement>,
     /// The refusal each recorded requirement stood for, in the same order.
     pub(in crate::surface) refusals: Vec<ClickError>,
+    /// A lowering refusal which has no requirement for the planner to prove.
+    pub(in crate::surface) terminal_lowering_refusal: Option<ClickError>,
+    collect_step_requirements: bool,
+    collect_written_statement_domains: bool,
 }
 
 thread_local! {
@@ -91,12 +98,57 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+/// Presentation checks are observations, not execution steps. Their missing
+/// prerequisites must reject the candidate, never become debts of a surrounding
+/// step probe or let a candidate pass by deferring its prerequisites.
+pub(in crate::surface) fn without_open_obligation_probe<R>(operation: impl FnOnce() -> R) -> R {
+    struct Restore(Option<OpenObligationProbe>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            OPEN_OBLIGATION_PROBE.with(|probe| *probe.borrow_mut() = self.0.take());
+        }
+    }
+    let _restore = Restore(OPEN_OBLIGATION_PROBE.with(|probe| probe.borrow_mut().take()));
+    operation()
+}
+
 /// Runs `operation` with every `Fast` refusal that carries a structured
 /// requirement recorded instead of returned, and returns what the step met.
-/// What `operation` produces is a checked step only when nothing was
-/// recorded: otherwise it skipped the recorded obligations, so callers
-/// discard it and use only the list.
+/// With recorded obligations, a successful result is a conditional successor,
+/// not a checked step. A caller may retain it privately and publish it only
+/// after proving every recorded obligation against the original input state.
+/// It must never use the candidate's facts to discharge those obligations.
+/// Failed preparations have no successor to retain and are final refusals.
 pub(in crate::surface) fn probe_open_obligations<R>(
+    operation: impl FnOnce() -> R,
+) -> (R, OpenObligationProbe) {
+    probe_obligations(false, false, operation)
+}
+
+pub(in crate::surface) fn probe_step_obligations<R>(
+    operation: impl FnOnce() -> R,
+) -> (R, OpenObligationProbe) {
+    probe_obligations(true, false, operation)
+}
+
+pub(in crate::surface) fn probe_written_step_obligations<R>(
+    operation: impl FnOnce() -> R,
+) -> (R, OpenObligationProbe) {
+    probe_obligations(true, true, operation)
+}
+
+pub(in crate::surface) fn collecting_step_requirements() -> bool {
+    OPEN_OBLIGATION_PROBE.with(|probe| {
+        probe
+            .borrow()
+            .as_ref()
+            .is_some_and(|probe| probe.collect_step_requirements)
+    })
+}
+
+fn probe_obligations<R>(
+    collect_step_requirements: bool,
+    collect_written_statement_domains: bool,
     operation: impl FnOnce() -> R,
 ) -> (R, OpenObligationProbe) {
     struct Restore(Option<OpenObligationProbe>);
@@ -106,8 +158,13 @@ pub(in crate::surface) fn probe_open_obligations<R>(
             OPEN_OBLIGATION_PROBE.with(|probe| *probe.borrow_mut() = previous);
         }
     }
-    let previous = OPEN_OBLIGATION_PROBE
-        .with(|probe| probe.borrow_mut().replace(OpenObligationProbe::default()));
+    let previous = OPEN_OBLIGATION_PROBE.with(|probe| {
+        probe.borrow_mut().replace(OpenObligationProbe {
+            collect_step_requirements,
+            collect_written_statement_domains,
+            ..OpenObligationProbe::default()
+        })
+    });
     let restore = Restore(previous);
     let result = operation();
     let met = OPEN_OBLIGATION_PROBE
@@ -142,10 +199,19 @@ fn refuse_or_probe(
     }
 }
 
+/// Retains a terminal refusal across a lowering interface that returns text.
+pub(in crate::surface) fn record_terminal_lowering_refusal(error: ClickError) {
+    OPEN_OBLIGATION_PROBE.with(|probe| {
+        if let Some(probe) = probe.borrow_mut().as_mut() {
+            probe.terminal_lowering_refusal = Some(error);
+        }
+    });
+}
+
 /// Returns `error`, or, while open obligations are being probed, records its
 /// structured requirement and lets the tactic continue past it. A simple
 /// tactic other than `step` refuses a requirement it cannot close exactly
-/// through this, so a probe can collect them all for the implicit `auto`.
+/// through this, so a probe can collect them all for the implicit closer.
 pub(in crate::surface) fn refuse_or_record_open_obligation(
     error: ClickError,
 ) -> Result<(), ClickError> {
@@ -157,7 +223,7 @@ pub(in crate::surface) fn refuse_or_record_open_obligation(
 fn missing_condition_prerequisite_error(
     context_label: &str,
     obligation: &ProofObligation,
-    state: &CState,
+    state: &ExecutionState,
 ) -> ClickError {
     missing_prerequisite_error(
         format!(
@@ -176,14 +242,14 @@ fn missing_condition_prerequisite_error(
 
 fn proof_condition_runtime_error(
     context_label: &str,
-    error: &crate::kernel::CRuntimeError,
-    state: &CState,
-    function: Option<&syntax::C0Function>,
+    error: &crate::kernel::RuntimeError,
+    state: &ExecutionState,
+    function: Option<&crate::languages::interface::ImportedFunction>,
 ) -> ClickError {
     let (parameters, arguments) =
         crate::surface::diagnostics::local_naming_tables_with_source(state, function);
     let (detail, guidance) = match error {
-        crate::kernel::CRuntimeError::MissingResource { resource }
+        crate::kernel::RuntimeError::MissingResource { resource }
             if resource.memory_view_range().is_some() =>
         {
             let required =
@@ -193,7 +259,7 @@ fn proof_condition_runtime_error(
                 );
             (
                 format!("the read requires `{required}`, which is not available"),
-                " The condition's Boolean value does not need to be known in advance: `branch` can split on either value once the field can be read. Unfold the resource that exposes this field before `execute()`. If a read is valid only under a separate condition, establish that guard before executing the read.",
+                " The condition's Boolean value does not need to be known in advance: `branch` can split on either value once the field can be read. Unfold the resource that exposes this field before the step that reads it. If a read is valid only under a separate condition, establish that guard before executing the read.",
             )
         }
         _ => (
@@ -208,12 +274,13 @@ fn proof_condition_runtime_error(
         "{context_label} could not evaluate the C condition: {detail}.{guidance}"
     ))
     .with_kind(crate::surface::diagnostics::runtime_refusal_kind(error))
+    .with_proof_refusal(crate::surface::diagnostics::runtime_proof_refusal(error))
 }
 
 #[derive(Clone)]
 pub(in crate::surface::proof) struct CertifiedProofConditionTransition {
     pub(in crate::surface::proof) is_true: bool,
-    pub(in crate::surface::proof) pure_facts: ProofFacts,
+    pub(in crate::surface::proof) pure_facts: PureFactStore,
     pub(in crate::surface::proof) path_facts: Vec<Proposition>,
     pub(in crate::surface::proof) theorem: Theorem,
 }
@@ -226,27 +293,27 @@ pub(in crate::surface::proof) struct CertifiedProofConditionTransition {
 /// kernel-issued path facts, appended persistently to the shared ancestor.
 #[cfg(test)]
 pub(in crate::surface::proof) fn certified_proof_condition_transitions(
-    state: &CState,
-    pure_facts: &ProofFacts,
-    condition: &CExpression,
+    state: &ExecutionState,
+    pure_facts: &PureFactStore,
+    condition: &ProgramExpression,
     context_label: &str,
 ) -> Result<Vec<CertifiedProofConditionTransition>, ClickError> {
-    let branch = CStatement::If {
+    let branch = ProgramStatement::If {
         condition: condition.clone(),
-        then_branch: Box::new(CStatement::Skip),
-        else_branch: Box::new(CStatement::Skip),
+        then_branch: Box::new(ProgramStatement::Skip),
+        else_branch: Box::new(ProgramStatement::Skip),
     };
     certified_proof_condition_split(state, pure_facts, &branch, None, context_label, None)
         .map(|(_, transitions)| transitions)
 }
 
 pub(in crate::surface::proof) fn certified_proof_condition_split(
-    state: &CState,
-    pure_facts: &ProofFacts,
-    branch_statement: &CStatement,
-    continuation: Option<&CStatement>,
+    state: &ExecutionState,
+    pure_facts: &PureFactStore,
+    branch_statement: &ProgramStatement,
+    continuation: Option<&ProgramStatement>,
     context_label: &str,
-    function: Option<&syntax::C0Function>,
+    function: Option<&crate::languages::interface::ImportedFunction>,
 ) -> Result<(CheckedBranchSplit, Vec<CertifiedProofConditionTransition>), ClickError> {
     let split = CheckedBranchSplit::check(
         state.clone(),
@@ -285,8 +352,16 @@ pub(in crate::surface::proof) fn certified_proof_condition_split(
                 successor_facts = successor_facts.with_kernel_checked_fact(proposition.clone());
                 path_facts.push(proposition);
             }
+            reject_known_undefined_behavior(
+                path.obligations(),
+                |_| successor_facts.assumptions(),
+                context_label,
+            )?;
             for obligation in path.obligations() {
-                if !crate::surface::planning::proposition_search::holds_by_lookup_or_decision(successor_facts.assumptions(), obligation.proposition()) {
+                if !crate::kernel::proof::fact_reasoning::holds_by_lookup_or_decision(
+                    successor_facts.assumptions(),
+                    obligation.proposition(),
+                ) {
                     return Err(missing_condition_prerequisite_error(
                         context_label,
                         obligation,
@@ -295,24 +370,27 @@ pub(in crate::surface::proof) fn certified_proof_condition_split(
                 }
             }
             match path.outcome() {
-                CConditionOutcome::Value(is_true) => Ok(CertifiedProofConditionTransition {
+                ConditionOutcome::Value(is_true) => Ok(CertifiedProofConditionTransition {
                     is_true: *is_true,
                     pure_facts: successor_facts,
                     path_facts,
                     theorem: path.theorem().clone(),
                 }),
-                CConditionOutcome::UndefinedBehavior(kind) => Err(ClickError::new(format!(
-                    "{context_label} could not evaluate the C condition because it has undefined behavior: {}{}{}",
-                    kind.description(),
+                ConditionOutcome::UndefinedBehavior(kind) => Err(ClickError::new(format!(
+                    "{context_label} could not evaluate the C condition: {}{}{}",
+                    crate::surface::diagnostics::describe_execution_safety_refusal(kind),
                     crate::surface::diagnostics::describe_undefined_behavior_site(
                         state,
                         branch_statement,
                         pure_facts.assumptions(),
                         kind,
                     ),
-                    crate::surface::diagnostics::describe_c_statement_site()
-                ))),
-                CConditionOutcome::RuntimeError(error) => Err(proof_condition_runtime_error(
+                    crate::surface::diagnostics::describe_execution_statement_site()
+                ))
+                .with_reported_assertion_goal(kind.required_goal().cloned())
+                .with_kind(crate::surface::diagnostics::undefined_behavior_refusal_kind(kind))
+                .with_proof_refusal(crate::surface::ProofRefusal::Tactic)),
+                ConditionOutcome::RuntimeError(error) => Err(proof_condition_runtime_error(
                     context_label,
                     error,
                     state,
@@ -325,9 +403,9 @@ pub(in crate::surface::proof) fn certified_proof_condition_split(
 }
 
 pub(in crate::surface::proof) fn certified_condition_transitions(
-    state: &CState,
+    state: &ExecutionState,
     pure_facts: &PureFactList,
-    condition: &CExpression,
+    condition: &ProgramExpression,
     context_label: &str,
     prerequisite_policy: StatementPrerequisitePolicy,
     context: Option<&PureFactContext>,
@@ -344,7 +422,7 @@ pub(in crate::surface::proof) fn certified_condition_transitions(
         assumptions = assumptions.defer_non_exact_loadability_obligations();
         assumptions = assumptions.defer_non_exact_condition_reasoning();
     }
-    let evaluation = prove_symbolic_c_condition_evaluation(
+    let evaluation = prove_symbolic_program_condition_evaluation(
         state.clone(),
         condition.clone(),
         assumptions.clone(),
@@ -378,6 +456,9 @@ pub(in crate::surface::proof) fn certified_condition_transitions(
             let mut successor_facts = pure_facts.clone();
             successor_facts.extend(path.facts().iter().map(|fact| fact.proposition().clone()));
             let prerequisite_assumptions = match context {
+                // The checked step's presentation already extends the
+                // incoming proof graph with this outcome's facts.
+                _ if pure_facts.is_statement_view() => successor_facts.context(),
                 // The successor facts beyond `pure_facts` are the path's.
                 Some(context) => path
                     .facts()
@@ -391,44 +472,62 @@ pub(in crate::surface::proof) fn certified_condition_transitions(
                 // facts, so their context extends the one it carried.
                 None => successor_facts.context(),
             };
+            reject_known_undefined_behavior(
+                path.obligations(),
+                |_| &prerequisite_assumptions,
+                context_label,
+            )?;
             for obligation in path.obligations() {
                 match prerequisite_policy {
                     StatementPrerequisitePolicy::Exact => {
                         if exact_fact_is_available(obligation.proposition(), pure_facts)
                             || matches!(
                                 normalize_proposition(obligation.proposition()),
-                                SimpProposition::True
+                                NormalizedProposition::True
                             )
                         {
                         } else {
-                            return Err(missing_condition_prerequisite_error(context_label, obligation, state));
+                            return Err(missing_condition_prerequisite_error(
+                                context_label,
+                                obligation,
+                                state,
+                            )
+                            .with_kind(crate::surface::ClickErrorKind::Internal));
                         }
                     }
                     StatementPrerequisitePolicy::Retained | StatementPrerequisitePolicy::Fast => {
-                        if matches!(
-                            prerequisite_policy,
-                            StatementPrerequisitePolicy::Retained
-                        ) && source_backed_requirement_should_intercept(
-                            obligation,
-                            state.memory(),
-                        )? {
-                            return Err(missing_condition_prerequisite_error(context_label, obligation, state));
+                        if matches!(prerequisite_policy, StatementPrerequisitePolicy::Retained)
+                            && source_backed_requirement_should_intercept(
+                                obligation,
+                                state.memory(),
+                            )?
+                        {
+                            return Err(missing_condition_prerequisite_error(
+                                context_label,
+                                obligation,
+                                state,
+                            ));
                         }
                         if exact_fact_is_available(obligation.proposition(), pure_facts)
-                            || prerequisite_assumptions.states_required_goal(obligation.proposition())
+                            || prerequisite_assumptions
+                                .states_required_goal(obligation.proposition())
                         {
                         } else {
                             refuse_or_probe(
                                 prerequisite_policy,
-                                missing_condition_prerequisite_error(context_label, obligation, state),
+                                missing_condition_prerequisite_error(
+                                    context_label,
+                                    obligation,
+                                    state,
+                                ),
                             )?;
                         }
                     }
                 }
             }
-            match implication_body(path.theorem().proposition()) {
-                Proposition::CConditionEvaluates {
-                    outcome: CConditionOutcome::Value(is_true),
+            match path.theorem().execution_conclusion() {
+                Proposition::ProgramConditionEvaluates {
+                    outcome: ConditionOutcome::Value(is_true),
                     ..
                 } => Ok(CertifiedConditionTransition {
                     is_true: *is_true,
@@ -441,28 +540,33 @@ pub(in crate::surface::proof) fn certified_condition_transitions(
                         .collect(),
                     theorem: path.theorem().clone(),
                 }),
-                Proposition::CConditionEvaluates {
-                    outcome: CConditionOutcome::UndefinedBehavior(kind),
+                Proposition::ProgramConditionEvaluates {
+                    outcome: ConditionOutcome::UndefinedBehavior(kind),
                     ..
                 } => Err(ClickError::new(format!(
-                    "{context_label} produced undefined behavior while evaluating the condition: {}{}{}",
-                    kind.description(),
+                    "{context_label} refused while evaluating the condition: {}{}{}",
+                    crate::surface::diagnostics::describe_execution_safety_refusal(kind),
                     crate::surface::diagnostics::describe_undefined_behavior_condition_site(
                         state,
                         condition,
                         &assumptions,
                         kind,
                     ),
-                    crate::surface::diagnostics::describe_c_statement_site()
-                ))),
-                Proposition::CConditionEvaluates {
-                    outcome: CConditionOutcome::RuntimeError(error),
+                    crate::surface::diagnostics::describe_execution_statement_site()
+                ))
+                .with_reported_assertion_goal(kind.required_goal().cloned())
+                .with_kind(crate::surface::diagnostics::undefined_behavior_refusal_kind(kind))
+                .with_proof_refusal(crate::surface::ProofRefusal::Tactic)),
+                Proposition::ProgramConditionEvaluates {
+                    outcome: ConditionOutcome::RuntimeError(error),
                     ..
                 } => Err(ClickError::new(format!(
                     "{context_label} could not verify the C condition: {}{}",
                     crate::surface::diagnostics::describe_runtime_error_over_locals(error, state),
-                    crate::surface::diagnostics::describe_c_statement_site(),
-                )).with_kind(crate::surface::diagnostics::runtime_refusal_kind(error))),
+                    crate::surface::diagnostics::describe_execution_statement_site(),
+                ))
+                .with_kind(crate::surface::diagnostics::runtime_refusal_kind(error))
+                .with_proof_refusal(crate::surface::diagnostics::runtime_proof_refusal(error))),
                 proposition => Err(ClickError::new(format!(
                     "{context_label} saw unexpected condition theorem `{}`",
                     crate::surface::proof_diagnostics::render::render_proposition(proposition),
@@ -473,19 +577,20 @@ pub(in crate::surface::proof) fn certified_condition_transitions(
 }
 
 pub(in crate::surface) fn certified_statement_transitions(
-    state: &CState,
+    state: &ExecutionState,
     pure_facts: &PureFactList,
-    statement: &CStatement,
-    function_environment: &CExecutionEnvironment,
+    input: impl Into<crate::kernel::StatementProofInput>,
+    function_environment: &ExecutionEnvironment,
     predicate_environment: Option<&PredicateEnvironment>,
-    execution_semantics: CExecutionSemantics,
+    execution_semantics: ExecutionSemantics,
     context_label: &str,
     next_opaque_call: &mut u64,
     next_kernel_variable: &mut u64,
     prerequisite_policy: StatementPrerequisitePolicy,
-    fact_transport_policy: StatementFactTransportPolicy,
     context: Option<&PureFactContext>,
-) -> Result<(Vec<CertifiedStatementTransition>, Option<CVerifiedLoopRule>), ClickError> {
+) -> Result<(Vec<CertifiedStatementTransition>, Option<VerifiedLoopRule>), ClickError> {
+    let input = input.into();
+    let statement = input.statement();
     // A statement executed in a proof context sees that context as the
     // kernel already keeps it: incrementally indexed, shared by clone. The
     // slice then carries only the statement-local delta bookkeeping.
@@ -499,13 +604,25 @@ pub(in crate::surface) fn certified_statement_transitions(
     if matches!(prerequisite_policy, StatementPrerequisitePolicy::Exact) {
         assumptions = assumptions.defer_non_exact_condition_reasoning();
     }
+    if collecting_step_requirements() {
+        assumptions = assumptions.retaining_required_obligations();
+    }
+    let collect_written_statement_domains = OPEN_OBLIGATION_PROBE.with(|probe| {
+        probe
+            .borrow()
+            .as_ref()
+            .is_some_and(|probe| probe.collect_written_statement_domains)
+    });
+    if collect_written_statement_domains {
+        assumptions = assumptions.retaining_written_statement_domains();
+    }
     let mut budget = ExecutionBudget::continuing_from(*next_kernel_variable)
         .with_next_opaque_call(*next_opaque_call);
     let executed_under = assumptions.clone();
     let execute = || {
-        prove_symbolic_c_statement_verification_paths_with_environment_and_loop_rule_using_budget(
+        prove_symbolic_execution_statement_verification_paths_with_environment_and_loop_rule_using_budget(
             state.clone(),
-            statement.clone(),
+            input.clone(),
             assumptions,
             function_environment.clone(),
             execution_semantics,
@@ -525,8 +642,6 @@ pub(in crate::surface) fn certified_statement_transitions(
         predicate_environment,
         context_label,
         prerequisite_policy,
-        fact_transport_policy,
-        statement_contains_call(statement),
         context,
         &executed_under,
     )?;
@@ -534,20 +649,25 @@ pub(in crate::surface) fn certified_statement_transitions(
 }
 
 pub(in crate::surface::proof) fn certified_loop_exit_transitions_with_proven_phases(
-    state: &CState,
+    state: &ExecutionState,
     pure_facts: &PureFactList,
-    statement: &CStatement,
-    function_environment: &CExecutionEnvironment,
+    input: impl Into<crate::kernel::StatementProofInput>,
+    function_environment: &ExecutionEnvironment,
     predicate_environment: Option<&PredicateEnvironment>,
     context_label: &str,
     initialization_proven: bool,
     preservation_proven: bool,
-    final_exit_candidates: &[CLoopFinalExitCandidate],
-    break_exits: &[CLoopBreakExit],
-    return_exits: &[CLoopReturnExit],
+    final_exit_candidates: &[LoopFinalExitCandidate],
+    early_exits: &[LoopEarlyExit],
+    return_exits: &[LoopReturnExit],
+    back_edges: &[crate::kernel::LoopBackEdges],
+    otherwise: Option<&mut crate::kernel::LoopOtherwiseProof<'_>>,
+    exit_fact_scope: Option<&crate::kernel::LoopExitFactScope<'_>>,
     next_opaque_call: &mut u64,
     next_kernel_variable: &mut u64,
-) -> Result<(Vec<CertifiedStatementTransition>, Option<CVerifiedLoopRule>), ClickError> {
+) -> Result<(Vec<CertifiedStatementTransition>, Option<VerifiedLoopRule>), ClickError> {
+    let input = input.into();
+    let statement = input.statement();
     let assumptions = assumptions_from_propositions(pure_facts);
     let executed_under = assumptions.clone();
     let mut budget = ExecutionBudget::continuing_from(*next_kernel_variable)
@@ -555,18 +675,21 @@ pub(in crate::surface::proof) fn certified_loop_exit_transitions_with_proven_pha
     // Exit facts are retained behind shared slices, so these copies move one
     // handle per exit rather than cloning each exit's whole proposition list.
     crate::instrumentation::record_deterministic_work(
-        final_exit_candidates.len() + break_exits.len() + return_exits.len(),
+        final_exit_candidates.len() + early_exits.len() + return_exits.len(),
     );
-    let (execution, loop_rule) = prove_symbolic_c_loop_exit_with_proven_phases_using_budget(
+    let (execution, loop_rule) = prove_symbolic_loop_exit_with_proven_phases_using_budget(
         state.clone(),
-        statement.clone(),
+        input.clone(),
         assumptions,
         function_environment.clone(),
         initialization_proven,
         preservation_proven,
         final_exit_candidates.to_vec(),
-        break_exits.to_vec(),
+        early_exits.to_vec(),
         return_exits.to_vec(),
+        back_edges,
+        otherwise,
+        exit_fact_scope,
         &mut budget,
     );
     *next_opaque_call = budget.next_opaque_call();
@@ -581,77 +704,89 @@ pub(in crate::surface::proof) fn certified_loop_exit_transitions_with_proven_pha
         predicate_environment,
         context_label,
         StatementPrerequisitePolicy::Fast,
-        StatementFactTransportPolicy::Automatic,
-        statement_contains_call(statement),
         None,
         &executed_under,
     )
 }
 
-pub(in crate::surface::proof) fn statement_contains_call(statement: &CStatement) -> bool {
+pub(in crate::surface::proof) fn statement_contains_call(statement: &ProgramStatement) -> bool {
     match statement {
-        CStatement::CallAssign { .. } | CStatement::Call { .. } => true,
-        CStatement::Seq(statements) => statements
+        ProgramStatement::CallConstruct { .. }
+        | ProgramStatement::Call { .. }
+        | ProgramStatement::CallResult { .. } => true,
+        ProgramStatement::Seq(statements) => statements
             .iter()
             .any(|statement| statement_contains_call(statement)),
-        CStatement::TryCatchInt32 {
+        ProgramStatement::TryCatchInt32 {
             try_body, handler, ..
+        }
+        | ProgramStatement::UnwindCleanup {
+            body: try_body,
+            cleanup: handler,
         } => statement_contains_call(try_body) || statement_contains_call(handler),
-        CStatement::If {
+        ProgramStatement::If {
             then_branch,
             else_branch,
             ..
         } => statement_contains_call(then_branch) || statement_contains_call(else_branch),
-        CStatement::While { body, .. } => statement_contains_call(body),
-        CStatement::Switch { cases, .. } => {
+        ProgramStatement::Loop {
+            test: loop_test,
+            update,
+            body,
+            ..
+        } => {
+            let test = loop_test.source_region();
+            statement_contains_call(body)
+                || test
+                    .as_ref()
+                    .is_some_and(|test| statement_contains_call(&test.statement))
+                || update
+                    .as_ref()
+                    .is_some_and(|update| statement_contains_call(update))
+        }
+        ProgramStatement::Switch { cases, .. } => {
             cases.iter().any(|case| statement_contains_call(&case.body))
         }
-        CStatement::ForStep { step, .. } => statement_contains_call(step),
-        CStatement::Skip
-        | CStatement::EndScalarReference(_)
-        | CStatement::ScalarReferenceScope(_)
-        | CStatement::Break
-        | CStatement::Continue
-        | CStatement::Goto { .. }
-        | CStatement::Declare { .. }
-        | CStatement::DeclareAggregate { .. }
-        | CStatement::Assign { .. }
-        | CStatement::Assert { .. }
-        | CStatement::Throw(_)
-        | CStatement::Return(_)
-        | CStatement::Store { .. }
-        | CStatement::TypedStore { .. }
-        | CStatement::Update { .. } => false,
-        CStatement::HeapAllocate { .. }
-        | CStatement::HeapFree { .. }
-        | CStatement::CopyAggregate { .. }
-        | CStatement::InitializeScalarArray { .. }
-        | CStatement::EndAutomaticLifetimes { .. } => false,
+        ProgramStatement::ThrowOpaque(_)
+        | ProgramStatement::CreateClosure { .. }
+        | ProgramStatement::BuiltinConstantP { .. }
+        | ProgramStatement::Skip
+        | ProgramStatement::Break
+        | ProgramStatement::Continue
+        | ProgramStatement::Goto { .. }
+        | ProgramStatement::Declare { .. }
+        | ProgramStatement::DeclareAggregate { .. }
+        | ProgramStatement::Assign { .. }
+        | ProgramStatement::Assert { .. }
+        | ProgramStatement::StepValue { .. }
+        | ProgramStatement::LoopTest { .. }
+        | ProgramStatement::Throw(_)
+        | ProgramStatement::Return(_)
+        | ProgramStatement::Store { .. }
+        | ProgramStatement::TypedStore { .. }
+        | ProgramStatement::Update { .. } => false,
+        ProgramStatement::HeapAllocate { .. }
+        | ProgramStatement::HeapFree { .. }
+        | ProgramStatement::CopyAggregate { .. }
+        | ProgramStatement::InitializeScalarArray { .. }
+        | ProgramStatement::EndAutomaticLifetimes { .. } => false,
     }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn certified_transitions_from_execution(
-    execution: SymbolicCExecution,
-    state: &CState,
-    statement: &CStatement,
-    loop_rule: Option<CVerifiedLoopRule>,
+    execution: SymbolicExecution,
+    state: &ExecutionState,
+    statement: &ProgramStatement,
+    loop_rule: Option<VerifiedLoopRule>,
     pure_facts: &PureFactList,
-    environment: &CExecutionEnvironment,
+    environment: &ExecutionEnvironment,
     predicate_environment: Option<&PredicateEnvironment>,
     context_label: &str,
     prerequisite_policy: StatementPrerequisitePolicy,
-    fact_transport_policy: StatementFactTransportPolicy,
-    normalize_statement_facts_to_exit: bool,
     context: Option<&PureFactContext>,
     executed_under: &PureFactContext,
-) -> Result<(Vec<CertifiedStatementTransition>, Option<CVerifiedLoopRule>), ClickError> {
-    // Automatic transport asks for the facts' direct-transport context on
-    // most steps; building it before the successor lists are cloned from
-    // `pure_facts` lets each of them carry it to the next step.
-    if !matches!(fact_transport_policy, StatementFactTransportPolicy::None) {
-        pure_facts.direct_transport_context();
-    }
+) -> Result<(Vec<CertifiedStatementTransition>, Option<VerifiedLoopRule>), ClickError> {
     if let Some(limit) = execution.limit() {
         if matches!(limit, crate::kernel::ExecutionLimit::Deadline) {
             return Err(ClickError::new(format!(
@@ -666,7 +801,7 @@ fn certified_transitions_from_execution(
     }
     // `exact_facts_directly_conflict` against every listed fact, decided
     // through the list's conjunct index.
-    let feasible = |path: &&crate::kernel::SymbolicCExecutionPath| {
+    let feasible = |path: &&crate::kernel::SymbolicExecutionPath| {
         !path
             .facts()
             .iter()
@@ -678,9 +813,17 @@ fn certified_transitions_from_execution(
         .enumerate()
         .filter(|(_, path)| feasible(path))
         .map(|(path_index, path)| {
-            let mut loop_invariant_correspondence = loop_rule.as_ref()
+            let loop_invariant_correspondence = loop_rule.as_ref()
                 .map(|rule| rule.loop_invariant_correspondence(path_index).to_vec())
                 .unwrap_or_default();
+            let loop_iterations = loop_rule
+                .as_ref()
+                .and_then(|rule| rule.loop_iterations(path_index))
+                .map(|term| crate::kernel::KernelTermImport::default().integer(&term.clone().into()));
+            let loop_head = loop_rule
+                .as_ref()
+                .and_then(|rule| rule.loop_head_state(path_index))
+                .cloned();
             let mut successor_facts = pure_facts.clone();
             let statement_facts = path
                 .facts()
@@ -689,46 +832,11 @@ fn certified_transitions_from_execution(
                 .collect::<Vec<_>>();
             let statement_fact_sources = statement_facts.clone();
             successor_facts.extend(statement_facts.iter().cloned());
-            let mut execution_facts = path.execution_facts();
-            // The direct-transport context of the successor facts followed by
-            // the execution facts, built when a transport first asks for it:
-            // the context `pure_facts` carries, extended by this path's
-            // statement and execution facts as they stand here.
-            let transport_sources = statement_facts
-                .iter()
-                .cloned()
-                .chain(execution_facts.iter().map(|fact| fact.proposition().clone()))
-                .collect::<Vec<_>>();
-            let transport_assumptions = std::cell::OnceCell::new();
-            let transport_assumptions = || {
-                transport_assumptions.get_or_init(|| {
-                    let mut premises = Vec::new();
-                    for fact in &transport_sources {
-                        crate::kernel::proof::fact_reasoning::direct_fact_transport_premises(
-                            fact,
-                            &mut premises,
-                        );
-                    }
-                    crate::kernel::reasoning::path_facts::count_uncharged_context_entries(
-                        premises.len(),
-                    );
-                    // Uncharged with the list's own transport context; see
-                    // `PureFactList::direct_transport_context`.
-                    premises.into_iter().fold(
-                        if matches!(fact_transport_policy, StatementFactTransportPolicy::None) {
-                            // A checked simple step already executed under this
-                            // exact context. Reuse its indexed graph rather than
-                            // rebuilding every enclosing branch condition solely
-                            // to normalize the statement's own call facts.
-                            executed_under.clone()
-                        } else {
-                            pure_facts.direct_transport_context()
-                        },
-                        |context, fact| context.assume_proposition_uncharged(fact),
-                    )
-                })
-            };
+            let execution_facts = path.execution_facts();
             let prerequisite_assumptions = match context {
+                // The checked step's presentation already extends the
+                // incoming proof graph with this outcome's facts.
+                _ if pure_facts.is_statement_view() => successor_facts.context(),
                 Some(context) => statement_facts
                     .iter()
                     .fold(context.clone(), |assumptions, fact| {
@@ -745,26 +853,86 @@ fn certified_transitions_from_execution(
             // contract boundaries refuse with `FunctionContract`.
             let rejected_contract_call = matches!(
                 implication_body(path.theorem().proposition()),
-                Proposition::CStatementVerifies {
-                    outcome: CStatementOutcome::RuntimeError(
-                        crate::kernel::CRuntimeError::FunctionContract(_)
-                            | crate::kernel::CRuntimeError::UnsuppliedResourceValue(_)
-                            | crate::kernel::CRuntimeError::PendingCallObligations(_)
+                Proposition::ProgramStatementVerifies {
+                    outcome: StatementOutcome::RuntimeError(
+                        crate::kernel::RuntimeError::FunctionContract(_)
+                            | crate::kernel::RuntimeError::UnsuppliedResourceValue(_)
+                            | crate::kernel::RuntimeError::PendingCallObligations(_)
                     ),
                     ..
                 }
             );
+            // A precondition cannot cite a fact produced by the
+            // transition whose validity depends on that precondition.
+            let facts_for_obligation = |obligation: &ProofObligation| {
+                if obligation.requires_statement_entry() {
+                    executed_under
+                } else {
+                    &prerequisite_assumptions
+                }
+            };
+            reject_known_undefined_behavior(path.obligations(), facts_for_obligation, context_label)?;
             for obligation in path.obligations() {
+                let prerequisite_assumptions = facts_for_obligation(obligation);
                 let proposition = obligation.proposition();
+                let live_view_write = obligation.live_view_write_overlap();
+                // The call can ask for a different descriptor for the same
+                // physical byte spans. Check that entry fact before collecting
+                // an internal prerequisite whose descriptor may not raise.
+                // Keep collecting obligations already stated as written so
+                // explicit step proofs keep their existing obligation list.
+                if !rejected_contract_call
+                    && obligation.call_requirement_site().is_some()
+                    && live_view_write == Some(false)
+                    && !executed_under.contains_assumed_exact(proposition)
+                    && executed_under.states_prepared_memory_separation(proposition)
+                {
+                    continue;
+                }
+                // An allocation step can establish this exact separation
+                // before the temporary has a Surface name. Its predecessor
+                // fact is checked here, without opening a source proof.
+                let established_temporary_separation =
+                    matches!(proposition, Proposition::ResourceSeparate { left, .. }
+                        if matches!(left.as_ref(), crate::kernel::Resource::Memory(range)
+                            if matches!(&range.base().base,
+                                crate::kernel::AddressBase::AutomaticLocal { binding, .. }
+                                if binding.is_temporary())))
+                    && executed_under.contains_assumed_exact(proposition);
+                if collecting_step_requirements()
+                    && !obligation.is_assumable()
+                    && !established_temporary_separation
+                {
+                    let description = crate::surface::diagnostics::describe_proof_obligation_context(obligation);
+                    let message = match description {
+                        Some(description) if live_view_write == Some(true) => {
+                            format!("{context_label} cannot proceed: {description}")
+                        }
+                        Some(description) => format!("{context_label} requires an explicit prerequisite proof ({description})"),
+                        None => format!("{context_label} requires an explicit prerequisite proof"),
+                    };
+                    refuse_or_probe(prerequisite_policy, ClickError::new(format!(
+                        "{message}{}",
+                        crate::surface::diagnostics::describe_execution_statement_site()
+                    )).with_unresolved_requirement(obligation)
+                        .with_assertion_condition(
+                            crate::surface::proof::fact_reasoning::asserted_condition(proposition, statement),
+                        ))?;
+                    continue;
+                }
                 let derivation = match prerequisite_policy {
                     StatementPrerequisitePolicy::Exact => {
                         // An exact conjunct is also the availability the
                         // polarity-aware check below accepts.
                         if pure_facts.has_exact_conjunct(proposition)
                             || exact_fact_is_available(proposition, pure_facts)
-                            || directly_matching_separation_fact(proposition, pure_facts).is_some()
+                            || if live_view_write.is_some() {
+                                states_write_separation(proposition, executed_under)
+                            } else {
+                                directly_matching_separation_fact(proposition, pure_facts).is_some()
+                            }
                             || directly_covering_loadability_fact(proposition, pure_facts).is_some()
-                            || matches!(normalize_proposition(proposition), SimpProposition::True)
+                            || matches!(normalize_proposition(proposition), NormalizedProposition::True)
                         {
                             None
                         } else {
@@ -785,7 +953,7 @@ fn certified_transitions_from_execution(
                             ),
                                 ),
                                 obligation,
-                            ));
+                            ).with_kind(crate::surface::ClickErrorKind::Internal));
                         }
                     }
                     StatementPrerequisitePolicy::Retained | StatementPrerequisitePolicy::Fast => {
@@ -796,6 +964,7 @@ fn certified_transitions_from_execution(
                         // is what was searched beside it; list both, so a
                         // loop guard held in the delta is not left out.
                         let consulted_facts = || match context {
+                            _ if live_view_write.is_some() => Vec::new(),
                             Some(_) => {
                                 let mut facts = prerequisite_assumptions.pure_facts();
                                 facts.extend(pure_facts.iter().cloned());
@@ -806,26 +975,12 @@ fn certified_transitions_from_execution(
                         // A retained checked derivation over the context, or
                         // the exact structural rules the explicit law used (a
                         // listed premise covering a loadability, a matching
-                        // separation, an atomic derivation over the context).
+                        // separation).
                         // The bare prover verdict is not one of them: a
                         // required verification condition the kernel emitted
                         // -- a call precondition, most of them -- is
                         // discharged by evidence this side can check, never
                         // by a search whose answer nothing records.
-                        // Load names are not preserved across call-havoc and
-                        // store edges by path assumptions (see
-                        // `CMemoryDerivation`). A prerequisite naming a cell
-                        // whose load the assumption-free naming walk left
-                        // symbolic is checked in the form this context
-                        // decides: each such load is resolved along the
-                        // recorded memory DAG, crossing edges only where the
-                        // context proves the cell untouched.
-                        let resolved =
-                            crate::kernel::resolve_prerequisite_loads_along_memory_derivations(
-                                proposition,
-                                &prerequisite_assumptions,
-                            );
-                        let proposition = resolved.as_ref().unwrap_or(proposition);
                         if matches!(
                             prerequisite_policy,
                             StatementPrerequisitePolicy::Retained
@@ -862,40 +1017,23 @@ fn certified_transitions_from_execution(
                             || crate::kernel::proof::fact_reasoning::condition_bridged_fact_is_available_among(
                                 proposition,
                                 pure_facts,
-                                &prerequisite_assumptions,
+                                prerequisite_assumptions,
                             )
-                            || directly_matching_separation_fact(proposition, pure_facts).is_some()
+                            || if live_view_write.is_some() {
+                                states_write_separation(proposition, prerequisite_assumptions)
+                            } else {
+                                directly_matching_separation_fact(proposition, pure_facts).is_some()
+                            }
                             || directly_covering_loadability_fact(proposition, pure_facts).is_some()
-                            // Stable-view recovery requires the kernel to see
-                            // the precondition already proved. A probe must
-                            // retain even a trivially true pending clause so
-                            // implicit auto proves it at the pre-state, then
-                            // retries the call with that checked evidence.
-                            || (matches!(normalize_proposition(proposition), SimpProposition::True)
+                            // A rejected contract candidate must not erase its
+                            // pending clause merely because that clause is
+                            // trivially true. Preparation reports requirements
+                            // separately from whether a successor was produced.
+                            || (matches!(normalize_proposition(proposition), NormalizedProposition::True)
                                 && !(matches!(prerequisite_policy, StatementPrerequisitePolicy::Fast)
                                     && obligation.call_requirement_site().is_some()
                                     && rejected_contract_call))
-                            // Under `Fast` a step never searches the
-                            // context: the probe records the obligation and
-                            // the implicit `auto` proves it.
-                            || (!matches!(prerequisite_policy, StatementPrerequisitePolicy::Fast)
-                                && matches!(
-                                proposition,
-                                Proposition::CResourceContains { .. }
-                                    | Proposition::CResourceSeparate { .. }
-                                    | Proposition::CMemoryLoadable { .. }
-                            ) && prerequisite_assumptions
-                                .derive_atomic_proposition(proposition)
-                                .is_some()
-                                && {
-                                    // Reached only after every exact check
-                                    // above missed: a search over the context.
-                                    crate::instrumentation::record_hidden_prerequisite(
-                                        crate::instrumentation::HiddenPrerequisiteRoute::TacticSearch,
-                                        "step resource atomic derivation",
-                                    );
-                                    true
-                                })
+
                         {
                             None
                         } else {
@@ -943,9 +1081,13 @@ fn certified_transitions_from_execution(
                     prerequisite_derivations.push(derivation);
                 }
             }
-            let mut introduced_facts = statement_facts.clone();
-            let Proposition::CStatementVerifies {
-                state: statement_pre_state,
+            #[cfg(test)]
+            let _publication = crate::kernel::search::FastOperationScope::enter(
+                "statement result publication",
+            );
+            let introduced_facts = statement_facts.clone();
+            let Proposition::ProgramStatementVerifies {
+                state: _,
                 outcome,
                 ..
             } =
@@ -955,169 +1097,12 @@ fn certified_transitions_from_execution(
                     "{context_label} saw an unexpected execution theorem"
                 )));
             };
-            if let CStatementOutcome::Normal(post_state)
-            | CStatementOutcome::Return {
-                state: post_state, ..
-            } = outcome
+            if matches!(outcome, StatementOutcome::Normal(_) | StatementOutcome::Return { .. })
             {
-                // A compound source statement can produce a fact before its
-                // final internal state change. For example, a verified call
-                // produces postcondition facts before CallAssign stores the
-                // return value in a stack local. That intermediate snapshot
-                // has no source-level program point, so normalize facts
-                // produced by the statement itself to the statement exit as
-                // part of the statement step. Surface transports remain
-                // responsible only for facts that predated the statement.
+                // Publish the producer's facts at their original states.
+                // Extra current-state consequences belong to explicit proof or
+                // expandable search, not automatic statement-exit discovery.
                 let mut transported_facts = Vec::new();
-                let mut certified_transport_sources = Vec::new();
-                if normalize_statement_facts_to_exit {
-                    let mut normalization_sources = statement_facts.into_iter().collect::<Vec<_>>();
-                    for execution_fact in &execution_facts {
-                        if execution_fact.is_certified()
-                            && !pure_facts.has_exact_conjunct(execution_fact.proposition())
-                            && !normalization_sources.contains(execution_fact.proposition())
-                        {
-                            normalization_sources.push(execution_fact.proposition().clone());
-                        }
-                    }
-                    for fact in normalization_sources {
-                        let (theorem, frame_premises) = direct_transport_with_frame_premises(
-                            &fact,
-                            post_state.memory(),
-                            transport_assumptions(),
-                        );
-                        let Some(theorem) = theorem else {
-                            continue;
-                        };
-                        let (_, target) = crate::kernel::c_condition_fact_transport_parts(
-                            &theorem, &fact,
-                        )
-                        .expect("condition transport must retain its explicit source");
-                        if target == &fact {
-                            continue;
-                        }
-                        // A name-bearing source stays true after the step
-                        // (its cells are named by epoch); a later premise
-                        // may cite it at the statement entry. Keep it.
-                        if !crate::kernel::proposition_mentions_registered_load_variable(&fact) {
-                            successor_facts.remove_all(&fact);
-                        }
-                        if !successor_facts.contains(target) {
-                            successor_facts.push(target.clone());
-                        }
-                        if execution_facts.iter().any(|execution_fact| {
-                            execution_fact.is_certified() && execution_fact.proposition() == &fact
-                        }) && !certified_transport_sources.contains(&fact)
-                        {
-                            certified_transport_sources.push(fact.clone());
-                        }
-                        transported_facts.push(CertifiedFactTransport {
-                            source: fact,
-                            target: target.clone(),
-                            theorem,
-                            statement_local: true,
-                            frame_premises,
-                        });
-                    }
-                }
-                let statement_memory_changed =
-                    statement_pre_state.memory() != post_state.memory();
-
-                if !matches!(fact_transport_policy, StatementFactTransportPolicy::None)
-                    && statement_memory_changed
-                {
-                    // Only a fact the test below can accept is read; the
-                    // list keeps those apart, in its order.
-                    let automatic_sources = if normalize_statement_facts_to_exit {
-                        pure_facts.transport_candidates()
-                    } else {
-                        successor_facts.transport_candidates()
-                    };
-                    for fact in automatic_sources {
-                        if !c_condition_fact_has_memory(&fact)
-                            && !crate::kernel::proposition_mentions_registered_load_variable(&fact)
-                        {
-                            continue;
-                        }
-                        let statement_local =
-                            exact_fact_is_available(&fact, &statement_fact_sources);
-                        let (theorem, frame_premises) = match fact_transport_policy {
-                            StatementFactTransportPolicy::Automatic => {
-                                direct_transport_with_frame_premises(
-                                    &fact,
-                                    post_state.memory(),
-                                    transport_assumptions(),
-                                )
-                            }
-                            StatementFactTransportPolicy::None => unreachable!(),
-                        };
-                        let Some(theorem) = theorem else {
-                            continue;
-                        };
-                        let (_, target) = crate::kernel::c_condition_fact_transport_parts(
-                            &theorem, &fact,
-                        )
-                        .expect("condition transport must retain its explicit source");
-                        transported_facts.push(CertifiedFactTransport {
-                            source: fact,
-                            target: target.clone(),
-                            theorem,
-                            statement_local,
-                            frame_premises,
-                        });
-                    }
-                }
-                let mut transported_execution_facts = Vec::new();
-                for transport in &transported_facts {
-                    // A carried fact names its cells by content-addressed
-                    // epoch, so the pre-step form stays true after the
-                    // step: a later premise may cite either the entry
-                    // form (`at(statement(n).entry, ...)`) or the carried
-                    // one. Keep both.
-                    if crate::kernel::proposition_mentions_registered_load_variable(
-                        &transport.source,
-                    ) {
-                        if !successor_facts.contains(&transport.target) {
-                            successor_facts.push(transport.target.clone());
-                        }
-                    } else {
-                        successor_facts.replace_fact_in_place(
-                            &transport.source,
-                            &transport.target,
-                        );
-                    }
-                    // Every producer-side fact can be a premise of the
-                    // statement theorem, including an ordinary call bound.
-                    // Keep its exact snapshot alongside the transported
-                    // copy exposed at the source-statement exit. Replacing
-                    // an uncertified source loses the theorem's premise;
-                    // certification controls later publication, not whether
-                    // this statement may still need its original fact.
-                    transported_execution_facts.extend(
-                        execution_facts
-                            .iter()
-                            .filter(|fact| fact.proposition() == &transport.source)
-                            .map(|fact| {
-                                fact.clone().with_proposition(transport.target.clone())
-                            }),
-                    );
-                }
-                for transport in &transported_facts {
-                    replace_fact_in_place(
-                        &mut introduced_facts,
-                        &transport.source,
-                        &transport.target,
-                    );
-                }
-                transport_loop_invariant_correspondence(
-                    &mut loop_invariant_correspondence,
-                    transported_facts.iter().map(|transport| (&transport.source, &transport.target)),
-                );
-                for fact in transported_execution_facts {
-                    if !execution_facts.contains(&fact) {
-                        execution_facts.push(fact);
-                    }
-                }
                 for execution_fact in &execution_facts {
                     let (Some(source), Some(theorem)) = (
                         execution_fact.transport_source(),
@@ -1126,7 +1111,7 @@ fn certified_transitions_from_execution(
                         continue;
                     };
                     let Some((frame_premises, theorem_target)) =
-                        crate::kernel::c_condition_fact_transport_parts(theorem, source)
+                        crate::kernel::program_condition_fact_transport_parts(theorem, source)
                     else {
                         continue;
                     };
@@ -1144,22 +1129,19 @@ fn certified_transitions_from_execution(
                         transported_facts.push(transport);
                     }
                 }
-                let mut path_facts = path
+                let path_facts = path
                     .facts()
                     .iter()
                     .map(|fact| fact.proposition().clone())
                     .filter(|fact| statement_fact_sources.contains(fact))
                     .collect::<Vec<_>>();
-                for source in certified_transport_sources {
-                    if !path_facts.contains(&source) {
-                        path_facts.push(source);
-                    }
-                }
                 let generated_load_bindings =
                     generated_load_bindings_from_facts(&execution_facts);
                 let generated_load_source_events =
                     generated_load_source_events_from_facts(&execution_facts);
                 return Ok(CertifiedStatementTransition {
+                    native_step: Arc::new(path.clone()),
+                call_result: path.call_result().cloned().map(|value| RetainedProgramValue::from(value.into_value())),
                     theorem: path.theorem().clone(),
                     context: executed_under.clone(),
                     outcome: outcome.clone(),
@@ -1169,18 +1151,22 @@ fn certified_transitions_from_execution(
                     pure_facts: successor_facts,
                     introduced_facts,
                     loop_invariant_correspondence,
+                    loop_iterations: loop_iterations.clone(),
+                    loop_head: loop_head.clone(),
                     prerequisite_derivations,
                     planning_premises: Vec::new(),
                     fact_transports: transported_facts,
                     generated_load_bindings,
                     generated_load_source_events,
-                    loan_evidence: path.loan_evidence().clone(),
+                    borrow_evidence: path.borrow_evidence().clone(),
                 });
             }
             let generated_load_bindings = generated_load_bindings_from_facts(&execution_facts);
             let generated_load_source_events =
                 generated_load_source_events_from_facts(&execution_facts);
             Ok(CertifiedStatementTransition {
+                    native_step: Arc::new(path.clone()),
+                call_result: path.call_result().cloned().map(|value| RetainedProgramValue::from(value.into_value())),
                 theorem: path.theorem().clone(),
                 context: executed_under.clone(),
                 outcome: outcome.clone(),
@@ -1195,12 +1181,14 @@ fn certified_transitions_from_execution(
                 pure_facts: successor_facts,
                 introduced_facts,
                 loop_invariant_correspondence,
+                loop_iterations,
+                loop_head,
                 prerequisite_derivations,
                 planning_premises: Vec::new(),
                 fact_transports: Vec::new(),
                 generated_load_bindings,
                 generated_load_source_events,
-                loan_evidence: path.loan_evidence().clone(),
+                borrow_evidence: path.borrow_evidence().clone(),
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -1227,17 +1215,20 @@ fn generated_load_bindings_from_facts(
         let next = match bindings.get(&variable) {
             Some(crate::kernel::GeneratedLoadBinding::Ambiguous { .. }) => continue,
             Some(crate::kernel::GeneratedLoadBinding::Exact {
-                snapshot,
+                retained_state,
                 pointer,
                 load,
                 ..
             }) => match binding {
                 crate::kernel::GeneratedLoadBinding::Exact {
-                    snapshot: next_snapshot,
+                    retained_state: next_state,
                     pointer: next_pointer,
                     load: next_load,
                     ..
-                } if snapshot == next_snapshot && pointer == next_pointer && load == next_load => {
+                } if retained_state == next_state
+                    && pointer == next_pointer
+                    && load == next_load =>
+                {
                     continue;
                 }
                 _ => crate::kernel::GeneratedLoadBinding::Ambiguous { variable },
@@ -1259,90 +1250,24 @@ fn generated_load_source_events_from_facts(
         .collect()
 }
 
-/// Replaces a transported fact's source with its target at the source's
-/// position: downstream premise selection is order-sensitive, so rewriting
-/// must not reorder the working set. Keep the by-value proposition handling
-/// out of the shared transition dispatcher; the expansion small-stack
-/// regression pins that boundary.
-#[inline(never)]
-fn replace_fact_in_place(facts: &mut Vec<Proposition>, source: &Proposition, target: &Proposition) {
-    if let Some(position) = facts.iter().position(|fact| fact == source) {
-        if facts.contains(target) {
-            facts.remove(position);
-        } else {
-            facts[position] = target.clone();
-        }
-    } else if !facts.contains(target) {
-        facts.push(target.clone());
-    }
-}
-
-/// Direct transport of one fact across the statement effect, together with
-/// the exact facts its bounded frame check consumed (recorded so check
-/// frames the fact from the same evidence). The source fact itself is not a
-/// frame premise.
-fn direct_transport_with_frame_premises(
-    fact: &Proposition,
-    after: &crate::kernel::CMemory,
-    assumptions: &PureFactContext,
-) -> (Option<Theorem>, Vec<Proposition>) {
-    let Some(theorem) = prove_c_condition_fact_direct_transport(fact, after, assumptions) else {
-        return (None, Vec::new());
-    };
-    let Some((premises, _)) = crate::kernel::c_condition_fact_transport_parts(&theorem, fact)
-    else {
-        return (None, Vec::new());
-    };
-    let frame_premises = premises
-        .into_iter()
-        .filter(|premise| assumptions.proves_exact(premise))
-        .cloned()
-        .collect();
-    (Some(theorem), frame_premises)
-}
-
 #[cfg(test)]
 mod condition_transition_tests {
     use super::*;
-    use crate::kernel::{CRuntimeError, c_load, c_variable};
-
-    fn named_fact(name: &str) -> Proposition {
-        Proposition::Predicate {
-            name: name.to_owned(),
-            arguments: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn loop_invariant_correspondence_follows_checked_transport_chains() {
-        let old = named_fact("old");
-        let middle = named_fact("middle");
-        let new = named_fact("new");
-        let sibling = named_fact("sibling");
-        let mut correspondence = vec![
-            (0, old.clone()),
-            (2, old.clone()),
-            (4, middle.clone()),
-            (5, sibling.clone()),
-        ];
-        let transports = [(&old, &middle), (&middle, &new), (&new, &new)];
-        transport_loop_invariant_correspondence(&mut correspondence, transports.into_iter());
-        assert_eq!(
-            correspondence,
-            [(0, new.clone()), (2, new.clone()), (4, new), (5, sibling)]
-        );
-    }
+    use crate::kernel::RuntimeError;
+    use crate::surface::tests::raw_machine_comparison;
 
     #[test]
     fn condition_transition_still_checks_execution_obligations() {
-        let state = CState::new().with_local(
+        let state = ExecutionState::new().with_local(
             "p",
-            CValue::pointer(Pointer {
-                block: "havoc:condition-obligation".into(),
-                offset: PointerOffsetTerm::Constant(0),
-            }),
+            ProgramValue::pointer(Address::new(
+                "havoc:condition-obligation".into(),
+                AddressOffset::constant(0),
+            )),
         );
-        let condition = c_load(c_variable("p"));
+        let condition = crate::kernel::program_expression::load(
+            crate::kernel::program_expression::variable("p"),
+        );
 
         let error = match certified_condition_transitions(
             &state,
@@ -1366,20 +1291,17 @@ mod condition_transition_tests {
 
     #[test]
     fn generated_load_binding_collection_tombstones_conflicting_keys() {
-        let memory = crate::kernel::intern_c_memory(CMemory::new());
-        let pointer = Pointer {
-            block: PointerBlock::ExternalArgument,
-            offset: PointerOffsetTerm::Constant(0),
-        };
-        let load = |pointer: Pointer| {
-            Bitvector32Term::MemoryLoad(
-                memory.clone(),
+        let memory = crate::kernel::intern_memory(SymbolicMemory::new());
+        let pointer = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+        let load = |pointer: Address| {
+            OldMachineTerm::read_named(
+                crate::kernel::ProgramPoint::at(&memory),
                 Box::new(pointer),
-                crate::kernel::LoadKind::Bits32,
+                crate::kernel::LoadKind::Int32,
             )
         };
         let variable = Variable(0xfeed);
-        let producer_fact = |pointer: Pointer| {
+        let producer_fact = |pointer: Address| {
             let mut facts = crate::kernel::ExecutionFacts::new();
             crate::kernel::record_load_variable_defining_fact(variable, load(pointer), &mut facts);
             facts.pop().expect("producer emits defining fact")
@@ -1394,14 +1316,14 @@ mod condition_transition_tests {
         ));
 
         let conflicting = generated_load_bindings_from_facts(&[
-            producer_fact(Pointer {
-                block: PointerBlock::ExternalArgument,
-                offset: PointerOffsetTerm::Constant(0),
-            }),
-            producer_fact(Pointer {
-                block: PointerBlock::ExternalArgument,
-                offset: PointerOffsetTerm::Constant(4),
-            }),
+            producer_fact(Address::new(
+                AddressBase::ExternalArgument,
+                AddressOffset::constant(0),
+            )),
+            producer_fact(Address::new(
+                AddressBase::ExternalArgument,
+                AddressOffset::constant(4),
+            )),
         ]);
         assert!(matches!(
             conflicting.as_slice(),
@@ -1412,11 +1334,8 @@ mod condition_transition_tests {
     }
 
     #[test]
-    fn real_load_execution_publishes_producer_binding_on_transition() {
-        let pointer = Pointer {
-            block: PointerBlock::ExternalArgument,
-            offset: PointerOffsetTerm::Constant(0),
-        };
+    fn real_scalar_load_transition_retains_its_read_without_a_binding() {
+        let pointer = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
         let parsed = crate::languages::c::syntax::parse_functions_for_source(
             r#"
             struct owner { int32 len; };
@@ -1428,13 +1347,16 @@ mod condition_transition_tests {
         )
         .expect("field getter should parse with source identity");
         let statement = parsed[0].body_kernel_statement();
-        let state = CState::new()
-            .with_local("owner", CValue::pointer(pointer.clone()))
+        let state = ExecutionState::new()
+            .with_local(
+                parsed[0].parameters()[0].binding_name(),
+                ProgramValue::pointer(pointer.clone()),
+            )
             .with_resource_context(ResourceContext::new().unchecked_with_fact(
-                CResourceFact::own_memory(CMemoryRange::new(
+                ResourceFact::own_memory(MemoryRange::new(
                     pointer.clone(),
-                    Bitvector32Term::Constant(0),
-                    Bitvector32Term::Constant(1),
+                    OldMachineTerm::constant(0),
+                    OldMachineTerm::constant(1),
                 )),
             ));
         let mut next_opaque_call = 0;
@@ -1443,37 +1365,24 @@ mod condition_transition_tests {
             &state,
             &PureFactList::default(),
             &statement,
-            &CExecutionEnvironment::new(),
+            &ExecutionEnvironment::new(),
             None,
-            CExecutionSemantics::APPLY_VERIFIED_RULES,
+            ExecutionSemantics::APPLY_VERIFIED_RULES,
             "real load transition test",
             &mut next_opaque_call,
             &mut next_kernel_variable,
             StatementPrerequisitePolicy::Fast,
-            StatementFactTransportPolicy::None,
             None,
         )
         .expect("a symbolic external load should produce a checked transition");
         let [transition] = transitions.as_slice() else {
             panic!("expected one load transition: {transitions:?}");
         };
-        assert!(matches!(
-            transition.generated_load_bindings.as_slice(),
-            [crate::kernel::GeneratedLoadBinding::Exact {
-                pointer: recorded_pointer,
-                ..
-            }] if recorded_pointer == &pointer
-        ));
-        assert!(matches!(
-            transition.generated_load_source_events.as_slice(),
-            [event] if event.source().occurrence == 0
-                && event.source().owner.source_unit.as_ref() == "owner_len.c"
-                && event.source().owner.function.as_ref() == "owner_len"
-        ));
-        assert!(matches!(
-            transition.outcome,
-            CStatementOutcome::Return { .. }
-        ));
+        assert!(transition.generated_load_bindings.is_empty());
+        assert!(transition.generated_load_source_events.is_empty());
+        assert!(matches!(&transition.outcome,
+            StatementOutcome::Return { value, .. }
+                if matches!(value.native().as_ref(), ProgramValue::Int32(word) if word.operand_view().written_read_parts().is_some_and(|(_, at, kind)| *at == pointer && kind == crate::kernel::LoadKind::Int32))));
 
         // Feed the producer-issued transition metadata through the same
         // persistent presentation store used by the execution cursor. This
@@ -1482,7 +1391,7 @@ mod condition_transition_tests {
         let mut execution = ExecutionProofState::at_entry(
             state,
             ExecutionFrontier::default(),
-            RecordedSnapshots::new(),
+            RecordedStates::new(),
             SurfacePropositionMap::default(),
             PersistentSequence::default(),
         );
@@ -1492,27 +1401,24 @@ mod condition_transition_tests {
         execution
             .presentation
             .record_generated_load_source_events(&transition.generated_load_source_events);
-        assert_eq!(execution.presentation.generated_load_bindings.len(), 1);
+        assert_eq!(execution.presentation.generated_load_bindings.len(), 0);
         assert_eq!(
             execution.presentation.generated_load_binding_events.len(),
-            1
+            0
         );
         assert_eq!(
             execution
                 .presentation
                 .generated_load_source_resolutions
                 .len(),
-            1
+            0
         );
-        assert_eq!(execution.presentation.generated_load_source_events.len(), 1);
+        assert_eq!(execution.presentation.generated_load_source_events.len(), 0);
     }
 
     #[test]
-    fn parsed_compound_field_update_publishes_its_implicit_read_source() {
-        let pointer = Pointer {
-            block: PointerBlock::ExternalArgument,
-            offset: PointerOffsetTerm::Constant(0),
-        };
+    fn parsed_compound_field_update_retains_its_structural_read() {
+        let pointer = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
         let parsed = crate::languages::c::syntax::parse_functions_for_source(
             r#"
             struct counter { uint32 value; };
@@ -1523,34 +1429,17 @@ mod condition_transition_tests {
             "bump.c",
         )
         .expect("compound field update should parse with source identity");
-        fn update_source_occurrence(statement: &crate::languages::c::syntax::C0Statement) -> u32 {
-            match statement {
-                crate::languages::c::syntax::C0Statement::Update { target, .. } => target
-                    .field_source_id()
-                    .expect("the parsed update target should retain source identity")
-                    .occurrence(),
-                crate::languages::c::syntax::C0Statement::Seq(first, second) => {
-                    if matches!(
-                        first.as_ref(),
-                        crate::languages::c::syntax::C0Statement::Update { .. }
-                    ) {
-                        update_source_occurrence(first)
-                    } else {
-                        update_source_occurrence(second)
-                    }
-                }
-                _ => panic!("expected the function body to contain an update"),
-            }
-        }
-        let expected_occurrence = update_source_occurrence(parsed[0].body());
         let statement = parsed[0].body_kernel_statement();
-        let state = CState::new()
-            .with_local("counter", CValue::pointer(pointer.clone()))
+        let state = ExecutionState::new()
+            .with_local(
+                parsed[0].parameters()[0].binding_name(),
+                ProgramValue::pointer(pointer.clone()),
+            )
             .with_resource_context(ResourceContext::new().unchecked_with_fact(
-                CResourceFact::own_memory(CMemoryRange::new(
+                ResourceFact::own_memory(MemoryRange::new(
                     pointer.clone(),
-                    Bitvector32Term::Constant(0),
-                    Bitvector32Term::Constant(1),
+                    OldMachineTerm::constant(0),
+                    OldMachineTerm::constant(1),
                 )),
             ));
         let mut next_opaque_call = 0;
@@ -1559,50 +1448,54 @@ mod condition_transition_tests {
             &state,
             &PureFactList::default(),
             &statement,
-            &CExecutionEnvironment::new(),
+            &ExecutionEnvironment::new(),
             None,
-            CExecutionSemantics::APPLY_VERIFIED_RULES,
+            ExecutionSemantics::APPLY_VERIFIED_RULES,
             "compound field update source-event test",
             &mut next_opaque_call,
             &mut next_kernel_variable,
             StatementPrerequisitePolicy::Fast,
-            StatementFactTransportPolicy::None,
             None,
         )
         .expect("an owned unsigned field update should produce a checked transition");
         let [transition] = transitions.as_slice() else {
             panic!("expected one field-update transition: {transitions:?}");
         };
-        assert!(
-            matches!(
-            transition.generated_load_source_events.as_slice(),
-            [event] if event.source().occurrence == expected_occurrence
-                    && event.source().owner.source_unit.as_ref() == "bump.c"
-                    && event.source().owner.function.as_ref() == "bump"
-                    && matches!(
-                        event.binding(),
-                        crate::kernel::GeneratedLoadBinding::Exact {
-                            pointer: recorded_pointer,
-                            ..
-                        } if recorded_pointer == &pointer
-                    )
-            ),
-            "{:#?}",
-            transition.generated_load_source_events
-        );
+        assert!(transition.generated_load_source_events.is_empty());
+        let after = match &transition.outcome {
+            StatementOutcome::Normal(after) | StatementOutcome::Return { state: after, .. } => {
+                after
+            }
+            other => panic!("completed update: {other:?}"),
+        };
+        let ExpressionOutcome::Value(ProgramValue::UInt32(value)) = after.memory().load(&pointer)
+        else {
+            panic!("unsigned field");
+        };
+        assert!(crate::kernel::proposition_mentions_scalar_read(
+            &Proposition::condition_is(
+                raw_machine_comparison(
+                    crate::kernel::MachineIntegerType::UInt32,
+                    crate::kernel::CompareRelation::Equal,
+                    &value.export_written_word().unwrap(),
+                    &OldMachineTerm::constant(0)
+                ),
+                true
+            )
+        ));
     }
 
     #[test]
     fn failed_typed_load_publishes_no_source_event() {
-        let statement = CStatement::Return(CExpression::TypedLoad {
-            pointer: Box::new(CExpression::Value(CValue::Int32(
-                Bitvector32Term::Constant(7),
+        let statement = ProgramStatement::Return(ProgramExpression::TypedLoad {
+            pointer: Box::new(ProgramExpression::value(crate::kernel::int32(
+                OldMachineTerm::constant(7),
             ))),
-            value_type: CType::Int32,
+            value_type: ProgramType::Int32,
             volatile: false,
             pointee_constant: false,
             access_class: None,
-            source: crate::kernel::CExpressionLoadSource::new(crate::kernel::LoadSourceId {
+            source: crate::kernel::ExpressionLoadSource::new(crate::kernel::LoadSourceId {
                 owner: crate::kernel::LoadSourceOwnerId {
                     source_unit: std::sync::Arc::from("bad.c"),
                     function: std::sync::Arc::from("bad"),
@@ -1614,17 +1507,16 @@ mod condition_transition_tests {
         let mut next_opaque_call = 0;
         let mut next_kernel_variable = 0;
         let (transitions, _) = certified_statement_transitions(
-            &CState::new(),
+            &ExecutionState::new(),
             &PureFactList::default(),
             &statement,
-            &CExecutionEnvironment::new(),
+            &ExecutionEnvironment::new(),
             None,
-            CExecutionSemantics::APPLY_VERIFIED_RULES,
+            ExecutionSemantics::APPLY_VERIFIED_RULES,
             "failed load source-event test",
             &mut next_opaque_call,
             &mut next_kernel_variable,
             StatementPrerequisitePolicy::Fast,
-            StatementFactTransportPolicy::None,
             None,
         )
         .expect("a runtime type error should remain an explicit transition outcome");
@@ -1633,7 +1525,7 @@ mod condition_transition_tests {
         };
         assert!(matches!(
             transition.outcome,
-            CStatementOutcome::RuntimeError(CRuntimeError::TypeMismatch)
+            StatementOutcome::RuntimeError(RuntimeError::TypeMismatch)
         ));
         assert!(transition.generated_load_source_events.is_empty());
     }
@@ -1641,12 +1533,12 @@ mod condition_transition_tests {
     #[test]
     fn typed_load_source_metadata_is_semantically_neutral() {
         use std::collections::HashSet;
-        let pointer = CExpression::Value(CValue::pointer(Pointer {
-            block: PointerBlock::ExternalArgument,
-            offset: PointerOffsetTerm::Constant(8),
-        }));
+        let pointer = ProgramExpression::value(ProgramValue::pointer(Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::constant(8),
+        )));
         let source = |occurrence| {
-            crate::kernel::CExpressionLoadSource::new(crate::kernel::LoadSourceId {
+            crate::kernel::ExpressionLoadSource::new(crate::kernel::LoadSourceId {
                 owner: crate::kernel::LoadSourceOwnerId {
                     source_unit: std::sync::Arc::from("f.c"),
                     function: std::sync::Arc::from("f"),
@@ -1655,17 +1547,17 @@ mod condition_transition_tests {
                 reference_access: None,
             })
         };
-        let first = CExpression::TypedLoad {
+        let first = ProgramExpression::TypedLoad {
             pointer: Box::new(pointer.clone()),
-            value_type: CType::Int32,
+            value_type: ProgramType::Int32,
             volatile: false,
             pointee_constant: false,
             access_class: None,
             source: source(0),
         };
-        let second = CExpression::TypedLoad {
+        let second = ProgramExpression::TypedLoad {
             pointer: Box::new(pointer),
-            value_type: CType::Int32,
+            value_type: ProgramType::Int32,
             volatile: false,
             pointee_constant: false,
             access_class: None,

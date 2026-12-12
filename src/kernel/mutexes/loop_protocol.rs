@@ -2,15 +2,15 @@
 //!
 //! The loop rule checks resource custody at entry and every backedge. This
 //! module changes only protocol metadata; neither abstraction nor resolving
-//! its heldness creates an owned guard. Payloads and loan-backed guards are
+//! its heldness creates an owned guard. Payloads and borrow-backed guards are
 //! deliberately excluded until the loop rule can account for their custody.
 use super::*;
 
 pub(in crate::kernel) fn abstract_loop_mutex(
-    state: &CState,
-    mutex: &Pointer,
-    held: ConditionTerm,
-) -> Result<CState, String> {
+    state: &ExecutionState,
+    mutex: &Address,
+    held: impl Into<StoredConditionTerm>,
+) -> Result<ExecutionState, String> {
     if state.preserves_mutex_protocols {
         return Err("loop mutex abstraction requires a concrete initialization".into());
     }
@@ -39,7 +39,7 @@ pub(in crate::kernel) fn abstract_loop_mutex(
         MutexEntry::ConditionalLoop {
             initialization,
             epoch,
-            held,
+            held: held.into(),
         },
     ));
     Ok(result)
@@ -68,7 +68,7 @@ impl MutexContext {
     /// altering resources. Unlock still requires the exact owned guard atom.
     pub(super) fn materialize_loop_mutex(
         &self,
-        mutex: &Pointer,
+        mutex: &Address,
         assumptions: &PureFactContext,
     ) -> Result<Option<Self>, MutexTransitionError> {
         let Some(ledger) = &self.state.mutex_ledger else {
@@ -82,7 +82,7 @@ impl MutexContext {
         else {
             return Ok(None);
         };
-        let held = crate::kernel::loops::condition_is_decided(assumptions, held).ok_or(
+        let held = crate::kernel::loops::stored_condition_is_decided(assumptions, held).ok_or(
             MutexTransitionError::Refusal(
                 "Requires the loop resource to determine whether the mutex is held",
             ),
@@ -106,23 +106,23 @@ impl MutexContext {
         state.mutex_ledger = Some(ledger.with_inserted(mutex.clone(), entry));
         Ok(Some(Self {
             state,
-            runtime_loan_transition: None,
+            runtime_borrow_transition: None,
         }))
     }
 }
 
 impl MutexLedger {
-    pub(in crate::kernel) fn is_loop_abstract(&self, mutex: &Pointer) -> bool {
+    pub(in crate::kernel) fn is_loop_abstract(&self, mutex: &Address) -> bool {
         matches!(self.get(mutex), Some(MutexEntry::ConditionalLoop { .. }))
     }
 
     /// The caller has independently checked that each listed mutex's returned
     /// loop resource accounts for its actual heldness. All other entries keep
-    /// the strict protocol comparison, including acquisition and loan identity.
+    /// the strict protocol comparison, including acquisition and borrow identity.
     pub(in crate::kernel) fn check_loop_protocol_state_since(
         &self,
         next: &Self,
-        checked_mutexes: &[Pointer],
+        checked_mutexes: &[Address],
     ) -> Result<(), MutexProtocolMismatch> {
         let mut compared = next.clone();
         let mut seen = std::collections::BTreeSet::new();
@@ -151,25 +151,30 @@ impl MutexLedger {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{Bitvector32Term, PointerOffsetTerm, Variable};
+    use crate::kernel::{AddressOffset, OldMachineTerm, Variable};
 
-    fn mutex(index: usize) -> Pointer {
-        Pointer {
-            block: format!("loop-mutex-{index}").into(),
-            offset: PointerOffsetTerm::Constant(0),
-        }
+    fn mutex(index: usize) -> Address {
+        Address::new(
+            format!("loop-mutex-{index}").into(),
+            AddressOffset::constant(0),
+        )
     }
-    fn initialized(address: &Pointer) -> MutexContext {
-        MutexContext::new(CState::new())
+    fn initialized(address: &Address) -> MutexContext {
+        MutexContext::new(ExecutionState::new())
             .initialize_empty(address.clone(), 40)
             .unwrap()
     }
-    fn abstracted(context: &MutexContext, address: &Pointer, held: bool) -> MutexContext {
+    fn abstracted(context: &MutexContext, address: &Address, held: bool) -> MutexContext {
         MutexContext::new(
-            abstract_loop_mutex(context.state(), address, ConditionTerm::Constant(held)).unwrap(),
+            abstract_loop_mutex(
+                context.state(),
+                address,
+                crate::kernel::StoredConditionTerm::constant(held),
+            )
+            .unwrap(),
         )
     }
-    fn reveal_guard(context: &MutexContext, address: &Pointer) -> MutexContext {
+    fn reveal_guard(context: &MutexContext, address: &Address) -> MutexContext {
         let mut state = context.state().clone();
         let guard = state
             .mutex_ledger
@@ -226,7 +231,7 @@ mod tests {
         let address = mutex(0);
         let concrete = initialized(&address);
         let condition =
-            ConditionTerm::signed_less_than(Bitvector32Term::Variable(Variable(999)), 0u32.into());
+            StoredConditionTerm::signed_less_than(OldMachineTerm::var(Variable(999)), 0u32.into());
         let head =
             MutexContext::new(abstract_loop_mutex(concrete.state(), &address, condition).unwrap());
         let assumptions = PureFactContext::new();
@@ -314,18 +319,29 @@ mod tests {
     }
 
     #[test]
-    fn loop_abstraction_requires_owned_lifetime_and_no_loan_hold() {
+    fn loop_abstraction_requires_owned_lifetime_and_no_borrow_hold() {
         let address = mutex(0);
         let context = initialized(&address);
-        let (loaned, usage) = context.lend_use(&address, &PureFactContext::new()).unwrap();
+        let (with_active_borrow, usage) =
+            context.lend_use(&address, &PureFactContext::new()).unwrap();
         assert!(
-            abstract_loop_mutex(loaned.state(), &address, ConditionTerm::Constant(false)).is_err()
+            abstract_loop_mutex(
+                with_active_borrow.state(),
+                &address,
+                crate::kernel::StoredConditionTerm::constant(false)
+            )
+            .is_err()
         );
-        let (held, _) = loaned
+        let (held, _) = with_active_borrow
             .acquire_using(&address, usage.usage, &PureFactContext::new())
             .unwrap();
         assert!(
-            abstract_loop_mutex(held.state(), &address, ConditionTerm::Constant(true)).is_err()
+            abstract_loop_mutex(
+                held.state(),
+                &address,
+                crate::kernel::StoredConditionTerm::constant(true)
+            )
+            .is_err()
         );
     }
 
@@ -339,43 +355,45 @@ mod tests {
 mod loop_rule_tests {
     use super::*;
     use crate::kernel::functions::{loop_instance_guard, rewrite_resource_instance};
-    use crate::kernel::loops::{c_loop_binder_state_components_match_at_back_edge, c_loop_binders};
+    use crate::kernel::loops::{loop_binder_state_components_match_at_back_edge, loop_binders};
     use crate::kernel::{
-        CComparisonOperator, CCompositeResourceDefinition, CExpression, CResourceAccessMode,
-        CResourceQuantity, CResourceSnapshot, CResourceSpec, CResourceTerm, CResourceTransferRole,
-        CType, CValue, PointerOffsetTerm, ResourceFamily, ResourceFieldSchema, ResourceFieldType,
-        ResourceInstance, SpecExpression, SpecProposition, Variable, c_variable, int32,
+        AddressOffset, ComparisonOperator, CompositeResourceDefinition, ProgramExpression,
+        ProgramType, ProgramValue, ResourceAccessMode, ResourceFamily, ResourceFieldSchema,
+        ResourceFieldType, ResourceInstance, ResourceQuantity, ResourceSpec, ResourceStateSource,
+        ResourceTerm, ResourceTransferRole, SpecExpression, SpecProposition, Variable, int32,
     };
 
-    fn address() -> Pointer {
-        Pointer {
-            block: "loop-rule-mutex".into(),
-            offset: PointerOffsetTerm::Constant(0),
-        }
+    fn address() -> Address {
+        Address::new("loop-rule-mutex".into(), AddressOffset::constant(0))
     }
     fn schema() -> ResourceFieldSchema {
-        ResourceFieldSchema::new(vec![("parity".into(), ResourceFieldType::C(CType::Int32))])
-            .unwrap()
+        ResourceFieldSchema::new(vec![(
+            "parity".into(),
+            ResourceFieldType::Program(ProgramType::Int32),
+        )])
+        .unwrap()
     }
-    fn definition() -> CCompositeResourceDefinition {
-        let guard = CResourceSpec::new(
-            CResourceTerm::MutexGuard {
-                mutex: Box::new(CExpression::Value(CValue::pointer(address()))),
-                snapshot: CResourceSnapshot::Current,
+    fn definition() -> CompositeResourceDefinition {
+        let guard = ResourceSpec::new(
+            ResourceTerm::MutexGuard {
+                mutex: Box::new(ProgramExpression::value(ProgramValue::pointer(address()))),
+                state_source: ResourceStateSource::Current,
             },
-            CResourceAccessMode::Own,
-            CResourceQuantity::One,
-            CResourceTransferRole::Consume,
-            CResourceSnapshot::Current,
+            ResourceAccessMode::Own,
+            ResourceQuantity::One,
+            ResourceTransferRole::Consume,
+            ResourceStateSource::Current,
         )
         .unwrap();
-        let mut definition = CCompositeResourceDefinition::new(
+        let mut definition = CompositeResourceDefinition::new(
             "loop_guard",
             vec![],
             Some(SpecProposition::Comparison {
-                left: SpecExpression::CExpression(c_variable("parity")),
-                operator: CComparisonOperator::Equal,
-                right: SpecExpression::Value(int32(1)),
+                left: SpecExpression::ProgramExpression(
+                    crate::kernel::program_expression::variable("parity"),
+                ),
+                operator: ComparisonOperator::Equal,
+                right: SpecExpression::value(int32(1)),
             }),
             false,
             vec![guard],
@@ -387,7 +405,7 @@ mod loop_rule_tests {
     }
     fn instance(parity: u32) -> ResourceInstance {
         ResourceInstance::new(
-            Variable(707),
+            crate::kernel::InstanceId::from_variable(Variable(707)),
             "loop_guard".into(),
             vec![].into(),
             schema(),
@@ -395,30 +413,30 @@ mod loop_rule_tests {
         )
         .unwrap()
     }
-    fn binder() -> CResourceSpec {
-        CResourceSpec::instance(
-            Variable(707),
+    fn binder() -> ResourceSpec {
+        ResourceSpec::instance(
+            crate::kernel::InstanceId::from_variable(Variable(707)),
             "guard".into(),
             schema(),
-            CResourceSpec::declared(
+            ResourceSpec::declared(
                 ResourceFamily::Composite,
-                CResourceAccessMode::Own,
+                ResourceAccessMode::Own,
                 "loop_guard".into(),
                 vec![],
                 vec![],
-                CResourceTransferRole::Borrow,
-                CResourceSnapshot::Current,
+                ResourceTransferRole::Borrow,
+                ResourceStateSource::Current,
             )
             .unwrap(),
-            CResourceTransferRole::Borrow,
-            CResourceSnapshot::Current,
+            ResourceTransferRole::Borrow,
+            ResourceStateSource::Current,
         )
         .unwrap()
     }
-    fn top_and_next() -> (CState, CState, CCompositeResourceDefinition) {
+    fn top_and_next() -> (ExecutionState, ExecutionState, CompositeResourceDefinition) {
         let definition = definition();
         let assumptions = PureFactContext::new();
-        let initialized = MutexContext::new(CState::new())
+        let initialized = MutexContext::new(ExecutionState::new())
             .initialize_empty(address(), 40)
             .unwrap();
         let (folded, _) = rewrite_resource_instance(
@@ -429,7 +447,12 @@ mod loop_rule_tests {
             false,
         )
         .unwrap();
-        let top = abstract_loop_mutex(&folded, &address(), ConditionTerm::Constant(false)).unwrap();
+        let top = abstract_loop_mutex(
+            &folded,
+            &address(),
+            crate::kernel::StoredConditionTerm::constant(false),
+        )
+        .unwrap();
         let (opened, _) =
             rewrite_resource_instance(&top, &instance(0), &definition, &assumptions, true).unwrap();
         let acquired = MutexContext::new(opened)
@@ -449,9 +472,9 @@ mod loop_rule_tests {
     #[test]
     fn checked_loop_guard_join_accepts_ordinary_folded_acquisition() {
         let (top, next, definition) = top_and_next();
-        let binders = c_loop_binders(&[binder()]);
+        let binders = loop_binders(&[binder()]);
         assert!(
-            c_loop_binder_state_components_match_at_back_edge(
+            loop_binder_state_components_match_at_back_edge(
                 &top,
                 &next,
                 &binders,
@@ -466,12 +489,12 @@ mod loop_rule_tests {
     fn checked_loop_guard_join_rejects_missing_or_inconsistent_custody() {
         let (top, next, definition) = top_and_next();
         let assumptions = PureFactContext::new();
-        let binders = c_loop_binders(&[binder()]);
+        let binders = loop_binders(&[binder()]);
         let (opened, _) =
             rewrite_resource_instance(&next, &instance(1), &definition, &assumptions, true)
                 .unwrap();
         assert!(
-            c_loop_binder_state_components_match_at_back_edge(
+            loop_binder_state_components_match_at_back_edge(
                 &top,
                 &opened,
                 &binders,
@@ -488,7 +511,7 @@ mod loop_rule_tests {
             rewrite_resource_instance(&opened, &instance(0), &definition, &assumptions, false)
                 .unwrap();
         assert!(
-            c_loop_binder_state_components_match_at_back_edge(
+            loop_binder_state_components_match_at_back_edge(
                 &top,
                 &idle,
                 &binders,
@@ -500,7 +523,7 @@ mod loop_rule_tests {
         );
         let duplicate = vec![binders[0].clone(), binders[0].clone()];
         assert!(
-            c_loop_binder_state_components_match_at_back_edge(
+            loop_binder_state_components_match_at_back_edge(
                 &top,
                 &next,
                 &duplicate,
@@ -523,10 +546,10 @@ mod loop_rule_tests {
             .unwrap();
         forged.resources = forged.resources.clone().unchecked_with_fact(guard);
         assert!(
-            c_loop_binder_state_components_match_at_back_edge(
+            loop_binder_state_components_match_at_back_edge(
                 &top,
                 &forged,
-                &c_loop_binders(&[binder()]),
+                &loop_binders(&[binder()]),
                 &PureFactContext::new(),
                 &[definition]
             )
@@ -539,48 +562,49 @@ mod loop_rule_tests {
         let (state, _, definition) = top_and_next();
         let mut invalid = Vec::new();
         let mut candidate = definition.clone();
-        candidate
-            .parameters
-            .push(crate::kernel::c_parameter("extra", CType::Int32));
+        candidate.parameters.push(crate::kernel::program_parameter(
+            "extra",
+            ProgramType::Int32,
+        ));
         invalid.push(candidate);
         let mut candidate = definition.clone();
         candidate.recursive = true;
         invalid.push(candidate);
         let mut candidate = definition.clone();
         candidate.facts.push(SpecProposition::Comparison {
-            left: SpecExpression::Value(int32(0)),
-            operator: CComparisonOperator::Equal,
-            right: SpecExpression::Value(int32(1)),
+            left: SpecExpression::value(int32(0)),
+            operator: ComparisonOperator::Equal,
+            right: SpecExpression::value(int32(1)),
         });
         invalid.push(candidate);
-        for (role, snapshot, term_snapshot) in [
+        for (role, retained_state, term_state) in [
             (
-                CResourceTransferRole::Borrow,
-                CResourceSnapshot::Current,
-                CResourceSnapshot::Current,
+                ResourceTransferRole::Borrow,
+                ResourceStateSource::Current,
+                ResourceStateSource::Current,
             ),
             (
-                CResourceTransferRole::Consume,
-                CResourceSnapshot::Entry,
-                CResourceSnapshot::Current,
+                ResourceTransferRole::Consume,
+                ResourceStateSource::Entry,
+                ResourceStateSource::Current,
             ),
             (
-                CResourceTransferRole::Consume,
-                CResourceSnapshot::Current,
-                CResourceSnapshot::Entry,
+                ResourceTransferRole::Consume,
+                ResourceStateSource::Current,
+                ResourceStateSource::Entry,
             ),
         ] {
             let mut candidate = definition.clone();
             candidate.contains = vec![
-                CResourceSpec::new(
-                    CResourceTerm::MutexGuard {
-                        mutex: Box::new(CExpression::Value(CValue::pointer(address()))),
-                        snapshot: term_snapshot,
+                ResourceSpec::new(
+                    ResourceTerm::MutexGuard {
+                        mutex: Box::new(ProgramExpression::value(ProgramValue::pointer(address()))),
+                        state_source: term_state,
                     },
-                    CResourceAccessMode::Own,
-                    CResourceQuantity::One,
+                    ResourceAccessMode::Own,
+                    ResourceQuantity::One,
                     role,
-                    snapshot,
+                    retained_state,
                 )
                 .unwrap(),
             ];

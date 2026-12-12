@@ -66,15 +66,10 @@ struct outer finish(struct outer value) {
     ensures result.inner.leaf.value == 5;
     ensures result.inner.flag == 9;
     ensures result.tail == 7;
-} by {
-    auto();
 }
 
 int32 run_struct_by_value_embedded() {
     ensures result == 474;
-} by {
-    execute();
-    simp();
 }
 ```
 

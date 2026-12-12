@@ -8,8 +8,9 @@ Nothing about the indices decreases, so the loop measure is the number of
 cells in `visited[0..n]` that still hold zero. The guard establishes that the
 current cell contributes one; the body marks it and the point-update theorem
 proves that the measure drops by exactly one. The proof also exercises an
-early return inside the ranked loop and preserves the quantified bounds on the
-pointer-chasing array. A ghost `Nat` witness tracks how many `next` hops reach
+early return inside the ranked loop. Explicit cell separation preserves the
+quantified bounds on the pointer-chasing array and the two parts of the
+mark array beside the store. A ghost `Nat` witness tracks how many `next` hops reach
 `cur`; its inductive frame lemma keeps that relation stable across each store
 to the disjoint `visited` array. A result of `1` therefore names an in-bounds,
 unmarked target reachable from `from` by a finite walk.
@@ -47,25 +48,24 @@ theorem walk_in_range(next: int32[], n: int32, from: int32, fuel: Nat) {
         0 <= k and k < n implies 0 <= next[k] and next[k] < n
     };
     ensures 0 <= walk(next, from, fuel) and walk(next, from, fuel) < n by {
-        induct(fuel) as ih {
+        let ih = induct(fuel);
+        match fuel {
             Nat::Zero => {
-                unfold(walk(next, from, Nat::Zero));
-                simp();
+                reveal(walk(next, from, Nat::Zero));
+                close();
             }
             Nat::Succ(previous) => {
                 apply(ih(previous));
                 have 0 <= next[walk(next, from, previous)]
                     and next[walk(next, from, previous)] < n by {
+                    have 0 <= (walk(next, from, previous)) and (walk(next, from, previous)) < n;
                     instantiate(forall (k: int32) {
                         0 <= k and k < n implies 0 <= next[k] and next[k] < n
-                    }, walk(next, from, previous)) using {
-                        0 <= walk(next, from, previous);
-                        walk(next, from, previous) < n;
-                    };
-                    assumption();
+                    }, walk(next, from, previous));
+                    close();
                 }
-                unfold(walk(next, from, Nat::Succ(previous)));
-                assumption();
+                reveal(walk(next, from, Nat::Succ(previous)));
+                close();
             }
         }
     }
@@ -84,30 +84,31 @@ theorem walk_frame(a: int32[], b: int32[], n: int32, from: int32, fuel: Nat) {
         0 <= k and k < n implies a[k] == b[k]
     };
     ensures walk(a, from, fuel) == walk(b, from, fuel) by {
-        induct(fuel) as ih {
+        let ih = induct(fuel);
+        match fuel {
             Nat::Zero => {
-                unfold(walk(a, from, Nat::Zero));
-                unfold(walk(b, from, Nat::Zero));
-                normalize();
+                reveal(walk(a, from, Nat::Zero));
+                reveal(walk(b, from, Nat::Zero));
+                close();
             }
             Nat::Succ(previous) => {
                 apply(ih(previous));
                 apply(walk_in_range(a, n, from, previous));
                 have a[walk(a, from, previous)] == b[walk(a, from, previous)] by {
+                    have 0 <= (walk(a, from, previous)) and (walk(a, from, previous)) < n;
                     instantiate(forall (k: int32) {
                         0 <= k and k < n implies a[k] == b[k]
-                    }, walk(a, from, previous)) using {
-                        0 <= walk(a, from, previous);
-                        walk(a, from, previous) < n;
-                    };
-                    assumption();
+                    }, walk(a, from, previous));
+                    close();
                 }
-                unfold(walk(a, from, Nat::Succ(previous)));
-                unfold(walk(b, from, Nat::Succ(previous)));
-                simp() using {
-                    walk(a, from, previous) == walk(b, from, previous);
-                    a[walk(a, from, previous)] == b[walk(a, from, previous)];
-                };
+                reveal(walk(a, from, Nat::Succ(previous)));
+                rewrite(walk(a, from, Nat::Succ(previous)), a[walk(a, from, previous)]);
+                reveal(walk(b, from, Nat::Succ(previous)));
+                rewrite(walk(b, from, Nat::Succ(previous)), b[walk(b, from, previous)]);
+                deduce(
+                    walk(a, from, previous) == walk(b, from, previous),
+                    a[walk(a, from, previous)] == b[walk(a, from, previous)]
+                );
             }
         }
     }
@@ -131,9 +132,9 @@ int32 search(int32 *next, int32 *visited, int32 n, int32 from, int32 to) {
     step();
     step();
     have exists (fuel: Nat) { walk(next, from, fuel) == cur } by {
-        witness { fuel: Nat::Zero };
-        unfold(walk(next, from, Nat::Zero));
-        simp();
+        witness(Nat::Zero);
+        reveal(walk(next, from, Nat::Zero));
+        close();
     }
     loop {
         decreases unmarked(visited, 0, n);
@@ -145,90 +146,139 @@ int32 search(int32 *next, int32 *visited, int32 n, int32 from, int32 to) {
         invariant exists (fuel: Nat) { walk(next, from, fuel) == cur };
         views next[0..n];
         owns visited[0..n];
-        initialize by { simp(); }
-        preserve by {
-            mark iter;
-            obtain (previous: Nat) { walk(next, from, previous) == cur }
+        initialize by { close(); }
+        maintain by {
+            observe(visited[0..n]);
+            let iter = statement(1).statement(0).entry;
+            let previous = obtain(exists (previous: Nat) { walk(next, from, previous) == cur });
             have at(iter, forall (k: int32) {
                 0 <= k and k < n implies 0 <= next[k] and next[k] < n
-            }) by { assumption(); }
+            }) by { close(); }
             have 0 <= next[cur] and next[cur] < n by {
                 instantiate(forall (k: int32) {
                     0 <= k and k < n implies 0 <= next[k] and next[k] < n
-                }, cur) using { 0 <= cur; cur < n; };
-                assumption();
+                }, cur);
+                close();
             }
             if cur == to {
                 step();
                 step();
-                simp();
+                close();
             } else {
                 step();
-            }
-            step();
-            step();
-            have forall (k: int32) {
-                0 <= k and k < n implies 0 <= next[k] and next[k] < n
-            } by {
-                transport(
-                    at(iter, forall (k: int32) {
-                        0 <= k and k < n implies 0 <= next[k] and next[k] < n
-                    }),
-                    forall (k: int32) {
-                        0 <= k and k < n implies 0 <= next[k] and next[k] < n
+                step();
+                step();
+                have forall (k: int32) {
+                    0 <= k and k < n implies at(iter, next[k]) == next[k]
+                } by {
+                    intro() {
+                        intro() {
+                            have contains(memory(visited[0..n]), memory(visited[cur])) by {
+                                apply(click::separation::contains_element(visited, 0, n, cur));
+                            }
+                            have contains(memory(next[0..n]), memory(next[k])) by {
+                                apply(click::separation::contains_element(next, 0, n, k));
+                            }
+                            have separate(memory(visited[cur]), memory(next[k])) by {
+                                apply(click::separation::separate_restrict(memory(visited[0..n]), memory(next[0..n]), memory(visited[cur]), memory(next[k])));
+                            }
+                            have separate(loop(0).statement(1).footprint, memory(next[k])) by {
+                                deduce(separate(memory(visited[cur]), memory(next[k])));
+                            }
+                            have next[k] == at(iter, next[k]) by {
+                                preserve(memory(next[k]), loop(0).statement(1));
+                            }
+                            close();
+                        }
                     }
-                ) using {
-                    at(iter, forall (k: int32) {
+                }
+                have forall (k: int32) {
+                    0 <= k and k < n implies 0 <= next[k] and next[k] < n
+                } by {
+                    intro() {
+                        intro() {
+                            instantiate(at(iter, forall (j: int32) {
+                                0 <= j and j < n implies 0 <= next[j] and next[j] < n
+                            }), k);
+                            instantiate(forall (j: int32) {
+                                0 <= j and j < n implies at(iter, next[j]) == next[j]
+                            }, k);
+                            rewrite(next[k], at(iter, next[k]));
+                            close();
+                        }
+                    }
+                }
+                have forall (k: int32) { 0 <= k and k < cur implies at(iter, visited[k]) == visited[k] } by {
+                    intro() {
+                        intro() {
+                            have cur != k by { deduce(k < cur); }
+                            have separate(memory(visited[cur]), memory(visited[k])) by {
+                                apply(click::separation::separate_elements(visited, cur, k));
+                            }
+                            have separate(loop(0).statement(1).footprint, memory(visited[k])) by {
+                                deduce(separate(memory(visited[cur]), memory(visited[k])));
+                            }
+                            have visited[k] == at(iter, visited[k]) by {
+                                preserve(memory(visited[k]), loop(0).statement(1));
+                            }
+                            close();
+                        }
+                    }
+                }
+                have forall (k: int32) { cur < k and k < n implies at(iter, visited[k]) == visited[k] } by {
+                    intro() {
+                        intro() {
+                            have cur != k by { deduce(cur < k); }
+                            have separate(memory(visited[cur]), memory(visited[k])) by {
+                                apply(click::separation::separate_elements(visited, cur, k));
+                            }
+                            have separate(loop(0).statement(1).footprint, memory(visited[k])) by {
+                                deduce(separate(memory(visited[cur]), memory(visited[k])));
+                            }
+                            have visited[k] == at(iter, visited[k]) by {
+                                preserve(memory(visited[k]), loop(0).statement(1));
+                            }
+                            close();
+                        }
+                    }
+                }
+                observe(visited[0..n]);
+                apply(unmarked_point_update(at(iter, visited), visited, 0, n, n, cur));
+                apply(unmarked_nonnegative(visited, 0, n, n));
+                have unmarked(visited, 0, n) < unmarked(at(iter, visited), 0, n) by {
+                    deduce(
+                        to_integer(unmarked(visited, 0, n)) == to_integer(unmarked(at(iter, visited), 0, n) - 1)
+                    );
+                }
+                have 0 <= next[cur] and next[cur] < n by {
+                    instantiate(at(iter, forall (k: int32) {
                         0 <= k and k < n implies 0 <= next[k] and next[k] < n
-                    });
-                    0 <= cur; cur < n;
-                };
-                assumption();
+                    }), cur);
+                    instantiate(forall (k: int32) {
+                        0 <= k and k < n implies at(iter, next[k]) == next[k]
+                    }, cur);
+                    rewrite(next[cur], at(iter, next[cur]));
+                    close();
+                }
+                step();
+                observe(next[0..n]);
+                apply(walk_frame(at(iter, next), next, n, from, previous));
+                have walk(next, from, previous) == at(iter, cur) by {
+                    deduce(
+                        at(iter, walk(next, from, previous)) == at(iter, cur),
+                        walk(at(iter, next), from, previous) == walk(next, from, previous)
+                    );
+                }
+                have next[walk(next, from, previous)] == next[at(iter, cur)] by {
+                    deduce(walk(next, from, previous) == at(iter, cur));
+                }
+                have exists (fuel: Nat) { walk(next, from, fuel) == cur } by {
+                    witness(Nat::Succ(previous));
+                    reveal(walk(next, from, Nat::Succ(previous)));
+                }
             }
-            transport(
-                forall (k: int32) { 0 <= k and k < n implies at(iter, next[k]) == at(iter, next[k]) },
-                forall (k: int32) { 0 <= k and k < n implies at(iter, next[k]) == next[k] }
-            ) using {
-                forall (k: int32) { 0 <= k and k < n implies at(iter, next[k]) == at(iter, next[k]) };
-                0 <= cur; cur < n;
-            };
-            transport(
-                forall (k: int32) { 0 <= k and k < cur implies at(iter, visited[k]) == at(iter, visited[k]) },
-                forall (k: int32) { 0 <= k and k < cur implies at(iter, visited[k]) == visited[k] }
-            ) using { forall (k: int32) { 0 <= k and k < cur implies at(iter, visited[k]) == at(iter, visited[k]) }; };
-            transport(
-                forall (k: int32) { cur < k and k < n implies at(iter, visited[k]) == at(iter, visited[k]) },
-                forall (k: int32) { cur < k and k < n implies at(iter, visited[k]) == visited[k] }
-            ) using { forall (k: int32) { cur < k and k < n implies at(iter, visited[k]) == at(iter, visited[k]) }; };
-            have viewable(visited[0..n]);
-            apply(unmarked_point_update(at(iter, visited), visited, 0, n, n, cur));
-            apply(unmarked_nonnegative(visited, 0, n, n));
-            have unmarked(visited, 0, n) < unmarked(at(iter, visited), 0, n) by {
-                arithmetic() using {
-                    unmarked(visited, 0, n) == unmarked(at(iter, visited), 0, n) - 1;
-                };
-            }
-            step();
-            have viewable(next[0..n]);
-            apply(walk_frame(at(iter, next), next, n, from, previous));
-            have walk(next, from, previous) == at(iter, cur) by {
-                simp() using {
-                    at(iter, walk(next, from, previous)) == at(iter, cur);
-                    walk(at(iter, next), from, previous) == walk(next, from, previous);
-                };
-            }
-            have next[walk(next, from, previous)] == next[at(iter, cur)] by {
-                simp() using { walk(next, from, previous) == at(iter, cur); };
-            }
-            have exists (fuel: Nat) { walk(next, from, fuel) == cur } by {
-                witness { fuel: Nat::Succ(previous) };
-                unfold(walk(next, from, Nat::Succ(previous)));
-            }
-            close_invariants();
         }
     }
-    execute();
-    simp();
 }
 ```
 

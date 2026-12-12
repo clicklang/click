@@ -1,15 +1,11 @@
-arithmetic "integer";
-
-import click::machine_integer;
-
 theorem incremented_zero_is_one(before: int32, after: int32) {
     requires before == 0;
     requires after == before + 1;
 
     ensures after == 1 by {
-        rewrite(after == before + 1);
-        rewrite(before == 0);
-        simp();
+        rewrite(after, before + 1);
+        rewrite(before, 0);
+        close();
     }
 }
 
@@ -18,9 +14,9 @@ theorem decremented_one_is_zero(before: int32, after: int32) {
     requires after == before - 1;
 
     ensures after == 0 by {
-        rewrite(after == before - 1);
-        rewrite(before == 1);
-        simp();
+        rewrite(after, before - 1);
+        rewrite(before, 1);
+        close();
     }
 }
 
@@ -29,7 +25,7 @@ theorem int32_equality_transitive(first: int32, second: int32, third: int32) {
     requires second == third;
 
     ensures first == third by {
-        simp();
+        close();
     }
 }
 
@@ -42,7 +38,7 @@ theorem pointer_equality_transitive(
     requires second == third;
 
     ensures first == third by {
-        simp();
+        close();
     }
 }
 
@@ -55,7 +51,7 @@ theorem pointer_add_zero_equals(
     requires offset == 0;
 
     ensures base + offset == target by {
-        simp();
+        close();
     }
 }
 
@@ -118,9 +114,17 @@ int32 owned_string_init(
     step();
     step();
     step();
+    have owner->data == data;
+    have owner->len == 0;
+    have data[0] == 0;
     have terminated_at(owner->data, owner->len) by {
-        unfold(terminated_at);
-        simp();
+        reveal(terminated_at(owner->data, owner->len));
+        have owner->data[owner->len] == 0 by {
+            rewrite(owner->data, data);
+            rewrite(owner->len, 0);
+            close();
+        }
+        close();
     }
     have 0 <= owner->len;
     have owner->len < owner->cap;
@@ -128,16 +132,16 @@ int32 owned_string_init(
         memory(*owner),
         memory(owner->data[0..owner->cap])
     ) by {
-        simp() using {
-            separate(memory(*owner), memory(data[0..capacity]));
-            owner->data == data;
-            owner->cap == capacity;
-        };
+        deduce(
+            separate(memory(*owner), memory(data[0..capacity])),
+            owner->data == data,
+            owner->cap == capacity
+        );
     }
     fold(owned_string(owner));
-    assumption();
-    normalize();
-    assumption();
+    close();
+    close();
+    close();
 }
 
 int32 owned_string_len(struct owned_string* owner) {
@@ -145,7 +149,7 @@ int32 owned_string_len(struct owned_string* owner) {
 
     ensures result == owner->len by {
         step();
-        assumption();
+        close();
     }
 }
 
@@ -156,7 +160,7 @@ int32 owned_string_get(struct owned_string* owner, int32 index) {
 
     ensures result == owner->data[index] by {
         step();
-        assumption();
+        close();
     }
 }
 
@@ -173,22 +177,38 @@ int32 owned_string_set(
     ensures owner->data[index] == value;
 } by {
     unfold(owned_string(owner));
-    unfold(terminated_at);
+    reveal(terminated_at(owner->data, owner->len));
+    have index != owner->len by { close(); }
+    have separate(memory(owner->data[index]), memory(owner->data[owner->len])) by {
+        apply(click::separation::separate_elements(owner->data, index, owner->len));
+    }
     step();
+    have separate(statement(0).footprint, memory(owner->data[owner->len])) by {
+        deduce(
+            at(statement(0).entry, separate(memory(owner->data[index]), memory(owner->data[owner->len])))
+        );
+    }
+    have owner->data[owner->len] == at(statement(0).entry, owner->data[owner->len]) by {
+        preserve(memory(owner->data[owner->len]), statement(0));
+    }
+    have owner->data[owner->len] == 0 by {
+        rewrite(owner->data[owner->len], at(statement(0).entry, owner->data[owner->len]));
+        close();
+    }
     have separate(
         memory(*owner),
         memory(owner->data[0..owner->cap])
     ) by {
-        simp();
+        close();
     }
     have owner->data[index] == value by {
-        simp();
+        close();
     }
     fold(owned_string(owner));
     step();
-    assumption();
-    assumption();
-    assumption();
+    close();
+    close();
+    close();
 }
 
 int32 owned_string_push(struct owned_string* owner, int32 value) {
@@ -200,43 +220,94 @@ int32 owned_string_push(struct owned_string* owner, int32 value) {
     ensures owner->data == old(owner->data);
     ensures owner->data[old(owner->len)] == value;
     ensures owner->data[owner->len] == 0;
+    ensures 1 <= old(owner->len) implies owner->data[0] == old(owner->data[0]);
 } by {
     unfold(owned_string(owner));
     step();
     step();
     step();
+    have owner->data[index] == value by { close(); }
     step();
-    have 0 <= to_integer(index + 1) by auto();
-    have to_integer(index + 1) < to_integer(owner->cap) by auto();
+    have separate(memory(owner->len), memory(owner->data[index])) by { close(); }
+    have separate(statement(3).footprint, memory(owner->data[index])) by {
+        deduce(separate(memory(owner->len), memory(owner->data[index])));
+    }
+    have owner->data[index] == at(statement(3).entry, owner->data[index]) by {
+        preserve(memory(owner->data[index]), statement(3));
+    }
+    have owner->data[index] == value by { close(); }
+    have 0 <= to_integer(index + 1);
+    have to_integer(index + 1) < to_integer(owner->cap);
     step();
-    have owner->len == at(statement(4).entry, (index + 1)) by auto();
+    have owner->len == at(region(4).entry, (index + 1));
+    have separate(memory(owner->data[index + 1]), memory(owner->data[index])) by {
+        apply(click::separation::separate_elements(owner->data, index + 1, index));
+    }
+    have separate(statement(4).footprint, memory(owner->data[index])) by {
+        deduce(separate(memory(owner->data[index + 1]), memory(owner->data[index])));
+    }
+    have owner->data[index] == at(statement(4).entry, owner->data[index]) by {
+        preserve(memory(owner->data[index]), statement(4));
+    }
+    have owner->data[index] == value by { close(); }
     step();
     have 0 <= old(owner->len) + 1 by {
-        arithmetic() using {
-            0 <= old(owner->len);
-            old(owner->len) < old(owner->cap);
-            old(owner->cap) <= 1073741823;
-        }
+        apply(click::integer::int32_increment_lower_bound(old(owner->len), 0, old(owner->cap)));
+        close();
     }
     have owner->data == old(owner->data) by {
-        simp();
+        close();
     }
     have terminated_at(owner->data, owner->len) by {
-        unfold(terminated_at);
-        simp();
+        reveal(terminated_at(owner->data, owner->len));
+        close();
     }
     fold(owned_string(owner));
     have owner->len == (old(owner->len) + 1) by {
-        rewrite(owner->len == at(statement(3).entry, (index + 1)));
-        assumption();
+        rewrite(owner->len, at(region(3).entry, (index + 1)));
+        close();
     }
-    assumption();
-    assumption();
-    assumption();
-    assumption();
-    assumption();
-    assumption();
-    assumption();
+    have 1 <= old(owner->len) implies owner->data[0] == old(owner->data[0]) by {
+        intro() {
+            have 0 != (old(owner->len) + 1) by {
+                deduce(1 <= old(owner->len));
+            }
+            have separate(memory(old(owner->data)[0]), memory(old(owner->data)[old(owner->len) + 1])) by {
+                apply(click::separation::separate_elements(old(owner->data), 0, old(owner->len) + 1));
+            }
+            have at(statement(4).entry, separate(statement(4).footprint, memory(owner->data[0]))) by { close(); }
+            have at(statement(4).exit, owner->data[0]) == at(statement(4).entry, owner->data[0]) by {
+                preserve(at(statement(4).entry, memory(owner->data[0])), statement(4));
+            }
+            have separate(memory(old(owner->data)[0]), memory(old(owner->data)[old(owner->len)])) by {
+                apply(click::separation::separate_elements(old(owner->data), 0, old(owner->len)));
+            }
+            have at(statement(2).entry, separate(statement(2).footprint, memory(owner->data[0]))) by {
+                deduce(separate(memory(old(owner->data)[0]), memory(old(owner->data)[old(owner->len)])));
+            }
+            have at(statement(2).exit, owner->data[0]) == at(statement(2).entry, owner->data[0]) by {
+                preserve(at(statement(2).entry, memory(owner->data[0])), statement(2));
+            }
+            have at(statement(3).entry, separate(memory(owner->len), memory(owner->data[0]))) by close();
+            have at(statement(3).entry, separate(statement(3).footprint, memory(owner->data[0]))) by {
+                deduce(at(statement(3).entry, separate(memory(owner->len), memory(owner->data[0]))));
+            }
+            have at(statement(3).exit, owner->data[0]) == at(statement(3).entry, owner->data[0]) by {
+                preserve(at(statement(3).entry, memory(owner->data[0])), statement(3));
+            }
+            rewrite(at(statement(4).exit, owner->data[0]), at(statement(4).entry, owner->data[0]));
+            rewrite(at(statement(3).exit, owner->data[0]), at(statement(3).entry, owner->data[0]));
+            rewrite(at(statement(2).exit, owner->data[0]), at(statement(2).entry, owner->data[0]));
+            close();
+        }
+    }
+    close();
+    close();
+    close();
+    close();
+    close();
+    close();
+    close();
 }
 
 int32 owned_string_push_preserves_first(
@@ -255,9 +326,10 @@ int32 owned_string_push_preserves_first(
     step();
     step();
     step();
-    assumption();
-    assumption();
-    assumption();
+    step();
+    close();
+    close();
+    close();
 }
 
 int32 owned_string_pop(struct owned_string* owner) {
@@ -268,10 +340,11 @@ int32 owned_string_pop(struct owned_string* owner) {
     ensures owner->cap == old(owner->cap);
     ensures owner->data == old(owner->data);
     ensures owner->data[owner->len] == 0;
+    ensures 2 <= old(owner->len) implies owner->data[0] == old(owner->data[0]);
 } by {
     unfold(owned_string(owner));
-    have 0 <= to_integer(owner->len - 1) by auto();
-    have to_integer(owner->len - 1) < to_integer(owner->len) by auto();
+    have 0 <= to_integer(owner->len - 1);
+    have to_integer(owner->len - 1) < to_integer(owner->len);
     step();
     step();
     step();
@@ -280,12 +353,38 @@ int32 owned_string_pop(struct owned_string* owner) {
     step();
     step();
     have terminated_at(owner->data, owner->len) by {
-        unfold(terminated_at);
-        normalize();
+        reveal(terminated_at(owner->data, owner->len));
+        close();
     }
     fold(owned_string(owner));
-    have owner->data[owner->len] == 0 by auto();
-    auto();
+    have owner->data[owner->len] == 0;
+    have 2 <= old(owner->len) implies owner->data[0] == old(owner->data[0]) by {
+        intro() {
+            have 0 != (old(owner->len) - 1) by {
+                deduce(2 <= old(owner->len));
+            }
+            have separate(memory(old(owner->data)[0]), memory(old(owner->data)[old(owner->len) - 1])) by {
+                apply(click::separation::separate_elements(old(owner->data), 0, old(owner->len) - 1));
+            }
+            have at(statement(4).entry, separate(statement(4).footprint, memory(owner->data[0]))) by {
+                deduce(separate(memory(old(owner->data)[0]), memory(old(owner->data)[old(owner->len) - 1])));
+            }
+            have at(statement(4).exit, owner->data[0]) == at(statement(4).entry, owner->data[0]) by {
+                preserve(at(statement(4).entry, memory(owner->data[0])), statement(4));
+            }
+            have at(statement(5).entry, separate(memory(owner->len), memory(owner->data[0]))) by close();
+            have at(statement(5).entry, separate(statement(5).footprint, memory(owner->data[0]))) by {
+                deduce(at(statement(5).entry, separate(memory(owner->len), memory(owner->data[0]))));
+            }
+            have at(statement(5).exit, owner->data[0]) == at(statement(5).entry, owner->data[0]) by {
+                preserve(at(statement(5).entry, memory(owner->data[0])), statement(5));
+            }
+            rewrite(at(statement(5).exit, owner->data[0]), at(statement(5).entry, owner->data[0]));
+            rewrite(at(statement(4).exit, owner->data[0]), at(statement(4).entry, owner->data[0]));
+            close();
+        }
+    }
+    close();
 }
 
 int32 owned_string_pop_preserves_first(struct owned_string* owner) {
@@ -300,9 +399,10 @@ int32 owned_string_pop_preserves_first(struct owned_string* owner) {
     step();
     step();
     step();
-    assumption();
-    assumption();
-    assumption();
+    step();
+    close();
+    close();
+    close();
 }
 
 int32 owned_string_clear(struct owned_string* owner) {
@@ -312,22 +412,30 @@ int32 owned_string_clear(struct owned_string* owner) {
     ensures owner->data[0] == 0;
 } by {
     unfold(owned_string(owner));
+    have 0 < owner->cap by {
+        apply(click::integer::int32_less_equal_less_than_transitive(0, owner->len, owner->cap));
+    }
     step();
     step();
     step();
-    have terminated_at(owner->data, owner->len) by auto();
+    have terminated_at(owner->data, owner->len);
     have 0 <= owner->len;
     have separate(
         memory(*owner),
         memory(owner->data[0..owner->cap])
     ) by {
-        simp();
+        close();
+    }
+    have owner->len == 0;
+    have owner->len < owner->cap by {
+        rewrite(owner->len, 0);
+        close();
     }
     fold(owned_string(owner));
-    assumption();
-    assumption();
-    assumption();
-    assumption();
+    close();
+    close();
+    close();
+    close();
 }
 
 int32 owned_string_pipeline(
@@ -345,79 +453,78 @@ int32 owned_string_pipeline(
     step();
     step();
     step();
+    step();
     have ignored == 0 by {
-        assumption();
+        close();
     }
     have owner->len == 0 by {
-        assumption();
+        close();
     }
     have owner->cap == capacity by {
-        assumption();
+        close();
     }
     have (owner->len + 1) < owner->cap by {
-        rewrite(owner->cap == capacity);
-        rewrite(owner->len == 0);
-        apply(int32_increment_less_equal_implies_less_than(1, at(statement(2).entry, capacity))) using {
-            at(statement(2).entry, 2) <= at(statement(2).entry, capacity);
-        };
-        assumption();
+        rewrite(owner->cap, capacity);
+        rewrite(owner->len, 0);
+        have 1 < at(statement(2).entry, capacity);
+        close();
     }
+    step();
     step();
     have owner->len == 1 by {
-        rewrite(owner->len == at(statement(3).entry, owner->len + 1));
-        rewrite(at(statement(3).entry, owner->len) == at(statement(3).entry, 0));
-        normalize();
+        rewrite(owner->len, at(statement(3).entry, owner->len + 1));
+        rewrite(at(statement(3).entry, owner->len), at(statement(3).entry, 0));
+        close();
     }
     have 0 < owner->len by {
-        rewrite(owner->len == 1);
-        normalize();
+        rewrite(owner->len, 1);
+        close();
     }
     have owner->data[at(statement(3).entry, owner->len)] == first by {
-        assumption();
+        close();
     }
     have owner->data[0] == first by {
-        rewrite(first == owner->data[at(statement(3).entry, owner->len)]);
-        rewrite(at(statement(3).entry, owner->len) == at(statement(3).entry, 0));
-        normalize();
+        rewrite(first, owner->data[at(statement(3).entry, owner->len)]);
+        rewrite(at(statement(3).entry, owner->len), at(statement(3).entry, 0));
+        close();
     }
+    step();
     step();
     have 1 <= owner->len by {
-        rewrite(owner->len == 1);
-        normalize();
+        rewrite(owner->len, 1);
+        close();
     }
     have observed == first by {
-        rewrite(first == owner->data[0]);
-        assumption();
+        rewrite(first, owner->data[0]);
+        close();
     }
     step();
+    step();
     have owner->len == at(statement(5).entry, owner->len) - 1 by {
-        assumption();
+        close();
     }
     have at(statement(5).entry, owner->len) == 1 by {
-        assumption();
+        close();
     }
-    apply(decremented_one_is_zero(at(statement(5).entry, owner->len), owner->len)) using {
-        at(statement(5).entry, owner->len) == 1;
-        owner->len == (at(statement(5).entry, owner->len) - 1);
-    };
+    apply(decremented_one_is_zero(at(statement(5).entry, owner->len), owner->len));
     have owner->len == 0 by {
-        assumption();
+        close();
     }
     unfold(owned_string(owner));
     fold(empty_owned_string(owner));
     have observed == first by {
-        assumption();
+        close();
     }
     step();
     have result == at(statement(6).entry, observed) by {
-        normalize();
+        close();
     }
     have at(statement(6).entry, observed) == first by {
-        assumption();
+        close();
     }
     have result == first by {
-        assumption();
+        close();
     }
-    assumption();
-    assumption();
+    close();
+    close();
 }

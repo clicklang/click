@@ -9,7 +9,7 @@ void checkout(struct pool* pool, struct payload* p) {
 ```
 
 ```click
-import click::machine_integer;
+import click::integer;
 
 authorized resource slot(pool: struct pool*) {}
 authorized resource item(pool: struct pool*, p: struct payload*) { owns *p; }
@@ -34,21 +34,13 @@ void checkout(struct pool* pool, struct payload* p) {
     ensures pool->checked_out == old(pool->checked_out) + 1;
     ensures pool->capacity == old(pool->capacity);
 } by {
-    open(control(pool)) {
-        have 1 <= count(slot(pool)) by simp();
-        apply(int32_move_one_from_right_to_left_preserves_sum(
-            pool->capacity, pool->checked_out, count(slot(pool))
-        )) using {
-            0 <= pool->checked_out;
-            1 <= count(slot(pool));
-            pool->capacity == pool->checked_out + count(slot(pool));
-        };
+    with(control(pool)) {
+        have 1 <= count(slot(pool)) by close();
         unfold(slot(pool));
         step();
         fold(item(pool, p));
-        have pool->capacity == pool->checked_out + count(slot(pool)) by simp();
+        have pool->capacity == pool->checked_out + count(slot(pool)) by close();
     }
-    execute(); simp();
 }
 
 ```

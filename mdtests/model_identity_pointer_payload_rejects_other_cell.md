@@ -48,20 +48,26 @@ int cell_same(struct cell* p, struct cell* q) {
     ensures c.model == old(c.model);
 } by {
     match c.model {
-        CellModel::Missing => { contradiction(c.model == CellModel::Missing); },
+        CellModel::Missing => { close(); },
         CellModel::Present(identity, value) => {
             unfold(c);
             have identity == q;
-            execute();
+            branch {
+                true => {
+                    step_until(function.exit);
+                    let c = fold(cell_at(p), { model: old(c.model) });
+                }
+                false => {}
+            }
+            step_until(function.exit);
             let c = fold(cell_at(p), { model: old(c.model) });
-            simp();
         },
     }
 }
 ```
 
 ```expect
-fail: have body tactic 1: `simp` failed for `cell_same.contract`: could not establish `identity == q`
+fail: have body tactic 1: `close()` failed for `26:3 (in cell_same)`: could not establish `identity == q`
 ```
 
 The refusal is a proof failure over pointer equalities, not a lowering

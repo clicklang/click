@@ -9,9 +9,9 @@
 //! that names those fields. The parser rewrites an accessor application into
 //! its field path, so the result is checked like any written field access.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use crate::languages::c::syntax::C0StructLayout;
+use crate::languages::interface::RecordLayout;
 
 /// One model accessor bound to a field path in one library's record.
 struct AccessorBinding {
@@ -65,7 +65,7 @@ const BINDINGS: &[AccessorBinding] = &[
 /// that match more than one binding of an accessor bind it to neither, so an
 /// accessor is never misbound.
 pub(crate) fn model_accessors(
-    layouts: &BTreeMap<String, C0StructLayout>,
+    layouts: &BTreeMap<String, RecordLayout>,
 ) -> BTreeMap<&'static str, &'static [&'static str]> {
     let mut accessors = BTreeMap::new();
     let mut ambiguous = Vec::new();
@@ -84,8 +84,8 @@ pub(crate) fn model_accessors(
 }
 
 fn has_path(
-    layouts: &BTreeMap<String, C0StructLayout>,
-    layout: &C0StructLayout,
+    layouts: &BTreeMap<String, RecordLayout>,
+    layout: &RecordLayout,
     path: &[&str],
 ) -> bool {
     let Some((first, rest)) = path.split_first() else {
@@ -103,31 +103,12 @@ fn has_path(
         .is_some_and(|inner| has_path(layouts, inner, rest))
 }
 
-/// A standard function Click has a contract for, keyed on its qualified name
-/// and canonical signature as Clang spells them. The contract is a template:
-/// `{name}` is the function's proof name, `{record}` its receiver's record,
-/// and `{p1}`, `{p2}`, ... its parameters after the receiver, as the
-/// interface names them.
-///
-/// An entry over `std::span<T>` is generic in its element: `{T}` in the
-/// qualified name and `{T_signature}` in the signature are the element as
-/// Clang spells it there, `{element}` is its Click type, and `{bytes}` its
-/// size. An element outside [`SPAN_ELEMENTS`] matches no entry, so a call is
-/// refused by name.
-struct CatalogEntry {
-    qualified_name: &'static str,
-    signature: &'static str,
-    contract: &'static str,
-}
-
-/// A `std::span` element type the catalog can state contracts for.
+/// An element type the library's class templates are written out at.
 struct SpanElement {
     /// The element as Clang spells it in a qualified name.
     name: &'static str,
     /// The element as Clang spells it in a canonical signature.
     signature: &'static str,
-    /// The element's Click type.
-    click: &'static str,
     /// `sizeof` the element.
     bytes: u64,
 }
@@ -136,444 +117,350 @@ const SPAN_ELEMENTS: &[SpanElement] = &[
     SpanElement {
         name: "int",
         signature: "int",
-        click: "int32",
         bytes: 4,
     },
     SpanElement {
         name: "unsigned int",
         signature: "unsigned int",
-        click: "uint32",
         bytes: 4,
     },
     SpanElement {
         name: "unsigned char",
         signature: "unsigned char",
-        click: "uint8",
         bytes: 1,
     },
     SpanElement {
         name: "std::byte",
         signature: "enum std::byte",
-        click: "uint8",
         bytes: 1,
     },
     SpanElement {
         name: "const int",
         signature: "const int",
-        click: "const int32",
         bytes: 4,
     },
     SpanElement {
         name: "const unsigned int",
         signature: "const unsigned int",
-        click: "const uint32",
         bytes: 4,
     },
     SpanElement {
         name: "const unsigned char",
         signature: "const unsigned char",
-        click: "const uint8",
         bytes: 1,
     },
     SpanElement {
         name: "const std::byte",
         signature: "const enum std::byte",
-        click: "const uint8",
         bytes: 1,
     },
 ];
 
-/// The value of `std::dynamic_extent`, which `subspan` takes as its count
-/// for "to the end".
-const DYNAMIC_EXTENT: &str = "18446744073709551615u64";
+/// System record names admitted as nominal references for catalog contracts.
+pub(super) const LAYOUT_FREE_RECORDS: &[&str] = &["std::vector<unsigned char>"];
 
-// `std::span<T>` with dynamic extent: a view of `[data, data + size)`. The
-// element accessors require an index inside the view, which the standard
-// makes a precondition; they form an address and read nothing. The
-// subview operations require the subview to lie inside the view, as the
-// standard does, and keep the backing storage.
-const SPAN_CATALOG: &[CatalogEntry] = &[
-    CatalogEntry {
-        qualified_name: "std::span<{T}>::size",
-        signature: "unsigned long (void) const noexcept",
-        contract: "extern uint64 {name}(const struct {record}* this) {
-    views std_span_size(this);
-    ensures result == std_span_size(this);
-}",
+/// The Click library file that states the `std::span<T>` and
+/// `std::span<T, N>` contracts, as template methods a sidecar writes.
+pub(crate) const SPAN_LIBRARY: &str = include_str!("../../../library/cpp/span.interface.click");
+
+/// The Click library file that states the `std::array<T, N>` contracts.
+pub(crate) const ARRAY_LIBRARY: &str = include_str!("../../../library/cpp/array.interface.click");
+
+/// The Click library file that states `std::as_writable_bytes`, a function
+/// template written `std::as_writable_bytes<T, N>` by its element and
+/// extent.
+pub(crate) const AS_WRITABLE_BYTES_LIBRARY: &str =
+    include_str!("../../../library/cpp/as_writable_bytes.interface.click");
+
+const VECTOR_LIBRARY: &str = include_str!("../../../library/cpp/vector.interface.click");
+
+const MEMCPY_LIBRARY: &str = include_str!("../../../library/cpp/memcpy.interface.click");
+
+/// Logical descriptor contracts, currently selected for dynamic `std::span<int>`.
+const SPAN_STATE_CONTRACTS: &str =
+    include_str!("../../../library/cpp/span_state_contracts.interface.click");
+
+/// Resolved declarations whose contracts are written at their exact types.
+const CONCRETE_LIBRARY_FUNCTIONS: &[(&str, &str, &[&str], &str)] = &[
+    (
+        "memcpy",
+        "void *(void *, const void *, unsigned long) noexcept",
+        &["memcpy"],
+        MEMCPY_LIBRARY,
+    ),
+    (
+        "std::vector<unsigned char>::size",
+        "unsigned long (void) const noexcept",
+        &["std", "vector<unsigned char>", "size"],
+        VECTOR_LIBRARY,
+    ),
+    (
+        "std::vector<unsigned char>::empty",
+        "_Bool (void) const noexcept",
+        &["std", "vector<unsigned char>", "empty"],
+        VECTOR_LIBRARY,
+    ),
+    (
+        "std::vector<unsigned char>::data",
+        "const unsigned char *(void) const noexcept",
+        &["std", "vector<unsigned char>", "data"],
+        VECTOR_LIBRARY,
+    ),
+    (
+        "std::vector<unsigned char>::operator[]",
+        "const unsigned char &(unsigned long) const noexcept",
+        &["std", "vector<unsigned char>", "operator[]"],
+        VECTOR_LIBRARY,
+    ),
+];
+
+/// The exact standard signatures that the Click library maps to templates: each instance's qualified name and canonical signature as Clang
+/// spells them, the library template's path, and its file. An axiom
+/// matching one is an instance of that template, written out at the
+/// template arguments its own path names.
+const LIBRARY_FUNCTIONS: &[(&str, &str, &[&str], &str)] = &[
+    (
+        "std::span<int>::span",
+        "void (const class std::span<int> &) noexcept",
+        &["std", "span<T>", "span"],
+        SPAN_STATE_CONTRACTS,
+    ),
+    (
+        "std::span<int>::empty",
+        "_Bool (void) const noexcept",
+        &["std", "span<T>", "empty"],
+        SPAN_STATE_CONTRACTS,
+    ),
+    (
+        "std::as_writable_bytes",
+        "class std::span<enum std::byte> (class std::span<int>) noexcept",
+        &["std", "as_writable_bytes<T, N>"],
+        AS_WRITABLE_BYTES_LIBRARY,
+    ),
+    (
+        "std::as_writable_bytes",
+        "class std::span<enum std::byte> (class std::span<unsigned int>) noexcept",
+        &["std", "as_writable_bytes<T, N>"],
+        AS_WRITABLE_BYTES_LIBRARY,
+    ),
+];
+
+/// The methods of `std::span<T>` and `std::span<T, N>` that
+/// [`SPAN_LIBRARY`] states, each with its canonical signature as Clang
+/// spells it, `{T}` the element there: both extents' signatures are the
+/// same, since a static extent's subviews by a runtime count are dynamic.
+/// An axiom matching one is an instance of the library's method
+/// `std::span<T>::name` or `std::span<T, N>::name`, written out at its
+/// element and extent.
+const SPAN_METHODS: &[(&str, &str)] = &[
+    ("size", "unsigned long (void) const noexcept"),
+    ("size_bytes", "unsigned long (void) const noexcept"),
+    ("data", "{T} *(void) const noexcept"),
+    ("front", "{T} &(void) const noexcept"),
+    ("back", "{T} &(void) const noexcept"),
+    ("operator[]", "{T} &(unsigned long) const noexcept"),
+    (
+        "first",
+        "class std::span<{T}> (unsigned long) const noexcept",
+    ),
+    (
+        "last",
+        "class std::span<{T}> (unsigned long) const noexcept",
+    ),
+    (
+        "subspan",
+        "class std::span<{T}> (unsigned long, unsigned long) const noexcept",
+    ),
+];
+
+/// The methods of `std::array<T, N>` that [`ARRAY_LIBRARY`] states. Its
+/// element accessors are each a mutable and a `const` overload, which the
+/// library writes as two template methods at one path.
+const ARRAY_METHODS: &[(&str, &str)] = &[
+    ("size", "unsigned long (void) const noexcept"),
+    ("data", "{T} *(void) noexcept"),
+    ("data", "const {T} *(void) const noexcept"),
+    ("operator[]", "{T} &(unsigned long) noexcept"),
+    ("operator[]", "const {T} &(unsigned long) const noexcept"),
+    ("front", "{T} &(void) noexcept"),
+    ("front", "const {T} &(void) const noexcept"),
+    ("back", "{T} &(void) noexcept"),
+    ("back", "const {T} &(void) const noexcept"),
+];
+
+/// A class template the Click library states: its name in the importer's
+/// qualified names, its library template with a dynamic and a static
+/// extent (`None` where it has no such form), its methods and its file.
+struct LibraryClass {
+    class: &'static str,
+    dynamic: Option<&'static str>,
+    fixed: Option<&'static str>,
+    methods: &'static [(&'static str, &'static str)],
+    /// Whether a `const` element is one the library states: an array's
+    /// elements are its own objects, which a `const` element type makes
+    /// immutable, and the library states only mutable ones.
+    const_elements: bool,
+    library: &'static str,
+}
+
+const LIBRARY_CLASSES: &[LibraryClass] = &[
+    LibraryClass {
+        class: "span",
+        dynamic: Some("span<T>"),
+        fixed: Some("span<T, N>"),
+        methods: SPAN_METHODS,
+        const_elements: true,
+        library: SPAN_LIBRARY,
     },
-    CatalogEntry {
-        qualified_name: "std::span<{T}>::size_bytes",
-        signature: "unsigned long (void) const noexcept",
-        contract: "extern uint64 {name}(const struct {record}* this) {
-    views std_span_size(this);
-    ensures result == std_span_size(this) * {bytes}u64;
-}",
-    },
-    CatalogEntry {
-        qualified_name: "std::span<{T}>::data",
-        signature: "{T_signature} *(void) const noexcept",
-        contract: "extern {element}* {name}(const struct {record}* this) {
-    views std_span_data(this);
-    ensures result == std_span_data(this);
-}",
-    },
-    CatalogEntry {
-        qualified_name: "std::span<{T}>::front",
-        signature: "{T_signature} &(void) const noexcept",
-        contract: "extern {element}& {name}(const struct {record}* this) {
-    views std_span_data(this);
-    views std_span_size(this);
-    requires 1u64 <= std_span_size(this);
-    ensures &result == std_span_data(this);
-}",
-    },
-    CatalogEntry {
-        qualified_name: "std::span<{T}>::back",
-        signature: "{T_signature} &(void) const noexcept",
-        contract: "extern {element}& {name}(const struct {record}* this) {
-    views std_span_data(this);
-    views std_span_size(this);
-    requires 1u64 <= std_span_size(this);
-    ensures &result == std_span_data(this) + (std_span_size(this) - 1u64);
-}",
-    },
-    CatalogEntry {
-        qualified_name: "std::span<{T}>::operator[]",
-        signature: "{T_signature} &(unsigned long) const noexcept",
-        contract: "extern {element}& {name}(const struct {record}* this, uint64 {p1}) {
-    views std_span_data(this);
-    views std_span_size(this);
-    requires {p1} < std_span_size(this);
-    ensures &result == std_span_data(this) + {p1};
-}",
-    },
-    CatalogEntry {
-        qualified_name: "std::span<{T}>::first",
-        signature: "class std::span<{T_signature}> (unsigned long) const noexcept",
-        contract: "extern struct {record} {name}(const struct {record}* this, uint64 {p1}) {
-    views std_span_data(this);
-    views std_span_size(this);
-    requires {p1} <= std_span_size(this);
-    ensures std_span_data(result) == std_span_data(this);
-    ensures std_span_size(result) == {p1};
-}",
-    },
-    CatalogEntry {
-        qualified_name: "std::span<{T}>::last",
-        signature: "class std::span<{T_signature}> (unsigned long) const noexcept",
-        contract: "extern struct {record} {name}(const struct {record}* this, uint64 {p1}) {
-    views std_span_data(this);
-    views std_span_size(this);
-    requires {p1} <= std_span_size(this);
-    ensures std_span_data(result) == std_span_data(this) + (std_span_size(this) - {p1});
-    ensures std_span_size(result) == {p1};
-}",
-    },
-    CatalogEntry {
-        qualified_name: "std::span<{T}>::subspan",
-        signature: "class std::span<{T_signature}> (unsigned long, unsigned long) const noexcept",
-        contract:
-            "extern struct {record} {name}(const struct {record}* this, uint64 {p1}, uint64 {p2}) {
-    views std_span_data(this);
-    views std_span_size(this);
-    requires {p1} <= std_span_size(this);
-    requires {p2} != {dynamic_extent} implies {p2} <= std_span_size(this) - {p1};
-    ensures std_span_data(result) == std_span_data(this) + {p1};
-    ensures {p2} == {dynamic_extent} implies std_span_size(result) == std_span_size(this) - {p1};
-    ensures {p2} != {dynamic_extent} implies std_span_size(result) == {p2};
-}",
+    LibraryClass {
+        class: "array",
+        dynamic: None,
+        fixed: Some("array<T, N>"),
+        methods: ARRAY_METHODS,
+        const_elements: false,
+        library: ARRAY_LIBRARY,
     },
 ];
 
-// `std::span<T, N>` with static extent `N`: a view of `[data, data + N)`. The
-// extent is the template argument, not state, so the contracts state it as
-// the literal `{extent}`; only the data pointer is a model accessor. The
-// subviews taking a runtime count return dynamic-extent spans.
-const STATIC_SPAN_CATALOG: &[CatalogEntry] = &[
-    CatalogEntry {
-        qualified_name: "std::span<{T}, {N}>::size",
-        signature: "unsigned long (void) const noexcept",
-        contract: "extern uint64 {name}(const struct {record}* this) {
-    ensures result == {extent}u64;
-}",
-    },
-    CatalogEntry {
-        qualified_name: "std::span<{T}, {N}>::size_bytes",
-        signature: "unsigned long (void) const noexcept",
-        contract: "extern uint64 {name}(const struct {record}* this) {
-    ensures result == {extent_bytes}u64;
-}",
-    },
-    CatalogEntry {
-        qualified_name: "std::span<{T}, {N}>::data",
-        signature: "{T_signature} *(void) const noexcept",
-        contract: "extern {element}* {name}(const struct {record}* this) {
-    views std_span_data(this);
-    ensures result == std_span_data(this);
-}",
-    },
-    CatalogEntry {
-        qualified_name: "std::span<{T}, {N}>::front",
-        signature: "{T_signature} &(void) const noexcept",
-        contract: "extern {element}& {name}(const struct {record}* this) {
-    views std_span_data(this);
-    requires 1u64 <= {extent}u64;
-    ensures &result == std_span_data(this);
-}",
-    },
-    CatalogEntry {
-        qualified_name: "std::span<{T}, {N}>::back",
-        signature: "{T_signature} &(void) const noexcept",
-        contract: "extern {element}& {name}(const struct {record}* this) {
-    views std_span_data(this);
-    requires 1u64 <= {extent}u64;
-    ensures &result == std_span_data(this) + ({extent}u64 - 1u64);
-}",
-    },
-    CatalogEntry {
-        qualified_name: "std::span<{T}, {N}>::operator[]",
-        signature: "{T_signature} &(unsigned long) const noexcept",
-        contract: "extern {element}& {name}(const struct {record}* this, uint64 {p1}) {
-    views std_span_data(this);
-    requires {p1} < {extent}u64;
-    ensures &result == std_span_data(this) + {p1};
-}",
-    },
-    CatalogEntry {
-        qualified_name: "std::span<{T}, {N}>::first",
-        signature: "class std::span<{T_signature}> (unsigned long) const noexcept",
-        contract: "extern struct {result_record} {name}(const struct {record}* this, uint64 {p1}) {
-    views std_span_data(this);
-    requires {p1} <= {extent}u64;
-    ensures std_span_data(result) == std_span_data(this);
-    ensures std_span_size(result) == {p1};
-}",
-    },
-    CatalogEntry {
-        qualified_name: "std::span<{T}, {N}>::last",
-        signature: "class std::span<{T_signature}> (unsigned long) const noexcept",
-        contract: "extern struct {result_record} {name}(const struct {record}* this, uint64 {p1}) {
-    views std_span_data(this);
-    requires {p1} <= {extent}u64;
-    ensures std_span_data(result) == std_span_data(this) + ({extent}u64 - {p1});
-    ensures std_span_size(result) == {p1};
-}",
-    },
-    CatalogEntry {
-        qualified_name: "std::span<{T}, {N}>::subspan",
-        signature: "class std::span<{T_signature}> (unsigned long, unsigned long) const noexcept",
-        contract: "extern struct {result_record} {name}(const struct {record}* this, uint64 {p1}, uint64 {p2}) {
-    views std_span_data(this);
-    requires {p1} <= {extent}u64;
-    requires {p2} != {dynamic_extent} implies {p2} <= {extent}u64 - {p1};
-    ensures std_span_data(result) == std_span_data(this) + {p1};
-    ensures {p2} == {dynamic_extent} implies std_span_size(result) == {extent}u64 - {p1};
-    ensures {p2} != {dynamic_extent} implies std_span_size(result) == {p2};
-}",
-    },
-];
-
-// `std::array<T, N>`: `N` elements held in the object, `std_array_data(a)`.
-// The element accessors have a const and a mutable overload; they require
-// an index inside the array and form an address without reading it.
-const ARRAY_CATALOG: &[CatalogEntry] = &[
-    CatalogEntry {
-        qualified_name: "std::array<{T}, {N}>::size",
-        signature: "unsigned long (void) const noexcept",
-        contract: "extern uint64 {name}(const struct {record}* this) {
-    ensures result == {extent}u64;
-}",
-    },
-    CatalogEntry {
-        qualified_name: "std::array<{T}, {N}>::data",
-        signature: "{T_signature} *(void) noexcept",
-        contract: "extern {element}* {name}(struct {record}* this) {
-    ensures result == &std_array_data(this)[0];
-}",
-    },
-    CatalogEntry {
-        qualified_name: "std::array<{T}, {N}>::data",
-        signature: "const {T_signature} *(void) const noexcept",
-        contract: "extern const {element}* {name}(const struct {record}* this) {
-    ensures result == &std_array_data(this)[0];
-}",
-    },
-    CatalogEntry {
-        qualified_name: "std::array<{T}, {N}>::operator[]",
-        signature: "{T_signature} &(unsigned long) noexcept",
-        contract: "extern {element}& {name}(struct {record}* this, uint64 {p1}) {
-    requires {p1} < {extent}u64;
-    ensures &result == &std_array_data(this)[{p1}];
-}",
-    },
-    CatalogEntry {
-        qualified_name: "std::array<{T}, {N}>::operator[]",
-        signature: "const {T_signature} &(unsigned long) const noexcept",
-        contract: "extern const {element}& {name}(const struct {record}* this, uint64 {p1}) {
-    requires {p1} < {extent}u64;
-    ensures &result == &std_array_data(this)[{p1}];
-}",
-    },
-    CatalogEntry {
-        qualified_name: "std::array<{T}, {N}>::front",
-        signature: "{T_signature} &(void) noexcept",
-        contract: "extern {element}& {name}(struct {record}* this) {
-    requires 1u64 <= {extent}u64;
-    ensures &result == &std_array_data(this)[0];
-}",
-    },
-    CatalogEntry {
-        qualified_name: "std::array<{T}, {N}>::front",
-        signature: "const {T_signature} &(void) const noexcept",
-        contract: "extern const {element}& {name}(const struct {record}* this) {
-    requires 1u64 <= {extent}u64;
-    ensures &result == &std_array_data(this)[0];
-}",
-    },
-    CatalogEntry {
-        qualified_name: "std::array<{T}, {N}>::back",
-        signature: "{T_signature} &(void) noexcept",
-        contract: "extern {element}& {name}(struct {record}* this) {
-    requires 1u64 <= {extent}u64;
-    ensures &result == &std_array_data(this)[{extent}u64 - 1u64];
-}",
-    },
-    CatalogEntry {
-        qualified_name: "std::array<{T}, {N}>::back",
-        signature: "const {T_signature} &(void) const noexcept",
-        contract: "extern const {element}& {name}(const struct {record}* this) {
-    requires 1u64 <= {extent}u64;
-    ensures &result == &std_array_data(this)[{extent}u64 - 1u64];
-}",
-    },
-];
-
-// Entries for one instantiation, outside the generic span family.
-const CATALOG: &[CatalogEntry] = &[CatalogEntry {
-    qualified_name: "std::as_writable_bytes",
-    signature: "class std::span<enum std::byte> (class std::span<int>) noexcept",
-    contract: "extern struct {result_record} {name}(struct {argument_record} {p0}) {
-    ensures std_span_data(result) == old((uint8*)std_span_data({p0}));
-    ensures std_span_size(result) == old(std_span_size({p0})) * 4u64;
-}",
-}];
-
-/// The catalog contract template for a standard function, with its span
-/// element, if any, substituted.
-fn catalog_contract(axiom: &super::schema::CppAxiom) -> Option<String> {
-    if let Some(entry) = CATALOG.iter().find(|entry| {
-        entry.qualified_name == axiom.qualified_name && entry.signature == axiom.signature
-    }) {
-        return Some(entry.contract.to_string());
+/// The library method an axiom is an instance of, by importer name, with
+/// the library file stating it, when the Click library states it for the
+/// axiom's template arguments: for `std::span<unsigned int>::size`,
+/// `std::span<T>::size`, and for `std::array<int, 4>::data`,
+/// `std::array<T, N>::data`, whichever overload the signature is. An
+/// element outside [`SPAN_ELEMENTS`], a signature the library does not
+/// state, an extent the class does not take, `std::dynamic_extent` as a
+/// static extent, or one whose byte size does not fit a `uint64`, is no
+/// instance, so a call is refused by name.
+fn library_method(axiom: &super::schema::CppAxiom) -> Option<(String, &'static str)> {
+    if let Some((_, _, path, library)) = LIBRARY_FUNCTIONS
+        .iter()
+        .chain(CONCRETE_LIBRARY_FUNCTIONS)
+        .find(|(qualified_name, signature, _, _)| {
+            *qualified_name == axiom.qualified_name && *signature == axiom.signature
+        })
+    {
+        return Some((super::names::path_name(path), library));
     }
-    // The element, and a static extent if there is one, are the template
-    // arguments the qualified name spells; an entry matches only when its
-    // signature spells the same element.
-    let (array, arguments) = if let Some(rest) = axiom.qualified_name.strip_prefix("std::span<") {
-        (false, rest)
-    } else {
-        (true, axiom.qualified_name.strip_prefix("std::array<")?)
-    };
-    let arguments = arguments.rsplit_once(">::")?.0;
-    let (element_name, extent) = match arguments.rsplit_once(", ") {
+    let (class, rest) = axiom
+        .qualified_name
+        .strip_prefix("std::")?
+        .split_once('<')?;
+    let class = LIBRARY_CLASSES
+        .iter()
+        .find(|candidate| candidate.class == class)?;
+    let (arguments, method) = rest.rsplit_once(">::")?;
+    let (element, extent) = match arguments.rsplit_once(", ") {
         Some((element, extent)) => (element, Some(extent.parse::<u64>().ok()?)),
         None => (arguments, None),
     };
-    // An array's elements are its own objects; a const element type is
-    // not one the catalog states.
-    if array && (extent.is_none() || element_name.starts_with("const ")) {
+    if !class.const_elements && element.starts_with("const ") {
         return None;
     }
     let element = SPAN_ELEMENTS
         .iter()
-        .find(|element| element.name == element_name)?;
-    // `std::dynamic_extent` is never spelled as a static extent.
-    if extent.is_some_and(|extent| extent == u64::MAX) {
+        .find(|candidate| candidate.name == element)?;
+    if let Some(extent) = extent
+        && (extent == u64::MAX || extent.checked_mul(element.bytes).is_none())
+    {
         return None;
     }
-    let extent_text = extent.map(|extent| extent.to_string()).unwrap_or_default();
-    let instantiate = |pattern: &str| {
-        pattern
-            .replace("{T_signature}", element.signature)
-            .replace("{T}", element.name)
-            .replace("{N}", &extent_text)
-    };
-    let family = if array {
-        ARRAY_CATALOG
-    } else if extent.is_some() {
-        STATIC_SPAN_CATALOG
+    let template = if extent.is_some() {
+        class.fixed
     } else {
-        SPAN_CATALOG
-    };
-    let entry = family.iter().find(|entry| {
-        instantiate(entry.qualified_name) == axiom.qualified_name
-            && instantiate(entry.signature) == axiom.signature
-    })?;
-    let mut contract = entry
-        .contract
-        .replace("{element}", element.click)
-        .replace("{bytes}", &element.bytes.to_string())
-        .replace("{dynamic_extent}", DYNAMIC_EXTENT);
-    if let Some(extent) = extent {
-        // An extent whose byte size does not fit is not stated.
-        let extent_bytes = extent.checked_mul(element.bytes)?;
-        contract = contract
-            .replace("{extent_bytes}", &extent_bytes.to_string())
-            .replace("{extent}", &extent_text);
+        class.dynamic
+    }?;
+    // [span.cons] specifies that the pointer/count constructor throws
+    // nothing. Both forms of the declaration use the same contract.
+    if class.class == "span"
+        && extent.is_none()
+        && method == "span"
+        && axiom
+            .signature
+            .strip_suffix(" noexcept")
+            .unwrap_or(&axiom.signature)
+            == format!("void ({} *, unsigned long)", element.signature)
+    {
+        return Some((
+            super::names::path_name(&["std", "span<T>", "span<T *>"]),
+            SPAN_LIBRARY,
+        ));
     }
-    Some(contract)
+    class
+        .methods
+        .iter()
+        .find(|(name, signature)| {
+            *name == method && signature.replace("{T}", element.signature) == axiom.signature
+        })
+        .map(|(name, _)| {
+            (
+                super::names::path_name(&["std", template, name]),
+                class.library,
+            )
+        })
 }
 
-/// The Click contracts for the axioms an import reaches, as `extern`
-/// declarations. An axiom without a catalog entry gets none, so a caller
-/// is refused unless the sidecar states one itself.
+/// The selected catalog contracts have no exceptional outcome.
+pub(super) fn has_nonthrowing_contract(axiom: &super::schema::CppAxiom) -> bool {
+    library_method(axiom).is_some()
+}
+
+/// The library method an axiom is an instance of, by importer name
+/// ([`library_method`]).
+pub(super) fn library_generic(axiom: &super::schema::CppAxiom) -> Option<String> {
+    let (name, _) = library_method(axiom)?;
+    is_library_generic(&name).then_some(name)
+}
+
+/// Whether `generic`, a method's importer name, is a Click library
+/// template's method: such a template has no generic method in the import,
+/// only the instances its axioms are.
+pub(crate) fn is_library_generic(generic: &str) -> bool {
+    super::names::path_name(&["std", "span<T>", "span<T *>"]) == generic
+        || LIBRARY_FUNCTIONS
+            .iter()
+            .any(|(_, _, path, _)| super::names::path_name(path) == generic)
+        || LIBRARY_CLASSES.iter().any(|class| {
+            [class.dynamic, class.fixed]
+                .into_iter()
+                .flatten()
+                .any(|template| {
+                    class.methods.iter().any(|(name, _)| {
+                        super::names::path_name(&["std", template, name]) == generic
+                    })
+                })
+        })
+}
+
+/// The Click library files stating the axioms an import reaches: the
+/// library's templates, whose instances the axioms are. An axiom that is
+/// none gets no contract, so a caller is refused unless the sidecar states
+/// one itself. Returns the text and the name of each function it states.
 pub(super) fn contracts(
     export: &super::CppExport,
     names: &super::names::ResolvedNames,
-) -> Result<String, String> {
-    let mut source = String::new();
+) -> Result<(String, BTreeSet<String>), String> {
+    let mut models = BTreeSet::new();
+    let mut libraries = Vec::new();
     for function in &export.reachable_functions {
-        let Some(axiom) = &function.axiom else {
+        let Some((_, library)) = function.axiom.as_ref().and_then(library_method) else {
             continue;
         };
-        let Some(contract) = catalog_contract(axiom) else {
-            continue;
-        };
-        let record = match &function.function_kind {
-            super::CppFunctionKind::Method { record_name, .. } => record_name.as_str(),
-            _ => "",
-        };
-        let mut contract = contract
-            .replace("{name}", names.require(&function.declaration_id)?)
-            .replace("{record}", record);
-        if let super::CppType::Record { name, .. } = &function.return_type {
-            contract = contract.replace("{result_record}", name);
+        models.insert(names.require(&function.declaration_id)?.to_string());
+        if !libraries.contains(&library) {
+            libraries.push(library);
         }
-        if let Some(parameter) = function.parameters.first()
-            && let super::CppType::Record { name, .. } = &parameter.value_type
-        {
-            contract = contract.replace("{argument_record}", name);
-        }
-        let receiver_count = usize::from(matches!(
-            function.function_kind,
-            super::CppFunctionKind::Method { .. }
-        ));
-        for (index, parameter) in function.parameters.iter().enumerate().skip(receiver_count) {
-            contract = contract.replace(&format!("{{p{index}}}"), &parameter.name);
-        }
-        source.push_str(&contract);
-        source.push('\n');
     }
-    Ok(source)
+    Ok((libraries.concat(), models))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::languages::c::syntax::{C0Type, LongRank};
+    use crate::languages::c::syntax::LongRank;
+    use crate::languages::interface::InterfaceType;
 
-    fn record(fields: &[(&str, C0Type, Option<&str>, u32, u32)]) -> C0StructLayout {
-        C0StructLayout::from_explicit_fields_with_structs(
+    fn record(fields: &[(&str, InterfaceType, Option<&str>, u32, u32)]) -> RecordLayout {
+        RecordLayout::from_explicit_fields_with_structs(
             fields
                 .iter()
                 .map(|(name, kind, nested, offset, width)| {
@@ -590,10 +477,10 @@ mod tests {
             8,
             &BTreeMap::from([(
                 "__extent_storage".to_string(),
-                C0StructLayout::from_explicit_fields(
+                RecordLayout::from_explicit_fields(
                     vec![(
                         "_M_extent_value".to_string(),
-                        C0Type::UInt64(LongRank::Long),
+                        InterfaceType::UInt64(LongRank::Long),
                         0,
                         8,
                     )],
@@ -606,14 +493,14 @@ mod tests {
         .unwrap()
     }
 
-    fn accessors(span: C0StructLayout) -> BTreeMap<&'static str, &'static [&'static str]> {
+    fn accessors(span: RecordLayout) -> BTreeMap<&'static str, &'static [&'static str]> {
         let mut layouts = BTreeMap::from([("span__unsigned_char".to_string(), span)]);
         layouts.insert(
             "__extent_storage".to_string(),
-            C0StructLayout::from_explicit_fields(
+            RecordLayout::from_explicit_fields(
                 vec![(
                     "_M_extent_value".to_string(),
-                    C0Type::UInt64(LongRank::Long),
+                    InterfaceType::UInt64(LongRank::Long),
                     0,
                     8,
                 )],
@@ -628,8 +515,14 @@ mod tests {
     #[test]
     fn libstdcxx_and_libcxx_span_layouts_bind_the_same_accessors() {
         let libstdcxx = accessors(record(&[
-            ("_M_ptr", C0Type::UInt8Pointer, None, 0, 8),
-            ("_M_extent", C0Type::Int32, Some("__extent_storage"), 8, 8),
+            ("_M_ptr", InterfaceType::UInt8Pointer, None, 0, 8),
+            (
+                "_M_extent",
+                InterfaceType::Int32,
+                Some("__extent_storage"),
+                8,
+                8,
+            ),
         ]));
         assert_eq!(libstdcxx["std_span_data"], &["_M_ptr"]);
         assert_eq!(
@@ -637,8 +530,8 @@ mod tests {
             &["_M_extent", "_M_extent_value"]
         );
         let libcxx = accessors(record(&[
-            ("__data_", C0Type::UInt8Pointer, None, 0, 8),
-            ("__size_", C0Type::UInt64(LongRank::Long), None, 8, 8),
+            ("__data_", InterfaceType::UInt8Pointer, None, 0, 8),
+            ("__size_", InterfaceType::UInt64(LongRank::Long), None, 8, 8),
         ]));
         assert_eq!(libcxx["std_span_data"], &["__data_"]);
         assert_eq!(libcxx["std_span_size"], &["__size_"]);
@@ -647,48 +540,172 @@ mod tests {
     #[test]
     fn an_unknown_or_ambiguous_span_layout_binds_no_accessor() {
         let unknown = accessors(record(&[
-            ("pointer", C0Type::UInt8Pointer, None, 0, 8),
-            ("length", C0Type::UInt64(LongRank::Long), None, 8, 8),
+            ("pointer", InterfaceType::UInt8Pointer, None, 0, 8),
+            ("length", InterfaceType::UInt64(LongRank::Long), None, 8, 8),
         ]));
         assert!(unknown.is_empty(), "{unknown:?}");
         let ambiguous = accessors(record(&[
-            ("_M_ptr", C0Type::UInt8Pointer, None, 0, 8),
-            ("__data_", C0Type::UInt8Pointer, None, 8, 8),
+            ("_M_ptr", InterfaceType::UInt8Pointer, None, 0, 8),
+            ("__data_", InterfaceType::UInt8Pointer, None, 8, 8),
         ]));
         assert!(!ambiguous.contains_key("std_span_data"), "{ambiguous:?}");
     }
 
     #[test]
-    fn span_entries_are_generic_over_supported_elements_only() {
+    fn dynamic_span_pointer_count_constructor_has_a_selected_library_contract() {
+        let axiom = |name: &str, signature: &str| super::super::schema::CppAxiom {
+            qualified_name: name.into(),
+            signature: signature.into(),
+        };
+        let generic = library_generic(&axiom(
+            "std::span<std::byte>::span",
+            "void (enum std::byte *, unsigned long) noexcept",
+        ))
+        .unwrap();
+        assert!(is_library_generic(&generic));
+        assert_eq!(
+            crate::languages::cpp::names::cpp_display_name(&generic).unwrap(),
+            "std::span<T>::span<T *>"
+        );
+        assert_eq!(
+            library_generic(&axiom(
+                "std::span<std::byte>::span",
+                "void (enum std::byte *, unsigned long)",
+            )),
+            Some(generic)
+        );
+        for (name, signature) in [
+            (
+                "std::span<std::byte, 4>::span",
+                "void (enum std::byte *, unsigned long) noexcept",
+            ),
+            (
+                "std::span<std::byte>::span",
+                "void (enum std::byte *, int) noexcept",
+            ),
+            (
+                "std::span<std::byte>::span",
+                "void (enum std::byte *, enum std::byte *) noexcept",
+            ),
+        ] {
+            assert!(library_generic(&axiom(name, signature)).is_none());
+        }
+    }
+
+    #[test]
+    fn span_methods_are_library_instances_over_supported_elements_only() {
         let axiom = |qualified_name: &str, signature: &str| super::super::schema::CppAxiom {
             qualified_name: qualified_name.into(),
             signature: signature.into(),
         };
-        let bytes = catalog_contract(&axiom(
+        let generic = library_generic(&axiom(
             "std::span<std::byte>::size_bytes",
             "unsigned long (void) const noexcept",
         ))
         .unwrap();
-        assert!(bytes.contains("std_span_size(this) * 1u64"), "{bytes}");
-        let data = catalog_contract(&axiom(
-            "std::span<unsigned int>::data",
-            "unsigned int *(void) const noexcept",
-        ))
-        .unwrap();
-        assert!(data.starts_with("extern uint32* "), "{data}");
+        assert!(is_library_generic(&generic));
+        assert_eq!(
+            crate::languages::cpp::names::cpp_display_name(&generic).unwrap(),
+            "std::span<T>::size_bytes"
+        );
+        assert!(
+            library_generic(&axiom(
+                "std::span<unsigned int>::data",
+                "unsigned int *(void) const noexcept"
+            ))
+            .is_some()
+        );
         // The signature must spell the same element as the name.
         assert!(
-            catalog_contract(&axiom(
+            library_generic(&axiom(
                 "std::span<unsigned int>::data",
                 "int *(void) const noexcept"
             ))
             .is_none()
         );
-        // An element the catalog cannot state has no entry.
+        // An element the library cannot state has none.
         assert!(
-            catalog_contract(&axiom(
+            library_generic(&axiom(
                 "std::span<long>::size",
                 "unsigned long (void) const noexcept"
+            ))
+            .is_none()
+        );
+        // A static extent is an instance of `std::span<T, N>`, unless it is
+        // `std::dynamic_extent` or its byte size does not fit.
+        let size = |extent: &str| {
+            library_generic(&axiom(
+                &format!("std::span<int, {extent}>::size"),
+                "unsigned long (void) const noexcept",
+            ))
+        };
+        assert_eq!(
+            crate::languages::cpp::names::cpp_display_name(&size("4").unwrap()).unwrap(),
+            "std::span<T, N>::size"
+        );
+        assert!(is_library_generic(&size("4").unwrap()));
+        assert!(size("18446744073709551615").is_none());
+        assert!(size("4611686018427387904").is_none());
+    }
+
+    // Both overloads of an array's element accessor are instances of the
+    // library's method at its path; a `const` element, or an extent whose
+    // byte size does not fit, is none.
+    #[test]
+    fn array_overloads_are_library_instances_over_mutable_elements_only() {
+        let front = |element: &str, extent: &str, signature: &str| {
+            library_generic(&super::super::schema::CppAxiom {
+                qualified_name: format!("std::array<{element}, {extent}>::front"),
+                signature: signature.into(),
+            })
+        };
+        let mutable = front("int", "4", "int &(void) noexcept").unwrap();
+        assert_eq!(
+            front("int", "4", "const int &(void) const noexcept"),
+            Some(mutable.clone())
+        );
+        assert_eq!(
+            crate::languages::cpp::names::cpp_display_name(&mutable).unwrap(),
+            "std::array<T, N>::front"
+        );
+        assert!(is_library_generic(&mutable));
+        assert!(front("const int", "4", "const int &(void) noexcept").is_none());
+        assert!(front("int", "4611686018427387904", "int &(void) noexcept").is_none());
+    }
+
+    // `std::as_writable_bytes` is an instance of the library's function
+    // template at the exact dynamic int/unsigned-int signatures stated.
+    #[test]
+    fn as_writable_bytes_is_a_library_instance_at_its_stated_signatures() {
+        let axiom = |signature: &str| super::super::schema::CppAxiom {
+            qualified_name: "std::as_writable_bytes".into(),
+            signature: signature.into(),
+        };
+        let generic = library_generic(&axiom(
+            "class std::span<enum std::byte> (class std::span<int>) noexcept",
+        ))
+        .unwrap();
+        assert!(is_library_generic(&generic));
+        assert_eq!(
+            crate::languages::cpp::names::cpp_display_name(&generic).unwrap(),
+            "std::as_writable_bytes<T, N>"
+        );
+        assert_eq!(
+            library_generic(&axiom(
+                "class std::span<enum std::byte> (class std::span<unsigned int>) noexcept"
+            )),
+            Some(generic.clone()),
+        );
+        for signature in [
+            "class std::span<enum std::byte> (class std::span<const unsigned int>) noexcept",
+            "class std::span<enum std::byte, 4> (class std::span<unsigned int, 1>) noexcept",
+            "class std::span<enum std::byte> (class std::span<unsigned int>)",
+        ] {
+            assert!(library_generic(&axiom(signature)).is_none());
+        }
+        assert!(
+            library_generic(&axiom(
+                "class std::span<enum std::byte> (class std::span<long>) noexcept"
             ))
             .is_none()
         );

@@ -41,17 +41,16 @@ void loop_owns_composite_rejects_outside_write(struct cell* node, int32 q[], int
         invariant i >= 0;
         invariant i <= n;
 
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             unfold(cell(node));
             step();
             step();
             step();
-            close_invariants();
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 

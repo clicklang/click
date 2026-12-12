@@ -21,12 +21,9 @@ verifying "calloc_byte_store_inside_wider_load_is_not_zero.c";
 
 int32 f() {
     ensures result == 0;
-} by {
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: result == 0; left side evaluated to at(statement(9).exit, r), right side evaluated to 0
+fail: result == 0; left side evaluated to at(statement(3).exit, p[1]), right side evaluated to 0
 ```

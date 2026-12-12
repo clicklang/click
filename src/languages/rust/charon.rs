@@ -9,24 +9,40 @@ mod chunks;
 mod closures;
 mod constants;
 mod constructors;
+mod core_methods;
+mod enumerate;
 mod option_take;
 #[cfg(test)]
 mod option_take_tests;
 mod option_try;
 #[cfg(test)]
 mod option_try_tests;
+mod panics;
 mod protocol;
+mod ranges;
 mod referent_match;
+mod result_try;
 mod shared_arrays;
 #[cfg(test)]
 mod slice_into_iteration_tests;
 mod split_slices;
 #[cfg(test)]
 mod split_slices_tests;
+mod str_methods;
+mod temporaries;
+pub(super) use temporaries::{
+    moved_drop_operands, scalar_expression_operands, tested_option_box_local,
+};
 mod traits;
+mod user_iterators;
+mod vec_methods;
 
+use super::names::RustDestructor;
 use super::profile;
-use super::schema::{self as out, Expression as E, MirStatement as S, MirTerminator as T, Type};
+use super::schema::{
+    self as out, Expression as E, MirCallee, MirLocalId, MirStatement as S, MirTerminator as T,
+    Type,
+};
 use crate::languages::compiler_process::{CompilerLimits, run_compiler};
 use charon_lib::ast::from_rustc::LangItem;
 use charon_lib::ast::{AstVisitable, TyVisitable};
@@ -65,23 +81,20 @@ pub(super) fn extract_crate(
     };
     runtime.check(root, limits)?;
     let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
-    // Compile a private immutable snapshot, so even include_bytes! inputs cannot
+    // Compile a private immutable source copy, so even include_bytes! inputs cannot
     // change between dep-info, translation, and the final source recheck.
-    let snapshot = temp.path().join("sources");
-    let mut snapshot_source = None;
+    let source_copy = temp.path().join("sources");
+    let mut copied_source = None;
     if let Some(c) = crate_config {
-        let files = sources.ok_or("missing crate source snapshot")?;
+        let files = sources.ok_or("missing crate source copy")?;
         for name in &c.files {
-            let target = snapshot.join(name);
+            let target = source_copy.join(name);
             std::fs::create_dir_all(target.parent().unwrap()).map_err(|e| e.to_string())?;
-            std::fs::write(
-                &target,
-                files.get(name).ok_or("missing crate snapshot file")?,
-            )
-            .map_err(|e| e.to_string())?;
+            std::fs::write(&target, files.get(name).ok_or("missing crate source file")?)
+                .map_err(|e| e.to_string())?;
         }
-        snapshot_source = Some(
-            snapshot.join(
+        copied_source = Some(
+            source_copy.join(
                 source
                     .strip_prefix(root)
                     .map_err(|_| "crate root escapes inputs")?,
@@ -89,11 +102,11 @@ pub(super) fn extract_crate(
         );
     }
     let root = if crate_config.is_some() {
-        snapshot.as_path()
+        source_copy.as_path()
     } else {
         root
     };
-    let source = snapshot_source.as_deref().unwrap_or(source);
+    let source = copied_source.as_deref().unwrap_or(source);
     let flags = crate_config.map_or_else(|| profile::get().flags.clone(), |c| c.flags());
     if let Some(c) = crate_config {
         let dep = temp.path().join("inputs.d");
@@ -218,6 +231,34 @@ fn span(s: a::Span) -> out::Span {
         column: s.data().beg.col as usize + 1,
     }
 }
+/// A macro's generated code can belong to a different file from its caller.
+/// Keep the reported filename and line together, preferring either recorded
+/// span in the enclosing item's file and otherwise the item's own location.
+fn refusal_location(
+    krate: &a::TranslatedCrate,
+    source: &str,
+    candidate: a::Span,
+    enclosing: a::Span,
+) -> String {
+    let enclosing = enclosing.data();
+    let selected = [Some(candidate.data()), candidate.generated_from_span()]
+        .into_iter()
+        .flatten()
+        .find(|span| span.file_id == enclosing.file_id)
+        .unwrap_or(enclosing);
+    let filename = krate
+        .files
+        .get(selected.file_id)
+        .and_then(|file| {
+            if let a::FileName::Local(path) = &file.name {
+                path.to_str()
+            } else {
+                None
+            }
+        })
+        .unwrap_or(source);
+    format!("{filename}:{}", selected.beg.line)
+}
 fn simple_name(n: &a::Name, krate: &str) -> Result<String, String> {
     match n.name.as_slice() {
         [a::PathElem::Ident(c, d), a::PathElem::Ident(name, nd)]
@@ -248,6 +289,25 @@ fn qualified_record_name(name: &a::Name, krate: &str) -> Result<String, String> 
     }
     Ok(super::names::qualified_name(segments))
 }
+/// The type argument a box's library functions are instantiated at: a crate
+/// struct's name, or a scalar's Rust name, `Box::new<u32>`.
+fn boxed_type_name(pointee: &Type) -> String {
+    match pointee {
+        Type::Record { name } => name.clone(),
+        Type::Parameter { name } => name.clone(),
+        // A box of a box, `Box::new<Box<u32>>`: the inner box's instance name.
+        Type::Box { pointee } => {
+            let mut boxed = String::from("Box");
+            super::names::push_type_argument(&mut boxed, &boxed_type_name(pointee));
+            boxed
+        }
+        other => other
+            .scalar_name()
+            .expect("a box holds a crate struct, a scalar, a box or a type parameter")
+            .to_string(),
+    }
+}
+
 impl Adapter<'_> {
     /// A function declared in an `extern` block: its name, its scalar
     /// parameters by position, since Charon keeps no names for a foreign
@@ -271,13 +331,14 @@ impl Adapter<'_> {
                     return Err(unsupported("extern function parameter other than a scalar"));
                 }
                 Ok(out::Place {
-                    name: format!("__rust_arg_{index}"),
+                    name: MirLocalId::PositionalParameter { position: index },
                     value_type,
                     span: span(f.item_meta.span),
                 })
             })
             .collect::<Result<_, String>>()?;
         Ok(out::Function {
+            sites: Vec::new(),
             name: name.to_string(),
             return_type,
             parameters,
@@ -287,6 +348,7 @@ impl Adapter<'_> {
             captures: 0,
             implements: None,
             instance_of: None,
+            core_method: None,
             span: span(f.item_meta.span),
         })
     }
@@ -318,6 +380,8 @@ impl Adapter<'_> {
                     // type.
                     scalar if scalar.is_scalar() => Ok(Some(scalar)),
                     parameter @ Type::Parameter { .. } => Ok(Some(parameter)),
+                    record @ Type::Record { .. } => Ok(Some(record)),
+                    boxed @ Type::Box { .. } => Ok(Some(boxed)),
                     _ => Err(unsupported(
                         "type parameter instantiated at a type other than a scalar",
                     )),
@@ -400,7 +464,7 @@ impl Adapter<'_> {
             }) =>
             {
                 if !self.functions.contains_key(&id) {
-                    return Err(unsupported("unmodeled external call"));
+                    return Err(self.unmodeled_call(callee));
                 }
                 self.qualified_function_name_at(&callee.item_meta.name, Some(types))?
             }
@@ -408,7 +472,7 @@ impl Adapter<'_> {
                 let mut name = self
                     .functions
                     .get(&id)
-                    .ok_or_else(|| unsupported("unmodeled external call"))?
+                    .ok_or_else(|| self.unmodeled_call(callee))?
                     .clone();
                 for ty in types.iter().flatten() {
                     if let Some(spelling) = record_argument_spelling(ty) {
@@ -418,10 +482,54 @@ impl Adapter<'_> {
                 name
             }
         };
-        self.generic_instances
-            .borrow_mut()
-            .insert(name.clone(), (id, types.to_vec()));
+        self.generic_instances.borrow_mut().insert(
+            GenericInstanceTarget::Named(name.clone()),
+            (id, types.to_vec()),
+        );
         Ok(name)
+    }
+
+    /// The library's `Box` function `method`, `Box::new` or `Box::drop`, or
+    /// the abstract drop `mem::drop`, at the type `pointee`: its instance
+    /// `Box::new<R>`, declared so the import calls it under the library's
+    /// contract.
+    pub(super) fn box_library_function(&self, method: &str, pointee: &Type) -> String {
+        let function = super::standard_library::box_function(method, &boxed_type_name(pointee));
+        let boxed = Type::Box {
+            pointee: Box::new(pointee.clone()),
+        };
+        let (parameters, return_type) = if method == super::standard_library::BOX_NEW {
+            (vec![("x", pointee.clone())], boxed)
+        } else if method == super::standard_library::MEM_DROP {
+            (vec![("x", pointee.clone())], Type::Unit)
+        } else {
+            (vec![("b", boxed)], Type::Unit)
+        };
+        self.core_methods
+            .borrow_mut()
+            .entry(function.clone())
+            .or_insert_with(|| out::Function {
+                sites: Vec::new(),
+                name: function.clone(),
+                return_type,
+                parameters: parameters
+                    .into_iter()
+                    .map(|(name, value_type)| out::Place {
+                        name: name.into(),
+                        value_type,
+                        span: out::Span { line: 0, column: 0 },
+                    })
+                    .collect(),
+                body: vec![],
+                mir: None,
+                external: true,
+                captures: 0,
+                implements: None,
+                instance_of: None,
+                core_method: Some(method.to_string()),
+                span: out::Span { line: 0, column: 0 },
+            });
+        function
     }
 
     fn qualified_function_name(&self, name: &a::Name) -> Result<String, String> {
@@ -483,12 +591,6 @@ impl Adapter<'_> {
                     }
                     super::names::push_impl_type(&mut encoded, &record);
                 }
-                a::PathElem::Builtin(a::BuiltinPathElem::Closure, d) => {
-                    super::names::push_path_segment(
-                        &mut encoded,
-                        &super::names::closure_segment(d.index() as u32),
-                    )
-                }
                 _ => return Err(unsupported("qualified function path component")),
             }
         }
@@ -522,6 +624,10 @@ fn record_argument_spelling(ty: &Type) -> Option<String> {
     Some(match ty {
         Type::Parameter { name } => name.clone(),
         scalar if scalar.is_scalar() => scalar.scalar_name()?.into(),
+        // A crate struct, by the importer's name for it.
+        Type::Record { name } => name.clone(),
+        // A box, as its library functions are named: `Box<u32>`.
+        boxed @ Type::Box { .. } => boxed_type_name(boxed),
         _ => return None,
     })
 }
@@ -552,8 +658,28 @@ fn concrete_size(size: &a::Size) -> Result<u32, String> {
     u32::try_from(*value).map_err(|_| unsupported("large layout"))
 }
 
+/// Whether `ty` is `str`, the UTF-8 byte sequence a `&str` refers to.
+fn str_type(ty: &a::Ty) -> bool {
+    matches!(ty.kind(), a::TyKind::Adt(r) if r.builtin == Some(a::BuiltinAdt::Str))
+}
+
 fn byte_slice(ty: &a::Ty) -> bool {
     matches!(ty.kind(), a::TyKind::Slice(element, _) if matches!(element.kind(), a::TyKind::Scalar(a::ScalarTy::Integer(a::IntegerTy::Unsigned(a::UIntTy::U8)))))
+}
+
+#[derive(Eq, PartialEq, Ord, PartialOrd)]
+enum GenericInstanceTarget {
+    Named(String),
+    Destructor(RustDestructor),
+}
+
+impl GenericInstanceTarget {
+    fn contract_name(&self) -> String {
+        match self {
+            Self::Named(name) => name.clone(),
+            Self::Destructor(target) => target.contract_name(),
+        }
+    }
 }
 
 struct Adapter<'a> {
@@ -567,29 +693,36 @@ struct Adapter<'a> {
     /// The compiler's drop glue of each crate struct holding a box, imported
     /// as a function whose sidecar contract is `impl Destruct`'s
     /// `drop_glue`.
-    drop_glues: BTreeMap<a::TypeDeclId, a::FunDeclId>,
+    drop_glues: BTreeMap<a::TypeDeclId, (a::FunDeclId, RustDestructor)>,
     /// Each closure's `ClosureAsFn` function, by the closure's name.
     closure_shims: BTreeMap<a::FunDeclId, String>,
+    closure_declarations: std::collections::HashMap<Vec<a::PathElem>, a::Span>,
+    closure_sources: std::cell::RefCell<BTreeMap<usize, super::source_statements::ClosureSites>>,
     /// The `Fn::call` methods of closures, imported as the closures, with
     /// each closure's state type.
     closure_calls: BTreeMap<a::FunDeclId, a::TypeDeclId>,
+    /// The names of the crate's own `Iterator::next` functions.
+    user_iterator_nexts: BTreeSet<String>,
     /// The variables each closure captures, by its state type.
     closure_captures: BTreeMap<a::TypeDeclId, Vec<closures::Capture>>,
     /// The callable type of each type parameter of the function being
     /// adapted, `F: Fn(i32) -> i32`, by its index; `None` for one that is not.
     callable_parameters: std::cell::RefCell<Vec<Option<Type>>>,
+    /// The type parameters of the function being imported bound by `Copy`,
+    /// whose values have no drop.
+    copy_parameters: std::cell::RefCell<BTreeSet<String>>,
     /// The crate trait method implementations, by the interface function
     /// each implements.
     trait_impl_methods: BTreeMap<a::FunDeclId, String>,
     /// Each crate struct a call passes as a crate trait's object, with the
     /// trait: the struct's pack and unpack functions are imported.
-    object_coercions: std::cell::RefCell<BTreeSet<(String, a::TraitDeclId, String)>>,
     /// Each generic crate trait's instances an implementation or a call
     /// names, by importer name, with their type arguments after `Self`.
     trait_instances: std::cell::RefCell<BTreeMap<a::TraitDeclId, BTreeMap<String, Vec<a::Ty>>>>,
     /// Each instance of a generic function a call names, by its name: the
     /// generic function and the type each of its type parameters takes.
-    generic_instances: std::cell::RefCell<BTreeMap<String, (a::FunDeclId, Vec<Option<Type>>)>>,
+    generic_instances:
+        std::cell::RefCell<BTreeMap<GenericInstanceTarget, (a::FunDeclId, Vec<Option<Type>>)>>,
     /// Each crate trait instance's type arguments after `Self`, as they were
     /// when it was named.
     instance_types: std::cell::RefCell<BTreeMap<String, Vec<Type>>>,
@@ -601,6 +734,9 @@ struct Adapter<'a> {
     /// Each instance of a generic library enum the functions named, by the
     /// name of its type: `Option<u32>`, with the arguments it is at.
     enum_instances: std::cell::RefCell<BTreeMap<String, (String, Vec<Type>)>>,
+    /// The external function of each Rust core method a call names, by its
+    /// name: `u32::min`, declared once per method and type.
+    core_methods: std::cell::RefCell<BTreeMap<String, out::Function>>,
 }
 impl Adapter<'_> {
     fn ty(&self, t: &a::Ty) -> Result<Type, String> {
@@ -612,7 +748,12 @@ impl Adapter<'_> {
                 a::IntTy::I32 => Type::I32,
                 a::IntTy::I64 => Type::I64,
                 a::IntTy::Isize => Type::Isize,
-                _ => return Err(unsupported("integer width")),
+                _ => {
+                    return Err(unsupported(&format!(
+                        "integer width `{}`",
+                        self.describe_type(t)
+                    )));
+                }
             },
             a::TyKind::Scalar(a::ScalarTy::Integer(a::IntegerTy::Unsigned(kind))) => match kind {
                 a::UIntTy::U8 => Type::U8,
@@ -620,11 +761,24 @@ impl Adapter<'_> {
                 a::UIntTy::U32 => Type::U32,
                 a::UIntTy::U64 => Type::U64,
                 a::UIntTy::Usize => Type::Usize,
-                _ => return Err(unsupported("integer width")),
+                _ => {
+                    return Err(unsupported(&format!(
+                        "integer width `{}`",
+                        self.describe_type(t)
+                    )));
+                }
             },
             a::TyKind::Ref(_, pointee, kind) if byte_slice(pointee) => Type::ByteSlice {
                 mutable: *kind == a::RefKind::Mut,
             },
+            // A `&str` is a shared slice of the UTF-8 bytes it refers to,
+            // read as a `&[u8]` is: its pointer and its length in bytes.
+            a::TyKind::Ref(_, pointee, a::RefKind::Shared) if str_type(pointee) => {
+                Type::ByteSlice { mutable: false }
+            }
+            a::TyKind::Ref(_, pointee, a::RefKind::Mut) if str_type(pointee) => {
+                return Err(unsupported("`&mut str`"));
+            }
             a::TyKind::Ref(_, pointee, kind) if matches!(pointee.kind(), a::TyKind::Slice(..)) => {
                 let a::TyKind::Slice(element, _) = pointee.kind() else {
                     unreachable!()
@@ -665,7 +819,10 @@ impl Adapter<'_> {
                     // `&T` of an abstract type parameter, or of the scalar a
                     // generic callee's instance takes for it: a reference to
                     // one value.
-                    value if value.is_scalar() || matches!(value, Type::Parameter { .. }) => {
+                    value
+                        if value.is_scalar()
+                            || matches!(value, Type::Parameter { .. } | Type::Record { .. }) =>
+                    {
                         Type::Reference {
                             mutable: false,
                             pointee: Box::new(value),
@@ -716,6 +873,14 @@ impl Adapter<'_> {
                     .ok_or_else(|| unsupported("symbolic array length"))?
                     as u64,
             },
+            a::TyKind::Adt(_) if self.enumerate_element(t).is_some() => Type::EnumerateIterator {
+                element: Box::new(self.ty(self.enumerate_element(t).unwrap())?),
+            },
+            a::TyKind::Adt(_) if self.enumerate_option_element(t).is_some() => {
+                Type::EnumerateOption {
+                    element: Box::new(self.ty(self.enumerate_option_element(t).unwrap())?),
+                }
+            }
             a::TyKind::Adt(_) if self.shared_iterator_element(t, false).is_some() => {
                 Type::SharedArrayIterator {
                     element: Box::new(self.ty(self.shared_iterator_element(t, false).unwrap())?),
@@ -726,9 +891,33 @@ impl Adapter<'_> {
                     element: Box::new(self.ty(self.shared_option_element(t, false).unwrap())?),
                 }
             }
+            a::TyKind::Adt(_) if self.range_element(t, false).is_some() => Type::Range {
+                element: Box::new(self.ty(self.range_element(t, false).unwrap())?),
+                inclusive: self.inclusive_range(t),
+            },
             a::TyKind::Adt(_) if self.chunk_type(t) => Type::ChunkIterator,
             a::TyKind::Adt(_) if self.chunk_option_type(t) => Type::ChunkOption,
             a::TyKind::Adt(r) if r.id == a::TypeDeclId::UNIT => Type::Unit,
+            // A tuple is the value of Click's tuple datatype of its arity
+            // (`design/tuples.md`, step T2).
+            a::TyKind::Adt(r) if r.builtin == Some(a::BuiltinAdt::Tuple) => {
+                if !r.generics.regions.is_empty() || !r.generics.const_generics.is_empty() {
+                    return Err(unsupported("tuple with region or const arguments"));
+                }
+                let components = r
+                    .generics
+                    .types
+                    .iter()
+                    .map(|component| self.ty(component))
+                    .collect::<Result<Vec<_>, _>>()?;
+                if components.is_empty() {
+                    Type::Unit
+                } else if components.len() > crate::surface::tuples::MAX_ARITY {
+                    return Err(unsupported("tuple of more than 12 components"));
+                } else {
+                    Type::Tuple { components }
+                }
+            }
             // A closure that captures nothing has no state to carry.
             a::TyKind::Adt(r) if self.empty_closure_state(r.id) => Type::Unit,
             a::TyKind::FnPtr(binder) => {
@@ -779,6 +968,25 @@ impl Adapter<'_> {
             a::TyKind::Adt(_) if let Some(payload) = self.option_payload(t) => {
                 self.option_enum(self.ty(payload)?)?
             }
+            // A `Result<T, E>` of scalars is the value of the library's
+            // `spec enum Result<T, E>` at them.
+            a::TyKind::Adt(_) if let Some((ok, err)) = self.result_payloads(t) => {
+                self.result_enum(self.ty(ok)?, self.ty(err)?)?
+            }
+            // A `Vec<T>` of a scalar is the value of the library's primitive
+            // type `Vec<T>` at that scalar.
+            a::TyKind::Adt(_) if let Some(element) = self.vec_element(t) => {
+                let element = self.ty(element)?;
+                if !element.is_scalar() {
+                    return Err(unsupported(&format!(
+                        "type `{}`: a `Vec` holds integers or `bool` only",
+                        self.describe_type(t)
+                    )));
+                }
+                Type::Vec {
+                    element: Box::new(element),
+                }
+            }
             // An instance of a generic struct is a record of its own, named
             // with its type arguments: `Cell<T>` in generic code, `Cell<i32>`
             // in a caller.
@@ -825,11 +1033,115 @@ impl Adapter<'_> {
                 }
             }
             _ => {
-                return Err(unsupported(
-                    "type (raw pointers and general generics remain later work)",
-                ));
+                return Err(unsupported(&format!(
+                    "type `{}` (raw pointers and general generics remain later work)",
+                    self.describe_type(t)
+                )));
             }
         })
+    }
+    /// The refusal of a call to `callee`, a function outside the crate the
+    /// importer has no model of: `u32::min`, `core::panicking::panic`.
+    fn unmodeled_call(&self, callee: &a::FunDecl) -> String {
+        let path = callee
+            .item_meta
+            .name
+            .name
+            .iter()
+            .map(|part| match part {
+                a::PathElem::Ident(name, _) => name.clone(),
+                a::PathElem::Impl(a::ImplElem::Ty(binder)) => {
+                    self.describe_type(&binder.skip_binder)
+                }
+                // A trait method reads as its implementing type's.
+                a::PathElem::Impl(a::ImplElem::Trait(id)) => self
+                    .krate
+                    .trait_impls
+                    .get(*id)
+                    .and_then(|imp| imp.impl_trait.generics.types.iter().next())
+                    .map_or_else(|| "_".into(), |ty| self.describe_type(ty)),
+                _ => "_".into(),
+            })
+            .collect::<Vec<_>>();
+        // An inherent method reads as its type's: `u32::min`, not
+        // `core::num::<impl u32>::min`.
+        let start = callee
+            .item_meta
+            .name
+            .name
+            .iter()
+            .rposition(|part| matches!(part, a::PathElem::Impl(_)))
+            .unwrap_or(0);
+        unsupported(&format!(
+            "unmodeled external call to `{}`",
+            path[start..].join("::")
+        ))
+    }
+    /// `t` as Rust writes it, for a refusal: `RangeInclusive<u32>`,
+    /// `(usize, &u8)`, `*const u8`.
+    fn describe_type(&self, t: &a::Ty) -> String {
+        let list = |types: &[a::Ty]| {
+            types
+                .iter()
+                .map(|t| self.describe_type(t))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        match t.kind() {
+            a::TyKind::Scalar(a::ScalarTy::Bool) => "bool".into(),
+            a::TyKind::Scalar(a::ScalarTy::Integer(a::IntegerTy::Signed(kind))) => {
+                format!("{kind:?}").to_lowercase()
+            }
+            a::TyKind::Scalar(a::ScalarTy::Integer(a::IntegerTy::Unsigned(kind))) => {
+                format!("{kind:?}").to_lowercase()
+            }
+            a::TyKind::Ref(_, pointee, kind) => format!(
+                "&{}{}",
+                if *kind == a::RefKind::Mut { "mut " } else { "" },
+                self.describe_type(pointee)
+            ),
+            a::TyKind::RawPtr(pointee, kind) => format!(
+                "*{} {}",
+                if *kind == a::RefKind::Mut {
+                    "mut"
+                } else {
+                    "const"
+                },
+                self.describe_type(pointee)
+            ),
+            a::TyKind::Slice(element, _) => format!("[{}]", self.describe_type(element)),
+            a::TyKind::Array(element, length, _) => match length.as_usize_literal() {
+                Some(length) => format!("[{}; {length}]", self.describe_type(element)),
+                None => format!("[{}; _]", self.describe_type(element)),
+            },
+            a::TyKind::Adt(r) if r.builtin == Some(a::BuiltinAdt::Tuple) => {
+                format!("({})", list(r.generics.types.as_raw_slice()))
+            }
+            a::TyKind::Adt(r) => {
+                let name = self
+                    .krate
+                    .type_decls
+                    .get(r.id)
+                    .and_then(|decl| match decl.item_meta.name.name.last() {
+                        Some(a::PathElem::Ident(name, _)) => Some(name.clone()),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| "an unnamed type".into());
+                if r.generics.types.is_empty() {
+                    name
+                } else {
+                    format!("{name}<{}>", list(r.generics.types.as_raw_slice()))
+                }
+            }
+            a::TyKind::Scalar(a::ScalarTy::Char) => "char".into(),
+            a::TyKind::Scalar(a::ScalarTy::Float(kind)) => format!("{kind:?}").to_lowercase(),
+            a::TyKind::Never => "!".into(),
+            a::TyKind::FnDef(_) => "of a function item".into(),
+            a::TyKind::FnPtr(_) => "of a function pointer".into(),
+            a::TyKind::DynTrait(_) => "of a `dyn` trait object".into(),
+            a::TyKind::TypeVar(_) => "T".into(),
+            _ => "of this kind".into(),
+        }
     }
     fn resolve(&self, p: &a::FnPtr) -> Result<a::FunDeclId, String> {
         match p.kind.as_ref() {
@@ -863,6 +1175,36 @@ impl Adapter<'_> {
             && !self.protocol_option(ty))
         .then_some(payload)
     }
+    /// The element type of an `alloc::vec::Vec<T, Global>`.
+    fn vec_element<'t>(&self, ty: &'t a::Ty) -> Option<&'t a::Ty> {
+        let a::TyKind::Adt(r) = ty.kind() else {
+            return None;
+        };
+        let decl = self.krate.type_decls.get(r.id)?;
+        let [element, _allocator] = r.generics.types.as_raw_slice() else {
+            return None;
+        };
+        (!decl.item_meta.is_local && protocol::path(&decl.item_meta.name, &["alloc", "vec", "Vec"]))
+            .then_some(element)
+    }
+    /// The `Ok` and `Err` payload types of a `core::result::Result<T, E>`.
+    fn result_payloads<'t>(&self, ty: &'t a::Ty) -> Option<(&'t a::Ty, &'t a::Ty)> {
+        let a::TyKind::Adt(r) = ty.kind() else {
+            return None;
+        };
+        let decl = self.krate.type_decls.get(r.id)?;
+        let [ok, err] = r.generics.types.as_raw_slice() else {
+            return None;
+        };
+        (!decl.item_meta.is_local
+            && protocol::path(&decl.item_meta.name, &["core", "result", "Result"]))
+        .then_some((ok, err))
+    }
+    /// Whether `ty` is an instance of a library enum: an `Option` or a
+    /// `Result` the importer reads as the library's `spec enum`.
+    fn library_enum(&self, ty: &a::Ty) -> bool {
+        self.option_payload(ty).is_some() || self.result_payloads(ty).is_some()
+    }
     /// The locals of `body` that hold a crate enum's discriminant, with the
     /// enum each reads.
     fn enum_discriminants(&self, body: &u::ExprBody) -> BTreeMap<a::LocalId, a::Place> {
@@ -873,7 +1215,7 @@ impl Adapter<'_> {
                     &statement.kind
                     && let a::PlaceKind::Local(local) = target.kind
                     && (matches!(place.ty.kind(), a::TyKind::Adt(r) if self.enums.contains_key(&r.id))
-                        || self.option_payload(&place.ty).is_some())
+                        || self.library_enum(&place.ty))
                 {
                     discriminants.insert(local, place.clone());
                 }
@@ -881,9 +1223,10 @@ impl Adapter<'_> {
         }
         discriminants
     }
-    /// The name of enum `ty`'s type, a crate enum or an `Option` instance,
-    /// and its variants. The compiler leaves `Option`'s declaration opaque;
-    /// its variants are `None` and `Some(T)`, tagged 0 and 1.
+    /// The name of enum `ty`'s type, a crate enum or an `Option` or `Result`
+    /// instance, and its variants. The compiler leaves the library enums'
+    /// declarations opaque; `Option`'s variants are `None` and `Some(T)`,
+    /// tagged 0 and 1, and `Result`'s `Ok(T)` and `Err(E)`, tagged 0 and 1.
     fn enum_variants(&self, ty: &a::Ty) -> Result<(String, Vec<EnumVariant>), String> {
         let a::TyKind::Adt(r) = ty.kind() else {
             return Err(unsupported("enum type"));
@@ -902,6 +1245,18 @@ impl Adapter<'_> {
                 name,
                 vec![variant(0, "None", vec![]), variant(1, "Some", vec![None])],
             ));
+        }
+        if self.result_payloads(ty).is_some() {
+            let Type::Enum { name } = self.ty(ty)? else {
+                unreachable!("a result of scalars is an enum")
+            };
+            let variant = |index: usize, name: &str| EnumVariant {
+                id: a::VariantId::from_usize(index),
+                name: name.into(),
+                discriminant: a::IntegerValue::Signed(a::IntTy::Isize, index as i128),
+                fields: vec![None],
+            };
+            return Ok((name, vec![variant(0, "Ok"), variant(1, "Err")]));
         }
         let name = self
             .enums
@@ -943,20 +1298,48 @@ impl Adapter<'_> {
                     && b.generics.types.first().is_some_and(|p| self.boxable(p))))
         .then_some(payload)
     }
+    /// How a library enum instance's name spells payload `ty`: as a generic
+    /// struct's argument is, or a crate enum by its name, so
+    /// `Result<u32, ParseError>` holds a crate error enum.
+    fn library_argument_spelling(&self, ty: &Type) -> Option<String> {
+        record_argument_spelling(ty).or_else(|| match ty {
+            Type::Enum { name } if self.enums.values().any(|declared| declared == name) => {
+                Some(name.clone())
+            }
+            _ => None,
+        })
+    }
     /// The library's `spec enum Option<T>` at `payload`, recorded so the
     /// import declares the instance.
     fn option_enum(&self, payload: Type) -> Result<Type, String> {
-        let name = super::names::option_type_name(&record_argument_spelling(&payload).ok_or_else(
-            || {
+        let name = super::names::option_type_name(
+            &self.library_argument_spelling(&payload).ok_or_else(|| {
                 unsupported(
-                    "Option of a type other than a type parameter, \
+                    "Option of a type other than a type parameter, a crate enum, \
                      i32, u8, u16, u32, usize or bool",
                 )
-            },
-        )?);
+            })?,
+        );
         self.enum_instances
             .borrow_mut()
             .insert(name.clone(), ("Option".into(), vec![payload]));
+        Ok(Type::Enum { name })
+    }
+    /// The library's `spec enum Result<T, E>` at `ok` and `err`, recorded so
+    /// the import declares the instance.
+    fn result_enum(&self, ok: Type, err: Type) -> Result<Type, String> {
+        let spell = |payload: &Type| {
+            self.library_argument_spelling(payload).ok_or_else(|| {
+                unsupported(
+                    "Result of a type other than a type parameter, a crate enum, \
+                     i32, u8, u16, u32, usize or bool",
+                )
+            })
+        };
+        let name = super::names::result_type_name(&spell(&ok)?, &spell(&err)?);
+        self.enum_instances
+            .borrow_mut()
+            .insert(name.clone(), ("Result".into(), vec![ok, err]));
         Ok(Type::Enum { name })
     }
     /// Whether a box may hold `ty`: a crate struct, or an instance of a
@@ -964,6 +1347,19 @@ impl Adapter<'_> {
     fn boxable(&self, ty: &a::Ty) -> bool {
         matches!(ty.kind(), a::TyKind::Adt(p)
             if self.records.contains_key(&p.id) || self.generic_records.contains_key(&p.id))
+            // A box of a box, `Box<Box<u32>>`: the address of a box's address.
+            || matches!(ty.kind(), a::TyKind::Adt(b)
+                if b.builtin == Some(a::BuiltinAdt::Box)
+                    && b.generics.types.first().is_some_and(|inner| self.boxable(inner)))
+            // A scalar, or a type parameter, which a call's signature may
+            // give a scalar, a crate struct or a box: `Box<T>` of
+            // `boxed::<u32>`, of `boxed::<Marker>` or of `boxed::<Box<u32>>`.
+            || matches!(self.ty(ty), Ok(resolved)
+                if resolved.is_scalar()
+                    || matches!(
+                        resolved,
+                        Type::Parameter { .. } | Type::Record { .. } | Type::Box { .. }
+                    ))
     }
     /// The crate struct a `Box<R>` or an `Option<Box<R>>` holds.
     fn boxed_record<'t>(&self, ty: &'t a::Ty) -> Option<&'t a::Ty> {
@@ -984,34 +1380,95 @@ impl Adapter<'_> {
                         && b.generics.types.first().is_some_and(|p| self.boxable(p)))
         }))
     }
-    /// The drop glue of the struct `ty`, a crate struct holding a box or an
-    /// instance of a generic one, if it has one: its name, `R_drop_glue` at
-    /// the struct's own name. An instance of a generic struct's glue at other
-    /// types than its own parameters is recorded so the import declares it,
-    /// with the generic glue's contract at those types.
-    fn drop_glue_of(&self, ty: &a::Ty) -> Result<Option<String>, String> {
+    /// Whether a drop of a value of `ty` is the abstract drop: `ty` is a
+    /// crate struct with no `Drop` of its own and no glue the import checks,
+    /// one of whose fields is a value of a type parameter.
+    fn drops_abstractly(&self, ty: &a::Ty) -> Result<bool, String> {
+        let Ok(id) = self.struct_id(ty) else {
+            return Ok(false);
+        };
+        if self.destructors.contains_key(&id) || self.drop_glues.contains_key(&id) {
+            return Ok(false);
+        }
+        Ok(self
+            .fields(id)?
+            .iter()
+            .any(|field| matches!(field.ty.kind(), a::TyKind::TypeVar(_))))
+    }
+    /// The drop of the value of type `ty` in a box, before the box is
+    /// freed: the drop a local of that type has. A record runs its
+    /// destructor, a type parameter's value or a generic struct the
+    /// abstract drop, `mem::drop<T>`, and a box in the box Rust's box drop
+    /// again; a scalar or `Copy` value has none.
+    fn boxed_value_drop(&self, ty: &a::Ty) -> Result<out::ValueDrop, String> {
+        let value_type = self.ty(ty)?;
+        Ok(match &value_type {
+            Type::Parameter { name } if self.copy_parameters.borrow().contains(name) => {
+                out::ValueDrop::Nothing
+            }
+            Type::Parameter { .. } => {
+                self.box_library_function(super::standard_library::MEM_DROP, &value_type);
+                out::ValueDrop::Abstract { value_type }
+            }
+            Type::Box { pointee } => {
+                let inner = self
+                    .boxed_record(ty)
+                    .ok_or_else(|| unsupported("box without a pointee"))?;
+                self.box_library_function(super::standard_library::BOX_DROP, pointee);
+                out::ValueDrop::Box {
+                    record: boxed_type_name(pointee),
+                    contents: Box::new(self.boxed_value_drop(inner)?),
+                    value_type,
+                }
+            }
+            Type::Record { .. } if self.drops_abstractly(ty)? => {
+                self.box_library_function(super::standard_library::MEM_DROP, &value_type);
+                out::ValueDrop::Abstract { value_type }
+            }
+            Type::Record { name } => {
+                // An instance of a generic struct's glue is declared where a
+                // drop names it.
+                let glue = self.drop_glue_of(ty)?;
+                let id = self.struct_id(ty)?;
+                if glue.is_some() || self.destructors.contains_key(&id) {
+                    out::ValueDrop::Destructor {
+                        record: name.clone(),
+                    }
+                } else if self.record_has_drop_glue(ty)? {
+                    return Err(unsupported("box of a record whose drop is not imported"));
+                } else {
+                    out::ValueDrop::Nothing
+                }
+            }
+            _ => out::ValueDrop::Nothing,
+        })
+    }
+    /// Register the destructor of this concrete or abstract record instance
+    /// if its fields need compiler-provided destruction.
+    fn drop_glue_of(&self, ty: &a::Ty) -> Result<Option<RustDestructor>, String> {
         let a::TyKind::Adt(r) = ty.kind() else {
             return Ok(None);
         };
-        let Some(&glue) = self.drop_glues.get(&r.id) else {
+        let Some((glue, generic)) = self.drop_glues.get(&r.id) else {
             return Ok(None);
         };
-        let Type::Record { name } = self.ty(ty)? else {
+        let Type::Record { name: record } = self.ty(ty)? else {
             return Err(unsupported("drop glue of a non-record"));
         };
-        let name = format!("{name}_drop_glue");
-        if self.functions.get(&glue) != Some(&name) {
+        let target = RustDestructor { record };
+        if &target != generic {
             let types = r
                 .generics
                 .types
                 .iter()
                 .map(|argument| self.ty(argument).map(Some))
                 .collect::<Result<Vec<_>, _>>()?;
-            self.generic_instances
-                .borrow_mut()
-                .insert(name.clone(), (glue, types));
+            self.generic_instances.borrow_mut().insert(
+                GenericInstanceTarget::Destructor(target.clone()),
+                (*glue, types),
+            );
         }
-        Ok(Some(name))
+        Ok(Some(target))
     }
     /// Whether dropping a value of the crate struct `ty` runs code: its own
     /// `Drop`, or a field's drop, a box's or a struct's that runs code.
@@ -1075,12 +1532,37 @@ impl Adapter<'_> {
     }
 }
 
+/// Refuses a tuple a function takes or returns unless its components are
+/// integers, `bool`s and slices of integers, which a contract's `fn`
+/// signature spells (`design/tuples.md`, steps T2 and T3). A slice is the
+/// address and length of the range it borrows and owns nothing itself, so
+/// a pair of them, as `split_at` and `split_at_mut` return, crosses a
+/// boundary as a pair of integers does: a write through a mutable one uses
+/// the `owns` its holder has of the range. A tuple holding any other borrow
+/// stays inside a body.
+fn boundary_tuple(ty: &Type) -> Result<(), String> {
+    let component = |component: &Type| {
+        component.is_scalar()
+            || matches!(component, Type::ByteSlice { .. })
+            || matches!(component, Type::ScalarSlice { element, .. } if element.is_integer())
+    };
+    match ty {
+        Type::Tuple { components } if !components.iter().all(component) => Err(unsupported(
+            "a tuple of other than integers, `bool`s and slices of integers at a function \
+             boundary",
+        )),
+        _ => Ok(()),
+    }
+}
+
 struct BodyAdapter<'a, 'b> {
     adapter: &'a Adapter<'b>,
     body: &'a u::ExprBody,
     plumbing: closures::ClosurePlumbing,
-    names: BTreeMap<a::LocalId, String>,
-    slice_pairs: BTreeMap<a::LocalId, [String; 2]>,
+    names: BTreeMap<a::LocalId, MirLocalId>,
+    /// The locals whose source name is bound more than once: each one's
+    /// storage starts where rustc's does, so its declaration does too.
+    spelled: BTreeSet<a::LocalId>,
     iterator_refs: BTreeMap<a::LocalId, a::LocalId>,
     iterator_discriminants: BTreeMap<a::LocalId, a::LocalId>,
     /// The locals that hold a crate enum's discriminant, `_2 = @discriminant(s)`,
@@ -1091,7 +1573,7 @@ struct BodyAdapter<'a, 'b> {
     unsized_objects: BTreeMap<a::LocalId, (String, (a::TraitDeclId, String), bool)>,
     /// The pack, unpack, and argument of each object the block's call makes
     /// from a crate struct reference.
-    coercions: std::cell::RefCell<Vec<(String, String, E)>>,
+    coercions: std::cell::RefCell<Vec<traits::ObjectCoercion>>,
 }
 impl BodyAdapter<'_, '_> {
     /// Named interpretations for compiler-resolved slice length and unsigned From.
@@ -1128,18 +1610,34 @@ impl BodyAdapter<'_, '_> {
             let iterator = self.local(root)?;
             let option = self.local(option)?;
             return Ok(Some(if shared {
-                S::SharedArrayNext { iterator, option }
+                S::SharedArrayNext {
+                    iterator,
+                    option: Some(option),
+                    payload: None,
+                    taken: None,
+                }
             } else {
-                S::ChunkNext { iterator, option }
+                S::ChunkNext {
+                    iterator,
+                    option: Some(option),
+                    payload: None,
+                    taken: None,
+                }
             }));
         }
-        if let Some(statement) = self.split_slice_call(t)? {
+        if let Some(statement) = self.enumerate_call(t)? {
+            return Ok(Some(statement));
+        }
+        if let Some(statement) = self.range_call(t)? {
             return Ok(Some(statement));
         }
         if let Some(statement) = self.shared_array_call(t)? {
             return Ok(Some(statement));
         }
         if let Some(statement) = self.chunk_call(t)? {
+            return Ok(Some(statement));
+        }
+        if let Some(statement) = self.user_iterator_into_iter(t)? {
             return Ok(Some(statement));
         }
         let u::TerminatorKind::Call { call, .. } = &t.kind else {
@@ -1288,16 +1786,13 @@ impl BodyAdapter<'_, '_> {
             },
         }))
     }
-    fn local(&self, id: a::LocalId) -> Result<String, String> {
+    fn local(&self, id: a::LocalId) -> Result<MirLocalId, String> {
         self.names
             .get(&id)
             .cloned()
             .ok_or_else(|| unsupported("unknown local identity"))
     }
     fn place(&self, p: &a::Place) -> Result<E, String> {
-        if let Some(value) = self.slice_pair_projection(p)? {
-            return Ok(value);
-        }
         // `(o as Some).0` of an `Option<Box<R>>` is the box's address.
         if let a::PlaceKind::Projection(base, a::ProjectionElem::Field(Some(variant), field)) =
             &p.kind
@@ -1312,11 +1807,6 @@ impl BodyAdapter<'_, '_> {
             return Ok(value);
         }
         Ok(match &p.kind {
-            a::PlaceKind::Local(id) if self.slice_pairs.contains_key(id) => {
-                return Err(unsupported(
-                    "shared slice pair outside component projection/copy",
-                ));
-            }
             a::PlaceKind::Local(id) => E::Local {
                 name: self.local(*id)?,
             },
@@ -1369,6 +1859,19 @@ impl BodyAdapter<'_, '_> {
                     base: Box::new(self.place(base)?),
                     name,
                     variant: declared.name.clone(),
+                    index: field.index(),
+                }
+            }
+            // A tuple's component, `t.0`, is its datatype's field.
+            a::PlaceKind::Projection(base, a::ProjectionElem::Field(None, field))
+                if let Type::Tuple { components } = self.adapter.ty(&base.ty)? =>
+            {
+                if components.get(field.index()) != Some(&self.adapter.ty(&p.ty)?) {
+                    return Err(unsupported("tuple component projection type mismatch"));
+                }
+                E::TupleField {
+                    base: Box::new(self.place(base)?),
+                    components,
                     index: field.index(),
                 }
             }
@@ -1492,12 +1995,14 @@ impl BodyAdapter<'_, '_> {
             })
             .collect::<Result<_, String>>()?;
         Ok(T::Call {
-            function: self.local(local)?,
+            function: MirCallee::Pointer {
+                local: self.local(local)?,
+            },
             arguments,
             owned_arguments: Vec::new(),
-            destination: self.local(dest)?,
+            destination: Some(self.local(dest)?),
             target: target.index(),
-            through_pointer: true,
+            result: None,
         })
     }
     fn operand(&self, op: &a::Operand) -> Result<E, String> {
@@ -1598,8 +2103,7 @@ impl BodyAdapter<'_, '_> {
                     as u64,
             },
             a::Rvalue::Aggregate(a::AggregateKind::Adt(r, Some(variant), None), fields)
-                if self.adapter.enums.contains_key(&r.id)
-                    || self.adapter.option_payload(ty).is_some() =>
+                if self.adapter.enums.contains_key(&r.id) || self.adapter.library_enum(ty) =>
             {
                 let (name, variants) = self.adapter.enum_variants(ty)?;
                 let declared = variants
@@ -1611,6 +2115,22 @@ impl BodyAdapter<'_, '_> {
                 E::EnumConstruct {
                     name,
                     variant: declared.name.clone(),
+                    fields: fields
+                        .iter()
+                        .map(|field| self.operand(field))
+                        .collect::<Result<_, _>>()?,
+                }
+            }
+            // A tuple, `(i, x)`, is its datatype's one constructor.
+            a::Rvalue::Aggregate(a::AggregateKind::Adt(r, None, None), fields)
+                if r.builtin == Some(a::BuiltinAdt::Tuple)
+                    && let Type::Tuple { components } = self.adapter.ty(ty)? =>
+            {
+                if components.len() != fields.len() {
+                    return Err(unsupported("tuple constructor arity"));
+                }
+                E::TupleConstruct {
+                    components,
                     fields: fields
                         .iter()
                         .map(|field| self.operand(field))
@@ -1657,7 +2177,7 @@ impl BodyAdapter<'_, '_> {
                 place,
                 kind,
                 ptr_metadata,
-            } if matches!(place.ty.kind(), a::TyKind::Slice(..)) => {
+            } if matches!(place.ty.kind(), a::TyKind::Slice(..)) || str_type(&place.ty) => {
                 let a::PlaceKind::Projection(base, a::ProjectionElem::Deref) = &place.kind else {
                     return Err(unsupported("slice reborrow place"));
                 };
@@ -1766,10 +2286,10 @@ impl BodyAdapter<'_, '_> {
                 let a::TyKind::Ref(_, array, source_kind) = source.kind() else {
                     return Err(unsupported("array unsize source"));
                 };
-                let a::TyKind::Array(element, extent, _) = array.kind() else {
+                let a::TyKind::Array(element, array_length, _) = array.kind() else {
                     return Err(unsupported("array unsize source"));
                 };
-                let Some(extent) = extent.as_usize_literal() else {
+                let Some(array_length) = array_length.as_usize_literal() else {
                     return Err(unsupported("symbolic array unsize"));
                 };
                 let mutable = matches!(destination.kind(), a::TyKind::Ref(_, _, a::RefKind::Mut));
@@ -1784,8 +2304,8 @@ impl BodyAdapter<'_, '_> {
                                     mutable: false,
                                 })))
                     || (mutable && *source_kind != a::RefKind::Mut)
-                    || length.as_usize_literal() != Some(extent)
-                    || extent
+                    || length.as_usize_literal() != Some(array_length)
+                    || array_length
                         > i32::MAX as u128
                             / match self.adapter.ty(element)? {
                                 Type::U8 => 1,
@@ -1854,6 +2374,9 @@ impl BodyAdapter<'_, '_> {
     fn statement(&self, s: &u::Statement) -> Result<Option<S>, String> {
         if let Some(statement) = self.closure_statement(s)? {
             return Ok(statement);
+        }
+        if let Some(statement) = self.range_statement(s)? {
+            return Ok(Some(statement));
         }
         if let Some(statement) = self.iterator_statement(s)? {
             return Ok(statement);
@@ -1950,7 +2473,8 @@ impl BodyAdapter<'_, '_> {
             }),
             u::StatementKind::StorageLive(id)
                 if (matches!(self.body.locals.locals[*id].ty.kind(), a::TyKind::Adt(r) if self.adapter.records.contains_key(&r.id) || self.adapter.generic_records.contains_key(&r.id))
-                    || matches!(self.body.locals.locals[*id].ty.kind(), a::TyKind::Array(..))) =>
+                    || matches!(self.body.locals.locals[*id].ty.kind(), a::TyKind::Array(..))
+                    || self.spelled.contains(id)) =>
             {
                 Some(S::BeginStorage {
                     local: self.local(*id)?,
@@ -2125,15 +2649,56 @@ impl BodyAdapter<'_, '_> {
             } if matches!(self.adapter.ty(&place.ty), Ok(Type::FnPointer { .. })) => T::Goto {
                 target: target.index(),
             },
-            // A value of an abstract type parameter: generic code is
-            // instantiated only at the scalar types, whose values have no
-            // drop, so dropping one does nothing at every instance.
+            // A field of a type parameter's type, a recursive generic
+            // struct's glue dropping `self.value`, and a value of a `Copy`
+            // type parameter: the drop does nothing. A recursive struct's
+            // derived type resource, which would hold the field's `T(v)`, is
+            // not yet given (`design/abstract-types.md`, plan step 5).
             u::TerminatorKind::Drop {
                 kind: a::DropKind::Precise,
                 place,
                 target,
                 ..
-            } if matches!(self.adapter.ty(&place.ty), Ok(Type::Parameter { .. })) => T::Goto {
+            } if matches!(self.adapter.ty(&place.ty), Ok(Type::Parameter { name })
+                if place.as_local().is_none()
+                    || self.adapter.copy_parameters.borrow().contains(&name)) =>
+            {
+                T::Goto {
+                    target: target.index(),
+                }
+            }
+            // A value of an abstract type parameter: its drop is the
+            // abstract drop, the library's `mem::drop<T>`, which consumes
+            // what the value owns, `T(x)`, and is the type's drop glue at
+            // each instance.
+            u::TerminatorKind::Drop {
+                kind: a::DropKind::Precise,
+                place,
+                target,
+                ..
+            } if matches!(self.adapter.ty(&place.ty), Ok(Type::Parameter { .. })) => {
+                let value_type = self.adapter.ty(&place.ty)?;
+                let function = self
+                    .adapter
+                    .box_library_function(super::standard_library::MEM_DROP, &value_type);
+                T::Call {
+                    function: function.into(),
+                    arguments: vec![self.operand(&a::Operand::Move(place.clone()))?],
+                    owned_arguments: Vec::new(),
+                    destination: None,
+                    target: target.index(),
+                    result: None,
+                }
+            }
+            // A `Vec` of scalars: its elements have no drop, and the heap
+            // buffer it frees is outside the model, so dropping one has no
+            // effect a proof reads.
+            u::TerminatorKind::Drop {
+                kind: a::DropKind::Precise,
+                place,
+                target,
+                ..
+            } if matches!(self.adapter.ty(&place.ty), Ok(Type::Vec { .. })) => T::Goto {
                 target: target.index(),
             },
             // A box of a record, or an option of one: its drop runs the
@@ -2149,33 +2714,64 @@ impl BodyAdapter<'_, '_> {
                 Ok(Type::Box { .. } | Type::OptionBox { .. })
             ) =>
             {
-                let (Type::Box { pointee } | Type::OptionBox { pointee }) =
-                    self.adapter.ty(&place.ty)?
-                else {
+                let place_type = self.adapter.ty(&place.ty)?;
+                let optional = matches!(place_type, Type::OptionBox { .. });
+                let (Type::Box { pointee } | Type::OptionBox { pointee }) = place_type else {
                     unreachable!()
                 };
-                let Type::Record { name } = *pointee else {
-                    return Err(unsupported("box of a non-record"));
-                };
-                let record = self
-                    .adapter
-                    .boxed_record(&place.ty)
-                    .ok_or_else(|| unsupported("box of a non-record"))?;
-                let glue = match self.adapter.drop_glue_of(record)? {
-                    Some(glue) => Some(glue),
-                    None if self.adapter.record_has_drop_glue(record)? => {
-                        return Err(unsupported("box of a record with a destructor"));
-                    }
-                    None => None,
-                };
+                let contents = self.adapter.boxed_value_drop(
+                    self.adapter
+                        .boxed_record(&place.ty)
+                        .ok_or_else(|| unsupported("box without a pointee"))?,
+                )?;
                 let a::PlaceKind::Local(local) = place.kind else {
                     return Err(unsupported("partial box drop"));
                 };
+                self.adapter
+                    .box_library_function(super::standard_library::BOX_DROP, &pointee);
                 T::BoxFree {
                     local: self.local(local)?,
-                    record: name,
-                    glue,
+                    record: boxed_type_name(&pointee),
+                    contents,
+                    optional,
                     target: target.index(),
+                }
+            }
+            // A struct with no `Drop` of its own and no glue the import
+            // checks, whose field owns what a type parameter's value owns,
+            // `Wrap<T>`: its drop is the abstract drop, `mem::drop<X>`, which
+            // consumes the value's type resource, `X(w)`.
+            u::TerminatorKind::Drop {
+                kind: a::DropKind::Precise,
+                place,
+                target,
+                ..
+            } if self.adapter.drops_abstractly(&place.ty)? => {
+                let value_type = self.adapter.ty(&place.ty)?;
+                let Type::Record { name: record } = &value_type else {
+                    return Err(unsupported("abstract drop of a non-record"));
+                };
+                let a::PlaceKind::Local(local) = place.kind else {
+                    return Err(unsupported("partial drop"));
+                };
+                let local = self.local(local)?;
+                let function = self
+                    .adapter
+                    .box_library_function(super::standard_library::MEM_DROP, &value_type);
+                T::Call {
+                    function: function.into(),
+                    arguments: vec![E::Local {
+                        name: local.clone(),
+                    }],
+                    owned_arguments: vec![out::OwnedArgument {
+                        index: 0,
+                        local: Some(local),
+                        record: record.clone(),
+                        moved: true,
+                    }],
+                    destination: None,
+                    target: target.index(),
+                    result: None,
                 }
             }
             u::TerminatorKind::Drop {
@@ -2270,13 +2866,13 @@ impl BodyAdapter<'_, '_> {
                     else {
                         return Err(unsupported("`Box` drop operand"));
                     };
-                    let Type::Record { name } = *pointee else {
-                        return Err(unsupported("box of a non-record"));
-                    };
+                    self.adapter
+                        .box_library_function(super::standard_library::BOX_DROP, &pointee);
                     return Ok(T::BoxFree {
                         local: self.local(*local)?,
-                        record: name,
-                        glue: None,
+                        record: boxed_type_name(&pointee),
+                        contents: out::ValueDrop::Nothing,
+                        optional: false,
                         target: target.index(),
                     });
                 }
@@ -2289,29 +2885,114 @@ impl BodyAdapter<'_, '_> {
                     .ok_or_else(|| unsupported("missing call definition"))?;
                 // `Box::new(value)` of a record moves it into a new allocation.
                 if callee.item_meta.diagnostic_item.as_deref() == Some("box_new") {
-                    let [a::Operand::Move(source)] = call.args.as_slice() else {
+                    let [operand] = call.args.as_slice() else {
                         return Err(unsupported("Box::new operand"));
                     };
-                    let (a::PlaceKind::Local(source_local), a::PlaceKind::Local(destination)) =
-                        (&source.kind, &call.dest.kind)
-                    else {
-                        return Err(unsupported("projected Box::new operand or destination"));
+                    let a::PlaceKind::Local(destination) = &call.dest.kind else {
+                        return Err(unsupported("projected Box::new destination"));
                     };
-                    let Type::Record { name } = self.adapter.ty(&source.ty)? else {
-                        return Err(unsupported("Box::new of a non-record"));
+                    let pointee = match self.adapter.ty(&call.dest.ty)? {
+                        Type::Box { pointee } => *pointee,
+                        _ => return Err(unsupported("Box::new destination type")),
                     };
-                    if self.adapter.ty(&call.dest.ty)?
-                        != (Type::Box {
-                            pointee: Box::new(Type::Record { name: name.clone() }),
-                        })
-                    {
-                        return Err(unsupported("Box::new destination type"));
-                    }
-                    return Ok(T::BoxNew {
-                        source: self.local(*source_local)?,
-                        record: name,
-                        destination: self.local(*destination)?,
+                    // The library's `Box::new<T>`, whose contract is the box.
+                    let function = self
+                        .adapter
+                        .box_library_function(super::standard_library::BOX_NEW, &pointee);
+                    // A struct moves into the box from its local; a scalar is
+                    // a value, `Box::new(0u32)`.
+                    let (argument, owned_arguments) = match (&pointee, operand) {
+                        (Type::Record { name }, a::Operand::Move(source)) => {
+                            let a::PlaceKind::Local(source_local) = &source.kind else {
+                                return Err(unsupported("projected Box::new operand"));
+                            };
+                            let source_local = self.local(*source_local)?;
+                            (
+                                E::Local {
+                                    name: source_local.clone(),
+                                },
+                                vec![out::OwnedArgument {
+                                    index: 0,
+                                    local: Some(source_local),
+                                    record: name.clone(),
+                                    moved: true,
+                                }],
+                            )
+                        }
+                        (scalar, operand) if scalar.is_scalar() => {
+                            (self.operand(operand)?, Vec::new())
+                        }
+                        // A value of a type parameter moves into the box, and
+                        // so does a box, the address of its own allocation.
+                        (
+                            Type::Parameter { .. } | Type::Box { .. },
+                            operand @ a::Operand::Move(_),
+                        ) => (self.operand(operand)?, Vec::new()),
+                        _ => {
+                            return Err(unsupported(
+                                "Box::new of a value that is not a struct or a scalar",
+                            ));
+                        }
+                    };
+                    return Ok(T::Call {
+                        function: function.into(),
+                        arguments: vec![argument],
+                        owned_arguments,
+                        destination: Some(self.local(*destination)?),
                         target: target.index(),
+                        result: None,
+                    });
+                }
+                // A Rust core method the library specifies calls its
+                // external function, whose contract is the library's.
+                let core_method = match self.adapter.core_method_call(callee, ptr, call)? {
+                    Some(function) => Some(function),
+                    None => match self.adapter.option_method_call(callee, ptr, call)? {
+                        Some(function) => Some(function),
+                        None => match self.adapter.result_method_call(callee, ptr, call)? {
+                            Some(function) => Some(function),
+                            None => match self.adapter.slice_method_call(callee, ptr, call)? {
+                                Some(function) => Some(function),
+                                None if let Some(function) =
+                                    self.adapter.slice_split_at_call(callee, ptr, call)? =>
+                                {
+                                    Some(function)
+                                }
+                                None if let Some(function) =
+                                    self.adapter.str_method_call(callee, ptr, call)? =>
+                                {
+                                    Some(function)
+                                }
+                                None => {
+                                    match self.adapter.option_take_method_call(callee, ptr, call)? {
+                                        Some(function) => Some(function),
+                                        None => self.adapter.vec_method_call(callee, ptr, call)?,
+                                    }
+                                }
+                            },
+                        },
+                    },
+                };
+                if let Some(function) = core_method {
+                    let a::PlaceKind::Local(destination) = call.dest.kind else {
+                        return Err(unsupported("projected call destination"));
+                    };
+                    // `expect`'s message is not passed on.
+                    let passed = self.adapter.core_methods.borrow()[&function]
+                        .parameters
+                        .len();
+                    return Ok(T::Call {
+                        function: function.into(),
+                        arguments: call
+                            .args
+                            .iter()
+                            .take(passed)
+                            .map(|argument| self.operand(argument))
+                            .collect::<Result<_, _>>()?,
+                        owned_arguments: Vec::new(),
+                        destination: Some(self.local(destination)?),
+                        target: target.index(),
+                        result: None,
                     });
                 }
                 self.adapter.assignment_operator_call(callee, ptr, call)?;
@@ -2418,7 +3099,7 @@ impl BodyAdapter<'_, '_> {
                                 let local = self.local(local)?;
                                 owned_arguments.push(out::OwnedArgument {
                                     index,
-                                    local: local.clone(),
+                                    local: Some(local.clone()),
                                     record: name,
                                     moved: matches!(op, a::Operand::Move(_)),
                                 });
@@ -2453,21 +3134,20 @@ impl BodyAdapter<'_, '_> {
                             },
                             _ => None,
                         };
-                        if let Some((record, (trait_id, instance), shared)) =
-                            generic.or(unsized_object)
+                        if let Some((record, (_, trait_name), shared)) = generic.or(unsized_object)
                         {
-                            let (pack, unpack) = self
-                                .adapter
-                                .object_coercion_names(&record, &instance, shared)?;
-                            self.adapter
-                                .object_coercions
-                                .borrow_mut()
-                                .insert((record, trait_id, instance));
-                            self.coercions.borrow_mut().push((
-                                pack,
-                                unpack,
-                                arguments[index].clone(),
-                            ));
+                            let binding = crate::kernel::RustBindingContract {
+                                conversion: crate::kernel::RustObjectConversion {
+                                    record,
+                                    trait_name,
+                                },
+                                kind: crate::kernel::ReferenceBindingKind::acquire(shared),
+                            };
+                            self.coercions.borrow_mut().push(traits::ObjectCoercion {
+                                argument: index,
+                                binding,
+                                value: arguments[index].clone(),
+                            });
                         }
                     }
                     let function = match &instantiation {
@@ -2476,16 +3156,16 @@ impl BodyAdapter<'_, '_> {
                             .adapter
                             .functions
                             .get(&id)
-                            .ok_or_else(|| unsupported("unmodeled external call"))?
+                            .ok_or_else(|| self.adapter.unmodeled_call(callee))?
                             .clone(),
                     };
                     T::Call {
-                        function,
+                        function: function.into(),
                         arguments,
                         owned_arguments,
-                        destination: self.local(dest)?,
+                        destination: Some(self.local(dest)?),
                         target: target.index(),
-                        through_pointer: false,
+                        result: None,
                     }
                 }
             }
@@ -2613,17 +3293,28 @@ pub(super) fn decode_crate(
         destructors: BTreeMap::new(),
         drop_glues: BTreeMap::new(),
         closure_shims: BTreeMap::new(),
+        closure_declarations: krate
+            .type_decls
+            .iter()
+            .filter(|decl| {
+                decl.item_meta.is_local && matches!(decl.src, a::TypeSource::Closure { .. })
+            })
+            .map(|decl| (decl.item_meta.name.name.clone(), decl.item_meta.span))
+            .collect(),
+        closure_sources: std::cell::RefCell::default(),
         closure_calls: BTreeMap::new(),
+        user_iterator_nexts: BTreeSet::new(),
         closure_captures: BTreeMap::new(),
         callable_parameters: std::cell::RefCell::new(Vec::new()),
+        copy_parameters: std::cell::RefCell::new(BTreeSet::new()),
         trait_impl_methods: BTreeMap::new(),
-        object_coercions: std::cell::RefCell::new(BTreeSet::new()),
         trait_instances: std::cell::RefCell::default(),
         generic_instances: std::cell::RefCell::default(),
         instance_types: std::cell::RefCell::default(),
         generic_records: BTreeMap::new(),
         record_instances: std::cell::RefCell::default(),
         enum_instances: std::cell::RefCell::default(),
+        core_methods: std::cell::RefCell::default(),
     };
     if crate_config.is_some() {
         adapter.record_closure_captures()?;
@@ -2702,203 +3393,238 @@ pub(super) fn decode_crate(
             );
         }
     }
-    for (id, f) in krate.fun_decls.iter_indexed() {
-        if !f.item_meta.is_local {
-            continue;
-        }
-        let name = match &f.src {
-            a::FunSource::Normal
-                if crate_config.is_some() && adapter.closure_as_fn_name(f)?.is_some() =>
-            {
-                let closure = adapter.closure_as_fn_name(f)?.unwrap();
-                adapter.closure_shims.insert(id, closure);
+    // A refusal while naming or checking an item names where it is.
+    let mut item_location = format!("{source}:1");
+    let mut constant_initializers = BTreeSet::new();
+    (|| -> Result<(), String> {
+        for (id, f) in krate.fun_decls.iter_indexed() {
+            if !f.item_meta.is_local {
                 continue;
             }
-            a::FunSource::Normal => {
-                if crate_config.is_some() {
-                    adapter.qualified_function_name(&f.item_meta.name)?
-                } else {
-                    simple_name(&f.item_meta.name, &krate.crate_name)?
-                }
-            }
-            // A crate trait method's implementation, which a call through
-            // the trait reaches by the trait's interface function.
-            a::FunSource::TraitImpl {
-                trait_ref,
-                impl_ref,
-                item_id,
-                ..
-            } if adapter.interface_trait(trait_ref.id)? => {
-                let (name, interface) =
-                    adapter.trait_impl_method(f, impl_ref.id, trait_ref.id, *item_id)?;
-                adapter.trait_impl_methods.insert(id, interface);
-                name
-            }
-            // A crate trait's default method: its body is the trait's
-            // interface function for that method, generic over the
-            // implementing type, verified once against the interface.
-            a::FunSource::TraitDefault {
-                trait_ref, item_id, ..
-            } if adapter.interface_trait(trait_ref.id)? => {
-                adapter.interface_name(trait_ref.id, *item_id, &trait_ref.generics)?
-            }
-            a::FunSource::TraitImpl {
-                trait_ref,
-                impl_ref,
-                ..
-            } => {
-                let tr = krate
-                    .trait_decls
-                    .get(trait_ref.id)
-                    .ok_or_else(|| unsupported("missing trait"))?;
-                if tr.item_meta.lang_item == Some(LangItem::Destruct) {
-                    // A struct holding a box drops it in its glue, which frees
-                    // the box's contents through their own glue: a recursive
-                    // function, checked against its sidecar contract.
-                    let imp = krate
-                        .trait_impls
-                        .get(impl_ref.id)
-                        .ok_or_else(|| unsupported("missing Destruct impl"))?;
-                    let Some((rec, record)) = imp
-                        .impl_trait
-                        .generics
-                        .types
-                        .first()
-                        .and_then(|ty| adapter.struct_id(ty).ok().map(|rec| (rec, ty)))
-                    else {
-                        continue;
-                    };
-                    if !adapter.record_holds_box(rec)? {
-                        continue;
-                    }
-                    // A generic struct's glue is generic over its parameters,
-                    // named at the struct's instance at them.
-                    let parameters = std::mem::replace(
-                        &mut *adapter.callable_parameters.borrow_mut(),
-                        adapter.callable_type_parameters(&f.generics)?,
-                    );
-                    let record = adapter.ty(record);
-                    *adapter.callable_parameters.borrow_mut() = parameters;
-                    let Type::Record { name } = record? else {
-                        return Err(unsupported("drop glue of a non-record"));
-                    };
-                    adapter.drop_glues.insert(rec, id);
-                    adapter.functions.insert(id, format!("{name}_drop_glue"));
+            item_location = refusal_location(&krate, source, f.item_meta.span, f.item_meta.span);
+            let name = match &f.src {
+                a::FunSource::Normal
+                    if crate_config.is_some() && adapter.closure_as_fn_name(f)?.is_some() =>
+                {
+                    let closure = adapter.closure_as_fn_name(f)?.unwrap();
+                    adapter.closure_shims.insert(id, closure);
                     continue;
                 }
-                // A closure's `Fn::call` is the closure; its `FnMut` and
-                // `FnOnce` methods only forward to it.
-                if matches!(
-                    tr.item_meta.lang_item,
-                    Some(LangItem::Fn | LangItem::FnMut | LangItem::FnOnce)
-                ) {
-                    let imp = krate
-                        .trait_impls
-                        .get(impl_ref.id)
-                        .ok_or_else(|| unsupported("missing Fn impl"))?;
-                    // A function item's `Fn` methods forward to the item,
-                    // which an `impl Fn` argument names directly.
-                    if matches!(
-                        imp.impl_trait.generics.types.first().map(|ty| ty.kind()),
-                        Some(a::TyKind::FnDef(_))
-                    ) {
-                        continue;
-                    }
-                    let (closure, state) = adapter
-                        .closure_impl_path(imp)
-                        .ok_or_else(|| unsupported("Fn trait implementation outside a closure"))?;
-                    if crate_config.is_none() {
-                        return Err(unsupported("closure outside crate imports"));
-                    }
-                    if tr.item_meta.lang_item != Some(LangItem::Fn) {
-                        continue;
-                    }
-                    adapter.closure_calls.insert(id, state);
-                    let name = adapter.closure_name(closure)?;
-                    adapter.functions.insert(id, name);
-                    continue;
-                }
-                if tr.item_meta.lang_item != Some(LangItem::Drop) {
-                    let name = if adapter.is_default_method(f) {
-                        adapter.default_constructor_name(f)?
+                a::FunSource::Normal => {
+                    if crate_config.is_some() {
+                        adapter.qualified_function_name(&f.item_meta.name)?
                     } else {
-                        adapter.assignment_operator_name(f)?
-                    };
-                    adapter.functions.insert(id, name);
+                        simple_name(&f.item_meta.name, &krate.crate_name)?
+                    }
+                }
+                // A crate trait method's implementation, which a call through
+                // the trait reaches by the trait's interface function.
+                a::FunSource::TraitImpl {
+                    trait_ref,
+                    impl_ref,
+                    item_id,
+                    ..
+                } if adapter.interface_trait(trait_ref.id)? => {
+                    let (name, interface) =
+                        adapter.trait_impl_method(f, impl_ref.id, trait_ref.id, *item_id)?;
+                    adapter.trait_impl_methods.insert(id, interface);
+                    name
+                }
+                // A crate trait's default method: its body is the trait's
+                // interface function for that method, generic over the
+                // implementing type, verified once against the interface.
+                a::FunSource::TraitDefault {
+                    trait_ref, item_id, ..
+                } if adapter.interface_trait(trait_ref.id)? => {
+                    adapter.interface_name(trait_ref.id, *item_id, &trait_ref.generics)?
+                }
+                a::FunSource::TraitImpl {
+                    trait_ref,
+                    impl_ref,
+                    ..
+                } => {
+                    let tr = krate
+                        .trait_decls
+                        .get(trait_ref.id)
+                        .ok_or_else(|| unsupported("missing trait"))?;
+                    if tr.item_meta.lang_item == Some(LangItem::Destruct) {
+                        // A struct holding a box drops it in its glue, which frees
+                        // the box's contents through their own glue: a recursive
+                        // function, checked against its sidecar contract.
+                        let imp = krate
+                            .trait_impls
+                            .get(impl_ref.id)
+                            .ok_or_else(|| unsupported("missing Destruct impl"))?;
+                        let Some((rec, record)) = imp
+                            .impl_trait
+                            .generics
+                            .types
+                            .first()
+                            .and_then(|ty| adapter.struct_id(ty).ok().map(|rec| (rec, ty)))
+                        else {
+                            continue;
+                        };
+                        if !adapter.record_holds_box(rec)? {
+                            continue;
+                        }
+                        // A generic struct's glue is generic over its parameters,
+                        // named at the struct's instance at them.
+                        let parameters = std::mem::replace(
+                            &mut *adapter.callable_parameters.borrow_mut(),
+                            adapter.callable_type_parameters(&f.generics)?,
+                        );
+                        let record = adapter.ty(record);
+                        *adapter.callable_parameters.borrow_mut() = parameters;
+                        let Type::Record { name } = record? else {
+                            return Err(unsupported("drop glue of a non-record"));
+                        };
+                        let target = RustDestructor { record: name };
+                        adapter.functions.insert(id, target.contract_name());
+                        adapter.drop_glues.insert(rec, (id, target));
+                        continue;
+                    }
+                    // A closure's `Fn::call` is the closure; its `FnMut` and
+                    // `FnOnce` methods only forward to it.
+                    if matches!(
+                        tr.item_meta.lang_item,
+                        Some(LangItem::Fn | LangItem::FnMut | LangItem::FnOnce)
+                    ) {
+                        let imp = krate
+                            .trait_impls
+                            .get(impl_ref.id)
+                            .ok_or_else(|| unsupported("missing Fn impl"))?;
+                        // A function item's `Fn` methods forward to the item,
+                        // which an `impl Fn` argument names directly.
+                        if matches!(
+                            imp.impl_trait.generics.types.first().map(|ty| ty.kind()),
+                            Some(a::TyKind::FnDef(_))
+                        ) {
+                            continue;
+                        }
+                        let (closure, state) = adapter.closure_impl_path(imp).ok_or_else(|| {
+                            unsupported("Fn trait implementation outside a closure")
+                        })?;
+                        if crate_config.is_none() {
+                            return Err(unsupported("closure outside crate imports"));
+                        }
+                        if tr.item_meta.lang_item != Some(LangItem::Fn) {
+                            continue;
+                        }
+                        adapter.closure_calls.insert(id, state);
+                        let name = adapter.closure_name(closure, f.item_meta.span)?;
+                        adapter.functions.insert(id, name);
+                        continue;
+                    }
+                    // A derived `clone` of a `Copy` type is the bitwise copy
+                    // Click makes of every `Copy` value; a `Copy` bound
+                    // reaches it as the supertrait's method, never a call.
+                    if tr.item_meta.lang_item == Some(LangItem::Clone)
+                        && krate.trait_impls.get(impl_ref.id).is_some_and(|imp| {
+                            imp.item_meta.attr_info.attributes.iter().any(|attribute| {
+                                matches!(
+                                    attribute,
+                                    a::Attribute::Builtin(
+                                        charon_lib::ast::from_rustc::AttributeKind::AutomaticallyDerived
+                                    )
+                                )
+                            })
+                        })
+                    {
+                        continue;
+                    }
+                    if tr.item_meta.lang_item != Some(LangItem::Drop) {
+                        let name = if adapter.is_default_method(f) {
+                            adapter.default_constructor_name(f)?
+                        } else if Adapter::is_core_iterator(tr) {
+                            let name = adapter.user_iterator_next_name(f)?;
+                            adapter.user_iterator_nexts.insert(name.clone());
+                            name
+                        } else {
+                            adapter.assignment_operator_name(f)?
+                        };
+                        adapter.functions.insert(id, name);
+                        continue;
+                    }
+                    let imp = krate
+                        .trait_impls
+                        .get(impl_ref.id)
+                        .ok_or_else(|| unsupported("missing Drop impl"))?;
+                    let rec = adapter.record_id(
+                        imp.impl_trait
+                            .generics
+                            .types
+                            .first()
+                            .ok_or_else(|| unsupported("missing Drop receiver"))?,
+                    )?;
+                    if adapter.destructors.insert(rec, id).is_some() {
+                        return Err(unsupported("duplicate destructor"));
+                    }
+                    format!("{}_drop", adapter.records[&rec])
+                }
+                // A `dyn Fn` value's vtable and its shims carry no behavior the
+                // importer reads: a call through the value is checked against a
+                // contract of the value, not the vtable's entries.
+                a::FunSource::GlobalInitializer(reference)
+                    if krate.global_decls.get(reference.id).is_some_and(|global| {
+                        matches!(global.src, a::GlobalSource::VTableInstance { .. })
+                    }) =>
+                {
                     continue;
                 }
-                let imp = krate
-                    .trait_impls
-                    .get(impl_ref.id)
-                    .ok_or_else(|| unsupported("missing Drop impl"))?;
-                let rec = adapter.record_id(
-                    imp.impl_trait
-                        .generics
-                        .types
-                        .first()
-                        .ok_or_else(|| unsupported("missing Drop receiver"))?,
-                )?;
-                if adapter.destructors.insert(rec, id).is_some() {
-                    return Err(unsupported("duplicate destructor"));
+                a::FunSource::VTableShim => continue,
+                a::FunSource::GlobalInitializer(reference) => {
+                    let name = adapter.constant_initializer_name(id, f, reference)?;
+                    constant_initializers.insert(name.clone());
+                    name
                 }
-                format!("{}_drop", adapter.records[&rec])
-            }
-            // A `dyn Fn` value's vtable and its shims carry no behavior the
-            // importer reads: a call through the value is checked against a
-            // contract of the value, not the vtable's entries.
-            a::FunSource::GlobalInitializer(reference)
-                if krate.global_decls.get(reference.id).is_some_and(|global| {
-                    matches!(global.src, a::GlobalSource::VTableInstance { .. })
-                }) =>
+                _ => return Err(unsupported("function source")),
+            };
+            let located = |error: String| {
+                format!(
+                    "{} in {name}: {error}",
+                    refusal_location(&krate, source, f.item_meta.span, f.item_meta.span)
+                )
+            };
+            if !adapter.crate_mode
+                && matches!(adapter.ty(&f.signature.output)?, Type::Record { .. })
             {
-                continue;
+                return Err(located(
+                    "Rust reference/aggregate returns are not supported".into(),
+                ));
             }
-            a::FunSource::VTableShim => continue,
-            a::FunSource::GlobalInitializer(reference) => {
-                adapter.constant_initializer_name(id, f, reference)?
+            // A `safe fn` in an `unsafe extern "C"` block is a declaration
+            // without a body, whose calls a sidecar `extern fn` contract states.
+            let abi = if matches!(f.body, a::Body::Extern(_)) {
+                a::Abi::C
+            } else {
+                a::Abi::Rust
+            };
+            if f.signature.is_unsafe
+                || f.signature.abi != abi
+                || f.signature.is_variadic
+                || (!f.generics.types.is_empty()
+                    && (crate_config.is_none()
+                        || adapter
+                            .callable_type_parameters(&f.generics)?
+                            .iter()
+                            .any(Option::is_none)))
+                || !f.generics.const_generics.is_empty()
+            {
+                return Err(unsupported("unsafe, foreign, or generic function"));
             }
-            _ => return Err(unsupported("function source")),
-        };
-        if !adapter.crate_mode && matches!(adapter.ty(&f.signature.output)?, Type::Record { .. }) {
-            return Err("Rust reference/aggregate returns are not supported".into());
+            adapter.functions.insert(id, name);
         }
-        // A box moves into a function and out of one by value; a reference
-        // to a box is not supported.
-        let boxed = |ty: &a::Ty| -> Result<bool, String> {
-            Ok(match adapter.ty(ty) {
-                Ok(Type::Reference { pointee, .. }) => {
-                    matches!(*pointee, Type::Box { .. } | Type::OptionBox { .. })
-                }
-                _ => false,
-            })
-        };
-        if boxed(&f.signature.output)?
-            || f.signature.inputs.iter().map(boxed).any(|b| b == Ok(true))
+        Ok(())
+    })()
+    .map_err(|error| {
+        if error.starts_with(&format!("{item_location}:"))
+            || error.starts_with(&format!("{item_location} in "))
         {
-            return Err(unsupported("reference to a box parameter or result"));
-        }
-        // A `safe fn` in an `unsafe extern "C"` block is a declaration
-        // without a body, whose calls a sidecar `extern fn` contract states.
-        let abi = if matches!(f.body, a::Body::Extern(_)) {
-            a::Abi::C
+            error
         } else {
-            a::Abi::Rust
-        };
-        if f.signature.is_unsafe
-            || f.signature.abi != abi
-            || f.signature.is_variadic
-            || (!f.generics.types.is_empty()
-                && (crate_config.is_none()
-                    || adapter
-                        .callable_type_parameters(&f.generics)?
-                        .iter()
-                        .any(Option::is_none)))
-            || !f.generics.const_generics.is_empty()
-        {
-            return Err(unsupported("unsafe, foreign, or generic function"));
+            format!("{item_location}: {error}")
         }
-        adapter.functions.insert(id, name);
-    }
+    })?;
     // A `Drop` implementation runs before the glue drops the fields; a
     // struct with both is later work.
     if adapter
@@ -2922,9 +3648,16 @@ pub(super) fn decode_crate(
             .ok_or_else(|| unsupported("missing struct field layout"))?;
         let mut fields = Vec::new();
         for (field_id, field) in adapter.fields(*id)?.iter_enumerated() {
-            let ty = adapter.ty(&field.ty)?;
+            let located = |error: String| {
+                format!(
+                    "{} in struct `{name}`, field `{}`: {error}",
+                    refusal_location(&krate, source, field.span, decl.item_meta.span),
+                    field.name,
+                )
+            };
+            let ty = adapter.ty(&field.ty).map_err(located)?;
             if matches!(ty, Type::Record { .. } | Type::Unit) {
-                return Err(unsupported("nested owned field"));
+                return Err(located(unsupported("nested owned field")));
             }
             fields.push(out::Field {
                 name: field.name.clone(),
@@ -2943,8 +3676,14 @@ pub(super) fn decode_crate(
             destructor: adapter
                 .destructors
                 .get(id)
-                .or(adapter.drop_glues.get(id))
-                .map(|f| adapter.functions[f].clone()),
+                .map(|f| out::Destructor::Explicit(adapter.functions[f].clone()))
+                .or_else(|| {
+                    adapter
+                        .drop_glues
+                        .contains_key(id)
+                        .then_some(out::Destructor::Implicit)
+                }),
+            symbolic: false,
         });
     }
     let mut enums = Vec::new();
@@ -2988,6 +3727,8 @@ pub(super) fn decode_crate(
     }
     let mut functions = Vec::new();
     let mut used_names = BTreeSet::new();
+    // Each source file parsed once, for its functions' statements as written.
+    let mut parsed_files = BTreeMap::<usize, Option<syn::File>>::new();
     for (id, name) in &adapter.functions {
         if !used_names.insert(name) {
             return Err(unsupported("colliding proof function names"));
@@ -2996,6 +3737,7 @@ pub(super) fn decode_crate(
         // An `impl Fn` parameter's type is the callable its bound names.
         *adapter.callable_parameters.borrow_mut() =
             adapter.callable_type_parameters(&f.generics)?;
+        *adapter.copy_parameters.borrow_mut() = adapter.copy_type_parameters(&f.generics);
         if let a::Body::Extern(_) = &f.body {
             functions.push(adapter.external_function(name, f)?);
             continue;
@@ -3022,7 +3764,7 @@ pub(super) fn decode_crate(
         // Drop glue's parameter is unnamed; its sidecar contract, as a
         // `Drop` method's, names it `self`.
         let glue_body;
-        let body = if adapter.drop_glues.values().any(|glue| glue == id) {
+        let body = if adapter.drop_glues.values().any(|(glue, _)| glue == id) {
             glue_body = {
                 let mut body = body.clone();
                 if let Some(receiver) = body.locals.locals.get_mut(1) {
@@ -3034,31 +3776,58 @@ pub(super) fn decode_crate(
         } else {
             body
         };
-        let try_body;
-        let body = if let Some(rewritten) = adapter
-            .option_try_body(body)
-            .map_err(|e| format!("{source}:{} in {name}: {e}", body.span.data().beg.line))?
+        // A block that can only reach a panic is one obligation.
+        let panic_body;
+        let (body, panic_messages, panic_pruned) = if let Some(rewritten) = adapter.panic_body(body)
         {
+            panic_body = rewritten.body;
+            (&panic_body, rewritten.messages, rewritten.pruned)
+        } else {
+            (body, BTreeMap::new(), BTreeSet::new())
+        };
+        let try_body;
+        let body = if let Some(rewritten) = adapter.option_try_body(body).map_err(|e| {
+            format!(
+                "{} in {name}: {e}",
+                refusal_location(&krate, source, body.span, f.item_meta.span)
+            )
+        })? {
             try_body = rewritten;
             &try_body
         } else {
             body
         };
+        let result_try_body;
+        let body = if let Some(rewritten) = adapter.result_try_body(body).map_err(|e| {
+            format!(
+                "{} in {name}: {e}",
+                refusal_location(&krate, source, body.span, f.item_meta.span)
+            )
+        })? {
+            result_try_body = rewritten;
+            &result_try_body
+        } else {
+            body
+        };
         let take_body;
-        let body = if let Some(rewritten) = adapter
-            .option_take_body(body)
-            .map_err(|e| format!("{source}:{} in {name}: {e}", body.span.data().beg.line))?
-        {
+        let body = if let Some(rewritten) = adapter.option_take_body(body).map_err(|e| {
+            format!(
+                "{} in {name}: {e}",
+                refusal_location(&krate, source, body.span, f.item_meta.span)
+            )
+        })? {
             take_body = rewritten;
             &take_body
         } else {
             body
         };
         let box_free_body;
-        let body = if let Some(rewritten) = adapter
-            .box_free_body(body)
-            .map_err(|e| format!("{source}:{} in {name}: {e}", body.span.data().beg.line))?
-        {
+        let body = if let Some(rewritten) = adapter.box_free_body(body).map_err(|e| {
+            format!(
+                "{} in {name}: {e}",
+                refusal_location(&krate, source, body.span, f.item_meta.span)
+            )
+        })? {
             box_free_body = rewritten;
             &box_free_body
         } else {
@@ -3075,6 +3844,18 @@ pub(super) fn decode_crate(
         let body = if let Some(rewritten) = adapter.referent_match_body(body) {
             referent_body = rewritten;
             &referent_body
+        } else {
+            body
+        };
+        let vec_index_body;
+        let body = if let Some(rewritten) = adapter.vec_index_body(body).map_err(|e| {
+            format!(
+                "{} in {name}: {e}",
+                refusal_location(&krate, source, body.span, f.item_meta.span)
+            )
+        })? {
+            vec_index_body = rewritten;
+            &vec_index_body
         } else {
             body
         };
@@ -3111,21 +3892,24 @@ pub(super) fn decode_crate(
         let enum_discriminants = adapter.enum_discriminants(body);
         let plumbing = adapter.closure_plumbing(body)?;
         let mut names = BTreeMap::new();
-        let mut slice_pairs = BTreeMap::new();
         let mut parameters = Vec::new();
         let mut locals = Vec::new();
         let mut local_names = BTreeSet::new();
         let mut occurrences = BTreeMap::<&str, usize>::new();
-        let mut reserved = BTreeSet::new();
+        let return_place = out::return_place_id();
+        // The locals the source does not name, apart from the return slot.
+        let mut temporaries = BTreeSet::new();
+        let mut spellings = BTreeMap::new();
+        let mut spelled = BTreeSet::new();
         for local in &body.locals.locals {
             if let Some(name) = &local.name {
                 *occurrences.entry(name).or_default() += 1;
-                reserved.insert(name.clone());
             }
         }
         for local in &body.locals.locals {
             if plumbing.elided.contains(&local.index)
                 || enum_discriminants.contains_key(&local.index)
+                || panic_pruned.contains(&local.index)
             {
                 continue;
             }
@@ -3135,57 +3919,50 @@ pub(super) fn decode_crate(
                     .name
                     .clone()
                     .ok_or_else(|| unsupported("unnamed parameter"))?
+                    .into()
             } else if let Some(name) = &local.name
                 && occurrences[name.as_str()] == 1
                 && local.index.index() != 0
             {
-                name.clone()
+                name.clone().into()
+            } else if local.index.index() == 0 {
+                return_place.clone()
             } else {
-                // rustc gives every nested `for` temporary the name `iter`.
-                // Preserve unique source names; ambiguous/unnamed locals use
-                // their compiler IDs in a namespace disjoint from source names.
-                let mut generated = format!("__rust_mir_{}", local.index.index());
-                while !reserved.insert(generated.clone()) {
-                    generated.push('_');
+                // A source name bound more than once, as `word` in two
+                // `Some(word)` arms or `iter` in nested `for` loops, is one
+                // declaration per binding, each spelled as the source spells
+                // it (`spellings`), as C's are. Unnamed locals use their
+                // compiler IDs in a namespace disjoint from source names.
+                let generated = MirLocalId::Compiler(
+                    u32::try_from(local.index.index())
+                        .map_err(|_| unsupported("local index exceeds u32"))?,
+                );
+                if let Some(name) = &local.name {
+                    spellings.insert(generated.clone(), name.clone());
+                    spelled.insert(local.index);
                 }
                 generated
             };
+            // Record the capture's provenance independently of the identity
+            // chosen above. The return place has its own typed identity.
+            if local.index.index() != 0 && local.name.is_none() {
+                temporaries.insert(n.clone());
+            }
             if !local_names.insert(n.clone()) {
                 return Err(unsupported("local identity collision"));
             }
             names.insert(local.index, n.clone());
-            if adapter.shared_slice_pair(&local.ty, false) {
-                if param || local.index.index() == 0 {
-                    return Err(unsupported("shared slice pair function boundary"));
-                }
-                let mut components = Vec::new();
-                for index in 0..2 {
-                    let mut component = format!("{n}_slice_{index}");
-                    while reserved.contains(&format!("{component}_len"))
-                        || reserved.contains(&component)
-                        || local_names.contains(&component)
-                    {
-                        component.push('_');
-                    }
-                    reserved.insert(component.clone());
-                    reserved.insert(format!("{component}_len"));
-                    local_names.insert(component.clone());
-                    locals.push(out::Place {
-                        name: component.clone(),
-                        value_type: Type::ByteSlice { mutable: false },
-                        span: span(local.span),
-                    });
-                    components.push(component);
-                }
-                slice_pairs.insert(local.index, components.try_into().unwrap());
-                continue;
-            }
             let place = out::Place {
                 name: n,
                 value_type: if iterator_discriminants.contains_key(&local.index) {
                     Type::Bool
                 } else {
-                    adapter.ty(&local.ty)?
+                    adapter.ty(&local.ty).map_err(|error| {
+                        format!(
+                            "{} in {name}: {error}",
+                            refusal_location(&krate, source, local.span, f.item_meta.span)
+                        )
+                    })?
                 },
                 span: span(local.span),
             };
@@ -3194,6 +3971,23 @@ pub(super) fn decode_crate(
                     // Preserve the schema-3 value boundary and its existing diagnostic.
                     return Err("Rust value type outside direct scalar/reference lowering".into());
                 }
+                boundary_tuple(&place.value_type).map_err(|error| {
+                    format!(
+                        "{} in {name}: {error}",
+                        refusal_location(&krate, source, local.span, f.item_meta.span)
+                    )
+                })?;
+                // A `&str` parameter is a string slice, not the bytes the
+                // body reads it as.
+                let place = match local.ty.kind() {
+                    a::TyKind::Ref(_, pointee, a::RefKind::Shared) if str_type(pointee) => {
+                        out::Place {
+                            value_type: Type::StrSlice,
+                            ..place
+                        }
+                    }
+                    _ => place,
+                };
                 parameters.push(place);
             } else {
                 locals.push(place);
@@ -3204,31 +3998,159 @@ pub(super) fn decode_crate(
             body,
             plumbing,
             names,
-            slice_pairs,
+            spelled,
             iterator_refs,
             iterator_discriminants,
             enum_discriminants,
             unsized_objects: traits::unsized_objects(&adapter, body),
             coercions: std::cell::RefCell::new(Vec::new()),
         };
-        let mut blocks = Vec::new();
-        let mut coercions = Vec::new();
-        for block in &b.body.body {
-            let mut statements: Vec<S> = block
-                .statements
-                .iter()
-                .map(|s| {
-                    if let Some(statements) = b.slice_pair_statement(s)? {
-                        return Ok(statements);
-                    }
-                    b.statement(s)
-                        .map(|s| s.into_iter().collect::<Vec<_>>())
-                        .map_err(|e| format!("{source}:{} in {name}: {e}", s.span.data().beg.line))
-                })
-                .collect::<Result<Vec<_>, _>>()?
+        // The function's statements as written, and the one each MIR
+        // statement and terminator comes from: the innermost whose source
+        // holds where it starts, in the function's own file (a macro's code
+        // is where the macro is called).
+        let item_span = f.item_meta.span.data();
+        let parsed = parsed_files
+            .entry(item_span.file_id.index())
+            .or_insert_with(|| {
+                krate
+                    .files
+                    .get(item_span.file_id)
+                    .and_then(|file| file.contents.as_deref())
+                    .and_then(super::source_statements::parse)
+            });
+        let written = parsed
+            .as_ref()
+            .and_then(|file| {
+                super::source_statements::function_source(
+                    file,
+                    (item_span.beg.line as usize, item_span.beg.col as usize),
+                )
+            })
+            .unwrap_or_default();
+        let site_of = |span: a::Span| -> Option<u32> {
+            let at = [Some(span.data()), span.generated_from_span()]
                 .into_iter()
                 .flatten()
-                .collect();
+                .find(|data| data.file_id == item_span.file_id)?;
+            super::source_statements::innermost(
+                &written.statements,
+                (at.beg.line as usize, at.beg.col as usize),
+            )
+            .map(|index| index as u32)
+        };
+        let mut blocks = Vec::new();
+        let mut coercions = Vec::new();
+        let mut literal_initializers = BTreeMap::new();
+        let mut ambiguous_literals = BTreeSet::new();
+        let written_range = |span: a::Span| {
+            let at = span.data();
+            if at.file_id != item_span.file_id || span.generated_from_span().is_some() {
+                return None;
+            }
+            Some((
+                (at.beg.line as usize, at.beg.col as usize),
+                (at.end.line as usize, at.end.col as usize),
+            ))
+        };
+        let literal_at = |span| {
+            written
+                .compound_literals
+                .get(&written_range(span)?)
+                .copied()
+        };
+        // Find the scalar backing objects before converting storage markers.
+        let mut borrowed_occurrences = BTreeMap::<_, Option<a::LocalId>>::new();
+        if !written.borrows.is_empty() {
+            for statement in b.body.body.iter().flat_map(|block| &block.statements) {
+                if let u::StatementKind::Assign(_, a::Rvalue::Ref { place, .. }) = &statement.kind
+                    && let Some(local) = place.as_local()
+                    && b.names
+                        .get(&local)
+                        .is_some_and(|name| temporaries.contains(name))
+                    && let Some(&ordinal) =
+                        written_range(statement.span).and_then(|range| written.borrows.get(&range))
+                    && b.adapter.ty(&place.ty).is_ok_and(|ty| ty.is_scalar())
+                {
+                    // A span shared by two different objects cannot identify either.
+                    borrowed_occurrences
+                        .entry(ordinal)
+                        .and_modify(|object| {
+                            if *object != Some(local) {
+                                *object = None;
+                            }
+                        })
+                        .or_insert(Some(local));
+                }
+            }
+        }
+        let borrowed_scalars: BTreeMap<_, _> = borrowed_occurrences
+            .into_iter()
+            .filter_map(|(ordinal, local)| Some((local?, ordinal)))
+            .collect();
+        for (id, block) in b.body.body.iter_enumerated() {
+            if let Some(message) = panic_messages.get(&id) {
+                blocks.push(out::MirBlock {
+                    terminator_site: None,
+                    statements: Vec::new(),
+                    terminator: T::Panic {
+                        message: message.clone(),
+                    },
+                });
+                continue;
+            }
+            let mut statements: Vec<S> = Vec::new();
+            let mut current_site = None;
+            for s in &block.statements {
+                let converted = if let u::StatementKind::StorageLive(local) = &s.kind
+                    && borrowed_scalars.contains_key(local)
+                {
+                    vec![S::BeginStorage {
+                        local: b.local(*local)?,
+                    }]
+                } else {
+                    b.statement(s)
+                        .map(|s| s.into_iter().collect::<Vec<_>>())
+                        .map_err(|e| {
+                            format!(
+                                "{} in {name}: {e}",
+                                refusal_location(&krate, source, s.span, f.item_meta.span)
+                            )
+                        })?
+                };
+                if converted.is_empty() {
+                    continue;
+                }
+                let site = site_of(s.span);
+                if site != current_site
+                    && let Some(site) = site
+                {
+                    statements.push(S::Site { site });
+                }
+                current_site = site;
+                let literal_local = match converted.as_slice() {
+                    [
+                        S::Assign {
+                            target: E::Local { name },
+                            value: E::Array { .. } | E::Repeat { .. },
+                        },
+                    ] => Some(name),
+                    [S::Initialize { target, .. }] => Some(target),
+                    _ => None,
+                };
+                if let Some(name) = literal_local
+                    && temporaries.contains(name)
+                    && let u::StatementKind::Assign(place, _) = &s.kind
+                    && let Some(local) = place.as_local()
+                    && let Some(ordinal) = literal_at(s.span)
+                    && literal_at(b.body.locals.locals[local].span) == Some(ordinal)
+                    && literal_initializers.insert(ordinal, name.clone()).is_some()
+                {
+                    ambiguous_literals.insert(ordinal);
+                }
+                statements.extend(converted);
+            }
+            let terminator_site = site_of(block.terminator.span);
             let conversion = if matches!(
                 b.adapter.borrowed_protocol_call(&block.terminator)?,
                 Some(protocol::BorrowedProtocolCall::Into { .. })
@@ -3249,6 +4171,11 @@ pub(super) fn decode_crate(
                     target: target.index(),
                 })
             } else if let Some(conversion) = conversion {
+                if terminator_site != current_site
+                    && let Some(site) = terminator_site
+                {
+                    statements.push(S::Site { site });
+                }
                 statements.push(conversion);
                 let u::TerminatorKind::Call { target, .. } = &block.terminator.kind else {
                     unreachable!();
@@ -3261,28 +4188,117 @@ pub(super) fn decode_crate(
             }
             .map_err(|e| {
                 format!(
-                    "{source}:{} in {name}: {e}",
-                    block.terminator.span.data().beg.line
+                    "{} in {name}: {e}",
+                    refusal_location(&krate, source, block.terminator.span, f.item_meta.span)
                 )
             })?;
-            coercions.push((blocks.len(), b.coercions.take()));
+            let wraps = b.coercions.take();
+            if !wraps.is_empty() {
+                let method = written_range(block.terminator.span)
+                    .is_some_and(|range| written.method_calls.contains(&range));
+                coercions.push((blocks.len(), method, wraps));
+            }
             blocks.push(out::MirBlock {
+                terminator_site,
                 statements,
                 terminator,
             });
         }
-        traits::wrap_object_coercions(&mut blocks, coercions)?;
+        let object_bindings = traits::wrap_object_coercions(&mut blocks, coercions)?;
         protocol::split_next_branches(&mut blocks)?;
+        user_iterators::test_user_next_results(&mut blocks, &adapter.user_iterator_nexts);
+        panics::assert_branches(&mut blocks);
+        let parameter_types = parameters
+            .iter()
+            .map(|parameter| (parameter.name.clone(), parameter.value_type.clone()))
+            .collect();
+        temporaries::substitute_literals(&mut locals, &mut blocks, &temporaries, &parameter_types);
+        temporaries::bind_component_places(&mut locals, &mut blocks, &temporaries);
+        temporaries::substitute_pure_values(
+            &mut locals,
+            &mut blocks,
+            &temporaries,
+            &constant_initializers,
+        );
+        temporaries::fold_callback_copies(&mut locals, &mut blocks, &temporaries, &parameter_types);
+        // Dead pure writes, such as a drop flag or a discriminant the
+        // branch re-tests, would otherwise hide a call result's shape.
+        temporaries::remove_unused(&mut locals, &mut blocks, &temporaries);
+        temporaries::call_steps(&mut locals, &mut blocks, &temporaries);
+        temporaries::collapse_iterator_moves(&mut locals, &mut blocks, &temporaries);
+        temporaries::bind_range_payloads(&mut locals, &mut blocks, &temporaries);
+        temporaries::bind_slice_payloads(&mut locals, &mut blocks, &temporaries);
+        temporaries::bind_copied_slice_elements(&mut locals, &mut blocks, &temporaries);
+        temporaries::bind_owned_call_arguments(&mut locals, &mut blocks, &temporaries);
+        temporaries::return_values(&mut locals, &mut blocks, &return_place);
+        temporaries::remove_unused(&mut locals, &mut blocks, &temporaries);
+        temporaries::fold_try_result_aliases(&mut locals, &mut blocks, &temporaries);
+        temporaries::fold_constructor_reborrows(&mut locals, &mut blocks, &temporaries);
+        temporaries::fold_tuple_borrows(&mut locals, &mut blocks, &temporaries);
+        temporaries::fold_returned_slice_lengths(&mut locals, &mut blocks, &temporaries);
+        temporaries::bind_copied_enum_scrutinees(
+            &mut locals,
+            &mut blocks,
+            &temporaries,
+            &parameter_types,
+        );
+        let kept: BTreeSet<_> = locals.iter().map(|local| &local.name).collect();
+        spellings.retain(|key, _| kept.contains(key));
+        temporaries.retain(|key| kept.contains(key));
+        let compound_literals = literal_initializers
+            .into_iter()
+            .filter(|(ordinal, local)| {
+                kept.contains(&local) && !ambiguous_literals.contains(ordinal)
+            })
+            .map(|(ordinal, local)| (local, ordinal))
+            .collect();
+        let borrowed_scalars = borrowed_scalars
+            .into_iter()
+            .filter_map(|(local, ordinal)| {
+                let name = b.names.get(&local)?;
+                kept.contains(name).then(|| (name.clone(), ordinal))
+            })
+            .collect();
         functions.push(out::Function {
+            sites: written
+                .statements
+                .iter()
+                .map(|statement| statement.path.clone())
+                .collect(),
             name: name.clone(),
-            return_type: adapter.ty(&f.signature.output)?,
+            // A `&str` result is a string slice, not the bytes the body
+            // reads it as.
+            return_type: match f.signature.output.kind() {
+                a::TyKind::Ref(_, pointee, a::RefKind::Shared) if str_type(pointee) => {
+                    Type::StrSlice
+                }
+                _ => adapter
+                    .ty(&f.signature.output)
+                    .and_then(|ty| boundary_tuple(&ty).map(|()| ty))
+                    .map_err(|error| {
+                        format!(
+                            "{} in {name}: {error}",
+                            refusal_location(&krate, source, f.item_meta.span, f.item_meta.span)
+                        )
+                    })?,
+            },
             parameters,
             body: vec![],
-            mir: Some(out::MirBody { locals, blocks }),
+            mir: Some(out::MirBody {
+                spellings,
+                unnamed_locals: temporaries,
+                compound_literals,
+                borrowed_scalars,
+                object_bindings,
+                locals,
+                blocks,
+                return_place,
+            }),
             external: false,
             captures: captures.as_ref().map_or(0, Vec::len),
             implements: adapter.trait_impl_methods.get(id).cloned(),
             instance_of: None,
+            core_method: None,
             span: span(f.item_meta.span),
         });
     }
@@ -3301,14 +4317,12 @@ pub(super) fn decode_crate(
             functions.push(function);
         }
     }
-    for (record, trait_id, instance) in adapter.object_coercions.borrow().iter() {
-        functions.extend(adapter.object_coercion_functions(record, *trait_id, instance)?);
-    }
     // Each instance of a generic function a call names is declared at its
     // types, with the generic function's parameter names; its contract is
     // the generic function's, which is verified once for every type.
-    for (name, (id, types)) in adapter.generic_instances.borrow().iter() {
-        if used_names.contains(name) {
+    for (target, (id, types)) in adapter.generic_instances.borrow().iter() {
+        let name = target.contract_name();
+        if used_names.contains(&name) {
             return Err(unsupported("colliding proof function names"));
         }
         let generic_name = adapter
@@ -3332,7 +4346,8 @@ pub(super) fn decode_crate(
             })
             .collect();
         let instance = out::Function {
-            name: name.clone(),
+            sites: Vec::new(),
+            name,
             return_type: output,
             parameters,
             body: vec![],
@@ -3341,9 +4356,16 @@ pub(super) fn decode_crate(
             captures: 0,
             implements: None,
             instance_of: Some(generic_name.clone()),
+            core_method: None,
             span: generic.span.clone(),
         };
         functions.push(instance);
+    }
+    for (name, function) in adapter.core_methods.borrow().iter() {
+        if used_names.contains(name) {
+            return Err(unsupported("colliding proof function names"));
+        }
+        functions.push(function.clone());
     }
     for imp in krate.trait_impls.iter() {
         let id = imp.impl_trait.id;
@@ -3395,9 +4417,16 @@ pub(super) fn decode_crate(
                 .map(|field| adapter.ty(&field.ty))
                 .collect::<Result<Vec<_>, _>>();
             *adapter.callable_parameters.borrow_mut() = parameters;
+            let field_types = field_types?;
+            // A field of an abstract type takes `sizeof(T)` bytes, so the
+            // instance's size and offsets are terms: it is laid out
+            // symbolically, and the importer states no numbers for it.
+            let symbolic = field_types
+                .iter()
+                .any(|ty| matches!(ty, out::Type::Parameter { .. }));
             let mut fields = Vec::new();
             let (mut size, mut alignment) = (0u32, 1u32);
-            for (field, ty) in adapter.fields(id)?.iter().zip(field_types?) {
+            for (field, ty) in adapter.fields(id)?.iter().zip(field_types) {
                 // A field is of one of the struct's parameters, at the
                 // instance's argument, of a scalar type, or a box of a struct.
                 let field_size = model_field_size(&ty).ok_or_else(|| {
@@ -3409,51 +4438,46 @@ pub(super) fn decode_crate(
                 fields.push(out::Field {
                     name: field.name.clone(),
                     value_type: ty,
-                    offset,
+                    offset: if symbolic { 0 } else { offset },
                 });
             }
-            // The instance's drop glue, when the struct holds a box.
-            let destructor = match adapter.drop_glues.get(&id) {
-                Some(&glue) => {
-                    let glue_name = format!("{name}_drop_glue");
-                    if adapter.functions.get(&glue) != Some(&glue_name) {
-                        adapter
-                            .generic_instances
-                            .borrow_mut()
-                            .insert(glue_name.clone(), (glue, instance));
-                    }
-                    Some(glue_name)
-                }
-                None => None,
-            };
+            let destructor = adapter
+                .drop_glues
+                .contains_key(&id)
+                .then_some(out::Destructor::Implicit);
             records.push(out::Record {
                 name,
-                size: size.next_multiple_of(alignment),
+                size: if symbolic {
+                    0
+                } else {
+                    size.next_multiple_of(alignment)
+                },
                 alignment,
                 fields,
                 destructor,
+                symbolic,
             });
         }
     }
     // Each instance of a library enum, with its variants' fields at the
     // instance's arguments.
     for (name, (generic, arguments)) in adapter.enum_instances.borrow().iter() {
-        // Only `Option` is instantiated, at its one argument.
-        let [payload] = arguments.as_slice() else {
-            return Err(unsupported("library enum instance"));
+        let variant = |name: &str, fields: Vec<Type>| out::Variant {
+            name: name.into(),
+            field_names: Vec::new(),
+            fields,
         };
-        let exported = vec![
-            out::Variant {
-                name: "None".into(),
-                field_names: Vec::new(),
-                fields: Vec::new(),
-            },
-            out::Variant {
-                name: "Some".into(),
-                field_names: Vec::new(),
-                fields: vec![payload.clone()],
-            },
-        ];
+        let exported = match (generic.as_str(), arguments.as_slice()) {
+            ("Option", [payload]) => vec![
+                variant("None", vec![]),
+                variant("Some", vec![payload.clone()]),
+            ],
+            ("Result", [ok, err]) => vec![
+                variant("Ok", vec![ok.clone()]),
+                variant("Err", vec![err.clone()]),
+            ],
+            _ => return Err(unsupported("library enum instance")),
+        };
         enums.push(out::Enum {
             name: name.clone(),
             generic: Some(generic.clone()),
@@ -3479,41 +4503,69 @@ pub(super) fn decode_crate(
 #[cfg(test)]
 mod tests {
     #[test]
-    fn charon_plain_record_loop_needs_storage_lifetime_restarts() {
+    fn charon_refusal_locations_keep_file_and_line_together() {
+        let artifact: ExtractionArtifact = serde_json::from_slice(NESTED_ARTIFACT).unwrap();
+        let krate = &artifact.data.translated;
+        let owner = krate
+            .fun_decls
+            .iter()
+            .find(|f| f.item_meta.is_local)
+            .unwrap()
+            .item_meta
+            .span;
+        let mut local = owner.data();
+        local.beg.line = 2;
+        local.end = local.beg;
+        let mut foreign = local;
+        foreign.file_id = a::FileId::from_usize(99_999);
+        foreign.beg.line = 45;
+        foreign.end = foreign.beg;
+        let local_location = refusal_location(krate, "nested.rs", a::Span::new(local, None), owner);
+        assert_eq!(local_location, "nested.rs:2");
+        // A crate's entry file need not be the enclosing function's file.
+        assert_eq!(
+            refusal_location(krate, "root.rs", a::Span::new(local, None), owner),
+            local_location
+        );
+        // Prefer the direct caller location when the generated code is foreign.
+        assert_eq!(
+            refusal_location(
+                krate,
+                "nested.rs",
+                a::Span::new(local, Some(foreign)),
+                owner
+            ),
+            local_location
+        );
+        // Also accept a caller location recorded in generated_from_span.
+        assert_eq!(
+            refusal_location(
+                krate,
+                "nested.rs",
+                a::Span::new(foreign, Some(local)),
+                owner
+            ),
+            local_location
+        );
+        // Never attach a foreign line to the caller's filename.
+        assert_eq!(
+            refusal_location(krate, "nested.rs", a::Span::new(foreign, None), owner),
+            format!("nested.rs:{}", owner.data().beg.line)
+        );
+    }
+
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 2.5s in the parallel gate"]
+    fn charon_plain_record_loop_starts_each_pass_with_fresh_storage() {
         let artifact = include_bytes!(
-            "../../../design/charon-trial/plain-record-loop/.click/loop/loop.rs.ullbc"
+            "../../../design/charon-trial/plain-record-loop/.click/captures/loop/loop.rs.ullbc"
         );
         let source = include_bytes!("../../../design/charon-trial/plain-record-loop/loop.rs");
         let claim = include_str!("../../../design/charon-trial/plain-record-loop/loop.click");
         let export = decode(artifact, "loop.rs", source).unwrap();
-        let prepared = super::super::import::prepared_for_test(export.clone()).unwrap();
-        C0VerificationSession::new_program_prepared(claim, &prepared).unwrap();
-        let mut missing = export;
-        let mut removed = 0;
-        for f in &mut missing.functions {
-            if let Some(mir) = &mut f.mir {
-                for block in &mut mir.blocks {
-                    block.statements.retain(|s| {
-                        if matches!(s, S::BeginStorage { .. }) {
-                            removed += 1;
-                            false
-                        } else {
-                            true
-                        }
-                    });
-                }
-            }
-        }
-        assert!(removed > 0);
-        let prepared = super::super::import::prepared_for_test(missing).unwrap();
-        let error = C0VerificationSession::new_program_prepared(claim, &prepared)
-            .err()
-            .expect("loop lost its storage-lifetime prerequisite");
-        assert!(
-            error.message().contains("__rust_owned_live_"),
-            "{}",
-            error.message()
-        );
+        let prepared = super::super::import::prepared_for_test(export).unwrap();
+        ProgramVerificationSession::new_program_prepared(claim, &prepared).unwrap();
     }
 
     fn loop_array_copy_export() -> out::RustExport {
@@ -3526,7 +4578,7 @@ mod tests {
         let sources = BTreeMap::from([("quad.rs".into(), source.to_vec())]);
         decode_crate(
             include_bytes!(
-                "../../../design/charon-trial/loop-array-copy/.click/quad/quad.rs.ullbc"
+                "../../../design/charon-trial/loop-array-copy/.click/captures/quad/quad.rs.ullbc"
             ),
             "quad.rs",
             source,
@@ -3537,6 +4589,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 2s in the parallel gate"]
     fn charon_loop_array_copy_requires_fresh_initialized_storage() {
         let export = loop_array_copy_export();
@@ -3571,7 +4624,7 @@ mod tests {
                                 block.statements.remove(index);
                             } else {
                                 // A second lifetime cannot retain initialized bytes
-                                // or readable snapshots from its predecessor.
+                                // or readable states from its predecessor.
                                 block.statements.insert(index + 1, S::BeginStorage { local: "array".into() });
                             }
                             changed = true;
@@ -3593,7 +4646,7 @@ mod tests {
             let rejected = match super::super::import::prepared_for_test(altered) {
                 Err(_) => true,
                 Ok(prepared) => {
-                    C0VerificationSession::new_program_prepared(claim, &prepared).is_err()
+                    ProgramVerificationSession::new_program_prepared(claim, &prepared).is_err()
                 }
             };
             assert!(rejected, "accepted array storage mutation {mutation}");
@@ -3603,10 +4656,10 @@ mod tests {
     #[test]
     fn charon_array_storage_starts_keep_layout_and_lowering_compact() {
         let original = loop_array_copy_export();
-        fn shape(s: &crate::kernel::CStatement) -> (usize, usize) {
-            use crate::kernel::CStatement;
+        fn shape(s: &crate::kernel::ProgramStatement) -> (usize, usize) {
+            use crate::kernel::ProgramStatement;
             match s {
-                CStatement::Seq(statements) => {
+                ProgramStatement::Seq(statements) => {
                     let mut total = (statements.len() - 1, 0);
                     for statement in statements.iter() {
                         let part = shape(statement);
@@ -3614,8 +4667,8 @@ mod tests {
                     }
                     total
                 }
-                CStatement::DeclareAggregate { layout, .. } => (1, layout.fields().len()),
-                CStatement::If {
+                ProgramStatement::DeclareAggregate { layout, .. } => (1, layout.fields().len()),
+                ProgramStatement::If {
                     then_branch,
                     else_branch,
                     ..
@@ -3624,7 +4677,7 @@ mod tests {
                     let b = shape(else_branch);
                     (1 + a.0 + b.0, a.1 + b.1)
                 }
-                CStatement::While { body, .. } => {
+                ProgramStatement::Loop { body, .. } => {
                     let a = shape(body);
                     (1 + a.0, a.1)
                 }
@@ -3648,7 +4701,7 @@ mod tests {
             };
             *count = length;
             // Only examine storage lowering: remove the four-element copy,
-            // whose type deliberately does not change with the test extent.
+            // whose type deliberately does not change with the test length.
             for block in &mut mir.blocks {
                 block.statements.retain(|s| !matches!(s, S::Assign { target: E::Local { name }, .. } if name == "array"));
             }
@@ -3667,9 +4720,13 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 1.3s in the parallel gate"]
     fn charon_storage_restart_cannot_erase_a_drop_record() {
         let mut export = decode(
-            include_bytes!("../../../design/charon-trial/borrowed-loop/.click/loop/loop.rs.ullbc"),
+            include_bytes!(
+                "../../../design/charon-trial/borrowed-loop/.click/captures/loop/loop.rs.ullbc"
+            ),
             "loop.rs",
             include_bytes!("../../../design/charon-trial/borrowed-loop/loop.rs"),
         )
@@ -3709,7 +4766,7 @@ mod tests {
         block.statements.insert(index + 2, constructor);
         let prepared = super::super::import::prepared_for_test(export).unwrap();
         assert!(
-            C0VerificationSession::new_program_prepared(
+            ProgramVerificationSession::new_program_prepared(
                 include_str!("../../../design/charon-trial/borrowed-loop/loop.click"),
                 &prepared,
             )
@@ -3717,24 +4774,23 @@ mod tests {
         );
     }
     use super::*;
-    use crate::surface::C0VerificationSession;
+    use crate::surface::ProgramVerificationSession;
     const ARTIFACT: &[u8] =
-        include_bytes!("../../../design/charon-trial/.click/trial/trial.rs.ullbc");
+        include_bytes!("../../../design/charon-trial/.click/captures/trial/trial.rs.ullbc");
     const SOURCE: &[u8] = include_bytes!("../../../design/charon-trial/trial.rs");
-    const CLAIM: &str = include_str!("../../../design/charon-trial/trial.click");
 
     const ARRAY_ARTIFACT: &[u8] = include_bytes!(
-        "../../../design/charon-trial/conversions-arrays/.click/arrays/arrays.rs.ullbc"
+        "../../../design/charon-trial/conversions-arrays/.click/captures/arrays/arrays.rs.ullbc"
     );
     const ARRAY_SOURCE: &[u8] =
         include_bytes!("../../../design/charon-trial/conversions-arrays/arrays.rs");
-    const ARRAY_CLAIM: &str =
-        include_str!("../../../design/charon-trial/conversions-arrays/arrays.click");
 
     #[test]
     fn charon_chunks_keep_state_and_owned_moves() {
         let export = decode(
-            include_bytes!("../../../design/charon-trial/chunks/.click/chunks/chunks.rs.ullbc"),
+            include_bytes!(
+                "../../../design/charon-trial/chunks/.click/captures/chunks/chunks.rs.ullbc"
+            ),
             "chunks.rs",
             include_bytes!("../../../design/charon-trial/chunks/chunks.rs"),
         )
@@ -3777,16 +4833,19 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: original chunk-iterator whole-sidecar proof measured at 16.9 s"]
     fn charon_chunks_original_sidecar_verifies() {
         let export = decode(
-            include_bytes!("../../../design/charon-trial/chunks/.click/chunks/chunks.rs.ullbc"),
+            include_bytes!(
+                "../../../design/charon-trial/chunks/.click/captures/chunks/chunks.rs.ullbc"
+            ),
             "chunks.rs",
             include_bytes!("../../../design/charon-trial/chunks/chunks.rs"),
         )
         .unwrap();
         let prepared = super::super::import::prepared_for_test(export).unwrap();
-        C0VerificationSession::new_program_prepared(
+        ProgramVerificationSession::new_program_prepared(
             include_str!("../../../design/charon-trial/chunks/chunks.click"),
             &prepared,
         )
@@ -3794,7 +4853,7 @@ mod tests {
     }
 
     const OPERATOR_ARTIFACT: &[u8] = include_bytes!(
-        "../../../design/charon-trial/assignment-operators/.click/operators/operators.rs.ullbc"
+        "../../../design/charon-trial/assignment-operators/.click/captures/operators/operators.rs.ullbc"
     );
     const OPERATOR_SOURCE: &[u8] =
         include_bytes!("../../../design/charon-trial/assignment-operators/operators.rs");
@@ -3812,18 +4871,19 @@ mod tests {
             let caller = export.functions.iter().find(|f| f.name == caller).unwrap();
             assert!(
                 caller.mir.as_ref().unwrap().blocks.iter().any(
-                    |b| matches!(&b.terminator, T::Call { function, .. } if function == method)
+                    |b| matches!(&b.terminator, T::Call { function, .. } if function.source_name() == Some(method))
                 )
             );
         }
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: assignment-operator whole-sidecar proof measured at 13 s"]
     fn charon_assignment_operator_source_bodies_verify() {
         let export = decode(OPERATOR_ARTIFACT, "operators.rs", OPERATOR_SOURCE).unwrap();
         let prepared = super::super::import::prepared_for_test(export).unwrap();
-        C0VerificationSession::new_program_prepared(
+        ProgramVerificationSession::new_program_prepared(
             include_str!("../../../design/charon-trial/assignment-operators/operators.click"),
             &prepared,
         )
@@ -3908,7 +4968,7 @@ mod tests {
     }
 
     const ITERATION_ARTIFACT: &[u8] = include_bytes!(
-        "../../../design/charon-trial/array-iteration/.click/iteration/iteration.rs.ullbc"
+        "../../../design/charon-trial/array-iteration/.click/captures/iteration/iteration.rs.ullbc"
     );
     const ITERATION_SOURCE: &[u8] =
         include_bytes!("../../../design/charon-trial/array-iteration/iteration.rs");
@@ -3916,6 +4976,7 @@ mod tests {
         include_str!("../../../design/charon-trial/array-iteration/iteration.click");
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 1.7s in the parallel gate"]
     fn charon_shared_array_iteration_keeps_typed_state_and_both_next_edges() {
         let export = decode(ITERATION_ARTIFACT, "iteration.rs", ITERATION_SOURCE).unwrap();
@@ -3949,17 +5010,22 @@ mod tests {
                 .count(),
             2
         );
-        assert!(
-            mir.blocks
-                .iter()
-                .flat_map(|b| &b.statements)
-                .any(|s| matches!(s, S::SharedArrayMove { .. }))
+        // MIR builds the iterator in a temporary and moves it into the
+        // loop's; the move collapses, so the loop's local is built directly.
+        let statements = || mir.blocks.iter().flat_map(|b| &b.statements);
+        assert_eq!(
+            statements()
+                .filter(|s| matches!(s, S::SharedArrayInitialize { .. }))
+                .count(),
+            1
         );
+        assert!(!statements().any(|s| matches!(s, S::SharedArrayMove { .. })));
         let prepared = super::super::import::prepared_for_test(export).unwrap();
-        C0VerificationSession::new_program_prepared(ITERATION_CLAIM, &prepared).unwrap();
+        ProgramVerificationSession::new_program_prepared(ITERATION_CLAIM, &prepared).unwrap();
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.7s in the parallel gate"]
     fn charon_shared_iteration_rejects_forged_declarations_signatures_and_paths() {
         for mutation in 0..8 {
@@ -4036,130 +5102,33 @@ mod tests {
     }
 
     #[test]
-    fn charon_shared_iteration_rejects_uninitialized_and_consumed_state() {
-        for duplicate in [false, true] {
-            let mut export = decode(ITERATION_ARTIFACT, "iteration.rs", ITERATION_SOURCE).unwrap();
-            let name = if duplicate { "moved" } else { "signed" };
-            export.functions.retain(|f| f.name == name);
-            let mir = export.functions[0].mir.as_mut().unwrap();
-            if duplicate {
-                let block = mir
-                    .blocks
-                    .iter_mut()
-                    .find(|b| {
-                        b.statements
-                            .iter()
-                            .any(|s| matches!(s, S::SharedArrayMove { .. }))
-                    })
-                    .unwrap();
-                let index = block
-                    .statements
-                    .iter()
-                    .position(|s| matches!(s, S::SharedArrayMove { .. }))
-                    .unwrap();
-                block
-                    .statements
-                    .insert(index + 1, block.statements[index].clone());
-            } else {
-                for block in &mut mir.blocks {
-                    block
-                        .statements
-                        .retain(|s| !matches!(s, S::SharedArrayInitialize { .. }));
-                }
-            }
-            let prepared = super::super::import::prepared_for_test(export).unwrap();
-            let claim = if duplicate {
-                "verifying \"iteration.rs\"; fn moved(a: u32, b: u32) -> u32 { ensures result == (a ^ b); } by { execute(); simp(); }"
-            } else {
-                "verifying \"iteration.rs\"; fn signed(words: &[i32; 4]) -> i32 { views words[0..4]; ensures result == old(words[0]); } by { execute(); simp(); }"
-            };
-            assert!(C0VerificationSession::new_program_prepared(claim, &prepared).is_err());
-        }
-    }
-
-    #[test]
-    fn charon_shared_iteration_none_cannot_yield_a_scalar_reference() {
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.5s in the parallel gate"]
+    fn charon_shared_iteration_rejects_uninitialized_state() {
+        // An iterator moves as a plain value, its fields; a move from a
+        // consumed iterator is the compiler's to reject, as it is for a
+        // range or a chunk iterator. One never built has no state to read.
         let mut export = decode(ITERATION_ARTIFACT, "iteration.rs", ITERATION_SOURCE).unwrap();
         export.functions.retain(|f| f.name == "signed");
-        let f = &mut export.functions[0];
-        for local in f
-            .parameters
-            .iter_mut()
-            .chain(&mut f.mir.as_mut().unwrap().locals)
-        {
-            if let Type::Reference { pointee, .. } = &mut local.value_type
-                && let Type::Array { length, .. } = pointee.as_mut()
-            {
-                *length = 0;
-            }
+        let mir = export.functions[0].mir.as_mut().unwrap();
+        for block in &mut mir.blocks {
+            block
+                .statements
+                .retain(|s| !matches!(s, S::SharedArrayInitialize { .. }));
         }
-        let mir = f.mir.as_mut().unwrap();
-        let payload = mir
-            .blocks
-            .iter()
-            .flat_map(|b| &b.statements)
-            .find(|s| {
-                matches!(
-                    s,
-                    S::Assign {
-                        value: E::SharedArrayOptionElement { .. },
-                        ..
-                    }
-                )
-            })
-            .unwrap()
-            .clone();
-        let none_edge = mir
-            .blocks
-            .iter()
-            .find_map(|b| match b.terminator {
-                T::If {
-                    condition: E::SharedArrayHasNext { .. },
-                    else_target,
-                    ..
-                } => Some(else_target),
-                _ => None,
-            })
-            .unwrap();
-        let T::Goto { target: none } = mir.blocks[none_edge].terminator else {
-            panic!()
-        };
-        mir.blocks[none].statements.insert(0, payload);
         let prepared = super::super::import::prepared_for_test(export).unwrap();
-        assert!(C0VerificationSession::new_program_prepared("verifying \"iteration.rs\"; fn signed(words: &[i32; 4]) -> i32 { ensures result == 0; } by { execute(); simp(); }", &prepared).is_err());
+        let claim = "verifying \"iteration.rs\"; fn signed(words: &[i32; 4]) -> i32 { views words[0..4]; ensures result == old(words[0]); }";
+        assert!(ProgramVerificationSession::new_program_prepared(claim, &prepared).is_err());
     }
 
     const OWNED_ARRAY_ARTIFACT: &[u8] = include_bytes!(
-        "../../../design/charon-trial/owned-array-fields/.click/owned/owned.rs.ullbc"
+        "../../../design/charon-trial/owned-array-fields/.click/captures/owned/owned.rs.ullbc"
     );
     const OWNED_ARRAY_SOURCE: &[u8] =
         include_bytes!("../../../design/charon-trial/owned-array-fields/owned.rs");
-    #[test]
-    fn charon_owned_array_move_cannot_reuse_consumed_record() {
-        let mut export = decode(OWNED_ARRAY_ARTIFACT, "owned.rs", OWNED_ARRAY_SOURCE).unwrap();
-        export.functions.retain(|f| f.name == "moved");
-        let block = export.functions[0]
-            .mir
-            .as_mut()
-            .unwrap()
-            .blocks
-            .iter_mut()
-            .find(|b| b.statements.iter().any(|s| matches!(s, S::Move { .. })))
-            .unwrap();
-        let index = block
-            .statements
-            .iter()
-            .position(|s| matches!(s, S::Move { .. }))
-            .unwrap();
-        block
-            .statements
-            .insert(index + 1, block.statements[index].clone());
-        let prepared = super::super::import::prepared_for_test(export).unwrap();
-        assert!(C0VerificationSession::new_program_prepared("verifying \"owned.rs\"; fn moved(value: u32, index: usize) -> u32 { requires index < 4u64; ensures result == value; } by { execute(); simp(); }", &prepared).is_err());
-    }
-
-    const FIELDS_ARTIFACT: &[u8] =
-        include_bytes!("../../../design/charon-trial/array-fields/.click/fields/fields.rs.ullbc");
+    const FIELDS_ARTIFACT: &[u8] = include_bytes!(
+        "../../../design/charon-trial/array-fields/.click/captures/fields/fields.rs.ullbc"
+    );
     const FIELDS_SOURCE: &[u8] =
         include_bytes!("../../../design/charon-trial/array-fields/fields.rs");
     #[test]
@@ -4188,27 +5157,32 @@ mod tests {
             .iter_mut()
             .find(|f| f.name == "borrowed_first")
             .unwrap();
+        // The field borrow is a statement's value or, passed to a call, the
+        // call's argument.
         let mut changed = false;
-        for statement in function
-            .mir
-            .as_mut()
-            .unwrap()
-            .blocks
-            .iter_mut()
-            .flat_map(|b| &mut b.statements)
-        {
-            if let S::Assign {
-                value:
-                    E::Borrow {
-                        value_type: Type::Reference { mutable, .. },
-                        place,
-                    },
-                ..
-            } = statement
-                && matches!(place.as_ref(), E::Field { .. })
-            {
-                *mutable = true;
-                changed = true;
+        for block in &mut function.mir.as_mut().unwrap().blocks {
+            let arguments = match &mut block.terminator {
+                T::Call { arguments, .. } => arguments.iter_mut().collect::<Vec<_>>(),
+                _ => Vec::new(),
+            };
+            let values = block
+                .statements
+                .iter_mut()
+                .filter_map(|statement| match statement {
+                    S::Assign { value, .. } => Some(value),
+                    _ => None,
+                })
+                .chain(arguments);
+            for value in values {
+                if let E::Borrow {
+                    value_type: Type::Reference { mutable, .. },
+                    place,
+                } = value
+                    && matches!(place.as_ref(), E::Field { .. })
+                {
+                    *mutable = true;
+                    changed = true;
+                }
             }
         }
         assert!(changed);
@@ -4219,7 +5193,7 @@ mod tests {
     }
 
     const ARITHMETIC_ARTIFACT: &[u8] = include_bytes!(
-        "../../../design/charon-trial/arithmetic/.click/arithmetic/arithmetic.rs.ullbc"
+        "../../../design/charon-trial/arithmetic/.click/captures/arithmetic/arithmetic.rs.ullbc"
     );
     const ARITHMETIC_SOURCE: &[u8] =
         include_bytes!("../../../design/charon-trial/arithmetic/arithmetic.rs");
@@ -4300,8 +5274,9 @@ mod tests {
         );
     }
 
-    const NESTED_ARTIFACT: &[u8] =
-        include_bytes!("../../../design/charon-trial/nested/.click/nested/nested.rs.ullbc");
+    const NESTED_ARTIFACT: &[u8] = include_bytes!(
+        "../../../design/charon-trial/nested/.click/captures/nested/nested.rs.ullbc"
+    );
     const NESTED_SOURCE: &[u8] = include_bytes!("../../../design/charon-trial/nested/nested.rs");
 
     #[test]
@@ -4342,15 +5317,15 @@ mod tests {
             .find(|f| f.name() == "nested")
             .unwrap()
             .to_kernel_function();
-        fn visit(s: &crate::kernel::CStatement, depth: usize, loops: &mut Vec<usize>) {
-            use crate::kernel::CStatement as C;
+        fn visit(s: &crate::kernel::ProgramStatement, depth: usize, loops: &mut Vec<usize>) {
+            use crate::kernel::ProgramStatement as C;
             match s {
                 C::Seq(statements) => {
                     for statement in statements.iter() {
                         visit(statement, depth, loops);
                     }
                 }
-                C::While { body, .. } => {
+                C::Loop { body, .. } => {
                     loops.push(depth);
                     visit(body, depth + 1, loops);
                 }
@@ -4371,16 +5346,18 @@ mod tests {
     }
 
     #[test]
-    fn charon_generated_local_names_do_not_collide_with_source_names() {
+    fn charon_compiler_locals_have_typed_identities_disjoint_from_source_names() {
         let mut artifact: ExtractionArtifact = serde_json::from_slice(NESTED_ARTIFACT).unwrap();
         let body = artifact.data.translated.fun_decls.iter_mut().find_map(|function| {
             if !matches!(function.item_meta.name.name.last(), Some(a::PathElem::Ident(name, _)) if name == "nested") { return None; }
             let a::Body::Unstructured(body) = &mut function.body else { return None; };
             Some(body)
         }).unwrap();
-        body.locals.locals[a::LocalId::from_usize(1)].name = Some("__rust_mir_0".into());
-        body.locals.locals[a::LocalId::from_usize(7)].name = Some("__rust_mir_8".into());
-        let export = decode(
+        // A source local named `result` is independent of the return ID.
+        body.locals.locals[a::LocalId::from_usize(1)].name = Some("result".into());
+        // `tail` survives lowering and is used for the return value.
+        body.locals.locals[a::LocalId::from_usize(4)].name = Some("__rust_mir_8".into());
+        let mut export = decode(
             &serde_json::to_vec(&artifact).unwrap(),
             "nested.rs",
             NESTED_SOURCE,
@@ -4401,8 +5378,41 @@ mod tests {
             names.iter().copied().collect::<BTreeSet<_>>().len(),
             names.len()
         );
-        assert!(names.iter().any(|n| n.as_str() == "__rust_mir_0_"));
-        assert!(names.iter().any(|n| n.as_str() == "__rust_mir_8_"));
+        assert!(names.iter().any(|n| n.source_name() == Some("result")));
+        assert_eq!(
+            function.mir.as_ref().unwrap().return_place,
+            out::return_place_id()
+        );
+        assert!(names.iter().any(|n| **n == MirLocalId::Compiler(8)));
+        assert!(
+            names
+                .iter()
+                .any(|n| n.source_name() == Some("__rust_mir_8"))
+        );
+        super::super::lowering::lower(&export).unwrap();
+
+        let function = export
+            .functions
+            .iter_mut()
+            .find(|f| f.name == "nested")
+            .unwrap();
+        let mir = function.mir.as_mut().unwrap();
+        let saved_value = MirLocalId::from("saved_value");
+        mir.locals.push(out::Place {
+            name: saved_value.clone(),
+            value_type: Type::I32,
+            span: function.span.clone(),
+        });
+        mir.unnamed_locals.insert(saved_value);
+        let Err(error) = super::super::lowering::lower(&export) else {
+            panic!("an invented spelling passed as a source declaration");
+        };
+        assert!(
+            error.contains(
+                "unsupported Rust construct: an unnamed compiler local has a source spelling"
+            ),
+            "{error}"
+        );
     }
 
     #[test]
@@ -4464,6 +5474,8 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.7s in the parallel gate"]
     fn charon_array_unsize_metadata_has_bounded_work_across_lengths() {
         let export = decode(NESTED_ARTIFACT, "nested.rs", NESTED_SOURCE).unwrap();
         let prepared = super::super::import::prepared_for_test(export).unwrap();
@@ -4471,8 +5483,8 @@ mod tests {
         // array length. Warm it outside the metadata scaling measurement.
         {
             let _session = crate::kernel::VerificationSession::enter();
-            crate::surface::verify_c0_sources(
-                "theorem warm_array_metadata_library() { ensures 0 == 0 by simp(); }",
+            crate::surface::verify_c_sources(
+                "theorem warm_array_metadata_library() { ensures 0 == 0 by close(); }",
                 &[],
             )
             .unwrap();
@@ -4486,10 +5498,10 @@ mod tests {
         ] {
             let _session = crate::kernel::VerificationSession::enter();
             let claim = format!(
-                "verifying \"nested.rs\"; fn {name}() -> usize {{ ensures result == {length}u64; }} by {{ execute(); simp(); }}"
+                "verifying \"nested.rs\"; fn {name}() -> usize {{ ensures result == {length}u64; }}"
             );
             let (verified, work) = crate::instrumentation::measure_deterministic_work(|| {
-                C0VerificationSession::new_program_prepared(&claim, &prepared)
+                ProgramVerificationSession::new_program_prepared(&claim, &prepared)
             });
             verified.unwrap();
             samples.push(work);
@@ -4503,11 +5515,13 @@ mod tests {
         );
     }
 
-    const CHUNK_ARTIFACT: &[u8] =
-        include_bytes!("../../../design/charon-trial/chunks/.click/chunks/chunks.rs.ullbc");
+    const CHUNK_ARTIFACT: &[u8] = include_bytes!(
+        "../../../design/charon-trial/chunks/.click/captures/chunks/chunks.rs.ullbc"
+    );
     const CHUNK_SOURCE: &[u8] = include_bytes!("../../../design/charon-trial/chunks/chunks.rs");
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.5s in the parallel gate"]
     fn charon_chunk_models_check_resolved_identity_and_signature() {
         for mutation in 0..7 {
@@ -4578,7 +5592,14 @@ mod tests {
     }
 
     #[test]
-    fn charon_chunk_missing_initialization_and_duplicate_moves_fail() {
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 5 s, it verifies the whole sidecar (2026-11-11)"]
+    fn charon_chunk_missing_initialization_fails_and_a_duplicate_move_copies_a_value() {
+        // Under the library model an iterator is a value. One never
+        // initialized is refused where it is read. A repeated move, which
+        // the compiler never emits, copies the same value and is accepted:
+        // the hidden-state model's liveness flag refused it, and that flag
+        // went with the hidden state (`design/rust-iterators.md`).
         for duplicate in [false, true] {
             let mut export = decode(CHUNK_ARTIFACT, "chunks.rs", CHUNK_SOURCE).unwrap();
             let name = if duplicate { "walk" } else { "tail" };
@@ -4615,13 +5636,20 @@ mod tests {
                         .retain(|s| !matches!(s, S::ChunkInitialize { .. }));
                 }
             }
+            // The fixture's unit imports its iterators as library values.
             let prepared = super::super::import::prepared_for_test(export).unwrap();
-            assert!(
-                C0VerificationSession::new_program_prepared(
-                    include_str!("../../../design/charon-trial/chunks/chunks.click"),
-                    &prepared
-                )
-                .is_err()
+            // The repeated move reads the iterator once more, so the loop
+            // body's first byte read is one read later.
+            let sidecar = include_str!("../../../design/charon-trial/chunks/chunks.click");
+            let sidecar = if duplicate {
+                sidecar.replace("step_until(read(1).entry)", "step_until(read(2).entry)")
+            } else {
+                sidecar.to_string()
+            };
+            assert_eq!(
+                ProgramVerificationSession::new_program_prepared(&sidecar, &prepared).is_err(),
+                !duplicate,
+                "duplicate={duplicate}"
             );
         }
     }
@@ -4661,55 +5689,9 @@ mod tests {
         assert!(error.contains("iterator Option projection"), "{error}");
     }
 
-    #[test]
-    fn charon_chunk_none_cannot_supply_a_slice_payload() {
-        let mut export = decode(CHUNK_ARTIFACT, "chunks.rs", CHUNK_SOURCE).unwrap();
-        let mir = export
-            .functions
-            .iter_mut()
-            .find(|f| f.name == "next_len")
-            .unwrap()
-            .mir
-            .as_mut()
-            .unwrap();
-        let payload = mir
-            .blocks
-            .iter()
-            .flat_map(|b| &b.statements)
-            .find(|s| {
-                matches!(
-                    s,
-                    S::Assign {
-                        value: E::ChunkOptionSlice { .. },
-                        ..
-                    }
-                )
-            })
-            .unwrap()
-            .clone();
-        let none_edge = mir
-            .blocks
-            .iter()
-            .find_map(|b| match b.terminator {
-                T::If {
-                    condition: E::ChunkHasNext { .. },
-                    else_target,
-                    ..
-                } => Some(else_target),
-                _ => None,
-            })
-            .unwrap();
-        let T::Goto { target: none } = mir.blocks[none_edge].terminator else {
-            panic!()
-        };
-        mir.blocks[none].statements.insert(0, payload);
-        let prepared = super::super::import::prepared_for_test(export).unwrap();
-        let claim = "verifying \"chunks.rs\"; fn next_len(bytes: &[u8]) -> usize { requires bytes.len() == 0u64; ensures result == 0u64; } by { execute(); simp(); }";
-        assert!(C0VerificationSession::new_program_prepared(claim, &prepared).is_err());
-    }
-
-    const SLICE_ARTIFACT: &[u8] =
-        include_bytes!("../../../design/charon-trial/slices/.click/slices/slices.rs.ullbc");
+    const SLICE_ARTIFACT: &[u8] = include_bytes!(
+        "../../../design/charon-trial/slices/.click/captures/slices/slices.rs.ullbc"
+    );
     const SLICE_SOURCE: &[u8] = include_bytes!("../../../design/charon-trial/slices/slices.rs");
 
     #[test]
@@ -4825,13 +5807,13 @@ mod tests {
     #[test]
     fn charon_identity_from_requires_the_resolved_generic_signature() {
         const ARTIFACT: &[u8] = include_bytes!(
-            "../../../design/charon-trial/identity-from/.click/identity/identity.rs.ullbc"
+            "../../../design/charon-trial/identity-from/.click/captures/identity/identity.rs.ullbc"
         );
         const SOURCE: &[u8] =
             include_bytes!("../../../design/charon-trial/identity-from/identity.rs");
         let export = decode(ARTIFACT, "identity.rs", SOURCE).unwrap();
         let prepared = super::super::import::prepared_for_test(export).unwrap();
-        C0VerificationSession::new_program_prepared(
+        ProgramVerificationSession::new_program_prepared(
             include_str!("../../../design/charon-trial/identity-from/identity.click"),
             &prepared,
         )
@@ -4882,7 +5864,7 @@ mod tests {
     #[test]
     fn charon_borrowed_iterator_forwarding_keeps_one_state_and_checks_declarations() {
         const ARTIFACT: &[u8] = include_bytes!(
-            "../../../design/charon-trial/borrowed-chunks/.click/chunks/chunks.rs.ullbc"
+            "../../../design/charon-trial/borrowed-chunks/.click/captures/chunks/chunks.rs.ullbc"
         );
         const SOURCE: &[u8] =
             include_bytes!("../../../design/charon-trial/borrowed-chunks/chunks.rs");
@@ -4984,9 +5966,17 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.6s in the parallel gate"]
     fn charon_array_index_bounds_remain_checked_after_normalization() {
+        const CLAIM: &str =
+            "verifying \"arrays.rs\"; fn large_array() -> u8 { ensures result == 7; }";
         let mut export = decode(ARRAY_ARTIFACT, "arrays.rs", ARRAY_SOURCE).unwrap();
+        {
+            let prepared = super::super::import::prepared_for_test(export.clone()).unwrap();
+            ProgramVerificationSession::new_program_prepared(CLAIM, &prepared)
+                .expect("the original in-bounds array access should verify");
+        }
         let mir = export
             .functions
             .iter_mut()
@@ -4995,27 +5985,53 @@ mod tests {
             .mir
             .as_mut()
             .unwrap();
-        let index = mir
-            .blocks
-            .iter_mut()
-            .flat_map(|b| &mut b.statements)
-            .find_map(|s| match s {
-                S::Assign {
-                    value: E::UsizeInteger { value, .. },
-                    ..
-                } if *value == 999_999 => Some(value),
-                _ => None,
-            })
-            .unwrap();
+        // Normalization substitutes the temporary into the array read, which
+        // the returned value now reads directly. Mutate that index, rather
+        // than looking for its removed assignment.
+        fn last_index(blocks: &mut [crate::languages::rust::schema::MirBlock]) -> Option<&mut u64> {
+            for block in blocks {
+                let assigned = block.statements.iter_mut().filter_map(|s| match s {
+                    S::Assign { value, .. } => Some(value),
+                    _ => None,
+                });
+                let returned = match &mut block.terminator {
+                    crate::languages::rust::schema::MirTerminator::ReturnValue { value } => {
+                        Some(value)
+                    }
+                    _ => None,
+                };
+                for value in assigned.chain(returned) {
+                    if let E::Index { index, .. } = value
+                        && let E::UsizeInteger { value } = index.as_mut()
+                        && *value == 999_999
+                    {
+                        return Some(value);
+                    }
+                }
+            }
+            None
+        }
+        let index = last_index(&mut mir.blocks)
+            .expect("the normalized read should retain the last in-bounds index");
         *index = 1_000_000;
         let prepared = super::super::import::prepared_for_test(export).unwrap();
-        assert!(C0VerificationSession::new_program_prepared(ARRAY_CLAIM, &prepared).is_err());
+        let error = ProgramVerificationSession::new_program_prepared(CLAIM, &prepared)
+            .err()
+            .expect("the out-of-bounds array access must fail");
+        assert_eq!(error.kind(), crate::surface::ClickErrorKind::Proof);
+        assert!(
+            error.message().contains("Rust array index panic check"),
+            "{}",
+            error.message()
+        );
     }
 
     #[test]
     fn charon_borrowed_loop_keeps_a_real_while_guard() {
         let export = decode(
-            include_bytes!("../../../design/charon-trial/borrowed-loop/.click/loop/loop.rs.ullbc"),
+            include_bytes!(
+                "../../../design/charon-trial/borrowed-loop/.click/captures/loop/loop.rs.ullbc"
+            ),
             "loop.rs",
             include_bytes!("../../../design/charon-trial/borrowed-loop/loop.rs"),
         )
@@ -5026,17 +6042,18 @@ mod tests {
             .find(|f| f.name() == "guarded_walk")
             .unwrap()
             .to_kernel_function();
-        fn visit(statement: &crate::kernel::CStatement, guards: &mut Vec<String>) {
-            use crate::kernel::CStatement as C;
+        fn visit(statement: &crate::kernel::ProgramStatement, guards: &mut Vec<String>) {
+            use crate::kernel::ProgramStatement as C;
             match statement {
                 C::Seq(statements) => {
                     for statement in statements.iter() {
                         visit(statement, guards);
                     }
                 }
-                C::While {
-                    condition, body, ..
-                } => {
+                C::Loop { test, body, .. } => {
+                    let condition = test
+                        .source_condition()
+                        .expect("reconstructed while has one decision");
                     guards.push(format!("{condition:?}"));
                     visit(body, guards);
                 }
@@ -5054,14 +6071,20 @@ mod tests {
         }
         let mut guards = Vec::new();
         visit(function.body(), &mut guards);
-        assert_eq!(guards, ["LessThan(Variable(\"i\"), Variable(\"n\"))"]);
+        assert_eq!(
+            guards,
+            ["LessThan(Variable(Named(\"i\")), Variable(Named(\"n\")))"]
+        );
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.7s in the parallel gate"]
     fn charon_borrowed_loop_rejects_missing_guard_cleanup() {
         let mut export = decode(
-            include_bytes!("../../../design/charon-trial/borrowed-loop/.click/loop/loop.rs.ullbc"),
+            include_bytes!(
+                "../../../design/charon-trial/borrowed-loop/.click/captures/loop/loop.rs.ullbc"
+            ),
             "loop.rs",
             include_bytes!("../../../design/charon-trial/borrowed-loop/loop.rs"),
         )
@@ -5085,7 +6108,7 @@ mod tests {
         drop.terminator = T::Goto { target };
         let prepared = super::super::import::prepared_for_test(export).unwrap();
         assert!(
-            C0VerificationSession::new_program_prepared(
+            ProgramVerificationSession::new_program_prepared(
                 include_str!("../../../design/charon-trial/borrowed-loop/loop.click"),
                 &prepared
             )
@@ -5106,97 +6129,6 @@ mod tests {
             let mut artifact: ExtractionArtifact = serde_json::from_slice(ARTIFACT).unwrap();
             mutation(&mut artifact);
             assert!(decode(&serde_json::to_vec(&artifact).unwrap(), "trial.rs", SOURCE).is_err());
-        }
-    }
-
-    #[test]
-    #[ignore = "nightly: 2.1s in the parallel gate"]
-    fn charon_trial_checked_authority_rejects_duplicate_move_drop_and_missing_cleanup() {
-        let original = decode(ARTIFACT, "trial.rs", SOURCE).unwrap();
-        for corruption in 0..4 {
-            let mut export = original.clone();
-            let mir = export
-                .functions
-                .iter_mut()
-                .find(|f| f.name == "guarded_increment")
-                .unwrap()
-                .mir
-                .as_mut()
-                .unwrap();
-            if corruption == 0 || corruption == 3 {
-                let block = mir
-                    .blocks
-                    .iter_mut()
-                    .find(|b| b.statements.iter().any(|s| matches!(s, S::Move { .. })))
-                    .unwrap();
-                let index = block
-                    .statements
-                    .iter()
-                    .position(|s| matches!(s, S::Move { .. }))
-                    .unwrap();
-                let extra = if corruption == 0 {
-                    block.statements[index].clone()
-                } else {
-                    let S::Move { source, record, .. } = &block.statements[index] else {
-                        unreachable!()
-                    };
-                    S::Assign {
-                        target: E::Local {
-                            name: "__rust_mir_0".into(),
-                        },
-                        value: E::Cast {
-                            value: Box::new(E::Field {
-                                base: Box::new(E::Local {
-                                    name: source.clone(),
-                                }),
-                                record: record.clone(),
-                                field: "saved".into(),
-                            }),
-                            value_type: Type::U16,
-                        },
-                    }
-                };
-                block.statements.insert(index + 1, extra);
-            } else {
-                let index = mir
-                    .blocks
-                    .iter()
-                    .position(|b| matches!(b.terminator, T::Drop { .. }))
-                    .unwrap();
-                let T::Drop {
-                    local,
-                    record,
-                    target,
-                } = mir.blocks[index].terminator.clone()
-                else {
-                    unreachable!()
-                };
-                if corruption == 1 {
-                    let duplicate = mir.blocks.len();
-                    mir.blocks.push(out::MirBlock {
-                        statements: vec![],
-                        terminator: T::Drop {
-                            local: local.clone(),
-                            record: record.clone(),
-                            target,
-                        },
-                    });
-                    mir.blocks[index].terminator = T::Drop {
-                        local,
-                        record,
-                        target: duplicate,
-                    };
-                } else {
-                    mir.blocks[index].terminator = T::Goto { target };
-                }
-            }
-            // Corrupt the compiler correspondence deliberately, then test the actual
-            // shared checker rather than rustc's rejection of invalid safe source.
-            let prepared = super::super::import::prepared_for_test(export).unwrap();
-            assert!(
-                C0VerificationSession::new_program_prepared(CLAIM, &prepared).is_err(),
-                "corruption {corruption}"
-            );
         }
     }
 

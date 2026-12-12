@@ -51,24 +51,23 @@ void countdown(int32 n) {
         decreases chain_len(c.model) - 5;
         invariant n >= 0;
 
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             match c.model {
-                Chain::Nil => { contradiction(c.model == Chain::Nil); },
+                Chain::Nil => { close(); },
                 Chain::Link(rest_model) => {
                     have chain_len(c.model) == chain_len(rest_model) + 1 by {
-                        rewrite(c.model == Chain::Link(rest_model));
-                        unfold(chain_len(Chain::Link(rest_model)));
-                        normalize();
+                        rewrite(c.model, Chain::Link(rest_model));
+                        reveal(chain_len(Chain::Link(rest_model)));
+                        close();
                     }
                     have chain_len(rest_model) - 5 < chain_len(c.model) - 5 by {
-                        arithmetic() using {
-                            chain_len(c.model) == chain_len(rest_model) + 1;
-                        };
+                        deduce(
+                            chain_len(c.model) == chain_len(rest_model) + 1
+                        );
                     }
                     let { rest: r } = unfold(c);
                     step();
-                    close_invariants();
                 },
             }
         }
@@ -76,10 +75,10 @@ void countdown(int32 n) {
     have n == 0;
     unfold(c);
     step();
-    simp();
+    close();
 }
 ```
 
 ```expect
-fail: the bundle also has `0 <= chain_len(c.model) - 5` at the back edge
+fail: the bundle also has `0 <= (chain_len(c.model) - 5)` at the back edge
 ```

@@ -23,13 +23,42 @@ int32 run() {
 ```click
 verifying "heap_pointer.c";
 void put(struct holder* h, int32* p) {
-    owns h->target;
+    owns uninitialized(h->target);
     ensures h->target == p;
     ensures defined(h->target);
-} by { execute(); simp(); }
+}
 int32 run() {
     ensures result == -1 or result == 1;
-} by { execute(); simp(); }
+} by {
+    step(); step();
+    if p == 0 {
+        step_until(function.exit);
+    } else {
+        step(); step(); step(); step();
+        if h == 0 {
+            step_until(function.exit);
+        } else {
+            step(); step();
+            step(put);
+            have defined(h->target) by { close(); }
+            step();
+            have defined(h->target) by {
+                have separate(region(12).footprint, memory(h->target)) by {
+                    deduce();
+                }
+                preserve(memory(h->target), region(12));
+            }
+            step();
+            have defined(h->target) by {
+                have separate(region(13).footprint, memory(h->target)) by {
+                    deduce();
+                }
+                preserve(memory(h->target), region(13));
+            }
+            step_until(function.exit);
+        }
+    }
+}
 ```
 
 ```expect

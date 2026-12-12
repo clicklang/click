@@ -2,7 +2,7 @@
 
 Facts about intermediate execution states are proved in the ordinary forward
 proof, at the frontier where they hold. Static statement points can still name
-the corresponding entry and exit snapshots.
+the corresponding entry and exit states.
 
 ```c filename=frontier_local_statement_facts.c
 int32 frontier_local_statement_facts(int32 flag) {
@@ -22,26 +22,29 @@ verifying "frontier_local_statement_facts.c";
 
 int32 frontier_local_statement_facts(int32 flag) {
     ensures result == 2
-        and at(statement(4).entry, y) >= 0
-        and at(statement(4).exit, y) == 2
-        and at(statement(5).entry, y) == 2 by {
+        and at(region(4).entry, y) >= 0
+        and at(region(4).exit, y) == 2
+        and at(region(5).entry, y) == 2 by {
         step();
         branch ensuring {
             fact y >= 0;
-        } then {
-            step();
-        } else {
-            step();
+        } {
+            true => {
+                step();
+            }
+            false => {
+                step();
+            }
         }
         have y >= 0 by {
-            simp();
+            close();
         }
         step();
         have y == 2 by {
-            simp();
+            close();
         }
         step();
-        simp();
+        close();
     }
 }
 ```

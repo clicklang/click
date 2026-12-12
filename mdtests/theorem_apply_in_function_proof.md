@@ -20,8 +20,8 @@ theorem nonnegative_body(x: int32) {
     requires nonnegative(x);
 
     ensures x >= 0 by {
-        unfold(nonnegative);
-        simp();
+        reveal(nonnegative(x));
+        close();
     }
 }
 
@@ -29,9 +29,9 @@ int32 theorem_apply_identity(int32 x) {
     requires nonnegative(x);
 
     ensures result >= 0 by {
-        execute();
+        step_until(function.exit);
         apply(nonnegative_body(result));
-        simp();
+        close();
     }
 }
 ```

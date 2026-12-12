@@ -4,13 +4,14 @@
 theorem integer_quantifier_shadow(z: Integer) {
     requires z == 0;
     ensures forall (z: Integer) { z == 0 } by {
-        intro();
-        have z == z by normalize();
-        assumption();
+        intro() {
+            have z == z by close();
+            close();
+        }
     }
 }
 ```
 
 ```expect
-fail: `assumption` requires the current goal
+fail: could not establish `z == 0`
 ```

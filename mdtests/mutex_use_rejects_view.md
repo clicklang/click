@@ -21,13 +21,13 @@ verifying "mutex_use_rejects_view.c";
 
 void inner(struct holder *holder) {
     views mutex_use(&holder->mu);
-} by { execute(); simp(); }
+}
 void keep(struct holder *holder) {
     views mutex_use(&holder->mu);
 } by {
-    step(inner, {});
+    step(inner);
     step();
-    simp();
+    close();
 }
 int32 run(struct holder *holder) {
     owns holder->mu;
@@ -35,10 +35,10 @@ int32 run(struct holder *holder) {
     ensures result == 0;
 } by {
     step();
-    step(keep, {});
+    step(keep);
     step();
     step();
-    simp();
+    close();
 }
 ```
 

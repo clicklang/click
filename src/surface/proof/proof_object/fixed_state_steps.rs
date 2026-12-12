@@ -4,133 +4,40 @@
 use super::*;
 use crate::kernel::proof::fact_reasoning::InstanceArgument;
 use crate::kernel::proof::{CheckedProofCasePartition, OutcomeEvidenceFork, OutcomeForkArm};
-use crate::surface::planning::proposition_search::PropositionSearch;
+use crate::surface::proof::smart_closures::SelectedTheoremPremises;
 
-const MAX_CHOSEN_PROJECTION_WORK: usize = 4096;
+const MAX_EXISTENTIAL_PROJECTION_WORK: usize = 4096;
 
-fn proposition_at_connective_path<'a>(
-    root: &'a Proposition,
-    path: &[usize],
-) -> Option<&'a Proposition> {
-    let mut current = root;
-    for direction in path {
-        let Proposition::And(left, right) = current else {
-            return None;
-        };
-        current = match direction {
-            0 => left,
-            1 => right,
-            _ => return None,
-        };
-    }
-    Some(current)
+/// The typed lexical bindings of a deferred proof node on one outcome.
+pub(in crate::surface::proof) struct OutcomeBindings<'a> {
+    pub(in crate::surface::proof) values: Option<&'a PersistentBinderMap<SyntaxTerm>>,
+    pub(in crate::surface::proof) integers:
+        Option<&'a PersistentBinderMap<crate::kernel::SpecIntegerExpression>>,
 }
 
-pub(super) fn projection_leaf_for_extract<'a>(
-    leaves: &'a [ChosenProjectionLeaf],
-    surface: &ClickProposition,
-    chosen_body: &Proposition,
-    source_id: &RequirementSourceId,
-) -> Option<&'a ChosenProjectionLeaf> {
-    let mut matching = leaves.iter().filter(|leaf| leaf.surface == *surface);
-    let leaf = matching.next()?;
-    if matching.next().is_some()
-        || leaf.source_token.source_id != *source_id
-        || proposition_at_connective_path(chosen_body, &leaf.source_token.connective_path)
-            != Some(&leaf.kernel)
-    {
-        return None;
-    }
-    Some(leaf)
-}
-
-#[cfg(test)]
-mod projection_path_tests {
-    use super::*;
-
-    fn source_id() -> RequirementSourceId {
-        RequirementSourceId {
-            owner: CallerSourceOwnerId::ordinary("path-test.c", "f"),
-            outer_ordinal: 0,
+impl OutcomeEvidence {
+    fn bindings_at<'a>(
+        &'a self,
+        scope: Option<usize>,
+        lexical_values: Option<&'a PersistentBinderMap<SyntaxTerm>>,
+    ) -> OutcomeBindings<'a> {
+        let arm = scope.and_then(|scope| self.match_arms.get(&scope));
+        OutcomeBindings {
+            values: lexical_values.or_else(|| arm.map(|arm| &arm.values)),
+            integers: arm.map(|arm| &arm.integers),
         }
-    }
-
-    fn surface_leaf() -> ClickProposition {
-        ClickProposition::Comparison {
-            left: ContractExpression::CFragment(CExpression::Value(CValue::Int32(
-                Bitvector32Term::Constant(0),
-            ))),
-            operator: ComparisonOperator::Equal,
-            right: ContractExpression::CFragment(CExpression::Value(CValue::Int32(
-                Bitvector32Term::Constant(0),
-            ))),
-        }
-    }
-
-    fn kernel_leaf(value: bool) -> Proposition {
-        Proposition::ConditionIs(ConditionTerm::Constant(value), true)
-    }
-
-    fn leaf(id: RequirementSourceId, path: Vec<usize>, value: bool) -> ChosenProjectionLeaf {
-        ChosenProjectionLeaf {
-            source_token: ProjectionSourceToken {
-                source_id: id,
-                connective_path: path,
-            },
-            surface: surface_leaf(),
-            kernel: kernel_leaf(value),
-        }
-    }
-
-    #[test]
-    fn projection_paths_are_iterative_and_fail_closed() {
-        let left = kernel_leaf(true);
-        let middle = kernel_leaf(false);
-        let right = kernel_leaf(true);
-        let body = Proposition::And(
-            Box::new(Proposition::And(
-                Box::new(left.clone()),
-                Box::new(middle.clone()),
-            )),
-            Box::new(right.clone()),
-        );
-        assert_eq!(
-            proposition_at_connective_path(&body, &[0, 1]),
-            Some(&middle)
-        );
-        assert_eq!(proposition_at_connective_path(&body, &[1]), Some(&right));
-        assert_eq!(proposition_at_connective_path(&body, &[2]), None);
-        assert_eq!(proposition_at_connective_path(&body, &[0, 0, 0]), None);
-    }
-
-    #[test]
-    fn projection_leaf_selection_rejects_duplicate_surface_and_bad_tokens() {
-        let id = source_id();
-        let body = Proposition::And(Box::new(kernel_leaf(true)), Box::new(kernel_leaf(true)));
-        let duplicate = vec![
-            leaf(id.clone(), vec![0], true),
-            leaf(id.clone(), vec![1], true),
-        ];
-        assert!(projection_leaf_for_extract(&duplicate, &surface_leaf(), &body, &id).is_none());
-
-        let malformed_path = vec![leaf(id.clone(), vec![2], true)];
-        assert!(
-            projection_leaf_for_extract(&malformed_path, &surface_leaf(), &body, &id).is_none()
-        );
-        let wrong_id = RequirementSourceId {
-            outer_ordinal: 1,
-            ..id.clone()
-        };
-        let wrong_token = vec![leaf(wrong_id, vec![0], true)];
-        assert!(projection_leaf_for_extract(&wrong_token, &surface_leaf(), &body, &id).is_none());
     }
 }
 
-/// A source-sized decision graph. Both arms point to the shared continuation;
-/// walking an arm never visits the syntax or outcomes of its sibling.
+// Nodes select their lexical match by source occurrence. Shared continuation
+// nodes keep their enclosing scope, so arm bindings cannot escape the arm.
+
 struct OutcomeCase<'a> {
+    scope: Option<usize>,
+    lexical_bindings: Option<&'a PersistentBinderMap<SyntaxTerm>>,
+    occurrence: usize,
     fingerprint: u64,
-    condition: &'a ClickProposition,
+    condition: &'a SyntaxProposition,
     /// `condition` is a `cases` disjunction whose two sides the arms take,
     /// rather than an `if` condition and its negation.
     disjunction: bool,
@@ -141,22 +48,50 @@ struct OutcomeCase<'a> {
 /// A constructor `match` in the decision graph: each live constructor case
 /// takes the arm written for it.
 struct OutcomeMatch<'a> {
+    scope: Option<usize>,
+    lexical_bindings: Option<&'a PersistentBinderMap<SyntaxTerm>>,
     occurrence: usize,
     source: &'a ProofMatch,
     arms: Vec<Option<usize>>,
 }
 
 enum OutcomeNode<'a> {
+    Have {
+        scope: Option<usize>,
+        occurrence: usize,
+        source: &'a DeferredPostExecutionTactic,
+        next: Option<usize>,
+    },
     Case(OutcomeCase<'a>),
     Match(OutcomeMatch<'a>),
 }
 
 fn outcome_case_region<'a>(
     tactics: &'a [DeferredPostExecutionTactic],
-    mut next: Option<usize>,
+    next: Option<usize>,
     nodes: &mut Vec<OutcomeNode<'a>>,
 ) -> Option<usize> {
+    outcome_case_region_in_scope(tactics, next, nodes, None)
+}
+
+fn outcome_case_region_in_scope<'a>(
+    tactics: &'a [DeferredPostExecutionTactic],
+    mut next: Option<usize>,
+    nodes: &mut Vec<OutcomeNode<'a>>,
+    scope: Option<usize>,
+) -> Option<usize> {
+    if tactics
+        .iter()
+        .any(|entry| matches!(entry.tactic, PostExecutionTactic::Leaf(ProofTactic::Finish)))
+    {
+        // A finishing arm keeps its private operations and leaves the
+        // enclosing continuation out of its outcome partition.
+        next = None;
+    }
     for tactic in tactics.iter().rev() {
+        if tactic.reads_deferred_binding {
+            continue;
+        }
         match &tactic.tactic {
             PostExecutionTactic::If {
                 condition,
@@ -164,12 +99,16 @@ fn outcome_case_region<'a>(
                 execution_route,
                 then_tactics,
                 else_tactics,
+                ..
             } => {
                 let arms = [
-                    outcome_case_region(then_tactics, next, nodes),
-                    outcome_case_region(else_tactics, next, nodes),
+                    outcome_case_region_in_scope(then_tactics, next, nodes, scope),
+                    outcome_case_region_in_scope(else_tactics, next, nodes, scope),
                 ];
                 nodes.push(OutcomeNode::Case(OutcomeCase {
+                    scope,
+                    lexical_bindings: tactic.lexical_bindings.as_ref(),
+                    occurrence: tactic.source_index,
                     fingerprint: ExecutionBranchDecisions::key(condition),
                     condition,
                     disjunction: *disjunction,
@@ -178,16 +117,31 @@ fn outcome_case_region<'a>(
                 }));
                 next = Some(nodes.len() - 1);
             }
-            PostExecutionTactic::Match { source, arms } => {
+            PostExecutionTactic::Match { source, arms, .. } => {
                 let arms = arms
                     .iter()
-                    .map(|arm| outcome_case_region(arm, next, nodes))
+                    .map(|arm| {
+                        outcome_case_region_in_scope(arm, next, nodes, Some(tactic.source_index))
+                    })
                     .collect();
                 nodes.push(OutcomeNode::Match(OutcomeMatch {
+                    scope,
+                    lexical_bindings: tactic.lexical_bindings.as_ref(),
                     occurrence: tactic.source_index,
                     source,
                     arms,
                 }));
+                next = Some(nodes.len() - 1);
+            }
+            PostExecutionTactic::Have(_) | PostExecutionTactic::ReturnJoin { .. }
+                if next.is_some() =>
+            {
+                nodes.push(OutcomeNode::Have {
+                    scope,
+                    occurrence: tactic.source_index,
+                    source: tactic,
+                    next,
+                });
                 next = Some(nodes.len() - 1);
             }
             _ => {}
@@ -202,8 +156,9 @@ fn outcome_case_region<'a>(
 /// arm's case and bindings.
 type OutcomeMatchPartition<'f> = dyn Fn(
         &ProofMatch,
-        &ProofFacts,
-        &ProofFacts,
+        &PureFactStore,
+        &PureFactStore,
+        OutcomeBindings<'_>,
     ) -> Result<super::match_cases::OutcomeMatchCases, ClickError>
     + 'f;
 
@@ -214,23 +169,31 @@ type OutcomeMatchPartition<'f> = dyn Fn(
 fn partition_outcome_match(
     nodes: &[OutcomeNode<'_>],
     node: &OutcomeMatch<'_>,
-    authority: &ProofFacts,
-    query: &ProofFacts,
+    authority: &PureFactStore,
+    query: &PureFactStore,
     facts: &mut Vec<Proposition>,
-    provenance: OutcomeProvenance,
-    lower: &impl Fn(&ClickProposition, &[Proposition]) -> Result<Proposition, ClickError>,
+    outcome_evidence: OutcomeEvidence,
+    lower: &impl Fn(
+        &SyntaxProposition,
+        &[Proposition],
+        OutcomeBindings<'_>,
+    ) -> Result<Proposition, ClickError>,
     match_cases: &OutcomeMatchPartition<'_>,
-    emit: &mut impl FnMut(&[Proposition], OutcomeProvenance),
+    prove: &impl Fn(
+        &SyntaxProposition,
+        Option<&DeferredPostExecutionTactic>,
+        &PureFactStore,
+        &OutcomeEvidence,
+        OutcomeBindings<'_>,
+    ) -> Result<(Proposition, ProofCertificate, Vec<Proposition>), ClickError>,
+    emit: &mut impl FnMut(&[Proposition], OutcomeEvidence),
 ) -> Result<OutcomeEvidenceFork, ClickError> {
-    let cases = match_cases(node.source, query, authority)?;
+    let bindings = outcome_evidence.bindings_at(node.scope, node.lexical_bindings);
+    let cases = match_cases(node.source, query, authority, bindings)?;
     let mut arms = Vec::new();
     for case in cases.partition.live_cases() {
-        let (written, (_, bindings)) = cases
-            .arms
-            .iter()
-            .enumerate()
-            .find(|(_, (arm_case, _))| *arm_case == case)
-            .ok_or_else(|| ClickError::new("a `match` constructor case has no written arm"))?;
+        let selection = cases.arm(case)?;
+        let written = selection.written;
         let arm_facts = cases
             .partition
             .facts_for_case(case)
@@ -242,10 +205,8 @@ fn partition_outcome_match(
             .chain(cases.partition.additions_for_case(case))
             .cloned()
             .collect::<Vec<_>>();
-        let mut child = provenance.clone();
-        child.match_arms = child
-            .match_arms
-            .with_inserted(node.occurrence, (written, bindings.clone()));
+        let mut child = outcome_evidence.clone();
+        child.match_arms = child.match_arms.with_inserted(node.occurrence, selection);
         let arm_query = added.iter().fold(query.clone(), |query, fact| {
             query.with_kernel_checked_fact(fact.clone())
         });
@@ -260,6 +221,7 @@ fn partition_outcome_match(
             child,
             lower,
             match_cases,
+            prove,
             emit,
         );
         facts.truncate(old_len);
@@ -279,7 +241,7 @@ fn partition_outcome_match(
 /// on the path: an `if` arm records its condition's polarity, a `cases` arm
 /// that its own disjunct holds.
 struct OutcomeArmCase<'a> {
-    surface: &'a ClickProposition,
+    surface: &'a SyntaxProposition,
     lowered: &'a Proposition,
     value: bool,
 }
@@ -290,17 +252,29 @@ fn descend_outcome_case(
     node: &OutcomeCase<'_>,
     arm_case: OutcomeArmCase<'_>,
     take_then: bool,
-    authority: &ProofFacts,
-    query: &ProofFacts,
+    authority: &PureFactStore,
+    query: &PureFactStore,
     facts: &mut Vec<Proposition>,
-    provenance: OutcomeProvenance,
+    outcome_evidence: OutcomeEvidence,
     fact: Option<Proposition>,
-    lower: &impl Fn(&ClickProposition, &[Proposition]) -> Result<Proposition, ClickError>,
+    lower: &impl Fn(
+        &SyntaxProposition,
+        &[Proposition],
+        OutcomeBindings<'_>,
+    ) -> Result<Proposition, ClickError>,
     match_cases: &OutcomeMatchPartition<'_>,
-    emit: &mut impl FnMut(&[Proposition], OutcomeProvenance),
+    prove: &impl Fn(
+        &SyntaxProposition,
+        Option<&DeferredPostExecutionTactic>,
+        &PureFactStore,
+        &OutcomeEvidence,
+        OutcomeBindings<'_>,
+    ) -> Result<(Proposition, ProofCertificate, Vec<Proposition>), ClickError>,
+    emit: &mut impl FnMut(&[Proposition], OutcomeEvidence),
 ) -> Result<OutcomeEvidenceFork, ClickError> {
-    let mut child = provenance;
+    let mut child = outcome_evidence;
     child.branch_decisions.push(ExecutionBranchDecision {
+        disjunction_arm: None,
         fingerprint: std::sync::OnceLock::from(ExecutionBranchDecisions::key(arm_case.surface)),
         condition: arm_case.surface.clone(),
         value: arm_case.value,
@@ -321,6 +295,7 @@ fn descend_outcome_case(
         child,
         lower,
         match_cases,
+        prove,
         emit,
     );
     facts.truncate(old_len);
@@ -331,20 +306,79 @@ fn descend_outcome_case(
 fn partition_outcome_cases(
     nodes: &[OutcomeNode<'_>],
     next: Option<usize>,
-    authority: &ProofFacts,
-    query: &ProofFacts,
+    authority: &PureFactStore,
+    query: &PureFactStore,
     facts: &mut Vec<Proposition>,
-    provenance: OutcomeProvenance,
-    lower: &impl Fn(&ClickProposition, &[Proposition]) -> Result<Proposition, ClickError>,
+    outcome_evidence: OutcomeEvidence,
+    lower: &impl Fn(
+        &SyntaxProposition,
+        &[Proposition],
+        OutcomeBindings<'_>,
+    ) -> Result<Proposition, ClickError>,
     match_cases: &OutcomeMatchPartition<'_>,
-    emit: &mut impl FnMut(&[Proposition], OutcomeProvenance),
+    prove: &impl Fn(
+        &SyntaxProposition,
+        Option<&DeferredPostExecutionTactic>,
+        &PureFactStore,
+        &OutcomeEvidence,
+        OutcomeBindings<'_>,
+    ) -> Result<(Proposition, ProofCertificate, Vec<Proposition>), ClickError>,
+    emit: &mut impl FnMut(&[Proposition], OutcomeEvidence),
 ) -> Result<OutcomeEvidenceFork, ClickError> {
-    check_verification_deadline()?;
-    let Some(index) = next else {
-        emit(facts, provenance);
-        return Ok(OutcomeEvidenceFork::Keep);
+    // Flat source haves are a sequence, not nested proof branches. Consume
+    // them iteratively so a long explicit certificate does not grow the stack.
+    // The enclosing arm owns the facts buffer's push/pop boundary.
+    let mut next = next;
+    let mut outcome_evidence = outcome_evidence;
+    let mut authority = authority.clone();
+    let mut query = query.clone();
+    let index = loop {
+        check_verification_deadline()?;
+        let Some(index) = next else {
+            emit(facts, outcome_evidence);
+            return Ok(OutcomeEvidenceFork::Keep);
+        };
+        let OutcomeNode::Have {
+            scope,
+            occurrence,
+            source,
+            next: continuation,
+        } = &nodes[index]
+        else {
+            break index;
+        };
+        next = *continuation;
+        if outcome_evidence.checked_haves.get(occurrence).is_some() {
+            continue;
+        }
+        let (have, _) = source
+            .tactic
+            .have()
+            .expect("a have node retains its source have");
+        let bindings = outcome_evidence.bindings_at(*scope, source.lexical_bindings.as_ref());
+        let (kernel, checked, common) = prove(
+            &have.proposition,
+            Some(source),
+            &query,
+            &outcome_evidence,
+            bindings,
+        )?;
+        outcome_evidence
+            .surface_propositions
+            .record_lowering(&have.proposition, &kernel)?;
+        outcome_evidence.checked_haves = outcome_evidence
+            .checked_haves
+            .with_inserted(*occurrence, Arc::new(checked));
+        for fact in std::iter::once(kernel).chain(common) {
+            facts.push(fact.clone());
+            authority = authority.with_kernel_checked_fact(fact.clone());
+            query = query.with_kernel_checked_fact(fact);
+        }
     };
+    let authority = &authority;
+    let query = &query;
     let node = match &nodes[index] {
+        OutcomeNode::Have { .. } => unreachable!("the linear prefix was consumed"),
         OutcomeNode::Case(node) => node,
         OutcomeNode::Match(node) => {
             return partition_outcome_match(
@@ -353,9 +387,10 @@ fn partition_outcome_cases(
                 authority,
                 query,
                 facts,
-                provenance,
+                outcome_evidence,
                 lower,
                 match_cases,
+                prove,
                 emit,
             );
         }
@@ -377,16 +412,16 @@ fn partition_outcome_cases(
     };
     let recorded = match (node.execution_route, &arm_surfaces) {
         (Some(position), _) => Some(
-            provenance
+            outcome_evidence
                 .branch_decisions
-                .value_for_route(position, node.condition)?,
+                .value_for_route(position)?,
         ),
-        (None, None) => provenance
+        (None, None) => outcome_evidence
             .branch_decisions
             .value_for_key(node.condition, node.fingerprint)?,
         (None, Some([left, right])) => {
-            let holds = |surface: &ClickProposition| {
-                provenance
+            let holds = |surface: &SyntaxProposition| {
+                outcome_evidence
                     .branch_decisions
                     .value_for_key(surface, ExecutionBranchDecisions::key(surface))
                     .map(|value| value == Some(true))
@@ -407,19 +442,21 @@ fn partition_outcome_cases(
             authority,
             query,
             facts,
-            provenance,
+            outcome_evidence,
             lower,
             match_cases,
+            prove,
             emit,
         );
     }
-    let lowered = lower(node.condition, facts)?;
+    let bindings = outcome_evidence.bindings_at(node.scope, node.lexical_bindings);
+    let lowered = lower(node.condition, facts, bindings)?;
     // The two cases: an `if` condition and its negation, or the two sides
     // of the `cases` disjunction as it lowered.
     let negated_surface;
     let (cases, case_surfaces) = match &arm_surfaces {
         None => {
-            negated_surface = ClickProposition::Not(Box::new(node.condition.clone()));
+            negated_surface = SyntaxProposition::Not(Box::new(node.condition.clone()));
             (
                 [
                     crate::kernel::canonical_condition_fact(&lowered),
@@ -455,10 +492,7 @@ fn partition_outcome_cases(
         },
     };
     let decided = |fact: &Proposition| {
-        crate::surface::planning::proposition_search::holds_by_lookup_or_decision(
-            query.assumptions(),
-            fact,
-        )
+        crate::kernel::proof::fact_reasoning::holds_by_lookup_or_decision(query.assumptions(), fact)
     };
     // A case the path's facts already decide selects its arm. For `cases`
     // that is a disjunct the facts establish.
@@ -479,15 +513,41 @@ fn partition_outcome_cases(
             authority,
             query,
             facts,
-            provenance,
+            outcome_evidence,
             None,
             lower,
             match_cases,
+            prove,
             emit,
         );
     }
+    // Prove exhaustiveness before introducing either arm's assumption.
+    // The driver retains the ordinary nested proof for source expansion.
+    let existing_partition =
+        CheckedProofCasePartition::check(authority, cases[0].clone(), cases[1].clone());
+    let mut outcome_evidence = outcome_evidence;
+    let proved_authority;
+    let proved_query;
+    let (authority, query) = if node.disjunction && existing_partition.is_none() {
+        let bindings = outcome_evidence.bindings_at(node.scope, node.lexical_bindings);
+        let (kernel, have, _) = prove(node.condition, None, query, &outcome_evidence, bindings)?;
+        outcome_evidence
+            .surface_propositions
+            .record_lowering(node.condition, &kernel)?;
+        outcome_evidence.case_obligations = outcome_evidence
+            .case_obligations
+            .with_inserted(node.occurrence, Arc::new(have));
+        facts.push(kernel.clone());
+        proved_authority = authority.with_kernel_checked_fact(kernel.clone());
+        proved_query = query.with_kernel_checked_fact(kernel);
+        (&proved_authority, &proved_query)
+    } else {
+        (authority, query)
+    };
     let [positive, negative] = cases.clone();
-    let partition = CheckedProofCasePartition::check(authority, positive.clone(), negative.clone())
+    let partition = existing_partition.or_else(|| {
+        CheckedProofCasePartition::check(authority, positive.clone(), negative.clone())
+    })
         .ok_or_else(|| {
             ClickError::new(match &arm_surfaces {
                 None => "post-execution case split did not produce complementary case facts"
@@ -510,10 +570,11 @@ fn partition_outcome_cases(
         &arm_facts[0],
         &query.with_kernel_checked_fact(positive.clone()),
         facts,
-        provenance.clone(),
+        outcome_evidence.clone(),
         Some(positive),
         lower,
         match_cases,
+        prove,
         emit,
     )?;
     let else_arm = descend_outcome_case(
@@ -524,10 +585,11 @@ fn partition_outcome_cases(
         &arm_facts[1],
         &query.with_kernel_checked_fact(negative.clone()),
         facts,
-        provenance,
+        outcome_evidence,
         Some(negative),
         lower,
         match_cases,
+        prove,
         emit,
     )?;
     Ok(OutcomeEvidenceFork::binary(
@@ -537,26 +599,67 @@ fn partition_outcome_cases(
     ))
 }
 
+/// An instantiated application whose arguments and conclusions are retained.
+/// Only the driver may publish it, after proving its collected prerequisites.
+pub(in crate::surface::proof) struct PreparedTheoremApplication {
+    conclusions: Vec<Proposition>,
+    pub(in crate::surface::proof) obligations: Vec<UnresolvedRequirement>,
+}
+
+fn range_witness_body(
+    start: SyntaxTerm,
+    end: SyntaxTerm,
+    value: SyntaxTerm,
+    body: SyntaxProposition,
+) -> SyntaxProposition {
+    SyntaxProposition::And(
+        Box::new(SyntaxProposition::And(
+            Box::new(SyntaxProposition::Comparison {
+                left: start,
+                operator: ComparisonOperator::LessEqual,
+                right: value.clone(),
+            }),
+            Box::new(SyntaxProposition::Comparison {
+                left: value,
+                operator: ComparisonOperator::LessThan,
+                right: end,
+            }),
+        )),
+        Box::new(body),
+    )
+}
+
 impl<'a> Proof<'a> {
-    pub(super) fn apply_theorem_using(
+    pub(super) fn check_theorem_with_selected_premises(
         &self,
         application: &TheoremApplication,
-        surface_premises: &[ClickProposition],
+        premises: SelectedTheoremPremises<'_>,
     ) -> Result<CheckedFocusedTransition, ClickError> {
+        #[cfg(test)]
+        let _operation = crate::kernel::search::FastOperationScope::enter(
+            "check_theorem_with_selected_premises",
+        );
         let resolved_application = self.resolve_theorem_application(application)?;
-        let surface_premises = surface_premises
-            .iter()
-            .map(|premise| self.substitute_fixed_state_locals_in_proposition(premise))
-            .collect::<Result<Vec<_>, _>>()?;
+        let substituted;
+        let surface_premises = match premises {
+            SelectedTheoremPremises::Written(written) => {
+                substituted = written
+                    .iter()
+                    .map(|premise| self.substitute_fixed_state_locals_in_proposition(premise))
+                    .collect::<Result<Vec<_>, _>>()?;
+                SelectedTheoremPremises::Written(&substituted)
+            }
+            cited @ SelectedTheoremPremises::Cited(_) => cited,
+        };
         crate::surface::proof::theorem_application::with_application_source(application, || {
             match self.context.as_ref() {
                 ProofContext::Pure(context) => {
-                    self.apply_pure_theorem_using(context, &resolved_application, &surface_premises)
+                    self.check_pure_theorem(context, &resolved_application, surface_premises)
                 }
-                ProofContext::FixedState(context) => self.apply_fixed_state_theorem_using(
-                    &FixedStateOperationView::from_fixed_state(context),
+                ProofContext::FixedState(context) => self.check_fixed_state_theorem(
+                    &self.fixed_state_operation_view(context),
                     &resolved_application,
-                    &surface_premises,
+                    surface_premises,
                 ),
                 // A focused branch function-outcome goal applies theorems through the
                 // fixed-state checker, reading its data from the goal; the effect
@@ -565,43 +668,138 @@ impl<'a> Proof<'a> {
                     let view = self
                         .outcome_fixed_state_view_with_effects(OutcomeEffectContext::Frontier)
                         .expect("a focused outcome judgment resolves its fixed-state view");
-                    self.apply_fixed_state_theorem_using(
-                        &view,
-                        &resolved_application,
-                        &surface_premises,
-                    )
+                    self.check_fixed_state_theorem(&view, &resolved_application, surface_premises)
                 }
-                ProofContext::Execution(context) => self.apply_execution_theorem_using(
-                    context,
-                    &resolved_application,
-                    &surface_premises,
-                ),
+                ProofContext::Execution(context) => {
+                    self.check_execution_theorem(context, &resolved_application, surface_premises)
+                }
             }
         })
     }
 
-    pub(super) fn apply_pure_theorem_using(
+    pub(in crate::surface::proof) fn prepare_theorem_application(
+        &self,
+        application: &TheoremApplication,
+    ) -> Result<PreparedTheoremApplication, ClickError> {
+        #[cfg(test)]
+        let _operation =
+            crate::kernel::search::FastOperationScope::enter("prepare_theorem_application");
+        if matches!(self.context.as_ref(), ProofContext::Execution(_))
+            && self.is_at_function_exit()
+            && self.focused_outcome_data().is_none()
+        {
+            return Err(self.step_error("returned theorem applications require an outcome proof"));
+        }
+        let (prepared, probe) =
+            crate::surface::proof::execution_planning::probe_step_obligations(|| {
+                crate::surface::proof::theorem_application::with_application_preparation(|| {
+                    self.check_theorem_with_selected_premises(
+                        application,
+                        SelectedTheoremPremises::Written(&[]),
+                    )
+                })
+            });
+        Ok(PreparedTheoremApplication {
+            conclusions: prepared?.checked_facts,
+            obligations: probe.recorded,
+        })
+    }
+
+    pub(in crate::surface::proof) fn theorem_obligation_available(
+        &self,
+        requirement: &UnresolvedRequirement,
+    ) -> bool {
+        self.facts().pure_known_available(&requirement.proposition)
+            || matches!(
+                normalize_proposition(&requirement.proposition),
+                NormalizedProposition::True
+            )
+    }
+
+    /// Whether a requirement a bare replay would record is already met
+    /// here, by the rule [`Self::theorem_obligation_available`] applies.
+    pub(in crate::surface::proof) fn theorem_requirement_available(
+        &self,
+        requirement: &Proposition,
+    ) -> bool {
+        self.facts().pure_known_available(requirement)
+            || matches!(
+                normalize_proposition(requirement),
+                NormalizedProposition::True
+            )
+    }
+
+    pub(in crate::surface::proof) fn finish_prepared_theorem_application(
+        &self,
+        prepared: PreparedTheoremApplication,
+        application: &TheoremApplication,
+    ) -> Result<Self, ClickError> {
+        #[cfg(test)]
+        let _operation =
+            crate::kernel::search::FastOperationScope::enter("finish_prepared_theorem_application");
+        let mut facts = self.facts().clone();
+        let mut added = Vec::new();
+        for conclusion in &prepared.conclusions {
+            if !facts.contains(conclusion) {
+                added.push(conclusion.clone());
+            }
+            facts = facts.with_kernel_checked_fact(conclusion.clone());
+        }
+        let transition = self.checked_fact_transition(
+            self.state().locals().clone(),
+            facts,
+            false,
+            added,
+            prepared.conclusions,
+        );
+        let state = self.publish_checked_transition(transition)?;
+        Ok(Self {
+            site: self.site.clone(),
+            context: self.context.clone(),
+            state,
+            node: ProofNode::step_child(
+                &self.node,
+                self.focused_branch_id(),
+                Arc::new(ProofStep::ApplyTheorem(application.clone())),
+            ),
+        })
+    }
+
+    pub(super) fn check_pure_theorem(
         &self,
         context: &PureProofContext<'_>,
         application: &TheoremApplication,
-        surface_premises: &[ClickProposition],
+        premises: SelectedTheoremPremises<'_>,
     ) -> Result<CheckedFocusedTransition, ClickError> {
-        let lowered_premises = surface_premises
-            .iter()
-            .map(|premise| self.lower_surface_proposition(premise, "`apply using` premise"))
-            .collect::<Result<Vec<_>, _>>()?;
+        // A cited premise is the held fact itself; only a written one is
+        // lowered here.
+        let resolved = match premises {
+            SelectedTheoremPremises::Cited(cited) => cited
+                .iter()
+                .map(|premise| (premise.kernel.clone(), &premise.spelling))
+                .collect::<Vec<_>>(),
+            SelectedTheoremPremises::Written(written) => written
+                .iter()
+                .map(|premise| {
+                    Ok((
+                        self.lower_surface_proposition(premise, "selected theorem premise")?,
+                        premise,
+                    ))
+                })
+                .collect::<Result<Vec<_>, ClickError>>()?,
+        };
 
         let mut explicit_premises = Vec::new();
-        for (premise, surface) in lowered_premises.iter().zip(surface_premises) {
+        for (premise, surface) in &resolved {
             if !self.facts().listed_premise_available(premise, &[], false) {
                 return Err(self.step_error(format!(
-                    "`apply using` requires an unavailable exact premise: `{}`",
+                    "the planned theorem application cites an unavailable exact premise: `{}`",
                     crate::surface::diagnostics::describe_click_proposition(surface)
                 )));
             }
             // Citing a stated range cites both of its halves, exactly as in
-            // a fixed-state `apply using`.
-            crate::surface::proof::theorem_application::cite_range_extent_guards(
+            // the fixed-state checker.
+            crate::surface::proof::theorem_application::cite_range_span_guards(
                 premise,
                 &mut explicit_premises,
                 |guard| self.facts().exact_available_across_effects(guard, &[]),
@@ -614,8 +812,8 @@ impl<'a> Proof<'a> {
         // The checker receives exactly the named premises, not the ambient
         // context. Its work is therefore independent of unrelated facts, and
         // it cannot silently search for an omitted theorem requirement.
-        let state = CState::new().with_memory(context.theorem_context.memory.clone());
-        let recorded_snapshots = RecordedSnapshots::new();
+        let state = ExecutionState::at_point(&context.theorem_context.point);
+        let recorded_states = RecordedStates::new();
         let mut integer_values = context.theorem_context.integer_values.clone();
         for name in application
             .arguments
@@ -634,13 +832,10 @@ impl<'a> Proof<'a> {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .filter_map(|name| {
-                self.local_algebraic_values()
-                    .get(&name)
+                self.known_algebraic_value(&name)
                     .cloned()
                     .or_else(|| {
-                        context
-                            .structural_induction_setup
-                            .as_ref()?
+                        self.structural_induction_setup()?
                             .algebraic_values
                             .get(&name)
                             .cloned()
@@ -649,26 +844,40 @@ impl<'a> Proof<'a> {
             })
             .collect();
         let application_context = TheoremApplicationContext {
+            parameters: ParameterBinding::default(),
             values: &context.theorem_context.values,
             array_refs: &context.theorem_context.array_refs,
             algebraic_values: &algebraic_values,
             pre_state: &state,
             post_state: &state,
             result: None,
-            recorded_snapshots: &recorded_snapshots,
+            recorded_states: &recorded_states,
             integer_values: &integer_values,
             pointer_element_widths: BTreeMap::new(),
         };
-        let unfolded_predicates = self.active_unfolded_predicates();
-        let applied = apply_theorem_applications_to_available(
+
+        // An explicit `using` list supplies both argument-domain evidence
+        // and the theorem's premises; omitted guards cannot leak in from
+        // the surrounding proof context.
+        let lowering_assumptions =
+            if crate::surface::proof::theorem_application::preparing_application() {
+                self.facts()
+                    .assumptions()
+                    .clone()
+                    .retaining_argument_obligations()
+            } else {
+                assumptions_from_propositions(&explicit_premises)
+            };
+        let applied = instantiate_theorem_application_with_assumptions(
             context.theorem_environment,
-            &[(self.node.depth, application.clone())],
-            context.claim_label,
+            application,
+            context.claim_label.printed(),
             None,
-            explicit_premises,
+            self.node.depth,
+            &explicit_premises,
+            &lowering_assumptions,
             &application_context,
             context.spec_definitions,
-            &unfolded_predicates,
         )?;
 
         let mut facts = self.facts().clone();
@@ -679,25 +888,21 @@ impl<'a> Proof<'a> {
             }
             facts = facts.with_kernel_checked_fact(fact.clone());
         }
-        let complete = self
-            .goal()
-            .is_some_and(|goal| facts.introduced_goal_available(goal));
         Ok(self.checked_fact_transition(
             self.state().locals().clone(),
             facts,
-            complete,
+            false,
             added_facts,
             applied,
         ))
     }
 
-    pub(super) fn apply_fixed_state_theorem_using(
+    pub(super) fn check_fixed_state_theorem(
         &self,
         view: &FixedStateOperationView<'_>,
         application: &TheoremApplication,
-        surface_premises: &[ClickProposition],
+        surface_premises: SelectedTheoremPremises<'_>,
     ) -> Result<CheckedFocusedTransition, ClickError> {
-        let unfolded_predicates = self.active_unfolded_predicates();
         let algebraic_values = application
             .arguments
             .iter()
@@ -705,13 +910,12 @@ impl<'a> Proof<'a> {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .filter_map(|name| {
-                self.local_algebraic_values()
-                    .get(&name)
+                self.known_algebraic_value(&name)
                     .cloned()
                     .map(|value| (name, value))
             })
             .collect();
-        let checked = check_fixed_state_theorem_application_using_facts(
+        let checked = check_fixed_state_theorem_application(
             view.theorem_environment,
             application,
             surface_premises,
@@ -720,30 +924,26 @@ impl<'a> Proof<'a> {
             self.facts(),
             view.parameter_binding,
             view.fixed_state,
-            self.local_integer_values(),
+            &self.local_integer_values(),
             &algebraic_values,
             view.surface_propositions,
-            &unfolded_predicates,
             view.effect_facts,
             view.spec_definitions,
         )?;
-        let complete = self
-            .goal()
-            .is_some_and(|goal| checked.facts.introduced_goal_available(goal));
         Ok(self.checked_fact_transition(
             self.state().locals().clone(),
             checked.facts,
-            complete,
+            false,
             checked.added_facts,
             checked.checked_facts,
         ))
     }
 
-    pub(super) fn apply_execution_theorem_using(
+    pub(super) fn check_execution_theorem(
         &self,
         context: &ExecutionProofContext<'a>,
         application: &TheoremApplication,
-        surface_premises: &[ClickProposition],
+        surface_premises: SelectedTheoremPremises<'_>,
     ) -> Result<CheckedFocusedTransition, ClickError> {
         let execution = self
             .execution()
@@ -759,17 +959,16 @@ impl<'a> Proof<'a> {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .filter_map(|name| {
-                self.local_algebraic_values()
-                    .get(&name)
+                self.known_algebraic_value(&name)
                     .cloned()
                     .map(|value| (name, value))
             })
             .collect();
-        let checked = check_fixed_state_theorem_application_using_facts(
+        let checked = check_fixed_state_theorem_application(
             context.theorem_environment,
             application,
             surface_premises,
-            context.claim_label,
+            context.claim_label.printed(),
             context.tactic_index,
             self.facts(),
             context.parameter_binding(),
@@ -777,21 +976,17 @@ impl<'a> Proof<'a> {
                 &pre_state,
                 &execution.core.state,
                 None,
-                &execution.presentation.recorded_snapshots,
+                &execution.presentation.recorded_states,
             ),
-            self.local_integer_values(),
+            &self.local_integer_values(),
             &algebraic_values,
             &execution.presentation.surface_propositions,
-            &execution.core.unfolded_predicates,
             &execution.core.effect_facts,
             context.spec_definitions,
         )?;
-        let complete = self
-            .goal()
-            .is_some_and(|goal| checked.facts.introduced_goal_available(goal));
         Ok(self.checked_execution_transition(
             checked.facts,
-            complete,
+            false,
             execution,
             checked.added_facts,
             checked.checked_facts,
@@ -805,11 +1000,6 @@ impl<'a> Proof<'a> {
         if let ProofContext::Pure(context) = self.context.as_ref() {
             let index = match &choice.source {
                 ProofFactSource::Requirement(index) => *index,
-                ProofFactSource::Invariant(_) => {
-                    return Err(
-                        self.step_error("pure `choose` does not have a loop invariant source")
-                    );
-                }
             };
             if matches!(
                 context.theorem_context.requires.get(index),
@@ -824,7 +1014,7 @@ impl<'a> Proof<'a> {
         }
         let frontier = matches!(self.focused_obligation(), Some(Obligation::Frontier(_)));
         let view = match self.context.as_ref() {
-            ProofContext::FixedState(context) => FixedStateOperationView::from_fixed_state(context),
+            ProofContext::FixedState(context) => self.fixed_state_operation_view(context),
             // A choice on a judgment stated at a function outcome selects
             // its requirement source through the outcome view.
             ProofContext::Execution(_) if self.focused_outcome_data().is_some() => self
@@ -850,10 +1040,6 @@ impl<'a> Proof<'a> {
             return Err(self.step_error(format!("`{}` is already in scope", choice.name)));
         }
 
-        if let ProofFactSource::Invariant(index) = choice.source {
-            return self.apply_fixed_state_invariant_choose(choice, &view, index);
-        }
-
         let source_ordinal = match &choice.source {
             ProofFactSource::Requirement(index) => {
                 if *index >= view.original_requirements.len() {
@@ -864,18 +1050,15 @@ impl<'a> Proof<'a> {
                 }
                 *index
             }
-            ProofFactSource::Invariant(_) => unreachable!("handled above"),
         };
         // A caller source always names the immutable entry vector from which
         // its principal fact index was minted, including at function exit.
-        let caller_requirement_facts: Option<&[Proposition]> = match self.context.as_ref() {
+        let source_facts = match self.context.as_ref() {
             ProofContext::Execution(context) => {
-                Some(context.constants.execution_start_facts.as_slice())
+                FixedStateFacts::List(&context.constants.execution_start_facts)
             }
-            _ => None,
+            _ => view.requirement_facts,
         };
-        let source_facts =
-            caller_requirement_facts.unwrap_or_else(|| view.requirement_facts.as_slice());
         let source_selection = match self.context.as_ref() {
             ProofContext::Execution(context) => {
                 let owner = context
@@ -908,13 +1091,13 @@ impl<'a> Proof<'a> {
                     )));
                 }
                 let Some(entry_state) = context.constants.function_entry_state.as_ref() else {
-                    return Err(self.step_error("`choose` source has no function-entry snapshot"));
+                    return Err(self.step_error("`choose` source has no function-entry state"));
                 };
-                if selection.entry_snapshot
-                    != crate::kernel::CMemorySnapshotIdentity::of(entry_state.memory())
+                if selection.entry_memory_state
+                    != crate::kernel::MemoryStateIdentity::of(entry_state.memory())
                 {
                     return Err(self.step_error(format!(
-                        "requirement {source_ordinal} does not match the function-entry snapshot"
+                        "requirement {source_ordinal} does not match the function-entry state"
                     )));
                 }
                 Some(selection)
@@ -927,23 +1110,13 @@ impl<'a> Proof<'a> {
         let source_fact_index = source_selection
             .as_ref()
             .map_or(source_ordinal, |selection| selection.principal_fact_index);
-        let mut source = source_facts
+        let source = source_facts
             .get(source_fact_index)
             .cloned()
             .ok_or_else(|| {
                 self.step_error(format!("requirement {source_ordinal} was not available"))
             })?;
-        let unfolded_predicates = self.active_unfolded_predicates();
-        if !matches!(source, Proposition::Exists { .. }) && !unfolded_predicates.is_empty() {
-            source = unfold_predicates_in_proposition(
-                view.spec_definitions,
-                &unfolded_predicates,
-                &source,
-                self.facts().assumptions(),
-            )
-            .map_err(|message| self.step_error(message))?;
-        }
-        let checked_source = source.clone();
+
         let Proposition::Exists {
             var, sort, body, ..
         } = source
@@ -965,20 +1138,30 @@ impl<'a> Proof<'a> {
             _ => return Err(self.step_error("unsupported existential choice sort")),
         };
         let chosen_fact = match &chosen {
-            crate::kernel::integer_c_value!(value) => {
-                substitute_int32_variable_in_proposition(&body, var, value.clone())
+            crate::kernel::integer_c_value!(_) => {
+                let (_, word) = chosen
+                    .written_integer_operand()
+                    .expect("integer choice sort");
+                let witness = match word {
+                    crate::kernel::MachineOperandView::Old(word) => word.clone().into(),
+                    crate::kernel::MachineOperandView::Shared(root) => {
+                        crate::kernel::StoredMachineTerm::from_root(root.clone())
+                            .expect("machine integer witness")
+                    }
+                };
+                substitute_int32_variable_in_proposition(&body, *var, witness)
             }
-            CValue::Pointer(pointer) => {
-                crate::kernel::substitute_pointer_value_in_proposition(&body, var, pointer)
+            ProgramValue::Pointer(pointer) => {
+                crate::kernel::substitute_pointer_value_in_proposition(&body, *var, pointer)
                     .map_err(|error| self.step_error(&error))?
             }
             _ => unreachable!("unsupported choice sort above"),
         };
         let mut locals = self.state().locals().clone();
-        locals.values = locals.values.with_inserted(
+        locals.set_values(locals.values.with_inserted(
             choice.name.clone(),
-            ContractExpression::CFragment(CExpression::Value(chosen.clone())),
-        );
+            SyntaxTerm::ProgramExpression(ProgramExpression::value(chosen.clone())),
+        ));
         locals.next_choice_variable = chosen_variable.0.saturating_add(1);
         let added_facts = if self.facts().contains_top_level(&chosen_fact) {
             Vec::new()
@@ -989,27 +1172,7 @@ impl<'a> Proof<'a> {
             .facts()
             .with_kernel_checked_fact(chosen_fact.clone())
             .with_reserved_variables([chosen_variable]);
-        let mut transition =
-            self.checked_fact_transition(locals, facts, false, added_facts, vec![chosen_fact]);
-        if let Some(projection) = self.build_chosen_projection(
-            &view,
-            source_facts
-                .get(source_fact_index)
-                .expect("validated requirement source index")
-                .clone(),
-            checked_source,
-            source_selection.as_ref(),
-            chosen_variable,
-            choice,
-            &chosen,
-        )? && let Some(branch) = transition.branch.as_mut()
-            && let Some(execution) = branch.state.execution.as_deref()
-        {
-            let mut execution = execution.clone();
-            execution.presentation.chosen_projection = Some(projection);
-            branch.state.execution = Some(Arc::new(execution));
-        }
-        Ok(transition)
+        Ok(self.checked_fact_transition(locals, facts, false, added_facts, vec![chosen_fact]))
     }
 
     pub(super) fn apply_let_satisfy(
@@ -1082,43 +1245,49 @@ impl<'a> Proof<'a> {
         for ((name, _), (fact, variable, sort)) in binding.bindings.iter().zip(opened) {
             match sort {
                 Sort::Integer => {
-                    locals.integer_values = locals.integer_values.with_inserted(
+                    locals.set_integer_values(locals.integer_values.with_inserted(
                         name.clone(),
                         crate::kernel::SpecIntegerExpression::Term(
-                            crate::kernel::IntegerTerm::var(variable),
+                            crate::kernel::IntegerTerm::var(variable).into(),
+                        ),
+                    ));
+                }
+                sort if sort.machine_integer_type().is_some() => {
+                    locals.set_values(
+                        locals.values.with_inserted(
+                            name.clone(),
+                            SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                                sort.machine_integer_type()
+                                    .unwrap()
+                                    .symbolic_value(variable),
+                            )),
                         ),
                     );
                 }
-                sort if sort.machine_integer_type().is_some() => {
-                    locals.values = locals.values.with_inserted(
-                        name.clone(),
-                        ContractExpression::CFragment(CExpression::Value(
-                            sort.machine_integer_type()
-                                .unwrap()
-                                .symbolic_value(variable),
-                        )),
-                    );
-                }
                 sort if sort.pointer_type().is_some() => {
-                    locals.values = locals.values.with_inserted(
-                        name.clone(),
-                        ContractExpression::CFragment(CExpression::Value(
-                            sort.symbolic_pointer_value(variable)
-                                .expect("pointer choice sort"),
-                        )),
+                    locals.set_values(
+                        locals.values.with_inserted(
+                            name.clone(),
+                            SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                                sort.symbolic_pointer_value(variable)
+                                    .expect("pointer choice sort"),
+                            )),
+                        ),
                     );
                 }
                 Sort::Algebraic(algebraic_type) => {
-                    locals.values = locals
-                        .values
-                        .with_inserted(name.clone(), ContractExpression::Binding(name.clone()));
-                    locals.algebraic_values = locals.algebraic_values.with_inserted(
+                    locals.set_values(
+                        locals
+                            .values
+                            .with_inserted(name.clone(), SyntaxTerm::Binding(name.clone())),
+                    );
+                    locals.set_algebraic_values(locals.algebraic_values.with_inserted(
                         name.clone(),
                         crate::kernel::SpecAlgebraicExpression {
                             algebraic_type,
                             node: crate::kernel::SpecAlgebraicExpressionNode::Variable(variable),
                         },
-                    );
+                    ));
                 }
                 _ => unreachable!("kernel rejected unsupported existential sort"),
             }
@@ -1134,18 +1303,70 @@ impl<'a> Proof<'a> {
         // The opened body is spelled as written, under the names just bound,
         // for premise lookups; see `ProofLocals::surface_facts`.
         let mut written_body = Some(&binding.proposition);
-        for _ in &binding.bindings {
+        let mut substitutions = BTreeMap::new();
+        let mut range_body = None;
+        for (output, click_type) in &binding.bindings {
             written_body = match written_body {
-                Some(ClickProposition::Exists { body, .. }) => Some(body.as_ref()),
+                Some(SyntaxProposition::Exists { name, body, .. }) => {
+                    if name.written() == Some(output) {
+                        substitutions.remove(name);
+                    } else {
+                        let replacement = match click_type {
+                            Some(ClickType::Program(_) | ClickType::CObjectPointer { .. }) => {
+                                SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                                    output.clone().into(),
+                                ))
+                            }
+                            _ => SyntaxTerm::Binding(output.clone()),
+                        };
+                        substitutions.insert(name.clone(), replacement);
+                    }
+                    Some(body.as_ref())
+                }
+                Some(SyntaxProposition::RangeAny {
+                    start,
+                    end,
+                    item,
+                    body,
+                    ..
+                }) => {
+                    let error = |message| {
+                        self.step_error(format!(
+                            "could not spell the opened range existential: {message}"
+                        ))
+                    };
+                    // The range binder scopes over the predicate, while the
+                    // endpoints can reference binders opened earlier.
+                    let start =
+                        substitute_contract_expression(start, &substitutions).map_err(error)?;
+                    let end = substitute_contract_expression(end, &substitutions).map_err(error)?;
+                    let value = SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                        output.clone().into(),
+                    ));
+                    substitutions.insert(item.clone(), value.clone());
+                    let body = substitute_click_proposition(body, &substitutions).map_err(error)?;
+                    range_body = Some(range_witness_body(start, end, value, body));
+                    None
+                }
                 _ => None,
             };
         }
-        // A spelling is an index, not authority: a body whose written shape
-        // does not record is left unspelled rather than failing the step.
-        if let (Some(written_body), Some(body)) = (written_body, checked.last()) {
-            let mut spelled = locals.surface_facts.clone();
-            if spelled.record_lowering(written_body, body).is_ok() {
-                locals.surface_facts = spelled;
+        if let Some(body) = checked.last() {
+            let renamed;
+            let spelling = if let Some(spelling) = &range_body {
+                Some(spelling)
+            } else if substitutions.is_empty() {
+                written_body
+            } else {
+                renamed = written_body
+                    .and_then(|body| substitute_click_proposition(body, &substitutions).ok());
+                renamed.as_ref()
+            };
+            if let Some(spelling) = spelling {
+                let mut spelled = locals.surface_facts.clone();
+                if spelled.record_lowering(spelling, body).is_ok() {
+                    locals.surface_facts = spelled;
+                }
             }
         }
         let mut transition = self.checked_fact_transition(locals, facts, false, added, checked);
@@ -1153,7 +1374,10 @@ impl<'a> Proof<'a> {
         // `size_t` length is chosen the same way as an `int32` index.
         if let Some((chosen_body, variable, sort)) = first_opened
             && (sort.machine_integer_type().is_some()
-                || matches!(sort, Sort::CPointer(_) | Sort::CObjectPointer(_, _)))
+                || matches!(
+                    sort,
+                    Sort::ProgramPointer(_) | Sort::ProgramObjectPointer(_, _)
+                ))
             && let Some(projection) =
                 self.build_existential_projection(binding, &chosen_body, variable, &sort)?
             && let Some(branch) = transition.branch.as_mut()
@@ -1173,11 +1397,11 @@ impl<'a> Proof<'a> {
         chosen_variable: Variable,
         sort: &Sort,
     ) -> Result<Option<ExistentialProjection>, ClickError> {
-        let entry_selector = SnapshotSelector::ProgramPoint(ProgramPointRef {
+        let entry_selector = ProgramPointSelector::ProgramPoint(ProgramPointRef {
             region: CodeRegionRef::Function,
             kind: ProgramPointKind::Entry,
         });
-        if !matches!(&binding.proposition, ClickProposition::At { selector, .. } if *selector == entry_selector)
+        if !matches!(&binding.proposition, SyntaxProposition::At { selector, .. } if *selector == entry_selector)
         {
             return Ok(None);
         }
@@ -1204,14 +1428,14 @@ impl<'a> Proof<'a> {
                 .expect("pointer choice sort"),
             _ => return Ok(None),
         };
-        let bound_names = BTreeMap::from([(chosen_variable, name.clone())]);
+        let bound_names = BTreeMap::from([(chosen_variable, SurfaceBinder::from(name))]);
         let mut pending = vec![(chosen_body.clone(), Vec::new())];
         let mut leaves = Vec::new();
         let mut work = 0usize;
         while let Some((proposition, path)) = pending.pop() {
             check_verification_deadline()?;
             work = work.saturating_add(1);
-            if work > MAX_CHOSEN_PROJECTION_WORK {
+            if work > MAX_EXISTENTIAL_PROJECTION_WORK {
                 return Err(self.step_error(
                     "opened existential body is too large to retain a bounded source projection",
                 ));
@@ -1234,12 +1458,12 @@ impl<'a> Proof<'a> {
                     ) else {
                         continue;
                     };
-                    let surface = surface_at_snapshot(&surface, &entry_selector)?;
+                    let surface = surface_at_program_point(&surface, &entry_selector)?;
                     let validation_surface = substitute_click_proposition(
                         &surface,
                         &BTreeMap::from([(
                             name.clone(),
-                            ContractExpression::CFragment(CExpression::Value(chosen.clone())),
+                            SyntaxTerm::ProgramExpression(ProgramExpression::value(chosen.clone())),
                         )]),
                     )
                     .map_err(|message| self.step_error(message))?;
@@ -1251,7 +1475,7 @@ impl<'a> Proof<'a> {
                             view.fixed_state.pre_state,
                             view.fixed_state.pre_state,
                             None,
-                            view.fixed_state.recorded_snapshots,
+                            view.fixed_state.recorded_states,
                         ),
                         view.spec_definitions,
                     )
@@ -1274,258 +1498,7 @@ impl<'a> Proof<'a> {
             chosen_body: chosen_body.clone(),
             chosen_name: name.clone(),
             chosen_variable,
-            source_snapshot: crate::kernel::CMemorySnapshotIdentity::of(entry_state.memory()),
-            leaves,
-        }))
-    }
-
-    fn apply_fixed_state_invariant_choose(
-        &self,
-        choice: &ProofChoice,
-        view: &FixedStateOperationView<'_>,
-        index: usize,
-    ) -> Result<CheckedFocusedTransition, ClickError> {
-        let ProofContext::Execution(context) = self.context.as_ref() else {
-            return Err(self.step_error(
-                "`choose(... from invariant N)` is available only in a loop preservation proof",
-            ));
-        };
-        let bundle = context
-            .constants
-            .invariant_body_context
-            .as_deref()
-            .ok_or_else(|| {
-                self.step_error(
-                    "`choose(... from invariant N)` is available only in a loop preservation proof",
-                )
-            })?;
-        if index >= bundle.declared_invariant_surfaces.len() {
-            return Err(self.step_error(format!(
-                "invariant {index} is out of range; loop has {} invariant(s)",
-                bundle.declared_invariant_surfaces.len()
-            )));
-        }
-        let iteration_index = bundle.declared_invariant_surfaces.len() + index;
-        let surface = bundle
-            .loop_head_premises
-            .get(iteration_index)
-            .ok_or_else(|| {
-                self.step_error(format!(
-                    "invariant {index} has no retained iteration-entry spelling"
-                ))
-            })?;
-        let source = view
-            .surface_propositions
-            .available_kernel_matching(surface, |kernel| self.facts().contains_top_level(kernel))
-            .cloned()
-            .ok_or_else(|| {
-                self.step_error(format!(
-                    "invariant {index} is not available at this proof point"
-                ))
-            })?;
-        let Proposition::Exists {
-            var,
-            sort: Sort::Algebraic(algebraic_type),
-            body,
-            ..
-        } = source
-        else {
-            return Err(self.step_error(
-                "`choose(... from invariant N)` currently requires an algebraic existential invariant",
-            ));
-        };
-        let chosen_variable = self
-            .state
-            .fresh_existential_witness(&body, Variable(self.state().locals().next_choice_variable))
-            .map_err(|_| self.step_error("`choose` could not allocate a fresh witness"))?;
-        let chosen = crate::kernel::AlgebraicTerm {
-            algebraic_type: algebraic_type.clone(),
-            node: crate::kernel::AlgebraicTermNode::Variable(chosen_variable),
-        };
-        let fact = crate::kernel::reasoning::substitute_algebraic_variable_in_proposition(
-            &body, var, &chosen,
-        );
-        let mut locals = self.state().locals().clone();
-        locals.values = locals.values.with_inserted(
-            choice.name.clone(),
-            ContractExpression::Binding(choice.name.clone()),
-        );
-        locals.algebraic_values = locals.algebraic_values.with_inserted(
-            choice.name.clone(),
-            crate::kernel::SpecAlgebraicExpression {
-                algebraic_type,
-                node: crate::kernel::SpecAlgebraicExpressionNode::Variable(chosen_variable),
-            },
-        );
-        locals.next_choice_variable = chosen_variable.0.saturating_add(1);
-        let added = (!self.facts().contains_top_level(&fact))
-            .then(|| fact.clone())
-            .into_iter()
-            .collect();
-        let facts = self
-            .facts()
-            .with_kernel_checked_fact(fact.clone())
-            .with_reserved_variables([chosen_variable]);
-        Ok(self.checked_fact_transition(locals, facts, false, added, vec![fact]))
-    }
-
-    /// Retains the source spelling of a chosen existential's body leaves for
-    /// the narrow `extract` adapter.  The record is deliberately built from
-    /// the selected source only; it never consults ambient facts or asks the
-    /// kernel to establish a new proposition.
-    fn build_chosen_projection(
-        &self,
-        view: &FixedStateOperationView<'_>,
-        source_requirement: Proposition,
-        checked_source: Proposition,
-        source_selection: Option<&CallerRequirementSelection>,
-        chosen_variable: Variable,
-        choice: &ProofChoice,
-        chosen: &CValue,
-    ) -> Result<Option<ChosenProjection>, ClickError> {
-        let ProofContext::Execution(context) = self.context.as_ref() else {
-            return Ok(None);
-        };
-        let Some(source_selection) = source_selection else {
-            return Ok(None);
-        };
-        // The source ID and final fact position are independent: do not
-        // recover an apparently equal requirement from another declaration
-        // or from an ambient fact.
-        if source_selection.principal_fact != source_requirement {
-            return Ok(None);
-        }
-        let Some(entry_state) = context.constants.function_entry_state.as_ref() else {
-            return Ok(None);
-        };
-        let source_snapshot =
-            crate::kernel::CMemorySnapshotIdentity::of(view.fixed_state.pre_state.memory());
-        if source_snapshot != crate::kernel::CMemorySnapshotIdentity::of(entry_state.memory()) {
-            return Ok(None);
-        }
-        let source_selector = SnapshotSelector::ProgramPoint(ProgramPointRef {
-            region: CodeRegionRef::Function,
-            kind: ProgramPointKind::Entry,
-        });
-        // The body passed by `apply_fixed_state_choose` is the existential
-        // body before substitution. Build the substituted body from the
-        // selected requirement, preserving the original binder identity.
-        let instantiated = match (&checked_source, chosen) {
-            (Proposition::Exists { var, body, .. }, crate::kernel::integer_c_value!(value)) => {
-                substitute_int32_variable_in_proposition(body, *var, value.clone())
-            }
-            (Proposition::Exists { var, body, .. }, CValue::Pointer(pointer)) => {
-                crate::kernel::substitute_pointer_value_in_proposition(body, *var, pointer)
-                    .map_err(|error| self.step_error(&error))?
-            }
-            _ => return Ok(None),
-        };
-        #[cfg(test)]
-        let projection_allocations_before = persistent_node_allocations();
-        let mut leaves = Vec::new();
-        let mut pending = vec![(instantiated, Vec::new())];
-        let bound_names = BTreeMap::from([(chosen_variable, choice.name.clone())]);
-        let mut work = 0usize;
-        while let Some((proposition, connective_path)) = pending.pop() {
-            check_verification_deadline()?;
-            work = work.saturating_add(1);
-            if work > MAX_CHOSEN_PROJECTION_WORK {
-                return Err(self.step_error(
-                    "chosen existential body is too large to retain a bounded source projection",
-                ));
-            }
-            match proposition {
-                Proposition::And(left, right) => {
-                    let mut right_path = connective_path.clone();
-                    right_path.push(1);
-                    pending.push((*right, right_path));
-                    let mut left_path = connective_path;
-                    left_path.push(0);
-                    pending.push((*left, left_path));
-                    continue;
-                }
-                leaf => {
-                    let Some(surface) =
-                        crate::surface::proof::surface_synthesis::synthesize_source_projection_proposition_with_bound_variable_names(
-                            &leaf,
-                            view.parameter_binding,
-                            entry_state,
-                            &bound_names,
-                        )
-                    else {
-                        // Retain the exact subset of leaves that can
-                        // round-trip at this source boundary. Every retained
-                        // leaf is checked below; an unsynthesizable sibling
-                        // does not invalidate those independent identities.
-                        continue;
-                    };
-                    let surface = surface_at_snapshot(&surface, &source_selector)?;
-                    let validation_surface = substitute_click_proposition(
-                        &surface,
-                        &BTreeMap::from([(
-                            choice.name.clone(),
-                            ContractExpression::CFragment(CExpression::Value(chosen.clone())),
-                        )]),
-                    )
-                    .map_err(|message| {
-                        self.step_error(format!(
-                            "could not substitute chosen existential body leaf: {message}"
-                        ))
-                    })?;
-                    let lowered = lower_fixed_state_proposition_with_assumptions(
-                        &validation_surface,
-                        self.facts().assumptions(),
-                        view.parameter_binding,
-                        FixedStateFrame::new(
-                            view.fixed_state.pre_state,
-                            view.fixed_state.pre_state,
-                            None,
-                            view.fixed_state.recorded_snapshots,
-                        ),
-                        view.spec_definitions,
-                    )
-                    .map_err(|message| {
-                        self.step_error(format!(
-                            "could not lower chosen existential body leaf: {message}"
-                        ))
-                    })?;
-                    if lowered != leaf {
-                        // A surface leaf is usable only when it lowers back
-                        // to this exact selected kernel leaf.
-                        continue;
-                    }
-                    leaves.push(ChosenProjectionLeaf {
-                        source_token: ProjectionSourceToken {
-                            source_id: source_selection.source_id.clone(),
-                            connective_path,
-                        },
-                        surface,
-                        kernel: leaf,
-                    });
-                }
-            }
-        }
-        #[cfg(test)]
-        CHOSEN_PROJECTION_WALK_WORK.with(|count| {
-            count.set((
-                work,
-                persistent_node_allocations() - projection_allocations_before,
-            ));
-        });
-        Ok((!leaves.is_empty()).then_some(ChosenProjection {
-            source_id: source_selection.source_id.clone(),
-            principal_fact_index: source_selection.principal_fact_index,
-            source_token: ProjectionSourceToken {
-                source_id: source_selection.source_id.clone(),
-                connective_path: Vec::new(),
-            },
-            source_proposition: source_selection.source_proposition.clone(),
-            source_requirement,
-            checked_source,
-            chosen_name: choice.name.clone(),
-            chosen_variable,
-            source_snapshot,
-            source_selector,
+            source_memory_state: crate::kernel::MemoryStateIdentity::of(entry_state.memory()),
             leaves,
         }))
     }
@@ -1555,9 +1528,6 @@ impl<'a> Proof<'a> {
         }
         let index = match &choice.source {
             ProofFactSource::Requirement(index) => *index,
-            ProofFactSource::Invariant(_) => {
-                return Err(self.step_error("pure `choose` does not have a loop invariant source"));
-            }
         };
         let source = context
             .theorem_context
@@ -1584,10 +1554,10 @@ impl<'a> Proof<'a> {
                 })?;
         let chosen = crate::kernel::IntegerTerm::var(chosen_variable);
         let mut locals = self.state().locals().clone();
-        locals.integer_values = locals.integer_values.with_inserted(
+        locals.set_integer_values(locals.integer_values.with_inserted(
             choice.name.clone(),
-            crate::kernel::SpecIntegerExpression::Term(chosen),
-        );
+            crate::kernel::SpecIntegerExpression::Term(chosen.into()),
+        ));
         locals.next_choice_variable = chosen_variable.0.saturating_add(1);
         let added = (!self.facts().contains_top_level(&fact))
             .then(|| fact.clone())
@@ -1631,9 +1601,6 @@ impl<'a> Proof<'a> {
         }
         let index = match &choice.source {
             ProofFactSource::Requirement(index) => *index,
-            ProofFactSource::Invariant(_) => {
-                return Err(self.step_error("pure `choose` does not have a loop invariant source"));
-            }
         };
         let source = context
             .theorem_context
@@ -1666,20 +1633,20 @@ impl<'a> Proof<'a> {
             node: crate::kernel::AlgebraicTermNode::Variable(chosen_variable),
         };
         let fact = crate::kernel::reasoning::substitute_algebraic_variable_in_proposition(
-            &body, var, &chosen,
+            &body, *var, &chosen,
         );
         let mut locals = self.state().locals().clone();
-        locals.values = locals.values.with_inserted(
+        locals.set_values(locals.values.with_inserted(
             choice.name.clone(),
-            ContractExpression::Binding(choice.name.clone()),
-        );
-        locals.algebraic_values = locals.algebraic_values.with_inserted(
+            SyntaxTerm::Binding(choice.name.clone()),
+        ));
+        locals.set_algebraic_values(locals.algebraic_values.with_inserted(
             choice.name.clone(),
             crate::kernel::SpecAlgebraicExpression {
                 algebraic_type,
                 node: crate::kernel::SpecAlgebraicExpressionNode::Variable(chosen_variable),
             },
-        );
+        ));
         locals.next_choice_variable = chosen_variable.0.saturating_add(1);
         let added = (!self.facts().contains_top_level(&fact))
             .then(|| fact.clone())
@@ -1697,25 +1664,36 @@ impl<'a> Proof<'a> {
         witness: &ProofWitness,
     ) -> Result<CheckedFocusedTransition, ClickError> {
         if matches!(self.context.as_ref(), ProofContext::Pure(_)) {
-            return match self.proposition_goal("`witness` requires a proposition goal")? {
+            let goal =
+                self.proposition_goal("`witness` requires an existential proposition goal")?;
+            if !matches!(goal, Proposition::Exists { .. }) {
+                return Err(self.step_error("`witness` requires an existential proposition goal"));
+            }
+            return match goal {
                 Proposition::Exists {
                     sort: Sort::Algebraic(_),
                     ..
                 } => self.apply_pure_algebraic_witness(witness),
                 Proposition::Exists {
                     sort:
-                        Sort::CInt32
-                        | Sort::CInt64
-                        | Sort::CMachineInteger(_)
-                        | Sort::CPointer(_)
-                        | Sort::CObjectPointer(_, _),
+                        Sort::ProgramInt32
+                        | Sort::ProgramInt64
+                        | Sort::ProgramInteger(_)
+                        | Sort::ProgramPointer(_)
+                        | Sort::ProgramObjectPointer(_, _),
                     ..
                 } => self.apply_pure_machine_witness(witness),
-                _ => self.apply_pure_integer_witness(witness),
+                Proposition::Exists {
+                    sort: Sort::Integer,
+                    ..
+                } => self.apply_pure_integer_witness(witness),
+                _ => {
+                    Err(self.step_error("`witness` does not support this existential binder type"))
+                }
             };
         }
         let view = match self.context.as_ref() {
-            ProofContext::FixedState(context) => FixedStateOperationView::from_fixed_state(context),
+            ProofContext::FixedState(context) => self.fixed_state_operation_view(context),
             // A witness refinement on a judgment stated at a function
             // outcome reads the outcome's result-aware data.
             ProofContext::Execution(_) if self.focused_outcome_data().is_some() => self
@@ -1731,77 +1709,27 @@ impl<'a> Proof<'a> {
         let goal = self
             .proposition_goal("`witness` requires a proposition goal")?
             .clone();
-        let unfolded_predicates = self.active_unfolded_predicates();
-        let goal = unfold_predicates_in_proposition(
-            view.spec_definitions,
-            &unfolded_predicates,
-            &goal,
-            self.facts().assumptions(),
-        )
-        .map_err(|message| self.step_error(format!("could not unfold witness goal: {message}")))?;
-        let values = parameter_values(view.parameter_binding)
-            .map_err(|error| self.step_error(error.message))?;
-        let array_refs = array_refs_for_parameters(
-            view.parameter_binding.parameters,
-            &values,
-            view.fixed_state.state.memory(),
-        );
-        let (values, array_refs) =
-            contract_environment_at_state(&values, &array_refs, view.fixed_state.state);
+
         let checked_witness = ProofWitness::single(
-            witness.name().to_string(),
             self.substitute_fixed_state_locals_in_expression(witness.value())?,
         );
         if let Proposition::Exists {
-            name,
+            name: _,
             var,
             sort: Sort::Algebraic(algebraic_type),
             body,
         } = &goal
         {
-            if name != witness.name() {
-                return Err(self.step_error(format!(
-                    "`witness` binds `{name}`, but proof provided `{}`",
-                    witness.name()
-                )));
-            }
-            let names = contract_expression_referenced_names(checked_witness.value());
-            let algebraic_values = names
-                .into_iter()
-                .filter_map(|name| {
-                    self.local_algebraic_values()
-                        .get(&name)
-                        .cloned()
-                        .map(|value| (name, value))
-                })
-                .collect();
-            let value = capture_fixed_state_algebraic_value(
-                checked_witness.value(),
-                self.facts().assumptions(),
-                ContractEnvironment::new(&values, &array_refs),
-                algebraic_values,
-                view.fixed_state.pre_state,
-                view.fixed_state.state,
-                view.fixed_state.recorded_snapshots,
-                view.spec_definitions,
-            )
-            .map_err(|message| {
-                self.step_error(format!("could not capture algebraic witness: {message}"))
-            })?;
+            let value = self.capture_algebraic_value_at(checked_witness.value(), view)?;
             if &value.algebraic_type != algebraic_type {
                 return Err(self.step_error("algebraic witness has the wrong datatype"));
             }
             let proposition =
                 crate::kernel::reasoning::substitute_algebraic_variable_in_proposition(
-                    body, *var, &value,
+                    body, **var, &value,
                 );
             let surface_goal = match self.surface_goal() {
-                Some(ClickProposition::Exists {
-                    name,
-                    written_name,
-                    body,
-                    ..
-                }) if written_name.as_ref().unwrap_or(name) == witness.name() => {
+                Some(SyntaxProposition::Exists { name, body, .. }) => {
                     let substitutions = BTreeMap::from([(name.clone(), witness.value().clone())]);
                     Some(
                         substitute_click_proposition(body, &substitutions).map_err(|message| {
@@ -1821,6 +1749,15 @@ impl<'a> Proof<'a> {
                 Vec::new(),
             ));
         }
+        let values = parameter_values(view.parameter_binding)
+            .map_err(|error| self.step_error(error.message))?;
+        let array_refs = array_refs_for_parameters(
+            view.parameter_binding.parameters,
+            &values,
+            &view.fixed_state.state.program_point(),
+        );
+        let (values, array_refs) =
+            contract_environment_at_state(&values, &array_refs, view.fixed_state.state);
         let value = evaluate_witness_tactic_value(
             &checked_witness,
             view.claim_label,
@@ -1832,23 +1769,11 @@ impl<'a> Proof<'a> {
             view.fixed_state.result,
             self.facts().assumptions(),
             view.spec_definitions,
-            view.fixed_state.recorded_snapshots,
+            view.fixed_state.recorded_states,
         )?;
-        let goal = apply_witness_tactic(
-            &checked_witness,
-            value,
-            goal,
-            view.claim_label,
-            0,
-            view.tactic_index,
-        )?;
+        let goal = apply_witness_tactic(value, goal, view.claim_label, 0, view.tactic_index)?;
         let surface_goal = match self.surface_goal() {
-            Some(ClickProposition::Exists {
-                name,
-                written_name,
-                body,
-                ..
-            }) if written_name.as_ref().unwrap_or(name) == witness.name() => {
+            Some(SyntaxProposition::Exists { name, body, .. }) => {
                 let substitutions = BTreeMap::from([(name.clone(), witness.value().clone())]);
                 Some(
                     substitute_click_proposition(body, &substitutions).map_err(|message| {
@@ -1858,13 +1783,13 @@ impl<'a> Proof<'a> {
                     })?,
                 )
             }
-            Some(ClickProposition::RangeAny {
+            Some(SyntaxProposition::RangeAny {
                 start,
                 end,
                 item,
-                written_item,
                 body,
-            }) if written_item.as_ref().unwrap_or(item) == witness.name() => {
+                ..
+            }) => {
                 let substitutions = BTreeMap::from([(item.clone(), witness.value().clone())]);
                 let start =
                     substitute_contract_expression(start, &substitutions).map_err(|message| {
@@ -1890,21 +1815,7 @@ impl<'a> Proof<'a> {
                             "could not instantiate Surface range witness goal: {message}"
                         ))
                     })?;
-                Some(ClickProposition::And(
-                    Box::new(ClickProposition::And(
-                        Box::new(ClickProposition::Comparison {
-                            left: start,
-                            operator: ComparisonOperator::LessEqual,
-                            right: value.clone(),
-                        }),
-                        Box::new(ClickProposition::Comparison {
-                            left: value,
-                            operator: ComparisonOperator::LessThan,
-                            right: end,
-                        }),
-                    )),
-                    Box::new(body),
-                ))
+                Some(range_witness_body(start, end, value, body))
             }
             _ => None,
         };
@@ -1928,18 +1839,25 @@ impl<'a> Proof<'a> {
             .proposition_goal("`witness` requires a proposition goal")?
             .clone();
         let checked_witness = ProofWitness::single(
-            witness.name().to_owned(),
             self.substitute_fixed_state_locals_in_expression(witness.value())?,
         );
+        let integer_bindings = &context.theorem_context.integer_values;
         let non_machine_type = match checked_witness.value() {
-            ContractExpression::Binding(name)
-                if context.theorem_context.integer_values.get(name).is_some()
+            SyntaxTerm::Binding(name)
+                if integer_bindings.get(name).is_some()
                     || self.local_integer_values().get(name).is_some() =>
             {
                 Some("Integer".to_owned())
             }
-            ContractExpression::AlgebraicVariable { algebraic_type, .. }
-            | ContractExpression::AlgebraicConstructor { algebraic_type, .. } => {
+            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                name @ crate::kernel::BindingName::Generated(_),
+            )) if integer_bindings.get(name).is_some()
+                || self.local_integer_values().get(name).is_some() =>
+            {
+                Some("Integer".to_owned())
+            }
+            SyntaxTerm::AlgebraicVariable { algebraic_type, .. }
+            | SyntaxTerm::AlgebraicConstructor { algebraic_type, .. } => {
                 Some(crate::surface::validation::describe_click_type(
                     &ClickType::Algebraic(algebraic_type.clone()),
                 ))
@@ -1949,18 +1867,25 @@ impl<'a> Proof<'a> {
         if let Some(actual) = non_machine_type {
             let expected = match &goal {
                 Proposition::Exists { sort, .. } if sort.machine_integer_type().is_some() => {
-                    sort.machine_integer_type().unwrap().c_type()
+                    sort.machine_integer_type().unwrap().program_type()
                 }
                 Proposition::Exists {
-                    sort: Sort::CPointer(c_type) | Sort::CObjectPointer(c_type, _),
+                    sort:
+                        Sort::ProgramPointer(interface_type)
+                        | Sort::ProgramObjectPointer(interface_type, _),
                     ..
-                } => *c_type,
+                } => *interface_type,
                 _ => unreachable!("pure machine witness dispatch requires a C binder"),
             };
             return Err(self.step_error(format!(
                 "witness `{}` has the wrong type: expected {}, got {actual}",
-                witness.name(),
-                describe_c0_type(crate::surface::generics::c0_type_from_kernel(expected)),
+                match &goal {
+                    Proposition::Exists { name, .. } => name.as_str(),
+                    _ => unreachable!(),
+                },
+                describe_interface_type(
+                    crate::surface::generics::interface_type_from_program_type(expected)
+                ),
             )));
         }
         // Capture only the written value using the theorem's retained memory
@@ -1973,7 +1898,7 @@ impl<'a> Proof<'a> {
                 context
                     .theorem_context
                     .values
-                    .get(name)
+                    .get_retained(name)
                     .map(|value| (name.clone(), value.clone()))
             })
             .collect();
@@ -1990,13 +1915,10 @@ impl<'a> Proof<'a> {
         let algebraic_values = names
             .iter()
             .filter_map(|name| {
-                self.local_algebraic_values()
-                    .get(name)
+                self.known_algebraic_value(name)
                     .cloned()
                     .or_else(|| {
-                        context
-                            .structural_induction_setup
-                            .as_ref()?
+                        self.structural_induction_setup()?
                             .algebraic_values
                             .get(name)
                             .cloned()
@@ -2004,38 +1926,29 @@ impl<'a> Proof<'a> {
                     .map(|value| (name.clone(), value))
             })
             .collect();
-        let state = CState::new().with_memory(context.theorem_context.memory.clone());
-        let value = evaluate_fixed_state_expression_through_kernel_with_algebraic_values(
+        let state = ExecutionState::at_point(&context.theorem_context.point);
+        let value = evaluate_fixed_state_program_value(
             checked_witness.value(),
             self.facts().assumptions(),
             ContractEnvironment::new(&values, &arrays),
             algebraic_values,
-            FixedStateFrame::new(&state, &state, None, &RecordedSnapshots::new()),
+            FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
             context.spec_definitions,
             &BTreeSet::new(),
         )
         .map_err(|message| {
-            self.step_error(format!(
-                "could not evaluate witness `{}`: {message}",
-                witness.name(),
-            ))
+            self.step_error(format!("could not evaluate witness value: {message}"))
         })?;
         let proposition = apply_witness_tactic(
-            &checked_witness,
             value,
             goal,
-            self.claim_label(),
+            self.claim_label().printed(),
             0,
             self.certificate().steps().len(),
         )
         .map_err(|error| self.attach_step_diagnostic(error))?;
         let surface_goal = match self.surface_goal() {
-            Some(ClickProposition::Exists {
-                name,
-                written_name,
-                body,
-                ..
-            }) if written_name.as_ref().unwrap_or(name) == witness.name() => {
+            Some(SyntaxProposition::Exists { name, body, .. }) => {
                 let substitutions = BTreeMap::from([(name.clone(), witness.value().clone())]);
                 Some(
                     substitute_click_proposition(body, &substitutions).map_err(|message| {
@@ -2064,35 +1977,22 @@ impl<'a> Proof<'a> {
             .proposition_goal("`witness` requires a proposition goal")?
             .clone();
         let Proposition::Exists {
-            name,
+            name: _,
             var,
             sort: Sort::Integer,
             body,
         } = goal
         else {
-            return Err(self.step_error(
-                "pure `witness` currently requires an Integer existential proposition",
-            ));
+            return Err(self.step_error("`witness` requires an Integer existential proposition"));
         };
-        if name != witness.name() {
-            return Err(self.step_error(format!(
-                "`witness` binds `{name}`, but proof provided `{}`",
-                witness.name()
-            )));
-        }
         let value = self.capture_pure_integer_witness(witness.value())?;
         let proposition =
-            crate::kernel::substitute_integer_variable_in_pure_proposition(&body, var, &value)
+            crate::kernel::substitute_integer_variable_in_pure_proposition(&body, *var, &value)
                 .map_err(|error| {
                     self.step_error(format!("could not apply Integer witness: {error}"))
                 })?;
         let surface_goal = match self.surface_goal() {
-            Some(ClickProposition::Exists {
-                name,
-                written_name,
-                body,
-                ..
-            }) if written_name.as_ref().unwrap_or(name) == witness.name() => {
+            Some(SyntaxProposition::Exists { name, body, .. }) => {
                 let substitutions = BTreeMap::from([(name.clone(), witness.value().clone())]);
                 Some(
                     substitute_click_proposition(body, &substitutions).map_err(|message| {
@@ -2121,7 +2021,7 @@ impl<'a> Proof<'a> {
             .proposition_goal("`witness` requires a proposition goal")?
             .clone();
         let Proposition::Exists {
-            name,
+            name: _,
             var,
             sort: Sort::Algebraic(algebraic_type),
             body,
@@ -2131,26 +2031,15 @@ impl<'a> Proof<'a> {
                 "pure algebraic `witness` requires an algebraic existential proposition",
             ));
         };
-        if name != witness.name() {
-            return Err(self.step_error(format!(
-                "`witness` binds `{name}`, but proof provided `{}`",
-                witness.name()
-            )));
-        }
-        let value = self.capture_pure_algebraic_witness(witness.value())?;
+        let value = self.capture_pure_algebraic_value(witness.value())?;
         if value.algebraic_type != algebraic_type {
             return Err(self.step_error("algebraic witness has the wrong datatype"));
         }
         let proposition = crate::kernel::reasoning::substitute_algebraic_variable_in_proposition(
-            &body, var, &value,
+            &body, *var, &value,
         );
         let surface_goal = match self.surface_goal() {
-            Some(ClickProposition::Exists {
-                name,
-                written_name,
-                body,
-                ..
-            }) if written_name.as_ref().unwrap_or(name) == witness.name() => {
+            Some(SyntaxProposition::Exists { name, body, .. }) => {
                 let substitutions = BTreeMap::from([(name.clone(), witness.value().clone())]);
                 Some(
                     substitute_click_proposition(body, &substitutions).map_err(|message| {
@@ -2171,9 +2060,44 @@ impl<'a> Proof<'a> {
         ))
     }
 
-    pub(super) fn capture_pure_algebraic_witness(
+    fn capture_algebraic_value_at(
         &self,
-        expression: &ContractExpression,
+        expression: &SyntaxTerm,
+        view: FixedStateOperationView<'_>,
+    ) -> Result<crate::kernel::AlgebraicTerm, ClickError> {
+        let values = parameter_values(view.parameter_binding)
+            .map_err(|error| self.step_error(error.message))?;
+        let array_refs = array_refs_for_parameters(
+            view.parameter_binding.parameters,
+            &values,
+            &view.fixed_state.state.program_point(),
+        );
+        let (values, array_refs) =
+            contract_environment_at_state(&values, &array_refs, view.fixed_state.state);
+        let names = contract_expression_referenced_names(expression);
+        let algebraic_values = names
+            .into_iter()
+            .filter_map(|name| {
+                self.known_algebraic_value(&name)
+                    .cloned()
+                    .map(|value| (name, value))
+            })
+            .collect();
+        capture_fixed_state_algebraic_value(
+            expression,
+            self.facts().assumptions(),
+            ContractEnvironment::new(&values, &array_refs),
+            algebraic_values,
+            &self.local_integer_values(),
+            view.fixed_state,
+            view.spec_definitions,
+        )
+        .map_err(|message| self.step_error(format!("could not capture algebraic value: {message}")))
+    }
+
+    pub(super) fn capture_pure_algebraic_value(
+        &self,
+        expression: &SyntaxTerm,
     ) -> Result<crate::kernel::AlgebraicTerm, ClickError> {
         let ProofContext::Pure(context) = self.context.as_ref() else {
             unreachable!()
@@ -2181,13 +2105,13 @@ impl<'a> Proof<'a> {
         let expression = self.substitute_fixed_state_locals_in_expression(expression)?;
         let mut names = BTreeSet::new();
         collect_contract_expression_referenced_names(&expression, &mut names);
-        let values: BTreeMap<_, _> = names
+        let values: ProgramValueBindings = names
             .iter()
             .filter_map(|name| {
                 context
                     .theorem_context
                     .values
-                    .get(name)
+                    .get_retained(name)
                     .map(|value| (name.clone(), value.clone()))
             })
             .collect();
@@ -2201,17 +2125,14 @@ impl<'a> Proof<'a> {
                     .map(|value| (name.clone(), value.clone()))
             })
             .collect();
-        let state = CState::new().with_memory(context.theorem_context.memory.clone());
+        let state = ExecutionState::at_point(&context.theorem_context.point);
         let algebraic_values = names
             .iter()
             .filter_map(|name| {
-                self.local_algebraic_values()
-                    .get(name)
+                self.known_algebraic_value(name)
                     .cloned()
                     .or_else(|| {
-                        context
-                            .structural_induction_setup
-                            .as_ref()?
+                        self.structural_induction_setup()?
                             .algebraic_values
                             .get(name)
                             .cloned()
@@ -2219,24 +2140,27 @@ impl<'a> Proof<'a> {
                     .map(|value| (name.clone(), value))
             })
             .collect();
+        let mut integers = context.theorem_context.integer_values.clone();
+        for name in &names {
+            if let Some(value) = self.state().locals().integer_values.get(name) {
+                integers = integers.with_inserted(name.clone(), value.clone());
+            }
+        }
         capture_fixed_state_algebraic_value(
             &expression,
             self.facts().assumptions(),
             ContractEnvironment::new(&values, &arrays),
             algebraic_values,
-            &state,
-            &state,
-            &RecordedSnapshots::new(),
+            &integers,
+            FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
             context.spec_definitions,
         )
-        .map_err(|message| {
-            self.step_error(format!("could not capture algebraic witness: {message}"))
-        })
+        .map_err(|message| self.step_error(format!("could not capture algebraic value: {message}")))
     }
 
     fn capture_pure_integer_witness(
         &self,
-        expression: &ContractExpression,
+        expression: &SyntaxTerm,
     ) -> Result<crate::kernel::IntegerTerm, ClickError> {
         let ProofContext::Pure(context) = self.context.as_ref() else {
             unreachable!()
@@ -2254,29 +2178,28 @@ impl<'a> Proof<'a> {
         let promoted = crate::surface::proof::surface_lowering::promote_integer_expression(
             expression,
             &integers,
-            &crate::persistent::PersistentMap::default(),
+            &PersistentBinderMap::default(),
         );
         if let Ok(crate::kernel::SpecIntegerExpression::Term(value)) =
             crate::surface::lowering::lower_contract_integer_to_spec(&promoted, &integers)
         {
-            return Ok(value);
+            // The witness substitution still takes a native Integer.
+            return Ok(value.as_ref().clone());
         }
-        let values: BTreeMap<_, _> = names
+        let values: ProgramValueBindings = names
             .iter()
             .filter_map(|name| {
                 context
                     .theorem_context
                     .values
-                    .get(name)
+                    .get_retained(name)
                     .map(|value| (name.clone(), value.clone()))
             })
             .collect();
         let algebraic = names
             .iter()
             .filter_map(|name| {
-                context
-                    .structural_induction_setup
-                    .as_ref()?
+                self.structural_induction_setup()?
                     .algebraic_values
                     .get(name)
                     .map(|value| (name.clone(), value.clone()))
@@ -2292,7 +2215,7 @@ impl<'a> Proof<'a> {
                     .map(|value| (name.clone(), value.clone()))
             })
             .collect();
-        let state = CState::new().with_memory(context.theorem_context.memory.clone());
+        let state = ExecutionState::at_point(&context.theorem_context.point);
         let states = crate::surface::proof::fixed_state_proofs::FixedStateLowering::new(
             ContractEnvironment::new(&values, &arrays),
             &state,
@@ -2300,11 +2223,11 @@ impl<'a> Proof<'a> {
             None,
         );
         let spec = crate::surface::lowering::elaborate_fixed_state_proposition_with_algebraic_and_integer_values(
-            &ClickProposition::Comparison { left: promoted, operator: ComparisonOperator::Equal, right: ContractExpression::IntegerLiteral("0".into()) },
-            states.element_types, BTreeMap::new(), &states.entry_state, states.entry_values, states.current_values,
-            algebraic, &integers, None, &RecordedSnapshots::new(),
+            &SyntaxProposition::Comparison { left: promoted, operator: ComparisonOperator::Equal, right: SyntaxTerm::IntegerLiteral("0".into()) },
+            states.element_types, BTreeMap::new(), &states.entry_state, &states.lowering_state, states.entry_values, states.current_values,
+            algebraic, &integers, None, &RecordedStates::new(),
             context.spec_definitions, BTreeSet::new(),
-            BTreeMap::new(),).map_err(|message| self.step_error(format!("could not lower Integer witness: {message}")))?;
+            BTreeMap::new(), Default::default(), None,).map_err(|message| self.step_error(format!("could not lower Integer witness: {message}")))?;
         let crate::kernel::SpecProposition::IntegerComparison { left, .. } = spec else {
             return Err(self.step_error("witness must be an Integer expression"));
         };
@@ -2326,7 +2249,7 @@ impl<'a> Proof<'a> {
     /// a fixed-state proof or rebuilding an assumption context.
     fn capture_instantiate_argument(
         &self,
-        argument: &ContractExpression,
+        argument: &SyntaxTerm,
         binder: &Sort,
     ) -> Result<InstanceArgument, ClickError> {
         if *binder == Sort::Integer {
@@ -2334,16 +2257,70 @@ impl<'a> Proof<'a> {
                 .capture_instantiate_integer_argument(argument)
                 .map(InstanceArgument::Integer);
         }
-        let argument = self.substitute_fixed_state_locals_in_expression(argument)?;
-        let value = if let ProofContext::Pure(context) = self.context.as_ref() {
-            let names = contract_expression_referenced_names(&argument);
-            if let Some(name) = names.iter().find(|name| {
-                self.local_integer_values().get(*name).is_some()
-                    || context.theorem_context.integer_values.get(*name).is_some()
-            }) {
+        if let Sort::Algebraic(_) = binder {
+            let value = if matches!(self.context.as_ref(), ProofContext::Pure(_)) {
+                self.capture_pure_algebraic_value(argument)?
+            } else {
+                let argument = self.substitute_fixed_state_locals_in_expression(argument)?;
+                self.capture_algebraic_value_at(&argument, self.instantiate_operation_view()?)?
+            };
+            return Ok(InstanceArgument::Algebraic(value));
+        }
+        let value = self.capture_program_argument(argument)?;
+        if let Some(format) = binder.machine_integer_type() {
+            if value.program_type() != format.program_type() {
                 return Err(self.step_error(format!(
-                    "`instantiate` argument requires int32 values; `{name}` is an Integer binding"
+                    "`instantiate` argument did not evaluate to {}",
+                    format.name()
                 )));
+            }
+            return Ok(InstanceArgument::Machine(value));
+        }
+        match binder {
+            Sort::ProgramPointer(_) | Sort::ProgramObjectPointer(_, _) => value
+                .pointer()
+                .cloned()
+                .map(InstanceArgument::Pointer)
+                .ok_or_else(|| {
+                    self.step_error("`instantiate` argument did not evaluate to a pointer")
+                }),
+            _ => Err(self.step_error("`instantiate` does not support this binder type")),
+        }
+    }
+
+    /// Capture the selected scalar or pointer at the point used by explicit instantiation.
+    pub(in crate::surface::proof) fn capture_program_argument(
+        &self,
+        written_argument: &SyntaxTerm,
+    ) -> Result<StoredProgramValue, ClickError> {
+        let argument = self.substitute_fixed_state_locals_in_expression(written_argument)?;
+        let value = if let ProofContext::Pure(context) = self.context.as_ref() {
+            let mut binders = BinderSet::new();
+            collect_contract_expression_referenced_binders(&argument, &mut binders);
+            let mut names = Vec::new();
+            for binder in binders {
+                if self.local_integer_values().get(&binder).is_some()
+                    || context
+                        .theorem_context
+                        .integer_values
+                        .get(&binder)
+                        .is_some()
+                {
+                    let name = binder.written().map_or_else(
+                        || {
+                            crate::surface::diagnostics::describe_contract_expression(
+                                written_argument,
+                            )
+                        },
+                        str::to_owned,
+                    );
+                    return Err(self.step_error(format!(
+                        "expected a program value; `{name}` is an Integer binding"
+                    )));
+                }
+                if let SurfaceBinder::Written(name) = binder {
+                    names.push(name);
+                }
             }
             let values = names
                 .iter()
@@ -2351,7 +2328,7 @@ impl<'a> Proof<'a> {
                     context
                         .theorem_context
                         .values
-                        .get(name)
+                        .get_retained(name)
                         .map(|value| (name.clone(), value.clone()))
                 })
                 .collect();
@@ -2368,13 +2345,10 @@ impl<'a> Proof<'a> {
             let algebraic_values = names
                 .iter()
                 .filter_map(|name| {
-                    self.local_algebraic_values()
-                        .get(name)
+                    self.known_algebraic_value(name)
                         .cloned()
                         .or_else(|| {
-                            context
-                                .structural_induction_setup
-                                .as_ref()?
+                            self.structural_induction_setup()?
                                 .algebraic_values
                                 .get(name)
                                 .cloned()
@@ -2382,48 +2356,24 @@ impl<'a> Proof<'a> {
                         .map(|value| (name.clone(), value))
                 })
                 .collect();
-            let state = CState::new().with_memory(context.theorem_context.memory.clone());
-            evaluate_fixed_state_expression_through_kernel_with_algebraic_values(
+            let state = ExecutionState::at_point(&context.theorem_context.point);
+            evaluate_fixed_state_program_value(
                 &argument,
                 self.facts().assumptions(),
                 ContractEnvironment::new(&values, &arrays),
                 algebraic_values,
-                FixedStateFrame::new(&state, &state, None, &RecordedSnapshots::new()),
+                FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
                 context.spec_definitions,
                 &BTreeSet::new(),
             )
         } else {
-            let view = match self.context.as_ref() {
-                ProofContext::FixedState(context) => {
-                    FixedStateOperationView::from_fixed_state(context)
-                }
-                // An instantiation on a judgment stated at a function outcome
-                // evaluates its argument and quantified fact in that outcome's
-                // result-aware fixed-state environment.
-                ProofContext::Execution(_) if self.focused_outcome_data().is_some() => self
-                    .outcome_fixed_state_view()
-                    .expect("a focused outcome judgment resolves its fixed-state view"),
-                // A leading nested `have` is a proposition proof at the
-                // execution frontier. It evaluates the quantified fact and
-                // argument in that outcome's fixed-state environment without
-                // exporting or checking execution state.
-                ProofContext::Execution(_) => self
-                    .execution_proposition_fixed_state_view()
-                    .ok_or_else(|| {
-                        self.step_error("`instantiate` requires a fixed-state proposition proof")
-                    })?,
-                _ => {
-                    return Err(
-                        self.step_error("`instantiate` requires a fixed-state proposition proof")
-                    );
-                }
-            };
+            let view = self.instantiate_operation_view()?;
             let parameter_values = parameter_values(view.parameter_binding)
                 .map_err(|error| self.step_error(error.message))?;
             let array_refs = array_refs_for_parameters(
                 view.parameter_binding.parameters,
                 &parameter_values,
-                view.fixed_state.state.memory(),
+                &view.fixed_state.state.program_point(),
             );
             let (values, array_refs) = contract_environment_at_state(
                 &parameter_values,
@@ -2433,13 +2383,12 @@ impl<'a> Proof<'a> {
             let algebraic_values = contract_expression_referenced_names(&argument)
                 .into_iter()
                 .filter_map(|name| {
-                    self.local_algebraic_values()
-                        .get(&name)
+                    self.known_algebraic_value(&name)
                         .cloned()
                         .map(|value| (name, value))
                 })
                 .collect();
-            evaluate_fixed_state_expression_through_kernel_with_algebraic_values(
+            evaluate_fixed_state_program_value(
                 &argument,
                 self.facts().assumptions(),
                 ContractEnvironment::new(&values, &array_refs),
@@ -2454,62 +2403,53 @@ impl<'a> Proof<'a> {
                 "could not evaluate `instantiate` argument: {message}"
             ))
         })?;
-        let uint64 = Sort::CMachineInteger(crate::kernel::MachineIntegerType::UInt64);
-        match (binder, value) {
-            (Sort::CInt32, CValue::Int32(argument)) => Ok(InstanceArgument::Machine(argument)),
-            (binder, CValue::UInt64(argument)) if *binder == uint64 => {
-                Ok(InstanceArgument::Machine(argument))
-            }
-            (Sort::CPointer(_) | Sort::CObjectPointer(_, _), CValue::Pointer(pointer)) => {
-                Ok(InstanceArgument::Pointer(pointer))
-            }
-            (binder, _) if *binder == uint64 => {
-                Err(self.step_error("`instantiate` argument did not evaluate to uint64"))
-            }
-            (Sort::CPointer(_) | Sort::CObjectPointer(_, _), _) => {
-                Err(self.step_error("`instantiate` argument did not evaluate to a pointer"))
-            }
-            _ => Err(self.step_error("`instantiate` argument did not evaluate to int32")),
-        }
+        Ok(value.into())
     }
 
-    /// An `Integer` binder's argument, captured as a mathematical value in
-    /// the current proof context: the theorem's and the proof's `Integer`
-    /// bindings in a pure proof, the fixed-state environment otherwise.
-    fn capture_instantiate_integer_argument(
-        &self,
-        argument: &ContractExpression,
-    ) -> Result<crate::kernel::IntegerTerm, ClickError> {
-        if matches!(self.context.as_ref(), ProofContext::Pure(_)) {
-            return self.capture_pure_integer_witness(argument);
-        }
-        let argument = self.substitute_fixed_state_locals_in_expression(argument)?;
-        let view = match self.context.as_ref() {
-            ProofContext::FixedState(context) => FixedStateOperationView::from_fixed_state(context),
+    fn instantiate_operation_view(&self) -> Result<FixedStateOperationView<'_>, ClickError> {
+        Ok(match self.context.as_ref() {
+            ProofContext::FixedState(context) => self.fixed_state_operation_view(context),
             ProofContext::Execution(_) if self.focused_outcome_data().is_some() => self
                 .outcome_fixed_state_view()
                 .expect("a focused outcome judgment resolves its fixed-state view"),
             ProofContext::Execution(_) => self
                 .execution_proposition_fixed_state_view()
+                .or_else(|| self.execution_frontier_fixed_state_view())
                 .ok_or_else(|| {
-                    self.step_error("`instantiate` requires a fixed-state proposition proof")
+                    self.step_error(
+                        "`instantiate` requires a proposition proof or execution frontier",
+                    )
                 })?,
             ProofContext::Pure(_) => unreachable!("handled above"),
-        };
+        })
+    }
+
+    /// An `Integer` binder's argument, captured as a mathematical value in
+    /// the current proof context: the theorem's and the proof's `Integer`
+    /// bindings in a pure proof, the fixed-state environment otherwise.
+    pub(in crate::surface::proof) fn capture_instantiate_integer_argument(
+        &self,
+        argument: &SyntaxTerm,
+    ) -> Result<crate::kernel::IntegerTerm, ClickError> {
+        if matches!(self.context.as_ref(), ProofContext::Pure(_)) {
+            return self.capture_pure_integer_witness(argument);
+        }
+        let argument = self.substitute_fixed_state_locals_in_expression(argument)?;
+        let view = self.instantiate_operation_view()?;
         let parameter_values = parameter_values(view.parameter_binding)
             .map_err(|error| self.step_error(error.message))?;
         let array_refs = array_refs_for_parameters(
             view.parameter_binding.parameters,
             &parameter_values,
-            view.fixed_state.state.memory(),
+            &view.fixed_state.state.program_point(),
         );
         let (values, array_refs) =
             contract_environment_at_state(&parameter_values, &array_refs, view.fixed_state.state);
         capture_fixed_state_integer_expression(
             &argument,
-            self.local_integer_values(),
+            &self.local_integer_values(),
             self.facts().assumptions(),
-            ContractEnvironment::new(&values, &array_refs),
+            ContractEnvironment::new(&values, &array_refs).with_parameters(view.parameter_binding),
             view.fixed_state,
             view.spec_definitions,
         )
@@ -2520,132 +2460,169 @@ impl<'a> Proof<'a> {
         })
     }
 
-    pub(super) fn apply_fixed_state_instantiate_using(
+    pub(super) fn apply_fixed_state_instantiate(
         &self,
-        surface_quantified: &ClickProposition,
-        argument: &ContractExpression,
-        surface_premises: Option<&[ClickProposition]>,
+        source: &SyntaxProposition,
+        arguments: &[SyntaxTerm],
     ) -> Result<KernelProofHandle, ClickError> {
-        let surface_quantified =
-            self.substitute_fixed_state_locals_in_proposition(surface_quantified)?;
-        let explicit_premises = surface_premises
-            .map(|premises| {
-                premises
-                    .iter()
-                    .map(|surface| {
-                        self.lower_cited_surface_proposition(surface, "`instantiate using` premise")
-                    })
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .transpose()?;
-        let bare = surface_premises.is_none();
-        let surface_premises = surface_premises.unwrap_or_default();
-        let lowered_quantified = self.lower_cited_surface_proposition(
-            &surface_quantified,
-            "`instantiate` quantified fact",
-        )?;
-        // The argument has the binder's type. A fact that is not a universal
-        // is refused by the kernel below; it is read as `int32` here.
-        let binder = match &lowered_quantified {
-            Proposition::ForAll { sort, .. } => sort.clone(),
-            _ => Sort::CInt32,
+        let Some((first, remaining)) = arguments.split_first() else {
+            return Err(self.step_error("`instantiate` requires at least one value"));
         };
-        let argument = self.capture_instantiate_argument(argument, &binder)?;
+        let surface = self.substitute_fixed_state_locals_in_proposition(source)?;
+        let quantified =
+            self.lower_cited_surface_proposition(&surface, "`instantiate` quantified fact")?;
+        let (mut state, mut residual, mut written) =
+            self.instantiate_one(source, quantified, Some(&surface), first)?;
+        if remaining.is_empty() {
+            return Ok(state);
+        }
+
+        // Each intermediate instance is available to check the next value.
+        // Keep the fact deltas from every supplied argument.
+        let mut added = state.state().added_facts().to_vec();
+        for (index, argument) in remaining.iter().enumerate() {
+            if !matches!(residual, Proposition::ForAll { .. }) {
+                return Err(self.step_error(format!(
+                    "`instantiate` argument {} has no remaining universal binder",
+                    index + 2,
+                )));
+            }
+            let proof = self.with_kernel_state(state);
+            (state, residual, written) =
+                proof.instantiate_one(source, residual, written.as_ref(), argument)?;
+            added.extend_from_slice(state.state().added_facts());
+        }
+        Ok(state.with_fact_deltas(added.clone(), added))
+    }
+
+    fn instantiate_one(
+        &self,
+        source: &SyntaxProposition,
+        quantified: Proposition,
+        surface: Option<&SyntaxProposition>,
+        argument: &SyntaxTerm,
+    ) -> Result<(KernelProofHandle, Proposition, Option<SyntaxProposition>), ClickError> {
+        let Proposition::ForAll { sort, .. } = &quantified else {
+            return Err(self.step_error("`instantiate` requires a universally quantified fact"));
+        };
+        let source_instance = match surface {
+            Some(SyntaxProposition::ForAll { name, body, .. })
+                if self.is_fixed_state_frontier() =>
+            {
+                substitute_click_proposition(
+                    body,
+                    &BTreeMap::from([(name.clone(), argument.clone())]),
+                )
+                .ok()
+            }
+            _ => None,
+        };
+        let argument = self.capture_instantiate_argument(argument, sort)?;
         // Freeze the evaluated argument so `old`/`at` inside the quantified
         // body cannot reinterpret a source memory expression at another point.
-        // An `Integer` instance keeps no frozen spelling: the recorded
-        // lowering below is optional, and only C values have a fragment form.
+        // Only captured program values have a frozen surface spelling. All
+        // argument types retain their checked kernel instance.
         let surface_argument = match &argument {
-            InstanceArgument::Machine(value) => {
-                Some(ContractExpression::CFragment(CExpression::Value(
-                    if binder == Sort::CMachineInteger(crate::kernel::MachineIntegerType::UInt64) {
-                        CValue::UInt64(value.clone())
-                    } else {
-                        CValue::Int32(value.clone())
-                    },
-                )))
-            }
-            InstanceArgument::Pointer(pointer) => Some(ContractExpression::CFragment(
-                CExpression::Value(CValue::Pointer(pointer.clone())),
+            InstanceArgument::Machine(value) => Some(SyntaxTerm::ProgramExpression(
+                ProgramExpression::value(value.clone()),
             )),
-            InstanceArgument::Integer(_) => None,
+            InstanceArgument::Pointer(pointer) => Some(SyntaxTerm::ProgramExpression(
+                ProgramExpression::value(ProgramValue::Pointer(pointer.clone())),
+            )),
+            InstanceArgument::Integer(_) | InstanceArgument::Algebraic(_) => None,
         };
 
-        let checked = self.state
-            .apply_instantiate(lowered_quantified, argument, explicit_premises.as_deref())
-            .map_err(|error| match error {
-                PropositionCloseError::NotProposition => {
-                    self.step_error("`instantiate` requires a proposition goal")
-                }
-                PropositionCloseError::InstantiatePremiseUnavailable(index, premise) => {
-                    let written = surface_premises.get(index).map_or_else(
-                        || self.render_diagnostic_proposition(&premise),
-                        describe_click_proposition,
-                    );
-                    self.step_error(format!(
-                        "`instantiate using` premise {} `{written}` is not an available exact fact",
-                        index + 1
-                    ))
-                }
-                PropositionCloseError::InstantiateQuantifiedUnavailable => {
-                    self.step_error(format!(
-                        "`instantiate` quantified fact is not exactly available: {}",
-                        describe_click_proposition(&surface_quantified)
-                    ))
-                }
-                PropositionCloseError::InstantiateInvalid(
-                    crate::kernel::proof::fact_reasoning::ForallInstantiationError::MissingGuard(
-                        missing,
-                    ),
-                ) if bare => {
-                    self.step_error_with_requirement(
-                        "`instantiate` without `using` needs each instantiated guard as an exact fact; prove the missing guard first with `have`, or list the facts it follows from with `using { ... }`",
-                        None,
-                        Some(("missing exact guard", Box::new(missing), None)),
-                    )
-                }
-                PropositionCloseError::InstantiateInvalid(message) => self.step_error(format!(
-                    "`instantiate` failed: {}",
-                    format_forall_instantiation_error(message, &|missing| {
-                        self.render_diagnostic_proposition(missing)
-                    })
-                )),
-                _ => unreachable!("kernel returned an unrelated instantiate error"),
-            })?;
+        let (checked, conclusion) =
+            self.state
+                .apply_instantiate(quantified, argument)
+                .map_err(|error| match error {
+                    PropositionCloseError::NotProposition => {
+                        self.step_error("`instantiate` requires an open proof branch")
+                    }
+                    PropositionCloseError::InstantiateQuantifiedUnavailable => {
+                        self.step_error(format!(
+                            "`instantiate` quantified fact is not exactly available: {}",
+                            describe_click_proposition(source)
+                        ))
+                    }
+                    PropositionCloseError::InstantiateInvalid(message) => self.step_error(format!(
+                        "`instantiate` failed: {}",
+                        format_forall_instantiation_error(message, &|missing| {
+                            self.render_diagnostic_proposition(missing)
+                        })
+                    )),
+                    _ => unreachable!("kernel returned an unrelated instantiate error"),
+                })?;
+        let keeps_spelling = matches!(self.context.as_ref(), ProofContext::FixedState(_))
+            || self.focused_outcome_data().is_some();
+        let written = match (surface, surface_argument) {
+            (Some(SyntaxProposition::ForAll { name, body, .. }), Some(argument))
+                if keeps_spelling =>
+            {
+                substitute_click_proposition(body, &BTreeMap::from([(name.clone(), argument)])).ok()
+            }
+            _ => None,
+        };
         // Keep the kernel-checked conclusion's spelling in the same immutable
         // proof scope. This index supplies no fact and is optional when the
         // written shape cannot be recorded.
-        if (matches!(self.context.as_ref(), ProofContext::FixedState(_))
-            || self.focused_outcome_data().is_some())
-            && let ClickProposition::ForAll { name, body, .. } = &surface_quantified
-            && let Some(surface_argument) = surface_argument
-            && let [conclusion] = checked.state().checked_facts()
-            && let Ok(mut written) = substitute_click_proposition(
-                body,
-                &BTreeMap::from([(name.clone(), surface_argument)]),
-            )
+        if checked.state().checked_facts().is_empty()
+            || (written.is_none() && source_instance.is_none())
         {
-            while let ClickProposition::Implies(_, next) = written {
-                written = *next;
-            }
-            let mut locals = checked.state().locals().clone();
-            let mut spelled = locals.checked_lowerings.clone();
-            if spelled.record_lowering(&written, conclusion).is_ok() {
-                locals.checked_lowerings = spelled;
-                return Ok(checked.with_locals(locals));
-            }
+            return Ok((checked, conclusion, written));
         }
-        Ok(checked)
+        let mut locals = checked.state().locals().clone();
+        let mut kernel = &conclusion;
+        let mut source = source_instance.as_ref();
+        if let Some(mut surface) = written.as_ref() {
+            let facts = &checked
+                .state()
+                .open_branches()
+                .get(checked.focused_branch())
+                .expect("instantiation retains its open branch")
+                .state
+                .facts;
+            // The full instance stays available. The rewrite cache keeps
+            // its most specific consequence once propagation has reached it.
+            while let (
+                SyntaxProposition::Implies(_, next_surface),
+                Proposition::Implies(_, next_kernel),
+            ) = (surface, kernel)
+            {
+                if !facts.pure_known_available(next_kernel) {
+                    break;
+                }
+                surface = next_surface;
+                kernel = next_kernel;
+                source = match source {
+                    Some(SyntaxProposition::Implies(_, consequent)) => Some(consequent.as_ref()),
+                    _ => None,
+                };
+            }
+            let _ = locals.checked_lowerings.record_lowering(surface, kernel);
+        }
+        // A joining arm needs a spelling it can lower in its parent.
+        // The frozen term above may contain values scoped to this arm.
+        if let Some(source) = source
+            && self
+                .lower_proposition_spelling(source)
+                .is_ok_and(|lowered| {
+                    crate::kernel::proof::propositions_are_alpha_equal(&lowered, kernel)
+                })
+        {
+            locals.surface_facts.record_lowering(source, kernel)?;
+        }
+        Ok((checked.with_locals(locals), conclusion, written))
     }
 
     pub(super) fn apply_rewrite(
         &self,
-        surface_equality: &ClickProposition,
+        surface_equality: &SyntaxProposition,
     ) -> Result<CheckedFocusedTransition, ClickError> {
         match self.context.as_ref() {
             ProofContext::Pure(_) => self.apply_pure_rewrite(surface_equality),
             ProofContext::FixedState(context) => self.apply_fixed_state_rewrite(
-                &FixedStateOperationView::from_fixed_state(context),
+                &self.fixed_state_operation_view(context),
                 surface_equality,
             ),
             ProofContext::Execution(_) if self.focused_outcome_data().is_some() => {
@@ -2666,19 +2643,56 @@ impl<'a> Proof<'a> {
         }
     }
 
-    // Keep lowering's large proposition temporaries out of the common rewrite
-    // dispatcher frame; the expansion small-stack test pins this boundary.
-    #[inline(never)]
-    pub(super) fn apply_pure_rewrite(
+    /// `rewrite` by an equality the caller holds as a checked fact: the
+    /// kernel equality is used as cited, oriented as its spelling is, and the
+    /// spelling is recorded without being lowered again.
+    pub(super) fn apply_cited_rewrite_transition(
         &self,
-        surface_equality: &ClickProposition,
+        surface_equality: &SyntaxProposition,
+        kernel_equality: &Proposition,
     ) -> Result<CheckedFocusedTransition, ClickError> {
         let goal = Box::new(
             self.proposition_goal("`rewrite` requires a proposition goal")?
                 .clone(),
         );
-        let equality =
-            Box::new(self.lower_surface_proposition(surface_equality, "`rewrite` equality")?);
+        let equality = Box::new(kernel_equality.clone());
+        let view = match self.context.as_ref() {
+            ProofContext::FixedState(context) => Some(self.fixed_state_operation_view(context)),
+            ProofContext::Execution(_) if self.focused_outcome_data().is_some() => Some(
+                self.outcome_fixed_state_view()
+                    .expect("a focused outcome judgment resolves its fixed-state view"),
+            ),
+            _ => None,
+        };
+        match view {
+            Some(view) => self.finish_rewrite(goal, equality, surface_equality, || {
+                let (mut parameters, mut arguments) =
+                    crate::surface::diagnostics::local_naming_tables(view.fixed_state.state);
+                parameters.extend(view.parameter_binding.parameters.iter().cloned());
+                arguments.extend(view.parameter_binding.arguments.iter().cloned());
+                (parameters, arguments)
+            }),
+            None => self.finish_rewrite(goal, equality, surface_equality, || {
+                self.diagnostic_naming_tables()
+            }),
+        }
+    }
+
+    // Keep lowering's large proposition temporaries out of the common rewrite
+    // dispatcher frame; the expansion small-stack test pins this boundary.
+    #[inline(never)]
+    pub(super) fn apply_pure_rewrite(
+        &self,
+        surface_equality: &SyntaxProposition,
+    ) -> Result<CheckedFocusedTransition, ClickError> {
+        let goal = Box::new(
+            self.proposition_goal("`rewrite` requires a proposition goal")?
+                .clone(),
+        );
+        // The equality's direction is the order the tactic wrote it in.
+        let equality = Box::new(crate::kernel::KernelTerm::with_written_address_order(
+            || self.lower_cited_surface_proposition(surface_equality, "`rewrite` equality"),
+        )?);
         self.finish_rewrite(goal, equality, surface_equality, || {
             self.diagnostic_naming_tables()
         })
@@ -2691,7 +2705,7 @@ impl<'a> Proof<'a> {
     /// [`Self::diagnostic_naming_tables`], deferred to rendering when the
     /// proof's parameter binding shares its lists.
     pub(in crate::surface::proof) fn diagnostic_naming(&self) -> super::DiagnosticNaming {
-        let deferred = |state: &CState, binding: ParameterBinding<'_>| {
+        let deferred = |state: &ExecutionState, binding: ParameterBinding<'_>| {
             binding.naming.map(|naming| {
                 super::DiagnosticNaming::LocalsThenParameters(state.clone(), naming.clone())
             })
@@ -2713,13 +2727,16 @@ impl<'a> Proof<'a> {
 
     pub(in crate::surface::proof) fn diagnostic_naming_tables(
         &self,
-    ) -> (Vec<syntax::C0Parameter>, Vec<CExpression>) {
+    ) -> (
+        Vec<crate::languages::interface::ImportedParameter>,
+        Vec<ProgramExpression>,
+    ) {
         // The state's locals first, then the entry parameters: a local names
         // the value it holds here, and a parameter the value it was entered
         // with, and either may be what a lowered term reads.
-        let with_locals = |state: &CState,
-                           parameters: &[syntax::C0Parameter],
-                           arguments: &[CExpression]| {
+        let with_locals = |state: &ExecutionState,
+                           parameters: &[crate::languages::interface::ImportedParameter],
+                           arguments: &[ProgramExpression]| {
             let (mut names, mut values) = crate::surface::diagnostics::local_naming_tables(state);
             names.extend(parameters.iter().cloned());
             values.extend(arguments.iter().cloned());
@@ -2754,21 +2771,12 @@ impl<'a> Proof<'a> {
     pub(super) fn apply_fixed_state_rewrite(
         &self,
         view: &FixedStateOperationView<'_>,
-        surface_equality: &ClickProposition,
+        surface_equality: &SyntaxProposition,
     ) -> Result<CheckedFocusedTransition, ClickError> {
-        let unfolded_predicates = self.active_unfolded_predicates();
-        let goal = Box::new(
-            unfold_predicates_in_proposition(
-                view.spec_definitions,
-                &unfolded_predicates,
-                self.proposition_goal("`rewrite` requires a proposition goal")?,
-                self.facts().assumptions(),
-            )
-            .map_err(|message| {
-                self.step_error(format!("could not unfold `rewrite` goal: {message}"))
-            })?,
-        );
-        let lookup = |map: &SurfacePropositionMap, surface: &ClickProposition| {
+        let goal = Box::new(Proposition::clone(
+            self.proposition_goal("`rewrite` requires a proposition goal")?,
+        ));
+        let lookup = |map: &SurfacePropositionMap, surface: &SyntaxProposition| {
             map.available_kernel_matching(surface, |kernel| {
                 self.facts().materialization_available(kernel)
             })
@@ -2794,14 +2802,17 @@ impl<'a> Proof<'a> {
             .flatten();
             match recorded {
                 Some(equality) => equality,
+                // The equality's direction is the order the tactic wrote it in.
                 None => Box::new(
-                    lower_fixed_state_proposition_with_assumptions(
-                        &normalized,
-                        self.facts().assumptions(),
-                        view.parameter_binding,
-                        view.fixed_state,
-                        view.spec_definitions,
-                    )
+                    crate::kernel::KernelTerm::with_written_address_order(|| {
+                        lower_fixed_state_proposition_with_assumptions(
+                            &normalized,
+                            self.facts().assumptions(),
+                            view.parameter_binding,
+                            view.fixed_state,
+                            view.spec_definitions,
+                        )
+                    })
                     .map_err(|message| {
                         let source =
                             crate::surface::printing::source_click_proposition(surface_equality);
@@ -2813,17 +2824,7 @@ impl<'a> Proof<'a> {
                 ),
             }
         };
-        let equality = Box::new(
-            unfold_predicates_in_proposition(
-                view.spec_definitions,
-                &unfolded_predicates,
-                &equality,
-                self.facts().assumptions(),
-            )
-            .map_err(|message| {
-                self.step_error(format!("could not unfold `rewrite` equality: {message}"))
-            })?,
-        );
+        let equality = Box::new(Proposition::clone(&equality));
         self.finish_rewrite(goal, equality, surface_equality, || {
             let (mut parameters, mut arguments) =
                 crate::surface::diagnostics::local_naming_tables(view.fixed_state.state);
@@ -2840,10 +2841,13 @@ impl<'a> Proof<'a> {
         &self,
         goal: Box<Proposition>,
         equality: Box<Proposition>,
-        surface_equality: &ClickProposition,
+        surface_equality: &SyntaxProposition,
         // Naming can scan unrelated locals. Construct these tables only
         // on refusal, preserving the selected fixed state's diagnostic names.
-        naming_tables: impl FnOnce() -> (Vec<syntax::C0Parameter>, Vec<CExpression>),
+        naming_tables: impl FnOnce() -> (
+            Vec<crate::languages::interface::ImportedParameter>,
+            Vec<ProgramExpression>,
+        ),
     ) -> Result<CheckedFocusedTransition, ClickError> {
         // Name both sides: a rewrite that finds nothing to replace is
         // almost always an equality whose left side lowered to a different
@@ -2857,14 +2861,14 @@ impl<'a> Proof<'a> {
         // reading of the native fact, tried first, and the native form only
         // when it does not apply.
         let observed_reading = match surface_equality {
-            ClickProposition::Comparison {
+            SyntaxProposition::Comparison {
                 left,
                 operator: ComparisonOperator::Equal,
                 right,
             } if crate::surface::proof::smart_closures::observes_exact_value(left)
                 || crate::surface::proof::smart_closures::observes_exact_value(right) =>
             {
-                let order = ClickProposition::Comparison {
+                let order = SyntaxProposition::Comparison {
                     left: left.clone(),
                     operator: ComparisonOperator::LessEqual,
                     right: right.clone(),
@@ -2872,21 +2876,15 @@ impl<'a> Proof<'a> {
                 self.lower_integer_surface_proposition(&order, "`rewrite` equality")
                     .ok()
                     .map(|lowered| {
-                        crate::kernel::assumptions::integer_observations_of_native_comparison(
+                        crate::kernel::machine_integer::comparison::integer_observations_of_native_comparison(
                             &lowered,
                         )
                         .into_iter()
                         .next()
                         .unwrap_or(lowered)
                     })
-                    .and_then(|reading| match reading {
-                        Proposition::ConditionIs(
-                            ConditionTerm::IntegerLessEqual(left, right),
-                            true,
-                        ) => Some(Proposition::ConditionIs(
-                            ConditionTerm::integer_equal((*left).clone(), (*right).clone()),
-                            true,
-                        )),
+                    .and_then(|reading| match reading.written_integer_comparison() {
+                        Some((crate::kernel::IntegerComparisonOperator::LessEqual, [left, right], true)) => Some(Proposition::condition_is(crate::kernel::IntegerComparisonOperator::Equal.condition(left.as_ref().clone(), right.as_ref().clone()), true)),
                         _ => None,
                     })
                     .and_then(|reading| {
@@ -2911,9 +2909,11 @@ impl<'a> Proof<'a> {
                     &[equality.as_ref()],
                     "the equality was stated",
                     ParameterBinding::new(&parameters, &arguments),
+                    &self.scope_names(),
                 )
             {
                 reason.push_str(&format!("\n  {mismatch}"));
+                reason.push_str("\n  To rewrite across read versions, first state their equality and cite it with `rewrite`.");
             }
             // The structured diagnostic renders the requested equality and
             // current goal together, with the same names and label map as
@@ -2924,25 +2924,49 @@ impl<'a> Proof<'a> {
                 Some(("equality", equality.clone(), None)),
             )
         })?;
-        let surface_goal = self.surface_goal().and_then(|surface_goal| {
-            let checked_candidate = |candidate: ClickProposition| {
-                self.lower_surface_proposition_direct(&candidate, "rewritten Surface goal")
-                    .ok()
-                    .filter(|lowered| rewritten.try_present_as(lowered))
-                    .map(|_| candidate)
+        let induction = self.uses_structural_induction();
+        let checked_candidate =
+            |rewritten: &mut crate::kernel::proof::equality_rewrite::CheckedEqualityRewrite,
+             candidate: SyntaxProposition| {
+                let lowered = self
+                    .lower_surface_proposition_direct(&candidate, "rewritten Surface goal")
+                    .ok()?;
+                let accepted = if induction {
+                    rewritten.try_present_induction_case_as(&lowered)
+                } else {
+                    rewritten.try_present_as(&lowered)
+                };
+                accepted.then_some(candidate)
             };
-            let mut checked_candidate = checked_candidate;
-            rewrite_click_proposition_by_surface_equality(surface_goal, surface_equality)
-                .and_then(&mut checked_candidate)
-                .or_else(|| {
-                    crate::surface::lowering::rewrite_surface_equality_preserving_snapshots(
-                        surface_goal,
-                        surface_equality,
-                    )
-                    .and_then(checked_candidate)
-                })
-        });
-        let surface_goal = surface_goal.or_else(|| self.spelled_goal(rewritten.proposition()));
+        let surface_goal = self
+            .surface_goal()
+            .and_then(|surface_goal| {
+                rewrite_click_proposition_by_surface_equality(surface_goal, surface_equality)
+                    .and_then(|candidate| checked_candidate(&mut rewritten, candidate))
+                    .or_else(|| {
+                        crate::surface::lowering::rewrite_surface_equality_preserving_states(
+                            surface_goal,
+                            surface_equality,
+                        )
+                        .and_then(|candidate| checked_candidate(&mut rewritten, candidate))
+                    })
+            })
+            .or_else(|| {
+                // An explicit fact can already name the precise observation.
+                // Select one source by the whole result, without enumerating
+                // equivalent facts or trying alternate read identities.
+                let goal = rewritten.proposition();
+                let candidate = self
+                    .local_surface_facts()
+                    .recorded_surface(goal)
+                    .or_else(|| self.context_surface_propositions()?.recorded_surface(goal))?
+                    .clone();
+                checked_candidate(&mut rewritten, candidate)
+            })
+            .or_else(|| {
+                let candidate = self.structural_proposition_candidate(rewritten.proposition())?;
+                checked_candidate(&mut rewritten, candidate)
+            });
         let presentation = self.refinement_presentation(surface_goal, None);
         let (obligation, facts) =
             rewritten.into_obligation(presentation, self.refinement_outcome());
@@ -2958,197 +2982,36 @@ impl<'a> Proof<'a> {
         ))
     }
 
-    pub(super) fn apply_extract(
+    pub(super) fn apply_fact_from_scope(
         &self,
-        surface: &ClickProposition,
+        fact: &SyntaxProposition,
     ) -> Result<KernelProofHandle, ClickError> {
-        let proposition = match self.chosen_projection_for_extract(surface)? {
-            Some(proposition) => proposition,
-            None => self.lower_cited_surface_proposition(surface, "`extract` proposition")?,
-        };
-        self.state.apply_extract(proposition).map_err(|error| match error {
-            // Lowering need not retain source names; the refusal concerns
-            // the citation the user wrote, rather than its anonymous terms.
-            PropositionCloseError::ExtractUnavailable => self.step_error(format!(
-                "`extract` proposition is not a proper conjunct, a checked disjunction projection, a discharged implication consequent, or a field equality of an exact same-constructor equality: {}",
-                crate::surface::printing::source_click_proposition(surface)
-            )),
-            PropositionCloseError::Unavailable => {
-                self.step_error("`extract` requires an open proof branch")
-            }
-            _ => unreachable!("kernel returned an unrelated extract error"),
-        })
+        let fact = self.lower_cited_surface_proposition(fact, "`apply` fact")?;
+        self.state
+            .apply_fact_from_scope(&fact)
+            .map_err(|message| self.step_error(message))
     }
 
-    /// Resolves an `extract` citation only through the current chosen
-    /// existential's checked presentation record.  Returning the recorded
-    /// kernel leaf does not grant authority: `ProofState::apply_extract`
-    /// still performs the exact proper-conjunct membership check.
-    fn chosen_projection_for_extract(
+    pub(super) fn apply_fact_using(
         &self,
-        surface: &ClickProposition,
-    ) -> Result<Option<Proposition>, ClickError> {
-        if let Some(leaf) = self.existential_projection_for_extract(surface)? {
-            return Ok(Some(leaf));
-        }
-        let Some(Obligation::Proposition(_)) = self.focused_obligation() else {
-            return Ok(None);
-        };
-        let Some(execution) = self.execution() else {
-            return Ok(None);
-        };
-        let Some(view) = self.execution_proposition_fixed_state_view() else {
-            return Ok(None);
-        };
-        let entry_snapshot = self
-            .execution_context()
-            .and_then(|context| context.constants.function_entry_state.as_ref())
-            .map(|state| crate::kernel::CMemorySnapshotIdentity::of(state.memory()));
-        let expected_selector = SnapshotSelector::ProgramPoint(ProgramPointRef {
-            region: CodeRegionRef::Function,
-            kind: ProgramPointKind::Entry,
-        });
-        let Some(projection) = execution.presentation.chosen_projection.as_ref() else {
-            return Ok(None);
-        };
-        let Some(context) = self.execution_context() else {
-            return Ok(None);
-        };
-        let Some(retained_source) = context
-            .constants
-            .caller_requirement_index
-            .lookup_source_requirement(&projection.source_id)
-        else {
-            return Ok(None);
-        };
-        if projection.source_token.source_id != projection.source_id
-            || !projection.source_token.connective_path.is_empty()
-            || retained_source.source_id != projection.source_id
-            || retained_source.principal_fact_index != projection.principal_fact_index
-            || retained_source.principal_fact != projection.source_requirement
-            || retained_source.source_proposition != projection.source_proposition
-            || context
-                .constants
-                .execution_start_facts
-                .get(projection.principal_fact_index)
-                != Some(&projection.source_requirement)
-            || entry_snapshot != Some(projection.source_snapshot)
-            || retained_source.entry_snapshot != projection.source_snapshot
-            || projection.source_selector != expected_selector
-        {
-            return Ok(None);
-        }
-        let mut checked_source = projection.source_requirement.clone();
-        let unfolded_predicates = self.active_unfolded_predicates();
-        if !matches!(checked_source, Proposition::Exists { .. }) && !unfolded_predicates.is_empty()
-        {
-            checked_source = unfold_predicates_in_proposition(
-                view.spec_definitions,
-                &unfolded_predicates,
-                &checked_source,
-                self.facts().assumptions(),
-            )
-            .map_err(|message| self.step_error(message))?;
-        }
-        if checked_source != projection.checked_source {
-            return Ok(None);
-        }
-        let Some(binding) = self.local_binding(&projection.chosen_name) else {
-            return Ok(None);
-        };
-        if !binding_names_chosen_variable(binding, projection.chosen_variable) {
-            return Ok(None);
-        }
-        let surface = self.substitute_fixed_state_locals_in_proposition(surface)?;
-        let chosen_body = match checked_source {
-            Proposition::Exists { var, body, .. } => match binding {
-                ContractExpression::CFragment(CExpression::Value(CValue::Int32(_))) => {
-                    substitute_int32_variable_in_proposition(
-                        &body,
-                        var,
-                        Bitvector32Term::Variable(projection.chosen_variable),
-                    )
-                }
-                ContractExpression::CFragment(CExpression::Value(CValue::Pointer(pointer))) => {
-                    crate::kernel::substitute_pointer_value_in_proposition(&body, var, pointer)
-                        .map_err(|error| self.step_error(&error))?
-                }
-                _ => return Ok(None),
-            },
-            _ => return Ok(None),
-        };
-        let Some(leaf) = projection_leaf_for_extract(
-            &projection.leaves,
-            &surface,
-            &chosen_body,
-            &projection.source_id,
-        ) else {
-            return Ok(None);
-        };
-        Ok(Some(leaf.kernel.clone()))
-    }
-
-    fn existential_projection_for_extract(
-        &self,
-        surface: &ClickProposition,
-    ) -> Result<Option<Proposition>, ClickError> {
-        if !matches!(self.focused_obligation(), Some(Obligation::Proposition(_))) {
-            return Ok(None);
-        }
-        let Some(projection) = self
-            .execution()
-            .and_then(|execution| execution.presentation.existential_projection.as_ref())
-        else {
-            return Ok(None);
-        };
-        let Some(entry_state) = self
-            .execution_context()
-            .and_then(|context| context.constants.function_entry_state.as_ref())
-        else {
-            return Ok(None);
-        };
-        if projection.source_snapshot
-            != crate::kernel::CMemorySnapshotIdentity::of(entry_state.memory())
-            || !self.facts().contains_top_level(&projection.chosen_body)
-        {
-            return Ok(None);
-        }
-        let Some(binding) = self.local_binding(&projection.chosen_name) else {
-            return Ok(None);
-        };
-        if !binding_names_chosen_variable(binding, projection.chosen_variable) {
-            return Ok(None);
-        }
-        // A leaf names the chosen binder, which the citation may already
-        // spell as its bound value; compare both after the same substitution.
-        let cited = self.substitute_fixed_state_locals_in_proposition(surface)?;
-        let mut leaf_surfaces = Vec::with_capacity(projection.leaves.len());
-        for leaf in &projection.leaves {
-            leaf_surfaces.push(self.substitute_fixed_state_locals_in_proposition(&leaf.surface)?);
-        }
-        let mut matches = projection
-            .leaves
+        fact: &SyntaxProposition,
+        premises: &[SyntaxProposition],
+    ) -> Result<KernelProofHandle, ClickError> {
+        let fact = self.lower_cited_surface_proposition(fact, "`apply` fact")?;
+        let premises = premises
             .iter()
-            .zip(&leaf_surfaces)
-            .filter(|(leaf, leaf_surface)| leaf.surface == cited || **leaf_surface == cited)
-            .map(|(leaf, _)| leaf);
-        let leaf = match (matches.next(), matches.next()) {
-            (Some(leaf), None) => leaf,
-            _ => return Ok(None),
-        };
-        if proposition_at_connective_path(&projection.chosen_body, &leaf.connective_path)
-            != Some(&leaf.kernel)
-        {
-            return Ok(None);
-        }
-        Ok(Some(leaf.kernel.clone()))
+            .map(|premise| self.lower_cited_surface_proposition(premise, "`apply` premise"))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.state
+            .apply_fact(&fact, &premises)
+            .map_err(|message| self.step_error(message))
     }
 
     /// The fixed-state data a result-aware checker consumes, resolved
     /// either from a fixed-state proof's borrowed context or from a focused branch
     /// function-outcome goal on an execution proof. This is the goal-aware
     /// fixed-state view: outcome goals own their result, post-state, surface
-    /// lowerings, and effect facts, and borrow the frontier snapshot for the
+    /// lowerings, and effect facts, and borrow the frontier state for the
     /// remaining program-outcome proof data.
     pub(in crate::surface::proof) fn outcome_fixed_state_view(
         &self,
@@ -3158,7 +3021,7 @@ impl<'a> Proof<'a> {
 
     /// Fixed-state data for a proposition scope opened on an execution
     /// frontier before a function outcome exists. The nested goal borrows the
-    /// frontier snapshot solely for lowering and requirement selection;
+    /// frontier state solely for lowering and requirement selection;
     /// checked fixed-state steps can refine only that proposition and proof-local
     /// bindings.
     pub(in crate::surface::proof) fn execution_fixed_state_view(
@@ -3168,22 +3031,23 @@ impl<'a> Proof<'a> {
             return None;
         };
         let execution = self.focused_branch()?.state.execution.as_deref()?;
+        let fixed_state = FixedStateFrame::new(
+            context.old_reference_state(&execution.core.frontier, &execution.core.state),
+            &execution.core.state,
+            None,
+            &execution.presentation.recorded_states,
+        );
         Some(FixedStateOperationView {
-            claim_label: context.claim_label,
+            claim_label: context.claim_label.printed(),
             tactic_index: context.tactic_index,
             effect_facts: &execution.core.effect_facts,
             parameter_binding: context.parameter_binding(),
-            fixed_state: FixedStateFrame::new(
-                context.old_reference_state(&execution.core.frontier, &execution.core.state),
-                &execution.core.state,
-                None,
-                &execution.presentation.recorded_snapshots,
-            ),
+            fixed_state: match frontier_returned_value(&execution.core.frontier) {
+                Some(value) => fixed_state.with_retained_result(value),
+                None => fixed_state,
+            },
             surface_propositions: &execution.presentation.surface_propositions,
-            spec_definitions: SpecDefinitions::new(
-                context.spec_definitions.predicates,
-                context.spec_definitions.functions,
-            ),
+            spec_definitions: context.spec_definitions.without_termination(),
             theorem_environment: context.theorem_environment,
             original_requirements: context.function_block.requires(),
             requirement_facts: FixedStateFacts::List(&context.constants.execution_start_facts),
@@ -3245,21 +3109,11 @@ impl<'a> Proof<'a> {
     pub(in crate::surface::proof) fn checked_outcome_match_arm(
         &self,
         occurrence: usize,
-    ) -> Result<(usize, PersistentMap<String, ContractExpression>), ClickError> {
-        if !matches!(
-            self.focused_obligation(),
-            Some(Obligation::FunctionOutcome(_))
-        ) {
-            return Err(self.step_error("post-execution `match` requires a focused outcome goal"));
-        }
-        self.focused_outcome_data()
-            .expect("a focused outcome judgment resolves its proof data")
+    ) -> Option<OutcomeMatchSelection> {
+        self.focused_outcome_data()?
             .match_arms
             .get(&occurrence)
             .cloned()
-            .ok_or_else(|| {
-                self.step_error("this outcome path records no arm for the post-execution `match`")
-            })
     }
 
     /// Decides one explicit post-execution `if` from the focused branch outcome's
@@ -3269,7 +3123,7 @@ impl<'a> Proof<'a> {
     /// must establish exactly one of them on this `Proof` path.
     pub(in crate::surface::proof) fn checked_outcome_if_value(
         &self,
-        condition: &ClickProposition,
+        condition: &SyntaxProposition,
         execution_route: Option<usize>,
     ) -> Result<bool, ClickError> {
         if !matches!(
@@ -3282,7 +3136,7 @@ impl<'a> Proof<'a> {
             .focused_outcome_data()
             .expect("a focused outcome judgment resolves its proof data");
         if let Some(position) = execution_route {
-            return data.branch_decisions.value_for_route(position, condition);
+            return data.branch_decisions.value_for_route(position);
         }
         let mut recorded_value = None;
         for decision in data.branch_decisions.iter() {
@@ -3299,19 +3153,29 @@ impl<'a> Proof<'a> {
         if let Some(value) = recorded_value {
             return Ok(value);
         }
-        let negative_surface = ClickProposition::Not(Box::new(condition.clone()));
+        self.decide_outcome_if_from_facts(condition)
+    }
+
+    /// A guard that refers to an outcome-local obtain must be lowered in
+    /// the current scope. An earlier decision with the same written names
+    /// may refer to different bindings.
+    pub(in crate::surface::proof) fn decide_outcome_if_from_facts(
+        &self,
+        condition: &SyntaxProposition,
+    ) -> Result<bool, ClickError> {
+        let negative_surface = SyntaxProposition::Not(Box::new(condition.clone()));
         let positive =
             self.lower_surface_proposition(condition, "post-execution `if` condition")?;
         let negative =
             self.lower_surface_proposition(&negative_surface, "post-execution `if` negation")?;
         let assumptions = self.facts().assumptions();
         let positive_holds = self.facts().contains(&positive)
-            || crate::surface::planning::proposition_search::holds_by_lookup_or_decision(
+            || crate::kernel::proof::fact_reasoning::holds_by_lookup_or_decision(
                 assumptions,
                 &positive,
             );
         let negative_holds = self.facts().contains(&negative)
-            || crate::surface::planning::proposition_search::holds_by_lookup_or_decision(
+            || crate::kernel::proof::fact_reasoning::holds_by_lookup_or_decision(
                 assumptions,
                 &negative,
             )
@@ -3336,7 +3200,7 @@ impl<'a> Proof<'a> {
     /// only selects source; the arm's tactics are checked on the path.
     pub(in crate::surface::proof) fn checked_outcome_cases_value(
         &self,
-        disjunction: &ClickProposition,
+        disjunction: &SyntaxProposition,
         execution_route: Option<usize>,
     ) -> Result<bool, ClickError> {
         if !matches!(
@@ -3349,7 +3213,7 @@ impl<'a> Proof<'a> {
             .focused_outcome_data()
             .expect("a focused outcome judgment resolves its proof data");
         if let Some(position) = execution_route {
-            return data.branch_decisions.value_for_route(position, disjunction);
+            return data.branch_decisions.value_for_route(position);
         }
         let (left, right) =
             crate::surface::split_case_disjunction(disjunction).ok_or_else(|| {
@@ -3368,7 +3232,7 @@ impl<'a> Proof<'a> {
         for (surface, value) in [(&left, true), (&right, false)] {
             let fact = self.lower_surface_proposition(surface, "post-execution `cases` case")?;
             if self.facts().contains(&fact)
-                || crate::surface::planning::proposition_search::holds_by_lookup_or_decision(
+                || crate::kernel::proof::fact_reasoning::holds_by_lookup_or_decision(
                     assumptions,
                     &fact,
                 )
@@ -3382,215 +3246,9 @@ impl<'a> Proof<'a> {
         )))
     }
 
-    /// Partitions checked outcomes along the explicitly written case tree
-    /// rooted at `split`, a deferred `if`, `cases` or `match`. Known
-    /// conditions select one arm; unknown conditions introduce checked
-    /// complementary facts and traverse only the corresponding subtrees.
-    /// Shared continuations are represented once in the source graph, and
-    /// each resulting leaf retains its own nested evidence and provenance.
-    pub(in crate::surface::proof) fn split_outcome_paths(
-        &self,
-        split: &DeferredPostExecutionTactic,
-    ) -> Result<Self, ClickError> {
-        self.require_execution_frontier("post-execution case split")?;
-        let ProofContext::Execution(context) = self.context.as_ref() else {
-            return Err(self.step_error("post-execution case split requires an execution proof"));
-        };
-        let mut execution = self.execution().cloned().ok_or_else(|| {
-            self.step_error("post-execution case split lost its execution frontier")
-        })?;
-        if !execution.core.frontier.is_at_function_exit() {
-            return Err(self.step_error("post-execution case split requires function exit"));
-        }
-        let checked = execution
-            .core
-            .frontier
-            .execution()
-            .cloned()
-            .ok_or_else(|| {
-                self.step_error("post-execution case split has no checked execution paths")
-            })?;
-        let pre_state = execution
-            .core
-            .frontier
-            .execution_start_state(&execution.core.state)
-            .clone();
-        let mut paths = Vec::with_capacity(checked.paths().len() * 2);
-        let mut outcome_provenance = Vec::with_capacity(checked.paths().len() * 2);
-        // The retained evidence traces fork with the candidates so they
-        // stay zipped for completion; each forked copy records its arm.
-        let mut evidence_plan = Vec::with_capacity(checked.paths().len());
-        let mut nodes = Vec::new();
-        let root = outcome_case_region(std::slice::from_ref(split), None, &mut nodes)
-            .ok_or_else(|| self.step_error("post-execution case split is not a case split"))?;
-        // Every path partitions its deferred matches with witnesses past
-        // those of the paths before it.
-        let next_variable = std::cell::Cell::new(self.state.locals().next_choice_variable);
-        let ambient_delta = execution
-            .presentation
-            .outcome_fact_root
-            .as_ref()
-            .and_then(|root| self.facts().introduced_since(root));
-        for (path_index, path) in checked.paths().iter().enumerate() {
-            check_verification_deadline()?;
-            let mut provenance = execution.provenance_for_outcome(path_index);
-            let retained = provenance
-                .checked_leaf_facts
-                .as_deref()
-                .filter(|(candidate, _, _)| candidate.shares_record_with(path))
-                .filter(|_| {
-                    execution
-                        .core
-                        .pending_loop_return_pure_facts(path_index)
-                        .is_none()
-                })
-                .zip(ambient_delta.as_ref())
-                .map(|((_, facts, holds_effects), delta)| {
-                    (
-                        delta.iter().fold(facts.clone(), |facts, fact| {
-                            facts.with_kernel_checked_fact(fact.clone())
-                        }),
-                        *holds_effects,
-                    )
-                });
-            if retained.is_none() {
-                provenance.checked_leaf_facts = None;
-            }
-            let CFunctionOutcome::Return { value, state } = path.outcome() else {
-                paths.push(path.clone());
-                outcome_provenance.push(provenance);
-                evidence_plan.push(OutcomeEvidenceFork::Keep);
-                continue;
-            };
-            // A checked leaf retains its query root. Only new case facts
-            // enter the push/pop buffer; legacy paths keep their full input.
-            let mut path_facts = if retained.is_some() {
-                Vec::new()
-            } else {
-                path.facts()
-                    .iter()
-                    .map(|fact| fact.proposition().clone())
-                    .collect::<Vec<_>>()
-            };
-            let base_len = path_facts.len();
-            let query = retained.clone().map(|(facts, _)| facts).unwrap_or_else(|| {
-                path_facts.iter().fold(self.facts().clone(), |facts, fact| {
-                    facts.with_kernel_checked_fact(fact.clone())
-                })
-            });
-            let snapshots = provenance.recorded_snapshots.clone();
-            let match_cases = |source: &ProofMatch, query: &ProofFacts, authority: &ProofFacts| {
-                let value = self.outcome_match_scrutinee(source, state, query, &snapshots)?;
-                let cases =
-                    self.outcome_match_cases(source, &value, authority, next_variable.get())?;
-                next_variable.set(cases.next_variable);
-                Ok(cases)
-            };
-            let fork = partition_outcome_cases(
-                &nodes,
-                Some(root),
-                self.facts(),
-                &query,
-                &mut path_facts,
-                provenance,
-                &|condition, facts| {
-                    let lowered = if retained.is_some() {
-                        let retained_query = facts.iter().fold(query.clone(), |query, fact| {
-                            query.with_kernel_checked_fact(fact.clone())
-                        });
-                        lower_outcome_proposition_with_recorded_snapshots(
-                            context.parameter_binding(),
-                            &pre_state,
-                            state,
-                            value,
-                            &retained_query,
-                            condition,
-                            context.spec_definitions,
-                            &snapshots,
-                        )
-                    } else {
-                        lower_outcome_proposition_with_recorded_snapshots(
-                            context.parameter_binding(),
-                            &pre_state,
-                            state,
-                            value,
-                            facts,
-                            condition,
-                            context.spec_definitions,
-                            &snapshots,
-                        )
-                    };
-                    lowered.map_err(|message| {
-                        self.step_error(format!(
-                            "post-execution case split could not lower its condition: {message}"
-                        ))
-                    })
-                },
-                &match_cases,
-                &mut |facts, mut provenance| {
-                    let additional = facts[base_len..]
-                        .iter()
-                        .cloned()
-                        .map(ExecutionPureFact::new)
-                        .collect::<ExecutionFacts>();
-                    let published =
-                        crate::kernel::c_function_execution_candidate_with_additional_facts(
-                            path,
-                            &additional,
-                        );
-                    if let Some((retained, holds_effects)) = &retained {
-                        let facts = facts[base_len..]
-                            .iter()
-                            .fold(retained.clone(), |facts, fact| {
-                                facts.with_kernel_checked_fact(fact.clone())
-                            });
-                        provenance.checked_leaf_facts =
-                            Some(Arc::new((published.clone(), facts, *holds_effects)));
-                    }
-                    paths.push(published);
-                    outcome_provenance.push(provenance);
-                },
-            )?;
-            evidence_plan.push(fork);
-        }
-        let candidates = crate::kernel::c_function_execution_candidates_from_retained_paths(
-            checked.state().clone(),
-            checked.function().clone(),
-            checked.arguments().to_vec(),
-            paths,
-        );
-        execution
-            .core
-            .fork_outcome_evidence(&evidence_plan)
-            .map_err(|message| self.step_error(format!("post-execution case split: {message}")))?;
-        execution.core.frontier.position = FrontierPosition::FunctionExit {
-            execution: candidates,
-        };
-        execution.presentation.outcome_provenance = outcome_provenance.into();
-        let transition = self.checked_execution_transition(
-            self.facts().clone(),
-            false,
-            execution,
-            Vec::new(),
-            Vec::new(),
-        );
-        let mut state = self.publish_checked_transition(transition)?;
-        if next_variable.get() > state.locals().next_choice_variable {
-            let mut locals = state.locals().clone();
-            locals.next_choice_variable = next_variable.get();
-            state = state.with_locals(locals);
-        }
-        Ok(Self {
-            site: self.site.clone(),
-            context: self.context.clone(),
-            state,
-            node: self.node.clone(),
-        })
-    }
-
     pub(in crate::surface::proof) fn post_execution_if_is_path_decided(
         &self,
-        condition: &ClickProposition,
+        condition: &SyntaxProposition,
         disjunction: bool,
     ) -> Result<bool, ClickError> {
         self.require_execution_frontier("post-execution `if`")?;
@@ -3615,11 +3273,11 @@ impl<'a> Proof<'a> {
         };
         for path_index in 0..checked.paths().len() {
             check_verification_deadline()?;
-            let provenance = execution.provenance_for_outcome(path_index);
+            let outcome_evidence = execution.evidence_for_outcome(path_index);
             // A `cases` arm records that its own disjunct holds.
             if let Some((left, right)) = &sides {
-                let holds = |surface: &ClickProposition| {
-                    provenance
+                let holds = |surface: &SyntaxProposition| {
+                    outcome_evidence
                         .branch_decisions
                         .value_for_key(surface, ExecutionBranchDecisions::key(surface))
                         .map(|value| value == Some(true))
@@ -3630,7 +3288,7 @@ impl<'a> Proof<'a> {
                 continue;
             }
             let mut recorded = None;
-            for decision in provenance.branch_decisions.iter() {
+            for decision in outcome_evidence.branch_decisions.iter() {
                 if &decision.condition != condition {
                     continue;
                 }
@@ -3660,72 +3318,31 @@ impl<'a> Proof<'a> {
         };
         let data = self.focused_outcome_data()?;
         let execution = self.focused_branch()?.state.execution.as_deref()?;
+        let fixed_state = FixedStateFrame {
+            at_exceptional_exit: data.core.is_exceptional,
+            ..FixedStateFrame::from_result(
+                context.old_reference_state(&execution.core.frontier, &execution.core.state),
+                &data.core.state,
+                (!data.core.is_exceptional)
+                    .then_some(FixedStateResult::Retained(&data.core.result)),
+                &data.recorded_states,
+            )
+        };
         Some(FixedStateOperationView {
-            claim_label: context.claim_label,
+            claim_label: context.claim_label.printed(),
             tactic_index: context.tactic_index,
             effect_facts: match effects {
                 OutcomeEffectContext::Path => data.core.effect_facts.as_ref(),
                 OutcomeEffectContext::Frontier => &execution.core.effect_facts,
             },
             parameter_binding: context.parameter_binding(),
-            fixed_state: FixedStateFrame::new(
-                context.old_reference_state(&execution.core.frontier, &execution.core.state),
-                &data.core.state,
-                Some(data.core.result.as_ref()),
-                &data.recorded_snapshots,
-            ),
+            fixed_state,
             surface_propositions: &data.surface_propositions,
-            spec_definitions: SpecDefinitions::new(
-                context.spec_definitions.predicates,
-                context.spec_definitions.functions,
-            ),
+            spec_definitions: context.spec_definitions.without_termination(),
             theorem_environment: context.theorem_environment,
             original_requirements: context.function_block.requires(),
             requirement_facts: FixedStateFacts::List(&context.constants.execution_start_facts),
         })
-    }
-
-    pub(super) fn apply_transport_using(
-        &self,
-        source: &ClickProposition,
-        target: &ClickProposition,
-        premises: &[ClickProposition],
-    ) -> Result<CheckedFocusedTransition, ClickError> {
-        match self.context.as_ref() {
-            ProofContext::FixedState(context) => self.apply_fixed_state_transport_using(
-                source,
-                target,
-                premises,
-                &FixedStateOperationView::from_fixed_state(context),
-            ),
-            // A focused branch function-outcome goal transports result-aware facts
-            // through the same fixed-state checker, reading its data from the goal.
-            ProofContext::Execution(_) if self.focused_outcome_data().is_some() => {
-                let view = self
-                    .outcome_fixed_state_view()
-                    .expect("a focused outcome judgment resolves its fixed-state view");
-                self.apply_fixed_state_transport_using(source, target, premises, &view)
-            }
-            // A nested `have` at an execution frontier is a proposition
-            // judgment borrowing that outcome's fixed-state environment. Keep
-            // goal-local binder substitutions (`intro` variables) on the
-            // fixed-state operation instead of routing through the outer execution
-            // transport, which has no proposition-goal bindings.
-            ProofContext::Execution(_) if self.goal().is_some() => {
-                let view = self
-                    .execution_proposition_fixed_state_view()
-                    .ok_or_else(|| {
-                        self.step_error(
-                            "`transport using` requires a fixed-state proposition proof",
-                        )
-                    })?;
-                self.apply_fixed_state_transport_using(source, target, premises, &view)
-            }
-            ProofContext::Execution(context) => {
-                self.apply_execution_transport_using(source, target, premises, context)
-            }
-            ProofContext::Pure(_) => self.apply_pure_transport_using(source, target, premises),
-        }
     }
 
     /// The surface spellings recorded for this context's kernel facts.
@@ -3745,60 +3362,27 @@ impl<'a> Proof<'a> {
         }
     }
 
-    /// The valid-byte-extent facts a stated range owes, over the count the
-    /// user wrote, in the one spelling Click's surface can state them.
-    ///
-    /// [`crate::kernel::memory_range_element_count_guards`] is the definition
-    /// and says this is the only form a user can write; these are the same two
-    /// conditions as propositions, so a diagnostic can both ask whether one is
-    /// available and print what to go and prove. The count of `a[s..e]` is
-    /// `e - s`, and for a range starting at `0` it is `e` itself, which is how
-    /// the kernel's own count form reads it.
-    pub(super) fn stated_range_extent_facts(
-        start: &ContractExpression,
-        end: &ContractExpression,
-        element_width: u32,
-    ) -> Vec<ClickProposition> {
-        let count = match start {
-            ContractExpression::IntegerLiteral(literal) if literal == "0" => end.clone(),
-            _ => ContractExpression::Subtract(Box::new(end.clone()), Box::new(start.clone())),
-        };
-        let numeral = |value: u32| ContractExpression::IntegerLiteral(std::format!("{value}"));
-        let less_equal =
-            |left: ContractExpression, right: ContractExpression| ClickProposition::Comparison {
-                left,
-                operator: ComparisonOperator::LessEqual,
-                right,
-            };
-        let mut facts = vec![less_equal(numeral(0), count.clone())];
-        if crate::kernel::element_count_limit_constrains_int32(element_width) {
-            facts.push(less_equal(
-                count,
-                numeral(crate::kernel::memory_range_element_count_limit(
-                    element_width,
-                )),
-            ));
-        }
-        facts
-    }
-
     /// Report the actual native checker result separately from source proof
-    /// construction. Search-stage failures are retained by the simp driver;
-    /// absence of a certificate is not evidence of a missing extent premise.
+    /// construction. Search-stage failures are retained by the solve driver;
+    /// absence of a certificate is not evidence of a missing span premise.
     pub(in crate::surface::proof) fn unproved_loadable_range_goal_reason(&self) -> Option<String> {
         let goal = self.surface_goal()?;
         loadable_surface_range_endpoints(goal)?;
         let target = describe_click_proposition(goal);
         let accepted = match self.goal()? {
-            Proposition::CMemoryLoadable {
+            Proposition::MemoryLoadable {
                 memory,
+                point,
                 base,
                 bytes,
                 wide: true,
-            } => self
-                .facts()
-                .assumptions()
-                .proves_native_memory_loadable(memory, base, bytes),
+                ..
+            } => self.facts().assumptions().proves_native_memory_loadable(
+                memory,
+                point,
+                base,
+                bytes.old_form(),
+            ),
             _ => {
                 return Some(format!(
                     "no checked source proof was constructed for `{target}`"
@@ -3807,305 +3391,33 @@ impl<'a> Proof<'a> {
         };
         Some(if accepted {
             format!(
-                "`{target}` is accepted by the kernel native view checker in the current proof context, but `simp` did not construct a checked source proof"
+                "`{target}` is accepted by the kernel native view checker in the current proof context, but `close()` did not construct a checked source proof"
             )
         } else {
             format!(
-                "the kernel native view checker did not establish `{target}` in the current proof context; `simp` did not construct a checked source proof"
+                "the kernel native view checker did not establish `{target}` in the current proof context; `close()` did not construct a checked source proof"
             )
         })
     }
+}
 
-    /// `transport(source, target) using { ... }` inside a pure theorem.
-    ///
-    /// A pure theorem has no C state, so everything the fixed-state checker
-    /// reads from one — `old(...)`, `at(...)`, recorded lowerings, certified
-    /// call and store effects, resource observations — has nothing to consult
-    /// here. What is left is the part of the rule that never mentioned a
-    /// state: every listed premise must be an exact available fact, the source
-    /// must follow from exactly those premises, and the target must follow
-    /// from the source under them. That last question is
-    /// [`certified_fact_transport_reaches`] with no landing memory, the same
-    /// function the fixed-state checker asks, so a pure theorem and a C proof
-    /// accept the same conclusions from the same facts — including the
-    /// memory-loadability decision, which both reach through the kernel's
-    /// atomic derivation.
-    pub(super) fn apply_pure_transport_using(
-        &self,
-        source: &ClickProposition,
-        target: &ClickProposition,
-        premises: &[ClickProposition],
-    ) -> Result<CheckedFocusedTransition, ClickError> {
-        let mut explicit_premises = Vec::new();
-        for surface_premise in premises {
-            let premise =
-                self.lower_cited_surface_proposition(surface_premise, "`transport using` premise")?;
-            if !self.facts().listed_premise_available(&premise, &[], true) {
-                return Err(self.step_error_with_requirement(
-                    "`transport using` requires an exact premise",
-                    None,
-                    Some(("required transport premise", Box::new(premise), None)),
-                ));
-            }
-            if !explicit_premises.contains(&premise) {
-                explicit_premises.push(premise);
-            }
-        }
-        let source = self.lower_cited_surface_proposition(source, "`transport` source")?;
-        let selected_assumptions =
-            crate::surface::verification::assumptions_from_propositions(&explicit_premises);
-        if !exact_fact_is_available(&source, &explicit_premises)
-            && !separation_bridged_fact_is_available(
-                &source,
-                &explicit_premises,
-                &selected_assumptions,
-                &[],
-            )
-            && selected_assumptions
-                .derive_atomic_proposition(&source)
-                .is_none()
-        {
-            return Err(self.step_error(format!(
-                "`transport using` requires a source derivable from its explicit facts: {}",
-                self.render_diagnostic_proposition(&source)
-            )));
-        }
-        let target = self.lower_cited_surface_proposition(target, "`transport` target")?;
-        let transport_assumptions = selected_assumptions.assume_proposition(source.clone());
-        if !self.facts().available_across_effects(&target, &[])
-            && !certified_fact_transport_reaches(&source, &target, None, &transport_assumptions)
-        {
-            return Err(self.step_error(format!(
-                "`transport using` target does not follow from the source fact and the listed premises\n  source: {}\n  target: {}",
-                self.render_diagnostic_proposition(&source),
-                self.render_diagnostic_proposition(&target)
-            )));
-        }
-        let mut facts = self.facts().clone();
-        let added_facts = if facts.contains(&target) {
-            Vec::new()
-        } else {
-            vec![target.clone()]
-        };
-        let checked_facts = vec![source, target.clone()];
-        facts = facts.with_kernel_checked_fact(target);
-        let complete = self.goal().is_some_and(|goal| facts.contains(goal));
-        Ok(self.checked_fact_transition(
-            self.state().locals().clone(),
-            facts,
-            complete,
-            added_facts,
-            checked_facts,
-        ))
+/// The value a completed execution returned, while its single return path
+/// is still unfocused: a step that runs the body to its `return` leaves the
+/// frontier at the function exit, and `result` names that path's value
+/// there, as it does once the outcome is focused. Several paths, or a throw,
+/// leave `result` unbound until a path is focused.
+pub(in crate::surface::proof) fn frontier_returned_value(
+    frontier: &ExecutionFrontier,
+) -> Option<&crate::kernel::StoredExecutionValue> {
+    let FrontierPosition::FunctionExit { execution } = &frontier.position else {
+        return None;
+    };
+    if execution.path_count() != 1 {
+        return None;
     }
-
-    fn attach_transport_check_error(&self, error: ClickError) -> ClickError {
-        if let Some(required) = error.unresolved_requirement() {
-            let (reason, label) = if required.context.as_deref() == Some("checked transport target")
-            {
-                (error.raw_summary(), "checked transport target")
-            } else {
-                (
-                    "`transport using` requires an exact premise",
-                    "required transport premise",
-                )
-            };
-            self.step_error_with_requirement(
-                reason,
-                None,
-                Some((label, Box::new(required.proposition.clone()), None)),
-            )
-        } else {
-            self.attach_step_diagnostic(error)
-        }
-    }
-
-    pub(super) fn apply_fixed_state_transport_using(
-        &self,
-        source: &ClickProposition,
-        target: &ClickProposition,
-        premises: &[ClickProposition],
-        view: &FixedStateOperationView<'_>,
-    ) -> Result<CheckedFocusedTransition, ClickError> {
-        let (source, target, premises) = if premises.is_empty() {
-            (source.clone(), target.clone(), premises.to_vec())
-        } else {
-            (
-                self.substitute_fixed_state_locals_in_proposition(source)?,
-                self.substitute_fixed_state_locals_in_proposition(target)?,
-                premises
-                    .iter()
-                    .map(|premise| self.substitute_fixed_state_locals_in_proposition(premise))
-                    .collect::<Result<Vec<_>, _>>()?,
-            )
-        };
-        let checked = check_fixed_state_fact_transport_using_facts(
-            &source,
-            &target,
-            &premises,
-            view.claim_label,
-            view.tactic_index,
-            self.facts(),
-            view.effect_facts,
-            view.parameter_binding,
-            view.fixed_state,
-            view.surface_propositions,
-            view.spec_definitions,
-        )
-        .map_err(|error| self.attach_transport_check_error(error))?;
-        let mut facts = self.facts().clone();
-        let added_facts = if facts.contains(&checked.target) {
-            Vec::new()
-        } else {
-            vec![checked.target.clone()]
-        };
-        let checked_facts = vec![checked.source, checked.target.clone()];
-        facts = facts.with_kernel_checked_fact(checked.target);
-        // A focused branch outcome goal records the checker-owned source and target
-        // lowerings atomically with its fact successor; the drain no longer
-        // has to re-record them into a caller-owned map for this path.
-        if let Some(Obligation::FunctionOutcome(goal)) = self.focused_obligation() {
-            let mut updated = goal.clone();
-            let mut data = (*updated.data).clone();
-            data.surface_propositions
-                .record_lowering(&source, &checked_facts[0])?;
-            data.surface_propositions
-                .record_lowering(&target, &checked_facts[1])?;
-            updated.data = Arc::new(data);
-            let branch_state = &self.focused_branch().expect("focused branch exists").state;
-            // The transport above already established this exact target.
-            // Retain its proposition judgment under the pre-transport facts,
-            // as a completed `have` does, so subsequent return folds consume
-            // the derivation rather than treating its conclusion as a new
-            // ambient assumption. Close the operation directly from its
-            // completed transport judgment.
-            let transport_root = KernelProofObject::root(
-                self.state().locals().clone(),
-                OpenBranch::surface_proposition_at_outcome(
-                    branch_state.clone(),
-                    goal.data.clone(),
-                    checked_facts[1].clone(),
-                    target.clone(),
-                ),
-            );
-            let completion = transport_root
-                .publish_checked_result(self.state().locals().clone(), None, Vec::new(), Vec::new())
-                .map_err(|_| self.step_error("checked transport lost its proposition judgment"))?
-                .completed_proposition()
-                .ok_or_else(|| {
-                    self.step_error("checked transport did not close its proposition")
-                })?;
-            let mut execution = branch_state
-                .execution
-                .as_ref()
-                .ok_or_else(|| self.step_error("return transport lost its execution evidence"))?
-                .as_ref()
-                .clone();
-            execution
-                .core
-                .record_return_proposition(goal.path_index, completion, self.facts())
-                .map_err(|message| self.step_error(message))?;
-            let state = BranchState {
-                facts,
-                unfolded_predicates: branch_state.unfolded_predicates.clone(),
-                execution: Some(Arc::new(execution)),
-            };
-            return Ok(CheckedFocusedTransition::replacing(
-                self.state().locals().clone(),
-                Some(OpenBranch::function_outcome(updated, state)),
-                added_facts,
-                checked_facts,
-            ));
-        }
-        let complete = self.goal().is_some_and(|goal| facts.contains(goal));
-        let mut locals = self.state().locals().clone();
-        if matches!(self.context.as_ref(), ProofContext::FixedState(_))
-            || self.focused_outcome_data().is_some()
-        {
-            let mut spelled = locals.checked_lowerings.clone();
-            if spelled.record_lowering(&source, &checked_facts[0]).is_ok()
-                && spelled.record_lowering(&target, &checked_facts[1]).is_ok()
-            {
-                locals.checked_lowerings = spelled;
-            }
-        }
-        Ok(self.checked_fact_transition(locals, facts, complete, added_facts, checked_facts))
-    }
-
-    pub(super) fn apply_execution_transport_using(
-        &self,
-        source: &ClickProposition,
-        target: &ClickProposition,
-        premises: &[ClickProposition],
-        context: &ExecutionProofContext<'a>,
-    ) -> Result<CheckedFocusedTransition, ClickError> {
-        // Resolve only the named operands, as other proposition operations
-        // do. Model-match pointers are proof bindings, not C local names.
-        let source = self.substitute_fixed_state_locals_in_proposition(source)?;
-        let target = self.substitute_fixed_state_locals_in_proposition(target)?;
-        let premises = premises
-            .iter()
-            .map(|premise| self.substitute_fixed_state_locals_in_proposition(premise))
-            .collect::<Result<Vec<_>, _>>()?;
-        // A nested proposition proof stated at this frontier may transport
-        // facts as well; the successor below preserves the goal's kind.
-        let mut execution = self
-            .execution()
-            .cloned()
-            .ok_or_else(|| self.step_error("execution-frontier proof lost its semantic state"))?;
-        let proof_facts = self.facts();
-        execution
-            .core
-            .register_current_call_views(proof_facts.assumptions());
-        let checked_call_events = execution.core.checked_call_events();
-        let _checked_call_event_scope =
-            crate::kernel::CheckedCallEventScope::start_registering_views(&checked_call_events);
-        let pre_state = context
-            .old_reference_state(&execution.core.frontier, &execution.core.state)
-            .clone();
-        let checked = check_fixed_state_fact_transport_using_facts(
-            &source,
-            &target,
-            &premises,
-            context.claim_label,
-            context.tactic_index,
-            self.facts(),
-            &execution.core.effect_facts,
-            context.parameter_binding(),
-            FixedStateFrame::new(
-                &pre_state,
-                &execution.core.state,
-                None,
-                &execution.presentation.recorded_snapshots,
-            ),
-            &execution.presentation.surface_propositions,
-            context.spec_definitions,
-        )
-        .map_err(|error| self.attach_transport_check_error(error))?;
-        execution
-            .presentation
-            .surface_propositions
-            .record_lowering(&source, &checked.source)?;
-        execution
-            .presentation
-            .surface_propositions
-            .record_lowering(&target, &checked.target)?;
-        let mut facts = self.facts().clone();
-        let added_facts = if facts.contains(&checked.target) {
-            Vec::new()
-        } else {
-            vec![checked.target.clone()]
-        };
-        let checked_facts = vec![checked.source, checked.target.clone()];
-        facts = facts.with_kernel_checked_fact(checked.target);
-        let complete = self.goal().is_some_and(|goal| facts.contains(goal));
-        Ok(self.checked_execution_transition(
-            facts,
-            complete,
-            execution,
-            added_facts,
-            checked_facts,
-        ))
+    match execution.candidate_at(0)?.outcome() {
+        FunctionOutcome::Return { value, .. } => Some(value),
+        _ => None,
     }
 }
 
@@ -4115,42 +3427,31 @@ mod outcome_case_tests {
 
     #[test]
     fn repeated_execution_decisions_keep_exact_routes_with_logarithmic_lookup() {
-        let condition = ClickProposition::PredicateCall {
+        let condition = SyntaxProposition::PredicateCall {
             name: "repeated_guard".to_string(),
-            arguments: Vec::new(),
-        };
-        let wrong = ClickProposition::PredicateCall {
-            name: "other_guard".to_string(),
             arguments: Vec::new(),
         };
         for size in [8usize, 32, 128, 512] {
             let mut decisions = ExecutionBranchDecisions::default();
             for position in 0..size {
                 decisions.push(ExecutionBranchDecision {
+                    disjunction_arm: None,
                     fingerprint: std::sync::OnceLock::new(),
                     condition: condition.clone(),
                     value: position % 2 == 0,
                 });
-                decisions.record_route(
-                    position,
-                    Arc::new(ExecutionBranchDecision {
-                        fingerprint: std::sync::OnceLock::new(),
-                        condition: condition.clone(),
-                        value: position % 2 == 0,
-                    }),
-                );
+                decisions.record_route(position, position % 2 == 0);
             }
             let mut comparisons = 0;
             for position in 0..size {
                 assert_eq!(
-                    decisions.value_for_route(position, &condition).unwrap(),
+                    decisions.value_for_route(position).unwrap(),
                     position % 2 == 0
                 );
                 comparisons += decisions.by_route.lookup_comparisons(&position);
             }
             assert!(comparisons <= size * (2 * size.ilog2() as usize + 1));
-            assert!(decisions.value_for_route(size, &condition).is_err());
-            assert!(decisions.value_for_route(0, &wrong).is_err());
+            assert!(decisions.value_for_route(size).is_err());
             assert!(
                 decisions.value(&condition).is_err(),
                 "an unspecified occurrence stays ambiguous"
@@ -4160,11 +3461,11 @@ mod outcome_case_tests {
 
     #[test]
     fn branch_decision_fingerprint_collisions_do_not_select_an_unrelated_case() {
-        let selected = ClickProposition::PredicateCall {
+        let selected = SyntaxProposition::PredicateCall {
             name: "selected".to_string(),
             arguments: Vec::new(),
         };
-        let unrelated = ClickProposition::PredicateCall {
+        let unrelated = SyntaxProposition::PredicateCall {
             name: "unrelated".to_string(),
             arguments: Vec::new(),
         };
@@ -4175,16 +3476,19 @@ mod outcome_case_tests {
             ExecutionBranchDecisions::key(&selected),
             vec![
                 Arc::new(ExecutionBranchDecision {
+                    disjunction_arm: None,
                     fingerprint: std::sync::OnceLock::new(),
                     condition: unrelated.clone(),
                     value: false,
                 }),
                 Arc::new(ExecutionBranchDecision {
+                    disjunction_arm: None,
                     fingerprint: std::sync::OnceLock::new(),
                     condition: unrelated,
                     value: true,
                 }),
                 Arc::new(ExecutionBranchDecision {
+                    disjunction_arm: None,
                     fingerprint: std::sync::OnceLock::new(),
                     condition: selected.clone(),
                     value: true,
@@ -4198,7 +3502,7 @@ mod outcome_case_tests {
     fn nested_case_partition_work_visits_only_reached_nodes() {
         for size in [4, 8, 16, 32] {
             let conditions = (0..size)
-                .map(|index| ClickProposition::PredicateCall {
+                .map(|index| SyntaxProposition::PredicateCall {
                     name: format!("case_{index}"),
                     arguments: Vec::new(),
                 })
@@ -4208,6 +3512,9 @@ mod outcome_case_tests {
                 .enumerate()
                 .map(|(index, condition)| {
                     OutcomeNode::Case(OutcomeCase {
+                        scope: None,
+                        lexical_bindings: None,
+                        occurrence: index,
                         fingerprint: ExecutionBranchDecisions::key(condition),
                         condition,
                         disjunction: false,
@@ -4226,26 +3533,29 @@ mod outcome_case_tests {
             let visits = std::cell::Cell::new(0);
             let mut leaves = 0;
             let mut facts = Vec::new();
-            let root = ProofFacts::default();
+            let root = PureFactStore::default();
             partition_outcome_cases(
                 &nodes,
                 Some(0),
                 &root,
                 &root,
                 &mut facts,
-                OutcomeProvenance {
+                OutcomeEvidence {
+                    terminal_statement_case: None,
                     checked_leaf_facts: None,
                     loop_return: None,
                     call_routes: Vec::new(),
                     branch_decisions: ExecutionBranchDecisions::default(),
                     match_arms: PersistentMap::default(),
+                    case_obligations: PersistentMap::default(),
+                    checked_haves: PersistentMap::default(),
                     surface_propositions: SurfacePropositionMap::default(),
-                    recorded_snapshots: RecordedSnapshots::default(),
+                    recorded_states: RecordedStates::default(),
                     generated_load_bindings: PersistentMap::default(),
                 },
-                &|condition, _| {
+                &|condition, _, _| {
                     visits.set(visits.get() + 1);
-                    let ClickProposition::PredicateCall { name, .. } = condition else {
+                    let SyntaxProposition::PredicateCall { name, .. } = condition else {
                         unreachable!()
                     };
                     Ok(Proposition::Predicate {
@@ -4253,7 +3563,8 @@ mod outcome_case_tests {
                         arguments: Vec::new(),
                     })
                 },
-                &|_, _, _| unreachable!("the graph has no match"),
+                &|_, _, _, _| unreachable!("the graph has no match"),
+                &|_, _, _, _, _| unreachable!("the graph has no proposition obligations"),
                 &mut |_, _| leaves += 1,
             )
             .unwrap();
@@ -4277,9 +3588,9 @@ mod outcome_case_tests {
 
 /// The written endpoints of a `loadable(base[start..end])` surface segment.
 fn loadable_surface_range_endpoints(
-    proposition: &ClickProposition,
-) -> Option<(ContractExpression, ContractExpression)> {
-    let ClickProposition::Loadable { segment } = proposition else {
+    proposition: &SyntaxProposition,
+) -> Option<(SyntaxTerm, SyntaxTerm)> {
+    let SyntaxProposition::Loadable { segment } = proposition else {
         return None;
     };
     segment
@@ -4287,17 +3598,5 @@ fn loadable_surface_range_endpoints(
         .map(|(_, start, end)| (start.clone(), end.clone()))
 }
 
-/// Whether a proof-local binding is the symbolic value `choose` introduced
-/// for `variable`: a machine integer of any width, or a pointer offset.
-fn binding_names_chosen_variable(binding: &ContractExpression, variable: Variable) -> bool {
-    match binding {
-        ContractExpression::CFragment(CExpression::Value(CValue::Pointer(pointer))) => {
-            pointer.pointer().offset == PointerOffsetTerm::Variable(variable)
-        }
-        ContractExpression::CFragment(CExpression::Value(value)) => {
-            crate::kernel::MachineIntegerType::from_c_type(value.c_type())
-                .is_some_and(|integer| *value == integer.symbolic_value(variable))
-        }
-        _ => false,
-    }
-}
+#[path = "../driver/outcome_cases.rs"]
+mod outcome_cases_driver;

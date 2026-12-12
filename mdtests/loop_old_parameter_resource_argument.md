@@ -39,22 +39,21 @@ void advance(int32* rb, int32* stop) {
         decreases remaining(rb, stop);
         owns cell: Cell(old(rb));
         invariant cell.value == old(cell.value);
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             have remaining(rb, stop) == 1 by {
-                unfold(remaining(rb, stop));
-                normalize() using { address(rb) != address(stop); };
+                reveal(remaining(rb, stop));
+                rewrite(remaining(rb, stop), if address(rb) == address(stop) { 0 } else { 1 });
+                deduce(address(rb) != address(stop));
             }
             step();
             have remaining(rb, stop) == 0 by {
-                unfold(remaining(rb, stop));
-                normalize() using { address(rb) == address(stop); };
+                reveal(remaining(rb, stop));
+                rewrite(remaining(rb, stop), if address(rb) == address(stop) { 0 } else { 1 });
+                deduce(address(rb) == address(stop));
             }
-            close_invariants();
         }
     }
-    execute();
-    simp();
 }
 void change_index(int32* p, int32 index) {
     requires index >= 0;
@@ -66,11 +65,9 @@ void change_index(int32* p, int32 index) {
         owns cell: IndexedCell(p, old(index));
         invariant index >= 0;
         invariant cell.value == old(cell.value);
-        initialize by simp();
-        preserve by { step(); close_invariants(); }
+        initialize by close();
+        maintain by { step(); }
     }
-    execute();
-    simp();
 }
 ```
 ```expect

@@ -32,10 +32,7 @@ runtime "modeled-pthread";
 verifying "modeled_pthread_disjoint_pending_store.c";
 
 void *worker(void *p) {
-    owns ((struct cell *)p)->value;
-} by {
-    execute();
-    simp();
+    owns (p as (struct cell *))->value;
 }
 
 int32 run(struct cell *job, struct cell *unrelated) {
@@ -48,13 +45,17 @@ int32 run(struct cell *job, struct cell *unrelated) {
     step();
     step();
     step();
+    step();
     branch {
-        step();
-        simp();
-    } else {}
+        true => {
+            step();
+            close();
+        }
+        false => {}
+    }
     step();
     step();
-    simp();
+    close();
 }
 ```
 

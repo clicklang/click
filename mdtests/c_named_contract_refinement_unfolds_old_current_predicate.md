@@ -1,6 +1,6 @@
 # Contract refinement unfolds a predicate over entry and current memory
 
-Predicate arguments retain the shared function-entry and post-call snapshots
+Predicate arguments retain the shared function-entry and post-call states
 used by callback refinement. Opening the predicate therefore exposes the same
 `old` and current cell values as the concrete callback guarantee.
 
@@ -27,16 +27,13 @@ void increment_cell(int32* cell) {
     requires cell[0] < 1000;
     owns cell[0..1];
     ensures cell[0] == old(cell[0]) + 1;
-} by {
-    execute();
-    simp();
 }
 
 theorem increment_cell_makes_progress() {
     ensures MakesProgress(&increment_cell) by {
-        unfold(MakesProgress);
-        unfold(Increased);
-        simp();
+        reveal(MakesProgress(&increment_cell));
+        reveal(Increased(old(cell[0]), cell[0]));
+        close();
     }
 }
 ```

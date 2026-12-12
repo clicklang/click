@@ -50,7 +50,7 @@ A pure function can return a pointer, including one selected from a model:
 function identity(p: int32*) -> int32* { p }
 ```
 
-The result stays opaque until `unfold(identity(p))` establishes its defining
+The result stays opaque until `reveal(identity(p))` establishes its defining
 equation. It retains its pointer type and arguments, and equality rewriting
 can enter nested calls. Returning a pointer grants no ownership of the memory
 it names and does not make it distinct from other pointers.
@@ -80,7 +80,7 @@ Use functions for reusable computed values. Use predicates for reusable facts.
 When a pure Click function takes `p: int32[]` or `p: uint8[]`, the parameter is a
 specification-level array ref. It contains:
 
-- a memory snapshot,
+- the memory its reads are taken in,
 - a pointer,
 - and an element type.
 
@@ -100,7 +100,7 @@ at the same pointer.
 A body may name its parameters, its own `let`, fold and quantifier bindings,
 and other pure functions. It may not read a C object by name: a file-scope
 variable such as `counter`, or any object by its qualified `unit::counter`
-spelling, is refused:
+form, is refused:
 
 <!-- verified-example: mdtests/a_pure_function_reading_a_global_by_name_is_refused.md -->
 ```click
@@ -110,7 +110,7 @@ function read_counter(x: int32) -> int32 {
 ```
 
 An application is a term over its argument values, and the only memory it
-carries is the snapshot inside an array-ref argument. A body that read
+carries is the memory inside an array-ref argument. A body that read
 `counter` directly would make `read_counter(0)` one term before and after a
 store to `counter`, so a `requires` fact about it would prove a false
 `ensures`. Pass the value in instead; the application then says which value it
@@ -128,9 +128,6 @@ int32 bump() {
     requires read_counter(counter, 0) == 5;
     ensures counter == 6;
     ensures read_counter(old(counter), 0) == 5;
-} by {
-    execute();
-    simp();
 }
 ```
 
@@ -183,7 +180,7 @@ bound by that arm:
 
 <!-- verified-example: mdtests/algebraic_structural_recursion.md -->
 ```click
-function example_list_length(xs: TestList<int32>) -> int32
+function example_list_length(xs: TestList<int32>) -> Integer
     decreases xs
 {
     match xs {
@@ -205,7 +202,7 @@ the measure minus a positive constant (or as a smaller nonnegative constant)
 under an explicit comparison guard. Lexicographic measures and recursive
 array summaries are not yet supported.
 
-All calls remain symbolic logical applications. An explicit `unfold` exposes
+All calls remain symbolic logical applications. An explicit `reveal` exposes
 one defining equation and preserves the next unknown-depth call as an opaque
 pure-function application, even when the selected call has constructor or
 constant arguments. The same application is structurally equal to itself, but
@@ -222,33 +219,45 @@ pure theorem when the proof needs the result at a smaller argument:
 theorem countdown_is_zero(n: int32) {
     requires n >= 0;
     ensures countdown(n) == 0 by {
-        induct(n) as ih;
+        let ih = induct(n);
         if n <= 0 {
-            unfold(countdown(n));
-            normalize() using { n <= 0; };
+            reveal(countdown(n));
+            rewrite(countdown(n), if n <= 0 { 0 } else { countdown(n - 1) });
+            deduce(n <= 0);
         } else {
+            have 0 <= to_integer(n - 1);
+            have to_integer(n - 1) < to_integer(n);
             apply(ih(n - 1));
-            unfold(countdown(n));
-            rewrite(countdown(n - 1) == 0);
-            normalize();
+            reveal(countdown(n));
+            rewrite(countdown(n), if n <= 0 { 0 } else { countdown(n - 1) });
+            rewrite(countdown(n - 1), 0);
+            close();
         }
     }
 }
 ```
 
 Pure conditional expressions remain symbolic during lowering, even when a
-branch condition is available. Here `normalize() using { n <= 0; }` explicitly
-checks the base-case reduction.
+branch condition is available. Here `deduce(n <= 0)` proves
+the base case from the branch condition. The two `have`s state the hypothesis's
+obligations at `n - 1` before `apply(ih(n - 1))` looks them up. They compare
+`to_integer(n - 1)`, the `int32` value the hypothesis is instantiated at, not
+the `Integer` difference that `0 <= n - 1` would state.
 
-`induct(n) as ih` is a simple tactic. It requires the current
+Click cannot yet represent a specification conditional that selects between
+distinct pointer values with a symbolic guard. A comparison such as
+`(if flag == 0 { p } else { q }) != 0` can be written as
+`(flag == 0 and p != 0) or (flag != 0 and q != 0)`.
+
+`let ih = induct(n)` is a simple tactic. It requires the current
 facts to prove `n >= 0`. Within the rest of that theorem proof, `ih(m)` states
 the same goal at any proved nonnegative `m < n`. The application also requires
 the theorem's declared requirements with `n` replaced by `m`; Click never
 drops a domain condition merely because it is doing induction.
 
-Bare `apply(ih(m))` is smart because it plans explicit proofs of those fixed
-obligations. Expansion ends in `apply(ih(m)) using { ... }`, the simple form
-that checks exactly the listed obligations without searching.
+`apply(ih(m))` checks those obligations against facts in scope. Establish a
+missing one with `have` before the application. Expansion keeps the same
+application.
 
 The measure form's induction variable must be an `int32` or `uint64` theorem parameter. It
 quantifies that one variable, so other theorem parameters remain fixed and
@@ -264,12 +273,16 @@ Fixed mathematical `Integer` parameters and requirements on them retain the
 theorem's Integer bindings in the induction hypothesis. See
 [`scalar_induction_keeps_fixed_integer_parameters.md`](https://github.com/clicklang/click/blob/master/mdtests/scalar_induction_keeps_fixed_integer_parameters.md).
 
-For a recursive algebraic parameter, constructor-branching `induct` combines
-exhaustive case analysis with structural induction:
+For a recursive algebraic parameter, introduce the structural induction
+hypothesis with `let ih = induct(xs);` and prove the constructor cases with
+`match xs`. Helpers may precede the declaration, separate it from the match,
+or continue the proof after the match. The match can also be inside a `have`
+proof, while the declaration still targets the original theorem goal:
 
 <!-- verified-example: mdtests/algebraic_structural_induction.md -->
 ```click
-induct(xs) as ih {
+let ih = induct(xs);
+match xs {
     List::Nil => {
         // base case
     }
@@ -315,23 +328,23 @@ proof writes `ih(up, HeapTree::Node(parent, value, a, sibling),
 HeapTree::Node(parent, value, b, sibling))`.
 
 Expression-level `match` remains symbolic and does not itself split a proof or
-introduce proof-scope names. Only the explicit constructor-branching induction
-form performs proof case analysis.
+introduce proof-scope names. A proof-level `match` performs case analysis; after an induction declaration,
+its immediate recursive fields also admit applications of the hypothesis.
 
-`unfold(function(args))` explicitly exposes one symbolic defining equation.
-A recursive call produced by that layer stays opaque. Neither `simp` nor
+`reveal(function(args))` adds one symbolic defining equation. Use `rewrite`
+when the proof needs to substitute that equation into its goal.
+A recursive call produced by that layer stays opaque. Neither `close()` nor
 repeated evaluation silently starts induction or unfolds to a depth limit.
 Pure theorem induction is also unrelated to a C function's optional
 termination evidence: it proves a proposition about specification values, not
 that a C call returns.
 
-### Peeling a fold-bodied function over a symbolic range
+### Applying fold laws over a symbolic range
 
-A function whose body is exactly a range fold is the usual way to summarize an
-array range, and for those the raw defining equation is rarely the layer a
-proof wants: it replaces the call with a fold nobody can then reason about
-without retyping it. `peel(function(args)) using { ... }` opens a different
-layer — the range-fold law the listed guards select, stated over the call:
+A function whose body is a range fold can summarize an array range.
+Choose the law explicitly with `apply`. The empty law takes the whole
+range, and the append law takes the prefix to extend by one element.
+Any remaining law guards are ordinary theorem obligations.
 
 <!-- verified-example: mdtests/unfold_fold_function_empty_range.md -->
 ```click
@@ -342,8 +355,10 @@ function icount(p: int32[], lo: int32, hi: int32, x: int32) -> Integer {
 }
 ```
 
-With `hi <= lo` listed, the step opens `icount(p, lo, hi, x) == 0`. With
-`lo <= hi - 1` and `hi - 1 < 2147483647` listed, it opens
+With `hi <= lo` established, `apply(integer_range_fold_empty(icount(p, lo, hi, x)))`
+gives `icount(p, lo, hi, x) == 0`. With `lo <= hi - 1` and
+`hi - 1 < 2147483647` established,
+`apply(integer_range_fold_append(icount(p, lo, hi - 1, x)))` gives
 `icount(p, lo, hi, x) == icount(p, lo, hi - 1, x) + <the cell at hi - 1>`. Both
 sides of that equation are the same function, so the shorter range is the term
 an induction hypothesis already speaks about, and a range property follows by

@@ -66,18 +66,21 @@ int32 service_step(struct service* owner) {
         fact separate(memory(*owner), memory(owner->cell[0..1]));
         owns *owner;
         owns owner->cell[0..1];
-    } then {
-        step();
-        have owner->cell == old(owner->cell) by auto();
-    } else {
-        step();
-        have owner->cell == old(owner->cell) by auto();
+    } {
+        true => {
+            step();
+            have owner->cell == old(owner->cell);
+        }
+        false => {
+            step();
+            have owner->cell == old(owner->cell);
+        }
     }
     step();
     fold(service(owner));
     observe(service(owner));
     step();
-    simp();
+    close();
 }
 
 int32 service_run(struct service* owner) diverges {
@@ -87,13 +90,12 @@ int32 service_run(struct service* owner) diverges {
     loop diverges {
         invariant 0 <= owner->phase;
         invariant owner->phase <= 1;
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             step();
-            close_invariants();
         }
     }
-    simp();
+    close();
 }
 ```
 

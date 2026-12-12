@@ -3,12 +3,12 @@
 ```click
 theorem integer_exists_witness_false(x: Integer) {
     ensures exists (z: Integer) { z == 0 } by {
-        witness { z: x };
-        normalize();
+        witness(x);
+        close();
     }
 }
 ```
 
 ```expect
-fail: normalize
+fail: could not establish `x == 0`
 ```

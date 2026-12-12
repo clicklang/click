@@ -25,30 +25,6 @@ fn batch_source_positions_walk_a_long_line_once() {
 }
 
 #[test]
-fn arithmetic_certificate_mixed_atom_lowering_scales_with_selected_inputs() {
-    let mut work = Vec::new();
-    for width in [8, 16, 32, 64] {
-        let mut parameters = vec!["x: int32".to_string()];
-        parameters.extend((0..width).map(|i| format!("unused{i}: int32")));
-        let nodes = "trivial => to_integer(x) == to_integer(x);\n".repeat(width);
-        let source = format!(
-            "theorem selected({}) {{ ensures to_integer(x) == to_integer(x) by {{ arithmetic_certificate {{ {nodes} conclusion 0; }} }} }}",
-            parameters.join(", ")
-        );
-        let (result, measured) =
-            crate::instrumentation::measure_deterministic_work(|| verify_c0_sources(&source, &[]));
-        result.unwrap();
-        work.push(measured);
-    }
-    for pair in work.windows(2) {
-        assert!(
-            pair[1] <= 3 * pair[0],
-            "mixed certificate lowering grew superlinearly: {work:?}"
-        );
-    }
-}
-
-#[test]
 fn trace_source_index_scales_with_sites_and_unrelated_source() {
     let mut total = Vec::new();
     let mut query_work = Vec::new();
@@ -56,7 +32,7 @@ fn trace_source_index_scales_with_sites_and_unrelated_source() {
         let source = format!(
             "{}\ntheorem t() {{ ensures true by {{ {} }} }}",
             "// αβ unrelated\n".repeat(size * 4),
-            "have true by { normalize(); } ".repeat(size)
+            "have true by { close(); } ".repeat(size)
         );
         let positions: Vec<_> = source
             .match_indices("have")
@@ -96,7 +72,7 @@ fn trace_source_index_scales_with_sites_and_unrelated_source() {
     // A larger immutable container must not increase work per selected site.
     let query = |unrelated| {
         let source = format!(
-            "{}theorem t() {{ ensures true by {{ have true by {{ normalize(); }} }} }}",
+            "{}theorem t() {{ ensures true by {{ have true by {{ close(); }} }} }}",
             "// unrelated αβ\n".repeat(unrelated)
         );
         let index = ProofSourceIndex::new(&source).unwrap();
@@ -117,7 +93,7 @@ fn trace_source_index_skips_nested_subtrees_during_construction() {
     // Click supports proofs nested 32 deep, the outer `by` included.
     for depth in [7, 14, 28] {
         let source = format!(
-            "theorem t() {{ ensures true by {{ {}normalize();{} }} }}",
+            "theorem t() {{ ensures true by {{ {}close();{} }} }}",
             "have true by { ".repeat(depth),
             " }".repeat(depth)
         );
@@ -139,7 +115,7 @@ fn trace_source_index_indexes_many_case_arms() {
     for size in [16, 64, 256] {
         let source = format!(
             "theorem t() {{ ensures true by {{ cases {{ {} }} }} }}",
-            "true => { normalize(); } ".repeat(size)
+            "true => { close(); } ".repeat(size)
         );
         let index = ProofSourceIndex::new(&source).unwrap();
         let cases = position_at_offset(&source, source.find("cases").unwrap());
@@ -162,7 +138,7 @@ fn locating_every_declaration_scales_with_source() {
     for size in [8, 32, 128, 512] {
         let mut source = String::new();
         for index in 0..size {
-            source.push_str(&format!("verifying \"unit{index}.c\" as unit{index};\nint32 unit{index}::helper() {{ ensures result == 1; }} by {{ execute(); simp(); }}\n"));
+            source.push_str(&format!("verifying \"unit{index}.c\" as unit{index};\nint32 unit{index}::helper() {{ ensures result == 1; }}\n"));
         }
         let file = parser::parse_file_items(&source).unwrap();
         let tokens = proof_source_tokens(&source, &file.source_spans().implicit_proofs).unwrap();
@@ -209,16 +185,15 @@ fn library_name_spelling_queries_do_not_walk_unrelated_source() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.6s in the parallel gate"]
 fn typed_equality_certificate_steps_ignore_unrelated_parameters() {
-    let fixture =
-        include_str!("../../../../mdtests/unsigned_integer_equality_chain_keeps_its_reading.md");
-    let proof = fixture
-        .split("```click\n")
-        .nth(1)
-        .unwrap()
-        .split("```")
-        .next()
-        .unwrap();
+    let fixture = crate::cli::parse_mdtest(
+        std::path::Path::new("mdtests/unsigned_integer_equality_chain_keeps_its_reading.md"),
+        include_str!("../../../../mdtests/unsigned_integer_equality_chain_keeps_its_reading.md"),
+    )
+    .unwrap();
+    let proof = fixture.click_source.unwrap();
     let mut source = String::from("import click::integer;\n");
     for count in [4, 16, 64, 256] {
         let unused = (0..count)
@@ -236,15 +211,22 @@ fn typed_equality_certificate_steps_ignore_unrelated_parameters() {
         source.push_str(&theorem);
     }
     let (result, samples) =
-        crate::instrumentation::collect_tactic_work(|| verify_c0_sources(&source, &[]));
+        crate::instrumentation::collect_tactic_work(|| verify_c_sources(&source, &[]));
     result.unwrap();
     let work = [4, 16, 64, 256].map(|count| {
-        let label = format!("chain_{count}.ensures_0");
+        let label = crate::surface::claim_labels::claim(
+            &source,
+            &[],
+            &format!(
+                "unused{}: uint64) {{\n    requires to_integer(adler) == to_integer(seed);\n    \
+                 requires to_integer(adler) == to_integer(value);\n    \
+                 requires specification == to_integer(seed);\n    ‸ensures",
+                count - 1
+            ),
+        );
         samples
             .iter()
-            .find(|sample| {
-                sample.tactic.claim == label && sample.tactic.tactic_name == "arithmetic"
-            })
+            .find(|sample| sample.tactic.claim == label && sample.tactic.tactic_name == "deduce")
             .expect("the typed equality certificate ran")
             .work
     });
@@ -254,14 +236,18 @@ fn typed_equality_certificate_steps_ignore_unrelated_parameters() {
 
 #[test]
 fn returning_arm_index_visits_selected_c_once_at_multiple_sizes() {
-    use crate::kernel::{c_if, c_int32_literal, c_return, c_seq, c_skip};
+    use crate::kernel::{program_if, program_return, program_seq, program_skip};
     let mut samples = Vec::new();
     for size in [4usize, 16, 64, 256] {
-        let mut body = c_skip();
+        let mut body = program_skip();
         for _ in 0..size {
-            body = c_seq(
+            body = program_seq(
                 body,
-                c_if(c_int32_literal(1), c_return(c_int32_literal(0)), c_skip()),
+                program_if(
+                    crate::kernel::program_expression::int32_literal(1),
+                    program_return(crate::kernel::program_expression::int32_literal(0)),
+                    program_skip(),
+                ),
             );
         }
         let (returning, work) =

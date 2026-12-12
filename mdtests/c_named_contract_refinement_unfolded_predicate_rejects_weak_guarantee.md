@@ -25,16 +25,13 @@ contract void ProducesPositive(int32* cell) {
 void choose_nonnegative(int32* cell) {
     owns cell[0..1];
     ensures cell[0] >= 0;
-} by {
-    execute();
-    simp();
 }
 
 theorem nonnegative_is_positive() {
     ensures ProducesPositive(&choose_nonnegative) by {
-        unfold(ProducesPositive);
-        unfold(IsPositive);
-        simp();
+        reveal(ProducesPositive(&choose_nonnegative));
+        reveal(IsPositive(cell));
+        close();
     }
 }
 ```

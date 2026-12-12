@@ -15,22 +15,22 @@ function odd(n: int32) -> int32
 
 theorem four_is_even() {
     ensures even(4) == 1 by {
-        unfold(even(4));
-        unfold(odd(4 - 1));
-        unfold(even((4 - 1) - 1));
-        unfold(odd(((4 - 1) - 1) - 1));
-        unfold(even((((4 - 1) - 1) - 1) - 1));
-        normalize();
+        reveal(even(4));
+        reveal(odd(4 - 1));
+        reveal(even((4 - 1) - 1));
+        reveal(odd(((4 - 1) - 1) - 1));
+        reveal(even((((4 - 1) - 1) - 1) - 1));
+        close();
     }
 }
 
 theorem three_is_odd() {
     ensures odd(3) == 1 by {
-        unfold(odd(3));
-        unfold(even(3 - 1));
-        unfold(odd((3 - 1) - 1));
-        unfold(even(((3 - 1) - 1) - 1));
-        normalize();
+        reveal(odd(3));
+        reveal(even(3 - 1));
+        reveal(odd((3 - 1) - 1));
+        reveal(even(((3 - 1) - 1) - 1));
+        close();
     }
 }
 ```

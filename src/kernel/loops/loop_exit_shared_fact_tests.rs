@@ -1,11 +1,16 @@
 use super::*;
+use crate::kernel::{CompareRelation, MachineIntegerType};
 use std::cell::Cell;
 
 fn fact(variable: u64, value: i64) -> Proposition {
-    Proposition::ConditionIs(
-        ConditionTerm::Bitvector32Equal(
-            Box::new(Bitvector32Term::Variable(Variable(variable))),
-            Box::new(Bitvector32Term::Constant(value as _)),
+    Proposition::condition_is(
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [
+                &OldMachineTerm::var(Variable(variable)),
+                &OldMachineTerm::constant(value as _),
+            ],
         ),
         true,
     )
@@ -18,7 +23,7 @@ fn exit(restated: Vec<Proposition>) -> LoopExitFacts {
         restated,
         successor_equations: Vec::new(),
         obligations: Vec::new(),
-        loan_evidence: crate::kernel::loans::empty_checked_loan_evidence_sequence(),
+        borrow_evidence: crate::kernel::borrows::empty_checked_borrow_evidence_sequence(),
     }
 }
 
@@ -30,20 +35,25 @@ fn kept(exits: &[LoopExitFacts]) -> Vec<Proposition> {
 }
 
 #[test]
-fn merged_exit_equations_are_available_without_historical_guards() {
-    let fresh = CValue::Int32(Bitvector32Term::Variable(Variable(100)));
+fn merged_exit_equations_are_private_to_otherwise() {
+    let fresh = crate::kernel::test_terms::int32_variable_value(100);
     let make = |value: u32, guard: i64| {
         let mut restatement = LoopExitRestatement::default();
-        restatement.pin(&fresh, &CValue::Int32(Bitvector32Term::Constant(value)));
+        restatement.pin(
+            &fresh,
+            &crate::kernel::test_terms::int32_literal_value(value),
+        );
         restatement.restate(
             vec![ExecutionPureFact::new(fact(1, guard))].into(),
             Vec::new(),
-            crate::kernel::loans::empty_checked_loan_evidence_sequence(),
+            crate::kernel::borrows::empty_checked_borrow_evidence_sequence(),
+            false,
         )
     };
     let expected = Proposition::Or(Box::new(fact(100, 7)), Box::new(fact(100, 9)));
-    let (facts, _, _) = join_loop_exit_paths(vec![make(7, 0), make(9, 1)]).unwrap();
-    assert!(facts.iter().any(|fact| fact.proposition() == &expected));
+    let (facts, _, _) =
+        join_loop_exit_paths(vec![make(7, 0), make(9, 1)], LoopExitFactsMode::Common).unwrap();
+    assert!(!facts.iter().any(|fact| fact.proposition() == &expected));
     assert!(
         !facts
             .iter()
@@ -54,18 +64,69 @@ fn merged_exit_equations_are_available_without_historical_guards() {
             .iter()
             .any(|entry| entry.proposition() == &fact(100, 9))
     );
+    let (guard_proof_facts, _, _) =
+        join_loop_exit_paths(vec![make(7, 0), make(9, 1)], LoopExitFactsMode::Otherwise).unwrap();
+    assert!(
+        guard_proof_facts
+            .iter()
+            .any(|entry| { entry.proposition() == &expected && !entry.is_public() })
+    );
     // An exit with no equation cannot be silently omitted from the join.
     let unknown = LoopExitFacts::unabstracted(
         vec![ExecutionPureFact::new(fact(1, 2))].into(),
         Vec::new(),
-        crate::kernel::loans::empty_checked_loan_evidence_sequence(),
+        crate::kernel::borrows::empty_checked_borrow_evidence_sequence(),
     );
-    let (facts, _, _) = join_loop_exit_paths(vec![make(7, 0), unknown]).unwrap();
+    let (facts, _, _) =
+        join_loop_exit_paths(vec![make(7, 0), unknown], LoopExitFactsMode::Common).unwrap();
     assert!(!facts.iter().any(|entry| entry.proposition() == &expected));
     assert!(
         !facts
             .iter()
             .any(|entry| entry.proposition() == &fact(100, 7))
+    );
+}
+
+#[test]
+fn scoped_join_matches_a_stated_fact_with_a_restatement() {
+    let mut first = exit(vec![fact(10, 7)]);
+    first.stated = vec![ExecutionPureFact::new(fact(1, 7))].into();
+    let mut second = exit(vec![fact(20, 7)]);
+    second.stated = vec![ExecutionPureFact::new(fact(10, 7))].into();
+    let (facts, _, _) =
+        join_loop_exit_paths(vec![first, second], LoopExitFactsMode::Common).unwrap();
+    assert_eq!(
+        facts
+            .iter()
+            .map(ExecutionPureFact::proposition)
+            .collect::<Vec<_>>(),
+        vec![&fact(10, 7)]
+    );
+}
+
+#[test]
+fn scoped_join_ignores_the_names_of_quantified_witnesses() {
+    let quantified = |name: &str, variable: u64| {
+        crate::kernel::quantifiers::test_exists(
+            name.to_owned(),
+            Variable(variable),
+            Sort::ProgramInt32,
+            fact(variable, 7),
+        )
+    };
+    let first = quantified("first", 10);
+    let second = quantified("second", 20);
+    let (facts, _, _) = join_loop_exit_paths(
+        vec![exit(vec![first.clone()]), exit(vec![second])],
+        LoopExitFactsMode::Common,
+    )
+    .unwrap();
+    assert_eq!(
+        facts
+            .iter()
+            .map(ExecutionPureFact::proposition)
+            .collect::<Vec<_>>(),
+        vec![&first]
     );
 }
 
@@ -171,4 +232,84 @@ fn facts_in_every_exit_cost_exits_times_facts() {
 #[cfg(test)]
 mod scaling_tests {
     include!("../../scaling_tests/kernel/loops/loop_exit_shared_fact_tests.rs");
+}
+
+#[test]
+fn algebraic_exit_pins_drop_private_aliases_but_keep_constructors() {
+    let variants: std::sync::Arc<[crate::kernel::AlgebraicVariantType]> =
+        vec![crate::kernel::AlgebraicVariantType {
+            name: "Done".into(),
+            fields: Vec::new(),
+        }]
+        .into();
+    let value_type = crate::kernel::AlgebraicValueType::Algebraic {
+        name: "Model".into(),
+        arguments: Vec::new(),
+    };
+    let ty = AlgebraicType {
+        rigid: false,
+        name: "Model".into(),
+        arguments: Vec::new(),
+        variants: variants.clone(),
+        schemas: std::sync::Arc::new(crate::kernel::AlgebraicSchemas::new(BTreeMap::from([(
+            value_type, variants,
+        )]))),
+    };
+    let symbol = |id| {
+        AlgebraicValue::Algebraic(AlgebraicTerm {
+            algebraic_type: ty.clone(),
+            node: AlgebraicTermNode::Variable(Variable(id)),
+        })
+    };
+    let fresh = symbol(100);
+    let held = symbol(101);
+    let mut aliases = LoopExitRestatement::default();
+    aliases.pin_resource_value(&fresh, &held);
+    let alias_exit = aliases.restate(
+        Vec::new().into(),
+        Vec::new(),
+        crate::kernel::borrows::empty_checked_borrow_evidence_sequence(),
+        false,
+    );
+    assert!(alias_exit.successor_equations.is_empty());
+    assert!(alias_exit.disjunct.is_empty());
+
+    // Two successor fields that held the same private symbol retain their
+    // equality through the first successor name, rather than losing aliasing.
+    let other_fresh = symbol(102);
+    let mut shared = LoopExitRestatement::default();
+    shared.pin_resource_value(&fresh, &held);
+    shared.pin_resource_value(&other_fresh, &held);
+    let expected_shared = Proposition::Equal(
+        resource_value_term(&other_fresh),
+        resource_value_term(&fresh),
+    );
+    let shared_exit = shared.restate(
+        Vec::new().into(),
+        Vec::new(),
+        crate::kernel::borrows::empty_checked_borrow_evidence_sequence(),
+        false,
+    );
+    assert_eq!(shared_exit.successor_equations, vec![expected_shared]);
+
+    // Constructor pins describe the successor's actual value; unlike a
+    // private symbolic alias, they must survive the join.
+    let constructor = AlgebraicValue::Algebraic(AlgebraicTerm {
+        algebraic_type: ty,
+        node: AlgebraicTermNode::Constructor {
+            variant: "Done".into(),
+            fields: Vec::new(),
+        },
+    });
+    let mut concrete = LoopExitRestatement::default();
+    concrete.pin_resource_value(&fresh, &constructor);
+    let expected = concrete.equations.clone();
+    let concrete_exit = concrete.restate(
+        Vec::new().into(),
+        Vec::new(),
+        crate::kernel::borrows::empty_checked_borrow_evidence_sequence(),
+        false,
+    );
+    assert_eq!(concrete_exit.successor_equations, expected);
+    assert_eq!(concrete_exit.disjunct, expected);
 }

@@ -1,6 +1,7 @@
 # `cases` at an execution frontier finishes each arm
 
-At an execution frontier `cases` splits on an available disjunction: each arm receives exactly its own disjunct, here `x == 1`, `x == 2` or `x == 3`. With nothing written after the `cases`, each arm runs the rest of the function and finishes its own path.
+At an execution frontier `cases` splits on an available disjunction: each arm receives exactly its own disjunct, here `x == 1`, `x == 2` or `x == 3`. Each arm states `x > 0` from its equality, then runs the rest of the function
+and finishes its own path. Nothing after the `cases` drives that execution.
 
 ```c filename=cases_at_a_frontier_finishes_each_arm.c
 int32 f(int32 x) {
@@ -19,9 +20,9 @@ int32 f(int32 x) {
     ensures result == 1;
 } by {
     cases {
-        x == 1 => { execute(); }
-        x == 2 => { execute(); }
-        x == 3 => { execute(); }
+        x == 1 => { have x > 0; }
+        x == 2 => { have x > 0; }
+        x == 3 => { have x > 0; }
     }
 }
 ```

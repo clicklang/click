@@ -6,46 +6,52 @@ use super::*;
 
 #[test]
 fn aliased_read_validity_lookup_ignores_unrelated_facts() {
-    let memory = CMemory::new();
-    let pointer = Pointer {
-        block: PointerBlock::Heap(941_000),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let alias = Pointer::symbolic(Variable(941_001));
-    let validity = Proposition::CMemoryReadDefined {
+    let memory = SymbolicMemory::new();
+    let pointer = Address::new(AddressBase::Heap(941_000), AddressOffset::constant(0));
+    let alias = Address::symbolic(Variable(941_001));
+    let validity = Proposition::MemoryReadDefined {
+        point: Default::default(),
+        at: None,
         memory: memory.clone(),
         pointer: pointer.offset_by_bytes(4),
-        value_type: CType::Int32,
+        value_type: ProgramType::Int32,
     };
     let field_alias = alias.offset_by_bytes(4);
     let mut samples = Vec::new();
     for count in [0, 16, 64, 256] {
-        let mut assumptions = PureFactContext::new()
-            .assume_proposition(validity.clone())
-            .assume_proposition(Proposition::ConditionIs(
-                ConditionTerm::pointer_equal(alias.clone(), pointer.clone()),
-                true,
-            ));
+        let mut unrelated = PureFactContext::new().assume_proposition(Proposition::condition_is(
+            StoredConditionTerm::address_equal(&alias.clone(), &pointer.clone()),
+            true,
+        ));
         for index in 1..=count {
-            assumptions = assumptions.assume_proposition(Proposition::CMemoryReadDefined {
+            unrelated = unrelated.assume_proposition(Proposition::MemoryReadDefined {
+                point: Default::default(),
+                at: None,
                 memory: memory.clone(),
-                pointer: Pointer {
-                    block: PointerBlock::Heap(942_000 + index),
-                    offset: PointerOffsetTerm::Constant(0),
-                },
-                value_type: CType::Int32,
+                pointer: Address::new(
+                    AddressBase::Heap(942_000 + index),
+                    AddressOffset::constant(0),
+                ),
+                value_type: ProgramType::Int32,
             });
         }
+        let assumptions = unrelated.clone().assume_proposition(validity.clone());
         let (proved, work) = crate::instrumentation::measure_deterministic_work(|| {
-            assumptions.has_memory_read_defined_evidence(&memory, &field_alias, CType::Int32)
+            assumptions.has_memory_read_defined_evidence(
+                &memory,
+                &Default::default(),
+                &field_alias,
+                ProgramType::Int32,
+            )
         });
         assert!(proved);
         samples.push(work);
-        assert!(
-            !assumptions
-                .without_exact_fact(&validity)
-                .has_memory_read_defined_evidence(&memory, &field_alias, CType::Int32)
-        );
+        assert!(!unrelated.has_memory_read_defined_evidence(
+            &memory,
+            &Default::default(),
+            &field_alias,
+            ProgramType::Int32
+        ));
     }
     assert!(
         samples.windows(2).all(|pair| pair[1] <= pair[0] + 16),
@@ -55,39 +61,47 @@ fn aliased_read_validity_lookup_ignores_unrelated_facts() {
 
 #[test]
 fn read_validity_lookup_ignores_unrelated_cells() {
-    let memory = CMemory::new();
-    let pointer = Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let validity = Proposition::CMemoryReadDefined {
+    let memory = SymbolicMemory::new();
+    let pointer = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+    let validity = Proposition::MemoryReadDefined {
+        point: Default::default(),
+        at: None,
         memory: memory.clone(),
         pointer: pointer.clone(),
-        value_type: CType::Int32,
+        value_type: ProgramType::Int32,
     };
     let mut samples = Vec::new();
     for count in [0, 16, 64, 256] {
-        let mut assumptions = PureFactContext::new().assume_proposition(validity.clone());
+        let mut unrelated = PureFactContext::new();
         for index in 1..=count {
-            assumptions = assumptions.assume_proposition(Proposition::CMemoryReadDefined {
+            unrelated = unrelated.assume_proposition(Proposition::MemoryReadDefined {
+                point: Default::default(),
+                at: None,
                 memory: memory.clone(),
-                pointer: Pointer {
-                    block: PointerBlock::ExternalArgument,
-                    offset: PointerOffsetTerm::Constant(index * 4),
-                },
-                value_type: CType::Int32,
+                pointer: Address::new(
+                    AddressBase::ExternalArgument,
+                    AddressOffset::constant(index * 4),
+                ),
+                value_type: ProgramType::Int32,
             });
         }
+        let assumptions = unrelated.clone().assume_proposition(validity.clone());
         let (proved, work) = crate::instrumentation::measure_deterministic_work(|| {
-            assumptions.has_memory_read_defined_evidence(&memory, &pointer, CType::Int32)
+            assumptions.has_memory_read_defined_evidence(
+                &memory,
+                &Default::default(),
+                &pointer,
+                ProgramType::Int32,
+            )
         });
         assert!(proved);
         samples.push(work);
-        assert!(
-            !assumptions
-                .without_exact_fact(&validity)
-                .has_memory_read_defined_evidence(&memory, &pointer, CType::Int32)
-        );
+        assert!(!unrelated.has_memory_read_defined_evidence(
+            &memory,
+            &Default::default(),
+            &pointer,
+            ProgramType::Int32
+        ));
     }
     assert!(
         samples.windows(2).all(|pair| pair[1] <= pair[0] + 16),
@@ -97,27 +111,29 @@ fn read_validity_lookup_ignores_unrelated_cells() {
 
 #[test]
 fn unknown_read_validity_does_not_resolve_unrelated_cells() {
-    let target = Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::Int32Scaled {
-            value: Box::new(Bitvector32Term::Variable(Variable(770))),
-            byte_width: 4,
-        },
-    };
+    let target = Address::new(
+        AddressBase::ExternalArgument,
+        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(770)), 4),
+    );
     let mut samples = Vec::new();
     for count in [0, 16, 64, 256] {
-        let mut memory = CMemory::new();
+        let mut memory = SymbolicMemory::new();
         for index in 0..count {
             memory = memory.store(
-                Pointer {
-                    block: PointerBlock::ExternalArgument,
-                    offset: PointerOffsetTerm::Constant(index * 4),
-                },
+                Address::new(
+                    AddressBase::ExternalArgument,
+                    AddressOffset::constant(index * 4),
+                ),
                 int32(index as u32),
             );
         }
         let (proved, work) = crate::instrumentation::measure_deterministic_work(|| {
-            PureFactContext::new().proves_memory_read_defined(&memory, &target, CType::Int32)
+            PureFactContext::new().proves_memory_read_defined(
+                &memory,
+                &Default::default(),
+                &target,
+                ProgramType::Int32,
+            )
         });
         assert!(!proved);
         samples.push(work);
@@ -130,53 +146,54 @@ fn unknown_read_validity_does_not_resolve_unrelated_cells() {
 
 #[test]
 fn defined_read_survives_failed_allocation_after_an_unrelated_store() {
-    let address = Pointer {
-        block: PointerBlock::Heap(9100),
-        offset: PointerOffsetTerm::Constant(0),
-    };
+    let address = Address::new(AddressBase::Heap(9100), AddressOffset::constant(0));
     let mut samples = Vec::new();
     for count in [8, 16, 32, 64] {
-        let mut memory = CMemory::new().with_block(address.block.clone(), 4);
+        let mut memory = SymbolicMemory::new().with_block(address.base.clone(), 4);
+        let mut assumptions = PureFactContext::new();
         for index in 0..count {
+            assumptions = assumptions.assume_proposition(Proposition::MemoryReadDefined {
+                point: Default::default(),
+                at: None,
+                memory: memory.clone(),
+                pointer: address.clone(),
+                value_type: ProgramType::Int32,
+            });
             memory = memory.store(
-                Pointer {
-                    block: PointerBlock::Heap(9200 + index),
-                    offset: PointerOffsetTerm::Constant(0),
-                },
+                Address::new(AddressBase::Heap(9200 + index), AddressOffset::constant(0)),
                 int32(1),
             );
         }
-        let fact = Proposition::CMemoryReadDefined {
-            memory: memory.clone(),
-            pointer: address.clone(),
-            value_type: CType::Int32,
-        };
-        let assumptions = PureFactContext::new().assume_proposition(fact);
-        let request = Pointer {
-            block: PointerBlock::Symbolic(Variable(9300)),
-            offset: PointerOffsetTerm::Constant(0),
-        };
-        let pending = memory.with_pending_heap_allocation(
-            request.clone(),
-            Bitvector32Term::Constant(4),
-            false,
+        let request = Address::new(
+            AddressBase::Symbolic(Variable(9300)),
+            AddressOffset::constant(0),
         );
+        let pending =
+            memory.with_pending_heap_allocation(request.clone(), AllocationSize::int32(4), false);
         // C assigns malloc's result before branching on it. That intervening
         // store prevents failure from merely interning back to the old memory.
         let pending = pending.store(
-            Pointer {
-                block: "local:result".into(),
-                offset: PointerOffsetTerm::Constant(0),
-            },
-            CValue::pointer(request.clone()),
+            Address::new("local:result".into(), AddressOffset::constant(0)),
+            ProgramValue::pointer(request.clone()),
         );
+        // Supply validity at the selected adjacent transition's entry.
+        // Earlier history is deliberately not an implicit proof argument.
+        let assumptions = assumptions.assume_proposition(Proposition::MemoryReadDefined {
+            point: Default::default(),
+            at: None,
+            memory: pending.clone(),
+            pointer: address.clone(),
+            value_type: ProgramType::Int32,
+        });
         let (failed, _, _) = pending
             .resolve_pending_heap_allocation(&request, false)
             .unwrap();
-        let goal = Proposition::CMemoryReadDefined {
+        let goal = Proposition::MemoryReadDefined {
+            point: Default::default(),
+            at: None,
             memory: failed.clone(),
             pointer: address.clone(),
-            value_type: CType::Int32,
+            value_type: ProgramType::Int32,
         };
         let (proved, work) = crate::instrumentation::measure_deterministic_work(|| {
             crate::kernel::PureFactContext::settles_exactly(&assumptions, &goal)
@@ -185,15 +202,20 @@ fn defined_read_survives_failed_allocation_after_an_unrelated_store() {
         samples.push(work);
         let changed = failed.with_call_memory_havoc(
             Variable(9301),
-            &[CMemoryRange::new(
+            &[crate::kernel::test_terms::int32_literal_range(
                 address.clone(),
-                Bitvector32Term::Constant(0),
-                Bitvector32Term::Constant(1),
+                0,
+                1,
             )],
             &assumptions,
             None,
         );
-        assert!(!assumptions.has_memory_read_defined_evidence(&changed, &address, CType::Int32));
+        assert!(!assumptions.has_memory_read_defined_evidence(
+            &changed,
+            &Default::default(),
+            &address,
+            ProgramType::Int32
+        ));
     }
     assert!(
         samples.windows(2).all(|pair| pair[1] <= pair[0] + 16),
@@ -204,41 +226,39 @@ fn defined_read_survives_failed_allocation_after_an_unrelated_store() {
 #[test]
 fn free_allocation_discovery_ignores_unrelated_resource_tokens() {
     let _session = crate::kernel::VerificationSession::enter();
-    let base = Pointer::symbolic(Variable(948_000));
+    let base = Address::symbolic(Variable(948_000));
     let mut samples = Vec::new();
     for count in [0, 16, 64, 256] {
         let mut resources = ResourceContext::new()
-            .unchecked_with_fact(CResourceFact::own_allocation(base.clone(), 16))
-            .unchecked_with_fact(CResourceFact::own_memory(CMemoryRange::new(
-                base.clone(),
-                0.into(),
-                4.into(),
-            )));
+            .unchecked_with_fact(ResourceFact::own_allocation(base.clone(), 16))
+            .unchecked_with_fact(ResourceFact::own_memory(
+                crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 4),
+            ));
         for index in 0..count {
-            resources = resources.unchecked_with_fact(CResourceFact::own_allocation(
-                Pointer {
-                    block: PointerBlock::Heap(948_100 + index),
-                    offset: PointerOffsetTerm::Constant(0),
-                },
+            resources = resources.unchecked_with_fact(ResourceFact::own_allocation(
+                Address::new(
+                    AddressBase::Heap(948_100 + index),
+                    AddressOffset::constant(0),
+                ),
                 16,
             ));
         }
-        let state = CState::new()
+        let state = ExecutionState::new()
             .with_resource_context(resources)
-            .with_local("p", CValue::pointer(base.clone()));
+            .with_local("p", ProgramValue::pointer(base.clone()));
         let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
-            execute_c_statement_paths(
+            execute_execution_statement_paths(
                 &state,
-                &c_heap_free(c_variable("p")),
+                &program_heap_free(crate::kernel::program_expression::variable("p")),
                 &PureFactContext::new(),
-                CExecutionContext::execute_bodies(&CExecutionEnvironment::new()),
+                ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
                 &mut ExecutionBudget::default(),
             )
             .expect("selected declared allocation should free")
         });
         let [
-            CStatementExecutionPath {
-                outcome: CStatementOutcome::Normal(after),
+            StatementExecutionPath {
+                outcome: StatementOutcome::Normal(after),
                 ..
             },
         ] = paths.as_slice()
@@ -260,6 +280,148 @@ fn free_allocation_discovery_ignores_unrelated_resource_tokens() {
 }
 
 #[test]
+fn heap_free_borrow_obligation_ignores_unrelated_aliases_and_borrows() {
+    let _session = VerificationSession::enter();
+    let state = successful_heap_allocation_state();
+    let free = program_heap_free(crate::kernel::program_expression::variable("p"));
+    let backing_base = Address::symbolic(Variable(949_000));
+    for grow_aliases in [true, false] {
+        let mut samples = Vec::new();
+        for count in [4, 16, 64] {
+            let mut ledger = BorrowLedger::new();
+            let owner = ledger.fresh_participant().unwrap();
+            let reader = ledger.fresh_participant().unwrap();
+            let mut assumptions = PureFactContext::new();
+            if grow_aliases {
+                for i in 0..count {
+                    assumptions = assumptions.assume_condition_field(
+                        StoredConditionTerm::address_equal(
+                            &backing_base.clone(),
+                            &Address::symbolic(Variable(950_000 + i)),
+                        ),
+                        true,
+                    );
+                }
+            }
+            for i in 0..if grow_aliases { 1 } else { count } {
+                let backing =
+                    ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+                        Address::symbolic(Variable(949_000 + i)),
+                        0,
+                        1,
+                    ));
+                let occurrence = ResourceContext::new()
+                    .unchecked_with_fact(backing.clone())
+                    .unique_owned_occurrence_for_fact(&backing)
+                    .unwrap()
+                    .0;
+                let opening = ledger.lend(owner, reader, occurrence, backing).unwrap();
+                ledger = ledger.apply(&opening.transition).unwrap();
+            }
+            let state = state.clone().with_borrow_ledger(Some(ledger));
+            let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
+                execute_execution_statement_paths(
+                    &state,
+                    &free,
+                    &assumptions,
+                    ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
+                    &mut ExecutionBudget::default(),
+                )
+                .unwrap()
+            });
+            let [
+                StatementExecutionPath {
+                    outcome: StatementOutcome::Normal(_),
+                    obligations,
+                    ..
+                },
+            ] = paths.as_slice()
+            else {
+                panic!("expected one conditional free path: {paths:?}");
+            };
+            let [obligation] = obligations.as_slice() else {
+                panic!("expected one borrow obligation");
+            };
+            assert!(matches!(
+                obligation.proposition(),
+                Proposition::ResourceSeparate { .. }
+            ));
+            samples.push(work);
+        }
+        assert!(
+            samples.iter().all(|work| *work <= samples[0] + 32),
+            "{grow_aliases}: {samples:?}"
+        );
+    }
+}
+
+#[test]
+fn realloc_borrow_requirement_work_is_bounded_by_the_pending_result() {
+    let _session = VerificationSession::enter();
+    let state =
+        successful_heap_allocation_state().with_local("q", ProgramValue::pointer(Address::null()));
+    let borrow_base = Address::symbolic(Variable(954_000));
+    for grow_aliases in [true, false] {
+        let mut samples = Vec::new();
+        for count in [4, 16, 64] {
+            let mut assumptions = PureFactContext::new();
+            if grow_aliases {
+                for i in 0..count {
+                    assumptions = assumptions.assume_condition_field(
+                        StoredConditionTerm::address_equal(
+                            &borrow_base.clone(),
+                            &Address::symbolic(Variable(955_000 + i)),
+                        ),
+                        true,
+                    );
+                }
+            }
+            let mut ledger = BorrowLedger::new();
+            let lender = ledger.fresh_participant().unwrap();
+            let borrower = ledger.fresh_participant().unwrap();
+            for i in 0..if grow_aliases { 1 } else { count } {
+                let backing =
+                    ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+                        Address::symbolic(Variable(954_000 + i)),
+                        0,
+                        1,
+                    ));
+                let occurrence = ResourceContext::new()
+                    .unchecked_with_fact(backing.clone())
+                    .unique_owned_occurrence_for_fact(&backing)
+                    .unwrap()
+                    .0;
+                let opening = ledger.lend(lender, borrower, occurrence, backing).unwrap();
+                ledger = ledger.apply(&opening.transition).unwrap();
+            }
+            let state = state.clone().with_borrow_ledger(Some(ledger));
+            let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
+                let pending = start_test_realloc(&state, &assumptions);
+                resolve_test_realloc(&pending)
+            });
+            assert_eq!(paths.len(), 2);
+            assert!(
+                paths
+                    .iter()
+                    .all(|path| matches!(path.outcome, StatementOutcome::Normal(_)))
+            );
+            assert_eq!(
+                paths
+                    .iter()
+                    .map(|path| path.obligations.len())
+                    .sum::<usize>(),
+                1
+            );
+            samples.push(work);
+        }
+        assert!(
+            samples.iter().all(|work| *work <= samples[0] + 32),
+            "{grow_aliases}: {samples:?}"
+        );
+    }
+}
+
+#[test]
 fn realloc_reference_check_ignores_unrelated_resource_tokens() {
     let _session = crate::kernel::VerificationSession::enter();
     let mut samples = Vec::new();
@@ -267,23 +429,31 @@ fn realloc_reference_check_ignores_unrelated_resource_tokens() {
         let state = successful_heap_allocation_state();
         let mut resources = state.resources().clone();
         for index in 0..count {
-            resources = resources.unchecked_with_fact(CResourceFact::own_allocation(
-                Pointer {
-                    block: PointerBlock::Heap(949_100 + index),
-                    offset: PointerOffsetTerm::Constant(0),
-                },
+            resources = resources.unchecked_with_fact(ResourceFact::own_allocation(
+                Address::new(
+                    AddressBase::Heap(949_100 + index),
+                    AddressOffset::constant(0),
+                ),
                 16,
             ));
         }
         let state = state
             .with_resource_context(resources)
-            .with_local("q", CValue::pointer(Pointer::null()));
+            .with_local("q", ProgramValue::pointer(Address::null()));
         let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
-            execute_c_statement_paths(
+            execute_execution_statement_paths(
                 &state,
-                &c_call_assign("q", "realloc", vec![c_variable("p"), c_int32_literal(8)]),
+                &program_reallocate_then_assign(
+                    0,
+                    "q",
+                    ProgramType::Int32Pointer,
+                    vec![
+                        crate::kernel::program_expression::variable("p"),
+                        crate::kernel::program_expression::int32_literal(8),
+                    ],
+                ),
                 &PureFactContext::new(),
-                CExecutionContext::execute_bodies(&CExecutionEnvironment::new()),
+                ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
                 &mut ExecutionBudget::default(),
             )
             .expect("reallocation should produce a pending result")
@@ -291,8 +461,8 @@ fn realloc_reference_check_ignores_unrelated_resource_tokens() {
         assert!(
             matches!(
                 paths.as_slice(),
-                [CStatementExecutionPath {
-                    outcome: CStatementOutcome::Normal(_),
+                [StatementExecutionPath {
+                    outcome: StatementOutcome::Normal(_),
                     ..
                 }]
             ),
@@ -313,20 +483,20 @@ fn typed_pending_heap_binding_uses_the_allocation_delta() {
     );
     let mut samples = Vec::new();
     for count in [16, 64, 256, 1024] {
-        let mut memory = CMemory::new();
+        let mut memory = SymbolicMemory::new();
         for index in 0..count {
             memory = memory.with_pending_typed_heap_allocation(
-                Pointer::symbolic(Variable(950_000 + index)),
-                Bitvector32Term::Constant(8),
+                Address::symbolic(Variable(950_000 + index)),
+                AllocationSize::int32(8),
                 false,
                 Some(class.clone()),
             );
         }
         let ((next, resolved), work) = crate::instrumentation::measure_deterministic_work(|| {
-            let base = Pointer::symbolic(Variable(960_000));
+            let base = Address::symbolic(Variable(960_000));
             let next = memory.clone().with_pending_typed_heap_allocation(
                 base.clone(),
-                Bitvector32Term::Constant(8),
+                AllocationSize::int32(8),
                 false,
                 Some(class.clone()),
             );
@@ -344,6 +514,208 @@ fn typed_pending_heap_binding_uses_the_allocation_delta() {
     }
     assert!(
         samples.windows(2).all(|pair| pair[1] <= pair[0] + 16),
+        "{samples:?}"
+    );
+}
+
+#[test]
+fn free_ownership_lookup_ignores_unrelated_resources() {
+    let base = Address::symbolic(Variable(946_000));
+    let cell = Address::symbolic(Variable(946_001));
+    let range = |p: Address| {
+        ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(p, 0, 1))
+    };
+    let assumptions = PureFactContext::new();
+    let mut samples = Vec::new();
+    for count in [0, 16, 64, 256] {
+        let memory = SymbolicMemory::new()
+            .with_heap_allocation_claim(base.clone(), AllocationSize::int32(4))
+            .unwrap()
+            .store(cell.clone(), int32(7));
+        let mut ownership = ResourceContext::new().unchecked_with_fact(range(cell.clone()));
+        for index in 0..count {
+            ownership =
+                ownership.unchecked_with_fact(range(Address::symbolic(Variable(947_000 + index))));
+        }
+        let (freed, work) = crate::instrumentation::measure_deterministic_work(|| {
+            memory
+                .free_heap_block_with_owned_frame(&base, &assumptions, &ownership)
+                .unwrap()
+        });
+        assert_eq!(freed.load(&cell), ExpressionOutcome::Value(int32(7)));
+        samples.push(work);
+    }
+    assert!(
+        samples.windows(2).all(|pair| pair[1] <= pair[0] + 32),
+        "{samples:?}"
+    );
+}
+
+#[test]
+fn sequential_frees_preserving_one_owned_cell_stay_near_linear() {
+    let mut samples = Vec::new();
+    for count in [8, 16, 32, 64] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::symbolic(Variable(948_000));
+        let range = |p: Address| {
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(p, 0, 1))
+        };
+        let mut memory = SymbolicMemory::new().store(cell.clone(), int32(7));
+        let mut ownership = ResourceContext::new().unchecked_with_fact(range(cell.clone()));
+        let bases = (0..count)
+            .map(|index| {
+                Address::new(
+                    AddressBase::Heap(949_000 + index),
+                    AddressOffset::constant(0),
+                )
+            })
+            .collect::<Vec<_>>();
+        for base in &bases {
+            memory = memory
+                .with_heap_allocation_claim(base.clone(), AllocationSize::int32(4))
+                .unwrap();
+            ownership = ownership.unchecked_with_fact(range(base.clone()));
+        }
+        let assumptions = PureFactContext::new();
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            for base in bases {
+                ownership = ownership
+                    .clone()
+                    .without_exact_representation(&range(base.clone()))
+                    .unwrap();
+                memory = memory
+                    .clone()
+                    .free_heap_block_with_owned_frame(&base, &assumptions, &ownership)
+                    .unwrap();
+                assert_eq!(memory.load(&cell), ExpressionOutcome::Value(int32(7)));
+            }
+        });
+        samples.push(work);
+    }
+    assert!(
+        samples.windows(2).all(|pair| pair[1] <= 3 * pair[0]),
+        "{samples:?}"
+    );
+}
+
+#[test]
+fn sequential_free_pointer_frames_stay_near_linear() {
+    let mut samples = Vec::new();
+    for count in [8, 16, 32, 64] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::symbolic(Variable(951_000));
+        let value = Address::symbolic(Variable(951_001));
+        let mut memory = SymbolicMemory::new().store(cell.clone(), ProgramValue::pointer(value));
+        let mut resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
+            MemoryRange::new_with_element_width(cell.clone(), 0u32.into(), 1u32.into(), 8),
+        ));
+        let bases = (0..count)
+            .map(|index| {
+                Address::new(
+                    AddressBase::Heap(952_000 + index),
+                    AddressOffset::constant(0),
+                )
+            })
+            .collect::<Vec<_>>();
+        for base in &bases {
+            memory = memory
+                .with_heap_allocation_claim(base.clone(), AllocationSize::int32(4))
+                .unwrap();
+            resources = resources
+                .unchecked_with_fact(ResourceFact::own_allocation(base.clone(), 4))
+                .unchecked_with_fact(ResourceFact::own_memory(
+                    crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 1),
+                ));
+        }
+        let mut state = ExecutionState::new()
+            .with_memory(memory)
+            .with_resource_context(resources);
+        let mut assumptions = PureFactContext::new();
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            for base in bases {
+                state = state.clone().with_local("p", ProgramValue::pointer(base));
+                let paths = execute_execution_statement_paths(
+                    &state,
+                    &program_heap_free(crate::kernel::program_expression::variable("p")),
+                    &assumptions,
+                    ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
+                    &mut ExecutionBudget::default(),
+                )
+                .unwrap();
+                let [path] = paths.as_slice() else {
+                    panic!("one free outcome")
+                };
+                let StatementOutcome::Normal(after) = &path.outcome else {
+                    panic!("free succeeds: {:?}", path.outcome);
+                };
+                for fact in &path.facts {
+                    assumptions = assumptions
+                        .clone()
+                        .assume_proposition(fact.proposition().clone());
+                }
+                state = after.as_ref().clone();
+            }
+        });
+        samples.push(work);
+    }
+    assert!(
+        samples.windows(2).all(|pair| pair[1] <= 3 * pair[0]),
+        "{samples:?}"
+    );
+}
+
+#[test]
+fn typed_validity_uses_one_storage_anchor_among_many_aliases() {
+    let mut samples = Vec::new();
+    for count in [1, 16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let base = Address::new("global:validity-anchor".into(), AddressOffset::constant(0));
+        let query = Address::symbolic(Variable(960_000));
+        let mut memory = SymbolicMemory::new()
+            .with_block(base.base.clone(), 8)
+            .store(base.offset_by_bytes(4), int32(7));
+        let mut facts = PureFactContext::new();
+        for index in 0..count {
+            let alias = Address::symbolic(Variable(960_000 + index));
+            facts = facts.assume_proposition(Proposition::condition_is(
+                StoredConditionTerm::address_equal(&alias, &base.clone()),
+                true,
+            ));
+            memory = memory.store(
+                Address::new(
+                    AddressBase::Heap(970_000 + index),
+                    AddressOffset::constant(0),
+                ),
+                int32(9),
+            );
+        }
+        // The equality supplies storage identity, not access authority.
+        facts = facts.assume_proposition(Proposition::MemoryLoadable {
+            point: Default::default(),
+            memory: memory.clone(),
+            base: query.clone(),
+            bytes: (OldMachineTerm::constant(8)).into(),
+            wide: false,
+        });
+        let (proved, work) = crate::instrumentation::measure_deterministic_work(|| {
+            facts.proves_memory_read_defined(
+                &memory,
+                &Default::default(),
+                &query.offset_by_bytes(4),
+                ProgramType::Int32,
+            )
+        });
+        assert!(proved);
+        samples.push(work);
+        assert!(!facts.proves_memory_read_defined(
+            &memory,
+            &Default::default(),
+            &query.offset_by_bytes(8),
+            ProgramType::Int32,
+        ));
+    }
+    assert!(
+        samples.windows(2).all(|pair| pair[1] <= pair[0] + 24),
         "{samples:?}"
     );
 }

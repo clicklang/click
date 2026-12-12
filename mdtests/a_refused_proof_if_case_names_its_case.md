@@ -22,17 +22,17 @@ int32 f(int32 x, int32 y, int32 z) {
     ensures result == 0;
 } by {
     if y > 3 {
-        execute();
-        simp();
+        step_until(function.exit);
+        close();
     } else {
-        execute();
-        simp();
+        step_until(function.exit);
+        close();
     }
 }
 ```
 
 ```expect
-fail: `ensures result == 0` failed for `f.ensures_0` path 0: unclosed goal: result == 0; left side evaluated to x, right side evaluated to 0
+fail: `ensures result == 0` failed for `6:5 (in f)` path 0: unclosed goal: result == 0; left side evaluated to x, right side evaluated to 0
 proof context for the goal:
   case: [y > 3]
   pure facts: [x < 10]

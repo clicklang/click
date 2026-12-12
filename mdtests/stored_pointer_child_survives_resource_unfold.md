@@ -17,7 +17,7 @@ void set(struct node *p, struct node *q, struct node *r) {
 ```
 ```click
 verifying "stored_pointer_child.c";
-struct node* same(struct node* p) { ensures result == p; } by { execute(); simp(); }
+struct node* same(struct node* p) { ensures result == p; }
 resource leaf(p: struct node*) {
     field tag: int32;
     owns p->next;
@@ -35,7 +35,7 @@ tactic pack(p: struct node*, q: struct node*) {
     produces whole: box(p);
     ensures whole.tag == old(child.tag);
 } by {
-    let whole = fold(box(p), { tag: child.tag }, { child: child });
+    let whole = fold(box(p), { tag: child.tag, child: child });
     have whole.tag == old(child.tag);
 }
 void set(struct node* p, struct node* q, struct node* r) {
@@ -45,12 +45,12 @@ void set(struct node* p, struct node* q, struct node* r) {
     produces whole: box(p);
     ensures whole.tag == old(child.tag);
 } by {
-    execute_until(statement(6));
+    step_until(region(7).entry);
     have p->next == tmp;
     let { whole: packaged } = pack(p, tmp, { child: child });
     let { child: returned } = unfold(packaged);
-    let whole = fold(box(p), { tag: returned.tag }, { child: returned });
-    step(); simp();
+    let whole = fold(box(p), { tag: returned.tag, child: returned });
+    step(); close();
 }
 ```
 ```expect

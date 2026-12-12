@@ -1,4 +1,4 @@
-//! Persistent pairing of memory occurrences with trusted pointer classes.
+//! Persistent pairing of resource occurrences with trusted pointer classes.
 //!
 //! Equality only selects candidates. Consumption checks the live occurrence's
 //! ownership, quantity and coverage in the ordinary resource algebra. Derived
@@ -6,33 +6,34 @@
 #[cfg(test)]
 mod cell_tests;
 #[cfg(test)]
+mod owned_overlap_tests;
+#[cfg(test)]
 mod projection_tests;
 mod read_intervals;
+mod shape_points;
 pub(super) mod structural;
 pub(super) mod symbolic;
 use read_intervals::ReadIntervals;
 
 use super::*;
 use crate::kernel::equality_graph::{AffineOffset, EqualityGraph, PointerClassMerge};
+use crate::kernel::{OffsetTree, OffsetView};
 
 /// A selected full-pointer frame can select the same supplier without entering
 /// the caller's unconditional graph. The derived input lineage is local to
 /// this query, so an index with its checked union cannot serve a weakened
 /// context that no longer proves the frame's authority.
-fn graph_for_memory_query(assumptions: &PureFactContext, pointer: &Pointer) -> EqualityGraph {
+fn graph_for_memory_query(assumptions: &PureFactContext, pointer: &Address) -> EqualityGraph {
     let graph = assumptions.equality_graph.clone();
     // A loaded pointer names its read in its block, so an interior access
     // displaces that read by a constant. Check the read itself, with the
     // same complete-cell endpoint evidence, into this query-local graph.
     // Only a pointer the checked walk found stored in the cell is united
-    // with the read; another snapshot's read of the same cell is not.
-    if matches!(pointer.block, PointerBlock::LoadedPointer(_)) {
-        let read = Pointer {
-            block: pointer.block.clone(),
-            offset: PointerOffsetTerm::Constant(0),
-        };
+    // with the read; another state's read of the same cell is not.
+    if matches!(pointer.base, AddressBase::Load(_)) {
+        let read = pointer.with_offset(AddressOffset::constant(0));
         if let Some(stored) =
-            crate::kernel::memory_provenance::checked_pointer_read_stored_value(&read, assumptions)
+            crate::kernel::memory_history::checked_pointer_read_stored_value(&read, assumptions)
         {
             graph.add_checked_read_equality(&read, &stored);
         }
@@ -43,19 +44,16 @@ fn graph_for_memory_query(assumptions: &PureFactContext, pointer: &Pointer) -> E
     // the caller.
     let mut offsets = vec![&pointer.offset];
     while let Some(offset) = offsets.pop() {
-        if let PointerOffsetTerm::Add(left, right) = offset {
+        if let OffsetView::Add(left, right) = offset.view() {
             offsets.push(right);
             offsets.push(left);
             continue;
         }
-        let selected = Pointer {
-            block: pointer.block.clone(),
-            offset: offset.clone(),
-        };
+        let selected = pointer.with_offset(offset.clone());
         if assumptions
             .retained_pointer_read_application(&selected)
             .is_some()
-            && let Some(endpoint) = crate::kernel::memory_provenance::checked_pointer_read_endpoint(
+            && let Some(endpoint) = crate::kernel::memory_history::checked_pointer_read_stored_value(
                 &selected,
                 assumptions,
             )
@@ -72,7 +70,7 @@ enum AddressKind {
     ViewedStart,
 }
 
-fn range_addresses(range: &CMemoryRange, owned: bool) -> Vec<(AddressKind, Pointer)> {
+fn range_addresses(range: &MemoryRange, owned: bool) -> Vec<(AddressKind, Address)> {
     let addresses = vec![(
         if owned {
             AddressKind::OwnedStart
@@ -82,6 +80,45 @@ fn range_addresses(range: &CMemoryRange, owned: bool) -> Vec<(AddressKind, Point
         range.start_pointer(),
     )];
     addresses
+}
+
+/// Cold structural ownership queries retain containing intervals even beside
+/// nested intervals. One augmented-tree path selects an actual occurrence.
+#[derive(Clone, Debug, Default)]
+pub(super) struct ConstantOwnershipIntervals(PersistentMap<Address, ReadIntervals>);
+impl ConstantOwnershipIntervals {
+    pub(super) fn update(
+        &mut self,
+        origin: &Address,
+        start: i128,
+        end: i128,
+        entry: ResourceEntryId,
+        insert: bool,
+    ) {
+        let mut intervals = self.0.get(origin).cloned().unwrap_or_default();
+        let start = AddressCoordinate(AffineOffset::constant(start));
+        if insert {
+            intervals.insert(start, AddressCoordinate(AffineOffset::constant(end)), entry);
+        } else {
+            intervals.remove(start, entry);
+        }
+        self.0 = if intervals.len() == 0 {
+            self.0.without_key(origin)
+        } else {
+            self.0.with_inserted(origin.clone(), intervals)
+        };
+    }
+    pub(super) fn overlap(
+        &self,
+        origin: &Address,
+        start: i128,
+        end: i128,
+    ) -> Option<ResourceEntryId> {
+        self.0.get(origin)?.first_overlap(
+            &AddressCoordinate(AffineOffset::constant(start)),
+            &AddressCoordinate(AffineOffset::constant(end)),
+        )
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -100,8 +137,8 @@ impl PartialOrd for AddressCoordinate {
 /// Positive concrete read cores contribute physical byte intervals.
 /// Unsupported entries are counted too: an incomplete interval index can
 /// supply positive candidates, but cannot establish a decisive miss.
-pub(super) fn read_extent(fact: &CResourceFact) -> Option<u64> {
-    if let CResourceFact::Own(_, quantity) = fact
+pub(super) fn read_span(fact: &ResourceFact) -> Option<u64> {
+    if let ResourceFact::Own(_, quantity) = fact
         && !quantity.as_const().is_some_and(|value| (value as i32) > 0)
     {
         return None;
@@ -109,7 +146,7 @@ pub(super) fn read_extent(fact: &CResourceFact) -> Option<u64> {
     let range = fact.memory_range()?;
     // Native constant bounds can supply a physical interval only when both
     // scaled endpoints fit the pointer coordinate domain. Symbolic native
-    // bounds remain unsupported; their low words never supply an extent.
+    // bounds remain unsupported; their low words never supply a span.
     if let Some((start, end)) = range.wide_bounds() {
         let start = start.uint64_as_const()?;
         let end = end.uint64_as_const()?;
@@ -119,22 +156,21 @@ pub(super) fn read_extent(fact: &CResourceFact) -> Option<u64> {
         }
         return end.checked_sub(start)?.checked_mul(width);
     }
-    let (start, end) = range.int32_bounds()?;
-    let start = start.as_const()? as i32;
-    let end = end.as_const()? as i32;
+    let start = range.constant_start()? as i32;
+    let end = range.constant_end()? as i32;
     let count = u64::try_from(i64::from(end) - i64::from(start)).ok()?;
     let width = u64::from(range.element_width());
-    let extent = count.checked_mul(width)?;
-    (extent > 0).then_some(extent)
+    let span = count.checked_mul(width)?;
+    (span > 0).then_some(span)
 }
 
 // A symbolic interval with a constant modular endpoint difference can
 // supply a candidate at its exact start. This is only candidate eligibility:
 // the ordinary checker still proves signed bounds, width and quantity. Do not
 // put such intervals in a complete physical containment summary.
-fn start_access_extent(fact: &CResourceFact) -> Option<u64> {
-    read_extent(fact).or_else(|| {
-        if let CResourceFact::Own(_, quantity) = fact
+fn start_access_span(fact: &ResourceFact) -> Option<u64> {
+    read_span(fact).or_else(|| {
+        if let ResourceFact::Own(_, quantity) = fact
             && !quantity.as_const().is_some_and(|value| (value as i32) > 0)
         {
             return None;
@@ -151,15 +187,15 @@ fn start_access_extent(fact: &CResourceFact) -> Option<u64> {
 // Whole-cell candidates carry their own authorized read footprints. The existing int32-slot interpretation of pointer reads is special:
 // eight bytes may read one logical four-byte element, including an interior
 // element of a longer range. Those partial reads retain the range checker.
-fn exact_access_sizes(fact: &CResourceFact) -> Vec<u32> {
-    let Some(extent) = read_extent(fact).and_then(|extent| u32::try_from(extent).ok()) else {
+fn exact_access_sizes(fact: &ResourceFact) -> Vec<u32> {
+    let Some(span) = read_span(fact).and_then(|span| u32::try_from(span).ok()) else {
         return Vec::new();
     };
-    let width = fact.memory_range().expect("memory extent").element_width();
-    match (extent, width) {
+    let width = fact.memory_range().expect("memory span").element_width();
+    match (span, width) {
         (8, 4) => Vec::new(),
         (4, 4) => vec![4, 8],
-        _ => vec![extent],
+        _ => vec![span],
     }
 }
 
@@ -175,6 +211,14 @@ struct AddressBucket {
     // Writes must not enumerate covering views before reaching an owner.
     // Both summaries follow the same persistent updates and class merges.
     write_intervals: ReadIntervals,
+    // A complete partition of owners for bounded boundary checking. The
+    // interval tree contains only constant coordinates in this payload's
+    // origin; everything else has an explicit occurrence in `boundary_unknown`.
+    boundary_origin: AffineOffset,
+    boundary_origin_set: bool,
+    boundary_intervals: ReadIntervals,
+    boundary_entries: ResourceEntryIds,
+    boundary_unknown: ResourceEntryIds,
     // All memory owners, independently of views or representable extents.
     // Cardinality selects a sole supplier; quantity and bounds are checked later.
     owners: ResourceEntryIds,
@@ -186,46 +230,48 @@ struct AddressBucket {
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct MemoryAddresses {
-    classes: PersistentMap<PointerBlock, AddressBucket>,
+    classes: PersistentMap<AddressBase, AddressBucket>,
+    // A coordinate overflow must never turn a dropped payload into a miss.
+    incomplete: bool,
 }
 
 impl MemoryAddresses {
     pub(super) fn update(
         &mut self,
-        range: &CMemoryRange,
+        range: &MemoryRange,
         owned: bool,
         entry: ResourceEntryId,
         insert: bool,
-        fact: &CResourceFact,
+        fact: &ResourceFact,
     ) {
-        let extent = read_extent(fact);
+        let span = read_span(fact);
         for (kind, pointer) in range_addresses(range, owned) {
             let Some(offset) = AffineOffset::of(&pointer.offset) else {
                 continue;
             };
-            self.update_coordinate(pointer.block, kind, offset, entry, insert, extent);
+            self.update_coordinate(pointer.base.clone(), kind, offset, entry, insert, span);
         }
-        self.update_memory_count(range.base().block.clone(), entry, owned, insert);
+        self.update_memory_count(range.base().base.clone(), entry, owned, insert);
     }
 
     fn update_in_graph(
         &mut self,
-        range: &CMemoryRange,
+        range: &MemoryRange,
         owned: bool,
         entry: ResourceEntryId,
         insert: bool,
         graph: &EqualityGraph,
-        fact: &CResourceFact,
+        fact: &ResourceFact,
     ) {
         // Track unsupported offsets too: they must prevent a decisive
         // indexed miss, even when they contribute no address row.
-        let Some(base) = graph.canonical_pointer(&Pointer {
-            block: range.base().block.clone(),
-            offset: PointerOffsetTerm::Constant(0),
-        }) else {
+        let Some(base) =
+            graph.canonical_pointer(&range.base().with_offset(AddressOffset::constant(0)))
+        else {
+            self.incomplete = true;
             return;
         };
-        let extent = read_extent(fact);
+        let span = read_span(fact);
         for (kind, pointer) in range_addresses(range, owned) {
             let Some(pointer) = graph.canonical_pointer(&pointer) else {
                 continue;
@@ -236,7 +282,7 @@ impl MemoryAddresses {
                 pointer.offset,
                 entry,
                 insert,
-                extent,
+                span,
             );
         }
         self.update_memory_count(base.representative, entry, owned, insert);
@@ -244,18 +290,27 @@ impl MemoryAddresses {
 
     fn update_memory_count(
         &mut self,
-        block: PointerBlock,
+        block: AddressBase,
         entry: ResourceEntryId,
         owned: bool,
         insert: bool,
     ) {
         let mut bucket = self.classes.get(&block).cloned().unwrap_or_default();
         if owned {
+            bucket.boundary_unknown = if insert && !bucket.boundary_entries.contains(&entry) {
+                bucket.boundary_unknown.with_value(entry)
+            } else {
+                bucket.boundary_unknown.without_value(&entry)
+            };
             bucket.owners = if insert {
                 bucket.owners.with_value(entry)
             } else {
                 bucket.owners.without_value(&entry)
             };
+        }
+        if owned && !insert && bucket.owners.is_empty() {
+            bucket.boundary_origin = AffineOffset::constant(0);
+            bucket.boundary_origin_set = false;
         }
         bucket.suppliers = if insert {
             bucket.suppliers.with_value(entry)
@@ -276,15 +331,16 @@ impl MemoryAddresses {
 
     fn update_coordinate(
         &mut self,
-        block: PointerBlock,
+        block: AddressBase,
         kind: AddressKind,
         offset: AffineOffset,
         entry: ResourceEntryId,
         insert: bool,
-        read_extent: Option<u64>,
+        read_span: Option<u64>,
     ) {
         let mut bucket = self.classes.get(&block).cloned().unwrap_or_default();
         let Some(key) = offset.checked_add(&bucket.origin) else {
+            self.incomplete = true;
             return;
         };
         let general = !key.is_constant();
@@ -294,7 +350,7 @@ impl MemoryAddresses {
         if insert == present {
             return;
         }
-        if let Some(extent) = read_extent {
+        if let Some(span) = read_span {
             for intervals in std::iter::once(&mut bucket.read_intervals)
                 .chain((key.0 == AddressKind::OwnedStart).then_some(&mut bucket.write_intervals))
             {
@@ -302,12 +358,44 @@ impl MemoryAddresses {
                     if let Some(end) = key
                         .1
                         .0
-                        .checked_add(&AffineOffset::constant(i128::from(extent)))
+                        .checked_add(&AffineOffset::constant(i128::from(span)))
                     {
                         intervals.insert(key.1.clone(), AddressCoordinate(end), entry);
                     }
                 } else {
                     intervals.remove(key.1.clone(), entry);
+                }
+            }
+        }
+        if key.0 == AddressKind::OwnedStart {
+            if insert
+                && !bucket.boundary_origin_set
+                && let Some(origin) = AffineOffset::constant(0).checked_sub(&key.1.0)
+            {
+                bucket.boundary_origin = origin;
+                bucket.boundary_origin_set = true;
+            }
+            if let Some(start) = key.1.0.checked_add(&bucket.boundary_origin)
+                && start.is_constant()
+                && let Some(extent) = read_span
+            {
+                if insert {
+                    if let Some(end) =
+                        start.checked_add(&AffineOffset::constant(i128::from(extent)))
+                        && end.is_constant()
+                    {
+                        bucket.boundary_intervals.insert(
+                            AddressCoordinate(start),
+                            AddressCoordinate(end),
+                            entry,
+                        );
+                        bucket.boundary_entries = bucket.boundary_entries.with_value(entry);
+                    }
+                } else {
+                    bucket
+                        .boundary_intervals
+                        .remove(AddressCoordinate(start), entry);
+                    bucket.boundary_entries = bucket.boundary_entries.without_value(&entry);
                 }
             }
         }
@@ -344,20 +432,33 @@ impl MemoryAddresses {
                 .checked_add(&kept.origin)
                 .and_then(|value| value.checked_sub(&moved.origin))
             else {
+                self.incomplete = true;
                 return;
             };
             (kept, moved, shift)
         } else {
             let Some(origin) = moved.origin.checked_sub(&merge.moved_from_kept) else {
+                self.incomplete = true;
                 return;
             };
             let Some(shift) = origin.checked_sub(&kept.origin) else {
+                self.incomplete = true;
                 return;
             };
             let mut moved = moved;
             moved.origin = origin;
             (moved, kept, shift)
         };
+        if !larger.boundary_origin_set
+            && smaller.boundary_origin_set
+            && let Some(origin) = smaller.boundary_origin.checked_sub(&shift)
+        {
+            larger.boundary_origin = origin;
+            larger.boundary_origin_set = true;
+        }
+        let boundary_shift = shift
+            .checked_add(&larger.boundary_origin)
+            .and_then(|offset| offset.checked_sub(&smaller.boundary_origin));
         larger.memory_count += smaller.memory_count;
         for entry in smaller.suppliers.iter() {
             crate::instrumentation::record_deterministic_work(1);
@@ -366,6 +467,26 @@ impl MemoryAddresses {
         for entry in smaller.owners.iter() {
             crate::instrumentation::record_deterministic_work(1);
             larger.owners = larger.owners.with_value(*entry);
+            larger.boundary_unknown = larger.boundary_unknown.with_value(*entry);
+        }
+        for (start, end, entry) in smaller.boundary_intervals.iter() {
+            crate::instrumentation::record_deterministic_work(1);
+            if let Some(boundary_shift) = &boundary_shift
+                && let Some((start, end)) = start
+                    .0
+                    .checked_add(boundary_shift)
+                    .zip(end.0.checked_add(boundary_shift))
+                && start.is_constant()
+                && end.is_constant()
+            {
+                larger.boundary_intervals.insert(
+                    AddressCoordinate(start),
+                    AddressCoordinate(end),
+                    entry,
+                );
+                larger.boundary_entries = larger.boundary_entries.with_value(entry);
+                larger.boundary_unknown = larger.boundary_unknown.without_value(&entry);
+            }
         }
         for (larger_intervals, smaller_intervals) in [
             (&mut larger.read_intervals, &smaller.read_intervals),
@@ -373,9 +494,11 @@ impl MemoryAddresses {
         ] {
             for (start, end, entry) in smaller_intervals.iter() {
                 let Some(start) = start.0.checked_add(&shift) else {
+                    self.incomplete = true;
                     continue;
                 };
                 let Some(end) = end.0.checked_add(&shift) else {
+                    self.incomplete = true;
                     continue;
                 };
                 larger_intervals.insert(AddressCoordinate(start), AddressCoordinate(end), entry);
@@ -384,6 +507,7 @@ impl MemoryAddresses {
         for ((kind, offset), entries) in smaller.entries.iter() {
             crate::instrumentation::record_deterministic_work(1);
             let Some(offset) = offset.0.checked_add(&shift) else {
+                self.incomplete = true;
                 continue;
             };
             let general = !offset.is_constant();
@@ -407,8 +531,12 @@ impl MemoryAddresses {
 pub(super) struct PairedMemoryIndex {
     resources: std::sync::Arc<ResourceContextStorage>,
     graph: EqualityGraph,
+    // Queries may register read definitions in `graph`. Payload coordinates
+    // belong to this immutable checkpoint until their merge delta is applied.
+    indexed_graph: EqualityGraph,
     addresses: MemoryAddresses,
     points: AddressPoints,
+    shapes: shape_points::ShapePoints,
     symbolic: symbolic::RangeSupports,
     points_initialized: bool,
 }
@@ -420,6 +548,9 @@ pub(super) struct MemoryPairings {
     by_inputs:
         PersistentMap<crate::kernel::equality_graph::InputKey, std::sync::Arc<PairedMemoryIndex>>,
     published: Option<std::sync::Arc<PairedMemoryIndex>>,
+    // One producer-selected caller boundary, before temporary opening facts.
+    // It has no memory payload and is refreshed while the input remains empty.
+    empty_caller: Option<std::sync::Arc<PairedMemoryIndex>>,
 }
 
 /// A payload attached to typed address classes in the trusted graph. It has
@@ -428,7 +559,7 @@ pub(super) struct MemoryPairings {
 struct AddressPointBucket {
     // Fold selection considers every occurrence. Reads select only entries
     // with the requested checked footprint, independent of other shapes at
-    // this address or elsewhere in the pointer-block class.
+    // this address or elsewhere in the address-base class.
     entries: ResourceEntryIds,
     // Symbolic fragment selection must not enumerate views to find an owner.
     owners: ResourceEntryIds,
@@ -498,7 +629,7 @@ impl AddressPoints {
         &mut self,
         entry: ResourceEntryId,
         insert: bool,
-        fact: &CResourceFact,
+        fact: &ResourceFact,
         graph: &EqualityGraph,
     ) {
         let Some(range) = fact.memory_range() else {
@@ -531,20 +662,20 @@ impl AddressPoints {
                 bucket.owners.without_value(&entry)
             };
         }
-        if let Some(extent) = start_access_extent(fact) {
+        if let Some(span) = start_access_span(fact) {
             for access in std::iter::once(&mut bucket.read_capacities)
                 .chain(fact.is_own().then_some(&mut bucket.write_capacities))
             {
-                let entries = access.get(&extent).cloned().unwrap_or_default();
+                let entries = access.get(&span).cloned().unwrap_or_default();
                 let entries = if insert {
                     entries.with_value(entry)
                 } else {
                     entries.without_value(&entry)
                 };
                 if entries.is_empty() {
-                    access.remove(&extent);
+                    access.remove(&span);
                 } else {
-                    access.insert(extent, entries);
+                    access.insert(span, entries);
                 }
             }
         }
@@ -605,7 +736,7 @@ impl MemoryAccessEntries {
 /// checkpoint. Class IDs and representative coordinates never cross forks.
 pub(super) struct MemoryAccessCandidates {
     entries: MemoryAccessEntries,
-    query: Pointer,
+    query: Address,
     index: std::sync::Arc<PairedMemoryIndex>,
     preferred_owner: Option<(ResourceEntryId, bool)>,
 }
@@ -622,22 +753,78 @@ impl Iterator for MemoryAccessCandidates {
         self.entries.find(|entry| *entry != owner)
     }
 }
+/// One implicit supplier selected by the address/width index. A failed quantity,
+/// provenance, or containment check is final; checking cannot request alternatives.
+/// Explicit footprint composition keeps its separate, output-sensitive iterator.
+pub(super) struct SelectedMemoryAccess {
+    source: MemoryAccessCandidates,
+    entry: ResourceEntryId,
+}
+impl SelectedMemoryAccess {
+    pub(super) fn entry(&self) -> ResourceEntryId {
+        self.entry
+    }
+    pub(super) fn address(&self) -> Option<Address> {
+        self.source.address(self.entry)
+    }
+}
 impl MemoryAccessCandidates {
+    fn select(mut self) -> Option<SelectedMemoryAccess> {
+        let _checking =
+            crate::instrumentation::CheckingWorkScope::new("select indexed memory supplier", 1);
+        let entry = self.next()?;
+        Some(SelectedMemoryAccess {
+            source: self,
+            entry,
+        })
+    }
+
     // Affine interval hits are tentative. A view of a split prefix must not
     // hide the sole owner of the query's selected base. Keep the supplier in
     // this same graph checkpoint and let the ordinary consumer check it.
-    fn prefer_owned_supplier(mut self, read: bool) -> Self {
+    fn prefer_owned_supplier(mut self, read: bool, bytes: u32) -> Self {
         if read && !self.entries.exact() {
             let direct = ResourceContext::sole_access_supplier(&self.index, &self.query, true);
             let owner = direct.or_else(|| {
-                (!matches!(self.query.offset, PointerOffsetTerm::Add(_, _)))
+                (!matches!(self.query.offset.view(), OffsetView::Add(_, _)))
                     .then(|| self.index.graph.additive_address(&self.query))
                     .flatten()
                     .and_then(|query| {
                         ResourceContext::sole_access_supplier(&self.index, &query, true)
                     })
             });
-            self.preferred_owner = owner.map(|entry| (entry, true));
+            // Structural supplier indexes also retain zero quantities and
+            // other fields of the same object. Such an owner must not hide the
+            // interval selected for this access. Read only this occurrence's
+            // indexed coordinates; unknown symbolic coverage remains tentative.
+            self.preferred_owner = owner
+                .filter(|entry| {
+                    let Some(fact) = self.index.resources.facts.get(entry) else {
+                        return false;
+                    };
+                    if fact.owned_quantity() == Some(0) {
+                        return false;
+                    }
+                    let in_span = || {
+                        let range = fact.memory_range()?;
+                        let start = i128::from(range.signed_constant_start()?)
+                            * i128::from(range.element_width());
+                        let end = i128::from(range.signed_constant_end()?)
+                            * i128::from(range.element_width());
+                        let query = self.index.graph.canonical_pointer(&self.query)?;
+                        let base = self.index.graph.canonical_pointer(range.base())?;
+                        if query.representative != base.representative {
+                            return None;
+                        }
+                        let offset = query.offset.constant_difference(&base.offset)?;
+                        let bytes = i128::from(
+                            crate::kernel::assumptions::read_candidate_byte_width(bytes),
+                        );
+                        Some(start <= offset && offset.checked_add(bytes)? <= end)
+                    };
+                    in_span() != Some(false)
+                })
+                .map(|entry| (entry, true));
         }
         self
     }
@@ -651,7 +838,7 @@ impl MemoryAccessCandidates {
     /// Consumers supply an occurrence ID, never an alternate pointer spelling
     /// or a reconstructed range. Equality supplies evidence, not permission;
     /// the ordinary checker still validates quantity, width and containment.
-    pub(super) fn address(&self, entry: ResourceEntryId) -> Option<Pointer> {
+    pub(super) fn address(&self, entry: ResourceEntryId) -> Option<Address> {
         let range = self.index.resources.facts.get(&entry)?.memory_range()?;
         if self.entries.exact() {
             let start = range.start_pointer();
@@ -660,7 +847,7 @@ impl MemoryAccessCandidates {
                 .are_equal(&self.query, &start)
                 .then_some(start)
         } else {
-            if range.wide_bounds().is_some() {
+            if range.has_wide_bounds() {
                 // A narrow alias can share this address while carrying none
                 // of the bounds stated on its native producer's index.
                 // Preserve that index as borrow matching already does; the
@@ -677,7 +864,7 @@ impl MemoryAccessCandidates {
             {
                 return Some(address);
             }
-            let spelling = if matches!(self.query.offset, PointerOffsetTerm::Add(_, _)) {
+            let spelling = if matches!(self.query.offset.view(), OffsetView::Add(_, _)) {
                 self.query.clone()
             } else {
                 self.index
@@ -696,7 +883,7 @@ impl MemoryAccessCandidates {
 #[derive(Clone, Debug, Default)]
 pub(in crate::kernel) struct ObjectEvidenceSources {
     resources: ResourceContext,
-    partition_sources: PersistentMap<Pointer, imbl::Vector<ResourceContext>>,
+    partition_sources: PersistentMap<Address, imbl::Vector<ResourceContext>>,
     source_checkpoints: PersistentMap<usize, ResourceContext>,
     // Address selection retains only producer-published inputs. Raw provenance
     // sources remain cheap to hold and never initialize a logical read index.
@@ -705,7 +892,7 @@ pub(in crate::kernel) struct ObjectEvidenceSources {
 }
 impl ObjectEvidenceSources {
     pub(in crate::kernel) fn admit(&mut self, source: &ResourceContext) {
-        if !source.loan_dependencies.map.is_empty() {
+        if !source.borrow_dependencies.map.is_empty() {
             let origin = std::sync::Arc::as_ptr(&source.storage.origin) as usize;
             let delta = self
                 .source_checkpoints
@@ -720,10 +907,10 @@ impl ObjectEvidenceSources {
                 .collect::<std::collections::BTreeSet<_>>();
             if let Some(prior) = self.source_checkpoints.get(&origin) {
                 for occurrence in source
-                    .loan_dependencies
-                    .changed_occurrences_since(&prior.loan_dependencies)
+                    .borrow_dependencies
+                    .changed_occurrences_since(&prior.borrow_dependencies)
                 {
-                    if let Some(binding) = source.loan_dependency(occurrence)
+                    if let Some(binding) = source.borrow_dependency(occurrence)
                         && let Some(range) = binding.viewed.memory_range()
                     {
                         bases.insert(range.base().clone());
@@ -762,20 +949,19 @@ impl ObjectEvidenceSources {
     /// delta admission avoids rescanning unchanged resources or proof history.
     pub(in crate::kernel) fn partition_sources_at<'a>(
         &'a self,
-        pointers: &[&Pointer],
+        pointers: &[&Address],
     ) -> impl Iterator<Item = &'a ResourceContext> {
         let mut keys = std::collections::BTreeSet::new();
         for pointer in pointers {
             let mut base = (*pointer).clone();
             loop {
                 keys.insert(base.clone());
-                base.offset = match &base.offset {
-                    PointerOffsetTerm::Add(left, _) => (**left).clone(),
-                    PointerOffsetTerm::Constant(value) if *value != 0 => {
-                        PointerOffsetTerm::Constant(0)
-                    }
+                let next = match base.offset.view() {
+                    OffsetView::Add(left, _) => left.clone(),
+                    OffsetView::Constant(value) if value != 0 => AddressOffset::constant(0),
                     _ => break,
                 };
+                base.set_offset(next);
             }
         }
         keys.into_iter().flat_map(move |key| {
@@ -819,8 +1005,8 @@ impl ObjectEvidenceSources {
             } else {
                 held.diff(incoming)
                     .filter_map(|change| match change {
-                        SnapshotMapChange::Added(fact) => Some(fact.clone()),
-                        SnapshotMapChange::Changed(_) | SnapshotMapChange::Removed(_) => None,
+                        HashedOrdMapChange::Added(fact) => Some(fact.clone()),
+                        HashedOrdMapChange::Changed(_) | HashedOrdMapChange::Removed(_) => None,
                     })
                     .collect::<Vec<_>>()
             };
@@ -837,12 +1023,12 @@ impl ObjectEvidenceSources {
     }
 
     /// Select one admitted footprint's address coordinates through the class
-    /// index. Its quantity and extent grant no authority to a logical read.
+    /// index. Its quantity and span grant no authority to a logical read.
     pub(in crate::kernel) fn memory_address_spelling(
         &self,
-        pointer: &Pointer,
+        pointer: &Address,
         assumptions: &PureFactContext,
-    ) -> Option<Pointer> {
+    ) -> Option<Address> {
         // A logical read cannot publish an ambient input or initialize its
         // suppliers. Construction and checked proof boundaries do that work.
         self.address_resources
@@ -851,11 +1037,12 @@ impl ObjectEvidenceSources {
             .expect("memory equality index")
             .published
             .as_ref()?;
-        let mut candidates = self
+        let candidates = self
             .address_resources
-            .read_access_entries(pointer, 1, assumptions)?;
-        let entry = candidates.next()?;
+            .read_access(pointer, 1, assumptions)?;
+        let entry = candidates.entry();
         let range = candidates
+            .source
             .index
             .resources
             .facts
@@ -865,6 +1052,7 @@ impl ObjectEvidenceSources {
         // block. Preserve the supplier's complete base, rather than asking
         // for a constant displacement from that block's zero coordinate.
         candidates
+            .source
             .index
             .graph
             .pointer_at_constant_base(pointer, range.base())
@@ -872,9 +1060,9 @@ impl ObjectEvidenceSources {
 
     pub(in crate::kernel) fn memory_object_evidence(
         &self,
-        pointer: &Pointer,
+        pointer: &Address,
         assumptions: &PureFactContext,
-    ) -> Option<&CResourceFact> {
+    ) -> Option<&ResourceFact> {
         self.resources.memory_object_evidence(pointer, assumptions)
     }
 }
@@ -890,9 +1078,9 @@ pub(super) struct MemoryFactCandidates {
 /// bitvector indices can wrap, and ordinary coverage/merging must validate the
 /// selected original footprints. No alternative resource spelling is tried.
 fn memory_candidate_coordinate(
-    range: &CMemoryRange,
-    bound: &Bitvector32Term,
-) -> Option<(Pointer, Bitvector32Term)> {
+    range: &MemoryRange,
+    bound: &OldMachineTerm,
+) -> Option<(Address, SharedMachineIntegerTerm)> {
     let base = range.base().object_base();
     let delta = range
         .base()
@@ -900,9 +1088,15 @@ fn memory_candidate_coordinate(
     let constant = i32::try_from(delta.constant).ok()? as u32;
     Some((
         base,
-        Bitvector32Term::add(
-            Bitvector32Term::add(delta.index, bound.clone()),
-            constant.into(),
+        crate::kernel::assumptions::index_binary(
+            MachineBinaryOp::Add,
+            crate::kernel::assumptions::index_binary(
+                MachineBinaryOp::Add,
+                delta.index.operand_view(),
+                MachineOperandView::Old(bound),
+            )
+            .operand_view(),
+            MachineOperandView::Old(&OldMachineTerm::constant(constant)),
         ),
     ))
 }
@@ -911,12 +1105,144 @@ fn memory_candidate_coordinate(
 /// checks. Only explicit fragment composition exhausts the selected frontier.
 pub(super) struct MemoryFactEntries {
     index: std::sync::Arc<PairedMemoryIndex>,
-    range: CMemoryRange,
+    range: MemoryRange,
     owned: bool,
     assumptions: PureFactContext,
-    bound_coordinates: Option<(Pointer, Bitvector32Term)>,
+    bound_coordinates: Option<(Address, SharedMachineIntegerTerm)>,
 }
 impl MemoryFactEntries {
+    /// Nominate one whole-range supplier using an indexed footprint, covering
+    /// interval, or a unique start witness. Fragment chains and ambiguous
+    /// premise buckets are left to composition/search. The consumer checks
+    /// the nominated entry once.
+    pub(super) fn single_supplier(&self) -> Option<ResourceEntryId> {
+        crate::instrumentation::record_deterministic_work(1);
+        let index = &self.index;
+        let range = &self.range;
+        let exact = if self.owned {
+            ResourceFact::own_memory(range.clone())
+        } else {
+            ResourceFact::view_memory(range.clone())
+        };
+        if let Some(entries) = index.resources.index.exact.get(&exact) {
+            return entries.iter().next().copied();
+        }
+        if let Some(entries) = index
+            .resources
+            .index
+            .by_resource
+            .get(&Resource::Memory(range.clone()))
+            && entries.len() == 1
+        {
+            let entry = *entries.iter().next()?;
+            if !self.owned || index.resources.facts.get(&entry)?.is_own() {
+                return Some(entry);
+            }
+        }
+        let graph = &index.graph;
+        if index.points_initialized {
+            if let Some(class) = graph.footprint_class(range)
+                && let Some(entries) = index.symbolic.footprint_entries(class, self.owned)
+                && entries.len() == 1
+            {
+                return entries.iter().next().copied();
+            }
+            // An exact start address with one supplier is more precise than
+            // a tentative affine covering interval. In particular x[j..j+1]
+            // must supply x+j before an unrelated symbolic prefix is tried.
+            if let Some(class) = graph.address_class(&range.start_pointer())
+                && let Some(bucket) = index.points.classes.get(&class)
+            {
+                let entries = if self.owned {
+                    &bucket.owners
+                } else {
+                    &bucket.entries
+                };
+                if entries.len() == 1 {
+                    return entries.iter().next().copied();
+                }
+            }
+            if let Some(mut entries) = index.symbolic.relative_entries(range, self.owned, graph)
+                && let Some(entry) = entries.next()
+            {
+                return Some(entry);
+            }
+        }
+        let start_pointer = range.start_pointer();
+        let end_pointer = range.end_pointer();
+        if let (Some(point), Some(limit)) = (
+            graph.canonical_pointer(&start_pointer),
+            graph.canonical_pointer(&end_pointer),
+        ) && point.representative == limit.representative
+            && limit
+                .offset
+                .constant_difference(&point.offset)
+                .is_some_and(|bytes| bytes > 0)
+            && let Some(bucket) = index.addresses.classes.get(&point.representative)
+            && let (Some(start), Some(end)) = (
+                point.offset.checked_add(&bucket.origin),
+                limit.offset.checked_add(&bucket.origin),
+            )
+        {
+            let intervals = if self.owned {
+                &bucket.write_intervals
+            } else {
+                &bucket.read_intervals
+            };
+            if let Some(entry) = intervals
+                .covering(&AddressCoordinate(start), &AddressCoordinate(end))
+                .next()
+            {
+                return Some(entry);
+            }
+        }
+        if !index.points_initialized {
+            return None;
+        }
+        self.sole_ordered_start_supplier().or_else(|| {
+            ResourceContext::sole_access_supplier(index, &start_pointer, self.owned).or_else(|| {
+                ResourceContext::sole_affine_supplier(index, &start_pointer, self.owned)
+            })
+        })
+    }
+
+    fn sole_ordered_start_supplier(&self) -> Option<ResourceEntryId> {
+        use crate::kernel::machine_integer::Relation;
+
+        let (base, start) = self.bound_coordinates.as_ref()?;
+        let start = start.operand_view();
+        if start.word32_constant().is_some() {
+            return None;
+        }
+        let bound = self
+            .assumptions
+            .checked_order_bounds
+            .sole_symbolic_signed_lower_bound(start)?;
+        let [lower, upper] = &bound.operands;
+        let graph = &self.index.graph;
+        if !graph.are_int32_equal(upper.operand_view(), start) {
+            return None;
+        }
+        // A direct i < j can name the residual at i + 1. This only
+        // nominates an occurrence; the caller still checks its coverage.
+        let class = graph.indexed_address_class(
+            base,
+            lower.operand_view(),
+            bound.relation == Relation::Less,
+            self.range.element_width(),
+        )?;
+        let bucket = self.index.points.classes.get(&class)?;
+        let entries = if self.owned || !bucket.owners.is_empty() {
+            &bucket.owners
+        } else {
+            &bucket.entries
+        };
+        if entries.len() != 1 {
+            return None;
+        }
+        entries.iter().next().copied()
+    }
+
     #[cfg(test)]
     pub(super) fn len(&self) -> usize {
         self.iter().count()
@@ -934,7 +1260,7 @@ impl MemoryFactEntries {
             .resources
             .index
             .by_resource
-            .get(&CResource::Memory(range.clone()))
+            .get(&Resource::Memory(range.clone()))
         {
             streams.push(Box::new(entries.clone().owned_values()));
         }
@@ -1017,7 +1343,7 @@ impl MemoryFactEntries {
             && let Some((bound_base, bound_start)) = &self.bound_coordinates
             // Shared literals (especially zero) have unrelated bound neighbors.
             // Constant queries use geometric indexes, never that neighborhood.
-            && crate::kernel::eval::canonical_term(bound_start).as_const().is_none()
+            && bound_start.operand_view().word32_constant().is_none()
         {
             // An indexed lower-bound premise names a possible residual start.
             // i < j selects the unique start at i+1; i+1 <= j names it directly.
@@ -1025,19 +1351,18 @@ impl MemoryFactEntries {
             // spellings or a block's holdings. Coverage still checks authority.
             streams.push(Box::new(
                 self.assumptions
-                    .signed_order_bound_entries(bound_start)
+                    .signed_order_bound_views(bound_start.operand_view())
                     .filter_map(move |(endpoint, lower, strict, forward)| {
                         crate::instrumentation::record_deterministic_work(1);
-                        if forward || !graph.are_int32_equal(&endpoint, bound_start) {
+                        if forward || !graph.are_int32_equal(endpoint, bound_start.operand_view()) {
                             return None;
                         }
-                        let lower = if strict {
-                            Bitvector32Term::add(lower, 1u32.into())
-                        } else {
-                            lower
-                        };
-                        let pointer = bound_base.offset_by_elements(lower, range.element_width());
-                        let class = graph.address_class(&pointer)?;
+                        let class = graph.indexed_address_class(
+                            bound_base,
+                            lower,
+                            strict,
+                            range.element_width(),
+                        )?;
                         let bucket = index.points.classes.get(&class)?;
                         let suppliers = if !bucket.owners.is_empty() {
                             &bucket.owners
@@ -1060,10 +1385,12 @@ impl MemoryFactEntries {
             // the range's own start and end pointers for a wide one.
             let (mut cursor, target) = match range.int32_bounds() {
                 Some((start, end)) => (
-                    memory_candidate_coordinate(range, start)
-                        .map(|(base, start)| base.offset_by_elements(start, range.element_width())),
-                    memory_candidate_coordinate(range, end)
-                        .map(|(base, end)| base.offset_by_elements(end, range.element_width())),
+                    memory_candidate_coordinate(range, start).map(|(base, start)| {
+                        base.offset_by_shared_elements(start, range.element_width())
+                    }),
+                    memory_candidate_coordinate(range, end).map(|(base, end)| {
+                        base.offset_by_shared_elements(end, range.element_width())
+                    }),
                 ),
                 None => (Some(range.start_pointer()), Some(range.end_pointer())),
             };
@@ -1101,21 +1428,27 @@ impl MemoryFactEntries {
                 // but cannot start a walk outside the requested footprint.
                 if super::resource_algebra::memory_range_covers(&requested, &aligned, &assumptions)
                 {
-                    cursor = if available.wide_bounds().is_some() {
+                    cursor = if available.has_wide_bounds() {
                         Some(aligned.end_pointer())
-                    } else if requested.wide_bounds().is_some()
-                        && let Some((root, start, end)) =
+                    } else if requested.has_wide_bounds()
+                        && let Some((root, _start, end)) =
                             super::resource_algebra::wide_normalization_form(available)
                     {
                         // A window at a 64-bit index ends where its wide
                         // neighbour starts, spelled as that neighbour is.
-                        Some(
-                            CMemoryRange::new_wide(root, start, end, available.element_width())
-                                .end_pointer(),
-                        )
+                        Some(root.with_offset(AddressOffset::add(
+                            root.offset.clone(),
+                            crate::kernel::memory_history::rebuild_scaled_pointer_index(
+                                end,
+                                i64::from(available.element_width()),
+                                Some(true),
+                            ),
+                        )))
                     } else {
                         memory_candidate_coordinate(available, available.end()).map(
-                            |(base, end)| base.offset_by_elements(end, available.element_width()),
+                            |(base, end)| {
+                                base.offset_by_shared_elements(end, available.element_width())
+                            },
                         )
                     };
                 }
@@ -1147,16 +1480,16 @@ impl MemoryFactEntries {
 impl MemoryFactCandidates {
     /// Restate one selected supplier in the query's checked byte coordinates.
     /// This uses the same query-local graph as requirement alignment; it does
-    /// not publish an equality or change object designation/validity metadata.
+    /// not publish an equality or change object provenance/validity metadata.
     pub(super) fn supplier_at_base(
         &self,
         entry: ResourceEntryId,
-        base: &Pointer,
-    ) -> Option<CResourceFact> {
+        base: &Address,
+    ) -> Option<ResourceFact> {
         let fact = self.index.resources.facts.get(&entry)?;
         let available = fact.memory_range()?;
         let mut range = available.clone();
-        range.base = if available.wide_bounds().is_some() {
+        range.base = if available.has_wide_bounds() {
             self.index
                 .graph
                 .pointer_at_base_with_wide_index(available.base(), base)?
@@ -1164,21 +1497,33 @@ impl MemoryFactCandidates {
             self.index.graph.pointer_at_base(available.base(), base)?
         };
         Some(match fact {
-            CResourceFact::Own(_, quantity) => {
-                CResourceFact::Own(CResource::Memory(range), quantity.clone())
+            ResourceFact::Own(_, quantity) => {
+                ResourceFact::Own(Resource::Memory(range), quantity.clone())
             }
-            CResourceFact::View(_) => CResourceFact::View(CResource::Memory(range)),
+            ResourceFact::View(_) => ResourceFact::View(Resource::Memory(range)),
         })
+    }
+
+    /// One owned occurrence starting at this exact address class. Ambiguity
+    /// declines the binary composition rule; no candidate list is inspected.
+    pub(super) fn sole_owned_start(&self, pointer: &Address) -> Option<ResourceEntryId> {
+        crate::instrumentation::record_deterministic_work(1);
+        if !self.index.points_initialized {
+            return None;
+        }
+        let class = self.index.graph.address_class(pointer)?;
+        let owners = &self.index.points.classes.get(&class)?.owners;
+        (owners.len() == 1).then(|| *owners.iter().next().expect("one owner"))
     }
 
     pub(super) fn requirement(
         &self,
         entry: ResourceEntryId,
-        fact: &CResourceFact,
-    ) -> Option<CResourceFact> {
+        fact: &ResourceFact,
+    ) -> Option<ResourceFact> {
         let range = fact.memory_range()?;
         let available = self.index.resources.facts.get(&entry)?.memory_range()?;
-        let base = if available.wide_bounds().is_some() {
+        let base = if available.has_wide_bounds() {
             self.index
                 .graph
                 .pointer_at_base_with_wide_index(range.base(), available.base())?
@@ -1190,18 +1535,24 @@ impl MemoryFactCandidates {
         let mut range = range.clone();
         range.base = base;
         Some(match fact {
-            CResourceFact::Own(_, quantity) => {
-                CResourceFact::Own(CResource::Memory(range), quantity.clone())
+            ResourceFact::Own(_, quantity) => {
+                ResourceFact::Own(Resource::Memory(range), quantity.clone())
             }
-            CResourceFact::View(_) => CResourceFact::View(CResource::Memory(range)),
+            ResourceFact::View(_) => ResourceFact::View(Resource::Memory(range)),
         })
     }
 }
 
 #[derive(Clone, Copy)]
 enum MemoryQuery<'a> {
-    Address(&'a Pointer),
-    Footprint(&'a CMemoryRange),
+    Address(&'a Address),
+    Footprint(&'a MemoryRange),
+}
+
+pub(super) enum ConstantOwnedOverlap {
+    Unsupported,
+    Clear,
+    Overlap(ResourceEntryId),
 }
 impl MemoryQuery<'_> {
     fn register(self, graph: &EqualityGraph) {
@@ -1209,19 +1560,13 @@ impl MemoryQuery<'_> {
             Self::Address(pointer) => {
                 let mut pending = vec![pointer.offset.clone()];
                 while let Some(offset) = pending.pop() {
-                    if let PointerOffsetTerm::Add(left, right) = &offset {
-                        pending.push(left.as_ref().clone());
-                        pending.push(right.as_ref().clone());
+                    if let OffsetView::Add(left, right) = offset.view() {
+                        pending.push(left.clone());
+                        pending.push(right.clone());
                     }
-                    graph.address_class(&Pointer {
-                        block: pointer.block.clone(),
-                        offset,
-                    });
+                    graph.address_class(&pointer.with_offset(offset));
                 }
-                graph.address_class(&Pointer {
-                    block: pointer.block.clone(),
-                    offset: PointerOffsetTerm::Constant(0),
-                });
+                graph.address_class(&pointer.with_offset(AddressOffset::constant(0)));
             }
             Self::Footprint(range) => {
                 let start = range.start_pointer();
@@ -1235,7 +1580,487 @@ impl MemoryQuery<'_> {
     }
 }
 
+mod ownership_boundary;
+
 impl ResourceContext {
+    /// The raw producer already maintains interval trees and origin counts.
+    /// When every held owner is in this exact block and has this exact origin,
+    /// no graph preparation or alias recovery is needed. Other blocks remain
+    /// unsupported here: a loaded query can acquire a cross-block definition.
+    pub(super) fn structural_owned_overlap(
+        &self,
+        fact: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> ConstantOwnedOverlap {
+        use ConstantOwnedOverlap::*;
+        let Some(range) = fact.memory_own_range() else {
+            return Unsupported;
+        };
+        if self.storage.index.boundary_private_entries.len()
+            == self.storage.index.boundary_memory_count
+            && self
+                .storage
+                .index
+                .boundary_private_registry
+                .as_ref()
+                .is_some_and(|registry| {
+                    std::sync::Arc::ptr_eq(
+                        registry,
+                        &super::super::never_address_taken_locals_key(),
+                    )
+                })
+            && assumptions
+                .equality_graph
+                .admitted
+                .local_pointer_aliases
+                .is_empty()
+            && matches!(
+                range.base().base,
+                AddressBase::Symbolic(_)
+                    | AddressBase::Load(_)
+                    | AddressBase::SliceData(_)
+                    | AddressBase::FunctionSymbolic(_)
+                    | AddressBase::ExternalArgument
+                    | AddressBase::ExternalObject(_)
+            )
+        {
+            return Clear;
+        }
+        let blocks = &self.storage.index.owned_memory_by_block;
+        let physical_automatic_frame = self.storage.index.owned_automatic_memory_by_block.len()
+            == blocks.len()
+            && !blocks.contains_key(&AddressBase::ContractResult)
+            && !blocks.contains_key(&AddressBase::ContractException);
+        if physical_automatic_frame
+            && matches!(
+                range.base().base,
+                AddressBase::Load(_) | AddressBase::Symbolic(_)
+            )
+        {
+            let graph = graph_for_memory_query(assumptions, range.base());
+            let anchor = graph.storage_address(range.base());
+            if anchor.base != range.base().base
+                && !blocks.contains_key(&anchor.base)
+                && graph.affine_addresses_complete(&anchor.base)
+                && matches!(
+                    anchor.base,
+                    AddressBase::Heap(_)
+                        | AddressBase::Temporary(_)
+                        | AddressBase::Concrete(_)
+                        | AddressBase::AutomaticLocal { .. }
+                        | AddressBase::StaticObject { .. }
+                        | AddressBase::AggregateReturn { .. }
+                        | AddressBase::ExternalArgument
+                        | AddressBase::ExternalObject(_)
+                )
+            {
+                return Clear;
+            }
+        }
+        if physical_automatic_frame
+            && matches!(
+                range.base().base,
+                AddressBase::ExternalArgument
+                    | AddressBase::ExternalObject(_)
+                    | AddressBase::Heap(_)
+                    | AddressBase::Temporary(_)
+            )
+        {
+            return Clear;
+        }
+        let aliases = assumptions.has_address_base_aliases();
+        if matches!(range.base().base, AddressBase::StringLiteral { .. }) {
+            return Unsupported;
+        }
+        let Some((origin, start, end)) =
+            super::resource_algebra::constant_memory_coordinates(range)
+        else {
+            return Unsupported;
+        };
+        if start >= end {
+            return Clear;
+        }
+        let blocks = &self.storage.index.owned_memory_by_block;
+        // All nominal allocation identities are mutually distinct. The count
+        // is producer-maintained; no differently spelled symbolic pointer is
+        // treated as a distinct allocation by this shortcut.
+        let nominal_frame = self.storage.index.boundary_non_nominal_count == 0
+            && super::resource_algebra::nominal_ownership_block(&origin.base);
+        let block_members = blocks.get(&origin.base).map_or(0, ResourceEntryIds::len);
+        let root_members = self
+            .storage
+            .index
+            .owned_memory_by_root
+            .get(&super::resource_algebra::memory_base_root(range.base()))
+            .map_or(0, ResourceEntryIds::len);
+        let covered =
+            (nominal_frame || !aliases && blocks.len() == 1) && root_members == block_members;
+        if block_members == 0 {
+            return if nominal_frame { Clear } else { Unsupported };
+        }
+        if let Some(entry) = self
+            .storage
+            .index
+            .constant_owned_intervals
+            .overlap(&origin, start, end)
+        {
+            return if self
+                .storage
+                .facts
+                .get(&entry)
+                .expect("selected constant owner")
+                .owned_quantity_term()
+                .is_some_and(|quantity| {
+                    super::resource_algebra::resource_quantity_is_positive(quantity, assumptions)
+                }) {
+                Overlap(entry)
+            } else {
+                Unsupported
+            };
+        }
+        let complete = self
+            .storage
+            .index
+            .concrete_memory_by_base
+            .get(&(origin, true))
+            .copied()
+            == Some(root_members);
+        if covered && complete {
+            Clear
+        } else {
+            Unsupported
+        }
+    }
+
+    /// A symbolic query may use an enclosing interval established by direct
+    /// indexed endpoint bounds. Disjointness of that envelope is sufficient;
+    /// an intersecting envelope is a miss, never invented overlap evidence.
+    fn bounded_owned_overlap(
+        &self,
+        fact: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> ConstantOwnedOverlap {
+        use ConstantOwnedOverlap::*;
+        let Some(range) = fact.memory_own_range() else {
+            return Unsupported;
+        };
+        let Some((start, end)) = range.int32_bounds() else {
+            return Unsupported;
+        };
+        let bound = |term: &OldMachineTerm| {
+            term.as_const()
+                .map(|value| {
+                    let value = i64::from(value as i32);
+                    (value, value)
+                })
+                .or_else(|| assumptions.indexed_constant_interval(term))
+        };
+        let (Some((start_lo, start_hi)), Some((end_lo, end_hi))) = (bound(start), bound(end))
+        else {
+            return Unsupported;
+        };
+        if start_lo > start_hi || end_lo > end_hi {
+            return Unsupported;
+        }
+        let (Ok(start), Ok(end)) = (i32::try_from(start_lo), i32::try_from(end_hi)) else {
+            return Unsupported;
+        };
+        let envelope = ResourceFact::own_memory(MemoryRange::new_with_element_width(
+            range.base().clone(),
+            OldMachineTerm::constant(start as u32),
+            OldMachineTerm::constant(end as u32),
+            range.element_width(),
+        ));
+        match self.constant_owned_overlap(&envelope, assumptions) {
+            Clear => Clear,
+            Overlap(entry) if start_lo == start_hi && end_lo == end_hi => Overlap(entry),
+            Overlap(_) | Unsupported => Unsupported,
+        }
+    }
+
+    /// Decide overlap from producer-maintained structural intervals or a
+    /// published complete address-class index. Symbolic query bounds can
+    /// establish a constant enclosing interval. Unsupported is an explicit
+    /// fragment miss, never absence of overlap or an implicit search.
+    pub(super) fn constant_owned_overlap(
+        &self,
+        fact: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> ConstantOwnedOverlap {
+        use ConstantOwnedOverlap::*;
+        let Some(range) = fact.memory_own_range() else {
+            return Unsupported;
+        };
+        if !fact
+            .owned_quantity()
+            .is_some_and(|quantity| (quantity as i32) > 0)
+        {
+            return Unsupported;
+        }
+        if self.flat_owned_memory_ranges().is_empty() {
+            return Clear;
+        }
+        if super::resource_algebra::constant_memory_coordinates(range)
+            .is_some_and(|(_, start, end)| start >= end)
+        {
+            return Clear;
+        }
+        if matches!(range.base().base, AddressBase::StringLiteral { .. }) {
+            return Unsupported;
+        }
+        if let decided @ (Clear | Overlap(_)) = self.structural_owned_overlap(fact, assumptions) {
+            return decided;
+        }
+        // A singleton is a bounded source, even when its endpoints are symbolic.
+        // Exact bases and widths put both intervals in the same coordinates;
+        // only written endpoint equality or direct indexed order is needed.
+        // Do not iterate a larger base bucket looking for this special case.
+        if self.flat_owned_memory_ranges().len() == 1 {
+            let (held, ()) = self
+                .flat_owned_memory_ranges()
+                .iter()
+                .next()
+                .expect("singleton owner");
+            if assumptions.contains_known(&Proposition::ResourceSeparate {
+                left: Box::new(Resource::Memory(held.clone())),
+                right: Box::new(Resource::Memory(range.clone())),
+            }) {
+                return Clear;
+            }
+            // A singleton supplies both explicit operands. Register their
+            // checked read definitions and footprint endpoints locally, never
+            // prepare or enumerate an ambient resource input. A complete
+            // class miss is the same negative check a published index makes.
+            if matches!(range.base().base, AddressBase::Load(_)) {
+                let mut selected = assumptions.clone();
+                selected.equality_graph = graph_for_memory_query(assumptions, held.base());
+                selected.equality_graph = graph_for_memory_query(&selected, range.base());
+                let graph = &selected.equality_graph;
+                MemoryQuery::Footprint(held).register(graph);
+                MemoryQuery::Footprint(range).register(graph);
+                if let (Some(left_start), Some(left_end), Some(right_start), Some(right_end)) = (
+                    graph.canonical_pointer(&held.start_pointer()),
+                    graph.canonical_pointer(&held.end_pointer()),
+                    graph.canonical_pointer(&range.start_pointer()),
+                    graph.canonical_pointer(&range.end_pointer()),
+                ) && left_start.representative == left_end.representative
+                    && right_start.representative == right_end.representative
+                    && left_start.representative != right_start.representative
+                    && graph.affine_addresses_complete(&left_start.representative)
+                    && graph.affine_addresses_complete(&right_start.representative)
+                {
+                    return Clear;
+                }
+            }
+            // Existing structural storage separation needs no alias walk or
+            // prepared graph, and is independent of interval endpoints.
+            if held.base().blocks_proven_distinct(range.base()) {
+                return Clear;
+            }
+            let selected_entry = || {
+                self.storage
+                    .index
+                    .owned_memory_by_block
+                    .get(&held.base().base)
+                    .and_then(|entries| entries.iter().next())
+                    .copied()
+            };
+            if let (
+                Some((left_origin, left_start, left_end)),
+                Some((right_origin, right_start, right_end)),
+            ) = (
+                super::resource_algebra::constant_memory_coordinates(held),
+                super::resource_algebra::constant_memory_coordinates(range),
+            ) && left_origin == right_origin
+            {
+                if left_start >= left_end
+                    || right_start >= right_end
+                    || left_end <= right_start
+                    || right_end <= left_start
+                {
+                    return Clear;
+                }
+                if let Some(entry) = selected_entry() {
+                    return Overlap(entry);
+                }
+            }
+            // Register only the two explicit ranges, never the ambient frame.
+            let graph = &assumptions.equality_graph;
+            let held_class = graph.footprint_class(held);
+            let query_class = graph.footprint_class(range);
+            let nonempty = |range: &MemoryRange| {
+                if read_span(&ResourceFact::own_memory(range.clone()))
+                    .is_some_and(|bytes| bytes > 0)
+                {
+                    return true;
+                }
+                let Some((start, end)) = range.int32_bounds() else {
+                    return false;
+                };
+                if assumptions.exact_written_condition_value(
+                    &StoredConditionTerm::signed_less_than(start.clone(), end.clone()),
+                ) == Some(true)
+                {
+                    return true;
+                }
+                let interval = |term: &OldMachineTerm| {
+                    term.as_const()
+                        .map(|value| {
+                            let value = i64::from(value as i32);
+                            (value, value)
+                        })
+                        .or_else(|| assumptions.indexed_constant_interval(term))
+                };
+                matches!((interval(start), interval(end)), (Some((_, upper)), Some((lower, _))) if upper < lower)
+            };
+            if held_class.is_some()
+                && held_class == query_class
+                && nonempty(held)
+                && nonempty(range)
+                && let Some(entry) = selected_entry()
+            {
+                return Overlap(entry);
+            }
+            if let (Some(ls), Some(le), Some(rs), Some(re)) = (
+                graph.canonical_pointer(&held.start_pointer()),
+                graph.canonical_pointer(&held.end_pointer()),
+                graph.canonical_pointer(&range.start_pointer()),
+                graph.canonical_pointer(&range.end_pointer()),
+            ) && ls.representative == le.representative
+                && ls.representative == rs.representative
+                && ls.representative == re.representative
+            {
+                let left_end = le.offset.constant_difference(&rs.offset);
+                let right_end = re.offset.constant_difference(&ls.offset);
+                let left_length = le.offset.constant_difference(&ls.offset);
+                let right_length = re.offset.constant_difference(&rs.offset);
+                if left_length.is_some_and(|length| length <= 0)
+                    || right_length.is_some_and(|length| length <= 0)
+                {
+                    return Clear;
+                }
+                if left_end.is_some_and(|end| end <= 0) || right_end.is_some_and(|end| end <= 0) {
+                    return Clear;
+                }
+                if left_length.is_some_and(|length| length > 0)
+                    && right_length.is_some_and(|length| length > 0)
+                    && left_end.is_some_and(|end| end > 0)
+                    && right_end.is_some_and(|end| end > 0)
+                    && let Some(entry) = selected_entry()
+                {
+                    return Overlap(entry);
+                }
+            }
+            if held.base() == range.base()
+                && held.element_width() == range.element_width()
+                && let (Some((left_start, left_end)), Some((right_start, right_end))) =
+                    (held.int32_bounds(), range.int32_bounds())
+                && (direct_endpoint_separation(left_end, right_start, assumptions)
+                    || direct_endpoint_separation(right_end, left_start, assumptions))
+            {
+                return Clear;
+            }
+        }
+        let Some(span) = read_span(fact) else {
+            // This recursive query has constant endpoints and cannot repeat
+            // the symbolic-bound route.
+            return self.bounded_owned_overlap(fact, assumptions);
+        };
+        // The memory algebra deliberately permits pooling of equal-content
+        // string literal descriptions. Keep that policy on its existing path.
+        if matches!(range.base().base, AddressBase::StringLiteral { .. }) {
+            return Unsupported;
+        }
+        {
+            let cache = self
+                .memory_equalities
+                .lock()
+                .expect("memory equality index");
+            let Some(published) = &cache.published else {
+                return Unsupported;
+            };
+            let current = std::sync::Arc::ptr_eq(&published.resources, &self.storage);
+            // Publication may retain one lazy resource delta, never a growing
+            // backlog. Let the prepared index apply that producer delta.
+            let one_delta =
+                std::sync::Arc::ptr_eq(&published.resources.origin, &self.storage.origin)
+                    && Self::history_tail_is(
+                        self.storage
+                            .history
+                            .as_ref()
+                            .and_then(|change| change.parent.as_ref()),
+                        published.resources.history.as_ref(),
+                    );
+            if !published.points_initialized
+                || !(current || one_delta)
+                || published.graph.input_key().root()
+                    != assumptions.equality_graph.input_key().root()
+                || !cache
+                    .by_inputs
+                    .get(&assumptions.equality_graph.input_key().root())
+                    .is_some_and(|root| {
+                        root.points_initialized
+                            && std::sync::Arc::ptr_eq(&root.resources.origin, &self.storage.origin)
+                    })
+            {
+                return Unsupported;
+            }
+        }
+        crate::instrumentation::record_deterministic_work(1);
+        // Only the selected base can introduce a read definition: constant
+        // endpoints add byte displacements, not a new footprint theorem.
+        // A prepared lineage applies its equality/resource delta; this query
+        // never registers a cold ambient input.
+        let index = self.pair_memory_equalities_in_graph(
+            assumptions.equality_graph.clone(),
+            true,
+            Some(MemoryQuery::Address(range.base())),
+        );
+        if !index.points_initialized
+            || index.addresses.incomplete
+            || !std::sync::Arc::ptr_eq(&index.resources, &self.storage)
+            || index.graph.input_key() != assumptions.equality_graph.input_key()
+        {
+            return Unsupported;
+        }
+        let Some(start) = index.graph.canonical_pointer(&range.start_pointer()) else {
+            return Unsupported;
+        };
+        let Some(end) = index.graph.canonical_pointer(&range.end_pointer()) else {
+            return Unsupported;
+        };
+        if start.representative != end.representative
+            || !index.graph.affine_addresses_complete(&start.representative)
+        {
+            return Unsupported;
+        }
+        let Some(bucket) = index.addresses.classes.get(&start.representative) else {
+            return Clear;
+        };
+        if bucket.general_coordinates != 0 || bucket.write_intervals.len() != bucket.owners.len() {
+            return Unsupported;
+        }
+        let (Some(start), Some(end)) = (
+            start.offset.checked_add(&bucket.origin),
+            end.offset.checked_add(&bucket.origin),
+        ) else {
+            return Unsupported;
+        };
+        if !start.is_constant()
+            || !end.is_constant()
+            || end.constant_difference(&start) != Some(i128::from(span))
+        {
+            return Unsupported;
+        }
+        match bucket
+            .write_intervals
+            .first_overlap(&AddressCoordinate(start), &AddressCoordinate(end))
+        {
+            Some(entry) => Overlap(entry),
+            None => Clear,
+        }
+    }
+
     #[cfg(test)]
     pub(in crate::kernel) fn observe_composite_context(&self) {
         projection_tests::record_context(self);
@@ -1244,11 +2069,11 @@ impl ResourceContext {
     #[cfg(test)]
     pub(crate) fn memory_write_selection_is_known_for_test(
         &self,
-        range: &CMemoryRange,
+        range: &MemoryRange,
         assumptions: &PureFactContext,
     ) -> bool {
         let pointer = range.start_pointer();
-        self.write_access_entries(&pointer, range.element_width(), assumptions)
+        self.write_access(&pointer, range.element_width(), assumptions)
             .is_some()
             && self.memory_write_range(&pointer, range.element_width(), assumptions) == Some(range)
     }
@@ -1260,17 +2085,19 @@ impl ResourceContext {
     /// an assumption-free memory walk is only trying to name its read.
     pub(in crate::kernel) fn kept_range_via_address_class(
         &self,
-        pointer: &Pointer,
+        pointer: &Address,
         bytes: u32,
         assumptions: &PureFactContext,
         include_views: bool,
-    ) -> Option<&CMemoryRange> {
+    ) -> Option<&MemoryRange> {
         // A view-only frame can answer an explicit base or an admitted alias
         // in the caller's structural lookup. Do not resolve an opaque pointer
         // read merely to discover whether its pointee might have a supplier.
         if self.flat_owned_memory_ranges().is_empty()
-            && (matches!(&pointer.block, PointerBlock::LoadedPointer(_))
-                || matches!(&pointer.block, PointerBlock::Symbolic(variable)
+            && (matches!(
+                &pointer.base,
+                AddressBase::Load(_) | AddressBase::SliceData(_)
+            ) || matches!(&pointer.base, AddressBase::Symbolic(variable)
                     if crate::kernel::is_load_variable(variable)))
         {
             return None;
@@ -1281,35 +2108,30 @@ impl ResourceContext {
             .expect("memory equality index")
             .published
             .clone()?;
-        let select = |mut entries: MemoryAccessCandidates, needs_current_equality: bool| {
-            while let Some(entry) = entries.next() {
-                crate::instrumentation::record_deterministic_work(1);
-                let fact = self.storage.facts.get(&entry)?;
-                let Some(range) = (if include_views {
-                    fact.memory_range()
-                } else {
-                    fact.memory_own_range()
-                }) else {
-                    continue;
-                };
-                if fact.owned_quantity_term().is_some_and(|quantity| {
-                    !super::resource_algebra::resource_quantity_is_positive(quantity, assumptions)
-                }) {
-                    continue;
-                }
-                let Some(address) = entries.address(entry) else {
-                    continue;
-                };
-                if needs_current_equality && !assumptions.pointers_known_equal(pointer, &address) {
-                    continue;
-                }
-                if assumptions.kept_range_holds_access(range, &address, bytes) {
-                    return Some(range);
-                }
+        let select = |entries: SelectedMemoryAccess, needs_current_equality: bool| {
+            let entry = entries.entry();
+            crate::instrumentation::record_deterministic_work(1);
+            let fact = self.storage.facts.get(&entry)?;
+            let range = (if include_views {
+                fact.memory_range()
+            } else {
+                fact.memory_own_range()
+            })?;
+            if fact.owned_quantity_term().is_some_and(|quantity| {
+                !super::resource_algebra::resource_quantity_is_positive(quantity, assumptions)
+            }) {
+                return None;
+            }
+            let address = entries.address()?;
+            if needs_current_equality && !assumptions.pointers_known_equal(pointer, &address) {
+                return None;
+            }
+            if assumptions.kept_range_holds_access(range, &address, bytes) {
+                return Some(range);
             }
             None
         };
-        // Content-addressed call snapshots retain their first frame. Rechecking
+        // Content-addressed call states retain their first frame. Rechecking
         // a proof gives that frame another input lineage, whose class IDs cannot
         // be paired with the retained payload. Its prepared index can still
         // select a spelling; the current graph must establish that equality.
@@ -1324,22 +2146,21 @@ impl ResourceContext {
                     .or_else(|| {
                         Self::relative_access_entries(&published, pointer, bytes, !include_views)
                     })
-            && let Some(range) = select(
-                MemoryAccessCandidates {
-                    entries,
-                    query: pointer.clone(),
-                    index: published,
-                    preferred_owner: None,
-                },
-                true,
-            )
+            && let Some(selected) = (MemoryAccessCandidates {
+                entries,
+                query: pointer.clone(),
+                index: published,
+                preferred_owner: None,
+            })
+            .select()
+            && let Some(range) = select(selected, true)
         {
             return Some(range);
         }
         let candidates = if include_views {
-            self.read_access_entries(pointer, bytes, assumptions)
+            self.read_access(pointer, bytes, assumptions)
         } else {
-            self.write_access_entries(pointer, bytes, assumptions)
+            self.write_access(pointer, bytes, assumptions)
         }?;
         select(candidates, false)
     }
@@ -1355,8 +2176,12 @@ impl ResourceContext {
     /// memory supplier is admitted. Nonempty retained inputs keep their
     /// existing publication; this boundary never republishes an ambient frame.
     pub(in crate::kernel) fn capture_empty_memory_input(&self, assumptions: &PureFactContext) {
-        if self.storage.index.memory_by_block.is_empty() {
-            self.synchronize_memory_equalities(assumptions);
+        if shape_points::payload_is_empty(&self.storage) {
+            let caller = self.pair_memory_equalities(assumptions, true, None);
+            self.memory_equalities
+                .lock()
+                .expect("memory equality index")
+                .empty_caller = Some(caller);
         }
     }
 
@@ -1374,8 +2199,8 @@ impl ResourceContext {
                 // Its next attachment can adopt that branch's closed graph
                 // without traversing unrelated admitted inputs. A second
                 // mutation flushes both deltas, so work cannot accumulate.
-                if published.resources.index.memory_by_block.is_empty()
-                    && !self.storage.index.memory_by_block.is_empty()
+                if shape_points::payload_is_empty(&published.resources)
+                    && !shape_points::payload_is_empty(&self.storage)
                     && Self::history_tail_is(
                         self.storage
                             .history
@@ -1407,7 +2232,10 @@ impl ResourceContext {
     /// Delta-only composition must not attach an unrelated ambient input.
     /// Advance a prepared lineage; first attachment belongs to fresh construction
     /// or an explicit whole-input validation/publication boundary.
-    pub(super) fn advance_prepared_memory_equalities(&self, assumptions: &PureFactContext) {
+    pub(in crate::kernel) fn advance_prepared_memory_equalities(
+        &self,
+        assumptions: &PureFactContext,
+    ) {
         let root = assumptions.equality_graph.input_key().root();
         let prepared = self
             .memory_equalities
@@ -1429,7 +2257,7 @@ impl ResourceContext {
         &self,
         assumptions: &PureFactContext,
         register_input: bool,
-        query: Option<&Pointer>,
+        query: Option<&Address>,
     ) -> std::sync::Arc<PairedMemoryIndex> {
         self.pair_memory_equalities_in_graph(
             query
@@ -1446,18 +2274,32 @@ impl ResourceContext {
         register_input: bool,
         query: Option<MemoryQuery<'_>>,
     ) -> std::sync::Arc<PairedMemoryIndex> {
+        let source = source.for_resource_index();
         let key = source.input_key();
         let mut cache = self
             .memory_equalities
             .lock()
             .expect("memory equality index");
-        if self.storage.index.memory_by_block.is_empty() {
-            // No memory occurrences means no class-keyed IDs to rebase.
-            // Capture the already closed source in constant work. Older views
-            // need no payload preservation after the last occurrence is gone.
+        if shape_points::payload_is_empty(&self.storage) {
+            // No address-keyed resource occurrences means no IDs to rebase.
+            // Capture the already closed source in constant work. Retain only
+            // the producer-selected caller boundary alongside the current one;
+            // a temporary opening context must not discard their common prefix.
+            // Refresh its empty resource payload, so old resource history does
+            // not accumulate behind a checkpoint with no memory occurrences.
+            let caller = cache
+                .empty_caller
+                .as_ref()
+                .filter(|caller| caller.graph.input_key().root() == key.root())
+                .map(|caller| self.empty_memory_index(caller.graph.clone()));
+            let mut inputs = PersistentMap::default();
+            if let Some(caller) = &caller {
+                inputs = inputs.with_inserted(caller.graph.input_key(), caller.clone());
+            }
+            cache.empty_caller = caller;
             let root = self.empty_memory_index(source.input_root());
             let paired = self.empty_memory_index(source);
-            cache.by_inputs = PersistentMap::default()
+            cache.by_inputs = inputs
                 .with_inserted(key.root(), root)
                 .with_inserted(key, paired.clone());
             // Empty memory input is trivially complete, even on a cold query.
@@ -1481,7 +2323,7 @@ impl ResourceContext {
                     .by_inputs
                     .get(&key.root())
                     .filter(|index| {
-                        index.points_initialized && index.resources.index.memory_by_block.is_empty()
+                        index.points_initialized && shape_points::payload_is_empty(&index.resources)
                     })
                     .cloned()
             })
@@ -1517,8 +2359,8 @@ impl ResourceContext {
                     break;
                 };
                 crate::instrumentation::record_deterministic_work(1);
-                if let Some((entry, insert)) = change.entry_delta {
-                    changed.push((entry, insert, change.fact.clone()));
+                if let ResourceChangeKind::Entry { entry, inserted } = change.kind {
+                    changed.push((entry, inserted, change.fact.clone()));
                 }
                 cursor = change.parent.as_ref();
             }
@@ -1527,7 +2369,7 @@ impl ResourceContext {
                 // An empty payload has no namespace coupling. Adopt the
                 // source's closed state, including on a preexisting sibling,
                 // instead of walking or reapplying unrelated input history.
-                let adopt_source = index.resources.index.memory_by_block.is_empty();
+                let adopt_source = shape_points::payload_is_empty(&index.resources);
                 let mut graph = if adopt_source {
                     source.clone()
                 } else {
@@ -1539,9 +2381,14 @@ impl ResourceContext {
                 if let Some(query) = query {
                     query.register(&graph);
                 }
-                for (_, insert, fact) in changed.iter().rev() {
+                // Removed suppliers may have acquired read definitions since
+                // insertion too. Finish registering the entire selected delta
+                // before moving payloads into their new classes.
+                for (_, _, fact) in changed.iter().rev() {
+                    if index.points_initialized {
+                        shape_points::ShapePoints::register(fact, &graph);
+                    }
                     if index.points_initialized
-                        && *insert
                         && let Some(range) = fact.memory_range()
                     {
                         index.symbolic.register_object(range, &graph);
@@ -1552,19 +2399,21 @@ impl ResourceContext {
                     Vec::new()
                 } else {
                     for merge in graph
-                        .address_merges_since(&index.graph)
+                        .address_merges_since(&index.indexed_graph)
                         .expect("address prefix")
                     {
                         index.points.merge(merge.moved, merge.kept);
+                        index.shapes.merge(merge.moved, merge.kept);
                         index.symbolic.merge(merge.moved, merge.kept);
                     }
                     graph
-                        .pointer_merges_since(&index.graph)
+                        .pointer_merges_since(&index.indexed_graph)
                         .expect("pointer prefix")
                 };
                 for (entry, insert, fact) in changed.into_iter().rev() {
                     if index.points_initialized {
                         index.points.update(entry, insert, &fact, &graph);
+                        index.shapes.update(entry, insert, &fact, &graph);
                         index.symbolic.update(entry, insert, &fact, &graph);
                     }
                     let Some(range) = fact.memory_range() else {
@@ -1575,7 +2424,11 @@ impl ResourceContext {
                         fact.is_own(),
                         entry,
                         insert,
-                        if adopt_source { &graph } else { &index.graph },
+                        if adopt_source {
+                            &graph
+                        } else {
+                            &index.indexed_graph
+                        },
                         &fact,
                     );
                 }
@@ -1583,6 +2436,7 @@ impl ResourceContext {
                     index.addresses.merge(merge);
                 }
                 index.resources = self.storage.clone();
+                index.indexed_graph = graph.clone();
                 index.graph = graph;
                 cache.by_inputs = cache.by_inputs.with_inserted(key, paired.clone());
                 if register_input {
@@ -1597,6 +2451,7 @@ impl ResourceContext {
             // on a read-only lookup or carry obsolete occurrence IDs forward.
             cache.by_inputs = PersistentMap::default();
             cache.published = None;
+            cache.empty_caller = None;
         }
         if register_input {
             // Register both input boundaries directly. The current view shares
@@ -1637,11 +2492,11 @@ impl ResourceContext {
             let merges = match query {
                 Some(MemoryQuery::Address(pointer)) => {
                     complete_addresses = false;
-                    graph.pointer_merges_for_block(&pointer.block)
+                    graph.pointer_merges_for_block(&pointer.base)
                 }
                 Some(MemoryQuery::Footprint(range)) => {
                     complete_addresses = false;
-                    graph.pointer_merges_for_block(&range.base().block)
+                    graph.pointer_merges_for_block(&range.base().base)
                 }
                 None => graph.pointer_merges(),
             };
@@ -1652,9 +2507,11 @@ impl ResourceContext {
         };
         let paired = std::sync::Arc::new(PairedMemoryIndex {
             resources: self.storage.clone(),
+            indexed_graph: graph.clone(),
             graph,
             addresses,
             points: AddressPoints::default(),
+            shapes: shape_points::ShapePoints::default(),
             symbolic: symbolic::RangeSupports::default(),
             points_initialized: false,
         });
@@ -1669,9 +2526,11 @@ impl ResourceContext {
     fn empty_memory_index(&self, graph: EqualityGraph) -> std::sync::Arc<PairedMemoryIndex> {
         std::sync::Arc::new(PairedMemoryIndex {
             resources: self.storage.clone(),
+            indexed_graph: graph.clone(),
             graph,
             addresses: MemoryAddresses::default(),
             points: AddressPoints::default(),
+            shapes: shape_points::ShapePoints::default(),
             symbolic: symbolic::RangeSupports::default(),
             points_initialized: true,
         })
@@ -1682,15 +2541,18 @@ impl ResourceContext {
     fn registered_memory_index(&self, graph: EqualityGraph) -> std::sync::Arc<PairedMemoryIndex> {
         let mut symbolic = symbolic::RangeSupports::default();
         for (_, fact) in self.storage.facts.iter() {
+            shape_points::ShapePoints::register(fact, &graph);
             if let Some(range) = fact.memory_range() {
                 symbolic.register_object(range, &graph);
                 symbolic::RangeSupports::register(range, &graph);
             }
         }
         let mut points = AddressPoints::default();
+        let mut shapes = shape_points::ShapePoints::default();
         let mut addresses = MemoryAddresses::default();
         for (entry, fact) in self.storage.facts.iter() {
             points.update(*entry, true, fact, &graph);
+            shapes.update(*entry, true, fact, &graph);
             symbolic.update(*entry, true, fact, &graph);
             if let Some(range) = fact.memory_range() {
                 addresses.update_in_graph(range, fact.is_own(), *entry, true, &graph, fact);
@@ -1698,9 +2560,11 @@ impl ResourceContext {
         }
         std::sync::Arc::new(PairedMemoryIndex {
             resources: self.storage.clone(),
+            indexed_graph: graph.clone(),
             graph,
             addresses,
             points,
+            shapes,
             symbolic,
             points_initialized: true,
         })
@@ -1742,13 +2606,13 @@ impl ResourceContext {
 
     /// Concrete interval coverage supports decisive hits and misses. Exact
     /// whole-cell payloads supply eligible known-equal occurrences; a missing
-    /// footprint is unknown when containment, arithmetic or snapshot reasoning
+    /// footprint is unknown when containment, arithmetic or state reasoning
     /// could apply.
     /// Tests of the concrete fragment keep unknown distinct from a miss.
     #[cfg(test)]
     pub(super) fn concrete_read_entries(
         &self,
-        pointer: &Pointer,
+        pointer: &Address,
         bytes: u32,
         assumptions: &PureFactContext,
     ) -> Option<MemoryAccessCandidates> {
@@ -1757,7 +2621,7 @@ impl ResourceContext {
 
     fn partial_start_entries(
         index: &PairedMemoryIndex,
-        pointer: &Pointer,
+        pointer: &Address,
         bytes: u32,
         owned: bool,
     ) -> Option<MemoryAccessEntries> {
@@ -1786,28 +2650,22 @@ impl ResourceContext {
 
     fn sole_access_supplier(
         index: &PairedMemoryIndex,
-        pointer: &Pointer,
+        pointer: &Address,
         owned: bool,
     ) -> Option<ResourceEntryId> {
         let class = index.graph.address_class(pointer)?;
         if let Some(entry) = index.symbolic.sole_base(class, owned) {
             return Some(entry);
         }
-        if let PointerOffsetTerm::Add(left, right) = &pointer.offset {
+        if let OffsetView::Add(left, right) = pointer.offset.view() {
             for part in [left, right] {
-                let part = Pointer {
-                    block: pointer.block.clone(),
-                    offset: part.as_ref().clone(),
-                };
+                let part = pointer.with_offset(part.clone());
                 if let Some(entry) = Self::sole_access_supplier(index, &part, owned) {
                     return Some(entry);
                 }
             }
         }
-        let root = Pointer {
-            block: pointer.block.clone(),
-            offset: PointerOffsetTerm::Constant(0),
-        };
+        let root = pointer.with_offset(AddressOffset::constant(0));
         let class = index.graph.address_class(&root)?;
         index.symbolic.sole_base(class, owned)
     }
@@ -1816,7 +2674,7 @@ impl ResourceContext {
     /// Cardinality is indexed; the caller must still check exact byte coverage.
     fn sole_affine_supplier(
         index: &PairedMemoryIndex,
-        pointer: &Pointer,
+        pointer: &Address,
         owned: bool,
     ) -> Option<ResourceEntryId> {
         let point = index.graph.canonical_pointer(pointer)?;
@@ -1834,23 +2692,24 @@ impl ResourceContext {
         Some(entry)
     }
 
-    /// Indexed read candidates, or a sole retained supplier in the selected
+    /// One indexed read supplier, or a sole retained supplier in the selected
     /// affine class. Unsupported or ambiguous inputs fail closed; queries never
     /// publish input, retry address spellings, or search a resource frame.
-    pub(super) fn read_access_entries(
+    pub(super) fn read_access(
         &self,
-        pointer: &Pointer,
+        pointer: &Address,
         bytes: u32,
         assumptions: &PureFactContext,
-    ) -> Option<MemoryAccessCandidates> {
-        self.access_entries(pointer, bytes, assumptions, false)
+    ) -> Option<SelectedMemoryAccess> {
+        self.access_entries(pointer, bytes, assumptions, false)?
+            .select()
     }
 
     // Follow only the query's explicit additive prefixes. The relative
     // interval lookup is indexed by each complete base's checked class.
     fn relative_access_entries(
         index: &PairedMemoryIndex,
-        pointer: &Pointer,
+        pointer: &Address,
         bytes: u32,
         owned: bool,
     ) -> Option<MemoryAccessEntries> {
@@ -1873,28 +2732,26 @@ impl ResourceContext {
                     return Some(MemoryAccessEntries::Relative(Box::new(entries)));
                 }
             }
-            let (prefix, bytes) = match &base.offset {
-                PointerOffsetTerm::Add(left, right) => {
+            let (prefix, bytes) = match base.offset.view() {
+                OffsetView::Add(left, right) => {
                     if let Some(bytes) = right.as_const() {
-                        (left.as_ref().clone(), bytes)
+                        (left.clone(), bytes)
                     } else {
                         let bytes = left.as_const()?;
-                        (right.as_ref().clone(), bytes)
+                        (right.clone(), bytes)
                     }
                 }
-                PointerOffsetTerm::Constant(bytes) if *bytes != 0 => {
-                    (PointerOffsetTerm::Constant(0), *bytes)
-                }
+                OffsetView::Constant(bytes) if bytes != 0 => (AddressOffset::constant(0), bytes),
                 _ => return None,
             };
-            base.offset = prefix;
+            base.set_offset(prefix);
             displacement = displacement.checked_add(i128::from(bytes))?;
         }
     }
 
     fn access_entries(
         &self,
-        pointer: &Pointer,
+        pointer: &Address,
         bytes: u32,
         assumptions: &PureFactContext,
         owned: bool,
@@ -1924,14 +2781,14 @@ impl ResourceContext {
                     index: direct,
                     preferred_owner: None,
                 }
-                .prefer_owned_supplier(!owned),
+                .prefer_owned_supplier(!owned, bytes),
             );
         }
         let index = self.pair_memory_equalities(assumptions, false, Some(pointer));
         // A reference result may capture an interior address without an
         // additive syntax tree. Its checked class retains a producer spelling
         // with that base; use it for indexed supplier selection only.
-        let spelling = (!matches!(pointer.offset, PointerOffsetTerm::Add(_, _)))
+        let spelling = (!matches!(pointer.offset.view(), OffsetView::Add(_, _)))
             .then(|| index.graph.additive_address(pointer))
             .flatten();
         let selected_pointer = spelling.as_ref().unwrap_or(pointer);
@@ -1969,7 +2826,7 @@ impl ResourceContext {
                 index,
                 preferred_owner: None,
             }
-            .prefer_owned_supplier(!owned),
+            .prefer_owned_supplier(!owned, bytes),
         )
     }
 
@@ -1979,31 +2836,32 @@ impl ResourceContext {
     #[cfg(test)]
     pub(super) fn concrete_write_entries(
         &self,
-        pointer: &Pointer,
+        pointer: &Address,
         bytes: u32,
         assumptions: &PureFactContext,
     ) -> Option<MemoryAccessCandidates> {
         self.concrete_access_entries(pointer, bytes, assumptions, true)
     }
 
-    /// Write candidates from the shared trusted graph/index checkpoint.
+    /// One write supplier from the shared trusted graph/index checkpoint.
     /// Beside views, a prepared, complete affine block with one memory owner
     /// needs no supplier search even when its bounds or access are symbolic.
     /// Ambiguity or unsupported equality reports unknown before checking; a
     /// selected owner's failed quantity or coverage check is final.
-    pub(super) fn write_access_entries(
+    pub(super) fn write_access(
         &self,
-        pointer: &Pointer,
+        pointer: &Address,
         bytes: u32,
         assumptions: &PureFactContext,
-    ) -> Option<MemoryAccessCandidates> {
-        self.access_entries(pointer, bytes, assumptions, true)
+    ) -> Option<SelectedMemoryAccess> {
+        self.access_entries(pointer, bytes, assumptions, true)?
+            .select()
     }
 
     #[cfg(test)]
     fn concrete_access_entries(
         &self,
-        pointer: &Pointer,
+        pointer: &Address,
         bytes: u32,
         assumptions: &PureFactContext,
         owned: bool,
@@ -2020,7 +2878,7 @@ impl ResourceContext {
 
     fn indexed_access_entries(
         index: &PairedMemoryIndex,
-        pointer: &Pointer,
+        pointer: &Address,
         bytes: u32,
         owned: bool,
     ) -> Option<MemoryAccessEntries> {
@@ -2036,7 +2894,7 @@ impl ResourceContext {
                 .cloned()
                 .unwrap_or_default();
             // A graph answer is equality or unknown, not disequality. Scalar
-            // arithmetic and snapshot transport can justify an access outside
+            // arithmetic and state transport can justify an access outside
             // this address closure, so an unbound class is unknown within
             // this fragment. A bound whole-cell class
             // supplies checked address evidence and needs no spelling search.
@@ -2052,9 +2910,9 @@ impl ResourceContext {
         // hits only and never a decisive miss. Publication makes this
         // fragment complete; a simple lookup must never register the entire
         // input itself.
-        let load_block = match &pointer.block {
-            PointerBlock::LoadedPointer(_) => true,
-            PointerBlock::Symbolic(variable) => crate::kernel::is_load_variable(variable),
+        let load_block = match &pointer.base {
+            AddressBase::Load(_) | AddressBase::SliceData(_) => true,
+            AddressBase::Symbolic(variable) => crate::kernel::is_load_variable(variable),
             _ => false,
         };
         let point = graph.canonical_pointer(pointer)?;
@@ -2088,9 +2946,9 @@ impl ResourceContext {
     /// provenance. Lookup never visits other members of an address/block class.
     pub(in crate::kernel) fn memory_object_evidence(
         &self,
-        pointer: &Pointer,
+        pointer: &Address,
         assumptions: &PureFactContext,
-    ) -> Option<&CResourceFact> {
+    ) -> Option<&ResourceFact> {
         let object = pointer.object_identity();
         if let Some(entry) = self.storage.index.memory_objects.supplier(&object) {
             crate::instrumentation::record_deterministic_work(1);
@@ -2116,14 +2974,14 @@ impl ResourceContext {
     /// no base bucket, spelling enumeration, or ambient normalization is used.
     pub(super) fn memory_fact_candidates(
         &self,
-        range: &CMemoryRange,
+        range: &MemoryRange,
         owned: bool,
         assumptions: &PureFactContext,
     ) -> MemoryFactCandidates {
         // The derived numeric union is confined to this selected query.
         // Coverage and ownership still check the live supplier before use.
         let graph = assumptions.equality_graph.clone();
-        if let Some(endpoint) = crate::kernel::memory_provenance::checked_pointer_read_endpoint(
+        if let Some(endpoint) = crate::kernel::memory_history::checked_pointer_read_stored_value(
             range.base(),
             assumptions,
         ) {
@@ -2149,95 +3007,212 @@ impl ResourceContext {
     }
 }
 
+fn direct_endpoint_separation(
+    end: &OldMachineTerm,
+    start: &OldMachineTerm,
+    assumptions: &PureFactContext,
+) -> bool {
+    if end == start
+        || assumptions.exact_written_condition_value(&StoredConditionTerm::signed_less_equal(
+            end.clone(),
+            start.clone(),
+        )) == Some(true)
+    {
+        return true;
+    }
+    let interval = |term: &OldMachineTerm| {
+        term.as_const()
+            .map(|value| {
+                let value = i64::from(value as i32);
+                (value, value)
+            })
+            .or_else(|| assumptions.indexed_constant_interval(term))
+    };
+    match (interval(end), interval(start)) {
+        (Some((_, upper)), Some((lower, _))) => upper <= lower,
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
+    fn shared_order_bounds_select_native_memory_suppliers_without_export() {
+        use crate::kernel::{
+            IntegerTerm, KernelTermExport, KernelTermImport, MachineIntegerType,
+            SharedMachineIntegerTerm,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let ty = MachineIntegerType::Int32;
+        let lower = OldMachineTerm::add(
+            OldMachineTerm::var(Variable(991421)),
+            OldMachineTerm::var(Variable(991422)),
+        );
+        let cursor = OldMachineTerm::var(Variable(991423));
+        let end = OldMachineTerm::var(Variable(991424));
+        let observe = |value: &OldMachineTerm| {
+            IntegerTerm::Machine(
+                SharedMachineIntegerTerm::from_shared(
+                    ty,
+                    KernelTermImport::default()
+                        .machine_arithmetic(ty, value)
+                        .unwrap(),
+                )
+                .unwrap(),
+            )
+        };
+        for strict in [false, true] {
+            let condition = if strict {
+                crate::kernel::IntegerComparisonOperator::LessThan
+                    .condition(observe(&lower), observe(&cursor))
+            } else {
+                crate::kernel::IntegerComparisonOperator::LessEqual
+                    .condition(observe(&lower), observe(&cursor))
+            };
+            let facts = PureFactContext::new().assume_condition_field(condition, true);
+            let base = Address::symbolic(Variable(991425));
+            let start = if strict {
+                OldMachineTerm::add(lower.clone(), 1u32.into())
+            } else {
+                lower.clone()
+            };
+            let owned = ResourceFact::own_memory(MemoryRange::new_with_element_width(
+                base.clone(),
+                start,
+                end.clone(),
+                4,
+            ));
+            let resources =
+                ResourceContext::new_with_equalities(&facts).unchecked_with_fact(owned.clone());
+            resources.synchronize_memory_equalities(&facts);
+            let query = MemoryRange::new_with_element_width(
+                base,
+                cursor.clone(),
+                OldMachineTerm::add(cursor.clone(), 1u32.into()),
+                4,
+            );
+            let exports = KernelTermExport::machine_export_count();
+            let without_bound =
+                resources.memory_fact_candidates(&query, true, &PureFactContext::new());
+            assert!(
+                !without_bound.entries.iter().any(|entry| without_bound
+                    .index
+                    .resources
+                    .facts
+                    .get(&entry)
+                    == Some(&owned))
+            );
+            let candidates = resources.memory_fact_candidates(&query, true, &facts);
+            assert!(
+                candidates
+                    .entries
+                    .iter()
+                    .any(|entry| candidates.index.resources.facts.get(&entry) == Some(&owned))
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+        }
+    }
+
+    #[test]
     fn kept_field_uses_checked_constant_coordinates_and_full_width() {
         let _session = crate::kernel::VerificationSession::enter();
-        let owner = Pointer::symbolic(Variable(989_810));
-        let query = Pointer {
-            block: PointerBlock::ExternalArgument,
-            offset: PointerOffsetTerm::add(
-                PointerOffsetTerm::scale_int32(Bitvector32Term::Variable(Variable(989_811)), 4),
-                PointerOffsetTerm::scale_int32(Bitvector32Term::Variable(Variable(989_812)), 4),
+        let owner = Address::symbolic(Variable(989_810));
+        let query = Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::add(
+                AddressOffset::scale_int32(OldMachineTerm::var(Variable(989_811)), 4),
+                AddressOffset::scale_int32(OldMachineTerm::var(Variable(989_812)), 4),
             ),
-        };
-        let equality = Proposition::ConditionIs(
-            ConditionTerm::pointer_equal(query.clone(), owner.offset_by_bytes(24)),
+        );
+        let equality = Proposition::condition_is(
+            StoredConditionTerm::address_equal(&query.clone(), &owner.offset_by_bytes(24)),
             true,
         );
-        let assumptions = PureFactContext::new().assume_proposition(equality.clone());
-        let range = CMemoryRange::new_with_element_width(owner, 0u32.into(), 8u32.into(), 4);
+        let assumptions = PureFactContext::new().assume_proposition(equality);
+        let range = MemoryRange::new_with_element_width(owner, 0u32.into(), 8u32.into(), 4);
         let resources = ResourceContext::new_with_equalities(&assumptions)
-            .unchecked_with_fact(CResourceFact::own_memory(range));
+            .unchecked_with_fact(ResourceFact::own_memory(range));
         let kept = crate::kernel::primitives::CallKeptRanges::new(resources, vec![], None);
         assert!(kept.holds_access(&query, 8, &assumptions));
         assert!(!kept.holds_access(&query, 12, &assumptions));
-        assert!(!kept.holds_access(&query, 8, &assumptions.without_exact_fact(&equality),));
+        assert!(!kept.holds_access(&query, 8, &PureFactContext::new()));
     }
 
     #[test]
     fn wide_read_aligns_external_buffer_from_symbolic_cursor() {
         let _session = crate::kernel::VerificationSession::enter();
-        let base = Pointer {
-            block: PointerBlock::ExternalArgument,
-            offset: PointerOffsetTerm::scale_int32(Bitvector32Term::Variable(Variable(989_100)), 1),
-        };
-        let narrow = base.offset_by_elements(Bitvector32Term::Variable(Variable(989_101)), 1);
-        let index = Bitvector32Term::Variable(Variable(989_102));
+        let base = Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(989_100)), 1),
+        );
+        let narrow = base.offset_by_elements(OldMachineTerm::var(Variable(989_101)), 1);
+        let index = OldMachineTerm::var(Variable(989_102));
         let wide = base.offset_by_typed_elements(index.clone(), 1, true, true);
-        let query = Pointer::symbolic(Variable(989_103));
+        let query = Address::symbolic(Variable(989_103));
         let aliases = PureFactContext::new()
-            .assume_condition(
-                ConditionTerm::pointer_equal(query.clone(), narrow.clone()),
+            .assume_condition_field(
+                StoredConditionTerm::address_equal(&query.clone(), &narrow.clone()),
                 true,
             )
-            .assume_condition(ConditionTerm::pointer_equal(narrow, wide.clone()), true);
-        let facts = aliases.clone().assume_condition(
-            ConditionTerm::uint64_less_than(index.clone(), Bitvector32Term::UInt64Constant(5552)),
-            true,
-        );
-        let facts = facts.assume_condition(
-            ConditionTerm::uint64_less_than(
-                Bitvector32Term::uint64_add(index.clone(), Bitvector32Term::UInt64Constant(1)),
-                Bitvector32Term::UInt64Constant(5552),
+            .assume_condition_field(
+                StoredConditionTerm::address_equal(&narrow, &wide.clone()),
+                true,
+            );
+        let facts = aliases.clone().assume_condition_field(
+            StoredConditionTerm::uint64_less_than(
+                index.clone(),
+                OldMachineTerm::uint64_constant(5552),
             ),
             true,
         );
-        let resources = ResourceContext::new().unchecked_with_fact(CResourceFact::view_memory(
-            CMemoryRange::new_wide(
+        let facts = facts.assume_condition_field(
+            StoredConditionTerm::uint64_less_than(
+                OldMachineTerm::uint64_add(index.clone(), OldMachineTerm::uint64_constant(1)),
+                OldMachineTerm::uint64_constant(5552),
+            ),
+            true,
+        );
+        let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::view_memory(
+            MemoryRange::new_wide(
                 base.clone(),
-                Bitvector32Term::UInt64Constant(0),
-                Bitvector32Term::UInt64Constant(5552),
+                OldMachineTerm::uint64_constant(0),
+                OldMachineTerm::uint64_constant(5552),
                 1,
             ),
         ));
         resources.synchronize_memory_equalities(&facts);
-        let mut candidates = resources
-            .read_access_entries(&query, 1, &facts)
+        let candidates = resources
+            .read_access(&query, 1, &facts)
             .expect("buffer supplier remains indexed");
         assert!(
-            candidates.index.graph.are_equal(&query, &wide),
+            candidates.source.index.graph.are_equal(&query, &wide),
             "cursor equality remains checked"
         );
         assert_eq!(
             candidates
+                .source
                 .index
                 .graph
                 .pointer_at_base_with_wide_index(&query, &base),
             Some(wide),
             "alignment keeps native index"
         );
-        let entry = candidates.next().expect("buffer candidate");
-        assert!(candidates.address(entry).is_some(), "candidate address");
+        assert!(candidates.address().is_some(), "candidate address");
         assert!(resources.permits_memory_read(&query, 1, &facts));
         assert!(resources.permits_memory_read(&query.offset_by_bytes(1), 1, &facts));
-        assert!(!resources.permits_memory_read(&query, 2, &facts));
+        // The two proved byte bounds cover the full two-byte access.
+        assert!(resources.permits_memory_read(&query, 2, &facts));
         assert!(!ResourceContext::new().permits_memory_read(&query, 1, &facts));
-        let boundary = aliases.assume_condition(
-            ConditionTerm::uint64_equal(index, Bitvector32Term::UInt64Constant(5552)),
+        let last_byte = aliases.clone().assume_condition_field(
+            StoredConditionTerm::uint64_equal(index.clone(), OldMachineTerm::uint64_constant(5551)),
+            true,
+        );
+        assert!(resources.permits_memory_read(&query, 1, &last_byte));
+        assert!(!resources.permits_memory_read(&query, 2, &last_byte));
+        let boundary = aliases.assume_condition_field(
+            StoredConditionTerm::uint64_equal(index, OldMachineTerm::uint64_constant(5552)),
             true,
         );
         assert!(!resources.permits_memory_read(&query, 1, &boundary));
@@ -2247,51 +3222,53 @@ mod tests {
     #[test]
     fn native_suffix_view_authorizes_its_first_byte() {
         let _session = crate::kernel::VerificationSession::enter();
-        let base = Pointer {
-            block: PointerBlock::ExternalArgument,
-            offset: PointerOffsetTerm::Constant(0),
-        }
-        .offset_by_elements(Bitvector32Term::Variable(Variable(983_710)), 1);
-        let whole = Bitvector32Term::Variable(Variable(983_711));
-        let remaining = Bitvector32Term::Variable(Variable(983_712));
-        let available = CMemoryRange::new_wide(
+        let base = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0))
+            .offset_by_elements(OldMachineTerm::var(Variable(983_710)), 1);
+        let whole = OldMachineTerm::var(Variable(983_711));
+        let remaining = OldMachineTerm::var(Variable(983_712));
+        let available = MemoryRange::new_wide(
             base.clone(),
-            Bitvector32Term::UInt64Constant(0),
+            OldMachineTerm::uint64_constant(0),
             whole.clone(),
             1,
         );
         let selected = base.offset_by_typed_elements(
-            Bitvector32Term::uint64_subtract(whole.clone(), remaining.clone()),
+            OldMachineTerm::uint64_subtract(whole.clone(), remaining.clone()),
             1,
             true,
             true,
         );
-        let temporary = Pointer::symbolic(Variable(983_713));
-        let required = CResourceFact::view_memory(CMemoryRange::new_with_element_width(
+        let temporary = Address::symbolic(Variable(983_713));
+        let required = ResourceFact::view_memory(MemoryRange::new_with_element_width(
             temporary.clone(),
-            Bitvector32Term::Constant(0),
-            Bitvector32Term::Constant(1),
+            OldMachineTerm::constant(0),
+            OldMachineTerm::constant(1),
             1,
         ));
         let bounded = PureFactContext::new()
-            .assume_condition(ConditionTerm::pointer_equal(temporary, selected), true)
-            .assume_condition(
-                ConditionTerm::uint64_less_equal(
+            .assume_condition_field(
+                StoredConditionTerm::address_equal(&temporary, &selected),
+                true,
+            )
+            .assume_condition_field(
+                StoredConditionTerm::uint64_less_equal(
                     whole.clone(),
-                    Bitvector32Term::UInt64Constant(5551),
+                    OldMachineTerm::uint64_constant(5551),
                 ),
                 true,
             );
-        let suffix = bounded.clone().assume_condition(
-            ConditionTerm::uint64_less_equal(remaining.clone(), whole.clone()),
+        let suffix = bounded.clone().assume_condition_field(
+            StoredConditionTerm::uint64_less_equal(remaining.clone(), whole.clone()),
             true,
         );
-        let facts = suffix.clone().assume_condition(
-            ConditionTerm::uint64_less_equal(Bitvector32Term::UInt64Constant(1), remaining.clone()),
+        let facts = suffix.clone().assume_condition_field(
+            StoredConditionTerm::uint64_less_equal(
+                OldMachineTerm::uint64_constant(1),
+                remaining.clone(),
+            ),
             true,
         );
-        let held =
-            ResourceContext::new().unchecked_with_fact(CResourceFact::view_memory(available));
+        let held = ResourceContext::new().unchecked_with_fact(ResourceFact::view_memory(available));
         held.synchronize_memory_equalities(&facts);
         assert!(
             held.satisfies_fact(&required, &facts),
@@ -2303,25 +3280,32 @@ mod tests {
             "an empty suffix must not authorize a read"
         );
         let low_word = bounded
-            .assume_condition(
-                ConditionTerm::signed_less_equal(
-                    Bitvector32Term::uint32_from_64(remaining.clone()),
-                    Bitvector32Term::uint32_from_64(whole.clone()),
+            .assume_condition_field(
+                StoredConditionTerm::signed_less_equal(
+                    OldMachineTerm::uint32_from_64(remaining.clone()),
+                    OldMachineTerm::uint32_from_64(whole.clone()),
                 ),
                 true,
             )
-            .assume_condition(
-                ConditionTerm::uint64_less_equal(Bitvector32Term::UInt64Constant(1), remaining),
+            .assume_condition_field(
+                StoredConditionTerm::uint64_less_equal(
+                    OldMachineTerm::uint64_constant(1),
+                    remaining,
+                ),
                 true,
             );
         assert!(
             !held.satisfies_fact(&required, &low_word),
             "truncated bounds are not native coverage"
         );
-        let only_viewable = facts.assume_proposition(Proposition::CMemoryLoadable {
-            memory: CMemory::new(),
+        let only_viewable = facts.assume_proposition(Proposition::MemoryLoadable {
+            point: Default::default(),
+            memory: SymbolicMemory::new(),
             base,
-            bytes: whole,
+            bytes: crate::kernel::StoredMachineTerm::new(
+                crate::kernel::MachineIntegerType::UInt64,
+                whole,
+            ),
             wide: true,
         });
         assert!(
@@ -2335,64 +3319,61 @@ mod tests {
     #[test]
     fn modeled_pointer_alias_selects_interior_of_constant_base_owner() {
         let _session = crate::kernel::VerificationSession::enter();
-        let parent = Pointer::symbolic(Variable(4000000));
-        let model = Pointer::symbolic(Variable(4065536));
-        let old_read = Pointer {
-            block: parent.block.clone(),
-            offset: PointerOffsetTerm::scale_int32(
-                Bitvector32Term::Variable(Variable(1542185793994)),
-                4,
-            ),
-        };
-        let cursor = Pointer {
-            block: PointerBlock::ExternalArgument,
-            offset: PointerOffsetTerm::scale_int32(
-                Bitvector32Term::Variable(Variable(2035320285104)),
-                4,
-            ),
-        };
-        let parameter = Pointer {
-            block: PointerBlock::ExternalArgument,
-            offset: PointerOffsetTerm::scale_int32(Bitvector32Term::Variable(Variable(100000)), 4),
-        };
+        let parent = Address::symbolic(Variable(4000000));
+        let model = Address::symbolic(Variable(4065536));
+        let old_read = parent.with_offset(AddressOffset::scale_int32(
+            OldMachineTerm::var(Variable(1542185793994)),
+            4,
+        ));
+        let cursor = Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(2035320285104)), 4),
+        );
+        let parameter = Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(100000)), 4),
+        );
         let facts = PureFactContext::new()
-            .assume_condition(
-                ConditionTerm::pointer_equal(parameter.clone(), parent),
+            .assume_condition_field(
+                StoredConditionTerm::address_equal(&parameter.clone(), &parent),
                 true,
             )
-            .assume_condition(
-                ConditionTerm::pointer_equal(old_read.clone(), model.clone()),
+            .assume_condition_field(
+                StoredConditionTerm::address_equal(&old_read.clone(), &model.clone()),
                 true,
             )
-            .assume_condition(ConditionTerm::pointer_equal(cursor.clone(), old_read), true)
-            .assume_condition(
-                ConditionTerm::pointer_equal(cursor.clone(), model.clone()),
+            .assume_condition_field(
+                StoredConditionTerm::address_equal(&cursor.clone(), &old_read),
+                true,
+            )
+            .assume_condition_field(
+                StoredConditionTerm::address_equal(&cursor.clone(), &model.clone()),
                 true,
             );
-        let range = |base: Pointer, start: u32, end: u32| {
-            CMemoryRange::new_with_element_width(base, start.into(), end.into(), 4)
+        let range = |base: Address, start: u32, end: u32| {
+            MemoryRange::new_with_element_width(base, start.into(), end.into(), 4)
         };
         let resources = ResourceContext::new()
-            .unchecked_with_fact(CResourceFact::own_memory(range(parameter.clone(), 0, 2)))
-            .unchecked_with_fact(CResourceFact::own_memory(range(parameter, 4, 6)))
-            .unchecked_with_fact(CResourceFact::own_memory(range(model.clone(), 2, 6)))
-            .unchecked_with_fact(CResourceFact::own_memory(range(model.clone(), 20, 24)))
-            .unchecked_with_fact(CResourceFact::view_memory(range(model, 6, 8)));
+            .unchecked_with_fact(ResourceFact::own_memory(range(parameter.clone(), 0, 2)))
+            .unchecked_with_fact(ResourceFact::own_memory(range(parameter, 4, 6)))
+            .unchecked_with_fact(ResourceFact::own_memory(range(model.clone(), 2, 6)))
+            .unchecked_with_fact(ResourceFact::own_memory(range(model.clone(), 20, 24)))
+            .unchecked_with_fact(ResourceFact::view_memory(range(model, 6, 8)));
         resources.synchronize_memory_equalities(&facts);
-        let required = CResourceFact::own_memory(range(cursor.clone(), 4, 6));
+        let required = ResourceFact::own_memory(range(cursor.clone(), 4, 6));
         let residual = resources
             .clone()
             .without_fact_incrementally(&required, &facts)
             .expect("the selected interior field is owned");
         assert!(residual.satisfies_fact(
-            &CResourceFact::own_memory(range(cursor.clone(), 2, 4)),
+            &ResourceFact::own_memory(range(cursor.clone(), 2, 4)),
             &facts
         ));
         assert!(!residual.satisfies_fact(&required, &facts));
         assert!(resources.permits_memory_read(&cursor.offset_by_bytes(16), 8, &facts));
         assert!(resources.permits_memory_read(&cursor.offset_by_bytes(24), 8, &facts));
         for (start, end) in [(0, 2), (4, 7), (6, 8)] {
-            let unowned = CResourceFact::own_memory(range(cursor.clone(), start, end));
+            let unowned = ResourceFact::own_memory(range(cursor.clone(), start, end));
             assert!(
                 resources
                     .clone()
@@ -2410,39 +3391,39 @@ mod tests {
     #[test]
     fn modeled_pointer_alias_selects_one_of_multiple_owned_fields() {
         let _session = crate::kernel::VerificationSession::enter();
-        let parent = Pointer::symbolic(Variable(4000000));
-        let model = Pointer::symbolic(Variable(4065536));
-        let old_read = Pointer {
-            block: parent.block.clone(),
-            offset: PointerOffsetTerm::scale_int32(
-                Bitvector32Term::Variable(Variable(1542185793994)),
-                4,
-            ),
-        };
-        let cursor = Pointer {
-            block: PointerBlock::ExternalArgument,
-            offset: PointerOffsetTerm::scale_int32(
-                Bitvector32Term::Variable(Variable(2035320285104)),
-                4,
-            ),
-        };
-        let parameter = Pointer {
-            block: PointerBlock::ExternalArgument,
-            offset: PointerOffsetTerm::scale_int32(Bitvector32Term::Variable(Variable(100000)), 4),
-        };
+        let parent = Address::symbolic(Variable(4000000));
+        let model = Address::symbolic(Variable(4065536));
+        let old_read = parent.with_offset(AddressOffset::scale_int32(
+            OldMachineTerm::var(Variable(1542185793994)),
+            4,
+        ));
+        let cursor = Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(2035320285104)), 4),
+        );
+        let parameter = Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(100000)), 4),
+        );
         let facts = PureFactContext::new()
-            .assume_condition(ConditionTerm::pointer_equal(parameter, parent), true)
-            .assume_condition(
-                ConditionTerm::pointer_equal(old_read.clone(), model.clone()),
+            .assume_condition_field(
+                StoredConditionTerm::address_equal(&parameter, &parent),
                 true,
             )
-            .assume_condition(
-                ConditionTerm::pointer_equal(cursor.clone(), old_read.clone()),
+            .assume_condition_field(
+                StoredConditionTerm::address_equal(&old_read.clone(), &model.clone()),
                 true,
             )
-            .assume_condition(ConditionTerm::pointer_equal(cursor.clone(), model), true);
+            .assume_condition_field(
+                StoredConditionTerm::address_equal(&cursor.clone(), &old_read.clone()),
+                true,
+            )
+            .assume_condition_field(
+                StoredConditionTerm::address_equal(&cursor.clone(), &model),
+                true,
+            );
         let owner = |offset| {
-            CResourceFact::own_memory(CMemoryRange::new_with_element_width(
+            ResourceFact::own_memory(MemoryRange::new_with_element_width(
                 old_read.offset_by_bytes(offset),
                 0u32.into(),
                 1u32.into(),
@@ -2470,8 +3451,8 @@ mod tests {
         assert!(!resources.permits_memory_read(&cursor.offset_by_bytes(8), 8, &missing_alias));
     }
 
-    fn view(base: &Pointer, start: u32, end: u32) -> CResourceFact {
-        CResourceFact::view_memory(CMemoryRange::new_with_element_width(
+    fn view(base: &Address, start: u32, end: u32) -> ResourceFact {
+        ResourceFact::view_memory(MemoryRange::new_with_element_width(
             base.clone(),
             start.into(),
             end.into(),
@@ -2481,13 +3462,13 @@ mod tests {
 
     #[test]
     fn concrete_read_coverage_tracks_resource_deltas_and_isolates_forks() {
-        let base = Pointer::symbolic(Variable(851_000));
-        let alias = Pointer::symbolic(Variable(851_001));
+        let base = Address::symbolic(Variable(851_000));
+        let alias = Address::symbolic(Variable(851_001));
         let empty = PureFactContext::new();
         let resources = ResourceContext::new().unchecked_with_fact(view(&base, 0, 8));
         resources.synchronize_memory_equalities(&empty);
-        let facts = empty.clone().assume_condition(
-            ConditionTerm::pointer_equal(base.clone(), alias.clone()),
+        let facts = empty.clone().assume_condition_field(
+            StoredConditionTerm::address_equal(&base.clone(), &alias.clone()),
             true,
         );
         assert!(resources.permits_memory_read(&alias, 8, &facts));
@@ -2497,10 +3478,7 @@ mod tests {
         let mixed = resources.clone().unchecked_with_fact(short.clone());
         assert!(mixed.concrete_read_entries(&base, 8, &facts).is_some());
         // A shorter nearest predecessor must not hide the longer view.
-        let interior = Pointer {
-            block: base.block.clone(),
-            offset: PointerOffsetTerm::Constant(4),
-        };
+        let interior = base.with_offset(AddressOffset::constant(4));
         assert!(mixed.permits_memory_read(&interior, 4, &facts));
         let restored = mixed.clone().without_exact_representation(&short).unwrap();
         assert!(restored.concrete_read_entries(&alias, 8, &facts).is_some());
@@ -2511,15 +3489,12 @@ mod tests {
 
     #[test]
     fn overlapping_views_use_complete_read_intervals() {
-        let base = Pointer::symbolic(Variable(851_010));
+        let base = Address::symbolic(Variable(851_010));
         let facts = PureFactContext::new();
         let resources = ResourceContext::new()
             .unchecked_with_fact(view(&base, 0, 8))
             .unchecked_with_fact(view(&base, 4, 12));
-        let at = |offset| Pointer {
-            block: base.block.clone(),
-            offset: PointerOffsetTerm::Constant(offset),
-        };
+        let at = |offset| base.with_offset(AddressOffset::constant(offset));
         assert!(resources.concrete_read_entries(&at(6), 6, &facts).is_some());
         assert!(resources.permits_memory_read(&at(6), 6, &facts));
         assert!(!resources.permits_memory_read(&at(6), 7, &facts));
@@ -2528,12 +3503,12 @@ mod tests {
 
     #[test]
     fn write_intervals_preserve_authority_coverage_and_branch_isolation() {
-        let base = Pointer::symbolic(Variable(861_000));
-        let middle = Pointer::symbolic(Variable(861_001));
-        let alias = Pointer::symbolic(Variable(861_002));
+        let base = Address::symbolic(Variable(861_000));
+        let middle = Address::symbolic(Variable(861_001));
+        let alias = Address::symbolic(Variable(861_002));
         let owned_range =
-            CMemoryRange::new_with_element_width(base.clone(), 0u32.into(), 32u32.into(), 1);
-        let owned = CResourceFact::own_memory(owned_range.clone());
+            MemoryRange::new_with_element_width(base.clone(), 0u32.into(), 32u32.into(), 1);
+        let owned = ResourceFact::own_memory(owned_range.clone());
         // An exact-size view must neither grant writes nor hide a longer owner.
         let short = view(&base, 8, 12);
         let resources = ResourceContext::new()
@@ -2542,17 +3517,17 @@ mod tests {
         let empty = PureFactContext::new();
         resources.synchronize_memory_equalities(&empty);
         let sibling = resources.clone();
-        let displaced = Pointer {
-            block: base.block.clone(),
-            offset: PointerOffsetTerm::Constant(8),
-        };
+        let displaced = base.with_offset(AddressOffset::constant(8));
         let facts = empty
             .clone()
-            .assume_condition(
-                ConditionTerm::pointer_equal(displaced, middle.clone()),
+            .assume_condition_field(
+                StoredConditionTerm::address_equal(&displaced, &middle.clone()),
                 true,
             )
-            .assume_condition(ConditionTerm::pointer_equal(middle, alias.clone()), true);
+            .assume_condition_field(
+                StoredConditionTerm::address_equal(&middle, &alias.clone()),
+                true,
+            );
         assert!(
             resources
                 .concrete_write_entries(&alias, 4, &facts)
@@ -2583,10 +3558,10 @@ mod tests {
 
     #[test]
     fn pointer_slot_candidates_preserve_the_checked_logical_width_rule() {
-        let base = Pointer::symbolic(Variable(851_015));
+        let base = Address::symbolic(Variable(851_015));
         let facts = PureFactContext::new();
-        let slot = ResourceContext::new().unchecked_with_fact(CResourceFact::own_memory(
-            CMemoryRange::new(base.clone(), 0u32.into(), 1u32.into()),
+        let slot = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
+            MemoryRange::new(base.clone(), 0u32.into(), 1u32.into()),
         ));
         assert!(slot.permits_memory_read(&base, C_POINTER_BYTE_WIDTH, &facts));
         assert!(!slot.permits_memory_read(&base, 16, &facts));
@@ -2599,8 +3574,8 @@ mod tests {
         // not authorize a pointer read from a four-byte, byte-indexed view.
         let bytes = ResourceContext::new().unchecked_with_fact(view(&base, 0, 4));
         assert!(!bytes.permits_memory_read(&base, C_POINTER_BYTE_WIDTH, &facts));
-        let byte_owner = ResourceContext::new().unchecked_with_fact(CResourceFact::own_memory(
-            CMemoryRange::new_with_element_width(base.clone(), 0u32.into(), 4u32.into(), 1),
+        let byte_owner = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
+            MemoryRange::new_with_element_width(base.clone(), 0u32.into(), 4u32.into(), 1),
         ));
         assert!(
             byte_owner
@@ -2610,29 +3585,26 @@ mod tests {
     }
 
     #[test]
-    fn mixed_extent_reads_find_covering_view_hidden_by_shorter_predecessor() {
-        let base = Pointer::symbolic(Variable(851_020));
-        let alias = Pointer::symbolic(Variable(851_021));
+    fn mixed_span_reads_find_covering_view_hidden_by_shorter_predecessor() {
+        let base = Address::symbolic(Variable(851_020));
+        let alias = Address::symbolic(Variable(851_021));
         let empty = PureFactContext::new();
         let resources = ResourceContext::new()
             .unchecked_with_fact(view(&base, 0, 32))
             .unchecked_with_fact(view(&base, 4, 8));
         resources.synchronize_memory_equalities(&empty);
-        let middle = Pointer::symbolic(Variable(851_022));
-        let displaced = Pointer {
-            block: base.block.clone(),
-            offset: PointerOffsetTerm::Constant(8),
-        };
+        let middle = Address::symbolic(Variable(851_022));
+        let displaced = base.with_offset(AddressOffset::constant(8));
         let facts = empty
-            .assume_condition(
-                ConditionTerm::pointer_equal(displaced, middle.clone()),
+            .assume_condition_field(
+                StoredConditionTerm::address_equal(&displaced, &middle.clone()),
                 true,
             )
-            .assume_condition(ConditionTerm::pointer_equal(middle, alias.clone()), true);
-        let interior = Pointer {
-            block: alias.block,
-            offset: PointerOffsetTerm::Constant(4),
-        };
+            .assume_condition_field(
+                StoredConditionTerm::address_equal(&middle, &alias.clone()),
+                true,
+            );
+        let interior = alias.with_offset(AddressOffset::constant(4));
         assert!(
             resources
                 .concrete_read_entries(&interior, 20, &facts)

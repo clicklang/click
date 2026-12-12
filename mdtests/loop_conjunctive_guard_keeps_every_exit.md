@@ -6,11 +6,6 @@ decided and both exits are certified rather than refused. The join must still
 not prove `result == 0`: the loop exits with `a` nonzero whenever `p[0]` is
 zero, and that path is one of the two the rule joined.
 
-The exit states the disjunction `a == 0 or p[0] == 0`, never the first
-disjunct on its own. Selecting a disjunct here is exactly the soundness hole
-S1 closed, in the shape that only appears once a guard with several exits is
-accepted at all.
-
 ```c filename=loop_conjunctive_guard_keeps_every_exit.c
 int32 uprec_join(int32 a, int32 *p) {
     while (a != 0 && p[0] != 0) {
@@ -34,7 +29,7 @@ int32 uprec_join(int32 a, int32* p) {
         invariant a <= 10;
     }
     step();
-    simp();
+    close();
 }
 ```
 

@@ -40,13 +40,11 @@ void set_one(int32* occupied, int32 capacity, int32 start) {
     ensures occupied[start] == 1;
 } by {
     let { tag: t } = unfold(w);
-    have 0 <= start by simp();
-    have start < capacity by simp();
+    have 0 <= start by close();
+    have start < capacity by close();
     step();
-    have occupied[start] == 1 by simp();
+    have occupied[start] == 1 by close();
     let w = fold(window(occupied, capacity, start), { tag: t });
-    execute();
-    simp();
 }
 
 void caller(int32* occupied, int32 capacity, int32 start) {
@@ -54,33 +52,25 @@ void caller(int32* occupied, int32 capacity, int32 start) {
     ensures start < 0;
 } by {
     let { tag: t } = unfold(w);
-    have 0 <= start by simp();
-    have start < capacity by simp();
+    have 0 <= start by close();
+    have start < capacity by close();
     step();
-    have occupied[start] == 0 by simp();
+    have occupied[start] == 0 by close();
     let w = fold(window(occupied, capacity, start), { tag: t });
     mark pre;
     step(set_one, { w: w });
     let { tag: t2 } = unfold(w);
     have occupied[start] == at(pre, occupied[start]) by {
-        transport(
-            at(pre, occupied[start]) == at(pre, occupied[start]),
-            occupied[start] == at(pre, occupied[start])
-        ) using {
-            0 <= start;
-            start < capacity;
-        };
+        close();
     }
-    have occupied[start] == 1 by simp();
+    have occupied[start] == 1 by close();
     have start < 0 by {
-        contradiction(occupied[start] == 1);
+        close();
     }
     let w = fold(window(occupied, capacity, start), { tag: t2 });
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: `transport using` found no frame evidence
+fail: `close()` failed
 ```

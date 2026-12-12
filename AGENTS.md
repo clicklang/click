@@ -28,16 +28,25 @@ operations that move `HEAD`, such as bisecting. See the
 
 Choose local checks appropriate to the change and report what ran. A full local
 gate is not required before every PR; CI and the merge queue run it for code
-changes. `scripts/check.sh` is the full green-tree verdict, not `cargo test
---lib`. Read the actual command's exit status; preserve it when piping output.
+changes. `scripts/check.sh` is the budgeted test-configuration verdict; it combines
+unit/API/proof fixtures in one `cfg(test)` build. Clippy, production and CLI
+coverage run in `--nightly`. Bare `cargo test --lib` omits the gate feature and
+proof fixtures. Read the actual command's exit status; preserve it when piping output.
 For prose-only changes, use `scripts/check.sh --docs-only`.
 
 Preserve the gate's ten-minute budget. Keep slow audits and mutations in nightly
-and add tests for distinct behavior, not duplicate coverage. Do not run the
+and add tests for distinct behavior, not duplicate coverage. For expected timings
+and cache-state comparisons, use the
+[gate timing baselines](docs/internals/testing.md#gate-timing-baselines). Before changing
+compiler flags, build profiles, or runners to speed up the gate, read
+[what has been tried](docs/internals/testing.md#speeding-up-the-gate-what-has-been-tried);
+prefer test-level work. Do not run the
 nightly suite (`scripts/check.sh --nightly`, `CLICK_NIGHTLY`, or
 `--run-ignored`) before a PR: it takes hours, and the nightly workflow runs it.
 At most run the few nightly tests or fixtures the change plausibly affects,
-by name, and say in the PR what was not run. Follow
+by name, and say in the PR what was not run. Nightly failures do not block a
+PR: list any known new ones in the PR and leave them for the asynchronous nightly
+fixes rather than investigating them before merging. Follow
 [Testing Click](docs/internals/testing.md) for test selection, limits, and
 expansion checks.
 
@@ -45,15 +54,18 @@ expansion checks.
 
 Prefer to fix a small reproduced verifier, tooling, or diagnostic defect in
 the same task thread: put its reproduction in the fix PR and land its
-regression with the fix. `bugs/` holds internal defects: ones found while
-working on Click, including nightly failures, that are too large to fix now
-or unrelated to the current work. Do not file one there without asking the
-user first; describe it with its reproduction and ask whether to file it.
-Defects found by people or agents using Click arrive as GitHub issues, as the
-tracing skill tells them to report one. New `roadmap/` items require an
-explicit user request. A general request to investigate or implement
-something does not authorize new roadmap items. Do not disguise roadmap work
-as a bug; report uncertain classifications to the user.
+regression with the fix. `bugs/` holds internally discovered defects that are
+not found through the proof-repair skill and are too large to fix now or
+unrelated to the current work. Do not file one there without asking the user
+first; describe it with its reproduction and ask whether to file it.
+Defects found through the proof-repair skill go to GitHub issues after
+user approval, including during internal development or nightly investigations.
+Follow the skill's reporting instructions and labels.
+Other defects reported by people or agents using Click also arrive as GitHub
+issues. New `roadmap/` items require an explicit user request. A general request
+to investigate or implement something does not authorize new roadmap items.
+Do not disguise roadmap work as a bug; report uncertain classifications to the
+user.
 
 Follow [bug filing](bugs/README.md) and [roadmap filing](roadmap/README.md) for
 reproductions, acceptance criteria, and cleanup when a fix lands.
@@ -78,24 +90,44 @@ or undefined behavior, or a documented semantics-preserving translation into
 supported C. Retain the original source pattern in regressions;
 a simplified example is not evidence that the original pattern is supported.
 
+## Define library interfaces in Click
+
+A library the verified code calls, in any language, is seen only through the
+interface Click defines for it: its types, what their values own, and its
+functions' contracts. Never import, verify or re-implement a library's code,
+and never special-case a library function or type in a front end beyond a
+name-table entry. When a contract cannot express a library function, the fix
+is a general contract feature, proposed to the user first. Use the
+`library-interface` skill before adding or changing support for any library
+function or type; the rules are in
+[library interfaces](docs/concepts/library-interfaces.md).
+
 ## Use proof friction to improve the tool
 
-When a proof fails, follow the [tracing procedure](docs/concepts/tracing.md)
-(the `tracing` skill): record the goal that was not proved, write the argument
-as a chain of `have` goals, and refine the first link that does not close until
-each link is one simple tactic. Every attempt must change that chain; a new
-tactic, spelling, or position for the same link is not progress. Stop at one of
-its named outcomes. A link `auto` does not prove is too big, never by itself a
-verifier problem. In this repository, the three bug outcomes
-(`inexpressible-fact`, `failing-tactic`, `unclear-trace`) are internal
-defects: handle them as the defect policy above says, not as the skill's
-GitHub issue, with the procedure's bug-report contents, and explain the evidence
-and proposed response to the user before changing tooling. Tooling
-design changes, including what diagnostics or traces show, require user
-approval. Reproduced bugs in existing behavior may be fixed without approval;
-do not treat a proposed presentation or workflow improvement as an automatic
-bug fix. Existing approval for a specific improvement carries forward and need
-not be requested again. Investigation is required; a verifier change is not.
+When verification is slow, use the [`proof-optimization` skill](.agents/skills/proof-optimization/SKILL.md).
+
+When comparing verifier runtime before and after a change, use the
+[`benchmarking` skill](.agents/skills/benchmarking/SKILL.md).
+
+When a proof fails, use the [`proof-repair` skill](.agents/skills/proof-repair/SKILL.md).
+Follow the [proof repair procedure](docs/concepts/tracing.md): record the goal
+that was not proved, write the argument as a chain of `have` goals, and refine
+the first link that does not close until each link is one simple tactic.
+Every attempt must change that chain. A new tactic, written form, or position for
+the same link is not progress. Stop at one of its named outcomes. A link `close()` does not prove is too big, never by itself a
+verifier problem. File defects found through this workflow as GitHub issues
+after user approval, following the skill's reporting instructions, including
+for `inexpressible-fact`, `contract-bug`, `obligation-bug`, `tactic-bug`, `internal-error`,
+crashes, hangs, and confirmed diagnostic defects. An `unclear-output` outcome requires
+independent evidence of a diagnostic defect before filing.
+Do not put them in `bugs/`, even when discovered during internal development
+or a nightly investigation. Explain the evidence and proposed response to the
+user before changing tooling. Tooling design changes, including what
+diagnostics or traces show, require user approval. Reproduced bugs in existing
+behavior may be fixed without approval; do not treat a proposed presentation
+or workflow improvement as an automatic bug fix. Existing approval for a
+specific improvement carries forward and need not be requested again.
+Investigation is required; a verifier change is not.
 
 Stop affected feature work immediately for tooling defects: unexpected
 slowness without a prompt local failure, unverifiable smart certificates or
@@ -148,12 +180,28 @@ output. Where existing code or docs follow produce-then-check, treat it as a
 defect to remove, not a pattern to extend. See
 [construction, not re-validation](docs/internals/verification-efficiency.md#construction-not-re-validation).
 
-## Spell every fact; never search for a spelling
+## Follow the raise-lower principle
 
-Every fact a proof state holds, and every goal it focuses, has a Click
-spelling that lowers back to it; expansion depends on this. Do not write code
-that searches for a spelling and falls back to a placeholder, another
-renderer, `None`, a skipped candidate, or a declining route. When a fact has
-no spelling, name the value where it is introduced or add its Surface form,
-and treat the gap as a tooling defect. A new kernel fact or term form ships
-with its Surface form. See [spellability](docs/internals/spellability.md).
+Every fact a proof state holds, and every goal it focuses, must raise to a
+Surface AST that lowers back to it in the same context; expansion depends on
+this. Raise from retained names and provenance, never by trying candidate
+forms or historical states. Do not fall back to a placeholder, another
+renderer, `None`, a skipped candidate, or a declining route. When raising a
+fact is impossible, name the value where it is introduced or add its Surface
+form, and treat the gap as a tooling defect. A new kernel fact or term form
+ships with its Surface form. See the
+[raise-lower principle](docs/internals/raise-lower-principle.md).
+
+Keep the proof-visible program tree faithful to the target-language source.
+Generated operations and typed temporaries belong to the source constructs
+that cause them. When changing a frontend or lowering, check statement
+selectors, diagnostics, and expansion replay. See
+[proof-visible program structure](docs/internals/raise-lower-principle.md#proof-visible-program-structure).
+
+Lowering is fact-stable: a term may depend on the program state and the
+resources held, but facts may only refuse it, discharge its obligations, or
+add side facts; they must not change the term produced. Do not fold, resolve
+reads or aliases, pick comparison kinds, or prune disjuncts from facts during
+lowering; put equality reasoning in checking (the e-graph). Check with
+`scripts/audit.sh fact-stability`. See
+[fact-stable lowering](docs/internals/raise-lower-principle.md#lowering-is-fact-stable).

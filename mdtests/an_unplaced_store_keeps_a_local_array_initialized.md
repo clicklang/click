@@ -40,6 +40,7 @@ int32 any_element(int32 u, int32 v) {
 ```
 
 ```click
+import click::separation;
 verifying "an_unplaced_store_keeps_a_local_array_initialized.c";
 
 int32 may_hit_either(int32 u) {
@@ -47,8 +48,27 @@ int32 may_hit_either(int32 u) {
     requires u < 2;
     ensures result >= 5;
 } by {
-    execute();
-    simp();
+    step(); step(); step();
+    step();
+    have loc[0] == 5 or loc[0] == 7 by {
+        if u == 0 {
+            have &loc[0] == &loc[u] by { rewrite(u, 0); close(); }
+            have loc[0] == 7 by { rewrite(&loc[0], &loc[u]); close(); }
+            close();
+        } else {
+            have separate(memory(loc[u]), memory(loc[0])) by {
+                apply(separation::separate_elements(loc, u, 0));
+            }
+            have separate(statement(3).footprint, memory(loc[0])) by {
+                deduce(separate(memory(loc[u]), memory(loc[0])));
+            }
+            have loc[0] == at(statement(3).entry, loc[0]) by {
+                preserve(memory(loc[0]), statement(3));
+            }
+            have loc[0] == 5 by { rewrite(loc[0], at(statement(3).entry, loc[0])); close(); }
+            close();
+        }
+    }
 }
 
 int32 old_or_new(int32 u) {
@@ -56,8 +76,27 @@ int32 old_or_new(int32 u) {
     requires u < 2;
     ensures result == 5 or result == 7;
 } by {
-    execute();
-    simp();
+    step(); step(); step();
+    step();
+    have loc[0] == 5 or loc[0] == 7 by {
+        if u == 0 {
+            have &loc[0] == &loc[u] by { rewrite(u, 0); close(); }
+            have loc[0] == 7 by { rewrite(&loc[0], &loc[u]); close(); }
+            close();
+        } else {
+            have separate(memory(loc[u]), memory(loc[0])) by {
+                apply(separation::separate_elements(loc, u, 0));
+            }
+            have separate(statement(3).footprint, memory(loc[0])) by {
+                deduce(separate(memory(loc[u]), memory(loc[0])));
+            }
+            have loc[0] == at(statement(3).entry, loc[0]) by {
+                preserve(memory(loc[0]), statement(3));
+            }
+            have loc[0] == 5 by { rewrite(loc[0], at(statement(3).entry, loc[0])); close(); }
+            close();
+        }
+    }
 }
 
 int32 any_element(int32 u, int32 v) {
@@ -66,9 +105,6 @@ int32 any_element(int32 u, int32 v) {
     requires 0 <= v;
     requires v < 2;
     ensures result == result;
-} by {
-    execute();
-    simp();
 }
 ```
 

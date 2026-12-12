@@ -42,51 +42,50 @@ int32 write_zero(struct buffer* buffer) {
     match prefix.tag {
         PrefixTag::End(end) => {
             have 0 <= 0 by {
-                normalize();
+                close();
             }
             have 0 < end by {
-                rewrite(end == 1);
-                normalize();
+                rewrite(end, 1);
+                close();
             }
             have buffer->data[0] == 0 by {
                 instantiate(forall (k: int32) {
                     0 <= k and k < end implies buffer->data[k] == 0
-                }, 0) using {
-                    0 <= 0;
-                    0 < end;
-                };
-                assumption();
+                }, 0);
+                close();
             }
             unfold(prefix);
             step();
             have buffer->data[0] == 0 by {
-                normalize();
+                close();
             }
             have forall (k: int32) {
                 0 <= k and k < end implies buffer->data[k] == 0
             } by {
-                intro();
-                intro();
-                have k < 1 by {
-                    simp() using {
-                        k < end;
-                        end == 1;
-                    };
+                intro() {
+                    intro() {
+                        have k < 1 by {
+                            deduce(
+                                k < end,
+                                end == 1
+                            );
+                        }
+                        have k == 0 by {
+                            deduce(
+                                0 <= k,
+                                k < 1
+                            );
+                        }
+                        rewrite(k, 0);
+                        close();
+                    }
                 }
-                have k == 0 by {
-                    arithmetic() using {
-                        0 <= k;
-                        k < 1;
-                    };
-                }
-                rewrite(k == 0);
-                normalize();
             }
             let prefix = fold(zero_prefix(buffer), {
                 tag: PrefixTag::End(end)
             });
             step();
-            simp();
+            close();
         },
     }
 }

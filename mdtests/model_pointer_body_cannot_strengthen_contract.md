@@ -16,11 +16,11 @@ void hidden_requirement(struct model_node* p) {
     produces held: token();
     ensures true;
 } by {
-    execute();
+    step_until(function.exit);
     let held = fold(token(), { model: Ref::At(p) });
 }
 ```
 
 ```expect
-fail: algebraic initializer must denote one symbolic value
+fail: algebraic initializer passes a pointer argument not shown to satisfy `is_a<struct model_node>`
 ```

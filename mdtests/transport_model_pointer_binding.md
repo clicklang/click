@@ -1,7 +1,8 @@
-# Transport uses an in-scope model pointer
+# Preservation uses an in-scope model pointer
 
 A model-match pointer names the same owned cells as the C argument.
-The transport target resolves that proof binding before checking its read.
+Explicit preservation carries the iteration-entry fact across the store;
+rewriting then identifies the model pointer with the C argument.
 
 ```c filename=transport_loop_alias.c
 int32 update(int32 *p) {
@@ -33,18 +34,30 @@ int32 update(int32* p) {
                 decreases 0;
                 invariant state.model == old(state.model);
                 invariant state.model == View::At(alias);
-                initialize by simp();
-                preserve by {
+                initialize by close();
+                maintain by {
                     unfold(state);
+                    have p[0] == 7 by { close(); }
+                    have p == alias by { close(); }
+                    have separate(memory(p[1]), memory(p[0])) by {
+                        apply(click::separation::separate_elements(p, 1, 0));
+                    }
                     step();
-                    transport(at(statement(0).entry, p[0]) == 7, alias[0] == 7);
+                    have separate(statement(0).statement(0).footprint, memory(p[0])) by {
+                        deduce(separate(memory(p[1]), memory(p[0])));
+                    }
+                    have p[0] == at(statement(0).statement(0).entry, p[0]) by {
+                        preserve(memory(p[0]), statement(0).statement(0));
+                    }
+                    have p[0] == 7 by { rewrite(p[0], at(statement(0).statement(0).entry, p[0])); close(); }
+                    have alias[0] == 7 by { rewrite(alias, p); close(); }
                     let state = fold(first(p), {model: View::At(alias)});
                     step();
                 }
             }
-            unfold(state); execute();
+            unfold(state); step_until(function.exit);
             let state = fold(first(p), {model: View::At(alias)});
-            simp();
+            close();
         },
     }
 }

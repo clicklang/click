@@ -13,9 +13,9 @@ verifying "int32_negation_without_a_bound.c";
 
 int32 negate(int32 x) {
     ensures result == -x;
-} by { execute(); simp(); }
+}
 ```
 
 ```expect
-fail: undefined behavior: signed overflow
+fail: requires proof excluding signed overflow
 ```

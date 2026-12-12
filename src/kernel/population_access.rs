@@ -1,6 +1,6 @@
 //! Exclusive sequential population openings. Membership remains in the
 //! resource context, but cannot independently reopen a suspended body.
-use super::{CState, ResourceArguments};
+use super::{ExecutionState, ResourceArguments};
 use crate::persistent::PersistentSet;
 use std::sync::{
     Arc,
@@ -93,7 +93,7 @@ impl PopulationAccess {
                 .is_some_and(|frame| frame.parent == *after && &frame.key == key)
     }
 }
-impl CState {
+impl ExecutionState {
     /// The population whose function-entry count is `variable`, if any.
     pub(crate) fn population_with_entry_count(
         &self,
@@ -104,6 +104,36 @@ impl CState {
             .as_ref()?
             .entry_count_population(variable)
             .cloned()
+    }
+    /// What `variable` is the function-entry count of in this state, for
+    /// spelling a fact about it `old(count(...))`.
+    pub(crate) fn population_entry_count(
+        &self,
+        variable: crate::kernel::Variable,
+    ) -> Option<crate::kernel::model_fields::PopulationEntryCount> {
+        self.population_effects
+            .creation
+            .as_ref()?
+            .entry_count_of(variable)
+    }
+    /// Whether this state still counts exactly the imported population
+    /// total `variable`.
+    pub(crate) fn population_total_unchanged(&self, variable: crate::kernel::Variable) -> bool {
+        self.population_effects
+            .creation
+            .as_ref()
+            .is_some_and(|creation| creation.imported_total_unchanged(variable))
+    }
+    /// For a population total a lock acquired, the program point the lock
+    /// started from; `None` for a total that entered with the function.
+    pub(crate) fn population_count_acquired_point(
+        &self,
+        variable: crate::kernel::Variable,
+    ) -> Option<crate::kernel::program_point::ProgramPointId> {
+        self.population_effects
+            .creation
+            .as_ref()?
+            .entry_count_acquired_point(variable)
     }
     pub(crate) fn population_body_is_open(
         &self,
@@ -138,7 +168,10 @@ impl CState {
 mod tests {
     use super::*;
     fn key(index: usize) -> Key {
-        (format!("population-{index:08}"), Arc::from([]))
+        (
+            format!("population-{index:08}"),
+            ResourceArguments::default(),
+        )
     }
     #[test]
     fn scopes_are_exclusive_ordered_and_cannot_reuse_an_old_epoch() {

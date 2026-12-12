@@ -36,17 +36,11 @@ runtime "modeled-pthread";
 verifying "modeled_pthread_shared_local_readers_reverse_join.c";
 
 void *reader(void *p) {
-    views ((struct cell *)p)->value;
-} by {
-    execute();
-    simp();
+    views (p as (struct cell *))->value;
 }
 
 int32 run() {
     ensures result == 0 or result == 9;
-} by {
-    execute();
-    simp();
 }
 ```
 

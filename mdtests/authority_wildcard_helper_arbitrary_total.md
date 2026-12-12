@@ -13,9 +13,9 @@ void inspect(int32* pool, int32* member) {
     owns authority(slot(pool, _));
     owns slot(pool, member);
     ensures count(slot(pool, _)) == 1;
-} by { execute(); simp(); }
+}
 ```
 
 ```expect
-fail: unclosed goal: count(slot(pool, _)) == 1
+fail: unclosed goal: to_integer(count(slot(pool, _))) == 1
 ```

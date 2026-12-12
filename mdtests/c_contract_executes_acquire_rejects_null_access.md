@@ -19,16 +19,16 @@ int32* read_unchecked(int32* (*acquire)(), int32* value) {
     owns value[0..1];
     produces MaybeCell(result);
 } by {
-    step(); step(Boxed);
-    if c(cell) != 0 {
-        unfold(MaybeCell(c(cell)));
-        unfold(Cell(c(cell)));
-        execute();
-        fold(Cell(result)); fold(MaybeCell(result)); simp();
+    step(); step(Boxed); step();
+    if program::cell != 0 {
+        unfold(MaybeCell(program::cell));
+        unfold(Cell(program::cell));
+        step_until(function.exit);
+        fold(Cell(result)); fold(MaybeCell(result)); close();
     } else {
-        unfold(MaybeCell(c(cell)));
-        execute();
-        fold(MaybeCell(result)); simp();
+        unfold(MaybeCell(program::cell));
+        step_until(function.exit);
+        fold(MaybeCell(result)); close();
     }
 }
 ```

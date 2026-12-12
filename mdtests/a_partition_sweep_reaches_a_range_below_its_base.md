@@ -64,6 +64,7 @@ int32 below_the_owner(int32* p) {
 ```
 
 ```click
+import click::separation;
 verifying "a_partition_sweep_reaches_a_range_below_its_base.c";
 
 extern int32 lend_below(int32* r, int32 s, int32 e) {
@@ -78,29 +79,54 @@ int32 write_then_read(int32* a, int32* b, int32 s, int32 e, int32 i) {
     consumes b[s..e];
     ensures result == 1;
 } by {
-    execute();
-    simp();
+    step();
+    step();
+    have a[0] == 1 by { close(); }
+    have s <= e by { deduce(s <= i, i < e); }
+    have separate(memory(a[0..2]), memory(b[s..e]));
+    have contains(memory(a[0..2]), memory(a[0])) by { close(); }
+    have i <= 2147483646 by { deduce(i < e); }
+    have defined(i + 1) by { deduce(i <= 2147483646); }
+    have i <= ((i + 1) as int32) by { deduce(i <= 2147483646); }
+    have ((i + 1) as int32) <= e by { deduce(i < e); }
+    have contains(memory(b[s..e]), memory(b[i..i+1])) by {
+        apply(separation::contains_subrange(b, s, e, i, i+1));
+    }
+    have separate(memory(a[0]), memory(b[i..i+1])) by {
+        apply(separation::separate_restrict(memory(a[0..2]), memory(b[s..e]), memory(a[0]), memory(b[i..i+1])));
+    }
+    have contains(memory(b[i..i+1]), memory(b[i])) by {
+        apply(separation::contains_element(b, i, i + 1, i));
+    }
+    have contains(memory(a[0]), memory(a[0])) by { close(); }
+    have separate(memory(a[0]), memory(b[i])) by {
+        apply(separation::separate_restrict(memory(a[0]), memory(b[i..i+1]), memory(a[0]), memory(b[i])));
+    }
+    mark before;
+    step();
+    have separate(statement(2).footprint, memory(a[0])) by {
+        close();
+    }
+    have a[0] == at(before, a[0]) by {
+        preserve(memory(a[0]), statement(2));
+    }
+    have a[0] == 1 by { close(); }
+    step(); step();
 }
 
 int32 beside_the_owner(int32* p) {
     owns p[0..2];
     owns p[5..6];
     ensures result == 1;
-} by {
-    execute();
-    simp();
 }
 
 int32 below_the_owner(int32* p) {
     owns p[0..2];
     owns p[5..6];
     ensures result == 1;
-} by {
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: overlapping owned memory resource facts `owns p[-1..1]` and `owns p[0..2]`
+fail: overlapping owned memory resource facts `owns p[0..2]` and `owns p[-1..1]`
 ```

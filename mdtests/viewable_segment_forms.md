@@ -1,4 +1,4 @@
-# `viewable` segment forms and a snapshotted viewability fact
+# `viewable` segment forms and a stateted viewability fact
 
 This checks the `viewable` spellings of the memory-model page — a constant
 range, a symbolic range, and a pointer-base range — and that a proof can name
@@ -21,11 +21,9 @@ int32 viewable_segment_forms(int32 p[], int32 n) {
     views p[0..1];
     ensures returns_first: result == p[0];
 } by {
-    have at(statement(0).entry, viewable(p[0..n])) by {
-        assumption();
+    have at(region(0).entry, viewable(p[0..n])) by {
+        close();
     }
-    execute();
-    simp();
 }
 ```
 

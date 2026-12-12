@@ -4,8 +4,8 @@ Both branches select a valid input pointer, and the shared suffix reads through
 that selection at the common frontier.
 
 The selected pointer has no local name once the function has returned.
-Certificate generation recovers a snapshot-qualified spelling from the
-retained recorded snapshot so the final `simp` can check without a hand-written
+Certificate generation recovers a state-qualified spelling from the
+retained recorded state so the final `close()` can check without a hand-written
 bridge.
 
 ```c filename=advance_selected_pointer.c
@@ -32,21 +32,24 @@ int32 advance_selected_pointer(int32* left, int32* right, int32 choose_left) {
         branch ensuring {
             fact selected == left or selected == right;
             views selected[0..1];
-        } then {
-            step();
-            have selected == left or selected == right by {
-                have selected == left by normalize();
-                assumption();
+        } {
+            true => {
+                step();
+                have selected == left or selected == right by {
+                    have selected == left by close();
+                    close();
+                }
             }
-        } else {
-            step();
-            have selected == left or selected == right by {
-                have selected == right by normalize();
-                assumption();
+            false => {
+                step();
+                have selected == left or selected == right by {
+                    have selected == right by close();
+                    close();
+                }
             }
         }
         step();
-        simp();
+        close();
     }
 }
 ```

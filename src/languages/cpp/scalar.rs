@@ -2,8 +2,9 @@
 //! explicit typed casts; this module does not infer C++ types from syntax.
 use super::CppType;
 use crate::kernel;
-use crate::kernel::{CExpression, CType, MachineIntegerConstant, MachineIntegerType};
-use crate::languages::c::syntax::{C0Type, LongRank};
+use crate::kernel::{MachineIntegerConstant, MachineIntegerType, ProgramExpression, ProgramType};
+use crate::languages::c::syntax::LongRank;
+use crate::languages::interface::InterfaceType;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum ScalarKind {
@@ -124,6 +125,24 @@ pub(super) fn record_pointee(value: &CppType) -> Option<(&str, &str)> {
     }
 }
 
+/// Nominal record behind an object address or reference, retaining const.
+/// Source admission separately selects which pointer/reference forms it accepts.
+pub(super) fn record_referent(value: &CppType) -> Option<(&str, &str, bool)> {
+    match value {
+        CppType::Pointer { pointee } | CppType::LvalueReference { pointee } => {
+            match pointee.as_ref() {
+                CppType::Record {
+                    declaration_id,
+                    name,
+                    is_const,
+                } => Some((declaration_id, name, *is_const)),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
 /// Nominal candidate only: the importer separately authenticates the declaration
 /// span against the pinned standard header before any lowering can use it.
 pub(super) fn is_standard_byte(value: &CppType) -> bool {
@@ -148,84 +167,83 @@ impl ScalarKind {
         matches!(self, Self::Int128 | Self::UInt128)
     }
 
-    pub fn kernel_type(self) -> CType {
+    pub fn kernel_type(self) -> ProgramType {
         match self {
-            Self::Bool => CType::Bool,
-            Self::UInt8 => CType::UInt8,
-            Self::Int32 => CType::Int32,
-            Self::Int64 => CType::Int64,
-            Self::UInt32 => CType::UInt32,
-            Self::UInt64 => CType::UInt64,
-            Self::Int128 => CType::Int128,
-            Self::UInt128 => CType::UInt128,
-            Self::Parameter(name) => CType::Parameter(name),
+            Self::Bool => ProgramType::Bool,
+            Self::UInt8 => ProgramType::UInt8,
+            Self::Int32 => ProgramType::Int32,
+            Self::Int64 => ProgramType::Int64,
+            Self::UInt32 => ProgramType::UInt32,
+            Self::UInt64 => ProgramType::UInt64,
+            Self::Int128 => ProgramType::Int128,
+            Self::UInt128 => ProgramType::UInt128,
+            Self::Parameter(name) => ProgramType::Parameter(name),
         }
     }
 
-    pub fn proof_type(self) -> C0Type {
+    pub fn proof_type(self) -> InterfaceType {
         match self {
-            Self::Bool => C0Type::Bool,
-            Self::UInt8 => C0Type::UInt8,
-            Self::Int32 => C0Type::Int32,
-            Self::Int64 => C0Type::Int64(LongRank::Long),
-            Self::UInt32 => C0Type::UInt32,
-            Self::UInt64 => C0Type::UInt64(LongRank::Long),
-            Self::Int128 => C0Type::Int128,
-            Self::UInt128 => C0Type::UInt128,
-            Self::Parameter(name) => C0Type::Parameter(name),
+            Self::Bool => InterfaceType::Bool,
+            Self::UInt8 => InterfaceType::UInt8,
+            Self::Int32 => InterfaceType::Int32,
+            Self::Int64 => InterfaceType::Int64(LongRank::Long),
+            Self::UInt32 => InterfaceType::UInt32,
+            Self::UInt64 => InterfaceType::UInt64(LongRank::Long),
+            Self::Int128 => InterfaceType::Int128,
+            Self::UInt128 => InterfaceType::UInt128,
+            Self::Parameter(name) => InterfaceType::Parameter(name),
         }
     }
 
-    pub fn pointer_kernel_type(self) -> Option<CType> {
+    pub fn pointer_kernel_type(self) -> Option<ProgramType> {
         match self {
-            Self::Int32 => Some(CType::Int32Pointer),
-            Self::UInt32 => Some(CType::UInt32Pointer),
-            Self::UInt8 => Some(CType::UInt8Pointer),
-            Self::Parameter(name) => Some(CType::ParameterPointer(name)),
+            Self::Int32 => Some(ProgramType::Int32Pointer),
+            Self::UInt32 => Some(ProgramType::UInt32Pointer),
+            Self::UInt8 => Some(ProgramType::UInt8Pointer),
+            Self::Parameter(name) => Some(ProgramType::ParameterPointer(name)),
             _ => None,
         }
     }
 
-    pub fn pointer_proof_type(self) -> Option<C0Type> {
+    pub fn pointer_proof_type(self) -> Option<InterfaceType> {
         match self {
-            Self::Int32 => Some(C0Type::Int32Pointer),
-            Self::UInt32 => Some(C0Type::UInt32Pointer),
-            Self::UInt8 => Some(C0Type::UInt8Pointer),
-            Self::Parameter(name) => Some(C0Type::ParameterPointer(name)),
+            Self::Int32 => Some(InterfaceType::Int32Pointer),
+            Self::UInt32 => Some(InterfaceType::UInt32Pointer),
+            Self::UInt8 => Some(InterfaceType::UInt8Pointer),
+            Self::Parameter(name) => Some(InterfaceType::ParameterPointer(name)),
             _ => None,
         }
     }
 
     pub fn parse_literal(self, value: &str) -> Option<ScalarLiteral> {
-        let ty = MachineIntegerType::from_c_type(self.kernel_type())?;
+        let ty = MachineIntegerType::from_program_type(self.kernel_type())?;
         let value = MachineIntegerConstant::parse_decimal(ty.format(), value)?;
-        Some(ScalarLiteral { ty, value })
+        Some(ScalarLiteral(value))
     }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct ScalarLiteral {
-    ty: MachineIntegerType,
-    value: MachineIntegerConstant,
-}
+pub(super) struct ScalarLiteral(MachineIntegerConstant);
 
 impl ScalarLiteral {
-    pub fn kernel_expression(self) -> CExpression {
-        CExpression::Value(
-            self.ty
-                .constant_value(self.value)
-                .expect("a scalar literal's checked format must match its runtime type"),
-        )
+    pub fn kernel_expression(self) -> ProgramExpression {
+        kernel::program_expression::checked_integer_literal(self.0)
     }
 }
 
-/// Clang has already resolved both integer types. C++20 selects the shared
-/// modulo policy explicitly; Boolean conversions retain their separate rules.
-pub(super) fn convert(value: CExpression, source: ScalarKind, target: ScalarKind) -> CExpression {
-    if source.is_integer() && target.is_integer() {
-        kernel::c_integer_cast_modulo(value, target.kernel_type())
+/// Clang has already resolved both integer types. C++20 selects modulo
+/// conversion explicitly, including the signed observation of a 64-bit word.
+pub(super) fn convert(
+    value: ProgramExpression,
+    source: ScalarKind,
+    target: ScalarKind,
+) -> ProgramExpression {
+    if source == ScalarKind::UInt64 && target == ScalarKind::Int64 {
+        kernel::program_expression::uint64_bits_to_int64(value)
+    } else if source.is_integer() && target.is_integer() {
+        kernel::program_expression::integer_cast_modulo(value, target.kernel_type())
     } else {
-        kernel::c_cast(value, target.kernel_type())
+        kernel::program_expression::cast(value, target.kernel_type())
     }
 }
 
@@ -264,6 +282,21 @@ pub(super) fn scalar_value_type(value: &CppType) -> CppType {
 /// A native reference binds an object of its own type, possibly adding const
 /// but never removing it.
 pub(super) fn reference_binds(object: &CppType, referent: &CppType) -> bool {
+    if let (
+        CppType::Record {
+            declaration_id: source,
+            name: source_name,
+            is_const: source_const,
+        },
+        CppType::Record {
+            declaration_id: target,
+            name: target_name,
+            is_const: target_const,
+        },
+    ) = (object, referent)
+    {
+        return source == target && source_name == target_name && (!source_const || *target_const);
+    }
     same_scalar_type(&scalar_value_type(object), &scalar_value_type(referent))
         && (Scalar::of(referent).is_some_and(|scalar| scalar.is_const)
             || !Scalar::of(object).is_some_and(|scalar| scalar.is_const))
@@ -278,11 +311,39 @@ pub(super) fn reference_element(value: &CppType) -> Option<Scalar> {
     }
 }
 
+/// A native pointer may add pointee const without changing its element type.
+pub(super) fn pointer_qualification(source: &CppType, target: &CppType) -> bool {
+    match (source, target) {
+        (CppType::Pointer { pointee: source }, CppType::Pointer { pointee: target }) => {
+            Scalar::pointer_element(source, true).is_some_and(|element| !element.is_const)
+                && Scalar::pointer_element(target, true).is_some_and(|element| element.is_const)
+                && same_scalar_type(&scalar_value_type(source), &scalar_value_type(target))
+        }
+        _ => false,
+    }
+}
+
+/// Whether this is a void pointer, with the pointee's const qualification.
+pub(super) fn void_pointer(value: &CppType) -> Option<bool> {
+    match value {
+        CppType::Pointer { pointee } => match pointee.as_ref() {
+            CppType::Void => Some(false),
+            CppType::ConstVoid => Some(true),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// Whether a returned reference or pointer refers to a const native element.
 pub(super) fn returns_constant_element(value: &CppType) -> bool {
+    if let Some(is_const) = void_pointer(value) {
+        return is_const;
+    }
     match value {
         CppType::LvalueReference { pointee } | CppType::Pointer { pointee } => {
             Scalar::pointer_element(pointee, true).is_some_and(|element| element.is_const)
+                || matches!(pointee.as_ref(), CppType::Record { is_const: true, .. })
         }
         _ => false,
     }
@@ -326,6 +387,34 @@ pub(super) fn same_scalar_type(left: &CppType, right: &CppType) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pointer_qualification_preserves_native_identity_and_only_adds_const() {
+        let pointer = |bits, signed, is_const| CppType::Pointer {
+            pointee: Box::new(CppType::Integer {
+                bits,
+                signed,
+                is_const,
+                source_aliases: Vec::new(),
+            }),
+        };
+        for (bits, signed) in [(32, true), (32, false), (8, false)] {
+            let mutable = pointer(bits, signed, false);
+            let constant = pointer(bits, signed, true);
+            assert!(pointer_qualification(&mutable, &constant));
+            assert!(!pointer_qualification(&constant, &mutable));
+            assert!(!pointer_qualification(&mutable, &mutable));
+            assert!(!pointer_qualification(&constant, &constant));
+            for (other_bits, other_signed) in [(32, true), (32, false), (8, false), (64, true)] {
+                if (bits, signed) != (other_bits, other_signed) {
+                    assert!(!pointer_qualification(
+                        &mutable,
+                        &pointer(other_bits, other_signed, true)
+                    ));
+                }
+            }
+        }
+    }
 
     #[test]
     fn scalar_classification_preserves_qualification_and_rejects_unsupported_widths() {
@@ -477,15 +566,18 @@ mod tests {
                 source,
                 target,
             );
-            let actual =
-                kernel::prove_c_expression_evaluation(kernel::CState::new(), converted).unwrap();
-            let expected = kernel::prove_c_expression_evaluation(
-                kernel::CState::new(),
+            let actual = kernel::prove_program_expression_evaluation(
+                kernel::ExecutionState::new(),
+                converted,
+            )
+            .unwrap();
+            let expected = kernel::prove_program_expression_evaluation(
+                kernel::ExecutionState::new(),
                 target.parse_literal(expected).unwrap().kernel_expression(),
             )
             .unwrap();
             let outcome = |theorem: &kernel::Theorem| {
-                let kernel::Proposition::CExpressionEvaluates { outcome, .. } =
+                let kernel::Proposition::ProgramExpressionEvaluates { outcome, .. } =
                     theorem.proposition()
                 else {
                     panic!("expected expression evaluation");
@@ -496,10 +588,10 @@ mod tests {
         }
         // Nonconstant casts retain the checked runtime operation and its
         // language-specific policy; constant folding does not erase operands.
-        let variable = crate::kernel::c_variable("wide");
+        let variable = crate::kernel::program_expression::variable("wide");
         assert_eq!(
             convert(variable.clone(), ScalarKind::UInt64, ScalarKind::Int64),
-            kernel::c_integer_cast_modulo(variable, CType::Int64)
+            kernel::program_expression::uint64_bits_to_int64(variable)
         );
     }
 }

@@ -1,6 +1,6 @@
 # Logical conversion does not require a viewable cell
 
-A logical read has a value even without a proved viewable extent. Its
+A logical read has a value even without a proved viewable span. Its
 reflexive equality needs no validity premise; actual C reads remain checked.
 
 ```c filename=conversion_condition_in_a_c_proof_have.c
@@ -19,7 +19,7 @@ int32 last_of_view(int32 *p, int32 lo, int32 hi) {
     ensures result == hi by {
         have to_integer(p[hi - 1]) == to_integer(p[hi - 1]);
         step();
-        simp();
+        close();
     }
 }
 ```

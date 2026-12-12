@@ -1,13 +1,24 @@
-arithmetic "integer";
+import click::separation;
 
-import click::machine_integer;
+theorem selected_array_cell(whole: Resource, kept: Resource, p: int32*, len: int32, i: int32) {
+    requires separate(whole, memory(p[0..len]));
+    requires contains(whole, kept);
+    requires 0 <= i;
+    requires i < len;
+    ensures separate(kept, memory(p[i])) by {
+        have contains(memory(p[0..len]), memory(p[i])) by {
+            apply(separation::contains_element(p, 0, len, i));
+        }
+        apply(separation::separate_restrict(whole, memory(p[0..len]), kept, memory(p[i])));
+    }
+}
 
 theorem int32_equality_transitive(first: int32, second: int32, third: int32) {
     requires first == second;
     requires second == third;
 
     ensures first == third by {
-        simp();
+        close();
     }
 }
 
@@ -61,16 +72,16 @@ int32 owned_segmented_buffer_init(
     step();
     step();
     fold(owned_segmented_buffer(owner));
-    have 0 < owner->first_len by auto();
-    have 0 < owner->second_len by auto();
-    assumption();
-    assumption();
-    assumption();
-    assumption();
-    assumption();
-    assumption();
-    assumption();
-    assumption();
+    have 0 < owner->first_len;
+    have 0 < owner->second_len;
+    close();
+    close();
+    close();
+    close();
+    close();
+    close();
+    close();
+    close();
 }
 
 int32 owned_segmented_buffer_get_first(
@@ -85,7 +96,7 @@ int32 owned_segmented_buffer_get_first(
 } by {
     observe(owned_segmented_buffer(owner));
     step();
-    assumption();
+    close();
 }
 
 int32 owned_segmented_buffer_set_first(
@@ -108,9 +119,56 @@ int32 owned_segmented_buffer_set_first(
     ensures owner->first_data == old(owner->first_data);
     ensures owner->second_data == old(owner->second_data);
 } by {
+    have contains(memory(*owner), memory(owner->first_data)) by { close(); }
+    have separate(memory(owner->first_data), memory(owner->first_data[index])) by {
+        apply(selected_array_cell(memory(*owner), memory(owner->first_data), owner->first_data, owner->first_len, index));
+    }
+    have contains(memory(*owner), memory(owner->second_data)) by { close(); }
+    have separate(memory(owner->second_data), memory(owner->first_data[index])) by {
+        apply(selected_array_cell(memory(*owner), memory(owner->second_data), owner->first_data, owner->first_len, index));
+    }
+    have contains(memory(owner->first_data[0..owner->first_len]), memory(owner->first_data[index])) by {
+        apply(separation::contains_element(owner->first_data, 0, owner->first_len, index));
+    }
+    have separate(memory(owner->first_data[index]), memory(*owner)) by { close(); }
+    apply(separation::contains_refl(memory(owner->first_data[index])));
+    have contains(memory(*owner), memory(owner->first_len)) by { close(); }
+    have separate(memory(owner->first_data[index]), memory(owner->first_len)) by {
+        apply(separation::separate_restrict(memory(owner->first_data[index]), memory(*owner),
+            memory(owner->first_data[index]), memory(owner->first_len)));
+    }
+    have contains(memory(*owner), memory(owner->second_len)) by { close(); }
+    have separate(memory(owner->first_data[index]), memory(owner->second_len)) by {
+        apply(separation::separate_restrict(memory(owner->first_data[index]), memory(*owner),
+            memory(owner->first_data[index]), memory(owner->second_len)));
+    }
     step();
+    have separate(statement(0).footprint, memory(owner->first_data)) by {
+        deduce(at(statement(0).entry, separate(memory(owner->first_data), memory(owner->first_data[index]))));
+    }
+    have owner->first_data == at(statement(0).entry, owner->first_data) by {
+        preserve(memory(owner->first_data), statement(0));
+    }
+    have separate(statement(0).footprint, memory(owner->second_data)) by {
+        deduce(at(statement(0).entry, separate(memory(owner->second_data), memory(owner->first_data[index]))));
+    }
+    have owner->second_data == at(statement(0).entry, owner->second_data) by {
+        preserve(memory(owner->second_data), statement(0));
+    }
+    have separate(statement(0).footprint, memory(owner->first_len)) by {
+        deduce(at(statement(0).entry, separate(memory(owner->first_data[index]), memory(owner->first_len))));
+    }
+    have owner->first_len == old(owner->first_len) by {
+        preserve(memory(owner->first_len), statement(0));
+    }
+    have separate(statement(0).footprint, memory(owner->second_len)) by {
+        deduce(at(statement(0).entry, separate(memory(owner->first_data[index]), memory(owner->second_len))));
+    }
+    have owner->second_len == old(owner->second_len) by {
+        preserve(memory(owner->second_len), statement(0));
+    }
     step();
-    simp();
+    close();
 }
 
 int32 owned_segmented_buffer_set_second(
@@ -133,9 +191,56 @@ int32 owned_segmented_buffer_set_second(
     ensures owner->first_data == old(owner->first_data);
     ensures owner->second_data == old(owner->second_data);
 } by {
+    have contains(memory(*owner), memory(owner->first_data)) by { close(); }
+    have separate(memory(owner->first_data), memory(owner->second_data[index])) by {
+        apply(selected_array_cell(memory(*owner), memory(owner->first_data), owner->second_data, owner->second_len, index));
+    }
+    have contains(memory(*owner), memory(owner->second_data)) by { close(); }
+    have separate(memory(owner->second_data), memory(owner->second_data[index])) by {
+        apply(selected_array_cell(memory(*owner), memory(owner->second_data), owner->second_data, owner->second_len, index));
+    }
+    have contains(memory(owner->second_data[0..owner->second_len]), memory(owner->second_data[index])) by {
+        apply(separation::contains_element(owner->second_data, 0, owner->second_len, index));
+    }
+    have separate(memory(owner->second_data[index]), memory(*owner)) by { close(); }
+    apply(separation::contains_refl(memory(owner->second_data[index])));
+    have contains(memory(*owner), memory(owner->first_len)) by { close(); }
+    have separate(memory(owner->second_data[index]), memory(owner->first_len)) by {
+        apply(separation::separate_restrict(memory(owner->second_data[index]), memory(*owner),
+            memory(owner->second_data[index]), memory(owner->first_len)));
+    }
+    have contains(memory(*owner), memory(owner->second_len)) by { close(); }
+    have separate(memory(owner->second_data[index]), memory(owner->second_len)) by {
+        apply(separation::separate_restrict(memory(owner->second_data[index]), memory(*owner),
+            memory(owner->second_data[index]), memory(owner->second_len)));
+    }
     step();
+    have separate(statement(0).footprint, memory(owner->first_data)) by {
+        deduce(at(statement(0).entry, separate(memory(owner->first_data), memory(owner->second_data[index]))));
+    }
+    have owner->first_data == at(statement(0).entry, owner->first_data) by {
+        preserve(memory(owner->first_data), statement(0));
+    }
+    have separate(statement(0).footprint, memory(owner->second_data)) by {
+        deduce(at(statement(0).entry, separate(memory(owner->second_data), memory(owner->second_data[index]))));
+    }
+    have owner->second_data == at(statement(0).entry, owner->second_data) by {
+        preserve(memory(owner->second_data), statement(0));
+    }
+    have separate(statement(0).footprint, memory(owner->first_len)) by {
+        deduce(at(statement(0).entry, separate(memory(owner->second_data[index]), memory(owner->first_len))));
+    }
+    have owner->first_len == old(owner->first_len) by {
+        preserve(memory(owner->first_len), statement(0));
+    }
+    have separate(statement(0).footprint, memory(owner->second_len)) by {
+        deduce(at(statement(0).entry, separate(memory(owner->second_data[index]), memory(owner->second_len))));
+    }
+    have owner->second_len == old(owner->second_len) by {
+        preserve(memory(owner->second_len), statement(0));
+    }
     step();
-    simp();
+    close();
 }
 
 int32 owned_segmented_buffer_swap(struct owned_segmented_buffer* owner) {
@@ -159,29 +264,39 @@ int32 owned_segmented_buffer_swap(struct owned_segmented_buffer* owner) {
     step();
     step();
     have 1 <= owner->first_len by {
-        assumption();
+        close();
     }
     have 1 <= owner->second_len by {
-        assumption();
+        close();
+    }
+    have owner->first_data == old(owner->second_data);
+    have owner->first_len == old(owner->second_len);
+    have separate(memory(*owner), memory(owner->first_data[0..owner->first_len])) by {
+        rewrite(owner->first_data, old(owner->second_data));
+        rewrite(owner->first_len, old(owner->second_len));
+        close();
+    }
+    have owner->second_data == old(owner->first_data);
+    have owner->second_len == old(owner->first_len);
+    have separate(memory(*owner), memory(owner->second_data[0..owner->second_len])) by {
+        rewrite(owner->second_data, old(owner->first_data));
+        rewrite(owner->second_len, old(owner->first_len));
+        close();
     }
     fold(owned_segmented_buffer(owner));
     have 0 < owner->first_len by {
-        apply(int32_increment_less_equal_implies_less_than(0, owner->first_len)) using {
-            1 <= owner->first_len;
-        };
-        assumption();
+        have 0 < owner->first_len;
+        close();
     }
     have 0 < owner->second_len by {
-        apply(int32_increment_less_equal_implies_less_than(0, owner->second_len)) using {
-            1 <= owner->second_len;
-        };
-        assumption();
+        have 0 < owner->second_len;
+        close();
     }
-    assumption();
-    normalize();
-    assumption();
-    assumption();
-    assumption();
+    close();
+    close();
+    close();
+    close();
+    close();
 }
 
 int32 owned_segmented_buffer_pipeline(
@@ -210,79 +325,69 @@ int32 owned_segmented_buffer_pipeline(
     step();
     step();
     step();
+    step();
     unfold(owned_segmented_buffer(owner));
     step();
-    have at(statement(4).entry, first_data[0]) == at(statement(4).entry, first_value) by {
-        rewrite(at(statement(4).entry, first_value) == at(statement(4).entry, owner->first_data[0]));
-        rewrite(at(statement(4).entry, owner->first_data) == at(statement(4).entry, first_data));
-        normalize();
-    }
-    transport(at(statement(4).entry, first_data[0]) == at(statement(4).entry, first_value), first_data[0] == first_value) using {
-        at(statement(4).entry, first_data[0]) == at(statement(4).entry, first_value);
-    };
     step();
-    transport(at(statement(4).entry, owner->first_len) == at(statement(4).entry, first_len), owner->first_len == first_len) using {
-        1 <= second_len;
-        at(statement(4).entry, owner->first_len) == first_len;
-        at(statement(4).entry, owner->second_data) == second_data;
-    };
-    transport(at(statement(4).entry, owner->second_len) == at(statement(4).entry, second_len), owner->second_len == second_len) using {
-        1 <= second_len;
-        at(statement(4).entry, owner->second_len) == second_len;
-        at(statement(4).entry, owner->second_data) == second_data;
-    };
-    transport(at(statement(4).entry, 0) < at(statement(4).entry, owner->first_len), 0 < owner->first_len) using {
-        0 < at(statement(4).entry, owner->first_len);
-        1 <= second_len;
-        at(statement(4).entry, owner->second_data) == second_data;
-    };
-    transport(at(statement(4).entry, 0) < at(statement(4).entry, owner->second_len), 0 < owner->second_len) using {
-        0 < at(statement(4).entry, owner->second_len);
-        at(statement(4).entry, owner->second_len) == second_len;
-        at(statement(4).entry, owner->second_data) == second_data;
-    };
-    transport(at(statement(4).entry, first_data[0]) == at(statement(4).entry, first_value), first_data[0] == first_value) using {
-        1 <= first_len;
-        1 <= second_len;
-        at(statement(4).entry, first_data[0]) == first_value;
-        at(statement(4).entry, owner->second_data) == second_data;
-    };
-    transport(at(statement(4).entry, owner->first_data) == at(statement(4).entry, first_data), owner->first_data == first_data) using {
-        1 <= second_len;
-        at(statement(4).entry, owner->first_data) == first_data;
-        at(statement(4).entry, owner->second_data) == second_data;
-    };
-    transport(at(statement(4).entry, owner->second_data) == at(statement(4).entry, second_data), owner->second_data == second_data) using {
-        at(statement(4).entry, owner->second_data) == at(statement(4).entry, second_data);
-        1 <= second_len;
-    };
-    have at(statement(5).entry, second_data[0]) == at(statement(5).entry, second_value) by {
-        rewrite(at(statement(5).entry, second_value) == at(statement(5).entry, owner->second_data[0]));
-        rewrite(at(statement(5).entry, owner->second_data) == at(statement(5).entry, second_data));
-        normalize();
+    have at(statement(3).call(0).exit, first_data[0]) == first_value by {
+        rewrite(first_data, at(statement(3).call(0).exit, owner->first_data));
+        close();
     }
-    transport(at(statement(5).entry, second_data[0]) == at(statement(5).entry, second_value), second_data[0] == second_value) using {
-        at(statement(5).entry, second_data[0]) == at(statement(5).entry, second_value);
-    };
+    have separate(memory(ignored), memory(first_data[0])) by { close(); }
+    have separate(statement(3).assignment(ignored, 0).footprint, memory(first_data[0])) by {
+        deduce(separate(memory(ignored), memory(first_data[0])));
+    }
+    have first_data[0] == at(statement(3).call(0).exit, first_data[0]) by {
+        preserve(memory(first_data[0]), statement(3).assignment(ignored, 0));
+    }
+    have first_data[0] == first_value by { close(); }
+    step();
+    step();
+    have owner->first_len == first_len by { close(); }
+    have owner->second_len == second_len by { close(); }
+    have 0 < owner->first_len by { close(); }
+    have 0 < owner->second_len by { close(); }
+    have separate(memory(second_data[0..1]), memory(first_data[0])) by { close(); }
+    have contains(memory(second_data[0..1]), statement(4).call(0).footprint) by {
+        rewrite(second_data, at(statement(4).call(0).entry, owner->second_data));
+        close();
+    }
+    have contains(memory(first_data[0]), memory(first_data[0])) by { apply(click::separation::contains_refl(memory(first_data[0]))); }
+    have separate(statement(4).call(0).footprint, memory(first_data[0])) by {
+        apply(separation::separate_restrict(memory(second_data[0..1]), memory(first_data[0]), statement(4).call(0).footprint, memory(first_data[0])));
+    }
+    have at(statement(4).call(0).exit, first_data[0]) == at(statement(4).call(0).entry, first_data[0]) by {
+        preserve(memory(first_data[0]), statement(4).call(0));
+    }
+    have separate(memory(ignored), memory(first_data[0])) by { close(); }
+    have separate(statement(4).assignment(ignored, 0).footprint, memory(first_data[0])) by {
+        deduce(separate(memory(ignored), memory(first_data[0])));
+    }
+    have at(statement(4).assignment(ignored, 0).exit, first_data[0]) == at(statement(4).assignment(ignored, 0).entry, first_data[0]) by {
+        preserve(memory(first_data[0]), statement(4).assignment(ignored, 0));
+    }
+    have first_data[0] == first_value by { close(); }
+    have owner->first_data == first_data by { close(); }
+    have owner->second_data == second_data by { close(); }
+    have at(statement(5).entry, second_data[0]) == at(statement(5).entry, second_value) by {
+        rewrite(at(statement(5).entry, second_value), at(statement(5).entry, owner->second_data[0]));
+        rewrite(at(statement(5).entry, owner->second_data), at(statement(5).entry, second_data));
+        close();
+    }
+    have second_data[0] == second_value by { close(); }
     fold(owned_segmented_buffer(owner));
     step();
-    have c(result) == first_data[0] by {
-        rewrite(at(statement(6).entry, c(result)) == at(statement(6).entry, owner->first_data[0]));
-        rewrite(owner->first_data == first_data);
-        normalize();
-    }
-    apply(int32_equality_transitive(c(result), first_data[0], first_value)) using {
-        c(result) == first_data[0];
-        *first_data == first_value;
-    };
     step();
-    have owner->first_data == first_data by auto();
-    assumption();
-    assumption();
-    assumption();
-    assumption();
-    assumption();
-    assumption();
-    assumption();
-    assumption();
+    have first_data[0] == first_value by { close(); }
+    apply(int32_equality_transitive(program::result, first_data[0], first_value));
+    step();
+    have owner->first_data == first_data;
+    close();
+    close();
+    close();
+    close();
+    close();
+    close();
+    close();
+    close();
 }

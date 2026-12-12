@@ -43,15 +43,18 @@ function length<T>(xs: List<T>) -> Integer
 
 theorem length_nonnegative<T>(xs: List<T>) {
     ensures length(xs) >= 0 by {
-        induct(xs) as ih {
+        let ih = induct(xs);
+        match xs {
             List::Nil => {
-                unfold(length(List<T>::Nil));
-                simp();
+                reveal(length(List<T>::Nil));
+                rewrite(length(List<T>::Nil), (0 : Integer));
+                close();
             }
             List::Cons(value, rest) => {
                 apply(ih(rest));
-                unfold(length(List<T>::Cons(value, rest)));
-                arithmetic() using { length(rest) >= 0; };
+                reveal(length(List<T>::Cons(value, rest)));
+                rewrite(length(List<T>::Cons(value, rest)), ((length(rest) + 1) : Integer));
+                deduce(length(rest) >= 0);
             }
         }
     }
@@ -70,11 +73,11 @@ impl<T> Destruct for generic_container::Node<T> {
         match rest.values {
             List::Nil => {
                 let {} = unfold(rest);
-                execute();
+                step_until(function.exit);
             }
             List::Cons(v, tail_values) => {
                 let { tail: tail } = unfold(rest);
-                execute();
+                step_until(function.exit);
             }
         }
     }
@@ -90,11 +93,11 @@ impl<T> Destruct for generic_container::Stack<T> {
         match rest.values {
             List::Nil => {
                 let {} = unfold(rest);
-                execute();
+                step_until(function.exit);
             }
             List::Cons(v, tail_values) => {
                 let { tail: tail } = unfold(rest);
-                execute();
+                step_until(function.exit);
             }
         }
     }
@@ -108,9 +111,9 @@ impl<T> generic_container::Stack<T> {
         ensures result.len == 0usize;
         ensures to_integer(result.len) == length(after.values);
     } by {
-        execute();
-        let after = fold(nodes<T>(result.head), { values: List<T>::Nil }, {});
-        unfold(length(List<T>::Nil));
+        step_until(function.exit);
+        let after = fold(nodes<T>(result.head), { values: List<T>::Nil });
+        reveal(length(List<T>::Nil));
     }
 
     fn push(&mut self, value: T) {
@@ -123,11 +126,12 @@ impl<T> generic_container::Stack<T> {
         ensures after.values == List::Cons(value, old(before.values));
         ensures to_integer(self.len) == length(after.values);
     } by {
-        execute();
-        let after = fold(nodes<T>(self.head), { values: List::Cons(value, old(before.values)) }, { tail: before });
-        unfold(length(List::Cons(value, old(before.values))));
-        apply(uint64_add_to_integer(old(self.len), 1u64));
-        simp();
+        step_until(function.exit);
+        have self.head.next == old(self.head);
+        let after = fold(nodes<T>(self.head), { values: List::Cons(value, old(before.values)), tail: before });
+        reveal(length(List::Cons(value, old(before.values))));
+        have to_integer(old(self.len) + 1u64) == to_integer(old(self.len)) + to_integer(1u64);
+        close();
     }
 
     fn pop(&mut self) -> Option<T> {
@@ -143,47 +147,52 @@ impl<T> generic_container::Stack<T> {
         match before.values {
             List::Nil => {
                 let {} = unfold(before);
-                execute();
-                let after = fold(nodes<T>(self.head), { values: List<T>::Nil }, {});
-                unfold(first(List<T>::Nil));
-                unfold(rest(List<T>::Nil));
+                step_until(function.exit);
+                let after = fold(nodes<T>(self.head), { values: List<T>::Nil });
+                reveal(first(List<T>::Nil));
+                reveal(rest(List<T>::Nil));
             }
             List::Cons(v, tail_values) => {
-                unfold(length(List::Cons(v, tail_values)));
+                reveal(length(List::Cons(v, tail_values)));
                 apply(length_nonnegative(tail_values));
-                have to_integer(self.len) >= 1 by arithmetic() using {
-                    to_integer(self.len) == length(List::Cons(v, tail_values));
-                    length(List::Cons(v, tail_values)) == length(tail_values) + 1;
-                    length(tail_values) >= 0;
-                };
-                unfold(first(List::Cons(v, tail_values)));
-                unfold(rest(List::Cons(v, tail_values)));
+                have to_integer(self.len) >= 1 by deduce(
+                    to_integer(self.len) == length(List::Cons(v, tail_values)),
+                    length(List::Cons(v, tail_values)) == length(tail_values) + 1,
+                    length(tail_values) >= 0
+                );
+                reveal(first(List::Cons(v, tail_values)));
+                reveal(rest(List::Cons(v, tail_values)));
                 let { tail: tail } = unfold(before);
-                execute();
+                step_until(function.exit);
+                have self.head == old(self.head.next);
                 match tail_values {
                     List::Nil => {
                         let {} = unfold(tail);
-                        let after = fold(nodes<T>(self.head), { values: List<T>::Nil }, {});
-                        apply(uint64_subtract_to_integer(old(self.len), 1u64));
-                        unfold(length(List<T>::Nil));
-                        have to_integer(old(self.len) - 1u64) == 0 by arithmetic() using {
-                            to_integer(old(self.len) - 1u64) == to_integer(old(self.len)) - 1;
-                            to_integer(old(self.len)) == length(List::Cons(v, List<T>::Nil));
-                            length(List::Cons(v, List<T>::Nil)) == length(List<T>::Nil) + 1;
-                            length(List<T>::Nil) == 0;
-                        };
-                        simp();
+                        let after = fold(nodes<T>(self.head), { values: List<T>::Nil });
+                        have to_integer(old(self.len) - 1u64) == to_integer(old(self.len)) - to_integer(1u64);
+                        reveal(length(List<T>::Nil));
+                        have to_integer(old(self.len) - 1u64) == 0 by deduce(
+                            to_integer(old(self.len) - 1u64) == to_integer(old(self.len)) - 1,
+                            to_integer(old(self.len)) == length(List::Cons(v, List<T>::Nil)),
+                            length(List::Cons(v, List<T>::Nil)) == length(List<T>::Nil) + 1,
+                            length(List<T>::Nil) == 0
+                        );
+                        close();
                     }
                     List::Cons(w, more) => {
                         let { tail: next } = unfold(tail);
-                        let after = fold(nodes<T>(self.head), { values: List::Cons(w, more) }, { tail: next });
-                        apply(uint64_subtract_to_integer(old(self.len), 1u64));
-                        have to_integer(old(self.len) - 1u64) == length(List::Cons(w, more)) by arithmetic() using {
-                            to_integer(old(self.len) - 1u64) == to_integer(old(self.len)) - 1;
-                            to_integer(old(self.len)) == length(List::Cons(v, List::Cons(w, more)));
-                            length(List::Cons(v, List::Cons(w, more))) == length(List::Cons(w, more)) + 1;
-                        };
-                        simp();
+                        have self.head.next == old(self.head.next).next by {
+                            rewrite(self.head, old(self.head.next));
+                            close();
+                        }
+                        let after = fold(nodes<T>(self.head), { values: List::Cons(w, more), tail: next });
+                        have to_integer(old(self.len) - 1u64) == to_integer(old(self.len)) - to_integer(1u64);
+                        have to_integer(old(self.len) - 1u64) == length(List::Cons(w, more)) by deduce(
+                            to_integer(old(self.len) - 1u64) == to_integer(old(self.len)) - 1,
+                            to_integer(old(self.len)) == length(List::Cons(v, List::Cons(w, more))),
+                            length(List::Cons(v, List::Cons(w, more))) == length(List::Cons(w, more)) + 1
+                        );
+                        close();
                     }
                 }
             }
@@ -197,8 +206,6 @@ impl<T> generic_container::Stack<T> {
         requires to_integer(self.len) == length(list.values);
         ensures to_integer(result) == length(old(list.values));
         ensures list.values == old(list.values);
-    } by {
-        execute();
     }
 }
 
@@ -207,22 +214,30 @@ impl<T> generic_container::Stack<T> {
 fn generic_container::round_trip(x: u32) -> Option<u32> {
     ensures result == Option<u32>::Some(x);
 } by {
-    execute();
-    unfold(first(List::Cons(x, List<u32>::Nil)));
+    step_until(statement(0).call(0).entry);
+    let { after: empty } = step(generic_container::Stack::<u32>::new);
+    step_until(statement(1).call(0).entry);
+    let { after: pushed } = step(generic_container::Stack::<u32>::push, { before: empty });
+    step_until(statement(2).call(0).entry);
+    let { after: remaining } = step(generic_container::Stack::<u32>::pop, { before: pushed });
+    step_until(function.exit);
+    reveal(first(List::Cons(x, List<u32>::Nil)));
 }
 
 // One layer of `first` and `rest` on a list whose tail is abstract.
 theorem first_cons<T>(v: T, xs: List<T>) {
     ensures first(List::Cons(v, xs)) == Option<T>::Some(v) by {
-        unfold(first(List::Cons(v, xs)));
-        simp();
+        reveal(first(List::Cons(v, xs)));
+        rewrite(first(List::Cons(v, xs)), Option<T>::Some(v));
+        close();
     }
 }
 
 theorem rest_cons<T>(v: T, xs: List<T>) {
     ensures rest(List::Cons(v, xs)) == xs by {
-        unfold(rest(List::Cons(v, xs)));
-        simp();
+        reveal(rest(List::Cons(v, xs)));
+        rewrite(rest(List::Cons(v, xs)), xs);
+        close();
     }
 }
 
@@ -255,11 +270,14 @@ impl<T> generic_container::Container<T> for generic_container::Stack<T> {
     function items(self) -> List<T> { state.values }
     function size(self) -> usize { self.len }
     fn put(&mut self, value: T) {
-    } by { execute(); simp(); }
+    }
     fn take(&mut self) -> Option<T> {
-    } by { execute(); simp(); }
+    }
     fn count(&self) -> usize {
-    } by { execute(); simp(); }
+    } by {
+        have separate(state, memory(*self)) by close();
+        step_until(function.exit);
+    }
 }
 
 // Through any container of `u32`: what is put is what is taken, and the
@@ -271,13 +289,21 @@ fn generic_container::round_trip_dyn(container: &mut dyn generic_container::Cont
     ensures result == Option<u32>::Some(x);
     ensures items(container) == old(items(container));
 } by {
-    execute();
+    step_until(function.exit);
     apply(first_cons(x, old(items(container))));
     apply(rest_cons(x, old(items(container))));
-    simp();
+    close();
 }
 
 // A new stack lent as a container returns what was put.
 fn generic_container::through_dyn(x: u32) -> Option<u32> {
     ensures result == Option<u32>::Some(x);
-} by { execute(); simp(); }
+} by {
+    step_until(statement(0).call(0).entry);
+    let { after: empty } = step(generic_container::Stack::<u32>::new);
+    step_until(statement(1).call(0).argument(0).binding.entry);
+    let { object_resource(): packed } = step(statement(1).call(0).argument(0).binding, { state: empty });
+    have packed.size == 0u64 by close();
+    have packed.items == List<u32>::Nil by close();
+    step_until(function.exit);
+}

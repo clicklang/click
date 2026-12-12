@@ -1,4 +1,4 @@
-# A retained snapshot bound cannot satisfy a contradictory call requirement
+# A retained state bound cannot satisfy a contradictory call requirement
 
 The unchanged array element is nonnegative. Keeping the original call facts
 when transporting them must still reject a call requiring it to be negative.
@@ -11,6 +11,7 @@ int32 probe(int32 *left, int32 *visited, int32 n, int32 cur) {
 ```
 
 ```click
+import click::separation;
 verifying "probe.c";
 resource bounded(left: int32*, n: int32) {
     views left[0..n];
@@ -29,17 +30,21 @@ int32 probe(int32 *left, int32 *visited, int32 n, int32 cur) {
     requires separate(memory(left[0..n]), memory(visited[0..n]));
     ensures result >= 0;
 } by {
+    have contains(memory(visited[0..n]), memory((visited + cur)[0..1])) by {
+        apply(separation::contains_element(visited, 0, n, cur));
+        close();
+    }
     step();
     observe(bounded(left, n));
     have 0 <= left[cur] and left[cur] < n by {
         instantiate(forall (k: int32) { 0 <= k and k < n implies 0 <= left[k] and left[k] < n }, cur);
-        assumption();
+        close();
     }
-    let { result: value } = step(use, {});
-    step(); simp();
+    let { result: value } = step(use);
+    step(); close();
 }
 ```
 
 ```expect
-fail: precondition clause 1 of `use`
+fail: unproved obligation: `left[cur] < 0`
 ```

@@ -50,16 +50,15 @@ void countdown(int32 n) {
         decreases chain_len(c.model) + to_integer(n);
         invariant n >= 0;
 
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             step();
-            close_invariants();
         }
     }
     have n == 0;
     unfold(c);
     step();
-    simp();
+    close();
 }
 ```
 

@@ -16,5 +16,5 @@ int positive(int INFINITY) {
 ```
 
 ```expect
-fail: positive.ensures_0
+fail: 3:5 (in positive)
 ```

@@ -1,8 +1,9 @@
 # A uint64 equality closes with arithmetic
 
-`arithmetic() using` proves a 64-bit equality as it proves a 64-bit order:
+`deduce` proves a 64-bit equality as it proves a 64-bit order:
 through the exact Integer observations of its sides. Equal observations are
-the same value, by `uint64_to_integer_equal_implies_equal` or the `int64` twin.
+the same value: an Integer comparison of exact observations is the native
+comparison.
 
 `squeeze` is the step a loop takes at its exit: `a <= b` and `not a < b`
 leave `a == b`. A negated order is read as the order it is, `b <= a`.
@@ -19,7 +20,7 @@ theorem squeeze(a: uint64, b: uint64) {
     requires a <= b;
     requires not a < b;
     ensures a == b by {
-        arithmetic() using { a <= b; not a < b; };
+        deduce(a <= b, not a < b);
     }
 }
 
@@ -27,7 +28,7 @@ theorem shifted(i: uint64, j: uint64, n: uint64) {
     requires j == i + 1u64;
     requires i < n;
     ensures j - 1u64 == i by {
-        arithmetic() using { j == i + 1u64; i < n; };
+        deduce(j == i + 1u64, i < n);
     }
 }
 
@@ -35,7 +36,7 @@ theorem signed(a: int64, b: int64) {
     requires a <= b;
     requires b <= a;
     ensures a == b by {
-        arithmetic() using { a <= b; b <= a; };
+        deduce(a <= b, b <= a);
     }
 }
 ```

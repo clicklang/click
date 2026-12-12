@@ -1,10 +1,7 @@
-# A `preserve` cases arm keeps a fact every arm proves
+# Bare `cases` closes each back edge separately
 
-The loop of
-`a_preserve_cases_rejoin_keeps_only_the_facts_every_arm_proved.md`, with one
-more `have` in each arm: the invariant at the next iteration, the same
-proposition in every arm. It survives the rejoin, so the rejoined path's back
-edge closes.
+Each arm of the `maintain` proof reaches the back edge and proves its
+loop invariants using the bounds available in that arm.
 
 ```c filename=a_preserve_cases_arm_keeps_a_fact_every_arm_proves.c
 unsigned long f(unsigned long b)
@@ -26,55 +23,51 @@ uint64 f(uint64 b) {
     requires b <= 18446744073709u64;
     ensures true;
 } by {
-    execute_until(loop(0));
+    step_until(loop(0).entry);
     loop {
         decreases b;
         invariant 1u64 <= b;
         invariant (i == 0 and b <= 18446744073709u64) or (i == 1 and b <= 18446744073u64) or (i == 2 and b <= 18446744u64);
-        initialize by { auto(); }
-        preserve by {
+        initialize by close();
+        maintain by {
             have (b >> 32) != 0u64;
-            have 4294967296u64 <= b by { auto(); }
+            have 4294967296u64 <= b;
             have (i == 0 and b <= 18446744073709u64) or (i == 1 and b <= 18446744073u64) by {
                 cases {
-                    i == 0 and b <= 18446744073709u64 => { simp(); }
-                    i == 1 and b <= 18446744073u64 => { simp(); }
+                    i == 0 and b <= 18446744073709u64 => { close(); }
+                    i == 1 and b <= 18446744073u64 => { close(); }
                     i == 2 and b <= 18446744u64 => {
-                        have b < 4294967296u64 by { auto(); }
-                        contradiction(4294967296u64 <= b);
+                        have b < 4294967296u64;
+                        close();
                     }
                 }
             }
             cases {
                 i == 0 and b <= 18446744073709u64 => {
-                    mark head;
-                    execute_until(back_edge());
-                    have 4294967296u64 <= at(head, b) by { auto(); }
-                    have at(head, b) <= 18446744073709u64 by { simp(); }
-                    have 1u64 <= at(head, b) / 1000u64 by { auto(); }
-                    have at(head, b) / 1000u64 < at(head, b) by { auto(); }
-                    have at(head, b) / 1000u64 <= 18446744073u64 by { auto(); }
-                    have at(head, i) + 1 == 1 and at(head, b) / 1000u64 <= 18446744073u64 by { simp(); }
-                    have (at(head, i) + 1 == 0 and at(head, b) / 1000u64 <= 18446744073709u64) or (at(head, i) + 1 == 1 and at(head, b) / 1000u64 <= 18446744073u64) or (at(head, i) + 1 == 2 and at(head, b) / 1000u64 <= 18446744u64) by { simp(); }
-                    close_invariants() by { simp(); }
+                    let head = statement(1).statement(0).entry;
+                    step_until(loop.back_edge);
+                    have 4294967296u64 <= at(head, b);
+                    have at(head, b) <= 18446744073709u64 by { close(); }
+                    have 1u64 <= at(head, b) / 1000u64;
+                    have at(head, b) / 1000u64 < at(head, b);
+                    have at(head, b) / 1000u64 <= 18446744073u64;
+                    have at(head, i) + 1 == 1 and at(head, b) / 1000u64 <= 18446744073u64 by { close(); }
+                    have (at(head, i) + 1 == 0 and at(head, b) / 1000u64 <= 18446744073709u64) or (at(head, i) + 1 == 1 and at(head, b) / 1000u64 <= 18446744073u64) or (at(head, i) + 1 == 2 and at(head, b) / 1000u64 <= 18446744u64) by { close(); }
                 }
                 i == 1 and b <= 18446744073u64 => {
-                    mark head;
-                    execute_until(back_edge());
-                    have 4294967296u64 <= at(head, b) by { auto(); }
-                    have at(head, b) <= 18446744073u64 by { simp(); }
-                    have 1u64 <= at(head, b) / 1000u64 by { auto(); }
-                    have at(head, b) / 1000u64 < at(head, b) by { auto(); }
-                    have at(head, b) / 1000u64 <= 18446744u64 by { auto(); }
-                    have at(head, i) + 1 == 2 and at(head, b) / 1000u64 <= 18446744u64 by { simp(); }
-                    have (at(head, i) + 1 == 0 and at(head, b) / 1000u64 <= 18446744073709u64) or (at(head, i) + 1 == 1 and at(head, b) / 1000u64 <= 18446744073u64) or (at(head, i) + 1 == 2 and at(head, b) / 1000u64 <= 18446744u64) by { simp(); }
-                    close_invariants() by { simp(); }
+                    let head = statement(1).statement(0).entry;
+                    step_until(loop.back_edge);
+                    have 4294967296u64 <= at(head, b);
+                    have at(head, b) <= 18446744073u64 by { close(); }
+                    have 1u64 <= at(head, b) / 1000u64;
+                    have at(head, b) / 1000u64 < at(head, b);
+                    have at(head, b) / 1000u64 <= 18446744u64;
+                    have at(head, i) + 1 == 2 and at(head, b) / 1000u64 <= 18446744u64 by { close(); }
+                    have (at(head, i) + 1 == 0 and at(head, b) / 1000u64 <= 18446744073709u64) or (at(head, i) + 1 == 1 and at(head, b) / 1000u64 <= 18446744073u64) or (at(head, i) + 1 == 2 and at(head, b) / 1000u64 <= 18446744u64) by { close(); }
                 }
             }
         }
     }
-    execute();
-    simp();
 }
 ```
 

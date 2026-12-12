@@ -5,53 +5,50 @@
 //! currently reaches, and the spellings a reader depends on.
 
 use super::*;
+use crate::kernel::binary_node;
+use crate::kernel::{
+    CompareRelation, MachineIntegerType, MachineOperandView, OverflowOperation, StoredConditionTerm,
+};
+use crate::surface::tests::raw_machine_comparison;
 
 /// `probe(p, index)` with `p` an external `int32*` argument and `index`
 /// symbolic: the shape a pure theorem's parameters reach a lowering in.
-fn indexed_pointer_site() -> (BTreeMap<String, CValue>, CState) {
-    let pointer = CValue::typed_pointer(
-        Pointer {
-            block: PointerBlock::ExternalArgument,
-            offset: PointerOffsetTerm::Int32Scaled {
-                value: Box::new(Bitvector32Term::Variable(Variable(100_000))),
-                byte_width: 4,
-            },
-        },
-        CType::Int32Pointer,
+fn indexed_pointer_site() -> (ProgramValueBindings, ExecutionState) {
+    let pointer = ProgramValue::typed_pointer(
+        Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(100_000)), 4),
+        ),
+        ProgramType::Int32Pointer,
     );
-    let values = BTreeMap::from([
+    let values = ProgramValueBindings::from([
         ("p".to_string(), pointer),
         (
             "index".to_string(),
-            CValue::Int32(Bitvector32Term::Variable(Variable(1))),
+            crate::kernel::test_terms::int32_variable_value(1),
         ),
     ]);
-    (values, CState::new())
+    (values, ExecutionState::new())
 }
 
 /// The pointer `p` was passed, as the kernel holds it.
-fn pointer_base(values: &BTreeMap<String, CValue>) -> Pointer {
-    let CValue::Pointer(pointer) = &values["p"] else {
+fn pointer_base(values: &ProgramValueBindings) -> Address {
+    let ProgramValue::Pointer(pointer) = &values["p"] else {
         unreachable!("the probe binds `p` to a pointer");
     };
-    pointer.pointer().clone()
+    pointer.address().clone()
 }
 
-/// The cell `p[index]`, as the kernel indexes it.
-fn indexed_cell(values: &BTreeMap<String, CValue>) -> Pointer {
-    Pointer {
-        block: pointer_base(values).block,
-        offset: PointerOffsetTerm::Add(
-            Box::new(PointerOffsetTerm::Int32Scaled {
-                value: Box::new(Bitvector32Term::Variable(Variable(100_000))),
-                byte_width: 4,
-            }),
-            Box::new(PointerOffsetTerm::Int32Scaled {
-                value: Box::new(Bitvector32Term::Variable(Variable(1))),
-                byte_width: 4,
-            }),
+/// The cell `(p + index) as (int32 *)[0]`, as the kernel indexes it.
+fn indexed_cell(values: &ProgramValueBindings) -> Address {
+    use crate::kernel::OffsetTree;
+    Address::new(
+        pointer_base(values).base.clone(),
+        AddressOffset::raw_add(
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(100_000)), 4),
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(1)), 4),
         ),
-    }
+    )
 }
 
 fn unproved(proposition: Proposition) -> Vec<crate::kernel::ProofObligation> {
@@ -65,26 +62,29 @@ fn unproved(proposition: Proposition) -> Vec<crate::kernel::ProofObligation> {
 #[test]
 fn an_expression_form_names_itself_its_cell_and_its_repair() {
     let (values, state) = indexed_pointer_site();
-    let expression = ContractExpression::Call {
+    let expression = SyntaxTerm::Call {
         name: "to_integer".to_string(),
-        arguments: vec![ContractExpression::CFragment(CExpression::TypedLoad {
-            pointer: Box::new(CExpression::Add(
-                Box::new(CExpression::Variable("p".to_string())),
-                Box::new(CExpression::Variable("index".to_string())),
-            )),
-            value_type: CType::Int32,
-            volatile: false,
-            pointee_constant: false,
-            access_class: None,
-            source: Default::default(),
-        })],
+        arguments: vec![SyntaxTerm::ProgramExpression(
+            ProgramExpression::TypedLoad {
+                pointer: Box::new(ProgramExpression::Add(
+                    Box::new(ProgramExpression::Variable(("p".to_string()).into())),
+                    Box::new(ProgramExpression::Variable(("index".to_string()).into())),
+                )),
+                value_type: ProgramType::Int32,
+                volatile: false,
+                pointee_constant: false,
+                access_class: None,
+                source: Default::default(),
+            },
+        )],
     };
     let site = StatedSite::new(StatedForm::Expression(&expression), &state, &values);
     let message = refuse_unproved_conversion_bounds(
-        &unproved(Proposition::CMemoryLoadable {
+        &unproved(Proposition::MemoryLoadable {
+            point: Default::default(),
             memory: state.memory().clone(),
             base: indexed_cell(&values),
-            bytes: Bitvector32Term::Constant(4),
+            bytes: (OldMachineTerm::constant(4)).into(),
             wide: false,
         }),
         &PureFactContext::new(),
@@ -93,15 +93,17 @@ fn an_expression_form_names_itself_its_cell_and_its_repair() {
     .expect_err("an unproved mandatory condition is refused");
     assert!(message.starts_with("the expression `"), "{message}");
     assert!(
-        message.contains("its subterm `p[index]` denotes a value only where 1 condition"),
+        message.contains(
+            "its subterm `(p + index) as (int32 *)[0]` denotes a value only where 1 condition"
+        ),
         "{message}"
     );
     assert!(
-        message.contains("the 4 bytes at `p[index]` must be viewable"),
+        message.contains("the 4 bytes at `(p + index) as (int32 *)[0]` must be viewable"),
         "{message}"
     );
     assert!(
-        message.contains("`viewable(p[index..index + 1])`"),
+        message.contains("`viewable((p + index) as (int32 *)[0..0 + 1])`"),
         "{message}"
     );
     assert!(message.contains("premises consulted: none"), "{message}");
@@ -110,32 +112,39 @@ fn an_expression_form_names_itself_its_cell_and_its_repair() {
 /// A segment bound or resource quantity is a C fragment. Its refusal reads the
 /// same, and the premises it consulted are listed in the user's names.
 #[test]
-fn a_c_fragment_form_lists_the_premises_it_consulted() {
+fn a_program_expression_form_lists_the_premises_it_consulted() {
     let (values, state) = indexed_pointer_site();
-    let expression = CExpression::Variable("index".to_string());
-    let site = StatedSite::new(StatedForm::CFragment(&expression), &state, &values);
+    let expression = ProgramExpression::Variable(("index".to_string()).into());
+    let site = StatedSite::new(StatedForm::ProgramExpression(&expression), &state, &values);
     let assumptions = PureFactContext::new()
-        .assume_proposition(Proposition::ConditionIs(
-            ConditionTerm::Bitvector32SignedLessEqual(
-                Box::new(Bitvector32Term::Constant(0)),
-                Box::new(Bitvector32Term::Variable(Variable(1))),
+        .assume_proposition(Proposition::condition_is(
+            raw_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::LessEqual,
+                &OldMachineTerm::constant(0),
+                &OldMachineTerm::var(Variable(1)),
             ),
             true,
         ))
-        .assume_proposition(Proposition::CMemoryLoadable {
+        .assume_proposition(Proposition::MemoryLoadable {
+            point: Default::default(),
             memory: state.memory().clone(),
             base: pointer_base(&values),
-            bytes: Bitvector32Term::Multiply(
-                Box::new(Bitvector32Term::Variable(Variable(1))),
-                Box::new(Bitvector32Term::Constant(4)),
-            ),
+            bytes: (binary_node!(
+                Int32,
+                Multiply,
+                OldMachineTerm::var(Variable(1)),
+                OldMachineTerm::constant(4),
+            ))
+            .into(),
             wide: false,
         });
     let message = refuse_unproved_conversion_bounds(
-        &unproved(Proposition::CMemoryLoadable {
+        &unproved(Proposition::MemoryLoadable {
+            point: Default::default(),
             memory: state.memory().clone(),
             base: indexed_cell(&values),
-            bytes: Bitvector32Term::Constant(4),
+            bytes: (OldMachineTerm::constant(4)).into(),
             wide: false,
         }),
         &assumptions,
@@ -158,13 +167,18 @@ fn a_c_fragment_form_lists_the_premises_it_consulted() {
 #[test]
 fn an_overflow_guard_names_its_operation_without_wrapping_parentheses() {
     let (values, state) = indexed_pointer_site();
-    let expression = CExpression::Variable("index".to_string());
-    let site = StatedSite::new(StatedForm::CFragment(&expression), &state, &values);
+    let expression = ProgramExpression::Variable(("index".to_string()).into());
+    let site = StatedSite::new(StatedForm::ProgramExpression(&expression), &state, &values);
     let message = refuse_unproved_conversion_bounds(
-        &unproved(Proposition::ConditionIs(
-            ConditionTerm::Bitvector32SignedSubtractOverflows(
-                Box::new(Bitvector32Term::Variable(Variable(1))),
-                Box::new(Bitvector32Term::Constant(1)),
+        &unproved(Proposition::condition_is(
+            StoredConditionTerm::written_overflow(
+                MachineIntegerType::Int32,
+                OverflowOperation::Subtract,
+                [
+                    &OldMachineTerm::var(Variable(1)),
+                    &OldMachineTerm::constant(1),
+                ]
+                .map(MachineOperandView::Old),
             ),
             false,
         )),
@@ -184,19 +198,25 @@ fn an_overflow_guard_names_its_operation_without_wrapping_parentheses() {
 #[test]
 fn established_conditions_are_named_beside_the_missing_one() {
     let (values, state) = indexed_pointer_site();
-    let expression = CExpression::Variable("index".to_string());
-    let site = StatedSite::new(StatedForm::CFragment(&expression), &state, &values);
-    let guard = Proposition::ConditionIs(
-        ConditionTerm::Bitvector32SignedSubtractOverflows(
-            Box::new(Bitvector32Term::Variable(Variable(1))),
-            Box::new(Bitvector32Term::Constant(1)),
+    let expression = ProgramExpression::Variable(("index".to_string()).into());
+    let site = StatedSite::new(StatedForm::ProgramExpression(&expression), &state, &values);
+    let guard = Proposition::condition_is(
+        StoredConditionTerm::written_overflow(
+            MachineIntegerType::Int32,
+            OverflowOperation::Subtract,
+            [
+                &OldMachineTerm::var(Variable(1)),
+                &OldMachineTerm::constant(1),
+            ]
+            .map(MachineOperandView::Old),
         ),
         false,
     );
-    let loadable = Proposition::CMemoryLoadable {
+    let loadable = Proposition::MemoryLoadable {
+        point: Default::default(),
         memory: state.memory().clone(),
         base: indexed_cell(&values),
-        bytes: Bitvector32Term::Constant(4),
+        bytes: (OldMachineTerm::constant(4)).into(),
         wide: false,
     };
     let message = refuse_unproved_conversion_bounds(
@@ -217,7 +237,9 @@ fn established_conditions_are_named_beside_the_missing_one() {
         "{message}"
     );
     assert!(
-        message.contains("not established: the 4 bytes at `p[index]` must be viewable"),
+        message.contains(
+            "not established: the 4 bytes at `(p + index) as (int32 *)[0]` must be viewable"
+        ),
         "{message}"
     );
 }
@@ -227,11 +249,11 @@ fn established_conditions_are_named_beside_the_missing_one() {
 #[test]
 fn every_refusal_says_no_span_is_available() {
     let (values, state) = indexed_pointer_site();
-    let expression = CExpression::Variable("index".to_string());
-    let site = StatedSite::new(StatedForm::CFragment(&expression), &state, &values);
+    let expression = ProgramExpression::Variable(("index".to_string()).into());
+    let site = StatedSite::new(StatedForm::ProgramExpression(&expression), &state, &values);
     let message = refuse_unproved_conversion_bounds(
-        &unproved(Proposition::ConditionIs(
-            ConditionTerm::Constant(false),
+        &unproved(Proposition::condition_is(
+            crate::kernel::StoredConditionTerm::constant(false),
             true,
         )),
         &PureFactContext::new(),
@@ -249,13 +271,14 @@ fn every_refusal_says_no_span_is_available() {
 #[test]
 fn an_assumable_obligation_is_not_refused() {
     let (values, state) = indexed_pointer_site();
-    let expression = CExpression::Variable("index".to_string());
-    let site = StatedSite::new(StatedForm::CFragment(&expression), &state, &values);
+    let expression = ProgramExpression::Variable(("index".to_string()).into());
+    let site = StatedSite::new(StatedForm::ProgramExpression(&expression), &state, &values);
     let assumable = vec![crate::kernel::ProofObligation::new(
-        Proposition::CMemoryLoadable {
+        Proposition::MemoryLoadable {
+            point: Default::default(),
             memory: state.memory().clone(),
             base: indexed_cell(&values),
-            bytes: Bitvector32Term::Constant(4),
+            bytes: (OldMachineTerm::constant(4)).into(),
             wide: false,
         },
     )];
@@ -264,48 +287,52 @@ fn an_assumable_obligation_is_not_refused() {
 
 /// `icount(p, 0, index) == (0..index).fold(0, |acc, k| acc + to_integer(p[k]))`,
 /// the defining equation a function `unfold` lowers.
-fn fold_defining_equation() -> ClickProposition {
-    let read = ContractExpression::ArrayIndex {
-        base: Box::new(ContractExpression::CFragment(CExpression::Variable(
-            "p".to_string(),
+fn fold_defining_equation() -> SyntaxProposition {
+    let read = SyntaxTerm::ArrayIndex {
+        base: Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+            ("p".to_string()).into(),
         ))),
-        indexes: vec![ContractExpression::CFragment(CExpression::Variable(
-            "k".to_string(),
+        indexes: vec![SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+            ("k".to_string()).into(),
         ))],
         dimensions: vec![1],
-        lowered: CExpression::TypedLoad {
-            pointer: Box::new(CExpression::Add(
-                Box::new(CExpression::Variable("p".to_string())),
-                Box::new(CExpression::Variable("k".to_string())),
+        lowered: ProgramExpression::TypedLoad {
+            pointer: Box::new(ProgramExpression::Add(
+                Box::new(ProgramExpression::Variable(("p".to_string()).into())),
+                Box::new(ProgramExpression::Variable(("k".to_string()).into())),
             )),
-            value_type: CType::Int32,
+            value_type: ProgramType::Int32,
             volatile: false,
             pointee_constant: false,
             access_class: None,
             source: Default::default(),
         },
     };
-    ClickProposition::Comparison {
-        left: ContractExpression::Call {
+    SyntaxProposition::Comparison {
+        left: SyntaxTerm::Call {
             name: "icount".to_string(),
             arguments: vec![
-                ContractExpression::CFragment(CExpression::Variable("p".to_string())),
-                ContractExpression::IntegerLiteral("0".to_string()),
-                ContractExpression::CFragment(CExpression::Variable("index".to_string())),
+                SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                    ("p".to_string()).into(),
+                )),
+                SyntaxTerm::IntegerLiteral("0".to_string()),
+                SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                    ("index".to_string()).into(),
+                )),
             ],
         },
         operator: ComparisonOperator::Equal,
-        right: ContractExpression::RangeFold {
-            start: Box::new(ContractExpression::IntegerLiteral("0".to_string())),
-            end: Box::new(ContractExpression::CFragment(CExpression::Variable(
-                "index".to_string(),
+        right: SyntaxTerm::RangeFold {
+            start: Box::new(SyntaxTerm::IntegerLiteral("0".to_string())),
+            end: Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                ("index".to_string()).into(),
             ))),
-            initial: Box::new(ContractExpression::IntegerLiteral("0".to_string())),
-            accumulator: "acc".to_string(),
-            item: "k".to_string(),
-            body: Box::new(ContractExpression::Add(
-                Box::new(ContractExpression::Binding("acc".to_string())),
-                Box::new(ContractExpression::Call {
+            initial: Box::new(SyntaxTerm::IntegerLiteral("0".to_string())),
+            accumulator: "acc".to_string().into(),
+            item: "k".to_string().into(),
+            body: Box::new(SyntaxTerm::Add(
+                Box::new(SyntaxTerm::Binding("acc".to_string())),
+                Box::new(SyntaxTerm::Call {
                     name: "to_integer".to_string(),
                     arguments: vec![read],
                 }),
@@ -363,10 +390,12 @@ fn a_conditional_fold_body_quotes_the_condition_it_carried_out() {
     let message = describe_dropped_fold_body(
         &crate::kernel::DroppedFoldBody {
             body_paths: 1,
-            unavailable_body_fact: Some(Proposition::ConditionIs(
-                ConditionTerm::Bitvector32Equal(
-                    Box::new(Bitvector32Term::Variable(Variable(1 << 41))),
-                    Box::new(Bitvector32Term::Variable(Variable(1))),
+            unavailable_body_fact: Some(Proposition::condition_is(
+                raw_machine_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::Equal,
+                    &OldMachineTerm::var(Variable(1 << 41)),
+                    &OldMachineTerm::var(Variable(1)),
                 ),
                 true,
             )),
@@ -390,22 +419,72 @@ fn a_conditional_fold_body_quotes_the_condition_it_carried_out() {
 
 #[test]
 fn one_outer_parenthesis_pair_is_dropped_and_a_composed_one_is_kept() {
-    let sum = ContractExpression::CFragment(CExpression::Add(
-        Box::new(CExpression::Variable("a".to_string())),
-        Box::new(CExpression::Variable("b".to_string())),
+    let sum = SyntaxTerm::ProgramExpression(ProgramExpression::Add(
+        Box::new(ProgramExpression::Variable(("a".to_string()).into())),
+        Box::new(ProgramExpression::Variable(("b".to_string()).into())),
     ));
     assert_eq!(spelled_alone(&sum), "a + b");
-    let nested = ContractExpression::CFragment(CExpression::Add(
-        Box::new(CExpression::Add(
-            Box::new(CExpression::Variable("a".to_string())),
-            Box::new(CExpression::Variable("b".to_string())),
+    let nested = SyntaxTerm::ProgramExpression(ProgramExpression::Add(
+        Box::new(ProgramExpression::Add(
+            Box::new(ProgramExpression::Variable(("a".to_string()).into())),
+            Box::new(ProgramExpression::Variable(("b".to_string()).into())),
         )),
-        Box::new(CExpression::Add(
-            Box::new(CExpression::Variable("c".to_string())),
-            Box::new(CExpression::Variable("d".to_string())),
+        Box::new(ProgramExpression::Add(
+            Box::new(ProgramExpression::Variable(("c".to_string()).into())),
+            Box::new(ProgramExpression::Variable(("d".to_string()).into())),
         )),
     ));
     assert_eq!(spelled_alone(&nested), "(a + b) + (c + d)");
-    let bare = ContractExpression::CFragment(CExpression::Variable("a".to_string()));
+    let bare = SyntaxTerm::ProgramExpression(ProgramExpression::Variable(("a".to_string()).into()));
     assert_eq!(spelled_alone(&bare), "a");
+}
+
+mod scaling_tests {
+    use super::*;
+    include!(
+        "../../../../scaling_tests/surface/proof/fixed_state_proofs/conversion_conditions/tests.rs"
+    );
+}
+
+#[test]
+fn quantified_reflexive_domain_guard_needs_no_search_or_ambient_fact() {
+    let premise = Proposition::condition_is(
+        raw_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::LessThan,
+            &OldMachineTerm::var(Variable(760_000)),
+            &OldMachineTerm::constant(10),
+        ),
+        true,
+    );
+    let guard = |conclusion| {
+        crate::kernel::quantifiers::test_forall(
+            Default::default(),
+            Variable(760_000),
+            crate::kernel::Sort::ProgramInt32,
+            Proposition::Implies(Box::new(premise.clone()), Box::new(conclusion)),
+        )
+    };
+    assert!(established_condition(
+        &PureFactContext::new(),
+        &guard(premise.clone())
+    ));
+    let mut integer_guard = guard(premise.clone());
+    if let Proposition::ForAll { sort, .. } = &mut integer_guard {
+        *sort = crate::kernel::Sort::Integer;
+    }
+    assert!(!established_condition(
+        &PureFactContext::new(),
+        &integer_guard
+    ));
+    let falsehood =
+        Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true);
+    assert!(!established_condition(
+        &PureFactContext::new(),
+        &guard(falsehood.clone())
+    ));
+    assert!(!established_condition(
+        &PureFactContext::new().assume_proposition(premise.clone()),
+        &guard(falsehood)
+    ));
 }

@@ -52,12 +52,12 @@ int32 peek(struct cell* node) {
             }
             step();
             step();
-            simp();
+            close();
         },
         Sign::Pos(value) => {
             step();
             step();
-            simp();
+            close();
         },
     }
 }

@@ -1,9 +1,9 @@
 # A single guarded throwing call must expose its cleanup as a step
 
 This keeps one RAII object and one potentially throwing call. The proof does
-not involve two-object ordering or cross-cell framing; it checks that the
-call's normal and exceptional outcomes can each take one ordinary step for the
-synthesized destructor before finishing.
+not involve two-object ordering or cross-cell framing. Both edges run the
+synthesized destructor. The thrown payload is named at the call and at the
+function exit after the handler returns.
 
 ```cpp filename=single_guard_step.cpp function=single_guard_step profile=scalar_int32
 struct Restore {
@@ -45,8 +45,8 @@ Restore::Restore(int32* slot) {
     ensures slot[0] == 9;
     ensures separate(memory(*this), memory(this->pointer[0..1]));
 } by {
-    execute();
-    simp();
+    step_until(function.exit);
+    close();
 }
 
 Restore::~Restore() {
@@ -58,8 +58,8 @@ Restore::~Restore() {
     ensures this->saved == old(this->saved);
     ensures this->pointer[0] == old(this->saved);
 } by {
-    execute();
-    simp();
+    step_until(function.exit);
+    close();
 }
 
 int32 helper(bool should_throw) throws int32 {
@@ -76,14 +76,14 @@ int32 single_guard_step(int32& value, bool should_throw) {
     step();
     outcomes {
         returned => {
-            step();
-            execute();
-            simp();
+            step_until(function.exit);
+            close();
         }
-        threw => {
-            step();
-            execute();
-            simp();
+        threw(error) => {
+            have error == 7 by close();
+            step_until(function.exit);
+            have error == 7 by close();
+            close();
         }
     }
 }

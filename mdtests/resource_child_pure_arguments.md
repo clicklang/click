@@ -32,15 +32,15 @@ int32 read_child(int32* p) {
     ensures root.value == old(root.value);
 } by {
     have model_pointer(root.model) == p by {
-        rewrite(root.model == Address::At(p));
-        unfold(model_pointer(Address::At(p))); normalize();
+        rewrite(root.model, Address::At(p));
+        reveal(model_pointer(Address::At(p))); close();
     }
     let { child: child } = unfold(root);
     unfold(child);
-    execute();
+    step_until(function.exit);
     let child = fold(cell(p), { value: old(root.value) });
-    let root = fold(holder(), { model: old(root.model), value: old(root.value) }, { child: child });
-    simp();
+    let root = fold(holder(), { model: old(root.model), value: old(root.value), child: child });
+    close();
 }
 ```
 

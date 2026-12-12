@@ -1,4 +1,7 @@
-# A constructor-arm contradiction after a loop names its own source
+# A constructor-arm refutation after a loop names its own source
+
+The constructor is reachable, so the local attempt to prove `false` fails.
+The diagnostic points to the closer inside the selected arm.
 
 ```c filename=peek.c
 struct node { int32 shade; };
@@ -37,22 +40,20 @@ int32 peek(struct node* p) {
     step();
     loop {
         invariant i >= 0 and i <= 1;
-        initialize by simp();
-        preserve by { step(); close_invariants(); }
+        initialize by close();
+        maintain by { step(); }
     }
-    have p == p by normalize();
+    have p == p by close();
     match x.model {
         Cell::Missing => {
-            execute();
-            simp();
         },
         Cell::Present(identity) => {
-            contradiction(x.model == Cell::Present(identity));
+            have false by close(); close();
         },
     }
 }
 ```
 
 ```expect
-fail: contradiction(x.model == Cell::Present(identity))
+fail: could not establish `false`
 ```

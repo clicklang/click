@@ -11,11 +11,10 @@ void touch(int32* p) {
     owns cell(p);
     ensures p[0] == 1;
 } by {
-    open(cell(p)) {
-        have p[0] == 0 by simp();
+    with(cell(p)) {
+        have p[0] == 0 by close();
         step();
     }
-    execute(); simp();
 }
 ```
 

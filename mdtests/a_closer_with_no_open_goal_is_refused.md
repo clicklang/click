@@ -1,7 +1,8 @@
 # A closer with no open goal is refused
 
 The companion of `closers_after_execution_close_a_resource_goal_first.md`
-with a second `normalize()`. Once both goals are closed there is nothing left
+with an extra `all` closer. Once its source clauses and contract-closing
+obligations are closed there is nothing left
 for a closer to act on, and the extra closer is refused rather than silently
 ignored.
 
@@ -18,13 +19,14 @@ int32 g(int32 p[]) {
     owns p[0..1];
     ensures result == 7;
 } by {
-    execute();
-    assumption();
-    normalize();
-    normalize();
+    step_until(function.exit);
+    close();
+    close();
+    close(); close(); close();
+    all { result == 7 => { close(); } true => { close(); } }
 }
 ```
 
 ```expect
-fail: `normalize` has no goal to close
+fail: `all` has no goal to close
 ```

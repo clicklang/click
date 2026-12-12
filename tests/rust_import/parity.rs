@@ -15,77 +15,49 @@ struct Entry {
     frozen_sidecar: Option<String>,
     #[serde(default)]
     frozen_sha256: Option<String>,
+    /// The digest of the archive's bytes before its one-time respelling to
+    /// today's syntax (git history holds those bytes).
+    #[serde(default)]
+    original_sha256: Option<String>,
 }
 fn inventory() -> Vec<Entry> {
     serde_json::from_str(include_str!("../../design/charon-trial/parity.json")).unwrap()
 }
 
-/// Read hash-pinned historical proofs through today's signature and tactic spelling.
-/// This is a fixture adapter, not a production compatibility mode. The files
-/// and their proof scripts stay unchanged, including their original proof gaps.
-pub(super) fn frozen_proof_input(source: &str) -> String {
-    let hash = format!("{:x}", Sha256::digest(source.as_bytes()));
-    assert!(
-        inventory()
-            .iter()
-            .any(|entry| entry.frozen_sha256.as_deref() == Some(hash.as_str())),
-        "only a hash-pinned historical fixture may use this adapter"
-    );
-    let mut input = source.replace("close_invariants by", "close_invariants() by");
-    for (old, current) in [
-        (
-            "int32 sum(const uint8* bytes, uint64 bytes_len)",
-            "fn sum(bytes: &[u8]) -> i32",
-        ),
-        (
-            "uint64 cover(const uint8* bytes, uint64 bytes_len)",
-            "fn cover(bytes: &[u8]) -> usize",
-        ),
-        ("int32 count(int32 n)", "fn count(n: i32) -> i32"),
-        (
-            "int32 accumulate(int32 n, int32 value)",
-            "fn accumulate(n: i32, value: i32) -> i32",
-        ),
-        (
-            "uint64 walk(const uint8* bytes, uint64 bytes_len)",
-            "fn walk(bytes: &[u8]) -> usize",
-        ),
-    ] {
-        input = input.replace(old, current);
-    }
-    input.replace("bytes_len", "bytes.len()") + FROZEN_LIBRARY_IMPORTS
-}
-
-/// The pinned files predate Click library imports. Their proofs cite
-/// `click::integer` and `click::machine_integer` theorems; the imports go
-/// last so every pinned line keeps its position.
-const FROZEN_LIBRARY_IMPORTS: &str = "\nimport click::integer;\nimport click::machine_integer;\n";
-
+/// Each archived sidecar is pinned by digest and reads in today's syntax.
+/// The archives were respelled once (2026-10-26) from their original bytes,
+/// whose digests `original_sha256` records: tactic names, Rust signatures,
+/// `as` casts and qualified library citations. Each respelled file is
+/// byte-identical to what the retired reading adapter produced from the
+/// original, so its contracts, specification functions and proofs, gaps
+/// included, are the original's. When `close_invariants` was retired
+/// (2026-11-02) the archives dropped their bare closers, which the back edge
+/// now performs, and the chunk proof's explicit closer kept only its
+/// `extract` steps. The live parity sweep still checks each archive's
+/// recorded outcome. The `rewrite` argument migration (2026-11-15)
+/// respells equality arguments as two expression arguments and updates only
+/// the frozen digests. Retired `transport` calls use selected-premise
+/// `deduce` with the same premise and goal. Pure definition facts use
+/// `reveal` after the resource-only `unfold` migration. Original digests and
+/// expected outcomes stay fixed.
 #[test]
-fn charon_frozen_proof_adapter_preserves_the_contracts_and_pinned_bytes() {
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.5s in the parallel gate"]
+fn charon_frozen_sidecars_are_pinned_and_parse() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     for entry in inventory()
         .iter()
         .filter(|entry| entry.frozen_sidecar.is_some())
     {
-        let source = fs::read_to_string(root.join(entry.frozen_sidecar.as_ref().unwrap())).unwrap();
-        let input = frozen_proof_input(&source);
-        // Keep the original C signatures and update the shared tactic spelling
-        // on both sides. The parsed contracts must still agree.
-        let c_input = source
-            .replace(".rs\"", ".c\"")
-            .replace("close_invariants by", "close_invariants() by")
-            + FROZEN_LIBRARY_IMPORTS;
-        assert_eq!(
-            click::surface::parse(&input).unwrap().function_blocks(),
-            click::surface::parse(&c_input).unwrap().function_blocks(),
-            "{}",
-            entry.frozen_sidecar.as_ref().unwrap()
-        );
+        let frozen = entry.frozen_sidecar.as_ref().unwrap();
+        let source = fs::read_to_string(root.join(frozen)).unwrap();
         assert_eq!(
             format!("{:x}", Sha256::digest(source.as_bytes())),
-            entry.frozen_sha256.as_deref().unwrap()
+            entry.frozen_sha256.as_deref().unwrap(),
+            "{frozen}"
         );
+        assert_ne!(entry.original_sha256, entry.frozen_sha256, "{frozen}");
+        click::surface::parse(&source).unwrap();
     }
 }
 #[test]
@@ -138,6 +110,10 @@ fn charon_parity_inventory_covers_every_rust_example() {
             entry.frozen_sha256.is_some(),
             entry.frozen_sidecar.is_some()
         );
+        assert_eq!(
+            entry.original_sha256.is_some(),
+            entry.frozen_sidecar.is_some()
+        );
         if let Some(frozen) = &entry.frozen_sidecar {
             let bytes = fs::read(root.join(frozen)).unwrap();
             assert_eq!(
@@ -178,14 +154,6 @@ fn charon_parity_migrated_proof_inventory_is_explicit() {
                 "design/charon-trial/chunk-proof/chunks.click"
             ),
             (
-                "examples/rust-iter-references/sum.click",
-                "design/charon-trial/iterator-proof/rust-iter-references/sum.click"
-            ),
-            (
-                "examples/rust-iterators/sum.click",
-                "design/charon-trial/iterator-proof/rust-iterators/sum.click"
-            ),
-            (
                 "examples/rust-loops/loops.click",
                 "design/charon-trial/loop-headers/loops-assignments.click"
             ),
@@ -193,19 +161,20 @@ fn charon_parity_migrated_proof_inventory_is_explicit() {
     );
     assert_eq!(
         entries.iter().filter(|e| e.outcome == "verified").count(),
-        12
+        15
     );
     assert_eq!(
         entries
             .iter()
             .filter(|e| e.outcome == "verified" || e.migrated_sidecar.is_some())
             .count(),
-        17
+        18
     );
 }
 
 /// Canonical examples use locked native imports without starting either compiler.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 35 s, over the gate's per-test budget (2026-10-06)"]
 fn charon_canonical_examples_use_locked_native_artifacts() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -213,7 +182,7 @@ fn charon_canonical_examples_use_locked_native_artifacts() {
     for entry in inventory() {
         let sidecar = root.join(&entry.sidecar);
         let prepared = prepared_sidecar(&sidecar).unwrap();
-        C0VerificationSession::new_program_prepared(
+        ProgramVerificationSession::new_program_prepared(
             &fs::read_to_string(sidecar).unwrap(),
             &prepared,
         )
@@ -221,11 +190,12 @@ fn charon_canonical_examples_use_locked_native_artifacts() {
         adopted += 1;
     }
     assert_eq!(
-        adopted, 17,
-        "canonical adoption uses the fixed 17-fixture baseline"
+        adopted, 18,
+        "canonical adoption uses the fixed 18-fixture baseline"
     );
 }
 
+#[cfg(not(feature = "fast-gate"))]
 #[test]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn charon_canonical_basic_tools_agree() {
@@ -233,26 +203,61 @@ fn charon_canonical_basic_tools_agree() {
     assert_cli(&p, &["verify"]);
     assert_cli(&p, &["profile"]);
     let prepared = p.prepared().unwrap();
-    let expanded =
-        click::surface::expand_program_prepared_tactic_source_at(SIDECAR, &prepared, 8, 5).unwrap();
-    C0VerificationSession::new_program_prepared(&expanded, &prepared).unwrap();
+    let project = click::cli::read_click_project(&p.root.join("borrow.click"), SIDECAR).unwrap();
+    let sites = click::surface::project_smart_tactic_source_sites(
+        &project,
+        &click::surface::ProgramInputs::program(&prepared),
+    )
+    .unwrap();
+    let choose = "ensures result == (if x < 7 { x + 1 } else { 7 });";
+    let choose_claim = claims::claim_in_project(
+        &project,
+        &click::surface::ProgramInputs::program(&prepared),
+        choose,
+    );
+    let site = sites
+        .iter()
+        .find(|site| site.claim_label.as_str() == choose_claim)
+        .unwrap();
+    let expanded = click::surface::expand_program_prepared_tactic_source_at(
+        SIDECAR,
+        &prepared,
+        site.position.line,
+        site.position.column,
+    )
+    .unwrap();
+    ProgramVerificationSession::new_program_prepared(&expanded, &prepared).unwrap();
     assert_cli(
         &p,
         &[
             "audit",
+            "expansion",
             "--claim",
-            "choose.contract",
+            &p.claim(choose),
             "--start-at",
-            &format!("{}:8:5", p.root.join("borrow.click").display()),
+            &format!(
+                "{}:{}:{}",
+                p.root.join("borrow.click").display(),
+                site.position.line,
+                site.position.column
+            ),
             "--max-sites",
             "1",
         ],
     );
-    assert_cli(&p, &["expand", "--claim", "choose.contract", "--in-place"]);
+    assert_cli(&p, &["expand", "--claim", &p.claim(choose), "--in-place"]);
     assert_cli(&p, &["verify"]);
-    assert_cli(&p, &["expand", "--claim", "update.contract", "--in-place"]);
+    assert_cli(
+        &p,
+        &[
+            "expand",
+            "--claim",
+            &p.claim("ensures parent.left == 8;"),
+            "--in-place",
+        ],
+    );
     assert_cli(&p, &["verify"]);
-    assert_cli(&p, &["audit", "--max-sites", "1"]);
+    assert_cli(&p, &["audit", "expansion", "--max-sites", "1"]);
 }
 
 #[test]
@@ -278,7 +283,7 @@ fn charon_legacy_parity_live_refresh_and_unchanged_contracts() {
                 let prepared = prepared_sidecar(&sidecar).unwrap();
                 let canonical = fs::read_to_string(&sidecar).unwrap();
                 let canonical_error =
-                    C0VerificationSession::new_program_prepared(&canonical, &prepared)
+                    ProgramVerificationSession::new_program_prepared(&canonical, &prepared)
                         .err()
                         .map(|error| error.message().to_owned());
                 if let Some(error) = &canonical_error {
@@ -289,8 +294,8 @@ fn charon_legacy_parity_live_refresh_and_unchanged_contracts() {
                 }
                 // Preserve original frozen outcomes independently of canonical adoption.
                 let frozen_error = if let Some(frozen) = &entry.frozen_sidecar {
-                    C0VerificationSession::new_program_prepared(
-                        &frozen_proof_input(&fs::read_to_string(root.join(frozen)).unwrap()),
+                    ProgramVerificationSession::new_program_prepared(
+                        &fs::read_to_string(root.join(frozen)).unwrap(),
                         &prepared,
                     )
                     .err()

@@ -40,16 +40,15 @@ void spin(int32* p, int32 n) {
         invariant i >= 0;
         invariant i <= n;
 
-        initialize by simp();
-        preserve by {
-            have 0 <= n - i - 1 by { arithmetic() using { i < n; i >= 0; n >= 0; }; }
-            have n - i - 1 < n - i by { arithmetic() using { i < n; i >= 0; n >= 0; }; }
+        initialize by close();
+        maintain by {
+            have 0 <= n - i - 1 by { deduce(i < n, i >= 0, n >= 0); }
+            have n - i - 1 < n - i by { deduce(i < n, i >= 0, n >= 0); }
             step();
-            close_invariants();
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 

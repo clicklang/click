@@ -39,9 +39,6 @@ contract int32 InspectGuarded(int32 active, int32* cell) {
 int32 inspect_guarded(int32 active, int32* cell) {
     views maybe_cell(active, cell);
     ensures result == active;
-} by {
-    execute();
-    simp();
 }
 
 int32 apply_guarded_inspect(
@@ -54,11 +51,14 @@ int32 apply_guarded_inspect(
     ensures result == active;
 } by {
     if active != 0 {
-        execute();
-        simp();
     } else {
-        execute();
-        simp();
+    }
+}
+
+theorem inspect_guarded_satisfies_InspectGuarded() {
+    ensures InspectGuarded(&inspect_guarded) by {
+        reveal(InspectGuarded(&inspect_guarded));
+        close();
     }
 }
 
@@ -66,8 +66,7 @@ int32 guarded_borrow_caller(int32* cell) {
     owns maybe_cell(1, cell);
     ensures result == 1;
 } by {
-    execute();
-    simp();
+    apply(inspect_guarded_satisfies_InspectGuarded());
 }
 ```
 

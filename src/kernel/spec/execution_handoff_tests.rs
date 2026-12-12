@@ -1,0 +1,1196 @@
+use super::*;
+
+fn adapter(expression: &SpecExpression) -> Vec<ExpressionPath<SpecValue>> {
+    evaluate_resource_child_argument_paths(
+        &ExecutionState::new(),
+        expression,
+        &PureFactContext::new(),
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        &mut ExecutionBudget::new(),
+    )
+    .unwrap()
+}
+
+fn sum(format: MachineIntegerType) -> SpecExpression {
+    SpecExpression::Add(
+        Box::new(SpecExpression::value(
+            format
+                .value_from_term(OldMachineTerm::var(Variable(998252)))
+                .expect("written test value"),
+        )),
+        Box::new(SpecExpression::value(
+            format
+                .value_from_term(match format {
+                    MachineIntegerType::Int32 => OldMachineTerm::constant(1),
+                    MachineIntegerType::UInt32 => OldMachineTerm::uint32_constant(1),
+                    MachineIntegerType::Int64 => OldMachineTerm::int64_constant(1),
+                    MachineIntegerType::UInt64 => OldMachineTerm::uint64_constant(1),
+                    _ => unreachable!(),
+                })
+                .expect("written test value"),
+        )),
+    )
+}
+
+#[test]
+fn specification_execution_handoff_keeps_the_produced_root_and_debts() {
+    let _session = crate::kernel::VerificationSession::enter();
+    for format in [
+        MachineIntegerType::Int32,
+        MachineIntegerType::UInt32,
+        MachineIntegerType::Int64,
+        MachineIntegerType::UInt64,
+    ] {
+        let expression = sum(format);
+        let mut budget = ExecutionBudget::new();
+        let expected = evaluate_spec_expression_paths_with_bindings_in(
+            &ExecutionState::new(),
+            &expression,
+            &PureFactContext::new(),
+            &BTreeMap::new(),
+            &mut SpecEvaluation::checked(&mut budget),
+        )
+        .unwrap();
+        let exports = KernelTermExport::machine_export_count();
+        let actual = adapter(&expression);
+        assert_eq!(actual.len(), expected.len());
+        for (actual, expected) in actual.into_iter().zip(expected) {
+            assert!(matches!(expected.value, SpecValue::Shared(_)));
+            let captured = adapter(&SpecExpression::value(expected.value.clone()));
+            let [captured] = captured.as_slice() else {
+                panic!("one captured value")
+            };
+            let ExpressionOutcome::Value(value) = &captured.outcome else {
+                panic!("captured result")
+            };
+            assert_eq!(value.shared(), expected.value.shared());
+            assert!(captured.facts.is_empty());
+            assert!(captured.obligations.is_empty());
+            assert_eq!(actual.outcome, ExpressionOutcome::Value(expected.value));
+            assert_eq!(actual.facts, expected.facts);
+            assert_eq!(actual.obligations, expected.obligations);
+            if format.format().is_signed() {
+                assert!(!actual.obligations.is_empty());
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+}
+
+#[test]
+fn program_expression_handoff_preserves_values_and_errors() {
+    let _session = crate::kernel::VerificationSession::enter();
+    for expression in [
+        ProgramExpression::value(ProgramValue::UInt32(
+            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::uint32_constant(7)),
+        )),
+        ProgramExpression::Variable("missing".into()),
+        ProgramExpression::Divide(
+            Box::new(ProgramExpression::value(
+                crate::kernel::test_terms::int32_literal_value(1),
+            )),
+            Box::new(ProgramExpression::value(
+                crate::kernel::test_terms::int32_literal_value(0),
+            )),
+        ),
+    ] {
+        let expected = {
+            let _scope = crate::kernel::eval::SpecificationReadScope::enter();
+            evaluate_program_expression_paths(
+                &ExecutionState::new(),
+                &expression,
+                &PureFactContext::new(),
+                &mut ExecutionBudget::new(),
+            )
+            .unwrap()
+        };
+        let actual = adapter(&SpecExpression::ProgramExpression(expression));
+        assert_eq!(actual.len(), expected.len());
+        for (actual, expected) in actual.into_iter().zip(expected) {
+            assert_eq!(
+                actual.outcome.map_value(SpecValue::into_native),
+                expected.outcome
+            );
+            assert_eq!(actual.facts, expected.facts);
+            assert_eq!(actual.obligations, expected.obligations);
+        }
+    }
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../scaling_tests/kernel/spec/execution_handoff_tests.rs");
+}
+
+#[test]
+fn symbolic_integer_conversions_produce_shared_roots_with_the_same_bounds() {
+    let _session = crate::kernel::VerificationSession::enter();
+    for destination in [
+        MachineIntegerType::Int8,
+        MachineIntegerType::UInt8,
+        MachineIntegerType::Int16,
+        MachineIntegerType::UInt16,
+        MachineIntegerType::Int32,
+        MachineIntegerType::UInt32,
+        MachineIntegerType::Int64,
+        MachineIntegerType::UInt64,
+        MachineIntegerType::Int128,
+        MachineIntegerType::UInt128,
+    ] {
+        let expression = SpecExpression::IntegerToMachine {
+            value: Box::new(SpecIntegerExpression::Term(
+                IntegerTerm::Variable(Variable(999996)).into(),
+            )),
+            destination,
+        };
+        let evaluate = |disabled| {
+            let mut budget = ExecutionBudget::new();
+            let mut evaluation = SpecEvaluation::logical(&mut budget);
+            evaluation.machine_result_production_disabled = disabled;
+            evaluate_spec_expression_paths_with_bindings_in(
+                &ExecutionState::new(),
+                &expression,
+                &PureFactContext::new(),
+                &BTreeMap::new(),
+                &mut evaluation,
+            )
+            .unwrap()
+            .pop()
+            .unwrap()
+        };
+        let exports = KernelTermExport::machine_export_count();
+        for disabled in [false, true] {
+            let path = evaluate(disabled);
+            let root = path.value.shared().expect("retained conversion");
+            let KernelTermNode::IntegerToMachine {
+                destination: actual,
+                operand,
+            } = root.node()
+            else {
+                panic!("expected Integer conversion")
+            };
+            assert_eq!(*actual, destination);
+            assert!(matches!(
+                operand.node(),
+                KernelTermNode::Variable(name) if *name == Variable(999996)
+            ));
+            let (lower, upper) = integer_machine_bounds(destination);
+            assert_eq!(path.obligations.len(), 2);
+            for (debt, (op, bound)) in path.obligations.iter().zip([
+                (IntegerComparisonOperator::GreaterEqual, lower),
+                (IntegerComparisonOperator::LessEqual, upper),
+            ]) {
+                let (actual, [source, limit], true) =
+                    debt.proposition().written_integer_comparison().unwrap()
+                else {
+                    panic!("expected positive range bound")
+                };
+                assert_eq!(actual, op);
+                assert_eq!(source.root(), operand);
+                assert_eq!(limit.as_ref(), &bound);
+            }
+            assert!(path.facts.is_empty());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+}
+
+#[test]
+fn bool_to_machine_evaluation_reuses_the_stored_guard_in_both_modes() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let guard = KernelTerm::fixture_call(KernelType::Bool, "bool_cast_input".into(), vec![]);
+    let condition = StoredConditionTerm::from_root(guard.clone()).unwrap();
+    let boolean = SpecExpression::value(ProgramValue::of_stored_bool(condition));
+    let expression = SpecExpression::Cast(Box::new(boolean), ProgramType::UInt64);
+    for disabled in [false, true] {
+        let mut budget = ExecutionBudget::new();
+        let mut evaluation = SpecEvaluation::logical(&mut budget);
+        evaluation.machine_result_production_disabled = disabled;
+        let path = evaluate_spec_expression_paths_with_bindings_in(
+            &ExecutionState::new(),
+            &expression,
+            &PureFactContext::new(),
+            &BTreeMap::new(),
+            &mut evaluation,
+        )
+        .unwrap()
+        .pop()
+        .unwrap();
+        let root = path.value.shared().expect("retained Boolean cast");
+        assert!(
+            matches!(root.node(), KernelTermNode::BoolCast { destination: MachineIntegerType::UInt64, operand } if operand == &guard)
+        );
+        assert!(path.obligations.is_empty());
+        assert!(path.facts.is_empty());
+    }
+}
+
+#[test]
+fn specification_machine_expression_handoff_keeps_the_execution_root() {
+    let _session = crate::kernel::VerificationSession::enter();
+    for format in [
+        MachineIntegerType::Int32,
+        MachineIntegerType::UInt32,
+        MachineIntegerType::Int64,
+        MachineIntegerType::UInt64,
+    ] {
+        let source = ProgramExpression::Add(
+            Box::new(ProgramExpression::value(
+                format
+                    .value_from_term(OldMachineTerm::var(Variable(999997)))
+                    .expect("written test value"),
+            )),
+            Box::new(ProgramExpression::value(
+                format
+                    .value_from_term(OldMachineTerm::var(Variable(999998)))
+                    .expect("written test value"),
+            )),
+        );
+        let state = ExecutionState::new();
+        let assumptions = PureFactContext::new();
+        let expected = {
+            let _scope = crate::kernel::eval::SpecificationReadScope::enter();
+            evaluate_expression_value_paths(
+                &state,
+                &source,
+                &assumptions,
+                &mut ExecutionBudget::new(),
+            )
+            .unwrap()
+            .into_iter()
+            .find(|path| matches!(path.outcome, ExpressionOutcome::Value(_)))
+            .expect("the defined execution path")
+        };
+        let ExpressionOutcome::Value(expected_value) = expected.outcome else {
+            panic!()
+        };
+        assert!(expected_value.shared().is_some());
+        let expression = SpecExpression::ProgramExpression(source);
+        let evaluate = |disabled| {
+            let mut budget = ExecutionBudget::new();
+            let mut evaluation = SpecEvaluation::logical(&mut budget);
+            evaluation.machine_result_production_disabled = disabled;
+            evaluate_spec_expression_paths_with_bindings_in(
+                &state,
+                &expression,
+                &assumptions,
+                &BTreeMap::new(),
+                &mut evaluation,
+            )
+            .unwrap()
+            .pop()
+            .unwrap()
+        };
+        let exports = KernelTermExport::machine_export_count();
+        let actual = evaluate(false);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(actual.value.shared(), expected_value.shared());
+        assert_eq!(actual.obligations, expected.obligations);
+        assert_eq!(actual.facts, expected.facts);
+        let native = evaluate(true);
+        assert!(native.value.shared().is_none());
+        assert_eq!(actual.obligations, native.obligations);
+        assert_eq!(actual.facts, native.facts);
+        assert_eq!(actual.value.into_native(), native.value.into_native());
+    }
+}
+
+#[test]
+fn boolean_lowering_preserves_logical_roots_and_exact_c_carriers() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let condition = crate::kernel::StoredConditionTerm::variable(Variable(999991));
+    let cases = [
+        (
+            OldMachineTerm::literal_word(MachineIntegerType::UInt8, 0),
+            true,
+        ),
+        (
+            OldMachineTerm::literal_word(MachineIntegerType::UInt8, 1),
+            true,
+        ),
+        (
+            OldMachineTerm::bool_cast_stored(MachineIntegerType::UInt8, condition),
+            true,
+        ),
+        (
+            OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2),
+            false,
+        ),
+        (
+            OldMachineTerm::literal_word(MachineIntegerType::UInt32, 1),
+            false,
+        ),
+        (OldMachineTerm::var(Variable(999992)), false),
+        (
+            OldMachineTerm::BoolCast {
+                to: MachineIntegerType::UInt8,
+                value: crate::kernel::StoredConditionTerm::constant(true),
+            },
+            false,
+        ),
+        (
+            OldMachineTerm::bool_cast_stored(
+                MachineIntegerType::UInt32,
+                crate::kernel::StoredConditionTerm::variable(Variable(999993)),
+            ),
+            false,
+        ),
+    ];
+    for (word, logical) in cases {
+        // The C evaluator rejects malformed Bool values before this handoff.
+        // Specification payloads must still preserve those exact carriers.
+        let valid_c_value = word.bool_constant_value().is_some()
+            || matches!(
+                &word,
+                OldMachineTerm::RetainedVariable(_)
+                    | OldMachineTerm::BoolCast {
+                        to: MachineIntegerType::UInt8,
+                        ..
+                    }
+            );
+        let value = ProgramValue::from_written_bool(word);
+        let mut expressions = vec![SpecExpression::value(value.clone())];
+        if valid_c_value {
+            expressions.push(SpecExpression::ProgramExpression(ProgramExpression::value(
+                value.clone(),
+            )));
+        }
+        for expression in expressions {
+            let evaluate = |disabled| {
+                let mut budget = ExecutionBudget::new();
+                let mut evaluation = SpecEvaluation::logical(&mut budget);
+                evaluation.machine_result_production_disabled = disabled;
+                evaluate_spec_expression_paths_with_bindings_in(
+                    &ExecutionState::new(),
+                    &expression,
+                    &PureFactContext::new(),
+                    &BTreeMap::new(),
+                    &mut evaluation,
+                )
+                .unwrap()
+                .pop()
+                .unwrap()
+            };
+            let retained = evaluate(false);
+            let native = evaluate(true);
+            assert_eq!(retained.value.shared().is_some(), logical, "{value:?}");
+            if logical {
+                let expected = KernelTermImport::default()
+                    .argument(&PureFunctionArgument::Value(value.clone()));
+                assert_eq!(retained.value.shared(), Some(&expected));
+            }
+            assert!(native.value.shared().is_none());
+            assert_eq!(retained.facts, native.facts);
+            assert_eq!(retained.obligations, native.obligations);
+            assert_eq!(retained.value.into_native(), value);
+            assert_eq!(native.value.into_native(), value);
+        }
+    }
+}
+
+#[test]
+fn algebraic_lowering_retains_program_envelopes_and_handoff_roots() {
+    let _session = crate::kernel::VerificationSession::enter();
+    for native in [
+        KernelMatch::test_scrutinee(vec![]),
+        AlgebraicTerm {
+            algebraic_type: AlgebraicType::parameter("T".into()),
+            node: AlgebraicTermNode::Variable(Variable(999994)),
+        },
+    ] {
+        let root = KernelTermImport::default().algebraic(&native);
+        let program_type = ProgramType::Parameter(TypeParameterName::of(&native.algebraic_type));
+        let expected = AlgebraicValue::Program(ProgramValue::Parameter(Box::new(native.clone())));
+        let exports = KernelTermExport::algebraic_export_count();
+        let field = AlgebraicFieldResult::from_program(SpecValue::Shared(root.clone()));
+        assert!(field.has_type(&AlgebraicValueType::Program(program_type)));
+        assert!(!field.has_type(&native.algebraic_type.value_type()));
+        let envelope = field.clone().into_kernel();
+        assert!(
+            matches!(envelope.node(), KernelTermNode::ProgramParameter { operand } if operand == &root)
+        );
+        assert_eq!(KernelTermExport::algebraic_export_count(), exports);
+        assert_eq!(field.into_native(), expected);
+        assert_eq!(
+            AlgebraicFieldResult::from_program(SpecValue::Shared(envelope.clone())).into_kernel(),
+            envelope
+        );
+        assert_eq!(
+            AlgebraicFieldResult::from_algebraic(AlgebraicResult::Shared(root.clone()))
+                .into_kernel(),
+            root
+        );
+        {
+            let stored = root;
+            let mut state = ExecutionState::new();
+            state.locals.set_retained_typed_with_all_qualifiers(
+                "value",
+                SpecValue::Shared(stored.clone()),
+                program_type,
+                false,
+                false,
+                false,
+                false,
+            );
+            let expression =
+                SpecExpression::ProgramExpression(ProgramExpression::Variable("value".into()));
+            let evaluate = |disabled| {
+                let mut budget = ExecutionBudget::new();
+                let mut evaluation = SpecEvaluation::logical(&mut budget);
+                evaluation.machine_result_production_disabled = disabled;
+                evaluate_spec_expression_paths_with_bindings_in(
+                    &state,
+                    &expression,
+                    &PureFactContext::new(),
+                    &BTreeMap::new(),
+                    &mut evaluation,
+                )
+                .unwrap()
+                .pop()
+                .unwrap()
+            };
+            let exports = KernelTermExport::algebraic_export_count();
+            let actual = evaluate(false);
+            assert_eq!(actual.value.shared(), Some(&stored));
+            assert_eq!(KernelTermExport::algebraic_export_count(), exports);
+            let old = evaluate(true);
+            assert_eq!(actual.facts, old.facts);
+            assert_eq!(actual.obligations, old.obligations);
+            assert_eq!(actual.value.into_native(), old.value.into_native());
+        }
+    }
+}
+
+#[test]
+fn specification_subobject_keeps_the_read_while_changing_its_bounds() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let pointer = Pointer::new(
+        Address::symbolic(Variable(999988)),
+        ProgramType::Int32Pointer,
+    )
+    .with_bounds_owner(Some(Address::symbolic(Variable(999989))));
+    let cell = Address::symbolic(Variable(999990));
+    let point = crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+    let root = KernelTerm::shared_pointer_read(
+        pointer.shared().clone(),
+        point.clone(),
+        cell.shared().clone(),
+    );
+    let expression = SpecExpression::Subobject {
+        pointer: Box::new(SpecExpression::Value(
+            SpecValue::Shared(root.clone()).into(),
+        )),
+        width: 11,
+    };
+    let evaluate = |expression, disabled| {
+        let mut execution = ExecutionBudget::new();
+        let mut budget = SpecEvaluation::logical(&mut execution);
+        budget.machine_result_production_disabled = disabled;
+        evaluate_spec_expression_paths_with_bindings_in(
+            &ExecutionState::new(),
+            expression,
+            &PureFactContext::new(),
+            &BTreeMap::new(),
+            &mut budget,
+        )
+        .unwrap()
+    };
+    let actual = evaluate(&expression, false).pop().unwrap();
+    let output = actual.value.shared().unwrap();
+    let crate::kernel::KernelTermNode::PointerRead {
+        point: at,
+        address,
+        value,
+    } = output.node()
+    else {
+        panic!("selected pointer read")
+    };
+    assert_eq!(at.read_version_id(), point.read_version_id());
+    assert_eq!(address, cell.shared());
+    let bounds = value.node().array.bounds().unwrap();
+    assert_eq!(bounds.start, *pointer.address().shared());
+    assert_eq!(bounds.written_width().written_word32(), Some(11));
+    assert_eq!(
+        value.node().array.owner(),
+        pointer.shared().node().array.owner()
+    );
+    assert!(!root.has_cached_native_argument());
+    assert!(!output.has_cached_native_argument());
+    let old = evaluate(&expression, true).pop().unwrap();
+    assert!(matches!(
+        old.value,
+        SpecValue::Native(ProgramValue::Pointer(_))
+    ));
+    assert_eq!(actual.value.into_native(), old.value.into_native());
+    let wrong = KernelTerm::fixture_call(
+        KernelType::Program(ProgramType::Int32),
+        "integer_not_pointer".into(),
+        vec![],
+    );
+    let refused = SpecExpression::Subobject {
+        pointer: Box::new(SpecExpression::Value(
+            SpecValue::Shared(wrong.clone()).into(),
+        )),
+        width: 11,
+    };
+    assert!(evaluate(&refused, false).is_empty());
+    assert!(!wrong.has_cached_native_argument());
+    assert!(!wrong.has_cached_machine_leaf());
+}
+
+#[test]
+fn pointer_lowering_keeps_producers_and_complete_metadata() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let class = crate::kernel::effective_type::CAccessClass::Scalar(
+        crate::kernel::effective_type::CScalarClass::Int,
+    );
+    let source = Pointer::new(
+        Address::symbolic(Variable(999982)),
+        ProgramType::VoidPointer,
+    )
+    .with_address(Address::symbolic(Variable(999981)))
+    .with_bounds_owner(Some(Address::symbolic(Variable(999983))))
+    .with_bounds(Some(SubobjectBounds::new(
+        Address::symbolic(Variable(999984)),
+        OldMachineTerm::var(Variable(999985)),
+    )))
+    .with_object_type_evidence(Some(ObjectTypeEvidence::parameter(class, 3, 999986, false)));
+    let payload = source.shared().clone();
+    let memory = intern_memory(SymbolicMemory::new());
+    let address = (SymbolicMemory::global_pointer("pointer-slot"))
+        .shared()
+        .clone();
+    let roots = [
+        KernelTerm::shared_pointer_value(payload.clone()),
+        KernelTerm::shared_pointer_call(
+            KernelTerm::fixture_call(
+                KernelType::Program(source.program_type()),
+                "pointer_source".into(),
+                vec![],
+            ),
+            payload.clone(),
+        ),
+        KernelTerm::shared_pointer_read(
+            payload.clone(),
+            crate::kernel::ProgramPoint::at(&memory),
+            address.clone(),
+        ),
+    ];
+    for root in roots {
+        let field =
+            AlgebraicFieldResult::from_program(SpecValue::Shared(root.clone())).into_kernel();
+        let expected = source.clone().into_shared();
+        assert!(
+            field
+                .pointer_payload()
+                .unwrap()
+                .same_source_payload(&expected)
+        );
+        assert_eq!(
+            field.pointer_payload().unwrap().node().address,
+            payload.node().address
+        );
+        assert_eq!(
+            field.pointer_payload().unwrap().node().provenance,
+            payload.node().provenance
+        );
+        match (root.node(), field.node()) {
+            (KernelTermNode::Pointer { .. }, KernelTermNode::Pointer { .. }) => {}
+            (
+                KernelTermNode::PointerCall { call: a, .. },
+                KernelTermNode::PointerCall { call: b, .. },
+            ) => assert_eq!(a, b),
+            (
+                KernelTermNode::PointerRead {
+                    point: a,
+                    address: p,
+                    ..
+                },
+                KernelTermNode::PointerRead {
+                    point: b,
+                    address: q,
+                    ..
+                },
+            ) => {
+                assert_eq!(a, b);
+                assert_eq!(p, q);
+            }
+            _ => panic!("pointer producer changed"),
+        }
+        assert_eq!(
+            AlgebraicFieldResult::from_program(SpecValue::Shared(field.clone())).into_kernel(),
+            field
+        );
+        let mut state = ExecutionState::new();
+        state.locals.set_retained_typed_with_all_qualifiers(
+            "p",
+            SpecValue::Shared(root.clone()),
+            source.program_type(),
+            false,
+            true,
+            false,
+            true,
+        );
+        let expression = SpecExpression::ProgramExpression(ProgramExpression::Variable("p".into()));
+        let evaluate = |disabled| {
+            let mut budget = ExecutionBudget::new();
+            let mut evaluation = SpecEvaluation::logical(&mut budget);
+            evaluation.machine_result_production_disabled = disabled;
+            evaluate_spec_expression_paths_with_bindings_in(
+                &state,
+                &expression,
+                &PureFactContext::new(),
+                &BTreeMap::new(),
+                &mut evaluation,
+            )
+            .unwrap()
+            .pop()
+            .unwrap()
+        };
+        let actual = evaluate(false);
+        assert_eq!(actual.value.shared(), Some(&root));
+        assert!(
+            actual
+                .value
+                .shared()
+                .unwrap()
+                .pointer_payload()
+                .unwrap()
+                .same_source_payload(&payload)
+        );
+        let old = evaluate(true);
+        assert_eq!(actual.facts, old.facts);
+        assert_eq!(actual.obligations, old.obligations);
+        assert_eq!(actual.value.into_native(), old.value.into_native());
+    }
+}
+
+#[test]
+fn explicit_pointer_cast_lowering_keeps_native_bounds_rules() {
+    let _session = crate::kernel::VerificationSession::enter();
+    for (source, target, keeps_bounds) in [
+        (ProgramType::VoidPointer, ProgramType::VoidPointer, true),
+        (ProgramType::Int32Pointer, ProgramType::UInt8Pointer, false),
+        (ProgramType::Int8Pointer, ProgramType::UInt8Pointer, true),
+    ] {
+        let pointer = Pointer::new(Address::symbolic(Variable(999940)), source).with_bounds(Some(
+            SubobjectBounds::new(
+                Address::symbolic(Variable(999940)),
+                OldMachineTerm::constant(4),
+            ),
+        ));
+        let expression = SpecExpression::Cast(
+            Box::new(SpecExpression::value(ProgramValue::Pointer(pointer))),
+            target,
+        );
+        let evaluate = |disabled| {
+            let mut execution = ExecutionBudget::new();
+            let mut budget = SpecEvaluation::logical(&mut execution);
+            budget.machine_result_production_disabled = disabled;
+            evaluate_spec_expression_paths_with_bindings_in(
+                &ExecutionState::new(),
+                &expression,
+                &PureFactContext::new(),
+                &BTreeMap::new(),
+                &mut budget,
+            )
+            .unwrap()
+            .pop()
+            .unwrap()
+        };
+        let actual = evaluate(false);
+        let old = evaluate(true);
+        let ProgramValue::Pointer(expected) = old.value.into_native() else {
+            panic!()
+        };
+        assert_eq!(expected.bounds().is_some(), keeps_bounds);
+        assert!(
+            actual
+                .value
+                .shared()
+                .unwrap()
+                .pointer_payload()
+                .unwrap()
+                .same_source_payload(expected.shared())
+        );
+        assert_eq!(actual.facts, old.facts);
+        assert_eq!(actual.obligations, old.obligations);
+        assert_eq!(actual.value.into_native(), ProgramValue::Pointer(expected));
+    }
+}
+
+#[test]
+fn float_lowering_conversions_preserve_bits_roots_and_path_context() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let evaluate = |expression: &SpecExpression, disabled| {
+        let mut budget = ExecutionBudget::new();
+        let mut evaluation = SpecEvaluation::logical(&mut budget);
+        evaluation.machine_result_production_disabled = disabled;
+        evaluate_spec_expression_paths_with_bindings_in(
+            &ExecutionState::new(),
+            expression,
+            &PureFactContext::new(),
+            &BTreeMap::new(),
+            &mut evaluation,
+        )
+        .unwrap()
+        .pop()
+        .unwrap()
+    };
+    for (format, target, literals) in [
+        (
+            KernelFloatType::Float32,
+            ProgramType::Float64,
+            vec![0, 0x8000_0000, 0x7fc0_1234, 0x7f80_0000, 1, 0x3f80_0000],
+        ),
+        (
+            KernelFloatType::Float64,
+            ProgramType::Float32,
+            vec![
+                0,
+                0x8000_0000_0000_0000,
+                0x7ff8_0000_0000_1234,
+                0x7ff0_0000_0000_0000,
+                1,
+                0x3ff0_0000_0000_0000,
+            ],
+        ),
+    ] {
+        let literal = |bits| match format {
+            KernelFloatType::Float32 => OldMachineTerm::constant(bits as u32),
+            KernelFloatType::Float64 => OldMachineTerm::uint64_constant(bits),
+        };
+        let mut values = literals.into_iter().map(literal).collect::<Vec<_>>();
+        values.push(OldMachineTerm::var(Variable(999970)));
+        values.push(format.written_negate(&literal(0)));
+        values.push(match format {
+            KernelFloatType::Float32 => crate::kernel::KernelFloatType::Float32.written_binary(
+                FloatBinaryOperator::Add,
+                [&literal(0x3f80_0000), &literal(0x3f80_0000)],
+            ),
+            KernelFloatType::Float64 => crate::kernel::KernelFloatType::Float64.written_binary(
+                FloatBinaryOperator::Add,
+                [
+                    &literal(0x3ff0_0000_0000_0000),
+                    &literal(0x3ff0_0000_0000_0000),
+                ],
+            ),
+        });
+        for value in values {
+            let operand = SpecExpression::value(format.value(value));
+            let source = evaluate(&operand, false);
+            let expression = SpecExpression::Cast(Box::new(operand), target);
+            let exports = KernelTermExport::float_export_count();
+            let actual = evaluate(&expression, false);
+            assert_eq!(KernelTermExport::float_export_count(), exports);
+            if let KernelTermNode::FloatConvert { operand, .. } =
+                actual.value.shared().unwrap().node()
+            {
+                assert_eq!(Some(operand), source.value.shared());
+            }
+            let old = evaluate(&expression, true);
+            assert_eq!(actual.facts, old.facts);
+            assert_eq!(actual.obligations, old.obligations);
+            assert_eq!(actual.value.into_native(), old.value.into_native());
+        }
+    }
+    for format in [
+        MachineIntegerType::Int32,
+        MachineIntegerType::UInt32,
+        MachineIntegerType::Int64,
+        MachineIntegerType::UInt64,
+    ] {
+        for target in [ProgramType::Float32, ProgramType::Float64] {
+            let operand = sum(format);
+            let source = evaluate(&operand, false);
+            let expression = SpecExpression::Cast(Box::new(operand), target);
+            let exports = KernelTermExport::machine_export_count();
+            let actual = evaluate(&expression, false);
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            let KernelTermNode::FloatConvert { operand, .. } =
+                actual.value.shared().unwrap().node()
+            else {
+                panic!("retained numeric conversion")
+            };
+            assert_eq!(Some(operand), source.value.shared());
+            let old = evaluate(&expression, true);
+            assert_eq!(actual.facts, old.facts);
+            assert_eq!(actual.obligations, old.obligations);
+            assert_eq!(actual.value.into_native(), old.value.into_native());
+        }
+    }
+}
+
+#[test]
+fn mixed_call_assembly_preserves_typed_roots_without_exports() {
+    // Oracle-only normalization of the pre-existing numeric argument carrier
+    // difference. Production call assembly keeps its shared numeric handles.
+    fn native_call_value(value: SpecValue) -> ProgramValue {
+        let value = value.into_native();
+        let Some(format) = MachineIntegerType::from_program_type(value.program_type()) else {
+            return value;
+        };
+        let Some(OldMachineTerm::ClickFunctionApplication {
+            name, arguments, ..
+        }) = program_value_bitvector_term(&value)
+        else {
+            return value;
+        };
+        let arguments = arguments
+            .into_iter()
+            .map(|argument| match argument {
+                PureFunctionArgument::SharedMachine(value) => PureFunctionArgument::Value(
+                    value
+                        .ty()
+                        .value_from_term(value.value().clone())
+                        .expect("test value admits its written operand"),
+                ),
+                argument => argument,
+            })
+            .collect();
+        format
+            .value_from_term(OldMachineTerm::ClickFunctionApplication {
+                name,
+                arguments,
+                declared: crate::kernel::DeclaredResultType::int32(),
+            })
+            .expect("test value admits its written operand")
+    }
+    let _session = crate::kernel::VerificationSession::enter();
+    let algebraic_type = AlgebraicType::parameter("T".into());
+    let algebraic = AlgebraicTerm {
+        algebraic_type: algebraic_type.clone(),
+        node: AlgebraicTermNode::Variable(Variable(999960)),
+    };
+    let pointer = Pointer::new(
+        Address::symbolic(Variable(999961)),
+        ProgramType::Int32Pointer,
+    );
+    let arguments = vec![
+        SpecPureFunctionArgument::Value(sum(MachineIntegerType::UInt32)),
+        SpecPureFunctionArgument::Value(SpecExpression::value(crate::kernel::float32(
+            crate::kernel::KernelFloatType::Float32.written_binary(
+                FloatBinaryOperator::Add,
+                [
+                    &OldMachineTerm::var(Variable(999962)),
+                    &OldMachineTerm::constant(0x3f80_0000),
+                ],
+            ),
+        ))),
+        SpecPureFunctionArgument::Value(SpecExpression::value(ProgramValue::Parameter(Box::new(
+            algebraic,
+        )))),
+        SpecPureFunctionArgument::Algebraic(SpecAlgebraicExpression {
+            algebraic_type,
+            node: SpecAlgebraicExpressionNode::Variable(Variable(999963)),
+        }),
+        SpecPureFunctionArgument::Integer(SpecIntegerExpression::Term(
+            IntegerTerm::Variable(Variable(999964)).into(),
+        )),
+        SpecPureFunctionArgument::Value(SpecExpression::value(ProgramValue::from_written_bool(
+            OldMachineTerm::literal_word(MachineIntegerType::UInt8, 1),
+        ))),
+        SpecPureFunctionArgument::Value(SpecExpression::value(ProgramValue::Pointer(
+            pointer.clone(),
+        ))),
+        SpecPureFunctionArgument::Value(SpecExpression::value(int32(7))),
+        SpecPureFunctionArgument::ArrayRef {
+            point: Some(SpecPoint::Current),
+            pointer: SpecExpression::value(int32(42)),
+            element_type: ProgramType::UInt8,
+        },
+    ];
+    for result_type in [ProgramType::Bool, ProgramType::Int32, ProgramType::UInt64] {
+        let expression = SpecExpression::PureFunctionApplication {
+            name: "mixed_roots".into(),
+            arguments: arguments.clone(),
+            result_type,
+            pointer_result: None,
+            result_object_class: None,
+        };
+        // Both evaluations start from one state: an array argument names the
+        // point it reads at, and two fresh states are two points.
+        let state = ExecutionState::new();
+        let evaluate = |disabled| {
+            let mut execution = ExecutionBudget::new();
+            let mut budget = SpecEvaluation::logical(&mut execution);
+            budget.machine_result_production_disabled = disabled;
+            evaluate_spec_expression_paths_with_bindings_in(
+                &state,
+                &expression,
+                &PureFactContext::new(),
+                &BTreeMap::new(),
+                &mut budget,
+            )
+            .unwrap()
+            .pop()
+            .unwrap()
+        };
+        let floats = KernelTermExport::float_export_count();
+        let algebraics = KernelTermExport::algebraic_export_count();
+        let actual = evaluate(false);
+        assert_eq!(KernelTermExport::float_export_count(), floats);
+        assert_eq!(KernelTermExport::algebraic_export_count(), algebraics);
+        let KernelTermNode::Call { arguments, .. } = actual.value.shared().unwrap().node() else {
+            panic!("common call")
+        };
+        assert_eq!(arguments.len(), 9);
+        assert!(matches!(
+            arguments[8].written_argument(),
+            Some(PureFunctionArgument::ArrayRef {
+                point: Some(_),
+                pointer: ProgramValue::Int32(_),
+                element_type: ProgramType::UInt8,
+            })
+        ));
+        assert!(matches!(
+            arguments[1].node(),
+            KernelTermNode::FloatBinary { .. }
+        ));
+        assert!(matches!(
+            arguments[2].node(),
+            KernelTermNode::ProgramParameter { .. }
+        ));
+        assert!(matches!(arguments[3].ty(), KernelType::Algebraic(_)));
+        assert_eq!(arguments[4].ty(), &KernelType::Integer);
+        assert_eq!(arguments[5].ty(), &KernelType::Bool);
+        assert!(
+            arguments[6]
+                .pointer_payload()
+                .unwrap()
+                .same_source_payload(pointer.shared())
+        );
+        let old = evaluate(true);
+        if result_type == ProgramType::Bool {
+            let SpecValue::Native(ProgramValue::Bool(word)) = &old.value else {
+                panic!("expected a native Boolean result word");
+            };
+            let (_, root) = word
+                .cast_operand()
+                .expect("retained call in the native result");
+            assert_eq!(
+                crate::kernel::BooleanOperandView::Shared(root).call_name(),
+                Some("mixed_roots")
+            );
+        }
+        assert_eq!(actual.facts, old.facts);
+        assert_eq!(actual.obligations, old.obligations);
+        assert_eq!(
+            native_call_value(actual.value),
+            native_call_value(old.value)
+        );
+    }
+    for value in [
+        ProgramValue::Void,
+        ProgramValue::Pointer(pointer),
+        ProgramValue::from_written_bool(OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2)),
+    ] {
+        let arguments = vec![SpecCallArgument::Native(PureFunctionArgument::Value(
+            value.clone(),
+        ))];
+        let operands = SpecCallArgument::call_operands(arguments.clone());
+        assert_eq!(
+            KernelTermExport::default().argument(&operands[0]).unwrap(),
+            PureFunctionArgument::Value(value.clone())
+        );
+        assert_eq!(
+            call_arguments(arguments),
+            vec![PureFunctionArgument::Value(value)]
+        );
+    }
+}
+
+#[test]
+fn intrinsic_call_equations_keep_reflexivity_and_leave_unknown_truth_open() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let call =
+        |name: &str| KernelTerm::fixture_call(crate::kernel::KernelType::Bool, name.into(), vec![]);
+    let p = call("intrinsic_p");
+    let q = call("intrinsic_q");
+    for (right, reflexive) in [(p.clone(), true), (q.clone(), false)] {
+        let equation = KernelTerm::boolean_equal_raw([p.clone(), right]);
+        let guard = StoredConditionTerm::from_root(equation.clone()).unwrap();
+        for expected in [true, false] {
+            assert_eq!(
+                constant_spec_condition_value(&Proposition::condition_is(guard.clone(), expected)),
+                reflexive.then_some(expected)
+            );
+        }
+    }
+}
+
+#[test]
+fn nested_boolean_call_keeps_its_root_beside_an_opaque_array_reference() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let state = ExecutionState::new().begin_function_entry_memory();
+    let call = |name: &str, arguments| SpecExpression::PureFunctionApplication {
+        name: name.into(),
+        arguments,
+        result_type: ProgramType::Bool,
+        pointer_result: None,
+        result_object_class: None,
+    };
+    let inner = call(
+        "inner_array_guard",
+        vec![SpecPureFunctionArgument::Value(sum(
+            MachineIntegerType::UInt32,
+        ))],
+    );
+    let variable = Variable(999968);
+    let pointer = crate::kernel::int32(OldMachineTerm::var(variable));
+    let outer = |pointer: ProgramValue| {
+        call(
+            "outer_array_guard",
+            vec![
+                SpecPureFunctionArgument::Value(inner.clone()),
+                SpecPureFunctionArgument::ArrayRef {
+                    point: Some(SpecPoint::Current),
+                    pointer: SpecExpression::value(pointer),
+                    element_type: ProgramType::UInt8,
+                },
+            ],
+        )
+    };
+    let evaluate = |expression: &SpecExpression| {
+        let mut execution = ExecutionBudget::new();
+        let path = evaluate_spec_expression_paths_with_bindings_in(
+            &state,
+            expression,
+            &PureFactContext::new(),
+            &BTreeMap::new(),
+            &mut SpecEvaluation::logical(&mut execution),
+        )
+        .unwrap()
+        .pop()
+        .unwrap();
+        path.value.shared().unwrap().clone()
+    };
+    let inner_root = evaluate(&inner);
+    let outer_root = evaluate(&outer(pointer.clone()));
+    let check = |root: &KernelTerm, expected_pointer| {
+        let KernelTermNode::Call { arguments, .. } = root.node() else {
+            panic!("expected the outer Boolean call");
+        };
+        assert_eq!(arguments[0].id(), inner_root.id());
+
+        assert_eq!(
+            arguments[1].written_argument(),
+            Some(&PureFunctionArgument::ArrayRef {
+                point: Some(state.program_point()),
+                pointer: expected_pointer,
+                element_type: ProgramType::UInt8,
+            })
+        );
+    };
+    check(&outer_root, pointer);
+    let guard = StoredConditionTerm::from_root(outer_root.clone()).unwrap();
+    assert_eq!(spec_if_comparison_retention(&guard, false), (false, false));
+    assert_eq!(
+        constant_spec_condition_value(&Proposition::condition_is(guard, true)),
+        None
+    );
+
+    let rewritten = crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
+        &outer_root,
+        variable,
+        &OldMachineTerm::constant(7),
+    )
+    .unwrap();
+    check(&rewritten, int32(7));
+
+    let typed = |address| ProgramValue::typed_pointer(address, ProgramType::UInt8Pointer);
+    let array_call = evaluate(&outer(typed(Address::symbolic(variable))));
+    let replacement = Address::symbolic(Variable(999969));
+    let mapped = crate::kernel::reasoning::substitute_pointer_variable_in_common_condition(
+        &array_call,
+        variable,
+        &replacement,
+    )
+    .unwrap();
+    let array = |call: &KernelTerm| {
+        let KernelTermNode::Call { arguments, .. } = call.node() else {
+            panic!("expected Boolean call");
+        };
+        assert_eq!(arguments[0].id(), inner_root.id());
+
+        KernelTermExport::default().argument(&arguments[1]).unwrap()
+    };
+    let PureFunctionArgument::ArrayRef { point, .. } = array(&array_call) else {
+        panic!("expected array reference");
+    };
+    assert_eq!(
+        array(&mapped),
+        PureFunctionArgument::ArrayRef {
+            point,
+            pointer: typed(replacement),
+            element_type: ProgramType::UInt8,
+        }
+    );
+}
+
+#[test]
+fn spec_if_retention_keeps_raw_machine_guards_cold_at_each_width() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let variable = OldMachineTerm::var(Variable(992185));
+    let uint8 = |bits| {
+        OldMachineTerm::machine_constant(crate::kernel::MachineIntegerConstant::from_term_bits(
+            MachineIntegerType::UInt8.format(),
+            bits,
+        ))
+    };
+    for (format, left, right, logical, checked) in [
+        (
+            MachineIntegerType::Int32,
+            OldMachineTerm::constant(1),
+            OldMachineTerm::constant(2),
+            (true, true),
+            (false, true),
+        ),
+        (
+            MachineIntegerType::Int64,
+            OldMachineTerm::int64_constant(1),
+            OldMachineTerm::uint64_constant(2),
+            (true, false),
+            (true, false),
+        ),
+        (
+            MachineIntegerType::UInt32,
+            variable.clone(),
+            variable.clone(),
+            (true, false),
+            (true, false),
+        ),
+        // Closed literals are retained below a word too: checking, not
+        // lowering, decides them. Other narrow guards are not retained.
+        (
+            MachineIntegerType::Int16,
+            variable.clone(),
+            variable.clone(),
+            (false, false),
+            (false, false),
+        ),
+        (
+            MachineIntegerType::UInt8,
+            uint8(0),
+            uint8(0),
+            (true, false),
+            (true, false),
+        ),
+        (
+            MachineIntegerType::UInt8,
+            variable,
+            uint8(0),
+            (false, false),
+            (false, false),
+        ),
+    ] {
+        let guard = StoredConditionTerm::from_written_machine_comparison(
+            format,
+            crate::kernel::CompareRelation::Equal,
+            [&left, &right],
+        );
+        assert_eq!(spec_if_comparison_retention(&guard, false), logical);
+        assert_eq!(spec_if_comparison_retention(&guard, true), checked);
+    }
+}

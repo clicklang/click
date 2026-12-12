@@ -1,4 +1,4 @@
-# Float-cast branch prerequisites retain source names and decimal bounds
+# Float-cast branch prerequisites retain source names and exact bounds
 
 ```c filename=branch_float_cast.c
 int32 positive(double d) {
@@ -13,16 +13,15 @@ int32 positive(double d) {
 verifying "branch_float_cast.c";
 
 int32 positive(double d) {
-    requires isfinite(d);
-    requires d >= -2147483648;
+    requires d >= float64_from_bits(0xc1e0000000000000u64);
     ensures result >= 0;
 } by {
-    branch { step(); simp(); } else {}
+    branch { true => { step(); close(); } false => {} }
     step();
-    simp();
+    close();
 }
 ```
 
 ```expect
-fail: `d < 2147483648i64`
+fail: `d < float64_from_bits(0x41e0000000000000u64)`
 ```

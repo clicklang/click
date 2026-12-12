@@ -4,39 +4,55 @@ use num_bigint::BigInt;
 const LEFT: Variable = Variable(155_001);
 const RIGHT: Variable = Variable(155_002);
 
-fn operation(a: CExpression, b: CExpression, remainder: bool) -> CExpression {
+fn operation(a: ProgramExpression, b: ProgramExpression, remainder: bool) -> ProgramExpression {
     if remainder {
-        c_remainder(a, b)
+        crate::kernel::program_expression::remainder(a, b)
     } else {
-        c_divide(a, b)
+        crate::kernel::program_expression::divide(a, b)
     }
 }
 
-fn evaluated(expression: CExpression) -> CExpressionOutcome {
-    let theorem = prove_c_expression_evaluation(CState::new(), expression).unwrap();
-    let Proposition::CExpressionEvaluates { outcome, .. } = theorem.proposition() else {
+fn evaluated(expression: ProgramExpression) -> ExpressionOutcome {
+    let theorem = prove_program_expression_evaluation(ExecutionState::new(), expression).unwrap();
+    let Proposition::ProgramExpressionEvaluates { outcome, .. } = theorem.proposition() else {
         unreachable!()
     };
-    outcome.clone()
+    let native_outcome = outcome.old_form();
+    let outcome = &native_outcome;
+    outcome.clone().map_value(Into::into)
 }
 
-fn value(ty: MachineIntegerType, variable: Variable) -> CValue {
+fn value(ty: MachineIntegerType, variable: Variable) -> ProgramValue {
     match ty {
-        MachineIntegerType::Int128 => CValue::Int128(Bitvector32Term::Variable(variable)),
-        MachineIntegerType::UInt128 => CValue::UInt128(Bitvector32Term::Variable(variable)),
+        MachineIntegerType::Int128 => {
+            crate::kernel::MachineIntegerType::Int128.symbolic_value(variable)
+        }
+        MachineIntegerType::UInt128 => {
+            crate::kernel::MachineIntegerType::UInt128.symbolic_value(variable)
+        }
         _ => unreachable!(),
     }
 }
 
-fn guards(ty: MachineIntegerType) -> (ConditionTerm, ConditionTerm, ConditionTerm, Proposition) {
-    let a = IntegerTerm::from_machine(ty, Bitvector32Term::Variable(LEFT)).unwrap();
-    let b = IntegerTerm::from_machine(ty, Bitvector32Term::Variable(RIGHT)).unwrap();
-    let zero = ConditionTerm::integer_equal(b.clone(), IntegerTerm::constant_i64(0));
-    let min = ConditionTerm::integer_equal(a, IntegerTerm::constant(i128::MIN.into()));
-    let minus_one = ConditionTerm::integer_equal(b, IntegerTerm::constant_i64(-1));
+fn guards(
+    ty: MachineIntegerType,
+) -> (
+    StoredConditionTerm,
+    StoredConditionTerm,
+    StoredConditionTerm,
+    Proposition,
+) {
+    let a = IntegerTerm::from_machine(ty, OldMachineTerm::var(LEFT)).unwrap();
+    let b = IntegerTerm::from_machine(ty, OldMachineTerm::var(RIGHT)).unwrap();
+    let zero = crate::kernel::IntegerComparisonOperator::Equal
+        .condition(b.clone(), IntegerTerm::constant_i64(0));
+    let min = crate::kernel::IntegerComparisonOperator::Equal
+        .condition(a, IntegerTerm::constant(i128::MIN.into()));
+    let minus_one =
+        crate::kernel::IntegerComparisonOperator::Equal.condition(b, IntegerTerm::constant_i64(-1));
     let safe = Proposition::Or(
-        Box::new(Proposition::ConditionIs(min.clone(), false)),
-        Box::new(Proposition::ConditionIs(minus_one.clone(), false)),
+        Box::new(Proposition::condition_is(min.clone(), false)),
+        Box::new(Proposition::condition_is(minus_one.clone(), false)),
     );
     (zero, min, minus_one, safe)
 }
@@ -45,9 +61,9 @@ fn paths(
     ty: MachineIntegerType,
     remainder: bool,
     assumptions: &PureFactContext,
-) -> Vec<CExpressionPath> {
+) -> Vec<ExpressionPath> {
     if remainder {
-        crate::kernel::eval::apply_c_remainder(
+        crate::kernel::eval::apply_program_remainder(
             value(ty, LEFT),
             value(ty, RIGHT),
             vec![].into(),
@@ -55,7 +71,7 @@ fn paths(
             assumptions,
         )
     } else {
-        crate::kernel::eval::apply_c_divide(
+        crate::kernel::eval::apply_program_divide(
             value(ty, LEFT),
             value(ty, RIGHT),
             vec![].into(),
@@ -85,21 +101,21 @@ fn wide_division_signed_constants_match_exact_oracle_and_native_failures() {
         for b in samples {
             for remainder in [false, true] {
                 let outcome = evaluated(operation(
-                    c_int128_literal(a),
-                    c_int128_literal(b),
+                    crate::kernel::program_expression::int128_literal(a),
+                    crate::kernel::program_expression::int128_literal(b),
                     remainder,
                 ));
                 let bad = if b == 0 {
-                    Some(CUndefinedBehavior::DivisionByZero)
+                    Some(UndefinedBehavior::DivisionByZero)
                 } else if a == i128::MIN && b == -1 {
-                    Some(CUndefinedBehavior::SignedOverflow)
+                    Some(UndefinedBehavior::SignedOverflow)
                 } else {
                     None
                 };
                 if let Some(bad) = bad {
                     assert_eq!(
                         outcome,
-                        CExpressionOutcome::UndefinedBehavior(bad),
+                        ExpressionOutcome::UndefinedBehavior(bad),
                         "{a}, {b}, {remainder}"
                     );
                 } else {
@@ -108,10 +124,10 @@ fn wide_division_signed_constants_match_exact_oracle_and_native_failures() {
                     } else {
                         BigInt::from(a) / BigInt::from(b)
                     };
-                    let CExpressionOutcome::Value(value) = outcome else {
+                    let ExpressionOutcome::Value(value) = outcome else {
                         panic!("{outcome:?}")
                     };
-                    assert_eq!(value.c_type(), CType::Int128);
+                    assert_eq!(value.program_type(), ProgramType::Int128);
                     assert_eq!(
                         MachineIntegerType::Int128
                             .constant_from_value(&value)
@@ -131,20 +147,20 @@ fn wide_division_unsigned_preserves_high_bits_and_format() {
         for b in [0, 1, 3, 1u128 << 64, (1u128 << 127) + 1, u128::MAX] {
             for remainder in [false, true] {
                 let outcome = evaluated(operation(
-                    c_uint128_literal(a),
-                    c_uint128_literal(b),
+                    crate::kernel::program_expression::uint128_literal(a),
+                    crate::kernel::program_expression::uint128_literal(b),
                     remainder,
                 ));
                 if b == 0 {
                     assert_eq!(
                         outcome,
-                        CExpressionOutcome::UndefinedBehavior(CUndefinedBehavior::DivisionByZero)
+                        ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::DivisionByZero)
                     );
                 } else {
-                    let CExpressionOutcome::Value(value) = outcome else {
+                    let ExpressionOutcome::Value(value) = outcome else {
                         panic!("{outcome:?}")
                     };
-                    assert_eq!(value.c_type(), CType::UInt128);
+                    assert_eq!(value.program_type(), ProgramType::UInt128);
                     assert_eq!(
                         MachineIntegerType::UInt128
                             .constant_from_value(&value)
@@ -174,42 +190,33 @@ fn wide_division_symbolic_paths_keep_native_guards_and_certified_observation() {
             );
             let normal = output
                 .iter()
-                .find(|p| matches!(p.outcome, CExpressionOutcome::Value(_)))
+                .find(|p| matches!(p.outcome, ExpressionOutcome::Value(_)))
                 .unwrap();
             assert!(
                 normal
                     .facts
                     .iter()
-                    .any(|f| f.proposition() == &Proposition::ConditionIs(zero.clone(), false))
+                    .any(|f| f.proposition() == &Proposition::condition_is(zero.clone(), false))
             );
             if ty == MachineIntegerType::Int128 {
                 assert!(normal.facts.iter().any(|f| f.proposition() == &safe));
             }
-            let CExpressionOutcome::Value(ref value) = normal.outcome else {
+            let ExpressionOutcome::Value(ref value) = normal.outcome else {
                 unreachable!()
             };
-            let term = match value {
-                CValue::Int128(t) | CValue::UInt128(t) => t,
-                _ => unreachable!(),
-            };
-            let Bitvector32Term::IntegerToMachine {
-                value: result,
-                destination,
-            } = term
-            else {
-                unreachable!()
-            };
-            assert_eq!(*destination, ty);
+            let (format, operand) = value.written_integer_operand().unwrap();
+            let (destination, result) = operand.integer_conversion().unwrap();
+            assert_eq!(format, ty);
+            assert_eq!(destination, ty);
+            let result = SharedIntegerTerm::from_root(result.clone());
             assert!(matches!(
                 (remainder, result.as_ref()),
                 (false, IntegerTerm::TruncatingQuotient(_, _))
                     | (true, IntegerTerm::TruncatingRemainder(_, _))
             ));
-            let equation = Proposition::ConditionIs(
-                ConditionTerm::integer_equal(
-                    IntegerTerm::from_machine(ty, term.clone()).unwrap(),
-                    result.as_ref().clone(),
-                ),
+            let equation = Proposition::condition_is(
+                crate::kernel::IntegerComparisonOperator::Equal
+                    .condition(operand.observe(ty).unwrap(), result.as_ref().clone()),
                 true,
             );
             assert!(
@@ -221,7 +228,7 @@ fn wide_division_symbolic_paths_keep_native_guards_and_certified_observation() {
             assert!(
                 output
                     .iter()
-                    .filter(|p| !matches!(p.outcome, CExpressionOutcome::Value(_)))
+                    .filter(|p| !matches!(p.outcome, ExpressionOutcome::Value(_)))
                     .all(|p| !p.facts.iter().any(|f| f.is_certified()))
             );
         }
@@ -234,7 +241,7 @@ fn wide_division_each_missing_guard_retains_its_undefined_path() {
     let (zero, min, minus_one, safe) = guards(ty);
     for remainder in [false, true] {
         let none = PureFactContext::new();
-        let nonzero = none.clone().assume_condition(zero.clone(), false);
+        let nonzero = none.clone().assume_condition_field(zero.clone(), false);
         let safe_only = none.clone().assume_proposition(safe.clone());
         let both = nonzero.clone().assume_proposition(safe.clone());
         assert_eq!(paths(ty, remainder, &none).len(), 3);
@@ -242,23 +249,23 @@ fn wide_division_each_missing_guard_retains_its_undefined_path() {
         assert_eq!(paths(ty, remainder, &safe_only).len(), 2);
         let normal = paths(ty, remainder, &both);
         assert_eq!(normal.len(), 1);
-        assert!(matches!(normal[0].outcome, CExpressionOutcome::Value(_)));
+        assert!(matches!(normal[0].outcome, ExpressionOutcome::Value(_)));
         for condition in [min.clone(), minus_one.clone()] {
-            let sufficient = nonzero.clone().assume_condition(condition, false);
+            let sufficient = nonzero.clone().assume_condition_field(condition, false);
             assert_eq!(paths(ty, remainder, &sufficient).len(), 1);
         }
         let overflow = nonzero
             .clone()
-            .assume_condition(min.clone(), true)
-            .assume_condition(minus_one.clone(), true);
+            .assume_condition_field(min.clone(), true)
+            .assume_condition_field(minus_one.clone(), true);
         assert_eq!(
             paths(ty, remainder, &overflow)[0].outcome,
-            CExpressionOutcome::UndefinedBehavior(CUndefinedBehavior::SignedOverflow)
+            ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::SignedOverflow)
         );
-        let zero_context = none.clone().assume_condition(zero.clone(), true);
+        let zero_context = none.clone().assume_condition_field(zero.clone(), true);
         assert_eq!(
             paths(ty, remainder, &zero_context)[0].outcome,
-            CExpressionOutcome::UndefinedBehavior(CUndefinedBehavior::DivisionByZero)
+            ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::DivisionByZero)
         );
     }
 }
@@ -267,32 +274,32 @@ fn wide_division_each_missing_guard_retains_its_undefined_path() {
 fn wide_division_minimum_dividend_still_checks_minus_one_for_remainder() {
     for remainder in [false, true] {
         let expression = operation(
-            c_int128_literal(i128::MIN),
-            CExpression::Value(value(MachineIntegerType::Int128, RIGHT)),
+            crate::kernel::program_expression::int128_literal(i128::MIN),
+            ProgramExpression::value(value(MachineIntegerType::Int128, RIGHT)),
             remainder,
         );
         let (zero, _, minus_one, _) = guards(MachineIntegerType::Int128);
-        let assumptions = PureFactContext::new().assume_condition(zero, false);
-        let output = evaluate_c_expression_paths(
-            &CState::new(),
+        let assumptions = PureFactContext::new().assume_condition_field(zero, false);
+        let output = evaluate_program_expression_paths(
+            &ExecutionState::new(),
             &expression,
             &assumptions,
-            &mut ExecutionBudget::for_c_expression(&expression),
+            &mut ExecutionBudget::for_program_expression(&expression),
         )
         .unwrap();
         assert_eq!(output.len(), 2);
         let normal = output
             .iter()
-            .find(|p| matches!(p.outcome, CExpressionOutcome::Value(_)))
+            .find(|p| matches!(p.outcome, ExpressionOutcome::Value(_)))
             .unwrap();
         assert!(
             normal
                 .facts
                 .iter()
-                .any(|f| f.proposition() == &Proposition::ConditionIs(minus_one.clone(), false))
+                .any(|f| f.proposition() == &Proposition::condition_is(minus_one.clone(), false))
         );
         assert!(output.iter().any(|p| p.outcome
-            == CExpressionOutcome::UndefinedBehavior(CUndefinedBehavior::SignedOverflow)));
+            == ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::SignedOverflow)));
     }
 }
 
@@ -300,23 +307,38 @@ fn wide_division_minimum_dividend_still_checks_minus_one_for_remainder() {
 fn wide_division_promotions_are_explicit_and_operand_definedness_is_preserved() {
     for remainder in [false, true] {
         for pair in [
-            (c_int128_literal(7), c_uint128_literal(3)),
-            (c_int128_literal(7), c_int32_literal(3)),
-            (c_int64_literal(7), c_uint128_literal(3)),
-            (c_uint128_literal(7), c_void_value()),
+            (
+                crate::kernel::program_expression::int128_literal(7),
+                crate::kernel::program_expression::uint128_literal(3),
+            ),
+            (
+                crate::kernel::program_expression::int128_literal(7),
+                crate::kernel::program_expression::int32_literal(3),
+            ),
+            (
+                crate::kernel::program_expression::int64_literal(7),
+                crate::kernel::program_expression::uint128_literal(3),
+            ),
+            (
+                crate::kernel::program_expression::uint128_literal(7),
+                program_void_value(),
+            ),
         ] {
             assert_eq!(
                 evaluated(operation(pair.0, pair.1, remainder)),
-                CExpressionOutcome::RuntimeError(CRuntimeError::TypeMismatch)
+                ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch)
             );
         }
         assert_eq!(
             evaluated(operation(
-                c_int128_literal(-7),
-                c_cast(c_int32_literal(3), CType::Int128),
+                crate::kernel::program_expression::int128_literal(-7),
+                crate::kernel::program_expression::cast(
+                    crate::kernel::program_expression::int32_literal(3),
+                    ProgramType::Int128
+                ),
                 remainder
             )),
-            CExpressionOutcome::Value(
+            ExpressionOutcome::Value(
                 MachineIntegerType::Int128
                     .constant_value(
                         MachineIntegerConstant::from_signed(
@@ -330,14 +352,17 @@ fn wide_division_promotions_are_explicit_and_operand_definedness_is_preserved() 
         );
         assert_eq!(
             evaluated(operation(
-                c_cast(
-                    c_divide(c_int64_literal(1), c_int64_literal(0)),
-                    CType::Int128
+                crate::kernel::program_expression::cast(
+                    crate::kernel::program_expression::divide(
+                        crate::kernel::program_expression::int64_literal(1),
+                        crate::kernel::program_expression::int64_literal(0)
+                    ),
+                    ProgramType::Int128
                 ),
-                c_int128_literal(1),
+                crate::kernel::program_expression::int128_literal(1),
                 remainder
             )),
-            CExpressionOutcome::UndefinedBehavior(CUndefinedBehavior::DivisionByZero)
+            ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::DivisionByZero)
         );
     }
 }
@@ -347,11 +372,11 @@ fn wide_division_unknown_guards_cannot_produce_an_unconditional_theorem() {
     for ty in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
         for remainder in [false, true] {
             assert!(
-                prove_c_expression_evaluation(
-                    CState::new(),
+                prove_program_expression_evaluation(
+                    ExecutionState::new(),
                     operation(
-                        CExpression::Value(value(ty, LEFT)),
-                        CExpression::Value(value(ty, RIGHT)),
+                        ProgramExpression::value(value(ty, LEFT)),
+                        ProgramExpression::value(value(ty, RIGHT)),
                         remainder
                     )
                 )
@@ -361,17 +386,20 @@ fn wide_division_unknown_guards_cannot_produce_an_unconditional_theorem() {
     }
 }
 
-fn inequality_guards(ty: MachineIntegerType) -> (ConditionTerm, Proposition) {
-    let a = IntegerTerm::from_machine(ty, Bitvector32Term::Variable(LEFT)).unwrap();
-    let b = IntegerTerm::from_machine(ty, Bitvector32Term::Variable(RIGHT)).unwrap();
-    let nonzero = ConditionTerm::integer_not_equal(b.clone(), IntegerTerm::constant_i64(0));
+fn inequality_guards(ty: MachineIntegerType) -> (StoredConditionTerm, Proposition) {
+    let a = IntegerTerm::from_machine(ty, OldMachineTerm::var(LEFT)).unwrap();
+    let b = IntegerTerm::from_machine(ty, OldMachineTerm::var(RIGHT)).unwrap();
+    let nonzero = crate::kernel::IntegerComparisonOperator::NotEqual
+        .condition(b.clone(), IntegerTerm::constant_i64(0));
     let safe = Proposition::Or(
-        Box::new(Proposition::ConditionIs(
-            ConditionTerm::integer_not_equal(a, IntegerTerm::constant(i128::MIN.into())),
+        Box::new(Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::NotEqual
+                .condition(a, IntegerTerm::constant(i128::MIN.into())),
             true,
         )),
-        Box::new(Proposition::ConditionIs(
-            ConditionTerm::integer_not_equal(b, IntegerTerm::constant_i64(-1)),
+        Box::new(Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::NotEqual
+                .condition(b, IntegerTerm::constant_i64(-1)),
             true,
         )),
     );
@@ -383,21 +411,21 @@ fn wide_division_accepts_inequality_guards_without_erasing_native_failures() {
     for ty in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
         for remainder in [false, true] {
             let (nonzero, safe) = inequality_guards(ty);
-            let zero = PureFactContext::new().assume_condition(nonzero.clone(), false);
+            let zero = PureFactContext::new().assume_condition_field(nonzero.clone(), false);
             let output = paths(ty, remainder, &zero);
             assert_eq!(output.len(), 1);
             assert_eq!(
                 output[0].outcome,
-                CExpressionOutcome::UndefinedBehavior(CUndefinedBehavior::DivisionByZero)
+                ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::DivisionByZero)
             );
-            let context = PureFactContext::new().assume_condition(nonzero, true);
+            let context = PureFactContext::new().assume_condition_field(nonzero, true);
             if ty == MachineIntegerType::Int128 {
                 assert!(
                     paths(ty, remainder, &context)
                         .iter()
                         .any(|path| path.outcome
-                            == CExpressionOutcome::UndefinedBehavior(
-                                CUndefinedBehavior::SignedOverflow
+                            == ExpressionOutcome::UndefinedBehavior(
+                                UndefinedBehavior::SignedOverflow
                             ))
                 );
                 let Proposition::Or(a, b) = safe.clone() else {
@@ -406,17 +434,17 @@ fn wide_division_accepts_inequality_guards_without_erasing_native_failures() {
                 for guard in [safe, *a.clone(), *b.clone()] {
                     let output = paths(ty, remainder, &context.clone().assume_proposition(guard));
                     assert_eq!(output.len(), 1);
-                    assert!(matches!(output[0].outcome, CExpressionOutcome::Value(_)));
+                    assert!(matches!(output[0].outcome, ExpressionOutcome::Value(_)));
                 }
                 let context = [*a, *b].into_iter().fold(context, |context, guard| {
                     let Proposition::ConditionIs(condition, _) = guard else {
                         unreachable!()
                     };
-                    context.assume_condition(condition, false)
+                    context.assume_condition_field(condition.clone(), false)
                 });
                 assert_eq!(
                     paths(ty, remainder, &context)[0].outcome,
-                    CExpressionOutcome::UndefinedBehavior(CUndefinedBehavior::SignedOverflow)
+                    ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::SignedOverflow)
                 );
             } else {
                 assert_eq!(paths(ty, remainder, &context).len(), 1);
@@ -433,12 +461,12 @@ fn wide_division_full_disjunction_survives_known_endpoint_simplification() {
         for safe in [equality_safe, inequality_safe] {
             for known in [min.clone(), minus_one.clone()] {
                 let context = PureFactContext::new()
-                    .assume_condition(zero.clone(), false)
-                    .assume_condition(known, true)
+                    .assume_condition_field(zero.clone(), false)
+                    .assume_condition_field(known, true)
                     .assume_proposition(safe.clone());
                 let output = paths(MachineIntegerType::Int128, remainder, &context);
                 assert_eq!(output.len(), 1);
-                assert!(matches!(output[0].outcome, CExpressionOutcome::Value(_)));
+                assert!(matches!(output[0].outcome, ExpressionOutcome::Value(_)));
             }
         }
     }
@@ -449,35 +477,39 @@ fn wide_division_checked_function_artifacts_recheck_exactly() {
     for ty in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
         for remainder in [false, true] {
             let (zero, _, _, safe) = guards(ty);
-            let mut assumptions = PureFactContext::new().assume_condition(zero, false);
+            let mut assumptions = PureFactContext::new().assume_condition_field(zero, false);
             if ty == MachineIntegerType::Int128 {
                 assumptions = assumptions.assume_proposition(safe);
             }
             let cty = if ty == MachineIntegerType::Int128 {
-                CType::Int128
+                ProgramType::Int128
             } else {
-                CType::UInt128
+                ProgramType::UInt128
             };
-            let function = c_function(
+            let function = program_function(
                 cty,
                 "wide_division",
-                vec![c_parameter("a", cty), c_parameter("b", cty)],
-                c_return(operation(c_variable("a"), c_variable("b"), remainder)),
+                vec![program_parameter("a", cty), program_parameter("b", cty)],
+                program_return(operation(
+                    crate::kernel::program_expression::variable("a"),
+                    crate::kernel::program_expression::variable("b"),
+                    remainder,
+                )),
             );
-            let state = CState::new().with_local("caller", int32(77));
+            let state = ExecutionState::new().with_local("caller", int32(77));
             let arguments = vec![
-                CExpression::Value(value(ty, LEFT)),
-                CExpression::Value(value(ty, RIGHT)),
+                ProgramExpression::value(value(ty, LEFT)),
+                ProgramExpression::value(value(ty, RIGHT)),
             ];
             let check = || {
-                prove_checked_c_function_execution_with_environment(
+                prove_checked_program_function_execution_with_environment(
                     state.clone(),
                     function.clone(),
                     arguments.clone(),
                     assumptions.clone(),
-                    CExecutionEnvironment::new(),
-                    CExecutionSemantics::EXECUTE_BODIES,
-                    CFunctionContractExecutionMode::VerifyLoops,
+                    ExecutionEnvironment::new(),
+                    ExecutionSemantics::APPLY_CALL_RULES_AND_VERIFY_LOOPS,
+                    FunctionContractExecutionMode::VerifyLoops,
                 )
             };
             let first = check();
@@ -492,45 +524,47 @@ fn wide_division_checked_function_artifacts_recheck_exactly() {
             );
             // The same function without the guard assumptions retains its UB
             // paths, so its artifact cannot agree with the checked safe one.
-            let unsafe_entry = prove_checked_c_function_execution_with_environment(
+            let unsafe_entry = prove_checked_program_function_execution_with_environment(
                 state,
                 function,
                 arguments,
                 PureFactContext::new(),
-                CExecutionEnvironment::new(),
-                CExecutionSemantics::EXECUTE_BODIES,
-                CFunctionContractExecutionMode::VerifyLoops,
+                ExecutionEnvironment::new(),
+                ExecutionSemantics::APPLY_CALL_RULES_AND_VERIFY_LOOPS,
+                FunctionContractExecutionMode::VerifyLoops,
             );
             assert!(first.agrees_with(&unsafe_entry).is_err());
         }
     }
 }
 
-fn promoted_division_expression(ty: MachineIntegerType, remainder: bool) -> CExpression {
-    let divisor = CExpression::Cast {
-        expression: Box::new(CExpression::Value(ty.symbolic_value(RIGHT))),
-        target_type: CType::Int128,
-        integer_mode: CIntegerCastMode::CConversion,
+fn promoted_division_expression(ty: MachineIntegerType, remainder: bool) -> ProgramExpression {
+    let divisor = ProgramExpression::Cast {
+        expression: Box::new(ProgramExpression::value(ty.symbolic_value(RIGHT))),
+        target_type: ProgramType::Int128,
+        integer_mode: IntegerCastMode::CConversion,
         pointee_struct: None,
+        pointee_struct_size: None,
         pointee_volatile: false,
         pointee_constant: false,
         explicit_qualification: false,
     };
     operation(
-        CExpression::Value(value(MachineIntegerType::Int128, LEFT)),
+        ProgramExpression::value(value(MachineIntegerType::Int128, LEFT)),
         divisor,
         remainder,
     )
 }
 
-fn native_divisor_equal(ty: MachineIntegerType, constant: i64) -> ConditionTerm {
-    let divisor = Bitvector32Term::Variable(RIGHT);
+fn native_divisor_equal(ty: MachineIntegerType, constant: i64) -> StoredConditionTerm {
+    let divisor = OldMachineTerm::var(RIGHT);
     match ty {
-        MachineIntegerType::Int32 => {
-            ConditionTerm::equal(divisor, Bitvector32Term::Constant(constant as i32 as u32))
-        }
+        MachineIntegerType::Int32 => StoredConditionTerm::int32_equal(
+            divisor,
+            OldMachineTerm::constant(constant as i32 as u32),
+        ),
         MachineIntegerType::Int64 => {
-            ConditionTerm::int64_equal(divisor, Bitvector32Term::Int64Constant(constant))
+            StoredConditionTerm::int64_equal(divisor, OldMachineTerm::int64_constant(constant))
         }
         _ => unreachable!(),
     }
@@ -538,14 +572,14 @@ fn native_divisor_equal(ty: MachineIntegerType, constant: i64) -> ConditionTerm 
 
 fn promoted_division_safe_guard(ty: MachineIntegerType) -> Proposition {
     let dividend =
-        IntegerTerm::from_machine(MachineIntegerType::Int128, Bitvector32Term::Variable(LEFT))
-            .unwrap();
+        IntegerTerm::from_machine(MachineIntegerType::Int128, OldMachineTerm::var(LEFT)).unwrap();
     Proposition::Or(
-        Box::new(Proposition::ConditionIs(
-            ConditionTerm::integer_not_equal(dividend, IntegerTerm::constant(i128::MIN.into())),
+        Box::new(Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::NotEqual
+                .condition(dividend, IntegerTerm::constant(i128::MIN.into())),
             true,
         )),
-        Box::new(Proposition::ConditionIs(
+        Box::new(Proposition::condition_is(
             native_divisor_equal(ty, -1),
             false,
         )),
@@ -558,52 +592,51 @@ fn wide_promoted_divisors_keep_native_guards_and_overflow_disjunctions() {
         for remainder in [false, true] {
             let expression = promoted_division_expression(ty, remainder);
             let evaluate = |context: &PureFactContext| {
-                evaluate_c_expression_paths(
-                    &CState::new(),
+                evaluate_program_expression_paths(
+                    &ExecutionState::new(),
                     &expression,
                     context,
-                    &mut ExecutionBudget::for_c_expression(&expression),
+                    &mut ExecutionBudget::for_program_expression(&expression),
                 )
                 .unwrap()
             };
             let base = PureFactContext::new().defer_non_exact_condition_reasoning();
             let nonzero = base
                 .clone()
-                .assume_condition(native_divisor_equal(ty, 0), false);
+                .assume_condition_field(native_divisor_equal(ty, 0), false);
             let safe = nonzero
                 .clone()
                 .assume_proposition(promoted_division_safe_guard(ty));
             let output = evaluate(&safe);
             assert_eq!(output.len(), 1);
-            assert!(matches!(output[0].outcome, CExpressionOutcome::Value(_)));
+            assert!(matches!(output[0].outcome, ExpressionOutcome::Value(_)));
 
             assert!(evaluate(&base).iter().any(|path| path.outcome
-                == CExpressionOutcome::UndefinedBehavior(CUndefinedBehavior::DivisionByZero)));
+                == ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::DivisionByZero)));
             assert!(evaluate(&nonzero).iter().any(|path| path.outcome
-                == CExpressionOutcome::UndefinedBehavior(CUndefinedBehavior::SignedOverflow)));
-            let zero = base.assume_condition(native_divisor_equal(ty, 0), true);
+                == ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::SignedOverflow)));
+            let zero = base.assume_condition_field(native_divisor_equal(ty, 0), true);
             let output = evaluate(&zero);
             assert_eq!(output.len(), 1);
             assert_eq!(
                 output[0].outcome,
-                CExpressionOutcome::UndefinedBehavior(CUndefinedBehavior::DivisionByZero)
+                ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::DivisionByZero)
             );
-            let dividend = IntegerTerm::from_machine(
-                MachineIntegerType::Int128,
-                Bitvector32Term::Variable(LEFT),
-            )
-            .unwrap();
+            let dividend =
+                IntegerTerm::from_machine(MachineIntegerType::Int128, OldMachineTerm::var(LEFT))
+                    .unwrap();
             let overflow = nonzero
-                .assume_condition(native_divisor_equal(ty, -1), true)
-                .assume_condition(
-                    ConditionTerm::integer_equal(dividend, IntegerTerm::constant(i128::MIN.into())),
+                .assume_condition_field(native_divisor_equal(ty, -1), true)
+                .assume_condition_field(
+                    crate::kernel::IntegerComparisonOperator::Equal
+                        .condition(dividend, IntegerTerm::constant(i128::MIN.into())),
                     true,
                 );
             let output = evaluate(&overflow);
             assert_eq!(output.len(), 1);
             assert_eq!(
                 output[0].outcome,
-                CExpressionOutcome::UndefinedBehavior(CUndefinedBehavior::SignedOverflow)
+                ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::SignedOverflow)
             );
         }
     }

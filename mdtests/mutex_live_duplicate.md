@@ -26,7 +26,7 @@ verifying "mutex_live_duplicate.c";
 
 void keep(struct holder *holder) {
     owns life: lifetime(holder);
-} by { unfold(life); fold(life); execute(); simp(); }
+} by { unfold(life); fold(life); }
 int32 run(struct holder *holder) {
     owns holder->mu;
     requires aligned(&holder->mu, 8);
@@ -37,8 +37,6 @@ int32 run(struct holder *holder) {
     let duplicate = fold(lifetime(holder), { tag: 0 });
     step(keep, { life: life });
     unfold(life);
-    execute();
-    simp();
 }
 ```
 

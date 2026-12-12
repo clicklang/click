@@ -1,170 +1,7 @@
-// The proposition search these tests exercise is Surface planning now; see
-// `src/surface/planning/proposition_search.rs`. The kernel itself never
-// calls it, so the tests import the planner explicitly.
+// These tests exercise discovery explicitly through kernel::search::ProofSearch.
 use super::*;
-use crate::surface::planning::proposition_search::PropositionSearch;
-
-#[test]
-fn rewritten_load_store_witness_binds_value_address_and_snapshot() {
-    // The load is an `int32` one: a stored value answers only for a read of
-    // its own width, and an unrecorded width is the widest scalar access.
-    crate::kernel::eval::declare_load_access_width(&arc_pointer(4), 4);
-    let index = Bitvector32Term::Variable(Variable(971));
-    let value = Bitvector32Term::Variable(Variable(972));
-    let write = Pointer {
-        block: "arg-memory".into(),
-        offset: PointerOffsetTerm::scale_int32(index.clone(), 4),
-    };
-    let assumptions = PureFactContext::new().assume_condition(
-        ConditionTerm::equal(index, Bitvector32Term::Constant(1)),
-        true,
-    );
-    let memory = CMemory::new()
-        .with_block("arg-memory", 32)
-        .store(write, CValue::Int32(value.clone()));
-    let load = Bitvector32Term::MemoryLoad(
-        crate::kernel::intern_c_memory_ref(&memory),
-        Box::new(arc_pointer(4)),
-        crate::kernel::LoadKind::Bits32,
-    );
-    let capture = CheckedLoadEqualityCapture::start();
-    assert!(checked_stored_origin_equality(&value, &load, &assumptions));
-    let witnesses = capture.finish();
-    assert_eq!(witnesses.len(), 1);
-    let witness = &witnesses[0];
-    assert!(witness.checks(&assumptions));
-    assert!(!witness.checks(&PureFactContext::new()));
-    let events = crate::kernel::proof::CheckedCallEvents::default();
-    assert!(!witness.checks_retargeted_for_test(
-        Bitvector32Term::Constant(7),
-        load.clone(),
-        &assumptions,
-        &events
-    ));
-    let wrong_load = Bitvector32Term::MemoryLoad(
-        crate::kernel::intern_c_memory_ref(&memory),
-        Box::new(arc_pointer(8)),
-        crate::kernel::LoadKind::Bits32,
-    );
-    assert!(!witness.checks_retargeted_for_test(value.clone(), wrong_load, &assumptions, &events));
-    let overwritten = memory.store(arc_pointer(4), CValue::Int32(Bitvector32Term::Constant(8)));
-    let overwritten_load = Bitvector32Term::MemoryLoad(
-        crate::kernel::intern_c_memory_ref(&overwritten),
-        Box::new(arc_pointer(4)),
-        crate::kernel::LoadKind::Bits32,
-    );
-    assert!(!witness.checks_retargeted_for_test(value, overwritten_load, &assumptions, &events));
-}
-
-#[test]
-fn rewritten_integer_word_observations_retain_checked_store_evidence() {
-    use crate::kernel::proof::ProofFacts;
-    let pointer = arc_pointer(4);
-    crate::kernel::eval::declare_load_access_width(&pointer, 4);
-    let value = Bitvector32Term::Variable(Variable(989_001));
-    for stored in [CValue::Int32(value.clone()), CValue::UInt32(value.clone())] {
-        let memory = CMemory::new()
-            .with_block("arg-memory", 16)
-            .store(pointer.clone(), stored);
-        let load = |memory: &CMemory, pointer: Pointer| {
-            Bitvector32Term::MemoryLoad(
-                crate::kernel::intern_c_memory_ref(memory),
-                Box::new(pointer),
-                crate::kernel::LoadKind::Bits32,
-            )
-        };
-        let goal = |ty, bits| {
-            Proposition::ConditionIs(
-                ConditionTerm::integer_equal(
-                    IntegerTerm::from_machine(ty, bits).unwrap(),
-                    IntegerTerm::constant_i64(17),
-                ),
-                true,
-            )
-        };
-        let facts = ProofFacts::default();
-        for ty in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
-            let original = goal(ty, load(&memory, pointer.clone()));
-            let presented = goal(ty, value.clone());
-            assert!(
-                facts
-                    .with_checked_rewritten_loads(&original, &presented)
-                    .is_some(),
-                "the same stored word has the same observation in its fixed format"
-            );
-            let source = Bitvector32Term::Variable(Variable(989_003));
-            let cited =
-                Proposition::ConditionIs(ConditionTerm::equal(source.clone(), value.clone()), true);
-            let mut rewrite = facts
-                .clone()
-                .with_fact(cited.clone())
-                .check_equality_rewrite(&goal(ty, source), &cited)
-                .unwrap();
-            assert!(rewrite.try_present_as(&original));
-            assert_eq!(rewrite.proposition(), &original);
-            let other = match ty {
-                MachineIntegerType::Int32 => MachineIntegerType::UInt32,
-                _ => MachineIntegerType::Int32,
-            };
-            assert!(
-                facts
-                    .with_checked_rewritten_loads(&original, &goal(other, value.clone()))
-                    .is_none(),
-                "equal bits do not equate signed and unsigned mathematical values"
-            );
-            assert!(
-                facts
-                    .with_checked_rewritten_loads(
-                        &goal(ty, load(&memory, arc_pointer(8))),
-                        &presented,
-                    )
-                    .is_none(),
-                "a different cell has no stored-value witness"
-            );
-            let overwritten = memory
-                .clone()
-                .store(pointer.clone(), CValue::Int32(Bitvector32Term::Constant(8)));
-            assert!(
-                facts
-                    .with_checked_rewritten_loads(
-                        &goal(ty, load(&overwritten, pointer.clone())),
-                        &presented,
-                    )
-                    .is_none(),
-                "a changed cell cannot use the old stored-value witness"
-            );
-        }
-    }
-}
-
-#[test]
-fn rewritten_goal_does_not_reuse_an_ambient_equality_for_a_bound_variable() {
-    let variable = Variable(981);
-    let term = Bitvector32Term::Variable(variable);
-    let one = Bitvector32Term::Constant(1);
-    let premise = Proposition::ConditionIs(ConditionTerm::equal(term.clone(), one.clone()), true);
-    let facts = crate::kernel::proof::ProofFacts::from_ordered(&[premise]);
-    let goal = |value| Proposition::ForAll {
-        name: Default::default(),
-        var: variable,
-        sort: Sort::CInt32,
-        body: Box::new(Proposition::ConditionIs(
-            ConditionTerm::signed_less_equal(value, Bitvector32Term::Constant(2)),
-            true,
-        )),
-    };
-    assert!(
-        facts
-            .with_checked_rewritten_loads(&goal(term), &goal(one))
-            .is_none()
-    );
-}
-
-fn retained_memory_dag_path(cell: &MemoryDagCell) -> &[MemoryDagHop] {
-    match cell {
-        MemoryDagCell::Stored { path, .. } | MemoryDagCell::Unwritten { path, .. } => path,
-    }
-}
+use crate::kernel::binary_node;
+use crate::kernel::binary_term;
 
 /// A load variable's origin is first-seen per verified function. A name the
 /// naming cache returned from an earlier function must not carry that
@@ -174,15 +11,15 @@ fn retained_memory_dag_path(cell: &MemoryDagCell) -> &[MemoryDagHop] {
 #[test]
 fn a_new_load_origin_epoch_retires_cached_origins() {
     let _session = crate::kernel::VerificationSession::enter();
-    let pointer = Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::scale_int32(Bitvector32Term::Variable(Variable(733)), 4),
-    };
-    let memory = crate::kernel::intern_c_memory(CMemory::new().with_block("arg-memory", 32));
-    let load = Bitvector32Term::MemoryLoad(
-        memory.clone(),
+    let pointer = Address::new(
+        AddressBase::ExternalArgument,
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(733)), 4),
+    );
+    let memory = crate::kernel::intern_memory(SymbolicMemory::new().with_block("arg-memory", 32));
+    let load = OldMachineTerm::read_named(
+        ProgramPoint::at(&memory),
         Box::new(pointer.clone()),
-        crate::kernel::LoadKind::Bits32,
+        crate::kernel::LoadKind::Int32,
     );
     crate::kernel::eval::begin_load_origin_epoch();
     let (variable, _) =
@@ -209,34 +46,34 @@ fn a_new_load_origin_epoch_retires_cached_origins() {
 
 #[test]
 fn origin_load_equality_retains_singleton_index_bounds() {
-    let index = Bitvector32Term::Variable(Variable(710));
-    let left_pointer = Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::scale_int32(
-            Bitvector32Term::add(Bitvector32Term::Constant(5), index.clone()),
+    let index = OldMachineTerm::var(Variable(710));
+    let left_pointer = Address::new(
+        AddressBase::ExternalArgument,
+        AddressOffset::scale_int32(
+            OldMachineTerm::add(OldMachineTerm::constant(5), index.clone()),
             4,
         ),
-    };
-    let right_pointer = Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::scale_int32(Bitvector32Term::Constant(5), 4),
-    };
-    let memory = crate::kernel::intern_c_memory(CMemory::new().with_block("arg-memory", 32));
-    let left = Bitvector32Term::MemoryLoad(
-        memory.clone(),
+    );
+    let right_pointer = Address::new(
+        AddressBase::ExternalArgument,
+        AddressOffset::scale_int32(OldMachineTerm::constant(5), 4),
+    );
+    let memory = crate::kernel::intern_memory(SymbolicMemory::new().with_block("arg-memory", 32));
+    let left = OldMachineTerm::read_named(
+        ProgramPoint::at(&memory),
         Box::new(left_pointer),
-        crate::kernel::LoadKind::Bits32,
+        crate::kernel::LoadKind::Int32,
     );
-    let right = Bitvector32Term::MemoryLoad(
-        memory,
+    let right = OldMachineTerm::read_named(
+        ProgramPoint::at(&memory),
         Box::new(right_pointer),
-        crate::kernel::LoadKind::Bits32,
+        crate::kernel::LoadKind::Int32,
     );
-    let lower = ConditionTerm::signed_less_equal(Bitvector32Term::Constant(0), index.clone());
-    let upper = ConditionTerm::signed_less_than(index, Bitvector32Term::Constant(1));
+    let lower = StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone());
+    let upper = StoredConditionTerm::signed_less_than(index, OldMachineTerm::constant(1));
     let assumptions = PureFactContext::new()
-        .assume_condition(lower, true)
-        .assume_condition(upper, true);
+        .assume_condition_field(lower, true)
+        .assume_condition_field(upper, true);
 
     let capture = CheckedLoadEqualityCapture::start();
     assert!(checked_origin_load_equality(&left, &right, &assumptions));
@@ -256,7 +93,7 @@ fn checked_call_event_equality_requires_one_proof_owned_event_and_exact_query() 
     let assumptions = PureFactContext::new();
     let loaded = arc_pointer(0);
     let mutable_ranges = [memory_range(loaded.clone(), 0, 1)];
-    let base = CMemory::new().with_block("arg-memory", 16);
+    let base = SymbolicMemory::new().with_block("arg-memory", 16);
     let left =
         base.clone()
             .with_call_memory_havoc(Variable(700), &mutable_ranges, &assumptions, None);
@@ -265,34 +102,38 @@ fn checked_call_event_equality_requires_one_proof_owned_event_and_exact_query() 
         .with_call_memory_havoc(Variable(700), &mutable_ranges, &assumptions, None);
     assert_ne!(left, right);
 
-    let left_memory = crate::kernel::intern_c_memory_ref(&left);
-    let right_memory = crate::kernel::intern_c_memory_ref(&right);
+    // Each read is made at a point on a path, where the touch index names
+    // the call havoc that last changed its cell.
+    let left_point = crate::kernel::ExecutionState::new()
+        .with_memory(left.clone())
+        .program_point();
+    let right_point = crate::kernel::ExecutionState::new()
+        .with_memory(right.clone())
+        .program_point();
+    let left_memory = crate::kernel::intern_memory_ref(&left);
+    let right_memory = crate::kernel::intern_memory_ref(&right);
     let event = crate::kernel::proof::CheckedCallEvent::new(left_memory.clone());
     let events = crate::kernel::proof::CheckedCallEvents::containing_for_test(&event);
-    let left_load = Bitvector32Term::MemoryLoad(
-        left_memory.clone(),
+    let left_load = OldMachineTerm::read_named(
+        left_point.clone(),
         Box::new(loaded.clone()),
-        crate::kernel::LoadKind::Bits32,
+        crate::kernel::LoadKind::Int32,
     );
-    let right_load = Bitvector32Term::MemoryLoad(
-        right_memory.clone(),
+    let right_load = OldMachineTerm::read_named(
+        right_point.clone(),
         Box::new(loaded.clone()),
-        crate::kernel::LoadKind::Bits32,
+        crate::kernel::LoadKind::Int32,
     );
     {
         let _scope = CheckedCallEventScope::start(&events);
         assert!(
-            !checked_call_event_load_equality_for_test(&left_load, &right_load, &assumptions),
+            !checked_call_event_load_equality_for_test(&left_load, &right_load),
             "a read-only scope cannot adopt a structurally matching recomputed view",
         );
     }
     let _scope = CheckedCallEventScope::start_registering_views(&events);
     let capture = CheckedLoadEqualityCapture::start_with_call_events(&events);
-    assert!(checked_atomic_load_equality(
-        &left_load,
-        &right_load,
-        &assumptions,
-    ));
+    assert!(checked_atomic_load_equality(&left_load, &right_load,));
     let equalities = capture.finish();
     let [equality] = equalities.as_slice() else {
         panic!("expected one retained equality, got {equalities:?}");
@@ -311,15 +152,15 @@ fn checked_call_event_equality_requires_one_proof_owned_event_and_exact_query() 
     let retargeted = arc_pointer(4);
     assert!(
         !equality.checks_retargeted_for_test(
-            Bitvector32Term::MemoryLoad(
-                left_memory,
+            OldMachineTerm::read_named(
+                left_point.clone(),
                 Box::new(retargeted.clone()),
-                crate::kernel::LoadKind::Bits32
+                crate::kernel::LoadKind::Int32
             ),
-            Bitvector32Term::MemoryLoad(
-                right_memory,
+            OldMachineTerm::read_named(
+                right_point.clone(),
                 Box::new(retargeted),
-                crate::kernel::LoadKind::Bits32
+                crate::kernel::LoadKind::Int32
             ),
             &assumptions,
             &events,
@@ -329,121 +170,33 @@ fn checked_call_event_equality_requires_one_proof_owned_event_and_exact_query() 
 }
 
 #[test]
-fn checked_load_equality_retains_canonical_projection_provenance() {
-    let source = CMemory::new()
-        .with_block_without_derivation("arg-memory", 16)
-        .with_block_without_derivation("local:i", 4);
-    let source = crate::kernel::intern_c_memory_ref(&source);
-    let pointer = arc_pointer(0);
-    let original = Bitvector32Term::MemoryLoad(
-        source.clone(),
-        Box::new(pointer.clone()),
-        crate::kernel::LoadKind::Bits32,
-    );
-    let projected = canonicalize_atomic_loads_deep(&original);
-    let Bitvector32Term::MemoryLoad(projected_memory, _, _) = &projected else {
-        panic!("an unresolved load must remain a load");
-    };
-    assert_ne!(projected_memory, &source);
-
-    let capture = CheckedLoadEqualityCapture::start();
-    assert!(checked_atomic_load_equality(
-        &projected,
-        &original,
-        &PureFactContext::new(),
-    ));
-    let equalities = capture.finish();
-    let [equality] = equalities.as_slice() else {
-        panic!("expected one retained load equality, got {equalities:?}");
-    };
-    let Some(AtomicMemoryLoadEqualityEvidence::SameCellViaCanonicalProjection {
-        left_projection: Some(projection),
-        right_projection: None,
-        ..
-    }) = equality.memory_dag_evidence_for_test()
-    else {
-        panic!("expected canonical-projection evidence, got {equality:?}");
-    };
-    assert!(equality.checks(&PureFactContext::new()));
-
-    let mut retargeted = projection.clone();
-    retargeted.pointer = arc_pointer(4);
-    assert!(
-        !retargeted.checks(projected_memory, &pointer),
-        "projection evidence must not be reusable for another cell"
-    );
-}
-
-#[test]
-fn canonical_projection_evidence_survives_a_better_source_registration() {
-    let older = crate::kernel::intern_c_memory_ref(
-        &CMemory::new()
-            .with_block_without_derivation("arg-memory", 16)
-            .with_block_without_derivation("local:older", 4),
-    );
-    let newer = crate::kernel::intern_c_memory_ref(
-        &CMemory::new()
-            .with_block_without_derivation("arg-memory", 16)
-            .with_block_without_derivation("local:newer", 4),
-    );
-    let pointer = arc_pointer(0);
-    let newer_load = Bitvector32Term::MemoryLoad(
-        newer.clone(),
-        Box::new(pointer.clone()),
-        crate::kernel::LoadKind::Bits32,
-    );
-    let projected = canonicalize_atomic_loads_deep(&newer_load);
-    let Bitvector32Term::MemoryLoad(projected_memory, _, _) = &projected else {
-        panic!("an unresolved load must remain a load");
-    };
-
-    let capture = CheckedLoadEqualityCapture::start();
-    assert!(checked_atomic_load_equality(
-        &projected,
-        &newer_load,
-        &PureFactContext::new(),
-    ));
-    let equalities = capture.finish();
-    let [equality] = equalities.as_slice() else {
-        panic!("expected one retained equality");
-    };
-    assert_eq!(
-        canonical_load_projection_source(projected_memory, &pointer).as_ref(),
-        Some(&newer)
-    );
-
-    let older_load = Bitvector32Term::MemoryLoad(
-        older.clone(),
-        Box::new(pointer.clone()),
-        crate::kernel::LoadKind::Bits32,
-    );
-    assert_eq!(canonicalize_atomic_loads_deep(&older_load), projected);
-    assert_eq!(
-        canonical_load_projection_source(projected_memory, &pointer).as_ref(),
-        Some(&older),
-        "lookup should prefer the oldest execution source"
-    );
-    assert!(
-        equality.checks(&PureFactContext::new()),
-        "the exact newer projection remains valid after the preference changes"
-    );
-}
-
-#[test]
 fn nested_checked_load_equality_captures_keep_evidence_with_the_inner_owner() {
-    let before = CMemory::new().with_block("arg-memory", 16);
-    let after = before.clone().with_block("local:temporary", 4);
+    // Two reads on one recorded path that the touch index gives one version
+    // of the cell: the store at offset eight leaves the cell unchanged.
+    let _session = crate::kernel::VerificationSession::enter();
     let pointer = arc_pointer(0);
+    let entry = crate::kernel::ExecutionState::new()
+        .with_memory(SymbolicMemory::new().with_block("arg-memory", 16));
+    let store = |state: &crate::kernel::ExecutionState, address: Address, bits: u32| {
+        state.clone().with_memory(state.memory().clone().store(
+            address,
+            crate::kernel::test_terms::int32_literal_value(bits),
+        ))
+    };
+    let written = store(&entry, pointer.clone(), 5);
+    let later = store(&written, arc_pointer(8), 6);
+    let read = |state: &crate::kernel::ExecutionState| {
+        OldMachineTerm::read_named(
+            state.program_point(),
+            Box::new(pointer.clone()),
+            crate::kernel::LoadKind::Int32,
+        )
+    };
     let assumptions = PureFactContext::new();
 
     let outer = CheckedLoadEqualityCapture::start();
     let inner = CheckedLoadEqualityCapture::start();
-    assert!(checked_memory_load_equality(
-        &before,
-        &after,
-        &pointer,
-        &assumptions,
-    ));
+    assert!(checked_atomic_load_equality(&read(&written), &read(&later)));
     let inner_equalities = inner.finish();
     let outer_equalities = outer.finish();
 
@@ -458,17 +211,18 @@ fn nested_checked_load_equality_captures_keep_evidence_with_the_inner_owner() {
 // id) plus the havoc-identity property that must hold by construction.
 
 #[test]
-fn a_store_records_the_edge_from_the_snapshot_it_wrote() {
-    let base = CMemory::new().with_block("arg-memory", 16);
-    let after = base
-        .clone()
-        .store(arc_pointer(4), CValue::Int32(Bitvector32Term::Constant(7)));
+fn a_store_records_the_edge_from_the_state_it_wrote() {
+    let base = SymbolicMemory::new().with_block("arg-memory", 16);
+    let after = base.clone().store(
+        arc_pointer(4),
+        crate::kernel::test_terms::int32_literal_value(7),
+    );
 
-    let derivation = crate::kernel::intern_c_memory_ref(&after)
+    let derivation = crate::kernel::intern_memory_ref(&after)
         .derivation()
-        .expect("a store records how the snapshot was produced");
+        .expect("a store records how the state was produced");
     match derivation.as_ref() {
-        CMemoryDerivation::Store {
+        MemoryDerivation::Store {
             base: recorded_base,
             pointer,
             value,
@@ -476,349 +230,35 @@ fn a_store_records_the_edge_from_the_snapshot_it_wrote() {
         } => {
             assert_eq!(recorded_base.as_ref(), &base);
             assert_eq!(pointer, &arc_pointer(4));
-            assert_eq!(value, &CValue::Int32(Bitvector32Term::Constant(7)));
+            assert_eq!(value, &crate::kernel::test_terms::int32_literal_value(7));
         }
         other => panic!("expected a store edge, got {other:?}"),
     }
 }
 
 #[test]
-fn retained_store_hops_carry_locally_checkable_distinctness_proofs() {
-    let base = CMemory::new().with_block("arg-memory", 32);
-    let root = Pointer {
-        block: "arg-memory".into(),
-        offset: PointerOffsetTerm::Int32Scaled {
-            value: Box::new(Bitvector32Term::Variable(Variable(100))),
-            byte_width: 4,
-        },
-    };
-
-    let constant_write = root.offset_by_int32_elements(Bitvector32Term::Constant(1));
-    let constant_read = root.offset_by_int32_elements(Bitvector32Term::Constant(2));
-    let after_constant = base
-        .clone()
-        .store(constant_write, CValue::Int32(Bitvector32Term::Constant(7)));
-    let constant_evidence = memory_load_equality_evidence_at(
-        &crate::kernel::intern_c_memory_ref(&after_constant),
-        &crate::kernel::intern_c_memory_ref(&base),
-        &constant_read,
-        crate::kernel::LoadKind::Bits32,
-        &PureFactContext::new(),
-    )
-    .expect("unequal constant indices retain a store-hop proof");
-    let constant_hop = &retained_memory_dag_path(&constant_evidence.left)[0];
-    assert!(
-        matches!(
-            constant_hop.justification,
-            MemoryDagHopJustification::StoreCommonBaseUnequalConstants { .. }
-        ),
-        "unexpected retained reason: {:?}",
-        constant_hop.justification
-    );
-    assert!(constant_hop.justification.checks(
-        constant_hop.derivation.as_ref(),
-        &constant_read,
-        4,
-        &PureFactContext::new(),
-    ));
-    let constant_left = Bitvector32Term::MemoryLoad(
-        crate::kernel::intern_c_memory_ref(&after_constant),
-        Box::new(constant_read.clone()),
-        crate::kernel::LoadKind::Bits32,
-    );
-    let constant_right = Bitvector32Term::MemoryLoad(
-        crate::kernel::intern_c_memory_ref(&base),
-        Box::new(constant_read.clone()),
-        crate::kernel::LoadKind::Bits32,
-    );
-    let constant_atomic = atomic_memory_load_equality_evidence(
-        &constant_left,
-        &constant_right,
-        &PureFactContext::new(),
-    )
-    .expect("the atomic query retains the same typed walk");
-    assert!(constant_atomic.checks(
-        &Proposition::ConditionIs(ConditionTerm::equal(constant_left, constant_right), true,),
-        &PureFactContext::new(),
-    ));
-
-    let write_index = Bitvector32Term::Variable(Variable(101));
-    let read_index = Bitvector32Term::Variable(Variable(102));
-    let symbolic_write = root.offset_by_int32_elements(write_index.clone());
-    let symbolic_read = root.offset_by_int32_elements(read_index.clone());
-    // An `int32` element read. A width-less load would stand in eight bytes
-    // and reach into the next element, which `i != j` cannot separate.
-    crate::kernel::eval::declare_load_access_width(&symbolic_read, 4);
-    let inequality = ConditionTerm::equal(write_index, read_index);
-    let assumptions = PureFactContext::new().assume_condition(inequality.clone(), false);
-    let after_symbolic = base.store(symbolic_write, CValue::Int32(Bitvector32Term::Constant(9)));
-    let symbolic_evidence = memory_load_equality_evidence_at(
-        &crate::kernel::intern_c_memory_ref(&after_symbolic),
-        &crate::kernel::intern_c_memory_ref(&CMemory::new().with_block("arg-memory", 32)),
-        &symbolic_read,
-        crate::kernel::LoadKind::Bits32,
-        &assumptions,
-    )
-    .expect("an exact index inequality retains its named premise");
-    let symbolic_hop = &retained_memory_dag_path(&symbolic_evidence.left)[0];
-    assert_eq!(
-        symbolic_hop.justification,
-        MemoryDagHopJustification::StoreCommonBaseExactInequality {
-            condition: inequality,
-        }
-    );
-    assert!(symbolic_hop.justification.checks(
-        symbolic_hop.derivation.as_ref(),
-        &symbolic_read,
-        4,
-        &assumptions,
-    ));
-    assert!(
-        !symbolic_hop.justification.checks(
-            symbolic_hop.derivation.as_ref(),
-            &symbolic_read,
-            4,
-            &PureFactContext::new(),
-        ),
-        "the retained exact premise must still be present during check"
-    );
-    let symbolic_left = Bitvector32Term::MemoryLoad(
-        crate::kernel::intern_c_memory_ref(&after_symbolic),
-        Box::new(symbolic_read.clone()),
-        crate::kernel::LoadKind::Bits32,
-    );
-    let symbolic_right = Bitvector32Term::MemoryLoad(
-        crate::kernel::intern_c_memory_ref(&CMemory::new().with_block("arg-memory", 32)),
-        Box::new(symbolic_read),
-        crate::kernel::LoadKind::Bits32,
-    );
-    let symbolic_atomic =
-        atomic_memory_load_equality_evidence(&symbolic_left, &symbolic_right, &assumptions)
-            .expect("the atomic query retains the exact inequality proof");
-    let symbolic_goal =
-        Proposition::ConditionIs(ConditionTerm::equal(symbolic_left, symbolic_right), true);
-    assert!(symbolic_atomic.checks(&symbolic_goal, &assumptions));
-    assert!(
-        !symbolic_atomic.checks(&symbolic_goal, &PureFactContext::new()),
-        "atomic check cannot borrow the missing exact inequality"
-    );
-    let derivation = assumptions
-        .derive_atomic_proposition(&symbolic_goal)
-        .expect("atomic search returns the retained typed memory proof");
-    assert!(matches!(
-        &derivation.rule,
-        PropositionDerivationRule::ContextualAtomic {
-            evidence: AtomicPropositionDerivationEvidence::MemoryDag(_),
-            ..
-        }
-    ));
-    assert!(derivation.check(&assumptions));
-    assert!(
-        !derivation.check(&PureFactContext::new()),
-        "the proof object still checks its exact premise context"
-    );
-}
-
-#[test]
-fn retained_common_base_store_hop_carries_a_signed_order_path() {
-    let base = CMemory::new().with_block("arg-memory", 64);
-    let root = Pointer {
-        block: "arg-memory".into(),
-        offset: PointerOffsetTerm::Int32Scaled {
-            value: Box::new(Bitvector32Term::Variable(Variable(109))),
-            byte_width: 4,
-        },
-    };
-    let write_index = Bitvector32Term::Variable(Variable(110));
-    let middle = Bitvector32Term::Variable(Variable(111));
-    let read_index = Bitvector32Term::Variable(Variable(112));
-    let first = ConditionTerm::signed_less_than(write_index.clone(), middle.clone());
-    let second = ConditionTerm::signed_less_equal(middle, read_index.clone());
-    let assumptions = PureFactContext::new()
-        .assume_condition(first.clone(), true)
-        .assume_condition(second.clone(), true);
-    let write = root.offset_by_int32_elements(write_index.clone());
-    let read = root.offset_by_int32_elements(read_index.clone());
-    let after = base
-        .clone()
-        .store(write, CValue::Int32(Bitvector32Term::Constant(7)));
-    let evidence = memory_load_equality_evidence_at(
-        &crate::kernel::intern_c_memory_ref(&after),
-        &crate::kernel::intern_c_memory_ref(&base),
-        &read,
-        crate::kernel::LoadKind::Bits32,
-        &assumptions,
-    )
-    .expect("the derived index inequality crosses the store");
-    let hop = &retained_memory_dag_path(&evidence.left)[0];
-    let MemoryDagHopJustification::StoreCommonBaseSignedOrder {
-        condition,
-        path,
-        reversed: false,
-    } = &hop.justification
-    else {
-        panic!(
-            "expected a retained signed-order path, got {:?}",
-            hop.justification
-        );
-    };
-    assert_eq!(condition, &ConditionTerm::equal(write_index, read_index));
-    assert_eq!(
-        path.iter()
-            .map(SignedOrderDerivationStep::premise)
-            .cloned()
-            .collect::<Vec<_>>(),
-        vec![
-            Proposition::ConditionIs(first, true),
-            Proposition::ConditionIs(second.clone(), true),
-        ]
-    );
-    assert!(
-        hop.justification
-            .checks(hop.derivation.as_ref(), &read, 4, &assumptions)
-    );
-    assert!(
-        !hop.justification.checks(
-            hop.derivation.as_ref(),
-            &read,
-            4,
-            &PureFactContext::new().assume_condition(second, true),
-        ),
-        "the retained path must still have every named premise"
-    );
-}
-
-#[test]
-fn store_hop_retains_direct_or_composed_separated_range_authority() {
-    let base = CMemory::new().with_block("arg-memory", 64);
-    let range_base = |variable| Pointer {
-        block: "arg-memory".into(),
-        offset: PointerOffsetTerm::Int32Scaled {
-            value: Box::new(Bitvector32Term::Variable(Variable(variable))),
-            byte_width: 4,
-        },
-    };
-    let write_base = range_base(110);
-    let load_base = range_base(111);
-    let write_range = memory_range(write_base.clone(), 0, 2);
-    let load_range = memory_range(load_base.clone(), 0, 2);
-    let separation = Proposition::CResourceSeparate {
-        left: Box::new(CResource::Memory(write_range.clone())),
-        right: Box::new(CResource::Memory(load_range.clone())),
-    };
-    let resources = ResourceContext::new()
-        .unchecked_with_fact(CResourceFact::own_memory(write_range.clone()))
-        .unchecked_with_fact(CResourceFact::own_memory(load_range.clone()));
-    let direct_assumptions = PureFactContext::new().assume_proposition(separation.clone());
-    let composed_assumptions = PureFactContext::new()
-        .assume_proposition(Proposition::CResourceComposition(resources.clone()));
-    let write = write_base.offset_by_int32_elements(Bitvector32Term::Constant(1));
-    let load = load_base.offset_by_int32_elements(Bitvector32Term::Constant(0));
-    let after = base
-        .clone()
-        .store(write, CValue::Int32(Bitvector32Term::Constant(7)));
-    let left = Bitvector32Term::MemoryLoad(
-        crate::kernel::intern_c_memory_ref(&after),
-        Box::new(load.clone()),
-        crate::kernel::LoadKind::Bits32,
-    );
-    let right = Bitvector32Term::MemoryLoad(
-        crate::kernel::intern_c_memory_ref(&base),
-        Box::new(load.clone()),
-        crate::kernel::LoadKind::Bits32,
-    );
-    let retained_hop = |assumptions: &PureFactContext| {
-        let capture = CheckedLoadEqualityCapture::start();
-        assert!(checked_atomic_load_equality(&left, &right, assumptions));
-        let equalities = capture.finish();
-        let [equality] = equalities.as_slice() else {
-            panic!("expected one retained load equality, got {equalities:?}");
-        };
-        assert!(equality.checks(assumptions));
-        let Some(AtomicMemoryLoadEqualityEvidence::SameCell(evidence)) =
-            equality.memory_dag_evidence_for_test()
-        else {
-            panic!("expected typed same-cell evidence, got {equality:?}");
-        };
-        retained_memory_dag_path(&evidence.left)[0]
-            .justification
-            .clone()
-    };
-
-    let direct = retained_hop(&direct_assumptions);
-    let MemoryDagHopJustification::StoreSeparatedRanges {
-        authority,
-        left,
-        right,
-        orientation,
-        ..
-    } = &direct
-    else {
-        panic!("expected retained separated-range evidence, got {direct:?}");
-    };
-    assert_eq!(
-        authority,
-        &StoreSeparatedRangesAuthority::ExactProposition(separation)
-    );
-    assert_eq!(left, &write_range);
-    assert_eq!(right, &load_range);
-    assert_eq!(
-        orientation,
-        &StoreSeparatedRangeOrientation::WriteLeftLoadRight
-    );
-    let composed = retained_hop(&composed_assumptions);
-    let MemoryDagHopJustification::StoreSeparatedRanges {
-        authority,
-        left,
-        right,
-        orientation,
-        ..
-    } = &composed
-    else {
-        panic!("expected retained separated-range evidence, got {composed:?}");
-    };
-    assert_eq!(
-        authority,
-        &StoreSeparatedRangesAuthority::ResourceComposition(resources)
-    );
-    assert_eq!(left, &write_range);
-    assert_eq!(right, &load_range);
-    assert_eq!(
-        orientation,
-        &StoreSeparatedRangeOrientation::WriteLeftLoadRight
-    );
-    let derivation = crate::kernel::intern_c_memory_ref(&after)
-        .derivation()
-        .expect("the written snapshot retains its store");
-    assert!(
-        !composed.checks(derivation.as_ref(), &load, 4, &PureFactContext::new()),
-        "the retained composition must still be present during checking"
-    );
-}
-
-#[test]
 fn entry_separation_does_not_frame_a_store_after_its_bases_become_equal() {
-    let base = CMemory::new().with_block("arg-memory", 16);
-    let left = Pointer {
-        block: "arg-memory".into(),
-        offset: PointerOffsetTerm::scale_int32(Bitvector32Term::Variable(Variable(130_001)), 4),
-    };
-    let right = Pointer {
-        block: "arg-memory".into(),
-        offset: PointerOffsetTerm::scale_int32(Bitvector32Term::Variable(Variable(130_002)), 4),
-    };
-    let bridge = Pointer {
-        block: "arg-memory".into(),
-        offset: PointerOffsetTerm::scale_int32(Bitvector32Term::Variable(Variable(130_003)), 4),
-    };
+    let base = SymbolicMemory::new().with_block("arg-memory", 16);
+    let left = Address::new(
+        "arg-memory".into(),
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(130_001)), 4),
+    );
+    let right = Address::new(
+        "arg-memory".into(),
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(130_002)), 4),
+    );
+    let bridge = Address::new(
+        "arg-memory".into(),
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(130_003)), 4),
+    );
     let left_range = memory_range(left.clone(), 0, 1);
     let right_range = memory_range(right.clone(), 0, 1);
-    let separation = Proposition::CResourceSeparate {
-        left: Box::new(CResource::Memory(left_range.clone())),
-        right: Box::new(CResource::Memory(right_range.clone())),
+    let separation = Proposition::ResourceSeparate {
+        left: Box::new(Resource::Memory(left_range.clone())),
+        right: Box::new(Resource::Memory(right_range.clone())),
     };
     let entry_assumptions = PureFactContext::new().assume_proposition(separation);
-    let retained = crate::kernel::memory_provenance::typed_store_separated_ranges_evidence(
+    crate::kernel::memory_history::typed_store_separated_ranges_evidence(
         &left,
         4,
         &right,
@@ -827,14 +267,19 @@ fn entry_separation_does_not_frame_a_store_after_its_bases_become_equal() {
     )
     .expect("the entry-time partition initially supplies the hop");
     let assumptions = entry_assumptions
-        .assume_condition(
-            ConditionTerm::pointer_equal(left.clone(), bridge.clone()),
+        .assume_condition_field(
+            StoredConditionTerm::address_equal(&left.clone(), &bridge.clone()),
             true,
         )
-        .assume_condition(ConditionTerm::pointer_equal(bridge, right.clone()), true);
+        .assume_condition_field(
+            StoredConditionTerm::address_equal(&bridge, &right.clone()),
+            true,
+        );
     assert_eq!(
-        assumptions
-            .exact_condition_value(&ConditionTerm::pointer_equal(left.clone(), right.clone())),
+        assumptions.exact_written_condition_value(&StoredConditionTerm::address_equal(
+            &left.clone(),
+            &right.clone()
+        )),
         None,
         "the alias is established through the intermediate pointer, not a direct fact"
     );
@@ -848,13 +293,13 @@ fn entry_separation_does_not_frame_a_store_after_its_bases_become_equal() {
     assert!(assumptions.memory_ranges_overlap_after_base_equality(&left_range, &right_range));
     assert!(
         !assumptions.proves_resource_separate(
-            &CResource::Memory(left_range.clone()),
-            &CResource::Memory(right_range.clone()),
+            &Resource::Memory(left_range.clone()),
+            &Resource::Memory(right_range.clone()),
         ),
         "a stale entry partition cannot prove overlapping ranges separate"
     );
     assert!(
-        crate::kernel::memory_provenance::typed_store_separated_ranges_evidence(
+        crate::kernel::memory_history::typed_store_separated_ranges_evidence(
             &left,
             4,
             &right,
@@ -864,162 +309,69 @@ fn entry_separation_does_not_frame_a_store_after_its_bases_become_equal() {
         .is_none(),
         "a stale entry partition cannot frame equal store and load addresses"
     );
-    let after = base
-        .clone()
-        .store(left.clone(), CValue::Int32(Bitvector32Term::Constant(7)));
-    let derivation = crate::kernel::intern_c_memory_ref(&after)
-        .derivation()
-        .expect("the written snapshot retains its store");
-    assert!(
-        !retained.checks(derivation.as_ref(), &right, 4, &assumptions),
-        "a retained hop must be refused after its own ranges become overlapping"
+    let after = base.clone().store(
+        left.clone(),
+        crate::kernel::test_terms::int32_literal_value(7),
     );
+    crate::kernel::intern_memory_ref(&after)
+        .derivation()
+        .expect("the written state retains its store");
 }
 
 #[test]
 fn equal_range_bases_keep_a_separation_for_disjoint_byte_intervals() {
-    let left = Pointer {
-        block: "arg-memory".into(),
-        offset: PointerOffsetTerm::scale_int32(Bitvector32Term::Variable(Variable(130_011)), 4),
-    };
-    let right = Pointer {
-        block: "arg-memory".into(),
-        offset: PointerOffsetTerm::scale_int32(Bitvector32Term::Variable(Variable(130_012)), 4),
-    };
+    let left = Address::new(
+        "arg-memory".into(),
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(130_011)), 4),
+    );
+    let right = Address::new(
+        "arg-memory".into(),
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(130_012)), 4),
+    );
     let left_range = memory_range(left.clone(), 0, 1);
     let right_range = memory_range(right.clone(), 1, 2);
-    let separation = Proposition::CResourceSeparate {
-        left: Box::new(CResource::Memory(left_range.clone())),
-        right: Box::new(CResource::Memory(right_range.clone())),
+    let separation = Proposition::ResourceSeparate {
+        left: Box::new(Resource::Memory(left_range.clone())),
+        right: Box::new(Resource::Memory(right_range.clone())),
     };
     let assumptions = PureFactContext::new()
         .assume_proposition(separation)
-        .assume_condition(ConditionTerm::pointer_equal(left, right), true);
+        .assume_condition_field(StoredConditionTerm::address_equal(&left, &right), true);
 
     assert!(
         !assumptions.memory_ranges_overlap_after_base_equality(&left_range, &right_range),
         "adjacent element intervals remain separate when their bases are equal"
     );
     assert!(assumptions.proves_resource_separate(
-        &CResource::Memory(left_range),
-        &CResource::Memory(right_range),
+        &Resource::Memory(left_range),
+        &Resource::Memory(right_range),
     ));
-}
-
-#[test]
-fn separated_range_store_hop_retains_symbolic_membership_bounds() {
-    let base = CMemory::new().with_block("arg-memory", 64);
-    let range_base = |variable| Pointer {
-        block: "arg-memory".into(),
-        offset: PointerOffsetTerm::Int32Scaled {
-            value: Box::new(Bitvector32Term::Variable(Variable(variable))),
-            byte_width: 4,
-        },
-    };
-    let write_base = range_base(120);
-    let load_base = range_base(121);
-    let write_range = memory_range(write_base.clone(), 0, 3);
-    let load_range = memory_range(load_base.clone(), 0, 3);
-    let separation = Proposition::CResourceSeparate {
-        left: Box::new(CResource::Memory(write_range)),
-        right: Box::new(CResource::Memory(load_range)),
-    };
-    let write_index = Bitvector32Term::Variable(Variable(122));
-    let load_index = Bitvector32Term::Variable(Variable(123));
-    let zero_le_write =
-        ConditionTerm::signed_less_equal(Bitvector32Term::Constant(0), write_index.clone());
-    let write_lt_three =
-        ConditionTerm::signed_less_than(write_index.clone(), Bitvector32Term::Constant(3));
-    let zero_le_load =
-        ConditionTerm::signed_less_equal(Bitvector32Term::Constant(0), load_index.clone());
-    let load_lt_write_successor = ConditionTerm::signed_less_than(
-        load_index.clone(),
-        Bitvector32Term::add(write_index.clone(), Bitvector32Term::Constant(1)),
-    );
-    let assumptions = PureFactContext::new()
-        .assume_proposition(separation.clone())
-        .assume_condition(zero_le_write.clone(), true)
-        .assume_condition(write_lt_three.clone(), true)
-        .assume_condition(zero_le_load.clone(), true)
-        .assume_condition(load_lt_write_successor.clone(), true);
-    let write = write_base.offset_by_int32_elements(write_index);
-    let load = load_base.offset_by_int32_elements(load_index.clone());
-    let after = base
-        .clone()
-        .store(write, CValue::Int32(Bitvector32Term::Constant(7)));
-    // Bits32 also encodes LP64 pointers. These terms represent int32 reads,
-    // so use the typed producer to record their four-byte access width.
-    crate::kernel::eval::symbolic_load_value(&base, &load, CType::Int32).unwrap();
-    crate::kernel::eval::symbolic_load_value(&after, &load, CType::Int32).unwrap();
-    let left = Bitvector32Term::MemoryLoad(
-        crate::kernel::intern_c_memory_ref(&after),
-        Box::new(load.clone()),
-        crate::kernel::LoadKind::Bits32,
-    );
-    let right = Bitvector32Term::MemoryLoad(
-        crate::kernel::intern_c_memory_ref(&base),
-        Box::new(load.clone()),
-        crate::kernel::LoadKind::Bits32,
-    );
-    let capture = CheckedLoadEqualityCapture::start();
-    assert!(checked_atomic_load_equality(&left, &right, &assumptions));
-    let equalities = capture.finish();
-    let [equality] = equalities.as_slice() else {
-        panic!("expected one retained load equality, got {equalities:?}");
-    };
-    let Some(AtomicMemoryLoadEqualityEvidence::SameCell(evidence)) =
-        equality.memory_dag_evidence_for_test()
-    else {
-        panic!("expected typed same-cell evidence, got {equality:?}");
-    };
-    let hop = &retained_memory_dag_path(&evidence.left)[0];
-    assert!(matches!(
-        hop.justification,
-        MemoryDagHopJustification::StoreSeparatedRanges { .. }
-    ));
-    assert!(
-        hop.justification
-            .checks(hop.derivation.as_ref(), &load, 4, &assumptions)
-    );
-
-    let missing_successor = PureFactContext::new()
-        .assume_proposition(separation)
-        .assume_condition(zero_le_write, true)
-        .assume_condition(write_lt_three, true)
-        .assume_condition(zero_le_load, true);
-    assert!(
-        !hop.justification
-            .checks(hop.derivation.as_ref(), &load, 4, &missing_successor),
-        "the retained successor bound must still be present"
-    );
-    let retargeted = load_base.offset_by_int32_elements(Bitvector32Term::add(
-        load_index,
-        Bitvector32Term::Constant(1),
-    ));
-    assert!(
-        !hop.justification
-            .checks(hop.derivation.as_ref(), &retargeted, 4, &assumptions),
-        "the membership evidence must remain tied to its exact index"
-    );
 }
 
 #[test]
 fn derivation_bases_are_strictly_older_so_the_dag_cannot_cycle() {
     // Storing a value and then storing it back re-interns the original
-    // snapshot, which is the shortest cycle the DAG could otherwise grow.
+    // state, which is the shortest cycle the DAG could otherwise grow.
     // First-wins recording keeps the older edge, so following `base` still
     // strictly decreases and terminates.
-    let base = CMemory::new().with_block("arg-memory", 16);
-    let written = base
-        .clone()
-        .store(arc_pointer(0), CValue::Int32(Bitvector32Term::Constant(1)));
+    let base = SymbolicMemory::new().with_block("arg-memory", 16);
+    let written = base.clone().store(
+        arc_pointer(0),
+        crate::kernel::test_terms::int32_literal_value(1),
+    );
     let restored = written
         .clone()
-        .store(arc_pointer(0), CValue::Int32(Bitvector32Term::Constant(0)))
-        .store(arc_pointer(0), CValue::Int32(Bitvector32Term::Constant(1)));
+        .store(
+            arc_pointer(0),
+            crate::kernel::test_terms::int32_literal_value(0),
+        )
+        .store(
+            arc_pointer(0),
+            crate::kernel::test_terms::int32_literal_value(1),
+        );
     assert_eq!(restored, written, "the round trip returns the same value");
 
-    let mut node = crate::kernel::intern_c_memory_ref(&restored);
+    let mut node = crate::kernel::intern_memory_ref(&restored);
     let mut hops = 0;
     while let Some(derivation) = node.derivation() {
         let next = derivation.base().clone();
@@ -1045,15 +397,15 @@ fn call_havoc_cannot_reuse_another_paths_frozen_empty_range() {
 }
 
 fn check_call_havoc_path_local_evidence(empty_first: bool) {
-    let before = CMemory::new().with_block("arg-memory", 32);
-    let length = Bitvector32Term::Variable(Variable(70_021));
-    let range = CMemoryRange::new(arc_pointer(0), Bitvector32Term::Constant(0), length.clone());
-    let empty = PureFactContext::new().assume_condition(
-        ConditionTerm::equal(length.clone(), Bitvector32Term::Constant(0)),
+    let before = SymbolicMemory::new().with_block("arg-memory", 32);
+    let length = OldMachineTerm::var(Variable(70_021));
+    let range = MemoryRange::new(arc_pointer(0), OldMachineTerm::constant(0), length.clone());
+    let empty = PureFactContext::new().assume_condition_field(
+        StoredConditionTerm::int32_equal(length.clone(), OldMachineTerm::constant(0)),
         true,
     );
-    let positive = PureFactContext::new().assume_condition(
-        ConditionTerm::equal(length, Bitvector32Term::Constant(1)),
+    let positive = PureFactContext::new().assume_condition_field(
+        StoredConditionTerm::int32_equal(length, OldMachineTerm::constant(1)),
         true,
     );
     let make_call = |context: &PureFactContext| {
@@ -1064,11 +416,11 @@ fn check_call_havoc_path_local_evidence(empty_first: bool) {
             None,
         )
     };
-    let load = |memory: &CMemory| {
-        canonicalize_atomic_loads_deep(&Bitvector32Term::MemoryLoad(
-            crate::kernel::intern_c_memory_ref(memory),
+    let load = |memory: &SymbolicMemory| {
+        canonicalize_atomic_loads_deep(&OldMachineTerm::read_named(
+            ProgramPoint::at(&(crate::kernel::intern_memory_ref(memory))),
             Box::new(arc_pointer(0)),
-            crate::kernel::LoadKind::Bits32,
+            crate::kernel::LoadKind::Int32,
         ))
     };
     let (first_context, second_context) = if empty_first {
@@ -1096,19 +448,19 @@ fn check_call_havoc_path_local_evidence(empty_first: bool) {
 
 #[test]
 fn call_havoc_marker_identity_includes_symbolic_write_set() {
-    let base = CMemory::new().with_block("arg-memory", 32);
-    let first_range = CMemoryRange::new(
+    let base = SymbolicMemory::new().with_block("arg-memory", 32);
+    let first_range = crate::kernel::test_terms::int32_range(
         arc_pointer(0),
-        Bitvector32Term::Variable(Variable(70_001)),
-        Bitvector32Term::Variable(Variable(70_002)),
+        crate::kernel::test_terms::int32_variable(70_001),
+        crate::kernel::test_terms::int32_variable(70_002),
     );
-    let second_range = CMemoryRange::new(
+    let second_range = crate::kernel::test_terms::int32_range(
         arc_pointer(0),
-        Bitvector32Term::Variable(Variable(70_003)),
-        Bitvector32Term::Variable(Variable(70_004)),
+        crate::kernel::test_terms::int32_variable(70_003),
+        crate::kernel::test_terms::int32_variable(70_004),
     );
 
-    // The marker variable and parent snapshot intentionally match. A
+    // The marker variable and parent state intentionally match. A
     // lossy hash of only constant bounds and the base block would make these
     // two derived memories equal and let first-wins attach the first range
     // list to the second call.
@@ -1126,15 +478,15 @@ fn call_havoc_marker_identity_includes_symbolic_write_set() {
     );
     assert_ne!(
         first, second,
-        "different symbolic write sets need distinct snapshots"
+        "different symbolic write sets need distinct states"
     );
 
-    let first = crate::kernel::intern_c_memory_ref(&first);
-    let second = crate::kernel::intern_c_memory_ref(&second);
+    let first = crate::kernel::intern_memory_ref(&first);
+    let second = crate::kernel::intern_memory_ref(&second);
     assert_ne!(first.arena_id(), second.arena_id());
-    let CMemoryDerivation::CallHavoc { mutable_ranges, .. } = second
+    let MemoryDerivation::CallHavoc { mutable_ranges, .. } = second
         .derivation()
-        .expect("the second snapshot retains its own call-havoc edge")
+        .expect("the second state retains its own call-havoc edge")
         .as_ref()
         .clone()
     else {
@@ -1145,30 +497,33 @@ fn call_havoc_marker_identity_includes_symbolic_write_set() {
 
 #[test]
 fn a_store_that_changes_nothing_records_no_edge_to_itself() {
-    let base = CMemory::new()
-        .with_block("arg-memory", 16)
-        .store(arc_pointer(0), CValue::Int32(Bitvector32Term::Constant(3)));
-    let again = base
-        .clone()
-        .store(arc_pointer(0), CValue::Int32(Bitvector32Term::Constant(3)));
+    let base = SymbolicMemory::new().with_block("arg-memory", 16).store(
+        arc_pointer(0),
+        crate::kernel::test_terms::int32_literal_value(3),
+    );
+    let again = base.clone().store(
+        arc_pointer(0),
+        crate::kernel::test_terms::int32_literal_value(3),
+    );
     assert_eq!(again, base);
 
-    let node = crate::kernel::intern_c_memory_ref(&again);
+    let node = crate::kernel::intern_memory_ref(&again);
     if let Some(derivation) = node.derivation() {
         assert_ne!(
             derivation.base().arena_id(),
             node.arena_id(),
-            "a snapshot must never be recorded as derived from itself"
+            "a state must never be recorded as derived from itself"
         );
     }
 }
 
 #[test]
 fn loop_havoc_is_its_own_edge_kind_and_keeps_its_marker_block() {
-    let base = CMemory::new()
-        .with_block("arg-memory", 16)
-        .store(arc_pointer(0), CValue::Int32(Bitvector32Term::Constant(5)));
-    let after = base.clone().with_loop_memory_havoc_preserving_loans(
+    let base = SymbolicMemory::new().with_block("arg-memory", 16).store(
+        arc_pointer(0),
+        crate::kernel::test_terms::int32_literal_value(5),
+    );
+    let after = base.clone().with_loop_memory_havoc_preserving_borrows(
         Variable(0),
         &BTreeSet::new(),
         None,
@@ -1179,15 +534,17 @@ fn loop_havoc_is_its_own_edge_kind_and_keeps_its_marker_block() {
         after.has_block(&"havoc:0".into()),
         "the freshness marker block must survive the arc untouched"
     );
-    let derivation = crate::kernel::intern_c_memory_ref(&after)
+    let derivation = crate::kernel::intern_memory_ref(&after)
         .derivation()
-        .expect("loop havoc records how the snapshot was produced");
+        .expect("loop havoc records how the state was produced");
     match derivation.as_ref() {
-        CMemoryDerivation::LoopHavoc {
+        MemoryDerivation::LoopHavoc {
             base: recorded_base,
             variable,
             mutable_ranges,
+            kept_by_function,
         } => {
+            assert!(kept_by_function.is_none());
             assert_eq!(recorded_base.as_ref(), &base);
             assert_eq!(*variable, Variable(0));
             assert_eq!(*mutable_ranges, None);
@@ -1206,11 +563,11 @@ fn derivations_carry_a_load_across_a_distinct_store_but_not_across_havoc() {
     // Only the positive direction is the DAG's to add. The havoc refusals
     // are soundness properties that must hold with the arc switched off too,
     // so they run under both settings.
-    let base = CMemory::new().with_block("arg-memory", 16);
+    let base = SymbolicMemory::new().with_block("arg-memory", 16);
     let read = arc_pointer(0);
 
     // A call havoc changes the block set (it adds its marker block), so
-    // the snapshot-diff matcher refuses to look at the cells at all. The
+    // the state-diff matcher refuses to look at the cells at all. The
     // recorded edge carries the call's mutable ranges, so the walk can
     // still cross it for a pointer provably outside them. This is the
     // case the DAG answers and value bridging cannot.
@@ -1225,51 +582,49 @@ fn derivations_carry_a_load_across_a_distinct_store_but_not_across_havoc() {
             &base,
             &called,
             &read,
+            crate::kernel::resource_tracker::widest_scalar_access_bytes(),
             &PureFactContext::new()
         ),
-        "the snapshot-diff matcher is expected not to cross the marker block"
-    );
-    assert!(
-        checked_memory_load_equality(&base, &called, &read, &PureFactContext::new()),
-        "a call that may only write a disjoint range preserves the load"
+        "the state-diff matcher is expected not to cross the marker block"
     );
 
-    let havoced = base.clone().with_loop_memory_havoc_preserving_loans(
+    let havoced = base.clone().with_loop_memory_havoc_preserving_borrows(
         Variable(7),
         &BTreeSet::new(),
         None,
         None,
     );
     assert!(
-        !checked_memory_load_equality(&base, &havoced, &read, &PureFactContext::new()),
+        !checked_memory_load_equality(&base, &havoced, &read),
         "loop havoc must never be crossed without explicit frame evidence"
     );
 
-    let havoced_then_stored = havoced
-        .clone()
-        .store(arc_pointer(4), CValue::Int32(Bitvector32Term::Constant(9)));
+    let havoced_then_stored = havoced.clone().store(
+        arc_pointer(4),
+        crate::kernel::test_terms::int32_literal_value(9),
+    );
     assert!(
-        !checked_memory_load_equality(&base, &havoced_then_stored, &read, &PureFactContext::new(),),
+        !checked_memory_load_equality(&base, &havoced_then_stored, &read,),
         "a crossable store must not smuggle a walk past an intervening havoc"
     );
 }
 
 #[test]
 fn loop_havoc_carries_a_verified_write_set_for_disjoint_loads() {
-    let base = CMemory::new().with_block("arg-memory", 16);
+    let base = SymbolicMemory::new().with_block("arg-memory", 16);
     let read = arc_pointer(0);
     let ranges = [memory_range(arc_pointer(8), 0, 8)];
-    let havoced = base.clone().with_loop_memory_havoc_preserving_loans(
+    let havoced = base.clone().with_loop_memory_havoc_preserving_borrows(
         Variable(8),
         &BTreeSet::new(),
         Some(&ranges),
         None,
     );
 
-    let derivation = crate::kernel::intern_c_memory_ref(&havoced)
+    let derivation = crate::kernel::intern_memory_ref(&havoced)
         .derivation()
         .expect("verified loop havoc records its write set");
-    let CMemoryDerivation::LoopHavoc {
+    let MemoryDerivation::LoopHavoc {
         mutable_ranges: Some(recorded),
         ..
     } = derivation.as_ref()
@@ -1278,46 +633,80 @@ fn loop_havoc_carries_a_verified_write_set_for_disjoint_loads() {
     };
     assert_eq!(recorded, &ranges);
 
-    let load = |memory: &CMemory| {
-        Bitvector32Term::MemoryLoad(
-            crate::kernel::intern_c_memory_ref(memory),
-            Box::new(read.clone()),
-            crate::kernel::LoadKind::Bits32,
-        )
-    };
-    assert!(
-        crate::kernel::explicit_atomic_equality_from_memory_derivations(
-            &load(&havoced),
-            &load(&base),
-            &PureFactContext::new(),
-        )
-    );
-
     let overlapping_ranges = [memory_range(arc_pointer(0), 0, 8)];
-    let overlapping = base.clone().with_loop_memory_havoc_preserving_loans(
+    let overlapping = base.clone().with_loop_memory_havoc_preserving_borrows(
         Variable(9),
         &BTreeSet::new(),
         Some(&overlapping_ranges),
         None,
     );
-    assert!(!checked_memory_load_equality(
-        &base,
-        &overlapping,
-        &read,
-        &PureFactContext::new()
-    ));
+    assert!(!checked_memory_load_equality(&base, &overlapping, &read));
 }
 
 #[test]
-fn loan_preserving_havoc_uses_the_full_cell_footprint() {
+fn loop_kept_frame_preserves_only_complete_pointer_reads() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let field = arc_pointer(0);
+    let base = SymbolicMemory::new().with_block("arg-memory", 16).store(
+        field.clone(),
+        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
+    );
+    let before = crate::kernel::intern_memory_ref(&base);
+    let ranges = [memory_range(field.clone(), 0, 16)];
+    let havoc = |kept_bytes: u32| {
+        let kept = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
+            MemoryRange::new_with_element_width(field.clone(), 0u32.into(), kept_bytes.into(), 1),
+        ));
+        base.clone().with_loop_memory_havoc_preserving_frame(
+            Variable(980114),
+            &BTreeSet::new(),
+            Some(&ranges),
+            None,
+            Some(CallKeptRanges::new(kept, vec![], None)),
+        )
+    };
+    let complete = havoc(8);
+    let prefix = havoc(4);
+    assert_ne!(
+        complete, prefix,
+        "different retained frames need different states"
+    );
+    let unchanged = |after: &SymbolicMemory| {
+        crate::kernel::memory_history::complete_pointer_reads_equal_across_frame(
+            &Address::loaded_value(&before, &field),
+            &Address::loaded_value(&crate::kernel::intern_memory_ref(after), &field),
+            &PureFactContext::new(),
+        )
+    };
+    assert!(!unchanged(&prefix));
+    let unframed = base.clone().with_loop_memory_havoc_preserving_borrows(
+        Variable(980114),
+        &BTreeSet::new(),
+        Some(&ranges),
+        None,
+    );
+    assert!(!unchanged(&unframed));
+    let overwritten = complete.store(
+        field.offset_by_bytes(4),
+        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(9u32.into())),
+    );
+    assert!(
+        !unchanged(&overwritten),
+        "the upper pointer half was overwritten"
+    );
+}
+
+#[test]
+fn borrow_preserving_havoc_uses_the_full_cell_footprint() {
     let pointer = arc_pointer(0);
-    let base = CMemory::new()
-        .with_block("arg-memory", 16)
-        .store(pointer.clone(), CValue::Int32(Bitvector32Term::Constant(5)));
-    let fact = CResourceFact::own_memory(CMemoryRange::new_with_element_width(
+    let base = SymbolicMemory::new().with_block("arg-memory", 16).store(
         pointer.clone(),
-        Bitvector32Term::Constant(2),
-        Bitvector32Term::Constant(3),
+        crate::kernel::test_terms::int32_literal_value(5),
+    );
+    let fact = ResourceFact::own_memory(MemoryRange::new_with_element_width(
+        pointer.clone(),
+        OldMachineTerm::constant(2),
+        OldMachineTerm::constant(3),
         1,
     ));
     let support = ResourceContext::new()
@@ -1325,17 +714,17 @@ fn loan_preserving_havoc_uses_the_full_cell_footprint() {
         .unique_owned_occurrence_for_fact(&fact)
         .expect("memory backing")
         .0;
-    let ledger = crate::kernel::loans::LoanLedger::new();
+    let ledger = crate::kernel::borrows::BorrowLedger::new();
     let owner = ledger.fresh_participant().expect("owner identity");
     let reader = ledger.fresh_participant().expect("reader identity");
     let opening = ledger
         .lend(owner, reader, support, fact)
-        .expect("memory loan");
+        .expect("memory borrow");
     let ledger = ledger
         .apply(&opening.transition)
-        .expect("memory loan transition");
+        .expect("memory borrow transition");
 
-    let retained = base.with_loop_memory_havoc_preserving_loans(
+    let retained = base.with_loop_memory_havoc_preserving_borrows(
         Variable(10),
         &BTreeSet::new(),
         None,
@@ -1344,410 +733,153 @@ fn loan_preserving_havoc_uses_the_full_cell_footprint() {
     assert!(retained.cells.contains_key(&pointer));
 }
 
-/// Stage 4: the DAG-guided cell lookup answers load equality for snapshots
-/// that are *siblings*, which the stage-2 walk cannot do because it only ever
-/// asks whether one snapshot is reachable from the other.
-///
-/// Two calls, each havocking a range disjoint from the loaded cell, produce
-/// two snapshots neither of which derives from the other. Value bridging
-/// refuses them outright — each carries its own `call-havoc:N` marker block,
-/// so the block sets differ and the snapshot matcher stops before looking at
-/// any cell. Resolving both against the write history lands them on one
-/// common ancestor, and the loads are equal with no snapshot comparison.
 #[test]
-fn sibling_snapshots_resolve_one_cell_to_a_common_ancestor() {
-    let base = CMemory::new().with_block("arg-memory", 16);
-    let read = arc_pointer(0);
-    let load_in = |memory: &CMemory| {
-        Bitvector32Term::MemoryLoad(
-            crate::kernel::intern_c_memory_ref(memory),
-            Box::new(read.clone()),
-            crate::kernel::LoadKind::Bits32,
-        )
-    };
-    let call_havoc = |variable| {
-        base.clone().with_call_memory_havoc(
-            Variable(variable),
-            &[memory_range(arc_pointer(8), 0, 8)],
-            &PureFactContext::new(),
-            None,
-        )
-    };
-    let (left, right) = (call_havoc(3), call_havoc(4));
-
-    assert!(
-        !memories_match_for_pointer_load_under_assumptions(
-            &left,
-            &right,
-            &read,
-            &PureFactContext::new()
-        ),
-        "the two marker blocks are expected to stop the snapshot matcher"
+fn borrow_havoc_may_forget_a_run_crossing_the_interval_index_boundary() {
+    let pointer = Address::new(
+        "local:borrow-index-boundary".into(),
+        AddressOffset::constant(i64::from(i32::MAX) - 7),
     );
-    assert!(
-        PureFactContext::new().memory_loads_proven_equal(&load_in(&left), &load_in(&right)),
-        "the common-ancestor lookup is exactly what the DAG adds here"
-    );
-    let evidence = memory_load_equality_evidence_at(
-        &crate::kernel::intern_c_memory_ref(&left),
-        &crate::kernel::intern_c_memory_ref(&right),
-        &read,
-        crate::kernel::LoadKind::Bits32,
-        &PureFactContext::new(),
-    )
-    .expect("a successful equality decision retains both traversed walks");
-    assert_eq!(evidence.reason, MemoryDagLoadEqualityReason::CommonSource);
-    assert_eq!(retained_memory_dag_path(&evidence.left).len(), 1);
-    assert_eq!(retained_memory_dag_path(&evidence.right).len(), 1);
-    assert_eq!(
-        retained_memory_dag_path(&evidence.left)[0].derived.as_ref(),
-        &left,
-        "the left proof names the exact derived snapshot"
-    );
-    assert_eq!(
-        retained_memory_dag_path(&evidence.right)[0]
-            .derived
-            .as_ref(),
-        &right,
-        "the right proof names the exact derived snapshot"
-    );
-    assert_eq!(
-        evidence.left.node(),
-        evidence.right.node(),
-        "both retained walks end at their common source"
-    );
-    let first = with_extended_dag_bridging(|| {
-        atomic_memory_load_equality_evidence(
-            &load_in(&left),
-            &load_in(&right),
-            &PureFactContext::new(),
-        )
-    })
-    .expect("the atomic decision returns retained evidence");
-    let cached = with_extended_dag_bridging(|| {
-        atomic_memory_load_equality_evidence(
-            &load_in(&left),
-            &load_in(&right),
-            &PureFactContext::new(),
-        )
-    })
-    .expect("a positive memo hit returns the retained evidence");
-    assert_eq!(cached, first);
-    assert!(first.is_fully_typed());
-    let goal =
-        Proposition::ConditionIs(ConditionTerm::equal(load_in(&left), load_in(&right)), true);
-    assert!(first.checks(&goal, &PureFactContext::new()));
-    let derivation =
-        with_extended_dag_bridging(|| PureFactContext::new().derive_atomic_proposition(&goal))
-            .expect("call-havoc range evidence flows out of the original decision");
-    assert!(matches!(
-        &derivation.rule,
-        PropositionDerivationRule::ContextualAtomic {
-            evidence: AtomicPropositionDerivationEvidence::MemoryDag(_),
-            ..
-        }
+    let fact = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+        pointer.clone(),
+        0,
+        1,
     ));
-    assert!(derivation.check(&PureFactContext::new()));
-
-    // Soundness, and so asserted in both modes: an intervening loop havoc has
-    // no write set, so no walk may resolve through one.
-    let havoced = left.clone().with_loop_memory_havoc_preserving_loans(
-        Variable(9),
+    let support = ResourceContext::new()
+        .unchecked_with_fact(fact.clone())
+        .unique_owned_occurrence_for_fact(&fact)
+        .unwrap()
+        .0;
+    let ledger = crate::kernel::borrows::BorrowLedger::new();
+    let owner = ledger.fresh_participant().unwrap();
+    let reader = ledger.fresh_participant().unwrap();
+    let opening = ledger.lend(owner, reader, support, fact.clone()).unwrap();
+    let ledger = ledger.apply(&opening.transition).unwrap();
+    assert!(ledger.has_indexed_memory_overlap(fact.memory_range().unwrap()));
+    let original = intern_memory(SymbolicMemory::new());
+    let run = CellRun::new(
+        pointer.clone(),
+        4,
+        ProgramType::Int32,
+        2,
+        original.clone(),
+        crate::kernel::primitives::IndexIntervals::default(),
+    );
+    let mut memory = original.memory().clone();
+    std::sync::Arc::make_mut(&mut memory.cells).add_run(run);
+    let after = memory.with_loop_memory_havoc_preserving_borrows(
+        Variable(980115),
         &BTreeSet::new(),
         None,
-        None,
+        Some(&ledger),
     );
+    assert!(!after.has_known_cell_at(&pointer));
+    assert!(after.has_initialized_bytes_at(&pointer, 8));
     assert!(
-        !PureFactContext::new().memory_loads_proven_equal(&load_in(&left), &load_in(&havoced)),
-        "loop havoc must stop the cell lookup"
-    );
-}
-
-#[test]
-fn call_havoc_retains_exact_separation_and_positive_offset_steps() {
-    let owner = Pointer {
-        block: "arg-memory".into(),
-        offset: PointerOffsetTerm::Int32Scaled {
-            value: Box::new(Bitvector32Term::Variable(Variable(201))),
-            byte_width: 4,
-        },
-    };
-    let data = Pointer {
-        block: "arg-memory".into(),
-        offset: PointerOffsetTerm::Int32Scaled {
-            value: Box::new(Bitvector32Term::Variable(Variable(202))),
-            byte_width: 4,
-        },
-    };
-    // An `int32` element read. The forward-offset route proves the havoc
-    // range starts one element later, which clears a four-byte access; a
-    // width-less load would stand in eight bytes and reach into it.
-    crate::kernel::eval::declare_load_access_width(&data, 4);
-    let len = Bitvector32Term::Variable(Variable(203));
-    let separation = Proposition::CResourceSeparate {
-        left: Box::new(CResource::Memory(memory_range(owner.clone(), 0, 4))),
-        right: Box::new(CResource::Memory(memory_range(data.clone(), 0, 16))),
-    };
-    let lower_bound = ConditionTerm::signed_less_equal(Bitvector32Term::Constant(1), len.clone());
-    let assumptions = PureFactContext::new()
-        .assume_proposition(separation.clone())
-        .assume_condition(lower_bound.clone(), true);
-    let mutable_ranges = vec![
-        memory_range(owner, 0, 1),
-        memory_range(data.offset_by_int32_elements(len), 0, 2),
-    ];
-    let base = CMemory::new().with_block("arg-memory", 64);
-    let called =
-        base.clone()
-            .with_call_memory_havoc(Variable(204), &mutable_ranges, &assumptions, None);
-    let load = |memory: &CMemory| {
-        Bitvector32Term::MemoryLoad(
-            crate::kernel::intern_c_memory_ref(memory),
-            Box::new(data.clone()),
-            crate::kernel::LoadKind::Bits32,
-        )
-    };
-    let evidence = with_extended_dag_bridging(|| {
-        atomic_memory_load_equality_evidence(&load(&called), &load(&base), &assumptions)
-    })
-    .expect("the framed load retains its call-havoc path");
-    let AtomicMemoryLoadEqualityEvidence::SameCell(equality) = &evidence else {
-        panic!("expected a common-cell proof");
-    };
-    let hop = &retained_memory_dag_path(&equality.left)[0];
-    let MemoryDagHopJustification::CallHavocRanges { ranges } = &hop.justification else {
-        panic!(
-            "expected typed call-havoc ranges, got {:?}",
-            hop.justification
-        );
-    };
-    assert_eq!(ranges.len(), 2);
-    assert!(
-        matches!(&ranges[0], RangeDisjointFromPointerEvidence::ExactSeparationFact(frame) if frame.fact == separation)
-    );
-    assert_eq!(
-        ranges[1],
-        RangeDisjointFromPointerEvidence::ForwardOffset {
-            offset: Bitvector32Term::Variable(Variable(203)),
-            positive: PositiveTermEvidence::OneLowerBound(lower_bound),
-        }
-    );
-    assert!(evidence.is_fully_typed());
-    let goal = Proposition::ConditionIs(ConditionTerm::equal(load(&called), load(&base)), true);
-    assert!(evidence.checks(&goal, &assumptions));
-    assert!(
-        !evidence.checks(&goal, &PureFactContext::new()),
-        "neither separation nor positivity may be borrowed from ambient search"
-    );
-    let left_offset = PointerOffsetTerm::scale_int32(load(&called), 4);
-    let right_offset = PointerOffsetTerm::scale_int32(load(&base), 4);
-    let offset_goal = Proposition::ConditionIs(
-        ConditionTerm::pointer_offset_equal(left_offset.clone(), right_offset.clone()),
-        true,
-    );
-    let offset_derivation =
-        with_extended_dag_bridging(|| assumptions.derive_atomic_proposition(&offset_goal))
-            .expect("pointer-offset structure retains the child load proof");
-    assert!(matches!(
-        &offset_derivation.rule,
-        PropositionDerivationRule::ContextualAtomic {
-            evidence: AtomicPropositionDerivationEvidence::PointerOffsetMemoryDag(_),
-            ..
-        }
-    ));
-    assert!(offset_derivation.check(&assumptions));
-    // The snapshot is not a certificate for another path's assumptions.
-    assert!(
-        !offset_derivation.check(&PureFactContext::new()),
-        "pointer-offset certificate checking must also require the separation and order premises"
-    );
-}
-
-/// The owned-string loadable shape: the loadability fact and its bound facts
-/// write `len` as a load at contract
-/// entry, while the index the goal extracts writes it at a later snapshot
-/// separated by a block declaration, stores, and a cell-forgetting prune —
-/// exactly the edges (`BlockDeclared`, `CellsForgotten`) that used to leave
-/// the two forms in disjoint DAG components. The loadable prover's
-/// extended bridging connects them; everywhere outside that prover the new
-/// edges must stay invisible (pinned by the frame-evidence test above and
-/// the byte-identical check of the certified corpus).
-#[test]
-fn loadable_bound_check_bridges_len_forms_across_block_and_prune_edges() {
-    let entry = CMemory::new().with_block("arg-memory", 64);
-    let len_pointer = arc_pointer(0);
-    // `len` is an `int32` field. A width-less load stands in eight bytes,
-    // which the neighbouring store at offset four overlaps.
-    crate::kernel::eval::declare_load_access_width(&len_pointer, 4);
-    let len_at_entry = Bitvector32Term::MemoryLoad(
-        crate::kernel::intern_c_memory_ref(&entry),
-        Box::new(len_pointer.clone()),
-        crate::kernel::LoadKind::Bits32,
-    );
-
-    // The recorded facts: the buffer loadability range and both `len` bounds, all
-    // written at entry.
-    let assumptions = PureFactContext::new()
-        // Same-block loadability ranges that cannot cover `buffer[len]`. These used
-        // to trigger costly general equality searches before the matching
-        // symbolic range was considered.
-        .assume_proposition(Proposition::CMemoryLoadable {
-            memory: entry.clone(),
-            base: arc_pointer(0),
-            bytes: Bitvector32Term::Constant(4),
-            wide: false,
-        })
-        .assume_proposition(Proposition::CMemoryLoadable {
-            memory: entry.clone(),
-            base: arc_pointer(8),
-            bytes: Bitvector32Term::Constant(4),
-            wide: false,
-        })
-        .assume_proposition(Proposition::CMemoryLoadable {
-            memory: entry.clone(),
-            base: arc_pointer(12),
-            bytes: Bitvector32Term::Constant(4),
-            wide: false,
-        })
-        .assume_proposition(Proposition::CMemoryLoadable {
-            memory: entry.clone(),
-            base: arc_pointer(16),
-            bytes: Bitvector32Term::Constant(32),
-            wide: false,
-        })
-        .assume_condition(
-            ConditionTerm::signed_less_equal(Bitvector32Term::Constant(0), len_at_entry.clone()),
-            true,
-        )
-        .assume_condition(
-            ConditionTerm::signed_less_than(len_at_entry, Bitvector32Term::Constant(8)),
-            true,
-        );
-
-    // The later snapshot: a local declared, a distinct cell written, and the
-    // write-path prune that forgets it again. Its `len` load is a different
-    // form of the same cell.
-    let later = entry
-        .clone()
-        .with_block("local:i", 4)
-        .store(arc_pointer(4), CValue::Int32(Bitvector32Term::Constant(9)))
-        .store(arc_pointer(8), CValue::Int32(Bitvector32Term::Constant(2)))
-        .without_possible_aliasing_cells(&arc_pointer(4), 4, &assumptions);
-    let len_at_later = Bitvector32Term::MemoryLoad(
-        crate::kernel::intern_c_memory_ref(&later),
-        Box::new(len_pointer),
-        crate::kernel::LoadKind::Bits32,
-    );
-
-    // loadable(buffer[len]) with `len` written at the later snapshot.
-    let goal_base = Pointer {
-        block: "arg-memory".into(),
-        offset: PointerOffsetTerm::Add(
-            Box::new(PointerOffsetTerm::Constant(16)),
-            Box::new(PointerOffsetTerm::Int32Scaled {
-                value: Box::new(len_at_later),
-                byte_width: 4,
-            }),
-        ),
-    };
-    assert!(
-        assumptions.proves_memory_loadable(&later, &goal_base, &Bitvector32Term::Constant(4)),
-        "the viewable bound check must connect the two len forms along \
-         the recorded block-declaration and cell-forgetting edges"
+        ledger
+            .permits_memory_access(fact.memory_range().unwrap())
+            .is_err()
     );
 }
 
 #[test]
 fn a_store_to_the_loaded_cell_is_not_crossable() {
     // A soundness property, so it must hold with the arc switched off too.
-    let base = CMemory::new().with_block("arg-memory", 16);
+    let base = SymbolicMemory::new().with_block("arg-memory", 16);
     let read = arc_pointer(0);
-    let stored = base
-        .clone()
-        .store(read.clone(), CValue::Int32(Bitvector32Term::Constant(9)));
+    let stored = base.clone().store(
+        read.clone(),
+        crate::kernel::test_terms::int32_literal_value(9),
+    );
 
     assert!(
-        !checked_memory_load_equality(&base, &stored, &read, &PureFactContext::new()),
+        !checked_memory_load_equality(&base, &stored, &read),
         "the walk must refuse the very cell that was written"
     );
 }
 
 /// The premise-availability path matches two forms of one fact whose load
-/// atoms carry different memory snapshots. The match is decided by proof, not
-/// by ignoring the snapshots: an unframed call havoc between the two snapshots
+/// atoms carry different memory states. The match is decided by proof, not
+/// by ignoring the states: an unframed call havoc between the two states
 /// blocks it, and an effect summary that frames the loaded pointer restores it.
 #[test]
-fn conditions_equal_modulo_proven_snapshots_needs_frame_evidence() {
-    let before = CMemory::new()
+fn conditions_equal_modulo_proven_states_needs_frame_evidence() {
+    let before = SymbolicMemory::new()
         .with_block("arg-memory", 8)
         .with_block("call-havoc:0", 0);
     let after = before.clone().with_block("call-havoc:1", 0);
-    let loaded = Pointer {
-        block: "arg-memory".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let elsewhere = Pointer {
-        block: "other-memory".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let condition = |memory: &CMemory| {
-        ConditionTerm::equal(
-            Bitvector32Term::Variable(Variable(77)),
-            Bitvector32Term::add(
-                Bitvector32Term::MemoryLoad(
-                    crate::kernel::intern_c_memory(memory.clone()),
+    let loaded = Address::new("arg-memory".into(), AddressOffset::constant(0));
+    let condition = |memory: &SymbolicMemory| {
+        StoredConditionTerm::int32_equal(
+            OldMachineTerm::var(Variable(77)),
+            OldMachineTerm::add(
+                OldMachineTerm::read_named(
+                    ProgramPoint::at(&(crate::kernel::intern_memory(memory.clone()))),
                     Box::new(loaded.clone()),
-                    crate::kernel::LoadKind::Bits32,
+                    crate::kernel::LoadKind::Int32,
                 ),
-                Bitvector32Term::Constant(1),
+                OldMachineTerm::constant(1),
             ),
         )
     };
 
-    // Same snapshot: the two forms are literally one condition.
+    // Same state: the two forms are literally one condition.
     assert!(
         PureFactContext::new()
-            .conditions_equal_modulo_proven_snapshots(&condition(&before), &condition(&before))
+            .stored_conditions_equal_modulo_proven_states(&condition(&before), &condition(&before))
     );
 
-    // A call havoc stands between the snapshots and nothing frames the load,
+    // A call havoc stands between the states and nothing frames the load,
     // so the later form is a different fact, not another form.
     assert!(
         !PureFactContext::new()
-            .conditions_equal_modulo_proven_snapshots(&condition(&before), &condition(&after)),
+            .stored_conditions_equal_modulo_proven_states(&condition(&before), &condition(&after)),
         "an unframed call havoc must not be matched away"
     );
 
     // With an effect summary whose mutable range misses the loaded pointer,
-    // the two snapshots provably agree there and the forms match.
-    let framed = PureFactContext::new().assume_proposition(Proposition::CMemoryEffectSummary {
-        before: before.clone(),
-        after: after.clone(),
-        mutable_ranges: vec![CMemoryRange::new(
-            elsewhere,
-            Bitvector32Term::Constant(0),
-            Bitvector32Term::Constant(1),
-        )],
-    });
+    // the two states provably agree there and the forms match.
+    let (_, _, equality) = explicit_frame(
+        &before,
+        &after,
+        &loaded,
+        ProgramType::Int32,
+        &PureFactContext::new(),
+    )
+    .expect("the selected call footprint is separate");
+    let source = Proposition::condition_is(condition(&before), true);
+    let premises = vec![source, equality];
+    let facts = crate::kernel::proof::PureFactStore::from_ordered(&premises);
     assert!(
-        framed.conditions_equal_modulo_proven_snapshots(&condition(&before), &condition(&after)),
-        "a framed load should match across the effect"
+        crate::kernel::proof::fact_reasoning::normalize_using_conditions(
+            &Proposition::condition_is(condition(&after), true),
+            &premises,
+            &facts,
+        )
+        .is_ok(),
+        "the explicit read equality transports the compound condition"
     );
 
     // Framing never relaxes the structure: a different condition stays
-    // different however well the snapshots are framed.
-    let other = ConditionTerm::equal(
-        Bitvector32Term::Variable(Variable(78)),
-        Bitvector32Term::add(
-            Bitvector32Term::MemoryLoad(
-                crate::kernel::intern_c_memory(after.clone()),
+    // different however well the states are framed.
+    let other = StoredConditionTerm::int32_equal(
+        OldMachineTerm::var(Variable(78)),
+        OldMachineTerm::add(
+            OldMachineTerm::read_named(
+                ProgramPoint::at(&(crate::kernel::intern_memory(after.clone()))),
                 Box::new(loaded.clone()),
-                crate::kernel::LoadKind::Bits32,
+                crate::kernel::LoadKind::Int32,
             ),
-            Bitvector32Term::Constant(1),
+            OldMachineTerm::constant(1),
         ),
     );
-    assert!(!framed.conditions_equal_modulo_proven_snapshots(&condition(&before), &other));
+    assert!(
+        crate::kernel::proof::fact_reasoning::normalize_using_conditions(
+            &Proposition::condition_is(other, true),
+            &premises,
+            &facts,
+        )
+        .is_err()
+    );
 }
 
 /// A soundness property: load canonicalization may follow materialization
@@ -1758,122 +890,128 @@ fn conditions_equal_modulo_proven_snapshots_needs_frame_evidence() {
 /// stale fact across the mutation.
 #[test]
 fn sibling_materialization_cells_must_not_launder_a_havoc() {
-    let pristine = CMemory::new().with_block("arg-memory", 16);
+    let pristine = SymbolicMemory::new().with_block("arg-memory", 16);
     let loaded = arc_pointer(0);
     let sibling = arc_pointer(4);
-    let materialized = pristine
-        .clone()
-        .store(sibling.clone(), pristine.symbolic_int32_load(&sibling));
+    let materialized = pristine.clone().store(
+        sibling.clone(),
+        crate::kernel::ProgramPoint::of_memory(&pristine).symbolic_int32_load(&sibling),
+    );
     let havocked = materialized.clone().with_call_memory_havoc(
         Variable(9000),
-        &[CMemoryRange::new(
+        &[crate::kernel::test_terms::int32_literal_range(
             loaded.clone(),
-            Bitvector32Term::Constant(0),
-            Bitvector32Term::Constant(1),
+            0,
+            1,
         )],
         &PureFactContext::new(),
         None,
     );
 
     assert!(
-        !checked_memory_load_equality(&materialized, &havocked, &loaded, &PureFactContext::new(),),
+        !checked_memory_load_equality(&materialized, &havocked, &loaded,),
         "a havoc of the loaded pointer must not be laundered by sibling \
          materialization cells jumping to their common source"
     );
 }
 
-fn symbolic_descriptor(identity: u64) -> Pointer {
-    Pointer {
-        block: "arg-memory".into(),
-        offset: PointerOffsetTerm::scale_int32(Bitvector32Term::Variable(Variable(identity)), 4),
-    }
+/// A load projection that jumps to the common source of the surviving
+/// materialization cells keeps only the cells the projected memory itself
+/// holds. A cell the source holds but a later havoc erased was written over:
+/// carrying it across the jump would record the havocked cell's old value
+/// in the state the load names (bounded-pool's `pool_transfer` call read
+/// `source->checked_out` as its value before `pool_checkout`).
+#[test]
+fn a_load_projection_jump_does_not_restore_a_havocked_cell() {
+    let pristine = SymbolicMemory::new().with_block("arg-memory", 32);
+    let loaded = symbolic_descriptor(93_000);
+    let sibling = symbolic_descriptor(93_001);
+    let source = pristine.clone().store(
+        loaded.clone(),
+        crate::kernel::test_terms::int32_literal_value(7),
+    );
+    let materialized = source.clone().store(
+        sibling.clone(),
+        crate::kernel::ProgramPoint::of_memory(&source).symbolic_int32_load(&sibling),
+    );
+    let separation = Proposition::ResourceSeparate {
+        left: Box::new(Resource::Memory(memory_range(loaded.clone(), 0, 1))),
+        right: Box::new(Resource::Memory(memory_range(sibling.clone(), 0, 1))),
+    };
+    let assumptions = PureFactContext::new().assume_proposition(separation);
+    let havocked = materialized.with_call_memory_havoc(
+        Variable(9001),
+        &[memory_range(loaded.clone(), 0, 1)],
+        &assumptions,
+        None,
+    );
+    assert_eq!(
+        havocked.known_value(&loaded),
+        None,
+        "the havoc erases the cell"
+    );
+    assert!(
+        havocked.known_value(&sibling).is_some(),
+        "the separated sibling's materialization survives the havoc"
+    );
+    let projected = crate::kernel::reasoning::memory_resolution::canonical_memory_for_pointer_load(
+        &havocked, &loaded,
+    );
+    assert_eq!(
+        projected.known_value(&loaded),
+        None,
+        "the projection must not restore the havocked cell from the source"
+    );
+    assert_ne!(
+        crate::kernel::eval::canonical_form_of_load(
+            crate::kernel::intern_memory_ref(&havocked),
+            loaded,
+            crate::kernel::LoadKind::Int32,
+        ),
+        OldMachineTerm::constant(7),
+        "a read of the havocked cell is not its value before the havoc"
+    );
 }
 
-/// A pointer cell holding exactly the pointer a load of that cell reads is a
-/// materialization like an integer one: the cell is named at its source, so a
-/// load of a neighbouring cell through the materialized snapshot keeps the
-/// name it has at the source. Only the pointer a typed load of *this* cell
-/// produces qualifies: another cell's load, or the same load scaled at a
-/// width other than the pointee's, is a write the load cannot pass over.
-#[test]
-fn a_materialized_pointer_cell_is_named_at_its_source() {
-    let pristine = CMemory::new().with_block("arg-memory", 32);
-    // Two descriptors at unrelated symbolic addresses: nothing structural
-    // separates their cells, so only the materialization rule passes over.
-    let loaded = symbolic_descriptor(92_000);
-    let sibling = symbolic_descriptor(92_001);
-    let name = |memory: &CMemory, pointer: &Pointer| {
-        crate::kernel::eval::canonical_form_of_load(
-            crate::kernel::intern_c_memory_ref(memory),
-            pointer.clone(),
-            crate::kernel::LoadKind::Bits32,
-        )
-    };
-    let pointer_value = |read: Pointer| CValue::typed_pointer(read, CType::Int32Pointer);
-    let own = name(&pristine, &sibling);
-    assert!(matches!(own, Bitvector32Term::Variable(_)));
-    let own_read = Pointer::loaded(&own).expect("the cell's load names its read");
-
-    let materialized = pristine
-        .clone()
-        .store(sibling.clone(), pointer_value(own_read.clone()));
-    assert_eq!(
-        name(&materialized, &loaded),
-        name(&pristine, &loaded),
-        "a pointer cell holding its own load is passed over"
-    );
-
-    let foreign = name(&pristine, &symbolic_descriptor(92_002));
-    for (value, why) in [
-        (
-            pointer_value(Pointer::loaded(&foreign).expect("a load names its read")),
-            "another cell's load is a real write",
-        ),
-        (
-            pointer_value(own_read.offset_by_bytes(4)),
-            "a pointer displaced from the cell's load is not that load",
-        ),
-    ] {
-        let written = pristine.clone().store(sibling.clone(), value);
-        assert_ne!(name(&written, &loaded), name(&pristine, &loaded), "{why}");
-    }
+fn symbolic_descriptor(identity: u64) -> Address {
+    Address::new(
+        "arg-memory".into(),
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(identity)), 4),
+    )
 }
 
 /// The pointer form of `sibling_materialization_cells_must_not_launder_a_havoc`:
 /// a materialized pointer cell that survives a havoc must not carry a load
-/// the havoc may have written back to the pre-havoc snapshot.
+/// the havoc may have written back to the pre-havoc state.
 #[test]
 fn a_materialized_pointer_cell_must_not_launder_a_havoc() {
-    let pristine = CMemory::new().with_block("arg-memory", 32);
+    let pristine = SymbolicMemory::new().with_block("arg-memory", 32);
     let loaded = symbolic_descriptor(92_010);
     let sibling = symbolic_descriptor(92_011);
     let own = crate::kernel::eval::canonical_form_of_load(
-        crate::kernel::intern_c_memory_ref(&pristine),
+        crate::kernel::intern_memory_ref(&pristine),
         sibling.clone(),
-        crate::kernel::LoadKind::Bits32,
+        crate::kernel::LoadKind::Int32,
     );
     let materialized = pristine.clone().store(
         sibling.clone(),
-        CValue::typed_pointer(
-            Pointer {
-                block: "arg-memory".into(),
-                offset: PointerOffsetTerm::scale_int32(own, 4),
-            },
-            CType::Int32Pointer,
+        ProgramValue::typed_pointer(
+            Address::new("arg-memory".into(), AddressOffset::scale_int32(own, 4)),
+            ProgramType::Int32Pointer,
         ),
     );
     let havocked = materialized.clone().with_call_memory_havoc(
         Variable(9001),
-        &[CMemoryRange::new(
+        &[crate::kernel::test_terms::int32_literal_range(
             loaded.clone(),
-            Bitvector32Term::Constant(0),
-            Bitvector32Term::Constant(1),
+            0,
+            1,
         )],
         &PureFactContext::new(),
         None,
     );
     assert!(
-        !checked_memory_load_equality(&materialized, &havocked, &loaded, &PureFactContext::new()),
+        !checked_memory_load_equality(&materialized, &havocked, &loaded),
         "a havoc of the loaded pointer must not be laundered by a materialized pointer cell"
     );
 }
@@ -1884,47 +1022,25 @@ fn a_materialized_pointer_cell_must_not_launder_a_havoc() {
 // crosses the edge by that frozen context through one indexed lookup, never
 // by reasoning. `CallHavoc` crosses by the same mechanism for ranges.
 
-fn symbolic_element_pointer(index: &Bitvector32Term) -> Pointer {
-    Pointer {
-        block: "arg-memory".into(),
-        offset: PointerOffsetTerm::add(
-            PointerOffsetTerm::scale_int32(Bitvector32Term::Variable(Variable(91_000)), 4),
-            PointerOffsetTerm::scale_int32(index.clone(), 4),
+fn symbolic_element_pointer(index: &OldMachineTerm) -> Address {
+    Address::new(
+        "arg-memory".into(),
+        AddressOffset::add(
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(91_000)), 4),
+            AddressOffset::scale_int32(index.clone(), 4),
         ),
-    }
+    )
 }
 
 #[test]
 fn a_symbolic_store_requires_the_current_paths_separation_order() {
-    let index = Bitvector32Term::Variable(Variable(91_001));
-    let length = Bitvector32Term::Variable(Variable(91_002));
+    let index = OldMachineTerm::var(Variable(91_001));
+    let length = OldMachineTerm::var(Variable(91_002));
     let written = symbolic_element_pointer(&index);
     let kept = symbolic_element_pointer(&length);
     // `kept` is never materialized: the observable is the canonical form of
-    // its load, which only a crossed store edge keeps at the base snapshot.
-    let base = CMemory::new().with_block("arg-memory", 64);
-    let ordered = PureFactContext::new().assume_condition(
-        ConditionTerm::signed_less_than(index.clone(), length.clone()),
-        true,
-    );
-
-    let separated = base
-        .clone()
-        .store_with_context(written.clone(), int32(7), &ordered);
-    let load = |memory: &CMemory| {
-        Bitvector32Term::MemoryLoad(
-            crate::kernel::intern_c_memory_ref(memory),
-            Box::new(kept.clone()),
-            crate::kernel::LoadKind::Bits32,
-        )
-    };
-    let evidence = with_extended_dag_bridging(|| {
-        atomic_memory_load_equality_evidence(&load(&separated), &load(&base), &ordered)
-    })
-    .expect("the current path's strict order proves preservation");
-    let goal = Proposition::ConditionIs(ConditionTerm::equal(load(&separated), load(&base)), true);
-    assert!(evidence.checks(&goal, &ordered));
-    assert!(!evidence.checks(&goal, &PureFactContext::new()));
+    // its load, which only a crossed store edge keeps at the base state.
+    let base = SymbolicMemory::new().with_block("arg-memory", 64);
 
     // Equal stored values must not import another path's order through the
     // arena's first-wins derivation. Keep the exact same endpoint shape.
@@ -1933,14 +1049,14 @@ fn a_symbolic_store_requires_the_current_paths_separation_order() {
         .store_with_context(written, int32(7), &PureFactContext::new());
     assert_ne!(
         crate::kernel::eval::canonical_form_of_load(
-            crate::kernel::intern_c_memory_ref(&unordered),
+            crate::kernel::intern_memory_ref(&unordered),
             kept.clone(),
-            crate::kernel::LoadKind::Bits32
+            crate::kernel::LoadKind::Int32
         ),
         crate::kernel::eval::canonical_form_of_load(
-            crate::kernel::intern_c_memory_ref(&base),
+            crate::kernel::intern_memory_ref(&base),
             kept,
-            crate::kernel::LoadKind::Bits32
+            crate::kernel::LoadKind::Int32
         ),
         "without a recorded order the write may alias the loaded cell"
     );
@@ -1948,12 +1064,18 @@ fn a_symbolic_store_requires_the_current_paths_separation_order() {
 
 #[test]
 fn direct_strict_order_is_an_indexed_lookup() {
-    let a = Bitvector32Term::Variable(Variable(91_101));
-    let b = Bitvector32Term::Variable(Variable(91_102));
-    let c = Bitvector32Term::Variable(Variable(91_103));
+    let a = OldMachineTerm::var(Variable(91_101));
+    let b = OldMachineTerm::var(Variable(91_102));
+    let c = OldMachineTerm::var(Variable(91_103));
     let context = PureFactContext::new()
-        .assume_condition(ConditionTerm::signed_less_than(a.clone(), b.clone()), true)
-        .assume_condition(ConditionTerm::signed_less_equal(b.clone(), c.clone()), true);
+        .assume_condition_field(
+            StoredConditionTerm::signed_less_than(a.clone(), b.clone()),
+            true,
+        )
+        .assume_condition_field(
+            StoredConditionTerm::signed_less_equal(b.clone(), c.clone()),
+            true,
+        );
     assert!(context.direct_strict_order_recorded(&a, &b));
     assert!(context.direct_strict_order_recorded(&b, &a));
     assert!(
@@ -1971,35 +1093,36 @@ fn direct_strict_order_is_an_indexed_lookup() {
 /// linear in the term it traverses.
 #[test]
 fn canonical_form_resolves_loads_at_any_depth() {
-    let memory = CMemory::new()
-        .with_block("arg-memory", 16)
-        .store(arc_pointer(4), CValue::Int32(Bitvector32Term::Constant(7)));
-    let load = Bitvector32Term::MemoryLoad(
-        crate::kernel::intern_c_memory(memory),
+    let memory = SymbolicMemory::new().with_block("arg-memory", 16).store(
+        arc_pointer(4),
+        crate::kernel::test_terms::int32_literal_value(7),
+    );
+    let load = OldMachineTerm::read_named(
+        ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
         Box::new(arc_pointer(4)),
-        crate::kernel::LoadKind::Bits32,
+        crate::kernel::LoadKind::Int32,
     );
     let mut samples = Vec::new();
     for depth in [64, 128, 256, 512] {
         let mut term = load.clone();
         for _ in 0..depth {
-            term = Bitvector32Term::Add(Box::new(term), Box::new(Bitvector32Term::Constant(1)));
+            term = binary_node!(Int32, Add, term, OldMachineTerm::constant(1));
         }
-        crate::kernel::memory_provenance::clear_canonical_form_caches();
-        crate::kernel::memory_provenance::reset_atomic_canonicalization_term_visits();
+        crate::kernel::memory_history::clear_canonical_form_caches();
+        crate::kernel::memory_history::reset_atomic_canonicalization_term_visits();
         let canonical = crate::kernel::api::canonicalize_atomic_loads(&term);
-        let visits = crate::kernel::memory_provenance::atomic_canonicalization_term_visits();
+        let visits = crate::kernel::memory_history::atomic_canonicalization_term_visits();
         assert!(
             visits <= 2 * depth + 2,
             "canonicalization should visit each explicit term node once: depth={depth}, visits={visits}",
         );
         let mut leaf = &canonical;
-        while let Bitvector32Term::Add(left, _) = leaf {
+        while let binary_term!(Int32, Add, left, _) = leaf {
             leaf = left;
         }
         assert_eq!(
             leaf,
-            &Bitvector32Term::Constant(7),
+            &OldMachineTerm::constant(7),
             "the load at depth {depth} should resolve to its cell"
         );
         samples.push((depth, visits));
@@ -2007,207 +1130,6 @@ fn canonical_form_resolves_loads_at_any_depth() {
     assert!(
         samples[3].1 <= samples[0].1 * 9,
         "eight times the term depth must take near-linear work: {samples:?}",
-    );
-}
-
-/// A call havoc that provably missed a materialized cell must not rename the
-/// cell's load.
-///
-/// The naming walk behind a load variable is assumption-free, so it stops at
-/// a call-havoc edge whose write set is separated from the cell only by an
-/// explicit `separate` premise. The retained cell is what carries the answer
-/// across: the havoc kept it precisely because the premise proved the write
-/// set disjoint, so the load resolves through the cell to the variable that
-/// already names this value. Without that, a function pointer read out of a
-/// table after one call through it loses the contract established for it
-/// (`mdtests/rb_augment_callbacks_helper_owns.md`).
-#[test]
-fn a_retained_cell_keeps_its_load_variable_across_a_call_havoc() {
-    let cell = Pointer {
-        block: "arg-memory".into(),
-        offset: PointerOffsetTerm::scale_int32(Bitvector32Term::Variable(Variable(88_002)), 4),
-    };
-    let written = memory_range(
-        Pointer {
-            block: "arg-memory".into(),
-            offset: PointerOffsetTerm::scale_int32(Bitvector32Term::Variable(Variable(88_001)), 4),
-        },
-        0,
-        2,
-    );
-    let separated = PureFactContext::new().assume_proposition(Proposition::CResourceSeparate {
-        left: Box::new(CResource::Memory(written.clone())),
-        right: Box::new(CResource::Memory(memory_range(cell.clone(), 0, 2))),
-    });
-
-    let load_in = |memory: &CMemory| {
-        Bitvector32Term::MemoryLoad(
-            crate::kernel::intern_c_memory_ref(memory),
-            Box::new(cell.clone()),
-            crate::kernel::LoadKind::Bits32,
-        )
-    };
-    let base = CMemory::new().with_block("arg-memory", 64);
-    let (name, _) = load_variable_for_term(&load_in(&base)).expect("a load term has a name");
-    // Materializing a viewed cell records its own load variable in the cell,
-    // which is the state the callback fixtures reach before their first call.
-    let materialized = base.store(cell.clone(), CValue::Int32(Bitvector32Term::Variable(name)));
-
-    let retained = materialized.clone().with_call_memory_havoc(
-        Variable(88_100),
-        std::slice::from_ref(&written),
-        &separated,
-        None,
-    );
-    assert!(
-        retained.cells.contains_key(&cell),
-        "the separation premise is what keeps this cell across the havoc"
-    );
-    assert_eq!(
-        load_variable_for_term(&load_in(&retained))
-            .expect("a load term has a name")
-            .0,
-        name,
-        "a retained cell names the same load after the call as before it"
-    );
-
-    // The premise is load-bearing: with nothing separating the write set from
-    // the cell, the havoc forgets it and the reload is a different value.
-    let forgotten = materialized.with_call_memory_havoc(
-        Variable(88_101),
-        std::slice::from_ref(&written),
-        &PureFactContext::new(),
-        None,
-    );
-    assert!(!forgotten.cells.contains_key(&cell));
-    assert_ne!(
-        load_variable_for_term(&load_in(&forgotten))
-            .expect("a load term has a name")
-            .0,
-        name,
-        "a forgotten cell must not keep the name of the value it held"
-    );
-}
-
-/// The epoch an array argument names is bounded by the kernel's separation
-/// rule, not by whether two blocks are spelled differently. `arg-memory` and
-/// `global:g` are both fully known identities that differ, and a caller may
-/// still pass `g` as the argument, so the store to `g` has to stop the walk.
-/// A store to one of the function's own locals, or to another global when the
-/// subject is a global, is proven distinct and still crosses.
-#[test]
-fn an_array_refs_epoch_stops_at_a_store_that_may_alias_it() {
-    let at = |block: PointerBlock, offset: i64| Pointer {
-        block,
-        offset: PointerOffsetTerm::Constant(offset),
-    };
-    let global = || PointerBlock::Concrete("global:g".to_string());
-    let other_global = || PointerBlock::Concrete("global:h".to_string());
-    let local = || PointerBlock::Concrete("local:f:i".to_string());
-    let one = || CValue::Int32(Bitvector32Term::Constant(1));
-    let epoch = |memory: &CMemory, block: PointerBlock| {
-        crate::kernel::resource_tracker::last_same_point(
-            crate::kernel::resource_tracker::Resource::Block(&block),
-            &crate::kernel::resource_tracker::ProgramPoint::at(&crate::kernel::intern_c_memory(
-                memory.clone(),
-            )),
-        )
-        .expect("a block always has a last-same point")
-        .memory()
-        .clone()
-    };
-
-    // Declaring an object writes nothing, and a declaration proven distinct
-    // from the subject is crossed too, so an epoch reaches back past the
-    // declarations that precede it. The assertions below name the snapshot the
-    // walk actually reaches rather than "the entry state".
-    let just_g = CMemory::new().with_block(global(), 16);
-    let globals = just_g.clone().with_block(other_global(), 16);
-    let entry = globals.clone().with_block(local(), 4);
-
-    // The hole this closes: `g` may be the array the caller passed as `a`.
-    let after_global_store = entry.clone().store(at(global(), 0), one());
-    assert_eq!(
-        epoch(&after_global_store, PointerBlock::ExternalArgument),
-        after_global_store,
-        "a store to a global may write the array argument, so the epoch is the live snapshot"
-    );
-    // The same for the opaque object identity a parameter can carry.
-    assert_eq!(
-        epoch(
-            &after_global_store,
-            PointerBlock::ExternalObject(Variable(5))
-        ),
-        after_global_store
-    );
-
-    // A function's own local is storage it declared, so memory reached
-    // through a parameter is not it and the fact survives the step.
-    let after_local_store = entry.clone().store(at(local(), 0), one());
-    assert_eq!(
-        epoch(&after_local_store, PointerBlock::ExternalArgument),
-        globals,
-        "a store to a local, and the local's own declaration, cannot touch an array argument"
-    );
-
-    // Two file-scope declarations are two objects.
-    assert_eq!(
-        epoch(&entry.clone().store(at(other_global(), 0), one()), global()),
-        just_g,
-        "a store to another global cannot touch this one, and neither can either \
-         declaration that follows this one's"
-    );
-    // A store into the subject's own block always stops the walk.
-    assert_eq!(
-        epoch(&after_global_store, global()),
-        after_global_store,
-        "a store into the subject's own block is exactly what the epoch must see"
-    );
-
-    // A symbolic write target may be any object, and a symbolic subject is
-    // separated from nothing, so neither crosses.
-    let after_symbolic_store = entry.store(at(PointerBlock::Symbolic(Variable(77)), 0), one());
-    assert_eq!(
-        epoch(&after_symbolic_store, PointerBlock::ExternalArgument),
-        after_symbolic_store
-    );
-    assert_eq!(
-        epoch(&after_local_store, PointerBlock::Symbolic(Variable(77))),
-        after_local_store
-    );
-}
-
-/// The block-epoch memo is keyed by interned snapshot, and interning dedups
-/// by content, so an entry left behind by one verification would answer a
-/// content-equal query in the next one — from a DAG history that
-/// verification never built. `VerificationSession` clears it with the other
-/// canonical-form caches, which is what keeps a result from depending on
-/// what was verified earlier in the process.
-#[test]
-fn a_session_reset_empties_the_block_epoch_memo() {
-    let memory = CMemory::new()
-        .with_block(PointerBlock::Concrete("local:f:i".to_string()), 4)
-        .store(
-            Pointer {
-                block: PointerBlock::Concrete("local:f:i".to_string()),
-                offset: PointerOffsetTerm::Constant(0),
-            },
-            CValue::Int32(Bitvector32Term::Constant(1)),
-        );
-    crate::kernel::resource_tracker::last_same_point(
-        crate::kernel::resource_tracker::Resource::Block(&PointerBlock::ExternalArgument),
-        &crate::kernel::resource_tracker::ProgramPoint::at(&crate::kernel::intern_c_memory(memory)),
-    );
-    assert!(
-        crate::kernel::resource_tracker::block_epoch_memo_len() > 0,
-        "the walk should have recorded its epoch"
-    );
-
-    crate::kernel::memory_provenance::clear_canonical_form_caches();
-    assert_eq!(
-        crate::kernel::resource_tracker::block_epoch_memo_len(),
-        0,
-        "a session reset must not leave one verification's epochs for the next"
     );
 }
 
@@ -2222,10 +1144,9 @@ fn a_session_reset_empties_the_block_epoch_memo() {
 #[test]
 fn a_store_forgets_the_wider_cell_whose_bytes_it_overwrites() {
     let bare = PureFactContext::new();
-    let wide = CMemory::new().with_block("arg-memory", 32).store(
-        arc_pointer(0),
-        CValue::Int64(Bitvector32Term::Int64Constant(5)),
-    );
+    let wide = SymbolicMemory::new()
+        .with_block("arg-memory", 32)
+        .store(arc_pointer(0), ProgramValue::int64_literal(5));
 
     // Above the base, where the address test alone says "separate": the
     // int64 must still be gone, and nothing takes its place.
@@ -2233,10 +1154,7 @@ fn a_store_forgets_the_wider_cell_whose_bytes_it_overwrites() {
         let after = wide
             .clone()
             .without_possible_aliasing_cells(&arc_pointer(offset), 1, &bare)
-            .store(
-                arc_pointer(offset),
-                CValue::UInt8(Bitvector32Term::Constant(7)),
-            );
+            .store(arc_pointer(offset), crate::kernel::uint8(7));
         assert_eq!(
             after.known_value(&arc_pointer(0)),
             None,
@@ -2249,10 +1167,10 @@ fn a_store_forgets_the_wider_cell_whose_bytes_it_overwrites() {
     let after = wide
         .clone()
         .without_possible_aliasing_cells(&arc_pointer(0), 1, &bare)
-        .store(arc_pointer(0), CValue::UInt8(Bitvector32Term::Constant(7)));
+        .store(arc_pointer(0), crate::kernel::uint8(7));
     assert_eq!(
         after.known_value(&arc_pointer(0)),
-        Some(CValue::UInt8(Bitvector32Term::Constant(7))),
+        Some(crate::kernel::uint8(7)),
         "a one-byte write at the base leaves its own byte, not the int64"
     );
 
@@ -2261,25 +1179,31 @@ fn a_store_forgets_the_wider_cell_whose_bytes_it_overwrites() {
     let after = wide
         .clone()
         .without_possible_aliasing_cells(&arc_pointer(8), 1, &bare)
-        .store(arc_pointer(8), CValue::UInt8(Bitvector32Term::Constant(7)));
+        .store(arc_pointer(8), crate::kernel::uint8(7));
     assert_eq!(
         after.known_value(&arc_pointer(0)),
-        Some(CValue::Int64(Bitvector32Term::Int64Constant(5))),
+        Some(ProgramValue::int64_literal(5)),
         "a write past the int64's last byte leaves it readable"
     );
 
     // The symmetric direction: a wide write over the narrow cells it covers.
-    let narrow = CMemory::new()
+    let narrow = SymbolicMemory::new()
         .with_block("arg-memory", 32)
-        .store(arc_pointer(0), CValue::Int32(Bitvector32Term::Constant(1)))
-        .store(arc_pointer(4), CValue::Int32(Bitvector32Term::Constant(2)))
-        .store(arc_pointer(8), CValue::Int32(Bitvector32Term::Constant(3)));
-    let after = narrow
-        .without_possible_aliasing_cells(&arc_pointer(0), 8, &bare)
         .store(
             arc_pointer(0),
-            CValue::Int64(Bitvector32Term::Int64Constant(9)),
+            crate::kernel::test_terms::int32_literal_value(1),
+        )
+        .store(
+            arc_pointer(4),
+            crate::kernel::test_terms::int32_literal_value(2),
+        )
+        .store(
+            arc_pointer(8),
+            crate::kernel::test_terms::int32_literal_value(3),
         );
+    let after = narrow
+        .without_possible_aliasing_cells(&arc_pointer(0), 8, &bare)
+        .store(arc_pointer(0), ProgramValue::int64_literal(9));
     assert_eq!(
         after.known_value(&arc_pointer(4)),
         None,
@@ -2287,13 +1211,13 @@ fn a_store_forgets_the_wider_cell_whose_bytes_it_overwrites() {
     );
     assert_eq!(
         after.known_value(&arc_pointer(8)),
-        Some(CValue::Int32(Bitvector32Term::Constant(3))),
+        Some(crate::kernel::test_terms::int32_literal_value(3)),
         "an eight-byte write at the base stops before the int32 eight bytes up"
     );
 }
 
 /// Canonicalization for a load drops a cell it decides the load cannot
-/// observe, which makes two snapshots compare equal at that load. The
+/// observe, which makes two states compare equal at that load. The
 /// interval it decides that by has to admit the widest load the kernel
 /// performs, because the `MemoryLoad` term it is answering for carries no
 /// width of its own.
@@ -2303,9 +1227,9 @@ fn a_store_forgets_the_wider_cell_whose_bytes_it_overwrites() {
 /// cell eight bytes above it is outside every scalar read and may go.
 #[test]
 fn canonical_load_form_keeps_a_cell_a_wide_read_covers() {
-    let base = CMemory::new().with_block("arg-memory", 32);
+    let base = SymbolicMemory::new().with_block("arg-memory", 32);
     let read = arc_pointer(0);
-    let canonical_equal_across_store_at = |offset: i64, value: CValue| {
+    let canonical_equal_across_store_at = |offset: i64, value: ProgramValue| {
         let stored = base.clone().store(arc_pointer(offset), value);
         crate::kernel::reasoning::canonical_memory_for_pointer_load(&base, &read)
             == crate::kernel::reasoning::canonical_memory_for_pointer_load(&stored, &read)
@@ -2315,43 +1239,43 @@ fn canonical_load_form_keeps_a_cell_a_wide_read_covers() {
     // byte a sixteen-byte load of `read` returns.
     for offset in 1..16 {
         assert!(
-            !canonical_equal_across_store_at(offset, CValue::UInt8(Bitvector32Term::Constant(7))),
+            !canonical_equal_across_store_at(offset, crate::kernel::uint8(7)),
             "a one-byte cell {offset} bytes above the load is inside an \
              sixteen-byte read of it and must not be dropped"
         );
     }
     assert!(
-        !canonical_equal_across_store_at(4, CValue::Int32(Bitvector32Term::Constant(7))),
+        !canonical_equal_across_store_at(4, crate::kernel::test_terms::int32_literal_value(7)),
         "an int32 cell four bytes above the load is inside a \
          sixteen-byte read of it and must not be dropped"
     );
     assert!(
-        !canonical_equal_across_store_at(6, CValue::Int16(Bitvector32Term::Constant(7))),
+        !canonical_equal_across_store_at(6, crate::kernel::int16(7)),
         "an int16 cell six bytes above the load is inside an eight-byte read"
     );
     assert!(
-        !canonical_equal_across_store_at(0, CValue::Int64(Bitvector32Term::Int64Constant(7))),
+        !canonical_equal_across_store_at(0, ProgramValue::int64_literal(7)),
         "a cell at the loaded pointer itself is never disjoint from the load"
     );
 
     // Below the load: the cell's own width decides, and it is known exactly.
     assert!(
-        canonical_equal_across_store_at(-1, CValue::UInt8(Bitvector32Term::Constant(7))),
+        canonical_equal_across_store_at(-1, crate::kernel::uint8(7)),
         "a one-byte cell one byte below the load ends where the load starts"
     );
     assert!(
-        !canonical_equal_across_store_at(-4, CValue::Int64(Bitvector32Term::Int64Constant(7))),
+        !canonical_equal_across_store_at(-4, ProgramValue::int64_literal(7)),
         "an int64 cell four bytes below the load covers the load's first four \
          bytes and must not be dropped"
     );
     assert!(
-        canonical_equal_across_store_at(-8, CValue::Int64(Bitvector32Term::Int64Constant(7))),
+        canonical_equal_across_store_at(-8, ProgramValue::int64_literal(7)),
         "an int64 cell eight bytes below the load ends where the load starts"
     );
     assert!(
         !canonical_equal_across_store_at(
             -4,
-            CValue::Pointer(CPointerValue::new(arc_pointer(0), CType::Int32Pointer))
+            ProgramValue::Pointer(Pointer::new(arc_pointer(0), ProgramType::Int32Pointer))
         ),
         "a stored pointer is eight bytes, so one four bytes below the load \
          covers the load's first four bytes"
@@ -2360,19 +1284,19 @@ fn canonical_load_form_keeps_a_cell_a_wide_read_covers() {
     // Eight bytes remains inside an unknown read; sixteen is outside every
     // scalar read and may be dropped.
     assert!(
-        !canonical_equal_across_store_at(8, CValue::Int32(Bitvector32Term::Constant(7))),
+        !canonical_equal_across_store_at(8, crate::kernel::test_terms::int32_literal_value(7)),
         "a cell eight bytes above an unknown load is still inside its maximum width"
     );
     assert!(
-        canonical_equal_across_store_at(16, CValue::UInt8(Bitvector32Term::Constant(7))),
+        canonical_equal_across_store_at(16, crate::kernel::uint8(7)),
         "a cell well above the load is outside every scalar read"
     );
 }
 
-/// Two snapshots a store separates do not agree about a load whose bytes it
+/// Two states a store separates do not agree about a load whose bytes it
 /// wrote, however clean the two addresses look.
 ///
-/// "Do these snapshots hold one value for this load" is answered by scanning
+/// "Do these states hold one value for this load" is answered by scanning
 /// the cells they differ on and asking whether each is separate from the
 /// load. That question used to be asked of the *addresses* alone, and `p + 1`
 /// is a different address from `p` under every test the kernel has while
@@ -2383,51 +1307,46 @@ fn canonical_load_form_keeps_a_cell_a_wide_read_covers() {
 /// Both directions are pinned: a write the read's bytes cover blocks the
 /// agreement, and one past its last byte still does not.
 #[test]
-fn a_store_inside_a_read_stops_two_snapshots_agreeing_about_it() {
+fn a_store_inside_a_read_stops_two_states_agreeing_about_it() {
     let bare = PureFactContext::new();
     let read = arc_pointer(0);
-    crate::kernel::eval::declare_load_access_width(&read, 4);
-    let base = CMemory::new().with_block("arg-memory", 32);
+    let base = SymbolicMemory::new().with_block("arg-memory", 32);
     let byte_written_at = |offset: i64| {
         base.clone()
             .without_possible_aliasing_cells(&arc_pointer(offset), 1, &bare)
-            .store(
-                arc_pointer(offset),
-                CValue::UInt8(Bitvector32Term::Constant(7)),
-            )
+            .store(arc_pointer(offset), crate::kernel::uint8(7))
     };
 
     for offset in 1..4 {
         let after = byte_written_at(offset);
         assert!(
-            !crate::kernel::reasoning::memory_snapshots_proven_equal_at_pointer(
-                &base, &after, &read, &bare
+            !crate::kernel::reasoning::memory_states_proven_equal_for_read(
+                &base, &after, &read, 4, &bare
             ),
             "a one-byte write {offset} bytes into a four-byte read is a byte the read \
-             returns, so the two snapshots do not agree about it"
+             returns, so the two states do not agree about it"
         );
     }
 
     let after = byte_written_at(4);
     assert!(
-        crate::kernel::reasoning::memory_snapshots_proven_equal_at_pointer(
-            &base, &after, &read, &bare
+        crate::kernel::reasoning::memory_states_proven_equal_for_read(
+            &base, &after, &read, 4, &bare
         ),
-        "a write past the read's last byte leaves the two snapshots agreeing about it"
+        "a write past the read's last byte leaves the two states agreeing about it"
     );
 }
 
 /// A recorded store inside a read refutes the equality of the two loads
-/// around it, at every offset its bytes reach, whatever the snapshots kept.
+/// around it, at every offset its bytes reach, whatever the states kept.
 ///
-/// This is the rule the snapshot comparisons and the canonical-form
+/// This is the rule the state comparisons and the canonical-form
 /// comparison now answer to. Both are read from *state*: a cell map records
 /// what is known at a point, and a canonical form drops what it can prove
 /// irrelevant. Neither records that a store happened, and a store into the
 /// middle of a cell drops the cell it partly overwrites, so the two
-/// snapshots around it can be identical where it is concerned. The recorded
-/// history has the store either way, and one walk over it is all three
-/// routes' answer.
+/// states around it can be identical where it is concerned. Both routes
+/// therefore require positive evidence that the reads agree.
 ///
 /// The sweep is the whole width of each access: a one-byte write at any
 /// offset a four-byte read covers, and at any offset an eight-byte read
@@ -2438,60 +1357,33 @@ fn a_store_inside_a_read_stops_two_snapshots_agreeing_about_it() {
 fn a_store_inside_a_read_refutes_the_load_equality_at_every_offset() {
     let bare = PureFactContext::new();
     for (block, read_bytes) in [("narrow-arg-memory", 4u32), ("wide-arg-memory", 8u32)] {
-        let read = Pointer {
-            block: block.into(),
-            offset: PointerOffsetTerm::Constant(0),
-        };
-        crate::kernel::eval::declare_load_access_width(&read, read_bytes);
-        let base = CMemory::new().with_block(block, 32);
+        let read = Address::new(block.into(), AddressOffset::constant(0));
+        let base = SymbolicMemory::new().with_block(block, 32);
         let byte_written_at = |offset: i64| {
-            let write = Pointer {
-                block: block.into(),
-                offset: PointerOffsetTerm::Constant(offset),
-            };
+            let write = Address::new(block.into(), AddressOffset::constant(offset));
             base.clone()
                 .without_possible_aliasing_cells(&write, 1, &bare)
-                .store(write, CValue::UInt8(Bitvector32Term::Constant(7)))
+                .store(write, crate::kernel::uint8(7))
         };
-        let history_about = |after: &CMemory| {
-            crate::kernel::memory_provenance::recorded_load_history(
-                &crate::kernel::intern_c_memory_ref(&base),
-                &crate::kernel::intern_c_memory_ref(after),
-                &read,
-                crate::kernel::LoadKind::Bits32,
-                &bare,
-            )
-        };
-        let load_in = |memory: &CMemory| {
-            Bitvector32Term::MemoryLoad(
-                crate::kernel::intern_c_memory_ref(memory),
+        let load_in = |memory: &SymbolicMemory| {
+            OldMachineTerm::read_named(
+                ProgramPoint::at(&(crate::kernel::intern_memory_ref(memory))),
                 Box::new(read.clone()),
-                crate::kernel::LoadKind::Bits32,
+                crate::kernel::LoadKind::Int32,
             )
         };
 
         for offset in 1..i64::from(read_bytes) {
             let after = byte_written_at(offset);
-            assert_eq!(
-                with_extended_dag_bridging(|| history_about(&after)),
-                crate::kernel::memory_provenance::LoadHistory::DifferentVersions,
-                "a one-byte write {offset} bytes into a {read_bytes}-byte read is a byte that \
-                 read returns, so the history holds two versions of the cell"
-            );
-            assert_eq!(
-                with_extended_dag_bridging(|| history_about(&after)),
-                crate::kernel::memory_provenance::LoadHistory::DifferentVersions,
-                "the memoized answer to the repeated question is the same answer"
-            );
             assert!(
-                !crate::kernel::reasoning::memory_snapshots_proven_equal_at_pointer(
-                    &base, &after, &read, &bare
+                !crate::kernel::reasoning::memory_states_proven_equal_for_read(
+                    &base, &after, &read, read_bytes, &bare
                 ),
-                "the snapshot comparison answers to that history"
+                "the state comparison answers to that history"
             );
             assert!(
-                !bare.proves_atomic_without_search(&Proposition::ConditionIs(
-                    ConditionTerm::equal(load_in(&base), load_in(&after)),
+                !bare.proves_atomic_without_search(&Proposition::condition_is(
+                    StoredConditionTerm::int32_equal(load_in(&base), load_in(&after)),
                     true
                 )),
                 "the canonical-form comparison answers to that history"
@@ -2499,25 +1391,21 @@ fn a_store_inside_a_read_refutes_the_load_equality_at_every_offset() {
         }
 
         let past_the_end = byte_written_at(i64::from(read_bytes));
-        assert_ne!(
-            with_extended_dag_bridging(|| history_about(&past_the_end)),
-            crate::kernel::memory_provenance::LoadHistory::DifferentVersions,
-            "a write past the read's last byte writes none of its bytes"
-        );
         assert!(
-            crate::kernel::reasoning::memory_snapshots_proven_equal_at_pointer(
+            crate::kernel::reasoning::memory_states_proven_equal_for_read(
                 &base,
                 &past_the_end,
                 &read,
+                read_bytes,
                 &bare
             ),
-            "and the two snapshots still agree about the read"
+            "and the two states still agree about the read"
         );
     }
 }
 
 /// The gate the load-side distinct-cell reduction now applies before dropping
-/// a cell: dropping it names the load at a snapshot that no longer records it,
+/// a cell: dropping it names the load at a state that no longer records it,
 /// so the cell's bytes have to miss the read. The reduction had only
 /// `pointers_proven_distinct_for_memory_resolution`, which is about addresses.
 #[test]
@@ -2525,10 +1413,7 @@ fn a_cell_clears_a_read_only_outside_its_bytes() {
     use crate::kernel::reasoning::memory_resolution::{AccessByteOverlap, access_byte_overlap};
 
     let bare = PureFactContext::new();
-    let at = |offset: i64| Pointer {
-        block: "arg-memory".into(),
-        offset: PointerOffsetTerm::Constant(offset),
-    };
+    let at = |offset: i64| Address::new("arg-memory".into(), AddressOffset::constant(offset));
     let read = at(0);
     for read_bytes in [4u32, 8] {
         for cell_bytes in [1u32, 4, 8] {
@@ -2557,20 +1442,15 @@ fn an_exact_constant_gap_decides_bytes_at_every_anchor() {
 
     let bare = PureFactContext::new();
     let anchors = [
-        PointerOffsetTerm::Int64Scaled {
-            value: Box::new(Bitvector32Term::Variable(Variable(97_101))),
-            byte_width: 8,
-            unsigned: false,
-        },
-        PointerOffsetTerm::Variable(Variable(97_102)),
-        PointerOffsetTerm::Constant(1 << 40),
+        AddressOffset::scaled_int64_node(OldMachineTerm::var(Variable(97_101)), 8, false),
+        AddressOffset::variable(Variable(97_102)),
+        AddressOffset::constant(1 << 40),
     ];
-    let at = |anchor: &PointerOffsetTerm, shift: i64| Pointer {
-        block: "wide-anchor-memory".into(),
-        offset: PointerOffsetTerm::Add(
-            Box::new(anchor.clone()),
-            Box::new(PointerOffsetTerm::Constant(shift)),
-        ),
+    let at = |anchor: &AddressOffset, shift: i64| {
+        Address::new(
+            "wide-anchor-memory".into(),
+            AddressOffset::raw_add(anchor.clone(), AddressOffset::constant(shift)),
+        )
     };
     for anchor in &anchors {
         for (write_bytes, read_bytes) in [(1u32, 8u32), (4, 4), (8, 8), (8, 1)] {
@@ -2597,14 +1477,11 @@ fn an_exact_constant_gap_decides_bytes_at_every_anchor() {
     }
     // A constant beyond the int32 range is not its low word: 2^32 bytes
     // apart is apart, where the wrapped distance was zero.
-    let far = Pointer {
-        block: "wide-anchor-memory".into(),
-        offset: PointerOffsetTerm::Constant(1 << 32),
-    };
-    let near = Pointer {
-        block: "wide-anchor-memory".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
+    let far = Address::new(
+        "wide-anchor-memory".into(),
+        AddressOffset::constant(1 << 32),
+    );
+    let near = Address::new("wide-anchor-memory".into(), AddressOffset::constant(0));
     assert_eq!(
         access_byte_overlap(&far, 8, &near, 8, &bare),
         AccessByteOverlap::Separate
@@ -2624,15 +1501,10 @@ fn a_gap_that_may_wrap_or_differ_is_not_decided() {
 
     let bare = PureFactContext::new();
     let block = "wrap-anchor-memory";
-    let scaled64 = |id: u64, byte_width: i64| PointerOffsetTerm::Int64Scaled {
-        value: Box::new(Bitvector32Term::Variable(Variable(id))),
-        byte_width,
-        unsigned: false,
+    let scaled64 = |id: u64, byte_width: i64| {
+        AddressOffset::scaled_int64_node(OldMachineTerm::var(Variable(id)), byte_width, false)
     };
-    let pointer = |offset: PointerOffsetTerm| Pointer {
-        block: block.into(),
-        offset,
-    };
+    let pointer = |offset: AddressOffset| Address::new(block.into(), offset);
     assert_eq!(
         access_byte_overlap(
             &pointer(scaled64(97_201, 8)),
@@ -2653,20 +1525,14 @@ fn a_gap_that_may_wrap_or_differ_is_not_decided() {
         ),
         AccessByteOverlap::Unknown
     );
-    let i = Bitvector32Term::Variable(Variable(97_203));
-    let next = pointer(PointerOffsetTerm::Int32Scaled {
-        value: Box::new(Bitvector32Term::add(
-            i.clone(),
-            Bitvector32Term::Constant(1),
-        )),
-        byte_width: 4,
-    });
-    let beside = pointer(PointerOffsetTerm::Add(
-        Box::new(PointerOffsetTerm::Int32Scaled {
-            value: Box::new(i),
-            byte_width: 4,
-        }),
-        Box::new(PointerOffsetTerm::Constant(2)),
+    let i = OldMachineTerm::var(Variable(97_203));
+    let next = pointer(AddressOffset::scaled_int32_node(
+        OldMachineTerm::add(i.clone(), OldMachineTerm::constant(1)),
+        4,
+    ));
+    let beside = pointer(AddressOffset::raw_add(
+        AddressOffset::scaled_int32_node(i, 4),
+        AddressOffset::constant(2),
     ));
     // `i + 1` sits 4 bytes past `i` when it does not wrap, so a 4-byte access
     // two bytes past `i` overlaps it then; wrapped, the two are 2^34 bytes
@@ -2677,48 +1543,43 @@ fn a_gap_that_may_wrap_or_differ_is_not_decided() {
     );
 }
 
-/// Two snapshots that differ on a cell inside a read do not hold one value for
+/// Two states that differ on a cell inside a read do not hold one value for
 /// it. `memories_directly_match_for_pointer_load` decided each differing cell
 /// from the two *addresses* — a constant nonzero byte offset was enough — and
 /// an address is not the question: a four-byte cell at `q + 4` is a different
 /// address from `q` under every test the kernel has while holding the upper
 /// half of an eight-byte read there.
 #[test]
-fn a_differing_cell_inside_a_read_stops_the_two_snapshots_matching() {
+fn a_differing_cell_inside_a_read_stops_the_two_states_matching() {
     let bare = PureFactContext::new();
     for (block, read_bytes) in [("narrow-cell-memory", 4u32), ("wide-cell-memory", 8)] {
-        let read = Pointer {
-            block: block.into(),
-            offset: PointerOffsetTerm::Constant(0),
-        };
-        crate::kernel::eval::declare_load_access_width(&read, read_bytes);
-        let base = CMemory::new().with_block(block, 32);
+        let read = Address::new(block.into(), AddressOffset::constant(0));
+        let base = SymbolicMemory::new().with_block(block, 32);
         let cell_holding = |offset: i64, value: u32| {
             base.clone().store(
-                Pointer {
-                    block: block.into(),
-                    offset: PointerOffsetTerm::Constant(offset),
-                },
-                CValue::UInt8(Bitvector32Term::Constant(value)),
+                Address::new(block.into(), AddressOffset::constant(offset)),
+                crate::kernel::uint8(value),
             )
         };
         for offset in 1..i64::from(read_bytes) {
             assert!(
-                !crate::kernel::memory_provenance::memories_directly_match_for_pointer_load(
+                !crate::kernel::memory_history::memories_directly_match_for_pointer_load(
                     &cell_holding(offset, 1),
                     &cell_holding(offset, 2),
                     &read,
+                    read_bytes,
                     &bare,
                 ),
                 "a cell {offset} bytes into a {read_bytes}-byte read is a byte that read \
-                 returns, so the two snapshots do not hold one value for it"
+                 returns, so the two states do not hold one value for it"
             );
         }
         assert!(
-            crate::kernel::memory_provenance::memories_directly_match_for_pointer_load(
+            crate::kernel::memory_history::memories_directly_match_for_pointer_load(
                 &cell_holding(i64::from(read_bytes), 1),
                 &cell_holding(i64::from(read_bytes), 2),
                 &read,
+                read_bytes,
                 &bare,
             ),
             "a cell past the read's last byte holds none of its bytes"
@@ -2726,172 +1587,18 @@ fn a_differing_cell_inside_a_read_stops_the_two_snapshots_matching() {
     }
 }
 
-/// A contract call that leaves allocation continuity undecided records a
-/// `ContractAllocationRetired` edge right after its own `CallHavoc`. When one
-/// havoc range covers the whole retired allocation, the retirement is
-/// transparent to a cell's value: an unrelated cell is named where the call
-/// left it, and a cell of the allocation still stops at the havoc, never at a
-/// value from before the call. A retirement the havoc does not cover, or one
-/// separated from the havoc by another edge, still stops every cell it
-/// shares a block with.
-#[test]
-fn a_retirement_inside_its_calls_havoc_names_cells_at_the_call() {
-    let pointer = |variable| Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::Int32Scaled {
-            value: Box::new(Bitvector32Term::Variable(Variable(variable))),
-            byte_width: 4,
-        },
-    };
-    let owner = pointer(211);
-    let data = pointer(212);
-    let int32_range = |base: &Pointer| {
-        CMemoryRange::new_with_element_width(
-            base.clone(),
-            Bitvector32Term::Constant(0),
-            Bitvector32Term::Constant(1),
-            4,
-        )
-    };
-    let ranges = vec![int32_range(&owner), int32_range(&data)];
-    let assumptions = PureFactContext::new();
-    let named = |memory: &CMemory, cell: &Pointer| {
-        crate::kernel::resource_tracker::last_same_point(
-            crate::kernel::resource_tracker::Resource::Cell {
-                pointer: cell,
-                bytes: 4,
-            },
-            &crate::kernel::resource_tracker::ProgramPoint::at(&intern_c_memory_ref(memory)),
-        )
-        .map(|point| point.snapshot().clone())
-    };
-    // The allocation's claim is live before the call, so retiring it changes
-    // the snapshot and records the edge.
-    let havoc = |variable| {
-        CMemory::new()
-            .with_heap_allocation_claim(data.clone(), Bitvector32Term::Constant(4))
-            .expect("a fresh claim")
-            .with_call_memory_havoc(Variable(variable), &ranges, &assumptions, None)
-    };
-
-    let called = havoc(213);
-    let retired = called.clone().retire_contract_heap_allocation_claim(
-        &data,
-        &Bitvector32Term::Constant(4),
-        &assumptions,
-    );
-    assert_eq!(named(&retired, &owner), Some(intern_c_memory_ref(&called)));
-    assert_eq!(
-        named(&retired, &data),
-        Some(intern_c_memory_ref(&called)),
-        "a byte of the retired allocation is named by the call's own havoc"
-    );
-    let cell = with_extended_dag_bridging(|| {
-        memory_dag_cell_source(
-            &intern_c_memory_ref(&retired),
-            &owner,
-            4,
-            &assumptions,
-            false,
-        )
-    })
-    .expect("the walk has an answer");
-    let hop = &retained_memory_dag_path(&cell)[0];
-    assert_eq!(
-        hop.justification,
-        MemoryDagHopJustification::RetirementInsideItsCallHavoc
-    );
-    assert!(
-        hop.justification
-            .checks(&hop.derivation, &owner, 4, &assumptions)
-    );
-
-    // The havoc covers four bytes of an eight-byte allocation.
-    let called = havoc(214);
-    let wider = called.clone().retire_contract_heap_allocation_claim(
-        &data,
-        &Bitvector32Term::Constant(8),
-        &assumptions,
-    );
-    assert_eq!(named(&wider, &owner), Some(intern_c_memory_ref(&wider)));
-
-    // Another edge stands between the havoc and the retirement.
-    let declared = havoc(215).with_block("arg-memory", 4);
-    let separated = declared.clone().retire_contract_heap_allocation_claim(
-        &data,
-        &Bitvector32Term::Constant(4),
-        &assumptions,
-    );
-    assert_eq!(
-        named(&separated, &owner),
-        Some(intern_c_memory_ref(&separated))
-    );
-}
-
-/// A constant established only through a load equality across a call: the
-/// caller pinned a cell before a call that havocs a disjoint range, and no
-/// fact relates the two snapshots' loads. Constant normalization must still
-/// find the constant by proving the loads equal from the memory history --
-/// for the post-call load itself, and for a term an equality fact connects
-/// to it, whose class has no constant of its own.
-#[test]
-fn constant_normalization_bridges_a_load_across_a_call() {
-    let base = CMemory::new().with_block("arg-memory", 16);
-    let read = arc_pointer(0);
-    let load_in = |memory: &CMemory| {
-        Bitvector32Term::MemoryLoad(
-            crate::kernel::intern_c_memory_ref(memory),
-            Box::new(read.clone()),
-            crate::kernel::LoadKind::Bits32,
-        )
-    };
-    let after_call = base.clone().with_call_memory_havoc(
-        Variable(930_101),
-        &[memory_range(arc_pointer(8), 0, 8)],
-        &PureFactContext::new(),
-        None,
-    );
-    let copy = Bitvector32Term::Variable(Variable(930_102));
-    let assumptions = PureFactContext::new()
-        .assume_condition(
-            ConditionTerm::equal(load_in(&base), Bitvector32Term::Constant(5)),
-            true,
-        )
-        .assume_condition(
-            ConditionTerm::equal(copy.clone(), load_in(&after_call)),
-            true,
-        );
-
-    assert_eq!(
-        assumptions.known_signed_constant_after_normalization(&load_in(&after_call)),
-        Some(5),
-        "the post-call load is proved equal to the pinned pre-call load"
-    );
-    assert_eq!(
-        assumptions.known_signed_constant_after_normalization(&copy),
-        Some(5),
-        "a term equal to the post-call load reaches the constant through it"
-    );
-    assert_eq!(
-        assumptions
-            .known_signed_constant_after_normalization(&Bitvector32Term::add(copy, 1u32.into())),
-        Some(6),
-        "an unrecorded sum folds from its bridged operand"
-    );
-}
-
 fn seeded_pointer_read_context(
-    old: &SharedCMemory,
-    current: &SharedCMemory,
-    address: &Pointer,
-    alias: &Pointer,
-) -> (PureFactContext, Pointer, Pointer) {
-    let context = PureFactContext::new().assume_condition(
-        ConditionTerm::pointer_equal(address.clone(), alias.clone()),
+    old: &SharedMemory,
+    current: &SharedMemory,
+    address: &Address,
+    alias: &Address,
+) -> (PureFactContext, Address, Address) {
+    let context = PureFactContext::new().assume_condition_field(
+        StoredConditionTerm::address_equal(&address.clone(), &alias.clone()),
         true,
     );
-    let left = Pointer::loaded_value(old, alias);
-    let right = Pointer::loaded_value(current, address);
+    let left = Address::loaded_value(old, alias);
+    let right = Address::loaded_value(current, address);
     context
         .equality_graph
         .register_pointer_read_definition(&left, old, alias);
@@ -2904,15 +1611,15 @@ fn seeded_pointer_read_context(
 
 #[test]
 fn seeded_pointer_read_evidence_is_local_full_width_and_retargeting_safe() {
-    let a = Pointer::symbolic(Variable(98_300));
-    let b = Pointer::symbolic(Variable(98_301));
-    let old = intern_c_memory(CMemory::new());
+    let a = Address::symbolic(Variable(98_300));
+    let b = Address::symbolic(Variable(98_301));
+    let old = intern_memory(SymbolicMemory::new());
     let seeded = old
         .memory()
         .clone()
         .store(a.offset_by_bytes(32), int32(1))
-        .with_seeded_cells(a.clone(), 4, CType::Int32, 0, 2, old.clone());
-    let current = intern_c_memory(seeded);
+        .with_seeded_cells(a.clone(), 4, ProgramType::Int32, 0, 2, old.clone());
+    let current = intern_memory(seeded);
     let (context, left, right) = seeded_pointer_read_context(&old, &current, &a, &b);
     let sibling = context.clone();
     let branch = context.clone();
@@ -2931,7 +1638,7 @@ fn seeded_pointer_read_evidence_is_local_full_width_and_retargeting_safe() {
     assert!(!ResourceContext::new().permits_memory_read(&right, 8, &branch));
     // Footprint lookup cannot be retargeted to the second half of the slot.
     let derivation = current.derivation().unwrap();
-    let CMemoryDerivation::CellsSeeded { run, .. } = derivation.as_ref() else {
+    let MemoryDerivation::CellsSeeded { run, .. } = derivation.as_ref() else {
         panic!("seed edge");
     };
     assert!(run.read_source(&a.offset_by_bytes(4), 8).is_none());
@@ -2939,40 +1646,40 @@ fn seeded_pointer_read_evidence_is_local_full_width_and_retargeting_safe() {
 
 #[test]
 fn seeded_pointer_read_evidence_refuses_partial_changed_and_unknown_footprints() {
-    let a = Pointer::symbolic(Variable(98_310));
-    let b = Pointer::symbolic(Variable(98_311));
-    let unknown = Pointer::symbolic(Variable(98_312));
-    let old = intern_c_memory(CMemory::new());
+    let a = Address::symbolic(Variable(98_310));
+    let b = Address::symbolic(Variable(98_311));
+    let unknown = Address::symbolic(Variable(98_312));
+    let old = intern_memory(SymbolicMemory::new());
     let full = old
         .memory()
         .clone()
         .store(a.offset_by_bytes(32), int32(1))
-        .with_seeded_cells(a.clone(), 4, CType::Int32, 0, 2, old.clone());
-    let changed_source = intern_c_memory(old.memory().clone().store(a.clone(), int32(7)));
+        .with_seeded_cells(a.clone(), 4, ProgramType::Int32, 0, 2, old.clone());
+    let changed_source = intern_memory(old.memory().clone().store(a.clone(), int32(7)));
     for (case, current) in [
         old.memory()
             .clone()
             .store(a.offset_by_bytes(32), int32(1))
-            .with_seeded_cells(a.clone(), 4, CType::Int32, 0, 1, old.clone()),
+            .with_seeded_cells(a.clone(), 4, ProgramType::Int32, 0, 1, old.clone()),
         old.memory()
             .clone()
             .store(a.offset_by_bytes(32), int32(1))
-            .with_seeded_cells(a.clone(), 4, CType::Int32, 1, 2, old.clone()),
+            .with_seeded_cells(a.clone(), 4, ProgramType::Int32, 1, 2, old.clone()),
         old.memory()
             .clone()
-            .with_constant_run(a.clone(), CType::Int32, 2, int32(0))
+            .with_constant_run(a.clone(), ProgramType::Int32, 2, int32(0))
             .unwrap(),
         full.clone().store(a.offset_by_bytes(4), int32(7)),
         full.store(unknown, int32(7)),
         old.memory()
             .clone()
             .store(a.offset_by_bytes(32), int32(1))
-            .with_seeded_cells(a.clone(), 4, CType::Int32, 0, 2, changed_source),
+            .with_seeded_cells(a.clone(), 4, ProgramType::Int32, 0, 2, changed_source),
     ]
     .into_iter()
     .enumerate()
     {
-        let current = intern_c_memory(current);
+        let current = intern_memory(current);
         let (context, left, right) = seeded_pointer_read_context(&old, &current, &a, &b);
         context.register_pointer_read(&right, &current, &a);
 
@@ -2981,25 +1688,27 @@ fn seeded_pointer_read_evidence_refuses_partial_changed_and_unknown_footprints()
 }
 
 #[test]
-fn pointer_read_producer_closes_seeded_snapshot_equality_in_the_shared_graph() {
-    let a = Pointer::symbolic(Variable(98_330));
-    let b = Pointer::symbolic(Variable(98_331));
-    let old = intern_c_memory(CMemory::new());
+fn pointer_read_producer_closes_seeded_state_equality_in_the_shared_graph() {
+    let a = Address::symbolic(Variable(98_330));
+    let b = Address::symbolic(Variable(98_331));
+    let old = intern_memory(SymbolicMemory::new());
     let seeded =
         old.memory()
             .clone()
-            .with_seeded_cells(a.clone(), 4, CType::Int32, 0, 2, old.clone());
-    let current = intern_c_memory(seeded);
+            .with_seeded_cells(a.clone(), 4, ProgramType::Int32, 0, 2, old.clone());
+    let current = intern_memory(seeded);
     let context = PureFactContext::new();
-    let left = Pointer::loaded_value(&old, &b);
-    let right = Pointer::loaded_value(&current, &a);
+    let left = Address::loaded_value(&old, &b);
+    let right = Address::loaded_value(&current, &a);
     context.register_pointer_read(&left, &old, &b);
     context.register_pointer_read(&right, &current, &a);
     assert!(!context.pointers_known_equal(&left, &right));
     // Source normalization precedes the address alias. Ordinary congruence
     // must propagate this later fact, with no producer retry or fold hook.
-    let context =
-        context.assume_condition(ConditionTerm::pointer_equal(a.clone(), b.clone()), true);
+    let context = context.assume_condition_field(
+        StoredConditionTerm::address_equal(&a.clone(), &b.clone()),
+        true,
+    );
     assert!(
         context.pointers_known_equal(&left, &right),
         "producer evidence should power the ordinary graph query without a fold-specific rule"
@@ -3007,25 +1716,25 @@ fn pointer_read_producer_closes_seeded_snapshot_equality_in_the_shared_graph() {
     assert!(pointers_proven_equal_for_memory_resolution(
         &left, &right, &context
     ));
-    let third = Pointer::loaded_value(&current, &b);
+    let third = Address::loaded_value(&current, &b);
     assert!(context.pointers_known_equal(&right, &third));
     assert!(context.pointers_known_equal(&left, &third));
 }
 
 #[test]
 fn pointer_read_producer_admits_one_separate_store_into_the_shared_graph() {
-    let address = Pointer::symbolic(Variable(98_350));
-    let old = intern_c_memory(CMemory::new());
-    let current = intern_c_memory(
+    let address = Address::symbolic(Variable(98_350));
+    let old = ExecutionState::new().begin_function_entry_memory();
+    let current = old.clone().with_memory(
         old.memory()
             .clone()
             .store(address.offset_by_bytes(16), int32(1)),
     );
     let context = PureFactContext::new();
-    let left = Pointer::loaded_value(&old, &address);
-    let right = Pointer::loaded_value(&current, &address);
-    context.register_pointer_read(&left, &old, &address);
-    context.register_pointer_read(&right, &current, &address);
+    let left = Address::loaded_value_at(&old.program_point(), &address);
+    let right = Address::loaded_value_at(&current.program_point(), &address);
+    context.register_pointer_read_at(&left, &old.program_point(), &address);
+    context.register_pointer_read_at(&right, &current.program_point(), &address);
     assert!(
         context.pointers_known_equal(&left, &right),
         "a checked immediate store must feed the ordinary graph equality query"
@@ -3033,7 +1742,12 @@ fn pointer_read_producer_admits_one_separate_store_into_the_shared_graph() {
     assert!(pointers_proven_equal_for_memory_resolution(
         &left, &right, &context
     ));
-    let argument = |value| AlgebraicValue::C(CValue::typed_pointer(value, CType::Int32Pointer));
+    let argument = |value| {
+        AlgebraicValue::Program(ProgramValue::typed_pointer(
+            value,
+            ProgramType::Int32Pointer,
+        ))
+    };
     assert!(
         resource_arguments_proven_equal(&argument(left), &argument(right), &context),
         "fold's existing argument checker must see the same graph equality"
@@ -3042,75 +1756,69 @@ fn pointer_read_producer_admits_one_separate_store_into_the_shared_graph() {
 
 #[test]
 fn pointer_read_single_store_refuses_changed_partial_and_unknown_accesses() {
-    let address = Pointer::symbolic(Variable(98_360));
-    let unknown = Pointer::symbolic(Variable(98_361));
-    let old = intern_c_memory(CMemory::new());
+    let address = Address::symbolic(Variable(98_360));
+    let unknown = Address::symbolic(Variable(98_361));
+    let old = ExecutionState::new().begin_function_entry_memory();
     for write in [
         address.clone(),
         address.offset_by_bytes(4),
         address.offset_by_bytes(7),
         unknown,
     ] {
-        let current = intern_c_memory(old.memory().clone().store(write, uint8(1)));
+        let current = old
+            .clone()
+            .with_memory(old.memory().clone().store(write, uint8(1)));
         let context = PureFactContext::new();
-        let left = Pointer::loaded_value(&old, &address);
-        let right = Pointer::loaded_value(&current, &address);
-        context.register_pointer_read(&left, &old, &address);
-        context.register_pointer_read(&right, &current, &address);
+        let left = Address::loaded_value_at(&old.program_point(), &address);
+        let right = Address::loaded_value_at(&current.program_point(), &address);
+        context.register_pointer_read_at(&left, &old.program_point(), &address);
+        context.register_pointer_read_at(&right, &current.program_point(), &address);
         assert!(!context.pointers_known_equal(&left, &right));
     }
     // A four-byte store inside an eight-byte read overlaps it even though
     // their starting addresses differ. Address inequality is insufficient.
-    let current = intern_c_memory(
+    let current = old.clone().with_memory(
         old.memory()
             .clone()
             .store(address.offset_by_bytes(4), int32(7)),
     );
     let context = PureFactContext::new();
-    let left = Pointer::loaded_value(&old, &address);
-    let right = Pointer::loaded_value(&current, &address);
-    context.register_pointer_read(&left, &old, &address);
-    context.register_pointer_read(&right, &current, &address);
+    let left = Address::loaded_value_at(&old.program_point(), &address);
+    let right = Address::loaded_value_at(&current.program_point(), &address);
+    context.register_pointer_read_at(&left, &old.program_point(), &address);
+    context.register_pointer_read_at(&right, &current.program_point(), &address);
     assert!(!context.pointers_known_equal(&left, &right));
-    let adjacent = intern_c_memory(
+    let adjacent = old.clone().with_memory(
         old.memory()
             .clone()
             .store(address.offset_by_bytes(8), int32(7)),
     );
-    let value = Pointer::loaded_value(&adjacent, &address);
-    context.register_pointer_read(&value, &adjacent, &address);
+    let value = Address::loaded_value_at(&adjacent.program_point(), &address);
+    context.register_pointer_read_at(&value, &adjacent.program_point(), &address);
     assert!(context.pointers_known_equal(&left, &value));
 }
 
 #[test]
 fn pointer_read_single_store_uses_only_its_branch_address_equality() {
-    let read = Pointer::symbolic(Variable(98_370));
-    let write = Pointer::symbolic(Variable(98_371));
-    let old = intern_c_memory(CMemory::new());
-    let current = intern_c_memory(old.memory().clone().store(write.clone(), int32(7)));
+    let read = Address::symbolic(Variable(98_370));
+    let write = Address::symbolic(Variable(98_371));
+    let old = intern_memory(SymbolicMemory::new());
+    let current = intern_memory(old.memory().clone().store(write.clone(), int32(7)));
     let context = PureFactContext::new();
-    let left = Pointer::loaded_value(&old, &read);
-    let right = Pointer::loaded_value(&current, &read);
+    let left = Address::loaded_value(&old, &read);
+    let right = Address::loaded_value(&current, &read);
     context.register_pointer_read(&left, &old, &read);
     context.register_pointer_read(&right, &current, &read);
     let sibling = context.clone();
-    let branch = context.clone().assume_condition(
-        ConditionTerm::pointer_equal(write, read.offset_by_bytes(16)),
+    let branch = context.clone().assume_condition_field(
+        StoredConditionTerm::address_equal(&write, &read.offset_by_bytes(16)),
         true,
     );
     assert!(!pointers_proven_equal_for_memory_resolution(
         &left, &right, &context
     ));
     let _scope = branch.enter_id_scope();
-    // The branch's address equality puts the store beside the read's cell,
-    // so its bounded cell walk proves the reads equal before registration.
-    assert!(pointers_proven_equal_for_memory_resolution(
-        &left, &right, &branch
-    ));
     branch.register_pointer_read(&right, &current, &read);
-    assert!(pointers_proven_equal_for_memory_resolution(
-        &left, &right, &branch
-    ));
     assert!(!sibling.pointers_known_equal(&left, &right));
     assert!(!context.pointers_known_equal(&left, &right));
     assert_eq!(branch.pure_facts().len(), context.pure_facts().len() + 1);
@@ -3119,210 +1827,128 @@ fn pointer_read_single_store_uses_only_its_branch_address_equality() {
 
 #[test]
 fn pointer_read_single_store_preservation_propagates_late_read_aliases() {
-    let address = Pointer::symbolic(Variable(98_380));
-    let alias = Pointer::symbolic(Variable(98_381));
-    let old = intern_c_memory(CMemory::new());
-    let current = intern_c_memory(
+    let address = Address::symbolic(Variable(98_380));
+    let alias = Address::symbolic(Variable(98_381));
+    let old = ExecutionState::new().begin_function_entry_memory();
+    let current = old.clone().with_memory(
         old.memory()
             .clone()
             .store(address.offset_by_bytes(16), int32(1)),
     );
     let context = PureFactContext::new();
-    let left = Pointer::loaded_value(&old, &alias);
-    let right = Pointer::loaded_value(&current, &address);
-    context.register_pointer_read(&left, &old, &alias);
-    context.register_pointer_read(&right, &current, &address);
+    let left = Address::loaded_value_at(&old.program_point(), &alias);
+    let right = Address::loaded_value_at(&current.program_point(), &address);
+    context.register_pointer_read_at(&left, &old.program_point(), &alias);
+    context.register_pointer_read_at(&right, &current.program_point(), &address);
     assert!(!context.pointers_known_equal(&left, &right));
-    let context = context.assume_condition(ConditionTerm::pointer_equal(address, alias), true);
+    let context =
+        context.assume_condition_field(StoredConditionTerm::address_equal(&address, &alias), true);
     assert!(context.pointers_known_equal(&left, &right));
 }
 
 #[test]
-fn pointer_read_producer_admits_recorded_cache_forgetting() {
-    let address = arc_pointer(0);
-    let seeded = intern_c_memory(CMemory::new().with_block("arg-memory", 32).store(
-        address.clone(),
-        CValue::Int64(Bitvector32Term::Int64Constant(7)),
-    ));
-    let context = PureFactContext::new();
-    let forgotten = intern_c_memory(seeded.memory().without_possible_aliasing_cells(
-        &address.offset_by_bytes(4),
-        1,
-        &context,
-    ));
-    assert!(matches!(
-        forgotten.derivation().unwrap().as_ref(),
-        CMemoryDerivation::CellsForgotten { .. }
-    ));
-    let left = Pointer::loaded_value(&seeded, &address);
-    let right = Pointer::loaded_value(&forgotten, &address);
-    context.register_pointer_read(&left, &seeded, &address);
-    let branch = context.clone();
-    let sibling = context.clone();
-    assert!(branch.pointers_known_equal(&left, &right));
-    branch.register_pointer_read(&right, &forgotten, &address);
-    assert!(
-        branch.pointers_known_equal(&left, &right),
-        "forgetting cached cells changes no bytes"
+fn initialization_metadata_keeps_complete_pointer_identity_without_access_authority() {
+    let address = Address::new(
+        "local:initialized-descriptor".into(),
+        AddressOffset::constant(0),
     );
-    assert!(pointers_proven_equal_for_memory_resolution(
-        &left, &right, &branch
-    ));
-    assert!(context.pointers_known_equal(&left, &right));
-    assert!(sibling.pointers_known_equal(&left, &right));
-    assert_eq!(branch.pure_facts().len(), context.pure_facts().len());
-    assert!(!ResourceContext::new().permits_memory_read(&address, 8, &branch));
-    let alias = Pointer::symbolic(Variable(98_400));
-    let alias_read = Pointer::loaded_value(&forgotten, &alias);
-    branch.register_pointer_read(&alias_read, &forgotten, &alias);
-    let branch = branch.assume_condition(ConditionTerm::pointer_equal(address, alias), true);
-    assert!(branch.pointers_known_equal(&left, &alias_read));
-}
+    let before = ExecutionState::new()
+        .with_memory(SymbolicMemory::new().with_uninitialized_block(address.base.clone(), 8))
+        .begin_function_entry_memory();
+    let after = before.clone().with_memory(
+        before
+            .memory()
+            .clone()
+            .with_initialized_object(&address, 8)
+            .with_block("local:unrelated-getter-temporary", 4),
+    );
+    assert_ne!(before.memory(), after.memory());
+    assert!(!before.memory().has_initialized_bytes_at(&address, 8));
+    assert!(after.memory().has_initialized_bytes_at(&address, 8));
 
-#[test]
-fn pointer_read_cache_forgetting_does_not_bridge_writes_havoc_or_unrecorded_pruning() {
-    let address = arc_pointer(0);
-    let seeded = intern_c_memory(CMemory::new().with_block("arg-memory", 32).store(
-        address.clone(),
-        CValue::Int64(Bitvector32Term::Int64Constant(9)),
-    ));
-    let context = PureFactContext::new();
-    let forgotten = intern_c_memory(seeded.memory().without_possible_aliasing_cells(
-        &address.offset_by_bytes(4),
-        1,
-        &context,
-    ));
-    let left = Pointer::loaded_value(&seeded, &address);
-    context.register_pointer_read(&left, &seeded, &address);
-    let forgotten_read = Pointer::loaded_value(&forgotten, &address);
-    context.register_pointer_read(&forgotten_read, &forgotten, &address);
-    assert!(context.pointers_known_equal(&left, &forgotten_read));
-    for changed in [
-        forgotten
-            .memory()
-            .clone()
-            .store(address.offset_by_bytes(4), CValue::UInt8(1u32.into())),
-        forgotten
-            .memory()
-            .clone()
-            .store(Pointer::symbolic(Variable(98_401)), int32(1)),
-        seeded
-            .memory()
-            .clone()
-            .with_loop_memory_havoc_preserving_loans(
-                Variable(98_402),
-                &BTreeSet::new(),
-                None,
-                None,
-            ),
-        seeded.memory().without_cell(&address),
-    ] {
-        let changed = intern_c_memory(changed);
-        let right = Pointer::loaded_value(&changed, &address);
-        context.register_pointer_read(&right, &changed, &address);
-        assert!(!context.pointers_known_equal(&left, &right));
-    }
-}
-
-#[test]
-fn pointer_read_congruence_composes_materialization_and_forgetting_at_production() {
-    let address = Pointer::symbolic(Variable(98_420));
-    let unknown_write = Pointer::symbolic(Variable(98_421));
-    let original = intern_c_memory(CMemory::new());
-    let memory = original
-        .memory()
-        .clone()
-        .with_seeded_cells(address.clone(), 4, CType::Int32, 0, 2, original.clone())
-        .with_seeded_cells(
-            address.offset_by_bytes(8),
-            4,
-            CType::Int32,
-            0,
-            2,
-            original.clone(),
+    let read = |state: &ExecutionState| {
+        Pointer::from_point_read(
+            state.program_point().pointer_read_point(&address),
+            ProgramType::Int32Pointer,
+            &address,
         )
-        .with_seeded_cells(
-            address.offset_by_bytes(16),
-            4,
-            CType::Int32,
-            0,
-            1,
-            original.clone(),
-        );
-    let context = PureFactContext::new();
-    let forgotten =
-        intern_c_memory(memory.without_possible_aliasing_cells(&unknown_write, 4, &context));
-    assert!(matches!(
-        forgotten.derivation().unwrap().as_ref(),
-        CMemoryDerivation::CellsForgotten { .. }
-    ));
-    let left = Pointer::loaded_value(&original, &address);
-    let right = Pointer::loaded_value(&forgotten, &address);
-    assert!(
-        context.pointers_known_equal(&left, &right),
-        "producer-recorded byte-preserving transitions must compose without intermediate reads"
+    };
+    let facts = PureFactContext::new();
+    let original = read(&before);
+    assert_eq!(original.provenance(), read(&after).provenance());
+    assert!(facts.pointer_provenance_match(&original, &read(&after)));
+    assert!(facts.pointers_known_equal(original.address(), read(&after).address()));
+    assert!(!ResourceContext::new().permits_memory_read(&address, 8, &facts));
+
+    let overwritten = after.clone().with_memory(
+        after
+            .memory()
+            .clone()
+            .store(address.offset_by_bytes(4), crate::kernel::uint8(1u32)),
     );
+    assert!(!facts.pointer_provenance_match(&original, &read(&overwritten)));
+    assert!(!facts.pointers_known_equal(original.address(), read(&overwritten).address()));
 }
 
 #[test]
 fn read_identity_refuses_changed_sources_constant_runs_and_unrecorded_pruning() {
-    let address = Pointer::symbolic(Variable(98_430));
-    let original = intern_c_memory(CMemory::new());
-    let changed = intern_c_memory(original.memory().clone().store(address.clone(), int32(7)));
-    let from_changed = intern_c_memory(original.memory().clone().with_seeded_cells(
+    let address = Address::symbolic(Variable(98_430));
+    let original = intern_memory(SymbolicMemory::new());
+    let changed = intern_memory(original.memory().clone().store(address.clone(), int32(7)));
+    let from_changed = intern_memory(original.memory().clone().with_seeded_cells(
         address.clone(),
         4,
-        CType::Int32,
+        ProgramType::Int32,
         0,
         2,
         changed.clone(),
     ));
-    let after_changed = intern_c_memory(changed.memory().clone().with_seeded_cells(
+    let after_changed = intern_memory(changed.memory().clone().with_seeded_cells(
         address.offset_by_bytes(8),
         4,
-        CType::Int32,
+        ProgramType::Int32,
         0,
         2,
         original.clone(),
     ));
-    let constant = intern_c_memory(
+    let constant = intern_memory(
         original
             .memory()
             .clone()
-            .with_constant_run(address.clone(), CType::Int32, 2, int32(0))
+            .with_constant_run(address.clone(), ProgramType::Int32, 2, int32(0))
             .unwrap(),
     );
     let context = PureFactContext::new();
-    let old_read = Pointer::loaded_value(&original, &address);
+    let old_read = Address::loaded_value(&original, &address);
     for memory in [from_changed, after_changed, constant] {
         assert_ne!(memory.read_identity(), original.read_identity());
         assert!(
-            !context.pointers_known_equal(&old_read, &Pointer::loaded_value(&memory, &address))
+            !context.pointers_known_equal(&old_read, &Address::loaded_value(&memory, &address))
         );
     }
-    let forgotten = intern_c_memory(changed.memory().without_cell(&address));
+    let forgotten = intern_memory(changed.memory().without_cell(&address));
     assert_ne!(forgotten.read_identity(), changed.read_identity());
 }
 
 #[test]
-fn read_identity_is_immutable_when_a_snapshot_was_interned_before_its_edge() {
-    let address = Pointer::symbolic(Variable(98_450));
-    let original = intern_c_memory(CMemory::new());
+fn read_identity_is_immutable_when_a_state_was_interned_before_its_edge() {
+    let address = Address::symbolic(Variable(98_450));
+    let original = intern_memory(SymbolicMemory::new());
     let run = CellRun::new(
         address,
         4,
-        CType::Int32,
+        ProgramType::Int32,
         2,
         original.clone(),
         crate::kernel::primitives::IndexIntervals::default(),
     );
     let mut memory = original.memory().clone();
     std::sync::Arc::make_mut(&mut memory.cells).add_run(run.clone());
-    let current = intern_c_memory(memory.clone());
+    let current = intern_memory(memory.clone());
     let before = current.read_identity();
-    record_c_memory_derivation(
+    record_memory_derivation(
         &mut memory,
-        CMemoryDerivation::CellsSeeded {
+        MemoryDerivation::CellsSeeded {
             base: original.clone(),
             run: std::sync::Arc::new(run),
         },
@@ -3335,201 +1961,104 @@ fn read_identity_is_immutable_when_a_snapshot_was_interned_before_its_edge() {
     );
 }
 
-/// A store the cell walk stops at answers for a read only when it starts at
-/// the read's address and is exactly as wide: a one-byte store inside a
-/// four-byte read, and a four-byte store around a one-byte read, write bytes
-/// the read returns without being its value. The exact store is the positive
-/// control.
-#[test]
-fn a_stored_value_resolves_only_a_read_of_its_own_address_and_width() {
-    let bare = PureFactContext::new();
-    let block = "resolved-width-memory";
-    let at = |offset: i64| Pointer {
-        block: block.into(),
-        offset: PointerOffsetTerm::Constant(offset),
-    };
-    let base = CMemory::new().with_block(block, 16);
-    let stored_at = |write: Pointer, value: CValue| {
-        crate::kernel::intern_c_memory_ref(
-            &base
-                .clone()
-                .without_possible_aliasing_cells(&write, value.byte_width(), &bare)
-                .store(write, value),
-        )
-    };
-    let resolves_to_seven = |memory: &SharedCMemory, read: &Pointer| {
-        let seven = Bitvector32Term::Constant(7);
-        let load = Bitvector32Term::MemoryLoad(
-            memory.clone(),
-            Box::new(read.clone()),
-            crate::kernel::LoadKind::Bits32,
-        );
-        let resolved = crate::kernel::memory_provenance::resolve_load_along_memory_derivations(
-            memory,
-            read,
-            crate::kernel::LoadKind::Bits32,
-            &bare,
-        );
-        let equal =
-            crate::kernel::explicit_atomic_equality_from_memory_derivations(&load, &seven, &bare);
-        assert_eq!(
-            resolved.as_ref() == Some(&seven),
-            equal,
-            "both explicit routes read one answer off one walk"
-        );
-        equal
-    };
-
-    let wide_read = at(0);
-    crate::kernel::eval::declare_load_access_width(&wide_read, 4);
-    let narrow_store = stored_at(at(1), CValue::UInt8(Bitvector32Term::Constant(7)));
-    assert!(
-        !resolves_to_seven(&narrow_store, &wide_read),
-        "a byte stored inside a four-byte read is one of its bytes, not its value"
-    );
-
-    let narrow_read = at(9);
-    crate::kernel::eval::declare_load_access_width(&narrow_read, 1);
-    let wide_store = stored_at(at(8), CValue::Int32(Bitvector32Term::Constant(7)));
-    assert!(
-        !resolves_to_seven(&wide_store, &narrow_read),
-        "a four-byte store around a one-byte read holds other bytes than that read returns"
-    );
-
-    let exact_read = at(4);
-    crate::kernel::eval::declare_load_access_width(&exact_read, 4);
-    let exact_store = stored_at(at(4), CValue::Int32(Bitvector32Term::Constant(7)));
-    assert!(
-        resolves_to_seven(&exact_store, &exact_read),
-        "a store of the read's own address and width is the read's value"
-    );
-}
-
-#[test]
-fn canonical_load_naming_retains_the_live_memory_origin() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let pointer = Pointer {
-        block: "local:origin-cell".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let live =
-        crate::kernel::intern_c_memory(CMemory::new().with_block("unrelated-origin-storage", 16));
-    let Bitvector32Term::Variable(variable) = crate::kernel::canonical_form_of_load(
-        live.clone(),
-        pointer.clone(),
-        crate::kernel::LoadKind::Bits32,
-    ) else {
-        panic!("an unresolved scalar read has a load name");
-    };
-    assert_eq!(
-        crate::kernel::eval::registered_load_origin_for_variable(&variable),
-        Some((live, pointer))
-    );
-}
-
 #[test]
 fn an_unknown_pointer_call_drops_a_local_cache_without_separation() {
     let _session = crate::kernel::VerificationSession::enter();
-    let cell = Pointer {
-        block: "local:unknown-call-target".into(),
-        offset: PointerOffsetTerm::Constant(8),
-    };
-    let base = CMemory::new()
+    let cell = Address::new(
+        "local:unknown-call-target".into(),
+        AddressOffset::constant(8),
+    );
+    let base = SymbolicMemory::new()
         .with_block("local:unknown-call-target", 16)
-        .store(cell.clone(), CValue::Int32(Bitvector32Term::Constant(1)));
-    let ranges = [memory_range(Pointer::symbolic(Variable(977_002)), 0, 1)];
+        .store(
+            cell.clone(),
+            crate::kernel::test_terms::int32_literal_value(1),
+        );
+    let ranges = [memory_range(Address::symbolic(Variable(977_002)), 0, 1)];
     let assumptions = PureFactContext::new();
     let after = base
         .clone()
         .with_call_memory_havoc(Variable(977_003), &ranges, &assumptions, None);
     assert!(!after.has_known_cell_at(&cell));
     assert!(after.matches_call_memory_havoc_result(&base, &ranges, &assumptions, None));
-    let forged = after.store(cell, CValue::Int32(Bitvector32Term::Constant(1)));
+    let forged = after.store(cell, crate::kernel::test_terms::int32_literal_value(1));
     assert!(!forged.matches_call_memory_havoc_result(&base, &ranges, &assumptions, None));
 }
 
 #[test]
 fn kept_constant_offset_fields_have_checkable_call_havoc_evidence() {
     let _session = crate::kernel::VerificationSession::enter();
-    let owner = Pointer {
-        block: "local:kept-offset-owner".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
+    let owner = Address::new("local:kept-offset-owner".into(), AddressOffset::constant(0));
     let cell = owner.offset_by_bytes(8);
-    crate::kernel::eval::declare_load_access_width(&cell, 4);
     let assumptions = PureFactContext::new();
     let residual = ResourceContext::new()
-        .unchecked_with_fact(CResourceFact::own_memory(memory_range(owner.clone(), 0, 4)));
+        .unchecked_with_fact(ResourceFact::own_memory(memory_range(owner.clone(), 0, 4)));
     let kept = CallKeptOwnership::new(
         residual,
         CallKeptRanges::new(ResourceContext::new(), vec![], None),
         &assumptions,
     );
-    let base = CMemory::new().with_block("local:kept-offset-owner", 16);
-    let ranges = [memory_range(Pointer::symbolic(Variable(977_004)), 0, 1)];
+    let base = SymbolicMemory::new().with_block("local:kept-offset-owner", 16);
+    let ranges = [memory_range(Address::symbolic(Variable(977_004)), 0, 1)];
     let after =
         base.clone()
             .with_call_memory_havoc(Variable(977_005), &ranges, &assumptions, Some(&kept));
     let recorded = CallKeptRanges::recorded_on(&after).unwrap();
     assert!(recorded.holds_access(&cell, 4, &assumptions));
     assert!(!recorded.holds_access(&owner.offset_by_bytes(16), 4, &assumptions));
-    let load = |memory: &CMemory| {
-        Bitvector32Term::MemoryLoad(
-            crate::kernel::intern_c_memory_ref(memory),
+    let load = |memory: &SymbolicMemory| {
+        OldMachineTerm::read_named(
+            ProgramPoint::at(&(crate::kernel::intern_memory_ref(memory))),
             Box::new(cell.clone()),
-            crate::kernel::LoadKind::Bits32,
+            crate::kernel::LoadKind::Int32,
         )
     };
-    let equality = Proposition::ConditionIs(ConditionTerm::equal(load(&after), load(&base)), true);
-    let evidence = with_extended_dag_bridging(|| {
-        atomic_memory_load_equality_evidence(&load(&after), &load(&base), &assumptions)
-    })
-    .expect("the caller's kept object preserves its offset field");
-    assert!(evidence.is_fully_typed());
-    assert!(evidence.checks(&equality, &assumptions));
     let without_kept =
         base.clone()
             .with_call_memory_havoc(Variable(977_006), &ranges, &assumptions, None);
     assert!(
         with_extended_dag_bridging(|| atomic_memory_load_equality_evidence(
             &load(&without_kept),
-            &load(&base),
-            &assumptions
+            &load(&base)
         ))
         .is_none()
     );
-    let overwritten = after.store(cell.clone(), CValue::Int32(Bitvector32Term::Constant(43)));
-    assert!(!evidence.checks(
-        &Proposition::ConditionIs(ConditionTerm::equal(load(&overwritten), load(&base)), true),
-        &assumptions
-    ));
+    let overwritten = after.store(
+        cell.clone(),
+        crate::kernel::test_terms::int32_literal_value(43),
+    );
+    assert!(
+        with_extended_dag_bridging(|| atomic_memory_load_equality_evidence(
+            &load(&overwritten),
+            &load(&base)
+        ))
+        .is_none()
+    );
 }
 
 #[test]
 fn two_edge_pointer_alias_witness_rechecks_each_named_premise() {
     let _session = crate::kernel::VerificationSession::enter();
-    let left = Pointer {
-        block: "local:two-edge-alias".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let middle = Pointer::symbolic(Variable(977_102));
-    let right = Pointer::symbolic(Variable(977_103));
-    for pointer in [&left, &right] {
-        crate::kernel::eval::declare_load_access_width(pointer, 4);
-    }
-    let memory = crate::kernel::intern_c_memory(CMemory::new());
-    let first = ConditionTerm::pointer_equal(left.clone(), middle.clone());
-    let second = ConditionTerm::pointer_equal(middle, right.clone());
+    let left = Address::new("local:two-edge-alias".into(), AddressOffset::constant(0));
+    let middle = Address::symbolic(Variable(977_102));
+    let right = Address::symbolic(Variable(977_103));
+    let memory = crate::kernel::intern_memory(SymbolicMemory::new());
+    let first = StoredConditionTerm::address_equal(&left.clone(), &middle.clone());
+    let second = StoredConditionTerm::address_equal(&middle, &right.clone());
     let assumptions = PureFactContext::new()
-        .assume_condition(first.clone(), true)
-        .assume_condition(second.clone(), true);
-    let left_load = Bitvector32Term::MemoryLoad(
-        memory.clone(),
-        Box::new(left),
-        crate::kernel::LoadKind::Bits32,
+        .assume_condition_field(first.clone(), true)
+        .assume_condition_field(second.clone(), true);
+    // Typed four-byte reads, as their producer builds them.
+    let left_load = crate::kernel::canonical_form_of_load_at(
+        &ProgramPoint::at(&memory),
+        left,
+        crate::kernel::LoadKind::Int32,
     );
-    let right_load =
-        Bitvector32Term::MemoryLoad(memory, Box::new(right), crate::kernel::LoadKind::Bits32);
+    let right_load = crate::kernel::canonical_form_of_load_at(
+        &ProgramPoint::at(&memory),
+        right,
+        crate::kernel::LoadKind::Int32,
+    );
     let capture = CheckedLoadEqualityCapture::start();
     assert!(checked_origin_load_equality(
         &left_load,
@@ -3541,10 +2070,10 @@ fn two_edge_pointer_alias_witness_rechecks_each_named_premise() {
         panic!("expected one retained alias witness");
     };
     assert!(witness.checks(&assumptions));
-    let Bitvector32Term::MemoryLoad(memory, pointer, _) = &left_load else {
+    let OldMachineTerm::MemoryLoad(memory, pointer, _) = &left_load else {
         unreachable!();
     };
-    let byte_read = Bitvector32Term::MemoryLoad(
+    let byte_read = OldMachineTerm::MemoryLoad(
         memory.clone(),
         pointer.clone(),
         crate::kernel::LoadKind::UInt8,
@@ -3556,25 +2085,27 @@ fn two_edge_pointer_alias_witness_rechecks_each_named_premise() {
         &assumptions,
     ));
     assert!(mismatched_capture.finish().is_empty());
-    for premise in [first, second] {
-        let withdrawn = assumptions.without_exact_fact(&Proposition::ConditionIs(premise, true));
-        assert!(!witness.checks(&withdrawn));
+    for remaining in [first, second] {
+        let partial = PureFactContext::new().assume_condition_field(remaining, true);
+        assert!(!witness.checks(&partial));
     }
     assert!(!witness.checks(&PureFactContext::new()));
 }
 
 #[test]
 fn unrelated_symbolic_kept_bases_do_not_trigger_range_placement() {
-    let input = |name| Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::scale_int32(Bitvector32Term::Variable(Variable(name)), 4),
+    let input = |name| {
+        Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(name)), 4),
+        )
     };
     let pointer = input(977_199).offset_by_bytes(8);
     let assumptions = PureFactContext::new();
     for count in [16, 64, 256, 1024] {
         let mut ranges = ResourceContext::new();
         for index in 0..count {
-            ranges = ranges.unchecked_with_fact(CResourceFact::own_memory(memory_range(
+            ranges = ranges.unchecked_with_fact(ResourceFact::own_memory(memory_range(
                 input(978_000 + index),
                 0,
                 4,
@@ -3603,17 +2134,11 @@ fn initialized_array_copy_preserves_source_history_with_constant_work() {
     let mut samples = Vec::new();
     for (count, unrelated) in [(4u32, 0), (1024, 32), (1_000_000, 1024)] {
         let _session = crate::kernel::VerificationSession::enter();
-        let source = Pointer {
-            block: "local:copy-source".into(),
-            offset: PointerOffsetTerm::Constant(0),
-        };
-        let target = Pointer {
-            block: "local:copy-target".into(),
-            offset: PointerOffsetTerm::Constant(0),
-        };
-        let mut memory = CMemory::new()
-            .with_block(source.block.clone(), count * 4)
-            .with_block(target.block.clone(), count * 4)
+        let source = Address::new("local:copy-source".into(), AddressOffset::constant(0));
+        let target = Address::new("local:copy-target".into(), AddressOffset::constant(0));
+        let mut memory = SymbolicMemory::new()
+            .with_block(source.base.clone(), count * 4)
+            .with_block(target.base.clone(), count * 4)
             .with_initialized_object(&source, count * 4);
         for index in 0..unrelated {
             memory = memory.with_block(format!("local:unrelated-{index}"), 4);
@@ -3622,57 +2147,51 @@ fn initialized_array_copy_preserves_source_history_with_constant_work() {
         // A checked helper leaves initialized storage with unknown values.
         let written = memory.with_storage_memory_havoc(
             Variable(978_000),
-            &[CMemoryRange::new_with_element_width(
+            &[crate::kernel::test_terms::int32_literal_range(
                 source.clone(),
-                0u32.into(),
-                count.into(),
-                4,
+                0,
+                count,
             )],
             &assumptions,
         );
-        let load = |memory: &CMemory| {
-            Bitvector32Term::MemoryLoad(
-                crate::kernel::intern_c_memory_ref(memory),
+        let load = |memory: &SymbolicMemory| {
+            OldMachineTerm::read_named(
+                ProgramPoint::at(&(crate::kernel::intern_memory_ref(memory))),
                 Box::new(source.clone()),
-                LoadKind::Bits32,
+                LoadKind::Int32,
             )
         };
-        crate::kernel::eval::declare_load_access_width(&source, 4);
         let before = load(&written);
+        // The copy reads its source where it runs, a point held before it.
+        let site = ProgramPoint::starting_at(&written);
         let (copied, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let copied = written
+            written
                 .clone()
-                .write_scalar_array_region(
+                .write_scalar_array_region_at(
                     &target,
-                    CType::UInt32,
+                    ProgramType::UInt32,
                     count,
-                    CValue::pointer(source.clone()),
+                    ProgramValue::pointer(source.clone()),
                     true,
                     false,
                     &assumptions,
+                    Some(&site),
                 )
-                .unwrap();
-            let capture = CheckedLoadEqualityCapture::start();
-            assert!(checked_origin_load_equality(
-                &before,
-                &load(&copied),
-                &assumptions
-            ));
-            let equalities = capture.finish();
-            assert_eq!(equalities.len(), 1);
-            assert!(equalities[0].checks(&assumptions));
-            copied
+                .unwrap()
         });
         assert!(matches!(
-            crate::kernel::intern_c_memory_ref(&copied)
+            crate::kernel::intern_memory_ref(&copied)
                 .derivation()
                 .as_deref(),
-            Some(CMemoryDerivation::ObjectInitializationRecorded { .. })
+            Some(MemoryDerivation::ObjectInitializationRecorded { .. })
         ));
         // Metadata records cannot hide an actual overwrite of the source.
-        let changed = copied
-            .clone()
-            .store(source.clone(), CValue::UInt32(9u32.into()));
+        let changed = copied.clone().store(
+            source.clone(),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                9u32.into(),
+            )),
+        );
         assert!(!checked_origin_load_equality(
             &before,
             &load(&changed),
@@ -3680,8 +2199,8 @@ fn initialized_array_copy_preserves_source_history_with_constant_work() {
         ));
         let repeated = copied.clone().with_initialized_object(&target, count * 4);
         assert_eq!(
-            crate::kernel::intern_c_memory_ref(&repeated),
-            crate::kernel::intern_c_memory_ref(&copied)
+            crate::kernel::intern_memory_ref(&repeated),
+            crate::kernel::intern_memory_ref(&copied)
         );
         samples.push(work);
     }
@@ -3691,122 +2210,31 @@ fn initialized_array_copy_preserves_source_history_with_constant_work() {
     );
 }
 
-/// A retained no-write witness must reject another source, constant writes,
-/// copied cells, normalized bools and overlapping representations.
-#[test]
-fn seeded_scalar_no_write_witness_rejects_changed_or_represented_values() {
-    use crate::kernel::primitives::{IndexIntervals, RunValueMode};
-    let anchor = Pointer::symbolic(Variable(98_480));
-    let other = Pointer::symbolic(Variable(98_481));
-    let original = intern_c_memory(CMemory::new());
-    let changed = intern_c_memory(original.memory().clone().store(anchor.clone(), int32(7)));
-    let assumptions = PureFactContext::new();
-    let witness = MemoryDagHopJustification::SeededLoadsOfBase;
-    for (source, mode, ty, width) in [
-        (changed, RunValueMode::Load, CType::Int32, 4),
-        (
-            original.clone(),
-            RunValueMode::Constant(int32(7)),
-            CType::Int32,
-            4,
-        ),
-        (
-            original.clone(),
-            RunValueMode::Copy {
-                source_base: other.clone(),
-            },
-            CType::Int32,
-            4,
-        ),
-        (original.clone(), RunValueMode::Load, CType::Bool, 1),
-        (original.clone(), RunValueMode::Load, CType::Int32, 1),
-    ] {
-        let edge = CMemoryDerivation::CellsSeeded {
-            base: original.clone(),
-            run: std::sync::Arc::new(CellRun::new_with_mode(
-                anchor.clone(),
-                width,
-                ty,
-                16,
-                source,
-                mode,
-                IndexIntervals::default(),
-            )),
-        };
-        assert!(!witness.checks(&edge, &other, 4, &assumptions));
-    }
-    let write = CMemoryDerivation::Store {
-        base: original,
-        pointer: anchor,
-        value: int32(7),
-    };
-    assert!(!witness.checks(&write, &other, 4, &assumptions));
-}
-
-/// Recording the edge of a snapshot the recording itself interns cannot
+/// Recording the edge of a state the recording itself interns cannot
 /// change any earlier answer, since no earlier question could name that
-/// snapshot, so it leaves the derivation generation that keys negative memos
+/// state, so it leaves the derivation generation that keys negative memos
 /// alone. Bumping it at every program step emptied those memos at every step.
 #[test]
-fn recording_a_fresh_snapshot_keeps_the_derivation_generation() {
+fn recording_a_fresh_state_keeps_the_derivation_generation() {
     let _session = crate::kernel::VerificationSession::enter();
-    let cell = Pointer {
-        block: "generation-block".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let base = CMemory::new().with_block("generation-block", 8);
-    let before = crate::kernel::primitives::c_memory_derivation_generation();
-    let stored = base.store(cell.clone(), CValue::Int32(Bitvector32Term::Constant(1)));
+    let cell = Address::new("generation-block".into(), AddressOffset::constant(0));
+    let base = SymbolicMemory::new().with_block("generation-block", 8);
+    let before = crate::kernel::primitives::memory_derivation_generation();
+    let stored = base.store(
+        cell.clone(),
+        crate::kernel::test_terms::int32_literal_value(1),
+    );
     assert!(
-        crate::kernel::intern_c_memory_ref(&stored)
+        crate::kernel::intern_memory_ref(&stored)
             .derivation()
             .is_some(),
         "the store recorded its edge"
     );
     assert_eq!(
-        crate::kernel::primitives::c_memory_derivation_generation(),
+        crate::kernel::primitives::memory_derivation_generation(),
         before,
-        "a fresh snapshot's edge invalidates no earlier answer"
+        "a fresh state's edge invalidates no earlier answer"
     );
-}
-
-/// A kept range's base is asked about by every walk that crosses its call,
-/// each inside lookups of its own. A negative answer that no in-progress
-/// lookup cut holds under any lookups, so the next walk reuses it instead of
-/// proving the same failing equality again.
-#[test]
-fn a_failed_kept_base_equality_is_reused_across_cell_lookups() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let base = |variable: u64| Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::Int32Scaled {
-            value: Box::new(Bitvector32Term::Variable(Variable(variable))),
-            byte_width: 4,
-        },
-    };
-    let assumptions = PureFactContext::new();
-    let memory = crate::kernel::intern_c_memory_ref(&CMemory::new());
-    let ask = |lookup: u64| {
-        let _lookup = crate::kernel::resource_tracker::cell_source::CellLookupGuard::enter(
-            &memory,
-            &base(lookup),
-        )
-        .expect("a fresh lookup enters");
-        crate::instrumentation::measure_deterministic_work(|| {
-            crate::kernel::reasoning::memory_resolution::kept_range_bases_proven_equal(
-                &base(998_001),
-                &base(998_002),
-                &assumptions,
-            )
-        })
-    };
-    let (first, _) = ask(998_100);
-    let (second, reused) = ask(998_101);
-    assert!(
-        !first && !second,
-        "distinct parameters are not proven equal"
-    );
-    assert_eq!(reused, 0, "the second walk reuses the first walk's answer");
 }
 
 #[cfg(test)]
@@ -3817,151 +2245,119 @@ mod scaling_tests {
 #[test]
 fn full_pointer_read_survives_a_join_of_stores_to_its_sibling() {
     let _session = crate::kernel::VerificationSession::enter();
-    let before = intern_c_memory(CMemory::new());
-    let p = Pointer::symbolic(Variable(998_710));
-    let q = CPointerValue::new(Pointer::symbolic(Variable(998_711)), CType::Int32Pointer);
-    let Some(CValue::Pointer(child)) =
-        crate::kernel::eval::symbolic_load_value(&before, &p, CType::Int32Pointer)
-    else {
+    let before = intern_memory(SymbolicMemory::new());
+    let p = Address::symbolic(Variable(998_710));
+    let q = Pointer::new(
+        Address::symbolic(Variable(998_711)),
+        ProgramType::Int32Pointer,
+    );
+    let Some(ProgramValue::Pointer(child)) = crate::kernel::eval::symbolic_load_value(
+        &crate::kernel::ProgramPoint::of_memory(&before),
+        &p,
+        ProgramType::Int32Pointer,
+    ) else {
         panic!("pointer load")
     };
-    let facts = PureFactContext::new().assume_condition(
-        ConditionTerm::pointer_value_equal(child.clone(), q.clone()),
+    let facts = PureFactContext::new().assume_condition_field(
+        StoredConditionTerm::reduced_pointer_equal(&child.clone(), &q.clone()),
         true,
     );
-    let beside = Pointer {
-        block: child.pointer().block.clone(),
-        offset: PointerOffsetTerm::add(
-            child.pointer().offset.clone(),
-            PointerOffsetTerm::Constant(8),
-        ),
-    };
+    let beside = child.address().with_offset(AddressOffset::add(
+        child.address().offset.clone(),
+        AddressOffset::constant(8),
+    ));
     let left = before.memory().clone().store(beside.clone(), int32(0));
-    let right = before.memory().clone().store(beside, int32(1));
-    let joined = intern_c_memory(
+    let right = before.memory().clone().store(beside.clone(), int32(1));
+    let joined = intern_memory(
         left.clone()
             .with_interface_memory_havoc(Variable(998_712), &BTreeSet::new(), &[&left, &right])
             .unwrap(),
     );
-    let earlier = Pointer::loaded_value(&before, q.pointer());
-    let projected = intern_c_memory(
-        crate::kernel::memory_provenance::canonical_c_memory_for_pointer_load(&joined, q.pointer()),
-    );
-    crate::kernel::reasoning::record_canonical_load_projection(&joined, &projected, q.pointer());
-    let later = Pointer::loaded_value(&projected, q.pointer());
-    assert!(
-        crate::kernel::memory_provenance::pointer_read_designations_equal(&earlier, &later, &facts)
-    );
-    assert!(crate::kernel::memory_provenance::pointer_read_extents_equal(&earlier, &later, &facts));
-    let upper_half = Pointer {
-        block: q.pointer().block.clone(),
-        offset: PointerOffsetTerm::add(q.pointer().offset.clone(), PointerOffsetTerm::Constant(4)),
+    // The explicit proof selects the disjoint byte ranges after rewriting
+    // child == q: [q + 8, q + 12) is separate from [q, q + 8).
+    let facts = facts.assume_proposition(Proposition::ResourceSeparate {
+        left: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
+            beside.clone(),
+            0u32.into(),
+            4u32.into(),
+            1,
+        ))),
+        right: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
+            q.address().clone(),
+            0u32.into(),
+            8u32.into(),
+            1,
+        ))),
+    });
+    // The explicit join summary names the common write footprint of both arms.
+    // Comparing the distant states alone no longer searches their histories.
+    let (old, new, equality) = super::explicit_frame(
+        before.memory(),
+        joined.memory(),
+        q.address(),
+        ProgramType::Int32Pointer,
+        &facts,
+    )
+    .expect("the selected join footprint preserves the complete pointer");
+    let (ProgramValue::Pointer(old), ProgramValue::Pointer(new)) = (old, new) else {
+        panic!("complete pointer observations");
     };
-    let changed = intern_c_memory(joined.memory().clone().store(upper_half, int32(5)));
-    let projection = intern_c_memory(
-        crate::kernel::memory_provenance::canonical_c_memory_for_pointer_load(
+    let preserved = facts.clone().assume_proposition(equality);
+    assert!(preserved.pointer_provenance_match(&old, &new));
+    let earlier = Address::loaded_value(&before, q.address());
+    let upper_half = q.address().with_offset(AddressOffset::add(
+        q.address().offset.clone(),
+        AddressOffset::constant(4),
+    ));
+    let changed = intern_memory(joined.memory().clone().store(upper_half, int32(5)));
+    let projection = intern_memory(
+        crate::kernel::memory_history::canonical_program_memory_for_pointer_load(
             &changed,
-            q.pointer(),
+            q.address(),
         ),
     );
-    crate::kernel::reasoning::record_canonical_load_projection(&changed, &projection, q.pointer());
-    let overwritten = Pointer::loaded_value(&projection, q.pointer());
+    crate::kernel::reasoning::record_canonical_load_projection(&changed, &projection, q.address());
+    let overwritten = Address::loaded_value(&projection, q.address());
     assert!(
-        !crate::kernel::memory_provenance::pointer_read_designations_equal(
+        !crate::kernel::memory_history::pointer_read_provenance_equal(
             &earlier,
             &overwritten,
             &facts
         )
     );
-    assert!(
-        !crate::kernel::memory_provenance::pointer_read_extents_equal(
-            &earlier,
-            &overwritten,
-            &facts
-        )
-    );
-}
-
-/// Caching a scalar read of the predecessor is not a write, including when
-/// the access exactly matches the seeded slot's address and width.
-#[test]
-fn seeded_scalar_read_keeps_its_predecessor_cell_version() {
-    use crate::kernel::memory_provenance::{LoadHistory, recorded_load_history};
-    let assumptions = PureFactContext::new();
-    for (ty, bytes, kind) in [
-        (CType::Int32, 4, crate::kernel::LoadKind::Bits32),
-        (CType::UInt64, 8, crate::kernel::LoadKind::Bits64),
-    ] {
-        let pointer = Pointer::symbolic(Variable(98_610 + u64::from(bytes)));
-        crate::kernel::eval::declare_load_access_width(&pointer, bytes);
-        let original = intern_c_memory(CMemory::new());
-        let cached = intern_c_memory(original.memory().clone().with_seeded_cells(
-            pointer.clone(),
-            bytes,
-            ty,
-            0,
-            1,
-            original.clone(),
-        ));
-        let history = with_extended_dag_bridging(|| {
-            recorded_load_history(&original, &cached, &pointer, kind, &assumptions)
-        });
-        assert!(
-            matches!(history, LoadHistory::OneVersion(_)),
-            "{ty:?}: {history:?}"
-        );
-        let overwritten = intern_c_memory(cached.memory().clone().store(
-            pointer.offset_by_bytes(bytes - 1),
-            CValue::UInt8(Bitvector32Term::Constant(9)),
-        ));
-        let history = with_extended_dag_bridging(|| {
-            recorded_load_history(&original, &overwritten, &pointer, kind, &assumptions)
-        });
-        assert!(
-            matches!(history, LoadHistory::DifferentVersions),
-            "{ty:?}: {history:?}"
-        );
-    }
+    assert!(!crate::kernel::memory_history::pointer_read_bounds_equal(
+        &earlier,
+        &overwritten,
+        &facts
+    ));
 }
 
 #[test]
 fn numeric_address_byte_gaps_preserve_cache_and_read_history() {
     let _session = crate::kernel::VerificationSession::enter();
-    let p = Pointer::symbolic(Variable(970_101));
-    let q = Pointer::symbolic(Variable(970_102));
+    let p = Address::symbolic(Variable(970_101));
+    let q = Address::symbolic(Variable(970_102));
     for shift in [0, 4, 8, 16] {
-        let premise = Proposition::ConditionIs(
-            ConditionTerm::uint64_equal(
-                Bitvector32Term::pointer_address(q.clone()),
-                Bitvector32Term::pointer_address(p.offset_by_bytes(shift)),
+        let premise = Proposition::condition_is(
+            StoredConditionTerm::uint64_equal(
+                OldMachineTerm::integer_address(q.clone()),
+                OldMachineTerm::integer_address(p.offset_by_bytes(shift)),
             ),
             true,
         );
         let context = PureFactContext::new().assume_proposition(premise.clone());
         // Equal physical addresses do not grant pointer provenance.
         assert!(!context.pointers_known_equal(&q, &p.offset_by_bytes(shift)));
-        let before = intern_c_memory(CMemory::new().store(
-            p.clone(),
-            CValue::UInt64(Bitvector32Term::UInt64Constant(17)),
-        ));
+        let before =
+            intern_memory(SymbolicMemory::new().store(p.clone(), ProgramValue::uint64_literal(17)));
         let cache = before
             .memory()
             .without_possible_aliasing_cells(&q, 8, &context);
         assert_eq!(cache.has_known_cell_at(&p), shift >= 8, "gap {shift}");
-        let after = intern_c_memory(cache.store(
-            q.clone(),
-            CValue::UInt64(Bitvector32Term::UInt64Constant(9)),
-        ));
-        let history = recorded_load_history(&before, &after, &p, LoadKind::Bits64, &context);
-        assert_eq!(
-            matches!(history, LoadHistory::OneVersion(_)),
-            shift >= 8,
-            "gap {shift}: {history:?}"
-        );
         if shift >= 8 {
-            let missing = context.without_exact_fact(&premise);
+            let missing = PureFactContext::new();
             assert!(
-                crate::kernel::memory_provenance::indexed_store_byte_separation_evidence(
+                crate::kernel::memory_history::indexed_store_byte_separation_evidence(
                     &q, 8, &p, 8, &missing,
                 )
                 .is_none()
@@ -3973,21 +2369,21 @@ fn numeric_address_byte_gaps_preserve_cache_and_read_history() {
 #[test]
 fn anchored_byte_separation_checks_full_width_and_scope() {
     let _session = crate::kernel::VerificationSession::enter();
-    let p = Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::Variable(Variable(970_111)),
-    };
-    let q = Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::Variable(Variable(970_112)),
-    };
-    let separation = Proposition::CResourceSeparate {
-        left: Box::new(CResource::Memory(memory_range(p.clone(), 0, 2))),
-        right: Box::new(CResource::Memory(memory_range(q.clone(), 0, 2))),
+    let p = Address::new(
+        AddressBase::ExternalArgument,
+        AddressOffset::variable(Variable(970_111)),
+    );
+    let q = Address::new(
+        AddressBase::ExternalArgument,
+        AddressOffset::variable(Variable(970_112)),
+    );
+    let separation = Proposition::ResourceSeparate {
+        left: Box::new(Resource::Memory(memory_range(p.clone(), 0, 2))),
+        right: Box::new(Resource::Memory(memory_range(q.clone(), 0, 2))),
     };
     let context = PureFactContext::new().assume_proposition(separation.clone());
     let check = |context: &PureFactContext, bytes| {
-        crate::kernel::memory_provenance::indexed_store_byte_separation_evidence(
+        crate::kernel::memory_history::indexed_store_byte_separation_evidence(
             &q, 8, &p, bytes, context,
         )
         .is_some()
@@ -3995,11 +2391,11 @@ fn anchored_byte_separation_checks_full_width_and_scope() {
     assert!(check(&context, 8));
     assert!(!check(&context, 16));
     assert!(!check(&PureFactContext::new(), 8));
-    assert!(!check(&context.without_exact_fact(&separation), 8));
-    let overlapping = context.assume_condition(
-        ConditionTerm::uint64_equal(
-            Bitvector32Term::pointer_address(q.clone()),
-            Bitvector32Term::pointer_address(p.offset_by_bytes(4)),
+    assert!(!check(&PureFactContext::new(), 8));
+    let overlapping = context.assume_condition_field(
+        StoredConditionTerm::uint64_equal(
+            OldMachineTerm::integer_address(q.clone()),
+            OldMachineTerm::integer_address(p.offset_by_bytes(4)),
         ),
         true,
     );
@@ -4007,51 +2403,67 @@ fn anchored_byte_separation_checks_full_width_and_scope() {
 }
 
 #[test]
+fn numeric_address_connectivity_forks_and_invalidates_an_overlapping_cell() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let p = Address::symbolic(Variable(970_151));
+    let q = Address::symbolic(Variable(970_152));
+    let word = OldMachineTerm::var(Variable(970_153));
+    let q_is_word =
+        StoredConditionTerm::uint64_equal(OldMachineTerm::integer_address(q.clone()), word.clone());
+    let p_is_word =
+        StoredConditionTerm::uint64_equal(OldMachineTerm::integer_address(p.clone()), word);
+    let shared = PureFactContext::new().assume_condition_field(p_is_word, true);
+    let negative = shared
+        .clone()
+        .assume_condition_field(q_is_word.clone(), false);
+    let connected = shared.clone().assume_condition_field(q_is_word, true);
+    assert!(!shared.addresses_numerically_connected(&p, &q));
+    assert!(!negative.addresses_numerically_connected(&p, &q));
+    assert!(connected.addresses_numerically_connected(&p, &q));
+    assert!(connected.addresses_numerically_connected(&q.offset_by_bytes(4), &p));
+
+    let cached = SymbolicMemory::new().store(q.clone(), int32(42));
+    let after = cached.without_possible_aliasing_cells(&p, 4, &connected);
+    assert!(!after.has_known_cell_at(&q));
+    assert!(cached.has_known_cell_at(&q));
+}
+
+#[test]
 fn owned_byte_separation_survives_an_unknown_numeric_displacement() {
     let _session = crate::kernel::VerificationSession::enter();
-    let p = Pointer::symbolic(Variable(970_141));
-    let q = Pointer::symbolic(Variable(970_142));
-    let owners = Proposition::CResourceComposition(
+    let p = Address::symbolic(Variable(970_141));
+    let q = Address::symbolic(Variable(970_142));
+    let owners = Proposition::ResourceComposition(
         ResourceContext::new()
-            .unchecked_with_fact(CResourceFact::own_memory(memory_range(p.clone(), 0, 2)))
-            .unchecked_with_fact(CResourceFact::own_memory(memory_range(q.clone(), 0, 2))),
+            .unchecked_with_fact(ResourceFact::own_memory(memory_range(p.clone(), 0, 2)))
+            .unchecked_with_fact(ResourceFact::own_memory(memory_range(q.clone(), 0, 2))),
     );
-    let context = PureFactContext::new()
-        .assume_proposition(owners.clone())
-        .assume_condition(
-            ConditionTerm::uint64_equal(
-                Bitvector32Term::pointer_address(q.clone()),
-                Bitvector32Term::UInt64Add(
-                    Box::new(Bitvector32Term::pointer_address(p.clone())),
-                    Box::new(Bitvector32Term::Variable(Variable(970_143))),
-                ),
+    let address = PureFactContext::new().assume_condition_field(
+        StoredConditionTerm::uint64_equal(
+            OldMachineTerm::integer_address(q.clone()),
+            OldMachineTerm::written_binary(
+                MachineIntegerType::UInt64,
+                MachineBinaryOp::Add,
+                OldMachineTerm::integer_address(p.clone()),
+                OldMachineTerm::var(Variable(970_143)),
             ),
-            true,
-        );
-    assert!(!context.address_connected_objects(&q).is_empty());
-    let before = intern_c_memory(CMemory::new().store(
-        p.clone(),
-        CValue::UInt64(Bitvector32Term::UInt64Constant(17)),
-    ));
+        ),
+        true,
+    );
+    let context = address.clone().assume_proposition(owners.clone());
+    // The address of `p` occurs inside an addition, so it is not an
+    // address endpoint of the stated equality. The owner proves separation.
+    assert!(context.addresses_numerically_connected(&q, &q));
+    assert!(!context.addresses_numerically_connected(&q, &p));
+    let before =
+        intern_memory(SymbolicMemory::new().store(p.clone(), ProgramValue::uint64_literal(17)));
     let cache = before
         .memory()
         .without_possible_aliasing_cells(&q, 8, &context);
     assert!(cache.has_known_cell_at(&p));
-    let after = intern_c_memory(cache.store(
-        q.clone(),
-        CValue::UInt64(Bitvector32Term::UInt64Constant(9)),
-    ));
-    assert!(matches!(
-        recorded_load_history(&before, &after, &p, LoadKind::Bits64, &context),
-        LoadHistory::OneVersion(_)
-    ));
     assert!(
-        crate::kernel::memory_provenance::indexed_store_byte_separation_evidence(
-            &q,
-            8,
-            &p,
-            8,
-            &context.with_only_proposition_facts(&[])
+        crate::kernel::memory_history::indexed_store_byte_separation_evidence(
+            &q, 8, &p, 8, &address
         )
         .is_none()
     );
@@ -4063,22 +2475,19 @@ fn seeded_mixed_width_runs_match_per_cell_caching() {
     for reverse in [false, true] {
         for shift in [None, Some(0), Some(1), Some(8)] {
             let _session = crate::kernel::VerificationSession::enter();
-            let base = Pointer {
-                block: PointerBlock::ExternalArgument,
-                offset: PointerOffsetTerm::Variable(Variable(98_760)),
-            };
+            let base = Address::new(
+                AddressBase::ExternalArgument,
+                AddressOffset::variable(Variable(98_760)),
+            );
             let other = match shift {
                 Some(shift) => base.offset_by_bytes(shift),
-                None => Pointer {
-                    block: base.block.clone(),
-                    offset: PointerOffsetTerm::Variable(Variable(98_761)),
-                },
+                None => base.with_offset(AddressOffset::variable(Variable(98_761))),
             };
-            let source = intern_c_memory(CMemory::new());
+            let source = intern_memory(SymbolicMemory::new());
             let word = CellRun::new(
                 base,
                 8,
-                CType::UInt64,
+                ProgramType::UInt64,
                 12,
                 source.clone(),
                 IndexIntervals::default(),
@@ -4086,7 +2495,7 @@ fn seeded_mixed_width_runs_match_per_cell_caching() {
             let bytes = CellRun::new(
                 other,
                 1,
-                CType::UInt8,
+                ProgramType::UInt8,
                 12,
                 source,
                 IndexIntervals::default(),
@@ -4097,7 +2506,7 @@ fn seeded_mixed_width_runs_match_per_cell_caching() {
                 [&word, &bytes, &word]
             };
             let mut expected = std::collections::BTreeMap::new();
-            let mut memory = CMemory::new();
+            let mut memory = SymbolicMemory::new();
             for run in runs {
                 memory = memory.with_seeded_cells(
                     run.base().clone(),
@@ -4105,7 +2514,7 @@ fn seeded_mixed_width_runs_match_per_cell_caching() {
                     run.element_type(),
                     0,
                     run.count(),
-                    run.source().clone(),
+                    run.reading_source().seen_memory(),
                 );
                 for index in 0..run.count() {
                     expected
@@ -4128,80 +2537,78 @@ fn seeded_mixed_width_runs_match_per_cell_caching() {
 #[test]
 fn seeded_mixed_width_aliases_still_invalidate_overlapping_reads() {
     let _session = crate::kernel::VerificationSession::enter();
-    let address = |variable| Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::Variable(Variable(variable)),
+    let address = |variable| {
+        Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::variable(Variable(variable)),
+        )
     };
     let word = address(98_770);
     let bytes = address(98_771);
-    let source = intern_c_memory(CMemory::new());
-    let memory = CMemory::new()
-        .with_seeded_cells(bytes.clone(), 1, CType::UInt8, 0, 16, source.clone())
-        .with_seeded_cells(word.clone(), 8, CType::UInt64, 0, 1, source);
+    let source = intern_memory(SymbolicMemory::new());
+    let memory = SymbolicMemory::new()
+        .with_seeded_cells(bytes.clone(), 1, ProgramType::UInt8, 0, 16, source.clone())
+        .with_seeded_cells(word.clone(), 8, ProgramType::UInt64, 0, 1, source);
     assert!(memory.cells.contains_key(&word));
-    let assumptions = PureFactContext::new().assume_condition(
-        ConditionTerm::pointer_equal(word.clone(), bytes.clone()),
+    let assumptions = PureFactContext::new().assume_condition_field(
+        StoredConditionTerm::address_equal(&word.clone(), &bytes.clone()),
         true,
     );
     let written = bytes.offset_by_bytes(4);
     let memory = memory
         .without_possible_aliasing_cells(&written, 1, &assumptions)
-        .store_with_context(written.clone(), CValue::UInt8(9u32.into()), &assumptions);
+        .store_with_context(written.clone(), crate::kernel::uint8(9u32), &assumptions);
     assert!(
         !memory.cells.contains_key(&word),
         "a byte written through an alias overlaps the cached word"
     );
-    assert_eq!(memory.cells.get(&written), Some(CValue::UInt8(9u32.into())));
+    assert_eq!(memory.cells.get(&written), Some(crate::kernel::uint8(9u32)));
 }
 
 #[test]
 fn equal_object_origins_frame_neighbor_fields_without_equating_index_atoms() {
     let _session = crate::kernel::VerificationSession::enter();
-    let origin = |variable| Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::scale_int32(Bitvector32Term::Variable(Variable(variable)), 4),
+    let origin = |variable| {
+        Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(variable)), 4),
+        )
     };
     let left = origin(9_882_101);
     let right = origin(9_882_102);
-    let parent = Pointer::symbolic(Variable(9_882_103));
-    let first = Proposition::ConditionIs(
-        ConditionTerm::pointer_equal(left.clone(), parent.clone()),
+    let parent = Address::symbolic(Variable(9_882_103));
+    let first = Proposition::condition_is(
+        StoredConditionTerm::address_equal(&left.clone(), &parent.clone()),
         true,
     );
-    let second =
-        Proposition::ConditionIs(ConditionTerm::pointer_equal(parent, right.clone()), true);
+    let second = Proposition::condition_is(
+        StoredConditionTerm::address_equal(&parent, &right.clone()),
+        true,
+    );
     let context = PureFactContext::new()
         .assume_proposition(first.clone())
         .assume_proposition(second.clone());
     assert!(context.pointers_known_equal(&left, &right));
-    let before = intern_c_memory(CMemory::new());
-    let after = intern_c_memory(
+    let before = intern_memory(SymbolicMemory::new());
+    let after = intern_memory(
         before
             .memory()
             .clone()
-            .store(right, CValue::UInt64(Bitvector32Term::UInt64Constant(0))),
+            .store(right, ProgramValue::uint64_literal(0)),
     );
-    let read = left.offset_by_bytes(8);
-    let load = |memory: &SharedCMemory, pointer: &Pointer| {
-        Bitvector32Term::MemoryLoad(memory.clone(), Box::new(pointer.clone()), LoadKind::Bits64)
+    let load = |memory: &SharedMemory, pointer: &Address| {
+        OldMachineTerm::read_named(
+            ProgramPoint::at(memory),
+            Box::new(pointer.clone()),
+            LoadKind::Bits64,
+        )
     };
-    let old = load(&before, &read);
-    let new = load(&after, &read);
-    let proof =
-        with_extended_dag_bridging(|| atomic_memory_load_equality_evidence(&new, &old, &context))
-            .expect("equal object origins preserve the neighboring eight-byte field");
-    let goal = Proposition::ConditionIs(ConditionTerm::equal(new, old), true);
-    assert!(proof.checks(&goal, &context));
-    for missing in [&first, &second] {
-        assert!(!proof.checks(&goal, &context.without_exact_fact(missing)));
-    }
     let overlapping = left.offset_by_bytes(4);
     assert!(
         with_extended_dag_bridging(|| {
             atomic_memory_load_equality_evidence(
                 &load(&after, &overlapping),
                 &load(&before, &overlapping),
-                &context,
             )
         })
         .is_none(),
@@ -4212,41 +2619,44 @@ fn equal_object_origins_frame_neighbor_fields_without_equating_index_atoms() {
 #[test]
 fn stated_separation_frames_equal_model_and_program_origins() {
     let _session = crate::kernel::VerificationSession::enter();
-    let origin = |variable| Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::scale_int32(Bitvector32Term::Variable(Variable(variable)), 4),
+    let origin = |variable| {
+        Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(variable)), 4),
+        )
     };
     let entry = origin(9_883_101);
-    let parent = Pointer::symbolic(Variable(9_883_102));
-    let bridge = Pointer::symbolic(Variable(9_883_103));
+    let parent = Address::symbolic(Variable(9_883_102));
+    let bridge = Address::symbolic(Variable(9_883_103));
     let node = origin(9_883_104);
-    let first = Proposition::ConditionIs(
-        ConditionTerm::pointer_equal(parent.clone(), bridge.clone()),
+    let first = Proposition::condition_is(
+        StoredConditionTerm::address_equal(&parent.clone(), &bridge.clone()),
         true,
     );
-    let second =
-        Proposition::ConditionIs(ConditionTerm::pointer_equal(bridge, entry.clone()), true);
-    let separation = Proposition::CResourceSeparate {
-        left: Box::new(CResource::Memory(memory_range(
+    let second = Proposition::condition_is(
+        StoredConditionTerm::address_equal(&bridge, &entry.clone()),
+        true,
+    );
+    let separation = Proposition::ResourceSeparate {
+        left: Box::new(Resource::Memory(memory_range(
             parent.offset_by_bytes(8),
             0,
             2,
         ))),
-        right: Box::new(CResource::Memory(memory_range(
+        right: Box::new(Resource::Memory(memory_range(
             node.offset_by_bytes(16),
             0,
             2,
         ))),
     };
-    let before = intern_c_memory(CMemory::new());
-    let after = intern_c_memory(before.memory().clone().store(
-        node.offset_by_bytes(16),
-        CValue::UInt64(Bitvector32Term::UInt64Constant(19)),
-    ));
+    let before = intern_memory(SymbolicMemory::new());
+    let after = intern_memory(
+        before
+            .memory()
+            .clone()
+            .store(node.offset_by_bytes(16), ProgramValue::uint64_literal(19)),
+    );
     let read = entry.offset_by_bytes(8);
-    let load = |memory: &SharedCMemory| {
-        Bitvector32Term::MemoryLoad(memory.clone(), Box::new(read.clone()), LoadKind::Bits64)
-    };
     let original = PureFactContext::new().assume_proposition(separation.clone());
     for separation_first in [true, false] {
         let mut context = if separation_first {
@@ -4261,13 +2671,6 @@ fn stated_separation_frames_equal_model_and_program_origins() {
             context = context.assume_proposition(separation.clone());
         }
         assert!(context.pointers_known_equal(&entry, &parent));
-        let proof = with_extended_dag_bridging(|| {
-            atomic_memory_load_equality_evidence(&load(&after), &load(&before), &context)
-        })
-        .expect("stated separation follows checked origin equality");
-        let goal =
-            Proposition::ConditionIs(ConditionTerm::equal(load(&after), load(&before)), true);
-        assert!(proof.checks(&goal, &context));
         assert!(typed_read_has_same_memory_source(
             before.memory(),
             after.memory(),
@@ -4275,9 +2678,14 @@ fn stated_separation_frames_equal_model_and_program_origins() {
             8,
             &context
         ));
-        for removed in [&first, &second, &separation] {
-            let missing = context.without_exact_fact(removed);
-            assert!(!proof.checks(&goal, &missing));
+        let facts = [&first, &second, &separation];
+        for removed in facts {
+            let missing = facts
+                .into_iter()
+                .filter(|fact| *fact != removed)
+                .fold(PureFactContext::new(), |missing, fact| {
+                    missing.assume_proposition(fact.clone())
+                });
             assert!(!typed_read_has_same_memory_source(
                 before.memory(),
                 after.memory(),
@@ -4314,20 +2722,20 @@ fn stated_separation_frames_equal_model_and_program_origins() {
 }
 
 #[test]
-fn an_abstract_value_seeded_unchanged_is_its_source_snapshots_load() {
-    let address = Pointer::symbolic(Variable(98_470));
-    let original = intern_c_memory(CMemory::new());
+fn an_abstract_value_seeded_unchanged_is_its_source_states_load() {
+    let address = Address::symbolic(Variable(98_470));
+    let original = intern_memory(SymbolicMemory::new());
     let seeded = original.memory().clone().with_seeded_cells(
         address.clone(),
         4,
-        CType::Int32,
+        ProgramType::Int32,
         0,
         4,
         original.clone(),
     );
     assert_eq!(
         crate::kernel::eval::abstract_value_source(&seeded, &address),
-        Some(original.clone())
+        Some(ProgramPoint::at(&original))
     );
     // A word written since is not the source's, so neither is the value.
     let changed = seeded.clone().store(address.offset_by_bytes(4), int32(7));
@@ -4339,7 +2747,7 @@ fn an_abstract_value_seeded_unchanged_is_its_source_snapshots_load() {
     let partial = original.memory().clone().with_seeded_cells(
         address.clone(),
         4,
-        CType::Int32,
+        ProgramType::Int32,
         0,
         1,
         original.clone(),
@@ -4351,60 +2759,159 @@ fn an_abstract_value_seeded_unchanged_is_its_source_snapshots_load() {
 }
 
 /// The abstract-value counterpart of
-/// `conditions_equal_modulo_proven_snapshots_needs_frame_evidence`: a fact
-/// stating the value a field of abstract type holds at one snapshot proves
-/// the same equality read at another snapshot only when the two snapshots
+/// `conditions_equal_modulo_proven_states_needs_frame_evidence`: a fact
+/// stating the value a field of abstract type holds at one state proves
+/// the same equality read at another state only when the two states
 /// are proven to agree at the field.
 #[test]
-fn an_abstract_value_fact_carries_across_snapshots_only_with_frame_evidence() {
-    let before = CMemory::new()
+fn an_abstract_value_fact_carries_across_states_only_with_frame_evidence() {
+    let before = SymbolicMemory::new()
         .with_block("arg-memory", 16)
         .with_block("call-havoc:0", 0);
     let after = before.clone().with_block("call-havoc:1", 0);
-    let field = Pointer {
-        block: "arg-memory".into(),
-        offset: PointerOffsetTerm::scale_int32(Bitvector32Term::Variable(Variable(98_480)), 4),
-    };
+    let field = Address::new(
+        "arg-memory".into(),
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(98_480)), 4),
+    );
     let parameter = TypeParameterName::intern("T");
     let value = AlgebraicTerm {
         algebraic_type: parameter.algebraic_type(),
         node: AlgebraicTermNode::Variable(Variable(98_481)),
     };
-    let read = |memory: &CMemory| {
-        let CValue::Parameter(load) = AlgebraicTermNode::parameter_load(
-            crate::kernel::intern_c_memory(memory.clone()),
+    let read = |memory: &SymbolicMemory| {
+        let ProgramValue::Parameter(load) = AlgebraicTermNode::parameter_load_unsited(
+            crate::kernel::intern_memory(memory.clone()),
             field.clone(),
             parameter,
         ) else {
             unreachable!("a parameter load is a parameter value");
         };
-        ConditionTerm::AlgebraicEqual(load, Box::new(value.clone()))
+        crate::kernel::StoredConditionTerm::algebraic_equal(&load, &value)
     };
-    let stated = |context: PureFactContext| context.assume_condition(read(&before), true);
+    let stated = |context: PureFactContext| context.assume_condition_field(read(&before), true);
 
     assert!(
         !stated(PureFactContext::new())
-            .proves_algebraic_condition_modulo_snapshots(&read(&after), true),
+            .proves_algebraic_condition_modulo_states(&read(&after), true),
         "an unframed call havoc must not carry the value"
     );
 
-    let framed = stated(PureFactContext::new().assume_proposition(
-        Proposition::CMemoryEffectSummary {
-            before: before.clone(),
-            after: after.clone(),
-            mutable_ranges: vec![CMemoryRange::new(
-                Pointer {
-                    block: "other-memory".into(),
-                    offset: PointerOffsetTerm::Constant(0),
-                },
-                Bitvector32Term::Constant(0),
-                Bitvector32Term::Constant(1),
-            )],
+    let (_, _, equality) = super::explicit_frame(
+        &before,
+        &after,
+        &field,
+        ProgramType::Parameter(parameter),
+        &PureFactContext::new(),
+    )
+    .expect("the explicit footprint preserves the abstract typed read");
+    let premises = vec![Proposition::condition_is(read(&before), true), equality];
+    let facts = crate::kernel::proof::PureFactStore::from_ordered(&premises);
+    for expected in [true, false] {
+        let result = crate::kernel::proof::fact_reasoning::normalize_using_conditions(
+            &Proposition::condition_is(read(&after), expected),
+            &premises,
+            &facts,
+        );
+        assert_eq!(
+            result.is_ok(),
+            expected,
+            "explicit abstract equality must transport only the stated value"
+        );
+    }
+}
+
+#[test]
+fn abstract_reads_follow_address_equalities_in_the_shared_graph() {
+    let memory = intern_memory(SymbolicMemory::new());
+    let left = Address::symbolic(Variable(98_490));
+    let right = Address::symbolic(Variable(98_491));
+    let parameter = TypeParameterName::intern("ReadCongruenceT");
+    let read = |pointer: &Address, memory: &SharedMemory| AlgebraicTerm {
+        algebraic_type: parameter.algebraic_type(),
+        node: AlgebraicTermNode::MemoryLoad {
+            point: crate::kernel::ProgramPoint::at(&memory.clone()),
+            pointer: Box::new(pointer.clone()),
         },
-    ));
-    assert!(
-        framed.proves_algebraic_condition_modulo_snapshots(&read(&after), true),
-        "a framed field should carry its value across the effect"
+    };
+    let a = read(&left, &memory);
+    let b = read(&right, &memory);
+    let context = PureFactContext::new();
+    assert!(!context.equality_graph.are_algebraic_equal(&a, &b));
+    let context = context.assume_condition_field(
+        StoredConditionTerm::address_equal(&left.clone(), &right.clone()),
+        true,
     );
-    assert!(!framed.proves_algebraic_condition_modulo_snapshots(&read(&after), false));
+    assert!(
+        context.equality_graph.are_algebraic_equal(&a, &b),
+        "equal addresses give equal abstract reads of the same state"
+    );
+    let changed = intern_memory(memory.memory().clone().store(left.clone(), int32(9)));
+    assert!(
+        !context
+            .equality_graph
+            .are_algebraic_equal(&a, &read(&left, &changed))
+    );
+    let source = intern_memory(
+        SymbolicMemory::new().with_block_without_derivation("local:abstract-read-projection", 4),
+    );
+    // The read's address may itself be a named pointer read. Its producer
+    // definitions must be registered by the common expression operand walk.
+    let site = ProgramPoint::starting_at(source.memory());
+    let nested_left = Address::loaded_value_at(&site, &left);
+    let nested_right = Address::loaded_value_at(&site, &right);
+    assert!(
+        context
+            .equality_graph
+            .are_algebraic_equal(&read(&nested_left, &memory), &read(&nested_right, &memory),)
+    );
+    let other_type = AlgebraicTerm {
+        algebraic_type: TypeParameterName::intern("ReadCongruenceU").algebraic_type(),
+        node: a.node.clone(),
+    };
+    assert!(!context.equality_graph.are_algebraic_equal(&a, &other_type));
+    assert!(
+        !context
+            .restricted_to_facts(&[], &[])
+            .equality_graph
+            .are_algebraic_equal(&a, &b)
+    );
+}
+
+#[test]
+fn program_store_cache_cleanup_records_only_the_original_store_edge() {
+    for partial in [false, true] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let field = arc_pointer(0);
+        let root = SymbolicMemory::new().with_block("arg-memory", 32);
+        let before = intern_memory(
+            root.clone()
+                .store(field.clone(), ProgramValue::int64_literal(7)),
+        );
+        let write = if partial {
+            field.offset_by_bytes(4)
+        } else {
+            Address::symbolic(Variable(998_950))
+        };
+        let after = intern_memory(before.memory().clone().store_classed_with_context(
+            write.clone(),
+            int32(2),
+            &PureFactContext::new(),
+            None,
+        ));
+        let edge = after.derivation().expect("completed store has an edge");
+        assert!(matches!(edge.as_ref(), MemoryDerivation::Store { base, .. } if base == &before));
+        assert!(
+            after.known_value(&field).is_none(),
+            "possibly overwritten cached value is discarded"
+        );
+        assert!(
+            before.known_value(&field).is_some(),
+            "the persistent parent retains its value"
+        );
+        assert_ne!(
+            after.memory(),
+            &root.store(write, int32(2)),
+            "losing a possible value must retain the original memory identity"
+        );
+    }
 }

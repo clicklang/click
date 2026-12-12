@@ -35,18 +35,12 @@ runtime "modeled-pthread";
 verifying "modeled_pthread_shared_owned_reader_early_write.c";
 
 void *reader(void *p) {
-    views ((struct cell *)p)->value;
-} by {
-    execute();
-    simp();
+    views (p as (struct cell *))->value;
 }
 
 int32 run(struct cell *task) {
     owns task->value;
     ensures result == 0 or result == 1;
-} by {
-    execute();
-    simp();
 }
 ```
 

@@ -1,6 +1,6 @@
 # A named call result cannot be claimed equal to the wrong value
 
-`let { result: r } = step(classify, { });` names the call's scalar result, and the
+`let { result: r } = step(classify);` names the call's scalar result, and the
 callee's guarantee constrains that name and nothing else. A `have` that
 claims the named result equals a different value fails at the claim: the
 result rewrites to what the callee guaranteed, and the remaining equation is
@@ -33,36 +33,41 @@ int classify(int x) {
     ensures result == classified(x);
 } by {
     branch {
-        step();
-        have result == classified(x) by {
-            unfold(classified(x));
-            normalize() using { x == 0; };
+        true => {
+            step();
+            have result == classified(x) by {
+                reveal(classified(x));
+                rewrite(classified(x), if x == 0 { 0 } else { 1 });
+                deduce(x == 0);
+            }
+            close();
         }
-        simp();
-    } else {}
+        false => {}
+    }
     step();
     have result == classified(x) by {
-        unfold(classified(x));
-        normalize() using { not(x == 0); };
+        reveal(classified(x));
+        rewrite(classified(x), if x == 0 { 0 } else { 1 });
+        deduce(not(x == 0));
     }
-    simp();
+    close();
 }
 
 int has_class(int x) {
     ensures classified(x) != 0 implies result == 1;
     ensures classified(x) == 0 implies result == 0;
 } by {
-    let { result: r } = step(classify, { });
+    let { result: r } = step(classify);
     have r == classified(x) + 1 by {
-        rewrite(r == classified(x));
-        normalize();
+        rewrite(r, classified(x));
+        close();
     }
-    branch { step(); simp(); } else {}
+    branch { true => { step(); close(); } false => {} }
     step();
-    simp();
+    close();
 }
 ```
 
 ```expect
-fail: `normalize` goal did not normalize to true
+fail: could not establish `to_integer(classified(x)) == (to_integer(classified(x)) + 1)`
 ```

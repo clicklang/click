@@ -1,5 +1,3 @@
-arithmetic "integer";
-
 import click::integer;
 verifying "stack.cpp";
 
@@ -30,15 +28,17 @@ function length(xs: List<int32>) -> Integer
 
 theorem length_nonnegative(xs: List<int32>) {
     ensures length(xs) >= 0 by {
-        induct(xs) as ih {
+        let ih = induct(xs);
+        match xs {
             List::Nil => {
-                unfold(length(List<int32>::Nil));
-                simp();
+                reveal(length(List<int32>::Nil));
+                close();
             }
             List::Cons(value, rest) => {
                 apply(ih(rest));
-                unfold(length(List<int32>::Cons(value, rest)));
-                arithmetic() using { length(rest) >= 0; };
+                reveal(length(List<int32>::Cons(value, rest)));
+                rewrite(length(List<int32>::Cons(value, rest)), length(rest) + 1);
+                deduce(length(rest) >= 0);
             }
         }
     }
@@ -51,7 +51,7 @@ function first_or(xs: List<int32>, fallback: int32) -> int32 {
     }
 }
 
-function is_cons(xs: List<int32>) -> bool {
+function is_cons(xs: List<int32>) -> Bool {
     match xs {
         List::Nil => false,
         List::Cons(value, rest) => true,
@@ -74,16 +74,17 @@ void Stack<int>::push(int value) {
     ensures after.items == List::Cons(value, old(before.items));
     ensures to_integer(this->count) == length(after.items);
 } by {
-    execute();
-    let after = fold(nodes(this->head), { items: List::Cons(value, old(before.items)) }, { tail: before });
-    unfold(length(List::Cons(value, old(before.items))));
-    apply(uint64_add_to_integer(old(this->count), 1u64));
-    have to_integer(old(this->count) + 1u64) == length(List::Cons(value, old(before.items))) by arithmetic() using {
-        to_integer(old(this->count) + 1u64) == to_integer(old(this->count)) + to_integer(1u64);
-        to_integer(old(this->count)) == length(old(before.items));
-        length(List::Cons(value, old(before.items))) == length(old(before.items)) + 1;
-    };
-    simp();
+    step_until(function.exit);
+    let after = fold(nodes(this->head), { items: List::Cons(value, old(before.items)), tail: before });
+    reveal(length(List::Cons(value, old(before.items))));
+    have to_integer(old(this->count) + 1u64) == to_integer(old(this->count)) + to_integer(1u64);
+    have to_integer(old(this->count) + 1u64) == length(List::Cons(value, old(before.items))) by {
+        rewrite(to_integer(old(this->count) + 1u64), to_integer(old(this->count)) + to_integer(1u64));
+        rewrite(to_integer(old(this->count)), length(old(before.items)));
+        rewrite(length(List::Cons(value, old(before.items))), length(old(before.items)) + 1);
+        close();
+    }
+    close();
 }
 
 bool Stack<int>::pop(int& out) {
@@ -100,47 +101,47 @@ bool Stack<int>::pop(int& out) {
     match before.items {
         List::Nil => {
             unfold(before);
-            execute();
+            step_until(function.exit);
             let after = fold(nodes(this->head), { items: List<int32>::Nil });
-            unfold(length(List<int32>::Nil));
-            unfold(is_cons(List<int32>::Nil));
-            unfold(first_or(List<int32>::Nil, old(out)));
-            unfold(rest(List<int32>::Nil));
+            reveal(length(List<int32>::Nil));
+            reveal(is_cons(List<int32>::Nil));
+            reveal(first_or(List<int32>::Nil, old(out)));
+            reveal(rest(List<int32>::Nil));
         },
         List::Cons(value, tail_items) => {
             let { tail: tail } = unfold(before);
-            unfold(length(List::Cons(value, tail_items)));
+            reveal(length(List::Cons(value, tail_items)));
             apply(length_nonnegative(tail_items));
-            execute();
-            unfold(is_cons(List::Cons(value, tail_items)));
-            unfold(first_or(List::Cons(value, tail_items), old(out)));
-            unfold(rest(List::Cons(value, tail_items)));
+            step_until(function.exit);
+            reveal(is_cons(List::Cons(value, tail_items)));
+            reveal(first_or(List::Cons(value, tail_items), old(out)));
+            reveal(rest(List::Cons(value, tail_items)));
             match tail_items {
                 List::Nil => {
                     unfold(tail);
                     let after = fold(nodes(this->head), { items: List<int32>::Nil });
-                    unfold(length(List<int32>::Nil));
-                    have length(tail_items) == 0 by simp();
-                    have to_integer(old(this->count)) == 1 by arithmetic() using {
-                        to_integer(old(this->count)) == length(List::Cons(value, tail_items));
-                        length(List::Cons(value, tail_items)) == length(tail_items) + 1;
-                        length(tail_items) == 0;
-                    };
-                    simp();
+                    reveal(length(List<int32>::Nil));
+                    have length(tail_items) == 0 by close();
+                    have to_integer(old(this->count)) == 1 by deduce(
+                        to_integer(old(this->count)) == length(List::Cons(value, tail_items)),
+                        length(List::Cons(value, tail_items)) == length(tail_items) + 1,
+                        length(tail_items) == 0
+                    );
+                    close();
                 },
                 List::Cons(next_value, next_items) => {
                     let { tail: next } = unfold(tail);
-                    let after = fold(nodes(this->head), { items: List::Cons(next_value, next_items) }, { tail: next });
-                    have to_integer(old(this->count)) == length(tail_items) + 1 by arithmetic() using {
-                        to_integer(old(this->count)) == length(List::Cons(value, tail_items));
-                        length(List::Cons(value, tail_items)) == length(tail_items) + 1;
-                    };
-                    apply(uint64_subtract_to_integer(old(this->count), 1u64));
-                    have to_integer(old(this->count) - 1u64) == length(tail_items) by arithmetic() using {
-                        to_integer(old(this->count) - 1u64) == to_integer(old(this->count)) - to_integer(1u64);
-                        to_integer(old(this->count)) == length(tail_items) + 1;
-                    };
-                    simp();
+                    let after = fold(nodes(this->head), { items: List::Cons(next_value, next_items), tail: next });
+                    have to_integer(old(this->count)) == length(tail_items) + 1 by {
+                        rewrite(to_integer(old(this->count)), length(List::Cons(value, tail_items)));
+                        close();
+                    }
+                    have to_integer(old(this->count) - 1u64) == to_integer(old(this->count)) - to_integer(1u64);
+                    have to_integer(old(this->count) - 1u64) == length(tail_items) by deduce(
+                        to_integer(old(this->count) - 1u64) == to_integer(old(this->count)) - to_integer(1u64),
+                        to_integer(old(this->count)) == length(tail_items) + 1
+                    );
+                    close();
                 },
             }
         },
@@ -150,7 +151,7 @@ bool Stack<int>::pop(int& out) {
 unsigned long Stack<int>::size() const {
     views *this;
     ensures result == this->count;
-} by { execute(); simp(); }
+}
 
 Stack<int>::~Stack() {
     owns *this;
@@ -161,63 +162,113 @@ Stack<int>::~Stack() {
         owns list: nodes(this->head);
         decreases length(list.items);
 
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             match list.items {
-                List::Nil => { contradiction(list.items == List<int32>::Nil); },
+                List::Nil => { close(); },
                 List::Cons(value, rest) => {
                     let { tail: tail } = unfold(list);
-                    unfold(length(List::Cons(value, rest)));
+                    reveal(length(List::Cons(value, rest)));
                     apply(length_nonnegative(rest));
-                    have 0 <= length(tail.items) by simp();
-                    have length(tail.items) < length(List::Cons(value, rest)) by arithmetic() using {
-                        length(List::Cons(value, rest)) == length(rest) + 1;
-                        tail.items == rest;
-                    };
+                    have 0 <= length(tail.items) by close();
+                    have length(tail.items) < length(List::Cons(value, rest)) by deduce(
+                        length(List::Cons(value, rest)) == length(rest) + 1,
+                        tail.items == rest
+                    );
                     step();
+                    have separate(region(1).footprint, memory(this->head)) by { deduce(); }
+                    have this->head == at(region(1).entry, this->head) by {
+                        preserve(memory(this->head), region(1));
+                    }
+                    have separate(region(1).footprint, memory(this->head->next)) by { deduce(); }
+                    have this->head->next == at(region(1).entry, this->head->next) by {
+                        preserve(memory(this->head->next), region(1));
+                    }
+                    have node == this->head by { close(); }
                     step();
+                    have this->head == at(region(1).entry, this->head->next) by { close(); }
+                    // Delete affects the whole typed node, not just its first scalar cell.
+                    have at(region(1).exit, separate(memory(*this->head), memory(this->head))) by { close(); }
                     step();
-                    close_invariants();
+                    have separate(region(3).footprint, memory(this->head)) by {
+                        deduce(at(region(1).exit, separate(memory(*this->head), memory(this->head))));
+                    }
+                    have this->head == at(region(3).entry, this->head) by {
+                        preserve(memory(this->head), region(3));
+                    }
+                    have this->head == at(region(1).entry, this->head->next) by { close(); }
                 },
             }
         }
     }
     unfold(list);
-    simp();
+    step();
+    close();
 }
 
 int round_trip(int x) {
     ensures result == x;
 } by {
-    execute_until(statement(2));
+    step_until(region(3).entry);
     let empty = fold(nodes(stack.head), { items: List<int32>::Nil });
-    unfold(length(List<int32>::Nil));
-    have length(List<int32>::Nil) < 1000000 by arithmetic() using { length(List<int32>::Nil) == 0; };
-    execute();
-    unfold(length(List<int32>::Cons(x, List<int32>::Nil)));
-    unfold(first_or(List<int32>::Cons(x, List<int32>::Nil), 0));
-    simp();
+    reveal(length(List<int32>::Nil));
+    have length(List<int32>::Nil) < 1000000 by deduce(length(List<int32>::Nil) == 0);
+    let { after: pushed } = step(Stack<int>::push, { before: empty }) {
+        requires length(empty.items) < 1000000 by close();
+        requires to_integer(stack.count) == length(empty.items) by close();
+        requires aligned(&stack, 8) by close();
+    }
+    step();
+    let { after: remaining } = step(Stack<int>::pop, { before: pushed }) {
+        requires to_integer(stack.count) == length(pushed.items) by close();
+        requires aligned(&stack, 8) by close();
+    }
+    step_until(function.exit);
+    reveal(length(List<int32>::Cons(x, List<int32>::Nil)));
+    reveal(first_or(List<int32>::Cons(x, List<int32>::Nil), 0));
+    close();
 }
 
 unsigned long pushed_size(int x) {
     ensures to_integer(result) == 2;
 } by {
-    execute_until(statement(2));
+    step_until(region(2).entry);
     let empty = fold(nodes(stack.head), { items: List<int32>::Nil });
-    unfold(length(List<int32>::Nil));
-    have length(List<int32>::Nil) < 1000000 by arithmetic() using { length(List<int32>::Nil) == 0; };
-    execute_until(statement(3));
-    unfold(length(List<int32>::Cons(x, List<int32>::Nil)));
-    have length(List<int32>::Cons(x, List<int32>::Nil)) < 1000000 by arithmetic() using {
-        length(List<int32>::Cons(x, List<int32>::Nil)) == length(List<int32>::Nil) + 1;
-        length(List<int32>::Nil) == 0;
-    };
-    execute();
-    unfold(length(List<int32>::Cons(x, List<int32>::Cons(x, List<int32>::Nil))));
-    have length(List<int32>::Cons(x, List<int32>::Cons(x, List<int32>::Nil))) == 2 by arithmetic() using {
-        length(List<int32>::Cons(x, List<int32>::Cons(x, List<int32>::Nil))) == length(List<int32>::Cons(x, List<int32>::Nil)) + 1;
-        length(List<int32>::Cons(x, List<int32>::Nil)) == length(List<int32>::Nil) + 1;
-        length(List<int32>::Nil) == 0;
-    };
-    simp();
+    reveal(length(List<int32>::Nil));
+    have length(List<int32>::Nil) < 1000000 by deduce(length(List<int32>::Nil) == 0);
+    step_until(region(3).entry);
+    reveal(length(List<int32>::Cons(x, List<int32>::Nil)));
+    have length(List<int32>::Cons(x, List<int32>::Nil)) < 1000000 by deduce(
+        length(List<int32>::Cons(x, List<int32>::Nil)) == length(List<int32>::Nil) + 1,
+        length(List<int32>::Nil) == 0
+    );
+    let { after: one } = step(Stack<int>::push, { before: empty }) {
+        requires length(empty.items) < 1000000 by close();
+        requires to_integer(stack.count) == length(empty.items) by close();
+        requires aligned(&stack, 8) by close();
+    }
+    let { after: pushed } = step(Stack<int>::push, { before: one }) {
+        requires length(one.items) < 1000000 by close();
+        requires to_integer(stack.count) == length(one.items) by close();
+        requires aligned(&stack, 8) by close();
+    }
+    step();
+    have separate(region(15).footprint, memory(stack.head)) by { deduce(); }
+    have stack.head == at(region(15).entry, stack.head) by {
+        preserve(memory(stack.head), region(15));
+    }
+    step();
+    have separate(region(16).footprint, memory(stack.head)) by { deduce(); }
+    have stack.head == at(region(16).entry, stack.head) by {
+        preserve(memory(stack.head), region(16));
+    }
+    step(Stack<int>::~Stack, { list: pushed });
+    step_until(function.exit);
+    reveal(length(List<int32>::Cons(x, List<int32>::Cons(x, List<int32>::Nil))));
+    have length(List<int32>::Cons(x, List<int32>::Cons(x, List<int32>::Nil))) == 2 by deduce(
+        length(List<int32>::Cons(x, List<int32>::Cons(x, List<int32>::Nil))) == length(List<int32>::Cons(x, List<int32>::Nil)) + 1,
+        length(List<int32>::Cons(x, List<int32>::Nil)) == length(List<int32>::Nil) + 1,
+        length(List<int32>::Nil) == 0
+    );
+    close();
 }

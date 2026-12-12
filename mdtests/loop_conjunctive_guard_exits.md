@@ -8,9 +8,9 @@ operands readable was refused with "requires exactly one statement successor,
 got 2" even though every path was sound.
 
 The loop rule now certifies all of them at once. Every guard-false path reaches
-the same exit state, so the rule exports their join: the facts they all state,
-which includes every invariant, followed by the disjunction of what each states
-alone. `mdtests/loop_conjunctive_guard_exit_join.md` uses that disjunction and
+the same exit state, so the rule exports the facts they all state, including
+the invariants. `mdtests/loop_conjunctive_guard_exit_join.md` proves the guard
+failure disjunction in `otherwise`, and
 `mdtests/loop_conjunctive_guard_keeps_every_exit.md` is the negative that shows
 the first conjunct's negation alone is not assumed.
 
@@ -65,14 +65,13 @@ int32 uprec_owned(int32 a, int32* p) {
         decreases a;
         invariant a >= 0;
         invariant a <= 10;
-        preserve by {
-            have 0 < a by { arithmetic() using { a >= 0; a != 0; }; }
+        maintain by {
+            have 0 < a by { deduce(a >= 0, a != 0); }
             step();
-            close_invariants();
         }
     }
     step();
-    simp();
+    close();
 }
 
 int32 ufor_owned(int32 a, int32* p) {
@@ -88,15 +87,14 @@ int32 ufor_owned(int32 a, int32* p) {
         decreases i;
         invariant i >= 0;
         invariant i <= 10;
-        preserve by {
-            have 0 < i by { arithmetic() using { i >= 0; i != 0; }; }
+        maintain by {
+            have 0 < i by { deduce(i >= 0, i != 0); }
             step();
             step();
-            close_invariants();
         }
     }
     step();
-    simp();
+    close();
 }
 
 int32 either(int32 a, int32 b) {
@@ -112,26 +110,25 @@ int32 either(int32 a, int32 b) {
         invariant a <= 1;
         invariant b >= 0;
         invariant b <= 1;
-        preserve by {
-            have 0 < a + b by {
+        maintain by {
+            have 0 < to_integer(a + b) by {
                 cases {
                     a != 0 => {
-                        have 0 < a by { arithmetic() using { a >= 0; a != 0; }; }
-                        arithmetic() using { 0 < a; b >= 0; a <= 1; b <= 1; };
+                        have 0 < a by { deduce(a >= 0, a != 0); }
+                        deduce(0 < a, b >= 0, a <= 1, b <= 1);
                     }
                     b != 0 => {
-                        have 0 < b by { arithmetic() using { b >= 0; b != 0; }; }
-                        arithmetic() using { 0 < b; a >= 0; a <= 1; b <= 1; };
+                        have 0 < b by { deduce(b >= 0, b != 0); }
+                        deduce(0 < b, a >= 0, a <= 1, b <= 1);
                     }
                 }
             }
             step();
             step();
-            close_invariants();
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 

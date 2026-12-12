@@ -1,5 +1,3 @@
-arithmetic "integer";
-
 resource zero_list(node: struct node*) {
     if node != 0 {
         owns *node;
@@ -19,9 +17,9 @@ struct node* zero_list_empty() {
 
     ensures result == 0;
 } by {
-    execute();
+    step_until(function.exit);
     fold(zero_list(result));
-    simp();
+    close();
 }
 
 int32 zero_list_push(struct node* node, struct node* tail) {
@@ -34,9 +32,9 @@ int32 zero_list_push(struct node* node, struct node* tail) {
     ensures node->value == 0;
     ensures node->next == tail;
 } by {
-    execute();
+    step_until(function.exit);
     fold(zero_list(node));
-    simp();
+    close();
 }
 
 int32 zero_list_sum(struct node* node) {
@@ -48,11 +46,11 @@ int32 zero_list_sum(struct node* node) {
 } by {
     observe(zero_list(node));
     if node->next == 0 {
-        execute();
-        simp();
+        step_until(function.exit);
+        close();
     } else {
-        execute();
-        simp();
+        step_until(function.exit);
+        close();
     }
 }
 
@@ -66,15 +64,15 @@ int32 zero_list_sum_bounded(struct node* node, int32 fuel) {
     observe(zero_list(node));
     if fuel > 0 {
         if node->next == 0 {
-            execute();
-            simp();
+            step_until(function.exit);
+            close();
         } else {
-            execute();
-            simp();
+            step_until(function.exit);
+            close();
         }
     } else {
-        execute();
-        simp();
+        step_until(function.exit);
+        close();
     }
 }
 
@@ -96,6 +94,6 @@ int32 zero_list_pipeline(struct node* first, struct node* second) {
     step();
     step();
     fold(zero_list(first));
-    execute();
-    simp();
+    step_until(function.exit);
+    close();
 }

@@ -1,5 +1,3 @@
-arithmetic "integer";
-
 import "rbtree_erase_child.click";
 
 function rb_erase_one_child_model(tree: RbTree) -> RbTree {
@@ -21,22 +19,22 @@ theorem rb_erase_only_right_child(node: struct rb_node*, parent: struct rb_node*
     ensures color == Color::Black by {
         have rb_minimum(RbTree::Node(node, parent, color, RbTree::Empty, child))
             == RbMinimum::Found(node, color, child) by {
-            unfold(rb_minimum(RbTree::Node(node, parent, color, RbTree::Empty, child))); normalize();
+            reveal(rb_minimum(RbTree::Node(node, parent, color, RbTree::Empty, child))); close();
         }
         apply(rb_minimum_nonempty_child_parent_color(
             RbTree::Node(node, parent, color, RbTree::Empty, child), node, color, child));
-        assumption();
+        close();
     }
     ensures is_rb_root(plug(up, rb_reparent(rb_recolor(child, Color::Black), parent))) == 1 by {
         have rb_minimum(RbTree::Node(node, parent, color, RbTree::Empty, child))
             == RbMinimum::Found(node, color, child) by {
-            unfold(rb_minimum(RbTree::Node(node, parent, color, RbTree::Empty, child))); normalize();
+            reveal(rb_minimum(RbTree::Node(node, parent, color, RbTree::Empty, child))); close();
         }
         apply(rb_minimum_child_blackens_without_deficit(
             RbTree::Node(node, parent, color, RbTree::Empty, child), up, node, color, child, parent));
-        unfold(rb_min_context(RbTree::Node(node, parent, color, RbTree::Empty, child), up));
-        rewrite(up == rb_min_context(RbTree::Node(node, parent, color, RbTree::Empty, child), up));
-        assumption();
+        reveal(rb_min_context(RbTree::Node(node, parent, color, RbTree::Empty, child), up));
+        rewrite(up, rb_min_context(RbTree::Node(node, parent, color, RbTree::Empty, child), up));
+        close();
     }
 }
 
@@ -49,14 +47,13 @@ theorem rb_erase_child_keeps_parents(up: Context, node: struct rb_node*, parent:
         apply(rb_reparent_parent_consistent(rb_recolor(child, Color::Black), node, parent));
         apply(ctx_consistent_swap(up, node, parent, color, left, right,
             rb_reparent(rb_recolor(child, Color::Black), parent), 0));
-        assumption();
+        close();
     }
     ensures rb_inorder(rb_reparent(rb_recolor(child, Color::Black), parent)) == rb_inorder(child) by {
         apply(rb_reparent_preserves_inorder(rb_recolor(child, Color::Black), parent));
         apply(rb_recolor_preserves_inorder(child, Color::Black));
-        rewrite(rb_inorder(rb_reparent(rb_recolor(child, Color::Black), parent))
-            == rb_inorder(rb_recolor(child, Color::Black)));
-        assumption();
+        rewrite(rb_inorder(rb_reparent(rb_recolor(child, Color::Black), parent)), rb_inorder(rb_recolor(child, Color::Black)));
+        close();
     }
 }
 
@@ -65,20 +62,23 @@ theorem rb_swap_children_valid(node: struct rb_node*, parent: struct rb_node*, c
     left: RbTree, right: RbTree) {
     requires is_rb(RbTree::Node(node, parent, color, left, right)) == 1;
     ensures is_rb(RbTree::Node(node, parent, color, right, left)) == 1 by {
-        induct(color) as ih {
+        let ih = induct(color);
+        match color {
             Color::Red => {
                 apply(is_rb_node_left(node, parent, Color::Red, left, right));
                 apply(is_rb_node_right(node, parent, Color::Red, left, right));
                 apply(is_rb_node_black_heights(node, parent, Color::Red, left, right));
                 apply(is_rb_red_node_children_are_black(node, parent, left, right));
                 apply(is_rb_red_node_right_child_is_black(node, parent, left, right));
-                apply(is_rb_red_node(node, parent, right, left)); assumption();
+                have black_height(right) == black_height(left);
+                apply(is_rb_red_node(node, parent, right, left)); close();
             }
             Color::Black => {
                 apply(is_rb_node_left(node, parent, Color::Black, left, right));
                 apply(is_rb_node_right(node, parent, Color::Black, left, right));
                 apply(is_rb_node_black_heights(node, parent, Color::Black, left, right));
-                apply(is_rb_black_node(node, parent, right, left)); assumption();
+                have black_height(right) == black_height(left);
+                apply(is_rb_black_node(node, parent, right, left)); close();
             }
         }
     }
@@ -87,11 +87,9 @@ theorem rb_swap_children_valid(node: struct rb_node*, parent: struct rb_node*, c
         apply(is_rb_node_black_heights(node, parent, color, left, right));
         apply(black_height_node_frame(node, parent, color, right, left));
         apply(black_height_node_frame(node, parent, color, left, right));
-        rewrite(black_height(RbTree::Node(node, parent, color, right, left))
-            == frame_black_height(color, black_height(right)));
-        rewrite(black_height(RbTree::Node(node, parent, color, left, right))
-            == frame_black_height(color, black_height(left)));
-        rewrite(black_height(right) == black_height(left)); normalize();
+        rewrite(black_height(RbTree::Node(node, parent, color, right, left)), frame_black_height(color, black_height(right)));
+        rewrite(black_height(RbTree::Node(node, parent, color, left, right)), frame_black_height(color, black_height(left)));
+        rewrite(black_height(right), black_height(left)); close();
     }
 }
 
@@ -106,16 +104,14 @@ theorem rb_erase_only_left_child(node: struct rb_node*, parent: struct rb_node*,
         apply(rb_swap_children_valid(node, parent, color, child, RbTree::Empty));
         have rb_color(RbTree::Node(node, parent, color, RbTree::Empty, child))
             == rb_color(RbTree::Node(node, parent, color, child, RbTree::Empty)) by {
-            unfold(rb_color(RbTree::Node(node, parent, color, RbTree::Empty, child)));
-            unfold(rb_color(RbTree::Node(node, parent, color, child, RbTree::Empty))); normalize();
+            reveal(rb_color(RbTree::Node(node, parent, color, RbTree::Empty, child)));
+            reveal(rb_color(RbTree::Node(node, parent, color, child, RbTree::Empty))); close();
         }
         have ctx_rb(up, black_height(RbTree::Node(node, parent, color, RbTree::Empty, child)),
             rb_color(RbTree::Node(node, parent, color, RbTree::Empty, child))) == 1 by {
-            rewrite(black_height(RbTree::Node(node, parent, color, RbTree::Empty, child))
-                == black_height(RbTree::Node(node, parent, color, child, RbTree::Empty)));
-            rewrite(rb_color(RbTree::Node(node, parent, color, RbTree::Empty, child))
-                == rb_color(RbTree::Node(node, parent, color, child, RbTree::Empty))); assumption();
+            rewrite(black_height(RbTree::Node(node, parent, color, RbTree::Empty, child)), black_height(RbTree::Node(node, parent, color, child, RbTree::Empty)));
+            rewrite(rb_color(RbTree::Node(node, parent, color, RbTree::Empty, child)), rb_color(RbTree::Node(node, parent, color, child, RbTree::Empty))); close();
         }
-        apply(rb_erase_only_right_child(node, parent, color, child, up)); assumption();
+        apply(rb_erase_only_right_child(node, parent, color, child, up)); close();
     }
 }

@@ -20,9 +20,9 @@ int32 sign_before_execution(int32 x) {
 theorem int32_sign_split(x: int32) {
     ensures x <= 0 or x > 0 by {
         if x <= 0 {
-            simp();
+            close();
         } else {
-            simp();
+            close();
         }
     }
 }
@@ -32,11 +32,11 @@ verifying "sign_before_execution.c";
 
 int32 sign_after_execution(int32 x) {
     ensures result <= 0 or result > 0 by {
-        execute();
+        step_until(function.exit);
         if result <= 0 {
-            simp();
+            close();
         } else {
-            simp();
+            close();
         }
     }
 }
@@ -44,11 +44,11 @@ int32 sign_after_execution(int32 x) {
 int32 sign_before_execution(int32 x) {
     ensures result <= 0 or result > 0 by {
         if x <= 0 {
-            execute();
-            simp();
+            step_until(function.exit);
+            close();
         } else {
-            execute();
-            simp();
+            step_until(function.exit);
+            close();
         }
     }
 }

@@ -1,16 +1,22 @@
-//! Bounded planning for the checked signed-int32 arithmetic certificate.
+//! Bounded planning for ordinary signed-int32 arithmetic proofs.
 //!
 //! This module is deliberately a planner, not a validation oracle.  It reads
 //! only the goal and the exact premise slice supplied by its caller, chooses a
 //! finite local derivation, and leaves all semantic validation to the kernel
 //! certificate checker.
 
+use crate::kernel::OverflowOperation;
+use crate::kernel::binary_node;
+use crate::kernel::binary_term;
+use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
 use crate::kernel::proof::signed_arithmetic::{
-    SignedArithmeticAtom, SignedArithmeticCarrier, SignedArithmeticCertificate,
-    SignedArithmeticClaim, SignedArithmeticComparison, SignedArithmeticInterval,
-    SignedArithmeticNode, SignedArithmeticRelation, add_claim,
+    SignedArithmeticAtom, SignedArithmeticCarrier, SignedArithmeticClaim,
+    SignedArithmeticComparison, SignedArithmeticInterval, SignedArithmeticNode,
+    SignedArithmeticPlan, SignedArithmeticRelation, add_claim,
 };
-use crate::kernel::{Bitvector32Term, ConditionTerm, Proposition};
+use crate::kernel::{MachineBinaryOp as Op, MachineIntegerType, MachineOperandView as Word};
+use crate::kernel::{MachineCastSpelling, cast_term};
+use crate::kernel::{OldMachineTerm, Proposition, StoredConditionTerm};
 use num_bigint::BigInt;
 use num_traits::{One, ToPrimitive, Zero};
 use std::collections::{BTreeMap, HashMap};
@@ -21,20 +27,76 @@ const MAX_NODES: usize = 4096;
 const SIGNED_MIN: i64 = i32::MIN as i64;
 const SIGNED_MAX: i64 = i32::MAX as i64;
 
-pub(super) fn plan_signed_arithmetic_certificate(
+// Interval certificate nodes still carry explicit native source terms. Bound
+// their selected syntax before exporting once at this public-payload boundary;
+// the kernel reads incoming shared claims directly when checking the evidence.
+fn native_certificate_proposition(proposition: &Proposition) -> Option<Proposition> {
+    use crate::kernel::machine_integer::comparison;
+    let Proposition::ConditionIs(condition, truth) = proposition else {
+        return Some(proposition.clone());
+    };
+    // Integer comparisons already have their canonical fact spelling. Keep
+    // the written operands through the certificate size check.
+    let Some((operator, operands)) =
+        comparison::written_integer_comparison(condition.operand_view())
+    else {
+        return Some(crate::kernel::canonical_condition_fact(proposition));
+    };
+    let Some(view) = comparison::structural_comparison_from_integer_operands(
+        operator,
+        operands.each_ref(),
+        *truth,
+    ) else {
+        return Some(proposition.clone());
+    };
+    if !matches!(
+        view.format,
+        MachineIntegerType::Int32 | MachineIntegerType::UInt32
+    ) {
+        return Some(proposition.clone());
+    }
+    let mut pending = view
+        .operands
+        .iter()
+        .map(|operand| operand.operand_view())
+        .collect::<Vec<_>>();
+    let mut occurrences = 0;
+    while let Some(operand) = pending.pop() {
+        occurrences += 1;
+        charge_work(1)?;
+        if occurrences > MAX_NODES {
+            return None;
+        }
+        if let Some((_, _, operands)) = operand.binary() {
+            pending.extend(operands);
+        } else if let Some((_, _, operand)) = operand.unary() {
+            pending.push(operand);
+        } else if let Some((_, _, _, operand)) = operand.cast() {
+            pending.push(operand);
+        }
+    }
+    let (condition, truth) =
+        comparison::native_comparison_from_integer_operands(operator, operands.each_ref(), *truth)?
+            .canonical_condition()?;
+    Some(crate::kernel::canonical_condition_fact(
+        &Proposition::condition_is(condition, truth),
+    ))
+}
+
+pub(super) fn plan_signed_arithmetic(
     goal: &Proposition,
     premises: &[Proposition],
-) -> Option<SignedArithmeticCertificate> {
-    plan_signed_arithmetic_certificate_with_mode(goal, premises, false)
+) -> Option<SignedArithmeticPlan> {
+    plan_signed_arithmetic_with_mode(goal, premises, false)
 }
 
 /// Explicit `arithmetic() using` may request the extra checked weakening
 /// step without changing the certificates chosen by automatic proof search.
-pub(super) fn plan_signed_arithmetic_certificate_with_weakening(
+pub(super) fn plan_signed_arithmetic_with_weakening(
     goal: &Proposition,
     premises: &[Proposition],
-) -> Option<SignedArithmeticCertificate> {
-    plan_signed_arithmetic_certificate_with_mode(goal, premises, true)
+) -> Option<SignedArithmeticPlan> {
+    plan_signed_arithmetic_with_mode(goal, premises, true)
 }
 
 /// Plans once from the premises' own bounds, and only when that finds no
@@ -43,34 +105,37 @@ pub(super) fn plan_signed_arithmetic_certificate_with_weakening(
 /// range out of the first pass leaves every certificate the planner already
 /// found unchanged; the second pass runs only where the first failed, so a
 /// miss costs at most one more bounded plan.
-fn plan_signed_arithmetic_certificate_with_mode(
+fn plan_signed_arithmetic_with_mode(
     goal: &Proposition,
     premises: &[Proposition],
     allow_weakening: bool,
-) -> Option<SignedArithmeticCertificate> {
+) -> Option<SignedArithmeticPlan> {
     if premises.len() > MAX_SELECTED_PREMISES {
         return None;
     }
     // The kernel checks arithmetic atoms in canonical form. A population
     // count may still carry a raw memory read here, while another premise
     // names that same value by its registered load variable.
-    let goal = crate::kernel::canonical_condition_fact(goal);
-    signed_claim(&goal)?;
+    let goal = native_certificate_proposition(goal)?;
     let premises = premises
         .iter()
-        .map(crate::kernel::canonical_condition_fact)
-        .collect::<Vec<_>>();
-    plan_signed_arithmetic_certificate_in_pass(&goal, &premises, allow_weakening, false).or_else(
-        || plan_signed_arithmetic_certificate_in_pass(&goal, &premises, allow_weakening, true),
-    )
+        .map(native_certificate_proposition)
+        .collect::<Option<Vec<_>>>()?;
+    if is_unsigned_order_goal(&goal) {
+        return plan_unsigned_order_goal(&goal, &premises, false)
+            .or_else(|| plan_unsigned_order_goal(&goal, &premises, true));
+    }
+    signed_claim(&goal)?;
+    plan_signed_arithmetic_in_pass(&goal, &premises, allow_weakening, false)
+        .or_else(|| plan_signed_arithmetic_in_pass(&goal, &premises, allow_weakening, true))
 }
 
-fn plan_signed_arithmetic_certificate_in_pass(
+fn plan_signed_arithmetic_in_pass(
     goal: &Proposition,
     premises: &[Proposition],
     allow_weakening: bool,
     int32_range_fallback: bool,
-) -> Option<SignedArithmeticCertificate> {
+) -> Option<SignedArithmeticPlan> {
     if premises.len() > MAX_SELECTED_PREMISES {
         return None;
     }
@@ -141,7 +206,7 @@ fn plan_affine_with_checked_premises(
     expected: &SignedArithmeticClaim,
     allow_weakening: bool,
     int32_range_fallback: bool,
-) -> Option<SignedArithmeticCertificate> {
+) -> Option<SignedArithmeticPlan> {
     // Keep the original opaque claims while proving every operation's
     // definedness. No premise may justify its own decomposition circularly.
     let (left, right, _) = comparison_terms(goal)?;
@@ -257,7 +322,7 @@ fn plan_affine_from_selected_claims(
     expected: &SignedArithmeticClaim,
     allow_weakening: bool,
     int32_range_fallback: bool,
-) -> Option<SignedArithmeticCertificate> {
+) -> Option<SignedArithmeticPlan> {
     let mut planner = Planner::new(premises, claims, int32_range_fallback);
     let conclusion = planner.affine_claim_or_bounds(expected, allow_weakening)?;
     Some(certificate(planner.nodes, conclusion))
@@ -271,10 +336,26 @@ fn plan_affine_from_selected_claims(
 /// syntactic; the actual certificate remains the kernel's authority.
 pub(in crate::surface) fn signed_arithmetic_premise_supported(proposition: &Proposition) -> bool {
     signed_claim(proposition).is_some_and(|claim| charge_claim_comparison(&claim).is_some())
+        || unsigned_order(proposition).is_some_and(|(condition, order, _)| {
+            condition
+                .producer_view()
+                .comparison()
+                .is_some_and(|(_, _, operands)| {
+                    order
+                        .into_iter()
+                        .all(|index| SignedArithmeticAtom::from_operand(operands[index]).is_some())
+                })
+        })
 }
 
-fn certificate(nodes: Vec<SignedArithmeticNode>, conclusion: usize) -> SignedArithmeticCertificate {
-    SignedArithmeticCertificate { nodes, conclusion }
+/// Whether `goal` is a `uint32` order the signed planner reads through its
+/// operands' signed intervals ([`plan_unsigned_order_goal`]).
+pub(in crate::surface) fn is_unsigned_order_goal(goal: &Proposition) -> bool {
+    unsigned_order(goal).is_some()
+}
+
+fn certificate(nodes: Vec<SignedArithmeticNode>, conclusion: usize) -> SignedArithmeticPlan {
+    SignedArithmeticPlan { nodes, conclusion }
 }
 
 fn charge_work(units: usize) -> Option<()> {
@@ -282,87 +363,13 @@ fn charge_work(units: usize) -> Option<()> {
 }
 
 fn signed_claim(proposition: &Proposition) -> Option<SignedArithmeticClaim> {
-    let (condition, value) = match proposition {
-        Proposition::ConditionIs(condition, value) => (condition, *value),
-        Proposition::Not(body) => match body.as_ref() {
-            Proposition::ConditionIs(condition, value) => (condition, !*value),
-            _ => return None,
-        },
-        _ => return None,
-    };
-    let (relation, left, right, strict) = match (condition, value) {
-        (ConditionTerm::Bitvector32SignedLessThan(left, right), true) => {
-            (SignedArithmeticRelation::LessEqual, left, right, true)
-        }
-        (ConditionTerm::Bitvector32SignedLessEqual(left, right), true) => {
-            (SignedArithmeticRelation::LessEqual, left, right, false)
-        }
-        (ConditionTerm::Bitvector32SignedGreaterThan(left, right), true) => {
-            (SignedArithmeticRelation::LessEqual, right, left, true)
-        }
-        (ConditionTerm::Bitvector32SignedGreaterEqual(left, right), true) => {
-            (SignedArithmeticRelation::LessEqual, right, left, false)
-        }
-        (ConditionTerm::Bitvector32SignedLessThan(left, right), false) => {
-            (SignedArithmeticRelation::LessEqual, right, left, false)
-        }
-        (ConditionTerm::Bitvector32SignedLessEqual(left, right), false) => {
-            (SignedArithmeticRelation::LessEqual, right, left, true)
-        }
-        (ConditionTerm::Bitvector32SignedGreaterThan(left, right), false) => {
-            (SignedArithmeticRelation::LessEqual, left, right, false)
-        }
-        (ConditionTerm::Bitvector32SignedGreaterEqual(left, right), false) => {
-            (SignedArithmeticRelation::LessEqual, left, right, true)
-        }
-        (ConditionTerm::Bitvector32Equal(left, right), true) => {
-            let (terms, constant) = affine_difference(left, right)?;
-            return Some(SignedArithmeticClaim {
-                carrier: SignedArithmeticCarrier::SignedInt32,
-                relation: SignedArithmeticRelation::Equal,
-                terms,
-                constant,
-            });
-        }
-        (ConditionTerm::Bitvector32Equal(left, right), false) => {
-            let (terms, constant) = affine_difference(left, right)?;
-            return Some(SignedArithmeticClaim {
-                carrier: SignedArithmeticCarrier::SignedInt32,
-                relation: SignedArithmeticRelation::Disequal,
-                terms,
-                constant,
-            });
-        }
-        (ConditionTerm::Constant(constant), value) => {
-            return Some(SignedArithmeticClaim {
-                carrier: SignedArithmeticCarrier::SignedInt32,
-                relation: SignedArithmeticRelation::Equal,
-                terms: BTreeMap::new(),
-                constant: if *constant == value {
-                    BigInt::zero()
-                } else {
-                    BigInt::one()
-                },
-            });
-        }
-        _ => return None,
-    };
-    let (terms, mut constant) = affine_difference(left, right)?;
-    if strict {
-        constant += 1;
-    }
-    Some(SignedArithmeticClaim {
-        carrier: SignedArithmeticCarrier::SignedInt32,
-        relation,
-        terms,
-        constant,
-    })
+    crate::kernel::proof::signed_arithmetic::signed_arithmetic_claim(proposition)
 }
 
 pub(in crate::surface) fn decomposed_signed_claim(
     proposition: &Proposition,
 ) -> Option<SignedArithmeticClaim> {
-    let canonical = crate::kernel::canonical_condition_fact(proposition);
+    let canonical = native_certificate_proposition(proposition)?;
     let proposition = &canonical;
     let (condition, value) = match proposition {
         Proposition::ConditionIs(condition, value) => (condition, *value),
@@ -372,53 +379,14 @@ pub(in crate::surface) fn decomposed_signed_claim(
         },
         _ => return None,
     };
-    let (relation, left, right, strict) = match (condition, value) {
-        (ConditionTerm::Bitvector32SignedLessThan(left, right), true) => {
-            (SignedArithmeticRelation::LessEqual, left, right, true)
-        }
-        (ConditionTerm::Bitvector32SignedLessEqual(left, right), true) => {
-            (SignedArithmeticRelation::LessEqual, left, right, false)
-        }
-        (ConditionTerm::Bitvector32SignedGreaterThan(left, right), true) => {
-            (SignedArithmeticRelation::LessEqual, right, left, true)
-        }
-        (ConditionTerm::Bitvector32SignedGreaterEqual(left, right), true) => {
-            (SignedArithmeticRelation::LessEqual, right, left, false)
-        }
-        (ConditionTerm::Bitvector32SignedLessThan(left, right), false) => {
-            (SignedArithmeticRelation::LessEqual, right, left, false)
-        }
-        (ConditionTerm::Bitvector32SignedLessEqual(left, right), false) => {
-            (SignedArithmeticRelation::LessEqual, right, left, true)
-        }
-        (ConditionTerm::Bitvector32SignedGreaterThan(left, right), false) => {
-            (SignedArithmeticRelation::LessEqual, left, right, false)
-        }
-        (ConditionTerm::Bitvector32SignedGreaterEqual(left, right), false) => {
-            (SignedArithmeticRelation::LessEqual, left, right, true)
-        }
-        (ConditionTerm::Bitvector32Equal(left, right), true) => {
-            let (terms, constant) = decomposed_affine_difference(left, right)?;
-            return Some(SignedArithmeticClaim {
-                carrier: SignedArithmeticCarrier::SignedInt32,
-                relation: SignedArithmeticRelation::Equal,
-                terms,
-                constant,
-            });
-        }
-        (ConditionTerm::Bitvector32Equal(left, right), false) => {
-            let (terms, constant) = decomposed_affine_difference(left, right)?;
-            return Some(SignedArithmeticClaim {
-                carrier: SignedArithmeticCarrier::SignedInt32,
-                relation: SignedArithmeticRelation::Disequal,
-                terms,
-                constant,
-            });
-        }
-        _ => return None,
+    let (left, right, comparison) = signed_comparison_terms(condition, value)?;
+    let relation = match comparison {
+        Comparison::LessThan | Comparison::LessEqual => SignedArithmeticRelation::LessEqual,
+        Comparison::Equal => SignedArithmeticRelation::Equal,
+        Comparison::Disequal => SignedArithmeticRelation::Disequal,
     };
     let (terms, mut constant) = decomposed_affine_difference(left, right)?;
-    if strict {
+    if matches!(comparison, Comparison::LessThan) {
         constant += 1;
     }
     Some(SignedArithmeticClaim {
@@ -429,110 +397,70 @@ pub(in crate::surface) fn decomposed_signed_claim(
     })
 }
 
-fn affine_difference(
-    left: &Bitvector32Term,
-    right: &Bitvector32Term,
+fn decomposed_affine_difference(
+    left: &OldMachineTerm,
+    right: &OldMachineTerm,
 ) -> Option<(BTreeMap<SignedArithmeticAtom, BigInt>, BigInt)> {
     let mut terms: BTreeMap<SignedArithmeticAtom, BigInt> = BTreeMap::new();
     let mut constant = BigInt::zero();
-    let mut pending = vec![(left, BigInt::one()), (right, -BigInt::one())];
+    let mut pending = vec![
+        (Word::from(left), BigInt::one()),
+        (Word::from(right), -BigInt::one()),
+    ];
     while let Some((term, coefficient)) = pending.pop() {
         charge_work(coefficient.bits() as usize + 1)?;
-        if let Bitvector32Term::Constant(value) = term {
-            let value = BigInt::from(*value as i32);
+        if let Some(bits) = term.written_word32() {
+            let value = BigInt::from(bits as i32);
             charge_bigint_binary_work(&coefficient, &value)?;
             let product = &coefficient * &value;
             charge_bigint_binary_work(&constant, &product)?;
             constant += product;
-        } else {
-            let atom = SignedArithmeticAtom::from_term(term)?;
-            charge_map_update_work(terms.len(), &atom, &coefficient)?;
-            let previous = terms.get(&atom).cloned().unwrap_or_default();
-            charge_bigint_binary_work(&previous, &coefficient)?;
-            let updated = previous + coefficient;
-            if updated.is_zero() {
-                terms.remove(&atom);
-            } else {
-                terms.insert(atom, updated);
-            }
+            continue;
         }
-    }
-    Some((terms, constant))
-}
-
-fn decomposed_affine_difference(
-    left: &Bitvector32Term,
-    right: &Bitvector32Term,
-) -> Option<(BTreeMap<SignedArithmeticAtom, BigInt>, BigInt)> {
-    let mut terms: BTreeMap<SignedArithmeticAtom, BigInt> = BTreeMap::new();
-    let mut constant = BigInt::zero();
-    let mut pending = vec![(left, BigInt::one()), (right, -BigInt::one())];
-    while let Some((term, coefficient)) = pending.pop() {
-        charge_work(coefficient.bits() as usize + 1)?;
-        match term {
-            Bitvector32Term::Constant(value) => {
-                let value = BigInt::from(*value as i32);
-                charge_bigint_binary_work(&coefficient, &value)?;
-                let product = &coefficient * &value;
-                charge_bigint_binary_work(&constant, &product)?;
-                constant += product;
-            }
-            Bitvector32Term::Add(left, right) => {
-                pending.push((right, coefficient.clone()));
-                pending.push((left, coefficient));
-            }
-            Bitvector32Term::Subtract(left, right) => {
-                pending.push((right, -coefficient.clone()));
-                pending.push((left, coefficient));
-            }
-            // The kernel decomposes a conversion only through interval
-            // evidence that its operand is inside the destination range.
-            Bitvector32Term::MachineIntegerCast {
-                value,
-                source,
-                destination,
-            } if crate::kernel::proof::signed_arithmetic::narrowed_word_cast(
-                *source,
-                *destination,
-            ) =>
-            {
-                pending.push((value, coefficient));
-            }
-            Bitvector32Term::Multiply(left, right) => {
-                if let Some(value) = left.as_const() {
-                    let value = BigInt::from(value as i32);
-                    let scaled = coefficient.clone() * &value;
-                    charge_bigint_binary_work(&coefficient, &value)?;
-                    pending.push((right, scaled));
-                } else if let Some(value) = right.as_const() {
-                    let value = BigInt::from(value as i32);
-                    let scaled = coefficient.clone() * &value;
-                    charge_bigint_binary_work(&coefficient, &value)?;
-                    pending.push((left, scaled));
+        let mut nonlinear_product = false;
+        match term.binary() {
+            Some((MachineIntegerType::Int32, op @ (Op::Add | Op::Subtract), [a, b])) => {
+                let right_coefficient = if op == Op::Add {
+                    coefficient.clone()
                 } else {
-                    let atom = SignedArithmeticAtom::from_term(term)?;
-                    charge_map_update_work(terms.len(), &atom, &coefficient)?;
-                    let previous = terms.get(&atom).cloned().unwrap_or_default();
-                    let updated = previous + coefficient;
-                    if updated.is_zero() {
-                        terms.remove(&atom);
-                    } else {
-                        terms.insert(atom, updated);
-                    }
-                }
+                    -coefficient.clone()
+                };
+                pending.push((b, right_coefficient));
+                pending.push((a, coefficient));
+                continue;
             }
-            _ => {
-                let atom = SignedArithmeticAtom::from_term(term)?;
-                charge_map_update_work(terms.len(), &atom, &coefficient)?;
-                let previous = terms.get(&atom).cloned().unwrap_or_default();
-                charge_bigint_binary_work(&previous, &coefficient)?;
-                let updated = previous + coefficient;
-                if updated.is_zero() {
-                    terms.remove(&atom);
-                } else {
-                    terms.insert(atom, updated);
+            Some((MachineIntegerType::Int32, Op::Multiply, [a, b])) => {
+                let factor = a
+                    .word32_constant()
+                    .map(|n| (n, b))
+                    .or_else(|| b.word32_constant().map(|n| (n, a)));
+                if let Some((n, operand)) = factor {
+                    let value = BigInt::from(n as i32);
+                    charge_bigint_binary_work(&coefficient, &value)?;
+                    pending.push((operand, coefficient * value));
+                    continue;
                 }
+                nonlinear_product = true;
             }
+            _ => {}
+        }
+        if let Some((operand, _, _)) =
+            crate::kernel::proof::signed_arithmetic::widened_narrowed_operand(term)
+        {
+            pending.push((operand, coefficient));
+            continue;
+        }
+        let atom = SignedArithmeticAtom::from_operand(term)?;
+        charge_map_update_work(terms.len(), &atom, &coefficient)?;
+        let previous = terms.get(&atom).cloned().unwrap_or_default();
+        if !nonlinear_product {
+            charge_bigint_binary_work(&previous, &coefficient)?;
+        }
+        let updated = previous + coefficient;
+        if updated.is_zero() {
+            terms.remove(&atom);
+        } else {
+            terms.insert(atom, updated);
         }
     }
     Some((terms, constant))
@@ -550,7 +478,7 @@ fn is_trivial(claim: &SignedArithmeticClaim) -> bool {
 fn plan_affine_one_premise(
     claims: &[(usize, SignedArithmeticClaim)],
     expected: &SignedArithmeticClaim,
-) -> Option<SignedArithmeticCertificate> {
+) -> Option<SignedArithmeticPlan> {
     for (index, source) in claims {
         charge_work(1)?;
         charge_claim_comparison(source)?;
@@ -666,7 +594,7 @@ fn plan_machine_affine_goal(
     premises: &[Proposition],
     claims: &[(usize, SignedArithmeticClaim)],
     int32_range_fallback: bool,
-) -> Option<SignedArithmeticCertificate> {
+) -> Option<SignedArithmeticPlan> {
     let (left_operation, right_operation) = affine_operation_terms(goal)?;
     let expected = decomposed_signed_claim(goal)?;
     let mut planner = Planner::new(premises, claims, int32_range_fallback);
@@ -728,14 +656,16 @@ fn affine_conclusion(
 
 fn affine_operation_terms(
     proposition: &Proposition,
-) -> Option<(Option<&Bitvector32Term>, Option<&Bitvector32Term>)> {
+) -> Option<(Option<&OldMachineTerm>, Option<&OldMachineTerm>)> {
     let (left, right, _) = comparison_terms(proposition)?;
-    let is_affine_operation = |term: &Bitvector32Term| {
+    let is_affine_operation = |term: &OldMachineTerm| {
         matches!(
-            term,
-            Bitvector32Term::Add(_, _)
-                | Bitvector32Term::Subtract(_, _)
-                | Bitvector32Term::Multiply(_, _)
+            Word::from(term).binary(),
+            Some((
+                MachineIntegerType::Int32,
+                Op::Add | Op::Subtract | Op::Multiply,
+                _
+            ))
         ) || is_narrowed_word_cast(term)
     };
     let left_operation = is_affine_operation(left).then_some(left);
@@ -745,62 +675,35 @@ fn affine_operation_terms(
 }
 
 /// A goal side the affine planner may combine premises over as one opaque
-/// atom: a term with no machine operation, or the sign-bit flip
-/// `v ^ 2^31` of one. The flip is how a 32-bit unsigned order is spelled
-/// (`ConditionTerm::unsigned_less_than` states `x <u n` as
-/// `(x ^ 2^31) <s (n ^ 2^31)`), and it is total: no operand makes it
-/// undefined. So an unsigned chain `x <u n`, `n <=u 4` sums over the flipped
-/// atoms exactly as the signed chain over `x` and `n` sums over theirs. A
-/// flipped atom is a different atom from its operand, so an unsigned bound
-/// never composes with a signed one on the same variable.
-fn is_affine_planning_atom(term: &Bitvector32Term) -> bool {
-    if let Bitvector32Term::BitwiseXor(left, right) = term {
-        let operand = match (left.as_ref(), right.as_ref()) {
-            (Bitvector32Term::Constant(0x8000_0000), operand)
-            | (operand, Bitvector32Term::Constant(0x8000_0000)) => operand,
-            _ => return false,
-        };
-        return !contains_machine_operation(operand);
-    }
+/// atom: a term with no machine operation.
+fn is_affine_planning_atom(term: &OldMachineTerm) -> bool {
     !contains_machine_operation(term)
 }
 
-fn contains_machine_operation(root: &Bitvector32Term) -> bool {
-    let mut pending = vec![root];
+fn contains_machine_operation(root: &OldMachineTerm) -> bool {
+    let mut pending = vec![Word::from(root)];
     while let Some(term) = pending.pop() {
-        match term {
-            Bitvector32Term::Add(_, _)
-            | Bitvector32Term::Subtract(_, _)
-            | Bitvector32Term::Multiply(_, _)
-            | Bitvector32Term::Divide(_, _)
-            | Bitvector32Term::Remainder(_, _)
-            | Bitvector32Term::ShiftLeft(_, _)
-            | Bitvector32Term::ArithmeticShiftRight(_, _)
-            | Bitvector32Term::LogicalShiftRight(_, _)
-            | Bitvector32Term::BitwiseAnd(_, _)
-            | Bitvector32Term::BitwiseOr(_, _)
-            | Bitvector32Term::BitwiseXor(_, _) => {
-                return true;
-            }
-            Bitvector32Term::BitwiseNot(_) => return true,
-            term if is_narrowed_word_cast(term) => return true,
-            Bitvector32Term::PureFunctionApplication { arguments, .. } => {
-                pending.extend(arguments.iter());
-            }
-            _ => {}
+        if matches!(
+            term.binary(),
+            Some(
+                (MachineIntegerType::Int32, _, _) | (MachineIntegerType::UInt32, Op::ShiftRight, _)
+            )
+        ) || matches!(term.unary(), Some((MachineIntegerType::Int32, _, _)))
+            || crate::kernel::proof::signed_arithmetic::widened_narrowed_operand(term).is_some()
+        {
+            return true;
+        }
+        if let Some((_, args)) = term.word_call() {
+            pending.extend(args.iter());
         }
     }
     false
 }
 
-/// A C conversion the checked `IntervalNarrowedCast` node can relate to its
-/// operand.
-fn is_narrowed_word_cast(term: &Bitvector32Term) -> bool {
-    matches!(
-        term,
-        Bitvector32Term::MachineIntegerCast { source, destination, .. }
-            if crate::kernel::proof::signed_arithmetic::narrowed_word_cast(*source, *destination)
-    )
+/// The 32-bit reading of a C conversion the checked `IntervalNarrowedCast`
+/// node can relate to its operand: its `int32` widening.
+fn is_narrowed_word_cast(term: &OldMachineTerm) -> bool {
+    crate::kernel::proof::signed_arithmetic::widened_narrowed_cast(term).is_some()
 }
 
 fn scale_factor(source: &SignedArithmeticClaim, target: &SignedArithmeticClaim) -> Option<BigInt> {
@@ -1002,40 +905,49 @@ fn equality_direction(source: &SignedArithmeticClaim, reverse: bool) -> SignedAr
     }
 }
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-struct DefinednessKey {
-    operator: u8,
-    left: u64,
-    right: u64,
-}
+type DefinednessIndex = HashMap<OverflowOperation, HashMap<[SignedArithmeticAtom; 2], usize>>;
 
-fn definedness_parts_from_term(
-    term: &Bitvector32Term,
-) -> Option<(u8, &Bitvector32Term, &Bitvector32Term)> {
-    Some(match term {
-        Bitvector32Term::Add(left, right) => (0, left, right),
-        Bitvector32Term::Subtract(left, right) => (1, left, right),
-        Bitvector32Term::Multiply(left, right) => (2, left, right),
-        Bitvector32Term::ShiftLeft(left, right) => (3, left, right),
-        Bitvector32Term::Remainder(left, right) => (4, left, right),
-        _ => return None,
-    })
-}
-
-fn definedness_parts_from_proposition(
-    proposition: &Proposition,
-) -> Option<(u8, &Bitvector32Term, &Bitvector32Term)> {
-    let Proposition::ConditionIs(condition, false) = proposition else {
+fn defined_operation(term: &OldMachineTerm) -> Option<(OverflowOperation, [Word<'_>; 2])> {
+    let (MachineIntegerType::Int32, op, args) = Word::from(term).binary()? else {
         return None;
     };
-    Some(match condition {
-        ConditionTerm::Bitvector32SignedAddOverflows(left, right) => (0, left, right),
-        ConditionTerm::Bitvector32SignedSubtractOverflows(left, right) => (1, left, right),
-        ConditionTerm::Bitvector32SignedMultiplyOverflows(left, right) => (2, left, right),
-        ConditionTerm::Bitvector32SignedShiftLeftOverflows(left, right) => (3, left, right),
-        ConditionTerm::Bitvector32SignedDivideOverflows(left, right) => (4, left, right),
+    let operation = match op {
+        Op::Add => OverflowOperation::Add,
+        Op::Subtract => OverflowOperation::Subtract,
+        Op::Multiply => OverflowOperation::Multiply,
+        Op::ShiftLeft => OverflowOperation::ShiftLeft,
+        Op::Remainder => OverflowOperation::Divide,
         _ => return None,
-    })
+    };
+    Some((operation, args))
+}
+
+fn defined_premise(
+    proposition: &Proposition,
+) -> Option<(OverflowOperation, [SignedArithmeticAtom; 2])> {
+    let ordinary =
+        crate::kernel::machine_integer::definedness::ordinary_arithmetic_guard_view(proposition);
+    let (format, operation, [left, right]) = if let Some(query) = &ordinary {
+        (
+            query.format,
+            query.operation_kind(),
+            query.operands.each_ref().map(|side| side.operand_view()),
+        )
+    } else if let Proposition::ConditionIs(condition, false) = proposition {
+        condition.producer_view().overflow()?
+    } else {
+        return None;
+    };
+    if format != MachineIntegerType::Int32 {
+        return None;
+    }
+    Some((
+        operation,
+        [
+            SignedArithmeticAtom::from_operand(left)?,
+            SignedArithmeticAtom::from_operand(right)?,
+        ],
+    ))
 }
 
 #[derive(Clone, Copy)]
@@ -1062,6 +974,40 @@ enum BoundSide {
     Upper,
 }
 
+/// The one bound an operand of `x ± c` needs for the operation to stay in
+/// int32: `x <= INT32_MAX - c` when the constant raises it, `x >= INT32_MIN
+/// - c` when it lowers it.
+#[derive(Clone, Copy)]
+enum NeededBound {
+    Upper(i64),
+    Lower(i64),
+}
+
+/// The atom operand of an int32 `x + c`, `c + x` or `x - c` and the bound it
+/// needs, read from the operation's shape alone. A zero constant, a compound
+/// operand or any other shape has none.
+fn needed_operand_bound(term: &OldMachineTerm) -> Option<(&OldMachineTerm, NeededBound)> {
+    let is_atom = |operand: &OldMachineTerm| {
+        operand.as_const().is_none()
+            && Word::from(operand).binary().is_none()
+            && crate::kernel::proof::signed_arithmetic::widened_narrowed_cast(operand).is_none()
+            && SignedArithmeticAtom::from_term(operand).is_some()
+    };
+    let constant =
+        |operand: &OldMachineTerm| operand.as_const().map(|value| i64::from(value as i32));
+    let (operand, shift) = match term {
+        binary_term!(Int32, Add, left, right) if is_atom(left) => (left, constant(right)?),
+        binary_term!(Int32, Add, left, right) if is_atom(right) => (right, constant(left)?),
+        binary_term!(Int32, Subtract, left, right) if is_atom(left) => (left, -constant(right)?),
+        _ => return None,
+    };
+    match shift.cmp(&0) {
+        std::cmp::Ordering::Greater => Some((operand, NeededBound::Upper(SIGNED_MAX - shift))),
+        std::cmp::Ordering::Less => Some((operand, NeededBound::Lower(SIGNED_MIN - shift))),
+        std::cmp::Ordering::Equal => None,
+    }
+}
+
 #[derive(Default)]
 struct BoundCandidates {
     lower: Option<BoundCandidate>,
@@ -1074,10 +1020,8 @@ struct Planner<'a> {
     nodes: Vec<SignedArithmeticNode>,
     intervals: Vec<Option<SignedArithmeticInterval>>,
     interval_cache: HashMap<SignedArithmeticAtom, usize>,
-    defined_cache: HashMap<DefinednessKey, Option<usize>>,
-    definedness_index: Option<HashMap<DefinednessKey, Vec<usize>>>,
+    definedness_index: Option<DefinednessIndex>,
     bound_index: Option<HashMap<SignedArithmeticAtom, BoundCandidates>>,
-    term_hash_cache: HashMap<usize, u64>,
     premise_cache: HashMap<usize, usize>,
     /// The atoms whose bounds `derived_bound` is deriving, outermost first:
     /// a bound reached through another derived bound never revisits one.
@@ -1100,10 +1044,8 @@ impl<'a> Planner<'a> {
             nodes: Vec::new(),
             intervals: Vec::new(),
             interval_cache: HashMap::new(),
-            defined_cache: HashMap::new(),
             definedness_index: None,
             bound_index: None,
-            term_hash_cache: HashMap::new(),
             premise_cache: HashMap::new(),
             deriving: Vec::new(),
         }
@@ -1690,29 +1632,15 @@ impl<'a> Planner<'a> {
         Some(None)
     }
 
-    fn defined(&mut self, term: &Bitvector32Term) -> Option<usize> {
-        let cache_key = self.definedness_key_from_term(term)?;
-        if let Some(index) = self.defined_cache.get(&cache_key) {
-            return index.and_then(|index| {
-                self.push(SignedArithmeticNode::DefinedPremise {
-                    index,
-                    carrier: SignedArithmeticCarrier::SignedInt32,
-                    term: term.clone(),
-                })
-            });
-        }
+    fn defined(&mut self, term: &OldMachineTerm) -> Option<usize> {
+        let (operation, [left, right]) = defined_operation(term)?;
         self.ensure_definedness_index()?;
-        let index = self
-            .definedness_index
-            .as_ref()?
-            .get(&cache_key)
-            .and_then(|candidates| {
-                candidates.iter().copied().find(|candidate| {
-                    charge_work(1).is_some() && exact_definedness(&self.premises[*candidate], term)
-                })
-            });
-        self.defined_cache.insert(cache_key, index);
-        let index = index?;
+        let candidates = self.definedness_index.as_ref()?.get(&operation)?;
+        let operands = [
+            SignedArithmeticAtom::from_operand(left)?,
+            SignedArithmeticAtom::from_operand(right)?,
+        ];
+        let index = *candidates.get(&operands)?;
         self.push(SignedArithmeticNode::DefinedPremise {
             index,
             carrier: SignedArithmeticCarrier::SignedInt32,
@@ -1720,127 +1648,20 @@ impl<'a> Planner<'a> {
         })
     }
 
-    fn definedness_key_from_term(&mut self, term: &Bitvector32Term) -> Option<DefinednessKey> {
-        let (operator, left, right) = definedness_parts_from_term(term)?;
-        Some(DefinednessKey {
-            operator,
-            left: self.term_hash(left)?,
-            right: self.term_hash(right)?,
-        })
-    }
-
-    fn term_hash(&mut self, root: &Bitvector32Term) -> Option<u64> {
-        let root_key = root as *const Bitvector32Term as usize;
-        if let Some(hash) = self.term_hash_cache.get(&root_key) {
-            return Some(*hash);
-        }
-        enum Task<'a> {
-            Visit(&'a Bitvector32Term),
-            Finish(&'a Bitvector32Term),
-        }
-        let mut tasks = vec![Task::Visit(root)];
-        while let Some(task) = tasks.pop() {
-            charge_work(1)?;
-            match task {
-                Task::Visit(term) => {
-                    let key = term as *const Bitvector32Term as usize;
-                    if self.term_hash_cache.contains_key(&key) {
-                        continue;
-                    }
-                    match term {
-                        Bitvector32Term::Constant(_)
-                        | Bitvector32Term::Int64Constant(_)
-                        | Bitvector32Term::UInt64Constant(_)
-                        | Bitvector32Term::Variable(_) => {
-                            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                            std::mem::discriminant(term).hash(&mut hasher);
-                            term.hash(&mut hasher);
-                            self.term_hash_cache.insert(key, hasher.finish());
-                        }
-                        Bitvector32Term::PureFunctionApplication { arguments, .. } => {
-                            tasks.push(Task::Finish(term));
-                            tasks.extend(arguments.iter().rev().map(Task::Visit));
-                        }
-                        crate::kernel::binary_bitvector32_term!(left, right) => {
-                            tasks.push(Task::Finish(term));
-                            tasks.push(Task::Visit(right));
-                            tasks.push(Task::Visit(left));
-                        }
-                        Bitvector32Term::BitwiseNot(operand)
-                        | Bitvector32Term::Int64From32(operand)
-                        | Bitvector32Term::UInt64From32(operand)
-                        | Bitvector32Term::UInt32From64(operand)
-                        | Bitvector32Term::Int64FromUInt32(operand)
-                        | Bitvector32Term::UInt64FromInt32(operand)
-                        | Bitvector32Term::UInt64FromInt64(operand) => {
-                            tasks.push(Task::Finish(term));
-                            tasks.push(Task::Visit(operand));
-                        }
-                        _ => return None,
-                    }
-                }
-                Task::Finish(term) => {
-                    let key = term as *const Bitvector32Term as usize;
-                    if self.term_hash_cache.contains_key(&key) {
-                        continue;
-                    }
-                    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                    std::mem::discriminant(term).hash(&mut hasher);
-                    match term {
-                        Bitvector32Term::PureFunctionApplication { name, arguments } => {
-                            name.hash(&mut hasher);
-                            arguments.len().hash(&mut hasher);
-                            for argument in arguments {
-                                self.term_hash_cache
-                                    .get(&(argument as *const Bitvector32Term as usize))?
-                                    .hash(&mut hasher);
-                            }
-                        }
-                        crate::kernel::binary_bitvector32_term!(left, right) => {
-                            self.term_hash_cache
-                                .get(&(left.as_ref() as *const Bitvector32Term as usize))?
-                                .hash(&mut hasher);
-                            self.term_hash_cache
-                                .get(&(right.as_ref() as *const Bitvector32Term as usize))?
-                                .hash(&mut hasher);
-                        }
-                        Bitvector32Term::BitwiseNot(operand)
-                        | Bitvector32Term::Int64From32(operand)
-                        | Bitvector32Term::UInt64From32(operand)
-                        | Bitvector32Term::UInt32From64(operand)
-                        | Bitvector32Term::Int64FromUInt32(operand)
-                        | Bitvector32Term::UInt64FromInt32(operand)
-                        | Bitvector32Term::UInt64FromInt64(operand) => {
-                            self.term_hash_cache
-                                .get(&(operand.as_ref() as *const Bitvector32Term as usize))?
-                                .hash(&mut hasher);
-                        }
-                        _ => return None,
-                    }
-                    self.term_hash_cache.insert(key, hasher.finish());
-                }
-            }
-        }
-        self.term_hash_cache.get(&root_key).copied()
-    }
-
     fn ensure_definedness_index(&mut self) -> Option<()> {
         if self.definedness_index.is_some() {
             return Some(());
         }
-        let mut index: HashMap<DefinednessKey, Vec<usize>> = HashMap::new();
-        for (candidate, proposition) in self.premises.iter().enumerate() {
+        let mut index = DefinednessIndex::new();
+        for (position, premise) in self.premises.iter().enumerate() {
             charge_work(1)?;
-            let Some((operator, left, right)) = definedness_parts_from_proposition(proposition)
-            else {
-                continue;
-            };
-            let key = DefinednessKey {
-                operator,
-                left: self.term_hash(left)?,
-                right: self.term_hash(right)?,
-            };
-            index.entry(key).or_default().push(candidate);
+            if let Some((operation, operands)) = defined_premise(premise) {
+                index
+                    .entry(operation)
+                    .or_default()
+                    .entry(operands)
+                    .or_insert(position);
+            }
         }
         self.definedness_index = Some(index);
         Some(())
@@ -1905,7 +1726,7 @@ impl<'a> Planner<'a> {
         Some(())
     }
 
-    fn interval_atom(&mut self, term: &Bitvector32Term) -> Option<usize> {
+    fn interval_atom(&mut self, term: &OldMachineTerm) -> Option<usize> {
         let cache_key = SignedArithmeticAtom::from_term(term)?;
         if let Some(index) = self.interval_cache.get(&cache_key) {
             return Some(*index);
@@ -2040,6 +1861,160 @@ impl<'a> Planner<'a> {
         }
         self.interval_cache.insert(cache_key, lower_node_index);
         Some(lower_node_index)
+    }
+
+    /// The interval of an atom operand that needs only `need`: a premise
+    /// bound meeting it, or one premise linking the atom to another atom
+    /// whose own premise bound or int32 range meets it. The other side is the
+    /// atom's int32 range. Where neither meets the need, the atom's ordinary
+    /// interval ([`Self::interval_atom`]). The choice reads the bound index
+    /// and one scan of the premises; nothing is built and discarded.
+    fn interval_atom_meeting(&mut self, term: &OldMachineTerm, need: NeededBound) -> Option<usize> {
+        if !Self::is_safe_interval_atom(term) {
+            return self.interval_atom(term);
+        }
+        let atom = SignedArithmeticAtom::from_term(term)?;
+        self.ensure_bound_index()?;
+        let (side, threshold) = match need {
+            NeededBound::Upper(threshold) => (BoundSide::Upper, threshold),
+            NeededBound::Lower(threshold) => (BoundSide::Lower, threshold),
+        };
+        let meets = |bound: i64| match side {
+            BoundSide::Upper => bound <= threshold,
+            BoundSide::Lower => bound >= threshold,
+        };
+        let direct = self
+            .bound_index
+            .as_ref()?
+            .get(&atom)
+            .and_then(|candidates| match side {
+                BoundSide::Lower => candidates.lower,
+                BoundSide::Upper => candidates.upper,
+            })
+            .filter(|candidate| meets(candidate.bound));
+        let bound = match direct {
+            Some(candidate) => Some((self.bound_source(candidate)?.0, candidate.bound)),
+            None => self.one_link_bound(&atom, side, &meets)?,
+        };
+        let Some((source, bound)) = bound else {
+            return self.interval_atom(term);
+        };
+        let (lower, upper) = match side {
+            BoundSide::Upper => (SIGNED_MIN, bound),
+            BoundSide::Lower => (bound, SIGNED_MAX),
+        };
+        self.push_interval(
+            SignedArithmeticNode::IntervalFromAffine {
+                source,
+                term: term.clone(),
+                lower,
+                upper,
+            },
+            SignedArithmeticInterval {
+                carrier: SignedArithmeticCarrier::SignedInt32,
+                lower,
+                upper,
+            },
+        )
+    }
+
+    /// The first premise, in written order, relating `atom` to one other
+    /// atom such that the other atom's premise bound, or else its int32
+    /// range, gives `atom` a bound on `side` that `meets` accepts: `i < n`
+    /// with `n`'s range gives `i <= INT32_MAX - 1`. Unlike
+    /// [`Self::derived_bound`] it stops at the first sufficient bound
+    /// rather than the tightest, and never chains through a third atom, so
+    /// a chain of premises costs one link.
+    fn one_link_bound(
+        &mut self,
+        atom: &SignedArithmeticAtom,
+        side: BoundSide,
+        meets: &dyn Fn(i64) -> bool,
+    ) -> Option<Option<(usize, i64)>> {
+        let (own, other_coefficient, other_side) = match side {
+            BoundSide::Upper => (BigInt::one(), BigInt::from(-1), BoundSide::Upper),
+            BoundSide::Lower => (BigInt::from(-1), BigInt::one(), BoundSide::Lower),
+        };
+        for (position, (_, claim)) in self.claims.iter().enumerate() {
+            charge_work(1)?;
+            if claim.terms.len() != 2 || claim.terms.get(atom) != Some(&own) {
+                continue;
+            }
+            if claim.relation != SignedArithmeticRelation::LessEqual {
+                continue;
+            }
+            let Some((other, coefficient)) = claim.terms.iter().find(|(key, _)| *key != atom)
+            else {
+                continue;
+            };
+            if coefficient != &other_coefficient {
+                continue;
+            }
+            let premise_bound = self
+                .bound_index
+                .as_ref()?
+                .get(other)
+                .and_then(|candidates| match other_side {
+                    BoundSide::Lower => candidates.lower,
+                    BoundSide::Upper => candidates.upper,
+                });
+            let other_claim = match premise_bound {
+                Some(candidate) => {
+                    let (_, claim) = self.claims.get(candidate.position)?;
+                    Some((
+                        OtherBound::Premise(candidate),
+                        match candidate.equality {
+                            Some(reverse) => equality_direction(claim, reverse),
+                            None => claim.clone(),
+                        },
+                    ))
+                }
+                None => crate::kernel::proof::signed_arithmetic::int32_range_bound(
+                    other.clone(),
+                    matches!(other_side, BoundSide::Upper),
+                )
+                .map(|range| (OtherBound::Range, range)),
+            };
+            let Some((other_bound, other_claim)) = other_claim else {
+                continue;
+            };
+            let Some(sum) = add_claim(claim, &other_claim) else {
+                continue;
+            };
+            if sum.terms.len() != 1 || sum.terms.get(atom) != Some(&own) {
+                continue;
+            }
+            let Some(bound) = (match side {
+                BoundSide::Lower => sum.constant.to_i64().map(|value| value.max(SIGNED_MIN)),
+                BoundSide::Upper => (-&sum.constant).to_i64().map(|value| value.min(SIGNED_MAX)),
+            }) else {
+                continue;
+            };
+            if !meets(bound) {
+                continue;
+            }
+            let left = self
+                .bound_source(BoundCandidate {
+                    position,
+                    bound: 0,
+                    equality: None,
+                })?
+                .0;
+            let right = match other_bound {
+                OtherBound::Premise(candidate) => self.bound_source(candidate)?.0,
+                OtherBound::Range => self.push(SignedArithmeticNode::Int32Range {
+                    result: other_claim.clone(),
+                })?,
+                OtherBound::Derived(node) => node,
+            };
+            let node = self.push(SignedArithmeticNode::Add {
+                left,
+                right,
+                result: sum,
+            })?;
+            return Some(Some((node, bound)));
+        }
+        Some(None)
     }
 
     /// A bound on `atom` that the premises state through one other atom: a
@@ -2234,38 +2209,48 @@ impl<'a> Planner<'a> {
         )
     }
 
-    fn is_safe_interval_atom(term: &Bitvector32Term) -> bool {
+    fn is_safe_interval_atom(term: &OldMachineTerm) -> bool {
         let mut pending = vec![term];
         while let Some(term) = pending.pop() {
             match term {
-                Bitvector32Term::Variable(_) | Bitvector32Term::Constant(_) => {}
-                Bitvector32Term::UInt32From64(_)
+                literal_word if let Some(_) = literal_word.written_word32_bits() => {}
+                OldMachineTerm::RetainedVariable(_) => {}
+                OldMachineTerm::MemoryLoad(..)
                     if SignedArithmeticAtom::from_term(term).is_some() => {}
-                Bitvector32Term::PureFunctionApplication { arguments, .. } => {
+                cast_term!(UInt32From64, _) if SignedArithmeticAtom::from_term(term).is_some() => {}
+                OldMachineTerm::PureFunctionApplication { arguments, .. } => {
                     pending.extend(arguments.iter());
                 }
+                // The `int32` widening of an 8- or 16-bit value, an opaque
+                // value as the checker reads it (`is_opaque_root`).
+                OldMachineTerm::Cast {
+                    spelling: MachineCastSpelling::Generic,
+                    value,
+                    from: source,
+                    to: crate::kernel::MachineIntegerType::Int32,
+                } if source.format().bits() < 32 => pending.push(value),
                 _ => return false,
             }
         }
         true
     }
 
-    fn build_interval(&mut self, root: &Bitvector32Term) -> Option<usize> {
+    fn build_interval(&mut self, root: &OldMachineTerm) -> Option<usize> {
         self.build_interval_with_direct(root, true)
     }
 
-    fn build_interval_for_affine(&mut self, root: &Bitvector32Term) -> Option<usize> {
+    fn build_interval_for_affine(&mut self, root: &OldMachineTerm) -> Option<usize> {
         self.build_interval_with_direct(root, false)
     }
 
     fn build_interval_with_direct(
         &mut self,
-        root: &Bitvector32Term,
+        root: &OldMachineTerm,
         allow_direct: bool,
     ) -> Option<usize> {
         enum Task<'a> {
-            Visit(&'a Bitvector32Term, bool),
-            Build(&'a Bitvector32Term),
+            Visit(&'a OldMachineTerm, bool),
+            Build(&'a OldMachineTerm),
         }
         let mut tasks = vec![Task::Visit(root, allow_direct)];
         let mut results = Vec::new();
@@ -2273,10 +2258,31 @@ impl<'a> Planner<'a> {
             charge_work(1)?;
             match task {
                 Task::Visit(term, allow_direct) => match term {
-                    Bitvector32Term::Constant(_) => results.push(self.interval_atom(term)?),
-                    Bitvector32Term::Add(left, right)
-                    | Bitvector32Term::Subtract(left, right)
-                    | Bitvector32Term::Multiply(left, right) => {
+                    literal_word if let Some(_) = literal_word.written_word32_bits() => {
+                        results.push(self.interval_atom(term)?)
+                    }
+                    binary_term!(Int32, Add, left, right)
+                    | binary_term!(Int32, Subtract, left, right)
+                        if !allow_direct
+                            && let Some((operand, need)) = needed_operand_bound(term) =>
+                    {
+                        // Affine evidence only shows the operation defined.
+                        // Its atom operand needs one bound, the one the
+                        // constant pushes toward the int32 edge, and the
+                        // atom's other side is its int32 range.
+                        let atom_index = self.interval_atom_meeting(operand, need)?;
+                        let [left_index, right_index] = if std::ptr::eq(operand, &**left) {
+                            [atom_index, self.interval_atom(right)?]
+                        } else {
+                            [self.interval_atom(left)?, atom_index]
+                        };
+                        results.push(left_index);
+                        results.push(right_index);
+                        tasks.push(Task::Build(term));
+                    }
+                    binary_term!(Int32, Add, left, right)
+                    | binary_term!(Int32, Subtract, left, right)
+                    | binary_term!(Int32, Multiply, left, right) => {
                         if allow_direct && let Some(index) = self.interval_atom(term) {
                             results.push(index);
                             continue;
@@ -2289,21 +2295,15 @@ impl<'a> Planner<'a> {
                         tasks.push(Task::Visit(right, allow_direct));
                         tasks.push(Task::Visit(left, allow_direct));
                     }
-                    Bitvector32Term::Remainder(operand, divisor)
-                    | Bitvector32Term::ShiftLeft(operand, divisor)
-                    | Bitvector32Term::ArithmeticShiftRight(operand, divisor) => {
+                    binary_term!(Int32, Remainder, operand, divisor)
+                    | binary_term!(Int32, ShiftLeft, operand, divisor)
+                    | binary_term!(Int32, ShiftRight, operand, divisor) => {
                         divisor.as_const()?;
                         tasks.push(Task::Build(term));
                         tasks.push(Task::Visit(operand, allow_direct));
                     }
-                    Bitvector32Term::MachineIntegerCast {
-                        value,
-                        source,
-                        destination,
-                    } if crate::kernel::proof::signed_arithmetic::narrowed_word_cast(
-                        *source,
-                        *destination,
-                    ) =>
+                    term if let Some((value, _, _)) =
+                        crate::kernel::proof::signed_arithmetic::widened_narrowed_cast(term) =>
                     {
                         if allow_direct && let Some(index) = self.interval_atom(term) {
                             results.push(index);
@@ -2312,8 +2312,8 @@ impl<'a> Planner<'a> {
                         tasks.push(Task::Build(term));
                         tasks.push(Task::Visit(value, allow_direct));
                     }
-                    Bitvector32Term::BitwiseAnd(left, right)
-                    | Bitvector32Term::BitwiseXor(left, right) => {
+                    binary_term!(Int32, BitwiseAnd, left, right)
+                    | binary_term!(Int32, BitwiseXor, left, right) => {
                         let (operand, _) = if right.as_const().is_some() {
                             (left, right)
                         } else if left.as_const().is_some() {
@@ -2329,9 +2329,11 @@ impl<'a> Planner<'a> {
                 Task::Build(term) => {
                     let operand = results.pop()?;
                     let (left, right) = match term {
-                        Bitvector32Term::Add(_, _)
-                        | Bitvector32Term::Subtract(_, _)
-                        | Bitvector32Term::Multiply(_, _) => (Some(results.pop()?), Some(operand)),
+                        binary_term!(Int32, Add, _, _)
+                        | binary_term!(Int32, Subtract, _, _)
+                        | binary_term!(Int32, Multiply, _, _) => {
+                            (Some(results.pop()?), Some(operand))
+                        }
                         _ => (None, Some(operand)),
                     };
                     let result = self.build_operation(term, left, right)?;
@@ -2353,11 +2355,7 @@ impl<'a> Planner<'a> {
     /// one-sided interval is what refuses it, so the extra work is one build
     /// of this operation's operands, and certificates that did not need it
     /// keep their single direct root.
-    fn tighten_one_sided_direct_interval(
-        &mut self,
-        term: &Bitvector32Term,
-        direct: usize,
-    ) -> usize {
+    fn tighten_one_sided_direct_interval(&mut self, term: &OldMachineTerm, direct: usize) -> usize {
         let Some(direct_interval) = self.interval_at(direct) else {
             return direct;
         };
@@ -2365,9 +2363,9 @@ impl<'a> Planner<'a> {
             return direct;
         }
         let (left, right) = match term {
-            Bitvector32Term::Add(left, right)
-            | Bitvector32Term::Subtract(left, right)
-            | Bitvector32Term::Multiply(left, right) => (left, right),
+            binary_term!(Int32, Add, left, right)
+            | binary_term!(Int32, Subtract, left, right)
+            | binary_term!(Int32, Multiply, left, right) => (left, right),
             _ => return direct,
         };
         let Some(structural) = (|| {
@@ -2414,7 +2412,7 @@ impl<'a> Planner<'a> {
 
     fn build_operation(
         &mut self,
-        term: &Bitvector32Term,
+        term: &OldMachineTerm,
         left_index: Option<usize>,
         right_index: Option<usize>,
     ) -> Option<usize> {
@@ -2422,16 +2420,14 @@ impl<'a> Planner<'a> {
             // A conversion whose operand stays inside the destination range
             // is that operand (`narrowed_cast_identity`); outside it the
             // planner has no evidence to offer.
-            Bitvector32Term::MachineIntegerCast {
-                source,
-                destination,
-                ..
-            } => {
+            term if let Some((_, source, destination)) =
+                crate::kernel::proof::signed_arithmetic::widened_narrowed_cast(term) =>
+            {
                 let operand = right_index?;
                 let interval = self.interval_at(operand)?;
                 let (lo, hi) = destination.format().bounds();
                 let (lo, hi) = (i64::try_from(lo).ok()?, i64::try_from(hi).ok()?);
-                let floor = if *source == crate::kernel::MachineIntegerType::UInt32 {
+                let floor = if source == crate::kernel::MachineIntegerType::UInt32 {
                     lo.max(0)
                 } else {
                     lo
@@ -2440,14 +2436,14 @@ impl<'a> Planner<'a> {
                 self.push_interval(
                     SignedArithmeticNode::IntervalNarrowedCast {
                         operand,
-                        source: *source,
-                        destination: *destination,
+                        source,
+                        destination,
                         result: interval.clone(),
                     },
                     interval,
                 )
             }
-            Bitvector32Term::Add(_, _) => {
+            binary_term!(Int32, Add, _, _) => {
                 let left = left_index?;
                 let right = right_index?;
                 let l = self.interval_at(left)?;
@@ -2482,7 +2478,7 @@ impl<'a> Planner<'a> {
                 }
                 None
             }
-            Bitvector32Term::Subtract(_, _) => {
+            binary_term!(Int32, Subtract, _, _) => {
                 let left = left_index?;
                 let right = right_index?;
                 let l = self.interval_at(left)?;
@@ -2506,7 +2502,7 @@ impl<'a> Planner<'a> {
                     interval,
                 )
             }
-            Bitvector32Term::Multiply(_, _) => {
+            binary_term!(Int32, Multiply, _, _) => {
                 let left = left_index?;
                 let right = right_index?;
                 let l = self.interval_at(left)?;
@@ -2536,17 +2532,21 @@ impl<'a> Planner<'a> {
                     interval,
                 )
             }
-            Bitvector32Term::Remainder(dividend, divisor) => {
+            binary_term!(Int32, Remainder, dividend, divisor) => {
                 // A known residue transports through a checked bounded sum.
-                if let Bitvector32Term::Add(base, addend) = dividend.as_ref()
+                if let binary_term!(Int32, Add, base, addend) = dividend.as_ref()
                     && Self::is_safe_interval_atom(base)
-                    && let Some(addend) = addend.as_const().and_then(|v| v.to_i32())
+                    // `as_const` exposes the int32 word bits. Interpret its
+                    // sign here; a checked unsigned conversion rejects -1.
+                    && let Some(addend) = addend.as_const().map(|bits| bits as i32)
                     && let Some(divisor) = divisor.as_const().and_then(|v| v.to_i32())
                     && let Some(operand) = self.build_interval(base)
                 {
-                    let original = Bitvector32Term::Remainder(
-                        base.clone(),
-                        Box::new(Bitvector32Term::Constant(divisor as u32)),
+                    let original = binary_node!(
+                        Int32,
+                        Remainder,
+                        base.written().clone(),
+                        OldMachineTerm::constant(divisor as u32),
                     );
                     if let Some(remainder) = self.interval_atom(&original)
                         && let Some(op) = self.interval_at(operand)
@@ -2599,7 +2599,7 @@ impl<'a> Planner<'a> {
                     interval,
                 )
             }
-            Bitvector32Term::ShiftLeft(_, shift) => {
+            binary_term!(Int32, ShiftLeft, _, shift) => {
                 let operand = right_index?;
                 let shift = shift.as_const()?.to_i32()?;
                 if !(0..32).contains(&shift) {
@@ -2629,7 +2629,7 @@ impl<'a> Planner<'a> {
                     interval,
                 )
             }
-            Bitvector32Term::ArithmeticShiftRight(_, shift) => {
+            binary_term!(Int32, ShiftRight, _, shift) => {
                 let operand = right_index?;
                 let shift = shift.as_const()?.to_i32()?;
                 if !(0..32).contains(&shift) {
@@ -2650,7 +2650,7 @@ impl<'a> Planner<'a> {
                     interval,
                 )
             }
-            Bitvector32Term::BitwiseAnd(left, right) => {
+            binary_term!(Int32, BitwiseAnd, left, right) => {
                 let operand = right_index?;
                 let mask = left.as_const().or_else(|| right.as_const())?;
                 if mask > i32::MAX as u32 {
@@ -2670,84 +2670,12 @@ impl<'a> Planner<'a> {
                     interval,
                 )
             }
-            Bitvector32Term::BitwiseXor(left, right) => {
-                let operand = right_index?;
-                let (operand_term, sign_bit) = if left.as_const() == Some(0x8000_0000) {
-                    (right, left)
-                } else if right.as_const() == Some(0x8000_0000) {
-                    (left, right)
-                } else {
-                    return None;
-                };
-                if sign_bit.as_const()? != 0x8000_0000 {
-                    return None;
-                }
-                // The flipped interval is only as tight as the operand's. A
-                // premise bounding the operand directly on one side only
-                // leaves the other side open; its operands may still close it.
-                let mut operand = operand;
-                let mut op = self.interval_at(operand)?;
-                if (op.lower == SIGNED_MIN || op.upper == SIGNED_MAX)
-                    && matches!(
-                        self.nodes.get(operand),
-                        Some(SignedArithmeticNode::IntervalFromAffineDirect { .. })
-                    )
-                {
-                    operand = self.tighten_one_sided_direct_interval(operand_term, operand);
-                    op = self.interval_at(operand)?;
-                }
-                let (lower, upper) = if op.lower >= 0 {
-                    (op.lower + SIGNED_MIN, op.upper + SIGNED_MIN)
-                } else if op.upper < 0 {
-                    (op.lower - SIGNED_MIN, op.upper - SIGNED_MIN)
-                } else {
-                    (SIGNED_MIN, SIGNED_MAX)
-                };
-                let interval = SignedArithmeticInterval {
-                    carrier: SignedArithmeticCarrier::SignedInt32,
-                    lower,
-                    upper,
-                };
-                self.push_interval(
-                    SignedArithmeticNode::IntervalSignBitFlip {
-                        operand,
-                        result: interval.clone(),
-                    },
-                    interval,
-                )
-            }
             _ => None,
         }
     }
 }
 
-fn exact_definedness(proposition: &Proposition, term: &Bitvector32Term) -> bool {
-    let Proposition::ConditionIs(condition, false) = proposition else {
-        return false;
-    };
-    match (condition, term) {
-        (ConditionTerm::Bitvector32SignedAddOverflows(left, right), Bitvector32Term::Add(a, b))
-        | (
-            ConditionTerm::Bitvector32SignedSubtractOverflows(left, right),
-            Bitvector32Term::Subtract(a, b),
-        )
-        | (
-            ConditionTerm::Bitvector32SignedMultiplyOverflows(left, right),
-            Bitvector32Term::Multiply(a, b),
-        )
-        | (
-            ConditionTerm::Bitvector32SignedShiftLeftOverflows(left, right),
-            Bitvector32Term::ShiftLeft(a, b),
-        )
-        | (
-            ConditionTerm::Bitvector32SignedDivideOverflows(left, right),
-            Bitvector32Term::Remainder(a, b),
-        ) => terms_equal(left, a) && terms_equal(right, b),
-        _ => false,
-    }
-}
-
-fn terms_equal(left: &Bitvector32Term, right: &Bitvector32Term) -> bool {
+fn terms_equal(left: &OldMachineTerm, right: &OldMachineTerm) -> bool {
     let (Some(left), Some(right)) = (
         SignedArithmeticAtom::from_term(left),
         SignedArithmeticAtom::from_term(right),
@@ -2763,7 +2691,7 @@ fn plan_interval_goal(
     premises: &[Proposition],
     claims: &[(usize, SignedArithmeticClaim)],
     int32_range_fallback: bool,
-) -> Option<SignedArithmeticCertificate> {
+) -> Option<SignedArithmeticPlan> {
     let (left, right, comparison) = comparison_terms(goal)?;
     let mut planner = Planner::new(premises, claims, int32_range_fallback);
     let left_node = planner.build_interval(left)?;
@@ -2785,55 +2713,160 @@ fn plan_interval_goal(
     Some(certificate(planner.nodes, conclusion))
 }
 
+/// The selected order and strictness of a held `uint32` comparison.
+fn unsigned_order(goal: &Proposition) -> Option<(&StoredConditionTerm, [usize; 2], bool)> {
+    let Proposition::ConditionIs(condition, value) = goal else {
+        return None;
+    };
+    let (MachineIntegerType::UInt32, relation, order) =
+        directed_word_comparison(condition, *value)?
+    else {
+        return None;
+    };
+    let strict = match relation {
+        Relation::Less => true,
+        Relation::LessEqual => false,
+        Relation::Equal | Relation::NotEqual => return None,
+    };
+    Some((condition, order, strict))
+}
+
+/// The operands of a held `uint32` order goal, as `(lower, upper, strict)`.
+fn unsigned_order_terms(goal: &Proposition) -> Option<(&OldMachineTerm, &OldMachineTerm, bool)> {
+    let (condition, order, strict) = unsigned_order(goal)?;
+    let [left, right] = written_interval_operands(condition, order)?;
+    Some((left, right, strict))
+}
+
+/// A `uint32` order goal from the signed intervals of its two words: each
+/// word's interval is built from the premises as for a signed goal, and the
+/// `interval_compare ... ult|ule` step reads each as unsigned once its sign
+/// is known. A one-sided direct bound on an operation is intersected with
+/// the bound its operands give (`tighten_one_sided_direct_interval`), since
+/// a sign is all the unsigned reading needs from the other side.
+fn plan_unsigned_order_goal(
+    goal: &Proposition,
+    premises: &[Proposition],
+    int32_range_fallback: bool,
+) -> Option<SignedArithmeticPlan> {
+    if premises.len() > MAX_SELECTED_PREMISES {
+        return None;
+    }
+    let (lower, upper, strict) = unsigned_order_terms(goal)?;
+    let claims = premises
+        .iter()
+        .enumerate()
+        .filter_map(|(index, proposition)| {
+            charge_work(1)?;
+            signed_claim(proposition).map(|claim| (index, claim))
+        })
+        .collect::<Vec<_>>();
+    let mut planner = Planner::new(premises, &claims, int32_range_fallback);
+    let mut side = |term: &OldMachineTerm| -> Option<(usize, (i64, i64))> {
+        let mut node = planner.build_interval(term)?;
+        let mut interval = planner.interval_at(node)?;
+        if (interval.lower == SIGNED_MIN || interval.upper == SIGNED_MAX)
+            && matches!(
+                planner.nodes.get(node),
+                Some(SignedArithmeticNode::IntervalFromAffineDirect { .. })
+            )
+        {
+            node = planner.tighten_one_sided_direct_interval(term, node);
+            interval = planner.interval_at(node)?;
+        }
+        let unsigned = if interval.lower >= 0 {
+            (interval.lower, interval.upper)
+        } else if interval.upper < 0 {
+            (interval.lower + (1 << 32), interval.upper + (1 << 32))
+        } else {
+            return None;
+        };
+        Some((node, unsigned))
+    };
+    let (lower_node, (_, lower_high)) = side(lower)?;
+    let (upper_node, (upper_low, _)) = side(upper)?;
+    let proves = if strict {
+        lower_high < upper_low
+    } else {
+        lower_high <= upper_low
+    };
+    if !proves {
+        return None;
+    }
+    let conclusion = planner.push(SignedArithmeticNode::IntervalCompare {
+        left: lower_node,
+        right: upper_node,
+        comparison: if strict {
+            SignedArithmeticComparison::UnsignedLessThan
+        } else {
+            SignedArithmeticComparison::UnsignedLessEqual
+        },
+        result: goal.clone(),
+    })?;
+    Some(certificate(planner.nodes, conclusion))
+}
+
 fn term_interval_proves(
-    left: &Bitvector32Term,
-    right: &Bitvector32Term,
+    left: &OldMachineTerm,
+    right: &OldMachineTerm,
     comparison: Comparison,
     left_interval: &SignedArithmeticInterval,
 ) -> bool {
     if !matches!(comparison, Comparison::LessEqual) || left_interval.lower < 0 {
         return false;
     }
-    let Bitvector32Term::ArithmeticShiftRight(operand, shift) = left else {
+    let binary_term!(Int32, ShiftRight, operand, shift) = left else {
         return false;
     };
     terms_equal(operand, right) && shift.as_const().is_some_and(|value| value <= 31)
 }
 
-fn comparison_terms(
-    proposition: &Proposition,
-) -> Option<(&Bitvector32Term, &Bitvector32Term, Comparison)> {
-    let (condition, value) = match proposition {
-        Proposition::ConditionIs(condition, value) => (condition, *value),
+fn directed_word_comparison(
+    condition: &StoredConditionTerm,
+    value: bool,
+) -> Option<(MachineIntegerType, Relation, [usize; 2])> {
+    let (format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32), relation, _) =
+        condition.producer_view().comparison()?
+    else {
+        return None;
+    };
+    let (relation, order) = directed_machine_comparison(relation, [0, 1], value);
+    Some((format, relation, order))
+}
+
+// The interval proof nodes still carry the selected written operands. Ask for
+// them only once the relation has been admitted by the respective planner.
+fn written_interval_operands(
+    condition: &StoredConditionTerm,
+    order: [usize; 2],
+) -> Option<[&OldMachineTerm; 2]> {
+    let (_, operands) = condition.written_machine_predicate_operands()?;
+    Some(order.map(|index| operands[index]))
+}
+
+fn signed_comparison_terms(
+    condition: &StoredConditionTerm,
+    value: bool,
+) -> Option<(&OldMachineTerm, &OldMachineTerm, Comparison)> {
+    let (format, relation, order) = directed_word_comparison(condition, value)?;
+    let comparison = match (format, relation) {
+        (MachineIntegerType::Int32, Relation::Less) => Comparison::LessThan,
+        (MachineIntegerType::Int32, Relation::LessEqual) => Comparison::LessEqual,
+        (_, Relation::Equal) => Comparison::Equal,
+        (_, Relation::NotEqual) => Comparison::Disequal,
         _ => return None,
     };
-    match (condition, value) {
-        (ConditionTerm::Bitvector32SignedLessThan(left, right), true) => {
-            Some((left.as_ref(), right.as_ref(), Comparison::LessThan))
-        }
-        (ConditionTerm::Bitvector32SignedLessEqual(left, right), true) => {
-            Some((left.as_ref(), right.as_ref(), Comparison::LessEqual))
-        }
-        (ConditionTerm::Bitvector32Equal(left, right), true) => {
-            Some((left.as_ref(), right.as_ref(), Comparison::Equal))
-        }
-        (ConditionTerm::Bitvector32Equal(left, right), false) => {
-            Some((left.as_ref(), right.as_ref(), Comparison::Disequal))
-        }
-        // The remaining orderings are the same comparisons read from the
-        // other side, in the orientation the kernel's evidence check uses.
-        (ConditionTerm::Bitvector32SignedGreaterThan(left, right), true)
-        | (ConditionTerm::Bitvector32SignedLessEqual(left, right), false)
-        | (ConditionTerm::Bitvector32SignedGreaterEqual(right, left), false) => {
-            Some((right.as_ref(), left.as_ref(), Comparison::LessThan))
-        }
-        (ConditionTerm::Bitvector32SignedGreaterEqual(left, right), true)
-        | (ConditionTerm::Bitvector32SignedLessThan(left, right), false)
-        | (ConditionTerm::Bitvector32SignedGreaterThan(right, left), false) => {
-            Some((right.as_ref(), left.as_ref(), Comparison::LessEqual))
-        }
-        _ => None,
-    }
+    let [left, right] = written_interval_operands(condition, order)?;
+    Some((left, right, comparison))
+}
+
+fn comparison_terms(
+    proposition: &Proposition,
+) -> Option<(&OldMachineTerm, &OldMachineTerm, Comparison)> {
+    let Proposition::ConditionIs(condition, value) = proposition else {
+        return None;
+    };
+    signed_comparison_terms(condition, *value)
 }
 
 #[derive(Clone, Copy)]
@@ -2873,118 +2906,122 @@ fn interval_proves(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::Variable;
+    use crate::kernel::{CompareRelation, MachineOperandView, Variable};
+    use crate::surface::tests::raw_machine_comparison;
 
     #[test]
-    fn remainder_add_transports_checked_residue_and_rejects_forgery() {
-        let remainder = Bitvector32Term::Remainder(Box::new(var(1)), Box::new(constant(2)));
-        let successor = Bitvector32Term::Remainder(
-            Box::new(Bitvector32Term::Add(
-                Box::new(var(1)),
-                Box::new(constant(1)),
-            )),
-            Box::new(constant(2)),
-        );
-        for residue in [0, 1] {
-            let premises = [
-                le(constant(0), var(1)),
-                lt(var(1), constant(i32::MAX)),
-                le(constant(residue), remainder.clone()),
-                le(remainder.clone(), constant(residue)),
-            ];
-            let goal = proposition(
-                ConditionTerm::Bitvector32Equal(
-                    Box::new(successor.clone()),
-                    Box::new(constant(1 - residue)),
-                ),
-                true,
-            );
-            let plan = plan_signed_arithmetic_certificate(&goal, &premises).expect("parity plan");
-            plan.check(&goal, &premises).unwrap();
-            for mutation in 0..7 {
-                let mut forged = plan.clone();
-                let node = forged
-                    .nodes
-                    .iter_mut()
-                    .find(|n| matches!(n, SignedArithmeticNode::IntervalRemainderAdd { .. }))
-                    .unwrap();
-                if let SignedArithmeticNode::IntervalRemainderAdd {
-                    operand,
-                    remainder,
-                    addend,
-                    divisor,
-                    result,
-                } = node
-                {
-                    match mutation {
-                        0 => *operand = usize::MAX,
-                        1 => *remainder = *operand,
-                        2 => *divisor = 0,
-                        3 => *divisor = -2,
-                        4 => *divisor = 3,
-                        5 => *addend = i32::MAX,
-                        6 => result.lower = 7,
-                        _ => unreachable!(),
-                    }
-                }
-                assert!(
-                    forged.check(&goal, &premises).is_err(),
-                    "mutation {mutation}"
-                );
-            }
-            let mut negative = premises.clone();
-            negative[0] = le(constant(-10), var(1));
-            assert!(plan.check(&goal, &negative).is_err());
-            let mut overflow = premises.clone();
-            overflow[1] = le(var(1), constant(i32::MAX));
-            assert!(plan.check(&goal, &overflow).is_err());
-        }
-    }
-
-    // An equality of one atom bounds it on both sides, so `x == 5` gives the
-    // interval that proves `x - 1` defined and closes goals over it.
-    #[test]
-    fn equality_premise_bounds_its_atom_on_both_sides() {
-        let eq = |left: Bitvector32Term, right: Bitvector32Term| {
-            proposition(
-                ConditionTerm::Bitvector32Equal(Box::new(left), Box::new(right)),
-                true,
-            )
-        };
-        let decrement = Bitvector32Term::Subtract(Box::new(var(1)), Box::new(constant(1)));
-        let premises = [eq(var(1), constant(5))];
-        for goal in [
-            eq(decrement.clone(), constant(4)),
-            le(decrement.clone(), constant(4)),
-            ge(decrement.clone(), constant(4)),
+    fn planner_reads_stored_word_polarity_without_exporting_the_predicate() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let left = OldMachineTerm::var(Variable(188_551));
+        let right = OldMachineTerm::var(Variable(188_552));
+        for (format, signed) in [
+            (MachineIntegerType::Int32, true),
+            (MachineIntegerType::UInt32, false),
         ] {
-            let plan = plan_signed_arithmetic_certificate(&goal, &premises).expect("plan");
-            plan.check(&goal, &premises).unwrap();
+            let condition = StoredConditionTerm::written_machine_comparison(
+                format,
+                CompareRelation::LessEqual,
+                [&left, &right].map(MachineOperandView::Old),
+            );
+            let proposition = Proposition::condition_is(condition.clone(), false);
+            if signed {
+                let (lower, upper, comparison) = comparison_terms(&proposition).unwrap();
+                assert_eq!((lower, upper), (&right, &left));
+                assert!(matches!(comparison, Comparison::LessThan));
+                assert!(unsigned_order_terms(&proposition).is_none());
+            } else {
+                assert_eq!(
+                    unsigned_order_terms(&proposition),
+                    Some((&right, &left, true))
+                );
+                assert!(comparison_terms(&proposition).is_none());
+            }
         }
-        assert!(
-            plan_signed_arithmetic_certificate(&eq(decrement, constant(5)), &premises).is_none()
-        );
     }
 
-    fn equal(left: Bitvector32Term, right: Bitvector32Term) -> Proposition {
+    #[test]
+    fn interval_planning_declines_the_other_word_order_before_export() {
+        use crate::kernel::{
+            CompareRelation, ExecutionState, KernelTerm, KernelTermExport, StoredMachineTerm,
+            VerificationSession,
+        };
+        let _session = VerificationSession::enter();
+        let state = ExecutionState::new();
+        let cell = crate::kernel::Address::symbolic(crate::kernel::Variable(1_085_426));
+        for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
+            let read = StoredMachineTerm::read_at(&state, &cell, format);
+            let root = read.root().unwrap();
+            let limit = KernelTerm::written_machine_literal(format, 10);
+            let guard = KernelTerm::boolean_comparison_raw(
+                format,
+                CompareRelation::LessEqual,
+                [root.clone(), limit],
+            );
+            let condition = StoredConditionTerm::from_root(guard.clone()).unwrap();
+            let goal = Proposition::condition_is(condition, false);
+            let exports = KernelTermExport::machine_export_count();
+            match format {
+                MachineIntegerType::Int32 => assert!(unsigned_order_terms(&goal).is_none()),
+                MachineIntegerType::UInt32 => assert!(comparison_terms(&goal).is_none()),
+                _ => unreachable!(),
+            }
+            assert!(!guard.has_cached_machine_leaf());
+            assert!(!root.has_cached_machine_leaf());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+        }
+    }
+
+    #[test]
+    fn unsigned_order_admission_keeps_the_selected_word_and_guard_cold() {
+        use crate::kernel::{
+            ExecutionState, KernelTerm, KernelTermExport, StoredMachineTerm, VerificationSession,
+        };
+
+        let _session = VerificationSession::enter();
+        let state = ExecutionState::new().begin_function_entry_memory();
+        let cell = crate::kernel::Address::symbolic(Variable(1_085_427));
+        let format = MachineIntegerType::UInt32;
+        let stored = StoredMachineTerm::read_at(&state, &cell, format);
+        let read = stored.root().unwrap();
+        let limit = KernelTerm::written_machine_literal(format, 10);
+        let guard = KernelTerm::boolean_comparison_raw(
+            format,
+            CompareRelation::LessEqual,
+            [read.clone(), limit],
+        );
+        let condition = StoredConditionTerm::from_root(guard.clone()).unwrap();
+        let goal = Proposition::condition_is(condition, false);
+        let exports = KernelTermExport::machine_export_count();
+        let (_, order, strict) = unsigned_order(&goal).expect("directed unsigned order");
+        assert_eq!(order, [1, 0]);
+        assert!(strict);
+        assert!(is_unsigned_order_goal(&goal));
+        assert!(signed_claim(&goal).is_none());
+        assert!(signed_arithmetic_premise_supported(&goal));
+        assert!(!guard.has_cached_machine_leaf());
+        assert!(!read.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    fn equal(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
         proposition(
-            ConditionTerm::Bitvector32Equal(Box::new(left), Box::new(right)),
+            raw_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                &left,
+                &right,
+            ),
             true,
         )
     }
 
-    fn plus(left: Bitvector32Term, right: Bitvector32Term) -> Bitvector32Term {
-        Bitvector32Term::Add(Box::new(left), Box::new(right))
+    fn plus(left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {
+        binary_node!(Int32, Add, left, right)
     }
 
     fn checked_plan(goal: &Proposition, premises: &[Proposition]) {
-        for plan in [
-            plan_signed_arithmetic_certificate(goal, premises).expect("automatic plan"),
-            plan_signed_arithmetic_certificate_with_weakening(goal, premises)
-                .expect("explicit plan"),
-        ] {
-            plan.check(goal, premises).unwrap();
-        }
+        plan_signed_arithmetic(goal, premises).expect("automatic plan");
+        plan_signed_arithmetic_with_weakening(goal, premises).expect("explicit plan");
     }
 
     // A call's `a == b + 1`, with `b` bounded, bounds `a`: the goal's own
@@ -2997,10 +3034,7 @@ mod tests {
             le(var(2), constant(500)),
         ];
         checked_plan(
-            &equal(
-                Bitvector32Term::Subtract(Box::new(var(1)), Box::new(constant(1))),
-                var(2),
-            ),
+            &equal(binary_node!(Int32, Subtract, var(1), constant(1)), var(2)),
             &premises,
         );
     }
@@ -3017,18 +3051,11 @@ mod tests {
         ];
         checked_plan(&equal(var(3), plus(var(2), constant(2))), &premises);
         checked_plan(
-            &equal(
-                Bitvector32Term::Subtract(Box::new(var(3)), Box::new(constant(2))),
-                var(2),
-            ),
+            &equal(binary_node!(Int32, Subtract, var(3), constant(2)), var(2)),
             &premises,
         );
         assert!(
-            plan_signed_arithmetic_certificate(
-                &equal(var(3), plus(var(2), constant(3))),
-                &premises
-            )
-            .is_none()
+            plan_signed_arithmetic(&equal(var(3), plus(var(2), constant(3))), &premises).is_none()
         );
     }
 
@@ -3045,9 +3072,7 @@ mod tests {
             le(var(1), constant(1000)),
         ];
         checked_plan(&le(var(3), constant(502)), &premises);
-        assert!(
-            plan_signed_arithmetic_certificate(&le(var(3), constant(501)), &premises).is_none()
-        );
+        assert!(plan_signed_arithmetic(&le(var(3), constant(501)), &premises).is_none());
         let premises = [
             equal(var(3), plus(var(1), var(2))),
             le(constant(0), var(1)),
@@ -3056,289 +3081,147 @@ mod tests {
             le(var(2), constant(100)),
         ];
         checked_plan(&le(var(3), constant(1000)), &premises);
-        assert!(
-            plan_signed_arithmetic_certificate(&le(var(3), constant(599)), &premises).is_none()
-        );
-    }
-
-    fn var(index: u64) -> Bitvector32Term {
-        Bitvector32Term::Variable(Variable(index))
-    }
-
-    fn constant(value: i32) -> Bitvector32Term {
-        Bitvector32Term::Constant(value as u32)
-    }
-
-    fn proposition(condition: ConditionTerm, value: bool) -> Proposition {
-        Proposition::ConditionIs(condition, value)
-    }
-
-    fn le(left: Bitvector32Term, right: Bitvector32Term) -> Proposition {
-        proposition(
-            ConditionTerm::Bitvector32SignedLessEqual(Box::new(left), Box::new(right)),
-            true,
-        )
-    }
-
-    fn lt(left: Bitvector32Term, right: Bitvector32Term) -> Proposition {
-        proposition(
-            ConditionTerm::Bitvector32SignedLessThan(Box::new(left), Box::new(right)),
-            true,
-        )
-    }
-
-    fn ge(left: Bitvector32Term, right: Bitvector32Term) -> Proposition {
-        proposition(
-            ConditionTerm::Bitvector32SignedGreaterEqual(Box::new(left), Box::new(right)),
-            true,
-        )
-    }
-
-    fn neq(left: Bitvector32Term, right: Bitvector32Term) -> Proposition {
-        proposition(
-            ConditionTerm::Bitvector32Equal(Box::new(left), Box::new(right)),
-            false,
-        )
-    }
-
-    fn defined_add(left: Bitvector32Term, right: Bitvector32Term) -> Proposition {
-        proposition(
-            ConditionTerm::Bitvector32SignedAddOverflows(Box::new(left), Box::new(right)),
-            false,
-        )
-    }
-
-    fn check_plan(goal: &Proposition, premises: &[Proposition]) -> SignedArithmeticCertificate {
-        let plan =
-            plan_signed_arithmetic_certificate(goal, premises).expect("planner should find proof");
-        plan.check(goal, premises)
-            .expect("independent checker should accept planner output");
-        plan
+        assert!(plan_signed_arithmetic(&le(var(3), constant(599)), &premises).is_none());
     }
 
     #[test]
-    fn symbolic_upper_premises_require_checked_operation_evidence() {
-        let difference = Bitvector32Term::Subtract(Box::new(constant(1000)), Box::new(var(2)));
-        let sum = Bitvector32Term::Add(Box::new(var(1)), Box::new(var(2)));
-        let goal = le(var(1), constant(999));
-        for premise in [
-            le(var(1), difference.clone()),
+    fn structural_read_decrement_uses_its_selected_bound() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let memory = crate::kernel::intern_memory(crate::kernel::SymbolicMemory::new());
+        let pointer = crate::kernel::Address::symbolic(Variable(71_201));
+        let read = OldMachineTerm::read_named(
+            crate::kernel::ProgramPoint::at(&memory),
+            Box::new(pointer.clone()),
+            crate::kernel::LoadKind::Int32,
+        );
+        let goal = lt(
+            OldMachineTerm::subtract_at(MachineIntegerType::Int32, read.clone(), constant(1)),
+            read.clone(),
+        );
+        checked_plan(&goal, &[lt(constant(0), read)]);
+        let other = OldMachineTerm::read_named(
+            crate::kernel::ProgramPoint::at(&memory),
+            Box::new(pointer.offset_by_bytes(4)),
+            crate::kernel::LoadKind::Int32,
+        );
+        assert!(plan_signed_arithmetic(&goal, &[lt(constant(0), other)]).is_none());
+    }
+
+    fn var(index: u64) -> OldMachineTerm {
+        OldMachineTerm::var(Variable(index))
+    }
+
+    fn constant(value: i32) -> OldMachineTerm {
+        OldMachineTerm::constant(value as u32)
+    }
+
+    fn proposition(
+        condition: impl Into<crate::kernel::StoredConditionTerm>,
+        value: bool,
+    ) -> Proposition {
+        Proposition::condition_is(condition, value)
+    }
+
+    fn le(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
+        proposition(
+            raw_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::LessEqual,
+                &left,
+                &right,
+            ),
+            true,
+        )
+    }
+
+    fn lt(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
+        proposition(
+            raw_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::LessThan,
+                &left,
+                &right,
+            ),
+            true,
+        )
+    }
+
+    fn ge(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
+        proposition(
+            raw_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::GreaterEqual,
+                &left,
+                &right,
+            ),
+            true,
+        )
+    }
+
+    fn neq(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
+        proposition(
+            raw_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                &left,
+                &right,
+            ),
+            false,
+        )
+    }
+
+    fn defined_add(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
+        proposition(
+            StoredConditionTerm::written_overflow(
+                MachineIntegerType::Int32,
+                OverflowOperation::Add,
+                [&left, &right].map(MachineOperandView::Old),
+            ),
+            false,
+        )
+    }
+
+    fn check_plan(goal: &Proposition, premises: &[Proposition]) -> SignedArithmeticPlan {
+        plan_signed_arithmetic(goal, premises).expect("planner should find proof")
+    }
+
+    /// A `uint32` order goal is planned from its operands' signed
+    /// intervals and closed by the unsigned `interval_compare`, here the
+    /// byte-count bound `(i + 1) as uint32 <=u 1073741823` of a loop back edge
+    /// whose premise bounds `i + 1` on one side only.
+    #[test]
+    fn an_unsigned_order_goal_reads_its_operands_signed_intervals() {
+        let (i, n) = (var(10), var(11));
+        let next = binary_node!(Int32, Add, i.clone(), constant(1));
+        let bound = |limit: i32| {
             proposition(
-                ConditionTerm::Bitvector32Equal(Box::new(var(1)), Box::new(difference)),
+                StoredConditionTerm::unsigned_less_equal(next.clone(), constant(limit)),
                 true,
-            ),
-            le(sum, constant(1000)),
-        ] {
-            let premises = [
-                premise,
-                le(constant(1), var(2)),
-                le(var(2), constant(1000)),
-                le(constant(0), var(1)),
-                le(var(1), constant(1000)),
-            ];
-            let plan = check_plan(&goal, &premises);
-            assert!(
-                plan_signed_arithmetic_certificate(&le(var(1), constant(998)), &premises).is_none()
-            );
-            let conversion = plan
-                .nodes
-                .iter()
-                .position(|node| matches!(node, SignedArithmeticNode::AffinePremise { .. }))
-                .expect("compound premise needs a checked conversion");
-            for mutation in 0..5 {
-                let mut forged = plan.clone();
-                if let SignedArithmeticNode::AffinePremise {
-                    source,
-                    left_evidence,
-                    right_evidence,
-                    result,
-                } = &mut forged.nodes[conversion]
-                {
-                    match mutation {
-                        0 => *source = conversion,
-                        1 => *left_evidence = conversion,
-                        2 => *right_evidence = usize::MAX,
-                        3 => *source = *left_evidence,
-                        4 => result.constant -= 1,
-                        _ => unreachable!(),
-                    }
-                }
-                assert!(
-                    forged.check(&goal, &premises).is_err(),
-                    "mutation {mutation}"
-                );
-            }
-            let mut overflowing = premises.clone();
-            overflowing[1] = le(constant(i32::MIN), var(2));
-            overflowing[2] = le(var(2), constant(i32::MAX));
-            assert!(plan.check(&goal, &overflowing).is_err());
-        }
-        // A bound on the opaque operation itself is not recursive evidence
-        // that the operation was defined.
-        let overflowing_sum = Bitvector32Term::Add(Box::new(var(1)), Box::new(var(2)));
-        let premises = [le(overflowing_sum, constant(1000)), le(constant(1), var(2))];
-        assert!(plan_signed_arithmetic_certificate(&goal, &premises).is_none());
-    }
-
-    #[test]
-    fn compound_premises_and_goal_share_checked_affine_evidence() {
-        let cap = constant(i32::MAX - 1);
-        let difference = Bitvector32Term::Subtract(Box::new(cap.clone()), Box::new(var(2)));
-        let goal = le(
-            Bitvector32Term::add(constant(1), var(1)),
-            Bitvector32Term::Subtract(Box::new(constant(i32::MAX)), Box::new(var(2))),
-        );
-        let premises = [
-            le(constant(0), var(1)),
-            le(var(1), cap.clone()),
-            le(constant(0), var(2)),
-            le(var(2), cap),
-            le(var(1), difference),
-        ];
-        let plan = check_plan(&goal, &premises);
-        assert!(
-            plan.nodes
-                .iter()
-                .any(|node| matches!(node, SignedArithmeticNode::AffinePremise { .. }))
-        );
-        assert!(matches!(
-            plan.nodes[plan.conclusion],
-            SignedArithmeticNode::AffineConclusionWithEvidence { .. }
-        ));
-        // A valid affine consequence cannot supply its own missing machine
-        // definedness. The same certificate must reject changed bounds.
-        let mut unsafe_goal = premises.clone();
-        unsafe_goal[1] = le(var(1), constant(i32::MAX));
-        unsafe_goal[4] = le(
-            var(1),
-            Bitvector32Term::Subtract(Box::new(constant(i32::MAX)), Box::new(var(2))),
-        );
-        assert!(plan_signed_arithmetic_certificate(&goal, &unsafe_goal).is_none());
-        assert!(plan.check(&goal, &unsafe_goal).is_err());
-
-        let unsafe_premise_goal = le(
-            Bitvector32Term::add(constant(1), var(1)),
-            Bitvector32Term::Subtract(Box::new(constant(i32::MIN + 1)), Box::new(var(2))),
-        );
-        let unsafe_premise = [
-            le(constant(0), var(1)),
-            le(var(1), constant(i32::MAX - 1)),
-            le(constant(0), var(2)),
-            le(var(2), constant(1)),
-            le(
-                var(1),
-                Bitvector32Term::Subtract(Box::new(constant(i32::MIN)), Box::new(var(2))),
-            ),
-        ];
-        // At x=0, y=1 the wrapped premise is true and the goal false.
-        assert!(
-            plan_signed_arithmetic_certificate(&unsafe_premise_goal, &unsafe_premise).is_none()
-        );
-    }
-
-    fn biased_extent_bound(term: Bitvector32Term) -> Proposition {
-        le(
-            Bitvector32Term::BitwiseXor(Box::new(constant(i32::MIN)), Box::new(term)),
-            constant(-1073741825),
-        )
-    }
-
-    #[test]
-    fn sign_bit_flip_on_either_comparison_side_rechecks() {
-        let bounds = [lt(constant(0), var(1)), le(var(1), constant(4))];
-        for constant_first in [false, true] {
-            let flipped = if constant_first {
-                Bitvector32Term::BitwiseXor(Box::new(constant(i32::MIN)), Box::new(var(1)))
-            } else {
-                Bitvector32Term::BitwiseXor(Box::new(var(1)), Box::new(constant(i32::MIN)))
-            };
-            for goal in [
-                le(constant(i32::MIN + 1), flipped.clone()),
-                le(flipped, constant(i32::MIN + 4)),
-            ] {
-                let plan = check_plan(&goal, &bounds);
-                assert!(plan.check(&goal, &[]).is_err());
-            }
-        }
-    }
-
-    #[test]
-    fn equality_from_bounds_through_a_pinned_constant_is_checked() {
-        let goal = proposition(
-            ConditionTerm::Bitvector32Equal(Box::new(var(1)), Box::new(var(2))),
-            true,
-        );
+            )
+        };
         let premises = vec![
-            le(constant(0), var(1)),
-            le(var(1), var(2)),
-            proposition(
-                ConditionTerm::Bitvector32Equal(Box::new(var(2)), Box::new(constant(0))),
-                true,
-            ),
-        ];
-        let plan = check_plan(&goal, &premises);
-        for missing in 0..premises.len() {
-            let mut unavailable = premises.clone();
-            unavailable[missing] = le(constant(0), constant(1));
-            assert!(plan.check(&goal, &unavailable).is_err());
-            assert!(plan_signed_arithmetic_certificate(&goal, &unavailable).is_none());
-        }
-    }
-
-    #[test]
-    fn one_sided_direct_bound_does_not_hide_the_operand_bound() {
-        // The back edge of `for (i = 0; i < n; i++)`: the new index is
-        // `i0 + 1`, the invariant `0 <= i` bounds it directly from below
-        // only, and the guard `i0 < n` with `n <= 1073741823` bounds its
-        // operands from above. Citing the direct premise must not lose the
-        // certificate the operands alone give.
-        let i0 = var(10);
-        let n = var(11);
-        let next = Bitvector32Term::Add(Box::new(i0.clone()), Box::new(constant(1)));
-        let goal = biased_extent_bound(next.clone());
-        let without_direct = vec![
-            le(constant(0), i0.clone()),
-            lt(i0.clone(), n.clone()),
+            le(constant(0), next.clone()),
+            le(constant(0), i.clone()),
+            lt(i.clone(), n.clone()),
             le(n.clone(), constant(1073741823)),
         ];
-        check_plan(&goal, &without_direct);
-        let mut with_direct = vec![le(constant(0), next.clone())];
-        with_direct.extend(without_direct);
-        check_plan(&goal, &with_direct);
-        // The bound is still owed: with `n` unbounded nothing derives it.
-        let unbounded = vec![
-            le(constant(0), next),
-            le(constant(0), i0.clone()),
-            lt(i0, n),
-        ];
-        assert!(plan_signed_arithmetic_certificate(&goal, &unbounded).is_none());
-    }
-
-    #[test]
-    fn strict_transitive_bound_weakens_in_one_checked_certificate() {
-        let j = var(93);
-        let hi = var(94);
-        let n = var(95);
-        let goal = le(j.clone(), n.clone());
-        let premises = vec![lt(j, hi.clone()), le(hi, n)];
-        let plan = plan_signed_arithmetic_certificate_with_weakening(&goal, &premises)
-            .expect("explicit arithmetic should find the weakened bound");
-        plan.check(&goal, &premises)
-            .expect("the kernel should accept the weakening certificate");
-        assert!(
-            plan.nodes
-                .iter()
-                .filter(|node| matches!(node, SignedArithmeticNode::Add { .. }))
-                .count()
-                >= 2
-        );
+        let plan = check_plan(&bound(1073741823), &premises);
+        assert!(plan.nodes.iter().any(|node| matches!(
+            node,
+            SignedArithmeticNode::IntervalCompare {
+                comparison: SignedArithmeticComparison::UnsignedLessEqual,
+                ..
+            }
+        )));
+        // One less is not implied: `i + 1` may be `1073741823`.
+        assert!(plan_signed_arithmetic(&bound(1073741822), &premises).is_none());
     }
 
     #[test]
     fn predecessor_is_less_than_nonnegative_operand() {
         let n = var(90);
         let goal = lt(
-            Bitvector32Term::Subtract(Box::new(n.clone()), Box::new(constant(1))),
+            binary_node!(Int32, Subtract, n.clone(), constant(1)),
             n.clone(),
         );
         let plan = check_plan(&goal, &[le(constant(0), n)]);
@@ -3358,55 +3241,24 @@ mod tests {
     fn contradictory_bounds_plan_no_interval() {
         let x = var(91);
         let y = var(92);
-        let goal = lt(
-            y.clone(),
-            Bitvector32Term::Subtract(Box::new(y), Box::new(x.clone())),
-        );
+        let goal = lt(y.clone(), binary_node!(Int32, Subtract, y, x.clone()));
         let premises = vec![lt(x.clone(), constant(0)), ge(x, constant(0))];
         assert!(
-            plan_signed_arithmetic_certificate(&goal, &premises).is_none(),
+            plan_signed_arithmetic(&goal, &premises).is_none(),
             "an empty interval must not be planned as a certificate"
         );
-    }
-
-    #[test]
-    fn predecessor_with_derived_leaf_and_extra_bounds() {
-        let n = var(90);
-        let predecessor = Bitvector32Term::Subtract(Box::new(n.clone()), Box::new(constant(1)));
-        let goal = lt(predecessor.clone(), n.clone());
-        let premises = vec![
-            le(constant(0), predecessor),
-            le(constant(0), n.clone()),
-            lt(constant(0), n),
-        ];
-        let plan = plan_signed_arithmetic_certificate(&goal, &premises);
-        assert!(plan.is_some(), "{plan:?}");
-        plan.expect("plan").check(&goal, &premises).expect("check");
-    }
-
-    #[test]
-    fn predecessor_with_greater_equal_bound() {
-        let n = var(90);
-        let predecessor = Bitvector32Term::Subtract(Box::new(n.clone()), Box::new(constant(1)));
-        let goal = lt(predecessor.clone(), n.clone());
-        let ge = proposition(
-            ConditionTerm::Bitvector32SignedGreaterEqual(
-                Box::new(n.clone()),
-                Box::new(constant(0)),
-            ),
-            true,
-        );
-        let premises = vec![le(constant(0), predecessor), ge];
-        let plan = plan_signed_arithmetic_certificate(&goal, &premises);
-        assert!(plan.is_some(), "{plan:?}");
-        plan.expect("plan").check(&goal, &premises).expect("check");
     }
 
     #[test]
     fn affine_equality_to_strict_bound_is_explicit() {
         let x = var(1);
         let equality = proposition(
-            ConditionTerm::Bitvector32Equal(Box::new(x.clone()), Box::new(constant(1))),
+            raw_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                &x,
+                &constant(1),
+            ),
             true,
         );
         let goal = lt(x, constant(1000));
@@ -3424,6 +3276,34 @@ mod tests {
     }
 
     #[test]
+    fn overflow_index_keeps_the_first_matching_premise_in_written_order() {
+        let (a, b) = (var(1), var(2));
+        let guard = |left, right| {
+            StoredConditionTerm::written_overflow(
+                MachineIntegerType::Int32,
+                OverflowOperation::Subtract,
+                [left, right].map(MachineOperandView::Old),
+            )
+        };
+        let stored = guard(&a, &b);
+        let term = binary_node!(Int32, Subtract, a.clone(), b.clone());
+        let premises = [
+            proposition(stored.clone(), true),
+            proposition(guard(&b, &a), false),
+            proposition(stored.clone(), false),
+            proposition(stored, false),
+        ];
+        let mut planner = Planner::new(&premises, &[], false);
+        let node = planner
+            .defined(&term)
+            .expect("matching nonoverflow premise");
+        assert!(matches!(
+            planner.nodes[node],
+            SignedArithmeticNode::DefinedPremise { index: 2, .. }
+        ));
+    }
+
+    #[test]
     fn bounded_addition_uses_exact_definedness_and_no_duplicate_premise() {
         let a = var(1);
         let b = var(2);
@@ -3432,7 +3312,7 @@ mod tests {
         let lower_b = le(constant(0), b.clone());
         let upper_b = le(b.clone(), constant(20));
         let defined = defined_add(a.clone(), b.clone());
-        let sum = Bitvector32Term::Add(Box::new(a), Box::new(b));
+        let sum = binary_node!(Int32, Add, a, b);
         let goal = le(sum, constant(30));
         let premises = vec![lower_a, upper_a, lower_b, upper_b, defined];
         let plan = check_plan(&goal, &premises);
@@ -3459,200 +3339,18 @@ mod tests {
     }
 
     #[test]
-    fn defined_addition_can_prove_a_lower_bound_without_upper_bounds() {
-        let a = var(11);
-        let b = var(12);
-        let lower_a = le(constant(0), a.clone());
-        let lower_b = le(constant(0), b.clone());
-        let defined = defined_add(a.clone(), b.clone());
-        let sum = Bitvector32Term::Add(Box::new(a), Box::new(b));
-        let goal = le(constant(0), sum);
-        let premises = vec![lower_a, lower_b, defined];
-        let plan = check_plan(&goal, &premises);
-        assert!(
-            plan.nodes
-                .iter()
-                .any(|node| matches!(node, SignedArithmeticNode::DefinedPremise { index: 2, .. }))
-        );
-        assert!(
-            plan.nodes
-                .iter()
-                .any(|node| matches!(node, SignedArithmeticNode::IntervalAdd { .. }))
-        );
-        assert!(
-            plan.nodes
-                .iter()
-                .filter(|node| matches!(node, SignedArithmeticNode::Premise { .. }))
-                .count()
-                >= 2
-        );
-
-        let without_definedness = vec![premises[0].clone(), premises[1].clone()];
-        assert!(plan_signed_arithmetic_certificate(&goal, &without_definedness).is_none());
-
-        let mut tampered_definedness = plan.clone();
-        let node = tampered_definedness
-            .nodes
-            .iter_mut()
-            .find(|node| matches!(node, SignedArithmeticNode::DefinedPremise { .. }))
-            .expect("definedness node");
-        if let SignedArithmeticNode::DefinedPremise { term, .. } = node {
-            *term = Bitvector32Term::Add(Box::new(var(11)), Box::new(var(99)));
-        }
-        assert!(tampered_definedness.check(&goal, &premises).is_err());
-    }
-
-    #[test]
-    fn bounded_doubling_reuses_bounds_without_definedness_or_duplicate_premises() {
-        let n = var(13);
-        let lower = le(constant(0), n.clone());
-        let upper = le(n.clone(), constant(100));
-        let doubled = Bitvector32Term::Add(Box::new(n.clone()), Box::new(n.clone()));
-        let goal = le(doubled, constant(200));
-        let plan = check_plan(&goal, &[lower, upper]);
-        assert!(plan.nodes.iter().any(|node| matches!(
-            node,
-            SignedArithmeticNode::IntervalAddBounded { left, right, .. } if left == right
-        )));
-        assert!(plan.nodes.iter().any(|node| matches!(
-            node,
-            SignedArithmeticNode::Scale { coefficient, .. } if coefficient == &BigInt::from(2)
-        )));
-        assert!(
-            plan.nodes
-                .iter()
-                .any(|node| matches!(node, SignedArithmeticNode::AffineConclusion { .. }))
-        );
-        assert!(
-            !plan
-                .nodes
-                .iter()
-                .any(|node| matches!(node, SignedArithmeticNode::DefinedPremise { .. }))
-        );
-        assert_eq!(
-            plan.nodes
-                .iter()
-                .filter(|node| matches!(node, SignedArithmeticNode::Premise { .. }))
-                .count(),
-            2
-        );
-
-        let wide_upper = le(n.clone(), constant(i32::MAX));
-        assert!(
-            plan_signed_arithmetic_certificate(&goal, &[le(constant(0), n.clone()), wide_upper])
-                .is_none()
-        );
-
-        let mut tampered = plan.clone();
-        let node = tampered
-            .nodes
-            .iter_mut()
-            .find(|node| matches!(node, SignedArithmeticNode::IntervalAddBounded { .. }))
-            .expect("bounded addition node");
-        if let SignedArithmeticNode::IntervalAddBounded { result, .. } = node {
-            result.upper += 1;
-        }
-        assert!(
-            tampered
-                .check(
-                    &goal,
-                    &[le(constant(0), var(13)), le(var(13), constant(100))]
-                )
-                .is_err()
-        );
-
-        let mut tampered_scale = plan.clone();
-        let node = tampered_scale
-            .nodes
-            .iter_mut()
-            .find(|node| matches!(node, SignedArithmeticNode::Scale { .. }))
-            .expect("scale node");
-        if let SignedArithmeticNode::Scale { coefficient, .. } = node {
-            *coefficient = BigInt::from(3);
-        }
-        assert!(
-            tampered_scale
-                .check(
-                    &goal,
-                    &[le(constant(0), var(13)), le(var(13), constant(100))]
-                )
-                .is_err()
-        );
-
-        let premises = [le(constant(0), var(13)), le(var(13), constant(100))];
-        let mut wrong_evidence_root = plan.clone();
-        let node = wrong_evidence_root
-            .nodes
-            .iter_mut()
-            .find(|node| matches!(node, SignedArithmeticNode::AffineConclusion { .. }))
-            .expect("affine conclusion node");
-        if let SignedArithmeticNode::AffineConclusion { evidence, .. } = node {
-            *evidence = 0;
-        }
-        assert!(wrong_evidence_root.check(&goal, &premises).is_err());
-
-        let mut wrong_child = plan.clone();
-        let node = wrong_child
-            .nodes
-            .iter_mut()
-            .find(|node| matches!(node, SignedArithmeticNode::IntervalAddBounded { .. }))
-            .expect("bounded addition node");
-        if let SignedArithmeticNode::IntervalAddBounded { left, .. } = node {
-            *left = usize::MAX;
-        }
-        assert!(wrong_child.check(&goal, &premises).is_err());
-
-        let mut wrong_operator = plan.clone();
-        let node = wrong_operator
-            .nodes
-            .iter_mut()
-            .find(|node| matches!(node, SignedArithmeticNode::IntervalAddBounded { .. }))
-            .expect("bounded addition node");
-        if let SignedArithmeticNode::IntervalAddBounded {
-            left,
-            right,
-            result,
-        } = node
-        {
-            let left = *left;
-            let right = *right;
-            let result = result.clone();
-            *node = SignedArithmeticNode::IntervalSubtract {
-                left,
-                right,
-                defined: 0,
-                result,
-            };
-        }
-        assert!(wrong_operator.check(&goal, &premises).is_err());
-
-        let mut wrong_expression = plan.clone();
-        let node = wrong_expression
-            .nodes
-            .iter_mut()
-            .find(|node| matches!(node, SignedArithmeticNode::AffineConclusion { .. }))
-            .expect("affine conclusion node");
-        if let SignedArithmeticNode::AffineConclusion { result, .. } = node {
-            *result = le(
-                Bitvector32Term::Add(Box::new(var(13)), Box::new(var(14))),
-                constant(200),
-            );
-        }
-        assert!(wrong_expression.check(&goal, &premises).is_err());
-    }
-
-    #[test]
-    fn bounded_remainder_shift_mask_product_and_sign_flip_are_planned() {
+    fn bounded_remainder_shift_mask_and_product_are_planned() {
         let x = var(3);
         let lower = le(constant(0), x.clone());
         let upper = le(x.clone(), constant(10));
 
-        let remainder = Bitvector32Term::Remainder(Box::new(x.clone()), Box::new(constant(7)));
+        let remainder = binary_node!(Int32, Remainder, x.clone(), constant(7));
         let remainder_goal = le(remainder.clone(), constant(6));
         let remainder_defined = proposition(
-            ConditionTerm::Bitvector32SignedDivideOverflows(
-                Box::new(x.clone()),
-                Box::new(constant(7)),
+            StoredConditionTerm::written_overflow(
+                MachineIntegerType::Int32,
+                OverflowOperation::Divide,
+                [&x, &constant(7)].map(MachineOperandView::Old),
             ),
             false,
         );
@@ -3667,12 +3365,13 @@ mod tests {
                 .any(|node| matches!(node, SignedArithmeticNode::IntervalRemainder { .. }))
         );
 
-        let shift = Bitvector32Term::ShiftLeft(Box::new(x.clone()), Box::new(constant(2)));
+        let shift = binary_node!(Int32, ShiftLeft, x.clone(), constant(2));
         let shift_goal = le(shift.clone(), constant(40));
         let shift_defined = proposition(
-            ConditionTerm::Bitvector32SignedShiftLeftOverflows(
-                Box::new(x.clone()),
-                Box::new(constant(2)),
+            StoredConditionTerm::written_overflow(
+                MachineIntegerType::Int32,
+                OverflowOperation::ShiftLeft,
+                [&x, &constant(2)].map(MachineOperandView::Old),
             ),
             false,
         );
@@ -3684,7 +3383,7 @@ mod tests {
                 .any(|node| matches!(node, SignedArithmeticNode::IntervalShiftLeft { .. }))
         );
 
-        let mask = Bitvector32Term::BitwiseAnd(Box::new(x.clone()), Box::new(constant(255)));
+        let mask = binary_node!(Int32, BitwiseAnd, x.clone(), constant(255));
         let mask_goal = le(mask, constant(255));
         let mask_plan = check_plan(&mask_goal, &[]);
         assert!(
@@ -3694,12 +3393,13 @@ mod tests {
                 .any(|node| matches!(node, SignedArithmeticNode::IntervalBitwiseAnd { .. }))
         );
 
-        let product = Bitvector32Term::Multiply(Box::new(x.clone()), Box::new(x.clone()));
+        let product = binary_node!(Int32, Multiply, x.clone(), x.clone());
         let product_goal = le(product.clone(), constant(100));
         let product_defined = proposition(
-            ConditionTerm::Bitvector32SignedMultiplyOverflows(
-                Box::new(x.clone()),
-                Box::new(x.clone()),
+            StoredConditionTerm::written_overflow(
+                MachineIntegerType::Int32,
+                OverflowOperation::Multiply,
+                [&x, &x].map(MachineOperandView::Old),
             ),
             false,
         );
@@ -3713,17 +3413,6 @@ mod tests {
                 .iter()
                 .any(|node| matches!(node, SignedArithmeticNode::IntervalMultiply { .. }))
         );
-
-        let flipped =
-            Bitvector32Term::BitwiseXor(Box::new(x.clone()), Box::new(constant(i32::MIN)));
-        let flip_goal = le(flipped, constant(-2_147_483_638));
-        let flip_plan = check_plan(&flip_goal, &[lower, upper]);
-        assert!(
-            flip_plan
-                .nodes
-                .iter()
-                .any(|node| matches!(node, SignedArithmeticNode::IntervalSignBitFlip { .. }))
-        );
     }
 
     #[test]
@@ -3733,7 +3422,7 @@ mod tests {
         let upper = le(x.clone(), constant(1));
         let mut term = x.clone();
         for _ in 0..127 {
-            term = Bitvector32Term::Add(Box::new(term), Box::new(x.clone()));
+            term = binary_node!(Int32, Add, term, x.clone());
         }
         let goal = le(term, constant(128));
         let plan = check_plan(&goal, &[lower, upper]);
@@ -3752,12 +3441,11 @@ mod tests {
                 .any(|node| matches!(node, SignedArithmeticNode::AffineConclusion { .. }))
         );
 
-        let overflowing_inner = Bitvector32Term::Add(Box::new(x.clone()), Box::new(constant(1)));
-        let final_in_range =
-            Bitvector32Term::Subtract(Box::new(overflowing_inner), Box::new(constant(1)));
+        let overflowing_inner = binary_node!(Int32, Add, x.clone(), constant(1));
+        let final_in_range = binary_node!(Int32, Subtract, overflowing_inner, constant(1));
         let final_goal = le(final_in_range, constant(i32::MAX));
         let bounds = [le(constant(0), x.clone()), le(x, constant(i32::MAX))];
-        assert!(plan_signed_arithmetic_certificate(&final_goal, &bounds).is_none());
+        assert!(plan_signed_arithmetic(&final_goal, &bounds).is_none());
     }
 
     #[test]
@@ -3767,7 +3455,7 @@ mod tests {
             let x = var(72);
             let mut term = x.clone();
             for _ in 0..depth {
-                term = Bitvector32Term::Add(Box::new(term), Box::new(x.clone()));
+                term = binary_node!(Int32, Add, term, x.clone());
             }
             let goal = le(term, constant(depth as i32 + 1));
             let mut premises = vec![le(constant(0), x.clone()), le(x, constant(1))];
@@ -3784,39 +3472,6 @@ mod tests {
                 .all(|pair| pair[1] <= 3 * pair[0] + 256),
             "indexed operation lookup should avoid depth-by-fact rescans: {measurements:?}"
         );
-    }
-
-    #[test]
-    fn nested_affine_bounds_have_linear_certificate_size() {
-        for depth in [4usize, 8, 16, 32] {
-            let x = var(73);
-            let mut term = x.clone();
-            let mut premises = vec![le(constant(0), x.clone()), le(x, constant(1))];
-            for index in 0..depth {
-                term = Bitvector32Term::Add(Box::new(term), Box::new(constant(1)));
-                if index + 1 < depth {
-                    premises.push(le(term.clone(), constant(index as i32 + 2)));
-                }
-            }
-            let goal_term = Bitvector32Term::BitwiseAnd(Box::new(term), Box::new(constant(255)));
-            let goal = le(goal_term, constant(255));
-            let plan = plan_signed_arithmetic_certificate(&goal, &premises)
-                .unwrap_or_else(|| panic!("no plan at depth {depth}"));
-            plan.check(&goal, &premises)
-                .expect("compact plan must check");
-            let direct_nodes = plan
-                .nodes
-                .iter()
-                .filter(|node| {
-                    matches!(node, SignedArithmeticNode::IntervalFromAffineDirect { .. })
-                })
-                .count();
-            assert!(
-                direct_nodes <= 1,
-                "a nested chain needs one direct root at most"
-            );
-            assert!(plan.nodes.len() <= 12 * depth + 32);
-        }
     }
 
     #[test]
@@ -3848,7 +3503,7 @@ mod tests {
     #[test]
     fn a_greater_equal_goal_over_a_subtraction_is_planned() {
         let n = var(43);
-        let predecessor = Bitvector32Term::Subtract(Box::new(n.clone()), Box::new(constant(1)));
+        let predecessor = binary_node!(Int32, Subtract, n.clone(), constant(1));
         let goal = ge(predecessor, constant(0));
         let premises = [ge(n, constant(1))];
         check_plan(&goal, &premises);
@@ -3859,7 +3514,44 @@ mod tests {
         let n = var(44);
         let goal = lt(constant(0), n.clone());
         let premises = [ge(n.clone(), constant(0)), neq(n, constant(1))];
-        assert!(plan_signed_arithmetic_certificate(&goal, &premises).is_none());
+        assert!(plan_signed_arithmetic(&goal, &premises).is_none());
+    }
+
+    #[test]
+    fn certificate_conversion_keeps_stored_comparison_until_output() {
+        use crate::kernel::{
+            IntegerComparisonOperator, IntegerTerm, KernelTerm, KernelType, MachineBinaryOp,
+            ProgramType, SharedMachineIntegerTerm, StoredConditionTerm,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let compare = |word| {
+            let observation = SharedMachineIntegerTerm::from_shared(format, word).unwrap();
+            let condition = StoredConditionTerm::integer_comparison(
+                IntegerComparisonOperator::GreaterEqual,
+                IntegerTerm::Machine(observation.clone()).into(),
+                IntegerTerm::constant(1.into()).into(),
+            );
+            let root = condition.root().unwrap().clone();
+            let result =
+                native_certificate_proposition(&Proposition::condition_is(condition, false));
+            assert!(!root.has_cached_native_argument());
+            (result, observation)
+        };
+        let mut word =
+            KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(982210));
+        assert_eq!(compare(word.clone()).0, Some(lt(var(982210), constant(1))));
+
+        for _ in 0..13 {
+            word = KernelTerm::machine_binary_shared(
+                format,
+                MachineBinaryOp::Add,
+                [word.clone(), word],
+            );
+        }
+        let (result, observation) = compare(word);
+        assert!(result.is_none());
+        assert!(!observation.has_boxed_operand());
     }
 
     #[test]

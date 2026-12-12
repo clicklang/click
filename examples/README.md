@@ -43,8 +43,9 @@ version and version-string bytes under the default user-space target.
 
 Current projects:
 
-- `clamp/` is the README quick start: a branchy `int` function proved in range
-  with `by auto()`.
+- `hello-world/` is the first README example. It checks the exact greeting
+  passed to `stdout` by the original K&R program.
+- `clamp/` proves a branchy `int` function returns a value in range.
 - `basic-rust/` verifies scalar branches, reference reborrows, parent reuse, and
   disjoint struct fields through the pinned Rust compiler import.
 - `rust-move-drop/` verifies a moved Rust guard that restores borrowed storage
@@ -55,6 +56,8 @@ Current projects:
 - `rust-unsigned/` checks Rust byte and word arithmetic, casts, and panic freedom.
 - `rust-enums/` checks Rust enum construction, `match`, `if let`, `matches!`,
   and integer `match` through `spec enum` contracts.
+- `rust-bools/` checks Rust `bool` values: comparisons, `!` and connectives as
+  `Bool`s with no path split, and `bool` enum fields and `Option<bool>`.
 - `rust-slices/` checks byte-slice lengths, indexed reads/writes, and slice calls.
 - `rust-arrays/` checks fixed-array reference lengths, typed indexing, element
   reborrows, direct calls, and parent reuse.
@@ -62,8 +65,9 @@ Current projects:
   copies, assignment through references, and constructor evaluation order.
 - `rust-array-slices/` checks fixed byte arrays coercing to shared/mutable slices,
   length metadata, slice reassignment, helper calls, and parent reuse.
-- `rust-chunks-exact/` checks stored shared chunk iterators, cursor coverage,
-  byte reads, and their fixed remainder without a generated progress count.
+- `rust-chunks-exact/` checks stored shared chunk iterators, byte reads
+  through each chunk, and their fixed remainder, from the library's
+  `ChunksExact` contract.
 - `rust-field-borrow/` verifies nested Rust guards borrowing an owned field,
   with the inner destructor's write observed by the outer destructor.
 - `cpp-stack/` verifies the generic C++ `Stack<T>` at

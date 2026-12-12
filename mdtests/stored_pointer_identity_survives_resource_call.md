@@ -14,6 +14,7 @@ void caller(struct Node *p, struct Node *q, struct Node *t, struct Root *root) {
 }
 ```
 ```click
+import click::separation;
 verifying "store_before_resource_call.c";
 spec enum Tag { Here, }
 resource link(p: struct Node*, root: struct Root*) {
@@ -28,15 +29,15 @@ void helper(struct Node* p, struct Node* q, struct Root* root) {
     produces after: link(q, root);
     ensures p->tag == old(p->tag);
 } by {
-    unfold(before); execute();
-    let after = fold(link(q, root), { model: Tag::Here }); simp();
+    unfold(before); step_until(function.exit);
+    let after = fold(link(q, root), { model: Tag::Here }); close();
 }
 struct Node* choose(struct Node* q) {
     consumes q->next;
     requires q->next == 0;
     produces result->next;
     ensures result->next == 0;
-} by { execute(); simp(); }
+}
 void caller(struct Node* p, struct Node* q, struct Node* t, struct Root* root) {
     consumes before: link(p, root);
     owns p->tag;
@@ -47,13 +48,29 @@ void caller(struct Node* p, struct Node* q, struct Node* t, struct Root* root) {
     requires t->next == 0;
     produces after: link(q, root);
 } by {
-    step(); step(); step(); step(); step(); step();
-    have r->next == 0;
-    mark call_entry;
+    step_until(call(helper, 0).entry);
+    have at(statement(3).entry, r->next) == 0 by close();
+    have separate(memory(p->next), memory(r->next)) by close();
+    have separate(statement(3).footprint, memory(r->next)) by {
+        deduce(separate(memory(p->next), memory(r->next)));
+    }
+    have at(statement(3).exit, r->next) == at(statement(3).entry, r->next) by {
+        preserve(memory(r->next), statement(3));
+    }
+    have r->next == 0 by {
+        rewrite(r->next, at(statement(3).entry, r->next));
+        close();
+    }
     let {after: after} = step(helper, {before: before});
-    have r->next == at(call_entry, r->next) by normalize();
+    have separate(at(statement(4).entry, before) * memory(p->tag), memory(r->next)) by close();
+    have contains(at(statement(4).entry, before) * memory(p->tag), call(helper, 0).footprint) by close();
+    apply(separation::contains_refl(memory(r->next)));
+    apply(separation::separate_restrict(at(statement(4).entry, before) * memory(p->tag), memory(r->next),
+        call(helper, 0).footprint, memory(r->next)));
+    have r->next == at(statement(4).entry, r->next) by {
+        preserve(memory(r->next), call(helper, 0));
+    }
     have r->next == 0;
-    execute(); simp();
 }
 ```
 

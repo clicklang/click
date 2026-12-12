@@ -41,13 +41,13 @@ int32 read_cell(struct cell* node) {
     ensures result >= 0;
 } by {
     match c.model {
-        Slot::Empty => { contradiction(c.model == Slot::Empty); },
-        Slot::Reserved => { execute(); },
+        Slot::Empty => { close(); },
+        Slot::Reserved => { step_until(function.exit); },
         Slot::Filled(value) => {
             unfold(c);
-            execute();
+            step_until(function.exit);
             let c = fold(cell(node), { model: Slot::Filled(value) });
-            simp();
+            close();
         },
     }
 }

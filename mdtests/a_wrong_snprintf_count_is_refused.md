@@ -13,7 +13,7 @@ int caller(char *buffer)
 ```
 
 ```click
-import click::format;
+import click::c::stdio;
 target "x86_64-unknown-linux-gnu";
 mode "kernel";
 verifying "wrong_count.c";
@@ -21,12 +21,12 @@ verifying "wrong_count.c";
 int32 caller(char buffer[]) {
     owns buffer[0..8];
     ensures result == 3 by {
-        execute();
-        have format::decimal_length(42u64) == 2u64 by {
-            apply(format::decimal_length_2(42u64));
+        step_until(function.exit);
+        have stdio::decimal_length(42u64) == 2u64 by {
+            apply(stdio::decimal_length_2(42u64));
         }
         have result == 3 by {
-            simp() using { result == (int32) format::decimal_length(42u64); format::decimal_length(42u64) == 2u64; };
+            deduce(result == stdio::decimal_length(42u64) as int32, stdio::decimal_length(42u64) == 2u64);
         }
     }
 }

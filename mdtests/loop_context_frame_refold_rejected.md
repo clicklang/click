@@ -109,8 +109,8 @@ function plug(ctx: Context, sub: HeapTree) -> HeapTree
 
 theorem plug_top_frame(sub: HeapTree) {
     ensures plug(Context::Top, sub) == sub by {
-        unfold(plug(Context::Top, sub));
-        normalize();
+        reveal(plug(Context::Top, sub));
+        close();
     }
 }
 
@@ -118,8 +118,8 @@ theorem plug_left_frame(parent: struct tree_node*, value: int, sibling: HeapTree
                         up: Context, sub: HeapTree) {
     ensures plug(Context::Left(parent, value, sibling, up), sub)
         == plug(up, HeapTree::Node(parent, value, sub, sibling)) by {
-        unfold(plug(Context::Left(parent, value, sibling, up), sub));
-        normalize();
+        reveal(plug(Context::Left(parent, value, sibling, up), sub));
+        close();
     }
 }
 
@@ -127,8 +127,8 @@ theorem plug_right_frame(parent: struct tree_node*, value: int, sibling: HeapTre
                          up: Context, sub: HeapTree) {
     ensures plug(Context::Right(parent, value, sibling, up), sub)
         == plug(up, HeapTree::Node(parent, value, sibling, sub)) by {
-        unfold(plug(Context::Right(parent, value, sibling, up), sub));
-        normalize();
+        reveal(plug(Context::Right(parent, value, sibling, up), sub));
+        close();
     }
 }
 
@@ -151,9 +151,9 @@ struct tree_node* tree_leftmost(struct tree_node* root) {
     step();
     let ctx = fold(ctx_at(root), { model: Context::Top });
     have plug(ctx.model, t.model) == old(t.model) by {
-        rewrite(ctx.model == Context::Top);
-        unfold(plug(Context::Top, t.model));
-        normalize();
+        rewrite(ctx.model, Context::Top);
+        reveal(plug(Context::Top, t.model));
+        close();
     }
     loop {
         owns ctx: ctx_at(root);
@@ -162,65 +162,68 @@ struct tree_node* tree_leftmost(struct tree_node* root) {
         invariant t.model != HeapTree::Empty;
         invariant plug(ctx.model, t.model) == old(t.model);
 
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             match t.model {
-                HeapTree::Empty => { contradiction(t.model == HeapTree::Empty); },
+                HeapTree::Empty => { close(); },
                 HeapTree::Node(identity, value, left_model, right_model) => {
                     have plug(Context::Left(identity, value, right_model, ctx.model), left_model)
                         == old(t.model) by {
-                        unfold(plug(Context::Left(identity, value, right_model, ctx.model),
+                        reveal(plug(Context::Left(identity, value, right_model, ctx.model),
                             left_model));
-                        rewrite(HeapTree::Node(identity, value, left_model, right_model) == t.model);
-                        assumption();
+                        rewrite(plug(Context::Left(identity, value, right_model, ctx.model), left_model),
+                                plug(ctx.model, HeapTree::Node(identity, value, left_model, right_model)));
+                        rewrite(HeapTree::Node(identity, value, left_model, right_model), t.model);
+                        close();
                     }
                     let { left: l, right: rt } = unfold(t);
                     have plug(Context::Left(root, value, right_model, ctx.model), left_model)
                         == old(t.model) by {
-                        rewrite(root == identity);
-                        assumption();
+                        rewrite(root, identity);
+                        close();
                     }
                     let frame = fold(ctx_at(root->left), {
-                        model: Context::Left(root, value, right_model, ctx.model)
-                    }, { sibling: rt, up: ctx });
+                        model: Context::Left(root, value, right_model, ctx.model),
+                        sibling: rt, up: ctx
+                    });
                     let again = fold(ctx_at(root->left), {
-                        model: Context::Left(root, value, right_model, Context::Top)
-                    }, { sibling: rt, up: ctx });
+                        model: Context::Left(root, value, right_model, Context::Top),
+                        sibling: rt, up: ctx
+                    });
                     step();
-                    close_invariants();
                 },
             }
         }
     }
     match t.model {
-        HeapTree::Empty => { contradiction(t.model == HeapTree::Empty); },
+        HeapTree::Empty => { close(); },
         HeapTree::Node(identity, value, left_model, right_model) => {
             have plug(ctx.model, HeapTree::Node(identity, value, left_model, right_model))
                 == old(t.model) by {
-                rewrite(HeapTree::Node(identity, value, left_model, right_model) == t.model);
-                assumption();
+                rewrite(HeapTree::Node(identity, value, left_model, right_model), t.model);
+                close();
             }
             let { left: l, right: rt } = unfold(t);
             have heap_left(HeapTree::Node(identity, value, left_model, right_model))
                 == left_model by {
-                unfold(heap_left(HeapTree::Node(identity, value, left_model, right_model)));
-                normalize();
+                reveal(heap_left(HeapTree::Node(identity, value, left_model, right_model)));
+                close();
             }
             let sub = fold(tree_at(root), {
-                model: HeapTree::Node(identity, value, left_model, right_model)
-            }, { left: l, right: rt });
+                model: HeapTree::Node(identity, value, left_model, right_model),
+                left: l, right: rt
+            });
             have heap_left(sub.model) == HeapTree::Empty by {
-                rewrite(sub.model == HeapTree::Node(identity, value, left_model, right_model));
-                rewrite(heap_left(HeapTree::Node(identity, value, left_model, right_model))
-                    == left_model);
-                assumption();
+                rewrite(sub.model, HeapTree::Node(identity, value, left_model, right_model));
+                rewrite(heap_left(HeapTree::Node(identity, value, left_model, right_model)), left_model);
+                close();
             }
             have plug(ctx.model, sub.model) == old(t.model) by {
-                rewrite(sub.model == HeapTree::Node(identity, value, left_model, right_model));
-                assumption();
+                rewrite(sub.model, HeapTree::Node(identity, value, left_model, right_model));
+                close();
             }
             step();
-            simp();
+            close();
         },
     }
 }

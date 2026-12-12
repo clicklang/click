@@ -90,17 +90,35 @@ impl DeclarationTable {
 }
 
 fn refuse_reserved_name(kind: DeclarationKind, name: &str) -> Result<(), ClickError> {
+    if name == "ieee_eq"
+        && matches!(
+            kind,
+            DeclarationKind::Predicate | DeclarationKind::Contract | DeclarationKind::Function
+        )
+    {
+        return Err(ClickError::new(
+            "`ieee_eq` is a built-in proposition and cannot be redefined",
+        ));
+    }
     match kind {
         DeclarationKind::Predicate | DeclarationKind::Contract => {
             if matches!(
                 name,
-                "same_object" | crate::kernel::SAME_OBJECT_PREDICATE_NAME
+                "little_endian" | crate::kernel::LITTLE_ENDIAN_PREDICATE_NAME
             ) {
                 return Err(ClickError::new(
-                    "`same_object` is a built-in proposition and cannot be redefined",
+                    "`little_endian` is a built-in proposition and cannot be redefined",
                 ));
             }
-            if matches!(name, "held" | crate::kernel::MUTEX_HELD_PREDICATE_NAME) {
+            if matches!(
+                name,
+                "same_allocation" | crate::kernel::SAME_ALLOCATION_PREDICATE_NAME
+            ) {
+                return Err(ClickError::new(
+                    "`same_allocation` is a built-in proposition and cannot be redefined",
+                ));
+            }
+            if name == "held" {
                 return Err(ClickError::new(
                     "`held` is a built-in proposition and cannot be redefined",
                 ));
@@ -128,13 +146,24 @@ fn refuse_reserved_name(kind: DeclarationKind, name: &str) -> Result<(), ClickEr
         DeclarationKind::Theorem => {
             if matches!(
                 name,
-                "integer_range_fold_empty" | "integer_range_fold_append"
+                "integer_range_fold_empty"
+                    | "integer_range_fold_append"
+                    | "population_member_count_zero"
             ) {
                 return Err(ClickError::new(format!(
                     "`{name}` names a law the kernel supplies, and a citation of it applies that law; rename the theorem"
                 )));
             }
         }
+    }
+    if matches!(kind, DeclarationKind::Predicate | DeclarationKind::Function)
+        && matches!(name, "c" | "rust")
+    {
+        return Err(ClickError::new(format!(
+            "`{name}(...)` was the program-binding form, now `program::name`, and is refused \
+             with that replacement, so a {} named `{name}` could never be called; rename it",
+            kind.noun()
+        )));
     }
     if matches!(kind, DeclarationKind::Predicate | DeclarationKind::Function)
         && BUILTIN_CALL_FORMS.contains(&name)
@@ -155,13 +184,16 @@ const BUILTIN_CALL_FORMS: &[&str] = &[
     "aligned",
     "at",
     "byte_offset",
-    "c",
     "contains",
     "defined",
+    "exact",
     "memory",
     "object",
     "old",
     "separate",
+    "float32_from_bits",
+    "float64_from_bits",
     "sizeof",
     "viewable",
+    "with_address",
 ];

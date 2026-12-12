@@ -21,16 +21,16 @@ verifying "reopen.c";
 void inspect(struct object* obj) {
     owns obj->refs;
     ensures obj->refs == old(obj->refs);
-} by { execute(); simp(); }
+}
 void restored(struct object* obj) {
     owns control(obj);
 } by {
-    open(control(obj)) {
+    with(control(obj)) {
         step();
         step();
-        execute();
+        step_until(function.exit);
     }
-    simp();
+    close();
 }
 ```
 

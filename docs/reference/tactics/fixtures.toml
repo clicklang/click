@@ -8,14 +8,19 @@ path = "mdtests/proof_match_resource.md"
 needle = "match c.model {"
 
 [[form]]
-id = "both"
+id = "all"
 path = "mdtests/proof_both_and.md"
-needle = "both { normalize(); } and {"
+needle = "x <= x => { close(); }"
 
 [[form]]
 id = "mark"
 path = "mdtests/proof_mark_current_frontier.md"
 needle = "mark after_first_write;"
+
+[[form]]
+id = "point-let"
+path = "mdtests/a_point_let_names_a_program_point_for_at.md"
+needle = "let before_writes = statement(0).entry;"
 
 [[form]]
 id = "step"
@@ -45,7 +50,7 @@ needle = "step(increment, { first: c });"
 [[form]]
 id = "step-by"
 path = "mdtests/step_by_proves_its_one_open_obligation.md"
-needle = "step() by { simp(); }"
+needle = "step() by { close(); }"
 
 [[form]]
 id = "step-requires"
@@ -58,29 +63,19 @@ path = "mdtests/user_tactic_reshapes_owned_resources.md"
 needle = "divide(p, { x: x });"
 
 [[form]]
-id = "execute"
-path = "mdtests/tactic_execute.md"
-needle = "execute();"
+id = "step-until"
+path = "mdtests/step_until_steps_to_a_statement.md"
+needle = "step_until(statement(2).entry);"
 
 [[form]]
-id = "execute-until"
-path = "mdtests/execute_until_current_frontier.md"
-needle = "execute_until(statement(3));"
-
-[[form]]
-id = "unfold-predicate"
-path = "mdtests/sorted_predicate.md"
-needle = "unfold(sorted);"
-
-[[form]]
-id = "unfold-function"
+id = "reveal-function"
 path = "mdtests/pure_function_unfold.md"
-needle = "unfold(clamp_nonpositive(n));"
+needle = "reveal(clamp_nonpositive(n));"
 
 [[form]]
-id = "peel-function"
-path = "mdtests/unfold_fold_function_empty_range.md"
-needle = "peel(icount(p, lo, hi, x)) using {"
+id = "reveal-predicate"
+path = "mdtests/sorted_predicate.md"
+needle = "reveal(sorted(p, n));"
 
 [[form]]
 id = "unfold-resource"
@@ -93,19 +88,9 @@ path = "mdtests/composite_resource_composes_token.md"
 needle = "fold(live_server(fd, state));"
 
 [[form]]
-id = "construct-resource"
-path = "src/surface/tests/contract_tests.rs"
-needle = "construct(open_fd(result));"
-
-[[form]]
 id = "induct"
 path = "mdtests/pure_induction_countdown.md"
-needle = "induct(n) as ih;"
-
-[[form]]
-id = "structural-induct"
-path = "mdtests/algebraic_structural_induction.md"
-needle = "induct(xs) as ih {"
+needle = "let ih = induct(n);"
 
 [[form]]
 id = "apply-induction"
@@ -113,29 +98,9 @@ path = "mdtests/pure_induction_countdown.md"
 needle = "apply(ih(n - 1));"
 
 [[form]]
-id = "apply-induction-using"
-path = "mdtests/pure_induction_countdown_explicit.md"
-needle = "apply(ih(n - 1)) using {"
-
-[[form]]
-id = "arithmetic"
-path = "mdtests/pure_arithmetic_rejects_unbounded_overflow.md"
-needle = "arithmetic();"
-
-[[form]]
-id = "arithmetic-using"
-path = "mdtests/pure_arithmetic_affine.md"
-needle = "arithmetic() using {"
-
-[[form]]
-id = "arithmetic-certificate"
-path = "mdtests/arithmetic_certificate_surface.md"
-needle = "arithmetic_certificate {"
-
-[[form]]
-id = "arithmetic-certificate-signed-int32"
-path = "mdtests/signed_int32_certificate_composition.md"
-needle = "arithmetic_certificate signed_int32 {"
+id = "apply-fact"
+path = "mdtests/apply_implication_fact.md"
+needle = "apply(h);"
 
 [[form]]
 id = "apply-theorem"
@@ -143,19 +108,14 @@ path = "mdtests/pure_theorem_apply.md"
 needle = "apply(nonnegative_body(y));"
 
 [[form]]
-id = "apply-theorem-using"
-path = "mdtests/produced_population_count_in_ensured_predicate.md"
-needle = "apply(int32_greater_equal_and_not_greater_than_implies_equal(amount, 0)) using {"
-
-[[form]]
 id = "have"
 path = "mdtests/post_execution_have_checks_each_path.md"
-needle = "have result == 1 by simp();"
+needle = "have result == 1 by close();"
 
 [[form]]
-id = "open"
+id = "with"
 path = "mdtests/resource_population_open.md"
-needle = "open(control(obj)) {"
+needle = "with(control(obj)) {"
 
 [[form]]
 id = "if"
@@ -173,6 +133,11 @@ path = "mdtests/frontier_branch.md"
 needle = "branch ensuring {"
 
 [[form]]
+id = "finish"
+path = "mdtests/branch_arm_finish.md"
+needle = "finish();"
+
+[[form]]
 id = "loop"
 path = "mdtests/count_to_n_loop_invariant.md"
 needle = "loop {"
@@ -185,17 +150,17 @@ needle = "observe(live_fd(fd));"
 [[form]]
 id = "witness"
 path = "mdtests/witness_and_choose.md"
-needle = "witness { k: 0 }"
+needle = "witness(0)"
 
 [[form]]
 id = "obtain"
 path = "mdtests/integer_exists_choose.md"
-needle = "obtain (candidate: Integer) { candidate == candidate }"
+needle = "let candidate = obtain(exists (k: Integer) { k == k });"
 
 [[form]]
-id = "assumption"
-path = "mdtests/assumption_uses_equality_congruence.md"
-needle = "assumption();"
+id = "close"
+path = "mdtests/close_tactic.md"
+needle = "close();"
 
 [[form]]
 id = "outcomes"
@@ -203,29 +168,14 @@ path = "tests/cpp_import.rs"
 needle = "outcomes {"
 
 [[form]]
-id = "extract"
-path = "src/surface/tests/tactic_tests/logical_tactics.rs"
-needle = "extract(k == k);"
-
-[[form]]
-id = "normalize"
-path = "mdtests/simple_tactics.md"
-needle = "normalize();"
-
-[[form]]
-id = "normalize-using"
-path = "mdtests/normalize_using.md"
-needle = "normalize() using { not(xs == ys); }"
-
-[[form]]
 id = "intro"
 path = "mdtests/copy_n_segment_invariant.md"
-needle = "intro();"
+needle = "intro() {"
 
 [[form]]
 id = "intro-as"
 path = "mdtests/intro_as_names_the_introduced_variable.md"
-needle = "intro() as row;"
+needle = "intro(row) {"
 
 [[form]]
 id = "enumerate"
@@ -233,76 +183,66 @@ path = "src/surface/tests/tactic_tests/logical_tactics.rs"
 needle = "enumerate();"
 
 [[form]]
-id = "contradiction"
-path = "src/surface/tests/surface_syntax.rs"
-needle = "contradiction(x == x);"
-
-[[form]]
-id = "close-invariants"
-path = "mdtests/c_decreases_count_up.md"
-needle = "close_invariants();"
-
-[[form]]
-id = "close-invariants-by"
-path = "mdtests/loop_invariant_body.md"
-needle = "close_invariants() by {"
-
-[[form]]
 id = "rewrite"
 path = "mdtests/simple_tactics.md"
-needle = "rewrite(x == y);"
-
-[[form]]
-id = "transport"
-path = "mdtests/simple_statement_step_explicit_transport.md"
-needle = "transport(old(p[0]) == 7, p[0] == 7);"
-
-[[form]]
-id = "transport-using"
-path = "src/surface/tests/tactic_tests/statement_steps.rs"
-needle = "transport(old(p[0]) == 7, p[0] == 7) using {"
+needle = "rewrite(x, y);"
 
 [[form]]
 id = "instantiate"
-path = "mdtests/instantiate_without_using_finds_its_guards.md"
+path = "mdtests/instantiate_propagates_known_guards.md"
 needle = "}, k);"
 
 [[form]]
-id = "instantiate-using"
-path = "src/surface/tests/tactic_tests/logical_tactics.rs"
-needle = "instantiate(forall (k: int32) {"
+id = "deduce"
+path = "mdtests/solve_closes_one_goal.md"
+needle = "deduce("
 
 [[form]]
-id = "simp"
-path = "mdtests/simp_postconditions.md"
-needle = "simp();"
+id = "release-view"
+path = "mdtests/explicit_produced_view.md"
+needle = "release_view(*p);"
 
 [[form]]
-id = "simp-using"
-path = "mdtests/condition_search_explicit_decomposition.md"
-needle = "simp() using {"
-
-[[form]]
-id = "take-element"
+id = "unfold-slot"
 path = "mdtests/iterated_ownership_allocate_one.md"
-needle = "take(data[index..index + 1]);"
+needle = "unfold(arena_cells(data, occupied, capacity)[index]);"
 
 [[form]]
-id = "give-element"
+id = "fold-slot"
 path = "mdtests/iterated_ownership_release_one.md"
-needle = "give(data[index..index + 1]);"
+needle = "fold(arena_cells(data, occupied, capacity)[index]);"
 
 [[form]]
-id = "gather-resource"
-path = "mdtests/iterated_ownership_gather_scatter.md"
-needle = "gather(arena_cells(data, occupied, capacity));"
+id = "fold-iterated-clause"
+path = "mdtests/iterated_ownership_whole_clause.md"
+needle = "fold(arena_cells(data, occupied, capacity)[..]);"
 
 [[form]]
-id = "scatter-resource"
-path = "mdtests/iterated_ownership_gather_scatter.md"
-needle = "scatter(arena_cells(data, occupied, capacity));"
+id = "unfold-iterated-clause"
+path = "mdtests/iterated_ownership_fold_fresh_heap_map.md"
+needle = "unfold(arena_cells(data, occupied, capacity)[..]);"
 
 [[form]]
 id = "step-contract-map"
 path = "mdtests/named_contract_call_output_bindings.md"
 needle = "let { result: status, output: done } = step(Repair, { input: dirty });"
+
+[[form]]
+id = "preserve"
+path = "mdtests/preserve_step_carries_a_fact.md"
+needle = "preserve(memory(*q), statement(0));"
+
+[[form]]
+id = "check-termination-local"
+path = "mdtests/termination_ordinary_proof_steps.md"
+needle = "check_termination_local("
+
+[[form]]
+id = "check-termination-component"
+path = "mdtests/termination_ordinary_proof_steps.md"
+needle = "check_termination_component("
+
+[[form]]
+id = "check-termination-callbacks"
+path = "mdtests/termination_ordinary_proof_steps.md"
+needle = "check_termination_callbacks("

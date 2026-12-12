@@ -5,9 +5,10 @@
 //! while retaining the caller's lifetime obligation.
 
 use super::*;
-use crate::kernel::loans::{
-    CheckedLoanCallEvidence, CheckedLoanCallEvidenceSequence, CheckedLoanTransition, LoanRefusal,
-    append_checked_loan_evidence, empty_checked_loan_evidence_sequence,
+use crate::kernel::borrows::{
+    BorrowRefusal, CheckedBorrowCallEvidence, CheckedBorrowCallEvidenceSequence,
+    CheckedBorrowTransition, append_checked_borrow_evidence,
+    empty_checked_borrow_evidence_sequence,
 };
 
 /// A description backed by one actual, rooted use input, not by its address.
@@ -15,42 +16,45 @@ use crate::kernel::loans::{
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct AssumedMutexProtocol {
     pub(super) usage: MutexUseBinding,
-    pub(super) holder: LoanParticipantId,
-    pub(super) use_fact: CResourceFact,
-    pub(super) lifetime: CResourceFact,
+    pub(super) holder: BorrowParticipantId,
+    pub(super) use_fact: ResourceFact,
+    pub(super) lifetime: ResourceFact,
 }
 
-/// An exact acquisition receipt. The guard atom and its loan hold must also
+/// An exact acquisition receipt. The guard atom and its borrow hold must also
 /// remain in the state; copying this receipt never copies ownership.
 #[derive(Clone, Debug)]
 pub(super) struct AssumedMutexGuard {
     pub(super) protocol: AssumedMutexProtocol,
-    pub(super) fact: CResourceFact,
-    pub(super) hold: LoanHoldId,
+    pub(super) fact: ResourceFact,
+    pub(super) hold: BorrowHoldId,
     pub(super) payload: Option<crate::kernel::ResourceInstance>,
 }
 
 pub(super) struct AssumedMutexTransition {
-    pub(super) state: CState,
-    pub(super) evidence: CheckedLoanCallEvidenceSequence,
+    pub(super) state: ExecutionState,
+    pub(super) evidence: CheckedBorrowCallEvidenceSequence,
 }
 
 impl AssumedMutexProtocol {
     pub(super) fn bind(
-        state: &CState,
+        state: &ExecutionState,
         usage: MutexUseBinding,
     ) -> Result<Self, MutexTransitionError> {
         if !state.preserves_mutex_protocols {
             return Err("abstract mutex protocols require independent contract input state".into());
         }
         let holder = state
-            .loan_participant
+            .borrow_participant
             .ok_or("missing mutex use participant")?;
-        let loans = state.loan_ledger.as_ref().ok_or("missing mutex use loan")?;
-        let use_fact = loans.mutex_use_resource(usage, holder).map_err(|error| {
+        let borrows = state
+            .borrow_ledger
+            .as_ref()
+            .ok_or("missing mutex use borrow")?;
+        let use_fact = borrows.mutex_use_resource(usage, holder).map_err(|error| {
             MutexTransitionError::OwnedRefusal(format!("missing rooted mutex use input: {error}"))
         })?;
-        let CResource::MutexUse(identity) = use_fact.resource() else {
+        let Resource::MutexUse(identity) = use_fact.resource() else {
             unreachable!()
         };
         if state
@@ -63,7 +67,7 @@ impl AssumedMutexProtocol {
         let initialization = identity
             .initialization
             .ok_or_else(|| MutexTransitionError::MissingUse(identity.mutex.clone()))?;
-        let lifetime = CResourceFact::own(CResource::MutexLive(super::super::MutexIdentity {
+        let lifetime = ResourceFact::own(Resource::MutexLive(super::super::MutexIdentity {
             epoch: Some(initialization),
             mutex: identity.mutex.clone(),
         }));
@@ -75,20 +79,20 @@ impl AssumedMutexProtocol {
         })
     }
 
-    pub(super) fn mutex(&self) -> &Pointer {
-        let CResource::MutexUse(identity) = self.use_fact.resource() else {
+    pub(super) fn mutex(&self) -> &Address {
+        let Resource::MutexUse(identity) = self.use_fact.resource() else {
             unreachable!()
         };
         &identity.mutex
     }
 
-    pub(super) fn loans<'a>(
+    pub(super) fn borrows<'a>(
         &self,
-        state: &'a CState,
-    ) -> Result<&'a LoanLedger, MutexTransitionError> {
+        state: &'a ExecutionState,
+    ) -> Result<&'a BorrowLedger, MutexTransitionError> {
         let missing = || MutexTransitionError::MissingUse(self.mutex().clone());
         if !state.preserves_mutex_protocols
-            || state.loan_participant != Some(self.holder)
+            || state.borrow_participant != Some(self.holder)
             || state
                 .resources
                 .unique_owned_occurrence_for_fact(&self.use_fact)
@@ -96,7 +100,7 @@ impl AssumedMutexProtocol {
         {
             return Err(missing());
         }
-        let ledger = state.loan_ledger.as_ref().ok_or_else(missing)?;
+        let ledger = state.borrow_ledger.as_ref().ok_or_else(missing)?;
         if ledger
             .mutex_use_resource(self.usage, self.holder)
             .map_err(|_| missing())?
@@ -110,7 +114,7 @@ impl AssumedMutexProtocol {
     #[cfg(test)]
     pub(super) fn acquire(
         &self,
-        state: &CState,
+        state: &ExecutionState,
         assumptions: &PureFactContext,
     ) -> Result<(AssumedMutexTransition, AssumedMutexGuard), MutexTransitionError> {
         self.acquire_with_payload(
@@ -119,21 +123,26 @@ impl AssumedMutexProtocol {
             None,
             None,
             &mut crate::kernel::ExecutionBudget::beside_live_state(),
+            super::ProtocolSite::Own,
         )
     }
 
     pub(super) fn acquire_with_payload(
         &self,
-        state: &CState,
+        state: &ExecutionState,
         assumptions: &PureFactContext,
-        definition: Option<&crate::kernel::CCompositeResourceDefinition>,
-        output: Option<crate::kernel::Variable>,
+        definition: Option<&crate::kernel::CompositeResourceDefinition>,
+        output: Option<crate::kernel::InstanceId>,
         budget: &mut crate::kernel::ExecutionBudget,
+        site: super::ProtocolSite<'_>,
     ) -> Result<(AssumedMutexTransition, AssumedMutexGuard), MutexTransitionError> {
-        let loans = self.loans(state)?;
+        // The point the lock starts from, which names where its acquired
+        // population totals are spelled: inside a call, the call's entry.
+        let acquired_from = site.reads(state).program_point().id();
+        let borrows = self.borrows(state)?;
         // A hidden or removed guard still pins the scope. Do not decide local
         // heldness by merely searching the visible resource context.
-        loans
+        borrows
             .check_mutex_use_available(self.usage, self.holder, &state.resources)
             .map_err(|error| {
                 MutexTransitionError::OwnedRefusal(format!(
@@ -143,14 +152,15 @@ impl AssumedMutexProtocol {
         if state.resources.mutex_guard_at(self.mutex()).is_some() {
             return Err("mutex is already guarded".into());
         }
-        let (next, hold, transition) = loans
+        let (next, hold, transition) = borrows
             .hold_mutex_use_with_transition(self.usage, &self.lifetime, self.holder)
             .map_err(|_| MutexTransitionError::MissingUse(self.mutex().clone()))?;
-        let fact = CResourceFact::own(CResource::MutexGuard(super::super::MutexIdentity {
+        let fact = ResourceFact::own(Resource::MutexGuard(super::super::MutexIdentity {
             epoch: Some(fresh_acquisition_epoch()?),
             mutex: self.mutex().clone(),
         }));
-        let (memory, payload) = self.acquire_payload(state, definition, output, budget)?;
+        let (memory, payload) =
+            self.acquire_payload(state, definition, output, acquired_from, budget)?;
         let resources = state
             .resources
             .clone()
@@ -160,12 +170,20 @@ impl AssumedMutexProtocol {
                     "mutex guard conflicts with current authority: {error}"
                 ))
             })?;
-        let evidence = self.evidence(loans, transition, &next)?;
+        let evidence = self.evidence(borrows, transition, &next)?;
         let mut state = state.clone();
+        if let Some(payload) = &payload {
+            state.record_mint(
+                payload
+                    .introduction()
+                    .and_then(|introduced| introduced.mint_id),
+                crate::kernel::model_fields::minted_instance_origins(payload),
+            );
+        }
         state.resources = if let Some(payload) = &payload {
             resources
                 .try_compose_with_facts_delaying_normalization(
-                    [CResourceFact::own(CResource::Instance(payload.clone()))],
+                    [ResourceFact::own(Resource::Instance(payload.clone()))],
                     assumptions,
                 )
                 .map_err(|error| {
@@ -176,12 +194,41 @@ impl AssumedMutexProtocol {
         } else {
             resources
         };
-        state.memory = memory;
-        state.loan_ledger = Some(next);
+        site.install(&mut state, memory);
+        state.borrow_ledger = Some(next);
         if let (Some(payload), Some(definition)) = (&payload, definition) {
             state = state
-                .import_acquired_control_authorities(payload, definition, assumptions)
+                .import_acquired_control_authorities(
+                    payload,
+                    definition,
+                    assumptions,
+                    acquired_from,
+                )
                 .map_err(MutexTransitionError::OwnedRefusal)?;
+            // As for a control a call returns: a flat authority control's
+            // checked body permits observing its populations' counts while
+            // folded. Composite resources with child resources or branches
+            // expose their authorities when unfolded.
+            if definition.matched.is_none()
+                && definition.witnesses.is_empty()
+                && definition.condition.is_none()
+                && definition.children.is_empty()
+                && definition.resource_parameters.is_empty()
+                && definition.contains().iter().any(|spec| {
+                    matches!(
+                        spec.term(),
+                        crate::kernel::ResourceTerm::PopulationAuthority { .. }
+                    )
+                })
+            {
+                state = state
+                    .with_checked_current_control_wrapper(
+                        &ResourceFact::own(Resource::Instance(payload.clone())),
+                        definition,
+                        assumptions,
+                    )
+                    .map_err(MutexTransitionError::OwnedRefusal)?;
+            }
         }
         Ok((
             AssumedMutexTransition { state, evidence },
@@ -196,39 +243,41 @@ impl AssumedMutexProtocol {
 
     fn acquire_payload(
         &self,
-        state: &CState,
-        definition: Option<&crate::kernel::CCompositeResourceDefinition>,
-        output: Option<crate::kernel::Variable>,
+        state: &ExecutionState,
+        definition: Option<&crate::kernel::CompositeResourceDefinition>,
+        output: Option<crate::kernel::InstanceId>,
+        acquired_from: Option<crate::kernel::program_point::ProgramPointId>,
         budget: &mut crate::kernel::ExecutionBudget,
     ) -> Result<
         (
-            crate::kernel::CMemory,
+            crate::kernel::SymbolicMemory,
             Option<crate::kernel::ResourceInstance>,
         ),
         MutexTransitionError,
     > {
-        let CResource::MutexUse(usage) = self.use_fact.resource() else {
+        let Resource::MutexUse(usage) = self.use_fact.resource() else {
             unreachable!()
         };
         let Some(description) = &usage.protected else {
             if output.is_some() {
                 return Err("mutex_use has no protected resource type".into());
             }
-            return Ok((state.memory.clone(), None));
+            return Ok((state.memory().clone(), None));
         };
         // A release forgets everything the thread stops owning
         // (`forget_released_protected_memory`), so this thread holds no
         // observation of the protected memory here and acquisition need not
         // change memory. Its footprint may then depend on memory and reach
         // named children.
-        let instance = mint_protected_instance(description, definition, output, budget)?;
-        Ok((state.memory.clone(), Some(instance)))
+        let instance =
+            mint_protected_instance(description, definition, output, acquired_from, budget)?;
+        Ok((state.memory().clone(), Some(instance)))
     }
 
     #[cfg(test)]
     pub(super) fn release(
         &self,
-        state: &CState,
+        state: &ExecutionState,
         guard: &AssumedMutexGuard,
         assumptions: &PureFactContext,
     ) -> Result<AssumedMutexTransition, MutexTransitionError> {
@@ -237,24 +286,26 @@ impl AssumedMutexProtocol {
             guard,
             assumptions,
             None,
-            &[],
+            &Arc::default(),
             &mut crate::kernel::ExecutionBudget::beside_live_state(),
+            super::ProtocolSite::Own,
         )
     }
 
     pub(super) fn release_with_payload(
         &self,
-        state: &CState,
+        state: &ExecutionState,
         guard: &AssumedMutexGuard,
         assumptions: &PureFactContext,
-        selected: Option<crate::kernel::Variable>,
-        definitions: &[crate::kernel::CCompositeResourceDefinition],
+        selected: Option<crate::kernel::InstanceId>,
+        definitions: &Arc<[crate::kernel::CompositeResourceDefinition]>,
         budget: &mut crate::kernel::ExecutionBudget,
+        site: super::ProtocolSite<'_>,
     ) -> Result<AssumedMutexTransition, MutexTransitionError> {
         if guard.protocol != *self {
             return Err(MutexTransitionError::MissingGuard(self.mutex().clone()));
         }
-        let loans = self.loans(state)?;
+        let borrows = self.borrows(state)?;
         if state
             .resources
             .unique_owned_occurrence_for_fact(&guard.fact)
@@ -263,10 +314,10 @@ impl AssumedMutexProtocol {
             return Err(MutexTransitionError::MissingGuard(self.mutex().clone()));
         }
         let restored = if let Some(acquired) = &guard.payload {
-            let CResource::MutexUse(usage) = self.use_fact.resource() else {
+            let Resource::MutexUse(usage) = self.use_fact.resource() else {
                 unreachable!()
             };
-            let required = CResourceFact::own(CResource::Instance(acquired.clone()));
+            let required = ResourceFact::own(Resource::Instance(acquired.clone()));
             let current = match selected {
                 Some(identity) => state.owned_resource_instance(identity),
                 None => state.resources.owned_instance(acquired.identity()),
@@ -279,20 +330,21 @@ impl AssumedMutexProtocol {
             {
                 return Err(MutexTransitionError::MismatchedInvariant {
                     required,
-                    supplied: CResourceFact::own(CResource::Instance(current.clone())),
+                    supplied: ResourceFact::own(Resource::Instance(current.clone())),
                 });
             }
-            if loans.has_active_memory_loans() || state.loan_view_bindings.iter().next().is_some() {
-                return Err("protected mutex release requires returned memory loans".into());
+            if borrows.has_active_memory_borrows() || state.borrow_bindings.iter().next().is_some()
+            {
+                return Err("protected mutex release requires returned memory borrows".into());
             }
-            Some(CResourceFact::own(CResource::Instance(current.clone())))
+            Some(ResourceFact::own(Resource::Instance(current.clone())))
         } else {
             if selected.is_some() {
                 return Err("mutex_use has no protected resource type".into());
             }
             None
         };
-        let (next, transition) = loans
+        let (next, transition) = borrows
             .release_mutex_use_hold_with_transition(
                 self.usage,
                 &self.lifetime,
@@ -315,46 +367,47 @@ impl AssumedMutexProtocol {
         let memory = match &restored {
             Some(released) => forget_released_protected_memory(
                 state,
+                site.reads(state),
                 released,
                 &resources,
                 definitions,
                 assumptions,
                 budget,
             )?,
-            None => state.memory.clone(),
+            None => state.memory().clone(),
         };
-        let evidence = self.evidence(loans, transition, &next)?;
+        let evidence = self.evidence(borrows, transition, &next)?;
         let mut state = state.clone();
         state.resources = resources;
-        state.memory = memory;
-        state.loan_ledger = Some(next);
+        site.install(&mut state, memory);
+        state.borrow_ledger = Some(next);
         Ok(AssumedMutexTransition { state, evidence })
     }
 
     #[cfg(test)]
-    pub(super) fn check_return(&self, state: &CState) -> Result<(), MutexTransitionError> {
-        self.loans(state)?
+    pub(super) fn check_return(&self, state: &ExecutionState) -> Result<(), MutexTransitionError> {
+        self.borrows(state)?
             .check_assumed_mutex_use_return(self.usage, self.holder, &state.resources)
             .map_err(|_| MutexTransitionError::MissingUse(self.mutex().clone()))
     }
 
     fn evidence(
         &self,
-        before: &LoanLedger,
-        transition: CheckedLoanTransition,
-        after: &LoanLedger,
-    ) -> Result<CheckedLoanCallEvidenceSequence, MutexTransitionError> {
-        let evidence = CheckedLoanCallEvidence::runtime_mutex_transition(
+        before: &BorrowLedger,
+        transition: CheckedBorrowTransition,
+        after: &BorrowLedger,
+    ) -> Result<CheckedBorrowCallEvidenceSequence, MutexTransitionError> {
+        let evidence = CheckedBorrowCallEvidence::runtime_mutex_transition(
             before,
             self.holder,
             transition,
             after,
         )
-        .map_err(|_: LoanRefusal| {
+        .map_err(|_: BorrowRefusal| {
             MutexTransitionError::Refusal("invalid mutex lifetime transition")
         })?;
-        Ok(append_checked_loan_evidence(
-            &empty_checked_loan_evidence_sequence(),
+        Ok(append_checked_borrow_evidence(
+            &empty_checked_borrow_evidence_sequence(),
             Some(Arc::new(evidence)),
         ))
     }
@@ -365,25 +418,27 @@ impl AssumedMutexProtocol {
 #[derive(Clone, Debug)]
 pub(in crate::kernel) struct OpaqueMutexAcquisitions {
     pub(super) identity: u64,
-    pub(super) receipts: PersistentMap<Pointer, Arc<AssumedMutexGuard>>,
+    pub(super) receipts: PersistentMap<Address, Arc<AssumedMutexGuard>>,
     pub(super) storage: MutexLedger,
-    pub(super) holders: PersistentMap<LoanParticipantId, usize>,
+    pub(super) holders: PersistentMap<BorrowParticipantId, usize>,
 }
 
 impl OpaqueMutexAcquisitions {
-    pub(in crate::kernel) fn has_local_hold(&self, participant: Option<LoanParticipantId>) -> bool {
+    pub(in crate::kernel) fn has_local_hold(
+        &self,
+        participant: Option<BorrowParticipantId>,
+    ) -> bool {
         participant.is_none_or(|holder| self.holders.contains_key(&holder))
     }
-    pub(super) fn guard_resource(&self, mutex: &Pointer) -> Option<CResourceFact> {
+    pub(super) fn guard_resource(&self, mutex: &Address) -> Option<ResourceFact> {
         self.receipts.get(mutex).map(|guard| guard.fact.clone())
     }
     pub(super) fn acquisition_conflicts(
         &self,
-        mutex: &Pointer,
+        mutex: &Address,
         assumptions: &PureFactContext,
     ) -> bool {
-        let bytes = crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin()
-            .mutex_storage_bytes;
+        let bytes = crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES;
         ledger_storage_write_refusal(
             &self.storage,
             &storage_range(mutex, bytes),
@@ -418,33 +473,33 @@ impl Hash for OpaqueMutexAcquisitions {
 
 #[cfg(test)]
 pub(in crate::kernel) fn opaque_runtime_transition(
-    state: &CState,
-    mutex: &Pointer,
+    state: &ExecutionState,
+    mutex: &Address,
     acquire: bool,
     assumptions: &PureFactContext,
-) -> Result<(CState, CheckedLoanCallEvidenceSequence), MutexTransitionError> {
+) -> Result<(ExecutionState, CheckedBorrowCallEvidenceSequence), MutexTransitionError> {
     opaque_runtime_transition_with_payload(
         state,
         mutex,
         acquire,
         assumptions,
         None,
-        &[],
+        &Arc::default(),
         None,
         &mut crate::kernel::ExecutionBudget::beside_live_state(),
     )
 }
 
 pub(in crate::kernel) fn opaque_runtime_transition_with_payload(
-    state: &CState,
-    mutex: &Pointer,
+    state: &ExecutionState,
+    mutex: &Address,
     acquire: bool,
     assumptions: &PureFactContext,
-    definition: Option<&crate::kernel::CCompositeResourceDefinition>,
-    definitions: &[crate::kernel::CCompositeResourceDefinition],
-    payload_identity: Option<crate::kernel::Variable>,
+    definition: Option<&crate::kernel::CompositeResourceDefinition>,
+    definitions: &Arc<[crate::kernel::CompositeResourceDefinition]>,
+    payload_identity: Option<crate::kernel::InstanceId>,
     budget: &mut crate::kernel::ExecutionBudget,
-) -> Result<(CState, CheckedLoanCallEvidenceSequence), MutexTransitionError> {
+) -> Result<(ExecutionState, CheckedBorrowCallEvidenceSequence), MutexTransitionError> {
     opaque_runtime_transition_with_selected_use(
         state,
         mutex,
@@ -455,20 +510,22 @@ pub(in crate::kernel) fn opaque_runtime_transition_with_payload(
         payload_identity,
         budget,
         None,
+        super::ProtocolSite::Own,
     )
 }
 
 pub(super) fn opaque_runtime_transition_with_selected_use(
-    state: &CState,
-    mutex: &Pointer,
+    state: &ExecutionState,
+    mutex: &Address,
     acquire: bool,
     assumptions: &PureFactContext,
-    definition: Option<&crate::kernel::CCompositeResourceDefinition>,
-    definitions: &[crate::kernel::CCompositeResourceDefinition],
-    payload_identity: Option<crate::kernel::Variable>,
+    definition: Option<&crate::kernel::CompositeResourceDefinition>,
+    definitions: &Arc<[crate::kernel::CompositeResourceDefinition]>,
+    payload_identity: Option<crate::kernel::InstanceId>,
     budget: &mut crate::kernel::ExecutionBudget,
-    selected_use: Option<&CResourceFact>,
-) -> Result<(CState, CheckedLoanCallEvidenceSequence), MutexTransitionError> {
+    selected_use: Option<&ResourceFact>,
+    site: super::ProtocolSite<'_>,
+) -> Result<(ExecutionState, CheckedBorrowCallEvidenceSequence), MutexTransitionError> {
     if !state.preserves_mutex_protocols {
         return Err("opaque mutex transitions require preserving use authority".into());
     }
@@ -476,7 +533,7 @@ pub(super) fn opaque_runtime_transition_with_selected_use(
         let fact = selected_use
             .or_else(|| state.resources.mutex_use_candidate_at(mutex))
             .ok_or_else(|| MutexTransitionError::MissingUse(mutex.clone()))?;
-        let CResource::MutexUse(identity) = fact.resource() else {
+        let Resource::MutexUse(identity) = fact.resource() else {
             unreachable!()
         };
         let usage = identity
@@ -498,6 +555,7 @@ pub(super) fn opaque_runtime_transition_with_selected_use(
             definition,
             payload_identity,
             budget,
+            site,
         )?;
         let mut holders = state
             .opaque_mutex_acquisitions
@@ -524,8 +582,7 @@ pub(super) fn opaque_runtime_transition_with_selected_use(
                         MutexInitializationId(
                             identity.initialization.expect("checked initialization"),
                         ),
-                        crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin()
-                            .mutex_storage_bytes,
+                        crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES,
                     ),
                     invariant: None,
                     interface: None,
@@ -557,6 +614,7 @@ pub(super) fn opaque_runtime_transition_with_selected_use(
             payload_identity,
             definitions,
             budget,
+            site,
         )?;
         let receipts = held.receipts.without_key(mutex);
         let holder = guard.protocol.holder;
@@ -582,11 +640,13 @@ pub(super) fn opaque_runtime_transition_with_selected_use(
 }
 
 /// A fresh instance of the protected resource with arbitrary fields, as an
-/// acquisition hands it out. Memory is not changed here.
+/// acquisition hands it out, minted at the point the lock starts from,
+/// `acquired_from`. SymbolicMemory is not changed here.
 pub(super) fn mint_protected_instance(
     description: &crate::kernel::ResourceDescription,
-    definition: Option<&crate::kernel::CCompositeResourceDefinition>,
-    output: Option<crate::kernel::Variable>,
+    definition: Option<&crate::kernel::CompositeResourceDefinition>,
+    output: Option<crate::kernel::InstanceId>,
+    acquired_from: Option<crate::kernel::program_point::ProgramPointId>,
     budget: &mut crate::kernel::ExecutionBudget,
 ) -> Result<crate::kernel::ResourceInstance, MutexTransitionError> {
     use crate::kernel::{ResourceInstance, functions::ModelFieldMintSite, model_fields::ModelMint};
@@ -605,32 +665,46 @@ pub(super) fn mint_protected_instance(
     }
     let identity = match output {
         Some(identity) => identity,
-        None => budget
-            .allocate_kernel_variable()
-            .map_err(|_| "protected resource identity allocation exceeded its budget")?,
+        None => crate::kernel::InstanceId::from_variable(
+            budget
+                .allocate_kernel_variable()
+                .map_err(|_| "protected resource identity allocation exceeded its budget")?,
+        ),
     };
-    let fields = crate::kernel::functions::arbitrary_resource_instance_fields(
-        description.schema(),
-        ModelFieldMintSite {
-            identity,
-            minted_by: &ModelMint::Produced {
-                callee: Arc::from("pthread_mutex_lock"),
-            },
+    let site = ModelFieldMintSite {
+        identity,
+        minted_by: &ModelMint::Produced {
+            callee: Arc::from(crate::languages::c::thread_runtime::MutexOperation::Lock.name()),
+            by_proof_step: false,
         },
+        minted_at: acquired_from,
+        mint_id: crate::kernel::model_fields::MintId::next(),
+    };
+    // The path that installs the instance records these origins from the
+    // introduction it carries (`minted_instance_origins`).
+    let (fields, _) = crate::kernel::functions::arbitrary_resource_instance_fields(
+        description.schema(),
+        site,
         budget,
     )
     .map_err(|_| "protected resource model allocation exceeded its budget")?;
+    let introduction = site.introduction();
     Ok(ResourceInstance::new(
         identity,
         description.family().into(),
-        description.arguments().iter().cloned().collect(),
+        description
+            .arguments()
+            .iter()
+            .map(crate::kernel::ResourceFieldValue::into_native)
+            .collect(),
         description.schema().clone(),
         fields,
     )
-    .ok_or("protected mutex type requires an exclusive resource")?)
+    .ok_or("protected mutex type requires an exclusive resource")?
+    .introduced(introduction))
 }
 
-/// Memory after a thread releases `released` to its mutex. Other threads may
+/// SymbolicMemory after a thread releases `released` to its mutex. Other threads may
 /// change that memory before this one acquires it again, so every
 /// observation inside its footprint goes. The footprint is derived here,
 /// while the thread still owns the resource and its memory names the
@@ -640,49 +714,53 @@ pub(super) fn mint_protected_instance(
 ///
 /// A footprint the derivation cannot name forgets every cell the thread does
 /// not keep owning in `residual`.
+/// `state`'s memory with what the thread stops owning forgotten; the
+/// released footprint is read at `reads`.
 fn forget_released_protected_memory(
-    state: &CState,
-    released: &CResourceFact,
+    state: &ExecutionState,
+    reads: &ExecutionState,
+    released: &ResourceFact,
     residual: &crate::kernel::ResourceContext,
-    definitions: &[crate::kernel::CCompositeResourceDefinition],
+    definitions: &Arc<[crate::kernel::CompositeResourceDefinition]>,
     assumptions: &PureFactContext,
     budget: &mut crate::kernel::ExecutionBudget,
-) -> Result<crate::kernel::CMemory, MutexTransitionError> {
+) -> Result<crate::kernel::SymbolicMemory, MutexTransitionError> {
     let ranges = crate::kernel::functions::checked_owned_memory_ranges(
         released,
         definitions,
-        state,
+        reads,
         assumptions,
     )
     .ok_or("protected mutex resource has no checked memory footprint")?;
     if ranges.is_empty() {
-        return Ok(state.memory.clone());
+        return Ok(state.memory().clone());
     }
     let kept = ranges
         .iter()
-        .any(crate::kernel::CMemoryRange::is_unnamed_footprint)
-        .then(|| {
-            crate::kernel::functions::call_kept_ownership(residual, definitions, state, assumptions)
-        });
+        .any(crate::kernel::MemoryRange::is_unnamed_footprint)
+        .then(|| crate::kernel::functions::call_kept_ownership(residual, definitions, assumptions));
     let variable = budget
         .allocate_kernel_variable()
         .map_err(|_| "protected memory release exceeded its budget")?;
     Ok(state
-        .memory
+        .memory()
         .clone()
         .with_call_memory_havoc(variable, &ranges, assumptions, kept.as_ref()))
 }
 
+/// `state`'s memory with a fresh protected payload, whose footprint is read
+/// at `reads`.
 pub(super) fn fresh_protected_payload(
-    state: &CState,
+    state: &ExecutionState,
+    reads: &ExecutionState,
     assumptions: &PureFactContext,
     description: &crate::kernel::ResourceDescription,
-    definition: Option<&crate::kernel::CCompositeResourceDefinition>,
-    output: Option<crate::kernel::Variable>,
+    definition: Option<&crate::kernel::CompositeResourceDefinition>,
+    output: Option<crate::kernel::InstanceId>,
     budget: &mut crate::kernel::ExecutionBudget,
 ) -> Result<
     (
-        crate::kernel::CMemory,
+        crate::kernel::SymbolicMemory,
         Option<crate::kernel::ResourceInstance>,
     ),
     MutexTransitionError,
@@ -691,29 +769,41 @@ pub(super) fn fresh_protected_payload(
     if definition.is_some_and(|definition| !definition.children.is_empty()) {
         return Err("protected mutex acquisition requires an unconditional leaf resource".into());
     }
-    let instance = mint_protected_instance(description, definition, output, budget)?;
+    let instance = mint_protected_instance(
+        description,
+        definition,
+        output,
+        reads.program_point().id(),
+        budget,
+    )?;
     let definition = definition.expect("minting checked the declaration");
-    let fact = CResourceFact::own(CResource::Instance(instance.clone()));
+    let fact = ResourceFact::own(Resource::Instance(instance.clone()));
     let ranges = crate::kernel::functions::checked_owned_memory_ranges(
         &fact,
         std::slice::from_ref(definition),
-        state,
+        reads,
         assumptions,
     )
     .ok_or("protected mutex resource has no checked memory footprint")?;
     // Resource types do not promise that an observed model controls a stable
     // footprint. This bounded interface accepts only footprints unchanged
     // under an independent arbitrary model instantiation.
-    let other_identity = budget
-        .allocate_kernel_variable()
-        .map_err(|_| "protected footprint checking exceeded its budget")?;
-    let other_fields = crate::kernel::functions::arbitrary_resource_instance_fields(
+    let other_identity = crate::kernel::InstanceId::from_variable(
+        budget
+            .allocate_kernel_variable()
+            .map_err(|_| "protected footprint checking exceeded its budget")?,
+    );
+    let (other_fields, _) = crate::kernel::functions::arbitrary_resource_instance_fields(
         description.schema(),
+        // A probe of the footprint, never held: no point names it.
         ModelFieldMintSite {
             identity: other_identity,
             minted_by: &ModelMint::Produced {
-                callee: Arc::from("pthread_mutex_lock"),
+                callee: Arc::from(crate::languages::c::thread_runtime::MutexOperation::Lock.name()),
+                by_proof_step: false,
             },
+            minted_at: None,
+            mint_id: crate::kernel::model_fields::MintId::next(),
         },
         budget,
     )
@@ -721,15 +811,19 @@ pub(super) fn fresh_protected_payload(
     let other = ResourceInstance::new(
         other_identity,
         description.family().into(),
-        description.arguments().iter().cloned().collect(),
+        description
+            .arguments()
+            .iter()
+            .map(crate::kernel::ResourceFieldValue::into_native)
+            .collect(),
         description.schema().clone(),
         other_fields,
     )
     .ok_or("protected mutex type requires an exclusive resource")?;
     let other_ranges = crate::kernel::functions::checked_owned_memory_ranges(
-        &CResourceFact::own(CResource::Instance(other)),
+        &ResourceFact::own(Resource::Instance(other)),
         std::slice::from_ref(definition),
-        state,
+        reads,
         assumptions,
     )
     .ok_or("protected mutex resource has no checked memory footprint")?;
@@ -740,14 +834,14 @@ pub(super) fn fresh_protected_payload(
     }
     if ranges
         .iter()
-        .any(crate::kernel::CMemoryRange::is_unnamed_footprint)
+        .any(crate::kernel::MemoryRange::is_unnamed_footprint)
     {
         return Err("protected mutex resource requires a bounded memory footprint".into());
     }
     let memory = if ranges.is_empty() {
-        state.memory.clone()
+        state.memory().clone()
     } else {
-        state.memory.clone().with_call_memory_havoc(
+        state.memory().clone().with_call_memory_havoc(
             budget
                 .allocate_kernel_variable()
                 .map_err(|_| "protected memory acquisition exceeded its budget")?,
@@ -764,9 +858,9 @@ mod tests {
     use super::*;
     use crate::kernel::{MutexUseIdentity, ResourceContext, Variable};
 
-    fn input() -> (CState, AssumedMutexProtocol) {
-        let mutex = Pointer::symbolic(Variable(765));
-        let description = CResourceFact::own(CResource::MutexUse(MutexUseIdentity {
+    fn input() -> (ExecutionState, AssumedMutexProtocol) {
+        let mutex = Address::symbolic(Variable(765));
+        let description = ResourceFact::own(Resource::MutexUse(MutexUseIdentity {
             protected: None,
             binding: None,
             initialization: None,
@@ -776,37 +870,39 @@ mod tests {
         let (support, _) = resources
             .unique_owned_occurrence_for_fact(&description)
             .unwrap();
-        let ledger = LoanLedger::new();
+        let ledger = BorrowLedger::new();
         let holder = ledger.fresh_participant().unwrap();
         let (ledger, root) = ledger
             .borrowed_mutex_use_input(holder, support, mutex)
             .unwrap();
         let fact = ledger.mutex_use_resource(root.usage, holder).unwrap();
-        let mut state = CState::new();
+        let mut state = ExecutionState::new();
         state.preserves_mutex_protocols = true;
-        state.loan_ledger = Some(ledger);
-        state.loan_participant = Some(holder);
+        state.borrow_ledger = Some(ledger);
+        state.borrow_participant = Some(holder);
         state.resources = ResourceContext::new().unchecked_with_fact(fact);
         let protocol = AssumedMutexProtocol::bind(&state, root.usage).unwrap();
         (state, protocol)
     }
 
     fn typed_input() -> (
-        CState,
+        ExecutionState,
         AssumedMutexProtocol,
-        crate::kernel::CCompositeResourceDefinition,
+        crate::kernel::CompositeResourceDefinition,
     ) {
         use crate::kernel::*;
-        let schema =
-            ResourceFieldSchema::new(vec![("value".into(), ResourceFieldType::C(CType::Int32))])
-                .unwrap();
-        let mutex = Pointer::symbolic(Variable(765));
+        let schema = ResourceFieldSchema::new(vec![(
+            "value".into(),
+            ResourceFieldType::Program(ProgramType::Int32),
+        )])
+        .unwrap();
+        let mutex = Address::symbolic(Variable(765));
         let description = ResourceDescription::new(
             "counter_state".into(),
-            vec![CValue::pointer(mutex.clone()).into()].into(),
+            vec![ProgramValue::pointer(mutex.clone()).into()].into(),
             schema.clone(),
         );
-        let fact = CResourceFact::own(CResource::MutexUse(MutexUseIdentity {
+        let fact = ResourceFact::own(Resource::MutexUse(MutexUseIdentity {
             protected: Some(description.clone()),
             binding: None,
             initialization: None,
@@ -814,21 +910,21 @@ mod tests {
         }));
         let resources = ResourceContext::new().unchecked_with_fact(fact.clone());
         let (support, _) = resources.unique_owned_occurrence_for_fact(&fact).unwrap();
-        let ledger = LoanLedger::new();
+        let ledger = BorrowLedger::new();
         let holder = ledger.fresh_participant().unwrap();
         let (ledger, root) = ledger
             .borrowed_mutex_use_input_with_protected(holder, support, mutex, Some(description))
             .unwrap();
         let fact = ledger.mutex_use_resource(root.usage, holder).unwrap();
-        let mut state = CState::new();
+        let mut state = ExecutionState::new();
         state.preserves_mutex_protocols = true;
-        state.loan_participant = Some(holder);
+        state.borrow_participant = Some(holder);
         state.resources = ResourceContext::new().unchecked_with_fact(fact);
-        state.loan_ledger = Some(ledger);
+        state.borrow_ledger = Some(ledger);
         let protocol = AssumedMutexProtocol::bind(&state, root.usage).unwrap();
-        let definition = CCompositeResourceDefinition::new(
+        let definition = CompositeResourceDefinition::new(
             "counter_state",
-            vec![CParameter::new("p", CType::Int32Pointer)],
+            vec![ProgramParameter::new("p", ProgramType::Int32Pointer)],
             None,
             false,
             vec![],
@@ -848,8 +944,9 @@ mod tests {
                 &state,
                 &assumptions,
                 Some(&definition),
-                Some(Variable(810)),
+                Some(crate::kernel::InstanceId::from_variable(Variable(810))),
                 &mut budget,
+                super::ProtocolSite::Own,
             )
             .unwrap();
         let payload = guard.payload.as_ref().unwrap();
@@ -864,13 +961,13 @@ mod tests {
         missing.resources = missing
             .resources
             .without_fact_delaying_normalization(
-                &CResourceFact::own(CResource::Instance(payload.clone())),
+                &ResourceFact::own(Resource::Instance(payload.clone())),
                 &assumptions,
             )
             .unwrap();
         assert!(protocol.release(&missing, &guard, &assumptions).is_err());
         let replacement = crate::kernel::ResourceInstance::new(
-            Variable(812),
+            crate::kernel::InstanceId::from_variable(Variable(812)),
             payload.name().into(),
             payload.arguments().to_vec().into(),
             payload.schema().clone(),
@@ -880,15 +977,16 @@ mod tests {
         let mut replaced = missing.clone();
         replaced.resources = replaced
             .resources
-            .unchecked_with_fact(CResourceFact::own(CResource::Instance(replacement.clone())));
+            .unchecked_with_fact(ResourceFact::own(Resource::Instance(replacement.clone())));
         let restored = protocol
             .release_with_payload(
                 &replaced,
                 &guard,
                 &assumptions,
                 Some(replacement.identity()),
-                std::slice::from_ref(&definition),
+                &[definition.clone()].into(),
                 &mut budget,
+                super::ProtocolSite::Own,
             )
             .unwrap();
         assert!(
@@ -899,7 +997,7 @@ mod tests {
                 .is_none()
         );
         let wrong = crate::kernel::ResourceInstance::new(
-            Variable(813),
+            crate::kernel::InstanceId::from_variable(Variable(813)),
             "different_type".into(),
             payload.arguments().to_vec().into(),
             payload.schema().clone(),
@@ -909,7 +1007,7 @@ mod tests {
         let mut wrong_state = missing.clone();
         wrong_state.resources = wrong_state
             .resources
-            .unchecked_with_fact(CResourceFact::own(CResource::Instance(wrong.clone())));
+            .unchecked_with_fact(ResourceFact::own(Resource::Instance(wrong.clone())));
         assert!(
             protocol
                 .release_with_payload(
@@ -917,8 +1015,9 @@ mod tests {
                     &guard,
                     &assumptions,
                     Some(wrong.identity()),
-                    std::slice::from_ref(&definition),
+                    &[definition.clone()].into(),
                     &mut budget,
+                    super::ProtocolSite::Own,
                 )
                 .is_err()
         );
@@ -928,8 +1027,9 @@ mod tests {
                 &guard,
                 &assumptions,
                 None,
-                std::slice::from_ref(&definition),
+                &[definition.clone()].into(),
                 &mut budget,
+                super::ProtocolSite::Own,
             )
             .unwrap();
         assert!(
@@ -944,8 +1044,9 @@ mod tests {
                 &released.state,
                 &assumptions,
                 Some(&definition),
-                Some(Variable(811)),
+                Some(crate::kernel::InstanceId::from_variable(Variable(811))),
                 &mut budget,
+                super::ProtocolSite::Own,
             )
             .unwrap();
         assert_ne!(payload.fields(), second.payload.unwrap().fields());
@@ -969,9 +1070,9 @@ mod tests {
         concrete.preserves_mutex_protocols = false;
         assert!(AssumedMutexProtocol::bind(&concrete, protocol.usage).is_err());
         let mut wrong = state.clone();
-        wrong.loan_participant = Some(
+        wrong.borrow_participant = Some(
             state
-                .loan_ledger
+                .borrow_ledger
                 .as_ref()
                 .unwrap()
                 .fresh_participant()
@@ -993,7 +1094,7 @@ mod tests {
         let assumptions = PureFactContext::new();
         let (state, protocol) = input();
         let (held, guard) = protocol.acquire(&state, &assumptions).unwrap();
-        assert_eq!(held.state.memory, state.memory);
+        assert_eq!(held.state.memory(), state.memory());
         assert!(held.state.mutex_ledger.is_none());
         assert_eq!(held.state.resources.facts().len(), 2);
         assert!(
@@ -1015,20 +1116,22 @@ mod tests {
         assert!(protocol.check_return(&held.state).is_err());
         assert!(protocol.acquire(&held.state, &assumptions).is_err());
         let released = protocol.release(&held.state, &guard, &assumptions).unwrap();
-        assert_eq!(released.state.memory, state.memory);
+        assert_eq!(released.state.memory(), state.memory());
         assert!(protocol.check_return(&released.state).is_ok());
         assert_eq!(released.state.resources.facts(), state.resources.facts());
-        let evidence =
-            crate::kernel::loans::concat_checked_loan_evidence(&held.evidence, &released.evidence);
+        let evidence = crate::kernel::borrows::concat_checked_borrow_evidence(
+            &held.evidence,
+            &released.evidence,
+        );
         assert_eq!(evidence.len(), 2);
         assert!(evidence.is_valid());
         assert_eq!(
             evidence.recovered_ledger_for(
-                state.loan_ledger.as_ref().unwrap(),
+                state.borrow_ledger.as_ref().unwrap(),
                 protocol.holder,
                 false
             ),
-            released.state.loan_ledger
+            released.state.borrow_ledger
         );
         let (again, next_guard) = protocol.acquire(&released.state, &assumptions).unwrap();
         assert_ne!(guard.fact, next_guard.fact);
@@ -1065,7 +1168,7 @@ mod tests {
                 .is_err()
         );
         // Even a hostile receipt retaining the correct guard atom cannot
-        // substitute another loan's hold and release its lifetime early.
+        // substitute another borrow's hold and release its lifetime early.
         guard.hold = other_guard.hold;
         assert!(protocol.release(&held.state, &guard, &assumptions).is_err());
     }
@@ -1074,21 +1177,21 @@ mod tests {
     fn release_cannot_substitute_a_different_scope_hold_in_the_same_ledger() {
         let assumptions = PureFactContext::new();
         let (mut state, first) = input();
-        let marker = CResourceFact::own(CResource::Token {
+        let marker = ResourceFact::own(Resource::Token {
             name: "second input".into(),
             arguments: vec![].into(),
         });
         let resources = ResourceContext::new().unchecked_with_fact(marker.clone());
         let (support, _) = resources.unique_owned_occurrence_for_fact(&marker).unwrap();
         let (ledger, root) = state
-            .loan_ledger
+            .borrow_ledger
             .as_ref()
             .unwrap()
-            .borrowed_mutex_use_input(first.holder, support, Pointer::symbolic(Variable(766)))
+            .borrowed_mutex_use_input(first.holder, support, Address::symbolic(Variable(766)))
             .unwrap();
         let second_fact = ledger.mutex_use_resource(root.usage, first.holder).unwrap();
         state.resources = state.resources.unchecked_with_fact(second_fact);
-        state.loan_ledger = Some(ledger);
+        state.borrow_ledger = Some(ledger);
         let second = AssumedMutexProtocol::bind(&state, root.usage).unwrap();
         let (held_first, mut first_guard) = first.acquire(&state, &assumptions).unwrap();
         let (held_both, second_guard) = second.acquire(&held_first.state, &assumptions).unwrap();
@@ -1126,23 +1229,23 @@ mod tests {
             .unwrap();
         assert!(held.resources.satisfies_fact(&receipt, &assumptions));
         assert!(protocol.check_return(&held).is_err());
-        assert_eq!(held.memory, state.memory);
+        assert_eq!(held.memory(), state.memory());
         let (released, returned) =
             opaque_runtime_transition(&held, mutex, false, &assumptions).unwrap();
         assert!(released.opaque_mutex_acquisitions.is_none());
         assert!(protocol.check_return(&released).is_ok());
         assert_eq!(released.resources.facts(), state.resources.facts());
-        assert_eq!(released.memory, state.memory);
-        let evidence = crate::kernel::loans::concat_checked_loan_evidence(&acquired, &returned);
+        assert_eq!(released.memory(), state.memory());
+        let evidence = crate::kernel::borrows::concat_checked_borrow_evidence(&acquired, &returned);
         assert_eq!(evidence.len(), 2);
         assert!(evidence.is_valid());
         assert_eq!(
             evidence.recovered_ledger_for(
-                state.loan_ledger.as_ref().unwrap(),
+                state.borrow_ledger.as_ref().unwrap(),
                 protocol.holder,
                 false
             ),
-            released.loan_ledger
+            released.borrow_ledger
         );
     }
 
@@ -1175,7 +1278,7 @@ mod tests {
         let mutex = protocol.mutex();
         let (held, _) = opaque_runtime_transition(&state, mutex, true, &assumptions).unwrap();
         assert!(opaque_runtime_transition(&held, mutex, true, &assumptions).is_err());
-        let wrong = Pointer::symbolic(Variable(766));
+        let wrong = Address::symbolic(Variable(766));
         assert!(opaque_runtime_transition(&held, &wrong, false, &assumptions).is_err());
         assert!(protocol.check_return(&held).is_err());
         let (released, _) = opaque_runtime_transition(&held, mutex, false, &assumptions).unwrap();
@@ -1218,8 +1321,8 @@ mod tests {
     fn opaque_runtime_void_fallthrough_rejects_an_outstanding_local_acquisition() {
         use crate::kernel::functions::{ResourceTransitionPurpose, contract_exit_outcome};
         use crate::kernel::{
-            CFunctionOutcome, CRuntimeError, CStatement, CStatementOutcome, CType, ExecutionBudget,
-            c_function,
+            ExecutionBudget, FunctionOutcome, ProgramStatement, ProgramType, RuntimeError,
+            StatementOutcome, program_function,
         };
 
         let assumptions = PureFactContext::new();
@@ -1228,13 +1331,18 @@ mod tests {
             opaque_runtime_transition(&state, protocol.mutex(), true, &assumptions).unwrap();
         let (released, _) =
             opaque_runtime_transition(&held, protocol.mutex(), false, &assumptions).unwrap();
-        let function = c_function(CType::Void, "fallthrough", vec![], CStatement::Skip);
+        let function = program_function(
+            ProgramType::Void,
+            "fallthrough",
+            vec![],
+            ProgramStatement::Skip,
+        );
         for (exit, outstanding) in [(held, true), (released, false)] {
             let (outcome, _, _) = contract_exit_outcome(
                 &state,
                 &function,
                 &[],
-                CStatementOutcome::Normal(Box::new(exit)),
+                StatementOutcome::Normal(Box::new(exit)),
                 vec![],
                 &assumptions,
                 &mut ExecutionBudget::default(),
@@ -1243,11 +1351,11 @@ mod tests {
             .expect("bounded exit")
             .expect("exit outcome");
             if outstanding {
-                assert!(matches!(outcome, CFunctionOutcome::RuntimeError(
-                    CRuntimeError::FunctionContract(ref message)
+                assert!(matches!(outcome, FunctionOutcome::RuntimeError(
+                    RuntimeError::FunctionContract(ref message)
                 ) if message.contains("cannot return with a held mutex")));
             } else {
-                assert!(matches!(outcome, CFunctionOutcome::Return { .. }));
+                assert!(matches!(outcome, FunctionOutcome::Return { .. }));
             }
         }
     }

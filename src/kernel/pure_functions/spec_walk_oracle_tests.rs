@@ -15,7 +15,7 @@ fn old_collect_body_reads(
     match expression {
         // A resource field reads the binder's instance, not a C name.
         SpecExpression::Value(_) | SpecExpression::ResourceField { .. } => Ok(()),
-        SpecExpression::CExpression(expression) => {
+        SpecExpression::ProgramExpression(expression) => {
             collect_c_expression_reads(expression, bound, reads);
             Ok(())
         }
@@ -44,9 +44,21 @@ fn old_collect_body_reads(
             old_collect_body_reads(right, bound, reads)
         }
         SpecExpression::Subobject { pointer: inner, .. }
+        | SpecExpression::Negate(inner)
         | SpecExpression::BitwiseNot(inner)
         | SpecExpression::Cast(inner, _)
-        | SpecExpression::PointerCoercion(inner, _) => old_collect_body_reads(inner, bound, reads),
+        | SpecExpression::NarrowArithmetic(inner, _)
+        | SpecExpression::PointerCoercion(inner, _)
+        | SpecExpression::SliceLength(inner)
+        | SpecExpression::SliceData(inner) => old_collect_body_reads(inner, bound, reads),
+        SpecExpression::SliceFromRawParts { data, count } => {
+            old_collect_body_reads(data, bound, reads)?;
+            old_collect_body_reads(count, bound, reads)
+        }
+        SpecExpression::PointerWithAddress { pointer, address } => {
+            old_collect_body_reads(pointer, bound, reads)?;
+            old_collect_body_reads(address, bound, reads)
+        }
         SpecExpression::If {
             condition,
             then_branch,
@@ -80,7 +92,7 @@ fn old_collect_body_reads(
         SpecExpression::PureFunctionApplication { arguments, .. } => {
             old_collect_argument_body_reads(arguments, bound, reads)
         }
-        SpecExpression::LoopEntrySnapshot(_) => Err(UninspectedForm("a loop-entry snapshot")),
+        SpecExpression::LoopEntryState(_) => Err(UninspectedForm("a loop-entry state")),
         SpecExpression::MemoryLoad { pointer, .. } => {
             reads.memory = true;
             old_collect_body_reads(pointer, bound, reads)
@@ -154,11 +166,15 @@ fn old_collect_algebraic_body_reads(
         SpecAlgebraicExpressionNode::Variable(_)
         | SpecAlgebraicExpressionNode::Binding(_)
         | SpecAlgebraicExpressionNode::ResourceField(_) => Ok(()),
-        SpecAlgebraicExpressionNode::CValue(value) => old_collect_body_reads(value, bound, reads),
+        SpecAlgebraicExpressionNode::ProgramValue(value) => {
+            old_collect_body_reads(value, bound, reads)
+        }
         SpecAlgebraicExpressionNode::Constructor { fields, .. } => {
             for field in fields {
                 match field {
-                    SpecAlgebraicValue::C(value) => old_collect_body_reads(value, bound, reads)?,
+                    SpecAlgebraicValue::Program(value) => {
+                        old_collect_body_reads(value, bound, reads)?
+                    }
                     SpecAlgebraicValue::Integer(value) => {
                         old_collect_integer_body_reads(value, bound, reads)?
                     }
@@ -207,7 +223,7 @@ fn old_collect_argument_body_reads(
                     reads,
                 )?
             }
-            // An array reference carries its own snapshot as an argument;
+            // An array reference carries its own state as an argument;
             // only the pointer expression is a read of this body's scope.
             SpecPureFunctionArgument::Value(value)
             | SpecPureFunctionArgument::ArrayRef { pointer: value, .. } => {

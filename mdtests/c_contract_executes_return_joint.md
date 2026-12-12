@@ -10,14 +10,14 @@ theorem lift(callback: int32 (*)(int32*)) executes callback(int32* cell) {
     requires Second(callback);
     ensures Target(callback) by {
         unfold(Cell(cell)); step(First);
-        have result == 0 by assumption();
-        have cell[0] == result by assumption();
+        have result == 0 by close();
+        have cell[0] == result by close();
         have cell[0] == 0 by {
-            rewrite(cell[0] == result);
-            rewrite(result == 0);
-            simp();
+            rewrite(cell[0], result);
+            rewrite(result, 0);
+            close();
         }
-        fold(Cell(cell)); simp();
+        fold(Cell(cell)); close();
     }
 }
 ```

@@ -16,16 +16,15 @@ tactic nulls(p: struct node*, q: int32*, count: int32) {
     ensures q == 0;
     ensures count == 0;
 } by {
-    have p != 0 by assumption();
-    have q == 0 by assumption();
-    have count == 0 by assumption();
+    have p != 0 by close();
+    have q == 0 by close();
+    have count == 0 by close();
 }
 
 void user() {
     ensures 1 == 1;
 } by {
     nulls(0, 0, 0);
-    execute(); simp();
 }
 ```
 

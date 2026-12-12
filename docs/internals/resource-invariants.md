@@ -92,7 +92,7 @@ Reference counting needs the same conserved accounting with a different
 body. A reference may justify a lifetime claim and immutable payload access
 only through the chosen protocol. It never implicitly grants mutable access
 to the payload. Final release must establish absence of outstanding users
-and loans and recover allocation authority. Atomic decrement to zero alone
+and borrows and recover allocation authority. Atomic decrement to zero alone
 does not establish the required ordering of earlier payload accesses.
 
 The frozen sequential shared-parent source remains the sequential regression.
@@ -104,7 +104,7 @@ not the sequentially consistent tutorial invariant rule applied unchanged.
 ## Implemented mutex resources
 
 Acquisition guards live in the ordinary kernel resource context as
-`CResource::MutexGuard`: an opaque acquisition identity with one exclusive
+`Resource::MutexGuard`: an opaque acquisition identity with one exclusive
 owned unit, no view, no count splitting, and no memory authority. Acquiring
 creates the atom alongside the protected assertion; unlock consumes the current
 acquisition's atom and the restored assertion. The mutex ledger describes
@@ -112,8 +112,8 @@ protocol state; its held bit cannot recreate absent ownership. Stale guard
 atoms do not authorize a later acquisition, and direct worker transfer rejects
 guards as thread-confined.
 
-The surface lowers `owns mutex_guard(mu)` to `CResourceTerm::MutexGuard`, with
-explicit pointer snapshot selection. It resolves the current acquisition
+The surface lowers `owns mutex_guard(mu)` to `ResourceTerm::MutexGuard`, with
+explicit pointer state selection. It resolves the current acquisition
 identity; folding must separately consume that atom from the available
 resources. Guards compose in ordinary exclusive resource bodies and conditional
 model arms. Guard-containing definitions and their transitive wrappers are
@@ -131,7 +131,7 @@ absence of an exposed guard does not establish `not held(mu)`, and opaque entry
 heldness is not interpreted as false. A concrete preserved guard requirement
 selects the entry acquisition, even if a later state contains a replacement
 acquisition at the same address. Concrete atoms retain their acquisition
-address as immutable provenance for source-level missing-resource diagnostics.
+address as immutable diagnostic metadata for source-level missing-resource diagnostics.
 
 Every successful modeled initialization has a fresh internal identity,
 independent of the mutex address and protected resource. Lock/unlock retain it;
@@ -142,7 +142,7 @@ address cannot disguise a replacement. Replacing a loop-head initialization is
 reported as an unsupported contract; a mutex created and destroyed entirely
 within an iteration leaves no loop-head obligation.
 
-The lifecycle owner is `CResource::MutexLive` in the same resource context.
+The lifecycle owner is `Resource::MutexLive` in the same resource context.
 Initialization mints exactly one owned atom for its identity; destruction
 consumes it. Folded owners cannot authorize either transition until unfolded.
 The exclusive resource algebra refuses duplicates, views, and counts; the owner
@@ -151,7 +151,7 @@ renamed through concrete pointer substitution. Missing ownership reports
 `Requires owns mutex_live(...)`.
 
 Heap retirement checks an index of initialized mutex footprints with the
-complete ABI storage extent, retained through lock/unlock and removed on
+complete ABI storage size, retained through lock/unlock and removed on
 destruction. Direct `free`/`realloc` and allocation retirement at verified calls
 use the same check. Lookup visits the affected block and indexed provenance
 classes that might alias it; absence from the same-block index is not
@@ -165,14 +165,14 @@ Initialization checks the full writable storage footprint and ABI alignment
 before minting lifetime authority or moving a protected invariant. Ordinary
 memory ownership authorizes external storage; live automatic objects supply
 implicit storage ownership. Stable views do not authorize it, and active storage
-loans block it. The transition forgets the previous byte values of the
+borrows block it. The transition forgets the previous byte values of the
 footprint. Initialization consumes the explicit ownership of its footprint and
 destruction returns it; automatic footprints are instead reserved against
 ordinary writes and overlapping initializations until destroy. Independent
 abstract inputs carry indexed reservation dependencies derived from their owned
 resource definitions; the dependency grants no lifecycle or guard authority.
 
-Use loans, preserving `mutex_use` contracts, named binders, and their remaining
+Use borrows, preserving `mutex_use` contracts, named binders, and their remaining
 gaps are described in
 [concurrency contracts](concurrency-contracts-and-diagnostics.md) and
 [mutex resource contracts](mutex-resource-contracts.md).

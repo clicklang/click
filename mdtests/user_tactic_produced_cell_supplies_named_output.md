@@ -29,10 +29,11 @@ tactic expose(root: struct slot*) {
     consumes state: bundle(root);
     produces root->p;
     produces out: leaf(root->p);
+    ensures defined(root->p);
 } by {
     match state.shape {
-        Shape::A => { let { child: out } = unfold(state); },
-        Shape::B => { let { child: out } = unfold(state); },
+        Shape::A => { let { child: out } = unfold(state); have defined(root->p) by { close(); } },
+        Shape::B => { let { child: out } = unfold(state); have defined(root->p) by { close(); } },
     }
 }
 void user(struct slot* root) {
@@ -41,17 +42,17 @@ void user(struct slot* root) {
     produces out: leaf(root->p);
 } by {
     let { out: out } = expose(root, { state: state });
-    execute();
 }
 
 tactic expose_reversed(root: struct slot*) {
     consumes state: bundle(root);
     produces out: leaf(root->p);
     produces root->p;
+    ensures defined(root->p);
 } by {
     match state.shape {
-        Shape::A => { let { child: out } = unfold(state); },
-        Shape::B => { let { child: out } = unfold(state); },
+        Shape::A => { let { child: out } = unfold(state); have defined(root->p) by { close(); } },
+        Shape::B => { let { child: out } = unfold(state); have defined(root->p) by { close(); } },
     }
 }
 void reversed(struct slot* root) {
@@ -60,17 +61,17 @@ void reversed(struct slot* root) {
     produces root->p;
 } by {
     let { out: out } = expose_reversed(root, { state: state });
-    execute();
 }
 
 void expose_c(struct slot* root) {
     consumes state: bundle(root);
     produces out: leaf(root->p);
     produces root->p;
+    ensures defined(root->p);
 } by {
     match state.shape {
-        Shape::A => { let { child: out } = unfold(state); execute(); },
-        Shape::B => { let { child: out } = unfold(state); execute(); },
+        Shape::A => { let { child: out } = unfold(state); step_until(function.exit); },
+        Shape::B => { let { child: out } = unfold(state); step_until(function.exit); },
     }
 }
 void call_c(struct slot* root) {
@@ -79,7 +80,6 @@ void call_c(struct slot* root) {
     produces root->p;
 } by {
     let { out: out } = step(expose_c, { state: state });
-    execute();
 }
 
 resource chain_bundle(root: struct slot*) {
@@ -105,10 +105,12 @@ tactic expose_chain(root: struct slot*) {
     produces out: leaf(root->next->p);
     produces root->next->p;
     produces root->next;
+    ensures defined(root->next);
+    ensures defined(root->next->p);
 } by {
     match state.shape {
-        Shape::A => { let { child: out } = unfold(state); },
-        Shape::B => { let { child: out } = unfold(state); },
+        Shape::A => { let { child: out } = unfold(state); have defined(root->next) by { close(); } have defined(root->next->p) by { close(); } },
+        Shape::B => { let { child: out } = unfold(state); have defined(root->next) by { close(); } have defined(root->next->p) by { close(); } },
     }
 }
 void chained(struct slot* root) {
@@ -118,7 +120,6 @@ void chained(struct slot* root) {
     produces root->next;
 } by {
     let { out: out } = expose_chain(root, { state: state });
-    execute();
 }
 ```
 

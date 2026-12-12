@@ -17,19 +17,21 @@ The proof artifacts are also distinct. A **proof clause** contains source
 syntax, usually a **proof script**. Checking advances the **proof state**
 through checked transitions. Internally, the kernel's persistent **proof
 object** owns that semantic state, its branches, and its focus; separate
-**proof provenance** records the surface-expressible operations that produced
-checked successors. Expansion can serialize selected provenance as an explicit
+**proof lineage** records the surface-expressible operations that produced
+checked successors. Expansion can serialize selected lineage as an explicit
 proof, sometimes called a **certificate**. Some kernel rules also produce typed
 **kernel derivations** as standalone proof authority.
 
-For execution, a **program point** is a static location in the C function, and
-a **visit** is one path's arrival there. An **execution frontier** combines one
-current program point with its symbolic state and pending continuations. A
-**proof branch** is one independently evolving open proof and can own one such
+For execution, a **point** is a node in the code's region tree, such as
+`function.entry` or `region(2).exit`; it is only an identity and holds no data.
+A proof path reaches each point at most once, so `at(x, e)` means `e` when the
+path was at point `x`. A memory read is lowered to a load at its **version
+point**. A **location** is a position in the C source text. An **execution
+frontier** combines the current point with its symbolic state and pending
+continuations. A **proof branch** is one independently evolving open proof and can own one such
 frontier. A **C branch** has syntactic **arms** that may lead to distinct
 **execution paths**; an explicit frontier-local branch proof can join its
-continuing arms at a shared **continuation**. A **snapshot** is immutable
-symbolic state retained from a selected visit; a successful returning
+continuing arms at a shared **continuation**. A successful returning
 **outcome** contains its final state, while a **result** is only its returned
 value.
 
@@ -52,8 +54,7 @@ A pointer or reference that can designate storage also designated by another
 A fact available in the current proof context but not named as an explicit
 premise of the current tactic. Smart tactics may search ambient facts. A simple
 tactic can instead make only the deterministic, rule-specific ambient lookups
-documented for that operation; forms with `using` name their premises
-explicitly.
+documented for that operation; `deduce(P, Q)` names its premises explicitly.
 
 ### Antecedent
 
@@ -124,9 +125,11 @@ while checking signed overflow and other C definedness conditions separately.
 ### Borrow
 
 Scoped read-only use of a resource without taking ownership. A callee's `views`
-requirement borrows from the caller's owned or viewed resource for the duration
-of the call. The lender's authority is suspended while the borrow is active and
-recovered at the return, and no new persistent view is created.
+requirement borrows from a resource the caller owns or views. Any lent write
+permission is suspended while the borrow is active. The borrow usually ends
+at return. A returned resource, such as a cursor into the caller's buffer, can
+keep the borrow active and delay recovery of the lent permission. See
+[Borrowing a composite](../concepts/resources.md#borrowing-a-composite).
 
 ### Bounded search
 
@@ -152,14 +155,8 @@ explicit `branch` control tactic proves and joins every feasible arm.
 ### C fragment
 
 C syntax embedded in a Click contract or tactic to identify an expression,
-  statement, or program point. A fragment is resolved against the verified C
+  statement, or point. A fragment is resolved against the verified C
   function; it isn't executed as a separate program.
-
-### C0
-
-The historical name for the part of C that Click models. Documentation now says
-supported C; the C front end's Rust types, such as `C0Type` and
-`C0Expression`, keep the old name. See [Supported C](language/c.md).
 
 ### Canonical form
 
@@ -173,12 +170,6 @@ See [Canonicalization](../internals/canonicalization.md).
 Conversion of a term to its canonical form. Canonicalization removes only
 representation differences that need no proof; it never consumes an ambient
 equality fact.
-
-### Cell epoch
-
-The most recent memory-derivation node that might have written one cell. Loads
-from snapshots connected without a possible write share the same cell epoch and
-therefore the same load variable.
 
 ### Certificate
 
@@ -268,8 +259,8 @@ A modular specification of a C function, including requirements, guarantees,
 ### Contradiction
 
 Evidence that the current assumptions cannot all hold, such as exact facts `P`
-and `not P`. From a contradiction, any proposition follows; the
-`contradiction` tactic records the conflicting evidence explicitly.
+and `not P`. The branch derives `false`, which lets `close()` prove any
+proposition.
 
 ### Control
 
@@ -281,7 +272,7 @@ thread.
 
 ### Control tactic
 
-A tactic that owns nested proof structure, such as `have`, `open`, `if`,
+A tactic that owns nested proof structure, such as `have`, `with`, `if`,
 `cases`, `branch`, or `loop`. A control tactic may create scopes, split proof
 branches, or join C branch arms; it is not necessarily C control flow. See
 [Tactics](tactics/index.md).
@@ -354,7 +345,7 @@ not a synonym for the whole collection.
 ### Execution frontier
 
 The boundary between C already executed and C still pending on one path. It
-contains one current program point, the symbolic state there, and the
+contains one current point, the symbolic state there, and the
 continuation stack. A proof with several open paths can contain several
 path-local frontiers.
 
@@ -372,7 +363,7 @@ proof](#fixed-state-proof), which can reason about C state without advancing it.
 ### Expansion
 
 Replacement of smart proof syntax with an explicit proof extracted from its
-proof provenance. Click verifies the complete rewritten source. See
+proof lineage. Click verifies the complete rewritten source. See
 [Expansion](../concepts/expansion.md).
 
 ## F
@@ -385,9 +376,9 @@ A proposition established and available in the current proof state. Facts
 
 ### Fact transport
 
-A checked transition that relates an exact source fact at one snapshot to a
-target fact at another. Direct statement transport uses a bounded frame check;
-the `transport` tactic can select additional explicit evidence.
+A checked transition that relates an exact source fact at one point to a
+target fact at another. Direct statement transport uses a bounded frame check.
+The closer can search for a proof based on earlier facts.
 
 ### Focus
 
@@ -450,7 +441,7 @@ in a partial run.
 
 Proof-only state that doesn't exist in the executable C program. Click calls
 this *spec state* in public documentation and currently represents it through
-immutable spec terms, proof-local witnesses, snapshots, and logical resources
+immutable spec terms, proof-local witnesses, `at(...)` reads, and logical resources
 rather than arbitrary mutable ghost variables. Some internal implementation
 names still use the conventional word *ghost*. See [Spec
 state](../concepts/spec-state.md).
@@ -476,6 +467,30 @@ chooses one random concrete mutation.
 A proposition of the form `P implies Q`. It states that the consequent `Q`
 holds whenever the antecedent `P` holds; it doesn't assert `P` by itself.
 
+### Contract closing
+
+The proof operation that creates the obligations needed to establish the
+current contract from a checked outcome. Each obligation needs a proof;
+closing does not imply those proofs have succeeded. Tactics are the other
+source of proof obligations. See [Proof objects](../internals/proof-objects.md).
+
+### Implicit solver
+
+The automation that attempts an obligation's omitted proof. Existing code and
+diagnostics also call this the implicit closer. It proves obligations created
+by tactics or contract closing; it does not define the contract's obligations.
+
+### Implicit tail
+
+The work that ends every proof script, including an omitted one. It runs the
+remaining C, splitting at each C branch the facts do not decide into execution
+paths that each run to function exit. Contract closing creates the remaining
+contract obligations, and the implicit solver attempts every open goal on
+every path: direct closure, bounded proof search, and, on a returned
+path holding the body of a resource the contract produces, a fold of that
+resource. An omitted proof is the implicit tail alone. See [Smart and simple
+tactics](../concepts/smart-and-simple-tactics.md).
+
 ### Induction
 
 Proof by a base case and a step that assumes the proposition for a smaller
@@ -499,10 +514,12 @@ A proposition or resource condition that holds initially and is preserved by
 
 ### Invariant bundle
 
-The conjunction a loop's `close_invariants` closer proves at the back edge:
-the loop's declared invariants in declaration order, followed by the loop's
+The members a loop's back edge owes: the loop's declared invariants in
+declaration order, each guarded by the ones before it, followed by the loop's
 [ranking obligations](#ranking-obligation) when it declares a `decreases`
-clause. A hand-written `close_invariants() by { ... }` body follows that order.
+clause. The back edge closes each member with `close()`, as a function's exit
+closes each `ensures`, and `click expand` prints one `have <member> by { ... }`
+per member not already a fact.
 
 ## J
 
@@ -553,16 +570,23 @@ resource according to the callee's contract.
 ### Load term
 
 A Kernel Click term `load(memory, pointer)` denoting the value read from one
-memory snapshot. Canonicalization resolves a known cell immediately or replaces
+kernel memory value; it raises to a Surface Click read at its [version
+point](#version-point). Canonicalization resolves a known cell immediately or replaces
 the remaining load term with its load variable.
 
 ### Load variable
 
 A kernel variable that serves as the canonical form of an unresolved memory
-load. The loaded cell and its derivation epoch identify the variable, so reads
+load. The loaded cell and its derivation version identify the variable, so reads
 connected by steps proved not to write that cell use the same variable. A
 defining fact equates it to the load it represents. Load variables differ
 from other kernel variables only by a reserved id range, not by type.
+
+### Location
+
+A position in the C source text, such as a file and line. Diagnostics use
+locations to talk about the source itself; a proof refers to a
+[point](#point) instead.
 
 ### Lowering
 
@@ -571,10 +595,16 @@ Translation from validated Surface Click into kernel propositions, terms,
 
 ## M
 
+### Magic variable
+
+A name a proof reads without the source declaring it, such as `result`,
+`iterations`, or a Rust loop's `iter`. Each denotes a real value of the
+program or its proof. See [magic variables](magic-variables.md).
+
 ### Materialization
 
 Making an implicit value or fact explicit for one consumer. Memory
-materialization resolves a load from a snapshot's recorded cell; resource
+materialization resolves a load from a cell recorded at its version point; resource
 materialization derives one requested proposition from compact resource
 authority. It is not another name for fact transport.
 
@@ -610,12 +640,12 @@ use symbolic offsets until facts prove how they relate.
 
 A storage location selected by a pointer together with the byte width and
 value type of an access. A cell belongs to one memory block and can be tracked
-across snapshots that do not write it.
+across steps that do not write it.
 
 ### Memory derivation DAG
 
-The per-verification directed acyclic graph connecting interned memory
-snapshots to the operations that produced them, such as stores, declarations,
+The per-verification directed acyclic graph connecting interned kernel memory
+values to the operations that produced them, such as stores, declarations,
 and call havoc. It supports bounded reasoning about whether a cell changed.
 See [Memory derivation DAG](../internals/memory-dag.md).
 
@@ -624,28 +654,19 @@ See [Memory derivation DAG](../internals/memory-dag.md).
 An execution fact retained specifically as evidence about a memory transition,
 such as a mutation summary, a completed free, or theorem-backed fact transport.
 These facts survive the public-execution-fact projection because later frame
-and transport checks need their provenance. They are a subset of execution
+and transport checks need their derivations. They are a subset of execution
 facts, not contract clauses.
 
 ### Memory range
 
 A contiguous half-open region of a memory block. Surface ranges use element
 indices such as `p[start..end]`; lowering converts them to byte offsets in a
-kernel `CMemoryRange`.
-
-### Memory snapshot
-
-An immutable `CMemory` value representing memory in one symbolic state. A
-program-point snapshot contains a complete symbolic `CState`, whose memory
-component is structurally shared but is not itself necessarily an interned
-handle. When memory is embedded in a load term or the memory derivation DAG,
-Click uses an interned `SharedCMemory` handle. Both are semantic values rather
-than source expressions.
+kernel `MemoryRange`.
 
 ### Modus ponens
 
 The rule that derives `Q` from exact facts `P` and `P implies Q`. Click uses
-this rule in explicit extraction and selected simplification paths.
+this rule in `apply(fact)` and solver expansion.
 
 ## N
 
@@ -676,11 +697,6 @@ held composite resource while leaving the composite folded. A derived resource
 view records which owned resource supports it, so consuming that support also
 removes the projection.
 
-### `old`
-
-A snapshot form that evaluates its subject in function-entry state rather
-  than current state.
-
 ### Opaque
 
 Hidden behind a checked interface. An opaque function call uses the callee's
@@ -688,13 +704,11 @@ verified contract without re-executing its body at the call site; an opaque
 predicate or resource keeps its body unavailable until an explicit rule
 exposes it.
 
-### Open
+### Resource scope
 
-To expose one composite-resource body inside a nested proof scope and require
-that body to be foldable again when the scope closes. `open` provides scoped
-access; unlike `unfold`, it does not leave the body exposed after the nested
-proof completes. Opening a member or a [control](#control) preserves the
-population's membership and count.
+A `with` block exposes one composite-resource body and requires restoration
+on each path out of the block. Opening a member or a [control](#control)
+preserves the population's membership and count.
 
 ### Outcome
 
@@ -731,6 +745,24 @@ viewed fact permits reads and keeps the covered memory unchanged and allocated
 while the borrow is active; an owned fact permits reads and writes. Permission
 is the meaning of those memory resources, not a separate proof-state store.
 
+### Point
+
+Also *program point*. A node in the code's region tree: `function.entry`,
+`function.exit`, `region(N).entry` and `.exit`, statement entry and exit,
+labels, and `mark` names. Every point has a written name, even one with no
+token range such as `function.exit`. A point is only an identity; it holds no
+data. What is known about memory at a point is facts about reads there, not a
+memory object a proof can name.
+
+On a proof path, `at(x, e)` means `e` when the path was at point `x`. This is
+unambiguous because a proof path reaches each point at most once: a loop is
+checked once against its invariant, as one abstract iteration, and where the C
+branches, paths either split, each arm continuing on its own path, or rejoin.
+`step_until(x)` steps until the path reaches point `x`, a point named by C
+syntax rather than a mark. An execution frontier
+also carries state and continuations; a point does not. Contrast with a
+[location](#location).
+
 ### Population
 
 The members of one [authorized resource](#authorized-resource) family at given
@@ -762,13 +794,6 @@ A proposition required before a theorem or reasoning rule can establish its
 Attribution of verifier work and elapsed time to proof sites. See
   [Profiling](../concepts/profiling.md).
 
-### Program point
-
-A static selectable location in C, such as function entry, statement entry or
-exit, and function exit. `at(...)` and `execute_until` can name program points;
-an execution frontier also carries state and continuations. `mark` instead
-creates a proof-local name for a snapshot and does not create a C location.
-
 ### Proof
 
 Evidence that every goal generated by a claim is valid under its assumptions.
@@ -783,12 +808,12 @@ sibling branches; completing or joining them retires those branch identities.
 ### Proof clause
 
 The `by ...` source attached to a theorem, contract claim, effect, or loop
-phase. A clause can request a default smart tactic, one tactic, or an explicit
-proof script.
+phase. A clause can name one tactic or an explicit proof script; an omitted
+clause is the [implicit tail](#implicit-tail) alone.
 
 ### Proof context
 
-The facts, resources, local bindings, selected snapshots, and structural data
+The facts, resources, local bindings, recorded points, and structural data
 available to a proof operation. An *assumption context* or *fact context* is a
 narrower internal index over the proposition facts in that context. The Rust
 type currently named `ProofContext` is narrower still: it is a language-layer
@@ -797,30 +822,32 @@ logical context.
 
 ### Proof mark
 
-A proof-local name bound by `mark` to the current snapshot. Later `at(...)`
-expressions can select it. A proof mark is neither a C program point nor a
-location in Click source.
+A proof-local name that `mark` gives to the point the path is at now. Later
+`at(name, ...)` expressions read at that point. Unlike a point named by C
+syntax, a proof mark is not a `step_until` target, and it is not a
+[location](#location) in C or Click source.
 
 ### Proof object
 
 The kernel-owned persistent representation of open proof branches, semantic
 state, and focus during proof construction. Each checked transition returns a
 new proof object that structurally shares unchanged state with its ancestor.
-Surface-language context and proof provenance live outside the kernel handle.
+Surface-language context and proof lineage live outside the kernel handle.
 Proof authors interact with the [proof state](#proof-state), not with this
 implementation object.
 
-### Proof provenance
+### Proof lineage
 
 The language-layer record of which surface-expressible checked operations lead
-from one proof object to a successor. Provenance can be filtered by source
+from one proof object to a successor. Lineage can be filtered by source
 occurrence and serialized as a certificate for expansion. It describes a
 checked transition lineage but is not semantic state or proof authority.
 
 ### Proof script
 
 An ordered Surface Click tactic block inside a proof clause. A script can mix
-simple, smart, and control tactics. An expanded script containing only
+simple, smart, and control tactics, and it ends with the [implicit
+tail](#implicit-tail), so it needs no final closer. An expanded script containing only
 surface-expressible checked operations can serve as a certificate.
 
 ### Proof site
@@ -884,7 +911,7 @@ One of the obligations a loop's `decreases` clause adds to its
 of the measure, then one obligation that the measure decreased. Each compares
 the measure's value at the back edge with its value at the start of the same
 iteration; a component that reads memory is read in each of those two
-memories. The source never spells them. A hand-written closer proves them
+memories. The source never writes them. A hand-written closer proves them
 after the invariants.
 
 ### Round-trip validation
@@ -940,10 +967,16 @@ Describes a set of propositions for which at least one modeled state or value
 assignment makes every proposition true. *Unsatisfiable* means no such state or
 assignment exists and therefore the propositions are contradictory.
 
+### Search miss
+
+A smart tactic found no proof in its bounded search. For example,
+`close()` may find no frame proof for a fact from an earlier point. See
+[Smart and simple tactics](../concepts/smart-and-simple-tactics.md#fact-transport).
+
 ### Selector
 
 Surface syntax that identifies a fact, requirement, resource, goal, proof
-site, or program point for an operation. Checking resolves a selector against
+site, or point for an operation. Checking resolves a selector against
 the current state and rejects it when the selected item is absent or ambiguous.
 
 ### Separation
@@ -967,33 +1000,19 @@ A `.click` file associated with existing C source. It adds specifications and
 
 A deterministic proof-state operation checked directly without heuristic
 planning or search. Its accepted surface operation is retained in separate
-proof provenance. Checking must be fast and output-sensitive, using indexed
+proof lineage. Checking must be fast and output-sensitive, using indexed
 ambient context rather than scanning unrelated state. See [Smart and simple
 tactics](../concepts/smart-and-simple-tactics.md).
 
 ### Smart tactic
 
-A heuristic planner that searches by trying checked simple or structural
-operations on persistent proof states. Search is untrusted and can succeed
-only with a completed checked state.
-
-### Snapshot
-
-Immutable symbolic state retained from a selected visit, used by `old`, `at`,
-marks, and memory comparisons. A state snapshot is logically a complete
-symbolic `CState`, but its implementation is a small collection of persistent,
-shared roots rather than a deep copy. A load term carries only the state's
-interned memory snapshot.
-
-A snapshot is a semantic value, not Surface Click syntax and not inherently a
-kernel term. Kernel terms can nevertheless contain `CState` or `CMemory`
-values, and a memory-load term embeds an interned memory snapshot.
-
-### Snapshot selector
-
-Surface syntax that names a recorded snapshot for `at(...)`. A selector is
-either a C program point such as `statement(2).entry` or a proof-local mark.
-The selector identifies the snapshot; it is not itself the recorded state.
+A tactic that searches by trying checked simple or structural operations on
+persistent proof states. Written proof search includes the fallback in `close()`,
+`deduce`, and `step_until`. The [implicit tail](#implicit-tail), a
+simple tactic written with an elided argument that a search fills, and a
+loop back edge's `close()` closure of its bundle are smart sites too.
+Search is untrusted and can succeed only with a completed checked state. See [Smart and simple
+tactics](../concepts/smart-and-simple-tactics.md).
 
 ### Sort
 
@@ -1034,7 +1053,7 @@ The user-facing language parsed from `.click` files.
 
 A Surface Click proposition, term, selector, or tactic that represents a
 checked kernel meaning in source syntax. Prefer *surface form* for the
-representation and *spelling* only for literal token choices.
+representation and *syntax* for literal token choices.
 
 ### Surface synthesis
 
@@ -1045,19 +1064,22 @@ proof uses it.
 
 ### Symbolic execution
 
-Evaluation of C over symbolic values and path conditions so one proof can
-  cover many concrete inputs.
+Stepping C over symbolic values so one proof covers every concrete input.
+Nothing runs: each step names its values as terms, adds facts, owes
+obligations, and updates memory and resources, and a call applies its
+callee's contract
+([what stepping means](../internals/kernel.md#what-stepping-a-statement-means)).
 
 ### Symbolic memory
 
 An immutable memory state whose cells can contain concrete values, symbolic
-values, or unresolved loads. Symbolic execution produces new memory snapshots
+values, or unresolved loads. Symbolic execution produces new memory states
 connected by the memory derivation DAG.
 
 ### Symbolic state
 
 The modeled C state on one execution path: local values, memory, resource
-facts, and the population authority ledger. `CState` is the kernel representation;
+facts, and the population authority ledger. `ExecutionState` is the kernel representation;
 logical proposition facts and execution-control data live alongside it.
 
 ### Symbolic value
@@ -1147,12 +1169,23 @@ such as an overflow, memory-safety, or contract condition. Click must prove it
 from available evidence; it cannot continue by treating the condition as a
 path assumption.
 
-### Visit
+### Version point
 
-One execution path's arrival at a static program point. A loop can visit one
-program point repeatedly, and different paths can reach the same point with
-different state. Click currently exposes selected unique or abstract visits as
-recorded snapshots rather than providing general visit-index syntax.
+The [point](#point) a memory read is lowered to. A read of `*p` lowers to a
+load at its version point, written `at(V, *p)`. Choosing it does not depend on
+facts ([fact-stable
+lowering](../internals/raise-lower-principle.md#lowering-is-fact-stable)); facts relate
+reads at different version points as ordinary equalities. Reads of one cell
+connected without a possible write share a version point and therefore lower
+to one term. A version point is never earlier than `function.entry`: the
+history a read is walked back through begins there, so a read nothing changed
+since entry, static storage included, lowers to its `old(...)` read.
+
+Every version point is meant to be a nameable point. Currently some are not:
+a report prints a read of entry memory as `old(...)`, a read at a recorded
+point as `at(point, ...)`, and a read of any other memory as `at(<state A>,
+...)` with a `where` list naming the program event that produced it (see
+[proof-failure triage](../concepts/proof-failure-triage.md)).
 
 ### View
 
@@ -1173,7 +1206,72 @@ A concrete term supplied to prove an existential proposition. The `witness`
 
 ## Special forms
 
+A **special form** is built-in syntax that looks like an application but
+changes how its argument is read or lowered, so it can't be written as a
+Click function. Click has five:
+
+| Form | Kind | Written where | Effect on its argument |
+|---|---|---|---|
+| [`old(e)`](#old) | point selector | term | read at the function's entry |
+| [`at(x, e)`](#at) | point selector | term, proposition or resource | read at point `x` |
+| [`exact(e)`](#exact) | point selector | term | outermost read named at the point in scope, not its version point |
+| [`shadowed(k, name).f`](#shadowed) | binder history | term, in a proof | the value `name` named before its `k`-th latest binding |
+| [`defined(e)`](#defined) | definedness | proposition | asks whether `e`'s root operation is defined over its operands' values, not what it is |
+
+A **point selector** picks the point that names a read; in term position its
+result is a value that nests like any other term. `defined` doesn't move the read: it is a
+proposition, and it lowers its C expression keeping native address checks
+that ordinary lowering may drop. A read a point selector names at an
+earlier point is a **historical read**.
+
+Other built-in syntax that isn't an ordinary function names a value rather
+than changing how an argument is read, so it isn't a special form: `result`,
+`program::name`, `count(...)`, and region values such as `R.result` and
+`R.parameter(v)`. Nor are propositions such as `viewable(...)` and
+`separate(...)`, whose arguments are read at the surrounding point as usual.
+
+See [special forms](language/index.md#special-forms) in the language
+reference.
+
 ### `at`
 
-A proposition or expression form interpreted at a snapshot selected by a
-program point or proof mark rather than at the current state.
+`at(x, e)` is `e` when the proof path was at point `x`, such as
+`region(2).entry` or a proof mark, rather than at the current point. A path reaches each point at
+most once, so the form has one meaning. In a proposition position,
+`at(x, P)` states the whole proposition `P` at `x`. See
+[`at(...)`](program-points.md).
+
+### `defined`
+
+`defined(e)` is the proposition that the root operation of `e` reaches a value
+rather than undefined behavior, with its operands taken as values: the
+[definedness](#definedness) of that one operation. An operand's own domain is
+owed where `e` is written, like any term's, so `defined(a + b + c)` claims the
+outer addition and owes `a + b`'s domain; `defined(a + b) and defined(a + b + c)`
+claims both. It is a proposition, not a term, so it can't appear inside
+arithmetic. The operation is lowered with C's own evaluation rules, keeping
+native address checks that ordinary lowering may drop. See the
+[requirements](language/index.md#requirements) reference.
+
+### `exact`
+
+`exact(e)` is the outermost read in `e` named at the point in scope itself,
+rather than at the read's [version point](#version-point). It denotes the same
+value as the ordinary read; the two are different kernel terms that the
+assumption-free load equality relates. Reads that compute the place's address
+stay ordinary. Combine it with the other point selectors, as in
+`old(exact(p[i]))`, to fix which point names the read. See
+[`exact(...)`](language/index.md#exact).
+
+### `old`
+
+`old(e)` is `at(function.entry, e)`: `e` when the path was at the function's
+entry point, rather than at the current point. See
+[`old(...)`](language/index.md#old).
+
+### `shadowed`
+
+`shadowed(k, name).f` is field `f` of the value proof binder `name` named
+just before its `k`-th latest binding, such as a value a tactic minted before
+`name` was bound again. A binding hides a value but never changes it. See
+[`shadowed(...)`](language/index.md#shadowed).

@@ -40,7 +40,7 @@ int32 run() {
 } by {
     step();
     step();
-    branch { step(); simp(); } else {}
+    branch { true => { step(); close(); } false => {} }
     step();
     fold(authority(reference(obj)));
     let control = fold(control(obj), { refs: 0 });
@@ -56,10 +56,10 @@ int32 run() {
     unfold(authority(reference(obj)));
     step();
     step();
-    simp();
+    close();
 }
 ```
 
 ```expect
-fail: fold requires the instance body facts for the proposed fields: fact 2 of 2 of the resource body is not established
+fail: unproved obligation: `to_integer((1 as int32)) == to_integer(count(reference(obj)))`
 ```

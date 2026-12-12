@@ -64,8 +64,8 @@ int32 vector_get(struct vector* owner, int32 index) {
     step();
     step();
     step();
-    assumption();
-    assumption();
+    close();
+    close();
 }
 
 int32 vector_set(struct vector* owner, int32 index, int32 value) {
@@ -84,12 +84,12 @@ int32 vector_set(struct vector* owner, int32 index, int32 value) {
     step();
     step();
     fold(nonempty_vector(owner));
-    assumption();
-    assumption();
-    assumption();
-    assumption();
-    assumption();
-    assumption();
+    close();
+    close();
+    close();
+    close();
+    close();
+    close();
 }
 
 int32 vector_replace_if(
@@ -104,22 +104,26 @@ int32 vector_replace_if(
 
     ensures replace != 0 implies result == replacement;
 } by {
-    step();
-    step();
-    step();
+    step_until(statement(3).entry);
     branch {
-        step();
-        have replace != 0 implies selected == replacement by auto();
-    } else {
-        step();
-        have replace != 0 implies selected == replacement by {
-            intro();
-            contradiction(not replace != 0);
+        true => {
+            step();
+            step();
+            have replace != 0 implies selected == replacement;
+        }
+        false => {
+            step();
+            step();
+            have replace != 0 implies selected == replacement by {
+                intro() {
+                    close();
+                }
+            }
         }
     }
     step();
-    assumption();
-    assumption();
+    close();
+    close();
 }
 ```
 

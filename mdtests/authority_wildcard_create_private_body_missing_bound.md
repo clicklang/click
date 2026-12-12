@@ -30,23 +30,21 @@ void issue(int32* pool, int32* p) {
 } by {
     step();
     fold(slot(pool, p));
-    execute(); simp();
 }
 int32 lifecycle() { ensures result == 0 or result == 9; } by {
     step(); step(); step(); step();
-    branch { execute(); simp(); } else {}
+    branch { true => { } false => {} }
     step(); step();
     fold(authority(slot(&pool, _)));
     fold(slot(&pool, p + 1));
     step();
-    have count(slot(&pool, _)) == 2 by simp();
-    open(slot(&pool, p)) {
-        open(slot(&pool, p + 1)) { step(); step(); }
+    have count(slot(&pool, _)) == 2 by close();
+    with(slot(&pool, p)) {
+        with(slot(&pool, p + 1)) { step(); step(); }
     }
     unfold(slot(&pool, p));
     unfold(slot(&pool, p + 1));
     unfold(authority(slot(&pool, _)));
-    execute(); simp();
 }
 ```
 

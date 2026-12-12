@@ -17,11 +17,11 @@ int32 aligned_rejects_misaligned(uint8* p) {
     requires aligned(p, 8);
     ensures aligned(p + 1, 8);
 } by {
-    execute();
-    simp();
+    step_until(function.exit);
+    close();
 }
 ```
 
 ```expect
-fail: did not retain a complete proof for `aligned_rejects_misaligned.ensures_0`
+fail: did not retain a complete proof for `5:5 (in aligned_rejects_misaligned)`
 ```

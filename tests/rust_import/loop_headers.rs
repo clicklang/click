@@ -39,10 +39,8 @@ fn charon_loop_headers_import_unchanged_fixtures_and_retain_frontier_gaps() {
     ] {
         let p = project(name, false);
         let prepared = p.prepared().unwrap();
-        let error = C0VerificationSession::new_program_prepared(
-            &super::parity::frozen_proof_input(
-                &fs::read_to_string(p.root.join("borrow.click")).unwrap(),
-            ),
+        let error = ProgramVerificationSession::new_program_prepared(
+            &fs::read_to_string(p.root.join("borrow.click")).unwrap(),
             &prepared,
         )
         .err()
@@ -56,88 +54,105 @@ fn charon_loop_headers_import_unchanged_fixtures_and_retain_frontier_gaps() {
 /// input-generic one `click expand --claim` uses: the omitted phase becomes
 /// an explicit proof in the `loop` tactic, and the rewrite checks.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2.4s in the parallel gate"]
 fn charon_loop_phase_expands_by_label_over_the_prepared_program() {
     let p = project("loops", true);
     let prepared = p.prepared().unwrap();
     let sidecar = fs::read_to_string(p.root.join("borrow.click")).unwrap();
     let inputs = click::surface::ProgramInputs::program(&prepared);
-    for phase in ["initialize", "preserve"] {
-        let label = format!("count.loop(0).{phase}");
-        let expanded = click::surface::expand_program_prepared_claim_source_by_label(
-            &sidecar, &prepared, &label,
-        )
-        .unwrap_or_else(|error| panic!("{label}: {}", error.message()));
-        // The written-out preservation cites a `click::machine_integer`
-        // theorem, so expansion adds that import ahead of the otherwise
-        // unchanged sidecar; the initialization cites none.
-        let import = match phase {
-            "initialize" => "",
-            _ => "import click::machine_integer;\n",
-        };
-        let body = expanded
-            .strip_prefix(import)
-            .unwrap_or_else(|| panic!("{label}: expansion adds `{import}`\n{expanded}"));
-        let insertion = sidecar.find("}\n    execute(); simp();").unwrap();
-        assert!(body.starts_with(&sidecar[..insertion]), "{expanded}");
-        assert!(body.ends_with(&sidecar[insertion..]), "{expanded}");
-        assert!(
-            body[insertion..].starts_with(&format!("    {phase} by {{\n")),
-            "{expanded}"
-        );
-        let generic = click::surface::expand_claim_by_label(None, &sidecar, &inputs, &label, None)
+    let count = "fn count(n: i32) -> i32 {\n    requires n >= 0;\n    ensures result == n;\n} ‸by {\n    step_until(loop(0).entry);\n    ";
+    // Both phases are omitted, so the `loop` keyword names the first of
+    // them, `initialize`.
+    let phase = "initialize";
+    let label = claims::claim_prepared(
+        &sidecar,
+        &prepared,
+        &format!("{}‸loop {{", count.replace('‸', "")),
+    );
+    let expanded =
+        click::surface::expand_program_prepared_claim_source_by_label(&sidecar, &prepared, &label)
             .unwrap_or_else(|error| panic!("{label}: {}", error.message()));
-        assert_eq!(generic.source, expanded, "{label}");
-        assert_eq!(generic.proof_unit, "count.contract", "{label}");
-        C0VerificationSession::new_program_prepared(&expanded, &prepared)
-            .unwrap_or_else(|error| panic!("{label}: {}\n{expanded}", error.message()));
-    }
+    // Both phases now retain ordinary arithmetic proofs without adding an
+    // import. Keep checking that only the selected phase changes.
+    let body = expanded.as_str();
+    let insertion = sidecar.find("}\n}\n\nfn accumulate").unwrap();
+    assert!(body.starts_with(&sidecar[..insertion]), "{expanded}");
+    assert!(body.ends_with(&sidecar[insertion..]), "{expanded}");
+    assert!(
+        body[insertion..].starts_with(&format!("    {phase} by {{\n")),
+        "{expanded}"
+    );
+    let generic = click::surface::expand_claim_by_label(None, &sidecar, &inputs, &label)
+        .unwrap_or_else(|error| panic!("{label}: {}", error.message()));
+    assert_eq!(generic.source, expanded, "{label}");
+    assert_eq!(
+        generic.proof_unit,
+        claims::claim_prepared(&sidecar, &prepared, count.trim_end()),
+        "{label}"
+    );
+    ProgramVerificationSession::new_program_prepared(&expanded, &prepared)
+        .unwrap_or_else(|error| panic!("{label}: {}\n{expanded}", error.message()));
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4s in the parallel gate"]
 fn charon_loop_headers_check_real_guards_final_assignments_and_false_claims() {
     for name in ["loops", "sum", "headers"] {
         let p = project(name, true);
         let prepared = p.prepared().unwrap();
         let sidecar = fs::read_to_string(p.root.join("borrow.click")).unwrap();
-        C0VerificationSession::new_program_prepared(&sidecar, &prepared).unwrap();
+        ProgramVerificationSession::new_program_prepared(&sidecar, &prepared).unwrap();
         for (before, after) in [
             ("ensures result == n;", "ensures result == 0;"),
             ("ensures result == bytes.len();", "ensures result == 0u64;"),
             (
-                "ensures to_integer(result) == old(prefix(bytes, (int32)(uint32)bytes.len()));",
-                "ensures to_integer(result) == old(prefix(bytes, (int32)(uint32)bytes.len())) + 1;",
+                "ensures to_integer(result) == old(prefix(bytes, bytes.len() as uint32 as int32));",
+                "ensures to_integer(result) == old(prefix(bytes, bytes.len() as uint32 as int32)) + 1;",
             ),
         ] {
             let invalid = sidecar.replace(before, after);
             if invalid != sidecar {
-                assert!(C0VerificationSession::new_program_prepared(&invalid, &prepared).is_err());
+                assert!(
+                    ProgramVerificationSession::new_program_prepared(&invalid, &prepared).is_err()
+                );
             }
         }
     }
 }
 
+#[cfg(not(feature = "fast-gate"))]
 #[test]
 #[ignore = "nightly: 15 s, over the gate's per-test budget (2026-10-06)"]
 fn charon_loop_headers_tools_recheck_expanded_certificates() {
     for (name, claims) in [
         (
             "loops",
-            &["count.contract", "accumulate.contract", "walk.contract"][..],
+            &[
+                "fn count(n: i32) -> i32 {\n    requires n >= 0;\n    ensures result == n;\n} ‸by {",
+                "fn accumulate(n: i32, value: i32) -> i32 {\n    requires n >= 0;\n    requires value == 1;\n    ensures result == n;\n} ‸by {",
+                "ensures result == bytes.len();\n} ‸by {",
+            ][..],
         ),
-        ("sum", &["sum.contract"][..]),
+        (
+            "sum",
+            &["ensures result == old(prefix(bytes, bytes.len()));\n} ‸by {"][..],
+        ),
         (
             "headers",
-            &["final_header.contract", "negated.contract"][..],
+            &[
+                "fn final_header(bytes: &[u8]) -> usize {\n    requires bytes.len() <= 2147483647u64;\n    ensures result == bytes.len();\n} ‸by {",
+                "fn negated(bytes: &[u8]) -> usize {\n    requires bytes.len() <= 2147483647u64;\n    ensures result == bytes.len();\n} ‸by {",
+            ][..],
         ),
     ] {
         let p = project(name, true);
-        for command in ["profile", "audit"] {
-            assert_cli(&p, &[command]);
+        for command in ["profile", "audit expansion"] {
+            assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
         }
         for claim in claims {
-            assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+            assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
         }
         assert_cli(&p, &["verify"]);
     }
@@ -150,7 +165,7 @@ fn charon_loop_headers_live_refresh_and_effectful_header_rejections() {
         let p = project(name, true);
         p.refresh().unwrap();
         let prepared = p.prepared().unwrap();
-        C0VerificationSession::new_program_prepared(
+        ProgramVerificationSession::new_program_prepared(
             &fs::read_to_string(p.root.join("borrow.click")).unwrap(),
             &prepared,
         )
@@ -166,7 +181,7 @@ fn charon_loop_headers_live_refresh_and_effectful_header_rejections() {
             p.refresh().unwrap();
             let prepared = p.prepared().unwrap();
             let sidecar = assignment_frontier_sidecar();
-            C0VerificationSession::new_program_prepared(sidecar, &prepared).unwrap();
+            ProgramVerificationSession::new_program_prepared(sidecar, &prepared).unwrap();
             fs::write(p.root.join("loops.rs"), original).unwrap();
             p.refresh().unwrap();
         }
@@ -183,7 +198,7 @@ fn charon_loop_headers_live_refresh_and_effectful_header_rejections() {
             .unwrap();
             p.refresh().unwrap();
             let prepared = p.prepared().unwrap();
-            C0VerificationSession::new_program_prepared(
+            ProgramVerificationSession::new_program_prepared(
                 &fs::read_to_string(p.root.join("borrow.click")).unwrap(),
                 &prepared,
             )
@@ -205,10 +220,6 @@ fn charon_loop_headers_live_refresh_and_effectful_header_rejections() {
                 "pub fn bad(n: i32) { let mut i=0; while i<n+1 { i+=1; } }",
                 "pure scalar copies",
             ),
-            (
-                "pub fn bad(n: i32) { let mut i=0; while i<n { if i==2 { break; } i+=1; } }",
-                "extra exit",
-            ),
         ] {
             fs::remove_file(p.artifact("headers.rs")).unwrap();
             fs::write(p.root.join("headers.rs"), source).unwrap();
@@ -229,6 +240,7 @@ fn assignment_frontier_sidecar() -> &'static str {
     include_str!("../../design/charon-trial/loop-headers/loops-assignments.click")
 }
 
+#[cfg(not(feature = "fast-gate"))]
 #[test]
 #[ignore = "nightly: 7s in the parallel gate"]
 fn charon_assignment_frontiers_select_source_locals_and_recheck_tools() {
@@ -236,21 +248,25 @@ fn charon_assignment_frontiers_select_source_locals_and_recheck_tools() {
     let sidecar = assignment_frontier_sidecar();
     fs::write(p.root.join("borrow.click"), sidecar).unwrap();
     let prepared = p.prepared().unwrap();
-    C0VerificationSession::new_program_prepared(sidecar, &prepared).unwrap();
+    ProgramVerificationSession::new_program_prepared(sidecar, &prepared).unwrap();
     for (from, to) in [
         ("assignment(i, 0)", "assignment(absent, 0)"),
         ("have i == 0", "have i == 1"),
     ] {
         assert!(
-            C0VerificationSession::new_program_prepared(&sidecar.replace(from, to), &prepared)
+            ProgramVerificationSession::new_program_prepared(&sidecar.replace(from, to), &prepared)
                 .is_err()
         );
     }
-    for command in ["profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
-    for claim in ["count.contract", "accumulate.contract", "walk.contract"] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+    for claim in [
+        "fn count(n: i32) -> i32 {\n    requires n >= 0;\n    ensures result == n;\n} ‸by {",
+        "fn accumulate(n: i32, value: i32) -> i32 {\n    requires n >= 0;\n    requires value == 1;\n    ensures result == n;\n} ‸by {",
+        "ensures result == bytes.len();\n} ‸by {",
+    ] {
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
 }

@@ -3,13 +3,14 @@
 ```click
 theorem integer_forall_logical_have_false() {
     ensures forall (z: Integer) { z == z and z != z } by {
-        intro();
-        have z == z and z == 0;
-        assumption();
+        intro() {
+            have z == z and z == 0;
+            close();
+        }
     }
 }
 ```
 
 ```expect
-fail: tactic 1 > have body tactic 1: `simp` failed
+fail: tactic 1 > have body tactic 1: `close()` failed
 ```

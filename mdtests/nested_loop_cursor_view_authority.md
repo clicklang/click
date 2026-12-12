@@ -2,7 +2,7 @@
 
 The inner loop calls a checked reader through the abstract outer cursor.
 A checked pointer equality and input subrange carry its byte view and stable
-loan binding into the nested loop. The input bytes are unchanged.
+borrow binding into the nested loop. The input bytes are unchanged.
 
 ```c filename=alias-nested-call.c
 int32 read(const uint8* p) { return p[0]; }
@@ -10,11 +10,30 @@ int32 f(const uint8* bytes) { const uint8* cursor = bytes; int32 outer = 0; whil
 ```
 
 ```click
+import click::separation;
 verifying "alias-nested-call.c";
-int32 read(const uint8* p) { views p[0..4]; ensures 0 <= result and result <= 255; } by { execute(); simp(); }
+int32 read(const uint8* p) { views p[0..4]; ensures 0 <= result and result <= 255; }
+theorem nonzero_cursor_below_two(value: int32) {
+    requires 0 <= value;
+    requires value < 2;
+    requires value != 0;
+    ensures value == 1 by {
+        have 0 < value by {
+            if value <= 0 {
+                have value == 0 by deduce(0 <= value, value <= 0);
+                close();
+            } else {
+                close();
+            }
+        }
+        apply(click::integer::lt_step_le(0, to_integer(value)));
+        apply(click::integer::lt_step_le(to_integer(value), 2));
+        deduce(1 <= to_integer(value), to_integer(value) + 1 <= 2);
+    }
+}
 int32 f(const uint8* bytes) { views bytes[0..8]; ensures result == 0; } by {
- execute_until(loop(0));
- have viewable(bytes[0..8]) by { transport(at(function.entry,viewable(bytes[0..8])),viewable(bytes[0..8])) using { at(function.entry,viewable(bytes[0..8])); 0 <= 8; }; }
+ step_until(loop(0).entry);
+ have viewable(bytes[0..8]) by { observe(bytes[0..8]); }
  loop {
  decreases 2 - outer;
  views bytes[0..8];
@@ -22,18 +41,38 @@ int32 f(const uint8* bytes) { views bytes[0..8]; ensures result == 0; } by {
  invariant cursor == bytes + (4 * outer);
  invariant bytes == old(bytes);
  invariant viewable(bytes[0..8]);
- preserve by {
+ maintain by {
   have outer < 2;
-  mark outer_head;
-  execute_until(loop(1));
+  let outer_head = statement(2).statement(0).entry;
+  step_until(loop(1).entry);
   have chunk == bytes + (4 * outer);
-  have 0 <= 4 * outer by { arithmetic() using { 0 <= outer; outer < 2; }; }
-  have 4 * outer <= 4 by { arithmetic() using { 0 <= outer; outer < 2; }; }
-  have 4 * outer + 4 <= 8 by { arithmetic() using { 0 <= outer; outer < 2; }; }
-  have 4 * outer <= 4 * outer + 4 by { arithmetic() using { 0 <= outer; outer < 2; }; }
-  have viewable(bytes[0..8]) by { transport(at(outer_head,viewable(bytes[0..8])),viewable(bytes[0..8])) using { at(outer_head,viewable(bytes[0..8])); bytes == old(bytes); 0 <= 8; }; }
-  have viewable(bytes[4 * outer..4 * outer + 4]) by { transport(viewable(bytes[0..8]),viewable(bytes[4 * outer..4 * outer + 4])) using { viewable(bytes[0..8]); 0 <= 4 * outer; 4 * outer <= 4 * outer + 4; 4 * outer + 4 <= 8; }; }
-  have viewable(chunk[0..4]) by { rewrite(chunk == bytes + (4 * outer)); simp() using { viewable(bytes[4 * outer..4 * outer + 4]); }; }
+  have 0 <= to_integer(4 * outer) by { deduce(0 <= outer, outer < 2); }
+  have to_integer(4 * outer) <= 4 by { deduce(0 <= outer, outer < 2); }
+  have to_integer(4 * outer + 4) <= 8 by { deduce(0 <= outer, outer < 2); }
+  have to_integer(4 * outer) <= to_integer(4 * outer + 4) by { deduce(0 <= outer, outer < 2); }
+  have viewable(bytes[0..8]) by { observe(bytes[0..8]); }
+  have contains(memory(bytes[0..8]), memory(bytes[4 * outer..4 * outer + 4])) by {
+   apply(separation::contains_subrange(bytes, 0, 8, 4 * outer, 4 * outer + 4));
+  }
+  have viewable(bytes[4 * outer..4 * outer + 4]) by {
+   apply(separation::viewable_restrict(memory(bytes[0..8]), memory(bytes[4 * outer..4 * outer + 4])));
+  }
+  have viewable(chunk[0..4]) by {
+   rewrite(chunk, bytes + (4 * outer));
+   have contains(memory(bytes[4 * outer..4 * outer + 4]), memory((bytes + (4 * outer))[0..(4 * outer + 4) - (4 * outer)])) by {
+    apply(separation::contains_rebase(bytes, 4 * outer, 4 * outer + 4));
+   }
+   have viewable((bytes + (4 * outer))[0..(4 * outer + 4) - (4 * outer)]) by {
+    apply(separation::viewable_restrict(memory(bytes[4 * outer..4 * outer + 4]), memory((bytes + (4 * outer))[0..(4 * outer + 4) - (4 * outer)])));
+   }
+   have 0 <= 0 by { close(); }
+   have 0 <= 4 by { close(); }
+   have to_integer(4) <= to_integer((4 * outer + 4) - (4 * outer)) by { close(); }
+   have contains(memory((bytes + (4 * outer))[0..(4 * outer + 4) - (4 * outer)]), memory((bytes + (4 * outer))[0..4])) by {
+    apply(separation::contains_subrange(bytes + (4 * outer), 0, (4 * outer + 4) - (4 * outer), 0, 4));
+   }
+   apply(separation::viewable_restrict(memory((bytes + (4 * outer))[0..(4 * outer + 4) - (4 * outer)]), memory((bytes + (4 * outer))[0..4])));
+  }
   loop {
    decreases inner;
    views chunk[0..4];
@@ -41,35 +80,63 @@ int32 f(const uint8* bytes) { views bytes[0..8]; ensures result == 0; } by {
    invariant 0 <= inner and inner <= 1;
    invariant chunk == bytes + (4 * outer);
    invariant 0 <= outer and outer < 2;
-   preserve by { mark inner_head; step(); step(); step();
-    have viewable(chunk[0..4]) by { transport(at(inner_head,viewable(chunk[0..4])),viewable(chunk[0..4])) using { at(inner_head,viewable(chunk[0..4])); 0 <= 4; }; }
-    close_invariants() by { simp(); }
+   maintain by { step(); step(); step(); step();
+    have viewable(chunk[0..4]) by { observe(chunk[0..4]); }
+    have (4 * to_integer(outer) <= 2147483647 and 4 * to_integer(outer) >= -2147483648) implies
+        chunk == bytes + (4 * outer) implies 0 <= outer and outer < 2 by {
+     intro() { intro() { close(); } }
+    }
    }
   }
-  mark after_inner;
+  let after_inner = statement(2).statement(3).entry;
   have 0 <= outer;
   have outer < 2;
   step(); step();
-  have outer == at(after_inner, outer) + 1;
+  have to_integer(outer) == to_integer(at(after_inner, outer) + 1);
   have 0 <= at(after_inner, outer);
   have at(after_inner, outer) < 2;
-  have 0 <= outer by { arithmetic() using { outer == at(after_inner, outer) + 1; 0 <= at(after_inner, outer); at(after_inner, outer) < 2; }; }
-  have outer <= 2 by { arithmetic() using { outer == at(after_inner, outer) + 1; 0 <= at(after_inner, outer); at(after_inner, outer) < 2; }; }
-  have 4 * outer == 4 * at(after_inner, outer) + 4 by { arithmetic() using { outer == at(after_inner, outer) + 1; 0 <= at(after_inner, outer); at(after_inner, outer) < 2; }; }
+  have 0 <= outer by { deduce(to_integer(outer) == to_integer(at(after_inner, outer) + 1), 0 <= at(after_inner, outer), at(after_inner, outer) < 2); }
+  have outer <= 2 by { deduce(to_integer(outer) == to_integer(at(after_inner, outer) + 1), 0 <= at(after_inner, outer), at(after_inner, outer) < 2); }
+  have to_integer(4 * outer) == to_integer(4 * at(after_inner, outer) + 4) by {
+   have outer == at(after_inner, outer) + 1;
+   rewrite(outer, at(after_inner, outer) + 1);
+   if at(after_inner, outer) == 0 {
+    rewrite(at(after_inner, outer), 0);
+    close();
+   } else {
+    have at(after_inner, outer) == 1 by {
+     apply(nonzero_cursor_below_two(at(after_inner, outer)));
+    }
+    rewrite(at(after_inner, outer), 1);
+    close();
+   }
+  }
   have cursor == at(after_inner, cursor) + 4;
   have at(after_inner, cursor) == bytes + (4 * at(after_inner, outer));
   have (bytes + (4 * at(after_inner, outer))) + 4 == bytes + (4 * at(after_inner, outer) + 4) by {
-   if at(after_inner, outer) == 0 { simp(); } else {
-    have at(after_inner, outer) == 1 by { arithmetic() using { 0 <= at(after_inner, outer); at(after_inner, outer) < 2; not (at(after_inner, outer) == 0); }; }
-    rewrite(at(after_inner, outer) == 1); simp();
+   if at(after_inner, outer) == 0 { close(); } else {
+    have at(after_inner, outer) == 1 by { apply(nonzero_cursor_below_two(at(after_inner, outer))); }
+    rewrite(at(after_inner, outer), 1); close();
    }
   }
-  have cursor == bytes + (4 * outer) by { assumption(); }
-  have viewable(bytes[0..8]) by { transport(at(outer_head,viewable(bytes[0..8])),viewable(bytes[0..8])) using { at(outer_head,viewable(bytes[0..8])); bytes == old(bytes); 0 <= 8; }; }
-  close_invariants() by { simp(); }
+  have cursor == bytes + (4 * outer) by { close(); }
+  have (4 * to_integer(outer) <= 2147483647 and 4 * to_integer(outer) >= -2147483648) implies
+      cursor == bytes + (4 * outer) implies viewable(bytes[0..8]) by {
+   intro() { intro() { observe(bytes[0..8]); } }
+  }
+  have at(after_inner, outer) == at(outer_head, outer);
+  have 0 <= 2 - to_integer(outer) by { deduce(outer <= 2); }
+  have 2 - to_integer(outer) < 2 - to_integer(at(outer_head, outer)) by {
+   deduce(
+    to_integer(outer) == to_integer(at(after_inner, outer) + 1),
+    at(after_inner, outer) == at(outer_head, outer),
+    0 <= at(after_inner, outer),
+    at(after_inner, outer) < 2
+   );
+  }
+  have viewable(bytes[0..8]) by { observe(bytes[0..8]); }
  }
  }
- execute(); simp();
 }
 ```
 

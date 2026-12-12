@@ -51,11 +51,9 @@ int32 loop_writes_global() {
         invariant i >= 0;
         invariant i <= 2;
     }
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: left side evaluated to at(<state A>, g.payload.number), right side evaluated to 3
+fail: left side evaluated to at(loop(0).head, g.payload.number), right side evaluated to 3
 ```

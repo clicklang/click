@@ -1,16 +1,16 @@
 use super::*;
 use crate::kernel::*;
 
-fn boxed_definition() -> CCompositeResourceDefinition {
-    CCompositeResourceDefinition::new(
+fn boxed_definition() -> CompositeResourceDefinition {
+    CompositeResourceDefinition::new(
         "boxed",
-        vec![c_parameter("p", CType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32Pointer)],
         None,
         false,
-        vec![CResourceSpec::owned_memory(CMemorySegment::new(
-            c_variable("p"),
-            c_int32_literal(0),
-            c_int32_literal(1),
+        vec![ResourceSpec::owned_memory(MemorySegment::new(
+            crate::kernel::program_expression::variable("p"),
+            crate::kernel::program_expression::int32_literal(0),
+            crate::kernel::program_expression::int32_literal(1),
         ))],
         vec![],
     )
@@ -25,26 +25,19 @@ fn a_call_keeps_an_argument_direct_composites_memory_without_opening_it() {
     let _session = VerificationSession::enter();
     let boxed = boxed_definition();
     assert!(boxed.has_argument_direct_body());
-    let object = |index: u64| Pointer::symbolic(Variable(781_000 + index));
-    let residual = ResourceContext::new().unchecked_with_fact(CResourceFact::own_composite(
+    let object = |index: u64| Address::symbolic(Variable(781_000 + index));
+    let residual = ResourceContext::new().unchecked_with_fact(ResourceFact::own_composite(
         "boxed".into(),
-        vec![CValue::pointer(object(1))],
+        vec![ProgramValue::pointer(object(1))],
     ));
-    let memory = CMemory::new().store(object(1), int32(5));
+    let memory = SymbolicMemory::new().store(object(1), int32(5));
     let assumptions = PureFactContext::new();
-    let state = CState::new()
-        .with_memory(memory.clone())
-        .with_resource_context(residual.clone());
-    let kept = call_kept_ownership(&residual, &[boxed], &state, &assumptions);
+    let kept = call_kept_ownership(&residual, &[boxed].into(), &assumptions);
     assert!(
         kept.opened_resources_for_test().is_empty(),
         "an argument-direct composite is not opened at the call"
     );
-    let written = CMemoryRange::new(
-        object(2),
-        Bitvector32Term::Constant(0),
-        Bitvector32Term::Constant(1),
-    );
+    let written = crate::kernel::test_terms::int32_literal_range(object(2), 0, 1);
     let after =
         memory.with_call_memory_havoc(Variable(781_100), &[written], &assumptions, Some(&kept));
     let recorded = CallKeptRanges::recorded_on(&after).expect("kept memory is recorded");
@@ -66,27 +59,27 @@ fn a_call_keeps_an_argument_direct_composites_memory_without_opening_it() {
 #[test]
 fn caller_flat_exclusions_keep_new_composites_fragments_and_views() {
     let _session = VerificationSession::enter();
-    let object = |index| Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::scale_int32(Bitvector32Term::Variable(Variable(index)), 4),
+    let object = |index| {
+        Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(index)), 4),
+        )
     };
     let cell = object(783_901);
     let other = object(783_902);
     let range =
-        |base: Pointer, start, end| CMemoryRange::new_with_element_width(base, start, end, 4);
+        |base: Address, start, end| MemoryRange::new_with_element_width(base, start, end, 4);
     let flat = range(cell.clone(), 0u32.into(), 3u32.into());
-    let boxed =
-        |base: Pointer| CResourceFact::own_composite("boxed".into(), vec![CValue::pointer(base)]);
+    let boxed = |base: Address| {
+        ResourceFact::own_composite("boxed".into(), vec![ProgramValue::pointer(base)])
+    };
     let original = ResourceContext::new()
-        .unchecked_with_fact(CResourceFact::own_memory(flat.clone()))
+        .unchecked_with_fact(ResourceFact::own_memory(flat.clone()))
         .unchecked_with_fact(boxed(other));
     let assumptions = PureFactContext::new();
-    let memory = CMemory::new();
+    let memory = SymbolicMemory::new();
     let record = |original: &ResourceContext, residual: &ResourceContext| {
-        let state = CState::new()
-            .with_memory(memory.clone())
-            .with_resource_context(original.clone());
-        let kept = call_kept_ownership(residual, &[boxed_definition()], &state, &assumptions)
+        let kept = call_kept_ownership(residual, &[boxed_definition()].into(), &assumptions)
             .with_caller_before_transfer(original);
         let after = memory.clone().with_call_memory_havoc(
             Variable(783_910),
@@ -110,7 +103,7 @@ fn caller_flat_exclusions_keep_new_composites_fragments_and_views() {
     assert!(!kept.holds_access(&cell.offset_by_elements(1u32.into(), 4), 4, &assumptions));
 
     let right = cell.offset_by_elements(2u32.into(), 4);
-    let fragments = ResourceContext::new().unchecked_with_fact(CResourceFact::own_memory(range(
+    let fragments = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(range(
         cell.clone(),
         2u32.into(),
         3u32.into(),
@@ -122,8 +115,8 @@ fn caller_flat_exclusions_keep_new_composites_fragments_and_views() {
 
     let zero = repackaged
         .clone()
-        .unchecked_with_fact(CResourceFact::own_quantity(
-            CResource::Memory(flat.clone()),
+        .unchecked_with_fact(ResourceFact::own_quantity(
+            Resource::Memory(flat.clone()),
             0u32.into(),
         ));
     assert!(
@@ -133,7 +126,7 @@ fn caller_flat_exclusions_keep_new_composites_fragments_and_views() {
 
     let viewed = repackaged
         .clone()
-        .unchecked_with_fact(CResourceFact::view_memory(flat.clone()));
+        .unchecked_with_fact(ResourceFact::view_memory(flat.clone()));
     assert!(
         record(&viewed, &repackaged).holds_access(&cell, 4, &assumptions),
         "a view must not exclude its composite owner"
@@ -144,52 +137,45 @@ fn caller_flat_exclusions_keep_new_composites_fragments_and_views() {
 fn retained_membership_does_not_preserve_the_shared_body_across_a_call() {
     let _session = VerificationSession::enter();
     for wrapper_kind in 0..3 {
-        let pointer = |name: &str| Pointer {
-            block: name.into(),
-            offset: PointerOffsetTerm::Constant(0),
-        };
+        let pointer = |name: &str| Address::new(name.into(), AddressOffset::constant(0));
         let shared = pointer("shared-counter");
         let private = pointer("private-cell");
-        crate::kernel::eval::declare_load_access_width(&shared, 4);
-        crate::kernel::eval::declare_load_access_width(&private, 4);
-        let range = |pointer: &Pointer| {
-            CMemoryRange::new(
-                pointer.clone(),
-                Bitvector32Term::Constant(0),
-                Bitvector32Term::Constant(1),
-            )
+        let range = |pointer: &Address| {
+            crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, 1)
         };
         let memory_spec = |name: &str| {
-            CResourceSpec::owned_memory(CMemorySegment::new(
-                c_variable(name),
-                c_int32_literal(0),
-                c_int32_literal(1),
+            ResourceSpec::owned_memory(MemorySegment::new(
+                crate::kernel::program_expression::variable(name),
+                crate::kernel::program_expression::int32_literal(0),
+                crate::kernel::program_expression::int32_literal(1),
             ))
         };
-        let population = CCompositeResourceDefinition::authority_control(
+        let population = CompositeResourceDefinition::authority_control(
             "remaining",
-            vec![c_parameter("p", CType::Int32Pointer)],
+            vec![program_parameter("p", ProgramType::Int32Pointer)],
             None,
             vec![memory_spec("p")],
             vec![],
         );
-        let schema =
-            ResourceFieldSchema::new(vec![("tag".into(), ResourceFieldType::C(CType::Int32))])
-                .unwrap();
-        let wrapper = CCompositeResourceDefinition::new(
+        let schema = ResourceFieldSchema::new(vec![(
+            "tag".into(),
+            ResourceFieldType::Program(ProgramType::Int32),
+        )])
+        .unwrap();
+        let wrapper = CompositeResourceDefinition::new(
             "wrapper",
             vec![
-                c_parameter("p", CType::Int32Pointer),
-                c_parameter("q", CType::Int32Pointer),
+                program_parameter("p", ProgramType::Int32Pointer),
+                program_parameter("q", ProgramType::Int32Pointer),
             ],
             None,
             false,
             vec![
-                CResourceSpec::composite(
-                    CResourceAccessMode::Own,
+                ResourceSpec::composite(
+                    ResourceAccessMode::Own,
                     "remaining".into(),
-                    vec![c_variable("p")],
-                    vec![CType::Int32Pointer],
+                    vec![crate::kernel::program_expression::variable("p")],
+                    vec![ProgramType::Int32Pointer],
                 ),
                 memory_spec("q"),
             ],
@@ -199,26 +185,26 @@ fn retained_membership_does_not_preserve_the_shared_body_across_a_call() {
         let mut residual = ResourceContext::new();
         let head = match wrapper_kind {
             0 => {
-                residual = residual.unchecked_with_fact(CResourceFact::own_memory(range(&private)));
-                CResourceFact::own_composite(
+                residual = residual.unchecked_with_fact(ResourceFact::own_memory(range(&private)));
+                ResourceFact::own_composite(
                     "remaining".into(),
-                    vec![CValue::pointer(shared.clone())],
+                    vec![ProgramValue::pointer(shared.clone())],
                 )
             }
-            1 => CResourceFact::own_composite(
+            1 => ResourceFact::own_composite(
                 "wrapper".into(),
                 vec![
-                    CValue::pointer(shared.clone()),
-                    CValue::pointer(private.clone()),
+                    ProgramValue::pointer(shared.clone()),
+                    ProgramValue::pointer(private.clone()),
                 ],
             ),
-            _ => CResourceFact::own(CResource::Instance(
+            _ => ResourceFact::own(Resource::Instance(
                 ResourceInstance::new(
-                    Variable(780_100),
+                    InstanceId::from_variable(Variable(780_100)),
                     "wrapper".into(),
                     vec![
-                        CValue::pointer(shared.clone()).into(),
-                        CValue::pointer(private.clone()).into(),
+                        ProgramValue::pointer(shared.clone()).into(),
+                        ProgramValue::pointer(private.clone()).into(),
                     ]
                     .into(),
                     schema,
@@ -228,34 +214,31 @@ fn retained_membership_does_not_preserve_the_shared_body_across_a_call() {
             )),
         };
         residual = residual.unchecked_with_fact(head);
-        let base = CMemory::new()
+        let base = SymbolicMemory::new()
             .with_block("shared-counter", 4)
             .with_block("private-cell", 4);
-        let load_in = |memory: &CMemory| {
-            Bitvector32Term::MemoryLoad(
-                crate::kernel::intern_c_memory_ref(memory),
+        let load_in = |memory: &SymbolicMemory| {
+            OldMachineTerm::read_named(
+                ProgramPoint::at(&(crate::kernel::intern_memory_ref(memory))),
                 Box::new(shared.clone()),
-                crate::kernel::LoadKind::Bits32,
+                crate::kernel::LoadKind::Int32,
             )
         };
         let (old_name, _) = crate::kernel::eval::load_variable_for_term(&load_in(&base)).unwrap();
         let before = base
             .store(
                 shared.clone(),
-                CValue::Int32(Bitvector32Term::Variable(old_name)),
+                crate::kernel::int32(OldMachineTerm::var(old_name)),
             )
             .store(private.clone(), int32(7));
-        let assumptions = PureFactContext::new().assume_condition(
-            ConditionTerm::equal(
-                Bitvector32Term::Variable(old_name),
-                Bitvector32Term::Constant(0),
+        let assumptions = PureFactContext::new().assume_condition_field(
+            StoredConditionTerm::int32_equal(
+                OldMachineTerm::var(old_name),
+                OldMachineTerm::constant(0),
             ),
             true,
         );
-        let state = CState::new()
-            .with_memory(before.clone())
-            .with_resource_context(residual.clone());
-        let kept = call_kept_ownership(&residual, &[population, wrapper], &state, &assumptions);
+        let kept = call_kept_ownership(&residual, &[population, wrapper].into(), &assumptions);
         let after = before.clone().with_call_memory_havoc(
             Variable(780_101 + wrapper_kind),
             &[range(&shared), range(&private)],
@@ -266,24 +249,32 @@ fn retained_membership_does_not_preserve_the_shared_body_across_a_call() {
             !after.cells.contains_key(&shared),
             "membership must not preserve the shared counter (wrapper {wrapper_kind})"
         );
-        let same_load = |pointer: &Pointer| {
+        let same_load = |pointer: &Address| {
             checked_atomic_load_equality(
-                &Bitvector32Term::MemoryLoad(
-                    intern_c_memory_ref(&before),
+                &OldMachineTerm::read_named(
+                    ProgramPoint::at(&(intern_memory_ref(&before))),
                     Box::new(pointer.clone()),
-                    crate::kernel::LoadKind::Bits32,
+                    crate::kernel::LoadKind::Int32,
                 ),
-                &Bitvector32Term::MemoryLoad(
-                    intern_c_memory_ref(&after),
+                &OldMachineTerm::read_named(
+                    ProgramPoint::at(&(intern_memory_ref(&after))),
                     Box::new(pointer.clone()),
-                    crate::kernel::LoadKind::Bits32,
+                    crate::kernel::LoadKind::Int32,
                 ),
-                &assumptions,
             )
         };
-        let recorded = CallKeptRanges::recorded_on(&after).expect("private caller custody");
-        assert!(recorded.holds_access(&private, 4, &assumptions));
-        assert!(!recorded.holds_access(&shared, 4, &assumptions));
+        let recorded = CallKeptRanges::recorded_on(&after);
+        if wrapper_kind != 0 {
+            assert!(
+                !recorded.is_some_and(|frame| frame.holds_access(&private, 4, &assumptions)
+                    || frame.holds_access(&shared, 4, &assumptions)),
+                "nested composites and field-bearing instances stay opaque"
+            );
+        } else {
+            let recorded = recorded.expect("flat caller custody");
+            assert!(recorded.holds_access(&private, 4, &assumptions));
+            assert!(!recorded.holds_access(&shared, 4, &assumptions));
+        }
         assert!(
             !same_load(&shared),
             "membership cannot certify shared-body load equality across a call (wrapper {wrapper_kind})"
@@ -293,17 +284,17 @@ fn retained_membership_does_not_preserve_the_shared_body_across_a_call() {
             new_name, old_name,
             "a population mutation must get a fresh load identity"
         );
-        let post_facts = assumptions.assume_condition(
-            ConditionTerm::equal(
-                Bitvector32Term::Variable(new_name),
-                Bitvector32Term::Constant(1),
+        let post_facts = assumptions.assume_condition_field(
+            StoredConditionTerm::int32_equal(
+                OldMachineTerm::var(new_name),
+                OldMachineTerm::constant(1),
             ),
             true,
         );
         assert!(
             !post_facts
                 .equality_graph
-                .are_int32_equal(&Bitvector32Term::Constant(0), &Bitvector32Term::Constant(1),),
+                .are_int32_equal(&OldMachineTerm::constant(0), &OldMachineTerm::constant(1),),
             "the old and new invariants must not imply zero equals one"
         );
     }

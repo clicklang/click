@@ -1,10 +1,7 @@
 # An unfold pattern binds a scalar resource field
 
 `let { field: name } = unfold(instance);` names the folded value of a C-typed
-field, as a proof `match` arm names a constructor payload. `unfold` consumes
-the instance, so after it `before.prefix` has nothing to read, and a loop
-invariant cannot say `old(before.prefix)` either: a loop invariant reads
-`old(..)` at the loop's entry, where the instance is already gone. The bound
+field, as a proof `match` arm names a constructor payload. The bound
 name is a plain proof value that survives the unfold, so the scan loop's
 invariant, its `decreases` measure, the post-loop facts, and the refold can
 all name it.
@@ -18,8 +15,8 @@ outside the resource for the contract to produce.
 
 The mixed child-and-field form is
 [`resource_unfold_binds_children_and_fields.md`](resource_unfold_binds_children_and_fields.md);
-the refusal to read the consumed instance's field is
-[`resource_unfold_field_binding_rejects_consumed_read.md`](resource_unfold_field_binding_rejects_consumed_read.md).
+the dotted form is
+[`resource_unfold_reads_the_opened_field.md`](resource_unfold_reads_the_opened_field.md).
 `src/surface/tests/expansion_tests.rs` expands this fixture's smart sites and
 reverifies the result.
 
@@ -36,8 +33,6 @@ int32 claim(int32* data, int32* occupied, int32 capacity) {
 ```
 
 ```click
-import click::machine_integer;
-
 resource claimed_prefix(data: int32*, occupied: int32*, capacity: int32) {
     field prefix: int32;
     owns occupied[0..capacity];
@@ -60,7 +55,7 @@ int32 claim(int32* data, int32* occupied, int32 capacity) {
     produces data[result..result + 1];
     requires before.prefix < capacity;
     ensures result == old(before.prefix);
-    ensures after.prefix == result + 1;
+    ensures to_integer(after.prefix) == to_integer(result + 1);
 } by {
     let { prefix: p } = unfold(before);
     step();
@@ -69,67 +64,54 @@ int32 claim(int32* data, int32* occupied, int32 capacity) {
         decreases p - i;
         invariant 0 <= i and i <= p;
         owns occupied[0..capacity];
-        initialize by simp();
-        preserve by {
-            mark iteration;
+        initialize by close();
+        maintain by {
+            let iteration = statement(2).statement(0).entry;
             have i < p by {
                 if i < p {
-                    assumption();
+                    close();
                 } else {
-                    have i == p by {
-                        apply(int32_less_equal_and_not_less_than_implies_equal(i, p)) using {
-                            i <= p;
-                            not (i < p);
-                        };
-                    }
+                    have i == p;
                     have p <= i by {
-                        rewrite(i == p);
-                        normalize();
+                        rewrite(i, p);
+                        close();
                     }
                     have i < capacity by {
-                        rewrite(i == p);
-                        assumption();
+                        rewrite(i, p);
+                        close();
                     }
                     have occupied[i] == 0 by {
                         instantiate(forall (k: int32) {
                             p <= k and k < capacity implies occupied[k] == 0
-                        }, i) using {
-                            p <= i;
-                            i < capacity;
-                        };
-                        assumption();
+                        }, i);
+                        close();
                     }
                     have not (occupied[i] == 1) by {
-                        rewrite(occupied[i] == 0);
-                        normalize();
+                        rewrite(occupied[i], 0);
+                        close();
                     }
-                    contradiction(occupied[i] == 1);
+                    close();
                 }
             }
-            have i + 1 <= p by {
-                apply(int32_increment_upper_bound(i, p)) using { i < p; };
-            }
-            have 0 <= i + 1 by {
-                apply(int32_increment_lower_bound(i, 0, p)) using { 0 <= i; i < p; };
-            }
+            have to_integer(i + 1) <= to_integer(p);
+            have 0 <= to_integer(i + 1);
             step();
             have 0 <= i and i <= p;
-            have 0 <= p by assumption();
-            have 0 <= 0 - at(iteration, i) + p - 1 by {
-                arithmetic() using {
-                    0 <= at(iteration, i);
-                    at(iteration, i) < p;
-                    0 <= p;
-                };
+            have 0 <= p by close();
+            have 0 <= to_integer(0 - at(iteration, i) + p - 1) by {
+                deduce(
+                    0 <= at(iteration, i),
+                    at(iteration, i) < p,
+                    0 <= p
+                );
             }
-            have 0 - at(iteration, i) + p - 1 < 0 - at(iteration, i) + p by {
-                arithmetic() using {
-                    0 <= at(iteration, i);
-                    at(iteration, i) < p;
-                    0 <= p;
-                };
+            have to_integer(0 - at(iteration, i) + p - 1) < to_integer(0 - at(iteration, i) + p) by {
+                deduce(
+                    0 <= at(iteration, i),
+                    at(iteration, i) < p,
+                    0 <= p
+                );
             }
-            close_invariants();
         }
     }
     have i == p by {
@@ -137,109 +119,99 @@ int32 claim(int32* data, int32* occupied, int32 capacity) {
             have occupied[i] == 1 by {
                 instantiate(forall (k: int32) {
                     0 <= k and k < p implies occupied[k] == 1
-                }, i) using {
-                    0 <= i;
-                    i < p;
-                };
-                assumption();
+                }, i);
+                apply(0 <= i and i < p implies occupied[i] == 1);
             }
-            contradiction(occupied[i] == 1);
+            close();
         } else {
-            apply(int32_less_equal_and_not_less_than_implies_equal(i, p)) using {
-                i <= p;
-                not (i < p);
-            };
+            have i == p;
+            close();
         }
     }
-    mark before_store;
     step();
-    have p + 1 <= capacity by {
-        apply(int32_increment_upper_bound(p, capacity)) using { p < capacity; };
-    }
-    have 0 <= p + 1 by {
-        apply(int32_increment_lower_bound(p, 0, capacity)) using { 0 <= p; p < capacity; };
-    }
+    have to_integer(p + 1) <= to_integer(capacity);
+    have 0 <= to_integer(p + 1);
     have forall (k: int32) {
-        0 <= k and k < p + 1 implies occupied[k] == 1
+        0 <= k and to_integer(k) < to_integer(p + 1) implies occupied[k] == 1
     } by {
-        intro();
-        intro();
-        extract(k < p + 1);
-        if k < p {
-            have at(before_store, occupied[k]) == 1 by {
-                instantiate(forall (j: int32) {
-                    at(before_store, 0) <= at(before_store, j) and
-                        at(before_store, j) < at(before_store, p) implies
-                        at(before_store, occupied[j]) == at(before_store, 1)
-                }, k) using {
-                    0 <= k;
-                    k < p;
-                };
-                assumption();
+        intro() {
+            intro() {
+                have to_integer(k) < to_integer(p + 1);
+                if k < p {
+                    have at(statement(3).entry, occupied[k]) == 1 by {
+                        have at(statement(3).entry, 0) <= at(statement(3).entry, k) and
+                                at(statement(3).entry, k) < at(statement(3).entry, p);
+                        instantiate(forall (j: int32) {
+                            at(statement(3).entry, 0) <= at(statement(3).entry, j) and
+                                at(statement(3).entry, j) < at(statement(3).entry, p) implies
+                                at(statement(3).entry, occupied[j]) == at(statement(3).entry, 1)
+                        }, k);
+                        close();
+                    }
+                    have k != p;
+                    have k != i by {
+                        rewrite(i, p);
+                        close();
+                    }
+                    have separate(memory(occupied[i]), memory(occupied[k])) by {
+                        apply(click::separation::separate_elements(occupied, i, k));
+                    }
+                    have separate(statement(3).footprint, memory(occupied[k])) by {
+                        deduce(separate(memory(occupied[i]), memory(occupied[k])));
+                    }
+                    have occupied[k] == at(statement(3).entry, occupied[k]) by {
+                        preserve(memory(occupied[k]), statement(3));
+                    }
+                    close();
+                } else {
+                    have k <= p;
+                    have k == p;
+                    rewrite(k, p);
+                    close();
+                }
             }
-            have k != p by {
-                apply(int32_less_than_implies_not_equal(k, p)) using { k < p; };
-            }
-            have k != i by {
-                rewrite(i == p);
-                assumption();
-            }
-            transport(at(before_store, occupied[k]) == 1, occupied[k] == 1) using {
-                at(before_store, occupied[k]) == 1;
-                k != i;
-            };
-        } else {
-            have k <= p by {
-                apply(int32_less_than_increment_implies_less_equal(k, p)) using { k < p + 1; };
-            }
-            have k == p by {
-                apply(int32_less_equal_and_not_less_than_implies_equal(k, p)) using {
-                    k <= p;
-                    not (k < p);
-                };
-            }
-            rewrite(k == p);
-            simp();
         }
     }
     have forall (k: int32) {
-        p + 1 <= k and k < capacity implies occupied[k] == 0
+        to_integer(p + 1) <= to_integer(k) and k < capacity implies occupied[k] == 0
     } by {
-        intro();
-        intro();
-        extract(p + 1 <= k);
-        apply(int32_increment_strictly_increases(p, capacity)) using { p < capacity; };
-        apply(int32_increment_less_equal_implies_less_than(p, k)) using {
-            p < p + 1;
-            p + 1 <= k;
-        };
-        apply(int32_less_than_implies_less_equal(p, k)) using { p < k; };
-        have at(before_store, occupied[k]) == 0 by {
-            instantiate(forall (j: int32) {
-                at(before_store, p) <= at(before_store, j) and
-                    at(before_store, j) < at(before_store, capacity) implies
-                    at(before_store, occupied[j]) == at(before_store, 0)
-            }, k) using {
-                p <= k;
-                k < capacity;
-            };
-            assumption();
+        intro() {
+            intro() {
+                have to_integer(p + 1) <= to_integer(k);
+                have p < p + 1;
+                have p < k;
+                have p <= k;
+                have at(statement(3).entry, occupied[k]) == 0 by {
+                    have at(statement(3).entry, p) <= at(statement(3).entry, k) and
+                            at(statement(3).entry, k) < at(statement(3).entry, capacity);
+                    instantiate(forall (j: int32) {
+                        at(statement(3).entry, p) <= at(statement(3).entry, j) and
+                            at(statement(3).entry, j) < at(statement(3).entry, capacity) implies
+                            at(statement(3).entry, occupied[j]) == at(statement(3).entry, 0)
+                    }, k);
+                    close();
+                }
+                have i < k by {
+                    rewrite(i, p);
+                    close();
+                }
+                have i != k;
+                have separate(memory(occupied[i]), memory(occupied[k])) by {
+                    apply(click::separation::separate_elements(occupied, i, k));
+                }
+                have separate(statement(3).footprint, memory(occupied[k])) by {
+                    deduce(separate(memory(occupied[i]), memory(occupied[k])));
+                }
+                have occupied[k] == at(statement(3).entry, occupied[k]) by {
+                    preserve(memory(occupied[k]), statement(3));
+                }
+                close();
+            }
         }
-        have i < k by {
-            rewrite(i == p);
-            assumption();
-        }
-        have i != k by {
-            apply(int32_less_than_implies_not_equal(i, k)) using { i < k; };
-        }
-        transport(at(before_store, occupied[k]) == 0, occupied[k] == 0) using {
-            at(before_store, occupied[k]) == 0;
-            i != k;
-        };
     }
     let after = fold(claimed_prefix(data, occupied, capacity), { prefix: p + 1 });
     step();
-    simp();
+    close();
 }
 ```
 

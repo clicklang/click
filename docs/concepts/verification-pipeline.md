@@ -3,7 +3,7 @@
 Click verifies existing programs against declarations in a `.click` sidecar.
 The pipeline keeps convenient user syntax separate from the small operations
 that ultimately justify acceptance. The sequence below describes the C path.
-The [C++](../reference/cli/import.md#preliminary-c-semantic-artifact) and [Rust](../reference/rust.md) frontends
+The [C++](../reference/cli/capture.md#preliminary-c-semantic-artifact) and [Rust](../reference/rust.md) frontends
 extract typed compiler input before joining the shared proof and kernel layers.
 
 1. The project loader finds the C source named by `verifying` and resolves the
@@ -12,7 +12,8 @@ extract typed compiler input before joining the shared proof and kernel layers.
 3. Validation resolves names, checks types and declaration rules, and rejects
    unsupported C or Click forms.
 4. Elaboration makes contextual Surface Click meaning explicit, including
-   snapshots, C fragments, resources, and proof-site identity.
+   the points reads are taken at, C fragments, resources, and proof-site
+   identity.
 5. Lowering translates propositions, contracts, and executable operations to
    Kernel Click structures.
 6. Proof checking interprets explicit tactics as checked transitions over the

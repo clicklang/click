@@ -14,7 +14,7 @@ void cut(uint8 *s, uint64 n) { s[0] = 0; }
 ```
 
 ```click
-import click::cstr;
+import click::c::string;
 
 verifying "cstr_at_consumes_and_produces_a_shorter_string.c";
 
@@ -27,26 +27,37 @@ void cut(uint8* s, uint64 n) {
     unfold(cstr_at(s, n));
     step();
     have forall (k: uint64) { 0u64 <= k and k < 0u64 implies s[k] != '\0' } by {
-        intro();
-        intro();
-        contradiction(false);
+        intro() {
+            intro() {
+                close();
+            }
+        }
     }
     have s[0u64] == '\0' by {
-        simp();
+        close();
     }
     have forall (k: uint64) { 0u64 <= k and k < 0u64 + 1u64 implies defined(s[k]) } by {
-        intro();
-        intro();
-        have k == 0u64 by {
-            arithmetic() using {
-                k < 1u64;
-            };
+        intro() {
+            intro() {
+                have k == 0u64 by {
+                    have 0 <= to_integer(k) by close();
+                    have to_integer(k) < 1 by close();
+                    have to_integer(k) <= 1 - 1 by {
+                        apply(click::integer::lt_le_predecessor(to_integer(k), 1));
+                    }
+                    have to_integer(k) <= 0 by {
+                        rewrite(0, 1 - 1);
+                        close();
+                    }
+                    apply(click::integer::le_antisymmetric(0, to_integer(k)));
+                    close();
+                }
+                rewrite(k, 0u64);
+                close();
+            }
         }
-        rewrite(k == 0u64);
-        simp();
     }
     fold(cstr_at(s, 0u64));
-    execute();
 }
 ```
 

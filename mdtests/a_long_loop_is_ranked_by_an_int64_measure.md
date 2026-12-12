@@ -1,18 +1,12 @@
-# A long loop is ranked by an int64 measure
+# A long loop is ranked by an Integer difference
 
 `last` walks a byte range two at a time with a `long` index. Its measure,
-`length - i`, is an `int64`: a ranked carrier beside `int32`, `uint32` and
-`uint64`. It is ranked by signed 64-bit order and, like an `int32` measure,
-owes `0 <= length - i` at the back edge, because a signed value is not a
-natural number by construction.
+`length - i`, is an exact Integer difference. It owes nonnegativity and
+strict descent at the back edge. The native 64-bit counter bounds are
+proved by `deduce`; they justify the increment's Integer identity.
 
-The 64-bit facts the back edge owes are each one `arithmetic() using`
-(`mdtests/arithmetic_proves_int64_order_goals.md`).
-`a_size_t_loop_stepping_by_two_closes_with_arithmetic.md` is the same loop
-with an unsigned index, which owes no lower bounds.
-
-`an_int64_measure_that_may_be_negative_is_refused.md` is a loop whose
-measure the last step can take below zero, which is refused.
+`an_int64_measure_that_may_be_negative_is_refused.md` retains the refusal
+when the last step can take the measure below zero.
 
 ```c filename=a_long_loop_is_ranked_by_an_int64_measure.c
 unsigned char last(const unsigned char *bytes, long length) {
@@ -33,7 +27,7 @@ uint8 last(const uint8* bytes, int64 length) {
     views bytes[0..length];
     ensures result == result;
 } by {
-    execute_until(loop(0));
+    step_until(loop(0).entry);
     loop {
         decreases length - i;
         views bytes[0..length];
@@ -41,30 +35,29 @@ uint8 last(const uint8* bytes, int64 length) {
         invariant 0i64 <= i;
         invariant i <= length;
         invariant i <= 2147483647i64;
-        preserve by {
-            have i + 2i64 <= length by {
-                arithmetic() using { 0i64 <= i; i <= length; i + 1i64 < length; length <= 2147483647i64; };
+        maintain by {
+            have to_integer(i + 2i64) <= to_integer(length) by {
+                deduce(0i64 <= i, i <= length, to_integer(i + 1i64) < to_integer(length), length <= 2147483647i64);
             }
-            have length - (i + 2i64) < length - i by {
-                arithmetic() using { 0i64 <= i; i <= length; i + 2i64 <= length; length <= 2147483647i64; };
+            have to_integer(length - (i + 2i64)) < to_integer(length - i) by {
+                deduce(0i64 <= i, i <= length, to_integer(i + 2i64) <= to_integer(length), length <= 2147483647i64);
             }
-            have 0i64 <= i + 2i64 by {
-                arithmetic() using { 0i64 <= i; i <= length; length <= 2147483647i64; };
+            have to_integer(0i64) <= to_integer(i + 2i64) by {
+                deduce(0i64 <= i, i <= length, length <= 2147483647i64);
             }
-            have i + 2i64 <= 2147483647i64 by {
-                arithmetic() using { i + 2i64 <= length; length <= 2147483647i64; 0i64 <= i; i <= length; };
+            have to_integer(i + 2i64) <= to_integer(2147483647i64) by {
+                deduce(to_integer(i + 2i64) <= to_integer(length), length <= 2147483647i64, 0i64 <= i, i <= length);
             }
-            have 0i64 <= length - (i + 2i64) by {
-                arithmetic() using { i + 2i64 <= length; length <= 2147483647i64; 0i64 <= i; i <= length; };
+            have to_integer(0i64) <= to_integer(length - (i + 2i64)) by {
+                deduce(to_integer(i + 2i64) <= to_integer(length), length <= 2147483647i64, 0i64 <= i, i <= length);
             }
-            have 0i64 <= i + 1i64 by {
-                arithmetic() using { 0i64 <= i; i <= length; length <= 2147483647i64; };
+            have to_integer(0i64) <= to_integer(i + 1i64) by {
+                deduce(0i64 <= i, i <= length, length <= 2147483647i64);
             }
             step(); step();
-            simp();
+            close();
         }
     }
-    execute(); simp();
 }
 ```
 

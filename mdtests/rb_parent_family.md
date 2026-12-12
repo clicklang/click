@@ -5,8 +5,9 @@ carries the Linux helper shapes unchanged. These contracts compare the
 recovered numeric addresses; they grant no dereference authority for them.
 The relinked-node check requires distinct parent and node addresses because
 C compares the packed word numerically. Pointer-value disequality alone can
-also distinguish different designations at one address. Its proof masks the
-word and uses alignment to rule out the empty-node marker.
+also distinguish different provenances at one address. Its proof masks the
+word and uses alignment to rule out the empty-node marker. The link helper
+proves that each store preserves the fields initialized by earlier stores.
 
 ```c filename=rbtree.h
 #ifndef RBTREE_H
@@ -106,8 +107,8 @@ void link_node(struct rb_node *node, struct rb_node *parent, struct rb_node **rb
 theorem equal_words_keep_mask(left: uint64, right: uint64, mask: uint64) {
     requires left == right;
     ensures (left & mask) == (right & mask) by {
-        rewrite(left == right);
-        normalize();
+        rewrite(left, right);
+        close();
     }
 }
 
@@ -120,24 +121,83 @@ resource linked(node: struct rb_node*) {
 
 verifying "rb_parent_family.c";
 
+void rb_link_node(struct rb_node* node, struct rb_node* parent, struct rb_node** rb_link) {
+    requires node != 0;
+    owns node->__rb_parent_color;
+    owns node->rb_left;
+    owns node->rb_right;
+    owns rb_link[0..1];
+    ensures node->__rb_parent_color == address(parent);
+    ensures node->rb_left == 0;
+    ensures node->rb_right == 0;
+    ensures rb_link[0] == node;
+} by {
+    step();
+    step();
+    have separate(memory(node->rb_left), memory(node->__rb_parent_color)) by { close(); }
+    have separate(statement(1).footprint, memory(node->__rb_parent_color)) by {
+        deduce(separate(memory(node->rb_left), memory(node->__rb_parent_color)));
+    }
+    have node->__rb_parent_color == at(statement(1).entry, node->__rb_parent_color) by {
+        preserve(memory(node->__rb_parent_color), statement(1));
+    }
+    step();
+    have separate(memory(node->rb_right), memory(node->__rb_parent_color)) by { close(); }
+    have separate(statement(2).footprint, memory(node->__rb_parent_color)) by {
+        deduce(separate(memory(node->rb_right), memory(node->__rb_parent_color)));
+    }
+    have node->__rb_parent_color == at(statement(2).entry, node->__rb_parent_color) by {
+        preserve(memory(node->__rb_parent_color), statement(2));
+    }
+    have separate(memory(node->rb_right), memory(node->rb_left)) by { close(); }
+    have separate(statement(2).footprint, memory(node->rb_left)) by {
+        deduce(separate(memory(node->rb_right), memory(node->rb_left)));
+    }
+    have node->rb_left == at(statement(2).entry, node->rb_left) by {
+        preserve(memory(node->rb_left), statement(2));
+    }
+    step();
+    have separate(memory(rb_link[0]), memory(node->__rb_parent_color)) by { close(); }
+    have separate(statement(3).footprint, memory(node->__rb_parent_color)) by {
+        deduce(separate(memory(rb_link[0]), memory(node->__rb_parent_color)));
+    }
+    have node->__rb_parent_color == at(statement(3).entry, node->__rb_parent_color) by {
+        preserve(memory(node->__rb_parent_color), statement(3));
+    }
+    have separate(memory(rb_link[0]), memory(node->rb_left)) by { close(); }
+    have separate(statement(3).footprint, memory(node->rb_left)) by {
+        deduce(separate(memory(rb_link[0]), memory(node->rb_left)));
+    }
+    have node->rb_left == at(statement(3).entry, node->rb_left) by {
+        preserve(memory(node->rb_left), statement(3));
+    }
+    have separate(memory(rb_link[0]), memory(node->rb_right)) by { close(); }
+    have separate(statement(3).footprint, memory(node->rb_right)) by {
+        deduce(separate(memory(rb_link[0]), memory(node->rb_right)));
+    }
+    have node->rb_right == at(statement(3).entry, node->rb_right) by {
+        preserve(memory(node->rb_right), statement(3));
+    }
+    step();
+    close();
+}
+
 struct rb_node* parent_of(struct rb_node* node) {
     requires node != 0;
     owns linked(node);
     ensures address(result) == (node->__rb_parent_color & ~3);
 } by {
-    unfold(linked(node));
-    execute();
+    let { parent: p } = unfold(linked(node));
+    step_until(function.exit);
+    have address(result) == (node->__rb_parent_color & ~3) by { close(); }
     fold(linked(node));
-    simp();
+    close();
 }
 
 unsigned long color_of(struct rb_node* node) {
     requires node != 0;
     views node->__rb_parent_color;
     ensures result == (node->__rb_parent_color & 1);
-} by {
-    execute();
-    simp();
 }
 
 void set_parent(struct rb_node* node, struct rb_node* parent) {
@@ -146,8 +206,22 @@ void set_parent(struct rb_node* node, struct rb_node* parent) {
     owns node->__rb_parent_color;
     ensures node->__rb_parent_color == address(parent) + (old(node->__rb_parent_color) & 1);
 } by {
-    execute();
-    simp();
+    step();
+    step();
+    have to_integer(node->__rb_parent_color) ==
+         to_integer(address(parent) + (old(node->__rb_parent_color) & 1)) by {
+        have (address(parent) & 1u64) == 0u64 by {
+            deduce(at(function.entry, aligned(parent, 8)));
+        }
+        have node->__rb_parent_color == ((old(node->__rb_parent_color) & 1u64) | address(parent)) by close();
+        apply(click::integer::uint64_or_commute(old(node->__rb_parent_color) & 1u64, address(parent)));
+        apply(click::integer::uint64_or_masked(address(parent), old(node->__rb_parent_color), 1u64));
+        rewrite(node->__rb_parent_color, (old(node->__rb_parent_color) & 1u64) | address(parent));
+        rewrite((old(node->__rb_parent_color) & 1u64) | address(parent), address(parent) | (old(node->__rb_parent_color) & 1u64));
+        rewrite(address(parent) | (old(node->__rb_parent_color) & 1u64), (address(parent) + (old(node->__rb_parent_color) & 1u64)) as uint64);
+        close();
+    }
+    close();
 }
 
 void set_black_parent(struct rb_node* node, struct rb_node* parent) {
@@ -156,8 +230,9 @@ void set_black_parent(struct rb_node* node, struct rb_node* parent) {
     owns node->__rb_parent_color;
     ensures node->__rb_parent_color == address(parent) + 1;
 } by {
-    execute();
-    simp();
+    have (address(parent) & 1u64) == 0u64 by { deduce(aligned(parent, 8)); }
+    apply(click::integer::uint64_or_disjoint(address(parent), 1u64));
+    step_until(function.exit);
 }
 
 struct rb_node* detach_black(struct rb_node* node) {
@@ -165,9 +240,6 @@ struct rb_node* detach_black(struct rb_node* node) {
     owns node->__rb_parent_color;
     ensures node->__rb_parent_color == 1;
     ensures result == 0;
-} by {
-    execute();
-    simp();
 }
 
 struct rb_node* red_parent_of(struct rb_node* red) {
@@ -176,19 +248,17 @@ struct rb_node* red_parent_of(struct rb_node* red) {
     owns linked(red);
     ensures address(result) == red->__rb_parent_color;
 } by {
-    unfold(linked(red));
-    execute();
+    let { parent: p } = unfold(linked(red));
+    step_until(function.exit);
+    have address(result) == red->__rb_parent_color by { close(); }
     fold(linked(red));
-    simp();
+    close();
 }
 
 int32 cleared_is_empty(struct rb_node* node) {
     requires node != 0;
     owns node->__rb_parent_color;
     ensures result == 1;
-} by {
-    execute();
-    simp();
 }
 
 int32 relinked_is_empty(struct rb_node* node, struct rb_node* parent) {
@@ -200,31 +270,44 @@ int32 relinked_is_empty(struct rb_node* node, struct rb_node* parent) {
     ensures result == 0;
 } by {
     step();
-    have address(parent) == (node->__rb_parent_color & ~3) by arithmetic() using {
-        aligned(parent, 8);
-    };
-    have address(node) == (address(node) & ~3) by arithmetic() using {
-        aligned(node, 8);
-    };
+    have node->__rb_parent_color == ((old(node->__rb_parent_color) & 1u64) | address(parent)) by close();
+    have (address(parent) & 3u64) == 0u64 by deduce(aligned(parent, 8));
+    apply(click::integer::uint64_mask_keep(address(parent), ~3u64));
+    apply(click::integer::uint64_and_associate(old(node->__rb_parent_color), 1u64, ~3u64));
+    have ((old(node->__rb_parent_color) & 1u64) & ~3u64) == 0u64 by {
+        rewrite((old(node->__rb_parent_color) & 1u64) & ~3u64, old(node->__rb_parent_color) & (1u64 & ~3u64));
+        have (1u64 & ~3u64) == 0u64 by close();
+        rewrite(1u64 & ~3u64, 0u64);
+        apply(click::integer::uint64_and_zero(old(node->__rb_parent_color)));
+    }
+    apply(click::integer::uint64_and_or(old(node->__rb_parent_color) & 1u64, address(parent), ~3u64));
+    apply(click::integer::uint64_or_commute(0u64, address(parent)));
+    apply(click::integer::uint64_or_zero(address(parent)));
+    have address(parent) == (node->__rb_parent_color & ~3) by {
+        rewrite(node->__rb_parent_color, (old(node->__rb_parent_color) & 1u64) | address(parent));
+        rewrite(((old(node->__rb_parent_color) & 1u64) | address(parent)) & ~3u64, ((old(node->__rb_parent_color) & 1u64) & ~3u64) | (address(parent) & ~3u64));
+        rewrite((old(node->__rb_parent_color) & 1u64) & ~3u64, 0u64);
+        rewrite(address(parent) & ~3u64, address(parent));
+        rewrite(0u64 | address(parent), address(parent) | 0u64);
+        close();
+    }
+    have address(node) == (address(node) & ~3) by deduce(
+        aligned(node, 8)
+    );
     have node->__rb_parent_color != address(node) by {
         if node->__rb_parent_color == address(node) {
-            apply(equal_words_keep_mask(node->__rb_parent_color, address(node), ~3u64)) using {
-                node->__rb_parent_color == address(node);
-            };
+            apply(equal_words_keep_mask(node->__rb_parent_color, address(node), ~3u64));
             have address(parent) == address(node) by {
-                normalize() using {
-                    address(parent) == (node->__rb_parent_color & ~3);
-                    (node->__rb_parent_color & ~3) == (address(node) & ~3);
-                    address(node) == (address(node) & ~3);
-                };
+                close();
             }
-            contradiction(address(parent) == address(node));
+            have not (address(parent) == address(node)) by {
+                deduce(address(parent) != address(node));
+            }
+            close();
         } else {
-            assumption();
+            close();
         }
     }
-    execute();
-    simp();
 }
 
 void link_node(struct rb_node* node, struct rb_node* parent, struct rb_node** rb_link) {
@@ -237,9 +320,6 @@ void link_node(struct rb_node* node, struct rb_node* parent, struct rb_node** rb
     ensures node->rb_left == 0;
     ensures node->rb_right == 0;
     ensures rb_link[0] == node;
-} by {
-    execute();
-    simp();
 }
 ```
 

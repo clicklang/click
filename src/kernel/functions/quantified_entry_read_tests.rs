@@ -1,54 +1,59 @@
 use super::*;
+use crate::kernel::{CompareRelation, MachineIntegerType};
 
 fn fixture(
     unrelated: usize,
     quantities: usize,
 ) -> (
-    CState,
-    Vec<CResourceSpec>,
-    Vec<CCompositeResourceDefinition>,
+    ExecutionState,
+    Vec<ResourceSpec>,
+    Vec<CompositeResourceDefinition>,
 ) {
-    let pointer = Pointer {
-        block: PointerBlock::Concrete("quantity-pool".into()),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let state = CState::new()
-        .with_local("pool", CValue::pointer(pointer.clone()))
-        .with_memory(CMemory::new().with_block(pointer.block.clone(), 8).store(
-            pointer.offset_by_int32_elements(Bitvector32Term::Constant(1)),
-            int32(4),
-        ));
-    let slot = CResourceSpec::composite(
-        CResourceAccessMode::Own,
-        "slot".into(),
-        vec![c_variable("pool")],
-        vec![CType::Int32Pointer],
+    let pointer = Address::new(
+        AddressBase::Concrete("quantity-pool".into()),
+        AddressOffset::constant(0),
     );
-    let authority = CResourceSpec::new(
-        CResourceTerm::PopulationAuthority {
+    let state = ExecutionState::new()
+        .with_local("pool", ProgramValue::pointer(pointer.clone()))
+        .with_memory(
+            SymbolicMemory::new()
+                .with_block(pointer.base.clone(), 8)
+                .store(
+                    pointer.offset_by_int32_elements(OldMachineTerm::constant(1)),
+                    int32(4),
+                ),
+        );
+    let slot = ResourceSpec::composite(
+        ResourceAccessMode::Own,
+        "slot".into(),
+        vec![crate::kernel::program_expression::variable("pool")],
+        vec![ProgramType::Int32Pointer],
+    );
+    let authority = ResourceSpec::new(
+        ResourceTerm::PopulationAuthority {
             population_arity: None,
-            protected: Box::new(CResourceTypeSpec {
+            protected: Box::new(ResourceTypeSpec {
                 resource: Box::new(slot.clone()),
                 schema: ResourceFieldSchema::new(vec![]).unwrap(),
             }),
-            snapshot: CResourceSnapshot::Current,
+            state_source: ResourceStateSource::Current,
         },
-        CResourceAccessMode::Own,
-        CResourceQuantity::One,
-        CResourceTransferRole::Borrow,
-        CResourceSnapshot::Entry,
+        ResourceAccessMode::Own,
+        ResourceQuantity::One,
+        ResourceTransferRole::Borrow,
+        ResourceStateSource::Entry,
     )
     .unwrap();
-    let control = CCompositeResourceDefinition::new(
+    let control = CompositeResourceDefinition::new(
         "zz_control",
-        vec![c_parameter("pool", CType::Int32Pointer)],
+        vec![program_parameter("pool", ProgramType::Int32Pointer)],
         None,
         false,
         vec![
-            CResourceSpec::owned_memory(CMemorySegment::new(
-                c_variable("pool"),
-                c_int32_literal(0),
-                c_int32_literal(2),
+            ResourceSpec::owned_memory(MemorySegment::new(
+                crate::kernel::program_expression::variable("pool"),
+                crate::kernel::program_expression::int32_literal(0),
+                crate::kernel::program_expression::int32_literal(2),
             )),
             authority,
         ],
@@ -56,7 +61,7 @@ fn fixture(
     );
     let mut definitions = (0..unrelated)
         .map(|index| {
-            CCompositeResourceDefinition::new(
+            CompositeResourceDefinition::new(
                 format!("unused_{index:04}"),
                 vec![],
                 None,
@@ -68,18 +73,21 @@ fn fixture(
         .collect::<Vec<_>>();
     definitions.push(control);
     definitions.sort_by(|a, b| a.name().cmp(b.name()));
-    let quantity = CResourceSpec::quantified(
-        c_load(c_add(c_variable("pool"), c_int32_literal(1))),
+    let quantity = ResourceSpec::quantified(
+        crate::kernel::program_expression::load(crate::kernel::program_expression::add(
+            crate::kernel::program_expression::variable("pool"),
+            crate::kernel::program_expression::int32_literal(1),
+        )),
         slot,
-        CResourceTransferRole::Borrow,
-        CResourceSnapshot::Entry,
+        ResourceTransferRole::Borrow,
+        ResourceStateSource::Entry,
     )
     .unwrap();
-    let mut resources = vec![CResourceSpec::composite(
-        CResourceAccessMode::Own,
+    let mut resources = vec![ResourceSpec::composite(
+        ResourceAccessMode::Own,
         "zz_control".into(),
-        vec![c_variable("pool")],
-        vec![CType::Int32Pointer],
+        vec![crate::kernel::program_expression::variable("pool")],
+        vec![ProgramType::Int32Pointer],
     )];
     resources.extend(std::iter::repeat_n(quantity, quantities));
     (state, resources, definitions)
@@ -101,10 +109,11 @@ fn sample(unrelated: usize, quantities: usize) -> usize {
         .expect("a folded control supplies the field read");
     assert_eq!(guards.len(), quantities);
     assert!(guards.iter().all(|guard| guard
-        == &Proposition::ConditionIs(
-            ConditionTerm::Bitvector32SignedGreaterEqual(
-                Box::new(Bitvector32Term::Constant(4)),
-                Box::new(Bitvector32Term::Constant(0)),
+        == &Proposition::condition_is(
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::GreaterEqual,
+                [&OldMachineTerm::constant(4), &OldMachineTerm::constant(0)]
             ),
             true
         )));
@@ -118,22 +127,24 @@ fn sample(unrelated: usize, quantities: usize) -> usize {
 #[test]
 fn composite_read_projection_requires_positive_ownership() {
     let (state, _, definitions) = fixture(0, 1);
-    let pointer = match state.locals.get("pool").unwrap() {
-        CValue::Pointer(value) => value.pointer().clone(),
+    let pointer = match state.locals.get_native("pool").as_deref().unwrap() {
+        ProgramValue::Pointer(value) => value.address().clone(),
         _ => unreachable!(),
     };
-    let target = CResourceFact::view_memory(CMemoryRange::new(
+    let target = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
         pointer.clone(),
-        Bitvector32Term::Constant(1),
-        Bitvector32Term::Constant(2),
+        1,
+        2,
     ));
     for quantity in [0, 1] {
-        let supplied = CResourceFact::Own(
-            CResource::Composite {
+        let supplied = ResourceFact::Own(
+            Resource::Composite {
                 name: "zz_control".into(),
-                arguments: vec![CValue::pointer(pointer.clone()).into()].into(),
+                arguments: vec![ProgramValue::pointer(pointer.clone()).into()].into(),
             },
-            Box::new(Bitvector32Term::Constant(quantity)),
+            Box::new(crate::kernel::test_terms::stored(
+                crate::kernel::test_terms::int32_literal(quantity),
+            )),
         );
         let supply = resource_clause_section_supply(
             &state,
@@ -171,4 +182,72 @@ fn quantity_read_projection_ignores_unrelated_definitions() {
             .all(|(size, work)| *work <= baseline + 4 * (size + 1).ilog2() as usize + 8),
         "quantity setup must not scan unrelated declarations: {samples:?}"
     );
+}
+
+#[test]
+fn symbolic_quantity_keeps_the_entry_field_read_through_materialization() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let pool = Address::new(
+        AddressBase::ExternalArgument,
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(38_500)), 4),
+    );
+    let capacity = pool.offset_by_bytes(4);
+    let view = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
+        pool.clone(),
+        0,
+        2,
+    ));
+    let entry = ExecutionState::new()
+        .with_local("pool", ProgramValue::pointer(pool))
+        .with_resource_context(ResourceContext::new().unchecked_with_fact(view))
+        .begin_function_entry_memory();
+    let point = entry.program_point();
+    let named = entry.clone().with_materialized_memory_at_current_point(
+        entry
+            .memory()
+            .clone()
+            .materialize_cell_at(capacity.clone(), ProgramType::Int32, &point),
+    );
+    let expression = crate::kernel::program_expression::load(
+        crate::kernel::program_expression::pointer_offset_bytes(
+            crate::kernel::program_expression::variable("pool"),
+            4,
+        ),
+    );
+    let quantity = |state| {
+        evaluate_declared_quantity(
+            state,
+            &expression,
+            &PureFactContext::new(),
+            &mut ExecutionBudget::new(),
+        )
+        .unwrap()
+        .unwrap()
+    };
+
+    let before = quantity(&entry);
+    let bound = resource_quantity_nonnegativity(before.operand_view());
+    let Proposition::ConditionIs(condition, true) = &bound else {
+        panic!("expected a positive resource quantity bound");
+    };
+
+    assert_eq!(
+        bound.machine_comparison_kind(),
+        Some((
+            MachineIntegerType::Int32,
+            CompareRelation::GreaterEqual,
+            true
+        ))
+    );
+    let (_, [left, right]) = condition.written_machine_predicate_operands().unwrap();
+    assert_eq!(left, before.old_form());
+    assert_eq!(right.as_const(), Some(0));
+    assert!(matches!(
+        left,
+        OldMachineTerm::MemoryLoad(read, address, LoadKind::Int32)
+            if read.read_version_id() == point.id() && address.as_ref() == &capacity
+    ));
+    let after = quantity(&named);
+    assert_eq!(before, after);
+    assert_eq!(bound, resource_quantity_nonnegativity(after.operand_view()));
 }

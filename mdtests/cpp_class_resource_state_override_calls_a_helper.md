@@ -49,21 +49,22 @@ void Boxed::write(int v) {
     consumes before: cell(this->slot);
     produces after: cell(this->slot);
     ensures after.value == v;
+    ensures defined(this->slot);
 } by {
     unfold(before);
-    execute();
+    step_until(function.exit);
     let after = fold(cell(this->slot), { value: v });
 }
 void Boxed::set(int v) {
-} by { execute(); simp(); }
+}
 void put(Store& store, int x) {
     ensures held(store) == x;
-} by { execute(); simp(); }
+}
 void through(Boxed& boxed, int x) {
     owns boxed;
     owns state: cell(boxed.slot);
     ensures state.value == x;
-} by { execute(); simp(); }
+}
 ```
 
 ```expect

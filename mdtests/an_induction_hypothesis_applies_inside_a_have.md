@@ -2,8 +2,7 @@
 
 The hypothesis `ih` from scalar `induct` is in scope for the rest of the
 script, including a `have` proof nested in an `else` branch, written bare or as a
-block. The block form with `using` cites the same premises it needs at top
-level.
+block. The same premises are available inside the block.
 
 ```c filename=an_induction_hypothesis_applies_inside_a_have.c
 void unused(void) {}
@@ -21,17 +20,17 @@ function cd(n: int32) -> int32
 theorem block_have(n: int32) {
     requires n >= 0;
     ensures cd(n) == 0 by {
-        induct(n) as ih;
+        let ih = induct(n);
         if n <= 0 {
-            unfold(cd(n));
-            normalize() using { n <= 0; };
+            reveal(cd(n)); rewrite(cd(n), ((if n <= 0 { 0 } else { cd((n - 1)) }) as int32));
+            deduce(n <= 0);
         } else {
-            have 0 <= n - 1 by auto();
-            have n - 1 < n by auto();
-            have cd(n - 1) == 0 by { apply(ih(n - 1)) using { 0 <= n - 1; n - 1 < n; }; }
-            unfold(cd(n));
-            rewrite(cd(n - 1) == 0);
-            normalize();
+            have 0 <= to_integer(n - 1);
+            have to_integer(n - 1) < to_integer(n);
+            have cd(n - 1) == 0 by { apply(ih(n - 1)); }
+            reveal(cd(n)); rewrite(cd(n), ((if n <= 0 { 0 } else { cd((n - 1)) }) as int32));
+            rewrite(cd(n - 1), 0);
+            close();
         }
     }
 }
@@ -39,15 +38,17 @@ theorem block_have(n: int32) {
 theorem bare_have(n: int32) {
     requires n >= 0;
     ensures cd(n) == 0 by {
-        induct(n) as ih;
+        let ih = induct(n);
         if n <= 0 {
-            unfold(cd(n));
-            normalize() using { n <= 0; };
+            reveal(cd(n)); rewrite(cd(n), ((if n <= 0 { 0 } else { cd((n - 1)) }) as int32));
+            deduce(n <= 0);
         } else {
+            have 0 <= to_integer(n - 1);
+            have to_integer(n - 1) < to_integer(n);
             have cd(n - 1) == 0 by apply(ih(n - 1));
-            unfold(cd(n));
-            rewrite(cd(n - 1) == 0);
-            normalize();
+            reveal(cd(n)); rewrite(cd(n), ((if n <= 0 { 0 } else { cd((n - 1)) }) as int32));
+            rewrite(cd(n - 1), 0);
+            close();
         }
     }
 }

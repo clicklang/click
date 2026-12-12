@@ -19,17 +19,16 @@ resource control(obj: struct object*) {
 verifying "reopen.c";
 void inspect(struct object* obj) {
     owns control(obj);
-} by { execute(); simp(); }
+}
 void restored(struct object* obj, struct object* alias) {
     owns control(obj);
     requires alias == obj;
 } by {
-    open(control(obj)) {
+    with(control(obj)) {
         step();
         step();
-        execute();
     }
-    simp();
+    close();
 }
 ```
 

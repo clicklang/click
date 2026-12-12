@@ -3,12 +3,9 @@
 `mark_tail` marks `arena->occupied[i]` from index 2 up to `end`, leaving
 the two header cells `arena->occupied[0]` and `arena->occupied[1]` alone;
 the loop's bound check reads the map's length through the `capacity` field.
-One invariant per header cell says it keeps its entry value, and the smart
-closer must discharge both back-edge members from the entry viewability of
-the map, spelling the second cell at a constant displacement from the
-field's pointer and guarding it by the first cell's clause. This catches a
-closer that can only name the cell at the field pointer itself, or that loses
-the second member when an earlier one guards it.
+The back edge proves that the store is separate from the arena metadata
+and both header cells. It carries the array pointer and each header value
+across the same footprint, including the cell at index 1.
 
 ```c filename=loop_frame_keeps_two_header_cells_of_a_field_map.c
 struct arena {
@@ -48,15 +45,61 @@ void mark_tail(struct arena* arena, int32 end) {
         invariant arena->occupied[0] == old(arena->occupied[0]);
         invariant arena->occupied[1] == old(arena->occupied[1]);
         decreases end - i;
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
+            let before_store = statement(2).statement(0).entry;
+            have i != 0 by { close(); }
+            have i != 1 by { close(); }
+            apply(click::separation::separate_elements(arena->occupied, i, 0));
+            apply(click::separation::separate_elements(arena->occupied, i, 1));
+            have contains(memory(arena->occupied[0..arena->capacity]), memory(arena->occupied[i])) by {
+                have i < arena->capacity by {
+                    apply(click::integer::int32_less_than_less_equal_transitive(i, end, arena->capacity));
+                }
+                apply(click::separation::contains_element(arena->occupied, 0, arena->capacity, i));
+            }
+            apply(click::separation::contains_refl(memory(*arena)));
+            apply(click::separation::separate_restrict(
+                memory(*arena), memory(arena->occupied[0..arena->capacity]),
+                memory(*arena), memory(arena->occupied[i])));
             step();
+            have at(before_store, separate(loop(0).statement(0).footprint, memory(*arena))) by {
+                close();
+            }
+            apply(click::separation::contains_refl(loop(0).statement(0).footprint));
+            have contains(at(before_store, memory(*arena)), at(before_store, memory(arena->occupied))) by {
+                close();
+            }
+            apply(click::separation::separate_restrict(
+                loop(0).statement(0).footprint, at(before_store, memory(*arena)),
+                loop(0).statement(0).footprint, at(before_store, memory(arena->occupied))));
+            have arena->occupied == at(before_store, arena->occupied) by {
+                preserve(at(before_store, memory(arena->occupied)), loop(0).statement(0));
+            }
+            have at(before_store, separate(loop(0).statement(0).footprint, memory(arena->occupied[0]))) by {
+                close();
+            }
+            have load<int32>(at(before_store, &arena->occupied[0])) == at(before_store, arena->occupied[0]) by {
+                preserve(at(before_store, memory(arena->occupied[0])), loop(0).statement(0));
+            }
+            have arena->occupied[0] == old(arena->occupied[0]) by {
+                rewrite(arena->occupied, at(before_store, arena->occupied));
+                close();
+            }
+            have at(before_store, separate(loop(0).statement(0).footprint, memory(arena->occupied[1]))) by {
+                close();
+            }
+            have load<int32>(at(before_store, &arena->occupied[1])) == at(before_store, arena->occupied[1]) by {
+                preserve(at(before_store, memory(arena->occupied[1])), loop(0).statement(0));
+            }
+            have arena->occupied[1] == old(arena->occupied[1]) by {
+                rewrite(arena->occupied, at(before_store, arena->occupied));
+                close();
+            }
             step();
-            close_invariants();
+            close();
         }
     }
-    execute();
-    simp();
 }
 ```
 

@@ -1,0 +1,675 @@
+//! Typed floating-point arithmetic. Written construction preserves the operation
+//! and its operands. Evaluation folds closed operands with the IEEE bit helpers.
+use super::*;
+use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
+
+thread_local! {
+    static ARITHMETIC_BITS: std::cell::RefCell<crate::id_hash::U64Map<Option<u64>>> = Default::default();
+}
+
+/// Float arithmetic held by a machine-valued API. The node key owns the
+/// exact typed children. Keeping the key allows a root to cache its own
+/// machine spelling without creating a reference cycle.
+#[derive(Clone)]
+pub struct StoredFloatArithmetic {
+    key: NodeKey,
+    identity: Arc<OnceLock<ScalarStorageKey>>,
+}
+
+impl StoredFloatArithmetic {
+    pub(in crate::kernel::primitives) fn from_root(root: &KernelTerm) -> Self {
+        Self {
+            key: root.0.key.clone(),
+            identity: Default::default(),
+        }
+    }
+
+    pub(in crate::kernel) fn storage_key(&self) -> &ScalarStorageKey {
+        self.identity
+            .get_or_init(|| ScalarStorageKey::float_arithmetic(self.format(), &self.key.0.node))
+    }
+
+    pub(crate) fn root(&self) -> KernelTerm {
+        KernelTerm::from_node_key(self.key.clone())
+    }
+
+    pub(crate) fn format(&self) -> KernelFloatType {
+        let KernelType::Program(ty) = self.key.0.ty else {
+            unreachable!("float operation")
+        };
+        KernelFloatType::from_program_type(ty).expect("float width")
+    }
+
+    pub(crate) fn operands(&self) -> &[KernelTerm] {
+        match &self.key.0.node {
+            KernelTermNode::FloatNegate { operand } => std::slice::from_ref(operand),
+            KernelTermNode::FloatBinary { arguments, .. } => arguments,
+            _ => unreachable!("float operation"),
+        }
+    }
+
+    pub(crate) fn operator(&self) -> Option<FloatBinaryOperator> {
+        match &self.key.0.node {
+            KernelTermNode::FloatBinary { operator, .. } => Some(*operator),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn binary_spelling(
+        &self,
+    ) -> Option<(BitvectorBinaryOp, &OldMachineTerm, &OldMachineTerm)> {
+        let op = self.operator()?;
+        let op = match self.format() {
+            KernelFloatType::Float32 => BitvectorBinaryOp::Float32(op),
+            KernelFloatType::Float64 => BitvectorBinaryOp::Float64(op),
+        };
+        let mut operands = self.written_operands();
+        Some((op, operands.next()?, operands.next()?))
+    }
+
+    pub(crate) fn unary_spelling(&self) -> Option<(BitvectorUnaryOp, &OldMachineTerm)> {
+        if self.operator().is_some() {
+            return None;
+        }
+        let op = match self.format() {
+            KernelFloatType::Float32 => BitvectorUnaryOp::Float32Negate,
+            KernelFloatType::Float64 => BitvectorUnaryOp::Float64Negate,
+        };
+        Some((op, self.written_operands().next()?))
+    }
+
+    pub(crate) fn written_operands(&self) -> impl DoubleEndedIterator<Item = &OldMachineTerm> {
+        self.operands().iter().map(|root| {
+            FloatOperandView::Shared(root)
+                .written_operand()
+                .expect("float operand")
+        })
+    }
+}
+
+impl std::fmt::Debug for StoredFloatArithmetic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut operands = self.written_operands();
+        let left = operands.next().expect("float operand");
+        match self.operator() {
+            None => f
+                .debug_tuple(match self.format() {
+                    KernelFloatType::Float32 => "Float32Negate",
+                    KernelFloatType::Float64 => "Float64Negate",
+                })
+                .field(left)
+                .finish(),
+            Some(operator) => f
+                .debug_struct(match self.format() {
+                    KernelFloatType::Float32 => "Float32Binary",
+                    KernelFloatType::Float64 => "Float64Binary",
+                })
+                .field("operator", &operator)
+                .field("left", left)
+                .field("right", operands.next().expect("right operand"))
+                .finish(),
+        }
+    }
+}
+
+impl PartialEq for StoredFloatArithmetic {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key || self.storage_key() == other.storage_key()
+    }
+}
+impl Eq for StoredFloatArithmetic {}
+impl PartialOrd for StoredFloatArithmetic {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for StoredFloatArithmetic {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.storage_key().cmp(other.storage_key())
+    }
+}
+impl std::hash::Hash for StoredFloatArithmetic {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.storage_key().hash(state);
+    }
+}
+
+impl KernelTerm {
+    pub(in crate::kernel) fn clear_float_arithmetic_observations() {
+        ARITHMETIC_BITS.with(|bits| bits.borrow_mut().clear());
+    }
+
+    pub(crate) fn float_negate(
+        format: KernelFloatType,
+        operand: Self,
+    ) -> Result<Self, &'static str> {
+        let ty = KernelType::Program(format.program_type());
+        if operand.ty() != &ty {
+            return Err("float negation width");
+        }
+        Ok(Self::intern(ty, KernelTermNode::FloatNegate { operand }))
+    }
+    pub(crate) fn float_binary(
+        format: KernelFloatType,
+        operator: FloatBinaryOperator,
+        arguments: [Self; 2],
+    ) -> Result<Self, &'static str> {
+        let ty = KernelType::Program(format.program_type());
+        if arguments.iter().any(|argument| argument.ty() != &ty) {
+            return Err("float arithmetic width");
+        }
+        Ok(Self::intern(
+            ty,
+            KernelTermNode::FloatBinary {
+                operator,
+                arguments,
+            },
+        ))
+    }
+}
+
+impl KernelFloatType {
+    pub(crate) fn written_negate(self, operand: &OldMachineTerm) -> OldMachineTerm {
+        let root = KernelTerm::float_negate(
+            self,
+            FloatOperandView::Native(self, operand).retained_operand(),
+        )
+        .expect("negation width");
+        OldMachineTerm::FloatArithmetic(StoredFloatArithmetic::from_root(&root))
+    }
+
+    pub(crate) fn written_binary(
+        self,
+        operator: FloatBinaryOperator,
+        operands: [&OldMachineTerm; 2],
+    ) -> OldMachineTerm {
+        let root = KernelTerm::float_binary(
+            self,
+            operator,
+            operands.map(|value| FloatOperandView::Native(self, value).retained_operand()),
+        )
+        .expect("binary width");
+        OldMachineTerm::FloatArithmetic(StoredFloatArithmetic::from_root(&root))
+    }
+    pub(crate) fn evaluated_machine_negate(self, value: OldMachineTerm) -> OldMachineTerm {
+        let root = FloatOperandView::Native(self, &value).evaluated_negate();
+        KernelTermExport::float_machine(&root).expect("evaluated float")
+    }
+
+    pub(crate) fn evaluated_machine_binary(
+        self,
+        left: OldMachineTerm,
+        right: OldMachineTerm,
+        operator: FloatBinaryOperator,
+    ) -> OldMachineTerm {
+        let root = FloatOperandView::Native(self, &left)
+            .evaluated_binary(operator, FloatOperandView::Native(self, &right))
+            .expect("float width");
+        KernelTermExport::float_machine(&root).expect("evaluated float")
+    }
+    pub(crate) fn literal_from_bits(self, bits: u64) -> KernelTerm {
+        let carrier = match self {
+            Self::Float32 => MachineIntegerType::Int32,
+            Self::Float64 => MachineIntegerType::UInt64,
+        };
+        KernelTerm::intern(
+            KernelType::Program(self.program_type()),
+            KernelTermNode::FloatLiteral {
+                carrier,
+                bits: u128::from(bits),
+            },
+        )
+    }
+
+    fn sign_bit(self) -> u64 {
+        match self {
+            Self::Float32 => 1 << 31,
+            Self::Float64 => 1 << 63,
+        }
+    }
+}
+
+impl<'a> FloatOperandView<'a> {
+    pub(in crate::kernel) fn evaluated_negate(self) -> KernelTerm {
+        let format = self.format();
+        if let Some(bits) = self.constant_bits() {
+            return format.literal_from_bits(bits ^ format.sign_bit());
+        }
+        KernelTerm::float_negate(format, self.retained_operand()).expect("float operand width")
+    }
+
+    pub(in crate::kernel) fn evaluated_binary(
+        self,
+        operator: FloatBinaryOperator,
+        right: Self,
+    ) -> Option<KernelTerm> {
+        let format = self.format();
+        if right.format() != format {
+            return None;
+        }
+        if let Some((left, right)) = self.constant_bits().zip(right.constant_bits()) {
+            return Some(
+                format.literal_from_bits(float_binary_bits_at(format, left, right, operator)),
+            );
+        }
+        KernelTerm::float_binary(
+            format,
+            operator,
+            [self.retained_operand(), right.retained_operand()],
+        )
+        .ok()
+    }
+
+    /// The native conversion producer's literal reading, without exporting a
+    /// shared arithmetic prefix. Numeric operations reuse the same bit helpers.
+    pub(crate) fn constant_bits(self) -> Option<u64> {
+        if let Self::Shared(root) = self
+            && matches!(
+                root.node(),
+                KernelTermNode::FloatBinary { .. } | KernelTermNode::FloatNegate { .. }
+            )
+        {
+            return self.closed_arithmetic_bits();
+        }
+        self.leaf_constant_bits()
+    }
+
+    fn leaf_constant_bits(self) -> Option<u64> {
+        crate::instrumentation::record_deterministic_work(1);
+        let format = self.format();
+        if let Some((carrier, bits)) = self.literal() {
+            return format.carrier_bits(carrier, bits);
+        }
+        if matches!(self, Self::Shared(root) if matches!(root.node(),
+            KernelTermNode::Variable(_) | KernelTermNode::FloatRead(_)
+            | KernelTermNode::FloatCall(_) | KernelTermNode::FloatConvert { .. }))
+        {
+            return None;
+        }
+        let native = self.old_form()?;
+        match format {
+            KernelFloatType::Float32 => native.float32_as_const().map(u64::from),
+            KernelFloatType::Float64 => native.float64_as_const(),
+        }
+    }
+
+    /// Compute a closed arithmetic operand without unfolding a shared DAG.
+    /// Memoize the selected nodes, including symbolic results, for the verification.
+    pub(crate) fn closed_arithmetic_bits(self) -> Option<u64> {
+        if let Some(bits) = self.literal_bits() {
+            return Some(bits);
+        }
+        if self.negate().is_none() && self.binary().is_none() {
+            return None;
+        }
+        let imported;
+        let root = match self {
+            Self::Shared(root) => root,
+            Self::Native(format, term) => {
+                imported = KernelTermImport::default().float(format, term);
+                &imported
+            }
+        };
+        enum Task<'a> {
+            Enter(&'a KernelTerm),
+            Negate(&'a KernelTerm, &'a KernelTerm),
+            BinaryLeft(&'a KernelTerm, FloatBinaryOperator, [&'a KernelTerm; 2]),
+            BinaryRight(&'a KernelTerm, FloatBinaryOperator, [&'a KernelTerm; 2]),
+        }
+        let mut values = crate::id_hash::U64Map::default();
+        let mut pending = vec![Task::Enter(root)];
+        while let Some(task) = pending.pop() {
+            match task {
+                Task::Enter(root) => {
+                    if values.contains_key(&root.id()) {
+                        continue;
+                    }
+                    if let Some(bits) =
+                        ARITHMETIC_BITS.with(|memo| memo.borrow().get(&root.id()).copied())
+                    {
+                        values.insert(root.id(), bits);
+                        continue;
+                    }
+                    crate::instrumentation::record_deterministic_work(1);
+                    match root.node() {
+                        KernelTermNode::FloatNegate { operand } => {
+                            pending.push(Task::Negate(root, operand));
+                            pending.push(Task::Enter(operand));
+                        }
+                        KernelTermNode::FloatBinary {
+                            operator,
+                            arguments,
+                        } => {
+                            pending.push(Task::BinaryLeft(root, *operator, arguments.each_ref()));
+                            pending.push(Task::Enter(&arguments[0]));
+                        }
+                        _ => {
+                            values.insert(
+                                root.id(),
+                                FloatOperandView::Shared(root).leaf_constant_bits(),
+                            );
+                        }
+                    }
+                }
+                Task::Negate(root, operand) => {
+                    let sign = FloatOperandView::Shared(root).format().sign_bit();
+                    values.insert(root.id(), values[&operand.id()].map(|bits| bits ^ sign));
+                }
+                Task::BinaryLeft(root, operator, arguments) => {
+                    if values[&arguments[0].id()].is_none() {
+                        values.insert(root.id(), None);
+                    } else {
+                        pending.push(Task::BinaryRight(root, operator, arguments));
+                        pending.push(Task::Enter(arguments[1]));
+                    }
+                }
+                Task::BinaryRight(root, operator, arguments) => {
+                    let value = values[&arguments[0].id()]
+                        .zip(values[&arguments[1].id()])
+                        .map(|(left, right)| {
+                            float_binary_bits_at(
+                                FloatOperandView::Shared(root).format(),
+                                left,
+                                right,
+                                operator,
+                            )
+                        });
+                    values.insert(root.id(), value);
+                }
+            }
+        }
+        let bits = values[&root.id()];
+        ARITHMETIC_BITS.with(|memo| memo.borrow_mut().extend(values));
+        bits
+    }
+
+    fn arithmetic_node(self) -> Option<&'a KernelTermNode> {
+        match self {
+            Self::Shared(root) => Some(root.node()),
+            Self::Native(format, OldMachineTerm::FloatArithmetic(operation))
+                if operation.format() == format =>
+            {
+                Some(&operation.key.0.node)
+            }
+            _ => None,
+        }
+    }
+    pub(crate) fn negate(self) -> Option<Self> {
+        let KernelTermNode::FloatNegate { operand } = self.arithmetic_node()? else {
+            return None;
+        };
+        Some(Self::Shared(operand))
+    }
+    pub(crate) fn binary(self) -> Option<(FloatBinaryOperator, [Self; 2])> {
+        let KernelTermNode::FloatBinary {
+            operator,
+            arguments,
+        } = self.arithmetic_node()?
+        else {
+            return None;
+        };
+        Some((*operator, arguments.each_ref().map(Self::Shared)))
+    }
+}
+
+impl KernelTermImport {
+    pub(crate) fn float(&mut self, format: KernelFloatType, source: &OldMachineTerm) -> KernelTerm {
+        enum Task<'a> {
+            Enter(ProgramType, &'a OldMachineTerm),
+            Convert(KernelFloatType, ProgramType),
+            Argument(&'a PureFunctionArgument),
+            Call(KernelFloatType, &'a str, &'a [PureFunctionArgument]),
+            Match(
+                ProgramType,
+                &'a AlgebraicTerm,
+                &'a [AlgebraicBitvectorMatchArm],
+            ),
+        }
+        let mut pending = vec![Task::Enter(format.program_type(), source)];
+        let mut values = Vec::new();
+        while let Some(task) = pending.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            match task {
+                Task::Enter(ty, term) => {
+                    let Some(format) = KernelFloatType::from_program_type(ty) else {
+                        values.push(self.machine(
+                            MachineIntegerType::from_program_type(ty).expect("numeric source"),
+                            term,
+                        ));
+                        continue;
+                    };
+                    let view = FloatOperandView::Native(format, term);
+                    if let Some(operand) = view.conversion() {
+                        pending.push(Task::Convert(format, operand.source_type()));
+                        pending.push(Task::Enter(
+                            operand.source_type(),
+                            operand.native().expect("native conversion"),
+                        ));
+                    } else if let OldMachineTerm::AlgebraicMatch { scrutinee, arms } = term {
+                        pending.push(Task::Match(ty, scrutinee, arms));
+                        pending.extend(arms.iter().rev().map(|arm| Task::Enter(ty, &arm.body)));
+                    } else if let OldMachineTerm::FloatArithmetic(operation) = term
+                        && operation.format() == format
+                    {
+                        values.push(operation.root());
+                    } else if let OldMachineTerm::ClickFunctionApplication {
+                        name, arguments, ..
+                    } = term
+                    {
+                        pending.push(Task::Call(format, name, arguments));
+                        pending.extend(arguments.iter().rev().map(Task::Argument));
+                    } else {
+                        values.push(self.float_atom(format, term));
+                    }
+                }
+                Task::Argument(argument) => {
+                    if let PureFunctionArgument::Value(value) = argument
+                        && let Some(view) = FloatOperandView::from_value(value)
+                    {
+                        values.push(view.retained_operand());
+                    } else {
+                        values.push(self.argument(argument));
+                    }
+                }
+                Task::Match(ty, scrutinee, arms) => {
+                    let bodies = values.split_off(values.len() - arms.len());
+                    let matched = KernelMatch::from_scalar_arm_bodies(
+                        &mut KernelTermImport::for_exact_field_inputs(),
+                        ty,
+                        scrutinee,
+                        arms,
+                        bodies.into_iter(),
+                    );
+                    values.push(matched.into_term());
+                }
+                Task::Call(format, name, arguments) => {
+                    let roots = values.split_off(values.len() - arguments.len());
+                    values.push(KernelTerm::float_call(
+                        format,
+                        name.to_owned(),
+                        roots
+                            .into_iter()
+                            .zip(arguments)
+                            .map(|(root, original)| {
+                                let carrier = match original {
+                                    PureFunctionArgument::SharedMachine(value) => {
+                                        Some(value.clone())
+                                    }
+                                    _ => None,
+                                };
+                                (root, carrier)
+                            })
+                            .collect(),
+                    ));
+                }
+                Task::Convert(format, source) => {
+                    let operand = values.pop().expect("conversion operand");
+                    values.push(
+                        KernelTerm::float_convert(format, source, operand)
+                            .expect("imported conversion"),
+                    );
+                }
+            }
+        }
+        values.pop().expect("float import root")
+    }
+}
+
+impl KernelTermExport {
+    #[cfg_attr(feature = "omt-census", track_caller)]
+    pub(super) fn float_machine(source: &KernelTerm) -> Result<OldMachineTerm, &'static str> {
+        let _conversion = crate::omt_census::enter("float_machine");
+        #[cfg(test)]
+        FLOAT_EXPORT_COUNT.with(|count| count.set(count.get() + 1));
+        enum Task<'a> {
+            Enter(&'a KernelTerm),
+            Convert(KernelFloatType, ProgramType),
+            Argument(&'a KernelTerm, &'a Option<SharedMachineIntegerTerm>),
+            FloatArgument(KernelFloatType),
+            Match(&'a KernelMatch),
+            Call(&'a KernelFloatCall),
+        }
+        let mut pending = vec![Task::Enter(source)];
+        let mut values = Vec::new();
+        let mut arguments = Vec::new();
+        while let Some(task) = pending.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            match task {
+                Task::Enter(root) => {
+                    let Some(view) = FloatOperandView::from_shared(root) else {
+                        values.push(Self::machine(root)?);
+                        continue;
+                    };
+                    match root.node() {
+                        KernelTermNode::Match(matched) => {
+                            pending.push(Task::Match(matched));
+                            pending.extend(matched.arguments[1..].iter().rev().map(Task::Enter));
+                        }
+                        KernelTermNode::FloatCall(call) => {
+                            pending.push(Task::Call(call));
+                            pending.extend(
+                                call.arguments
+                                    .iter()
+                                    .zip(&call.shared_machine_arguments)
+                                    .rev()
+                                    .map(|(root, carrier)| Task::Argument(root, carrier)),
+                            );
+                        }
+                        KernelTermNode::FloatConvert {
+                            source, operand, ..
+                        } => {
+                            pending.push(Task::Convert(view.format(), *source));
+                            pending.push(Task::Enter(operand));
+                        }
+                        KernelTermNode::FloatNegate { .. } | KernelTermNode::FloatBinary { .. } => {
+                            values.push(OldMachineTerm::FloatArithmetic(
+                                StoredFloatArithmetic::from_root(root),
+                            ));
+                        }
+                        _ => values.push(view.old_form().ok_or("unsupported float node")?.clone()),
+                    }
+                }
+                Task::Match(matched) => {
+                    let bodies = values.split_off(values.len() - matched.arms.len());
+                    values.push(
+                        matched.export_scalar_arms(&mut Self::default(), bodies.into_iter())?,
+                    );
+                }
+                Task::Argument(root, carrier) => {
+                    if let Some(carrier) = carrier {
+                        arguments.push(PureFunctionArgument::SharedMachine(carrier.clone()));
+                    } else if let Some(view) = FloatOperandView::from_shared(root) {
+                        pending.push(Task::FloatArgument(view.format()));
+                        pending.push(Task::Enter(root));
+                    } else {
+                        arguments.push(Self::default().argument(root)?);
+                    }
+                }
+                Task::FloatArgument(format) => {
+                    arguments.push(PureFunctionArgument::Value(
+                        format.value(values.pop().expect("float argument")),
+                    ));
+                }
+                Task::Call(call) => {
+                    let arguments = arguments.split_off(arguments.len() - call.arguments.len());
+                    // A float call's format is its callee's declared result:
+                    // a float result is never read at another format.
+                    values.push(OldMachineTerm::ClickFunctionApplication {
+                        name: call.name.clone(),
+                        arguments,
+                        declared: crate::kernel::DeclaredResultType::declared(KernelType::Program(
+                            call.format.program_type(),
+                        )),
+                    });
+                }
+                Task::Convert(format, source) => {
+                    let operand = values.pop().expect("conversion operand");
+                    values.push(OldMachineTerm::PureFunctionApplication {
+                        name: super::conversion::float_conversion_name(source, format),
+                        arguments: vec![operand],
+                    });
+                }
+            }
+        }
+        values.pop().ok_or("missing float export root")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn float_arithmetic_preserves_width_order_bits_and_raw_structure() {
+        let _session = crate::kernel::VerificationSession::enter();
+        for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+            let variable = OldMachineTerm::var(Variable(999930));
+            let literal = match format {
+                KernelFloatType::Float32 => OldMachineTerm::constant(0xffc01234),
+                KernelFloatType::Float64 => OldMachineTerm::uint64_constant(0xfff8000000001234),
+            };
+            for operator in [
+                FloatBinaryOperator::Add,
+                FloatBinaryOperator::Subtract,
+                FloatBinaryOperator::Multiply,
+                FloatBinaryOperator::Divide,
+            ] {
+                let raw = format.written_binary(operator, [&variable, &literal]);
+                let source = format.written_negate(&raw);
+                let root = KernelTermImport::default().float(format, &source);
+                let view = FloatOperandView::from_shared(&root).unwrap();
+                let binary = view.negate().unwrap();
+                let (actual, arguments) = binary.binary().unwrap();
+                assert_eq!(actual, operator);
+                assert_eq!(arguments[0].variable(), Some(Variable(999930)));
+                assert_eq!(
+                    arguments[1].literal(),
+                    FloatOperandView::Native(format, &literal).literal()
+                );
+                assert!(view.old_form().is_none());
+                assert!(root.0.machine_leaf.0.get().is_none());
+                assert_eq!(
+                    KernelTermExport::float(&root).unwrap(),
+                    format.value(source)
+                );
+                assert!(
+                    root.0.machine_leaf.0.get().is_none(),
+                    "explicit output must not cache every boxed prefix"
+                );
+            }
+        }
+        let f32_root =
+            KernelTerm::variable(KernelType::Program(ProgramType::Float32), Variable(999930));
+        let f64_root =
+            KernelTerm::variable(KernelType::Program(ProgramType::Float64), Variable(999930));
+        assert!(KernelTerm::float_negate(KernelFloatType::Float64, f32_root.clone()).is_err());
+        assert!(
+            KernelTerm::float_binary(
+                KernelFloatType::Float32,
+                FloatBinaryOperator::Add,
+                [f32_root, f64_root]
+            )
+            .is_err()
+        );
+    }
+}

@@ -1,26 +1,55 @@
-//! Literal values and selected conditional/load witnesses on shared term roots.
+//! Literal values and selected conditional witnesses on shared term roots.
 use super::{MachineAtom, PendingUnions, TermClasses};
-use crate::kernel::assumptions::{SignedConstantResolution, memory_blind_pointer_fingerprint};
+use crate::kernel::MachineCastSpelling;
+use crate::kernel::assumptions::SignedConstantResolution;
 use crate::kernel::prelude::*;
 
 #[derive(Clone, Default)]
 pub(super) struct ScalarWitnesses {
+    variables: crate::persistent::PersistentMap<u64, Variable>,
     conditionals:
         crate::persistent::PersistentMap<u64, crate::persistent::PersistentSet<MachineAtom>>,
-    loads: crate::persistent::PersistentMap<
-        u64,
-        crate::persistent::PersistentMap<u64, crate::persistent::PersistentSet<MachineAtom>>,
-    >,
-    settled:
-        crate::persistent::PersistentMap<u64, crate::persistent::PersistentMap<MachineAtom, u64>>,
     inverse_bytes: crate::persistent::PersistentMap<u64, crate::persistent::PersistentSet<u64>>,
 }
 
+pub(in crate::kernel::equality_graph) enum ScalarLeaf {
+    Constant(u32),
+    Variable(Variable),
+}
+
 impl TermClasses {
-    pub(super) fn register_scalar_witness(&mut self, term: &Bitvector32Term, node: u64) {
+    pub(super) fn register_scalar_variable(&mut self, id: u64, variable: Variable) {
+        self.scalar_witnesses.variables.insert(id, variable);
+    }
+
+    pub(in crate::kernel::equality_graph) fn scalar_leaf_of_class(
+        &self,
+        id: u64,
+    ) -> Option<ScalarLeaf> {
+        match self.scalar_constant_of_class(id) {
+            SignedConstantResolution::Known(value) => Some(ScalarLeaf::Constant(value as u32)),
+            SignedConstantResolution::Ambiguous => None,
+            SignedConstantResolution::Unknown => self
+                .scalar_witnesses
+                .variables
+                .get(&self.root(id))
+                .copied()
+                .map(ScalarLeaf::Variable),
+        }
+    }
+
+    pub(super) fn register_scalar_witness(&mut self, term: &OldMachineTerm, node: u64) {
+        self.register_scalar_witness_view(crate::kernel::MachineOperandView::Old(term), node);
+    }
+
+    pub(super) fn register_scalar_witness_view(
+        &mut self,
+        term: crate::kernel::MachineOperandView<'_>,
+        node: u64,
+    ) {
         let root = self.root(node);
-        let key = MachineAtom::int32(term.clone());
-        if matches!(term, Bitvector32Term::If { .. }) {
+        let key = MachineAtom::from_operand(MachineIntegerType::Int32, term);
+        if term.conditional_view().is_some() {
             let terms = self
                 .scalar_witnesses
                 .conditionals
@@ -28,35 +57,10 @@ impl TermClasses {
                 .cloned()
                 .unwrap_or_default();
             if !terms.contains(&key) {
-                self.weights.insert(root, self.weight(root) + 1);
+                self.class_links.set_weight(root, self.weight(root) + 1);
                 self.scalar_witnesses
                     .conditionals
                     .insert(root, terms.with_value(key.clone()));
-            }
-        }
-        if let Some((fingerprint, _)) = load_key(term) {
-            let mut loads = self
-                .scalar_witnesses
-                .loads
-                .get(&root)
-                .cloned()
-                .unwrap_or_default();
-            let terms = loads.get(&fingerprint).cloned().unwrap_or_default();
-            if !terms.contains(&key) {
-                self.weights.insert(root, self.weight(root) + 1);
-                loads.insert(fingerprint, terms.with_value(key.clone()));
-                self.scalar_witnesses.loads.insert(root, loads);
-            }
-            if self.int32_constants.contains_key(&root) {
-                let settled = self
-                    .scalar_witnesses
-                    .settled
-                    .get(&fingerprint)
-                    .cloned()
-                    .unwrap_or_default();
-                self.scalar_witnesses
-                    .settled
-                    .insert(fingerprint, settled.with_inserted(key, node));
             }
         }
     }
@@ -70,7 +74,7 @@ impl TermClasses {
             .cloned()
             .unwrap_or_default();
         if !bytes.contains(&byte) {
-            self.weights.insert(root, self.weight(root) + 1);
+            self.class_links.set_weight(root, self.weight(root) + 1);
             self.scalar_witnesses
                 .inverse_bytes
                 .insert(root, bytes.with_value(byte));
@@ -108,8 +112,9 @@ impl TermClasses {
         if bytes.is_empty() {
             return;
         }
-        let value = self.intern_node(super::Node::Int32(MachineAtom::int32(
-            Bitvector32Term::Constant(u32::from(value as i8 as u8)),
+        let value = self.intern_node(super::Node::Int32(MachineAtom::literal(
+            MachineIntegerType::Int32,
+            u128::from(value as i8 as u8),
         )));
         for byte in bytes.iter() {
             pending.push((*byte, value));
@@ -123,6 +128,16 @@ impl TermClasses {
         kept_was_settled: bool,
         pending: &mut PendingUnions,
     ) {
+        if let Some(variable) = self.scalar_witnesses.variables.get(&moved).copied() {
+            self.scalar_witnesses.variables.remove(&moved);
+            let variable = self
+                .scalar_witnesses
+                .variables
+                .get(&kept)
+                .copied()
+                .map_or(variable, |prior| prior.min(variable));
+            self.scalar_witnesses.variables.insert(kept, variable);
+        }
         if self.scalar_conflicts.contains(&moved) {
             self.scalar_conflicts = self.scalar_conflicts.without_value(&moved);
             self.mark_scalar_conflict(kept);
@@ -159,48 +174,7 @@ impl TermClasses {
             }
             self.scalar_witnesses.inverse_bytes.insert(kept, bytes);
         }
-        let new_loads = self.scalar_witnesses.loads.get(&moved).cloned();
-        self.scalar_witnesses.loads.remove(&moved);
-        if let Some(moved_loads) = &new_loads {
-            let mut loads = self
-                .scalar_witnesses
-                .loads
-                .get(&kept)
-                .cloned()
-                .unwrap_or_default();
-            for (key, members) in moved_loads.iter() {
-                let mut bucket = loads.get(key).cloned().unwrap_or_default();
-                for member in members.iter() {
-                    bucket = bucket.with_value(member.clone());
-                }
-                loads.insert(*key, bucket);
-            }
-            self.scalar_witnesses.loads.insert(kept, loads);
-        }
-        // A class reaches a literal once. Existing settled members retain
-        // their immutable node IDs, so later merges need no relabelling scan.
         if self.int32_constants.contains_key(&kept) {
-            let newly_settled = if kept_was_settled {
-                new_loads
-            } else {
-                self.scalar_witnesses.loads.get(&kept).cloned()
-            };
-            if let Some(loads) = newly_settled {
-                for (key, members) in loads.iter() {
-                    let mut settled = self
-                        .scalar_witnesses
-                        .settled
-                        .get(key)
-                        .cloned()
-                        .unwrap_or_default();
-                    for member in members.iter() {
-                        if !settled.contains_key(member) {
-                            settled.insert(member.clone(), kept);
-                        }
-                    }
-                    self.scalar_witnesses.settled.insert(*key, settled);
-                }
-            }
             if !kept_was_settled {
                 self.inverse_byte_values(kept, None, pending);
             } else if let Some(bytes) = new_inverse_bytes.as_ref() {
@@ -226,46 +200,14 @@ impl TermClasses {
     pub(in crate::kernel::equality_graph) fn scalar_conditional_members(
         &self,
         id: u64,
-    ) -> Vec<Bitvector32Term> {
+    ) -> Vec<MachineAtom> {
         self.scalar_witnesses
             .conditionals
             .get(&self.root(id))
             .into_iter()
             .flat_map(|members| members.iter())
-            .map(|term| term.value().clone())
+            .cloned()
             .collect()
-    }
-    pub(in crate::kernel::equality_graph) fn scalar_settled_loads_at(
-        &self,
-        key: u64,
-    ) -> Vec<(Bitvector32Term, u64)> {
-        self.scalar_witnesses
-            .settled
-            .get(&key)
-            .into_iter()
-            .flat_map(|members| members.iter())
-            .map(|(term, node)| (term.value().clone(), self.root(*node)))
-            .collect()
-    }
-    pub(in crate::kernel::equality_graph) fn scalar_bridgeable_loads(
-        &self,
-        id: u64,
-    ) -> Vec<(Bitvector32Term, Bitvector32Term, u64)> {
-        let root = self.root(id);
-        let mut result = Vec::new();
-        if let Some(loads) = self.scalar_witnesses.loads.get(&root) {
-            for (key, members) in loads.iter() {
-                for (candidate, node) in self.scalar_settled_loads_at(*key) {
-                    if node == root {
-                        continue;
-                    }
-                    for member in members.iter() {
-                        result.push((member.value().clone(), candidate.clone(), node));
-                    }
-                }
-            }
-        }
-        result
     }
 }
 
@@ -273,17 +215,18 @@ impl TermClasses {
 /// word, such as a signed byte read or a C narrowing conversion, with its
 /// source and destination. Its constant is a function of the operand's.
 pub(super) fn word_cast_operand(
-    term: &Bitvector32Term,
+    term: &OldMachineTerm,
 ) -> Option<(
-    &Bitvector32Term,
+    &OldMachineTerm,
     crate::kernel::MachineIntegerType,
     crate::kernel::MachineIntegerType,
 )> {
     match term {
-        Bitvector32Term::MachineIntegerCast {
+        OldMachineTerm::Cast {
+            spelling: MachineCastSpelling::Generic,
             value,
-            source,
-            destination,
+            from: source,
+            to: destination,
         } if source.format().bits() <= 32 && destination.format().bits() <= 32 => {
             Some((value, *source, *destination))
         }
@@ -298,28 +241,21 @@ pub(super) fn word_cast_operand(
 /// variable naming one) holds exactly one byte, zero-extended, whatever
 /// produced the term, so its range is structural rather than a fact. Other
 /// operands are folded forward but never inverted.
-pub(super) fn signed_byte_load_operand(term: &Bitvector32Term) -> Option<&Bitvector32Term> {
+pub(super) fn signed_byte_load_operand(term: &OldMachineTerm) -> Option<&OldMachineTerm> {
     let operand = term.signed_byte_operand()?;
-    matches!(
-        crate::kernel::eval::viewed_as_memory_load(operand),
-        Some(Bitvector32Term::MemoryLoad(
-            _,
-            _,
-            crate::kernel::LoadKind::UInt8
-        ))
-    )
-    .then_some(operand)
+    let read = crate::kernel::eval::viewed_as_written_read(operand)?;
+    (read.borrowed_identity().1 == crate::kernel::LoadKind::UInt8).then_some(operand)
 }
 
 /// Folds an arithmetic term from its operands' resolutions: `Ambiguous` if
 /// any operand is, the evaluated constant if every operand is known, and
 /// `Unknown` otherwise (including a term that is not arithmetic).
 pub(in crate::kernel) fn fold_arithmetic(
-    term: &Bitvector32Term,
-    mut operand: impl FnMut(&Bitvector32Term) -> SignedConstantResolution,
+    term: &OldMachineTerm,
+    mut operand: impl FnMut(&OldMachineTerm) -> SignedConstantResolution,
 ) -> SignedConstantResolution {
     // Literal operands need no contextual class query or recursion guard.
-    let mut operand = |term: &Bitvector32Term| {
+    let mut operand = |term: &OldMachineTerm| {
         signed_bitvector_constant(term)
             .map(SignedConstantResolution::Known)
             .unwrap_or_else(|| operand(term))
@@ -333,41 +269,36 @@ pub(in crate::kernel) fn fold_arithmetic(
             }
             (SignedConstantResolution::Known(left), SignedConstantResolution::Known(right)) => {
                 SignedConstantResolution::from_term(operator.build(
-                    Bitvector32Term::Constant(left as i32 as u32),
-                    Bitvector32Term::Constant(right as i32 as u32),
+                    OldMachineTerm::constant(left as i32 as u32),
+                    OldMachineTerm::constant(right as i32 as u32),
                 ))
             }
             _ => SignedConstantResolution::Unknown,
         };
     }
     match term {
-        Bitvector32Term::BitwiseNot(value) => operand(value).map(|value| {
-            Bitvector32Term::bitwise_not(Bitvector32Term::Constant(value as i32 as u32))
-        }),
+        crate::kernel::OldMachineTerm::RetainedUnary(unary)
+            if unary.parts().0.format().bits() == 32 =>
+        {
+            let value = unary.written_child();
+            operand(value).map(|value| {
+                OldMachineTerm::bitwise_not(OldMachineTerm::constant(value as i32 as u32))
+            })
+        }
         // The conversion's own constant fold: a byte constant `c` in
         // `0..=255` converts to its two's-complement value, and a constant
         // outside the byte range stays unfolded (`Unknown`).
         term => match word_cast_operand(term) {
             Some((value, source, destination)) => operand(value).map(|value| {
-                Bitvector32Term::machine_integer_cast(
+                OldMachineTerm::machine_integer_cast(
                     source,
                     destination,
-                    Bitvector32Term::Constant(value as i32 as u32),
+                    OldMachineTerm::constant(value as i32 as u32),
                 )
             }),
             None => SignedConstantResolution::Unknown,
         },
     }
-}
-
-/// The memory-blind fingerprint of the pointer a load term reads, if the
-/// term is a load or a registered load variable.
-pub(in crate::kernel) fn load_key(term: &Bitvector32Term) -> Option<(u64, Bitvector32Term)> {
-    let viewed = crate::kernel::eval::viewed_as_memory_load(term)?;
-    let Bitvector32Term::MemoryLoad(_, pointer, _) = &viewed else {
-        return None;
-    };
-    Some((memory_blind_pointer_fingerprint(pointer), viewed))
 }
 
 impl TermClasses {

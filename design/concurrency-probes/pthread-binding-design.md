@@ -128,7 +128,7 @@ let { result: rc } = step(pthread_create(&first, NULL, fill_range, &first_job), 
 branch then {
     // The C condition is rc != 0: creation failed.
     step(); // return 0; all four cells still belong to the parent.
-    simp();
+    close();
 } else {
     // rc == 0: first is bound to the live completion right.
     // The parent has output[2..4], but cannot access output[0..2].
@@ -300,7 +300,7 @@ declarations. This path runs on any host while retaining the
 the stated create/join assumptions, for any C library that implements them.
 
 The modeled record contains the target and ABI, exact built-in header
-provenance/digest, resolved external declarations and canonical types, the
+origin/digest, resolved external declarations and canonical types, the
 trusted specification version/digest, supported null-attribute/null-result
 restrictions, and scoped valid-join-success assumption. Select it explicitly;
 the target directive, an include spelling, or a same-named function alone must
@@ -327,7 +327,7 @@ Evaluator and retained proof checker call the same checked transition. A
 create event retains its predecessor authority identity, exact declaration and
 profile, worker and termination evidence, C arguments, status/handle bindings,
 and checked output delta. A join event names that create and cites its current
-right and success evidence. Never restore a saved parent snapshot.
+right and success evidence. Never restore a saved parent state.
 
 Expansion must retain enough evidence to check the same worker selection and
 status refinement without rediscovering them. Surface rendering uses ordinary

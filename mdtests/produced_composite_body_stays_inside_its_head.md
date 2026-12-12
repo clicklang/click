@@ -61,9 +61,9 @@ int32 make_zero(struct box* box) {
     ensures result == 0;
     ensures box->value == 0;
 } by {
-    execute();
+    step_until(function.exit);
     fold(zero_box(box));
-    simp();
+    close();
 }
 
 int32 read_zero(struct box* box) {
@@ -72,8 +72,6 @@ int32 read_zero(struct box* box) {
     ensures result == 0;
 } by {
     observe(zero_box(box));
-    execute();
-    simp();
 }
 
 int32 zero_pipeline(struct box* box) {
@@ -83,6 +81,7 @@ int32 zero_pipeline(struct box* box) {
     ensures result == 0;
     ensures box->value == 0;
 } by {
+    step();
     step();
     step();
     step();

@@ -9,10 +9,10 @@ fn copy_after_call_project() -> Project {
 }
 
 #[test]
-fn charon_array_copy_after_checked_call_preserves_an_independent_snapshot() {
+fn charon_array_copy_after_checked_call_preserves_an_independent_state() {
     let p = copy_after_call_project();
     let prepared = p.prepared().unwrap();
-    C0VerificationSession::new_program_prepared(COPY_AFTER_CALL, &prepared).unwrap();
+    ProgramVerificationSession::new_program_prepared(COPY_AFTER_CALL, &prepared).unwrap();
     for (before, after) in [
         ("ensures result == 5u32;", "ensures result == 1u32;"),
         ("ensures result == 5u32;", "ensures result == 9u32;"),
@@ -24,25 +24,23 @@ fn charon_array_copy_after_checked_call_preserves_an_independent_snapshot() {
     ] {
         let invalid = COPY_AFTER_CALL.replace(before, after);
         assert_ne!(invalid, COPY_AFTER_CALL);
-        let error = C0VerificationSession::new_program_prepared(&invalid, &prepared)
+        let error = ProgramVerificationSession::new_program_prepared(&invalid, &prepared)
             .err()
             .expect("false value or insufficient authority must fail");
         assert!(!format!("{error:?}").contains("budget exhausted"));
     }
 }
 
+#[cfg(not(feature = "fast-gate"))]
 #[test]
 #[ignore = "nightly: 1.9s in the parallel gate"]
 fn charon_array_copy_after_checked_call_tools_recheck_expanded_certificates() {
     let p = copy_after_call_project();
-    for command in ["profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
-    for claim in [
-        "__rust_q_I15_copy_after_call_I13_replace_first.contract",
-        "__rust_q_I15_copy_after_call_I15_copy_after_call.contract",
-    ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+    for claim in ["ensures words[0] == 5u32;", "ensures result == 5u32;"] {
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
 }
@@ -57,11 +55,26 @@ fn copy_source_after_call_project() -> Project {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2s in the parallel gate"]
 fn charon_array_copy_preserves_symbolic_source_across_by_value_call() {
     let p = copy_source_after_call_project();
     let prepared = p.prepared().unwrap();
-    C0VerificationSession::new_program_prepared(COPY_SOURCE_AFTER_CALL, &prepared).unwrap();
+    let folded_argument = prepared
+        .export()
+        .functions
+        .iter()
+        .filter_map(|function| function.mir.as_ref())
+        .flat_map(|mir| &mir.blocks)
+        .any(|block| {
+            matches!(
+                &block.terminator,
+                click::languages::rust::schema::MirTerminator::Call { owned_arguments, .. }
+                    if owned_arguments.iter().any(|arg| arg.local.as_ref().and_then(|local| local.source_name()) == Some("words") && !arg.moved)
+            )
+        });
+    assert!(folded_argument);
+    ProgramVerificationSession::new_program_prepared(COPY_SOURCE_AFTER_CALL, &prepared).unwrap();
     for (before, after) in [
         (
             "ensures result == value;",
@@ -75,26 +88,27 @@ fn charon_array_copy_preserves_symbolic_source_across_by_value_call() {
     ] {
         let invalid = COPY_SOURCE_AFTER_CALL.replace(before, after);
         assert_ne!(invalid, COPY_SOURCE_AFTER_CALL);
-        let error = C0VerificationSession::new_program_prepared(&invalid, &prepared)
+        let error = ProgramVerificationSession::new_program_prepared(&invalid, &prepared)
             .err()
             .expect("false values or missing write authority must fail");
         assert!(!format!("{error:?}").contains("budget exhausted"));
     }
 }
 
+#[cfg(not(feature = "fast-gate"))]
 #[test]
 #[ignore = "nightly: 7s in the parallel gate"]
 fn charon_array_copy_symbolic_source_tools_recheck_expanded_certificates() {
     let p = copy_source_after_call_project();
-    for command in ["profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
     for claim in [
-        "__rust_q_I22_copy_source_after_call_I3_set.contract",
-        "__rust_q_I22_copy_source_after_call_I7_consume.contract",
-        "__rust_q_I22_copy_source_after_call_I6_caller.contract",
+        "ensures words.0[0] == value;",
+        "ensures target.0[0] == old(other.0[0]);",
+        "fn copy_source_after_call::caller(value: u32) -> u32 {\n ensures result == value;\n } ‸by {",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
 }
@@ -108,11 +122,12 @@ fn project() -> Project {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2.3s in the parallel gate"]
-fn charon_array_reference_assignments_check_values_and_independent_snapshots() {
+fn charon_array_reference_assignments_check_values_and_independent_states() {
     let p = project();
     let prepared = p.prepared().unwrap();
-    C0VerificationSession::new_program_prepared(SIDECAR, &prepared).unwrap();
+    ProgramVerificationSession::new_program_prepared(SIDECAR, &prepared).unwrap();
     // The full original check covers the unchanged bodies. Each refusal
     // still checks the complete changed function, including every claim.
     for (owners, before, after) in [
@@ -154,28 +169,30 @@ fn charon_array_reference_assignments_check_values_and_independent_snapshots() {
     }
 }
 
+#[cfg(not(feature = "fast-gate"))]
 #[test]
 #[ignore = "nightly: 7s in the parallel gate"]
 fn charon_array_reference_assignments_tools_recheck_expanded_certificates() {
     let p = project();
-    for command in ["profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
     for claim in [
-        "swap.contract",
-        "self_copy.contract",
-        "copy_million.contract",
-        "fill_million.contract",
-        "empty.contract",
+        "ensures result == 5u32; }",
+        "ensures result == 5; }",
+        "fn copy_million() -> u32 { ‸ensures result == 7u32; }",
+        "fn fill_million() -> u32 { ‸ensures result == 7u32; }",
+        "ensures result == 0u64; }",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
 }
 
+#[cfg(not(feature = "fast-gate"))]
 #[test]
 #[ignore = "nightly: 20 s, over the gate's per-test budget (2026-10-06)"]
-fn charon_array_values_unchanged_fixture_verifies_external_snapshots() {
+fn charon_array_values_unchanged_fixture_verifies_external_states() {
     let p = Project::from_fixture("design/charon-trial/array-values");
     let source = include_str!("../../design/charon-trial/array-values/arrays.rs");
     let sidecar = include_str!("../../design/charon-trial/array-values/arrays.click");
@@ -189,7 +206,7 @@ fn charon_array_values_unchanged_fixture_verifies_external_snapshots() {
     );
     fs::write(p.root.join("borrow.click"), sidecar.as_bytes()).unwrap();
     let prepared = p.prepared().unwrap();
-    C0VerificationSession::new_program_prepared(sidecar, &prepared).unwrap();
+    ProgramVerificationSession::new_program_prepared(sidecar, &prepared).unwrap();
     for owner in ["copy_reference", "copy_into", "repeat_call"] {
         verify_rust_function(sidecar, &prepared, owner).unwrap();
     }
@@ -229,18 +246,18 @@ fn charon_array_values_unchanged_fixture_verifies_external_snapshots() {
             error.message()
         );
     }
-    for command in ["profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
     for claim in [
-        "copy_reference.contract",
-        "copy_into.contract",
-        "repeat_call.contract",
-        "zero_repeat_call.contract",
-        "argument_order.contract",
-        "assignment_order.contract",
+        "ensures result == words[0];",
+        "ensures target[0] == old(source[0]);",
+        "fn repeat_call(value: &mut u32) -> u32 {\n    requires *value == 4u32;\n    owns value[0..1];\n    ‸ensures result == 4u32;",
+        "fn zero_repeat_call(value: &mut u32) -> usize {\n    requires *value == 4u32;\n    owns value[0..1];\n    ‸ensures result == 0u64;",
+        "fn argument_order(value: &mut u32) -> u32 {\n    requires *value == 4u32;\n    owns value[0..1];\n    ‸ensures result == 4u32;",
+        "fn assignment_order(value: &mut u32) -> u32 {\n    requires *value == 4u32;\n    owns value[0..1];\n    ‸ensures result == 4u32;",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
 }
@@ -250,7 +267,7 @@ fn charon_array_values_unchanged_fixture_verifies_external_snapshots() {
 fn charon_array_reference_assignments_live_refresh_and_borrow_rejections() {
     let p = project();
     p.refresh().unwrap();
-    C0VerificationSession::new_program_prepared(SIDECAR, p.prepared().unwrap()).unwrap();
+    ProgramVerificationSession::new_program_prepared(SIDECAR, p.prepared().unwrap()).unwrap();
     for (source, diagnostic) in [
         ("pub fn bad(x: &[u32;2]) { *x = [1,2]; }", "E0594"),
         (
@@ -286,13 +303,14 @@ fn external_project() -> Project {
     p
 }
 
+#[cfg(not(feature = "fast-gate"))]
 #[test]
 #[ignore = "nightly: 15 s, over the gate's per-test budget (2026-10-06)"]
 fn charon_external_array_copies_and_fills_verify_and_reject_false_bytes() {
     let p = external_project();
     let sidecar = fs::read_to_string(p.root.join("borrow.click")).unwrap();
     let prepared = p.prepared().unwrap();
-    C0VerificationSession::new_program_prepared(&sidecar, &prepared).unwrap();
+    ProgramVerificationSession::new_program_prepared(&sidecar, &prepared).unwrap();
     // The full original check covers the unchanged bodies. Each refusal
     // still checks the complete changed function, including every claim.
     for (owners, before, after) in [
@@ -326,16 +344,16 @@ fn charon_external_array_copies_and_fills_verify_and_reject_false_bytes() {
                 .any(|owner| verify_rust_function(&invalid, &prepared, owner).is_err())
         );
     }
-    for command in ["profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
     for claim in [
-        "copy_million.contract",
-        "fill_million.contract",
-        "independent.contract",
-        "empty.contract",
+        "fn copy_million(target: &mut [u32; 1000000], source: &[u32; 1000000]) {\n    owns target[0..1000000];\n    views source[0..1000000];\n    ‸ensures target[0] == old(source[0]);",
+        "fn fill_million(target: &mut [u32; 1000000], value: u32) {\n    owns target[0..1000000];\n    ‸ensures target[0] == value;",
+        "ensures result == old(source[0]); ensures source[0] == 99; }",
+        "ensures 0u32 == 0u32; }",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
 }
@@ -345,7 +363,7 @@ fn charon_external_array_copies_and_fills_verify_and_reject_false_bytes() {
 fn charon_external_array_copies_live_refresh() {
     let p = external_project();
     p.refresh().unwrap();
-    C0VerificationSession::new_program_prepared(
+    ProgramVerificationSession::new_program_prepared(
         &fs::read_to_string(p.root.join("borrow.click")).unwrap(),
         p.prepared().unwrap(),
     )
@@ -360,7 +378,7 @@ fn charon_whole_array_copy_live_refresh_checks_full_authority() {
         .replace("arrays.rs", "borrow.rs");
     p.refresh().unwrap();
     let prepared = p.prepared().unwrap();
-    C0VerificationSession::new_program_prepared(&sidecar, &prepared).unwrap();
+    ProgramVerificationSession::new_program_prepared(&sidecar, &prepared).unwrap();
     for (before, after) in [
         ("views source[0..2];", "views source[0..1];"),
         ("owns target[0..2];", "views target[0..2];"),
@@ -368,6 +386,16 @@ fn charon_whole_array_copy_live_refresh_checks_full_authority() {
     ] {
         let invalid = sidecar.replace(before, after);
         assert_ne!(invalid, sidecar);
-        assert!(C0VerificationSession::new_program_prepared(&invalid, &prepared).is_err());
+        assert!(ProgramVerificationSession::new_program_prepared(&invalid, &prepared).is_err());
     }
+}
+
+/// A Rust tuple struct's `s.0` names its field `_0`, not a tuple
+/// projection: the copy fixture's contracts read `words.0[0]` and
+/// `other.0[0]` through a reference and by value.
+#[test]
+fn charon_tuple_struct_field_is_not_a_tuple_projection() {
+    let p = copy_source_after_call_project();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(COPY_SOURCE_AFTER_CALL, &prepared).unwrap();
 }

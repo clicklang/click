@@ -15,10 +15,10 @@ uint8 narrow_return_missing_range(int32 x) {
 verifying "uint8_narrowing_equals_its_source_only_in_range.c";
 
 uint8 narrow_return_missing_range(int32 x) {
-    ensures narrowed_return: result == x by auto();
+    ensures narrowed_return: result == x;
 }
 ```
 
 ```expect
-fail: `ensures result == x` failed for `narrow_return_missing_range.narrowed_return`
+fail: `ensures result == x` failed for `4:5 (narrowed_return in narrow_return_missing_range)`
 ```

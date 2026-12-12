@@ -18,7 +18,7 @@ resource self_link(p: struct node*) {
     owns p->parent_word;
     fact p->parent_word == word;
     fact word == address(p);
-    fact ((struct node*)p->parent_word) == p;
+    fact (p->parent_word as (struct node *)) == p;
 }
 void follow(struct node* p, int32 more) {
     owns held: self_link(p);
@@ -30,16 +30,24 @@ void follow(struct node* p, int32 more) {
         decreases more;
         invariant p == old(p);
         invariant 0 <= more;
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             let { word: saved_word } = unfold(held);
-            have p->parent_word == address(p) by { assumption(); }
+            have p->parent_word == address(p) by { rewrite(p, old(p)); close(); }
+            have 0 < more;
+            let before_decrement = statement(0).statement(0).entry;
             step(); step();
+            have p == old(p);
+            have 0 <= more;
+            have to_integer(more) == to_integer(at(before_decrement, more)) - 1;
+            have to_integer(more) < to_integer(at(before_decrement, more)) by {
+                rewrite(to_integer(more), to_integer(at(before_decrement, more)) - 1);
+                close();
+            }
             let held = fold(self_link(old(p)), { word: saved_word });
-            close_invariants() by simp();
+            close();
         }
     }
-    execute();
 }
 ```
 ```expect

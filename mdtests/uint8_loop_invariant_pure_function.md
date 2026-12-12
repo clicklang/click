@@ -4,6 +4,9 @@ This checks that loop-invariant spec lowering preserves the element type for
 pure Click functions over `uint8[]` array refs. The loop writes only the tail,
 so the first byte remains equal to its entry-state value.
 
+The back-edge proof uses the store footprint to carry the first byte
+across the write, then re-establishes the pure-function invariant.
+
 ```c filename=uint8_loop_invariant_pure_function.c
 uint8 fill_byte_tail(uint8 p[], int32 n) {
     int32 i;
@@ -35,9 +38,41 @@ uint8 fill_byte_tail(uint8 p[], int32 n) {
         decreases n - i;
         invariant i >= 1 and i <= n;
         invariant first_byte(p) == old(first_byte(p));
+        maintain by {
+            let before_store = statement(2).statement(0).entry;
+            reveal(first_byte(p));
+            have p[0] == old(first_byte(p)) by { close(); }
+            have i != 0 by { close(); }
+            apply(click::separation::separate_elements(p, i, 0));
+            step();
+            have at(before_store, separate(loop(0).statement(0).footprint, memory(p[0]))) by {
+                close();
+            }
+            have p[0] == at(before_store, p[0]) by {
+                preserve(memory(p[0]), loop(0).statement(0));
+            }
+            have p[0] == old(first_byte(p)) by {
+                rewrite(p[0], at(before_store, p[0]));
+                close();
+            }
+            step();
+            have first_byte(p) == p[0] by { reveal(first_byte(p)); close(); }
+            have first_byte(p) == old(first_byte(p)) by {
+                rewrite(first_byte(p), p[0]);
+                close();
+            }
+            close();
+        }
+        otherwise {
+            have first_byte(p) == p[0] by { reveal(first_byte(p)); close(); }
+            have p[0] == old(first_byte(p)) by {
+                rewrite(p[0], first_byte(p));
+                close();
+            }
+        }
     }
     step();
-    simp();
+    close();
 }
 ```
 

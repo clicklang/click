@@ -22,30 +22,40 @@ impl bags::Bag<i32> for bags::Counter {
     function count(self) -> u32 { self.count }
     function last(self) -> i32 { self.last }
     fn insert(&mut self, x: i32) {
-    } by { execute(); simp(); }
+    }
     fn size(&self) -> u32 {
-    } by { execute(); simp(); }
+    }
 }
 
 fn bags::fill<B: bags::Bag<i32>>(bag: &mut B, x: i32) -> u32 {
     requires count(bag) < 1000;
     ensures result == old(count(bag)) + 1;
     ensures last(bag) == x;
-} by { execute(); simp(); }
+}
 
 fn bags::fill_dyn(bag: &mut dyn bags::Bag<i32>, x: i32) -> u32 {
     requires count(bag) < 1000;
     ensures result == old(count(bag)) + 1;
     ensures last(bag) == x;
-} by { execute(); simp(); }
+}
 
 fn bags::through_fill(x: i32) -> u32 {
     ensures result == 1;
-} by { execute(); simp(); }
+} by {
+    step_until(statement(1).call(0).argument(0).binding.entry);
+    let { object_resource(): packed } = step(statement(1).call(0).argument(0).binding);
+    have packed.count == 0u32 by close();
+    step_until(function.exit);
+}
 
 fn bags::through_dyn(x: i32) -> i32 {
     ensures result == x;
-} by { execute(); simp(); }
+} by {
+    step_until(statement(1).call(0).argument(0).binding.entry);
+    let { object_resource(): packed } = step(statement(1).call(0).argument(0).binding);
+    have packed.count == 3u32 by close();
+    step_until(function.exit);
+}
 
 // Every holder: what is put is among its items.
 trait bags::Holder<T> {
@@ -60,15 +70,15 @@ impl bags::Holder<i32> for bags::Slot {
         List<i32>::Cons(self.value, List<i32>::Nil)
     }
     fn put(&mut self, x: i32) {
-    } by { execute(); simp(); }
+    }
 }
 
 fn bags::store<H: bags::Holder<i32>>(holder: &mut H, x: i32) {
     ensures list::contains(items(holder), x);
-} by { execute(); simp(); }
+}
 
 // The caller lends a `Slot` as the holder's object, packed with its
 // definition of `items`.
 fn bags::through_store(x: i32) -> i32 {
     ensures result == x;
-} by { execute(); simp(); }
+}

@@ -31,9 +31,9 @@ int32 read_some(int32* p, int32 expected) {
     ensures c.model == old(c.model);
 } by {
     unfold(c);
-    execute();
+    step_until(function.exit);
     fold(c);
-    simp();
+    close();
 }
 
 int32 read_none(int32* p) {
@@ -44,9 +44,9 @@ int32 read_none(int32* p) {
     ensures c.model == old(c.model);
 } by {
     unfold(c);
-    execute();
+    step_until(function.exit);
     fold(c);
-    simp();
+    close();
 }
 ```
 

@@ -25,12 +25,9 @@ verifying "overlapping_memcpy.c";
 
 int f() {
     ensures result == 0 or result == -1;
-} by {
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: a required resource overlaps a live borrowed footprint
+fail: A required resource overlaps a live borrow.
 ```

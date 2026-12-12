@@ -5,14 +5,14 @@ theorem scoped_witness(x: int32) {
     requires exists (k: int32) { k == x };
     ensures exists (z: int32) { z == x } by {
         have exists (a: int32) { a == x } by {
-            obtain (k: int32) { k == x }
-            have k == x by assumption();
-            witness { a: k };
-            assumption();
+            let k = obtain(exists (k: int32) { k == x });
+            have k == x by close();
+            witness(k);
+            close();
         }
-        have k == x by assumption();
-        witness { z: x };
-        normalize();
+        have k == x by close();
+        witness(x);
+        close();
     }
 }
 ```

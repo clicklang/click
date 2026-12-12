@@ -20,19 +20,12 @@ void mark(int32 *v, int32 n, int32 i) {
     requires forall (k: int32) { 0 <= k and k < n implies v[k] == 0 };
     ensures forall (k: int32) { 0 <= k and k < n implies v[k] == 0 };
 } by {
-    have forall (k: int32) { 0 <= k and k < n implies old(v[k]) == 0 } by assumption();
+    have forall (k: int32) { 0 <= k and k < n implies old(v[k]) == 0 } by close();
     step();
-    transport(
-        forall (k: int32) { 0 <= k and k < n implies old(v[k]) == 0 },
-        forall (k: int32) { 0 <= k and k < n implies v[k] == 0 }
-    ) using {
-        forall (k: int32) { 0 <= k and k < n implies old(v[k]) == 0 };
-    };
-    execute();
-    simp();
+    have forall (k: int32) { 0 <= k and k < n implies v[k] == 0 } by { close(); }
 }
 ```
 
 ```expect
-fail: quantified frame: a leaf was not carried
+fail: `close()` failed
 ```

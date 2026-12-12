@@ -14,20 +14,15 @@ verifying "mutex_authority_named_missing_map.c";
 
 void keep(struct holder *holder) {
     owns g: mutex_guard(&holder->mu);
-} by {
-    execute();
-    simp();
 }
 
 void caller(struct holder *holder) {
     owns g: mutex_guard(&holder->mu);
 } by {
-    step(keep, {});
-    execute();
-    simp();
+    step(keep);
 }
 ```
 
 ```expect
-fail: call map omits `keep` binder `g`
+fail: `keep` has an unbound instance binder `g`; bind it in `step(..., { g: instance })`
 ```

@@ -17,7 +17,7 @@ The claim about it goes in a Click sidecar, `zero.click`, next to the C:
 verifying "zero.c";
 
 int32 zero() {
-    ensures result == 0 by auto();
+    ensures result == 0;
 }
 ```
 
@@ -31,14 +31,15 @@ $ click verify zero.click
 The claim is small, but it contains the whole Click shape:
 
 - `verifying "zero.c";` names the C source. The C itself is not changed.
-- `int32 zero()` identifies the C function being specified. Click spells C
+- `int32 zero()` identifies the C function being specified. Click writes C
   types by their width, so C's `int`, `signed int` and `int32_t` are all
   `int32` (see [Supported types](../reference/language/c.md#supported-types)).
-- `ensures result == 0` states the fact to prove.
-- `by auto()` asks Click's default automation to prove it.
+- `ensures result == 0;` states the fact to prove. It has no proof clause, so
+  Click proves it with its default automation.
 
-Click symbolically executes the C function, sees that every path returns `0`,
-and proves the postcondition. `click verify` exits with status 0 when every
+The omitted proof runs the C function symbolically, one path per C branch the
+facts do not decide, sees that every path returns `0`, and closes the
+postcondition on each path. `click verify` exits with status 0 when every
 claim is proved and 1 otherwise.
 
 ## A proof that needs a requirement
@@ -57,7 +58,7 @@ The natural postcondition is:
 verifying "increment.c";
 
 int32 increment(int32 x) {
-    ensures result == x + 1 by auto();
+    ensures result == x + 1;
 }
 ```
 
@@ -65,29 +66,32 @@ Click refuses it:
 
 ```console
 $ click verify increment.click
-proof error:
-  `increment.ensures_0` tactic 0
-  `execute()` produced undefined behavior
-  signed overflow
-  operation
-  `x + 1`
+unsuccessful search:
+  `increment.click:4:5 (in increment)` tactic 0
+  `step()` requires proof excluding signed overflow
   C statement at increment.c:2:5
   `return x + 1;`
+  unproved obligation
+  `(to_integer((x as int32)) + 1) <= 2147483647 and (to_integer((x as int32)) + 1) >= -2147483648`
 
-tactic@4:
-  auto();
-goal: x <= 2147483646
+tactic: step
+  --> increment.click:4:5
+  4 |     ensures result == x + 1;
+    |     ^^^^^^^
+goal: to_integer(x) + 1 <= 2147483647 and to_integer(x) + 1 >= -2147483648
 help: to prove the goal explicitly, step to this statement and prove it there with `have <goal> by { ... }`
-refused by: `auto` (smart: it may miss; if the goal holds, prove it through smaller steps)
-see: click docs auto
+refused by: the implicit closer that proves this statement's requirements (smart: it may miss; if the goal holds, prove it through smaller steps)
+see: click docs tracing
 
 To get a trace:
   click verify --trace-proof increment increment.click
 ```
 
-In C, signed overflow is undefined behavior, and `x + 1` overflows when `x` is
-the largest `int`: the goal `x <= 2147483646` is false there, so no proof can
-close it. Click proves the absence of undefined behavior along with
+The report names each step of the omitted proof's implicit tail `step()`,
+and the closer that proves a statement's requirements is named the implicit
+closer. In C, signed overflow is undefined behavior, and `x + 1` overflows when `x` is
+the largest `int`: the upper bound in the displayed goal is false there,
+so no proof can close it. Click proves the absence of undefined behavior along with
 every claim, so the call is safe only when `x + 1` fits. The contract needs a
 requirement:
 
@@ -96,7 +100,7 @@ verifying "increment.c";
 
 int32 increment(int32 x) {
     requires x < 2147483647;
-    ensures result == x + 1 by auto();
+    ensures result == x + 1;
 }
 ```
 

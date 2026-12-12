@@ -1,10 +1,10 @@
 # The library's borrowed C string takes a character pointer
 
-`cstr_at(p, len)` from `click::cstr` has a `const uint8*` parameter, and a
+`cstr_at(p, len)` from `click::c::string` has a `const uint8*` parameter, and a
 resource argument follows the predicate rule: a `char`, `signed char`, or
 `unsigned char` pointer is passed as `uint8` bytes. A signed character
-pointer is read through its explicit byte view `(uint8*)src`, as
-`cstr::readable(src)` is, so the resource's facts state the string's unsigned
+pointer is read through its explicit byte view `src as (uint8 *)`, as
+`string::readable(src)` is, so the resource's facts state the string's unsigned
 bytes. `measure` lends the borrowed
 string to a callee whose parameter has the same character type, and
 `copy_prefix` opens it and lends a prefix of its bytes to a `memcpy`-style copy
@@ -39,7 +39,7 @@ uint64 copy_prefix(char *dst, const char *src, uint64 n, uint64 k)
 ```
 
 ```click
-import click::cstr;
+import click::c::string;
 
 verifying "cstr_at_borrows_a_char_string_from_the_library.c";
 
@@ -67,25 +67,16 @@ extern char* copy_chars(char* destination, const char* source, uint64 bytes) {
 uint64 measure(const char* src, uint64 n) {
     views cstr_at(src, n);
     ensures result == n;
-} by {
-    execute();
-    simp();
 }
 
 uint64 measure_signed(const signed char* src, uint64 n) {
     views cstr_at(src, n);
     ensures result == n;
-} by {
-    execute();
-    simp();
 }
 
 uint64 measure_unsigned(const unsigned char* src, uint64 n) {
     views cstr_at(src, n);
     ensures result == n;
-} by {
-    execute();
-    simp();
 }
 
 uint64 copy_prefix(char* dst, const char* src, uint64 n, uint64 k) {
@@ -93,11 +84,9 @@ uint64 copy_prefix(char* dst, const char* src, uint64 n, uint64 k) {
     requires k <= n;
     owns dst[0..k];
     ensures result == k;
-    ensures ((uint8*)src)[n] == '\0';
+    ensures (src as (uint8 *))[n] == '\0';
 } by {
-    open(cstr_at(src, n)) {
-        execute();
-        simp();
+    with(cstr_at(src, n)) {
     }
 }
 ```

@@ -10,13 +10,13 @@ rather than repeating it in every contract.
 must already be an available checked fact. That is why the shape needs a
 regression of its own. A pure function's pointer parameter is lowered as an
 array-ref argument — memory, pointer, element type — so that a function may
-index it. The memory in that triple used to be the ambient snapshot, which made
+index it. The memory in that triple used to be the ambient state, which made
 `is_owner(m, c) == 1` proved before a write and the same proposition demanded by
 a `fold` after it two different terms, and every constructor fold refused with
 `fold requires the instance body facts for the proposed fields` while the
 identical proposition sat in the premise list. A function whose body — and the
 body of everything it calls — reads no C memory is a function of its argument
-*values*, so its pointer arguments are now anchored to one canonical snapshot
+*values*, so its pointer arguments are now anchored to one canonical state
 and the two are one term. `is_owner` here is such a function: it compares a
 pointer payload with its pointer parameter and reads nothing.
 
@@ -78,16 +78,16 @@ void clear(struct cell* c) {
     ensures is_owner(u.model, c) == 1;
 } by {
     match t.model {
-        Owned::Free => { contradiction(t.model == Owned::Free); },
+        Owned::Free => { close(); },
         Owned::Held(owner, v) => {
             unfold(t);
             have is_owner(Owned::Held(c, 0), c) == 1 by {
-                unfold(is_owner(Owned::Held(c, 0), c));
-                normalize();
+                reveal(is_owner(Owned::Held(c, 0), c));
+                close();
             }
-            execute();
+            step_until(function.exit);
             let u = fold(cell_at(c), { model: Owned::Held(c, 0) });
-            simp();
+            close();
         },
     }
 }
@@ -98,12 +98,12 @@ int32 peek(struct cell* c) {
     ensures t.model == old(t.model);
 } by {
     match t.model {
-        Owned::Free => { contradiction(t.model == Owned::Free); },
+        Owned::Free => { close(); },
         Owned::Held(owner, v) => {
             unfold(t);
-            execute();
-            let t = fold(cell_at(c), { model: old(t.model) });
-            simp();
+            step_until(function.exit);
+            let t = fold(cell_at(c), { model: Owned::Held(owner, v) });
+            close();
         },
     }
 }

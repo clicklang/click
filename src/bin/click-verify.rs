@@ -1,5 +1,6 @@
 use click::surface::ProgramInputs;
 use std::cell::RefCell;
+#[cfg(test)]
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::env;
@@ -11,35 +12,45 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 use crate::git::{git_commit_id, git_repo_root, git_show};
+#[cfg(test)]
+use click::cli::load_target_inputs;
 use click::cli::{
-    CInput, LoadedTarget, RunLimits, SelectedProject, containing_directory, load_sidecar_inputs,
-    load_target_inputs, looks_like_mdtest, looks_like_source_location, parse_duration,
-    parse_source_location, parse_work_limit, select_sidecars, sidecar_project_root, source_refs,
-    with_run_limits,
+    LoadedTarget, RunLimits, SelectedProject, VerificationInput, containing_directory,
+    load_sidecar_inputs, load_sidecar_inputs_for_verify, load_target_inputs_for_verify,
+    looks_like_mdtest, looks_like_source_location, parse_duration, parse_source_location,
+    parse_work_limit, select_sidecars, sidecar_project_root, source_refs, with_run_limits,
 };
 use click::instrumentation::VerificationPhase;
 use click::languages::c::source as c_source;
 use click::languages::c::target::CTarget;
 use click::surface::source_display_name;
 #[cfg(test)]
-use click::surface::verify_c0_sources;
+use click::surface::verify_c_sources;
 use click::surface::{
-    ClickError, ClickErrorKind, ClickProject, ProofSourceIndex, VerifiedCTheorem,
-    accepted_proof_trace, c0_incremental_selection, project_selected_proof_names, project_summary,
-    selected_c_target, verify_c0_project, verify_project_at, verify_project_functions,
-    verify_project_theorem, verify_project_with_summary, verifying_source_paths, with_proof_trace,
+    ClickError, ClickErrorKind, ClickProject, ProofRefusal, ProofSourceIndex,
+    VerificationDiagnostic, VerificationOutcome, VerifiedProgramTheorem, accepted_proof_trace,
+    c_incremental_selection, project_selected_proof_names, project_summary, selected_c_target,
+    verify_c_project, verify_project_at, verify_project_functions, verify_project_theorem,
+    verify_project_with_summary, verifying_source_paths, with_proof_trace,
 };
 
 const USAGE: &str = "\
-usage: click verify [--work-limit <UNITS>] [--time-limit <DURATION>] <sidecar.click|mdtest.md>[:<line>:<column>]
-       click verify --trace-proof <PROOF|PATH:LINE[:COLUMN]> [--trace-to <LINE[:COLUMN]>] <sidecar.click|mdtest.md>
-       click verify [--work-limit <UNITS>] [--time-limit <DURATION>] <project-directory|examples-directory>
+usage: click verify [--checked-only] [--locked] [--work-limit <UNITS>] [--time-limit <DURATION>] <sidecar.click|mdtest.md>[:<line>:<column>]
+       click verify [--checked-only] [--locked] --trace-proof <PROOF|PATH:LINE[:COLUMN]> [--trace-to <LINE[:COLUMN]>] <sidecar.click|mdtest.md>
+       click verify [--checked-only] [--locked] [--work-limit <UNITS>] [--time-limit <DURATION>] <project-directory|examples-directory>
        click verify --changed-since <REVISION> [--explain] <sidecar.click|directory>
+
+Compiler captures are refreshed when missing or stale. `--locked` uses
+existing captures only and refuses missing or stale inputs.
 
 Verifies proofs owned by the selected sidecar, or, when a one-based
 :LINE:COLUMN suffix is supplied, only the proof unit containing that source
 location. Imported declarations and unselected C function contracts are
 assumptions; their proof bodies are not recursively selected.
+
+`--checked-only` verifies with proof search disabled. Write the execution
+steps and claim proofs explicitly, as in a whole claim emitted by `click expand`.
+The verifier checks contract finalization automatically after the last claim.
 
 An mdtest is verified from its embedded ```c or ```cpp and ```click blocks,
 prepared exactly as the mdtests gate prepares them. Locations are lines of
@@ -58,12 +69,12 @@ wall-clock crash-containment bound for a hung or CPU-starved run; a run it
 stops says so, and that is not a verdict about the proof.
 
 `--trace-proof PROOF` verifies one C function, theorem, or user-defined tactic of the
-sidecar, by name or by a PATH:LINE[:COLUMN] of the sidecar that a claim of
+sidecar (or `program.termination` for program closing), by name or by a PATH:LINE[:COLUMN] of the sidecar that a claim of
 it covers, and shows checked fact and resource changes on the path to
 the failing tactic, or an accepted path when the proof succeeds. `--trace-to`
 selects a written tactic by source line (and column when the line has several
 tactics) within the selected proof.
-Ordinary proof errors suggest this command with the failing proof filled in.
+A verification refusal suggests this command when Click can locate the failing proof.
 
 `--allow-sorry` enables the dev-only `sorry` proof hole: a proof unit whose
 body is exactly `sorry();` is admitted without checking. This is purely a
@@ -78,10 +89,12 @@ type LoadedSidecar = (String, Vec<(String, String)>);
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Arguments {
     target: String,
+    locked: bool,
     limits: RunLimits,
     changed_since: Option<String>,
     explain: bool,
     allow_sorry: bool,
+    checked_only: bool,
     trace_proof: Option<String>,
     trace_to: Option<TraceTo>,
 }
@@ -114,6 +127,14 @@ pub(crate) fn entry_with(arguments: impl IntoIterator<Item = String>) -> Result<
     if arguments.trace_to.is_some() && arguments.trace_proof.is_none() {
         return Err("`--trace-to` requires `--trace-proof`".to_string());
     }
+    if arguments.checked_only {
+        if arguments.allow_sorry || arguments.changed_since.is_some() {
+            return Err("`--checked-only` requires fresh verification without `--allow-sorry` or `--changed-since`".to_string());
+        }
+        if !looks_like_source_location(&arguments.target) {
+            return click::surface::without_proof_search(|| run(arguments));
+        }
+    }
     if arguments.allow_sorry {
         // An admission records what an ordinary run did not check, so it
         // cannot say which proofs a baseline still has to check, and it must
@@ -140,11 +161,18 @@ fn run(arguments: Arguments) -> Result<(), String> {
     }
     if looks_like_source_location(&arguments.target) {
         let (click_path, line, column) = parse_source_location(&arguments.target)?;
-        return verify_location(&click_path, line, column, arguments.limits);
+        return verify_location(
+            &click_path,
+            line,
+            column,
+            arguments.limits,
+            arguments.locked,
+            arguments.checked_only,
+        );
     }
     let path = Path::new(&arguments.target);
     if path.is_dir() {
-        verify_directory(path, arguments.limits)
+        verify_directory(path, arguments.limits, arguments.locked)
     } else {
         let project_root = sidecar_project_root(path)?;
         verify_file(
@@ -153,16 +181,19 @@ fn run(arguments: Arguments) -> Result<(), String> {
             Some(&project_root),
             arguments.trace_proof.as_deref(),
             arguments.trace_to.as_ref(),
+            arguments.locked,
         )
     }
 }
 
 fn parse_arguments(arguments: impl IntoIterator<Item = String>) -> Result<Arguments, String> {
     let mut target = None;
+    let mut locked = false;
     let mut limits = RunLimits::verify();
     let mut changed_since = None;
     let mut explain = false;
     let mut allow_sorry = false;
+    let mut checked_only = false;
     let mut trace_proof = None;
     let mut trace_to = None;
     let mut parse_options = true;
@@ -170,6 +201,8 @@ fn parse_arguments(arguments: impl IntoIterator<Item = String>) -> Result<Argume
     while let Some(argument) = arguments.next() {
         if parse_options && argument == "--" {
             parse_options = false;
+        } else if parse_options && argument == "--locked" {
+            locked = true;
         } else if parse_options && argument == "--time-limit" {
             let value = arguments
                 .next()
@@ -191,6 +224,8 @@ fn parse_arguments(arguments: impl IntoIterator<Item = String>) -> Result<Argume
             );
         } else if parse_options && argument == "--explain" {
             explain = true;
+        } else if parse_options && argument == "--checked-only" {
+            checked_only = true;
         } else if parse_options && argument == "--allow-sorry" {
             allow_sorry = true;
         } else if parse_options && argument == "--trace-proof" {
@@ -236,11 +271,13 @@ fn parse_arguments(arguments: impl IntoIterator<Item = String>) -> Result<Argume
         }
     }
     Ok(Arguments {
+        locked,
         target: target.ok_or_else(|| USAGE.to_string())?,
         limits,
         changed_since,
         explain,
         allow_sorry,
+        checked_only,
         trace_proof,
         trace_to,
     })
@@ -297,16 +334,16 @@ fn resolve_trace_target(
 
 /// Verifies every sidecar under a project or examples directory, reporting
 /// each one as it passes so a long run shows progress.
-fn verify_directory(path: &Path, limits: RunLimits) -> Result<(), String> {
+fn verify_directory(path: &Path, limits: RunLimits, locked: bool) -> Result<(), String> {
     let selection = select_sidecars(path)?;
     let sidecars = selection.sidecars().count();
     let projects = &selection.projects;
     for project in projects {
-        reconcile_project_externs(project, path, limits)?;
+        reconcile_project_externs(project, path, limits, locked)?;
     }
     for project in projects {
         for sidecar in &project.sidecars {
-            verify_file(sidecar, limits, Some(&project.root), None, None)?;
+            verify_file(sidecar, limits, Some(&project.root), None, None, locked)?;
             println!("verified {}", display_path(sidecar, path));
         }
     }
@@ -339,6 +376,7 @@ fn reconcile_project_externs(
     project: &SelectedProject,
     target: &Path,
     limits: RunLimits,
+    locked: bool,
 ) -> Result<(), String> {
     if project.sidecars.len() < 2 {
         return Ok(());
@@ -348,7 +386,7 @@ fn reconcile_project_externs(
         let summary = with_run_limits("click verify", limits, || {
             let (_, project, inputs) = {
                 let _phase = VerificationPhase::new("project loading");
-                load_sidecar_inputs(sidecar, Some(&project.root))?
+                load_sidecar_inputs_for_verify(sidecar, Some(&project.root), locked)?
             };
             sidecar_summary(sidecar, &project, &inputs, 0)
         })?;
@@ -389,7 +427,7 @@ fn verify_changed(
     }
     let selection = select_sidecars(path)?;
     for project in &selection.projects {
-        reconcile_project_externs(project, path, limits)?;
+        reconcile_project_externs(project, path, limits, true)?;
     }
     let mut sidecars = selection
         .projects
@@ -466,8 +504,8 @@ fn verify_changed_sidecar(
         );
     }
     let sources = match &inputs {
-        CInput::Bundle(sources) => sources.clone(),
-        CInput::Prepared(_) | CInput::PreparedProgram(_) => unreachable!(),
+        VerificationInput::Bundle(sources) => sources.clone(),
+        VerificationInput::Prepared(_) | VerificationInput::PreparedProgram(_) => unreachable!(),
     };
     let refs = source_refs(&sources);
     let baseline_attested = has_full_verification_marker(
@@ -499,7 +537,7 @@ fn verify_changed_sidecar(
     {
         let baseline_refs = source_refs(&baseline_sources);
         let selection =
-            c0_incremental_selection(&click_source, &refs, &baseline_click, &baseline_refs)
+            c_incremental_selection(&click_source, &refs, &baseline_click, &baseline_refs)
                 .map_err(click_message)?;
         full_rebuild = selection.full_rebuild;
         reasons = selection.reasons;
@@ -535,7 +573,7 @@ fn verify_changed_sidecar(
             .map_err(|error| located_click_message(error, sidecar, &project, 0))?
     };
     let verified_theorems = if full_rebuild {
-        verify_c0_project(&project, &refs)
+        verify_c_project(&project, &refs)
     } else {
         verify_project_functions(
             &project,
@@ -543,8 +581,18 @@ fn verify_changed_sidecar(
             selected.clone(),
         )
     }
-    .map_err(|error| proof_error_report(&error, sidecar, false, &project, &inputs, 0, None))?;
-    print_external_dependencies(&summary.external_dependencies, &verified_theorems);
+    .map_err(|error| {
+        verification_error_report(
+            error.verification_diagnostic(),
+            sidecar,
+            false,
+            &project,
+            &inputs,
+            0,
+            None,
+        )
+    })?;
+    print_assumptions(&summary, &verified_theorems);
     if full_rebuild
         && project.modules().len() == 1
         && project.c_profile().is_none()
@@ -572,7 +620,36 @@ fn imported_project_rebuild_reason(project: &ClickProject) -> Option<&'static st
 }
 
 fn click_message(error: click::surface::ClickError) -> String {
-    error.concise_report()
+    label_tactic_evidence(
+        error.verification_diagnostic().outcome(),
+        error.goal_is_failed_requirement(),
+        error.concise_report(),
+    )
+}
+
+/// A refused tactic's `goal:` line names the evidence it required, unless
+/// the step printed a different requirement under its own label; then the
+/// line is the enclosing goal and keeps its name.
+fn label_tactic_evidence(
+    outcome: VerificationOutcome,
+    goal_is_requirement: bool,
+    report: String,
+) -> String {
+    if outcome != VerificationOutcome::TacticError || !goal_is_requirement {
+        return report;
+    }
+    let mut result = String::with_capacity(report.len());
+    for line in report.split_inclusive('\n') {
+        let content = line.trim_start_matches(' ');
+        if let Some(evidence) = content.strip_prefix("goal: ") {
+            result.push_str(&line[..line.len() - content.len()]);
+            result.push_str("required evidence: ");
+            result.push_str(evidence);
+        } else {
+            result.push_str(line);
+        }
+    }
+    result
 }
 
 /// Where the declaration a failure is about is written: the one the failure
@@ -593,8 +670,10 @@ fn failure_declaration_position(
     // A proof failure records the declaration it arose in. A declaration
     // check records only which declaration was being visited, which a check
     // made between visits does not update, so what its message names wins.
-    if error.kind() == ClickErrorKind::Proof
-        && let Some(position) = recorded()
+    if matches!(
+        error.kind(),
+        ClickErrorKind::Proof | ClickErrorKind::Unsupported
+    ) && let Some(position) = recorded()
     {
         return Some(position);
     }
@@ -635,7 +714,11 @@ fn located_click_message(
         report.push_str("\n\n");
         report.push_str(&excerpt);
     }
-    report
+    label_tactic_evidence(
+        error.verification_diagnostic().outcome(),
+        error.goal_is_failed_requirement(),
+        report,
+    )
 }
 
 fn shell_word(value: &str) -> String {
@@ -649,20 +732,27 @@ fn shell_word(value: &str) -> String {
     }
 }
 
-fn proof_error_report(
-    error: &ClickError,
+fn verification_error_report(
+    diagnostic: VerificationDiagnostic<'_>,
     sidecar: &Path,
     show_trace: bool,
     project: &ClickProject,
-    inputs: &CInput,
+    inputs: &VerificationInput,
     line_offset: usize,
     trace_target: Option<&click::surface::SourcePosition>,
 ) -> String {
-    let (mut report, mut context) = error.concise_report_parts();
+    let error = diagnostic.error();
+    let outcome = diagnostic.outcome();
+    let (mut report, mut context) = diagnostic.concise_report_parts();
     let source_locations = ProofSourceLocations::new(project, inputs);
-    let failure_position = error
-        .proof_source_site()
-        .and_then(|(claim, path)| source_locations.position(claim, path));
+    let implicit_tactic_error = error.implicit_tactic_step().is_some();
+    let failure_position = if implicit_tactic_error {
+        None
+    } else {
+        error
+            .proof_source_site()
+            .and_then(|(claim, path)| source_locations.position(claim, path))
+    };
     let written_tactic = project
         .entry_source()
         .zip(failure_position.as_ref())
@@ -705,16 +795,20 @@ fn proof_error_report(
     {
         // No tactic of the proof could be shown. A failure that knows its
         // declaration, or at least its claim, shows where that is written.
-        let declaration = error.proof_declaration().or_else(|| {
-            error
-                .proof_claim_label()
-                .and_then(|claim| claim.split_once('.'))
-                .map(|(declaration, _)| declaration)
-        });
-        if matches!(error.kind(), ClickErrorKind::Proof | ClickErrorKind::Type)
-            && let Some(source) = project.entry_source()
+        let declaration = error
+            .proof_declaration()
+            .or_else(|| error.proof_claim().map(click::surface::ClaimId::owner));
+        if matches!(
+            error.kind(),
+            ClickErrorKind::Proof | ClickErrorKind::Type | ClickErrorKind::Unsupported
+        ) && let Some(source) = project.entry_source()
             && let Some(position) = declaration
-                .filter(|_| error.kind() == ClickErrorKind::Proof)
+                .filter(|_| {
+                    matches!(
+                        error.kind(),
+                        ClickErrorKind::Proof | ClickErrorKind::Unsupported
+                    )
+                })
                 .and_then(|declaration| {
                     click::surface::click_declaration_source_position(source, declaration)
                 })
@@ -730,12 +824,10 @@ fn proof_error_report(
             context.push(excerpt);
         }
     }
-    if error.kind() == ClickErrorKind::Proof {
-        let ended_open = report.contains("goal still open") || report.contains("unclosed goal:");
+    if error.kind() == ClickErrorKind::Proof && !implicit_tactic_error {
         context.extend(refusal_class_lines(
-            &context,
             written_tactic.as_deref(),
-            ended_open,
+            error.proof_refusal(),
         ));
     }
     if !context.is_empty() {
@@ -807,15 +899,20 @@ fn proof_error_report(
                 "\n\nproof trace unavailable: no checked path was retained for this failure",
             );
         }
-        return report;
+        return label_tactic_evidence(outcome, error.goal_is_failed_requirement(), report);
     }
     // The hint is printed only for a command that `--trace-proof` accepts:
     // both resolve the name through `trace_unit`.
-    if error.kind() == ClickErrorKind::Proof
-        && let Some((declaration, _)) = error
-            .proof_claim_label()
-            .and_then(|claim| claim.split_once('.'))
-        && let Ok(unit) = trace_unit(declaration, project, inputs)
+    if matches!(
+        error.kind(),
+        ClickErrorKind::Proof | ClickErrorKind::Unsupported | ClickErrorKind::Internal
+    ) && let Some(declaration) = error.proof_claim().map(|claim| {
+        if claim.is_program_termination() {
+            claim.as_str()
+        } else {
+            claim.owner()
+        }
+    }) && let Ok(unit) = trace_unit(declaration, project, inputs)
     {
         report.push_str(&format!(
             "\n\nTo get a trace:\n  click verify --trace-proof {} {}",
@@ -823,34 +920,31 @@ fn proof_error_report(
             shell_word(&sidecar.display().to_string())
         ));
     }
-    click::surface::bound_diagnostic_message(report)
+    click::surface::bound_diagnostic_message(label_tactic_evidence(
+        outcome,
+        error.goal_is_failed_requirement(),
+        report,
+    ))
 }
 
 /// What refused a proof step, by class, and the `click docs` entry that
 /// documents it. A C statement's open requirement is proved by the implicit
-/// `auto` when no smart tactic reached the statement, so its refusal is a
-/// smart miss even under a written `step()`. A proof that ran out of steps
-/// with its goal open was refused by nothing: its last tactic succeeded.
-fn refusal_class_lines(context: &[String], written: Option<&str>, ended_open: bool) -> Vec<String> {
-    if ended_open {
+/// `close()` when no smart tactic reached the statement, so its refusal is a
+/// smart miss even under a written `step()`. An incomplete proof reports the
+/// open requirement so the proof author can finish the script.
+fn refusal_class_lines(written: Option<&str>, refusal: Option<ProofRefusal>) -> Vec<String> {
+    if refusal == Some(ProofRefusal::IncompleteProof) {
         return vec![
-            "refused by: nothing (the proof ended with this goal open; add the steps that prove it)"
-                .to_owned(),
+            "help: establish the reported requirement before the proof closes".to_owned(),
             "see: click docs tracing".to_owned(),
         ];
     }
     let written = written.and_then(click::docs::written_tactic_class);
-    if context
-        .iter()
-        .any(|line| line.starts_with("help: to prove the goal explicitly"))
-        && !written
-            .as_ref()
-            .is_some_and(|(_, class)| *class == click::docs::TacticClass::Smart)
-    {
+    if refusal == Some(ProofRefusal::ImplicitStatementSearch) {
         let smart = click::docs::TacticClass::Smart;
         return vec![
             format!(
-                "refused by: the implicit `auto` that proves this statement's requirements ({}: {})",
+                "refused by: the implicit closer that proves this statement's requirements ({}: {})",
                 smart.label(),
                 smart.refusal_meaning()
             ),
@@ -860,12 +954,18 @@ fn refusal_class_lines(context: &[String], written: Option<&str>, ended_open: bo
     let Some((name, class)) = written else {
         return Vec::new();
     };
+    use click::docs::TacticClass::{Simple, Smart};
+    let meaning = match (refusal, class) {
+        (Some(ProofRefusal::Tactic), Simple) | (Some(ProofRefusal::UnsuccessfulSearch), Smart) => {
+            Some(class.refusal_meaning())
+        }
+        _ => None,
+    };
     let mut lines = Vec::new();
-    if class != click::docs::TacticClass::Control {
+    if let Some(meaning) = meaning {
         lines.push(format!(
-            "refused by: `{name}` ({}: {})",
-            class.label(),
-            class.refusal_meaning()
+            "refused by: `{name}` ({}: {meaning})",
+            class.label()
         ));
     }
     lines.push(format!("see: click docs {name}"));
@@ -877,12 +977,14 @@ enum TraceUnit {
     Function(String),
     Theorem(String),
     Tactic(String),
+    ProgramTermination,
 }
 
 impl TraceUnit {
     fn name(&self) -> &str {
         match self {
             Self::Function(name) | Self::Theorem(name) | Self::Tactic(name) => name,
+            Self::ProgramTermination => "program.termination",
         }
     }
 }
@@ -894,7 +996,7 @@ impl TraceUnit {
 fn trace_unit(
     requested: &str,
     project: &ClickProject,
-    inputs: &CInput,
+    inputs: &VerificationInput,
 ) -> Result<TraceUnit, String> {
     let names =
         project_selected_proof_names(project, &inputs.program_inputs()).map_err(click_message)?;
@@ -903,6 +1005,9 @@ fn trace_unit(
 
 /// Selects `requested` among the sidecar's selected proof names.
 fn select_trace_unit(requested: &str, names: &[String]) -> Result<TraceUnit, String> {
+    if requested == "program.termination" {
+        return Ok(TraceUnit::ProgramTermination);
+    }
     // A Rust item or a C++ declaration is named by its path, `quad::walk` or
     // `Square::area`, or by the name the importer gives it.
     let selects = |kind: &str, name: &str| {
@@ -978,7 +1083,7 @@ fn format_source_tactic_at_position(
 /// should parse and resolve the project again.
 struct ProofSourceLocations<'a> {
     project: &'a ClickProject,
-    inputs: &'a CInput,
+    inputs: &'a VerificationInput,
     outer: RefCell<HashMap<String, Option<Vec<click::surface::SourcePosition>>>>,
     index: RefCell<Option<Option<ProofSourceIndex>>>,
 }
@@ -1007,7 +1112,7 @@ impl<'a> ProofSourceLocations<'a> {
         self.index.borrow().as_ref()?.as_ref().map(query)
     }
 
-    fn new(project: &'a ClickProject, inputs: &'a CInput) -> Self {
+    fn new(project: &'a ClickProject, inputs: &'a VerificationInput) -> Self {
         Self {
             project,
             inputs,
@@ -1032,12 +1137,16 @@ impl<'a> ProofSourceLocations<'a> {
             .as_ref()?
             .get(source_index)?
             .clone();
-        if path.len() == 1 {
-            Some(outer)
-        } else {
-            self.with_index(|index| index.nested_position(&outer, &path[1..]).ok())
-                .flatten()
-        }
+        // A nested tactic that is not written (the omitted body of
+        // `have P;`) has no source; its failure is located at the nearest
+        // enclosing tactic that is.
+        (2..=path.len())
+            .rev()
+            .find_map(|end| {
+                self.with_index(|index| index.nested_position(&outer, &path[1..end]).ok())
+                    .flatten()
+            })
+            .or(Some(outer))
     }
 }
 
@@ -1241,7 +1350,7 @@ fn valid_marker(
         )
 }
 
-/// Compare the commit's complete input bundle with the snapshot that was
+/// Compare the commit's complete input bundle with the state that was
 /// actually verified, including transitively included headers.
 fn baseline_matches_verified(
     baseline: &LoadedSidecar,
@@ -1280,7 +1389,7 @@ fn has_full_verification_marker(
 }
 
 /// Attest only commits whose complete input bundle equals the verified
-/// snapshot. Re-reading the working tree here could certify a different
+/// state. Re-reading the working tree here could certify a different
 /// program if a file changed after verification.
 fn record_full_verification(
     sidecar: &Path,
@@ -1404,6 +1513,7 @@ fn verify_file(
     project_root: Option<&Path>,
     trace_proof: Option<&str>,
     trace_to: Option<&TraceTo>,
+    locked: bool,
 ) -> Result<(), String> {
     // A previous failed sidecar may have left admissions behind; each file
     // reports only its own.
@@ -1412,7 +1522,7 @@ fn verify_file(
     // external-dependency summary to counting its selected proofs, runs
     // inside the run's work budget and crash-containment bound.
     with_run_limits("click verify", limits, || {
-        verify_file_within_limits(click_path, project_root, trace_proof, trace_to)
+        verify_file_within_limits(click_path, project_root, trace_proof, trace_to, locked)
     })
 }
 
@@ -1421,9 +1531,9 @@ fn verify_file(
 fn sidecar_summary(
     click_path: &Path,
     project: &ClickProject,
-    inputs: &CInput,
+    inputs: &VerificationInput,
     line_offset: usize,
-) -> Result<click::surface::CProjectSummary, String> {
+) -> Result<click::surface::ProjectVerificationSummary, String> {
     let _phase = VerificationPhase::new("external dependency summary");
     project_summary(project, &inputs.program_inputs())
         .map_err(|error| located_click_message(error, click_path, project, line_offset))
@@ -1434,10 +1544,11 @@ fn verify_file_within_limits(
     project_root: Option<&Path>,
     trace_proof: Option<&str>,
     trace_to: Option<&TraceTo>,
+    locked: bool,
 ) -> Result<(), String> {
     let target = {
         let _phase = VerificationPhase::new("project loading");
-        load_target_inputs(click_path, project_root)?
+        load_target_inputs_for_verify(click_path, project_root, locked)?
     };
     let line_offset = target.line_offset();
     let LoadedTarget {
@@ -1509,10 +1620,14 @@ fn verify_file_within_limits(
             TraceUnit::Theorem(theorem) => {
                 verify_project_theorem(&project, &inputs.program_inputs(), theorem)
             }
+            TraceUnit::ProgramTermination => {
+                verify_project_with_summary(&project, &inputs.program_inputs())
+                    .and_then(|(_, verified)| verified)
+            }
         };
         let report = |error: ClickError| {
-            proof_error_report(
-                &error,
+            verification_error_report(
+                error.verification_diagnostic(),
                 click_path,
                 trace_proof.is_some(),
                 &project,
@@ -1601,7 +1716,7 @@ fn verify_file_within_limits(
         })?;
         println!("{trace}\n");
     }
-    print_external_dependencies(&summary.external_dependencies, &verified);
+    print_assumptions(&summary, &verified);
     // The count comes from the summary's resolution of the sources, so
     // reporting it does not parse every source again after verification.
     let selected = if trace_proof.is_some() {
@@ -1612,7 +1727,7 @@ fn verify_file_within_limits(
     println!("{selected} selected proof{} verified", plural(selected));
     let admissions = click::surface::take_sorry_admissions();
     if admissions.is_empty() {
-        if let CInput::Bundle(sources) = &inputs
+        if let VerificationInput::Bundle(sources) = &inputs
             && trace_proof.is_none()
             && mdtest.is_none()
             && project.modules().len() == 1
@@ -1644,10 +1759,12 @@ fn verify_location(
     line: usize,
     column: usize,
     limits: RunLimits,
+    locked: bool,
+    checked_only: bool,
 ) -> Result<(), String> {
     // As in `verify_file`, loading is inside the run's limits.
     with_run_limits("click verify", limits, || {
-        verify_location_within_limits(click_path, line, column)
+        verify_location_within_limits(click_path, line, column, locked, checked_only)
     })
 }
 
@@ -1655,13 +1772,16 @@ fn verify_location_within_limits(
     click_path: &Path,
     line: usize,
     column: usize,
+    locked: bool,
+    checked_only: bool,
 ) -> Result<(), String> {
     let project_root = sidecar_project_root(click_path)?;
     let target = {
         let _phase = VerificationPhase::new("project loading");
-        load_target_inputs(click_path, Some(&project_root))?
+        load_target_inputs_for_verify(click_path, Some(&project_root), locked)?
     };
     let line_offset = target.line_offset();
+    let written = format!("{}:{line}:{column}", click_path.display());
     // An mdtest location names a line of the markdown file; the verifier
     // selects by lines of the extracted Click block.
     let line = match &target.mdtest {
@@ -1671,18 +1791,25 @@ fn verify_location_within_limits(
         None => line,
     };
     let LoadedTarget {
-        project, inputs, ..
+        click_source,
+        project,
+        inputs,
+        ..
     } = target;
     let summary = {
         let _phase = VerificationPhase::new("external dependency summary");
         project_summary(&project, &inputs.program_inputs())
             .map_err(|error| located_click_message(error, click_path, &project, line_offset))?
     };
-    let verified = {
+    let verify = || {
         let result = verify_project_at(&project, &inputs.program_inputs(), line, column);
         result.map_err(|error| {
-            proof_error_report(
-                &error,
+            // A location that selects no proof is the command's mistake.
+            if error.is_location_selection() {
+                return format!("`{written}`: {}", error.message());
+            }
+            verification_error_report(
+                error.verification_diagnostic(),
                 click_path,
                 false,
                 &project,
@@ -1691,36 +1818,81 @@ fn verify_location_within_limits(
                 None,
             )
         })
-    }?;
-    print_external_dependencies(&summary.external_dependencies, &verified);
+    };
+    let verified = if checked_only {
+        let selected = click::surface::claim_at(
+            Some(&project),
+            &click_source,
+            &inputs.program_inputs(),
+            line,
+            Some(column),
+            click::surface::ClaimLocationScope::ProofUnit,
+        )
+        .map_err(|error| error.reason)?;
+        click::surface::without_proof_search_for_claim(selected.label.as_str(), verify)?
+    } else {
+        verify()?
+    };
+    print_assumptions(&summary, &verified);
     println!("1 selected proof verified");
     Ok(())
 }
 
-fn print_external_dependencies(
-    dependencies: &BTreeMap<String, Vec<String>>,
-    verified: &[VerifiedCTheorem],
+/// Reports the loaded theorem exports, the thread runtime, and the library
+/// interfaces and `extern` contracts each verified function uses.
+fn print_assumptions(
+    summary: &click::surface::ProjectVerificationSummary,
+    verified: &[VerifiedProgramTheorem],
 ) {
     if let Some(selection) = verified
         .first()
         .and_then(|theorem| theorem.selection.as_ref())
     {
         for assumption in &selection.runtime_assumptions {
-            println!("runtime assumption: {assumption}");
+            println!("assumptions: every function -> runtime: {assumption}");
         }
+    }
+    if !summary.interface_theorem_assumptions.is_empty() {
+        let names = summary
+            .interface_theorem_assumptions
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        println!(
+            "assumptions: loaded interface theorems -> {}",
+            names.join(", ")
+        );
     }
     let verified_functions = verified
         .iter()
         .map(|theorem| theorem.function_block.signature().name())
         .collect::<std::collections::BTreeSet<_>>();
-    for (function, external) in dependencies {
+    for (function, assumed) in &summary.assumptions {
         if verified_functions.contains(function.as_str()) {
-            println!(
-                "external assumptions: {function} -> {}",
-                external.join(", ")
-            );
+            // An imported name reads as its source language spells it.
+            let line = format!("assumptions: {function} -> {}", render_assumptions(assumed));
+            println!("{}", click::surface::display_source_names(&line));
         }
     }
+}
+
+/// `C library: strlen; allocator: free, malloc`: the names of each family,
+/// in the order the summary sorted them.
+fn render_assumptions(assumed: &[click::surface::ModelAssumption]) -> String {
+    let mut groups = Vec::<(click::surface::ModelFamily, Vec<String>)>::new();
+    for assumption in assumed {
+        match groups.last_mut() {
+            Some((family, names)) if *family == assumption.family => {
+                names.push(assumption.display());
+            }
+            _ => groups.push((assumption.family, vec![assumption.display()])),
+        }
+    }
+    groups
+        .iter()
+        .map(|(family, names)| format!("{}: {}", family.label(), names.join(", ")))
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 #[cfg(test)]
@@ -1737,17 +1909,39 @@ mod tests {
     use std::time::Duration;
 
     #[test]
+    fn program_termination_trace_selects_the_ordinary_root() {
+        let (root, path) = temporary_project(
+            "termination-trace",
+            "int32 leaf(void) { return 7; }",
+            "verifying \"program.c\"; int32 leaf() { ensures result == 7; }",
+        );
+        entry_with([
+            "--trace-proof".to_string(),
+            "program.termination".to_string(),
+            path.display().to_string(),
+        ])
+        .expect("program termination retains its checked path for CLI tracing");
+        fs::write(&path, "verifying \"program.c\"; int32 leaf() { ensures result == 7; } termination by { check_termination_component(\"leaf\", normal); close(); }").unwrap();
+        let error = entry_with([path.display().to_string()]).unwrap_err();
+        assert!(
+            error.contains("--trace-proof program.termination"),
+            "{error}"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn ordinary_cli_diagnostics_bound_late_source_and_trace_hint() {
         let name = format!(
             "oversized_{}",
             "n".repeat(click::surface::DEFAULT_DIAGNOSTIC_BYTE_LIMIT)
         );
         let source =
-            format!("theorem {name}(x: Integer) {{ ensures x == 0 by {{ assumption(); }} }}");
+            format!("theorem {name}(x: Integer) {{ ensures x == 0 by {{ rewrite(x, 0); }} }}");
         let (_root, path) = temporary_project("ordinary-byte-limit", "void f() {}", &source);
         let report = entry_with([path.display().to_string()]).expect_err("false theorem");
         assert!(report.len() <= click::surface::DEFAULT_DIAGNOSTIC_BYTE_LIMIT);
-        assert!(report.starts_with("proof error:"));
+        assert!(report.starts_with("tactic error:"));
         assert!(report.contains("diagnostic truncated"));
     }
 
@@ -1768,8 +1962,8 @@ mod tests {
     #[test]
     fn loop_entry_refusal_bounds_unexecuted_preservation_source() {
         let source = format!(
-            "verifying \"program.c\";\nvoid loop_wall() {{ ensures 0 == 0; }} by {{\nexecute_until(loop(0));\nloop {{ invariant i == 1; preserve by {{\n{}step();\n}} }}\nexecute();\n}}",
-            "have 0 == 0 by { normalize(); }\n".repeat(300)
+            "verifying \"program.c\";\nvoid loop_wall() {{ ensures 0 == 0; }} by {{\nstep_until(loop(0).entry);\nloop {{ invariant i == 1; maintain by {{\n{}step();\n}} }}\nstep_until(function.exit);\n}}",
+            "have 0 == 0 by { close(); }\n".repeat(300)
         );
         let (root, path) = temporary_project(
             "loop-entry-excerpt",
@@ -1786,8 +1980,25 @@ mod tests {
         assert!(report.lines().count() <= 40, "{report}");
     }
 
+    /// `have P;` has no written proof, so its search's site, the `have`'s
+    /// body, is not in the source; the miss is located at the `have`, not
+    /// at the function.
+    #[test]
+    fn an_omitted_have_proof_miss_is_located_at_the_have() {
+        let (root, path) = temporary_project(
+            "omitted-have-location",
+            "int helper(void) { return 1; }\nint f(void) { int x; x = helper(); return x; }",
+            "verifying \"program.c\";\nint32 helper() { ensures result == 1; }\nint32 f() { ensures result == 1; } by {\n    step();\n    step_until(statement(2).entry);\n    have x == 2;\n}",
+        );
+        let report = entry_with([path.display().to_string()]).expect_err("x is 1, not 2");
+        fs::remove_dir_all(root).unwrap();
+        assert!(report.contains("could not establish `x == 2`"), "{report}");
+        assert!(report.contains("tactic@6:\n  have x == 2;"), "{report}");
+        assert!(!report.contains("int32 f() { ensures"), "{report}");
+    }
+
     fn assert_source_diagnostic(report: &str) {
-        for internal in ["snapshot#", "snapshot<", "load A=", "pointer(pointer "] {
+        for internal in ["state#", "state<", "load A=", "pointer(pointer "] {
             assert!(!report.contains(internal), "{report}");
         }
         assert!(
@@ -1801,24 +2012,21 @@ mod tests {
 
     #[test]
     #[ignore = "nightly: 0.5s in the parallel gate"]
-    fn refused_transport_names_the_cell_and_prints_checked_effects() {
+    fn refused_preserve_names_the_cell_and_missing_separation() {
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("mdtests/loop_binder_instance_footprint_includes_its_memory.md");
         let report =
             entry_with([fixture.display().to_string()]).expect_err("the loop may write the cell");
-        assert!(report.contains("written range(s) between"), "{report}");
-        assert!(report.contains("<state A> is "), "{report}");
-        assert!(report.contains("store to occupied[start]"), "{report}");
-        assert!(report.contains("i >= end"), "{report}");
-        assert!(report.contains("at(pre, occupied[start])"), "{report}");
-        assert!(!report.contains("lowered target"), "{report}");
-        assert_eq!(
-            report
-                .matches("some effect facts have no exact Click spelling")
-                .count(),
-            0,
+        assert!(
+            report.contains("preserve separation is not exactly available"),
             "{report}"
         );
+        assert!(
+            report.contains("preserve(memory(occupied[start]), loop(0));"),
+            "{report}"
+        );
+        assert!(report.contains("required evidence: at(loop(0).head, occupied[start]) == at(statement(1).exit, occupied[start])"), "{report}");
+        assert!(report.contains("i >= end"), "{report}");
     }
 
     #[test]
@@ -1833,7 +2041,7 @@ mod tests {
             verifying "program.c";
             theorem negative(n: int32) {
                 requires n < 0;
-                ensures n < 1 by { simp(); }
+                ensures n < 1 by { close(); }
             }
             extern int32 child(int32 x) {
                 requires 0 <= x;
@@ -1843,12 +2051,12 @@ mod tests {
                 requires 0 <= x;
                 ensures 0 <= result;
             } by {
-                let { result: r } = step(child, {});
+                let { result: r } = step(child);
                 have r < 1 by {
-                    apply(negative(r)) using { 0 <= r; }
+                    apply(negative(r));
                 }
                 step();
-                simp();
+                close();
             }
         "#,
         );
@@ -1864,7 +2072,7 @@ mod tests {
     }
 
     #[test]
-    fn refused_match_arm_contradiction_reports_its_own_tactic() {
+    fn refused_match_arm_false_proof_reports_its_own_tactic() {
         for name in [
             "arm_contradiction_reports_its_source",
             "nested_arm_contradiction_reports_its_source",
@@ -1873,14 +2081,11 @@ mod tests {
         ] {
             let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("mdtests/{name}.md"));
             let source = fs::read_to_string(&fixture).unwrap();
-            let (line, tactic) = source
+            let line = source
                 .lines()
                 .enumerate()
-                .find(|(_, line)| {
-                    line.trim()
-                        .starts_with("contradiction(x.model == Cell::Present(")
-                })
-                .map(|(line, tactic)| (line + 1, tactic.trim()))
+                .find(|(_, line)| line.trim().starts_with("have false by close();"))
+                .map(|(line, _)| line + 1)
                 .unwrap();
             let report = entry_with([fixture.display().to_string()])
                 .expect_err("the constructor is not refuted");
@@ -1888,21 +2093,14 @@ mod tests {
                 report.contains(&format!("tactic@{line}:")),
                 "{name}: {report}"
             );
-            assert!(report.contains(tactic), "{name}: {report}");
-            assert!(
-                report.contains("requires an exact fact and its negation"),
-                "{name}: {report}"
-            );
-            assert!(
-                report.contains("in match arm `Cell::Present`"),
-                "{name}: {report}"
-            );
+            assert!(report.contains("close();"), "{name}: {report}");
+            assert!(report.contains("goal: false"), "{name}: {report}");
         }
     }
 
     #[test]
     fn user_defined_tactic_trace_selects_its_own_checked_path() {
-        let source = "verifying \"program.c\";\ntactic keep(x: int32) {\n    requires x == 3;\n    ensures x == 3;\n} by {\n    have x == 3 by { assumption(); }\n}\ntactic broken(x: int32) { ensures x == 4; } by { have x == 4 by { assumption(); } }\n";
+        let source = "verifying \"program.c\";\ntactic keep(x: int32) {\n    requires x == 3;\n    ensures x == 3;\n} by {\n    have x == 3 by { close(); }\n}\ntactic broken(x: int32) { ensures x == 4; } by { have x == 4 by { close(); } }\n";
         let (root, path) = temporary_project("tactic-trace", "void unused() {}", source);
         let loaded = load_target_inputs(&path, None).unwrap();
         assert!(matches!(
@@ -1934,7 +2132,7 @@ mod tests {
         let ordinary = entry_with([path.display().to_string()]).unwrap_err();
         assert!(ordinary.contains("--trace-proof broken"), "{ordinary}");
         fs::write(root.join("library.click"),
-            "tactic imported(x: int32) { requires x == 3; ensures x == 3; } by { have x == 3 by { assumption(); } }")
+            "tactic imported(x: int32) { requires x == 3; ensures x == 3; } by { have x == 3 by { close(); } }")
             .unwrap();
         fs::write(&path, format!("import \"library.click\";\n{source}")).unwrap();
         let imported = entry_with([
@@ -1955,13 +2153,13 @@ resource choice() { field model: Choice; }
 tactic choose() { owns x: choice(); ensures 0 == 0; } by {
     match x.model {
         Choice::First => {
-            have 0 == 0 by { normalize(); }
+            have 0 == 0 by { close(); }
         },
         Choice::Second => {
-            have 0 == 0 by { normalize(); }
+            have 0 == 0 by { close(); }
         },
         Choice::Third => {
-            have 0 == 0 by { normalize(); }
+            have 0 == 0 by { close(); }
         },
     }
 }
@@ -2010,25 +2208,25 @@ tactic choose() { owns x: choice(); ensures 0 == 0; } by {
     #[test]
     fn declined_theorem_application_preserves_checked_trace() {
         let source = r#"verifying "program.c";
-theorem positive(x: int32) { requires x > 0; ensures x > 0 by { assumption(); } }
+theorem positive(x: int32) { requires x > 0; ensures x > 0 by { close(); } }
 void walk(int32 n) { requires n >= 0; ensures 0 == 0; } by {
     step(); step();
     loop {
         decreases n - i;
         invariant 0 <= i and i <= n;
-        initialize by simp();
-        preserve by {
-            have i >= 0 by { assumption(); }
+        initialize by close();
+        maintain by {
+            have i >= 0 by { close(); }
             apply(positive(0));
-            step(); close_invariants();
+            step();
         }
     }
-    step(); normalize();
+    step(); close();
 }
 void plain(int32 n) { requires n >= 0; ensures 0 == 0; } by {
-    have n >= 0 by { assumption(); }
+    have n >= 0 by { close(); }
     apply(positive(0));
-    execute(); normalize();
+    step_until(function.exit); close();
 }
 "#;
         let (root, path) = temporary_project(
@@ -2044,7 +2242,8 @@ void plain(int32 n) { requires n >= 0; ensures 0 == 0; } by {
             ])
             .expect_err("the false theorem premise remains rejected");
             assert!(
-                report.contains("required exact fact for theorem `positive`"),
+                report.contains("theorem `positive` has an unproved obligation")
+                    && report.contains("`0 > 0`"),
                 "{report}"
             );
             let (_, trace) = report
@@ -2073,11 +2272,11 @@ void walk(int32 n) { requires n == 12; ensures 0 == 0; } by {
             source.push_str(&format!("        invariant i >= -{bound};\n"));
         }
         source.push_str(
-            r#"        initialize by simp();
-        preserve by { step(); close_invariants(); }
+            r#"        initialize by close();
+        maintain by { step(); }
     }
-    have 0 == 1 by { normalize(); }
-    execute(); simp();
+    have 0 == 1 by { close(); }
+    step_until(function.exit); close();
 }
 "#,
         );
@@ -2104,6 +2303,139 @@ void walk(int32 n) { requires n == 12; ensures 0 == 0; } by {
                 );
             }
         }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    const HEAP_READ_C: &str = "int read_first(int m) {
+    int *q = malloc(m * sizeof(int));
+    if (q == 0) { return 0; }
+    q[0] = 7;
+    q[m - 1] = 1;
+    int r = q[0];
+    free(q);
+    return r;
+}
+";
+
+    /// A proof `if` in an execution proof is a tactic of its own: the split
+    /// is recorded at the `if`, so `--trace-to` a line inside either arm of
+    /// an accepted proof selects that arm's checked steps. It used to be
+    /// recorded at the previous tactic, and no line in an arm was found.
+    #[test]
+    fn trace_to_selects_a_line_inside_a_proof_if_arm() {
+        let (root, path) = temporary_project(
+            "proof-if-arm-trace",
+            HEAP_READ_C,
+            r#"verifying "program.c";
+
+int32 read_first(int32 m) {
+    requires 2 <= m;
+    requires m <= 1000;
+    ensures result == 0 or result == 7 by {
+        step(); step();
+        if q == 0 {
+            step_until(function.exit);
+        } else {
+            step_until(statement(3).entry);
+            have q[0] == 7 by close();
+            have (m - 1) != 0 by deduce(2 <= m, m <= 1000);
+            apply(click::separation::separate_elements(q, m - 1, 0));
+            mark before_store;
+            step();
+            have separate(statement(3).footprint, memory(q[0])) by {
+                deduce(separate(memory(q[m - 1]), memory(q[0])));
+            }
+            have q[0] == at(before_store, q[0]) by {
+                preserve(memory(q[0]), statement(3));
+            }
+            have q[0] == 7 by {
+                rewrite(q[0], at(before_store, q[0]));
+                close();
+            }
+            step_until(function.exit);
+        }
+    }
+}
+"#,
+        );
+        for (line, arm) in [
+            (9, "then"),
+            (11, "else"),
+            (12, "else"),
+            (13, "else"),
+            (14, "else"),
+        ] {
+            let arguments = [
+                "--trace-proof",
+                "read_first",
+                "--trace-to",
+                &line.to_string(),
+                &path.display().to_string(),
+            ]
+            .map(str::to_string);
+            entry_with(arguments).unwrap_or_else(|error| {
+                panic!("tactic@{line} in the {arm} arm has a checked step: {error}")
+            });
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The trace shows which index comparison would keep a cached cell
+    /// beside a store.
+    #[test]
+    fn trace_shows_a_dropped_cell_beside_a_store() {
+        let (root, path) = temporary_project(
+            "store-forget-trace",
+            HEAP_READ_C,
+            r#"verifying "program.c";
+
+int32 read_first(int32 m) {
+    requires 1 <= m;
+    requires m <= 1000;
+    ensures result == 0 or result == 7 or result == 1 by {
+        step(); step();
+        if q == 0 {
+            step_until(function.exit);
+        } else {
+            step_until(statement(4).entry);
+            step();
+            if 0 == to_integer(m - 1) {
+                step();
+                step_until(function.exit);
+            } else {
+                step();
+                step_until(function.exit);
+            }
+        }
+    }
+}
+"#,
+        );
+        let arguments = [
+            "--trace-proof",
+            "read_first",
+            "--trace-to",
+            "17",
+            &path.display().to_string(),
+        ]
+        .map(str::to_string);
+        let report = entry_with(arguments).expect_err("the cell `q[0]` was dropped");
+        let (_, trace) = report
+            .split_once("proof trace (checked tactics and branch facts):")
+            .unwrap_or_else(|| panic!("missing proof trace: {report}"));
+        let (store, _) = trace
+            .split_once("steps through: r = q[0]")
+            .unwrap_or_else(|| panic!("the read is traced: {trace}"));
+        let (_, store) = store
+            .split_once("steps through: q[(m - 1)] = 1\n")
+            .unwrap_or_else(|| panic!("the store is traced: {trace}"));
+        assert!(
+            store.trim_start().starts_with(
+                "forgets cached `q[0]` beside the store to `q[(m - 1)]`: the store keeps it only on the stated fact "
+            ),
+            "{trace}"
+        );
+        assert!(store.contains("(m-1)"), "{store}");
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -2176,7 +2508,7 @@ void walk(int32 n) { requires n == 12; ensures 0 == 0; } by {
         loaded.project = loaded
             .project
             .with_entry_source(loaded.click_source.clone());
-        let CInput::Bundle(sources) = &loaded.inputs else {
+        let VerificationInput::Bundle(sources) = &loaded.inputs else {
             panic!("expected C fixture")
         };
         let index = ProofSourceIndex::for_project(
@@ -2200,8 +2532,8 @@ void walk(int32 n) { requires n == 12; ensures 0 == 0; } by {
                 ["scan".to_owned()],
             )
             .expect_err("both preservation arms remain unfinished");
-            proof_error_report(
-                &error,
+            verification_error_report(
+                error.verification_diagnostic(),
                 &fixture,
                 true,
                 &loaded.project,
@@ -2225,7 +2557,7 @@ void walk(int32 n) { requires n == 12; ensures 0 == 0; } by {
         let target = |index: &ProofSourceIndex, line, column| {
             resolve_trace_target(index, 8, &TraceTo { line, column })
         };
-        let source = "theorem shared() {\n    ensures true by { simp(); simp(); }\n}\ntheorem alone() {\n    ensures true by {\n        simp();\n    }\n}\n";
+        let source = "theorem shared() {\n    ensures true by { close(); close(); }\n}\ntheorem alone() {\n    ensures true by {\n        close();\n    }\n}\n";
         let shared = index(source);
         assert_eq!(
             target(&shared, 14, None).unwrap(),
@@ -2236,20 +2568,23 @@ void walk(int32 n) { requires n == 12; ensures 0 == 0; } by {
                 .unwrap_err()
                 .contains("several tactics")
         );
-        assert_eq!(
-            target(&shared, 10, Some(31)).unwrap(),
-            click::surface::SourcePosition::new(2, 31),
-        );
+        for column in [23, 32] {
+            assert_eq!(
+                target(&shared, 10, Some(column)).unwrap(),
+                click::surface::SourcePosition::new(2, column),
+            );
+        }
+        assert!(target(&shared, 10, Some(31)).is_err());
 
         // A `cases` arm's block follows `=>`; its tactics are targets too.
-        let arm = "theorem arm() {\n    ensures true by {\n        cases {\n            true => {\n                simp();\n            }\n            false => {\n                simp();\n            }\n        }\n    }\n}\n";
+        let arm = "theorem arm() {\n    ensures true by {\n        cases {\n            true => {\n                close();\n            }\n            false => {\n                close();\n            }\n        }\n    }\n}\n";
         assert_eq!(
             target(&index(arm), 13, None).unwrap(),
             click::surface::SourcePosition::new(5, 17),
         );
 
         // A `have` with its proof on the same line is that line's target.
-        let nested = "theorem nested() {\n    ensures true by {\n        have true by { simp(); }\n    }\n}\n";
+        let nested = "theorem nested() {\n    ensures true by {\n        have true by { close(); }\n    }\n}\n";
         assert_eq!(
             target(&index(nested), 11, None).unwrap(),
             click::surface::SourcePosition::new(3, 9),
@@ -2268,11 +2603,13 @@ void walk(int32 n) { requires n == 12; ensures 0 == 0; } by {
         assert_eq!(
             parse_arguments(["--allow-sorry".to_string(), "example.click".to_string()]),
             Ok(Arguments {
+                locked: false,
                 target: "example.click".to_string(),
                 limits: RunLimits::verify(),
                 changed_since: None,
                 explain: false,
                 allow_sorry: true,
+                checked_only: false,
                 trace_proof: None,
                 trace_to: None,
             })
@@ -2293,11 +2630,13 @@ void walk(int32 n) { requires n == 12; ensures 0 == 0; } by {
         assert_eq!(
             parse_arguments(["example.click".to_string()]),
             Ok(Arguments {
+                locked: false,
                 target: "example.click".to_string(),
                 limits: RunLimits::verify(),
                 changed_since: None,
                 explain: false,
                 allow_sorry: false,
+                checked_only: false,
                 trace_proof: None,
                 trace_to: None,
             })
@@ -2309,6 +2648,7 @@ void walk(int32 n) { requires n == 12; ensures 0 == 0; } by {
                 "example.click".to_string(),
             ]),
             Ok(Arguments {
+                locked: false,
                 target: "example.click".to_string(),
                 limits: RunLimits {
                     time: Duration::from_millis(250),
@@ -2317,6 +2657,7 @@ void walk(int32 n) { requires n == 12; ensures 0 == 0; } by {
                 changed_since: None,
                 explain: false,
                 allow_sorry: false,
+                checked_only: false,
                 trace_proof: None,
                 trace_to: None,
             })
@@ -2328,6 +2669,7 @@ void walk(int32 n) { requires n == 12; ensures 0 == 0; } by {
                 "example.click".to_string(),
             ]),
             Ok(Arguments {
+                locked: false,
                 target: "example.click".to_string(),
                 limits: RunLimits {
                     work: 1_000,
@@ -2336,6 +2678,7 @@ void walk(int32 n) { requires n == 12; ensures 0 == 0; } by {
                 changed_since: None,
                 explain: false,
                 allow_sorry: false,
+                checked_only: false,
                 trace_proof: None,
                 trace_to: None,
             })
@@ -2356,11 +2699,13 @@ void walk(int32 n) { requires n == 12; ensures 0 == 0; } by {
                 "examples".to_string(),
             ]),
             Ok(Arguments {
+                locked: false,
                 target: "examples".to_string(),
                 limits: RunLimits::verify(),
                 changed_since: Some("HEAD~1".to_string()),
                 explain: true,
                 allow_sorry: false,
+                checked_only: false,
                 trace_proof: None,
                 trace_to: None,
             })
@@ -2516,60 +2861,37 @@ void walk(int32 n) { requires n == 12; ensures 0 == 0; } by {
         (root, click_path)
     }
 
-    /// Program-entry storage is as large as the program's static objects.
-    /// Building it (once for the external-dependency summary, then again for
-    /// the frontend) once ran before the run's limits were installed and without
-    /// a checkpoint, so a 10,000-element zeroed struct pool ran for over an
-    /// hour past both the work budget and the ten-minute crash bound. Zeroed
-    /// struct arrays are now strided runs, but an explicit initializer list
-    /// still stores and partitions one element at a time. Storage charges
-    /// and checks per element and per range, inside the run's limits, so the
-    /// work budget stops it in that phase, at the same unit on every run.
+    /// One report line names every library interface family a C function
+    /// relies on, each tagged, from the summary's one closure walk.
     #[test]
-    fn a_large_program_entry_stops_at_the_work_budget_in_its_storage_phase() {
-        // 2048 explicit elements still exhaust this budget in storage; parsing
-        // thousands more only made this limit-scope regression slower.
-        const ELEMENTS: usize = 2048;
-        let initializers = (0..ELEMENTS)
-            .map(|index| format!("{{{}, 0}}", index % 97))
-            .collect::<Vec<_>>()
-            .join(", ");
+    fn the_assumption_report_tags_each_c_library_model_family() {
         let (root, click_path) = temporary_project(
-            "large-entry",
-            &format!(
-                "struct node {{ int32 key; struct node *next; }};\n\
-                 struct node pool[{ELEMENTS}] = {{{initializers}}};\n\
-                 int main(void) {{ return pool[0].key; }}\n"
-            ),
-            "verifying \"program.c\";\n\
-             int main() {\n\
-                 ensures result == 0;\n\
-             } by {\n\
-                 execute();\n\
-                 simp();\n\
+            "assumption-families",
+            "unsigned long strlen(const char *s);\n\
+             int snprintf(char *buf, unsigned long size, const char *fmt, ...);\n\
+             int helper(int x);\n\
+             int f(char *buf, int x) {\n\
+                 int *p = malloc(sizeof(int));\n\
+                 if (p != 0) { free(p); }\n\
+                 unsigned long n = strlen(\"abc\");\n\
+                 int w = snprintf(buf, 8, \"%s\", \"kB\");\n\
+                 return helper(x);\n\
              }\n",
+            "target \"x86_64-unknown-linux-gnu\";\n\
+             verifying \"program.c\";\n\
+             extern int32 helper(int32 x) { ensures result == x; }\n\
+             int32 f(char buf[], int32 x) { owns buf[0..8]; ensures result == x; }\n",
         );
-        let run = || {
-            entry_with([
-                "--work-limit".to_string(),
-                "60000".to_string(),
-                click_path.display().to_string(),
-            ])
-            .expect_err("sixty thousand units cannot build a 2,048-element initialized entry")
-        };
-        // The first run in a process also fills process-wide caches, so it
-        // spends a few more units (a fresh `click verify` process always
-        // spends the first run's); later runs in one process agree.
-        run();
-        let first = run();
-        let second = run();
+        let LoadedTarget {
+            project, inputs, ..
+        } = load_target_inputs(&click_path, Some(&root)).expect("the project loads");
+        let summary = project_summary(&project, &inputs.program_inputs());
         fs::remove_dir_all(&root).expect("temporary verification directory should be removable");
-        assert!(
-            first.contains("(60000 limit) while running frontend > program-entry storage phase")
-                && !first.contains("crash-containment"),
-            "{first}"
+        let summary = summary.expect("the summary resolves");
+        assert_eq!(
+            render_assumptions(&summary.assumptions["f"]),
+            "extern: helper; C library: strlen; allocator: free, malloc; snprintf: \"%s\""
         );
-        assert_eq!(first, second, "a work-budget verdict is deterministic");
     }
 
     /// The project summary (external dependencies and the selected proof
@@ -2599,27 +2921,26 @@ void walk(int32 n) { requires n == 12; ensures 0 == 0; } by {
                  int main() {\n\
                      ensures result == 0;\n\
                  } by {\n\
-                     execute();\n\
-                     simp();\n\
+                     step_until(function.exit);\n\
+                     close();\n\
                  }\n",
             );
             let LoadedTarget {
                 project, inputs, ..
             } = load_target_inputs(&click_path, Some(&root)).expect("the project loads");
-            let CInput::Bundle(sources) = &inputs else {
+            let VerificationInput::Bundle(sources) = &inputs else {
                 panic!("a plain C project is a source bundle");
             };
             let refs = source_refs(sources);
             // Warm the process-wide caches so both sizes are measured alike.
-            click::surface::c0_project_function_names(&project, &refs)
-                .expect("the sources resolve");
+            click::surface::c_project_function_names(&project, &refs).expect("the sources resolve");
             let ((summary, summary_events), summary_work) = measure_deterministic_work(|| {
                 collect(|| project_summary(&project, &ProgramInputs::Bundle(refs.to_vec())))
             });
             let (resolution, resolution_work) = measure_deterministic_work(|| {
-                click::surface::c0_project_function_names(&project, &refs)
+                click::surface::c_project_function_names(&project, &refs)
             });
-            let (verified, verify_events) = collect(|| verify_c0_project(&project, &refs));
+            let (verified, verify_events) = collect(|| verify_c_project(&project, &refs));
             fs::remove_dir_all(&root)
                 .expect("temporary verification directory should be removable");
             let summary = summary.expect("the summary resolves");
@@ -2642,7 +2963,7 @@ void walk(int32 n) { requires n == 12; ensures 0 == 0; } by {
                 "verification builds entry storage"
             );
             assert_eq!(summary.selected_proof_count, 1);
-            assert!(summary.external_dependencies.is_empty());
+            assert!(summary.assumptions.is_empty());
             summary_work as i64 - resolution_work as i64
         });
         assert_eq!(
@@ -2665,8 +2986,8 @@ void walk(int32 n) { requires n == 12; ensures 0 == 0; } by {
              int32 identity(int32 x) {\n\
                  ensures result == x;\n\
              } by {\n\
-                 execute();\n\
-                 simp();\n\
+                 step_until(function.exit);\n\
+                 close();\n\
              }\n",
         );
         let (result, events) = collect(|| entry_with([click_path.display().to_string()]));
@@ -2680,10 +3001,10 @@ void walk(int32 n) { requires n == 12; ensures 0 == 0; } by {
     }
 
     #[test]
-    fn a_c_parsing_work_stop_is_a_limit_error() {
+    fn c_parsing_reports_the_whole_run_work_limit() {
         let c_source = "int identity(int x) { return x; }";
         let click_source = "verifying \"program.c\";\n\
-            int identity(int x) { ensures result == x; } by { execute(); simp(); }\n";
+            int identity(int x) { ensures result == x; }\n";
         let (root, click_path) = temporary_project("parsing-work-limit", c_source, click_source);
         let error = entry_with([
             "--work-limit".to_string(),
@@ -2692,7 +3013,7 @@ void walk(int32 n) { requires n == 12; ensures 0 == 0; } by {
         ])
         .expect_err("one work unit stops while parsing valid C");
         fs::remove_dir_all(&root).unwrap();
-        assert!(error.starts_with("limit error:"), "{error}");
+        assert!(error.starts_with("work limit reached:"), "{error}");
         assert!(!error.contains("syntax error"), "{error}");
         assert!(error.contains("C parsing stopped"), "{error}");
         assert!(
@@ -2705,16 +3026,56 @@ void walk(int32 n) { requires n == 12; ensures 0 == 0; } by {
         );
 
         let error = click::instrumentation::with_run_work_limit(1, || {
-            verify_c0_sources(click_source, &[("program.c", c_source)])
+            verify_c_sources(click_source, &[("program.c", c_source)])
         })
         .expect_err("the API preserves the parser's stop kind too");
-        assert_eq!(error.kind(), ClickErrorKind::Limit);
-        assert!(error.report().contains("error kind: limit error"));
+        assert_eq!(error.kind(), ClickErrorKind::WorkLimitReached);
+        assert!(error.report().contains("error kind: work limit reached"));
 
-        let syntax_error = verify_c0_sources(click_source, &[("program.c", "int identity( {")])
+        let syntax_error = verify_c_sources(click_source, &[("program.c", "int identity( {")])
             .expect_err("malformed C still reports a syntax error");
         assert_eq!(syntax_error.kind(), ClickErrorKind::Syntax);
         assert!(syntax_error.concise_report().starts_with("syntax error:"));
+    }
+
+    #[test]
+    fn solve_work_exhaustion_reports_unsuccessful_search() {
+        let (root, click_path) = temporary_project(
+            "solve-work-limit",
+            "int32 f(int32 x) { return x; }",
+            r#"verifying "program.c";
+               int32 f(int32 x) { ensures result == x; } by {
+                   step();
+                   deduce(result == x);
+               }
+            "#,
+        );
+        let verify = |options: &[&str]| {
+            click::instrumentation::with_tactic_work_limits(
+                click::instrumentation::TacticWorkLimits {
+                    smart: 0,
+                    ..Default::default()
+                },
+                || {
+                    let arguments = options
+                        .iter()
+                        .map(|option| (*option).to_string())
+                        .chain(std::iter::once(click_path.display().to_string()));
+                    entry_with(arguments)
+                },
+            )
+            .expect_err("the selected-premise closer has no work allowance")
+        };
+        let error = verify(&[]);
+        let trace = verify(&["--trace-proof", "f"]);
+        fs::remove_dir_all(&root).unwrap();
+        assert!(error.starts_with("unsuccessful search"), "{error}");
+        assert!(
+            error.contains("tactic `deduce`") && error.contains("smart work budget"),
+            "{error}"
+        );
+        assert!(error.contains("goal: result == x"), "{error}");
+        assert!(trace.contains("steps through: return x"), "{trace}");
     }
 
     /// The crash-containment bound is installed before the run loads its
@@ -2732,8 +3093,8 @@ void walk(int32 n) { requires n == 12; ensures 0 == 0; } by {
              int32 f0(int32 x) {\n\
                  ensures result == x;\n\
              } by {\n\
-                 execute();\n\
-                 simp();\n\
+                 step_until(function.exit);\n\
+                 close();\n\
              }\n",
         );
         let error = entry_with([
@@ -2744,7 +3105,7 @@ void walk(int32 n) { requires n == 12; ensures 0 == 0; } by {
         .expect_err("one millisecond cannot parse four thousand functions");
         fs::remove_dir_all(&root).expect("temporary verification directory should be removable");
         assert!(
-            error.starts_with("click verify was stopped after")
+            error.starts_with("timed out:\n  click verify was stopped after")
                 && error.contains("by the 1ms wall-clock crash-containment bound")
                 && error.contains("C parsing stopped")
                 && error.contains(
@@ -2783,7 +3144,7 @@ void walk(int32 n) { requires n == 12; ensures 0 == 0; } by {
             &click_path,
             "verifying \"realloc.c\";\n\
                 int32 realloc_preserves_calloc_prefix() {\n\
-                    ensures result == 0 or result == -1 by auto();\n\
+                    ensures result == 0 or result == -1;\n\
                 }\n",
         )
         .expect("Click sidecar should be writable");

@@ -1,10 +1,9 @@
 # `rewrite` does not replace an unfolded `match` it could not substitute through
 
 `holds(b, p)` asks whether a boxed integer is `p`. The theorem below assumes it
-is, and then "proves" it is not: it unfolds the application in the goal, so the
-goal is a `match` on `b` whose arm binds the boxed value, and rewrites by the
-premise `holds(b, p) == 1`. With `holds(b, p) == 0` and `holds(b, p) != 0` both
-in hand, `contradiction` closes `0 == 1`.
+is, and then attempts to prove that its defining `match` evaluates to zero.
+The attempted rewrite cites `holds(b, p) == 1` while the goal is the match body. With `holds(b, p) == 0` and `holds(b, p) != 0` both
+in hand, `close()` proves the branch from `false`.
 
 The premise is satisfiable, so this must not verify. It used to, with simple
 tactics only.
@@ -16,7 +15,7 @@ arm's bound variable shadows something the source mentions. It reports that by
 setting a flag and handing back a placeholder, the constant `0`. `rewrite`
 kept the placeholder and dropped the flag, so the whole `match` term became
 `0`, the goal became `0 == 0`, and `normalize()` closed it. Any `int32` claim
-about an unfolded `match` could be closed that way, and `simp()` found such
+about an unfolded `match` could be closed that way, and `close()` found such
 proofs on its own: a postcondition naming the wrong node verified.
 
 A refused scope now leaves that term exactly as it was. Substituting by an
@@ -36,16 +35,17 @@ theorem a_true_premise_is_not_refuted(b: Box, p: int32) {
     requires holds(b, p) == 1;
 
     ensures 0 == 1 by {
-        have holds(b, p) == 0 by {
-            unfold(holds(b, p));
-            rewrite(holds(b, p) == 1);
-            normalize();
+        reveal(holds(b, p));
+        have (match b { Box::Box(q) => if q == p { 1 } else { 0 } }) == 0 by {
+            rewrite(holds(b, p), 1);
+            close();
         }
+        have holds(b, p) == 0 by close();
         have holds(b, p) != 0 by {
-            rewrite(holds(b, p) == 1);
-            normalize();
+            rewrite(holds(b, p), 1);
+            close();
         }
-        contradiction(holds(b, p) == 0);
+        close();
     }
 }
 ```

@@ -23,7 +23,7 @@ theorem head_is_three_is_small(a: int32[]) {
     requires a[0] == 3;
 
     ensures a[0] < 4 by {
-        simp();
+        close();
     }
 }
 
@@ -31,11 +31,9 @@ int32 write_box(int32 box[1]) {
     requires box[0] == 3;
     owns box[0..1];
     ensures old_head_small: old(box[0]) < 4 by {
-        execute();
-        apply(head_is_three_is_small(old(box))) using {
-            old(box[0]) == 3;
-        };
-        assumption();
+        step_until(function.exit);
+        apply(head_is_three_is_small(old(box)));
+        close();
     }
 }
 ```

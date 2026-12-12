@@ -1,31 +1,33 @@
 //! Expanding composite resources into their member facts and instantiating composite and population propositions at a state.
 
 use super::*;
+use crate::kernel::ContractEntryRefusal;
 
 /// Whether a composite fact names the base of `pointer` among its pointer
 /// arguments by structure: the same pointer, or one that `pointer` is a
 /// constant offset from.
-pub(super) fn composite_names_pointer_base(composite: &CResourceFact, pointer: &Pointer) -> bool {
-    let CResource::Composite { arguments, .. } = composite.resource() else {
+pub(super) fn composite_names_pointer_base(composite: &ResourceFact, pointer: &Address) -> bool {
+    let Resource::Composite { arguments, .. } = composite.resource() else {
         return false;
     };
     arguments.iter().any(|argument| {
-        let AlgebraicValue::C(CValue::Pointer(argument)) = argument else {
+        let crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(argument)) = argument
+        else {
             return false;
         };
-        argument.pointer() == pointer
+        argument.address() == pointer
             || pointer
-                .element_index_from_base_with_width(argument.pointer(), 1)
+                .shared_element_index_from_base_with_width(argument.address(), 1)
                 .is_some()
     })
 }
 
 pub(super) fn expand_composite_resource_context(
     context: &ResourceContext,
-    definitions: &[CCompositeResourceDefinition],
-    memory: &CMemory,
+    definitions: &[CompositeResourceDefinition],
+    at: &ProgramPoint,
     assumptions: &PureFactContext,
-) -> Option<(ResourceContext, Vec<CResourceFact>)> {
+) -> Result<(ResourceContext, Vec<ResourceFact>), ContractEntryRefusal> {
     let mut expanded = context.clone();
     let mut composites = Vec::new();
     let roots = context.composite_facts().cloned().collect::<Vec<_>>();
@@ -34,97 +36,182 @@ pub(super) fn expand_composite_resource_context(
             &expanded,
             &root,
             definitions,
-            memory,
+            at,
             assumptions,
             &[],
             &mut composites,
         )?;
     }
-    Some((expanded, composites))
+    Ok((expanded, composites))
 }
 
 pub(super) fn expand_composite_resource_tree(
     context: &ResourceContext,
-    composite: &CResourceFact,
-    definitions: &[CCompositeResourceDefinition],
-    memory: &CMemory,
+    composite: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
+    at: &ProgramPoint,
     assumptions: &PureFactContext,
     ancestors: &[String],
-    composites: &mut Vec<CResourceFact>,
-) -> Option<ResourceContext> {
+    composites: &mut Vec<ResourceFact>,
+) -> Result<ResourceContext, ContractEntryRefusal> {
     if !context.facts().contains(composite) {
-        return Some(context.clone());
+        return Ok(context.clone());
     }
-    let CResource::Composite { name, .. } = composite.resource() else {
-        return Some(context.clone());
+    let Resource::Composite { name, .. } = composite.resource() else {
+        return Ok(context.clone());
     };
     let definition = &definitions[definitions
         .binary_search_by(|definition| {
             crate::instrumentation::record_deterministic_work(1);
             definition.name().cmp(name)
         })
-        .ok()?];
+        .map_err(|_| {
+            ContractEntryRefusal::Internal(format!("missing definition of composite `{name}`"))
+        })?];
     if definition.is_recursive() && ancestors.iter().any(|ancestor| ancestor == name) {
-        return Some(context.clone());
+        return Ok(context.clone());
     }
-    let (mut expanded, children, _) = expand_composite_resource_fact_with_children(
+    let (mut expanded, children, _) = checked_expand_composite_resource_fact_with_children(
         context,
         composite,
         definitions,
-        memory,
+        Some(at),
         assumptions,
     )?;
     if expanded.facts().contains(composite) {
-        return Some(expanded);
+        return Ok(expanded);
     }
     composites.push(composite.clone());
     let mut child_ancestors = ancestors.to_vec();
     child_ancestors.push(name.clone());
     for child in children {
-        if matches!(child.resource(), CResource::Composite { .. }) {
+        if matches!(child.resource(), Resource::Composite { .. }) {
             expanded = expand_composite_resource_tree(
                 &expanded,
                 &child,
                 definitions,
-                memory,
+                at,
                 assumptions,
                 &child_ancestors,
                 composites,
             )?;
         }
     }
-    Some(expanded)
+    Ok(expanded)
 }
 
 pub(in crate::kernel) fn expand_all_composite_resource_facts_and_propositions_at_state(
     context: &ResourceContext,
-    definitions: &[CCompositeResourceDefinition],
-    state: &CState,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> Option<(ResourceContext, Vec<Proposition>)> {
-    expand_all_composite_resource_facts_and_propositions_with_state(
+    checked_expand_all_composite_resource_facts_and_propositions_at_state(
         context,
         definitions,
-        state.memory(),
+        state,
         assumptions,
-        Some(state),
+    )
+    .ok()
+}
+
+pub(in crate::kernel) fn checked_expand_all_composite_resource_facts_and_propositions_at_state(
+    context: &ResourceContext,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Result<(ResourceContext, Vec<Proposition>), ContractEntryRefusal> {
+    expand_composite_body_propositions_at_state(context, definitions, state, assumptions, None)
+}
+
+/// The facts a call can publish from folded resources returned to its caller.
+pub(super) fn returned_composite_body_propositions_at_state(
+    context: &ResourceContext,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Option<Vec<Proposition>> {
+    let mut anonymous_witnesses = Vec::new();
+    let (_, propositions) = expand_composite_body_propositions_at_state(
+        context,
+        definitions,
+        state,
+        assumptions,
+        Some(&mut anonymous_witnesses),
+    )
+    .ok()?;
+    let witnesses = PrivateResourceWitnesses::new(
+        anonymous_witnesses,
+        context.facts().iter().map(ResourceFact::resource),
+    );
+    Some(
+        propositions
+            .into_iter()
+            .map(|fact| witnesses.close(fact))
+            .collect(),
     )
 }
 
-pub(super) fn expand_all_composite_resource_facts_and_propositions_with_state(
+/// A folded resource's witnesses are private unless the resource description
+/// already names them among its arguments.
+pub(in crate::kernel) struct PrivateResourceWitnesses(Vec<AnonymousResourceWitness>);
+
+impl PrivateResourceWitnesses {
+    pub(in crate::kernel) fn new<'a>(
+        mut witnesses: Vec<AnonymousResourceWitness>,
+        visible_resources: impl IntoIterator<Item = &'a Resource>,
+    ) -> Self {
+        if !witnesses.is_empty() {
+            let mut visible = BTreeSet::new();
+            for resource in visible_resources {
+                crate::kernel::reasoning::collect_resource_bitvector_variables(
+                    resource,
+                    &mut visible,
+                );
+            }
+            let mut seen = BTreeSet::new();
+            witnesses.retain(|witness| {
+                !visible.contains(&witness.variable) && seen.insert(witness.variable)
+            });
+        }
+        Self(witnesses)
+    }
+
+    pub(in crate::kernel) fn close(&self, mut fact: Proposition) -> Proposition {
+        // Composition backs separation queries for the actual owned cells.
+        if self.0.is_empty() || matches!(fact, Proposition::ResourceComposition(_)) {
+            return fact;
+        }
+        let mut variables = BTreeSet::new();
+        crate::kernel::reasoning::collect_proposition_bitvector_variables(&fact, &mut variables);
+        for witness in self.0.iter().rev() {
+            if variables.contains(&witness.variable)
+                && let Some(closed) = crate::kernel::quantifiers::close_exists(
+                    witness.name.clone(),
+                    witness.variable,
+                    crate::kernel::Sort::ProgramPointer(witness.program_type),
+                    &fact,
+                )
+            {
+                fact = closed;
+            }
+        }
+        fact
+    }
+}
+
+fn expand_composite_body_propositions_at_state(
     context: &ResourceContext,
-    definitions: &[CCompositeResourceDefinition],
-    memory: &CMemory,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
     assumptions: &PureFactContext,
-    population_state: Option<&CState>,
-) -> Option<(ResourceContext, Vec<Proposition>)> {
-    let (prepared, mut controls) = if let Some(state) = population_state {
-        expand_checked_authority_controls(context, definitions, state, assumptions)?
-    } else {
-        (context.clone(), Vec::new())
-    };
+    mut anonymous_witnesses: Option<&mut Vec<AnonymousResourceWitness>>,
+) -> Result<(ResourceContext, Vec<Proposition>), ContractEntryRefusal> {
+    let at = state.program_point();
+    let (prepared, mut controls) =
+        expand_checked_authority_controls(context, definitions, state, assumptions)?;
     let (expanded, composites) =
-        expand_composite_resource_context(&prepared, definitions, memory, assumptions)?;
+        expand_composite_resource_context(&prepared, definitions, &at, assumptions)?;
     controls.extend(composites);
     let mut propositions = Vec::new();
     // `assumptions` extended by `propositions[..extended]`: each composite's
@@ -133,35 +220,53 @@ pub(super) fn expand_all_composite_resource_facts_and_propositions_with_state(
     let mut fact_assumptions = assumptions.clone();
     let mut extended = 0;
     for composite in controls {
+        let name = match composite.resource() {
+            Resource::Composite { name, .. } => name,
+            _ => {
+                return Err(ContractEntryRefusal::Internal(
+                    "expected an opened composite".into(),
+                ));
+            }
+        };
+        let internal =
+            |detail| ContractEntryRefusal::Internal(format!("composite `{name}`: {detail}"));
         // Preserve the bounds of each declared leaf before adjacent resources
         // normalize into a larger range. The proof can cite either slice.
         let loadable = evaluate_composite_resource_loadable_propositions(
             &composite,
             definitions,
-            memory,
+            &at,
             assumptions,
-        )?;
+        )
+        .ok_or_else(|| internal("could not establish the loadability of its declared members"))?;
         propositions.extend(loadable);
-        let relations = if let Some(state) = population_state
-            && let CResource::Composite { name, .. } = composite.resource()
+        let relations = if let Resource::Composite { name, .. } = composite.resource()
             && let Some(definition) = definitions
                 .iter()
                 .find(|definition| definition.name() == name)
             && definition
                 .contains()
                 .iter()
-                .any(|child| matches!(child.term(), CResourceTerm::PopulationAuthority { .. }))
+                .any(|child| matches!(child.term(), ResourceTerm::PopulationAuthority { .. }))
         {
             let (children, _) = state
                 .checked_authority_wrapper_body(&composite, definition, assumptions)
-                .ok()?;
-            let child_context = ResourceContext::new()
-                .try_compose_with_facts(children.clone(), assumptions)
-                .ok()?;
-            let mut relations = vec![Proposition::CResourceComposition(child_context)];
+                .map_err(|reason| {
+                    ContractEntryRefusal::Internal(format!(
+                        "could not read the authority carried by composite `{name}`: {reason}",
+                    ))
+                })?;
+            let child_context = ResourceContext::new_with_equalities(assumptions)
+                .install_established_partition(
+                    coalesce_written_resource_descriptions(children.clone(), assumptions),
+                    assumptions,
+                )
+                .map_err(|_| internal("could not compose the checked authority members"))?
+                .0;
+            let mut relations = vec![Proposition::ResourceComposition(child_context)];
             for child in children {
                 if let Some(owned) = child.owned_resource() {
-                    relations.push(Proposition::CResourceContains {
+                    relations.push(Proposition::ResourceContains {
                         parent: Box::new(composite.resource().clone()),
                         child: Box::new(owned.clone()),
                     });
@@ -169,52 +274,70 @@ pub(super) fn expand_all_composite_resource_facts_and_propositions_with_state(
             }
             relations
         } else {
-            evaluate_composite_resource_relation_propositions(
+            composite_resource_relation_propositions(
                 &composite,
                 definitions,
-                memory,
+                &at,
                 assumptions,
-            )?
+                anonymous_witnesses.as_deref_mut(),
+            )
+            .ok_or_else(|| internal("could not establish its declared member relationships"))?
         };
         propositions.extend(relations);
         fact_assumptions =
             assumptions_with_propositions(&fact_assumptions, &propositions[extended..]);
         extended = propositions.len();
-        let instantiated = instantiate_composite_resource_facts_with_state(
+        // Evaluate declared facts at the same point as the expanded body.
+        let instantiated = instantiate_composite_resource_facts_in_state(
             &composite,
             definitions,
-            memory,
+            state.clone(),
             &expanded,
             &fact_assumptions,
-            population_state,
-        )?;
+            anonymous_witnesses.as_deref_mut(),
+        )
+        .ok_or_else(|| internal("could not evaluate a declared fact over its checked body"))?;
         propositions.extend(instantiated.propositions);
     }
-    Some((expanded, propositions))
+    Ok((expanded, propositions))
 }
 
 pub(in crate::kernel) fn evaluate_resource_population_fact_propositions(
     context: &ResourceContext,
-    definitions: &[CCompositeResourceDefinition],
-    state: &CState,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> Option<Vec<Proposition>> {
+    checked_evaluate_resource_population_fact_propositions(context, definitions, state, assumptions)
+        .ok()
+}
+
+pub(in crate::kernel) fn checked_evaluate_resource_population_fact_propositions(
+    context: &ResourceContext,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Result<Vec<Proposition>, ContractEntryRefusal> {
     let mut populations = BTreeSet::<(String, ResourceArguments)>::new();
     for fact in context.facts() {
         let (name, arguments) = match fact.resource() {
-            CResource::Composite { name, arguments } | CResource::Token { name, arguments } => {
+            Resource::Footprint(_) | Resource::Parameter(_) | Resource::Emp | Resource::Star(_) => {
+                continue;
+            }
+            Resource::Composite { name, arguments } | Resource::Token { name, arguments } => {
                 (name, arguments)
             }
-            CResource::Memory(_)
-            | CResource::PopulationAuthority(_)
-            | CResource::Instance(_)
-            | CResource::MutexGuard(_)
-            | CResource::MutexLive(_)
-            | CResource::MutexUse(_)
-            | CResource::Publication(_)
-            | CResource::Iterated(_) => continue,
+            Resource::Memory(_)
+            | Resource::PopulationAuthority(_)
+            | Resource::Instance(_)
+            | Resource::ConditionalMutexGuard(_)
+            | Resource::MutexGuard(_)
+            | Resource::MutexLive(_)
+            | Resource::MutexUse(_)
+            | Resource::Publication(_)
+            | Resource::Iterated(_) => continue,
         };
-        if fact.owned_quantity_term().is_some() {
+        if fact.is_own() {
             populations.insert((name.clone(), arguments.clone()));
         }
     }
@@ -226,8 +349,12 @@ pub(in crate::kernel) fn evaluate_resource_population_fact_propositions(
         else {
             continue;
         };
+        let internal =
+            |detail| ContractEntryRefusal::Internal(format!("population of `{name}`: {detail}"));
         if definition.parameters().len() != arguments.len() {
-            return None;
+            return Err(internal(
+                "the number of arguments differs from the definition",
+            ));
         }
         // Resource expansion checks ownership relations, but a composite's
         // declared pure facts must also be checked from the kernel-side body
@@ -239,24 +366,33 @@ pub(in crate::kernel) fn evaluate_resource_population_fact_propositions(
         let body_active = {
             let mut population_state = state.clone();
             for (parameter, argument) in definition.parameters().iter().zip(arguments.iter()) {
-                let argument = argument.as_c_value()?;
-                if parameter.c_type() != argument.c_type() {
-                    return None;
+                let argument = argument
+                    .as_program_value()
+                    .ok_or_else(|| internal("an argument is not a program value"))?;
+                if parameter.program_type() != argument.program_type() {
+                    return Err(internal("an argument has the wrong type"));
                 }
                 population_state.locals.set_typed(
-                    parameter.name().to_string(),
+                    parameter.binding_name().clone(),
                     argument.clone(),
-                    parameter.c_type(),
+                    parameter.program_type(),
                 );
             }
-            bind_composite_witnesses(definition, &arguments, &mut population_state, assumptions)?;
+            bind_composite_witnesses(
+                definition,
+                &arguments.native_values(),
+                &mut population_state,
+                assumptions,
+            )
+            .ok_or_else(|| internal("could not bind the resource witnesses"))?;
             let mut budget = ExecutionBudget::beside_live_state();
             let evaluation_assumptions = assumptions
                 .clone()
                 .allow_symbolic_contract_loads()
                 .prefer_symbolic_external_loads()
                 // Opening a held composite assumes the body its fold established.
-                .assume_entry_clause_extents();
+                .assume_entry_clause_spans()
+                .assume_held_resource_domains();
             match evaluate_composite_resource_body_condition(
                 definition,
                 &population_state,
@@ -269,24 +405,33 @@ pub(in crate::kernel) fn evaluate_resource_population_fact_propositions(
         };
         let mut population_state = state.clone();
         for (parameter, argument) in definition.parameters().iter().zip(arguments.iter()) {
-            let argument = argument.as_c_value()?;
-            if parameter.c_type() != argument.c_type() {
-                return None;
+            let argument = argument
+                .as_program_value()
+                .ok_or_else(|| internal("an argument is not a program value"))?;
+            if parameter.program_type() != argument.program_type() {
+                return Err(internal("an argument has the wrong type"));
             }
             population_state.locals.set_typed(
-                parameter.name().to_string(),
+                parameter.binding_name().clone(),
                 argument.clone(),
-                parameter.c_type(),
+                parameter.program_type(),
             );
         }
-        bind_composite_witnesses(definition, &arguments, &mut population_state, assumptions)?;
+        bind_composite_witnesses(
+            definition,
+            &arguments.native_values(),
+            &mut population_state,
+            assumptions,
+        )
+        .ok_or_else(|| internal("could not bind the resource witnesses"))?;
         let mut budget = ExecutionBudget::beside_live_state();
         let evaluation_assumptions = assumptions
             .clone()
             .allow_symbolic_contract_loads()
             .prefer_symbolic_external_loads()
             // Opening a held composite assumes the body its fold established.
-            .assume_entry_clause_extents();
+            .assume_entry_clause_spans()
+            .assume_held_resource_domains();
         if !body_active {
             continue;
         }
@@ -297,42 +442,55 @@ pub(in crate::kernel) fn evaluate_resource_population_fact_propositions(
         if definition
             .contains()
             .iter()
-            .any(|child| matches!(child.term(), CResourceTerm::PopulationAuthority { .. }))
+            .any(|child| matches!(child.term(), ResourceTerm::PopulationAuthority { .. }))
         {
-            let head = CResourceFact::own(CResource::Composite {
+            let head = ResourceFact::own(Resource::Composite {
                 name: name.clone(),
                 arguments: arguments.clone(),
             });
-            let (projected, _) = match population_state.checked_authority_wrapper_projection(
-                &head,
-                definition,
-                &evaluation_assumptions,
-            ) {
-                Ok(projected) => projected,
-                Err(_) => return None,
-            };
+            let (projected, _) = population_state
+                .checked_authority_wrapper_projection(&head, definition, &evaluation_assumptions)
+                .map_err(|reason| {
+                    ContractEntryRefusal::Internal(format!(
+                        "could not project the population of `{name}`: {reason}",
+                    ))
+                })?;
             population_state.resources = projected;
         } else {
-            for contained in definition.contains() {
+            for (index, contained) in definition.contains().iter().enumerate() {
                 let body_resource = evaluate_function_resource_spec(
                     &population_state,
                     contained,
                     &evaluation_assumptions,
                     &mut budget,
                 )
-                .ok()?
-                .ok()?;
+                .map_err(|limit| {
+                    ContractEntryRefusal::from_limit(
+                        &format!(
+                            "could not lower member {} of population `{name}`",
+                            index + 1
+                        ),
+                        limit,
+                    )
+                })?
+                .map_err(|error| {
+                    ContractEntryRefusal::from_resource_error(
+                        &format!(
+                            "could not evaluate member {} of population `{name}`",
+                            index + 1
+                        ),
+                        &error,
+                    )
+                })?;
                 if !population_state
                     .resources
                     .satisfies_fact(&body_resource, &evaluation_assumptions)
                 {
                     population_state.resources = population_state
                         .resources
-                        .try_compose_with_facts_delaying_normalization(
-                            [body_resource],
-                            &evaluation_assumptions,
-                        )
-                        .ok()?;
+                        .install_established_partition([body_resource], &evaluation_assumptions)
+                        .map_err(|_| internal("could not compose a checked population member"))?
+                        .0;
                 }
             }
         }
@@ -347,20 +505,28 @@ pub(in crate::kernel) fn evaluate_resource_population_fact_propositions(
                     .allow_symbolic_contract_loads()
                     .prefer_symbolic_external_loads()
                     // Opening a held composite assumes the body its fold established.
-                    .assume_entry_clause_extents();
+                    .assume_entry_clause_spans()
+                    .assume_held_resource_domains();
                 // Resource-definition loadability facts are symbolic summaries;
                 // their owning range supplies the concrete validity check when
                 // the resource is used. Do not turn an unconstrained summary
                 // endpoint into a failed definition during population setup.
-                let Ok(paths) = lower_spec_proposition_at_state_without_range_guards(
+                let paths = lower_spec_proposition_at_state_without_range_guards(
                     &population_state,
                     population_fact,
                     None,
                     &evaluation_assumptions,
                     &mut budget,
-                ) else {
-                    return None;
-                };
+                )
+                .map_err(|limit| {
+                    ContractEntryRefusal::from_limit(
+                        &format!(
+                            "could not lower fact {} of population `{name}`",
+                            fact_index + 1
+                        ),
+                        limit,
+                    )
+                })?;
                 let [path] = paths.as_slice() else {
                     next_pending.push((fact_index, population_fact));
                     continue;
@@ -372,16 +538,17 @@ pub(in crate::kernel) fn evaluate_resource_population_fact_propositions(
                     ) {
                         return true;
                     }
-                    let Proposition::CMemoryLoadable {
+                    let Proposition::MemoryLoadable {
                         memory: obligation_memory,
                         base,
                         bytes,
                         wide: false,
+                        ..
                     } = obligation.proposition()
                     else {
                         return false;
                     };
-                    memory_snapshots_proven_equal_at_pointer(
+                    memory_states_proven_equal_at_pointer(
                         obligation_memory,
                         population_state.memory(),
                         base,
@@ -416,21 +583,33 @@ pub(in crate::kernel) fn evaluate_resource_population_fact_propositions(
                 made_progress = true;
             }
             if !made_progress {
-                return None;
+                return Err(internal(
+                    "could not evaluate its declared facts over the checked body",
+                ));
             }
             pending = next_pending;
         }
     }
-    Some(propositions)
+    Ok(propositions)
 }
 
 pub(in crate::kernel) fn evaluate_composite_resource_relation_propositions(
-    composite: &CResourceFact,
-    definitions: &[CCompositeResourceDefinition],
-    memory: &CMemory,
+    composite: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
+    at: &ProgramPoint,
     assumptions: &PureFactContext,
 ) -> Option<Vec<Proposition>> {
-    let CResource::Composite { name, arguments } = composite.resource() else {
+    composite_resource_relation_propositions(composite, definitions, at, assumptions, None)
+}
+
+fn composite_resource_relation_propositions(
+    composite: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
+    at: &ProgramPoint,
+    assumptions: &PureFactContext,
+    anonymous_witnesses: Option<&mut Vec<AnonymousResourceWitness>>,
+) -> Option<Vec<Proposition>> {
+    let Resource::Composite { name, arguments } = composite.resource() else {
         return None;
     };
     let definition = definitions
@@ -439,26 +618,36 @@ pub(in crate::kernel) fn evaluate_composite_resource_relation_propositions(
     if definition.parameters().len() != arguments.len() {
         return None;
     }
-    let mut state = CState::new().with_memory(memory.clone());
+    let mut state = ExecutionState::at_point(at);
     for (parameter, argument) in definition.parameters().iter().zip(arguments.iter()) {
-        let argument = argument.as_c_value()?;
-        if parameter.c_type() != argument.c_type() {
+        let argument = argument.as_program_value()?;
+        if parameter.program_type() != argument.program_type() {
             return None;
         }
         state.locals.set_typed(
-            parameter.name().to_string(),
+            parameter.binding_name().clone(),
             argument.clone(),
-            parameter.c_type(),
+            parameter.program_type(),
         );
     }
-    bind_composite_witnesses(definition, arguments, &mut state, assumptions)?;
+    let held = state.resources().clone();
+    bind_composite_witness_values(
+        definition,
+        &(arguments).native_values(),
+        &mut state,
+        Some(&held),
+        assumptions,
+        None,
+        anonymous_witnesses,
+    )?;
     let mut budget = ExecutionBudget::beside_live_state();
     let evaluation_assumptions = assumptions
         .clone()
         .allow_symbolic_contract_loads()
         .prefer_symbolic_external_loads()
         // Opening a held composite assumes the body its fold established.
-        .assume_entry_clause_extents();
+        .assume_entry_clause_spans()
+        .assume_held_resource_domains();
     let mut child_facts = Vec::new();
     let mut children = Vec::new();
     let body_active = evaluate_composite_resource_body_condition(
@@ -494,14 +683,18 @@ pub(in crate::kernel) fn evaluate_composite_resource_relation_propositions(
         // The child context is the compact authority for ownership-derived
         // separation. Publishing one carrier lets certification answer
         // member-pair queries on demand instead of materializing O(N^2)
-        // `CResourceSeparate` propositions.
-        let child_context = ResourceContext::new()
-            .try_compose_with_facts(child_facts, assumptions)
-            .ok()?;
-        propositions.push(Proposition::CResourceComposition(child_context));
+        // `ResourceSeparate` propositions.
+        let child_context = ResourceContext::new_with_equalities(assumptions)
+            .install_established_partition(
+                coalesce_written_resource_descriptions(child_facts, assumptions),
+                assumptions,
+            )
+            .ok()?
+            .0;
+        propositions.push(Proposition::ResourceComposition(child_context));
     }
     for child in &children {
-        propositions.push(Proposition::CResourceContains {
+        propositions.push(Proposition::ResourceContains {
             parent: Box::new(composite.resource().clone()),
             child: Box::new(child.clone()),
         });
@@ -509,16 +702,16 @@ pub(in crate::kernel) fn evaluate_composite_resource_relation_propositions(
     Some(propositions)
 }
 
-/// The held body's exact ranges, including their pointer designations and
-/// selected extents. Later clauses may read the cells declared before them
+/// The held body's exact ranges, including their pointer provenances and
+/// selected bounds. Later clauses may read the cells declared before them
 /// in a scratch view context; the caller's composite remains folded.
 pub(in crate::kernel) fn evaluate_composite_resource_memory_ranges(
-    composite: &CResourceFact,
-    definitions: &[CCompositeResourceDefinition],
-    memory: &CMemory,
+    composite: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
+    at: &ProgramPoint,
     assumptions: &PureFactContext,
-) -> Option<Vec<CMemoryRange>> {
-    let CResource::Composite { name, arguments } = composite.resource() else {
+) -> Option<Vec<MemoryRange>> {
+    let Resource::Composite { name, arguments } = composite.resource() else {
         return None;
     };
     let definition = definitions
@@ -527,26 +720,32 @@ pub(in crate::kernel) fn evaluate_composite_resource_memory_ranges(
     if definition.parameters().len() != arguments.len() {
         return None;
     }
-    let mut state = CState::new().with_memory(memory.clone());
+    let mut state = ExecutionState::at_point(at);
     for (parameter, argument) in definition.parameters().iter().zip(arguments.iter()) {
-        let argument = argument.as_c_value()?;
-        if parameter.c_type() != argument.c_type() {
+        let argument = argument.as_program_value()?;
+        if parameter.program_type() != argument.program_type() {
             return None;
         }
         state.locals.set_typed(
-            parameter.name().to_string(),
+            parameter.binding_name().clone(),
             argument.clone(),
-            parameter.c_type(),
+            parameter.program_type(),
         );
     }
-    bind_composite_witnesses(definition, arguments, &mut state, assumptions)?;
+    bind_composite_witnesses(
+        definition,
+        &(arguments).native_values(),
+        &mut state,
+        assumptions,
+    )?;
     let mut budget = ExecutionBudget::beside_live_state();
     let evaluation_assumptions = assumptions
         .clone()
         .allow_symbolic_contract_loads()
         .prefer_symbolic_external_loads()
         // Opening a held composite assumes the body its fold established.
-        .assume_entry_clause_extents();
+        .assume_entry_clause_spans()
+        .assume_held_resource_domains();
     if !evaluate_composite_resource_body_condition(
         definition,
         &state,
@@ -578,37 +777,63 @@ pub(in crate::kernel) fn evaluate_composite_resource_memory_ranges(
             state.resources = state
                 .resources
                 .clone()
-                .unchecked_with_fact(CResourceFact::view_memory(range.clone()));
+                .unchecked_with_fact(ResourceFact::view_memory(range.clone()));
         }
     }
     Some(ranges)
 }
 
 pub(in crate::kernel) fn evaluate_composite_resource_loadable_propositions(
-    composite: &CResourceFact,
-    definitions: &[CCompositeResourceDefinition],
-    memory: &CMemory,
+    composite: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
+    at: &ProgramPoint,
     assumptions: &PureFactContext,
 ) -> Option<Vec<Proposition>> {
     let ranges =
-        evaluate_composite_resource_memory_ranges(composite, definitions, memory, assumptions)?;
+        evaluate_composite_resource_memory_ranges(composite, definitions, at, assumptions)?;
     let mut propositions = Vec::new();
     for range in ranges {
-        propositions.extend(crate::kernel::admitted_memory_range_extent_facts(&range));
-        propositions.push(range.loadable_fact(memory));
+        propositions.extend(crate::kernel::admitted_memory_range_span_facts(&range));
+        propositions.push(range.loadable_fact(at.seen_memory().memory(), at.path_link().clone()));
     }
     Some(propositions)
 }
 
-pub(in crate::kernel) fn evaluate_composite_resource_fact_propositions(
-    composite: &CResourceFact,
-    definitions: &[CCompositeResourceDefinition],
-    memory: &CMemory,
+/// What `composite`'s body states about its arguments alone, instantiated at
+/// no state. A body that reads state, through its condition, a witness or a
+/// fact, cannot be instantiated without one.
+pub(in crate::kernel) fn evaluate_composite_resource_fact_propositions_at_no_state(
+    composite: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
     resources: &ResourceContext,
     assumptions: &PureFactContext,
 ) -> Option<Vec<Proposition>> {
-    instantiate_composite_resource_facts(composite, definitions, memory, resources, assumptions)
-        .map(|instantiated| instantiated.propositions)
+    let Resource::Composite { name, .. } = composite.resource() else {
+        return None;
+    };
+    let definition = definitions
+        .iter()
+        .find(|definition| definition.name() == name)?;
+    let reads_no_state = definition.witnesses().is_empty()
+        && definition
+            .condition()
+            .is_none_or(spec_proposition_is_state_independent)
+        && definition
+            .facts()
+            .iter()
+            .all(spec_proposition_is_state_independent);
+    if !reads_no_state {
+        return None;
+    }
+    instantiate_composite_resource_facts_in_state(
+        composite,
+        definitions,
+        ExecutionState::stateless(),
+        resources,
+        assumptions,
+        None,
+    )
+    .map(|instantiated| instantiated.propositions)
 }
 
 /// One state-specific instantiation of the resource's already-lowered
@@ -619,17 +844,35 @@ pub(crate) struct InstantiatedCompositeResourceFacts {
     pub(crate) declared: Vec<(usize, Proposition)>,
 }
 
+#[cfg(test)]
 pub(crate) fn instantiate_composite_resource_facts(
-    composite: &CResourceFact,
-    definitions: &[CCompositeResourceDefinition],
-    memory: &CMemory,
+    composite: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
+    memory: &SymbolicMemory,
     resources: &ResourceContext,
     assumptions: &PureFactContext,
 ) -> Option<InstantiatedCompositeResourceFacts> {
-    instantiate_composite_resource_facts_with_state(
+    instantiate_composite_resource_facts_at(
         composite,
         definitions,
-        memory,
+        &ProgramPoint::starting_at(memory),
+        resources,
+        assumptions,
+    )
+}
+
+/// Instantiate the definition in a frame at the selected observation point.
+pub(crate) fn instantiate_composite_resource_facts_at(
+    composite: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
+    at: &ProgramPoint,
+    resources: &ResourceContext,
+    assumptions: &PureFactContext,
+) -> Option<InstantiatedCompositeResourceFacts> {
+    instantiate_composite_resource_facts_in_state(
+        composite,
+        definitions,
+        ExecutionState::at_point(at),
         resources,
         assumptions,
         None,
@@ -640,40 +883,43 @@ pub(crate) fn instantiate_composite_resource_facts(
 /// ambient proof owns other memory. Otherwise opening one member after an
 /// unrelated write could publish a false current invariant.
 pub(crate) fn instantiate_private_member_body_facts(
-    composite: &CResourceFact,
-    definition: &CCompositeResourceDefinition,
-    state: &CState,
+    composite: &ResourceFact,
+    definition: &CompositeResourceDefinition,
+    state: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> Option<InstantiatedCompositeResourceFacts> {
-    let memory = state.memory();
     let definitions = std::slice::from_ref(definition);
     let singleton = ResourceContext::new().unchecked_with_fact(composite.clone());
-    let body =
-        expand_composite_resource_fact(&singleton, composite, definitions, memory, assumptions)?;
-    // Keep the current verification model and population state, but bind only
-    // this definition's parameters. Mutating a cloned caller-local map would
-    // copy the whole frame for every member fact instantiation.
-    let mut fact_state = state.clone();
-    fact_state.locals = CLocalEnvironment::new();
-    instantiate_composite_resource_facts_with_state(
+    let body = expand_composite_resource_fact(
+        &singleton,
         composite,
         definitions,
-        memory,
+        &state.program_point(),
+        assumptions,
+    )?;
+    // Keep the caller's observation point and population state. Bind only this
+    // definition's parameters and use only the private body as read authority.
+    let mut fact_state = state.clone();
+    fact_state.locals = LocalEnvironment::new();
+    instantiate_composite_resource_facts_in_state(
+        composite,
+        definitions,
+        fact_state,
         &body,
         &assumptions.clone().require_owned_expression_loads(),
-        Some(&fact_state),
+        None,
     )
 }
 
-pub(super) fn instantiate_composite_resource_facts_with_state(
-    composite: &CResourceFact,
-    definitions: &[CCompositeResourceDefinition],
-    memory: &CMemory,
+fn instantiate_composite_resource_facts_in_state(
+    composite: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
+    state: ExecutionState,
     resources: &ResourceContext,
     assumptions: &PureFactContext,
-    population_state: Option<&CState>,
+    anonymous_witnesses: Option<&mut Vec<AnonymousResourceWitness>>,
 ) -> Option<InstantiatedCompositeResourceFacts> {
-    let CResource::Composite { name, arguments } = composite.resource() else {
+    let Resource::Composite { name, arguments } = composite.resource() else {
         return None;
     };
     let definition = definitions
@@ -682,23 +928,27 @@ pub(super) fn instantiate_composite_resource_facts_with_state(
     if definition.parameters().len() != arguments.len() {
         return None;
     }
-    let mut state = population_state
-        .cloned()
-        .unwrap_or_else(CState::new)
-        .with_memory(memory.clone())
-        .with_resource_context(resources.clone());
+    let mut state = state.with_resource_context(resources.clone());
     for (parameter, argument) in definition.parameters().iter().zip(arguments.iter()) {
-        let argument = argument.as_c_value()?;
-        if parameter.c_type() != argument.c_type() {
+        let argument = argument.as_program_value()?;
+        if parameter.program_type() != argument.program_type() {
             return None;
         }
         state.locals.set_typed(
-            parameter.name().to_string(),
+            parameter.binding_name().clone(),
             argument.clone(),
-            parameter.c_type(),
+            parameter.program_type(),
         );
     }
-    bind_composite_witnesses(definition, arguments, &mut state, assumptions)?;
+    bind_composite_witness_values(
+        definition,
+        &(arguments).native_values(),
+        &mut state,
+        Some(resources),
+        assumptions,
+        None,
+        anonymous_witnesses,
+    )?;
     let mut result = Vec::new();
     let mut declared = Vec::new();
     let mut budget = ExecutionBudget::beside_live_state();
@@ -708,7 +958,8 @@ pub(super) fn instantiate_composite_resource_facts_with_state(
         .allow_symbolic_contract_loads()
         .prefer_symbolic_external_loads()
         // Opening a held composite assumes the body its fold established.
-        .assume_entry_clause_extents();
+        .assume_entry_clause_spans()
+        .assume_held_resource_domains();
     if !evaluate_composite_resource_body_condition(
         definition,
         &state,
@@ -730,7 +981,8 @@ pub(super) fn instantiate_composite_resource_facts_with_state(
                 .allow_symbolic_contract_loads()
                 .prefer_symbolic_external_loads()
                 // Opening a held composite assumes the body its fold established.
-                .assume_entry_clause_extents();
+                .assume_entry_clause_spans()
+                .assume_held_resource_domains();
             // Resource-definition loadability facts are symbolic summaries;
             // their owning range supplies the concrete validity check when
             // the resource is used. Do not turn an unconstrained summary
@@ -755,18 +1007,19 @@ pub(super) fn instantiate_composite_resource_facts_with_state(
                 ) {
                     return true;
                 }
-                let Proposition::CMemoryLoadable {
+                let Proposition::MemoryLoadable {
                     memory: obligation_memory,
                     base,
                     bytes,
                     wide: false,
+                    ..
                 } = obligation.proposition()
                 else {
                     return false;
                 };
-                memory_snapshots_proven_equal_at_pointer(
+                memory_states_proven_equal_at_pointer(
                     obligation_memory,
-                    memory,
+                    state.memory(),
                     base,
                     &fact_assumptions,
                 ) && bytes.as_const().is_some_and(|bytes| {

@@ -18,8 +18,6 @@ int32 copy3(int32 dst[3], int32 src[3]) {
 ```
 
 ```click
-import click::machine_integer;
-
 verifying "copy3.c";
 
 int32 copy3(int32 dst[3], int32 src[3]) {
@@ -42,135 +40,89 @@ int32 copy3(int32 dst[3], int32 src[3]) {
         invariant forall (k: int32) { 0 <= k and k < i implies dst[k] == old(src[k]) };
         initialize by {
             have i >= 0 and i <= 3 by {
-                both {
-                    normalize();
-                } and {
-                    normalize();
+                all {
+                    i >= 0 => {
+                        close();
+                    }
+                    i <= 3 => {
+                        close();
+                    }
                 }
             }
             have forall (k: int32) { 0 <= k and k < 3 implies src[k] == old(src[k]) } by {
-                intro();
-                intro();
-                normalize();
+                intro() {
+                    intro() {
+                        close();
+                    }
+                }
             }
             have forall (k: int32) { 0 <= k and k < i implies dst[k] == old(src[k]) } by {
                 enumerate();
             }
         }
-        preserve by {
+        maintain by {
+            let iteration = statement(2).statement(0).entry;
+            have contains(memory(dst[0..3]), memory(dst[i])) by {
+                apply(click::separation::contains_element(dst, 0, 3, i));
+            }
+            have contains(memory(src[0..3]), memory(src[0..3])) by {
+                apply(click::separation::contains_refl(memory(src[0..3])));
+            }
+            have separate(memory(dst[i]), memory(src[0..3])) by {
+                apply(click::separation::separate_restrict(memory(dst[0..3]), memory(src[0..3]), memory(dst[i]), memory(src[0..3])));
+            }
             step();
-            step();
-            have forall (k: int32) { 0 <= k and k < i implies dst[k] == old(src[k]) } by {
-                intro();
-                intro();
-                if k < (i - 1) {
-                    have k != (i - 1) by {
-                        apply(int32_less_than_implies_not_equal(k, (i - 1))) using {
-                            k < (i - 1);
-                        };
-                    }
-                    instantiate(forall (k: int32) { at(statement(3).entry, 0) <= at(statement(3).entry, k) and at(statement(3).entry, k) < at(statement(3).entry, i) implies at(statement(3).entry, dst[k]) == old(src[k]) }, k);
-                    transport(at(statement(3).entry, dst[k]) == old(src[k]), dst[k] == old(src[k])) using {
-                        at(statement(3).entry, dst[k]) == old(src[k]);
-                    };
-                } else {
-                    have k == (i - 1) by {
-                        have k <= (i - 1) by {
-                            apply(int32_less_than_increment_implies_less_equal(k, (i - 1))) using {
-                                k < i;
-                            };
+            have forall (k: int32) { 0 <= k and k < 3 implies src[k] == old(src[k]) } by {
+                intro() {
+                    intro() {
+                        instantiate(at(iteration, forall (k: int32) { 0 <= k and k < 3 implies src[k] == old(src[k]) }), k);
+                        have contains(memory(src[0..3]), memory(src[k])) by {
+                            apply(click::separation::contains_element(src, 0, 3, k));
                         }
-                        apply(int32_less_equal_and_not_less_than_implies_equal(k, (i - 1))) using {
-                            k <= (i - 1);
-                            not k < (i - 1);
-                        };
+                        have contains(memory(dst[i]), memory(dst[i])) by {
+                            apply(click::separation::contains_refl(memory(dst[i])));
+                        }
+                        have separate(memory(dst[i]), memory(src[k])) by {
+                            apply(click::separation::separate_restrict(memory(dst[i]), memory(src[0..3]), memory(dst[i]), memory(src[k])));
+                        }
+                        have separate(statement(2).statement(0).footprint, memory(src[k])) by {
+                            deduce(separate(memory(dst[i]), memory(src[k])));
+                        }
+                        have src[k] == at(iteration, src[k]) by {
+                            preserve(memory(src[k]), statement(2).statement(0));
+                        }
+                        close();
                     }
-                    instantiate(forall (k: int32) { at(statement(3).entry, 0) <= at(statement(3).entry, k) and at(statement(3).entry, k) < at(statement(3).entry, 3) implies at(statement(3).entry, src[k]) == old(src[k]) }, k) using {
-                        0 <= k;
-                        at(statement(3).entry, i) < at(statement(3).entry, 3);
-                        not k < (i - 1);
-                        k < i;
-                        at(statement(3).entry, i) <= at(statement(3).entry, 3);
-                        at(statement(3).entry, i) >= at(statement(3).entry, 0);
-                        k == (i - 1);
-                    };
-                    transport(at(statement(3).entry, src[k]) == old(src[k]), dst[k] == old(src[k])) using {
-                        at(statement(3).entry, src[k]) == old(src[k]);
-                        k == (i - 1);
-                    };
                 }
             }
-            close_invariants() by {
-                both {
-                    both {
-                        arithmetic_certificate signed_int32 {
-                            premise 0: at(statement(3).entry, i) >= at(statement(3).entry, 0) => at(statement(3).entry, i) >= at(statement(3).entry, 0);
-                            premise 1: at(statement(3).entry, i) < at(statement(3).entry, 3) => at(statement(3).entry, i) < at(statement(3).entry, 3);
-                            interval_from_affine 0 (at(statement(3).entry, i)) (0) (2147483647);
-                            interval_from_affine 1 (at(statement(3).entry, i)) (-2147483648) (2);
-                            interval_intersect 2, 3 (0) (2);
-                            interval_atom (1) (1) (1);
-                            interval_add_bounded 4, 5 (1) (3);
-                            trivial => -1 <= 0;
-                            add 0, 7 => (at(statement(3).entry, 0) + -1) <= (at(statement(3).entry, i) + 0);
-                            affine_conclusion 8 6 => i >= 0;
-                            conclusion 9;
-                        }
-                    } and {
-                        arithmetic_certificate signed_int32 {
-                            premise 0: at(statement(3).entry, i) >= at(statement(3).entry, 0) => at(statement(3).entry, i) >= at(statement(3).entry, 0);
-                            premise 1: at(statement(3).entry, i) < at(statement(3).entry, 3) => at(statement(3).entry, i) < at(statement(3).entry, 3);
-                            interval_from_affine 0 (at(statement(3).entry, i)) (0) (2147483647);
-                            interval_from_affine 1 (at(statement(3).entry, i)) (-2147483648) (2);
-                            interval_intersect 2, 3 (0) (2);
-                            interval_atom (1) (1) (1);
-                            interval_add_bounded 4, 5 (1) (3);
-                            affine_conclusion 1 6 => i <= 3;
-                            conclusion 7;
-                        }
-                    }
-                } and {
-                    both {
-                        intro();
-                        enumerate();
-                    } and {
-                        both {
-                            intro();
-                            intro();
-                            assumption();
-                        } and {
-                            both {
-                                arithmetic_certificate signed_int32 {
-                                    premise 0: at(statement(3).entry, i) >= at(statement(3).entry, 0) => at(statement(3).entry, i) >= at(statement(3).entry, 0);
-                                    premise 1: at(statement(3).entry, i) < at(statement(3).entry, 3) => at(statement(3).entry, i) < at(statement(3).entry, 3);
-                                    interval_atom (0) (0) (0);
-                                    interval_from_affine 0 (at(statement(3).entry, i)) (0) (2147483647);
-                                    interval_from_affine 1 (at(statement(3).entry, i)) (-2147483648) (2);
-                                    interval_intersect 3, 4 (0) (2);
-                                    interval_subtract 2, 5 2 (-2) (0);
-                                    interval_atom (2) (2) (2);
-                                    interval_add_bounded 6, 7 (0) (2);
-                                    affine_conclusion 1 8 => 0 <= ((0 - at(statement(3).entry, i)) + 2);
-                                    conclusion 9;
-                                }
-                            } and {
-                                arithmetic_certificate signed_int32 {
-                                    premise 0: at(statement(3).entry, i) >= at(statement(3).entry, 0) => at(statement(3).entry, i) >= at(statement(3).entry, 0);
-                                    premise 1: at(statement(3).entry, i) < at(statement(3).entry, 3) => at(statement(3).entry, i) < at(statement(3).entry, 3);
-                                    interval_atom (0) (0) (0);
-                                    interval_from_affine 0 (at(statement(3).entry, i)) (0) (2147483647);
-                                    interval_from_affine 1 (at(statement(3).entry, i)) (-2147483648) (2);
-                                    interval_intersect 3, 4 (0) (2);
-                                    interval_subtract 2, 5 2 (-2) (0);
-                                    interval_atom (2) (2) (2);
-                                    interval_add_bounded 6, 7 (0) (2);
-                                    interval_atom (3) (3) (3);
-                                    interval_add_bounded 6, 9 (1) (3);
-                                    trivial => 0 <= 0;
-                                    affine_conclusion_pair 11 8 10 => ((0 - at(statement(3).entry, i)) + 2) < ((0 - at(statement(3).entry, i)) + 3);
-                                    conclusion 12;
-                                }
+            step();
+            have forall (k: int32) { 0 <= k and k < i implies dst[k] == old(src[k]) } by {
+                intro() {
+                    intro() {
+                        if k < at(iteration, i) {
+                            have 0 <= k and k < i;
+                            instantiate(at(iteration, forall (k: int32) { 0 <= k and k < i implies dst[k] == old(src[k]) }), k);
+                            have k != at(iteration, i) by { deduce(k < at(iteration, i)); }
+                            have at(iteration, separate(memory(dst[i]), memory(dst[k]))) by {
+                                apply(click::separation::separate_elements(dst, at(iteration, i), k));
                             }
+                            have separate(statement(2).statement(0).footprint, memory(dst[k])) by {
+                                deduce(at(iteration, separate(memory(dst[i]), memory(dst[k]))));
+                            }
+                            have at(statement(2).statement(0).exit, dst[k]) == at(iteration, dst[k]) by {
+                                preserve(memory(dst[k]), statement(2).statement(0));
+                            }
+                            have separate(statement(2).statement(1).footprint, memory(dst[k])) by { deduce(); }
+                            have dst[k] == at(statement(2).statement(1).entry, dst[k]) by {
+                                preserve(memory(dst[k]), statement(2).statement(1));
+                            }
+                            close();
+                        } else {
+                            have k == at(iteration, i) by { deduce(k < i, not k < at(iteration, i), 0 <= at(iteration, i), at(iteration, i) < 3); }
+                            have k < 3 by { deduce(k == at(iteration, i), at(iteration, i) < 3); }
+                            instantiate(at(iteration, forall (k: int32) { 0 <= k and k < 3 implies src[k] == old(src[k]) }), k);
+                            rewrite(k, at(iteration, i));
+                            close();
                         }
                     }
                 }
@@ -178,46 +130,37 @@ int32 copy3(int32 dst[3], int32 src[3]) {
         }
     }
     have dst[0] == old(src[0]) by {
-        instantiate(forall (k: int32) { at(loop(0).exit, 0) <= at(loop(0).exit, k) and at(loop(0).exit, k) < at(loop(0).exit, i) implies at(loop(0).exit, dst[k]) == old(src[k]) }, 0) using {
-            not at(loop(0).exit, i) < at(loop(0).exit, 3);
-            at(loop(0).exit, i) <= at(loop(0).exit, 3);
-            at(loop(0).exit, i) >= at(loop(0).exit, 0);
-        };
-        assumption();
+        have at(loop(0).exit, 0) <= at(loop(0).exit, 0) and at(loop(0).exit, 0) < at(loop(0).exit, i);
+        instantiate(forall (k: int32) { at(loop(0).exit, 0) <= at(loop(0).exit, k) and at(loop(0).exit, k) < at(loop(0).exit, i) implies at(loop(0).exit, dst[k]) == old(src[k]) }, 0);
+        close();
     }
     have dst[1] == old(src[1]) by {
-        instantiate(forall (k: int32) { at(loop(0).exit, 0) <= at(loop(0).exit, k) and at(loop(0).exit, k) < at(loop(0).exit, i) implies at(loop(0).exit, dst[k]) == old(src[k]) }, 1) using {
-            not at(loop(0).exit, i) < at(loop(0).exit, 3);
-            at(loop(0).exit, i) <= at(loop(0).exit, 3);
-            at(loop(0).exit, i) >= at(loop(0).exit, 0);
-        };
-        assumption();
+        have at(loop(0).exit, 0) <= at(loop(0).exit, 1) and at(loop(0).exit, 1) < at(loop(0).exit, i);
+        instantiate(forall (k: int32) { at(loop(0).exit, 0) <= at(loop(0).exit, k) and at(loop(0).exit, k) < at(loop(0).exit, i) implies at(loop(0).exit, dst[k]) == old(src[k]) }, 1);
+        close();
     }
     have dst[2] == old(src[2]) by {
-        instantiate(forall (k: int32) { at(loop(0).exit, 0) <= at(loop(0).exit, k) and at(loop(0).exit, k) < at(loop(0).exit, i) implies at(loop(0).exit, dst[k]) == old(src[k]) }, 2) using {
-            not at(loop(0).exit, i) < at(loop(0).exit, 3);
-            at(loop(0).exit, i) <= at(loop(0).exit, 3);
-            at(loop(0).exit, i) >= at(loop(0).exit, 0);
-        };
-        assumption();
+        have at(loop(0).exit, 0) <= at(loop(0).exit, 2) and at(loop(0).exit, 2) < at(loop(0).exit, i);
+        instantiate(forall (k: int32) { at(loop(0).exit, 0) <= at(loop(0).exit, k) and at(loop(0).exit, k) < at(loop(0).exit, i) implies at(loop(0).exit, dst[k]) == old(src[k]) }, 2);
+        close();
     }
     step();
     have dst[0] == old(src[0]) by {
-        assumption();
+        close();
     }
     have dst[1] == old(src[1]) by {
-        assumption();
+        close();
     }
     have dst[2] == old(src[2]) by {
-        assumption();
+        close();
     }
     have result == old(src[2]) by {
-        assumption();
+        close();
     }
-    assumption();
-    assumption();
-    assumption();
-    assumption();
+    close();
+    close();
+    close();
+    close();
 }
 ```
 

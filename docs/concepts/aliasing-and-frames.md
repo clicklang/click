@@ -86,7 +86,7 @@ through a function pointer, and a recursive call that does it to itself.
 It is the same rule the two-pointer case at the top of this page follows.
 Given
 
-<!-- verified-example: mdtests/pointer_params_separate_by_transfer_and_loan.md -->
+<!-- verified-example: mdtests/pointer_params_separate_by_transfer_and_borrow.md -->
 ```click
 consumes dst[0..1];
 views src[0..1];
@@ -103,7 +103,7 @@ reason that a context cannot own one byte twice.
 
 A clause that is not a plain range contributes nothing here. `owns *r`
 is a plain range — the whole struct — and does separate from a `views` clause,
-but a folded composite's footprint has no spelling as a range, so pairing it
+but a folded composite's footprint cannot be written as a range, so pairing it
 with a view yields nothing and a `separate(...)` requirement is still the way
 to say it.
 
@@ -148,7 +148,7 @@ You can also state preservation directly:
 
 <!-- verified-example: mdtests/write_resources_imply_separate.md -->
 ```click
-ensures src[0] == old(src[0]) by auto();
+ensures src[0] == old(src[0]);
 ```
 
 For larger regions, use quantified or range-shaped facts:

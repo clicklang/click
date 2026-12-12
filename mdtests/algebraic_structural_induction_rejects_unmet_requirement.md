@@ -18,24 +18,27 @@ function rev_onto(xs: List<int32>, acc: List<int32>) -> List<int32>
 theorem rev_onto_length_transport(xs: List<int32>, a: List<int32>, b: List<int32>) {
     requires list::length(a) == list::length(b);
     ensures list::length(rev_onto(xs, a)) == list::length(rev_onto(xs, b)) by {
-        induct(xs) as ih {
+        let ih = induct(xs);
+        match xs {
             List::Nil => {
-                unfold(rev_onto(List<int32>::Nil, a));
-                unfold(rev_onto(List<int32>::Nil, b));
-                assumption();
+                reveal(rev_onto(List<int32>::Nil, a));
+                reveal(rev_onto(List<int32>::Nil, b));
+                close();
             }
             List::Cons(head, tail) => {
                 have list::length(List<int32>::Cons(head, a))
                     == list::length(List<int32>::Cons(head, b)) by {
-                    unfold(list::length(List<int32>::Cons(head, a)));
-                    unfold(list::length(List<int32>::Cons(head, b)));
-                    rewrite(list::length(a) == list::length(b));
-                    normalize();
+                    reveal(list::length(List<int32>::Cons(head, a)));
+                    reveal(list::length(List<int32>::Cons(head, b)));
+                    rewrite(list::length(List<int32>::Cons(head, a)), Nat::Succ(list::length(a)));
+                    rewrite(list::length(List<int32>::Cons(head, b)), Nat::Succ(list::length(b)));
+                    rewrite(list::length(a), list::length(b));
+                    close();
                 }
                 apply(ih(tail, List<int32>::Cons(head, a), b));
-                unfold(rev_onto(List<int32>::Cons(head, tail), a));
-                unfold(rev_onto(List<int32>::Cons(head, tail), b));
-                assumption();
+                reveal(rev_onto(List<int32>::Cons(head, tail), a));
+                reveal(rev_onto(List<int32>::Cons(head, tail), b));
+                close();
             }
         }
     }

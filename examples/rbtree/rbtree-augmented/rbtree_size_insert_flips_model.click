@@ -1,5 +1,3 @@
-arithmetic "integer";
-
 // Remaining insertion flips, with an arbitrary owned black-parent boundary.
 verifying "rb_insert_augmented.c";
 verifying "rbtree_size_compute.c";
@@ -93,15 +91,29 @@ function sized_flip_result(chain: SizedFlipChain, sub: SizedTree) -> SizedTree
     }
 }
 
+theorem sized_flip_root_recolors_from_parent(node: struct rb_node*, parent: struct rb_node*,
+        expected_parent: struct rb_node*, shade: Color, count: int32, left: SizedTree, right: SizedTree) {
+    requires parent == expected_parent;
+    ensures sized_plug(SizedContext::Top, SizedTree::Node(node, expected_parent, Color::Black, count, left, right))
+        == sized_flip_result(SizedFlipChain::Root, SizedTree::Node(node, parent, shade, count, left, right)) by {
+        rewrite(parent, expected_parent);
+        reveal(sized_plug(SizedContext::Top, SizedTree::Node(node, expected_parent, Color::Black, count, left, right)));
+        reveal(sized_flip_result(SizedFlipChain::Root, SizedTree::Node(node, expected_parent, shade, count, left, right)));
+        reveal(sized_recolor(SizedTree::Node(node, expected_parent, shade, count, left, right), Color::Black));
+        close();
+    }
+}
+
 theorem sized_flip_depth_nonnegative(chain: SizedFlipChain) {
     ensures 0 <= sized_flip_depth(chain) by {
-        induct(chain) as ih {
-            SizedFlipChain::Root => { unfold(sized_flip_depth(SizedFlipChain::Root)); normalize(); },
-            SizedFlipChain::Stop(ctx) => { unfold(sized_flip_depth(SizedFlipChain::Stop(ctx))); normalize(); },
-            SizedFlipChain::LL(p, g, pv, gv, other, uncle, up) => { apply(ih(up)); unfold(sized_flip_depth(SizedFlipChain::LL(p, g, pv, gv, other, uncle, up))); arithmetic() using { 0 <= sized_flip_depth(up); }; },
-            SizedFlipChain::LR(p, g, pv, gv, other, uncle, up) => { apply(ih(up)); unfold(sized_flip_depth(SizedFlipChain::LR(p, g, pv, gv, other, uncle, up))); arithmetic() using { 0 <= sized_flip_depth(up); }; },
-            SizedFlipChain::RL(p, g, pv, gv, other, uncle, up) => { apply(ih(up)); unfold(sized_flip_depth(SizedFlipChain::RL(p, g, pv, gv, other, uncle, up))); arithmetic() using { 0 <= sized_flip_depth(up); }; },
-            SizedFlipChain::RR(p, g, pv, gv, other, uncle, up) => { apply(ih(up)); unfold(sized_flip_depth(SizedFlipChain::RR(p, g, pv, gv, other, uncle, up))); arithmetic() using { 0 <= sized_flip_depth(up); }; },
+        let ih = induct(chain);
+        match chain {
+            SizedFlipChain::Root => { reveal(sized_flip_depth(SizedFlipChain::Root)); close(); },
+            SizedFlipChain::Stop(ctx) => { reveal(sized_flip_depth(SizedFlipChain::Stop(ctx))); close(); },
+            SizedFlipChain::LL(p, g, pv, gv, other, uncle, up) => { apply(ih(up)); reveal(sized_flip_depth(SizedFlipChain::LL(p, g, pv, gv, other, uncle, up))); rewrite(sized_flip_depth(SizedFlipChain::LL(p, g, pv, gv, other, uncle, up)), sized_flip_depth(up) + 1); deduce(0 <= sized_flip_depth(up)); },
+            SizedFlipChain::LR(p, g, pv, gv, other, uncle, up) => { apply(ih(up)); reveal(sized_flip_depth(SizedFlipChain::LR(p, g, pv, gv, other, uncle, up))); rewrite(sized_flip_depth(SizedFlipChain::LR(p, g, pv, gv, other, uncle, up)), sized_flip_depth(up) + 1); deduce(0 <= sized_flip_depth(up)); },
+            SizedFlipChain::RL(p, g, pv, gv, other, uncle, up) => { apply(ih(up)); reveal(sized_flip_depth(SizedFlipChain::RL(p, g, pv, gv, other, uncle, up))); rewrite(sized_flip_depth(SizedFlipChain::RL(p, g, pv, gv, other, uncle, up)), sized_flip_depth(up) + 1); deduce(0 <= sized_flip_depth(up)); },
+            SizedFlipChain::RR(p, g, pv, gv, other, uncle, up) => { apply(ih(up)); reveal(sized_flip_depth(SizedFlipChain::RR(p, g, pv, gv, other, uncle, up))); rewrite(sized_flip_depth(SizedFlipChain::RR(p, g, pv, gv, other, uncle, up)), sized_flip_depth(up) + 1); deduce(0 <= sized_flip_depth(up)); },
     }
     }
 }
@@ -110,39 +122,39 @@ theorem sized_flip_context_parent(chain: SizedFlipChain) {
     ensures sized_context_parent(sized_flip_context(chain), 0) == sized_flip_parent(chain) by {
         match chain {
             SizedFlipChain::Root => {
-                rewrite(chain == SizedFlipChain::Root);
-                unfold(sized_flip_context(SizedFlipChain::Root));
-                unfold(sized_context_parent(SizedContext::Top, 0));
-                unfold(sized_flip_parent(SizedFlipChain::Root)); normalize();
+                rewrite(chain, SizedFlipChain::Root);
+                reveal(sized_flip_context(SizedFlipChain::Root));
+                reveal(sized_context_parent(SizedContext::Top, 0));
+                reveal(sized_flip_parent(SizedFlipChain::Root)); close();
             },
             SizedFlipChain::Stop(ctx) => {
-                rewrite(chain == SizedFlipChain::Stop(ctx));
-                unfold(sized_flip_context(SizedFlipChain::Stop(ctx)));
-                unfold(sized_flip_parent(SizedFlipChain::Stop(ctx))); normalize();
+                rewrite(chain, SizedFlipChain::Stop(ctx));
+                reveal(sized_flip_context(SizedFlipChain::Stop(ctx)));
+                reveal(sized_flip_parent(SizedFlipChain::Stop(ctx))); close();
             },
             SizedFlipChain::LL(p, g, pv, gv, other, uncle, up) => {
-                rewrite(chain == SizedFlipChain::LL(p, g, pv, gv, other, uncle, up));
-                unfold(sized_flip_context(SizedFlipChain::LL(p, g, pv, gv, other, uncle, up)));
-                unfold(sized_context_parent(SizedContext::Left(p, g, Color::Red, pv, other, SizedContext::Left(g, sized_flip_parent(up), Color::Black, gv, uncle, sized_flip_context(up))), 0));
-                unfold(sized_flip_parent(SizedFlipChain::LL(p, g, pv, gv, other, uncle, up))); normalize();
+                rewrite(chain, SizedFlipChain::LL(p, g, pv, gv, other, uncle, up));
+                reveal(sized_flip_context(SizedFlipChain::LL(p, g, pv, gv, other, uncle, up)));
+                reveal(sized_context_parent(SizedContext::Left(p, g, Color::Red, pv, other, SizedContext::Left(g, sized_flip_parent(up), Color::Black, gv, uncle, sized_flip_context(up))), 0));
+                reveal(sized_flip_parent(SizedFlipChain::LL(p, g, pv, gv, other, uncle, up))); close();
             },
             SizedFlipChain::LR(p, g, pv, gv, other, uncle, up) => {
-                rewrite(chain == SizedFlipChain::LR(p, g, pv, gv, other, uncle, up));
-                unfold(sized_flip_context(SizedFlipChain::LR(p, g, pv, gv, other, uncle, up)));
-                unfold(sized_context_parent(SizedContext::Right(p, g, Color::Red, pv, other, SizedContext::Left(g, sized_flip_parent(up), Color::Black, gv, uncle, sized_flip_context(up))), 0));
-                unfold(sized_flip_parent(SizedFlipChain::LR(p, g, pv, gv, other, uncle, up))); normalize();
+                rewrite(chain, SizedFlipChain::LR(p, g, pv, gv, other, uncle, up));
+                reveal(sized_flip_context(SizedFlipChain::LR(p, g, pv, gv, other, uncle, up)));
+                reveal(sized_context_parent(SizedContext::Right(p, g, Color::Red, pv, other, SizedContext::Left(g, sized_flip_parent(up), Color::Black, gv, uncle, sized_flip_context(up))), 0));
+                reveal(sized_flip_parent(SizedFlipChain::LR(p, g, pv, gv, other, uncle, up))); close();
             },
             SizedFlipChain::RL(p, g, pv, gv, other, uncle, up) => {
-                rewrite(chain == SizedFlipChain::RL(p, g, pv, gv, other, uncle, up));
-                unfold(sized_flip_context(SizedFlipChain::RL(p, g, pv, gv, other, uncle, up)));
-                unfold(sized_context_parent(SizedContext::Left(p, g, Color::Red, pv, other, SizedContext::Right(g, sized_flip_parent(up), Color::Black, gv, uncle, sized_flip_context(up))), 0));
-                unfold(sized_flip_parent(SizedFlipChain::RL(p, g, pv, gv, other, uncle, up))); normalize();
+                rewrite(chain, SizedFlipChain::RL(p, g, pv, gv, other, uncle, up));
+                reveal(sized_flip_context(SizedFlipChain::RL(p, g, pv, gv, other, uncle, up)));
+                reveal(sized_context_parent(SizedContext::Left(p, g, Color::Red, pv, other, SizedContext::Right(g, sized_flip_parent(up), Color::Black, gv, uncle, sized_flip_context(up))), 0));
+                reveal(sized_flip_parent(SizedFlipChain::RL(p, g, pv, gv, other, uncle, up))); close();
             },
             SizedFlipChain::RR(p, g, pv, gv, other, uncle, up) => {
-                rewrite(chain == SizedFlipChain::RR(p, g, pv, gv, other, uncle, up));
-                unfold(sized_flip_context(SizedFlipChain::RR(p, g, pv, gv, other, uncle, up)));
-                unfold(sized_context_parent(SizedContext::Right(p, g, Color::Red, pv, other, SizedContext::Right(g, sized_flip_parent(up), Color::Black, gv, uncle, sized_flip_context(up))), 0));
-                unfold(sized_flip_parent(SizedFlipChain::RR(p, g, pv, gv, other, uncle, up))); normalize();
+                rewrite(chain, SizedFlipChain::RR(p, g, pv, gv, other, uncle, up));
+                reveal(sized_flip_context(SizedFlipChain::RR(p, g, pv, gv, other, uncle, up)));
+                reveal(sized_context_parent(SizedContext::Right(p, g, Color::Red, pv, other, SizedContext::Right(g, sized_flip_parent(up), Color::Black, gv, uncle, sized_flip_context(up))), 0));
+                reveal(sized_flip_parent(SizedFlipChain::RR(p, g, pv, gv, other, uncle, up))); close();
             },
     }
     }

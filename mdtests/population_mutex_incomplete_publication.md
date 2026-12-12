@@ -41,7 +41,7 @@ uint32 read_member(struct counter* p) {
     requires p->value == count(member(p));
     ensures result == count(member(p));
     ensures p->value == old(p->value);
-} by { execute(); simp(); }
+}
 uint32 run(struct counter* p) {
     owns authority(member(p));
     requires count(member(p)) == 0;
@@ -53,10 +53,10 @@ uint32 run(struct counter* p) {
     step();
     fold(3 of member(p));
     fold(holder(p));
-    have count(member(p)) == 2 by simp();
+    have count(member(p)) == 2 by close();
     let state = fold(control(p), { value: p->value });
     let { lifetime: lifetime } = step(pthread_mutex_init, { state: state });
-    branch { unfold(state); unfold(holder(p)); unfold(3 of member(p)); step(); simp(); } else {}
+    branch { true => { unfold(state); unfold(holder(p)); unfold(3 of member(p)); step(); close(); } false => {} }
     step();
     unfold(state);
     step();
@@ -68,10 +68,10 @@ uint32 run(struct counter* p) {
     unfold(holder(p));
     unfold(3 of member(p));
     step();
-    simp();
+    close();
 }
 ```
 
 ```expect
-fail: could not establish `count(member(p)) == 2`
+fail: could not establish `to_integer(count(member(p))) == 2`
 ```

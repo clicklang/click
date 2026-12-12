@@ -38,10 +38,7 @@ runtime "modeled-pthread";
 verifying "modeled_pthread_shared_readers.c";
 
 void *reader(void *p) {
-    views ((struct cell *)p)->value;
-} by {
-    execute();
-    simp();
+    views (p as (struct cell *))->value;
 }
 
 int32 run(struct cell *task) {
@@ -52,19 +49,25 @@ int32 run(struct cell *task) {
     step();
     step();
     branch {
-        step();
-        simp();
-    } else {}
+        true => {
+            step();
+            close();
+        }
+        false => {}
+    }
     step();
     branch {
-        step();
-        step();
-        simp();
-    } else {}
+        true => {
+            step();
+            step();
+            close();
+        }
+        false => {}
+    }
     step();
     step();
     step();
-    simp();
+    close();
 }
 ```
 

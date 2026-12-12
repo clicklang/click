@@ -8,10 +8,10 @@ own position and the message lists the modules that exist.
 import click::strings;
 
 theorem unused(x: int32) {
-    ensures x == x by simp();
+    ensures x == x by close();
 }
 ```
 
 ```expect
-fail: unknown Click library module `click::strings`; the library has click::primitives, click::nat
+fail: unknown Click library module `click::strings`; the library has click::separation, click::primitives, click::nat
 ```

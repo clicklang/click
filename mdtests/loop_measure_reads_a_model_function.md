@@ -10,7 +10,7 @@ re-folds its resource into a new instance rather than walking into a child.
 At each continuing back edge the bundle owes the two ranking members an Integer
 measure always owes: the value at the next head is at least zero, and it is
 less than the value at this head. Both are ordinary goals, stated here with
-`have` before `close_invariants()`. The head value is nameable because the arm
+`have` before the back edge. The head value is nameable because the arm
 of `match c.model` the proof is in names the model's parts, and
 `chain_len_is_nonnegative` is proved once by structural induction and applied
 to the rebound model. A measure that also reads a C local, one that does not
@@ -49,15 +49,18 @@ function chain_len(m: Chain) -> Integer
 
 theorem chain_len_is_nonnegative(m: Chain) {
     ensures 0 <= chain_len(m) by {
-        induct(m) as ih {
+        let ih = induct(m);
+        match m {
             Chain::Nil => {
-                unfold(chain_len(Chain::Nil));
-                normalize();
+                reveal(chain_len(Chain::Nil));
+                rewrite(chain_len(Chain::Nil()), (0 : Integer));
+                close();
             }
             Chain::Link(rest) => {
                 apply(ih(rest));
-                unfold(chain_len(Chain::Link(rest)));
-                arithmetic() using { 0 <= chain_len(rest); };
+                reveal(chain_len(Chain::Link(rest)));
+                rewrite(chain_len(Chain::Link(rest)), ((chain_len(rest) + 1) : Integer));
+                deduce(0 <= chain_len(rest));
             }
         }
     }
@@ -86,29 +89,31 @@ void countdown(int32 n) {
         decreases chain_len(c.model);
         invariant n >= 0;
 
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             match c.model {
-                Chain::Nil => { contradiction(c.model == Chain::Nil); },
+                Chain::Nil => { close(); },
                 Chain::Link(rest_model) => {
                     have chain_len(c.model) == chain_len(rest_model) + 1 by {
-                        rewrite(c.model == Chain::Link(rest_model));
-                        unfold(chain_len(Chain::Link(rest_model)));
-                        normalize();
+                        rewrite(c.model, Chain::Link(rest_model));
+                        reveal(chain_len(Chain::Link(rest_model)));
+                        rewrite(chain_len(Chain::Link(rest_model)), ((chain_len(rest_model) + 1) : Integer));
+                        close();
                     }
                     match rest_model {
                         Chain::Nil => {
                             apply(chain_len_is_nonnegative(Chain::Nil));
                             have chain_len(c.model) == chain_len(Chain::Nil) + 1 by {
-                                rewrite(c.model == Chain::Link(rest_model));
-                                rewrite(rest_model == Chain::Nil);
-                                unfold(chain_len(Chain::Link(Chain::Nil)));
-                                normalize();
+                                rewrite(c.model, Chain::Link(rest_model));
+                                rewrite(rest_model, Chain::Nil);
+                                reveal(chain_len(Chain::Link(Chain::Nil)));
+                                rewrite(chain_len(Chain::Link(Chain::Nil())), ((chain_len(Chain::Nil()) + 1) : Integer));
+                                close();
                             }
                             have chain_len(Chain::Nil) < chain_len(c.model) by {
-                                arithmetic() using {
-                                    chain_len(c.model) == chain_len(Chain::Nil) + 1;
-                                };
+                                deduce(
+                                    chain_len(c.model) == chain_len(Chain::Nil) + 1
+                                );
                             }
                             let { rest: r } = unfold(c);
                             unfold(r);
@@ -116,27 +121,26 @@ void countdown(int32 n) {
                             step();
                             step();
                             let c = fold(chain(n), { model: Chain::Nil });
-                            close_invariants();
                         },
                         Chain::Link(rest2_model) => {
                             apply(chain_len_is_nonnegative(rest2_model));
                             have chain_len(rest_model) == chain_len(rest2_model) + 1 by {
-                                rewrite(rest_model == Chain::Link(rest2_model));
-                                unfold(chain_len(Chain::Link(rest2_model)));
-                                normalize();
+                                rewrite(rest_model, Chain::Link(rest2_model));
+                                reveal(chain_len(Chain::Link(rest2_model)));
+                                rewrite(chain_len(Chain::Link(rest2_model)), ((chain_len(rest2_model) + 1) : Integer));
+                                close();
                             }
                             have chain_len(rest2_model) < chain_len(c.model) by {
-                                arithmetic() using {
-                                    chain_len(c.model) == chain_len(rest_model) + 1;
-                                    chain_len(rest_model) == chain_len(rest2_model) + 1;
-                                };
+                                deduce(
+                                    chain_len(c.model) == chain_len(rest_model) + 1,
+                                    chain_len(rest_model) == chain_len(rest2_model) + 1
+                                );
                             }
                             let { rest: r } = unfold(c);
                             let { rest: r2 } = unfold(r);
                             step();
                             step();
                             step();
-                            close_invariants();
                         },
                     }
                 },
@@ -146,7 +150,7 @@ void countdown(int32 n) {
     have n == 0;
     unfold(c);
     step();
-    simp();
+    close();
 }
 ```
 

@@ -21,9 +21,9 @@ int32 set(int32* p) {
     ensures result == 1;
 } by {
     unfold(input);
-    execute();
+    step_until(function.exit);
     let output = fold(Cell(p), { value: 1 });
-    simp();
+    close();
 }
 void caller(int32* p) {
     consumes input: Cell(p);
@@ -31,9 +31,7 @@ void caller(int32* p) {
     ensures checked.value == 1;
 } by {
     let { result: p, output: checked } = step(set, { input: input });
-    have 1 == 1 by { normalize(); }
-    execute();
-    simp();
+    have 1 == 1 by { close(); }
 }
 ```
 ```expect

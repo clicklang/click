@@ -23,16 +23,16 @@ resource box(p: struct box*) {
 }
 struct box* create(int32 value) {
     produces box(result);
-} by { execute(); fold(box(result)); simp(); }
+}
 void dispose(struct box* p) {
     consumes box(p);
 } by {
-    if p != 0 { unfold(box(p)); execute(); simp(); }
-    else { unfold(box(p)); execute(); simp(); }
+    if p != 0 { unfold(box(p)); step_until(function.exit); }
+    else { unfold(box(p)); step_until(function.exit); }
 }
 int32 probe(int32 value) {
     ensures result == 0;
-} by { execute(); simp(); }
+}
 ```
 ```expect
 pass

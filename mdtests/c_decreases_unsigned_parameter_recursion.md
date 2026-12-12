@@ -25,17 +25,18 @@ uint32 gcd(uint32 a, uint32 b) {
     ensures result >= 0u32;
 } by {
     branch {
-        step();
-        simp();
-    } else {}
+        true => {
+            step();
+            close();
+        }
+        false => {}
+    }
     have a % b < b by {
-        apply(uint32_remainder_less_than_divisor(a, b)) using {
-            b != 0u32;
-        };
+        apply(integer::uint32_remainder_less_than_divisor(a, b));
     }
     step();
     step();
-    simp();
+    close();
 }
 ```
 

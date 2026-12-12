@@ -22,16 +22,16 @@ verifying "mutex_use_does_not_own.c";
 
 void need_owner(struct holder *holder) {
     owns mutex_live(&holder->mu);
-} by { execute(); simp(); }
+}
 void inner(struct holder *holder) {
     owns mutex_use(&holder->mu);
-} by { step(need_owner, {}); execute(); simp(); }
+} by { step(need_owner); }
 void keep(struct holder *holder) {
     owns mutex_use(&holder->mu);
 } by {
-    step(inner, {});
+    step(inner);
     step();
-    simp();
+    close();
 }
 int32 run(struct holder *holder) {
     owns holder->mu;
@@ -39,10 +39,10 @@ int32 run(struct holder *holder) {
     ensures result == 0;
 } by {
     step();
-    step(keep, {});
+    step(keep);
     step();
     step();
-    simp();
+    close();
 }
 ```
 

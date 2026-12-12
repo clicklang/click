@@ -33,7 +33,7 @@ int32 total(int32* s, int32 scale) {
     requires 0 <= scale and scale <= 100;
     ensures o.size == old(o.size);
     ensures result == o.size + scale;
-} by { execute(); simp(); }
+}
 int32 caller(int32* sq, int32 scale) {
     owns sq[0..1];
     requires 0 <= sq[0] and sq[0] <= 100;
@@ -42,8 +42,6 @@ int32 caller(int32* sq, int32 scale) {
     ensures result == sq[0] + scale;
 } by {
     let o = fold(obj(sq), { size: 5 });
-    execute();
-    simp();
 }
 extern int32 area(int32* self, int32 scale) {
     owns o: obj(self);

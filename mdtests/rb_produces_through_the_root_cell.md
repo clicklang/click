@@ -101,13 +101,27 @@ void rb_set_root(struct rb_node* node, struct rb_root* root) {
     ensures u.model == old(t.model);
 } by {
     match t.model {
-        RbTree::Empty => { contradiction(t.model == RbTree::Empty); },
+        RbTree::Empty => { close(); },
         RbTree::Node(identity, parent, color, left_model, right_model) => {
             let { left: l, right: r } = unfold(t);
-            execute();
-            let u = fold(rb_at(root->rb_node), { model: old(t.model) },
-                         { left: l, right: r });
-            simp();
+            // State the owned cells' frame across the root-pointer store.
+            have separate(memory(node->__rb_parent_color), memory(root->rb_node)) by { close(); };
+            have separate(memory(node->rb_left), memory(root->rb_node)) by { close(); };
+            have separate(memory(node->rb_right), memory(root->rb_node)) by { close(); };
+            step_until(function.exit);
+            let u = fold(rb_at(root->rb_node), {
+                model: old(t.model),
+                left: l, right: r
+            }) {
+                requires (address(root->rb_node) & 7u64) == 0u64 by {
+                    have (address(node) & 7u64) == 0u64 by {
+                        deduce(at(function.entry, aligned(node, 8)));
+                    }
+                    rewrite(root->rb_node, node);
+                    close();
+                }
+            }
+            close();
         },
     }
 }

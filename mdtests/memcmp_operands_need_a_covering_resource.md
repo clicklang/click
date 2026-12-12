@@ -20,15 +20,9 @@ int32 compare4(const uint8* a, const uint8* b) {
     requires viewable(a[0..4]);
     views b[0..4];
     ensures result == 0 implies click::bytes::equal(a, 0u64, b, 0u64, 4u64);
-} by {
-    have forall (k: uint64) {
-        k < 4u64 implies defined(a[k]) and defined(b[k])
-    } by simp();
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: the required loan backing or binding is missing refused during planning; selected resource `views a[0..4]`
+fail: cannot supply `views a[0..4]` at this call
 ```

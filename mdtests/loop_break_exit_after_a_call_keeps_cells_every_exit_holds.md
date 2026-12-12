@@ -1,4 +1,4 @@
-# A fresh post-loop snapshot keeps the cells every exit holds
+# A fresh post-loop state keeps the cells every exit holds
 
 The loop of
 [`loop_break_exit_ordinary_join_keeps_post_loop_read.md`](loop_break_exit_ordinary_join_keeps_post_loop_read.md),
@@ -42,24 +42,32 @@ int32 keep(int32* p, int32* q, int32 flag) {
     owns q[0..1];
     ensures result == old(q[0]);
 } by {
+    have separate(memory(p[0]), memory(q[0]));
     loop {
         decreases 0;
+        invariant q[0] == old(q[0]);
         owns p[0..1];
 
-        preserve by {
+        maintain by {
             if flag == 0 {
                 step();
                 step();
+                have q[0] == old(q[0]) by { close(); }
                 step();
             } else {
                 step();
                 step();
+                have q[0] == old(q[0]) by {
+                    deduce(
+                        old(q[0]) == old(q[0])
+                    );
+                }
                 step();
             }
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 

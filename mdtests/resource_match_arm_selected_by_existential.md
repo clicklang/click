@@ -34,8 +34,8 @@ int32 read_cell(struct cell* node) {
     ensures result >= 0;
 } by {
     match c.model {
-        Maybe::None => { unfold(c); execute(); fold(c); simp(); },
-        Maybe::Some(value) => { unfold(c); execute(); fold(c); simp(); },
+        Maybe::None => { unfold(c); step_until(function.exit); fold(c); close(); },
+        Maybe::Some(value) => { unfold(c); step_until(function.exit); fold(c); close(); },
     }
 }
 ```

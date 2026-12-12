@@ -18,14 +18,16 @@ theorem required(n: uint64, u: uint64) {
     requires u < n;
     ensures g(u) == u by {
         instantiate((0u64..n).all(|k| { g(k) == k }), u);
+        close();
     }
 }
 
 theorem ensured(n: uint64) {
     ensures (0u64..n).all(|k| { g(k) == k }) by {
-        intro();
-        intro();
-        unfold(g(k));
+        intro() {
+            reveal(g(k));
+            close();
+        }
     }
 }
 ```

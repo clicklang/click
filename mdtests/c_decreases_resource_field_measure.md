@@ -41,12 +41,12 @@ void drop_next(struct node* self) {
 } by {
     if self->next == 0 {
         unfold(nodes(self->next));
-        execute();
-        simp();
+        step_until(function.exit);
+        close();
     } else {
         unfold(nodes(self->next));
-        execute();
-        simp();
+        step_until(function.exit);
+        close();
     }
 }
 ```

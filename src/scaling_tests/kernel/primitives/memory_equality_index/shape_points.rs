@@ -1,0 +1,75 @@
+// Scaling tests of `src/kernel/primitives/memory_equality_index/shape_points.rs`:
+// deterministic work measured at several input sizes. Included into its
+// `scaling_tests` module; see "Scaling tests" in `docs/internals/testing.md`.
+
+use super::*;
+
+/// A held iterated clause whose element base is a different term proven
+/// equal to the required base is found through the base's class, and the
+/// work does not grow with unrelated clauses held beside it. A base that is
+/// not proven equal finds no clause.
+#[test]
+fn iterated_clause_at_an_equal_base_is_found_by_its_class() {
+    let clause = |base: u64| {
+        IteratedMemory::new(
+            "cells",
+            Address::symbolic(Variable(base)),
+            4,
+            1,
+            0,
+            1,
+            0u32.into(),
+            8u32.into(),
+            IteratedGuard::new(
+                Address::symbolic(Variable(988_000)),
+                ProgramType::Int32,
+                4,
+                true,
+                0u32.into(),
+            ),
+        )
+        .unwrap()
+    };
+    let owned = |base| ResourceFact::own(Resource::iterated(clause(base)));
+    let mut samples = Vec::new();
+    for size in [1_u64, 16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let assumptions = PureFactContext::new().assume_proposition(Proposition::condition_is(
+            StoredConditionTerm::written_pointer_equal(
+                &Pointer::new(
+                    Address::symbolic(Variable(988_001)),
+                    ProgramType::Int32Pointer,
+                ),
+                &Pointer::new(
+                    Address::symbolic(Variable(988_002)),
+                    ProgramType::Int32Pointer,
+                ),
+            ),
+            true,
+        ));
+        let mut resources =
+            ResourceContext::new_with_equalities(&assumptions).unchecked_with_fact(owned(988_001));
+        for index in 0..size {
+            resources = resources.unchecked_with_fact(owned(989_000 + index));
+        }
+        resources.synchronize_memory_equalities(&assumptions);
+        let ((found, missed), work) = crate::instrumentation::measure_deterministic_work(|| {
+            (
+                resources
+                    .clone()
+                    .without_fact(&owned(988_002), &assumptions),
+                resources
+                    .clone()
+                    .without_fact(&owned(988_003), &assumptions),
+            )
+        });
+        let residual = found.expect("the clause at the equal base");
+        assert_eq!(residual.iter().count(), size as usize);
+        assert!(missed.is_none(), "an unrelated base found a clause");
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|&work| work <= samples[0] + 64),
+        "iterated class lookup scanned held clauses: {samples:?}"
+    );
+}

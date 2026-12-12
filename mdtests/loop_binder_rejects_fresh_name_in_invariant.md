@@ -47,18 +47,15 @@ void bump_n(struct cell* p, int32 n) {
         invariant i <= n;
         invariant d.count == old(c.count) + i;
 
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             unfold(d);
             step();
             step();
             let d = fold(counter(p), { count: old(c.count) + i });
-            close_invariants();
         }
     }
-    have i == n by simp();
-    execute();
-    simp();
+    have i == n by close();
 }
 ```
 

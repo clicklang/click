@@ -41,10 +41,10 @@ void copy_across(struct pair *p) {
     let restored = fold(pair_state(p), { a: p->a, b: p->b });
     step(pthread_mutex_unlock, { access: access, guard: guard, state: restored });
     step();
-    simp();
+    close();
 }
 ```
 
 ```expect
-fail: fold of `pair_state` must supply its named child `second` in its child map
+fail: fold of `pair_state` must supply its named child `second` in its input map
 ```

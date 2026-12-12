@@ -17,9 +17,9 @@ resource cell(p: int32*) {
 void dispose(struct packet input) {
     consumes cell(input.data);
     ensures input.data[0] == old(input.data[0]);
-} by { unfold(cell(input.data)); execute(); simp(); }
+} by { unfold(cell(input.data)); }
 ```
 
 ```expect
-fail: an allocation was released in between
+fail: `input->data[0]` changed since function entry: an allocation was released in between
 ```

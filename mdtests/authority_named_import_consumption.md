@@ -14,8 +14,8 @@ void retire(int32* pool) {
     owns authority(ticket(pool));
     consumes left: ticket(pool);
     consumes right: ticket(pool);
-    ensures count(ticket(pool)) == old(count(ticket(pool))) - 2;
-} by { unfold(left); unfold(right); execute(); simp(); }
+    ensures to_integer(count(ticket(pool))) == to_integer(old(count(ticket(pool))) - 2);
+} by { unfold(left); unfold(right); }
 ```
 
 ```expect

@@ -2,7 +2,7 @@
 
 This checks the unexpanded `bump_n` proof: the body states `c.count == i`
 before the increment, refolds `counter(p)` with the new model, and lets
-`close_invariants()` discharge the bundle at the back edge.
+the back edge close the bundle with `close()`.
 
 ```c filename=loop_binder_counter_model_concise_proof.c
 struct cell { int32 value; };
@@ -42,19 +42,16 @@ void bump_n(struct cell* p, int32 n) {
         invariant i <= n;
         invariant c.count == old(c.count) + i;
 
-        initialize by simp();
-        preserve by {
-            have c.count == i by { simp() using { c.count == old(c.count) + i; old(c.count) == 0; }; }
+        initialize by close();
+        maintain by {
+            have c.count == i by { deduce(c.count == old(c.count) + i, old(c.count) == 0); }
             unfold(c);
             step();
             step();
             let c = fold(counter(p), { count: old(c.count) + i });
-            close_invariants();
         }
     }
-    have i == n by simp();
-    execute();
-    simp();
+    have i == n by close();
 }
 ```
 

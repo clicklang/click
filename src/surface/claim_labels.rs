@@ -1,208 +1,285 @@
-//! The labels Click prints for proof obligations and accepts back from
+//! The names Click prints for proof obligations and accepts back from
 //! `click expand --claim`, `click audit --claim`, and diagnostics.
 //!
-//! A claim is named by its owner (a function, theorem, or tactic) and either
-//! the name the author wrote (`ensures sorted: P` is `f.sorted`) or the kind
-//! of clause it was written as and its 0-based position among the owner's
-//! clauses of that kind: the third written `ensures` is `f.ensures_2`
-//! however many `owns` or `produces` clauses come before it. A grouped proof
-//! is `f.contract`.
+//! A claim is named by where it is written: the keyword of the clause that
+//! states it (`ensures`, `owns`, `produces`, `exceptional`), the `by` of a
+//! grouped proof, or a function's name for the body-safety claim of a
+//! contract that states none. The name prints as `file:line:column`.
 //!
-//! The label is a display and lookup name only. The kernel identifies a
+//! The name is a display and lookup name only. The kernel identifies a
 //! claim by its position among the owner's flattened claims
-//! ([`crate::kernel::CFunctionContractClaimKey`]); a flattened aggregate
-//! clause gives several kernel claims the one label of the clause the author
+//! ([`crate::kernel::FunctionContractClaimKey`]); a flattened aggregate
+//! clause gives several kernel claims the one name of the clause the author
 //! wrote.
 
-/// The kind of written clause a claim comes from; its word names the claim.
+/// The identity of one proof obligation: what diagnostics print for it and
+/// what `click expand --claim` and `click audit --claim` select. It also
+/// records the declaration (function, theorem, or tactic) that owns the
+/// claim, so a reader asks for the owner instead of taking the printed
+/// identity apart. Equality, order, and hashing use the identity alone.
+#[derive(Clone, Debug)]
+pub struct ClaimId {
+    owner: std::sync::Arc<str>,
+    text: std::sync::Arc<str>,
+    /// The identity followed by the owner, as messages print the claim.
+    printed: std::sync::Arc<str>,
+}
+
+impl ClaimId {
+    /// The claim of `owner` written at `position`. A declaration built
+    /// without a source has no position, and its claims are named by their
+    /// owner alone.
+    pub(crate) fn at(owner: &str, position: Option<&crate::source::SourcePosition>) -> Self {
+        Self::at_named(owner, None, position)
+    }
+
+    /// As [`Self::at`], for a clause the author named, `ensures name: P`:
+    /// messages print the name beside the owner, `12:5 (name in f)`. The
+    /// name is not part of the identity.
+    pub(crate) fn at_named(
+        owner: &str,
+        name: Option<&str>,
+        position: Option<&crate::source::SourcePosition>,
+    ) -> Self {
+        let text = match position {
+            Some(position) => match &position.origin {
+                Some(origin) => format!("{}:{}:{}", origin.filename, origin.line, position.column),
+                None => format!("{}:{}", position.line, position.column),
+            },
+            None => owner.to_string(),
+        };
+        Self::with_name(owner, name, text)
+    }
+
+    pub(crate) fn new(owner: &str, text: String) -> Self {
+        Self::with_name(owner, None, text)
+    }
+
+    fn with_name(owner: &str, name: Option<&str>, text: String) -> Self {
+        let printed = if text == "program.termination" || text == owner {
+            text.clone()
+        } else {
+            let display = crate::languages::source_display_name(owner);
+            let owner = display.as_deref().unwrap_or(owner);
+            match name {
+                Some(name) => format!("{text} ({name} in {owner})"),
+                None => format!("{text} (in {owner})"),
+            }
+        };
+        Self {
+            owner: owner.into(),
+            text: text.into(),
+            printed: printed.into(),
+        }
+    }
+
+    /// The claim as messages print it: its identity followed by the
+    /// declaration that owns it, `file.click:12:5 (in f)`.
+    pub fn printed(&self) -> &str {
+        &self.printed
+    }
+
+    /// The whole-program termination claim, which no declaration owns.
+    pub fn program_termination() -> &'static Self {
+        static CLAIM: std::sync::OnceLock<ClaimId> = std::sync::OnceLock::new();
+        CLAIM.get_or_init(|| Self::new("program", "program.termination".to_string()))
+    }
+
+    /// A claim for a unit test that builds a proof without a declaration:
+    /// `name` is its printed identity and the part before its first `.` its
+    /// owner. Leaked, so a test proof can borrow it for any lifetime.
+    #[cfg(test)]
+    pub(crate) fn test(name: &str) -> &'static Self {
+        let owner = name.split_once('.').map_or(name, |(owner, _)| owner);
+        Box::leak(Box::new(Self::new(owner, name.to_string())))
+    }
+
+    /// Whether this is [`Self::program_termination`].
+    pub fn is_program_termination(&self) -> bool {
+        &*self.text == "program.termination"
+    }
+
+    /// The declaration that owns this claim.
+    pub fn owner(&self) -> &str {
+        &self.owner
+    }
+
+    /// The printed identity.
+    pub fn as_str(&self) -> &str {
+        &self.text
+    }
+}
+
+impl PartialEq for ClaimId {
+    fn eq(&self, other: &Self) -> bool {
+        self.text == other.text
+    }
+}
+
+impl Eq for ClaimId {}
+
+impl PartialEq<&str> for ClaimId {
+    fn eq(&self, other: &&str) -> bool {
+        &*self.text == *other
+    }
+}
+
+#[cfg(test)]
+impl PartialEq<String> for ClaimId {
+    fn eq(&self, other: &String) -> bool {
+        *self.text == **other
+    }
+}
+
+/// Builds a test claim as [`ClaimId::test`] does.
+#[cfg(test)]
+impl From<&str> for ClaimId {
+    fn from(name: &str) -> Self {
+        Self::test(name).clone()
+    }
+}
+
+impl std::hash::Hash for ClaimId {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.text.hash(state);
+    }
+}
+
+impl PartialOrd for ClaimId {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for ClaimId {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.text.cmp(&other.text)
+    }
+}
+
+/// A claim prints as its identity followed by the declaration that owns
+/// it, `file.click:12:5 (in f)`, so a message says both where the claim is
+/// written and whose it is. `click expand --claim` and `click audit --claim`
+/// accept the printed form.
+impl std::fmt::Display for ClaimId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.printed)
+    }
+}
+
+/// `argument` without the ` (in owner)` or ` (name in owner)` a printed
+/// claim ends with.
+pub fn strip_printed_owner(argument: &str) -> &str {
+    argument
+        .strip_suffix(')')
+        .and_then(|rest| rest.split_once(" ("))
+        .filter(|(_, note)| note.starts_with("in ") || note.contains(" in "))
+        .map_or(argument, |(identity, _)| identity)
+}
+
+/// The kind of written claim clause.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub(crate) enum ClaimClauseKind {
     /// `ensures P`.
     Ensures,
-    /// `exceptional ensures P`.
-    ExceptionalEnsures,
     /// `owns R`: the function returns the resource it was lent.
     Owns,
     /// `produces R`, including one nested in a contract `if`.
     Produces,
 }
 
-impl ClaimClauseKind {
-    const ALL: [Self; 4] = [
-        Self::Ensures,
-        Self::ExceptionalEnsures,
-        Self::Owns,
-        Self::Produces,
-    ];
-
-    /// The word a label spells the kind with.
-    pub(crate) const fn word(self) -> &'static str {
-        match self {
-            Self::Ensures => "ensures",
-            Self::ExceptionalEnsures => "exceptional_ensures",
-            Self::Owns => "owns",
-            Self::Produces => "produces",
-        }
-    }
-
-    /// The kind of a postcondition clause, read from the clause itself. The
-    /// parser records the kind as written; this serves blocks built without
-    /// a source and agrees with the parser for every clause it builds.
-    pub(crate) fn of_ensure(clause: &super::EnsureClause) -> Self {
-        match clause.ensure() {
-            super::Ensure::Resource(_) if clause.borrowed() => Self::Owns,
-            super::Ensure::Resource(_) => Self::Produces,
-            super::Ensure::Proposition(_) => Self::Ensures,
-        }
-    }
+/// The claim `text` points at in `source`, read with the C sources
+/// `c_sources`: the innermost claim whose clause or proof covers the first
+/// character of `text` (or the character after a `‸` in it), as
+/// `click expand --claim FILE:LINE:COLUMN` selects it. `text` must occur
+/// exactly once.
+#[cfg(test)]
+#[track_caller]
+pub(crate) fn claim(source: &str, c_sources: &[(&str, &str)], text: &str) -> String {
+    claim_with_inputs(
+        source,
+        &super::ProgramInputs::Bundle(c_sources.to_vec()),
+        text,
+    )
 }
 
-/// One written claim clause: its kind and its 0-based position among its
-/// owner's clauses of that kind.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
-pub(crate) struct ClaimClauseId {
-    pub(crate) kind: ClaimClauseKind,
-    pub(crate) index: usize,
+/// As [`claim`], for `source` verified against `inputs`.
+#[cfg(test)]
+#[track_caller]
+pub(crate) fn claim_with_inputs(
+    source: &str,
+    inputs: &super::ProgramInputs<'_>,
+    text: &str,
+) -> String {
+    super::expansion::claim_by_text(None, source, inputs, text)
 }
 
-/// Numbers written clauses per kind, in source order.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct ClaimClauseCounter {
-    counts: [usize; ClaimClauseKind::ALL.len()],
+/// `claim`, named in `source`, as the expansion `expanded` places it. A
+/// written proof moves every claim after its insertion point, so a test
+/// checks expanded text under this name, never under `claim` itself.
+#[cfg(test)]
+#[track_caller]
+pub(crate) fn claim_after_expansion(
+    source: &str,
+    expanded: &str,
+    c_sources: &[(&str, &str)],
+    claim: &str,
+) -> String {
+    super::claim_in_rewritten_source(
+        None,
+        source,
+        expanded,
+        &super::ProgramInputs::Bundle(c_sources.to_vec()),
+        claim,
+    )
+    .unwrap_or_else(|error| panic!("{claim}: {}", error.report()))
+    .as_str()
+    .to_string()
 }
 
-impl ClaimClauseCounter {
-    /// The id of the next written clause of `kind`.
-    pub(crate) fn next(&mut self, kind: ClaimClauseKind) -> ClaimClauseId {
-        let count = &mut self.counts[kind as usize];
-        let id = ClaimClauseId {
-            kind,
-            index: *count,
-        };
-        *count += 1;
-        id
-    }
+/// As [`claim`], in `project`'s entry module.
+#[cfg(test)]
+#[track_caller]
+pub(crate) fn claim_in_project(
+    project: &super::ClickProject,
+    inputs: &super::ProgramInputs<'_>,
+    text: &str,
+) -> String {
+    super::expansion::claim_by_text(Some(project), "", inputs, text)
 }
 
-/// The label of a claim of `owner`: its written name, or its clause kind
-/// and per-kind index.
-pub(crate) fn claim_label(owner: &str, name: Option<&str>, id: ClaimClauseId) -> String {
-    match name {
-        Some(name) => format!("{owner}.{name}"),
-        None => format!("{owner}.{}_{}", id.kind.word(), id.index),
-    }
-}
-
-/// The label of `owner`'s grouped proof, or of a tactic's whole contract.
-pub(crate) fn contract_claim_label(owner: &str) -> String {
-    format!("{owner}.contract")
-}
-
-/// The label of a function's body-safety obligation, proved when the
-/// contract states no claim.
-pub(crate) fn body_safety_label(owner: &str) -> String {
-    format!("{owner}.body_safety")
-}
-
-/// The label of a loop phase proof: `f.loop(0).initialize` or
-/// `f.loop(0).preserve`.
-pub(crate) fn loop_phase_claim_label(owner: &str, loop_index: usize, phase: &str) -> String {
-    format!("{owner}.loop({loop_index}).{phase}")
-}
-
-/// The loop index and phase a loop phase label of `owner` names, by
-/// [`loop_phase_claim_label`].
-pub(crate) fn parse_loop_phase_claim_label<'a>(
-    owner: &str,
-    label: &'a str,
-) -> Option<(usize, &'a str)> {
-    let rest = label.strip_prefix(owner)?.strip_prefix(".loop(")?;
-    let (loop_index, phase) = rest.split_once(").")?;
-    matches!(phase, "initialize" | "preserve")
-        .then_some(())
-        .and(loop_index.parse().ok())
-        .map(|loop_index| (loop_index, phase))
-}
-
-/// The ids of written clauses flattened into claims: `source_clauses[i]` is
-/// the written clause claim `i` came from and `kinds[c]` the kind of written
-/// clause `c`. Members of one flattened clause share its id.
-pub(crate) fn flattened_claim_ids(
-    kinds: &[ClaimClauseKind],
-    source_clauses: &[usize],
-) -> Vec<ClaimClauseId> {
-    let mut counter = ClaimClauseCounter::default();
-    let written = kinds
-        .iter()
-        .map(|kind| counter.next(*kind))
-        .collect::<Vec<_>>();
-    source_clauses
-        .iter()
-        .map(|source| written[*source])
-        .collect()
+/// As [`claim`], for a sidecar of a prepared program.
+#[cfg(test)]
+#[track_caller]
+pub(crate) fn claim_prepared(
+    source: &str,
+    import: impl Into<crate::languages::PreparedProgram>,
+    text: &str,
+) -> String {
+    claim_with_inputs(source, &super::ProgramInputs::program(import), text)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+mod rewritten_source_tests {
+    use crate::surface::{ProgramInputs, claim_in_rewritten_source};
 
+    /// Writing out an implicit grouped proof moves the contract claim from
+    /// the closing brace to the new `by`, and a line added above moves every
+    /// claim; the rewritten source still names the same claim.
     #[test]
-    fn each_clause_kind_counts_separately() {
-        use ClaimClauseKind::*;
-        let ids = flattened_claim_ids(
-            &[Owns, Ensures, Produces, Owns, Ensures],
-            &[0, 1, 2, 2, 3, 4],
-        );
-        let labels = ids
-            .iter()
-            .map(|id| claim_label("f", None, *id))
-            .collect::<Vec<_>>();
-        assert_eq!(
-            labels,
-            [
-                "f.owns_0",
-                "f.ensures_0",
-                "f.produces_0",
-                "f.produces_0",
-                "f.owns_1",
-                "f.ensures_1"
-            ]
-        );
-        assert_eq!(
-            claim_label(
-                "f",
-                Some("sorted"),
-                ClaimClauseId {
-                    kind: Ensures,
-                    index: 3
-                }
-            ),
-            "f.sorted"
-        );
-        assert_eq!(
-            claim_label(
-                "f",
-                None,
-                ClaimClauseId {
-                    kind: ExceptionalEnsures,
-                    index: 1
-                }
-            ),
-            "f.exceptional_ensures_1"
-        );
-        assert_eq!(contract_claim_label("f"), "f.contract");
-        assert_eq!(
-            loop_phase_claim_label("f", 2, "preserve"),
-            "f.loop(2).preserve"
-        );
-        assert_eq!(
-            parse_loop_phase_claim_label("f", "f.loop(2).preserve"),
-            Some((2, "preserve"))
-        );
-        assert_eq!(parse_loop_phase_claim_label("f", "f.loop(2).other"), None);
-        assert_eq!(
-            parse_loop_phase_claim_label("g", "f.loop(2).preserve"),
-            None
-        );
+    fn a_rewrite_that_moves_a_claim_keeps_naming_it() {
+        let sources = [("id.c", "int32 id(int32 x) { return x; }")];
+        let inputs = ProgramInputs::Bundle(sources.to_vec());
+        let original = "verifying \"id.c\";\nint32 id(int32 x) {\n    ensures result == x;\n}\n";
+        let rewritten = "verifying \"id.c\";\n\nint32 id(int32 x) {\n    ensures result == x;\n} by {\n    step();\n    close();\n}\n";
+        let before = super::claim(original, &sources, "ensures result");
+        let after = super::claim(rewritten, &sources, "ensures result");
+        assert_ne!(before, after);
+        let translated =
+            claim_in_rewritten_source(None, original, rewritten, &inputs, &before).unwrap();
+        assert_eq!(translated.as_str(), after);
+        // Without a rewrite the claim is unchanged.
+        let same = claim_in_rewritten_source(None, original, original, &inputs, &before).unwrap();
+        assert_eq!(same.as_str(), before);
     }
 }

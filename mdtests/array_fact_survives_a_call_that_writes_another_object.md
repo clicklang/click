@@ -29,9 +29,6 @@ function icount(p: int32[], lo: int32, hi: int32) -> Integer {
 
 void touch_g() {
     owns g[0..1];
-} by {
-    execute();
-    simp();
 }
 
 int32 keep_h() {
@@ -42,12 +39,12 @@ int32 keep_h() {
 } by {
     have 0 <= 0;
     have icount(h, 0, 0) == 0 by {
-        peel(icount(h, 0, 0)) using { 0 <= 0; };
-        normalize();
+        apply(integer_range_fold_empty(icount(h, 0, 0)));
+        close();
     }
-    execute();
+    step_until(function.exit);
     have icount(h, 0, 0) == 0;
-    simp();
+    close();
 }
 ```
 

@@ -1,11 +1,11 @@
-# A symbolic array load remains on the loop store's history
+# A symbolic loop read survives a disjoint store
 
 The loop reads a symbolic `next[cur]` after writing the disjoint `visited`
-array. One quantified transport carries every guarded `next[k]` value from
-the iteration-entry snapshot through the store, inside a `have` in `preserve`.
-The guard supplies the read index bounds, and the `using` list supplies the
-write index bounds and separation. An unrelated existential fact keeps the
-proof on the explicit transport path.
+array. For each guarded index, explicit containment restricts the array
+separation to the read cell and the written cell. A `preserve` step carries
+that read across the store's footprint. Instantiating the saved bounded-value
+invariant and rewriting with the preserved equality restores the invariant
+before the next iteration. An unrelated existential fact remains in scope.
 
 ```c filename=loop_symbolic_disjoint_array_store_frame.c
 void traverse(int32 *next, int32 *visited, int32 n, int32 from, int32 to) {
@@ -35,8 +35,8 @@ void traverse(int32 *next, int32 *visited, int32 n, int32 from, int32 to) diverg
     step();
     step();
     have exists (fuel: Nat) { fuel == Nat::Zero } by {
-        witness { fuel: Nat::Zero };
-        normalize();
+        witness(Nat::Zero);
+        close();
     }
     loop diverges {
         invariant 0 <= cur;
@@ -46,55 +46,75 @@ void traverse(int32 *next, int32 *visited, int32 n, int32 from, int32 to) diverg
         };
         views next[0..n];
         owns visited[0..n];
-        initialize by { simp(); }
-        preserve by {
-            mark iter;
-            have forall (k: int32) {
-                0 <= k and k < n implies at(iter, next[k]) == at(iter, next[k])
-            } by {
-                intro(); intro(); normalize();
-            }
+        initialize by { close(); }
+        maintain by {
+            let iter = statement(1).statement(0).entry;
             have 0 <= next[cur] and next[cur] < n by {
                 instantiate(forall (k: int32) {
                     0 <= k and k < n implies 0 <= next[k] and next[k] < n
-                }, cur) using { 0 <= cur; cur < n; };
-                assumption();
+                }, cur);
+                close();
             }
             if cur == to {
                 step();
                 step();
-                simp();
+                close();
             } else {
                 step();
-            }
-            step();
-            step();
-            have forall (k: int32) {
-                0 <= k and k < n implies at(iter, next[k]) == next[k]
-            } by {
-                transport(
-                    forall (k: int32) {
-                        0 <= k and k < n implies at(iter, next[k]) == at(iter, next[k])
-                    },
-                    forall (k: int32) {
-                        0 <= k and k < n implies at(iter, next[k]) == next[k]
+                step();
+                step();
+                have forall (k: int32) {
+                    0 <= k and k < n implies at(iter, next[k]) == next[k]
+                } by {
+                    intro() {
+                        intro() {
+                            have contains(memory(visited[0..n]), memory(visited[cur])) by {
+                                apply(click::separation::contains_element(visited, 0, n, cur));
+                            }
+                            have contains(memory(next[0..n]), memory(next[k])) by {
+                                apply(click::separation::contains_element(next, 0, n, k));
+                            }
+                            have separate(memory(visited[cur]), memory(next[k])) by {
+                                apply(click::separation::separate_restrict(memory(visited[0..n]), memory(next[0..n]), memory(visited[cur]), memory(next[k])));
+                            }
+                            have separate(loop(0).statement(1).footprint, memory(next[k])) by {
+                                deduce(separate(memory(visited[cur]), memory(next[k])));
+                            }
+                            have next[k] == at(iter, next[k]) by {
+                                preserve(memory(next[k]), loop(0).statement(1));
+                            }
+                            close();
+                        }
                     }
-                ) using {
-                    forall (k: int32) {
-                        0 <= k and k < n implies at(iter, next[k]) == at(iter, next[k])
-                    };
-                    0 <= cur;
-                    cur < n;
-                    separate(memory(next[0..n]), memory(visited[0..n]));
-                };
-                assumption();
+                }
+                have forall (k: int32) {
+                    0 <= k and k < n implies 0 <= next[k] and next[k] < n
+                } by {
+                    intro() {
+                        intro() {
+                            instantiate(at(iter, forall (j: int32) {
+                                0 <= j and j < n implies 0 <= next[j] and next[j] < n
+                            }), k);
+                            instantiate(forall (j: int32) {
+                                0 <= j and j < n implies at(iter, next[j]) == next[j]
+                            }, k);
+                            rewrite(next[k], at(iter, next[k]));
+                            close();
+                        }
+                    }
+                }
+                have 0 <= next[cur] and next[cur] < n by {
+                    instantiate(forall (k: int32) {
+                        0 <= k and k < n implies 0 <= next[k] and next[k] < n
+                    }, cur);
+                    close();
+                }
+                step();
+                have 0 <= cur by { close(); }
+                have cur < n by { close(); }
             }
-            step();
-            close_invariants();
         }
     }
-    execute();
-    simp();
 }
 ```
 

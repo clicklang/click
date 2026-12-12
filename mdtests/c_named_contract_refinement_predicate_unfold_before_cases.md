@@ -36,26 +36,23 @@ void clear_if_active(int32 active, int32* cell) {
 } by {
     if active != 0 {
         unfold(optional_cell(active, cell));
-        execute();
+        step_until(function.exit);
         fold(optional_cell(active, cell));
-        simp();
+        close();
     } else {
         unfold(optional_cell(active, cell));
-        execute();
-        fold(optional_cell(active, cell));
-        simp();
     }
 }
 
 theorem clear_if_active_satisfies_contract() {
     ensures ClearsWhenActive(&clear_if_active) by {
-        unfold(ClearsWhenActive);
-        unfold(ActiveIsZero);
+        reveal(ClearsWhenActive(&clear_if_active));
+        reveal(ActiveIsZero(active, cell));
 
         if active != 0 {
-            simp();
+            close();
         } else {
-            simp();
+            close();
         }
     }
 }

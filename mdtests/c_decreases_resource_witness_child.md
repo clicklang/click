@@ -4,7 +4,7 @@ A `let` witness of a recursive resource has no C spelling, so a recursive
 call cannot name it syntactically. The structural measure accepts the call
 when the exact definition, instantiated over a symbolic entry state, lets the
 pure kernel decide that the call's argument is the witness pointer: here the
-where-fact and the alignment evidence make `(struct node *)(node->word & ~1)`
+where-fact and the alignment evidence make `(node->word & ~1) as (struct node *)`
 the witness. The ordinary contract still certifies the resource transfer.
 
 ```c filename=c_decreases_resource_witness_child.c
@@ -23,12 +23,13 @@ uint32 count_nodes(struct node *node) {
 ```
 
 ```click
+import click::separation;
 resource marked_list(node: struct node*) {
     if node != 0 {
         owns allocation(node, sizeof(struct node));
         owns *node;
         fact aligned(node, 8);
-        let next: struct node* where aligned(next, 8) and node->word == address(next) + (node->word & 1) and ((struct node*)(node->word & ~1)) == next;
+        let next: struct node* where aligned(next, 8) and node->word == address(next) + (node->word & 1) and ((node->word & ~1) as (struct node *)) == next;
         owns marked_list(next);
     }
 }
@@ -40,13 +41,38 @@ uint32 count_nodes(struct node* node) {
     owns marked_list(node);
 } by {
     if node == 0 {
-        execute();
-        simp();
+        step_until(function.exit);
+        close();
     } else {
-        unfold(marked_list(node));
-        execute();
+        let { next: child } = unfold(marked_list(node));
+        step_until(statement(1).entry);
+        step();
+        have separate(statement(1).region(0).footprint, memory(node->word)) by {
+            deduce();
+        }
+        have *((&node->word) as (int32 **)) == at(statement(1).entry, *((&node->word) as (int32 **))) by {
+            preserve(memory(node->word), statement(1).region(0));
+        }
+        have ((node->word & ~1) as (struct node *)) == child by { close(); }
+        have separate(marked_list(child), memory(node->word)) by { close(); }
+        step();
+        have contains(marked_list(child), statement(1).region(1).footprint) by { close(); }
+        apply(separation::contains_refl(memory(node->word)));
+        apply(separation::separate_restrict(marked_list(child), memory(node->word), statement(1).region(1).footprint, memory(node->word)));
+        have *((&node->word) as (int32 **)) == at(statement(1).call(count_nodes, 0).entry, *((&node->word) as (int32 **))) by {
+            preserve(memory(node->word), statement(1).region(1));
+        }
+        have ((node->word & ~1) as (struct node *)) == child by { close(); }
+        step();
+        have separate(statement(1).assignment(rest, 0).footprint, memory(node->word)) by {
+            deduce();
+        }
+        have *((&node->word) as (int32 **)) == at(statement(1).region(2).entry, *((&node->word) as (int32 **))) by {
+            preserve(memory(node->word), statement(1).assignment(rest, 0));
+        }
+        have ((node->word & ~1) as (struct node *)) == child by { close(); }
         fold(marked_list(node));
-        simp();
+
     }
 }
 ```

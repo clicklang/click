@@ -9,13 +9,22 @@ int caller(int *p) { return use_view(&view, p); }
 ```click
 contract const int *View(int *p) { ensures result == p; }
 verifying "main.c";
-const int *view(int *p) { ensures result == p; } by { execute(); simp(); }
+const int *view(int *p) { ensures result == p; }
 int use_view(const int *(*f)(int *), int *p) {
     requires View(f);
     views p[0..1];
     ensures result == p[0];
-} by { execute(); simp(); }
-int caller(int *p) { views p[0..1]; ensures result == p[0]; } by { execute(); simp(); }
+}
+theorem view_satisfies_View() {
+    ensures View(&view) by {
+        reveal(View(&view));
+        close();
+    }
+}
+
+int caller(int *p) { views p[0..1]; ensures result == p[0]; } by {
+    apply(view_satisfies_View());
+}
 ```
 
 ```expect

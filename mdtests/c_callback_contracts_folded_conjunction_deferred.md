@@ -29,9 +29,9 @@ int32 invoke(void (*callback)(int32*, int32), int32* data, int32 count) {
     requires count >= 0;
     owns Buffer(data, count);
     ensures result == 0;
-} by { execute(); simp(); }
+}
 ```
 
 ```expect
-fail: ambiguous callback resource transition; use step(Contract)
+fail: no callback contract has established preconditions
 ```

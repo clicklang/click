@@ -15,7 +15,7 @@ Contracts are built from propositions:
 <!-- verified-example: mdtests/contract_clause_forms.md -->
 ```click
 requires x >= 0;
-ensures result == x + 1 by auto();
+ensures result == x + 1;
 ```
 
 The expressions `x >= 0` and `result == x + 1` are propositions.
@@ -159,8 +159,8 @@ step();
 
 Numeric address inequalities use the same scoped separation evidence. For
 example, `have separate(memory(a->word), memory(b->word))` for their first
-cells supports `have address(a) != address(b) by assumption();`. An established
-pointer or numeric-address alias carries that conclusion to another spelling,
+cells supports `have address(a) != address(b) by close();`. An established
+pointer or numeric-address alias carries that conclusion to another form,
 including a pointer loaded from a cell. Explicit nonempty range separation is
 indexed by its two anchor address classes. C comparisons publish their selected
 two owned holders through that same index, without generating all pairs of
@@ -175,11 +175,13 @@ execution keeps both paths, and the proof has to handle both — see
 
 ## Old values
 
-`old(expr)` means the value of `expr` in the function-entry state:
+`old(expr)` means the value of `expr` in the function-entry state. It is one of
+the [special forms](../reference/language/index.md#special-forms), built-in
+syntax that changes how its argument is read:
 
 <!-- verified-example: mdtests/opaque_call_old_entry_state.md -->
 ```click
-ensures result == old(p[0]) by auto();
+ensures result == old(p[0]);
 ```
 
 Old values are central for memory proofs. They let a postcondition compare the

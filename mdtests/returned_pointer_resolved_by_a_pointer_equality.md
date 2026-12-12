@@ -34,7 +34,7 @@ int32* pick() {
     ensures viewable(result[0..1]);
     ensures result[0] == 5;
     ensures result == &g[0];
-} by { execute(); simp(); }
+}
 
 void f() {
     owns g[0..4];
@@ -44,10 +44,9 @@ void f() {
     step();
     step();
     step();
+    step();
     have a == &g[0];
     have a[0] == 1;
-    execute();
-    simp();
 }
 ```
 

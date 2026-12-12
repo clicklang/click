@@ -57,11 +57,9 @@ int32 loop_writes_union() {
         invariant i >= 0;
         invariant i <= 2;
     }
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: left side evaluated to at(<state A>, source.payload.number), right side evaluated to 3
+fail: left side evaluated to at(loop(0).head, source.payload.number), right side evaluated to 3
 ```

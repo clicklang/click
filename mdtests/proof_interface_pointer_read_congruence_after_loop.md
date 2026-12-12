@@ -2,7 +2,7 @@
 
 The loop gives the local pointers fresh names. Each arm proves the field read
 through those aliases, but the interface checker may lower it with a different
-read spelling. Both denote the same field in the same snapshot.
+read spelling. Both denote the same field in the same state.
 
 ```c filename=join-counted.c
 struct node { unsigned long tag; struct node *other; struct node *next; };
@@ -39,8 +39,8 @@ void probe(struct node *p, struct node *q, struct node *value) {
         owns a: link(p, value);
         invariant parent == p;
         invariant successor == value;
-        initialize by simp();
-        preserve by { step(); step(); step(); close_invariants(); }
+        initialize by close();
+        maintain by { step(); step(); step(); }
     }
     match a.model ensuring {
         owns parent->next;
@@ -54,13 +54,17 @@ void probe(struct node *p, struct node *q, struct node *value) {
         },
         Tag::At(id) => {
             unfold(a);
-            have parent->next == id->next;
+            have parent == id by close();
+            have parent->next == id->next by {
+                rewrite(parent, id);
+                close();
+            }
             have parent->next == successor;
             let b = fold(frame(p), {model: Tag::At(id)});
             have parent->next == successor;
         },
     }
-    execute(); simp();
+    step_until(function.exit); close();
 }
 ```
 

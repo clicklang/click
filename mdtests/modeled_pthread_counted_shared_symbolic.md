@@ -25,7 +25,7 @@ verifying "modeled_pthread_counted_shared_symbolic.c";
 authorized resource ticket(p: void*) {}
 void* worker(void* argument) {
     owns ticket(argument);
-} by { execute(); simp(); }
+}
 int32 run(void* p, void* q, int32 n) {
     owns authority(ticket(p));
     owns authority(ticket(q));
@@ -33,35 +33,41 @@ int32 run(void* p, void* q, int32 n) {
     owns ticket(q);
     requires p != q;
     requires n >= 2;
-    requires count(ticket(p)) == n;
-    requires count(ticket(q)) == 1;
+    requires to_integer(count(ticket(p))) == to_integer(n);
+    requires to_integer(count(ticket(q))) == 1;
     ensures result == 0 or result == 1;
 } by {
     step();
     step();
     step();
     branch {
-        have count(ticket(p)) == n;
-        unfold(ticket(p));
-        unfold(ticket(p));
-        step(); simp();
-    } else {}
+        true => {
+            have to_integer(count(ticket(p))) == to_integer(n);
+            unfold(ticket(p));
+            unfold(ticket(p));
+            step(); close();
+        }
+        false => {}
+    }
     step();
     branch {
-        step();
-        unfold(ticket(p));
-        unfold(ticket(p));
-        have count(ticket(q)) == 1;
-        step(); simp();
-    } else {}
+        true => {
+            step();
+            unfold(ticket(p));
+            unfold(ticket(p));
+            have to_integer(count(ticket(q))) == 1;
+            step(); close();
+        }
+        false => {}
+    }
     step();
     unfold(ticket(p));
-    have count(ticket(p)) == n - 1;
+    have to_integer(count(ticket(p))) == to_integer(n - 1);
     step();
     unfold(ticket(p));
-    have count(ticket(p)) == n - 2;
-    have count(ticket(q)) == 1;
-    step(); simp();
+    have to_integer(count(ticket(p))) == to_integer(n - 2);
+    have to_integer(count(ticket(q))) == 1;
+    step(); close();
 }
 ```
 

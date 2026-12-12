@@ -7,8 +7,8 @@ pub(in crate::surface) fn is_integer_truncation(name: &str) -> bool {
 
 pub(super) fn integer_truncation_arguments<'a>(
     name: &str,
-    arguments: &'a [ContractExpression],
-) -> Result<(&'a ContractExpression, &'a ContractExpression), String> {
+    arguments: &'a [SyntaxTerm],
+) -> Result<(&'a SyntaxTerm, &'a SyntaxTerm), String> {
     let [left, right] = arguments else {
         return Err(format!("{name} expects two Integer arguments"));
     };
@@ -20,10 +20,12 @@ mod tests {
     use super::*;
 
     fn verify(source: &str) {
-        verify_c0_sources(source, &[]).unwrap_or_else(|e| panic!("{}\n{source}", e.message()));
+        verify_c_sources(source, &[]).unwrap_or_else(|e| panic!("{}\n{source}", e.message()));
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.8s in the parallel gate"]
     fn integer_truncation_constants_and_full_width_signs_verify_and_expand() {
         for (term, expected) in [
             ("truncating_quotient(-7, 3)", "-2"),
@@ -40,13 +42,17 @@ mod tests {
             ),
         ] {
             let source =
-                format!("theorem truncation() {{ ensures {term} == {expected} by simp(); }}");
+                format!("theorem truncation() {{ ensures {term} == {expected} by close(); }}");
             verify(&source);
-            let expanded =
-                expand_c0_claim_source_by_label(&source, &[], "truncation.ensures_0").unwrap();
+            let expanded = expand_c_claim_source_by_label(
+                &source,
+                &[],
+                &crate::surface::claim_labels::claim(&source, &[], "ensures"),
+            )
+            .unwrap();
             verify(&expanded);
             assert!(
-                verify_c0_sources(
+                verify_c_sources(
                     &source.replace(&format!("== {expected}"), &format!("== ({expected}) + 1")),
                     &[]
                 )
@@ -56,6 +62,8 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.7s in the parallel gate"]
     fn integer_truncation_symbolic_domain_survives_proofs_and_expansion() {
         for function in ["truncating_quotient", "truncating_remainder"] {
             for expression in [
@@ -65,14 +73,18 @@ mod tests {
                 format!("{function}(a, b) - {function}(a, b)"),
             ] {
                 let source = format!(
-                    "theorem truncation(a: Integer, b: Integer) {{ requires b != 0; ensures {expression} == {expression} by simp(); }}"
+                    "theorem truncation(a: Integer, b: Integer) {{ requires b != 0; ensures {expression} == {expression} by close(); }}"
                 );
                 verify(&source);
-                let expanded =
-                    expand_c0_claim_source_by_label(&source, &[], "truncation.ensures_0").unwrap();
+                let expanded = expand_c_claim_source_by_label(
+                    &source,
+                    &[],
+                    &crate::surface::claim_labels::claim(&source, &[], "ensures"),
+                )
+                .unwrap();
                 verify(&expanded);
                 assert!(
-                    verify_c0_sources(&source.replace("requires b != 0;", ""), &[]).is_err(),
+                    verify_c_sources(&source.replace("requires b != 0;", ""), &[]).is_err(),
                     "{source}"
                 );
             }
@@ -80,6 +92,8 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.7s in the parallel gate"]
     fn integer_truncation_rejects_zero_wrong_types_arities_and_shadowing() {
         for expression in [
             "truncating_quotient(7, 0)",
@@ -93,13 +107,13 @@ mod tests {
             "truncating_remainder(true, 3)",
         ] {
             let source = format!(
-                "theorem bad(x: int32) {{ ensures {expression} == {expression} by simp(); }}"
+                "theorem bad(x: int32) {{ ensures {expression} == {expression} by close(); }}"
             );
-            assert!(verify_c0_sources(&source, &[]).is_err(), "{source}");
+            assert!(verify_c_sources(&source, &[]).is_err(), "{source}");
         }
         for function in ["truncating_quotient", "truncating_remainder"] {
             let source = format!("function {function}(a: Integer, b: Integer) -> Integer {{ a }}");
-            assert!(verify_c0_sources(&source, &[]).is_err());
+            assert!(verify_c_sources(&source, &[]).is_err());
         }
     }
 
@@ -108,32 +122,42 @@ mod tests {
         for function in ["truncating_quotient", "truncating_remainder"] {
             let expression = format!("{function}(to_integer(x + 1), 3)");
             let source = format!(
-                "theorem truncation(x: int32) {{ requires defined(x + 1); ensures {expression} == {expression} by simp(); }}"
+                "theorem truncation(x: int32) {{ requires defined(x + 1); ensures {expression} == {expression} by close(); }}"
             );
             verify(&source);
-            let expanded =
-                expand_c0_claim_source_by_label(&source, &[], "truncation.ensures_0").unwrap();
+            let expanded = expand_c_claim_source_by_label(
+                &source,
+                &[],
+                &crate::surface::claim_labels::claim(&source, &[], "ensures"),
+            )
+            .unwrap();
             verify(&expanded);
             assert!(
-                verify_c0_sources(&source.replace("requires defined(x + 1);", ""), &[]).is_err()
+                verify_c_sources(&source.replace("requires defined(x + 1);", ""), &[]).is_err()
             );
         }
     }
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.6s in the parallel gate"]
     fn integer_truncation_function_arguments_keep_their_domain() {
         for helper in ["truncating_quotient", "truncating_remainder"] {
             let expression = format!("identity({helper}(a, b))");
             let source = format!(
-                "function identity(x: Integer) -> Integer {{ x }} theorem client(a: Integer, b: Integer) {{ requires b != 0; ensures {expression} == {expression} by simp(); }}"
+                "function identity(x: Integer) -> Integer {{ x }} theorem client(a: Integer, b: Integer) {{ requires b != 0; ensures {expression} == {expression} by close(); }}"
             );
             verify(&source);
-            let expanded =
-                expand_c0_claim_source_by_label(&source, &[], "client.ensures_0").unwrap();
+            let expanded = expand_c_claim_source_by_label(
+                &source,
+                &[],
+                &crate::surface::claim_labels::claim(&source, &[], "ensures"),
+            )
+            .unwrap();
             verify(&expanded);
-            assert!(verify_c0_sources(&source.replace("requires b != 0;", ""), &[]).is_err());
+            assert!(verify_c_sources(&source.replace("requires b != 0;", ""), &[]).is_err());
         }
-        let too_wide = "theorem bad() { ensures to_int128(truncating_quotient(-170141183460469231731687303715884105728, -1)) == to_int128(truncating_quotient(-170141183460469231731687303715884105728, -1)) by simp(); }";
-        assert!(verify_c0_sources(too_wide, &[]).is_err());
+        let too_wide = "theorem bad() { ensures to_int128(truncating_quotient(-170141183460469231731687303715884105728, -1)) == to_int128(truncating_quotient(-170141183460469231731687303715884105728, -1)) by close(); }";
+        assert!(verify_c_sources(too_wide, &[]).is_err());
     }
 
     #[cfg(test)]

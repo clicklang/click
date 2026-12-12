@@ -18,7 +18,7 @@ int32 read_packed(unsigned long word, struct node* p, int32 count) {
     requires p != 0;
     requires 0 <= count;
     requires count <= 4;
-    requires ((struct node*)(word & ~1)) == p;
+    requires ((word & ~1) as (struct node *)) == p;
     views p->value;
 } by {
     step(); step();
@@ -26,11 +26,11 @@ int32 read_packed(unsigned long word, struct node* p, int32 count) {
         decreases count - i;
         invariant 0 <= i;
         invariant i <= count;
-        invariant ((struct node*)(word & ~1)) == p;
-        initialize by { simp(); }
-        preserve by { step(); step(); simp(); }
+        invariant ((word & ~1) as (struct node *)) == p;
+        initialize by { close(); }
+        maintain by { step(); step(); close(); }
+        otherwise { have ((word & ~1) as (struct node *)) == p by close(); }
     }
-    execute(); simp();
 }
 ```
 

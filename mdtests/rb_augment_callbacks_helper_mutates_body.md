@@ -33,6 +33,8 @@ void erase_mutating(struct node *node, struct node *parent,
 ```click
 abstract resource spare(value: int32);
 
+import click::separation;
+
 verifying "rb_augment_callbacks_mutates_body.c";
 
 contract void Propagate(struct node* node, struct node* stop) {
@@ -77,10 +79,47 @@ void erase_mutating(struct node* node, struct node* parent,
     ensures parent->left == 0;
     ensures parent->right == old(parent->right);
 } by {
-    open(callback_suite(augment)) {
-        execute();
+    with(callback_suite(augment)) {
+        apply(separation::contains_refl(memory(*augment)));
+        apply(separation::contains_subrange(augment as (int32*), 0, 6, 0, 2));
+        apply(separation::contains_subrange(augment as (int32*), 0, 6, 2, 4));
+        apply(separation::contains_subrange(augment as (int32*), 0, 6, 4, 6));
+        apply(separation::contains_subrange(parent as (int32*), 0, 4, 0, 2));
+        have separate(memory(parent->left), memory(*augment)) by {
+            apply(separation::separate_restrict(memory(*parent), memory(*augment), memory(parent->left), memory(*augment)));
+        }
+        apply(separation::contains_subrange(parent as (int32*), 0, 4, 2, 4));
+        have separate(memory(parent->right), memory(*augment)) by {
+            apply(separation::separate_restrict(memory(*parent), memory(*augment), memory(parent->right), memory(*augment)));
+        }
+        apply(separation::separate_star(memory(parent->left), memory(parent->right), memory(*augment)));
+        step_until(statement(1).entry);
+        have contains(memory(parent->left), statement(0).footprint) by { close(); }
+        apply(separation::separate_restrict(memory(parent->left), memory(*augment), statement(0).footprint, memory(augment->propagate)));
+        have augment->propagate == at(statement(0).entry, augment->propagate) by { preserve(memory(augment->propagate), statement(0)); }
+        apply(separation::separate_restrict(memory(parent->left), memory(*augment), statement(0).footprint, memory(augment->copy)));
+        have augment->copy == at(statement(0).entry, augment->copy) by { preserve(memory(augment->copy), statement(0)); }
+        apply(separation::separate_restrict(memory(parent->left), memory(*augment), statement(0).footprint, memory(augment->rotate)));
+        have augment->rotate == at(statement(0).entry, augment->rotate) by { preserve(memory(augment->rotate), statement(0)); }
+        step_until(statement(2).entry);
+        have contains(memory(parent->left), statement(1).footprint) by { close(); }
+        apply(separation::separate_restrict(memory(parent->left), memory(*augment), statement(1).footprint, memory(augment->propagate)));
+        have augment->propagate == at(statement(1).entry, augment->propagate) by { preserve(memory(augment->propagate), statement(1)); }
+        apply(separation::separate_restrict(memory(parent->left), memory(*augment), statement(1).footprint, memory(augment->copy)));
+        have augment->copy == at(statement(1).entry, augment->copy) by { preserve(memory(augment->copy), statement(1)); }
+        apply(separation::separate_restrict(memory(parent->left), memory(*augment), statement(1).footprint, memory(augment->rotate)));
+        have augment->rotate == at(statement(1).entry, augment->rotate) by { preserve(memory(augment->rotate), statement(1)); }
+        step();
+        have contains(memory(parent->left) * memory(parent->right), statement(2).footprint) by { close(); }
+        apply(separation::separate_restrict(memory(parent->left) * memory(parent->right), memory(*augment), statement(2).footprint, memory(augment->propagate)));
+        have augment->propagate == at(statement(2).entry, augment->propagate) by { preserve(memory(augment->propagate), statement(2)); }
+        apply(separation::separate_restrict(memory(parent->left) * memory(parent->right), memory(*augment), statement(2).footprint, memory(augment->copy)));
+        have augment->copy == at(statement(2).entry, augment->copy) by { preserve(memory(augment->copy), statement(2)); }
+        apply(separation::separate_restrict(memory(parent->left) * memory(parent->right), memory(*augment), statement(2).footprint, memory(augment->rotate)));
+        have augment->rotate == at(statement(2).entry, augment->rotate) by { preserve(memory(augment->rotate), statement(2)); }
+        step_until(function.exit);
     }
-    simp();
+    close();
 }
 ```
 

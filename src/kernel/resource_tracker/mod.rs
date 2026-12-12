@@ -1,12 +1,15 @@
 //! The resource tracker: the one place in the kernel that knows **which
 //! resources are known to be the same at which program points**.
 //!
-//! A *resource* is a piece of mutable state, or part of one: a memory cell, a
-//! memory block as a pure function reads it through an array argument, one
-//! model field of a resource instance. A *program
-//! point* is a point on the current proof path, identified by the memory
-//! snapshot the kernel had reached there. The tracker answers two questions
-//! about them:
+//! A *resource* is a piece of mutable state: a memory cell, an observed
+//! memory block, or a model field. A *program point*, [`ProgramPoint`], is a
+//! node a proof path reached, named in Surface by `at(point, expression)`;
+//! for now the kernel identifies one by the interned memory state there.
+//!
+//! A read's *version point* is the point it is lowered to. The
+//! assumption-free naming walk selects the earliest point it can prove
+//! unchanged for the chosen resource, so reads at several points may share
+//! one version point. The tracker answers two questions about points:
 //!
 //! * [`last_same`] — walking back from a point, where was this resource last
 //!   known to be the same, and what stopped the walk there;
@@ -14,19 +17,16 @@
 //!   resource, and if not, was it **changed** (a step wrote it) or is it
 //!   merely **unknown** (a step could not be shown separate from it).
 //!
-//! A C read whose cell no cached value answers also asks
-//! [`cell_value_on_path`], the one question answered under one path's facts;
-//! it names nothing, so its answer never enters a term shared across paths.
-//!
 //! Everything else is built on those. Naming a term that reads memory embeds
 //! the oldest point its resource is the same as, so equal names mean equal
-//! terms; that is [`last_same_point`], and it is the only form on the hot
+//! terms; that is [`last_same_version_point`], and it is the only form on the hot
 //! path. [`explain`] adds nothing to the answer — it names the step that
 //! broke the chain so a refusal can say what went wrong.
 //!
 //! **Two kinds of point, because there are two kinds of version.** A memory
-//! resource's version *is* a point: the snapshot it was last written at, which
-//! is why a load variable's name can embed one. A model field's version is the
+//! resource's version is named by its version point, where an operation
+//! changed it or prevented the assumption-free walk from crossing. A read
+//! term can embed that version point. A model field's version is the
 //! **value stored in the instance**, so its points are whole saved states — [`StatePoint`], a
 //! handle to the state the kernel already keeps at `entry`, at a `mark` or at
 //! an iteration, never a copy. That kind has no naming walk and no recorded
@@ -41,13 +41,13 @@
 //! question is a bounded walk over recorded history with exact lookups, so it
 //! gives the same answer wherever it is asked.
 //!
-//! **The soundness corridor.** The tracker reads `CMemoryDerivation` edges,
+//! **The soundness corridor.** The tracker reads `MemoryDerivation` edges,
 //! which are interned first-wins: one edge can be shared by proof paths with
 //! different assumptions, so an edge may carry only what is true on *every*
-//! path that could produce that snapshot. A write set qualifies; a
+//! path that could produce that state. A write set qualifies; a
 //! path-dependent separation does not. That is why the naming walks below are
 //! assumption-free — an answer that is embedded in a name and memoized per
-//! snapshot must not depend on one path's facts — and why the crossing
+//! state must not depend on one path's facts — and why the crossing
 //! evidence is re-derived in the querying context instead of being recorded
 //! (`docs/internals/memory-dag.md`, `docs/internals/resource-tracker.md`).
 //!
@@ -60,51 +60,17 @@
 pub(in crate::kernel) mod cell_source;
 pub(in crate::kernel) mod step_effect;
 
-use crate::kernel::memory_provenance::with_extended_dag_bridging;
+use crate::kernel::memory_history::with_extended_dag_bridging;
+pub(crate) use crate::kernel::primitives::ProgramPoint;
+#[cfg(test)]
+use crate::kernel::primitives::program_point::ProgramPointId;
+use crate::kernel::primitives::program_point::{ExactPointKey, PathLink};
 use crate::kernel::primitives::*;
-use cell_source::{MemoryDagCell, memory_dag_cell_source};
+use crate::kernel::{MachineCastSpelling, cast_term};
 
-/// A point on the current proof path, named by the memory snapshot the
-/// kernel had reached there: `entry`, a `mark`ed label, or "here".
-///
-/// Program points are compared by interned snapshot identity, so two points
-/// that the execution reached by different routes to the same state are one
-/// point.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct ProgramPoint(SharedCMemory);
-
-impl ProgramPoint {
-    pub(crate) fn at(snapshot: &SharedCMemory) -> Self {
-        Self(snapshot.clone())
-    }
-
-    /// The point a `CMemory` value stands at, interning it first. Callers
-    /// that already hold an interned snapshot use [`ProgramPoint::at`].
-    pub(crate) fn of_memory(memory: &CMemory) -> Self {
-        Self(crate::kernel::intern_c_memory(memory.clone()))
-    }
-
-    pub(crate) fn snapshot(&self) -> &SharedCMemory {
-        &self.0
-    }
-
-    pub(crate) fn memory(&self) -> &CMemory {
-        self.0.memory()
-    }
-
-    /// True when this point is later in the recorded history than `other`.
-    /// Snapshot ids strictly increase along derivation edges, so comparing
-    /// them orders two points of one arena without walking.
-    pub(crate) fn is_later_than(&self, other: &Self) -> bool {
-        let (arena, id) = self.0.arena_id();
-        let (other_arena, other_id) = other.0.arena_id();
-        arena == other_arena && id > other_id
-    }
-}
-
-/// A program point for a resource that does not live in memory: a borrowed
+/// A state point for a resource that does not live in memory: a borrowed
 /// handle to the whole execution state the kernel already holds there — the
-/// contract's entry state, a `mark`ed state out of `RecordedSnapshots`, a
+/// contract's entry state, a `mark`ed state out of `RecordedStates`, a
 /// loop's iteration state, or the live one.
 ///
 /// It is a handle, never a copy. The tracker reads one keyed entry out of the
@@ -112,21 +78,21 @@ impl ProgramPoint {
 /// state: nothing compares two states' contents, because a resource context's
 /// `PartialEq` walks its facts and no tracker answer may cost that.
 ///
-/// Memory keeps [`ProgramPoint`] instead, whose identity is one interned
-/// snapshot id. That is what the naming path needs and what a load variable's
+/// SymbolicMemory keeps [`ProgramPoint`] instead, whose identity is one interned
+/// state id. That is what the naming path needs and what a load variable's
 /// name embeds; a whole state is neither interned nor ordered, so it could not
 /// serve there.
 #[derive(Clone, Copy)]
 pub(crate) struct StatePoint<'a> {
-    state: &'a CState,
+    state: &'a ExecutionState,
 }
 
 impl<'a> StatePoint<'a> {
-    pub(crate) fn at(state: &'a CState) -> Self {
+    pub(crate) fn at(state: &'a ExecutionState) -> Self {
         Self { state }
     }
 
-    pub(crate) fn state(self) -> &'a CState {
+    pub(crate) fn state(self) -> &'a ExecutionState {
         self.state
     }
 
@@ -141,7 +107,7 @@ impl<'a> StatePoint<'a> {
 impl std::fmt::Debug for StatePoint<'_> {
     /// A state's own `Debug` is the whole symbolic state. A point is a
     /// handle, and a diagnostic that printed one would be the repeated raw
-    /// memory snapshot the tooling rules forbid.
+    /// memory state the tooling rules forbid.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("StatePoint(<saved state>)")
     }
@@ -150,11 +116,11 @@ impl std::fmt::Debug for StatePoint<'_> {
 /// A resource the tracker can answer about, borrowed from the caller so that
 /// asking costs nothing on the naming path.
 ///
-/// New kinds — a byte range, a struct extent, a composite instance, a local —
+/// New kinds — a byte range, a struct object, a composite instance, a local —
 /// are added as variants here and in [`OwnedResource`]; callers that only
 /// build and pass a resource do not change.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Resource<'a> {
+pub(crate) enum TrackedResource<'a> {
     /// One memory cell: this many bytes, starting at this address.
     ///
     /// The width is part of the resource because separation is a question
@@ -164,16 +130,21 @@ pub(crate) enum Resource<'a> {
     /// about without its width would be separated from that store and keep
     /// its old value across it.
     ///
-    /// Callers that cannot name a width — a raw `MemoryLoad` term records
-    /// none — pass [`MAX_SCALAR_ACCESS_BYTES`]. Over-stating a width can
-    /// only shrink the separated set, never grow it.
-    Cell { pointer: &'a Pointer, bytes: u32 },
+    /// Read descriptors use their recorded access width, or their kind's
+    /// conservative width when unobserved. Callers holding only an address
+    /// pass [`MAX_SCALAR_ACCESS_BYTES`]. Over-stating a width can only shrink
+    /// the separated set, never grow it. A value of abstract type reaches its
+    /// whole object, `sizeof(T)` bytes ([`AccessExtent::Object`]).
+    Cell {
+        pointer: &'a Address,
+        bytes: AccessExtent,
+    },
     /// A whole memory block, as a pure function reads it through an array
     /// argument: the footprint is every cell reachable through the pointer.
-    Block(&'a PointerBlock),
+    Block(&'a AddressBase),
     /// The byte ranges a resource fact was derived from: the footprint a
     /// projection's support states, as a list of ranges.
-    Ranges(&'a [CMemoryRange]),
+    Ranges(&'a [MemoryRange]),
     /// A memory footprint the kernel cannot name — a composite core, or a
     /// projection whose address is itself read from memory through a shape the
     /// footprint walk does not enter. Every step that can write memory affects
@@ -187,7 +158,7 @@ pub(crate) enum Resource<'a> {
     /// survived a call keeps its identity and gets fresh field variables, so
     /// the stored value already distinguishes the versions.
     ModelField {
-        identity: Variable,
+        identity: InstanceId,
         children: &'a [String],
         field_index: usize,
     },
@@ -205,7 +176,7 @@ pub(crate) fn widest_scalar_access_bytes() -> u32 {
         .expect("the widest scalar access is a small positive byte count")
 }
 
-impl Resource<'_> {
+impl TrackedResource<'_> {
     pub(crate) fn to_owned(self) -> OwnedResource {
         match self {
             Self::Cell { pointer, bytes } => OwnedResource::Cell {
@@ -235,38 +206,38 @@ impl Resource<'_> {
     }
 }
 
-/// [`Resource`] owned, for the answers a diagnostic keeps past the question.
+/// [`TrackedResource`] owned, for the answers a diagnostic keeps past the question.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum OwnedResource {
     Cell {
-        pointer: Pointer,
-        bytes: u32,
+        pointer: Address,
+        bytes: AccessExtent,
     },
-    Block(PointerBlock),
-    Ranges(Vec<CMemoryRange>),
+    Block(AddressBase),
+    Ranges(Vec<MemoryRange>),
     AnyMemory,
     ModelField {
-        identity: Variable,
+        identity: InstanceId,
         children: Vec<String>,
         field_index: usize,
     },
 }
 
 impl OwnedResource {
-    pub(crate) fn as_resource(&self) -> Resource<'_> {
+    pub(crate) fn as_resource(&self) -> TrackedResource<'_> {
         match self {
-            Self::Cell { pointer, bytes } => Resource::Cell {
+            Self::Cell { pointer, bytes } => TrackedResource::Cell {
                 pointer,
                 bytes: *bytes,
             },
-            Self::Block(block) => Resource::Block(block),
-            Self::Ranges(ranges) => Resource::Ranges(ranges),
-            Self::AnyMemory => Resource::AnyMemory,
+            Self::Block(block) => TrackedResource::Block(block),
+            Self::Ranges(ranges) => TrackedResource::Ranges(ranges),
+            Self::AnyMemory => TrackedResource::AnyMemory,
             Self::ModelField {
                 identity,
                 children,
                 field_index,
-            } => Resource::ModelField {
+            } => TrackedResource::ModelField {
                 identity: *identity,
                 children,
                 field_index: *field_index,
@@ -299,8 +270,8 @@ impl Stop {
     /// the walk itself asked, run with the same evidence the naming walk has —
     /// none — so a refusal explains the answer the term actually got rather
     /// than a second opinion about it.
-    fn at_point(point: &ProgramPoint, resource: Resource<'_>) -> Self {
-        let Some(derivation) = point.snapshot().derivation() else {
+    fn at_point(point: &ProgramPoint, resource: TrackedResource<'_>) -> Self {
+        let Some(derivation) = point.seen_memory().derivation() else {
             return Self {
                 change: Change::BeginningOfHistory,
                 reason: StopReason::HistoryEnds,
@@ -310,7 +281,7 @@ impl Stop {
         let reason =
             match step_effect::affects(
                 derivation.as_ref(),
-                point.snapshot(),
+                &point.seen_memory(),
                 resource,
                 &step_effect::Evidence {
                     assumptions: &naming_context(),
@@ -335,29 +306,29 @@ impl Stop {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Change {
     /// One address was assigned.
-    Store { pointer: Pointer },
+    Store { pointer: Address },
     /// A compact range of cell values was recorded. The edge does not
     /// distinguish input materialization from a source-level range write.
-    CellsSeeded { pointer: Pointer },
+    CellsSeeded { pointer: Address },
     /// A call may have written the ranges it declared.
-    Call { ranges: Vec<CMemoryRange> },
+    Call { ranges: Vec<MemoryRange> },
     /// A loop may have written the ranges its checked effect summary
     /// declared, or anything at all when it declared none.
-    Loop { ranges: Option<Vec<CMemoryRange>> },
+    Loop { ranges: Option<Vec<MemoryRange>> },
     /// One heap allocation's lifetime ended.
-    Free { allocation: Pointer },
+    Free { allocation: Address },
     /// A fresh heap block became live.
-    Allocation { block: PointerBlock },
+    Allocation { block: AddressBase },
     /// An allocation request has no resolved address yet.
     AllocationPending,
     /// Allocation claims moved across a contract boundary.
     ContractAllocationClaims,
     /// A contract consumed an allocation and did not guarantee continuity.
-    ContractRetirement { allocation: Pointer },
+    ContractRetirement { allocation: Address },
     /// A block entered the memory model.
-    Declaration { block: PointerBlock },
+    Declaration { block: AddressBase },
     /// An automatic-storage object was retired.
-    LifetimeEnd { block: PointerBlock },
+    LifetimeEnd { block: AddressBase },
     /// Cached cell values were dropped; the state is the same, the form is
     /// not.
     CellsForgotten,
@@ -393,52 +364,53 @@ pub(crate) enum Change {
 }
 
 impl Change {
-    fn of_derivation(derivation: &CMemoryDerivation) -> Self {
+    fn of_derivation(derivation: &MemoryDerivation) -> Self {
         match derivation {
-            CMemoryDerivation::Store { pointer, .. } => Self::Store {
+            MemoryDerivation::Store { pointer, .. }
+            | MemoryDerivation::RepresentationWrite { pointer, .. } => Self::Store {
                 pointer: pointer.clone(),
             },
             // The first element names the recorded range, without attributing
             // the input materialization to a source store.
-            CMemoryDerivation::CellsSeeded { run, .. } => Self::CellsSeeded {
+            MemoryDerivation::CellsSeeded { run, .. } => Self::CellsSeeded {
                 pointer: run.base().clone(),
             },
-            CMemoryDerivation::CallHavoc { mutable_ranges, .. } => Self::Call {
+            MemoryDerivation::CallHavoc { mutable_ranges, .. } => Self::Call {
                 ranges: mutable_ranges.clone(),
             },
-            CMemoryDerivation::LoopHavoc { mutable_ranges, .. } => Self::Loop {
+            MemoryDerivation::LoopHavoc { mutable_ranges, .. } => Self::Loop {
                 ranges: mutable_ranges.clone(),
             },
-            CMemoryDerivation::HeapFreed {
+            MemoryDerivation::HeapFreed {
                 allocation_base, ..
             } => Self::Free {
                 allocation: allocation_base.clone(),
             },
-            CMemoryDerivation::HeapAllocated { block, .. } => Self::Allocation {
+            MemoryDerivation::HeapAllocated { block, .. } => Self::Allocation {
                 block: block.clone(),
             },
-            CMemoryDerivation::HeapAllocationPending { .. }
-            | CMemoryDerivation::HeapAllocationFailed { .. } => Self::AllocationPending,
-            CMemoryDerivation::ContractAllocationClaimsChanged { .. } => {
+            MemoryDerivation::HeapAllocationPending { .. }
+            | MemoryDerivation::HeapAllocationFailed { .. } => Self::AllocationPending,
+            MemoryDerivation::ContractAllocationClaimsChanged { .. } => {
                 Self::ContractAllocationClaims
             }
-            CMemoryDerivation::ContractAllocationRetired {
+            MemoryDerivation::ContractAllocationRetired {
                 allocation_base, ..
             } => Self::ContractRetirement {
                 allocation: allocation_base.clone(),
             },
-            CMemoryDerivation::BlockDeclared { block, .. } => Self::Declaration {
+            MemoryDerivation::BlockDeclared { block, .. } => Self::Declaration {
                 block: block.clone(),
             },
-            CMemoryDerivation::LocalLifetimeEnded { block, .. } => Self::LifetimeEnd {
+            MemoryDerivation::LocalLifetimeEnded { block, .. } => Self::LifetimeEnd {
                 block: block.clone(),
             },
-            CMemoryDerivation::ObjectInitializationRecorded { .. } => {
+            MemoryDerivation::ObjectInitializationRecorded { .. } => {
                 Self::ObjectInitializationRecorded
             }
-            CMemoryDerivation::CellObserved { .. } => Self::CellObserved,
-            CMemoryDerivation::CellsForgotten { .. } => Self::CellsForgotten,
-            CMemoryDerivation::BranchJoin { .. } => Self::BranchJoin,
+            MemoryDerivation::CellObserved { .. } => Self::CellObserved,
+            MemoryDerivation::CellsForgotten { .. } => Self::CellsForgotten,
+            MemoryDerivation::BranchJoin { .. } => Self::BranchJoin,
         }
     }
 }
@@ -482,10 +454,10 @@ pub(crate) enum SeparationCheck {
     /// separate from it.
     NoCheckedWriteSet,
     /// A fact about a block as a whole is only carried across a step that
-    /// leaves the block's cells, overlays, extent, liveness and heap status
+    /// leaves the block's cells, overlays, size, liveness and heap status
     /// all untouched, which the step the walk stopped at was not shown to do.
     /// Stated separations are not consulted, because this answer is embedded
-    /// in a name and memoized per snapshot.
+    /// in a name and memoized per state.
     WholeBlockAgreement,
 }
 
@@ -555,48 +527,180 @@ impl Explanation {
     }
 }
 
-/// The point a resource read at `at` is named by: the oldest point it is
-/// known to be the same at. This is the naming path — memoized, and the only
-/// tracker call on the hot path.
-pub(crate) fn last_same_point(resource: Resource<'_>, at: &ProgramPoint) -> Option<ProgramPoint> {
-    match resource {
-        Resource::Cell { pointer, bytes } => {
-            cell_last_same_point(at.snapshot(), pointer, bytes).map(ProgramPoint)
-        }
-        Resource::Block(block) => Some(ProgramPoint(block_last_same_point(at.snapshot(), block))),
-        // No term names a memory footprint, so a footprint has no naming path
-        // to be the oldest point of. Its one caller knows both ends of the
-        // interval it cares about and asks [`step_effect::affects`] at every
-        // step in between, which is the same rule this walk would run.
-        //
-        // A model field has no naming path either, for a different reason:
-        // its versions are values in saved states rather than points on the
-        // memory history, so there is no oldest point to be.
-        // [`same_at_states`] is its whole interface.
-        Resource::Ranges(_) | Resource::AnyMemory | Resource::ModelField { .. } => None,
+thread_local! {
+    static PATH_CELL_VERSION_MEMO: std::cell::RefCell<
+        std::collections::HashMap<(ExactPointKey, Address, AccessExtent), PathLink>,
+    > = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// The point on `at`'s own path that a read of `bytes` bytes at `pointer`,
+/// made at `at`, is named by: the oldest point back to which no step the path
+/// took could have changed those bytes. `None` for a point with no place on a
+/// path.
+///
+/// The walk goes from point to point. At each one it asks the step rules
+/// ([`step_effect::affects`], with the empty naming context, so the answer
+/// reads no facts) about the steps the path took to reach it, newest first,
+/// and stops at the first point one of them may have changed the cell at. A
+/// branch join is crossed only when both arms leave the cell alone back to
+/// the point where they split. A point reached with no recorded step is
+/// crossed only when its memory is its predecessor's. The answer is a point
+/// on this path by construction; the walk visits only the points between
+/// `at` and it, and answers are memoized per point and cell.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn cell_version_on_path(
+    at: &PathLink,
+    pointer: &Address,
+    bytes: AccessExtent,
+) -> Option<PathLink> {
+    at.id()?;
+    with_extended_dag_bridging(|| {
+        let assumptions = naming_context();
+        let evidence = step_effect::Evidence {
+            assumptions: &assumptions,
+            cross_loop_havoc: false,
+        };
+        let cell = TrackedResource::Cell { pointer, bytes };
+        let mut current = at.clone();
+        let mut visited = Vec::new();
+        let result = loop {
+            let Some(id) = current.id() else {
+                break current;
+            };
+            let key = (id.exact_key(), pointer.clone(), bytes);
+            if let Some(hit) = PATH_CELL_VERSION_MEMO.with(|memo| memo.borrow().get(&key).cloned())
+            {
+                break hit;
+            }
+            crate::instrumentation::record_deterministic_work(1);
+            visited.push(key);
+            let next = match &*current.predecessors() {
+                [] => None,
+                [_, _] => current.split().filter(|split| {
+                    current
+                        .predecessors()
+                        .iter()
+                        .all(|arm| arm_leaves_cell_back_to(arm, split, cell, &evidence))
+                }),
+                [only] => point_leaves_cell(&current, cell, &evidence).then(|| only.clone()),
+                _ => None,
+            };
+            match next {
+                Some(next) => current = next,
+                None => break current,
+            }
+        };
+        PATH_CELL_VERSION_MEMO.with(|memo| {
+            let mut memo = memo.borrow_mut();
+            if memo.len() >= 100_000 {
+                memo.clear();
+            }
+            for key in visited {
+                memo.insert(key, result.clone());
+            }
+        });
+        Some(result)
+    })
+}
+
+/// Whether none of the steps that reached `point` may have changed `cell`.
+fn point_leaves_cell(
+    point: &PathLink,
+    cell: TrackedResource<'_>,
+    evidence: &step_effect::Evidence<'_>,
+) -> bool {
+    match point.steps() {
+        Some(steps) => steps.newest_first().all(|(step, produced)| {
+            crate::instrumentation::record_deterministic_work(1);
+            matches!(
+                step_effect::affects(step, produced, cell, evidence),
+                step_effect::StepEffect::Separate(step_effect::Separation::Cell(_))
+            )
+        }),
+        // An unchanged continuation can start from a proof-local view of
+        // its predecessor. Use the view that was carried along this edge.
+        None => point.memory().is_some_and(|memory| {
+            point
+                .predecessors()
+                .iter()
+                .all(|predecessor| predecessor.matches_indexed_view(&memory))
+        }),
     }
 }
 
-/// [`last_same_point`] with the stop information the naming path discards.
-///
-/// The walk itself is the same one; only the classification of where it
-/// stopped is new, and it is computed here rather than recorded, so that the
-/// naming path does no extra work.
-pub(crate) fn last_same(resource: Resource<'_>, at: &ProgramPoint) -> Option<LastSame> {
-    match resource {
-        Resource::Cell { pointer, bytes } => {
-            let cell = cell_source_for_naming(at.snapshot(), pointer, bytes)?;
-            let point = ProgramPoint(cell.node().clone());
-            let stopped_by = Stop::at_point(&point, resource);
-            Some(LastSame { point, stopped_by })
+/// Whether every point from `from` back to `split`, the point a join's arms
+/// split at, leaves `cell` alone. A join inside the arm is crossed the same
+/// way, back to its own split.
+fn arm_leaves_cell_back_to(
+    from: &PathLink,
+    split: &PathLink,
+    cell: TrackedResource<'_>,
+    evidence: &step_effect::Evidence<'_>,
+) -> bool {
+    let mut current = from.clone();
+    loop {
+        crate::instrumentation::record_deterministic_work(1);
+        if current.id() == split.id() {
+            return true;
         }
-        Resource::Block(block) => {
-            let point = ProgramPoint(block_last_same_point(at.snapshot(), block));
-            let stopped_by = Stop::at_point(&point, resource);
-            Some(LastSame { point, stopped_by })
-        }
-        Resource::Ranges(_) | Resource::AnyMemory | Resource::ModelField { .. } => None,
+        current = match &*current.predecessors() {
+            [only] if point_leaves_cell(&current, cell, evidence) => only.clone(),
+            [left, right] => match current.split() {
+                Some(inner)
+                    if arm_leaves_cell_back_to(left, &inner, cell, evidence)
+                        && arm_leaves_cell_back_to(right, &inner, cell, evidence) =>
+                {
+                    inner
+                }
+                _ => return false,
+            },
+            _ => return false,
+        };
     }
+}
+
+/// The point a resource read at `at` is named by: [`last_same`]'s point.
+#[track_caller]
+pub(crate) fn last_same_version_point(
+    resource: TrackedResource<'_>,
+    at: &ProgramPoint,
+) -> Option<ProgramPoint> {
+    last_same(resource, at).map(|last| last.point)
+}
+
+/// The point a resource read at `at` is named by, and why it is not older:
+/// the touch index's last change of the resource's bytes, with the step
+/// recorded there classified by [`Stop::at_point`]. One lookup and one step,
+/// whatever the history's length.
+#[track_caller]
+pub(crate) fn last_same(resource: TrackedResource<'_>, at: &ProgramPoint) -> Option<LastSame> {
+    match resource {
+        TrackedResource::Cell { pointer, bytes } => last_same_named_cell(pointer, bytes, at),
+        TrackedResource::Block(block) => {
+            let point = at.block_unchanged_since(block)?;
+            let stopped_by = Stop::at_point(&point, resource);
+            Some(LastSame { point, stopped_by })
+        }
+        TrackedResource::Ranges(_)
+        | TrackedResource::AnyMemory
+        | TrackedResource::ModelField { .. } => None,
+    }
+}
+
+/// [`last_same`] for a cell: the point a read there is named at, and why
+/// it is not older. A `sizeof(T)` cell is named by its object
+/// (`ProgramPoint::unchanged_since_extent`).
+#[track_caller]
+pub(crate) fn last_same_named_cell(
+    pointer: &Address,
+    bytes: AccessExtent,
+    at: &ProgramPoint,
+) -> Option<LastSame> {
+    // The touch index names the point after which nothing could have changed
+    // these bytes; the step recorded there is why it is not older.
+    let point = at.unchanged_since_extent(pointer, bytes)?;
+    let stopped_by = Stop::at_point(&point, TrackedResource::Cell { pointer, bytes });
+    Some(LastSame { point, stopped_by })
 }
 
 /// Whether the resource is known to hold the same version at both points.
@@ -605,7 +709,12 @@ pub(crate) fn last_same(resource: Resource<'_>, at: &ProgramPoint) -> Option<Las
 /// the naming path already decides. When they do not, the later of the two
 /// stopped first, and the step below its answer is the one that broke the
 /// chain.
-pub(crate) fn same(resource: Resource<'_>, left: &ProgramPoint, right: &ProgramPoint) -> Sameness {
+#[track_caller]
+pub(crate) fn same(
+    resource: TrackedResource<'_>,
+    left: &ProgramPoint,
+    right: &ProgramPoint,
+) -> Sameness {
     if left == right {
         return Sameness::Same;
     }
@@ -646,10 +755,10 @@ pub(crate) fn same(resource: Resource<'_>, left: &ProgramPoint, right: &ProgramP
 /// Whether a resource whose version is a **value in a saved state** holds one
 /// version at two such states.
 ///
-/// This is the whole interface for [`Resource::ModelField`], and it is a
+/// This is the whole interface for [`TrackedResource::ModelField`], and it is a
 /// two-point value comparison rather
 /// than a walk. There is no recorded history to walk: the memory DAG records
-/// one write set per snapshot, and nothing records "field *k* of this instance
+/// one write set per state, and nothing records "field *k* of this instance
 /// was replaced". A field that survived a call kept
 /// its identity and got fresh field variables, so the two stored values are
 /// already the two versions — which is why this needs no generation counter
@@ -673,7 +782,7 @@ pub(crate) fn same(resource: Resource<'_>, left: &ProgramPoint, right: &ProgramP
 /// (`crate::kernel::model_fields`), and the two values this already fetched are
 /// where that is read from.
 pub(crate) fn same_at_states(
-    resource: Resource<'_>,
+    resource: TrackedResource<'_>,
     left: StatePoint<'_>,
     right: StatePoint<'_>,
 ) -> Sameness {
@@ -707,7 +816,7 @@ pub(crate) fn same_at_states(
     Sameness::Unknown {
         at: None,
         why: Stop {
-            change: replacing_change(left_version, right_version),
+            change: replacing_change((left_version, left), (right_version, right)),
             reason: StopReason::DifferentVersion,
         },
     }
@@ -719,23 +828,35 @@ pub(crate) fn same_at_states(
 /// other side's mint is the step that replaced it. Where neither side was
 /// minted as an arbitrary model — a folded constant, a value an `ensures`
 /// relates — nothing is claimed.
-fn replacing_change(left: &Version, right: &Version) -> Change {
+/// Each value's origin is read from the state that holds it, whose path
+/// minted it: one lookup per side.
+fn replacing_change(
+    (left, left_state): (&Version, StatePoint<'_>),
+    (right, right_state): (&Version, StatePoint<'_>),
+) -> Change {
     let (Version::Field(left), Version::Field(right)) = (left, right);
-    let mint = |value: &AlgebraicValue| {
-        crate::kernel::model_fields::algebraic_value_variable(value)
-            .and_then(crate::kernel::model_fields::registered_model_field_origin)
-            .map(|origin| origin.minted_by)
+    let mint = |value: &AlgebraicValue, point: StatePoint<'_>| {
+        let variable = crate::kernel::model_fields::algebraic_value_variable(value)?;
+        point
+            .state()
+            .model_field_origin(variable)
+            .map(|origin| origin.minted_by.clone())
     };
-    let replaced = [mint(left), mint(right)]
+    let replaced = [mint(left, left_state), mint(right, right_state)]
         .into_iter()
         .flatten()
-        .find(|mint| *mint != crate::kernel::model_fields::ModelMint::ContractEntry);
+        .find(|mint| {
+            !matches!(
+                mint,
+                crate::kernel::model_fields::ModelMint::ContractEntry { .. }
+            )
+        });
     Change::ModelReplaced { by: replaced }
 }
 
 /// [`same_at_states`], with the bounded context a refusal prints.
 pub(crate) fn explain_at_states(
-    resource: Resource<'_>,
+    resource: TrackedResource<'_>,
     here: StatePoint<'_>,
     there: StatePoint<'_>,
 ) -> Explanation {
@@ -764,10 +885,10 @@ enum Version {
 /// whatever the states hold. `a_saved_state_version_costs_one_lookup_per_point`
 /// is the regression, and it is what would fail if this ever enumerated a
 /// resource context instead of indexing it.
-fn version_at_state(resource: Resource<'_>, point: StatePoint<'_>) -> Option<Version> {
+fn version_at_state(resource: TrackedResource<'_>, point: StatePoint<'_>) -> Option<Version> {
     crate::instrumentation::record_deterministic_work(1);
     match resource {
-        Resource::ModelField {
+        TrackedResource::ModelField {
             identity,
             children,
             field_index,
@@ -775,18 +896,20 @@ fn version_at_state(resource: Resource<'_>, point: StatePoint<'_>) -> Option<Ver
             .state()
             .resource_instance_at_path(identity, children)
             .and_then(|instance| instance.fields().get(field_index))
-            .cloned()
+            .map(ResourceFieldValue::into_native)
             .map(Version::Field),
         // A memory resource's version is a program point, not a value.
-        Resource::Cell { .. } | Resource::Block(_) | Resource::Ranges(_) | Resource::AnyMemory => {
-            None
-        }
+        TrackedResource::Cell { .. }
+        | TrackedResource::Block(_)
+        | TrackedResource::Ranges(_)
+        | TrackedResource::AnyMemory => None,
     }
 }
 
 /// [`same`], with the bounded context a refusal prints.
+#[track_caller]
 pub(crate) fn explain(
-    resource: Resource<'_>,
+    resource: TrackedResource<'_>,
     here: &ProgramPoint,
     there: &ProgramPoint,
 ) -> Explanation {
@@ -798,7 +921,8 @@ pub(crate) fn explain(
 /// to compare against: the step that ended the last stretch of agreement.
 /// A resource nothing has touched since the beginning of the history
 /// answers [`Sameness::Same`].
-pub(crate) fn explain_last_same(resource: Resource<'_>, here: &ProgramPoint) -> Explanation {
+#[track_caller]
+pub(crate) fn explain_last_same(resource: TrackedResource<'_>, here: &ProgramPoint) -> Explanation {
     let outcome = match last_same(resource, here) {
         Some(last) => match last.stopped_by.reason {
             StopReason::HistoryEnds => Sameness::Same,
@@ -819,7 +943,7 @@ pub(crate) fn explain_last_same(resource: Resource<'_>, here: &ProgramPoint) -> 
 }
 
 fn explanation_for(
-    resource: Resource<'_>,
+    resource: TrackedResource<'_>,
     here: &ProgramPoint,
     there: Option<ProgramPoint>,
     outcome: Sameness,
@@ -842,9 +966,9 @@ fn explanation_for(
 /// an ancestor of `from`, which is what the two answers that report no step
 /// already say.
 fn recorded_steps_between(from: &ProgramPoint, to: &ProgramPoint) -> usize {
-    let mut current = from.snapshot().clone();
+    let mut current = from.seen_memory();
     for crossed in 0..MAX_REPORTED_STEPS {
-        if &current == to.snapshot() {
+        if current == to.seen_memory() {
             return crossed;
         }
         let Some(derivation) = current.derivation() else {
@@ -858,8 +982,7 @@ fn recorded_steps_between(from: &ProgramPoint, to: &ProgramPoint) -> usize {
 /// The tracker's memo tables, cleared with the other per-verification
 /// canonical-form caches (`VerificationSession`).
 pub(crate) fn clear_version_memos() {
-    CELL_EPOCH_MEMO.with(|memo| memo.borrow_mut().clear());
-    BLOCK_EPOCH_MEMO.with(|memo| memo.borrow_mut().clear());
+    PATH_CELL_VERSION_MEMO.with(|memo| memo.borrow_mut().clear());
     NAMING_CONTEXT.with(|context| context.borrow_mut().take());
 }
 
@@ -872,8 +995,9 @@ pub(crate) fn clear_version_memos() {
 /// dozen cells paid for the whole dependency chain of each again. One empty
 /// context per verification session registers each term once. It holds no
 /// fact: its graph carries only the producer-recorded read definitions that
-/// any context registers on demand, and it is rebuilt whenever the thread's
-/// read table is replaced.
+/// any context registers on demand. It does not derive stored-value
+/// equations, whose authority requires this naming walk to have finished.
+/// It is rebuilt whenever the thread's read table is replaced.
 fn naming_context() -> std::rc::Rc<PureFactContext> {
     NAMING_CONTEXT.with(|context| {
         let mut context = context.borrow_mut();
@@ -882,7 +1006,9 @@ fn naming_context() -> std::rc::Rc<PureFactContext> {
         {
             return current.clone();
         }
-        let fresh = std::rc::Rc::new(PureFactContext::new());
+        let mut fresh = PureFactContext::new();
+        fresh.equality_graph = crate::kernel::equality_graph::EqualityGraph::for_naming();
+        let fresh = std::rc::Rc::new(fresh);
         *context = Some(fresh.clone());
         fresh
     })
@@ -891,304 +1017,6 @@ fn naming_context() -> std::rc::Rc<PureFactContext> {
 thread_local! {
     static NAMING_CONTEXT: std::cell::RefCell<Option<std::rc::Rc<PureFactContext>>> =
         const { std::cell::RefCell::new(None) };
-}
-
-/// The snapshot a pure function's array argument names: the latest one that
-/// still agrees with `memory` about everything such a function can observe
-/// through a pointer into `block`.
-///
-/// An `Integer` function over an array carries its snapshot in the argument
-/// itself, and that argument is compared structurally, so a fact about
-/// `icount(array-ref(S, p), ..)` matches a goal about
-/// `icount(array-ref(S', p), ..)` only when `S` and `S'` are the same
-/// snapshot. Every step of the program makes a new snapshot, so without a
-/// canonical form such a fact dies at the next statement even when that
-/// statement cannot touch the array. This is the array-argument counterpart
-/// of [`cell_last_same_point`], which is why a plain `a[k] == 5` survives the
-/// same step today.
-///
-/// **What the epoch must guarantee.** The function is opaque, so it may read
-/// any cell reachable through `p`, and an `unfold` states its defining
-/// equation with the fold lowered at the *live* state while the application
-/// keeps this argument. The epoch is therefore only sound when `memory` and
-/// the returned snapshot agree on everything the body can see through `p`:
-/// the contents of every cell of `block`, the union overlays in `block`, the
-/// block's own extent and liveness, and the heap status that decides whether
-/// a read of `block` is defined at all.
-///
-/// **How that is obtained.** By asking [`step_effect::affects`] about
-/// `Resource::Block` at every recorded edge and stopping at the first one it
-/// does not answer `Separate`. That rule's `Resource::Block` arm is where the
-/// per-step argument lives, kind by kind; it is handed no fact context at all,
-/// which is what lets this answer be memoized per interned snapshot and block.
-///
-/// **Why the separation has to be proven, not spelled.** This walk is
-/// assumption-free: it has no `PureFactContext` to read a `separate(..)`
-/// clause or a pointer disequality out of, so the only separation available to
-/// it is the kernel's structural one, [`PointerBlock::proven_distinct`].
-/// Anything weaker is unsound here. "Both identities are known and they are
-/// written differently" is weaker: a parameter's `ExternalArgument` memory and
-/// a file-scope `global:g` are two known, differing spellings that the caller
-/// is free to make one object, and
-/// `mdtests/global_may_alias_an_array_argument.md` is the caller that does.
-/// Carrying an array fact across the store to `g[0]` there would hold
-/// `g[0] == 5` and `g[0] == 1` at one point.
-///
-/// The arms of `proven_distinct` that an array argument actually reaches are
-/// each a claim about objects rather than names. A `local:` block is storage
-/// this function declared, so memory reached through a parameter cannot be it
-/// — this is the arm `array_fact_survives_a_store_to_a_local` rides. A `Heap`
-/// block was allocated in this function's own view, so it is a fresh object
-/// distinct from everything already named. Two different `Concrete` blocks are
-/// two distinct declared objects, so a store to one global does not disturb a
-/// fact about another. A `Symbolic` block is a logic variable later facts may
-/// constrain to any address, so it separates from nothing and stops the walk
-/// on either side, which also makes an entry gate on the subject unnecessary:
-/// a subject this walk cannot separate from anything simply never crosses.
-///
-/// The walk is assumption-free and terminates: snapshot ids strictly decrease
-/// along `base`. It always reports an epoch, because a subject it can separate
-/// from nothing crosses nothing and so answers `memory` itself.
-fn block_last_same_point(memory: &SharedCMemory, block: &PointerBlock) -> SharedCMemory {
-    let recorded = |key: &(crate::kernel::SharedCMemory, PointerBlock)| {
-        BLOCK_EPOCH_MEMO.with(|memo| memo.borrow().get(key).cloned())
-    };
-    let key = (memory.clone(), block.clone());
-    if let Some(hit) = recorded(&key) {
-        return hit;
-    }
-    // Every snapshot on the way to the epoch has the same epoch, so each one
-    // is recorded when the walk ends. Without that, a proof that uses one
-    // array fact after each of N steps walks the whole chain N times and
-    // costs N^2 hops; with it, a walk from a new snapshot meets a recorded
-    // answer after one hop, so the whole proof costs one hop per snapshot.
-    // `an_array_fact_carried_across_local_stores_scales_linearly` is the
-    // regression that tells those apart.
-    let mut path = Vec::new();
-    let epoch = crate::instrumentation::measure_operation(
-        "kernel",
-        "canonical form",
-        "array-ref block epoch walk",
-        || {
-            // A block's answer is shared across proof paths, so this walk
-            // offers the rule nothing to spend; the `Resource::Block` arm
-            // reads none of it. Built once, because a walk is one question.
-            let evidence = step_effect::Evidence {
-                assumptions: &PureFactContext::new(),
-                cross_loop_havoc: false,
-            };
-            let mut current = memory.clone();
-            loop {
-                crate::instrumentation::record_deterministic_work(1);
-                if let Some(hit) = recorded(&(current.clone(), block.clone())) {
-                    return hit;
-                }
-                let Some(derivation) = current.derivation() else {
-                    return current;
-                };
-                let crossable = matches!(
-                    step_effect::affects(
-                        derivation.as_ref(),
-                        &current,
-                        Resource::Block(block),
-                        &evidence,
-                    ),
-                    // A cell hop cannot be the answer to a block question, and
-                    // if one ever were, stopping is the fail-closed reading.
-                    step_effect::StepEffect::Separate(step_effect::Separation::Block(_))
-                );
-                if !crossable {
-                    return current;
-                }
-                path.push(current.clone());
-                current = derivation.base().clone();
-            }
-        },
-    );
-    BLOCK_EPOCH_MEMO.with(|memo| {
-        let mut memo = memo.borrow_mut();
-        if memo.len().saturating_add(path.len()) >= 100_000 {
-            memo.clear();
-        }
-        for node in path {
-            memo.insert((node, block.clone()), epoch.clone());
-        }
-        memo.insert(key, epoch.clone());
-    });
-    epoch
-}
-
-thread_local! {
-    static BLOCK_EPOCH_MEMO: std::cell::RefCell<
-        std::collections::HashMap<
-            (crate::kernel::SharedCMemory, PointerBlock),
-            crate::kernel::SharedCMemory,
-        >,
-    > = std::cell::RefCell::new(std::collections::HashMap::new());
-}
-
-#[cfg(test)]
-pub(crate) fn block_epoch_memo_len() -> usize {
-    BLOCK_EPOCH_MEMO.with(|memo| memo.borrow().len())
-}
-
-/// The point one cell's load variable is named by: the snapshot at which the
-/// loaded cell was last written or entered the world, walked assumption-free
-/// over recorded edges. Snapshots that differ only by effects the recorded
-/// history proves disjoint from the cell share a point, so load variables
-/// stay stable across them.
-fn cell_last_same_point(
-    memory: &SharedCMemory,
-    pointer: &Pointer,
-    bytes: u32,
-) -> Option<SharedCMemory> {
-    // Assumption-free and a function of the interned snapshot, the pointer,
-    // the access width and the recorded edges, so the answer is memoized per
-    // query. The width is part of the key because it is part of the
-    // question: a wider access stops at stores a narrower one crosses.
-    // Cache observations retain a direct byte-source identity. Jump over
-    // that entire prefix before naming a new cell, rather than walking the
-    // same unchanged observations separately for every address.
-    let memory = memory.unchanged_bytes_source();
-    let key = (memory.clone(), pointer.clone(), bytes);
-    if let Some(hit) = CELL_EPOCH_MEMO.with(|memo| memo.borrow().get(&key).cloned()) {
-        return hit;
-    }
-    // Naming needs only the endpoint, not a retained path. Reuse a cached
-    // prefix and memoize each newly visited node, so the next statement pays
-    // for its own memory delta rather than the entire execution history.
-    crate::instrumentation::measure_operation("kernel", "canonical form", "cell epoch walk", || {
-        with_extended_dag_bridging(|| {
-            let assumptions = naming_context();
-            let evidence = step_effect::Evidence {
-                assumptions: &assumptions,
-                cross_loop_havoc: false,
-            };
-            let mut current = memory.clone();
-            let mut visited = Vec::new();
-            let result = loop {
-                let current_key = (current.clone(), pointer.clone(), bytes);
-                if let Some(hit) =
-                    CELL_EPOCH_MEMO.with(|memo| memo.borrow().get(&current_key).cloned())
-                {
-                    break hit;
-                }
-                crate::instrumentation::record_deterministic_work(1);
-                visited.push(current_key);
-                let Some(_lookup) = cell_source::CellLookupGuard::enter(&current, pointer) else {
-                    break None;
-                };
-                let Some(derivation) = current.derivation() else {
-                    break Some(current);
-                };
-                match step_effect::affects(
-                    &derivation,
-                    &current,
-                    Resource::Cell { pointer, bytes },
-                    &evidence,
-                ) {
-                    step_effect::StepEffect::Separate(step_effect::Separation::Cell(_)) => {
-                        current = derivation.base().unchanged_bytes_source()
-                    }
-                    _ => break Some(current),
-                }
-            };
-            CELL_EPOCH_MEMO.with(|memo| {
-                let mut memo = memo.borrow_mut();
-                if memo.len() >= 100_000 {
-                    memo.clear();
-                }
-                if result.is_some() {
-                    for key in visited {
-                        memo.insert(key, result.clone());
-                    }
-                }
-            });
-            result
-        })
-    })
-}
-
-/// The cell walk exactly as naming runs it: no ambient facts, and loop havoc
-/// never crossed. Declaring a block, forgetting cached cells, or allocating
-/// another block writes nothing; a name must not change across them, so the
-/// naming walk crosses those edges unconditionally.
-///
-/// Every tracker answer about a cell goes through here, so a diagnostic
-/// explains the name the term actually got rather than a walk run under
-/// different flags.
-fn cell_source_for_naming(
-    memory: &SharedCMemory,
-    pointer: &Pointer,
-    bytes: u32,
-) -> Option<MemoryDagCell> {
-    with_extended_dag_bridging(|| {
-        memory_dag_cell_source(memory, pointer, bytes, &naming_context(), false)
-    })
-}
-
-/// The value one cell holds at `at` on the querying path, when its recorded
-/// history pins one down: the cached value at the point the cell was last the
-/// same, where the steps the naming walk could not cross are crossed with the
-/// path's own facts.
-///
-/// A store at a symbolic address — `buf[u] = 7` — drops the cached cells it
-/// may write, so a later `buf[0]` finds no cell even on a path that knows
-/// `u != 0`. The naming walk is assumption-free (its answer is embedded in a
-/// name shared by every path), so it stops at that store. This walk does not
-/// name anything: it answers for this path only, so where the naming walk
-/// stops it asks [`step_effect::affects`] about the stopping step under
-/// `assumptions`, and on a separate answer resumes the memoized naming walk
-/// from the step's base. The value it returns is the cell the snapshot it
-/// lands on caches at exactly `pointer`; the walk proves every step in
-/// between separate from the cell, so that value is the cell's value at `at`
-/// wherever `assumptions` hold.
-///
-/// Work is one memoized naming lookup per step the naming walk cannot cross
-/// plus the separation check of that step; every other step is the naming
-/// walk's, already paid for. The chain is finite because a derivation's base
-/// is strictly older than the snapshot it derives.
-pub(crate) fn cell_value_on_path(
-    at: &SharedCMemory,
-    pointer: &Pointer,
-    bytes: u32,
-    assumptions: &PureFactContext,
-) -> Option<CValue> {
-    let evidence = step_effect::Evidence {
-        assumptions,
-        cross_loop_havoc: false,
-    };
-    let mut current = at.clone();
-    loop {
-        crate::instrumentation::record_deterministic_work(1);
-        let point = cell_last_same_point(&current, pointer, bytes)?;
-        if let Some(value) = point.known_value(pointer) {
-            return Some(value);
-        }
-        let derivation = point.derivation()?;
-        match step_effect::affects(
-            derivation.as_ref(),
-            &point,
-            Resource::Cell { pointer, bytes },
-            &evidence,
-        ) {
-            step_effect::StepEffect::Separate(step_effect::Separation::Cell(_)) => {
-                current = derivation.base().clone();
-            }
-            step_effect::StepEffect::Affected
-            | step_effect::StepEffect::NotShownSeparate(_)
-            | step_effect::StepEffect::Separate(_) => return None,
-        }
-    }
-}
-
-thread_local! {
-    static CELL_EPOCH_MEMO: std::cell::RefCell<
-        std::collections::HashMap<
-            (crate::kernel::SharedCMemory, Pointer, u32),
-            Option<crate::kernel::SharedCMemory>,
-        >,
-    > = std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
 /// One read of a resource by a term: which resource, and the program point
@@ -1212,7 +1040,9 @@ pub(crate) fn reads_of_proposition(fact: &Proposition) -> Vec<ResourceRead> {
 
 fn collect_proposition_reads(fact: &Proposition, reads: &mut Vec<ResourceRead>) {
     match fact {
-        Proposition::ConditionIs(condition, _) => collect_condition_reads(condition, reads),
+        Proposition::ConditionIs(condition, _) => {
+            collect_condition_operand_reads(condition.producer_view(), reads)
+        }
         Proposition::Equal(left, right) => {
             collect_term_reads(left, reads);
             collect_term_reads(right, reads);
@@ -1233,14 +1063,19 @@ fn collect_proposition_reads(fact: &Proposition, reads: &mut Vec<ResourceRead>) 
 
 fn collect_term_reads(term: &Term, reads: &mut Vec<ResourceRead>) {
     match term {
-        Term::Condition(condition) => collect_condition_reads(condition, reads),
-        Term::Bitvector32(term) => collect_bitvector_reads(term, reads),
-        Term::Integer(term) => collect_integer_term_reads(term, reads),
-        Term::PointerOffset(offset) => collect_offset_reads(offset, reads),
-        Term::Algebraic(term) => {
-            term.for_each_bitvector_term(|term| collect_bitvector_reads(term, reads));
+        Term::Condition(condition) => {
+            collect_condition_operand_reads(condition.producer_view(), reads)
         }
-        Term::CValue(value) => collect_value_reads(value, reads),
+        Term::Bitvector32(term) => collect_bitvector_reads(term.old_form(), reads),
+        Term::Integer(term) => collect_integer_term_reads(term.old_form(), reads),
+        Term::PointerOffset(offset) => {
+            collect_shared_offset_reads(offset.root(), reads);
+        }
+        Term::Algebraic(term) => {
+            term.old_form()
+                .for_each_machine_operand(|term| collect_operand_reads(term, reads));
+        }
+        Term::ProgramValue(value) => collect_value_reads(value.old_form(), reads),
         _ => {}
     }
 }
@@ -1308,70 +1143,163 @@ fn push_read(reads: &mut Vec<ResourceRead>, resource: OwnedResource, point: Prog
     }
 }
 
-fn collect_condition_reads(condition: &ConditionTerm, reads: &mut Vec<ResourceRead>) {
-    match condition {
-        ConditionTerm::PointerValueEqual(left, right) => {
-            for pointer in left.pointers().chain(right.pointers()) {
-                collect_pointer_reads(pointer, reads);
-            }
+fn collect_condition_operand_reads(
+    condition: BooleanOperandView<'_>,
+    reads: &mut Vec<ResourceRead>,
+) {
+    condition.for_each_dependency_leaf(|leaf| {
+        // Connectives were opened by the walk. Calls are opaque to resource
+        // diagnostics even when an argument contains a read.
+        if leaf.is_bool_value_form() || leaf.constant().is_some() || leaf.variable().is_some() {
+            return;
         }
 
-        ConditionTerm::AlgebraicEqual(left, right) => {
-            left.for_each_bitvector_term(|term| collect_bitvector_reads(term, reads));
-            right.for_each_bitvector_term(|term| collect_bitvector_reads(term, reads));
+        if let Some((_, operands)) = leaf.machine_arguments() {
+            for operand in operands {
+                collect_operand_reads(operand, reads);
+            }
+        } else if let Some(values) = leaf.pointer_values() {
+            for value in &values {
+                for address in value.addresses() {
+                    collect_address_base_reads(address.atom(), reads);
+                    collect_shared_offset_reads(address.offset(), reads);
+                }
+            }
+            for count in values.iter().filter_map(|value| value.len()) {
+                collect_operand_reads(crate::kernel::MachineOperandView::Shared(count), reads);
+            }
+        } else if let Some(addresses) = leaf.pointer_addresses() {
+            for address in addresses {
+                collect_address_base_reads(address.atom(), reads);
+                collect_shared_offset_reads(address.offset(), reads);
+            }
+        } else if let Some(offsets) = leaf.pointer_offsets() {
+            crate::kernel::SharedAddressOffset::visit_pair_in_order(&offsets, true, |node| {
+                if let Some(index) = node.index() {
+                    collect_operand_reads(crate::kernel::MachineOperandView::Shared(index), reads);
+                }
+            });
+        } else if let Some((_, operands)) =
+            crate::kernel::machine_integer::comparison::written_integer_comparison(leaf)
+        {
+            for operand in &operands {
+                collect_integer_reads(operand, reads);
+            }
+        } else if let Some(sides) = leaf.written_algebraic_equality() {
+            for side in sides {
+                side.for_each_machine_operand(|term| collect_operand_reads(term, reads));
+            }
+        } else if let Some(predicate) = leaf.float_predicate() {
+            for operand in predicate.operands() {
+                collect_bitvector_reads(operand.written_operand().expect("float operand"), reads);
+            }
         }
-        crate::kernel::integer_comparison_condition!(left, right) => {
-            collect_integer_reads(left, reads);
-            collect_integer_reads(right, reads);
-        }
-        ConditionTerm::Float32(float) | ConditionTerm::Float64(float) => {
-            float.for_each_bitvector_term(|term| collect_bitvector_reads(term, reads));
-        }
-        ConditionTerm::PointerOffsetEqual(left, right) => {
-            collect_offset_reads(left, reads);
-            collect_offset_reads(right, reads);
-        }
-        ConditionTerm::PointerEqual(left, right) => {
-            collect_pointer_reads(left, reads);
-            collect_pointer_reads(right, reads);
-        }
-        ConditionTerm::Constant(_) | ConditionTerm::Variable(_) => {}
-        crate::kernel::binary_bitvector_condition!(left, right) => {
-            collect_bitvector_reads(left, reads);
-            collect_bitvector_reads(right, reads);
-        }
-    }
+    });
 }
 
 /// A loaded pointer reads the complete pointer cell its name was defined at,
 /// at the point that name embeds, as an offset's load variable reads its cell.
-fn collect_pointer_reads(pointer: &Pointer, reads: &mut Vec<ResourceRead>) {
-    if let PointerBlock::LoadedPointer(identity) = pointer.block
-        && let Some((memory, address)) = crate::kernel::eval::registered_pointer_load(identity)
-    {
-        push_read(
-            reads,
-            OwnedResource::Cell {
-                pointer: address,
-                bytes: crate::kernel::C_POINTER_BYTE_WIDTH,
-            },
-            ProgramPoint::at(&memory),
-        );
-    }
+fn collect_pointer_reads(pointer: &Address, reads: &mut Vec<ResourceRead>) {
+    collect_address_base_reads(&pointer.base, reads);
     collect_offset_reads(&pointer.offset, reads);
 }
 
-fn collect_offset_reads(offset: &PointerOffsetTerm, reads: &mut Vec<ResourceRead>) {
-    for value in offset.scaled_values() {
-        collect_bitvector_reads(value, reads);
+fn collect_address_base_reads(block: &AddressBase, reads: &mut Vec<ResourceRead>) {
+    if let AddressBase::Load(load) = block {
+        push_read(
+            reads,
+            OwnedResource::Cell {
+                pointer: load.cell().clone(),
+                bytes: crate::kernel::AccessExtent::from(crate::kernel::C_POINTER_BYTE_WIDTH),
+            },
+            load.point().clone(),
+        );
+    }
+    // A slice read's data pointer reads the slice's whole cell.
+    if let AddressBase::SliceData(load) = block {
+        push_read(
+            reads,
+            OwnedResource::Cell {
+                pointer: load.cell().clone(),
+                bytes: crate::kernel::AccessExtent::from(crate::kernel::WIDE_POINTER_BYTE_WIDTH),
+            },
+            load.point().clone(),
+        );
     }
 }
 
-fn collect_value_reads(value: &CValue, reads: &mut Vec<ResourceRead>) {
+fn collect_shared_offset_reads(
+    offset: &crate::kernel::SharedAddressOffset,
+    reads: &mut Vec<ResourceRead>,
+) {
+    offset.visit_root_in_order(true, |node| {
+        if let Some(index) = node.index() {
+            collect_operand_reads(crate::kernel::MachineOperandView::Shared(index), reads);
+        }
+    });
+}
+
+fn collect_offset_reads(offset: &AddressOffset, reads: &mut Vec<ResourceRead>) {
+    let mut pending = vec![offset];
+    while let Some(offset) = pending.pop() {
+        match offset.view() {
+            OffsetView::Add(left, right) => {
+                pending.push(left);
+                pending.push(right);
+            }
+            OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. } => {
+                collect_operand_reads(index.operand_view(), reads)
+            }
+            _ => {}
+        }
+    }
+}
+
+fn collect_operand_reads(
+    root: crate::kernel::MachineOperandView<'_>,
+    reads: &mut Vec<ResourceRead>,
+) {
+    use crate::kernel::{MachineIntegerType as T, MachineOperandView as V, MachineUnaryOp as U};
+    let mut pending = vec![root];
+    let mut seen = std::collections::HashSet::new();
+    while let Some(view) = pending.pop() {
+        if let V::Shared(node) = view {
+            if !seen.insert(node.id()) {
+                continue;
+            }
+            crate::instrumentation::record_deterministic_work(1);
+        }
+        if let Some(leaf) = view.read_source() {
+            collect_bitvector_reads(&leaf, reads);
+        } else if let Some((condition, arms)) = view.conditional_view() {
+            collect_condition_operand_reads(condition, reads);
+            pending.extend(arms.into_iter().rev());
+        } else if let Some((T::Int32 | T::UInt32, _, operands)) = view.binary() {
+            pending.extend(operands.into_iter().rev());
+        } else if let Some((T::Int32 | T::UInt32, U::BitwiseNot, operand)) = view.unary() {
+            pending.push(operand);
+        } else if let Some((encoding, _, _, operand)) = view.cast()
+            && matches!(
+                encoding,
+                MachineCastSpelling::Generic
+                    | MachineCastSpelling::Int64From32
+                    | MachineCastSpelling::UInt64From32
+                    | MachineCastSpelling::UInt32From64
+                    | MachineCastSpelling::Int64FromUInt32
+                    | MachineCastSpelling::UInt64FromInt32
+                    | MachineCastSpelling::UInt64FromInt64
+            )
+        {
+            pending.push(operand);
+        }
+    }
+}
+
+fn collect_value_reads(value: &ProgramValue, reads: &mut Vec<ResourceRead>) {
     match value {
-        CValue::Pointer(pointer) => collect_pointer_reads(pointer.pointer(), reads),
+        ProgramValue::Pointer(pointer) => collect_pointer_reads(pointer.address(), reads),
         _ => {
-            if let Some(term) = crate::kernel::spec::c_value_bitvector_term(value) {
+            if let Some(term) = crate::kernel::spec::program_value_bitvector_term(value) {
                 collect_bitvector_reads(&term, reads);
             }
         }
@@ -1404,7 +1332,7 @@ fn collect_integer_node_reads(
     crate::instrumentation::record_deterministic_work(1);
     match term {
         IntegerTerm::Machine(machine) => {
-            collect_bitvector_reads(machine.value(), reads);
+            collect_operand_reads(machine.operand_view(), reads);
         }
         IntegerTerm::Negate(inner) => collect_shared_integer_reads(inner, reads, seen),
         crate::kernel::binary_integer_term!(left, right) => {
@@ -1425,6 +1353,15 @@ fn collect_integer_node_reads(
             collect_shared_integer_reads(initial, reads, seen);
             collect_shared_integer_reads(body, reads, seen);
         }
+        IntegerTerm::If {
+            condition,
+            then_term,
+            else_term,
+        } => {
+            collect_condition_operand_reads(condition.producer_view(), reads);
+            collect_shared_integer_reads(then_term, reads, seen);
+            collect_shared_integer_reads(else_term, reads, seen);
+        }
         IntegerTerm::Constant(_)
         | IntegerTerm::Variable(_)
         | IntegerTerm::AlgebraicMatch { .. } => {}
@@ -1434,50 +1371,47 @@ fn collect_integer_node_reads(
 fn collect_argument_reads(argument: &PureFunctionArgument, reads: &mut Vec<ResourceRead>) {
     match argument {
         PureFunctionArgument::ArrayRef {
-            memory, pointer, ..
+            point: memory,
+            pointer,
+            ..
         } => {
-            if let CValue::Pointer(pointer) = pointer {
+            // An array read at no state reads no block.
+            if let (Some(memory), ProgramValue::Pointer(pointer)) = (memory, pointer) {
                 push_read(
                     reads,
-                    OwnedResource::Block(pointer.pointer().block.clone()),
-                    ProgramPoint::of_memory(memory),
+                    OwnedResource::Block(pointer.address().base.clone()),
+                    memory.clone(),
                 );
             }
         }
         PureFunctionArgument::Integer(term) => collect_integer_reads(term, reads),
         PureFunctionArgument::Algebraic(term) => {
-            term.for_each_bitvector_term(|term| collect_bitvector_reads(term, reads));
+            term.for_each_machine_operand(|term| collect_operand_reads(term, reads));
         }
         PureFunctionArgument::Value(value) => collect_value_reads(value, reads),
+        PureFunctionArgument::SharedMachine(value) => {
+            collect_operand_reads(value.operand_view(), reads)
+        }
     }
 }
 
-fn collect_bitvector_reads(term: &Bitvector32Term, reads: &mut Vec<ResourceRead>) {
+fn collect_bitvector_reads(term: &OldMachineTerm, reads: &mut Vec<ResourceRead>) {
     match term {
-        // A raw load term reads at least its own kind; the read covers the
-        // widest scalar, which every kind fits.
-        Bitvector32Term::MemoryLoad(memory, pointer, _) => push_read(
-            reads,
-            OwnedResource::Cell {
-                pointer: pointer.as_ref().clone(),
-                bytes: widest_scalar_access_bytes(),
-            },
-            ProgramPoint::at(memory),
-        ),
-        // A load variable reads the cell it was minted for, at the point its
-        // name embeds.
-        Bitvector32Term::Variable(variable) => {
-            if let Some((memory, pointer)) =
-                crate::kernel::registered_load_origin_for_variable(variable)
-            {
+        OldMachineTerm::MemoryLoad(..) | OldMachineTerm::RetainedVariable(_) => {
+            if let Some(read) = crate::kernel::eval::scalar_read_observation(
+                crate::kernel::MachineOperandView::Old(term),
+            ) {
+                let at = read.origin.unwrap_or(read.point);
+                let point = at
+                    .point_for_read(&read.pointer, read.kind)
+                    .unwrap_or_else(|| at.for_exact_read());
                 push_read(
                     reads,
                     OwnedResource::Cell {
-                        pointer,
-                        bytes: crate::kernel::registered_load_bytes_for_variable(variable)
-                            .unwrap_or_else(widest_scalar_access_bytes),
+                        pointer: read.pointer,
+                        bytes: read.bytes.into(),
                     },
-                    ProgramPoint::at(&memory),
+                    point,
                 );
             }
         }
@@ -1485,20 +1419,26 @@ fn collect_bitvector_reads(term: &Bitvector32Term, reads: &mut Vec<ResourceRead>
             collect_bitvector_reads(left, reads);
             collect_bitvector_reads(right, reads);
         }
-        Bitvector32Term::BitwiseNot(inner)
-        | Bitvector32Term::Int64From32(inner)
-        | Bitvector32Term::MachineIntegerCast { value: inner, .. }
-        | Bitvector32Term::UInt64From32(inner)
-        | Bitvector32Term::UInt32From64(inner)
-        | Bitvector32Term::Int64FromUInt32(inner)
-        | Bitvector32Term::UInt64FromInt32(inner)
-        | Bitvector32Term::UInt64FromInt64(inner) => collect_bitvector_reads(inner, reads),
-        Bitvector32Term::If {
+        OldMachineTerm::RetainedUnary(unary) if unary.parts().0.format().bits() == 32 => {
+            collect_bitvector_reads(unary.written_child(), reads)
+        }
+        cast_term!(Int64From32, inner)
+        | OldMachineTerm::Cast {
+            spelling: MachineCastSpelling::Generic,
+            value: inner,
+            ..
+        }
+        | cast_term!(UInt64From32, inner)
+        | cast_term!(UInt32From64, inner)
+        | cast_term!(Int64FromUInt32, inner)
+        | cast_term!(UInt64FromInt32, inner)
+        | cast_term!(UInt64FromInt64, inner) => collect_bitvector_reads(inner, reads),
+        OldMachineTerm::If {
             condition,
             then_term,
             else_term,
         } => {
-            collect_condition_reads(condition, reads);
+            collect_condition_operand_reads(condition.producer_view(), reads);
             collect_bitvector_reads(then_term, reads);
             collect_bitvector_reads(else_term, reads);
         }

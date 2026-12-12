@@ -7,8 +7,9 @@ mod iterated_lowering;
 pub(super) use iterated_lowering::*;
 mod proposition_lowering;
 mod resource_lowering;
-pub(in crate::surface) use resource_lowering::{object_segment_layout, visit_struct_field_cells};
 mod source_layout;
+#[cfg(test)]
+pub(crate) use annotations::typed_loop_source_bindings;
 pub(super) use annotations::*;
 pub(super) use contract_environment::*;
 pub(super) use contract_substitution::*;

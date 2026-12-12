@@ -13,9 +13,9 @@ theorem nat_laws(a: Nat, b: Nat, c: Nat) {
 theorem one_plus_one() {
     ensures nat::add(Nat::Succ(Nat::Zero), Nat::Succ(Nat::Zero))
         == Nat::Succ(Nat::Succ(Nat::Zero)) by {
-        unfold(nat::add(Nat::Succ(Nat::Zero), Nat::Succ(Nat::Zero)));
-        unfold(nat::add(Nat::Zero, Nat::Succ(Nat::Zero)));
-        simp();
+        reveal(nat::add(Nat::Succ(Nat::Zero), Nat::Succ(Nat::Zero)));
+        reveal(nat::add(Nat::Zero, Nat::Succ(Nat::Zero)));
+        close();
     }
 }
 ```

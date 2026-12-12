@@ -17,11 +17,11 @@ int32 max_bad(int32 a, int32 b) {
 verifying "max_bad.c";
 
 int32 max_bad(int32 a, int32 b) {
-    ensures result == a by auto();
+    ensures result == a;
 }
 ```
 
 ```expect
-fail: failed for `max_bad.ensures_0` path
+fail: failed for `4:5 (in max_bad)` path
 ```
 

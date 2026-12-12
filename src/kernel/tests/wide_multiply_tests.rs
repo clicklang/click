@@ -1,26 +1,30 @@
 use super::*;
 use num_bigint::BigInt;
 
-fn evaluated(expression: CExpression) -> CExpressionOutcome {
-    let theorem = prove_c_expression_evaluation(CState::new(), expression).unwrap();
-    let Proposition::CExpressionEvaluates { outcome, .. } = theorem.proposition() else {
+fn evaluated(expression: ProgramExpression) -> ExpressionOutcome {
+    let theorem = prove_program_expression_evaluation(ExecutionState::new(), expression).unwrap();
+    let Proposition::ProgramExpressionEvaluates { outcome, .. } = theorem.proposition() else {
         unreachable!()
     };
-    outcome.clone()
+    let native_outcome = outcome.old_form();
+    let outcome = &native_outcome;
+    outcome.clone().map_value(Into::into)
 }
 
 fn product_and_bounds(
     left: MachineIntegerType,
     right: MachineIntegerType,
-) -> (IntegerTerm, [ConditionTerm; 2]) {
+) -> (IntegerTerm, [StoredConditionTerm; 2]) {
     let product = IntegerTerm::multiply(
-        IntegerTerm::from_machine(left, Bitvector32Term::Variable(Variable(150_001))).unwrap(),
-        IntegerTerm::from_machine(right, Bitvector32Term::Variable(Variable(150_002))).unwrap(),
+        IntegerTerm::from_machine(left, OldMachineTerm::var(Variable(150_001))).unwrap(),
+        IntegerTerm::from_machine(right, OldMachineTerm::var(Variable(150_002))).unwrap(),
     );
     let (min, max) = MachineIntegerType::Int128.format().bounds();
     let bounds = [
-        ConditionTerm::integer_greater_equal(product.clone(), IntegerTerm::constant(min)),
-        ConditionTerm::integer_less_equal(product.clone(), IntegerTerm::constant(max)),
+        crate::kernel::IntegerComparisonOperator::GreaterEqual
+            .condition(product.clone(), IntegerTerm::constant(min)),
+        crate::kernel::IntegerComparisonOperator::LessEqual
+            .condition(product.clone(), IntegerTerm::constant(max)),
     ];
     (product, bounds)
 }
@@ -47,18 +51,21 @@ fn wide_multiply_constants_match_exact_oracle_at_signed_boundaries() {
     for left in samples {
         for right in samples {
             let product = BigInt::from(left) * BigInt::from(right);
-            let outcome = evaluated(c_multiply(c_int128_literal(left), c_int128_literal(right)));
+            let outcome = evaluated(crate::kernel::program_expression::multiply(
+                crate::kernel::program_expression::int128_literal(left),
+                crate::kernel::program_expression::int128_literal(right),
+            ));
             if product < min || product > max {
                 assert_eq!(
                     outcome,
-                    CExpressionOutcome::UndefinedBehavior(CUndefinedBehavior::SignedOverflow),
+                    ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::SignedOverflow),
                     "{left} * {right}"
                 );
             } else {
-                let CExpressionOutcome::Value(value) = outcome else {
+                let ExpressionOutcome::Value(value) = outcome else {
                     panic!("{left} * {right}: {outcome:?}")
                 };
-                assert_eq!(value.c_type(), CType::Int128);
+                assert_eq!(value.program_type(), ProgramType::Int128);
                 assert_eq!(
                     MachineIntegerType::Int128
                         .constant_from_value(&value)
@@ -75,27 +82,32 @@ fn wide_multiply_constants_match_exact_oracle_at_signed_boundaries() {
 fn wide_multiply_promotes_narrow_operands_before_multiplying() {
     for (left, right, expected) in [
         (
-            c_int128_literal(2),
-            c_uint64_literal(u64::MAX),
+            crate::kernel::program_expression::int128_literal(2),
+            crate::kernel::program_expression::uint64_literal(u64::MAX),
             BigInt::from(u64::MAX) * 2,
         ),
         (
-            c_cast(c_int64_literal(i64::MIN), CType::Int128),
-            c_int32_literal(i32::MIN as u32),
+            crate::kernel::program_expression::cast(
+                crate::kernel::program_expression::int64_literal(i64::MIN),
+                ProgramType::Int128,
+            ),
+            crate::kernel::program_expression::int32_literal(i32::MIN as u32),
             BigInt::from(i64::MIN) * BigInt::from(i32::MIN),
         ),
         (
-            c_int32_literal((-1i32) as u32),
-            c_int128_literal(i128::MIN + 1),
+            crate::kernel::program_expression::int32_literal((-1i32) as u32),
+            crate::kernel::program_expression::int128_literal(i128::MIN + 1),
             -BigInt::from(i128::MIN + 1),
         ),
         (
-            CExpression::Value(CValue::Bool(Bitvector32Term::Constant(1))),
-            c_int128_literal(i128::MIN),
+            ProgramExpression::value(ProgramValue::bool_constant(true)),
+            crate::kernel::program_expression::int128_literal(i128::MIN),
             BigInt::from(i128::MIN),
         ),
     ] {
-        let CExpressionOutcome::Value(value) = evaluated(c_multiply(left, right)) else {
+        let ExpressionOutcome::Value(value) =
+            evaluated(crate::kernel::program_expression::multiply(left, right))
+        else {
             panic!("valid wide product")
         };
         assert_eq!(
@@ -108,18 +120,24 @@ fn wide_multiply_promotes_narrow_operands_before_multiplying() {
     }
     // Casting the result cannot rescue overflow that occurred at the source width.
     assert_eq!(
-        evaluated(c_cast(
-            c_multiply(c_int64_literal(i64::MAX), c_int32_literal(2)),
-            CType::Int128
+        evaluated(crate::kernel::program_expression::cast(
+            crate::kernel::program_expression::multiply(
+                crate::kernel::program_expression::int64_literal(i64::MAX),
+                crate::kernel::program_expression::int32_literal(2)
+            ),
+            ProgramType::Int128
         )),
-        CExpressionOutcome::UndefinedBehavior(CUndefinedBehavior::SignedOverflow)
+        ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::SignedOverflow)
     );
     assert_eq!(
-        evaluated(c_multiply(
-            c_int128_literal(0),
-            c_divide(c_int64_literal(1), c_int64_literal(0))
+        evaluated(crate::kernel::program_expression::multiply(
+            crate::kernel::program_expression::int128_literal(0),
+            crate::kernel::program_expression::divide(
+                crate::kernel::program_expression::int64_literal(1),
+                crate::kernel::program_expression::int64_literal(0)
+            )
         )),
-        CExpressionOutcome::UndefinedBehavior(CUndefinedBehavior::DivisionByZero)
+        ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::DivisionByZero)
     );
 }
 
@@ -129,11 +147,11 @@ fn wide_multiply_unknown_bounds_retain_normal_and_both_overflow_paths() {
     for provided in 0..=2 {
         let mut assumptions = PureFactContext::new();
         for bound in &bounds[..provided] {
-            assumptions = assumptions.assume_condition(bound.clone(), true);
+            assumptions = assumptions.assume_condition_field(bound.clone(), true);
         }
-        let paths = crate::kernel::eval::apply_c_multiply(
-            CValue::Int128(Bitvector32Term::Variable(Variable(150_001))),
-            CValue::Int128(Bitvector32Term::Variable(Variable(150_002))),
+        let paths = crate::kernel::eval::apply_program_multiply(
+            crate::kernel::MachineIntegerType::Int128.symbolic_value(Variable(150_001)),
+            crate::kernel::MachineIntegerType::Int128.symbolic_value(Variable(150_002)),
             Vec::new().into(),
             Vec::new(),
             &assumptions,
@@ -141,25 +159,22 @@ fn wide_multiply_unknown_bounds_retain_normal_and_both_overflow_paths() {
         assert_eq!(paths.len(), 3 - provided);
         let normals: Vec<_> = paths
             .iter()
-            .filter(|path| matches!(path.outcome, CExpressionOutcome::Value(_)))
+            .filter(|path| matches!(path.outcome, ExpressionOutcome::Value(_)))
             .collect();
         assert_eq!(normals.len(), 1);
         let normal = normals[0];
-        let CExpressionOutcome::Value(value) = &normal.outcome else {
+        let ExpressionOutcome::Value(value) = &normal.outcome else {
             unreachable!()
         };
-        let observed = IntegerTerm::from_machine(
-            MachineIntegerType::Int128,
-            match value {
-                CValue::Int128(term) => term.clone(),
-                _ => panic!("typed wide result"),
-            },
-        )
-        .unwrap();
+        let (format, operand) = value.written_integer_operand().expect("typed wide result");
+        assert_eq!(format, MachineIntegerType::Int128);
+        let observed = operand.observe(format).unwrap();
         let (product, _) =
             product_and_bounds(MachineIntegerType::Int128, MachineIntegerType::Int128);
-        let definition =
-            Proposition::ConditionIs(ConditionTerm::integer_equal(observed, product), true);
+        let definition = Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::Equal.condition(observed, product),
+            true,
+        );
         assert!(
             normal
                 .facts
@@ -169,7 +184,7 @@ fn wide_multiply_unknown_bounds_retain_normal_and_both_overflow_paths() {
         assert!(
             paths
                 .iter()
-                .filter(|path| matches!(path.outcome, CExpressionOutcome::UndefinedBehavior(_)))
+                .filter(|path| matches!(path.outcome, ExpressionOutcome::UndefinedBehavior(_)))
                 .all(|path| path
                     .facts
                     .iter()
@@ -177,9 +192,11 @@ fn wide_multiply_unknown_bounds_retain_normal_and_both_overflow_paths() {
         );
         for bound in &bounds[provided..] {
             assert!(
-                normal.facts.iter().any(
-                    |fact| fact.proposition() == &Proposition::ConditionIs(bound.clone(), true)
-                )
+                normal
+                    .facts
+                    .iter()
+                    .any(|fact| fact.proposition()
+                        == &Proposition::condition_is(bound.clone(), true))
             );
         }
         assert!(
@@ -187,134 +204,84 @@ fn wide_multiply_unknown_bounds_retain_normal_and_both_overflow_paths() {
                 .iter()
                 .filter(|path| matches!(
                     path.outcome,
-                    CExpressionOutcome::UndefinedBehavior(CUndefinedBehavior::SignedOverflow)
+                    ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::SignedOverflow)
                 ))
                 .count()
                 == 2 - provided
         );
     }
-    let expression = c_multiply(
-        CExpression::Value(CValue::Int128(Bitvector32Term::Variable(Variable(150_001)))),
-        CExpression::Value(CValue::Int128(Bitvector32Term::Variable(Variable(150_002)))),
+    let expression = crate::kernel::program_expression::multiply(
+        ProgramExpression::value(
+            crate::kernel::MachineIntegerType::Int128.symbolic_value(Variable(150_001)),
+        ),
+        ProgramExpression::value(
+            crate::kernel::MachineIntegerType::Int128.symbolic_value(Variable(150_002)),
+        ),
     );
-    assert!(prove_c_expression_evaluation(CState::new(), expression).is_none());
-}
-
-#[test]
-fn wide_multiply_checked_product_bounds_certificate_discharges_native_guards() {
-    use crate::kernel::proof::arithmetic_special::{
-        SpecialArithmeticCertificate, SpecialArithmeticNode,
-    };
-    let x = IntegerTerm::from_machine(
-        MachineIntegerType::Int64,
-        Bitvector32Term::Variable(Variable(150_001)),
-    )
-    .unwrap();
-    let y = IntegerTerm::from_machine(
-        MachineIntegerType::Int32,
-        Bitvector32Term::Variable(Variable(150_002)),
-    )
-    .unwrap();
-    let le = |a, b| Proposition::ConditionIs(ConditionTerm::integer_less_equal(a, b), true);
-    let premises = vec![
-        le(IntegerTerm::constant(i64::MIN.into()), x.clone()),
-        le(x.clone(), IntegerTerm::constant(i64::MAX.into())),
-        le(IntegerTerm::constant(i32::MIN.into()), y.clone()),
-        le(y.clone(), IntegerTerm::constant(i32::MAX.into())),
-    ];
-    let (product, _) = product_and_bounds(MachineIntegerType::Int64, MachineIntegerType::Int32);
-    let (min, max) = MachineIntegerType::Int128.format().bounds();
-    let goals = [
-        le(IntegerTerm::constant(min), product.clone()),
-        le(product.clone(), IntegerTerm::constant(max)),
-    ];
-    let mut assumptions = PureFactContext::new();
-    for goal in goals {
-        let certificate = SpecialArithmeticCertificate {
-            nodes: vec![SpecialArithmeticNode::IntegerProductBounds {
-                bounds: vec![0, 1, 2, 3],
-                result: goal.clone(),
-            }],
-            conclusion: 0,
-        };
-        assert_eq!(certificate.check(&goal, &premises), Ok(()));
-        let Proposition::ConditionIs(condition, true) = goal else {
-            unreachable!()
-        };
-        assumptions = assumptions.assume_condition(condition, true);
-    }
-    let state = CState::new()
-        .with_local(
-            "left",
-            CValue::Int64(Bitvector32Term::Variable(Variable(150_001))),
-        )
-        .with_local(
-            "right",
-            CValue::Int32(Bitvector32Term::Variable(Variable(150_002))),
-        );
-    let expression = c_multiply(
-        c_cast(c_variable("left"), CType::Int128),
-        c_variable("right"),
-    );
-    let paths = evaluate_c_expression_paths(
-        &state,
-        &expression,
-        &assumptions,
-        &mut ExecutionBudget::for_c_expression(&expression),
-    )
-    .unwrap();
-    assert_eq!(paths.len(), 1);
-    assert!(paths[0].obligations.is_empty());
-    assert_eq!(
-        paths[0].outcome,
-        CExpressionOutcome::Value(CValue::Int128(Bitvector32Term::IntegerToMachine {
-            value: product.into(),
-            destination: MachineIntegerType::Int128
-        }))
-    );
+    assert!(prove_program_expression_evaluation(ExecutionState::new(), expression).is_none());
 }
 
 #[test]
 fn wide_multiply_unsupported_unsigned_and_noninteger_operands_stay_refused() {
     for expression in [
-        c_multiply(c_int128_literal(1), c_uint128_literal(1)),
-        c_multiply(c_uint128_literal(1), c_int128_literal(1)),
-        c_multiply(c_uint128_literal(1), c_uint128_literal(1)),
-        c_multiply(c_int128_literal(1), c_float64_literal(0)),
-        c_multiply(c_int128_literal(1), c_void_value()),
+        crate::kernel::program_expression::multiply(
+            crate::kernel::program_expression::int128_literal(1),
+            crate::kernel::program_expression::uint128_literal(1),
+        ),
+        crate::kernel::program_expression::multiply(
+            crate::kernel::program_expression::uint128_literal(1),
+            crate::kernel::program_expression::int128_literal(1),
+        ),
+        crate::kernel::program_expression::multiply(
+            crate::kernel::program_expression::uint128_literal(1),
+            crate::kernel::program_expression::uint128_literal(1),
+        ),
+        crate::kernel::program_expression::multiply(
+            crate::kernel::program_expression::int128_literal(1),
+            crate::kernel::program_expression::float64_literal(0),
+        ),
+        crate::kernel::program_expression::multiply(
+            crate::kernel::program_expression::int128_literal(1),
+            program_void_value(),
+        ),
     ] {
         assert_eq!(
             evaluated(expression),
-            CExpressionOutcome::RuntimeError(CRuntimeError::TypeMismatch)
+            ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch)
         );
     }
 }
 
 #[test]
 fn wide_multiply_calls_keep_wide_result_and_caller_storage() {
-    let function = c_function(
-        CType::Int128,
+    let function = program_function(
+        ProgramType::Int128,
         "wide_product",
         vec![
-            c_parameter("left", CType::Int128),
-            c_parameter("right", CType::Int128),
+            program_parameter("left", ProgramType::Int128),
+            program_parameter("right", ProgramType::Int128),
         ],
-        c_return(c_multiply(c_variable("left"), c_variable("right"))),
+        program_return(crate::kernel::program_expression::multiply(
+            crate::kernel::program_expression::variable("left"),
+            crate::kernel::program_expression::variable("right"),
+        )),
     );
-    let state = CState::new().with_local("caller", int32(77));
-    let theorem = prove_symbolic_c_function_execution(
+    let state = ExecutionState::new().with_local("caller", int32(77));
+    let theorem = prove_symbolic_program_function_execution(
         state.clone(),
         function,
-        vec![c_int64_literal(i64::MIN), c_int32_literal(i32::MIN as u32)],
+        vec![
+            crate::kernel::program_expression::int64_literal(i64::MIN),
+            crate::kernel::program_expression::int32_literal(i32::MIN as u32),
+        ],
         PureFactContext::new(),
     )
     .unwrap();
-    let Proposition::CFunctionExecutes {
-        outcome:
-            CFunctionOutcome::Return {
-                state: returned,
-                value,
-            },
+    let Proposition::ProgramFunctionVerifies {
+        outcome: FunctionOutcome::Return {
+            state: returned,
+            value,
+        },
         ..
     } = theorem.proposition()
     else {
@@ -323,7 +290,7 @@ fn wide_multiply_calls_keep_wide_result_and_caller_storage() {
     assert_eq!(**returned, state);
     assert_eq!(
         MachineIntegerType::Int128
-            .constant_from_value(value)
+            .constant_from_value(&value.native())
             .unwrap()
             .to_integer(),
         BigInt::from(i64::MIN) * BigInt::from(i32::MIN)

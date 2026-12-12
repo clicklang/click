@@ -1,4 +1,8 @@
-# A post-execution if cannot use a fact from its own arm
+# A return join does not export a fact proved by one arm
+
+The outer proof `if` decides the C branch. The inner `if` in its second
+arm rejoins at function exit. Its continuation cannot use a proposition
+that only the inner true arm established.
 
 ```c filename=pick.c
 int32 pick(int32 a, int32 b) {
@@ -13,19 +17,29 @@ int32 pick(int32 a, int32 b) {
 verifying "pick.c";
 
 int32 pick(int32 a, int32 b) {
-    requires a > b or a == b;
     ensures result >= a;
 } by {
-    execute();
-    if old(a) >= old(b) {
-        have old(a) >= old(b);
-        have result == a;
+    if a > b {
+        step_until(function.exit);
+        if old(a) >= old(b) {
+            have old(a) >= old(b);
+            have result == a;
+        } else {
+            have result == b;
+        }
     } else {
-        have result == b;
+        step_until(function.exit);
+        if old(a) >= old(b) {
+            have old(a) >= old(b);
+            have result == a;
+        } else {
+            have result == b;
+        }
+        have old(a) >= old(b);
     }
 }
 ```
 
 ```expect
-fail: focused outcome does not decide the post-execution `if` condition
+fail: could not establish `old(a) >= old(b)`
 ```

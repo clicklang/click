@@ -9,8 +9,8 @@ It used to add a second suggestion after that one,
 ```text
 `step()` cannot choose between the two successors of this call. Use `outcomes` at this point:
 outcomes {
-    returned => { step(); }
-    threw => { step(); }
+    returned => { }
+    threw => { }
 }
 ```
 
@@ -40,11 +40,11 @@ void choose(int32* p, int32 c) {
     ensures p[0] == 1 or p[0] == 2;
 } by {
     step();
-    simp();
+    close();
 }
 ```
 
 ```expect
-fail: `execute()` makes this split itself.
+fail: The implicit tail makes this split itself where the script ends.
 proof context:
 ```

@@ -34,22 +34,20 @@ verifying "call_inside_open_population.c";
 
 int32 three() {
     ensures result == 3;
-} by auto();
+}
 
 int32 broken(struct object* obj) {
     owns control(obj);
     owns object_ref(obj);
     ensures result == 1;
 } by {
-    open(control(obj)) {
+    with(control(obj)) {
         step();
         step();
     }
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: Requires obj->refs == count(object_ref(obj))
+fail: Requires to_integer(obj->refs) == to_integer(count(object_ref(obj)))
 ```

@@ -1,31 +1,212 @@
-// The proposition search these tests exercise is Surface planning now; see
-// `src/surface/planning/proposition_search.rs`. The kernel itself never
-// calls it, so the tests import the planner explicitly.
+// These tests exercise discovery explicitly through kernel::search::ProofSearch.
 use super::prelude::*;
-use crate::surface::planning::proposition_search::PropositionSearch;
 mod byte_view_tests;
 mod callback_signature_tests;
 mod one_byte_one_name_tests;
 
 fn checked_memory_load_equality(
-    left: &CMemory,
-    right: &CMemory,
-    pointer: &Pointer,
-    assumptions: &PureFactContext,
+    left: &SymbolicMemory,
+    right: &SymbolicMemory,
+    pointer: &Address,
 ) -> bool {
     checked_atomic_load_equality(
-        &Bitvector32Term::MemoryLoad(
-            intern_c_memory_ref(left),
+        &OldMachineTerm::read_named(
+            ProgramPoint::at(&(intern_memory_ref(left))),
             Box::new(pointer.clone()),
-            crate::kernel::LoadKind::Bits32,
+            crate::kernel::LoadKind::Int32,
         ),
-        &Bitvector32Term::MemoryLoad(
-            intern_c_memory_ref(right),
+        &OldMachineTerm::read_named(
+            ProgramPoint::at(&(intern_memory_ref(right))),
             Box::new(pointer.clone()),
-            crate::kernel::LoadKind::Bits32,
+            crate::kernel::LoadKind::Int32,
         ),
-        assumptions,
     )
+}
+
+/// A program read the facts do not show initialized evaluates to its value
+/// and owes a `MemoryReadDefined` obligation instead of failing.
+pub(in crate::kernel) fn owes_initialized_read(path: &ExpressionPath) -> bool {
+    matches!(path.outcome, ExpressionOutcome::Value(_)) && owes_read_definedness(&path.obligations)
+}
+
+/// The obligations include a `MemoryReadDefined` read.
+pub(in crate::kernel) fn owes_read_definedness(obligations: &[ProofObligation]) -> bool {
+    obligations.iter().any(|obligation| {
+        matches!(
+            obligation.proposition,
+            Proposition::MemoryReadDefined { .. }
+        )
+    })
+}
+
+/// Instantiate the explicit elements law and discharge its written premise.
+pub(in crate::kernel) fn explicit_signed_elements(
+    base: Address,
+    ty: ProgramType,
+    i: OldMachineTerm,
+    j: OldMachineTerm,
+    facts: PureFactContext,
+) -> PureFactContext {
+    let law = crate::kernel::prove_separation_elements(
+        Pointer::new(base, ty.pointer_to().unwrap()),
+        ty.byte_width(),
+        MachineIntegerType::Int32,
+        i,
+        j,
+    );
+    let Proposition::Implies(premise, conclusion) = law.proposition() else {
+        panic!("elements law has one premise");
+    };
+    assert!(
+        facts.proves_exact(premise),
+        "elements requires unequal indices"
+    );
+    facts.assume_proposition(
+        crate::kernel::region_footprint::byte_premise(conclusion)
+            .expect("element separation has byte coordinates"),
+    )
+}
+
+/// Apply the same explicit footprint-preservation primitive as a written
+/// certificate. Tests supply the selected transition and prove its separation;
+/// the logical read producers provide both observations without reconstruction.
+pub(in crate::kernel) fn explicit_frame(
+    before: &SymbolicMemory,
+    after: &SymbolicMemory,
+    address: &Address,
+    ty: ProgramType,
+    facts: &PureFactContext,
+) -> Option<(ProgramValue, ProgramValue, Proposition)> {
+    let entry = ExecutionState::new()
+        .with_memory(before.clone())
+        .begin_function_entry_memory();
+    let exit = entry.clone().with_memory(after.clone());
+    explicit_frame_in_view(&entry, &exit, address, ty, facts, |state| {
+        ProgramPoint::of_memory(state.memory())
+    })
+}
+
+/// [`explicit_frame`] over a transition between two recorded states: the
+/// footprint is what the memory history records between them.
+pub(in crate::kernel) fn explicit_frame_between(
+    entry: &ExecutionState,
+    exit: &ExecutionState,
+    address: &Address,
+    ty: ProgramType,
+    facts: &PureFactContext,
+) -> Option<(ProgramValue, ProgramValue, Proposition)> {
+    explicit_frame_in_view(
+        entry,
+        exit,
+        address,
+        ty,
+        facts,
+        ExecutionState::program_point,
+    )
+}
+
+fn explicit_frame_in_view(
+    entry: &ExecutionState,
+    exit: &ExecutionState,
+    address: &Address,
+    ty: ProgramType,
+    facts: &PureFactContext,
+    read_site: impl Fn(&ExecutionState) -> ProgramPoint,
+) -> Option<(ProgramValue, ProgramValue, Proposition)> {
+    use crate::kernel::eval::typed_reads::ReadScope;
+    let (entry, exit) = (entry.clone(), exit.clone());
+    let footprint = Resource::Footprint(crate::kernel::RegionFootprint::transition(
+        "selected transition".into(),
+        &entry,
+        &exit,
+    ));
+    let kept = Resource::Memory(MemoryRange::new_with_element_width(
+        address.clone(),
+        0u32.into(),
+        1u32.into(),
+        ty.byte_width(),
+    ));
+    // Establish each explicitly selected member's separation, then apply the
+    // footprint rule to those facts, as normalize(using: [...]) does.
+    let Resource::Footprint(region) = &footprint else {
+        unreachable!()
+    };
+    let mut selected = PureFactContext::new();
+    for member in &region.members {
+        let member = crate::kernel::region_footprint::byte_resource(member)?;
+        let kept = crate::kernel::region_footprint::byte_resource(&kept)?;
+        if !facts.proves_resource_separate(&member, &kept) {
+            return None;
+        }
+        selected = selected.assume_proposition(Proposition::ResourceSeparate {
+            left: Box::new(member),
+            right: Box::new(kept),
+        });
+    }
+    if !crate::kernel::region_footprint::separate_using(&footprint, &kept, &selected) {
+        return None;
+    }
+    let separation = Proposition::ResourceSeparate {
+        left: Box::new(footprint),
+        right: Box::new(kept),
+    };
+    let _reads = ReadScope::enter();
+    let observe = |state: &ExecutionState| {
+        let paths = crate::kernel::eval::evaluate_logical_memory_load_paths_at(
+            &read_site(state),
+            address.clone(),
+            ty,
+            Default::default(),
+            Vec::new(),
+            &PureFactContext::new(),
+        );
+        let [path] = paths.as_slice() else {
+            panic!("one logical observation");
+        };
+        let ExpressionOutcome::Value(value) = &path.outcome else {
+            panic!("logical read produces a value");
+        };
+        crate::kernel::eval::typed_reads::record_at(&state.program_point(), address, value);
+        value.clone()
+    };
+    let old = observe(&entry);
+    let new = observe(&exit);
+    let condition = match (new.numeric_value(), old.numeric_value()) {
+        (ProgramValue::Parameter(a), ProgramValue::Parameter(b)) => {
+            StoredConditionTerm::algebraic_equal(a, b)
+        }
+        (ProgramValue::Pointer(a), ProgramValue::Pointer(b)) => {
+            StoredConditionTerm::reduced_pointer_equal(&a.clone(), &b.clone())
+        }
+        (ProgramValue::Int32(a), ProgramValue::Int32(b)) => {
+            StoredConditionTerm::machine_compare_views(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [a.operand_view(), b.operand_view()],
+            )
+        }
+        (ProgramValue::UInt8(a), ProgramValue::UInt8(b)) => {
+            StoredConditionTerm::machine_compare_views(
+                MachineIntegerType::UInt8,
+                CompareRelation::Equal,
+                [a, b].map(|word| MachineOperandView::Shared(word.operand_root())),
+            )
+        }
+        (ProgramValue::UInt64(a), ProgramValue::UInt64(b)) => {
+            StoredConditionTerm::machine_compare_views(
+                MachineIntegerType::UInt64,
+                CompareRelation::Equal,
+                [a, b].map(|word| MachineOperandView::Shared(word.operand_root())),
+            )
+        }
+        other => panic!("unsupported test observation: {other:?}"),
+    };
+    let result = Proposition::condition_is(condition, true);
+    crate::kernel::proof::preservation::apply(&separation, None, &result, None, |p| {
+        p == &separation
+    })
+    .expect("explicit preservation");
+    Some((old, new, result))
 }
 
 mod canonicalization_tests;
@@ -33,9 +214,14 @@ mod contract_execution_tests;
 mod execution_tests;
 mod expression_tests;
 mod memory_reasoning_tests;
+mod program_slice_operation_tests;
 mod proof_reasoning_tests;
 mod representation_copy_tests;
 mod resource_tests;
+mod slice_binder_tests;
+mod slice_call_result_tests;
+mod slice_cell_tests;
+mod slice_pointer_tests;
 mod state_identity_tests;
 mod thread_transition_tests;
 mod wide_address_tests;
@@ -44,62 +230,6 @@ mod wide_division_tests;
 mod wide_multiply_tests;
 mod wide_scalar_tests;
 mod wide_storage_tests;
-
-/// Certifies a contract from the kernel's own checked executions of the
-/// function, one per resource-guard case, the way the surface certifies a
-/// proof's artifacts: certification itself never executes a body.
-/// The supplied state and arguments come from the test, not Surface entry
-/// lowering. This helper does not establish that they represent the complete
-/// input domain needed when packaging a reusable function rule.
-fn certify_contract_with_kernel_artifacts(
-    state: CState,
-    function: CFunction,
-    arguments: Vec<CExpression>,
-    derived_entry_facts: Vec<Proposition>,
-    environment: CExecutionEnvironment,
-    execution_semantics: CExecutionSemantics,
-    mode: CFunctionContractExecutionMode,
-) -> CFunctionContractExecution {
-    let assume_all = |facts: &[Proposition]| {
-        facts
-            .iter()
-            .fold(PureFactContext::new(), |assumptions, fact| {
-                assumptions.assume_proposition(fact.clone())
-            })
-    };
-    let cases = crate::kernel::api::contract_certification::contract_resource_condition_cases(
-        &state,
-        &function,
-        &arguments,
-        &assume_all(&derived_entry_facts),
-    )
-    .unwrap_or_else(|| vec![Vec::new()]);
-    let artifacts = cases
-        .iter()
-        .map(|case_facts| {
-            let mut facts = derived_entry_facts.clone();
-            facts.extend(case_facts.iter().cloned());
-            prove_checked_c_function_execution_with_environment(
-                state.clone(),
-                function.clone(),
-                arguments.clone(),
-                assume_all(&facts),
-                environment.clone(),
-                execution_semantics,
-                mode,
-            )
-        })
-        .collect::<Vec<_>>();
-    prove_c_function_contract_execution_paths_with_checked_artifacts(
-        state,
-        function,
-        arguments,
-        environment,
-        execution_semantics,
-        mode,
-        &artifacts,
-    )
-}
 
 /// Contract certification calls no general prover: every proposition it
 /// certifies is decided by an exact rule of its own, a completion match,
@@ -190,49 +320,49 @@ fn kernel_source_reads_no_environment_variable() {
 }
 
 fn memory_range(
-    base: Pointer,
-    start: impl Into<Bitvector32Term>,
-    end: impl Into<Bitvector32Term>,
-) -> CMemoryRange {
-    CMemoryRange::new(base, start.into(), end.into())
+    base: Address,
+    start: impl Into<OldMachineTerm>,
+    end: impl Into<OldMachineTerm>,
+) -> MemoryRange {
+    MemoryRange::new(base, start.into(), end.into())
 }
 
 fn view_memory_fact(
-    base: Pointer,
-    start: impl Into<Bitvector32Term>,
-    end: impl Into<Bitvector32Term>,
-) -> CResourceFact {
-    CResourceFact::view_memory(memory_range(base, start, end))
+    base: Address,
+    start: impl Into<OldMachineTerm>,
+    end: impl Into<OldMachineTerm>,
+) -> ResourceFact {
+    ResourceFact::view_memory(memory_range(base, start, end))
 }
 
 fn own_memory_fact(
-    base: Pointer,
-    start: impl Into<Bitvector32Term>,
-    end: impl Into<Bitvector32Term>,
-) -> CResourceFact {
-    CResourceFact::own_memory(memory_range(base, start, end))
+    base: Address,
+    start: impl Into<OldMachineTerm>,
+    end: impl Into<OldMachineTerm>,
+) -> ResourceFact {
+    ResourceFact::own_memory(memory_range(base, start, end))
 }
 
 fn view_memory_context(
-    base: Pointer,
-    start: impl Into<Bitvector32Term>,
-    end: impl Into<Bitvector32Term>,
+    base: Address,
+    start: impl Into<OldMachineTerm>,
+    end: impl Into<OldMachineTerm>,
 ) -> ResourceContext {
     ResourceContext::new().unchecked_with_fact(view_memory_fact(base, start, end))
 }
 
 fn own_memory_context(
-    base: Pointer,
-    start: impl Into<Bitvector32Term>,
-    end: impl Into<Bitvector32Term>,
+    base: Address,
+    start: impl Into<OldMachineTerm>,
+    end: impl Into<OldMachineTerm>,
 ) -> ResourceContext {
     ResourceContext::new().unchecked_with_fact(own_memory_fact(base, start, end))
 }
 
 fn assert_checkable_derivation(assumptions: &PureFactContext, proposition: &Proposition) {
-    let derivation = assumptions
-        .derive_proposition(proposition)
-        .expect("expected an explicit proposition derivation");
+    let derivation =
+        crate::kernel::search::ProofSearch::derive_proposition(assumptions, proposition)
+            .expect("expected an explicit proposition derivation");
     assert_eq!(derivation.conclusion(), proposition);
     assert!(
         derivation.check(assumptions),
@@ -240,11 +370,8 @@ fn assert_checkable_derivation(assumptions: &PureFactContext, proposition: &Prop
     );
 }
 
-fn arc_pointer(offset: i64) -> Pointer {
-    Pointer {
-        block: "arg-memory".into(),
-        offset: PointerOffsetTerm::Constant(offset),
-    }
+fn arc_pointer(offset: i64) -> Address {
+    Address::new("arg-memory".into(), AddressOffset::constant(offset))
 }
 
 mod external_array_tests;
@@ -256,5 +383,6 @@ mod memory_scaling_tests;
 mod resource_scaling_tests;
 mod scalar_array_tests;
 
+mod borrow_model_tests;
 mod heap_tests;
-mod loan_model_tests;
+mod object_cell_tests;

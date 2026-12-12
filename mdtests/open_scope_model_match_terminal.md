@@ -24,19 +24,19 @@ int32 read(int32* p) {
     ensures c.model == old(c.model);
     ensures *(p + 1) == 7;
 } by {
-    open(table(p + 1)) {
+    with(table(p + 1)) {
         match c.model {
             Pair::First(value) => {
                 unfold(c);
-                execute();
+                step_until(function.exit);
                 let c = fold(cell(p), { model: Pair::First(value) });
-                simp();
+                close();
             },
             Pair::Second(value) => {
                 unfold(c);
-                execute();
+                step_until(function.exit);
                 let c = fold(cell(p), { model: Pair::Second(value) });
-                simp();
+                close();
             },
         }
     }

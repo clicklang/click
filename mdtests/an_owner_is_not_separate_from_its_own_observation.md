@@ -30,9 +30,9 @@ void f(int32 a[], int32 n) {
     views a[0..n];
     owns g[0..1];
     ensures g[0] == 5;
-} by { execute(); simp(); }
+}
 ```
 
 ```expect
-fail: `ensures g[0] == 5` failed for `f.ensures_0` path 0: unclosed goal: g[0] == 5; left side evaluated to 1, right side evaluated to 5
+fail: `ensures g[0] == 5` failed for `9:5 (in f)` path 0: unclosed goal: g[0] == 5; left side evaluated to 1, right side evaluated to 5
 ```

@@ -24,22 +24,15 @@ void set_end(int32 *v, int32 i, int32 n) {
     ensures ahead(v, 0, i) == old(ahead(v, 0, i));
 } by {
     mark entry;
-    have ahead(at(entry, v), 0, i) == ahead(at(entry, v), 0, i) by normalize();
+    have ahead(at(entry, v), 0, i) == ahead(at(entry, v), 0, i) by close();
     step();
     have ahead(at(entry, v), 0, i) == ahead(v, 0, i) by {
-        transport(
-            ahead(at(entry, v), 0, i) == ahead(at(entry, v), 0, i),
-            ahead(at(entry, v), 0, i) == ahead(v, 0, i)
-        ) using {
-            ahead(at(entry, v), 0, i) == ahead(at(entry, v), 0, i);
-        };
-        assumption();
+        close();
+        close();
     }
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: fold read frame: `ahead` has no checked read summary: the fold body reads the array at an index other than the fold's own binder
+fail: `close()` failed
 ```

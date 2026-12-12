@@ -1,6 +1,6 @@
-# intro as in a function proof
+# Named intro in a function proof
 
-`intro() as name` works wherever `intro()` does in a C function's proof: on
+`intro(name) { ... }` can open a universal in a C function proof: on
 a quantified postcondition after execution, and inside a `have` before it.
 
 ```c filename=intro_as_in_a_function_proof.c
@@ -15,9 +15,10 @@ int32 keep(int32 x) {
     requires 0 <= x;
     ensures forall (k: int32) { k < result implies k < x };
 } by {
-    execute();
-    intro() as below;
-    simp();
+    step_until(function.exit);
+    intro(below) {
+        close();
+    }
 }
 
 int32 keep_again(int32 x) {
@@ -25,12 +26,12 @@ int32 keep_again(int32 x) {
     ensures result == x;
 } by {
     have forall (k: int32) { k < x implies k < x } by {
-        intro() as below;
-        intro();
-        assumption();
+        intro(below) {
+            intro() {
+                close();
+            }
+        }
     }
-    execute();
-    simp();
 }
 ```
 

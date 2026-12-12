@@ -44,16 +44,16 @@ verifying "select_guarded.c";
 
 int32 select_guarded_left(int32 key) {
     consumes left_path(key);
-    owns ready_permit(key) by auto();
+    owns ready_permit(key);
 
-    ensures result == key by auto();
+    ensures result == key;
 }
 
 int32 select_guarded_right(int32 key) {
     consumes right_path(key);
-    owns ready_permit(key) by auto();
+    owns ready_permit(key);
 
-    ensures result == key by auto();
+    ensures result == key;
 }
 
 int32 select_guarded(int32 key, int32 choose_left) {
@@ -68,15 +68,20 @@ int32 select_guarded(int32 key, int32 choose_left) {
             fact selected == key;
             owns ready_bundle(key);
             views ready_permit(key);
-        } then {
-            step();
-            fold(ready_bundle(key));
-        } else {
-            step();
-            fold(ready_bundle(key));
+        } {
+            true => {
+                step();
+                step();
+                fold(ready_bundle(key));
+            }
+            false => {
+                step();
+                step();
+                fold(ready_bundle(key));
+            }
         }
         step();
-        simp();
+        close();
     }
 }
 ```

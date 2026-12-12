@@ -17,11 +17,9 @@ void inspect(struct pool* pool, struct pool* other) {
     owns control(other);
     requires pool != other;
     owns pool->capacity of slot(pool);
-} by {
-    execute(); simp();
 }
 ```
 
 ```expect
-fail: access outside the subobject the pointer designates
+fail: cannot read `pool->capacity` at entry
 ```

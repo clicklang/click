@@ -18,9 +18,8 @@ void probe(int32* p, int32* q) {
     unfold(saved);
     step();
     let saved = fold(saved_at(old(p)), { model: SavedPointer::At(q) });
-    execute(); simp();
 }
 ```
 ```expect
-fail: fold requires the instance body facts for the proposed fields
+fail: unproved obligation: `SavedPointer::At(q) == SavedPointer::At(old(p))`
 ```

@@ -1,5 +1,3 @@
-arithmetic "integer";
-
 resource detached_buffer(owner: struct detachable_buffer*) {
     owns *owner;
     fact 1 <= owner->len;
@@ -44,10 +42,6 @@ int32 detachable_buffer_init(
     ensures result == length;
     ensures owner->len == length;
     ensures owner->data == data;
-} by {
-    execute();
-    fold(attached_buffer(owner));
-    simp();
 }
 
 int32 detachable_buffer_detach(
@@ -66,10 +60,6 @@ int32 detachable_buffer_detach(
     ensures owner->data == data;
 } by {
     unfold(attached_buffer(owner));
-    execute();
-    fold(detached_backing(data, length));
-    fold(detached_buffer(owner));
-    simp();
 }
 
 int32 detachable_buffer_set_first(
@@ -84,9 +74,6 @@ int32 detachable_buffer_set_first(
     ensures data[0] == value;
 } by {
     unfold(detached_backing(data, length));
-    execute();
-    fold(detached_backing(data, length));
-    simp();
 }
 
 int32 detachable_buffer_attach(
@@ -100,9 +87,6 @@ int32 detachable_buffer_attach(
     ensures result == length;
     ensures owner->len == length;
     ensures owner->data == data;
-} by {
-    execute();
-    simp();
 }
 
 int32 detachable_buffer_get(
@@ -113,7 +97,7 @@ int32 detachable_buffer_get(
     requires index < owner->len;
     views attached_buffer(owner);
 
-    ensures result == owner->data[index] by auto();
+    ensures result == owner->data[index];
 }
 
 int32 detachable_buffer_pipeline(
@@ -137,15 +121,20 @@ int32 detachable_buffer_pipeline(
     step();
     step();
     step();
+    step();
+    step();
+    step();
     unfold(detached_buffer(owner));
     unfold(detached_backing(data, length));
+    step();
     step();
     fold(attached_buffer(owner));
     step();
     step();
-    assumption();
-    assumption();
-    assumption();
-    assumption();
-    assumption();
+    step();
+    close();
+    close();
+    close();
+    close();
+    close();
 }

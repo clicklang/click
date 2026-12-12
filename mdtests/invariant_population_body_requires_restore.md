@@ -1,8 +1,8 @@
 # Closing an invariant-bearing population requires restoring its fact
 
 The active population body is authoritative, not an excuse to retain a stale
-fact after mutation. Closing `open` fails when the body invariant is false at
-the new C-memory snapshot.
+fact after mutation. Closing `with` fails when the body invariant is false at
+the new C-memory state.
 
 ```c filename=invariant_population_restore_wrap.c
 struct object {
@@ -38,9 +38,9 @@ void wrap_object(struct object* obj) {
     consumes *obj;
     produces wrapper(obj);
 } by {
-    execute();
+    step_until(function.exit);
     fold(wrapper(obj));
-    simp();
+    close();
 }
 
 void break_wrapper_invariant(struct object* obj) {
@@ -48,10 +48,9 @@ void break_wrapper_invariant(struct object* obj) {
     owns *obj;
 } by {
     step();
-    open(wrapper(obj)) {
+    with(wrapper(obj)) {
         step();
     }
-    execute();
 }
 ```
 

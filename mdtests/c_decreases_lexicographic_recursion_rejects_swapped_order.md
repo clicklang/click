@@ -20,8 +20,6 @@ int ack(int m, int n) {
 ```
 
 ```click
-import click::machine_integer;
-
 verifying "c_decreases_lexicographic_recursion_order.c";
 
 int32 ack(int32 m, int32 n) {
@@ -31,48 +29,36 @@ int32 ack(int32 m, int32 n) {
     ensures result >= 0;
 } by {
     branch {
-        step();
-        simp();
-    } else {}
+        true => {
+            step();
+            close();
+        }
+        false => {}
+    }
     have m > 0 by {
-        arithmetic() using {
-            m >= 0;
-            m != 0;
-        };
+        deduce(
+            m >= 0,
+            m != 0
+        );
     }
-    have 0 <= m - 1 by {
-        apply(int32_positive_predecessor_is_nonnegative(m)) using {
-            m > 0;
-        };
-    }
-    have m - 1 < m by {
-        apply(int32_positive_predecessor_strictly_decreases(m)) using {
-            m > 0;
-        };
-    }
+    have 0 <= to_integer(m - 1);
+    have to_integer(m - 1) < to_integer(m);
     branch {
-        step();
-        step();
-        simp();
-    } else {}
+        true => {
+            step();
+            step();
+            close();
+        }
+        false => {}
+    }
     have n > 0 by {
-        arithmetic() using {
-            n >= 0;
-            n != 0;
-        };
+        deduce(
+            n >= 0,
+            n != 0
+        );
     }
-    have 0 <= n - 1 by {
-        apply(int32_positive_predecessor_is_nonnegative(n)) using {
-            n > 0;
-        };
-    }
-    have n - 1 < n by {
-        apply(int32_positive_predecessor_strictly_decreases(n)) using {
-            n > 0;
-        };
-    }
-    execute();
-    simp();
+    have 0 <= to_integer(n - 1);
+    have to_integer(n - 1) < to_integer(n);
 }
 ```
 

@@ -47,11 +47,9 @@ void retain_double(struct child* obj) {
     fold(child_ref(obj));
     fold(child_ref(obj));
     fold(child_control(obj));
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: Requires obj->refs == count(child_ref(obj))
+fail: Requires to_integer(obj->refs) == to_integer(count(child_ref(obj)))
 ```

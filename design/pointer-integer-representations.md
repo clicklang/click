@@ -3,15 +3,17 @@
 Status: the policy below was accepted in the task conversation on 2026-10-15.
 The implementation uses a hidden record for unchanged complete C integers. On 2026-10-16 the user also approved cast-based contracts
 for full packed-pointer relationships, using existing syntax such as
-`requires ((struct node*)(word & ~1)) == p;`. Their implementation and checked tagged-word transport are in
+`requires ((word & ~1) as (struct node *)) == p;`. Their implementation and checked tagged-word transport are in
 [PR #1245](https://github.com/clicklang/click/pull/1245). No new `represents` predicate is approved.
-This extends [pointer subobject extents](pointer-subobject-extents.md)
-and does not close its tracked bug.
+This extends [pointer subobject bounds](pointer-subobject-bounds.md)
+whose staged repairs have closed the original scalar-subobject bug. The
+integer-representation work is a separate transport boundary, not evidence
+that every larger rbtree sidecar is green.
 
 ## Accepted policy
 
 A lossless pointer-to-integer-to-pointer round trip preserves the original
-pointer's allocation origin and selected extent. Equality of integer addresses
+pointer's allocation origin and selected bounds. Equality of integer addresses
 alone never supplies either. Keep ordinary integer equality numeric. Keep the
 separately approved character/void cast behavior; integer casts do not acquire
 that widening rule.
@@ -24,7 +26,7 @@ one universal provenance model.
 
 `CValue::PointerInteger` separates an ordinary signed or unsigned LP64 numeric
 value from its original complete pointer. Direct casts back recover that
-pointer and its selected extent. Assignment, complete stores/reloads and
+pointer and its selected bounds. Assignment, complete stores/reloads and
 whole-value copies retain the record. Changes of integer format and ordinary arithmetic discard it. Checked low-bit
 tag operations retain the source pointer; the tag must be cleared before the
 value is used as a pointer. Bounded variable tags work in either OR operand
@@ -35,7 +37,7 @@ Integer observations in specifications project only the number, so model
 functions and numeric resource parameters cannot transport pointer authority.
 
 An untracked nonzero integer with a checked address form can still reconstruct
-that address for C comparisons, but receives a fresh opaque designation from
+that address for C comparisons, but receives a fresh opaque provenance from
 the execution's bounded identity allocator and no original bounds. This identity
 is never interned by integer bits or merged by numeric congruence. An incoming parameter, modular result or complete typed word read now carries
 its own opaque identity. An explicit specification cast names its reconstructed
@@ -98,7 +100,7 @@ performance change has a deterministic scaling regression.
 
 The C implementation and verification limits are preserved. The remaining
 unseen-pointer formation checks are described in
-[Phase C](pointer-subobject-extents.md#phase-c-pointers-of-unseen-formation).
+[Phase C](pointer-subobject-bounds.md#phase-c-pointers-of-unseen-formation).
 
 ## Reproduced escape
 
@@ -108,10 +110,10 @@ upstream implementation accepts this undefined dereference. The ordinary
 mdtest expects rejection and now passes. Keep the original C and both
 field permissions in the regression.
 
-The existing `PointerAddress(Box<Pointer>)` records only a physical address.
+The existing `IntegerAddress(Box<Address>)` records only a physical address.
 `cast_tagged_address_to_pointer` can also recover that address from a numeric
 word equality. Reconstructing `CPointerValue::new` then loses the selected
-extent. Merely putting the full pointer in that term is insufficient: numeric
+bounds. Merely putting the full pointer in that term is insufficient: numeric
 rewrites, pure-function congruence and resource argument matching could copy
 its bounds to another equal integer.
 
@@ -120,10 +122,10 @@ its bounds to another equal integer.
 Use existing full pointer equality, without adding a predicate:
 
 ```click
-requires ((int32*)word) == p;
+requires (word as (int32 *)) == p;
 ```
 
-Under Phase B this states designation equality as well as address equality.
+Under Phase B this states provenance equality as well as integer address equality.
 A tagged word can use the corresponding masked cast. Evaluation must be able
 to name an opaque reconstructed pointer before its origin is established;
 otherwise this spelling would circularly require the relation it is declaring.
@@ -144,10 +146,10 @@ from ordinary address equations. These are separate operations.
 
 A resource's numeric word key observes its bits. When its contract also needs
 the complete decoded value, pass that value as a pointer argument, for example
-`owns h: held(w, (struct node*)w);`, and relate that pointer parameter to the
-resource's model. Pointer arguments preserve designation and bounds. A fact
+`owns h: held(w, w as (struct node *));`, and relate that pointer parameter to the
+resource's model. Pointer arguments preserve provenance and bounds. A fact
 about a word stored in memory can name that storage directly, as in
-`fact ((struct node*)p->parent_word) == q;`.
+`fact (p->parent_word as (struct node *)) == q;`.
 
 Resource-body publication and hypothetical arm checks request numeric word
 observations before loading. `WordRepresentationScope` avoids recovering a
@@ -176,13 +178,13 @@ The carrier is a complete source pointer or an opaque incoming/loaded word
 identity. It is not an address-indexed registry, and numeric classes never
 choose a carrier. Copying, binding and complete stores/loads transport it.
 Partial writes invalidate it; supported complete representation copies retain
-it. New allocation producers establish their own known allocation extent.
+it. New allocation producers establish their own known allocation bounds.
 
 Arithmetic changes the numeric component. Preserve a pointer carrier only
 through the checked lossless tag operations; a zero-tag cast back returns the
-same pointer designation. If an operation loses the carrier, an address may
+same pointer provenance. If an operation loses the carrier, an address may
 still be recoverable for comparisons, but dereference requires an explicit
-representation relation. Do not reconstruct a known allocation extent merely
+representation relation. Do not reconstruct known allocation bounds merely
 because the recovered physical block happens to be concrete.
 
 Numeric equality rewrites change numeric components and leave existing
@@ -197,7 +199,7 @@ The cast relationship uses its own full-value origin index, with
 exact support and scoped withdrawal, independently of the numeric equality
 graph. Reading through equal storage addresses may identify a complete word
 read; equating the loaded numbers may not. Carry producer-issued full-value
-facts through calls, snapshots and proof expansion. Never re-walk or validate
+facts through calls, states and proof expansion. Never re-walk or validate
 a producer's output in the same session.
 
 ## Required controls
@@ -207,14 +209,14 @@ a producer's output in the same session.
 | Member pointer to word and back, reading the member | Accept |
 | Same round trip, reading its sibling | Reject |
 | One-past member pointer round trip without dereference | Accept |
-| Whole word local copy, store/reload, aggregate copy | Retain designation |
-| Tag then clear supported low bits | Retain designation |
-| Equal numeric addresses with different selected extents | No bounds transfer |
+| Whole word local copy, store/reload, aggregate copy | Retain provenance |
+| Tag then clear supported low bits | Retain provenance |
+| Equal numeric addresses with different selected bounds | No bounds transfer |
 | Numeric equality rewrite, pure function or integer model argument | No bounds transfer |
 | Entry word constrained only by its numeric address | No dereference authority |
-| Entry word constrained by full cast equality | Adopt the stated designation |
+| Entry word constrained by full cast equality | Adopt the stated provenance |
 | Callee returns a word with only numeric equality | No bounds transfer |
-| Callee explicitly preserves full cast equality | Retain designation |
+| Callee explicitly preserves full cast equality | Retain provenance |
 | Partial overwrite followed by reconstruction | No retained carrier |
 | Withdrawal of the only representation premise | Revoke its bounds relation |
 

@@ -23,7 +23,7 @@ verifying "modeled_pthread_worker_relinquishes_member_rejected.c";
 authorized resource ticket(p: void*) {}
 void* worker(void* argument) {
     consumes ticket(argument);
-} by { execute(); simp(); }
+}
 int32 run(void* p) {
     owns authority(ticket(p));
     consumes ticket(p);
@@ -32,10 +32,10 @@ int32 run(void* p) {
 } by {
     step();
     step();
-    branch { unfold(ticket(p)); step(); simp(); } else {}
+    branch { true => { unfold(ticket(p)); step(); close(); } false => {} }
     step();
     step();
-    simp();
+    close();
 }
 ```
 

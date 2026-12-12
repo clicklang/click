@@ -16,6 +16,9 @@ and it is never even the same object: a freed heap identity stays in
 `deallocated_allocations`, which `heap_identity_in_use` consults before handing
 out a fresh one.
 
+This checks a nonempty fold: an empty fold can be freshly proved after a
+release without carrying any old memory contents.
+
 ```c filename=array_fact_does_not_survive_a_callee_that_frees_the_array.c
 void discard(int32 a[], int32 n) {
     free(a);
@@ -52,11 +55,10 @@ void discard(int32 a[], int32 n) {
     consumes allocated_int32s(a, n);
 } by {
     unfold(allocated_int32s(a, n));
-    execute();
-    simp();
 }
 
 int32 caller(int32 a[], int32 n) {
+    requires a[0] == 5;
     requires 1 <= n;
     requires n <= 536870911;
     consumes allocated_int32s(a, n);
@@ -64,21 +66,28 @@ int32 caller(int32 a[], int32 n) {
     unfold(allocated_int32s(a, n));
     have 0 <= 0;
     have icount(a, 0, 0) == 0 by {
-        peel(icount(a, 0, 0)) using { 0 <= 0; };
-        normalize();
+        apply(integer_range_fold_empty(icount(a, 0, 0)));
+        close();
+    }
+    have to_integer(a[0]) == 5 by { deduce(a[0] == 5); }
+    have icount(a, 0, 1) == 5 by {
+        apply(integer_range_fold_append(icount(a, 0, 0)));
+        rewrite(icount(a, 0, 1), icount(a, 0, 0) + to_integer(a[0]));
+        deduce(icount(a, 0, 0) == 0, to_integer(a[0]) == 5);
     }
     fold(allocated_int32s(a, n));
     step();
     step();
     step();
     branch {
-        execute();
-        simp();
-    } else {
+        true => {
+            step_until(function.exit);
+            close();
+        }
+        false => {
+        }
     }
-    have icount(a, 0, 0) == 0;
-    execute();
-    simp();
+    have icount(a, 0, 1) == 5;
 }
 ```
 

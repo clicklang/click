@@ -1,0 +1,73 @@
+{
+  "schema": 1,
+  "units": {
+    "fixture": {
+      "language": "c++",
+      "lock": {
+        "c++": {
+          "sources": {
+            "ctor_unowned_field.cpp": {
+              "compilation_database_sha256": "85f88891bf88d27b6f608b934af63cc1277f7359b3fe4eeb8e0bd89d208238e0",
+              "dependencies": {},
+              "logical_source_sha256": "f1ce40a41e34ff285b932da3b2ab7915bb9459e4a140b6d37f70df55eeaca8a7",
+              "prepared_roots": [
+                "$unit",
+                "$project"
+              ],
+              "profile": {
+                "compilation_command": [
+                  "clang++",
+                  "-x",
+                  "c++",
+                  "-std=c++20",
+                  "--target=x86_64-unknown-linux-gnu",
+                  "-fno-exceptions",
+                  "-fno-rtti",
+                  "-O2",
+                  "-fno-strict-aliasing",
+                  "-funsigned-char",
+                  "-ffreestanding",
+                  "-nostdinc",
+                  "-nostdinc++",
+                  "-c",
+                  "ctor_unowned_field.cpp",
+                  "-o",
+                  "ctor_unowned_field.cpp.o"
+                ],
+                "compilation_directory": "$unit",
+                "compilation_file": "ctor_unowned_field.cpp",
+                "exceptions": false,
+                "frontend": "clang",
+                "frontend_version": "clang version 19.1.7",
+                "rtti": false,
+                "standard": "c++20",
+                "target": "x86_64-unknown-linux-gnu"
+              },
+              "schema": 6,
+              "source_sha256": "f1ce40a41e34ff285b932da3b2ab7915bb9459e4a140b6d37f70df55eeaca8a7"
+            }
+          }
+        },
+        "envelope": 1,
+        "frontend": {
+          "identity": "abcba821f53be0cf6eaca36f7cf965760fe3ab3912c356ee9682523fe41cb90d",
+          "name": "clang"
+        },
+        "sources": {
+          "ctor_unowned_field.cpp": {
+            "artifact": {
+              "bytes": 13221,
+              "path": ".click/captures/fixture/ctor_unowned_field.cpp.click-cpp.json",
+              "sha256": "0b004ba56204f2b4b2417f0de864ae7816ed73c471a2ba5be95a347fcd8c35b0"
+            },
+            "identity": "591054d8cb538ac4a183d29f198f0b7c71bd844db0ed5eee5058b24c5700fe2a",
+            "inputs": {
+              "$unit/ctor_unowned_field.cpp": "f1ce40a41e34ff285b932da3b2ab7915bb9459e4a140b6d37f70df55eeaca8a7"
+            }
+          }
+        },
+        "unit": "52f5fd7941c4c1fcb520855bb35da1fa49e32cc9023ddf3af2f0932ce861c262"
+      }
+    }
+  }
+}

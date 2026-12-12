@@ -1,6 +1,8 @@
-# The arms of `cases` that do not rejoin are refused
+# A bare cases join needs the next C condition established
 
-When tactics follow `cases`, its live arms must end at the same program point in the same state. Here one arm steps a statement and the other does not, so what follows would have two states to check from, and the `cases` is refused rather than running `execute()` once per arm.
+The arms both stop before the first C statement. Their assumptions differ,
+so the continuation needs a common fact before `step()` can decide the C
+condition.
 
 ```c filename=cases_arms_that_do_not_rejoin_are_refused.c
 int32 f(int32 x) {
@@ -19,13 +21,13 @@ int32 f(int32 x) {
     ensures result == 1;
 } by {
     cases {
-        x == 1 => { step(); }
+        x == 1 => { }
         x == 2 => { }
     }
-    execute();
+    step();
 }
 ```
 
 ```expect
-fail: the arms of this `cases` do not rejoin
+fail: could not prove that the next C `if` condition
 ```

@@ -9,10 +9,10 @@ resource ready_payload(channel: struct channel*) {
 
 void* producer(void* argument) {
     consumes publisher(
-        &((struct channel*)argument)->ready,
-        ready_payload((struct channel*)argument)
+        &(argument as (struct channel *))->ready,
+        ready_payload(argument as (struct channel *))
     );
-    consumes ((struct channel*)argument)->payload;
+    consumes (argument as (struct channel *))->payload;
     ensures result == 0;
 } by {
     step();
@@ -21,7 +21,7 @@ void* producer(void* argument) {
     fold(ready_payload(channel));
     step();
     step();
-    simp();
+    close();
 }
 
 int32 consume(struct channel* channel) diverges {
@@ -35,7 +35,7 @@ int32 consume(struct channel* channel) diverges {
     unfold(ready_payload(channel));
     step();
     fold(ready_payload(channel));
-    simp();
+    close();
 }
 
 int32 publish_once(struct channel* channel) diverges {
@@ -46,15 +46,19 @@ int32 publish_once(struct channel* channel) diverges {
 } by {
     step();
     step();
-    step(atomic_init(&channel->ready, 0), { payload: ready_payload(channel) });
+    step(atomic_init, { payload: ready_payload(channel) });
     step();
     branch {
-        step();
-        simp();
-    } else {}
+        true => {
+            step();
+            close();
+        }
+        false => {}
+    }
     step();
     step();
     unfold(ready_payload(channel));
     step();
-    simp();
+    step_until(function.exit);
+    close();
 }

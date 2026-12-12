@@ -2,9 +2,11 @@
 // input sizes. Included into its `scaling_tests` module; see "Scaling
 // tests" in `docs/internals/testing.md`.
 
+#[cfg(not(feature = "fast-gate"))]
 use super::*;
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn helper_transfers_ignore_unrelated_resources_protocols_and_history() {
     let assumptions = PureFactContext::new();
@@ -17,9 +19,9 @@ fn helper_transfers_ignore_unrelated_resources_protocols_and_history() {
             .mutex_use_candidate_at(&mutex())
             .unwrap()
             .clone();
-        let holder = state.loan_participant.unwrap();
+        let holder = state.borrow_participant.unwrap();
         for index in 0..size {
-            let marker = CResourceFact::own(CResource::Token {
+            let marker = ResourceFact::own(Resource::Token {
                 name: format!("unrelated_helper_frame_{index}"),
                 arguments: vec![].into(),
             });
@@ -30,15 +32,15 @@ fn helper_transfers_ignore_unrelated_resources_protocols_and_history() {
                 .unwrap()
                 .0;
             let (ledger, other) = state
-                .loan_ledger
+                .borrow_ledger
                 .as_ref()
                 .unwrap()
-                .borrowed_mutex_use_input(holder, support, Pointer::symbolic(Variable(900 + index)))
+                .borrowed_mutex_use_input(holder, support, Address::symbolic(Variable(900 + index)))
                 .unwrap();
             state.resources = state
                 .resources
                 .unchecked_with_fact(ledger.mutex_use_resource(other.usage, holder).unwrap());
-            state.loan_ledger = Some(ledger);
+            state.borrow_ledger = Some(ledger);
             let (held, _, _) = apply_call_effect(
                 &state,
                 &source,
@@ -47,9 +49,10 @@ fn helper_transfers_ignore_unrelated_resources_protocols_and_history() {
                 None,
                 None,
                 None,
-                &[],
+                &Default::default(),
                 &assumptions,
                 &mut ExecutionBudget::new(),
+                crate::kernel::mutexes::ProtocolSite::Own,
             )
             .unwrap();
             let guard = exported_guard(&held).unwrap();
@@ -61,9 +64,10 @@ fn helper_transfers_ignore_unrelated_resources_protocols_and_history() {
                 Some(&guard),
                 None,
                 None,
-                &[],
+                &Default::default(),
                 &assumptions,
                 &mut ExecutionBudget::new(),
+                crate::kernel::mutexes::ProtocolSite::Own,
             )
             .unwrap()
             .0;
@@ -78,9 +82,10 @@ fn helper_transfers_ignore_unrelated_resources_protocols_and_history() {
                     None,
                     None,
                     None,
-                    &[],
+                    &Default::default(),
                     &assumptions,
                     &mut ExecutionBudget::new(),
+                    crate::kernel::mutexes::ProtocolSite::Own,
                 )
                 .unwrap();
                 assert!(permits_return(&held));
@@ -93,9 +98,10 @@ fn helper_transfers_ignore_unrelated_resources_protocols_and_history() {
                     Some(&guard),
                     None,
                     None,
-                    &[],
+                    &Default::default(),
                     &assumptions,
                     &mut ExecutionBudget::new(),
+                    crate::kernel::mutexes::ProtocolSite::Own,
                 )
                 .unwrap();
                 released

@@ -21,7 +21,7 @@ int32 walk(struct Rec* r, int32 n) {
 ```
 
 ```click
-import click::machine_integer;
+import click::integer;
 verifying "walk.c";
 int32 walk(struct Rec* r, int32 n) {
     requires 0 <= n;
@@ -38,21 +38,18 @@ int32 walk(struct Rec* r, int32 n) {
         decreases n - i;
         invariant i >= 0 and i <= n;
         invariant p == &r->arr[0] + i;
-        preserve by {
+        maintain by {
             step();
             step();
             step();
             have p == &r->arr[0] + i by {
-                arithmetic() using {
-                    at(statement(5).entry, p) == at(statement(5).entry, &r->arr[0] + i);
-                    at(statement(5).entry, i) < at(statement(5).entry, n);
-                };
+                deduce(
+                    at(region(5).entry, p) == at(region(5).entry, &r->arr[0] + i),
+                    at(region(5).entry, i) < at(region(5).entry, n)
+                );
             }
-            close_invariants() by simp();
         }
     }
-    execute();
-    simp();
 }
 ```
 

@@ -1,4 +1,4 @@
-# A changed wide tag cannot reuse its framed snapshot
+# A changed wide tag cannot reuse its framed state
 
 ```c filename=store_before_resource_call.c
 struct Node { unsigned long tag; struct Node *next; };
@@ -25,8 +25,8 @@ void helper(struct Node* p, struct Node* q, struct Root* root) {
     produces after: link(q, root);
     ensures p->tag == old(p->tag);
 } by {
-    unfold(before); execute();
-    let after = fold(link(q, root), { model: Tag::Here }); simp();
+    unfold(before); step_until(function.exit);
+    let after = fold(link(q, root), { model: Tag::Here }); close();
 }
 void caller(struct Node* p, struct Node* q, struct Root* root) {
     consumes before: link(p, root);
@@ -42,12 +42,11 @@ void caller(struct Node* p, struct Node* q, struct Root* root) {
     mark call_entry;
     let {after: after} = step(helper, {before: before});
     step();
-    have q->tag == at(call_entry, q->tag) by normalize();
+    have q->tag == at(call_entry, q->tag) by close();
     have (q->tag & 1) == 1;
-    execute(); simp();
 }
 ```
 
 ```expect
-fail: normalize
+fail: could not establish `q->tag == at(call_entry, q->tag)`
 ```

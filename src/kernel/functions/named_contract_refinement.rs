@@ -6,11 +6,11 @@ use super::*;
 /// replace, with every slot filled from the two declarations the check read.
 ///
 /// The skeleton is the expand affordance of the automatic route. It is built
-/// from the same `CFunctionContract` and `CFunction` interfaces the check
+/// from the same `FunctionContract` and `ProgramFunction` interfaces the check
 /// uses — the target's proof parameters, the implementation's binders, and
 /// the implementation's C parameter list — so the printed obligation cannot
 /// drift from the one that was refused. A target with no proof parameters
-/// gets the `unfold(Name)` form, which is the route that already exists.
+/// gets the `reveal(Name(&function))` form, which is the route that already exists.
 ///
 /// `declared_parameter_spellings` carries, per parameter position, the C
 /// spelling the caller's source declaration uses where this interface cannot
@@ -19,8 +19,8 @@ use super::*;
 /// caller supplies the tag rather than the kernel storing one; a position
 /// without a supplied spelling keeps this interface's own.
 pub(in crate::kernel) fn named_contract_refinement_theorem_skeleton(
-    contract: &CFunctionContract,
-    function: &CFunction,
+    contract: &FunctionContract,
+    function: &ProgramFunction,
     declared_parameter_spellings: &[Option<String>],
 ) -> String {
     let theorem = format!(
@@ -37,7 +37,7 @@ pub(in crate::kernel) fn named_contract_refinement_theorem_skeleton(
                 .get(index)
                 .and_then(Option::as_deref)
                 .map(str::to_string)
-                .unwrap_or_else(|| c_parameter_type_spelling(parameter));
+                .unwrap_or_else(|| program_parameter_type_spelling(parameter));
             format!("{spelling} {}", parameter.name())
         })
         .collect::<Vec<_>>()
@@ -47,8 +47,8 @@ pub(in crate::kernel) fn named_contract_refinement_theorem_skeleton(
         return format!(
             "theorem {theorem}() {{\n    \
              ensures {contract}(&{function}) by {{\n        \
-             unfold({contract});\n        \
-             simp();\n    \
+             reveal({contract}(&{function}));\n        \
+             close();\n    \
              }}\n\
              }}",
             contract = contract.name(),
@@ -78,7 +78,7 @@ pub(in crate::kernel) fn named_contract_refinement_theorem_skeleton(
     let outputs = function
         .resource_ensures()
         .iter()
-        .filter(|spec| spec.role() == CResourceTransferRole::Produce)
+        .filter(|spec| spec.role() == ResourceTransferRole::Produce)
         .filter_map(|spec| spec.instance_binder())
         .collect::<Vec<_>>();
     let input_map = inputs
@@ -100,7 +100,7 @@ pub(in crate::kernel) fn named_contract_refinement_theorem_skeleton(
         "theorem {theorem}() executes {function}({parameters}) {{\n    \
          ensures {contract}(&{function}) as {{ {target} }} by {{\n        \
          {binding}step({function}, {{ {input_map} }});\n        \
-         simp();\n    \
+         close();\n    \
          }}\n\
          }}",
         contract = contract.name(),
@@ -113,7 +113,7 @@ pub(in crate::kernel) fn named_contract_refinement_theorem_skeleton(
 
 /// The binder spellings a declaration introduces, in declaration order, once
 /// per identity.
-pub(super) fn declared_instance_binder_names(specs: &[&[CResourceSpec]]) -> Vec<String> {
+pub(super) fn declared_instance_binder_names(specs: &[&[ResourceSpec]]) -> Vec<String> {
     let mut seen = BTreeSet::new();
     let mut names = Vec::new();
     for spec in specs.iter().flat_map(|specs| specs.iter()) {
@@ -147,14 +147,14 @@ pub(super) fn snake_case_contract_name(name: &str) -> String {
     snake
 }
 
-/// The C0 spelling of a parameter's declared type.
+/// The C spelling of a parameter's declared type.
 ///
 /// Struct tags are not part of the kernel interface: an aggregate parameter
 /// keeps its layout, not the tag its source wrote, so a pointer to one is
 /// spelled by its pointer type. The skeleton is source the user edits, and
 /// this is the one slot they may have to correct.
-pub(super) fn c_parameter_type_spelling(parameter: &CParameter) -> String {
-    let base = c_type_spelling(parameter.c_type());
+pub(super) fn program_parameter_type_spelling(parameter: &ProgramParameter) -> String {
+    let base = program_type_spelling(parameter.program_type());
     if parameter.pointee_is_constant() {
         format!("const {base}")
     } else {
@@ -162,69 +162,72 @@ pub(super) fn c_parameter_type_spelling(parameter: &CParameter) -> String {
     }
 }
 
-/// The C0 spelling of a kernel C type, for a diagnostic that has to say what
+/// The C spelling of a kernel C type, for a diagnostic that has to say what
 /// type a value had. An aggregate pointer is spelled by its pointer type, as
-/// [`c_parameter_type_spelling`] explains.
-pub(crate) fn c_type_spelling(c_type: CType) -> &'static str {
-    match c_type {
-        CType::Parameter(name) => name.name(),
-        CType::ParameterPointer(name) => {
+/// [`program_parameter_type_spelling`] explains.
+pub(crate) fn program_type_spelling(program_type: ProgramType) -> &'static str {
+    match program_type {
+        ProgramType::Parameter(name) => name.name(),
+        ProgramType::ParameterPointer(name) => {
             crate::kernel::TypeParameterName::intern(&format!("{}*", name.name())).name()
         }
-        CType::Void => "void",
-        CType::Bool => "bool",
-        CType::VoidPointer => "void*",
-        CType::VoidPointerPointer => "void**",
-        CType::Int8 => "int8",
-        CType::Int16 => "int16",
-        CType::Int32 => "int32",
-        CType::UInt8 => "uint8",
-        CType::UInt16 => "uint16",
-        CType::UInt32 => "uint32",
-        CType::Int64 => "int64",
-        CType::UInt64 => "uint64",
-        CType::Int128 => "int128",
-        CType::UInt128 => "uint128",
-        CType::Float32 => "float32",
-        CType::Float64 => "float64",
-        CType::Int8Pointer => "int8*",
-        CType::Int16Pointer => "int16*",
-        CType::UInt16Pointer => "uint16*",
-        CType::Int32Pointer => "int32*",
-        CType::UInt8Pointer => "uint8*",
-        CType::UInt32Pointer => "uint32*",
-        CType::Int64Pointer => "int64*",
-        CType::Int128Pointer => "int128*",
-        CType::UInt64Pointer => "uint64*",
-        CType::UInt128Pointer => "uint128*",
-        CType::Float32Pointer => "float32*",
-        CType::Float64Pointer => "float64*",
-        CType::Int8PointerPointer => "int8**",
-        CType::Int16PointerPointer => "int16**",
-        CType::UInt16PointerPointer => "uint16**",
-        CType::Int32PointerPointer => "int32**",
-        CType::UInt8PointerPointer => "uint8**",
-        CType::UInt32PointerPointer => "uint32**",
-        CType::Int64PointerPointer => "int64**",
-        CType::Int128PointerPointer => "int128**",
-        CType::UInt64PointerPointer => "uint64**",
-        CType::UInt128PointerPointer => "uint128**",
-        CType::Float32PointerPointer => "float32**",
-        CType::Float64PointerPointer => "float64**",
-        CType::FunctionPointer(_) => "void (*)()",
-        CType::Int8Array(_) => "int8*",
-        CType::Int16Array(_) => "int16*",
-        CType::Int32Array(_) => "int32*",
-        CType::UInt8Array(_) => "uint8*",
-        CType::UInt16Array(_) => "uint16*",
-        CType::UInt32Array(_) => "uint32*",
-        CType::Int64Array(_) => "int64*",
-        CType::Int128Array(_) => "int128*",
-        CType::UInt64Array(_) => "uint64*",
-        CType::UInt128Array(_) => "uint128*",
-        CType::Float32Array(_) => "float32*",
-        CType::Float64Array(_) => "float64*",
-        CType::PointerArray(element, _) => element.decayed_type_spelling(),
+        ProgramType::Void => "void",
+        ProgramType::Bool => "bool",
+        ProgramType::VoidPointer => "void*",
+        ProgramType::VoidPointerPointer => "void**",
+        // Click's untyped pointer is not a C type; it has Click's spelling.
+        ProgramType::Pointer => "Pointer",
+        ProgramType::Int8 => "int8",
+        ProgramType::Int16 => "int16",
+        ProgramType::Int32 => "int32",
+        ProgramType::UInt8 => "uint8",
+        ProgramType::UInt16 => "uint16",
+        ProgramType::UInt32 => "uint32",
+        ProgramType::Int64 => "int64",
+        ProgramType::UInt64 => "uint64",
+        ProgramType::Int128 => "int128",
+        ProgramType::UInt128 => "uint128",
+        ProgramType::Float32 => "float32",
+        ProgramType::Float64 => "float64",
+        ProgramType::Int8Pointer => "int8*",
+        ProgramType::Int16Pointer => "int16*",
+        ProgramType::UInt16Pointer => "uint16*",
+        ProgramType::Int32Pointer => "int32*",
+        ProgramType::UInt8Pointer => "uint8*",
+        ProgramType::UInt32Pointer => "uint32*",
+        ProgramType::Int64Pointer => "int64*",
+        ProgramType::Int128Pointer => "int128*",
+        ProgramType::UInt64Pointer => "uint64*",
+        ProgramType::UInt128Pointer => "uint128*",
+        ProgramType::Float32Pointer => "float32*",
+        ProgramType::Float64Pointer => "float64*",
+        ProgramType::Int8PointerPointer => "int8**",
+        ProgramType::Int16PointerPointer => "int16**",
+        ProgramType::UInt16PointerPointer => "uint16**",
+        ProgramType::Int32PointerPointer => "int32**",
+        ProgramType::UInt8PointerPointer => "uint8**",
+        ProgramType::UInt32PointerPointer => "uint32**",
+        ProgramType::Int64PointerPointer => "int64**",
+        ProgramType::Int128PointerPointer => "int128**",
+        ProgramType::UInt64PointerPointer => "uint64**",
+        ProgramType::UInt128PointerPointer => "uint128**",
+        ProgramType::Float32PointerPointer => "float32**",
+        ProgramType::Float64PointerPointer => "float64**",
+        ProgramType::FunctionPointer(_) => "void (*)()",
+        ProgramType::Int8Array(_) => "int8*",
+        ProgramType::Int16Array(_) => "int16*",
+        ProgramType::Int32Array(_) => "int32*",
+        ProgramType::UInt8Array(_) => "uint8*",
+        ProgramType::UInt16Array(_) => "uint16*",
+        ProgramType::UInt32Array(_) => "uint32*",
+        ProgramType::Int64Array(_) => "int64*",
+        ProgramType::Int128Array(_) => "int128*",
+        ProgramType::UInt64Array(_) => "uint64*",
+        ProgramType::UInt128Array(_) => "uint128*",
+        ProgramType::Float32Array(_) => "float32*",
+        ProgramType::Float64Array(_) => "float64*",
+        ProgramType::PointerArray(element, _) => element.decayed_type_spelling(),
+        ProgramType::SlicePointer(element) => element.slice_type_spelling(),
     }
 }
 
@@ -237,10 +240,26 @@ pub(crate) fn c_type_spelling(c_type: CType) -> &'static str {
 /// Stateful refinement is deliberately limited to memory propositions backed
 /// by a nonempty resource transition and unguarded named mutable footprint.
 pub(in crate::kernel) fn function_refines_named_contract(
-    contract: &CFunctionContract,
-    function: &CFunction,
+    contract: &FunctionContract,
+    function: &ProgramFunction,
     object_type_requirements: &ObjectTypeRequirements,
     budget: &mut ExecutionBudget,
+) -> ExecutionResult<bool> {
+    function_refines_named_contract_reporting(
+        contract,
+        function,
+        object_type_requirements,
+        budget,
+        None,
+    )
+}
+
+pub(in crate::kernel) fn function_refines_named_contract_reporting(
+    contract: &FunctionContract,
+    function: &ProgramFunction,
+    object_type_requirements: &ObjectTypeRequirements,
+    budget: &mut ExecutionBudget,
+    unproved_requirement: Option<&mut Option<usize>>,
 ) -> ExecutionResult<bool> {
     if object_type_requirements.is_empty() && contract.exactly_matches(function) {
         return Ok(true);
@@ -254,7 +273,14 @@ pub(in crate::kernel) fn function_refines_named_contract(
         return Ok(false);
     };
     context.object_type_requirements = object_type_requirements.clone();
-    function_refines_named_contract_in_case(&context, &[], &BTreeSet::new(), false, None, budget)
+    function_refines_named_contract_in_case(
+        &context,
+        &[],
+        false,
+        None,
+        budget,
+        unproved_requirement,
+    )
 }
 
 /// Whether `source`, a named contract a fact fixed, implements `contract`.
@@ -262,8 +288,8 @@ pub(in crate::kernel) fn function_refines_named_contract(
 /// theorem, with the source's value parameters bound to the fact's values.
 /// The values are the caller's terms, so the caller's facts about them hold.
 pub(super) fn contract_refines_contract(
-    contract: &CFunctionContract,
-    source: &CFunctionContract,
+    contract: &FunctionContract,
+    source: &FunctionContract,
     caller_facts: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<bool> {
@@ -284,21 +310,14 @@ pub(super) fn contract_refines_contract(
         return Ok(false);
     };
     context.function_value_arguments = source.value_arguments().to_vec();
-    function_refines_named_contract_in_case(
-        &context,
-        &[],
-        &BTreeSet::new(),
-        false,
-        Some(caller_facts),
-        budget,
-    )
+    function_refines_named_contract_in_case(&context, &[], false, Some(caller_facts), budget, None)
 }
 
 pub(in crate::kernel) fn prepare_function_contract_refinement_context(
-    contract: &CFunctionContract,
-    function: &CFunction,
+    contract: &FunctionContract,
+    function: &ProgramFunction,
     budget: &mut ExecutionBudget,
-) -> Option<CFunctionContractRefinementContext> {
+) -> Option<FunctionContractRefinementContext> {
     if !contract.has_compatible_signature_and_resource_vocabulary(function) {
         return None;
     }
@@ -312,10 +331,10 @@ pub(in crate::kernel) fn prepare_function_contract_refinement_context(
 /// introduced by [`function_refines_named_contract_in_case`], and only when
 /// the binding between the two declarations is forced.
 pub(super) fn prepare_automatic_contract_refinement_context(
-    contract: &CFunctionContract,
-    function: &CFunction,
+    contract: &FunctionContract,
+    function: &ProgramFunction,
     budget: &mut ExecutionBudget,
-) -> Option<CFunctionContractRefinementContext> {
+) -> Option<FunctionContractRefinementContext> {
     if !contract.has_compatible_signature_and_composite_vocabulary(function) {
         return None;
     }
@@ -323,10 +342,10 @@ pub(super) fn prepare_automatic_contract_refinement_context(
 }
 
 pub(super) fn contract_refinement_context_for_checked_interfaces(
-    contract: &CFunctionContract,
-    function: &CFunction,
+    contract: &FunctionContract,
+    function: &ProgramFunction,
     budget: &mut ExecutionBudget,
-) -> Option<CFunctionContractRefinementContext> {
+) -> Option<FunctionContractRefinementContext> {
     contract_refinement_context_for_interface(
         contract,
         function.name(),
@@ -336,17 +355,17 @@ pub(super) fn contract_refinement_context_for_checked_interfaces(
 }
 
 pub(in crate::kernel) fn contract_refinement_context_for_interface(
-    contract: &CFunctionContract,
+    contract: &FunctionContract,
     function_name: &str,
-    function_interface: &CFunctionContractInterface,
+    function_interface: &FunctionContractInterface,
     budget: &mut ExecutionBudget,
-) -> Option<CFunctionContractRefinementContext> {
+) -> Option<FunctionContractRefinementContext> {
     let mut argument_values = Vec::with_capacity(function_interface.parameters().len());
     for (index, parameter) in function_interface.parameters().iter().enumerate() {
         let variable = budget.allocate_kernel_variable().ok()?;
         argument_values.push(
-            symbolic_call_result(parameter.c_type(), variable)
-                .complete_word(Pointer::symbolic(variable))
+            symbolic_call_result(parameter.program_type(), variable)
+                .complete_word(Address::symbolic(variable))
                 .with_pointer_object_class(
                     contract
                         .interface()
@@ -366,21 +385,21 @@ pub(in crate::kernel) fn contract_refinement_context_for_interface(
             let mut values = Vec::new();
             for parameter in contract.interface().value_parameters() {
                 let variable = budget.allocate_kernel_variable().ok()?;
-                values.push(symbolic_call_result(parameter.c_type(), variable));
+                values.push(symbolic_call_result(parameter.program_type(), variable));
             }
             contract.instantiated(&values)?
         };
     let pointer_type = contract.function_pointer_type();
-    Some(CFunctionContractRefinementContext {
+    Some(FunctionContractRefinementContext {
         object_type_requirements: function_interface.object_type_requirements().clone(),
         contract,
         function_interface: function_interface.clone(),
         function_name: function_name.to_string(),
-        pointer: CPointerValue::new(
-            Pointer {
-                block: PointerBlock::Function(function_name.to_string()),
-                offset: PointerOffsetTerm::Constant(0),
-            },
+        pointer: Pointer::new(
+            Address::new(
+                AddressBase::Function(function_name.to_string()),
+                AddressOffset::constant(0),
+            ),
             pointer_type,
         ),
         source_contract: None,
@@ -388,14 +407,15 @@ pub(in crate::kernel) fn contract_refinement_context_for_interface(
         argument_values,
         result_variable,
         next_kernel_variable: budget.next_kernel_variable(),
+        start: crate::kernel::ProgramPoint::starting_at(&crate::kernel::SymbolicMemory::new()),
     })
 }
 
 pub(in crate::kernel) fn function_contract_refinement_entry_state(
-    context: &CFunctionContractRefinementContext,
-) -> CState {
+    context: &FunctionContractRefinementContext,
+) -> ExecutionState {
     let mut state = with_contract_interface_argument_views(
-        &CState::new().with_population_creation_tracking(),
+        &ExecutionState::at_point(&context.start).with_population_creation_tracking(),
         &context.contract.interface,
         &context.argument_values,
     );
@@ -406,10 +426,10 @@ pub(in crate::kernel) fn function_contract_refinement_entry_state(
         .iter()
         .zip(context.contract.value_arguments())
     {
-        state.locals.set_typed_with_all_qualifiers(
-            parameter.name().to_string(),
-            value.clone(),
-            parameter.c_type(),
+        state.locals.set_retained_typed_with_all_qualifiers(
+            parameter.binding_name().clone(),
+            value.value().clone(),
+            parameter.program_type(),
             false,
             false,
             false,
@@ -422,10 +442,10 @@ pub(in crate::kernel) fn function_contract_refinement_entry_state(
 /// The implementation side's entry frame: the shared arguments, and the
 /// values its fact fixed for its own value parameters.
 pub(super) fn function_contract_refinement_implementation_state(
-    context: &CFunctionContractRefinementContext,
-) -> CState {
+    context: &FunctionContractRefinementContext,
+) -> ExecutionState {
     let mut state = with_contract_interface_argument_views(
-        &CState::new().with_population_creation_tracking(),
+        &ExecutionState::at_point(&context.start).with_population_creation_tracking(),
         &context.function_interface,
         &context.argument_values,
     );
@@ -435,10 +455,10 @@ pub(super) fn function_contract_refinement_implementation_state(
         .iter()
         .zip(&context.function_value_arguments)
     {
-        state.locals.set_typed_with_all_qualifiers(
-            parameter.name().to_string(),
-            value.clone(),
-            parameter.c_type(),
+        state.locals.set_retained_typed_with_all_qualifiers(
+            parameter.binding_name().clone(),
+            value.value().clone(),
+            parameter.program_type(),
             false,
             false,
             false,
@@ -449,15 +469,18 @@ pub(super) fn function_contract_refinement_implementation_state(
 }
 
 pub(in crate::kernel) fn prepare_contract_refinement_obligations(
-    context: &CFunctionContractRefinementContext,
-) -> Option<CFunctionContractRefinementObligations> {
+    context: &FunctionContractRefinementContext,
+) -> Result<FunctionContractRefinementObligations, ContractRefinementPreparationError> {
+    use ContractRefinementPreparationError as Refusal;
     let target = context.contract.interface();
     let source = &context.function_interface;
     // The theorem's obligation states the normal outcome only; a source that
     // may throw owes its exceptional guarantees too, which it does not
     // carry yet, so that refinement is left to the automatic route.
     if !source.exceptional_signature().is_empty() {
-        return None;
+        return Err(Refusal::Unsupported(
+            "the source contract may throw, and explicit refinement theorems only support normal returns".to_owned(),
+        ));
     }
     let mut budget = ExecutionBudget::continuing_from(context.next_kernel_variable);
     let entry = function_contract_refinement_entry_state(context);
@@ -469,10 +492,8 @@ pub(in crate::kernel) fn prepare_contract_refinement_obligations(
         target.contract_requires(),
         &mut assumptions,
         &mut budget,
-    )
-    .ok()?
-    {
-        return None;
+    )? {
+        return Err(Refusal::evaluating("the target contract's preconditions"));
     }
     let mut type_arguments = context.argument_values.clone();
     if crate::kernel::object_types::check_requirements(
@@ -485,7 +506,9 @@ pub(in crate::kernel) fn prepare_contract_refinement_obligations(
     )
     .is_some()
     {
-        return None;
+        return Err(Refusal::Incompatible(
+            "the target contract's preconditions do not establish the object bounds required by the source contract",
+        ));
     }
     // A single conservative post memory covers every possible source write.
     // This does not enumerate guard combinations or assert that a guarded
@@ -496,22 +519,23 @@ pub(in crate::kernel) fn prepare_contract_refinement_obligations(
         &assumptions,
         &mut budget,
         false,
-    )
-    .ok()??;
+    )?
+    .ok_or_else(|| Refusal::evaluating("the source contract's allowed write ranges"))?;
     let memory = entry.memory().clone().with_call_memory_havoc(
-        budget.allocate_kernel_variable().ok()?,
+        budget.allocate_kernel_variable()?,
         &ranges,
         &assumptions,
         None,
     );
     let result = symbolic_call_result(source.return_type(), context.result_variable);
-    let mut post = entry.clone().with_memory(memory.clone());
-    let mut source_post = source_entry.clone().with_memory(memory);
-    if source.return_type() != CType::Void {
+    let mut post = entry.clone().with_memory(memory);
+    // The post memory is a step from `entry`: the source's post stands there.
+    let mut source_post = source_entry.clone().with_memory_of(&post);
+    if source.return_type() != ProgramType::Void {
         set_contract_result(&mut post, target, result.clone());
         set_contract_result(&mut source_post, source, result);
     }
-    if !compatible_resource_and_effect_interfaces(
+    check_refinement_interfaces(
         target,
         source,
         &entry,
@@ -520,27 +544,24 @@ pub(in crate::kernel) fn prepare_contract_refinement_obligations(
         &source_post,
         &assumptions,
         &mut budget,
-    )
-    .ok()?
-    {
-        return None;
-    }
+    )?;
     fn conjunction(items: Vec<Proposition>) -> Proposition {
         items
             .into_iter()
             .reduce(|a, b| Proposition::And(Box::new(a), Box::new(b)))
-            .unwrap_or(Proposition::ConditionIs(
-                ConditionTerm::Constant(true),
+            .unwrap_or(Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::constant(true),
                 true,
             ))
     }
     fn lower(
-        interface: &CFunctionContractInterface,
+        interface: &FunctionContractInterface,
         specs: &[SpecProposition],
-        state: &CState,
-        entry: &CState,
+        state: &ExecutionState,
+        entry: &ExecutionState,
+        clause: &'static str,
         budget: &mut ExecutionBudget,
-    ) -> Option<Proposition> {
+    ) -> Result<Proposition, ContractRefinementPreparationError> {
         let definitions = interface
             .predicate_unfoldings()
             .iter()
@@ -551,19 +572,17 @@ pub(in crate::kernel) fn prepare_contract_refinement_obligations(
             let spec = definitions.get(spec).copied().unwrap_or(spec);
             // Each clause is its own term, so a clause both callback contracts
             // state lowers identically, inline `match` binders included.
-            let paths = budget
-                .with_match_binders_from_base(|budget| {
-                    lower_spec_proposition_at_state_with_loop_entry(
-                        state,
-                        spec,
-                        Some(entry),
-                        &PureFactContext::new(),
-                        budget,
-                    )
-                })
-                .ok()?;
+            let paths = budget.with_match_binders_from_base(|budget| {
+                lower_spec_proposition_at_state_with_loop_entry(
+                    state,
+                    spec,
+                    Some(entry),
+                    &PureFactContext::new(),
+                    budget,
+                )
+            })?;
             let [path] = paths.as_slice() else {
-                return None;
+                return Err(Refusal::evaluating(clause));
             };
             // Lowering facts name reads and other definitional intermediates;
             // they are not clauses of either callback contract. Both sides
@@ -575,13 +594,14 @@ pub(in crate::kernel) fn prepare_contract_refinement_obligations(
             );
             propositions.push(path.proposition.clone());
         }
-        Some(conjunction(propositions))
+        Ok(conjunction(propositions))
     }
     let target_requires = lower(
         target,
         target.contract_requires(),
         &entry,
         &entry,
+        "the target contract's preconditions",
         &mut budget,
     )?;
     let source_requires = lower(
@@ -589,6 +609,7 @@ pub(in crate::kernel) fn prepare_contract_refinement_obligations(
         source.contract_requires(),
         &source_entry,
         &source_entry,
+        "the source contract's preconditions",
         &mut budget,
     )?;
     let source_ensures = lower(
@@ -596,6 +617,7 @@ pub(in crate::kernel) fn prepare_contract_refinement_obligations(
         source.contract_ensures(),
         &source_post,
         &source_entry,
+        "the source contract's postconditions",
         &mut budget,
     )?;
     let target_ensures = lower(
@@ -603,6 +625,7 @@ pub(in crate::kernel) fn prepare_contract_refinement_obligations(
         target.contract_ensures(),
         &post,
         &entry,
+        "the target contract's postconditions",
         &mut budget,
     )?;
     let proposition = Proposition::Implies(
@@ -615,7 +638,8 @@ pub(in crate::kernel) fn prepare_contract_refinement_obligations(
             )),
         )),
     );
-    Some(CFunctionContractRefinementObligations {
+    Ok(FunctionContractRefinementObligations {
+        context: context.clone(),
         entry,
         post,
         proposition,
@@ -627,10 +651,13 @@ pub(in crate::kernel) fn prepare_contract_refinement_obligations(
 /// read the same instance identity, so `root.model` on the named side and
 /// `t.model` on the implementation side lower to the same term.
 pub(super) struct RefinementInstanceBinding {
-    target_identity: Variable,
-    implementation_identity: Variable,
+    target_identity: InstanceId,
+    implementation_identity: InstanceId,
     entry: ResourceInstance,
     post: ResourceInstance,
+    /// What the two instances' arbitrary field variables stand for, for each
+    /// side's state that holds them to record.
+    origins: std::sync::Arc<MintedOrigins>,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -648,7 +675,7 @@ pub(super) enum RefinementPhase {
 /// One declared instance binder, with its family evaluated at the state that
 /// declares it.
 pub(super) struct DeclaredResourceInstance {
-    identity: Variable,
+    identity: InstanceId,
     family: String,
     schema: ResourceFieldSchema,
     arguments: ResourceArguments,
@@ -658,8 +685,8 @@ pub(super) struct DeclaredResourceInstance {
 /// once per identity. `owns` states the same binder in `requires` and
 /// `ensures`; the pair is one binder, not two.
 pub(super) fn evaluate_declared_resource_instances(
-    specs: &[&[CResourceSpec]],
-    state: &CState,
+    specs: &[&[ResourceSpec]],
+    state: &ExecutionState,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Option<Vec<DeclaredResourceInstance>>> {
@@ -683,7 +710,7 @@ pub(super) fn evaluate_declared_resource_instances(
         };
         let instance = match evaluate_function_resource_spec(state, &resource, assumptions, budget)?
         {
-            Ok(CResourceFact::Own(CResource::Composite { name, arguments }, quantity))
+            Ok(ResourceFact::Own(Resource::Composite { name, arguments }, quantity))
                 if quantity.as_const() == Some(1) =>
             {
                 DeclaredResourceInstance {
@@ -729,10 +756,10 @@ pub(super) fn index_declared_instances_by_family(
 /// applies to returned ownership: the identity survives, the field values do
 /// not, and only the implementation's guarantees relate the two.
 pub(super) fn forced_refinement_instance_bindings(
-    contract: &CFunctionContractInterface,
-    function: &CFunctionContractInterface,
-    contract_entry: &CState,
-    function_entry: &CState,
+    contract: &FunctionContractInterface,
+    function: &FunctionContractInterface,
+    contract_entry: &ExecutionState,
+    function_entry: &ExecutionState,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Option<Vec<RefinementInstanceBinding>>> {
@@ -778,21 +805,28 @@ pub(super) fn forced_refinement_instance_bindings(
                 .iter()
                 .zip(implementation.arguments.iter())
                 .all(|(left, right)| {
-                    crate::kernel::resource_arguments_proven_equal(left, right, assumptions)
+                    crate::kernel::resource_field_values_proven_equal(left, right, assumptions)
                 })
         {
             return Ok(None);
         }
-        let identity = budget.allocate_kernel_variable()?;
-        let instance = |budget: &mut ExecutionBudget| -> ExecutionResult<ResourceInstance> {
-            let fields = arbitrary_resource_instance_fields(
+        let identity = budget.allocate_instance_identity()?;
+        let instance = |budget: &mut ExecutionBudget,
+                        origins: &mut MintedOrigins|
+         -> ExecutionResult<ResourceInstance> {
+            // Both sides of the comparison share this model; each side's
+            // state that holds it records its origins.
+            let (fields, minted) = arbitrary_resource_instance_fields(
                 &target.schema,
                 ModelFieldMintSite {
                     identity,
                     minted_by: &ModelMint::Refinement,
+                    minted_at: None,
+                    mint_id: crate::kernel::model_fields::MintId::next(),
                 },
                 budget,
             )?;
+            origins.extend(minted);
             Ok(ResourceInstance::new(
                 identity,
                 target.family.clone(),
@@ -802,11 +836,15 @@ pub(super) fn forced_refinement_instance_bindings(
             )
             .expect("arbitrary fields have their declared types"))
         };
+        let mut origins = MintedOrigins::new();
+        let entry = instance(budget, &mut origins)?;
+        let post = instance(budget, &mut origins)?;
         bindings.push(RefinementInstanceBinding {
             target_identity: target.identity,
             implementation_identity: implementation.identity,
-            entry: instance(budget)?,
-            post: instance(budget)?,
+            entry,
+            post,
+            origins: std::sync::Arc::new(origins),
         });
     }
     Ok(Some(bindings))
@@ -823,24 +861,24 @@ pub(super) fn forced_refinement_instance_bindings(
 #[allow(clippy::type_complexity)]
 pub(super) fn refinement_bindings_at_post(
     bindings: &[RefinementInstanceBinding],
-    contract: &CFunctionContractInterface,
-    function: &CFunctionContractInterface,
-    (contract_entry, contract_post): (&CState, &CState),
-    (function_entry, function_post): (&CState, &CState),
+    contract: &FunctionContractInterface,
+    function: &FunctionContractInterface,
+    (contract_entry, contract_post): (&ExecutionState, &ExecutionState),
+    (function_entry, function_post): (&ExecutionState, &ExecutionState),
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Option<Vec<RefinementInstanceBinding>>> {
-    let post_arguments = |interface: &CFunctionContractInterface,
-                          identity: Variable,
-                          entry: &CState,
-                          post: &CState,
+    let post_arguments = |interface: &FunctionContractInterface,
+                          identity: InstanceId,
+                          entry: &ExecutionState,
+                          post: &ExecutionState,
                           budget: &mut ExecutionBudget|
      -> ExecutionResult<Option<Option<ResourceArguments>>> {
         let Some(resource) = interface
             .resource_ensures()
             .iter()
             .find(|spec| spec.instance_identity() == Some(identity))
-            .and_then(CResourceSpec::instance_resource_spec)
+            .and_then(ResourceSpec::instance_resource_spec)
         else {
             return Ok(Some(None));
         };
@@ -852,7 +890,7 @@ pub(super) fn refinement_bindings_at_post(
                 assumptions,
                 budget,
             )? {
-                Ok(CResourceFact::Own(CResource::Composite { arguments, .. }, quantity))
+                Ok(ResourceFact::Own(Resource::Composite { arguments, .. }, quantity))
                     if quantity.as_const() == Some(1) =>
                 {
                     Some(Some(arguments))
@@ -890,7 +928,11 @@ pub(super) fn refinement_bindings_at_post(
                         .iter()
                         .zip(implementation.iter())
                         .all(|(left, right)| {
-                            crate::kernel::resource_arguments_proven_equal(left, right, assumptions)
+                            crate::kernel::resource_field_values_proven_equal(
+                                left,
+                                right,
+                                assumptions,
+                            )
                         })
                 {
                     return Ok(None);
@@ -915,6 +957,7 @@ pub(super) fn refinement_bindings_at_post(
             implementation_identity: binding.implementation_identity,
             entry: binding.entry.clone(),
             post,
+            origins: binding.origins.clone(),
         });
     }
     Ok(Some(at_post))
@@ -927,7 +970,9 @@ pub(in crate::kernel) fn resource_instance_field_value(
 ) -> AlgebraicValue {
     match field_type {
         ResourceFieldType::Integer => AlgebraicValue::Integer(IntegerTerm::Variable(variable)),
-        ResourceFieldType::C(c_type) => AlgebraicValue::C(symbolic_call_result(*c_type, variable)),
+        ResourceFieldType::Program(program_type) => {
+            AlgebraicValue::Program(symbolic_call_result(*program_type, variable))
+        }
         ResourceFieldType::Algebraic(algebraic_type) => AlgebraicValue::Algebraic(AlgebraicTerm {
             algebraic_type: algebraic_type.clone(),
             node: AlgebraicTermNode::Variable(variable),
@@ -939,34 +984,47 @@ pub(in crate::kernel) fn resource_instance_field_value(
 /// field-minting funnels below so each fresh variable is registered as what it
 /// is: a refusal that meets one later has no other way to find out
 /// (`crate::kernel::model_fields`).
+#[derive(Clone, Copy)]
 pub(in crate::kernel) struct ModelFieldMintSite<'a> {
-    pub(in crate::kernel) identity: Variable,
+    pub(in crate::kernel) identity: InstanceId,
     pub(in crate::kernel) minted_by: &'a ModelMint,
+    /// The point the mint starts from (`IntroducedAt::point`), where it
+    /// has one.
+    pub(in crate::kernel) minted_at: Option<crate::kernel::program_point::ProgramPointId>,
+    /// The mint itself (`crate::kernel::model_fields::MintId::next`).
+    pub(in crate::kernel) mint_id: crate::kernel::model_fields::MintId,
 }
 
-/// Registers the fields just minted for one instance. One insert per field,
-/// beside the allocation that produced it, so this is bounded by the schema the
-/// mint already walked.
-pub(super) fn register_minted_model_fields(
+impl ModelFieldMintSite<'_> {
+    /// The introduction an instance minted here records.
+    pub(in crate::kernel) fn introduction(&self) -> crate::kernel::InstanceIntroduction {
+        crate::kernel::InstanceIntroduction::at(self.minted_at, self.minted_by, Some(self.mint_id))
+    }
+}
+
+/// The origins of the fields just minted for one instance, for the path that
+/// made the mint to record. One entry per field, beside the allocation that
+/// produced it, so this is bounded by the schema the mint already walked.
+pub(super) fn minted_model_field_origins(
     schema: &ResourceFieldSchema,
     site: &ModelFieldMintSite<'_>,
     fields: &[AlgebraicValue],
-) {
-    for (field_index, ((name, _), value)) in schema.fields().iter().zip(fields).enumerate() {
-        let Some(variable) = algebraic_value_variable(value) else {
-            continue;
-        };
-        crate::kernel::model_fields::register_model_field_variable(
-            variable,
-            ModelFieldOrigin {
-                identity: site.identity,
-                field: std::sync::Arc::from(name.as_str()),
-                field_index,
-                minted_by: site.minted_by.clone(),
-            },
-        );
-    }
+) -> MintedOrigins {
+    crate::kernel::model_fields::minted_field_origins(
+        site.identity,
+        schema.fields().iter().map(|(name, _)| name.as_str()),
+        fields.iter().map(algebraic_value_variable),
+        site.minted_by,
+        site.minted_at,
+        Some(site.mint_id),
+    )
 }
+
+/// What each field variable one mint drew stands for.
+pub(crate) type MintedOrigins = Vec<(
+    crate::kernel::Variable,
+    crate::kernel::model_fields::ModelFieldOrigin,
+)>;
 
 /// An arbitrary model for one instance, drawn through `variables` so the
 /// fields avoid everything that stream reserves as well as everything else
@@ -976,7 +1034,7 @@ pub(in crate::kernel) fn fresh_resource_instance_fields(
     site: ModelFieldMintSite<'_>,
     variables: &mut KernelVariableGenerator,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<ResourceArguments> {
+) -> ExecutionResult<(ResourceFieldValues, MintedOrigins)> {
     let mut fields = Vec::with_capacity(schema.fields().len());
     for (_, field_type) in schema.fields() {
         fields.push(resource_instance_field_value(
@@ -984,37 +1042,47 @@ pub(in crate::kernel) fn fresh_resource_instance_fields(
             variables.next_in(budget)?,
         ));
     }
-    register_minted_model_fields(schema, &site, &fields);
-    Ok(fields.into_iter().collect())
+    let origins = minted_model_field_origins(schema, &site, &fields);
+    Ok((ResourceFieldValues::from_minted(fields), origins))
 }
 
 /// The arbitrary model a join gives one named interface instance, drawn from
-/// the join's own fresh-variable counter. Returns the fields and the counter
-/// after them. It depends on nothing but its arguments, so the proof side
-/// and the kernel's check of the join arrive at the same fields.
+/// the join's own fresh-variable counter. Returns the fields, the counter
+/// after them, the mint, and its fields' origins, for the caller to record on
+/// the joined state.
+/// The fields depend on nothing but the arguments, so the proof side and the
+/// kernel's check of the join arrive at the same fields.
 pub(crate) fn interface_join_instance_fields(
     schema: &ResourceFieldSchema,
-    identity: Variable,
+    identity: InstanceId,
     next_kernel_variable: u64,
-) -> Option<(ResourceArguments, u64)> {
+) -> Option<(
+    ResourceFieldValues,
+    u64,
+    crate::kernel::model_fields::MintId,
+    MintedOrigins,
+)> {
     let mut budget = ExecutionBudget::continuing_from(next_kernel_variable);
-    let fields = arbitrary_resource_instance_fields(
+    let mint_id = crate::kernel::model_fields::MintId::next();
+    let (fields, origins) = arbitrary_resource_instance_fields(
         schema,
         ModelFieldMintSite {
             identity,
             minted_by: &ModelMint::Join,
+            minted_at: None,
+            mint_id,
         },
         &mut budget,
     )
     .ok()?;
-    Some((fields, budget.next_kernel_variable()))
+    Some((fields, budget.next_kernel_variable(), mint_id, origins))
 }
 
 pub(in crate::kernel) fn arbitrary_resource_instance_fields(
     schema: &ResourceFieldSchema,
     site: ModelFieldMintSite<'_>,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<ResourceArguments> {
+) -> ExecutionResult<(ResourceFieldValues, MintedOrigins)> {
     let mut fields = Vec::with_capacity(schema.fields().len());
     for (_, field_type) in schema.fields() {
         fields.push(resource_instance_field_value(
@@ -1022,24 +1090,24 @@ pub(in crate::kernel) fn arbitrary_resource_instance_fields(
             budget.allocate_kernel_variable()?,
         ));
     }
-    register_minted_model_fields(schema, &site, &fields);
-    Ok(fields.into_iter().collect())
+    let origins = minted_model_field_origins(schema, &site, &fields);
+    Ok((ResourceFieldValues::from_minted(fields), origins))
 }
 
 /// Installs the shared instances one side reads, under the identities that
 /// side's declaration wrote.
 pub(super) fn state_with_refinement_instances(
-    state: &CState,
+    state: &ExecutionState,
     bindings: &[RefinementInstanceBinding],
     side: RefinementSide,
     phase: RefinementPhase,
     assumptions: &PureFactContext,
-) -> Option<CState> {
+) -> Option<ExecutionState> {
     if bindings.is_empty() {
         return Some(state.clone());
     }
     let mut state = state.clone();
-    let mut names = BTreeMap::new();
+    let mut names = ResourceBindings::new();
     let mut facts = Vec::with_capacity(bindings.len());
     for binding in bindings {
         let declared = match side {
@@ -1050,8 +1118,9 @@ pub(super) fn state_with_refinement_instances(
             RefinementPhase::Entry => &binding.entry,
             RefinementPhase::Post => &binding.post,
         };
-        names.insert(declared, instance.identity());
-        facts.push(CResourceFact::own(CResource::Instance(instance.clone())));
+        names.insert_instance(declared, instance.identity());
+        facts.push(ResourceFact::own(Resource::Instance(instance.clone())));
+        state.record_model_field_origins(binding.origins.iter().cloned());
     }
     state.resource_bindings = Some(std::sync::Arc::new(names));
     state.resources = state
@@ -1063,21 +1132,17 @@ pub(super) fn state_with_refinement_instances(
 }
 
 pub(super) fn function_refines_named_contract_in_case(
-    context: &CFunctionContractRefinementContext,
+    context: &FunctionContractRefinementContext,
     case_assumptions: &[Proposition],
-    unfolded_predicates: &BTreeSet<String>,
     explicit_case: bool,
     caller_facts: Option<&PureFactContext>,
     budget: &mut ExecutionBudget,
+    unproved_requirement: Option<&mut Option<usize>>,
 ) -> ExecutionResult<bool> {
     let contract = &context.contract;
     let function_interface = &context.function_interface;
     let contract_interface = contract.interface();
-    if !predicate_interfaces_are_explicitly_compatible(
-        contract_interface,
-        function_interface,
-        unfolded_predicates,
-    ) {
+    if !predicate_interfaces_are_explicitly_compatible(contract_interface, function_interface) {
         return Ok(false);
     }
     let mut propositions = contract_interface
@@ -1116,7 +1181,7 @@ pub(super) fn function_refines_named_contract_in_case(
     else {
         return Ok(false);
     };
-    let install = |state: &CState, instances: &[RefinementInstanceBinding], side, phase| {
+    let install = |state: &ExecutionState, instances: &[RefinementInstanceBinding], side, phase| {
         state_with_refinement_instances(state, instances, side, phase, &PureFactContext::new())
     };
     let (Some(contract_entry), Some(function_entry)) = (
@@ -1166,13 +1231,16 @@ pub(super) fn function_refines_named_contract_in_case(
     {
         return Ok(false);
     }
-    if !prove_contract_propositions(
+    if let Some(index) = first_unproved_contract_proposition(
         &function_entry,
         &function_entry,
         function_interface.contract_requires(),
         &mut preconditions,
         budget,
     )? {
+        if let Some(unproved_requirement) = unproved_requirement {
+            *unproved_requirement = Some(index);
+        }
         return Ok(false);
     }
 
@@ -1215,8 +1283,11 @@ pub(super) fn function_refines_named_contract_in_case(
     // The post states carry the post instances, so a guarantee written over
     // `t.model` reads the fields the call produced while `old(t.model)` still
     // reads the entry fields through the entry state passed alongside.
-    let contract_post_frame = contract_frame.clone().with_memory(post_memory.clone());
-    let function_post_frame = function_frame.clone().with_memory(post_memory);
+    // The post memory is a step from `contract_entry`; both frames stand
+    // where that step reached, keeping their own locals.
+    let post_source = contract_entry.clone().with_memory(post_memory);
+    let contract_post_frame = contract_frame.clone().with_memory_of(&post_source);
+    let function_post_frame = function_frame.clone().with_memory_of(&post_source);
     if !state_independent {
         let Some(at_post) = refinement_bindings_at_post(
             &instances,
@@ -1248,7 +1319,7 @@ pub(super) fn function_refines_named_contract_in_case(
     ) else {
         return Ok(false);
     };
-    if function_interface.return_type() != CType::Void {
+    if function_interface.return_type() != ProgramType::Void {
         set_contract_result(&mut contract_post, contract_interface, result.clone());
         set_contract_result(&mut function_post, function_interface, result);
     }
@@ -1268,7 +1339,7 @@ pub(super) fn function_refines_named_contract_in_case(
         // The checked adapter has already established the resource transition
         // and recovery.  Keep the ordinary effect containment check, but do
         // not re-run the algebraic resource comparison that cannot represent
-        // the temporary owner-to-view loan scope.
+        // the temporary owner-to-view borrow scope.
         mutable_footprint_is_compatible_for_interfaces(
             contract_interface,
             function_interface,
@@ -1320,14 +1391,12 @@ pub(super) fn function_refines_named_contract_in_case(
     let Some(mut exceptional) = exceptional_preconditions else {
         return Ok(true);
     };
-    let payload = symbolic_call_result(CType::Int32, budget.allocate_kernel_variable()?);
-    let throw_frame = |entry: &CState| {
+    let payload = symbolic_call_result(ProgramType::Int32, budget.allocate_kernel_variable()?);
+    let throw_frame = |entry: &ExecutionState| {
         let mut state = entry.clone();
-        state.locals.set_typed(
-            C_EXCEPTIONAL_RESULT_NAME.to_string(),
-            payload.clone(),
-            CType::Int32,
-        );
+        state
+            .locals
+            .set_typed(CONTRACT_EXCEPTION, payload.clone(), ProgramType::Int32);
         state
     };
     let function_throw = throw_frame(&function_entry);
@@ -1355,24 +1424,15 @@ pub(super) fn function_refines_named_contract_in_case(
 /// unfolding tables need no proof action. Every entry present on only one side
 /// must otherwise have its predicate name explicitly opened by the proof.
 pub(super) fn predicate_interfaces_are_explicitly_compatible(
-    contract: &CFunctionContractInterface,
-    function: &CFunctionContractInterface,
-    unfolded_predicates: &BTreeSet<String>,
+    contract: &FunctionContractInterface,
+    function: &FunctionContractInterface,
 ) -> bool {
-    let contract_unfoldings = contract
+    contract
         .predicate_unfoldings()
         .iter()
-        .collect::<BTreeSet<_>>();
-    let function_unfoldings = function
-        .predicate_unfoldings()
-        .iter()
-        .collect::<BTreeSet<_>>();
-    let permitted = |unfolding: &CPredicateUnfolding| match unfolding.predicate() {
-        SpecProposition::Predicate { name, .. } => unfolded_predicates.contains(name),
-        _ => false,
-    };
-    contract_unfoldings
-        .difference(&function_unfoldings)
-        .chain(function_unfoldings.difference(&contract_unfoldings))
-        .all(|unfolding| permitted(unfolding))
+        .collect::<BTreeSet<_>>()
+        == function
+            .predicate_unfoldings()
+            .iter()
+            .collect::<BTreeSet<_>>()
 }

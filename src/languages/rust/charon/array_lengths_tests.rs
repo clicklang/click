@@ -1,8 +1,9 @@
 use super::*;
-use crate::surface::C0VerificationSession;
+use crate::surface::ProgramVerificationSession;
 
-const ARTIFACT: &[u8] =
-    include_bytes!("../../../../design/charon-trial/array-lengths/.click/bounds/bounds.rs.ullbc");
+const ARTIFACT: &[u8] = include_bytes!(
+    "../../../../design/charon-trial/array-lengths/.click/captures/bounds/bounds.rs.ullbc"
+);
 const SOURCE: &[u8] = include_bytes!("../../../../design/charon-trial/array-lengths/bounds.rs");
 
 #[test]
@@ -85,18 +86,22 @@ fn charon_scalar_slice_length_checks_declaration_and_instantiated_element() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.5s in the parallel gate"]
 fn charon_scalar_array_length_metadata_has_bounded_shape_and_proof_work() {
-    use crate::kernel::CStatement;
-    fn nodes(statement: &CStatement) -> usize {
+    use crate::kernel::ProgramStatement;
+    fn nodes(statement: &ProgramStatement) -> usize {
         match statement {
-            CStatement::Seq(sequence) => {
+            ProgramStatement::Seq(sequence) => {
                 sequence.len() - 1
                     + sequence
                         .iter()
                         .map(|statement| nodes(statement))
                         .sum::<usize>()
             }
-            CStatement::DeclareAggregate { .. } => panic!("length must not materialize elements"),
+            ProgramStatement::DeclareAggregate { .. } => {
+                panic!("length must not materialize elements")
+            }
             _ => 1,
         }
     }
@@ -116,10 +121,10 @@ fn charon_scalar_array_length_metadata_has_bounded_shape_and_proof_work() {
             .unwrap()
             .to_kernel_function();
         let claim = format!(
-            "verifying \"bounds.rs\"; fn {name}(values: &[{ty}; {length}]) -> usize {{ ensures result == {length}u64; }} by {{ execute(); simp(); }}"
+            "verifying \"bounds.rs\"; fn {name}(values: &[{ty}; {length}]) -> usize {{ ensures result == {length}u64; }}"
         );
         let (verified, work) = crate::instrumentation::measure_deterministic_work(|| {
-            C0VerificationSession::new_program_prepared(&claim, &prepared)
+            ProgramVerificationSession::new_program_prepared(&claim, &prepared)
         });
         verified.unwrap();
         samples.push((nodes(function.body()), work));

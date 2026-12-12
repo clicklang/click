@@ -1,12 +1,6 @@
-# A false bare `transport` after execution is refused as at a frontier
+# A false historical claim fails after execution
 
-A bare `transport(source, target)` after `execute()` is planned exactly as it
-is between execution steps: its source alone is tried as the premise, then the
-premise planner selects frame evidence. When nothing carries a false target,
-the refusal is the source-only one, which names the store to `a[i]` between
-the two states, the same refusal
-`a_false_transport_in_a_branch_arm_is_refused_as_on_the_main_line.md` expects
-before execution.
+Preserving the array element does not establish what value it originally held.
 
 ```c filename=a_false_bare_transport_after_execution_is_refused_as_at_a_frontier.c
 void mark_one(int32 a[], int32 n, int32 i, int32 m) {
@@ -29,12 +23,12 @@ void mark_one(int32 a[], int32 n, int32 i, int32 m) {
 } by {
     mark entry;
     step();
-    execute();
-    transport(at(entry, a[m]) == at(entry, a[m]), at(entry, a[m]) == 5);
-    simp();
+    step_until(function.exit);
+    have at(entry, a[m]) == 5 by { close(); }
+    close();
 }
 ```
 
 ```expect
-fail: `transport` found no frame evidence carrying its source fact to the target's state
+fail: could not establish `at(entry, a[m]) == 5`
 ```

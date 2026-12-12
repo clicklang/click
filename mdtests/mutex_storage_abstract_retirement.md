@@ -26,12 +26,9 @@ void release_other(struct holder *holder, int32 *data) {
     owns mutex_guard(&holder->mu);
     consumes allocation(data, 4);
     consumes data[0..1];
-} by {
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: Requires separate(data[0], *holder)
+fail: Requires separate(memory(data[0]), memory(*holder))
 ```

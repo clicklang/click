@@ -22,62 +22,70 @@ int32 bad(int32 x) {
             have forall (u: int32) {
                 u == 5 implies forall (z: int32) { z == 5 }
             } by {
-                intro();
-                intro();
-                have forall (w: int32) { w == 5 } by {
-                    intro();
-                    assumption();
+                intro() {
+                    intro() {
+                        have forall (w: int32) { w == 5 } by {
+                            intro() {
+                                close();
+                            }
+                        }
+                        close();
+                    }
                 }
-                assumption();
             }
             have x == 5 by {
+                have 5 == 5;
                 instantiate(
                     forall (u: int32) {
                         u == 5 implies forall (z: int32) { z == 5 }
                     },
                     5
-                ) using { };
+                );
                 instantiate(
                     forall (z: int32) { z == 5 },
                     x
-                ) using { };
-                assumption();
+                );
+                close();
             }
-            assumption();
+            close();
         }
-        preserve by {
+        maintain by {
             have forall (u: int32) {
                 u == 5 implies forall (z: int32) { z == 5 }
             } by {
-                intro();
-                intro();
-                have forall (w: int32) { w == 5 } by {
-                    intro();
-                    assumption();
+                intro() {
+                    intro() {
+                        have forall (w: int32) { w == 5 } by {
+                            intro() {
+                                close();
+                            }
+                        }
+                        close();
+                    }
                 }
-                assumption();
             }
             have x == 5 by {
+                have 5 == 5;
                 instantiate(
                     forall (u: int32) {
                         u == 5 implies forall (z: int32) { z == 5 }
                     },
                     5
-                ) using { };
+                );
                 instantiate(
                     forall (z: int32) { z == 5 },
                     x
-                ) using { };
-                assumption();
+                );
+                close();
             }
-            assumption();
+            close();
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 
 ```expect
-fail: have body tactic 2: `assumption` requires the current goal as an available semantic fact
+fail: could not establish `w == 5`
 ```

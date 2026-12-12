@@ -39,15 +39,12 @@ int32 loop_heap_lifetime_join(int32* data) {
     step();
     loop {
         invariant 0 <= i;
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             step();
             step();
-            close_invariants();
         }
     }
-    execute();
-    simp();
 }
 ```
 

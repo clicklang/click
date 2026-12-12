@@ -12,10 +12,11 @@
 //! pair already recorded whole is not walked again, and a lookup costs its
 //! query plus the depth of the answer's position.
 use super::{
-    ClickError, ClickProposition, ClickType, ContractExpression, SnapshotSelector,
+    ClickError, ClickType, ProgramPointSelector, SurfaceBinder, SyntaxProposition, SyntaxTerm,
     clone_click_proposition_iteratively, proof,
 };
-use crate::kernel::{Bitvector32Term, ConditionTerm, Pointer, Proposition, Sort, Variable};
+use crate::kernel::{Address, Proposition, Sort, Variable};
+use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::persistent::{PersistentMap, PersistentSet};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -30,8 +31,11 @@ pub struct SurfacePropositionMap {
 #[derive(Clone, Debug, Default)]
 pub(in crate::surface) struct SurfacePropositionStorage {
     /// Source names for qualified storage reads, independent of the heap
-    /// snapshot. These are synthesis hints, never evidence of a fact.
-    pub(in crate::surface) qualified_load_sources: PersistentMap<Pointer, ContractExpression>,
+    /// state. These are synthesis hints, never evidence of a fact.
+    pub(in crate::surface) qualified_load_sources: PersistentMap<Address, SyntaxTerm>,
+    /// Source forms for certified stores, indexed by the versioned read that
+    /// identifies the written cell. Keep the producer's exact fact for lookup.
+    store_sources: PersistentMap<StoreReadKey, (Arc<Proposition>, Arc<SyntaxProposition>)>,
     /// Every interned kernel node: an atom by value, a connective by its
     /// payload and children's identities.
     kernel_atoms: PersistentMap<Arc<Proposition>, (NodeId, Arc<Proposition>)>,
@@ -40,22 +44,18 @@ pub(in crate::surface) struct SurfacePropositionStorage {
     /// or of the connective's payload and child identities. Exact equality
     /// inside a bucket preserves soundness even if two syntax variants ever
     /// acquire the same debug rendering.
-    surface_atoms: PersistentMap<String, Vec<(Arc<ClickProposition>, NodeId)>>,
+    surface_atoms: PersistentMap<String, Vec<(Arc<SyntaxProposition>, NodeId)>>,
     surface_connectives: PersistentMap<String, Vec<(SurfaceConnective, NodeId)>>,
-    /// Snapshot-blind keys of kernel connectives, by their children's keys.
+    /// MemoryState-blind keys of kernel connectives, by their children's keys.
     blind_connectives: PersistentMap<BlindConnective, NodeId>,
     /// Each recorded kernel's surface forms, in recording order.
     by_kernel: PersistentMap<NodeId, OrderedNodes<SurfaceRef>>,
     /// Each recorded surface's kernel lowerings, in recording order.
     by_surface: PersistentMap<NodeId, OrderedNodes<KernelRef>>,
     /// Recorded kernel facts grouped by a structural key that forgets only
-    /// memory snapshot identities. Typed proof steps use this to recover a
+    /// memory state identities. Typed proof steps use this to recover a
     /// check-equivalent surface form without scanning ambient facts.
-    by_snapshot_blind: PersistentMap<BlindKey, PersistentMap<NodeId, KernelRef>>,
-    /// Kernel facts whose recorded surface form is one top-level
-    /// predicate call. Checked predicate unfolds use this narrow bucket to
-    /// recover an already-materialized body without scanning ambient facts.
-    by_predicate: PersistentMap<String, PersistentMap<NodeId, KernelRef>>,
+    by_memory_erased: PersistentMap<BlindKey, PersistentMap<NodeId, KernelRef>>,
     /// Recorded universally quantified kernel facts.
     universal_kernels: PersistentMap<NodeId, KernelRef>,
     /// The conjuncts of a recorded kernel conjunction whose surface form is
@@ -68,6 +68,39 @@ pub(in crate::surface) struct SurfacePropositionStorage {
     /// recording them again would change nothing.
     complete: PersistentSet<(NodeId, NodeId)>,
     next_id: NodeId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct StoreReadKey {
+    point: crate::kernel::ProgramPoint,
+    offset: crate::kernel::AddressOffset,
+}
+
+impl StoreReadKey {
+    fn of(equation: &Proposition) -> Option<(Self, Address)> {
+        use crate::kernel::{AddressBase, LoadKind};
+        let Proposition::ConditionIs(condition, true) = equation else {
+            return None;
+        };
+        let (CompareRelation::Equal, left) = condition.producer_view().written_comparison_left()?
+        else {
+            return None;
+        };
+        // Inspect only the written read. The store value can be arbitrarily deep.
+        let (point, address, LoadKind::UInt32) = left.written_read_point()? else {
+            return None;
+        };
+        if address.base != AddressBase::ExternalArgument || !address.offset.is_shallow() {
+            return None;
+        }
+        Some((
+            Self {
+                point: point.clone(),
+                offset: address.offset.clone(),
+            },
+            address,
+        ))
+    }
 }
 
 type NodeId = u32;
@@ -94,7 +127,7 @@ enum KernelConnective {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SurfaceConnective {
     At {
-        selector: SnapshotSelector,
+        selector: ProgramPointSelector,
         body: NodeId,
     },
     And(NodeId, NodeId),
@@ -103,38 +136,38 @@ enum SurfaceConnective {
     Implies(NodeId, NodeId),
     ForAll {
         click_type: ClickType,
-        name: String,
+        name: SurfaceBinder,
         written_name: Option<String>,
         body: NodeId,
     },
     Exists {
         click_type: ClickType,
-        name: String,
+        name: SurfaceBinder,
         written_name: Option<String>,
         body: NodeId,
     },
     RangeAll {
-        start: ContractExpression,
-        end: ContractExpression,
-        item: String,
+        start: SyntaxTerm,
+        end: SyntaxTerm,
+        item: SurfaceBinder,
         written_item: Option<String>,
         body: NodeId,
     },
     RangeAny {
-        start: ContractExpression,
-        end: ContractExpression,
-        item: String,
+        start: SyntaxTerm,
+        end: SyntaxTerm,
+        item: SurfaceBinder,
         written_item: Option<String>,
         body: NodeId,
     },
 }
 
-/// [`proof::snapshot_blind_proposition_key`], by identity: an atom's own key,
+/// [`proof::memory_erased_proposition_key`], by identity: an atom's own key,
 /// a quantifier's exact identity (a quantifier's key is the exact
 /// proposition), or an interned connective of such keys.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum BlindKey {
-    Atom(proof::SnapshotBlindPropositionKey),
+    Atom(proof::MemoryErasedPropositionKey),
     Exact(NodeId),
     Connective(NodeId),
 }
@@ -151,7 +184,7 @@ enum BlindConnective {
 /// preorder so that a position names a node.
 #[derive(Debug)]
 struct RecordedTrees {
-    surface: ClickProposition,
+    surface: SyntaxProposition,
     surface_sizes: Vec<u32>,
     kernel: Proposition,
     kernel_sizes: Vec<u32>,
@@ -166,7 +199,7 @@ enum NodeRef<T> {
 }
 
 type KernelRef = NodeRef<Proposition>;
-type SurfaceRef = NodeRef<ClickProposition>;
+type SurfaceRef = NodeRef<SyntaxProposition>;
 
 impl NodeRef<Proposition> {
     fn get(&self) -> &Proposition {
@@ -179,8 +212,8 @@ impl NodeRef<Proposition> {
     }
 }
 
-impl NodeRef<ClickProposition> {
-    fn get(&self) -> &ClickProposition {
+impl NodeRef<SyntaxProposition> {
+    fn get(&self) -> &SyntaxProposition {
         match self {
             Self::Atom(atom) => atom,
             Self::Tree(trees, index) => preorder_node(
@@ -243,19 +276,19 @@ fn kernel_children(proposition: &Proposition) -> Children<'_, Proposition> {
     }
 }
 
-fn surface_children(proposition: &ClickProposition) -> Children<'_, ClickProposition> {
+fn surface_children(proposition: &SyntaxProposition) -> Children<'_, SyntaxProposition> {
     match proposition {
-        ClickProposition::And(left, right)
-        | ClickProposition::Or(left, right)
-        | ClickProposition::Implies(left, right) => Some((left, Some(right))),
-        ClickProposition::At {
+        SyntaxProposition::And(left, right)
+        | SyntaxProposition::Or(left, right)
+        | SyntaxProposition::Implies(left, right) => Some((left, Some(right))),
+        SyntaxProposition::At {
             proposition: body, ..
         }
-        | ClickProposition::Not(body)
-        | ClickProposition::ForAll { body, .. }
-        | ClickProposition::Exists { body, .. }
-        | ClickProposition::RangeAll { body, .. }
-        | ClickProposition::RangeAny { body, .. } => Some((body, None)),
+        | SyntaxProposition::Not(body)
+        | SyntaxProposition::ForAll { body, .. }
+        | SyntaxProposition::Exists { body, .. }
+        | SyntaxProposition::RangeAll { body, .. }
+        | SyntaxProposition::RangeAny { body, .. } => Some((body, None)),
         _ => None,
     }
 }
@@ -340,7 +373,10 @@ fn flatten<'a, T>(root: &'a T, children_of: impl Fn(&'a T) -> Children<'a, T>) -
 trait Interner {
     fn kernel_atom(&mut self, atom: &Proposition) -> Option<(NodeId, Arc<Proposition>)>;
     fn kernel_connective(&mut self, connective: KernelConnective) -> Option<NodeId>;
-    fn surface_atom(&mut self, atom: &ClickProposition) -> Option<(NodeId, Arc<ClickProposition>)>;
+    fn surface_atom(
+        &mut self,
+        atom: &SyntaxProposition,
+    ) -> Option<(NodeId, Arc<SyntaxProposition>)>;
     fn surface_connective(&mut self, connective: SurfaceConnective) -> Option<NodeId>;
     fn blind_connective(&mut self, connective: BlindConnective) -> Option<NodeId>;
 }
@@ -352,8 +388,8 @@ struct Inserter<'a>(&'a mut SurfacePropositionStorage);
 fn find_surface_atom(
     storage: &SurfacePropositionStorage,
     key: &str,
-    atom: &ClickProposition,
-) -> Option<(NodeId, Arc<ClickProposition>)> {
+    atom: &SyntaxProposition,
+) -> Option<(NodeId, Arc<SyntaxProposition>)> {
     storage
         .surface_atoms
         .get(key)?
@@ -382,7 +418,10 @@ impl Interner for Finder<'_> {
         self.0.kernel_connectives.get(&connective).copied()
     }
 
-    fn surface_atom(&mut self, atom: &ClickProposition) -> Option<(NodeId, Arc<ClickProposition>)> {
+    fn surface_atom(
+        &mut self,
+        atom: &SyntaxProposition,
+    ) -> Option<(NodeId, Arc<SyntaxProposition>)> {
         find_surface_atom(self.0, &format!("{atom:?}"), atom)
     }
 
@@ -425,7 +464,10 @@ impl Interner for Inserter<'_> {
         Some(id)
     }
 
-    fn surface_atom(&mut self, atom: &ClickProposition) -> Option<(NodeId, Arc<ClickProposition>)> {
+    fn surface_atom(
+        &mut self,
+        atom: &SyntaxProposition,
+    ) -> Option<(NodeId, Arc<SyntaxProposition>)> {
         let key = format!("{atom:?}");
         if let Some(found) = find_surface_atom(self.0, &key, atom) {
             return Some(found);
@@ -495,7 +537,7 @@ fn kernel_identities(
             Proposition::Not(_) => child(first).map(KernelConnective::Not),
             Proposition::ForAll { var, sort, .. } => {
                 child(first).map(|body| KernelConnective::ForAll {
-                    var: *var,
+                    var: **var,
                     sort: sort.clone(),
                     body,
                 })
@@ -504,7 +546,7 @@ fn kernel_identities(
                 name, var, sort, ..
             } => child(first).map(|body| KernelConnective::Exists {
                 name: name.clone(),
-                var: *var,
+                var: **var,
                 sort: sort.clone(),
                 body,
             }),
@@ -523,31 +565,31 @@ fn kernel_identities(
 
 fn surface_identities(
     interner: &mut impl Interner,
-    tree: &Flattened<'_, ClickProposition>,
-) -> Identities<ClickProposition> {
+    tree: &Flattened<'_, SyntaxProposition>,
+) -> Identities<SyntaxProposition> {
     let mut ids = vec![None; tree.nodes.len()];
     let mut atoms = vec![None; tree.nodes.len()];
     for index in (0..tree.nodes.len()).rev() {
         let (first, second) = tree.children[index];
         let child = |position: u32| ids[position as usize];
         let connective = match tree.nodes[index] {
-            ClickProposition::At { selector, .. } => {
+            SyntaxProposition::At { selector, .. } => {
                 child(first).map(|body| SurfaceConnective::At {
                     selector: selector.clone(),
                     body,
                 })
             }
-            ClickProposition::And(..) => child(first)
+            SyntaxProposition::And(..) => child(first)
                 .zip(child(second))
                 .map(|(left, right)| SurfaceConnective::And(left, right)),
-            ClickProposition::Or(..) => child(first)
+            SyntaxProposition::Or(..) => child(first)
                 .zip(child(second))
                 .map(|(left, right)| SurfaceConnective::Or(left, right)),
-            ClickProposition::Implies(..) => child(first)
+            SyntaxProposition::Implies(..) => child(first)
                 .zip(child(second))
                 .map(|(left, right)| SurfaceConnective::Implies(left, right)),
-            ClickProposition::Not(_) => child(first).map(SurfaceConnective::Not),
-            ClickProposition::ForAll {
+            SyntaxProposition::Not(_) => child(first).map(SurfaceConnective::Not),
+            SyntaxProposition::ForAll {
                 click_type,
                 name,
                 written_name,
@@ -558,7 +600,7 @@ fn surface_identities(
                 written_name: written_name.clone(),
                 body,
             }),
-            ClickProposition::Exists {
+            SyntaxProposition::Exists {
                 click_type,
                 name,
                 written_name,
@@ -569,7 +611,7 @@ fn surface_identities(
                 written_name: written_name.clone(),
                 body,
             }),
-            ClickProposition::RangeAll {
+            SyntaxProposition::RangeAll {
                 start,
                 end,
                 item,
@@ -582,7 +624,7 @@ fn surface_identities(
                 written_item: written_item.clone(),
                 body,
             }),
-            ClickProposition::RangeAny {
+            SyntaxProposition::RangeAny {
                 start,
                 end,
                 item,
@@ -608,7 +650,7 @@ fn surface_identities(
     Identities { ids, atoms }
 }
 
-/// Each kernel node's snapshot-blind key, children before parents: `None`
+/// Each kernel node's state-blind key, children before parents: `None`
 /// where the key names a quantifier or connective key never interned.
 fn blind_keys(
     interner: &mut impl Interner,
@@ -635,7 +677,7 @@ fn blind_keys(
                 continue;
             }
             atom => {
-                keys[index] = Some(BlindKey::Atom(proof::snapshot_blind_proposition_key(atom)));
+                keys[index] = Some(BlindKey::Atom(proof::memory_erased_proposition_key(atom)));
                 continue;
             }
         };
@@ -649,8 +691,8 @@ fn blind_keys(
 /// One recording's interned trees.
 struct Recording<'a> {
     trees: Arc<RecordedTrees>,
-    surface: Flattened<'a, ClickProposition>,
-    surface_ids: Identities<ClickProposition>,
+    surface: Flattened<'a, SyntaxProposition>,
+    surface_ids: Identities<SyntaxProposition>,
     kernel: Flattened<'a, Proposition>,
     kernel_ids: Identities<Proposition>,
     kernel_blind: Vec<Option<BlindKey>>,
@@ -659,7 +701,7 @@ struct Recording<'a> {
 }
 
 impl<'a> Recording<'a> {
-    fn surface_node(&self, index: u32) -> &'a ClickProposition {
+    fn surface_node(&self, index: u32) -> &'a SyntaxProposition {
         self.surface.nodes[index as usize]
     }
 
@@ -700,35 +742,35 @@ impl<'a> Recording<'a> {
         let (surface_first, surface_second) = self.surface.children[surface as usize];
         let (kernel_first, kernel_second) = self.kernel.children[kernel as usize];
         let answer = match (self.surface_node(surface), self.kernel_node(kernel)) {
-            (ClickProposition::And(..), Proposition::And(..))
-            | (ClickProposition::Or(..), Proposition::Or(..))
-            | (ClickProposition::Implies(..), Proposition::Implies(..)) => {
+            (SyntaxProposition::And(..), Proposition::And(..))
+            | (SyntaxProposition::Or(..), Proposition::Or(..))
+            | (SyntaxProposition::Implies(..), Proposition::Implies(..)) => {
                 self.structure_matches(surface_first, kernel_first)
                     && self.structure_matches(surface_second, kernel_second)
             }
-            (ClickProposition::Not(_), Proposition::ConditionIs(_, _)) => true,
-            (ClickProposition::Not(_), Proposition::Not(_))
-            | (ClickProposition::ForAll { .. }, Proposition::ForAll { .. }) => {
+            (SyntaxProposition::Not(_), Proposition::ConditionIs(_, _)) => true,
+            (SyntaxProposition::Not(_), Proposition::Not(_))
+            | (SyntaxProposition::ForAll { .. }, Proposition::ForAll { .. }) => {
                 self.structure_matches(surface_first, kernel_first)
             }
-            (ClickProposition::Exists { .. }, Proposition::Exists { .. }) => true,
+            (SyntaxProposition::Exists { .. }, Proposition::Exists { .. }) => true,
             (
-                ClickProposition::And(..)
-                | ClickProposition::Or(..)
-                | ClickProposition::Implies(..),
+                SyntaxProposition::And(..)
+                | SyntaxProposition::Or(..)
+                | SyntaxProposition::Implies(..),
                 _,
             ) => {
                 self.structure_matches(surface_first, kernel)
                     || self.structure_matches(surface_second, kernel)
             }
             (
-                ClickProposition::ForAll { .. } | ClickProposition::Exists { .. },
+                SyntaxProposition::ForAll { .. } | SyntaxProposition::Exists { .. },
                 Proposition::Implies(_, _),
             ) => self.structure_matches(surface, kernel_second),
             (
-                ClickProposition::Not(_)
-                | ClickProposition::ForAll { .. }
-                | ClickProposition::Exists { .. },
+                SyntaxProposition::Not(_)
+                | SyntaxProposition::ForAll { .. }
+                | SyntaxProposition::Exists { .. },
                 _,
             ) => false,
             _ => true,
@@ -748,7 +790,7 @@ impl SurfacePropositionStorage {
         }
     }
 
-    fn surface_id(&self, surface: &ClickProposition) -> Option<NodeId> {
+    fn surface_id(&self, surface: &SyntaxProposition) -> Option<NodeId> {
         surface_identities(&mut Finder(self), &flatten(surface, surface_children)).ids[0]
     }
 }
@@ -759,6 +801,7 @@ impl SurfacePropositionMap {
         let (left, right) = (&self.storage, &other.storage);
         left.qualified_load_sources
             .shares_root_with(&right.qualified_load_sources)
+            && left.store_sources.shares_root_with(&right.store_sources)
             && left.kernel_atoms.shares_root_with(&right.kernel_atoms)
             && left
                 .kernel_connectives
@@ -770,9 +813,8 @@ impl SurfacePropositionMap {
             && left.by_kernel.shares_root_with(&right.by_kernel)
             && left.by_surface.shares_root_with(&right.by_surface)
             && left
-                .by_snapshot_blind
-                .shares_root_with(&right.by_snapshot_blind)
-            && left.by_predicate.shares_root_with(&right.by_predicate)
+                .by_memory_erased
+                .shares_root_with(&right.by_memory_erased)
             && left
                 .blind_connectives
                 .shares_root_with(&right.blind_connectives)
@@ -784,12 +826,48 @@ impl SurfacePropositionMap {
             && left.next_id == right.next_id
     }
 
+    /// Retains an exact producer equation without interning its expression
+    /// tree. The read selects one candidate; a later lookup checks the full
+    /// fact before returning the recorded spelling.
+    pub(in crate::surface) fn record_store_source(
+        &mut self,
+        equation: &Arc<Proposition>,
+        surface: &SyntaxProposition,
+        source_address: &Address,
+    ) -> bool {
+        let Some((key, address)) = StoreReadKey::of(equation) else {
+            return false;
+        };
+        // A store may have chosen another owner's address through an alias.
+        // The written pointer must name the exact read in the equation.
+        if source_address != &address {
+            return false;
+        }
+        crate::instrumentation::record_deterministic_work(1);
+        Arc::make_mut(&mut self.storage)
+            .store_sources
+            .insert(key, (Arc::clone(equation), Arc::new(surface.clone())));
+        true
+    }
+
+    fn store_source(&self, equation: &Proposition) -> Option<&SyntaxProposition> {
+        if self.storage.store_sources.is_empty() {
+            return None;
+        }
+        let (exact, surface) = self
+            .storage
+            .store_sources
+            .get(&StoreReadKey::of(equation)?.0)?;
+        (std::ptr::eq(exact.as_ref(), equation) || exact.as_ref() == equation)
+            .then_some(surface.as_ref())
+    }
+
     /// Records that `surface` lowered to `kernel`, and so every nested pair
     /// of their logical structure. Charges one unit per node of each tree
     /// and per pair recorded.
     pub fn record_lowering(
         &mut self,
-        surface: &ClickProposition,
+        surface: &SyntaxProposition,
         kernel: &Proposition,
     ) -> Result<(), ClickError> {
         let surface_tree = flatten(surface, surface_children);
@@ -875,50 +953,41 @@ impl SurfacePropositionMap {
                 }
                 storage.complete = storage.complete.with_value((surface_id, kernel_id));
             }
-            if let ClickProposition::Comparison { left, right, .. } = surface {
+            if let SyntaxProposition::Comparison { left, right, .. } = surface {
                 // Only a side that names a qualified object records anything
                 // here, so the kernel form is resolved only for one. Resolving
                 // restores every load the form mentions, the cached values of
-                // any memory snapshot it carries included, and a statement's
+                // any memory state it carries included, and a statement's
                 // fact carries the whole memory: doing it for every recorded
                 // comparison made each `step()` cost the square of the cells
                 // the proof knew.
                 let qualified = [left, right].map(|side| qualified_object_access(side));
                 if qualified.iter().any(Option::is_some) {
                     let resolved = crate::kernel::resolve_load_variables_from_registry(kernel);
-                    if let Proposition::ConditionIs(
-                        ConditionTerm::Bitvector32Equal(a, b)
-                        | ConditionTerm::Bitvector64Equal(a, b),
-                        _,
-                    ) = &resolved
+                    if let Proposition::ConditionIs(condition, _) = &resolved
+                        && let Some((
+                            MachineIntegerType::Int32
+                            | MachineIntegerType::UInt32
+                            | MachineIntegerType::Int64,
+                            CompareRelation::Equal,
+                            operands,
+                        )) = condition.producer_view().comparison()
                     {
-                        for (expression, term) in qualified.into_iter().zip([a, b]) {
+                        for (expression, operand) in qualified.into_iter().zip(operands) {
                             if let Some(expression) = expression
-                                && let Bitvector32Term::MemoryLoad(_, pointer, _) = term.as_ref()
-                                && !storage
-                                    .qualified_load_sources
-                                    .contains_key(pointer.as_ref())
+                                && let Some((_, pointer, _)) = operand.written_read_point()
+                                && !storage.qualified_load_sources.contains_key(&pointer)
                             {
                                 storage.qualified_load_sources = storage
                                     .qualified_load_sources
-                                    .with_inserted(pointer.as_ref().clone(), expression.clone());
+                                    .with_inserted(pointer, expression.clone());
                             }
                         }
                     }
                 }
             }
-            if let ClickProposition::PredicateCall { name, .. } = surface {
-                let existing = storage.by_predicate.get(name);
-                if !existing.is_some_and(|facts| facts.contains_key(&kernel_id)) {
-                    let facts = existing
-                        .cloned()
-                        .unwrap_or_default()
-                        .with_inserted(kernel_id, recording.kernel_ref(kernel_index));
-                    storage.by_predicate = storage.by_predicate.with_inserted(name.clone(), facts);
-                }
-            }
             if matches!(kernel, Proposition::And(..))
-                && !matches!(surface, ClickProposition::And(..))
+                && !matches!(surface, SyntaxProposition::And(..))
             {
                 // One unit per conjunction node walked: the walk is the
                 // kernel tree this recording already charged.
@@ -959,14 +1028,14 @@ impl SurfacePropositionMap {
             }
             let blind = recording.kernel_blind[kernel_index as usize]
                 .clone()
-                .expect("a recorded kernel node has an interned snapshot-blind key");
-            let existing = storage.by_snapshot_blind.get(&blind);
+                .expect("a recorded kernel node has an interned state-blind key");
+            let existing = storage.by_memory_erased.get(&blind);
             if !existing.is_some_and(|facts| facts.contains_key(&kernel_id)) {
                 let facts = existing
                     .cloned()
                     .unwrap_or_default()
                     .with_inserted(kernel_id, recording.kernel_ref(kernel_index));
-                storage.by_snapshot_blind = storage.by_snapshot_blind.with_inserted(blind, facts);
+                storage.by_memory_erased = storage.by_memory_erased.with_inserted(blind, facts);
             }
             let lowerings = storage
                 .by_surface
@@ -982,9 +1051,9 @@ impl SurfacePropositionMap {
         let (surface_first, surface_second) = recording.surface.children[surface_index as usize];
         let (kernel_first, kernel_second) = recording.kernel.children[kernel_index as usize];
         match (surface, kernel) {
-            (ClickProposition::And(..), Proposition::And(..))
-            | (ClickProposition::Or(..), Proposition::Or(..))
-            | (ClickProposition::Implies(..), Proposition::Implies(..)) => {
+            (SyntaxProposition::And(..), Proposition::And(..))
+            | (SyntaxProposition::Or(..), Proposition::Or(..))
+            | (SyntaxProposition::Implies(..), Proposition::Implies(..)) => {
                 pending.push((surface_second, kernel_second));
                 pending.push((surface_first, kernel_first));
                 Ok(())
@@ -992,13 +1061,13 @@ impl SurfacePropositionMap {
             // Click comparison negation is lowered by flipping the comparison
             // polarity, so either kernel boolean is possible (for example,
             // `not (x != 0)` becomes equality with polarity `true`).
-            (ClickProposition::Not(_), Proposition::ConditionIs(_, _)) => Ok(()),
-            (ClickProposition::Not(_), Proposition::Not(_))
-            | (ClickProposition::ForAll { .. }, Proposition::ForAll { .. }) => {
+            (SyntaxProposition::Not(_), Proposition::ConditionIs(_, _)) => Ok(()),
+            (SyntaxProposition::Not(_), Proposition::Not(_))
+            | (SyntaxProposition::ForAll { .. }, Proposition::ForAll { .. }) => {
                 pending.push((surface_first, kernel_first));
                 Ok(())
             }
-            (ClickProposition::Exists { .. }, Proposition::Exists { .. }) => {
+            (SyntaxProposition::Exists { .. }, Proposition::Exists { .. }) => {
                 // The existential's kernel body may include arithmetic
                 // obligations scoped to its witness. It is not a lowering of
                 // the written body alone, and that body is not usable outside
@@ -1013,9 +1082,9 @@ impl SurfacePropositionMap {
             // structure; a kernel matching neither leg is a real
             // mislowering and still errors below.
             (
-                ClickProposition::And(..)
-                | ClickProposition::Or(..)
-                | ClickProposition::Implies(..),
+                SyntaxProposition::And(..)
+                | SyntaxProposition::Or(..)
+                | SyntaxProposition::Implies(..),
                 _,
             ) if recording.structure_matches(surface_first, kernel_index)
                 || recording.structure_matches(surface_second, kernel_index) =>
@@ -1033,18 +1102,18 @@ impl SurfacePropositionMap {
             // surface form of their own; record the surface quantifier
             // against the guarded conclusion.
             (
-                ClickProposition::ForAll { .. } | ClickProposition::Exists { .. },
+                SyntaxProposition::ForAll { .. } | SyntaxProposition::Exists { .. },
                 Proposition::Implies(_, _),
             ) if recording.structure_matches(surface_index, kernel_second) => {
                 self.record_from(recording, surface_index, kernel_second)
             }
-            (ClickProposition::And(_, _), _)
-            | (ClickProposition::Or(_, _), _)
-            | (ClickProposition::Not(_), _)
-            | (ClickProposition::Implies(_, _), _)
-            | (ClickProposition::ForAll { .. }, _)
-            | (ClickProposition::Exists { .. }, _) => {
-                // The kernel form can embed whole memory snapshots; bound the
+            (SyntaxProposition::And(_, _), _)
+            | (SyntaxProposition::Or(_, _), _)
+            | (SyntaxProposition::Not(_), _)
+            | (SyntaxProposition::Implies(_, _), _)
+            | (SyntaxProposition::ForAll { .. }, _)
+            | (SyntaxProposition::Exists { .. }, _) => {
+                // The kernel form can embed whole memory states; bound the
                 // rendering so the diagnostic stays a diagnostic.
                 let kernel = format!("{kernel:?}");
                 let kernel = if kernel.len() > 600 {
@@ -1065,39 +1134,54 @@ impl SurfacePropositionMap {
         self.storage.by_kernel.get(&id)
     }
 
-    fn surface_lowerings(&self, surface: &ClickProposition) -> Option<&OrderedNodes<KernelRef>> {
+    fn surface_lowerings(&self, surface: &SyntaxProposition) -> Option<&OrderedNodes<KernelRef>> {
         let id = self.storage.surface_id(surface)?;
         self.storage.by_surface.get(&id)
     }
 
-    pub(in crate::surface) fn kernels_written_by_predicate(
+    /// Exact source lookup without formatting the kernel term on a miss.
+    pub(in crate::surface) fn recorded_surface(
         &self,
-        name: &String,
-    ) -> impl Iterator<Item = &Proposition> {
-        in_proposition_order(
-            self.storage
-                .by_predicate
-                .get(name)
-                .into_iter()
-                .flat_map(|facts| facts.iter().map(|(_, node)| node)),
-        )
+        kernel: &Proposition,
+    ) -> Option<&SyntaxProposition> {
+        self.store_source(kernel).or_else(|| {
+            self.kernel_forms(kernel)
+                .and_then(|forms| forms.nodes().next_back())
+                .map(|(_, surface)| surface.get())
+        })
     }
 
-    pub fn surface(&self, kernel: &Proposition) -> Result<&ClickProposition, ClickError> {
-        self.kernel_forms(kernel)
-            .and_then(|forms| forms.nodes().next_back())
-            .map(|(_, surface)| surface.get())
-            .ok_or_else(|| {
-                ClickError::new(format!(
-                    "kernel proposition has no recorded Click surface form: {kernel:?}"
-                ))
-            })
+    /// A written requirement may also include formation premises. Select its
+    /// exact recorded enclosing clause by index; the driver proves that whole
+    /// clause, including those premises. Never scan alternate spellings.
+    pub(in crate::surface) fn recorded_requirement_surface(
+        &self,
+        kernel: &Proposition,
+    ) -> Option<&SyntaxProposition> {
+        if let Some(surface) = self.recorded_surface(kernel) {
+            return Some(surface);
+        }
+        let id = self.storage.kernel_id(kernel)?;
+        let (_, container) = self.storage.by_conjunct.get(&id)?.nodes().next_back()?;
+        self.recorded_surface(container.get())
     }
 
-    pub fn surfaces(&self, kernel: &Proposition) -> impl Iterator<Item = &ClickProposition> {
+    pub fn surface(&self, kernel: &Proposition) -> Result<&SyntaxProposition, ClickError> {
+        self.recorded_surface(kernel).ok_or_else(|| {
+            ClickError::new(format!(
+                "kernel proposition has no recorded Click surface form: {kernel:?}"
+            ))
+        })
+    }
+
+    pub fn surfaces(
+        &self,
+        kernel: &Proposition,
+    ) -> impl DoubleEndedIterator<Item = &SyntaxProposition> {
         self.kernel_forms(kernel)
             .into_iter()
             .flat_map(|forms| forms.nodes().map(|(_, surface)| surface.get()))
+            .chain(self.store_source(kernel))
     }
 
     /// The recorded kernel conjunctions that hold `conjunct` as one of their
@@ -1114,39 +1198,27 @@ impl SurfacePropositionMap {
             .flat_map(|containers| containers.nodes().map(|(_, kernel)| kernel.get()))
     }
 
-    pub(in crate::surface) fn snapshot_blind_kernels(
+    /// Recorded atoms with a written enclosing clause. This
+    /// enumerates existing syntax records for smart planning; it builds no
+    /// reasoning context and publishes no facts.
+    pub(in crate::surface) fn requirement_kernel_atoms_for_search(
         &self,
-        kernel: &Proposition,
     ) -> impl Iterator<Item = &Proposition> {
-        let tree = flatten(kernel, kernel_children);
-        let mut finder = Finder(&self.storage);
-        let ids = kernel_identities(&mut finder, &tree).ids;
-        let key = blind_keys(&mut finder, &tree, &ids).swap_remove(0);
-        in_proposition_order(
-            key.and_then(|key| self.storage.by_snapshot_blind.get(&key))
-                .into_iter()
-                .flat_map(|facts| facts.iter().map(|(_, node)| node)),
-        )
-    }
-
-    /// The recorded kernel facts that are not connectives, in proposition
-    /// order: the ones among which a comparison, predicate or loadability
-    /// fact is found.
-    pub(in crate::surface) fn atomic_kernel_facts(&self) -> impl Iterator<Item = &Proposition> {
         self.storage
             .kernel_atoms
             .iter()
+            .take_while(|_| !crate::instrumentation::deadline_exceeded())
             .filter_map(|(atom, (id, _))| {
-                self.storage
-                    .by_kernel
-                    .contains_key(id)
-                    .then_some(atom.as_ref())
+                crate::instrumentation::record_deterministic_work(1);
+                (self.storage.by_kernel.contains_key(id)
+                    || self.storage.by_conjunct.contains_key(id))
+                .then_some(atom.as_ref())
             })
     }
 
     pub fn available_kernel(
         &self,
-        surface: &ClickProposition,
+        surface: &SyntaxProposition,
         available: &[Proposition],
     ) -> Option<&Proposition> {
         self.available_kernel_matching(surface, |kernel| available.contains(kernel))
@@ -1154,7 +1226,7 @@ impl SurfacePropositionMap {
 
     pub(crate) fn available_kernel_matching(
         &self,
-        surface: &ClickProposition,
+        surface: &SyntaxProposition,
         mut is_available: impl FnMut(&Proposition) -> bool,
     ) -> Option<&Proposition> {
         let mut matches = self
@@ -1169,7 +1241,7 @@ impl SurfacePropositionMap {
         matches.next().is_none().then_some(kernel)
     }
 
-    pub fn unique_kernel(&self, surface: &ClickProposition) -> Option<&Proposition> {
+    pub fn unique_kernel(&self, surface: &SyntaxProposition) -> Option<&Proposition> {
         let mut lowerings = self.surface_lowerings(surface)?.nodes();
         let (_, kernel) = lowerings.next()?;
         lowerings.next().is_none().then(|| kernel.get())
@@ -1179,10 +1251,15 @@ impl SurfacePropositionMap {
         &self,
         kernel: &Proposition,
         mut lower_in_current_state: F,
-    ) -> Result<ClickProposition, ClickError>
+    ) -> Result<SyntaxProposition, ClickError>
     where
-        F: FnMut(&ClickProposition) -> Result<Proposition, ClickError>,
+        F: FnMut(&SyntaxProposition) -> Result<Proposition, ClickError>,
     {
+        if let Some(surface) = self.store_source(kernel)
+            && lower_in_current_state(surface).is_ok_and(|lowered| &lowered == kernel)
+        {
+            return Ok(surface.clone());
+        }
         let forms = self.kernel_forms(kernel).ok_or_else(|| {
             ClickError::new(format!(
                 "kernel proposition has no recorded Click surface form: {kernel:?}"
@@ -1221,17 +1298,8 @@ impl SurfacePropositionMap {
     }
 }
 
-/// Recorded kernel nodes in proposition order.
-fn in_proposition_order<'a>(
-    nodes: impl Iterator<Item = &'a KernelRef>,
-) -> std::vec::IntoIter<&'a Proposition> {
-    let mut propositions = nodes.map(KernelRef::get).collect::<Vec<_>>();
-    propositions.sort();
-    propositions.into_iter()
-}
-
 /// The access a comparison side makes to a qualified object, with any
-/// snapshot selector around it removed, or `None` when the side names
+/// program point selector around it removed, or `None` when the side names
 /// something else.
 ///
 /// A qualified object reaches its cells through the accessors the language
@@ -1240,23 +1308,179 @@ fn in_proposition_order<'a>(
 /// are found the same way a bare `alpha::value` is. The whole accessor chain
 /// is what gets returned, so the spelling reads back the cell the pointer
 /// names.
-fn qualified_object_access(side: &ContractExpression) -> Option<&ContractExpression> {
+fn qualified_object_access(side: &SyntaxTerm) -> Option<&SyntaxTerm> {
     let mut expression = side;
-    while let ContractExpression::At {
+    while let SyntaxTerm::At {
         expression: inner, ..
     }
-    | ContractExpression::Old(inner) = expression
+    | SyntaxTerm::Old(inner)
+    | SyntaxTerm::Exact(inner) = expression
     {
         expression = inner;
     }
     let mut base = expression;
     loop {
         base = match base {
-            ContractExpression::Field { base: inner, .. } => inner,
-            ContractExpression::Index(inner, _) => inner,
-            ContractExpression::ArrayIndex { base: inner, .. } => inner,
+            SyntaxTerm::Field { base: inner, .. } => inner,
+            SyntaxTerm::Index(inner, _) => inner,
+            SyntaxTerm::ArrayIndex { base: inner, .. } => inner,
             _ => break,
         };
     }
-    matches!(base, ContractExpression::QualifiedC { .. }).then_some(expression)
+    matches!(base, SyntaxTerm::QualifiedC { .. }).then_some(expression)
+}
+
+#[cfg(test)]
+mod store_source_tests {
+    use super::*;
+    use crate::kernel::{MachineOperandView, OldMachineTerm, StoredConditionTerm};
+
+    #[test]
+    fn store_source_lookup_requires_the_exact_equation() {
+        use crate::kernel::OffsetTree;
+        use crate::kernel::{AddressBase, AddressOffset, LoadKind, ProgramPoint, SymbolicMemory};
+
+        let memory = crate::kernel::intern_memory(SymbolicMemory::new());
+        let address = Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::variable(Variable(1)),
+        );
+        let read = OldMachineTerm::read_named(
+            ProgramPoint::at(&memory),
+            Box::new(address.clone()),
+            LoadKind::UInt32,
+        );
+        let equation = |word| {
+            Arc::new(Proposition::condition_is(
+                StoredConditionTerm::uint32_equal(read.clone(), OldMachineTerm::constant(word)),
+                true,
+            ))
+        };
+        let stored = equation(1);
+        let source = SyntaxProposition::Comparison {
+            left: SyntaxTerm::Binding("written".into()),
+            operator: crate::surface::ComparisonOperator::Equal,
+            right: SyntaxTerm::Binding("value".into()),
+        };
+        let mut map = SurfacePropositionMap::default();
+        let other = Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::variable(Variable(2)),
+        );
+        assert!(!map.record_store_source(&stored, &source, &other));
+        assert!(map.record_store_source(&stored, &source, &address));
+        assert_eq!(map.recorded_surface(&equation(1)), Some(&source));
+        assert_eq!(map.recorded_surface(&equation(2)), None);
+        assert_eq!(map.surfaces(&stored).collect::<Vec<_>>(), vec![&source]);
+    }
+
+    #[test]
+    fn store_read_key_selects_only_the_written_uint32_read_from_a_cold_equality() {
+        use crate::kernel::{
+            AddressBase, AddressOffset, LoadKind, OffsetTree, ProgramPoint, SymbolicMemory,
+        };
+
+        let memory = crate::kernel::intern_memory(SymbolicMemory::new());
+        let point = ProgramPoint::at(&memory);
+        let offset = AddressOffset::variable(Variable(91));
+        let address = Address::new(AddressBase::ExternalArgument, offset.clone());
+        let value = OldMachineTerm::uint32_constant(73);
+        let read = |address: &Address, kind| {
+            OldMachineTerm::read_named(point.clone(), address.clone(), kind)
+        };
+        let check =
+            |relation, truth, left: &OldMachineTerm, right: &OldMachineTerm, accepted: bool| {
+                let condition = StoredConditionTerm::written_machine_comparison(
+                    MachineIntegerType::UInt32,
+                    relation,
+                    [
+                        MachineOperandView::Old(left),
+                        MachineOperandView::Old(right),
+                    ],
+                );
+                let _root = condition.root().unwrap().clone();
+
+                let equation = Proposition::condition_is(condition, truth);
+                let actual = StoreReadKey::of(&equation);
+                assert_eq!(
+                    actual,
+                    accepted.then(|| (
+                        StoreReadKey {
+                            point: point.clone(),
+                            offset: offset.clone()
+                        },
+                        address.clone()
+                    ))
+                );
+            };
+        let word = read(&address, LoadKind::UInt32);
+        let equal = CompareRelation::Equal;
+        check(equal, true, &word, &value, true);
+        check(equal, false, &word, &value, false);
+        check(CompareRelation::LessEqual, true, &word, &value, false);
+        check(equal, true, &value, &word, false);
+        check(equal, true, &read(&address, LoadKind::Int32), &value, false);
+        let other = Address::new(AddressBase::Concrete("cell".into()), offset.clone());
+        check(equal, true, &read(&other, LoadKind::UInt32), &value, false);
+        let deep = AddressOffset::raw_add(
+            AddressOffset::raw_add(offset.clone(), offset.clone()),
+            offset.clone(),
+        );
+        let deep = Address::new(AddressBase::ExternalArgument, deep);
+        check(equal, true, &read(&deep, LoadKind::UInt32), &value, false);
+    }
+
+    #[test]
+    fn store_sources_keep_distinct_points_with_equal_memory() {
+        use crate::kernel::{
+            AddressBase, AddressOffset, ExecutionState, LoadKind, ProgramType, ProgramValue,
+            VerificationSession,
+        };
+
+        let _session = VerificationSession::enter();
+        let address = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+        let write = || {
+            let state = ExecutionState::new().begin_function_entry_memory();
+            let memory = state.memory().clone().store(
+                address.clone(),
+                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                    OldMachineTerm::uint32_constant(7),
+                )),
+            );
+            state
+                .with_memory(memory)
+                .program_point()
+                .ordinary_typed_version(&address, ProgramType::UInt32)
+                .expect("recorded scalar store")
+        };
+        let first = write();
+        let second = write();
+        assert_eq!(
+            first.seen_memory().arena_id(),
+            second.seen_memory().arena_id()
+        );
+        assert_ne!(first.read_version_id(), second.read_version_id());
+
+        let equation = |point| {
+            Arc::new(Proposition::condition_is(
+                StoredConditionTerm::uint32_equal(
+                    OldMachineTerm::read_named(point, Box::new(address.clone()), LoadKind::UInt32),
+                    OldMachineTerm::uint32_constant(7),
+                ),
+                true,
+            ))
+        };
+        let spelling = |name: &str| SyntaxProposition::Comparison {
+            left: SyntaxTerm::Binding(name.into()),
+            operator: crate::surface::ComparisonOperator::Equal,
+            right: SyntaxTerm::Binding("value".into()),
+        };
+        let (first, second) = (equation(first), equation(second));
+        let (first_source, second_source) = (spelling("first"), spelling("second"));
+        let mut map = SurfacePropositionMap::default();
+        assert!(map.record_store_source(&first, &first_source, &address));
+        assert!(map.record_store_source(&second, &second_source, &address));
+        assert_eq!(map.recorded_surface(&first), Some(&first_source));
+        assert_eq!(map.recorded_surface(&second), Some(&second_source));
+    }
 }

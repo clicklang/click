@@ -2,19 +2,132 @@
 
 use super::*;
 
+pub(crate) trait ContractArgumentValue {
+    fn written(&self) -> &ProgramValue;
+    fn retained(&self) -> Option<&ExecutionValue> {
+        None
+    }
+
+    fn execution_value(&self) -> ExecutionValue {
+        self.retained()
+            .cloned()
+            .unwrap_or_else(|| self.written().clone().into())
+    }
+
+    fn pointer(&self) -> Option<&Pointer> {
+        if let Some(value) = self.retained() {
+            return value.pointer();
+        }
+        match self.written() {
+            ProgramValue::Pointer(pointer) => Some(pointer),
+            _ => None,
+        }
+    }
+
+    fn coerced(&self, parameter: &ProgramParameter) -> Option<ExecutionValue> {
+        if let Some(value) = self.retained()
+            && matches!(parameter.program_type(), ProgramType::SlicePointer(_))
+            && value.program_type() == parameter.program_type()
+            && parameter.pointee_class().is_none()
+            && value.shared_pointer().is_some()
+        {
+            return Some(value.clone());
+        }
+        if let Some(value) = self.retained()
+            && value.shared().is_some()
+            && let Some((format, word)) = value.written_machine()
+            && format.program_type() == parameter.program_type()
+            && format.format().bits() <= 64
+        {
+            // The identity conversion can retag a literal supplied in a
+            // different written format. Let that literal use the converter.
+            if !matches!(word.written_input_view().written_leaf(),
+                Some(WrittenMachineLeaf::Literal(written, _)) if written != format)
+            {
+                return Some(value.clone());
+            }
+        }
+        let converted = coerce_contract_argument_without_obligations(self.written(), parameter)?
+            .with_pointer_declared_object_class(parameter.pointee_class());
+        Some(match self.retained() {
+            Some(source) => source.retain_coerced_argument(converted),
+            None => converted.into(),
+        })
+    }
+}
+
+impl ContractArgumentValue for ProgramValue {
+    fn written(&self) -> &ProgramValue {
+        self
+    }
+}
+
+impl ContractArgumentValue for StoredProgramValue {
+    fn written(&self) -> &ProgramValue {
+        self.old_form()
+    }
+    fn retained(&self) -> Option<&ExecutionValue> {
+        Some(self.value())
+    }
+}
+
 pub(super) fn with_contract_argument_views(
-    state: &CState,
-    function: &CFunction,
-    values: &[CValue],
-) -> CState {
+    state: &ExecutionState,
+    function: &ProgramFunction,
+    values: &[impl ContractArgumentValue],
+) -> ExecutionState {
     with_contract_interface_argument_views(state, function.contract_interface(), values)
 }
 
 pub(super) fn with_contract_interface_argument_views(
-    state: &CState,
-    interface: &CFunctionContractInterface,
-    values: &[CValue],
-) -> CState {
+    state: &ExecutionState,
+    interface: &FunctionContractInterface,
+    values: &[impl ContractArgumentValue],
+) -> ExecutionState {
+    contract_interface_argument_views(state, interface, values, false)
+}
+
+/// After same-type word arguments are bound, the entry locals hold their
+/// checked values. Other calls carry native arguments for their native readers.
+pub(super) enum VerifiedCallArguments {
+    BoundWords,
+    Native(Vec<ProgramValue>),
+}
+
+impl VerifiedCallArguments {
+    pub(super) fn native_values(&self) -> Option<&[ProgramValue]> {
+        match self {
+            Self::BoundWords => None,
+            Self::Native(values) => Some(values),
+        }
+    }
+}
+
+/// A verified call's states are derived from its bound entry without
+/// executing the callee body. Reuse the checked scalar argument binding.
+pub(super) fn with_bound_contract_interface_argument_views(
+    state: &ExecutionState,
+    interface: &FunctionContractInterface,
+    values: &VerifiedCallArguments,
+) -> ExecutionState {
+    match values {
+        VerifiedCallArguments::BoundWords => {
+            let mut state = state.clone();
+            state.resources = state.resources.unpublished_contract_view();
+            state
+        }
+        VerifiedCallArguments::Native(values) => {
+            contract_interface_argument_views(state, interface, values, true)
+        }
+    }
+}
+
+fn contract_interface_argument_views(
+    state: &ExecutionState,
+    interface: &FunctionContractInterface,
+    values: &[impl ContractArgumentValue],
+    arguments_already_bound: bool,
+) -> ExecutionState {
     let mut state = state.clone();
     state.resources = state.resources.unpublished_contract_view();
     for (parameter, value) in interface.parameters().iter().zip(values) {
@@ -26,92 +139,162 @@ pub(super) fn with_contract_interface_argument_views(
             // pointer.
             continue;
         }
+        if arguments_already_bound && parameter.program_type() == ProgramType::UInt32 {
+            continue;
+        }
         // Keep the contract view identical to the typed parameter binding.
         // In particular, a C null-pointer constant arrives here as the
         // caller's int32 `0`, but the callee parameter is a pointer.  Using
         // the raw caller value would overwrite the correctly coerced binding
         // and make pointer preconditions impossible to lower.
-        let value = coerce_c_contract_argument_without_obligations(value, parameter)
-            .expect("function arguments were type-checked before building contract views");
         let value = value
-            .with_pointer_pointee_volatile(parameter.pointee_is_volatile())
-            .with_pointer_pointee_constant(parameter.pointee_is_constant())
-            .with_pointer_declared_object_class(parameter.pointee_class());
-        state.locals.set_typed_with_all_qualifiers(
-            parameter.name().to_string(),
+            .coerced(parameter)
+            .expect("function arguments were type-checked before building contract views");
+        state.locals.set_retained_typed_with_all_qualifiers(
+            parameter.binding_name().clone(),
             value.clone(),
-            parameter.c_type(),
+            parameter.program_type(),
             parameter.is_volatile(),
             parameter.pointee_is_volatile(),
             parameter.is_constant(),
             parameter.pointee_is_constant(),
         );
-        if let CValue::Pointer(pointer) = &value {
-            let Some(element_width) = parameter.c_type().pointee_type().map(CType::byte_width)
+        if let Some(pointer) = value.pointer() {
+            let Some(element_width) = parameter
+                .program_type()
+                .pointee_type()
+                .map(ProgramType::byte_width)
             else {
                 // An opaque object pointer carries identity and qualifiers,
                 // but no element width. Do not manufacture a contract view
                 // that would make an untyped dereference look loadable.
                 continue;
             };
+            // The view keeps the argument's own origin, as a typed clause
+            // does: a pointer whose address spelling differs from its origin
+            // (a cast word proven equal to an owned pointer) is read through
+            // the same supplier rule as at the call site.
             state.resources = state
                 .resources
-                .unchecked_with_fact(CResourceFact::view_memory(
-                    CMemoryRange::new_with_element_width(
-                        pointer.pointer().clone(),
-                        Bitvector32Term::Constant(0),
-                        Bitvector32Term::Constant(i32::MAX as u32),
-                        element_width,
-                    ),
-                ));
+                .unchecked_with_fact(ResourceFact::view_memory(MemoryRange::from_pointer_value(
+                    pointer,
+                    OldMachineTerm::constant(0),
+                    OldMachineTerm::constant(i32::MAX as u32),
+                    element_width,
+                )));
         }
     }
     state
 }
 
-pub(super) fn set_function_result(state: &mut CState, function: &CFunction, value: CValue) {
+/// Bind the checked exit value without crossing a native representation.
+/// These are the same unqualified local rules used by the contract view before.
+pub(in crate::kernel) fn bind_contract_exit_value(
+    state: &mut ExecutionState,
+    name: crate::kernel::BindingName,
+    value: &StoredExecutionValue,
+    ty: ProgramType,
+) {
+    state.locals.set_retained_typed_with_all_qualifiers(
+        name,
+        value.clone(),
+        ty,
+        false,
+        false,
+        false,
+        false,
+    );
+}
+
+pub(super) fn set_function_result(
+    state: &mut ExecutionState,
+    function: &ProgramFunction,
+    value: impl Into<StoredExecutionValue>,
+) {
     set_contract_result(state, function.contract_interface(), value);
 }
 
-pub(super) fn set_contract_result(
-    state: &mut CState,
-    interface: &CFunctionContractInterface,
-    value: CValue,
+/// [`set_contract_result`] as a step of the contract call in progress,
+/// which completes it.
+pub(super) fn stage_contract_result(
+    state: &mut ExecutionState,
+    interface: &FunctionContractInterface,
+    value: impl Into<StoredExecutionValue>,
 ) {
-    if let Some(layout) = interface.return_aggregate_layout()
-        && let CValue::Pointer(pointer) = &value
-    {
-        if interface.aggregate_return_mode() == CAggregateReturnMode::Copy {
-            state.set_memory(
-                // A returned-by-value temporary is fresh caller storage. Its
-                // declaration must remain in the memory history so copying
-                // its fields does not disconnect unrelated input snapshots.
-                // A symbolic pointer still supplies only a synthetic layout.
-                if matches!(pointer.block, PointerBlock::Symbolic(_)) {
-                    state
-                        .memory
-                        .clone()
-                        .with_block_without_derivation(pointer.block.clone(), layout.size_bytes())
-                } else {
-                    state
-                        .memory
-                        .clone()
-                        .with_block(pointer.block.clone(), layout.size_bytes())
-                },
-            );
-        }
-        state.locals.set_aggregate_object_at(
-            C_CONTRACT_RESULT_NAME.to_string(),
-            layout.clone(),
-            pointer.pointer().clone(),
+    set_contract_result_with(state, interface, value, true);
+}
+
+pub(super) fn set_contract_result(
+    state: &mut ExecutionState,
+    interface: &FunctionContractInterface,
+    value: impl Into<StoredExecutionValue>,
+) {
+    set_contract_result_with(state, interface, value, false);
+}
+
+fn set_contract_result_with(
+    state: &mut ExecutionState,
+    interface: &FunctionContractInterface,
+    value: impl Into<StoredExecutionValue>,
+    stage: bool,
+) {
+    let value = value.into();
+    if value.shared().is_some_and(|root| {
+        root.is_shared_machine_operand()
+            || root.ty() == &KernelType::Bool
+            || matches!(root.ty(), KernelType::Algebraic(_))
+            || crate::kernel::FloatOperandView::from_shared(root).is_some()
+    }) {
+        state.locals.set_retained_typed_with_all_qualifiers(
+            CONTRACT_RESULT,
+            value,
+            interface.return_type(),
+            false,
+            false,
+            false,
+            interface.return_pointee_is_constant(),
         );
         return;
     }
-    state.locals.set_typed_with_all_qualifiers(
-        C_CONTRACT_RESULT_NAME.to_string(),
-        value
-            .with_pointer_pointee_constant(interface.return_pointee_is_constant())
-            .with_pointer_declared_object_class(interface.return_pointee_class()),
+    let source = value;
+    let value = source.native().into_owned();
+    if let Some(layout) = interface.return_aggregate_layout()
+        && let ProgramValue::Pointer(pointer) = &value
+    {
+        if interface.aggregate_return_mode() == AggregateReturnMode::Copy {
+            let memory =
+                // A returned-by-value temporary is fresh caller storage. Its
+                // declaration must remain in the memory history so copying
+                // its fields does not disconnect unrelated input states.
+                // A symbolic pointer still supplies only a synthetic layout.
+                if matches!(pointer.base, AddressBase::Symbolic(_)) {
+                    state
+                        .memory()
+                        .clone()
+                        .with_block_without_derivation(pointer.base.clone(), layout.size())
+                } else {
+                    state
+                        .memory()
+                        .clone()
+                        .with_block(pointer.base.clone(), layout.size())
+                };
+            if stage {
+                state.stage_memory(memory);
+            } else {
+                state.set_memory(memory);
+            }
+        }
+        state.locals.set_aggregate_object_at(
+            CONTRACT_RESULT,
+            layout.clone(),
+            pointer.address().clone(),
+        );
+        return;
+    }
+    let value = value.with_pointer_declared_object_class(interface.return_pointee_class());
+    state.locals.set_retained_typed_with_all_qualifiers(
+        CONTRACT_RESULT,
+        source.retain_checked_pointer(value),
         interface.return_type(),
         false,
         false,
@@ -130,42 +313,46 @@ pub(super) enum AggregateReturnRefusal {
 // materializes a value, while construction mode completes the selected object.
 // Every body-completion path must use this boundary before retiring the source.
 pub(super) fn complete_aggregate_return(
-    state: &mut CState,
-    function: &CFunction,
-    value: CValue,
-) -> Result<CValue, AggregateReturnRefusal> {
-    if function.contract_interface().aggregate_return_mode() == CAggregateReturnMode::Construction {
+    state: &mut ExecutionState,
+    function: &ProgramFunction,
+    value: ProgramValue,
+) -> Result<ProgramValue, AggregateReturnRefusal> {
+    if function.contract_interface().aggregate_return_mode() == AggregateReturnMode::Construction {
         return construction_return::complete(state, function.contract_interface(), value);
     }
     let layout = function
         .return_aggregate_layout()
         .ok_or(AggregateReturnRefusal::InvalidValue)?;
-    let CValue::Pointer(pointer) = value else {
+    let ProgramValue::Pointer(pointer) = value else {
         return Err(AggregateReturnRefusal::InvalidValue);
     };
     if pointer.is_null() {
         return Err(AggregateReturnRefusal::InvalidValue);
     }
-    let source = pointer.pointer().clone();
-    if aggregate_copy_reads_uninitialized(&state.memory, &source, layout) {
+    let source = pointer.address().clone();
+    if aggregate_copy_reads_uninitialized(state.memory(), &source, layout) {
         return Err(AggregateReturnRefusal::UninitializedRead);
     }
     let frame = state.next_local_frame;
-    let destination = CMemory::frame_local_pointer(frame, "__return");
+    let destination = SymbolicMemory::aggregate_return_pointer(frame);
     state.set_memory(
         state
-            .memory
+            .memory()
             .clone()
-            .with_block(destination.block.clone(), layout.size_bytes()),
+            .with_block(destination.base.clone(), layout.size()),
     );
     state.set_memory(copy_aggregate_fields(
-        state.memory.clone(),
+        state.memory().clone(),
+        &state.program_point(),
         &source,
         &destination,
         layout,
     ));
     state.next_local_frame = frame.saturating_add(1);
-    Ok(CValue::typed_pointer(destination, function.return_type()))
+    Ok(ProgramValue::typed_pointer(
+        destination,
+        function.return_type(),
+    ))
 }
 
 /// The undefined behavior of the implicit conversion a `return` performs when
@@ -174,13 +361,14 @@ pub(super) fn complete_aggregate_return(
 /// pointer-returning function only moves it and is not refused. `state` is the
 /// state at the `return`.
 pub(super) fn freed_pointer_return_conversion(
-    state: &CState,
-    function: &CFunction,
-    value: &CValue,
+    state: &ExecutionState,
+    function: &ProgramFunction,
+    value: &StoredExecutionValue,
     assumptions: &PureFactContext,
-) -> Option<CUndefinedBehavior> {
+) -> Option<UndefinedBehavior> {
+    let value = value.native_payload()?;
     let return_type = function.return_type();
-    if return_type == CType::Void
+    if return_type == ProgramType::Void
         || return_type.is_pointer()
         || function.return_aggregate_layout().is_some()
         || state.memory().heap_has_no_deallocations()
@@ -196,11 +384,11 @@ pub(super) fn freed_pointer_return_conversion(
 /// parameter only moves it and is not refused. `state` is the caller state the
 /// arguments were evaluated in.
 pub(super) fn freed_pointer_argument_conversion(
-    state: &CState,
-    interface: &CFunctionContractInterface,
-    values: &[CValue],
+    state: &ExecutionState,
+    interface: &FunctionContractInterface,
+    values: &[ProgramValue],
     assumptions: &PureFactContext,
-) -> Option<CUndefinedBehavior> {
+) -> Option<UndefinedBehavior> {
     if state.memory().heap_has_no_deallocations() {
         return None;
     }
@@ -209,7 +397,7 @@ pub(super) fn freed_pointer_argument_conversion(
         .iter()
         .zip(values)
         .filter(|(parameter, _)| {
-            parameter.aggregate_layout().is_none() && !parameter.c_type().is_pointer()
+            parameter.aggregate_layout().is_none() && !parameter.program_type().is_pointer()
         })
         .find_map(|(_, value)| freed_pointer_use(state, value, assumptions))
 }
@@ -219,37 +407,40 @@ pub(super) fn freed_pointer_argument_conversion(
 /// (`design/effective-types.md`). The callee is verified accessing the
 /// object through that type, so the caller must not hand it another.
 pub(super) fn incompatible_pointer_argument(
-    state: &CState,
+    state: &ExecutionState,
     function_name: &str,
-    interface: &CFunctionContractInterface,
-    values: &[CValue],
+    interface: &FunctionContractInterface,
+    values: &[ProgramValue],
     assumptions: &PureFactContext,
-) -> Option<CRuntimeError> {
+) -> Option<RuntimeError> {
     interface
         .parameters()
         .iter()
         .zip(values)
         .find_map(|(parameter, value)| {
             let pointee = parameter.pointee_class()?;
-            let CValue::Pointer(pointer) = value else {
+            let ProgramValue::Pointer(pointer) = value else {
                 return None;
             };
             let object = state
                 .memory()
-                .declared_class(pointer.pointer())
+                .declared_class(pointer.address())
                 .or_else(|| pointer.object_class())?;
             if pointee.may_designate(&object) || pointer.is_null() {
                 return None;
             }
-            if assumptions.decide(&ConditionTerm::pointer_equal(
-                pointer.pointer().clone(),
-                Pointer::null(),
-            )) == Some(true)
+            if assumptions.decide_boolean_operand(
+                crate::kernel::StoredConditionTerm::address_equal(
+                    pointer.address(),
+                    &Address::null(),
+                )
+                .producer_view(),
+            ) == Some(true)
             {
                 return None;
             }
             Some({
-                CRuntimeError::FunctionContract(format!(
+                RuntimeError::FunctionContract(format!(
                     "call to `{function_name}` passes an object of type `{}` to parameter \
                      `{}`, which points to `{}`: the callee accesses it through that type, \
                      and an object may be accessed only through its own type, up to \
@@ -266,31 +457,32 @@ pub(super) fn incompatible_pointer_argument(
 /// type that the declared return type's pointee cannot designate; callers
 /// access the object through that type (`design/effective-types.md`).
 pub(super) fn incompatible_pointer_return(
-    state: &CState,
-    function: &CFunction,
-    value: &CValue,
+    state: &ExecutionState,
+    function: &ProgramFunction,
+    value: &StoredExecutionValue,
     assumptions: &PureFactContext,
-) -> Option<CRuntimeError> {
+) -> Option<RuntimeError> {
+    let value = value.native_payload()?;
     let pointee = function.contract_interface().return_pointee_class()?;
-    let CValue::Pointer(pointer) = value else {
+    let ProgramValue::Pointer(pointer) = value else {
         return None;
     };
     let object = state
         .memory()
-        .declared_class(pointer.pointer())
+        .declared_class(pointer.address())
         .or_else(|| pointer.object_class())?;
     if pointee.may_designate(&object) || pointer.is_null() {
         return None;
     }
-    if assumptions.decide(&ConditionTerm::pointer_equal(
-        pointer.pointer().clone(),
-        Pointer::null(),
-    )) == Some(true)
+    if assumptions.decide_boolean_operand(
+        crate::kernel::StoredConditionTerm::address_equal(pointer.address(), &Address::null())
+            .producer_view(),
+    ) == Some(true)
     {
         return None;
     }
     Some({
-        CRuntimeError::FunctionContract(format!(
+        RuntimeError::FunctionContract(format!(
             "`{}` returns a pointer to an object of type `{}` as a pointer to `{}`: its \
              callers access the object through that type, and an object may be accessed \
              only through its own type, up to signedness and qualifiers, or a character \
@@ -302,173 +494,245 @@ pub(super) fn incompatible_pointer_return(
     })
 }
 
-pub(super) fn coerce_function_return_value(
-    value: CValue,
-    function: &CFunction,
+pub(in crate::kernel) fn coerce_retained_function_return_value(
+    value: StoredExecutionValue,
+    function: &ProgramFunction,
     obligations: &mut Vec<ProofObligation>,
     assumptions: &PureFactContext,
-) -> Option<CValue> {
+) -> Option<StoredExecutionValue> {
+    if value.shared().is_some()
+        && matches!(
+            value.program_type(),
+            ProgramType::Bool
+                | ProgramType::Float32
+                | ProgramType::Float64
+                | ProgramType::Parameter(_)
+                | ProgramType::Int8
+                | ProgramType::UInt8
+                | ProgramType::Int16
+                | ProgramType::UInt16
+                | ProgramType::Int32
+                | ProgramType::UInt32
+                | ProgramType::Int64
+                | ProgramType::UInt64
+        )
+        && value.program_type() == function.return_type()
+    {
+        return Some(value);
+    }
+    // C short-circuit expressions carry a Boolean conversion to int. When
+    // the function returns a wider integer, the same Boolean gives the two
+    // representable return values without deciding the condition.
+    if let Some(MachineIntegerType::Int64) =
+        MachineIntegerType::from_program_type(function.return_type())
+        && let Some((MachineIntegerType::Int32, word)) = value.written_machine()
+        && let Some((_, truth)) = word.boolean_conversion()
+    {
+        let root = KernelTerm::boolean_cast(MachineIntegerType::Int64, truth.kernel_operand());
+        return Some(ExecutionValue::from(root).into());
+    }
+    let converted = coerce_function_return_value(
+        value.native().into_owned(),
+        function,
+        obligations,
+        assumptions,
+    )?;
+    // Aggregate ABI conversion deliberately forms its own complete payload.
+    if function.return_aggregate_layout().is_some() {
+        Some(converted.into())
+    } else {
+        Some(value.retain_checked_pointer(converted).into())
+    }
+}
+
+pub(super) fn coerce_function_return_value(
+    value: ProgramValue,
+    function: &ProgramFunction,
+    obligations: &mut Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+) -> Option<ProgramValue> {
     // Plain struct returns use `uint8*` as their internal ABI slot, while the
     // source expression that supplies the value retains the pointee type of
     // the object it addresses (for example, `int32*` for `return *source`).
     // The aggregate return materializer copies through the pointer and is the
-    // type boundary that validates the complete object. The C0 struct model
+    // type boundary that validates the complete object. The C struct model
     // uses `int32*` for a struct pointer and `uint8*` for an address-backed
     // struct value, so only those two data-pointer views cross this boundary.
     if function.return_aggregate_layout().is_some()
-        && let CValue::Pointer(pointer) = &value
-        && matches!(pointer.c_type(), CType::Int32Pointer | CType::UInt8Pointer)
-        && !pointer.pointer().block.is_function()
+        && let ProgramValue::Pointer(pointer) = &value
+        && matches!(
+            pointer.program_type(),
+            ProgramType::Int32Pointer | ProgramType::UInt8Pointer
+        )
+        && !pointer.address().base.is_function()
     {
-        return Some(CValue::typed_pointer(
-            pointer.pointer().clone(),
+        return Some(ProgramValue::typed_pointer(
+            pointer.address().clone(),
             function.return_type(),
         ));
     }
-    coerce_c_value_with_pointee_constant(
-        value,
-        function.return_type(),
-        function.return_pointee_is_constant(),
-        obligations,
-        assumptions,
-    )
-}
-
-pub(in crate::kernel) fn coerce_c_value_with_pointee_constant(
-    value: CValue,
-    c_type: CType,
-    pointee_constant: bool,
-    obligations: &mut Vec<ProofObligation>,
-    assumptions: &PureFactContext,
-) -> Option<CValue> {
-    // This is an implicit conversion boundary. Explicit C casts have their
-    // own rules; storage read-only status is independently checked on writes.
-    if matches!(&value, CValue::Pointer(pointer) if pointer.pointee_constant())
-        && c_type.is_pointer()
-        && !pointee_constant
-    {
-        return None;
-    }
-    Some(
-        coerce_c_value_to_type(value, c_type, obligations, assumptions)?
-            .with_pointer_pointee_constant(pointee_constant),
-    )
+    coerce_program_value_to_type(value, function.return_type(), obligations, assumptions)
 }
 
 #[cfg(test)]
-pub(super) fn symbolic_function_result(function: &CFunction, variable: Variable) -> CValue {
+pub(super) fn symbolic_function_result(
+    function: &ProgramFunction,
+    variable: Variable,
+) -> ProgramValue {
     symbolic_contract_result(function.contract_interface(), variable)
 }
 
 pub(super) fn symbolic_contract_result(
-    interface: &CFunctionContractInterface,
+    interface: &FunctionContractInterface,
     variable: Variable,
-) -> CValue {
+) -> ProgramValue {
+    symbolic_contract_result_with_freshness(
+        interface,
+        variable,
+        interface.fresh_result_allocation(),
+    )
+}
+
+/// The result of a call whose `allocates` holds exactly when `fresh`: a
+/// guarded `allocates`, `if sizeof(T) != 0 { allocates(result, sizeof(T));
+/// }`, makes a new block only where the call shows its guard.
+pub(super) fn symbolic_contract_result_with_freshness(
+    interface: &FunctionContractInterface,
+    variable: Variable,
+    fresh: bool,
+) -> ProgramValue {
     // An aggregate returned by value is not a pointer the callee handed over:
     // it is a fresh object the C abstract machine creates for the caller to
     // copy out of, and the program has no name and no prior pointer for it.
     // Giving it a `Temporary` identity rather than a symbolic one is what lets
-    // `PointerBlock::proven_distinct` separate it from every other block, so a
+    // `AddressBase::proven_distinct` separate it from every other block, so a
     // read of one of its fields is framed across an unrelated store by
     // structure alone. A symbolic block would be separated from nothing, and a
     // load through it would then need aliasing evidence that no honest contract
     // about a returned struct can state.
     if interface.return_aggregate_layout().is_some() {
-        return CValue::typed_pointer(
-            Pointer::verifier_temporary(variable),
+        return ProgramValue::typed_pointer(
+            Address::verifier_temporary(variable),
+            interface.return_type(),
+        );
+    }
+    // A contract that `allocates(result, n)` returns a block the call
+    // creates, so the result takes a heap identity, which
+    // `AddressBase::proven_distinct` separates from every other block, as
+    // it does `malloc`'s. Identities come from the kernel's one variable
+    // allocator, so no other block has this one.
+    if fresh && interface.return_type().is_pointer() {
+        let identity = if interface.fresh_result_allocation_possibly_empty() {
+            AddressBase::possibly_empty_heap_identity(variable.0)
+        } else {
+            variable.0
+        };
+        return ProgramValue::typed_pointer(
+            Address::new(AddressBase::Heap(identity), AddressOffset::constant(0)),
             interface.return_type(),
         )
-        .with_pointer_pointee_constant(interface.return_pointee_is_constant());
+        .with_pointer_declared_object_class(interface.return_pointee_class());
     }
     symbolic_call_result(interface.return_type(), variable)
-        .complete_word(Pointer::symbolic(variable))
-        .with_pointer_pointee_constant(interface.return_pointee_is_constant())
+        .complete_word(Address::symbolic(variable))
         .with_pointer_declared_object_class(interface.return_pointee_class())
 }
 
-pub(crate) fn symbolic_call_result(c_type: CType, variable: Variable) -> CValue {
-    match c_type {
-        CType::Parameter(name) => CValue::Parameter(Box::new(AlgebraicTerm {
+pub(crate) fn symbolic_call_result(program_type: ProgramType, variable: Variable) -> ProgramValue {
+    match program_type {
+        ProgramType::Parameter(name) => ProgramValue::Parameter(Box::new(AlgebraicTerm {
             algebraic_type: name.algebraic_type(),
             node: AlgebraicTermNode::Variable(variable),
         })),
-        CType::Void => CValue::Void,
-        CType::Bool => crate::kernel::bool_value(Bitvector32Term::Variable(variable)),
-        CType::VoidPointer | CType::VoidPointerPointer => {
-            CValue::typed_pointer(Pointer::symbolic(variable), c_type)
+        ProgramType::Void => ProgramValue::Void,
+        // A `bool` is a binder of the kernel sort `Bool` (Stage 5), carried
+        // as its cast (rule C1), so the binder is the parameter's own name.
+        ProgramType::Bool => ProgramValue::bool_variable(variable),
+        ProgramType::VoidPointer | ProgramType::VoidPointerPointer | ProgramType::Pointer => {
+            ProgramValue::typed_pointer(Address::symbolic(variable), program_type)
         }
-        CType::Int8 => CValue::Int8(Bitvector32Term::Variable(variable)),
-        CType::Int16 => CValue::Int16(Bitvector32Term::Variable(variable)),
-        CType::Int32 => CValue::Int32(Bitvector32Term::Variable(variable)),
-        CType::UInt8 => CValue::UInt8(Bitvector32Term::Variable(variable)),
-        CType::UInt16 => CValue::UInt16(Bitvector32Term::Variable(variable)),
-        CType::UInt32 => CValue::UInt32(Bitvector32Term::Variable(variable)),
-        CType::Int64 => CValue::Int64(Bitvector32Term::Variable(variable)),
-        CType::UInt64 => CValue::UInt64(Bitvector32Term::Variable(variable)),
-        CType::Int128 => CValue::Int128(Bitvector32Term::Variable(variable)),
-        CType::UInt128 => CValue::UInt128(Bitvector32Term::Variable(variable)),
-        CType::Float32 => CValue::Float32(Bitvector32Term::Variable(variable)),
-        CType::Float64 => CValue::Float64(Bitvector32Term::Variable(variable)),
-        CType::Int8Pointer | CType::Int8PointerPointer => {
-            CValue::typed_pointer(Pointer::symbolic(variable), c_type)
+        ProgramType::Int8 => MachineIntegerType::Int8.symbolic_value(variable),
+        ProgramType::Int16 => MachineIntegerType::Int16.symbolic_value(variable),
+        ProgramType::Int32 => MachineIntegerType::Int32.symbolic_value(variable),
+        ProgramType::UInt8 => MachineIntegerType::UInt8.symbolic_value(variable),
+        ProgramType::UInt16 => MachineIntegerType::UInt16.symbolic_value(variable),
+        ProgramType::UInt32 => MachineIntegerType::UInt32.symbolic_value(variable),
+        ProgramType::Int64 => MachineIntegerType::Int64.symbolic_value(variable),
+        ProgramType::UInt64 => MachineIntegerType::UInt64.symbolic_value(variable),
+        ProgramType::Int128 => MachineIntegerType::Int128.symbolic_value(variable),
+        ProgramType::UInt128 => MachineIntegerType::UInt128.symbolic_value(variable),
+        ProgramType::Float32 => crate::kernel::float32(OldMachineTerm::var(variable)),
+        ProgramType::Float64 => crate::kernel::float64(OldMachineTerm::var(variable)),
+        ProgramType::Int8Pointer | ProgramType::Int8PointerPointer => {
+            ProgramValue::typed_pointer(Address::symbolic(variable), program_type)
         }
-        CType::ParameterPointer(_)
-        | CType::Int16Pointer
-        | CType::UInt16Pointer
-        | CType::Int32Pointer
-        | CType::UInt8Pointer
-        | CType::UInt32Pointer
-        | CType::Int128Pointer
-        | CType::Int64Pointer
-        | CType::UInt128Pointer
-        | CType::UInt64Pointer
-        | CType::Int16PointerPointer
-        | CType::UInt16PointerPointer
-        | CType::Int32PointerPointer
-        | CType::UInt8PointerPointer
-        | CType::UInt32PointerPointer
-        | CType::Int128PointerPointer
-        | CType::Int64PointerPointer
-        | CType::UInt128PointerPointer
-        | CType::UInt64PointerPointer
-        | CType::Float32Pointer
-        | CType::Float64Pointer
-        | CType::Float32PointerPointer
-        | CType::Float64PointerPointer => {
-            CValue::typed_pointer(Pointer::symbolic(variable), c_type)
+        ProgramType::ParameterPointer(_)
+        | ProgramType::Int16Pointer
+        | ProgramType::UInt16Pointer
+        | ProgramType::Int32Pointer
+        | ProgramType::UInt8Pointer
+        | ProgramType::UInt32Pointer
+        | ProgramType::Int128Pointer
+        | ProgramType::Int64Pointer
+        | ProgramType::UInt128Pointer
+        | ProgramType::UInt64Pointer
+        | ProgramType::Int16PointerPointer
+        | ProgramType::UInt16PointerPointer
+        | ProgramType::Int32PointerPointer
+        | ProgramType::UInt8PointerPointer
+        | ProgramType::UInt32PointerPointer
+        | ProgramType::Int128PointerPointer
+        | ProgramType::Int64PointerPointer
+        | ProgramType::UInt128PointerPointer
+        | ProgramType::UInt64PointerPointer
+        | ProgramType::Float32Pointer
+        | ProgramType::Float64Pointer
+        | ProgramType::Float32PointerPointer
+        | ProgramType::Float64PointerPointer => {
+            ProgramValue::typed_pointer(Address::symbolic(variable), program_type)
         }
-        CType::FunctionPointer(_) => {
-            CValue::typed_pointer(Pointer::symbolic_function(variable), c_type)
+        ProgramType::FunctionPointer(_) => {
+            ProgramValue::typed_pointer(Address::symbolic_function(variable), program_type)
         }
-        CType::Int8Array(_) => {
+        // A slice named by one variable names its element count from it
+        // (`design/rust-slice-values.md`, step 2b-iii-a): the thin part is the
+        // variable's address, as for a thin pointer, and the count is the
+        // variable's count, so the one name gives both components.
+        ProgramType::SlicePointer(element) => ProgramValue::Pointer(
+            Pointer::new(Address::symbolic(variable), element.thin_pointer_type())
+                .with_element_count(OldMachineTerm::var(variable.element_count()))
+                .with_type(program_type),
+        ),
+        ProgramType::Int8Array(_) => {
             unreachable!("C functions cannot return array values")
         }
-        CType::Int32Array(_)
-        | CType::UInt8Array(_)
-        | CType::Int16Array(_)
-        | CType::UInt16Array(_)
-        | CType::UInt32Array(_)
-        | CType::Int128Array(_)
-        | CType::Int64Array(_)
-        | CType::UInt128Array(_)
-        | CType::UInt64Array(_)
-        | CType::Float32Array(_)
-        | CType::Float64Array(_) => {
+        ProgramType::Int32Array(_)
+        | ProgramType::UInt8Array(_)
+        | ProgramType::Int16Array(_)
+        | ProgramType::UInt16Array(_)
+        | ProgramType::UInt32Array(_)
+        | ProgramType::Int128Array(_)
+        | ProgramType::Int64Array(_)
+        | ProgramType::UInt128Array(_)
+        | ProgramType::UInt64Array(_)
+        | ProgramType::Float32Array(_)
+        | ProgramType::Float64Array(_) => {
             unreachable!("C functions cannot return array values")
         }
-        CType::PointerArray(_, _) => {
+        ProgramType::PointerArray(_, _) => {
             unreachable!("C functions cannot return array values")
         }
     }
 }
 
 pub(in crate::kernel) fn add_memory_store_obligation(
-    memory: &CMemory,
-    pointer: &Pointer,
-    value: &CValue,
+    state: &ExecutionState,
+    pointer: &Address,
+    value: &CertifiedStoreValue,
     mut obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Option<Vec<ProofObligation>> {
+    let memory = state.memory();
     if memory.can_store_concretely(pointer, value) {
         return Some(obligations);
     }
@@ -476,8 +740,9 @@ pub(in crate::kernel) fn add_memory_store_obligation(
     add_proof_obligation(
         &mut obligations,
         assumptions,
-        Proposition::CMemoryCanStore {
+        Proposition::MemoryCanStore {
             memory: memory.clone(),
+            point: state.memory_point(),
             pointer: pointer.clone(),
             byte_width: value.byte_width(),
         },
@@ -485,14 +750,44 @@ pub(in crate::kernel) fn add_memory_store_obligation(
     Some(obligations)
 }
 
-pub(in crate::kernel) fn evaluate_c_arguments_paths(
-    state: &CState,
-    arguments: &[CExpression],
+/// Native compatibility for builtin operations whose argument descriptors
+/// remain native. Runtime function calls use the retained carrier directly.
+pub(in crate::kernel) fn evaluate_program_arguments_paths(
+    state: &ExecutionState,
+    arguments: &[ProgramExpression],
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-    environment: Option<&CExecutionEnvironment>,
-) -> ExecutionResult<Vec<CArgumentsPath>> {
-    let mut paths = vec![CArgumentsPath {
+    environment: Option<&ExecutionEnvironment>,
+) -> ExecutionResult<Vec<ArgumentsPath>> {
+    Ok(evaluate_retained_program_arguments_paths(
+        state,
+        arguments,
+        assumptions,
+        budget,
+        environment,
+    )?
+    .into_iter()
+    .map(|path| ArgumentsPath {
+        values: path
+            .values
+            .into_iter()
+            .map(ExecutionValue::into_native)
+            .collect(),
+        outcome: path.outcome,
+        facts: path.facts,
+        obligations: path.obligations,
+    })
+    .collect())
+}
+
+pub(in crate::kernel) fn evaluate_retained_program_arguments_paths<'a>(
+    state: &ExecutionState,
+    arguments: impl IntoIterator<Item = &'a ProgramExpression>,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+    environment: Option<&ExecutionEnvironment>,
+) -> ExecutionResult<Vec<ArgumentsPath<ExecutionValue>>> {
+    let mut paths = vec![ArgumentsPath {
         values: Vec::new(),
         outcome: None,
         facts: Vec::new().into(),
@@ -509,9 +804,16 @@ pub(in crate::kernel) fn evaluate_c_arguments_paths(
 
             let argument_assumptions =
                 assumptions_with_path_context(assumptions, &path.facts, &path.obligations);
-            for argument_path in
-                evaluate_c_expression_paths(state, argument, &argument_assumptions, budget)?
-            {
+            let mut successors = crate::kernel::eval::evaluate_expression_value_paths(
+                state,
+                argument,
+                &argument_assumptions,
+                budget,
+            )?
+            .into_iter()
+            .peekable();
+            let mut accumulated = path.values;
+            while let Some(argument_path) = successors.next() {
                 let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations(
                     &path.facts,
                     &path.obligations,
@@ -522,29 +824,43 @@ pub(in crate::kernel) fn evaluate_c_arguments_paths(
                     continue;
                 };
 
+                // Only a fork needs a copy of the values already evaluated.
+                let mut values = if successors.peek().is_some() {
+                    accumulated.clone()
+                } else {
+                    std::mem::take(&mut accumulated)
+                };
                 match argument_path.outcome {
-                    CExpressionOutcome::Value(value) => {
-                        let value = type_function_address_value(argument, value, environment);
-                        let mut values = path.values.clone();
+                    ExpressionOutcome::Value(value) => {
+                        let value = if matches!(argument, ProgramExpression::FunctionAddress(_)) {
+                            let typed = type_function_address_value(
+                                argument,
+                                value.native().into_owned(),
+                                environment,
+                            );
+                            value.retain_checked_pointer(typed)
+                        } else {
+                            value
+                        };
                         values.push(value);
-                        next_paths.push(CArgumentsPath {
+                        next_paths.push(ArgumentsPath {
                             values,
                             outcome: None,
                             facts,
                             obligations,
                         });
                     }
-                    CExpressionOutcome::UndefinedBehavior(undefined_behavior) => {
-                        next_paths.push(CArgumentsPath {
-                            values: path.values.clone(),
-                            outcome: Some(CFunctionOutcome::UndefinedBehavior(undefined_behavior)),
+                    ExpressionOutcome::UndefinedBehavior(undefined_behavior) => {
+                        next_paths.push(ArgumentsPath {
+                            values,
+                            outcome: Some(FunctionOutcome::UndefinedBehavior(undefined_behavior)),
                             facts,
                             obligations,
                         })
                     }
-                    CExpressionOutcome::RuntimeError(error) => next_paths.push(CArgumentsPath {
-                        values: path.values.clone(),
-                        outcome: Some(CFunctionOutcome::RuntimeError(error)),
+                    ExpressionOutcome::RuntimeError(error) => next_paths.push(ArgumentsPath {
+                        values,
+                        outcome: Some(FunctionOutcome::RuntimeError(error)),
                         facts,
                         obligations,
                     }),
@@ -560,11 +876,11 @@ pub(in crate::kernel) fn evaluate_c_arguments_paths(
 }
 
 pub(super) fn type_function_address_value(
-    expression: &CExpression,
-    value: CValue,
-    environment: Option<&CExecutionEnvironment>,
-) -> CValue {
-    let CExpression::FunctionAddress(name) = expression else {
+    expression: &ProgramExpression,
+    value: ProgramValue,
+    environment: Option<&ExecutionEnvironment>,
+) -> ProgramValue {
+    let ProgramExpression::FunctionAddress(name) = expression else {
         return value;
     };
     let Some(environment) = environment else {
@@ -574,26 +890,30 @@ pub(super) fn type_function_address_value(
         return value;
     };
     match value {
-        CValue::Pointer(pointer)
-            if pointer.block.is_function()
-                && pointer.c_type() == CType::FunctionPointer(CallbackSignature::UNSPECIFIED) =>
+        ProgramValue::Pointer(pointer)
+            if pointer.base.is_function()
+                && pointer.program_type()
+                    == ProgramType::FunctionPointer(CallbackSignature::UNSPECIFIED) =>
         {
             // Return and parameter qualifications belong to the callback
             // signature, not to the function-pointer object's pointee view.
-            CValue::typed_pointer(pointer.into_pointer(), function.function_pointer_type())
+            ProgramValue::typed_pointer(pointer.into_pointer(), function.function_pointer_type())
         }
         value => value,
     }
 }
 
-pub(super) fn argument_binding_error(function: &CFunction, values: &[CValue]) -> String {
+pub(super) fn argument_binding_error(
+    function: &ProgramFunction,
+    values: &[ProgramValue],
+) -> String {
     contract_argument_binding_error(function.contract_interface(), function.name(), values)
 }
 
 pub(super) fn contract_argument_binding_error(
-    interface: &CFunctionContractInterface,
+    interface: &FunctionContractInterface,
     name: &str,
-    values: &[CValue],
+    values: &[ProgramValue],
 ) -> String {
     if interface
         .parameters()
@@ -601,16 +921,35 @@ pub(super) fn contract_argument_binding_error(
         .zip(values)
         .any(|(parameter, value)| {
             matches!(
-                (parameter.c_type(), value),
-                (CType::FunctionPointer(expected), CValue::Pointer(actual))
-                    if actual.block.is_function()
-                        && actual.c_type() != CType::FunctionPointer(expected)
+                (parameter.program_type(), value),
+                (ProgramType::FunctionPointer(expected), ProgramValue::Pointer(actual))
+                    if actual.base.is_function()
+                        && actual.program_type() != ProgramType::FunctionPointer(expected)
             )
         })
     {
         format!(
             "incompatible signature for function pointer argument to {}",
             name
+        )
+    } else if let Some(parameter) =
+        interface
+            .parameters()
+            .iter()
+            .zip(values)
+            .find_map(|(parameter, value)| {
+                let ProgramValue::Pointer(pointer) = value else {
+                    return None;
+                };
+                (parameter.aggregate_layout().is_some()
+                    && pointer.base.prepared_argument_binding().is_none()
+                    && pointer.base != AddressBase::ExternalArgument)
+                    .then_some(parameter)
+            })
+    {
+        format!(
+            "could not bind arguments for {name}: its by-value aggregate argument `{}` is not a parameter object prepared before the call (a frontend defect)",
+            parameter.name()
         )
     } else {
         format!("could not bind arguments for {name}")
@@ -622,21 +961,21 @@ pub(super) fn contract_argument_binding_error(
 /// metadata rather than by scanning all read-only memory, so a call summary
 /// cannot accidentally certify an unrelated block.
 pub(super) fn append_string_literal_loadable_facts(
-    function: &CFunction,
-    outcome: &CFunctionOutcome,
+    function: &ProgramFunction,
+    outcome: &FunctionOutcome,
     facts: &mut ExecutionFacts,
 ) {
     let state = match outcome {
-        CFunctionOutcome::Return { state, .. } | CFunctionOutcome::Throw { state, .. } => state,
+        FunctionOutcome::Return { state, .. } | FunctionOutcome::Throw { state, .. } => state,
         _ => return,
     };
     for literal in function.string_literals() {
-        let base =
-            CMemory::string_literal_pointer(function.name(), literal.name(), literal.bytes());
-        let proposition = Proposition::CMemoryLoadable {
-            memory: state.memory.clone(),
+        let base = SymbolicMemory::string_literal_pointer(literal.identity(), literal.bytes());
+        let proposition = Proposition::MemoryLoadable {
+            point: state.memory_point(),
+            memory: state.memory().clone(),
             base,
-            bytes: Bitvector32Term::Constant(literal.bytes().len() as u32),
+            bytes: (OldMachineTerm::constant(literal.bytes().len() as u32)).into(),
             wide: false,
         };
         if !facts.iter().any(|fact| fact.proposition() == &proposition) {
@@ -645,303 +984,137 @@ pub(super) fn append_string_literal_loadable_facts(
     }
 }
 
-/// Collect the expressions that read memory when a function body is executed.
-///
-/// A verified call normally applies the function's contract without executing
-/// its body. That is sound for external memory, whose initialization is part
-/// of the caller's loadability authority, but a caller's automatic object has
-/// a separate initialization history. Keeping the read expressions lets the
-/// call boundary recheck that history without rerunning the body or treating a
-/// resource transfer as an initialization event.
-pub(super) fn collect_c_memory_read_expressions(
-    statement: &CStatement,
-    reads: &mut Vec<CExpression>,
-) {
-    fn values(expression: &CExpression, reads: &mut Vec<CExpression>) {
-        match expression {
-            CExpression::Value(_) | CExpression::Variable(_) | CExpression::FunctionAddress(_) => {}
-            CExpression::Cast { expression, .. }
-            | CExpression::FloatNegate(expression)
-            | CExpression::FloatClassification { expression, .. }
-            | CExpression::EnumField {
-                value: expression, ..
-            }
-            | CExpression::EnumIs {
-                value: expression, ..
-            }
-            | CExpression::PointerOffsetBytes {
-                pointer: expression,
-                ..
-            }
-            | CExpression::Subobject {
-                pointer: expression,
-                ..
-            }
-            | CExpression::Not(expression)
-            | CExpression::BitwiseNot(expression) => values(expression, reads),
-            CExpression::EnumConstruct { fields, .. } => {
-                for field in fields {
-                    values(field, reads);
-                }
-            }
-            CExpression::Conditional {
-                condition,
-                then_branch,
-                else_branch,
-            } => {
-                values(condition, reads);
-                values(then_branch, reads);
-                values(else_branch, reads);
-            }
-            CExpression::AddressOf(target) | CExpression::CheckedObjectAddress(target) => {
-                lvalue_address(target, reads)
-            }
-            CExpression::Load(pointer) => {
-                reads.push(expression.clone());
-                values(pointer, reads);
-            }
-            CExpression::TypedLoad {
-                pointer,
-                value_type,
-                ..
-            } => {
-                if !matches!(
-                    value_type,
-                    CType::Int32Array(_)
-                        | CType::UInt8Array(_)
-                        | CType::Int8Array(_)
-                        | CType::Int16Array(_)
-                        | CType::UInt16Array(_)
-                        | CType::UInt32Array(_)
-                        | CType::Int128Array(_)
-                        | CType::Int64Array(_)
-                        | CType::UInt128Array(_)
-                        | CType::UInt64Array(_)
-                        | CType::Float32Array(_)
-                        | CType::Float64Array(_)
-                ) {
-                    reads.push(expression.clone());
-                }
-                values(pointer, reads);
-            }
-            CExpression::Index(base, index) => {
-                reads.push(expression.clone());
-                values(base, reads);
-                values(index, reads);
-            }
-            crate::kernel::binary_c_operation!(left, right) => {
-                values(left, reads);
-                values(right, reads);
-            }
-        }
-    }
-
-    fn lvalue_address(expression: &CExpression, reads: &mut Vec<CExpression>) {
-        match expression {
-            CExpression::Variable(_) => {}
-            CExpression::Load(pointer) | CExpression::TypedLoad { pointer, .. } => {
-                values(pointer, reads)
-            }
-            CExpression::Index(base, index) => {
-                values(base, reads);
-                values(index, reads);
-            }
-            _ => values(expression, reads),
-        }
-    }
-
-    match statement {
-        CStatement::Skip
-        | CStatement::EndScalarReference(_)
-        | CStatement::ScalarReferenceScope(_)
-        | CStatement::EndAutomaticLifetimes { .. }
-        | CStatement::Break
-        | CStatement::Continue
-        | CStatement::Goto { .. }
-        | CStatement::Declare {
-            initializer: None, ..
-        }
-        | CStatement::DeclareAggregate { .. } => {}
-        CStatement::ForStep { step, .. } => collect_c_memory_read_expressions(step, reads),
-        CStatement::CopyAggregate { target, source, .. }
-        | CStatement::InitializeScalarArray { target, source, .. } => {
-            lvalue_address(target, reads);
-            values(source, reads);
-        }
-        CStatement::Declare {
-            initializer: Some(expression),
-            ..
-        }
-        | CStatement::Assign { expression, .. } => values(expression, reads),
-        CStatement::CallAssign { arguments, .. } | CStatement::Call { arguments, .. } => {
-            for argument in arguments {
-                values(argument, reads);
-            }
-        }
-        CStatement::HeapAllocate { bytes, .. } => values(bytes, reads),
-        CStatement::HeapFree { pointer } => values(pointer, reads),
-        CStatement::Assert { condition, .. } => values(condition, reads),
-        CStatement::Seq(statements) => {
-            for statement in statements.iter() {
-                collect_c_memory_read_expressions(statement, reads);
-            }
-        }
-        CStatement::TryCatchInt32 {
-            try_body, handler, ..
-        } => {
-            collect_c_memory_read_expressions(try_body, reads);
-            collect_c_memory_read_expressions(handler, reads);
-        }
-        CStatement::Return(expression) | CStatement::Throw(expression) => values(expression, reads),
-        CStatement::Store { pointer, value } | CStatement::TypedStore { pointer, value, .. } => {
-            lvalue_address(pointer, reads);
-            values(value, reads);
-        }
-        CStatement::Update {
-            target, operand, ..
-        } => {
-            values(target, reads);
-            values(operand, reads);
-        }
-        CStatement::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            values(condition, reads);
-            collect_c_memory_read_expressions(then_branch, reads);
-            collect_c_memory_read_expressions(else_branch, reads);
-        }
-        CStatement::While {
-            condition, body, ..
-        } => {
-            values(condition, reads);
-            collect_c_memory_read_expressions(body, reads);
-        }
-        CStatement::Switch { expression, cases } => {
-            values(expression, reads);
-            for case in cases {
-                collect_c_memory_read_expressions(&case.body, reads);
-            }
-        }
-    }
-}
-
-pub(super) fn c_expression_mentions_pointer_parameter(
-    expression: &CExpression,
-    pointer_parameters: &BTreeSet<String>,
+/// The only aggregate arguments whose constructor has already initialized
+/// the parameter object itself are frontend-created prepared destinations.
+/// Verify the address is the caller's live destination, so an ordinary
+/// by-value copy inside the callee cannot reuse its parameter.
+pub(super) fn is_prepared_aggregate_argument(
+    caller: &ExecutionState,
+    address: &Address,
+    layout: &AggregateLayout,
 ) -> bool {
-    match expression {
-        CExpression::Value(_) | CExpression::FunctionAddress(_) => false,
-        CExpression::Variable(name) => pointer_parameters.contains(name),
-        CExpression::Cast { expression, .. }
-        | CExpression::FloatNegate(expression)
-        | CExpression::FloatClassification { expression, .. }
-        | CExpression::EnumField {
-            value: expression, ..
-        }
-        | CExpression::EnumIs {
-            value: expression, ..
-        }
-        | CExpression::AddressOf(expression)
-        | CExpression::CheckedObjectAddress(expression)
-        | CExpression::PointerOffsetBytes {
-            pointer: expression,
-            ..
-        }
-        | CExpression::Subobject {
-            pointer: expression,
-            ..
-        }
-        | CExpression::Not(expression)
-        | CExpression::BitwiseNot(expression)
-        | CExpression::Load(expression) => {
-            c_expression_mentions_pointer_parameter(expression, pointer_parameters)
-        }
-        CExpression::TypedLoad { pointer, .. } => {
-            c_expression_mentions_pointer_parameter(pointer, pointer_parameters)
-        }
-        CExpression::EnumConstruct { fields, .. } => fields
-            .iter()
-            .any(|field| c_expression_mentions_pointer_parameter(field, pointer_parameters)),
-        CExpression::Conditional {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            c_expression_mentions_pointer_parameter(condition, pointer_parameters)
-                || c_expression_mentions_pointer_parameter(then_branch, pointer_parameters)
-                || c_expression_mentions_pointer_parameter(else_branch, pointer_parameters)
-        }
-        crate::kernel::binary_c_expression!(left, right) => {
-            c_expression_mentions_pointer_parameter(left, pointer_parameters)
-                || c_expression_mentions_pointer_parameter(right, pointer_parameters)
-        }
-    }
+    let Some(binding) = address.base.prepared_argument_binding() else {
+        return false;
+    };
+    let name = BindingName::from(binding.clone());
+    crate::instrumentation::record_deterministic_work(1);
+    caller.locals.slot(&name) == Some(address)
+        && caller.locals.aggregate_layout(&name) == Some(layout)
+        && caller.memory().has_block(&address.base)
 }
 
-pub(super) fn verified_call_uninitialized_read(
-    entry_state: &CState,
-    function: &CFunction,
-    assumptions: &PureFactContext,
-    selected_load_values: &BTreeMap<(Pointer, CType), CValue>,
-    budget: &mut ExecutionBudget,
-) -> ExecutionResult<Option<CUndefinedBehavior>> {
-    // Aggregate copies have their own field-by-field initialization checks at
-    // execution time. Their lowered lvalues also include typed array views
-    // that are not scalar reads of a transferred pointer parameter.
-    if function
-        .parameters()
-        .iter()
-        .any(|parameter| parameter.aggregate_layout().is_some())
-    {
-        return Ok(None);
-    }
-    let mut reads = Vec::new();
-    collect_c_memory_read_expressions(function.body(), &mut reads);
-    let pointer_parameters = function
-        .parameters()
-        .iter()
-        .filter(|parameter| parameter.c_type().is_pointer())
-        .map(|parameter| parameter.name().to_string())
-        .collect::<BTreeSet<_>>();
-    for read in reads
-        .into_iter()
-        .filter(|read| c_expression_mentions_pointer_parameter(read, &pointer_parameters))
-    {
-        for path in evaluate_c_expression_paths(entry_state, &read, assumptions, budget)? {
-            if let CExpressionOutcome::UndefinedBehavior(undefined_behavior) = path.outcome
-                && undefined_behavior == CUndefinedBehavior::UninitializedRead
-            {
-                if let CExpression::TypedLoad {
-                    pointer,
-                    value_type,
-                    volatile: false,
-                    ..
-                } = &read
-                    && let Ok(CValue::Pointer(address)) = evaluate_loop_effect_segment_value(
-                        entry_state,
-                        pointer,
-                        assumptions,
-                        "selected call field address",
-                        budget,
-                    )?
-                    && selected_load_values.contains_key(&(address.pointer().clone(), *value_type))
-                {
-                    continue;
-                }
-                return Ok(Some(undefined_behavior));
-            }
-        }
-    }
-    Ok(None)
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AggregateArgumentBinding {
+    Call,
+    ProofEntry,
+    IntroduceProofInputs,
 }
 
-pub(in crate::kernel) fn bind_c_function_arguments(
-    caller_state: &CState,
-    function: &CFunction,
-    values: &[CValue],
-) -> Option<CState> {
+/// A top-level execution's arguments as an external caller passes them:
+/// each by-value aggregate argument that is not already a prepared object
+/// is copied into one in `state`, before the call, as a frontend prepares a
+/// program call's. The call then receives the objects and is one transition.
+pub(in crate::kernel) fn prepare_external_aggregate_arguments(
+    state: &ExecutionState,
+    function: &ProgramFunction,
+    mut arguments: Vec<ProgramExpression>,
+) -> (ExecutionState, Vec<ProgramExpression>) {
+    let mut state = state.clone();
+    for (index, parameter) in function.parameters().iter().enumerate() {
+        let Some(layout) = parameter.aggregate_layout() else {
+            continue;
+        };
+        let Some(pointer) = arguments
+            .get(index)
+            .and_then(ProgramExpression::pointer_literal)
+        else {
+            continue;
+        };
+        if pointer.is_null()
+            || pointer.base == AddressBase::ExternalArgument
+            || is_prepared_aggregate_argument(&state, pointer.address(), layout)
+        {
+            continue;
+        }
+        let Ok(ordinal) = u32::try_from(index) else {
+            continue;
+        };
+        let name = BindingName::from(LocalBindingId::prepared_argument(
+            crate::kernel::LocalFunctionId::new(None, "external caller".into()),
+            ordinal,
+        ));
+        let slot = SymbolicMemory::frame_local_pointer(state.next_local_frame(), name.clone());
+        register_block_alignment(&slot.base, layout.alignment_bytes());
+        let memory = copy_aggregate_fields(
+            state.memory().clone(),
+            &state.program_point(),
+            pointer.address(),
+            &slot,
+            layout,
+        )
+        .with_block(slot.base.clone(), layout.size());
+        state.set_memory(memory);
+        state
+            .locals
+            .set_aggregate_object_at(name, layout.clone(), slot.clone());
+        arguments[index] =
+            ProgramExpression::value(ProgramValue::typed_pointer(slot, ProgramType::UInt8Pointer));
+    }
+    (state, arguments)
+}
+
+pub(in crate::kernel) fn bind_program_function_arguments(
+    caller_state: &ExecutionState,
+    function: &ProgramFunction,
+    values: &[impl ContractArgumentValue],
+) -> Option<ExecutionState> {
+    bind_program_function_arguments_with(caller_state, function, values, false).ok()
+}
+
+pub(super) fn bind_program_function_arguments_retained(
+    caller_state: &ExecutionState,
+    function: &ProgramFunction,
+    values: &[ProgramValue],
+    roots: &[ExecutionValue],
+    obligations: &mut Vec<ProofObligation>,
+) -> Option<ExecutionState> {
+    bind_program_function_arguments_impl(
+        caller_state,
+        function,
+        values,
+        AggregateArgumentBinding::Call,
+        Some(roots),
+        Some(obligations),
+    )
+    .ok()
+}
+
+/// [`bind_program_function_arguments`], except that with `input_aggregates` each
+/// by-value aggregate parameter's object is declared and not copied into:
+/// it is the function's input itself, whose cells the producer of a proof's
+/// entry names as their own entry values.
+pub(in crate::kernel) fn bind_program_function_arguments_with(
+    caller_state: &ExecutionState,
+    function: &ProgramFunction,
+    values: &[impl ContractArgumentValue],
+    input_aggregates: bool,
+) -> Result<ExecutionState, EntryBindingRefusal> {
+    let binding = if input_aggregates {
+        AggregateArgumentBinding::IntroduceProofInputs
+    } else {
+        AggregateArgumentBinding::ProofEntry
+    };
+    bind_program_function_arguments_impl(caller_state, function, values, binding, None, None)
+}
+
+fn bind_program_function_arguments_impl(
+    caller_state: &ExecutionState,
+    function: &ProgramFunction,
+    values: &[impl ContractArgumentValue],
+    aggregate_binding: AggregateArgumentBinding,
+    roots: Option<&[ExecutionValue]>,
+    obligations: Option<&mut Vec<ProofObligation>>,
+) -> Result<ExecutionState, EntryBindingRefusal> {
     // Preserve the value-only representation for parameters whose addresses
     // never escape. Besides avoiding unnecessary memory cells, this
     // keeps ordinary call summaries unchanged. A frame is needed only when
@@ -957,29 +1130,30 @@ pub(in crate::kernel) fn bind_c_function_arguments(
         // its own object is the access, so it needs an address-backed slot for
         // the volatile event to name.
         .filter(|parameter| {
-            (address_taken.contains(parameter.name()) || parameter.is_volatile())
-                && (parameter.is_volatile() && parameter.c_type().is_pointer()
+            (address_taken.contains(parameter.binding_name()) || parameter.is_volatile())
+                && (parameter.is_volatile() && parameter.program_type().is_pointer()
                     || matches!(
-                        parameter.c_type(),
-                        CType::Int8
-                            | CType::Int16
-                            | CType::Int32
-                            | CType::UInt8
-                            | CType::UInt16
-                            | CType::UInt32
-                            | CType::Float32
-                            | CType::Float64
+                        parameter.program_type(),
+                        ProgramType::Int8
+                            | ProgramType::Int16
+                            | ProgramType::Int32
+                            | ProgramType::UInt8
+                            | ProgramType::UInt16
+                            | ProgramType::UInt32
+                            | ProgramType::Float32
+                            | ProgramType::Float64
                     ))
         })
-        .map(|parameter| parameter.name())
+        .map(|parameter| parameter.binding_name())
         .collect::<BTreeSet<_>>();
     let frame = caller_state.next_local_frame();
     let has_aggregate_parameters = function
         .parameters()
         .iter()
         .any(|parameter| parameter.aggregate_layout().is_some());
-    let mut callee_state = CState::new()
-        .with_memory(caller_state.memory.clone())
+    // The frame is the caller's state at the call, seen through the callee's
+    // parameter names: it stands at the caller's point.
+    let mut callee_state = ExecutionState::at_state(caller_state)
         .with_resource_context(caller_state.resources.clone())
         .with_next_local_frame(
             if address_taken_parameters.is_empty() && !has_aggregate_parameters {
@@ -1003,10 +1177,13 @@ pub(in crate::kernel) fn bind_c_function_arguments(
     callee_state.opaque_mutex_acquisitions = caller_state.opaque_mutex_acquisitions.clone();
     callee_state.named_mutex_authorities = caller_state.named_mutex_authorities.clone();
     // The caller's outstanding workers stay outstanding across the call. A
-    // callee cannot join them (each completion right names the caller's loan
+    // callee cannot join them (each completion right names the caller's borrow
     // participant), and returning its ledger must not erase their rights or
     // the population changes they defer to join.
     callee_state.thread_ledger = caller_state.thread_ledger.clone();
+    // The frame goes on from the caller's path, with the mints it made and
+    // the origins of the model fields they drew.
+    callee_state.mint_log = caller_state.mint_log.clone();
     callee_state.preserves_mutex_protocols = caller_state.preserves_mutex_protocols
         || preserves_mutex_protocols(function.contract_interface());
     callee_state.population_access = caller_state.population_access.clone();
@@ -1017,43 +1194,100 @@ pub(in crate::kernel) fn bind_c_function_arguments(
         .as_ref()
         .map(|events| events.enter_call());
     // A function entry is a lexical/frame rebind, not an authority reset.
-    // Preserve an already-active candidate loan through calls whose resource
+    // Preserve an already-active candidate borrow through calls whose resource
     // interface is empty; the resource-transfer planner may replace these
     // fields with a checked callee participant when it lends new views.
-    callee_state.loan_ledger = caller_state.loan_ledger.clone();
-    callee_state.loan_participant = caller_state.loan_participant;
-    callee_state.loan_view_bindings = caller_state.loan_view_bindings.clone();
-    callee_state = initialize_c_function_globals(&callee_state, function);
-    for (parameter, value) in function.parameters().iter().zip(values) {
+    callee_state.borrow_ledger = caller_state.borrow_ledger.clone();
+    callee_state.borrow_participant = caller_state.borrow_participant;
+    callee_state.borrow_bindings = caller_state.borrow_bindings.clone();
+    callee_state = initialize_program_function_globals(&callee_state, function);
+    // The incoming aggregate fields stand for values the caller already
+    // supplied. Keep their reads at a recorded point before the synthetic
+    // input objects exist, so pointer provenance retains that ordering.
+    if aggregate_binding == AggregateArgumentBinding::IntroduceProofInputs
+        && callee_state.program_point().id().is_none()
+    {
+        let start = ProgramPoint::starting_at(callee_state.memory());
+        *callee_state.path_link_mut() = start.path_link().clone();
+    }
+    for (index, (parameter, value)) in function.parameters().iter().zip(values).enumerate() {
         if let Some(layout) = parameter.aggregate_layout() {
-            let CValue::Pointer(pointer) = value else {
-                return None;
-            };
+            let pointer = value.pointer().ok_or(EntryBindingRefusal::Unbound)?;
             if pointer.is_null() {
-                return None;
+                return Err(EntryBindingRefusal::Unbound);
             }
-            let source = pointer.pointer().clone();
-            let slot = CMemory::frame_local_pointer(frame, parameter.name());
-            register_block_alignment(&slot.block, layout.alignment_bytes());
-            register_aggregate_argument_source(&slot.block, &source);
-            // Preserve the caller's memory snapshot for symbolic source
+            let source = pointer.address().clone();
+            if aggregate_binding == AggregateArgumentBinding::ProofEntry
+                && let Some(
+                    input @ LocalBinding::AggregateObject {
+                        layout: input_layout,
+                        slot,
+                        proof_input_for: Some(owner),
+                        ..
+                    },
+                ) = caller_state.locals.binding(parameter.binding_name())
+                && owner.as_ref() == function.name()
+                && slot == &source
+                && input_layout == layout
+                && caller_state.memory().has_block(&slot.base)
+            {
+                // Requirement lowering has already named this object's identity.
+                // Carry the existing binding so entry and exit use that identity.
+                callee_state
+                    .locals
+                    .insert_binding(parameter.binding_name().clone(), input.clone());
+                let owner = private_aggregate_storage_owner(source, layout);
+                if callee_state.resources.exact_count(&owner) == 0 {
+                    callee_state.resources =
+                        callee_state.resources.clone().unchecked_with_fact(owner);
+                }
+                continue;
+            }
+            if is_prepared_aggregate_argument(caller_state, &source, layout) {
+                callee_state.locals.set_aggregate_object_at(
+                    parameter.binding_name().clone(),
+                    layout.clone(),
+                    source,
+                );
+                continue;
+            }
+            // A call receives a by-value aggregate as the object its frontend
+            // prepared before the call, so the call is one transition. Only a
+            // proof's entry builds its own input objects here.
+            if aggregate_binding == AggregateArgumentBinding::Call {
+                return Err(EntryBindingRefusal::Unbound);
+            }
+            let slot = SymbolicMemory::frame_local_pointer(frame, parameter.binding_name());
+            register_block_alignment(&slot.base, layout.alignment_bytes());
+            // A proof's input object holds its own entry values: each field
+            // is the read of that field before the object is declared, so
+            // the value has the parameter's own spelling and no other
+            // object stands behind it.
+            let source = if aggregate_binding == AggregateArgumentBinding::IntroduceProofInputs {
+                slot.clone()
+            } else {
+                register_aggregate_argument_source(&slot.base, &source);
+                source
+            };
+            // Preserve the caller's memory state for symbolic source
             // loads. Declaring the destination first would make an unknown
             // external field load depend on the callee's fresh block and
             // prevent entry facts from relating it to the caller's value.
             callee_state.set_memory(copy_aggregate_fields(
-                callee_state.memory.clone(),
+                callee_state.memory().clone(),
+                &callee_state.program_point(),
                 &source,
                 &slot,
                 layout,
             ));
             callee_state.set_memory(
                 callee_state
-                    .memory
+                    .memory()
                     .clone()
-                    .with_block(slot.block.clone(), layout.size_bytes()),
+                    .with_block(slot.base.clone(), layout.size()),
             );
             callee_state.locals.set_aggregate_object_at(
-                parameter.name().to_string(),
+                parameter.binding_name().clone(),
                 layout.clone(),
                 slot.clone(),
             );
@@ -1066,41 +1300,55 @@ pub(in crate::kernel) fn bind_c_function_arguments(
                 .unchecked_with_fact(private_aggregate_storage_owner(slot, layout));
             continue;
         }
-        let value = coerce_c_function_argument_without_obligations(value, parameter)?
-            .with_pointer_pointee_volatile(parameter.pointee_is_volatile())
-            .with_pointer_pointee_constant(parameter.pointee_is_constant())
-            .with_pointer_declared_object_class(parameter.pointee_class());
-        if address_taken_parameters.contains(parameter.name()) {
-            let slot = CMemory::frame_local_pointer(frame, parameter.name());
-            register_block_alignment(&slot.block, parameter.c_type().abi_alignment());
+        let value = match roots.and_then(|roots| roots.get(index)) {
+            Some(source) => {
+                let converted = coerce_program_function_argument_without_obligations(
+                    value.written(),
+                    parameter,
+                )
+                .ok_or(EntryBindingRefusal::Unbound)?
+                .with_pointer_declared_object_class(parameter.pointee_class());
+                source.retain_coerced_argument(converted)
+            }
+            None => value
+                .coerced(parameter)
+                .ok_or(EntryBindingRefusal::Unbound)?,
+        };
+        if address_taken_parameters.contains(parameter.binding_name()) {
+            let slot = SymbolicMemory::frame_local_pointer(frame, parameter.binding_name());
+            register_block_alignment(&slot.base, parameter.program_type().abi_alignment());
             callee_state.set_memory(
                 callee_state
-                    .memory
+                    .memory()
                     .clone()
-                    .with_block(slot.block.clone(), value.byte_width())
-                    .store(slot.clone(), value.clone()),
+                    .with_block(slot.base.clone(), value.byte_width())
+                    .store_retained(slot.clone(), value.clone()),
             );
-            callee_state.locals.set_typed_qualified_with_all_qualifiers(
-                parameter.name().to_string(),
-                value,
-                parameter.c_type(),
-                slot,
-                parameter.is_volatile(),
-                parameter.pointee_is_volatile(),
-                parameter.is_constant(),
-                parameter.pointee_is_constant(),
-            );
+            callee_state
+                .locals
+                .set_retained_typed_qualified_with_all_qualifiers(
+                    parameter.binding_name().clone(),
+                    value,
+                    parameter.program_type(),
+                    slot,
+                    parameter.is_volatile(),
+                    parameter.pointee_is_volatile(),
+                    parameter.is_constant(),
+                    parameter.pointee_is_constant(),
+                );
         } else {
-            callee_state.locals.set_typed_qualified_with_all_qualifiers(
-                parameter.name().to_string(),
-                value,
-                parameter.c_type(),
-                CMemory::value_parameter_pointer(parameter.name()),
-                parameter.is_volatile(),
-                parameter.pointee_is_volatile(),
-                parameter.is_constant(),
-                parameter.pointee_is_constant(),
-            );
+            callee_state
+                .locals
+                .set_retained_typed_qualified_with_all_qualifiers(
+                    parameter.binding_name().clone(),
+                    value,
+                    parameter.program_type(),
+                    SymbolicMemory::value_parameter_pointer(parameter.binding_name()),
+                    parameter.is_volatile(),
+                    parameter.pointee_is_volatile(),
+                    parameter.is_constant(),
+                    parameter.pointee_is_constant(),
+                );
         }
     }
     // A contract's value parameters, such as `let n: uint64;`, follow the
@@ -1119,8 +1367,9 @@ pub(in crate::kernel) fn bind_c_function_arguments(
         caller_state,
         function.contract_interface(),
         &mut callee_state,
+        obligations,
     )?;
-    Some(callee_state)
+    Ok(callee_state)
 }
 
 /// Binds only the locals needed to instantiate a body-independent contract
@@ -1129,13 +1378,16 @@ pub(in crate::kernel) fn bind_c_function_arguments(
 /// concrete declaration identity so global and static names in the interface
 /// resolve to the program's stable storage; that identity is not body-proof
 /// evidence. Named callbacks supply no concrete storage.
-pub(super) fn bind_c_contract_arguments(
-    caller_state: &CState,
-    interface: &CFunctionContractInterface,
-    values: &[CValue],
-    storage: Option<&CFunction>,
-) -> Option<CState> {
-    if values.len() != interface.parameters().len() {
+pub(super) fn bind_contract_arguments(
+    caller_state: &ExecutionState,
+    interface: &FunctionContractInterface,
+    values: &VerifiedCallArguments,
+    storage: Option<&ProgramFunction>,
+    roots: &[ExecutionValue],
+    obligations: &mut Vec<ProofObligation>,
+) -> Option<ExecutionState> {
+    let native = values.native_values();
+    if native.map_or(roots.len(), <[_]>::len) != interface.parameters().len() {
         return None;
     }
     let frame = caller_state.next_local_frame();
@@ -1143,8 +1395,9 @@ pub(super) fn bind_c_contract_arguments(
         .parameters()
         .iter()
         .any(|parameter| parameter.aggregate_layout().is_some());
-    let mut callee_state = CState::new()
-        .with_memory(caller_state.memory.clone())
+    // The frame is the caller's state at the call, seen through the callee's
+    // parameter names: it stands at the caller's point.
+    let mut callee_state = ExecutionState::at_state(caller_state)
         .with_resource_context(caller_state.resources.clone())
         .with_next_local_frame(if has_aggregate_parameters {
             frame.saturating_add(1)
@@ -1160,10 +1413,13 @@ pub(super) fn bind_c_contract_arguments(
     callee_state.opaque_mutex_acquisitions = caller_state.opaque_mutex_acquisitions.clone();
     callee_state.named_mutex_authorities = caller_state.named_mutex_authorities.clone();
     // The caller's outstanding workers stay outstanding across the call. A
-    // callee cannot join them (each completion right names the caller's loan
+    // callee cannot join them (each completion right names the caller's borrow
     // participant), and returning its ledger must not erase their rights or
     // the population changes they defer to join.
     callee_state.thread_ledger = caller_state.thread_ledger.clone();
+    // The frame goes on from the caller's path, with the mints it made and
+    // the origins of the model fields they drew.
+    callee_state.mint_log = caller_state.mint_log.clone();
     callee_state.preserves_mutex_protocols =
         caller_state.preserves_mutex_protocols || preserves_mutex_protocols(interface);
     callee_state.population_access = caller_state.population_access.clone();
@@ -1173,90 +1429,133 @@ pub(super) fn bind_c_contract_arguments(
         .creation
         .as_ref()
         .map(|events| events.enter_call());
-    callee_state.loan_ledger = caller_state.loan_ledger.clone();
-    callee_state.loan_participant = caller_state.loan_participant;
-    callee_state.loan_view_bindings = caller_state.loan_view_bindings.clone();
+    callee_state.borrow_ledger = caller_state.borrow_ledger.clone();
+    callee_state.borrow_participant = caller_state.borrow_participant;
+    callee_state.borrow_bindings = caller_state.borrow_bindings.clone();
     if let Some(function) = storage {
-        callee_state = initialize_c_function_globals(&callee_state, function);
+        callee_state = initialize_callee_globals(&callee_state, function);
     }
-    for (parameter, value) in interface.parameters().iter().zip(values) {
+    for (index, parameter) in interface.parameters().iter().enumerate() {
+        let value = native.map(|values| &values[index]);
         if let Some(layout) = parameter.aggregate_layout() {
-            let CValue::Pointer(pointer) = value else {
+            let Some(ProgramValue::Pointer(pointer)) = value else {
                 return None;
             };
             if pointer.is_null() {
                 return None;
             }
-            let source = pointer.pointer().clone();
-            let slot = CMemory::frame_local_pointer(frame, parameter.name());
-            register_block_alignment(&slot.block, layout.alignment_bytes());
-            callee_state.set_memory(copy_aggregate_fields(
-                callee_state.memory.clone(),
+            let source = pointer.address().clone();
+            if is_prepared_aggregate_argument(caller_state, &source, layout) {
+                callee_state.locals.set_aggregate_object_at(
+                    parameter.binding_name().clone(),
+                    layout.clone(),
+                    source,
+                );
+                continue;
+            }
+            // A program call receives a by-value aggregate as the object its
+            // frontend prepared before the call, so the call is one
+            // transition. Only an external argument, which no program region
+            // passes, is copied here.
+            if source.base != AddressBase::ExternalArgument {
+                return None;
+            }
+            let slot = SymbolicMemory::frame_local_pointer(frame, parameter.binding_name());
+            register_block_alignment(&slot.base, layout.alignment_bytes());
+            // Argument preparation checked the read in the caller. The fresh
+            // callee slot and any earlier parameter copies leave caller storage
+            // intact, so use that point for the uncached source fields.
+            let caller_point = caller_state.program_point();
+            callee_state.set_memory(copy_aggregate_fields_from(
+                callee_state.memory().clone(),
+                &callee_state.program_point(),
                 &source,
                 &slot,
                 layout,
+                Some(&caller_point),
             ));
             callee_state.set_memory(
                 callee_state
-                    .memory
+                    .memory()
                     .clone()
-                    .with_block(slot.block.clone(), layout.size_bytes()),
+                    .with_block(slot.base.clone(), layout.size()),
             );
             callee_state.locals.set_aggregate_object_at(
-                parameter.name().to_string(),
+                parameter.binding_name().clone(),
                 layout.clone(),
                 slot,
             );
             continue;
         }
-        let value = coerce_c_function_argument_without_obligations(value, parameter)?
-            .with_pointer_pointee_volatile(parameter.pointee_is_volatile())
-            .with_pointer_pointee_constant(parameter.pointee_is_constant())
-            .with_pointer_declared_object_class(parameter.pointee_class());
-        callee_state.locals.set_typed_qualified_with_all_qualifiers(
-            parameter.name().to_string(),
-            value,
-            parameter.c_type(),
-            CMemory::value_parameter_pointer(parameter.name()),
-            parameter.is_volatile(),
-            parameter.pointee_is_volatile(),
-            parameter.is_constant(),
-            parameter.pointee_is_constant(),
-        );
+        let root = roots.get(index);
+        let value = if let Some(value) = value {
+            let value = coerce_program_function_argument_without_obligations(value, parameter)?
+                .with_pointer_declared_object_class(parameter.pointee_class());
+            match root {
+                Some(source)
+                    if parameter.program_type() == ProgramType::UInt32
+                        && source.program_type() == ProgramType::UInt32
+                        && source.shared().is_some() =>
+                {
+                    source.clone()
+                }
+                Some(source) => source.retain_coerced_argument(value),
+                None => ExecutionValue::from(value),
+            }
+        } else {
+            root?.clone()
+        };
+        callee_state
+            .locals
+            .set_retained_typed_qualified_with_all_qualifiers(
+                parameter.binding_name().clone(),
+                value,
+                parameter.program_type(),
+                SymbolicMemory::value_parameter_pointer(parameter.binding_name()),
+                parameter.is_volatile(),
+                parameter.pointee_is_volatile(),
+                parameter.is_constant(),
+                parameter.pointee_is_constant(),
+            );
     }
-    construction_return::bind(caller_state, interface, &mut callee_state)?;
+    construction_return::bind(
+        caller_state,
+        interface,
+        &mut callee_state,
+        Some(obligations),
+    )
+    .ok()?;
     Some(callee_state)
 }
 
-pub(super) fn coerce_c_function_argument_without_obligations(
-    value: &CValue,
-    parameter: &CParameter,
-) -> Option<CValue> {
-    coerce_c_contract_argument_without_obligations(value, parameter)
+pub(super) fn coerce_program_function_argument_without_obligations(
+    value: &ProgramValue,
+    parameter: &ProgramParameter,
+) -> Option<ProgramValue> {
+    coerce_contract_argument_without_obligations(value, parameter)
 }
 
-pub(super) fn coerce_c_contract_argument_without_obligations(
-    value: &CValue,
-    parameter: &CParameter,
-) -> Option<CValue> {
+pub(super) fn coerce_contract_argument_without_obligations(
+    value: &ProgramValue,
+    parameter: &ProgramParameter,
+) -> Option<ProgramValue> {
     let mut obligations = Vec::new();
-    let value = coerce_c_value_with_pointee_constant(
+    let value = coerce_program_value_to_type(
         value.clone(),
-        parameter.c_type(),
-        parameter.pointee_is_constant(),
+        parameter.program_type(),
         &mut obligations,
         &PureFactContext::new(),
     )?;
     obligations.is_empty().then_some(value)
 }
 
-pub(super) fn coerce_c_function_arguments(
-    function: &CFunction,
-    values: &[CValue],
+pub(super) fn coerce_program_function_arguments(
+    function: &ProgramFunction,
+    values: &[ProgramValue],
     existing_obligations: &[ProofObligation],
     assumptions: &PureFactContext,
-) -> Option<(Vec<CValue>, Vec<ProofObligation>)> {
-    coerce_c_contract_arguments(
+) -> Option<(Vec<ProgramValue>, Vec<ProofObligation>)> {
+    coerce_contract_arguments(
         function.contract_interface(),
         values,
         existing_obligations,
@@ -1264,12 +1563,12 @@ pub(super) fn coerce_c_function_arguments(
     )
 }
 
-pub(super) fn coerce_c_contract_arguments(
-    interface: &CFunctionContractInterface,
-    values: &[CValue],
+pub(super) fn coerce_contract_arguments(
+    interface: &FunctionContractInterface,
+    values: &[ProgramValue],
     existing_obligations: &[ProofObligation],
     assumptions: &PureFactContext,
-) -> Option<(Vec<CValue>, Vec<ProofObligation>)> {
+) -> Option<(Vec<ProgramValue>, Vec<ProofObligation>)> {
     if values.len() != interface.parameters().len() {
         return None;
     }
@@ -1282,26 +1581,398 @@ pub(super) fn coerce_c_contract_arguments(
             // A contract stated over one integer type's cells accepts a
             // pointer to the other signedness of the same width: C11 6.5p7
             // lets either read the object, and loads read a cell of either
-            // signedness through either type (`CType::read_cell`). This is
+            // signedness through either type (`ProgramType::read_cell`). This is
             // how a byte contract such as `strlen`'s serves a signed plain
             // `char *`.
             let value = match value {
-                CValue::Pointer(pointer)
-                    if parameter.c_type() != pointer.c_type()
-                        && parameter.c_type().is_signedness_view_of(pointer.c_type()) =>
+                ProgramValue::Pointer(pointer)
+                    if parameter.program_type() != pointer.program_type()
+                        && parameter
+                            .program_type()
+                            .is_signedness_view_of(pointer.program_type()) =>
                 {
-                    CValue::Pointer(pointer.clone().with_type(parameter.c_type()))
+                    ProgramValue::Pointer(pointer.clone().with_type(parameter.program_type()))
                 }
                 value => value.clone(),
             };
-            coerced.push(coerce_c_value_with_pointee_constant(
+            coerced.push(coerce_program_value_to_type(
                 value,
-                parameter.c_type(),
-                parameter.pointee_is_constant(),
+                parameter.program_type(),
                 &mut obligations,
                 assumptions,
             )?);
         }
     }
     Some((coerced, obligations))
+}
+
+#[cfg(test)]
+mod retained_result_scaling_tests {
+    include!("../../scaling_tests/kernel/functions/call_arguments/tests.rs");
+}
+
+#[cfg(test)]
+mod pointer_argument_tests {
+    use super::*;
+
+    #[test]
+    fn algebraic_arguments_returns_and_caller_results_keep_roots() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let ty = TypeParameterName::intern("ArgumentAlgebraicT");
+        let root = KernelTermImport::default().algebraic(&AlgebraicTerm {
+            algebraic_type: ty.algebraic_type(),
+            node: AlgebraicTermNode::PureFunctionApplication {
+                name: "algebraic_argument".into(),
+                arguments: vec![],
+            },
+        });
+        let source = ExecutionValue::Shared(root.clone());
+        let native = source.clone().into_native();
+        let function = program_function(
+            ProgramType::Parameter(ty),
+            "identity",
+            vec![program_parameter("x", ProgramType::Parameter(ty))],
+            program_return(crate::kernel::program_expression::variable("x")),
+        );
+        let state = ExecutionState::new();
+        let callee = bind_program_function_arguments_retained(
+            &state,
+            &function,
+            std::slice::from_ref(&native),
+            std::slice::from_ref(&source),
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let bound = callee.locals.get("x").unwrap();
+        assert_eq!(bound.shared(), Some(&root));
+        let legacy =
+            bind_program_function_arguments(&state, &function, std::slice::from_ref(&native))
+                .unwrap();
+        assert_eq!(bound, legacy.locals.get("x").unwrap());
+        let returned = coerce_retained_function_return_value(
+            bound.clone(),
+            &function,
+            &mut vec![],
+            &PureFactContext::new(),
+        )
+        .unwrap();
+        assert_eq!(returned.shared(), Some(&root));
+        let mut caller = ExecutionState::new();
+        set_function_result(&mut caller, &function, returned.clone());
+        assert_eq!(
+            caller.locals.get(CONTRACT_RESULT).unwrap().shared(),
+            Some(&root)
+        );
+        crate::kernel::loops::assign_call_result(
+            &mut caller,
+            &("received").into(),
+            returned,
+            &mut vec![],
+            &PureFactContext::new(),
+        )
+        .unwrap();
+        assert_eq!(caller.locals.get("received").unwrap().shared(), Some(&root));
+    }
+
+    #[test]
+    fn float_arguments_returns_and_caller_results_keep_roots() {
+        let _session = crate::kernel::VerificationSession::enter();
+        for format in [
+            crate::kernel::KernelFloatType::Float32,
+            crate::kernel::KernelFloatType::Float64,
+        ] {
+            let root = KernelTerm::float_call(format, "float_argument".into(), vec![]);
+            let source = ExecutionValue::Shared(root.clone());
+            let native = source.clone().into_native();
+            let function = program_function(
+                format.program_type(),
+                "identity",
+                vec![program_parameter("x", format.program_type())],
+                program_return(crate::kernel::program_expression::variable("x")),
+            );
+            let state = ExecutionState::new();
+            let callee = bind_program_function_arguments_retained(
+                &state,
+                &function,
+                std::slice::from_ref(&native),
+                std::slice::from_ref(&source),
+                &mut Vec::new(),
+            )
+            .unwrap();
+            let bound = callee.locals.get("x").unwrap();
+            assert_eq!(bound.shared(), Some(&root));
+            let legacy =
+                bind_program_function_arguments(&state, &function, std::slice::from_ref(&native))
+                    .unwrap();
+            assert_eq!(bound, legacy.locals.get("x").unwrap());
+            let returned = coerce_retained_function_return_value(
+                bound.clone(),
+                &function,
+                &mut vec![],
+                &PureFactContext::new(),
+            )
+            .unwrap();
+            assert_eq!(returned.shared(), Some(&root));
+            let mut caller = ExecutionState::new();
+            set_function_result(&mut caller, &function, returned.clone());
+            assert_eq!(
+                caller.locals.get(CONTRACT_RESULT).unwrap().shared(),
+                Some(&root)
+            );
+            crate::kernel::loops::assign_call_result(
+                &mut caller,
+                &("received").into(),
+                returned,
+                &mut vec![],
+                &PureFactContext::new(),
+            )
+            .unwrap();
+            assert_eq!(caller.locals.get("received").unwrap().shared(), Some(&root));
+        }
+    }
+
+    #[test]
+    fn boolean_arguments_returns_and_caller_results_keep_roots() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let root = KernelTermImport::default().boolean_call(&SharedPureApplication::intern(
+            "boolean_argument".into(),
+            vec![],
+        ));
+        let source = ExecutionValue::Shared(root.clone());
+        let native = source.clone().into_native();
+        let function = program_function(
+            ProgramType::Bool,
+            "identity",
+            vec![program_parameter("x", ProgramType::Bool)],
+            program_return(crate::kernel::program_expression::variable("x")),
+        );
+        let state = ExecutionState::new();
+        let callee = bind_program_function_arguments_retained(
+            &state,
+            &function,
+            std::slice::from_ref(&native),
+            std::slice::from_ref(&source),
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let bound = callee.locals.get("x").unwrap();
+        assert_eq!(bound.shared(), Some(&root));
+        let legacy =
+            bind_program_function_arguments(&state, &function, std::slice::from_ref(&native))
+                .unwrap();
+        assert_eq!(bound, legacy.locals.get("x").unwrap());
+        let returned = coerce_retained_function_return_value(
+            bound.clone(),
+            &function,
+            &mut vec![],
+            &PureFactContext::new(),
+        )
+        .unwrap();
+        assert_eq!(returned.shared(), Some(&root));
+        let mut caller = ExecutionState::new();
+        set_function_result(&mut caller, &function, returned.clone());
+        assert_eq!(
+            caller.locals.get(CONTRACT_RESULT).unwrap().shared(),
+            Some(&root)
+        );
+        crate::kernel::loops::assign_call_result(
+            &mut caller,
+            &("received").into(),
+            returned,
+            &mut vec![],
+            &PureFactContext::new(),
+        )
+        .unwrap();
+        assert_eq!(caller.locals.get("received").unwrap().shared(), Some(&root));
+        // Changed-type coercion uses the existing native conversion result.
+        let converted = crate::kernel::int32(OldMachineTerm::bool_literal_word(
+            MachineIntegerType::Int32,
+            true,
+        ));
+        assert_eq!(
+            source
+                .retain_coerced_argument(converted.clone())
+                .into_native(),
+            converted
+        );
+        let raw = ProgramValue::from_written_bool(OldMachineTerm::literal_word(
+            MachineIntegerType::UInt8,
+            2,
+        ));
+        assert_eq!(
+            ExecutionValue::Native(raw.clone())
+                .retain_coerced_argument(raw.clone())
+                .into_native(),
+            raw
+        );
+    }
+
+    #[test]
+    fn pointer_execution_arguments_keep_selected_roots_and_native_bindings() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let pointer = Pointer::new(
+            Address::symbolic(Variable(1027100)),
+            ProgramType::Int32Pointer,
+        );
+        let root = KernelTerm::shared_pointer_call(
+            KernelTerm::checked_call(
+                KernelType::Program(ProgramType::Int32Pointer),
+                "argument_source".into(),
+                vec![],
+            ),
+            pointer.shared().clone(),
+        );
+        let mut state = ExecutionState::new();
+        state.locals.set_retained_typed_with_all_qualifiers(
+            "p",
+            ExecutionValue::Shared(root.clone()),
+            ProgramType::Int32Pointer,
+            false,
+            false,
+            false,
+            false,
+        );
+        let arguments = evaluate_retained_program_arguments_paths(
+            &state,
+            &[crate::kernel::program_expression::variable("p")],
+            &PureFactContext::new(),
+            &mut ExecutionBudget::default(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(arguments.len(), 1);
+        assert!(arguments[0].outcome.is_none());
+        assert_eq!(arguments[0].values[0].shared(), Some(&root));
+        let function = program_function(
+            ProgramType::Int32Pointer,
+            "identity",
+            vec![program_parameter("x", ProgramType::Int32Pointer)],
+            program_return(crate::kernel::program_expression::variable("x")),
+        );
+        let native = vec![ProgramValue::Pointer(pointer)];
+        let retained = bind_program_function_arguments_retained(
+            &state,
+            &function,
+            &native,
+            &arguments[0].values,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let legacy = bind_program_function_arguments(&state, &function, &native).unwrap();
+        let retained = retained.locals.get("x").unwrap();
+        let legacy = legacy.locals.get("x").unwrap();
+        assert!(matches!(
+            retained.shared().unwrap().node(),
+            KernelTermNode::PointerCall { .. }
+        ));
+        assert_eq!(retained, legacy);
+        assert!(
+            retained
+                .shared()
+                .unwrap()
+                .pointer_payload()
+                .unwrap()
+                .same_source_payload(&legacy.pointer().unwrap().shared().clone())
+        );
+    }
+
+    // A pointer argument whose address spelling differs from its origin (a
+    // cast word proven equal to an owned pointer keeps that owner's origin) must
+    // keep the origin in the contract's argument view. Built from the address
+    // alone, the view claims the spelling as its origin, and a contract argument
+    // read through it fails the supplier's provenance check that the same access
+    // at the call site passes.
+    #[test]
+    fn a_contract_argument_view_keeps_the_arguments_origin() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let function = ProgramFunction::new(
+            ProgramType::Int32Pointer,
+            "callee",
+            vec![program_parameter("old", ProgramType::Int32Pointer)],
+            program_return(crate::kernel::program_expression::variable("old")),
+        );
+        let owner = Address::symbolic(Variable(918_001));
+        let spelling = Address::symbolic(Variable(918_002));
+        let argument =
+            Pointer::new(owner.clone(), ProgramType::Int32Pointer).with_address(spelling.clone());
+        assert_eq!(argument.address(), &spelling);
+        assert_eq!(argument.provenance(), &owner);
+        let state = with_contract_argument_views(
+            &ExecutionState::new(),
+            &function,
+            &[ProgramValue::Pointer(argument)],
+        );
+        let views = state
+            .resources()
+            .facts()
+            .iter()
+            .filter_map(|fact| fact.memory_range())
+            .filter(|range| range.base == spelling)
+            .collect::<Vec<_>>();
+        assert_eq!(views.len(), 1, "one argument view");
+        assert_eq!(views[0].access_provenance().0, &owner);
+    }
+}
+
+#[cfg(test)]
+mod pointer_return_tests {
+    use super::*;
+    #[test]
+    fn pointer_returns_keep_complete_payload() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let pointer = Pointer::new(
+            Address::symbolic(Variable(1027400)),
+            ProgramType::Int32Pointer,
+        );
+        let root = KernelTerm::shared_pointer_call(
+            KernelTerm::checked_call(
+                KernelType::Program(ProgramType::Int32Pointer),
+                "source".into(),
+                vec![],
+            ),
+            pointer.shared().clone(),
+        );
+        let plain = program_function(
+            ProgramType::Int32Pointer,
+            "result",
+            Vec::new(),
+            program_return(crate::kernel::program_expression::int32_literal(0)),
+        );
+        let retained = || StoredExecutionValue::from(ExecutionValue::Shared(root.clone()));
+        let constant = plain.with_return_pointee_constant(true);
+        let result = coerce_retained_function_return_value(
+            retained(),
+            &constant,
+            &mut Vec::new(),
+            &PureFactContext::new(),
+        )
+        .unwrap();
+        assert_eq!(result.shared(), Some(&root));
+        let expected = coerce_function_return_value(
+            ProgramValue::Pointer(pointer),
+            &constant,
+            &mut Vec::new(),
+            &PureFactContext::new(),
+        )
+        .unwrap();
+        assert_eq!(result.native().as_ref(), &expected);
+        let mut state = ExecutionState::new();
+        set_function_result(&mut state, &constant, result.clone());
+        let bound = state.locals.get(CONTRACT_RESULT).unwrap();
+        assert!(bound.shared().is_some());
+        state.locals.set_typed(
+            "mutable",
+            ProgramValue::typed_pointer(Address::null(), ProgramType::Int32Pointer),
+            ProgramType::Int32Pointer,
+        );
+        crate::kernel::loops::assign_call_result(
+            &mut state,
+            &("fresh").into(),
+            result,
+            &mut Vec::new(),
+            &PureFactContext::new(),
+        )
+        .unwrap();
+        assert!(state.locals.get("fresh").unwrap().shared().is_some());
+    }
 }

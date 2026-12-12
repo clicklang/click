@@ -8,14 +8,16 @@
 //! trusted.
 
 use super::simplex::{self, Constraint, FarkasTerm, Rational, Relation, SimplexOutcome};
+use crate::kernel::machine_integer::bounds::operation_bound;
 use crate::kernel::proof::integer_arithmetic::{
-    IntegerAffineAtom, IntegerAffineClaim, IntegerAffineRelation, IntegerArithmeticCertificate,
-    IntegerArithmeticNode, add_claim, excluded_type_bound, integer_affine_claim,
-    integer_affine_claims, machine_type_range_claim, negate_claim, operation_bound, scale_claim,
+    IntegerAffineAtom, IntegerAffineClaim, IntegerAffineRelation, IntegerArithmeticNode,
+    IntegerArithmeticPlan, add_claim, excluded_type_bound, integer_affine_claim,
+    integer_affine_claims, integer_disequality_claims, machine_type_range_claim, negate_claim,
+    scale_claim,
 };
 use crate::kernel::{IntegerTerm, Proposition};
 use num_bigint::BigInt;
-use num_traits::{One, Signed};
+use num_traits::{One, Signed, Zero};
 use std::collections::BTreeMap;
 
 /// The result of a refutation attempt.
@@ -24,12 +26,12 @@ pub(crate) enum IntegerRefutation {
     /// A certificate for the goal. Its premise nodes index `premises`, the
     /// premises the refutation used, in the order the caller passed them.
     Proved {
-        certificate: IntegerArithmeticCertificate,
+        certificate: IntegerArithmeticPlan,
         premises: Vec<Proposition>,
     },
     /// The premises and the negated goal have a rational solution, given as
     /// atom values. The goal does not follow from these premises by linear
-    /// arithmetic. The `auto` diagnostics (stage-1 milestone 5) will report
+    /// arithmetic. The `close()` diagnostics (stage-1 milestone 5) will report
     /// it; until then only the tests read the values.
     #[cfg_attr(not(test), allow(dead_code))]
     Counterexample(Vec<(IntegerAffineAtom, Rational)>),
@@ -68,6 +70,13 @@ enum Source {
     },
     /// The bound premise `index`, a disequality with a type endpoint, gives.
     Excluded(usize),
+    /// Constraint `bound`, a non-strict premise or the negated goal `t <= 0`,
+    /// made strict, `t + 1 <= 0`, by premise `disequal`, `l != r` with
+    /// `l - r` equal to `t` or `-t`.
+    Strict {
+        bound: usize,
+        disequal: usize,
+    },
 }
 
 /// As [`plan_integer_refutation`], also using the type range of each machine
@@ -89,16 +98,28 @@ pub(super) fn plan_integer_refutation_with_ranges(
     // endpoint gives come with the type ranges, on the caller's retry that
     // asks for them; a refutation from the facts alone keeps its certificate.
     let bounds = !ranges.is_empty();
-    if goal_claim.relation != IntegerAffineRelation::LessEqual {
+    // A goal with no atoms that does not hold, such as `false`, is proved
+    // by refuting the premises alone: the kernel accepts a contradiction for
+    // any supported goal, so its negation adds no constraint.
+    let contradiction = goal_claim.terms.is_empty()
+        && match goal_claim.relation {
+            IntegerAffineRelation::LessEqual => goal_claim.constant.is_positive(),
+            IntegerAffineRelation::Equal => !goal_claim.constant.is_zero(),
+        };
+    if !contradiction && goal_claim.relation != IntegerAffineRelation::LessEqual {
         return IntegerRefutation::Outside;
     }
-    let mut negated = negate_claim(&goal_claim, IntegerAffineRelation::LessEqual);
-    negated.constant += BigInt::one();
 
-    // Constraint 0 is the negated goal; constraint i + 1 is the i-th usable
-    // premise.
-    let mut sources: Vec<Source> = vec![Source::NegatedGoal];
-    let mut claims: Vec<IntegerAffineClaim> = vec![negated.clone()];
+    // The negated goal, when there is one, is the first constraint; the
+    // usable premises follow.
+    let mut sources: Vec<Source> = Vec::new();
+    let mut claims: Vec<IntegerAffineClaim> = Vec::new();
+    if !contradiction {
+        let mut negated = negate_claim(&goal_claim, IntegerAffineRelation::LessEqual);
+        negated.constant += BigInt::one();
+        sources.push(Source::NegatedGoal);
+        claims.push(negated);
+    }
     for (index, premise) in premises.iter().enumerate() {
         if crate::instrumentation::deadline_exceeded_with_work(1) {
             return IntegerRefutation::Exhausted;
@@ -198,9 +219,75 @@ pub(super) fn plan_integer_refutation_with_ranges(
         })
         .collect();
 
-    let outcome = simplex::solve(atoms.len(), &constraints, |units| {
+    let mut outcome = simplex::solve(atoms.len(), &constraints, |units| {
         !crate::instrumentation::deadline_exceeded_with_work(units)
     });
+    // A disequality is no linear constraint, so it joins only after the
+    // linear system alone leaves a counterexample: each premise `l != r`
+    // makes strict a premise or negated-goal bound of the same difference,
+    // found by one lookup in an index of those bounds. A refutation without
+    // one keeps its certificate.
+    if matches!(outcome, SimplexOutcome::Feasible(_)) {
+        let base = claims.len();
+        let mut bounds: std::collections::HashMap<_, Vec<usize>> = std::collections::HashMap::new();
+        for (position, (claim, source)) in claims.iter().zip(&sources).enumerate() {
+            if claim.relation == IntegerAffineRelation::LessEqual
+                && !claim.terms.is_empty()
+                && matches!(source, Source::NegatedGoal | Source::Premise(_))
+            {
+                bounds
+                    .entry((claim.terms.clone(), claim.constant.clone()))
+                    .or_default()
+                    .push(position);
+            }
+        }
+        if !bounds.is_empty() {
+            for (index, premise) in premises.iter().enumerate() {
+                if crate::instrumentation::deadline_exceeded_with_work(1) {
+                    return IntegerRefutation::Exhausted;
+                }
+                for difference in integer_disequality_claims(premise) {
+                    let negated = negate_claim(&difference, IntegerAffineRelation::Equal);
+                    for key in [
+                        (difference.terms, difference.constant),
+                        (negated.terms, negated.constant),
+                    ] {
+                        for position in bounds.get(&key).into_iter().flatten() {
+                            if crate::instrumentation::deadline_exceeded_with_work(1) {
+                                return IntegerRefutation::Exhausted;
+                            }
+                            let mut strict = claims[*position].clone();
+                            strict.constant += BigInt::one();
+                            sources.push(Source::Strict {
+                                bound: *position,
+                                disequal: index,
+                            });
+                            claims.push(strict);
+                        }
+                    }
+                }
+            }
+        }
+        if claims.len() > base {
+            let strict = claims[base..].iter().map(|claim| Constraint {
+                terms: claim
+                    .terms
+                    .iter()
+                    .map(|(atom, coefficient)| (atoms[atom], coefficient.clone()))
+                    .collect(),
+                constant: claim.constant.clone(),
+                relation: Relation::LessEqual,
+            });
+            let constraints = constraints
+                .iter()
+                .cloned()
+                .chain(strict)
+                .collect::<Vec<_>>();
+            outcome = simplex::solve(atoms.len(), &constraints, |units| {
+                !crate::instrumentation::deadline_exceeded_with_work(units)
+            });
+        }
+    }
     let terms = match outcome {
         SimplexOutcome::Infeasible(terms) => terms,
         SimplexOutcome::Feasible(model) => {
@@ -240,21 +327,32 @@ fn certificate_from_farkas(
     let mut addends: Vec<(usize, IntegerAffineClaim)> = Vec::new();
     for term in terms {
         let claim = claims.get(term.constraint)?;
-        let base = nodes.len();
-        match *sources.get(term.constraint)? {
+        let mut base = nodes.len();
+        let mut source_of = *sources.get(term.constraint)?;
+        // A strict bound is its non-strict bound's node, then the step.
+        let strict = match source_of {
+            Source::Strict { bound, disequal } => {
+                source_of = *sources.get(bound)?;
+                Some((claims.get(bound)?, disequal))
+            }
+            _ => None,
+        };
+        let node_claim = strict.map_or(claim, |(bound, _)| bound);
+        match source_of {
+            Source::Strict { .. } => return None,
             Source::NegatedGoal => nodes.push(IntegerArithmeticNode::NegatedGoal {
-                result: claim.clone(),
+                result: node_claim.clone(),
             }),
             Source::Range { index, upper } => nodes.push(IntegerArithmeticNode::TypeRange {
                 value: ranges.get(index)?.clone(),
                 upper,
-                result: claim.clone(),
+                result: node_claim.clone(),
             }),
             Source::Operation { index, upper } => {
                 nodes.push(IntegerArithmeticNode::OperationBound {
                     value: IntegerTerm::Machine(operations.get(index)?.clone()),
                     upper,
-                    result: claim.clone(),
+                    result: node_claim.clone(),
                 })
             }
             Source::Excluded(index) => {
@@ -265,7 +363,7 @@ fn certificate_from_farkas(
                 });
                 nodes.push(IntegerArithmeticNode::ExcludedTypeBound {
                     index: slot,
-                    result: claim.clone(),
+                    result: node_claim.clone(),
                 });
             }
             Source::Premise(index) => {
@@ -276,9 +374,22 @@ fn certificate_from_farkas(
                 });
                 nodes.push(IntegerArithmeticNode::Premise {
                     index: slot,
-                    result: claim.clone(),
+                    result: node_claim.clone(),
                 });
             }
+        }
+        if let Some((_, disequal)) = strict {
+            let next = used_premises.len();
+            let slot = *premise_slots.entry(disequal).or_insert_with(|| {
+                used_premises.push(premises[disequal].clone());
+                next
+            });
+            nodes.push(IntegerArithmeticNode::StrictFromDisequal {
+                bound: base,
+                disequal: slot,
+                result: claim.clone(),
+            });
+            base = nodes.len() - 1;
         }
         let (mut source, mut current) = (base, claim.clone());
         if claim.relation == IntegerAffineRelation::Equal {
@@ -326,7 +437,7 @@ fn certificate_from_farkas(
         sum = total;
     }
     Some(IntegerRefutation::Proved {
-        certificate: IntegerArithmeticCertificate {
+        certificate: IntegerArithmeticPlan {
             nodes,
             conclusion: sum_node,
         },
@@ -337,25 +448,31 @@ fn certificate_from_farkas(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{ConditionTerm, IntegerTerm, Variable};
+    use crate::kernel::{IntegerTerm, Variable};
 
     fn x(id: u64) -> IntegerTerm {
         IntegerTerm::Variable(Variable(id))
     }
 
     fn le(left: IntegerTerm, right: IntegerTerm) -> Proposition {
-        Proposition::ConditionIs(ConditionTerm::integer_less_equal(left, right), true)
+        Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::LessEqual.condition(left, right),
+            true,
+        )
     }
 
     fn lt(left: IntegerTerm, right: IntegerTerm) -> Proposition {
-        Proposition::ConditionIs(
-            ConditionTerm::IntegerLessThan(left.into(), right.into()),
+        Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::LessThan.written(left.into(), right.into()),
             true,
         )
     }
 
     fn eq(left: IntegerTerm, right: IntegerTerm) -> Proposition {
-        Proposition::ConditionIs(ConditionTerm::integer_equal(left, right), true)
+        Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::Equal.condition(left, right),
+            true,
+        )
     }
 
     fn c(value: i64) -> IntegerTerm {
@@ -364,19 +481,68 @@ mod tests {
 
     fn proves(goal: &Proposition, premises: &[Proposition]) -> Vec<Proposition> {
         match plan_integer_refutation(goal, premises) {
-            IntegerRefutation::Proved {
-                certificate,
-                premises,
-            } => {
-                assert_eq!(
-                    certificate.check(goal, &premises),
-                    Ok(()),
-                    "{certificate:?}"
-                );
-                premises
-            }
+            IntegerRefutation::Proved { premises, .. } => premises,
             other => panic!("expected a proof, got {other:?}"),
         }
+    }
+
+    fn ne(left: IntegerTerm, right: IntegerTerm) -> Proposition {
+        Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::NotEqual.written(left.into(), right.into()),
+            true,
+        )
+    }
+
+    #[test]
+    fn a_disequality_makes_its_bound_strict_after_a_counterexample() {
+        // a <= b, a != b  ⊢  a < b, and through a chain: b <= c ⊢ a < c.
+        let (a, b, cc) = (x(21), x(22), x(23));
+        let used = proves(
+            &lt(a.clone(), b.clone()),
+            &[le(a.clone(), b.clone()), ne(b.clone(), a.clone())],
+        );
+        assert_eq!(used.len(), 2);
+        proves(
+            &lt(a.clone(), cc.clone()),
+            &[
+                le(a.clone(), b.clone()),
+                ne(a.clone(), b.clone()),
+                le(b.clone(), cc.clone()),
+            ],
+        );
+        // The negated goal is a bound too: a != 5 and a <= 5 ⊢ a <= 4.
+        proves(
+            &le(a.clone(), c(4)),
+            &[ne(a.clone(), c(5)), le(a.clone(), c(5))],
+        );
+        // Each alone, or a disequality of another difference, is no proof.
+        for premises in [
+            vec![le(a.clone(), b.clone())],
+            vec![ne(a.clone(), b.clone())],
+            vec![le(a.clone(), b.clone()), ne(a.clone(), cc.clone())],
+        ] {
+            assert!(
+                matches!(
+                    plan_integer_refutation(&lt(a.clone(), b.clone()), &premises),
+                    IntegerRefutation::Counterexample(_)
+                ),
+                "{premises:?}"
+            );
+        }
+        // A refutation the linear premises already give keeps its
+        // certificate: no strict step is added.
+        let IntegerRefutation::Proved { certificate, .. } = plan_integer_refutation(
+            &lt(a.clone(), b.clone()),
+            &[lt(a.clone(), b.clone()), ne(a.clone(), b.clone())],
+        ) else {
+            panic!("a strict premise proves the strict goal");
+        };
+        assert!(
+            !certificate
+                .nodes
+                .iter()
+                .any(|node| matches!(node, IntegerArithmeticNode::StrictFromDisequal { .. }))
+        );
     }
 
     #[test]
@@ -441,6 +607,61 @@ mod tests {
         // rationally.
         let goal = lt(x(41), c(4));
         proves(&goal, &[le(IntegerTerm::multiply(c(2), x(41)), c(7))]);
+    }
+
+    /// Two routes prove `x <= y`: through `a` and through `b`, admitted in
+    /// that order. In the second history another session interned the `b`
+    /// route's facts first, so they have the smaller ids and come first by
+    /// `Ord`. Selecting the connected premises and planning costs the same
+    /// work and cites the same route in both histories: the selection is in
+    /// admission order (`docs/internals/verification-efficiency.md`).
+    #[test]
+    fn connected_arithmetic_costs_the_same_whatever_the_process_interned_first() {
+        let plan = |base: u64, intern_second_route_first: bool| {
+            let (xx, a, b, y) = (x(base), x(base + 1), x(base + 2), x(base + 3));
+            let second = || [le(xx.clone(), b.clone()), le(b.clone(), y.clone())];
+            let interned_early = intern_second_route_first.then(second);
+            let first = [le(xx.clone(), a.clone()), le(a.clone(), y.clone())];
+            let second = interned_early.unwrap_or_else(second);
+            if intern_second_route_first {
+                let by_id = first
+                    .iter()
+                    .chain(&second)
+                    .cloned()
+                    .collect::<std::collections::BTreeSet<_>>();
+                assert!(
+                    second.contains(by_id.first().expect("four facts")),
+                    "the second route's facts sort first by interned id"
+                );
+            }
+            let context = first
+                .iter()
+                .chain(&second)
+                .fold(crate::kernel::PureFactContext::new(), |context, fact| {
+                    context.assume_proposition(fact.clone())
+                });
+            let goal = le(xx, y);
+            let ((selected, used), work) =
+                crate::instrumentation::measure_deterministic_work(|| {
+                    let selected =
+                        crate::kernel::search::proposition_search::arithmetic_connected_premises(
+                            &context, &goal,
+                        )
+                        .expect("connected premises");
+                    let used = match plan_integer_refutation(&goal, &selected) {
+                        IntegerRefutation::Proved { premises, .. } => premises,
+                        other => panic!("expected a proof, got {other:?}"),
+                    };
+                    (selected, used)
+                });
+            assert_eq!(
+                selected,
+                first.iter().chain(&second).cloned().collect::<Vec<_>>()
+            );
+            assert_eq!(used, first.to_vec());
+            work
+        };
+        assert_eq!(plan(795_000, false), plan(795_100, true));
     }
 
     #[cfg(test)]

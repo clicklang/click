@@ -1,34 +1,34 @@
 use super::*;
 use crate::kernel::VerificationSession;
 
-fn call(name: &str, arguments: Vec<PureFunctionArgument>) -> Pointer {
-    Pointer {
-        block: PointerBlock::PureFunctionApplication(SharedPureApplication::intern(
-            name.into(),
-            arguments,
-        )),
-        offset: PointerOffsetTerm::Constant(0),
-    }
+fn call(name: &str, arguments: Vec<PureFunctionArgument>) -> Address {
+    Address::new(
+        AddressBase::PureFunctionApplication(SharedPureApplication::intern(name.into(), arguments)),
+        AddressOffset::constant(0),
+    )
 }
-fn word(id: u64) -> Bitvector32Term {
-    Bitvector32Term::Variable(Variable(id))
+fn word(id: u64) -> OldMachineTerm {
+    OldMachineTerm::var(Variable(id))
 }
 fn argument(id: u64) -> PureFunctionArgument {
-    PureFunctionArgument::Value(CValue::Int32(word(id)))
+    PureFunctionArgument::Value(crate::kernel::int32(word(id)))
 }
-fn pointer_argument(p: Pointer) -> PureFunctionArgument {
-    PureFunctionArgument::Value(CValue::Pointer(CPointerValue::new(p, CType::Int32Pointer)))
+fn pointer_argument(p: Address) -> PureFunctionArgument {
+    PureFunctionArgument::Value(ProgramValue::Pointer(Pointer::new(
+        p,
+        ProgramType::Int32Pointer,
+    )))
 }
-fn equal_pointer_arguments(graph: &mut EqualityGraph, p: &Pointer, q: &Pointer) {
-    graph.add_pointer_value_equality(
-        &CPointerValue::new(p.clone(), CType::Int32Pointer),
-        &CPointerValue::new(q.clone(), CType::Int32Pointer),
+fn equal_pointer_arguments(graph: &mut EqualityGraph, p: &Address, q: &Address) {
+    graph.add_pointer_equality(
+        &Pointer::new(p.clone(), ProgramType::Int32Pointer),
+        &Pointer::new(q.clone(), ProgramType::Int32Pointer),
     );
 }
 
-fn equal(a: &Pointer, b: &Pointer) -> Proposition {
-    Proposition::ConditionIs(
-        ConditionTerm::PointerEqual(Box::new(a.clone()), Box::new(b.clone())),
+fn equal(a: &Address, b: &Address) -> Proposition {
+    Proposition::condition_is(
+        StoredConditionTerm::written_address_equal(&a.clone(), &b.clone()),
         true,
     )
 }
@@ -36,17 +36,16 @@ fn equal(a: &Pointer, b: &Pointer) -> Proposition {
 #[test]
 fn pointer_calls_follow_late_model_aliases_and_displaced_addresses() {
     let _session = VerificationSession::enter();
-    let ty =
-        super::algebraic_tests::model_type("Handle", AlgebraicValueType::C(CType::Int32Pointer));
+    let ty = super::algebraic_tests::model_type(
+        "Handle",
+        AlgebraicValueType::Program(ProgramType::Int32Pointer),
+    );
     let a = super::algebraic_tests::variable(&ty, 10);
     let b = super::algebraic_tests::variable(&ty, 11);
-    let f = |x| call("handle", vec![PureFunctionArgument::Algebraic(x)]);
+    let f = |x| call("handle", vec![PureFunctionArgument::algebraic(x)]);
     let (left, right) = (f(a.clone()), f(b.clone()));
     let mut graph = EqualityGraph::default();
-    let shifted = |p: &Pointer| Pointer {
-        block: p.block.clone(),
-        offset: PointerOffsetTerm::Constant(8),
-    };
+    let shifted = |p: &Address| p.with_offset(AddressOffset::constant(8));
     assert!(!graph.are_equal(&shifted(&left), &shifted(&right)));
     graph.add_algebraic_equality(&a, &b);
     assert!(graph.are_equal(&left, &right));
@@ -54,25 +53,33 @@ fn pointer_calls_follow_late_model_aliases_and_displaced_addresses() {
     assert!(!graph.are_equal(&left, &shifted(&right)));
     assert!(!graph.are_equal(
         &left,
-        &call("other", vec![PureFunctionArgument::Algebraic(b)])
+        &call("other", vec![PureFunctionArgument::algebraic(b)])
     ));
 }
 
 #[test]
-fn pointer_calls_keep_sorts_order_snapshots_and_noninjectivity() {
+fn pointer_calls_keep_sorts_order_states_and_noninjectivity() {
     let _session = VerificationSession::enter();
     let mut graph = EqualityGraph::default();
-    let p = Pointer::symbolic(Variable(30));
-    let q = Pointer::symbolic(Variable(31));
-    let memory = CMemory::new().with_block(p.block.clone(), 4);
-    let changed = memory.clone().store(p.clone(), CValue::Int32(word(32)));
-    let array = |memory: &CMemory, pointer, element_type| PureFunctionArgument::ArrayRef {
-        memory: memory.clone(),
-        pointer: CValue::Pointer(CPointerValue::new(pointer, CType::Int32Pointer)),
+    let p = Address::symbolic(Variable(30));
+    let q = Address::symbolic(Variable(31));
+    let memory = SymbolicMemory::new().with_block(p.base.clone(), 4);
+    let changed = memory
+        .clone()
+        .store(p.clone(), crate::kernel::int32(word(32)));
+    let array = |memory: &SymbolicMemory, pointer, element_type| PureFunctionArgument::ArrayRef {
+        point: Some(crate::kernel::ProgramPoint::of_memory(memory)),
+        pointer: ProgramValue::Pointer(Pointer::new(pointer, ProgramType::Int32Pointer)),
         element_type,
     };
-    let a = call("select", vec![array(&memory, p.clone(), CType::Int32)]);
-    let b = call("select", vec![array(&memory, q.clone(), CType::Int32)]);
+    let a = call(
+        "select",
+        vec![array(&memory, p.clone(), ProgramType::Int32)],
+    );
+    let b = call(
+        "select",
+        vec![array(&memory, q.clone(), ProgramType::Int32)],
+    );
     assert!(!graph.are_equal(&a, &b));
     graph.add_equality(&p, &q);
     assert!(!graph.are_equal(&a, &b));
@@ -80,9 +87,15 @@ fn pointer_calls_keep_sorts_order_snapshots_and_noninjectivity() {
     assert!(graph.are_equal(&a, &b));
     assert!(!graph.are_equal(
         &a,
-        &call("select", vec![array(&changed, q.clone(), CType::Int32)])
+        &call(
+            "select",
+            vec![array(&changed, q.clone(), ProgramType::Int32)]
+        )
     ));
-    assert!(!graph.are_equal(&a, &call("select", vec![array(&memory, q, CType::UInt32)])));
+    assert!(!graph.are_equal(
+        &a,
+        &call("select", vec![array(&memory, q, ProgramType::UInt32)])
+    ));
     let a = call("pair", vec![argument(33), argument(34)]);
     let b = call("pair", vec![argument(34), argument(33)]);
     assert!(!graph.are_equal(&a, &b));
@@ -90,7 +103,9 @@ fn pointer_calls_keep_sorts_order_snapshots_and_noninjectivity() {
         &call("typed", vec![argument(33)]),
         &call(
             "typed",
-            vec![PureFunctionArgument::Value(CValue::UInt32(word(33)))]
+            vec![PureFunctionArgument::Value(ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_written_word(word(33))
+            ))]
         )
     ));
     assert!(!graph.are_equal(&a, &call("pair", vec![argument(33)])));
@@ -99,52 +114,15 @@ fn pointer_calls_keep_sorts_order_snapshots_and_noninjectivity() {
 }
 
 #[test]
-fn nested_pointer_calls_feed_scalar_calls_and_checked_reads() {
-    let _session = VerificationSession::enter();
-    let (p, q) = (
-        Pointer::symbolic(Variable(40)),
-        Pointer::symbolic(Variable(41)),
-    );
-    let build = |mut p: Pointer| {
-        for _ in 0..12 {
-            p = call("next", vec![pointer_argument(p)]);
-        }
-        p
-    };
-    let (a, b) = (build(p.clone()), build(q.clone()));
-    let scalar = |p| Bitvector32Term::ClickFunctionApplication {
-        name: "count".into(),
-        arguments: vec![pointer_argument(p)],
-    };
-    let memory = intern_c_memory(CMemory::new());
-    let read = |p| {
-        Bitvector32Term::Variable(crate::kernel::eval::load_variable_for_exact_cell(
-            &memory,
-            &p,
-            LoadKind::Bits32,
-            4,
-        ))
-    };
-    let mut graph = EqualityGraph::default();
-    assert!(!graph.are_int32_equal(&scalar(a.clone()), &scalar(b.clone())));
-    assert!(!graph.are_int32_equal(&read(a.clone()), &read(b.clone())));
-    graph.add_equality(&p, &q);
-    assert!(!graph.are_equal(&a, &b));
-    equal_pointer_arguments(&mut graph, &p, &q);
-    assert!(graph.are_equal(&a, &b));
-    assert!(graph.are_int32_equal(&scalar(a.clone()), &scalar(b.clone())));
-    assert!(graph.are_int32_equal(&read(a), &read(b)));
-}
-
-#[test]
-fn pointer_call_evidence_stays_scoped_and_is_withdrawable() {
+fn pointer_call_evidence_stays_scoped() {
     let _session = VerificationSession::enter();
     let (a, b) = (
         call("get", vec![argument(50)]),
         call("get", vec![argument(51)]),
     );
-    let p = Pointer::symbolic(Variable(52));
-    let premise = Proposition::ConditionIs(ConditionTerm::equal(word(50), word(51)), true);
+    let p = Address::symbolic(Variable(52));
+    let premise =
+        Proposition::condition_is(StoredConditionTerm::int32_equal(word(50), word(51)), true);
     let held = equal(&p, &a);
     let goal = equal(&p, &b);
     let base = PureFactContext::new().assume_proposition(held.clone());
@@ -152,8 +130,11 @@ fn pointer_call_evidence_stays_scoped_and_is_withdrawable() {
     let child = base.clone().assume_proposition(premise.clone());
     assert!(child.contains_known(&goal));
     assert!(!base.contains_known(&goal));
-    assert!(!child.without_exact_fact(&premise).contains_known(&goal));
-    assert!(!child.without_exact_fact(&held).contains_known(&goal));
+    assert!(
+        !PureFactContext::new()
+            .assume_proposition(premise)
+            .contains_known(&goal)
+    );
 }
 
 #[cfg(test)]
@@ -166,14 +147,14 @@ fn pointer_call_address_equality_does_not_merge_result_domains() {
     let _session = VerificationSession::enter();
     let a = call("left", vec![argument(61)]);
     let b = call("right", vec![argument(61)]);
-    let left = CPointerValue::new(a.clone(), CType::Int32Pointer);
-    let right = CPointerValue::new(b.clone(), CType::Int32Pointer);
+    let left = Pointer::new(a.clone(), ProgramType::Int32Pointer);
+    let right = Pointer::new(b.clone(), ProgramType::Int32Pointer);
     let context = PureFactContext::new().assume_proposition(equal(&a, &b));
-    assert!(!context.pointer_designations_match(&left, &right));
-    let complete = context.clone().assume_condition(
-        ConditionTerm::pointer_value_equal(left.clone(), right.clone()),
+    assert!(!context.pointer_provenance_match(&left, &right));
+    let complete = context.clone().assume_condition_field(
+        StoredConditionTerm::reduced_pointer_equal(&left.clone(), &right.clone()),
         true,
     );
-    assert!(complete.pointer_designations_match(&left, &right));
-    assert!(!context.pointer_designations_match(&left, &right));
+    assert!(complete.pointer_provenance_match(&left, &right));
+    assert!(!context.pointer_provenance_match(&left, &right));
 }

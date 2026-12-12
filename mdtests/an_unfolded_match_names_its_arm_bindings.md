@@ -19,12 +19,12 @@ function d(c: Ctx) -> Integer decreases c {
 
 theorem t(c: Ctx) {
     ensures d(c) >= 0 by {
-        unfold(d(c));
-        contradiction(1 == 5);
+        reveal(d(c));
+        close();
     }
 }
 ```
 
 ```expect
-fail: goal: match c { Top => 0, Up(u) => 1 + d(u) } >= 0
+fail: d(c) == match c { Top => 0, Up(u) => 1 + d(u) }
 ```

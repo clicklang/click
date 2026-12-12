@@ -26,7 +26,7 @@ void object_release_nonfinal(struct object* obj) {
 ```
 
 ```click
-import click::machine_integer;
+import click::integer;
 
 authorized resource object_ref(obj: struct object*) {}
 
@@ -47,12 +47,10 @@ struct object* object_retain(struct object* obj) {
 
     ensures result == obj;
 } by {
-    open(object_control(obj)) {
+    with(object_control(obj)) {
         step();
         fold(object_ref(obj));
     }
-    execute();
-    simp();
 }
 
 void object_release_nonfinal(struct object* obj) {
@@ -61,18 +59,12 @@ void object_release_nonfinal(struct object* obj) {
     owns object_ref(obj);
     consumes object_ref(obj);
 } by {
-    open(object_control(obj)) {
+    with(object_control(obj)) {
         unfold(object_ref(obj));
         have 1 < obj->refs;
-        have obj->refs - 1 >= 1 by {
-            apply(int32_above_one_predecessor_is_at_least_one(obj->refs)) using {
-                1 < obj->refs;
-            };
-        }
+        have to_integer(obj->refs - 1) >= 1;
         step();
     }
-    execute();
-    simp();
 }
 ```
 

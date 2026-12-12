@@ -41,11 +41,9 @@ void forget_reference(struct child* obj) {
     unfold(child_control(obj));
     unfold(child_ref(obj));
     fold(child_control(obj));
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: Requires obj->refs == count(child_ref(obj))
+fail: Requires to_integer(obj->refs) == to_integer(count(child_ref(obj)))
 ```

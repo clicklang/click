@@ -12,7 +12,7 @@ void poke(uint8 *s, uint64 n) { s[0] = 'a'; }
 ```
 
 ```click
-import click::cstr;
+import click::c::string;
 
 verifying "cstr_at_owner_rewrites_a_byte_and_refolds_the_same_length.c";
 
@@ -23,45 +23,59 @@ void poke(uint8* s, uint64 n) {
     unfold(cstr_at(s, n));
     step();
     have forall (k: uint64) { 0u64 <= k and k < n implies s[k] != '\0' } by {
-        intro();
-        intro();
-        if k == 0u64 {
-            rewrite(k == 0u64);
-            simp();
-        } else {
-            instantiate(forall (k: uint64) { 0u64 <= k and k < n implies old(s[k]) != '\0' }, k) using {
-                0u64 <= k and k < n;
-            };
-            transport(old(s[k]) != '\0', s[k] != '\0') using {
-                old(s[k]) != '\0';
-                k != 0u64;
-            };
+        intro() {
+            intro() {
+                if k == 0u64 {
+                    rewrite(k, 0u64);
+                    close();
+                } else {
+                    instantiate(forall (k: uint64) { 0u64 <= k and k < n implies old(s[k]) != '\0' }, k);
+                    have separate(memory(s[k]), memory(s[0u64])) by {
+                        apply(click::separation::separate_elements(s, k, 0u64));
+                    }
+                    have separate(statement(0).footprint, memory(s[k])) by {
+                        deduce(separate(memory(s[k]), memory(s[0u64])));
+                    }
+                    have s[k] == old(s[k]) by {
+                        preserve(memory(s[k]), statement(0));
+                    }
+                    rewrite(s[k], old(s[k]));
+                    close();
+                }
+            }
         }
     }
-    have s[n] == '\0' by {
-        transport(old(s[n]) == '\0', s[n] == '\0') using {
-            old(s[n]) == '\0';
-            0u64 < n;
-        };
+    have n != 0u64 by { close(); }
+    have separate(memory(s[n]), memory(s[0u64])) by {
+        apply(click::separation::separate_elements(s, n, 0u64));
     }
-    have forall (k: uint64) { 0u64 <= k and k < n + 1u64 implies defined(s[k]) } by {
-        intro();
-        intro();
-        if k == 0u64 {
-            rewrite(k == 0u64);
-            simp();
-        } else {
-            instantiate(forall (k: uint64) { 0u64 <= k and k < n + 1u64 implies defined(old(s[k])) }, k) using {
-                0u64 <= k and k < n + 1u64;
-            };
-            transport(defined(old(s[k])), defined(s[k])) using {
-                defined(old(s[k]));
-                k != 0u64;
-            };
+    have separate(statement(0).footprint, memory(s[n])) by {
+        deduce(separate(memory(s[n]), memory(s[0u64])));
+    }
+    have s[n] == old(s[n]) by {
+        preserve(memory(s[n]), statement(0));
+    }
+    have s[n] == '\0' by { close(); }
+    have forall (k: uint64) { 0u64 <= k and to_integer(k) < to_integer(n + 1u64) implies defined(s[k]) } by {
+        intro() {
+            intro() {
+                if k == 0u64 {
+                    rewrite(k, 0u64);
+                    close();
+                } else {
+                    instantiate(forall (k: uint64) { 0u64 <= k and to_integer(k) < to_integer(n + 1u64) implies defined(old(s[k])) }, k);
+                    have separate(memory(s[k]), memory(s[0u64])) by {
+                        apply(click::separation::separate_elements(s, k, 0u64));
+                    }
+                    have separate(statement(0).footprint, memory(s[k])) by {
+                        deduce(separate(memory(s[k]), memory(s[0u64])));
+                    }
+                    preserve(memory(s[k]), statement(0));
+                }
+            }
         }
     }
     fold(cstr_at(s, n));
-    execute();
 }
 ```
 

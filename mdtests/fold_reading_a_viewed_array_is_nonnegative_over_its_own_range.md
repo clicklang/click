@@ -11,16 +11,17 @@ spelling that still exists.
 Two lines disappear with the conjunction. The hypothesis premise is now the
 range itself, so `apply(ih(hi - 1))` names it as `viewable(v[lo..hi - 1])` —
 the fact form, which is how a `views` premise is named in a `using` list —
-instead of rebuilding `hi - 1 >= 0 and viewable(v[lo..hi - 1])` with `assumption()`.
+instead of rebuilding `hi - 1 >= 0 and viewable(v[lo..hi - 1])` with `close()`.
 
-Everything else is unchanged, including why the extent facts are there. The
-theorem carries `hi <= 1073741823`, which with `0 <= lo` bounds the range's
+Both proofs use `array_fold_induction_bounds` to establish their scalar order and
+span facts. The theorem carries `hi <= 1073741823`, which with `0 <= lo` bounds the range's
 element count by the largest count a four-byte range can have and still be a
-valid 32-bit byte extent. The induction hypothesis owes that bound at the
+valid 32-bit byte span. The induction hypothesis owes that bound at the
 smaller endpoint like every other precondition, and the narrowing step needs the
-count itself pinned to `0..=1073741823`, which the two `have`s state.
+count itself pinned to `0..=1073741823`.
 
 ```click
+import "array_fold_induction_bounds.click";
 import click::integer;
 
 function unmarked(v: int32[], lo: int32, hi: int32) -> Integer {
@@ -33,57 +34,20 @@ theorem unmarked_nonnegative(v: int32[], lo: int32, hi: int32) {
     requires 0 <= hi;
     requires hi <= 1073741823;
     ensures 0 <= unmarked(v, lo, hi) by {
-        induct(hi) as ih;
+        let ih = induct(hi);
         if hi <= lo {
-            peel(unmarked(v, lo, hi)) using {
-                hi <= lo;
-            };
-            simp();
+            apply(integer_range_fold_empty(unmarked(v, lo, hi)));
+            close();
         } else {
             have lo < hi;
-            have 0 <= hi - 1 by { arithmetic() using { 0 <= lo; lo < hi; }; }
-            have hi - 1 < hi by { arithmetic() using { 0 <= lo; lo < hi; }; }
-            have lo <= hi - 1 by { arithmetic() using { 0 <= lo; lo < hi; }; }
-            have 0 <= hi - lo by { arithmetic() using { 0 <= lo; lo < hi; }; }
-            have hi - 1 <= 1073741823 by {
-                arithmetic() using { 0 <= hi; hi <= 1073741823; };
-            }
-            have hi - lo <= 1073741823 by {
-                arithmetic() using { 0 <= lo; lo < hi; hi <= 1073741823; };
-            }
+            apply(array_fold_induction_bounds(lo, hi));
             have viewable(v[lo..hi - 1]);
-            have 0 <= hi - 1 - lo by {
-                arithmetic() using { 0 <= lo; lo < hi; hi <= 1073741823; };
-            }
-            have hi - 1 - lo <= 1073741823 by {
-                arithmetic() using { 0 <= lo; lo < hi; hi <= 1073741823; };
-            }
-            apply(ih(hi - 1)) using {
-                0 <= hi - 1;
-                hi - 1 < hi;
-                viewable(v[lo..hi - 1]);
-                0 <= lo;
-                hi - 1 <= 1073741823;
-                0 <= hi - 1 - lo;
-                hi - 1 - lo <= 1073741823;
-            };
-            have hi - 1 < 2147483647 by { arithmetic() using { 0 <= lo; lo < hi; }; }
-            peel(unmarked(v, lo, hi)) using {
-                lo <= hi - 1;
-                hi - 1 < 2147483647;
-            };
+            apply(ih(hi - 1));
+            apply(integer_range_fold_append(unmarked(v, lo, hi - 1)));
+            rewrite(unmarked(v, lo, hi),
+                unmarked(v, lo, hi - 1) + to_integer(if v[hi - 1] == 0 { 1 } else { 0 }));
             have 0 <= (if v[hi - 1] == 0 { 1 } else { 0 });
-            apply(int32_less_equal_to_integer(0, if v[hi - 1] == 0 { 1 } else { 0 })) using {
-                0 <= (if v[hi - 1] == 0 { 1 } else { 0 });
-            };
-            arithmetic_certificate {
-                premise 0: 0 <= unmarked(v, lo, hi - 1) => 0 <= unmarked(v, lo, hi - 1);
-                premise 1: to_integer(0) <= to_integer(if v[hi - 1] == 0 { 1 } else { 0 }) =>
-                    0 <= to_integer(if v[hi - 1] == 0 { 1 } else { 0 });
-                add 0, 1 =>
-                    0 <= unmarked(v, lo, hi - 1) + to_integer(if v[hi - 1] == 0 { 1 } else { 0 });
-                conclusion 2;
-            }
+            deduce(0 <= unmarked(v, lo, hi - 1), to_integer(0) <= to_integer(if v[hi - 1] == 0 { 1 } else { 0 }));
         }
     }
 }

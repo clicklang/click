@@ -34,7 +34,7 @@ Each call initializer lowers to a call step followed by its local assignment.
 
 C translation: the initial driver expression called both read-only getters
 inside one sum. Click currently rejects multiple unsequenced calls in an
-expression, so `driver.c` explicitly stores their results in local snapshots.
+expression, so `driver.c` explicitly stores their results in local states.
 The getters have no side effects, so this sequencing preserves behavior.
 This example does not demonstrate support for the original unsequenced form.
 
@@ -51,6 +51,6 @@ object survive calls that update others, and each callee's postconditions
 carry the updated values to the next call's preconditions.
 
 One step, `have counters[0].value == 11;` after the first `record_alpha()`,
-restates a fact the call already established; `simp` does not yet derive
+restates a fact the call already established; `close()` does not yet derive
 the following bound from it on its own
 (`bugs/a-bound-after-a-call-ignores-the-calls-equality.md`).

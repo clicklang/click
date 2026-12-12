@@ -114,17 +114,14 @@ verifying "label_fit.c";
 
 uint64 label_fit(uint64 length) {
     ensures result < 32;
-} by {
-    execute();
-    simp();
 }
 ```
 
 `unsigned long` is `uint64` under Click's default target,
 `x86_64-unknown-linux-gnu` in `userspace` mode; see
-[Supported types](../reference/language/c.md#supported-types). The proof
-`execute(); simp();` runs the C symbolically along every path and then closes
-each postcondition from what execution established.
+[Supported types](../reference/language/c.md#supported-types). The proof is
+omitted: Click runs the C symbolically along every path and then closes each
+postcondition from what execution established.
 
 ## Bring in the build flags
 
@@ -172,7 +169,7 @@ command therefore fails:
 ```
 
 ```console
-$ click import lock label.click
+$ click capture label.click
 click: unit `label`: source `label_fit.c`: unsupported compiler argument 3 `-Wall`; only -D/-U/-I/-iquote/-isystem/-include are supported
 ```
 
@@ -197,24 +194,22 @@ they match that profile. Keep only the preprocessor flags:
 }
 ```
 
-Then lock the project and verify. `click import lock` prints nothing on
-success; it writes the preprocessed `.click/label/label_fit.c.i` and
-`click.project.lock.json`. Given a sidecar, it locks the sidecar's project:
-
-```console
-$ click import lock label.click
-```
+Run verification after writing the project configuration:
 
 ```console
 $ click verify label.click
+click: refreshing capture for `label_fit.c`
 1 selected proof verified
 ```
 
-Verification now reads the locked snapshot without running GCC, so commit the
-lock and `.click/` with the project. If you edit `label_fit.c` or
-`include/label_config.h`, verification refuses the stale lock until you run
-`click import lock` again. See
-[`click import`](../reference/cli/import.md#project-units) for every field.
+The first run captures the sidecar's source. It writes
+`.click/captures/label/label_fit.c.i` and `.click/captures/manifest.json`.
+Later runs reuse the capture until an input such as `label_fit.c` or
+`include/label_config.h` changes. Commit `.click/captures/` if others need to
+check the proof with `click verify --locked label.click` on a machine without
+GCC. Run `click capture label.click` to refresh the sidecar's source explicitly.
+See [`click capture`](../reference/cli/capture.md#project-units) for every
+project configuration field.
 
 Some details of the configuration:
 
@@ -231,11 +226,11 @@ Some details of the configuration:
 - Click does not read a `Makefile` or a C `compile_commands.json`. Copy the
   flags by hand from `make -n` output or from the entry's `arguments` or
   `command`. (A `compilation_database` field exists only for
-  [C++ imports](../reference/cli/import.md#preliminary-c-semantic-artifact).)
+  [C++ imports](../reference/cli/capture.md#preliminary-c-semantic-artifact).)
 - GCC never reads your platform's libc headers. A `#include <string.h>`
   finds Click's own header, as in direct mode, after any `-I` or `-isystem`
   directory you list; see
-  [Click's system headers](../reference/cli/import.md#clicks-system-headers).
+  [Click's system headers](../reference/cli/capture.md#clicks-system-headers).
 
 ## Write the contract and read a failure
 
@@ -247,37 +242,29 @@ verifying "label_fit.c";
 
 uint64 label_fit(uint64 length) {
     ensures result < 16;
-} by {
-    execute();
-    simp();
 }
 ```
 
 ```console
 $ click verify label.click
-proof error:
-  `label_fit.contract` path 0, tactic 1
-  checked outcome `simp` search did not retain a complete proof for `label_fit.ensures_0`
-  `label_fit.contract` proof step tactic 1
-  `ensures result < 16` failed for `label_fit.ensures_0` path 0
+unsuccessful search:
+  `ensures result < 16` failed for `label.click:4:5 (in label_fit)` path 0
   unclosed goal
   result < 16; left side evaluated to 31u64, right side evaluated to 16
   proof context
   case: [length >= 32u64]
 
-tactic@7:
-  simp();
 goal: false
-refused by: `simp` (smart: it may miss; if the goal holds, prove it through smaller steps)
-see: click docs simp
+  --> label.click:4:5
+  4 |     ensures result < 16;
+    |     ^^^^^^^
 
 To get a trace:
   click verify --trace-proof label_fit label.click
 ```
 
-Read it from the top. `tactic 1` is `simp()`, the second step of the proof, so
-execution succeeded and the C has no undefined behavior on this path. The
-failing claim is `ensures result < 16` on the path whose `case:` is
+Read it from the top. The source excerpt points to the failing claim,
+`ensures result < 16`, on the path whose `case:` is
 `length >= 32`, where the function returned `31`. The claim is false for this
 build; that is ordinary proof development, not a Click problem.
 
@@ -289,9 +276,6 @@ verifying "label_fit.c";
 uint64 label_fit(uint64 length) {
     ensures result < 32;
     ensures result <= length;
-} by {
-    execute();
-    simp();
 }
 ```
 
@@ -300,9 +284,11 @@ $ click verify label.click
 1 selected proof verified
 ```
 
-`simp()` closes both claims. On the branch with `length >= 32`, the returned
-`31` is at most `length`. To make this arithmetic step explicit, state it as a
-separate `have` proved by `auto()`:
+The omitted proof closes both claims: it runs the C, one path per arm of its
+`if`, and closes each claim on each path. On the path with `length >= 32`,
+the returned `31` is at most `length`. To make this arithmetic step explicit,
+split the proof on that condition before the C runs, step each arm to
+function exit, and state the step as a `have` on the path that needs it:
 
 ```click filename=label.click
 verifying "label_fit.c";
@@ -311,9 +297,12 @@ uint64 label_fit(uint64 length) {
     ensures result < 32;
     ensures result <= length;
 } by {
-    execute();
-    have result <= length by auto();
-    simp();
+    if length >= 32u64 {
+        step_until(function.exit);
+        have result <= length by close();
+    } else {
+        step_until(function.exit);
+    }
 }
 ```
 
@@ -360,29 +349,29 @@ uint64 label_fit(uint64 length) {
     ensures result < 32;
     ensures result <= length;
 } by {
-    execute();
-    have result <= length by auto();
-    simp();
+    if length >= 32u64 {
+        step_until(function.exit);
+        have result <= length by close();
+    } else {
+        step_until(function.exit);
+    }
 }
 
 uint64 label_measure(const char* src) {
     let n: uint64;
-    views click::cstr::cstr_at(src, n);
+    views click::c::string::cstr_at(src, n);
     ensures result < 32;
     ensures result <= n;
-} by {
-    execute();
-    simp();
 }
 ```
 
 ```console
-$ click import lock label.click
+$ click capture label.click
 ```
 
 ```console
 $ click verify label.click
-external assumptions: label_measure -> strlen
+assumptions: label_measure -> C library: strlen
 2 selected proofs verified
 ```
 
@@ -393,17 +382,18 @@ declaration-only system headers and checks each call against its own contract
 for the function; GCC finds them in place of the platform's. The modeled
 headers are `<stdint.h>`, `<inttypes.h>`, `<stdbool.h>`, `<limits.h>`,
 `<stddef.h>`, `<string.h>` (`memcpy`, `memcmp`, `memset`, `strlen`), and
-`<stdlib.h>` (`malloc`, `calloc`, `realloc`, `free`), plus the type-only
+`<stdlib.h>` (`malloc`, `calloc`, `realloc`, `free`),
+`<stdio.h>` (`FILE` and `stdout`), and the type-only
 `<stdarg.h>` (`va_list`) and `<sys/types.h>` (`ssize_t`, `off_t`); the
 [system headers](../reference/language/c.md#system-headers) table has the
-details. Any other system include, such as `<ctype.h>` or `<stdio.h>`, stops
-`click import lock` with a message that names it. Had `label_copy.c` begun
-with `#include <stdio.h>`, the lock would fail with:
+details. Any other system include, such as `<ctype.h>`, stops
+`click capture` with a message that names it. Had `label_copy.c` begun
+with `#include <ctype.h>`, the lock would fail with:
 
 ```text
 click: unit `label`: preprocess label_copy.c: compiler exited with exit status: 1: In file included from label_copy.c:1:
-<click>/stdio.h:2:2: error: #error "<stdio.h> is not one of Click's modeled system headers for x86_64-unknown-linux-gnu (userspace); see docs/reference/language/c.md#system-headers"
-    2 | #error "<stdio.h> is not one of Click's modeled system headers for x86_64-unknown-linux-gnu (userspace); see docs/reference/language/c.md#system-headers"
+<click>/ctype.h:2:2: error: #error "<ctype.h> is not one of Click's modeled system headers for x86_64-unknown-linux-gnu (userspace); see docs/reference/language/c.md#system-headers"
+    2 | #error "<ctype.h> is not one of Click's modeled system headers for x86_64-unknown-linux-gnu (userspace); see docs/reference/language/c.md#system-headers"
       |  ^~~~~
 ```
 
@@ -413,8 +403,8 @@ parameter `let n: uint64;`, and returns its length `n`. The caller must hold
 the string: `label_measure` declares its own `let n: uint64;`, views
 `cstr_at(src, n)` itself and names the length `n`, which the C signature does
 not carry, so its postcondition can compare the result with it.
-`external assumptions` lists every contract the result depends on but did
-not check: here, Click's `strlen` contract.
+`assumptions` lists every contract the result depends on but did not check,
+by family: here, Click's `strlen` contract.
 
 ### Calls into other project functions
 
@@ -423,13 +413,13 @@ A call to another project function applies that function's contract, so
 rather than re-executing its body. That is why both files are in one sidecar:
 Click must see a function to verify a call to it. With only `label_copy.c`
 in the sidecar, the same proof stops with
-``no C source defines `label_fit` ``.
+``unknown function `label_fit`: no verified source defines it and the sidecar declares no contract for it``.
 
 A function whose body is outside the program you verify, such as one from
 another library, gets an `extern` contract instead: an `extern` block states
 its contract without a body. Callers must establish its `requires`, Click
 assumes its `ensures` without checking any implementation, and `click verify`
-lists it among the external assumptions. See
+lists it among the `extern` assumptions. See
 [External function contracts](../reference/language/c.md#external-function-contracts).
 
 ## What to do when Click refuses a construct
@@ -437,10 +427,9 @@ lists it among the external assumptions. See
 Try the remaining function, `label_copy`:
 
 ```click filename=label.click
-arithmetic "integer";
-
 import click::bytes;
-import click::cstr;
+import click::c::string::{cstr_at};
+import click::separation;
 
 verifying "label_fit.c";
 verifying "label_copy.c";
@@ -450,14 +439,14 @@ uint64 label_fit(uint64 length) {
     ensures result <= length;
     ensures length < 32u64 implies result == length;
     ensures 32u64 <= length implies result == 31u64;
-} by auto();
+}
 
 uint64 label_measure(const char* src) {
     let n: uint64;
     views cstr_at(src, n);
     ensures n < 32u64 implies result == n;
     ensures 32u64 <= n implies result == 31u64;
-} by auto();
+}
 
 uint64 label_copy(char* dst, const char* src) {
     let len: uint64;
@@ -472,29 +461,96 @@ uint64 label_copy(char* dst, const char* src) {
     step();
     step();
     step();
-    open(cstr_at(src, len)) {
-        unfold(bytes::equal);
+    step();
+    have 0u64 <= n by { close(); }
+    have n < 32u64 by { close(); }
+    have n <= len by { close(); }
+    have contains(memory(dst[0u64..32u64]), memory(dst[n])) by {
+        apply(separation::contains_element(dst, 0u64, 32u64, n));
+    }
+    have separate(memory(dst[n]), memory(src[0u64..len + 1u64])) by { close(); }
+    with(cstr_at(src, len)) {
         step();
         mark copied;
+        reveal(at(copied, bytes::equal(dst, 0u64, old(src), 0u64, n)));
         step();
         have bytes::equal(dst, 0u64, src, 0u64, n) by {
-            transport(
-                at(copied, (0u64..n).all(|k| {
-                    ((uint8*)dst)[0u64 + k] == old(((uint8*)src)[0u64 + k])
-                })),
-                (0u64..n).all(|k| { ((uint8*)dst)[0u64 + k] == ((uint8*)src)[0u64 + k] })
-            );
+            reveal(bytes::equal(dst, 0u64, src, 0u64, n));
+            have (0u64..n).all(|k| { *(&dst[0u64 + k] as (uint8 *)) == *(&src[0u64 + k] as (uint8 *)) }) by {
+                intro() {
+                    have separate(memory((dst as (uint8 *))[n]), memory((dst as (uint8 *))[k])) by {
+                        apply(separation::separate_elements(dst as (uint8 *), n, k));
+                    }
+                    have separate(statement(2).footprint, memory((dst as (uint8 *))[k])) by {
+                        deduce(separate(memory((dst as (uint8 *))[n]), memory((dst as (uint8 *))[k])));
+                    }
+                    have (dst as (uint8 *))[k] == at(copied, (dst as (uint8 *))[k]) by {
+                        preserve(memory((dst as (uint8 *))[k]), statement(2));
+                    }
+                    instantiate(at(copied, (0u64..n).all(|j| {
+                        (dst as (uint8 *))[0u64 + j] == old((src as (uint8 *))[0u64 + j])
+                    })), k);
+                    have k < len + 1u64 by deduce(k < n, n <= len);
+                    apply(separation::contains_element(src as (uint8 *), 0u64, len + 1u64, k));
+                    apply(separation::contains_subrange(dst as (uint8 *), 0u64, 32u64, 0u64, n));
+                    apply(separation::contains_refl(memory(src[0u64..len + 1u64])));
+                    apply(separation::separate_restrict(memory(dst[0u64..32u64]), memory(src[0u64..len + 1u64]),
+                        memory(dst[0u64..n]), memory(src[0u64..len + 1u64])));
+                    have contains(memory(dst[0u64..n]), statement(1).footprint) by { close(); }
+                    apply(separation::separate_restrict(
+                        memory(dst[0u64..n]), memory(src[0u64..len + 1u64]),
+                        statement(1).footprint, memory((src as (uint8 *))[k])
+                    ));
+                    have separate(memory(n), memory((src as (uint8 *))[k])) by { close(); }
+                    have separate(region(0).footprint, memory((src as (uint8 *))[k])) by {
+                        deduce(separate(memory(n), memory((src as (uint8 *))[k])));
+                    }
+                    have at(region(0).exit, exact((src as (uint8 *))[k])) == old(exact((src as (uint8 *))[k])) by {
+                        preserve(memory((src as (uint8 *))[k]), region(0));
+                    }
+                    have separate(region(3).footprint, memory((src as (uint8 *))[k])) by {
+                        deduce(separate(memory(n), memory((src as (uint8 *))[k])));
+                    }
+                    have at(region(3).exit, exact((src as (uint8 *))[k])) == at(region(3).entry, exact((src as (uint8 *))[k])) by {
+                        preserve(memory((src as (uint8 *))[k]), region(3));
+                    }
+                    have at(region(3).entry, exact((src as (uint8 *))[k])) == at(region(0).exit, exact((src as (uint8 *))[k])) by { close(); }
+                    have at(copied, exact((src as (uint8 *))[k])) == at(region(3).exit, exact((src as (uint8 *))[k])) by {
+                        preserve(memory((src as (uint8 *))[k]), statement(1));
+                    }
+                    apply(separation::contains_refl(memory((dst as (uint8 *))[n])));
+                    apply(separation::separate_restrict(
+                        memory((dst as (uint8 *))[n]), memory(src[0u64..len + 1u64]),
+                        memory((dst as (uint8 *))[n]), memory((src as (uint8 *))[k])
+                    ));
+                    have separate(statement(2).footprint, memory((src as (uint8 *))[k])) by {
+                        deduce(separate(memory((dst as (uint8 *))[n]), memory((src as (uint8 *))[k])));
+                    }
+                    have (src as (uint8 *))[k] == at(copied, exact((src as (uint8 *))[k])) by {
+                        preserve(memory((src as (uint8 *))[k]), statement(2));
+                    }
+                    rewrite((src as (uint8 *))[k], at(copied, exact((src as (uint8 *))[k])));
+                    rewrite(at(copied, exact((src as (uint8 *))[k])), at(region(3).exit, exact((src as (uint8 *))[k])));
+                    rewrite(at(region(3).exit, exact((src as (uint8 *))[k])), at(region(3).entry, exact((src as (uint8 *))[k])));
+                    rewrite(at(region(3).entry, exact((src as (uint8 *))[k])), at(region(0).exit, exact((src as (uint8 *))[k])));
+                    rewrite(at(region(0).exit, exact((src as (uint8 *))[k])), old(exact((src as (uint8 *))[k])));
+                    rewrite((dst as (uint8 *))[k], at(copied, (dst as (uint8 *))[k]));
+                    close();
+                }
+            }
+            close();
         }
-        execute();
+        step_until(function.exit);
     }
 }
 ```
 
 `label_fit` now states exactly what it returns, and `label_measure` and
 `label_copy` state exactly which length they keep: the whole string when it
-fits, 31 bytes otherwise. `by auto()` proves the two new `label_fit` claims:
-on each path of the C branch it refutes the claim's other hypothesis, such as
-`length < 32u64` where `length >= 32`. The sidecar imports `click::cstr` for
+fits, 31 bytes otherwise. The omitted
+proof of `label_fit` proves its two new claims: on each path of
+the C branch it refutes the claim's other hypothesis, such as `length < 32u64`
+where `length >= 32`. The sidecar imports `click::c::string` for
 `cstr_at`; see [Click library imports](sidecars.md#click-library-imports).
 `label_copy` opens the string it views to lend a prefix of its bytes to
 `memcpy`. `memcpy` owns its destination and views its source, and a call
@@ -509,12 +565,14 @@ also cover the terminator store.
 `label_copy` also states the bytes it copied,
 `bytes::equal(dst, 0u64, src, 0u64, result)`, which needs `import
 click::bytes`. `memcpy` states them about the memory right after the call; the
-proof marks that point `copied`, steps over the terminator store, and
-`transport`s the unfolded fact to the current memory as a `have` over `n`.
-The frame check assumes the fact's guard `k < n` for each read: `dst[k]` is
-below the store at `dst[n]`, and `src[k]` is kept apart from `dst` by the
-`separate` requirement. `execute()` then closes the postcondition, where
-`result` is `n`. The casts to `uint8*` read the bytes as `bytes::equal` does.
+proof marks that point `copied` and steps over the terminator store. For
+each `k < n`, it instantiates the copied-byte equality and uses `preserve`
+to carry both reads to the states used by the postcondition. The destination
+read is below the store at `dst[n]`, and the separation requirement keeps
+the source read apart from the destination writes. The final `step_until(function.exit);` runs the
+return while the string is still open, so the scope's closing fold uses the
+returned state. The implicit tail then closes
+the postconditions, where `result` is `n`. The casts to `uint8*` read the bytes as `bytes::equal` does.
 Verify this complete sidecar with `click verify label.click`.
 
 Three kinds of report look different:
@@ -522,12 +580,13 @@ Three kinds of report look different:
 - **The source is outside what Click reads.** Click stops before any proof
   runs, naming a file and line: an unsupported system header, `failed to parse
   C source`, or `failed to process C source includes`. A compiler import that
-  hits it fails at `click import lock` or when the locked source is loaded.
-- **Click can't apply its model to an operation.** `execute()` reports that it
-  `could not verify C operation` and names the C statement. No contract change
+  hits it fails at `click capture` or when the locked source is loaded.
+- **Click can't apply its model to an operation.** The proof's execution,
+  named `step()` in the report, says it `could not verify C operation` and
+  names the C statement. No contract change
   helps when the operation itself is outside the modeled subset.
-- **A proof failure.** An `unclosed goal`, or `execute()` reporting a `missing
-  prerequisite` or `undefined behavior`, names a claim or requirement that the
+- **A proof failure.** An `unclosed goal`, or the execution reporting a
+  `missing prerequisite` or `undefined behavior`, names a claim or requirement that the
   facts did not establish. Change the contract or the proof.
 
 For the first two, look the construct up in
@@ -546,7 +605,7 @@ names common gaps. Then:
 - **Verify what you can.** Leave the refused function out of the sidecar,
   and keep the supported functions verified.
 - **Report the gap with the original source.** A construct the documentation
-  says is supported, or an `execute()` refusal like this one for a modeled
+  says is supported, or an execution refusal like this one for a modeled
   function, is a Click bug. An unsupported construct outside the documented
   subset is missing
   functionality. Either way, include the smallest C that shows it, unchanged
@@ -560,11 +619,11 @@ names common gaps. Then:
 - Use direct mode when quoted includes resolve beside their includers and no
   `-D` matters; otherwise copy `-I`, `-iquote`, `-isystem`, `-D`, `-U`, and
   `-include` into a C unit of `click.project.json` that lists the files, and
-  run `click import lock`. Either way `<string.h>` and the other modeled
+  run `click capture`. Either way `<string.h>` and the other modeled
   system headers are Click's.
 - Libc calls use Click's modeled headers and contracts; calls between project
   functions use the callee's verified contract; a function outside the
   program gets an `extern` contract. `click verify` reports the unchecked
-  contracts as external assumptions.
+  contracts as assumptions.
 - Read a failure by its step: a refused source or operation is a coverage
   question; an unclosed goal or missing prerequisite is a proof question.

@@ -6,7 +6,8 @@ slice.
 
 Behavioral refinement of a named contract is an explicit theorem: the kernel
 checks that the two interfaces have compatible shape, and the clause-level
-implication is proved by ordinary tactics.
+implication is proved by ordinary tactics. The proof splits off the prefix
+and suffix so the callback can borrow each range and update the middle cell.
 
 ```c filename=symbolic_callback_footprint.c
 void increment_at(int32* state, int32 position, int32 count) {
@@ -46,15 +47,27 @@ void increment_at(int32* state, int32 position, int32 count) {
     views state[position + 1..count];
     owns state[position..position + 1];
     ensures state[position] == old(state[position]) + 1;
-} by {
-    execute();
-    simp();
 }
 
-theorem increment_at_is_slice_step() {
+resource slice_prefix(cells: int32*, index: int32) {
+    owns cells[0..index];
+}
+
+resource slice_suffix(cells: int32*, index: int32, length: int32) {
+    owns cells[index + 1..length];
+}
+
+theorem increment_at_is_slice_step() executes increment_at(int32* cells, int32 index, int32 length) {
     ensures SliceStep(&increment_at) by {
-        unfold(SliceStep);
-        simp();
+        have index + 1 <= length by { deduce(index < length); }
+        apply(click::separation::separate_adjacent_ranges(cells, 0, index, index + 1));
+        apply(click::separation::separate_adjacent_ranges(cells, index, index + 1, length));
+        fold(slice_prefix(cells, index));
+        fold(slice_suffix(cells, index, length));
+        unfold(slice_prefix(cells, index));
+        unfold(slice_suffix(cells, index, length));
+        step(increment_at);
+        close();
     }
 }
 
@@ -70,9 +83,6 @@ void apply_step(
     requires cells[index] < 100;
     owns cells[0..length];
     ensures old(cells[index]) < cells[index];
-} by {
-    execute();
-    simp();
 }
 
 void symbolic_footprint_caller(int32* cells, int32 index, int32 length) {
@@ -83,8 +93,6 @@ void symbolic_footprint_caller(int32* cells, int32 index, int32 length) {
     ensures old(cells[index]) < cells[index];
 } by {
     apply(increment_at_is_slice_step());
-    execute();
-    simp();
 }
 ```
 

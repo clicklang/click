@@ -36,7 +36,7 @@ verifying "keep_plain.c";
 void repaint(int32* p) {
     owns p[0..1];
     ensures p[0] == 0;
-} by auto();
+}
 
 int32 keep(int32* p, int32* q, int32 flag) {
     owns p[0..1];
@@ -47,7 +47,7 @@ int32 keep(int32* p, int32* q, int32 flag) {
         decreases 0;
         owns p[0..1];
 
-        preserve by {
+        maintain by {
             if flag == 0 {
                 step();
                 step();
@@ -60,7 +60,7 @@ int32 keep(int32* p, int32* q, int32 flag) {
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 

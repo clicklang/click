@@ -1,7 +1,7 @@
 # A loop phase body written inside a proof `match` arm names the arm's bindings
 
 [`loop_clause_reads_arm_bindings.md`](loop_clause_reads_arm_bindings.md) resolves
-the proof scope into a loop's *clauses*. Its `initialize` and `preserve`
+the proof scope into a loop's *clauses*. Its `initialize` and `maintain`
 *bodies* are written in the same scope and must resolve the same names: a
 `have` inside a phase body is as much part of the enclosing arm as a `have`
 written beside the `loop`.
@@ -13,20 +13,20 @@ this fixture a phase body that named an arm binding was refused with
 lowered to nothing at all, with the contentless "body did not construct a
 completed proof object". The scope is now attached to all three phase roots:
 the per-invariant entry planner, the automatic preservation walk, and the
-written `preserve` body.
+written `maintain` body.
 
 What is *not* a trigger, checked while reducing this: whether the loop is
-ranked, and whether an earlier `have` in the same body was proved by `simp`.
-A `simp`-proved `have` kept working only because its goal named no binding, and
+ranked, and whether an earlier `have` in the same body was proved by `close()`.
+A `close()`-proved `have` kept working only because its goal named no binding, and
 a `have` whose goal names none still works after one that does. The same `have`
 written beside the `loop` in the arm, rather than in a phase body, always
 worked. Both loops below carry a measure, as every loop must; they differ in
 which phase bodies name the arm's bindings, `spin` from `initialize` and
-`preserve` and `spin_ranked` only from `preserve`, and both phase bodies prove
+`maintain` and `spin_ranked` only from `maintain`, and both phase bodies prove
 the same definitional equation by `unfold` and `normalize`.
 
 `spin`'s `initialize` is written in the shape the entry planner checks: one
-`have` per invariant, then `assumption()`. The helper `have` that needs the
+`have` per invariant, then `close()`. The helper `have` that needs the
 arm's bindings is nested inside the invariant's own body, which is where a
 phase body of any depth now resolves them.
 
@@ -53,8 +53,6 @@ int spin_ranked(struct node *p, int n) {
 ```
 
 ```click
-import click::machine_integer;
-
 verifying "loop_phase_body_reads_arm_bindings.c";
 
 spec enum Tree {
@@ -92,7 +90,7 @@ int spin(struct node* p, int n) {
     ensures t.model == old(t.model);
 } by {
     match t.model {
-        Tree::Empty => { contradiction(t.model == Tree::Empty); },
+        Tree::Empty => { close(); },
         Tree::Node(id, value, left_model) => {
             step();
             step();
@@ -104,32 +102,29 @@ int spin(struct node* p, int n) {
                 invariant t.model == Tree::Node(id, value, left_model);
 
                 initialize by {
-                    have i >= 0 by normalize();
-                    have i <= n by {
-                        apply(int32_greater_equal_implies_reversed_less_equal(n, 0)) using { n >= 0; };
-                    }
+                    have i >= 0 by close();
+                    have i <= n;
                     have t.model == Tree::Node(id, value, left_model) by {
                         have head_value(Tree::Node(id, value, left_model)) == value by {
-                            unfold(head_value(Tree::Node(id, value, left_model)));
-                            normalize();
+                            reveal(head_value(Tree::Node(id, value, left_model)));
+                            close();
                         }
-                        assumption();
+                        close();
                     }
-                    assumption();
+                    close();
                 }
-                preserve by {
+                maintain by {
                     have head_value(Tree::Node(id, value, left_model)) == value by {
-                        unfold(head_value(Tree::Node(id, value, left_model)));
-                        normalize();
+                        reveal(head_value(Tree::Node(id, value, left_model)));
+                        close();
                     }
-                    have 0 <= n - i - 1 by { arithmetic() using { i < n; i >= 0; n >= 0; }; }
-                    have n - i - 1 < n - i by { arithmetic() using { i < n; i >= 0; n >= 0; }; }
+                    have 0 <= to_integer(n - i - 1) by { deduce(i < n, i >= 0, n >= 0); }
+                    have to_integer(n - i - 1) < to_integer(n - i) by { deduce(i < n, i >= 0, n >= 0); }
                     step();
-                    close_invariants();
                 }
             }
             step();
-            simp();
+            close();
         },
     }
 }
@@ -141,7 +136,7 @@ int spin_ranked(struct node* p, int n) {
     ensures n >= 0;
 } by {
     match t.model {
-        Tree::Empty => { contradiction(t.model == Tree::Empty); },
+        Tree::Empty => { close(); },
         Tree::Node(id, value, left_model) => {
             step();
             step();
@@ -151,18 +146,17 @@ int spin_ranked(struct node* p, int n) {
                 invariant i >= 0;
                 invariant i <= n;
 
-                initialize by simp();
-                preserve by {
+                initialize by close();
+                maintain by {
                     have head_value(Tree::Node(id, value, left_model)) == value by {
-                        unfold(head_value(Tree::Node(id, value, left_model)));
-                        normalize();
+                        reveal(head_value(Tree::Node(id, value, left_model)));
+                        close();
                     }
                     step();
-                    close_invariants();
                 }
             }
             step();
-            simp();
+            close();
         },
     }
 }

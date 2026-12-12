@@ -26,7 +26,7 @@ theorem element_of_a_viewed_range(v: int32[], lo: int32, hi: int32, k: int32) {
     requires lo <= k;
     requires k < hi;
     ensures to_integer(v[k]) == to_integer(v[k]) by {
-        simp();
+        close();
     }
 }
 
@@ -35,13 +35,11 @@ int32 ignore(int32 a[]) {
     ensures result == 0;
 } by {
     step();
-    apply(element_of_a_viewed_range(a, 0, 3, 1)) using {
-        viewable(a[0..2]);
-    };
-    simp();
+    apply(element_of_a_viewed_range(a, 0, 3, 1));
+    close();
 }
 ```
 
 ```expect
-fail: required exact fact for theorem `element_of_a_viewed_range` is unavailable: requirement 1 `viewable(v[lo..hi])` with v = a, lo = 0, hi = 3 instantiates to
+fail: has an unproved obligation: `viewable(a[0..3])`
 ```

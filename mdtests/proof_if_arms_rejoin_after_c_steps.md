@@ -1,9 +1,8 @@
-# A proof-level `if` whose arms run the same C statement rejoins
+# A proof `if` rejoins after both arms run the same C statement
 
-Each arm of the `if` steps `a = 0;` under its own case and then proves the
-same fact. Both arms end before `a = a + 1;` in the same state, so the two
-cases rejoin there: the rest of the function is checked once, from one state,
-with the fact both arms established.
+Each arm steps `a = 0;` under its case and proves the `ensuring` fact. Both
+end before `a = a + 1;`, so the rest of the function runs once from the
+joined state.
 
 ```c filename=proof_if_arms_rejoin_after_c_steps.c
 int32 bump(int32 x) {
@@ -21,7 +20,7 @@ int32 bump(int32 x) {
     ensures result == 1;
 } by {
     step();
-    if x <= 0 {
+    if x <= 0 ensuring { fact x <= 0 or x > 0; } then {
         step();
         have x <= 0 or x > 0;
     } else {
@@ -30,7 +29,7 @@ int32 bump(int32 x) {
     }
     step();
     step();
-    simp();
+    close();
 }
 ```
 

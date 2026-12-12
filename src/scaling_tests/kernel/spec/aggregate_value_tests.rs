@@ -6,24 +6,25 @@ use super::*;
 
 #[test]
 fn logical_fields_are_bounded_and_do_not_grant_pointer_access() {
-    use crate::kernel::{CAggregateField, CAggregateLayout};
-    let slot = Pointer {
-        block: "local:frame:0:input".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let layout = CAggregateLayout::new(4, 4, vec![CAggregateField::new("value", 0, CType::Int32)]);
+    use crate::kernel::{AggregateField, AggregateLayout};
+    let slot = Address::new("local:frame:0:input".into(), AddressOffset::constant(0));
+    let layout = AggregateLayout::new(
+        4,
+        4,
+        vec![AggregateField::new("value", 0, ProgramType::Int32)],
+    );
     let projection = SpecExpression::AggregateFieldValue {
-        parameter: "input".to_string(),
-        pointer: Box::new(SpecExpression::CExpression(CExpression::Variable(
-            "input".to_string(),
-        ))),
-        value_type: CType::Int32,
+        parameter: "input".into(),
+        pointer: Box::new(SpecExpression::ProgramExpression(
+            ProgramExpression::Variable(("input".to_string()).into()),
+        )),
+        value_type: ProgramType::Int32,
     };
     let mut samples = Vec::new();
     for size in [8, 32, 128] {
-        let mut entry = CState::new().with_memory(
-            CMemory::new()
-                .with_block(slot.block.clone(), 4)
+        let mut entry = ExecutionState::new().with_memory(
+            SymbolicMemory::new()
+                .with_block(slot.base.clone(), 4)
                 .store(slot.clone(), int32(7)),
         );
         entry
@@ -34,7 +35,7 @@ fn logical_fields_are_bounded_and_do_not_grant_pointer_access() {
         }
         let state = entry
             .clone()
-            .with_memory(entry.memory.clone().without_local_block(&slot.block));
+            .with_memory(entry.memory().clone().without_local_block(&slot.base));
         let evaluate = |expression: &SpecExpression| {
             evaluate_spec_expression_paths_with_loop_entry_in(
                 &state,
@@ -45,29 +46,37 @@ fn logical_fields_are_bounded_and_do_not_grant_pointer_access() {
             )
             .unwrap()
         };
+        // The read names its version through a load variable whose naming is
+        // cached by term; warm it so each size measures the same lookup.
+        evaluate(&projection);
         let (values, work) =
             crate::instrumentation::measure_deterministic_work(|| evaluate(&projection));
         assert_eq!(values.len(), 1);
-        assert_eq!(values[0].value, int32(7));
+        let resolved =
+            crate::kernel::eval::read_over_write_execution_value(values[0].value.clone());
+        assert_eq!(resolved.program_type(), ProgramType::Int32);
+        assert!(resolved.matches_written_integer(&OldMachineTerm::constant(7)));
         assert!(values[0].obligations.is_empty());
         samples.push(work);
         let ordinary = SpecExpression::MemoryLoad {
-            memory: SpecMemory::Current,
-            pointer: Box::new(SpecExpression::Value(CValue::pointer(slot.clone()))),
-            value_type: CType::Int32,
+            point: SpecPoint::Current,
+            pointer: Box::new(SpecExpression::value(ProgramValue::pointer(slot.clone()))),
+            value_type: ProgramType::Int32,
+            exact: false,
         };
         let paths = evaluate(&ordinary);
         assert_eq!(paths.len(), 1);
         assert!(paths[0].obligations.is_empty());
         assert!(!PureFactContext::new().proves_memory_read_defined(
             state.memory(),
+            &Default::default(),
             &slot,
-            CType::Int32,
+            ProgramType::Int32,
         ));
         let forged = SpecExpression::AggregateFieldValue {
-            parameter: "input".to_string(),
-            pointer: Box::new(SpecExpression::Value(CValue::pointer(slot.clone()))),
-            value_type: CType::Int32,
+            parameter: "input".into(),
+            pointer: Box::new(SpecExpression::value(ProgramValue::pointer(slot.clone()))),
+            value_type: ProgramType::Int32,
         };
         assert!(evaluate(&forged).is_empty());
     }

@@ -33,13 +33,13 @@ template<class T> class Wrap<T> : Holder<T> {
     function held(this) -> T { this->value }
 }
 template<class T> void Wrap<T>::put(T x) {
-} by { execute(); simp(); }
+}
 
 void store(Holder<int>& holder, int x) {
     ensures held(holder) == x;
-} by { execute(); simp(); }
+}
 ```
 
 ```expect
-fail: failed for `Wrap<T>::put.interface_ensures_0`
+fail: inherited ensures clause from `Holder<T>::put`
 ```

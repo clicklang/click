@@ -1,6 +1,7 @@
 //! Integer literal spellings for Rust sidecars. Suffixes fix a native type;
 //! unsuffixed magnitudes remain specification integers for contextual typing.
 use super::*;
+use crate::kernel::{constant_i64, constant_u32, constant_u64};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum IntegerSuffix {
@@ -48,16 +49,45 @@ impl IntegerSuffix {
         }
     }
 
-    fn signed_width(self) -> (bool, u32) {
+    /// The suffix of the fixed-width integer type `interface_type`; plain `char`
+    /// takes the byte type of its signedness.
+    pub(super) fn of_c_type(interface_type: InterfaceType) -> Option<Self> {
+        use crate::languages::c::syntax::PlainChar;
+        Some(match interface_type {
+            InterfaceType::Int8 | InterfaceType::Char(PlainChar::Signed) => Self::I8,
+            InterfaceType::Int16 => Self::I16,
+            InterfaceType::Int32 => Self::I32,
+            InterfaceType::Int64(_) => Self::I64,
+            InterfaceType::UInt8 | InterfaceType::Char(PlainChar::Unsigned) => Self::U8,
+            InterfaceType::UInt16 => Self::U16,
+            InterfaceType::UInt32 => Self::U32,
+            InterfaceType::UInt64(_) => Self::U64,
+            _ => return None,
+        })
+    }
+
+    /// The least and greatest values of the type.
+    pub(super) fn range(self) -> (i128, i128) {
+        let format = self.machine_type().format();
+        let width = format.bits();
+        if format.is_signed() {
+            (-(1i128 << (width - 1)), (1i128 << (width - 1)) - 1)
+        } else {
+            (0, (1i128 << width) - 1)
+        }
+    }
+
+    fn machine_type(self) -> crate::kernel::MachineIntegerType {
+        use crate::kernel::MachineIntegerType as M;
         match self {
-            Self::I8 => (true, 8),
-            Self::I16 => (true, 16),
-            Self::I32 => (true, 32),
-            Self::I64 | Self::Isize => (true, 64),
-            Self::U8 => (false, 8),
-            Self::U16 => (false, 16),
-            Self::U32 => (false, 32),
-            Self::U64 | Self::Usize => (false, 64),
+            Self::I8 => M::Int8,
+            Self::I16 => M::Int16,
+            Self::I32 => M::Int32,
+            Self::I64 | Self::Isize => M::Int64,
+            Self::U8 => M::UInt8,
+            Self::U16 => M::UInt16,
+            Self::U32 => M::UInt32,
+            Self::U64 | Self::Usize => M::UInt64,
         }
     }
 }
@@ -126,9 +156,13 @@ impl IntegerLiteral {
         )
     }
 
-    fn native_value(&self, negative: bool) -> Result<CValue, String> {
+    pub(super) fn checked_constant(
+        &self,
+        negative: bool,
+    ) -> Result<crate::kernel::MachineIntegerConstant, String> {
         let suffix = self.suffix.expect("typed literal");
-        let (signed, width) = suffix.signed_width();
+        let format = suffix.machine_type().format();
+        let (signed, width) = (format.is_signed(), format.bits());
         if negative && !signed {
             return Err(format!(
                 "cannot negate a `{}` integer literal",
@@ -158,56 +192,38 @@ impl IntegerLiteral {
         } else {
             value
         };
-        let narrow = Bitvector32Term::Constant(bits as u32);
-        Ok(match suffix {
-            IntegerSuffix::I8 => CValue::Int8(narrow),
-            IntegerSuffix::I16 => CValue::Int16(narrow),
-            IntegerSuffix::I32 => CValue::Int32(narrow),
-            IntegerSuffix::U8 => CValue::UInt8(narrow),
-            IntegerSuffix::U16 => CValue::UInt16(narrow),
-            IntegerSuffix::U32 => CValue::UInt32(narrow),
-            IntegerSuffix::I64 | IntegerSuffix::Isize => {
-                CValue::Int64(Bitvector32Term::Int64Constant(bits as i64))
-            }
-            IntegerSuffix::U64 | IntegerSuffix::Usize => {
-                CValue::UInt64(Bitvector32Term::UInt64Constant(bits))
-            }
-        })
+        Ok(crate::kernel::MachineIntegerConstant::from_term_bits(
+            format,
+            u128::from(bits) & format.mask(),
+        ))
     }
 
-    pub(super) fn contract_expression(&self, negative: bool) -> Result<ContractExpression, String> {
+    pub(super) fn contract_expression(&self, negative: bool) -> Result<SyntaxTerm, String> {
         if self.suffix.is_some() {
-            return Ok(ContractExpression::CFragment(CExpression::Value(
-                self.native_value(negative)?,
-            )));
+            return Ok(SyntaxTerm::ProgramExpression(
+                crate::kernel::program_expression::checked_integer_literal(
+                    self.checked_constant(negative)?,
+                ),
+            ));
         }
-        let expression = ContractExpression::IntegerLiteral(self.digits.clone());
+        let expression = SyntaxTerm::IntegerLiteral(self.digits.clone());
         Ok(if negative {
-            ContractExpression::Negate(Box::new(expression))
+            SyntaxTerm::Negate(Box::new(expression))
         } else {
             expression
         })
     }
 
-    pub(super) fn signed_i64(&self, negative: bool) -> Result<i64, String> {
-        if self.suffix.is_some() {
-            self.native_value(negative)?;
-        }
-        let magnitude = self
-            .digits
-            .parse::<u64>()
-            .map_err(|_| "integer literal does not fit i64".to_string())?;
-        if negative && magnitude == 1 << 63 {
-            return Ok(i64::MIN);
-        }
-        let value =
-            i64::try_from(magnitude).map_err(|_| "integer literal does not fit i64".to_string())?;
-        Ok(if negative { -value } else { value })
-    }
-
-    pub(super) fn c_expression(&self, negative: bool) -> Result<C0Expression, String> {
+    pub(super) fn program_expression(&self, negative: bool) -> Result<CExpression, String> {
         let value = if self.suffix.is_some() {
-            self.native_value(negative)?
+            let constant = self.checked_constant(negative)?;
+            let format = crate::kernel::MachineIntegerType::of_format(constant.format());
+            if format == crate::kernel::MachineIntegerType::UInt64 {
+                return Ok(CExpression::UInt64Literal(constant_u64(constant.bits())));
+            }
+            format
+                .constant_value(constant)
+                .expect("checked literal at its own format")
         } else {
             let magnitude = self
                 .digits
@@ -215,50 +231,67 @@ impl IntegerLiteral {
                 .map_err(|_| "integer literal does not fit a native integer".to_string())?;
             if negative {
                 if magnitude <= 1 << 31 {
-                    CValue::Int32(Bitvector32Term::Constant(
+                    crate::kernel::int32(OldMachineTerm::constant(
                         0u32.wrapping_sub(magnitude as u32),
                     ))
                 } else if magnitude <= 1 << 63 {
-                    CValue::Int64(Bitvector32Term::Int64Constant(
-                        0u64.wrapping_sub(magnitude) as i64
-                    ))
+                    ProgramValue::int64_literal(0u64.wrapping_sub(magnitude) as i64)
                 } else {
                     return Err("negative integer literal does not fit i64".into());
                 }
             } else if magnitude <= i32::MAX as u64 {
-                CValue::Int32(Bitvector32Term::Constant(magnitude as u32))
+                crate::kernel::int32(OldMachineTerm::constant(magnitude as u32))
             } else if magnitude <= i64::MAX as u64 {
-                CValue::Int64(Bitvector32Term::Int64Constant(magnitude as i64))
+                ProgramValue::int64_literal(magnitude as i64)
             } else {
-                CValue::UInt64(Bitvector32Term::UInt64Constant(magnitude))
+                return Ok(CExpression::UInt64Literal(magnitude));
             }
         };
-        Ok(match value {
-            CValue::Int32(Bitvector32Term::Constant(bits)) => C0Expression::Int32Literal(bits),
-            CValue::UInt8(Bitvector32Term::Constant(bits)) => {
-                C0Expression::UInt8Literal(bits as u8)
-            }
-            CValue::UInt32(Bitvector32Term::Constant(bits)) => C0Expression::UInt32Literal(bits),
-            CValue::Int64(Bitvector32Term::Int64Constant(value)) => {
-                C0Expression::Int64Literal(value)
-            }
-            CValue::UInt64(Bitvector32Term::UInt64Constant(value)) => {
-                C0Expression::UInt64Literal(value)
-            }
-            CValue::Int8(Bitvector32Term::Constant(bits))
-            | CValue::Int16(Bitvector32Term::Constant(bits))
-            | CValue::UInt16(Bitvector32Term::Constant(bits)) => C0Expression::Cast {
-                c_type: match value {
-                    CValue::Int8(_) => C0Type::Int8,
-                    CValue::Int16(_) => C0Type::Int16,
-                    _ => C0Type::UInt16,
-                },
-                expression: Box::new(C0Expression::Int32Literal(bits)),
+        // Narrow literal casts spell the signed or unsigned mathematical value
+        // as an int32 literal, which is wide enough for all four formats.
+        if let Some((format, operand)) = value.written_integer_operand()
+            && format.format().bits() < 32
+        {
+            let word = operand
+                .written_literal()
+                .and_then(|literal| literal.constant_at(format))
+                .and_then(crate::kernel::MachineIntegerConstant::to_i128)
+                .expect("literal constants") as i32 as u32;
+            let interface_type = match value {
+                ProgramValue::Int8(_) => InterfaceType::Int8,
+                ProgramValue::Int16(_) => InterfaceType::Int16,
+                ProgramValue::UInt16(_) => InterfaceType::UInt16,
+                ProgramValue::UInt8(_) => return Ok(CExpression::UInt8Literal(word as u8)),
+                _ => unreachable!("narrow literal type"),
+            };
+            return Ok(CExpression::Cast {
+                interface_type,
+                expression: Box::new(CExpression::Int32Literal(word)),
                 struct_name: None,
+                struct_size: None,
                 pointee_volatile: false,
                 pointee_constant: false,
                 explicit_qualification: false,
-            },
+            });
+        }
+        Ok(match value {
+            ProgramValue::Int32(literal_word)
+                if let Some(bits) = literal_word.operand_view().written_word32_bits() =>
+            {
+                CExpression::Int32Literal(constant_u32(bits))
+            }
+            ProgramValue::UInt32(literal_word)
+                if let Some(bits) = literal_word.operand_view().written_word32_bits() =>
+            {
+                CExpression::UInt32Literal(constant_u32(bits))
+            }
+            ProgramValue::Int64(literal_word)
+                if let Some((crate::kernel::MachineIntegerType::Int64, value)) =
+                    crate::kernel::MachineOperandView::Shared(literal_word.operand_root())
+                        .written_literal_bits() =>
+            {
+                CExpression::Int64Literal(constant_i64(value))
+            }
             _ => unreachable!("literal constants"),
         })
     }
@@ -318,34 +351,86 @@ mod tests {
         };
         assert_eq!(
             parser("-0x8000_0000i64").parse_ensure_expression().unwrap(),
-            C0Expression::Int64Literal(-2147483648)
+            CExpression::Int64Literal(-2147483648)
         );
         assert_eq!(
             parser("-(0x8000_0000i32)")
                 .parse_ensure_expression()
                 .unwrap(),
-            C0Expression::Int32Literal(i32::MIN as u32)
+            CExpression::Int32Literal(i32::MIN as u32)
         );
+        for (source, format, bits) in [
+            (
+                "0xff_ffu16",
+                crate::kernel::MachineIntegerType::UInt16,
+                65535,
+            ),
+            ("-0x80i8", crate::kernel::MachineIntegerType::Int8, 128),
+            ("0x10usize", crate::kernel::MachineIntegerType::UInt64, 16),
+        ] {
+            let SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) =
+                parser(source).parse_contract_expression().unwrap()
+            else {
+                panic!("typed literal: {source}")
+            };
+            let root = value.root().expect("literal producer");
+            assert_eq!(
+                crate::kernel::MachineOperandView::Shared(root).written_leaf(),
+                Some(crate::kernel::WrittenMachineLeaf::Literal(format, bits))
+            );
+            assert!(!root.has_cached_machine_leaf());
+        }
         let expression = parser("0xff_ffu16").parse_ensure_expression().unwrap();
         assert!(matches!(
             expression,
-            C0Expression::Cast {
-                c_type: C0Type::UInt16,
+            CExpression::Cast {
+                interface_type: InterfaceType::UInt16,
                 ..
             }
         ));
         assert_eq!(parser("0x10usize").expect_number("selector").unwrap(), 16);
         assert_eq!(
             parser("-0x8000_0000_0000_0000isize")
-                .expect_signed_i64("bound")
+                .parse_ensure_expression()
                 .unwrap(),
-            i64::MIN
+            CExpression::Int64Literal(i64::MIN)
         );
         for invalid in ["0x8000_0000i32", "-(0x8000_0000i32 + 0)", "65536u16"] {
             assert!(
                 parser(invalid).parse_ensure_expression().is_err(),
                 "{invalid}"
             );
+        }
+    }
+
+    #[test]
+    fn rust_uint64_fragments_keep_range_and_suffix_checks() {
+        let parse = |literal: &str| {
+            Parser::new(&format!("{literal}; verifying \"literals.rs\";"))
+                .and_then(|mut parser| parser.parse_ensure_expression())
+        };
+        for (source, value) in [
+            ("0u64", 0),
+            ("0x8000_0000_0000_0000usize", 1 << 63),
+            ("18446744073709551615u64", u64::MAX),
+        ] {
+            assert_eq!(parse(source).unwrap(), CExpression::UInt64Literal(value));
+        }
+        for (source, expected) in [
+            ("9223372036854775807", CExpression::Int64Literal(i64::MAX)),
+            ("9223372036854775808", CExpression::UInt64Literal(1 << 63)),
+            ("18446744073709551615", CExpression::UInt64Literal(u64::MAX)),
+        ] {
+            assert_eq!(
+                IntegerLiteral::parse(source)
+                    .unwrap()
+                    .program_expression(false)
+                    .unwrap(),
+                expected
+            );
+        }
+        for source in ["18446744073709551616", "18446744073709551616u64", "-1usize"] {
+            assert!(parse(source).is_err(), "{source}");
         }
     }
 }

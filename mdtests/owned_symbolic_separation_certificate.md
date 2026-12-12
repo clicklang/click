@@ -16,9 +16,7 @@ void attach(struct holder* owner, int32* data, int32 length) {
     owns data[0..length];
     ensures owner->data == data;
 } by {
-    have separate(memory(*owner), memory(data[0..length])) by assumption();
-    execute();
-    simp();
+    have separate(memory(*owner), memory(data[0..length])) by close();
 }
 ```
 

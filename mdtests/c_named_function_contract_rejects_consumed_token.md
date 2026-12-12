@@ -31,29 +31,29 @@ contract int32 PreserveToken(int32 key) {
 int32 consume_token(int32 key) {
     consumes permit(key);
     ensures result == key;
-} by {
-    execute();
-    simp();
 }
 
 int32 apply_token(int32 (*callback)(int32), int32 key) {
     requires PreserveToken(callback);
     owns permit(key);
     ensures result == key;
-} by {
-    execute();
-    simp();
+}
+
+theorem proposed_consume_token_contract() {
+    ensures PreserveToken(&consume_token) by {
+        reveal(PreserveToken(&consume_token));
+        close();
+    }
 }
 
 int32 consumed_token_caller(int32 key) {
     owns permit(key);
     ensures result == key;
 } by {
-    execute();
-    simp();
+    apply(proposed_consume_token_contract());
 }
 ```
 
 ```expect
-fail: function `consume_token` does not satisfy named contract `PreserveToken`
+fail: contract-refinement proof does not establish `PreserveToken(&consume_token)`
 ```

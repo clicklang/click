@@ -28,12 +28,9 @@ int32 empty_repeat(int32 active) {
     views guarded(active);
 
     ensures result == 0;
-} by {
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: is reachable without establishing the active structural resource guard
+fail: must receive a retained child witness of the entry resource
 ```

@@ -4,12 +4,9 @@
 use super::*;
 use std::sync::Arc;
 
-fn anchor(range: &CMemoryRange) -> Option<Pointer> {
+fn anchor(range: &MemoryRange) -> Option<Address> {
     let offset = crate::kernel::assumptions::memory_range_anchor(range)?;
-    Some(Pointer {
-        block: range.base().block.clone(),
-        offset,
-    })
+    Some(range.base().with_offset(offset))
 }
 
 impl EqualityGraph {
@@ -19,8 +16,8 @@ impl EqualityGraph {
         insert: bool,
     ) -> bool {
         let anchors = match source.proposition() {
-            Proposition::CResourceSeparate { left, right } => {
-                let (CResource::Memory(a), CResource::Memory(b)) = (left.as_ref(), right.as_ref())
+            Proposition::ResourceSeparate { left, right } => {
+                let (Resource::Memory(a), Resource::Memory(b)) = (left.as_ref(), right.as_ref())
                 else {
                     return false;
                 };
@@ -51,13 +48,19 @@ impl EqualityGraph {
         // Indexed condition applications already propagate operand unions and
         // retain exact source payloads. No independent alias graph is needed.
         for (a, b) in [(&anchors[0], &anchors[1]), (&anchors[1], &anchors[0])] {
-            let condition = ConditionTerm::uint64_equal(
-                Bitvector32Term::pointer_address(a.clone()),
-                Bitvector32Term::pointer_address(b.clone()),
-            );
+            let condition = StoredConditionTerm::numeric_pointer_address_equal(a, b);
             // Equal anchors and literal addresses can simplify to a constant.
             // They need no indexed application (and grant no new conclusion).
-            let Some(node) = state.terms.condition_node(&condition) else {
+            let Some(node) =
+                condition
+                    .producer_view()
+                    .comparison()
+                    .and_then(|(format, relation, operands)| {
+                        state
+                            .terms
+                            .machine_comparison_node(format, relation, operands)
+                    })
+            else {
                 continue;
             };
             state.terms.adjust_pointer_fact(
@@ -75,28 +78,37 @@ impl EqualityGraph {
     /// inequality that could discard the numeric separation conclusion.
     pub(in crate::kernel) fn address_separation_source(
         &self,
-        condition: &ConditionTerm,
+        condition: crate::kernel::BooleanOperandView<'_>,
     ) -> Option<Proposition> {
-        let (a, b) = match condition {
-            ConditionTerm::PointerEqual(a, b) => (a.as_ref(), b.as_ref()),
-            ConditionTerm::Bitvector64Equal(a, b) => (a.address_pointer()?, b.address_pointer()?),
-            _ => return None,
+        let [a, b] = if let Some(pair) = condition.written_address_operands() {
+            pair
+        } else {
+            let (MachineIntegerType::Int64, CompareRelation::Equal, [a, b]) =
+                condition.comparison()?
+            else {
+                return None;
+            };
+            [
+                a.integer_address()?.written().ok()?,
+                b.integer_address()?.written().ok()?,
+            ]
         };
-        let numeric = ConditionTerm::uint64_equal(
-            Bitvector32Term::pointer_address(a.clone()),
-            Bitvector32Term::pointer_address(b.clone()),
-        );
+        let numeric = StoredConditionTerm::numeric_pointer_address_equal(a, b);
         let mut state = self.state.lock().expect("equality graph");
         if state.separation_sources.is_empty() {
             return None;
         }
-        self.prepare_condition(&mut state, &numeric);
+        let (format, relation, operands) = numeric.producer_view().comparison()?;
+        // The numeric equation registers any read or pointer inputs before its class lookup.
+        self.register_expression_operands(&mut state, operands, [], []);
         let a = state.terms.numeric_address(a);
         let b = state.terms.numeric_address(b);
         if state.terms.scalar_class_root(a) == state.terms.scalar_class_root(b) {
             return None;
         }
-        let node = state.terms.condition_node(&numeric)?;
+        let node = state
+            .terms
+            .machine_comparison_node(format, relation, operands)?;
         state
             .terms
             .pointer_facts(node, &terms::PointerFactKey::AddressSeparation)

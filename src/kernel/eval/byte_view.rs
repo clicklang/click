@@ -1,6 +1,6 @@
 //! The byte view of integer cells.
 //!
-//! Memory keeps typed cells, not bytes. A one-byte C access that lands inside
+//! SymbolicMemory keeps typed cells, not bytes. A one-byte C access that lands inside
 //! a wider integer cell, rather than on a cell of its own, still has a defined
 //! meaning once the target's byte order is known: under little-endian order,
 //! byte `k` of an integer object holds bits `8k .. 8k + 8` of its value. This
@@ -25,6 +25,167 @@ use super::*;
 /// many bytes minus one below the accessed byte.
 const WIDEST_INTEGER_CELL_BYTES: i64 = 8;
 
+/// Recover a retained byte without treating partial values as byte cells.
+pub(in crate::kernel) fn known_integer_byte(
+    memory: &SymbolicMemory,
+    pointer: &Address,
+    byte_order: Option<ByteOrder>,
+) -> Option<crate::kernel::RetainedUInt8> {
+    if let Some(value) = memory.cells.get(pointer) {
+        match value {
+            ProgramValue::UInt8(bits) => return Some(bits.clone()),
+            ProgramValue::Int8(bits) => {
+                return Some(crate::kernel::RetainedUInt8::from_written_word(
+                    OldMachineTerm::machine_integer_cast(
+                        MachineIntegerType::Int8,
+                        MachineIntegerType::UInt8,
+                        bits.export_written_word()?,
+                    ),
+                ));
+            }
+            _ => {}
+        }
+    }
+    let cell = containing_integer_cell(memory, pointer, byte_order)?;
+    retained_integer_cell_byte(&cell.value, cell.byte)
+}
+
+pub(in crate::kernel) fn mask_byte(
+    value: crate::kernel::RetainedUInt8,
+    mask: u8,
+) -> crate::kernel::RetainedUInt8 {
+    use MachineIntegerType::{UInt8, UInt32};
+    if mask == u8::MAX {
+        return value;
+    }
+    let value = value.export_written_word().expect("written byte");
+    let word = OldMachineTerm::machine_integer_cast(UInt8, UInt32, value);
+    let bits =
+        OldMachineTerm::bitwise_and_at(UInt32, word, OldMachineTerm::constant(u32::from(mask)));
+    crate::kernel::RetainedUInt8::from_written_word(OldMachineTerm::machine_integer_cast(
+        UInt32, UInt8, bits,
+    ))
+}
+
+pub(super) fn merge_byte_bits(
+    left: crate::kernel::RetainedUInt8,
+    right: crate::kernel::RetainedUInt8,
+) -> crate::kernel::RetainedUInt8 {
+    use MachineIntegerType::{UInt8, UInt32};
+    let left = OldMachineTerm::machine_integer_cast(
+        UInt8,
+        UInt32,
+        left.export_written_word().expect("written byte"),
+    );
+    let right = OldMachineTerm::machine_integer_cast(
+        UInt8,
+        UInt32,
+        right.export_written_word().expect("written byte"),
+    );
+    let word = OldMachineTerm::bitwise_or_at(UInt32, left, right);
+    crate::kernel::RetainedUInt8::from_written_word(OldMachineTerm::machine_integer_cast(
+        UInt32, UInt8, word,
+    ))
+}
+
+/// A completed byte output for a declared uint32 relates its word and bytes.
+/// The equation names only the selected output state; initialization and
+/// authority come from the checked output transfer, not from this equation.
+pub(in crate::kernel) fn declared_uint32_read_representation(
+    point: &ProgramPoint,
+    pointer: &Address,
+    byte_order: Option<ByteOrder>,
+) -> Option<Proposition> {
+    if byte_order != Some(ByteOrder::Little) || pointer.offset.as_const() != Some(0) {
+        return None;
+    }
+    crate::instrumentation::record_deterministic_work(1);
+    let seen_memory = point.seen_memory();
+    let memory = seen_memory.memory();
+    let declaration = memory.blocks.get(&pointer.base)?;
+    if declaration.declared_scalar_type != Some(ProgramType::UInt32)
+        || declaration.size().as_const() != Some(4)
+        || memory.is_ended_local_address(pointer)
+    {
+        return None;
+    }
+    let value = super::memory_loads::canonical_cell_load(point, pointer, ProgramType::UInt32);
+    let mut assembled = OldMachineTerm::constant(0);
+    for byte in 0..4 {
+        crate::instrumentation::record_deterministic_work(1);
+        let read = super::memory_loads::canonical_cell_load(
+            point,
+            &pointer.offset_by_bytes(byte),
+            ProgramType::UInt8,
+        );
+        let bits = byte_word(&ProgramValue::UInt8(
+            crate::kernel::RetainedUInt8::from_written_word(read),
+        ))?;
+        assembled = OldMachineTerm::bitwise_or(
+            assembled,
+            OldMachineTerm::unsigned_shift_left(bits, OldMachineTerm::constant(8 * byte)),
+        );
+    }
+    Some(Proposition::condition_is(
+        StoredConditionTerm::written_machine_comparison_with_raw_reads(
+            MachineIntegerType::UInt32,
+            CompareRelation::Equal,
+            [&value, &assembled].map(MachineOperandView::Old),
+        ),
+        true,
+    ))
+}
+
+/// Assemble the logical read of one declared word from complete indexed
+/// byte writes. Its term is the ordinary Click byte expression, with each
+/// byte naming its own version. The access itself has its own obligations.
+pub(in crate::kernel) fn indexed_uint32_byte_read(
+    point: &ProgramPoint,
+    pointer: &Address,
+    byte_order: Option<ByteOrder>,
+) -> Option<(ProgramValue, ExecutionFacts)> {
+    if byte_order != Some(ByteOrder::Little)
+        || !matches!(pointer.offset.view(), OffsetView::Constant(0))
+        || point.seen_memory().memory().is_ended_local_address(pointer)
+    {
+        return None;
+    }
+    // This is the original declared storage, not a cast of a byte buffer.
+    let seen_memory = point.seen_memory();
+    let declaration = seen_memory.memory().blocks.get(&pointer.base)?;
+    if declaration.declared_scalar_type != Some(ProgramType::UInt32)
+        || declaration.size().as_const() != Some(4)
+    {
+        return None;
+    }
+    let mut facts = ExecutionFacts::new();
+    let mut packed = OldMachineTerm::constant(0);
+    for byte in 0..4 {
+        crate::instrumentation::record_deterministic_work(1);
+        let address = pointer.offset_by_bytes(byte);
+        let version = point.indexed_integer_version(&address, LoadKind::UInt8)?;
+        let path = super::memory_loads::evaluate_indexed_read(
+            version,
+            point,
+            address,
+            ProgramType::UInt8,
+            facts,
+            Vec::new(),
+        );
+        let ExpressionOutcome::Value(value) = path.outcome else {
+            unreachable!("indexed byte read");
+        };
+        facts = path.facts;
+        let term = byte_word(&value)?;
+        let shifted = OldMachineTerm::unsigned_shift_left(term, OldMachineTerm::constant(8 * byte));
+        packed = OldMachineTerm::bitwise_or(packed, shifted);
+    }
+    Some((
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(packed)),
+        facts,
+    ))
+}
+
 /// Completes an automatic uint32 object's representation when this character
 /// store supplies its last missing byte. Its declaration, not the requested
 /// load type or the allocation's size, selects the object being initialized.
@@ -35,11 +196,11 @@ const WIDEST_INTEGER_CELL_BYTES: i64 = 8;
 /// existing integer cell: the resulting typed cell replaces the byte cells,
 /// and the ordinary store transition invalidates overlapping cached values.
 pub(in crate::kernel) fn assemble_declared_uint32_after_byte_store(
-    memory: &CMemory,
-    pointer: &Pointer,
-    stored: &CValue,
+    memory: &SymbolicMemory,
+    pointer: &Address,
+    stored: &ProgramValue,
     byte_order: Option<ByteOrder>,
-) -> Option<(Pointer, CValue)> {
+) -> Option<(Address, ProgramValue)> {
     if byte_order != Some(ByteOrder::Little) {
         return None;
     }
@@ -48,26 +209,17 @@ pub(in crate::kernel) fn assemble_declared_uint32_after_byte_store(
         return None;
     }
     crate::instrumentation::record_deterministic_work(1);
-    let declaration = memory.blocks.get(&pointer.block)?;
-    if declaration.declared_scalar_type != Some(CType::UInt32)
-        || declaration.size.as_const() != Some(4)
+    let declaration = memory.blocks.get(&pointer.base)?;
+    if declaration.declared_scalar_type != Some(ProgramType::UInt32)
+        || declaration.size().as_const() != Some(4)
         || memory.is_ended_local_address(pointer)
     {
         return None;
     }
-    let as_byte = |value: &CValue| match value {
-        CValue::UInt8(bits) | CValue::Int8(bits) => Some(Bitvector32Term::bitwise_and(
-            bits.clone(),
-            Bitvector32Term::Constant(0xFF),
-        )),
-        _ => None,
-    };
+    let as_byte = byte_word;
     let incoming = as_byte(stored)?;
-    let start = Pointer {
-        block: pointer.block.clone(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let mut assembled = Bitvector32Term::Constant(0);
+    let start = pointer.with_offset(AddressOffset::constant(0));
+    let mut assembled = OldMachineTerm::constant(0);
     for byte in 0..4 {
         crate::instrumentation::record_deterministic_work(1);
         let bits = if byte == offset {
@@ -75,41 +227,55 @@ pub(in crate::kernel) fn assemble_declared_uint32_after_byte_store(
         } else {
             as_byte(&memory.cells.get(&start.offset_by_bytes(byte as u32))?)?
         };
-        assembled = Bitvector32Term::bitwise_or(
+        assembled = OldMachineTerm::bitwise_or(
             assembled,
-            Bitvector32Term::unsigned_shift_left(bits, Bitvector32Term::Constant(8 * byte as u32)),
+            OldMachineTerm::unsigned_shift_left(bits, OldMachineTerm::constant(8 * byte as u32)),
         );
     }
-    Some((start, CValue::UInt32(assembled)))
+    Some((
+        start,
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(assembled)),
+    ))
+}
+
+/// The 32-bit word of a stored byte, `0..=255`: the zero extension of its
+/// eight bits, `uint8` read directly and `int8` through its conversion to
+/// `uint8`. `None` for a value that is not a byte.
+fn byte_word(value: &ProgramValue) -> Option<OldMachineTerm> {
+    use crate::kernel::MachineIntegerType as Ty;
+    let byte = match value {
+        ProgramValue::UInt8(bits) => bits.export_written_word()?,
+        ProgramValue::Int8(bits) => {
+            OldMachineTerm::machine_integer_cast(Ty::Int8, Ty::UInt8, bits.export_written_word()?)
+        }
+        _ => return None,
+    };
+    Some(OldMachineTerm::machine_integer_cast(
+        Ty::UInt8,
+        Ty::Int32,
+        byte,
+    ))
 }
 
 /// An integer cell that contains a one-byte access without starting at it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::kernel) struct ContainingIntegerCell {
     /// The cell's own address, `(block, const o')`.
-    pub(in crate::kernel) pointer: Pointer,
+    pub(in crate::kernel) pointer: Address,
     /// The cell's value, an integer variant wider than one byte.
-    pub(in crate::kernel) value: CValue,
+    pub(in crate::kernel) value: ProgramValue,
     /// Which byte of the cell's representation the access names, `o - o'`.
     pub(in crate::kernel) byte: u32,
 }
 
 /// The byte width of an integer cell, or `None` for a cell with no byte view.
-fn integer_cell_width(value: &CValue) -> Option<u32> {
-    match value.numeric_value() {
-        CValue::PointerInteger(_) => unreachable!("numeric projection"),
-        CValue::Int8(_) | CValue::UInt8(_) => Some(1),
-        CValue::Int16(_) | CValue::UInt16(_) => Some(2),
-        CValue::Int32(_) | CValue::UInt32(_) => Some(4),
-        CValue::Int64(_) | CValue::UInt64(_) => Some(8),
-        CValue::Int128(_)
-        | CValue::UInt128(_)
-        | CValue::Void
-        | CValue::Bool(_)
-        | CValue::Pointer(_)
-        | CValue::Parameter(_)
-        | CValue::Float32(_)
-        | CValue::Float64(_) => None,
+fn integer_cell_width(value_type: ProgramType) -> Option<u32> {
+    match value_type {
+        ProgramType::Int8 | ProgramType::UInt8 => Some(1),
+        ProgramType::Int16 | ProgramType::UInt16 => Some(2),
+        ProgramType::Int32 | ProgramType::UInt32 => Some(4),
+        ProgramType::Int64 | ProgramType::UInt64 => Some(8),
+        _ => None,
     }
 }
 
@@ -123,14 +289,14 @@ fn integer_cell_width(value: &CValue) -> Option<u32> {
 /// overlapping cell, or an overlapping cell with no byte view (pointer,
 /// float, `_Bool`).
 pub(in crate::kernel) fn containing_integer_cell(
-    memory: &CMemory,
-    pointer: &Pointer,
+    memory: &SymbolicMemory,
+    pointer: &Address,
     byte_order: Option<ByteOrder>,
 ) -> Option<ContainingIntegerCell> {
     if byte_order != Some(ByteOrder::Little) {
         return None;
     }
-    let PointerOffsetTerm::Constant(offset) = pointer.offset else {
+    let OffsetView::Constant(offset) = pointer.offset.view() else {
         return None;
     };
     crate::instrumentation::record_deterministic_work(1);
@@ -138,97 +304,153 @@ pub(in crate::kernel) fn containing_integer_cell(
     // a wider integer (byte 0). A one-byte cell there is the access's own
     // cell, which the exact rules read and write; a cell with no byte view
     // is refused.
-    if let Some(value) = memory.cells.get(pointer) {
-        return (integer_cell_width(&value)? > 1).then(|| ContainingIntegerCell {
+    if let Some(value) = memory.cells.get_retained(pointer) {
+        return (integer_cell_width(value.program_type())? > 1).then(|| ContainingIntegerCell {
             pointer: pointer.clone(),
-            value: value.clone(),
+            value: value.into_native(),
             byte: 0,
         });
     }
     let lowest = offset.checked_sub(WIDEST_INTEGER_CELL_BYTES - 1)?;
-    let start = Pointer {
-        block: pointer.block.clone(),
-        offset: PointerOffsetTerm::Constant(lowest),
-    };
-    // Constant offsets order before every other offset form and among
-    // themselves by value, so this range is exactly the cells of this block
-    // at constant offsets `lowest .. offset`: at most seven entries.
-    for (cell_pointer, value) in memory.cells.range(start..pointer.clone()).rev() {
+    // There are at most seven possible starts. Exact lookups use the
+    // concrete and run indexes without materializing the logical cell map.
+    for cell_offset in (lowest..offset).rev() {
+        let cell_pointer = pointer.with_offset(AddressOffset::constant(cell_offset));
         crate::instrumentation::record_deterministic_work(1);
-        let PointerOffsetTerm::Constant(cell_offset) = cell_pointer.offset else {
+        let Some(value) = memory.cells.get(&cell_pointer) else {
             continue;
         };
-        let reach = match integer_cell_width(value) {
-            Some(width) => i64::from(width),
-            None => i64::from(crate::kernel::reasoning::cell_access_byte_width(value)),
-        };
-        if cell_offset + reach <= offset {
+        let width = integer_cell_width(value.program_type());
+        let reach =
+            width.unwrap_or_else(|| crate::kernel::reasoning::cell_access_byte_width(&value));
+        let byte = (offset - cell_offset) as u32;
+        if reach <= byte {
             continue;
         }
         // The nearest overlapping cell decides. A cell without a byte view
         // refuses the access rather than letting a farther cell answer.
-        integer_cell_width(value)?;
+        width?;
         return Some(ContainingIntegerCell {
-            pointer: cell_pointer.clone(),
-            value: value.clone(),
-            byte: u32::try_from(offset - cell_offset).ok()?,
+            pointer: cell_pointer,
+            value,
+            byte,
         });
     }
     None
 }
 
 /// Byte `byte` of an integer cell's little-endian representation, as the
-/// zero-extended 32-bit term of an `unsigned char`: `(v >> 8k) & 0xFF`.
-pub(in crate::kernel) fn integer_cell_byte(value: &CValue, byte: u32) -> Option<Bitvector32Term> {
+/// `unsigned char` it is: the conversion to `uint8` of `v >> 8k`, a native
+/// 8-bit term. A 16-bit value is read through its 32-bit widening, whose
+/// low sixteen bits are its representation whatever its signedness.
+pub(in crate::kernel) fn integer_cell_byte(
+    value: &ProgramValue,
+    byte: u32,
+) -> Option<OldMachineTerm> {
+    use crate::kernel::MachineIntegerType as Ty;
     let value = value.numeric_value();
-    let width = integer_cell_width(value)?;
+    let width = integer_cell_width(value.program_type())?;
     if byte >= width {
         return None;
     }
     let shift = 8 * byte;
+    let word = |term: OldMachineTerm| {
+        let shifted = if shift == 0 {
+            term
+        } else {
+            OldMachineTerm::logical_shift_right(term, OldMachineTerm::constant(shift))
+        };
+        OldMachineTerm::machine_integer_cast(Ty::UInt32, Ty::UInt8, shifted)
+    };
     Some(match value {
-        CValue::Int16(term) | CValue::UInt16(term) | CValue::Int32(term) | CValue::UInt32(term) => {
-            // A 16-bit value's 32-bit term is its sign or zero extension, so
-            // its low sixteen bits are its representation either way.
-            Bitvector32Term::bitwise_and(
-                Bitvector32Term::logical_shift_right(
-                    term.clone(),
-                    Bitvector32Term::Constant(shift),
-                ),
-                Bitvector32Term::Constant(0xFF),
-            )
-        }
-        CValue::Int64(term) | CValue::UInt64(term) => {
-            let bits = match value {
-                CValue::Int64(_) => Bitvector32Term::uint64_from_int64(term.clone()),
-                _ => term.clone(),
-            };
-            Bitvector32Term::uint32_from_64(Bitvector32Term::uint64_bitwise_and(
-                Bitvector32Term::uint64_logical_shift_right(
-                    bits,
-                    Bitvector32Term::UInt64Constant(u64::from(shift)),
-                ),
-                Bitvector32Term::UInt64Constant(0xFF),
+        value @ (ProgramValue::Int16(_) | ProgramValue::UInt16(_)) => {
+            let (format, operand) = value.written_integer_operand()?;
+            word(OldMachineTerm::machine_integer_cast(
+                format,
+                Ty::UInt32,
+                operand.written_predicate_operand().into_owned(),
             ))
+        }
+        ProgramValue::Int32(_) | ProgramValue::UInt32(_) => {
+            let (_, operand) = value.written_integer_operand()?;
+            word(operand.try_written_predicate_operand().ok()?.into_owned())
+        }
+        ProgramValue::Int64(_) | ProgramValue::UInt64(_) => {
+            let (format, _) = value.written_integer_operand()?;
+            let bits = crate::kernel::spec::program_value_bitvector_term(value)?;
+            let bits = if format == Ty::Int64 {
+                OldMachineTerm::uint64_from_int64(bits)
+            } else {
+                bits
+            };
+            let shifted = if shift == 0 {
+                bits
+            } else {
+                OldMachineTerm::uint64_logical_shift_right(
+                    bits,
+                    OldMachineTerm::uint64_constant(u64::from(shift)),
+                )
+            };
+            OldMachineTerm::machine_integer_cast(Ty::UInt64, Ty::UInt8, shifted)
         }
         _ => return None,
     })
 }
 
+fn retained_integer_cell_byte(
+    value: &ProgramValue,
+    byte: u32,
+) -> Option<crate::kernel::RetainedUInt8> {
+    use crate::kernel::{KernelTerm, MachineBinaryOp, MachineIntegerType as Ty, RetainedUInt8};
+    if let ProgramValue::UInt64(word) = value.numeric_value()
+        && byte < 8
+    {
+        let shifted = if byte == 0 {
+            Some(word.clone())
+        } else {
+            word.clone()
+                .operator_binary(
+                    MachineBinaryOp::ShiftRight,
+                    KernelTerm::machine_word(Ty::UInt64, u128::from(8 * byte)),
+                )
+                .ok()
+        };
+        if let Some(shifted) = shifted
+            && shifted.operand_root().is_shared_machine_operand()
+            && let Some(byte) = RetainedUInt8::from_exact_root(
+                &shifted
+                    .operand_root()
+                    .checking_machine_cast(Ty::UInt64, Ty::UInt8),
+            )
+        {
+            return Some(byte);
+        }
+    }
+    integer_cell_byte(value, byte).map(RetainedUInt8::from_written_word)
+}
+
 /// The value a one-byte load of `value_type` reads from byte `byte` of an
 /// integer cell. An `unsigned char` reads the byte; a `signed char` reads its
-/// sign extension, which is decided here only for a constant byte. A
-/// symbolic signed byte has no sign-extension term to use, so it is refused.
+/// two's-complement reading, which is decided here only for a constant
+/// byte; a symbolic signed byte view is refused, as before native bytes.
 pub(in crate::kernel) fn byte_view_load_value(
     cell: &ContainingIntegerCell,
-    value_type: CType,
-) -> Option<CValue> {
-    let byte = integer_cell_byte(&cell.value, cell.byte)?;
+    value_type: ProgramType,
+) -> Option<ProgramValue> {
+    use crate::kernel::MachineIntegerType as Ty;
+    let byte = retained_integer_cell_byte(&cell.value, cell.byte)?;
     match value_type {
-        CType::UInt8 => Some(CValue::UInt8(byte)),
-        CType::Int8 => byte
-            .as_const()
-            .map(|byte| CValue::Int8(Bitvector32Term::Constant(byte as u8 as i8 as i32 as u32))),
+        ProgramType::UInt8 => Some(ProgramValue::UInt8(byte)),
+        ProgramType::Int8 => {
+            let bits = byte
+                .operand_view()
+                .written_literal()?
+                .constant_at(Ty::UInt8)?
+                .bits();
+            Some(ProgramValue::Int8(crate::kernel::RetainedInt8::literal(
+                bits,
+            )))
+        }
         _ => None,
     }
 }
@@ -243,53 +465,93 @@ pub(in crate::kernel) fn byte_view_load_value(
 /// `None` leaves the store to forget the cell, as it did before this view.
 pub(in crate::kernel) fn integer_cell_with_byte(
     cell: &ContainingIntegerCell,
-    stored: &CValue,
-) -> Option<CValue> {
-    let width = integer_cell_width(&cell.value)?;
+    stored: &ProgramValue,
+) -> Option<ProgramValue> {
+    let width = integer_cell_width(cell.value.program_type())?;
     if width <= 1 || cell.byte >= width {
         return None;
     }
-    let byte = match stored {
-        CValue::UInt8(term) => term.clone(),
-        CValue::Int8(term) => {
-            Bitvector32Term::bitwise_and(term.clone(), Bitvector32Term::Constant(0xFF))
-        }
-        _ => return None,
-    };
     let shift = 8 * cell.byte;
     // `byte < width <= 8`, so the 64-bit shift is in range; the 32-bit mask
     // is only used by cells of at most four bytes, where it is too.
     let mask32 = !0xFFu32.checked_shl(shift).unwrap_or(0);
     let mask64 = !(0xFFu64 << shift);
-    let update32 = |term: &Bitvector32Term| {
-        Bitvector32Term::bitwise_or(
-            Bitvector32Term::bitwise_and(term.clone(), Bitvector32Term::Constant(mask32)),
-            Bitvector32Term::unsigned_shift_left(byte.clone(), Bitvector32Term::Constant(shift)),
+    use crate::kernel::MachineIntegerType as Ty;
+    if let ProgramValue::UInt64(term) = cell.value.numeric_value() {
+        use crate::kernel::{KernelTerm, MachineBinaryOp as Op, RetainedUInt64};
+
+        let retained_byte = match stored {
+            ProgramValue::UInt8(bits) if bits.operand_root().is_shared_machine_operand() => {
+                let byte = bits
+                    .operand_root()
+                    .checking_machine_cast_preserving_sign_pairs(Ty::UInt8, Ty::Int32);
+                // The widened byte is nonnegative. Keep the same unsigned
+                // extension spelling that the byte-store path has always used.
+                let wide = byte.checking_legacy_machine_conversion(Ty::UInt32, Ty::UInt64);
+                RetainedUInt64::from_operator_result(wide).ok()
+            }
+            _ => None,
+        };
+        let byte = retained_byte.or_else(|| {
+            RetainedUInt64::from_exact_word(OldMachineTerm::uint64_from_32(byte_word(stored)?))
+        })?;
+        let literal = |bits| KernelTerm::machine_word(Ty::UInt64, bits);
+        let masked = term
+            .clone()
+            .operator_binary(Op::BitwiseAnd, literal(u128::from(mask64)))
+            .ok()?;
+        let shifted = byte
+            .operator_binary(Op::ShiftLeft, literal(u128::from(shift)))
+            .ok()?;
+        return Some(ProgramValue::UInt64(
+            masked
+                .operator_binary(Op::BitwiseOr, shifted.into_operator_root())
+                .ok()?,
+        ));
+    }
+
+    let byte = byte_word(stored)?;
+    let update32 = |term: &OldMachineTerm| {
+        OldMachineTerm::bitwise_or(
+            OldMachineTerm::bitwise_and(term.clone(), OldMachineTerm::constant(mask32)),
+            OldMachineTerm::unsigned_shift_left(byte.clone(), OldMachineTerm::constant(shift)),
         )
     };
     Some(match cell.value.numeric_value() {
-        CValue::UInt16(term) => CValue::UInt16(update32(term)),
-        CValue::Int32(term) => CValue::Int32(update32(term)),
-        CValue::UInt32(term) => CValue::UInt32(update32(term)),
-        CValue::UInt64(term) => CValue::UInt64(Bitvector32Term::uint64_bitwise_or(
-            Bitvector32Term::uint64_bitwise_and(
-                term.clone(),
-                Bitvector32Term::UInt64Constant(mask64),
-            ),
-            Bitvector32Term::uint64_shift_left(
-                Bitvector32Term::uint64_from_32(byte),
-                Bitvector32Term::UInt64Constant(u64::from(shift)),
-            ),
-        )),
-        CValue::Int16(term) => {
-            let (value, byte) = (term.as_const()?, byte.as_const()?);
-            let bits = (value & 0xFFFF & mask32) | ((byte & 0xFF) << shift);
-            CValue::Int16(Bitvector32Term::Constant(bits as u16 as i16 as i32 as u32))
+        // A 16-bit cell is updated in its 32-bit widening and converted back.
+        ProgramValue::UInt16(term) => {
+            let word = term.export_written_word()?;
+            let updated = OldMachineTerm::machine_integer_cast(
+                Ty::UInt32,
+                Ty::UInt16,
+                update32(&OldMachineTerm::machine_integer_cast(
+                    Ty::UInt16,
+                    Ty::UInt32,
+                    word,
+                )),
+            );
+            crate::kernel::wrap_exact_machine_value(Ty::UInt16, updated)?
         }
-        CValue::Int64(term) => {
-            let (value, byte) = (term.int64_as_const()?, byte.as_const()?);
+        ProgramValue::Int32(term) => crate::kernel::int32(update32(&term.export_written_word()?)),
+        ProgramValue::UInt32(term) => {
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(update32(
+                &term.export_written_word()?,
+            )))
+        }
+        ProgramValue::Int16(term) => {
+            let value = MachineOperandView::Shared(term.operand_root())
+                .written_literal()?
+                .constant_at(Ty::Int16)?
+                .bits() as u32;
+            let byte = byte.as_const()?;
+            let bits = (value & 0xFFFF & mask32) | ((byte & 0xFF) << shift);
+            crate::kernel::int16(bits as u16 as i16 as i32 as u32)
+        }
+        ProgramValue::Int64(term) => {
+            let operand = MachineOperandView::Shared(term.operand_root());
+            let (value, byte) = (operand.int64_constant()?, byte.as_const()?);
             let bits = (value as u64 & mask64) | (u64::from(byte & 0xFF) << shift);
-            CValue::Int64(Bitvector32Term::Int64Constant(bits as i64))
+            ProgramValue::int64_literal(bits as i64)
         }
         _ => return None,
     })

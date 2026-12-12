@@ -1,4 +1,4 @@
-# `arithmetic()` bounds an operand through another premise
+# `deduce` bounds an operand through another premise
 
 `0 <= i` and `i < n` keep `n - i` inside `int32`: together they say `n >= 1`.
 The checker used to bound each operand only by premises naming that operand
@@ -22,10 +22,10 @@ int32 gap(int32 n, int32 i) {
     requires i < n;
     ensures result == 0;
 } by {
-    have 1 <= n - i by { arithmetic() using { 0 <= i; i < n; }; }
-    have n - i - 1 < n - i by { arithmetic() using { i >= 0; i < n; }; }
+    have 1 <= n - i by { deduce(0 <= i, i < n); }
+    have n - i - 1 < n - i by { deduce(i >= 0, i < n); }
     step();
-    simp();
+    close();
 }
 ```
 

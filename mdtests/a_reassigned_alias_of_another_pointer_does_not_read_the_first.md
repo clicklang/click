@@ -29,16 +29,13 @@ int read_after_moving(int *p, int *r, int n) {
 verifying "view.c";
 verifying "caller.c";
 
-const int *view(int *p) { ensures result == p; } by { execute(); simp(); }
+const int *view(int *p) { ensures result == p; }
 
 int read_after_moving(int *p, int *r, int n) {
     views p[0..n];
     views r[0..n];
     requires 0 < n;
     ensures result == p[0];
-} by {
-    execute();
-    simp();
 }
 ```
 

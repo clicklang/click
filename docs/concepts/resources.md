@@ -23,10 +23,10 @@ memory accesses must be covered by the current resource context:
 
 - a load requires a viewed or owned memory resource,
 - a store requires an owned memory resource,
-- automatic scalar declarations create ownership of their exact byte extent;
+- automatic scalar declarations create ownership of their exact byte size;
   ordinary local access uses it without additional proof annotations,
 - ordinary record declarations and construction destinations create ownership
-  of their complete byte extent, including padding, without initializing fields;
+  of their complete byte size, including padding, without initializing fields;
 - legacy automatic arrays retain implicit local access.
 
 Scalar allocation ownership is independent of initialization. It can be lent to
@@ -36,7 +36,7 @@ implicit capability for direct local access.
 
 ## Resource context and families
 
-Internally, Click represents resource facts as `CResourceFact` values. A
+Internally, Click represents resource facts as `ResourceFact` values. A
 resource is the bare object being described, such as `memory(p[0..n])`; a
 resource fact is that resource with an access mode, such as
 `view(memory(p[0..n]))` or `own(memory(p[0..n]))`. Resource facts are what the
@@ -90,7 +90,7 @@ For an external read, `views` is normally enough:
 int32 first(int32 p[]) {
     views p[0..1];
 
-    ensures result == p[0] by auto();
+    ensures result == p[0];
 }
 ```
 
@@ -117,7 +117,7 @@ the same symbolic value: nothing that could change the cell is allowed to run.
 int32 peek(int32 p[]) {
     views p[0..1];
     ensures reads_agree: result == 1;
-} by { execute(); simp(); }
+}
 ```
 
 Here the C body reads `p[0]` twice and returns `a == b`; the two loads are one
@@ -140,7 +140,7 @@ effect of an opaque call all obey the same rule.
 A contract cannot own and view the same memory. Click refuses such a contract
 when the function is entered and again when a call to it is planned, naming the
 clauses that overlap. Reading through a second pointer needs no second clause:
-ownership already authorizes the read, however the address is spelled.
+ownership already authorizes the read, however the address is written.
 
 Borrowing is partial. `owns a[0..8]` can supply a helper's `views a[2..4]`, and
 the caller keeps `a[0..2]` and `a[4..8]` writable for the call; the lent middle
@@ -168,8 +168,8 @@ changes it again.
 <!-- verified-example: mdtests/resource_summary_splits_write_range.md -->
 ```click
 int32 write_first(int32 p[]) {
-    owns p[0..1] by auto();
-    ensures writes_first: p[0] == 1 by auto();
+    owns p[0..1];
+    ensures writes_first: p[0] == 1;
 }
 ```
 
@@ -188,12 +188,12 @@ Function calls use the callee's verified contract as an opaque summary:
 <!-- verified-example: mdtests/permission_call_returns_write.md -->
 ```click
 int32 write_and_return_permission(int32 p[]) {
-    owns p[0..1] by auto();
+    owns p[0..1];
     ...
 }
 
 int32 call_write_and_keep_permission(int32 p[]) {
-    owns p[0..1] by auto();
+    owns p[0..1];
 }
 ```
 
@@ -201,8 +201,9 @@ The caller must have a resource that covers every callee resource requirement.
 `step()` checks the pure and resource preconditions, advances across the
 entire call, transfers the declared resources, applies the memory effect, and
 adds the pure postconditions. It does not execute the callee body. The callee
-must therefore have been verified earlier in the file; otherwise Click reports
-that its contract has not been verified yet. A viewed range rooted in a caller
+must therefore have a contract in the sidecar, as a function the sidecar
+verifies (in any order) or as an `extern` declaration; otherwise Click reports
+that the sidecar states no contract for it. A viewed range rooted in a caller
 local is borrowed from the caller frame's implicit ownership; external ranges
 still require explicit resource facts.
 
@@ -215,7 +216,7 @@ the state at that call's entry.
 Public postconditions remain usable when a call result is assigned to a C
 local and that local is passed to later verified calls. Click can compose the
 result equality with those later calls' postconditions, including across
-explicit program-point snapshots. Expansion spells the chain with source C
+explicit `at(...)` points. Expansion writes the chain with source C
 locals and fields; symbolic call identities, havoc markers, and other
 execution-only facts remain kernel details rather than Surface Click premises.
 
@@ -297,17 +298,17 @@ footprint the callee's clauses denote, and what the call returns. Where a
 proof binds the callee's instance binders, by a call map or by a named
 contract's proof arguments, one kernel check binds them: an instance the
 caller does not own, or one instance supplying two binders, is refused the
-same way in either spelling.
+same way in either form.
 
 A held instance supplies a required one when their arguments are proved
 equal. A pointer argument of a declared resource is compared by address and
-designation, not by the view a cast selects: the resource names the object at
+provenance, not by the view a cast selects: the resource names the object at
 the address, and the view only bounds C accesses through the pointer, which
 the resource's own clauses check when they are evaluated. A kernel token whose
 identity is itself bounds evidence keeps the complete comparison, so a member
 pointer does not claim its enclosing object's `allocation(p, n)`
 (`mdtests/a_member_pointer_does_not_claim_its_enclosing_allocation_bounds.md`). A caller holding `size_metadata(rb_old)`
-therefore supplies a callee's `size_metadata((struct rb_node*)(void*)node)`
+therefore supplies a callee's `size_metadata(node as (uint8 *) as (struct rb_node *))`
 for `node = container_of(rb_old, struct sized_node, rb)`
 (`mdtests/a_resource_argument_matches_across_a_cast_that_selects_another_view.md`),
 and an instance for another node still does not
@@ -321,7 +322,7 @@ used as a conservative write footprint.
 Loads outside that footprint are preserved across the opaque call. This
 includes adjacent struct fields and composes across several calls, so callers
 do not need to save and restore unchanged metadata merely to give it a stable
-proof spelling. Expansion exposes only ordinary source-level premises such as
+name in the proof. Expansion exposes only ordinary source-level premises such as
 the relevant `viewable(...)` range; call-havoc identities remain internal.
 Preserving a dependent load such as `owner->data[i]` additionally requires the
 address inputs (`owner->data` and `i`) and the target range to remain stable.
@@ -330,11 +331,42 @@ equality.
 
 Opaque summaries support comparison, logical, quantified, predicate-call,
 `separate(...)`, `contains(...)`, and `viewable(...)` propositions, including
-`old(...)` and `at(function.entry, ...)`. A contract containing a snapshot of
-an internal statement or loop program point can still be verified directly, but that
-snapshot is not visible at an opaque call site. Calling such a function reports
+`old(...)` and `at(function.entry, ...)`. A contract containing an `at(...)` of
+an internal statement or loop point can still be verified directly, but that
+point is not visible at an opaque call site. Calling such a function reports
 that its contract cannot be exposed opaquely rather than reporting a dependency
 ordering error.
+
+### Producing a view
+
+A function can leave a bare memory view in its caller's resources:
+
+<!-- verified-example: mdtests/explicit_produced_view.md -->
+```click
+int32* first(int32* left, int32* right) {
+    views *left as left_input;
+    views *right;
+    produces view(*left) from left_input;
+    ensures result == left;
+}
+```
+
+`from left_input` selects the input view that must cover the output. The
+produced view keeps that borrow active after the call. A write through any
+pointer to the protected memory is blocked. Other disjoint memory remains
+writable. The pure postcondition relates the resource to the C result.
+
+When exactly one input view has the same lowered memory range as the
+output, `produces view(*left);` selects it directly. The base expression,
+bounds, and element width must match. An alias equality or a larger input
+range can justify coverage once you name the source with `from`. An output
+with zero or multiple direct matches requires that explicit source.
+
+In a caller's proof, `release_view(*p);` gives up the exact held memory view
+when `p` points to that cell. Other views sharing its hold remain usable.
+The hold ends when its last view is gone. Once all holds end, the borrow can
+restore the ownership the caller lent. A borrowed input of the caller still
+has its own lifetime. Releasing the view is a proof step with no C operation.
 
 ## Abstract resources
 
@@ -350,7 +382,7 @@ Then a contract can require and return instances of that resource:
 <!-- verified-example: mdtests/token_resource_borrow_return.md -->
 ```click
 int32 borrow_fd(int32 fd) {
-    owns open_fd(fd) by auto();
+    owns open_fd(fd);
 }
 ```
 
@@ -409,6 +441,15 @@ population. A view, a control for another population, or a transferred
 authority cannot justify it. At function entry the count is arbitrary,
 constrained by the control invariant and supplied preconditions; it is not zero.
 Contracts and proof expressions use the same checked rule.
+
+A proof also names authority as a resource subject in `contains`, `separate`
+and `*`, written as in a contract: `authority(slot(&pool, _))` names the
+population authority anchored at `&pool`. The argument must be an `authorized`
+family applied to a pointer anchor followed only by `_`; any other argument is
+refused with `authority requires R(anchor) or R(anchor, _, ...) with a pointer
+anchor`. The subject lowers through the same construction as the contract
+clause, and a held authority raises back to this form
+(`mdtests/authority_proof_subject.md`).
 
 Locally created concrete batches can be consumed in pieces: after
 `fold(3 of token(p))`, `unfold(token(p))` leaves two members, and
@@ -575,7 +616,7 @@ int32 update(int32* pool, int32* p) {
 }
 ```
 
-`open(slot(pool, p)) { ... }` exposes that member's memory and requires the
+`with(slot(pool, p)) { ... }` exposes that member's memory and requires the
 same body to be restored on close. Neither step changes membership. The
 helper needs the member, while its caller can retain authority and other
 members. Two members can own disjoint cells of the same allocation, and
@@ -687,8 +728,8 @@ authorized resource slot(pool: int32*, p: int32*) {
 ```
 
 Folding must establish the fact at the current memory state. Opening exposes
-it, and closing must restore it after any C writes; an old snapshot of the
-fact cannot justify closing after an invalidating write. Consuming the exact
+it, and closing must restore it after any C writes; the fact at an earlier point
+cannot justify closing after an invalidating write. Consuming the exact
 member exposes its memory and invariant together. A helper may open and close
 the member without holding population authority, preserving membership.
 
@@ -715,8 +756,8 @@ that cell. Ordinary helpers express these transfers with `consumes` and
 `produces`, including nested calls. Their count changes concern the outer
 member only.
 
-`open(slot(pool, p))` temporarily exposes the cell. Inside that block,
-`open(cell(pool, p))` exposes its memory for C access. Both scopes must restore
+`with(slot(pool, p))` temporarily exposes the cell. Inside that block,
+`with(cell(pool, p))` exposes its memory for C access. Both scopes must restore
 their owned contents, and neither requires population authority. Missing or
 mismatched children cannot establish the outer member; its child cannot also
 be returned as independent ownership while retained inside the folded member.
@@ -843,6 +884,15 @@ void release(int32* pool, int32* p) {
 
 The helper's exact entry count is arbitrary unless its contract constrains it.
 Consuming the member subtracts one from that exact count as well as the total.
+
+An exact member's count is its own term, even where the facts prove the
+population empty. The kernel law `population_member_count_zero` relates the
+two: `apply(population_member_count_zero(count(slot(pool, p))))` needs the
+available fact `count(slot(pool, _)) == 0` and adds
+`count(slot(pool, p)) == 0`. Both counts are the ones `count(...)` lowers to
+at the current state
+(`mdtests/an_empty_population_counts_no_member.md`,
+`mdtests/an_empty_population_law_needs_the_population_count.md`).
 Creation similarly adds one; a helper promising an exact result of one can
 require an exact entry count of zero. Other concrete members keep their counts.
 Neither observation gives permission to open their private bodies.
@@ -876,7 +926,7 @@ A clause without a coefficient transfers one unit: consuming one
 user-declared resource may use `owns amount of object_ref(object)`,
 `consumes amount of ...`, or `produces amount of ...` to transfer a runtime
 `int32` quantity algebraically. The coefficient must be proved nonnegative at
-the contract snapshot, and zero grants no authority. It grants no body facts
+the contract's point, and zero grants no authority. It grants no body facts
 either: a composite's body facts describe each instance a quantity counts, so
 they are available only where the quantity is known to be positive
 ([`owning_zero_of_a_composite_grants_no_body_fact.md`](https://github.com/clicklang/click/blob/master/mdtests/owning_zero_of_a_composite_grants_no_body_fact.md)).
@@ -956,13 +1006,11 @@ non-consuming view step:
 <!-- verified-example: mdtests/composite_resource_observe_nested_fact.md -->
 ```click
 int32 return_fd(int32 fd) {
-    owns live_fd(fd) by auto();
+    owns live_fd(fd);
 
     ensures result >= 0 by {
         observe(live_fd(fd));
         observe(nonnegative_fd(fd));
-        execute();
-        simp();
     }
 }
 ```
@@ -978,7 +1026,7 @@ an observation, not a borrow. It is read authority derived from that owner and
 is usable only while the owner is held; it cannot satisfy another function's
 `views` clause, which only the checked lending transition supplies. When the
 observed resource is itself borrowed, the published fact carries that borrow's
-identity, so it stays tied to the loan it was read through.
+identity, so it stays tied to the borrow it was read through.
 
 A guarded directly recursive resource also has a finite inductive witness.
 `decreases list(node)`, or `decreases n;` naming the binder of an
@@ -993,12 +1041,12 @@ guard (for example, `node != 0` or the equivalent nonnull arm of
 ordinary contract proof checks resource transfer,
 so the traversal may consume and deallocate nodes after descending.
 
-A child named through a `let` witness has no C spelling, so the checker
+A child named through a `let` witness has no C name, so the checker
 cannot compare it with the call's argument syntactically. It instead
 instantiates the exact definition over a symbolic entry state: the guard and
 the witness's `where` facts are assumed, the call's argument is evaluated in
 that state, and the pure kernel must decide that the argument is the witness
-pointer. In the marked list, `(struct node *)(node->word & ~1)` is the
+pointer. In the marked list, `(node->word & ~1) as (struct node *)` is the
 witness because the `where` fact and the alignment evidence determine it.
 Loads on the call path are the same uninterpreted reads the syntactic
 comparison relies on; the ordinary contract proof remains responsible for
@@ -1024,26 +1072,26 @@ int32 complete_once(int32 flag[]) {
 
     produces called(flag) by {
         unfold(uncalled(flag));
-        execute();
+        step_until(function.exit);
         fold(called(flag));
     }
 
     ensures result == 1 by {
         unfold(uncalled(flag));
-        execute();
+        step_until(function.exit);
         fold(called(flag));
-        simp();
     }
 }
 ```
 
 `unfold(uncalled(flag))` consumes the folded `uncalled(flag)` resource and adds
 the contained owned memory resource for `flag[0..1]` to the proof state. The C
-execution can then mutate the flag. The execution establishes the `called`
-body's exact fact; `fold(called(flag))` checks it, consumes the contained owned
-resource, and adds the folded `called(flag)` resource. If a body fact needs
-derivation, state it first with `have ... by { ... }`; `fold` itself does not
-invoke `simp`. The end of the `by { ... }` block checks the overall claim.
+execution can then mutate the flag. `step_until(function.exit)` runs it to the
+function exit, which establishes the `called` body's exact fact;
+`fold(called(flag))` checks it, consumes the contained owned resource, and adds
+the folded `called(flag)` resource. If a body fact needs derivation, state it
+first with `have ... by { ... }`; `fold` itself does not invoke `close()`. The
+implicit tail at the end of the `by { ... }` block closes the overall claim.
 
 `fold` also builds a composite resource from lower-level resources at a
 function boundary:
@@ -1054,7 +1102,7 @@ int32 init_once(int32 flag[]) {
     consumes flag[0..1];
 
     produces uncalled(flag) by {
-        execute();
+        step_until(function.exit);
         fold(uncalled(flag));
     }
 }
@@ -1070,7 +1118,7 @@ Together, the three resource tactics are deliberately local:
 
 These steps are bounded by design. A proof that needs facts inside a nested
 composite resource should name the path with repeated `observe(...)` steps
-instead of relying on `auto` to search through every possible nested body.
+instead of relying on proof search through every possible nested body.
 
 A function that returns a composite (`produces` it, or keeps it under `owns`)
 may reach its exit holding the body's pieces instead of the folded head, and
@@ -1090,7 +1138,7 @@ return something weaker
 the folded head in escrow and protects the direct memory children the
 definition names; a contained composite becomes a read-only description under
 the same borrow. Reading further down is projection: `unfold`, `observe`, and
-`open` of a borrowed composite add the child to the borrow's permitted
+`with` of a borrowed composite add the child to the borrow's permitted
 descriptions after the kernel rechecks that the definition contains it. A
 projection exposes nothing owned, so the depth a proof reaches costs nothing in
 authority.
@@ -1107,14 +1155,26 @@ refused as a proven overlap. Write a narrow effect as ownership of the whole
 composite plus an `ensures` about the cells the function leaves alone.
 
 A composite whose definition body contains a `views` clause is a struct holding
-a borrow — a cursor, an iterator, a parser over input it does not own. Folding
-one makes the folded head a dependency of the borrow behind its viewed pieces,
-so the lender recovers its memory only once the composite is unfolded or
-consumed. A function may produce such a composite over one of its own viewed
-inputs: that input's borrow stays open past the return with the produced
-composite holding it, and the caller recovers the input when it consumes the
-composite. Click infers the relationship when exactly one viewed input can back
-the piece and refuses the contract when none or several can.
+a borrow, such as a cursor over input it reads. A contract can name the input
+that backs the cursor. For example, the initializer in
+`examples/input-cursor/input_cursor.click` uses `views readable_input(data,
+length) as input;` and `produces input_cursor(owner) from input;`. Each
+viewed piece in the cursor must be covered by `input`. The source must have
+backing that the caller can recover directly when the borrow ends.
+
+Each produced cursor keeps its own hold on the input. Unfolding moves the hold
+to its viewed pieces. Refolding all the pieces moves that hold to the new
+head. Refolding a subset gives the new head a separate hold and leaves the
+remaining pieces available. Consuming one cursor leaves the other holds live.
+Once the last hold is gone, the caller can recover its original ownership.
+A call that repackages an existing borrow can name a consumed composite with
+`consumes cursor(...) as input` and write `produces other_cursor(...) from input`.
+An `owns` clause carries the original resource and its borrow through the call.
+
+On a failed return, the borrow diagnostic can name the output, the selected
+input view, and the viewed piece it does not cover. A blocked write can name
+the resource keeping the view live. When the caller directly holds a produced
+memory view, `release_view` gives it up after its last use.
 
 Members of an `authorized` family are the exception: they carry no body, so
 folding one places no hold, and lending one member of a quantity leaves the
@@ -1205,7 +1265,7 @@ storage validity, and protection against ordinary writes are not implemented
 yet. Automatic objects containing initialized mutexes must have them destroyed
 before scope exit, including abrupt exits; folded authority does not bypass
 this check. See the
-[library reference](../reference/library/index.md#mutex_live) for this boundary.
+[`mutex_live` primitive](../reference/language/index.md#mutex_live) for this boundary.
 
 A contract clause speaks about parameters, so `consumes t: tree_at(root);`
 names the tree at the entry argument. These tactics are not contract clauses:
@@ -1218,7 +1278,7 @@ tactic never straddles two states
 argument selects function entry even in a fold with explicit fields: after
 `p = q`, `fold(saved_at(old(p)), { model: old(saved.model) })` keeps the
 entry-indexed instance, while `fold(saved_at(p), ...)` selects the current
-pointer. The argument and field initializer retain their own snapshot selectors
+pointer. The argument and field initializer retain their own `old(...)` or `at(...)` points
 (`mdtests/fielded_resource_fold_keeps_entry_arguments.md`); a current-pointer
 model cannot establish the old instance's body
 (`mdtests/fielded_resource_fold_rejects_current_model_for_entry_argument.md`).
@@ -1250,9 +1310,9 @@ exists.
 
 A guarded body may contain itself directly. `unfold(list(node))` exposes one
 nonnull node and the still-folded `list(node->next)` tail; `fold` performs the
-reverse step. Unknown guards remain opaque to observation and automatic
-resource expansion, while explicit `fold` and `unfold` report that the guard
-must first be proved true or false. Unguarded self-recursion and mutual
+reverse step. Unknown guards remain opaque during automatic projection. Explicit
+`observe`, `fold`, and `unfold` report that the guard must first be proved
+true or false. Unguarded self-recursion and mutual
 resource cycles remain rejected.
 
 Declared resource identity respects proved equality of its arguments. This is
@@ -1284,7 +1344,7 @@ keeps is simple to state: at every fold, the fact holds exactly the elements
 whose guard is true in the current memory. Everything else follows from
 keeping that invariant with local steps.
 
-- `take(data[j..j + 1])` moves element `j` out while its guard is known true;
+- `unfold(arena_cells(data, occupied, capacity)[j])` moves element `j` out while its guard is known true;
   the fact then makes no claim about `j`, and the element is ordinary owned
   memory that C can write.
 - A C store to a guard cell is allowed only where the fact claims nothing:
@@ -1292,13 +1352,13 @@ keeping that invariant with local steps.
   context owns outright. Marking a taken-out cell occupied (`occupied[j] =
   1`) closes the gap, because the guard is now false and the fact owes
   nothing for `j`. Clearing a cell whose element the caller owns
-  (`occupied[j] = 0`) opens one, which `give(data[j..j + 1])` closes by moving
+  (`occupied[j] = 0`) opens one, which `fold(arena_cells(data, occupied, capacity)[j])` closes by moving
   the element back.
-- `gather` and `scatter` convert between the fact and the range its elements
+- Whole-clause `fold` and `unfold` convert between the fact and the range its elements
   cover when a quantified fact decides every guard, which is what an
   initializer that zeroes the map needs.
 
-No step visits the range. `take` reads one guard cell; a loop that claims a
+No step visits the range. An indexed `unfold` reads one guard cell; a loop that claims a
 run of `M` cells does `M` such steps; folding and unfolding the declaring
 resource move one fact. Because the free cells are simply the cells whose
 flag is clear, freeing two regions and reusing them for a larger run needs no
@@ -1333,9 +1393,11 @@ with `{ start: s + 1 }` asks for `data[s + 1..capacity]` and checks the facts at
 `s + 1`. No algebraic model or `match` is needed for a value that is just a
 number; keep those for models with genuinely different shapes.
 
-`unfold` gives the instance up, so after it the field has no instance to be
-read from. The unfold pattern keeps the value by name, as a `match` arm keeps a
-payload: `let { start: s } = unfold(before);` binds `s` to the value the
+`unfold` gives the instance up; after it a bare `before.start` in a `have`,
+or `at(point, before.start)` at a point at or after the unfold, reads the
+value it last held. A loop invariant and a `fold`'s field values read only
+held instances. The unfold pattern keeps the value by
+name, as a `match` arm keeps a payload: `let { start: s } = unfold(before);` binds `s` to the value the
 folded instance held. That name is ordinary proof data for the rest of the
 function, which matters most in a loop: a loop invariant reads `old(...)` at
 the loop's entry, where `before` is already consumed, so the invariant has to
@@ -1426,7 +1488,7 @@ has the same repair: say what you want kept.
   callee may set the model however it likes, so after the call `c.rank` is a
   value the caller knows nothing about. Only the callee's own postcondition
   relates it to the entry model: `ensures c.rank == old(c.rank)`.
-- **A loop that owns the instance.** A loop head is an arbitrary visit, so the
+- **A loop that owns the instance.** A loop head is an arbitrary iteration, so the
   model a binder carries there is whatever the invariants state about it, never
   the model it held at loop entry. `invariant c.rank == old(c.rank);` is what
   carries a field through.
@@ -1437,10 +1499,10 @@ has the same repair: say what you want kept.
   `mdtests/do_while_returns_rebound_resources.md` for returning a reconstructed
   path and an empty list while retaining a caller-owned cell.
 - **`unfold` and the `fold` that answers it.** `unfold(c)` gives the instance up,
-  so at the `fold` below it `c.rank` names no model at all — there is no
-  instance of that identity to read. Name the value it had where it still
-  existed: `let c = fold(Cell(), { rank: old(c.rank) });`, or bind it at the
-  unfold, `let { rank: r } = unfold(c);`, and write `r`.
+  so at the `fold` below it a bare `c.rank` names no held model. Name the value
+  it had where it still existed: `let c = fold(Cell(), { rank: old(c.rank) });`,
+  bind it at the unfold, `let { rank: r } = unfold(c);`, and write `r`, or read
+  the value it last held at a point after the unfold, `at(point, c.rank)`.
 
 The same holds for a population count. A contract's `produces` or `consumes`
 moves `count(R(a))`, and the transition relates the two counts, so an `ensures`
@@ -1555,29 +1617,29 @@ fold proves nothing on its own -- so the term the arm lowers to and the term the
 proof established have to be the same term.
 
 They are, and that needs one rule. A pure function's pointer parameter is
-lowered as an array reference, a memory snapshot with a pointer and an element
+lowered as an array reference, a memory with a pointer and an element
 type, so that a function such as the standard library's `count(p, lo, hi, x)`
 can index it. When the function's body -- and, transitively, the body of every
 function it calls -- reads no C memory, its result is a function of its argument
-*values* and the snapshot in that triple is dead weight. Such a function's
-pointer arguments are therefore anchored to one canonical snapshot instead of
+*values* and the memory in that triple is dead weight. Such a function's
+pointer arguments are therefore anchored to one canonical memory instead of
 the ambient one. Without that, the same proposition would be two different terms
-on either side of any C write, and a fact proved before `execute()` would not
+on either side of any C write, and a fact proved before the C runs would not
 discharge the identical body fact demanded by the `fold` after it. The
 classification is syntactic and conservative: a field place, an index, a
-qualified global, a snapshot selector such as `old(...)`, a resource field or
+qualified global, a point-reading form such as `old(...)`, a resource field or
 count, a predicate call, or a call to an undeclared function all make a function
-memory-dependent, and those keep the ambient snapshot they have always had. The
+memory-dependent, and those keep the ambient memory they have always had. The
 regressions are `mdtests/fold_pointer_argument_body_fact.md` with its negative
 `mdtests/fold_pointer_argument_body_fact_rejects_other_owner.md`, and
 `mdtests/rb_first_last.md` for the parent/child consistency this makes
 statable in the body.
 
 A checked pointer equality also lets a fold use an available body fact under
-an equal pointer spelling. This includes C pointers represented by a symbolic
+an equal pointer form. This includes C pointers represented by a symbolic
 base plus a scaled offset, both in pointer comparisons and inside pure-function
 arguments. The checker looks up exact aliases only for pointers in the requested
-fact, substitutes one spelling, and still requires exact evidence for the
+fact, substitutes one alias, and still requires exact evidence for the
 result. It neither derives a missing nonnull fact nor grants ownership through
 an equality. Null itself is not used to enumerate unrelated empty links.
 
@@ -1603,43 +1665,42 @@ all; nothing here grants ownership, which only an explicit `unfold` produces.
 The ownership an arm introduces through a binding respects proved equality of
 that binding, exactly as declared resource identity respects proved equality of
 its arguments. A binding is a proof name: at an arbitrary frontier it is a
-fresh symbolic pointer, and no C statement is written through it. When an
-*exact* pointer equality identifies it with another pointer — the local an
-ascending walk reassigns, a parameter, a witness — the arm's clauses are
-instantiated at that pointer, so the cells the arm owns, the facts it states,
-its child resources' arguments, and the body a later `fold` requires all land
-on the address the program names. Without it a walk that has proved `identity
-== parent` still reads through the parameter's block while the frame owns the
-binding's, and the read is refused with `missing resource fact views
-symbolic-pointer:…` with ownership of that very cell one provable equality
-away. The reduction is `mdtests/binding_cell_read_through_equal_local.md` and
-the whole-loop case is `mdtests/rb_ascending_walk_to_root.md`, whose every
-iteration reads its frame through the C local the loop reassigns.
+fresh symbolic pointer, and no C statement is written through it. Its clauses
+are instantiated at the binding itself, so the cells it owns, the facts it
+states and its child resources' arguments are filed under the binding's own
+value, whatever equalities happen to be known. An access the program writes
+another way reaches them through the equality instead: memory resolution places
+an address in the owning block when the graph knows the two name one
+coordinate, and store separation looks an owned member up under every base that
+recorded cross-block equalities join to the store's address, proving that the
+two addresses are equal and that the member contains the access before using
+it. A walk that has proved `identity == parent` therefore reads through the
+parameter's block a cell the frame owns at the binding
+(`mdtests/binding_cell_read_through_equal_local.md`; the whole-loop case is
+`mdtests/rb_ascending_walk_to_root.md`), and a store through `q->next` is kept
+off a caller cell by ownership of `identity->next` two equalities away
+(`mdtests/do_while_restored_field_frame_remains_separate.md`).
 
-The `unfold` projection names an exposed cell the same way when the pointer is
-the resource's own argument. An instance folded through an alias, such as
-`tree(s)` with `s == p->right` exact, exposes cells its owner may already
-cache at `p->right`. Projecting them at `s` cached the same cells a second
-time under unrelated load names, so `s->left` and `p->right->left` read one
-cell as two values (`mdtests/an_unfold_through_an_alias_keeps_the_owners_cell_names.md`).
-The projection now names them at the older spelling. A loop invariant
-`n == old(n)` therefore makes `n->right` one read across the loop body
-without listing the alias in a later `transport`
+An `unfold` projection names the cells it exposes at the resource's own
+arguments in the same way. An instance folded through an alias, such as
+`tree(s)` with `s == p->right` exact, exposes cells its owner may already cache
+at `p->right`, and the read through `s` resolves through the equality to the
+cell already cached, one value
+(`mdtests/an_unfold_through_an_alias_keeps_the_owners_cell_names.md`). A loop
+invariant `n == old(n)` therefore makes `n->right` one read across the loop
+body without restating the alias
 (`mdtests/a_retained_child_read_unfolded_at_its_older_alias_needs_no_listed_alias.md`);
 a store to the field still blocks that transport
 (`mdtests/a_store_to_a_retained_child_read_is_not_framed.md`).
 
-Exactness is the whole of the soundness argument. Only an assumed
-`PointerEqual` fact counts, read from the index that files those facts under
-each side, so a disequality, a disjunction, or an equality some heuristic could
-derive changes nothing
-(`mdtests/binding_cell_read_rejects_an_unproved_equality.md`). Two spellings of
-one address are exchanged and nothing else: an equality between two offsets of
-one block never becomes a `PointerEqual` in the first place, so the arm's
-clauses keep the offsets they state and a read at any other offset is still
-refused (`mdtests/binding_cell_read_rejects_an_unowned_offset.md`). The lookup
-is keyed by the pointer and takes one hop, so a binding costs one indexed
-query and no equality graph is walked.
+Neither route renames a value, so lowering a clause gives the same term with or
+without the equality, and every fact it produces raises. Only
+recorded equalities propose a base, and the access is proved equal before it is
+used, so a disequality, a disjunction, or an unproved equality changes nothing
+(`mdtests/binding_cell_read_rejects_an_unproved_equality.md`), and a read at an
+offset the arm does not own is still refused
+(`mdtests/binding_cell_read_rejects_an_unowned_offset.md`). The lookup visits
+the access's own alias class, never the other owned objects.
 
 If a fact reads mutable memory, the composite body must contain a memory
 resource covering that memory. That child is what makes the fact stable while
@@ -1679,8 +1740,10 @@ This slice supports viewed and owned memory elements plus declared token and
 composite resources inside composite bodies. Duplicate contained owned
 resources are rejected, including resources whose arguments are provably
 equal. General composite-resource cycles are rejected; guarded direct
-self-recursion is the deliberate exception. Resource unfolding is explicit;
-`auto` does not yet choose unfold/fold steps on its own.
+self-recursion is the deliberate exception. Resource unfolding is explicit.
+The one fold made without being written is the implicit closer's fold of the
+resource the contract `produces`, on a returned path that holds its body
+(`mdtests/an_omitted_proof_folds_the_resource_its_contract_produces.md`).
 
 The smallest ownership-shaped pattern is a composite resource that bundles
 several concrete memory resource facts. For example, `first_cell_copy_access(dst, src)`
@@ -1730,12 +1793,12 @@ A caller can pass a subrange of a larger owned memory resource:
 <!-- verified-example: mdtests/resource_summary_splits_write_range.md -->
 ```click
 int32 write_first(int32 p[]) {
-    owns p[0..1] by auto();
+    owns p[0..1];
     ...
 }
 
 int32 write_first_then_second(int32 p[]) {
-    owns p[0..2] by auto();
+    owns p[0..2];
     ...
 }
 ```
@@ -1773,9 +1836,8 @@ Click implements:
   `fold(resource)` tactics, including composition over other declared
   resources,
 - iterated guarded ownership in composite bodies, one fact for a bounded
-  family of elements selected by owned guard cells, with checked `take`,
-  `give`, `gather`, and `scatter` steps and a store rule for the guard
-  cells,
+  family of elements selected by owned guard cells, with `unfold` and `fold`
+  steps for single slots and whole clauses, plus a store rule for the guard cells,
 - one-step fact views for folded composite resources, plus
   `observe(resource)` tactics that explicitly record fact-view projection
   without exposing contained owned resource facts,
@@ -1784,8 +1846,12 @@ Click implements:
 - visible owned resources imply `separate(...)` facts; provably overlapping
   visible writes are rejected. A `have separate(memory(...), memory(...))`
   can select two distinct owned fields exposed by independent named-resource
-  unfolds from the current ownership partition. A viewed field or two
-  references to the same owned field cannot justify that separation,
+  unfolds from the current ownership partition. The same `have` selects
+  any two different resources the state owns exactly as written, such as
+  a resource instance the proof just folded and a cell owned beside it;
+  only a memory operand may instead lie inside a larger owned range. A
+  viewed field or two references to the same owned field cannot justify
+  that separation,
 - composite resources project direct `contains(parent, child)` facts for owned
   contained resources and direct `separate(child1, child2)` facts for owned
   sibling resources without exposing the hidden owned resource facts,
@@ -1805,7 +1871,8 @@ Not implemented yet:
 - general C allocation APIs beyond the modeled struct, scalar-buffer, and
   pointer-array forms, plus other unsupported allocator forms,
 - custom resource-family algebra,
-- implicit resource unfold/fold search in `auto`,
+- implicit resource unfold/fold search beyond the implicit closer's fold of a
+  produced resource,
 - persistent token resources,
 - ownership predicates,
 - explicit resource algebra tactics,

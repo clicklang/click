@@ -1,5 +1,3 @@
-arithmetic "integer";
-
 verifying "rbtree_size_compute.c";
 verifying "rbtree_size_copy.c";
 import "rbtree_size_model.click";
@@ -45,51 +43,53 @@ tactic split_sized_tree(p: struct rb_node*) {
             unfold(tree);
             let structure = fold(rb_at(p), { model: RbTree::Empty });
             let metadata = fold(sized_metadata_at(p), { model: SizedTree::Empty });
-            have sized_shape(SizedTree::Empty) == RbTree::Empty by { unfold(sized_shape(SizedTree::Empty)); normalize(); }
-            have sized_identity(metadata.model) == p by { rewrite(metadata.model == SizedTree::Empty); unfold(sized_identity(SizedTree::Empty)); normalize(); }
+            have sized_shape(SizedTree::Empty) == RbTree::Empty by { reveal(sized_shape(SizedTree::Empty)); close(); }
+            have sized_identity(metadata.model) == p by { rewrite(metadata.model, SizedTree::Empty); reveal(sized_identity(SizedTree::Empty)); close(); }
         },
         SizedTree::Node(identity, parent, color, value, left_model, right_model) => {
             apply(sized_child_descent(identity, parent, color, value, left_model, right_model));
             let { metadata: cell, left: left, right: right } = unfold(tree);
             have rb_subtree_size(sized_shape(left.model)) < rb_subtree_size(sized_shape(old(tree.model))) by {
-                rewrite(left.model == left_model);
-                rewrite(old(tree.model) == SizedTree::Node(identity, parent, color, value, left_model, right_model)); assumption();
+                rewrite(left.model, left_model);
+                rewrite(old(tree.model), SizedTree::Node(identity, parent, color, value, left_model, right_model)); close();
             }
             have rb_subtree_size(sized_shape(right.model)) < rb_subtree_size(sized_shape(old(tree.model))) by {
-                rewrite(right.model == right_model);
-                rewrite(old(tree.model) == SizedTree::Node(identity, parent, color, value, left_model, right_model)); assumption();
+                rewrite(right.model, right_model);
+                rewrite(old(tree.model), SizedTree::Node(identity, parent, color, value, left_model, right_model)); close();
             }
             let { structure: left_structure, metadata: left_metadata } = split_sized_tree(p->rb_left, { tree: left });
             let { structure: right_structure, metadata: right_metadata } = split_sized_tree(p->rb_right, { tree: right });
             apply(sized_parent_is_shape(left_model, p));
             apply(sized_parent_is_shape(right_model, p));
             have rb_parent_is(sized_shape(left_model), p) == 1 by {
-                rewrite(rb_parent_is(sized_shape(left_model), p) == sized_parent_is(left_model, p)); assumption();
+                rewrite(rb_parent_is(sized_shape(left_model), p), sized_parent_is(left_model, p)); close();
             }
             have rb_parent_is(sized_shape(right_model), p) == 1 by {
-                rewrite(rb_parent_is(sized_shape(right_model), p) == sized_parent_is(right_model, p)); assumption();
+                rewrite(rb_parent_is(sized_shape(right_model), p), sized_parent_is(right_model, p)); close();
             }
             have sized_identity(left_model) == p->rb_left by {
-                rewrite(left_model == left_metadata.model); assumption();
+                rewrite(left_model, left_metadata.model); close();
             }
             have sized_identity(right_model) == p->rb_right by {
-                rewrite(right_model == right_metadata.model); assumption();
+                rewrite(right_model, right_metadata.model); close();
             }
             have sized_identity(left_model) != p by {
-                rewrite(sized_identity(left_model) == p->rb_left); assumption();
+                rewrite(sized_identity(left_model), p->rb_left); close();
             }
             have sized_identity(right_model) != p by {
-                rewrite(sized_identity(right_model) == p->rb_right); assumption();
+                rewrite(sized_identity(right_model), p->rb_right); close();
             }
-            let structure = fold(rb_at(p), { model: RbTree::Node(identity, parent, color, sized_shape(left_model), sized_shape(right_model)) }, { left: left_structure, right: right_structure });
-            let metadata = fold(sized_metadata_at(p), { model: SizedTree::Node(identity, parent, color, value, left_model, right_model) }, { value_cell: cell, left: left_metadata, right: right_metadata });
+            have left_structure.model == sized_shape(left_model) by close();
+            have right_structure.model == sized_shape(right_model) by close();
+            let structure = fold(rb_at(p), { model: RbTree::Node(identity, parent, color, sized_shape(left_model), sized_shape(right_model)), left: left_structure, right: right_structure });
+            let metadata = fold(sized_metadata_at(p), { model: SizedTree::Node(identity, parent, color, value, left_model, right_model), value_cell: cell, left: left_metadata, right: right_metadata });
             have structure.model == sized_shape(old(tree.model)) by {
-                rewrite(old(tree.model) == SizedTree::Node(identity, parent, color, value, left_model, right_model));
-                unfold(sized_shape(SizedTree::Node(identity, parent, color, value, left_model, right_model))); normalize();
+                rewrite(old(tree.model), SizedTree::Node(identity, parent, color, value, left_model, right_model));
+                reveal(sized_shape(SizedTree::Node(identity, parent, color, value, left_model, right_model))); close();
             }
             have sized_identity(metadata.model) == p by {
-                rewrite(metadata.model == SizedTree::Node(identity, parent, color, value, left_model, right_model));
-                unfold(sized_identity(SizedTree::Node(identity, parent, color, value, left_model, right_model))); assumption();
+                rewrite(metadata.model, SizedTree::Node(identity, parent, color, value, left_model, right_model));
+                reveal(sized_identity(SizedTree::Node(identity, parent, color, value, left_model, right_model))); close();
             }
         },
     }
@@ -104,16 +104,17 @@ function rb_identity(tree: RbTree) -> struct rb_node* {
 
 theorem sized_identity_shape(tree: SizedTree) {
     ensures sized_identity(tree) == rb_identity(sized_shape(tree)) by {
-        induct(tree) as ih {
+        let ih = induct(tree);
+        match tree {
             SizedTree::Empty => {
-                unfold(sized_shape(SizedTree::Empty));
-                unfold(sized_identity(SizedTree::Empty));
-                unfold(rb_identity(RbTree::Empty)); normalize();
+                reveal(sized_shape(SizedTree::Empty));
+                reveal(sized_identity(SizedTree::Empty));
+                reveal(rb_identity(RbTree::Empty)); close();
             },
             SizedTree::Node(identity, parent, color, value, left, right) => {
-                unfold(sized_shape(SizedTree::Node(identity, parent, color, value, left, right)));
-                unfold(sized_identity(SizedTree::Node(identity, parent, color, value, left, right)));
-                unfold(rb_identity(RbTree::Node(identity, parent, color, sized_shape(left), sized_shape(right)))); normalize();
+                reveal(sized_shape(SizedTree::Node(identity, parent, color, value, left, right)));
+                reveal(sized_identity(SizedTree::Node(identity, parent, color, value, left, right)));
+                reveal(rb_identity(RbTree::Node(identity, parent, color, sized_shape(left), sized_shape(right)))); close();
             },
         }
     }
@@ -130,15 +131,15 @@ tactic rb_identity_at(p: struct rb_node*) {
             unfold(tree);
             let checked = fold(rb_at(p), { model: RbTree::Empty });
             have rb_identity(checked.model) == p by {
-                rewrite(checked.model == RbTree::Empty); unfold(rb_identity(RbTree::Empty)); normalize();
+                rewrite(checked.model, RbTree::Empty); reveal(rb_identity(RbTree::Empty)); close();
             }
         },
         RbTree::Node(identity, parent, color, left_model, right_model) => {
             let { left: left, right: right } = unfold(tree);
-            let checked = fold(rb_at(p), { model: RbTree::Node(identity, parent, color, left_model, right_model) }, { left: left, right: right });
+            let checked = fold(rb_at(p), { model: RbTree::Node(identity, parent, color, left_model, right_model), left: left, right: right });
             have rb_identity(checked.model) == p by {
-                rewrite(checked.model == RbTree::Node(identity, parent, color, left_model, right_model));
-                unfold(rb_identity(RbTree::Node(identity, parent, color, left_model, right_model))); assumption();
+                rewrite(checked.model, RbTree::Node(identity, parent, color, left_model, right_model));
+                reveal(rb_identity(RbTree::Node(identity, parent, color, left_model, right_model))); close();
             }
         },
     }
@@ -147,9 +148,9 @@ tactic rb_identity_at(p: struct rb_node*) {
 theorem sized_valid_parts(identity: struct rb_node*, parent: struct rb_node*, color: Color,
                           value: int32, left: SizedTree, right: SizedTree) {
     requires sized_counts_valid(SizedTree::Node(identity, parent, color, value, left, right)) == 1;
-    ensures to_integer(value) == 1 + to_integer(sized_value(left)) + to_integer(sized_value(right)) by auto();
-    ensures sized_counts_valid(left) == 1 by auto();
-    ensures sized_counts_valid(right) == 1 by auto();
+    ensures to_integer(value) == 1 + to_integer(sized_value(left)) + to_integer(sized_value(right));
+    ensures sized_counts_valid(left) == 1;
+    ensures sized_counts_valid(right) == 1;
 }
 
 tactic join_sized_tree(p: struct rb_node*) {
@@ -164,18 +165,18 @@ tactic join_sized_tree(p: struct rb_node*) {
     match metadata.model {
         SizedTree::Empty => {
             have structure.model == RbTree::Empty by {
-                rewrite(structure.model == sized_shape(metadata.model));
-                rewrite(metadata.model == SizedTree::Empty);
-                unfold(sized_shape(SizedTree::Empty)); normalize();
+                rewrite(structure.model, sized_shape(metadata.model));
+                rewrite(metadata.model, SizedTree::Empty);
+                reveal(sized_shape(SizedTree::Empty)); close();
             }
             unfold(structure); unfold(metadata);
             let tree = fold(sized_at(p), { model: SizedTree::Empty });
         },
         SizedTree::Node(identity, parent, color, value, left_model, right_model) => {
             have structure.model == RbTree::Node(identity, parent, color, sized_shape(left_model), sized_shape(right_model)) by {
-                rewrite(structure.model == sized_shape(metadata.model));
-                rewrite(metadata.model == SizedTree::Node(identity, parent, color, value, left_model, right_model));
-                unfold(sized_shape(SizedTree::Node(identity, parent, color, value, left_model, right_model))); normalize();
+                rewrite(structure.model, sized_shape(metadata.model));
+                rewrite(metadata.model, SizedTree::Node(identity, parent, color, value, left_model, right_model));
+                reveal(sized_shape(SizedTree::Node(identity, parent, color, value, left_model, right_model))); close();
             }
             apply(sized_valid_parts(identity, parent, color, value, left_model, right_model));
             let { value_cell: cell, left: left_metadata, right: right_metadata } = unfold(metadata);
@@ -184,30 +185,32 @@ tactic join_sized_tree(p: struct rb_node*) {
             let { checked: right_structure } = rb_identity_at(p->rb_right, { tree: right_structure });
             apply(sized_identity_shape(left_model)); apply(sized_identity_shape(right_model));
             have rb_identity(sized_shape(left_model)) == p->rb_left by {
-                rewrite(sized_shape(left_model) == left_structure.model); assumption();
+                rewrite(sized_shape(left_model), left_structure.model); close();
             }
             have rb_identity(sized_shape(right_model)) == p->rb_right by {
-                rewrite(sized_shape(right_model) == right_structure.model); assumption();
+                rewrite(sized_shape(right_model), right_structure.model); close();
             }
             apply(sized_child_descent(identity, parent, color, value, left_model, right_model));
             have rb_subtree_size(sized_shape(left_metadata.model)) < rb_subtree_size(sized_shape(old(metadata.model))) by {
-                rewrite(left_metadata.model == left_model);
-                rewrite(old(metadata.model) == SizedTree::Node(identity, parent, color, value, left_model, right_model)); assumption();
+                rewrite(left_metadata.model, left_model);
+                rewrite(old(metadata.model), SizedTree::Node(identity, parent, color, value, left_model, right_model)); close();
             }
             have rb_subtree_size(sized_shape(right_metadata.model)) < rb_subtree_size(sized_shape(old(metadata.model))) by {
-                rewrite(right_metadata.model == right_model);
-                rewrite(old(metadata.model) == SizedTree::Node(identity, parent, color, value, left_model, right_model)); assumption();
+                rewrite(right_metadata.model, right_model);
+                rewrite(old(metadata.model), SizedTree::Node(identity, parent, color, value, left_model, right_model)); close();
             }
             let { tree: left } = join_sized_tree(p->rb_left, { structure: left_structure, metadata: left_metadata });
             let { tree: right } = join_sized_tree(p->rb_right, { structure: right_structure, metadata: right_metadata });
             apply(sized_parent_is_shape(left_model, p)); apply(sized_parent_is_shape(right_model, p));
             have sized_parent_is(left_model, p) == 1 by {
-                rewrite(sized_parent_is(left_model, p) == rb_parent_is(sized_shape(left_model), p)); assumption();
+                rewrite(sized_parent_is(left_model, p), rb_parent_is(sized_shape(left_model), p)); close();
             }
             have sized_parent_is(right_model, p) == 1 by {
-                rewrite(sized_parent_is(right_model, p) == rb_parent_is(sized_shape(right_model), p)); assumption();
+                rewrite(sized_parent_is(right_model, p), rb_parent_is(sized_shape(right_model), p)); close();
             }
-            let tree = fold(sized_at(p), { model: SizedTree::Node(identity, parent, color, value, left_model, right_model) }, { metadata: cell, left: left, right: right });
+            have left.model == left_model by close();
+            have right.model == right_model by close();
+            let tree = fold(sized_at(p), { model: SizedTree::Node(identity, parent, color, value, left_model, right_model), metadata: cell, left: left, right: right });
         },
     }
 }

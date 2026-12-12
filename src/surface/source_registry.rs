@@ -44,13 +44,6 @@ pub(in crate::surface) enum EntryFactOrigin {
     Derived,
 }
 
-/// Bounded source leaf retained after a checked `choose` projection.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(in crate::surface) struct ProjectionSourceToken {
-    pub(in crate::surface) source_id: RequirementSourceId,
-    pub(in crate::surface) connective_path: Vec<usize>,
-}
-
 /// Shallow lookup key for a direct caller predicate argument.  Exact
 /// propositions and expressions remain validation payloads, never map keys.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -63,12 +56,12 @@ pub(in crate::surface) struct CallerRequirementKey {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::surface) struct CallerRequirementRecord {
     pub(in crate::surface) source_id: RequirementSourceId,
-    pub(in crate::surface) source_proposition: ClickProposition,
+    pub(in crate::surface) source_proposition: SyntaxProposition,
     pub(in crate::surface) key: CallerRequirementKey,
     pub(in crate::surface) principal_fact_index: usize,
     pub(in crate::surface) principal_fact: Proposition,
-    pub(in crate::surface) source_arguments: Vec<ContractExpression>,
-    pub(in crate::surface) entry_snapshot: crate::kernel::CMemorySnapshotIdentity,
+    pub(in crate::surface) source_arguments: Vec<SyntaxTerm>,
+    pub(in crate::surface) entry_memory_state: crate::kernel::MemoryStateIdentity,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -76,18 +69,18 @@ pub(in crate::surface) struct CallerRequirementSelection {
     pub(in crate::surface) source_id: RequirementSourceId,
     pub(in crate::surface) principal_fact_index: usize,
     pub(in crate::surface) principal_fact: Proposition,
-    pub(in crate::surface) source_proposition: ClickProposition,
-    pub(in crate::surface) source_arguments: Vec<ContractExpression>,
-    pub(in crate::surface) entry_snapshot: crate::kernel::CMemorySnapshotIdentity,
+    pub(in crate::surface) source_proposition: SyntaxProposition,
+    pub(in crate::surface) source_arguments: Vec<SyntaxTerm>,
+    pub(in crate::surface) entry_memory_state: crate::kernel::MemoryStateIdentity,
 }
 
 /// The proof-local lookup table for direct caller predicate requirements.
 ///
 /// The table is deliberately separate from [`FunctionSourceRegistry`]: the
 /// latter owns file-scoped callee declarations, while this index owns the
-/// entry facts and snapshot of one proof.  Keys contain only the shallow
+/// entry facts and state of one proof.  Keys contain only the shallow
 /// shape needed to route a query.  The exact source arguments, fact, and
-/// snapshot stay in the bounded candidate records and are revalidated by the
+/// state stay in the bounded candidate records and are revalidated by the
 /// lookup.
 #[derive(Clone, Debug, Eq, PartialEq, Default)]
 pub(in crate::surface) struct CallerRequirementIndex {
@@ -117,10 +110,10 @@ impl CallerRequirementIndex {
     pub(in crate::surface) fn from_entry_facts(
         owner: CallerSourceOwnerId,
         function_block: &FunctionBlock,
-        parameters: &[syntax::C0Parameter],
-        entry_facts: &[Proposition],
+        parameters: &[crate::languages::interface::ImportedParameter],
+        entry_facts: &(impl crate::kernel::proof::PropositionSource + ?Sized),
         entry_fact_origins: &[EntryFactOrigin],
-        entry_snapshot: crate::kernel::CMemorySnapshotIdentity,
+        entry_memory_state: crate::kernel::MemoryStateIdentity,
     ) -> Self {
         Self::from_entry_facts_elaborated(
             owner,
@@ -128,7 +121,7 @@ impl CallerRequirementIndex {
             parameters,
             entry_facts,
             entry_fact_origins,
-            entry_snapshot,
+            entry_memory_state,
             None,
         )
     }
@@ -141,13 +134,13 @@ impl CallerRequirementIndex {
     pub(in crate::surface) fn from_entry_facts_elaborated(
         owner: CallerSourceOwnerId,
         function_block: &FunctionBlock,
-        parameters: &[syntax::C0Parameter],
-        entry_facts: &[Proposition],
+        parameters: &[crate::languages::interface::ImportedParameter],
+        entry_facts: &(impl crate::kernel::proof::PropositionSource + ?Sized),
         entry_fact_origins: &[EntryFactOrigin],
-        entry_snapshot: crate::kernel::CMemorySnapshotIdentity,
+        entry_memory_state: crate::kernel::MemoryStateIdentity,
         predicates: Option<&PredicateEnvironment>,
     ) -> Self {
-        if entry_facts.len() != entry_fact_origins.len() {
+        if entry_facts.propositions().count() != entry_fact_origins.len() {
             return Self::default();
         }
 
@@ -157,7 +150,11 @@ impl CallerRequirementIndex {
         // becomes an ambiguity tombstone rather than a first-match choice.
         let mut principals =
             PersistentMap::<RequirementSourceId, Option<(usize, Proposition)>>::default();
-        for (fact_index, (fact, origin)) in entry_facts.iter().zip(entry_fact_origins).enumerate() {
+        for (fact_index, (fact, origin)) in entry_facts
+            .propositions()
+            .zip(entry_fact_origins)
+            .enumerate()
+        {
             let EntryFactOrigin::Requirement { source_id, role } = origin else {
                 continue;
             };
@@ -203,13 +200,13 @@ impl CallerRequirementIndex {
                         parameters
                             .iter()
                             .find(|parameter| parameter.name() == name)
-                            .map(syntax::C0Parameter::c_type)
+                            .map(crate::languages::interface::ImportedParameter::interface_type)
                     },
                 )
             });
             let source_proposition = elaborated.as_ref().unwrap_or(source_proposition);
             let source_arguments = match source_proposition {
-                ClickProposition::PredicateCall { arguments, .. } => arguments.clone(),
+                SyntaxProposition::PredicateCall { arguments, .. } => arguments.clone(),
                 _ => Vec::new(),
             };
             let source_selection = CallerRequirementSelection {
@@ -218,13 +215,13 @@ impl CallerRequirementIndex {
                 principal_fact: principal_fact.clone(),
                 source_proposition: source_proposition.clone(),
                 source_arguments: source_arguments.clone(),
-                entry_snapshot,
+                entry_memory_state,
             };
             index
                 .by_source
                 .insert(source_id.clone(), Some(source_selection.clone()));
 
-            let ClickProposition::PredicateCall { name, arguments } = source_proposition else {
+            let SyntaxProposition::PredicateCall { name, arguments } = source_proposition else {
                 continue;
             };
 
@@ -240,7 +237,7 @@ impl CallerRequirementIndex {
                 };
                 let record = CallerRequirementRecord {
                     source_id: source_id.clone(),
-                    source_proposition: ClickProposition::PredicateCall {
+                    source_proposition: SyntaxProposition::PredicateCall {
                         name: name.clone(),
                         arguments: arguments.clone(),
                     },
@@ -252,7 +249,7 @@ impl CallerRequirementIndex {
                     principal_fact_index: *principal_fact_index,
                     principal_fact: principal_fact.clone(),
                     source_arguments: source_arguments.clone(),
-                    entry_snapshot,
+                    entry_memory_state,
                 };
                 index.insert(record);
             }
@@ -287,8 +284,8 @@ impl CallerRequirementIndex {
         predicate_name: &str,
         predicate_argument_slot: usize,
         caller_parameter_slot: usize,
-        source_arguments: &[ContractExpression],
-        expected_entry_snapshot: crate::kernel::CMemorySnapshotIdentity,
+        source_arguments: &[SyntaxTerm],
+        expected_entry_state: crate::kernel::MemoryStateIdentity,
     ) -> Option<CallerRequirementSelection> {
         let key = CallerRequirementKey {
             predicate_name: predicate_name.to_string(),
@@ -302,7 +299,7 @@ impl CallerRequirementIndex {
         let mut matches = bucket.candidates.iter().filter(|candidate| {
             candidate.source_id.owner == *owner
                 && candidate.source_arguments == source_arguments
-                && candidate.entry_snapshot == expected_entry_snapshot
+                && candidate.entry_memory_state == expected_entry_state
         });
         let candidate = matches.next()?;
         // Two exact records are still ambiguous without an explicit source
@@ -316,7 +313,7 @@ impl CallerRequirementIndex {
             principal_fact: candidate.principal_fact.clone(),
             source_proposition: candidate.source_proposition.clone(),
             source_arguments: candidate.source_arguments.clone(),
-            entry_snapshot: candidate.entry_snapshot,
+            entry_memory_state: candidate.entry_memory_state,
         })
     }
 
@@ -361,9 +358,9 @@ impl CallerRequirementIndex {
     }
 }
 
-fn direct_parameter_name(expression: &ContractExpression) -> Option<&str> {
+fn direct_parameter_name(expression: &SyntaxTerm) -> Option<&str> {
     match expression {
-        ContractExpression::CFragment(CExpression::Variable(name)) => Some(name),
+        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) => name.named(),
         // The elaborated C-string bridge names its parameter's storage.
         expression => crate::surface::lowering::character_byte_view_name(expression),
     }
@@ -373,7 +370,7 @@ fn direct_parameter_name(expression: &ContractExpression) -> Option<&str> {
 /// requirement.  The source ordinal is kept separately beside it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::surface) enum FunctionRequirementSource {
-    Proposition(ClickProposition),
+    Proposition(SyntaxProposition),
     LoadableSegment(ContractSegment),
 }
 
@@ -426,11 +423,17 @@ impl FunctionSourceRequirements {
 #[derive(Clone, Debug, Eq, PartialEq, Default)]
 pub(in crate::surface) struct FunctionSourceRegistry {
     functions: PersistentMap<String, FunctionSourceRequirements>,
+    binding_contracts: std::sync::Arc<
+        BTreeMap<crate::kernel::ReferenceBindingContract, FunctionSourceRequirements>,
+    >,
     claim_entries: ClaimEntryCache,
+    program: Option<crate::kernel::ProgramContractBodies>,
 }
 
-/// One entry context per function, shared by all of that function's claim
-/// proofs. A context built twice would carry distinct fresh ledger and loan
+/// One entry/root session per function proof, shared by its clause scripts.
+/// A new parent proof starts with fresh slots through `for_contract_proof`.
+/// Its immutable entry context is shared by all of that function's claim
+/// proofs. A context built twice would carry distinct fresh ledger and borrow
 /// identities, so separately proved claims could not be certified against one
 /// entry state. Building it once gives every claim the same entry.
 #[derive(Clone, Default)]
@@ -506,8 +509,74 @@ impl FunctionSourceRegistry {
         }
         Ok(Self {
             functions,
+            binding_contracts: Default::default(),
             claim_entries: ClaimEntryCache::default(),
+            program: None,
         })
+    }
+
+    pub(in crate::surface) fn with_reference_bindings(
+        mut self,
+        bindings: &BTreeMap<crate::kernel::ReferenceBindingContract, FunctionBlock>,
+    ) -> Self {
+        self.binding_contracts = std::sync::Arc::new(
+            bindings
+                .iter()
+                .map(|(key, block)| {
+                    (
+                        key.clone(),
+                        FunctionSourceRequirements::from_function_block(block),
+                    )
+                })
+                .collect(),
+        );
+        self
+    }
+
+    pub(in crate::surface) fn reference_binding(
+        &self,
+        key: &crate::kernel::ReferenceBindingContract,
+    ) -> Option<&FunctionSourceRequirements> {
+        self.binding_contracts.get(key)
+    }
+
+    /// Register the exact source-to-execution name mapping during preparation,
+    /// so a static inline call needs only the ordinary indexed lookup later.
+    pub(in crate::surface) fn with_execution_names(
+        mut self,
+        names: &BTreeMap<String, String>,
+    ) -> Self {
+        for (source, execution) in names {
+            if source != execution
+                && let Some(requirements) = self.functions.get(source).cloned()
+            {
+                self.functions.insert(execution.clone(), requirements);
+            }
+        }
+        self
+    }
+
+    /// Clause scripts share one function-proof session. New parent proofs
+    /// retain the definition indexes and start with a fresh entry/root slot.
+    pub(in crate::surface) fn for_contract_proof(&self) -> Self {
+        Self {
+            functions: self.functions.clone(),
+            binding_contracts: self.binding_contracts.clone(),
+            claim_entries: ClaimEntryCache::default(),
+            program: None,
+        }
+    }
+
+    pub(in crate::surface) fn with_program(
+        mut self,
+        program: crate::kernel::ProgramContractBodies,
+    ) -> Self {
+        self.program = Some(program);
+        self
+    }
+
+    pub(in crate::surface) fn program(&self) -> Option<&crate::kernel::ProgramContractBodies> {
+        self.program.as_ref()
     }
 
     pub(in crate::surface) fn claim_entries(&self) -> &ClaimEntryCache {
@@ -536,6 +605,23 @@ impl FunctionSourceRegistry {
 
 #[cfg(test)]
 mod tests {
+    fn object_surface() -> ContractSegmentSurface {
+        ContractSegmentSurface::Object(std::sync::Arc::new(crate::surface::StructRangeLayout {
+            name: "p".to_string(),
+            layout: crate::languages::interface::RecordLayout::from_explicit_fields(
+                vec![(
+                    "value".to_string(),
+                    crate::languages::interface::InterfaceType::Int32,
+                    0,
+                    4,
+                )],
+                4,
+                4,
+            )
+            .unwrap(),
+        }))
+    }
+
     use super::*;
 
     fn function(name: &str, requires: Vec<Requirement>) -> FunctionBlock {
@@ -549,11 +635,12 @@ mod tests {
     ) -> FunctionBlock {
         FunctionBlock {
             body: Default::default(),
-            c_object_names: Default::default(),
+            program_object_names: Default::default(),
+            local_object_names: Default::default(),
             recursion_peers: Vec::new(),
             signature: FunctionSignature {
                 c_source: None,
-                return_type: C0Type::Int32,
+                return_type: InterfaceType::Int32,
                 return_struct_name: None,
                 return_pointee_constant: false,
                 return_reference: false,
@@ -561,7 +648,7 @@ mod tests {
                 parameters: parameter_names
                     .iter()
                     .map(|name| FunctionParameter {
-                        click_type: ClickType::C(C0Type::Int32),
+                        click_type: ClickType::Program(InterfaceType::Int32),
                         name: (*name).to_string(),
                         struct_name: None,
                         function_pointer_signature: None,
@@ -576,6 +663,7 @@ mod tests {
                 rust_spelling: Default::default(),
             },
             external: true,
+            allocates_result: false,
             parameter_struct_casts: BTreeMap::new(),
             parameter_field_places: BTreeMap::new(),
             pointee_field_places: BTreeMap::new(),
@@ -583,6 +671,7 @@ mod tests {
             one_call_proof: false,
             tactic_procedure: false,
             requires,
+            unnamed_entry_resource_calls: None,
             decreases: None,
             structural_clauses: StructuralClauses::default(),
             constructs: Vec::new(),
@@ -590,7 +679,6 @@ mod tests {
             exceptional_ensures: Vec::new(),
             requirement_source_clauses: Vec::new(),
             ensure_source_clauses: Vec::new(),
-            ensure_claim_ids: Vec::new(),
             grouped_proof: None,
         }
     }
@@ -599,15 +687,15 @@ mod tests {
         CallerSourceOwnerId::ordinary("test.c", "caller")
     }
 
-    fn snapshot() -> crate::kernel::CMemorySnapshotIdentity {
-        crate::kernel::CMemorySnapshotIdentity::of(&crate::kernel::CMemory::new())
+    fn retained_state() -> crate::kernel::MemoryStateIdentity {
+        crate::kernel::MemoryStateIdentity::of(&crate::kernel::SymbolicMemory::new())
     }
 
     fn direct_predicate(name: &str, parameter: &str) -> Requirement {
-        Requirement::Proposition(ClickProposition::PredicateCall {
+        Requirement::Proposition(SyntaxProposition::PredicateCall {
             name: name.to_string(),
-            arguments: vec![ContractExpression::CFragment(CExpression::Variable(
-                parameter.to_string(),
+            arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                (parameter.to_string()).into(),
             ))],
         })
     }
@@ -633,13 +721,16 @@ mod tests {
     fn principal_facts(count: usize) -> Vec<Proposition> {
         (0..count)
             .map(|index| {
-                Proposition::ConditionIs(ConditionTerm::Variable(Variable(index as u64)), true)
+                Proposition::condition_is(
+                    crate::kernel::StoredConditionTerm::variable(Variable(index as u64)),
+                    true,
+                )
             })
             .collect()
     }
 
     fn proposition(name: &str) -> Requirement {
-        Requirement::Proposition(ClickProposition::PredicateCall {
+        Requirement::Proposition(SyntaxProposition::PredicateCall {
             name: name.to_string(),
             arguments: Vec::new(),
         })
@@ -650,11 +741,13 @@ mod tests {
         let requirements = vec![
             proposition("p"),
             Requirement::Resource(ResourceClause::OwnMemory(ContractSegment {
+                element_type: None,
+                uninitialized: false,
                 state: ContractSegmentState::Current,
-                base: CExpression::Variable("p".to_string()),
-                start: CExpression::Value(int32(0)),
-                end: CExpression::Value(int32(1)),
-                surface: ContractSegmentSurface::Object("p".to_string()),
+                base: ProgramExpression::Variable(("p".to_string()).into()),
+                start: ProgramExpression::value(int32(0)),
+                end: ProgramExpression::value(int32(1)),
+                surface: object_surface(),
             })),
             proposition("q"),
         ];
@@ -664,7 +757,7 @@ mod tests {
         assert_eq!(source.entries().len(), 3);
         assert!(matches!(
             source.get(0),
-            Some(FunctionRequirementSource::Proposition(ClickProposition::PredicateCall {
+            Some(FunctionRequirementSource::Proposition(SyntaxProposition::PredicateCall {
                 name,
                 ..
             })) if name == "p"
@@ -673,7 +766,7 @@ mod tests {
         assert!(source.get(3).is_none());
         assert!(matches!(
             source.get(2),
-            Some(FunctionRequirementSource::Proposition(ClickProposition::PredicateCall {
+            Some(FunctionRequirementSource::Proposition(SyntaxProposition::PredicateCall {
                 name,
                 ..
             })) if name == "q"
@@ -720,24 +813,26 @@ mod tests {
         let block = function_with_parameters(
             "caller",
             vec![
-                Requirement::Proposition(ClickProposition::Comparison {
-                    left: ContractExpression::IntegerLiteral("0".to_string()),
+                Requirement::Proposition(SyntaxProposition::Comparison {
+                    left: SyntaxTerm::IntegerLiteral("0".to_string()),
                     operator: ComparisonOperator::Equal,
-                    right: ContractExpression::IntegerLiteral("0".to_string()),
+                    right: SyntaxTerm::IntegerLiteral("0".to_string()),
                 }),
                 Requirement::Resource(ResourceClause::OwnMemory(ContractSegment {
+                    element_type: None,
+                    uninitialized: false,
                     state: ContractSegmentState::Current,
-                    base: CExpression::Variable("p".to_string()),
-                    start: CExpression::Value(int32(0)),
-                    end: CExpression::Value(int32(1)),
-                    surface: ContractSegmentSurface::Object("p".to_string()),
+                    base: ProgramExpression::Variable(("p".to_string()).into()),
+                    start: ProgramExpression::value(int32(0)),
+                    end: ProgramExpression::value(int32(1)),
+                    surface: object_surface(),
                 })),
                 direct_predicate("readable", "p"),
             ],
             &["p"],
         );
         let facts = principal_facts(5);
-        let snapshot_value = snapshot();
+        let recorded_value = retained_state();
         let origins = vec![
             EntryFactOrigin::Derived,
             EntryFactOrigin::Derived,
@@ -756,17 +851,17 @@ mod tests {
         let index = CallerRequirementIndex::from_entry_facts(
             owner.clone(),
             &block,
-            &[syntax::C0Parameter::new(
-                C0Type::Int32,
+            &[crate::languages::interface::ImportedParameter::new(
+                InterfaceType::Int32,
                 "p".to_string(),
                 None,
             )],
             &facts,
             &origins,
-            snapshot_value,
+            recorded_value,
         );
-        let source_arguments = vec![ContractExpression::CFragment(CExpression::Variable(
-            "p".to_string(),
+        let source_arguments = vec![SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+            ("p".to_string()).into(),
         ))];
         let selected = index
             .lookup_unique_caller_requirement(
@@ -775,7 +870,7 @@ mod tests {
                 0,
                 0,
                 &source_arguments,
-                snapshot_value,
+                recorded_value,
             )
             .expect("the nonzero source ordinal must be indexed");
         assert_eq!(selected.source_id.outer_ordinal, 2);
@@ -801,7 +896,7 @@ mod tests {
     fn caller_index_scales_and_caps_candidate_validation() {
         let owner = owner();
         for count in [1, 8, 64, 512] {
-            let snapshot_value = snapshot();
+            let recorded_value = retained_state();
             let requires = (0..count)
                 .map(|index| direct_predicate(&format!("predicate_{index}"), "p"))
                 .collect::<Vec<_>>();
@@ -811,19 +906,19 @@ mod tests {
             let index = CallerRequirementIndex::from_entry_facts(
                 owner.clone(),
                 &block,
-                &[syntax::C0Parameter::new(
-                    C0Type::Int32,
+                &[crate::languages::interface::ImportedParameter::new(
+                    InterfaceType::Int32,
                     "p".to_string(),
                     None,
                 )],
                 &facts,
                 &origins,
-                snapshot_value,
+                recorded_value,
             );
             assert_eq!(index.bucket_count(), count);
-            let source_arguments = vec![ContractExpression::CFragment(CExpression::Variable(
-                "p".to_string(),
-            ))];
+            let source_arguments = vec![SyntaxTerm::ProgramExpression(
+                ProgramExpression::Variable(("p".to_string()).into()),
+            )];
             let selected = index
                 .lookup_unique_caller_requirement(
                     &owner,
@@ -831,7 +926,7 @@ mod tests {
                     0,
                     0,
                     &source_arguments,
-                    snapshot_value,
+                    recorded_value,
                 )
                 .expect("unique direct requirement should be selectable");
             assert_eq!(selected.source_id.outer_ordinal, count - 1);
@@ -853,23 +948,23 @@ mod tests {
     #[test]
     fn caller_index_rejects_duplicates_and_overfull_buckets() {
         let owner = owner();
-        let snapshot_value = snapshot();
-        let source_arguments = vec![ContractExpression::CFragment(CExpression::Variable(
-            "p".to_string(),
+        let recorded_value = retained_state();
+        let source_arguments = vec![SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+            ("p".to_string()).into(),
         ))];
         let duplicate_requires = vec![direct_predicate("readable", "p"); 2];
         let duplicate_block = function_with_parameters("caller", duplicate_requires, &["p"]);
         let duplicate_index = CallerRequirementIndex::from_entry_facts(
             owner.clone(),
             &duplicate_block,
-            &[syntax::C0Parameter::new(
-                C0Type::Int32,
+            &[crate::languages::interface::ImportedParameter::new(
+                InterfaceType::Int32,
                 "p".to_string(),
                 None,
             )],
             &principal_facts(2),
             &entry_origins(&owner, 0..2),
-            snapshot_value,
+            recorded_value,
         );
         assert!(
             duplicate_index
@@ -879,7 +974,7 @@ mod tests {
                     0,
                     0,
                     &source_arguments,
-                    snapshot_value,
+                    recorded_value,
                 )
                 .is_none()
         );
@@ -887,8 +982,8 @@ mod tests {
         let duplicate_source_index = CallerRequirementIndex::from_entry_facts(
             owner.clone(),
             &function_with_parameters("caller", vec![direct_predicate("readable", "p")], &["p"]),
-            &[syntax::C0Parameter::new(
-                C0Type::Int32,
+            &[crate::languages::interface::ImportedParameter::new(
+                InterfaceType::Int32,
                 "p".to_string(),
                 None,
             )],
@@ -913,7 +1008,7 @@ mod tests {
                     },
                 },
             ],
-            snapshot_value,
+            recorded_value,
         );
         assert!(
             duplicate_source_index
@@ -931,14 +1026,14 @@ mod tests {
         let overfull_index = CallerRequirementIndex::from_entry_facts(
             owner.clone(),
             &overfull_block,
-            &[syntax::C0Parameter::new(
-                C0Type::Int32,
+            &[crate::languages::interface::ImportedParameter::new(
+                InterfaceType::Int32,
                 "p".to_string(),
                 None,
             )],
             &principal_facts(9),
             &entry_origins(&owner, 0..9),
-            snapshot_value,
+            recorded_value,
         );
         let key = CallerRequirementKey {
             predicate_name: "readable".to_string(),
@@ -954,7 +1049,7 @@ mod tests {
                     0,
                     0,
                     &source_arguments,
-                    snapshot_value,
+                    recorded_value,
                 )
                 .is_none()
         );
@@ -963,28 +1058,30 @@ mod tests {
     #[test]
     fn caller_index_fails_closed_for_unsupported_or_stale_candidates() {
         let owner = owner();
-        let snapshot_value = snapshot();
+        let recorded_value = retained_state();
         let block = function_with_parameters(
             "caller",
             vec![
-                Requirement::Proposition(ClickProposition::And(
-                    Box::new(ClickProposition::PredicateCall {
+                Requirement::Proposition(SyntaxProposition::And(
+                    Box::new(SyntaxProposition::PredicateCall {
                         name: "nested".to_string(),
-                        arguments: vec![ContractExpression::CFragment(CExpression::Variable(
-                            "p".to_string(),
-                        ))],
+                        arguments: vec![SyntaxTerm::ProgramExpression(
+                            ProgramExpression::Variable(("p".to_string()).into()),
+                        )],
                     }),
-                    Box::new(ClickProposition::PredicateCall {
+                    Box::new(SyntaxProposition::PredicateCall {
                         name: "other".to_string(),
                         arguments: vec![],
                     }),
                 )),
                 Requirement::Resource(ResourceClause::OwnMemory(ContractSegment {
+                    element_type: None,
+                    uninitialized: false,
                     state: ContractSegmentState::Current,
-                    base: CExpression::Variable("p".to_string()),
-                    start: CExpression::Value(int32(0)),
-                    end: CExpression::Value(int32(1)),
-                    surface: ContractSegmentSurface::Object("p".to_string()),
+                    base: ProgramExpression::Variable(("p".to_string()).into()),
+                    start: ProgramExpression::value(int32(0)),
+                    end: ProgramExpression::value(int32(1)),
+                    surface: object_surface(),
                 })),
             ],
             &["p"],
@@ -992,17 +1089,17 @@ mod tests {
         let index = CallerRequirementIndex::from_entry_facts(
             owner.clone(),
             &block,
-            &[syntax::C0Parameter::new(
-                C0Type::Int32,
+            &[crate::languages::interface::ImportedParameter::new(
+                InterfaceType::Int32,
                 "p".to_string(),
                 None,
             )],
             &principal_facts(2),
             &entry_origins(&owner, 0..2),
-            snapshot_value,
+            recorded_value,
         );
-        let source_arguments = vec![ContractExpression::CFragment(CExpression::Variable(
-            "p".to_string(),
+        let source_arguments = vec![SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+            ("p".to_string()).into(),
         ))];
         assert!(
             index
@@ -1012,7 +1109,7 @@ mod tests {
                     0,
                     0,
                     &source_arguments,
-                    snapshot(),
+                    retained_state(),
                 )
                 .is_none()
         );
@@ -1022,14 +1119,14 @@ mod tests {
         let valid_index = CallerRequirementIndex::from_entry_facts(
             owner.clone(),
             &valid_block,
-            &[syntax::C0Parameter::new(
-                C0Type::Int32,
+            &[crate::languages::interface::ImportedParameter::new(
+                InterfaceType::Int32,
                 "p".to_string(),
                 None,
             )],
             &principal_facts(1),
             &entry_origins(&owner, [0]),
-            snapshot_value,
+            recorded_value,
         );
         assert!(
             valid_index
@@ -1039,8 +1136,8 @@ mod tests {
                     0,
                     0,
                     &source_arguments,
-                    crate::kernel::CMemorySnapshotIdentity::of(
-                        &crate::kernel::CMemory::new().with_block("stale", 1),
+                    crate::kernel::MemoryStateIdentity::of(
+                        &crate::kernel::SymbolicMemory::new().with_block("stale", 1),
                     ),
                 )
                 .is_none()

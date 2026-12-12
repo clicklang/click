@@ -4,7 +4,7 @@
 requires that the cell is not negative. The concrete `increment` always adds
 one, so it refines the guarded clause only because the guard is refuted by the
 named contract's own precondition. The refutation is spelled in the refinement
-theorem — `have not (...)`, `intro`, `contradiction` — rather than decided
+theorem — `have not (...)`, `intro`, `close()` — rather than decided
 inside contract formation.
 
 ```c filename=vacuous_guarded_step.c
@@ -22,8 +22,6 @@ void vacuous_guard_caller(int32* cell) {
 ```
 
 ```click
-import click::machine_integer;
-
 verifying "vacuous_guarded_step.c";
 
 contract void GuardedProgress(int32* cell) {
@@ -37,33 +35,40 @@ contract void GuardedProgress(int32* cell) {
 void increment(int32* state) {
     requires state[0] < 1000;
     owns state[0..1];
-    ensures state[0] == old(state[0]) + 1;
-} by {
-    execute();
-    simp();
+    ensures to_integer(state[0]) == to_integer(old(state[0]) + 1);
 }
 
 theorem increment_is_guarded_progress() {
     ensures GuardedProgress(&increment) by {
-        unfold(GuardedProgress);
-        intro();
-        both {
-            apply(int32_less_than_transitive(old(cell[0]), 100, 1000)) using {
-                old(cell[0]) < 100;
-            };
-        } and {
-            intro();
-            both {
-                have not (old(cell[0]) < 0) by {
-                    arithmetic() using { 0 <= old(cell[0]); };
+        reveal(GuardedProgress(&increment));
+        intro() {
+            all {
+                old(cell[0]) < 1000 => {
+                    have 100 <= 1000 by close();
+                    apply(click::integer::int32_less_than_less_equal_transitive(old(cell[0]), 100, 1000));
                 }
-                intro();
-                contradiction(not (old(cell[0]) < 0));
-            } and {
-                rewrite(cell[0] == old(cell[0]) + 1);
-                apply(int32_increment_strictly_increases(old(cell[0]), 100)) using {
-                    old(cell[0]) < 100;
-                };
+                (
+                    to_integer(old(cell[0])) + 1 <= 2147483647 and
+                    to_integer(old(cell[0])) + 1 >= -2147483648 and
+                    to_integer(cell[0]) == to_integer(old(cell[0]) + 1)
+                    implies (old(cell[0]) < 0 implies cell[0] == old(cell[0])) and old(cell[0]) < cell[0]
+                ) => {
+                    intro() {
+                        all {
+                            (old(cell[0]) < 0 implies cell[0] == old(cell[0])) => {
+                                have not (old(cell[0]) < 0) by {
+                                    deduce(0 <= old(cell[0]));
+                                }
+                                intro() {
+                                    close();
+                                }
+                            }
+                            old(cell[0]) < cell[0] => {
+                                close();
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -75,9 +80,6 @@ void apply_step(void (*step)(int32*), int32* cell) {
     requires cell[0] < 100;
     owns cell[0..1];
     ensures old(cell[0]) < cell[0];
-} by {
-    execute();
-    simp();
 }
 
 void vacuous_guard_caller(int32* cell) {
@@ -87,8 +89,6 @@ void vacuous_guard_caller(int32* cell) {
     ensures old(cell[0]) < cell[0];
 } by {
     apply(increment_is_guarded_progress());
-    execute();
-    simp();
 }
 ```
 

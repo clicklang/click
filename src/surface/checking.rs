@@ -1,82 +1,77 @@
 use super::diagnostics::*;
 use super::*;
+use crate::kernel::StoredConditionTerm;
 use crate::surface::proof_diagnostics::render::render_resource_fact_diagnostic;
 
 mod arithmetic_engine;
 mod contract_evaluation;
 mod integer_affine_planner;
 mod integer_refutation_planner;
+mod normalization;
 mod predicates;
 mod segments;
 mod signed_arithmetic_planner;
-mod simp;
 mod simplex;
 mod special_arithmetic_planner;
-use crate::kernel::memory_effect_write_pointers;
 pub(super) use arithmetic_engine::*;
 pub(super) use contract_evaluation::*;
 pub(super) use integer_refutation_planner::*;
+pub(super) use normalization::*;
 pub(super) use predicates::*;
 pub(super) use segments::*;
 #[allow(unused_imports)]
 pub(super) use signed_arithmetic_planner::*;
-pub(super) use simp::*;
 pub(super) use special_arithmetic_planner::*;
 
 /// Exact resource production evidence for one claim in one checked execution.
 /// Fields are private to the checker; presentation syntax cannot create it.
 #[derive(Clone)]
 pub(super) struct CheckedResourceClaim<'e> {
-    execution: &'e CCheckedFunctionExecution,
+    execution: &'e CheckedFunctionExecution,
     path_index: usize,
-    key: CFunctionContractClaimKey,
+    key: FunctionContractClaimKey,
     returned_resources: crate::kernel::ResourceContext,
-    borrowed: bool,
     deferred_guard: bool,
 }
 
 impl CheckedResourceClaim<'_> {
     pub(super) fn inactive(
-        execution: &CCheckedFunctionExecution,
+        execution: &CheckedFunctionExecution,
         path_index: usize,
-        key: CFunctionContractClaimKey,
-        borrowed: bool,
+        key: FunctionContractClaimKey,
     ) -> CheckedResourceClaim<'_> {
         CheckedResourceClaim {
             execution,
             path_index,
             key,
             returned_resources: crate::kernel::ResourceContext::new(),
-            borrowed,
             deferred_guard: false,
         }
     }
 
     pub(super) fn deferred(
-        execution: &CCheckedFunctionExecution,
+        execution: &CheckedFunctionExecution,
         path_index: usize,
-        key: CFunctionContractClaimKey,
-        borrowed: bool,
+        key: FunctionContractClaimKey,
     ) -> CheckedResourceClaim<'_> {
         CheckedResourceClaim {
             execution,
             path_index,
             key,
             returned_resources: crate::kernel::ResourceContext::new(),
-            borrowed,
             deferred_guard: true,
         }
     }
 
     pub(super) fn matches(
         &self,
-        execution: &CCheckedFunctionExecution,
+        execution: &CheckedFunctionExecution,
         path_index: usize,
-        key: &CFunctionContractClaimKey,
+        key: &FunctionContractClaimKey,
     ) -> bool {
         std::ptr::eq(self.execution, execution) && self.path_index == path_index && &self.key == key
     }
-    pub(super) fn claim_key(&self) -> &CFunctionContractClaimKey {
+    pub(super) fn claim_key(&self) -> &FunctionContractClaimKey {
         &self.key
     }
     pub(super) fn path_index(&self) -> usize {
@@ -85,76 +80,62 @@ impl CheckedResourceClaim<'_> {
     pub(super) fn returned_resources(&self) -> &crate::kernel::ResourceContext {
         &self.returned_resources
     }
-    pub(super) fn contributes_returned_resources(&self) -> bool {
-        !self.borrowed && !self.deferred_guard
-    }
     pub(super) fn defers_resource_transition(&self) -> bool {
         self.deferred_guard
     }
 }
 
-/// Checks the allocation-lifetime obligation owned by one exact outcome.
-/// The caller decides how to render a leaked allocation; this shared checker
-/// keeps explicit resource claims and the implicit function-exit closer on
-/// the same semantic obligation.
-pub(super) fn check_allocation_lifetime(
-    checked_execution: &CCheckedFunctionExecution,
-    obligation: &crate::kernel::proof::AllocationLifetimeObligation,
-    path_index: usize,
-    assumptions: &crate::kernel::PureFactContext,
-    returned_resources: Option<&crate::kernel::ResourceContext>,
-    outcome: &CFunctionOutcome,
-) -> Result<
-    Result<Option<crate::kernel::proof::LiveAllocationObligation>, crate::kernel::CRuntimeError>,
-    ClickError,
-> {
-    if obligation.path_index() != path_index {
-        return Err(ClickError::new(
-            "allocation-lifetime obligation belongs to a different execution path",
-        ));
+/// A plain produced memory clause hands the caller initialized bytes, so the
+/// function must have written every byte of it that holds a value. The first
+/// range it has not, rendered for a diagnostic.
+fn produced_range_left_uninitialized(
+    resource: &ResourceClause,
+    expected: &[ResourceFact],
+    parameter_binding: ParameterBinding<'_>,
+    post_state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Option<String> {
+    let segments = match resource {
+        ResourceClause::OwnMemory(segment) => std::slice::from_ref(segment),
+        ResourceClause::MemoryAggregate { segments, .. } => segments.as_slice(),
+        _ => return None,
+    };
+    if segments.iter().any(ContractSegment::is_uninitialized) {
+        return None;
     }
-    let CFunctionOutcome::Return { value, state } = outcome else {
-        return Ok(Ok(None));
-    };
-    let mut lifetime_budget = ExecutionBudget::beside_live_state();
-    let result = match returned_resources {
-        Some(returned_resources) => {
-            crate::kernel::unreturned_allocation_with_checked_returned_resources(
-                checked_execution.allocation_entry_state(),
-                state,
-                value,
-                checked_execution.function(),
-                checked_execution.function_arguments(),
-                returned_resources,
-                assumptions,
-                &mut lifetime_budget,
-            )
-        }
-        None => crate::kernel::unreturned_allocation_at_function_exit(
-            checked_execution.allocation_entry_state(),
-            state,
-            value,
-            checked_execution.function(),
-            checked_execution.function_arguments(),
+    expected.iter().enumerate().find_map(|(index, fact)| {
+        let Resource::Memory(range) = fact.resource() else {
+            return None;
+        };
+        let runs = (expected.len() == segments.len())
+            .then(|| {
+                crate::surface::lowering::contract_segment_value_runs(
+                    parameter_binding.parameters,
+                    &segments[index],
+                )
+            })
+            .flatten();
+        (!crate::kernel::memory_range_is_initialized(
+            post_state.memory(),
+            &post_state.memory_point(),
+            range,
+            runs.as_deref(),
             assumptions,
-            &mut lifetime_budget,
-        )
-        .map_err(|limit| {
-            ClickError::new(format!(
-                "allocation-lifetime obligation stopped at {}",
-                limit.describe()
-            ))
-        })?,
-    };
-    Ok(result)
+        ))
+        .then(|| {
+            let rendered = render_resource_fact_diagnostic(fact, parameter_binding);
+            rendered
+                .strip_prefix("owns ")
+                .map_or(rendered.clone(), str::to_string)
+        })
+    })
 }
 
 pub(super) fn prove_ensure_resource<'e>(
-    checked_execution: &'e CCheckedFunctionExecution,
-    claim_key: CFunctionContractClaimKey,
+    checked_execution: &'e CheckedFunctionExecution,
+    claim_key: FunctionContractClaimKey,
     claim_label: &str,
     path_index: usize,
-    _allocation_lifetime: &crate::kernel::proof::AllocationLifetimeObligation,
     // Read only to describe a failure: a path's merged facts are its whole
     // history, so a claim that holds does not build them.
     execution_pure_facts: impl Fn() -> crate::kernel::ExecutionFacts,
@@ -162,47 +143,64 @@ pub(super) fn prove_ensure_resource<'e>(
     resource: &ResourceClause,
     borrowed: bool,
     parameter_binding: ParameterBinding<'_>,
-    pre_state: &CState,
-    entry_state: &CState,
-    outcome: &CFunctionOutcome,
+    pre_state: &ExecutionState,
+    entry_state: &ExecutionState,
+    outcome: &FunctionOutcome,
     guard_active: Option<bool>,
     guard_deferred: bool,
+    definitions: Option<SpecDefinitions<'_>>,
 ) -> Result<CheckedResourceClaim<'e>, ClickError> {
+    // Post-return resource folds can extend the checked path before final
+    // contract certification. The outcome proof supplies the returning state,
+    // and the original artifact supplies the path identity.
+    if checked_execution.paths().get(path_index).is_none() {
+        return Err(
+            ClickError::new("resource claim has no checked execution path")
+                .with_kind(ClickErrorKind::Internal),
+        );
+    }
     let mut requirement = None;
     let checked = (|| {
-        // Post-return resource folds can extend the checked path before final
-        // contract certification. Its typed outcome Proof supplies the returning
-        // state checked below; the original artifact supplies stable path identity.
-        if checked_execution.paths().get(path_index).is_none() {
-            return Err(ClickError::new(
-                "resource claim has no checked execution path",
-            ));
-        }
-        let CFunctionOutcome::Return {
-            value: result,
-            state: post_state,
-        } = outcome
-        else {
-            return Err(ClickError::new(format!(
-                "`{claim_label}` failed on path {path_index}: {}\n{}",
-                describe_function_outcome(outcome, parameter_binding),
-                describe_proof_context(
-                    &available_pure_facts
-                        .propositions()
-                        .cloned()
-                        .collect::<Vec<_>>(),
-                    pre_state.resources().facts(),
-                    parameter_binding,
-                    &execution_pure_facts()
-                )
-            )));
+        let (result, post_state) = match outcome {
+            FunctionOutcome::Return { value, state } => (value, state),
+            FunctionOutcome::Throw { value, state } if borrowed => (value, state),
+            _ => {
+                let (kind, refusal) = match outcome {
+                    FunctionOutcome::UndefinedBehavior(kind) => (
+                        crate::surface::diagnostics::undefined_behavior_refusal_kind(kind),
+                        ProofRefusal::Tactic,
+                    ),
+                    FunctionOutcome::RuntimeError(error) => (
+                        crate::surface::diagnostics::runtime_refusal_kind(error),
+                        crate::surface::diagnostics::runtime_proof_refusal(error),
+                    ),
+                    FunctionOutcome::Throw { .. } => {
+                        (ClickErrorKind::Proof, ProofRefusal::IncompleteProof)
+                    }
+                    _ => (ClickErrorKind::Internal, ProofRefusal::IncompleteProof),
+                };
+                return Err(ClickError::new(format!(
+                    "`{claim_label}` failed on path {path_index}: {}\n{}",
+                    describe_function_outcome(outcome, parameter_binding),
+                    describe_proof_context(
+                        &available_pure_facts
+                            .propositions()
+                            .cloned()
+                            .collect::<Vec<_>>(),
+                        pre_state.resources().facts(),
+                        parameter_binding,
+                        &execution_pure_facts()
+                    )
+                ))
+                .with_kind(kind)
+                .with_proof_refusal(refusal));
+            }
         };
         if guard_deferred {
             return Ok(CheckedResourceClaim::deferred(
                 checked_execution,
                 path_index,
                 claim_key,
-                borrowed,
             ));
         }
         if guard_active == Some(false) {
@@ -210,7 +208,6 @@ pub(super) fn prove_ensure_resource<'e>(
                 checked_execution,
                 path_index,
                 claim_key,
-                borrowed,
             ));
         }
         // A borrowed resource is returned as it was lent: its clause is read at
@@ -221,7 +218,7 @@ pub(super) fn prove_ensure_resource<'e>(
             post_state
         };
         let assumptions = assumptions_from_propositions(available_pure_facts);
-        let lower_at = |clause_state: &CState| {
+        let lower_at = |clause_state: &ExecutionState| {
             lower_resource_clause_facts_at_state_with_result_and_entry(
                 resource,
                 parameter_binding,
@@ -229,10 +226,11 @@ pub(super) fn prove_ensure_resource<'e>(
                 clause_state,
                 result,
                 &assumptions,
+                definitions,
             )
         };
         let expected = match lower_at(clause_state) {
-            Ok(expected) => expected,
+            Ok(expected) => Ok(expected),
             Err(error) => {
                 // A clause whose argument loads a cell inside a folded
                 // field-bearing instance the function holds at this state reads
@@ -256,22 +254,57 @@ pub(super) fn prove_ensure_resource<'e>(
                     })
                     .collect::<Vec<_>>();
                 if published.is_empty() {
-                    return Err(error);
+                    Err(error)
+                } else {
+                    let published_state = clause_state.clone().with_resource_context(
+                        clause_state
+                            .resources()
+                            .clone()
+                            .unchecked_with_facts(published),
+                    );
+                    lower_at(&published_state).map_err(|_| error)
                 }
-                let published_state = clause_state.clone().with_resource_context(
-                    clause_state
-                        .resources()
-                        .clone()
-                        .unchecked_with_facts(published),
-                );
-                lower_at(&published_state).map_err(|_| error)?
             }
-        };
+        }
+        .map_err(|error| {
+            error.with_context(format!(
+                "could not evaluate returned resource `{}`",
+                crate::surface::validation::describe_resource_clause(resource)
+            ))
+        })?;
+        crate::kernel::check_produced_view_source(
+            checked_execution.function(),
+            &claim_key,
+            entry_state,
+            post_state,
+            &expected,
+            &assumptions,
+        )
+        .map_err(|error| {
+            ClickError::new(crate::surface::diagnostics::describe_runtime_error(
+                &error,
+                parameter_binding,
+            ))
+        })?;
         if expected.iter().all(|expected| {
             post_state
                 .resources()
                 .satisfies_fact(expected, &assumptions)
         }) {
+            if !borrowed
+                && let Some(uninitialized) = produced_range_left_uninitialized(
+                    resource,
+                    &expected,
+                    parameter_binding,
+                    post_state,
+                    &assumptions,
+                )
+            {
+                requirement = Some(uninitialized.clone());
+                return Err(ClickError::new(format!(
+                    "`{claim_label}` failed on path {path_index}: the function produces `{uninitialized}` as initialized memory, but has not initialized every byte of it; memory a function returns unwritten is produced as `uninitialized(...)`"
+                )));
+            }
             return Ok(CheckedResourceClaim {
                 execution: checked_execution,
                 path_index,
@@ -280,7 +313,6 @@ pub(super) fn prove_ensure_resource<'e>(
                     &assumptions,
                 )
                 .unchecked_with_facts(expected.iter().cloned()),
-                borrowed,
                 deferred_guard: false,
             });
         }
@@ -320,10 +352,14 @@ pub(super) fn prove_ensure_resource<'e>(
         } else {
             let requirement = requirement
                 .unwrap_or_else(|| crate::surface::validation::describe_resource_clause(resource));
-            ClickError::new(format!(
+            let report = ClickError::new(format!(
                 "{}\nRequires produces {requirement}",
                 error.raw_summary()
-            ))
+            ));
+            match error.proof_refusal() {
+                Some(refusal) => report.with_proof_refusal(refusal),
+                None => report,
+            }
         }
     })
 }
@@ -334,13 +370,13 @@ pub(super) fn evaluate_witness_tactic_value(
     path_index: usize,
     tactic_index: usize,
     contract_environment: ContractEnvironment<'_>,
-    pre_state: &CState,
-    post_state: &CState,
-    result: Option<&CValue>,
+    pre_state: &ExecutionState,
+    post_state: &ExecutionState,
+    result: Option<FixedStateResult<'_>>,
     assumptions: &PureFactContext,
     spec_definitions: SpecDefinitions<'_>,
-    recorded_snapshots: &RecordedSnapshots,
-) -> Result<CValue, ClickError> {
+    recorded_states: &RecordedStates,
+) -> Result<crate::kernel::ExecutionValue, ClickError> {
     let mut active_functions = BTreeSet::new();
     let value = evaluate_contract_expression_with_environment(
         contract_environment.values,
@@ -351,21 +387,19 @@ pub(super) fn evaluate_witness_tactic_value(
         assumptions,
         witness.value(),
         spec_definitions,
-        recorded_snapshots,
+        recorded_states,
         &mut active_functions,
     )
     .map_err(|message| {
         ClickError::new(format!(
-            "`witness` failed for `{claim_label}` path {path_index}, tactic {tactic_index}: could not evaluate witness value for `{}`: {message}",
-            witness.name()
+            "`witness` failed for `{claim_label}` path {path_index}, tactic {tactic_index}: could not evaluate witness value: {message}"
         ))
     })?;
     Ok(value)
 }
 
 pub(super) fn apply_witness_tactic(
-    witness: &ProofWitness,
-    witness_value: CValue,
+    witness_value: crate::kernel::ExecutionValue,
     goal: Proposition,
     claim_label: &str,
     path_index: usize,
@@ -382,164 +416,98 @@ pub(super) fn apply_witness_tactic(
             "`witness` failed for `{claim_label}` path {path_index}, tactic {tactic_index}: goal is not an existential proposition"
         )));
     };
-    if name != witness.name() {
-        return Err(ClickError::new(format!(
-            "`witness` failed for `{claim_label}` path {path_index}, tactic {tactic_index}: goal binds `{name}`, but proof provided witness `{}`",
-            witness.name()
-        )));
-    }
-
-    let expected = match &sort {
-        sort if sort.machine_integer_type().is_some() => {
-            Some(sort.machine_integer_type().unwrap().c_type())
-        }
-        Sort::CPointer(c_type) | Sort::CObjectPointer(c_type, _) => Some(*c_type),
-        _ => None,
-    };
-    if let Some(expected) = expected
-        && !expected.accepts(&witness_value)
-    {
-        let actual = match witness_value.numeric_value() {
-            CValue::PointerInteger(_) => unreachable!("numeric projection"),
-            CValue::Parameter(_) => witness_value.c_type(),
-            CValue::Void => CType::Void,
-            CValue::Bool(_) => CType::Bool,
-            CValue::Int8(_) => CType::Int8,
-            CValue::Int16(_) => CType::Int16,
-            CValue::Int32(_) => CType::Int32,
-            CValue::UInt8(_) => CType::UInt8,
-            CValue::UInt16(_) => CType::UInt16,
-            CValue::UInt32(_) => CType::UInt32,
-            CValue::Int64(_) => CType::Int64,
-            CValue::UInt64(_) => CType::UInt64,
-            CValue::Int128(_) => CType::Int128,
-            CValue::UInt128(_) => CType::UInt128,
-            CValue::Float32(_) => CType::Float32,
-            CValue::Float64(_) => CType::Float64,
-            CValue::Pointer(pointer) => pointer.c_type(),
-        };
-        return Err(ClickError::new(format!(
+    let wrong_type = |expected, actual| {
+        ClickError::new(format!(
             "`witness` failed for `{claim_label}` path {path_index}, tactic {tactic_index}: witness `{}` has the wrong type: expected {}, got {}",
-            witness.name(),
-            describe_c0_type(super::generics::c0_type_from_kernel(expected)),
-            describe_c0_type(super::generics::c0_type_from_kernel(actual)),
-        )));
-    }
-
-    if let Sort::CObjectPointer(ty, class) = &sort
-        && !crate::kernel::AlgebraicValueType::ObjectPointer(*ty, class.clone())
-            .accepts_c_value(&witness_value)
-    {
-        return Err(ClickError::new(
-            "pointer witness lacks the required original object class",
-        ));
-    }
-    let result = match (sort, witness_value) {
-        (sort, value) if sort.machine_integer_type().is_some() => {
-            let value = match value {
-                crate::kernel::integer_c_value!(v) => v,
-                _ => unreachable!("witness type was checked above"),
-            };
-            substitute_int32_variable_in_proposition(&body, var, value)
-        }
-        (
-            Sort::CPointer(expected) | Sort::CObjectPointer(expected, _),
-            CValue::Pointer(pointer),
-        ) if expected.accepts(&CValue::Pointer(pointer.clone())) => {
-            crate::kernel::substitute_pointer_value_in_proposition(&body, var, &pointer)
-                .map_err(ClickError::new)?
-        }
-        _ => {
-            return Err(ClickError::new(format!(
-                "`witness` failed for `{claim_label}` path {path_index}, tactic {tactic_index}: unsupported existential witness sort for `{}`",
-                witness.name()
-            )));
-        }
+            name,
+            describe_interface_type(super::generics::interface_type_from_program_type(expected)),
+            describe_interface_type(super::generics::interface_type_from_program_type(actual)),
+        ))
     };
-    Ok(result)
+    if let Some(format) = sort.machine_integer_type() {
+        let numeric = crate::kernel::RetainedProgramValue::from(witness_value).numeric_value();
+        let expected = format.program_type();
+        let actual = numeric.program_type();
+        let Some((carrier, word)) = numeric.value().written_machine() else {
+            return Err(wrong_type(expected, actual));
+        };
+        if carrier != format || format.format().bits() == 128 && !format.accepts_wide_operand(word)
+        {
+            return Err(wrong_type(expected, actual));
+        }
+        let witness = crate::kernel::StoredMachineTerm::from_value(numeric.into_value())
+            .expect("checked machine witness");
+        let closed_witness = witness.operand_view().written_literal().is_some();
+        let instantiated = substitute_int32_variable_in_proposition(&body, *var, witness);
+        if closed_witness
+            && matches!(instantiated, Proposition::And(..))
+            && has_false_closed_conjunct(&instantiated)
+        {
+            return Ok(Proposition::condition_is(
+                StoredConditionTerm::constant(false),
+                true,
+            ));
+        }
+        return Ok(instantiated);
+    }
+    if let Sort::ProgramPointer(expected) | Sort::ProgramObjectPointer(expected, _) = &sort {
+        let Some(pointer) = witness_value.pointer() else {
+            return Err(wrong_type(*expected, witness_value.program_type()));
+        };
+        let value = ProgramValue::Pointer(pointer.clone());
+        if !expected.accepts(&value) {
+            return Err(wrong_type(*expected, pointer.program_type()));
+        }
+        if let Sort::ProgramObjectPointer(ty, class) = &sort
+            && !crate::kernel::AlgebraicValueType::ObjectPointer(*ty, class.clone())
+                .accepts_program_value(&value)
+        {
+            return Err(ClickError::new(
+                "pointer witness lacks the required original object class",
+            ));
+        }
+        return crate::kernel::substitute_pointer_value_in_proposition(&body, *var, pointer)
+            .map_err(ClickError::new);
+    }
+    Err(ClickError::new(format!(
+        "`witness` failed for `{claim_label}` path {path_index}, tactic {tactic_index}: unsupported existential witness sort for `{}`",
+        name
+    )))
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn lower_ensure_proposition_goal(
-    available_pure_facts: &(impl PropositionSource + ?Sized),
-    proposition: &ClickProposition,
-    parameter_binding: ParameterBinding<'_>,
-    pre_state: &CState,
-    outcome: &CFunctionOutcome,
-    spec_definitions: SpecDefinitions<'_>,
-    recorded_snapshots: &RecordedSnapshots,
-    unfolded_predicates: &[String],
-) -> Result<Proposition, String> {
-    let CFunctionOutcome::Return { value, state } = outcome else {
-        return Err("the execution path does not return".to_string());
-    };
-    let proposition = lower_outcome_proposition_with_recorded_snapshots(
-        parameter_binding,
-        pre_state,
-        state,
-        value,
-        available_pure_facts,
-        proposition,
-        spec_definitions,
-        recorded_snapshots,
-    );
-    if crate::instrumentation::deadline_exceeded() {
-        return Err(format!(
-            "verification budget exhausted inside {}",
-            crate::instrumentation::deadline_context()
-        ));
+/// Instantiating a conversion's domain can make a necessary guard false.
+/// Keep the impossible obligation as `false` instead of retaining an
+/// out-of-domain conversion that could not be written in the proof state.
+/// Inspect only conjuncts and guards whose antecedent is literally true.
+fn has_false_closed_conjunct(proposition: &Proposition) -> bool {
+    let mut pending = vec![proposition];
+    while let Some(proposition) = pending.pop() {
+        crate::instrumentation::record_deterministic_work(1);
+        match proposition {
+            Proposition::And(left, right) => pending.extend([right.as_ref(), left.as_ref()]),
+            Proposition::Implies(premise, conclusion)
+                if premise.literal_condition() == Some((true, true)) =>
+            {
+                pending.push(conclusion);
+            }
+            Proposition::ConditionIs(condition, expected) => {
+                let view = condition.producer_view();
+                let value = view.constant().or_else(|| {
+                    let (_, _, operands) = view.comparison()?;
+                    if operands
+                        .iter()
+                        .any(|operand| operand.written_literal().is_none())
+                    {
+                        return None;
+                    }
+                    crate::kernel::proof::fact_reasoning::trivial_condition_value(condition)
+                });
+                if value == Some(!expected) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
     }
-    let proposition = proposition?;
-    let assumptions = assumptions_from_propositions(available_pure_facts);
-    unfold_predicates_in_proposition(
-        spec_definitions,
-        unfolded_predicates,
-        &proposition,
-        &assumptions,
-    )
-}
-
-pub(super) fn comparison_condition(
-    actual: Bitvector32Term,
-    operator: ComparisonOperator,
-    expected: Bitvector32Term,
-    unsigned: bool,
-) -> Option<(ConditionTerm, bool)> {
-    match operator {
-        ComparisonOperator::Equal => Some((bitvector32_equal(actual, expected), true)),
-        ComparisonOperator::NotEqual => Some((bitvector32_equal(actual, expected), false)),
-        ComparisonOperator::LessThan => Some((
-            if unsigned {
-                ConditionTerm::unsigned_less_than(actual, expected)
-            } else {
-                signed_less_than(actual, expected)
-            },
-            true,
-        )),
-        ComparisonOperator::LessEqual => Some((
-            if unsigned {
-                ConditionTerm::unsigned_less_equal(actual, expected)
-            } else {
-                signed_less_equal(actual, expected)
-            },
-            true,
-        )),
-        ComparisonOperator::GreaterThan => Some((
-            if unsigned {
-                ConditionTerm::unsigned_greater_than(actual, expected)
-            } else {
-                signed_greater_than(actual, expected)
-            },
-            true,
-        )),
-        ComparisonOperator::GreaterEqual => Some((
-            if unsigned {
-                ConditionTerm::unsigned_greater_equal(actual, expected)
-            } else {
-                signed_greater_equal(actual, expected)
-            },
-            true,
-        )),
-        ComparisonOperator::In => None,
-    }
+    false
 }

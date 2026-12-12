@@ -41,19 +41,17 @@ verifying "guarded_resource_mutex_flow.c";
 void inner(struct counter *counter) {
     owns mutex_guard(&counter->mu);
 } by {
-    have held(&counter->mu) by simp();
-    execute();
-    simp();
+    have held(&counter->mu) by close();
 }
 
 void keep(struct counter *counter) {
     owns mutex_guard(&counter->mu);
 } by {
-    have held(&counter->mu) by simp();
-    step(inner, {});
-    have held(&counter->mu) by simp();
+    have held(&counter->mu) by close();
+    step(inner);
+    have held(&counter->mu) by close();
     step();
-    simp();
+    close();
 }
 
 int32 read_counter(struct counter *counter) {
@@ -64,14 +62,14 @@ int32 read_counter(struct counter *counter) {
 } by {
     step();
     let { lifetime: mutex_lifetime } = step(pthread_mutex_init, { state: state });
-    step(keep, {});
+    step(keep);
     unfold(state);
     step();
     fold(state);
     step();
     step();
     step();
-    simp();
+    close();
 }
 ```
 

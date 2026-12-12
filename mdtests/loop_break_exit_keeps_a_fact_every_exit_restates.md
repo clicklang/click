@@ -7,13 +7,8 @@ it, read its cell, and folded it back at a constructor that carries the arm's
 binding. The binder's model is therefore a different *term* at each exit,
 although each exit proved it is the entry model.
 
-The join gives a component the exits disagree about one fresh name, and each
-exit contributes, as its own disjunct, the equation pinning that name to what
-the exit held. Reading the common claim off that disjunction with `cases`
-needs every disjunct spelled, and two of them name a constructor whose field
-is an arm binding no proof after the loop can write.
-
-So the join also restates. For each exit, every fact that mentions the exit's
+The join gives a component the exits disagree about one fresh name.
+For each exit, every fact that mentions the exit's
 value for a renamed binder is restated with that value replaced by the
 successor's name, as a term: `Cell::Missing == old(x.model)` at one exit and
 `Cell::Red(identity) == old(x.model)` at another both become `x.model ==
@@ -80,26 +75,26 @@ int32 inspect(struct node* p) {
         owns x: cell_at(p);
         invariant x.model == old(x.model);
 
-        preserve by {
+        maintain by {
             match x.model {
                 Cell::Missing => {
                     have Cell::Missing == old(x.model) by {
-                        rewrite(Cell::Missing == x.model);
-                        assumption();
+                        rewrite(Cell::Missing, x.model);
+                        close();
                     }
                     unfold(x);
                     let x = fold(cell_at(p), { model: Cell::Missing });
                     have x.model == old(x.model) by {
-                        rewrite(x.model == Cell::Missing);
-                        assumption();
+                        rewrite(x.model, Cell::Missing);
+                        close();
                     }
                     step();
                     step();
                 },
                 Cell::Red(identity) => {
                     have Cell::Red(identity) == old(x.model) by {
-                        rewrite(Cell::Red(identity) == x.model);
-                        assumption();
+                        rewrite(Cell::Red(identity), x.model);
+                        close();
                     }
                     unfold(x);
                     step();
@@ -107,15 +102,15 @@ int32 inspect(struct node* p) {
                     step();
                     let x = fold(cell_at(p), { model: Cell::Red(identity) });
                     have x.model == old(x.model) by {
-                        rewrite(x.model == Cell::Red(identity));
-                        assumption();
+                        rewrite(x.model, Cell::Red(identity));
+                        close();
                     }
                     step();
                 },
                 Cell::Black(identity) => {
                     have Cell::Black(identity) == old(x.model) by {
-                        rewrite(Cell::Black(identity) == x.model);
-                        assumption();
+                        rewrite(Cell::Black(identity), x.model);
+                        close();
                     }
                     unfold(x);
                     step();
@@ -123,8 +118,8 @@ int32 inspect(struct node* p) {
                     step();
                     let x = fold(cell_at(p), { model: Cell::Black(identity) });
                     have x.model == old(x.model) by {
-                        rewrite(x.model == Cell::Black(identity));
-                        assumption();
+                        rewrite(x.model, Cell::Black(identity));
+                        close();
                     }
                     step();
                 },
@@ -132,7 +127,7 @@ int32 inspect(struct node* p) {
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 

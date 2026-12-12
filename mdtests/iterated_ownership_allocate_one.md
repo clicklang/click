@@ -51,16 +51,16 @@ int32 claim(int32* data, int32* occupied, int32 capacity, int32 index) {
 } by {
     unfold(arena_cells(data, occupied, capacity));
     if occupied[index] != 0 {
-        execute();
+        step_until(function.exit);
         fold(arena_cells(data, occupied, capacity));
         let cell = fold(claimed(data, index), { held: 0 });
-        simp();
+        close();
     } else {
-        take(data[index..index + 1]);
-        execute();
+        unfold(arena_cells(data, occupied, capacity)[index]);
+        step_until(function.exit);
         fold(arena_cells(data, occupied, capacity));
         let cell = fold(claimed(data, index), { held: 1 });
-        simp();
+        close();
     }
 }
 ```

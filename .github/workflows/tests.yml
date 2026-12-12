@@ -19,10 +19,10 @@ jobs:
       docs_only: ${{ steps.scope.outputs.docs_only }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+        if: github.event_name != 'merge_group'
       - name: Determine check scope
         id: scope
+        shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
@@ -41,9 +41,11 @@ jobs:
             base="$BEFORE"
           fi
 
-          # A missing base (for example, the first push) gets the full gate.
-          if [[ -z "$base" || "$base" == 0000000000000000000000000000000000000000 ]] || \
-             ! git cat-file -e "$base^{commit}"; then
+          # Compare the two trees without downloading their history. A missing
+          # or inaccessible base (for example, a first push) gets the full gate.
+          if [[ -z "$base" || "$base" == 0000000000000000000000000000000000000000 ]]; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+          elif ! git cat-file -e "$base^{commit}" 2>/dev/null && ! git fetch --depth=1 origin "$base"; then
             echo "docs_only=false" >> "$GITHUB_OUTPUT"
           elif git diff --name-only "$base" "$HEAD" | scripts/is-docs-only-change.sh; then
             echo "docs_only=true" >> "$GITHUB_OUTPUT"
@@ -59,6 +61,28 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: Prevent growth in legacy normalization expansion
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          inventory=build_support/normalize_expansion_edges.tsv
+          if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            git fetch --depth=1 origin "$BASE"
+          fi
+          # The first revision installs the inventory. Subsequent revisions
+          # can only remove references or decrease their counts.
+          if git cat-file -e "$BASE:$inventory" 2>/dev/null; then
+            git show "$BASE:$inventory" | awk -F '\t' '
+              /^#/ || NF == 0 { next }
+              FILENAME == "-" { allowed[$1 FS $2 FS $3 FS $4] = $5; next }
+              $5 > allowed[$1 FS $2 FS $3 FS $4] {
+                print "Legacy normalization expansion inventory grew: " $0 > "/dev/stderr"
+                failed = 1
+              }
+              END { exit failed }
+            ' - "$inventory"
+          fi
       - uses: actions/cache@v4
         with:
           path: ~/.cache/click/tools
@@ -69,8 +93,7 @@ jobs:
           key: ${{ runner.os }}-click-nextest-${{ hashFiles('scripts/setup-environment.sh') }}
       - name: Set up quality checks
         run: scripts/setup-environment.sh --docs-only
-      - uses: Swatinem/rust-cache@v2
-      - name: Check formatting, Clippy, and documentation
+      - name: Check formatting and documentation
         run: scripts/check.sh --ci-quality
 
   prepare:
@@ -95,7 +118,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.cache/click/llvm
-          key: ${{ runner.os }}-${{ runner.arch }}-click-llvm-${{ hashFiles('scripts/setup-environment.sh') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-click-llvm-${{ hashFiles('scripts/setup-environment.sh', 'scripts/cache-llvm.sh') }}
       - name: Locate pinned Charon compiler runtime
         id: rust_runtime
         run: |
@@ -113,7 +136,7 @@ jobs:
       # Restore the latest compatible build. Cargo validates freshness; source
       # changes still get rebuilt. rust-cache deliberately removes workspace
       # and incremental artifacts, so use the raw cache action for this build
-      # stage. The snapshot is saved at the end of this job, on `master` only.
+      # stage. The build cache is saved at the end of this job, on `master` only.
       - uses: actions/cache/restore@v4
         id: build_cache
         with:
@@ -122,17 +145,33 @@ jobs:
             ~/.cargo/git
             target/debug
             target/charon
-          key: ${{ runner.os }}-${{ runner.arch }}-click-build-v1-${{ hashFiles('rust-toolchain.toml', '**/Cargo.lock', '**/Cargo.toml', '.cargo/config.toml', 'scripts/charon-toolchain.sh', 'scripts/build-charon.sh', 'src/languages/rust/charon-profile.json') }}-${{ github.sha }}
+          key: ${{ runner.os }}-${{ runner.arch }}-click-build-v2-${{ hashFiles('rust-toolchain.toml', '**/Cargo.lock', '**/Cargo.toml', '.cargo/config.toml', 'scripts/charon-toolchain.sh', 'scripts/build-charon.sh', 'src/languages/rust/charon-profile.json') }}-${{ github.sha }}
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-click-build-v1-${{ hashFiles('rust-toolchain.toml', '**/Cargo.lock', '**/Cargo.toml', '.cargo/config.toml', 'scripts/charon-toolchain.sh', 'scripts/build-charon.sh', 'src/languages/rust/charon-profile.json') }}-
-      # Build every selected test binary and the C++ exporter once. All test
+            ${{ runner.os }}-${{ runner.arch }}-click-build-v2-${{ hashFiles('rust-toolchain.toml', '**/Cargo.lock', '**/Cargo.toml', '.cargo/config.toml', 'scripts/charon-toolchain.sh', 'scripts/build-charon.sh', 'src/languages/rust/charon-profile.json') }}-
+      # Keep these separately so adding frontend reuse does not invalidate
+      # existing Click build caches. Restore after the build-cache key is
+      # computed: Charon's checkout contains Cargo manifests and lockfiles.
+      - uses: actions/cache/restore@v4
+        id: frontend_cache
+        with:
+          path: |
+            target/cpp-exporter
+            target/charon-source
+          key: ${{ runner.os }}-${{ runner.arch }}-click-frontends-v1-${{ hashFiles('tools/cpp-exporter/**', 'scripts/build-cpp-exporter.sh', 'scripts/build-charon.sh', 'scripts/setup-environment.sh', 'src/languages/rust/charon-profile.json') }}
+      # Compile the single cfg(test) executable, plus the exporter. All test
       # execution happens on consumers of this immutable build artifact.
       - name: Build exporters and test archive
+        if: github.event_name != 'push'
         run: scripts/check.sh --ci-prepare "$RUNNER_TEMP/compiled-tests"
-      # Two artifacts: every test shard downloads the test binaries, and only
-      # the Rust import shards download Charon and its compiler runtime,
-      # which are nearly half of the build output.
+      # The queue tested this tree already. Build the same targets for reuse
+      # by later runs and skip archives that no job on a push consumes.
+      - name: Warm the build cache
+        if: github.event_name == 'push'
+        run: scripts/check.sh --ci-warm-cache
+      # Every shard downloads the test binaries. Only Rust import shards
+      # download the much larger Charon and compiler runtime artifact.
       - uses: actions/upload-artifact@v4
+        if: github.event_name != 'push'
         with:
           name: compiled-tests
           path: |
@@ -142,6 +181,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
       - uses: actions/upload-artifact@v4
+        if: github.event_name != 'push'
         with:
           name: rust-toolchain
           path: ${{ runner.temp }}/compiled-tests/rust
@@ -149,8 +189,8 @@ jobs:
           if-no-files-found: error
           retention-days: 1
       # Every test shard waits for this whole job, and saving the build
-      # snapshot takes about a minute. A pull request or merge-queue run can
-      # only read `master`'s snapshots, so only a push to `master` saves one.
+      # cache archive takes about a minute. A pull request or merge-queue run can
+      # only read `master`'s build caches, so only a push to `master` saves one.
       # Save under the key the restore step computed: by now the build has
       # written Charon's own Cargo.toml and Cargo.lock files under `target/`,
       # so hashing `**/Cargo.toml` again would name a key no restore asks for.
@@ -163,6 +203,16 @@ jobs:
             target/debug
             target/charon
           key: ${{ steps.build_cache.outputs.cache-primary-key }}
+
+      # Only master publishes reusable frontend state. PR and queue jobs
+      # still run the build scripts' fingerprint and pinned-revision checks.
+      - uses: actions/cache/save@v4
+        if: github.event_name == 'push' && steps.frontend_cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            target/cpp-exporter
+            target/charon-source
+          key: ${{ steps.frontend_cache.outputs.cache-primary-key }}
 
   test_shards:
     needs: [scope, prepare]
@@ -186,12 +236,14 @@ jobs:
           - { suite: unit, partition: '4/6' }
           - { suite: unit, partition: '5/6' }
           - { suite: unit, partition: '6/6' }
-          - { suite: rust, partition: '1/3' }
-          - { suite: rust, partition: '2/3' }
-          - { suite: rust, partition: '3/3' }
-          - { suite: mdtests, partition: '1/3' }
-          - { suite: mdtests, partition: '2/3' }
-          - { suite: mdtests, partition: '3/3' }
+          # The Rust import tests fit on one shard, with one Charon download
+          # and runtime restore for the suite.
+          - { suite: rust, partition: '1/1' }
+          - { suite: mdtests, partition: '1/5' }
+          - { suite: mdtests, partition: '2/5' }
+          - { suite: mdtests, partition: '3/5' }
+          - { suite: mdtests, partition: '4/5' }
+          - { suite: mdtests, partition: '5/5' }
           - { suite: examples, partition: '1/2' }
           - { suite: examples, partition: '2/2' }
     steps:
@@ -203,7 +255,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.cache/click/llvm
-          key: ${{ runner.os }}-${{ runner.arch }}-click-llvm-${{ hashFiles('scripts/setup-environment.sh') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-click-llvm-${{ hashFiles('scripts/setup-environment.sh', 'scripts/cache-llvm.sh') }}
       # A download normally takes 10-30 seconds, but one has stalled for
       # twelve minutes and held the whole run. Cut a stalled attempt off and
       # try once more; a second stall fails the shard.
@@ -236,9 +288,9 @@ jobs:
           path: ${{ runner.temp }}/compiled-tests/rust
       - name: Restore pinned Charon runtime from the build artifact
         if: matrix.suite == 'rust'
-        run: scripts/charon-runtime.sh restore "$RUNNER_TEMP/compiled-tests/rust/rust-runtime.tar.gz"
+        run: scripts/charon-runtime.sh restore "$RUNNER_TEMP/compiled-tests/rust/rust-runtime.tar.zst"
       - name: Set up test runner
-        run: scripts/setup-environment.sh ${{ matrix.suite == 'rust' && '--rust-test-runner' || '--test-runner' }}
+        run: scripts/setup-environment.sh ${{ matrix.suite == 'rust' && '--rust-test-runner' || matrix.suite == 'unit' && '--unit-test-runner' || '--test-runner' }}
       - name: Run ${{ matrix.suite }} tests (${{ matrix.partition }})
         run: scripts/check.sh --ci-shard "$RUNNER_TEMP/compiled-tests" "${{ matrix.suite }}" "${{ matrix.partition }}"
 
@@ -283,7 +335,7 @@ jobs:
             echo "check scope failed"
             exit 1
           fi
-          # A push to `master` only builds, to save the build snapshot that
+          # A push to `master` only builds, to save the build cache that
           # pull requests and the merge queue restore; the queue ran the gate
           # on this exact tree before merging it.
           if [[ "$EVENT_NAME" == push ]]; then

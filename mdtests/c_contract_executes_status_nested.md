@@ -37,8 +37,8 @@ theorem lift(callback: int32 (*)(int32*, int32))
         unfold(Cell(cell));
         step(Raw);
         if result != 0 {
-            have cell[0] == item by { extract(cell[0] == item); assumption(); }
-            if item == 0 {
+            have cell[0] == item by { apply(result != 0 implies cell[0] == item); }
+            if item == 0 ensuring { fact cell[0] == item; } then {
                 if item != 0 {
                     have cell[0] == 123;
                 } else {
@@ -47,17 +47,15 @@ theorem lift(callback: int32 (*)(int32*, int32))
             } else {
                 have cell[0] != 0;
             }
-            if item == 1 {
+            if item == 1 ensuring {} then {
                 have cell[0] == 1;
             } else {
                 have cell[0] != 1;
             }
-            fold(Cell(cell)); simp();
+            fold(Cell(cell)); close();
         } else {
-            have cell[0] == old(cell[0]) by {
-                extract(cell[0] == old(cell[0])); assumption();
-            }
-            fold(Cell(cell)); simp();
+            have cell[0] == old(cell[0]) by { apply(result == 0 implies cell[0] == old(cell[0])); }
+            fold(Cell(cell)); close();
         }
     }
 }
@@ -72,13 +70,14 @@ int32 check_update(int32 (*callback)(int32*, int32), int32* cell, int32 value) {
     step(); step(); step();
     fold(Cell(cell));
     step(Buffered);
+    step();
     unfold(Cell(cell));
-    if c(status) != 0 {
-        have cell[0] == value by { extract(cell[0] == value); assumption(); }
-        execute(); fold(Cell(cell)); simp();
+    if program::status != 0 {
+        have cell[0] == value by close();
+        step_until(function.exit); fold(Cell(cell)); close();
     } else {
-        have cell[0] == c(before);
-        execute(); fold(Cell(cell)); simp();
+        have cell[0] == program::before;
+        step_until(function.exit); fold(Cell(cell)); close();
     }
 }
 ```

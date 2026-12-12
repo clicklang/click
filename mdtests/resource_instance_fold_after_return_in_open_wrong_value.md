@@ -24,14 +24,14 @@ int32 f(int32* p, int32* q) {
     ensures result == 0;
 } by {
     unfold(input);
-    open(borrowed(p)) {
-        execute();
+    with(borrowed(p)) {
+        step_until(function.exit);
         let output = fold(cell(q), { value: 8 });
-        simp();
+        close();
     }
 }
 ```
 
 ```expect
-fail: fold requires the instance body facts
+fail: unproved obligation: `*q == (8 as int32)`
 ```

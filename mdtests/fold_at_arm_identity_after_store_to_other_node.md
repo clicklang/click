@@ -56,13 +56,27 @@ void roundtrip(struct node* p, struct node* q) {
     ensures t.model == old(t.model);
 } by {
     match t.model {
-        Tree::Empty => { contradiction(t.model == Tree::Empty); },
+        Tree::Empty => { close(); },
         Tree::Node(id, lm, rm) => {
             let { left: l, right: r } = unfold(t);
+            have separate(memory((&q->tag)[0..1]), memory(id->left));
+            have separate(memory((&q->tag)[0..1]), memory(id->right));
             step();
-            let t = fold(tree(id), { model: Tree::Node(id, lm, rm) }, { left: l, right: r });
-            execute();
-            simp();
+            have separate(statement(0).footprint, memory(id->left)) by {
+                deduce(separate(memory((&q->tag)[0..1]), memory(id->left)));
+            }
+            have id->left == at(statement(0).entry, id->left) by {
+                preserve(memory(id->left), statement(0));
+            }
+            have separate(statement(0).footprint, memory(id->right)) by {
+                deduce(separate(memory((&q->tag)[0..1]), memory(id->right)));
+            }
+            have id->right == at(statement(0).entry, id->right) by {
+                preserve(memory(id->right), statement(0));
+            }
+            let t = fold(tree(id), { model: Tree::Node(id, lm, rm), left: l, right: r });
+            step_until(function.exit);
+            close();
         },
     }
 }

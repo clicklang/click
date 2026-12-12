@@ -45,8 +45,6 @@ void inner(struct counter *counter) {
     unfold(h);
     have held(&counter->mu);
     fold(h);
-    execute();
-    simp();
 }
 
 void keep(struct counter *counter) {
@@ -60,7 +58,7 @@ void keep(struct counter *counter) {
     have held(&counter->mu);
     fold(h);
     step();
-    simp();
+    close();
 }
 
 int32 read_counter(struct counter *counter) {
@@ -81,7 +79,7 @@ int32 read_counter(struct counter *counter) {
     step();
     step();
     step();
-    simp();
+    close();
 }
 ```
 

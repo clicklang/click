@@ -2,7 +2,7 @@
 
 `i = i + 1` writes a local cell, in a block of its own. Nothing a function of
 `a` can observe changes across it, so the argument `icount` folds over names
-the same snapshot on both sides of the step and the fact is still the fact.
+the same state on both sides of the step and the fact is still the fact.
 This is what a plain `a[0] == 5` has always done here; the array argument now
 does it too.
 
@@ -31,14 +31,12 @@ void bump(int32 a[], int32 n) {
     have a[0] == 5;
     have 0 <= 0;
     have icount(a, 0, 0) == 0 by {
-        peel(icount(a, 0, 0)) using { 0 <= 0; };
-        normalize();
+        apply(integer_range_fold_empty(icount(a, 0, 0)));
+        close();
     }
     step();
     have a[0] == 5;
     have icount(a, 0, 0) == 0;
-    execute();
-    simp();
 }
 ```
 

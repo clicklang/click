@@ -1,14 +1,10 @@
 # A parent word frames across a child-pointer store in a loop
 
-The Linux rbtree insertion rotation (`__rb_insert`) keeps a node's
-eight-byte `__rb_parent_color` word while it rewrites the node's
-`rb_right` link with `WRITE_ONCE`. Inside the loop the store's address is
-the owned node the invariant names, `g->rb_left`, so the transport lists that
-alias. The two reads of the `unsigned long` word are 64-bit loads; the
-checked load history frames them across the store exactly as it frames a
-32-bit read. Before that route covered 64-bit equalities, this transport
-was refused with "found no frame evidence" unless lowering happened to give
-both reads one canonical name, which depended on the function's name.
+The loop store changes the child's right link while preserving the pointer
+field that names the child. Its explicit certificate uses the recorded write
+footprint and separation; pointer reads retain both address and provenance even
+when their internal names differ. The parent-word equality then follows by the
+written alias rewrite and an available fact, without another transport search.
 
 ```c filename=parent_word.c
 #define WRITE_ONCE(x, value) ({ typeof(x) __value = (value); (*(volatile typeof(x) *)&(x)) = __value; __value; })
@@ -44,30 +40,49 @@ resource left_child(g: struct rb_node*) {
 void rotate_child_link(struct rb_node* gparent, struct rb_node* tmp) {
     owns s: left_child(gparent);
 } by {
-    execute_until(loop(0));
+    step_until(loop(0).entry);
     loop {
         owns s: left_child(gparent);
         invariant parent == gparent->rb_left;
         invariant parent == old(gparent->rb_left);
         decreases 0;
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             let { child: c } = unfold(s);
             unfold(c);
-            mark before_store;
+            have separate(memory(gparent->rb_left), memory(parent->rb_right));
+            have gparent->rb_left == parent by { deduce(parent == gparent->rb_left); }
+            have separate(memory(gparent->rb_left), memory(gparent->rb_left->rb_right)) by {
+                rewrite(gparent->rb_left, parent);
+                close();
+            }
+            have defined(gparent->rb_left) by { close(); }
+            let before_store = statement(1).statement(0).entry;
             step();
+            have gparent->rb_left == at(before_store, gparent->rb_left) by {
+                have separate(loop(0).statement(0).footprint, memory(gparent->rb_left)) by {
+                    deduce(
+                        at(before_store, separate(memory(gparent->rb_left), memory(gparent->rb_left->rb_right)))
+                    );
+                }
+                preserve(memory(gparent->rb_left), loop(0).statement(0));
+            }
+            have parent == at(before_store, gparent->rb_left) by { close(); }
             have parent->__rb_parent_color == at(before_store, parent->__rb_parent_color) by {
-                transport(at(before_store, parent->__rb_parent_color) == at(before_store, parent->__rb_parent_color),
-                          parent->__rb_parent_color == at(before_store, parent->__rb_parent_color)) using {
-                    parent == gparent->rb_left;
-                };
+                rewrite(parent, at(before_store, gparent->rb_left));
+                close();
+            }
+            have separate(loop(0).statement(0).footprint, memory(gparent->rb_left)) by {
+                deduce(at(before_store, separate(memory(gparent->rb_left), memory(gparent->rb_left->rb_right))));
+            }
+            have defined(gparent->rb_left) by {
+                preserve(memory(gparent->rb_left), loop(0).statement(0));
             }
             let c = fold(node_at(gparent->rb_left), { v: 0 });
-            let s = fold(left_child(gparent), { v: 0 }, { child: c });
+            let s = fold(left_child(gparent), { v: 0, child: c });
             step();
         }
     }
-    execute();
 }
 ```
 

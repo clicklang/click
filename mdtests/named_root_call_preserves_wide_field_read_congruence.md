@@ -1,10 +1,10 @@
 # A named root-link call preserves wide field-read congruence
 
-The helper changes only the root link. Nested modeled children retain their
-pointer identities when the root changes. After the call, `near == rid`
+The helper changes only the root link. The nested child resources stay
+folded through the call and open when the caller reads their fields. After the call, `near == rid`
 implies equal reads of their eight-byte tag in the same current memory.
 The 32-bit counterpart already worked through the int32 equality graph;
-the wide route must preserve all eight bytes and the recorded read snapshots.
+the wide route must preserve all eight bytes and the recorded read states.
 The subsequent store also preserves current-read congruence and supplies its
 exact wide value through the recorded pointer alias.
 
@@ -52,7 +52,7 @@ resource context(p: struct node*, root: struct root*) { field model: Context; ma
 void helper(struct node *p, struct node *q, struct root *root) {
  consumes before: context(p, root);
  produces after: context(q, root);
-} by { match before.model { Context::Top => { unfold(before); execute(); let after = fold(context(q, root), {model: Context::Top}); simp(); } } }
+} by { match before.model { Context::Top => { unfold(before); step_until(function.exit); let after = fold(context(q, root), {model: Context::Top}); close(); } } }
 void probe(struct node *p, struct root *root) {
  owns p->tag; owns p->right;
  consumes b: shell(p->right); consumes c: context(p, root);
@@ -62,23 +62,21 @@ void probe(struct node *p, struct root *root) {
  match bm { Branch::At(nid, lm) => {
  match lm { Leaf::At(rid) => {
   let {child: near_tree} = unfold(b);
-  let {child: far_tree} = unfold(near_tree);
-  unfold(far_tree);
-  have p->right == sid;
-  have sid->left == nid;
-  have nid->right == rid;
+  have p->right == sid by { close(); }
   step(); step(); step(); step(); step(); step();
   let { after: c } = step(helper, { before: c });
   step();
-  have cursor == nid;
-  have cursor->right == rid;
+  let {child: far_tree} = unfold(near_tree);
+  have cursor == nid by { close(); }
   step();
-  have near == rid;
-  have near->tag == rid->tag by { normalize() using { near == rid; }; }
+  unfold(far_tree);
+  have near == rid by { close(); }
+  have near->tag == rid->tag by { rewrite(rid, near); close(); }
   step();
-  have near->tag == rid->tag by { normalize() using { near == rid; }; }
-  have rid->tag == 0u64 by { normalize() using { near == rid; }; }
-  execute(); simp();
+  have near->tag == rid->tag by { rewrite(rid, near); close(); }
+  have rid->tag == 0u64 by { rewrite(rid, near); close(); }
+  step_until(function.exit);
+  close();
  } }
  } }
  } }

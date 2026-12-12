@@ -49,15 +49,17 @@ function length(xs: List<int32>) -> Integer
 
 theorem length_nonnegative(xs: List<int32>) {
     ensures length(xs) >= 0 by {
-        induct(xs) as ih {
+        let ih = induct(xs);
+        match xs {
             List::Nil => {
-                unfold(length(List<int32>::Nil));
-                simp();
+                reveal(length(List<int32>::Nil));
+                close();
             }
             List::Cons(value, rest) => {
                 apply(ih(rest));
-                unfold(length(List<int32>::Cons(value, rest)));
-                arithmetic() using { length(rest) >= 0; };
+                reveal(length(List<int32>::Cons(value, rest)));
+                rewrite(length(List<int32>::Cons(value, rest)), length(rest) + 1);
+                deduce(length(rest) >= 0);
             }
         }
     }
@@ -70,28 +72,27 @@ void destroy(Node* p) {
         owns list: nodes(p);
         decreases length(list.items);
 
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             match list.items {
-                List::Nil => { contradiction(list.items == List<int32>::Nil); },
+                List::Nil => { close(); },
                 List::Cons(value, rest) => {
                     let { tail: tail } = unfold(list);
-                    unfold(length(List::Cons(value, rest)));
+                    reveal(length(List::Cons(value, rest)));
                     apply(length_nonnegative(rest));
-                    have 0 <= length(tail.items) by simp();
-                    have length(tail.items) < length(List::Cons(value, rest)) by arithmetic() using {
-                        length(List::Cons(value, rest)) == length(rest) + 1;
-                        tail.items == rest;
-                    };
+                    have 0 <= length(tail.items) by close();
+                    have length(tail.items) < length(List::Cons(value, rest)) by deduce(
+                        length(List::Cons(value, rest)) == length(rest) + 1,
+                        tail.items == rest
+                    );
                     step();
                     step();
-                    close_invariants();
                 },
             }
         }
     }
     unfold(list);
-    simp();
+    close();
 }
 ```
 

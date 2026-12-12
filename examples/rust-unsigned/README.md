@@ -9,7 +9,7 @@ bits in a shift and truncating an `as u8` cast are permitted.
 Build `scripts/build-charon.sh --install-toolchain`, then run:
 
 ```sh
-cargo run --bin click -- import lock examples/rust-unsigned/arithmetic.click
+cargo run --bin click -- capture examples/rust-unsigned/arithmetic.click
 cargo run --bin click -- verify examples/rust-unsigned/arithmetic.click
 ```
 

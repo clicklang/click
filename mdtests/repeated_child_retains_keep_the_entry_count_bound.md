@@ -49,8 +49,6 @@ void child_retain(struct child* obj) {
     step();
     fold(child_ref(obj));
     fold(child_control(obj));
-    execute();
-    simp();
 }
 
 void retain_many(struct child* obj) {
@@ -62,12 +60,12 @@ void retain_many(struct child* obj) {
     produces child_ref(obj);
     produces child_ref(obj);
 } by {
-    step(child_retain, {});
-    step(child_retain, {});
-    step(child_retain, {});
-    step(child_retain, {});
+    step(child_retain);
+    step(child_retain);
+    step(child_retain);
+    step(child_retain);
     step();
-    simp();
+    close();
 }
 ```
 

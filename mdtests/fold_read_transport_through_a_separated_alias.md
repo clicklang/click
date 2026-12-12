@@ -12,11 +12,9 @@ void mark_other(int32 *a, int32 *b, int32 j, int32 n) {
 ```
 
 ```click
+import "fold_read_transport_lemmas.click";
 verifying "fold_read_transport_through_a_separated_alias.c";
 
-function zeros(v: int32[], lo: int32, hi: int32) -> Integer {
-    (lo..hi).fold(0, |acc, k| { acc + to_integer(if v[k] == 0 { 1 } else { 0 }) })
-}
 
 void mark_other(int32 *a, int32 *b, int32 j, int32 n) {
     requires 0 <= j;
@@ -26,20 +24,44 @@ void mark_other(int32 *a, int32 *b, int32 j, int32 n) {
     requires separate(memory(a[0..n]), memory(b[0..n]));
     ensures zeros(a, 0, n) == old(zeros(a, 0, n));
 } by {
-    mark entry;
-    have zeros(at(entry, a), 0, n) == zeros(at(entry, a), 0, n) by normalize();
-    step();
-    have zeros(at(entry, a), 0, n) == zeros(a, 0, n) by {
-        transport(
-            zeros(at(entry, a), 0, n) == zeros(at(entry, a), 0, n),
-            zeros(at(entry, a), 0, n) == zeros(a, 0, n)
-        ) using {
-            zeros(at(entry, a), 0, n) == zeros(at(entry, a), 0, n);
-        };
-        assumption();
+    have zeros(at(statement(0).entry, a), 0, n) == zeros(at(statement(0).entry, a), 0, n) by close();
+    have contains(memory(b[0..n]), memory(b[j])) by {
+        apply(click::separation::contains_element(b, 0, n, j));
     }
-    execute();
-    simp();
+    have contains(memory(a[0..n]), memory(a[0..n])) by {
+        apply(click::separation::contains_refl(memory(a[0..n])));
+    }
+    have separate(memory(b[j]), memory(a[0..n])) by {
+        apply(click::separation::separate_restrict(memory(b[0..n]), memory(a[0..n]), memory(b[j]), memory(a[0..n])));
+    }
+    have 0 <= 0 by { close(); }
+    have 0 <= n by { close(); }
+    have viewable(a[0..n]) by { observe(a[0..n]); close(); }
+    step();
+    have zeros(at(statement(0).entry, a), 0, n) == zeros(a, 0, n) by {
+        have forall (k: int32) { 0 <= k and k < n implies a[k] == at(statement(0).entry, a[k]) } by {
+            intro() {
+                intro() {
+                    have contains(memory(a[0..n]), memory(a[k])) by {
+                        apply(click::separation::contains_element(a, 0, n, k));
+                    }
+                    have contains(memory(b[j]), memory(b[j])) by {
+                        apply(click::separation::contains_refl(memory(b[j])));
+                    }
+                    have separate(memory(b[j]), memory(a[k])) by {
+                        apply(click::separation::separate_restrict(memory(b[j]), memory(a[0..n]), memory(b[j]), memory(a[k])));
+                    }
+                    have separate(statement(0).footprint, memory(a[k])) by {
+                        deduce(separate(memory(b[j]), memory(a[k])));
+                    }
+                    preserve(memory(a[k]), statement(0));
+                }
+            }
+        }
+        have viewable(a[0..n]) by { observe(a[0..n]); close(); }
+        apply(same_zeros(a, at(statement(0).entry, a), 0, n, n));
+        close();
+    }
 }
 ```
 

@@ -28,27 +28,31 @@ contract int32 Adds(int32 x) {
     let amount: int32;
     requires 0 <= x and x <= 1000;
     requires 0 <= amount and amount <= 1000;
-    ensures result == x + amount;
+    ensures to_integer(result) == to_integer(x + amount);
 }
 
 int32 add3(int32 x) {
     requires 0 <= x and x <= 1000;
-    ensures result == x + 3;
-} by { execute(); simp(); }
+    ensures to_integer(result) == to_integer(x + 3);
+}
 
 int32 apply(int32 (*f)(int32), int32 x, int32 k) {
     requires Adds(f, { amount: k });
     requires 0 <= x and x <= 1000;
     requires 0 <= k and k <= 1000;
-    ensures result == x + k;
-} by { execute(); simp(); }
+    ensures to_integer(result) == to_integer(x + k);
+}
+
+theorem add3_is_adds_three() {
+    ensures Adds(&add3, { amount: 3 }) by { reveal(Adds(&add3, { amount: 3 })); close(); }
+}
 
 int32 caller(int32 x) {
     requires 0 <= x and x <= 1000;
-    ensures result == x + 4;
-} by { execute(); simp(); }
+    ensures to_integer(result) == to_integer(x + 4);
+} by { apply(add3_is_adds_three()); }
 ```
 
 ```expect
-fail: precondition clause 1 of `apply`
+fail: unproved obligation: `Adds(&add3, { amount: 4 })`
 ```

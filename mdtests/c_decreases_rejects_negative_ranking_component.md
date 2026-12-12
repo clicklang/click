@@ -16,8 +16,6 @@ int32 drift(int32 n) {
 ```
 
 ```click
-import click::machine_integer;
-
 verifying "c_decreases_rejects_negative_ranking_component.c";
 
 int32 drift(int32 n) {
@@ -28,20 +26,17 @@ int32 drift(int32 n) {
         decreases n - 6;
         invariant n >= 0;
         invariant n <= 100;
-        initialize by simp();
-        preserve by {
-            have 0 <= n - 1 by {
-                apply(int32_positive_predecessor_is_nonnegative(n)) using { n > 0; };
-            }
+        initialize by close();
+        maintain by {
+            have 0 <= to_integer(n - 1);
             step();
-            close_invariants() by { simp(); }
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 
 ```expect
-fail: `0 <= n - 6` at the back edge
+fail: `0 <= (to_integer(n) - 6)` at the back edge
 ```

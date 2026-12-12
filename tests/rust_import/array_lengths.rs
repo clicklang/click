@@ -14,6 +14,7 @@ fn project(bounds: bool) -> Project {
     p
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2s in the parallel gate; other gate tests reach the same code"]
 fn charon_array_lengths_preserve_unchanged_sources_and_reject_false_claims() {
     assert_eq!(
@@ -32,31 +33,36 @@ fn charon_array_lengths_preserve_unchanged_sources_and_reject_false_claims() {
         } else {
             ARRAYS_SIDECAR
         };
-        C0VerificationSession::new_program_prepared(sidecar, &prepared).unwrap();
+        ProgramVerificationSession::new_program_prepared(sidecar, &prepared).unwrap();
         let invalid = sidecar.replace("ensures result == 0u64;", "ensures result == 1u64;");
         assert_ne!(invalid, sidecar);
         let head = if bounds { "fn empty_len(" } else { "fn empty(" };
         assert!(verify_rust_proof_after(&invalid, &prepared, head).is_err());
     }
 }
+#[cfg(not(feature = "fast-gate"))]
 #[test]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn charon_array_lengths_proof_tools_recheck_metadata_and_array_certificates() {
     for bounds in [false, true] {
         let p = project(bounds);
-        for command in ["profile", "audit"] {
-            assert_cli(&p, &[command]);
+        for command in ["profile", "audit expansion"] {
+            assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
         }
         for claim in if bounds {
             &[
-                "signed_len.contract",
-                "million_len.contract",
-                "empty_len.contract",
+                "ensures result == 1024u64;",
+                "ensures result == 1000000u64;",
+                "ensures result == 0u64;",
             ][..]
         } else {
-            &["length.contract", "empty.contract", "update.contract"][..]
+            &[
+                "ensures result == 3u64;",
+                "ensures result == 0u64;",
+                "ensures words[1] == 7u32;",
+            ][..]
         } {
-            assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+            assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
         }
         assert_cli(&p, &["verify"]);
     }
@@ -67,7 +73,7 @@ fn charon_array_lengths_live_refresh_and_compiler_rejections() {
     for bounds in [false, true] {
         let p = project(bounds);
         p.refresh().unwrap();
-        C0VerificationSession::new_program_prepared(
+        ProgramVerificationSession::new_program_prepared(
             if bounds {
                 BOUNDS_SIDECAR
             } else {
@@ -83,7 +89,10 @@ fn charon_array_lengths_live_refresh_and_compiler_rejections() {
             "pub fn bad(x:&mut [u32;3])->usize { let y=&mut *x; let n=x.len(); y[0]=7; n }",
             "E0502",
         ),
-        ("pub fn bad(x:&[u16;3])->usize { x.len() }", "scalar"),
+        (
+            "pub fn bad(x:&[u16;3])->usize { x.len() }",
+            "array unsize pointer/length/type mismatch",
+        ),
     ] {
         fs::remove_file(p.artifact("bounds.rs")).unwrap();
         fs::write(p.root.join("bounds.rs"), source).unwrap();
@@ -95,6 +104,7 @@ fn charon_array_lengths_live_refresh_and_compiler_rejections() {
     }
 }
 
+#[cfg(not(feature = "fast-gate"))]
 #[test]
 #[ignore = "nightly: verifies and expands Rust array bodies for literal spelling coverage"]
 fn charon_rust_integer_literals_preserve_native_array_contracts() {
@@ -110,10 +120,20 @@ fn charon_rust_integer_literals_preserve_native_array_contracts() {
         .replace("9u32", "0o11_u32");
     assert_ne!(sidecar, ARRAYS_SIDECAR);
     fs::write(p.root.join("borrow.click"), &sidecar).unwrap();
-    C0VerificationSession::new_program_prepared(&sidecar, p.prepared().unwrap()).unwrap();
-    assert_cli(&p, &["expand", "--claim", "length.contract", "--in-place"]);
+    ProgramVerificationSession::new_program_prepared(&sidecar, p.prepared().unwrap()).unwrap();
+    assert_cli(
+        &p,
+        &[
+            "expand",
+            "--claim",
+            &p.claim("ensures result == 0o3usize;"),
+            "--in-place",
+        ],
+    );
     assert_cli(&p, &["verify"]);
     let invalid = sidecar.replace("ensures result == 0o3usize;", "ensures result == 0o4usize;");
     assert_ne!(invalid, sidecar);
-    assert!(C0VerificationSession::new_program_prepared(&invalid, p.prepared().unwrap()).is_err());
+    assert!(
+        ProgramVerificationSession::new_program_prepared(&invalid, p.prepared().unwrap()).is_err()
+    );
 }

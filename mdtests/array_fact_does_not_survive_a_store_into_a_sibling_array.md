@@ -33,18 +33,26 @@ void mark_other(int32 a[], int32 b[], int32 n, int32 j) {
 } by {
     have 0 <= 0;
     have icount(a, 0, 0) == 0 by {
-        peel(icount(a, 0, 0)) using { 0 <= 0; };
-        normalize();
+        apply(integer_range_fold_empty(icount(a, 0, 0)));
+        close();
     }
-    have to_integer(a[0]) == 5 by { simp() using { a[0] == 5; }; }
+    have to_integer(a[0]) == 5 by { deduce(a[0] == 5); }
     have icount(a, 0, 1) == 5 by {
-        peel(icount(a, 0, 1)) using { 0 <= 0; 0 < 2147483647; };
-        arithmetic() using { icount(a, 0, 0) == 0; to_integer(a[0]) == 5; };
+        apply(integer_range_fold_append(icount(a, 0, 0)));
+        rewrite(icount(a, 0, 1), icount(a, 0, 0) + to_integer(a[0]));
+        deduce(icount(a, 0, 0) == 0, to_integer(a[0]) == 5);
+    }
+    have contains(memory(b[0..n]), memory(b[j])) by {
+        apply(click::separation::contains_element(b, 0, n, j));
+    }
+    have contains(memory(a[0..n]), memory(a[0..n])) by {
+        apply(click::separation::contains_refl(memory(a[0..n])));
+    }
+    have separate(memory(b[j]), memory(a[0..n])) by {
+        apply(click::separation::separate_restrict(memory(b[0..n]), memory(a[0..n]), memory(b[j]), memory(a[0..n])));
     }
     step();
     have icount(a, 0, 1) == 5;
-    execute();
-    simp();
 }
 ```
 

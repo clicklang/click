@@ -14,10 +14,9 @@ void value(int32 x) {
     unfold(seven(x));
     step();
     fold(seven(x));
-    execute(); simp();
 }
 ```
 
 ```expect
-fail: requires an exact body fact
+fail: unproved obligation: `x == 7`
 ```

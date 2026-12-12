@@ -21,42 +21,35 @@ const DATA: u64 = 7_000_001;
 const OCCUPIED: u64 = 7_000_002;
 const UNRELATED: u64 = 7_000_003;
 
-fn heap_base(identity: u64) -> Pointer {
-    Pointer {
-        block: PointerBlock::Heap(identity),
-        offset: PointerOffsetTerm::Constant(0),
-    }
+fn heap_base(identity: u64) -> Address {
+    Address::new(AddressBase::Heap(identity), AddressOffset::constant(0))
 }
 
-fn cell(base: u64, index: u32) -> Pointer {
-    heap_base(base).offset_by_elements(Bitvector32Term::Constant(index), 4)
+fn cell(base: u64, index: u32) -> Address {
+    heap_base(base).offset_by_elements(OldMachineTerm::constant(index), 4)
 }
 
-fn range(base: u64, start: u32, end: u32) -> CMemoryRange {
-    CMemoryRange::new(
-        heap_base(base),
-        Bitvector32Term::Constant(start),
-        Bitvector32Term::Constant(end),
-    )
+fn range(base: u64, start: u32, end: u32) -> MemoryRange {
+    crate::kernel::test_terms::int32_literal_range(heap_base(base), start, end)
 }
 
 /// `forall k in 0..capacity where occupied[k] == 0 { owns data[k..k + 1]; }`.
-fn cells_fact(capacity: u32) -> CIteratedMemory {
-    CIteratedMemory::new(
+fn cells_fact(capacity: u32) -> IteratedMemory {
+    IteratedMemory::new(
         "cells",
         heap_base(DATA),
         4,
         1,
         0,
         1,
-        Bitvector32Term::Constant(0),
-        Bitvector32Term::Constant(capacity),
-        CIteratedGuard::new(
+        OldMachineTerm::constant(0),
+        OldMachineTerm::constant(capacity),
+        IteratedGuard::new(
             heap_base(OCCUPIED),
-            CType::Int32,
+            ProgramType::Int32,
             4,
             true,
-            Bitvector32Term::Constant(0),
+            OldMachineTerm::constant(0),
         ),
     )
     .expect("a one-cell element with stride one is a valid shape")
@@ -65,35 +58,37 @@ fn cells_fact(capacity: u32) -> CIteratedMemory {
 /// A state that owns the guard cells and holds the iterated fact, with the
 /// first `free` guard cells known to be zero, the next two known to be one,
 /// and the rest unknown.
-fn cells_state(capacity: u32, free: u32) -> CState {
-    let mut memory = CMemory::new();
+fn cells_state(capacity: u32, free: u32) -> ExecutionState {
+    let mut memory = SymbolicMemory::new();
     for index in 0..capacity.min(free + 2) {
         memory = memory.store(cell(OCCUPIED, index), int32(u32::from(index >= free)));
     }
-    CState::new().with_memory(memory).with_resource_context(
-        ResourceContext::new()
-            .unchecked_with_fact(CResourceFact::own_memory(range(OCCUPIED, 0, capacity)))
-            .unchecked_with_fact(CResourceFact::own(CResource::iterated(cells_fact(
-                capacity,
-            )))),
-    )
+    ExecutionState::new()
+        .with_memory(memory)
+        .with_resource_context(
+            ResourceContext::new()
+                .unchecked_with_fact(ResourceFact::own_memory(range(OCCUPIED, 0, capacity)))
+                .unchecked_with_fact(ResourceFact::own(Resource::iterated(cells_fact(capacity)))),
+        )
 }
 
-fn take(state: &CState, index: u32) -> Result<CState, String> {
+fn open_slot(state: &ExecutionState, capacity: u32, index: u32) -> Result<ExecutionState, String> {
     crate::kernel::apply_iterated_step(
         state,
-        &crate::kernel::IteratedStep::Take {
-            element: range(DATA, index, index + 1),
+        &crate::kernel::IteratedStep::UnfoldSlot {
+            template: cells_fact(capacity),
+            index: index.into(),
         },
         &PureFactContext::new(),
     )
 }
 
-fn give(state: &CState, index: u32) -> Result<CState, String> {
+fn close_slot(state: &ExecutionState, capacity: u32, index: u32) -> Result<ExecutionState, String> {
     crate::kernel::apply_iterated_step(
         state,
-        &crate::kernel::IteratedStep::Give {
-            element: range(DATA, index, index + 1),
+        &crate::kernel::IteratedStep::FoldSlot {
+            template: cells_fact(capacity),
+            index: index.into(),
         },
         &PureFactContext::new(),
     )
@@ -101,11 +96,16 @@ fn give(state: &CState, index: u32) -> Result<CState, String> {
 
 /// One C store of `value` to the guard cell at `index`, through the store
 /// rule exactly as the statement evaluator applies it.
-fn store_guard(state: &CState, index: u32, value: u32) -> Result<CState, String> {
+fn store_guard(state: &ExecutionState, index: u32, value: u32) -> Result<ExecutionState, String> {
     let pointer = cell(OCCUPIED, index);
     let value = int32(value);
     let assumptions = PureFactContext::new();
-    let plan = crate::kernel::plan_iterated_guard_store(state, &pointer, &value, &assumptions)?;
+    let plan = crate::kernel::plan_iterated_guard_store(
+        state,
+        &pointer,
+        &value.clone().into(),
+        &assumptions,
+    )?;
     let mut next = state
         .clone()
         .with_resource_context(plan.before_store(state.resources().clone())?);
@@ -115,12 +115,12 @@ fn store_guard(state: &CState, index: u32, value: u32) -> Result<CState, String>
     Ok(next.with_resource_context(resources))
 }
 
-fn held_fact(state: &CState) -> CIteratedMemory {
+fn held_fact(state: &ExecutionState) -> IteratedMemory {
     let facts = state.resources().iterated_facts();
     let [fact] = facts.as_slice() else {
         panic!("exactly one iterated fact should be held: {facts:?}");
     };
-    let CResource::Iterated(iterated) = fact.resource() else {
+    let Resource::Iterated(iterated) = fact.resource() else {
         unreachable!()
     };
     iterated.as_ref().clone()
@@ -131,10 +131,10 @@ fn allocation_and_release_protocols_keep_the_fact_exact() {
     let capacity = 16;
     let state = cells_state(capacity, 8);
     // Allocation: take the free cell, then mark it. The mark closes the hole.
-    let taken = take(&state, 3).expect("a free cell can be taken");
+    let taken = open_slot(&state, capacity, 3).expect("a free cell can be taken");
     assert_eq!(held_fact(&taken).holes().len(), 1);
     assert!(taken.resources().satisfies_fact(
-        &CResourceFact::own_memory(range(DATA, 3, 4)),
+        &ResourceFact::own_memory(range(DATA, 3, 4)),
         &PureFactContext::new()
     ));
     let marked = store_guard(&taken, 3, 1).expect("the taken cell's guard may be written");
@@ -144,10 +144,10 @@ fn allocation_and_release_protocols_keep_the_fact_exact() {
     // and giving the element back closes it.
     let cleared = store_guard(&marked, 3, 0).expect("an element owned outright may be released");
     assert_eq!(held_fact(&cleared).holes().len(), 1);
-    let given = give(&cleared, 3).expect("the released element goes back");
+    let given = close_slot(&cleared, capacity, 3).expect("the released element goes back");
     assert!(held_fact(&given).holes().is_empty());
     assert!(!given.resources().satisfies_fact(
-        &CResourceFact::own_memory(range(DATA, 3, 4)),
+        &ResourceFact::own_memory(range(DATA, 3, 4)),
         &PureFactContext::new()
     ));
 }
@@ -156,11 +156,19 @@ fn allocation_and_release_protocols_keep_the_fact_exact() {
 fn element_steps_and_guard_stores_refuse_what_the_fact_may_hold() {
     let state = cells_state(16, 8);
     // Cell 9 is occupied: nothing to take, and nothing to give back.
-    assert!(take(&state, 9).unwrap_err().contains("guard is false"));
+    assert!(
+        open_slot(&state, 16, 9)
+            .unwrap_err()
+            .contains("guard is false")
+    );
     // The guard of cell 12 is not known at all.
-    assert!(take(&state, 12).unwrap_err().contains("not known to hold"));
+    assert!(
+        open_slot(&state, 16, 12)
+            .unwrap_err()
+            .contains("not known to hold")
+    );
     // Out of range.
-    assert!(take(&state, 20).is_err());
+    assert!(open_slot(&state, 16, 20).is_err());
     // Cell 2 is free and held: marking it without taking it out would
     // silently drop the cell from the fact.
     assert!(
@@ -169,15 +177,19 @@ fn element_steps_and_guard_stores_refuse_what_the_fact_may_hold() {
             .contains("the guard holds at this index")
     );
     // Taking the same element twice is refused while the first is out.
-    let taken = take(&state, 2).unwrap();
+    let taken = open_slot(&state, 16, 2).unwrap();
     assert!(
-        take(&taken, 2)
+        open_slot(&taken, 16, 2)
             .unwrap_err()
             .contains("already be taken out")
     );
     // Giving back an element whose guard is false is refused.
     let marked = store_guard(&taken, 2, 1).unwrap();
-    assert!(give(&marked, 2).unwrap_err().contains("guard is false"));
+    assert!(
+        close_slot(&marked, 16, 2)
+            .unwrap_err()
+            .contains("guard is false")
+    );
 }
 
 #[test]
@@ -214,44 +226,44 @@ fn assert_constant_plus_log(what: &str, samples: &[(u32, usize)], slope: f64) {
 
 /// `cells(data, occupied, capacity)`: owns the guard cells and declares the
 /// iterated clause over them.
-fn cells_definition() -> Vec<CCompositeResourceDefinition> {
-    let iterated = CResourceSpec::new(
-        CResourceTerm::Iterated(Box::new(crate::kernel::primitives::CIteratedSpec {
+fn cells_definition() -> Vec<CompositeResourceDefinition> {
+    let iterated = ResourceSpec::new(
+        ResourceTerm::Iterated(Box::new(crate::kernel::primitives::IteratedSpec {
             owner: "cells".into(),
-            element: CMemorySegment::new(
-                c_variable("data"),
-                c_int32_literal(0),
-                c_variable("capacity"),
+            element: MemorySegment::new(
+                crate::kernel::program_expression::variable("data"),
+                crate::kernel::program_expression::int32_literal(0),
+                crate::kernel::program_expression::variable("capacity"),
             ),
             stride: 1,
             start_offset: 0,
             end_offset: 1,
-            guard_base: c_variable("occupied"),
-            guard_cell_type: CType::Int32,
+            guard_base: crate::kernel::program_expression::variable("occupied"),
+            guard_cell_type: ProgramType::Int32,
             guard_cell_width: 4,
             holds_when_equal: true,
-            guard_value: c_int32_literal(0),
+            guard_value: crate::kernel::program_expression::int32_literal(0),
         })),
-        CResourceAccessMode::Own,
-        CResourceQuantity::One,
-        CResourceTransferRole::Consume,
-        CResourceSnapshot::Current,
+        ResourceAccessMode::Own,
+        ResourceQuantity::One,
+        ResourceTransferRole::Consume,
+        ResourceStateSource::Current,
     )
     .unwrap();
-    vec![CCompositeResourceDefinition::new(
+    vec![CompositeResourceDefinition::new(
         "cells",
         vec![
-            c_parameter("data", CType::Int32Pointer),
-            c_parameter("occupied", CType::Int32Pointer),
-            c_parameter("capacity", CType::Int32),
+            program_parameter("data", ProgramType::Int32Pointer),
+            program_parameter("occupied", ProgramType::Int32Pointer),
+            program_parameter("capacity", ProgramType::Int32),
         ],
         None,
         false,
         vec![
-            CResourceSpec::owned_memory(CMemorySegment::new(
-                c_variable("occupied"),
-                c_int32_literal(0),
-                c_variable("capacity"),
+            ResourceSpec::owned_memory(MemorySegment::new(
+                crate::kernel::program_expression::variable("occupied"),
+                crate::kernel::program_expression::int32_literal(0),
+                crate::kernel::program_expression::variable("capacity"),
             )),
             iterated,
         ],
@@ -265,31 +277,30 @@ mod scaling_tests {
 }
 
 #[test]
-fn iterated_element_selection_checks_pointer_reads_across_snapshots() {
-    let source = Pointer {
-        block: "iterated-pointer-slot".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let before = CMemory::new()
+fn indexed_slots_use_the_selected_clause_across_states() {
+    let source = Address::new("iterated-pointer-slot".into(), AddressOffset::constant(0));
+    let before = SymbolicMemory::new()
         .with_block("iterated-pointer-slot", 8)
         .store(cell(OCCUPIED, 0), int32(0));
     let after = before.clone().store(cell(UNRELATED, 0), int32(1));
-    let read = |memory: &CMemory, address: &Pointer| Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::Int32Scaled {
-            value: Box::new(Bitvector32Term::MemoryLoad(
-                crate::kernel::intern_c_memory(memory.clone()),
-                Box::new(address.clone()),
-                LoadKind::of_type(CType::Int32Pointer).unwrap(),
-            )),
-            byte_width: 4,
-        },
+    let read = |memory: &SymbolicMemory, address: &Address| {
+        Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::scaled_int32_node(
+                OldMachineTerm::read_named(
+                    ProgramPoint::at(&(crate::kernel::intern_memory(memory.clone()))),
+                    Box::new(address.clone()),
+                    LoadKind::of_type(ProgramType::Int32Pointer).unwrap(),
+                ),
+                4,
+            ),
+        )
     };
     let held_base = read(&before, &source);
     let current_base = read(&after, &source);
     assert_ne!(held_base, current_base);
-    let iterated = CIteratedMemory::new(
-        "snapshot-cells",
+    let iterated = IteratedMemory::new(
+        "retained_state-cells",
         held_base,
         4,
         1,
@@ -297,42 +308,36 @@ fn iterated_element_selection_checks_pointer_reads_across_snapshots() {
         1,
         0u32.into(),
         1u32.into(),
-        CIteratedGuard::new(heap_base(OCCUPIED), CType::Int32, 4, true, 0u32.into()),
+        IteratedGuard::new(
+            heap_base(OCCUPIED),
+            ProgramType::Int32,
+            4,
+            true,
+            0u32.into(),
+        ),
     )
     .unwrap();
-    let state = CState::new()
+    let state = ExecutionState::new()
         .with_memory(after.clone())
         .with_resource_context(
             ResourceContext::new()
-                .unchecked_with_fact(CResourceFact::own_memory(range(OCCUPIED, 0, 1)))
-                .unchecked_with_fact(CResourceFact::own(CResource::iterated(iterated.clone()))),
+                .unchecked_with_fact(ResourceFact::own_memory(range(OCCUPIED, 0, 1)))
+                .unchecked_with_fact(ResourceFact::own(Resource::iterated(iterated.clone()))),
         );
-    let take_at = |base| {
+    let unfold_at = |base| {
+        let mut template = iterated.clone();
+        template.element_base = base;
         crate::kernel::apply_iterated_step(
             &state,
-            &crate::kernel::IteratedStep::Take {
-                element: CMemoryRange::new(base, 0u32.into(), 1u32.into()),
+            &crate::kernel::IteratedStep::UnfoldSlot {
+                template,
+                index: 0u32.into(),
             },
             &PureFactContext::new(),
         )
     };
     let mut equivalent = iterated.clone();
     equivalent.element_base = current_base.clone();
-    assert!(crate::kernel::primitives::iterated_memories_proven_equal(
-        &iterated,
-        &equivalent,
-        &PureFactContext::new(),
-    ));
-    assert!(
-        state
-            .resources()
-            .clone()
-            .without_fact_incrementally(
-                &CResourceFact::own(CResource::iterated(equivalent.clone())),
-                &PureFactContext::new(),
-            )
-            .is_some()
-    );
     equivalent.element_width = 8;
     assert!(!crate::kernel::primitives::iterated_memories_proven_equal(
         &iterated,
@@ -347,36 +352,42 @@ fn iterated_element_selection_checks_pointer_reads_across_snapshots() {
         &PureFactContext::new(),
     ));
     let held_element = iterated.element_range(&0u32.into());
-    let taken = crate::kernel::apply_iterated_step(
-        &state,
-        &crate::kernel::IteratedStep::Take {
-            element: held_element.clone(),
-        },
-        &PureFactContext::new(),
-    )
-    .unwrap();
-    let extra = CResourceFact::own_memory(CMemoryRange::new(
+    let taken = unfold_at(iterated.element_base.clone()).unwrap();
+    let extra = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
         iterated.element_base.clone(),
-        1u32.into(),
-        2u32.into(),
+        1,
+        2,
     ));
+    let frame = taken
+        .resources()
+        .facts()
+        .iter()
+        .filter(|fact| fact.memory_own_range().is_some())
+        .map(|fact| fact.resource().clone())
+        .reduce(Resource::star)
+        .unwrap();
+    let addition_facts = PureFactContext::new().assume_proposition(Proposition::ResourceSeparate {
+        left: Box::new(extra.resource().clone()),
+        right: Box::new(frame),
+    });
     let taken_resources = taken
         .resources()
         .clone()
-        .try_compose_with_facts([extra], &PureFactContext::new())
+        .try_compose_with_facts([extra], &addition_facts)
         .unwrap();
     let taken = taken.with_resource_context(taken_resources);
-    let give = crate::kernel::IteratedStep::Give {
-        element: CMemoryRange::new(current_base.clone(), 0u32.into(), 1u32.into()),
+    let restore = crate::kernel::IteratedStep::FoldSlot {
+        template: iterated.clone(),
+        index: 0u32.into(),
     };
-    let returned = crate::kernel::apply_iterated_step(&taken, &give, &PureFactContext::new())
-        .expect("giving the same pointer read back must consume the held element");
+    let returned = crate::kernel::apply_iterated_step(&taken, &restore, &PureFactContext::new())
+        .expect("folding the saved slot must consume the held element");
     assert!(
         returned
             .resources()
             .clone()
             .without_fact_incrementally(
-                &CResourceFact::own(CResource::iterated(iterated.clone())),
+                &ResourceFact::own(Resource::iterated(iterated.clone())),
                 &PureFactContext::new(),
             )
             .is_some()
@@ -386,27 +397,29 @@ fn iterated_element_selection_checks_pointer_reads_across_snapshots() {
             .resources()
             .clone()
             .without_fact_incrementally(
-                &CResourceFact::own_memory(held_element),
+                &ResourceFact::own_memory(held_element),
                 &PureFactContext::new(),
             )
             .is_none(),
-        "giving must not leave a second copy of the element"
-    );
-    assert!(crate::kernel::apply_iterated_step(&returned, &give, &PureFactContext::new()).is_err());
-    assert!(
-        take_at(current_base).is_ok(),
-        "an unrelated store preserves the selected pointer read"
+        "folding must consume the direct ownership"
     );
     assert!(
-        take_at(read(&after, &source.offset_by_bytes(8))).is_err(),
+        crate::kernel::apply_iterated_step(&returned, &restore, &PureFactContext::new()).is_err()
+    );
+    assert!(
+        unfold_at(current_base).is_err(),
+        "slot lookup requires the written spelling of the held clause"
+    );
+    assert!(
+        unfold_at(read(&after, &source.offset_by_bytes(8))).is_err(),
         "a different read address is not the held base"
     );
     let changed = after.clone().store(
         source.clone(),
-        CValue::typed_pointer(heap_base(DATA + 100), CType::Int32Pointer),
+        ProgramValue::typed_pointer(heap_base(DATA + 100), ProgramType::Int32Pointer),
     );
     assert!(
-        take_at(read(&changed, &source)).is_err(),
+        unfold_at(read(&changed, &source)).is_err(),
         "a changed pointer slot is not the original read"
     );
 }

@@ -15,14 +15,14 @@ theorem last_cell(p: int32[], lo: int32, hi: int32) {
     requires lo < hi;
     requires hi >= 0 and viewable(p[lo..hi]);
     ensures lo < hi by {
-        have 0 < hi by { arithmetic() using { 0 <= lo; lo < hi; }; }
-        have hi - 1 < hi by { arithmetic() using { 0 < hi; }; }
+        have 0 < hi by { deduce(0 <= lo, lo < hi); }
+        have hi - 1 < hi by { deduce(0 < hi); }
         have 0 <= hi by {
-            have lo <= hi - 1 by { arithmetic() using { lo < hi; 0 < hi; }; }
-            arithmetic() using { 0 <= lo; 0 < hi; };
+            have lo <= hi - 1 by { deduce(lo < hi, 0 < hi); }
+            deduce(0 <= lo, 0 < hi);
         }
         have viewable(p[hi - 1..hi]);
-        assumption();
+        close();
     }
 }
 ```

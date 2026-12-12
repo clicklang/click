@@ -24,7 +24,7 @@ spec enum OddList<T> {
     OddCons(T, EvenList<T>),
 }
 
-function example_list_length(xs: TestList<int32>) -> int32
+function example_list_length(xs: TestList<int32>) -> Integer
     decreases xs
 {
     match xs {
@@ -55,7 +55,7 @@ function drop_pairs(xs: TestList<int32>) -> TestList<int32>
     }
 }
 
-function tree_size(tree: Tree<int32>) -> int32
+function tree_size(tree: Tree<int32>) -> Integer
     decreases tree
 {
     match tree {
@@ -65,7 +65,7 @@ function tree_size(tree: Tree<int32>) -> int32
     }
 }
 
-function even_length(xs: EvenList<int32>) -> int32
+function even_length(xs: EvenList<int32>) -> Integer
     decreases xs
 {
     match xs {
@@ -74,7 +74,7 @@ function even_length(xs: EvenList<int32>) -> int32
     }
 }
 
-function odd_length(xs: OddList<int32>) -> int32
+function odd_length(xs: OddList<int32>) -> Integer
     decreases xs
 {
     match xs {
@@ -84,15 +84,15 @@ function odd_length(xs: OddList<int32>) -> int32
 
 theorem empty_length_is_zero() {
     ensures example_list_length(TestList<int32>::Nil) == 0 by {
-        unfold(example_list_length(TestList<int32>::Nil));
-        simp();
+        reveal(example_list_length(TestList<int32>::Nil)); rewrite(example_list_length(TestList<int32>::Nil()), (0 : Integer));
+        close();
     }
 }
 
 theorem cons_length_opens_one_layer(head: int32, tail: TestList<int32>) {
     ensures example_list_length(TestList<int32>::Cons(head, tail)) == 1 + example_list_length(tail) by {
-        unfold(example_list_length(TestList<int32>::Cons(head, tail)));
-        simp();
+        reveal(example_list_length(TestList<int32>::Cons(head, tail))); rewrite(example_list_length(TestList<int32>::Cons(head, tail)), ((1 + example_list_length(tail)) : Integer));
+        close();
     }
 }
 
@@ -103,8 +103,8 @@ theorem append_cons_opens_one_layer(
 ) {
     ensures append(TestList<int32>::Cons(head, tail), ys)
         == TestList<int32>::Cons(head, append(tail, ys)) by {
-        unfold(append(TestList<int32>::Cons(head, tail), ys));
-        simp();
+        reveal(append(TestList<int32>::Cons(head, tail), ys));
+        close();
     }
 }
 
@@ -116,10 +116,10 @@ theorem nested_descent_opens_one_layer(
     ensures drop_pairs(
         TestList<int32>::Cons(first, TestList<int32>::Cons(second, rest))
     ) == drop_pairs(rest) by {
-        unfold(drop_pairs(
+        reveal(drop_pairs(
             TestList<int32>::Cons(first, TestList<int32>::Cons(second, rest))
         ));
-        simp();
+        close();
     }
 }
 
@@ -130,8 +130,8 @@ theorem tree_recursion_opens_both_children(
 ) {
     ensures tree_size(Tree<int32>::Node(left, value, right))
         == 1 + tree_size(left) + tree_size(right) by {
-        unfold(tree_size(Tree<int32>::Node(left, value, right)));
-        simp();
+        reveal(tree_size(Tree<int32>::Node(left, value, right))); rewrite(tree_size(Tree<int32>::Node(left, value, right)), ((1 + tree_size(left) + tree_size(right)) : Integer));
+        close();
     }
 }
 
@@ -141,8 +141,8 @@ theorem mutual_recursion_opens_one_layer(
 ) {
     ensures even_length(EvenList<int32>::EvenCons(head, tail))
         == 1 + odd_length(tail) by {
-        unfold(even_length(EvenList<int32>::EvenCons(head, tail)));
-        simp();
+        reveal(even_length(EvenList<int32>::EvenCons(head, tail))); rewrite(even_length(EvenList<int32>::EvenCons(head, tail)), ((1 + odd_length(tail)) : Integer));
+        close();
     }
 }
 ```

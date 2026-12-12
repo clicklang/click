@@ -1,7 +1,7 @@
 # A load inside an `if` condition explains the store that may have changed it
 
 The fact reads `a[m]` only inside the `if` condition. Nothing says `m` and `i`
-differ, so `simp` cannot carry it past the store to `a[i]`, and the refusal
+differ, so `close()` cannot carry it past the store to `a[i]`, and the refusal
 still names the read, the store, and the inequality that would separate them,
 as it does when the load sits in a branch. The read collector used to visit
 only the branches of an `if`, so this refusal printed no explanation.
@@ -28,9 +28,7 @@ void mark_one(int32 a[], int32 n, int32 i, int32 m) {
     ensures (if a[m] > 0 { 1 } else { 0 }) == 1;
 } by {
     step();
-    have (if a[m] > 0 { 1 } else { 0 }) == 1 by simp();
-    execute();
-    simp();
+    have (if a[m] > 0 { 1 } else { 0 }) == 1 by close();
 }
 ```
 

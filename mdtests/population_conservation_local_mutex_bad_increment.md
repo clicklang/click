@@ -46,7 +46,7 @@ void contribute(struct counter* p) {
     step();
     unfold(state);
     have (3 - count(remaining(p))) + 1 == 3 - (count(remaining(p)) - 1) by {
-        arithmetic() using { count(remaining(p)) > 1; count(remaining(p)) <= 3; };
+        deduce(count(remaining(p)) > 1, count(remaining(p)) <= 3);
     }
     unfold(remaining(p));
     step();
@@ -55,10 +55,10 @@ void contribute(struct counter* p) {
     step(pthread_mutex_destroy, { lifetime: lifetime });
     unfold(state);
     step();
-    simp();
+    close();
 }
 ```
 
 ```expect
-fail: fold requires the instance body facts for the proposed fields: fact 3 of 3 of the resource body is not established
+fail: unproved obligation: `to_integer(p->value) == (3 - to_integer(count(remaining(p))))`
 ```

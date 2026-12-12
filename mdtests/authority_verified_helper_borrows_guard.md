@@ -41,9 +41,9 @@ int32 read_locked(struct counter *counter) {
 } by {
     have held(&counter->mu);
     unfold(state);
-    execute();
+    step_until(function.exit);
     fold(state);
-    simp();
+    close();
 }
 
 int32 read_counter(struct counter *counter) {
@@ -59,7 +59,8 @@ int32 read_counter(struct counter *counter) {
     step();
     step();
     step();
-    simp();
+    step();
+    close();
 }
 ```
 

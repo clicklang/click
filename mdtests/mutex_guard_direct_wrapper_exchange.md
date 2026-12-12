@@ -45,8 +45,6 @@ void inner(struct counter *counter) {
     unfold(h);
     have held(&counter->mu);
     fold(h);
-    execute();
-    simp();
 }
 
 void keep(struct counter *counter) {
@@ -57,7 +55,7 @@ void keep(struct counter *counter) {
     unfold(packaged);
     have held(&counter->mu);
     step();
-    simp();
+    close();
 }
 
 int32 read_counter(struct counter *counter) {
@@ -69,14 +67,14 @@ int32 read_counter(struct counter *counter) {
     step();
     let { lifetime: mutex_lifetime } = step(pthread_mutex_init, { state: state });
     step();
-    step(keep, {});
+    step(keep);
     unfold(state);
     step();
     fold(state);
     step();
     step();
     step();
-    simp();
+    close();
 }
 ```
 

@@ -16,8 +16,8 @@ int32 caller(int32 x) {
 verifying "outcomes_threw_arm_refuses_a_false_exceptional_claim.c";
 
 int32 helper(int32 x) throws int32 {
-    ensures result == x by auto();
-    exceptional ensures exception == 7 by auto();
+    ensures result == x;
+    exceptional ensures exception == 7;
 }
 
 int32 caller(int32 x) throws int32 {
@@ -30,16 +30,15 @@ int32 caller(int32 x) throws int32 {
             step();
             step();
             step();
-            simp();
+            close();
         }
         threw => {
-            step();
-            simp();
+            close();
         }
     }
 }
 ```
 
 ```expect
-fail: did not retain a complete proof for `caller.exceptional_ensures_0`
+fail: did not retain a complete proof for `10:5 (in caller)`
 ```

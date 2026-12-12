@@ -31,10 +31,11 @@ void release(struct root* root) {
     consumes state: bundled(root);
     produces root->node;
     produces leaf: cell(root->node);
+    ensures defined(root->node);
 } by {
     match state.shape {
-        Shape::Empty => { unfold(state); contradiction(0 == 1); },
-        Shape::Node => { let { leaf: leaf } = unfold(state); execute(); },
+        Shape::Empty => { unfold(state); close(); },
+        Shape::Node => { let { leaf: leaf } = unfold(state); step_until(function.exit); },
     }
 }
 void caller(struct root* root) {
@@ -43,7 +44,6 @@ void caller(struct root* root) {
     produces leaf: cell(root->node);
 } by {
     let { leaf: leaf } = step(release, { state: state });
-    execute();
 }
 ```
 

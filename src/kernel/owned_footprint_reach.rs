@@ -16,9 +16,9 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use super::CCompositeResourceDefinition;
+use super::CompositeResourceDefinition;
 
-pub(super) fn propagate_owned_footprint_reach(definitions: &mut [CCompositeResourceDefinition]) {
+pub(super) fn propagate_owned_footprint_reach(definitions: &mut [CompositeResourceDefinition]) {
     let by_name: BTreeMap<&str, usize> = definitions
         .iter()
         .enumerate()
@@ -28,7 +28,7 @@ pub(super) fn propagate_owned_footprint_reach(definitions: &mut [CCompositeResou
     let mut unnamed = vec![false; definitions.len()];
     for (parent, definition) in definitions.iter().enumerate() {
         unnamed[parent] = definition.is_recursive()
-            || (definition.instance_schema.is_some() && !definition.witnesses.is_empty());
+            || (definition.has_model_fields() && !definition.witnesses.is_empty());
         // A name this set does not define is a token family, which owns no
         // bytes; a composite or instance fact of an undefined family is
         // refused where the derivation meets it.

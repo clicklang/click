@@ -11,8 +11,8 @@ void keep(int32* a, int32* b) {
     requires a == b;
     ensures a + 1 == b + 1;
 } by {
-    execute();
-    normalize() using { };
+    step_until(function.exit);
+    close();
 }
 ```
 

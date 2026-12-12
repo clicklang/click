@@ -2,7 +2,7 @@
 //!
 //! This module owns the declarative import/lock format.  Process ownership is
 //! deliberately delegated to `compiler_process`; this layer validates the
-//! invocation and snapshots dependencies during explicit refresh. Ordinary
+//! invocation and states dependencies during explicit refresh. Ordinary
 //! loading checks the recorded artifact without running the compiler.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::option_profile::OptionProfile;
-use super::provenance::CSourceMap;
+use super::source_map::CSourceMap;
 use super::syntax::PromiseAttributes;
 use super::system_headers::{self, HeaderKind};
 use super::target::{COptimization, CTarget};
@@ -208,6 +208,25 @@ struct SourceConfig {
     /// translation unit is imported.
     #[serde(default)]
     projection: Option<String>,
+    #[serde(default)]
+    functions: Vec<String>,
+}
+
+/// Match switches at argument positions, excluding operands of paired options.
+fn has_switch(args: &[String], flag: &str) -> bool {
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        if arg == flag {
+            return true;
+        }
+        if matches!(
+            arg.as_str(),
+            "-D" | "-U" | "-I" | "-iquote" | "-isystem" | "-include"
+        ) {
+            args.next();
+        }
+    }
+    false
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -258,6 +277,7 @@ struct LockedSource {
     logical_source: String,
     path: String,
     args: Vec<String>,
+    functions: Vec<String>,
     artifact: String,
     source_sha256: String,
     artifact_sha256: String,
@@ -301,6 +321,8 @@ struct SectionSource {
     logical_source: String,
     path: String,
     args: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    functions: Vec<String>,
     local_dependencies: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     unit_dependencies: BTreeMap<String, String>,
@@ -350,6 +372,7 @@ fn lock_entry(lock: &Lock) -> Entry {
                 logical_source: locked.logical_source.clone(),
                 path: locked.path.clone(),
                 args: locked.args.clone(),
+                functions: locked.functions.clone(),
                 local_dependencies: locked.local_dependencies.clone(),
                 unit_dependencies: locked.unit_dependencies.clone(),
                 click_headers: locked.click_headers.clone(),
@@ -391,6 +414,7 @@ fn entry_lock(entry: &Entry) -> Result<Lock, String> {
             logical_source: part.logical_source,
             path: part.path,
             args: part.args,
+            functions: part.functions,
             artifact: recorded.artifact.path.clone(),
             source_sha256,
             artifact_sha256: recorded.artifact.sha256.clone(),
@@ -459,7 +483,7 @@ struct Context<'a> {
     toolchain_generation: BTreeMap<String, FileState>,
     roots: Vec<PathBuf>,
     exclusions: BTreeSet<PathBuf>,
-    before: RootSnapshot,
+    before: SourceRootInventory,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -473,7 +497,7 @@ struct FileState {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct RootSnapshot {
+struct SourceRootInventory {
     entries: BTreeMap<String, FileState>,
     bytes: u64,
 }
@@ -506,6 +530,7 @@ pub(crate) struct UnitSource {
     /// The artifact's path relative to the project root.
     pub artifact: String,
     pub projection: Option<String>,
+    pub functions: Vec<String>,
 }
 
 /// Prepares a project unit: its lock entry and the artifacts to write.
@@ -590,6 +615,7 @@ fn unit_config(unit: &UnitConfig, use_for: ConfigUse) -> Result<Config, String> 
                 args: source.args.clone(),
                 artifact: source.artifact.clone(),
                 projection: source.projection.clone(),
+                functions: source.functions.clone(),
             })
             .collect(),
         config_directory: project_root,
@@ -624,7 +650,7 @@ fn load_locked(config: &Config, lock: &Lock) -> Result<Vec<PreparedCImport>, Str
         return Err(match &config.origin {
             ConfigOrigin::File => "import lock does not match the import config".into(),
             ConfigOrigin::ProjectUnit(name) => format!(
-                "the project lock for unit `{name}` does not match its description in `click.project.json`; run `click import lock` to prepare it again"
+                "the project lock for unit `{name}` does not match its description in `click.project.json`; run `click capture` to prepare it again"
             ),
         });
     }
@@ -647,7 +673,7 @@ fn load_locked(config: &Config, lock: &Lock) -> Result<Vec<PreparedCImport>, Str
         && *catalog != system_headers::catalog_digest(config.c_target())
     {
         return Err(format!(
-            "Click's system headers for {} changed since this import lock was prepared; run `click import lock` to prepare the import against them",
+            "Click's system headers for {} changed since this import lock was prepared; run `click capture` to prepare the import against them",
             config.target.name()
         ));
     }
@@ -681,9 +707,25 @@ fn load_locked(config: &Config, lock: &Lock) -> Result<Vec<PreparedCImport>, Str
         }
         let text = std::str::from_utf8(&existing)
             .map_err(|e| format!("compiler output is not UTF-8: {e}"))?;
-        let (mut clean, map) = CSourceMap::decode(text)?;
+        let native_roots = has_switch(&source.args, "-std=c89") && !source.functions.is_empty();
+        let (mut clean, map) = if native_roots {
+            CSourceMap::decode_native_roots(text)?
+        } else {
+            CSourceMap::decode(text)?
+        };
         if source.projection.is_some() {
-            clean = super::projection::project_dependency_closure(&clean, &map)
+            let projection = if native_roots {
+                super::projection::project_dependency_closure_with_options(
+                    &clean,
+                    &map,
+                    &source.functions,
+                    true,
+                    has_switch(&source.args, "-fvisibility=hidden"),
+                )
+            } else {
+                super::projection::project_dependency_closure(&clean, &map, &source.functions)
+            };
+            clean = projection
                 .map_err(|reason| {
                     format!(
                         "dependency-closure projection of `{}`: {reason}",
@@ -729,6 +771,7 @@ fn build_lock(config: &Config) -> Result<(Lock, Vec<(PathBuf, Vec<u8>)>), String
             logical_source: source.logical_source.clone(),
             path: source.path.clone(),
             args: source.args.clone(),
+            functions: source.functions.clone(),
             artifact: source.artifact.clone(),
             source_sha256: result.source_sha256.clone(),
             artifact_sha256: hex_digest(&result.artifact),
@@ -778,9 +821,9 @@ fn make_context<'a>(
     let exclusions = output_exclusions(config)?;
     let (toolchain, toolchain_generation) = discover_toolchain(config)?;
     let invocation_sha256 = invocation_digest(config, &toolchain);
-    let before = snapshot_roots(&roots, &exclusions)?;
+    let before = inventory_roots(&roots, &exclusions)?;
     if current_config_digest(config)? != config.config_bytes_sha256 {
-        return Err("import config changed while the input snapshot was taken".into());
+        return Err("import config changed while the source inventory was recorded".into());
     }
     Ok(Context {
         config,
@@ -829,6 +872,16 @@ fn preprocess(context: &Context<'_>, source: &SourceConfig) -> Result<Preprocess
     let dep_path = unique_temp_path("click-import-deps", ".d")?;
     let _cleanup = RemoveFile(dep_path.clone());
     let mut args = fixed_args(context.config.c_target(), context.config.optimization);
+    if has_switch(&source.args, "-std=c89") {
+        // Use the dialect passed by the build and its native feature-test
+        // macros. The old modeled-header profile synthesizes POSIX and pthread.
+        args.retain(|arg| {
+            !matches!(
+                arg.as_str(),
+                "-std=c11" | "-pthread" | "-D_POSIX_C_SOURCE=200809L"
+            )
+        });
+    }
     append_user_args(&mut args, source, context.config)?;
     // Click's headers take the C library's place in GCC's search order:
     // after every `-iquote`, `-I`, and `-isystem` directory the project
@@ -955,6 +1008,7 @@ fn validate_locked_source(
     if locked.logical_source != source.logical_source
         || locked.path != source.path
         || locked.args != source.args
+        || locked.functions != source.functions
         || locked.artifact != source.artifact
     {
         return Err(format!(
@@ -1036,7 +1090,7 @@ fn validate_locked_source(
         for (name, digest) in &locked.click_headers {
             if current.get(name.as_str()) != Some(digest) {
                 return Err(format!(
-                    "Click's <{name}> changed since the import lock for `{}` was prepared; run `click import lock` to prepare it again",
+                    "Click's <{name}> changed since the import lock for `{}` was prepared; run `click capture` to prepare it again",
                     source.logical_source
                 ));
             }
@@ -1382,6 +1436,26 @@ fn validate_config(config: &Config, use_for: ConfigUse) -> Result<(), String> {
                 super::projection::DEPENDENCY_CLOSURE
             ));
         }
+        let mut function_names = HashSet::new();
+        for name in &source.functions {
+            let mut bytes = name.bytes();
+            if !bytes
+                .next()
+                .is_some_and(|byte| byte.is_ascii_alphabetic() || byte == b'_')
+                || !bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+            {
+                return Err(format!(
+                    "source `{}`: invalid C function root `{name}`",
+                    source.logical_source
+                ));
+            }
+            if !function_names.insert(name) {
+                return Err(format!(
+                    "source `{}`: duplicate C function root `{name}`",
+                    source.logical_source
+                ));
+            }
+        }
         let path = resolve_source(config, &source.path)?;
         let artifact = resolve_artifact(config, &source.artifact)?;
         reject_symlink_components(&artifact)?;
@@ -1409,6 +1483,12 @@ fn validate_config(config: &Config, use_for: ConfigUse) -> Result<(), String> {
 }
 
 fn validate_source_args(source: &SourceConfig, config: &Config) -> Result<(), String> {
+    if has_switch(&source.args, "-fvisibility=hidden") && source.functions.is_empty() {
+        return Err(format!(
+            "source `{}`: `-fvisibility=hidden` requires explicit function roots",
+            source.logical_source
+        ));
+    }
     validate_args(
         &source.args,
         config.c_target(),
@@ -1429,7 +1509,21 @@ fn validate_args(
     {
         return Err("compiler argument list exceeds bounds".into());
     }
-    let profile_args = fixed_args(target, optimization);
+    let mut profile_args = fixed_args(target, optimization);
+    let c89 = target == CTarget::X86_64LinuxUserspace && has_switch(args, "-std=c89");
+    if c89 {
+        if has_switch(args, "-std=c11") {
+            return Err("conflicting C standard flags `-std=c89` and `-std=c11`".into());
+        }
+        profile_args.extend([
+            "-std=c89".into(),
+            "-fPIC".into(),
+            "-fstack-protector-strong".into(),
+        ]);
+        if optimization == COptimization::O0 {
+            profile_args.push("-fvisibility=hidden".into());
+        }
+    }
     let mut i = 0;
     while i < args.len() {
         let arg = &args[i];
@@ -1495,10 +1589,10 @@ fn validate_args(
                 return Err(format!("missing value after `{arg}`"));
             }
             if matches!(arg.as_str(), "-D" | "-U") {
-                reject_profile_define(&args[i], target)?;
+                reject_profile_define(&args[i], target, c89)?;
             }
         } else if arg.starts_with("-D") || arg.starts_with("-U") {
-            reject_profile_define(&arg[2..], target)?;
+            reject_profile_define(&arg[2..], target, c89)?;
         }
         i += 1;
     }
@@ -1508,18 +1602,16 @@ fn validate_args(
     Ok(())
 }
 
-fn reject_profile_define(value: &str, target: CTarget) -> Result<(), String> {
+fn reject_profile_define(value: &str, target: CTarget, c89: bool) -> Result<(), String> {
     let name = value.split(['=', '(']).next().unwrap_or(value).trim();
     if target == CTarget::X86_64LinuxUserspace
         && matches!(
             name,
-            "__KERNEL__"
-                | "__STDC__"
-                | "__STDC_VERSION__"
-                | "__STRICT_ANSI__"
-                | "_POSIX_C_SOURCE"
-                | "_REENTRANT"
+            "__KERNEL__" | "__STDC__" | "__STDC_VERSION__" | "__STRICT_ANSI__"
         )
+        || (!c89
+            && target == CTarget::X86_64LinuxUserspace
+            && matches!(name, "_POSIX_C_SOURCE" | "_REENTRANT"))
     {
         return Err(format!("cannot override user-space profile macro {name}"));
     }
@@ -1621,6 +1713,13 @@ fn canonicalize_roots(roots: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
 
 fn output_exclusions(config: &Config) -> Result<BTreeSet<PathBuf>, String> {
     let mut result = BTreeSet::new();
+    if matches!(config.origin, ConfigOrigin::ProjectUnit(_)) {
+        result.insert(path_identity(
+            &config
+                .config_directory
+                .join(crate::project::ARTIFACT_DIRECTORY),
+        )?);
+    }
     result.insert(path_identity(&lock_path_from_config(config))?);
     for source in &config.sources {
         result.insert(path_identity(&resolve_artifact(config, &source.artifact)?)?);
@@ -1628,22 +1727,22 @@ fn output_exclusions(config: &Config) -> Result<BTreeSet<PathBuf>, String> {
     Ok(result)
 }
 
-fn snapshot_roots(
+fn inventory_roots(
     roots: &[PathBuf],
     exclusions: &BTreeSet<PathBuf>,
-) -> Result<RootSnapshot, String> {
+) -> Result<SourceRootInventory, String> {
     let mut entries = BTreeMap::new();
     let mut bytes = 0;
     let mut roots = roots.to_vec();
     roots.sort();
     let selected = prune_roots(roots);
     for root in selected {
-        snapshot_path(&root, exclusions, &mut entries, &mut bytes, 0)?;
+        program_point_path(&root, exclusions, &mut entries, &mut bytes, 0)?;
     }
-    Ok(RootSnapshot { entries, bytes })
+    Ok(SourceRootInventory { entries, bytes })
 }
 
-fn snapshot_path(
+fn program_point_path(
     path: &Path,
     exclusions: &BTreeSet<PathBuf>,
     entries: &mut BTreeMap<String, FileState>,
@@ -1698,7 +1797,7 @@ fn snapshot_path(
         }
         children.sort_by_key(|x| x.file_name());
         for child in children {
-            snapshot_path(&child.path(), exclusions, entries, bytes, depth + 1)?;
+            program_point_path(&child.path(), exclusions, entries, bytes, depth + 1)?;
         }
     }
     Ok(())
@@ -1756,7 +1855,7 @@ fn file_state(path: &Path, metadata: &fs::Metadata) -> Result<FileState, String>
 }
 
 fn verify_roots(context: &Context<'_>) -> Result<(), String> {
-    let after = snapshot_roots(&context.roots, &context.exclusions)?;
+    let after = inventory_roots(&context.roots, &context.exclusions)?;
     if after != context.before {
         return Err(
             "compiler input roots changed while preprocessing; retry after quiescing the build"
@@ -1800,7 +1899,7 @@ fn discover_toolchain(
     )?;
     let mut resource_files = BTreeMap::new();
     if include.is_dir() {
-        for (path, state) in snapshot_roots(&[include], &BTreeSet::new())?.entries {
+        for (path, state) in inventory_roots(&[include], &BTreeSet::new())?.entries {
             if state.kind == 1 {
                 resource_files.insert(path.clone(), state.content_sha256.clone());
             }
@@ -1957,7 +2056,7 @@ fn resolve_source(config: &Config, path: &str) -> Result<PathBuf, String> {
 fn resolve_artifact(config: &Config, path: &str) -> Result<PathBuf, String> {
     absolute_path(Path::new(path), &config.config_directory)
 }
-// Root aliases could change while their canonical target snapshot stayed
+// Root aliases could change while their canonical target state stayed
 // fixed. This first profile rejects them, including symlinks before `..`.
 fn reject_symlink_components(path: &Path) -> Result<(), String> {
     let mut prefix = PathBuf::new();
@@ -2054,15 +2153,12 @@ fn unique_temp_path(prefix: &str, suffix: &str) -> Result<PathBuf, String> {
 fn validate_lock_shape(lock: &Lock, config: &Config) -> Result<(), String> {
     if lock.target != CTarget::TRIPLE || lock.mode != config.target.mode() {
         return Err(format!(
-            "the import lock was not prepared for target {}; run `click import lock` to prepare it again",
+            "the import lock was not prepared for target {}; run `click capture` to prepare it again",
             config.target.name()
         ));
     }
     if lock.schema != LOCK_SCHEMA || lock.click_header_catalog_sha256.is_none() {
         return Err("import lock schema or target does not match config".into());
-    }
-    if lock.sources.len() != config.sources.len() {
-        return Err("import lock source count does not match config".into());
     }
     let mut names = HashSet::new();
     for source in &lock.sources {
@@ -2164,6 +2260,8 @@ mod tests {
     /// relative to the unit root, and the sidecar names the source by its own
     /// relative path.
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.6s in the parallel gate"]
     fn project_unit_loads_an_external_root_offline() {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let root = fs::canonicalize(std::env::temp_dir())
@@ -2177,15 +2275,15 @@ mod tests {
         let proofs = root.join("proofs");
         fs::create_dir_all(&upstream).unwrap();
         fs::create_dir_all(proofs.join("checks")).unwrap();
-        fs::create_dir_all(proofs.join(".click/up")).unwrap();
+        fs::create_dir_all(proofs.join(".click/captures/up")).unwrap();
         let source = b"#include \"local.h\"\nint answer(void) { return VALUE; }\n";
         let header = b"#define VALUE 42\n";
         let artifact = b"int answer(void) { return 42; }\n";
         fs::write(upstream.join("main.c"), source).unwrap();
         fs::write(upstream.join("local.h"), header).unwrap();
-        fs::write(proofs.join(".click/up/main.c.i"), artifact).unwrap();
+        fs::write(proofs.join(".click/captures/up/main.c.i"), artifact).unwrap();
         let sidecar = proofs.join("checks/main.click");
-        let proof = "target \"x86_64-unknown-linux-gnu\"; mode \"kernel\"; verifying \"../../upstream/main.c\"; int answer() { ensures result == 42; } by { execute(); simp(); }";
+        let proof = "target \"x86_64-unknown-linux-gnu\"; mode \"kernel\"; verifying \"../../upstream/main.c\"; int answer() { ensures result == 42; }";
         fs::write(&sidecar, proof).unwrap();
         let describe = |args: &[&str]| {
             serde_json::json!({
@@ -2239,6 +2337,7 @@ mod tests {
             logical_source: source_config.logical_source.clone(),
             path: source_config.path.clone(),
             args: source_config.args.clone(),
+            functions: source_config.functions.clone(),
             artifact: source_config.artifact.clone(),
             source_sha256: hex_digest(source),
             artifact_sha256: hex_digest(artifact),
@@ -2273,14 +2372,14 @@ mod tests {
         )
         .unwrap();
 
-        let load = || match crate::cli::read_c_inputs(&sidecar, proof)? {
-            crate::cli::CInput::Prepared(imports) => Ok(imports),
+        let load = || match crate::cli::read_verification_inputs(&sidecar, proof)? {
+            crate::cli::VerificationInput::Prepared(imports) => Ok(imports),
             _ => Err("expected the unit's prepared source".to_string()),
         };
         let imports = load().unwrap();
         assert_eq!(imports[0].logical_source(), "../../upstream/main.c");
         assert_eq!(imports[0].source(), "int answer(void) { return 42; }\n");
-        crate::surface::verify_c0_prepared_sources(proof, &imports).unwrap();
+        crate::surface::verify_c_prepared_sources(proof, &imports).unwrap();
 
         fs::write(upstream.join("local.h"), "#define VALUE 43\n").unwrap();
         let error = load().unwrap_err();
@@ -2299,7 +2398,7 @@ mod tests {
                 &b"int answer(void) { return 43; }\n"[..],
             ),
             (
-                proofs.join(".click/up/main.c.i"),
+                proofs.join(".click/captures/up/main.c.i"),
                 &artifact[..],
                 &b"int answer(void) { return 43; }\n"[..],
             ),
@@ -2340,7 +2439,7 @@ mod tests {
         fs::write(&lock_file, serde_json::to_vec(&altered).unwrap()).unwrap();
         let error = load().unwrap_err();
         assert!(
-            error.contains("is in an earlier format; run `click import lock`"),
+            error.contains("is in an earlier format; run `click capture`"),
             "{error}"
         );
         fs::write(&lock_file, original_lock).unwrap();
@@ -2353,6 +2452,8 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.6s in the parallel gate"]
     fn linux_gcc_import_verifies_offline_after_relocation() {
         struct CopiedFixture(PathBuf);
         impl Drop for CopiedFixture {
@@ -2380,7 +2481,7 @@ mod tests {
             "main.click",
             crate::project::FILE_NAME,
             crate::project::LOCK_NAME,
-            ".click/main/main.c.i",
+            ".click/captures/main/main.c.i",
         ] {
             let destination = fixture.0.join(name);
             fs::create_dir_all(destination.parent().unwrap()).unwrap();
@@ -2416,26 +2517,26 @@ mod tests {
 
         let sidecar = fixture.0.join("main.click");
         let proof = fs::read_to_string(&sidecar).unwrap();
-        let crate::cli::CInput::Prepared(imports) =
-            crate::cli::read_c_inputs(&sidecar, &proof).unwrap()
+        let crate::cli::VerificationInput::Prepared(imports) =
+            crate::cli::read_verification_inputs(&sidecar, &proof).unwrap()
         else {
             panic!("ordinary loading must select the locked GCC artifact");
         };
         let original_sidecar = original.join("main.click");
-        let crate::cli::CInput::Prepared(original_imports) =
-            crate::cli::read_c_inputs(&original_sidecar, &proof).unwrap()
+        let crate::cli::VerificationInput::Prepared(original_imports) =
+            crate::cli::read_verification_inputs(&original_sidecar, &proof).unwrap()
         else {
             panic!("the committed fixture must select its locked GCC artifact");
         };
         assert_eq!(imports[0].identity(), original_imports[0].identity());
         assert!(imports[0].source().contains("return 8"));
         assert!(imports[0].source().contains("+ 34;"));
-        let verified = crate::surface::verify_c0_prepared_sources(&proof, &imports).unwrap();
+        let verified = crate::surface::verify_c_prepared_sources(&proof, &imports).unwrap();
         assert_eq!(
             verified[0].import_identity.as_deref(),
             Some(imports[0].identity())
         );
-        let offset = proof.find("execute();").unwrap();
+        let offset = proof.find("ensures").unwrap();
         let line = proof[..offset]
             .bytes()
             .filter(|byte| *byte == b'\n')
@@ -2443,18 +2544,18 @@ mod tests {
             + 1;
         let column = offset - proof[..offset].rfind('\n').unwrap();
         let expanded =
-            crate::surface::expand_c0_prepared_tactic_source_at(&proof, &imports, line, column)
+            crate::surface::expand_c_prepared_tactic_source_at(&proof, &imports, line, column)
                 .unwrap();
         assert_ne!(expanded, proof);
-        crate::surface::verify_c0_prepared_sources(&expanded, &imports).unwrap();
+        crate::surface::verify_c_prepared_sources(&expanded, &imports).unwrap();
 
         let header = fixture.0.join("local.h");
         fs::write(&header, "#define LOCAL_OFFSET 35\n").unwrap();
-        assert!(crate::cli::read_c_inputs(&sidecar, &proof).is_err());
+        assert!(crate::cli::read_verification_inputs(&sidecar, &proof).is_err());
         fs::copy(original.join("local.h"), &header).unwrap();
-        let artifact = fixture.0.join(".click/main/main.c.i");
+        let artifact = fixture.0.join(".click/captures/main/main.c.i");
         fs::write(&artifact, "int answer(void) { return 43; }\n").unwrap();
-        assert!(crate::cli::read_c_inputs(&sidecar, &proof).is_err());
+        assert!(crate::cli::read_verification_inputs(&sidecar, &proof).is_err());
     }
 
     #[test]
@@ -2755,7 +2856,7 @@ mod tests {
     #[test]
     fn kbuild_profile_matches_its_documented_classification() {
         let docs = fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/reference/cli/import.md"),
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/reference/cli/capture.md"),
         )
         .unwrap();
         let heading = "### Option profile `linux-6.8-x86_64-kbuild`";
@@ -2842,6 +2943,7 @@ mod tests {
     // macOS `/usr/bin/gcc` is Apple Clang and has no GNU `cc1` executable.
     #[cfg(not(target_os = "macos"))]
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 3s in the parallel gate"]
     fn real_gcc_round_trip_uses_fixed_c_profile() {
         let root = std::env::temp_dir().join(format!("click-import-test-{}", std::process::id()));
@@ -2888,7 +2990,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn nonregular_inputs_and_cancelled_snapshots_fail_promptly() {
+    fn nonregular_inputs_and_cancelled_states_fail_promptly() {
         use std::os::unix::ffi::OsStrExt;
         let path = std::env::temp_dir().join(format!("click-import-fifo-{}", std::process::id()));
         let _cleanup = RemoveFile(path.clone());
@@ -2901,7 +3003,7 @@ mod tests {
         );
         assert!(file_digest(&path).unwrap_err().contains("regular"));
         let cancelled = crate::instrumentation::with_deadline(Duration::ZERO, || {
-            snapshot_roots(&[path], &BTreeSet::new())
+            inventory_roots(&[path], &BTreeSet::new())
         });
         assert!(cancelled.unwrap_err().contains("deadline"));
     }
@@ -2924,8 +3026,8 @@ mod tests {
                 roots.push(file);
             }
             roots.sort();
-            let compact = snapshot_roots(std::slice::from_ref(&input), &BTreeSet::new()).unwrap();
-            let overlapping = snapshot_roots(&roots, &BTreeSet::new()).unwrap();
+            let compact = inventory_roots(std::slice::from_ref(&input), &BTreeSet::new()).unwrap();
+            let overlapping = inventory_roots(&roots, &BTreeSet::new()).unwrap();
             assert_eq!(compact.entries.len(), 2 * size + 1);
             assert_eq!(
                 overlapping, compact,

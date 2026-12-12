@@ -4,12 +4,18 @@
 or every sidecar in a project collection. Use it before profiling or
 expansion.
 
+For a compiler-backed proof, `click verify proof.click` checks the captures
+for its `verifying` sources and refreshes missing or stale ones before
+verification. A proof-only edit reuses the captures. `click verify --locked
+proof.click` requires existing, current captures and runs without the
+compiler. Use [`click capture`](capture.md) to refresh inputs explicitly.
+
 ## Synopsis
 
 ```text
-usage: click verify [--work-limit <UNITS>] [--time-limit <DURATION>] <sidecar.click|mdtest.md>[:<line>:<column>]
-       click verify --trace-proof <PROOF|PATH:LINE[:COLUMN]> [--trace-to <LINE[:COLUMN]>] <sidecar.click|mdtest.md>
-       click verify [--work-limit <UNITS>] [--time-limit <DURATION>] <project-directory|examples-directory>
+usage: click verify [--checked-only] [--locked] [--work-limit <UNITS>] [--time-limit <DURATION>] <sidecar.click|mdtest.md>[:<line>:<column>]
+       click verify [--checked-only] [--locked] --trace-proof <PROOF|PATH:LINE[:COLUMN]> [--trace-to <LINE[:COLUMN]>] <sidecar.click|mdtest.md>
+       click verify [--checked-only] [--locked] [--work-limit <UNITS>] [--time-limit <DURATION>] <project-directory|examples-directory>
        click verify --changed-since <REVISION> [--explain] <sidecar.click|directory>
 ```
 
@@ -67,22 +73,29 @@ rather than checking their proofs.
 
 | Option | Meaning |
 | --- | --- |
+| `--checked-only` | Replay with proof search disabled. Write the execution steps and claim proofs explicitly. Contract finalization runs automatically. Requires full or location-selected verification without `--allow-sorry` or `--changed-since`. |
+| `--locked` | Require existing, current captures and skip compiler invocation. |
 | `--work-limit UNITS` | Set the deterministic whole-run work budget independently for each selected sidecar, mdtest, or proof unit. The default is `50000000`. |
 | `--time-limit DURATION` | Set the wall-clock crash-containment bound independently for each selected sidecar, mdtest, or proof unit. The default is `10m`. This is not a verdict about the proof; see [Deterministic verdicts](#deterministic-verdicts). |
-| `--trace-proof PROOF` | Verify only this C function, theorem, or user-defined tactic of one sidecar, selected by name (a Rust item by its path or, for an operator-trait method, its qualified form such as `<adler2::algo::U32X4 as MulAssign<u32>>::mul_assign`), or by `PATH:LINE[:COLUMN]` of the target, which selects the function, theorem, or tactic owning the claim whose clause or proof covers that line ([claim labels](expand.md#claim-labels)), and, on a proof error, show checked steps on its failing path with added facts and changed resource counts. A sidecar cannot declare one name as both a C function and a theorem, so the name alone selects the proof. Other tactic contracts stay assumptions when tracing a tactic. Theorems that the traced theorem cites stay assumptions, and no C function is verified for a theorem trace. If the script completes but contract certification fails, show the failed obligation and a bounded view of facts available to that check. Trace length and total output size are not capped; individual fact previews remain bounded. |
-| `--trace-to LINE[:COLUMN]` | Focus `--trace-proof` on a written tactic at this source location, including in a successful proof; the tactic may sit inside a proof `match` arm, an arm of a proof `if`, `cases` or `both`, or a loop's `preserve` body, whose trace is shown under the enclosing proof's path up to the `loop`. A target after a proof `if` or `cases` whose arms both check it is traced through the first arm. Without it, the trace follows the failing tactic. |
+| `--trace-proof PROOF` | Verify only this C function, theorem, or user-defined tactic of one sidecar, selected by name (a Rust item by its path or, for an operator-trait method, its qualified form such as `<adler2::algo::U32X4 as MulAssign<u32>>::mul_assign`), or by `PATH:LINE[:COLUMN]` of the target, which selects the function, theorem, or tactic owning the claim whose clause or proof covers that line ([claim names](expand.md#claim-names)), and, on a verification refusal, show checked steps on its failing path with added facts and changed resource counts. A sidecar cannot declare one name as both a C function and a theorem, so the name alone selects the proof. Other tactic contracts stay assumptions when tracing a tactic. Theorems that the traced theorem cites stay assumptions, and no C function is verified for a theorem trace. If the script completes but contract certification fails, show the failed obligation and a bounded view of facts available to that check. Trace length and total output size are not capped; individual fact previews remain bounded. |
+| `--trace-to LINE[:COLUMN]` | Focus `--trace-proof` on a written tactic at this source location, including in a successful proof; the tactic may sit inside a proof `match` arm, an arm of a proof `if`, `cases` or `all`, or a loop's `maintain` body, whose trace is shown under the enclosing proof's path up to the `loop`. A target after a proof `if` or `cases` whose arms both check it is traced through the first arm. Without it, the trace follows the failing tactic. |
 | `--changed-since REVISION` | Select claims affected since a Git revision. Reuse requires a valid full-verification marker for the baseline and verifier binary. |
 | `--explain` | With `--changed-since`, print the incremental selection without verifying it. |
 | `--allow-sorry` | Dev-only debugging switch: admit proof units whose body is exactly `sorry();` without checking them. Admissions are reported loudly, never recorded in incremental baselines, and `click audit`, `click expand`, and `scripts/check.sh` never enable the flag. Cannot be combined with `--changed-since`. |
 | `-h`, `--help` | Print command help and exit successfully. |
 | `--` | Stop option parsing; the remaining argument is the target path. |
 
-A C parsing stop at the whole-run work budget reports `limit error`, retaining
-the exhausted budget and phase in its message. It does not report a syntax
-error in otherwise valid C. The structured error kind used by audit reports
-is also `limit error`.
+To replay a single expanded claim, give its source location as
+`click verify --checked-only proof.click:LINE:COLUMN`. Whole-file
+checked-only verification also checks the program termination proof
+explicitly. Generate that proof with `click expand --claim program.termination`.
 
-A `simp` work-budget failure retains its already-checked prefix, including
+A C parsing stop at the whole-run work budget reports `work limit reached`.
+The report identifies the budget and parsing phase. Audit reports use the
+same error kind.
+
+A `close()` that exhausts its own work budget reports `unsuccessful search` and
+retains its already-checked prefix, including
 accepted steps inside nested `have` blocks and loop bodies. An unfinished
 claim contributes no accepted fact to that trace.
 
@@ -95,7 +108,7 @@ without it. A full rebuild attests `HEAD`, and also the requested baseline
 only when the commit's sidecar, declared C sources, and transitively included
 local headers exactly match the inputs that were verified. An uncommitted
 header change cannot attest the original commit. Files changed after
-verification do not change which input snapshot the marker records.
+verification do not change which input state the marker records.
 
 For a sidecar with Click imports, `--changed-since` currently uses the safe
 fallback: it rebuilds the selected entry scope whenever it runs and does not
@@ -119,10 +132,25 @@ target with the `target` directive described in
 [Supported C](../language/c.md#selecting-a-target), and that selection also
 separates incremental verification markers.
 
-Successful file or location verification prints one `external assumptions:`
-line for each verified function whose transitive C call closure uses an
-external contract, for example `external assumptions: probe -> strlen`.
-Directory verification also prints these lines alongside its progress.
+Successful file or location verification reports every
+[library interface](../../concepts/trust.md#library-interfaces) the result relied on
+in one place: one `assumptions:` line for each verified function whose
+transitive call closure uses one, listing the models by family:
+
+```text
+assumptions: every function -> runtime: modeled-pthread v11: pthread create/join, ...
+assumptions: probe -> extern: helper; C library: strlen; allocator: free, malloc; snprintf: "%u"
+```
+
+The families and their tags are `extern` (a sidecar's own `extern`
+contract), `C library`, `allocator`, `snprintf` (by format), `C++ std`,
+`Rust core`, `primitive` and `runtime`. The thread runtime is assumed by the
+whole verification, so it is one `every function` line, printed first, when
+the sidecar selects one. The other families come from the same call closure
+targeted verification computes; a C++ or Rust function's closure follows the
+calls of its imported body, and imported names are printed as their source
+language writes them (`slice::len<u8>`). Directory verification also prints
+these lines alongside its progress.
 
 An external assumption is one about a function the project does not verify.
 Before a project directory's sidecars are verified, the command reads every
@@ -146,7 +174,27 @@ bound stops the run. A proof failure is a correctness
 result; repair it before using `click profile` unless unexpected slowness is
 itself the failure being investigated.
 
-When a proof error identifies a C function, theorem, or user-defined tactic that the sidecar
+Verification reports use these headings:
+
+| Heading | When Click uses it |
+| --- | --- |
+| `tactic error` | Click refused a written tactic or an implicit proof step. For example, `step()` found no statement left or lacked evidence that a store was in bounds. |
+| `unsuccessful search` | A proof search ran and could not close a goal, for example a written `close()` or a statement’s implicit closer. |
+| `incomplete proof` | The proof ended with a requirement outstanding, such as a resource the contract promises to return. |
+| `contract error` | Click identified a rule it believes the written contract violates, such as a potentially overflowing resource endpoint or a proven overlap between owned entry resources or between an owned resource and an input view. |
+| `unsupported` | Click detected a documented limitation with a path to supporting it. The diagnostic identifies the unsupported case. |
+| `syntax error` | Input did not parse. |
+| `type error` | The source did not pass checking of names or types. |
+| `work limit reached` | The run hit its `--work-limit` before it finished checking. The report names the phase or tactic that was running when it stopped. |
+| `timed out` | The wall-clock crash-containment bound stopped the run before it gave a verdict. |
+| `internal error` | Click detected a verifier failure, including ordinary checking that exhausts an internal work allowance or refuses verification without assigning a diagnostic category. |
+
+A tactic error at an implicit step names that operation in the report, even
+without a proof trace. A direct refusal can name required evidence, such as
+an initialized value for a read. An unsuccessful search reports the proof
+obligation it tried to close.
+
+When a verification refusal identifies a C function, theorem, or user-defined tactic that the sidecar
 selects, the CLI suggests a rerun with `--trace-proof` and fills in the proof
 name and sidecar path. The suggestion is printed only when that command is
 accepted: `--trace-proof` resolves the name the same way. A traced sidecar that
@@ -158,15 +206,15 @@ any live constructor arm. The ordinary error and the trace use
 the same formatted failure report, including the written tactic and its source
 location. A separate `To get a trace:` section gives the command to rerun.
 The source excerpt points to the failing written tactic (including steps inside
-`have` and `open`), and the ordinary error omits the internal premise dump.
-A proof error prints the proposition it could not prove on a `goal:` line: a
+`have` and `with`), and the ordinary error omits the internal premise dump.
+When the report has a proposition to prove, it prints it on a `goal:` line: a
 claim's remaining goal, or a refused C statement's requirement at the
 statement's pre-state, such as a call precondition, the condition that rules
 out a signed overflow, or a missing resource. A statement's goal is followed by
 a `help:` line naming the explicit form that proves it; see
-[Tracing a failed proof](../../concepts/tracing.md). Premises that are
+[Repairing a failed proof](../../concepts/tracing.md). Premises that are
 verifier bookkeeping no proof can cite are counted rather than listed.
-The ordinary error spells facts, goals, and rejected requirements in Click or
+The ordinary error prints facts, goals, and rejected requirements in Click or
 C syntax, with each constant in its checked type (`-56` for an `int32`,
 `4294967240u32` for a `uint32`): a read of the entry memory is `old(...)`, a read at a recorded point
 is `at(point, ...)`, and a read of any other memory is `at(<state A>, ...)`,
@@ -175,27 +223,25 @@ defined in a `where` list after the report (see
 `goal:` shows the checked proposition after rewrites and `adds:` uses that same
 format for each admitted fact. The trace uses readable expressions only when
 they preserve checked identities; its typed memory operands include their read
-width, snapshot, and address, with shared labels and a construction legend.
+width, memory label (`state#N`), and address, with shared labels and a
+construction legend.
 
-A failed `normalize() using { ... }` that checks a recorded 64-bit read prints
-`read-resolution check:` with the exact checked equality, selected producer
-snapshot, and the memory walk's stopping snapshot and reason. If it recovered a
+The trace for a failed `deduce(...)` on a recorded 64-bit read includes
+`read-resolution check:` with the exact checked equality, the selected
+producer's memory label, and the memory walk's stopping memory and reason. If it recovered a
 complete word, the report prints that word's comparison with the requested value
 and whether the current equality context established it. Otherwise it reports
 that no complete word was recovered and that comparison was not attempted.
 These are retained results of the check itself; formatting does not rerun the
 resolver or guess which premise would make the proof succeed.
 
-A rejected cited premise of `transport(source, target) using { ... }` prints
-`required transport premise:` with that exact lowered proposition under the
-same labels as the goal and retained checked prefix. This also applies to
-fixed-state checks and loop-body execution; it does not replace the premise
-with an abbreviated dump of available facts and resources.
-
 A checked function-pointer load step prints the local it produces, the exact
-value label, and `at(snapshot, load_function_pointer(address))`. The address and
+value label, and `read: load_function_pointer(address) in state#N`, where
+`state#N` is the memory label of the read, not a surface program point.
+The diagnostic uses `at(point, expression)` only when it has a program point
+that names the expression. The address and
 value share labels with subsequent facts and goals; the legend distinguishes
-concrete function addresses from symbolic function addresses. The read snapshot
+concrete function addresses from symbolic function addresses. The read's memory
 comes from the accepted statement evidence, including entry initialization and
 resource preparation, rather than from the later proof state.
 
@@ -209,31 +255,31 @@ load with no such input says `no checked read equalities admitted by this step`.
 This reports actual admissions, rather than guessing a missing equality, and
 reads the selected history delta without searching older facts.
 
-Call snapshot origins list the recorded caller-owned ranges retained
+Call memory origins list the recorded caller-owned ranges retained
 beside the write footprint and their placement premises. Each list shows up to
-128 entries and explicitly counts any omitted entries. A source spelling is not printed in place of a snapshot-dependent fact.
+128 entries and explicitly counts any omitted entries. Source text is not printed in place of a fact that depends on which memory it reads.
 Fresh model-field values also keep distinct value labels: a field hint such as
 `c.value` alone cannot distinguish its values before and after a call.
 A call refused because a named resource argument does not match prints its
 held and required resource facts with the shared typed resource formatter and
-one value/snapshot legend. Pointer arguments retain their checked types, distinct
-identities, and read snapshots, including unnamed components that have no C
-spelling. The error identifies the rejected argument ordinal without guessing
+one value/memory legend. Pointer arguments retain their checked types, distinct
+identities, and read memory labels, including unnamed components that have no C
+form. The error identifies the rejected argument ordinal without guessing
 which premise was missing.
 Resource facts elsewhere use the proposition printer's source/typed display
 policy. Resource arguments use the same value printer as proposition operands,
-including model values and snapshot-qualified reads. A resource list shares one label table
+including model values and `at(...)`-qualified reads. A resource list shares one label table
 and construction legend across its entries. Source place helpers retain field,
-mutex-storage, and iterated-ownership spellings.
+mutex-storage, and iterated-ownership forms.
 A call refused at stable-view recovery prints each pending checked goal and
 its recorded obligation context. Required call clauses also identify the
 callee and source input clause when lowering retained that identity. These goals
-use the same proposition printer and shared snapshot legend as facts and
+use the same proposition printer and shared memory legend as facts and
 ordinary proof goals; they are pending obligations, not established facts.
 Return-fold certification refusals print the exact rejected path fact using
 that same format. Their traces retain the available checked prefix and label
 it as a certification failure, rather than an accepted path.
-Call requirements use the same direct AND/OR rule as `assumption()`: every
+Call requirements use the same direct AND/OR rule as `close()`: every
 conjunct must hold, and one known disjunct suffices. Atomic equalities use the
 scoped equality graph. This checks the goal's structure and indexed evidence;
 it does not unfold definitions or search for implication premises. An unknown
@@ -241,15 +287,15 @@ requirement remains a proof obligation.
 A named-resource rewrite that introduces a fact outside its checked body reports
 `rejected fact:` followed by the exact checked proposition, then the facts
 allowed by that resource body. These facts use the shared proposition printer
-and the report's snapshot legend. Up to twelve allowed facts are displayed;
+and the report's memory legend. Up to twelve allowed facts are displayed;
 any further entries are explicitly counted. This comparison is diagnostic
 only and does not turn the rejected proposition into an assumption.
-An `assumption()` failure on an existential goal suggests the
-`witness { name: value }` tactic. A trace reports facts introduced into the
+An `close()` failure on an existential goal suggests the
+`witness(value)` tactic. A trace reports facts introduced into the
 focused proof context and changes to exact resource representations, using
-Click spelling where it represents the checked fact. It follows only the
+Click syntax where it represents the checked fact. It follows only the
 branch relevant to the selected tactic and does not print whole memory
-snapshots. It retains the complete checked path and does not cap the total
+states. It retains the complete checked path and does not cap the total
 number of steps or output bytes. Individual fact, resource, and label previews
 remain bounded. Traces are collected and rendered in memory, so memory use
 grows with the recorded trace. Redirect a long trace when useful:
@@ -269,10 +315,10 @@ or `--allow-sorry`. A trace run does not record a full verification baseline.
 A completed `loop` appears as a checked step, with every visible fact it
 introduces to the continuation, including its exit disjunction. The loop's
 exported fact list is not shortened by the ordinary per-step fact preview
-limit; individual facts use the same bounded printer and snapshot legend.
+limit; individual facts use the same bounded printer and memory legend.
 `--trace-to` can select the completed loop itself.
 
-An unfinished loop `preserve` also retains its checked path for tracing. A plain
+An unfinished loop `maintain` also retains its checked path for tracing. A plain
 trace follows the path named by the frontier report; `--trace-to` can select a
 checked tactic on that path or on another completed or unfinished arm. If the
 target has no recorded checked step on a retained path, the trace says so.

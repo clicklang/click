@@ -1,8 +1,147 @@
-// The proposition search these tests exercise is Surface planning now; see
-// `src/surface/planning/proposition_search.rs`. The kernel itself never
-// calls it, so the tests import the planner explicitly.
+use crate::kernel::assumptions::PointerDomain;
+// These tests exercise discovery explicitly through kernel::search::ProofSearch.
 use super::*;
-use crate::surface::planning::proposition_search::PropositionSearch;
+use crate::kernel::MachineCastSpelling;
+use crate::kernel::binary_node;
+use crate::kernel::constant_u32;
+
+#[test]
+fn pointer_expressions_refuse_retained_scalar_matches_without_export() {
+    use crate::kernel::{KernelMatch, KernelTermExport};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let written = OldMachineTerm::AlgebraicMatch {
+        scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
+        arms: vec![crate::kernel::AlgebraicBitvectorMatchArm {
+            variant: "Arm".into(),
+            bindings: vec![],
+            binding_names: Default::default(),
+            body: OldMachineTerm::constant(3),
+        }],
+    };
+    let root = KernelTerm::retained_machine_operand(MachineIntegerType::Int32, (&written).into());
+    let operand = || {
+        Box::new(ProgramExpression::value(
+            crate::kernel::ExecutionValue::Shared(root.clone()),
+        ))
+    };
+    let exports = KernelTermExport::machine_export_count();
+    let arms = KernelMatch::scalar_output_count();
+    for (expression, expected) in [
+        (
+            ProgramExpression::Subobject {
+                pointer: operand(),
+                width: 4,
+            },
+            RuntimeError::TypeMismatch,
+        ),
+        (
+            ProgramExpression::PointerOffsetBytes {
+                pointer: operand(),
+                bytes: crate::kernel::LayoutOffset::Bytes(4),
+            },
+            RuntimeError::TypeMismatch,
+        ),
+        (
+            ProgramExpression::SliceData(operand()),
+            RuntimeError::SliceTypeMismatch {
+                operation: "`.as_ptr()`",
+            },
+        ),
+    ] {
+        let paths = evaluate_program_expression_paths(
+            &ExecutionState::new(),
+            &expression,
+            &PureFactContext::new(),
+            &mut ExecutionBudget::new(),
+        )
+        .unwrap();
+        assert_eq!(paths.len(), 1);
+        assert_eq!(paths[0].outcome, ExpressionOutcome::RuntimeError(expected));
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert_eq!(KernelMatch::scalar_output_count(), arms);
+}
+
+#[test]
+fn logical_and_of_two_call_carriers_retains_both_operands() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let _scope = crate::kernel::eval::ConditionValueScope::enter();
+    let calls = ["left_guard", "right_guard"]
+        .map(|name| KernelTerm::checked_call(KernelType::Bool, name.into(), vec![]));
+    let [left, right] = calls.each_ref().map(|call| {
+        let guard = StoredConditionTerm::from_root(call.clone()).unwrap();
+        Box::new(ProgramExpression::value(ProgramValue::of_stored_bool(
+            guard,
+        )))
+    });
+    let paths = evaluate_program_expression_paths(
+        &ExecutionState::new(),
+        &ProgramExpression::And(left, right),
+        &PureFactContext::new(),
+        &mut ExecutionBudget::default(),
+    )
+    .unwrap();
+    assert_eq!(paths.len(), 1);
+    let ExpressionOutcome::Value(ProgramValue::Int32(word)) = &paths[0].outcome else {
+        panic!("expected one logical word");
+    };
+    let written = word.export_written_word().unwrap();
+    let guard = written.bool_cast_operand().unwrap().root().unwrap();
+    assert_eq!(
+        guard.children(),
+        &[
+            calls[0].clone(),
+            calls[1].clone(),
+            KernelTerm::boolean_literal(false)
+        ]
+    );
+    assert!(calls.iter().all(|call| !call.has_cached_native_argument()));
+}
+
+#[test]
+fn pointer_values_do_not_adopt_fact_supplied_bounds() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let pointer = Address::symbolic(Variable(989_900));
+    let value = Pointer::new(pointer.clone(), ProgramType::Int32Pointer);
+    let bounded = value
+        .clone()
+        .with_bounds(Some(SubobjectBounds::new(pointer, 4u32.into())));
+    let empty = PureFactContext::new();
+    let facts = empty.assume_condition(
+        StoredConditionTerm::written_pointer_equal(&value.clone(), &bounded),
+        true,
+    );
+    assert!(matches!(
+        facts.pointer_domain(&value),
+        PointerDomain::Selected(_)
+    ));
+    let state = ExecutionState::new().with_local("p", ProgramValue::Pointer(value.clone()));
+
+    for specification in [false, true] {
+        let _scope = specification.then(crate::kernel::eval::SpecificationReadScope::enter);
+        for expression in [
+            ProgramExpression::value(ProgramValue::Pointer(value.clone())),
+            ProgramExpression::Variable(("p".to_owned()).into()),
+        ] {
+            for context in [&PureFactContext::new(), &facts] {
+                let paths = evaluate_program_expression_paths(
+                    &state,
+                    &expression,
+                    context,
+                    &mut ExecutionBudget::default(),
+                )
+                .unwrap();
+                assert_eq!(paths.len(), 1);
+                assert_eq!(
+                    paths[0].outcome,
+                    ExpressionOutcome::Value(ProgramValue::Pointer(value.clone())),
+                    "{expression:?}",
+                );
+            }
+        }
+    }
+}
 
 /// The only specification-conditional branch lowering decides is the one a
 /// literally constant condition folds away. Folding stays exact in both
@@ -10,31 +149,38 @@ use crate::surface::planning::proposition_search::PropositionSearch;
 /// so both branches are lowered and a proof step picks the arm.
 #[test]
 fn a_specification_condition_folds_only_when_it_is_constant() {
-    let flag = Bitvector32Term::Variable(Variable(4241));
-    let constant_true =
-        ConditionTerm::signed_less_than(Bitvector32Term::Constant(1), Bitvector32Term::Constant(2));
-    let constant_false =
-        ConditionTerm::signed_less_than(Bitvector32Term::Constant(2), Bitvector32Term::Constant(1));
-    let ambient = ConditionTerm::signed_less_than(Bitvector32Term::Constant(0), flag.clone());
+    let flag = OldMachineTerm::var(Variable(4241));
+    let constant_true = StoredConditionTerm::signed_less_than(
+        OldMachineTerm::constant(1),
+        OldMachineTerm::constant(2),
+    );
+    let constant_false = StoredConditionTerm::signed_less_than(
+        OldMachineTerm::constant(2),
+        OldMachineTerm::constant(1),
+    );
+    let ambient = StoredConditionTerm::signed_less_than(OldMachineTerm::constant(0), flag.clone());
 
     for (condition, expected) in [(constant_true, true), (constant_false, false)] {
         assert_eq!(
-            constant_spec_condition_value(&Proposition::ConditionIs(condition.clone(), true)),
+            constant_spec_condition_value(&Proposition::condition_is(condition.clone(), true)),
             Some(expected)
         );
         assert_eq!(
-            constant_spec_condition_value(&Proposition::ConditionIs(condition, false)),
+            constant_spec_condition_value(&Proposition::condition_is(condition, false)),
             Some(!expected)
         );
     }
 
     // Ambient facts are exactly what lowering must not consult: the same
     // condition stays undecided however much the surrounding context knows.
-    let knows_the_condition = PureFactContext::new().assume_condition(ambient.clone(), true);
-    assert_eq!(knows_the_condition.decide(&ambient), Some(true));
+    let knows_the_condition = PureFactContext::new().assume_condition_field(ambient.clone(), true);
+    assert_eq!(
+        knows_the_condition.decide_boolean_operand(ambient.producer_view()),
+        Some(true)
+    );
     for value in [true, false] {
         assert_eq!(
-            constant_spec_condition_value(&Proposition::ConditionIs(ambient.clone(), value)),
+            constant_spec_condition_value(&Proposition::condition_is(ambient.clone(), value)),
             None
         );
     }
@@ -44,44 +190,50 @@ fn a_specification_condition_folds_only_when_it_is_constant() {
 // prove; C's conversion owes none and is the same low word.
 #[test]
 fn checked_wide_to_int_narrowing_requires_each_representability_bound() {
-    let value = Bitvector32Term::Variable(Variable(912));
-    let lower = ConditionTerm::int64_signed_greater_equal(
+    let value = OldMachineTerm::var(Variable(912));
+    let lower = crate::kernel::StoredConditionTerm::int64_signed_greater_equal(
         value.clone(),
-        Bitvector32Term::Int64Constant(i64::from(i32::MIN)),
+        OldMachineTerm::int64_constant(i64::from(i32::MIN)),
     );
-    let signed_upper = ConditionTerm::int64_signed_less_equal(
+    let signed_upper = crate::kernel::StoredConditionTerm::int64_signed_less_equal(
         value.clone(),
-        Bitvector32Term::Int64Constant(i64::from(i32::MAX)),
+        OldMachineTerm::int64_constant(i64::from(i32::MAX)),
     );
-    let unsigned_upper = ConditionTerm::uint64_less_equal(
+    let unsigned_upper = StoredConditionTerm::uint64_less_equal(
         value.clone(),
-        Bitvector32Term::UInt64Constant(i32::MAX as u64),
+        OldMachineTerm::uint64_constant(i32::MAX as u64),
     );
     for (input, bounds) in [
-        (CValue::Int64(value.clone()), vec![lower, signed_upper]),
-        (CValue::UInt64(value.clone()), vec![unsigned_upper]),
+        (
+            ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(value.clone())),
+            vec![lower, signed_upper],
+        ),
+        (
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(value.clone())),
+            vec![unsigned_upper],
+        ),
     ] {
         for provided in 0..=bounds.len() {
             let mut assumptions = PureFactContext::new();
             for bound in &bounds[..provided] {
-                assumptions = assumptions.assume_condition(bound.clone(), true);
+                assumptions = assumptions.assume_condition_field(bound.clone(), true);
             }
             let mut obligations = Vec::new();
-            let modular = crate::kernel::eval::coerce_c_value_to_type(
+            let modular = crate::kernel::eval::coerce_program_value_to_type(
                 input.clone(),
-                CType::Int32,
+                ProgramType::Int32,
                 &mut obligations,
                 &assumptions,
             )
             .unwrap();
             assert_eq!(
                 modular,
-                CValue::Int32(Bitvector32Term::uint32_from_64(value.clone()))
+                crate::kernel::int32(OldMachineTerm::uint32_from_64(value.clone()))
             );
             assert!(obligations.is_empty());
-            let result = crate::kernel::eval::coerce_c_value_to_type_as(
+            let result = crate::kernel::eval::coerce_program_value_to_type_as(
                 input.clone(),
-                CType::Int32,
+                ProgramType::Int32,
                 crate::kernel::eval::IntegerConversion::Checked,
                 &mut obligations,
                 &assumptions,
@@ -92,8 +244,27 @@ fn checked_wide_to_int_narrowing_requires_each_representability_bound() {
             for (obligation, bound) in obligations.iter().zip(&bounds[provided..]) {
                 assert_eq!(
                     obligation.proposition(),
-                    &Proposition::ConditionIs(bound.clone(), true)
+                    &Proposition::condition_is(bound.clone(), true)
                 );
+            }
+
+            let mut written = Vec::new();
+            let retained = crate::kernel::eval::coerce_program_value_to_type_as(
+                input.clone(),
+                ProgramType::Int32,
+                crate::kernel::eval::IntegerConversion::Checked,
+                &mut written,
+                &assumptions.retaining_written_statement_domains(),
+            )
+            .unwrap();
+            assert_eq!(retained, modular);
+            assert_eq!(written.len(), bounds.len());
+            for (obligation, bound) in written.iter().zip(&bounds) {
+                assert_eq!(
+                    obligation.proposition(),
+                    &Proposition::condition_is(bound.clone(), true)
+                );
+                assert!(obligation.requires_statement_entry());
             }
         }
     }
@@ -102,10 +273,10 @@ fn checked_wide_to_int_narrowing_requires_each_representability_bound() {
 #[test]
 fn wide_to_int_narrowing_checks_signed_and_unsigned_boundaries() {
     use crate::kernel::eval::IntegerConversion;
-    let convert = |value: CValue, conversion, obligations: &mut Vec<ProofObligation>| {
-        crate::kernel::eval::coerce_c_value_to_type_as(
+    let convert = |value: ProgramValue, conversion, obligations: &mut Vec<ProofObligation>| {
+        crate::kernel::eval::coerce_program_value_to_type_as(
             value,
-            CType::Int32,
+            ProgramType::Int32,
             conversion,
             obligations,
             &PureFactContext::new(),
@@ -122,7 +293,7 @@ fn wide_to_int_narrowing_checks_signed_and_unsigned_boundaries() {
         i64::MAX,
     ] {
         let mut obligations = Vec::new();
-        let input = CValue::Int64(Bitvector32Term::Int64Constant(value));
+        let input = ProgramValue::int64_literal(value);
         // C's conversion keeps the low word, read as signed.
         assert_eq!(
             convert(input.clone(), IntegerConversion::Modular, &mut obligations),
@@ -137,7 +308,7 @@ fn wide_to_int_narrowing_checks_signed_and_unsigned_boundaries() {
                 panic!("narrowing owes an explicit range comparison");
             };
             assert_eq!(
-                PureFactContext::decide_intrinsically(condition),
+                PureFactContext::decide_intrinsic_operand(condition.producer_view()),
                 Some(false)
             );
             assert!(obligation.context().unwrap().starts_with("int32 narrowing"));
@@ -151,7 +322,7 @@ fn wide_to_int_narrowing_checks_signed_and_unsigned_boundaries() {
         u64::MAX,
     ] {
         let mut obligations = Vec::new();
-        let input = CValue::UInt64(Bitvector32Term::UInt64Constant(value));
+        let input = ProgramValue::UInt64(crate::kernel::RetainedUInt64::literal(value));
         assert_eq!(
             convert(input.clone(), IntegerConversion::Modular, &mut obligations),
             Some(int32(value as u32))
@@ -165,8 +336,21 @@ fn wide_to_int_narrowing_checks_signed_and_unsigned_boundaries() {
                 panic!("narrowing owes an explicit range comparison");
             };
             assert_eq!(
-                PureFactContext::decide_intrinsically(condition),
+                PureFactContext::decide_intrinsic_operand(condition.producer_view()),
                 Some(false)
+            );
+            let (format, relation, [left, right]) = condition.producer_view().comparison().unwrap();
+            assert_eq!(
+                (format, relation),
+                (MachineIntegerType::UInt64, CompareRelation::LessEqual)
+            );
+            assert_eq!(
+                left.written_predicate_operand().as_ref(),
+                &OldMachineTerm::uint64_constant(value),
+            );
+            assert_eq!(
+                right.written_predicate_operand().as_ref(),
+                &OldMachineTerm::uint64_constant(i32::MAX as u64),
             );
             assert_eq!(obligation.context(), Some("int32 narrowing upper bound"));
         }
@@ -175,36 +359,63 @@ fn wide_to_int_narrowing_checks_signed_and_unsigned_boundaries() {
 
 #[test]
 fn wide_equality_bounds_keep_width_sign_and_exact_premises() {
-    let x = Bitvector32Term::Variable(Variable(950));
-    let y = Bitvector32Term::Variable(Variable(951));
-    let signed_bound =
-        ConditionTerm::int64_signed_less_equal(x.clone(), Bitvector32Term::Int64Constant(0));
+    let x = OldMachineTerm::var(Variable(950));
+    let y = OldMachineTerm::var(Variable(951));
+    let signed_bound = crate::kernel::StoredConditionTerm::int64_signed_less_equal(
+        x.clone(),
+        OldMachineTerm::int64_constant(0),
+    );
     let unsigned_bound =
-        ConditionTerm::uint64_less_equal(x.clone(), Bitvector32Term::UInt64Constant(0));
+        StoredConditionTerm::uint64_less_equal(x.clone(), OldMachineTerm::uint64_constant(0));
     let facts = PureFactContext::new()
-        .assume_condition(ConditionTerm::uint64_equal(x.clone(), y.clone()), true)
-        .assume_condition(
-            ConditionTerm::uint64_equal(y, Bitvector32Term::UInt64Constant(u64::MAX)),
+        .assume_condition_field(
+            StoredConditionTerm::uint64_equal(x.clone(), y.clone()),
+            true,
+        )
+        .assume_condition_field(
+            StoredConditionTerm::uint64_equal(y, OldMachineTerm::uint64_constant(u64::MAX)),
             true,
         );
-    assert_eq!(facts.decide(&signed_bound), Some(true));
-    assert_eq!(facts.decide(&unsigned_bound), Some(false));
-    let narrowed = Proposition::ConditionIs(
-        ConditionTerm::equal(
-            Bitvector32Term::uint32_from_64(x.clone()),
-            Bitvector32Term::Constant(u32::MAX),
+    assert_eq!(
+        facts.decide_boolean_operand(signed_bound.producer_view()),
+        Some(true)
+    );
+    assert_eq!(
+        facts.decide_boolean_operand(unsigned_bound.producer_view()),
+        Some(false)
+    );
+    let narrowed = Proposition::condition_is(
+        StoredConditionTerm::int32_equal(
+            OldMachineTerm::uint32_from_64(x.clone()),
+            OldMachineTerm::constant(u32::MAX),
         ),
         true,
     );
-    assert!(facts.proves(&narrowed));
-    assert!(facts.derive_atomic_proposition(&narrowed).is_some());
-    assert!(facts.derive_simp_atomic_proposition(&narrowed).is_some());
+    assert!(crate::kernel::search::ProofSearch::proves(
+        &(facts),
+        &narrowed
+    ));
+    assert!(
+        crate::kernel::search::ProofSearch::derive_atomic_proposition(&(facts), &narrowed)
+            .is_some()
+    );
+    assert!(
+        crate::kernel::search::ProofSearch::derive_solve_atomic_proposition(&(facts), &narrowed)
+            .is_some()
+    );
     // A 32-bit equality is not evidence about all 64 bits of a wide term.
-    let narrow_facts = PureFactContext::new()
-        .assume_condition(ConditionTerm::equal(x, Bitvector32Term::Constant(0)), true);
-    assert_eq!(narrow_facts.decide(&unsigned_bound), None);
-    let proposition = Proposition::ConditionIs(signed_bound, true);
-    let derivation = facts.derive_atomic_proposition(&proposition).unwrap();
+    let narrow_facts = PureFactContext::new().assume_condition_field(
+        StoredConditionTerm::int32_equal(x, OldMachineTerm::constant(0)),
+        true,
+    );
+    assert_eq!(
+        narrow_facts.decide_boolean_operand(unsigned_bound.producer_view()),
+        None
+    );
+    let proposition = Proposition::condition_is(signed_bound, true);
+    let derivation =
+        crate::kernel::search::ProofSearch::derive_atomic_proposition(&(facts), &proposition)
+            .unwrap();
     assert!(derivation.check(&facts));
     assert!(!derivation.check(&PureFactContext::new()));
 }
@@ -212,64 +423,93 @@ fn wide_equality_bounds_keep_width_sign_and_exact_premises() {
 #[test]
 fn unsigned_64_to_32_narrowing_preserves_only_low_bits() {
     for (input, expected) in [
-        (Bitvector32Term::UInt64Constant(u64::MAX), u32::MAX),
-        (Bitvector32Term::UInt64Constant((1u64 << 32) + 7), 7),
-        (Bitvector32Term::Int64Constant(-1), u32::MAX),
-        (Bitvector32Term::Int64Constant(i64::MIN), 0),
+        (OldMachineTerm::uint64_constant(u64::MAX), u32::MAX),
+        (OldMachineTerm::uint64_constant((1u64 << 32) + 7), 7),
+        (OldMachineTerm::int64_constant(-1), u32::MAX),
+        (OldMachineTerm::int64_constant(i64::MIN), 0),
     ] {
         assert_eq!(
-            Bitvector32Term::uint32_from_64(input),
-            Bitvector32Term::Constant(expected)
+            OldMachineTerm::uint32_from_64(input),
+            OldMachineTerm::constant(expected)
         );
     }
-    let x = Bitvector32Term::Variable(Variable(1));
+    let x = OldMachineTerm::var(Variable(1));
     for wide in [
-        Bitvector32Term::uint64_from_32(x.clone()),
-        Bitvector32Term::int64_from_32(x.clone()),
-        Bitvector32Term::int64_from_uint32(x.clone()),
-        Bitvector32Term::uint64_from_int32(x.clone()),
+        OldMachineTerm::uint64_from_32(x.clone()),
+        OldMachineTerm::int64_from_32(x.clone()),
+        OldMachineTerm::int64_from_uint32(x.clone()),
+        OldMachineTerm::uint64_from_int32(x.clone()),
     ] {
-        assert_eq!(Bitvector32Term::uint32_from_64(wide), x);
+        assert_eq!(OldMachineTerm::uint32_from_64(wide), x);
     }
-    let narrow = Bitvector32Term::uint32_from_64(x.clone());
+    let narrow = OldMachineTerm::uint32_from_64(x.clone());
     assert_ne!(narrow, x);
-    assert_ne!(Bitvector32Term::uint64_from_32(narrow), x);
+    assert_ne!(OldMachineTerm::uint64_from_32(narrow), x);
 }
 
 #[test]
 fn narrowed_shift_bounds_do_not_discard_possible_high_counts() {
-    let x = Bitvector32Term::Variable(Variable(1));
+    let x = OldMachineTerm::var(Variable(1));
     for count in 0..=64 {
-        let narrowed =
-            Bitvector32Term::uint32_from_64(Bitvector32Term::uint64_logical_shift_right(
-                x.clone(),
-                Bitvector32Term::Constant(count),
-            ));
+        let narrowed = OldMachineTerm::uint32_from_64(OldMachineTerm::uint64_logical_shift_right(
+            x.clone(),
+            OldMachineTerm::constant(count),
+        ));
         let below =
-            ConditionTerm::unsigned_less_than(narrowed.clone(), Bitvector32Term::Constant(32));
-        let above = ConditionTerm::unsigned_greater_equal(narrowed, Bitvector32Term::Constant(32));
+            StoredConditionTerm::unsigned_less_than(narrowed.clone(), OldMachineTerm::constant(32));
+        let above = StoredConditionTerm::unsigned_greater_equal(
+            narrowed.clone(),
+            OldMachineTerm::constant(32),
+        );
+        let retained = KernelTerm::retained_machine_operand(
+            MachineIntegerType::UInt32,
+            MachineOperandView::Old(&narrowed),
+        );
+        let exports = KernelTermExport::machine_export_count();
+        for (relation, native) in [
+            (CompareRelation::LessThan, &below),
+            (CompareRelation::GreaterEqual, &above),
+        ] {
+            let common = crate::kernel::machine_integer::comparison::condition_for_operand_views(
+                MachineIntegerType::UInt32,
+                relation,
+                [
+                    MachineOperandView::Shared(&retained),
+                    MachineOperandView::Old(&OldMachineTerm::constant(32)),
+                ],
+            );
+            assert_eq!(
+                common.producer_view().constant(),
+                native.producer_view().constant(),
+                "{count}"
+            );
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
         if (59..64).contains(&count) {
-            assert_eq!(below, ConditionTerm::Constant(true));
-            assert_eq!(above, ConditionTerm::Constant(false));
+            assert_eq!(below, crate::kernel::StoredConditionTerm::constant(true));
+            assert_eq!(above, crate::kernel::StoredConditionTerm::constant(false));
         } else {
-            assert_ne!(below, ConditionTerm::Constant(true));
-            assert_ne!(above, ConditionTerm::Constant(false));
+            assert_ne!(below, crate::kernel::StoredConditionTerm::constant(true));
+            assert_ne!(above, crate::kernel::StoredConditionTerm::constant(false));
         }
     }
     for mask in [0, 31, 32, u32::MAX] {
-        let masked = Bitvector32Term::bitwise_and(x.clone(), Bitvector32Term::Constant(mask));
-        let below = ConditionTerm::unsigned_less_than(masked, Bitvector32Term::Constant(32));
-        assert_eq!(below == ConditionTerm::Constant(true), mask < 32);
+        let masked = OldMachineTerm::bitwise_and(x.clone(), OldMachineTerm::constant(mask));
+        let below = StoredConditionTerm::unsigned_less_than(masked, OldMachineTerm::constant(32));
+        assert_eq!(
+            below == crate::kernel::StoredConditionTerm::constant(true),
+            mask < 32
+        );
     }
 }
 
 #[test]
 fn bitwise_xor_normalizes_swap_identities() {
-    let x = Bitvector32Term::Variable(Variable(1));
-    let y = Bitvector32Term::Variable(Variable(2));
-    let x_xor_y = Bitvector32Term::bitwise_xor(x.clone(), y.clone());
-    let recovered_x = Bitvector32Term::bitwise_xor(y.clone(), x_xor_y.clone());
-    let recovered_y = Bitvector32Term::bitwise_xor(x_xor_y, x.clone());
+    let x = OldMachineTerm::var(Variable(1));
+    let y = OldMachineTerm::var(Variable(2));
+    let x_xor_y = OldMachineTerm::bitwise_xor(x.clone(), y.clone());
+    let recovered_x = OldMachineTerm::bitwise_xor(y.clone(), x_xor_y.clone());
+    let recovered_y = OldMachineTerm::bitwise_xor(x_xor_y, x.clone());
 
     assert_eq!(recovered_x, x);
     assert_eq!(recovered_y, y);
@@ -277,39 +517,54 @@ fn bitwise_xor_normalizes_swap_identities() {
 
 #[test]
 fn floating_point_constant_conversions_round_in_integer_space() {
-    let state = CState::new();
+    let state = ExecutionState::new();
     let cases = [
         (
-            c_cast(c_uint64_literal(16_777_217), CType::Float32),
-            CValue::Float32(Bitvector32Term::Constant(0x4b80_0000)),
+            crate::kernel::program_expression::cast(
+                crate::kernel::program_expression::uint64_literal(16_777_217),
+                ProgramType::Float32,
+            ),
+            crate::kernel::float32(OldMachineTerm::constant(0x4b80_0000)),
         ),
         (
-            c_cast(c_uint64_literal(9_007_199_254_740_993), CType::Float64),
-            CValue::Float64(Bitvector32Term::UInt64Constant(0x4340_0000_0000_0000)),
+            crate::kernel::program_expression::cast(
+                crate::kernel::program_expression::uint64_literal(9_007_199_254_740_993),
+                ProgramType::Float64,
+            ),
+            crate::kernel::float64(OldMachineTerm::uint64_constant(0x4340_0000_0000_0000)),
         ),
         (
-            c_cast(c_float64_literal(0x3ff0_0000_1000_0000), CType::Float32),
-            CValue::Float32(Bitvector32Term::Constant(0x3f80_0000)),
+            crate::kernel::program_expression::cast(
+                crate::kernel::program_expression::float64_literal(0x3ff0_0000_1000_0000),
+                ProgramType::Float32,
+            ),
+            crate::kernel::float32(OldMachineTerm::constant(0x3f80_0000)),
         ),
         (
-            c_cast(c_float32_literal(0x3fc0_0000), CType::Float64),
-            CValue::Float64(Bitvector32Term::UInt64Constant(0x3ff8_0000_0000_0000)),
+            crate::kernel::program_expression::cast(
+                crate::kernel::program_expression::float32_literal(0x3fc0_0000),
+                ProgramType::Float64,
+            ),
+            crate::kernel::float64(OldMachineTerm::uint64_constant(0x3ff8_0000_0000_0000)),
         ),
         (
-            c_cast(c_int64_literal(-16_777_217), CType::Float32),
-            CValue::Float32(Bitvector32Term::Constant(0xcb80_0000)),
+            crate::kernel::program_expression::cast(
+                crate::kernel::program_expression::int64_literal(-16_777_217),
+                ProgramType::Float32,
+            ),
+            crate::kernel::float32(OldMachineTerm::constant(0xcb80_0000)),
         ),
     ];
 
     for (expression, expected) in cases {
-        let theorem = prove_c_expression_evaluation(state.clone(), expression.clone())
+        let theorem = prove_program_expression_evaluation(state.clone(), expression.clone())
             .expect("constant floating conversion should evaluate");
         assert_eq!(
             theorem.proposition(),
-            &Proposition::CExpressionEvaluates {
+            &Proposition::ProgramExpressionEvaluates {
                 state: Box::new(state.clone()),
                 expression,
-                outcome: CExpressionOutcome::Value(expected),
+                outcome: ExpressionOutcome::Value((expected).into()),
             }
         );
     }
@@ -317,48 +572,73 @@ fn floating_point_constant_conversions_round_in_integer_space() {
 
 #[test]
 fn floating_point_to_integer_conversion_truncates_and_rejects_invalid_values() {
-    let state = CState::new();
+    let state = ExecutionState::new();
     let valid = [
         (
-            c_cast(c_float32_literal(0x4070_0000), CType::Int32),
-            CValue::Int32(Bitvector32Term::Constant(3)),
+            crate::kernel::program_expression::cast(
+                crate::kernel::program_expression::float32_literal(0x4070_0000),
+                ProgramType::Int32,
+            ),
+            crate::kernel::test_terms::int32_literal_value(3),
         ),
         (
-            c_cast(c_float64_literal(0xc00e_0000_0000_0000), CType::Int64),
-            CValue::Int64(Bitvector32Term::Int64Constant(-3)),
+            crate::kernel::program_expression::cast(
+                crate::kernel::program_expression::float64_literal(0xc00e_0000_0000_0000),
+                ProgramType::Int64,
+            ),
+            ProgramValue::int64_literal(-3),
         ),
         (
-            c_cast(c_float64_literal(0x8000_0000_0000_0000), CType::UInt32),
-            CValue::UInt32(Bitvector32Term::Constant(0)),
+            crate::kernel::program_expression::cast(
+                crate::kernel::program_expression::float64_literal(0x8000_0000_0000_0000),
+                ProgramType::UInt32,
+            ),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::uint32_constant(0),
+            )),
         ),
     ];
     for (expression, expected) in valid {
-        let theorem = prove_c_expression_evaluation(state.clone(), expression.clone())
+        let theorem = prove_program_expression_evaluation(state.clone(), expression.clone())
             .expect("valid floating-to-integer conversion should evaluate");
         assert_eq!(
             theorem.proposition(),
-            &Proposition::CExpressionEvaluates {
+            &Proposition::ProgramExpressionEvaluates {
                 state: Box::new(state.clone()),
                 expression,
-                outcome: CExpressionOutcome::Value(expected),
+                outcome: ExpressionOutcome::Value((expected).into()),
             }
         );
     }
 
     for expression in [
-        c_cast(c_float64_literal(0x7ff8_0000_0000_0000), CType::Int32),
-        c_cast(c_float64_literal(0x7ff0_0000_0000_0000), CType::Int32),
-        c_cast(c_float64_literal(0x41e0_0000_0000_0000), CType::Int32),
-        c_cast(c_float64_literal(0x7fef_ffff_ffff_ffff), CType::Int64),
+        crate::kernel::program_expression::cast(
+            crate::kernel::program_expression::float64_literal(0x7ff8_0000_0000_0000),
+            ProgramType::Int32,
+        ),
+        crate::kernel::program_expression::cast(
+            crate::kernel::program_expression::float64_literal(0x7ff0_0000_0000_0000),
+            ProgramType::Int32,
+        ),
+        crate::kernel::program_expression::cast(
+            crate::kernel::program_expression::float64_literal(0x41e0_0000_0000_0000),
+            ProgramType::Int32,
+        ),
+        crate::kernel::program_expression::cast(
+            crate::kernel::program_expression::float64_literal(0x7fef_ffff_ffff_ffff),
+            ProgramType::Int64,
+        ),
     ] {
-        let theorem = prove_c_expression_evaluation(state.clone(), expression.clone())
+        let theorem = prove_program_expression_evaluation(state.clone(), expression.clone())
             .expect("invalid floating-to-integer conversion should retain a diagnostic");
         assert_eq!(
             theorem.proposition(),
-            &Proposition::CExpressionEvaluates {
+            &Proposition::ProgramExpressionEvaluates {
                 state: Box::new(state.clone()),
                 expression,
-                outcome: CExpressionOutcome::RuntimeError(CRuntimeError::TypeMismatch),
+                outcome: ExpressionOutcome::UndefinedBehavior(
+                    UndefinedBehavior::FloatToIntegerOutOfRange
+                ),
             }
         );
     }
@@ -366,105 +646,131 @@ fn floating_point_to_integer_conversion_truncates_and_rejects_invalid_values() {
 
 #[test]
 fn floating_point_conditions_follow_ieee_ordering_and_classification() {
-    let state = CState::new();
+    let state = ExecutionState::new();
     let evaluate = |condition| {
-        let evaluation =
-            prove_symbolic_c_condition_evaluation(state.clone(), condition, PureFactContext::new());
+        let evaluation = prove_symbolic_program_condition_evaluation(
+            state.clone(),
+            condition,
+            PureFactContext::new(),
+        );
         assert_eq!(evaluation.paths().len(), 1);
         match evaluation.paths()[0]
             .theorem()
             .proposition()
             .peel_implications()
         {
-            Proposition::CConditionEvaluates {
-                outcome: CConditionOutcome::Value(value),
+            Proposition::ProgramConditionEvaluates {
+                outcome: ConditionOutcome::Value(value),
                 ..
             } => *value,
             proposition => panic!("unexpected concrete float condition {proposition:?}"),
         }
     };
     let assert_ordering =
-        |left: CExpression, right: CExpression, expected: (bool, bool, bool, bool, bool, bool)| {
+        |left: ProgramExpression,
+         right: ProgramExpression,
+         expected: (bool, bool, bool, bool, bool, bool)| {
             assert_eq!(
-                evaluate(c_less_than(left.clone(), right.clone())),
+                evaluate(crate::kernel::program_expression::less_than(
+                    left.clone(),
+                    right.clone()
+                )),
                 expected.0
             );
             assert_eq!(
-                evaluate(c_less_equal(left.clone(), right.clone())),
+                evaluate(crate::kernel::program_expression::less_equal(
+                    left.clone(),
+                    right.clone()
+                )),
                 expected.1
             );
             assert_eq!(
-                evaluate(c_greater_than(left.clone(), right.clone())),
+                evaluate(crate::kernel::program_expression::greater_than(
+                    left.clone(),
+                    right.clone()
+                )),
                 expected.2
             );
             assert_eq!(
-                evaluate(c_greater_equal(left.clone(), right.clone())),
+                evaluate(crate::kernel::program_expression::greater_equal(
+                    left.clone(),
+                    right.clone()
+                )),
                 expected.3
             );
-            assert_eq!(evaluate(c_equal(left.clone(), right.clone())), expected.4);
-            assert_eq!(evaluate(c_not_equal(left, right)), expected.5);
+            assert_eq!(
+                evaluate(crate::kernel::program_expression::equal(
+                    left.clone(),
+                    right.clone()
+                )),
+                expected.4
+            );
+            assert_eq!(
+                evaluate(crate::kernel::program_expression::not_equal(left, right)),
+                expected.5
+            );
         };
 
     assert_ordering(
-        c_float32_literal(1.0f32.to_bits()),
-        c_float32_literal(2.0f32.to_bits()),
+        crate::kernel::program_expression::float32_literal(1.0f32.to_bits()),
+        crate::kernel::program_expression::float32_literal(2.0f32.to_bits()),
         (true, true, false, false, false, true),
     );
     assert_ordering(
-        c_float64_literal(1.0f64.to_bits()),
-        c_float64_literal(2.0f64.to_bits()),
+        crate::kernel::program_expression::float64_literal(1.0f64.to_bits()),
+        crate::kernel::program_expression::float64_literal(2.0f64.to_bits()),
         (true, true, false, false, false, true),
     );
     assert_ordering(
-        c_float32_literal(0),
-        c_float32_literal(0x8000_0000),
+        crate::kernel::program_expression::float32_literal(0),
+        crate::kernel::program_expression::float32_literal(0x8000_0000),
         (false, true, false, true, true, false),
     );
     assert_ordering(
-        c_float64_literal(0),
-        c_float64_literal(0x8000_0000_0000_0000),
+        crate::kernel::program_expression::float64_literal(0),
+        crate::kernel::program_expression::float64_literal(0x8000_0000_0000_0000),
         (false, true, false, true, true, false),
     );
     assert_ordering(
-        c_float32_literal(0x7fc0_0000),
-        c_float32_literal(1.0f32.to_bits()),
+        crate::kernel::program_expression::float32_literal(0x7fc0_0000),
+        crate::kernel::program_expression::float32_literal(1.0f32.to_bits()),
         (false, false, false, false, false, true),
     );
     assert_ordering(
-        c_float64_literal(0x7ff8_0000_0000_0000),
-        c_float64_literal(1.0f64.to_bits()),
+        crate::kernel::program_expression::float64_literal(0x7ff8_0000_0000_0000),
+        crate::kernel::program_expression::float64_literal(1.0f64.to_bits()),
         (false, false, false, false, false, true),
     );
 
     let classifications = [
-        (1.0f32.to_bits(), CFloatClassification::Finite),
-        (f32::INFINITY.to_bits(), CFloatClassification::Infinite),
-        (0, CFloatClassification::Zero),
-        (1, CFloatClassification::Subnormal),
-        (0x7fc0_0000, CFloatClassification::Nan),
+        (1.0f32.to_bits(), FloatClassification::Finite),
+        (f32::INFINITY.to_bits(), FloatClassification::Infinite),
+        (0, FloatClassification::Zero),
+        (1, FloatClassification::Subnormal),
+        (0x7fc0_0000, FloatClassification::Nan),
     ];
     for (bits, expected_classification) in classifications {
         for classification in [
-            CFloatClassification::Finite,
-            CFloatClassification::Infinite,
-            CFloatClassification::Zero,
-            CFloatClassification::Subnormal,
-            CFloatClassification::Nan,
+            FloatClassification::Finite,
+            FloatClassification::Infinite,
+            FloatClassification::Zero,
+            FloatClassification::Subnormal,
+            FloatClassification::Nan,
         ] {
             assert_eq!(
-                evaluate(c_float_classification(
-                    c_float32_literal(bits),
+                evaluate(crate::kernel::program_expression::float_classification(
+                    crate::kernel::program_expression::float32_literal(bits),
                     classification,
                 )),
                 match expected_classification {
-                    CFloatClassification::Finite => classification == CFloatClassification::Finite,
-                    CFloatClassification::Zero => matches!(
+                    FloatClassification::Finite => classification == FloatClassification::Finite,
+                    FloatClassification::Zero => matches!(
                         classification,
-                        CFloatClassification::Finite | CFloatClassification::Zero
+                        FloatClassification::Finite | FloatClassification::Zero
                     ),
-                    CFloatClassification::Subnormal => matches!(
+                    FloatClassification::Subnormal => matches!(
                         classification,
-                        CFloatClassification::Finite | CFloatClassification::Subnormal
+                        FloatClassification::Finite | FloatClassification::Subnormal
                     ),
                     _ => classification == expected_classification,
                 }
@@ -476,131 +782,217 @@ fn floating_point_conditions_follow_ieee_ordering_and_classification() {
 #[test]
 fn symbolic_floating_conditions_split_and_preserve_float_truthiness() {
     let variable = Variable(901);
-    let state = CState::new().with_local("value", float32(Bitvector32Term::Variable(variable)));
+    let state = ExecutionState::new().with_local("value", float32(OldMachineTerm::var(variable)));
     let outcomes = |condition| {
-        prove_symbolic_c_condition_evaluation(state.clone(), condition, PureFactContext::new())
-            .paths()
-            .iter()
-            .map(
-                |path| match path.theorem().proposition().peel_implications() {
-                    Proposition::CConditionEvaluates { outcome, .. } => outcome.clone(),
-                    proposition => panic!("unexpected symbolic float condition {proposition:?}"),
-                },
-            )
-            .collect::<BTreeSet<_>>()
+        prove_symbolic_program_condition_evaluation(
+            state.clone(),
+            condition,
+            PureFactContext::new(),
+        )
+        .paths()
+        .iter()
+        .map(
+            |path| match path.theorem().proposition().peel_implications() {
+                Proposition::ProgramConditionEvaluates { outcome, .. } => outcome.clone(),
+                proposition => panic!("unexpected symbolic float condition {proposition:?}"),
+            },
+        )
+        .collect::<BTreeSet<_>>()
     };
     assert_eq!(
-        outcomes(c_less_than(
-            c_variable("value"),
-            c_float32_literal(1.0f32.to_bits()),
+        outcomes(crate::kernel::program_expression::less_than(
+            crate::kernel::program_expression::variable("value"),
+            crate::kernel::program_expression::float32_literal(1.0f32.to_bits()),
         )),
         BTreeSet::from([
-            CConditionOutcome::Value(false),
-            CConditionOutcome::Value(true),
+            ConditionOutcome::Value(false),
+            ConditionOutcome::Value(true),
         ])
     );
     assert_eq!(
-        outcomes(c_float_classification(
-            c_variable("value"),
-            CFloatClassification::Nan,
+        outcomes(crate::kernel::program_expression::float_classification(
+            crate::kernel::program_expression::variable("value"),
+            FloatClassification::Nan,
         )),
         BTreeSet::from([
-            CConditionOutcome::Value(false),
-            CConditionOutcome::Value(true),
+            ConditionOutcome::Value(false),
+            ConditionOutcome::Value(true),
         ])
     );
     assert_eq!(
-        outcomes(c_variable("value")),
+        outcomes(crate::kernel::program_expression::variable("value")),
         BTreeSet::from([
-            CConditionOutcome::Value(false),
-            CConditionOutcome::Value(true),
+            ConditionOutcome::Value(false),
+            ConditionOutcome::Value(true),
         ])
     );
 }
 
 #[test]
+fn float_classification_keeps_symbolic_match_arms_unexported() {
+    use crate::kernel::{KernelFloatType, KernelMatch, KernelTermExport, KernelTermImport};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+        let word = OldMachineTerm::AlgebraicMatch {
+            scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
+            arms: vec![crate::kernel::AlgebraicBitvectorMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![],
+                binding_names: Default::default(),
+                body: OldMachineTerm::var(Variable(997_181)),
+            }],
+        };
+        let ty = format.program_type();
+        let root = KernelTermImport::default().float(format, &word);
+        let mut state = ExecutionState::new();
+        state.locals.set_retained_typed_with_all_qualifiers(
+            "value",
+            crate::kernel::ExecutionValue::Shared(root.clone()),
+            ty,
+            false,
+            false,
+            false,
+            false,
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let outputs = KernelMatch::scalar_output_count();
+        let expression = crate::kernel::program_expression::float_classification(
+            ProgramExpression::Variable("value".into()),
+            FloatClassification::Nan,
+        );
+        let paths = evaluate_program_expression_paths(
+            &state,
+            &expression,
+            &PureFactContext::new(),
+            &mut ExecutionBudget::new(),
+        )
+        .unwrap();
+        assert_eq!(paths.len(), 2);
+        for (path, holds) in paths.iter().zip([true, false]) {
+            assert_eq!(
+                path.outcome,
+                ExpressionOutcome::Value(int32(u32::from(holds)))
+            );
+            let condition = path.facts.iter().find_map(|fact| {
+                let Proposition::ConditionIs(condition, truth) = fact.proposition() else {
+                    return None;
+                };
+                assert_eq!(*truth, holds);
+                condition.producer_view().float_classification()
+            });
+            let Some((written_format, FloatClassification::Nan, operand)) = condition else {
+                panic!("expected the retained NaN guard");
+            };
+            assert_eq!(written_format, format);
+            assert_eq!(operand.retained_operand().id(), root.id());
+        }
+        let admitted = StoredConditionTerm::from_root(
+            crate::kernel::KernelTerm::float_classify(format, FloatClassification::Nan, root)
+                .unwrap(),
+        )
+        .unwrap();
+        let paths = evaluate_program_expression_paths(
+            &state,
+            &expression,
+            &PureFactContext::new().assume_proposition(Proposition::condition_is(admitted, true)),
+            &mut ExecutionBudget::new(),
+        )
+        .unwrap();
+        assert_eq!(paths.len(), 1);
+        assert_eq!(paths[0].outcome, ExpressionOutcome::Value(int32(1)));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelMatch::scalar_output_count(), outputs);
+    }
+}
+
+#[test]
 fn floating_point_arithmetic_rounds_both_widths_in_integer_space() {
-    let state = CState::new();
+    let state = ExecutionState::new();
     let evaluate = |expression| {
-        let theorem = prove_c_expression_evaluation(state.clone(), expression)
+        let theorem = prove_program_expression_evaluation(state.clone(), expression)
             .expect("constant floating arithmetic should evaluate");
         match theorem.proposition() {
-            Proposition::CExpressionEvaluates { outcome, .. } => outcome.clone(),
+            Proposition::ProgramExpressionEvaluates { outcome, .. } => outcome.old_form(),
             proposition => panic!("unexpected floating arithmetic theorem {proposition:?}"),
         }
     };
 
     assert_eq!(
-        evaluate(c_add(
-            c_float32_literal(1.0f32.to_bits()),
-            c_float32_literal(2.0f32.to_bits()),
+        evaluate(crate::kernel::program_expression::add(
+            crate::kernel::program_expression::float32_literal(1.0f32.to_bits()),
+            crate::kernel::program_expression::float32_literal(2.0f32.to_bits()),
         )),
-        CExpressionOutcome::Value(CValue::Float32(
-            Bitvector32Term::Constant(3.0f32.to_bits(),)
-        ))
+        ExpressionOutcome::Value(crate::kernel::float32(OldMachineTerm::constant(
+            3.0f32.to_bits(),
+        )))
     );
     assert_eq!(
-        evaluate(c_subtract(
-            c_float32_literal(1.0f32.to_bits()),
-            c_float32_literal(2.0f32.to_bits()),
+        evaluate(crate::kernel::program_expression::subtract(
+            crate::kernel::program_expression::float32_literal(1.0f32.to_bits()),
+            crate::kernel::program_expression::float32_literal(2.0f32.to_bits()),
         )),
-        CExpressionOutcome::Value(CValue::Float32(Bitvector32Term::Constant(
+        ExpressionOutcome::Value(crate::kernel::float32(OldMachineTerm::constant(
             (-1.0f32).to_bits(),
         )))
     );
     assert_eq!(
-        evaluate(c_multiply(
-            c_float32_literal(1.5f32.to_bits()),
-            c_float32_literal(2.0f32.to_bits()),
+        evaluate(crate::kernel::program_expression::multiply(
+            crate::kernel::program_expression::float32_literal(1.5f32.to_bits()),
+            crate::kernel::program_expression::float32_literal(2.0f32.to_bits()),
         )),
-        CExpressionOutcome::Value(CValue::Float32(
-            Bitvector32Term::Constant(3.0f32.to_bits(),)
-        ))
+        ExpressionOutcome::Value(crate::kernel::float32(OldMachineTerm::constant(
+            3.0f32.to_bits(),
+        )))
     );
     assert_eq!(
-        evaluate(c_divide(
-            c_float32_literal(3.0f32.to_bits()),
-            c_float32_literal(2.0f32.to_bits()),
+        evaluate(crate::kernel::program_expression::divide(
+            crate::kernel::program_expression::float32_literal(3.0f32.to_bits()),
+            crate::kernel::program_expression::float32_literal(2.0f32.to_bits()),
         )),
-        CExpressionOutcome::Value(CValue::Float32(
-            Bitvector32Term::Constant(1.5f32.to_bits(),)
-        ))
+        ExpressionOutcome::Value(crate::kernel::float32(OldMachineTerm::constant(
+            1.5f32.to_bits(),
+        )))
     );
 
     assert_eq!(
-        evaluate(c_add(
-            c_float64_literal(1.0f64.to_bits()),
-            c_float64_literal(2.0f64.to_bits()),
+        evaluate(crate::kernel::program_expression::add(
+            crate::kernel::program_expression::float64_literal(1.0f64.to_bits()),
+            crate::kernel::program_expression::float64_literal(2.0f64.to_bits()),
         )),
-        CExpressionOutcome::Value(CValue::Float64(Bitvector32Term::UInt64Constant(
+        ExpressionOutcome::Value(crate::kernel::float64(OldMachineTerm::uint64_constant(
             3.0f64.to_bits(),
         )))
     );
     assert_eq!(
-        evaluate(c_multiply(
-            c_float64_literal(1.5f64.to_bits()),
-            c_float64_literal(2.0f64.to_bits()),
+        evaluate(crate::kernel::program_expression::multiply(
+            crate::kernel::program_expression::float64_literal(1.5f64.to_bits()),
+            crate::kernel::program_expression::float64_literal(2.0f64.to_bits()),
         )),
-        CExpressionOutcome::Value(CValue::Float64(Bitvector32Term::UInt64Constant(
+        ExpressionOutcome::Value(crate::kernel::float64(OldMachineTerm::uint64_constant(
             3.0f64.to_bits(),
         )))
     );
     assert_eq!(
-        evaluate(c_divide(
-            c_float64_literal(3.0f64.to_bits()),
-            c_float64_literal(2.0f64.to_bits()),
+        evaluate(crate::kernel::program_expression::divide(
+            crate::kernel::program_expression::float64_literal(3.0f64.to_bits()),
+            crate::kernel::program_expression::float64_literal(2.0f64.to_bits()),
         )),
-        CExpressionOutcome::Value(CValue::Float64(Bitvector32Term::UInt64Constant(
+        ExpressionOutcome::Value(crate::kernel::float64(OldMachineTerm::uint64_constant(
             1.5f64.to_bits(),
         )))
     );
     assert_eq!(
-        evaluate(c_float_negate(c_float32_literal(0x8000_0000))),
-        CExpressionOutcome::Value(CValue::Float32(Bitvector32Term::Constant(0)))
+        evaluate(crate::kernel::program_expression::float_negate(
+            crate::kernel::program_expression::float32_literal(0x8000_0000)
+        )),
+        ExpressionOutcome::Value(crate::kernel::float32(OldMachineTerm::constant(0)))
     );
     assert_eq!(
-        evaluate(c_float_negate(c_float64_literal(0))),
-        CExpressionOutcome::Value(CValue::Float64(Bitvector32Term::UInt64Constant(
+        evaluate(crate::kernel::program_expression::float_negate(
+            crate::kernel::program_expression::float64_literal(0)
+        )),
+        ExpressionOutcome::Value(crate::kernel::float64(OldMachineTerm::uint64_constant(
             0x8000_0000_0000_0000,
         )))
     );
@@ -608,129 +1000,135 @@ fn floating_point_arithmetic_rounds_both_widths_in_integer_space() {
 
 #[test]
 fn floating_point_arithmetic_preserves_ieee_exceptions_and_ties() {
-    let state = CState::new();
+    let state = ExecutionState::new();
     let evaluate = |expression| {
-        let theorem = prove_c_expression_evaluation(state.clone(), expression)
+        let theorem = prove_program_expression_evaluation(state.clone(), expression)
             .expect("constant floating arithmetic should evaluate");
         match theorem.proposition() {
-            Proposition::CExpressionEvaluates { outcome, .. } => outcome.clone(),
+            Proposition::ProgramExpressionEvaluates { outcome, .. } => outcome.old_form(),
             proposition => panic!("unexpected floating arithmetic theorem {proposition:?}"),
         }
     };
     let f32_value =
-        |bits| CExpressionOutcome::Value(CValue::Float32(Bitvector32Term::Constant(bits)));
-    let f64_value =
-        |bits| CExpressionOutcome::Value(CValue::Float64(Bitvector32Term::UInt64Constant(bits)));
+        |bits| ExpressionOutcome::Value(crate::kernel::float32(OldMachineTerm::constant(bits)));
+    let f64_value = |bits| {
+        ExpressionOutcome::Value(crate::kernel::float64(OldMachineTerm::uint64_constant(
+            bits,
+        )))
+    };
 
     // The halfway case rounds to the even significand; an exact ulp reaches
     // the next representable value.
     assert_eq!(
-        evaluate(c_add(
-            c_float32_literal(0x3f80_0000),
-            c_float32_literal(0x3380_0000),
+        evaluate(crate::kernel::program_expression::add(
+            crate::kernel::program_expression::float32_literal(0x3f80_0000),
+            crate::kernel::program_expression::float32_literal(0x3380_0000),
         )),
         f32_value(0x3f80_0000)
     );
     assert_eq!(
-        evaluate(c_add(
-            c_float32_literal(0x3f80_0000),
-            c_float32_literal(0x3440_0000),
+        evaluate(crate::kernel::program_expression::add(
+            crate::kernel::program_expression::float32_literal(0x3f80_0000),
+            crate::kernel::program_expression::float32_literal(0x3440_0000),
         )),
         f32_value(0x3f80_0002)
     );
     assert_eq!(
-        evaluate(c_add(
-            c_float32_literal(0x3f80_0000),
-            c_float32_literal(0x3400_0000),
+        evaluate(crate::kernel::program_expression::add(
+            crate::kernel::program_expression::float32_literal(0x3f80_0000),
+            crate::kernel::program_expression::float32_literal(0x3400_0000),
         )),
         f32_value(0x3f80_0001)
     );
     assert_eq!(
-        evaluate(c_add(
-            c_float64_literal(0x3ff0_0000_0000_0000),
-            c_float64_literal(0x3ca0_0000_0000_0000),
+        evaluate(crate::kernel::program_expression::add(
+            crate::kernel::program_expression::float64_literal(0x3ff0_0000_0000_0000),
+            crate::kernel::program_expression::float64_literal(0x3ca0_0000_0000_0000),
         )),
         f64_value(0x3ff0_0000_0000_0000)
     );
 
     assert_eq!(
-        evaluate(c_add(
-            c_float32_literal(0x7f7f_ffff),
-            c_float32_literal(0x7f7f_ffff),
+        evaluate(crate::kernel::program_expression::add(
+            crate::kernel::program_expression::float32_literal(0x7f7f_ffff),
+            crate::kernel::program_expression::float32_literal(0x7f7f_ffff),
         )),
         f32_value(0x7f80_0000)
     );
     assert_eq!(
-        evaluate(c_add(
-            c_float32_literal(0x7f80_0000),
-            c_float32_literal(0xff80_0000),
+        evaluate(crate::kernel::program_expression::add(
+            crate::kernel::program_expression::float32_literal(0x7f80_0000),
+            crate::kernel::program_expression::float32_literal(0xff80_0000),
         )),
         f32_value(0x7fc0_0000)
     );
     assert_eq!(
-        evaluate(c_divide(c_float32_literal(0), c_float32_literal(0),)),
+        evaluate(crate::kernel::program_expression::divide(
+            crate::kernel::program_expression::float32_literal(0),
+            crate::kernel::program_expression::float32_literal(0),
+        )),
         f32_value(0x7fc0_0000)
     );
     assert_eq!(
-        evaluate(c_divide(
-            c_float32_literal(0x0080_0000),
-            c_float32_literal(2.0f32.to_bits()),
+        evaluate(crate::kernel::program_expression::divide(
+            crate::kernel::program_expression::float32_literal(0x0080_0000),
+            crate::kernel::program_expression::float32_literal(2.0f32.to_bits()),
         )),
         f32_value(0x0040_0000)
     );
     assert_eq!(
-        evaluate(c_divide(
-            c_float32_literal(1),
-            c_float32_literal(2.0f32.to_bits()),
+        evaluate(crate::kernel::program_expression::divide(
+            crate::kernel::program_expression::float32_literal(1),
+            crate::kernel::program_expression::float32_literal(2.0f32.to_bits()),
         )),
         f32_value(0)
     );
     assert_eq!(
-        evaluate(c_divide(
-            c_float64_literal(0x0010_0000_0000_0000),
-            c_float64_literal(2.0f64.to_bits()),
+        evaluate(crate::kernel::program_expression::divide(
+            crate::kernel::program_expression::float64_literal(0x0010_0000_0000_0000),
+            crate::kernel::program_expression::float64_literal(2.0f64.to_bits()),
         )),
         f64_value(0x0008_0000_0000_0000)
     );
     assert_eq!(
-        evaluate(c_divide(
-            c_float64_literal(1),
-            c_float64_literal(2.0f64.to_bits()),
+        evaluate(crate::kernel::program_expression::divide(
+            crate::kernel::program_expression::float64_literal(1),
+            crate::kernel::program_expression::float64_literal(2.0f64.to_bits()),
         )),
         f64_value(0)
     );
     assert_eq!(
-        evaluate(c_multiply(
-            c_float32_literal(f32::INFINITY.to_bits()),
-            c_float32_literal(0),
+        evaluate(crate::kernel::program_expression::multiply(
+            crate::kernel::program_expression::float32_literal(f32::INFINITY.to_bits()),
+            crate::kernel::program_expression::float32_literal(0),
         )),
         f32_value(0x7fc0_0000)
     );
     assert_eq!(
-        evaluate(c_divide(
-            c_float64_literal(1.0f64.to_bits()),
-            c_float64_literal(0),
+        evaluate(crate::kernel::program_expression::divide(
+            crate::kernel::program_expression::float64_literal(1.0f64.to_bits()),
+            crate::kernel::program_expression::float64_literal(0),
         )),
         f64_value(0x7ff0_0000_0000_0000)
     );
     assert_eq!(
-        evaluate(c_divide(
-            c_float64_literal(f64::INFINITY.to_bits()),
-            c_float64_literal(f64::INFINITY.to_bits()),
+        evaluate(crate::kernel::program_expression::divide(
+            crate::kernel::program_expression::float64_literal(f64::INFINITY.to_bits()),
+            crate::kernel::program_expression::float64_literal(f64::INFINITY.to_bits()),
         )),
         f64_value(0x7ff8_0000_0000_0000)
     );
     assert_eq!(
-        evaluate(c_add(
-            c_float64_literal(0x7fef_ffff_ffff_ffff),
-            c_float64_literal(0x7fef_ffff_ffff_ffff),
+        evaluate(crate::kernel::program_expression::add(
+            crate::kernel::program_expression::float64_literal(0x7fef_ffff_ffff_ffff),
+            crate::kernel::program_expression::float64_literal(0x7fef_ffff_ffff_ffff),
         )),
         f64_value(0x7ff0_0000_0000_0000)
     );
     assert_eq!(
-        evaluate(c_multiply(
-            c_float32_literal(0x8000_0000),
-            c_float32_literal(1.0f32.to_bits()),
+        evaluate(crate::kernel::program_expression::multiply(
+            crate::kernel::program_expression::float32_literal(0x8000_0000),
+            crate::kernel::program_expression::float32_literal(1.0f32.to_bits()),
         )),
         f32_value(0x8000_0000)
     );
@@ -739,55 +1137,69 @@ fn floating_point_arithmetic_preserves_ieee_exceptions_and_ties() {
 #[test]
 fn symbolic_floating_arithmetic_remains_typed_and_opaque() {
     let variable = Variable(902);
-    let state = CState::new().with_local("value", float32(Bitvector32Term::Variable(variable)));
-    let expression = c_add(c_variable("value"), c_float32_literal(1.0f32.to_bits()));
-    let theorem = prove_c_expression_evaluation(state, expression).expect("symbolic float add");
-    let Proposition::CExpressionEvaluates {
-        outcome: CExpressionOutcome::Value(CValue::Float32(term)),
+    let state = ExecutionState::new().with_local("value", float32(OldMachineTerm::var(variable)));
+    let expression = crate::kernel::program_expression::add(
+        crate::kernel::program_expression::variable("value"),
+        crate::kernel::program_expression::float32_literal(1.0f32.to_bits()),
+    );
+    let theorem =
+        prove_program_expression_evaluation(state, expression).expect("symbolic float add");
+    let Proposition::ProgramExpressionEvaluates {
+        outcome: ExpressionOutcome::Value(stored_outcome_value),
         ..
     } = theorem.proposition()
     else {
         panic!("symbolic float addition should produce a float value");
     };
-    assert!(matches!(term, Bitvector32Term::Float32Binary { .. }));
+    let ProgramValue::Float32(term) = stored_outcome_value.old_form() else {
+        panic!("symbolic float addition should produce a float value");
+    };
+    assert!(matches!(
+        term.old_form().as_binary(),
+        Some((
+            crate::kernel::BitvectorBinaryOp::Float32(FloatBinaryOperator::Add),
+            _,
+            _
+        ))
+    ));
 }
 
 #[test]
 fn mixed_floating_arithmetic_promotes_to_the_wider_or_present_float_type() {
-    let state = CState::new();
+    let state = ExecutionState::new();
     let evaluate = |expression| {
-        let theorem = prove_c_expression_evaluation(state.clone(), expression)
+        let theorem = prove_program_expression_evaluation(state.clone(), expression)
             .expect("mixed floating arithmetic should evaluate");
         match theorem.proposition() {
-            Proposition::CExpressionEvaluates { outcome, .. } => outcome.clone(),
+            Proposition::ProgramExpressionEvaluates { outcome, .. } => outcome.old_form(),
             proposition => panic!("unexpected mixed floating theorem {proposition:?}"),
         }
     };
 
     assert_eq!(
-        evaluate(c_add(
-            c_float32_literal(1.5f32.to_bits()),
-            c_float64_literal(2.0f64.to_bits()),
+        evaluate(crate::kernel::program_expression::add(
+            crate::kernel::program_expression::float32_literal(1.5f32.to_bits()),
+            crate::kernel::program_expression::float64_literal(2.0f64.to_bits()),
         )),
-        CExpressionOutcome::Value(CValue::Float64(Bitvector32Term::UInt64Constant(
+        ExpressionOutcome::Value(crate::kernel::float64(OldMachineTerm::uint64_constant(
             3.5f64.to_bits(),
         )))
     );
     assert_eq!(
-        evaluate(c_add(
-            c_float32_literal(1.5f32.to_bits()),
-            c_int32_literal(2)
+        evaluate(crate::kernel::program_expression::add(
+            crate::kernel::program_expression::float32_literal(1.5f32.to_bits()),
+            crate::kernel::program_expression::int32_literal(2)
         )),
-        CExpressionOutcome::Value(CValue::Float32(
-            Bitvector32Term::Constant(3.5f32.to_bits(),)
-        ))
+        ExpressionOutcome::Value(crate::kernel::float32(OldMachineTerm::constant(
+            3.5f32.to_bits(),
+        )))
     );
     assert_eq!(
-        evaluate(c_less_than(
-            c_float64_literal(1.0f64.to_bits()),
-            c_int32_literal(2),
+        evaluate(crate::kernel::program_expression::less_than(
+            crate::kernel::program_expression::float64_literal(1.0f64.to_bits()),
+            crate::kernel::program_expression::int32_literal(2),
         )),
-        CExpressionOutcome::Value(CValue::Int32(Bitvector32Term::Constant(1)))
+        ExpressionOutcome::Value(crate::kernel::test_terms::int32_literal_value(1))
     );
 }
 
@@ -796,47 +1208,63 @@ fn symbolic_float_conversions_remain_typed_and_float_to_integer_is_guarded() {
     let f32_variable = Variable(903);
     let f64_variable = Variable(904);
     let integer_variable = Variable(905);
-    let state = CState::new()
-        .with_local("f32", float32(Bitvector32Term::Variable(f32_variable)))
-        .with_local("f64", float64(Bitvector32Term::Variable(f64_variable)))
-        .with_local(
-            "integer",
-            int32(Bitvector32Term::Variable(integer_variable)),
-        );
+    let state = ExecutionState::new()
+        .with_local("f32", float32(OldMachineTerm::var(f32_variable)))
+        .with_local("f64", float64(OldMachineTerm::var(f64_variable)))
+        .with_local("integer", int32(OldMachineTerm::var(integer_variable)));
 
-    let theorem =
-        prove_c_expression_evaluation(state.clone(), c_cast(c_variable("integer"), CType::Float64))
-            .expect("symbolic integer-to-float conversion should evaluate");
-    let Proposition::CExpressionEvaluates {
-        outcome: CExpressionOutcome::Value(CValue::Float64(term)),
+    let theorem = prove_program_expression_evaluation(
+        state.clone(),
+        crate::kernel::program_expression::cast(
+            crate::kernel::program_expression::variable("integer"),
+            ProgramType::Float64,
+        ),
+    )
+    .expect("symbolic integer-to-float conversion should evaluate");
+    let Proposition::ProgramExpressionEvaluates {
+        outcome: ExpressionOutcome::Value(stored_outcome_value),
         ..
     } = theorem.proposition()
     else {
         panic!("symbolic integer-to-float conversion should produce a double");
     };
+    let ProgramValue::Float64(term) = stored_outcome_value.old_form() else {
+        panic!("symbolic integer-to-float conversion should produce a double");
+    };
     assert!(matches!(
-        term,
-        Bitvector32Term::PureFunctionApplication { .. }
+        term.old_form(),
+        OldMachineTerm::PureFunctionApplication { .. }
     ));
 
-    let theorem =
-        prove_c_expression_evaluation(state.clone(), c_cast(c_variable("f32"), CType::Float64))
-            .expect("symbolic float widening conversion should evaluate");
-    let Proposition::CExpressionEvaluates {
-        outcome: CExpressionOutcome::Value(CValue::Float64(term)),
+    let theorem = prove_program_expression_evaluation(
+        state.clone(),
+        crate::kernel::program_expression::cast(
+            crate::kernel::program_expression::variable("f32"),
+            ProgramType::Float64,
+        ),
+    )
+    .expect("symbolic float widening conversion should evaluate");
+    let Proposition::ProgramExpressionEvaluates {
+        outcome: ExpressionOutcome::Value(stored_outcome_value),
         ..
     } = theorem.proposition()
     else {
         panic!("symbolic float widening conversion should produce a double");
     };
+    let ProgramValue::Float64(term) = stored_outcome_value.old_form() else {
+        panic!("symbolic float widening conversion should produce a double");
+    };
     assert!(matches!(
-        term,
-        Bitvector32Term::PureFunctionApplication { .. }
+        term.old_form(),
+        OldMachineTerm::PureFunctionApplication { .. }
     ));
 
-    let paths = evaluate_c_expression_paths(
+    let paths = evaluate_program_expression_paths(
         &state,
-        &c_cast(c_variable("f64"), CType::Int32),
+        &crate::kernel::program_expression::cast(
+            crate::kernel::program_expression::variable("f64"),
+            ProgramType::Int32,
+        ),
         &PureFactContext::new(),
         &mut ExecutionBudget::default(),
     )
@@ -844,28 +1272,184 @@ fn symbolic_float_conversions_remain_typed_and_float_to_integer_is_guarded() {
     assert_eq!(paths.len(), 1);
     assert!(matches!(
         paths[0].outcome,
-        CExpressionOutcome::Value(CValue::Int32(
-            Bitvector32Term::PureFunctionApplication { .. }
-        ))
+        ExpressionOutcome::Value(ProgramValue::Int32(ref word))
+            if matches!(word.export_written_word(), Some(OldMachineTerm::PureFunctionApplication { .. }))
     ));
-    assert_eq!(paths[0].obligations.len(), 3);
+    // The ordered range bounds establish finiteness as well as representability.
+    assert_eq!(paths[0].obligations.len(), 2);
+    assert!(
+        paths[0]
+            .obligations
+            .iter()
+            .all(|bound| !bound.is_assumable())
+    );
+}
+
+#[test]
+fn symbolic_float_cast_bounds_retain_the_operand_and_refute_nan() {
+    use crate::kernel::ComparisonOperator::{GreaterEqual, GreaterThan, LessEqual, LessThan};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let variable = Variable(994_401);
+    for (format, source, lower, upper) in [
+        (
+            KernelFloatType::Float32,
+            crate::kernel::KernelFloatType::Float32
+                .evaluated_machine_negate(OldMachineTerm::var(variable)),
+            0xbf80_0000,
+            0x4f80_0000,
+        ),
+        (
+            KernelFloatType::Float64,
+            crate::kernel::KernelFloatType::Float64
+                .evaluated_machine_negate(OldMachineTerm::var(variable)),
+            0xbff0_0000_0000_0000,
+            0x41f0_0000_0000_0000,
+        ),
+    ] {
+        let expression = crate::kernel::program_expression::cast(
+            ProgramExpression::value(format.value(source)),
+            ProgramType::UInt32,
+        );
+        let facts = PureFactContext::new();
+        let paths = evaluate_program_expression_paths(
+            &ExecutionState::new(),
+            &expression,
+            &facts,
+            &mut ExecutionBudget::default(),
+        )
+        .unwrap();
+        let [path] = paths.as_slice() else {
+            panic!("one cast path")
+        };
+        let [lower_bound, upper_bound] = path.obligations.as_slice() else {
+            panic!("two ordered cast bounds")
+        };
+        for (bound, expected_op, cutoff, opposite_op) in [
+            (lower_bound, GreaterThan, lower, LessEqual),
+            (upper_bound, LessThan, upper, GreaterEqual),
+        ] {
+            let Proposition::ConditionIs(condition, true) = bound.proposition() else {
+                panic!("positive cast bound")
+            };
+            let (actual_format, operator, [left, right]) =
+                condition.operand_view().float_comparison().unwrap();
+            assert_eq!(
+                (actual_format, operator, right.literal_bits()),
+                (format, expected_op, Some(cutoff))
+            );
+            let FloatOperandView::Shared(operand) = left else {
+                panic!("retained cast operand")
+            };
+            assert_eq!(left.negate().unwrap().variable(), Some(variable));
+            let nan = KernelTerm::float_classify(format, FloatClassification::Nan, operand.clone())
+                .unwrap();
+            let opposite = left.evaluated_comparison(opposite_op, right).unwrap();
+            let unordered_or_in_range = facts
+                .clone()
+                .assume_condition_field(StoredConditionTerm::from_root(opposite).unwrap(), false);
+            assert_eq!(bound.known_undefined_behavior(&unordered_or_in_range), None);
+            let nan_facts = unordered_or_in_range
+                .assume_condition_field(StoredConditionTerm::from_root(nan).unwrap(), true);
+            assert_eq!(
+                bound.known_undefined_behavior(&nan_facts),
+                Some(UndefinedBehavior::FloatToIntegerOutOfRange)
+            );
+        }
+    }
+}
+
+#[test]
+fn float_cast_bounds_retain_each_read_declaration() {
+    use crate::kernel::{LocalBindingId, LocalFunctionId, LocalStorageInstance};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+    let declarations = [
+        ("first", ProgramType::Float32),
+        ("second", ProgramType::Float64),
+    ];
+    for (format, order) in [
+        (KernelFloatType::Float32, declarations),
+        (KernelFloatType::Float64, [declarations[1], declarations[0]]),
+    ] {
+        let paths = order.map(|(name, ty)| {
+            let owner = LocalFunctionId::new(None, "float_cast_read".into());
+            owner.record_declaration_spelling(name, false);
+            let binding = LocalBindingId::new(owner, false, 0, Some(name.into()));
+            binding.initialize_program_type(ty);
+            let address = Address::new(
+                AddressBase::AutomaticLocal {
+                    binding,
+                    instance: LocalStorageInstance::Implicit,
+                },
+                AddressOffset::constant(0),
+            );
+            let read = OldMachineTerm::read_named(point.clone(), address, format.load_kind());
+            let expression = crate::kernel::program_expression::cast(
+                ProgramExpression::value(format.value(read)),
+                ProgramType::UInt32,
+            );
+            evaluate_program_expression_paths(
+                &ExecutionState::new(),
+                &expression,
+                &PureFactContext::new(),
+                &mut ExecutionBudget::default(),
+            )
+            .unwrap()
+        });
+        for (paths, (name, ty)) in paths.iter().zip(order) {
+            let [path] = paths.as_slice() else {
+                panic!("one cast path")
+            };
+            assert_eq!(path.obligations.len(), 2);
+            for bound in &path.obligations {
+                let Proposition::ConditionIs(condition, true) = bound.proposition() else {
+                    panic!("positive cast bound");
+                };
+                let (_, _, [FloatOperandView::Shared(source), _]) =
+                    condition.operand_view().float_comparison().unwrap()
+                else {
+                    panic!("shared float source")
+                };
+                let Some(OldMachineTerm::MemoryLoad(at, cell, kind)) =
+                    FloatOperandView::Shared(source).written_operand()
+                else {
+                    panic!("float read")
+                };
+                let AddressBase::AutomaticLocal { binding, .. } = &cell.base else {
+                    panic!("local read")
+                };
+                assert_eq!(at.read_version_id(), point.read_version_id());
+                assert_eq!(*kind, format.load_kind());
+                assert_eq!(binding.spelling(), Some(name));
+                assert_eq!(binding.program_type(), Some(ty));
+            }
+        }
+    }
 }
 
 #[test]
 fn signed_add_overflow_is_native_undefined_behavior() {
-    let state = CState::new();
-    let theorem = prove_c_expression_evaluation(
+    let state = ExecutionState::new();
+    let theorem = prove_program_expression_evaluation(
         state.clone(),
-        c_add(c_int32_literal(2_147_483_647), c_int32_literal(1)),
+        crate::kernel::program_expression::add(
+            crate::kernel::program_expression::int32_literal(2_147_483_647),
+            crate::kernel::program_expression::int32_literal(1),
+        ),
     )
     .expect("concrete add should evaluate");
 
     assert_eq!(
         theorem.proposition(),
-        &Proposition::CExpressionEvaluates {
+        &Proposition::ProgramExpressionEvaluates {
             state: Box::new(state),
-            expression: c_add(c_int32_literal(2_147_483_647), c_int32_literal(1)),
-            outcome: CExpressionOutcome::UndefinedBehavior(CUndefinedBehavior::SignedOverflow),
+            expression: crate::kernel::program_expression::add(
+                crate::kernel::program_expression::int32_literal(2_147_483_647),
+                crate::kernel::program_expression::int32_literal(1)
+            ),
+            outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::SignedOverflow),
         }
     );
 }
@@ -883,53 +1467,58 @@ fn wide_shift_counts_are_checked_before_narrowing() {
                             + u64::from(left_is_64_bit) * 2
                             + u64::from(unsigned_count),
                     );
-                    let count_term = Bitvector32Term::Variable(count_variable);
+                    let count_term = OldMachineTerm::var(count_variable);
                     let (count_value, count_type, count_fact) = if unsigned_count {
                         (
-                            CValue::UInt64(count_term.clone()),
-                            CType::UInt64,
-                            ConditionTerm::uint64_equal(
+                            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
                                 count_term.clone(),
-                                Bitvector32Term::UInt64Constant(count_value_bits),
+                            )),
+                            ProgramType::UInt64,
+                            StoredConditionTerm::uint64_equal(
+                                count_term.clone(),
+                                OldMachineTerm::uint64_constant(count_value_bits),
                             ),
                         )
                     } else {
                         (
-                            CValue::Int64(count_term.clone()),
-                            CType::Int64,
-                            ConditionTerm::int64_equal(
+                            ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(
                                 count_term.clone(),
-                                Bitvector32Term::Int64Constant(count_value_bits as i64),
+                            )),
+                            ProgramType::Int64,
+                            StoredConditionTerm::int64_equal(
+                                count_term.clone(),
+                                OldMachineTerm::int64_constant(count_value_bits as i64),
                             ),
                         )
                     };
                     let (left_value, left_type) = if left_is_64_bit {
-                        (
-                            CValue::Int64(Bitvector32Term::Int64Constant(1)),
-                            CType::Int64,
-                        )
+                        (ProgramValue::int64_literal(1), ProgramType::Int64)
                     } else {
-                        (CValue::Int32(Bitvector32Term::Constant(1)), CType::Int32)
+                        (
+                            crate::kernel::test_terms::int32_literal_value(1),
+                            ProgramType::Int32,
+                        )
                     };
-                    let mut state = CState::new()
+                    let mut state = ExecutionState::new()
                         .with_local("left", left_value.clone())
                         .with_local("count", count_value.clone());
                     state.locals.set_typed("left", left_value, left_type);
                     state.locals.set_typed("count", count_value, count_type);
 
-                    let left = c_variable("left");
-                    let right = c_variable("count");
+                    let left = crate::kernel::program_expression::variable("left");
+                    let right = crate::kernel::program_expression::variable("count");
                     let expression = if shift_left {
-                        c_shift_left(left, right)
+                        crate::kernel::program_expression::shift_left(left, right)
                     } else {
-                        c_shift_right(left, right)
+                        crate::kernel::program_expression::shift_right(left, right)
                     };
-                    let assumptions = PureFactContext::new().assume_condition(count_fact, true);
-                    let paths = evaluate_c_expression_paths(
+                    let assumptions =
+                        PureFactContext::new().assume_condition_field(count_fact, true);
+                    let paths = evaluate_program_expression_paths(
                         &state,
                         &expression,
                         &assumptions,
-                        &mut ExecutionBudget::for_c_expression(&expression),
+                        &mut ExecutionBudget::for_program_expression(&expression),
                     )
                     .expect("wide shift evaluation should stay within its execution budget");
 
@@ -937,14 +1526,14 @@ fn wide_shift_counts_are_checked_before_narrowing() {
                         assert!(
                             paths
                                 .iter()
-                                .any(|path| matches!(path.outcome, CExpressionOutcome::Value(_))),
+                                .any(|path| matches!(path.outcome, ExpressionOutcome::Value(_))),
                             "in-range count unexpectedly lost its value path"
                         );
                         assert!(
                             !paths.iter().any(|path| matches!(
                                 path.outcome,
-                                CExpressionOutcome::UndefinedBehavior(
-                                    CUndefinedBehavior::InvalidShift
+                                ExpressionOutcome::UndefinedBehavior(
+                                    UndefinedBehavior::InvalidShift
                                 )
                             )),
                             "in-range count was reported as undefined behavior"
@@ -953,8 +1542,8 @@ fn wide_shift_counts_are_checked_before_narrowing() {
                         assert!(
                             paths.iter().any(|path| matches!(
                                 path.outcome,
-                                CExpressionOutcome::UndefinedBehavior(
-                                    CUndefinedBehavior::InvalidShift
+                                ExpressionOutcome::UndefinedBehavior(
+                                    UndefinedBehavior::InvalidShift
                                 )
                             )),
                             "left_shift={shift_left}, left64={left_is_64_bit}, unsigned_count={unsigned_count}: {paths:?}"
@@ -962,7 +1551,7 @@ fn wide_shift_counts_are_checked_before_narrowing() {
                         assert!(
                             !paths
                                 .iter()
-                                .any(|path| matches!(path.outcome, CExpressionOutcome::Value(_))),
+                                .any(|path| matches!(path.outcome, ExpressionOutcome::Value(_))),
                             "an out-of-range 64-bit count must not be accepted via its low word"
                         );
                     }
@@ -974,9 +1563,12 @@ fn wide_shift_counts_are_checked_before_narrowing() {
 
 #[test]
 fn condition_evaluation_certifies_c_truthiness_directly() {
-    let state = CState::new();
-    let condition = c_less_than(c_int32_literal(1), c_int32_literal(2));
-    let evaluation = prove_symbolic_c_condition_evaluation(
+    let state = ExecutionState::new();
+    let condition = crate::kernel::program_expression::less_than(
+        crate::kernel::program_expression::int32_literal(1),
+        crate::kernel::program_expression::int32_literal(2),
+    );
+    let evaluation = prove_symbolic_program_condition_evaluation(
         state.clone(),
         condition.clone(),
         PureFactContext::new(),
@@ -988,19 +1580,19 @@ fn condition_evaluation_certifies_c_truthiness_directly() {
             .theorem()
             .proposition()
             .peel_implications(),
-        &Proposition::CConditionEvaluates {
+        &Proposition::ProgramConditionEvaluates {
             state: Box::new(state),
             condition,
-            outcome: CConditionOutcome::Value(true),
+            outcome: ConditionOutcome::Value(true),
         }
     );
 }
 
 #[test]
 fn void_truthiness_is_an_explicit_type_error() {
-    let state = CState::new();
-    let condition = c_void_value();
-    let evaluation = prove_symbolic_c_condition_evaluation(
+    let state = ExecutionState::new();
+    let condition = program_void_value();
+    let evaluation = prove_symbolic_program_condition_evaluation(
         state.clone(),
         condition.clone(),
         PureFactContext::new(),
@@ -1012,26 +1604,32 @@ fn void_truthiness_is_an_explicit_type_error() {
             .theorem()
             .proposition()
             .peel_implications(),
-        &Proposition::CConditionEvaluates {
+        &Proposition::ProgramConditionEvaluates {
             state: Box::new(state.clone()),
             condition,
-            outcome: CConditionOutcome::RuntimeError(CRuntimeError::TypeMismatch),
+            outcome: ConditionOutcome::RuntimeError(RuntimeError::TypeMismatch),
         }
     );
 
     for expression in [
-        c_not(c_void_value()),
-        c_and(c_void_value(), c_int32_literal(1)),
-        c_or(c_void_value(), c_int32_literal(1)),
+        crate::kernel::program_expression::not(program_void_value()),
+        crate::kernel::program_expression::and(
+            program_void_value(),
+            crate::kernel::program_expression::int32_literal(1),
+        ),
+        crate::kernel::program_expression::or(
+            program_void_value(),
+            crate::kernel::program_expression::int32_literal(1),
+        ),
     ] {
-        let theorem = prove_c_expression_evaluation(state.clone(), expression.clone())
+        let theorem = prove_program_expression_evaluation(state.clone(), expression.clone())
             .expect("invalid void truthiness should retain its runtime-error frontier");
         assert_eq!(
             theorem.proposition(),
-            &Proposition::CExpressionEvaluates {
+            &Proposition::ProgramExpressionEvaluates {
                 state: Box::new(state.clone()),
                 expression,
-                outcome: CExpressionOutcome::RuntimeError(CRuntimeError::TypeMismatch),
+                outcome: ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch),
             }
         );
     }
@@ -1039,11 +1637,11 @@ fn void_truthiness_is_an_explicit_type_error() {
 
 #[test]
 fn void_local_declaration_is_an_explicit_type_error() {
-    let paths = execute_c_statement_paths(
-        &CState::new(),
-        &c_declare("invalid", CType::Void),
+    let paths = execute_execution_statement_paths(
+        &ExecutionState::new(),
+        &program_declare("invalid", ProgramType::Void),
         &PureFactContext::new(),
-        CExecutionContext::execute_bodies(&CExecutionEnvironment::new()),
+        ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
         &mut ExecutionBudget::default(),
     )
     .expect("invalid void declarations should execute to a type error");
@@ -1051,38 +1649,45 @@ fn void_local_declaration_is_an_explicit_type_error() {
     assert_eq!(paths.len(), 1);
     assert_eq!(
         &paths[0].outcome,
-        &CStatementOutcome::RuntimeError(CRuntimeError::TypeMismatch)
+        &StatementOutcome::RuntimeError(RuntimeError::TypeMismatch)
     );
 
-    let paths = execute_c_statement_paths(
-        &CState::new(),
-        &c_if(c_void_value(), CStatement::Skip, CStatement::Skip),
+    let paths = execute_execution_statement_paths(
+        &ExecutionState::new(),
+        &program_if(
+            program_void_value(),
+            ProgramStatement::Skip,
+            ProgramStatement::Skip,
+        ),
         &PureFactContext::new(),
-        CExecutionContext::execute_bodies(&CExecutionEnvironment::new()),
+        ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
         &mut ExecutionBudget::default(),
     )
     .expect("a void condition should execute to a type error");
     assert_eq!(paths.len(), 1);
     assert_eq!(
         &paths[0].outcome,
-        &CStatementOutcome::RuntimeError(CRuntimeError::TypeMismatch)
+        &StatementOutcome::RuntimeError(RuntimeError::TypeMismatch)
     );
 }
 
 #[test]
 fn symbolic_condition_evaluation_exposes_both_truthiness_paths() {
     let x = Variable(90);
-    let state = CState::new().with_local("x", int32(Bitvector32Term::Variable(x)));
-    let condition = c_greater_equal(c_variable("x"), c_int32_literal(0));
+    let state = ExecutionState::new().with_local("x", int32(OldMachineTerm::var(x)));
+    let condition = crate::kernel::program_expression::greater_equal(
+        crate::kernel::program_expression::variable("x"),
+        crate::kernel::program_expression::int32_literal(0),
+    );
     let evaluation =
-        prove_symbolic_c_condition_evaluation(state, condition, PureFactContext::new());
+        prove_symbolic_program_condition_evaluation(state, condition, PureFactContext::new());
 
     let outcomes = evaluation
         .paths()
         .iter()
         .map(
             |path| match path.theorem().proposition().peel_implications() {
-                Proposition::CConditionEvaluates { outcome, .. } => outcome.clone(),
+                Proposition::ProgramConditionEvaluates { outcome, .. } => outcome.clone(),
                 proposition => panic!("unexpected condition theorem {proposition:?}"),
             },
         )
@@ -1090,27 +1695,96 @@ fn symbolic_condition_evaluation_exposes_both_truthiness_paths() {
     assert_eq!(
         outcomes,
         BTreeSet::from([
-            CConditionOutcome::Value(false),
-            CConditionOutcome::Value(true),
+            ConditionOutcome::Value(false),
+            ConditionOutcome::Value(true),
         ])
     );
 }
 
 #[test]
+fn symbolic_condition_theorems_keep_the_written_match() {
+    use crate::kernel::{KernelMatch, KernelMatchArm, KernelTermExport};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let format = MachineIntegerType::Int32;
+    let ty = KernelType::Program(format.program_type());
+    let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+    let matched = KernelMatch::new(
+        ty.clone(),
+        scrutinee,
+        vec![(
+            KernelMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![],
+                binding_names: Default::default(),
+            },
+            KernelTerm::variable(ty, Variable(996_034)),
+        )],
+    )
+    .unwrap()
+    .into_term();
+    let condition =
+        ProgramExpression::value(crate::kernel::ExecutionValue::Shared(matched.clone()));
+    let zero = KernelTerm::machine_word(format, 0);
+    let comparison = StoredConditionTerm::machine_compare_views(
+        format,
+        CompareRelation::Equal,
+        [
+            MachineOperandView::Shared(&matched),
+            MachineOperandView::Shared(&zero),
+        ],
+    );
+    let exports = KernelTermExport::machine_export_count();
+    let arm_outputs = KernelMatch::scalar_output_count();
+
+    let evaluation = prove_symbolic_program_condition_evaluation(
+        ExecutionState::new(),
+        condition,
+        PureFactContext::new(),
+    );
+    assert_eq!(evaluation.paths().len(), 2);
+    for (path, truth) in evaluation.paths().iter().zip([true, false]) {
+        assert_eq!(path.outcome(), &ConditionOutcome::Value(truth));
+        assert!(path.obligations().is_empty());
+        let expected = Proposition::condition_is(comparison.clone(), !truth);
+        assert!(
+            path.facts()
+                .iter()
+                .any(|fact| fact.proposition() == &expected)
+        );
+        let Proposition::ProgramConditionEvaluates {
+            condition: ProgramExpression::Value(value),
+            outcome: ConditionOutcome::Value(outcome),
+            ..
+        } = path.theorem().proposition().peel_implications()
+        else {
+            panic!("expected a condition theorem for the written match");
+        };
+        assert_eq!(*outcome, truth);
+        assert_eq!(value.producer_root().as_ref(), Some(&matched));
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+}
+
+#[test]
 fn int32_subtraction_is_native() {
-    let state = CState::new();
-    let statement = c_return(c_subtract(c_int32_literal(7), c_int32_literal(2)));
+    let state = ExecutionState::new();
+    let statement = program_return(crate::kernel::program_expression::subtract(
+        crate::kernel::program_expression::int32_literal(7),
+        crate::kernel::program_expression::int32_literal(2),
+    ));
     let theorem =
-        prove_symbolic_c_execution(state.clone(), statement.clone(), PureFactContext::new())
+        prove_symbolic_program_execution(state.clone(), statement.clone(), PureFactContext::new())
             .expect("concrete subtraction should execute");
 
     assert_eq!(
         theorem.proposition(),
-        &Proposition::CStatementExecutes {
+        &Proposition::ProgramStatementVerifies {
             state: Box::new(state.clone()),
             statement: Box::new(statement),
-            outcome: CStatementOutcome::Return {
-                value: int32(5),
+            outcome: StatementOutcome::Return {
+                value: int32(5).into(),
                 state: Box::new(state),
             },
         }
@@ -1119,71 +1793,97 @@ fn int32_subtraction_is_native() {
 
 #[test]
 fn nonnegative_ordered_subtraction_does_not_overflow() {
-    let position = Bitvector32Term::Variable(Variable(24));
-    let length = Bitvector32Term::Variable(Variable(25));
+    let position = OldMachineTerm::var(Variable(24));
+    let length = OldMachineTerm::var(Variable(25));
     let assumptions = PureFactContext::new()
-        .assume_condition(
-            ConditionTerm::signed_greater_equal(position.clone(), Bitvector32Term::Constant(0)),
+        .assume_condition_field(
+            StoredConditionTerm::signed_greater_equal(
+                position.clone(),
+                OldMachineTerm::constant(0),
+            ),
             true,
         )
-        .assume_condition(
-            ConditionTerm::signed_greater_equal(length.clone(), position.clone()),
+        .assume_condition_field(
+            StoredConditionTerm::signed_greater_equal(length.clone(), position.clone()),
             true,
         );
 
     assert_eq!(
-        assumptions.decide(&ConditionTerm::signed_subtract_overflows(length, position)),
+        assumptions.decide_boolean_operand(
+            StoredConditionTerm::signed_subtract_overflows(length, position).producer_view()
+        ),
         Some(false)
     );
 }
 
 #[test]
 fn signed_subtract_overflow_is_native_undefined_behavior() {
-    let state = CState::new();
-    let theorem = prove_c_expression_evaluation(
+    let state = ExecutionState::new();
+    let theorem = prove_program_expression_evaluation(
         state.clone(),
-        c_subtract(c_int32_literal(2_147_483_648), c_int32_literal(1)),
+        crate::kernel::program_expression::subtract(
+            crate::kernel::program_expression::int32_literal(2_147_483_648),
+            crate::kernel::program_expression::int32_literal(1),
+        ),
     )
     .expect("concrete subtraction should evaluate");
 
     assert_eq!(
         theorem.proposition(),
-        &Proposition::CExpressionEvaluates {
+        &Proposition::ProgramExpressionEvaluates {
             state: Box::new(state),
-            expression: c_subtract(c_int32_literal(2_147_483_648), c_int32_literal(1)),
-            outcome: CExpressionOutcome::UndefinedBehavior(CUndefinedBehavior::SignedOverflow),
+            expression: crate::kernel::program_expression::subtract(
+                crate::kernel::program_expression::int32_literal(2_147_483_648),
+                crate::kernel::program_expression::int32_literal(1)
+            ),
+            outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::SignedOverflow),
         }
     );
 }
 
 #[test]
 fn int32_comparisons_return_c_int32_zero_or_one() {
-    let state = CState::new();
+    let state = ExecutionState::new();
     let examples = [
         (
-            c_less_equal(c_int32_literal(2), c_int32_literal(2)),
+            crate::kernel::program_expression::less_equal(
+                crate::kernel::program_expression::int32_literal(2),
+                crate::kernel::program_expression::int32_literal(2),
+            ),
             int32(1),
         ),
         (
-            c_greater_than(c_int32_literal(3), c_int32_literal(2)),
+            crate::kernel::program_expression::greater_than(
+                crate::kernel::program_expression::int32_literal(3),
+                crate::kernel::program_expression::int32_literal(2),
+            ),
             int32(1),
         ),
         (
-            c_greater_equal(c_int32_literal(2), c_int32_literal(3)),
+            crate::kernel::program_expression::greater_equal(
+                crate::kernel::program_expression::int32_literal(2),
+                crate::kernel::program_expression::int32_literal(3),
+            ),
             int32(0),
         ),
-        (c_equal(c_int32_literal(4), c_int32_literal(4)), int32(1)),
+        (
+            crate::kernel::program_expression::equal(
+                crate::kernel::program_expression::int32_literal(4),
+                crate::kernel::program_expression::int32_literal(4),
+            ),
+            int32(1),
+        ),
     ];
 
     for (expression, expected) in examples {
-        let theorem = prove_c_expression_evaluation(state.clone(), expression.clone())
+        let theorem = prove_program_expression_evaluation(state.clone(), expression.clone())
             .expect("comparison should evaluate");
         assert_eq!(
             theorem.proposition(),
-            &Proposition::CExpressionEvaluates {
+            &Proposition::ProgramExpressionEvaluates {
                 state: Box::new(state.clone()),
                 expression,
-                outcome: CExpressionOutcome::Value(expected),
+                outcome: ExpressionOutcome::Value((expected).into()),
             }
         );
     }
@@ -1191,42 +1891,48 @@ fn int32_comparisons_return_c_int32_zero_or_one() {
 
 #[test]
 fn pointer_equality_returns_c_int32_zero_or_one() {
-    let p = Pointer {
-        block: "array".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let same = Pointer {
-        block: "array".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let next = Pointer {
-        block: "array".into(),
-        offset: PointerOffsetTerm::Constant(4),
-    };
-    let other = Pointer {
-        block: "other".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let state = CState::new()
-        .with_local("p", CValue::pointer(p))
-        .with_local("same", CValue::pointer(same))
-        .with_local("next", CValue::pointer(next))
-        .with_local("other", CValue::pointer(other));
+    let p = Address::new("array".into(), AddressOffset::constant(0));
+    let same = Address::new("array".into(), AddressOffset::constant(0));
+    let next = Address::new("array".into(), AddressOffset::constant(4));
+    let other = Address::new("other".into(), AddressOffset::constant(0));
+    let state = ExecutionState::new()
+        .with_local("p", ProgramValue::pointer(p))
+        .with_local("same", ProgramValue::pointer(same))
+        .with_local("next", ProgramValue::pointer(next))
+        .with_local("other", ProgramValue::pointer(other));
     let examples = [
-        (c_equal(c_variable("p"), c_variable("same")), int32(1)),
-        (c_equal(c_variable("p"), c_variable("next")), int32(0)),
-        (c_equal(c_variable("p"), c_variable("other")), int32(0)),
+        (
+            crate::kernel::program_expression::equal(
+                crate::kernel::program_expression::variable("p"),
+                crate::kernel::program_expression::variable("same"),
+            ),
+            int32(1),
+        ),
+        (
+            crate::kernel::program_expression::equal(
+                crate::kernel::program_expression::variable("p"),
+                crate::kernel::program_expression::variable("next"),
+            ),
+            int32(0),
+        ),
+        (
+            crate::kernel::program_expression::equal(
+                crate::kernel::program_expression::variable("p"),
+                crate::kernel::program_expression::variable("other"),
+            ),
+            int32(0),
+        ),
     ];
 
     for (expression, expected) in examples {
-        let theorem = prove_c_expression_evaluation(state.clone(), expression.clone())
+        let theorem = prove_program_expression_evaluation(state.clone(), expression.clone())
             .expect("pointer equality should evaluate");
         assert_eq!(
             theorem.proposition(),
-            &Proposition::CExpressionEvaluates {
+            &Proposition::ProgramExpressionEvaluates {
                 state: Box::new(state.clone()),
                 expression,
-                outcome: CExpressionOutcome::Value(expected),
+                outcome: ExpressionOutcome::Value((expected).into()),
             }
         );
     }
@@ -1234,43 +1940,43 @@ fn pointer_equality_returns_c_int32_zero_or_one() {
 
 #[test]
 fn pointer_values_preserve_their_exact_c_types_without_changing_address_identity() {
-    let address = Pointer {
-        block: "same-address".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let int32_pointer = CValue::typed_pointer(address.clone(), CType::Int32Pointer);
-    let uint8_pointer = CValue::typed_pointer(address.clone(), CType::UInt8Pointer);
+    let address = Address::new("same-address".into(), AddressOffset::constant(0));
+    let int32_pointer = ProgramValue::typed_pointer(address.clone(), ProgramType::Int32Pointer);
+    let uint8_pointer = ProgramValue::typed_pointer(address.clone(), ProgramType::UInt8Pointer);
 
-    assert_eq!(int32_pointer.c_type(), CType::Int32Pointer);
-    assert_eq!(uint8_pointer.c_type(), CType::UInt8Pointer);
-    let CValue::Pointer(int32_pointer) = int32_pointer else {
+    assert_eq!(int32_pointer.program_type(), ProgramType::Int32Pointer);
+    assert_eq!(uint8_pointer.program_type(), ProgramType::UInt8Pointer);
+    let ProgramValue::Pointer(int32_pointer) = int32_pointer else {
         unreachable!();
     };
-    let CValue::Pointer(uint8_pointer) = uint8_pointer else {
+    let ProgramValue::Pointer(uint8_pointer) = uint8_pointer else {
         unreachable!();
     };
-    assert_eq!(int32_pointer.pointer(), uint8_pointer.pointer());
+    assert_eq!(int32_pointer.address(), uint8_pointer.address());
 }
 
 #[test]
 fn explicit_wide_integer_pointer_cast_accepts_only_proven_null_without_origin() {
-    let word = Bitvector32Term::Variable(Variable(4242));
-    for value in [CValue::UInt64(word.clone()), CValue::Int64(word.clone())] {
+    let word = OldMachineTerm::var(Variable(4242));
+    for value in [
+        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(word.clone())),
+        ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(word.clone())),
+    ] {
         for known_value in [None, Some(0), Some(4)] {
             let mut assumptions = PureFactContext::new();
             if let Some(known) = known_value {
-                assumptions = assumptions.assume_condition(
-                    ConditionTerm::uint64_equal(
+                assumptions = assumptions.assume_condition_field(
+                    StoredConditionTerm::uint64_equal(
                         word.clone(),
-                        Bitvector32Term::UInt64Constant(known),
+                        OldMachineTerm::uint64_constant(known),
                     ),
                     true,
                 );
             }
             let mut obligations = Vec::new();
-            let cast = crate::kernel::eval::cast_c_value_to_type(
+            let cast = crate::kernel::eval::cast_program_value_to_type(
                 value.clone(),
-                CType::UInt8Pointer,
+                ProgramType::UInt8Pointer,
                 crate::kernel::eval::IntegerConversion::Modular,
                 &mut obligations,
                 &assumptions,
@@ -1278,10 +1984,10 @@ fn explicit_wide_integer_pointer_cast_accepts_only_proven_null_without_origin() 
             if known_value == Some(0) {
                 assert_eq!(
                     cast.unwrap(),
-                    CValue::typed_pointer(Pointer::null(), CType::UInt8Pointer),
+                    ProgramValue::typed_pointer(Address::null(), ProgramType::UInt8Pointer),
                 );
             } else {
-                assert!(matches!(cast, Err(CRuntimeError::PointerConversion(_))));
+                assert!(matches!(cast, Err(RuntimeError::PointerConversion(_))));
             }
             // An unknown integer must not acquire a pointer by leaving an
             // unproved null obligation behind.
@@ -1292,15 +1998,12 @@ fn explicit_wide_integer_pointer_cast_accepts_only_proven_null_without_origin() 
 
 #[test]
 fn pointer_cast_retags_the_view_but_pointer_type_mismatch_is_not_implicit() {
-    let address = Pointer {
-        block: "typed-pointer".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let mut state = CState::new();
+    let address = Address::new("typed-pointer".into(), AddressOffset::constant(0));
+    let mut state = ExecutionState::new();
     state.locals.set_typed_with_all_qualifiers(
         "int32_p",
-        CValue::typed_pointer_with_pointee_constant(address.clone(), CType::Int32Pointer, true),
-        CType::Int32Pointer,
+        ProgramValue::typed_pointer(address.clone(), ProgramType::Int32Pointer),
+        ProgramType::Int32Pointer,
         false,
         false,
         false,
@@ -1308,59 +2011,57 @@ fn pointer_cast_retags_the_view_but_pointer_type_mismatch_is_not_implicit() {
     );
     state.locals.set_typed(
         "uint8_p",
-        CValue::pointer(address.clone()),
-        CType::UInt8Pointer,
+        ProgramValue::pointer(address.clone()),
+        ProgramType::UInt8Pointer,
     );
 
-    let cast = c_cast(c_variable("int32_p"), CType::UInt8Pointer);
-    let cast_theorem = prove_c_expression_evaluation(state.clone(), cast.clone())
+    let cast = crate::kernel::program_expression::cast(
+        crate::kernel::program_expression::variable("int32_p"),
+        ProgramType::UInt8Pointer,
+    );
+    let cast_theorem = prove_program_expression_evaluation(state.clone(), cast.clone())
         .expect("an explicit pointer cast should evaluate");
-    let Proposition::CExpressionEvaluates {
-        outcome: CExpressionOutcome::Value(value),
+    let Proposition::ProgramExpressionEvaluates {
+        outcome: ExpressionOutcome::Value(value),
         ..
     } = cast_theorem.proposition()
     else {
         panic!("explicit pointer cast did not produce a value");
     };
-    assert_eq!(value.c_type(), CType::UInt8Pointer);
-    let CValue::Pointer(value) = value else {
+    assert_eq!(value.value().program_type(), ProgramType::UInt8Pointer);
+    let ProgramValue::Pointer(value) = value.old_form() else {
         unreachable!();
     };
-    assert_eq!(value.pointer(), &address);
-    assert!(
-        value.pointee_constant(),
-        "a byte view must retain source const qualification"
-    );
-    let (spec_value, _) = c_evaluate_spec_expression_at_state(
+    assert_eq!(value.address(), &address);
+    let (spec_value, _) = program_evaluate_speprogram_expression_at_state(
         &state,
         &SpecExpression::Cast(
-            Box::new(SpecExpression::Value(
-                CValue::typed_pointer_with_pointee_constant(
-                    address.clone(),
-                    CType::Int32Pointer,
-                    true,
-                ),
-            )),
-            CType::UInt8Pointer,
+            Box::new(SpecExpression::value(ProgramValue::typed_pointer(
+                address.clone(),
+                ProgramType::Int32Pointer,
+            ))),
+            ProgramType::UInt8Pointer,
         ),
         None,
         &PureFactContext::new(),
     )
     .unwrap();
-    let CValue::Pointer(spec_pointer) = spec_value else {
+    let ProgramValue::Pointer(spec_pointer) = spec_value else {
         panic!("byte-view spec cast must yield a pointer");
     };
-    assert_eq!(spec_pointer.pointer(), &address);
-    assert!(spec_pointer.pointee_constant());
+    assert_eq!(spec_pointer.address(), &address);
 
-    let equality = c_equal(c_variable("int32_p"), c_variable("uint8_p"));
-    let equality_theorem = prove_c_expression_evaluation(state, equality.clone())
+    let equality = crate::kernel::program_expression::equal(
+        crate::kernel::program_expression::variable("int32_p"),
+        crate::kernel::program_expression::variable("uint8_p"),
+    );
+    let equality_theorem = prove_program_expression_evaluation(state, equality.clone())
         .expect("a mismatched pointer comparison should retain its error frontier");
     assert!(matches!(
         equality_theorem.proposition(),
-        Proposition::CExpressionEvaluates {
+        Proposition::ProgramExpressionEvaluates {
             expression,
-            outcome: CExpressionOutcome::RuntimeError(CRuntimeError::TypeMismatch),
+            outcome: ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch),
             ..
         } if expression == &equality
     ));
@@ -1368,34 +2069,34 @@ fn pointer_cast_retags_the_view_but_pointer_type_mismatch_is_not_implicit() {
 
 #[test]
 fn spec_pointer_equality_lowers_to_a_pure_fact() {
-    let left = Pointer::symbolic(Variable(22_100));
-    let right = Pointer::symbolic(Variable(22_101));
-    let equality = ConditionTerm::PointerValueEqual(
-        Box::new(CPointerValue::new(left.clone(), CType::Int32Pointer)),
-        Box::new(CPointerValue::new(right.clone(), CType::Int32Pointer)),
+    let left = Address::symbolic(Variable(22_100));
+    let right = Address::symbolic(Variable(22_101));
+    let equality = StoredConditionTerm::written_pointer_equal(
+        &Pointer::new(left.clone(), ProgramType::Int32Pointer),
+        &Pointer::new(right.clone(), ProgramType::Int32Pointer),
     );
 
     assert_eq!(
-        c_value_comparison_proposition(
-            &CValue::pointer(left.clone()),
-            CComparisonOperator::Equal,
-            &CValue::pointer(right.clone()),
+        program_value_comparison_proposition(
+            &ProgramValue::pointer(left.clone()),
+            ComparisonOperator::Equal,
+            &ProgramValue::pointer(right.clone()),
         ),
-        Some(Proposition::ConditionIs(equality.clone(), true)),
+        Some(Proposition::condition_is(equality.clone(), true)),
     );
     assert_eq!(
-        c_value_comparison_proposition(
-            &CValue::pointer(left.clone()),
-            CComparisonOperator::NotEqual,
-            &CValue::pointer(right),
+        program_value_comparison_proposition(
+            &ProgramValue::pointer(left.clone()),
+            ComparisonOperator::NotEqual,
+            &ProgramValue::pointer(right),
         ),
-        Some(Proposition::ConditionIs(equality, false)),
+        Some(Proposition::condition_is(equality, false)),
     );
     assert_eq!(
-        c_value_comparison_proposition(
-            &CValue::pointer(left),
-            CComparisonOperator::LessThan,
-            &CValue::Int32(Bitvector32Term::Constant(0)),
+        program_value_comparison_proposition(
+            &ProgramValue::pointer(left),
+            ComparisonOperator::LessThan,
+            &crate::kernel::test_terms::int32_literal_value(0),
         ),
         None,
     );
@@ -1403,46 +2104,70 @@ fn spec_pointer_equality_lowers_to_a_pure_fact() {
 
 #[test]
 fn finite_float_context_proves_reflexive_comparisons() {
-    let value = Bitvector32Term::Variable(Variable(22_102));
-    let finite = ConditionTerm::float64_classification(value.clone(), CFloatClassification::Finite);
-    let assumptions = PureFactContext::new().assume_condition(finite, true);
+    let value = OldMachineTerm::var(Variable(22_102));
+    let finite = crate::kernel::KernelFloatType::Float64
+        .classification(value.clone(), FloatClassification::Finite);
+    let assumptions = PureFactContext::new().assume_condition_field(finite, true);
 
     assert_eq!(
-        assumptions.decide(&ConditionTerm::float64_compare(
-            value.clone(),
-            value.clone(),
-            CComparisonOperator::Equal,
-        )),
+        assumptions.decide_boolean_operand(
+            crate::kernel::KernelFloatType::Float64
+                .comparison(value.clone(), value.clone(), ComparisonOperator::Equal,)
+                .producer_view()
+        ),
         Some(true)
     );
     assert_eq!(
-        assumptions.decide(&ConditionTerm::float64_compare(
-            value.clone(),
-            value,
-            CComparisonOperator::NotEqual,
-        )),
+        assumptions.decide_boolean_operand(
+            crate::kernel::KernelFloatType::Float64
+                .comparison(value.clone(), value, ComparisonOperator::NotEqual,)
+                .producer_view()
+        ),
         Some(false)
     );
 }
 
 #[test]
-fn spec_pointer_order_lowers_same_block_offsets() {
-    let left = Pointer {
-        block: "array".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let right = Pointer {
-        block: "array".into(),
-        offset: PointerOffsetTerm::Constant(4),
-    };
+fn finite_structural_float_read_proves_reflexive_comparison() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let memory = crate::kernel::intern_memory(SymbolicMemory::new());
+    let pointer = Address::symbolic(Variable(22_103));
+    let value = crate::kernel::eval::scalar_read_for_exact_cell(
+        &memory,
+        &pointer,
+        crate::kernel::LoadKind::Float64,
+        8,
+    );
+    let finite = crate::kernel::KernelFloatType::Float64
+        .classification(value.clone(), FloatClassification::Finite);
+    let assumptions = PureFactContext::new().assume_condition_field(finite.clone(), true);
     assert_eq!(
-        c_value_comparison_proposition(
-            &CValue::pointer(left),
-            CComparisonOperator::LessThan,
-            &CValue::pointer(right),
+        assumptions.decide_boolean_operand(finite.producer_view()),
+        Some(true),
+        "held finiteness"
+    );
+    assert_eq!(
+        assumptions.decide_boolean_operand(
+            crate::kernel::KernelFloatType::Float64
+                .comparison(value.clone(), value, ComparisonOperator::Equal,)
+                .producer_view()
         ),
-        Some(Proposition::ConditionIs(
-            ConditionTerm::Constant(true),
+        Some(true)
+    );
+}
+
+#[test]
+fn spec_pointer_order_lowers_same_block_offsets() {
+    let left = Address::new("array".into(), AddressOffset::constant(0));
+    let right = Address::new("array".into(), AddressOffset::constant(4));
+    assert_eq!(
+        program_value_comparison_proposition(
+            &ProgramValue::pointer(left),
+            ComparisonOperator::LessThan,
+            &ProgramValue::pointer(right),
+        ),
+        Some(Proposition::condition_is(
+            crate::kernel::StoredConditionTerm::constant(true),
             true,
         )),
     );
@@ -1450,8 +2175,8 @@ fn spec_pointer_order_lowers_same_block_offsets() {
 
 #[test]
 fn symbolic_pointer_truthiness_keeps_null_and_nonnull_paths() {
-    let paths = c_truthiness_paths(
-        CValue::pointer(Pointer::symbolic(Variable(22_000))),
+    let paths = program_truthiness_paths(
+        ProgramValue::pointer(Address::symbolic(Variable(22_000))),
         Vec::new().into(),
         Vec::new(),
         &PureFactContext::new(),
@@ -1464,98 +2189,139 @@ fn symbolic_pointer_truthiness_keeps_null_and_nonnull_paths() {
 
 #[test]
 fn pointer_equality_accepts_int32_zero_as_null_pointer_constant() {
-    let null = Pointer {
-        block: "null".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let nonnull = Pointer {
-        block: "array".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let state = CState::new()
-        .with_local("nullp", CValue::pointer(null))
-        .with_local("p", CValue::pointer(nonnull));
+    let null = Address::new("null".into(), AddressOffset::constant(0));
+    let nonnull = Address::new("array".into(), AddressOffset::constant(0));
+    let state = ExecutionState::new()
+        .with_local("nullp", ProgramValue::pointer(null))
+        .with_local("p", ProgramValue::pointer(nonnull));
     let examples = [
-        (c_equal(c_variable("nullp"), c_int32_literal(0)), int32(1)),
-        (c_equal(c_int32_literal(0), c_variable("nullp")), int32(1)),
-        (c_equal(c_variable("p"), c_int32_literal(0)), int32(0)),
+        (
+            crate::kernel::program_expression::equal(
+                crate::kernel::program_expression::variable("nullp"),
+                crate::kernel::program_expression::int32_literal(0),
+            ),
+            int32(1),
+        ),
+        (
+            crate::kernel::program_expression::equal(
+                crate::kernel::program_expression::int32_literal(0),
+                crate::kernel::program_expression::variable("nullp"),
+            ),
+            int32(1),
+        ),
+        (
+            crate::kernel::program_expression::equal(
+                crate::kernel::program_expression::variable("p"),
+                crate::kernel::program_expression::int32_literal(0),
+            ),
+            int32(0),
+        ),
     ];
 
     for (expression, expected) in examples {
-        let theorem = prove_c_expression_evaluation(state.clone(), expression.clone())
+        let theorem = prove_program_expression_evaluation(state.clone(), expression.clone())
             .expect("null equality should evaluate");
         assert_eq!(
             theorem.proposition(),
-            &Proposition::CExpressionEvaluates {
+            &Proposition::ProgramExpressionEvaluates {
                 state: Box::new(state.clone()),
                 expression,
-                outcome: CExpressionOutcome::Value(expected),
+                outcome: ExpressionOutcome::Value((expected).into()),
             }
         );
     }
 
-    let invalid = c_equal(c_variable("p"), c_int32_literal(1));
-    let theorem = prove_c_expression_evaluation(state.clone(), invalid.clone())
+    let invalid = crate::kernel::program_expression::equal(
+        crate::kernel::program_expression::variable("p"),
+        crate::kernel::program_expression::int32_literal(1),
+    );
+    let theorem = prove_program_expression_evaluation(state.clone(), invalid.clone())
         .expect("invalid pointer equality should evaluate");
     assert_eq!(
         theorem.proposition(),
-        &Proposition::CExpressionEvaluates {
+        &Proposition::ProgramExpressionEvaluates {
             state: Box::new(state),
             expression: invalid,
-            outcome: CExpressionOutcome::RuntimeError(CRuntimeError::TypeMismatch),
+            outcome: ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch),
         }
     );
 }
 
 #[test]
 fn not_equal_and_not_return_c_int32_zero_or_one() {
-    let null = Pointer {
-        block: "null".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let p = Pointer {
-        block: "array".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let same = Pointer {
-        block: "array".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let next = Pointer {
-        block: "array".into(),
-        offset: PointerOffsetTerm::Constant(4),
-    };
-    let state = CState::new()
-        .with_local("nullp", CValue::pointer(null))
-        .with_local("p", CValue::pointer(p))
-        .with_local("same", CValue::pointer(same))
-        .with_local("next", CValue::pointer(next));
+    let null = Address::new("null".into(), AddressOffset::constant(0));
+    let p = Address::new("array".into(), AddressOffset::constant(0));
+    let same = Address::new("array".into(), AddressOffset::constant(0));
+    let next = Address::new("array".into(), AddressOffset::constant(4));
+    let state = ExecutionState::new()
+        .with_local("nullp", ProgramValue::pointer(null))
+        .with_local("p", ProgramValue::pointer(p))
+        .with_local("same", ProgramValue::pointer(same))
+        .with_local("next", ProgramValue::pointer(next));
     let examples = [
         (
-            c_not_equal(c_int32_literal(4), c_int32_literal(5)),
+            crate::kernel::program_expression::not_equal(
+                crate::kernel::program_expression::int32_literal(4),
+                crate::kernel::program_expression::int32_literal(5),
+            ),
             int32(1),
         ),
-        (c_not_equal(c_variable("p"), c_variable("same")), int32(0)),
-        (c_not_equal(c_variable("p"), c_variable("next")), int32(1)),
         (
-            c_not_equal(c_variable("nullp"), c_int32_literal(0)),
+            crate::kernel::program_expression::not_equal(
+                crate::kernel::program_expression::variable("p"),
+                crate::kernel::program_expression::variable("same"),
+            ),
             int32(0),
         ),
-        (c_not(c_int32_literal(0)), int32(1)),
-        (c_not(c_int32_literal(7)), int32(0)),
-        (c_not(c_variable("nullp")), int32(1)),
-        (c_not(c_variable("p")), int32(0)),
+        (
+            crate::kernel::program_expression::not_equal(
+                crate::kernel::program_expression::variable("p"),
+                crate::kernel::program_expression::variable("next"),
+            ),
+            int32(1),
+        ),
+        (
+            crate::kernel::program_expression::not_equal(
+                crate::kernel::program_expression::variable("nullp"),
+                crate::kernel::program_expression::int32_literal(0),
+            ),
+            int32(0),
+        ),
+        (
+            crate::kernel::program_expression::not(
+                crate::kernel::program_expression::int32_literal(0),
+            ),
+            int32(1),
+        ),
+        (
+            crate::kernel::program_expression::not(
+                crate::kernel::program_expression::int32_literal(7),
+            ),
+            int32(0),
+        ),
+        (
+            crate::kernel::program_expression::not(crate::kernel::program_expression::variable(
+                "nullp",
+            )),
+            int32(1),
+        ),
+        (
+            crate::kernel::program_expression::not(crate::kernel::program_expression::variable(
+                "p",
+            )),
+            int32(0),
+        ),
     ];
 
     for (expression, expected) in examples {
-        let theorem = prove_c_expression_evaluation(state.clone(), expression.clone())
+        let theorem = prove_program_expression_evaluation(state.clone(), expression.clone())
             .expect("logical expression should evaluate");
         assert_eq!(
             theorem.proposition(),
-            &Proposition::CExpressionEvaluates {
+            &Proposition::ProgramExpressionEvaluates {
                 state: Box::new(state.clone()),
                 expression,
-                outcome: CExpressionOutcome::Value(expected),
+                outcome: ExpressionOutcome::Value((expected).into()),
             }
         );
     }
@@ -1563,89 +2329,164 @@ fn not_equal_and_not_return_c_int32_zero_or_one() {
 
 #[test]
 fn logical_and_or_short_circuit_right_operand() {
-    let invalid_pointer = Pointer {
-        block: "missing".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let invalid_load = c_typed_load(c_pointer_value(invalid_pointer), CType::Int32);
-    let state = CState::new().with_resource_context(view_memory_context(
-        Pointer {
-            block: "missing".into(),
-            offset: PointerOffsetTerm::Constant(0),
-        },
+    let invalid_pointer = Address::new("missing".into(), AddressOffset::constant(0));
+    let invalid_load = crate::kernel::program_expression::typed_load(
+        crate::kernel::program_expression::pointer_value(invalid_pointer),
+        ProgramType::Int32,
+    );
+    let state = ExecutionState::new().with_resource_context(view_memory_context(
+        Address::new("missing".into(), AddressOffset::constant(0)),
         0,
         1,
     ));
     let examples = [
-        (c_and(c_int32_literal(0), invalid_load.clone()), int32(0)),
-        (c_or(c_int32_literal(1), invalid_load.clone()), int32(1)),
+        (
+            crate::kernel::program_expression::and(
+                crate::kernel::program_expression::int32_literal(0),
+                invalid_load.clone(),
+            ),
+            int32(0),
+        ),
+        (
+            crate::kernel::program_expression::or(
+                crate::kernel::program_expression::int32_literal(1),
+                invalid_load.clone(),
+            ),
+            int32(1),
+        ),
     ];
 
     for (expression, expected) in examples {
-        let theorem = prove_c_expression_evaluation(state.clone(), expression.clone())
+        let theorem = prove_program_expression_evaluation(state.clone(), expression.clone())
             .expect("short-circuit expression should evaluate");
         assert_eq!(
             theorem.proposition(),
-            &Proposition::CExpressionEvaluates {
+            &Proposition::ProgramExpressionEvaluates {
                 state: Box::new(state.clone()),
                 expression,
-                outcome: CExpressionOutcome::Value(expected),
+                outcome: ExpressionOutcome::Value((expected).into()),
             }
         );
     }
 
     assert!(
-        prove_c_expression_evaluation(
+        prove_program_expression_evaluation(
             state.clone(),
-            c_and(c_int32_literal(1), invalid_load.clone()),
+            crate::kernel::program_expression::and(
+                crate::kernel::program_expression::int32_literal(1),
+                invalid_load.clone()
+            ),
         )
         .is_none()
     );
-    assert!(prove_c_expression_evaluation(state, c_or(c_int32_literal(0), invalid_load)).is_none());
+    assert!(
+        prove_program_expression_evaluation(
+            state,
+            crate::kernel::program_expression::or(
+                crate::kernel::program_expression::int32_literal(0),
+                invalid_load
+            )
+        )
+        .is_none()
+    );
 }
 
 #[test]
 fn void_pointer_dereferences_report_indeterminate_pointee_type() {
-    let pointer = Pointer {
-        block: "array".into(),
-        offset: PointerOffsetTerm::Constant(0),
+    let pointer = Address::new("array".into(), AddressOffset::constant(0));
+    let pointer_value = || {
+        crate::kernel::program_expression::typed_pointer_value(
+            pointer.clone(),
+            ProgramType::VoidPointer,
+        )
     };
-    let pointer_value = || c_typed_pointer_value(pointer.clone(), CType::VoidPointer);
     let expressions = [
-        c_load(pointer_value()),
-        c_index(pointer_value(), c_int32_literal(1)),
+        crate::kernel::program_expression::load(pointer_value()),
+        crate::kernel::program_expression::index(
+            pointer_value(),
+            crate::kernel::program_expression::int32_literal(1),
+        ),
     ];
 
     for expression in expressions {
-        let theorem = prove_c_expression_evaluation(CState::new(), expression.clone())
-            .expect("a void-pointer dereference should produce an explicit model error");
+        let theorem =
+            prove_program_expression_evaluation(ExecutionState::new(), expression.clone())
+                .expect("a void-pointer dereference should produce an explicit model error");
         assert_eq!(
             theorem.proposition(),
-            &Proposition::CExpressionEvaluates {
-                state: Box::new(CState::new()),
+            &Proposition::ProgramExpressionEvaluates {
+                state: Box::new(ExecutionState::new()),
                 expression,
-                outcome: CExpressionOutcome::RuntimeError(CRuntimeError::IndeterminatePointeeType,),
+                outcome: ExpressionOutcome::RuntimeError(RuntimeError::IndeterminatePointeeType,),
             }
         );
     }
 }
 
 #[test]
+fn dereferences_refuse_a_scalar_match_without_exporting_its_arms() {
+    use crate::kernel::execution_value::ExecutionValue;
+    use crate::kernel::program_expression::{load, typed_load};
+    use crate::kernel::{KernelMatch, KernelMatchArm, KernelTermExport, KernelTermImport};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let ty = KernelType::Program(ProgramType::Int32);
+    let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+    let matched = KernelMatch::new(
+        ty.clone(),
+        scrutinee,
+        vec![(
+            KernelMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![],
+                binding_names: Default::default(),
+            },
+            KernelTerm::variable(ty, Variable(989_901)),
+        )],
+    )
+    .unwrap()
+    .into_term();
+    let child = ProgramExpression::value(ExecutionValue::Shared(matched));
+    let exports = KernelTermExport::machine_export_count();
+    let arm_outputs = KernelMatch::scalar_output_count();
+    for (expression, expected) in [
+        (load(child.clone()), RuntimeError::IndeterminatePointeeType),
+        (
+            typed_load(child, ProgramType::Int32),
+            RuntimeError::TypeMismatch,
+        ),
+    ] {
+        let paths = evaluate_program_expression_paths(
+            &ExecutionState::new(),
+            &expression,
+            &PureFactContext::new(),
+            &mut ExecutionBudget::default(),
+        )
+        .unwrap();
+        assert!(matches!(
+            paths.as_slice(),
+            [path] if path.outcome == ExpressionOutcome::RuntimeError(expected)
+        ));
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+}
+
+#[test]
 fn captured_typed_pointer_load_requires_read_authority() {
-    let pointer = Pointer {
-        block: "array".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let state = CState::new();
-    let expression = c_load(c_pointer_value(pointer.clone()));
-    let theorem = prove_c_expression_evaluation(state.clone(), expression.clone())
+    let pointer = Address::new("array".into(), AddressOffset::constant(0));
+    let state = ExecutionState::new();
+    let expression = crate::kernel::program_expression::load(
+        crate::kernel::program_expression::pointer_value(pointer.clone()),
+    );
+    let theorem = prove_program_expression_evaluation(state.clone(), expression.clone())
         .expect("a typed pointer without a view should report the missing authority");
     assert_eq!(
         theorem.proposition(),
-        &Proposition::CExpressionEvaluates {
+        &Proposition::ProgramExpressionEvaluates {
             state: Box::new(state),
             expression,
-            outcome: CExpressionOutcome::RuntimeError(CRuntimeError::MissingResource {
+            outcome: ExpressionOutcome::RuntimeError(RuntimeError::MissingResource {
                 resource: Box::new(view_memory_fact(pointer, 0, 1)),
             }),
         }
@@ -1654,58 +2495,81 @@ fn captured_typed_pointer_load_requires_read_authority() {
 
 #[test]
 fn captured_void_pointer_arithmetic_retains_the_gnu_byte_stride() {
-    let pointer = Pointer {
-        block: "bytes".into(),
-        offset: PointerOffsetTerm::Constant(0),
+    let pointer = Address::new("bytes".into(), AddressOffset::constant(0));
+    let state = ExecutionState::new().with_memory(SymbolicMemory::new().with_block("bytes", 8));
+    let value = || {
+        crate::kernel::program_expression::typed_pointer_value(
+            pointer.clone(),
+            ProgramType::VoidPointer,
+        )
     };
-    let state = CState::new().with_memory(CMemory::new().with_block("bytes", 8));
-    let value = || c_typed_pointer_value(pointer.clone(), CType::VoidPointer);
     for expression in [
-        c_add(value(), c_int32_literal(1)),
-        c_add(c_int32_literal(1), value()),
+        crate::kernel::program_expression::add(
+            value(),
+            crate::kernel::program_expression::int32_literal(1),
+        ),
+        crate::kernel::program_expression::add(
+            crate::kernel::program_expression::int32_literal(1),
+            value(),
+        ),
     ] {
-        let theorem = prove_c_expression_evaluation(state.clone(), expression.clone())
+        let theorem = prove_program_expression_evaluation(state.clone(), expression.clone())
             .expect("GNU void-pointer arithmetic uses a byte stride inside live storage");
         assert_eq!(
             theorem.proposition(),
-            &Proposition::CExpressionEvaluates {
+            &Proposition::ProgramExpressionEvaluates {
                 state: Box::new(state.clone()),
                 expression,
-                outcome: CExpressionOutcome::Value(CValue::typed_pointer(
-                    pointer.offset_by_bytes(1),
-                    CType::VoidPointer,
-                )),
+                outcome: ExpressionOutcome::Value(
+                    (ProgramValue::typed_pointer(
+                        pointer.offset_by_bytes(1),
+                        ProgramType::VoidPointer,
+                    ))
+                    .into()
+                ),
             }
         );
     }
 }
 
 #[test]
-fn function_pointer_operations_report_indeterminate_pointee_type() {
-    let pointer = Pointer::function("callback");
-    let function_type = CType::FunctionPointer(CType::function_pointer_signature(
-        CType::Int32,
-        &[CType::Int32],
+fn function_pointer_object_operations_report_their_model_errors() {
+    let pointer = Address::function("callback");
+    let function_type = ProgramType::FunctionPointer(ProgramType::function_pointer_signature(
+        ProgramType::Int32,
+        &[ProgramType::Int32],
     ));
-    let mut state = CState::new();
+    let mut state = ExecutionState::new();
     state
         .locals
-        .set_typed("callback", CValue::pointer(pointer), function_type);
+        .set_typed("callback", ProgramValue::pointer(pointer), function_type);
     let expressions = [
-        c_load(c_variable("callback")),
-        c_add(c_variable("callback"), c_int32_literal(1)),
-        c_pointer_offset_bytes(c_variable("callback"), 4),
+        crate::kernel::program_expression::load(crate::kernel::program_expression::variable(
+            "callback",
+        )),
+        crate::kernel::program_expression::add(
+            crate::kernel::program_expression::variable("callback"),
+            crate::kernel::program_expression::int32_literal(1),
+        ),
+        crate::kernel::program_expression::pointer_offset_bytes(
+            crate::kernel::program_expression::variable("callback"),
+            4,
+        ),
     ];
 
-    for expression in expressions {
-        let theorem = prove_c_expression_evaluation(state.clone(), expression.clone())
+    for (expression, error) in expressions.into_iter().zip([
+        RuntimeError::IndeterminatePointeeType,
+        RuntimeError::IndeterminatePointeeType,
+        RuntimeError::UnsupportedFunctionPointerOffset,
+    ]) {
+        let theorem = prove_program_expression_evaluation(state.clone(), expression.clone())
             .expect("a function-pointer object operation should produce a model error");
         assert_eq!(
             theorem.proposition(),
-            &Proposition::CExpressionEvaluates {
+            &Proposition::ProgramExpressionEvaluates {
                 state: Box::new(state.clone()),
                 expression,
-                outcome: CExpressionOutcome::RuntimeError(CRuntimeError::IndeterminatePointeeType),
+                outcome: ExpressionOutcome::RuntimeError(error),
             }
         );
     }
@@ -1714,27 +2578,27 @@ fn function_pointer_operations_report_indeterminate_pointee_type() {
 #[test]
 fn symbolic_pointer_equality_reports_branch_facts() {
     let offset = Variable(80);
-    let left = Pointer {
-        block: "array".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let right = Pointer {
-        block: "array".into(),
-        offset: PointerOffsetTerm::Variable(offset),
-    };
+    let left = Address::new("array".into(), AddressOffset::constant(0));
+    let right = Address::new("array".into(), AddressOffset::variable(offset));
     // A C comparison states that the addresses are equal, not the pointers.
     let condition =
-        crate::kernel::eval::c_pointer_comparison_condition(left.clone(), right.clone());
-    let state = CState::new()
-        .with_local("p", CValue::pointer(left))
-        .with_local("q", CValue::pointer(right));
-    let statement = c_if(
-        c_equal(c_variable("p"), c_variable("q")),
-        c_return(c_int32_literal(1)),
-        c_return(c_int32_literal(0)),
+        crate::kernel::eval::program_pointer_comparison_condition(left.clone(), right.clone());
+    let state = ExecutionState::new()
+        .with_local("p", ProgramValue::pointer(left))
+        .with_local("q", ProgramValue::pointer(right));
+    let statement = program_if(
+        crate::kernel::program_expression::equal(
+            crate::kernel::program_expression::variable("p"),
+            crate::kernel::program_expression::variable("q"),
+        ),
+        program_return(crate::kernel::program_expression::int32_literal(1)),
+        program_return(crate::kernel::program_expression::int32_literal(0)),
     );
-    let execution =
-        prove_symbolic_c_execution_paths(state.clone(), statement.clone(), PureFactContext::new());
+    let execution = prove_symbolic_program_execution_paths(
+        state.clone(),
+        statement.clone(),
+        PureFactContext::new(),
+    );
 
     assert_eq!(execution.paths().len(), 2);
     assert_eq!(
@@ -1746,11 +2610,11 @@ fn symbolic_pointer_equality_reports_branch_facts() {
             .theorem()
             .proposition()
             .peel_implications(),
-        &Proposition::CStatementExecutes {
+        &Proposition::ProgramStatementVerifies {
             state: Box::new(state.clone()),
             statement: Box::new(statement.clone()),
-            outcome: CStatementOutcome::Return {
-                value: int32(1),
+            outcome: StatementOutcome::Return {
+                value: int32(1).into(),
                 state: Box::new(state.clone()),
             },
         }
@@ -1764,11 +2628,11 @@ fn symbolic_pointer_equality_reports_branch_facts() {
             .theorem()
             .proposition()
             .peel_implications(),
-        &Proposition::CStatementExecutes {
+        &Proposition::ProgramStatementVerifies {
             state: Box::new(state.clone()),
             statement: Box::new(statement),
-            outcome: CStatementOutcome::Return {
-                value: int32(0),
+            outcome: StatementOutcome::Return {
+                value: int32(0).into(),
                 state: Box::new(state),
             },
         }
@@ -1777,45 +2641,45 @@ fn symbolic_pointer_equality_reports_branch_facts() {
 
 #[test]
 fn if_uses_c_int32_truthiness() {
-    let state = CState::new();
-    let statement = c_if(
-        c_int32_literal(7),
-        c_return(c_int32_literal(1)),
-        c_return(c_int32_literal(0)),
+    let state = ExecutionState::new();
+    let statement = program_if(
+        crate::kernel::program_expression::int32_literal(7),
+        program_return(crate::kernel::program_expression::int32_literal(1)),
+        program_return(crate::kernel::program_expression::int32_literal(0)),
     );
     let theorem =
-        prove_symbolic_c_execution(state.clone(), statement.clone(), PureFactContext::new())
+        prove_symbolic_program_execution(state.clone(), statement.clone(), PureFactContext::new())
             .expect("nonzero int32 condition should take then branch");
 
     assert_eq!(
         theorem.proposition(),
-        &Proposition::CStatementExecutes {
+        &Proposition::ProgramStatementVerifies {
             state: Box::new(state.clone()),
             statement: Box::new(statement),
-            outcome: CStatementOutcome::Return {
-                value: int32(1),
+            outcome: StatementOutcome::Return {
+                value: int32(1).into(),
                 state: Box::new(state),
             },
         }
     );
 
-    let state = CState::new();
-    let statement = c_if(
-        c_int32_literal(0),
-        c_return(c_int32_literal(1)),
-        c_return(c_int32_literal(0)),
+    let state = ExecutionState::new();
+    let statement = program_if(
+        crate::kernel::program_expression::int32_literal(0),
+        program_return(crate::kernel::program_expression::int32_literal(1)),
+        program_return(crate::kernel::program_expression::int32_literal(0)),
     );
     let theorem =
-        prove_symbolic_c_execution(state.clone(), statement.clone(), PureFactContext::new())
+        prove_symbolic_program_execution(state.clone(), statement.clone(), PureFactContext::new())
             .expect("zero int32 condition should take else branch");
 
     assert_eq!(
         theorem.proposition(),
-        &Proposition::CStatementExecutes {
+        &Proposition::ProgramStatementVerifies {
             state: Box::new(state.clone()),
             statement: Box::new(statement),
-            outcome: CStatementOutcome::Return {
-                value: int32(0),
+            outcome: StatementOutcome::Return {
+                value: int32(0).into(),
                 state: Box::new(state),
             },
         }
@@ -1824,20 +2688,23 @@ fn if_uses_c_int32_truthiness() {
 
 #[test]
 fn assignment_and_sequence_update_native_state() {
-    let state = CState::new().with_local("x", int32(0));
-    let statement = c_seq(c_assign("x", c_int32_literal(2)), c_return(c_variable("x")));
-    let final_state = CState::new().with_local("x", int32(2));
+    let state = ExecutionState::new().with_local("x", int32(0));
+    let statement = program_seq(
+        program_assign("x", crate::kernel::program_expression::int32_literal(2)),
+        program_return(crate::kernel::program_expression::variable("x")),
+    );
+    let final_state = ExecutionState::new().with_local("x", int32(2));
     let theorem =
-        prove_symbolic_c_execution(state.clone(), statement.clone(), PureFactContext::new())
+        prove_symbolic_program_execution(state.clone(), statement.clone(), PureFactContext::new())
             .expect("assignment sequence should execute");
 
     assert_eq!(
         theorem.proposition(),
-        &Proposition::CStatementExecutes {
+        &Proposition::ProgramStatementVerifies {
             state: Box::new(state),
             statement: Box::new(statement),
-            outcome: CStatementOutcome::Return {
-                value: int32(2),
+            outcome: StatementOutcome::Return {
+                value: int32(2).into(),
                 state: Box::new(final_state),
             },
         }
@@ -1846,34 +2713,34 @@ fn assignment_and_sequence_update_native_state() {
 
 #[test]
 fn store_then_load_threads_native_memory() {
-    let pointer = Pointer {
-        block: "block".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
+    let pointer = Address::new("block".into(), AddressOffset::constant(0));
     let resources = own_memory_context(pointer.clone(), 0, 1);
-    let state = CState::new().with_resource_context(resources.clone());
-    let statement = c_seq(
-        c_typed_store(
-            c_pointer_value(pointer.clone()),
-            c_int32_literal(9),
-            CType::Int32,
+    let state = ExecutionState::new().with_resource_context(resources.clone());
+    let statement = program_seq(
+        program_typed_store(
+            crate::kernel::program_expression::pointer_value(pointer.clone()),
+            crate::kernel::program_expression::int32_literal(9),
+            ProgramType::Int32,
         ),
-        c_return(c_typed_load(c_pointer_value(pointer.clone()), CType::Int32)),
+        program_return(crate::kernel::program_expression::typed_load(
+            crate::kernel::program_expression::pointer_value(pointer.clone()),
+            ProgramType::Int32,
+        )),
     );
-    let final_state = CState::new()
-        .with_memory(CMemory::new().store(pointer.clone(), int32(9)))
+    let final_state = ExecutionState::new()
+        .with_memory(SymbolicMemory::new().store(pointer.clone(), int32(9)))
         .with_resource_context(resources);
     let theorem =
-        prove_symbolic_c_execution(state.clone(), statement.clone(), PureFactContext::new())
+        prove_symbolic_program_execution(state.clone(), statement.clone(), PureFactContext::new())
             .expect("store then load should execute");
 
     assert_eq!(
         theorem.proposition(),
-        &Proposition::CStatementExecutes {
+        &Proposition::ProgramStatementVerifies {
             state: Box::new(state),
             statement: Box::new(statement),
-            outcome: CStatementOutcome::Return {
-                value: int32(9),
+            outcome: StatementOutcome::Return {
+                value: int32(9).into(),
                 state: Box::new(final_state),
             },
         }
@@ -1881,72 +2748,38 @@ fn store_then_load_threads_native_memory() {
 }
 
 #[test]
-fn viewed_memory_resource_permits_symbolic_external_load_from_incomplete_memory() {
-    let pointer = Pointer {
-        block: "block".into(),
-        offset: PointerOffsetTerm::Constant(4),
-    };
-    let state = CState::new()
-        .with_local("p", CValue::pointer(pointer.clone()))
-        .with_resource_context(view_memory_context(pointer.clone(), 0, 1));
-    let statement = c_return(c_load(c_variable("p")));
-    let execution =
-        prove_symbolic_c_execution_paths(state.clone(), statement.clone(), PureFactContext::new());
-
-    assert_eq!(execution.paths().len(), 1);
-    assert_eq!(execution.paths()[0].obligations(), &[]);
-    assert_eq!(
-        execution.paths()[0].theorem().proposition(),
-        &Proposition::CStatementExecutes {
-            state: Box::new(state.clone()),
-            statement: Box::new(statement),
-            outcome: CStatementOutcome::Return {
-                // The symbolic read is canonical at creation: its load
-                // variable, which names this load.
-                value: int32(crate::kernel::canonical_term(&Bitvector32Term::MemoryLoad(
-                    crate::kernel::intern_c_memory(CMemory::new()),
-                    Box::new(pointer),
-                    crate::kernel::LoadKind::Bits32,
-                ))),
-                state: Box::new(state),
-            },
-        }
-    );
-}
-
-#[test]
 fn block_backed_store_then_load_needs_no_memory_obligation() {
-    let pointer = Pointer {
-        block: "block".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let memory = CMemory::new().with_block("block", 16);
+    let pointer = Address::new("block".into(), AddressOffset::constant(0));
+    let memory = SymbolicMemory::new().with_block("block", 16);
     let resources = own_memory_context(pointer.clone(), 0, 1);
-    let state = CState::new()
+    let state = ExecutionState::new()
         .with_memory(memory.clone())
         .with_resource_context(resources.clone());
-    let statement = c_seq(
-        c_typed_store(
-            c_pointer_value(pointer.clone()),
-            c_int32_literal(9),
-            CType::Int32,
+    let statement = program_seq(
+        program_typed_store(
+            crate::kernel::program_expression::pointer_value(pointer.clone()),
+            crate::kernel::program_expression::int32_literal(9),
+            ProgramType::Int32,
         ),
-        c_return(c_typed_load(c_pointer_value(pointer.clone()), CType::Int32)),
+        program_return(crate::kernel::program_expression::typed_load(
+            crate::kernel::program_expression::pointer_value(pointer.clone()),
+            ProgramType::Int32,
+        )),
     );
-    let final_state = CState::new()
+    let final_state = ExecutionState::new()
         .with_memory(memory.store(pointer, int32(9)))
         .with_resource_context(resources);
     let theorem =
-        prove_symbolic_c_execution(state.clone(), statement.clone(), PureFactContext::new())
+        prove_symbolic_program_execution(state.clone(), statement.clone(), PureFactContext::new())
             .expect("in-range block store/load should execute");
 
     assert_eq!(
         theorem.proposition(),
-        &Proposition::CStatementExecutes {
+        &Proposition::ProgramStatementVerifies {
             state: Box::new(state),
             statement: Box::new(statement),
-            outcome: CStatementOutcome::Return {
-                value: int32(9),
+            outcome: StatementOutcome::Return {
+                value: int32(9).into(),
                 state: Box::new(final_state),
             },
         }
@@ -1955,31 +2788,31 @@ fn block_backed_store_then_load_needs_no_memory_obligation() {
 
 #[test]
 fn block_backed_missing_load_returns_symbolic_value_without_obligation() {
-    let pointer = Pointer {
-        block: "block".into(),
-        offset: PointerOffsetTerm::Constant(4),
-    };
-    let memory = CMemory::new().with_block("block", 16);
-    let state = CState::new()
-        .with_local("p", CValue::pointer(pointer.clone()))
+    let pointer = Address::new("block".into(), AddressOffset::constant(4));
+    let memory = SymbolicMemory::new().with_block("block", 16);
+    let state = ExecutionState::new()
+        .with_local("p", ProgramValue::pointer(pointer.clone()))
         .with_memory(memory.clone())
         .with_resource_context(view_memory_context(pointer.clone(), 0, 1));
-    let statement = c_return(c_load(c_variable("p")));
+    let statement = program_return(crate::kernel::program_expression::load(
+        crate::kernel::program_expression::variable("p"),
+    ));
     let theorem =
-        prove_symbolic_c_execution(state.clone(), statement.clone(), PureFactContext::new())
+        prove_symbolic_program_execution(state.clone(), statement.clone(), PureFactContext::new())
             .expect("in-range missing load should produce symbolic value");
 
     assert_eq!(
         theorem.proposition(),
-        &Proposition::CStatementExecutes {
+        &Proposition::ProgramStatementVerifies {
             state: Box::new(state.clone()),
             statement: Box::new(statement),
-            outcome: CStatementOutcome::Return {
-                value: int32(crate::kernel::canonical_term(&Bitvector32Term::MemoryLoad(
-                    crate::kernel::intern_c_memory(memory),
+            outcome: StatementOutcome::Return {
+                value: int32(crate::kernel::canonical_term(&OldMachineTerm::read_named(
+                    state.program_point(),
                     Box::new(pointer),
-                    crate::kernel::LoadKind::Bits32
-                ))),
+                    crate::kernel::LoadKind::Int32
+                )))
+                .into(),
                 state: Box::new(state),
             },
         }
@@ -1988,45 +2821,44 @@ fn block_backed_missing_load_returns_symbolic_value_without_obligation() {
 
 #[test]
 fn pointer_addition_scales_int32_offsets_for_loads() {
-    let base = Pointer {
-        block: "block".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let second = Pointer {
-        block: "block".into(),
-        offset: PointerOffsetTerm::Constant(4),
-    };
-    let memory = CMemory::new()
+    let base = Address::new("block".into(), AddressOffset::constant(0));
+    let second = Address::new("block".into(), AddressOffset::constant(4));
+    let memory = SymbolicMemory::new()
         .with_block("block", 16)
         .store(second.clone(), int32(23));
     let resources = view_memory_context(base.clone(), 1, 2);
-    let state = CState::new()
-        .with_local("p", CValue::pointer(base.clone()))
+    let state = ExecutionState::new()
+        .with_local("p", ProgramValue::pointer(base.clone()))
         .with_memory(memory)
         .with_resource_context(resources.clone());
-    let statement = c_return(c_load(c_add(c_variable("p"), c_int32_literal(1))));
+    let statement = program_return(crate::kernel::program_expression::load(
+        crate::kernel::program_expression::add(
+            crate::kernel::program_expression::variable("p"),
+            crate::kernel::program_expression::int32_literal(1),
+        ),
+    ));
     let theorem =
-        prove_symbolic_c_execution(state.clone(), statement.clone(), PureFactContext::new())
+        prove_symbolic_program_execution(state.clone(), statement.clone(), PureFactContext::new())
             .expect("pointer arithmetic load should execute");
 
     assert_eq!(
         theorem.proposition(),
-        &Proposition::CStatementExecutes {
+        &Proposition::ProgramStatementVerifies {
             state: Box::new(state),
             statement: Box::new(statement),
-            outcome: CStatementOutcome::Return {
-                value: int32(23),
+            outcome: StatementOutcome::Return {
+                value: int32(23).into(),
                 state: Box::new(
-                    CState::new()
+                    ExecutionState::new()
                         .with_local(
                             "p",
-                            CValue::pointer(Pointer {
-                                block: "block".into(),
-                                offset: PointerOffsetTerm::Constant(0),
-                            }),
+                            ProgramValue::pointer(Address::new(
+                                "block".into(),
+                                AddressOffset::constant(0)
+                            )),
                         )
                         .with_memory(
-                            CMemory::new()
+                            SymbolicMemory::new()
                                 .with_block("block", 16)
                                 .store(second, int32(23),),
                         )
@@ -2039,236 +2871,251 @@ fn pointer_addition_scales_int32_offsets_for_loads() {
 
 #[test]
 fn pointer_addition_rejects_an_int32_index_beyond_the_object() {
-    let base = Pointer {
-        block: "array".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let state = CState::new()
-        .with_local("p", CValue::pointer(base))
-        .with_memory(CMemory::new().with_block("array", 8));
-    let expression = c_add(c_variable("p"), c_int32_literal(3));
+    let base = Address::new("array".into(), AddressOffset::constant(0));
+    let state = ExecutionState::new()
+        .with_local("p", ProgramValue::pointer(base))
+        .with_memory(SymbolicMemory::new().with_block("array", 8));
+    let expression = crate::kernel::program_expression::add(
+        crate::kernel::program_expression::variable("p"),
+        crate::kernel::program_expression::int32_literal(3),
+    );
 
-    let theorem = prove_c_expression_evaluation(state.clone(), expression.clone())
+    let theorem = prove_program_expression_evaluation(state.clone(), expression.clone())
         .expect("concrete out-of-object pointer arithmetic should evaluate");
 
     assert_eq!(
         theorem.proposition(),
-        &Proposition::CExpressionEvaluates {
+        &Proposition::ProgramExpressionEvaluates {
             state: Box::new(state),
             expression,
-            outcome: CExpressionOutcome::UndefinedBehavior(CUndefinedBehavior::PointerArithmetic),
+            outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::PointerArithmetic),
         }
     );
 }
 
 #[test]
 fn uint64_pointer_index_bounds_use_the_full_value() {
-    let index = Bitvector32Term::Variable(Variable(93_815));
-    let offset = PointerOffsetTerm::Int64Scaled {
-        value: Box::new(index.clone()),
-        byte_width: 1,
-        unsigned: true,
-    };
-    assert_eq!(byte_offset_from_pointer_offset(&offset), None);
+    let index = OldMachineTerm::var(Variable(93_815));
+    let offset = AddressOffset::scaled_int64_node(index.clone(), 1, true);
+    assert_eq!(byte_offset_from_pointer_offset(&offset.clone()), None);
 
-    let base = Pointer {
-        block: "bytes".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let mut state = CState::new()
-        .with_local("array", CValue::pointer(base.clone()))
-        .with_local("index", CValue::UInt64(index.clone()))
-        .with_memory(CMemory::new().with_block("bytes", 8));
-    state
-        .locals
-        .set_typed("array", CValue::pointer(base), CType::UInt8Pointer);
-    state
-        .locals
-        .set_typed("index", CValue::UInt64(index.clone()), CType::UInt64);
-    let expression = c_add(c_variable("array"), c_variable("index"));
-    let assumptions = PureFactContext::new().assume_condition(
-        ConditionTerm::uint64_equal(index, Bitvector32Term::UInt64Constant(0x1_0000_0003)),
+    let base = Address::new("bytes".into(), AddressOffset::constant(0));
+    let mut state = ExecutionState::new()
+        .with_local("array", ProgramValue::pointer(base.clone()))
+        .with_local(
+            "index",
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(index.clone())),
+        )
+        .with_memory(SymbolicMemory::new().with_block("bytes", 8));
+    state.locals.set_typed(
+        "array",
+        ProgramValue::pointer(base),
+        ProgramType::UInt8Pointer,
+    );
+    state.locals.set_typed(
+        "index",
+        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(index.clone())),
+        ProgramType::UInt64,
+    );
+    let expression = crate::kernel::program_expression::add(
+        crate::kernel::program_expression::variable("array"),
+        crate::kernel::program_expression::variable("index"),
+    );
+    let assumptions = PureFactContext::new().assume_condition_field(
+        StoredConditionTerm::uint64_equal(index, OldMachineTerm::uint64_constant(0x1_0000_0003)),
         true,
     );
-    let mut budget = ExecutionBudget::for_c_expression(&expression);
-    let paths = evaluate_c_expression_paths(&state, &expression, &assumptions, &mut budget)
+    let mut budget = ExecutionBudget::for_program_expression(&expression);
+    let paths = evaluate_program_expression_paths(&state, &expression, &assumptions, &mut budget)
         .expect("wide pointer arithmetic should stay within its execution budget");
 
     assert!(paths.iter().any(|path| matches!(
         path.outcome,
-        CExpressionOutcome::UndefinedBehavior(CUndefinedBehavior::PointerArithmetic)
+        ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::PointerArithmetic)
     )));
     assert!(
         !paths
             .iter()
-            .any(|path| matches!(path.outcome, CExpressionOutcome::Value(_)))
+            .any(|path| matches!(path.outcome, ExpressionOutcome::Value(_)))
     );
 }
 
 #[test]
 fn pointer_index_sum_overflow_is_pointer_undefined_behavior() {
-    let base = Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let state = CState::new().with_local("p", CValue::pointer(base));
-    let expression = c_add(
-        c_add(c_variable("p"), c_int32_literal(i32::MAX as u32)),
-        c_int32_literal(1),
+    let base = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+    let state = ExecutionState::new().with_local("p", ProgramValue::pointer(base));
+    let expression = crate::kernel::program_expression::add(
+        crate::kernel::program_expression::add(
+            crate::kernel::program_expression::variable("p"),
+            crate::kernel::program_expression::int32_literal(i32::MAX as u32),
+        ),
+        crate::kernel::program_expression::int32_literal(1),
     );
 
-    let theorem = prove_c_expression_evaluation(state.clone(), expression.clone())
+    let theorem = prove_program_expression_evaluation(state.clone(), expression.clone())
         .expect("concrete cumulative pointer arithmetic should evaluate");
 
     assert_eq!(
         theorem.proposition(),
-        &Proposition::CExpressionEvaluates {
+        &Proposition::ProgramExpressionEvaluates {
             state: Box::new(state),
             expression,
-            outcome: CExpressionOutcome::UndefinedBehavior(CUndefinedBehavior::PointerArithmetic),
+            outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::PointerArithmetic),
         }
     );
 }
 
 #[test]
 fn pointer_index_sum_overflow_is_undefined_for_a_uint8_pointer() {
-    let base = Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let mut state = CState::new().with_local("p", CValue::pointer(base.clone()));
+    let base = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+    let mut state = ExecutionState::new().with_local("p", ProgramValue::pointer(base.clone()));
     state
         .locals
-        .set_typed("p", CValue::pointer(base), CType::UInt8Pointer);
-    let expression = c_add(
-        c_add(c_variable("p"), c_int32_literal(i32::MAX as u32)),
-        c_int32_literal(1),
+        .set_typed("p", ProgramValue::pointer(base), ProgramType::UInt8Pointer);
+    let expression = crate::kernel::program_expression::add(
+        crate::kernel::program_expression::add(
+            crate::kernel::program_expression::variable("p"),
+            crate::kernel::program_expression::int32_literal(i32::MAX as u32),
+        ),
+        crate::kernel::program_expression::int32_literal(1),
     );
 
-    let theorem = prove_c_expression_evaluation(state.clone(), expression.clone())
+    let theorem = prove_program_expression_evaluation(state.clone(), expression.clone())
         .expect("concrete uint8 cumulative pointer arithmetic should evaluate");
 
     assert_eq!(
         theorem.proposition(),
-        &Proposition::CExpressionEvaluates {
+        &Proposition::ProgramExpressionEvaluates {
             state: Box::new(state),
             expression,
-            outcome: CExpressionOutcome::UndefinedBehavior(CUndefinedBehavior::PointerArithmetic,),
+            outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::PointerArithmetic,),
         }
     );
 }
 
 #[test]
 fn pointer_addition_allows_the_one_past_int32_element() {
-    let base = Pointer {
-        block: "array".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let state = CState::new()
-        .with_local("p", CValue::pointer(base.clone()))
-        .with_memory(CMemory::new().with_block("array", 8));
-    let expression = c_add(c_variable("p"), c_int32_literal(2));
-    let result = Pointer {
-        block: "array".into(),
-        offset: PointerOffsetTerm::Constant(8),
-    };
+    let base = Address::new("array".into(), AddressOffset::constant(0));
+    let state = ExecutionState::new()
+        .with_local("p", ProgramValue::pointer(base.clone()))
+        .with_memory(SymbolicMemory::new().with_block("array", 8));
+    let expression = crate::kernel::program_expression::add(
+        crate::kernel::program_expression::variable("p"),
+        crate::kernel::program_expression::int32_literal(2),
+    );
+    let result = Address::new("array".into(), AddressOffset::constant(8));
 
-    let theorem = prove_c_expression_evaluation(state.clone(), expression.clone())
+    let theorem = prove_program_expression_evaluation(state.clone(), expression.clone())
         .expect("one-past pointer arithmetic should evaluate");
 
     assert_eq!(
         theorem.proposition(),
-        &Proposition::CExpressionEvaluates {
+        &Proposition::ProgramExpressionEvaluates {
             state: Box::new(state),
             expression,
-            outcome: CExpressionOutcome::Value(CValue::pointer(result)),
+            outcome: ExpressionOutcome::Value((ProgramValue::pointer(result)).into()),
         }
     );
 }
 
 #[test]
 fn pointer_addition_rejects_a_uint8_index_beyond_the_object() {
-    let base = Pointer {
-        block: "bytes".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let mut state = CState::new()
-        .with_local("p", CValue::pointer(base.clone()))
-        .with_memory(CMemory::new().with_block("bytes", 4));
+    let base = Address::new("bytes".into(), AddressOffset::constant(0));
+    let mut state = ExecutionState::new()
+        .with_local("p", ProgramValue::pointer(base.clone()))
+        .with_memory(SymbolicMemory::new().with_block("bytes", 4));
     state
         .locals
-        .set_typed("p", CValue::pointer(base), CType::UInt8Pointer);
-    let expression = c_add(c_variable("p"), c_int32_literal(5));
+        .set_typed("p", ProgramValue::pointer(base), ProgramType::UInt8Pointer);
+    let expression = crate::kernel::program_expression::add(
+        crate::kernel::program_expression::variable("p"),
+        crate::kernel::program_expression::int32_literal(5),
+    );
 
-    let theorem = prove_c_expression_evaluation(state.clone(), expression.clone())
+    let theorem = prove_program_expression_evaluation(state.clone(), expression.clone())
         .expect("concrete uint8 out-of-object pointer arithmetic should evaluate");
 
     assert_eq!(
         theorem.proposition(),
-        &Proposition::CExpressionEvaluates {
+        &Proposition::ProgramExpressionEvaluates {
             state: Box::new(state),
             expression,
-            outcome: CExpressionOutcome::UndefinedBehavior(CUndefinedBehavior::PointerArithmetic,),
+            outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::PointerArithmetic,),
         }
     );
 }
 
 #[test]
 fn byte_offset_rejects_a_pointer_beyond_the_object() {
-    let base = Pointer {
-        block: "object".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let state = CState::new()
-        .with_local("p", CValue::pointer(base))
-        .with_memory(CMemory::new().with_block("object", 4));
-    let expression = c_pointer_offset_bytes(c_variable("p"), 5);
+    let base = Address::new("object".into(), AddressOffset::constant(0));
+    let state = ExecutionState::new()
+        .with_local("p", ProgramValue::pointer(base))
+        .with_memory(SymbolicMemory::new().with_block("object", 4));
+    let expression = crate::kernel::program_expression::pointer_offset_bytes(
+        crate::kernel::program_expression::variable("p"),
+        5,
+    );
 
-    let theorem = prove_c_expression_evaluation(state.clone(), expression.clone())
+    let theorem = prove_program_expression_evaluation(state.clone(), expression.clone())
         .expect("concrete out-of-object byte offset should evaluate");
 
     assert_eq!(
         theorem.proposition(),
-        &Proposition::CExpressionEvaluates {
+        &Proposition::ProgramExpressionEvaluates {
             state: Box::new(state),
             expression,
-            outcome: CExpressionOutcome::UndefinedBehavior(CUndefinedBehavior::PointerArithmetic,),
+            outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::PointerArithmetic,),
         }
     );
 }
 
 #[test]
 fn pointer_relational_comparison_orders_same_block_elements() {
-    let first = Pointer {
-        block: "array".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let second = Pointer {
-        block: "array".into(),
-        offset: PointerOffsetTerm::Constant(8),
-    };
-    let state = CState::new()
-        .with_local("first", CValue::pointer(first))
-        .with_local("second", CValue::pointer(second));
+    let first = Address::new("array".into(), AddressOffset::constant(0));
+    let second = Address::new("array".into(), AddressOffset::constant(8));
+    let state = ExecutionState::new()
+        .with_local("first", ProgramValue::pointer(first))
+        .with_local("second", ProgramValue::pointer(second));
     let examples = [
-        (c_less_than(c_variable("first"), c_variable("second")), 1),
-        (c_less_equal(c_variable("first"), c_variable("second")), 1),
-        (c_greater_than(c_variable("second"), c_variable("first")), 1),
         (
-            c_greater_equal(c_variable("second"), c_variable("first")),
+            crate::kernel::program_expression::less_than(
+                crate::kernel::program_expression::variable("first"),
+                crate::kernel::program_expression::variable("second"),
+            ),
+            1,
+        ),
+        (
+            crate::kernel::program_expression::less_equal(
+                crate::kernel::program_expression::variable("first"),
+                crate::kernel::program_expression::variable("second"),
+            ),
+            1,
+        ),
+        (
+            crate::kernel::program_expression::greater_than(
+                crate::kernel::program_expression::variable("second"),
+                crate::kernel::program_expression::variable("first"),
+            ),
+            1,
+        ),
+        (
+            crate::kernel::program_expression::greater_equal(
+                crate::kernel::program_expression::variable("second"),
+                crate::kernel::program_expression::variable("first"),
+            ),
             1,
         ),
     ];
 
     for (expression, expected) in examples {
-        let theorem = prove_c_expression_evaluation(state.clone(), expression.clone())
+        let theorem = prove_program_expression_evaluation(state.clone(), expression.clone())
             .expect("same-block pointer comparison should evaluate");
         assert_eq!(
             theorem.proposition(),
-            &Proposition::CExpressionEvaluates {
+            &Proposition::ProgramExpressionEvaluates {
                 state: Box::new(state.clone()),
                 expression,
-                outcome: CExpressionOutcome::Value(int32(expected)),
+                outcome: ExpressionOutcome::Value((int32(expected)).into()),
             }
         );
     }
@@ -2276,348 +3123,405 @@ fn pointer_relational_comparison_orders_same_block_elements() {
 
 #[test]
 fn pointer_subtraction_returns_same_block_element_distance() {
-    let start = Pointer {
-        block: "array".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let end = Pointer {
-        block: "array".into(),
-        offset: PointerOffsetTerm::Constant(8),
-    };
-    let state = CState::new()
-        .with_local("start", CValue::pointer(start))
-        .with_local("end", CValue::pointer(end));
-    let expression = c_subtract(c_variable("end"), c_variable("start"));
+    let distance = i64::from(i32::MAX) + 2;
+    let start = Address::new("array".into(), AddressOffset::constant(0));
+    let end = Address::new("array".into(), AddressOffset::constant(distance * 4));
+    let state = ExecutionState::new()
+        .with_local("start", ProgramValue::pointer(start))
+        .with_local("end", ProgramValue::pointer(end));
+    let expression = crate::kernel::program_expression::subtract(
+        crate::kernel::program_expression::variable("end"),
+        crate::kernel::program_expression::variable("start"),
+    );
 
-    let theorem = prove_c_expression_evaluation(state.clone(), expression.clone())
+    let theorem = prove_program_expression_evaluation(state.clone(), expression.clone())
         .expect("same-block pointer subtraction should evaluate");
 
     assert_eq!(
         theorem.proposition(),
-        &Proposition::CExpressionEvaluates {
+        &Proposition::ProgramExpressionEvaluates {
             state: Box::new(state),
             expression,
-            outcome: CExpressionOutcome::Value(int32(2)),
+            outcome: ExpressionOutcome::Value(ProgramValue::int64_literal(distance).into(),),
         }
     );
 }
 
 #[test]
 fn uint8_pointer_subtraction_returns_byte_distance() {
-    let start = Pointer {
-        block: "bytes".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let end = Pointer {
-        block: "bytes".into(),
-        offset: PointerOffsetTerm::Constant(3),
-    };
-    let mut state = CState::new()
-        .with_local("start", CValue::pointer(start.clone()))
-        .with_local("end", CValue::pointer(end.clone()));
+    let start = Address::new("bytes".into(), AddressOffset::constant(0));
+    let end = Address::new("bytes".into(), AddressOffset::constant(3));
+    let mut state = ExecutionState::new()
+        .with_local("start", ProgramValue::pointer(start.clone()))
+        .with_local("end", ProgramValue::pointer(end.clone()));
+    state.locals.set_typed(
+        "start",
+        ProgramValue::pointer(start),
+        ProgramType::UInt8Pointer,
+    );
     state
         .locals
-        .set_typed("start", CValue::pointer(start), CType::UInt8Pointer);
-    state
-        .locals
-        .set_typed("end", CValue::pointer(end), CType::UInt8Pointer);
-    let expression = c_subtract(c_variable("end"), c_variable("start"));
+        .set_typed("end", ProgramValue::pointer(end), ProgramType::UInt8Pointer);
+    let expression = crate::kernel::program_expression::subtract(
+        crate::kernel::program_expression::variable("end"),
+        crate::kernel::program_expression::variable("start"),
+    );
 
-    let theorem = prove_c_expression_evaluation(state.clone(), expression.clone())
+    let theorem = prove_program_expression_evaluation(state.clone(), expression.clone())
         .expect("same-block uint8 pointer subtraction should evaluate");
 
     assert_eq!(
         theorem.proposition(),
-        &Proposition::CExpressionEvaluates {
+        &Proposition::ProgramExpressionEvaluates {
             state: Box::new(state),
             expression,
-            outcome: CExpressionOutcome::Value(int32(3)),
+            outcome: ExpressionOutcome::Value(ProgramValue::int64_literal(3).into(),),
         }
     );
 }
 
 #[test]
 fn pointer_subtraction_by_one_steps_back_one_element() {
-    let pointer = Pointer {
-        block: "array".into(),
-        offset: PointerOffsetTerm::Constant(8),
-    };
-    let state = CState::new()
-        .with_local("p", CValue::pointer(pointer))
-        .with_memory(CMemory::new().with_block("array", 12));
-    let expression = c_subtract(c_variable("p"), c_int32_literal(1));
-    let result = Pointer {
-        block: "array".into(),
-        offset: PointerOffsetTerm::Constant(4),
-    };
+    let pointer = Address::new("array".into(), AddressOffset::constant(8));
+    let state = ExecutionState::new()
+        .with_local("p", ProgramValue::pointer(pointer))
+        .with_memory(SymbolicMemory::new().with_block("array", 12));
+    let expression = crate::kernel::program_expression::subtract(
+        crate::kernel::program_expression::variable("p"),
+        crate::kernel::program_expression::int32_literal(1),
+    );
+    let result = Address::new("array".into(), AddressOffset::constant(4));
 
-    let theorem = prove_c_expression_evaluation(state.clone(), expression.clone())
+    let theorem = prove_program_expression_evaluation(state.clone(), expression.clone())
         .expect("pointer subtraction by one should evaluate");
 
     assert_eq!(
         theorem.proposition(),
-        &Proposition::CExpressionEvaluates {
+        &Proposition::ProgramExpressionEvaluates {
             state: Box::new(state),
             expression,
-            outcome: CExpressionOutcome::Value(CValue::pointer(result)),
+            outcome: ExpressionOutcome::Value((ProgramValue::pointer(result)).into()),
         }
     );
 }
 
 #[test]
 fn pointer_comparison_rejects_different_blocks_as_undefined_behavior() {
-    let left = Pointer {
-        block: "left".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let right = Pointer {
-        block: "right".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let state = CState::new()
-        .with_local("left", CValue::pointer(left))
-        .with_local("right", CValue::pointer(right));
-    let expression = c_less_than(c_variable("left"), c_variable("right"));
+    let left = Address::new("left".into(), AddressOffset::constant(0));
+    let right = Address::new("right".into(), AddressOffset::constant(0));
+    let state = ExecutionState::new()
+        .with_local("left", ProgramValue::pointer(left))
+        .with_local("right", ProgramValue::pointer(right));
+    let expression = crate::kernel::program_expression::less_than(
+        crate::kernel::program_expression::variable("left"),
+        crate::kernel::program_expression::variable("right"),
+    );
 
-    let theorem = prove_c_expression_evaluation(state.clone(), expression.clone())
+    let theorem = prove_program_expression_evaluation(state.clone(), expression.clone())
         .expect("cross-block pointer comparison should evaluate to UB");
 
     assert_eq!(
         theorem.proposition(),
-        &Proposition::CExpressionEvaluates {
+        &Proposition::ProgramExpressionEvaluates {
             state: Box::new(state),
             expression,
-            outcome: CExpressionOutcome::UndefinedBehavior(CUndefinedBehavior::PointerArithmetic),
+            outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::PointerArithmetic),
         }
     );
 }
 
 #[test]
 fn pointer_subtraction_rejects_different_blocks_as_undefined_behavior() {
-    let left = Pointer {
-        block: "left".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let right = Pointer {
-        block: "right".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let state = CState::new()
-        .with_local("left", CValue::pointer(left))
-        .with_local("right", CValue::pointer(right));
-    let expression = c_subtract(c_variable("left"), c_variable("right"));
+    let left = Address::new("left".into(), AddressOffset::constant(0));
+    let right = Address::new("right".into(), AddressOffset::constant(0));
+    let state = ExecutionState::new()
+        .with_local("left", ProgramValue::pointer(left))
+        .with_local("right", ProgramValue::pointer(right));
+    let expression = crate::kernel::program_expression::subtract(
+        crate::kernel::program_expression::variable("left"),
+        crate::kernel::program_expression::variable("right"),
+    );
 
-    let theorem = prove_c_expression_evaluation(state.clone(), expression.clone())
+    let theorem = prove_program_expression_evaluation(state.clone(), expression.clone())
         .expect("cross-block pointer subtraction should evaluate to UB");
 
     assert_eq!(
         theorem.proposition(),
-        &Proposition::CExpressionEvaluates {
+        &Proposition::ProgramExpressionEvaluates {
             state: Box::new(state),
             expression,
-            outcome: CExpressionOutcome::UndefinedBehavior(CUndefinedBehavior::PointerArithmetic),
+            outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::PointerArithmetic),
         }
     );
 }
 
 #[test]
 fn pointer_order_and_subtraction_require_external_parameters_to_share_an_object() {
-    let external = |variable| Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::Int32Scaled {
-            value: Box::new(Bitvector32Term::Variable(Variable(variable))),
-            byte_width: 4,
-        },
+    let external = |variable| {
+        Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(variable)), 4),
+        )
     };
     let left = external(31_000);
     let right = external(31_001);
-    let state = CState::new()
-        .with_local("left", CValue::pointer(left))
-        .with_local("right", CValue::pointer(right));
+    let state = ExecutionState::new()
+        .with_local("left", ProgramValue::pointer(left))
+        .with_local("right", ProgramValue::pointer(right));
 
     for expression in [
-        c_less_than(c_variable("left"), c_variable("right")),
-        c_less_equal(c_variable("left"), c_variable("right")),
-        c_greater_than(c_variable("left"), c_variable("right")),
-        c_greater_equal(c_variable("left"), c_variable("right")),
-        c_subtract(c_variable("left"), c_variable("right")),
+        crate::kernel::program_expression::less_than(
+            crate::kernel::program_expression::variable("left"),
+            crate::kernel::program_expression::variable("right"),
+        ),
+        crate::kernel::program_expression::less_equal(
+            crate::kernel::program_expression::variable("left"),
+            crate::kernel::program_expression::variable("right"),
+        ),
+        crate::kernel::program_expression::greater_than(
+            crate::kernel::program_expression::variable("left"),
+            crate::kernel::program_expression::variable("right"),
+        ),
+        crate::kernel::program_expression::greater_equal(
+            crate::kernel::program_expression::variable("left"),
+            crate::kernel::program_expression::variable("right"),
+        ),
+        crate::kernel::program_expression::subtract(
+            crate::kernel::program_expression::variable("left"),
+            crate::kernel::program_expression::variable("right"),
+        ),
     ] {
-        let mut budget = ExecutionBudget::for_c_expression(&expression);
-        let paths =
-            evaluate_c_expression_paths(&state, &expression, &PureFactContext::new(), &mut budget)
-                .expect("external pointer operation should stay within its execution budget");
+        let mut budget = ExecutionBudget::for_program_expression(&expression);
+        let paths = evaluate_program_expression_paths(
+            &state,
+            &expression,
+            &PureFactContext::new(),
+            &mut budget,
+        )
+        .expect("external pointer operation should stay within its execution budget");
         assert!(
             paths
                 .iter()
-                .any(|path| matches!(path.outcome, CExpressionOutcome::Value(_)))
+                .any(|path| matches!(path.outcome, ExpressionOutcome::Value(_)))
         );
         assert!(paths.iter().any(|path| matches!(
             path.outcome,
-            CExpressionOutcome::UndefinedBehavior(CUndefinedBehavior::PointerArithmetic)
+            ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::PointerArithmetic)
         )));
     }
 
     for expression in [
-        c_equal(c_variable("left"), c_variable("right")),
-        c_not_equal(c_variable("left"), c_variable("right")),
+        crate::kernel::program_expression::equal(
+            crate::kernel::program_expression::variable("left"),
+            crate::kernel::program_expression::variable("right"),
+        ),
+        crate::kernel::program_expression::not_equal(
+            crate::kernel::program_expression::variable("left"),
+            crate::kernel::program_expression::variable("right"),
+        ),
     ] {
-        let mut budget = ExecutionBudget::for_c_expression(&expression);
-        let paths =
-            evaluate_c_expression_paths(&state, &expression, &PureFactContext::new(), &mut budget)
-                .expect("external pointer equality should stay within its execution budget");
+        let mut budget = ExecutionBudget::for_program_expression(&expression);
+        let paths = evaluate_program_expression_paths(
+            &state,
+            &expression,
+            &PureFactContext::new(),
+            &mut budget,
+        )
+        .expect("external pointer equality should stay within its execution budget");
         assert!(!paths.is_empty());
         assert!(
             paths
                 .iter()
-                .all(|path| matches!(path.outcome, CExpressionOutcome::Value(_)))
+                .all(|path| matches!(path.outcome, ExpressionOutcome::Value(_)))
         );
     }
 }
 
 #[test]
 fn null_pointers_have_no_object_provenance_for_ordering_or_subtraction() {
-    let null = Pointer::null();
-    assert!(disprove_builtin_prop(&pointer_same_object_proposition(
-        &null, &null
-    )));
+    let null = Address::null();
+    let null_pointer = Pointer::new(null.clone(), ProgramType::Int32Pointer);
+    assert!(disprove_builtin_prop(
+        &crate::kernel::eval::same_allocation_proposition(&null_pointer, &null_pointer)
+    ));
 
-    let state = CState::new()
-        .with_local("left", CValue::pointer(null.clone()))
-        .with_local("right", CValue::pointer(null));
+    let state = ExecutionState::new()
+        .with_local("left", ProgramValue::pointer(null.clone()))
+        .with_local("right", ProgramValue::pointer(null));
     for expression in [
-        c_less_than(c_variable("left"), c_variable("right")),
-        c_less_equal(c_variable("left"), c_variable("right")),
-        c_greater_than(c_variable("left"), c_variable("right")),
-        c_greater_equal(c_variable("left"), c_variable("right")),
-        c_subtract(c_variable("left"), c_variable("right")),
+        crate::kernel::program_expression::less_than(
+            crate::kernel::program_expression::variable("left"),
+            crate::kernel::program_expression::variable("right"),
+        ),
+        crate::kernel::program_expression::less_equal(
+            crate::kernel::program_expression::variable("left"),
+            crate::kernel::program_expression::variable("right"),
+        ),
+        crate::kernel::program_expression::greater_than(
+            crate::kernel::program_expression::variable("left"),
+            crate::kernel::program_expression::variable("right"),
+        ),
+        crate::kernel::program_expression::greater_equal(
+            crate::kernel::program_expression::variable("left"),
+            crate::kernel::program_expression::variable("right"),
+        ),
+        crate::kernel::program_expression::subtract(
+            crate::kernel::program_expression::variable("left"),
+            crate::kernel::program_expression::variable("right"),
+        ),
     ] {
-        let theorem = prove_c_expression_evaluation(state.clone(), expression.clone())
+        let theorem = prove_program_expression_evaluation(state.clone(), expression.clone())
             .expect("a null pointer operation should evaluate to undefined behavior");
         assert_eq!(
             theorem.proposition(),
-            &Proposition::CExpressionEvaluates {
+            &Proposition::ProgramExpressionEvaluates {
                 state: Box::new(state.clone()),
                 expression,
-                outcome: CExpressionOutcome::UndefinedBehavior(
-                    CUndefinedBehavior::PointerArithmetic,
-                ),
+                outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::PointerArithmetic,),
             }
         );
     }
 
     for expression in [
-        c_equal(c_variable("left"), c_variable("right")),
-        c_not_equal(c_variable("left"), c_variable("right")),
+        crate::kernel::program_expression::equal(
+            crate::kernel::program_expression::variable("left"),
+            crate::kernel::program_expression::variable("right"),
+        ),
+        crate::kernel::program_expression::not_equal(
+            crate::kernel::program_expression::variable("left"),
+            crate::kernel::program_expression::variable("right"),
+        ),
     ] {
-        let mut budget = ExecutionBudget::for_c_expression(&expression);
-        let paths =
-            evaluate_c_expression_paths(&state, &expression, &PureFactContext::new(), &mut budget)
-                .expect("null pointer equality should stay within its execution budget");
+        let mut budget = ExecutionBudget::for_program_expression(&expression);
+        let paths = evaluate_program_expression_paths(
+            &state,
+            &expression,
+            &PureFactContext::new(),
+            &mut budget,
+        )
+        .expect("null pointer equality should stay within its execution budget");
         assert!(!paths.is_empty());
         assert!(
             paths
                 .iter()
-                .all(|path| matches!(path.outcome, CExpressionOutcome::Value(_)))
+                .all(|path| matches!(path.outcome, ExpressionOutcome::Value(_)))
         );
     }
 }
 
 #[test]
 fn an_external_pointer_does_not_share_an_object_with_itself_until_nonnull() {
-    let pointer = Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::Int32Scaled {
-            value: Box::new(Bitvector32Term::Variable(Variable(31_050))),
-            byte_width: 4,
-        },
-    };
-    let state = CState::new().with_local("pointer", CValue::pointer(pointer));
+    let pointer = Address::new(
+        AddressBase::ExternalArgument,
+        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(31_050)), 4),
+    );
+    let state = ExecutionState::new().with_local("pointer", ProgramValue::pointer(pointer));
 
     for expression in [
-        c_less_than(c_variable("pointer"), c_variable("pointer")),
-        c_less_equal(c_variable("pointer"), c_variable("pointer")),
-        c_greater_than(c_variable("pointer"), c_variable("pointer")),
-        c_greater_equal(c_variable("pointer"), c_variable("pointer")),
-        c_subtract(c_variable("pointer"), c_variable("pointer")),
+        crate::kernel::program_expression::less_than(
+            crate::kernel::program_expression::variable("pointer"),
+            crate::kernel::program_expression::variable("pointer"),
+        ),
+        crate::kernel::program_expression::less_equal(
+            crate::kernel::program_expression::variable("pointer"),
+            crate::kernel::program_expression::variable("pointer"),
+        ),
+        crate::kernel::program_expression::greater_than(
+            crate::kernel::program_expression::variable("pointer"),
+            crate::kernel::program_expression::variable("pointer"),
+        ),
+        crate::kernel::program_expression::greater_equal(
+            crate::kernel::program_expression::variable("pointer"),
+            crate::kernel::program_expression::variable("pointer"),
+        ),
+        crate::kernel::program_expression::subtract(
+            crate::kernel::program_expression::variable("pointer"),
+            crate::kernel::program_expression::variable("pointer"),
+        ),
     ] {
-        let mut budget = ExecutionBudget::for_c_expression(&expression);
-        let paths =
-            evaluate_c_expression_paths(&state, &expression, &PureFactContext::new(), &mut budget)
-                .expect("external pointer operation should stay within its execution budget");
+        let mut budget = ExecutionBudget::for_program_expression(&expression);
+        let paths = evaluate_program_expression_paths(
+            &state,
+            &expression,
+            &PureFactContext::new(),
+            &mut budget,
+        )
+        .expect("external pointer operation should stay within its execution budget");
         assert!(
             paths
                 .iter()
-                .any(|path| matches!(path.outcome, CExpressionOutcome::Value(_)))
+                .any(|path| matches!(path.outcome, ExpressionOutcome::Value(_)))
         );
         assert!(paths.iter().any(|path| matches!(
             path.outcome,
-            CExpressionOutcome::UndefinedBehavior(CUndefinedBehavior::PointerArithmetic)
+            ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::PointerArithmetic)
         )));
     }
 }
 
 #[test]
 fn nonempty_loadability_establishes_external_pointer_object_provenance() {
-    let pointer = Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::Int32Scaled {
-            value: Box::new(Bitvector32Term::Variable(Variable(31_060))),
-            byte_width: 4,
-        },
-    };
-    let state = CState::new().with_local("pointer", CValue::pointer(pointer.clone()));
-    let loadable = |bytes| Proposition::CMemoryLoadable {
+    let pointer = Address::new(
+        AddressBase::ExternalArgument,
+        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(31_060)), 4),
+    );
+    let state = ExecutionState::new().with_local("pointer", ProgramValue::pointer(pointer.clone()));
+    let loadable = |bytes| Proposition::MemoryLoadable {
+        point: Default::default(),
         memory: state.memory().clone(),
         base: pointer.clone(),
-        bytes: Bitvector32Term::Constant(bytes),
+        bytes: (OldMachineTerm::constant(bytes)).into(),
         wide: false,
     };
 
     let nonempty = PureFactContext::new().assume_proposition(loadable(4));
     for expression in [
-        c_less_equal(c_variable("pointer"), c_variable("pointer")),
-        c_subtract(c_variable("pointer"), c_variable("pointer")),
+        crate::kernel::program_expression::less_equal(
+            crate::kernel::program_expression::variable("pointer"),
+            crate::kernel::program_expression::variable("pointer"),
+        ),
+        crate::kernel::program_expression::subtract(
+            crate::kernel::program_expression::variable("pointer"),
+            crate::kernel::program_expression::variable("pointer"),
+        ),
     ] {
-        let mut budget = ExecutionBudget::for_c_expression(&expression);
-        let paths = evaluate_c_expression_paths(&state, &expression, &nonempty, &mut budget)
+        let mut budget = ExecutionBudget::for_program_expression(&expression);
+        let paths = evaluate_program_expression_paths(&state, &expression, &nonempty, &mut budget)
             .expect("viewable pointer operation should stay within its execution budget");
         assert!(!paths.is_empty());
         assert!(
             paths
                 .iter()
-                .all(|path| matches!(path.outcome, CExpressionOutcome::Value(_)))
+                .all(|path| matches!(path.outcome, ExpressionOutcome::Value(_)))
         );
     }
 
     let empty = PureFactContext::new().assume_proposition(loadable(0));
-    let expression = c_less_equal(c_variable("pointer"), c_variable("pointer"));
-    let mut budget = ExecutionBudget::for_c_expression(&expression);
-    let paths = evaluate_c_expression_paths(&state, &expression, &empty, &mut budget)
+    let expression = crate::kernel::program_expression::less_equal(
+        crate::kernel::program_expression::variable("pointer"),
+        crate::kernel::program_expression::variable("pointer"),
+    );
+    let mut budget = ExecutionBudget::for_program_expression(&expression);
+    let paths = evaluate_program_expression_paths(&state, &expression, &empty, &mut budget)
         .expect("empty-viewable pointer operation should stay within its execution budget");
     assert!(paths.iter().any(|path| matches!(
         path.outcome,
-        CExpressionOutcome::UndefinedBehavior(CUndefinedBehavior::PointerArithmetic)
+        ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::PointerArithmetic)
     )));
 }
 
 #[test]
 fn pointer_arithmetic_preserves_external_object_identity() {
-    let left = Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::Int32Scaled {
-            value: Box::new(Bitvector32Term::Variable(Variable(31_100))),
-            byte_width: 4,
-        },
-    };
-    let right = Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::Int32Scaled {
-            value: Box::new(Bitvector32Term::Variable(Variable(31_101))),
-            byte_width: 4,
-        },
-    };
-    let derived_left = left.offset_by_int32_elements(Bitvector32Term::Variable(Variable(31_102)));
-    let derived_right = right.offset_by_int32_elements(Bitvector32Term::Constant(1));
+    let left = Address::new(
+        AddressBase::ExternalArgument,
+        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(31_100)), 4),
+    );
+    let right = Address::new(
+        AddressBase::ExternalArgument,
+        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(31_101)), 4),
+    );
+    let derived_left = left.offset_by_int32_elements(OldMachineTerm::var(Variable(31_102)));
+    let derived_right = right.offset_by_int32_elements(OldMachineTerm::constant(1));
 
     assert_eq!(
         pointer_object_identity_condition(&derived_left, &derived_right),
@@ -2625,9 +3529,11 @@ fn pointer_arithmetic_preserves_external_object_identity() {
     );
 
     let raw_address_equality = pointer_equality_condition(left.clone(), right.clone());
-    let equal_addresses = PureFactContext::new().assume_condition(raw_address_equality, true);
+    let equal_addresses = PureFactContext::new().assume_condition_field(raw_address_equality, true);
     assert_eq!(
-        equal_addresses.decide(&pointer_object_identity_condition(&left, &right)),
+        equal_addresses.decide_boolean_operand(
+            pointer_object_identity_condition(&left, &right).producer_view()
+        ),
         None,
         "address equality must not imply same-object provenance"
     );
@@ -2635,36 +3541,39 @@ fn pointer_arithmetic_preserves_external_object_identity() {
 
 #[test]
 fn viewed_memory_resource_permits_pointer_addition_load_beyond_memory_block() {
-    let base = Pointer {
-        block: "block".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let derived = Pointer {
-        block: "block".into(),
-        offset: PointerOffsetTerm::Constant(4),
-    };
-    let memory = CMemory::new().with_block("block", 4);
-    let state = CState::new()
-        .with_local("p", CValue::pointer(base.clone()))
+    let base = Address::new("block".into(), AddressOffset::constant(0));
+    let derived = Address::new("block".into(), AddressOffset::constant(4));
+    let memory = SymbolicMemory::new().with_block("block", 4);
+    let state = ExecutionState::new()
+        .with_local("p", ProgramValue::pointer(base.clone()))
         .with_memory(memory.clone())
         .with_resource_context(view_memory_context(base, 1, 2));
-    let statement = c_return(c_load(c_add(c_variable("p"), c_int32_literal(1))));
-    let execution =
-        prove_symbolic_c_execution_paths(state.clone(), statement.clone(), PureFactContext::new());
+    let statement = program_return(crate::kernel::program_expression::load(
+        crate::kernel::program_expression::add(
+            crate::kernel::program_expression::variable("p"),
+            crate::kernel::program_expression::int32_literal(1),
+        ),
+    ));
+    let execution = prove_symbolic_program_execution_paths(
+        state.clone(),
+        statement.clone(),
+        PureFactContext::new(),
+    );
 
     assert_eq!(execution.paths().len(), 1);
     assert_eq!(execution.paths()[0].obligations(), &[]);
     assert_eq!(
         execution.paths()[0].theorem().proposition(),
-        &Proposition::CStatementExecutes {
+        &Proposition::ProgramStatementVerifies {
             state: Box::new(state.clone()),
             statement: Box::new(statement),
-            outcome: CStatementOutcome::Return {
-                value: int32(crate::kernel::canonical_term(&Bitvector32Term::MemoryLoad(
-                    crate::kernel::intern_c_memory(memory),
+            outcome: StatementOutcome::Return {
+                value: int32(crate::kernel::canonical_term(&OldMachineTerm::read_named(
+                    state.program_point(),
                     Box::new(derived),
-                    crate::kernel::LoadKind::Bits32,
-                ))),
+                    crate::kernel::LoadKind::Int32,
+                )))
+                .into(),
                 state: Box::new(state),
             },
         }
@@ -2673,61 +3582,67 @@ fn viewed_memory_resource_permits_pointer_addition_load_beyond_memory_block() {
 
 #[test]
 fn fixed_bound_store_loop_touches_only_valid_pointer_range() {
-    let base = Pointer {
-        block: "block".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let memory = CMemory::new().with_block("block", 12);
+    let base = Address::new("block".into(), AddressOffset::constant(0));
+    let memory = SymbolicMemory::new().with_block("block", 12);
     let resources = own_memory_context(base.clone(), 0, 3);
-    let state = CState::new()
-        .with_local("p", CValue::pointer(base.clone()))
+    let state = ExecutionState::new()
+        .with_local("p", ProgramValue::pointer(base.clone()))
         .with_local("i", int32(0))
         .with_memory(memory.clone())
         .with_resource_context(resources.clone());
-    let loop_statement = c_while(
-        c_less_than(c_variable("i"), c_int32_literal(3)),
+    let loop_statement = program_while(
+        crate::kernel::program_expression::less_than(
+            crate::kernel::program_expression::variable("i"),
+            crate::kernel::program_expression::int32_literal(3),
+        ),
         Vec::new(),
-        c_seq(
-            c_store(c_add(c_variable("p"), c_variable("i")), c_variable("i")),
-            c_assign("i", c_add(c_variable("i"), c_int32_literal(1))),
+        program_seq(
+            program_store(
+                crate::kernel::program_expression::add(
+                    crate::kernel::program_expression::variable("p"),
+                    crate::kernel::program_expression::variable("i"),
+                ),
+                crate::kernel::program_expression::variable("i"),
+            ),
+            program_assign(
+                "i",
+                crate::kernel::program_expression::add(
+                    crate::kernel::program_expression::variable("i"),
+                    crate::kernel::program_expression::int32_literal(1),
+                ),
+            ),
         ),
     );
-    let statement = c_seq(loop_statement, c_return(c_variable("i")));
+    let statement = program_seq(
+        loop_statement,
+        program_return(crate::kernel::program_expression::variable("i")),
+    );
     let final_memory = memory
         .store(
-            Pointer {
-                block: "block".into(),
-                offset: PointerOffsetTerm::Constant(0),
-            },
+            Address::new("block".into(), AddressOffset::constant(0)),
             int32(0),
         )
         .store(
-            Pointer {
-                block: "block".into(),
-                offset: PointerOffsetTerm::Constant(4),
-            },
+            Address::new("block".into(), AddressOffset::constant(4)),
             int32(1),
         )
         .store(
-            Pointer {
-                block: "block".into(),
-                offset: PointerOffsetTerm::Constant(8),
-            },
+            Address::new("block".into(), AddressOffset::constant(8)),
             int32(2),
         );
-    let final_state = CState::new()
+    let final_state = ExecutionState::new()
         .with_local(
             "p",
-            CValue::pointer(Pointer {
-                block: "block".into(),
-                offset: PointerOffsetTerm::Constant(0),
-            }),
+            ProgramValue::pointer(Address::new("block".into(), AddressOffset::constant(0))),
         )
         .with_local("i", int32(3))
         .with_memory(final_memory)
         .with_resource_context(resources);
-    let execution =
-        prove_symbolic_c_execution_paths(state.clone(), statement.clone(), PureFactContext::new());
+    let execution = prove_symbolic_program_execution_paths(
+        state.clone(),
+        statement.clone(),
+        PureFactContext::new(),
+    );
 
     assert_eq!(execution.paths().len(), 1);
     assert_eq!(
@@ -2736,11 +3651,11 @@ fn fixed_bound_store_loop_touches_only_valid_pointer_range() {
     );
     assert_eq!(
         execution.paths()[0].theorem().proposition(),
-        &Proposition::CStatementExecutes {
+        &Proposition::ProgramStatementVerifies {
             state: Box::new(state),
             statement: Box::new(statement),
-            outcome: CStatementOutcome::Return {
-                value: int32(3),
+            outcome: StatementOutcome::Return {
+                value: int32(3).into(),
                 state: Box::new(final_state),
             },
         }
@@ -2751,38 +3666,40 @@ fn fixed_bound_store_loop_touches_only_valid_pointer_range() {
 fn symbolic_loadable_discharges_pointer_access_obligation() {
     let i = Variable(67);
     let n = Variable(68);
-    let i_bits = Bitvector32Term::Variable(i);
-    let n_bits = Bitvector32Term::Variable(n);
-    let memory = CMemory::new();
-    let base = Pointer {
-        block: "array".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let state = CState::new()
-        .with_local("p", CValue::pointer(base.clone()))
+    let i_bits = OldMachineTerm::var(i);
+    let n_bits = OldMachineTerm::var(n);
+    let memory = SymbolicMemory::new();
+    let base = Address::new("array".into(), AddressOffset::constant(0));
+    let state = ExecutionState::new()
+        .with_local("p", ProgramValue::pointer(base.clone()))
         .with_local("i", int32(i_bits.clone()))
         .with_memory(memory.clone())
         .with_resource_context(own_memory_context(base.clone(), 0, n_bits.clone()));
-    let statement = c_store(c_add(c_variable("p"), c_variable("i")), c_int32_literal(7));
+    let statement = program_store(
+        crate::kernel::program_expression::add(
+            crate::kernel::program_expression::variable("p"),
+            crate::kernel::program_expression::variable("i"),
+        ),
+        crate::kernel::program_expression::int32_literal(7),
+    );
     let assumptions = PureFactContext::new()
-        .assume_proposition(Proposition::CMemoryLoadable {
+        .assume_proposition(Proposition::MemoryLoadable {
+            point: Default::default(),
             memory: memory.clone(),
             base: base.clone(),
-            bytes: Bitvector32Term::Multiply(
-                Box::new(n_bits.clone()),
-                Box::new(Bitvector32Term::Constant(4)),
-            ),
+            bytes: (binary_node!(Int32, Multiply, n_bits.clone(), OldMachineTerm::constant(4),))
+                .into(),
             wide: false,
         })
-        .assume_condition(
-            ConditionTerm::signed_greater_equal(i_bits.clone(), Bitvector32Term::Constant(0)),
+        .assume_condition_field(
+            StoredConditionTerm::signed_greater_equal(i_bits.clone(), OldMachineTerm::constant(0)),
             true,
         )
-        .assume_condition(
-            ConditionTerm::signed_less_than(i_bits.clone(), n_bits),
+        .assume_condition_field(
+            StoredConditionTerm::signed_less_than(i_bits.clone(), n_bits),
             true,
         );
-    let execution = prove_symbolic_c_execution_paths(state, statement, assumptions);
+    let execution = prove_symbolic_program_execution_paths(state, statement, assumptions);
 
     assert_eq!(execution.paths().len(), 1);
     assert_eq!(
@@ -2793,65 +3710,67 @@ fn symbolic_loadable_discharges_pointer_access_obligation() {
 
 #[test]
 fn signed_order_solver_knows_int32_universal_bounds() {
-    let x = Bitvector32Term::Variable(Variable(71));
-    let int_min = Bitvector32Term::Constant(i32::MIN as u32);
-    let int_max = Bitvector32Term::Constant(i32::MAX as u32);
+    let x = OldMachineTerm::var(Variable(71));
+    let int_min = OldMachineTerm::constant(i32::MIN as u32);
+    let int_max = OldMachineTerm::constant(i32::MAX as u32);
     let assumptions = PureFactContext::new();
 
     assert_eq!(
-        assumptions.decide(&ConditionTerm::signed_less_equal(
-            x.clone(),
-            int_max.clone()
-        )),
+        assumptions.decide_boolean_operand(
+            StoredConditionTerm::signed_less_equal(x.clone(), int_max.clone()).producer_view()
+        ),
         Some(true)
     );
     assert_eq!(
-        assumptions.decide(&ConditionTerm::signed_greater_than(x.clone(), int_max)),
+        assumptions.decide_boolean_operand(
+            StoredConditionTerm::signed_greater_than(x.clone(), int_max).producer_view()
+        ),
         Some(false)
     );
     assert_eq!(
-        assumptions.decide(&ConditionTerm::signed_greater_equal(
-            x.clone(),
-            int_min.clone()
-        )),
+        assumptions.decide_boolean_operand(
+            StoredConditionTerm::signed_greater_equal(x.clone(), int_min.clone()).producer_view()
+        ),
         Some(true)
     );
     assert_eq!(
-        assumptions.decide(&ConditionTerm::signed_less_than(x, int_min)),
+        assumptions.decide_boolean_operand(
+            StoredConditionTerm::signed_less_than(x, int_min).producer_view()
+        ),
         Some(false)
     );
 }
 
 #[test]
 fn strict_positive_bound_rules_out_decrement_overflow() {
-    let value = Bitvector32Term::Variable(Variable(72_001));
-    let assumptions = PureFactContext::new().assume_condition(
-        ConditionTerm::signed_less_than(Bitvector32Term::Constant(1), value.clone()),
+    let value = OldMachineTerm::var(Variable(72_001));
+    let assumptions = PureFactContext::new().assume_condition_field(
+        StoredConditionTerm::signed_less_than(OldMachineTerm::constant(1), value.clone()),
         true,
     );
 
     assert_eq!(
-        assumptions.decide(&ConditionTerm::signed_subtract_overflows(
-            value,
-            Bitvector32Term::Constant(1),
-        )),
+        assumptions.decide_boolean_operand(
+            StoredConditionTerm::signed_subtract_overflows(value, OldMachineTerm::constant(1),)
+                .producer_view()
+        ),
         Some(false)
     );
 }
 
 #[test]
 fn nonnegative_bound_rules_out_decrement_overflow() {
-    let value = Bitvector32Term::Variable(Variable(72_002));
-    let assumptions = PureFactContext::new().assume_condition(
-        ConditionTerm::signed_greater_equal(value.clone(), Bitvector32Term::Constant(0)),
+    let value = OldMachineTerm::var(Variable(72_002));
+    let assumptions = PureFactContext::new().assume_condition_field(
+        StoredConditionTerm::signed_greater_equal(value.clone(), OldMachineTerm::constant(0)),
         true,
     );
 
     assert_eq!(
-        assumptions.decide(&ConditionTerm::signed_subtract_overflows(
-            value,
-            Bitvector32Term::Constant(1),
-        )),
+        assumptions.decide_boolean_operand(
+            StoredConditionTerm::signed_subtract_overflows(value, OldMachineTerm::constant(1),)
+                .producer_view()
+        ),
         Some(false)
     );
 }
@@ -2859,132 +3778,149 @@ fn nonnegative_bound_rules_out_decrement_overflow() {
 #[test]
 fn interval_arithmetic_uses_lower_bound_for_incremented_values() {
     let i = Variable(73);
-    let i_bits = Bitvector32Term::Variable(i);
-    let incremented = Bitvector32Term::Add(
-        Box::new(i_bits.clone()),
-        Box::new(Bitvector32Term::Constant(1)),
-    );
+    let i_bits = OldMachineTerm::var(i);
+    let incremented = binary_node!(Int32, Add, i_bits.clone(), OldMachineTerm::constant(1),);
     // A lower bound alone is not enough: `i + 1` wraps at INT_MAX, so
     // `i >= 1` does not entail `i + 1 >= 1` (false at i = INT_MAX).
-    let lower_only = PureFactContext::new().assume_condition(
-        ConditionTerm::signed_greater_equal(i_bits.clone(), Bitvector32Term::Constant(1)),
+    let lower_only = PureFactContext::new().assume_condition_field(
+        StoredConditionTerm::signed_greater_equal(i_bits.clone(), OldMachineTerm::constant(1)),
         true,
     );
-    assert!(!lower_only.proves(&Proposition::ConditionIs(
-        ConditionTerm::signed_greater_equal(incremented.clone(), Bitvector32Term::Constant(1),),
-        true,
-    )));
+    assert!(!crate::kernel::search::ProofSearch::proves(
+        &(lower_only),
+        &Proposition::condition_is(
+            StoredConditionTerm::signed_greater_equal(
+                incremented.clone(),
+                OldMachineTerm::constant(1),
+            ),
+            true,
+        )
+    ));
 
     // Knowing `i < INT_MAX` rules out signed overflow of `i + 1`, so the
     // lower bound carries to the incremented value.
-    let assumptions = lower_only.assume_condition(
-        ConditionTerm::signed_less_than(i_bits, Bitvector32Term::Constant(i32::MAX as u32)),
+    let assumptions = lower_only.assume_condition_field(
+        StoredConditionTerm::signed_less_than(i_bits, OldMachineTerm::constant(i32::MAX as u32)),
         true,
     );
-    assert!(assumptions.proves(&Proposition::ConditionIs(
-        ConditionTerm::signed_greater_equal(incremented.clone(), Bitvector32Term::Constant(1),),
-        true,
-    )));
-    assert!(assumptions.proves(&Proposition::ConditionIs(
-        ConditionTerm::signed_greater_than(incremented, Bitvector32Term::Constant(0)),
-        true,
-    )));
+    assert!(crate::kernel::search::ProofSearch::proves(
+        &(assumptions),
+        &Proposition::condition_is(
+            StoredConditionTerm::signed_greater_equal(
+                incremented.clone(),
+                OldMachineTerm::constant(1),
+            ),
+            true,
+        )
+    ));
+    assert!(crate::kernel::search::ProofSearch::proves(
+        &(assumptions),
+        &Proposition::condition_is(
+            StoredConditionTerm::signed_greater_than(incremented, OldMachineTerm::constant(0)),
+            true,
+        )
+    ));
 }
 
 #[test]
 fn nonnegative_successor_requires_no_overflow_evidence() {
-    let x = Bitvector32Term::Variable(Variable(74_001));
-    let successor = Bitvector32Term::add(x.clone(), Bitvector32Term::Constant(1));
-    let assumptions = PureFactContext::new().assume_condition(
-        ConditionTerm::signed_greater_equal(x.clone(), Bitvector32Term::Constant(0)),
+    let x = OldMachineTerm::var(Variable(74_001));
+    let successor = OldMachineTerm::add(x.clone(), OldMachineTerm::constant(1));
+    let assumptions = PureFactContext::new().assume_condition_field(
+        StoredConditionTerm::signed_greater_equal(x.clone(), OldMachineTerm::constant(0)),
         true,
     );
 
     assert_eq!(
-        assumptions.decide(&ConditionTerm::signed_greater_equal(
-            successor.clone(),
-            Bitvector32Term::Constant(0),
-        )),
+        assumptions.decide_boolean_operand(
+            StoredConditionTerm::signed_greater_equal(
+                successor.clone(),
+                OldMachineTerm::constant(0),
+            )
+            .producer_view()
+        ),
         None,
     );
     assert!(
-        assumptions
-            .derive_simp_proposition(&Proposition::ConditionIs(
-                ConditionTerm::signed_greater_equal(successor, Bitvector32Term::Constant(0),),
+        crate::kernel::search::ProofSearch::derive_solve_proposition(
+            &(assumptions),
+            &Proposition::condition_is(
+                StoredConditionTerm::signed_greater_equal(successor, OldMachineTerm::constant(0),),
                 true,
-            ))
-            .is_none()
+            )
+        )
+        .is_none()
     );
 }
 
 #[test]
 fn additive_upper_bound_covers_incremented_pointer_access() {
     let j = Variable(74);
-    let j_bits = Bitvector32Term::Variable(j);
-    let incremented = Bitvector32Term::add(j_bits.clone(), Bitvector32Term::Constant(1));
-    let base = Pointer {
-        block: "p".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
+    let j_bits = OldMachineTerm::var(j);
+    let incremented = OldMachineTerm::add(j_bits.clone(), OldMachineTerm::constant(1));
+    let base = Address::new("p".into(), AddressOffset::constant(0));
     let pointer = base.offset_by_int32_elements(incremented.clone());
     let assumptions = PureFactContext::new()
-        .assume_condition(
-            ConditionTerm::signed_greater_equal(j_bits.clone(), Bitvector32Term::Constant(0)),
+        .assume_condition_field(
+            StoredConditionTerm::signed_greater_equal(j_bits.clone(), OldMachineTerm::constant(0)),
             true,
         )
-        .assume_condition(
-            ConditionTerm::signed_less_than(j_bits, Bitvector32Term::Constant(2)),
+        .assume_condition_field(
+            StoredConditionTerm::signed_less_than(j_bits, OldMachineTerm::constant(2)),
             true,
         );
 
     assert_eq!(
-        assumptions.decide(&ConditionTerm::signed_less_than(
-            incremented,
-            Bitvector32Term::Constant(3),
-        )),
+        assumptions.decide_boolean_operand(
+            StoredConditionTerm::signed_less_than(incremented, OldMachineTerm::constant(3),)
+                .producer_view()
+        ),
         Some(true)
     );
     assert!(assumptions.pointer_access_in_range(
         &pointer,
         4,
         &base,
-        &Bitvector32Term::Constant(0),
-        &Bitvector32Term::Constant(3),
+        &OldMachineTerm::constant(0),
+        &OldMachineTerm::constant(3),
         4,
     ));
 }
 
 #[test]
 fn relative_dependent_range_is_covered_by_owned_range() {
-    let owner = Bitvector32Term::Variable(Variable(75));
-    let backing = Bitvector32Term::Variable(Variable(76));
-    let index = Bitvector32Term::Variable(Variable(77));
-    let length = Bitvector32Term::Variable(Variable(78));
-    let capacity = Bitvector32Term::Variable(Variable(79));
-    let base = Pointer {
-        block: "owner".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let backing_start = Bitvector32Term::subtract(backing.clone(), owner.clone());
+    let owner = OldMachineTerm::var(Variable(75));
+    let backing = OldMachineTerm::var(Variable(76));
+    let index = OldMachineTerm::var(Variable(77));
+    let length = OldMachineTerm::var(Variable(78));
+    let capacity = OldMachineTerm::var(Variable(79));
+    let base = Address::new("owner".into(), AddressOffset::constant(0));
+    let backing_start = OldMachineTerm::subtract(backing.clone(), owner.clone());
     let indexed_start =
-        Bitvector32Term::subtract(Bitvector32Term::add(backing, index.clone()), owner);
-    let available = CResourceFact::own_memory(CMemoryRange::new(
+        OldMachineTerm::subtract(OldMachineTerm::add(backing, index.clone()), owner);
+    let available = ResourceFact::own_memory(MemoryRange::new(
         base.clone(),
         backing_start.clone(),
-        Bitvector32Term::add(backing_start, capacity.clone()),
+        OldMachineTerm::add(backing_start, capacity.clone()),
     ));
-    let required = CResourceFact::own_memory(CMemoryRange::new(
+    let required = ResourceFact::own_memory(MemoryRange::new(
         base,
         indexed_start.clone(),
-        Bitvector32Term::add(indexed_start, Bitvector32Term::Constant(1)),
+        OldMachineTerm::add(indexed_start, OldMachineTerm::constant(1)),
     ));
     let assumptions = PureFactContext::new()
-        .assume_condition(
-            ConditionTerm::signed_greater_equal(index.clone(), Bitvector32Term::Constant(0)),
+        .assume_condition_field(
+            StoredConditionTerm::signed_greater_equal(index.clone(), OldMachineTerm::constant(0)),
             true,
         )
-        .assume_condition(ConditionTerm::signed_less_than(index, length.clone()), true)
-        .assume_condition(ConditionTerm::signed_less_equal(length, capacity), true);
+        .assume_condition_field(
+            StoredConditionTerm::signed_less_than(index, length.clone()),
+            true,
+        )
+        .assume_condition_field(
+            StoredConditionTerm::signed_less_equal(length, capacity),
+            true,
+        );
     // Publish the symbolic supplier at construction, before containment queries.
     let resources =
         ResourceContext::new_with_equalities(&assumptions).unchecked_with_fact(available);
@@ -2995,219 +3931,248 @@ fn relative_dependent_range_is_covered_by_owned_range() {
 
 #[test]
 fn addition_cancels_a_negated_pointer_base() {
-    let base = Bitvector32Term::Variable(Variable(90));
-    let index = Bitvector32Term::Variable(Variable(91));
-    let negative_base = Bitvector32Term::subtract(Bitvector32Term::Constant(0), base.clone());
+    let base = OldMachineTerm::var(Variable(90));
+    let index = OldMachineTerm::var(Variable(91));
+    let negative_base = OldMachineTerm::subtract(OldMachineTerm::constant(0), base.clone());
 
     assert_eq!(
-        Bitvector32Term::add(negative_base, Bitvector32Term::add(base, index.clone()),),
+        OldMachineTerm::add(negative_base, OldMachineTerm::add(base, index.clone()),),
         index
     );
 }
 
 #[test]
 fn negative_equality_fact_decides_equality_false() {
-    let x = Bitvector32Term::Variable(Variable(79));
-    let assumptions = PureFactContext::new().assume_condition(
-        ConditionTerm::equal(x.clone(), Bitvector32Term::Constant(0)),
+    let x = OldMachineTerm::var(Variable(79));
+    let assumptions = PureFactContext::new().assume_condition_field(
+        StoredConditionTerm::int32_equal(x.clone(), OldMachineTerm::constant(0)),
         false,
     );
 
     assert_eq!(
-        assumptions.decide(&ConditionTerm::equal(Bitvector32Term::Constant(0), x,)),
+        assumptions.decide_boolean_operand(
+            StoredConditionTerm::int32_equal(OldMachineTerm::constant(0), x,).producer_view()
+        ),
         Some(false)
     );
 }
 
 #[test]
 fn equality_facts_are_transitive() {
-    let i = Bitvector32Term::Variable(Variable(84));
-    let k = Bitvector32Term::Variable(Variable(85));
+    let i = OldMachineTerm::var(Variable(84));
+    let k = OldMachineTerm::var(Variable(85));
     let assumptions = PureFactContext::new()
-        .assume_condition(ConditionTerm::equal(k.clone(), i.clone()), true)
-        .assume_condition(ConditionTerm::equal(i, Bitvector32Term::Constant(1)), true);
+        .assume_condition_field(StoredConditionTerm::int32_equal(k.clone(), i.clone()), true)
+        .assume_condition_field(
+            StoredConditionTerm::int32_equal(i, OldMachineTerm::constant(1)),
+            true,
+        );
 
     assert_eq!(
-        assumptions.decide(&ConditionTerm::equal(k, Bitvector32Term::Constant(1))),
+        assumptions.decide_boolean_operand(
+            StoredConditionTerm::int32_equal(k, OldMachineTerm::constant(1)).producer_view()
+        ),
         Some(true)
     );
 }
 
 #[test]
 fn equality_transports_signed_order_facts_in_both_directions() {
-    let selected = Bitvector32Term::Variable(Variable(86));
-    let key = Bitvector32Term::Variable(Variable(87));
+    let selected = OldMachineTerm::var(Variable(86));
+    let key = OldMachineTerm::var(Variable(87));
     let assumptions = PureFactContext::new()
-        .assume_condition(ConditionTerm::equal(selected.clone(), key.clone()), true)
-        .assume_condition(
-            ConditionTerm::signed_greater_equal(key.clone(), Bitvector32Term::Constant(0)),
+        .assume_condition_field(
+            StoredConditionTerm::int32_equal(selected.clone(), key.clone()),
             true,
         )
-        .assume_condition(
-            ConditionTerm::signed_less_equal(Bitvector32Term::Constant(10), selected.clone()),
+        .assume_condition_field(
+            StoredConditionTerm::signed_greater_equal(key.clone(), OldMachineTerm::constant(0)),
+            true,
+        )
+        .assume_condition_field(
+            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(10), selected.clone()),
             true,
         );
 
     assert_eq!(
-        assumptions.decide(&ConditionTerm::signed_greater_equal(
-            selected,
-            Bitvector32Term::Constant(0),
-        )),
+        assumptions.decide_boolean_operand(
+            StoredConditionTerm::signed_greater_equal(selected, OldMachineTerm::constant(0),)
+                .producer_view()
+        ),
         Some(true)
     );
     assert_eq!(
-        assumptions.decide(&ConditionTerm::signed_less_equal(
-            Bitvector32Term::Constant(10),
-            key,
-        )),
+        assumptions.decide_boolean_operand(
+            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(10), key,)
+                .producer_view()
+        ),
         Some(true)
     );
 }
 
 #[test]
-fn simp_combines_equality_with_discrete_integer_bounds() {
-    let length = Bitvector32Term::Variable(Variable(87_100));
-    let owner_length = Bitvector32Term::Variable(Variable(87_101));
+fn solve_combines_equality_with_discrete_integer_bounds() {
+    let length = OldMachineTerm::var(Variable(87_100));
+    let owner_length = OldMachineTerm::var(Variable(87_101));
     let assumptions = PureFactContext::new()
-        .assume_condition(
-            ConditionTerm::signed_less_equal(Bitvector32Term::Constant(2), length.clone()),
+        .assume_condition_field(
+            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(2), length.clone()),
             true,
         )
-        .assume_condition(ConditionTerm::equal(owner_length.clone(), length), true);
+        .assume_condition_field(
+            StoredConditionTerm::int32_equal(owner_length.clone(), length),
+            true,
+        );
 
     assert_eq!(
-        assumptions.decide_condition_for_simp(&ConditionTerm::signed_less_than(
-            Bitvector32Term::Constant(1),
-            owner_length,
-        )),
+        assumptions.selected_for_test().decide_selected_field(
+            &StoredConditionTerm::signed_less_than(OldMachineTerm::constant(1), owner_length,)
+        ),
         Some(true)
     );
 }
 
 #[test]
-fn simp_evaluates_equality_arithmetic_chains() {
-    let old_split = Bitvector32Term::Variable(Variable(87_102));
-    let split = Bitvector32Term::Variable(Variable(87_103));
+fn solve_evaluates_equality_arithmetic_chains() {
+    let old_split = OldMachineTerm::var(Variable(87_102));
+    let split = OldMachineTerm::var(Variable(87_103));
     let assumptions = PureFactContext::new()
-        .assume_condition(
-            ConditionTerm::equal(old_split.clone(), Bitvector32Term::Constant(1)),
+        .assume_condition_field(
+            StoredConditionTerm::int32_equal(old_split.clone(), OldMachineTerm::constant(1)),
             true,
         )
-        .assume_condition(
-            ConditionTerm::equal(
+        .assume_condition_field(
+            StoredConditionTerm::int32_equal(
                 split.clone(),
-                Bitvector32Term::add(old_split, Bitvector32Term::Constant(1)),
+                OldMachineTerm::add(old_split, OldMachineTerm::constant(1)),
             ),
             true,
         );
 
     assert_eq!(
-        assumptions.decide_condition_for_simp(&ConditionTerm::signed_less_than(
-            Bitvector32Term::Constant(1),
-            split,
-        )),
+        assumptions.selected_for_test().decide_selected_field(
+            &StoredConditionTerm::signed_less_than(OldMachineTerm::constant(1), split,)
+        ),
         Some(true)
     );
 }
 
 #[test]
 fn equality_transport_reaches_chains_and_arithmetic_terms() {
-    let x = Bitvector32Term::Variable(Variable(88));
-    let y = Bitvector32Term::Variable(Variable(89));
-    let z = Bitvector32Term::Variable(Variable(90));
+    let x = OldMachineTerm::var(Variable(88));
+    let y = OldMachineTerm::var(Variable(89));
+    let z = OldMachineTerm::var(Variable(90));
     let assumptions = PureFactContext::new()
-        .assume_condition(ConditionTerm::equal(x.clone(), y), true)
-        .assume_condition(ConditionTerm::equal(z.clone(), x), true)
-        .assume_condition(
-            ConditionTerm::signed_less_than(
-                Bitvector32Term::add(z, Bitvector32Term::Constant(1)),
-                Bitvector32Term::Constant(8),
+        .assume_condition_field(StoredConditionTerm::int32_equal(x.clone(), y), true)
+        .assume_condition_field(StoredConditionTerm::int32_equal(z.clone(), x), true)
+        .assume_condition_field(
+            StoredConditionTerm::signed_less_than(
+                OldMachineTerm::add(z, OldMachineTerm::constant(1)),
+                OldMachineTerm::constant(8),
             ),
             true,
         );
 
     assert_eq!(
-        assumptions.decide(&ConditionTerm::signed_less_than(
-            Bitvector32Term::add(
-                Bitvector32Term::Variable(Variable(89)),
-                Bitvector32Term::Constant(1),
-            ),
-            Bitvector32Term::Constant(8),
-        )),
+        assumptions.decide_boolean_operand(
+            StoredConditionTerm::signed_less_than(
+                OldMachineTerm::add(
+                    OldMachineTerm::var(Variable(89)),
+                    OldMachineTerm::constant(1),
+                ),
+                OldMachineTerm::constant(8),
+            )
+            .producer_view()
+        ),
         Some(true)
     );
 }
 
 #[test]
 fn excluded_small_integer_range_is_inconsistent() {
-    let k = Bitvector32Term::Variable(Variable(80));
+    let k = OldMachineTerm::var(Variable(80));
     let assumptions = PureFactContext::new()
-        .assume_condition(
-            ConditionTerm::signed_less_equal(Bitvector32Term::Constant(0), k.clone()),
+        .assume_condition_field(
+            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), k.clone()),
             true,
         )
-        .assume_condition(
-            ConditionTerm::signed_less_than(k.clone(), Bitvector32Term::Constant(3)),
+        .assume_condition_field(
+            StoredConditionTerm::signed_less_than(k.clone(), OldMachineTerm::constant(3)),
             true,
         )
-        .assume_condition(
-            ConditionTerm::equal(k.clone(), Bitvector32Term::Constant(0)),
+        .assume_condition_field(
+            StoredConditionTerm::int32_equal(k.clone(), OldMachineTerm::constant(0)),
             false,
         )
-        .assume_condition(
-            ConditionTerm::equal(k.clone(), Bitvector32Term::Constant(1)),
+        .assume_condition_field(
+            StoredConditionTerm::int32_equal(k.clone(), OldMachineTerm::constant(1)),
             false,
         )
-        .assume_condition(ConditionTerm::equal(k, Bitvector32Term::Constant(2)), false);
+        .assume_condition_field(
+            StoredConditionTerm::int32_equal(k, OldMachineTerm::constant(2)),
+            false,
+        );
 
-    assert!(assumptions.proves(&false_equals_true_proposition()));
+    assert!(crate::kernel::search::ProofSearch::proves(
+        &(assumptions),
+        &false_equals_true_proposition()
+    ));
 }
 
 #[test]
 fn excluded_range_endpoints_force_the_remaining_value() {
     // `0 <= k < 4` with `k != 0`, `k != 1` and `k != 3` leaves only `k == 2`;
     // without the exclusion at either end the value stays undecided.
-    let k = Bitvector32Term::Variable(Variable(87));
+    let k = OldMachineTerm::var(Variable(87));
     let bounded = PureFactContext::new()
-        .assume_condition(
-            ConditionTerm::signed_less_equal(Bitvector32Term::Constant(0), k.clone()),
+        .assume_condition_field(
+            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), k.clone()),
             true,
         )
-        .assume_condition(
-            ConditionTerm::signed_less_than(k.clone(), Bitvector32Term::Constant(4)),
+        .assume_condition_field(
+            StoredConditionTerm::signed_less_than(k.clone(), OldMachineTerm::constant(4)),
             true,
         );
     let exclude = |assumptions: PureFactContext, value: u32| {
-        assumptions.assume_condition(
-            ConditionTerm::equal(k.clone(), Bitvector32Term::Constant(value)),
+        assumptions.assume_condition_field(
+            StoredConditionTerm::int32_equal(k.clone(), OldMachineTerm::constant(value)),
             false,
         )
     };
-    let is_two = ConditionTerm::equal(k.clone(), Bitvector32Term::Constant(2));
+    let is_two = StoredConditionTerm::int32_equal(k.clone(), OldMachineTerm::constant(2));
     let all = exclude(exclude(exclude(bounded.clone(), 0), 1), 3);
-    assert_eq!(all.decide(&is_two), Some(true));
+    assert_eq!(
+        all.decide_boolean_operand(is_two.producer_view()),
+        Some(true)
+    );
     let low_only = exclude(exclude(bounded.clone(), 0), 1);
-    assert_eq!(low_only.decide(&is_two), None);
+    assert_eq!(
+        low_only.decide_boolean_operand(is_two.producer_view()),
+        None
+    );
     let high_only = exclude(exclude(bounded, 1), 3);
-    assert_eq!(high_only.decide(&is_two), None);
+    assert_eq!(
+        high_only.decide_boolean_operand(is_two.producer_view()),
+        None
+    );
 }
 
 #[test]
 fn a_signed_interval_moves_past_excluded_endpoints() {
-    let k = Bitvector32Term::Variable(Variable(88));
+    let k = OldMachineTerm::var(Variable(88));
     let assumptions = [1, 2, 3, 5].into_iter().fold(
         PureFactContext::new()
-            .assume_condition(
-                ConditionTerm::signed_less_equal(Bitvector32Term::Constant(0), k.clone()),
+            .assume_condition_field(
+                StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), k.clone()),
                 true,
             )
-            .assume_condition(
-                ConditionTerm::signed_less_than(k.clone(), Bitvector32Term::Constant(4)),
+            .assume_condition_field(
+                StoredConditionTerm::signed_less_than(k.clone(), OldMachineTerm::constant(4)),
                 true,
             ),
         |assumptions, value| {
-            assumptions.assume_condition(
-                ConditionTerm::equal(k.clone(), Bitvector32Term::Constant(value)),
+            assumptions.assume_condition_field(
+                StoredConditionTerm::int32_equal(k.clone(), OldMachineTerm::constant(value)),
                 false,
             )
         },
@@ -3222,19 +4187,21 @@ fn a_signed_interval_moves_past_excluded_endpoints() {
 
 #[test]
 fn singleton_integer_range_forces_equality() {
-    let k = Bitvector32Term::Variable(Variable(86));
+    let k = OldMachineTerm::var(Variable(86));
     let assumptions = PureFactContext::new()
-        .assume_condition(
-            ConditionTerm::signed_less_equal(Bitvector32Term::Constant(0), k.clone()),
+        .assume_condition_field(
+            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), k.clone()),
             true,
         )
-        .assume_condition(
-            ConditionTerm::signed_less_than(k.clone(), Bitvector32Term::Constant(1)),
+        .assume_condition_field(
+            StoredConditionTerm::signed_less_than(k.clone(), OldMachineTerm::constant(1)),
             true,
         );
 
     assert_eq!(
-        assumptions.decide(&ConditionTerm::equal(k, Bitvector32Term::Constant(0))),
+        assumptions.decide_boolean_operand(
+            StoredConditionTerm::int32_equal(k, OldMachineTerm::constant(0)).producer_view()
+        ),
         Some(true)
     );
 }
@@ -3242,13 +4209,13 @@ fn singleton_integer_range_forces_equality() {
 #[test]
 fn signed_byte_narrowing_checks_each_bound_and_unsigned_inputs() {
     use crate::kernel::eval::IntegerConversion;
-    let convert = |value: CValue,
+    let convert = |value: ProgramValue,
                    conversion,
                    obligations: &mut Vec<ProofObligation>,
                    assumptions: &PureFactContext| {
-        crate::kernel::eval::coerce_c_value_to_type_as(
+        crate::kernel::eval::coerce_program_value_to_type_as(
             value,
-            CType::Int8,
+            ProgramType::Int8,
             conversion,
             obligations,
             assumptions,
@@ -3268,9 +4235,18 @@ fn signed_byte_narrowing_checks_each_bound_and_unsigned_inputs() {
         let mut obligations = Vec::new();
         // C's conversion is the low byte, read as signed, owing nothing.
         let word = match &input {
-            CValue::Int32(Bitvector32Term::Constant(word))
-            | CValue::Int16(Bitvector32Term::Constant(word))
-            | CValue::UInt8(Bitvector32Term::Constant(word)) => *word,
+            ProgramValue::Int32(literal_word)
+                if let Some((crate::kernel::MachineIntegerType::Int32, word)) =
+                    &literal_word.operand_view().written_literal_bits() =>
+            {
+                constant_u32(*word)
+            }
+            narrow @ (ProgramValue::Int16(_) | ProgramValue::UInt8(_)) => {
+                MachineIntegerType::from_program_type(narrow.program_type())
+                    .and_then(|ty| ty.constant_from_value(narrow))
+                    .and_then(|value| value.to_i128())
+                    .expect("a narrow constant") as i32 as u32
+            }
             other => panic!("{other:?}"),
         };
         assert_eq!(
@@ -3290,32 +4266,36 @@ fn signed_byte_narrowing_checks_each_bound_and_unsigned_inputs() {
             &mut obligations,
             &PureFactContext::new(),
         );
-        assert_eq!(result.unwrap().c_type(), CType::Int8, "{input:?}");
+        assert_eq!(
+            result.unwrap().program_type(),
+            ProgramType::Int8,
+            "{input:?}"
+        );
         assert_eq!(obligations.is_empty(), valid, "{input:?}");
         for obligation in &obligations {
             let Proposition::ConditionIs(condition, true) = obligation.proposition() else {
                 panic!("narrowing owes an explicit range comparison");
             };
             assert_eq!(
-                PureFactContext::decide_intrinsically(condition),
+                PureFactContext::decide_intrinsic_operand(condition.producer_view()),
                 Some(false)
             );
             assert!(obligation.context().unwrap().starts_with("int8 narrowing"));
         }
     }
-    let value = Bitvector32Term::Variable(Variable(815));
+    let value = OldMachineTerm::var(Variable(815));
     let bounds = [
-        ConditionTerm::signed_greater_equal(
+        StoredConditionTerm::signed_greater_equal(
             value.clone(),
-            Bitvector32Term::Constant((-128i32) as u32),
+            OldMachineTerm::constant((-128i32) as u32),
         ),
-        ConditionTerm::signed_less_equal(value.clone(), Bitvector32Term::Constant(127)),
+        StoredConditionTerm::signed_less_equal(value.clone(), OldMachineTerm::constant(127)),
     ];
     for mask in 0u32..4 {
         let mut assumptions = PureFactContext::new();
         for (index, bound) in bounds.iter().enumerate() {
             if mask & (1 << index) != 0 {
-                assumptions = assumptions.assume_condition(bound.clone(), true);
+                assumptions = assumptions.assume_condition_field(bound.clone(), true);
             }
         }
         let mut obligations = Vec::new();
@@ -3325,8 +4305,50 @@ fn signed_byte_narrowing_checks_each_bound_and_unsigned_inputs() {
             &mut obligations,
             &assumptions,
         );
-        assert_eq!(result, Some(int8(value.clone())));
+        // A checked narrowing is the typed conversion node too, the
+        // destination's canonical carrier. Its identity with the operand,
+        // which holds exactly where the obligations do, is the fact the cast
+        // files beside them.
+        let checked = int8(OldMachineTerm::machine_integer_cast(
+            crate::kernel::MachineIntegerType::Int32,
+            crate::kernel::MachineIntegerType::Int8,
+            value.clone(),
+        ));
+        assert_eq!(result, Some(checked.clone()));
         assert_eq!(obligations.len(), 2 - mask.count_ones() as usize);
+        // It is filed as values and as the 32-bit word comparison of the
+        // narrow value's widening with the operand.
+        assert_eq!(
+            crate::kernel::eval::checked_narrowing_identity(&int32(value.clone()), &checked),
+            vec![
+                Proposition::condition_is(
+                    crate::kernel::IntegerComparisonOperator::Equal.condition(
+                        IntegerTerm::from_machine(
+                            crate::kernel::MachineIntegerType::Int8,
+                            checked_term(&checked),
+                        )
+                        .unwrap(),
+                        IntegerTerm::from_machine(
+                            crate::kernel::MachineIntegerType::Int32,
+                            value.clone(),
+                        )
+                        .unwrap(),
+                    ),
+                    true,
+                ),
+                Proposition::condition_is(
+                    StoredConditionTerm::int32_equal(
+                        OldMachineTerm::machine_integer_cast(
+                            crate::kernel::MachineIntegerType::Int8,
+                            crate::kernel::MachineIntegerType::Int32,
+                            checked_term(&checked),
+                        ),
+                        value.clone()
+                    ),
+                    true,
+                ),
+            ]
+        );
         // C's conversion owes nothing, and its term is the typed conversion
         // node whatever the context knows; the identity inside the range is
         // reasoning (`narrowed_cast_identity`), not a choice made here.
@@ -3340,7 +4362,7 @@ fn signed_byte_narrowing_checks_each_bound_and_unsigned_inputs() {
         assert!(obligations.is_empty());
         assert_eq!(
             modular,
-            Some(int8(Bitvector32Term::machine_integer_cast(
+            Some(int8(OldMachineTerm::machine_integer_cast(
                 crate::kernel::MachineIntegerType::Int32,
                 crate::kernel::MachineIntegerType::Int8,
                 value.clone(),
@@ -3351,16 +4373,16 @@ fn signed_byte_narrowing_checks_each_bound_and_unsigned_inputs() {
 
 #[test]
 fn signed_byte_arithmetic_promotes_with_range_facts() {
-    let value = CExpression::Value(int8(Bitvector32Term::Variable(Variable(817))));
-    let expression = CExpression::Subtract(
-        Box::new(CExpression::Multiply(
+    let value = ProgramExpression::value(int8(OldMachineTerm::var(Variable(817))));
+    let expression = ProgramExpression::Subtract(
+        Box::new(ProgramExpression::Multiply(
             Box::new(value),
-            Box::new(c_int32_literal(2)),
+            Box::new(crate::kernel::program_expression::int32_literal(2)),
         )),
-        Box::new(c_int32_literal(1)),
+        Box::new(crate::kernel::program_expression::int32_literal(1)),
     );
-    let paths = evaluate_c_expression_paths(
-        &CState::new(),
+    let paths = evaluate_program_expression_paths(
+        &ExecutionState::new(),
         &expression,
         &PureFactContext::new(),
         &mut ExecutionBudget::default(),
@@ -3370,7 +4392,7 @@ fn signed_byte_arithmetic_promotes_with_range_facts() {
     assert!(
         matches!(
             paths[0].outcome,
-            CExpressionOutcome::Value(CValue::Int32(_))
+            ExpressionOutcome::Value(ProgramValue::Int32(_))
         ),
         "{paths:?}"
     );
@@ -3378,56 +4400,49 @@ fn signed_byte_arithmetic_promotes_with_range_facts() {
 
 #[test]
 fn exact_signed_constant_bounds_preserve_frozen_load_identity() {
-    let pointer = Pointer {
-        block: "bounded".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let memory = CMemory::new().with_block("bounded", 8);
-    let load = Bitvector32Term::MemoryLoad(
-        crate::kernel::intern_c_memory(memory.clone()),
+    let pointer = Address::new("bounded".into(), AddressOffset::constant(0));
+    let memory = SymbolicMemory::new().with_block("bounded", 8);
+    let load = OldMachineTerm::read_named(
+        ProgramPoint::at(&(crate::kernel::intern_memory(memory.clone()))),
         Box::new(pointer.clone()),
-        crate::kernel::LoadKind::Bits32,
+        crate::kernel::LoadKind::Int32,
     );
-    let assumptions = PureFactContext::new().assume_condition(
-        ConditionTerm::signed_greater_equal(load.clone(), Bitvector32Term::Constant(2)),
+    let assumptions = PureFactContext::new().assume_condition_field(
+        StoredConditionTerm::signed_greater_equal(load.clone(), OldMachineTerm::constant(2)),
         true,
     );
     assert_eq!(
-        assumptions.decide_condition_for_simp(&ConditionTerm::signed_greater_than(
-            load.clone(),
-            Bitvector32Term::Constant(1)
-        )),
+        assumptions.selected_for_test().decide_selected_field(
+            &StoredConditionTerm::signed_greater_than(load.clone(), OldMachineTerm::constant(1))
+        ),
         Some(true)
     );
     assert_eq!(
-        assumptions.decide(&ConditionTerm::signed_greater_than(
-            load,
-            Bitvector32Term::Constant(1)
-        )),
+        assumptions.decide_boolean_operand(
+            StoredConditionTerm::signed_greater_than(load, OldMachineTerm::constant(1))
+                .producer_view()
+        ),
         Some(true)
     );
-    let changed = memory
-        .clone()
-        .store(pointer.clone(), CValue::Int32(Bitvector32Term::Constant(0)));
-    let changed_load = Bitvector32Term::MemoryLoad(
-        crate::kernel::intern_c_memory(changed),
-        Box::new(pointer.clone()),
-        crate::kernel::LoadKind::Bits32,
+    let changed = memory.clone().store(
+        pointer.clone(),
+        crate::kernel::test_terms::int32_literal_value(0),
     );
-    let other_load = Bitvector32Term::MemoryLoad(
-        crate::kernel::intern_c_memory(memory),
-        Box::new(Pointer {
-            block: pointer.block,
-            offset: PointerOffsetTerm::Constant(4),
-        }),
-        crate::kernel::LoadKind::Bits32,
+    let changed_load = OldMachineTerm::read_named(
+        ProgramPoint::at(&(crate::kernel::intern_memory(changed))),
+        Box::new(pointer.clone()),
+        crate::kernel::LoadKind::Int32,
+    );
+    let other_load = OldMachineTerm::read_named(
+        ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
+        Box::new(pointer.with_offset(AddressOffset::constant(4))),
+        crate::kernel::LoadKind::Int32,
     );
     for unrelated in [changed_load, other_load] {
         assert_ne!(
-            assumptions.decide_condition_for_simp(&ConditionTerm::signed_greater_than(
-                unrelated,
-                Bitvector32Term::Constant(1)
-            )),
+            assumptions.selected_for_test().decide_selected_field(
+                &StoredConditionTerm::signed_greater_than(unrelated, OldMachineTerm::constant(1))
+            ),
             Some(true)
         );
     }
@@ -3435,67 +4450,77 @@ fn exact_signed_constant_bounds_preserve_frozen_load_identity() {
 
 #[test]
 fn exact_signed_constant_bounds_check_signed_endpoints() {
-    let value = Bitvector32Term::Variable(Variable(87_900));
+    let value = OldMachineTerm::var(Variable(87_900));
     let empty = PureFactContext::new();
     for (bound, greater, expected) in [(i32::MAX, true, false), (i32::MIN, false, false)] {
         let condition = if greater {
-            ConditionTerm::signed_greater_than(
+            StoredConditionTerm::signed_greater_than(
                 value.clone(),
-                Bitvector32Term::Constant(bound as u32),
+                OldMachineTerm::constant(bound as u32),
             )
         } else {
-            ConditionTerm::signed_less_than(value.clone(), Bitvector32Term::Constant(bound as u32))
+            StoredConditionTerm::signed_less_than(
+                value.clone(),
+                OldMachineTerm::constant(bound as u32),
+            )
         };
-        assert_eq!(empty.decide_condition_for_simp(&condition), Some(expected));
+        assert_eq!(
+            empty.selected_for_test().decide_selected_field(&condition),
+            Some(expected)
+        );
     }
-    let at_max = PureFactContext::new().assume_condition(
-        ConditionTerm::signed_greater_equal(
+    let at_max = PureFactContext::new().assume_condition_field(
+        StoredConditionTerm::signed_greater_equal(
             value.clone(),
-            Bitvector32Term::Constant(i32::MAX as u32),
+            OldMachineTerm::constant(i32::MAX as u32),
         ),
         true,
     );
     assert_eq!(
-        at_max.decide_condition_for_simp(&ConditionTerm::signed_greater_than(
-            value.clone(),
-            Bitvector32Term::Constant((i32::MAX - 1) as u32)
-        )),
+        at_max.selected_for_test().decide_selected_field(
+            &StoredConditionTerm::signed_greater_than(
+                value.clone(),
+                OldMachineTerm::constant((i32::MAX - 1) as u32)
+            )
+        ),
         Some(true)
     );
-    let at_min = PureFactContext::new().assume_condition(
-        ConditionTerm::signed_less_equal(value.clone(), Bitvector32Term::Constant(i32::MIN as u32)),
+    let at_min = PureFactContext::new().assume_condition_field(
+        StoredConditionTerm::signed_less_equal(
+            value.clone(),
+            OldMachineTerm::constant(i32::MIN as u32),
+        ),
         true,
     );
     assert_eq!(
-        at_min.decide_condition_for_simp(&ConditionTerm::signed_less_than(
-            value,
-            Bitvector32Term::Constant((i32::MIN + 1) as u32)
-        )),
+        at_min
+            .selected_for_test()
+            .decide_selected_field(&StoredConditionTerm::signed_less_than(
+                value,
+                OldMachineTerm::constant((i32::MIN + 1) as u32)
+            )),
         Some(true)
     );
 }
 
 #[test]
-fn exact_signed_mirror_normalization_checks_snapshot_address_and_selected_premise() {
-    let pointer = Pointer {
-        block: "mirror".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let memory = CMemory::new().with_block("mirror", 8);
-    let load = Bitvector32Term::MemoryLoad(
-        crate::kernel::intern_c_memory(memory.clone()),
+fn exact_signed_mirror_normalization_checks_state_address_and_selected_premise() {
+    let pointer = Address::new("mirror".into(), AddressOffset::constant(0));
+    let memory = SymbolicMemory::new().with_block("mirror", 8);
+    let load = OldMachineTerm::read_named(
+        ProgramPoint::at(&(crate::kernel::intern_memory(memory.clone()))),
         Box::new(pointer.clone()),
-        crate::kernel::LoadKind::Bits32,
+        crate::kernel::LoadKind::Int32,
     );
-    let premise = Proposition::ConditionIs(
-        ConditionTerm::signed_less_than(Bitvector32Term::Constant(1), load.clone()),
+    let premise = Proposition::condition_is(
+        StoredConditionTerm::signed_less_than(OldMachineTerm::constant(1), load.clone()),
         true,
     );
-    let goal = Proposition::ConditionIs(
-        ConditionTerm::signed_greater_than(load, Bitvector32Term::Constant(1)),
+    let goal = Proposition::condition_is(
+        StoredConditionTerm::signed_greater_than(load, OldMachineTerm::constant(1)),
         true,
     );
-    let facts = crate::kernel::proof::ProofFacts::from_ordered(std::slice::from_ref(&premise));
+    let facts = crate::kernel::proof::PureFactStore::from_ordered(std::slice::from_ref(&premise));
     assert!(
         crate::kernel::proof::fact_reasoning::normalize_using_conditions(
             &goal,
@@ -3504,26 +4529,21 @@ fn exact_signed_mirror_normalization_checks_snapshot_address_and_selected_premis
         )
         .is_ok()
     );
-    let changed = memory
-        .clone()
-        .store(pointer.clone(), CValue::Int32(Bitvector32Term::Constant(0)));
-    for (snapshot, address) in [
+    let changed = memory.clone().store(
+        pointer.clone(),
+        crate::kernel::test_terms::int32_literal_value(0),
+    );
+    for (retained_state, address) in [
         (changed, pointer.clone()),
-        (
-            memory,
-            Pointer {
-                block: pointer.block,
-                offset: PointerOffsetTerm::Constant(4),
-            },
-        ),
+        (memory, pointer.with_offset(AddressOffset::constant(4))),
     ] {
-        let unrelated = Bitvector32Term::MemoryLoad(
-            crate::kernel::intern_c_memory(snapshot),
+        let unrelated = OldMachineTerm::read_named(
+            ProgramPoint::at(&(crate::kernel::intern_memory(retained_state))),
             Box::new(address),
-            crate::kernel::LoadKind::Bits32,
+            crate::kernel::LoadKind::Int32,
         );
-        let bad = Proposition::ConditionIs(
-            ConditionTerm::signed_greater_than(unrelated, Bitvector32Term::Constant(1)),
+        let bad = Proposition::condition_is(
+            StoredConditionTerm::signed_greater_than(unrelated, OldMachineTerm::constant(1)),
             true,
         );
         assert!(
@@ -3539,7 +4559,7 @@ fn exact_signed_mirror_normalization_checks_snapshot_address_and_selected_premis
         crate::kernel::proof::fact_reasoning::normalize_using_conditions(
             &goal,
             &[premise],
-            &crate::kernel::proof::ProofFacts::from_ordered(&[])
+            &crate::kernel::proof::PureFactStore::from_ordered(&[])
         )
         .is_err()
     );
@@ -3548,74 +4568,100 @@ fn exact_signed_mirror_normalization_checks_snapshot_address_and_selected_premis
 #[test]
 fn uint64_bit_reinterpretation_has_a_distinct_checked_cast_boundary() {
     let assert_type_mismatch = |expression| {
-        let theorem = prove_c_expression_evaluation(CState::new(), expression).unwrap();
+        let theorem =
+            prove_program_expression_evaluation(ExecutionState::new(), expression).unwrap();
         assert!(matches!(
             theorem.proposition(),
-            Proposition::CExpressionEvaluates {
-                outcome: CExpressionOutcome::RuntimeError(CRuntimeError::TypeMismatch),
+            Proposition::ProgramExpressionEvaluates {
+                outcome: ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch),
                 ..
             }
         ));
     };
     for bits in [0u64, 1, i64::MAX as u64, 1u64 << 63, u64::MAX] {
-        let expression = c_uint64_bits_to_int64(c_uint64_literal(bits));
-        let theorem = prove_c_expression_evaluation(CState::new(), expression).unwrap();
-        let Proposition::CExpressionEvaluates {
-            outcome: CExpressionOutcome::Value(CValue::Int64(value)),
+        let expression = crate::kernel::program_expression::uint64_bits_to_int64(
+            crate::kernel::program_expression::uint64_literal(bits),
+        );
+        let theorem =
+            prove_program_expression_evaluation(ExecutionState::new(), expression).unwrap();
+        let Proposition::ProgramExpressionEvaluates {
+            outcome: ExpressionOutcome::Value(stored_outcome_value),
             ..
         } = theorem.proposition()
         else {
             panic!("expected signed bits");
         };
-        assert_eq!(value.int64_as_const(), Some(bits as i64));
+        let ProgramValue::Int64(value) = stored_outcome_value.old_form() else {
+            panic!("expected signed bits");
+        };
+        assert_eq!(
+            crate::kernel::MachineOperandView::Shared(value.operand_root()).int64_constant(),
+            Some(bits as i64)
+        );
         // Bit reinterpretation accepts every bit pattern. Ordinary conversion
         // preserves the value only within the signed destination's range.
-        let ordinary = c_cast(c_uint64_literal(bits), CType::Int64);
+        let ordinary = crate::kernel::program_expression::cast(
+            crate::kernel::program_expression::uint64_literal(bits),
+            ProgramType::Int64,
+        );
         if bits <= i64::MAX as u64 {
-            let theorem = prove_c_expression_evaluation(CState::new(), ordinary).unwrap();
-            let Proposition::CExpressionEvaluates {
-                outcome: CExpressionOutcome::Value(CValue::Int64(value)),
+            let theorem =
+                prove_program_expression_evaluation(ExecutionState::new(), ordinary).unwrap();
+            let Proposition::ProgramExpressionEvaluates {
+                outcome: ExpressionOutcome::Value(stored_outcome_value),
                 ..
             } = theorem.proposition()
             else {
                 panic!("representable ordinary cast must preserve its value");
             };
-            assert_eq!(value.int64_as_const(), Some(bits as i64));
+            let ProgramValue::Int64(value) = stored_outcome_value.old_form() else {
+                panic!("representable ordinary cast must preserve its value");
+            };
+            assert_eq!(
+                crate::kernel::MachineOperandView::Shared(value.operand_root()).int64_constant(),
+                Some(bits as i64)
+            );
         } else {
-            assert!(prove_c_expression_evaluation(CState::new(), ordinary).is_none());
+            assert!(prove_program_expression_evaluation(ExecutionState::new(), ordinary).is_none());
         }
     }
-    assert_type_mismatch(c_uint64_bits_to_int64(c_int32_literal(1)));
-    let mut malformed = c_uint64_bits_to_int64(c_uint64_literal(1));
-    let CExpression::Cast { target_type, .. } = &mut malformed else {
+    assert_type_mismatch(crate::kernel::program_expression::uint64_bits_to_int64(
+        crate::kernel::program_expression::int32_literal(1),
+    ));
+    let mut malformed = crate::kernel::program_expression::uint64_bits_to_int64(
+        crate::kernel::program_expression::uint64_literal(1),
+    );
+    let ProgramExpression::Cast { target_type, .. } = &mut malformed else {
         unreachable!()
     };
-    *target_type = CType::UInt64;
+    *target_type = ProgramType::UInt64;
     assert_type_mismatch(malformed);
 }
 
 #[test]
 fn reinterpreted_unsigned_arithmetic_keeps_signed_operators_and_definedness() {
-    let source = Bitvector32Term::uint64_subtract(
-        Bitvector32Term::Variable(Variable(139_001)),
-        Bitvector32Term::UInt64Constant(1),
+    let source = OldMachineTerm::uint64_subtract(
+        OldMachineTerm::var(Variable(139_001)),
+        OldMachineTerm::uint64_constant(1),
     );
-    let converted = Bitvector32Term::int64_from_uint64_bits(source.clone());
+    let converted = OldMachineTerm::int64_from_uint64_bits(source.clone());
     assert_eq!(converted, source); // Preserve the symbolic 64-bit expression.
-    let wrapped = Bitvector32Term::UInt64Add(
-        Box::new(Bitvector32Term::UInt64Constant(u64::MAX)),
-        Box::new(Bitvector32Term::UInt64Constant(1)),
+    let wrapped = OldMachineTerm::written_binary(
+        MachineIntegerType::UInt64,
+        MachineBinaryOp::Add,
+        OldMachineTerm::uint64_constant(u64::MAX),
+        OldMachineTerm::uint64_constant(1),
     );
     assert_eq!(wrapped.int64_as_const(), Some(0));
-    let high = Bitvector32Term::UInt64Constant(1u64 << 63);
+    let high = OldMachineTerm::uint64_constant(1u64 << 63);
     assert_eq!(
-        Bitvector32Term::int64_divide(high, Bitvector32Term::Int64Constant(-1)).int64_as_const(),
+        OldMachineTerm::int64_divide(high, OldMachineTerm::int64_constant(-1)).int64_as_const(),
         None
     );
     assert_eq!(
-        Bitvector32Term::int64_divide(
-            Bitvector32Term::Int64Constant(1),
-            Bitvector32Term::Int64Constant(0)
+        OldMachineTerm::int64_divide(
+            OldMachineTerm::int64_constant(1),
+            OldMachineTerm::int64_constant(0)
         )
         .int64_as_const(),
         None
@@ -3625,202 +4671,355 @@ fn reinterpreted_unsigned_arithmetic_keeps_signed_operators_and_definedness() {
 #[test]
 fn modulo_casts_are_explicit_integer_boundaries_and_preserve_operand_definedness() {
     let outcome = |expression| {
-        let theorem = prove_c_expression_evaluation(CState::new(), expression).unwrap();
-        let Proposition::CExpressionEvaluates { outcome, .. } = theorem.proposition() else {
+        let theorem =
+            prove_program_expression_evaluation(ExecutionState::new(), expression).unwrap();
+        let Proposition::ProgramExpressionEvaluates { outcome, .. } = theorem.proposition() else {
             panic!("expected evaluation");
         };
+        let native_outcome = outcome.old_form();
+        let outcome = &native_outcome;
         outcome.clone()
     };
     for target in [
-        CType::Int8,
-        CType::Int16,
-        CType::Int32,
-        CType::Int64,
-        CType::UInt8,
-        CType::UInt16,
-        CType::UInt32,
-        CType::UInt64,
+        ProgramType::Int8,
+        ProgramType::Int16,
+        ProgramType::Int32,
+        ProgramType::Int64,
+        ProgramType::UInt8,
+        ProgramType::UInt16,
+        ProgramType::UInt32,
+        ProgramType::UInt64,
     ] {
         for flag in [false, true] {
-            let actual = outcome(c_integer_cast_modulo(
-                CExpression::Value(CValue::Bool(Bitvector32Term::Constant(u32::from(flag)))),
+            let actual = outcome(crate::kernel::program_expression::integer_cast_modulo(
+                ProgramExpression::value(ProgramValue::bool_constant(flag)),
                 target,
             ));
-            let ty = MachineIntegerType::from_c_type(target).unwrap();
+            let ty = MachineIntegerType::from_program_type(target).unwrap();
             let expected = ty
                 .constant_value(
                     MachineIntegerConstant::from_unsigned(ty.format(), u128::from(flag)).unwrap(),
                 )
                 .unwrap();
-            assert_eq!(actual, CExpressionOutcome::Value(expected));
+            assert_eq!(actual, ExpressionOutcome::Value(expected));
         }
     }
     for expression in [
-        c_integer_cast_modulo(c_int32_literal(1), CType::Bool),
-        c_integer_cast_modulo(c_int32_literal(1), CType::Float64),
-        c_integer_cast_modulo(c_int32_literal(1), CType::Int32Pointer),
-        c_integer_cast_modulo(
-            CExpression::Value(CValue::Float32(Bitvector32Term::Constant(0))),
-            CType::Int32,
+        crate::kernel::program_expression::integer_cast_modulo(
+            crate::kernel::program_expression::int32_literal(1),
+            ProgramType::Bool,
         ),
-        c_integer_cast_modulo(
-            CExpression::Value(CValue::typed_pointer(Pointer::null(), CType::Int32Pointer)),
-            CType::UInt64,
+        crate::kernel::program_expression::integer_cast_modulo(
+            crate::kernel::program_expression::int32_literal(1),
+            ProgramType::Float64,
+        ),
+        crate::kernel::program_expression::integer_cast_modulo(
+            crate::kernel::program_expression::int32_literal(1),
+            ProgramType::Int32Pointer,
+        ),
+        crate::kernel::program_expression::integer_cast_modulo(
+            ProgramExpression::value(crate::kernel::float32(OldMachineTerm::constant(0))),
+            ProgramType::Int32,
+        ),
+        crate::kernel::program_expression::integer_cast_modulo(
+            ProgramExpression::value(ProgramValue::typed_pointer(
+                Address::null(),
+                ProgramType::Int32Pointer,
+            )),
+            ProgramType::UInt64,
         ),
     ] {
         assert_eq!(
             outcome(expression),
-            CExpressionOutcome::RuntimeError(CRuntimeError::TypeMismatch)
+            ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch)
         );
     }
-    let overflow = c_add(c_int32_literal(i32::MAX as u32), c_int32_literal(1));
+    let overflow = crate::kernel::program_expression::add(
+        crate::kernel::program_expression::int32_literal(i32::MAX as u32),
+        crate::kernel::program_expression::int32_literal(1),
+    );
     assert!(matches!(
-        outcome(c_integer_cast_modulo(overflow, CType::UInt8)),
-        CExpressionOutcome::UndefinedBehavior(_)
+        outcome(crate::kernel::program_expression::integer_cast_modulo(
+            overflow,
+            ProgramType::UInt8
+        )),
+        ExpressionOutcome::UndefinedBehavior(_)
     ));
     // The explicit rule wraps; an ordinary C narrowing still requires bounds.
     assert_eq!(
-        outcome(c_integer_cast_modulo(
-            c_int64_literal(i64::MAX),
-            CType::Int32
+        outcome(crate::kernel::program_expression::integer_cast_modulo(
+            crate::kernel::program_expression::int64_literal(i64::MAX),
+            ProgramType::Int32
         )),
-        CExpressionOutcome::Value(CValue::Int32(Bitvector32Term::Constant(u32::MAX)))
+        ExpressionOutcome::Value(crate::kernel::test_terms::int32_literal_value(u32::MAX))
     );
     assert!(
-        prove_c_expression_evaluation(
-            CState::new(),
-            c_cast(c_int64_literal(i64::MAX), CType::Int32),
+        prove_program_expression_evaluation(
+            ExecutionState::new(),
+            crate::kernel::program_expression::cast(
+                crate::kernel::program_expression::int64_literal(i64::MAX),
+                ProgramType::Int32
+            ),
         )
         .is_none()
     );
 }
 
+/// A modular narrowing (C++20, Rust `as`) is the generic `Cast` C
+/// builds and files only its destination range: never the identity with
+/// its operand that a specification's checked narrowing files beside its
+/// range obligations. Filing it made `static_cast<unsigned char>(v)` of a
+/// `uint128` (before Stage 4, and of every source after the cast replaced
+/// the mask) equal to `v` whatever `v` was, so `v == 511` proved the result
+/// `0`.
+#[test]
+fn a_modular_narrowing_files_its_range_and_no_identity_with_its_operand() {
+    for (index, source) in [
+        crate::kernel::test_terms::int32_variable_value(983_101),
+        crate::kernel::uint32(OldMachineTerm::var(Variable(983_102))),
+        ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(
+            OldMachineTerm::var(Variable(983_103)),
+        )),
+        crate::kernel::test_terms::uint64_variable_value(983_104),
+        crate::kernel::MachineIntegerType::Int128.symbolic_value(Variable(983_105)),
+        crate::kernel::MachineIntegerType::UInt128.symbolic_value(Variable(983_106)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for target in [
+            ProgramType::Int8,
+            ProgramType::UInt8,
+            ProgramType::Int16,
+            ProgramType::UInt16,
+        ] {
+            let paths = evaluate_program_expression_paths(
+                &ExecutionState::new(),
+                &crate::kernel::program_expression::integer_cast_modulo(
+                    ProgramExpression::value(source.clone()),
+                    target,
+                ),
+                &PureFactContext::new(),
+                &mut ExecutionBudget::default(),
+            )
+            .expect("a modular narrowing evaluates");
+            let [path] = paths.as_slice() else {
+                panic!("one path: {paths:?}");
+            };
+            let ExpressionOutcome::Value(value) = &path.outcome else {
+                panic!("{index} -> {target:?}: {:?}", path.outcome);
+            };
+            assert!(
+                matches!(
+                    crate::kernel::spec::program_value_bitvector_term(value),
+                    Some(OldMachineTerm::Cast {
+                        spelling: MachineCastSpelling::Generic,
+                        ..
+                    })
+                ),
+                "{index} -> {target:?}: {value:?}"
+            );
+            // The narrowing is a value of its own format, whose range is the
+            // format's: no range fact is filed for it.
+            assert!(path.facts.is_empty(), "{index} -> {target:?}");
+            assert!(path.obligations.is_empty(), "{index} -> {target:?}");
+        }
+    }
+}
+
 #[test]
 fn unsigned_narrowing_distributes_constant_subtraction_modulo_the_low_word() {
-    let value = Bitvector32Term::Variable(Variable(983_120));
+    let value = OldMachineTerm::var(Variable(983_120));
     for decrement in [0, 1, 1u64 << 32, u64::MAX] {
         assert_eq!(
-            Bitvector32Term::uint32_from_64(Bitvector32Term::uint64_subtract(
+            OldMachineTerm::uint32_from_64(OldMachineTerm::uint64_subtract(
                 value.clone(),
-                Bitvector32Term::UInt64Constant(decrement)
+                OldMachineTerm::uint64_constant(decrement)
             )),
-            Bitvector32Term::subtract(
-                Bitvector32Term::uint32_from_64(value.clone()),
-                Bitvector32Term::Constant(decrement as u32)
+            OldMachineTerm::subtract(
+                OldMachineTerm::uint32_from_64(value.clone()),
+                OldMachineTerm::constant(decrement as u32)
             ),
         );
         for input in [0, 1, (1u64 << 32) + 7, u64::MAX] {
             assert_eq!(
-                Bitvector32Term::uint32_from_64(Bitvector32Term::uint64_subtract(
-                    Bitvector32Term::UInt64Constant(input),
-                    Bitvector32Term::UInt64Constant(decrement)
+                OldMachineTerm::uint32_from_64(OldMachineTerm::uint64_subtract(
+                    OldMachineTerm::uint64_constant(input),
+                    OldMachineTerm::uint64_constant(decrement)
                 )),
-                Bitvector32Term::Constant(input.wrapping_sub(decrement) as u32),
+                OldMachineTerm::constant(input.wrapping_sub(decrement) as u32),
             );
         }
     }
 }
 
-/// A pointer at `pair + offset` whose subobject extent is `[pair + start,
-/// pair + start + width)`, as `&pair.first` would carry.
-fn subobject_pointer(offset: i64, start: i64, width: u32) -> CPointerValue {
-    CPointerValue::new(
-        Pointer {
-            block: "pair".into(),
-            offset: PointerOffsetTerm::Constant(offset),
-        },
-        CType::Int32Pointer,
-    )
-    .with_extent(Some(SubobjectExtent {
-        start: Pointer {
-            block: "pair".into(),
-            offset: PointerOffsetTerm::Constant(start),
-        },
-        width: Bitvector32Term::Constant(width),
-    }))
+/// The low-word constructors peel the whole trailing `± literal` chain into
+/// one 32-bit offset, so their result is a fixed point: lowering its raised
+/// form runs the constructor again on the cast's operand, which must give
+/// that same cast back (`string_get_size`'s `snprintf` result was
+/// `((d + 0 + 0 + 0) as uint32)`, which re-lowered to `(d + 0 + 0) as uint32`).
+#[test]
+fn the_low_word_constructors_peel_the_whole_trailing_literal_chain() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let value = OldMachineTerm::var(Variable(983_121));
+    let sum = |terms: &[(MachineBinaryOp, u64)]| {
+        terms.iter().fold(value.clone(), |sum, (op, literal)| {
+            let literal = OldMachineTerm::uint64_constant(*literal);
+            if *op == MachineBinaryOp::Add {
+                OldMachineTerm::uint64_add(sum, literal)
+            } else {
+                OldMachineTerm::uint64_subtract(sum, literal)
+            }
+        })
+    };
+    use MachineBinaryOp::{Add, Subtract};
+    let low = OldMachineTerm::uint32_from_64(value.clone());
+    for (chain, offset) in [
+        (vec![(Add, 1), (Add, 2), (Add, 3)], 6u32),
+        (vec![(Add, 5), (Subtract, 2)], 3),
+        (vec![(Add, 1), (Subtract, 1)], 0),
+        (vec![(Subtract, 1), (Subtract, 1)], 0u32.wrapping_sub(2)),
+    ] {
+        let wide = sum(&chain);
+        assert_eq!(
+            OldMachineTerm::uint32_from_64(wide.clone()),
+            OldMachineTerm::add(low.clone(), OldMachineTerm::constant(offset)),
+            "{chain:?}"
+        );
+        // The shared twin peels the same chain, and re-lowering the cast it
+        // keeps gives that cast back.
+        let shared = crate::kernel::KernelTerm::retained_machine_operand(
+            crate::kernel::MachineIntegerType::UInt64,
+            crate::kernel::MachineOperandView::Old(&wide),
+        );
+        let narrowed = shared.checking_low_word();
+        let cast = match narrowed.node() {
+            crate::kernel::KernelTermNode::MachineBinary {
+                arguments: [cast, _],
+                ..
+            } => cast.clone(),
+            _ => narrowed.clone(),
+        };
+        let crate::kernel::KernelTermNode::MachineCast { operand, .. } = cast.node() else {
+            panic!("{chain:?}: the low word keeps a cast of the variable: {narrowed:?}");
+        };
+        assert_eq!(operand.checking_low_word(), cast, "{chain:?}");
+    }
 }
 
-fn evaluated_pointer(state: &CState, expression: CExpression) -> CPointerValue {
-    let theorem = prove_c_expression_evaluation(state.clone(), expression)
+/// A pointer at `pair + offset` whose subobject bounds are `[pair + start,
+/// pair + start + width)`, as `&pair.first` would carry.
+fn subobject_pointer(offset: i64, start: i64, width: u32) -> Pointer {
+    Pointer::new(
+        Address::new("pair".into(), AddressOffset::constant(offset)),
+        ProgramType::Int32Pointer,
+    )
+    .with_bounds(Some(SubobjectBounds::new(
+        Address::new("pair".into(), AddressOffset::constant(start)),
+        OldMachineTerm::constant(width),
+    )))
+}
+
+fn evaluated_pointer(state: &ExecutionState, expression: ProgramExpression) -> Pointer {
+    let theorem = prove_program_expression_evaluation(state.clone(), expression)
         .expect("the pointer expression should evaluate");
-    let Proposition::CExpressionEvaluates {
-        outcome: CExpressionOutcome::Value(CValue::Pointer(value)),
+    let Proposition::ProgramExpressionEvaluates {
+        outcome: ExpressionOutcome::Value(stored_outcome_value),
         ..
     } = theorem.proposition()
     else {
+        panic!("the pointer expression did not produce a pointer");
+    };
+    let ProgramValue::Pointer(value) = stored_outcome_value.old_form() else {
         panic!("the pointer expression did not produce a pointer");
     };
     value.clone()
 }
 
 #[test]
-fn pointer_arithmetic_and_casts_keep_the_subobject_extent() {
+fn pointer_arithmetic_and_casts_keep_the_subobject_bounds() {
     let first = subobject_pointer(0, 0, 4);
-    let state = CState::new().with_local("p", CValue::Pointer(first.clone()));
+    let state = ExecutionState::new().with_local("p", ProgramValue::Pointer(first.clone()));
 
-    // One past `first` is still `first`'s pointer: the extent does not move
+    // One past `first` is still `first`'s pointer: the bounds do not move
     // with the address, so the address it now shares with `second` does not
     // make it designate `second`.
-    let next = evaluated_pointer(&state, c_add(c_variable("p"), c_int32_literal(1)));
-    assert_eq!(next.pointer().offset, PointerOffsetTerm::Constant(4));
-    assert_eq!(next.extent(), first.extent());
-    let back = evaluated_pointer(
+    let next = evaluated_pointer(
         &state,
-        c_subtract(
-            c_add(c_variable("p"), c_int32_literal(1)),
-            c_int32_literal(1),
+        crate::kernel::program_expression::add(
+            crate::kernel::program_expression::variable("p"),
+            crate::kernel::program_expression::int32_literal(1),
         ),
     );
-    assert_eq!(back.extent(), first.extent());
+    assert_eq!(next.address().offset, AddressOffset::constant(4));
+    assert_eq!(next.bounds(), first.bounds());
+    let back = evaluated_pointer(
+        &state,
+        crate::kernel::program_expression::subtract(
+            crate::kernel::program_expression::add(
+                crate::kernel::program_expression::variable("p"),
+                crate::kernel::program_expression::int32_literal(1),
+            ),
+            crate::kernel::program_expression::int32_literal(1),
+        ),
+    );
+    assert_eq!(back.bounds(), first.bounds());
 
-    let cast = evaluated_pointer(&state, c_cast(c_variable("p"), CType::Int64Pointer));
-    assert_eq!(cast.c_type(), CType::Int64Pointer);
-    assert_eq!(cast.extent(), first.extent());
+    let cast = evaluated_pointer(
+        &state,
+        crate::kernel::program_expression::cast(
+            crate::kernel::program_expression::variable("p"),
+            ProgramType::Int64Pointer,
+        ),
+    );
+    assert_eq!(cast.program_type(), ProgramType::Int64Pointer);
+    assert_eq!(cast.bounds(), first.bounds());
 }
 
 #[test]
-fn equal_addresses_with_different_extents_are_different_values() {
+fn equal_addresses_with_different_bounds_are_different_values() {
     let one_past_first = subobject_pointer(4, 0, 4);
     let second = subobject_pointer(4, 4, 4);
-    assert_eq!(one_past_first.pointer(), second.pointer());
+    assert_eq!(one_past_first.address(), second.address());
     assert_ne!(one_past_first, second);
     assert_ne!(
-        CPointerValue::new(second.pointer().clone(), CType::Int32Pointer),
+        Pointer::new(second.address().clone(), ProgramType::Int32Pointer),
         second
     );
 }
 
 #[test]
-fn substitution_maps_the_extent_start_with_the_address() {
+fn substitution_maps_the_bounds_start_with_the_address() {
     let base = Variable(98_101);
-    let address = |delta: i64| Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::add(
-            PointerOffsetTerm::Variable(base),
-            PointerOffsetTerm::Constant(delta),
-        ),
+    let address = |delta: i64| {
+        Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::add(
+                AddressOffset::variable(base),
+                AddressOffset::constant(delta),
+            ),
+        )
     };
-    let value = CValue::Pointer(
-        CPointerValue::new(address(4), CType::Int32Pointer).with_extent(Some(SubobjectExtent {
-            start: address(0),
-            width: Bitvector32Term::Constant(4),
-        })),
+    let value = ProgramValue::Pointer(
+        Pointer::new(address(4), ProgramType::Int32Pointer).with_bounds(Some(
+            SubobjectBounds::new(address(0), OldMachineTerm::constant(4)),
+        )),
     );
-    let replacement = Bitvector32Term::Variable(Variable(98_102));
-    let CValue::Pointer(substituted) =
-        substitute_bitvector_variable_in_c_value(&value, base, &replacement)
+    let replacement = OldMachineTerm::var(Variable(98_102));
+    let ProgramValue::Pointer(substituted) =
+        substitute_bitvector_variable_in_program_value(&value, base, &replacement)
     else {
         unreachable!();
     };
     let expected =
         |delta: i64| substitute_bitvector_variable_in_pointer(&address(delta), base, &replacement);
-    assert_eq!(substituted.pointer(), &expected(4));
+    assert_eq!(substituted.address(), &expected(4));
     assert_eq!(
-        substituted.extent(),
-        Some(&SubobjectExtent {
-            start: expected(0),
-            width: Bitvector32Term::Constant(4),
-        })
+        substituted.bounds(),
+        Some(&SubobjectBounds::new(
+            expected(0),
+            OldMachineTerm::constant(4)
+        ))
     );
 }
 
@@ -3830,37 +5029,35 @@ mod scaling_tests {
 }
 
 #[test]
-fn implicit_byte_pointer_coercion_retains_the_selected_extent() {
-    let address = Pointer::symbolic(Variable(22_102));
-    let pointer = CPointerValue::new(address.clone(), CType::Int8Pointer).with_extent(Some(
-        SubobjectExtent {
-            start: address,
-            width: 4u32.into(),
-        },
-    ));
-    let (value, _) = c_evaluate_spec_expression_at_state(
-        &CState::new(),
+fn implicit_byte_pointer_coercion_retains_the_selected_bounds() {
+    let address = Address::symbolic(Variable(22_102));
+    let pointer = Pointer::new(address.clone(), ProgramType::Int8Pointer)
+        .with_bounds(Some(SubobjectBounds::new(address, 4u32.into())));
+    let (value, _) = program_evaluate_speprogram_expression_at_state(
+        &ExecutionState::new(),
         &SpecExpression::PointerCoercion(
-            Box::new(SpecExpression::Value(CValue::Pointer(pointer.clone()))),
-            CType::UInt8Pointer,
+            Box::new(SpecExpression::value(ProgramValue::Pointer(
+                pointer.clone(),
+            ))),
+            ProgramType::UInt8Pointer,
         ),
         None,
         &PureFactContext::new(),
     )
     .unwrap();
-    let CValue::Pointer(coerced) = value else {
+    let ProgramValue::Pointer(coerced) = value else {
         panic!("a pointer coercion must yield a pointer")
     };
-    assert_eq!(coerced.c_type(), CType::UInt8Pointer);
-    assert_eq!(coerced.designation(), pointer.designation());
-    assert_eq!(coerced.opaque_extent(), pointer.opaque_extent());
-    assert_eq!(coerced.extent(), pointer.extent());
-    for source in [CType::Int8Pointer, CType::UInt8Pointer] {
-        for target in [CType::Int8Pointer, CType::UInt8Pointer] {
-            let (value, _) = c_evaluate_spec_expression_at_state(
-                &CState::new(),
+    assert_eq!(coerced.program_type(), ProgramType::UInt8Pointer);
+    assert_eq!(coerced.provenance(), pointer.provenance());
+    assert_eq!(coerced.bounds_owner(), pointer.bounds_owner());
+    assert_eq!(coerced.bounds(), pointer.bounds());
+    for source in [ProgramType::Int8Pointer, ProgramType::UInt8Pointer] {
+        for target in [ProgramType::Int8Pointer, ProgramType::UInt8Pointer] {
+            let (value, _) = program_evaluate_speprogram_expression_at_state(
+                &ExecutionState::new(),
                 &SpecExpression::Cast(
-                    Box::new(SpecExpression::Value(CValue::Pointer(
+                    Box::new(SpecExpression::value(ProgramValue::Pointer(
                         pointer.clone().with_type(source),
                     ))),
                     target,
@@ -3869,25 +5066,27 @@ fn implicit_byte_pointer_coercion_retains_the_selected_extent() {
                 &PureFactContext::new(),
             )
             .unwrap();
-            let CValue::Pointer(explicit) = value else {
+            let ProgramValue::Pointer(explicit) = value else {
                 panic!("a pointer cast must yield a pointer")
             };
-            assert_eq!(explicit.c_type(), target);
-            assert_eq!(explicit.designation(), pointer.designation());
-            assert_eq!(explicit.opaque_extent(), pointer.opaque_extent());
-            assert_eq!(explicit.extent(), pointer.extent());
+            assert_eq!(explicit.program_type(), target);
+            assert_eq!(explicit.provenance(), pointer.provenance());
+            assert_eq!(explicit.bounds_owner(), pointer.bounds_owner());
+            assert_eq!(explicit.bounds(), pointer.bounds());
         }
     }
-    for (source, target) in [
-        (CType::Int32Pointer, CType::UInt8Pointer),
-        (CType::VoidPointer, CType::UInt8Pointer),
-        (CType::Int8Pointer, CType::VoidPointer),
-        (CType::VoidPointer, CType::VoidPointer),
+    // Converting to a byte pointer from another type forms the byte view of
+    // the allocation (C11 6.3.2.3p7); a conversion to `void *` keeps the value.
+    for (source, target, byte_view) in [
+        (ProgramType::Int32Pointer, ProgramType::UInt8Pointer, true),
+        (ProgramType::VoidPointer, ProgramType::UInt8Pointer, true),
+        (ProgramType::Int8Pointer, ProgramType::VoidPointer, false),
+        (ProgramType::VoidPointer, ProgramType::VoidPointer, false),
     ] {
-        let (value, _) = c_evaluate_spec_expression_at_state(
-            &CState::new(),
+        let (value, _) = program_evaluate_speprogram_expression_at_state(
+            &ExecutionState::new(),
             &SpecExpression::Cast(
-                Box::new(SpecExpression::Value(CValue::Pointer(
+                Box::new(SpecExpression::value(ProgramValue::Pointer(
                     pointer.clone().with_type(source),
                 ))),
                 target,
@@ -3896,70 +5095,317 @@ fn implicit_byte_pointer_coercion_retains_the_selected_extent() {
             &PureFactContext::new(),
         )
         .unwrap();
-        let CValue::Pointer(explicit) = value else {
+        let ProgramValue::Pointer(explicit) = value else {
             panic!("a pointer cast must yield a pointer")
         };
-        assert!(explicit.extent_is_known());
-        assert!(explicit.extent().is_none());
+        if byte_view {
+            assert!(explicit.bounds_are_known());
+            assert!(explicit.bounds().is_none());
+        } else {
+            assert_eq!(explicit.bounds(), pointer.bounds());
+        }
+    }
+}
+
+fn checked_term(value: &ProgramValue) -> OldMachineTerm {
+    match value {
+        ProgramValue::Int8(term) => term.export_written_word().expect("written byte"),
+        other => panic!("{other:?}"),
     }
 }
 
 #[test]
-fn complete_pointer_reads_keep_stored_bounds_across_different_cells() {
+fn array_index_conversion_is_independent_of_bounds() {
     let _session = crate::kernel::VerificationSession::enter();
-    let a = Pointer::symbolic(Variable(22_111));
-    let b = Pointer::symbolic(Variable(22_112));
-    let stored = subobject_pointer(0, 0, 4);
-    let memory = CMemory::new()
-        .store(a.clone(), CValue::Pointer(stored.clone()))
-        .store(b.clone(), CValue::Pointer(stored.clone()));
-    let read = |memory: &CMemory, address: &Pointer| {
-        CPointerValue::from_read(
-            stored.pointer().clone(),
-            CType::Int32Pointer,
-            &crate::kernel::intern_c_memory_ref(memory),
-            address,
-        )
-    };
-    let context = PureFactContext::new().assume_proposition(Proposition::CResourceSeparate {
-        left: Box::new(CResource::Memory(memory_range(a.clone(), 0, 2))),
-        right: Box::new(CResource::Memory(memory_range(b.clone(), 0, 2))),
-    });
-    let first = read(&memory, &a);
-    let second = read(&memory, &b);
-    assert!(context.pointer_designations_match(&first, &stored));
-    assert!(context.pointer_designations_match(&first, &second));
-    assert!(!context.pointer_designations_match(&first.clone().with_root_extent(), &stored));
-    assert!(!context.pointer_designations_match(
-        &first.clone().with_extent(Some(SubobjectExtent {
-            start: stored.pointer().clone(),
-            width: 2u32.into(),
-        })),
-        &stored,
-    ));
-    let c = Pointer::symbolic(Variable(22_113));
-    let before = CMemory::new();
-    let original = read(&before, &c);
-    let changed = before.store(b.clone(), int32(1));
-    let later = read(&changed, &c);
-    let copied = changed.store(a.clone(), CValue::Pointer(later));
-    let framed = context
-        .clone()
-        .assume_proposition(Proposition::CResourceSeparate {
-            left: Box::new(CResource::Memory(memory_range(c.clone(), 0, 2))),
-            right: Box::new(CResource::Memory(memory_range(b.clone(), 0, 1))),
-        })
-        .assume_proposition(Proposition::CResourceSeparate {
-            left: Box::new(CResource::Memory(memory_range(c, 0, 2))),
-            right: Box::new(CResource::Memory(memory_range(a.clone(), 0, 2))),
-        });
-    assert!(framed.pointer_designations_match(&read(&copied, &a), &original));
-    assert!(!context.pointer_designations_match(&first, &stored.clone().with_root_extent()));
-    let partial = memory.store(a.clone().offset_by_bytes(4), int32(0));
-    assert!(!context.pointer_designations_match(&read(&partial, &a), &stored));
-    let numeric = CMemory::new().store(
-        a.clone(),
-        CValue::UInt64(Bitvector32Term::pointer_address(stored.pointer().clone())),
+    let i = OldMachineTerm::var(Variable(989_970));
+    let empty = PureFactContext::new();
+    let bounded = empty.clone().assume_condition_field(
+        StoredConditionTerm::unsigned_less_than(i.clone(), OldMachineTerm::uint32_constant(4)),
+        true,
     );
-    assert!(!context.pointer_designations_match(&read(&numeric, &a), &stored));
+    let base = ProgramValue::typed_pointer(
+        Address::symbolic(Variable(989_972)),
+        ProgramType::Int32Pointer,
+    );
+    for index in [
+        crate::kernel::int32(i.clone()),
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(i.clone())),
+        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(i.clone())),
+    ] {
+        let expression = SpecExpression::PointerOffset {
+            pointer: Box::new(SpecExpression::ProgramExpression(ProgramExpression::value(
+                base.clone(),
+            ))),
+            elements: Box::new(SpecExpression::ProgramExpression(ProgramExpression::value(
+                index,
+            ))),
+            byte_width: 4,
+        };
+        let lower = |facts: &PureFactContext| {
+            crate::kernel::spec::evaluate_spec_expression_paths_with_bindings(
+                &ExecutionState::new(),
+                &expression,
+                facts,
+                &BTreeMap::new(),
+                &mut ExecutionBudget::default(),
+            )
+            .unwrap()
+            .into_iter()
+            .map(|path| path.value)
+            .collect::<Vec<_>>()
+        };
+        let plain = lower(&empty);
+        assert_eq!(plain.len(), 1);
+        assert_eq!(plain, lower(&bounded));
+    }
+}
+
+#[test]
+fn widened_index_bounds_use_the_full_unsigned_value() {
+    let x = OldMachineTerm::var(Variable(989_973));
+    let wide = OldMachineTerm::uint64_from_32(x.clone());
+    let bounded = PureFactContext::new().assume_condition_field(
+        StoredConditionTerm::unsigned_less_than(x.clone(), OldMachineTerm::uint32_constant(4)),
+        true,
+    );
+    assert!(bounded.uint64_index_fits_int32(&wide));
+    // A bound on a low word is not a bound on an unrelated native wide value.
+    assert!(!bounded.uint64_index_fits_int32(&x));
+    let high = PureFactContext::new().assume_condition_field(
+        StoredConditionTerm::unsigned_less_than(
+            OldMachineTerm::uint32_constant(i32::MAX as u32),
+            x.clone(),
+        ),
+        true,
+    );
+    assert!(!high.uint64_index_fits_int32(&wide));
+    assert_eq!(
+        high.decide_boolean_operand(
+            StoredConditionTerm::uint64_greater_than(
+                wide,
+                OldMachineTerm::uint64_constant(i32::MAX as u64)
+            )
+            .producer_view()
+        ),
+        Some(true)
+    );
+}
+
+#[test]
+fn index_observation_follows_machine_arithmetic() {
+    let base = Address::symbolic(Variable(989_974));
+    let leaf = |value| SpecExpression::ProgramExpression(ProgramExpression::value(value));
+    for (index, bytes) in [
+        (
+            leaf(crate::kernel::test_terms::int32_literal_value(u32::MAX)),
+            -4,
+        ),
+        (
+            leaf(ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::uint32_constant(
+                    u32::MAX,
+                )),
+            )),
+            4 * i64::from(u32::MAX),
+        ),
+        (
+            SpecExpression::Add(
+                Box::new(leaf(ProgramValue::UInt32(
+                    crate::kernel::RetainedUInt32::from_written_word(
+                        OldMachineTerm::uint32_constant(u32::MAX),
+                    ),
+                ))),
+                Box::new(leaf(ProgramValue::UInt32(
+                    crate::kernel::RetainedUInt32::from_written_word(
+                        OldMachineTerm::uint32_constant(1),
+                    ),
+                ))),
+            ),
+            0,
+        ),
+    ] {
+        let expression = SpecExpression::PointerOffset {
+            pointer: Box::new(leaf(ProgramValue::typed_pointer(
+                base.clone(),
+                ProgramType::Int32Pointer,
+            ))),
+            elements: Box::new(index),
+            byte_width: 4,
+        };
+        let paths = crate::kernel::spec::evaluate_spec_expression_paths_with_bindings(
+            &ExecutionState::new(),
+            &expression,
+            &PureFactContext::new(),
+            &BTreeMap::new(),
+            &mut ExecutionBudget::default(),
+        )
+        .unwrap();
+        assert_eq!(paths.len(), 1);
+        let ProgramValue::Pointer(value) = &paths[0].value.clone().into_native() else {
+            panic!("pointer result")
+        };
+        assert_eq!(value.address().offset, AddressOffset::constant(bytes));
+    }
+}
+
+#[test]
+fn tag_clearing_lowering_keeps_the_written_word_under_bounds() {
+    let word = OldMachineTerm::var(Variable(989_990));
+    let tag = OldMachineTerm::var(Variable(989_991));
+    let mask = OldMachineTerm::uint64_constant(!3);
+    let bounded = PureFactContext::new()
+        .assume_condition_field(
+            StoredConditionTerm::signed_less_equal(0u32.into(), tag.clone()),
+            true,
+        )
+        .assume_condition_field(
+            StoredConditionTerm::signed_less_equal(tag.clone(), 1u32.into()),
+            true,
+        )
+        .assume_condition_field(
+            StoredConditionTerm::uint64_equal(
+                OldMachineTerm::uint64_bitwise_and(
+                    word.clone(),
+                    OldMachineTerm::uint64_constant(1),
+                ),
+                OldMachineTerm::uint64_constant(0),
+            ),
+            true,
+        );
+    for inner in [
+        OldMachineTerm::uint64_bitwise_or(word.clone(), OldMachineTerm::uint64_from_int32(tag)),
+        OldMachineTerm::uint64_add(word, OldMachineTerm::uint64_constant(1)),
+    ] {
+        let leaf = |term| {
+            SpecExpression::ProgramExpression(ProgramExpression::value(ProgramValue::UInt64(
+                crate::kernel::RetainedUInt64::from_test_word(term),
+            )))
+        };
+        let expression =
+            SpecExpression::BitwiseAnd(Box::new(leaf(inner.clone())), Box::new(leaf(mask.clone())));
+        let expected = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
+            OldMachineTerm::uint64_bitwise_and(inner, mask.clone()),
+        ));
+        for facts in [&PureFactContext::new(), &bounded] {
+            let paths = crate::kernel::spec::evaluate_spec_expression_paths_with_bindings(
+                &ExecutionState::new(),
+                &expression,
+                facts,
+                &BTreeMap::new(),
+                &mut ExecutionBudget::default(),
+            )
+            .unwrap();
+            assert_eq!(paths.len(), 1);
+            assert_eq!(paths[0].value.clone().into_native(), expected);
+        }
+    }
+}
+
+#[test]
+fn specification_volatile_reads_do_not_create_execution_events() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let pointer = Address::new("cell".into(), AddressOffset::constant(0));
+    let initial = ExecutionState::new()
+        .with_resource_context(own_memory_context(pointer.clone(), 0, 1))
+        .with_memory(
+            SymbolicMemory::new()
+                .with_block("cell", 4)
+                .store(pointer.clone(), int32(7)),
+        );
+    let function = program_function(
+        ProgramType::Int32,
+        "f",
+        vec![
+            program_parameter("value", ProgramType::Int32).with_volatile(true),
+            program_parameter("p", ProgramType::Int32Pointer).with_pointee_volatile(true),
+        ],
+        program_return(crate::kernel::program_expression::variable("value")),
+    );
+    let state = bind_program_function_arguments(
+        &initial,
+        &function,
+        &[
+            int32(7),
+            ProgramValue::typed_pointer(pointer, ProgramType::Int32Pointer),
+        ],
+    )
+    .unwrap();
+    let _specification = crate::kernel::eval::SpecificationReadScope::enter();
+    for expression in [
+        crate::kernel::program_expression::variable("value"),
+        crate::kernel::program_expression::typed_load(
+            crate::kernel::program_expression::variable("p"),
+            ProgramType::Int32,
+        ),
+    ] {
+        let paths = evaluate_program_expression_paths(
+            &state,
+            &expression,
+            &PureFactContext::new(),
+            &mut ExecutionBudget::beside_live_state(),
+        )
+        .expect("a specification must not allocate an execution event");
+        assert_eq!(paths.len(), 1);
+        assert!(
+            matches!(paths[0].outcome, ExpressionOutcome::Value(_)),
+            "{expression:?}: {:?}",
+            paths[0].outcome
+        );
+        assert!(
+            paths[0]
+                .facts
+                .iter()
+                .all(|fact| fact.volatile_read_result().is_none())
+        );
+    }
+}
+
+#[test]
+fn unsigned_division_reports_its_domain_even_when_already_known() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let left = OldMachineTerm::var(Variable(991_601));
+    let right = OldMachineTerm::var(Variable(991_602));
+    let zero = StoredConditionTerm::machine_compare(
+        MachineIntegerType::UInt32,
+        crate::kernel::CompareRelation::Equal,
+        right.clone(),
+        OldMachineTerm::constant(0),
+    );
+    for known in [None, Some(false), Some(true)] {
+        let assumptions = known.map_or_else(PureFactContext::new, |value| {
+            PureFactContext::new().assume_condition_field(zero.clone(), value)
+        });
+        for remainder in [false, true] {
+            let apply = if remainder {
+                crate::kernel::eval::apply_program_remainder
+            } else {
+                crate::kernel::eval::apply_program_divide
+            };
+            let paths = apply(
+                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                    left.clone(),
+                )),
+                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                    right.clone(),
+                )),
+                vec![].into(),
+                vec![],
+                &assumptions,
+            );
+            assert_eq!(paths.len(), 1, "one conditional successor, {known:?}");
+            assert!(matches!(
+                paths[0].outcome,
+                ExpressionOutcome::Value(ProgramValue::UInt32(_))
+            ));
+            assert_eq!(
+                paths[0].obligations.len(),
+                1,
+                "always retain the domain, {known:?}"
+            );
+            assert_eq!(
+                paths[0].obligations[0].proposition(),
+                &Proposition::condition_is(zero.clone(), false)
+            );
+        }
+    }
 }

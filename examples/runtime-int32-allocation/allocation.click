@@ -1,5 +1,3 @@
-arithmetic "integer";
-
 resource allocated_int32s(data: int32*, count: int32) {
     owns allocation(data, count * 4);
     owns data[0..count];
@@ -21,9 +19,9 @@ int32* allocate_int32s(int32 count) {
     requires count <= 536870911;
     produces maybe_allocated_int32s(result, count);
 } by {
-    execute();
+    step_until(function.exit);
     fold(maybe_allocated_int32s(result, count));
-    simp();
+    close();
 }
 
 int32 free_int32s(int32 data[], int32 count) {
@@ -33,6 +31,4 @@ int32 free_int32s(int32 data[], int32 count) {
     ensures result == 0;
 } by {
     unfold(allocated_int32s(data, count));
-    execute();
-    simp();
 }

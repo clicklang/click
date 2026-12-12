@@ -61,38 +61,38 @@ theorem generic_list_instances(
     ys: TestList<int32>
 ) {
     ensures example_list_length(TestList<int32>::Nil) == 0 by {
-        unfold(example_list_length(TestList<int32>::Nil));
-        simp();
+        reveal(example_list_length(TestList<int32>::Nil));
+        close();
     }
     ensures append(TestList<int32>::Cons(value, tail), ys)
         == TestList<int32>::Cons(value, append(tail, ys)) by {
-        unfold(append(TestList<int32>::Cons(value, tail), ys));
-        simp();
+        reveal(append(TestList<int32>::Cons(value, tail), ys));
+        close();
     }
     ensures is_empty(TestList<int32>::Nil) by {
-        unfold(is_empty);
-        simp();
+        reveal(is_empty(TestList<int32>::Nil));
+        close();
     }
     ensures identity(7) == 7 by {
-        unfold(identity(7));
-        simp();
+        reveal(identity(7));
+        close();
     }
     ensures head_or(TestList<int32>::Cons(value, tail), 0) == value by {
-        unfold(head_or(TestList<int32>::Cons(value, tail), 0));
-        simp();
+        reveal(head_or(TestList<int32>::Cons(value, tail), 0));
+        close();
     }
     ensures same(value, value) by {
-        unfold(same);
-        simp();
+        reveal(same(value, value));
+        close();
     }
 }
 
 int32 passthrough(int32 value) {
     ensures result == identity(value);
 } by {
-    unfold(identity(value));
+    reveal(identity(value));
     step();
-    simp();
+    close();
 }
 ```
 

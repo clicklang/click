@@ -17,15 +17,23 @@ void update(int* p, int* q) {
     ensures *q == old(*q);
 } by {
     unfold(cell(p));
-    open(cell(q)) { execute(); }
+    with(cell(q)) {
+        have separate(memory(*p), memory(*q)) by { close(); }
+        step();
+        have separate(statement(0).footprint, memory(*q)) by {
+            deduce(separate(memory(*p), memory(*q)));
+        }
+        have *q == old(*q) by { preserve(memory(*q), statement(0)); }
+        step_until(function.exit);
+    }
     fold(cell(p));
-    simp();
+    close();
 }
 void caller(int* p) {
     owns cell(p);
     ensures 1 == 1;
-} by { execute(); simp(); }
+} by { step_until(function.exit); close(); }
 ```
 ```expect
-fail:stable-view a required resource overlaps a live borrowed footprint refused during planning
+fail:A required resource overlaps a live borrow.
 ```

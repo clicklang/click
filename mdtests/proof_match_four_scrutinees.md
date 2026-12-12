@@ -48,27 +48,27 @@ int32 sum4(struct cell* a, struct cell* b, struct cell* c, struct cell* d) {
     ensures ta.model == old(ta.model);
 } by {
     match ta.model {
-        Maybe::None => { contradiction(ta.model == Maybe::None); },
+        Maybe::None => { close(); },
         Maybe::Some(va) => {
             match tb.model {
-                Maybe::None => { contradiction(tb.model == Maybe::None); },
+                Maybe::None => { close(); },
                 Maybe::Some(vb) => {
                     match tc.model {
-                        Maybe::None => { contradiction(tc.model == Maybe::None); },
+                        Maybe::None => { close(); },
                         Maybe::Some(vc) => {
                             match td.model {
-                                Maybe::None => { contradiction(td.model == Maybe::None); },
+                                Maybe::None => { close(); },
                                 Maybe::Some(vd) => {
                                     unfold(ta);
                                     unfold(tb);
                                     unfold(tc);
                                     unfold(td);
-                                    execute();
-                                    let ta = fold(cell(a), { model: old(ta.model) }, {});
-                                    let tb = fold(cell(b), { model: old(tb.model) }, {});
-                                    let tc = fold(cell(c), { model: old(tc.model) }, {});
-                                    let td = fold(cell(d), { model: old(td.model) }, {});
-                                    simp();
+                                    step_until(function.exit);
+                                    let ta = fold(cell(a), { model: old(ta.model) });
+                                    let tb = fold(cell(b), { model: old(tb.model) });
+                                    let tc = fold(cell(c), { model: old(tc.model) });
+                                    let td = fold(cell(d), { model: old(td.model) });
+                                    close();
                                 },
                             }
                         },

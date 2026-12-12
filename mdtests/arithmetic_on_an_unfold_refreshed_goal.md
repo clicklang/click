@@ -1,15 +1,8 @@
-# arithmetic reads the goal `peel` refreshed
+# Arithmetic reads the goal after an explicit fold-law rewrite
 
-`peel(f(args)) using { ... }` refreshes the goal through the range-fold law
-the listed guards select. It installs that refreshed claim in both forms: the
-kernel proposition the law substituted into, and the written spelling the law
-replaced `f(args)` by. A later tactic that dispatches on the written goal --
-`arithmetic` over the `Integer` linear fragment among them -- therefore reads
-the claim this step left open, not the one the reader wrote before it.
-
-Without the written form, the identical `arithmetic() using` that proves this
-claim as a `have` was refused with the signed-int32 planner's precondition,
-because the `Integer` route is reached from the written goal.
+The append law establishes an equality over the named function. The
+`rewrite` substitutes that equality in the goal before `deduce` reads its
+Integer arithmetic.
 
 ```click
 function total(lo: int32, hi: int32) -> Integer {
@@ -21,16 +14,14 @@ theorem refreshed_goal(lo: int32, hi: int32) {
     requires lo < hi;
     requires hi < 2147483647;
     requires defined(hi - 1);
-    requires lo <= hi - 1;
+    requires to_integer(lo) <= to_integer(hi - 1);
     ensures total(lo, hi) == total(lo, hi - 1) + to_integer(hi - 1) by {
-        have hi - 1 < 2147483647 by {
-            arithmetic() using { 0 <= lo; lo < hi; hi < 2147483647; };
+        have to_integer(hi - 1) < 2147483647 by {
+            deduce(0 <= lo, lo < hi, hi < 2147483647);
         }
-        peel(total(lo, hi)) using {
-            lo <= hi - 1;
-            hi - 1 < 2147483647;
-        };
-        arithmetic() using { lo <= hi - 1; };
+        apply(integer_range_fold_append(total(lo, hi - 1)));
+        rewrite(total(lo, hi), total(lo, hi - 1) + to_integer(hi - 1));
+        deduce(to_integer(lo) <= to_integer(hi - 1));
     }
 }
 ```

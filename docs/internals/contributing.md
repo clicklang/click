@@ -44,8 +44,9 @@ Use `origin` for the fork and `upstream` for the organization repository. In an
 existing checkout whose `origin` points to `clicklang/click`, rename that
 remote to `upstream` and add the fork as `origin` before pushing. Verify both
 destinations with `git remote -v`. The push settings above send ordinary
-pushes to the fork even when a local branch tracks upstream. Agents use the
-`codex/` branch prefix by default; humans can choose a descriptive branch name.
+pushes to the fork even when a local branch tracks upstream. Agents use a branch
+prefix indicating their harness, such as `codex/` or `agy/`; humans can choose a
+descriptive branch name.
 
 Perform edits, experiments, tests, and commits in the task worktree. Keep the
 shared primary checkout clean. Follow the isolation and tooling rules in
@@ -165,6 +166,12 @@ The default workflow is:
 7. Run focused tests and report them; PR CI and the merge queue run the full
    `scripts/check.sh` gate for code changes.
 
+Expand new proofs through checked steps. The build inventories references to
+legacy normalization in `build_support/normalize_expansion_edges.tsv`, and
+required PR and merge-queue checks allow its counts only to decrease. Use
+`click expand --claim` to check that an expanded proof replays with proof search
+disabled.
+
 The feature playbook is the detailed checklist.
 
 ## Where new concepts belong
@@ -210,15 +217,16 @@ maintainer's. Agents do not create or edit files there.
 
 - Gate: `scripts/check.sh` is the full green-tree verdict, and CI runs the same
   script for code-affecting changes. Run it unpiped. It covers formatting,
-  documentation, library and binary tests, mdtests, and examples, using
-  nextest. For changes limited to prose or documentation metadata, run
+  documentation, library/API tests, mdtests, and examples in one test build,
+  using nextest. Production builds, Clippy, and binary tests run nightly.
+  For changes limited to prose or documentation metadata, run
   `scripts/check.sh --docs-only`; it renders and checks the documentation
   without running unrelated unit or verifier tests. `mdtests/` Markdown is
   executable proof input, so changes there require the full gate.
 - Probe pattern: env-gated eprintln/file dumps at the failing check,
   run under a filter, strip probes before committing.
 - Bound any new recursive prover arm by the inputs it walks: the term's
-  structure, a strictly decreasing snapshot id, or a cycle check on the
+  structure, a strictly decreasing state id, or a cycle check on the
   query. Never by a count or a depth cut, which turn a slow query into a
   wrong-shaped answer and defeat memoization. Structural recursion on deep
   terms has overflowed the stack before; the verifier threads carry the
@@ -229,7 +237,9 @@ maintainer's. Agents do not create or edit files there.
   `memory_load_equality_does_not_ignore_loop_havoc_identity` guards it.
 - Reproduce stale timing claims before acting on them; slow-but-passing
   is a reportable finding, not a resting state.
-- Fix small reproduced defects in the thread that found them. Internal
-  defects filed for later live in `bugs/` and user-approved roadmap items in
-  `roadmap/`; both need the user's agreement before filing. Defects reported
-  by Click's users are GitHub issues. Follow the directories' READMEs.
+- Fix small reproduced defects in the thread that found them. Defects found
+  through the proof-repair skill go to GitHub issues after user approval,
+  including during internal development. Other internally discovered defects
+  filed for later live in `bugs/` and user-approved roadmap items in `roadmap/`;
+  both need the user's agreement before filing. Defects reported by Click's
+  users are GitHub issues too. Follow the directories' READMEs.

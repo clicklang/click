@@ -17,13 +17,13 @@ void compose(const uint8* base, const uint8* middle, const uint8* end) {
  requires end == middle + 3u64;
  ensures end == base + 5u64;
 } by {
- execute();
- have base + 2u64 + 3u64 == base + 5u64 by normalize();
- simp() using {
-  end == middle + 3u64;
-  middle == base + 2u64;
-  base + 2u64 + 3u64 == base + 5u64;
- };
+ step_until(function.exit);
+ have base + 2u64 + 3u64 == base + 5u64 by close();
+ deduce(
+  end == middle + 3u64,
+  middle == base + 2u64,
+  base + 2u64 + 3u64 == base + 5u64
+ );
 }
 void join(const uint8* base, const uint8* middle, const uint8* end, uint64 first, uint64 second) {
  requires first <= 100u64;
@@ -33,12 +33,12 @@ void join(const uint8* base, const uint8* middle, const uint8* end, uint64 first
  requires base + first + second == base + (first + second);
  ensures end == base + (first + second);
 } by {
- execute();
- simp() using {
-  end == middle + second;
-  middle == base + first;
-  base + first + second == base + (first + second);
- };
+ step_until(function.exit);
+ deduce(
+  end == middle + second,
+  middle == base + first,
+  base + first + second == base + (first + second)
+ );
 }
 ```
 

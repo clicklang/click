@@ -65,38 +65,41 @@ int chain_has_next(struct node* p) {
     ensures c.model == Chain::Link(p, chain_rest(old(c.model)));
 } by {
     match c.model {
-        Chain::End => { contradiction(c.model == Chain::End); },
+        Chain::End => { close(); },
         Chain::Link(identity, rest_model) => {
             let { rest: n } = unfold(c);
-            branch { step(); simp(); } else {}
+            branch { true => { step(); close(); } false => {} }
             branch {
-                step();
-                let c = fold(chain_at(p), { model: old(c.model) }, { rest: n });
-                have chain_rest(old(c.model)) == rest_model by {
-                    rewrite(old(c.model) == Chain::Link(identity, rest_model));
-                    unfold(chain_rest(Chain::Link(identity, rest_model)));
-                    normalize();
+                true => {
+                    step();
+                    let c = fold(chain_at(p), { model: old(c.model), rest: n });
+                    have chain_rest(old(c.model)) == rest_model by {
+                        rewrite(old(c.model), Chain::Link(identity, rest_model));
+                        reveal(chain_rest(Chain::Link(identity, rest_model)));
+                        close();
+                    }
+                    have c.model == Chain::Link(p, chain_rest(old(c.model))) by {
+                        rewrite(chain_rest(old(c.model)), rest_model);
+                        rewrite(p, identity);
+                        close();
+                    }
+                    close();
                 }
-                have c.model == Chain::Link(p, chain_rest(old(c.model))) by {
-                    rewrite(chain_rest(old(c.model)) == rest_model);
-                    rewrite(p == identity);
-                    simp();
-                }
-                simp();
-            } else {}
+                false => {}
+            }
             step();
-            let c = fold(chain_at(p), { model: old(c.model) }, { rest: n });
+            let c = fold(chain_at(p), { model: old(c.model), rest: n });
             have chain_rest(old(c.model)) == rest_model by {
-                rewrite(old(c.model) == Chain::Link(identity, rest_model));
-                unfold(chain_rest(Chain::Link(identity, rest_model)));
-                normalize();
+                rewrite(old(c.model), Chain::Link(identity, rest_model));
+                reveal(chain_rest(Chain::Link(identity, rest_model)));
+                close();
             }
             have c.model == Chain::Link(p, chain_rest(old(c.model))) by {
-                rewrite(chain_rest(old(c.model)) == rest_model);
-                rewrite(p == identity);
-                simp();
+                rewrite(chain_rest(old(c.model)), rest_model);
+                rewrite(p, identity);
+                close();
             }
-            simp();
+            close();
         },
     }
 }

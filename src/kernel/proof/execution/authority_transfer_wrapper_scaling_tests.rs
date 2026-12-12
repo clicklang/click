@@ -1,32 +1,38 @@
 use super::*;
-use crate::kernel::{CResourceAccessMode, CResourceSpec, CType, c_function, int32};
+use crate::kernel::{ProgramType, int32, program_function};
+#[cfg(not(feature = "fast-gate"))]
+use crate::kernel::{ResourceAccessMode, ResourceSpec};
 
 #[test]
 fn authority_named_memory_rewrite_preserves_population_ledger() {
     use crate::kernel::{ResourceFieldSchema, ResourceFieldType, ResourceInstance, Variable};
-    let schema =
-        ResourceFieldSchema::new(vec![("value".into(), ResourceFieldType::C(CType::Int32))])
-            .unwrap();
+    let schema = ResourceFieldSchema::new(vec![(
+        "value".into(),
+        ResourceFieldType::Program(ProgramType::Int32),
+    )])
+    .unwrap();
     let instance = ResourceInstance::new(
-        Variable(9_850_001),
+        InstanceId::from_variable(Variable(9_850_001)),
         "cell".into(),
         vec![].into(),
         schema.clone(),
         vec![int32(7).into()].into(),
     )
     .unwrap();
-    let definition = CCompositeResourceDefinition::new(
+    let definition = CompositeResourceDefinition::new(
         "cell",
         vec![],
         None,
         false,
-        vec![crate::kernel::CResourceSpec::owned_memory(
-            crate::kernel::CMemorySegment {
-                base: CExpression::Value(CValue::pointer(crate::kernel::Pointer::symbolic(
-                    Variable(9_850_002),
-                ))),
-                start: CExpression::Value(int32(0)),
-                end: CExpression::Value(int32(1)),
+        vec![crate::kernel::ResourceSpec::owned_memory(
+            crate::kernel::MemorySegment {
+                uninitialized: false,
+                value_runs: Default::default(),
+                base: ProgramExpression::value(ProgramValue::pointer(
+                    crate::kernel::Address::symbolic(Variable(9_850_002)),
+                )),
+                start: ProgramExpression::value(int32(0)),
+                end: ProgramExpression::value(int32(1)),
                 element_width: 4,
                 guard: None,
             },
@@ -34,18 +40,18 @@ fn authority_named_memory_rewrite_preserves_population_ledger() {
         vec![],
     )
     .with_instance_schema(Some(schema));
-    let function = c_function(
-        CType::Int32,
+    let function = program_function(
+        ProgramType::Int32,
         "test",
         vec![],
-        CStatement::Return(CExpression::Value(int32(7))),
+        ProgramStatement::Return(ProgramExpression::value(int32(7))),
     )
     .with_composite_resource_definitions(vec![definition.clone()]);
-    let selected = CResourceFact::own(CResource::Instance(instance.clone()));
-    let folded = CState::new()
+    let selected = ResourceFact::own(Resource::Instance(instance.clone()));
+    let folded = ExecutionState::new()
         .with_population_creation_tracking()
         .with_resource_context(ResourceContext::new().unchecked_with_fact(selected.clone()));
-    let facts = ProofFacts::default();
+    let facts = PureFactStore::default();
     let (open, introduced) = crate::kernel::rewrite_resource_instance(
         &folded,
         &instance,
@@ -69,10 +75,12 @@ fn authority_named_memory_rewrite_preserves_population_ledger() {
     .expect("ordinary named memory is a checked representation exchange");
     let forged_facts = open_facts
         .clone()
-        .with_fact(Proposition::CMemoryReadDefined {
+        .with_fact(Proposition::MemoryReadDefined {
+            point: Default::default(),
+            at: open.program_point().id(),
             memory: open.memory().clone(),
-            pointer: crate::kernel::Pointer::symbolic(Variable(9_850_004)),
-            value_type: CType::Int32,
+            pointer: crate::kernel::Address::symbolic(Variable(9_850_004)),
+            value_type: ProgramType::Int32,
         });
     assert!(
         CheckedResourceRewrite::check(
@@ -94,7 +102,7 @@ fn authority_named_memory_rewrite_preserves_population_ledger() {
             .creation
             .as_ref()
             .unwrap()
-            .created(crate::kernel::PointerBlock::Heap(9_850_003)),
+            .created(crate::kernel::AddressBase::Heap(9_850_003)),
     );
     assert!(
         CheckedResourceRewrite::check(

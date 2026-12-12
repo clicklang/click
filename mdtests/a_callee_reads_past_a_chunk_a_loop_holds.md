@@ -26,34 +26,32 @@ verifying "a_callee_reads_past_a_chunk_a_loop_holds.c";
 uint8 first_of_four(const uint8* p) {
     views p[0..4];
     ensures result == p[0];
-} by { execute(); simp(); }
+}
 uint32 sum(const uint8* bytes, uint64 length, uint64 start) {
     requires start <= length;
-    requires 16u64 <= length - start;
+    requires to_integer(16u64) <= to_integer(length - start);
     views bytes[0..length];
     ensures result == result;
 } by {
-    execute_until(loop(0));
+    step_until(loop(0).entry);
     loop {
         decreases 16u64 - done;
         views chunk[0..16];
         invariant done <= 16u64;
-        preserve by {
+        maintain by {
             have done <= 12u64;
-            have done + 4u64 <= 16u64 by { arithmetic() using { done <= 12u64; }; }
+            have to_integer(done + 4u64) <= to_integer(16u64) by { deduce(done <= 12u64); }
             mark head;
-            execute_until(back_edge());
-            have done == at(head, done) + 4u64;
+            step_until(loop.back_edge);
+            have to_integer(done) == to_integer(at(head, done) + 4u64);
             have at(head, done) <= 12u64;
-            have done <= 16u64 by { arithmetic() using { done == at(head, done) + 4u64; at(head, done) <= 12u64; }; }
-            have 16u64 - done < 16u64 - at(head, done) by { arithmetic() using { done == at(head, done) + 4u64; at(head, done) <= 12u64; }; }
-            close_invariants();
+            have done <= 16u64 by { deduce(to_integer(done) == to_integer(at(head, done) + 4u64), at(head, done) <= 12u64); }
+            have to_integer(16u64 - done) < to_integer(16u64 - at(head, done)) by { deduce(to_integer(done) == to_integer(at(head, done) + 4u64), at(head, done) <= 12u64); }
         }
     }
-    execute(); simp();
 }
 ```
 
 ```expect
-fail: stable-view
+fail: The caller needs an owner or a live view that covers it.
 ```

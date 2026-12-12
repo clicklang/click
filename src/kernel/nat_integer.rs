@@ -3,6 +3,7 @@
 //! These operations have builtin meanings. In particular their laws never
 //! assume a body for an ordinary user-defined function such as `nat_to_integer`.
 use super::prelude::*;
+use crate::kernel::IntegerComparisonOperator as Comparison;
 
 pub(crate) fn is_conversion_nat_type(ty: &AlgebraicType) -> bool {
     !ty.rigid
@@ -55,15 +56,17 @@ fn converted_integer(term: &AlgebraicTerm) -> Option<&IntegerTerm> {
 }
 
 fn observe(term: AlgebraicTerm) -> IntegerTerm {
-    IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
+    // The built-in `to_integer` is `Integer` by rule.
+    IntegerTerm::PureFunctionApplication(SharedPureApplication::intern_declared(
         "to_integer".into(),
-        vec![PureFunctionArgument::Algebraic(term)],
+        vec![PureFunctionArgument::algebraic(term)],
+        crate::kernel::DeclaredResultType::declared(crate::kernel::KernelType::Integer),
     ))
 }
 
 fn nonnegative(term: IntegerTerm) -> Proposition {
-    Proposition::ConditionIs(
-        ConditionTerm::integer_greater_equal(term, IntegerTerm::constant_i64(0)),
+    Proposition::condition_is(
+        Comparison::GreaterEqual.condition(term, IntegerTerm::constant_i64(0)),
         true,
     )
 }
@@ -77,31 +80,31 @@ pub(crate) fn check_nat_integer_law(name: &str, proposition: &Proposition) -> Op
         goal => (None, goal),
     };
     let valid = match (name, goal) {
-        ("click::nat::to_integer_zero", Proposition::ConditionIs(ConditionTerm::IntegerEqual(left, right), true)) => {
-            guard.is_none() && observed_nat(left).is_some_and(|n| {
+        ("click::nat::to_integer_zero", goal) if let Some((Comparison::Equal, [left, right], true)) = goal.written_integer_comparison() => {
+            guard.is_none() && observed_nat(&left).is_some_and(|n| {
                 matches!(&n.node, AlgebraicTermNode::Constructor { variant, fields } if variant == "Zero" && fields.is_empty())
             }) && right.as_ref() == &IntegerTerm::constant_i64(0)
         }
-        ("click::nat::to_integer_succ", Proposition::ConditionIs(ConditionTerm::IntegerEqual(left, right), true)) => {
-            let n = observed_nat(left)?;
+        ("click::nat::to_integer_succ", goal) if let Some((Comparison::Equal, [left, right], true)) = goal.written_integer_comparison() => {
+            let n = observed_nat(&left)?;
             let AlgebraicTermNode::Constructor { variant, fields } = &n.node else { return None };
             let [AlgebraicValue::Algebraic(previous)] = fields.as_slice() else { return None };
             guard.is_none() && variant == "Succ" && right.as_ref() == &IntegerTerm::add(observe(previous.clone()), IntegerTerm::constant_i64(1))
         }
-        ("click::nat::to_integer_nonnegative", Proposition::ConditionIs(ConditionTerm::IntegerGreaterEqual(left, right), true)) => {
-            guard.is_none() && observed_nat(left).is_some() && right.as_ref() == &IntegerTerm::constant_i64(0)
+        ("click::nat::to_integer_nonnegative", goal) if let Some((Comparison::GreaterEqual, [left, right], true)) = goal.written_integer_comparison() => {
+            guard.is_none() && observed_nat(&left).is_some() && right.as_ref() == &IntegerTerm::constant_i64(0)
         }
-        ("click::nat::to_integer_to_nat", Proposition::ConditionIs(ConditionTerm::IntegerEqual(left, right), true)) => {
-            let z = converted_integer(observed_nat(left)?)?;
+        ("click::nat::to_integer_to_nat", goal) if let Some((Comparison::Equal, [left, right], true)) = goal.written_integer_comparison() => {
+            let z = converted_integer(observed_nat(&left)?)?;
             right.as_ref() == z && guard == Some(&nonnegative(z.clone()))
         }
         ("click::nat::to_nat_to_integer", Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right))) => {
-            guard.is_none() && observed_nat(converted_integer(left)?) == Some(right)
+            guard.is_none() && observed_nat(converted_integer(left.old_form())?) == Some(right.old_form())
         }
         ("click::nat::to_nat_zero", Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right))) => {
-            guard.is_none() && converted_integer(left) == Some(&IntegerTerm::constant_i64(0))
-                && right.algebraic_type == left.algebraic_type
-                && matches!(&right.node, AlgebraicTermNode::Constructor { variant, fields } if variant == "Zero" && fields.is_empty())
+            guard.is_none() && converted_integer(left.old_form()) == Some(&IntegerTerm::constant_i64(0))
+                && right.old_form().algebraic_type == left.old_form().algebraic_type
+                && matches!(&right.old_form().node, AlgebraicTermNode::Constructor { variant, fields } if variant == "Zero" && fields.is_empty())
         }
         _ => false,
     };
@@ -170,10 +173,13 @@ mod tests {
         }
     }
     fn eq(a: IntegerTerm, b: IntegerTerm) -> Proposition {
-        Proposition::ConditionIs(ConditionTerm::IntegerEqual(a.into(), b.into()), true)
+        Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::Equal.written(a.into(), b.into()),
+            true,
+        )
     }
     fn algebraic_eq(a: AlgebraicTerm, b: AlgebraicTerm) -> Proposition {
-        Proposition::Equal(Term::Algebraic(a), Term::Algebraic(b))
+        Proposition::Equal(Term::Algebraic(a.into()), Term::Algebraic(b.into()))
     }
     // Independent denotation: a Nat is counted structurally; converting a
     // negative Integer chooses Zero only to make the out-of-domain model total.
@@ -214,15 +220,23 @@ mod tests {
     fn holds(p: &Proposition) -> bool {
         match p {
             Proposition::Implies(a, b) => !holds(a) || holds(b),
-            Proposition::ConditionIs(ConditionTerm::Constant(value), expected) => value == expected,
-            Proposition::ConditionIs(ConditionTerm::IntegerEqual(a, b), true) => {
-                eval_integer(a) == eval_integer(b)
+            Proposition::ConditionIs(field, expected)
+                if let Some(value) = field.producer_view().constant() =>
+            {
+                value == *expected
             }
-            Proposition::ConditionIs(ConditionTerm::IntegerGreaterEqual(a, b), true) => {
-                eval_integer(a) >= eval_integer(b)
+            goal if let Some((Comparison::Equal, [a, b], true)) =
+                goal.written_integer_comparison() =>
+            {
+                eval_integer(&a) == eval_integer(&b)
+            }
+            goal if let Some((Comparison::GreaterEqual, [a, b], true)) =
+                goal.written_integer_comparison() =>
+            {
+                eval_integer(&a) >= eval_integer(&b)
             }
             Proposition::Equal(Term::Algebraic(a), Term::Algebraic(b)) => {
-                eval_nat(a) == eval_nat(b)
+                eval_nat(a.old_form()) == eval_nat(b.old_form())
             }
             _ => panic!("unexpected model proposition"),
         }
@@ -281,7 +295,7 @@ mod tests {
         }
         let ordinary = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
             "nat_to_integer".into(),
-            vec![PureFunctionArgument::Algebraic(nat(0))],
+            vec![PureFunctionArgument::algebraic(nat(0))],
         ));
         assert!(
             check_nat_integer_law(

@@ -11,6 +11,12 @@ own termination evidence (`mdtests/unreachable_owned_loops_terminate.md`).
 Loops require summaries. Click cannot prove a symbolic loop by unrolling it
 forever.
 
+When a sidecar is parsed against its C or Rust source, an unbound value name
+in a loop specification is a type error naming the clause. This includes
+invariants, decreases, resources, and initialize and maintain proofs; C locals and
+lexically scoped proof binders remain valid names
+(`mdtests/loop_unknown_name_in_invariant.md`).
+
 A loop invariant is a fact that must hold:
 
 - before the first iteration,
@@ -46,7 +52,9 @@ loop {
 ```
 
 The condition is evaluated at entry, at an arbitrary iteration's start, and
-at each backedge. When it is true, the loop must own the stated resource.
+at each backedge. Write the condition as a scalar comparison over C values,
+independent of the mutex heldness it describes. When it is true, the loop
+must own the stated resource.
 A branch proving the condition may use that ownership; proving the condition
 alone does not create ownership. The next iteration may carry a different
 mutex acquisition, but it must belong to the same initialization.
@@ -72,7 +80,7 @@ which measure it is: a nonempty int32, unsigned, or `Integer` ranking
 expression, a lexicographic
 tuple of them, or one of the loop's own resource binders. The same uniform
 rule applies to a C function's own `decreases`; there is no `decreases
-resource` spelling anywhere.
+resource` form anywhere.
 
 <!-- verified-example: mdtests/count_to_n_loop_invariant.md -->
 ```click
@@ -104,7 +112,10 @@ read, an application of a pure Click function, or a resource model field, and
 Click reads the one declared component at the iteration's entry and again at
 the back edge, exactly as it reads an invariant about the same cells. It may
 not mention `old` or `at`, because a measure that names a fixed state reads
-the same state twice and so can never decrease. Each component is checked in its own type, so its arithmetic must also be
+the same state twice and so can never decrease. A loop measure cannot read a
+C local if the program takes its address. A write through a pointer could
+change that local outside the updates the ranking check tracks.
+Each component is checked in its own type, so its arithmetic must also be
 defined under those assumptions. This produces separate termination evidence; it does not
 change what an invariant or a postcondition means. A separately ranked nested loop is
 treated as a terminating phase when checking its enclosing loop; an outer
@@ -147,7 +158,7 @@ cycle needing a checked rule; both are refused otherwise
 (`mdtests/c_decreases_rejects_inline_helper_loop.md` and
 `mdtests/c_decreases_rejects_recursive_inline_helper.md`). A helper's own
 ranked loop is planned under the translation-unit-qualified name its body
-executes under rather than the ordinary spelling its sidecar contract uses,
+executes under rather than the ordinary name its sidecar contract uses,
 which is what lets the plan reach the function the call site names
 (`mdtests/inline_helper_ranked_loop.md`).
 
@@ -162,14 +173,14 @@ forward to find one. If the frontier is not at a loop, the tactic fails.
 
 The tactic checks initialization and one arbitrary iteration, constructs a
 kernel-checked loop rule, applies that rule once, and advances the enclosing
-frontier to the loop exit. Since a loop head can be reached more than once, the
-preservation proof is about an arbitrary visit rather than one concrete
-iteration.
+frontier to the loop exit. Since the C can reach a loop head more than once, the
+preservation proof is about one arbitrary iteration rather than one concrete
+iteration; the proof path reaches the head once.
 
 That frontier does not have to be the top level of the script. A C loop
 guarded by an `if` is reached on one path only, and the proof reaches it by
 splitting the `if` first: `loop { ... }` is then written in the arm whose
-frontier is at the loop. Both conditional spellings take it. A `branch` arm
+frontier is at the loop. Both conditional forms take it. A `branch` arm
 runs the loop rule and joins its sibling at the statement after the `if`,
 which needs an `ensuring` interface whenever the arms leave the loop's locals
 in different states — the summarizing arm holds the loop's abstract exit while
@@ -181,16 +192,16 @@ established from the arm's own state, with the arm's path condition available
 as a premise, and the arm owes the whole bundle: a `decreases` the enclosing
 function's termination judgment still requires, and an invariant the body does
 not preserve is refused exactly as at the top level
-(`mdtests/loop_inside_a_branch_arm_rejects_a_false_invariant.md`). Smart
-execution is not an alternative here: `execute()` reaches the guarded loop and
-stops, because the loop condition has two feasible paths and the tactic
-invents no invariants.
+(`mdtests/loop_inside_a_branch_arm_rejects_a_false_invariant.md`). The
+implicit tail is not an alternative here: it reaches the guarded loop and
+stops, because the loop condition has two feasible paths and the tail invents
+no invariants. `step_until` stops sooner, at the `if` it never splits.
 
-A labeled loop can also expose its entry visit to the invariant:
+A labeled loop can also expose its entry point to the invariant:
 
-<!-- verified-example: mdtests/loop_entry_snapshot.md -->
+<!-- verified-example: mdtests/loop_entry_program_point.md -->
 ```click
-loop as drain {
+loop drain {
     decreases n;
     invariant n >= 0;
     invariant n <= at(drain.entry, n);
@@ -198,12 +209,12 @@ loop as drain {
 }
 ```
 
-Here `at(drain.entry, n)` means the value of `n` at the visit just before the
-loop region starts.
+Here `at(drain.entry, n)` means the value of `n` at the loop's entry point,
+just before the loop region starts.
 
 For a simple counter loop:
 
-<!-- verified-example: mdtests/count_to_loop_initialize_by_auto_and_preserve.md -->
+<!-- verified-example: mdtests/count_to_loop_initialize_by_solve_and_preserve.md -->
 ```c
 int32 count_to(int32 n) {
     int32 i = 0;
@@ -233,42 +244,44 @@ by {
 
 The full induction syntax names its two obligations explicitly:
 
-<!-- verified-example: mdtests/count_to_loop_initialize_by_auto_and_preserve.md -->
+<!-- verified-example: mdtests/count_to_loop_initialize_by_solve_and_preserve.md -->
 ```click
 loop {
     decreases n - i;
     invariant i >= 0;
     invariant i <= n;
 
-    initialize by auto();
-    preserve by {
+    initialize by close();
+    maintain by {
         step();
-        simp();
+        close();
     }
 }
 ```
 
 `initialize` is a pure proof of all invariants at the actual loop entry. Its
-script may use exactly `unfold(predicate)`, `apply(theorem(args))`, `have`,
-`assumption()`, `normalize()`, `rewrite(...)`, `simp()`, `both`, `cases`, and
+script may use exactly `reveal(predicate(args))`, `apply(theorem(args))`, `have`,
+`close()`, `rewrite(...)`, `all`, `cases`, and
 proof-level `if`;
 anything else is rejected with `` `initialize` is a pure proof and cannot use
-`<tactic>` ``. `preserve` assumes all invariants and the loop condition,
+`<tactic>` ``. `maintain` assumes all invariants and the loop condition,
 executes one complete body iteration, and proves all invariants again. Either
 proof may be omitted; bounded automation owned by the `loop` keyword supplies
 an omitted phase. Expanding that keyword writes all omitted phases explicitly.
 
-An omitted `preserve` walks the body once. At a C `if` with more of the body
-after it, whose arms both fall through, it runs both arms and joins them
-where they meet, as a written `branch` with no `ensuring` does, so the rest of
-the body is not walked once per arm
-(`mdtests/an_automatically_closed_loop_joins_its_c_branches.md`).
-Arms that end in different states are joined keeping only what both agree
-on. A loop whose invariant needs what each arm established is therefore not
-closed automatically; the failure says so, and the body is written with
-`branch ensuring { ... }`, which states it
-(`mdtests/an_automatically_closed_loop_keeps_only_what_its_branches_agree_on.md`,
-`mdtests/a_written_branch_interface_carries_what_an_invariant_needs.md`).
+An omitted `maintain` walks the body as a function's implicit tail walks a
+function. At a C `if` whose condition the path does not decide, it splits, and
+each arm runs on as its own path to the back edge, a `break`, a `continue` or
+a `return`, where it closes the invariants with everything it established
+(`mdtests/an_automatically_closed_loop_splits_at_its_c_branches.md`,
+`mdtests/an_automatically_closed_loop_closes_each_branch_arm.md`). Sequential
+`if`s multiply its paths. The loop closer shares the implicit tail's step
+budget and limit of 1,024 splits, and it can also reach its deterministic
+work limit while checking those paths
+(`mdtests/a_branching_loop_stops_at_the_work_limit.md`). `branch ensuring { ...
+}` joins an `if`'s arms and states what both establish, so the rest of the
+body is checked once
+(`mdtests/a_written_branch_interface_carries_what_an_invariant_needs.md`).
 An interface fact holds in an arm only together with what its terms need to
 denote a value, so an arm that proves `p[j] <= p[j + 1]` for the interface
 also proves `defined(j + 1)`
@@ -281,7 +294,7 @@ statement, which has nothing after it to walk twice.
 An invariant's side conditions are invariant content. These are what its
 terms need to denote a value: that `i + 1` does not overflow in
 `to_integer(i + 1)`, that an integer converted back to `int32` fits, or the
-extent half of a stated range (see [Viewable ranges](viewability.md)). The
+span half of a stated range (see [Viewable ranges](viewability.md)). The
 head, the body and the exit assume them with the invariant, so the entry and
 every back edge owe them: each is an entry goal of its own beside the
 invariant's body, proved by that invariant's proof, and a member of the
@@ -293,25 +306,25 @@ as in ``loop 0 invariant 1 entry, owing `defined((i + 1))` ``.
 Each invariant gets its own entry goal, so an `initialize by { ... }` script is
 read as three parts, in this order:
 
-- a leading run of `unfold(predicate)` and `have` steps that name something
+- a leading run of `reveal(predicate(args))` and `have` steps that name something
   other than an invariant. These are *helpers*: each is proved once, where it
   is written, and its fact is available to everything below it.
 - one `have` per declared invariant, in declaration order, naming the
-  invariant exactly as the `loop` head spells it. Such a `have` is that
+  invariant exactly as the `loop` head writes it. Such a `have` is that
   invariant's own proof, and no other invariant reads it.
-- an optional trailing `assumption()` or `simp()`.
+- an optional trailing `close()`.
 
 A script that does not name the invariants individually — `initialize by
-simp();`, or a helper prefix followed by `simp()` — is one shared proof: every
+close();`, or a helper prefix followed by `close()` — is one shared proof: every
 invariant's entry goal is proved by the same remaining steps, with the helper
 facts already available.
 
 That division is what expansion prints. A smart tactic inside an invariant's
 own `have` expands to the same `have` with a checked body, left where it was
-written; a trailing `simp()` that stands for the rest of the phase expands to
+written; a trailing `close()` that stands for the rest of the phase expands to
 one `have` per invariant, and the helpers above it are not copied into them. A
-`simp()` written after the invariants are already named contributes nothing,
-so expanding it removes it. `preserve by simp();` is the same whole-phase shape
+`close()` written after the invariants are already named contributes nothing,
+so expanding it removes it. `maintain by close();` is the same whole-phase shape
 one phase over, and expands to the planned preservation proof.
 
 ## What invariants do
@@ -329,26 +342,51 @@ does not prove that such an iteration is eventually reached. The loop's
 `decreases` clause certifies that it is; only a loop or function marked
 `diverges` goes without that evidence.
 
+### The pass count
+
+`iterations` names the passes a loop has completed, as a mathematical
+`Integer`. It is in scope in the loop's `invariant` clauses and its
+`initialize` and `maintain` proofs, so an invariant can state a local over it
+instead of over another counter:
+
+<!-- verified-example: mdtests/a_loop_pass_count_names_the_passes_after_the_loop.md -->
+```click
+loop {
+    decreases n - i;
+    invariant 0 <= i and i <= n;
+    invariant i == iterations;
+    invariant total == 2 * iterations;
+}
+```
+
+The loop rule binds it per phase: the entry checks the invariants at `0`, the
+head assumes them at a fresh `K` with `0 <= K`, and the back edge checks them
+at `K + 1`. A `decreases` component reads it the same way, at `K` and
+`K + 1`, so `decreases n - iterations` ranks the loop. A `continue` is a back edge; a `break` exits during a pass that
+does not count, so the exit's count is the head's `K`. Past the loop the proof
+names that `K` as `loop(i).iterations`, the count the exit facts are stated
+over (`have loop(0).iterations == n`). A nested loop's `iterations` is its own
+count. The checked examples are listed under
+[Loop transitions](../reference/tactics/index.md#loop-transitions).
+
 ### Short-circuit guards
 
 A guard with `&&` or `||` leaves the loop by one path per operand that can end
 it. `while (a != 0 && p[0] != 0)` exits when `a` is zero, and also when `a` is
-nonzero and `p[0]` is zero; the second path never evaluates the first operand
-away. Every one of those paths reaches the same exit state, so the loop rule
-certifies them together and the exit states their join: everything they all
-state — which includes every invariant — plus the disjunction of what each
-states alone, here `a == 0 or p[0] == 0`. A proof that needs to know which
-operand failed splits on that disjunction with `cases`:
+nonzero and `p[0]` is zero. The loop checks both exits and keeps the facts
+they share, including the invariants. An `otherwise` block can use the guard
+failure to prove `a == 0 or p[0] == 0`. A proof after the loop can split that
+established disjunction with `cases`:
 
 <!-- verified-example: mdtests/loop_conjunctive_guard_exit_join.md -->
 ```click
 have p[0] == 0 by {
     cases {
         a == 0 => {
-            contradiction(a == 0);
+            close();
         }
         p[0] == 0 => {
-            assumption();
+            close();
         }
     }
 }
@@ -368,25 +406,27 @@ start an iteration, and the body is proved once against every entry path. So
 the entry paths export their join too: everything they all state, plus the
 disjunction of what each one states alone, here `a > 0 or b > 0`, in the
 guard's short-circuit order rather than the order the paths were enumerated.
-One written `preserve` body then serves every entry path, because `cases` over
-that disjunction reads the same way on all of them:
+Each entry path checks the written `maintain` body under its own guard facts.
+Its tactics may produce different certificates on different paths; retained
+proofs and expansions keep those certificates under the corresponding entry
+guards. A proof can also use `cases` over the common entry disjunction:
 
 <!-- verified-example: mdtests/loop_disjunctive_guard_entry_join.md -->
 ```click
-have 0 < a + b by {
+have 0 < to_integer(a + b) by {
     cases {
         a > 0 => {
-            arithmetic() using { a > 0; b >= 0; a <= 1; b <= 1; };
+            deduce(a > 0, b >= 0, a <= 1, b <= 1);
         }
         b > 0 => {
-            arithmetic() using { b > 0; a >= 0; a <= 1; b <= 1; };
+            deduce(b > 0, a >= 0, a <= 1, b <= 1);
         }
     }
 }
 ```
 
 As at the exit, the first disjunct alone is not assumed: the loop really is
-entered with `a` zero and `b` nonzero, and a `preserve` body that cites the
+entered with `a` zero and `b` nonzero, and a `maintain` body that cites the
 first operand's fact on its own is refused
 (`mdtests/loop_disjunctive_guard_entry_join_is_a_disjunction.md`).
 
@@ -397,48 +437,49 @@ a `break`, or that returns from the function. A path that stops anywhere else
 has not been proved and the loop is refused — but a body that merely is not
 written yet is refused with a *report* of where it got to rather than with the
 bare rule; see
-[the frontier of an unfinished `preserve`](#the-frontier-of-an-unfinished-preserve).
+[the frontier of an unfinished `maintain`](#the-frontier-of-an-unfinished-maintain).
 
-A `continue` is the back edge, reached early. Everything the body's end owes is
-owed there: the loop's binders are bound again on the state the `continue`
-reached, the invariants are closed there with `close_invariants()` written
-after the `continue` is stepped, and a declared measure must have descended
-there.
+A `continue` transfers to the loop's shared continuation: a C `for` runs its
+update, and a `do ... while` reaches its post-test, including any calls in that
+test. Body scopes end before either region runs. The invariant and measure
+are owed only when that continuation actually reaches the back edge; a false
+post-test exits the loop instead. The update and test each have one source
+region, including when a continue comes from inside a switch.
+
+A `continue` reaches the back edge through that continuation. Everything the
+body's end owes is owed there: the loop's binders are bound again on the state
+after the continuation, the invariants are closed there by `close()`, and a
+declared measure must have descended there.
 
 <!-- verified-example: mdtests/loop_body_continue_back_edge.md -->
 ```click
-preserve by {
+maintain by {
     step();
     step();
-    close_invariants();
 }
 ```
 
 A `break` is an *exit*. The invariants are not closed on it — a `break` leaves
 the loop with whatever that path established — and no measure is required to
 decrease on it. Its facts join the guard-false exit and the other `break`
-exits into the loop's single successor, on the same terms as the exits of a
-short-circuit guard: everything the exits all state, plus the disjunction of
-what each states alone. A `while (true)` has no guard-false exit, so its
-successor is the join of its `break` exits alone, and a claim after the loop
-reads that disjunction
-(`mdtests/loop_body_break_exit.md`). Dropping a `break` path
-instead would prove claims the C never reaches, which is why `result == 0` is
-refused for a loop that can break out with the guard still true
-(`mdtests/loop_body_break_exit_claim_rejected.md`).
+exits into the loop's single successor. A fact carries forward if each exit
+established it and the outer proof can express it. If the exits use different
+values, Click compares the facts in terms of the joined values. A loop with
+`while (true)` has only its `break` exits. To use a disjunction after the loop, prove
+that same disjunction on each exit that reaches the continuation
+(`mdtests/loop_body_break_exit.md`).
 
-Both work inside a proof `if` and a proof `match` arm
-(`mdtests/loop_body_break_in_match_arm.md`), which is how a body's `if (...)
-break;` is written: those arms are never joined, so each path reaches the loop
-rule on its own. A `branch` is the joining form and has nothing to join when
-one arm leaves the loop, so it refuses and names the proof-level spelling
-(`mdtests/loop_body_break_in_branch_arm_rejected.md`).
+A `branch` arm that reaches a `break` or `continue` leaves the
+branch's join and goes straight to the loop rule. An arm that falls through
+still runs the shared continuation and owes any `branch ensuring` assertions.
+The same control transfers work inside proof `if` and `match` arms.
+See `mdtests/loop_body_break_in_branch_arm_leaves_join.md` and
+`mdtests/loop_body_break_in_match_arm.md`.
 
 A `return` is terminal for the whole function. It owes neither the loop's
 invariant and ranking bundle nor a join with the loop's ordinary successor.
-Write a returning C branch as a proof-level `if`: the returning arm stops at
-function exit, while every continuing arm independently reaches the back edge
-and closes the bundle
+The returning arm proves the function's contract. The other arms can
+continue to the loop back edge
 (`mdtests/a_return_inside_an_explicitly_preserved_loop_body_is_a_function_exit.md`).
 Omitted preservation uses the same per-path rule
 (`mdtests/a_summarized_loop_body_return_is_certified_with_its_value.md`). The returning path is a
@@ -452,17 +493,17 @@ than vacuously
 (`mdtests/a_natural_goto_cycle_return_exit_is_a_function_exit.md`). A checked
 forward `goto` out of a natural cycle similarly exports its target and exit
 state. Execution resumes at the label, where returns, postconditions, and
-undefined behavior are checked. Use `execute()` after `loop` to execute the
-code at that label before closing the contract. Several checked edges to the same label retain
-the disjunction of their exit facts rather than discarding an edge
+undefined behavior are checked. The implicit tail after `loop` runs the code at
+that label and closes the contract, so the script needs nothing after `loop`
+unless the label's code needs proof work of its own. Several checked edges to the same label retain
+the facts established on every edge
 (`mdtests/natural_goto_forward_exit_state.md` and
 `mdtests/natural_goto_forward_exit_multiple_edges_state.md`). A natural
 cycle with both terminal returns and continuing forward goto paths closes
 each returned outcome in its preservation arm; expansion retains those
 arm-local closers (`mdtests/natural_goto_forward_exit_and_return.md`). When
-exit edges assign different local values, the join also exports a disjunction
-of equations for the successor values. This lets the proof name the possible
-values without naming forgotten loop-iteration guards
+exit edges assign different local values, each edge can establish the same
+claim about its own value. The join retains the claim about the successor value
 (`mdtests/natural_goto_forward_exit_differing_states.md`).
 
 ### `do ... while`
@@ -474,14 +515,18 @@ successor exactly as a `while` loop's guard-false exit does
 (`mdtests/do_while_break_exit_join.md`). Without it the loop exported no exit
 at all and every claim after it held vacuously, which is why both
 `mdtests/do_while_break_exit_vacuous_rejected.md` and
-`mdtests/do_while_no_exit_state_rejected.md` are negatives.
+`mdtests/do_while_no_exit_state_rejected.md` are negatives. Facts the body
+states about its own match binders are not exported, because the proof after
+the loop cannot name them. Restate them about the loop's binders in an
+`otherwise` block, which runs at that exit
+(`mdtests/do_while_otherwise_restates_exit_facts.md`).
 
 ### Exits that reach different states
 
 A `break` that assigns or stores before leaving stands at a different state
 than the guard-false exit and than the other `break`s. The loop still has one
 successor, and it is described the way the loop head describes an arbitrary
-visit — the rule of [modeled instances in
+iteration — the rule of [modeled instances in
 loops](#modeled-instances-in-loops), applied at the exits:
 
 - the loop's declared binders are bound again at each exit by family and
@@ -490,9 +535,9 @@ loops](#modeled-instances-in-loops), applied at the exits:
   (`mdtests/loop_break_exit_missing_binder_rejected.md`);
 - every component the exits disagree about becomes one fresh name — a binder's
   model or arguments, a local, a cell one exit wrote differently;
-- each exit contributes, as its own disjunct, what it established about those
-  fresh names, so the successor states exactly "this is what one of the exits
-  reached" and nothing more.
+- every exit can contribute a fact about those fresh names. The successor
+  keeps a fact when every exit establishes it and the enclosing proof can
+  name it.
 
 A binder argument declared as a current local, such as `owns c: cursor(cur,
 anchor);`, shares that local's joined value when every exit holds the instance
@@ -536,11 +581,11 @@ a cached store. When every exit proves the same exact integer or pointer
 value, the join retains that value, including a call on one exit and a direct
 store on another (`mdtests/loop_break_exit_contract_call_joins_a_direct_store.md`).
 An owner's own observation and identity expansion cache do not add authority;
-loan-bound views and nontrivial resource descriptions still have to agree.
+borrow-bound views and nontrivial resource descriptions still have to agree.
 Different stored values remain a named join refusal
 (`mdtests/loop_break_exit_contract_call_different_store_rejected.md`). Numerical
-floating equality and normalized Boolean reads do not establish identical
-stored bits and are not used to fill the cell cache.
+floating equality and `bool` reads (the `Bool` `byte != 0`) do not establish
+identical stored bits and are not used to fill the cell cache.
 
 Exits can also disagree about bookkeeping no C expression observes after the
 loop, and the join reconciles each piece in the direction that claims less:
@@ -561,7 +606,7 @@ loop, and the join reconciles each piece in the direction that claims less:
 - The counter that names re-entered declarations takes the largest value any
   exit reached, so no ended block's identity is issued again.
 - When the exits' memories disagree on what they have forgotten or on their
-  contract-call snapshot epochs, the
+  contract-call state epochs, the
   successor's memory keeps the cells every exit holds and takes a freshly
   minted identity with no recorded history
   (`mdtests/loop_break_exit_after_a_call_with_a_local_joins.md`). A load after
@@ -590,45 +635,29 @@ searched for or proved again: a fact one exit does not state is not kept
 (`mdtests/loop_break_exit_fact_one_exit_does_not_state_is_dropped.md`), and a
 fact about another binder is not restated about the renamed one
 (`mdtests/loop_break_exit_fact_about_another_binder_is_not_restated.md`).
-Identity is of the kernel's propositions, so two exits that spell a fact
-alike about their own arm bindings state different facts, and neither is
-kept. A claim that does distinguish them
-is read off the exported disjunction with `cases`. The disjunct also uses
-the successor's model name inside pure getters, so a fact such as
-`pending(x.model) == 0` does not require naming an instance left inside
-the loop (`mdtests/loop_exit_restates_model_getters.md`):
+Identity is of the kernel's propositions, so two exits whose facts about
+their own arm bindings print alike state different facts, and neither is
+kept. Restatement also works inside pure getters, so a shared fact such as
+`pending(x.model) == 0` can use the successor's model name
+(`mdtests/loop_exit_restates_model_getters.md`).
 
 <!-- verified-example: mdtests/loop_break_exit_binder_model_join.md -->
 ```click
-have c.color == Color::Red or c.color == Color::Black by {
-    cases {
-        (flag == 0 and c.color == Color::Red and p->shade == 0) => {
-            simp();
-        }
-        (c.color == Color::Black and p->shade == 1) => {
-            simp();
-        }
-    }
-}
+have c.color == Color::Red or c.color == Color::Black;
 ```
 
 That is a `while (true)` whose two `break`s paint the node a different colour
-and refold the binder before leaving: the model of `c` and the byte in
-`p->shade` are both fresh in the successor, and the disjunction is what ties
-them back to the two ways out. A local the exits disagree on works the same way
+and refold the binder before leaving. Each exit proves the colour disjunction
+for the instance it holds. The successor can use that same fact with its
+rebound `c`. A local the exits disagree on works the same way
 (`mdtests/loop_body_break_exit_joined_state.md`), and a claim only one exit
 supports still fails
 (`mdtests/loop_body_break_exit_joined_state_rejected.md`).
 
-A guard-false exit stands at the loop head, where the locals the body writes
-are fresh names of their own. Its own facts are therefore restated about the
-successor's names before they are disjoined — valid because that exit's own
-disjunct is the equation saying the two are the same value — so the disjunction
-speaks in names a proof after the loop can spell. A `break` exit's facts about
-the *head's* values are left as they are; they are true, but a proof after the
-loop cannot name what they are about, so a `cases` over such a disjunction is
-out of reach.
-
+The checker restates a guard-false path's facts about the loop head in terms
+of the successor's values. On a `break` path, the loop head's values and the
+values at the exit can differ. Only facts about values available in the
+enclosing proof can survive the join.
 
 When exit states cannot form a common successor, the diagnostic names the
 components that still differ after the loop's permitted abstractions. It
@@ -682,7 +711,7 @@ resource before its first step
 (`mdtests/loop_invariant_old_model_when_the_unfold_precedes_execution.md`).
 A map that is viewable at the function entry only inside a folded resource
 is framed against the loop entry instead, `arena->occupied[k] ==
-at(mark.entry, arena->occupied[k])`, with its viewability stated just before the loop so the
+at(clear_occupied.entry, arena->occupied[k])`, with its viewability stated just before the loop so the
 loop-entry member has a premise to cite (`examples/arena`'s `arena_free`
 frames its `clear_occupied` loop this way).
 
@@ -717,10 +746,10 @@ none is an error. An instance the loop does not declare stays with the
 enclosing frame: the body can neither read nor write through it, and it is
 returned after the loop.
 
-The head is an arbitrary visit, so the model `c` carries there is arbitrary
+The head is an arbitrary iteration, so the model `c` carries there is arbitrary
 too. Only the invariants say anything about it, and `old(c.count)` still means
 the function-entry model of the function's own binder of that name. There is
-no loop-entry snapshot of a model.
+no loop-entry read of a model.
 
 The body holds `c` and works with the ordinary proof operations. Here one
 iteration first states the model the invariants give the head's arbitrary
@@ -764,31 +793,28 @@ void bump_n(struct cell* p, int32 n) {
         invariant i <= n;
         invariant c.count == old(c.count) + i;
 
-        initialize by simp();
-        preserve by {
-            have c.count == i by { simp() using { c.count == old(c.count) + i; old(c.count) == 0; }; }
+        initialize by close();
+        maintain by {
+            have c.count == i by { deduce(c.count == old(c.count) + i, old(c.count) == 0); }
             unfold(c);
             step();
             step();
             let c = fold(counter(p), { count: old(c.count) + i });
-            close_invariants();
         }
     }
-    have i == n by simp();
-    execute();
-    simp();
+    have i == n by close();
 }
 ```
 
 The binder's arguments are read where they are used. The head builds the
 binder's instance at the loop's own havocked values, so a cursor the body
-reassigns is already the head's cursor, and `close_invariants()` reads the
+reassigns is already the head's cursor, and the back edge reads the
 clause again in the state the body reached. That is what lets a body hand a
 child to the next iteration: after `root = root->left`, an
 `owns sub: tree_at(root);` binder names the subtree at the new cursor by
 proved argument equality.
 
-`close_invariants()` selects the instance the same way the head did, with the
+The back edge selects the instance the same way the head did, with the
 arguments read in the current state, and binds the loop's name to it whatever
 the body called it. A body that folds its result as `let d = fold(counter(p),
 ...)` still hands `c` back, because `d` is the owned `counter(p)`. A body that
@@ -831,7 +857,7 @@ follows the body down as far as the body opened: each step needs a premise
 naming that instance's constructor, and the only thing that produces one is the
 body unfolding the instance, so the descent walks the unfold evidence the proof
 already left behind and stops at the first instance nobody opened. It is a walk
-over the constructors the path spelled out, not a search for one, and a back
+over the constructors the path made explicit, not a search for one, and a back
 edge that hands back an instance the body never reached that way is refused by
 name (`mdtests/loop_decreases_strict_descendant.md` is the two-step positive).
 
@@ -896,8 +922,8 @@ strictly less than the value at this head. Both are ordinary goals. The kernel
 does not unfold the function or search for a proof. The usual route is to match
 on the model so that its parts have names. State each side with `have`, by
 `unfold` and `rewrite`. Apply a lemma for nonnegativity, typically one proved
-once by structural `induct`. Then let `arithmetic` close the comparison before
-`close_invariants()`.
+once by structural `induct`. Then let `close()` close the comparison before
+the back edge.
 
 A `Nat`-valued function of the model ranks by its Integer image `to_integer`,
 whose nonnegativity is the checked law `nat::to_integer_nonnegative`. Such a
@@ -909,7 +935,7 @@ where it is declared, naming the local
 (`mdtests/loop_decreases_model_function_rejects_a_c_local.md`), because the
 local moves independently of the binders it would be ranked with. A model value
 itself, such as `decreases c.model;` for a spec enum, has no order and is
-refused with a pointer to the two spellings that do rank by structure
+refused with a pointer to the two forms that do rank by structure
 (`mdtests/loop_decreases_rejects_an_unordered_model.md`). A back edge that
 leaves the measure unchanged, or one that can drive an `Integer` measure below
 zero, leaves its member open
@@ -920,22 +946,21 @@ zero, leaves its member open
 
 Arm selection publishes the selected arm's cells, but `unfold(c)` needs the
 constructor itself, and at an arbitrary loop head the binder's model is a
-fresh symbolic value. A proof `match` on that model inside `preserve` supplies
+fresh symbolic value. A proof `match` on that model inside `maintain` supplies
 it:
 
 <!-- verified-example: mdtests/loop_body_proof_match_concise_proof.md -->
 ```click
-preserve by {
+maintain by {
     match c.model {
-        Maybe::None => { contradiction(c.model == Maybe::None); },
+        Maybe::None => { close(); },
         Maybe::Some(value) => {
             have Maybe::Some(value) == old(c.model) by {
-                simp() using { c.model == Maybe::Some(value); c.model == old(c.model); };
+                deduce(c.model == Maybe::Some(value), c.model == old(c.model));
             }
             unfold(c);
             step();
             let c = fold(cell(node), { model: Maybe::Some(value) });
-            close_invariants();
         },
     }
 }
@@ -952,22 +977,13 @@ on its own path, with the resource state that arm produced. An arm that
 unfolds the binder and never folds it again fails at the back edge by name
 even when its sibling succeeds
 (`mdtests/loop_body_proof_match_arm_drops_binder.md`). An arm the invariants
-exclude closes by `contradiction`; every remaining arm runs, and a `match`
+exclude closes from `false`; every remaining arm runs, and a `match`
 that omits a constructor is refused exactly as at function entry
 (`mdtests/loop_body_proof_match_missing_arm.md`).
 
-`contradiction` does not have to be an arm's only tactic. It refutes the path
-it stands on wherever on that path it stands, so an arm may first bridge the
-refuting fact into its own spelling — a `have`
-(`mdtests/function_match_arm_closes_by_contradiction_after_a_have.md`, in a
-`match` at the function's own level), or the `unfold` that exposes the fact at
-all (`mdtests/do_while_returns_rebound_resources.md`, whose loop body's `Empty`
-arm unfolds the binder first) — and close afterwards. A refuted path owes no
-invariant and no measure, contributes
-neither a back edge nor a loop exit, and nothing written after the
-`contradiction` on it is executed or proved. The refutation is still decided
-from the facts standing there: naming a proposition the path does not deny
-leaves the arm open and is refused by the proposition as written
+An arm may establish `false` with a `have` or an `unfold` before calling
+`close()`. A refuted path contributes neither a back edge nor a loop exit and
+owes no invariant or measure proof. A reachable path still owes its usual proof
 (`mdtests/preserve_arm_contradiction_needs_a_refuted_fact.md`).
 
 `mdtests/loop_body_proof_match_two_live_arms.md` is the shape where both
@@ -983,7 +999,7 @@ itself has no `ensuring` interface
 What follows a split is checked once. Tactics written after a `match` or a
 proof `if` in the body are never run once per arm, because every further
 split would double that again. So when two arms are both still live at the
-same program point, they have to become one path before those tactics run:
+same point, they have to become one path before those tactics run:
 
 - Arms that only reason, or that run the same statements and end holding the
   same resources, rejoin on their own, as they do in a function body
@@ -996,17 +1012,17 @@ same program point, they have to become one path before those tactics run:
   (`mdtests/loop_body_proof_match_shared_continuation.md`). Give the `match`
   an interface, or write the rest of the iteration inside each arm.
 
-Arms that reach those tactics at different program points are different paths
+Arms that reach those tactics at different points are different paths
 of the C, one having stepped to a `break` and another to the body's end, say.
 Each is finished its own way and nothing is repeated. An arm closed by
-`contradiction` reaches nothing.
+closure from `false` reaches nothing.
 
 The invariants and the loop condition are the head's premises, so they also
 refute arms. A premise that contradicts an arm's own binding-free fact says
 the binder's model is not that constructor, and the body gets that as an
 ordinary premise: the guard `n > 0` against a chain resource's `Nil` arm
 `fact k == 0` publishes `c.model != Chain::Nil`, which is what lets the
-`Nil` arm close by `contradiction` on the model instead of unfolding the
+`Nil` arm close from the model's indexed falsehood instead of unfolding the
 instance (`mdtests/loop_decreases_strict_descendant.md`).
 The back edge publishes the same way, so a descent that unfolds a child under
 a guard hands the next iteration the model fact that guard established. The
@@ -1017,7 +1033,7 @@ body unfolded is often decided by a fact the body establishes afterwards — the
 C local the next statement reads — so the case split a proof `match` issues,
 and the `unfold` that opens a matched instance, both read the premises at that
 frontier. A body that decrements and then asks whether it may step down again
-closes the child's dead arm by `contradiction` on the child's model, and the
+closes the child's dead arm from the child model's indexed falsehood, and the
 arm the `unfold` opened is published so the structural measure can still see
 that the binder holds the child this path descended into
 (`mdtests/loop_body_refutes_an_unfolded_child.md`).
@@ -1033,9 +1049,9 @@ The arm's bindings are in scope in the loop's clauses, as they are in any
 term the arm writes: an invariant, a declared resource's arguments, and a
 `decreases` measure may name the arm's pointer, integer, and model bindings,
 and the clause is read with them resolved exactly as a `have` goal at the
-loop's frontier is. The clause keeps its written spelling, which is what
+loop's frontier is. The clause keeps its source text, which is what
 expansion prints (`mdtests/loop_clause_reads_arm_bindings.md`). The same scope
-reaches the loop's `initialize` and `preserve` bodies, at any nesting depth: a
+reaches the loop's `initialize` and `maintain` bodies, at any nesting depth: a
 `have` goal, a theorem argument, or an `unfold` target written in a phase body
 may name the arm's bindings exactly as one written beside the `loop` may
 (`mdtests/loop_phase_body_reads_arm_bindings.md`). Each phase is checked as its
@@ -1102,8 +1118,7 @@ does not change what `old(...)` means, even when it opens it before the
 proof's first `step()`, where the C execution starts from a state that does
 not hold the instance at all
 (`mdtests/loop_invariant_old_model_when_the_unfold_precedes_execution.md`); an explicit `at(...)`
-snapshot still names a state, and an instance it does not hold is an error
-there.
+still names a point, and an instance the path did not hold there is an error.
 
 Loop frames do not erase semantic lifetime state. A body that frees or
 allocates heap storage, or calls a function whose contract consumes or
@@ -1119,34 +1134,36 @@ at an earlier loop head.
 
 ## Loop proof tactics
 
-An explicit preservation proof starts at an arbitrary loop-head visit and must
+An explicit preservation proof starts at the loop head of an arbitrary iteration and must
 traverse exactly one complete iteration. Straight-line bodies use one `step()`
 per statement. In a proof-level `if`, `step()` enters a C branch from an exact
 condition fact. Initialization
-is non-executing because its program point is already the first loop entry.
+is non-executing because its point is already the first loop entry.
 
-### What a `preserve` script accepts
+### What a `maintain` script accepts
 
 A preservation script is the ordinary execution grammar: `step()` and the
 other linear execution tactics, `have`, the resource operations, a proof-level
-`if`, a proof `match` on a model, an `open` scope, and `branch` on the C `if`
+`if`, a proof `match` on a model, a `with` scope, and `branch` on the C `if`
 at the frontier. The two conditional forms differ in where their arms go. A
 proof `if` and a proof `match` never join: each arm runs its own complete
 iteration to the loop rule, so each closes the invariants and satisfies the
 measure on its own. `branch` joins its arms at the statement after the C `if`,
-which is the cheaper spelling when they do rejoin — a body whose `if` only
+which is the cheaper form when they do rejoin — a body whose `if` only
 chooses which link to write — and refuses when they cannot, because an arm
 `break`s or `continue`s out of the join.
 
 <!-- verified-example: mdtests/loop_preserve_branch_tactic.md -->
 ```click
-preserve by {
+maintain by {
     branch ensuring {
         fact t >= 0;
         fact t <= 100;
-    } then { step(); } else { step(); }
+    } {
+        true => { step(); }
+        false => { step(); }
+    }
     step();
-    close_invariants();
 }
 ```
 
@@ -1163,41 +1180,38 @@ so is a path that stops anywhere but the body's end, a `continue`, a `break`,
 or a function `return`.
 
 A body path that reaches `return` closes the function contract in that
-`preserve` arm. Tactics written after the returning step, such as
-`have result == 7 by simp(); simp();`, apply only to that returned outcome.
+`maintain` arm. Tactics written after the returning step, such as
+`have result == 7 by close();`, apply only to that returned outcome.
 The tactics after `loop` apply only to the continuing exit. A returning arm
-with no closing tactics gets an implicit `simp` owned by `loop`, including
-when preservation is automatically generated. Every returned outcome still
+is finished by the implicit closer, owned by `loop`, including when
+preservation is automatically generated. Every returned outcome still
 owes the function's postcondition and resource obligations. Expansion writes
-its checked closing steps into the returning `preserve` arm, including for
+its checked closing steps into the returning `maintain` arm, including for
 natural cycles and nested loops.
 
-A `preserve` script ends by discharging the whole invariant bundle at the loop's
-back edge. `close_invariants()` is the surface tactic for that step. It is
-accepted only inside `preserve by { ... }` — elsewhere it fails with
-`` `close_invariants` is only available in a loop-region proof `` — and at most
-once on a path.
+A `maintain` script works like a function proof: when it ends, the loop's
+back edge owes the whole invariant bundle, and each member is closed by
+`close()`, as a function's exit closes each `ensures`. There is no tactic to
+write for it; the retired `close_invariants` is rejected by the parser
+(`mdtests/close_invariants_is_retired.md`).
 
 <!-- verified-example: mdtests/c_decreases_count_up.md -->
 ```click
-preserve by {
+maintain by {
     step();
-    close_invariants();
 }
 ```
 
-Writing it is optional. If a `preserve` script does not close the bundle,
-Click appends the closer implicitly after the last written tactic. The
-expanded proof contains an explicit `close_invariants` leaf either way, so it
-always appears in an expanded proof.
+`click expand` prints the closure as one `have <member> by { ... }` per
+member at the end of the `maintain` script, omitting members already
+available as facts.
 
 Stepping to the back edge is optional too. A path whose tactics run out
-inside the body runs the rest of it as an omitted `preserve` runs a whole
-body: straight-line statements are stepped, a C `if` with more of the body
-after it whose arms both fall through is run and joined, and any other `if`
-splits into separate paths. A statement whose successors are path cases,
+inside the body runs the rest of it as an omitted `maintain` runs a whole
+body: straight-line statements are stepped, and a C `if` the path does not
+decide splits into separate paths, as the implicit tail splits it. A statement whose successors are path cases,
 such as a comparison stored in a local, splits on their condition as
-`execute()` does
+the implicit tail does
 (`mdtests/an_omitted_preserve_splits_a_comparison_assigned_to_a_local.md`).
 Each path that reaches the body's end, a
 `continue` or a `break` closes as a written one does, so a script holds only
@@ -1205,17 +1219,19 @@ the steps that need proof work and ends where that work ends
 (`mdtests/preserve_runs_the_rest_of_the_body.md`). Expansion writes the steps
 that ran.
 
-Each member the closer cannot plan otherwise is tried with one
-`normalize() using` step over the loop's named premises: the declared
-invariants and guard at iteration entry, the written preconditions, and the
-C branch conditions the path took, trimmed to the ones the step needs. That
-is what closes an unsigned or 64-bit bound such as `i <= n` after `i += 1`
-from the guard `i < n`, without a `have` restating it
-(`mdtests/back_edge_closes_an_unsigned_bound_from_the_guard.md`). A 64-bit
-member is first tried with one `arithmetic() using` step over the named 64-bit
-premises, reading the member at the iteration entry, `at(<entry>, 0 <= i - 1)`,
-so the step sees the difference the body took
-(`mdtests/a_64_bit_countdown_closes_its_back_edge.md`).
+The back edge closes every member with `close()` alone, which reads the facts
+in scope like any other `close()`; each member is guarded by the invariants
+declared before it. Each member
+is raised as its clause writes it, as a function's exit closes each `ensures`
+as written: an invariant over the back-edge locals, and the descent member of
+`decreases m` as `m < at(<iteration entry>, m)`, a tuple's as the
+disjunction over pivots with the earlier components tied. That closes an
+unsigned or 64-bit bound such as `i <= n` after `i += 1` from the guard
+`i < n`, and the descent of `n - i`
+(`mdtests/back_edge_closes_an_unsigned_bound_from_the_guard.md`,
+`mdtests/a_64_bit_countdown_closes_its_back_edge.md`). A member `close()`
+misses is named in the refusal; prove it, or a fact it needs, with
+`have <invariant> by { ... }` before the back edge, as for an `ensures`.
 
 The bundle is a conjunction with one member per declared clause, in
 declaration order. A clause that reads memory is preceded by members for what
@@ -1226,13 +1242,18 @@ obligations raised so far, and each earlier clause as written. An earlier
 clause is a guard in its bare form rather than as the whole earlier member,
 so the bundle gains one guard per earlier declaration instead of doubling
 with each one (`mdtests/loop_frame_keeps_two_header_cells_of_a_field_map.md`).
+The guards and a clause that is itself an implication nest the same way, so
+the closure takes the guard prefix's end from the bundle's declared clauses,
+not from the member's shape. It introduces only the guards and closes the
+clause whole: an `invariant i == 2 implies ...` expands to a `have` of that
+implication, and its antecedent is never introduced as a guard
+(`mdtests/an_implication_invariant_keeps_its_antecedent_in_an_expanded_maintain.md`).
 
-A written `close_invariants() by { both { ... } and { ... } }` splits the
-bundle as it is. When the whole bundle has no source form, for instance
-because one member is at the loop entry beside members at the iteration
-entry, each member is spelled on its own at the one snapshot it names, the
-spelling the smart closer gives the leaf it closes, so `intro` names a
-member's quantified index as the expanded proof writes it.
+When the whole bundle has no source form, for instance because one member is
+at the loop entry beside members at the iteration entry, each member is
+raised on its own at the one point it names, which is how the expanded
+proof's `have` writes it, so `intro` names a member's quantified index as that
+`have` does.
 
 Successful initialization and preservation proofs certify and apply a
 verified loop rule. The enclosing proof is already at the loop exit when the
@@ -1245,7 +1266,7 @@ expansion. Omitted phase automation is attributed to the `loop` keyword.
 Most simple proofs avoid these details. Larger proofs need them whenever
 the loop summary is the central part of the proof.
 
-### The frontier of an unfinished `preserve`
+### The frontier of an unfinished `maintain`
 
 A long body is written a few tactics at a time. A path whose tactics stop
 inside the body runs the rest of it implicitly, as above; when that rest
@@ -1269,10 +1290,12 @@ by why the rest did not run:
   reached.
 
 ```text
-`walk.contract` stopped inside the loop body: the frontier is at statement 5,
-`i = (i - 1)`, after tactic 1 `step`; still ahead on this path: the body's end.
-Already complete: 1 at a `break`. Every path a `preserve` opens must end at the
-body's end, a `continue`, or a `break`
+`loop_preserve_frontier_report.md:48:3 (in walk)` stopped inside the loop
+body: the frontier is at statement 5, `i = (i - 1)`, after tactic 1 `step`;
+still ahead on this path: the body's end. Already complete: 1 at a `break`.
+Every path a `maintain` opens must end at the body's end, a `continue`, a
+`break`, or the loop's test when it is false; the rest of the body did not run
+from there
 ```
 
 `mdtests/loop_preserve_frontier_report.md` is that case, and
@@ -1288,6 +1311,6 @@ those endings, because such a path did not stop inside the body at all.
 An unfinished path does not stop the region's other paths. Each arm of a
 proof `match` that does reach an ending still closes its invariants and its
 measure, and a failure there is reported before the unfinished sibling's
-frontier: a wrong `close_invariants` on a finished arm is named while the
+frontier: a back-edge member a finished arm fails to close is named while the
 next arm is still being written, rather than staying silent until every arm
 is finished (`mdtests/preserve_finished_arm_checked_before_frontier.md`).

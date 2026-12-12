@@ -50,11 +50,11 @@ int32 read_cell(struct cell* node) {
         Maybe::Some(value) => {
             step();
             unfold(c);
-            execute();
+            step_until(function.exit);
             let c = fold(cell(node), { model: Maybe::Some(value) });
-            simp();
+            close();
         },
-        Maybe::None => { contradiction(c.model == Maybe::None); },
+        Maybe::None => { close(); },
     }
 }
 ```

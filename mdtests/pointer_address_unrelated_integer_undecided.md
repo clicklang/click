@@ -21,11 +21,11 @@ verifying "pointer_address_unrelated_integer_undecided.c";
 int32 compare_with_integer(struct node* node, unsigned long word) {
     ensures result == 0;
 } by {
-    execute();
-    simp();
+    step_until(function.exit);
+    close();
 }
 ```
 
 ```expect
-fail: did not retain a complete proof for `compare_with_integer.ensures_0`
+fail: did not retain a complete proof for `4:5 (in compare_with_integer)`
 ```

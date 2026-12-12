@@ -15,7 +15,7 @@ uint64 measure(uint8 *src, uint64 n)
 ```
 
 ```click
-import click::cstr;
+import click::c::string;
 
 verifying "cstr_at_owner_lends_its_string_to_a_viewing_callee.c";
 
@@ -27,9 +27,6 @@ extern uint64 string_length(const uint8* s, uint64 n) {
 uint64 measure(uint8* src, uint64 n) {
     owns cstr_at(src, n);
     ensures result == n;
-} by {
-    execute();
-    simp();
 }
 ```
 

@@ -15,15 +15,10 @@ uint32 decrement(uint32 x) {
     requires 1 <= to_integer(x);
     ensures to_integer(result) == to_integer(x) - 1;
 } by {
-    execute();
-    have 0 <= to_integer(old(x)) - 1 by auto();
-    have to_integer(old(x)) - 1 <= 4294967295 by auto();
-    arithmetic_certificate rules {
-        premise 0: 0 <= to_integer(old(x)) - 1 => 0 <= to_integer(old(x)) - 1;
-        premise 1: to_integer(old(x)) - 1 <= 4294967295 => to_integer(old(x)) - 1 <= 4294967295;
-        integer_operation_identity bounds [0, 1] => to_integer(result) == to_integer(old(x)) - 1;
-        conclusion 0;
-    }
+    step_until(function.exit);
+    have 0 <= to_integer(old(x)) - 1;
+    have to_integer(old(x)) - 1 <= 4294967295;
+    deduce(0 <= to_integer(old(x)) - 1, to_integer(old(x)) - 1 <= 4294967295);
 }
 ```
 

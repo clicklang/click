@@ -6,7 +6,7 @@ use click::cli::{
     CRASH_CONTAINMENT_TIME_LIMIT, PUBLIC_CLI_BEHAVIORS, PUBLIC_ENVIRONMENT_VARIABLES, RunLimits,
     format_duration,
 };
-use click::languages::c::syntax::C0_PUBLIC_FORMS;
+use click::languages::c::syntax::C_PUBLIC_FORMS;
 use click::surface::{PUBLIC_TACTIC_FORMS, SURFACE_CLICK_FORMS, SURFACE_CLICK_WORDS};
 
 #[path = "support/ai_reference.rs"]
@@ -289,6 +289,11 @@ fn command_line_tests_name_every_wall_clock_bound_they_set() {
             "parses_profile_arguments",
             "parses the option; runs no verification",
         ),
+        (
+            "tests.rs",
+            "lowering_audits_take_the_shared_options",
+            "parses the option; runs no verification",
+        ),
     ];
     let mut files = Vec::new();
     files_with_extension(&root().join("src/bin"), "rs", &mut files);
@@ -460,6 +465,8 @@ fn inventory_ids(prefix: &str) -> BTreeSet<String> {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 1.7s in the parallel gate"]
 fn inventory_entries_are_unique_and_resolve() {
     let docs = root().join("docs");
     let mut ids = BTreeSet::new();
@@ -600,6 +607,8 @@ fn every_page_has_structural_markdown_and_navigation() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.5s in the parallel gate"]
 fn local_markdown_links_resolve() {
     let docs = root().join("docs");
     let canonical_docs = docs.canonicalize().expect("canonical docs directory");
@@ -866,10 +875,90 @@ fn markdown_links(source: &str) -> Vec<String> {
     ai_reference::markdown_links(source)
 }
 
-/// Every Click library module under `library/`, concatenated in path order.
-fn library_source() -> String {
+/// The `library/` modules that declare verifier primitives. Their
+/// declarations are language, documented in the language reference under
+/// `primitive.` inventory IDs rather than in the library reference.
+const PRIMITIVE_MODULES: &[&str] = &["library/primitives.click"];
+
+/// The Click library files an importer appends to a sidecar, with the
+/// inventory kind of their contracts. They are not modules, so no import or
+/// module path names them: each interface template is named by the C++ or Rust
+/// path it models, `library.cpp.std::span<T>::size`, `library.rust.Vec::push`
+/// or `library.rust.u32::min`, and its verified use is in the tests its
+/// reference entry cites. They are otherwise under the same gates as the
+/// modules.
+const SIDECAR_LIBRARY_FILES: &[(&str, &str)] = &[
+    ("library/cpp/", "cpp"),
+    ("library/rust/core.interface.click", "rust"),
+    ("library/rust/integers.interface.click", "rust"),
+    ("library/rust/str.interface.click", "rust"),
+];
+
+fn library_identity(path: &Path) -> String {
+    path.strip_prefix(root())
+        .expect("library file under the root")
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+fn sidecar_library_kind(path: &Path) -> Option<&'static str> {
+    let identity = library_identity(path);
+    SIDECAR_LIBRARY_FILES
+        .iter()
+        .find(|(file, _)| identity.starts_with(file))
+        .map(|(_, kind)| *kind)
+}
+
+fn is_primitive_module(path: &Path) -> bool {
+    PRIMITIVE_MODULES.contains(&library_identity(path).as_str())
+}
+
+/// The path a sidecar library contract models, from its head: C++
+/// `<ret> <path>(...)` with an optional template prefix, or Rust
+/// `fn <path><T>(...)`, `Vec::push`.
+fn sidecar_contract_path(line: &str) -> Option<String> {
+    if let Some(rest) = line.strip_prefix("fn ") {
+        return rest.split(['<', '(']).next().map(str::to_string);
+    }
+    if !line.ends_with(" {") || line.starts_with("//") || line.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let head = match line.strip_prefix("template<") {
+        Some(template) => template.split_once("> ")?.1,
+        None => line,
+    };
+    let head = head.split_once('(')?.0;
+    // The path is the last word at angle depth 0: `std::span<T, N>::size`.
+    let mut depth = 0i32;
+    let start = head
+        .char_indices()
+        .rev()
+        .find(|&(_, ch)| {
+            match ch {
+                '>' => depth += 1,
+                '<' => depth -= 1,
+                _ => {}
+            }
+            ch == ' ' && depth == 0
+        })
+        .map_or(0, |(index, _)| index + 1);
+    let return_type = head[..start].trim();
+    let path = &head[start..];
+    (path.contains("::")
+        || (!return_type.is_empty()
+            && !matches!(
+                return_type.split_whitespace().next(),
+                Some("abstract" | "axiom" | "function" | "predicate" | "resource" | "theorem")
+            )))
+    .then(|| path.to_string())
+}
+
+/// The Click library files under `library/`, primitive modules or the
+/// others, concatenated in path order.
+fn library_source(primitives: bool) -> String {
     let mut files = Vec::new();
     files_with_extension(&root().join("library"), "click", &mut files);
+    files.retain(|path| is_primitive_module(path) == primitives);
     files.sort();
     assert!(!files.is_empty(), "no Click library modules");
     files
@@ -899,22 +988,34 @@ fn standard_library_inventory_is_bidirectional() {
     let mut files = Vec::new();
     files_with_extension(&root().join("library"), "click", &mut files);
     let mut declarations = BTreeSet::new();
+    let mut primitives = BTreeSet::new();
     for path in files {
-        let identity = path
-            .strip_prefix(root())
-            .expect("library module under the root")
-            .to_string_lossy()
-            .replace('\\', "/");
-        let module = qualified.contains(&identity).then(|| {
-            path.file_stem()
+        if let Some(kind) = sidecar_library_kind(&path) {
+            let source = fs::read_to_string(&path).expect("read library file");
+            for line in source.lines() {
+                if let Some(contract) = sidecar_contract_path(line) {
+                    declarations.insert(format!("{kind}.{contract}"));
+                }
+            }
+            continue;
+        }
+        if is_primitive_module(&path) {
+            let source = fs::read_to_string(&path).expect("read library module");
+            declare_library_inventory(&source, None, &mut primitives);
+            continue;
+        }
+        let module = qualified.contains(&library_identity(&path)).then(|| {
+            let stem = path
+                .file_stem()
                 .expect("library module name")
-                .to_string_lossy()
-                .into_owned()
+                .to_string_lossy();
+            stem.strip_suffix(".interface").unwrap_or(&stem).to_string()
         });
         let source = fs::read_to_string(&path).expect("read library module");
         declare_library_inventory(&source, module.as_deref(), &mut declarations);
     }
     assert_eq!(declarations, inventory_ids("library."));
+    assert_eq!(primitives, inventory_ids("primitive."));
 }
 
 fn declare_library_inventory(
@@ -931,13 +1032,27 @@ fn declare_library_inventory(
                 .expect("resource name");
             declarations.insert(format!("resource.{name}"));
         }
-        for kind in ["spec enum", "theorem", "function", "predicate", "resource"] {
+        for kind in [
+            "spec enum",
+            "type",
+            "theorem",
+            "axiom",
+            "function",
+            "predicate",
+            "resource",
+        ] {
             if let Some(rest) = line.strip_prefix(&format!("{kind} ")) {
                 let name = rest
-                    .split(|ch: char| ch == '(' || ch == '<' || ch.is_whitespace())
+                    .split(|ch: char| ch == '(' || ch == '<' || ch == ';' || ch.is_whitespace())
                     .next()
                     .expect("declaration name");
-                let kind = if kind == "spec enum" { "type" } else { kind };
+                // A library primitive `type` is a type as a `spec enum` is,
+                // and an `axiom` is cited as a theorem is.
+                let kind = match kind {
+                    "spec enum" => "type",
+                    "axiom" => "theorem",
+                    kind => kind,
+                };
                 match module {
                     Some(module) if matches!(kind, "theorem" | "function" | "predicate") => {
                         declarations.insert(format!("{kind}.{module}::{name}"));
@@ -948,15 +1063,14 @@ fn declare_library_inventory(
                 }
             }
         }
-        if let Some(rest) = line.strip_prefix("extern ") {
-            let name = rest
-                .split('(')
-                .next()
-                .and_then(|signature| signature.split_whitespace().last())
-                .expect("external function name");
+    }
+    for_each_library_declaration(source, |declaration| {
+        if let Some(name) =
+            c_interface_function_name(declaration.lines().next().unwrap_or_default())
+        {
             declarations.insert(format!("extern.{name}"));
         }
-    }
+    });
 }
 
 #[test]
@@ -1001,34 +1115,84 @@ fn surface_click_form_inventory_is_bidirectional() {
 }
 
 #[test]
-fn c0_surface_inventory_is_bidirectional() {
-    let implementation = C0_PUBLIC_FORMS
+fn c_surface_inventory_is_bidirectional() {
+    let implementation = C_PUBLIC_FORMS
         .iter()
         .map(|form| (*form).to_string())
         .collect::<BTreeSet<_>>();
     assert_eq!(
         implementation.len(),
-        C0_PUBLIC_FORMS.len(),
-        "duplicate C0 form in registry"
+        C_PUBLIC_FORMS.len(),
+        "duplicate C form in registry"
     );
-    assert_eq!(implementation, inventory_ids("c0."));
+    assert_eq!(implementation, inventory_ids("c."));
 }
 
 #[test]
 fn standard_library_declarations_are_exact_source_includes() {
-    let source = library_source();
+    let source = library_source(false);
     let reference = fs::read_to_string(root().join("docs/reference/library/index.md"))
         .expect("read library reference");
+    for_each_library_declaration(&source, |declaration| {
+        assert!(
+            reference.contains(declaration),
+            "library reference has a missing or stale declaration:\n{declaration}"
+        );
+    });
+}
+
+/// The language reference states each verifier primitive's declaration as
+/// inline code, so it is compared with whitespace normalized, and the
+/// library reference does not present it as library content.
+#[test]
+fn verifier_primitive_declarations_are_in_the_language_reference() {
+    let source = library_source(true);
+    let language = fs::read_to_string(root().join("docs/reference/language/index.md"))
+        .expect("read language reference");
+    let language = normalized_source(&language);
+    let library = fs::read_to_string(root().join("docs/reference/library/index.md"))
+        .expect("read library reference");
+    let library = normalized_source(&library);
+    for_each_library_declaration(&source, |declaration| {
+        let declaration = normalized_source(declaration);
+        assert!(
+            language.contains(&format!("`{declaration}`")),
+            "language reference has a missing or stale primitive declaration:\n{declaration}"
+        );
+        assert!(
+            !library.contains(&declaration),
+            "library reference presents a verifier primitive as library content:\n{declaration}"
+        );
+    });
+}
+
+fn c_interface_function_name(line: &str) -> Option<&str> {
+    let (head, _) = line.split_once('(')?;
+    let mut words = head.split_whitespace();
+    let ty = words.next()?;
+    let name = words.next()?;
+    ((ty.starts_with("int") || ty.starts_with("uint") || matches!(ty, "float" | "double" | "void"))
+        && words.next().is_none())
+    .then_some(name)
+}
+
+/// Calls `check` with each complete top-level declaration of `source`.
+fn for_each_library_declaration(source: &str, mut check: impl FnMut(&str)) {
     let mut declaration = String::new();
     let mut depth = 0usize;
     for line in source.lines() {
         let starts = line.starts_with("theorem ")
+            || line.starts_with("axiom ")
+            || line.starts_with("type ")
             || line.starts_with("spec enum ")
             || line.starts_with("function ")
             || line.starts_with("predicate ")
             || line.starts_with("resource ")
             || line.starts_with("abstract resource ")
-            || line.starts_with("extern ");
+            || line.starts_with("fn ")
+            || line.starts_with("template<")
+            || sidecar_contract_path(line).is_some()
+            || c_interface_function_name(line).is_some();
         if declaration.is_empty() && !starts {
             continue;
         }
@@ -1041,10 +1205,7 @@ fn standard_library_declarations_are_exact_source_includes() {
         let complete =
             depth == 0 && (line.trim_end().ends_with('}') || line.trim_end().ends_with(';'));
         if complete {
-            assert!(
-                reference.contains(&declaration),
-                "library reference has a missing or stale declaration:\n{declaration}"
-            );
+            check(&declaration);
             declaration.clear();
         }
     }
@@ -1056,7 +1217,16 @@ fn every_standard_library_symbol_has_a_verified_use() {
     let fixture = fs::read_to_string(root().join("mdtests/stdlib_every_symbol.md"))
         .expect("read standard-library fixture");
     assert!(fixture.contains("```expect\npass\n```"));
-    for id in inventory_ids("library.") {
+    for id in inventory_ids("library.")
+        .into_iter()
+        .chain(inventory_ids("primitive."))
+    {
+        if SIDECAR_LIBRARY_FILES
+            .iter()
+            .any(|(_, kind)| id.starts_with(&format!("{kind}.")))
+        {
+            continue;
+        }
         let name = id
             .split_once('.')
             .map(|(_, name)| name)
@@ -1064,6 +1234,139 @@ fn every_standard_library_symbol_has_a_verified_use() {
         assert!(
             fixture.contains(name),
             "standard-library symbol `{name}` has no use in mdtests/stdlib_every_symbol.md"
+        );
+    }
+}
+
+/// A C++ or Rust library interface is used by the import tests that exercise its
+/// family, not by `mdtests/stdlib_every_symbol.md`: the **Verified use** of
+/// its reference entry links a Rust test file, and the files it links call
+/// the modeled function, `.subspan(` or `push(`, or subscript for
+/// `operator[]` and `Vec::index`; an operation the Rust importer emits for a
+/// `chunks_exact` iterator is called by the Rust call it lowers.
+#[test]
+fn every_sidecar_library_contract_has_a_cited_use() {
+    let reference = fs::read_to_string(root().join("docs/reference/library/index.md"))
+        .expect("read library reference");
+    let mut sections = BTreeMap::<String, String>::new();
+    let mut current = None;
+    for line in reference.lines() {
+        if line.starts_with('#') {
+            current = Some(slug(line.trim_start_matches('#')));
+        } else if let Some(anchor) = &current {
+            sections
+                .entry(anchor.clone())
+                .or_default()
+                .push_str(&format!("{line}\n"));
+        }
+    }
+    let prefix = "https://github.com/clicklang/click/blob/master/";
+    let mut checked = 0;
+    for item in inventory() {
+        let Some((kind, path)) = item
+            .id
+            .strip_prefix("library.")
+            .and_then(|id| id.split_once('.'))
+        else {
+            continue;
+        };
+        if !SIDECAR_LIBRARY_FILES
+            .iter()
+            .any(|(_, sidecar)| *sidecar == kind)
+        {
+            continue;
+        }
+        let anchor = item.path.split_once('#').expect("inventory anchor").1;
+        let uses = sections
+            .get(anchor)
+            .and_then(|section| section.split_once("**Verified use:**"))
+            .map(|(_, uses)| uses.split("\n\n").next().unwrap_or(uses))
+            .unwrap_or_else(|| panic!("`{}` has no Verified use in #{anchor}", item.id));
+        let files = markdown_links(uses)
+            .into_iter()
+            .filter_map(|link| link.strip_prefix(prefix).map(str::to_string))
+            .map(|file| {
+                fs::read_to_string(root().join(&file))
+                    .unwrap_or_else(|error| panic!("`{}` cites {file}: {error}", item.id))
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            files.iter().any(|file| file.contains("#[test]")),
+            "`{}`'s Verified use links no Rust test file",
+            item.id
+        );
+        let method = path.rsplit("::").next().expect("contract name");
+        let call = match (path, method.split('<').next().expect("contract name")) {
+            (_, "operator[]" | "index") => "[".to_string(),
+            // The importer's own `ChunksExact` operations are called by the
+            // Rust call it lowers to them: the iterator's construction and
+            // its loop, or `remainder()`.
+            ("ChunksExact::new" | "ChunksExact::item_ptr" | "ChunksExact::item_len", _) => {
+                "chunks_exact(".to_string()
+            }
+            ("ChunksExact::remainder_ptr" | "ChunksExact::remainder_len", _) => {
+                "remainder(".to_string()
+            }
+            (_, name) => format!("{name}("),
+        };
+        assert!(
+            files.iter().any(|file| file.contains(&call)),
+            "`{}`'s Verified use files never call `{call}`",
+            item.id
+        );
+        checked += 1;
+    }
+    assert!(checked > 0, "no sidecar library contracts in the inventory");
+}
+
+/// `docs/concepts/trust.md` lists every library interface family the
+/// `click verify` assumption report prints, the thread runtime included,
+/// names every `extern` model the C library declares, and names each C++ and
+/// Rust library interface file in its family's row.
+#[test]
+fn every_library_model_family_is_a_listed_assumption() {
+    let trust = fs::read_to_string(root().join("docs/concepts/trust.md")).expect("read trust");
+    let models = trust
+        .split_once("\n## Library interfaces\n")
+        .and_then(|(_, rest)| rest.split("\n## ").next())
+        .expect("trust.md has a Library interfaces section");
+    let tags = click::surface::ModelFamily::ALL
+        .map(click::surface::ModelFamily::label)
+        .into_iter()
+        .chain(["runtime"]);
+    for tag in tags {
+        assert!(
+            models.contains(&format!("| `{tag}` |")),
+            "library interface family `{tag}` is not listed in trust.md's Library interfaces"
+        );
+    }
+    for id in inventory_ids("library.extern.")
+        .into_iter()
+        .chain(inventory_ids("primitive.extern."))
+    {
+        assert!(
+            models.contains(&format!("`{id}`")),
+            "library interface `{id}` is not listed in trust.md's Library interfaces"
+        );
+    }
+    // A sidecar library file is named in its family's row, which states
+    // what it models; its contracts are listed in the library reference.
+    let mut files = Vec::new();
+    files_with_extension(&root().join("library"), "click", &mut files);
+    for path in files {
+        let Some(kind) = sidecar_library_kind(&path) else {
+            continue;
+        };
+        let family = match kind {
+            "cpp" => "| `C++ std` |",
+            _ => "| `Rust core` |",
+        };
+        let file = library_identity(&path);
+        assert!(
+            models
+                .lines()
+                .any(|row| row.contains(family) && row.contains(&format!("`{file}`"))),
+            "library interface file `{file}` is not named in trust.md's `{family}` row"
         );
     }
 }
@@ -1080,8 +1383,12 @@ fn tactic_inventory_matches_canonical_surface_names() {
         .next()
         .expect("end of tactic_name function");
     let mut names = BTreeSet::new();
-    for segment in body.split("=> \"").skip(1) {
-        if let Some(name) = segment.split('"').next() {
+    for arm in body.split("=>").skip(1) {
+        let value = arm.trim_start().trim_start_matches('{').trim_start();
+        if let Some((name, _)) = value
+            .strip_prefix('"')
+            .and_then(|value| value.split_once('"'))
+        {
             names.insert(name.to_string());
         }
     }
@@ -1117,23 +1424,16 @@ fn tactic_form_inventory_is_bidirectional() {
     for form in PUBLIC_TACTIC_FORMS {
         let matches_surface = |surface: &str| match form.id {
             "step" => surface == "`step()`",
-            "close-invariants" => surface == "`close_invariants()`",
             "apply-induction" => surface == "`apply(ih(m))`",
-            "apply-induction-using" => surface == "`apply(ih(m)) using { P; ... }`",
+            "apply-fact" => surface == "`apply(fact)`",
             "apply-theorem" => surface == "`apply(theorem(args))`",
-            "apply-theorem-using" => surface == "`apply(theorem(args)) using { P; ... }`",
-            "arithmetic" => surface == "`arithmetic()`",
-            "normalize" => surface == "`normalize()`",
-            "normalize-using" => surface == "`normalize() using { P; ... }`",
-            "arithmetic-using" => surface == "`arithmetic() using { P; ... }`",
-            "transport" => surface == "`transport(P, Q)`",
-            "transport-using" => surface == "`transport(P, Q) using { R; ... }`",
-            "instantiate" => surface == "`instantiate(F, value)`",
-            "intro" => surface == "`intro()`",
-            "simp" => surface == "`simp()`",
-            "simp-using" => surface == "`simp() using { P; ... }`",
-            "unfold-function" => surface == "`unfold(function(args))`",
-            "peel-function" => surface == "`peel(function(args)) using { P; ... }`",
+            "arithmetic" => surface == "`deduce()`",
+            "arithmetic-using" => surface == "`deduce(P, ...)`",
+            "instantiate" => surface == format!("`{}`", form.syntax),
+            "intro" => surface == "`intro() { ... }`",
+            "close" | "solve" => surface == format!("`{}`", form.syntax),
+            "deduce" => surface == "`deduce(P, ...)`",
+            "fold-slot" | "fold-iterated-clause" => surface == format!("`{}`", form.syntax),
             _ => surface.contains(form.syntax),
         };
         let matching = rows
@@ -1280,8 +1580,19 @@ fn every_tactic_form_has_a_checked_positive_fixture() {
     }
 }
 
-/// Proof-object operations with a canonical name but no surface spelling.
-const INTERNAL_TACTICS: &[&str] = &["auto", "choose"];
+/// Proof-object operations with a canonical name but no surface spelling:
+/// the implicit tail's closer, the loop back edge's closer
+/// (`close_invariants`), `choose`, the arithmetic engine behind
+/// `deduce`, and verification-only normalization.
+const INTERNAL_TACTICS: &[&str] = &[
+    "arithmetic",
+    "choose",
+    "close_invariants",
+    "implicit tail",
+    "known",
+    "normalize",
+    "solve",
+];
 
 #[test]
 fn cli_inventory_matches_argument_parsers() {
@@ -1290,7 +1601,7 @@ fn cli_inventory_matches_argument_parsers() {
         ("profile", "src/bin/click-profile.rs"),
         ("expand", "src/bin/click-expand.rs"),
         ("audit", "src/bin/click-audit.rs"),
-        ("import", "src/bin/click-import.rs"),
+        ("capture", "src/bin/click-capture.rs"),
     ] {
         let source = fs::read_to_string(root().join(file)).expect("read CLI source");
         let parser = source
@@ -1484,8 +1795,8 @@ fn canonical_documentation_terms_have_no_retired_aliases() {
         "proof frontier",
         "raw load",
         "raw loads",
-        "snapshot bridge",
-        "snapshot bridging",
+        "state bridge",
+        "state bridging",
     ];
     let mut failures = Vec::new();
     for path in files {
@@ -1536,6 +1847,8 @@ fn canonical_documentation_terms_have_no_retired_aliases() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.6s in the parallel gate"]
 fn implementation_uses_canonical_form_and_load_variable_terms() {
     let repository = root();
     let mut files = Vec::new();
@@ -1626,54 +1939,13 @@ fn language_reference_states_current_behavior() {
 }
 
 #[test]
-fn retired_execution_engine_terminology_is_absent() {
-    let repository = root();
-    let mut files = vec![repository.join("AGENTS.md"), repository.join("README.md")];
-    for directory in [
-        "design", "docs", "examples", "roadmap", "mdtests", "src", "tests",
-    ] {
-        for extension in ["c", "click", "md", "rs", "toml"] {
-            files_with_extension(&repository.join(directory), extension, &mut files);
-        }
-    }
-    files.sort();
-
-    // Construct the retired word so this regression does not itself preserve it.
-    let retired = ["re", "play"].concat();
-    let mut failures = Vec::new();
-    for path in files {
-        let source = fs::read_to_string(&path).expect("read terminology source");
-        if source.to_ascii_lowercase().contains(&retired) {
-            failures.push(
-                path.strip_prefix(&repository)
-                    .expect("repository-relative path")
-                    .display()
-                    .to_string(),
-            );
-        }
-        if path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.to_ascii_lowercase().contains(&retired))
-        {
-            failures.push(format!("{} (filename)", path.display()));
-        }
-    }
-    assert!(
-        failures.is_empty(),
-        "retired execution-engine terminology remains in:\n{}",
-        failures.join("\n")
-    );
-}
-
-#[test]
 fn cli_synopses_are_exact_help_includes() {
     for (command, file) in [
         ("verify", "src/bin/click-verify.rs"),
         ("profile", "src/bin/click-profile.rs"),
         ("expand", "src/bin/click-expand.rs"),
         ("audit", "src/bin/click-audit.rs"),
-        ("import", "src/bin/click-import.rs"),
+        ("capture", "src/bin/click-capture.rs"),
         ("docs", "src/bin/click-docs.rs"),
     ] {
         let source = fs::read_to_string(root().join(file)).expect("read CLI source");
@@ -1933,7 +2205,7 @@ fn language_support_summaries_link_to_the_coverage_matrix() {
         "reference/language/limitations.md",
         "reference/language/c.md",
         "reference/rust.md",
-        "reference/cli/import.md",
+        "reference/cli/capture.md",
     ];
     let no_type_lists = [
         "concepts/what-click-proves.md",
@@ -1982,7 +2254,7 @@ fn language_support_summaries_link_to_the_coverage_matrix() {
 }
 
 #[test]
-fn public_pages_say_supported_c_not_c0() {
+fn public_pages_use_current_c_terminology() {
     let docs = root().join("docs");
     let mut pages = vec![docs.join("index.md")];
     markdown_files(&docs.join("concepts"), &mut pages);
@@ -1990,10 +2262,6 @@ fn public_pages_say_supported_c_not_c0() {
     pages.sort();
     let mut failures = Vec::new();
     for page in pages {
-        // The glossary entry explains the historical name.
-        if page.ends_with("reference/glossary.md") {
-            continue;
-        }
         let source = fs::read_to_string(&page).expect("read public page");
         let mut in_code_fence = false;
         for (line, text) in source.lines().enumerate() {

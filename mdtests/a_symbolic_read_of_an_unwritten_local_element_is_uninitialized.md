@@ -24,12 +24,9 @@ verifying "a_symbolic_read_of_an_unwritten_local_element_is_uninitialized.c";
 
 int32 inside(int32 x) {
     ensures result == result;
-} by {
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: undefined behavior: read of uninitialized storage
+fail: is missing prerequisite (undefined behavior: read of uninitialized storage)
 ```

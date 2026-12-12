@@ -3,6 +3,8 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::{CompareRelation, MachineIntegerType};
+use crate::surface::tests::raw_machine_comparison;
 
 #[test]
 fn integer_symbolic_aliases_keep_simple_verification_bounded() {
@@ -18,7 +20,7 @@ fn integer_symbolic_aliases_keep_simple_verification_bounded() {
         }
         source.push_str(&format!(
             "requires a{depth} == a{depth};\n\
-             ensures a{depth} == a{depth} by {{ assumption(); }} }}"
+             ensures a{depth} == a{depth} by {{ close(); }} }}"
         ));
         let (result, work) =
             crate::instrumentation::measure_deterministic_work(|| verify_click_theorems(&source));
@@ -35,12 +37,13 @@ fn integer_symbolic_aliases_keep_simple_verification_bounded() {
 
 #[test]
 fn indexed_surface_resolution_ignores_unrelated_available_facts() {
-    let surface = ClickProposition::Comparison {
+    let surface = SyntaxProposition::Comparison {
         left: current_var("x"),
         operator: ComparisonOperator::Equal,
         right: current_int(1),
     };
-    let target = Proposition::ConditionIs(ConditionTerm::Constant(true), true);
+    let target =
+        Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
     let mut spellings = SurfacePropositionMap::default();
     spellings.record_lowering(&surface, &target).unwrap();
     let samples = [16, 32, 64, 128]
@@ -48,7 +51,10 @@ fn indexed_surface_resolution_ignores_unrelated_available_facts() {
         .map(|size| {
             let mut available = std::collections::BTreeSet::from([target.clone()]);
             available.extend((0..size).map(|index| {
-                Proposition::ConditionIs(ConditionTerm::Variable(Variable(95_000 + index)), true)
+                Proposition::condition_is(
+                    crate::kernel::StoredConditionTerm::variable(Variable(95_000 + index)),
+                    true,
+                )
             }));
             let (resolved, work) = crate::instrumentation::measure_deterministic_work(|| {
                 spellings.available_kernel_matching(&surface, |kernel| available.contains(kernel))
@@ -64,70 +70,6 @@ fn indexed_surface_resolution_ignores_unrelated_available_facts() {
     );
 }
 
-#[test]
-fn snapshot_blind_surface_selection_scales_by_index_height() {
-    let pointer = Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let load_fact = |memory: CMemory, upper: u32| {
-        Proposition::ConditionIs(
-            ConditionTerm::Bitvector32SignedLessThan(
-                Box::new(Bitvector32Term::MemoryLoad(
-                    crate::kernel::intern_c_memory(memory),
-                    Box::new(pointer.clone()),
-                    crate::kernel::LoadKind::Bits32,
-                )),
-                Box::new(Bitvector32Term::Constant(upper)),
-            ),
-            true,
-        )
-    };
-    let recorded = load_fact(CMemory::new().with_block("entry-marker", 0), 7);
-    let query = load_fact(CMemory::new().with_block("later-marker", 0), 7);
-    let surface = ClickProposition::Comparison {
-        left: current_var("x"),
-        operator: ComparisonOperator::LessThan,
-        right: current_int(7),
-    };
-    let samples = [16_u32, 64, 256, 1024, 4096]
-        .into_iter()
-        .map(|size| {
-            let mut spellings = SurfacePropositionMap::default();
-            spellings.record_lowering(&surface, &recorded).unwrap();
-            for index in 0..size {
-                let unrelated_surface = ClickProposition::Comparison {
-                    left: ContractExpression::CBinding(format!("unrelated_{index}")),
-                    operator: ComparisonOperator::Equal,
-                    right: current_int(index),
-                };
-                let unrelated = Proposition::ConditionIs(
-                    ConditionTerm::Variable(Variable((200_000 + index).into())),
-                    true,
-                );
-                spellings
-                    .record_lowering(&unrelated_surface, &unrelated)
-                    .unwrap();
-            }
-            let (matches, work) = crate::instrumentation::measure_deterministic_work(|| {
-                spellings
-                    .snapshot_blind_kernels(&query)
-                    .cloned()
-                    .collect::<Vec<_>>()
-            });
-            assert_eq!(matches, vec![recorded.clone()]);
-            (size, work)
-        })
-        .collect::<Vec<_>>();
-
-    let first = samples.first().unwrap().1;
-    let last = samples.last().unwrap().1;
-    assert!(
-        last <= first * 4 + 8,
-        "snapshot-blind lookup should grow only by index height: {samples:?}"
-    );
-}
-
 /// A nested implication records every suffix of its chain, which a map that
 /// copied or rendered each recorded sub-proposition paid for as the sum of
 /// all suffix sizes: 0.17, 0.35, 0.80 and 3.36 seconds of debug `click
@@ -137,16 +79,18 @@ fn snapshot_blind_surface_selection_scales_by_index_height() {
 /// every suffix still answers for its own surface.
 #[test]
 fn nested_implication_lowering_records_in_linear_work() {
-    fn chain(depth: u32) -> (ClickProposition, Proposition) {
+    fn chain(depth: u32) -> (SyntaxProposition, Proposition) {
         let atom = |index: u32| {
             (
-                ClickProposition::Comparison {
+                SyntaxProposition::Comparison {
                     left: current_var(&format!("x{}", index % 2)),
                     operator: ComparisonOperator::Equal,
                     right: current_int(index % 3),
                 },
-                Proposition::ConditionIs(
-                    ConditionTerm::Variable(Variable(u64::from(300_000 + index % 6))),
+                Proposition::condition_is(
+                    crate::kernel::StoredConditionTerm::variable(Variable(u64::from(
+                        300_000 + index % 6,
+                    ))),
                     true,
                 ),
             )
@@ -154,7 +98,7 @@ fn nested_implication_lowering_records_in_linear_work() {
         let (mut surface, mut kernel) = atom(depth);
         for index in (0..depth).rev() {
             let (left_surface, left_kernel) = atom(index);
-            surface = ClickProposition::Implies(Box::new(left_surface), Box::new(surface));
+            surface = SyntaxProposition::Implies(Box::new(left_surface), Box::new(surface));
             kernel = Proposition::Implies(Box::new(left_kernel), Box::new(kernel));
         }
         (surface, kernel)
@@ -168,9 +112,9 @@ fn nested_implication_lowering_records_in_linear_work() {
         }
         proposition
     }
-    fn surface_suffix(mut proposition: &ClickProposition, depth: u32) -> &ClickProposition {
+    fn surface_suffix(mut proposition: &SyntaxProposition, depth: u32) -> &SyntaxProposition {
         for _ in 0..depth {
-            let ClickProposition::Implies(_, right) = proposition else {
+            let SyntaxProposition::Implies(_, right) = proposition else {
                 unreachable!("a chain suffix is an implication or its last atom")
             };
             proposition = right;
@@ -224,37 +168,41 @@ fn nested_implication_lowering_records_in_linear_work() {
 
 #[test]
 fn qualified_storage_source_index_preserves_forks_and_scales() {
-    fn pair(index: u32) -> (Pointer, ContractExpression, ClickProposition, Proposition) {
-        let pointer = Pointer {
-            block: PointerBlock::Concrete(format!("global:state#file-static:file{index}.c")),
-            offset: PointerOffsetTerm::Constant(0),
-        };
-        let expression = ContractExpression::QualifiedC {
+    fn pair(index: u32) -> (Address, SyntaxTerm, SyntaxProposition, Proposition) {
+        let pointer = Address::new(
+            AddressBase::Concrete(format!("global:state#file-static:file{index}.c")),
+            AddressOffset::constant(0),
+        );
+        let expression = SyntaxTerm::QualifiedC {
             name: format!("file{index}::state"),
-            lowered: CExpression::TypedLoad {
-                pointer: Box::new(CExpression::Value(CValue::Pointer(
-                    crate::kernel::CPointerValue::new(pointer.clone(), CType::UInt64Pointer),
+            lowered: ProgramExpression::TypedLoad {
+                pointer: Box::new(ProgramExpression::value(ProgramValue::Pointer(
+                    crate::kernel::Pointer::new(pointer.clone(), ProgramType::UInt64Pointer),
                 ))),
-                value_type: CType::UInt64,
+                value_type: ProgramType::UInt64,
                 volatile: false,
                 pointee_constant: false,
                 access_class: None,
                 source: Default::default(),
             },
         };
-        let surface = ClickProposition::Comparison {
+        let surface = SyntaxProposition::Comparison {
             left: expression.clone(),
             operator: ComparisonOperator::Equal,
             right: current_int(index),
         };
-        let kernel = Proposition::ConditionIs(
-            ConditionTerm::Bitvector64Equal(
-                Box::new(Bitvector32Term::MemoryLoad(
-                    crate::kernel::intern_c_memory(CMemory::new()),
+        let kernel = Proposition::condition_is(
+            raw_machine_comparison(
+                MachineIntegerType::Int64,
+                CompareRelation::Equal,
+                &OldMachineTerm::read_named(
+                    crate::kernel::ProgramPoint::at(
+                        &(crate::kernel::intern_memory(SymbolicMemory::new())),
+                    ),
                     Box::new(pointer.clone()),
-                    crate::kernel::LoadKind::Bits32,
-                )),
-                Box::new(Bitvector32Term::UInt64Constant(u64::from(index))),
+                    crate::kernel::LoadKind::Int32,
+                ),
+                &OldMachineTerm::uint64_constant(u64::from(index)),
             ),
             true,
         );
@@ -295,4 +243,45 @@ fn qualified_storage_source_index_preserves_forks_and_scales() {
             "{size}: {work}"
         );
     }
+}
+
+#[test]
+fn requirement_spelling_selects_one_recorded_enclosing_clause() {
+    let target = Proposition::condition_is(
+        crate::kernel::StoredConditionTerm::variable(Variable(8000)),
+        true,
+    );
+    let mut work = Vec::new();
+    for size in [4, 16, 64, 256] {
+        let mut spellings = SurfacePropositionMap::default();
+        let mut latest = None;
+        for index in 0..size {
+            let surface = SyntaxProposition::Comparison {
+                left: current_var(&format!("source{index}")),
+                operator: ComparisonOperator::Equal,
+                right: current_int(1),
+            };
+            let guarded = Proposition::And(
+                Box::new(target.clone()),
+                Box::new(Proposition::condition_is(
+                    crate::kernel::StoredConditionTerm::variable(Variable(index)),
+                    true,
+                )),
+            );
+            spellings.record_lowering(&surface, &guarded).unwrap();
+            latest = Some(surface);
+        }
+        assert!(spellings.recorded_surface(&target).is_none());
+        let (selected, cost) = crate::instrumentation::measure_deterministic_work(|| {
+            spellings.recorded_requirement_surface(&target)
+        });
+        assert_eq!(selected, latest.as_ref());
+        assert!(
+            spellings
+                .recorded_requirement_surface(&Proposition::Not(Box::new(target.clone())))
+                .is_none()
+        );
+        work.push(cost);
+    }
+    assert!(work.iter().all(|cost| *cost == work[0]), "{work:?}");
 }

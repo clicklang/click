@@ -1,11 +1,11 @@
 use super::*;
 
-fn pointer(id: u64) -> CPointerValue {
-    CPointerValue::new(Pointer::symbolic(Variable(id)), CType::Int32Pointer)
+fn pointer(id: u64) -> Pointer {
+    Pointer::new(Address::symbolic(Variable(id)), ProgramType::Int32Pointer)
 }
 
-fn view(value: &CPointerValue, start: u32, end: u32) -> CResourceFact {
-    CResourceFact::view_memory(CMemoryRange::from_pointer_value(
+fn view(value: &Pointer, start: u32, end: u32) -> ResourceFact {
+    ResourceFact::view_memory(MemoryRange::from_pointer_value(
         value,
         start.into(),
         end.into(),
@@ -14,22 +14,22 @@ fn view(value: &CPointerValue, start: u32, end: u32) -> CResourceFact {
 }
 
 fn permits(
-    value: &CPointerValue,
+    value: &Pointer,
     bytes: u32,
     facts: &PureFactContext,
     resources: &ResourceContext,
 ) -> bool {
     permits_at(
         value,
-        &value.pointer().offset_by_bytes(bytes),
+        &value.address().offset_by_bytes(bytes),
         facts,
         resources,
     )
 }
 
 fn permits_at(
-    value: &CPointerValue,
-    position: &Pointer,
+    value: &Pointer,
+    position: &Address,
     facts: &PureFactContext,
     resources: &ResourceContext,
 ) -> bool {
@@ -42,9 +42,9 @@ fn permits_at(
         resources,
     )
     .is_ok_and(|guards| {
-        guards
-            .iter()
-            .all(|guard| facts.decide(&guard.condition) == Some(guard.value))
+        guards.iter().all(|guard| {
+            facts.decide_boolean_operand(guard.condition.producer_view()) == Some(guard.value)
+        })
     })
 }
 
@@ -57,13 +57,13 @@ fn formation_requires_the_original_domain_and_includes_one_past() {
     let resources = ResourceContext::new().unchecked_with_fact(view(&q, 0, 2));
     assert!(permits(&p, 0, &root, &ResourceContext::new()));
     assert!(!permits(&p, 4, &root, &ResourceContext::new()));
-    let numeric = root.clone().assume_condition(
-        ConditionTerm::pointer_equal(p.pointer().clone(), q.pointer().clone()),
+    let numeric = root.clone().assume_condition_field(
+        StoredConditionTerm::address_equal(&p.address().clone(), &q.address().clone()),
         true,
     );
     assert!(!permits(&p, 4, &numeric, &resources));
-    let equality = Proposition::ConditionIs(
-        ConditionTerm::PointerValueEqual(Box::new(p.clone()), Box::new(q.clone())),
+    let equality = Proposition::condition_is(
+        StoredConditionTerm::written_pointer_equal(&p.clone(), &q.clone()),
         true,
     );
     let full = numeric.clone().assume_proposition(equality.clone());
@@ -73,17 +73,11 @@ fn formation_requires_the_original_domain_and_includes_one_past() {
     assert!(!permits(
         &p,
         4,
-        &full.without_exact_fact(&equality),
-        &resources
-    ));
-    assert!(!permits(
-        &p,
-        4,
         &root,
         &ResourceContext::new().unchecked_with_fact(view(&p, 1, 1))
     ));
     let empty_coverage = p
-        .opaque_coverage_fact(&CMemoryRange::from_pointer_value(
+        .opaque_coverage_fact(&MemoryRange::from_pointer_value(
             &p,
             1u32.into(),
             1u32.into(),
@@ -99,38 +93,37 @@ fn formation_requires_the_original_domain_and_includes_one_past() {
 }
 
 #[test]
-fn member_coverage_does_not_follow_numeric_aliases_or_survive_withdrawal() {
+fn member_coverage_does_not_follow_numeric_aliases() {
     let _session = crate::kernel::VerificationSession::enter();
     let p = pointer(930_200);
     let q = pointer(930_201);
     let coverage = q
-        .opaque_coverage_fact(&CMemoryRange::from_pointer_value(
+        .opaque_coverage_fact(&MemoryRange::from_pointer_value(
             &q,
             0u32.into(),
             3u32.into(),
             4,
         ))
         .unwrap();
-    let numeric = PureFactContext::new()
-        .assume_condition(
-            ConditionTerm::pointer_equal(p.pointer().clone(), q.pointer().clone()),
-            true,
-        )
-        .assume_proposition(coverage.clone());
+    let aliased = PureFactContext::new().assume_condition_field(
+        StoredConditionTerm::address_equal(&p.address().clone(), &q.address().clone()),
+        true,
+    );
+    let numeric = aliased.clone().assume_proposition(coverage);
     let empty = ResourceContext::new();
     assert!(!permits(&p, 8, &numeric, &empty));
-    let equality = Proposition::ConditionIs(
-        ConditionTerm::PointerValueEqual(Box::new(p.clone()), Box::new(q.clone())),
+    let equality = Proposition::condition_is(
+        StoredConditionTerm::written_pointer_equal(&p.clone(), &q.clone()),
         true,
     );
     let full = numeric.clone().assume_proposition(equality.clone());
     assert!(permits(&p, 12, &full, &empty));
     assert!(!permits(&p, 16, &full, &empty));
-    assert!(!permits(&p, 8, &full.without_exact_fact(&coverage), &empty));
-    assert!(!permits(&p, 8, &full.without_exact_fact(&equality), &empty));
+    let uncovered = aliased.assume_proposition(equality);
+    assert!(!permits(&p, 8, &uncovered, &empty));
     let member = p
         .clone()
-        .with_extent(Some(SubobjectExtent::constant(p.pointer().clone(), 4)));
+        .with_bounds(Some(SubobjectBounds::constant(p.address().clone(), 4)));
     assert!(!permits(&member, 8, &full, &empty));
 }
 
@@ -143,44 +136,86 @@ mod scaling_tests {
 fn allocation_bounds_require_positive_ownership_and_grant_no_read_permission() {
     let _session = crate::kernel::VerificationSession::enter();
     let p = pointer(930_400);
-    let allocation = CResourceFact::own_designated_allocation(p.clone(), 12u32);
+    let allocation =
+        ResourceFact::own_designated_allocation(p.clone(), &AllocationSize::int32(12u32));
     let root = PureFactContext::new();
     let coverage = allocation.allocation_bounds_fact(&root).unwrap();
     let context = root.clone().assume_proposition(coverage);
     assert!(permits(&p, 12, &context, &ResourceContext::new()));
     assert!(!permits(&p, 16, &context, &ResourceContext::new()));
     let resources = ResourceContext::new().unchecked_with_fact(allocation.clone());
-    assert!(!resources.permits_memory_read(p.pointer(), 4, &context));
-    let empty = CResourceFact::own_quantity(allocation.resource().clone(), 0u32.into());
+    assert!(!resources.permits_memory_read(p.address(), 4, &context));
+    let empty = ResourceFact::own_quantity(allocation.resource().clone(), 0u32.into());
     assert!(empty.allocation_bounds_fact(&root).is_none());
+}
+
+#[test]
+fn slice_entry_span_keeps_the_selected_count_producer() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let count = KernelTerm::fixture_call(
+        KernelType::Program(ProgramType::UInt64),
+        "contract_slice_count".into(),
+        vec![],
+    );
+    let data = pointer(930_451).with_element_count(OldMachineTerm::uint64_constant(0));
+    let slice = data.with_replaced_typed_count(count.clone());
+    let exports = KernelTermExport::machine_export_count();
+    let (span, coverage) = crate::kernel::api::contract_certification::slice_parameter_entry_facts(
+        slice.shared(),
+        crate::kernel::SliceElement::Int32,
+    )
+    .unwrap();
+    let covered =
+        SubobjectBounds::covered_wide_range(&coverage.expect("opaque slice coverage")).unwrap();
+    assert_eq!(covered.retained_bounds().1.root(), Some(&count));
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert!(!count.has_cached_native_argument());
+    let input = ExecutionValue::Shared(KernelTerm::shared_pointer_value(slice.shared().clone()));
+    let function = program_function(
+        ProgramType::Void,
+        "slice_metadata",
+        vec![program_parameter(
+            "p",
+            ProgramType::SlicePointer(crate::kernel::SliceElement::Int32),
+        )],
+        program_skip(),
+    );
+    let entry = crate::kernel::program_function_contract_entry(
+        &ExecutionState::new(),
+        &function,
+        &[ProgramExpression::value(input)],
+    )
+    .unwrap();
+    assert!(entry.facts().iter().any(|fact| {
+        if fact.proposition() != &span { return false; }
+        let Proposition::ConditionIs(condition, true) = fact.proposition() else { return false };
+        matches!(condition.operand_view().comparison(),
+            Some((MachineIntegerType::UInt64, CompareRelation::LessEqual, [MachineOperandView::Shared(root), _])) if root == &count)
+    }));
 }
 
 #[test]
 fn slice_entry_bounds_allow_formation_without_read_authority() {
     let _session = crate::kernel::VerificationSession::enter();
     let p = pointer(930_450);
-    let state = CState::new()
-        .with_local("data", CValue::Pointer(p.clone()))
-        .with_local("length", CValue::UInt64(Bitvector32Term::UInt64Constant(2)));
-    let function = c_function(
-        CType::Void,
+    // A slice parameter is one wide pointer whose count is 2.
+    let slice = p
+        .clone()
+        .with_element_count(OldMachineTerm::uint64_constant(2));
+    let state = ExecutionState::new().with_local("data", ProgramValue::Pointer(slice.clone()));
+    let function = program_function(
+        ProgramType::Void,
         "slice_metadata",
-        vec![
-            c_parameter("p", CType::Int32Pointer).with_slice_length_parameter(1),
-            c_parameter("n", CType::UInt64),
-        ],
-        c_skip(),
+        vec![program_parameter(
+            "p",
+            ProgramType::SlicePointer(crate::kernel::SliceElement::Int32),
+        )],
+        program_skip(),
     );
-    let entry = crate::kernel::c_function_contract_entry(
+    let entry = crate::kernel::program_function_contract_entry(
         &state,
         &function,
-        &[
-            CExpression::Value(CValue::Pointer(p.clone())),
-            CExpression::Value(
-                CValue::UInt64(Bitvector32Term::UInt64Constant(2))
-                    .complete_word(Pointer::symbolic(Variable(930_451))),
-            ),
-        ],
+        &[ProgramExpression::value(ProgramValue::Pointer(slice))],
     )
     .unwrap();
     let context = entry
@@ -192,7 +227,7 @@ fn slice_entry_bounds_allow_formation_without_read_authority() {
     let resources = ResourceContext::new();
     assert!(permits(&p, 8, &context, &resources));
     assert!(!permits(&p, 12, &context, &resources));
-    assert!(!resources.permits_memory_read(p.pointer(), 4, &context));
+    assert!(!resources.permits_memory_read(p.address(), 4, &context));
 }
 
 #[test]
@@ -200,17 +235,20 @@ fn fixed_array_reference_bounds_allow_formation_without_read_authority() {
     let _session = crate::kernel::VerificationSession::enter();
     for bytes in [0, 4, 16] {
         let p = pointer(930_460 + u64::from(bytes));
-        let state = CState::new().with_local("data", CValue::Pointer(p.clone()));
-        let function = c_function(
-            CType::Void,
+        let state = ExecutionState::new().with_local("data", ProgramValue::Pointer(p.clone()));
+        let function = program_function(
+            ProgramType::Void,
             "array_metadata",
-            vec![c_parameter("p", CType::Int32Pointer).with_fixed_reference_extent(bytes)],
-            c_skip(),
+            vec![
+                program_parameter("p", ProgramType::Int32Pointer)
+                    .with_fixed_reference_bounds(bytes),
+            ],
+            program_skip(),
         );
-        let entry = crate::kernel::c_function_contract_entry(
+        let entry = crate::kernel::program_function_contract_entry(
             &state,
             &function,
-            &[CExpression::Value(CValue::Pointer(p.clone()))],
+            &[ProgramExpression::value(ProgramValue::Pointer(p.clone()))],
         )
         .unwrap();
         let context = entry
@@ -222,7 +260,7 @@ fn fixed_array_reference_bounds_allow_formation_without_read_authority() {
         let resources = ResourceContext::new();
         assert!(permits(&p, bytes, &context, &resources));
         assert!(!permits(&p, bytes + 1, &context, &resources));
-        assert!(!resources.permits_memory_read(p.pointer(), 4, &context));
+        assert!(!resources.permits_memory_read(p.address(), 4, &context));
     }
 }
 
@@ -230,7 +268,7 @@ fn fixed_array_reference_bounds_allow_formation_without_read_authority() {
 fn well_formed_range_terms_do_not_establish_an_opaque_domain() {
     let _session = crate::kernel::VerificationSession::enter();
     let p = pointer(930_500);
-    let range = CMemoryRange::from_pointer_value(&p, 0u32.into(), 3u32.into(), 4);
+    let range = MemoryRange::from_pointer_value(&p, 0u32.into(), 3u32.into(), 4);
     let state = |facts: Vec<Proposition>| {
         facts
             .into_iter()
@@ -238,9 +276,9 @@ fn well_formed_range_terms_do_not_establish_an_opaque_domain() {
                 context.assume_proposition(fact)
             })
     };
-    let numeric = state(crate::kernel::memory_range_extent_guard_spellings(&range));
+    let numeric = state(crate::kernel::memory_range_span_guard_spellings(&range));
     assert!(!permits(&p, 4, &numeric, &ResourceContext::new()));
-    let admitted = state(crate::kernel::admitted_memory_range_extent_facts(&range));
+    let admitted = state(crate::kernel::admitted_memory_range_span_facts(&range));
     assert!(permits(&p, 12, &admitted, &ResourceContext::new()));
     assert!(!permits(&p, 16, &admitted, &ResourceContext::new()));
 }
@@ -250,89 +288,94 @@ fn native_coverage_keeps_high_bits_and_interior_bytes() {
     let _session = crate::kernel::VerificationSession::enter();
     let p = pointer(930_600);
     let start = 1u64 << 32;
-    let range = CMemoryRange::from_pointer_value_wide(
+    let range = MemoryRange::from_pointer_value_wide(
         &p,
-        Bitvector32Term::UInt64Constant(start),
-        Bitvector32Term::UInt64Constant(start + 2),
+        OldMachineTerm::uint64_constant(start),
+        OldMachineTerm::uint64_constant(start + 2),
         4,
     );
     let coverage = p.opaque_coverage_fact(&range).unwrap();
     let context = PureFactContext::new().assume_proposition(coverage.clone());
     let position = |index| {
-        p.pointer()
-            .offset_by_typed_elements(Bitvector32Term::UInt64Constant(index), 4, true, true)
+        p.address()
+            .offset_by_typed_elements(OldMachineTerm::uint64_constant(index), 4, true, true)
     };
     assert!(context.opaque_pointer_covers(&p, &position(start + 1), 4));
     assert!(context.opaque_pointer_covers(&p, &position(start + 2), 0));
     assert!(!context.opaque_pointer_covers(&p, &position(start + 2), 4));
     assert!(!context.opaque_pointer_covers(&p, &position(1), 0));
-    let (allowed, used) = crate::kernel::assumptions::collect_reasoning_provenance(|| {
+    let (allowed, used) = crate::kernel::assumptions::collect_consulted_premises(|| {
         context.opaque_pointer_covers(&p, &position(start + 1), 0)
     });
     assert!(allowed && used.contains(&coverage));
-    assert!(
-        !context
-            .without_exact_fact(&coverage)
-            .opaque_pointer_covers(&p, &position(start + 1), 0)
-    );
-    let record = CMemoryRange::from_pointer_value_wide(
+    assert!(!PureFactContext::new().opaque_pointer_covers(&p, &position(start + 1), 0));
+    let record = MemoryRange::from_pointer_value_wide(
         &p,
-        Bitvector32Term::UInt64Constant(0),
-        Bitvector32Term::UInt64Constant(2),
+        OldMachineTerm::uint64_constant(0),
+        OldMachineTerm::uint64_constant(2),
         16,
     );
     let context =
         PureFactContext::new().assume_proposition(p.opaque_coverage_fact(&record).unwrap());
-    assert!(context.opaque_pointer_covers(&p, &p.pointer().offset_by_bytes(4), 4));
-    assert!(!context.opaque_pointer_covers(&p, &p.pointer().offset_by_bytes(31), 4));
+    assert!(context.opaque_pointer_covers(&p, &p.address().offset_by_bytes(4), 4));
+    assert!(!context.opaque_pointer_covers(&p, &p.address().offset_by_bytes(31), 4));
 }
 
 fn split_formation_fixture() -> (
-    CPointerValue,
     Pointer,
+    Address,
     PureFactContext,
     ResourceContext,
-    CResourceFact,
+    ResourceFact,
 ) {
-    let p = CPointerValue::new(
-        Pointer {
-            block: PointerBlock::ExternalArgument,
-            offset: PointerOffsetTerm::scale_int32(Bitvector32Term::Variable(Variable(930_999)), 4),
-        },
-        CType::Int32Pointer,
+    let p = Pointer::new(
+        Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(930_999)), 4),
+        ),
+        ProgramType::Int32Pointer,
     );
-    let from = Bitvector32Term::Variable(Variable(930_601));
-    let to = Bitvector32Term::Variable(Variable(930_602));
-    let i = Bitvector32Term::Variable(Variable(930_603));
+    let from = OldMachineTerm::var(Variable(930_601));
+    let to = OldMachineTerm::var(Variable(930_602));
+    let i = OldMachineTerm::var(Variable(930_603));
     let facts = PureFactContext::new()
-        .assume_condition(
-            ConditionTerm::signed_less_than(0u32.into(), from.clone()),
+        .assume_condition_field(
+            StoredConditionTerm::signed_less_than(0u32.into(), from.clone()),
             true,
         )
-        .assume_condition(
-            ConditionTerm::signed_less_equal(from.clone(), i.clone()),
+        .assume_condition_field(
+            StoredConditionTerm::signed_less_equal(from.clone(), i.clone()),
             true,
         )
-        .assume_condition(ConditionTerm::signed_less_than(i.clone(), to.clone()), true)
-        .assume_condition(
-            ConditionTerm::signed_less_equal(to.clone(), 8u32.into()),
+        .assume_condition_field(
+            StoredConditionTerm::signed_less_than(i.clone(), to.clone()),
+            true,
+        )
+        .assume_condition_field(
+            StoredConditionTerm::signed_less_equal(to.clone(), 8u32.into()),
             true,
         );
-    let position = p.pointer().offset_by_elements(i, 4);
-    let owner = CResourceFact::own_memory(CMemoryRange::from_pointer_value(
+    let position = p.address().offset_by_elements(i, 4);
+    let owner = ResourceFact::own_memory(MemoryRange::from_pointer_value(
         &p,
         from.clone(),
         to.clone(),
         4,
     ));
     let resources = ResourceContext::new_with_equalities(&facts)
-        .unchecked_with_fact(CResourceFact::view_memory(
-            CMemoryRange::from_pointer_value(&p, 0u32.into(), from.clone(), 4),
-        ))
+        .unchecked_with_fact(ResourceFact::view_memory(MemoryRange::from_pointer_value(
+            &p,
+            0u32.into(),
+            from.clone(),
+            4,
+        )))
         .unchecked_with_fact(owner.clone())
-        .unchecked_with_fact(CResourceFact::view_memory(
-            CMemoryRange::from_pointer_value(&p, to, 8u32.into(), 4),
-        ));
+        .unchecked_with_fact(ResourceFact::view_memory(MemoryRange::from_pointer_value(
+            &p,
+            to,
+            8u32.into(),
+            4,
+        )));
     resources.synchronize_memory_equalities(&facts);
     (p, position, facts, resources, owner)
 }
@@ -349,7 +392,7 @@ fn formation_selects_the_containing_symbolic_piece_beside_prefix_and_suffix_view
         .clone()
         .without_exact_representation(&owner)
         .unwrap()
-        .unchecked_with_fact(CResourceFact::own_quantity(
+        .unchecked_with_fact(ResourceFact::own_quantity(
             owner.resource().clone(),
             0u32.into(),
         ));
@@ -362,19 +405,19 @@ fn formation_selects_the_containing_symbolic_piece_beside_prefix_and_suffix_view
 fn null_pointer_zero_offsets_use_scalar_evidence_and_preserve_refusals() {
     for (wide, unsigned) in [(false, false), (true, false), (true, true)] {
         let _session = crate::kernel::VerificationSession::enter();
-        let offset = Bitvector32Term::Variable(Variable(933_000));
-        let alias = Bitvector32Term::Variable(Variable(933_001));
+        let offset = OldMachineTerm::var(Variable(933_000));
+        let alias = OldMachineTerm::var(Variable(933_001));
         let constant = |n| match (wide, unsigned) {
-            (true, true) => Bitvector32Term::UInt64Constant(n),
-            (true, false) => Bitvector32Term::Int64Constant(n as i64),
-            (false, _) => Bitvector32Term::Constant(n as u32),
+            (true, true) => OldMachineTerm::uint64_constant(n),
+            (true, false) => OldMachineTerm::int64_constant(n as i64),
+            (false, _) => OldMachineTerm::constant(n as u32),
         };
         let equal = |a, b| {
-            Proposition::ConditionIs(
+            Proposition::condition_is(
                 if wide {
-                    ConditionTerm::int64_equal(a, b)
+                    StoredConditionTerm::int64_equal(a, b)
                 } else {
-                    ConditionTerm::equal(a, b)
+                    StoredConditionTerm::int32_equal(a, b)
                 },
                 true,
             )
@@ -385,12 +428,12 @@ fn null_pointer_zero_offsets_use_scalar_evidence_and_preserve_refusals() {
         let linked = root
             .clone()
             .assume_proposition(equal(offset.clone(), alias));
-        let known = linked.clone().assume_proposition(alias_zero.clone());
+        let known = linked.clone().assume_proposition(alias_zero);
         let cases = [
             (root.clone(), false),
             (root.clone().assume_proposition(zero), true),
             (known.clone(), true),
-            (known.without_exact_fact(&alias_zero), false),
+            (linked, false),
             (
                 root.assume_proposition(equal(offset.clone(), constant(1))),
                 false,
@@ -398,9 +441,9 @@ fn null_pointer_zero_offsets_use_scalar_evidence_and_preserve_refusals() {
         ];
         for (facts, expected_zero) in cases {
             let result = pointer_offset_by_elements_paths(
-                &CState::new(),
-                CPointerValue::new(Pointer::null(), CType::Int32Pointer),
-                offset.clone(),
+                &ExecutionState::new(),
+                Pointer::new(Address::null(), ProgramType::Int32Pointer),
+                (&offset).into(),
                 4,
                 unsigned,
                 wide,
@@ -410,12 +453,16 @@ fn null_pointer_zero_offsets_use_scalar_evidence_and_preserve_refusals() {
             );
             assert_eq!(result.len(), 1);
             if expected_zero {
+                // The facts permit the formation; the result keeps its
+                // written offset rather than being respelled as null.
                 assert!(matches!(&result[0].outcome,
-                    CExpressionOutcome::Value(CValue::Pointer(value)) if value.pointer() == &Pointer::null()));
+                    ExpressionOutcome::Value(ProgramValue::Pointer(value))
+                        if value.address().is_in_null_block()
+                            && value.address() != &Address::null()));
             } else {
                 assert!(matches!(
                     &result[0].outcome,
-                    CExpressionOutcome::UndefinedBehavior(CUndefinedBehavior::PointerArithmetic)
+                    ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::PointerArithmetic)
                 ));
             }
         }
@@ -423,20 +470,29 @@ fn null_pointer_zero_offsets_use_scalar_evidence_and_preserve_refusals() {
 }
 
 #[test]
-fn a_registered_zero_index_keeps_null_pointer_formation_unchanged() {
+fn a_registered_zero_index_permits_null_pointer_formation() {
     let _session = crate::kernel::VerificationSession::enter();
-    let memory = crate::kernel::intern_c_memory(CMemory::new());
-    let address = Pointer::symbolic(Variable(933_100));
-    let load =
-        crate::kernel::eval::load_variable_for_exact_cell(&memory, &address, LoadKind::Bits32, 4);
-    let facts = PureFactContext::new().assume_condition(
-        ConditionTerm::equal(Bitvector32Term::Variable(load), 0u32.into()),
+    let memory = crate::kernel::intern_memory(SymbolicMemory::new());
+    let address = Address::symbolic(Variable(933_100));
+    let load = crate::kernel::eval::load_variable_for_exact_cell(
+        &crate::kernel::ProgramPoint::starting_at(memory.memory()),
+        &address,
+        LoadKind::Int32,
+        4,
+    );
+    let facts = PureFactContext::new().assume_condition_field(
+        StoredConditionTerm::int32_equal(OldMachineTerm::var(load), 0u32.into()),
         true,
     );
     let result = pointer_offset_by_elements_paths(
-        &CState::new(),
-        CPointerValue::new(Pointer::null(), CType::Int32Pointer),
-        Bitvector32Term::MemoryLoad(memory, Box::new(address), LoadKind::Bits32),
+        &ExecutionState::new(),
+        Pointer::new(Address::null(), ProgramType::Int32Pointer),
+        (&OldMachineTerm::read_named(
+            ProgramPoint::at(&memory),
+            Box::new(address),
+            LoadKind::Int32,
+        ))
+            .into(),
         4,
         false,
         false,
@@ -444,7 +500,7 @@ fn a_registered_zero_index_keeps_null_pointer_formation_unchanged() {
         Vec::new(),
         &facts,
     );
-    assert!(matches!(result.as_slice(), [CExpressionPath {
-        outcome: CExpressionOutcome::Value(CValue::Pointer(value)), ..
-    }] if value.pointer() == &Pointer::null()));
+    assert!(matches!(result.as_slice(), [ExpressionPath {
+        outcome: ExpressionOutcome::Value(ProgramValue::Pointer(value)), ..
+    }] if value.address().is_in_null_block()));
 }

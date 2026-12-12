@@ -1,5 +1,3 @@
-arithmetic "integer";
-
 verifying "driver.c";
 verifying "beta.c" as beta;
 verifying "alpha.c" as alpha;
@@ -21,9 +19,9 @@ int32 record_alpha() {
     ensures batches[0][1] == old(batches[0][1]);
     ensures result == old(calls) + old(batches[0][0]) + 2;
 } by {
-    execute();
-    have to_integer(calls + batches[0][0]) == to_integer(calls) + to_integer(batches[0][0]) by auto();
-    auto();
+    step_until(function.exit);
+    have to_integer(calls + batches[0][0]) == to_integer(calls) + to_integer(batches[0][0]);
+    close();
 }
 
 int32 record_beta() {
@@ -41,17 +39,17 @@ int32 record_beta() {
     ensures batches[0].value == old(batches[0].value) + 1;
     ensures result == old(calls) + old(batches[0].value) + 2;
 } by {
-    execute();
-    have to_integer(calls + batches[0].value) == to_integer(calls) + to_integer(batches[0].value) by auto();
-    auto();
+    step_until(function.exit);
+    have to_integer(calls + batches[0].value) == to_integer(calls) + to_integer(batches[0].value);
+    close();
 }
 
 int32 alpha_calls() {
-    ensures result == old(calls) by auto();
+    ensures result == old(calls);
 }
 
 int32 beta_calls() {
-    ensures result == old(calls) by auto();
+    ensures result == old(calls);
 }
 
 int32 registry_run() {
@@ -99,14 +97,16 @@ int32 registry_run() {
     have alpha::record_alpha::batches[0][0] < 1000;
     step();
     step();
+    step();
     have first == 2;
-    have counters[0].value == 11 by auto();
+    have counters[0].value == 11;
     have counters[0].value > -1000;
     have counters[0].value < 1000;
     have alpha::calls > -1000;
     have alpha::calls < 1000;
     have alpha::record_alpha::batches[0][0] > -1000;
     have alpha::record_alpha::batches[0][0] < 1000;
+    step();
     step();
     step();
     have second == 4;
@@ -118,13 +118,18 @@ int32 registry_run() {
     have beta::record_beta::batches[0].value < 1000;
     step();
     step();
+    step();
     have third == 102;
+    have at(statement(2).call(record_beta, 0).entry, counters[1].value) == 20;
+    have counters[1].value == at(statement(2).call(record_beta, 0).entry, counters[1].value) + 1 by {
+        close();
+    }
+    step();
     step();
     step();
     have alpha_total == 2;
     step();
     step();
+    step();
     have beta_total == 101;
-    execute();
-    auto();
 }

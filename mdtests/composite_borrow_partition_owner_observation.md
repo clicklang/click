@@ -13,9 +13,9 @@ void update(int* p, int* q) {
     ensures *p == 5;
 } by {
     unfold(cell(p));
-    open(cell(q)) { execute(); }
+    with(cell(q)) { step_until(function.exit); }
     fold(cell(p));
-    simp();
+    close();
 }
 ```
 ```expect

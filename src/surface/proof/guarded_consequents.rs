@@ -4,18 +4,22 @@
 //! or a return keeps its no-overflow condition as the antecedent of the
 //! equality it states: `defined(old(st.live) + result) implies st.live ==
 //! old(st.live) + result`. The kernel does not harvest such a consequent on
-//! its own; the checked `extract` rule does once the guard is an available
-//! fact. This closer selects the guarded comparisons whose consequent shares
+//! its own; explicit implication application does once the guard is an
+//! available fact. This closer selects the guarded comparisons whose consequent shares
 //! an operand with the goal, proves each guard with an ordinary nested
-//! `simp` (the bounded overflow-interval reasoning decides it from the
-//! operands' bounds), extracts the consequent, and continues the closure.
+//! `close()` (the bounded overflow-interval reasoning decides it from the
+//! operands' bounds), applies the implication, and continues the closure.
 //! Expansion therefore renders the discharge as `have defined(..) by { .. }`
-//! followed by `extract(..)`. An implication under an ordinary condition is
+//! followed by `apply(fact)`. An implication under an ordinary condition is
 //! not selected here: its antecedent is never proved by a nested search. The
 //! direct logical closure applies one only when its antecedent is already
 //! exactly available (`try_discharged_consequent_closure`).
 
 use super::*;
+use crate::kernel::MachineBinaryOp;
+use crate::kernel::{
+    BooleanOperandView, CompareRelation, MachineIntegerType, MachineOperandView, OverflowOperation,
+};
 use std::cell::Cell;
 
 /// At most this many guarded comparisons are tried for one goal.
@@ -50,204 +54,54 @@ impl Drop for GuardedConsequentScope {
 }
 
 impl<'a> Proof<'a> {
-    pub(super) fn try_guarded_consequent_closure(&self) -> Result<Option<Self>, ClickError> {
-        let Some(goal) = self.goal() else {
-            return Ok(None);
-        };
-        if !matches!(goal, Proposition::ConditionIs(..)) {
-            return Ok(None);
-        }
-        let candidates = self.facts().guarded_implications_mentioning(goal);
-        if candidates.is_empty() {
-            return Ok(None);
-        }
-        let Some(_scope) = GuardedConsequentScope::enter() else {
-            return Ok(None);
-        };
-        for implication in candidates.into_iter().take(MAX_GUARDED_CANDIDATES) {
-            let Proposition::Implies(guard, consequent) = &implication else {
-                continue;
-            };
-            if self.facts().contains(consequent) || self.antecedent_is_refuted(guard) {
-                continue;
-            }
-            let Some((surface_guard, surface_consequent)) =
-                self.guarded_implication_surfaces(guard, consequent)
-            else {
-                continue;
-            };
-            let Some(with_guard) = self.prove_guard(&surface_guard)? else {
-                continue;
-            };
-            let Some(extracted) = attempt::candidate_outcome(
-                with_guard.apply_step(ProofStep::Extract(surface_consequent.clone())),
-            )?
-            else {
-                continue;
-            };
-            if extracted.is_complete() || extracted.focused_discharged() {
-                return Ok(Some(extracted));
-            }
-            // An equality consequent names a goal operand: rewriting the goal
-            // with it leaves the operands' own facts to close what remains.
-            if matches!(
-                consequent.as_ref(),
-                Proposition::ConditionIs(
-                    ConditionTerm::Bitvector32Equal(..) | ConditionTerm::Bitvector64Equal(..),
-                    true
-                )
-            ) && let Some(rewritten) = attempt::candidate_outcome(
-                extracted.apply_step(ProofStep::Rewrite(surface_consequent.clone())),
-            )? {
-                if rewritten.focused_discharged() {
-                    return Ok(Some(rewritten));
-                }
-                if let Some(closed) = rewritten.try_simp_closure()? {
-                    return Ok(Some(closed));
-                }
-            }
-            if let Some(closed) = extracted.try_simp_closure()? {
-                return Ok(Some(closed));
-            }
-        }
-        Ok(None)
-    }
-
-    /// The `simp() using { .. }` form: a listed guarded equality whose guard
-    /// the list does not state.
-    pub(super) fn try_restricted_guarded_consequent(
-        &self,
-        surfaces: &[ClickProposition],
-        premise_pairs: &[(Proposition, ClickProposition)],
-    ) -> Option<Self> {
-        for (index, (kernel, surface)) in premise_pairs.iter().enumerate() {
-            let Proposition::Implies(guard, consequent) = kernel else {
-                continue;
-            };
-            let ClickProposition::Implies(surface_guard, surface_consequent) = surface else {
-                continue;
-            };
-            if !crate::kernel::proof::is_definedness_guard(guard)
-                || premise_pairs
-                    .iter()
-                    .any(|(listed, _)| listed == guard.as_ref())
-                || !matches!(consequent.as_ref(), Proposition::ConditionIs(..))
-            {
-                continue;
-            }
-            let others = surfaces
-                .iter()
-                .enumerate()
-                .filter(|(other, _)| *other != index)
-                .map(|(_, surface)| surface.clone())
-                .collect::<Vec<_>>();
-            let scope = self.begin_have(surface_guard.as_ref().clone()).ok()?;
-            // The guard is a side condition of the listed fact: prefer the
-            // other listed premises, and otherwise decide it as `simp` would.
-            let proved = if others.is_empty() {
-                None
-            } else {
-                scope.try_restricted_simp_closure(&others)
-            }
-            .or_else(|| scope.try_simp_closure().ok().flatten());
-            let Some(proved) = proved else {
-                continue;
-            };
-            let with_guard = proved.join().ok()?;
-            let extracted = with_guard
-                .apply_step(ProofStep::Extract(surface_consequent.as_ref().clone()))
-                .ok()?;
-            if extracted.focused_discharged() {
-                return Some(extracted);
-            }
-            let mut remaining = others;
-            remaining.push(surface_consequent.as_ref().clone());
-            return extracted.try_restricted_simp_closure(&remaining);
-        }
-        None
-    }
-
-    /// Whether the kernel's own decision already refutes one conjunct of an
-    /// antecedent, so proving it would be a search bound to fail (the other
-    /// outcome's `result == 0 implies ..` on a path where `result == 1`).
-    fn antecedent_is_refuted(&self, antecedent: &Proposition) -> bool {
-        let mut pending = vec![antecedent];
-        while let Some(proposition) = pending.pop() {
-            match proposition {
-                Proposition::And(left, right) => {
-                    pending.push(left);
-                    pending.push(right);
-                }
-                Proposition::ConditionIs(condition, value)
-                    if self
-                        .facts()
-                        .assumptions()
-                        .decide(condition)
-                        .is_some_and(|decided| decided != *value) =>
-                {
-                    return true;
-                }
-                _ => {}
-            }
-        }
-        false
-    }
-
-    /// `have <guard> by { simp(); }`, or the proof unchanged when the guard
-    /// is already available.
-    fn prove_guard(&self, surface_guard: &ClickProposition) -> Result<Option<Self>, ClickError> {
-        let Some(scope) = attempt::candidate_outcome(self.begin_have(surface_guard.clone()))?
-        else {
-            return Ok(None);
-        };
-        let Some(proved) = scope.try_simp_closure()? else {
-            return Ok(None);
-        };
-        attempt::candidate_outcome(proved.join())
-    }
-
-    /// Spell the guard and the consequent of one selected guarded equality
+    /// Raise the guard and the consequent of one selected guarded equality
     /// so each lowers back to exactly its kernel form. Terms read from the
-    /// model fields the goal names are spelled through those fields at the
-    /// current state, the function entry, or a recorded snapshot; other terms
+    /// model fields the goal names are raised through those fields at the
+    /// current state, the function entry, or a recorded state; other terms
     /// take the ordinary bounded synthesis. A candidate that does not lower
     /// back to its kernel form is not offered.
     fn guarded_implication_surfaces(
         &self,
         guard: &Proposition,
         consequent: &Proposition,
-    ) -> Option<(ClickProposition, ClickProposition)> {
-        let (surface_guard, surface_consequent) = self.with_guarded_term_speller(|speller| {
-            Some((speller.guard(guard)?, speller.comparison(consequent)?))
+    ) -> Option<(SyntaxProposition, SyntaxProposition)> {
+        let (surface_guard, surface_consequent) = self.with_guarded_term_raiser(|raiser| {
+            Some((raiser.guard(guard)?, raiser.comparison(consequent)?))
         })?;
+        let surface_consequent =
+            super::smart_closures::observed_native_arithmetic(consequent, &surface_consequent);
         (self.surface_lowers_to(&surface_guard, guard)
             && self.surface_lowers_to(&surface_consequent, consequent))
         .then_some((surface_guard, surface_consequent))
     }
 
-    /// Spell one order or equality comparison from the current state's
-    /// names, accepted only when the spelling lowers back to `kernel`. Simp
-    /// uses it for a selected bound that has no recorded spelling of its
-    /// own: a leaf conjunct of a written fact, whose recorded spelling is the
+    /// Raise one order or equality comparison from the current state's
+    /// names, accepted only when the Surface form lowers back to `kernel`. Solve
+    /// uses it for a selected bound that has no recorded Surface form of its
+    /// own: a leaf conjunct of a written fact, whose recorded Surface form is the
     /// whole conjunction, or a branch condition's negation.
-    pub(super) fn spelled_comparison_surface(
+    pub(super) fn raised_comparison_surface(
         &self,
         kernel: &Proposition,
-    ) -> Option<ClickProposition> {
-        let surface = self.with_guarded_term_speller(|speller| speller.comparison(kernel))?;
+    ) -> Option<SyntaxProposition> {
+        let surface = self.with_guarded_term_raiser(|raiser| raiser.comparison(kernel))?;
         self.surface_lowers_to(&surface, kernel).then_some(surface)
     }
 
-    fn surface_lowers_to(&self, surface: &ClickProposition, kernel: &Proposition) -> bool {
-        self.lower_surface_proposition(surface, "guarded simp premise")
+    fn surface_lowers_to(&self, surface: &SyntaxProposition, kernel: &Proposition) -> bool {
+        self.lower_surface_proposition(surface, "guarded solve premise")
             .is_ok_and(|lowered| {
-                lowered == *kernel || condition_polarity_equivalent(&lowered, kernel)
+                lowered == *kernel
+                    || condition_polarity_equivalent(&lowered, kernel)
+                    || super::smart_closures::propositions_match_after_canonical_loads(
+                        &lowered, kernel,
+                    )
             })
     }
 
-    fn with_guarded_term_speller<R>(
+    fn with_guarded_term_raiser<R>(
         &self,
-        spell: impl FnOnce(&GuardedTermSpeller) -> Option<R>,
+        raise: impl FnOnce(&GuardedTermRaiser) -> Option<R>,
     ) -> Option<R> {
         let view = self
             .outcome_fixed_state_view()
@@ -262,120 +116,135 @@ impl<'a> Proof<'a> {
                 goal.surface_bindings
                     .iter()
                     .filter_map(|(name, binding)| match binding {
-                        ContractExpression::CFragment(CExpression::Value(CValue::Int32(
-                            Bitvector32Term::Variable(variable),
-                        ))) => Some((*variable, name.clone())),
+                        SyntaxTerm::ProgramExpression(ProgramExpression::Value(value))
+                            if let Some((format, word)) = value.value().written_machine()
+                                && format.format().bits() <= 64
+                                && let Some(variable) = word.written_input_view().variable() =>
+                        {
+                            Some((*variable, name.clone()))
+                        }
                         _ => None,
                     })
                     .collect::<BTreeMap<_, _>>()
             })
             .unwrap_or_default();
-        spell(&GuardedTermSpeller {
+        raise(&GuardedTermRaiser {
             view: &view,
             accesses: &accesses,
-            snapshots: view
-                .fixed_state
-                .recorded_snapshots
-                .recent(MAX_SPELLING_SNAPSHOTS),
+            retained_states: view.fixed_state.recorded_states.recent(MAX_RAISING_STATES),
             bound,
         })
     }
 }
 
-type BinaryExpression = fn(Box<ContractExpression>, Box<ContractExpression>) -> ContractExpression;
+type BinaryExpression = fn(Box<SyntaxTerm>, Box<SyntaxTerm>) -> SyntaxTerm;
 
 /// The operands and the written operator of a no-overflow condition.
 fn overflow_operands(
-    condition: &ConditionTerm,
-) -> Option<(&Bitvector32Term, &Bitvector32Term, BinaryExpression)> {
-    let (left, right, construct): (_, _, BinaryExpression) = match condition {
-        ConditionTerm::Bitvector32SignedAddOverflows(left, right)
-        | ConditionTerm::Bitvector64SignedAddOverflows(left, right) => {
-            (left, right, ContractExpression::Add)
-        }
-        ConditionTerm::Bitvector32SignedSubtractOverflows(left, right)
-        | ConditionTerm::Bitvector64SignedSubtractOverflows(left, right) => {
-            (left, right, ContractExpression::Subtract)
-        }
-        ConditionTerm::Bitvector32SignedMultiplyOverflows(left, right)
-        | ConditionTerm::Bitvector64SignedMultiplyOverflows(left, right) => {
-            (left, right, ContractExpression::Multiply)
-        }
+    condition: BooleanOperandView<'_>,
+) -> Option<([MachineOperandView<'_>; 2], BinaryExpression)> {
+    let (MachineIntegerType::Int32 | MachineIntegerType::Int64, operation, operands) =
+        condition.overflow()?
+    else {
+        return None;
+    };
+    let construct: BinaryExpression = match operation {
+        OverflowOperation::Add => SyntaxTerm::Add,
+        OverflowOperation::Subtract => SyntaxTerm::Subtract,
+        OverflowOperation::Multiply => SyntaxTerm::Multiply,
         _ => return None,
     };
-    Some((left, right, construct))
+    Some((operands, construct))
 }
 
-/// The recorded snapshots consulted for an earlier model-field value.
-const MAX_SPELLING_SNAPSHOTS: usize = 16;
+/// The recorded states consulted for an earlier model-field value.
+const MAX_RAISING_STATES: usize = 16;
 
 /// The distinct model-field accesses written in a goal.
 fn collect_goal_field_accesses(
-    proposition: &ClickProposition,
+    proposition: &SyntaxProposition,
     accesses: &mut Vec<ResourceFieldAccess>,
 ) {
     let mut pending_propositions = vec![proposition];
     let mut pending_expressions = Vec::new();
     while let Some(proposition) = pending_propositions.pop() {
         match proposition {
-            ClickProposition::Comparison { left, right, .. } => {
+            SyntaxProposition::Comparison { left, right, .. } => {
                 pending_expressions.push(left);
                 pending_expressions.push(right);
             }
-            ClickProposition::Defined { expression } => pending_expressions.push(expression),
-            ClickProposition::And(left, right)
-            | ClickProposition::Or(left, right)
-            | ClickProposition::Implies(left, right) => {
+            SyntaxProposition::Defined { expression }
+            | SyntaxProposition::IsA {
+                pointer: expression,
+                ..
+            } => pending_expressions.push(expression),
+            SyntaxProposition::And(left, right)
+            | SyntaxProposition::Or(left, right)
+            | SyntaxProposition::Implies(left, right) => {
                 pending_propositions.push(left);
                 pending_propositions.push(right);
             }
-            ClickProposition::Not(inner) => pending_propositions.push(inner),
+            SyntaxProposition::Not(inner) => pending_propositions.push(inner),
             _ => {}
         }
     }
     while let Some(expression) = pending_expressions.pop() {
         match expression {
-            ContractExpression::ResourceField(access) => {
+            SyntaxTerm::ResourceField(access) => {
                 if !accesses.contains(access) {
                     accesses.push(access.clone());
                 }
             }
-            ContractExpression::Add(left, right)
-            | ContractExpression::Subtract(left, right)
-            | ContractExpression::Multiply(left, right) => {
+            SyntaxTerm::Add(left, right)
+            | SyntaxTerm::Subtract(left, right)
+            | SyntaxTerm::Multiply(left, right) => {
                 pending_expressions.push(left);
                 pending_expressions.push(right);
             }
-            ContractExpression::Negate(inner)
-            | ContractExpression::Old(inner)
-            | ContractExpression::At {
+            SyntaxTerm::IntegerContext(inner)
+            | SyntaxTerm::Negate(inner)
+            | SyntaxTerm::Old(inner)
+            | SyntaxTerm::At {
                 expression: inner, ..
             } => pending_expressions.push(inner),
+            // An exact observation names the field it observes.
+            SyntaxTerm::Call { name, arguments } if name == "to_integer" => {
+                pending_expressions.extend(arguments);
+            }
             _ => {}
         }
     }
 }
 
-struct GuardedTermSpeller<'v, 'p> {
+struct GuardedTermRaiser<'v, 'p> {
     view: &'v FixedStateOperationView<'p>,
     accesses: &'v [ResourceFieldAccess],
-    snapshots: Vec<(&'p SnapshotSelector, &'p CState)>,
+    retained_states: Vec<(&'p ProgramPointSelector, &'p ExecutionState)>,
     /// Binders an enclosing `intro` named, by their kernel variables.
-    bound: BTreeMap<Variable, String>,
+    bound: BTreeMap<Variable, SurfaceBinder>,
 }
 
-impl GuardedTermSpeller<'_, '_> {
-    fn guard(&self, guard: &Proposition) -> Option<ClickProposition> {
+impl GuardedTermRaiser<'_, '_> {
+    fn guard(&self, guard: &Proposition) -> Option<SyntaxProposition> {
+        // Complete ordinary range guards name the same operation as the
+        // former private overflow query. Keep model-field state names on
+        // its operands; the caller checks the full domain's round trip.
+        let query = crate::kernel::machine_integer::definedness::interval_query_form(guard);
+        let guard = query.as_ref().unwrap_or(guard);
         match guard {
-            Proposition::And(left, right) => Some(ClickProposition::And(
+            Proposition::And(left, right) => Some(SyntaxProposition::And(
                 Box::new(self.guard(left)?),
                 Box::new(self.guard(right)?),
             )),
             Proposition::ConditionIs(condition, false)
-                if let Some((left, right, construct)) = overflow_operands(condition) =>
+                if let Some(([left, right], construct)) =
+                    overflow_operands(condition.producer_view()) =>
             {
-                Some(ClickProposition::Defined {
-                    expression: construct(Box::new(self.term(left)?), Box::new(self.term(right)?)),
+                Some(SyntaxProposition::Defined {
+                    expression: construct(
+                        Box::new(self.operand(left)?),
+                        Box::new(self.operand(right)?),
+                    ),
                 })
             }
             _ => self.comparison(guard),
@@ -383,11 +252,11 @@ impl GuardedTermSpeller<'_, '_> {
     }
 
     /// An int32 or int64 comparison, in either polarity.
-    fn comparison(&self, proposition: &Proposition) -> Option<ClickProposition> {
+    fn comparison(&self, proposition: &Proposition) -> Option<SyntaxProposition> {
         let Proposition::ConditionIs(condition, value) = proposition else {
             return None;
         };
-        // The ordinary synthesis spells a comparison over current names and
+        // The ordinary synthesis raises a comparison over current names and
         // the enclosing binders whole; the pieces below cover what it cannot
         // name (an earlier model field, a local out of scope).
         if !self.bound.is_empty()
@@ -400,30 +269,27 @@ impl GuardedTermSpeller<'_, '_> {
         {
             return Some(whole);
         }
-        let (left, right, operator) = match condition {
-            ConditionTerm::Bitvector32Equal(left, right)
-            | ConditionTerm::Bitvector64Equal(left, right) => {
-                (left, right, ComparisonOperator::Equal)
-            }
-            ConditionTerm::Bitvector32SignedLessThan(left, right)
-            | ConditionTerm::Bitvector64SignedLessThan(left, right) => {
-                (left, right, ComparisonOperator::LessThan)
-            }
-            ConditionTerm::Bitvector32SignedLessEqual(left, right)
-            | ConditionTerm::Bitvector64SignedLessEqual(left, right) => {
-                (left, right, ComparisonOperator::LessEqual)
-            }
-            ConditionTerm::Bitvector32SignedGreaterThan(left, right)
-            | ConditionTerm::Bitvector64SignedGreaterThan(left, right) => {
-                (left, right, ComparisonOperator::GreaterThan)
-            }
-            ConditionTerm::Bitvector32SignedGreaterEqual(left, right)
-            | ConditionTerm::Bitvector64SignedGreaterEqual(left, right) => {
-                (left, right, ComparisonOperator::GreaterEqual)
-            }
-            _ => return None,
+        let view = crate::kernel::machine_integer::comparison::structural_machine_comparison_view(
+            condition.producer_view(),
+        )?;
+        if !matches!(
+            view.format,
+            MachineIntegerType::Int32 | MachineIntegerType::Int64
+        ) && !(matches!(
+            view.format,
+            MachineIntegerType::UInt32 | MachineIntegerType::UInt64
+        ) && view.relation == CompareRelation::Equal)
+        {
+            return None;
+        }
+        let operator = match view.relation {
+            CompareRelation::Equal => ComparisonOperator::Equal,
+            CompareRelation::LessThan => ComparisonOperator::LessThan,
+            CompareRelation::LessEqual => ComparisonOperator::LessEqual,
+            CompareRelation::GreaterThan => ComparisonOperator::GreaterThan,
+            CompareRelation::GreaterEqual => ComparisonOperator::GreaterEqual,
         };
-        let operator = if *value {
+        let operator = if *value != view.negated {
             operator
         } else {
             match operator {
@@ -435,47 +301,122 @@ impl GuardedTermSpeller<'_, '_> {
                 ComparisonOperator::NotEqual | ComparisonOperator::In => return None,
             }
         };
-        Some(ClickProposition::Comparison {
-            left: self.term(left)?,
+        Some(SyntaxProposition::Comparison {
+            left: self.operand(view.operands[0].operand_view())?,
             operator,
-            right: self.term(right)?,
+            right: self.operand(view.operands[1].operand_view())?,
         })
     }
 
-    fn field_value<'s>(
-        state: &'s CState,
-        access: &ResourceFieldAccess,
-    ) -> Option<&'s Bitvector32Term> {
-        match state
-            .resource_instance_at_path(access.identity, &access.children)?
-            .fields()
-            .get(access.field_index)?
+    fn operand(&self, value: crate::kernel::MachineOperandView<'_>) -> Option<SyntaxTerm> {
+        use crate::kernel::MachineOperandView as V;
+        if let Some(variable) = value.variable()
+            && let Some(name) = self.bound.get(variable)
         {
-            AlgebraicValue::C(crate::kernel::integer64_c_value!(value)) => Some(value),
-            _ => None,
+            return Some(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                name.clone().into(),
+            )));
         }
+        if let Some(field) = self.field_surface(value) {
+            return Some(field);
+        }
+        if let Some((MachineIntegerType::Int32 | MachineIntegerType::Int64, op, [a, b])) =
+            value.binary()
+        {
+            let construct: Option<BinaryExpression> = match op {
+                MachineBinaryOp::Add => Some(SyntaxTerm::Add),
+                MachineBinaryOp::Subtract => Some(SyntaxTerm::Subtract),
+                MachineBinaryOp::Multiply => Some(SyntaxTerm::Multiply),
+                _ => None,
+            };
+            if let Some(construct) = construct
+                && let (Some(a), Some(b)) = (self.operand(a), self.operand(b))
+            {
+                return Some(construct(Box::new(a), Box::new(b)));
+            }
+        }
+        let raise_at = |state: &ExecutionState| match value {
+            V::Old(word) => {
+                synthesize_surface_machine_expression(word, self.view.parameter_binding, state)
+            }
+            V::Shared(root) => super::surface_synthesis::raise_kernel_term(
+                root,
+                self.view.parameter_binding,
+                state,
+                &self.bound,
+            ),
+        };
+        raise_at(self.view.fixed_state.state).or_else(|| {
+            self.preferred_states().find_map(|(selector, state)| {
+                Some(SyntaxTerm::At {
+                    selector: (*selector).clone(),
+                    expression: Box::new(raise_at(state)?),
+                })
+            })
+        })
+    }
+
+    fn field_matches(
+        state: &ExecutionState,
+        access: &ResourceFieldAccess,
+        operand: crate::kernel::MachineOperandView<'_>,
+    ) -> bool {
+        let Some((instance, index)) = state.projected_resource_field(
+            access.identity,
+            &access.children,
+            access.field_index,
+            access.projected_name().as_deref(),
+        ) else {
+            return false;
+        };
+        let fields = instance.fields();
+        if let Some(value) = fields.retained_program(index) {
+            let Some((format, held)) = value.written_machine() else {
+                return false;
+            };
+            if format.format().bits() > 64 {
+                return false;
+            }
+            // An execution field holding a call exposes its selected argument
+            // carriers. A call nested in a predicate has structural spelling.
+            if let Some(root) = value.shared()
+                && matches!(root.node(), crate::kernel::KernelTermNode::Call { .. })
+            {
+                return root.machine_conversion_leaf().is_some_and(|word| {
+                    operand.same_predicate_operand(crate::kernel::MachineOperandView::Old(word))
+                });
+            }
+            return operand.same_predicate_operand(held);
+        }
+        let Some(crate::kernel::ResourceFieldValue::Program(value)) = fields.get(index) else {
+            return false;
+        };
+        value
+            .written_integer_operand()
+            .is_some_and(|(format, held)| {
+                format.format().bits() <= 64 && operand.same_predicate_operand(held)
+            })
     }
 
     /// A model field the goal names, read at the current state, at function
-    /// entry, or at the newest recorded snapshot that holds this value.
-    fn field_spelling(&self, term: &Bitvector32Term) -> Option<ContractExpression> {
-        let named = |access: &ResourceFieldAccess| {
-            Box::new(ContractExpression::ResourceField(access.clone()))
-        };
+    /// entry, or at the newest recorded state that holds this value.
+    fn field_surface(&self, term: crate::kernel::MachineOperandView<'_>) -> Option<SyntaxTerm> {
+        let named =
+            |access: &ResourceFieldAccess| Box::new(SyntaxTerm::ResourceField(access.clone()));
         for access in self.accesses {
-            if Self::field_value(self.view.fixed_state.state, access) == Some(term) {
+            if Self::field_matches(self.view.fixed_state.state, access, term) {
                 return Some(*named(access));
             }
         }
         for access in self.accesses {
-            if Self::field_value(self.view.fixed_state.pre_state, access) == Some(term) {
-                return Some(ContractExpression::Old(named(access)));
+            if Self::field_matches(self.view.fixed_state.pre_state, access, term) {
+                return Some(SyntaxTerm::Old(named(access)));
             }
         }
-        for (selector, state) in self.preferred_snapshots() {
+        for (selector, state) in self.preferred_states() {
             for access in self.accesses {
-                if Self::field_value(state, access) == Some(term) {
-                    return Some(ContractExpression::At {
+                if Self::field_matches(state, access, term) {
+                    return Some(SyntaxTerm::At {
                         selector: (*selector).clone(),
                         expression: named(access),
                     });
@@ -485,71 +426,17 @@ impl GuardedTermSpeller<'_, '_> {
         None
     }
 
-    fn term(&self, term: &Bitvector32Term) -> Option<ContractExpression> {
-        if let Bitvector32Term::Variable(variable) = term
-            && let Some(name) = self.bound.get(variable)
-        {
-            return Some(ContractExpression::CFragment(CExpression::Variable(
-                name.clone(),
-            )));
-        }
-        if let Some(field) = self.field_spelling(term) {
-            return Some(field);
-        }
-        let binary = |left: &Bitvector32Term, right: &Bitvector32Term| {
-            Some((Box::new(self.term(left)?), Box::new(self.term(right)?)))
-        };
-        let composite =
-            match term {
-                Bitvector32Term::Add(left, right) => {
-                    binary(left, right).map(|(left, right)| ContractExpression::Add(left, right))
-                }
-                Bitvector32Term::Subtract(left, right) => binary(left, right)
-                    .map(|(left, right)| ContractExpression::Subtract(left, right)),
-                Bitvector32Term::Multiply(left, right)
-                | Bitvector32Term::Int64Multiply(left, right) => binary(left, right)
-                    .map(|(left, right)| ContractExpression::Multiply(left, right)),
-                Bitvector32Term::Int64Add(left, right) => {
-                    binary(left, right).map(|(left, right)| ContractExpression::Add(left, right))
-                }
-                Bitvector32Term::Int64Subtract(left, right) => binary(left, right)
-                    .map(|(left, right)| ContractExpression::Subtract(left, right)),
-                _ => None,
-            };
-        composite
-            .or_else(|| {
-                synthesize_surface_machine_expression(
-                    term,
-                    self.view.parameter_binding,
-                    self.view.fixed_state.state,
-                )
-            })
-            .or_else(|| {
-                // A local that has left scope (a returned path's locals)
-                // still reads at the recorded point that held it.
-                self.preferred_snapshots().find_map(|(selector, state)| {
-                    let expression = synthesize_surface_machine_expression(
-                        term,
-                        self.view.parameter_binding,
-                        state,
-                    )?;
-                    Some(ContractExpression::At {
-                        selector: (*selector).clone(),
-                        expression: Box::new(expression),
-                    })
-                })
-            })
-    }
-
-    /// Named marks first: they are the author's own stable spelling.
-    fn preferred_snapshots(&self) -> impl Iterator<Item = &(&SnapshotSelector, &CState)> {
-        self.snapshots
+    /// Named marks first: they are the author's own stable Surface form.
+    fn preferred_states(&self) -> impl Iterator<Item = &(&ProgramPointSelector, &ExecutionState)> {
+        self.retained_states
             .iter()
-            .filter(|(selector, _)| matches!(selector, SnapshotSelector::Mark(_)))
+            .filter(|(selector, _)| matches!(selector, ProgramPointSelector::Mark(_)))
             .chain(
-                self.snapshots
+                self.retained_states
                     .iter()
-                    .filter(|(selector, _)| !matches!(selector, SnapshotSelector::Mark(_))),
+                    .filter(|(selector, _)| !matches!(selector, ProgramPointSelector::Mark(_))),
             )
     }
 }
+
+mod search;

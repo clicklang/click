@@ -36,10 +36,10 @@ int32 loop_global_not_havoced_rejected(int32 n) {
         invariant i >= 0 and i <= n;
     }
     step();
-    simp();
+    close();
 }
 ```
 
 ```expect
-fail: loop_global_not_havoced_rejected.stale
+fail: (stale in loop_global_not_havoced_rejected)
 ```

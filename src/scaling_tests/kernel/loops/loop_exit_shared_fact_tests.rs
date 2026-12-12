@@ -5,32 +5,39 @@
 use super::*;
 
 #[test]
-fn merged_exit_equations_have_output_sized_work() {
+fn common_loop_exit_facts_have_input_sized_work() {
     let mut work = Vec::new();
     for count in [4usize, 8, 16, 32] {
-        let fresh = CValue::Int32(Bitvector32Term::Variable(Variable(100)));
+        // Every size starts with the same empty decision cache. The larger
+        // fixtures reuse the smaller ones' loop variables and literal values.
+        let _session = crate::kernel::VerificationSession::enter();
+        let fresh = crate::kernel::test_terms::int32_variable_value(100);
         let (facts, measured) = crate::instrumentation::measure_deterministic_work(|| {
             let exits = (0..count)
                 .map(|value| {
                     let mut restatement = LoopExitRestatement::default();
                     restatement.pin(
                         &fresh,
-                        &CValue::Int32(Bitvector32Term::Constant(value as u32)),
+                        &crate::kernel::test_terms::int32_literal_value(value as u32),
                     );
                     restatement.restate(
-                        vec![ExecutionPureFact::new(fact(1, value as i64))].into(),
+                        vec![
+                            ExecutionPureFact::new(fact(1, value as i64)),
+                            ExecutionPureFact::new(fact(2, 7)),
+                        ]
+                        .into(),
                         Vec::new(),
-                        crate::kernel::loans::empty_checked_loan_evidence_sequence(),
+                        crate::kernel::borrows::empty_checked_borrow_evidence_sequence(),
+                        true,
                     )
                 })
                 .collect();
-            join_loop_exit_paths(exits).unwrap().0
+            join_loop_exit_paths(exits, LoopExitFactsMode::Common)
+                .unwrap()
+                .0
         });
-        assert_eq!(
-            facts.len(),
-            2,
-            "one historical and one successor disjunction"
-        );
+        assert_eq!(facts.len(), 1);
+        assert_eq!(facts.iter().next().unwrap().proposition(), &fact(2, 7));
         work.push(measured);
     }
     assert!(work.windows(2).all(|pair| pair[1] > pair[0]), "{work:?}");

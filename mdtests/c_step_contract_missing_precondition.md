@@ -27,9 +27,9 @@ int32 invoke(void (*callback)(int32*, int32), int32* data, int32 count) {
     requires count >= 0;
     owns Buffer(data, count);
     ensures result == 0;
-} by { step(Buffered); execute(); simp(); }
+} by { step(Buffered); }
 ```
 
 ```expect
-fail: precondition
+fail: unproved obligation: `count >= 2`
 ```

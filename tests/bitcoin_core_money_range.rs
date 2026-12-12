@@ -6,24 +6,32 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use click::cli::read_click_project;
+#[cfg(not(feature = "fast-gate"))]
 use click::instrumentation::{self, VerificationEvent};
 use click::languages::cpp::PreparedCppImport;
+#[path = "support/claims.rs"]
+mod claims;
 #[path = "support/cpp_description.rs"]
 mod cpp_description;
 use click::surface::{
-    C0VerificationSession, display_source_names, expand_project_claim_source_by_label,
+    ProgramVerificationSession, display_source_names, expand_project_claim_source_by_label,
     expand_project_tactic_source_at, project_smart_tactic_source_sites,
     project_tactic_source_position, verify_program_prepared_project,
 };
 use cpp_description::{load_import, lock_section_mut, lock_source_mut, refresh_import};
 #[path = "support/pinned_clang.rs"]
 mod pinned_clang;
+#[cfg(not(feature = "fast-gate"))]
+#[path = "support/quick_solve.rs"]
+mod quick_solve;
+#[path = "support/span_by_value.rs"]
+mod span_by_value;
 use pinned_clang::{output, pinned_clang, sha256};
 
 const ARCHIVE: &[u8] =
     include_bytes!("../integrations/bitcoin-core-money-range/input-closure.tar.gz");
-const PROVENANCE: &str =
-    include_str!("../integrations/bitcoin-core-money-range/fixture-provenance.json");
+const FIXTURE_MANIFEST: &str =
+    include_str!("../integrations/bitcoin-core-money-range/fixture-manifest.json");
 const COMMAND: &str =
     include_str!("../integrations/bitcoin-core-money-range/feerate-command.json.in");
 const SIDECAR: &str = include_str!("../integrations/bitcoin-core-money-range/MoneyRange.click");
@@ -63,6 +71,21 @@ fn bitcoin_unit_arguments_are_the_cmake_command() {
         .collect::<Vec<_>>();
     assert_eq!(actual, expected);
     assert!(actual.iter().any(|argument| argument == "-O2"));
+}
+
+// When the advertised result fits, its strict bound can already exclude
+// zero size. Expose a reachable zero denominator in the domain mutation.
+fn fee_evaluation_with_zero_size(source: &str, strict_fit: Option<&str>) -> String {
+    const SIZE_GUARD: &str = "requires this->size > 0;";
+    assert!(source.contains(SIZE_GUARD));
+    let weakened_fit = strict_fit.map(|fit| {
+        assert!(source.contains(fit));
+        source.replace(fit, &fit.replace(" < ", " <= "))
+    });
+    weakened_fit.as_deref().unwrap_or(source).replace(
+        SIZE_GUARD,
+        "requires this->size == 0; requires at_size == 0;",
+    )
 }
 
 fn check_upstream_fee_frac(selected: &str, name: &str, source: &str) {
@@ -114,6 +137,59 @@ enum RoundingPhase {
     AdjustedNumeratorRejections,
 }
 
+fn rounding_phase_directory(name: &str) -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix(&format!("click-bitcoin-fee-frac-{name}-"))
+        .tempdir()
+        .unwrap()
+}
+
+#[test]
+fn rounding_phases_with_the_same_fixture_own_independent_directories() {
+    let first = rounding_phase_directory("SharedFixture");
+    let second = rounding_phase_directory("SharedFixture");
+    assert_ne!(first.path(), second.path());
+    fs::write(first.path().join("phase"), "first").unwrap();
+    fs::write(second.path().join("phase"), "second").unwrap();
+    let first_path = first.path().to_path_buf();
+    drop(first);
+    assert!(!first_path.exists());
+    assert_eq!(
+        fs::read_to_string(second.path().join("phase")).unwrap(),
+        "second"
+    );
+    let second_path = second.path().to_path_buf();
+    drop(second);
+    assert!(!second_path.exists());
+}
+
+const RESULT_FIT_ADJUSTED_NUMERATOR_ADD: &str = "have to_integer(((this->fee as uint64 * at_size as uint64) + this->size as uint64)) == to_integer((this->fee as uint64 * at_size as uint64)) + to_integer(this->size as uint64) by {
+        apply(integer::uint64_add_to_integer(this->fee as uint64 * at_size as uint64, this->size as uint64));
+    }";
+
+const RESULT_FIT_ADJUSTED_NUMERATOR_SUBTRACT: &str = "have to_integer((((this->fee as uint64 * at_size as uint64) + this->size as uint64) - 1u64)) == to_integer(((this->fee as uint64 * at_size as uint64) + this->size as uint64)) - to_integer(1u64) by {
+        apply(integer::uint64_subtract_to_integer((this->fee as uint64 * at_size as uint64) + this->size as uint64, 1u64));
+    }";
+
+/// The first clause of the fee-rate roots, `CFeeRate::GetFee` and
+/// `CFeeRate::GetFeePerK`.
+const FEE_RATE_FIRST_CLAUSE: &str =
+    "‸ensures this->m_feerate.base.fee == old(this->m_feerate.base.fee)";
+
+/// A text needle for the first `marker` after the declaration head `head` in
+/// a generated fixture: the text from `head` to `marker`, pointing where
+/// `marker`'s `‸` does.
+fn first_after(source: &str, head: &str, marker: &str) -> String {
+    let start = source
+        .find(head)
+        .unwrap_or_else(|| panic!("`{head}` does not occur in the fixture"));
+    let rest = &source[start..];
+    let end = rest
+        .find(&marker.replace('‸', ""))
+        .unwrap_or_else(|| panic!("`{marker}` does not follow `{head}`"));
+    format!("{}{marker}", &rest[..end])
+}
+
 fn check_upstream_cpp_rounding_phase(
     selected: &str,
     name: &str,
@@ -126,11 +202,8 @@ fn check_upstream_cpp_rounding_phase(
         sha256(ARCHIVE),
         "fceeaef86784f820339f6dc3fc24992eb9c6bcf52edccbf6b7869d79296a3c7d"
     );
-    let root = std::env::temp_dir().join(format!(
-        "click-bitcoin-fee-frac-{name}-{}",
-        std::process::id()
-    ));
-    fs::create_dir(&root).unwrap();
+    let scratch = rounding_phase_directory(name);
+    let root = scratch.path();
     let archive_path = root.join("input-closure.tar.gz");
     fs::write(&archive_path, ARCHIVE).unwrap();
     let result = Command::new("tar")
@@ -271,7 +344,6 @@ fn check_upstream_cpp_rounding_phase(
         assert_eq!(initializer["conversions"][0]["value_type"]["bits"], 64);
         assert!(cpp_description::artifact(&config_path).exists());
         assert!(root.join(click::project::LOCK_NAME).exists());
-        fs::remove_dir_all(root).unwrap();
         return;
     }
     if selected == "FeeFrac::Div" && !bounded_div && name != "FeeFracDivImported" {
@@ -285,7 +357,6 @@ fn check_upstream_cpp_rounding_phase(
         }
         assert!(!cpp_description::artifact(&config_path).exists());
         assert!(!root.join(click::project::LOCK_NAME).exists());
-        fs::remove_dir_all(root).unwrap();
         return;
     }
     refreshed.unwrap_or_else(|error| panic!("{selected}: {error}"));
@@ -338,7 +409,7 @@ fn check_upstream_cpp_rounding_phase(
             ),
         ] {
             let proof = format!(
-                "verifying \"bitcoin-src/src/util/feefrac.h\"; static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {{ {premises} ensures 0 == 0; }} by {{ execute(); simp(); }}"
+                "verifying \"bitcoin-src/src/util/feefrac.h\"; static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {{ {premises} ensures 0 == 0; }}"
             );
             let parsed = read_click_project(&sidecar, &proof).unwrap();
             let error = verify_program_prepared_project(&parsed, &import).unwrap_err();
@@ -357,19 +428,10 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
     requires d > 0;
     ensures 0 == 0;
 } by {
-    have 1 <= d by { arithmetic() using { d > 0; } }
-    apply(int32_less_equal_to_integer(1, d));
-    have to_integer(d) != 0 by { arithmetic_certificate rules {
-        premise 0: 1 <= to_integer(d) => 1 <= to_integer(d);
-        integer_bound_exclusion bounds [0] => to_integer(d) != 0;
-        conclusion 0;
-    } }
-    have to_integer(d) != -1 by { arithmetic_certificate rules {
-        premise 0: 1 <= to_integer(d) => 1 <= to_integer(d);
-        integer_bound_exclusion bounds [0] => to_integer(d) != -1;
-        conclusion 0;
-    } }
-    execute(); simp();
+    have 1 <= d by { deduce(d > 0); }
+    have to_integer(d) != 0 by { deduce(1 <= to_integer(d)); }
+    have to_integer(d) != -1 by { deduce(1 <= to_integer(d)); }
+    step_until(function.exit); close();
 }"#;
         let parsed = read_click_project(&sidecar, guard_proof).unwrap();
         let error = verify_program_prepared_project(&parsed, &import).unwrap_err();
@@ -384,7 +446,6 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
             error.message()
         );
         assert!(error.message().len() < 8000);
-        fs::remove_dir_all(root).unwrap();
         return;
     }
     let project = read_click_project(&sidecar, source).unwrap();
@@ -396,7 +457,7 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
             Some(RoundingPhase::FullExpansion | RoundingPhase::Tools)
         ) {
             Some(
-                C0VerificationSession::new_program_prepared_project(&project, &import)
+                ProgramVerificationSession::new_program_prepared_project(&project, &import)
                     .unwrap_or_else(|error| panic!("{selected}: {}", error.message())),
             )
         } else {
@@ -404,10 +465,11 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
                 .unwrap_or_else(|error| panic!("{selected}: {}", error.message()));
             None
         };
-        let root_name = if fee_rate_per_k {
-            "CFeeRate::GetFeePerK"
+        // GetFeePerK's contract is implicit: its first clause names it.
+        let root_contract = if fee_rate_per_k {
+            FEE_RATE_FIRST_CLAUSE
         } else {
-            "CFeeRate::GetFee"
+            "implies result != 0i64));\n} ‸by {"
         };
         if matches!(
             phase,
@@ -417,9 +479,10 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
             let expanded = click::surface::expand_verified_function_claim_source_by_label(
                 source,
                 &verified,
-                &format!(
-                    "{}.ensures_0",
-                    click::languages::cpp::names::path_name(&import.export().functions[0].path)
+                &claims::claim_in_project(
+                    &project,
+                    &ProgramInputs::program(&import),
+                    FEE_RATE_FIRST_CLAUSE,
                 ),
             )
             .unwrap()
@@ -432,7 +495,11 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
                 let position = project_tactic_source_position(
                     &rewritten,
                     &ProgramInputs::program(&import),
-                    &format!("{root_name}.contract"),
+                    &claims::claim_in_project(
+                        &rewritten,
+                        &ProgramInputs::program(&import),
+                        root_contract,
+                    ),
                     0,
                 )
                 .unwrap();
@@ -445,9 +512,10 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
                 "CFeeRateGetFeeMissingFeeAuthority" => ("views this->m_feerate.base.fee;", ""),
                 "CFeeRateGetFeeMissingSizeAuthority" => ("views this->m_feerate.base.size;", ""),
                 "CFeeRateGetFeeMissingAmountGuard" => ("requires 0 <= virtual_bytes;", ""),
-                "CFeeRateGetFeeMissingSizeGuard" => {
-                    ("requires this->m_feerate.base.size >= 0;", "")
-                }
+                "CFeeRateGetFeeMissingSizeGuard" => (
+                    "requires this->m_feerate.base.size >= 0;",
+                    "requires this->m_feerate.base.size == -1; requires virtual_bytes == 0; requires this->m_feerate.base.fee == 0i64;",
+                ),
                 "CFeeRateGetFeeMissingLowerFit" => (
                     "requires this->m_feerate.base.size != 0 implies -9223372036854775809 * to_integer(this->m_feerate.base.size) < to_integer(this->m_feerate.base.fee) * to_integer(virtual_bytes);",
                     "",
@@ -472,9 +540,10 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
                     "requires this->m_feerate.base.size != 0 implies to_integer(this->m_feerate.base.fee) <= 9223372036854775807;",
                     "",
                 ),
-                "CFeeRateGetFeePerKMissingSizeGuard" => {
-                    ("requires this->m_feerate.base.size > 0;", "")
-                }
+                "CFeeRateGetFeePerKMissingSizeGuard" => (
+                    "requires this->m_feerate.base.size > 0;",
+                    "requires this->m_feerate.base.size == 0; requires this->m_feerate.base.fee == 0i64;",
+                ),
                 "CFeeRateGetFeePerKMissingFeeAuthority" => ("views this->m_feerate.base.fee;", ""),
                 "CFeeRateGetFeePerKMissingLowerFit" => (
                     "requires -9223372036854775808 * to_integer(this->m_feerate.base.size) <= to_integer(this->m_feerate.base.fee) * 1000;",
@@ -493,10 +562,26 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
             let root_signature = format!("int64 {selected}(");
             let (helpers, root_source) = source.split_once(&root_signature).unwrap();
             assert!(root_source.contains(from), "missing mutation {name}");
-            let hostile = format!(
+            let mut hostile = format!(
                 "{helpers}{root_signature}{}",
                 root_source.replacen(from, to, 1)
             );
+            if name == "CFeeRateGetFeeMissingSizeGuard" {
+                // The signed fit bounds are inconsistent at a negative size.
+                // Keep them for positive sizes so this witness reaches EvaluateFeeUp.
+                hostile = hostile.replace(
+                    "requires this->m_feerate.base.size != 0 implies",
+                    "requires this->m_feerate.base.size > 0 implies",
+                );
+            }
+            if name == "CFeeRateGetFeePerKMissingSizeGuard" {
+                // The strict result-fit bound also excludes zero size. Remove
+                // it so the zero-sized witness reaches the callee's domain check.
+                hostile = hostile.replace(
+                    "requires to_integer(this->m_feerate.base.fee) * 1000 < 9223372036854775808 * to_integer(this->m_feerate.base.size);",
+                    "",
+                );
+            }
             let parsed = read_click_project(&sidecar, &hostile).unwrap();
             if name == "CFeeRateGetFeeNativeFeeBounds" {
                 verify_program_prepared_project(&parsed, &import)
@@ -516,7 +601,6 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
             let error = load_import(&config_path).unwrap_err();
             assert!(error.len() < 8000, "{error}");
         }
-        fs::remove_dir_all(root).unwrap();
         return;
     }
     if matches!(phase, None | Some(RoundingPhase::Tools))
@@ -533,63 +617,81 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
     {
         let sites =
             project_smart_tactic_source_sites(&project, &ProgramInputs::program(&import)).unwrap();
-        let first = sites.first().unwrap();
-        let position = project_tactic_source_position(
-            &project,
-            &ProgramInputs::program(&import),
-            &first.claim_label,
-            first.source_index,
-        )
-        .unwrap();
-        let expanded = expand_project_tactic_source_at(
-            &project,
-            &ProgramInputs::program(&import),
-            position.line,
-            position.column,
-        )
-        .unwrap();
+        let expanded = if let Some(first) = sites.first() {
+            let position = project_tactic_source_position(
+                &project,
+                &ProgramInputs::program(&import),
+                &first.claim_label,
+                first.source_index,
+            )
+            .unwrap();
+            expand_project_tactic_source_at(
+                &project,
+                &ProgramInputs::program(&import),
+                position.line,
+                position.column,
+            )
+            .unwrap()
+        } else {
+            // Mul already carries a fully explicit certificate.
+            assert_eq!(selected, "FeeFrac::Mul");
+            expand_project_claim_source_by_label(
+                &project,
+                &ProgramInputs::program(&import),
+                &claims::claim_in_project(
+                    &project,
+                    &ProgramInputs::program(&import),
+                    "ensures to_integer(result) == to_integer(a) * to_integer(b);\n} ‸by {",
+                ),
+            )
+            .unwrap()
+        };
         let rewritten = project.with_entry_source(expanded.clone());
         verify_program_prepared_project(&rewritten, &import)
             .expect("expanded upstream proof reverifies");
         let (session, _) =
-            C0VerificationSession::new_program_prepared_project(&project, &import).unwrap();
-        let sites = project_smart_tactic_source_sites(&rewritten, &ProgramInputs::program(&import))
-            .unwrap();
-        let first = sites.first().unwrap();
-        let position = project_tactic_source_position(
-            &rewritten,
-            &ProgramInputs::program(&import),
-            &first.claim_label,
-            first.source_index,
-        )
-        .unwrap();
+            ProgramVerificationSession::new_program_prepared_project(&project, &import).unwrap();
+        // Expansion may remove every smart tactic. Select the resulting
+        // claim itself for the retained-session check.
+        let offset = expanded.find("ensures ").expect("upstream result claim");
+        let prefix = &expanded[..offset];
+        let line = prefix.bytes().filter(|byte| *byte == b'\n').count() + 1;
+        let column = prefix.rsplit('\n').next().unwrap().len() + 1;
         session
-            .verify_at_project(&expanded, position.line, position.column)
+            .verify_at_project(&expanded, line, column)
             .expect("upstream retained audit agrees");
-        let false_source = source
-            .replace("ensures 0 == 0;", "ensures 0 == 1;")
-            .replace(
-                "ensures -9223372036854775808 <= to_integer(result);",
-                "ensures 9223372036854775807 <= to_integer(result);",
-            )
-            .replace("ensures result ==", "ensures result !=")
-            .replace(
-                "ensures to_integer(result) ==",
-                "ensures to_integer(result) !=",
+        // Bounded division has focused rounding/guard mutations below. A second
+        // whole-proof false-result search adds only a slow duplicate.
+        if !bounded_div {
+            let false_source = source
+                .replace("ensures 0 == 0;", "ensures 0 == 1;")
+                .replace(
+                    "ensures -9223372036854775808 <= to_integer(result);",
+                    "ensures 9223372036854775807 <= to_integer(result);",
+                )
+                .replace("ensures result ==", "ensures result !=")
+                .replace(
+                    "ensures to_integer(result) ==",
+                    "ensures to_integer(result) !=",
+                );
+            let false_project = read_click_project(&sidecar, &false_source).unwrap();
+            let Err(error) = verify_program_prepared_project(&false_project, &import) else {
+                panic!("false upstream claim must be refused");
+            };
+            assert!(
+                error.message().contains("unclosed goal"),
+                "{}",
+                error.message()
             );
-        let false_project = read_click_project(&sidecar, &false_source).unwrap();
-        let Err(error) = verify_program_prepared_project(&false_project, &import) else {
-            panic!("false upstream claim must be refused");
-        };
-        assert!(
-            error.message().contains("unclosed goal"),
-            "{}",
-            error.message()
-        );
+        }
     }
 
     if evaluation_caller && phase == Some(RoundingPhase::Tools) {
-        let label = format!("{selected}.ensures_0");
+        let label = claims::claim_in_project(
+            &project,
+            &ProgramInputs::program(&import),
+            &first_after(source, &format!("int64 {selected}("), "‸ensures"),
+        );
         let expanded = expand_project_claim_source_by_label(
             &project,
             &ProgramInputs::program(&import),
@@ -610,20 +712,29 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
         } else {
             "false"
         };
+        let evaluate = format!("int64 FeeFrac::EvaluateFee<{instance}>(");
         let expanded = expand_project_claim_source_by_label(
             &project,
             &ProgramInputs::program(&import),
-            &format!("FeeFrac::EvaluateFee<{instance}>.ensures_0"),
+            &claims::claim_in_project(
+                &project,
+                &ProgramInputs::program(&import),
+                &first_after(source, &evaluate, "‸ensures"),
+            ),
         )
         .unwrap();
         let rewritten = project.with_entry_source(expanded.clone());
         verify_program_prepared_project(&rewritten, &import).unwrap();
         let (session, _) =
-            C0VerificationSession::new_program_prepared_project(&project, &import).unwrap();
+            ProgramVerificationSession::new_program_prepared_project(&project, &import).unwrap();
         let position = project_tactic_source_position(
             &rewritten,
             &ProgramInputs::program(&import),
-            &format!("FeeFrac::EvaluateFee<{instance}>.contract"),
+            &claims::claim_in_project(
+                &rewritten,
+                &ProgramInputs::program(&import),
+                &first_after(&expanded, &evaluate, "} ‸by {"),
+            ),
             0,
         )
         .unwrap();
@@ -681,7 +792,7 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
             if phase == Some(RoundingPhase::Rejections) {
                 vec![
                     source.replace("views this->size;", ""),
-                    source.replace("requires this->size > 0;", ""),
+                    fee_evaluation_with_zero_size(source, down.then_some(fit)),
                     source.replace("requires 0 <= at_size;", ""),
                     // `at_size <= 2147483647` holds of any `int32`; removing it weakens nothing.
                     source.replace(fit, ""),
@@ -699,13 +810,13 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
                 ]
             } else if phase == Some(RoundingPhase::NumeratorRejections) {
                 let mut cases = vec![
-                    source.replace("apply(uint64_multiply_to_integer((uint64)this->fee, (uint64)at_size));", ""),
-                    source.replace(if down { "apply(uint64_divide_to_integer(((uint64)this->fee * (uint64)at_size), (uint64)(uint32)this->size));" } else { "apply(uint64_divide_to_integer(((((uint64)this->fee * (uint64)at_size) + (uint64)this->size) - 1u64), (uint64)(uint32)this->size));" }, ""),
+                    source.replace("apply(integer::uint64_multiply_to_integer(this->fee as uint64, at_size as uint64));", ""),
+                    source.replace(if down { "apply(integer::uint64_divide_to_integer((this->fee as uint64 * at_size as uint64), this->size as uint32 as uint64));" } else { "apply(integer::uint64_divide_to_integer((((this->fee as uint64 * at_size as uint64) + this->size as uint64) - 1u64), this->size as uint32 as uint64));" }, ""),
                 ];
                 if !down {
                     cases.extend([
-                        source.replace("apply(uint64_add_to_integer(((uint64)this->fee * (uint64)at_size), (uint64)this->size));", ""),
-                        source.replace("apply(uint64_subtract_to_integer((((uint64)this->fee * (uint64)at_size) + (uint64)this->size), 1u64));", ""),
+                        source.replace(RESULT_FIT_ADJUSTED_NUMERATOR_ADD, ""),
+                        source.replace(RESULT_FIT_ADJUSTED_NUMERATOR_SUBTRACT, ""),
                         source.replace("== to_integer(this->fee) * to_integer(at_size) + to_integer(this->size) - 1", "== to_integer(this->fee) * to_integer(at_size) + to_integer(this->size) - 2"),
                     ]);
                 }
@@ -718,7 +829,9 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
                     source
                         .replace("requires this->fee < 8589934592i64;", "")
                         .replace("requires to_integer(this->fee) <= 8589934591;", ""),
-                    source.replace("requires 0 <= to_integer(this->fee);", ""),
+                    source
+                        .replace("requires this->fee >= 0i64;", "")
+                        .replace("requires 0 <= to_integer(this->fee);", ""),
                 ]
             } else {
                 assert!(phase == Some(RoundingPhase::RoundingRejections));
@@ -755,7 +868,7 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
                     source.replace("views this->size;", ""),
                 ],
                 RoundingPhase::Rejections => vec![
-                    source.replace("requires this->size > 0;", ""),
+                    fee_evaluation_with_zero_size(source, Some(if down { upper } else { lower })),
                     source.replace("requires 0 <= at_size;", ""),
                     // `at_size <= 2147483647` holds of any `int32`; removing it weakens nothing.
                 ],
@@ -764,24 +877,24 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
                     vec![source.replace(lower, ""), source.replace(upper, ""), source.replace(strict, &strict.replace(" < ", " <= "))]
                 }
                 RoundingPhase::TransportRejections => vec![
-                    source.replace("apply(int64_greater_equal_to_integer(this->fee, 0i64));", "have to_integer(this->fee) < 0 by auto();"),
-                    source.replace("apply(int64_less_than_to_integer(this->fee, 8589934592i64));", "have to_integer(this->fee) >= 8589934592 by auto();"),
+                    source.replace("have 0 <= to_integer(this->fee) by { deduce(this->fee >= 0i64); }", "have to_integer(this->fee) < 0;"),
+                    source.replace("have to_integer(this->fee) <= 8589934591 by { deduce(this->fee < 8589934592i64); }", "have to_integer(this->fee) >= 8589934592;"),
                 ],
                 RoundingPhase::RoundingRejections => vec![
                     source.replace(if down { "(to_integer(result) + 1) * to_integer(this->size)" } else { "(to_integer(result) + -1) * to_integer(this->size)" }, "to_integer(result) * to_integer(this->size)"),
                     source.replace(if down { "to_integer(result) * to_integer(this->size) <= to_integer(this->fee) * to_integer(at_size)" } else { "to_integer(this->fee) * to_integer(at_size) <= to_integer(result) * to_integer(this->size)" }, if down { "to_integer(result) * to_integer(this->size) < to_integer(this->fee) * to_integer(at_size)" } else { "to_integer(this->fee) * to_integer(at_size) < to_integer(result) * to_integer(this->size)" }),
                 ],
                 RoundingPhase::NumeratorRejections => vec![
-                    source.replace("apply(uint64_multiply_to_integer((uint64)this->fee, (uint64)at_size));", ""),
-                    source.replace("to_integer(product) == to_integer(this->fee) * to_integer(at_size)", "to_integer(product) == to_integer(this->fee) * to_integer(at_size) + 1"),
-                    source.replace("to_integer(negative_product) == to_integer(this->fee) * to_integer(at_size)", "to_integer(negative_product) == to_integer(this->fee) * to_integer(at_size) + 1"),
-                    source.replace(if down { "apply(uint64_divide_to_integer(((uint64)this->fee * (uint64)at_size), (uint64)(uint32)this->size));" } else { "apply(uint64_divide_to_integer(((((uint64)this->fee * (uint64)at_size) + (uint64)this->size) - 1u64), (uint64)(uint32)this->size));" }, ""),
+                    source.replace("apply(integer::uint64_multiply_to_integer(this->fee as uint64, at_size as uint64));", ""),
+                    source.replace("to_integer(this->fee) * to_integer(at_size) == to_integer(product)", "to_integer(this->fee) * to_integer(at_size) == to_integer(product) + 1"),
+                    source.replace("to_integer(this->fee) * to_integer(at_size) == to_integer(negative_product)", "to_integer(this->fee) * to_integer(at_size) == to_integer(negative_product) + 1"),
+                    source.replace(if down { "apply(integer::uint64_divide_to_integer((this->fee as uint64 * at_size as uint64), this->size as uint32 as uint64));" } else { "apply(integer::uint64_divide_to_integer((((this->fee as uint64 * at_size as uint64) + this->size as uint64) - 1u64), this->size as uint32 as uint64));" }, ""),
                 ],
                 RoundingPhase::AdjustedNumeratorRejections => {
                     assert!(!down);
                     vec![
-                        source.replace("apply(uint64_add_to_integer(((uint64)this->fee * (uint64)at_size), (uint64)this->size));", ""),
-                        source.replace("apply(uint64_subtract_to_integer((((uint64)this->fee * (uint64)at_size) + (uint64)this->size), 1u64));", ""),
+                        source.replace(RESULT_FIT_ADJUSTED_NUMERATOR_ADD, ""),
+                        source.replace(RESULT_FIT_ADJUSTED_NUMERATOR_SUBTRACT, ""),
                         source.replace("== to_integer(this->fee) * to_integer(at_size) + to_integer(this->size) - 1", "== to_integer(this->fee) * to_integer(at_size) + to_integer(this->size) - 2"),
                     ]
                 }
@@ -803,7 +916,7 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
                 let strict = if down { upper } else { lower };
                 vec![
                     source.replace("views this->size;", ""),
-                    source.replace("requires this->size > 0;", ""),
+                    fee_evaluation_with_zero_size(source, Some(if down { upper } else { lower })),
                     source.replace("requires 0 <= at_size;", ""),
                     // `at_size <= 2147483647` holds of any `int32`; removing it weakens nothing.
                     source.replace(lower, ""),
@@ -813,7 +926,7 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
             } else {
                 vec![
                     source.replace(if name.ends_with("Negative") { "requires not (this->fee >= 0i64);" } else { "requires this->fee >= 0i64 and not (this->fee < 8589934592i64);" }, ""),
-                    source.replace("to_integer(product) == to_integer(this->fee) * to_integer(at_size)", "to_integer(product) == to_integer(this->fee) * to_integer(at_size) + 1"),
+                    source.replace("to_integer(this->fee) * to_integer(at_size) == to_integer(product)", "to_integer(this->fee) * to_integer(at_size) == to_integer(product) + 1"),
                     source.replace(if down { "(to_integer(result) + 1) * to_integer(this->size)" } else { "(to_integer(result) + -1) * to_integer(this->size)" }, "to_integer(result) * to_integer(this->size)"),
                     source.replace(if down { "to_integer(result) * to_integer(this->size) <= to_integer(this->fee) * to_integer(at_size)" } else { "to_integer(this->fee) * to_integer(at_size) <= to_integer(result) * to_integer(this->size)" }, if down { "to_integer(result) * to_integer(this->size) < to_integer(this->fee) * to_integer(at_size)" } else { "to_integer(this->fee) * to_integer(at_size) < to_integer(result) * to_integer(this->size)" }),
                 ]
@@ -837,8 +950,8 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
                         "to_integer(result) * to_integer(this->size)",
                     ),
                     source.replace(
-                        "apply(int64_less_than_to_integer(this->fee, 8589934592i64));",
-                        "have to_integer(this->fee) >= 8589934592 by auto();",
+                        "have to_integer(this->fee) <= 8589934591 by { deduce(this->fee < 8589934592i64); }",
+                        "have to_integer(this->fee) >= 8589934592;",
                     ),
                 ]
             }
@@ -847,11 +960,11 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
                 assert!(selected.ends_with("Up"));
                 vec![
                     source.replace(
-                        "apply(uint64_add_to_integer(((uint64)this->fee * (uint64)at_size), (uint64)this->size));",
+                        "have to_integer(((this->fee as uint64 * at_size as uint64) + this->size as uint64)) == to_integer((this->fee as uint64 * at_size as uint64)) + to_integer(this->size as uint64);",
                         "",
                     ),
                     source.replace(
-                        "apply(uint64_subtract_to_integer((((uint64)this->fee * (uint64)at_size) + (uint64)this->size), 1u64));",
+                        "have to_integer((((this->fee as uint64 * at_size as uint64) + this->size as uint64) - 1u64)) == to_integer(((this->fee as uint64 * at_size as uint64) + this->size as uint64)) - to_integer(1u64);",
                         "",
                     ),
                     source.replace(
@@ -873,7 +986,9 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
                     source
                         .replace("requires this->fee < 8589934592i64;", "")
                         .replace("requires to_integer(this->fee) <= 8589934591;", ""),
-                    source.replace("requires 0 <= to_integer(this->fee);", ""),
+                    source
+                        .replace("requires this->fee >= 0i64;", "")
+                        .replace("requires 0 <= to_integer(this->fee);", ""),
                     source.replace(
                         "ensures to_integer(result) == truncating_quotient(",
                         "ensures to_integer(result) != truncating_quotient(",
@@ -913,8 +1028,8 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
                             "< to_integer(result) * to_integer(this->size)",
                         ),
                     source.replace(
-                        "to_integer(product) == to_integer(this->fee) * to_integer(at_size)",
-                        "to_integer(product) == to_integer(this->fee) * to_integer(at_size) + 1",
+                        "to_integer(this->fee) * to_integer(at_size) == to_integer(product)",
+                        "to_integer(this->fee) * to_integer(at_size) == to_integer(product) + 1",
                     ),
                     source.replace(
                         if selected.ends_with("Down") {
@@ -944,13 +1059,35 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
                 panic!("{name} accepted hostile case {index}");
             };
             assert!(error.message().len() < 8000);
+            if matches!(
+                phase,
+                Some(
+                    RoundingPhase::NumeratorRejections | RoundingPhase::AdjustedNumeratorRejections
+                )
+            ) {
+                assert_eq!(
+                    error.kind(),
+                    click::surface::ClickErrorKind::Proof,
+                    "{}",
+                    error.message()
+                );
+                assert!(
+                    !error.message().contains("budget exhausted"),
+                    "{}",
+                    error.message()
+                );
+            }
         }
     }
     if bounded_div && phase == Some(RoundingPhase::FullExpansion) {
         let expanded = expand_project_claim_source_by_label(
             &project,
             &ProgramInputs::program(&import),
-            "FeeFrac::Div.ensures_0",
+            &claims::claim_in_project(
+                &project,
+                &ProgramInputs::program(&import),
+                "requires d <= 2147483647;\n    ‸ensures",
+            ),
         )
         .unwrap();
         verify_program_prepared_project(&project.with_entry_source(expanded), &import).unwrap();
@@ -958,9 +1095,9 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
     if result_fit_div && phase == Some(RoundingPhase::Rejections) {
         let down = name.ends_with("Down");
         let mode_guard = if down {
-            "requires round_down != 0;"
+            "requires round_down == true;"
         } else {
-            "requires round_down == 0;"
+            "requires round_down == false;"
         };
         let lower = if down {
             "requires -9223372036854775808 * to_integer(d) <= to_integer(n);"
@@ -1008,18 +1145,14 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
             "to_integer(n) <= to_integer(result) * to_integer(d)"
         };
         let correction = if down {
-            "apply(integer_lower_correction_bound(to_integer(n), to_integer(d), to_integer(quot), to_integer(mod), -9223372036854775808));"
+            "apply(integer::lower_correction_bound(to_integer(n), to_integer(d), to_integer(quot), to_integer(mod), -9223372036854775808));"
         } else {
-            "apply(integer_upper_correction_bound(to_integer(n), to_integer(d), to_integer(quot), to_integer(mod), 9223372036854775807));"
+            "apply(integer::upper_correction_bound(to_integer(n), to_integer(d), to_integer(quot), to_integer(mod), 9223372036854775807));"
         };
         for hostile in [
             source.replace(strict_bound, bad_bound),
             source.replace(inclusive, &inclusive.replace(" <= ", " < ")),
             source.replace(correction, ""),
-            source.replace(
-                "integer_cast_identity bounds [0, 1]",
-                "integer_cast_identity bounds [1, 0]",
-            ),
             source.replace(
                 "ensures -9223372036854775808 <= to_integer(result);",
                 "ensures to_integer(result) == 9223372036854775808;",
@@ -1036,20 +1169,20 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
     if name == "FeeFracDivBounded" && phase == Some(RoundingPhase::Rejections) {
         for hostile in [
             source.replace(
-                "round_down != 0 implies to_integer(result) * to_integer(d) <= to_integer(n)",
-                "round_down != 0 implies to_integer(result) * to_integer(d) < to_integer(n)",
+                "round_down == true implies to_integer(result) * to_integer(d) <= to_integer(n)",
+                "round_down == true implies to_integer(result) * to_integer(d) < to_integer(n)",
             ),
             source.replace(
-                "round_down != 0 implies to_integer(n) < (to_integer(result) + 1) * to_integer(d)",
-                "round_down != 0 implies to_integer(n) < to_integer(result) * to_integer(d)",
+                "round_down == true implies to_integer(n) < (to_integer(result) + 1) * to_integer(d)",
+                "round_down == true implies to_integer(n) < to_integer(result) * to_integer(d)",
             ),
             source.replace(
-                "round_down == 0 implies to_integer(n) <= to_integer(result) * to_integer(d)",
-                "round_down == 0 implies to_integer(n) < to_integer(result) * to_integer(d)",
+                "round_down == false implies to_integer(n) <= to_integer(result) * to_integer(d)",
+                "round_down == false implies to_integer(n) < to_integer(result) * to_integer(d)",
             ),
             source.replace(
-                "round_down == 0 implies (to_integer(result) + -1) * to_integer(d) < to_integer(n)",
-                "round_down == 0 implies to_integer(result) * to_integer(d) < to_integer(n)",
+                "round_down == false implies (to_integer(result) + -1) * to_integer(d) < to_integer(n)",
+                "round_down == false implies to_integer(result) * to_integer(d) < to_integer(n)",
             ),
             source.replace(
                 "requires -9223372036854775808 * to_integer(d) <= to_integer(n);",
@@ -1066,10 +1199,7 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
                 "ensures -9223372036854775808 <= to_integer(result);",
                 "ensures to_integer(result) == 9223372036854775808;",
             ),
-            source.replace(
-                "integer_cast_identity bounds [0, 1]",
-                "integer_cast_identity bounds [1, 0]",
-            ),
+
         ] {
             let parsed = read_click_project(&sidecar, &hostile).unwrap();
             let error = verify_program_prepared_project(&parsed, &import).unwrap_err();
@@ -1096,9 +1226,7 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
                 .unwrap()
                 .strip_suffix(';')
                 .unwrap();
-            intrinsic_proofs.push_str(&format!(
-                "have {bound} by {{ arithmetic_certificate {{ type_range => {bound}; conclusion 0; }} }}\n"
-            ));
+            intrinsic_proofs.push_str(&format!("have {bound} by {{ deduce(); }}\n"));
         }
         full_domain = full_domain.replacen("} by {", &format!("}} by {{\n{intrinsic_proofs}"), 1);
         let parsed = read_click_project(&sidecar, &full_domain).unwrap();
@@ -1143,10 +1271,10 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
             );
         }
     }
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn pinned_upstream_fee_frac_mul_reexports_and_verifies() {
     check_upstream_fee_frac(
@@ -1157,24 +1285,28 @@ fn pinned_upstream_fee_frac_mul_reexports_and_verifies() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn pinned_upstream_fee_frac_div_imports_and_retains_native_proof_obligations() {
     check_upstream_fee_frac("FeeFrac::Div", "FeeFracDivImported", "");
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.2s in the parallel gate"]
 fn pinned_upstream_fee_frac_div_consteval_contract_reaches_runtime_string_view_boundary() {
     check_upstream_fee_frac("FeeFrac::Div", "FeeFracDivConstevalRefused", "");
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.2s in the parallel gate"]
 fn pinned_upstream_fee_frac_div_refuses_unmodelled_library_assume() {
     check_upstream_fee_frac("FeeFrac::Div", "FeeFracDivRefused", "");
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2s in the parallel gate"]
 fn pinned_upstream_fee_frac_isempty_reexports_and_verifies() {
     check_upstream_fee_frac(
@@ -1185,6 +1317,7 @@ fn pinned_upstream_fee_frac_isempty_reexports_and_verifies() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn pinned_upstream_fee_frac_add_reexports_and_verifies() {
     check_upstream_fee_frac(
@@ -1195,6 +1328,7 @@ fn pinned_upstream_fee_frac_add_reexports_and_verifies() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2s in the parallel gate"]
 fn pinned_upstream_fee_frac_addself_reexports_and_verifies() {
     check_upstream_fee_frac(
@@ -1205,6 +1339,7 @@ fn pinned_upstream_fee_frac_addself_reexports_and_verifies() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2s in the parallel gate"]
 fn pinned_upstream_fee_frac_subtract_reexports_and_verifies() {
     check_upstream_fee_frac(
@@ -1215,6 +1350,7 @@ fn pinned_upstream_fee_frac_subtract_reexports_and_verifies() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2s in the parallel gate"]
 fn pinned_upstream_fee_frac_subtractself_reexports_and_verifies() {
     check_upstream_fee_frac(
@@ -1294,6 +1430,23 @@ fn pinned_span_fixture_with_exact_dependencies(
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: pinned libstdc++ by-value span proof and replay"]
+fn libstdcxx_span_by_value_caller_uses_the_verified_helper() {
+    let (root, import) = pinned_span_fixture_with_exact_dependencies(
+        "by-value-helper",
+        span_by_value::CPP,
+        &[
+            "sysroot/usr/include/c++/12/span",
+            "sysroot/usr/include/x86_64-linux-gnu/c++/12/bits/c++config.h",
+        ],
+    );
+    span_by_value::check(&root, &import);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 // The actual archived declaration is an empty scoped enum. Forwarding all of
 // its native values must work without inventing enumerators or backing access.
@@ -1324,7 +1477,8 @@ fn pinned_std_byte_values_verify_with_native_integer_contracts_offline() {
     assert_eq!(name, "std::byte");
     assert!(*is_scoped && *is_fixed);
     assert_eq!(span.file, header);
-    let source = "verifying \"span-probe.cpp\"; uint8 probe(uint8 value) { ensures result == value; } by { execute(); simp(); }";
+    let source =
+        "verifying \"span-probe.cpp\"; uint8 probe(uint8 value) { ensures result == value; }";
     let path = root.join("byte.click");
     fs::write(&path, source).unwrap();
     let project = read_click_project(&path, source).unwrap();
@@ -1332,17 +1486,25 @@ fn pinned_std_byte_values_verify_with_native_integer_contracts_offline() {
     let expanded = expand_project_claim_source_by_label(
         &project,
         &ProgramInputs::program(&import),
-        "probe.contract",
+        &claims::claim_in_project(
+            &project,
+            &ProgramInputs::program(&import),
+            "verifying \"span-probe.cpp\"; uint8 probe(uint8 value) { ‸ensures",
+        ),
     )
     .unwrap();
     let rewritten = project.with_entry_source(expanded.clone());
     verify_program_prepared_project(&rewritten, &import).unwrap();
     let (session, _) =
-        C0VerificationSession::new_program_prepared_project(&project, &import).unwrap();
+        ProgramVerificationSession::new_program_prepared_project(&project, &import).unwrap();
     let position = project_tactic_source_position(
         &rewritten,
         &ProgramInputs::program(&import),
-        "probe.contract",
+        &claims::claim_in_project(
+            &rewritten,
+            &ProgramInputs::program(&import),
+            "verifying \"span-probe.cpp\"; uint8 probe(uint8 value) { ‸ensures",
+        ),
         0,
     )
     .unwrap();
@@ -1355,6 +1517,7 @@ fn pinned_std_byte_values_verify_with_native_integer_contracts_offline() {
 // A nominal template argument must survive even if its record fields never
 // mention the enum. This closes the offline declaration-authentication gap.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn pinned_std_byte_template_record_keeps_nominal_argument() {
     let (root, import) = pinned_span_fixture_with_exact_dependencies(
@@ -1370,13 +1533,60 @@ fn pinned_std_byte_template_record_keeps_nominal_argument() {
         .unwrap();
     assert_eq!(record.byte_template_arguments.len(), 1);
     assert_eq!(record.byte_template_arguments[0].index, 0);
-    let source = "verifying \"span-probe.cpp\"; int32 probe(const struct Holder__std_byte& h) { views h.value; ensures result == h.value; } by { execute(); simp(); }";
-    check_pinned_byte_proof(&root, &import, source);
+    let source = "verifying \"span-probe.cpp\"; int32 probe(const struct Holder__std_byte& h) { views h.value; ensures result == h.value; }";
+    check_pinned_byte_proof(&root, &import, source, "‸ensures result == h.value");
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: pinned C++ construction return with two active views"]
+fn pinned_aggregate_return_separates_destination_from_views() {
+    let (root, import) = pinned_span_fixture_with_exact_dependencies(
+        "aggregate-return-from-views",
+        r#"
+struct Triple { int left; int right; int tag; };
+Triple make_triple(const int* left, const int* right) noexcept;
+Triple probe(const int* left, const int* right) noexcept {
+    return make_triple(left, right);
+}
+"#,
+        &[],
+    );
+    let source = r#"verifying "span-probe.cpp";
+extern struct Triple make_triple(const int32* left, const int32* right) {
+    views left[0..1];
+    views right[0..1];
+    ensures result.left == left[0];
+    ensures result.right == right[0];
+    ensures result.tag == 42;
+}
+struct Triple probe(const int32* left, const int32* right) {
+    views left[0..1];
+    views right[0..1];
+    ensures result.left == left[0];
+    ensures result.right == right[0];
+    ensures result.tag == 42;
+} by {
+    have separate(memory(((&result) as (uint8 *))[0..12]), memory(left[0..1])) by { close(); }
+    have separate(memory(((&result) as (uint8 *))[0..12]), memory(right[0..1])) by { close(); }
+    step() {
+        requires separate(
+            memory(((&result) as (uint8 *))[0..12]),
+            memory(left[0..1]) * memory(right[0..1])
+        ) by { close(); }
+    }
+    step_until(function.exit);
+    close();
+}
+"#;
+    check_pinned_writable_span_proof(&root, &import, source, "ensures result.tag == 42;\n} ‸by {");
+    fs::remove_dir_all(root).unwrap();
 }
 
 // The selected assumed interface preserves the descriptor's address and
 // length. Reading its fields requires views, but grants no backing authority.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.8s in the parallel gate"]
 fn pinned_writable_byte_span_reference_preserves_view_offline() {
     let (root, import) = pinned_span_fixture_with_exact_dependencies(
@@ -1388,15 +1598,22 @@ fn pinned_writable_byte_span_reference_preserves_view_offline() {
             "sysroot/usr/include/x86_64-linux-gnu/c++/12/bits/c++config.h",
         ],
     );
-    let source = "verifying \"span-probe.cpp\"; std::span<std::byte> probe(const std::span<int>& span) { views std_span_data(span); views std_span_size(span); ensures std_span_data(result) == (uint8*)std_span_data(span); ensures std_span_size(result) == std_span_size(span) * 4u64; ensures std_span_data(span) == old(std_span_data(span)); ensures std_span_size(span) == old(std_span_size(span)); } by { execute(); simp(); }";
-    check_pinned_byte_proof(&root, &import, source);
+    let source = include_str!("fixtures/cpp-byte-output/span-reference-return.click");
+    check_pinned_writable_span_proof(
+        &root,
+        &import,
+        source,
+        "‸ensures std_span_data(result) == std_span_data(span) as (uint8 *)",
+    );
+    fs::remove_dir_all(root).unwrap();
 }
 
-// Keep the fixed by-value source and true claim for the documented snapshot
-// proof gap. Restore the positive E/R check when that gap is repaired.
+// Explicit copying and return-frame links preserve the unchanged by-value
+// source and both its pointer and length claims through parameter retirement.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: pinned C++ by-value span certificate round trip"]
-fn pinned_writable_byte_span_by_value_preserves_pointer_snapshot() {
+fn pinned_writable_byte_span_by_value_preserves_pointer_state() {
     let (root, import) = pinned_span_fixture_with_exact_dependencies(
         "writable-byte-span",
         "#include <span.h>\nstd::span<std::byte> probe(std::span<int> span) noexcept { return std::as_writable_bytes(span); }\n",
@@ -1406,12 +1623,83 @@ fn pinned_writable_byte_span_by_value_preserves_pointer_snapshot() {
             "sysroot/usr/include/x86_64-linux-gnu/c++/12/bits/c++config.h",
         ],
     );
-    let source = "verifying \"span-probe.cpp\"; std::span<std::byte> probe(std::span<int> span) { ensures std_span_data(result) == old((uint8*)std_span_data(span)); ensures std_span_size(result) == old(std_span_size(span)) * 4u64; } by { execute(); simp(); }";
-    check_pinned_byte_proof(&root, &import, source);
+    let source = include_str!("fixtures/cpp-byte-output/span-return.click");
+    fs::write(root.join("byte.click"), source).unwrap();
+    let project = read_click_project(&root.join("byte.click"), source).unwrap();
+    let (session, verified) =
+        ProgramVerificationSession::new_program_prepared_project(&project, &import)
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+    let expanded = click::surface::expand_verified_function_claim_source_by_label(
+        source,
+        &verified,
+        &claims::claim_in_project(&project, &ProgramInputs::program(&import), "} ‸by"),
+    )
+    .unwrap()
+    .unwrap();
+    let rewritten = project.with_entry_source(expanded.clone());
+    let probe = claims::claim_in_project(&rewritten, &ProgramInputs::program(&import), "} ‸by");
+    let position = project_tactic_source_position(
+        &rewritten,
+        &ProgramInputs::program(&import),
+        &claims::claim_in_project(&rewritten, &ProgramInputs::program(&import), "} ‸by"),
+        0,
+    )
+    .unwrap();
+    click::surface::without_proof_search_for_claim(&probe, || {
+        session
+            .verify_at_project(&expanded, position.line, position.column)
+            .map_err(|error| error.report())
+    })
+    .unwrap_or_else(|error| panic!("retained: {error}"));
+    drop(session);
+    click::surface::without_proof_search_for_claim(&probe, || {
+        verify_program_prepared_project(&rewritten, &import).map_err(|error| error.report())
+    })
+    .unwrap_or_else(|error| panic!("cold: {error}"));
     fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: copied span return rejects false pointer and length claims"]
+fn pinned_writable_byte_span_return_rejects_changed_fields() {
+    let (root, import) = pinned_span_fixture_with_exact_dependencies(
+        "writable-byte-span-return-controls",
+        "#include <span.h>\nstd::span<std::byte> probe(std::span<int> span) noexcept { return std::as_writable_bytes(span); }\n",
+        &[
+            "sysroot/usr/include/c++/12/cstddef",
+            "sysroot/usr/include/c++/12/span",
+            "sysroot/usr/include/x86_64-linux-gnu/c++/12/bits/c++config.h",
+        ],
+    );
+    let source = include_str!("fixtures/cpp-byte-output/span-return.click");
+    for (from, to) in [
+        (
+            "ensures std_span_data(result) == old(std_span_data(span) as (uint8 *));",
+            "ensures std_span_data(result) == old(std_span_data(span) as (uint8 *)) + 1;",
+        ),
+        (
+            "ensures std_span_size(result) == old(std_span_size(span)) * 4u64;",
+            "ensures std_span_size(result) == old(std_span_size(span)) * 4u64 + 1u64;",
+        ),
+    ] {
+        let changed = source.replacen(from, to, 1);
+        assert_ne!(changed, source);
+        fs::write(root.join("byte.click"), &changed).unwrap();
+        let project = read_click_project(&root.join("byte.click"), &changed).unwrap();
+        let error = verify_program_prepared_project(&project, &import).expect_err(to);
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{}",
+            error.report()
+        );
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: repeated offline artifact and contract refusals"]
 fn pinned_byte_template_metadata_and_span_authority_are_checked() {
     let (root, import) = pinned_span_fixture_with_exact_dependencies(
@@ -1487,10 +1775,10 @@ fn pinned_byte_template_metadata_and_span_authority_are_checked() {
             "sysroot/usr/include/x86_64-linux-gnu/c++/12/bits/c++config.h",
         ],
     );
-    let base = "verifying \"span-probe.cpp\"; std::span<std::byte> probe(std::span<int> span) { ensures std_span_size(result) == std_span_size(span) * 4u64; } by { execute(); simp(); }";
+    let base = "verifying \"span-probe.cpp\"; std::span<std::byte> probe(std::span<int> span) { ensures std_span_size(result) == std_span_size(span) * 4u64; }";
     for bad in [
         base.replace(" * 4u64", " * 3u64"),
-        base.replace("ensures std_span_size(result)", "ensures std_span_data(result) == (uint8*)std_span_data(span) + 1; ensures std_span_size(result)"),
+        base.replace("ensures std_span_size(result)", "ensures std_span_data(result) == std_span_data(span) as (uint8 *) + 1; ensures std_span_size(result)"),
         base.replace("ensures std_span_size(result)", "ensures 1u64 <= std_span_size(result); ensures std_span_size(result)"),
         base.replace(
             "ensures std_span_size(result)",
@@ -1502,7 +1790,7 @@ fn pinned_byte_template_metadata_and_span_authority_are_checked() {
         assert!(verify_program_prepared_project(&project, &import).is_err());
     }
     let (root, import) = pinned_span_fixture_with_exact_dependencies(
-        "writable-byte-span-reference",
+        "writable-byte-span-reference-authority",
         "#include <span.h>\nstd::span<std::byte> probe(const std::span<int>& span) noexcept { return std::as_writable_bytes(span); }\n",
         &[
             "sysroot/usr/include/c++/12/cstddef",
@@ -1510,20 +1798,35 @@ fn pinned_byte_template_metadata_and_span_authority_are_checked() {
             "sysroot/usr/include/x86_64-linux-gnu/c++/12/bits/c++config.h",
         ],
     );
-    let source = "verifying \"span-probe.cpp\"; std::span<std::byte> probe(const std::span<int>& span) { views std_span_data(span); views std_span_size(span); ensures std_span_data(result) == (uint8*)std_span_data(span); ensures std_span_size(result) == std_span_size(span) * 4u64; ensures std_span_data(span) == old(std_span_data(span)); ensures std_span_size(span) == old(std_span_size(span)); } by { execute(); simp(); }";
-    check_pinned_byte_proof(&root, &import, source);
+    let source = include_str!("fixtures/cpp-byte-output/span-reference-return.click");
+    check_pinned_byte_proof(
+        &root,
+        &import,
+        source,
+        "‸ensures std_span_data(result) == std_span_data(span) as (uint8 *)",
+    );
     for field in ["std_span_data", "std_span_size"] {
         let bad = source.replace(&format!("views {field}(span);"), "");
         fs::write(root.join("bad.click"), &bad).unwrap();
         let project = read_click_project(&root.join("bad.click"), &bad).unwrap();
-        assert!(verify_program_prepared_project(&project, &import).is_err());
+        let error = verify_program_prepared_project(&project, &import)
+            .expect_err("copying the span needs the missing field view");
+        assert_eq!(error.kind(), click::surface::ClickErrorKind::Proof);
+        let report = error.report();
+        assert!(
+            report.contains("missing resource fact `views ") && report.contains("copy aggregate"),
+            "{field}: {}",
+            error.report()
+        );
     }
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 16s in the parallel gate"]
 fn pinned_upstream_money_range_reexports_and_verifies_in_normal_gate() {
-    let manifest: serde_json::Value = serde_json::from_str(PROVENANCE).unwrap();
+    let manifest: serde_json::Value = serde_json::from_str(FIXTURE_MANIFEST).unwrap();
     assert_eq!(
         manifest["bitcoin_commit"],
         "9be056a8a72b624dae9623b2f7bded92c2a21c91"
@@ -1629,17 +1932,15 @@ fn pinned_upstream_money_range_reexports_and_verifies_in_normal_gate() {
     // corpus fixture; it has no loop and no callee, so it owes no measure.
     let (verification, profile) =
         instrumentation::collect(|| verify_program_prepared_project(&project, &imported));
-    verification.expect("verify the exact inclusive range contract and four boundary calls");
-    let finished_claims = profile
-        .iter()
-        .filter_map(|event| match event {
-            VerificationEvent::ClaimFinished { key, .. } => Some(key.as_str()),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
+    verification.expect("verify the exact inclusive range contract");
+    // Whole-contract proof checking reports completion of the function; it
+    // does not run the compatibility per-claim certification pass.
     assert!(
-        !finished_claims.is_empty(),
-        "profile must observe checked claims"
+        profile.iter().any(|event| matches!(event,
+            VerificationEvent::FunctionFinished { name, .. }
+                if display_source_names(name) == "MoneyRange"
+        )),
+        "profile must observe the checked MoneyRange function"
     );
     assert!(
         profile
@@ -1651,36 +1952,19 @@ fn pinned_upstream_money_range_reexports_and_verifies_in_normal_gate() {
         project_smart_tactic_source_sites(&project, &ProgramInputs::program(&imported)).unwrap();
     assert_eq!(
         sites.len(),
-        14,
+        6,
         "audit must cover every upstream smart tactic"
     );
-    for event in &profile {
-        if let VerificationEvent::TacticFinished { tactic, .. } = event {
-            project_tactic_source_position(
-                &project,
-                &ProgramInputs::program(&imported),
-                &tactic.claim,
-                tactic.source_index,
-            )
-            .expect("each profiled tactic must resolve to its upstream sidecar position");
-        }
-    }
-    for claim in [
-        "MoneyRange.contract",
-        "below_range_is_false.ensures_0",
-        "zero_is_in_range.ensures_0",
-        "max_money_is_in_range.ensures_0",
-        "above_range_is_false.ensures_0",
-    ] {
+    {
+        let claim =
+            &claims::claim_in_project(&project, &ProgramInputs::program(&imported), "} ‸by");
         assert!(
-            sites.iter().any(|site| site.claim_label == claim),
+            sites.iter().any(|site| site.claim_label == *claim),
             "{claim} has no source-selectable smart tactic"
         );
-        let profiled_claim = if claim.ends_with(".ensures_0") {
-            claim.replace(".ensures_0", ".contract")
-        } else {
-            claim.to_owned()
-        };
+        // A clause under the function's grouped proof is named by the
+        // grouped proof, so the profile records the same claim.
+        let profiled_claim = claim.to_owned();
         assert!(
             profile.iter().any(|event| matches!(event,
                 VerificationEvent::TacticFinished { tactic, .. } if tactic.claim == profiled_claim
@@ -1692,12 +1976,12 @@ fn pinned_upstream_money_range_reexports_and_verifies_in_normal_gate() {
     let expanded_contract = expand_project_claim_source_by_label(
         &project,
         &ProgramInputs::program(&imported),
-        "MoneyRange.contract",
+        &claims::claim_in_project(&project, &ProgramInputs::program(&imported), "} ‸by"),
     )
     .expect("the documented claim expansion must use the locked upstream import");
     verify_program_prepared_project(&project.with_entry_source(expanded_contract), &imported)
         .expect("the documented expanded range claim must reverify");
-    for site in sites {
+    for site in &sites {
         let claim = site.claim_label.as_str();
         let position = project_tactic_source_position(
             &project,
@@ -1706,11 +1990,7 @@ fn pinned_upstream_money_range_reexports_and_verifies_in_normal_gate() {
             site.source_index,
         )
         .expect("each upstream claim has a selectable tactic");
-        let profiled_claim = if claim.ends_with(".ensures_0") {
-            claim.replace(".ensures_0", ".contract")
-        } else {
-            claim.to_owned()
-        };
+        let profiled_claim = claim.to_owned();
         let profiled_position = project_tactic_source_position(
             &project,
             &ProgramInputs::program(&imported),
@@ -1726,24 +2006,28 @@ fn pinned_upstream_money_range_reexports_and_verifies_in_normal_gate() {
             position.column,
         )
         .expect("expand a tactic against the same locked import");
-        assert_ne!(expanded, SIDECAR);
         let rewritten = project.with_entry_source(expanded.clone());
-        let remaining =
-            project_smart_tactic_source_sites(&rewritten, &ProgramInputs::program(&imported))
-                .expect("expanded proof remains source-inventoriable")
-                .into_iter()
+        if expanded == SIDECAR {
+            assert_eq!(
+                site.tactic_name, "close",
+                "only a checked close may replay verbatim"
+            );
+        } else {
+            let remaining =
+                project_smart_tactic_source_sites(&rewritten, &ProgramInputs::program(&imported))
+                    .expect("expanded proof remains source-inventoriable")
+                    .into_iter()
+                    .filter(|candidate| candidate.claim_label == claim)
+                    .count();
+            let original = sites
+                .iter()
                 .filter(|candidate| candidate.claim_label == claim)
                 .count();
-        let original =
-            project_smart_tactic_source_sites(&project, &ProgramInputs::program(&imported))
-                .unwrap()
-                .into_iter()
-                .filter(|candidate| candidate.claim_label == claim)
-                .count();
-        assert!(
-            remaining < original,
-            "expansion must remove the audited smart site"
-        );
+            assert!(
+                remaining < original,
+                "a rewritten expansion must remove the audited smart site"
+            );
+        }
         verify_program_prepared_project(&rewritten, &imported)
             .expect("expanded certificate must reverify against the upstream import");
         let next = project_tactic_source_position(
@@ -1757,18 +2041,16 @@ fn pinned_upstream_money_range_reexports_and_verifies_in_normal_gate() {
     }
     // A retained session's environment names its own kernel tables, which
     // every verification above replaces, so the session starts after them.
-    let (session, _) = C0VerificationSession::new_program_prepared_project(&project, &imported)
-        .expect("start a retained audit session on the same import");
+    let (session, _) =
+        ProgramVerificationSession::new_program_prepared_project(&project, &imported)
+            .expect("start a retained audit session on the same import");
     for (expanded, next) in &session_checks {
         session
             .verify_at_project(expanded, next.line, next.column)
             .expect("audit session must accept the expanded certificate");
     }
 
-    let source_contract = SIDECAR
-        .split_once("contract bool BelowRange")
-        .expect("the modular boundary contracts follow MoneyRange")
-        .0;
+    let source_contract = SIDECAR;
     let false_source = source_contract.replace(
         "if old(nValue) <= 2100000000000000i64",
         "if old(nValue) < 2100000000000000i64",
@@ -1779,7 +2061,7 @@ fn pinned_upstream_money_range_reexports_and_verifies_in_normal_gate() {
     let false_error = verify_program_prepared_project(&false_project, &imported)
         .expect_err("an exclusive upper bound must not prove the upstream function");
     assert!(
-        false_error.message().contains("MoneyRange.contract")
+        false_error.message().contains("(in MoneyRange)`")
             && false_error.message().contains("unclosed goal"),
         "{}",
         false_error.message()
@@ -1868,6 +2150,7 @@ fn pinned_upstream_money_range_reexports_and_verifies_in_normal_gate() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 7s in the parallel gate"]
 fn pinned_upstream_compact_size_1_reexports_and_verifies() {
     check_upstream_cpp(
@@ -1880,6 +2163,7 @@ fn pinned_upstream_compact_size_1_reexports_and_verifies() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn pinned_upstream_compact_size_3_reexports_and_verifies() {
     check_upstream_cpp(
@@ -1892,6 +2176,7 @@ fn pinned_upstream_compact_size_3_reexports_and_verifies() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn pinned_upstream_compact_size_5_reexports_and_verifies() {
     check_upstream_cpp(
@@ -1904,6 +2189,7 @@ fn pinned_upstream_compact_size_5_reexports_and_verifies() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn pinned_upstream_compact_size_9_reexports_and_verifies() {
     check_upstream_cpp(
@@ -1916,66 +2202,77 @@ fn pinned_upstream_compact_size_9_reexports_and_verifies() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 7s in the parallel gate"]
 fn upstream_fee_frac_div_bounded_native_correction_is_safe() {
     check_bounded_upstream_rounding(RoundingPhase::Tools);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4s in the parallel gate"]
 fn upstream_fee_frac_div_bounded_full_expansion_reverifies() {
     check_bounded_upstream_rounding(RoundingPhase::FullExpansion);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_fee_frac_div_bounded_rejects_false_rounding_and_missing_guards() {
     check_bounded_upstream_rounding(RoundingPhase::Rejections);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_result_fit_div_down_verifies_native_narrowing_and_correction() {
     check_result_fit_upstream_rounding("Down", RoundingPhase::Tools);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn upstream_result_fit_div_down_expands_and_reverifies() {
     check_result_fit_upstream_rounding("Down", RoundingPhase::FullExpansion);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn upstream_result_fit_div_down_rejects_missing_or_inclusive_fit_guards() {
     check_result_fit_upstream_rounding("Down", RoundingPhase::Rejections);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4s in the parallel gate"]
 fn upstream_result_fit_div_down_rejects_false_rounding_and_missing_transport() {
     check_result_fit_upstream_rounding("Down", RoundingPhase::TransportRejections);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_result_fit_div_up_verifies_native_narrowing_and_correction() {
     check_result_fit_upstream_rounding("Up", RoundingPhase::Tools);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn upstream_result_fit_div_up_expands_and_reverifies() {
     check_result_fit_upstream_rounding("Up", RoundingPhase::FullExpansion);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn upstream_result_fit_div_up_rejects_missing_or_inclusive_fit_guards() {
     check_result_fit_upstream_rounding("Up", RoundingPhase::Rejections);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4s in the parallel gate"]
 fn upstream_result_fit_div_up_rejects_false_rounding_and_missing_transport() {
     check_result_fit_upstream_rounding("Up", RoundingPhase::TransportRejections);
@@ -2024,8 +2321,8 @@ fn check_upstream_fee_evaluation_fast(mode: &str, expected: i64, phase: Rounding
         r#"{imports}
 {}
 {div}
-int64 FeeFrac::EvaluateFee<{instance}>(int32 at_size) const {{ {contract} }} by {{ execute(); simp(); }}
-int64 FeeFrac::EvaluateFee{mode}(int32 at_size) const {{ {contract} }} by {{ execute(); simp(); }}
+int64 FeeFrac::EvaluateFee<{instance}>(int32 at_size) const {{ {contract} }}
+int64 FeeFrac::EvaluateFee{mode}(int32 at_size) const {{ {contract} }}
 "#,
         include_str!("../integrations/bitcoin-core-money-range/FeeFracMul.click")
     );
@@ -2040,26 +2337,33 @@ int64 FeeFrac::EvaluateFee{mode}(int32 at_size) const {{ {contract} }} by {{ exe
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4s in the parallel gate"]
 fn upstream_fee_evaluation_down_exports_full_graph_and_verifies_fast_case() {
     check_upstream_fee_evaluation_fast("Down", 4, RoundingPhase::Tools);
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4s in the parallel gate"]
 fn upstream_fee_evaluation_up_exports_full_graph_and_verifies_fast_case() {
     check_upstream_fee_evaluation_fast("Up", 5, RoundingPhase::Tools);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn upstream_fee_evaluation_down_rejects_missing_authority_bounds_and_false_results() {
     check_upstream_fee_evaluation_fast("Down", 4, RoundingPhase::Rejections);
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn upstream_fee_evaluation_up_rejects_missing_authority_bounds_and_false_results() {
     check_upstream_fee_evaluation_fast("Up", 5, RoundingPhase::Rejections);
 }
+
+const FEE_EVALUATION_CONVERSIONS: &str =
+    include_str!("../integrations/bitcoin-core-money-range/FeeFracEvaluateConversions.click");
 
 fn check_upstream_result_fit_fast_fee_evaluation(mode: &str, phase: RoundingPhase) {
     let (div, caller) = match mode {
@@ -2079,7 +2383,7 @@ fn check_upstream_result_fit_fast_fee_evaluation(mode: &str, phase: RoundingPhas
     };
     let (imports, div) = fixture_imports_and_body(div);
     let source = format!(
-        "{imports}\n{}\n{div}\n{caller}",
+        "{imports}\n{FEE_EVALUATION_CONVERSIONS}\n{}\n{div}\n{caller}",
         include_str!("../integrations/bitcoin-core-money-range/FeeFracMul.click")
     );
     check_upstream_cpp_rounding_phase(
@@ -2093,72 +2397,84 @@ fn check_upstream_result_fit_fast_fee_evaluation(mode: &str, phase: RoundingPhas
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_fast_result_fit_down_verifies_beyond_size() {
     check_upstream_result_fit_fast_fee_evaluation("Down", RoundingPhase::Tools);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn upstream_fast_result_fit_down_expands_and_reverifies() {
     check_upstream_result_fit_fast_fee_evaluation("Down", RoundingPhase::FullExpansion);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 7s in the parallel gate"]
 fn upstream_fast_result_fit_down_rejects_missing_or_weakened_fit_bounds() {
     check_upstream_result_fit_fast_fee_evaluation("Down", RoundingPhase::Rejections);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_fast_result_fit_down_rejects_missing_fee_and_branch_bounds() {
     check_upstream_result_fit_fast_fee_evaluation("Down", RoundingPhase::TransportRejections);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_fast_result_fit_down_rejects_false_rounding() {
     check_upstream_result_fit_fast_fee_evaluation("Down", RoundingPhase::RoundingRejections);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4s in the parallel gate"]
 fn upstream_fast_result_fit_down_rejects_missing_bridges_and_forged_numerator() {
     check_upstream_result_fit_fast_fee_evaluation("Down", RoundingPhase::NumeratorRejections);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn upstream_fast_result_fit_up_verifies_beyond_size() {
     check_upstream_result_fit_fast_fee_evaluation("Up", RoundingPhase::Tools);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn upstream_fast_result_fit_up_expands_and_reverifies() {
     check_upstream_result_fit_fast_fee_evaluation("Up", RoundingPhase::FullExpansion);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 7s in the parallel gate"]
 fn upstream_fast_result_fit_up_rejects_missing_or_weakened_fit_bounds() {
     check_upstream_result_fit_fast_fee_evaluation("Up", RoundingPhase::Rejections);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_fast_result_fit_up_rejects_missing_fee_and_branch_bounds() {
     check_upstream_result_fit_fast_fee_evaluation("Up", RoundingPhase::TransportRejections);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_fast_result_fit_up_rejects_false_rounding() {
     check_upstream_result_fit_fast_fee_evaluation("Up", RoundingPhase::RoundingRejections);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 7s in the parallel gate"]
 fn upstream_fast_result_fit_up_rejects_missing_bridges_and_forged_numerator() {
     check_upstream_result_fit_fast_fee_evaluation("Up", RoundingPhase::NumeratorRejections);
@@ -2175,7 +2491,7 @@ fn check_upstream_symbolic_fast_fee_evaluation(mode: &str, phase: RoundingPhase)
         include_str!("../integrations/bitcoin-core-money-range/FeeFracEvaluateFastUp.click.in")
     };
     let source = format!(
-        "{imports}\n{}\n{div}\n{caller}",
+        "{imports}\n{FEE_EVALUATION_CONVERSIONS}\n{}\n{div}\n{caller}",
         include_str!("../integrations/bitcoin-core-money-range/FeeFracMul.click")
     );
     check_upstream_cpp_rounding_phase(
@@ -2189,47 +2505,56 @@ fn check_upstream_symbolic_fast_fee_evaluation(mode: &str, phase: RoundingPhase)
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_symbolic_fast_fee_evaluation_down_has_exact_floor_bounds() {
     check_upstream_symbolic_fast_fee_evaluation("Down", RoundingPhase::Tools);
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn upstream_symbolic_fast_fee_evaluation_down_expands_and_reverifies() {
     check_upstream_symbolic_fast_fee_evaluation("Down", RoundingPhase::FullExpansion);
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn upstream_symbolic_fast_fee_evaluation_down_rejects_missing_authority_and_amount_bounds() {
     check_upstream_symbolic_fast_fee_evaluation("Down", RoundingPhase::Rejections);
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 9s in the parallel gate"]
 fn upstream_symbolic_fast_fee_evaluation_down_rejects_missing_fee_bounds_and_false_rounding() {
     check_upstream_symbolic_fast_fee_evaluation("Down", RoundingPhase::TransportRejections);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn upstream_symbolic_fast_fee_evaluation_up_has_exact_ceiling_bounds() {
     check_upstream_symbolic_fast_fee_evaluation("Up", RoundingPhase::Tools);
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 7s in the parallel gate"]
 fn upstream_symbolic_fast_fee_evaluation_up_expands_and_reverifies() {
     check_upstream_symbolic_fast_fee_evaluation("Up", RoundingPhase::FullExpansion);
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn upstream_symbolic_fast_fee_evaluation_up_rejects_missing_authority_and_amount_bounds() {
     check_upstream_symbolic_fast_fee_evaluation("Up", RoundingPhase::Rejections);
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 9s in the parallel gate"]
 fn upstream_symbolic_fast_fee_evaluation_up_rejects_missing_fee_bounds_and_false_rounding() {
     check_upstream_symbolic_fast_fee_evaluation("Up", RoundingPhase::TransportRejections);
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_symbolic_fast_fee_evaluation_up_rejects_missing_bridges_and_forged_numerator() {
     check_upstream_symbolic_fast_fee_evaluation("Up", RoundingPhase::NumeratorRejections);
@@ -2261,7 +2586,7 @@ fn wide_fee_evaluation_source_with_profile(mode: &str, positive: bool, result_fi
     );
     let helper = bounds(
         "to_integer(rounded)",
-        "to_integer(denominator)",
+        "to_integer(at(denominator, this->size))",
         "to_integer(product)",
     );
     let fit_bounds = |product: &str| {
@@ -2323,7 +2648,7 @@ fn wide_fee_evaluation_source_with_profile(mode: &str, positive: bool, result_fi
         include_str!("../integrations/bitcoin-core-money-range/FeeFracDivResultFitUp.click")
     });
     format!(
-        "{imports}\n{}\n{div}\n{fragment}",
+        "{imports}\n{FEE_EVALUATION_CONVERSIONS}\n{}\n{div}\n{fragment}",
         include_str!("../integrations/bitcoin-core-money-range/FeeFracMul.click")
     )
 }
@@ -2343,24 +2668,28 @@ fn check_upstream_result_fit_wide_fee_evaluation(mode: &str, positive: bool, pha
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4s in the parallel gate"]
 fn upstream_wide_result_fit_down_negative_verifies_beyond_size() {
     check_upstream_result_fit_wide_fee_evaluation("Down", false, RoundingPhase::Tools);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_wide_result_fit_down_negative_expands_and_reverifies() {
     check_upstream_result_fit_wide_fee_evaluation("Down", false, RoundingPhase::FullExpansion);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 7s in the parallel gate"]
 fn upstream_wide_result_fit_down_negative_rejects_missing_or_inclusive_fit_bounds() {
     check_upstream_result_fit_wide_fee_evaluation("Down", false, RoundingPhase::Rejections);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn upstream_wide_result_fit_down_negative_rejects_false_rounding_and_missing_transport() {
     check_upstream_result_fit_wide_fee_evaluation(
@@ -2371,72 +2700,84 @@ fn upstream_wide_result_fit_down_negative_rejects_false_rounding_and_missing_tra
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4s in the parallel gate"]
 fn upstream_wide_result_fit_down_positive_verifies_beyond_size() {
     check_upstream_result_fit_wide_fee_evaluation("Down", true, RoundingPhase::Tools);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_wide_result_fit_down_positive_expands_and_reverifies() {
     check_upstream_result_fit_wide_fee_evaluation("Down", true, RoundingPhase::FullExpansion);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn upstream_wide_result_fit_down_positive_rejects_missing_or_inclusive_fit_bounds() {
     check_upstream_result_fit_wide_fee_evaluation("Down", true, RoundingPhase::Rejections);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_wide_result_fit_down_positive_rejects_false_rounding_and_missing_transport() {
     check_upstream_result_fit_wide_fee_evaluation("Down", true, RoundingPhase::TransportRejections);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_wide_result_fit_up_negative_verifies_beyond_size() {
     check_upstream_result_fit_wide_fee_evaluation("Up", false, RoundingPhase::Tools);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_wide_result_fit_up_negative_expands_and_reverifies() {
     check_upstream_result_fit_wide_fee_evaluation("Up", false, RoundingPhase::FullExpansion);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 7s in the parallel gate"]
 fn upstream_wide_result_fit_up_negative_rejects_missing_or_inclusive_fit_bounds() {
     check_upstream_result_fit_wide_fee_evaluation("Up", false, RoundingPhase::Rejections);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn upstream_wide_result_fit_up_negative_rejects_false_rounding_and_missing_transport() {
     check_upstream_result_fit_wide_fee_evaluation("Up", false, RoundingPhase::TransportRejections);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_wide_result_fit_up_positive_verifies_beyond_size() {
     check_upstream_result_fit_wide_fee_evaluation("Up", true, RoundingPhase::Tools);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_wide_result_fit_up_positive_expands_and_reverifies() {
     check_upstream_result_fit_wide_fee_evaluation("Up", true, RoundingPhase::FullExpansion);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 7s in the parallel gate"]
 fn upstream_wide_result_fit_up_positive_rejects_missing_or_inclusive_fit_bounds() {
     check_upstream_result_fit_wide_fee_evaluation("Up", true, RoundingPhase::Rejections);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn upstream_wide_result_fit_up_positive_rejects_false_rounding_and_missing_transport() {
     check_upstream_result_fit_wide_fee_evaluation("Up", true, RoundingPhase::TransportRejections);
@@ -2491,7 +2832,7 @@ fn unified_fee_evaluation_source_with_profile(mode: &str, result_fit: bool) -> S
         .split_once("\n}\n\nint64")
         .unwrap()
         .0;
-    let fast_body = fast_body.strip_suffix("    simp();").unwrap();
+    let fast_body = fast_body.strip_suffix("    close();").unwrap();
     let contract = callers.split_once("} by {").unwrap().0;
     let bounds = contract
         .lines()
@@ -2543,102 +2884,119 @@ fn check_upstream_result_fit_unified_fee_evaluation(mode: &str, phase: RoundingP
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn upstream_unified_result_fit_down_verifies_all_fee_branches_beyond_size() {
     check_upstream_result_fit_unified_fee_evaluation("Down", RoundingPhase::Tools);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn upstream_unified_result_fit_down_expands_and_reverifies() {
     check_upstream_result_fit_unified_fee_evaluation("Down", RoundingPhase::FullExpansion);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4s in the parallel gate"]
 fn upstream_unified_result_fit_down_rejects_missing_field_authority() {
     check_upstream_result_fit_unified_fee_evaluation("Down", RoundingPhase::AuthorityRejections);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_unified_result_fit_down_rejects_missing_domain_bounds() {
     check_upstream_result_fit_unified_fee_evaluation("Down", RoundingPhase::Rejections);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn upstream_unified_result_fit_down_rejects_missing_or_weakened_fit_bounds() {
     check_upstream_result_fit_unified_fee_evaluation("Down", RoundingPhase::FitRejections);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 7s in the parallel gate"]
 fn upstream_unified_result_fit_down_checks_native_fee_bounds_and_branch_transport() {
     check_upstream_result_fit_unified_fee_evaluation("Down", RoundingPhase::TransportRejections);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_unified_result_fit_down_rejects_false_rounding() {
     check_upstream_result_fit_unified_fee_evaluation("Down", RoundingPhase::RoundingRejections);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 7s in the parallel gate"]
 fn upstream_unified_result_fit_down_rejects_missing_bridges_and_forged_numerator() {
     check_upstream_result_fit_unified_fee_evaluation("Down", RoundingPhase::NumeratorRejections);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn upstream_unified_result_fit_up_verifies_all_fee_branches_beyond_size() {
     check_upstream_result_fit_unified_fee_evaluation("Up", RoundingPhase::Tools);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 7s in the parallel gate"]
 fn upstream_unified_result_fit_up_expands_and_reverifies() {
     check_upstream_result_fit_unified_fee_evaluation("Up", RoundingPhase::FullExpansion);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_unified_result_fit_up_rejects_missing_field_authority() {
     check_upstream_result_fit_unified_fee_evaluation("Up", RoundingPhase::AuthorityRejections);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_unified_result_fit_up_rejects_missing_domain_bounds() {
     check_upstream_result_fit_unified_fee_evaluation("Up", RoundingPhase::Rejections);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn upstream_unified_result_fit_up_rejects_missing_or_weakened_fit_bounds() {
     check_upstream_result_fit_unified_fee_evaluation("Up", RoundingPhase::FitRejections);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 7s in the parallel gate"]
 fn upstream_unified_result_fit_up_checks_native_fee_bounds_and_branch_transport() {
     check_upstream_result_fit_unified_fee_evaluation("Up", RoundingPhase::TransportRejections);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_unified_result_fit_up_rejects_false_rounding() {
     check_upstream_result_fit_unified_fee_evaluation("Up", RoundingPhase::RoundingRejections);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 7s in the parallel gate"]
 fn upstream_unified_result_fit_up_rejects_missing_bridges_and_forged_numerator() {
     check_upstream_result_fit_unified_fee_evaluation("Up", RoundingPhase::NumeratorRejections);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn upstream_unified_result_fit_up_rejects_missing_or_forged_adjusted_numerator() {
     check_upstream_result_fit_unified_fee_evaluation(
@@ -2659,41 +3017,49 @@ fn check_upstream_unified_fee_evaluation(mode: &str, phase: RoundingPhase) {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_unified_fee_evaluation_down_verifies_all_fee_branches() {
     check_upstream_unified_fee_evaluation("Down", RoundingPhase::Tools);
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn upstream_unified_fee_evaluation_up_verifies_all_fee_branches() {
     check_upstream_unified_fee_evaluation("Up", RoundingPhase::Tools);
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn upstream_unified_fee_evaluation_down_expands_and_reverifies() {
     check_upstream_unified_fee_evaluation("Down", RoundingPhase::FullExpansion);
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 7s in the parallel gate"]
 fn upstream_unified_fee_evaluation_up_expands_and_reverifies() {
     check_upstream_unified_fee_evaluation("Up", RoundingPhase::FullExpansion);
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn upstream_unified_fee_evaluation_down_rejects_missing_domain_bounds() {
     check_upstream_unified_fee_evaluation("Down", RoundingPhase::Rejections);
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn upstream_unified_fee_evaluation_up_rejects_missing_domain_bounds() {
     check_upstream_unified_fee_evaluation("Up", RoundingPhase::Rejections);
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_unified_fee_evaluation_down_rejects_false_rounding_and_missing_transport() {
     check_upstream_unified_fee_evaluation("Down", RoundingPhase::TransportRejections);
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_unified_fee_evaluation_up_rejects_false_rounding_and_missing_transport() {
     check_upstream_unified_fee_evaluation("Up", RoundingPhase::TransportRejections);
@@ -2711,44 +3077,52 @@ fn check_upstream_negative_fee_evaluation(mode: &str, phase: RoundingPhase) {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_negative_fee_evaluation_down_has_symbolic_floor_bounds() {
     check_upstream_negative_fee_evaluation("Down", RoundingPhase::Tools);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_negative_fee_evaluation_up_has_symbolic_ceiling_bounds() {
     check_upstream_negative_fee_evaluation("Up", RoundingPhase::Tools);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_negative_fee_evaluation_down_instance_expands_and_reverifies() {
     check_upstream_negative_fee_evaluation("Down", RoundingPhase::FullExpansion);
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn upstream_negative_fee_evaluation_up_instance_expands_and_reverifies() {
     check_upstream_negative_fee_evaluation("Up", RoundingPhase::FullExpansion);
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn upstream_negative_fee_evaluation_down_rejects_false_bounds_and_missing_guards() {
     check_upstream_negative_fee_evaluation("Down", RoundingPhase::Rejections);
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn upstream_negative_fee_evaluation_up_rejects_false_bounds_and_missing_guards() {
     check_upstream_negative_fee_evaluation("Up", RoundingPhase::Rejections);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 7s in the parallel gate"]
 fn upstream_negative_fee_evaluation_down_rejects_forged_product_and_rounding_transport() {
     check_upstream_negative_fee_evaluation("Down", RoundingPhase::TransportRejections);
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn upstream_negative_fee_evaluation_up_rejects_forged_product_and_rounding_transport() {
     check_upstream_negative_fee_evaluation("Up", RoundingPhase::TransportRejections);
@@ -2766,54 +3140,63 @@ fn check_upstream_positive_wide_fee_evaluation(mode: &str, phase: RoundingPhase)
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_positive_wide_fee_evaluation_down_has_symbolic_bounds() {
     check_upstream_positive_wide_fee_evaluation("Down", RoundingPhase::Tools);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_positive_wide_fee_evaluation_down_instance_expands_and_reverifies() {
     check_upstream_positive_wide_fee_evaluation("Down", RoundingPhase::FullExpansion);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn upstream_positive_wide_fee_evaluation_down_rejects_false_bounds_and_missing_guards() {
     check_upstream_positive_wide_fee_evaluation("Down", RoundingPhase::Rejections);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 7s in the parallel gate"]
 fn upstream_positive_wide_fee_evaluation_down_rejects_forged_product_and_rounding_transport() {
     check_upstream_positive_wide_fee_evaluation("Down", RoundingPhase::TransportRejections);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_positive_wide_fee_evaluation_up_has_symbolic_bounds() {
     check_upstream_positive_wide_fee_evaluation("Up", RoundingPhase::Tools);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_positive_wide_fee_evaluation_up_instance_expands_and_reverifies() {
     check_upstream_positive_wide_fee_evaluation("Up", RoundingPhase::FullExpansion);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn upstream_positive_wide_fee_evaluation_up_rejects_false_bounds_and_missing_guards() {
     check_upstream_positive_wide_fee_evaluation("Up", RoundingPhase::Rejections);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 7s in the parallel gate"]
 fn upstream_positive_wide_fee_evaluation_up_rejects_forged_product_and_rounding_transport() {
     check_upstream_positive_wide_fee_evaluation("Up", RoundingPhase::TransportRejections);
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2s in the parallel gate"]
 fn pinned_upstream_fee_rate_getfee_imports_converted_call_graph() {
     check_upstream_cpp_rounding_phase(
@@ -2858,6 +3241,7 @@ fn check_getfee(name: &str, phase: Option<RoundingPhase>) {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn upstream_getfee_expands_and_reverifies_offline() {
     check_getfee(
@@ -2867,12 +3251,14 @@ fn upstream_getfee_expands_and_reverifies_offline() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 8s in the parallel gate"]
 fn upstream_getfee_retains_certificates_offline() {
     check_getfee("CFeeRateGetFeeRetained", Some(RoundingPhase::Tools));
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_getfee_modular_callers_cover_empty_negative_and_oversize_inputs() {
     let source = getfee_source();
@@ -2908,9 +3294,9 @@ fn upstream_getfee_modular_callers_cover_empty_negative_and_oversize_inputs() {
         ),
     ] {
         let proof = if conclusion.is_empty() {
-            "execute(); simp();"
+            "step_until(function.exit); close();"
         } else {
-            "have this->m_feerate.base.size != 0 by { simp(); } execute(); extract(result != 0i64); simp();"
+            "have this->m_feerate.base.size != 0 by { close(); } step_until(function.exit); have result != 0i64; close();"
         };
         let contract = root_contract.replacen(
             "views this->m_feerate.base.fee;",
@@ -2930,13 +3316,13 @@ contract int64 EmptyRate(const struct CFeeRate* this, int32 virtual_bytes) {
 }
 theorem empty_rate_application() executes CFeeRate::GetFee(const struct CFeeRate* this, int32 virtual_bytes) {
     ensures EmptyRate(&CFeeRate::GetFee) by {
-        have this->m_feerate.base.size >= 0 by { arithmetic() using { this->m_feerate.base.size == 0; } }
-        have this->m_feerate.base.size <= 2147483647 by { arithmetic() using { this->m_feerate.base.size == 0; } }
-        have this->m_feerate.base.size != 0 implies -9223372036854775808 <= to_integer(this->m_feerate.base.fee) by { simp(); }
-        have this->m_feerate.base.size != 0 implies to_integer(this->m_feerate.base.fee) <= 9223372036854775807 by { simp(); }
-        have this->m_feerate.base.size != 0 implies -9223372036854775809 * to_integer(this->m_feerate.base.size) < to_integer(this->m_feerate.base.fee) * to_integer(virtual_bytes) by { simp(); }
-        have this->m_feerate.base.size != 0 implies to_integer(this->m_feerate.base.fee) * to_integer(virtual_bytes) <= 9223372036854775807 * to_integer(this->m_feerate.base.size) by { simp(); }
-        execute(); simp();
+        have this->m_feerate.base.size >= 0 by { deduce(this->m_feerate.base.size == 0); }
+        have this->m_feerate.base.size <= 2147483647 by { deduce(this->m_feerate.base.size == 0); }
+        have this->m_feerate.base.size != 0 implies -9223372036854775808 <= to_integer(this->m_feerate.base.fee) by { close(); }
+        have this->m_feerate.base.size != 0 implies to_integer(this->m_feerate.base.fee) <= 9223372036854775807 by { close(); }
+        have this->m_feerate.base.size != 0 implies -9223372036854775809 * to_integer(this->m_feerate.base.size) < to_integer(this->m_feerate.base.fee) * to_integer(virtual_bytes) by { close(); }
+        have this->m_feerate.base.size != 0 implies to_integer(this->m_feerate.base.fee) * to_integer(virtual_bytes) <= 9223372036854775807 * to_integer(this->m_feerate.base.size) by { close(); }
+        step_until(function.exit); close();
     }
 }
 "#);
@@ -2951,6 +3337,7 @@ theorem empty_rate_application() executes CFeeRate::GetFee(const struct CFeeRate
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_getfee_rejects_missing_fee_authority() {
     check_getfee(
@@ -2959,6 +3346,7 @@ fn upstream_getfee_rejects_missing_fee_authority() {
     );
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_getfee_rejects_missing_size_authority() {
     check_getfee(
@@ -2967,6 +3355,7 @@ fn upstream_getfee_rejects_missing_size_authority() {
     );
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_getfee_rejects_missing_amount_guard() {
     check_getfee(
@@ -2975,6 +3364,7 @@ fn upstream_getfee_rejects_missing_amount_guard() {
     );
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_getfee_rejects_missing_size_guard() {
     check_getfee(
@@ -2983,6 +3373,7 @@ fn upstream_getfee_rejects_missing_size_guard() {
     );
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn upstream_getfee_rejects_missing_lower_fit() {
     check_getfee(
@@ -2991,6 +3382,7 @@ fn upstream_getfee_rejects_missing_lower_fit() {
     );
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn upstream_getfee_rejects_missing_upper_fit() {
     check_getfee(
@@ -2999,6 +3391,7 @@ fn upstream_getfee_rejects_missing_upper_fit() {
     );
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_getfee_rejects_inclusive_lower_fit() {
     check_getfee(
@@ -3007,11 +3400,13 @@ fn upstream_getfee_rejects_inclusive_lower_fit() {
     );
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s in the parallel gate"]
 fn upstream_getfee_rejects_false_empty_result() {
     check_getfee("CFeeRateGetFeeFalseEmpty", Some(RoundingPhase::Rejections));
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 7s in the parallel gate"]
 fn upstream_getfee_rejects_false_minimum_correction() {
     check_getfee(
@@ -3020,6 +3415,7 @@ fn upstream_getfee_rejects_false_minimum_correction() {
     );
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_getfee_accepts_native_fee_observer_bounds() {
     check_getfee(
@@ -3028,6 +3424,7 @@ fn upstream_getfee_accepts_native_fee_observer_bounds() {
     );
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4s in the parallel gate"]
 fn upstream_getfee_rejects_stale_reachable_header_offline() {
     check_getfee(
@@ -3037,6 +3434,7 @@ fn upstream_getfee_rejects_stale_reachable_header_offline() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4s in the parallel gate"]
 fn upstream_getfee_composes_empty_and_nonempty_result_fit_profiles() {
     check_upstream_cpp_rounding_phase(
@@ -3075,11 +3473,13 @@ fn check_getfee_per_k(name: &str, phase: Option<RoundingPhase>) {
     );
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn upstream_getfee_per_k_verifies_unchanged_down_rounding() {
     check_getfee_per_k("CFeeRateGetFeePerK", None);
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4s in the parallel gate"]
 fn upstream_getfee_per_k_expands_and_reverifies_offline() {
     check_getfee_per_k(
@@ -3088,11 +3488,13 @@ fn upstream_getfee_per_k_expands_and_reverifies_offline() {
     );
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5s in the parallel gate"]
 fn upstream_getfee_per_k_retains_certificates_offline() {
     check_getfee_per_k("CFeeRateGetFeePerKRetained", Some(RoundingPhase::Tools));
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4s in the parallel gate"]
 fn upstream_getfee_per_k_rejects_zero_size() {
     check_getfee_per_k(
@@ -3101,6 +3503,7 @@ fn upstream_getfee_per_k_rejects_zero_size() {
     );
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4s in the parallel gate"]
 fn upstream_getfee_per_k_rejects_missing_authority() {
     check_getfee_per_k(
@@ -3109,6 +3512,7 @@ fn upstream_getfee_per_k_rejects_missing_authority() {
     );
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4s in the parallel gate"]
 fn upstream_getfee_per_k_rejects_missing_lower_fit() {
     check_getfee_per_k(
@@ -3117,6 +3521,7 @@ fn upstream_getfee_per_k_rejects_missing_lower_fit() {
     );
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4s in the parallel gate"]
 fn upstream_getfee_per_k_rejects_inclusive_upper_fit() {
     check_getfee_per_k(
@@ -3125,6 +3530,7 @@ fn upstream_getfee_per_k_rejects_inclusive_upper_fit() {
     );
 }
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4s in the parallel gate"]
 fn upstream_getfee_per_k_rejects_false_rounding() {
     check_getfee_per_k(
@@ -3134,6 +3540,7 @@ fn upstream_getfee_per_k_rejects_false_rounding() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4s in the parallel gate"]
 fn upstream_getfee_per_k_modular_callers_cover_signed_and_oversize_rates() {
     let source = getfee_per_k_source();
@@ -3145,8 +3552,8 @@ fn upstream_getfee_per_k_modular_callers_cover_signed_and_oversize_rates() {
             .split_once("int64 CFeeRate::GetFeePerK(")
             .unwrap()
             .1
-            .split_once("} by {")
-            .unwrap()
+            .split_once("\n}")
+            .expect("GetFeePerK fixture has a complete contract")
             .0
             .replacen(") const {", ") {", 1)
     );
@@ -3158,7 +3565,7 @@ fn upstream_getfee_per_k_modular_callers_cover_signed_and_oversize_rates() {
         ("WidePerK", 8589934592, 1000),
     ] {
         let contract = root_contract.replacen("views this->m_feerate.base.fee;", &format!("requires this->m_feerate.base.fee == {fee}i64; requires this->m_feerate.base.size == {size}; views this->m_feerate.base.fee;"), 1);
-        callers.push_str(&format!("\ncontract int64 {name}({contract} }}\ntheorem {name}_application() executes CFeeRate::GetFeePerK(const struct CFeeRate* this) {{ ensures {name}(&CFeeRate::GetFeePerK) by {{ execute(); simp(); }} }}\n"));
+        callers.push_str(&format!("\ncontract int64 {name}({contract} }}\ntheorem {name}_application() executes CFeeRate::GetFeePerK(const struct CFeeRate* this) {{ ensures {name}(&CFeeRate::GetFeePerK) by {{ step_until(function.exit); close(); }} }}\n"));
     }
     check_upstream_cpp_rounding_phase(
         "CFeeRate::GetFeePerK",
@@ -3179,6 +3586,7 @@ fn axiomatic_span_fixture(
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.1s in the parallel gate"]
 fn axiomatic_span_refused_precondition_names_model_accessors_after_execution() {
     let (root, import) = axiomatic_span_fixture(
@@ -3191,7 +3599,7 @@ std::span<int> probe(std::span<int>& s) {
     views std_span_data(s);
     views std_span_size(s);
     ensures std_span_data(result) == std_span_data(s);
-} by { execute(); simp(); }
+}
 "#;
     let sidecar = root.join("span.click");
     fs::write(&sidecar, source).unwrap();
@@ -3199,10 +3607,10 @@ std::span<int> probe(std::span<int>& s) {
     let error = verify_program_prepared_project(&parsed, &import)
         .expect_err("a possibly empty span does not justify first(n - 1)");
     // These render after the prepared verification context has unwound.
-    // The goal and its premises must keep that context's model spellings.
+    // The refused size bound must keep that context's model spelling;
+    // unrelated data-pointer premises need not appear in a concise report.
     for message in [error.concise_report(), error.clone().concise_report()] {
         assert!(message.contains("std_span_size(s)"), "{message}");
-        assert!(message.contains("std_span_data(s)"), "{message}");
         assert!(!message.contains("&s["), "{message}");
         assert!(!message.contains("_M_"), "{message}");
     }
@@ -3217,6 +3625,7 @@ std::span<int> probe(std::span<int>& s) {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5.9s in the parallel gate"]
 fn axiomatic_span_dynamic_extent_requirement_is_proved_before_view_recovery() {
     let (root, import) = axiomatic_span_fixture(
@@ -3224,25 +3633,30 @@ fn axiomatic_span_dynamic_extent_requirement_is_proved_before_view_recovery() {
         "#include <span>\nstd::span<std::byte> probe(std::span<std::byte>& s) noexcept { return s.subspan(1, std::dynamic_extent); }\n",
         BYTE_SPAN_DEPENDENCIES,
     );
-    let source = r#"verifying "span-probe.cpp";
-std::span<std::byte> probe(std::span<std::byte>& s) {
+    let source = format!(
+        r#"verifying "span-probe.cpp";
+std::span<std::byte> probe(std::span<std::byte>& s) {{
     views std_span_data(s);
     views std_span_size(s);
     requires 1u64 <= std_span_size(s);
     ensures std_span_data(result) == std_span_data(s) + 1u64;
     ensures std_span_size(result) == std_span_size(s) - 1u64;
-} by { execute(); simp(); }
-"#;
+}} by {{
+{DYNAMIC_SPAN_SUBVIEW_PROOF}
+}}
+"#
+    );
     let sidecar = root.join("span.click");
-    fs::write(&sidecar, source).unwrap();
-    let parsed = read_click_project(&sidecar, source).unwrap();
+    fs::write(&sidecar, &source).unwrap();
+    let parsed = read_click_project(&sidecar, &source).unwrap();
     verify_program_prepared_project(&parsed, &import).unwrap();
     let expanded = expand_project_claim_source_by_label(
         &parsed,
         &ProgramInputs::program(&import),
-        "probe.contract",
+        &claims::claim_in_project(&parsed, &ProgramInputs::program(&import), "} ‸by"),
     )
     .unwrap();
+    assert!(!expanded.contains("_M_"), "{expanded}");
     verify_program_prepared_project(&parsed.with_entry_source(expanded), &import).unwrap();
     let hostile = source.replace("1u64 <= std_span_size(s)", "std_span_size(s) == 0u64");
     let parsed = read_click_project(&sidecar, &hostile).unwrap();
@@ -3262,6 +3676,7 @@ std::span<std::byte> probe(std::span<std::byte>& s) {
 // contracts: libstdc++'s `size`, `back` and `first` are axioms with no
 // exported body, and every contract states the span through model accessors.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6.4s in the parallel gate"]
 fn axiomatic_span_pop_back_verifies_against_catalog_contracts() {
     let (root, import) = axiomatic_span_fixture(
@@ -3301,14 +3716,7 @@ fn axiomatic_span_pop_back_verifies_against_catalog_contracts() {
 verifying "span-probe.cpp";
 theorem uint64_predecessor_below(n: uint64) {{
     requires 1u64 <= n;
-    ensures n - 1u64 <= n by {{
-        apply(uint64_less_equal_to_integer(1u64, n));
-        apply(uint64_subtract_to_integer(n, 1u64));
-        have to_integer(n - 1u64) <= to_integer(n) by {{
-            arithmetic() using {{ to_integer(n - 1u64) == to_integer(n) - 1; }}
-        }}
-        apply(uint64_to_integer_less_equal_implies_less_equal(n - 1u64, n));
-    }}
+    ensures n - 1u64 <= n;
 }}
 int32& {pop_back}(std::span<int>& span) {{
     owns std_span_data(span);
@@ -3319,12 +3727,15 @@ int32& {pop_back}(std::span<int>& span) {{
     ensures &result == old(std_span_data(span)) + (old(std_span_size(span)) - 1u64);
 }} by {{
     apply(uint64_predecessor_below(std_span_size(span)));
-    execute_until(statement(2));
+    step_until(assignment(size, 0).entry);
+    step();
     have size - 1u64 <= std_span_size(span) by {{
-        simp() using {{ size == std_span_size(span); std_span_size(span) - 1u64 <= std_span_size(span); }}
+        rewrite(size, std_span_size(span));
+        close();
     }}
-    execute();
-    simp();
+    have to_integer(size - 1u64) == to_integer(size) - 1;
+    step_until(function.exit);
+    close();
 }}
 int32& probe(std::span<int>& span) {{
     owns std_span_data(span);
@@ -3332,9 +3743,6 @@ int32& probe(std::span<int>& span) {{
     requires 1u64 <= std_span_size(span);
     ensures std_span_size(span) == old(std_span_size(span)) - 1u64;
     ensures &result == old(std_span_data(span)) + (old(std_span_size(span)) - 1u64);
-}} by {{
-    execute();
-    simp();
 }}
 "#
     );
@@ -3349,7 +3757,11 @@ int32& probe(std::span<int>& span) {{
     let expanded = expand_project_claim_source_by_label(
         &parsed,
         &ProgramInputs::program(&import),
-        &format!("{pop_back}.contract"),
+        &claims::claim_in_project(
+            &parsed,
+            &ProgramInputs::program(&import),
+            "ensures &result == old(std_span_data(span)) + (old(std_span_size(span)) - 1u64);\n} ‸by {",
+        ),
     )
     .unwrap_or_else(|error| panic!("{}", error.message()));
     assert_ne!(expanded, source);
@@ -3388,11 +3800,12 @@ int32& probe(std::span<int>& span) {{
 // A standard function without a Click contract is refused by name; nothing
 // about it is assumed.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn axiomatic_span_refuses_an_uncatalogued_standard_function() {
     let (root, import) = axiomatic_span_fixture(
         "axiomatic-empty",
-        "#include <span>\nbool probe(std::span<int>& span) { return span.empty(); }\n",
+        "#include <span>\nbool probe(std::span<unsigned int>& span) { return span.empty(); }\n",
         &[
             "sysroot/usr/include/c++/12/span",
             "sysroot/usr/include/x86_64-linux-gnu/c++/12/bits/c++config.h",
@@ -3406,15 +3819,12 @@ fn axiomatic_span_refuses_an_uncatalogued_standard_function() {
         .unwrap();
     assert_eq!(
         axiom.axiom.as_ref().unwrap().qualified_name,
-        "std::span<int>::empty"
+        "std::span<unsigned int>::empty"
     );
     let source = r#"verifying "span-probe.cpp";
-bool probe(std::span<int>& span) {
+bool probe(std::span<unsigned int>& span) {
     views std_span_size(span);
     ensures result == result;
-} by {
-    execute();
-    simp();
 }
 "#;
     let sidecar = root.join("span.click");
@@ -3433,12 +3843,194 @@ const SPAN_DEPENDENCIES: &[&str] = &[
     "sysroot/usr/include/c++/12/span",
     "sysroot/usr/include/x86_64-linux-gnu/c++/12/bits/c++config.h",
 ];
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: pinned libstdc++ byte vector subscript"]
+fn byte_vector_subscript_reads_a_bounded_backing_byte() {
+    let (root, import) = axiomatic_span_fixture(
+        "byte-vector-index",
+        r#"#include <vector>
+
+unsigned char probe(const std::vector<unsigned char>& bytes, unsigned long index) noexcept {
+    return bytes[index];
+}
+"#,
+        &[],
+    );
+    let source = r#"import click::cpp::vector_state::{vector_state};
+verifying "span-probe.cpp";
+
+resource vector_bytes() {
+    field data: uint8*;
+    field length: uint64;
+    owns data[0..length];
+}
+
+uint8 probe(const std::vector<unsigned char>& bytes, uint64 index) {
+    owns state: vector_state(&bytes);
+    owns backing: vector_bytes();
+    requires state.data == backing.data;
+    requires state.length == backing.length;
+    requires index < state.length;
+    ensures state.length == backing.length;
+    ensures state.data == backing.data;
+} by {
+    unfold(backing);
+    step_until(function.exit);
+    fold(backing);
+}
+"#;
+    let sidecar = root.join("vector.click");
+    fs::write(&sidecar, source).unwrap();
+    let parsed = read_click_project(&sidecar, source).unwrap();
+    let (summary, verification) =
+        click::surface::verify_project_with_summary(&parsed, &ProgramInputs::program(&import))
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+    verification.unwrap_or_else(|error| panic!("{}", error.report()));
+    assert!(summary.assumptions["probe"].iter().any(|assumption| {
+        assumption.family == click::surface::ModelFamily::CppStd
+            && display_source_names(&assumption.name) == "std::vector<unsigned char>::operator[]"
+    }));
+
+    let without_bound = source.replace("    requires index < state.length;\n", "");
+    let without_backing = r#"import click::cpp::vector_state::{vector_state};
+verifying "span-probe.cpp";
+uint8 probe(const std::vector<unsigned char>& bytes, uint64 index) {
+    owns state: vector_state(&bytes);
+    requires index < state.length;
+    ensures state.data == old(state.data);
+}
+"#;
+    for (edited, expected) in [
+        (without_bound.as_str(), "precondition"),
+        (without_backing, "missing resource fact `views"),
+    ] {
+        let parsed = read_click_project(&sidecar, edited).unwrap();
+        let report = verify_program_prepared_project(&parsed, &import)
+            .unwrap_err()
+            .report();
+        assert!(report.contains(expected), "{report}");
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: pinned libstdc++ vector and span handoff"]
+fn byte_vector_passes_its_backing_storage_to_a_span_reader() {
+    let (root, import) = axiomatic_span_fixture(
+        "byte-vector-span-reader",
+        r#"#include <span>
+#include <vector>
+
+unsigned char read_first(const std::span<const unsigned char>& bytes) noexcept {
+    return bytes[0];
+}
+
+unsigned char probe(const std::vector<unsigned char>& bytes) noexcept {
+    unsigned long length = bytes.size();
+    const unsigned char* data = bytes.data();
+    std::span<const unsigned char> view(data, length);
+    return read_first(view);
+}
+"#,
+        SPAN_DEPENDENCIES,
+    );
+    let source = r#"import click::cpp::vector_state::{vector_state};
+verifying "span-probe.cpp";
+
+resource vector_bytes() {
+    field data: uint8*;
+    field length: uint64;
+    owns data[0..length];
+}
+
+uint8 read_first(const std::span<const unsigned char>& bytes) {
+    views std_span_data(bytes);
+    views std_span_size(bytes);
+    views std_span_data(bytes)[0];
+    requires 1u64 <= std_span_size(bytes);
+    ensures result == std_span_data(bytes)[0];
+}
+
+uint8 probe(const std::vector<unsigned char>& bytes) {
+    owns state: vector_state(&bytes);
+    owns backing: vector_bytes();
+    requires state.data == backing.data;
+    requires state.length == backing.length;
+    requires 1u64 <= backing.length;
+    ensures state.length == backing.length;
+    ensures state.data == backing.data;
+} by {
+    unfold(backing);
+    step_until(call(read_first, 0).entry);
+    have std_span_data(view) == old(backing.data) by close();
+    have std_span_size(view) == old(backing.length) by close();
+    step();
+    step_until(function.exit);
+    fold(backing);
+}
+"#;
+    let sidecar = root.join("span.click");
+    fs::write(&sidecar, source).unwrap();
+    let parsed = read_click_project(&sidecar, source).unwrap();
+    let (summary, verification) =
+        click::surface::verify_project_with_summary(&parsed, &ProgramInputs::program(&import))
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+    verification.unwrap_or_else(|error| panic!("{}", error.report()));
+    let assumptions = &summary.assumptions["probe"];
+    for method in ["size", "data"] {
+        let name = format!("std::vector<unsigned char>::{method}");
+        assert!(
+            assumptions.iter().any(|assumption| {
+                assumption.family == click::surface::ModelFamily::CppStd
+                    && display_source_names(&assumption.name) == name
+            }),
+            "{assumptions:?}"
+        );
+    }
+
+    let (reader, _) = source.split_once("uint8 probe(").unwrap();
+    let without_backing = format!(
+        r#"{reader}uint8 probe(const std::vector<unsigned char>& bytes) {{
+    owns state: vector_state(&bytes);
+    requires 1u64 <= state.length;
+    ensures state.data == old(state.data);
+}}
+"#
+    );
+    let without_bound = source.replace("    requires 1u64 <= backing.length;\n", "");
+    for rejected in [without_backing, without_bound] {
+        let parsed = read_click_project(&sidecar, &rejected).unwrap();
+        let report = verify_program_prepared_project(&parsed, &import)
+            .unwrap_err()
+            .report();
+        assert!(
+            report.contains("read_first")
+                && report.contains("cannot supply `views view._M_ptr[0]`"),
+            "{report}"
+        );
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
 const BYTE_SPAN_DEPENDENCIES: &[&str] = &[
     "sysroot/usr/include/c++/12/cstddef",
     "sysroot/usr/include/c++/12/span",
     "sysroot/usr/include/x86_64-linux-gnu/c++/12/bits/c++config.h",
 ];
 const UCHAR_SPAN: &str = "std::span<unsigned char>";
+
+// Pinned x86-64 dynamic spans have 16 bytes of result storage.
+const DYNAMIC_SPAN_SUBVIEW_PROOF: &str = r#"    step() {
+        requires separate(
+            memory((&result as (uint8 *))[0..16]),
+            memory(std_span_data(s)) * memory(std_span_size(s))
+        ) by { close(); }
+    }
+    step_until(function.exit);
+    close();"#;
 
 /// One caller of a generic `std::span` catalog entry: the C++ harness, the
 /// sidecar that proves it, and edits of that sidecar that must be refused,
@@ -3471,16 +4063,30 @@ fn check_generic_span_cases(cases: Vec<GenericSpanCase>) {
         let parsed = read_click_project(&sidecar, &source).unwrap();
         verify_program_prepared_project(&parsed, &import)
             .unwrap_or_else(|error| panic!("{}: {}\n{source}", case.name, error.message()));
-        let expanded = expand_project_claim_source_by_label(
-            &parsed,
-            &ProgramInputs::program(&import),
-            "probe.contract",
-        )
-        .unwrap_or_else(|error| panic!("{}: {}", case.name, error.message()));
-        assert!(!expanded.contains("extern"), "{expanded}");
-        assert!(!expanded.contains("_M_"), "{expanded}");
-        verify_program_prepared_project(&parsed.with_entry_source(expanded.clone()), &import)
-            .unwrap_or_else(|error| panic!("{}: {}\n{expanded}", case.name, error.message()));
+        let inputs = ProgramInputs::program(&import);
+        let claims = project_smart_tactic_source_sites(&parsed, &inputs)
+            .unwrap()
+            .into_iter()
+            .filter(|site| claims::site_owner(&parsed, &inputs, site) == "probe")
+            .map(|site| site.claim_label)
+            .collect::<std::collections::BTreeSet<_>>();
+        assert!(
+            !claims.is_empty(),
+            "{}: probe has no proof sites",
+            case.name
+        );
+        for claim in claims {
+            let expanded = expand_project_claim_source_by_label(
+                &parsed,
+                &ProgramInputs::program(&import),
+                &claim,
+            )
+            .unwrap_or_else(|error| panic!("{}: {}", case.name, error.message()));
+            assert!(!expanded.contains("extern"), "{expanded}");
+            assert!(!expanded.contains("_M_"), "{expanded}");
+            verify_program_prepared_project(&parsed.with_entry_source(expanded.clone()), &import)
+                .unwrap_or_else(|error| panic!("{}: {}\n{expanded}", case.name, error.message()));
+        }
         for (edited, expected) in case.refusals {
             assert_ne!(
                 edited, case.sidecar,
@@ -3506,23 +4112,14 @@ fn check_generic_span_cases(cases: Vec<GenericSpanCase>) {
 // span's element, so `std::span<unsigned char>` and `std::span<unsigned int>`
 // callers verify against the same contracts as `std::span<int>`.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4.8s in the parallel gate"]
 fn axiomatic_span_subviews_and_byte_size_verify_for_other_elements() {
     let window = format!(
         r#"import click::integer;
 theorem uint64_window_bounds(n: uint64) {{
     requires 3u64 <= n;
-    ensures 2u64 <= n - 1u64 by {{
-        apply(uint64_less_equal_to_integer(3u64, n));
-        have to_integer(1u64) <= to_integer(n) by {{
-            arithmetic() using {{ to_integer(3u64) <= to_integer(n); }}
-        }}
-        apply(uint64_subtract_to_integer(n, 1u64));
-        have to_integer(2u64) <= to_integer(n - 1u64) by {{
-            arithmetic() using {{ to_integer(n - 1u64) == to_integer(n) - 1; to_integer(3u64) <= to_integer(n); }}
-        }}
-        apply(uint64_to_integer_less_equal_implies_less_equal(2u64, n - 1u64));
-    }}
+    ensures 2u64 <= n - 1u64;
 }}
 {UCHAR_SPAN} probe({UCHAR_SPAN}& s) {{
     views std_span_data(s);
@@ -3532,8 +4129,7 @@ theorem uint64_window_bounds(n: uint64) {{
     ensures std_span_size(result) == 2u64;
 }} by {{
     apply(uint64_window_bounds(std_span_size(s)));
-    execute();
-    simp();
+{DYNAMIC_SPAN_SUBVIEW_PROOF}
 }}"#
     );
     let last = format!(
@@ -3544,16 +4140,12 @@ theorem uint64_window_bounds(n: uint64) {{
     ensures std_span_data(result) == std_span_data(s) + (std_span_size(s) - 1u64);
     ensures std_span_size(result) == 1u64;
 }} by {{
-    execute();
-    simp();
+{DYNAMIC_SPAN_SUBVIEW_PROOF}
 }}"#
     );
     let size_bytes = r#"uint64 probe(std::span<unsigned int>& s) {
     views std_span_size(s);
     ensures result == std_span_size(s) * 4u64;
-} by {
-    execute();
-    simp();
 }"#
     .to_string();
     check_generic_span_cases(vec![
@@ -3605,6 +4197,7 @@ theorem uint64_window_bounds(n: uint64) {{
 // The remaining generic entries for byte-sized elements: `data` and `first`
 // on `std::span<unsigned char>`, and a `std::span<std::byte>` subview.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: three more pinned C++ exports"]
 fn axiomatic_span_byte_element_entries_verify() {
     let byte_span = "std::span<std::byte>";
@@ -3614,7 +4207,7 @@ fn axiomatic_span_byte_element_entries_verify() {
             dependencies: SPAN_DEPENDENCIES,
             harness: "unsigned char* probe(std::span<unsigned char>& s) noexcept { return s.data(); }",
             sidecar: format!(
-                "uint8* probe({UCHAR_SPAN}& s) {{ views std_span_data(s); ensures result == std_span_data(s); }} by {{ execute(); simp(); }}"
+                "uint8* probe({UCHAR_SPAN}& s) {{ views std_span_data(s); ensures result == std_span_data(s); }}"
             ),
             refusals: vec![],
         },
@@ -3623,7 +4216,15 @@ fn axiomatic_span_byte_element_entries_verify() {
             dependencies: SPAN_DEPENDENCIES,
             harness: "std::span<unsigned char> probe(std::span<unsigned char>& s) noexcept { return s.first(1); }",
             sidecar: format!(
-                "{UCHAR_SPAN} probe({UCHAR_SPAN}& s) {{ views std_span_data(s); views std_span_size(s); requires 1u64 <= std_span_size(s); ensures std_span_data(result) == std_span_data(s); ensures std_span_size(result) == 1u64; }} by {{ execute(); simp(); }}"
+                r#"{UCHAR_SPAN} probe({UCHAR_SPAN}& s) {{
+    views std_span_data(s);
+    views std_span_size(s);
+    requires 1u64 <= std_span_size(s);
+    ensures std_span_data(result) == std_span_data(s);
+    ensures std_span_size(result) == 1u64;
+}} by {{
+{DYNAMIC_SPAN_SUBVIEW_PROOF}
+}}"#
             ),
             refusals: vec![],
         },
@@ -3638,7 +4239,9 @@ fn axiomatic_span_byte_element_entries_verify() {
     requires 1u64 <= std_span_size(s);
     ensures std_span_data(result) == std_span_data(s) + 1u64;
     ensures std_span_size(result) == std_span_size(s) - 1u64;
-}} by {{ execute(); simp(); }}"#
+}} by {{
+{DYNAMIC_SPAN_SUBVIEW_PROOF}
+}}"#
             ),
             refusals: vec![],
         },
@@ -3652,6 +4255,7 @@ const UINT_SPAN: &str = "std::span<unsigned int>";
 // read needs a view of the element and the write needs to own it; the span
 // contracts grant neither.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 8.5s in the parallel gate"]
 fn axiomatic_span_element_references_read_and_write() {
     let read = format!(
@@ -3661,13 +4265,10 @@ fn axiomatic_span_element_references_read_and_write() {
     views std_span_data(s)[0];
     requires 1u64 <= std_span_size(s);
     ensures result == std_span_data(s)[0];
-}} by {{
-    execute();
-    simp();
 }}"#
     );
     let write = format!(
-        r#"void probe({UCHAR_SPAN}& s, uint8 v) {{
+        r#"uint8 probe({UCHAR_SPAN}& s, uint8 v) {{
     views std_span_data(s);
     views std_span_size(s);
     owns std_span_data(s)[1];
@@ -3677,11 +4278,18 @@ fn axiomatic_span_element_references_read_and_write() {
     ensures std_span_data(s)[1] == v;
     ensures result == v;
 }} by {{
-    execute();
-    simp();
+    step();
+    let {{ result: element }} = step();
+    step() {{
+        requires separate(
+            memory(element[0]),
+            memory(std_span_data(s)) * memory(std_span_size(s))
+        ) by {{ close(); }}
+    }}
+    step_until(function.exit);
+    close();
 }}"#
-    )
-    .replace("void probe", "uint8 probe");
+    );
     let back = format!(
         r#"uint32 probe({UINT_SPAN}& s) {{
     views std_span_data(s);
@@ -3689,9 +4297,15 @@ fn axiomatic_span_element_references_read_and_write() {
     views std_span_data(s)[std_span_size(s) - 1u64];
     requires 1u64 <= std_span_size(s);
     ensures result == std_span_data(s)[std_span_size(s) - 1u64];
-}} by {{
-    execute();
-    simp();
+}}"#
+    );
+    let front = format!(
+        r#"uint32 probe({UINT_SPAN}& s) {{
+    views std_span_data(s);
+    views std_span_size(s);
+    views std_span_data(s)[0];
+    requires 1u64 <= std_span_size(s);
+    ensures result == std_span_data(s)[0];
 }}"#
     );
     check_generic_span_cases(vec![
@@ -3737,12 +4351,23 @@ fn axiomatic_span_element_references_read_and_write() {
             )],
             sidecar: back,
         },
+        GenericSpanCase {
+            name: "element-front",
+            dependencies: SPAN_DEPENDENCIES,
+            harness: "unsigned int probe(std::span<unsigned int>& s) noexcept { return s.front(); }",
+            refusals: vec![(
+                front.replace("    requires 1u64 <= std_span_size(s);\n", ""),
+                "precondition clause 3 of `std::span<unsigned int>::front`",
+            )],
+            sidecar: front,
+        },
     ]);
 }
 
 // Returning an element reference, and `int` element reads and writes, which
 // the profile previously admitted only through a reference local.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: three more pinned C++ exports"]
 fn axiomatic_span_element_reference_returns_and_int_access() {
     let int_span = "std::span<int>";
@@ -3752,7 +4377,7 @@ fn axiomatic_span_element_reference_returns_and_int_access() {
             dependencies: SPAN_DEPENDENCIES,
             harness: "unsigned char& probe(std::span<unsigned char>& s) noexcept { return s[1]; }",
             sidecar: format!(
-                "uint8& probe({UCHAR_SPAN}& s) {{ views std_span_data(s); views std_span_size(s); requires 2u64 <= std_span_size(s); ensures &result == std_span_data(s) + 1u64; }} by {{ execute(); simp(); }}"
+                "uint8& probe({UCHAR_SPAN}& s) {{ views std_span_data(s); views std_span_size(s); requires 2u64 <= std_span_size(s); ensures &result == std_span_data(s) + 1u64; }}"
             ),
             refusals: vec![],
         },
@@ -3761,7 +4386,7 @@ fn axiomatic_span_element_reference_returns_and_int_access() {
             dependencies: SPAN_DEPENDENCIES,
             harness: "int probe(std::span<int>& s) noexcept { return s[0]; }",
             sidecar: format!(
-                "int32 probe({int_span}& s) {{ views std_span_data(s); views std_span_size(s); views std_span_data(s)[0]; requires 1u64 <= std_span_size(s); ensures result == std_span_data(s)[0]; }} by {{ execute(); simp(); }}"
+                "int32 probe({int_span}& s) {{ views std_span_data(s); views std_span_size(s); views std_span_data(s)[0]; requires 1u64 <= std_span_size(s); ensures result == std_span_data(s)[0]; }}"
             ),
             refusals: vec![],
         },
@@ -3770,7 +4395,7 @@ fn axiomatic_span_element_reference_returns_and_int_access() {
             dependencies: SPAN_DEPENDENCIES,
             harness: "void probe(std::span<int>& s, int v) noexcept { s[0] = v; }",
             sidecar: format!(
-                "void probe({int_span}& s, int32 v) {{ views std_span_data(s); views std_span_size(s); owns std_span_data(s)[0]; requires 1u64 <= std_span_size(s); requires separate(memory(std_span_data(s)[0]), memory(std_span_data(s))); requires separate(memory(std_span_data(s)[0]), memory(std_span_size(s))); ensures std_span_data(s)[0] == v; }} by {{ execute(); simp(); }}"
+                "void probe({int_span}& s, int32 v) {{ views std_span_data(s); views std_span_size(s); owns std_span_data(s)[0]; requires 1u64 <= std_span_size(s); requires separate(memory(std_span_data(s)[0]), memory(std_span_data(s))); requires separate(memory(std_span_data(s)[0]), memory(std_span_size(s))); ensures std_span_data(s)[0] == v; }}"
             ),
             refusals: vec![],
         },
@@ -3812,6 +4437,7 @@ fn check_refused_span_case(
 // `std::span<const T>` names its const element in the record, holds a
 // `const T*`, and uses the same generic entries with const element types.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6.2s in the parallel gate"]
 fn axiomatic_const_element_spans_verify() {
     let read = r#"uint8 probe(std::span<const unsigned char>& s) {
@@ -3820,9 +4446,6 @@ fn axiomatic_const_element_spans_verify() {
     views std_span_data(s)[0];
     requires 1u64 <= std_span_size(s);
     ensures result == std_span_data(s)[0];
-} by {
-    execute();
-    simp();
 }"#
     .to_string();
     check_generic_span_cases(vec![
@@ -3841,7 +4464,7 @@ fn axiomatic_const_element_spans_verify() {
             dependencies: SPAN_DEPENDENCIES,
             harness: "const int* probe(std::span<const int>& s) noexcept { return s.data(); }",
             sidecar: format!(
-                "const int32* probe({CONST_INT_SPAN}& s) {{ views std_span_data(s); ensures result == std_span_data(s); }} by {{ execute(); simp(); }}"
+                "const int32* probe({CONST_INT_SPAN}& s) {{ views std_span_data(s); ensures result == std_span_data(s); }}"
             ),
             refusals: vec![],
         },
@@ -3849,6 +4472,7 @@ fn axiomatic_const_element_spans_verify() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: three more pinned C++ exports"]
 fn axiomatic_const_element_span_subviews_verify() {
     check_generic_span_cases(vec![
@@ -3857,7 +4481,7 @@ fn axiomatic_const_element_span_subviews_verify() {
             dependencies: SPAN_DEPENDENCIES,
             harness: "unsigned long probe(std::span<const int>& s) noexcept { return s.size_bytes(); }",
             sidecar: format!(
-                "uint64 probe({CONST_INT_SPAN}& s) {{ views std_span_size(s); ensures result == std_span_size(s) * 4u64; }} by {{ execute(); simp(); }}"
+                "uint64 probe({CONST_INT_SPAN}& s) {{ views std_span_size(s); ensures result == std_span_size(s) * 4u64; }}"
             ),
             refusals: vec![],
         },
@@ -3866,7 +4490,15 @@ fn axiomatic_const_element_span_subviews_verify() {
             dependencies: SPAN_DEPENDENCIES,
             harness: "std::span<const int> probe(std::span<const int>& s) noexcept { return s.first(1); }",
             sidecar: format!(
-                "{CONST_INT_SPAN} probe({CONST_INT_SPAN}& s) {{ views std_span_data(s); views std_span_size(s); requires 1u64 <= std_span_size(s); ensures std_span_data(result) == std_span_data(s); ensures std_span_size(result) == 1u64; }} by {{ execute(); simp(); }}"
+                r#"{CONST_INT_SPAN} probe({CONST_INT_SPAN}& s) {{
+    views std_span_data(s);
+    views std_span_size(s);
+    requires 1u64 <= std_span_size(s);
+    ensures std_span_data(result) == std_span_data(s);
+    ensures std_span_size(result) == 1u64;
+}} by {{
+{DYNAMIC_SPAN_SUBVIEW_PROOF}
+}}"#
             ),
             refusals: vec![],
         },
@@ -3875,7 +4507,7 @@ fn axiomatic_const_element_span_subviews_verify() {
             dependencies: SPAN_DEPENDENCIES,
             harness: "const int& probe(std::span<const int>& s) noexcept { return s.back(); }",
             sidecar: format!(
-                "const int32& probe({CONST_INT_SPAN}& s) {{ views std_span_data(s); views std_span_size(s); requires 1u64 <= std_span_size(s); ensures &result == std_span_data(s) + (std_span_size(s) - 1u64); }} by {{ execute(); simp(); }}"
+                "const int32& probe({CONST_INT_SPAN}& s) {{ views std_span_data(s); views std_span_size(s); requires 1u64 <= std_span_size(s); ensures &result == std_span_data(s) + (std_span_size(s) - 1u64); }}"
             ),
             refusals: vec![],
         },
@@ -3886,6 +4518,7 @@ fn axiomatic_const_element_span_subviews_verify() {
 // member is stateless, so the record holds only the data pointer, and the
 // contracts state the size as the literal `N`.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2.5s in the parallel gate"]
 fn axiomatic_static_extent_spans_verify() {
     check_generic_span_cases(vec![
@@ -3894,7 +4527,7 @@ fn axiomatic_static_extent_spans_verify() {
             dependencies: SPAN_DEPENDENCIES,
             harness: "int probe(std::span<int, 4>& s) noexcept { return s[3]; }",
             sidecar: format!(
-                "int32 probe({STATIC_INT_SPAN}& s) {{ views std_span_data(s); views std_span_data(s)[3]; ensures result == std_span_data(s)[3]; }} by {{ execute(); simp(); }}"
+                "int32 probe({STATIC_INT_SPAN}& s) {{ views std_span_data(s); views std_span_data(s)[3]; ensures result == std_span_data(s)[3]; }}"
             ),
             refusals: vec![],
         },
@@ -3902,9 +4535,12 @@ fn axiomatic_static_extent_spans_verify() {
             name: "static-extent-size-bytes",
             dependencies: &["sysroot/usr/include/c++/12/span"],
             harness: "unsigned long probe(std::span<const unsigned char, 32>& s) noexcept { return s.size_bytes(); }",
-            sidecar: "uint64 probe(std::span<const unsigned char, 32>& s) { ensures result == 32u64; } by { execute(); simp(); }".into(),
+            sidecar:
+                "uint64 probe(std::span<const unsigned char, 32>& s) { ensures result == 32u64; }"
+                    .into(),
             refusals: vec![(
-                "uint64 probe(std::span<const unsigned char, 32>& s) { ensures result == 33u64; } by { execute(); simp(); }".into(),
+                "uint64 probe(std::span<const unsigned char, 32>& s) { ensures result == 33u64; }"
+                    .into(),
                 "ensures",
             )],
         },
@@ -3915,13 +4551,14 @@ fn axiomatic_static_extent_spans_verify() {
         SPAN_DEPENDENCIES,
         "#include <span>\nint probe(std::span<int, 4>& s) noexcept { return s[4]; }\n",
         &format!(
-            "int32 probe({STATIC_INT_SPAN}& s) {{ views std_span_data(s); views std_span_data(s)[4]; ensures result == std_span_data(s)[4]; }} by {{ execute(); simp(); }}"
+            "int32 probe({STATIC_INT_SPAN}& s) {{ views std_span_data(s); views std_span_data(s)[4]; ensures result == std_span_data(s)[4]; }}"
         ),
         "::operator[]",
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: a static-extent subview export"]
 fn axiomatic_static_extent_span_subviews_verify() {
     check_generic_span_cases(vec![GenericSpanCase {
@@ -3929,8 +4566,20 @@ fn axiomatic_static_extent_span_subviews_verify() {
         dependencies: SPAN_DEPENDENCIES,
         harness: "std::span<int> probe(std::span<int, 4>& s) noexcept { return s.first(2); }",
         sidecar: format!(
-            "{} probe({STATIC_INT_SPAN}& s) {{ views std_span_data(s); ensures std_span_data(result) == std_span_data(s); ensures std_span_size(result) == 2u64; }} by {{ execute(); simp(); }}",
-            "std::span<int>"
+            r#"std::span<int> probe({STATIC_INT_SPAN}& s) {{
+    views std_span_data(s);
+    ensures std_span_data(result) == std_span_data(s);
+    ensures std_span_size(result) == 2u64;
+}} by {{
+    step() {{
+        requires separate(
+            memory((&result as (uint8 *))[0..16]),
+            memory((&s as (int32 *))[0..2])
+        ) by {{ close(); }}
+    }}
+    step_until(function.exit);
+    close();
+}}"#
         ),
         refusals: vec![],
     }]);
@@ -3940,6 +4589,7 @@ fn axiomatic_static_extent_span_subviews_verify() {
 // passes `std::dynamic_extent` as its count, and verifies as a subview to
 // the end.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.0s in the parallel gate"]
 fn defaulted_span_arguments_import_as_compiler_constants() {
     let (root, import) = axiomatic_span_fixture(
@@ -3957,7 +4607,17 @@ fn defaulted_span_arguments_import_as_compiler_constants() {
     // The defaulted count runs to the end of the view.
     let span = "std::span<int>";
     let source = format!(
-        "verifying \"span-probe.cpp\";\n{span} probe({span}& s) {{ views std_span_data(s); views std_span_size(s); requires 1u64 <= std_span_size(s); ensures std_span_data(result) == std_span_data(s) + 1u64; ensures std_span_size(result) == std_span_size(s) - 1u64; }} by {{ execute(); simp(); }}\n"
+        r#"verifying "span-probe.cpp";
+{span} probe({span}& s) {{
+    views std_span_data(s);
+    views std_span_size(s);
+    requires 1u64 <= std_span_size(s);
+    ensures std_span_data(result) == std_span_data(s) + 1u64;
+    ensures std_span_size(result) == std_span_size(s) - 1u64;
+}} by {{
+{DYNAMIC_SPAN_SUBVIEW_PROOF}
+}}
+"#
     );
     let path = root.join("span.click");
     fs::write(&path, &source).unwrap();
@@ -3971,6 +4631,7 @@ fn defaulted_span_arguments_import_as_compiler_constants() {
 // `std_array_data(a)`. Its element accessors have const and mutable
 // overloads; a read needs a view of the array and a write needs to own it.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2.4s in the parallel gate"]
 fn axiomatic_std_array_element_access_verifies() {
     let write = format!(
@@ -3979,9 +4640,6 @@ fn axiomatic_std_array_element_access_verifies() {
     ensures std_array_data(a)[3] == v;
     ensures std_array_data(a)[0] == old(std_array_data(a)[0]);
     ensures result == v;
-}} by {{
-    execute();
-    simp();
 }}"#
     );
     check_generic_span_cases(vec![
@@ -3990,11 +4648,11 @@ fn axiomatic_std_array_element_access_verifies() {
             dependencies: ARRAY_DEPENDENCIES,
             harness: "#include <array>\nint probe(std::array<int, 4>& a) noexcept { return a[1]; }",
             sidecar: format!(
-                "int32 probe({INT_ARRAY}& a) {{ views a; ensures result == std_array_data(a)[1]; }} by {{ execute(); simp(); }}"
+                "int32 probe({INT_ARRAY}& a) {{ views a; ensures result == std_array_data(a)[1]; }}"
             ),
             refusals: vec![(
                 format!(
-                    "int32 probe({INT_ARRAY}& a) {{ views a; ensures result == std_array_data(a)[2]; }} by {{ execute(); simp(); }}"
+                    "int32 probe({INT_ARRAY}& a) {{ views a; ensures result == std_array_data(a)[2]; }}"
                 ),
                 "ensures",
             )],
@@ -4014,14 +4672,14 @@ fn axiomatic_std_array_element_access_verifies() {
         "array-out-of-bounds",
         ARRAY_DEPENDENCIES,
         "#include <array>\nint probe(std::array<int, 4>& a) noexcept { return a[4]; }\n",
-        &format!(
-            "int32 probe({INT_ARRAY}& a) {{ views a; ensures result == 0; }} by {{ execute(); simp(); }}"
-        ),
+        &format!("int32 probe({INT_ARRAY}& a) {{ views a; ensures result == 0; }}"),
         "::operator[]",
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 4.4s in the parallel gate"]
 fn axiomatic_std_array_reference_element_resources_verify() {
     for (name, harness, return_type, parameters, postcondition, clauses, refusals) in [
         (
@@ -4056,7 +4714,7 @@ fn axiomatic_std_array_reference_element_resources_verify() {
         let path = root.join("span.click");
         let source_for = |clause: &str| {
             format!(
-                "verifying \"span-probe.cpp\"; {return_type} probe({parameters}) {{ {clause} ensures {postcondition}; }} by {{ execute(); simp(); }}"
+                "verifying \"span-probe.cpp\"; {return_type} probe({parameters}) {{ {clause} ensures {postcondition}; }}"
             )
         };
         for clause in clauses {
@@ -4065,13 +4723,19 @@ fn axiomatic_std_array_reference_element_resources_verify() {
             let parsed = read_click_project(&path, &source).unwrap();
             let verified = verify_program_prepared_project(&parsed, &import)
                 .unwrap_or_else(|error| panic!("{name}: {}\n{source}", error.message()));
-            let expanded = click::surface::expand_verified_function_claim_source_by_label(
-                &source,
-                &verified,
-                "probe.contract",
-            )
-            .unwrap()
-            .expect("the verified probe claim is declared in this source");
+            // One claim's omitted proof is that claim's; several share the
+            // function's grouped proof.
+            let expand = |label| {
+                click::surface::expand_verified_function_claim_source_by_label(
+                    &source, &verified, label,
+                )
+                .unwrap()
+            };
+            // The grouped proof, or the one clause's own.
+            let probe =
+                claims::claim_in_project(&parsed, &ProgramInputs::program(&import), "ensures");
+            let expanded = expand(probe.as_str())
+                .expect("the verified probe claim is declared in this source");
             verify_program_prepared_project(&parsed.with_entry_source(expanded.clone()), &import)
                 .unwrap_or_else(|error| panic!("{name}: {}\n{expanded}", error.message()));
         }
@@ -4101,6 +4765,7 @@ fn axiomatic_std_array_reference_element_resources_verify() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: two more pinned C++ exports"]
 fn axiomatic_std_array_size_and_data_verify() {
     check_generic_span_cases(vec![
@@ -4108,7 +4773,8 @@ fn axiomatic_std_array_size_and_data_verify() {
             name: "array-size",
             dependencies: &["sysroot/usr/include/c++/12/array"],
             harness: "#include <array>\nunsigned long probe(std::array<unsigned char, 32>& a) noexcept { return a.size(); }",
-            sidecar: "uint64 probe(std::array<unsigned char, 32>& a) { ensures result == 32u64; } by { execute(); simp(); }".into(),
+            sidecar: "uint64 probe(std::array<unsigned char, 32>& a) { ensures result == 32u64; }"
+                .into(),
             refusals: vec![],
         },
         GenericSpanCase {
@@ -4116,7 +4782,7 @@ fn axiomatic_std_array_size_and_data_verify() {
             dependencies: &["sysroot/usr/include/c++/12/array"],
             harness: "#include <array>\nint* probe(std::array<int, 4>& a) noexcept { return a.data(); }",
             sidecar: format!(
-                "int32* probe({INT_ARRAY}& a) {{ ensures result == &std_array_data(a)[0]; }} by {{ execute(); simp(); }}"
+                "int32* probe({INT_ARRAY}& a) {{ ensures result == &std_array_data(a)[0]; }}"
             ),
             refusals: vec![],
         },
@@ -4127,6 +4793,7 @@ fn axiomatic_std_array_size_and_data_verify() {
 // needs ownership of that backing cell, which the span's contracts neither
 // grant nor need; the descriptor itself is all `back` and `first` read.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.9s in the parallel gate"]
 fn axiomatic_span_pop_back_write_needs_backing_ownership() {
     let (root, import) = axiomatic_span_fixture(
@@ -4151,14 +4818,7 @@ fn axiomatic_span_pop_back_write_needs_backing_ownership() {
 verifying "span-probe.cpp";
 theorem uint64_predecessor_below(n: uint64) {{
     requires 1u64 <= n;
-    ensures n - 1u64 <= n by {{
-        apply(uint64_less_equal_to_integer(1u64, n));
-        apply(uint64_subtract_to_integer(n, 1u64));
-        have to_integer(n - 1u64) <= to_integer(n) by {{
-            arithmetic() using {{ to_integer(n - 1u64) == to_integer(n) - 1; }}
-        }}
-        apply(uint64_to_integer_less_equal_implies_less_equal(n - 1u64, n));
-    }}
+    ensures n - 1u64 <= n;
 }}
 int32& {pop_back}(std::span<int>& span) {{
     owns std_span_data(span);
@@ -4169,12 +4829,14 @@ int32& {pop_back}(std::span<int>& span) {{
     ensures &result == old(std_span_data(span)) + (old(std_span_size(span)) - 1u64);
 }} by {{
     apply(uint64_predecessor_below(std_span_size(span)));
-    execute_until(statement(2));
+    step_until(assignment(size, 0).entry);
+    step();
     have size - 1u64 <= std_span_size(span) by {{
-        simp() using {{ size == std_span_size(span); std_span_size(span) - 1u64 <= std_span_size(span); }}
+        deduce(size == std_span_size(span), std_span_size(span) - 1u64 <= std_span_size(span));
     }}
-    execute();
-    simp();
+    have to_integer(size - 1u64) == to_integer(size) - 1;
+    step_until(function.exit);
+    close();
 }}
 int32 probe(std::span<int>& span, int32 input) {{
     owns std_span_data(span);
@@ -4184,9 +4846,6 @@ int32 probe(std::span<int>& span, int32 input) {{
     requires separate(memory(std_span_data(span)), memory(std_span_data(span)[std_span_size(span) - 1u64]));
     requires separate(memory(std_span_size(span)), memory(std_span_data(span)[std_span_size(span) - 1u64]));
     ensures result == input;
-}} by {{
-    execute();
-    simp();
 }}
 "#
     );
@@ -4208,6 +4867,7 @@ int32 probe(std::span<int>& span, int32 input) {{
 // Actual std::byte pointers retain native one-byte strides, checked nominal
 // identities and ordinary ownership across offline verification and expansion.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.0s in the parallel gate"]
 fn pinned_std_byte_pointer_stores_verify_offline() {
     let (root, import) = pinned_span_fixture_with_exact_dependencies(
@@ -4215,8 +4875,8 @@ fn pinned_std_byte_pointer_stores_verify_offline() {
         "#include <span.h>\nstd::byte probe(std::byte* p, std::byte value) noexcept { *(p + 1) = value; return *(p + 1); }\n",
         &["sysroot/usr/include/c++/12/cstddef"],
     );
-    let source = "verifying \"span-probe.cpp\"; uint8 probe(uint8* p, uint8 value) { owns p[0..2]; ensures p[1] == value; ensures p[0] == old(p[0]); ensures result == value; } by { execute(); simp(); }";
-    check_pinned_byte_proof(&root, &import, source);
+    let source = "verifying \"span-probe.cpp\"; uint8 probe(uint8* p, uint8 value) { owns p[0..2]; ensures p[1] == value; ensures p[0] == old(p[0]); ensures result == value; }";
+    check_pinned_byte_proof(&root, &import, source, "‸ensures p[1] == value");
     let bad = source.replace("owns p[0..2]", "views p[0..2]");
     fs::write(root.join("bad.click"), &bad).unwrap();
     assert!(
@@ -4230,6 +4890,7 @@ fn pinned_std_byte_pointer_stores_verify_offline() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn pinned_std_byte_automatic_pointer_store_initializes_offline() {
     let (root, import) = pinned_span_fixture_with_exact_dependencies(
@@ -4240,29 +4901,31 @@ fn pinned_std_byte_automatic_pointer_store_initializes_offline() {
     check_pinned_byte_proof(
         &root,
         &import,
-        "verifying \"span-probe.cpp\"; uint8 probe(uint8 value) { ensures result == value; } by { execute(); simp(); }",
+        "verifying \"span-probe.cpp\"; uint8 probe(uint8 value) { ensures result == value; }",
+        "‸ensures result == value",
     );
     fs::remove_dir_all(root).unwrap();
 }
 
-fn check_pinned_byte_proof(root: &Path, import: &PreparedCppImport, source: &str) {
+/// `clause` points at `probe`'s first `ensures` clause.
+fn check_pinned_byte_proof(root: &Path, import: &PreparedCppImport, source: &str, clause: &str) {
     fs::write(root.join("byte.click"), source).unwrap();
     let project = read_click_project(&root.join("byte.click"), source).unwrap();
     verify_program_prepared_project(&project, import).unwrap();
     let expanded = expand_project_claim_source_by_label(
         &project,
         &ProgramInputs::program(import),
-        "probe.contract",
+        &claims::claim_in_project(&project, &ProgramInputs::program(import), clause),
     )
     .unwrap();
     let rewritten = project.with_entry_source(expanded.clone());
     verify_program_prepared_project(&rewritten, import).unwrap();
     let (session, _) =
-        C0VerificationSession::new_program_prepared_project(&project, import).unwrap();
+        ProgramVerificationSession::new_program_prepared_project(&project, import).unwrap();
     let position = project_tactic_source_position(
         &rewritten,
         &ProgramInputs::program(import),
-        "probe.contract",
+        &claims::claim_in_project(&rewritten, &ProgramInputs::program(import), clause),
         0,
     )
     .unwrap();
@@ -4272,6 +4935,8 @@ fn check_pinned_byte_proof(root: &Path, import: &PreparedCppImport, source: &str
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 1.7s in the parallel gate"]
 // Consistent rehashing cannot substitute another nominal enum or move its
 // declaration to another locked source to manufacture byte alias privilege.
 fn pinned_std_byte_pointer_artifacts_reject_forged_declarations_offline() {
@@ -4372,6 +5037,7 @@ fn pinned_std_byte_pointer_artifacts_reject_forged_declarations_offline() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.0s in the parallel gate"]
 // Allocated enum scalars can lend their exact byte owner to an ordinary helper;
 // the returned contract value must refresh the caller binding.
@@ -4384,12 +5050,14 @@ fn pinned_std_byte_modular_pointer_call_verifies_offline() {
     check_pinned_byte_proof(
         &root,
         &import,
-        "verifying \"span-probe.cpp\"; void fill(uint8* p, uint8 value) { owns p[0..1]; ensures p[0] == value; } by { execute(); simp(); } uint8 probe(uint8 value) { ensures result == value; } by { execute(); simp(); }",
+        "verifying \"span-probe.cpp\"; void fill(uint8* p, uint8 value) { owns p[0..1]; ensures p[0] == value; } uint8 probe(uint8 value) { ensures result == value; }",
+        "‸ensures result == value",
     );
     fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
 // Pointer reinterpretation supplies no initialization. Four concrete byte
 // stores complete the shared uint32 representation on the selected LE target.
@@ -4402,12 +5070,14 @@ fn pinned_std_byte_reinterpretation_initializes_uint32_offline() {
     check_pinned_byte_proof(
         &root,
         &import,
-        "verifying \"span-probe.cpp\"; uint32 probe() { ensures result == 305419896u32; } by { execute(); simp(); }",
+        "verifying \"span-probe.cpp\"; uint32 probe() { ensures result == 305419896u32; }",
+        "‸ensures result == 305419896u32",
     );
     fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
 fn pinned_std_byte_reinterpreted_call_result_preserves_pointer_identity_offline() {
     let (root, import) = pinned_span_fixture_with_exact_dependencies(
@@ -4418,7 +5088,8 @@ fn pinned_std_byte_reinterpreted_call_result_preserves_pointer_identity_offline(
     check_pinned_byte_proof(
         &root,
         &import,
-        "verifying \"span-probe.cpp\"; uint32* echo(uint32* p) { ensures result == p; } by { execute(); simp(); } uint8* probe(uint32* p) { ensures result == (uint8*)p; } by { execute(); simp(); }",
+        "verifying \"span-probe.cpp\"; uint32* echo(uint32* p) { ensures result == p; } uint8* probe(uint32* p) { ensures result == p as (uint8 *); }",
+        "‸ensures result == p as (uint8 *)",
     );
     let artifact_path = cpp_description::artifact(&root.join("span.import-description.json"));
     let lock_path = root.join(click::project::LOCK_NAME);
@@ -4453,6 +5124,7 @@ fn pinned_std_byte_reinterpreted_call_result_preserves_pointer_identity_offline(
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn pinned_std_byte_reinterpretation_does_not_initialize_partial_storage() {
     let (root, import) = pinned_span_fixture_with_exact_dependencies(
@@ -4460,7 +5132,7 @@ fn pinned_std_byte_reinterpretation_does_not_initialize_partial_storage() {
         "#include <span.h>\nunsigned int probe() noexcept { unsigned int obj; std::byte* p = reinterpret_cast<std::byte*>(&obj); *p = static_cast<std::byte>(120); return obj; }\n",
         &["sysroot/usr/include/c++/12/cstddef"],
     );
-    let source = "verifying \"span-probe.cpp\"; uint32 probe() { ensures result == 120u32; } by { execute(); simp(); }";
+    let source = "verifying \"span-probe.cpp\"; uint32 probe() { ensures result == 120u32; }";
     fs::write(root.join("bad.click"), source).unwrap();
     let error = verify_program_prepared_project(
         &read_click_project(&root.join("bad.click"), source).unwrap(),
@@ -4476,6 +5148,7 @@ fn pinned_std_byte_reinterpretation_does_not_initialize_partial_storage() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.0s in the parallel gate"]
 // Changing the access type cannot mint write permission over the original word.
 fn pinned_std_byte_reinterpretation_requires_original_storage_ownership() {
@@ -4484,8 +5157,8 @@ fn pinned_std_byte_reinterpretation_requires_original_storage_ownership() {
         "#include <span.h>\nunsigned char probe(unsigned int* p) noexcept { std::byte* bytes = reinterpret_cast<std::byte*>(p); *bytes = static_cast<std::byte>(7); return static_cast<unsigned char>(*bytes); }\n",
         &["sysroot/usr/include/c++/12/cstddef"],
     );
-    let source = "verifying \"span-probe.cpp\"; uint8 probe(uint32* p) { owns p[0..1]; ensures result == 7u8; } by { execute(); simp(); }";
-    check_pinned_byte_proof(&root, &import, source);
+    let source = "verifying \"span-probe.cpp\"; uint8 probe(uint32* p) { owns p[0..1]; ensures result == 7u8; }";
+    check_pinned_byte_proof(&root, &import, source, "‸ensures result == 7u8");
     for bad in [
         source.replace("owns p[0..1];", "views p[0..1];"),
         source.replace("owns p[0..1];", ""),
@@ -4499,5 +5172,1109 @@ fn pinned_std_byte_reinterpretation_requires_original_storage_ownership() {
             .is_err()
         );
     }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: modular byte-output composition with pinned C++ source"]
+fn pinned_std_byte_modular_output_initializes_uint32_offline() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cpp-byte-output");
+    let harness = fs::read_to_string(fixture.join("initialize.cpp")).unwrap();
+    let source = fs::read_to_string(fixture.join("initialize.click")).unwrap();
+    let (root, import) = pinned_span_fixture_with_exact_dependencies(
+        "modular-byte-output-word",
+        &harness,
+        &["sysroot/usr/include/c++/12/cstddef"],
+    );
+    fs::write(root.join("byte.click"), &source).unwrap();
+    let project = read_click_project(&root.join("byte.click"), &source).unwrap();
+    click::surface::with_proof_trace("probe", || {
+        verify_program_prepared_project(&project, &import)
+    })
+    .unwrap_or_else(|error| panic!("{}\n{source}", error.report()));
+    let expanded = expand_project_claim_source_by_label(
+        &project,
+        &ProgramInputs::program(&import),
+        &claims::claim_in_project(
+            &project,
+            &ProgramInputs::program(&import),
+            "uint32 probe() {\n    ‸ensures",
+        ),
+    )
+    .unwrap();
+    let rewritten = project.with_entry_source(expanded.clone());
+    let probe = claims::claim_in_project(&rewritten, &ProgramInputs::program(&import), "} ‸by");
+    click::surface::without_implicit_solve_for_claim(&probe, || {
+        verify_program_prepared_project(&rewritten, &import).map_err(|error| error.report())
+    })
+    .unwrap();
+    let (session, _) =
+        ProgramVerificationSession::new_program_prepared_project(&project, &import).unwrap();
+    let position = project_tactic_source_position(
+        &rewritten,
+        &ProgramInputs::program(&import),
+        &claims::claim_in_project(
+            &rewritten,
+            &ProgramInputs::program(&import),
+            "uint32 probe() {\n    ‸ensures",
+        ),
+        0,
+    )
+    .unwrap();
+    session
+        .verify_at_project(&expanded, position.line, position.column)
+        .unwrap();
+    fs::remove_dir_all(root).unwrap();
+
+    // Each control retains the original four-byte caller and modular call.
+    // Missing output initialization must fail even beside value postconditions.
+    let missing_byte = harness.replace("p[3] = static_cast<std::byte>(18);", "");
+    let no_permission = source
+        .replace("consumes uninitialized(p[0..4]);", "views p[0..4];")
+        .replace("produces p[0..4];", "");
+    let stale_harness = harness.replace("unsigned int obj;", "unsigned int obj = 0;");
+    let stale_source = source
+        .replace("ensures result == 305419896u32;", "ensures result == 0u32;")
+        .replace(
+            "    step();",
+            "    have obj == 0u32 by { close(); }\n    step();",
+        );
+    for (name, cpp, proof) in [
+        (
+            "byte-output-missing-byte",
+            missing_byte.as_str(),
+            source.as_str(),
+        ),
+        (
+            "byte-output-no-permission",
+            harness.as_str(),
+            no_permission.as_str(),
+        ),
+        (
+            "byte-output-stale-word",
+            stale_harness.as_str(),
+            stale_source.as_str(),
+        ),
+    ] {
+        let (root, import) = pinned_span_fixture_with_exact_dependencies(
+            name,
+            cpp,
+            &["sysroot/usr/include/c++/12/cstddef"],
+        );
+        fs::write(root.join("byte.click"), proof).unwrap();
+        let project = read_click_project(&root.join("byte.click"), proof).unwrap();
+        if name == "byte-output-stale-word" {
+            let companion =
+                proof.replace("ensures result == 0u32;", "ensures result == 305419896u32;");
+            let positive = project.with_entry_source(companion);
+            verify_program_prepared_project(&positive, &import).unwrap();
+        }
+        let error = verify_program_prepared_project(&project, &import).expect_err(name);
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{name}: {error}"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
+fn check_pinned_writable_span_proof(
+    root: &Path,
+    import: &PreparedCppImport,
+    source: &str,
+    // Points at `probe`'s claim to expand.
+    claim: &str,
+) {
+    fs::write(root.join("byte.click"), source).unwrap();
+    let project = read_click_project(&root.join("byte.click"), source).unwrap();
+    click::surface::with_proof_trace("probe", || {
+        verify_program_prepared_project(&project, import).unwrap_or_else(|error| {
+            panic!(
+                "{}\n{}\n{source}",
+                error.report(),
+                error.trace_context_report().unwrap_or_default()
+            )
+        });
+    });
+    let label = &claims::claim_in_project(&project, &ProgramInputs::program(import), claim);
+    let expanded =
+        expand_project_claim_source_by_label(&project, &ProgramInputs::program(import), label)
+            .unwrap();
+    let rewritten = project.with_entry_source(expanded.clone());
+    let probe = claims::claim_in_project(&rewritten, &ProgramInputs::program(import), "} ‸by");
+    let label = &claims::claim_in_project(&rewritten, &ProgramInputs::program(import), claim);
+    click::surface::without_implicit_solve_for_claim(&probe, || {
+        verify_program_prepared_project(&rewritten, import).map_err(|error| error.report())
+    })
+    .unwrap();
+    let (session, _) =
+        ProgramVerificationSession::new_program_prepared_project(&project, import).unwrap();
+    let position =
+        project_tactic_source_position(&rewritten, &ProgramInputs::program(import), label, 0)
+            .unwrap();
+    fs::write(root.join("expanded.click"), &expanded).unwrap();
+    click::surface::with_proof_trace("probe", || {
+        session
+            .verify_at_project(&expanded, position.line, position.column)
+            .unwrap_or_else(|error| {
+                panic!(
+                    "{}\n{}",
+                    error.report(),
+                    error.trace_context_report().unwrap_or_default()
+                )
+            });
+    });
+}
+
+// A copied span descriptor carries bounds and an address; only the explicit
+// output transfer supplies permission, initialization and the resulting word.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: pinned C++ writable-byte span composition"]
+fn pinned_writable_byte_span_modular_output_initializes_uint32_offline() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cpp-byte-output");
+    let harness = fs::read_to_string(fixture.join("span.cpp")).unwrap();
+    let source = fs::read_to_string(fixture.join("span.click")).unwrap();
+    let (root, import) = pinned_span_fixture_with_exact_dependencies(
+        "modular-span-byte-output-word",
+        &harness,
+        BYTE_SPAN_DEPENDENCIES,
+    );
+    check_pinned_writable_span_proof(&root, &import, &source, "‸ensures result == 305419896u32");
+    fs::remove_dir_all(root).unwrap();
+
+    let short = harness.replace("*>(&obj), 4)", "*>(&obj), 3)");
+    let short_call = source.replace("    have std_span_size(dst) == 4u64 by { close(); }\n", "");
+    let short_contract = source.replace("std_span_size(dst) == 4u64", "std_span_size(dst) == 3u64");
+    let no_permission = source
+        .replace(
+            "consumes uninitialized(std_span_data(dst)[0..4]);",
+            "views std_span_data(dst)[0..4];",
+        )
+        .replace("produces std_span_data(dst)[0..4];", "");
+    let missing_byte = harness.replace("dst[3] = static_cast<std::byte>(18);", "");
+    for (name, cpp, proof, refusal) in [
+        (
+            "span-output-short-call",
+            short.as_str(),
+            short_call.as_str(),
+            "precondition clause 1 of `fill`",
+        ),
+        (
+            "span-output-short-index",
+            short.as_str(),
+            short_contract.as_str(),
+            "operator[]",
+        ),
+        (
+            "span-output-no-permission",
+            harness.as_str(),
+            no_permission.as_str(),
+            "missing resource fact",
+        ),
+        (
+            "span-output-missing-byte",
+            missing_byte.as_str(),
+            source.as_str(),
+            "has not initialized every byte",
+        ),
+    ] {
+        let (root, import) =
+            pinned_span_fixture_with_exact_dependencies(name, cpp, BYTE_SPAN_DEPENDENCIES);
+        fs::write(root.join("byte.click"), proof).unwrap();
+        let project = read_click_project(&root.join("byte.click"), proof).unwrap();
+        let error = verify_program_prepared_project(&project, &import).expect_err(name);
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{name}: {error}"
+        );
+        let rendered = error.report();
+        let report = display_source_names(&rendered);
+        assert!(report.contains(refusal), "{name}: {report}");
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: pinned C++ expired writable-byte span"]
+fn pinned_writable_byte_span_output_requires_live_backing_offline() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cpp-byte-output");
+    let harness = fs::read_to_string(fixture.join("span-dead.cpp")).unwrap();
+    let source = fs::read_to_string(fixture.join("span-dead.click")).unwrap();
+    // Copying descriptor metadata out is valid even when its backing expires.
+    // Observing its size cannot manufacture permission for a subsequent write.
+    // The observer imports neither the fill call nor its descriptor copy.
+    let observer = harness.replace("fill(dst);\n    return 0;", "return dst.size();");
+    let fill_start = source.find("extern std::span<std::byte>::span(").unwrap();
+    let fill_end = source.find("void expire(").unwrap();
+    let observer_source = source
+        .replace(&source[fill_start..fill_end], "")
+        .replace("ensures result == 0u32;", "ensures result == 4u32;");
+    let escaped_owner = source.replace(
+        "void expire(std::span<std::byte>& dst) {",
+        "void expire(std::span<std::byte>& dst) {\n    produces uninitialized(std_span_data(dst)[0..4]);",
+    );
+    for (name, cpp, proof, refusal) in [
+        (
+            "expired-span-metadata",
+            observer.as_str(),
+            observer_source.as_str(),
+            None,
+        ),
+        (
+            "expired-span-write",
+            harness.as_str(),
+            source.as_str(),
+            Some("missing resource fact"),
+        ),
+        (
+            "expired-span-owner",
+            harness.as_str(),
+            escaped_owner.as_str(),
+            Some("(in expire)`"),
+        ),
+    ] {
+        let (root, import) =
+            pinned_span_fixture_with_exact_dependencies(name, cpp, BYTE_SPAN_DEPENDENCIES);
+        fs::write(root.join("byte.click"), proof).unwrap();
+        let project = read_click_project(&root.join("byte.click"), proof).unwrap();
+        let result = verify_program_prepared_project(&project, &import);
+        if let Some(refusal) = refusal {
+            let error = result.expect_err(name);
+            let rendered = error.report();
+            let report = display_source_names(&rendered);
+            assert!(report.contains(refusal), "{name}: {report}");
+            assert_eq!(
+                error.kind(),
+                click::surface::ClickErrorKind::Proof,
+                "{name}: {error}"
+            );
+        } else {
+            result.unwrap_or_else(|error| panic!("{name}: {}", error.report()));
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
+// libstdc++ stores the dynamic extent in a nested record. Its copied
+// parameter precondition must verify in the source and expanded proofs.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: pinned C++ nested span parameter precondition"]
+fn pinned_span_nested_parameter_precondition_expands_offline() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cpp-byte-output");
+    let harness = fs::read_to_string(fixture.join("span-size.cpp")).unwrap();
+    let source = fs::read_to_string(fixture.join("span-size.click")).unwrap();
+    let (root, import) = pinned_span_fixture_with_exact_dependencies(
+        "span-nested-parameter",
+        &harness,
+        BYTE_SPAN_DEPENDENCIES,
+    );
+    check_pinned_writable_span_proof(&root, &import, &source, "‸ensures result == 4u32");
+    fs::remove_dir_all(root).unwrap();
+}
+
+// Bitcoin's serialization body and endian conversion are unchanged. The
+// fixture reader is verified separately from Bitcoin's throwing SpanReader.
+fn pinned_bitcoin_read32_fixture(name: &str) -> (PathBuf, PreparedCppImport, String) {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cpp-byte-output");
+    let harness = fs::read_to_string(fixture.join("bitcoin-read32.cpp")).unwrap();
+    let source = fs::read_to_string(fixture.join("bitcoin-read32.click")).unwrap();
+    let (root, import) = pinned_span_fixture_with_exact_dependencies(
+        name,
+        &harness,
+        &[
+            "bitcoin-src/src/serialize.h",
+            "bitcoin-src/src/compat/endian.h",
+            "sysroot/usr/include/c++/12/cstddef",
+            "sysroot/usr/include/c++/12/span",
+            "sysroot/usr/include/x86_64-linux-gnu/c++/12/bits/c++config.h",
+            "sysroot/usr/include/x86_64-linux-gnu/bits/stdint-uintn.h",
+            "sysroot/usr/include/x86_64-linux-gnu/bits/types.h",
+        ],
+    );
+    assert_eq!(
+        sha256(&fs::read(root.join("bitcoin-src/src/serialize.h")).unwrap()),
+        "87a273aa8cb9aeea82cd8038bb85284a5782c8abc35f8c826eb60f1a01e06775"
+    );
+    assert!(
+        import
+            .export()
+            .reachable_functions
+            .iter()
+            .any(|function| { function.path == ["ser_readdata32<FixtureReader>"] })
+    );
+    fs::write(root.join("byte.click"), &source).unwrap();
+    (root, import, source)
+}
+
+fn bitcoin_read32_function(import: &PreparedCppImport, qualified: &str) -> String {
+    let function = import
+        .export()
+        .functions
+        .iter()
+        .chain(&import.export().reachable_functions)
+        .find(|function| function.path.join("::") == qualified)
+        .unwrap_or_else(|| panic!("missing source body {qualified}"));
+    click::languages::cpp::names::path_name(&function.path)
+}
+
+/// Points at the first `ensures` clause of a read32 body.
+fn bitcoin_read32_first_clause(qualified: &str) -> &'static str {
+    match qualified {
+        "FixtureReader::read" => "‸ensures std_span_data(dst)[0] == old(this->data[0])",
+        "le32toh_internal" => "‸ensures result == little_endian_32bits",
+        "ser_readdata32<FixtureReader>" => "‸ensures result == 305419896u32;\n    ensures s.data",
+        "probe" => "‸ensures result == 305419896u32;\n    ensures stream.data",
+        _ => panic!("no read32 body {qualified}"),
+    }
+}
+
+const BITCOIN_READ32_BODIES: [&str; 4] = [
+    "FixtureReader::read",
+    "le32toh_internal",
+    "ser_readdata32<FixtureReader>",
+    "probe",
+];
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: sibling libstdc++ span observers"]
+fn span_observers_supply_three_arguments_to_one_call() {
+    let (root, import) = axiomatic_span_fixture(
+        "span-observer-arguments",
+        r#"#include <span>
+
+unsigned long sink(std::byte* dst, const std::byte* src, unsigned long count) {
+    return count;
+}
+
+unsigned long probe(std::span<std::byte>& dst, const std::span<const std::byte>& src) {
+    return sink(dst.data(), src.data(), dst.size());
+}
+"#,
+        BYTE_SPAN_DEPENDENCIES,
+    );
+    let source = r#"verifying "span-probe.cpp";
+
+uint64 sink(uint8* dst, const uint8* src, uint64 count) {
+    requires dst != src;
+    ensures result == count;
+}
+
+uint64 probe(std::span<std::byte>& dst, const std::span<const std::byte>& src) {
+    views std_span_data(dst);
+    views std_span_size(dst);
+    views std_span_data(src);
+    requires std_span_data(dst) != std_span_data(src);
+    ensures result == std_span_size(dst);
+}
+"#;
+    let sidecar = root.join("span.click");
+    fs::write(&sidecar, source).unwrap();
+    let parsed = read_click_project(&sidecar, source).unwrap();
+    verify_program_prepared_project(&parsed, &import)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: pinned Bitcoin read32 serialization proof"]
+fn pinned_bitcoin_read32_serialization_verifies_offline() {
+    let (root, import, source) = pinned_bitcoin_read32_fixture("bitcoin-read32-ordinary");
+    let project = read_click_project(&root.join("byte.click"), &source).unwrap();
+    verify_program_prepared_project(&project, &import)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: all four Bitcoin read32 source certificates generated for freshness"]
+fn pinned_bitcoin_read32_serialization_expands_all_bodies() {
+    let (root, import, source) = pinned_bitcoin_read32_fixture("bitcoin-read32-expanded");
+    let project = read_click_project(&root.join("byte.click"), &source).unwrap();
+    let verified = verify_program_prepared_project(&project, &import)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    let mut expanded = source;
+    // Certificates retain original source positions. Editing backwards keeps
+    // every earlier declaration and proof position unchanged.
+    for qualified in BITCOIN_READ32_BODIES.into_iter().rev() {
+        let label = claims::claim_in_project(
+            &project,
+            &ProgramInputs::program(&import),
+            bitcoin_read32_first_clause(qualified),
+        );
+        expanded = click::surface::expand_verified_function_claim_source_by_label(
+            &expanded, &verified, &label,
+        )
+        .unwrap_or_else(|error| panic!("{qualified}: {}", error.report()))
+        .unwrap_or_else(|| panic!("missing certificate for {qualified}"));
+    }
+    fs::write(root.join("expanded.click"), &expanded).unwrap();
+    assert!(
+        expanded == BITCOIN_READ32_EXPANDED,
+        "expanded fixture is stale; generated source: {}",
+        root.join("expanded.click").display()
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+// Generated by the preceding freshness test; cold replay is separate so neither
+// phase combines two complete verifications under one test's containment limit.
+const BITCOIN_READ32_EXPANDED: &str =
+    include_str!("fixtures/cpp-byte-output/bitcoin-read32-expanded.click");
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: all four expanded Bitcoin read32 bodies checked strictly cold"]
+fn pinned_bitcoin_read32_serialization_expanded_source_checks_strict_cold() {
+    let (root, import, _) = pinned_bitcoin_read32_fixture("bitcoin-read32-cold");
+    fs::write(root.join("byte.click"), BITCOIN_READ32_EXPANDED).unwrap();
+    let project = read_click_project(&root.join("byte.click"), BITCOIN_READ32_EXPANDED).unwrap();
+    // Generated `close()` calls can consume checked facts without searching.
+    click::surface::without_proof_search(|| {
+        verify_program_prepared_project(&project, &import).map_err(|error| error.report())
+    })
+    .unwrap_or_else(|error| panic!("{error}"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+fn check_bitcoin_read32_retained(name: &str, qualified: &str) {
+    let (root, import, source) = pinned_bitcoin_read32_fixture(name);
+    let project = read_click_project(&root.join("byte.click"), &source).unwrap();
+    let label = claims::claim_in_project(
+        &project,
+        &ProgramInputs::program(&import),
+        bitcoin_read32_first_clause(qualified),
+    );
+    // Printing a retained certificate does not reverify or reset the kernel
+    // epoch. Replay exactly one proof edit against the session's baseline.
+    let (session, verified) =
+        ProgramVerificationSession::new_program_prepared_project(&project, &import)
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+    let expanded =
+        click::surface::expand_verified_function_claim_source_by_label(&source, &verified, &label)
+            .unwrap_or_else(|error| panic!("{qualified}: {}", error.report()))
+            .unwrap();
+    let rewritten = project.with_entry_source(expanded.clone());
+    let rewritten_label = claims::claim_in_project(
+        &rewritten,
+        &ProgramInputs::program(&import),
+        bitcoin_read32_first_clause(qualified),
+    );
+    let position = project_tactic_source_position(
+        &rewritten,
+        &ProgramInputs::program(&import),
+        &rewritten_label,
+        0,
+    )
+    .unwrap();
+    click::surface::without_implicit_solve(|| {
+        session.verify_at_project(&expanded, position.line, position.column)
+    })
+    .unwrap_or_else(|error| panic!("{qualified}: {}", error.report()));
+    fs::remove_dir_all(root).unwrap();
+}
+
+macro_rules! bitcoin_read32_retained_case {
+    ($name:ident, $qualified:literal) => {
+        #[test]
+        #[cfg(not(feature = "fast-gate"))]
+        #[ignore = "nightly: one Bitcoin read32 body certificate replayed in a retained session"]
+        fn $name() {
+            check_bitcoin_read32_retained(stringify!($name), $qualified);
+        }
+    };
+}
+bitcoin_read32_retained_case!(
+    pinned_bitcoin_read32_reader_certificate_retained,
+    "FixtureReader::read"
+);
+bitcoin_read32_retained_case!(
+    pinned_bitcoin_read32_serializer_certificate_retained,
+    "ser_readdata32<FixtureReader>"
+);
+bitcoin_read32_retained_case!(
+    pinned_bitcoin_read32_endian_certificate_retained,
+    "le32toh_internal"
+);
+bitcoin_read32_retained_case!(pinned_bitcoin_read32_wrapper_certificate_retained, "probe");
+
+fn check_bitcoin_read32_control(name: &str, qualified: &str, from: &str, to: &str) {
+    let (root, import, source) = pinned_bitcoin_read32_fixture(name);
+    let changed = source.replacen(from, to, 1);
+    assert_ne!(changed, source, "{name} must change its contract");
+    let project = read_click_project(&root.join("byte.click"), &changed).unwrap();
+    let error = click::surface::verify_project_functions(
+        &project,
+        &ProgramInputs::program(&import),
+        [bitcoin_read32_function(&import, qualified)],
+    )
+    .expect_err(name);
+    assert_eq!(
+        error.kind(),
+        click::surface::ClickErrorKind::Proof,
+        "{name}: {}",
+        error.report()
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+macro_rules! bitcoin_read32_control_case {
+    ($name:ident, $qualified:literal, $from:literal, $to:literal) => {
+        #[test]
+        #[cfg(not(feature = "fast-gate"))]
+        #[ignore = "nightly: Bitcoin serialization composition rejection control"]
+        fn $name() {
+            check_bitcoin_read32_control(stringify!($name), $qualified, $from, $to);
+        }
+    };
+}
+bitcoin_read32_control_case!(
+    pinned_bitcoin_read32_rejects_missing_source_view,
+    "ser_readdata32<FixtureReader>",
+    "    views s.data[0..4];\n",
+    ""
+);
+bitcoin_read32_control_case!(
+    pinned_bitcoin_read32_rejects_short_source_view,
+    "ser_readdata32<FixtureReader>",
+    "    views s.data[0..4];",
+    "    views s.data[0..3];"
+);
+bitcoin_read32_control_case!(
+    pinned_bitcoin_read32_rejects_missing_output_permission,
+    "FixtureReader::read",
+    "    consumes uninitialized(std_span_data(dst)[0..4]);\n",
+    ""
+);
+bitcoin_read32_control_case!(
+    pinned_bitcoin_read32_rejects_short_output_span,
+    "FixtureReader::read",
+    "requires std_span_size(dst) == 4u64;",
+    "requires std_span_size(dst) == 3u64;"
+);
+bitcoin_read32_control_case!(
+    pinned_bitcoin_read32_rejects_wrong_source_byte,
+    "ser_readdata32<FixtureReader>",
+    "requires s.data[2] == 52u8;",
+    "requires s.data[2] == 53u8;"
+);
+bitcoin_read32_control_case!(
+    pinned_bitcoin_read32_rejects_wrong_serialized_word,
+    "ser_readdata32<FixtureReader>",
+    "ensures result == 305419896u32;",
+    "ensures result == 305419897u32;"
+);
+bitcoin_read32_control_case!(
+    pinned_bitcoin_read32_rejects_wrong_cursor_advance,
+    "probe",
+    "ensures stream.data == old(stream.data) + 4;",
+    "ensures stream.data == old(stream.data) + 3;"
+);
+const STREAMS_SUPPLEMENT: &[u8] =
+    include_bytes!("../integrations/bitcoin-core-money-range/streams-input-supplement.tar.gz");
+const STREAMS_MANIFEST: &str =
+    include_str!("../integrations/bitcoin-core-money-range/streams-input-manifest.json");
+const SPANREADER_IGNORE_CPP: &str =
+    include_str!("../integrations/bitcoin-core-money-range/SpanReaderIgnore.cpp");
+
+fn pinned_streams_fixture(name: &str) -> (PathBuf, PreparedCppImport) {
+    pinned_streams_selected_fixture(name, "span-probe.cpp", "probe", SPANREADER_IGNORE_CPP, &[])
+}
+
+fn pinned_streams_selected_fixture(
+    name: &str,
+    logical_source: &str,
+    function: &str,
+    probe_source: &str,
+    additional_dependencies: &[&str],
+) -> (PathBuf, PreparedCppImport) {
+    pinned_span_selected_fixture(
+        name,
+        logical_source,
+        function,
+        probe_source,
+        Some(additional_dependencies),
+    )
+}
+
+fn pinned_span_selected_fixture(
+    name: &str,
+    logical_source: &str,
+    function: &str,
+    probe_source: &str,
+    streams_dependencies: Option<&[&str]>,
+) -> (PathBuf, PreparedCppImport) {
+    let root = std::env::temp_dir().join(format!(
+        "click-bitcoin-streams-{name}-{}",
+        std::process::id()
+    ));
+    fs::create_dir(&root).unwrap();
+    let streams_manifest: serde_json::Value = serde_json::from_str(STREAMS_MANIFEST).unwrap();
+    assert_eq!(
+        sha256(ARCHIVE),
+        streams_manifest["base_input_closure_sha256"]
+            .as_str()
+            .unwrap()
+    );
+    assert_eq!(
+        sha256(STREAMS_SUPPLEMENT),
+        streams_manifest["supplement_sha256"].as_str().unwrap()
+    );
+    for (name, bytes) in [
+        ("base.tar.gz", ARCHIVE),
+        ("supplement.tar.gz", STREAMS_SUPPLEMENT),
+    ] {
+        let archive = root.join(name);
+        fs::write(&archive, bytes).unwrap();
+        assert!(
+            Command::new("tar")
+                .args([
+                    "-xzf",
+                    archive.to_str().unwrap(),
+                    "-C",
+                    root.to_str().unwrap()
+                ])
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    for (path, digest) in streams_manifest["files"].as_object().unwrap() {
+        assert_eq!(
+            sha256(&fs::read(root.join(path)).unwrap()),
+            digest.as_str().unwrap()
+        );
+    }
+    fs::create_dir_all(root.join("bitcoin-build/src")).unwrap();
+    fs::write(root.join("span-probe.cpp"), probe_source).unwrap();
+    let clang = pinned_clang();
+    // Explicitly select the same pinned Clang resource headers once. Adding
+    // a second resource directory alongside the exporter's own would break
+    // headers using include_next; the dedicated command disables defaults.
+    let database = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("integrations/bitcoin-core-money-range/SpanReaderIgnore-command.json.in"),
+    )
+    .unwrap()
+    .replace("@ROOT@", root.to_str().unwrap())
+    .replace("@CLANGXX@", clang.to_str().unwrap())
+    .replace(
+        "@RESOURCE_DIR@",
+        root.join("clang-resource").to_str().unwrap(),
+    );
+    fs::write(root.join("compile_commands.json"), database).unwrap();
+    let exporter = root.join("click-cpp-exporter");
+    fs::copy(std::env::var("CLICK_CPP_EXPORTER").unwrap(), &exporter).unwrap();
+    let header = "sysroot/usr/include/c++/12/bits/ios_base.h";
+    let mut dependencies = vec![
+        "clang-resource/include/__stddef_size_t.h",
+        "sysroot/usr/include/c++/12/cstddef",
+        "sysroot/usr/include/c++/12/span",
+        "sysroot/usr/include/x86_64-linux-gnu/c++/12/bits/c++config.h",
+    ];
+    let library_assertions = if let Some(additional) = streams_dependencies {
+        dependencies.extend(["bitcoin-src/src/streams.h", header]);
+        dependencies.extend_from_slice(additional);
+        vec![serde_json::json!({
+                "kind": "opaque_exception_constructor",
+                "function": "std::ios_base::failure::failure",
+                "header": header,
+                "sha256": sha256(&fs::read(root.join(header)).unwrap()),
+        })]
+    } else {
+        Vec::new()
+    };
+    dependencies.retain(|dependency| *dependency != logical_source);
+    dependencies.sort_unstable();
+    let config = serde_json::json!({
+        "schema": 6, "language": "c++", "standard": "c++20", "target": "x86_64-unknown-linux-gnu",
+        "exceptions": true, "rtti": true, "exception_behavior": "ios_failure", "exporter": exporter,
+        "compilation_database": "compile_commands.json", "working_directory": ".",
+        "source": "span-probe.cpp", "logical_source": logical_source,
+        "dependencies": dependencies,
+        "library_assertions": library_assertions,
+        "function": function, "artifact": "span.click-cpp.json"
+    });
+    let config_path = root.join("span.import-description.json");
+    fs::write(&config_path, serde_json::to_vec_pretty(&config).unwrap()).unwrap();
+    refresh_import(&config_path).unwrap();
+    fs::remove_file(exporter).unwrap();
+    let import = load_import(&config_path).unwrap();
+    (root, import)
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Quick Solve Test with pinned C++ headers"]
+fn pinned_span_memcpy_quick_solve_proves_a_copied_byte_defined() {
+    let (root, import) = pinned_span_selected_fixture(
+        "memcpy-quick-solve",
+        "span-probe.cpp",
+        "copy_into",
+        r#"#include <span>
+#include <string.h>
+
+void copy_into(std::span<std::byte> dst, unsigned long i) {
+    unsigned int src = 0;
+    auto out = dst.data();
+    auto n = dst.size();
+    memcpy(out, &src, n);
+}
+"#,
+        None,
+    );
+    let source = r#"verifying "span-probe.cpp";
+
+void copy_into(std::span<std::byte> dst, uint64 i) {
+    requires i < std_span_size(dst) and std_span_size(dst) <= 4u64;
+    owns uninitialized(std_span_data(dst)[0u64..std_span_size(dst)]);
+    ensures at(call(2).exit, defined(load<uint8>((call(0).result + i))));
+} by {
+    step_until(call(0).entry);
+    step();
+    step_until(call(1).entry);
+    let { result: count } = step();
+    step_until(call(2).entry);
+    have i < count by {
+        have count == old(std_span_size(dst)) by { close(); }
+        rewrite(count, old(std_span_size(dst)));
+        close();
+    }
+    step();
+    step_until(function.exit);
+    close();
+}
+"#;
+    let path = root.join("CopyInto.click");
+    fs::write(&path, source).unwrap();
+    let project = read_click_project(&path, source).unwrap();
+    let (result, samples) =
+        instrumentation::collect_tactic_work(|| verify_program_prepared_project(&project, &import));
+    result.unwrap();
+    quick_solve::check_quick_solve(&samples, &Ok(()), quick_solve::QUICK_SOLVE_WORK_LIMIT).unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: pinned Bitcoin decoder verification and expansion replay"]
+fn pinned_spanreader_read32_verifies_and_replays_both_outcomes_offline() {
+    let (root, import) = pinned_streams_selected_fixture(
+        "read32",
+        "span-probe.cpp",
+        "probe",
+        r#"#include <streams.h>
+uint32_t probe(SpanReader& reader) { return ser_readdata32(reader); }
+"#,
+        &[
+            "bitcoin-src/src/compat/endian.h",
+            "bitcoin-src/src/serialize.h",
+            "sysroot/usr/include/x86_64-linux-gnu/bits/stdint-uintn.h",
+            "sysroot/usr/include/x86_64-linux-gnu/bits/types.h",
+        ],
+    );
+    let functions = &import.export().reachable_functions;
+    assert!(
+        functions
+            .iter()
+            .any(|function| function.path == ["ser_readdata32<SpanReader>"])
+    );
+    assert!(
+        functions
+            .iter()
+            .any(|function| function.path == ["SpanReader", "read"] && !function.declared_noexcept)
+    );
+    let reader = include_str!("../integrations/bitcoin-core-money-range/SpanReaderRead.click");
+    fs::write(root.join("SpanReaderRead.click"), reader).unwrap();
+    let source = include_str!("../integrations/bitcoin-core-money-range/SpanReaderRead32.click");
+    let path = root.join("SpanReaderRead32.click");
+    fs::write(&path, source).unwrap();
+    let project = read_click_project(&path, source).unwrap();
+    verify_program_prepared_project(&project, &import)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    let decoder = bitcoin_read32_function(&import, "ser_readdata32<SpanReader>");
+    const READ32_DECODER_CONTRACT: &str =
+        "exceptional ensures std_span_size(s.m_data) == old(std_span_size(s.m_data));\n} ‸by {";
+    let inputs = ProgramInputs::program(&import);
+    let label = claims::claim_in_project(&project, &inputs, READ32_DECODER_CONTRACT);
+    let expanded = expand_project_claim_source_by_label(&project, &inputs, &label)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    let rewritten = project.with_entry_source(expanded);
+    let label = claims::claim_in_project(&rewritten, &inputs, READ32_DECODER_CONTRACT);
+    click::surface::check_audit_claim(&label, true, || {
+        click::surface::verify_project_functions(&rewritten, &inputs, [decoder])
+            .map_err(|error| error.report())
+    })
+    .unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: pinned Bitcoin reader verification and expansion replay"]
+fn pinned_spanreader_read_verifies_and_replays_both_outcomes_offline() {
+    let (root, import) = pinned_streams_selected_fixture(
+        "read",
+        "bitcoin-src/src/streams.h",
+        "SpanReader::read",
+        SPANREADER_IGNORE_CPP,
+        &[],
+    );
+    assert_eq!(import.export().functions[0].path, ["SpanReader", "read"]);
+    assert!(import.export().reachable_functions.iter().any(|function| {
+        function.axiom.as_ref().is_some_and(|axiom| {
+            axiom.qualified_name == "memcpy"
+                && axiom.signature == "void *(void *, const void *, unsigned long) noexcept"
+        })
+    }));
+    let path = root.join("SpanReaderRead.click");
+    let source = include_str!("../integrations/bitcoin-core-money-range/SpanReaderRead.click");
+    fs::write(&path, source).unwrap();
+    let project = read_click_project(&path, source).unwrap();
+    verify_program_prepared_project(&project, &import).unwrap();
+
+    let inputs = ProgramInputs::program(&import);
+    const READ_CONTRACT: &str = "exceptional ensures std_span_size(this->m_data) == old(std_span_size(this->m_data));\n} ‸by {";
+    let label = claims::claim_in_project(&project, &inputs, READ_CONTRACT);
+    let expanded = expand_project_claim_source_by_label(&project, &inputs, &label)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    let rewritten = project.with_entry_source(expanded.clone());
+    let label = claims::claim_in_project(&rewritten, &inputs, READ_CONTRACT);
+    click::surface::without_proof_search_for_claim(&label, || {
+        verify_program_prepared_project(&rewritten, &import).map_err(|error| error.report())
+    })
+    .unwrap();
+    let site = project_tactic_source_position(&rewritten, &inputs, &label, 0).unwrap();
+    // Start the retained session after the cold verification replaced its kernel state.
+    let (session, _) =
+        ProgramVerificationSession::new_program_prepared_project(&project, &import).unwrap();
+    click::surface::without_proof_search_for_claim(&label, || {
+        session
+            .verify_at_project(&expanded, site.line, site.column)
+            .map_err(|error| error.report())
+    })
+    .unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: pinned Bitcoin exception composition"]
+fn pinned_spanreader_ignore_verifies_both_outcomes_offline() {
+    let (root, import) = pinned_streams_fixture("ignore");
+    let path = root.join("ignore.click");
+    let source = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("integrations/bitcoin-core-money-range/SpanReaderIgnore.click"),
+    )
+    .unwrap();
+    fs::write(&path, &source).unwrap();
+    let project = read_click_project(&path, &source).unwrap();
+    click::surface::with_proof_trace("SpanReader::ignore", || {
+        let (summary, verification) =
+            click::surface::verify_project_with_summary(&project, &ProgramInputs::program(&import))
+                .unwrap_or_else(|error| panic!("{}", error.report()));
+        verification.unwrap_or_else(|error| {
+            panic!(
+                "{}\n{}",
+                error.report(),
+                error.trace_context_report().unwrap_or_default()
+            )
+        });
+        let ignore = click::languages::cpp::names::path_name(&["SpanReader", "ignore"]);
+        for function in [ignore.as_str(), "probe"] {
+            assert!(summary.assumptions[function].iter().any(|assumption| {
+                assumption.family == click::surface::ModelFamily::CppStd
+                    && assumption.name == "std::ios_base::failure::failure"
+            }));
+        }
+    });
+    fs::remove_dir_all(root).unwrap();
+}
+
+fn spanreader_ignore_source() -> String {
+    fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("integrations/bitcoin-core-money-range/SpanReaderIgnore.click"),
+    )
+    .unwrap()
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Bitcoin exceptional contract expansion and replay"]
+fn pinned_spanreader_ignore_expands_and_replays_both_functions() {
+    let (root, import) = pinned_streams_fixture("ignore-replay");
+    let path = root.join("ignore.click");
+    let source = spanreader_ignore_source();
+    fs::write(&path, &source).unwrap();
+    let project = read_click_project(&path, &source).unwrap();
+    // `SpanReader::ignore`'s grouped contract, then `probe`'s implicit one,
+    // which its expansion groups.
+    let ignore = "old(std_span_data(this->m_data)[k]) };\n} ‸by {";
+    for (contract, expanded_contract) in [
+        (ignore, ignore),
+        (
+            "‸ensures n <= old(std_span_size(reader.m_data))",
+            "old(std_span_data(reader.m_data)[k]) };\n} ‸by {",
+        ),
+    ] {
+        let label = &claims::claim_in_project(&project, &ProgramInputs::program(&import), contract);
+        let expanded =
+            expand_project_claim_source_by_label(&project, &ProgramInputs::program(&import), label)
+                .unwrap();
+        let rewritten = project.with_entry_source(expanded.clone());
+        let label = &claims::claim_in_project(
+            &rewritten,
+            &ProgramInputs::program(&import),
+            expanded_contract,
+        );
+        click::surface::without_implicit_solve_for_claim(label, || {
+            verify_program_prepared_project(&rewritten, &import)
+                .map_err(|error| error.message().to_string())
+        })
+        .unwrap();
+        // A cold verification replaces this thread's kernel state. Start the
+        // retained session afterwards, with no intervening verification.
+        let (session, _) =
+            ProgramVerificationSession::new_program_prepared_project(&project, &import).unwrap();
+        let site =
+            project_tactic_source_position(&rewritten, &ProgramInputs::program(&import), label, 0)
+                .unwrap();
+        session
+            .verify_at_project(&expanded, site.line, site.column)
+            .unwrap();
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Bitcoin exceptional contract refusal controls"]
+fn pinned_spanreader_ignore_refuses_false_states_and_opaque_inspection() {
+    let (root, import) = pinned_streams_fixture("ignore-controls");
+    let path = root.join("ignore.click");
+    let source = spanreader_ignore_source();
+    let wrong_failure = source.replace(
+        "exceptional ensures old(std_span_size(this->m_data)) < n;",
+        "exceptional ensures n <= old(std_span_size(this->m_data));",
+    );
+    let wrong_unchanged = source.replace(
+        "exceptional ensures std_span_size(this->m_data) == old(std_span_size(this->m_data));",
+        "exceptional ensures std_span_size(this->m_data) != old(std_span_size(this->m_data));",
+    );
+    for (name, false_source) in [
+        ("wrong dynamic type", source.replace("throws std::ios_base::failure", "throws int32")),
+        ("wrong failure bound", wrong_failure),
+        ("changed failure descriptor", wrong_unchanged),
+        ("read-only descriptor", source.replace("owns this->m_data;", "views this->m_data;")),
+        ("missing caller ownership", source.replace("owns reader.m_data;", "views reader.m_data;")),
+        ("opaque message", source.replace("throws std::ios_base::failure {", "throws std::ios_base::failure {\n exceptional ensures exception.what() == 0;")),
+        ("opaque layout", source.replace("throws std::ios_base::failure {", "throws std::ios_base::failure {\n exceptional ensures sizeof(std::ios_base::failure) == 4;")),
+    ] {
+        fs::write(&path, &false_source).unwrap();
+        let accepted = read_click_project(&path, &false_source).ok().is_some_and(|project|
+            verify_program_prepared_project(&project, &import).is_ok());
+        assert!(!accepted, "accepted {name}");
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: pinned opaque constructor and const-byte artifact controls"]
+fn pinned_spanreader_ignore_refuses_forged_constructor_and_byte_metadata() {
+    let (root, _) = pinned_streams_fixture("ignore-artifacts");
+    let description = root.join("span.import-description.json");
+    let artifact_path = cpp_description::artifact(&description);
+    let lock_path = root.join(click::project::LOCK_NAME);
+    let original_artifact = fs::read(&artifact_path).unwrap();
+    let original_lock = fs::read(&lock_path).unwrap();
+    let artifact: serde_json::Value = serde_json::from_slice(&original_artifact).unwrap();
+    let lock: serde_json::Value = serde_json::from_slice(&original_lock).unwrap();
+    fn forge(value: &mut serde_json::Value, change: usize) -> usize {
+        match value {
+            serde_json::Value::Object(object) => {
+                let mut changed = 0;
+                if change == 5
+                    && object.get("name").and_then(|name| name.as_str())
+                        == Some("SpanReader_ignore")
+                    && object.contains_key("declared_noexcept")
+                {
+                    object.insert("declared_noexcept".into(), true.into());
+                    changed += 1;
+                }
+                if object.get("kind").and_then(|kind| kind.as_str()) == Some("throw_ios_failure")
+                    && change < 4
+                {
+                    match change {
+                        0 => {
+                            object.get_mut("constructor").unwrap()["function"] =
+                                "std::runtime_error::runtime_error".into()
+                        }
+                        1 => {
+                            object.get_mut("constructor").unwrap()["kind"] =
+                                "checked_boolean_statement".into()
+                        }
+                        2 => {
+                            object.insert("declaration_file".into(), "/unlocked/ios_base.h".into());
+                        }
+                        3 => {
+                            object.insert("message".into(), "hidden\0suffix".into());
+                        }
+                        _ => unreachable!(),
+                    }
+                    changed += 1;
+                }
+                if change == 4
+                    && let Some(arguments) = object
+                        .get_mut("byte_template_arguments")
+                        .and_then(|v| v.as_array_mut())
+                {
+                    for argument in arguments {
+                        if argument["value_type"]["is_const"] == true {
+                            argument["value_type"]["is_const"] = false.into();
+                            changed += 1;
+                        }
+                    }
+                }
+                changed
+                    + object
+                        .values_mut()
+                        .map(|child| forge(child, change))
+                        .sum::<usize>()
+            }
+            serde_json::Value::Array(values) => {
+                values.iter_mut().map(|child| forge(child, change)).sum()
+            }
+            _ => 0,
+        }
+    }
+    for change in 0..6 {
+        let mut forged = artifact.clone();
+        assert_eq!(forge(&mut forged, change), 1, "select exactly one node");
+        let bytes = serde_json::to_vec_pretty(&forged).unwrap();
+        let mut forged_lock = lock.clone();
+        lock_source_mut(&mut forged_lock)["artifact"]["sha256"] = sha256(&bytes).into();
+        lock_source_mut(&mut forged_lock)["artifact"]["bytes"] = bytes.len().into();
+        fs::write(&artifact_path, bytes).unwrap();
+        fs::write(&lock_path, serde_json::to_vec_pretty(&forged_lock).unwrap()).unwrap();
+        assert!(
+            load_import(&description).is_err(),
+            "accepted forged metadata {change}"
+        );
+    }
+    fs::write(&artifact_path, original_artifact).unwrap();
+    fs::write(&lock_path, original_lock).unwrap();
+    load_import(&description).unwrap();
     fs::remove_dir_all(root).unwrap();
 }

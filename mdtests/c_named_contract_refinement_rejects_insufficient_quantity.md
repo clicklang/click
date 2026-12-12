@@ -22,9 +22,9 @@ theorem needs_credits_is_offers_credits(
 ) {
     requires NeedsCredits(callback);
     ensures OffersCredits(callback) by {
-        unfold(NeedsCredits);
-        unfold(OffersCredits);
-        simp();
+        reveal(NeedsCredits(callback));
+        reveal(OffersCredits(callback));
+        close();
     }
 }
 ```

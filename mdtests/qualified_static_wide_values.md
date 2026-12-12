@@ -1,8 +1,7 @@
 # Calls in short-circuit right operands are evaluated lazily
 
 The original wide-static startup example is retained here without rewriting
-its C. It exercises calls in both right operands of a short-circuit chain;
-the control-flow scope is tracked in `roadmap/control-flow.md`.
+its C. It exercises calls in both right operands of a short-circuit chain.
 
 ```c filename=wide.c
 static long low = -9223372036854775807L - 1;
@@ -18,14 +17,14 @@ verifying "wide.c" as wide;
 long read_low() {
     owns wide::low;
     ensures result == old(wide::low);
-} by { execute(); simp(); }
+}
 unsigned long read_high() {
     owns wide::high;
     ensures result == old(wide::high);
-} by { execute(); simp(); }
+}
 int main() {
     ensures result == 1;
-} by { execute(); simp(); }
+}
 ```
 
 ```expect

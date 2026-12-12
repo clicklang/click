@@ -28,7 +28,7 @@ resource Other(p: int32*) { field revision: int32; owns p[0]; fact p[0] == revis
 void noop(int32* p) {
     owns p[0];
     ensures p[0] == old(p[0]);
-} by { execute(); simp(); }
+}
 contract void Migrated(int32* p) {
     consumes input: Input(p);
     produces output: Output(p);
@@ -37,13 +37,13 @@ contract void Migrated(int32* p) {
 theorem migrate() executes noop(int32* p) {
     ensures Migrated(&noop) as { input: input, output: output } by {
         match input.model {
-            Model::Empty => { unfold(input); contradiction(p == 0); },
+            Model::Empty => { unfold(input); close(); },
             Model::Node(value) => {
                 let { child: child } = unfold(input);
                 unfold(child);
-                step(noop, {});
+                step(noop);
                 let output = fold(Output(p), { value: value });
-                simp();
+                close();
             },
         }
     }
@@ -56,9 +56,9 @@ contract void OtherMigration(int32* p) {
 theorem migrate_other() executes noop(int32* p) {
     ensures OtherMigration(&noop) as { input: before, output: after } by {
         let { revision: value } = unfold(before);
-        step(noop, {});
+        step(noop);
         let after = fold(Output(p), { value: value });
-        simp();
+        close();
     }
 }
 ```

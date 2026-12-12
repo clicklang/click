@@ -29,20 +29,18 @@ uint32 contribute_early(struct counter* p) {
     consumes remaining(p);
     requires count(remaining(p)) > 1;
 } by {
-    open(control(p)) {
-        have ((3 - count(remaining(p))) + 1) + 1 == 3 - (count(remaining(p)) - 2) by {
-            arithmetic() using { count(remaining(p)) > 1; count(remaining(p)) <= 3; };
-        }
+    with(control(p)) {
+        have to_integer((p->value + 1u32) + 1u32) == 3 - to_integer(count(remaining(p)) - 2);
         have count(remaining(p)) - 2 <= 3 by {
-            arithmetic() using { count(remaining(p)) > 1; count(remaining(p)) <= 3; };
+            deduce(count(remaining(p)) > 1, count(remaining(p)) <= 3);
         }
         unfold(remaining(p));
         step();
         unfold(remaining(p));
         step();
     }
-    open(control(p)) { step(); }
-    simp();
+    with(control(p)) { step(); }
+    close();
 }
 
 ```

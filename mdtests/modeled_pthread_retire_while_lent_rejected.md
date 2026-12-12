@@ -29,28 +29,31 @@ runtime "modeled-pthread";
 verifying "modeled_pthread_retire_while_lent_rejected.c";
 authorized resource reference(obj: struct object*) {}
 void* worker(void* argument) {
-    owns authority(reference((struct object*)argument));
-} by { execute(); simp(); }
+    owns authority(reference(argument as (struct object *)));
+}
 int32 run() {
     ensures result == -1 or result == 0 or result == 1;
 } by {
     step();
     step();
-    branch { step(); simp(); } else {}
+    branch { true => { step(); close(); } false => {} }
     fold(authority(reference(obj)));
     step();
     step();
     branch {
-        unfold(authority(reference(obj)));
-        step();
-        step();
-        simp();
-    } else {}
+        true => {
+            unfold(authority(reference(obj)));
+            step();
+            step();
+            close();
+        }
+        false => {}
+    }
     unfold(authority(reference(obj)));
     step();
     step();
     step();
-    simp();
+    close();
 }
 ```
 

@@ -1,21 +1,24 @@
 use super::*;
+use crate::kernel::{CompareRelation, MachineIntegerType};
+use crate::surface::tests::raw_machine_comparison;
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_00")]
 fn integer_parameter_preserves_machine_literal_and_cast_behavior() {
-    for (c_type, expression) in [
+    for (interface_type, expression) in [
         ("int32", "-2147483648"),
         ("int64", "2147483648"),
         ("int64", "-2147483649"),
         ("uint64", "18446744073709551615"),
-        ("uint32", "(uint32) 1"),
-        ("uint32", "(uint32) (-1)"),
-        ("uint32", "(uint32) (1 + 2)"),
+        ("uint32", "1 as uint32"),
+        ("uint32", "(-1) as uint32"),
+        ("uint32", "(1 + 2) as uint32"),
     ] {
         for extra in ["", ", unused: Integer"] {
             let source = format!(
-                "theorem compatibility(x: {c_type}{extra}) {{
+                "theorem compatibility(x: {interface_type}{extra}) {{
                     requires x == {expression};
-                    ensures x == {expression} by {{ assumption(); }}
+                    ensures x == {expression} by {{ close(); }}
                 }}"
             );
             verify_click_theorems(&source)
@@ -25,9 +28,10 @@ fn integer_parameter_preserves_machine_literal_and_cast_behavior() {
 }
 
 #[test]
-fn integer_constant_aliases_are_bounded_before_a_tactic_starts() {
-    // Context lowering has no active tactic. Even without an outer deadline,
-    // a tiny repeated-squaring source must fail before a giant multiplication.
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_00")]
+fn integer_constant_aliases_stay_shared_before_a_tactic_starts() {
+    // Setup retains the repeated-squaring DAG instead of allocating an
+    // exponentially large numeral. Reflexivity needs no evaluation.
     for depth in [8, 16, 32, 64] {
         let mut source = String::from("theorem bounded() { let a0: Integer = 2;\n");
         for index in 1..=depth {
@@ -38,34 +42,28 @@ fn integer_constant_aliases_are_bounded_before_a_tactic_starts() {
             ));
         }
         source.push_str(&format!(
-            "requires a{depth} == a{depth}; ensures a{depth} == a{depth} by {{ assumption(); }} }}"
+            "requires a{depth} == a{depth}; ensures a{depth} == a{depth} by {{ close(); }} }}"
         ));
         let limits = crate::instrumentation::TacticWorkLimits {
             simple: 1000,
             smart: 1000,
             control: 1000,
         };
-        let error = crate::instrumentation::with_tactic_work_limits(limits, || {
-            verify_click_theorems(&source)
-        })
-        .expect_err("constant squaring must be bounded during setup");
-        assert!(error.message().contains("numeric operation"), "{error:?}");
-        if depth >= 16 {
-            let error = verify_click_theorems(&source).expect_err("default setup numeric limit");
-            assert!(error.message().contains("numeric operation"), "{error:?}");
-        }
+        crate::instrumentation::with_tactic_work_limits(limits, || verify_click_theorems(&source))
+            .expect("constant aliases stay structural during setup");
     }
 }
 
 #[test]
-fn integer_simp_expansion_rechecks_without_smart_search() {
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_00")]
+fn integer_solve_expansion_rechecks_without_smart_search() {
     for (parameters, requires, claim, proof) in [
-        ("x: Integer", "", "2 * x + 1 > x + x", "simp();"),
+        ("x: Integer", "", "2 * x + 1 > x + x", "close();"),
         (
             "x: Integer, y: Integer",
             "requires x <= y; requires y <= x;",
             "x == y",
-            "simp() using { x <= y; y <= x; }",
+            "deduce(x <= y, y <= x);",
         ),
     ] {
         let source = format!(
@@ -73,63 +71,21 @@ fn integer_simp_expansion_rechecks_without_smart_search() {
         );
         let verified = verify_click_theorems(&source).unwrap();
         let expanded = verified[0].expanded_proof_source().unwrap();
-        assert!(expanded.contains("arithmetic_certificate"), "{expanded}");
-        assert!(!expanded.contains("simp"), "{expanded}");
+        if parameters.contains("y: Integer") {
+            assert!(expanded.contains("le_antisymmetric"), "{expanded}");
+        } else {
+            assert!(expanded.contains("close();"), "{expanded}");
+            assert!(!expanded.contains("normalize("), "{expanded}");
+        }
+        assert!(!expanded.contains("solve"), "{expanded}");
         let rechecked = source.replace(&format!("by {{ {proof} }}"), &expanded);
-        verify_click_theorems(&rechecked)
+        without_implicit_solve(|| verify_click_theorems(&rechecked))
             .unwrap_or_else(|error| panic!("{rechecked}: {}", error.message()));
     }
 }
 
 #[test]
-fn integer_source_certificates_reject_missing_facts_and_tampered_nodes() {
-    for (requires, claim, nodes, conclusion, diagnostic) in [
-        (
-            "",
-            "x <= y",
-            "premise 0: x <= y => x <= y;",
-            0,
-            "not exactly available",
-        ),
-        (
-            "requires x <= y;",
-            "x <= y",
-            "premise 2147483647: x <= y => x <= y;",
-            0,
-            "indices must be contiguous",
-        ),
-        (
-            "requires x <= y;",
-            "x < y",
-            "premise 0: x <= y => x < y;",
-            0,
-            "node 0 does not state what its rule derives",
-        ),
-        (
-            "requires x <= y;",
-            "y <= x",
-            "premise 0: x <= y => x <= y; scale 0 by -1 => y <= x;",
-            1,
-            "node 1 uses an invalid coefficient",
-        ),
-        (
-            "requires x <= y;",
-            "x <= y",
-            "premise 0: x <= y => x <= y; add 0, 9 => x <= y;",
-            1,
-            "node 9 is referenced but is not an earlier node",
-        ),
-    ] {
-        let source = format!(
-            "theorem tamper(x: Integer, y: Integer) {{ {requires} ensures {claim} by {{ arithmetic_certificate {{ {nodes} conclusion {conclusion}; }} }} }}"
-        );
-        let error = verify_click_theorems(&source).expect_err("tampered evidence must fail");
-        assert!(error.message().contains(diagnostic), "{}", error.message());
-    }
-    verify_click_theorems("theorem zero_premises() { ensures 0 == 0 by { arithmetic_certificate { trivial => 0 == 0; conclusion 0; } } }").unwrap();
-}
-
-#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_01")]
 fn integer_alias_certificates_preserve_types_and_linear_source_on_expansion() {
     for depth in [8, 16, 32, 64] {
         let mut source = String::from("theorem aliases(x: Integer) { let a0: Integer = x;\n");
@@ -141,22 +97,24 @@ fn integer_alias_certificates_preserve_types_and_linear_source_on_expansion() {
             ));
         }
         source.push_str(&format!(
-            "ensures a{depth} + 1 > a{depth} by {{ arithmetic(); }} }}"
+            "ensures a{depth} + 1 > a{depth} by {{ deduce(); }} }}"
         ));
         let verified = verify_click_theorems(&source).unwrap();
         let expanded = verified[0].expanded_proof_source().unwrap();
-        assert!(expanded.contains("arithmetic_certificate"), "{expanded}");
+        assert!(expanded.contains("close();"), "{expanded}");
         assert!(
             expanded.len() < 400 * (depth + 1),
             "expansion must retain aliases"
         );
-        let rewritten = source.replace("by { simp(); }", &expanded);
-        verify_click_theorems(&rewritten)
+        let rewritten = source.replace("by { deduce(); }", &expanded);
+        assert_ne!(rewritten, source, "the expanded proof must be substituted");
+        without_implicit_solve(|| verify_click_theorems(&rewritten))
             .unwrap_or_else(|error| panic!("depth {depth}: {}", error.message()));
     }
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_01")]
 fn parser_deep_const_rejects_qualification_beyond_first_pointer_level() {
     for spelling in [
         "const int **",
@@ -187,6 +145,7 @@ fn parser_deep_const_rejects_qualification_beyond_first_pointer_level() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_01")]
 fn parser_deep_const_preserves_supported_pointer_qualifier_levels() {
     for (spelling, constant, pointee_constant) in [
         ("int **", false, false),
@@ -213,22 +172,27 @@ fn parser_deep_const_preserves_supported_pointer_qualifier_levels() {
             format!("struct node {{ int value; }}; int probe({spelling} p) {{ return 0; }}");
         let function =
             syntax::parse_function(&c_source).expect("C must accept the same qualifiers");
-        let c_parameter = &function.parameters()[0];
-        assert_eq!(parameter.c_type(), c_parameter.c_type(), "{spelling}");
+        let program_parameter = &function.parameters()[0];
+        assert_eq!(
+            parameter.interface_type(),
+            program_parameter.interface_type(),
+            "{spelling}"
+        );
         assert_eq!(
             parameter.is_constant(),
-            c_parameter.is_constant(),
+            program_parameter.is_constant(),
             "{spelling}"
         );
         assert_eq!(
             parameter.pointee_is_constant(),
-            c_parameter.pointee_is_constant(),
+            program_parameter.pointee_is_constant(),
             "{spelling}"
         );
     }
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_01")]
 fn plain_char_needs_a_c_target_and_takes_its_signedness() {
     use crate::languages::c::syntax::PlainChar;
     let source = "int is_negative(char c) { ensures result == 0; }";
@@ -263,8 +227,8 @@ fn plain_char_needs_a_c_target_and_takes_its_signedness() {
         )
         .unwrap();
         assert_eq!(
-            file.function_blocks()[0].signature().parameters()[0].c_type(),
-            C0Type::Char(plain)
+            file.function_blocks()[0].signature().parameters()[0].interface_type(),
+            InterfaceType::Char(plain)
         );
     }
     // A character constant at 0x80 or above is the target's plain `char`
@@ -277,6 +241,7 @@ fn plain_char_needs_a_c_target_and_takes_its_signedness() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_02")]
 fn parser_plain_char_sidecars_preserve_source_compatibility() {
     use crate::surface::validation::click_types_compatible;
     let file = parser::parse_file_items(
@@ -285,41 +250,42 @@ fn parser_plain_char_sidecars_preserve_source_compatibility() {
     let signature = file.function_blocks()[0].signature();
     // A sidecar's plain `char` takes the default target's signedness.
     let plain = crate::languages::c::target::CTarget::SUPPORTED.plain_char();
-    assert_eq!(signature.return_type(), C0Type::CharPointer(plain));
+    assert_eq!(signature.return_type(), InterfaceType::CharPointer(plain));
     assert_eq!(
         signature
             .parameters()
             .iter()
-            .map(FunctionParameter::c_type)
+            .map(FunctionParameter::interface_type)
             .collect::<Vec<_>>(),
         vec![
-            C0Type::CharPointer(plain),
-            C0Type::UInt8Pointer,
-            C0Type::CharPointer(plain),
-            C0Type::CharPointerPointer(plain)
+            InterfaceType::CharPointer(plain),
+            InterfaceType::UInt8Pointer,
+            InterfaceType::CharPointer(plain),
+            InterfaceType::CharPointerPointer(plain)
         ]
     );
     assert!(!click_types_compatible(
-        C0Type::CharPointer(plain),
-        C0Type::UInt8Pointer
+        InterfaceType::CharPointer(plain),
+        InterfaceType::UInt8Pointer
     ));
     assert!(!click_types_compatible(
-        C0Type::CharPointerPointer(plain),
-        C0Type::UInt8PointerPointer
+        InterfaceType::CharPointerPointer(plain),
+        InterfaceType::UInt8PointerPointer
     ));
     assert!(click_types_compatible(
-        C0Type::CharArray(plain, 2),
-        C0Type::CharPointer(plain)
+        InterfaceType::CharArray(plain, 2),
+        InterfaceType::CharPointer(plain)
     ));
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_02")]
 fn false_library_list_equality_has_a_bounded_diagnostic() {
     let error = verify_click_theorems(
         r#"
         theorem false_order() {
             ensures List<int32>::Cons(1, List<int32>::Nil)
-                == List<int32>::Cons(2, List<int32>::Nil) by { simp(); }
+                == List<int32>::Cons(2, List<int32>::Nil) by { close(); }
         }
     "#,
     )
@@ -338,6 +304,7 @@ fn false_library_list_equality_has_a_bounded_diagnostic() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_02")]
 fn parser_accepts_its_supported_parenthesis_depth() {
     let source = super::scaling_tests::theorem_with_parenthesized_requirement(
         parser::PARENTHESIS_NESTING_LIMIT,
@@ -346,6 +313,7 @@ fn parser_accepts_its_supported_parenthesis_depth() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_02")]
 fn parser_accepts_standard_c_type_spellings_in_sidecars() {
     let file = parser::parse_file_items(
         r#"
@@ -358,25 +326,26 @@ fn parser_accepts_standard_c_type_spellings_in_sidecars() {
 
     assert_eq!(
         file.function_blocks()[0].signature().return_type(),
-        C0Type::Int32
+        InterfaceType::Int32
     );
     assert_eq!(
         file.function_blocks()[0]
             .signature()
             .parameters()
             .iter()
-            .map(FunctionParameter::c_type)
+            .map(FunctionParameter::interface_type)
             .collect::<Vec<_>>(),
         vec![
-            C0Type::Int32Pointer,
-            C0Type::UInt8,
-            C0Type::Int32,
-            C0Type::UInt8,
+            InterfaceType::Int32Pointer,
+            InterfaceType::UInt8,
+            InterfaceType::Int32,
+            InterfaceType::UInt8,
         ]
     );
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_03")]
 fn parser_accepts_bodyless_external_function_contracts() {
     let file = parse(
         r#"
@@ -398,6 +367,7 @@ fn parser_accepts_bodyless_external_function_contracts() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_03")]
 fn parser_rejects_excessive_parenthesis_depth_with_a_source_diagnostic() {
     let source = super::scaling_tests::theorem_with_parenthesized_requirement(
         parser::PARENTHESIS_NESTING_LIMIT + 1,
@@ -414,10 +384,11 @@ fn parser_rejects_excessive_parenthesis_depth_with_a_source_diagnostic() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_03")]
 fn parser_bounds_non_parenthesized_surface_nesting_before_ast_construction() {
     let supported_not = "not ".repeat(32);
     let supported_source = format!(
-        "theorem shallow() {{ requires {supported_not}0 == 0; ensures 0 == 0 by {{ normalize(); }} }}"
+        "theorem shallow() {{ requires {supported_not}0 == 0; ensures 0 == 0 by {{ close(); }} }}"
     );
     let supported = parse(&supported_source).expect("the supported unary boundary should validate");
     verify_click_theorems(&supported_source)
@@ -497,9 +468,9 @@ fn parser_bounds_non_parenthesized_surface_nesting_before_ast_construction() {
             .contains("bracket nesting exceeds Click's supported depth")
     );
 
-    let mut proof_body = String::from("normalize();");
+    let mut proof_body = String::from("close();");
     for _ in 0..=parser::STRUCTURAL_NESTING_LIMIT {
-        proof_body = format!("both {{ {proof_body} }} and {{ normalize(); }}");
+        proof_body = format!("have 0 == 0 by {{ {proof_body} }} close();");
     }
     let proof_error = parser::parse_file_items(&format!(
         "theorem too_deep_proof() {{ ensures 0 == 0 by {{ {proof_body} }} }}"
@@ -518,7 +489,7 @@ fn parser_bounds_non_parenthesized_surface_nesting_before_ast_construction() {
     let body_error = parser::parse_file_items(&format!(
         "function too_deep_body() -> int32 {{ {body_expression} }}"
     ))
-    .expect_err("over-deep C0 result expressions should fail at the parser boundary");
+    .expect_err("over-deep C result expressions should fail at the parser boundary");
     assert!(
         body_error
             .message()
@@ -584,8 +555,31 @@ fn parser_bounds_non_parenthesized_surface_nesting_before_ast_construction() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_03")]
+fn representative_surface_depths_survive_consumption() {
+    // Exercise every consumer in the gate; the full supported limits are
+    // audited nightly. Parser rejection beyond those limits stays in this batch.
+    surface_depths_survive_consumption(8, 4, 4, 4);
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: full supported-depth validation, verification, printing and destruction audit"]
 fn supported_surface_depth_boundaries_survive_consumption() {
-    let expression_chain_depth = parser::EXPRESSION_CHAIN_LIMIT;
+    surface_depths_survive_consumption(
+        parser::EXPRESSION_CHAIN_LIMIT,
+        parser::STRUCTURAL_NESTING_LIMIT,
+        parser::ALGEBRAIC_TYPE_NESTING_LIMIT,
+        parser::CONTRACT_IF_NESTING_LIMIT,
+    );
+}
+
+fn surface_depths_survive_consumption(
+    expression_chain_depth: usize,
+    structural_depth: usize,
+    algebraic_depth: usize,
+    conditional_depth: usize,
+) {
     let implications = (0..expression_chain_depth)
         .map(|_| "0 == 0")
         .collect::<Vec<_>>()
@@ -623,11 +617,11 @@ fn supported_surface_depth_boundaries_survive_consumption() {
     drop(expression_file);
 
     let mut quantifier_body = String::from("0 == 0");
-    for index in (0..parser::STRUCTURAL_NESTING_LIMIT - 1).rev() {
+    for index in (0..structural_depth - 1).rev() {
         quantifier_body = format!("forall (q{index}: Integer) {{ {quantifier_body} }}");
     }
     let quantifier_source = format!(
-        "theorem at_limit_quantifiers() {{ requires {quantifier_body}; ensures 0 == 0 by {{ normalize(); }} }}"
+        "theorem at_limit_quantifiers() {{ requires {quantifier_body}; ensures 0 == 0 by {{ close(); }} }}"
     );
     verify_click_theorems(&quantifier_source)
         .expect("the supported quantifier boundary should verify");
@@ -642,7 +636,7 @@ fn supported_surface_depth_boundaries_survive_consumption() {
     drop(quantifier_file);
 
     let mut nested_sequence = String::from("0");
-    for _ in 0..parser::STRUCTURAL_NESTING_LIMIT - 1 {
+    for _ in 0..structural_depth - 1 {
         nested_sequence = format!("[{nested_sequence}]");
     }
     let sequence_source = format!(
@@ -664,11 +658,10 @@ fn supported_surface_depth_boundaries_survive_consumption() {
     drop(printed_sequence);
     drop(sequence_file);
 
-    let mut proof_goal = String::from("0 == 0");
-    let mut proof_body = String::from("normalize();");
-    for _ in 0..parser::STRUCTURAL_NESTING_LIMIT - 2 {
-        proof_goal.push_str(" and 0 == 0");
-        proof_body = format!("both {{ {proof_body} }} and {{ normalize(); }}");
+    let proof_goal = "0 == 0";
+    let mut proof_body = String::from("close();");
+    for _ in 0..structural_depth - 2 {
+        proof_body = format!("have 0 == 0 by {{ {proof_body} }} close();");
     }
     let proof_source =
         format!("theorem at_limit_proof() {{ ensures {proof_goal} by {{ {proof_body} }} }}");
@@ -679,14 +672,13 @@ fn supported_surface_depth_boundaries_survive_consumption() {
         panic!("the supported proof boundary should remain a script");
     };
     let printed_proof = super::super::printing::format_partial_tactic_sequence(tactics);
-    assert!(printed_proof.contains("both"));
+    assert!(printed_proof.contains("have 0 == 0 by"));
     drop(printed_proof);
     drop(proof_file);
 
-    let nested_type = (0..parser::ALGEBRAIC_TYPE_NESTING_LIMIT)
-        .fold("Integer".to_string(), |type_name, _| {
-            format!("Box<{type_name}>")
-        });
+    let nested_type = (0..algebraic_depth).fold("Integer".to_string(), |type_name, _| {
+        format!("Box<{type_name}>")
+    });
     let type_source = format!(
         "spec enum Box<T> {{ Wrapped(T) }} theorem at_limit_type(value: {nested_type}) {{ ensures 0 == 0; }}"
     );
@@ -701,23 +693,23 @@ fn supported_surface_depth_boundaries_survive_consumption() {
     drop(type_name);
     drop(type_file);
 
-    let nested_conditionals = (0..parser::CONTRACT_IF_NESTING_LIMIT - 1)
-        .fold("0".to_string(), |body, _| {
-            format!("if 0 == 0 {{ {body} }} else {{ 0 }}")
-        });
+    let nested_conditionals = (0..conditional_depth - 1).fold("0".to_string(), |body, _| {
+        format!("if 0 == 0 {{ {body} }} else {{ 0 }}")
+    });
     let conditional_source = format!(
-        "theorem at_limit_conditionals() {{ requires {nested_conditionals} == 0; ensures 0 == 0 by {{ normalize(); }} }}"
+        "theorem at_limit_conditionals() {{ requires {nested_conditionals} == 0; ensures 0 == 0 by {{ close(); }} }}"
     );
     verify_click_theorems(&conditional_source)
         .expect("the supported conditional boundary should verify");
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_04")]
 fn parser_preserves_mixed_grouped_proposition_and_contract_expression_syntax() {
     let source = r#"
         theorem mixed_parentheses(x: int32, y: int32) {
             requires (x < y) and ((x + 1) == y);
-            ensures x == x by { assumption(); }
+            ensures x == x by { close(); }
         }
     "#;
     parser::parse_file_items(source)
@@ -725,19 +717,20 @@ fn parser_preserves_mixed_grouped_proposition_and_contract_expression_syntax() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_04")]
 fn parses_expanded_typed_loads_and_old_loadability() {
     let source = r#"
         int32 example(int32 owner[], int32 data[]) {
             ensures result == 0;
         } by {
-            simp() using {
-                viewable(old(owner[0..6]));
-                load_int32_pointer((owner + 2)) == data;
+            deduce(
+                viewable(old(owner[0..6])),
+                load<int32*>((owner + 2)) == data,
                 separate(
                     memory(owner[0..6]),
-                    memory(load_int32_pointer((owner + 2))[0..load_int32(owner)])
-                );
-            }
+                    memory(load<int32*>((owner + 2))[0..load<int32>(owner)])
+                )
+            );
         }
     "#;
     let file = parser::parse(source).expect("expanded premise syntax should parse");
@@ -747,13 +740,13 @@ fn parses_expanded_typed_loads_and_old_loadability() {
     else {
         panic!("expected a proof script");
     };
-    let ProofTactic::SimpUsing(simp_using) = &tactics[0] else {
-        panic!("expected a simp() using tactic");
+    let ProofTactic::Deduce(deduce) = &tactics[0] else {
+        panic!("expected a deduce tactic");
     };
-    let premises = &simp_using.premises;
+    let premises = &deduce.premises;
     assert!(matches!(
         &premises[0],
-        ClickProposition::Loadable { segment }
+        SyntaxProposition::Loadable { segment }
             if segment.state == ContractSegmentState::Old
     ));
     assert_eq!(
@@ -762,21 +755,22 @@ fn parses_expanded_typed_loads_and_old_loadability() {
     );
     assert!(matches!(
         &premises[1],
-        ClickProposition::Comparison {
-            left: ContractExpression::CFragment(CExpression::TypedLoad {
-                value_type: CType::Int32Pointer,
+        SyntaxProposition::Comparison {
+            left: SyntaxTerm::ProgramExpression(ProgramExpression::TypedLoad {
+                value_type: ProgramType::Int32Pointer,
                 ..
             }),
             operator: ComparisonOperator::Equal,
             ..
         }
     ));
-    assert!(matches!(&premises[2], ClickProposition::Separate { .. }));
+    assert!(matches!(&premises[2], SyntaxProposition::Separate { .. }));
 }
 
 /// The `target` directive selects the C implementation target. Absent, the
 /// file keeps the default; the accepted spellings come from `CTarget`.
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_04")]
 fn parses_the_c_target_directive() {
     let file = parse("verifying \"fill3.c\";").expect("a sidecar without a target should parse");
     assert_eq!(file.declared_c_target(), None);
@@ -800,6 +794,7 @@ fn parses_the_c_target_directive() {
 /// Include expansion needs the target before the sidecar is parsed, so the
 /// pre-parse scan must agree with the parser about what a directive is.
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_04")]
 fn the_pre_parse_target_scan_agrees_with_the_parser() {
     use crate::languages::c::target::CTarget;
 
@@ -848,6 +843,7 @@ fn the_pre_parse_target_scan_agrees_with_the_parser() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_05")]
 fn rejects_an_unknown_or_repeated_c_target() {
     let error = parse("target \"x86_64-linux-embedded\";").expect_err("unknown target name");
     assert!(
@@ -866,18 +862,19 @@ fn rejects_an_unknown_or_repeated_c_target() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_05")]
 fn parses_checked_signature_and_contract_clauses() {
     let file = parse(FILL3_CLICK).expect("sidecar should parse");
 
     assert_eq!(file.verifying_sources(), &["fill3.c".to_string()]);
     assert_eq!(file.function_blocks().len(), 1);
     let function = &file.function_blocks()[0];
-    assert_eq!(function.signature().return_type(), C0Type::Int32);
+    assert_eq!(function.signature().return_type(), InterfaceType::Int32);
     assert_eq!(function.signature().name(), "fill3");
     assert_eq!(
         function.signature().parameters(),
         &[FunctionParameter {
-            click_type: ClickType::C(C0Type::Int32Pointer),
+            click_type: ClickType::Program(InterfaceType::Int32Pointer),
             name: "p".to_string(),
             struct_name: None,
             function_pointer_signature: None,
@@ -891,10 +888,12 @@ fn parses_checked_signature_and_contract_clauses() {
         &[
             Requirement::LoadableSegment {
                 segment: ContractSegment {
+                    element_type: None,
+                    uninitialized: false,
                     state: ContractSegmentState::Current,
-                    base: CExpression::Variable("p".to_string()),
-                    start: CExpression::Value(int32(0)),
-                    end: CExpression::Value(int32(3)),
+                    base: ProgramExpression::Variable(("p".to_string()).into()),
+                    start: ProgramExpression::value(int32(0)),
+                    end: ProgramExpression::value(int32(3)),
                     surface: ContractSegmentSurface::Range {
                         base: current_var("p"),
                         start: current_int(0),
@@ -903,10 +902,12 @@ fn parses_checked_signature_and_contract_clauses() {
                 },
             },
             Requirement::Resource(ResourceClause::OwnMemory(ContractSegment {
+                element_type: None,
+                uninitialized: false,
                 state: ContractSegmentState::Current,
-                base: CExpression::Variable("p".to_string()),
-                start: CExpression::Value(int32(0)),
-                end: CExpression::Value(int32(3)),
+                base: ProgramExpression::Variable(("p".to_string()).into()),
+                start: ProgramExpression::value(int32(0)),
+                end: ProgramExpression::value(int32(3)),
                 surface: ContractSegmentSurface::Range {
                     base: current_var("p"),
                     start: current_int(0),
@@ -926,28 +927,26 @@ fn parses_checked_signature_and_contract_clauses() {
             current_int(2),
         )
     );
-    assert!(ensure.proof().is_auto_tactic());
+    assert!(ensure.proof().uses_implicit_tail());
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_05")]
 fn parses_void_c_function_contracts_without_a_result_binding() {
     let source = r#"
         verifying "destroy.c";
 
         void destroy(int32* value) {
             consumes value[0..1];
-        } by {
-            execute();
-            simp();
         }
     "#;
     let file = parse(source).expect("void C contracts should parse");
     assert_eq!(
         file.function_blocks()[0].signature().return_type(),
-        C0Type::Void
+        InterfaceType::Void
     );
 
-    let error = verify_c0_sources(
+    let error = verify_c_sources(
         r#"
             verifying "destroy.c";
             void destroy(int32* value) {
@@ -965,11 +964,12 @@ fn parses_void_c_function_contracts_without_a_result_binding() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_05")]
 fn parses_pure_theorem_definition() {
     let source = r#"
             theorem preserves_nonnegative(x: int32) {
                 requires x >= 0;
-                ensures output_nonnegative: x >= 0 by auto();
+                ensures output_nonnegative: x >= 0;
             }
         "#;
 
@@ -980,7 +980,7 @@ fn parses_pure_theorem_definition() {
     assert_eq!(
         theorem.parameters(),
         &[FunctionParameter {
-            click_type: ClickType::C(C0Type::Int32),
+            click_type: ClickType::Program(InterfaceType::Int32),
             name: "x".to_string(),
             struct_name: None,
             function_pointer_signature: None,
@@ -995,6 +995,7 @@ fn parses_pure_theorem_definition() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_06")]
 fn parses_integer_theorem_parameters_and_keeps_decimal_spelling() {
     let source = r#"
         theorem exact_integer(x: Integer) {
@@ -1004,54 +1005,78 @@ fn parses_integer_theorem_parameters_and_keeps_decimal_spelling() {
     let file = parse(source).expect("Integer theorem should parse");
     let theorem = &file.theorem_definitions()[0];
     assert_eq!(theorem.parameters()[0].click_type(), &ClickType::Integer);
-    let Ensure::Proposition(ClickProposition::Comparison { right, .. }) =
+    let Ensure::Proposition(SyntaxProposition::Comparison { right, .. }) =
         theorem.ensures()[0].ensure()
     else {
         panic!("expected Integer comparison");
     };
     assert!(
-        matches!(right, ContractExpression::IntegerLiteral(value) if value == "100000000000000000000000000000000000001")
+        matches!(right, SyntaxTerm::IntegerLiteral(value) if value == "100000000000000000000000000000000000001")
     );
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_06")]
 fn rejects_integer_as_an_algebraic_type_name() {
     let error = parse("spec enum Integer { zero }").expect_err("Integer is reserved");
     assert!(error.message().contains("reserved"));
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_06")]
 fn parses_c_function_pointer_type_in_pure_theorem_parameter() {
     let source = r#"
             theorem callback_identity(
-                callback: int32 (*)(int32, struct item*)
+                callback: int32 (*)(int32, struct item*, const uint8[3])
             ) {
-                ensures callback == callback by simp();
+                ensures callback == callback by close();
             }
         "#;
 
     let file = parse(source).expect("function-pointer theorem parameter should parse");
     let parameter = &file.theorem_definitions()[0].parameters()[0];
-    assert!(matches!(parameter.c_type(), C0Type::FunctionPointer(_)));
+    assert!(matches!(
+        parameter.interface_type(),
+        InterfaceType::FunctionPointer(_)
+    ));
     let signature = parameter
         .function_pointer_signature()
         .expect("the parameter should retain its nominal signature");
-    assert_eq!(signature.return_type(), C0Type::Int32);
-    assert_eq!(signature.parameters().len(), 2);
-    assert_eq!(signature.parameters()[0].c_type(), C0Type::Int32);
-    assert_eq!(signature.parameters()[1].c_type(), C0Type::Int32Pointer);
+    assert_eq!(signature.return_type(), InterfaceType::Int32);
+    assert_eq!(signature.parameters().len(), 3);
+    assert_eq!(
+        signature.parameters()[0].interface_type(),
+        InterfaceType::Int32
+    );
+    assert_eq!(
+        signature.parameters()[1].interface_type(),
+        InterfaceType::Int32Pointer
+    );
     assert_eq!(signature.parameters()[1].struct_name(), Some("item"));
+    assert_eq!(
+        signature.parameters()[2].interface_type(),
+        InterfaceType::UInt8Pointer
+    );
+    assert!(signature.parameters()[2].pointee_is_constant());
+
+    let named = parse(&source.replace("const uint8[3]", "const uint8 bytes[3]"))
+        .expect("named array callback parameter should parse");
+    assert_eq!(
+        named.theorem_definitions()[0].parameters()[0].function_pointer_signature(),
+        Some(signature)
+    );
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_06")]
 fn parses_and_prints_pure_induction_tactics() {
     let source = r#"
         theorem induction_shape(n: int32) {
             requires n >= 0;
             ensures n == n by {
-                induct(n) as ih;
+                let ih = induct(n);
                 apply(ih(n - 1));
-                simp();
+                close();
             }
         }
     "#;
@@ -1066,21 +1091,18 @@ fn parses_and_prints_pure_induction_tactics() {
     ));
     assert!(matches!(
         &tactics[1],
-        ProofTactic::ApplyTheorem(application)
-            if application.name == "ih" && application.arguments.len() == 1
+        ProofTactic::ApplyInduction { hypothesis, arguments }
+            if hypothesis == "ih" && arguments.len() == 1
     ));
+
+    let legacy = source.replace("apply(ih(n - 1));", "apply(ih(n - 1)) using { n > 0; };");
+    let error = parse(&legacy).unwrap_err();
+    assert!(error.message().contains("takes no `using` list"), "{error}");
 
     let printable = vec![
         tactics[0].clone(),
-        ProofTactic::ApplyInductionUsing {
-            hypothesis: "ih".to_string(),
-            arguments: match &tactics[1] {
-                ProofTactic::ApplyTheorem(application) => application.arguments.clone(),
-                _ => unreachable!(),
-            },
-            premises: Vec::new(),
-        },
-        ProofTactic::Assumption,
+        tactics[1].clone(),
+        ProofTactic::CloseByFact,
     ];
     let printed = super::printing::format_partial_tactic_sequence(&printable);
     let reparsed = parse(&format!(
@@ -1093,13 +1115,58 @@ fn parses_and_prints_pure_induction_tactics() {
     };
     assert!(matches!(
         &reparsed[1],
-        ProofTactic::ApplyTheoremUsing { application, premises }
-            if application.name == "ih" && premises.is_empty()
+        ProofTactic::ApplyInduction { hypothesis, .. } if hypothesis == "ih"
     ));
-    assert!(matches!(&reparsed[2], ProofTactic::Assumption));
+    assert!(matches!(&reparsed[2], ProofTactic::Close));
+
+    let source = r#"
+        spec enum Nodes { End, Next(Nodes) }
+        theorem smaller(n: Integer) { ensures n == n; }
+        theorem scoped_hypothesis(xs: Nodes) {
+            ensures true by {
+                apply(smaller(0));
+                if true {
+                    let smaller = induct(xs);
+                    have true by apply(((smaller(xs))));
+                } else {
+                    apply(smaller(1));
+                }
+                apply(smaller(2));
+            }
+        }
+        theorem another_proof() { ensures true by apply(smaller(3)); }
+    "#;
+    let file = parse(source).expect("local induction binding can shadow a theorem");
+    let SourceProof::Script(tactics) = file.theorem_definitions()[1].ensures()[0].proof() else {
+        panic!("expected an explicit theorem proof");
+    };
+    let ProofTactic::If(branch) = &tactics[1] else {
+        panic!("expected proof branches");
+    };
+    let ProofTactic::Have(have) = &branch.then_tactics[1] else {
+        panic!("expected a nested fact proof");
+    };
+    assert!(matches!(
+        have.proof.tactics().unwrap(),
+        [ProofTactic::ApplyInduction { hypothesis, arguments }]
+            if hypothesis == "smaller" && arguments.len() == 1
+    ));
+    let following_proof = file.theorem_definitions()[2].ensures()[0].proof();
+    for call in [
+        &tactics[0],
+        &branch.else_tactics[0],
+        &tactics[2],
+        &following_proof.tactics().unwrap()[0],
+    ] {
+        assert!(matches!(
+            call,
+            ProofTactic::ApplyTheorem(application) if application.name == "smaller"
+        ));
+    }
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_07")]
 fn parses_and_prints_structural_induction_arms() {
     let source = r#"
         spec enum TestList<T> {
@@ -1109,13 +1176,14 @@ fn parses_and_prints_structural_induction_arms() {
 
         theorem induction_shape(xs: TestList<int32>) {
             ensures xs == xs by {
-                induct(xs) as ih {
+                let ih = induct(xs);
+                match xs {
                     TestList::Nil => {
-                        assumption();
+                        close();
                     }
                     TestList::Cons(head, tail) => {
                         apply(ih(tail));
-                        assumption();
+                        close();
                     }
                 }
             }
@@ -1125,25 +1193,28 @@ fn parses_and_prints_structural_induction_arms() {
     let SourceProof::Script(tactics) = file.theorem_definitions()[0].ensures()[0].proof() else {
         panic!("expected an explicit theorem proof");
     };
-    let ProofTactic::StructuralInduct {
-        parameter,
-        hypothesis,
-        arms,
-    } = &tactics[0]
+    let [
+        ProofTactic::Induct {
+            parameter,
+            hypothesis,
+        },
+        ProofTactic::Match(proof_match),
+    ] = tactics.as_slice()
     else {
-        panic!("expected constructor-branching induction");
+        panic!("expected an induction declaration followed by a match");
     };
     assert_eq!(parameter, "xs");
     assert_eq!(hypothesis, "ih");
+    let arms = &proof_match.arms;
     assert_eq!(arms.len(), 2);
     assert_eq!(arms[0].type_name, "TestList");
     assert_eq!(arms[0].variant, "Nil");
     assert!(arms[0].bindings.is_empty());
     assert_eq!(arms[1].bindings, ["head", "tail"]);
     assert!(matches!(
-        arms[1].tactics[0],
-        ProofTactic::ApplyTheorem(ref application)
-            if application.name == "ih" && application.arguments.len() == 1
+        &arms[1].tactics[0],
+        ProofTactic::ApplyInduction { hypothesis, arguments }
+            if hypothesis == "ih" && arguments.len() == 1
     ));
 
     let printed = super::printing::format_partial_tactic_sequence(tactics);
@@ -1158,7 +1229,8 @@ fn parses_and_prints_structural_induction_arms() {
 }
 
 #[test]
-fn parses_and_prints_pure_function_unfold() {
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_07")]
+fn parses_and_prints_pure_function_reveal() {
     let source = r#"
         function clamp(n: int32) -> int32 {
             if n <= 0 { 0 } else { n }
@@ -1167,104 +1239,61 @@ fn parses_and_prints_pure_function_unfold() {
         theorem clamp_nonpositive(n: int32) {
             requires n <= 0;
             ensures clamp(n) == 0 by {
-                unfold(clamp(n));
-                normalize();
+                reveal(clamp(n));
+                close();
             }
         }
     "#;
-    let file = parse(source).expect("pure-function unfold should parse");
+    let file = parse(source).expect("pure-function reveal should parse");
     let SourceProof::Script(tactics) = file.theorem_definitions()[0].ensures()[0].proof() else {
         panic!("expected an explicit theorem proof");
     };
     assert!(matches!(
         &tactics[0],
-        ProofTactic::UnfoldFunction(application)
-            if application.name == "clamp" && application.arguments.len() == 1
+        ProofTactic::Reveal(SyntaxProposition::PredicateCall { name, arguments })
+            if name == "clamp" && arguments.len() == 1
     ));
     let printed = super::printing::format_partial_tactic_sequence(tactics);
-    assert!(printed.contains("unfold(clamp(n));"), "{printed}");
+    assert!(printed.contains("reveal(clamp(n));"), "{printed}");
+
+    let old = source.replace("reveal(clamp(n))", "unfold(clamp(n))");
+    assert!(verify_click_theorems(&old).is_err());
+    let predicate = "predicate positive(n: int32) { n > 0 }
+        theorem check(n: int32) {
+            requires n > 0;
+            ensures positive(n) by { unfold(positive(n)); close(); }
+        }";
+    assert!(verify_click_theorems(predicate).is_err());
 }
 
 #[test]
-fn parses_and_prints_pure_function_unfold_with_guards() {
-    let source = r#"
-        function icount(lo: int32, hi: int32) -> Integer {
-            (lo..hi).fold(0, |acc, k| { acc + to_integer(k) })
-        }
-
-        theorem icount_empty(lo: int32, hi: int32) {
-            requires hi <= lo;
-            ensures icount(lo, hi) == 0 by {
-                peel(icount(lo, hi)) using {
-                    hi <= lo;
-                }
-                normalize();
-            }
-        }
-    "#;
-    let file = parse(source).expect("a guarded pure-function unfold should parse");
-    let SourceProof::Script(tactics) = file.theorem_definitions()[0].ensures()[0].proof() else {
-        panic!("expected an explicit theorem proof");
-    };
-    assert!(matches!(
-        &tactics[0],
-        ProofTactic::PeelFunction { application, premises }
-            if application.name == "icount" && premises.len() == 1
-    ));
-    let printed = super::printing::format_partial_tactic_sequence(tactics);
-    assert!(
-        printed.contains("peel(icount(lo, hi)) using {"),
-        "{printed}"
-    );
-
-    // `peel` selects a range-fold law from the function's declaration, so it
-    // takes a pure-function application and nothing else.
-    let predicate_form = r#"
-        predicate nonnegative(x: int32) { x >= 0 }
-
-        theorem guarded_predicate_peel(x: int32) {
-            requires nonnegative(x);
-            ensures x >= 0 by {
-                peel(nonnegative) using {
-                    nonnegative(x);
-                }
-                simp();
-            }
-        }
-    "#;
-    let error = parse(predicate_form).expect_err("`peel` needs a pure-function application");
-    assert!(
-        error
-            .message()
-            .contains("`peel` requires a pure-function application"),
-        "{}",
-        error.message()
-    );
-
-    // The retired spelling names its replacement.
-    let error = parse(&source.replace("peel(", "unfold("))
-        .expect_err("`unfold` no longer takes a `using` list");
-    assert!(
-        error.message().contains("write `peel(f(args)) using"),
-        "{}",
-        error.message()
-    );
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_07")]
+fn rejects_removed_fold_tactic_syntax() {
+    for tactic in ["peel(total(n));", "peel(total(n)) using { n <= 0; };"] {
+        let source = format!(
+            "function total(n: int32) -> Integer {{ (0..n).fold(0, |acc, k| {{ acc + 1 }}) }} \
+             theorem empty(n: int32) {{ requires n <= 0; ensures total(n) == 0 by {{ {tactic} }} }}"
+        );
+        let error = parse(&source).expect_err("the retired tactic has no compatibility alias");
+        assert!(error.message().contains("unknown tactic `peel`"), "{error}");
+    }
 }
 
 #[test]
-fn parses_and_prints_arithmetic_certificates() {
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_07")]
+fn parses_and_prints_deduce_premise_lists() {
     let source = r#"
         theorem arithmetic_forms(n: int32) {
             requires 1 < n;
             ensures 0 <= n - 2 by {
-                have n == n by { arithmetic(); }
-                arithmetic() using {
-                    1 < n;
-                }
+                have n == n by { deduce(); }
+                deduce(
+                    1 < n
+                );
             }
         }
     "#;
-    let file = parse(source).expect("arithmetic certificates should parse");
+    let file = parse(source).expect("`deduce` premise lists should parse");
     let SourceProof::Script(tactics) = file.theorem_definitions()[0].ensures()[0].proof() else {
         panic!("expected an explicit theorem proof");
     };
@@ -1276,20 +1305,20 @@ fn parses_and_prints_arithmetic_certificates() {
     };
     assert!(matches!(
         have_tactics.as_slice(),
-        [ProofTactic::ArithmeticUsing(premises)] if premises.is_empty()
+        [ProofTactic::Deduce(deduce)] if deduce.premises.is_empty()
     ));
     assert!(matches!(
         &tactics[1],
-        ProofTactic::ArithmeticUsing(premises) if premises.len() == 1
+        ProofTactic::Deduce(deduce) if deduce.premises.len() == 1
     ));
 
     let printed = super::printing::format_partial_tactic_sequence(tactics);
-    assert!(printed.contains("arithmetic();"), "{printed}");
-    assert!(printed.contains("arithmetic() using {"), "{printed}");
+    assert!(printed.contains("deduce();"), "{printed}");
+    assert!(printed.contains("deduce("), "{printed}");
     let reparsed = parse(&format!(
         "theorem arithmetic_forms(n: int32) {{ requires 1 < n; ensures 0 <= n - 2 by {{ {printed} }} }}"
     ))
-    .expect("printed arithmetic certificates should parse");
+    .expect("printed `deduce` premise lists should parse");
     assert_eq!(
         reparsed.theorem_definitions()[0].ensures()[0].proof(),
         file.theorem_definitions()[0].ensures()[0].proof()
@@ -1297,203 +1326,18 @@ fn parses_and_prints_arithmetic_certificates() {
 }
 
 #[test]
-fn arithmetic_certificate_is_the_only_integer_family_spelling() {
-    let source = |spelling: &str| {
-        format!(
-            "theorem certificate_spelling(n: Integer) {{ ensures n == n by {{ {spelling} {{ trivial => 0 <= 1; conclusion 0; }} }} }}"
-        )
-    };
-    let file = parse(&source("arithmetic_certificate"))
-        .expect("arithmetic certificate spelling should parse");
-    let SourceProof::Script(tactics) = file.theorem_definitions()[0].ensures()[0].proof() else {
-        panic!("expected an explicit theorem proof");
-    };
-    assert!(matches!(
-        tactics.as_slice(),
-        [ProofTactic::ArithmeticCertificate(ArithmeticCertificate {
-            family: ArithmeticCertificateFamily::Integer(_),
-        })]
-    ));
-    let printed = super::printing::format_partial_tactic_sequence(tactics);
-    assert!(printed.contains("arithmetic_certificate {"), "{printed}");
-    parse(&source("integer_certificate")).expect_err("the retired alias should not parse");
-}
-
-#[test]
-fn integer_certificate_refutation_and_division_round_trip() {
-    let source = r#"
-        theorem refutation_forms(x: Integer) {
-            requires 2 * x <= 5;
-            ensures x <= 2 by {
-                arithmetic_certificate {
-                    premise 0: 2 * x <= 5 => 2 * x <= 5;
-                    negated_goal => 2 < x;
-                    divide 0 by 2 => x <= 2;
-                    conclusion 2;
-                }
-            }
-        }
-    "#;
-    let file = parse(source).expect("integer certificate should parse");
-    let SourceProof::Script(tactics) = file.theorem_definitions()[0].ensures()[0].proof() else {
-        panic!("expected an explicit theorem proof");
-    };
-    let ProofTactic::ArithmeticCertificate(ArithmeticCertificate {
-        family: ArithmeticCertificateFamily::Integer(certificate),
-    }) = &tactics[0]
-    else {
-        panic!("expected the Integer family");
-    };
-    assert!(matches!(
-        certificate.nodes.as_slice(),
-        [
-            IntegerCertificateNode::Premise { .. },
-            IntegerCertificateNode::NegatedGoal { .. },
-            IntegerCertificateNode::Divide { source: 0, .. },
-        ]
-    ));
-    let printed = super::printing::format_partial_tactic_sequence(tactics);
-    assert!(printed.contains("negated_goal => "), "{printed}");
-    assert!(printed.contains("divide 0 by 2 => "), "{printed}");
-    let reprinted = format!(
-        "theorem refutation_forms(x: Integer) {{\n    requires 2 * x <= 5;\n    ensures x <= 2 by {{\n{printed}\n    }}\n}}\n"
-    );
-    let reparsed = parse(&reprinted).expect("printed certificate should parse again");
-    let SourceProof::Script(again) = reparsed.theorem_definitions()[0].ensures()[0].proof() else {
-        panic!("expected an explicit theorem proof");
-    };
-    assert_eq!(again, tactics);
-}
-
-#[test]
-fn signed_int32_arithmetic_certificate_round_trips_every_step_spelling() {
-    let source = r#"
-        theorem signed_certificate_forms(n: int32) {
-            ensures n == n by {
-                arithmetic_certificate signed_int32 {
-                    premise 0: n == n => n == n;
-                    scale 0 by 1 => n == n;
-                    add 1, 2 => n == n;
-                    less_equal_from_equal 3 => n <= n;
-                    less_equal_from_equal 3 reverse => n <= n;
-                    equal_from_bounds 4, 5 => n == n;
-                    trivial => n == n;
-                    interval_from_affine 0 (n) 0 2147483647;
-                    interval_atom (n) 0 2147483647;
-                    defined 9 (n + 1);
-                    interval_add 8, 9 10 -2147483648 2147483647;
-                    interval_add_bounded 8, 9 -2147483648 2147483647;
-                    interval_subtract 8, 9 10 -2147483648 2147483647;
-                    interval_multiply 8, 9 10 -2147483648 2147483647;
-                    interval_remainder 8 3 10 -2 2;
-                    interval_shift_left 8 1 10 -2147483648 2147483647;
-                    interval_arithmetic_shift_right 8 1 -2147483648 2147483647;
-                    interval_bitwise_and 8 255 0 255;
-                    interval_sign_bit_flip 8 -2147483648 2147483647;
-                    interval_compare 8, 9 le => n <= n;
-                    affine_conclusion 3 8 => n == n;
-                    less_than_from_not_equal 4, 5 => n < n;
-                    conclusion 20;
-                }
-            }
-        }
-    "#;
-    let file = parse(source).expect("signed_int32 certificate should parse");
-    let SourceProof::Script(tactics) = file.theorem_definitions()[0].ensures()[0].proof() else {
-        panic!("expected an explicit theorem proof");
-    };
-    let ProofTactic::ArithmeticCertificate(certificate) = &tactics[0] else {
-        panic!("expected an arithmetic certificate");
-    };
-    let ArithmeticCertificateFamily::SignedInt32(certificate) = &certificate.family else {
-        panic!("expected the signed_int32 family");
-    };
-    assert_eq!(certificate.nodes.len(), 22);
-    assert!(
-        certificate
-            .nodes
-            .iter()
-            .any(|node| matches!(node, SignedArithmeticStep::IntervalAddBounded { .. }))
-    );
-    assert!(
-        certificate
-            .nodes
-            .iter()
-            .any(|node| matches!(node, SignedArithmeticStep::StrictFromDisequal { .. }))
-    );
-    assert!(
-        certificate
-            .nodes
-            .iter()
-            .any(|node| matches!(node, SignedArithmeticStep::AffineConclusion { .. }))
-    );
-
-    let printed = super::printing::format_partial_tactic_sequence(tactics);
-    assert!(
-        printed.contains("arithmetic_certificate signed_int32 {"),
-        "{printed}"
-    );
-    assert!(printed.contains("interval_add_bounded"), "{printed}");
-    assert!(printed.contains("affine_conclusion"), "{printed}");
-    assert!(
-        printed.contains("less_than_from_not_equal 4, 5 =>"),
-        "{printed}"
-    );
-    let reparsed = parse(&format!(
-        "theorem signed_certificate_forms(n: int32) {{ ensures n == n by {{ {printed} }} }}"
-    ))
-    .expect("printed signed_int32 certificate should reparse");
-    assert_eq!(
-        reparsed.theorem_definitions()[0].ensures()[0].proof(),
-        file.theorem_definitions()[0].ensures()[0].proof()
-    );
-}
-
-#[test]
-fn signed_int32_pair_affine_conclusion_round_trips_and_preserves_refs() {
-    let source = r#"
-        theorem signed_pair_certificate(n: int32) {
-            ensures n == n by {
-                arithmetic_certificate signed_int32 {
-                    premise 0: n == n => n == n;
-                    interval_atom (n) (-2147483648) (2147483647);
-                    interval_atom (0) (0) (0);
-                    affine_conclusion_pair 0 1 2 => n == n;
-                    conclusion 3;
-                }
-            }
-        }
-    "#;
-    let file = parse(source).expect("pair affine certificate should parse");
-    let SourceProof::Script(tactics) = file.theorem_definitions()[0].ensures()[0].proof() else {
-        panic!("expected an explicit theorem proof");
-    };
-    let printed = super::printing::format_partial_tactic_sequence(tactics);
-    assert!(
-        printed.contains("affine_conclusion_pair 0 1 2"),
-        "{printed}"
-    );
-    let reparsed = parse(&format!(
-        "theorem signed_pair_certificate(n: int32) {{ ensures n == n by {{ {printed} }} }}"
-    ))
-    .expect("printed pair affine certificate should reparse");
-    assert_eq!(
-        reparsed.theorem_definitions()[0].ensures()[0].proof(),
-        file.theorem_definitions()[0].ensures()[0].proof()
-    );
-}
-
-#[test]
-fn signed_int32_compound_certificate_public_nodes_recheck_and_tamper() {
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 4.7s in the parallel gate"]
+fn signed_compound_expansion_uses_ordinary_operations_and_rejects_false_goal() {
     let source = r#"
         theorem signed_compound_certificate(n: int32) {
             requires 0 <= n;
             requires n <= 100;
-            ensures n + 1 <= n + 2 by {
-                arithmetic() using {
-                    0 <= n;
-                    n <= 100;
-                }
+            ensures to_integer(n + 1) <= to_integer(n + 2) by {
+                deduce(
+                    0 <= n,
+                    n <= 100
+                );
             }
         }
     "#;
@@ -1501,10 +1345,9 @@ fn signed_int32_compound_certificate_public_nodes_recheck_and_tamper() {
     let expanded = verified[0]
         .expanded_proof_source()
         .expect("compound arithmetic should expand");
-    assert!(expanded.contains("affine_conclusion_pair"), "{expanded}");
 
     let rechecked_source = source.replace(
-        "by {\n                arithmetic() using {\n                    0 <= n;\n                    n <= 100;\n                }\n            }",
+        "by {\n                deduce(\n                    0 <= n,\n                    n <= 100\n                );\n            }",
         &expanded,
     );
     let (result, planning) = crate::surface::proof::count_planning_statement_transitions(|| {
@@ -1513,452 +1356,67 @@ fn signed_int32_compound_certificate_public_nodes_recheck_and_tamper() {
     result.expect("expanded compound certificate should recheck");
     assert_eq!(planning, 0, "explicit certificate recheck must not plan");
 
-    let tampered_pair = rechecked_source.replacen("affine_conclusion_pair", "affine_conclusion", 1);
-    verify_click_theorems(&tampered_pair)
-        .expect_err("one-sided affine evidence must not replace pair evidence");
+    let false_goal = rechecked_source.replacen("<= to_integer(n + 2)", ">= to_integer(n + 2)", 1);
+    assert_ne!(false_goal, rechecked_source);
+    verify_click_theorems(&false_goal)
+        .expect_err("the unchanged ordinary proof cannot establish a false comparison");
 }
 
 #[test]
-fn signed_int32_direct_compound_interval_is_publicly_checked() {
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_11")]
+fn float_reflexive_smart_expansion_replays_as_known() {
     let source = r#"
-        theorem signed_direct_compound(n: int32) {
-            requires 0 <= n + 1;
-            ensures 0 <= n + 1 by {
-                arithmetic_certificate signed_int32 {
-                    premise 0: 0 <= n + 1 => 0 <= n + 1;
-                    interval_from_affine_direct 0 (n + 1) 0 2147483647;
-                    affine_conclusion 0 1 => 0 <= n + 1;
-                    conclusion 2;
-                }
-            }
+        theorem finite_float_reflexive(value: float) {
+            requires isfinite(value);
+            ensures ieee_eq(value, value) by { close(); }
+        }
+        theorem finite_double_reflexive(value: double) {
+            requires isfinite(value);
+            ensures not(value < value) by { deduce(isfinite(value)); }
         }
     "#;
-    verify_click_theorems(source).expect("direct compound interval should verify");
-    let printed = super::printing::format_partial_tactic_sequence(
-        match parse(source).unwrap().theorem_definitions()[0].ensures()[0].proof() {
-            SourceProof::Script(tactics) => tactics,
-            _ => panic!("expected an explicit theorem proof"),
-        },
-    );
-    assert!(printed.contains("interval_from_affine_direct"), "{printed}");
-    assert!(printed.contains("affine_conclusion 0 1"), "{printed}");
-    let reparsed = parse(&format!(
-        "theorem signed_direct_compound(n: int32) {{ requires 0 <= n + 1; ensures 0 <= n + 1 by {{ {printed} }} }}"
-    ))
-    .expect("printed direct compound certificate should reparse");
-    assert_eq!(
-        reparsed.theorem_definitions()[0].ensures()[0].proof(),
-        parse(source).unwrap().theorem_definitions()[0].ensures()[0].proof()
-    );
-    let tampered = source.replace("0 2147483647", "0 2147483646");
-    verify_click_theorems(&tampered)
-        .expect_err("tampering with direct compound endpoints must be rejected");
-    let out_of_range = source.replace("0 2147483647", "0 2147483648");
-    verify_click_theorems(&out_of_range)
-        .expect_err("out-of-range signed interval endpoints must be rejected");
-    let wrong_carrier = source.replace(
-        "premise 0: 0 <= n + 1 => 0 <= n + 1;",
-        "premise 0: 0 <= n + 1 => ((uint32)(n + 1)) <= 2u32;",
-    );
-    verify_click_theorems(&wrong_carrier)
-        .expect_err("unsigned conversion must not masquerade as signed certificate evidence");
-}
-
-#[test]
-fn signed_int32_interval_intersect_round_trips() {
-    let source = r#"
-        theorem signed_intersect_forms(n: int32) {
-            ensures n == n by {
-                arithmetic_certificate signed_int32 {
-                    interval_atom (n) (-10) (10);
-                    interval_atom (n) (0) (20);
-                    interval_intersect 0, 1 (0) (10);
-                    conclusion 2;
-                }
-            }
+    let verified = verify_click_theorems(source).expect("finite float reflexivity should verify");
+    let mut rechecked = source.to_owned();
+    for (theorem, original) in verified
+        .iter()
+        .zip(["by { close(); }", "by { deduce(isfinite(value)); }"])
+    {
+        let expanded = theorem
+            .expanded_proof_source()
+            .expect("float reflexivity should expand");
+        assert!(expanded.contains("close()"), "{expanded}");
+        for forbidden in ["normalize(", "solve("] {
+            assert!(!expanded.contains(forbidden), "{expanded}");
         }
-    "#;
-    let file = parse(source).expect("interval intersection should parse");
-    let SourceProof::Script(tactics) = file.theorem_definitions()[0].ensures()[0].proof() else {
-        panic!("expected an explicit theorem proof");
-    };
-    let printed = super::printing::format_partial_tactic_sequence(tactics);
-    assert!(printed.contains("interval_intersect"), "{printed}");
-    let reparsed = parse(&format!(
-        "theorem signed_intersect_forms(n: int32) {{ ensures n == n by {{ {printed} }} }}"
-    ))
-    .expect("printed interval intersection should reparse");
-    assert_eq!(
-        reparsed.theorem_definitions()[0].ensures()[0].proof(),
-        file.theorem_definitions()[0].ensures()[0].proof()
-    );
-}
-
-#[test]
-fn signed_int32_arithmetic_certificate_applies_and_rejects_tampering() {
-    let source = r#"
-        theorem signed_certificate_direct(x: int32) {
-            requires x <= 1;
-            ensures x <= 1 by {
-                arithmetic_certificate signed_int32 {
-                    premise 0: x <= 1 => x <= 1;
-                    conclusion 0;
-                }
-            }
-        }
-    "#;
-    verify_click_theorems(source).expect("a checked signed_int32 certificate should apply");
-
-    let tampered = source.replace("premise 0: x <= 1 => x <= 1", "premise 0: x <= 1 => x <= 2");
-    let error = verify_click_theorems(&tampered).expect_err("tampered result must be rejected");
-    assert!(
-        error.message().contains("signed_int32") || error.message().contains("certificate"),
-        "{error:?}"
-    );
-}
-
-#[test]
-fn signed_certificates_refuse_integer_propositions_and_integer_ones_read_machine_comparisons() {
-    let integer_in_machine = r#"
-        theorem integer_in_machine(x: Integer) {
-            requires x == x;
-            ensures x == x by {
-                arithmetic_certificate signed_int32 {
-                    premise 0: x == x => x == x;
-                    conclusion 0;
-                }
-            }
-        }
-    "#;
-    assert!(
-        verify_click_theorems(integer_in_machine).is_err(),
-        "a mathematical Integer proposition must not enter signed_int32"
-    );
-
-    let machine_in_integer = r#"
-        theorem machine_in_integer(x: int32) {
-            requires x == x;
-            ensures x == x by {
-                arithmetic_certificate {
-                    premise 0: x == x => x == x;
-                    conclusion 0;
-                }
-            }
-        }
-    "#;
-    // A machine comparison is the Integer comparison of its operands' exact
-    // observations, one fact in one form, so it enters an Integer
-    // certificate as written.
-    verify_click_theorems(machine_in_integer)
-        .expect("a machine comparison is read as its Integer observation");
-}
-
-#[test]
-fn integer_certificate_can_follow_a_checked_int32_to_integer_bridge() {
-    let source = r#"import click::integer;
-
-        theorem bridge_then_integer_arithmetic(x: int32) {
-            requires 0 <= x;
-            ensures 0 <= to_integer(x) + 1 by {
-                have to_integer(0) <= to_integer(x) by {
-                    apply(int32_less_equal_to_integer(0, x));
-                }
-                arithmetic_certificate {
-                    premise 0: to_integer(0) <= to_integer(x) => to_integer(0) <= to_integer(x);
-                    trivial => to_integer(x) + 1 >= to_integer(x);
-                    add 0, 1 => 0 <= to_integer(x) + 1;
-                    conclusion 2;
-                }
-            }
-        }
-    "#;
-    let verified =
-        verify_click_theorems(source).expect("bridge and Integer certificate should verify");
-    let expanded = verified[0]
-        .expanded_proof_source()
-        .expect("bridge and Integer certificate should expand");
-    assert!(
-        expanded.contains("click::integer::int32_less_equal_to_integer"),
-        "{expanded}"
-    );
-    assert!(expanded.contains("arithmetic_certificate {"), "{expanded}");
-    let rechecked = format!(
-        "import click::integer;\ntheorem bridge_then_integer_arithmetic(x: int32) {{\n            requires 0 <= x;\n            ensures 0 <= to_integer(x) + 1 {expanded}\n        }}"
-    );
+        rechecked = rechecked.replace(original, &expanded);
+    }
     let (result, planning) = crate::surface::proof::count_planning_statement_transitions(|| {
-        verify_click_theorems(&rechecked)
+        crate::surface::without_implicit_solve(|| verify_click_theorems(&rechecked))
     });
-    result.expect("expanded bridge and Integer certificate should recheck");
-    assert_eq!(planning, 0, "explicit composition must not invoke planning");
-}
+    result.expect("expanded float reflexivity should recheck");
+    assert_eq!(planning, 0, "ordinary float recheck must not plan");
 
-#[test]
-fn signed_int32_certificate_rejects_duplicate_premises_and_forward_nodes() {
-    let duplicate = r#"
-        theorem signed_certificate_duplicate(x: int32) {
-            requires x <= 1;
-            ensures x <= 1 by {
-                arithmetic_certificate signed_int32 {
-                    premise 0: x <= 1 => x <= 1;
-                    premise 0: x <= 1 => x <= 1;
-                    conclusion 0;
-                }
-            }
-        }
-    "#;
-    let (duplicate_result, duplicate_planning) =
-        crate::surface::proof::count_planning_statement_transitions(|| {
-            verify_click_theorems(duplicate)
-        });
-    assert_eq!(
-        duplicate_planning, 0,
-        "explicit certificate rejection must not invoke planning"
-    );
-    let duplicate_error = duplicate_result
-        .expect_err("duplicate signed certificate premise indices must be rejected");
-    assert!(
-        duplicate_error
-            .message()
-            .contains("declared more than once"),
-        "{duplicate_error:?}"
-    );
-
-    let forward = r#"
-        theorem signed_certificate_forward(x: int32) {
-            requires x <= 1;
-            ensures x <= 1 by {
-                arithmetic_certificate signed_int32 {
-                    scale 1 by 1 => x <= 1;
-                    premise 0: x <= 1 => x <= 1;
-                    conclusion 0;
-                }
-            }
-        }
-    "#;
-    let (forward_result, forward_planning) =
-        crate::surface::proof::count_planning_statement_transitions(|| {
-            verify_click_theorems(forward)
-        });
-    assert_eq!(
-        forward_planning, 0,
-        "explicit certificate rejection must not invoke planning"
-    );
-    let forward_error =
-        forward_result.expect_err("forward signed certificate node references must be rejected");
-    assert!(
-        forward_error.message().contains("out of range")
-            || forward_error.message().contains("forward"),
-        "{forward_error:?}"
-    );
-}
-
-#[test]
-fn special_arithmetic_certificate_round_trips_and_rejects_bad_premises() {
-    let source = r#"
-        theorem special_certificate_forms(p: int32) {
-            ensures aligned(p, 8) by {
-                arithmetic_certificate rules {
-                    premise 0: aligned(p, 8) => aligned(p, 8);
-                    pointer_alignment premise 0 => aligned(p, 8);
-                    conclusion 0;
-                }
-            }
-        }
-    "#;
-    let file = parse(source).expect("rules certificate should parse");
-    let SourceProof::Script(tactics) = file.theorem_definitions()[0].ensures()[0].proof() else {
-        panic!("expected an explicit theorem proof");
-    };
-    assert!(matches!(
-        &tactics[0],
-        ProofTactic::ArithmeticCertificate(ArithmeticCertificate {
-            family: ArithmeticCertificateFamily::Special(_)
-        })
-    ));
-    let printed = super::printing::format_partial_tactic_sequence(tactics);
-    assert!(
-        printed.contains("arithmetic_certificate rules {"),
-        "{printed}"
-    );
-    assert_eq!(
-        parse(&format!(
-            "theorem special_certificate_forms(p: int32) {{ ensures aligned(p, 8) by {{ {printed} }} }}"
-        ))
-        .expect("printed rules certificate should reparse")
-        .theorem_definitions()[0]
-            .ensures()[0]
-            .proof(),
-        file.theorem_definitions()[0].ensures()[0].proof()
-    );
-
-    let duplicate = source.replace(
-        "premise 0: aligned(p, 8) => aligned(p, 8);",
-        "premise 0: aligned(p, 8) => aligned(p, 8); premise 0: aligned(p, 8) => aligned(p, 8);",
-    );
-    assert!(parse(&duplicate).is_err());
-    let gap = source.replace("premise 0:", "premise 2:");
-    assert!(parse(&gap).is_err());
-    let mismatch = source.replace("=> aligned(p, 8);", "=> aligned(p, 16);");
-    assert!(parse(&mismatch).is_err());
-
-    let direct = source.replace(
-        "pointer_alignment premise 0 => aligned(p, 8);",
-        "pointer_word_from_alignment alignments [0] => aligned(p, 8);",
-    );
-    let direct_file = parse(&direct).expect("direct tagged-word node should parse");
-    let direct_printed = super::printing::format_partial_tactic_sequence(
-        match direct_file.theorem_definitions()[0].ensures()[0].proof() {
-            SourceProof::Script(tactics) => tactics,
-            _ => panic!("expected an explicit theorem proof"),
-        },
-    );
-    assert!(direct_printed.contains("pointer_word_from_alignment"));
-    parse(&format!(
-        "theorem special_certificate_forms(p: int32) {{ ensures aligned(p, 8) by {{ {direct_printed} }} }}"
-    ))
-    .expect("direct tagged-word node should round-trip");
-}
-
-#[test]
-fn special_certificate_accepts_deep_identity_and_rejects_late_mismatch() {
-    let nested = format!("{}aligned(p, 8)", "aligned(p, 8) and ".repeat(260),);
-    let source = format!(
-        "theorem deep_special_certificate(p: int32) {{ ensures aligned(p, 8) by {{\
-            arithmetic_certificate rules {{\
-                premise 0: {nested} => {nested};\
-                pointer_alignment premise 0 => aligned(p, 8);\
-                conclusion 0;\
-            }}\
-        }} }}"
-    );
-    let parsed =
-        parse(&source).expect("deep identical certificate premises should parse iteratively");
-    std::mem::forget(parsed);
-    let late = nested.rfind("aligned(p, 8)").unwrap();
-    let mismatch = format!(
-        "{}aligned(p, 16){}",
-        &nested[..late],
-        &nested[late + "aligned(p, 8)".len()..]
-    );
-    let mismatch_source = source.replacen(&nested, &mismatch, 1);
-    assert!(
-        parse(&mismatch_source).is_err(),
-        "a late deep premise mismatch must reject without recursive equality"
-    );
-
-    let call_mismatch = r#"
-        theorem special_call_mismatch(p: int32) {
-            ensures aligned(p, 8) by {
-                arithmetic_certificate rules {
-                    premise 0: first(p) => second(p);
-                    pointer_alignment premise 0 => aligned(p, 8);
-                    conclusion 0;
-                }
-            }
-        }
-    "#;
-    assert!(
-        parse(call_mismatch).is_err(),
-        "`rules` premise token comparison must reject differing call names"
-    );
-}
-
-#[test]
-fn integer_product_bounds_round_trip_reverify_and_reject_unavailable_or_altered_bounds() {
-    let source = r#"
-        theorem product_bounds(x: Integer, y: Integer) {
-            requires -2 <= x;
-            requires x <= 3;
-            requires -4 <= y;
-            requires y <= 5;
-            ensures x * y <= 15 by {
-                arithmetic_certificate rules {
-                    premise 0: -2 <= x => -2 <= x;
-                    premise 1: x <= 3 => x <= 3;
-                    premise 2: -4 <= y => -4 <= y;
-                    premise 3: y <= 5 => y <= 5;
-                    integer_product_bounds bounds [0, 1, 2, 3] => x * y <= 15;
-                    conclusion 0;
-                }
-            }
-        }
-    "#;
-    let file = parse(source).unwrap();
-    let SourceProof::Script(tactics) = file.theorem_definitions()[0].ensures()[0].proof() else {
-        panic!("expected a certificate script");
-    };
-    let printed = super::printing::format_partial_tactic_sequence(tactics);
-    assert!(printed.contains("integer_product_bounds bounds [0, 1, 2, 3]"));
-    let round_trip = parse(&format!(
-        "theorem product_bounds(x: Integer, y: Integer) {{ ensures x * y <= 15 by {{ {printed} }} }}"
-    )).unwrap();
-    assert_eq!(
-        round_trip.theorem_definitions()[0].ensures()[0].proof(),
-        file.theorem_definitions()[0].ensures()[0].proof()
-    );
-    let (verified, planning) = crate::surface::proof::count_planning_statement_transitions(|| {
-        verify_click_theorems(source)
-    });
-    let verified = verified.expect("explicit product range should verify");
-    assert_eq!(planning, 0);
-    let expanded = verified[0]
-        .expanded_proof_source()
-        .expect("certificate should expand");
-    let start = source.find("by {").unwrap();
-    let rechecked = format!("{}{}\n}}", &source[..start], expanded);
-    let (result, planning) = crate::surface::proof::count_planning_statement_transitions(|| {
-        verify_click_theorems(&rechecked)
-    });
-    result.expect("expanded product certificate should independently reverify");
-    assert_eq!(planning, 0);
-    for tampered in [
-        source.replace("requires x <= 3;", ""),
-        source.replace("requires y <= 5;", "requires y <= 6;"),
-        source.replace("bounds [0, 1, 2, 3]", "bounds [0, 1, 2]"),
-        source.replace("bounds [0, 1, 2, 3]", "bounds [0, 1, 2, 4]"),
-        source.replace("bounds [0, 1, 2, 3]", "bounds [1, 0, 2, 3]"),
-        source.replace("x * y <= 15", "x * y <= 14"),
-        source.replace("=> x * y <= 15", "=> x * y <= 16"),
-        source.replace("-2 <= x", "-2 < x"),
-        source.replace("x * y <= 15", "x + y <= 15"),
-        source.replace("x: Integer, y: Integer", "x: int64, y: int64"),
+    for source in [
+        "theorem missing(x: float) { ensures ieee_eq(x, x) by close(); }",
+        "theorem omitted(x: double) { requires isfinite(x); ensures ieee_eq(x, x) by { deduce(); } }",
+        "theorem other(x: float, y: float) { requires isfinite(y); ensures ieee_eq(x, x) by close(); }",
+        "theorem wrong(x: double) { requires isfinite(x); ensures x < x by close(); }",
     ] {
-        verify_click_theorems(&tampered).expect_err("altered range evidence must reject");
+        crate::surface::parse(source).expect("refusal control should parse");
+        crate::surface::without_implicit_solve(|| verify_click_theorems(source))
+            .expect_err("reflexivity must require the matching premise and polarity");
     }
 }
 
 #[test]
-fn float_reflexive_smart_expansion_has_one_finite_premise_and_rechecks() {
-    let source = r#"
-        theorem finite_float_reflexive(value: float) {
-            requires isfinite(value);
-            ensures value == value by { simp(); }
-        }
-    "#;
-    let verified = verify_click_theorems(source).expect("finite float reflexivity should verify");
-    let expanded = verified[0]
-        .expanded_proof_source()
-        .expect("float reflexivity should expand");
-    assert!(
-        expanded.contains("arithmetic_certificate rules"),
-        "{expanded}"
-    );
-    assert_eq!(expanded.matches("premise ").count(), 1, "{expanded}");
-    let rechecked = source.replace("by { simp(); }", &expanded);
-    let (result, planning) = crate::surface::proof::count_planning_statement_transitions(|| {
-        verify_click_theorems(&rechecked)
-    });
-    result.expect("expanded float reflexivity should recheck");
-    assert_eq!(planning, 0, "explicit special recheck must not plan");
-}
-
-#[test]
-fn signed_arithmetic_smart_planner_expands_to_structural_certificate() {
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 3.0s in the parallel gate"]
+fn signed_arithmetic_smart_planner_expands_to_ordinary_proof() {
     let source = r#"
         theorem signed_smart_double(n: int32) {
             requires 0 <= n;
             requires n <= 100;
-            ensures n + n <= 200 by { arithmetic() using { 0 <= n; n <= 100; } }
+            ensures to_integer(n + n) <= 200 by { deduce(0 <= n, n <= 100); }
         }
     "#;
     let verified = verify_click_theorems(source).expect("smart signed arithmetic should verify");
@@ -1966,43 +1424,37 @@ fn signed_arithmetic_smart_planner_expands_to_structural_certificate() {
         .expanded_proof_source()
         .expect("smart arithmetic should expand");
     assert!(
-        expanded.contains("arithmetic_certificate signed_int32"),
-        "{expanded}"
+        !expanded.contains("normalize("),
+        "signed interval expansion must use ordinary proof steps: {expanded}"
     );
+    let rechecked = source.replace("by { deduce(0 <= n, n <= 100); }", &expanded);
     assert!(
-        expanded.contains("scale"),
-        "coefficient-2 expansion expected: {expanded}"
-    );
-    let rechecked = source.replace("by { arithmetic() using { 0 <= n; n <= 100; } }", &expanded);
-    assert!(
-        !expanded.contains("arithmetic() using"),
-        "expanded proof must retain a checked certificate rather than ArithmeticUsing: {expanded}"
+        !expanded.contains("deduce"),
+        "expanded proof must retain ordinary checked operations: {expanded}"
     );
     let (rechecked_result, planning) =
         crate::surface::proof::count_planning_statement_transitions(|| {
             verify_click_theorems(&rechecked)
         });
-    rechecked_result.unwrap_or_else(|error| {
-        panic!(
-            "expanded structural certificate failed: {}",
-            error.message()
-        )
-    });
+    rechecked_result
+        .unwrap_or_else(|error| panic!("expanded ordinary proof failed: {}", error.message()));
     assert_eq!(planning, 0, "explicit signed recheck must not plan");
-    let tampered = expanded.replace("scale 1 by 2", "scale 1 by 3");
-    let tampered_source =
-        source.replace("by { arithmetic() using { 0 <= n; n <= 100; } }", &tampered);
+    let tampered = expanded.replace("100", "99");
+    assert_ne!(tampered, expanded, "the source bound must remain explicit");
+    let tampered_source = source.replace("by { deduce(0 <= n, n <= 100); }", &tampered);
     verify_click_theorems(&tampered_source)
-        .expect_err("a tampered scale coefficient must be rejected");
+        .expect_err("an unavailable tightened source bound must be rejected");
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.6s in the parallel gate"]
 fn signed_arithmetic_using_requires_every_needed_exact_premise() {
     let source = r#"
         theorem signed_missing_explicit_premise(n: int32) {
             requires 0 <= n;
             requires n <= 100;
-            ensures n + n <= 200 by { arithmetic() using { 0 <= n; } }
+            ensures to_integer(n + n) <= 200 by { deduce(0 <= n); }
         }
     "#;
     let error = verify_click_theorems(source)
@@ -2015,33 +1467,65 @@ fn signed_arithmetic_using_requires_every_needed_exact_premise() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_12")]
 fn integer_arithmetic_uses_checked_unified_certificate_without_replanning() {
     let source = r#"
         theorem integer_smart_bound(x: Integer) {
             requires x == 1;
-            ensures x <= 2 by { arithmetic() using { x == 1; } }
+            ensures x <= 2 by { deduce(x == 1); }
         }
     "#;
     let verified = verify_click_theorems(source).expect("Integer arithmetic should verify");
     let expanded = verified[0]
         .expanded_proof_source()
         .expect("Integer arithmetic should expand");
-    assert!(expanded.contains("arithmetic_certificate {"), "{expanded}");
-    assert!(!expanded.contains("arithmetic()"), "{expanded}");
-    let rechecked = source.replace("by { arithmetic() using { x == 1; } }", &expanded);
+    assert!(!expanded.contains("deduce"), "{expanded}");
+    let rechecked = source.replace("by { deduce(x == 1); }", &expanded);
     let (result, planning) = crate::surface::proof::count_planning_statement_transitions(|| {
         verify_click_theorems(&rechecked)
     });
-    result.expect("expanded Integer certificate should recheck");
-    assert_eq!(planning, 0, "explicit Integer certificate must not replan");
+    result.expect("expanded Integer composition should recheck");
+    assert_eq!(planning, 0, "explicit Integer composition must not replan");
+}
+
+/// The bounded affine planner combines at most three listed premises; a
+/// longer chain needs simplex, the last engine `arithmetic` tries.
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_12")]
+fn integer_arithmetic_using_proves_a_chain_longer_than_three_premises() {
+    let source = r#"
+        theorem integer_chain(a: Integer, b: Integer, c: Integer, d: Integer, e: Integer) {
+            requires a <= b;
+            requires b < c;
+            requires c <= d;
+            requires d <= e;
+            ensures a < e by {
+                deduce(a <= b, b < c, c <= d, d <= e);
+            }
+        }
+    "#;
+    let verified = verify_click_theorems(source).expect("simplex should prove the chain");
+    let expanded = verified[0]
+        .expanded_proof_source()
+        .expect("the chain proof should expand");
+    assert!(expanded.contains("click::integer::"), "{expanded}");
+    let rechecked = source.replace(
+        "by {\n                deduce(a <= b, b < c, c <= d, d <= e);\n            }",
+        &expanded,
+    );
+    assert_ne!(rechecked, source);
+    verify_click_theorems(&rechecked).expect("the expanded chain certificate should recheck");
+    let missing = source.replace(", c <= d, d <= e)", ", d <= e)");
+    verify_click_theorems(&missing).expect_err("a chain with a missing link must not close");
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_12")]
 fn integer_arithmetic_using_rejects_an_unavailable_irrelevant_extra() {
     let source = r#"
         theorem integer_missing_extra(x: Integer) {
             requires x == 1;
-            ensures x <= 2 by { arithmetic() using { x == 1; x == 9; } }
+            ensures x <= 2 by { deduce(x == 1, x == 9); }
         }
     "#;
     let error = verify_click_theorems(source)
@@ -2049,24 +1533,26 @@ fn integer_arithmetic_using_rejects_an_unavailable_irrelevant_extra() {
     assert!(
         error
             .message()
-            .contains("arithmetic using` premise 1 is not exactly available"),
+            .contains("deduce` premise 1 is not exactly available"),
         "{error:?}"
     );
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 1.0s in the parallel gate"]
 fn signed_arithmetic_smart_planner_preserves_explicit_definedness() {
     let source = r#"
         theorem defined_addition(a: int32, b: int32) {
             requires 0 <= a;
             requires 0 <= b;
             requires defined(a + b);
-            ensures 0 <= a + b by {
-                arithmetic() using {
-                    0 <= a;
-                    0 <= b;
-                    defined(a + b);
-                }
+            ensures 0 <= to_integer(a + b) by {
+                deduce(
+                    0 <= a,
+                    0 <= b,
+                    defined(a + b)
+                );
             }
         }
     "#;
@@ -2075,27 +1561,24 @@ fn signed_arithmetic_smart_planner_preserves_explicit_definedness() {
     let expanded = verified[0]
         .expanded_proof_source()
         .expect("definedness proof should expand");
-    assert!(
-        expanded.contains("arithmetic_certificate signed_int32"),
-        "{expanded}"
-    );
     assert!(expanded.contains("defined"), "{expanded}");
     let rechecked = source.replace(
-        "by {\n                arithmetic() using {\n                    0 <= a;\n                    0 <= b;\n                    defined(a + b);\n                }\n            }",
+        "by {\n                deduce(\n                    0 <= a,\n                    0 <= b,\n                    defined(a + b)\n                );\n            }",
         &expanded,
     );
     verify_click_theorems(&rechecked).expect("expanded definedness proof should recheck");
-    let missing_definedness = source.replace("                    defined(a + b);\n", "");
+    let missing_definedness = source.replace("                    defined(a + b)\n", "");
     verify_click_theorems(&missing_definedness)
         .expect_err("omitting explicit definedness must fail");
     let mismatched_definedness = source.replace(
-        "                    defined(a + b);",
-        "                    defined(a + a);",
+        "                    defined(a + b)",
+        "                    defined(a + a)",
     );
     verify_click_theorems(&mismatched_definedness).expect_err("mismatched definedness must fail");
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.4s in the parallel gate"]
 fn signed_arithmetic_smart_planner_handles_deep_supported_terms_iteratively() {
     let depth = 40;
@@ -2108,24 +1591,21 @@ fn signed_arithmetic_smart_planner_handles_deep_supported_terms_iteratively() {
             requires 0 <= n;\n\
             requires n <= 100;\n\
             {bindings}\
-            ensures 0 <= a{depth} by {{ arithmetic() using {{ 0 <= n; n <= 100; }} }}\n\
+            ensures 0 <= a{depth} by {{ deduce(0 <= n, n <= 100); }}\n\
         }}"
     );
     let verified = verify_click_theorems(&source).expect("deep supported arithmetic should verify");
     let expanded = verified[0]
         .expanded_proof_source()
         .expect("deep arithmetic should expand");
-    assert!(
-        expanded.contains("arithmetic_certificate signed_int32"),
-        "{expanded}"
-    );
-    let rechecked = source.replace("by { arithmetic() using { 0 <= n; n <= 100; } }", &expanded);
-    verify_click_theorems(&rechecked).expect("deep expanded certificate should recheck");
+    let rechecked = source.replace("by { deduce(0 <= n, n <= 100); }", &expanded);
+    crate::surface::without_implicit_solve(|| verify_click_theorems(&rechecked))
+        .expect("deep ordinary expansion should replay without search");
 
     let overflowing = "theorem overflowing_intermediate(n: int32) {
         requires n == 1;
         ensures 0 <= (n + 2147483647) % 2 by {
-            arithmetic() using { n == 1; }
+            deduce(n == 1);
         }
     }";
     verify_click_theorems(overflowing)
@@ -2133,11 +1613,12 @@ fn signed_arithmetic_smart_planner_handles_deep_supported_terms_iteratively() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_13")]
 fn verifies_pure_theorem_definition() {
     let source = r#"
             theorem preserves_nonnegative(x: int32) {
                 requires x >= 0;
-                ensures x >= 0 by auto();
+                ensures x >= 0;
             }
         "#;
 
@@ -2154,11 +1635,12 @@ fn verifies_pure_theorem_definition() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_13")]
 fn pure_bare_apply_builds_a_checked_proof_object_certificate() {
     let source = r#"
         theorem equality_symmetric(first: int32, second: int32) {
             requires first == second;
-            ensures second == first by simp();
+            ensures second == first by close();
         }
 
         theorem use_equality_symmetric(first: int32, second: int32) {
@@ -2171,7 +1653,7 @@ fn pure_bare_apply_builds_a_checked_proof_object_certificate() {
         theorem use_equality_from_conjunction(first: int32, second: int32) {
             requires (first == second) and (second == second);
             ensures second == first by {
-                extract(first == second);
+                have first == second by close();
                 apply(equality_symmetric(first, second));
             }
         }
@@ -2180,54 +1662,46 @@ fn pure_bare_apply_builds_a_checked_proof_object_certificate() {
     let verified = verify_click_theorems(source).expect("bare apply should verify");
     assert!(matches!(
         verified[1].proof_tactics().as_deref(),
-        Some([ProofTactic::ApplyTheoremUsing { application, premises }])
-            if application.name == "equality_symmetric" && premises.len() == 1
+        Some([ProofTactic::ApplyTheorem(application), ..])
+            if application.name == "equality_symmetric"
     ));
     assert!(matches!(
         verified[2].proof_tactics().as_deref(),
-        Some([
-            ProofTactic::Extract(_),
-            ProofTactic::ApplyTheoremUsing { application, premises },
-        ]) if application.name == "equality_symmetric"
-            && matches!(premises.as_slice(), [ClickProposition::Comparison { .. }])
+        Some([ProofTactic::Have(_), ProofTactic::ApplyTheorem(application), ..])
+            if application.name == "equality_symmetric"
     ));
 
-    let explicit = source.replace(
-        "apply(equality_symmetric(first, second));",
-        "apply(equality_symmetric(first, second)) using { first == second; }",
-    );
-    let explicit_result = verify_click_theorems(&explicit);
-    explicit_result.expect("exported explicit steps should verify independently");
-
-    let corrupted = source.replace(
-        "apply(equality_symmetric(first, second));",
-        "apply(equality_symmetric(first, second)) using {}",
+    let (lemma, caller) = source.split_once("theorem use_equality_symmetric").unwrap();
+    let corrupted = format!(
+        "{lemma}theorem use_equality_symmetric{}",
+        caller.replacen("requires first == second;", "", 1),
     );
     let error = verify_click_theorems(&corrupted)
-        .expect_err("an independently supplied certificate cannot omit its premise");
-    assert!(error.message().contains("required exact fact"), "{error:?}");
+        .expect_err("a theorem application requires its instantiated premise");
+    assert!(
+        error.message().contains("has an unproved obligation"),
+        "{error:?}"
+    );
 }
 
 #[test]
-fn pure_simp_exposes_an_explicit_theorem_certificate() {
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_13")]
+fn pure_solve_exposes_explicit_arithmetic_steps() {
     let source = r#"
         theorem positive_is_nonnegative(x: int32) {
             requires 0 < x;
-            ensures 0 <= x by simp();
+            ensures 0 <= x by close();
         }
     "#;
 
-    let verified = verify_click_theorems(source).expect("simp theorem should verify");
-    assert!(matches!(
-        verified[0].proof_tactics().as_deref(),
-        Some([ProofTactic::ApplyTheoremUsing { application, premises }])
-            if application.name == "click::machine_integer::int32_positive_is_nonnegative"
-            && premises.len() == 1
-    ));
+    let verified = verify_click_theorems(source).expect("solve theorem should verify");
+    let expanded = verified[0].expanded_proof_source().unwrap();
+    assert!(expanded.contains("click::integer::"), "{expanded}");
 }
 
 #[test]
-fn pure_simp_after_unfold_exposes_an_explicit_certificate() {
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_14")]
+fn pure_solve_after_unfold_exposes_an_explicit_certificate() {
     let source = r#"
         predicate equality_chain(x: int32, y: int32, z: int32) {
             x == y and y == z
@@ -2236,44 +1710,45 @@ fn pure_simp_after_unfold_exposes_an_explicit_certificate() {
         theorem equality_transitive_after_unfold(x: int32, y: int32, z: int32) {
             requires equality_chain(x, y, z);
             ensures x == z by {
-                unfold(equality_chain);
-                simp();
+                reveal(equality_chain(x, y, z));
+                close();
             }
         }
     "#;
 
-    let verified = verify_click_theorems(source).expect("unfolded simp theorem should verify");
+    let verified = verify_click_theorems(source).expect("unfolded solve theorem should verify");
     let tactics = verified[0]
         .proof_tactics()
-        .expect("unfolded simp should commit a surface certificate");
+        .expect("unfolded solve should commit a surface certificate");
     assert!(tactics.iter().any(
-        |tactic| matches!(tactic, ProofTactic::UnfoldPredicate(name) if name == "equality_chain")
+        |tactic| matches!(tactic, ProofTactic::Reveal(SyntaxProposition::PredicateCall { name, .. }) if name == "equality_chain")
     ));
     assert!(
         tactics
             .iter()
-            .any(|tactic| matches!(tactic, ProofTactic::Assumption))
+            .any(|tactic| matches!(tactic, ProofTactic::CloseByFact))
     );
 }
 
 #[test]
-fn branching_pure_simp_exposes_explicit_branch_certificates() {
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_14")]
+fn branching_pure_solve_exposes_explicit_branch_certificates() {
     let source = r#"
         theorem equality_is_decidable(x: int32) {
             ensures x == 0 or not (x == 0) by {
                 if x == 0 {
-                    simp();
+                    close();
                 } else {
-                    simp();
+                    close();
                 }
             }
         }
     "#;
 
-    let verified = verify_click_theorems(source).expect("branching simp theorem should verify");
+    let verified = verify_click_theorems(source).expect("branching solve theorem should verify");
     let tactics = verified[0]
         .proof_tactics()
-        .expect("branching simp should commit a surface certificate");
+        .expect("branching solve should commit a surface certificate");
     let [ProofTactic::If(proof_if)] = tactics.as_slice() else {
         panic!("expected one explicit case split, got {tactics:?}");
     };
@@ -2282,70 +1757,77 @@ fn branching_pure_simp_exposes_explicit_branch_certificates() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_14")]
 fn verifies_explicit_structural_logic_tactics() {
     let source = r#"
         theorem conjunction_rule(x: int32) {
             requires x == x;
             ensures x == x and x == x by {
-                assumption();
+                close();
             }
         }
 
         theorem left_rule(x: int32) {
             requires x == x;
             ensures x == x or x != x by {
-                assumption();
+                close();
             }
         }
 
         theorem right_rule(x: int32) {
             requires x == x;
             ensures x != x or x == x by {
-                assumption();
+                close();
             }
         }
 
         theorem left_condition_polarity_rule(x: int32, y: int32) {
             requires not (x < y);
             ensures x >= y or x == y by {
-                assumption();
+                close();
             }
         }
 
         theorem right_condition_polarity_rule(x: int32, y: int32) {
             requires not (x < y);
             ensures x == y or x >= y by {
-                assumption();
+                close();
             }
         }
 
         theorem negated_conjunction_rule(x: int32) {
             requires x == x;
             ensures not (x != x and x == x) by {
-                intro();
-                contradiction(x == x);
+                if x != x and x == x {
+                    close();
+                } else {
+                    close();
+                }
             }
         }
 
         theorem intro_implication_rule(x: int32) {
             ensures x == x implies x == x by {
-                intro();
-                assumption();
+                intro() {
+                    close();
+                }
             }
         }
 
         theorem intro_forall_rule() {
             ensures forall (k: int32) { k == k } by {
-                intro();
-                normalize();
+                intro() {
+                    close();
+                }
             }
         }
 
         theorem vacuous_rule(x: int32) {
             requires not (x != x);
             ensures x != x implies x == 0 by {
-                intro();
-                contradiction(x != x);
+                intro() {
+                    close();
+                }
             }
         }
 
@@ -2353,7 +1835,7 @@ fn verifies_explicit_structural_logic_tactics() {
             requires x == 0;
             requires not (x == 0);
             ensures x == 1 by {
-                contradiction(x == 0);
+                close();
             }
         }
 
@@ -2361,7 +1843,7 @@ fn verifies_explicit_structural_logic_tactics() {
             requires x < y;
             requires not (x < y);
             ensures x == 0 by {
-                contradiction(x < y);
+                close();
             }
         }
     "#;
@@ -2374,23 +1856,24 @@ fn verifies_explicit_structural_logic_tactics() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_14")]
 fn verifies_atomic_derivation_from_explicit_premises() {
     let source = r#"
         theorem derives_nonnegative(x: int32) {
             requires 1 <= x;
             ensures 0 <= x by {
-                simp() using {
-                    1 <= x;
-                }
+                deduce(
+                    1 <= x
+                );
             }
         }
 
         theorem calculates_nonnegative(x: int32) {
             requires 1 <= x;
             ensures 0 <= x by {
-                simp() using {
-                    1 <= x;
-                }
+                deduce(
+                    1 <= x
+                );
             }
         }
     "#;
@@ -2405,30 +1888,31 @@ fn verifies_atomic_derivation_from_explicit_premises() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_15")]
 fn records_checked_surface_forms_for_lowered_propositions() {
-    let left = ClickProposition::Comparison {
+    let left = SyntaxProposition::Comparison {
         left: current_var("x"),
         operator: ComparisonOperator::GreaterThan,
         right: current_int(0),
     };
-    let right = ClickProposition::Comparison {
+    let right = SyntaxProposition::Comparison {
         left: current_var("x"),
         operator: ComparisonOperator::LessThan,
         right: current_int(10),
     };
-    let surface = ClickProposition::And(Box::new(left.clone()), Box::new(right.clone()));
-    let values = BTreeMap::from([(
+    let surface = SyntaxProposition::And(Box::new(left.clone()), Box::new(right.clone()));
+    let values = ProgramValueBindings::from([(
         "x".to_string(),
-        CValue::Int32(Bitvector32Term::Variable(Variable(42))),
+        crate::kernel::test_terms::int32_variable_value(42),
     )]);
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);
-    let state = CState::new();
+    let state = ExecutionState::new();
     let kernel = crate::surface::proof::lower_fixed_state_proposition_through_kernel(
         &surface,
         &PureFactContext::new(),
         ContractEnvironment::new(&values, &BTreeMap::new()),
-        FixedStateFrame::new(&state, &state, None, &RecordedSnapshots::new()),
+        FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
         SpecDefinitions::new(&predicates, &functions),
     )
     .expect("surface proposition should lower");
@@ -2468,26 +1952,30 @@ fn records_checked_surface_forms_for_lowered_propositions() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_15")]
 fn surface_synthesis_qualifies_a_c_local_named_result() {
-    let local = Bitvector32Term::Variable(Variable(42));
-    let proposition = Proposition::ConditionIs(
-        ConditionTerm::Bitvector32Equal(
-            Box::new(local.clone()),
-            Box::new(Bitvector32Term::Constant(0)),
+    let local = OldMachineTerm::var(Variable(42));
+    let proposition = Proposition::condition_is(
+        raw_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            &local,
+            &OldMachineTerm::constant(0),
         ),
         true,
     );
-    let state = CState::new().with_local("result", CValue::Int32(local));
+    let state = ExecutionState::new().with_local("result", crate::kernel::int32(local));
 
     let surface = synthesize_surface_proposition(&proposition, ParameterBinding::default(), &state)
         .expect("the local comparison should have a surface form");
-    let ClickProposition::Comparison { left, .. } = surface else {
+    let SyntaxProposition::Comparison { left, .. } = surface else {
         panic!("expected a comparison form");
     };
-    assert_eq!(left, ContractExpression::CBinding("result".to_string()));
+    assert_eq!(left, SyntaxTerm::ProgramBinding("result".to_string()));
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_15")]
 fn surface_synthesis_omits_a_predicates_hidden_resource_state_argument() {
     let function = syntax::parse_function(
         r#"
@@ -2498,15 +1986,12 @@ fn surface_synthesis_omits_a_predicates_hidden_resource_state_argument() {
         "#,
     )
     .expect("struct pointer parameter should parse");
-    let pool = Pointer {
-        block: "arg-memory".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
+    let pool = Address::new("arg-memory".into(), AddressOffset::constant(0));
     let proposition = Proposition::Predicate {
         name: "valid_pool".to_string(),
         arguments: vec![
-            Term::CState(Box::new(CState::new())),
-            Term::CValue(CValue::pointer(pool.clone())),
+            Term::ExecutionState(Box::new(ExecutionState::new())),
+            Term::ProgramValue((ProgramValue::pointer(pool.clone())).into()),
         ],
     };
 
@@ -2514,73 +1999,64 @@ fn surface_synthesis_omits_a_predicates_hidden_resource_state_argument() {
         &proposition,
         ParameterBinding::new(
             function.parameters(),
-            &[CExpression::Value(CValue::pointer(pool))],
+            &[ProgramExpression::value(ProgramValue::pointer(pool))],
         ),
-        &CState::new(),
+        &ExecutionState::new(),
     )
     .expect("the hidden state should not need a surface spelling");
     assert_eq!(
         surface,
-        ClickProposition::PredicateCall {
+        SyntaxProposition::PredicateCall {
             name: "valid_pool".to_string(),
-            arguments: vec![ContractExpression::CFragment(CExpression::Variable(
-                "pool".to_string(),
+            arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                ("pool".to_string()).into(),
             ))],
         }
     );
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_15")]
 fn surface_synthesis_spells_reserved_predicates_by_their_click_names() {
     let function =
         syntax::parse_function("void lock(int32* m) {}").expect("parameter should parse");
-    let mutex = Pointer {
-        block: "arg-memory".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
+    let mutex = Address::new("arg-memory".into(), AddressOffset::constant(0));
     let synthesize = |name: String, arguments: Vec<Term>| {
         synthesize_surface_proposition(
             &Proposition::Predicate { name, arguments },
             ParameterBinding::new(
                 function.parameters(),
-                &[CExpression::Value(CValue::pointer(mutex.clone()))],
+                &[ProgramExpression::value(ProgramValue::pointer(
+                    mutex.clone(),
+                ))],
             ),
-            &CState::new(),
+            &ExecutionState::new(),
         )
     };
-    let state = Term::CState(Box::new(CState::new()));
-    let m = vec![ContractExpression::CFragment(CExpression::Variable(
-        "m".to_string(),
-    ))];
+    let state = Term::ExecutionState(Box::new(ExecutionState::new()));
     assert_eq!(
         synthesize(
-            crate::kernel::MUTEX_HELD_PREDICATE_NAME.to_string(),
-            vec![state.clone(), Term::CValue(CValue::pointer(mutex.clone()))],
-        ),
-        Some(ClickProposition::PredicateCall {
-            name: "held".to_string(),
-            arguments: m
-        })
-    );
-    assert_eq!(
-        synthesize(
-            crate::kernel::CFunctionContract::predicate_name_for("ordered"),
+            crate::kernel::FunctionContract::predicate_name_for("ordered"),
             vec![
                 state.clone(),
-                Term::CValue(CValue::pointer(Pointer::function("compare".to_string()))),
+                Term::ProgramValue(
+                    (ProgramValue::pointer(Address::function("compare".to_string()))).into()
+                ),
             ],
         ),
-        Some(ClickProposition::PredicateCall {
+        Some(SyntaxProposition::PredicateCall {
             name: "ordered".to_string(),
-            arguments: vec![ContractExpression::CFragment(CExpression::FunctionAddress(
-                "compare".to_string(),
-            ))],
+            arguments: vec![SyntaxTerm::ProgramExpression(
+                ProgramExpression::FunctionAddress("compare".to_string(),)
+            )],
         })
     );
     assert_eq!(
         synthesize(
             format!("{}4", crate::kernel::SUBOBJECT_COVERS_PREDICATE_PREFIX),
-            vec![Term::CValue(CValue::pointer(mutex.clone()))],
+            vec![Term::ProgramValue(
+                (ProgramValue::pointer(mutex.clone())).into()
+            )],
         ),
         None,
         "bookkeeping has no Click spelling"
@@ -2588,6 +2064,7 @@ fn surface_synthesis_spells_reserved_predicates_by_their_click_names() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_16")]
 fn surface_synthesis_prefers_struct_field_places_to_typed_loads() {
     let function = syntax::parse_function(
         r#"
@@ -2602,18 +2079,18 @@ fn surface_synthesis_prefers_struct_field_places_to_typed_loads() {
         "#,
     )
     .expect("struct parameter layout should parse");
-    let owner = Pointer {
-        block: "arg-memory".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let proposition = Proposition::ConditionIs(
-        ConditionTerm::Bitvector32Equal(
-            Box::new(Bitvector32Term::MemoryLoad(
-                crate::kernel::intern_c_memory(CMemory::new()),
+    let state = ExecutionState::new().begin_function_entry_memory();
+    let owner = Address::new("arg-memory".into(), AddressOffset::constant(0));
+    let proposition = Proposition::condition_is(
+        raw_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            &OldMachineTerm::read_named(
+                state.program_point(),
                 Box::new(owner.clone()),
-                crate::kernel::LoadKind::Bits32,
-            )),
-            Box::new(Bitvector32Term::Constant(0)),
+                crate::kernel::LoadKind::Int32,
+            ),
+            &OldMachineTerm::constant(0),
         ),
         true,
     );
@@ -2621,40 +2098,38 @@ fn surface_synthesis_prefers_struct_field_places_to_typed_loads() {
         &proposition,
         ParameterBinding::new(
             function.parameters(),
-            &[CExpression::Value(CValue::pointer(owner.clone()))],
+            &[ProgramExpression::value(ProgramValue::pointer(
+                owner.clone(),
+            ))],
         ),
-        &CState::new(),
+        &state,
     )
     .expect("known struct field load should have a surface spelling");
-    let ClickProposition::Comparison { left, .. } = surface else {
+    let SyntaxProposition::Comparison { left, .. } = surface else {
         panic!("expected a comparison spelling");
     };
     assert!(matches!(
         &left,
-        ContractExpression::Field { field, .. } if field == "len"
+        SyntaxTerm::Field { field, .. } if field == "len"
     ));
     assert_eq!(describe_contract_expression(&left), "owner->len");
 
-    let data_pointer = Bitvector32Term::MemoryLoad(
-        crate::kernel::intern_c_memory(CMemory::new()),
-        Box::new(owner.offset_by_bytes(8)),
-        crate::kernel::LoadKind::Bits32,
-    );
-    let first_data_cell = Pointer {
-        block: "arg-memory".into(),
-        offset: PointerOffsetTerm::Int32Scaled {
-            value: Box::new(data_pointer),
-            byte_width: 4,
-        },
-    };
-    let proposition = Proposition::ConditionIs(
-        ConditionTerm::Bitvector32Equal(
-            Box::new(Bitvector32Term::MemoryLoad(
-                crate::kernel::intern_c_memory(CMemory::new()),
+    let data_field = owner.offset_by_bytes(8);
+    let version = state
+        .program_point()
+        .unchanged_since(&data_field, ProgramType::Int32Pointer.byte_width())
+        .unwrap();
+    let first_data_cell = crate::kernel::Load::at(version, &data_field).address();
+    let proposition = Proposition::condition_is(
+        raw_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            &OldMachineTerm::read_named(
+                state.program_point(),
                 Box::new(first_data_cell),
-                crate::kernel::LoadKind::Bits32,
-            )),
-            Box::new(Bitvector32Term::Constant(0)),
+                crate::kernel::LoadKind::Int32,
+            ),
+            &OldMachineTerm::constant(0),
         ),
         true,
     );
@@ -2662,26 +2137,30 @@ fn surface_synthesis_prefers_struct_field_places_to_typed_loads() {
         &proposition,
         ParameterBinding::new(
             function.parameters(),
-            &[CExpression::Value(CValue::pointer(owner))],
+            &[ProgramExpression::value(ProgramValue::pointer(owner))],
         ),
-        &CState::new(),
+        &state,
     )
     .expect("indexed pointer field load should have a surface spelling");
-    let ClickProposition::Comparison { left, .. } = surface else {
+    let SyntaxProposition::Comparison { left, .. } = surface else {
         panic!("expected a comparison spelling");
     };
-    assert_eq!(describe_contract_expression(&left), "owner->data[0]");
+    assert_eq!(
+        describe_contract_expression(&left),
+        "load<int32>(owner->data)"
+    );
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_16")]
 fn proof_source_printing_preserves_proposition_precedence() {
-    let comparison = |operator, value| ClickProposition::Comparison {
+    let comparison = |operator, value| SyntaxProposition::Comparison {
         left: current_var("x"),
         operator,
         right: current_int(value),
     };
-    let proposition = ClickProposition::And(
-        Box::new(ClickProposition::Or(
+    let proposition = SyntaxProposition::And(
+        Box::new(SyntaxProposition::Or(
             Box::new(comparison(ComparisonOperator::Equal, 0)),
             Box::new(comparison(ComparisonOperator::Equal, 1)),
         )),
@@ -2689,7 +2168,7 @@ fn proof_source_printing_preserves_proposition_precedence() {
     );
     let source = super::printing::format_partial_tactic_sequence(&[ProofTactic::Have(ProofHave {
         proposition,
-        proof: SourceProof::Script(vec![ProofTactic::Assumption]),
+        proof: SourceProof::Script(vec![ProofTactic::CloseByFact]),
     })]);
 
     assert!(
@@ -2697,12 +2176,12 @@ fn proof_source_printing_preserves_proposition_precedence() {
         "{source}"
     );
 
-    let quantified = ClickProposition::ForAll {
-        click_type: ClickType::C(C0Type::Int32),
-        name: "k".to_string(),
+    let quantified = SyntaxProposition::ForAll {
+        click_type: ClickType::Program(InterfaceType::Int32),
+        name: "k".to_string().into(),
         written_name: None,
-        body: Box::new(ClickProposition::Implies(
-            Box::new(ClickProposition::And(
+        body: Box::new(SyntaxProposition::Implies(
+            Box::new(SyntaxProposition::And(
                 Box::new(comparison(ComparisonOperator::LessEqual, 0)),
                 Box::new(comparison(ComparisonOperator::LessThan, 2)),
             )),
@@ -2711,7 +2190,7 @@ fn proof_source_printing_preserves_proposition_precedence() {
     };
     let source = super::printing::format_partial_tactic_sequence(&[ProofTactic::Have(ProofHave {
         proposition: quantified,
-        proof: SourceProof::Script(vec![ProofTactic::Assumption]),
+        proof: SourceProof::Script(vec![ProofTactic::CloseByFact]),
     })]);
 
     assert!(
@@ -2724,13 +2203,14 @@ fn proof_source_printing_preserves_proposition_precedence() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_16")]
 fn proof_source_printing_preserves_long_sum_association_without_nested_prefixes() {
     for size in [8, 16, 32, 64] {
         let sum = std::iter::repeat_n("a", size)
             .collect::<Vec<_>>()
             .join(" + ");
         let source = format!(
-            "theorem sum(a: Integer) {{ ensures a == a by {{ have {sum} == {size} * a by {{ arithmetic(); }} assumption(); }} }}"
+            "theorem sum(a: Integer) {{ ensures a == a by {{ have {sum} == {size} * a by {{ deduce(); }} close(); }} }}"
         );
         let file = parse(&source).unwrap();
         let proof = file.theorem_definitions()[0].ensures()[0].proof();
@@ -2750,7 +2230,7 @@ fn proof_source_printing_preserves_long_sum_association_without_nested_prefixes(
     }
     // C addition may overflow at an intermediate result. In particular the
     // right-associated operand must not be folded into the left spine.
-    let source = "int32 sum(int32 a, int32 b, int32 c) { ensures result == a; } by { have a + (b + c) == (a + b) + c by { assumption(); } }";
+    let source = "int32 sum(int32 a, int32 b, int32 c) { ensures result == a; } by { have to_integer(a + (b + c)) == to_integer((a + b) + c) by { close(); } }";
     let file = parse(source).unwrap();
     let proof = file.function_blocks()[0].grouped_proof().unwrap();
     let SourceProof::Script(tactics) = proof else {
@@ -2758,7 +2238,7 @@ fn proof_source_printing_preserves_long_sum_association_without_nested_prefixes(
     };
     let printed = super::printing::format_partial_tactic_sequence(tactics);
     assert!(
-        printed.contains("(a + (b + c)) == (a + b + c)"),
+        printed.contains("to_integer((a + (b + c))) == to_integer((a + b + c))"),
         "{printed}"
     );
     let reparsed = parse(&format!(
@@ -2771,27 +2251,9 @@ fn proof_source_printing_preserves_long_sum_association_without_nested_prefixes(
     );
 }
 
-/// A quantifier is a proof step, not a normalization.
-///
-/// From the kernel-search cleanup: `normalize` no longer closes a
-/// `forall` or `exists` goal. A vacuous range is discharged by the explicit
-/// `enumerate`, which checks the quantifier's own named instances -- here,
-/// none.
 #[test]
-fn normalize_does_not_close_quantified_contradictions() {
-    let opaque = r#"
-theorem impossible_interval() {
-    ensures forall (k: int32) {
-        0 <= k and k < 0 implies k == 7
-    } by {
-        normalize();
-    }
-}
-"#;
-    let error = verify_c0_sources(opaque, &[])
-        .expect_err("normalize must not construct a quantified proof");
-    assert!(error.message().contains("normalize"), "{error:?}");
-
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_16")]
+fn explicit_enumeration_proves_a_vacuous_range() {
     let explicit = r#"
 theorem impossible_interval() {
     ensures forall (k: int32) {
@@ -2801,217 +2263,148 @@ theorem impossible_interval() {
     }
 }
 "#;
-    verify_c0_sources(explicit, &[]).expect("the explicit enumeration should verify");
+    verify_c_sources(explicit, &[]).expect("the explicit enumeration should verify");
 }
 
 #[test]
-fn normalization_does_not_hide_context_free_conjunction_derivation() {
-    let opaque = r#"
-theorem reflexive_pair() {
-    ensures 1 == 1 and 2 == 2 by { normalize(); }
-}
-"#;
-    let error = verify_c0_sources(opaque, &[])
-        .expect_err("normalize must not construct a conjunction proof");
-    assert!(error.message().contains("normalize"), "{error:?}");
-
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_17")]
+fn explicit_conjunction_closes_both_leaves() {
     let explicit = r#"
 theorem reflexive_pair() {
     ensures 1 == 1 and 2 == 2 by {
-        both { normalize(); } and { normalize(); }
+        all { 1 == 1 => { close(); } 2 == 2 => { close(); } }
     }
 }
 "#;
-    verify_c0_sources(explicit, &[]).expect("the explicit conjunction proof should verify");
-
-    let opaque_using = r#"
-theorem cited_pair(x: int32) {
-    requires x == 0;
-    ensures x == 0 and x == x by { normalize() using { x == 0; } }
-}
-"#;
-    let error = verify_c0_sources(opaque_using, &[])
-        .expect_err("normalize using must not construct a conjunction proof");
-    assert!(error.message().contains("normalize"), "{error:?}");
+    verify_c_sources(explicit, &[]).expect("the explicit conjunction proof should verify");
 }
 
 #[test]
-fn normalization_does_not_hide_context_free_disjunction_derivation() {
-    let opaque = r#"
-theorem reflexive_choice() {
-    ensures 1 == 1 or 2 == 3 by { normalize(); }
-}
-"#;
-    let error = verify_c0_sources(opaque, &[])
-        .expect_err("normalize must not construct a disjunction proof");
-    assert!(error.message().contains("normalize"), "{error:?}");
-
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_17")]
+fn explicit_disjunction_closes_either_leaf() {
     let explicit_left = r#"
 theorem reflexive_choice() {
     ensures 1 == 1 or 2 == 3 by {
-        have 1 == 1 by { normalize(); }
-        assumption();
+        have 1 == 1 by { close(); }
+        close();
     }
 }
 "#;
-    verify_c0_sources(explicit_left, &[]).expect("the explicit left-disjunct proof should verify");
+    verify_c_sources(explicit_left, &[]).expect("the explicit left-disjunct proof should verify");
 
     let explicit_right = r#"
 theorem reflexive_choice() {
     ensures 2 == 3 or 1 == 1 by {
-        have 1 == 1 by { normalize(); }
-        assumption();
+        have 1 == 1 by { close(); }
+        close();
     }
 }
 "#;
-    verify_c0_sources(explicit_right, &[])
-        .expect("the explicit right-disjunct proof should verify");
-
-    let opaque_using = r#"
-theorem cited_choice(x: int32) {
-    requires x == 0;
-    ensures x == 1 or x == 0 by { normalize() using { x == 0; } }
-}
-"#;
-    let error = verify_c0_sources(opaque_using, &[])
-        .expect_err("normalize using must not construct a disjunction proof");
-    assert!(error.message().contains("normalize"), "{error:?}");
+    verify_c_sources(explicit_right, &[]).expect("the explicit right-disjunct proof should verify");
 }
 
 #[test]
-fn smart_context_free_disjunction_retains_explicit_choice() {
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_17")]
+fn smart_context_free_disjunction_retains_known_leaf() {
     let source = r#"
 theorem choose_left() {
-    ensures 1 == 1 or 2 == 3 by { simp(); }
+    ensures 1 == 1 or 2 == 3 by { close(); }
 }
 
 theorem choose_right() {
-    ensures 2 == 3 or 1 == 1 by { simp(); }
+    ensures 2 == 3 or 1 == 1 by { close(); }
 }
 "#;
     let verified =
         verify_click_theorems(source).expect("smart context-free disjunction proofs should verify");
 
-    let left = verified[0]
-        .proof_tactics()
-        .expect("expected left certificate");
-    assert!(matches!(
-        left.as_slice(),
-        [ProofTactic::Have(ProofHave {
-            proof: SourceProof::Script(proof),
-            ..
-        }), ProofTactic::Assumption] if matches!(proof.as_slice(), [ProofTactic::Normalize])
-    ));
-
-    let right = verified[1]
-        .proof_tactics()
-        .expect("expected right certificate");
-    assert!(matches!(
-        right.as_slice(),
-        [ProofTactic::Have(ProofHave {
-            proof: SourceProof::Script(proof),
-            ..
-        }), ProofTactic::Assumption] if matches!(proof.as_slice(), [ProofTactic::Normalize])
-    ));
+    for theorem in &verified {
+        assert!(matches!(
+            theorem
+                .proof_tactics()
+                .expect("expected a checked certificate")
+                .as_slice(),
+            [ProofTactic::CloseByFact]
+        ));
+    }
 }
 
 #[test]
-fn normalization_does_not_hide_context_free_implication_derivation() {
-    let opaque = r#"
-theorem reflexive_implication(x: int32) {
-    ensures x == 0 implies x == 0 by { normalize(); }
-}
-"#;
-    let error = verify_c0_sources(opaque, &[])
-        .expect_err("normalize must not construct an implication proof");
-    assert!(error.message().contains("normalize"), "{error:?}");
-
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_17")]
+fn explicit_implication_introduces_its_premise() {
     let explicit = r#"
 theorem reflexive_implication(x: int32) {
     ensures x == 0 implies x == 0 by {
-        intro();
-        assumption();
+        intro() {
+            close();
+        }
     }
 }
 "#;
-    verify_c0_sources(explicit, &[]).expect("the explicit implication proof should verify");
-
-    let opaque_using = r#"
-theorem cited_implication(x: int32) {
-    requires x == 0;
-    ensures x == 0 implies x == 0 by { normalize() using { x == 0; } }
-}
-"#;
-    let error = verify_c0_sources(opaque_using, &[])
-        .expect_err("normalize using must not construct an implication proof");
-    assert!(error.message().contains("normalize"), "{error:?}");
+    verify_c_sources(explicit, &[]).expect("the explicit implication proof should verify");
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_18")]
 fn smart_context_free_implication_retains_explicit_introduction() {
     let source = r#"
 theorem reflexive_implication(x: int32) {
-    ensures x == 0 implies x == 0 by { simp(); }
+    ensures x == 0 implies x == 0 by { close(); }
 }
 
 theorem true_consequent(x: int32) {
-    ensures x == 0 implies 1 == 1 by { simp(); }
+    ensures x == 0 implies 1 == 1 by { close(); }
 }
 
 theorem nested_choice(x: int32) {
-    ensures x == 0 implies (x == 0 or 1 == 2) by { simp(); }
+    ensures x == 0 implies (x == 0 or 1 == 2) by { close(); }
 }
 
 theorem conjunctive_guard(x: int32, y: int32) {
-    ensures (x == 0 and y == 1) implies x == 0 by { simp(); }
+    ensures (x == 0 and y == 1) implies x == 0 by { close(); }
 }
 
 theorem false_guard(x: int32) {
-    ensures 1 == 2 implies x == 0 by { simp(); }
+    ensures 1 == 2 implies x == 0 by { close(); }
 }
 "#;
     let verified =
         verify_click_theorems(source).expect("smart context-free implication proofs should verify");
 
-    assert_eq!(
-        verified[0]
-            .proof_tactics()
-            .expect("expected reflexive implication certificate"),
-        &[ProofTactic::Intro, ProofTactic::Assumption]
-    );
+    for theorem in [&verified[0], &verified[2], &verified[3]] {
+        assert_eq!(
+            theorem
+                .proof_tactics()
+                .expect("expected scoped implication certificate"),
+            [ProofTactic::IntroBlock {
+                binder: None,
+                body: vec![ProofTactic::CloseByFact],
+            }]
+        );
+    }
+    // The direct check closes this implication because its consequent
+    // computes to true.
     assert_eq!(
         verified[1]
             .proof_tactics()
             .expect("expected true-consequent certificate"),
-        &[ProofTactic::Intro, ProofTactic::Normalize]
+        [ProofTactic::CloseByFact]
     );
-    assert!(matches!(
-        verified[2]
-            .proof_tactics()
-            .expect("expected nested disjunction certificate")
-            .as_slice(),
-        [ProofTactic::Intro, ProofTactic::Assumption]
-    ));
-    assert!(matches!(
-        verified[3]
-            .proof_tactics()
-            .expect("expected conjunctive-guard certificate")
-            .as_slice(),
-        [ProofTactic::Intro, ProofTactic::Assumption]
-    ));
     assert!(matches!(
         verified[4]
             .proof_tactics()
             .expect("expected false-guard certificate")
             .as_slice(),
-        [ProofTactic::Intro, ProofTactic::Contradiction(_)]
+        [ProofTactic::IntroBlock { binder: None, body }]
+            if matches!(body.as_slice(), [ProofTactic::CloseByFact])
     ));
     verify_click_theorems(
         r#"
 theorem false_guard(x: int32) {
     ensures 1 == 2 implies x == 0 by {
-        intro();
-        contradiction(0u32 == 1u32);
+        intro() {
+            close();
+        }
     }
 }
 "#,
@@ -3020,16 +2413,17 @@ theorem false_guard(x: int32) {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_18")]
 fn retains_distinct_surface_spellings_for_the_same_kernel_fact() {
-    let current = ClickProposition::Comparison {
+    let current = SyntaxProposition::Comparison {
         left: current_var("x"),
         operator: ComparisonOperator::Equal,
         right: current_int(1),
     };
-    let snapshot = ClickProposition::Comparison {
-        left: ContractExpression::At {
-            selector: SnapshotSelector::ProgramPoint(ProgramPointRef {
-                region: CodeRegionRef::Statement(5),
+    let retained_state = SyntaxProposition::Comparison {
+        left: SyntaxTerm::At {
+            selector: ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                region: CodeRegionRef::Region(5),
                 kind: ProgramPointKind::Entry,
             }),
             expression: Box::new(current_var("x")),
@@ -3037,13 +2431,15 @@ fn retains_distinct_surface_spellings_for_the_same_kernel_fact() {
         operator: ComparisonOperator::Equal,
         right: current_int(1),
     };
-    let kernel = Proposition::ConditionIs(ConditionTerm::Constant(true), true);
-    let wrong = Proposition::ConditionIs(ConditionTerm::Constant(false), true);
+    let kernel =
+        Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
+    let wrong =
+        Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true);
     let mut spellings = SurfacePropositionMap::default();
     spellings.record_lowering(&current, &kernel).unwrap();
-    spellings.record_lowering(&snapshot, &kernel).unwrap();
+    spellings.record_lowering(&retained_state, &kernel).unwrap();
 
-    assert_eq!(spellings.surface(&kernel).unwrap(), &snapshot);
+    assert_eq!(spellings.surface(&kernel).unwrap(), &retained_state);
     assert_eq!(
         spellings
             .checked_surface(&kernel, |surface| {
@@ -3059,14 +2455,16 @@ fn retains_distinct_surface_spellings_for_the_same_kernel_fact() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_18")]
 fn recorded_surface_fact_resolves_only_one_available_kernel_fact() {
-    let surface = ClickProposition::Comparison {
+    let surface = SyntaxProposition::Comparison {
         left: current_var("x"),
         operator: ComparisonOperator::Equal,
         right: current_int(1),
     };
-    let first = Proposition::ConditionIs(ConditionTerm::Constant(true), true);
-    let second = Proposition::ConditionIs(ConditionTerm::Constant(false), false);
+    let first = Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
+    let second =
+        Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), false);
     let mut spellings = SurfacePropositionMap::default();
     spellings.record_lowering(&surface, &first).unwrap();
     spellings.record_lowering(&surface, &second).unwrap();
@@ -3079,15 +2477,19 @@ fn recorded_surface_fact_resolves_only_one_available_kernel_fact() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_18")]
 fn surface_lowering_map_forks_and_local_updates_scale_logarithmically() {
-    fn indexed_pair(index: u32) -> (ClickProposition, Proposition) {
+    fn indexed_pair(index: u32) -> (SyntaxProposition, Proposition) {
         (
-            ClickProposition::Comparison {
-                left: ContractExpression::CBinding(format!("x{index}")),
+            SyntaxProposition::Comparison {
+                left: SyntaxTerm::ProgramBinding(format!("x{index}")),
                 operator: ComparisonOperator::Equal,
                 right: current_int(index),
             },
-            Proposition::ConditionIs(ConditionTerm::Variable(Variable(index.into())), true),
+            Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::variable(Variable(index.into())),
+                true,
+            ),
         )
     }
 
@@ -3116,13 +2518,14 @@ fn surface_lowering_map_forks_and_local_updates_scale_logarithmically() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_19")]
 fn rejects_byte_counting_loadable_syntax() {
     let source = r#"
             verifying "fill.c";
 
             int32 fill(int32* p, int32 n) {
                 requires viewable(p, n * 4);
-                ensures result == n by auto();
+                ensures result == n;
             }
         "#;
     let error = parse(source).expect_err("byte-counting viewable syntax should be retired");
@@ -3130,13 +2533,14 @@ fn rejects_byte_counting_loadable_syntax() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_19")]
 fn parses_loadable_segment_syntax() {
     let source = r#"
             verifying "fill.c";
 
             int32 fill(int32* p, int32 n) {
                 requires viewable(p[0..n]);
-                ensures result == n by auto();
+                ensures result == n;
             }
         "#;
     let file = parse(source).expect("segment viewable should parse");
@@ -3146,10 +2550,12 @@ fn parses_loadable_segment_syntax() {
         function.requires(),
         &[Requirement::LoadableSegment {
             segment: ContractSegment {
+                element_type: None,
+                uninitialized: false,
                 state: ContractSegmentState::Current,
-                base: CExpression::Variable("p".to_string()),
-                start: CExpression::Value(int32(0)),
-                end: CExpression::Variable("n".to_string()),
+                base: ProgramExpression::Variable(("p".to_string()).into()),
+                start: ProgramExpression::value(int32(0)),
+                end: ProgramExpression::Variable(("n".to_string()).into()),
                 surface: ContractSegmentSurface::Range {
                     base: current_var("p"),
                     start: current_int(0),
@@ -3161,13 +2567,14 @@ fn parses_loadable_segment_syntax() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_19")]
 fn parses_parenthesized_loaded_pointer_segment_base() {
     let source = r#"
             verifying "read.c";
 
             int32 read(int32* owner) {
-                requires at(function.entry, viewable((load_int32_pointer((owner + 2)) + 0)[0..1]));
-                ensures result == 0 by auto();
+                requires at(function.entry, viewable((load<int32*>((owner + 2)) + 0)[0..1]));
+                ensures result == 0;
             }
         "#;
 
@@ -3175,6 +2582,7 @@ fn parses_parenthesized_loaded_pointer_segment_base() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_19")]
 fn parses_loadable_segment_proposition() {
     let source = r#"
             verifying "read.c";
@@ -3186,7 +2594,7 @@ fn parses_loadable_segment_proposition() {
             int32 read(int32* p, int32 n) {
                 requires viewable((p + 1)[0..n]);
                 requires shifted_loadable(p, n);
-                ensures result == 0 by auto();
+                ensures result == 0;
             }
         "#;
     let file = parse(source).expect("viewable proposition should parse");
@@ -3197,39 +2605,43 @@ fn parses_loadable_segment_proposition() {
         &[
             Requirement::LoadableSegment {
                 segment: ContractSegment {
+                    element_type: None,
+                    uninitialized: false,
                     state: ContractSegmentState::Current,
-                    base: CExpression::Add(
-                        Box::new(CExpression::Variable("p".to_string())),
-                        Box::new(CExpression::Value(int32(1))),
+                    base: ProgramExpression::Add(
+                        Box::new(ProgramExpression::Variable(("p".to_string()).into())),
+                        Box::new(ProgramExpression::value(int32(1))),
                     ),
-                    start: CExpression::Value(int32(0)),
-                    end: CExpression::Variable("n".to_string()),
+                    start: ProgramExpression::value(int32(0)),
+                    end: ProgramExpression::Variable(("n".to_string()).into()),
                     surface: ContractSegmentSurface::Range {
-                        base: ContractExpression::Add(
-                            Box::new(current_var("p")),
-                            Box::new(current_int(1)),
-                        ),
+                        base: SyntaxTerm::Add(Box::new(current_var("p")), Box::new(current_int(1)),),
                         start: current_int(0),
                         end: current_var("n"),
                     },
                 },
             },
-            Requirement::Proposition(ClickProposition::PredicateCall {
+            Requirement::Proposition(SyntaxProposition::PredicateCall {
                 name: "shifted_loadable".to_string(),
                 arguments: vec![
-                    ContractExpression::CFragment(CExpression::Variable("p".to_string())),
-                    ContractExpression::CFragment(CExpression::Variable("n".to_string())),
+                    SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                        ("p".to_string()).into()
+                    )),
+                    SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                        ("n".to_string()).into()
+                    )),
                 ],
             }),
         ]
     );
     assert!(matches!(
         file.predicate_definitions()[0].body(),
-        ClickProposition::Loadable { .. }
+        SyntaxProposition::Loadable { .. }
     ));
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_20")]
 fn parses_resource_relation_propositions() {
     let source = r#"
             resource backing(p: int32*, n: int32) {
@@ -3245,7 +2657,7 @@ fn parses_resource_relation_propositions() {
             int32 read(int32* p, int32* q, int32 n) {
                 requires contains(backing(p, n), memory(p[0..n]));
                 requires separated_backing(p, q, n);
-                ensures result == 0 by auto();
+                ensures result == 0;
             }
         "#;
     let file = parse(source).expect("resource relation propositions should parse");
@@ -3253,13 +2665,13 @@ fn parses_resource_relation_propositions() {
 
     assert!(matches!(
         file.predicate_definitions()[0].body(),
-        ClickProposition::Separate { .. }
+        SyntaxProposition::Separate { .. }
     ));
     assert!(matches!(
         function.requires()[0],
-        Requirement::Proposition(ClickProposition::Contains { .. })
+        Requirement::Proposition(SyntaxProposition::Contains { .. })
     ));
-    let Requirement::Proposition(ClickProposition::Contains { parent, .. }) =
+    let Requirement::Proposition(SyntaxProposition::Contains { parent, .. }) =
         &function.requires()[0]
     else {
         panic!("expected contains proposition");
@@ -3270,18 +2682,19 @@ fn parses_resource_relation_propositions() {
             kind: ResourceKind::Composite,
             parameter_types,
             ..
-        } if parameter_types == &[C0Type::Int32Pointer, C0Type::Int32]
+        } if parameter_types == &[InterfaceType::Int32Pointer, InterfaceType::Int32]
     ));
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_20")]
 fn parses_memory_separate_requirement() {
     let source = r#"
             verifying "copy.c";
 
             int32 copy(int32* dst, int32* src, int32 n) {
                 requires separate(memory(dst[0..n]), memory(src[0..n]));
-                ensures result == n by auto();
+                ensures result == n;
             }
         "#;
     let file = parse(source).expect("memory separation requirement should parse");
@@ -3289,12 +2702,13 @@ fn parses_memory_separate_requirement() {
 
     assert!(matches!(
         function.requires()[0],
-        Requirement::Proposition(ClickProposition::Separate { .. })
+        Requirement::Proposition(SyntaxProposition::Separate { .. })
     ));
 }
 
 #[test]
-fn restricted_simp_premises_retain_declared_resource_argument_types() {
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_20")]
+fn deduce_premises_retain_declared_resource_argument_types() {
     let source = r#"
         resource wrapper(owner: int32*) {}
 
@@ -3302,13 +2716,13 @@ fn restricted_simp_premises_retain_declared_resource_argument_types() {
             ensures result == 0;
         } by {
             have separate(wrapper(owner), memory(owner[0..1])) by {
-                simp() using {
-                    separate(wrapper(owner), memory(owner[0..1]));
-                }
+                deduce(
+                    separate(wrapper(owner), memory(owner[0..1]))
+                );
             }
         }
     "#;
-    let file = parse(source).expect("restricted simp resource premise should parse");
+    let file = parse(source).expect("deduce resource premise should parse");
     let SourceProof::Script(tactics) = file.function_blocks()[0].grouped_proof().unwrap() else {
         panic!("expected grouped proof script");
     };
@@ -3319,68 +2733,20 @@ fn restricted_simp_premises_retain_declared_resource_argument_types() {
     else {
         panic!("expected have proof");
     };
-    let ProofTactic::SimpUsing(ProofSimpUsing { premises }) = &have_tactics[0] else {
-        panic!("expected restricted simp");
+    let ProofTactic::Deduce(ProofDeduce { premises }) = &have_tactics[0] else {
+        panic!("expected deduce");
     };
     assert!(matches!(
         &premises[0],
-        ClickProposition::Separate {
+        SyntaxProposition::Separate {
             left: ResourceSubject::Declared { parameter_types, .. },
             ..
-        } if parameter_types == &[C0Type::Int32Pointer]
+        } if parameter_types == &[InterfaceType::Int32Pointer]
     ));
 }
 
 #[test]
-fn transport_using_retains_declared_resource_argument_types() {
-    let source = r#"
-        resource wrapper(owner: int32*) {}
-
-        int32 inspect(int32* owner) {
-            ensures result == 0;
-        } by {
-            have contains(wrapper(owner), memory(owner[0..1])) by {
-                transport(
-                    contains(wrapper(owner), memory(owner[0..1])),
-                    contains(wrapper(owner), memory(owner[0..1]))
-                ) using {
-                    contains(wrapper(owner), memory(owner[0..1]));
-                }
-                assumption();
-            }
-        }
-    "#;
-    let file = parse(source).expect("transport resource premises should parse");
-    let SourceProof::Script(tactics) = file.function_blocks()[0].grouped_proof().unwrap() else {
-        panic!("expected grouped proof script");
-    };
-    let ProofTactic::Have(ProofHave {
-        proof: SourceProof::Script(have_tactics),
-        ..
-    }) = &tactics[0]
-    else {
-        panic!("expected have proof");
-    };
-    let ProofTactic::TransportUsing {
-        source,
-        target,
-        premises,
-    } = &have_tactics[0]
-    else {
-        panic!("expected explicit transport");
-    };
-    for proposition in [source, target, &premises[0]] {
-        assert!(matches!(
-            proposition,
-            ClickProposition::Contains {
-                parent: ResourceSubject::Declared { parameter_types, .. },
-                ..
-            } if parameter_types == &[C0Type::Int32Pointer]
-        ));
-    }
-}
-
-#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_21")]
 fn rejects_reversed_constant_loadable_segment() {
     let c_source = r#"
             int32 read_second(int32* p) {
@@ -3392,11 +2758,11 @@ fn rejects_reversed_constant_loadable_segment() {
 
             int32 read_second(int32* p) {
                 requires viewable(p[3..1]);
-                ensures reads: result == p[1] by auto();
+                ensures reads: result == p[1];
             }
         "#;
 
-    let error = verify_c0_sources(click_source, &[("read_second.c", c_source)])
+    let error = verify_c_sources(click_source, &[("read_second.c", c_source)])
         .expect_err("reversed concrete segment should fail");
 
     assert!(
@@ -3409,6 +2775,7 @@ fn rejects_reversed_constant_loadable_segment() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_21")]
 fn parses_array_parameter_signature_as_pointer() {
     let source = FILL3_CLICK.replace("int32* p", "int32 p[3]");
     let file = parse(&source).expect("array parameter signature should parse");
@@ -3417,7 +2784,7 @@ fn parses_array_parameter_signature_as_pointer() {
     assert_eq!(
         function.signature().parameters(),
         &[FunctionParameter {
-            click_type: ClickType::C(C0Type::Int32Pointer),
+            click_type: ClickType::Program(InterfaceType::Int32Pointer),
             name: "p".to_string(),
             struct_name: None,
             function_pointer_signature: None,
@@ -3429,23 +2796,24 @@ fn parses_array_parameter_signature_as_pointer() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_21")]
 fn parses_pilot_struct_pointer_signature_and_field_load() {
     let source = r#"
             verifying "json_object_ref_count.c";
 
             int32 json_object_get_ref_count(struct json_object* obj) {
                 requires viewable(obj->ref_count);
-                ensures returns_ref_count: result == obj->ref_count by auto();
+                ensures returns_ref_count: result == obj->ref_count;
             }
         "#;
     let file = parse(source).expect("pilot struct pointer signature should parse");
     let function = &file.function_blocks()[0];
 
-    assert_eq!(function.signature().return_type(), C0Type::Int32);
+    assert_eq!(function.signature().return_type(), InterfaceType::Int32);
     assert_eq!(
         function.signature().parameters(),
         &[FunctionParameter {
-            click_type: ClickType::C(C0Type::Int32Pointer),
+            click_type: ClickType::Program(InterfaceType::Int32Pointer),
             name: "obj".to_string(),
             struct_name: Some("json_object".to_string()),
             function_pointer_signature: None,
@@ -3458,13 +2826,16 @@ fn parses_pilot_struct_pointer_signature_and_field_load() {
         function.requires(),
         &[Requirement::LoadableSegment {
             segment: ContractSegment {
+                element_type: None,
+                uninitialized: false,
                 state: ContractSegmentState::Current,
-                base: CExpression::Variable("obj".to_string()),
-                start: CExpression::Value(int32(0)),
-                end: CExpression::Value(int32(1)),
+                base: ProgramExpression::Variable(("obj".to_string()).into()),
+                start: ProgramExpression::value(int32(0)),
+                end: ProgramExpression::value(int32(1)),
                 surface: ContractSegmentSurface::Field {
-                    base: Some(Box::new(ContractExpression::CFragment(
-                        CExpression::Variable("obj".to_string())
+                    value_bytes: None,
+                    base: Some(Box::new(SyntaxTerm::ProgramExpression(
+                        ProgramExpression::Variable(("obj".to_string()).into())
                     ))),
                     name: "ref_count".to_string(),
                     element_width: None,
@@ -3475,21 +2846,22 @@ fn parses_pilot_struct_pointer_signature_and_field_load() {
     );
     assert!(matches!(
         function.ensures()[0].ensure(),
-        Ensure::Proposition(ClickProposition::Comparison { right, .. })
+        Ensure::Proposition(SyntaxProposition::Comparison { right, .. })
             if matches!(
                 right,
-                ContractExpression::Field { field, .. } if field == "ref_count"
+                SyntaxTerm::Field { field, .. } if field == "ref_count"
             )
     ));
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_21")]
 fn parses_struct_pointer_callback_signature() {
     let source = r#"
             verifying "struct_callback.c";
 
             int32 apply(struct node* (*callback)(struct node*), struct node* node) {
-                ensures result == result by auto();
+                ensures result == result;
             }
         "#;
     let file = parse(source).expect("struct-pointer callback signature should parse");
@@ -3501,6 +2873,7 @@ fn parses_struct_pointer_callback_signature() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_22")]
 fn parses_chained_struct_fields_with_imported_pointee_types() {
     let c_source = r#"
         struct leaf {
@@ -3522,12 +2895,12 @@ fn parses_chained_struct_fields_with_imported_pointee_types() {
         int32 read_nested(struct node* root) {
             ensures result == root->child->value;
         } by {
-            assumption();
+            close();
         }
     "#;
-    let file = parse_c0_click_file(click_source, &[("read_nested.c", c_source)])
+    let file = parse_click_file_with_c_sources(click_source, &[("read_nested.c", c_source)])
         .expect("contract field chains should use imported struct pointee types");
-    let Ensure::Proposition(ClickProposition::Comparison { right, .. }) =
+    let Ensure::Proposition(SyntaxProposition::Comparison { right, .. }) =
         file.function_blocks()[0].ensures()[0].ensure()
     else {
         panic!("expected comparison ensure")
@@ -3539,7 +2912,7 @@ fn parses_chained_struct_fields_with_imported_pointee_types() {
     );
     assert!(matches!(
         right,
-        ContractExpression::Field {
+        SyntaxTerm::Field {
             field,
             ..
         } if field == "value"
@@ -3547,6 +2920,7 @@ fn parses_chained_struct_fields_with_imported_pointee_types() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_22")]
 fn nested_field_segments_keep_the_terminal_field_offset() {
     let c_source = r#"
         struct leaf {
@@ -3570,12 +2944,9 @@ fn nested_field_segments_keep_the_terminal_field_offset() {
             views root->child;
             consumes root->child->value;
             ensures result == 7;
-        } by {
-            execute();
-            simp();
         }
     "#;
-    let file = parse_c0_click_file(click_source, &[("write_nested.c", c_source)])
+    let file = parse_click_file_with_c_sources(click_source, &[("write_nested.c", c_source)])
         .expect("nested field segments should retain imported terminal field metadata");
     let Requirement::Resource(ResourceClause::OwnMemory(required)) =
         &file.function_blocks()[0].requires()[1]
@@ -3584,22 +2955,23 @@ fn nested_field_segments_keep_the_terminal_field_offset() {
     };
     {
         let segment = required;
-        assert_eq!(segment.start, CExpression::Value(int32(1)));
-        assert_eq!(segment.end, CExpression::Value(int32(2)));
+        assert_eq!(segment.start, ProgramExpression::value(int32(1)));
+        assert_eq!(segment.end, ProgramExpression::value(int32(2)));
         assert!(matches!(
             segment.base,
-            CExpression::TypedLoad {
-                value_type: CType::Int32Pointer,
+            ProgramExpression::TypedLoad {
+                value_type: ProgramType::Int32Pointer,
                 ..
             }
         ));
     }
 
-    verify_c0_sources(click_source, &[("write_nested.c", c_source)])
+    verify_c_sources(click_source, &[("write_nested.c", c_source)])
         .expect("the corrected nested segment should verify the write");
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_22")]
 fn parses_struct_object_segments_without_exposing_layout_cells() {
     let c_source = r#"
         struct vector {
@@ -3621,7 +2993,7 @@ fn parses_struct_object_segments_without_exposing_layout_cells() {
             ensures separate(memory(*owner), memory(owner->data[0..owner->cap]));
         }
     "#;
-    let file = parse_c0_click_file(click_source, &[("initialize.c", c_source)])
+    let file = parse_click_file_with_c_sources(click_source, &[("initialize.c", c_source)])
         .expect("whole struct objects should have a source-level segment spelling");
     let function = &file.function_blocks()[0];
     let Requirement::LoadableSegment { segment: range } = &function.requires()[0] else {
@@ -3640,15 +3012,49 @@ fn parses_struct_object_segments_without_exposing_layout_cells() {
         super::diagnostics::describe_contract_segment(segment),
         "*owner"
     );
-    assert_eq!(segment.start, CExpression::Value(int32(0)));
-    assert_eq!(segment.end, CExpression::Value(int32(4)));
-    assert_eq!(
-        segment.surface,
-        ContractSegmentSurface::Object("vector".to_string())
-    );
+    assert_eq!(segment.start, ProgramExpression::value(int32(0)));
+    assert_eq!(segment.end, ProgramExpression::value(int32(4)));
+    assert!(matches!(
+        &segment.surface,
+        ContractSegmentSurface::Object(object) if object.name == "vector"
+    ));
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_22")]
+fn a_range_through_a_loaded_pointer_prints_its_base_parenthesized() {
+    // `*slot[0..2]` does not parse: a postfix range binds tighter than `*`.
+    let c_source = "void put(int32 **slot) {}";
+    let click_source = |segment: &str| {
+        format!(
+            r#"
+            verifying "put.c";
+            void put(int32** slot) {{
+                owns *slot;
+                owns {segment};
+            }}
+            "#
+        )
+    };
+    let segment_of = |source: &str| {
+        let file = parse_click_file_with_c_sources(source, &[("put.c", c_source)])
+            .expect("a range on a loaded pointer should parse");
+        let function = &file.function_blocks()[0];
+        let Requirement::Resource(ResourceClause::OwnMemory(segment)) = &function.requires()[1]
+        else {
+            panic!("expected an owned range")
+        };
+        segment.clone()
+    };
+    let segment = segment_of(&click_source("(*slot)[0..2]"));
+    let printed = super::diagnostics::describe_contract_segment(&segment);
+    assert_eq!(printed, "(*slot)[0..2]");
+    let reparsed = segment_of(&click_source(&printed));
+    assert_eq!(reparsed, segment);
+}
+
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_22")]
 fn an_embedded_struct_is_viewed_as_a_place() {
     let c_source = r#"
         struct inner {
@@ -3674,11 +3080,11 @@ fn an_embedded_struct_is_viewed_as_a_place() {
         }
     "#;
     // An embedded struct is viewed like any other place.
-    let viewed = format!("{click_source} by {{ execute(); simp(); }}");
-    verify_c0_sources(&viewed, &[("aggregate_resource_places.c", c_source)]).unwrap();
+    verify_c_sources(click_source, &[("aggregate_resource_places.c", c_source)]).unwrap();
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_23")]
 fn parses_pilot_struct_field_owned_segment() {
     let source = r#"
             verifying "json_object_set_ref_count.c";
@@ -3686,7 +3092,7 @@ fn parses_pilot_struct_field_owned_segment() {
             int32 json_object_set_ref_count(struct json_object* obj, int32 count) {
                 requires viewable(obj->ref_count);
                 owns obj->ref_count;
-                ensures returns_count: result == count by auto();
+                ensures returns_count: result == count;
             }
         "#;
     let file = parse(source).expect("pilot struct field ownership should parse");
@@ -3698,13 +3104,16 @@ fn parses_pilot_struct_field_owned_segment() {
     assert_eq!(
         segment,
         &ContractSegment {
+            element_type: None,
+            uninitialized: false,
             state: ContractSegmentState::Current,
-            base: CExpression::Variable("obj".to_string()),
-            start: CExpression::Value(int32(0)),
-            end: CExpression::Value(int32(1)),
+            base: ProgramExpression::Variable(("obj".to_string()).into()),
+            start: ProgramExpression::value(int32(0)),
+            end: ProgramExpression::value(int32(1)),
             surface: ContractSegmentSurface::Field {
-                base: Some(Box::new(ContractExpression::CFragment(
-                    CExpression::Variable("obj".to_string())
+                value_bytes: None,
+                base: Some(Box::new(SyntaxTerm::ProgramExpression(
+                    ProgramExpression::Variable(("obj".to_string()).into())
                 ))),
                 name: "ref_count".to_string(),
                 element_width: None,
@@ -3715,13 +3124,14 @@ fn parses_pilot_struct_field_owned_segment() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_23")]
 fn rejects_legacy_mutable_field_effect_spelling() {
     let source = r#"
             verifying "json_object_set_ref_count.c";
 
             int32 json_object_set_ref_count(struct json_object* obj, int32 count) {
                 mutable_field(obj->ref_count);
-                ensures returns_count: result == count by auto();
+                ensures returns_count: result == count;
             }
         "#;
     let error = parse(source).expect_err("legacy mutable-field syntax should be retired");
@@ -3734,6 +3144,7 @@ fn rejects_legacy_mutable_field_effect_spelling() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_23")]
 fn rejects_legacy_read_write_resource_spelling() {
     for resource_clause in ["views read(p[0..1]);", "owns write(p[0..1]);"] {
         let source = format!(
@@ -3754,16 +3165,21 @@ fn rejects_legacy_read_write_resource_spelling() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_23")]
 fn parses_block_by_clause() {
-    let source = FILL3_CLICK.replace("by auto();", "by { auto(); }");
+    let source = FILL3_CLICK.replace("== 2;", "== 2 by { close(); }");
     let file = parse(&source).expect("sidecar should parse");
     let ensure = &file.function_blocks()[0].ensures()[0];
 
-    assert!(ensure.proof().is_auto_tactic());
+    assert_eq!(
+        ensure.proof().tactics(),
+        Some([ProofTactic::Close].as_slice())
+    );
 }
 
 #[test]
-fn parses_sequence_literals_snapshots_and_concatenation() {
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_24")]
+fn parses_sequence_literals_states_and_concatenation() {
     let source = r#"
         verifying "join.c";
 
@@ -3773,7 +3189,7 @@ fn parses_sequence_literals_snapshots_and_concatenation() {
         }
     "#;
     let file = parse(source).expect("sequence contract should parse");
-    let Ensure::Proposition(ClickProposition::Comparison {
+    let Ensure::Proposition(SyntaxProposition::Comparison {
         left,
         operator: ComparisonOperator::Equal,
         right,
@@ -3782,26 +3198,27 @@ fn parses_sequence_literals_snapshots_and_concatenation() {
         panic!("expected sequence equality");
     };
 
-    assert!(matches!(left, ContractExpression::SequenceConcat(_, _)));
+    assert!(matches!(left, SyntaxTerm::SequenceConcat(_, _)));
     assert!(matches!(
         right,
-        ContractExpression::Old(inner)
-            if matches!(inner.as_ref(), ContractExpression::SequenceConcat(_, _))
+        SyntaxTerm::Old(inner)
+            if matches!(inner.as_ref(), SyntaxTerm::SequenceConcat(_, _))
     ));
     assert_eq!(
         describe_contract_expression(left),
-        "([dst[0], dst[1]] ++ [dst[2]])"
+        "[dst[0], dst[1]] ++ [dst[2]]"
     );
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_24")]
 fn integer_datatype_match_bindings_shadow_each_source_carrier() {
     let source = r#"
         spec enum Pair { Make(int32, Integer) }
         theorem extraction(value: Integer) {
             ensures match Pair::Make(0, value) {
                 Pair::Make(value, inner) => inner,
-            } == value by { normalize(); }
+            } == value by { close(); }
         }
     "#;
     verify_click_theorems(source).unwrap();
@@ -3813,6 +3230,7 @@ fn integer_datatype_match_bindings_shadow_each_source_carrier() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_24")]
 fn integer_datatype_match_iota_survives_function_substitution_and_recheck() {
     let source = r#"
         spec enum Box { Empty, Wrapped(Integer) }
@@ -3830,22 +3248,23 @@ fn integer_datatype_match_iota_survives_function_substitution_and_recheck() {
                     Box::Wrapped(nested) => observe(nested),
                 },
             } == observe(value) by {
-                unfold(make(value));
-                unfold(observe(value));
-                normalize();
+                reveal(make(value));
+                reveal(observe(value));
+                close();
             }
         }
     "#;
     let verified = verify_click_theorems(source).unwrap();
     let expanded = verified[0].expanded_proof_source().unwrap();
     let rechecked = source.replace(
-        "by {\n                unfold(make(value));\n                unfold(observe(value));\n                normalize();\n            }",
+        "by {\n                reveal(make(value));\n                reveal(observe(value));\n                close();\n            }",
         &expanded,
     );
     verify_click_theorems(&rechecked).unwrap();
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_24")]
 fn integer_datatype_match_numeral_arm_inherits_integer_result_and_rechecks() {
     let source = r#"
         spec enum Box { Empty, Wrapped(Integer) }
@@ -3863,27 +3282,28 @@ fn integer_datatype_match_numeral_arm_inherits_integer_result_and_rechecks() {
         }
         theorem extraction(value: Integer) {
             ensures project(Box::Wrapped(value)) == value by {
-                unfold(project(Box::Wrapped(value)));
-                normalize();
+                reveal(project(Box::Wrapped(value)));
+                close();
             }
         }
         theorem arithmetic_match() {
             ensures match Box::Empty {
                 Box::Empty => 0,
                 Box::Wrapped(inner) => inner + 1,
-            } == 0 by { normalize(); }
+            } == 0 by { close(); }
         }
     "#;
     let verified = verify_click_theorems(source).unwrap();
     let expanded = verified[0].expanded_proof_source().unwrap();
     let rechecked = source.replace(
-        "by {\n                unfold(project(Box::Wrapped(value)));\n                normalize();\n            }",
+        "by {\n                reveal(project(Box::Wrapped(value)));\n                close();\n            }",
         &expanded,
     );
     verify_click_theorems(&rechecked).unwrap();
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_25")]
 fn integer_match_constructor_fields_retain_unused_conversion_definedness() {
     let source = r#"
         spec enum Pair { Make(Integer, Integer) }
@@ -3896,15 +3316,15 @@ fn integer_match_constructor_fields_retain_unused_conversion_definedness() {
             ensures match make(value) {
                 Pair::Make(unused, kept) => kept,
             } == 0 by {
-                unfold(make(value));
-                normalize();
+                reveal(make(value));
+                close();
             }
         }
     "#;
     let verified = verify_click_theorems(source).unwrap();
     let expanded = verified[0].expanded_proof_source().unwrap();
     let rechecked = source.replace(
-        "by {\n                unfold(make(value));\n                normalize();\n            }",
+        "by {\n                reveal(make(value));\n                close();\n            }",
         &expanded,
     );
     verify_click_theorems(&rechecked).unwrap();
@@ -3919,6 +3339,7 @@ fn integer_match_constructor_fields_retain_unused_conversion_definedness() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_25")]
 fn symbolic_integer_datatype_matches_reject_invalid_arms() {
     let missing = r#"
         spec enum Box { Empty, Wrapped(Integer) }
@@ -3955,6 +3376,7 @@ fn symbolic_integer_datatype_matches_reject_invalid_arms() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_25")]
 fn symbolic_integer_datatype_match_does_not_capture_outer_binding() {
     let source = r#"
         spec enum Box { Empty, Wrapped(Integer) }
@@ -3962,7 +3384,7 @@ fn symbolic_integer_datatype_match_does_not_capture_outer_binding() {
             ensures match boxed {
                 Box::Empty => to_integer(0),
                 Box::Wrapped(value) => value,
-            } == value by { normalize(); }
+            } == value by { close(); }
         }
     "#;
     let error =
@@ -3979,6 +3401,7 @@ fn symbolic_integer_datatype_match_does_not_capture_outer_binding() {
 /// `diverges` is contextual: it means "may not return" only right after a
 /// parameter list, so existing C spellings keep working.
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_25")]
 fn diverges_stays_an_ordinary_identifier_elsewhere() {
     let c_source = r#"
             int32 diverges(int32 diverges) {
@@ -3989,26 +3412,27 @@ fn diverges_stays_an_ordinary_identifier_elsewhere() {
             verifying "diverges.c";
 
             int32 diverges(int32 diverges) {
-                ensures result == diverges by auto();
+                ensures result == diverges;
             }
         "#;
-    verify_c0_sources(click_source, &[("diverges.c", c_source)])
+    verify_c_sources(click_source, &[("diverges.c", c_source)])
         .expect("`diverges` must still name a C function and a parameter");
 }
 
 /// The signature markers have one order, so a reader never has to know that
 /// two spellings mean the same thing.
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_26")]
 fn diverges_must_follow_throws_in_a_signature() {
     let c_source = "int32 f(int32 x) { return x; }";
     let click_source = r#"
             verifying "f.c";
 
             int32 f(int32 x) diverges throws int32 {
-                ensures result == x by auto();
+                ensures result == x;
             }
         "#;
-    let error = verify_c0_sources(click_source, &[("f.c", c_source)])
+    let error = verify_c_sources(click_source, &[("f.c", c_source)])
         .expect_err("`diverges throws` must be refused");
     assert!(
         error
@@ -4021,7 +3445,7 @@ fn diverges_must_follow_throws_in_a_signature() {
     // The accepted order parses; `f` has no loop or call that could fail to
     // return, so the marker itself is then refused as unjustified.
     let ordered = click_source.replace("diverges throws int32", "throws int32 diverges");
-    let error = verify_c0_sources(&ordered, &[("f.c", c_source)])
+    let error = verify_c_sources(&ordered, &[("f.c", c_source)])
         .expect_err("a marker with nothing to justify it is refused");
     assert!(
         error.message().contains("`f` is declared `diverges`, but"),
@@ -4033,6 +3457,7 @@ fn diverges_must_follow_throws_in_a_signature() {
 /// An `external` contract is a signature too, so it takes the marker; it
 /// still has no body to rank, so `decreases` stays refused there.
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_26")]
 fn external_contracts_accept_diverges_and_still_reject_decreases() {
     let c_source = r#"
             int32 caller(int32 fd) {
@@ -4049,17 +3474,17 @@ fn external_contracts_accept_diverges_and_still_reject_decreases() {
             }
 
             int32 caller(int32 fd) diverges {
-                ensures result == 0 by auto();
+                ensures result == 0;
             }
         "#;
-    verify_c0_sources(marked, &[("wait.c", c_source)])
+    verify_c_sources(marked, &[("wait.c", c_source)])
         .expect("an external contract takes the marker");
 
     let ranked = marked.replace(
         "extern int32 wait_event(int32 fd) diverges {",
         "extern int32 wait_event(int32 fd) diverges {\n                decreases fd;",
     );
-    let error = verify_c0_sources(&ranked, &[("wait.c", c_source)])
+    let error = verify_c_sources(&ranked, &[("wait.c", c_source)])
         .expect_err("an external contract cannot carry a `decreases` clause");
     assert!(
         error
@@ -4073,6 +3498,7 @@ fn external_contracts_accept_diverges_and_still_reject_decreases() {
 /// Expansion re-emits the proof script it checked, so a `loop diverges` head
 /// must survive the round trip.
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_26")]
 fn loop_diverges_round_trips_through_expansion() {
     let c_source = r#"
             int32 spin() {
@@ -4081,7 +3507,7 @@ fn loop_diverges_round_trips_through_expansion() {
                 return 0;
             }
         "#;
-    let body = "loop diverges { invariant 0 == 0; initialize by simp(); preserve by { step(); close_invariants(); } } simp();";
+    let body = "loop spinning diverges { invariant 0 == 0; initialize by close(); maintain by { step(); } } close();";
     let click_source = format!(
         r#"verifying "spin.c";
 
@@ -4090,16 +3516,16 @@ fn loop_diverges_round_trips_through_expansion() {
             }} by {{ {body} }}
         "#
     );
-    let verified = verify_c0_sources(&click_source, &[("spin.c", c_source)])
+    let verified = verify_c_sources(&click_source, &[("spin.c", c_source)])
         .expect("a marked perpetual loop proves partial correctness");
     let expanded = verified[0]
         .expanded_proof_source()
         .expect("a checked proof expands");
     assert!(
-        expanded.contains("loop diverges {"),
+        expanded.contains("loop spinning diverges {"),
         "expansion must reprint the loop marker:\n{expanded}"
     );
-    verify_c0_sources(
+    verify_c_sources(
         &click_source.replace(&format!("by {{ {body} }}"), &expanded),
         &[("spin.c", c_source)],
     )
@@ -4108,7 +3534,7 @@ fn loop_diverges_round_trips_through_expansion() {
     // Locating the proof body in the source skips the signature markers, so
     // in-place expansion must see past `diverges` as it does past `throws`.
     let closer = click_source
-        .rfind("simp();")
+        .rfind("close();")
         .expect("proof should contain its direct closer");
     let line = click_source[..closer]
         .bytes()
@@ -4121,15 +3547,17 @@ fn loop_diverges_round_trips_through_expansion() {
             .map(|offset| offset + 1)
             .unwrap_or(0)
         + 1;
-    let in_place = expand_c0_tactic_source_at(&click_source, &[("spin.c", c_source)], line, column)
+    let in_place = expand_c_tactic_source_at(&click_source, &[("spin.c", c_source)], line, column)
         .expect("a marked signature must not hide the proof body");
-    verify_c0_sources(&in_place, &[("spin.c", c_source)])
+    verify_c_sources(&in_place, &[("spin.c", c_source)])
         .expect("the in-place expansion checks unchanged");
 }
 
 /// The marker withholds whole-function termination evidence even when the
 /// function ranks some of its loops.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.6s in the parallel gate"]
 fn a_diverges_function_never_yields_termination_evidence() {
     let c_source = r#"
             int32 drain_then_wait(int32 n, int32 x) {
@@ -4141,7 +3569,7 @@ fn a_diverges_function_never_yields_termination_evidence() {
                 return n;
             }
         "#;
-    let click_source = r#"import click::machine_integer;
+    let click_source = r#"
 
             verifying "drain_then_wait.c";
 
@@ -4152,57 +3580,45 @@ fn a_diverges_function_never_yields_termination_evidence() {
                 loop {
                     decreases n;
                     invariant n >= 0;
-                    initialize by simp();
-                    preserve by {
-                        have 0 <= n - 1 by {
-                            apply(int32_positive_predecessor_is_nonnegative(n)) using { n > 0; }
+                    initialize by close();
+                    maintain by {
+                        have 0 <= to_integer(n - 1) by {
+                            deduce(n > 0);
                         }
                         step();
-                        close_invariants() by {
-                            both { arithmetic() using { 0 <= n; } }
-                            and {
-                                both { arithmetic() using { 0 <= n; } }
-                                and { arithmetic() using { 0 <= n; } }
-                            }
-                        }
                     }
                 }
                 loop diverges {
                     invariant n == 0;
-                    initialize by simp();
-                    preserve by {
+                    initialize by close();
+                    maintain by {
                         step();
-                        close_invariants() by { simp(); }
                     }
                 }
                 step();
-                simp();
+                close();
             }
         "#;
-    let (session, _) = C0VerificationSession::new(click_source, &[("drain_then_wait.c", c_source)])
-        .expect("a marked function still verifies its ranked loop's bundle");
+    let (session, _) =
+        ProgramVerificationSession::new(click_source, &[("drain_then_wait.c", c_source)])
+            .expect("a marked function still verifies its ranked loop's bundle");
     assert!(!session.function_termination_is_verified("drain_then_wait"));
 }
 
-/// Every documented typed load and `sizeof` is an expression primitive, not a
-/// user call. A proposition starting with one must parse as that expression on
+/// A typed load `load<T>(...)` and `sizeof` are expression primitives, not
+/// user calls. A proposition starting with one must parse as that expression on
 /// either side of a comparison, inside arithmetic, and inside parentheses,
 /// while user-style calls keep the call interpretation.
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_27")]
 fn parses_built_in_expressions_on_either_comparison_side() {
     let loads = [
-        "load_int32",
-        "load_uint8",
-        "load_uint16",
-        "load_uint32",
-        "load_int64",
-        "load_uint64",
-        "load_int32_pointer",
-        "load_uint8_pointer",
-        "load_uint16_pointer",
-        "load_int32_pointer_pointer",
-        "load_uint8_pointer_pointer",
-        "load_uint16_pointer_pointer",
+        "load<int32>",
+        "load<uint8>",
+        "load<int64>",
+        "load<uint64>",
+        "load<int32*>",
+        "load<uint8**>",
     ];
     for load in loads {
         parser::parse_file_items(&format!(
@@ -4235,38 +3651,194 @@ fn parses_built_in_expressions_on_either_comparison_side() {
     .expect("`byte_offset` keeps its built-in meaning");
 }
 
+/// `load<T>(p)` lowers to the kernel's typed load of `T`, and printing that
+/// load writes `load<T>(p)` back: raising and then lowering returns the same
+/// term, for every kind of type a load reads and for its qualifiers.
 #[test]
-fn resource_array_extent_excludes_struct_padding() {
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_27")]
+fn typed_loads_lower_and_raise_back_to_the_same_term() {
+    let lowered_load = |text: &str| {
+        let file = parser::parse_file_items(&format!(
+            "function read(p: uint64*) -> Integer {{ {text} }}"
+        ))
+        .unwrap_or_else(|error| panic!("`{text}` should parse: {}", error.report()));
+        let body = file.click_function_definitions()[0].body().unwrap().clone();
+        let Some(lowered @ ProgramExpression::TypedLoad { .. }) =
+            crate::surface::lowering::contract_expression_as_program_expression(&body)
+        else {
+            panic!("`{text}` should lower to a typed load: {body:?}");
+        };
+        (body.clone(), lowered)
+    };
+    for (text, expected) in [
+        ("load<int8>(p)", (ProgramType::Int8, false, false)),
+        ("load<uint16>(p)", (ProgramType::UInt16, false, false)),
+        ("load<int32>(p)", (ProgramType::Int32, false, false)),
+        ("load<uint64>(p)", (ProgramType::UInt64, false, false)),
+        ("load<int128>(p)", (ProgramType::Int128, false, false)),
+        ("load<Bool>(p)", (ProgramType::Bool, false, false)),
+        ("load<float>(p)", (ProgramType::Float32, false, false)),
+        ("load<double>(p)", (ProgramType::Float64, false, false)),
+        ("load<void*>(p)", (ProgramType::VoidPointer, false, false)),
+        ("load<Pointer>(p)", (ProgramType::Pointer, false, false)),
+        ("load<int32*>(p)", (ProgramType::Int32Pointer, false, false)),
+        (
+            "load<uint8**>(p)",
+            (ProgramType::UInt8PointerPointer, false, false),
+        ),
+        (
+            "load<const uint8*>(p)",
+            (ProgramType::UInt8Pointer, false, true),
+        ),
+        ("load<volatile int32>(p)", (ProgramType::Int32, true, false)),
+        (
+            "load<int32 (*)(int32, uint8*)>(p)",
+            (
+                ProgramType::FunctionPointer(ProgramType::qualified_function_pointer_signature(
+                    ProgramType::Int32,
+                    false,
+                    &[
+                        (ProgramType::Int32, false),
+                        (ProgramType::UInt8Pointer, false),
+                    ],
+                )),
+                false,
+                false,
+            ),
+        ),
+    ] {
+        let (body, lowered) = lowered_load(text);
+        let ProgramExpression::TypedLoad {
+            value_type,
+            volatile,
+            pointee_constant,
+            ..
+        } = &lowered
+        else {
+            unreachable!()
+        };
+        assert_eq!(
+            (*value_type, *volatile, *pointee_constant),
+            expected,
+            "{text}"
+        );
+        let raised = crate::surface::diagnostics::describe_contract_expression(&body);
+        assert_eq!(raised, text, "raising `{text}`");
+        let (_, relowered) = lowered_load(&raised);
+        assert_eq!(relowered, lowered, "lowering the raised `{raised}`");
+    }
+    for refused in [
+        "load<const int32>(p)",
+        "load<void>(p)",
+        "load<Pointer*>(p)",
+        "load<pointer>(p)",
+    ] {
+        assert!(
+            parser::parse_file_items(&format!(
+                "function read(p: uint64*) -> Integer {{ {refused} }}"
+            ))
+            .is_err(),
+            "`{refused}` should be refused"
+        );
+    }
+}
+
+/// `p as Pointer` lowers to a cast to Click's untyped pointer, and printing
+/// it writes `p as Pointer` back, which lowers to the same cast.
+#[test]
+fn an_untyped_pointer_cast_lowers_and_raises_back_to_the_same_term() {
+    let lowered_cast = |text: &str| {
+        let file = parser::parse_file_items(&format!(
+            "function untyped(p: int32*) -> Pointer {{ {text} }}"
+        ))
+        .unwrap_or_else(|error| panic!("`{text}` should parse: {}", error.report()));
+        let body = file.click_function_definitions()[0].body().unwrap().clone();
+        let Some(lowered @ ProgramExpression::Cast { .. }) =
+            crate::surface::lowering::contract_expression_as_program_expression(&body)
+        else {
+            panic!("`{text}` should lower to a cast: {body:?}");
+        };
+        (body.clone(), lowered)
+    };
+    let (cast, lowered) = lowered_cast("p as Pointer");
+    assert!(matches!(
+        lowered,
+        ProgramExpression::Cast {
+            target_type: ProgramType::Pointer,
+            ..
+        }
+    ));
+    let raised = crate::surface::diagnostics::describe_contract_expression(&cast);
+    // A cast printed alone is parenthesized, as every cast is.
+    assert_eq!(raised, "(p as Pointer)");
+    assert_eq!(lowered_cast(&raised).1, lowered);
+    assert!(
+        parser::parse_file_items("function f(p: int32*) -> Pointer { p as pointer }").is_err(),
+        "lowercase `pointer` is not a type"
+    );
+}
+
+#[test]
+fn selected_memory_load_keeps_the_written_pointer_and_qualifiers() {
+    let parse = |text: &str| {
+        let file = parser::parse_file_items(&format!(
+            "function read(p: uint64*) -> Integer {{ {text} }}"
+        ))
+        .unwrap();
+        file.click_function_definitions()[0].body().unwrap().clone()
+    };
+    let read = parse("load<const uint8*>(old(p))");
+    assert!(matches!(
+        &read,
+        SyntaxTerm::MemoryLoad {
+            pointer,
+            value_type: ProgramType::UInt8Pointer,
+            volatile: false,
+            pointee_constant: true,
+        } if matches!(pointer.as_ref(), SyntaxTerm::Old(_))
+    ));
+    assert_eq!(
+        parse(&crate::surface::diagnostics::describe_contract_expression(
+            &read
+        )),
+        read
+    );
+}
+
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_27")]
+fn resource_array_size_excludes_struct_padding() {
     let c_source = "struct packet { uint8 bytes[3]; int64 aligned; }; uint8 read(struct packet* p) { return p->bytes[2]; }";
     let click_source = r#"
         verifying "array.c";
         uint8 read(struct packet* p) { views p->bytes; ensures result == p->bytes[2]; }
     "#;
-    let file = parse_c0_click_file(click_source, &[("array.c", c_source)]).unwrap();
+    let file = parse_click_file_with_c_sources(click_source, &[("array.c", c_source)]).unwrap();
     let Requirement::Resource(ResourceClause::ViewMemory(segment)) =
         &file.function_blocks()[0].requires()[0]
     else {
         panic!("expected an array view");
     };
-    assert_eq!(segment.start, CExpression::Value(int32(0)));
-    assert_eq!(segment.end, CExpression::Value(int32(3)));
-    assert_eq!(segment.field_element_width(), Some(1));
+    assert_eq!(segment.start, ProgramExpression::value(int32(0)));
+    assert_eq!(segment.end, ProgramExpression::value(int32(3)));
+    assert_eq!(segment.stored_element_width(), Some(1));
 }
 
 /// A resource owns a child resource with `owns`, the clause it uses for
 /// everything else it holds. A name is for reading the child's fields.
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_27")]
 fn a_child_resource_is_owned_like_any_other() {
     let c_source = "struct cell { int32 value; int32 other; }; \
         int32 get(struct cell* p) { return p->value; }";
     let proof = "int32 get(struct cell* p) { owns outer(p); ensures result == result; } by { \
-        unfold(outer(p)); unfold(inner(p)); execute(); fold(inner(p)); fold(outer(p)); simp(); }";
+        unfold(outer(p)); unfold(inner(p)); step_until(function.exit); fold(inner(p)); fold(outer(p)); close(); }";
     let inner = "resource inner(p: struct cell*) { owns p->value; }";
     let source = format!(
         "{inner} resource outer(p: struct cell*) {{ owns inner(p); owns p->other; }} \
          verifying \"cell.c\"; {proof}"
     );
-    verify_c0_sources(&source, &[("cell.c", c_source)]).unwrap();
+    verify_c_sources(&source, &[("cell.c", c_source)]).unwrap();
     for (child, expected) in [
         (
             "contains inner(p);",
@@ -4281,7 +3853,7 @@ fn a_child_resource_is_owned_like_any_other() {
             "{inner} resource outer(p: struct cell*) {{ {child} owns p->other; }} \
              verifying \"cell.c\"; {proof}"
         );
-        let error = verify_c0_sources(&source, &[("cell.c", c_source)])
+        let error = verify_c_sources(&source, &[("cell.c", c_source)])
             .expect_err("the child clause is not the one spelling");
         assert!(error.message.contains(expected), "{child}: {error:?}");
     }
@@ -4290,22 +3862,23 @@ fn a_child_resource_is_owned_like_any_other() {
 /// An `invariant` takes a label as `ensures` does, and the label names it in
 /// a failure, where an unlabelled one is named by position.
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_27")]
 fn an_invariant_label_names_it_in_a_failure() {
     let c_source = "int32 count(int32 n) { int32 i = 0; while (i < n) { i = i + 1; } return i; }";
     let sidecar = |invariant: &str| {
         format!(
             "verifying \"count.c\"; int32 count(int32 n) {{ requires 0 <= n; ensures result == result; }} by {{ \
-             execute_until(loop(0)); loop {{ decreases n - i; invariant {invariant} i <= n - 1; \
-             preserve by {{ execute(); simp(); }} }} execute(); simp(); }}"
+             step_until(loop(0).entry); loop {{ decreases n - i; invariant {invariant} i <= n - 1; \
+             }} step_until(function.exit); close(); }}"
         )
     };
-    let labelled = verify_c0_sources(&sidecar("upper:"), &[("count.c", c_source)])
+    let labelled = verify_c_sources(&sidecar("upper:"), &[("count.c", c_source)])
         .expect_err("the invariant does not hold at entry");
     assert!(
         labelled.message.contains("loop 0 invariant `upper` entry"),
         "{labelled:?}"
     );
-    let unlabelled = verify_c0_sources(&sidecar(""), &[("count.c", c_source)])
+    let unlabelled = verify_c_sources(&sidecar(""), &[("count.c", c_source)])
         .expect_err("the invariant does not hold at entry");
     assert!(
         unlabelled.message.contains("loop 0 invariant 0 entry"),
@@ -4314,6 +3887,7 @@ fn an_invariant_label_names_it_in_a_failure() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_28")]
 fn nonzero_member_addresses_preserve_their_typed_place_when_printed() {
     let c = "struct node { uint64 tag; struct node *other; struct node *next; }; void check(struct node *p, struct node *q) {}";
     let source = r#"
@@ -4323,7 +3897,7 @@ fn nonzero_member_addresses_preserve_their_typed_place_when_printed() {
             ensures 1 == 1;
         }
     "#;
-    let file = parse_c0_click_file(source, &[("member.c", c)]).unwrap();
+    let file = parse_click_file_with_c_sources(source, &[("member.c", c)]).unwrap();
     let Requirement::Proposition(original) = &file.function_blocks()[0].requires()[0] else {
         panic!("expected a pointer comparison");
     };
@@ -4331,7 +3905,7 @@ fn nonzero_member_addresses_preserve_their_typed_place_when_printed() {
     let rewritten = format!(
         "verifying \"member.c\"; void check(struct node *p, struct node *q) {{ requires {rendered}; ensures 1 == 1; }}"
     );
-    let reparsed = parse_c0_click_file(&rewritten, &[("member.c", c)]).unwrap();
+    let reparsed = parse_click_file_with_c_sources(&rewritten, &[("member.c", c)]).unwrap();
     let Requirement::Proposition(round_trip) = &reparsed.function_blocks()[0].requires()[0] else {
         panic!("expected the printed pointer comparison");
     };
@@ -4339,6 +3913,7 @@ fn nonzero_member_addresses_preserve_their_typed_place_when_printed() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_28")]
 fn pointer_storage_views_name_the_field_alone() {
     let c_source =
         "struct packet { int32* data; }; int32 read(struct packet* p) { return p->data[0]; }";
@@ -4348,10 +3923,10 @@ fn pointer_storage_views_name_the_field_alone() {
             views p->data;
             views p->data[0..1];
             ensures result == p->data[0];
-        } by { execute(); simp(); }
+        }
     "#;
-    verify_c0_sources(click_source, &[("pointer.c", c_source)]).unwrap();
-    let file = parse_c0_click_file(click_source, &[("pointer.c", c_source)]).unwrap();
+    verify_c_sources(click_source, &[("pointer.c", c_source)]).unwrap();
+    let file = parse_click_file_with_c_sources(click_source, &[("pointer.c", c_source)]).unwrap();
     let Requirement::Resource(ResourceClause::ViewMemory(segment)) =
         &file.function_blocks()[0].requires()[0]
     else {
@@ -4366,12 +3941,13 @@ fn pointer_storage_views_name_the_field_alone() {
 /// A function cannot return two owners of one place. The contract is refused
 /// where it is declared, whether or not it has a proof.
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_28")]
 fn a_contract_cannot_return_one_place_twice() {
     let c_source = "struct cell { int32 value; int32 other; int32* data; }; \
         int32 get(struct cell* p) { return p->value; }";
     for (contract, expected) in [
         (
-            "int32 get(struct cell* p) { owns p->value; produces p->value; ensures result == result; } by { execute(); simp(); }",
+            "int32 get(struct cell* p) { owns p->value; produces p->value; ensures result == result; }",
             "`get` both owns and produces `p->value`; `owns` already returns it",
         ),
         (
@@ -4383,16 +3959,16 @@ fn a_contract_cannot_return_one_place_twice() {
             "`Twice` both owns and produces `p->value`; `owns` already returns it",
         ),
         (
-            "int32 get(struct cell* p) { views p->value; produces p->other; produces p->other; ensures result == result; } by { execute(); simp(); }",
+            "int32 get(struct cell* p) { views p->value; produces p->other; produces p->other; ensures result == result; }",
             "`get` produces `p->other` twice",
         ),
         (
-            "int32 get(struct cell* p) { owns *p; produces *p; ensures result == result; } by { execute(); simp(); }",
+            "int32 get(struct cell* p) { owns *p; produces *p; ensures result == result; }",
             "`get` both owns and produces `*p`",
         ),
     ] {
         let source = format!("verifying \"cell.c\"; {contract}");
-        let error = verify_c0_sources(&source, &[("cell.c", c_source)])
+        let error = verify_c_sources(&source, &[("cell.c", c_source)])
             .expect_err("the contract returns one place twice");
         assert!(error.message.contains(expected), "{contract}: {error:?}");
         assert!(
@@ -4403,12 +3979,12 @@ fn a_contract_cannot_return_one_place_twice() {
     // Giving a place up and returning it is not twice, and a place reached
     // through a pointer the function may replace is left to the proof.
     for contract in [
-        "int32 get(struct cell* p) { consumes p->value; produces p->value; ensures result == result; } by { execute(); simp(); }",
+        "int32 get(struct cell* p) { consumes p->value; produces p->value; ensures result == result; }",
         "contract int32 Swap(struct cell* p) { owns p->data; owns p->data[0..1]; produces p->data[0..1]; }",
         "contract int32 Fields(struct cell* p) { consumes p->value; consumes p->data; produces p->value; produces p->data; }",
     ] {
         let source = format!("verifying \"cell.c\"; {contract}");
-        let refused = match verify_c0_sources(&source, &[("cell.c", c_source)]) {
+        let refused = match verify_c_sources(&source, &[("cell.c", c_source)]) {
             Err(error) => error.message,
             Ok(_) => String::new(),
         };
@@ -4432,16 +4008,17 @@ fn a_contract_cannot_return_one_place_twice() {
 /// C has no references, so a C sidecar that declares one does not match its
 /// function.
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_28")]
 fn a_reference_parameter_does_not_match_a_c_pointer() {
     let c_source = "int32 read(int32* p) { return p[0]; }";
     let source = "verifying \"read.c\"; int32 read(int32& p) { views p; ensures result == p; } \
-        by { execute(); simp(); }";
-    let error = verify_c0_sources(source, &[("read.c", c_source)])
+";
+    let error = verify_c_sources(source, &[("read.c", c_source)])
         .expect_err("a C parameter is not a reference");
     assert!(
         error
             .message
-            .contains(".click has Int32& p, C has Int32Pointer p"),
+            .contains(".click has `int& p`, C has `int *p`"),
         "{error:?}"
     );
 }
@@ -4449,16 +4026,18 @@ fn a_reference_parameter_does_not_match_a_c_pointer() {
 /// Two different clauses that return overlapping memory are refused where
 /// the contract is set up, naming both places, with or without a proof.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.6s in the parallel gate"]
 fn a_contract_cannot_return_overlapping_places() {
     let c_source = "struct cell { int32 value; int32 other; }; \
         int32 get(struct cell* p) { return p->value; }";
     for contract in [
-        "int32 get(struct cell* p) { owns *p; produces p->value; ensures result == result; } by { execute(); simp(); }",
+        "int32 get(struct cell* p) { owns *p; produces p->value; ensures result == result; }",
         "contract int32 Whole(struct cell* p) { owns *p; produces p->value; } \
-         int32 get(struct cell* p) { views p->value; ensures result == result; } by { execute(); simp(); }",
+         int32 get(struct cell* p) { views p->value; ensures result == result; }",
     ] {
         let source = format!("verifying \"cell.c\"; {contract}");
-        let error = verify_c0_sources(&source, &[("cell.c", c_source)])
+        let error = verify_c_sources(&source, &[("cell.c", c_source)])
             .expect_err("the contract returns overlapping places");
         assert!(
             error
@@ -4471,12 +4050,12 @@ fn a_contract_cannot_return_overlapping_places() {
     // same way; one they leave open is not.
     let range_source = "int32 keep(int32* q, int32 n) { return 0; }";
     for contract in [
-        "int32 keep(int32* q, int32 n) { requires n >= 2; owns q[0..n]; produces q[1]; } by { execute(); simp(); }",
+        "int32 keep(int32* q, int32 n) { requires n >= 2; owns q[0..n]; produces q[1]; }",
         "contract int32 Range(int32* q, int32 n) { requires n >= 2; owns q[0..n]; produces q[1]; } \
-         int32 keep(int32* q, int32 n) { ensures result == 0; } by { execute(); simp(); }",
+         int32 keep(int32* q, int32 n) { ensures result == 0; }",
     ] {
         let source = format!("verifying \"range.c\"; {contract}");
-        let error = verify_c0_sources(&source, &[("range.c", range_source)])
+        let error = verify_c_sources(&source, &[("range.c", range_source)])
             .expect_err("the contract returns overlapping places");
         assert!(
             error
@@ -4486,8 +4065,8 @@ fn a_contract_cannot_return_overlapping_places() {
         );
     }
     let open = "verifying \"range.c\"; int32 keep(int32* q, int32 n) { requires n >= 0; \
-        owns q[0..n]; produces q[1]; } by { execute(); simp(); }";
-    let error = verify_c0_sources(open, &[("range.c", range_source)])
+        owns q[0..n]; produces q[1]; }";
+    let error = verify_c_sources(open, &[("range.c", range_source)])
         .expect_err("the exit state still refuses what the entry could not decide");
     assert!(
         !error.message.contains("would return overlapping places"),
@@ -4495,22 +4074,23 @@ fn a_contract_cannot_return_overlapping_places() {
     );
     // Two fields of one struct do not overlap.
     let disjoint = "verifying \"cell.c\"; int32 get(struct cell* p) { owns p->value; \
-        owns p->other; ensures result == result; } by { execute(); simp(); }";
-    verify_c0_sources(disjoint, &[("cell.c", c_source)]).unwrap();
+        owns p->other; ensures result == result; }";
+    verify_c_sources(disjoint, &[("cell.c", c_source)]).unwrap();
 }
 
 /// A resource that declares no fields keeps a named child's fields in a
 /// record the author does not write, so the child must already be declared
 /// for the record to be laid out.
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_29")]
 fn a_hidden_record_needs_its_child_declared_first() {
     let source = "resource pair(p: struct pair*) { owns p->a; owns first: counted(p->a); } \
         resource counted(c: struct cell*) { field v: int32; owns c->value; } \
         verifying \"pair.c\"; \
-        int32 get(struct pair* p) { owns x: pair(p); } by { execute(); simp(); }";
+        int32 get(struct pair* p) { owns x: pair(p); }";
     let c_source = "struct cell { int32 value; }; struct pair { struct cell* a; }; \
         int32 get(struct pair* p) { return 0; }";
-    let error = verify_c0_sources(source, &[("pair.c", c_source)])
+    let error = verify_c_sources(source, &[("pair.c", c_source)])
         .expect_err("the child is declared after the parent that names it");
     assert!(
         error.message.contains(
@@ -4525,10 +4105,11 @@ fn a_hidden_record_needs_its_child_declared_first() {
 /// comparison, so a Rust sidecar needs no parentheses around a bitwise
 /// comparison operand; a C sidecar still does.
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_29")]
 fn a_rust_sidecar_compares_a_bitwise_operand_without_parentheses() {
     let bare =
-        "verifying \"flip.rs\"; fn flip(b: u32) -> u32 { ensures result == b ^ 1u32; } by simp();";
-    let parenthesized = "verifying \"flip.rs\"; fn flip(b: u32) -> u32 { ensures result == (b ^ 1u32); } by simp();";
+        "verifying \"flip.rs\"; fn flip(b: u32) -> u32 { ensures result == b ^ 1u32; } by close();";
+    let parenthesized = "verifying \"flip.rs\"; fn flip(b: u32) -> u32 { ensures result == (b ^ 1u32); } by close();";
     assert_eq!(
         parser::parse(bare)
             .expect("a Rust sidecar groups `b ^ 1u32` as Rust does")
@@ -4538,7 +4119,7 @@ fn a_rust_sidecar_compares_a_bitwise_operand_without_parentheses() {
             .function_blocks(),
     );
     let c =
-        "verifying \"flip.c\"; uint32 flip(uint32 b) { ensures result == b ^ 1u32; } by simp();";
+        "verifying \"flip.c\"; uint32 flip(uint32 b) { ensures result == b ^ 1u32; } by close();";
     let error = parser::parse(c).expect_err("a C sidecar must parenthesize the operand");
     assert!(
         error.message().contains("parenthesize a `^` operand"),
@@ -4549,15 +4130,16 @@ fn a_rust_sidecar_compares_a_bitwise_operand_without_parentheses() {
 
 /// contract representation as a C signature, and `expr as T` is the scalar cast.
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_29")]
 fn a_rust_sidecar_states_its_signature_in_rust_syntax() {
     let c_shaped = "verifying \"arithmetic.c\"; \
         uint32 add_byte(uint32 sum, uint8 byte) { requires sum <= 4294967040u32; \
-        ensures result == sum + (uint32)byte; } by { execute(); simp(); } \
-        bool touch(uint64 count, bool flag) { ensures result == flag; } by { execute(); simp(); }";
+        ensures result == sum + byte as uint32; } \
+        bool touch(uint64 count, bool flag) { ensures result == flag; }";
     let rust = "verifying \"arithmetic.rs\"; \
         fn add_byte(sum: u32, byte: u8) -> u32 { requires sum <= 4294967040u32; \
-        ensures result == sum + byte as u32; } by { execute(); simp(); } \
-        fn touch(count: usize, flag: bool) -> bool { ensures result == flag; } by { execute(); simp(); }";
+        ensures result == sum + byte as u32; } \
+        fn touch(count: usize, flag: bool) -> bool { ensures result == flag; }";
     assert_eq!(
         parser::parse(rust)
             .expect("the Rust spelling parses")
@@ -4568,31 +4150,31 @@ fn a_rust_sidecar_states_its_signature_in_rust_syntax() {
     );
     for (source, expected) in [
         (
-            "verifying \"bytes.rs\"; uint32 f(const uint8* bytes, uint64 bytes_len) { ensures result == 0u32; } by simp();",
+            "verifying \"bytes.rs\"; uint32 f(const uint8* bytes, uint64 bytes_len) { ensures result == 0u32; } by close();",
             "write `fn f(bytes: &[u8]) -> u32`",
         ),
         (
-            "uint32 f(const uint8* bytes, uint64 bytes_len) { ensures result == 0u32; } by simp(); verifying \"bytes.rs\";",
+            "uint32 f(const uint8* bytes, uint64 bytes_len) { ensures result == 0u32; } by close(); verifying \"bytes.rs\";",
             "write `fn f(bytes: &[u8]) -> u32`",
         ),
         (
-            "verifying \"borrow.rs\"; fn f(p: &u32) -> u32 { ensures result == p->f; } by simp();",
+            "verifying \"borrow.rs\"; fn f(p: &u32) -> u32 { ensures result == p->f; } by close();",
             "replace `p->f` with `p.f`",
         ),
         (
-            "verifying \"add.c\"; fn add(a: i32) -> i32 { ensures result == result; } by { execute(); simp(); }",
+            "verifying \"add.c\"; fn add(a: i32) -> i32 { ensures result == result; }",
             "a `fn` signature is the Rust spelling",
         ),
         (
-            "verifying \"add.rs\"; fn read(value: &&i32) -> i32 { ensures result == result; } by { execute(); simp(); }",
+            "verifying \"add.rs\"; fn read(value: &&i32) -> i32 { ensures result == result; }",
             "a reference to a reference or to `()` in a `fn` signature is not supported",
         ),
         (
-            "verifying \"add.rs\"; fn read(bytes: [u8; 4]) -> u8 { ensures result == result; } by { execute(); simp(); }",
+            "verifying \"add.rs\"; fn read(bytes: [u8; 4]) -> u8 { ensures result == result; }",
             "an array or slice passed by value in a `fn` signature is not supported",
         ),
         (
-            "verifying \"add.rs\"; fn pick<i32>(a: i32) -> i32 { ensures result == a; } by { execute(); simp(); }",
+            "verifying \"add.rs\"; fn pick<i32>(a: i32) -> i32 { ensures result == a; }",
             "write the contract once, on the generic function",
         ),
         (
@@ -4609,14 +4191,14 @@ fn a_rust_sidecar_states_its_signature_in_rust_syntax() {
         parser::parse(
             "verifying \"borrow.rs\"; \
              fn set(value: &mut i32, seen: &i32) { owns *value; views *seen; \
-             ensures *value == *seen; } by { execute(); simp(); }"
+             ensures *value == *seen; }"
         )
         .expect("the Rust spelling parses")
         .function_blocks(),
         parser::parse(
             "verifying \"borrow.c\"; \
              void set(int32* value, const int32* seen) { owns *value; views *seen; \
-             ensures *value == *seen; } by { execute(); simp(); }"
+             ensures *value == *seen; }"
         )
         .expect("the C-shaped spelling parses")
         .function_blocks(),
@@ -4627,48 +4209,76 @@ fn a_rust_sidecar_states_its_signature_in_rust_syntax() {
         parser::parse(
             "verifying \"borrow.rs\"; \
              fn set<'a, 'b: 'a>(value: &'a mut i32, seen: &'b i32, bytes: &'a [u8]) \
-             { owns *value; views *seen; ensures *value == *seen; } by { execute(); simp(); }"
+             { owns *value; views *seen; ensures *value == *seen; }"
         )
         .expect("the spelling with lifetimes parses"),
         parser::parse(
             "verifying \"borrow.rs\"; \
              fn set(value: &mut i32, seen: &i32, bytes: &[u8]) \
-             { owns *value; views *seen; ensures *value == *seen; } by { execute(); simp(); }"
+             { owns *value; views *seen; ensures *value == *seen; }"
         )
         .expect("the spelling without lifetimes parses"),
     );
     // A character literal is still one byte between quotes.
-    let byte = parser::parse(
-        "verifying \"c.rs\"; fn f(x: u8) -> u8 { ensures result == 'a'; } by { execute(); simp(); }",
-    );
+    let byte = parser::parse("verifying \"c.rs\"; fn f(x: u8) -> u8 { ensures result == 'a'; }");
     assert!(byte.is_ok(), "{byte:?}");
-    // A slice is one name over the pointer and length Rust passes.
+    // A slice is one value, as Rust passes it: its pointer and its length.
+    let slices = parser::parse(
+        "verifying \"bytes.rs\"; fn length(bytes: &[u8], out: &mut [u32]) -> usize { \
+         ensures result == bytes.len() + out.len(); }",
+    )
+    .expect("the Rust spelling parses");
+    let parameters = slices.function_blocks()[0].signature().parameters();
     assert_eq!(
-        parser::parse(
-            "verifying \"bytes.rs\"; fn length(bytes: &[u8], out: &mut [u32]) -> usize { \
-             ensures result == bytes.len() + out.len(); } by { execute(); simp(); }"
-        )
-        .expect("the Rust spelling parses")
-        .function_blocks(),
-        parser::parse(
-            "verifying \"bytes.c\"; uint64 length(const uint8* bytes, uint64 bytes_len, \
-             uint32* out, uint64 out_len) { ensures result == bytes_len + out_len; } \
-             by { execute(); simp(); }"
-        )
-        .expect("the C-shaped spelling parses")
-        .function_blocks(),
+        parameters
+            .iter()
+            .map(|parameter| (parameter.name().to_string(), parameter.interface_type()))
+            .collect::<Vec<_>>(),
+        [
+            (
+                "bytes".to_string(),
+                InterfaceType::Slice(crate::kernel::SliceElement::UInt8)
+            ),
+            (
+                "out".to_string(),
+                InterfaceType::Slice(crate::kernel::SliceElement::UInt32)
+            ),
+        ],
     );
+    // The slice is one value, so pointer arithmetic on its bare name is
+    // refused, naming its data pointer `.as_ptr()`, at either side and at
+    // another point; on the data pointer it parses.
+    for written in [
+        "result == bytes + 1u64",
+        "result == 1u64 + bytes",
+        "result == old(bytes) - 1u64",
+    ] {
+        let error = parser::parse(&format!(
+            "verifying \"bytes.rs\"; fn step(bytes: &[u8]) -> usize {{ ensures {written}; }}"
+        ))
+        .expect_err("pointer arithmetic on a slice is refused");
+        assert!(
+            error.message().contains("is a slice, not a pointer")
+                && error.message().contains("bytes.as_ptr() + k"),
+            "{written}: {error:?}"
+        );
+    }
+    parser::parse(
+        "verifying \"bytes.rs\"; fn step(bytes: &[u8]) -> usize { \
+         ensures result == bytes.as_ptr() + 1u64; }",
+    )
+    .expect("arithmetic on the data pointer parses");
     // `*bytes` is the whole slice, and a `usize` parameter written alone
     // as an index is the 32-bit index a place takes. The importer test
     // verifies what these mean; here they parse.
     parser::parse(
         "verifying \"bytes.rs\"; fn read(bytes: &[u8], index: usize) -> u8 { \
-         views *bytes; ensures result == bytes[index]; } by { execute(); simp(); }",
+         views *bytes; ensures result == bytes[index]; }",
     )
     .expect("the Rust spelling parses");
     // A trait's type argument names the method as the importer does:
     // a scalar by its name, a reference as `ref_`, a record as `value_`.
-    for (header, method, name, parameter, c_parameter) in [
+    for (header, method, name, parameter, program_parameter) in [
         (
             "MulAssign<u32>",
             "mul_assign",
@@ -4694,12 +4304,12 @@ fn a_rust_sidecar_states_its_signature_in_rust_syntax() {
         assert_eq!(
             parser::parse(&format!(
                 "verifying \"l.rs\"; impl {header} for Lanes {{ fn {method}(&mut self, {parameter}) {{ \
-                 ensures 0 == 0; }} by {{ execute(); simp(); }} }}"
+                 ensures 0 == 0; }} }}"
             ))
             .unwrap_or_else(|error| panic!("{header}: {error:?}")).function_blocks(),
             parser::parse(&format!(
-                "verifying \"l.c\"; void {name}(struct Lanes* self, {c_parameter}) {{ \
-                 ensures 0 == 0; }} by {{ execute(); simp(); }}"
+                "verifying \"l.c\"; void {name}(struct Lanes* self, {program_parameter}) {{ \
+                 ensures 0 == 0; }}"
             ))
             .expect("the C-shaped spelling parses").function_blocks(),
             "{header}"
@@ -4709,8 +4319,8 @@ fn a_rust_sidecar_states_its_signature_in_rust_syntax() {
     // a type, and an inherent method of a type in the type's own module.
     for (rust, c_shaped) in [
         (
-            "fn quad::walk(bytes: &[u8]) -> u32 { ensures result == 0u32; } @",
-            "uint32 __rust_q_I4_quad_I4_walk(const uint8* bytes, uint64 bytes_len) \
+            "fn quad::walk(byte: &u8) -> u32 { ensures result == 0u32; } @",
+            "uint32 __rust_q_I4_quad_I4_walk(const uint8* byte) \
              { ensures result == 0u32; }",
         ),
         (
@@ -4742,16 +4352,14 @@ fn a_rust_sidecar_states_its_signature_in_rust_syntax() {
              const struct __rust_q_I1_a_I1_b_I5_Lanes* other) { ensures 0 == 0; }",
         ),
     ] {
-        let rust = rust.replace('@', "by { execute(); simp(); }");
+        let rust = rust.replace('@', "");
         assert_eq!(
             parser::parse(&format!("verifying \"lib.rs\"; {rust}"))
                 .unwrap_or_else(|error| panic!("{rust}: {error:?}"))
                 .function_blocks(),
-            parser::parse(&format!(
-                "verifying \"lib.c\"; {c_shaped} by {{ execute(); simp(); }}"
-            ))
-            .unwrap_or_else(|error| panic!("{c_shaped}: {error:?}"))
-            .function_blocks(),
+            parser::parse(&format!("verifying \"lib.c\"; {c_shaped}"))
+                .unwrap_or_else(|error| panic!("{c_shaped}: {error:?}"))
+                .function_blocks(),
             "{rust}"
         );
     }
@@ -4760,7 +4368,7 @@ fn a_rust_sidecar_states_its_signature_in_rust_syntax() {
     // functions at hand the method is found by its type and name; without
     // them the block is taken to be in its type's module.
     let method = "impl adler2::Adler32 { fn compute(&mut self, seed: u32) { ensures 0 == 0; } \
-                  by { execute(); simp(); } }";
+}";
     let source = format!("verifying \"lib.rs\"; {method}");
     let elsewhere = "__rust_q_I6_adler2_I4_algo_T29___rust_q_I6_adler2_I7_Adler32_I7_compute";
     let beside = "__rust_q_I6_adler2_T29___rust_q_I6_adler2_I7_Adler32_I7_compute";
@@ -4805,11 +4413,11 @@ fn a_rust_sidecar_states_its_signature_in_rust_syntax() {
             "an `impl` block holds `fn` contracts",
         ),
         (
-            "verifying \"g.rs\"; impl MulAssign<u32> { fn mul_assign(&mut self, rhs: u32) { ensures 0 == 0; } by { execute(); simp(); } }",
+            "verifying \"g.rs\"; impl MulAssign<u32> { fn mul_assign(&mut self, rhs: u32) { ensures 0 == 0; } }",
             "a trait with a type argument is implemented `for` a type",
         ),
         (
-            "verifying \"g.c\"; impl Guard { fn drop(&mut self) { ensures 0 == 0; } by { execute(); simp(); } }",
+            "verifying \"g.c\"; impl Guard { fn drop(&mut self) { ensures 0 == 0; } }",
             "unknown C type `impl`",
         ),
     ] {
@@ -4820,26 +4428,25 @@ fn a_rust_sidecar_states_its_signature_in_rust_syntax() {
     assert_eq!(
         parser::parse(
             "verifying \"arrays.rs\"; fn first(bytes: &[u8; 4], words: &mut [u32; 1 + 2]) -> u8 { \
-             views bytes[0..4]; ensures result == bytes[0]; } by { execute(); simp(); }"
+             views bytes[0..4]; ensures result == bytes[0]; }"
         )
         .expect("the Rust spelling parses")
         .function_blocks(),
         parser::parse(
             "verifying \"arrays.c\"; uint8 first(const uint8* bytes, uint32* words) { \
-             views bytes[0..4]; ensures result == bytes[0]; } by { execute(); simp(); }"
+             views bytes[0..4]; ensures result == bytes[0]; }"
         )
         .expect("the C-shaped spelling parses")
         .function_blocks(),
     );
     // `as` before anything but a scalar type is not a cast.
-    parser::parse(
-        "verifying \"add.c\"; int32 add(int32 a) { ensures result == a; } by { execute(); simp(); }",
-    )
-    .expect("a C sidecar is unchanged");
+    parser::parse("verifying \"add.c\"; int32 add(int32 a) { ensures result == a; }")
+        .expect("a C sidecar is unchanged");
 }
 
 /// A missing memory fact is reported as the place a clause would name.
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_30")]
 fn a_missing_memory_fact_is_reported_as_a_place() {
     let c_source = "struct cell { int32 value; int32 other; }; \
         struct pad { int32* data; int32 n; }; \
@@ -4875,30 +4482,29 @@ fn a_missing_memory_fact_is_reported_as_a_place() {
             "held `views q[0]` does not cover `q[1]`",
         ),
     ] {
-        let source = format!("verifying \"place.c\"; {contract} by {{ execute(); simp(); }}");
-        let error = verify_c0_sources(&source, &[("place.c", c_source)])
+        let source = format!("verifying \"place.c\"; {contract}");
+        let error = verify_c_sources(&source, &[("place.c", c_source)])
             .expect_err("the access is not authorized");
         assert!(error.message.contains(expected), "{contract}: {error:?}");
     }
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_30")]
 fn memory_ranges_use_fields_or_correctly_scaled_source_elements() {
     use crate::kernel::{
-        Bitvector32Term, CMemoryRange, CPointerValue, CType, Pointer, PointerBlock,
-        PointerOffsetTerm,
+        Address, AddressBase, AddressOffset, MemoryRange, OldMachineTerm, Pointer, ProgramType,
     };
     let c_source = "struct cell { int32 a; int32 b; int32 c; }; struct outer { int32 head; struct cell inner; int32 tail; }; int32 read(struct outer* p) { return p->tail; }";
     let functions = syntax::parse_functions(c_source).unwrap();
     let parameters = functions[0].parameters();
-    let base = Pointer {
-        block: PointerBlock::Concrete("range_base".into()),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let arguments = [CExpression::Value(CValue::Pointer(CPointerValue::new(
-        base.clone(),
-        CType::Int32Pointer,
-    )))];
+    let base = Address::new(
+        AddressBase::Concrete("range_base".into()),
+        AddressOffset::constant(0),
+    );
+    let arguments = [ProgramExpression::value(ProgramValue::Pointer(
+        Pointer::new(base.clone(), ProgramType::Int32Pointer),
+    ))];
     for (low, high, width, expected) in [
         (0, 2, 4, "{p->head, p->inner.a}"),
         (1, 3, 4, "{p->inner.a, p->inner.b}"),
@@ -4910,10 +4516,10 @@ fn memory_ranges_use_fields_or_correctly_scaled_source_elements() {
         (0, 10, 4, "p[0..2]"),
         (1, 3, 1, "((char *)p)[1..3]"),
     ] {
-        let range = CMemoryRange::new_with_element_width(
+        let range = MemoryRange::new_with_element_width(
             base.clone(),
-            Bitvector32Term::Constant(low),
-            Bitvector32Term::Constant(high),
+            OldMachineTerm::constant(low),
+            OldMachineTerm::constant(high),
             width,
         );
         assert_eq!(
@@ -4927,14 +4533,15 @@ fn memory_ranges_use_fields_or_correctly_scaled_source_elements() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_30")]
 fn held_recursive_struct_range_and_bound_load_name_their_fields() {
     let c_source = "struct node { struct node* left; struct node* right; int32 augmented; }; void relink(struct node* node) { node->right = 0; }";
     let click_source = r#"
 resource pair(node: struct node*) { field weight: int32; owns node->left; owns node->right; }
 verifying "relink.c";
-void relink(struct node* node) { requires node != 0; owns links: pair(node); owns node->right->augmented; } by { execute(); }
+void relink(struct node* node) { requires node != 0; owns links: pair(node); owns node->right->augmented; }
 "#;
-    let error = verify_c0_sources(click_source, &[("relink.c", c_source)]).unwrap_err();
+    let error = verify_c_sources(click_source, &[("relink.c", c_source)]).unwrap_err();
     assert!(
         error
             .message
@@ -4962,10 +4569,11 @@ void relink(struct node* node) { requires node != 0; owns links: pair(node); own
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_30")]
 fn a_production_obligation_names_the_same_struct_place_as_its_missing_fact() {
     let c_source = "struct cell { int32 a; int32 b; }; int32 release(struct cell* p) { return 0; }";
-    let source = r#"verifying "cell.c"; int32 release(struct cell* p) { produces p[0..1]; ensures result == 0; } by { execute(); simp(); }"#;
-    let error = verify_c0_sources(source, &[("cell.c", c_source)]).unwrap_err();
+    let source = r#"verifying "cell.c"; int32 release(struct cell* p) { produces p[0..1]; ensures result == 0; }"#;
+    let error = verify_c_sources(source, &[("cell.c", c_source)]).unwrap_err();
     assert!(
         error.message.contains("missing resource fact `owns *p`"),
         "{error:?}"
@@ -4979,17 +4587,16 @@ fn a_production_obligation_names_the_same_struct_place_as_its_missing_fact() {
 /// A range on a struct pointer counts structs, and `*link` for a
 /// `struct T**` is one pointer slot, not a struct.
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_31")]
 fn a_struct_pointer_range_counts_structs() {
     let c_source = "struct cell { int32 value; int32 other; }; \
         int32 second(struct cell* p) { return p[1].other; } \
         struct cell* first(struct cell** link) { return *link; }";
     let contract = |clause: &str| {
-        format!(
-            "verifying \"cells.c\"; int32 second(struct cell* p) {{ {clause} }} by {{ execute(); simp(); }}"
-        )
+        format!("verifying \"cells.c\"; int32 second(struct cell* p) {{ {clause} }}")
     };
-    verify_c0_sources(&contract("views p[0..2];"), &[("cells.c", c_source)]).unwrap();
-    let error = verify_c0_sources(&contract("views p[0..1];"), &[("cells.c", c_source)])
+    verify_c_sources(&contract("views p[0..2];"), &[("cells.c", c_source)]).unwrap();
+    let error = verify_c_sources(&contract("views p[0..1];"), &[("cells.c", c_source)])
         .expect_err("one struct does not cover the second");
     assert!(
         error
@@ -4999,7 +4606,7 @@ fn a_struct_pointer_range_counts_structs() {
     );
 
     let link = "verifying \"cells.c\"; struct cell* first(struct cell** link) { views *link; }";
-    let file = parse_c0_click_file(link, &[("cells.c", c_source)]).unwrap();
+    let file = parse_click_file_with_c_sources(link, &[("cells.c", c_source)]).unwrap();
     let Requirement::Resource(ResourceClause::ViewMemory(segment)) =
         &file.function_blocks()[0].requires()[0]
     else {
@@ -5009,12 +4616,13 @@ fn a_struct_pointer_range_counts_structs() {
         segment.surface,
         ContractSegmentSurface::Range { .. }
     ));
-    assert_eq!(segment.end, CExpression::Value(int32(1)));
+    assert_eq!(segment.end, ProgramExpression::value(int32(1)));
 }
 
 /// `*p` is the object behind a pointer, and a place written alone is its own
 /// storage: a global, an element, a field.
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_31")]
 fn a_resource_clause_names_a_place() {
     let c_source = "struct cell { int32 value; int32 other; }; \
         struct node { struct node* next; int32 v; }; \
@@ -5033,8 +4641,8 @@ fn a_resource_clause_names_a_place() {
         "int32 read_first(int32* q) { views *q; ensures result == q[0]; }",
         "int32 read_next(struct node* n) { views n->next; owns *n->next; }",
     ] {
-        let source = format!("verifying \"place.c\"; {contract} by {{ execute(); simp(); }}");
-        verify_c0_sources(&source, &[("place.c", c_source)])
+        let source = format!("verifying \"place.c\"; {contract}");
+        verify_c_sources(&source, &[("place.c", c_source)])
             .unwrap_or_else(|error| panic!("{contract}: {error:?}"));
     }
     for (contract, expected) in [
@@ -5068,8 +4676,8 @@ fn a_resource_clause_names_a_place() {
             "`object(p)` is now written `*p`",
         ),
     ] {
-        let source = format!("verifying \"place.c\"; {contract} by {{ execute(); simp(); }}");
-        let error = verify_c0_sources(&source, &[("place.c", c_source)])
+        let source = format!("verifying \"place.c\"; {contract}");
+        let error = verify_c_sources(&source, &[("place.c", c_source)])
             .expect_err("the clause names no ownable place");
         assert!(error.message.contains(expected), "{contract}: {error:?}");
     }
@@ -5078,16 +4686,17 @@ fn a_resource_clause_names_a_place() {
 /// A whole struct is viewed like any other place: it reads every field and
 /// writes none.
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_31")]
 fn a_whole_struct_view_reads_and_does_not_write() {
     let c_source = "struct packet { int32 data; int32 other; }; \
         int32 read(struct packet* p) { return p->other; } \
         int32 write(struct packet* p) { p->other = 1; return 0; }";
     let read = "verifying \"pointer.c\"; int32 read(struct packet* p) { views *p; \
-        ensures result == p->other; } by { execute(); simp(); }";
-    verify_c0_sources(read, &[("pointer.c", c_source)]).unwrap();
+        ensures result == p->other; }";
+    verify_c_sources(read, &[("pointer.c", c_source)]).unwrap();
     let write = "verifying \"pointer.c\"; int32 write(struct packet* p) { views *p; } \
-        by { execute(); simp(); }";
-    let error = verify_c0_sources(write, &[("pointer.c", c_source)])
+";
+    let error = verify_c_sources(write, &[("pointer.c", c_source)])
         .expect_err("a view does not authorize a write");
     assert!(error.message.contains("missing resource fact"), "{error:?}");
 }
@@ -5095,9 +4704,10 @@ fn a_whole_struct_view_reads_and_does_not_write() {
 /// A function-entry alignment fact cited after execution is qualified side
 /// by side, `at(S, address(p) & 7u64) == at(S, 0u64)`. Click has no cast
 /// spelling for the address inside, so it renders as the `aligned` sugar
-/// read at that snapshot rather than as an unparseable `(uint64)p`.
+/// read at that state rather than as an unparseable `p as uint64`.
 #[test]
-fn snapshot_read_alignment_fact_renders_as_aligned() {
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_31")]
+fn state_read_alignment_fact_renders_as_aligned() {
     let source = "theorem entry_alignment(arena: int32*) { \
         requires at(function.entry, address(arena) & 7u64) == at(function.entry, 0u64); \
         ensures 0 == 0; }";
@@ -5110,56 +4720,24 @@ fn snapshot_read_alignment_fact_renders_as_aligned() {
 }
 
 #[test]
-fn integer_cast_identity_round_trips_and_cannot_establish_an_unrelated_integer_equality() {
-    let source = r#"
-        theorem unrelated_cast(x: Integer, y: Integer) {
-            requires -5 <= x;
-            requires x <= 5;
-            ensures x == y by {
-                arithmetic_certificate rules {
-                    premise 0: -5 <= x => -5 <= x;
-                    premise 1: x <= 5 => x <= 5;
-                    integer_cast_identity bounds [0, 1] => x == y;
-                    conclusion 0;
-                }
-            }
-        }
-    "#;
-    let file = parse(source).unwrap();
-    let SourceProof::Script(tactics) = file.theorem_definitions()[0].ensures()[0].proof() else {
-        panic!("expected certificate script");
-    };
-    let printed = super::printing::format_partial_tactic_sequence(tactics);
-    assert!(printed.contains("integer_cast_identity bounds [0, 1]"));
-    let round_trip = parse(&format!(
-        "theorem unrelated_cast(x: Integer, y: Integer) {{ ensures x == y by {{ {printed} }} }}"
-    ))
-    .unwrap();
-    assert_eq!(
-        round_trip.theorem_definitions()[0].ensures()[0].proof(),
-        file.theorem_definitions()[0].ensures()[0].proof()
-    );
-    assert!(verify_click_theorems(source).is_err());
-}
-
-#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_32")]
 fn inline_callback_identity_rejects_ambiguous_translation_units() {
     let source = r#"
         verifying "alpha.c";
         verifying "beta.c";
         contract int32 One() { ensures result == 1; }
-        int32 callback() { ensures result == 1; } by { execute(); normalize(); }
+        int32 callback() { ensures result == 1; } by { step_until(function.exit); close(); }
         theorem callback_contract() {
-            ensures One(&callback) by { unfold(One); simp(); }
+            ensures One(&callback) by { reveal(One(&callback)); close(); }
         }
     "#;
     let inputs = [
         ("alpha.c", "static inline int callback(void) { return 1; }"),
         ("beta.c", "static inline int callback(void) { return 2; }"),
     ];
-    let file = parse_c0_click_file(source, &inputs).unwrap();
-    assert!(!file.c_function_names.contains_key("callback"));
-    let error = verify_c0_sources(source, &inputs).unwrap_err();
+    let file = parse_click_file_with_c_sources(source, &inputs).unwrap();
+    assert!(!file.program_function_names.contains_key("callback"));
+    let error = verify_c_sources(source, &inputs).unwrap_err();
     assert!(
         error
             .message()
@@ -5175,6 +4753,7 @@ fn inline_callback_identity_rejects_ambiguous_translation_units() {
 /// spellings read the same types. (The mdtest format has no Rust source, so
 /// these verify a sidecar of theorems beside an empty source.)
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_32")]
 fn a_rust_sidecar_writes_click_types_in_rust() {
     let rust_source = [("bytes.rs", "")];
     let accepted = "verifying \"bytes.rs\";
@@ -5184,49 +4763,50 @@ fn a_rust_sidecar_writes_click_types_in_rust() {
             (0..end).fold(0, |acc, k| { acc + to_integer(bytes[k] as i32) })
         }
         function c_prefix(bytes: const uint8*, end: uint64) -> Integer {
-            (0..end).fold(0, |acc, k| { acc + to_integer((int32)bytes[k]) })
+            (0..end).fold(0, |acc, k| { acc + to_integer(bytes[k] as int32) })
         }
         theorem three_hundred_is_big() {
-            ensures big(300u32) by { unfold(big(300u32)); normalize(); }
+            ensures big(300u32) by { reveal(big(300u32)); close(); }
         }
         theorem three_hundred_keeps_its_low_byte() {
-            ensures low(300u32) == 44 by { unfold(low(300u32)); normalize(); }
+            ensures low(300u32) == 44 by { reveal(low(300u32)); close(); }
         }
         theorem a_comparison_is_a_bool_value(b: bool) {
             requires b == (5u32 > 3u32);
-            ensures b by simp();
+            ensures b by close();
         }
         theorem an_index_is_a_usize(n: usize) {
-            ensures forall (k: usize) { k < n implies k < n } by auto();
+            ensures forall (k: usize) { k < n implies k < n };
         }";
-    verify_c0_sources(accepted, &rust_source).expect("the Rust spellings verify");
-    let error = verify_c0_sources(
+    verify_c_sources(accepted, &rust_source).expect("the Rust spellings verify");
+    let error = verify_c_sources(
         "verifying \"bytes.rs\"; function big(x: u32) -> bool { x > 255u32 }
          theorem two_hundred_is_big() {
-             ensures big(200u32) by { unfold(big(200u32)); normalize(); }
+             ensures big(200u32) by { reveal(big(200u32)); close(); }
          }",
         &rust_source,
     )
     .expect_err("200 is not big");
     assert!(
-        error.message.contains("did not normalize to true"),
+        error.message().contains("could not establish")
+            && error.message().contains("200u32 > 255u32"),
         "{}",
-        error.message
+        error.message()
     );
-    let error = verify_c0_sources(
+    let error = verify_c_sources(
         "verifying \"bytes.rs\"; theorem wrong(b: bool) {
              requires b == (3u32 > 5u32);
-             ensures b by simp();
+             ensures b by close();
          }",
         &rust_source,
     )
     .expect_err("the comparison is false");
     assert!(!error.message.is_empty());
     for (source, expected) in [
-        // A pure function takes a slice; a theorem does not, and no binder
-        // takes `&T`.
+        // A slice `&[T]` is a value, but no binder takes another reference
+        // `&T`.
         (
-            "verifying \"bytes.rs\"; theorem t(bytes: &[u8]) { ensures true; }",
+            "verifying \"bytes.rs\"; theorem t(byte: &u8) { ensures true; }",
             "takes values, not references",
         ),
         (
@@ -5252,7 +4832,7 @@ fn a_rust_sidecar_writes_click_types_in_rust() {
         // A C sidecar keeps a comparison a proposition.
         (
             "verifying \"bytes.c\"; theorem t(x: uint32) { ensures 1 == (x > 3u32); }",
-            "expected `)`",
+            "a parenthesized comparison is not a value in a C or C++ sidecar",
         ),
     ] {
         let error = parser::parse(source).expect_err("the spelling is refused");
@@ -5265,13 +4845,14 @@ fn a_rust_sidecar_writes_click_types_in_rust() {
 /// C-style integer cast may; a cast to another type still needs a current
 /// expression.
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_32")]
 fn rust_integer_casts_read_historical_operands() {
     let contract = |cast: &str| {
         format!(
             "verifying \"bytes.rs\";
              fn bytes::bump(x: u32) -> u32 {{
                  ensures ({cast}) == ({cast});
-             }} by {{ mark before; execute(); simp(); }}"
+             }} by {{ mark before; step_until(function.exit); close(); }}"
         )
     };
     for cast in [
@@ -5300,12 +4881,13 @@ mod scaling_tests {
 /// interface's `ensures`, labeled as the interface's, and its `requires`
 /// when the implementation writes none, whichever block comes first.
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_33")]
 fn a_rust_trait_implementation_inherits_its_interface() {
     let interface = "trait shapes::Shape { fn area(&self, scale: i32) -> i32 { \
         requires 0 <= scale and scale <= 1000; ensures scale < result; } }";
     let implementation = "impl shapes::Shape for shapes::Circle { \
         fn area(&self, scale: i32) -> i32 { ensures result == scale + scale + 1; } \
-        by { execute(); simp(); } }";
+}";
     for source in [
         format!("verifying \"shapes.rs\"; {interface} {implementation}"),
         format!("verifying \"shapes.rs\"; {implementation} {interface}"),
@@ -5328,10 +4910,44 @@ fn a_rust_trait_implementation_inherits_its_interface() {
             interface.ensures()[0].ensure()
         );
         assert_eq!(
-            crate::languages::rust::names::display_rust_names(&circle.ensure_claim_label(1)),
-            "<shapes::Circle as shapes::Shape>::area.interface_ensures_0"
+            circle.ensure_claim_label(1),
+            // The implementation's contract has no grouped proof: its
+            // claims are at the brace that closes it.
+            {
+                // Resolving through `claim_at` would parse the Rust unit, which
+                // needs the Rust frontend; name the closing brace directly.
+                let brace =
+                    source.find("scale + scale + 1; }").unwrap() + "scale + scale + 1; ".len();
+                let brace = crate::surface::expansion::position_at_offset(&source, brace);
+                format!("{}:{}", brace.line, brace.column)
+            }
+        );
+        let inherited = circle.ensures()[1].refinement.as_ref().unwrap();
+        assert!(matches!(
+            inherited.as_ref(),
+            RefinementClaimOrigin::Interface { method, position: Some(_), .. }
+                if crate::languages::display_source_names(method) == "shapes::Shape::area"
+        ));
+        assert_eq!(
+            circle.claim_by_label(circle.contract_claim_label().as_str()),
+            Some(crate::surface::expansion::ContractProofClaim::Grouped)
         );
     }
+    let inherited_only = implementation.replace("ensures result == scale + scale + 1;", "");
+    let file = parser::parse(&format!(
+        "verifying \"shapes.rs\"; {interface} {inherited_only}"
+    ))
+    .expect("an implementation can leave its inherited guarantee to its covering proof");
+    let implementation_block = file
+        .function_blocks()
+        .iter()
+        .find(|block| !block.is_external())
+        .unwrap();
+    assert_eq!(implementation_block.ensures().len(), 1);
+    assert_eq!(
+        implementation_block.claim_by_label(implementation_block.contract_claim_label().as_str()),
+        Some(crate::surface::expansion::ContractProofClaim::Grouped)
+    );
     // An implementation naming its parameters otherwise reads the
     // interface's clauses with its own names.
     let renamed = implementation.replace("scale", "s");
@@ -5372,6 +4988,7 @@ fn a_rust_trait_implementation_inherits_its_interface() {
 // its type parameter replaced by the instance's argument, and an instance's
 // own block adds its clauses to that instance's interface.
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_33")]
 fn a_generic_rust_trait_block_is_read_at_each_instance() {
     let source = "verifying \"shapes.rs\";
 trait shapes::Scale<T> { fn scale(&self, x: T) -> T { ensures result != x; } }
@@ -5412,7 +5029,9 @@ trait shapes::Scale<i32> { fn scale(&self, x: i32) -> i32 { requires 0 <= x; ens
     assert!(generic.signature().has_abstract_types());
     assert_eq!(
         generic.signature().return_type(),
-        syntax::C0Type::Parameter(crate::kernel::TypeParameterName::intern("T"))
+        crate::languages::interface::InterfaceType::Parameter(
+            crate::kernel::TypeParameterName::intern("T")
+        )
     );
     let unused = parser::parse(
         "verifying \"shapes.rs\"; trait shapes::Scale<T> { fn scale(&self, x: T) -> T { ensures result != x; } }",
@@ -5444,6 +5063,7 @@ trait shapes::Scale<i32> { fn scale(&self, x: i32) -> i32 { requires 0 <= x; ens
 // generic sealed resource: the generic block holds it at `T`, and each
 // instance at its types, `Bag<i32>`'s at `i32`.
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_33")]
 fn a_generic_rust_trait_object_is_a_generic_resource() {
     let source = "verifying \"shapes.rs\";
 trait bags::Bag<T> { function last(self) -> T; fn insert(&mut self, x: T) { ensures last(self) == x; } }";
@@ -5479,18 +5099,166 @@ trait bags::Bag<T> { function last(self) -> T; fn insert(&mut self, x: T) { ensu
     }
 }
 
+/// An abstract type's alignment is its `alignof(T)` term, spelled back as
+/// written, and `aligned(p, alignof(T))` masks the address with it; a
+/// concrete type's is a number.
+#[test]
+fn an_abstract_alignment_is_its_alignof_term() {
+    let file = parser::parse(
+        "verifying \"align.rs\"; \
+        fn peek<T: Copy>(value: &T) -> T { views *value; \
+        requires aligned(value, alignof(T)); ensures result == *value; } \
+        fn width(x: u32) -> u64 { ensures result == alignof(u32); }",
+    )
+    .expect("alignof parses");
+    let blocks = file.function_blocks();
+    let requires = format!("{:?}", blocks[0].requires());
+    assert!(requires.contains("alignof<T>"), "{requires}");
+    let ensures = format!("{:?}", blocks[1].ensures());
+    assert!(!ensures.contains("alignof"), "{ensures}");
+    assert_eq!(
+        crate::kernel::layout_term_spelling("alignof<T>", 0).as_deref(),
+        Some("alignof(T)")
+    );
+}
+
+/// A contract condition the instance's types fix, `sizeof(u32) != 0`, is
+/// decided at parse: the clauses of a true one are the function's own, and
+/// those of a false one are not written, `allocates` among them.
+#[test]
+fn a_contract_condition_the_types_fix_is_decided_at_parse() {
+    let folded = "verifying \"sizes.rs\"; \
+        fn keep(x: u32) -> Box<u32> { \
+        if sizeof(u32) != 0 { allocates(result, sizeof(u32)); } \
+        if sizeof(u32) == 0 { ensures result == 0; } \
+        produces *result; ensures *result == x; }";
+    let plain = "verifying \"sizes.rs\"; \
+        fn keep(x: u32) -> Box<u32> { \
+        allocates(result, sizeof(u32)); \
+        produces *result; ensures *result == x; }";
+    assert_eq!(
+        parser::parse(folded)
+            .expect("a closed condition folds")
+            .function_blocks(),
+        parser::parse(plain)
+            .expect("the unconditional spelling parses")
+            .function_blocks(),
+    );
+}
+
+/// A condition the types leave open, `sizeof(T) != 0` at an abstract `T`,
+/// guards the clauses under it: `allocates` makes the result fresh only
+/// where it holds, and `consumes` takes its resource only there.
+#[test]
+fn a_contract_condition_the_types_leave_open_guards_its_clauses() {
+    let file = parser::parse(
+        "verifying \"sizes.rs\"; \
+        fn make<T: Copy>(x: T) -> Box<T> { \
+        if sizeof(T) != 0 { allocates(result, sizeof(T)); } \
+        produces *result; ensures *result == x; } \
+        fn free<T: Copy>(b: Box<T>) { \
+        if sizeof(T) != 0 { consumes allocation(b, sizeof(T)); } \
+        consumes uninitialized(*b); }",
+    )
+    .expect("guarded clauses parse");
+    let blocks = file.function_blocks();
+    assert!(blocks[0].allocates_result());
+    assert!(
+        blocks[0]
+            .ensures()
+            .iter()
+            .any(|ensure| ensure.condition().is_some()),
+        "{:?}",
+        blocks[0].ensures()
+    );
+    assert!(
+        blocks[1].requires().iter().any(|requirement| matches!(
+            requirement,
+            Requirement::Resource(ResourceClause::Conditional { .. })
+        )),
+        "{:?}",
+        blocks[1].requires()
+    );
+}
+
+/// A box of a scalar is the address of its value: `Box<u64>` in a Rust
+/// signature is `uint64*`, and an option of one the address or null.
+#[test]
+fn a_rust_box_of_a_scalar_is_a_pointer_to_it() {
+    let rust = "verifying \"cells.rs\"; \
+        fn make(x: u64) -> Box<u64> { ensures *result == x; } \
+        fn maybe(o: Option<Box<u32>>) -> u32 { ensures result == 0u32; }";
+    let c = "verifying \"cells.c\"; \
+        uint64* make(uint64 x) { ensures *result == x; } \
+        uint32 maybe(uint32* o) { ensures result == 0u32; }";
+    assert_eq!(
+        parser::parse(rust)
+            .expect("the Rust spelling parses")
+            .function_blocks(),
+        parser::parse(c)
+            .expect("the C spelling parses")
+            .function_blocks(),
+    );
+}
+
+/// A reference to a box is a `struct S**`: in a Rust sidecar `*b` is the
+/// box's address and `b.value` reads the field of the struct the box holds,
+/// through one load of `b`, and prints back as written.
+#[test]
+fn a_rust_reference_to_a_box_reads_through_the_box() {
+    let parse = |source: &str| {
+        parser::parse_with_layouts_and_aggregate_objects(
+            source,
+            parser::ProgramLayouts {
+                struct_layouts: [(
+                    "__rust_q_I5_cells_I4_Cell".to_string(),
+                    crate::languages::interface::RecordLayout::from_explicit_fields(
+                        vec![(
+                            "value".into(),
+                            crate::languages::interface::InterfaceType::UInt32,
+                            0,
+                            4,
+                        )],
+                        4,
+                        4,
+                    )
+                    .unwrap(),
+                )]
+                .into(),
+                ..Default::default()
+            },
+        )
+    };
+    let rust = parse(
+        "verifying \"cells.rs\"; \
+        fn read(b: &Box<cells::Cell>) -> u32 { views *b; views b.value; \
+        ensures result == b.value; }",
+    )
+    .expect("a reference to a box parses");
+    let lowered =
+        |file: &crate::surface::ClickFile| format!("{:?}", file.function_blocks()[0].ensures());
+    let rust = lowered(&rust);
+    for read in [
+        "base: ProgramExpression(Variable(Named(\"b\")))",
+        "TypedLoad { pointer: Subobject { pointer: Load(Variable(Named(\"b\"))), width: 4 }, value_type: UInt32",
+    ] {
+        assert!(rust.contains(read), "{rust}");
+    }
+}
+
 /// A crate trait's `function`s are its object's fields: the object is a
 /// field-bearing abstract resource, a `&self` method's interface holds it and
 /// reads `size(self)` as its field, an implementation's method is stated on
 /// its own memory with the interface inherited there, and the struct's pack
 /// and unpack carry the definitions.
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_33")]
 fn a_rust_trait_function_is_its_object_field() {
     let source = "verifying \"shapes.rs\"; \
         trait shapes::Shape { function size(self) -> i32; \
             fn area(&self, scale: i32) -> i32 { ensures result == size(self) + scale; } } \
         impl shapes::Shape for shapes::Square { function size(self) -> i32 { self.side } \
-            fn area(&self, s: i32) -> i32 { } by { execute(); simp(); } }";
+            fn area(&self, s: i32) -> i32 { } }";
     // The importer supplies `Square`'s layout, which `owns *self` reads.
     let parse = |source: &str| {
         parser::parse_with_layouts_and_aggregate_objects(
@@ -5498,10 +5266,10 @@ fn a_rust_trait_function_is_its_object_field() {
             parser::ProgramLayouts {
                 struct_layouts: [(
                     "__rust_q_I6_shapes_I6_Square".to_string(),
-                    crate::languages::c::syntax::C0StructLayout::from_explicit_fields(
+                    crate::languages::interface::RecordLayout::from_explicit_fields(
                         vec![(
                             "side".into(),
-                            crate::languages::c::syntax::C0Type::Int32,
+                            crate::languages::interface::InterfaceType::Int32,
                             0,
                             4,
                         )],
@@ -5529,16 +5297,32 @@ fn a_rust_trait_function_is_its_object_field() {
         .iter()
         .map(|block| display(block.signature().name()))
         .collect::<Vec<_>>();
-    for name in [
-        "shapes::Shape::area",
-        "<shapes::Square as shapes::Shape>::area",
-        "<shapes::Square as shapes::Shape>::__pack",
-        "<shapes::Square as shapes::Shape>::__unpack",
-    ] {
-        assert!(names.iter().any(|found| found == name), "{name}: {names:?}");
+    assert_eq!(
+        names,
+        [
+            "shapes::Shape::area",
+            "<shapes::Square as shapes::Shape>::area"
+        ]
+    );
+    use crate::kernel::{
+        ReferenceBindingContract, ReferenceBindingKind, RustBindingContract, RustObjectConversion,
+    };
+    let conversion = RustObjectConversion {
+        record: "__rust_q_I6_shapes_I6_Square".into(),
+        trait_name: "__rust_q_I6_shapes_I5_Shape".into(),
+    };
+    for kind in ReferenceBindingKind::ALL {
+        let binding = ReferenceBindingContract::Rust(RustBindingContract {
+            conversion: conversion.clone(),
+            kind,
+        });
+        assert!(
+            file.binding_contracts.written.contains_key(&binding),
+            "{binding}"
+        );
     }
     // The implementation renames `scale` and reads `size(self)` as
-    // `self.side`, with the interface's guarantee labeled as the interface's.
+    // `self.side`, with the interface's guarantee in the implementation's proof.
     let area = file
         .function_blocks()
         .iter()
@@ -5552,20 +5336,17 @@ fn a_rust_trait_function_is_its_object_field() {
             .any(|requirement| matches!(requirement, Requirement::Resource(_)))
     );
     let labels = (0..area.ensures().len())
-        .map(|index| display(&area.ensure_claim_label(index)))
+        .map(|index| display(area.ensure_claim_label(index).as_str()))
         .collect::<Vec<_>>();
     assert!(
         labels
             .iter()
-            .any(|label| label == "<shapes::Square as shapes::Shape>::area.interface_ensures_0"),
+            .any(|label| *label == display(area.contract_claim_label().as_str())),
         "{labels:?}"
     );
-    let iface = parser::implementation_interface_contract(area.signature().name());
-    assert!(
-        file.contract_definitions()
-            .iter()
-            .any(|contract| contract.name() == iface)
-    );
+    assert!(file.contract_definitions().is_empty());
+    let interface = &file.override_contracts[area.signature().name()];
+    assert_eq!(interface.name(), area.signature().name());
     let missing = source.replace("function size(self) -> i32 { self.side }", "");
     let error = parse(&missing).expect_err("an implementation must define the function");
     assert!(
@@ -5579,15 +5360,19 @@ fn a_rust_trait_function_is_its_object_field() {
 /// method and a `const Shape&` parameter read as the object's fields; a
 /// direct subclass defines them, and its method is stated on its memory.
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_34")]
 fn a_cpp_class_function_is_its_object_field() {
     let source = "verifying \"shapes.cpp\"; \
         class Shape { function size(this) -> int32; } \
         extern int Shape::area(int scale) const { ensures result == size(this) + scale; } \
         int total(const Shape& shape, int scale) { ensures result == size(shape) + scale; } \
-            by { execute(); simp(); } \
-        class Square : Shape { function size(this) -> int32 { this->side } }";
-    use crate::languages::c::syntax::{C0StructLayout, C0Type};
-    let layout = |fields, size| C0StructLayout::from_explicit_fields(fields, size, 8).unwrap();
+        class Square : Shape { function size(this) -> int32 { this->side } } \
+        int Square::area(int scale) const { } \
+        extern int Shape::object() const { ensures result == size(this); } \
+        extern void lend(int* p) { owns held: Shape::object(p); }";
+    use crate::languages::interface::{InterfaceType, RecordLayout};
+
+    let layout = |fields, size| RecordLayout::from_explicit_fields(fields, size, 8).unwrap();
     let parse = |source: &str| {
         parser::parse_with_layouts_and_aggregate_objects(
             source,
@@ -5599,7 +5384,7 @@ fn a_cpp_class_function_is_its_object_field() {
                     ("Shape".to_string(), layout(vec![], 8)),
                     (
                         "Square".to_string(),
-                        layout(vec![("side".into(), C0Type::Int32, 8, 4)], 16),
+                        layout(vec![("side".into(), InterfaceType::Int32, 8, 4)], 16),
                     ),
                 ]
                 .into(),
@@ -5611,16 +5396,38 @@ fn a_cpp_class_function_is_its_object_field() {
     let object = file
         .resource_definitions()
         .iter()
-        .find(|definition| definition.name() == "Shape__object")
+        .find(|definition| definition.name() == "Shape::object")
         .expect("the class's object is declared");
     assert!(object.is_sealed());
-    let names = file
+    assert!(file.contract_definitions().is_empty());
+    let method = crate::languages::cpp::names::path_name(&["Square", "area"]);
+    assert_eq!(file.override_contracts[method.as_str()].name(), method);
+
+    let lend = file
         .function_blocks()
         .iter()
-        .map(|block| block.signature().name().to_string())
-        .collect::<Vec<_>>();
-    for name in ["Square__click_pack__Shape", "Square__click_unpack__Shape"] {
-        assert!(names.iter().any(|found| found == name), "{name}: {names:?}");
+        .find(|block| block.signature().name() == "lend")
+        .expect("the contract that names the object explicitly");
+    assert!(matches!(
+        lend.requires(),
+        [Requirement::Resource(ResourceClause::Named { resource, .. })]
+            if matches!(resource.as_ref(), ResourceClause::Declared { name, .. } if name == object.name())
+    ));
+    assert!(file.function_blocks().iter().any(|block| {
+        crate::languages::cpp::names::cpp_display_name(block.signature().name()).as_deref()
+            == Some("Shape::object")
+    }));
+    use crate::kernel::{CppBindingContract, CppObjectConversion, ReferenceBindingKind};
+    let conversion = CppObjectConversion::new("Square", "Shape");
+    for kind in ReferenceBindingKind::ALL {
+        let binding = crate::kernel::ReferenceBindingContract::Cpp(CppBindingContract {
+            conversion: conversion.clone(),
+            kind,
+        });
+        assert!(
+            file.binding_contracts.written.contains_key(&binding),
+            "{binding}"
+        );
     }
     for (from, to, expected) in [
         (
@@ -5641,25 +5448,30 @@ fn a_cpp_class_function_is_its_object_field() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_34")]
 fn a_conjunct_of_one_source_facts_lowering_finds_that_fact() {
     // `x == 1` stands for a source atom (such as a contract `separate`) whose
     // lowering adds conditions beside the fact it states.
-    let surface = ClickProposition::Comparison {
+    let surface = SyntaxProposition::Comparison {
         left: current_var("x"),
         operator: ComparisonOperator::Equal,
         right: current_int(1),
     };
-    let stated = Proposition::ConditionIs(
-        ConditionTerm::Bitvector32Equal(
-            Box::new(Bitvector32Term::Variable(Variable(984_500))),
-            Box::new(Bitvector32Term::Constant(1)),
+    let stated = Proposition::condition_is(
+        raw_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            &OldMachineTerm::var(Variable(984_500)),
+            &OldMachineTerm::constant(1),
         ),
         true,
     );
-    let side = Proposition::ConditionIs(
-        ConditionTerm::Bitvector32SignedLessThan(
-            Box::new(Bitvector32Term::Variable(Variable(984_501))),
-            Box::new(Bitvector32Term::Constant(7)),
+    let side = Proposition::condition_is(
+        raw_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::LessThan,
+            &OldMachineTerm::var(Variable(984_501)),
+            &OldMachineTerm::constant(7),
         ),
         true,
     );
@@ -5678,28 +5490,488 @@ fn a_conjunct_of_one_source_facts_lowering_finds_that_fact() {
         forms.kernels_containing_conjunct(&side).collect::<Vec<_>>(),
         vec![&lowered]
     );
-    let unrelated = Proposition::ConditionIs(ConditionTerm::Constant(true), true);
+    let unrelated =
+        Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
     assert_eq!(forms.kernels_containing_conjunct(&unrelated).count(), 0);
     // A written conjunction records its conjuncts as pairs, not containment.
-    let left = ClickProposition::Comparison {
+    let left = SyntaxProposition::Comparison {
         left: current_var("y"),
         operator: ComparisonOperator::Equal,
         right: current_int(2),
     };
-    let left_kernel = Proposition::ConditionIs(
-        ConditionTerm::Bitvector32Equal(
-            Box::new(Bitvector32Term::Variable(Variable(984_502))),
-            Box::new(Bitvector32Term::Constant(2)),
+    let left_kernel = Proposition::condition_is(
+        raw_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            &OldMachineTerm::var(Variable(984_502)),
+            &OldMachineTerm::constant(2),
         ),
         true,
     );
     let mut written = SurfacePropositionMap::default();
     written
         .record_lowering(
-            &ClickProposition::And(Box::new(left.clone()), Box::new(surface.clone())),
+            &SyntaxProposition::And(Box::new(left.clone()), Box::new(surface.clone())),
             &Proposition::And(Box::new(left_kernel.clone()), Box::new(stated.clone())),
         )
         .unwrap();
     assert_eq!(written.surface(&left_kernel).unwrap(), &left);
     assert_eq!(written.kernels_containing_conjunct(&left_kernel).count(), 0);
+}
+
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_34")]
+fn printed_machine_arithmetic_keeps_exact_transport_premises() {
+    for (ty, one, operator, authored) in [
+        (
+            "int32",
+            crate::kernel::test_terms::int32_literal_value(1),
+            "-",
+            "to_integer(hi - 1) < to_integer(hi)",
+        ),
+        (
+            "uint64",
+            ProgramValue::uint64_literal(1),
+            "+",
+            "to_integer(hi) < to_integer(hi + 1u64)",
+        ),
+    ] {
+        let variable = ProgramExpression::Variable("hi".into());
+        let arithmetic = if operator == "-" {
+            ProgramExpression::Subtract(
+                Box::new(variable.clone()),
+                Box::new(ProgramExpression::value(one)),
+            )
+        } else {
+            ProgramExpression::Add(
+                Box::new(variable.clone()),
+                Box::new(ProgramExpression::value(one)),
+            )
+        };
+        let (left, right) = if operator == "-" {
+            (arithmetic, variable)
+        } else {
+            (variable, arithmetic)
+        };
+        let premise = SyntaxProposition::Comparison {
+            left: SyntaxTerm::ProgramExpression(left),
+            operator: ComparisonOperator::LessThan,
+            right: SyntaxTerm::ProgramExpression(right),
+        };
+        let printed = printing::source_click_proposition(&premise);
+        let source = format!(
+            "theorem retained(hi: {ty}) {{ requires 0 < hi; requires hi < 100; requires {authored}; ensures {printed} by {{ close(); }} }}"
+        );
+        verify_click_theorems(&source).unwrap_or_else(|error| panic!("{source}\n{error:?}"));
+    }
+}
+
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_34")]
+fn synthesized_signed_difference_preserves_its_type_without_literals() {
+    let less_equal = |left, right| {
+        raw_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::LessEqual,
+            &left,
+            &right,
+        )
+    };
+    let hi = OldMachineTerm::var(Variable(984_600));
+    let lo = OldMachineTerm::var(Variable(984_601));
+    let difference = OldMachineTerm::subtract_at(MachineIntegerType::Int32, hi.clone(), lo.clone());
+    let original =
+        Proposition::condition_is(less_equal(OldMachineTerm::constant(0), difference), true);
+    let state = ExecutionState::new()
+        .with_local("hi", crate::kernel::int32(hi.clone()))
+        .with_local("lo", crate::kernel::int32(lo.clone()));
+    let surface =
+        synthesize_surface_proposition(&original, ParameterBinding::default(), &state).unwrap();
+    let printed = printing::source_click_proposition(&surface);
+    let file = parser::parse_file_items(&format!(
+        "theorem t() {{ requires {printed}; ensures true; }}"
+    ))
+    .unwrap();
+    let reparsed = file.theorem_definitions()[0].requires()[0]
+        .theorem_proposition()
+        .unwrap();
+    let mut bounds = Vec::new();
+    for term in [hi.clone(), lo.clone()] {
+        bounds.push(Proposition::condition_is(
+            less_equal(OldMachineTerm::constant(0), term.clone()),
+            true,
+        ));
+        bounds.push(Proposition::condition_is(
+            less_equal(term, OldMachineTerm::constant(100)),
+            true,
+        ));
+    }
+    let facts = crate::surface::verification::assumptions_from_propositions(&bounds);
+    let values = ProgramValueBindings::from([
+        ("hi".to_string(), crate::kernel::int32(hi)),
+        ("lo".to_string(), crate::kernel::int32(lo)),
+    ]);
+    let predicates = PredicateEnvironment::new(&[]);
+    let functions = ClickFunctionEnvironment::new(&[]);
+    let lowered = crate::surface::proof::lower_fixed_state_proposition_through_kernel(
+        &reparsed,
+        &facts,
+        ContractEnvironment::new(&values, &BTreeMap::new()),
+        FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
+        SpecDefinitions::new(&predicates, &functions),
+    )
+    .unwrap();
+    // The raised observations lower back to the machine comparison itself.
+    assert_eq!(lowered, original, "{printed}");
+}
+
+#[cfg(feature = "fast-gate")]
+test_batches! {
+    file: "surface_syntax.rs",
+    marker: "surface_syntax_batch_",
+    surface_syntax_batch_00: [
+        integer_parameter_preserves_machine_literal_and_cast_behavior,
+        integer_constant_aliases_stay_shared_before_a_tactic_starts,
+        integer_solve_expansion_rechecks_without_smart_search,
+    ],
+    surface_syntax_batch_01: [
+        integer_alias_certificates_preserve_types_and_linear_source_on_expansion,
+        parser_deep_const_rejects_qualification_beyond_first_pointer_level,
+        parser_deep_const_preserves_supported_pointer_qualifier_levels,
+        plain_char_needs_a_c_target_and_takes_its_signedness,
+    ],
+    surface_syntax_batch_02: [
+        parser_plain_char_sidecars_preserve_source_compatibility,
+        false_library_list_equality_has_a_bounded_diagnostic,
+        parser_accepts_its_supported_parenthesis_depth,
+        parser_accepts_standard_c_type_spellings_in_sidecars,
+    ],
+    surface_syntax_batch_03: [
+        parser_accepts_bodyless_external_function_contracts,
+        parser_rejects_excessive_parenthesis_depth_with_a_source_diagnostic,
+        parser_bounds_non_parenthesized_surface_nesting_before_ast_construction,
+        representative_surface_depths_survive_consumption,
+    ],
+    surface_syntax_batch_04: [
+        parser_preserves_mixed_grouped_proposition_and_contract_expression_syntax,
+        parses_expanded_typed_loads_and_old_loadability,
+        parses_the_c_target_directive,
+        the_pre_parse_target_scan_agrees_with_the_parser,
+    ],
+    surface_syntax_batch_05: [
+        rejects_an_unknown_or_repeated_c_target,
+        parses_checked_signature_and_contract_clauses,
+        parses_void_c_function_contracts_without_a_result_binding,
+        parses_pure_theorem_definition,
+    ],
+    surface_syntax_batch_06: [
+        parses_integer_theorem_parameters_and_keeps_decimal_spelling,
+        rejects_integer_as_an_algebraic_type_name,
+        parses_c_function_pointer_type_in_pure_theorem_parameter,
+        parses_and_prints_pure_induction_tactics,
+    ],
+    surface_syntax_batch_07: [
+        parses_and_prints_structural_induction_arms,
+        parses_and_prints_pure_function_reveal,
+        rejects_removed_fold_tactic_syntax,
+        parses_and_prints_deduce_premise_lists,
+    ],
+    surface_syntax_batch_11: [
+        float_reflexive_smart_expansion_replays_as_known,
+    ],
+    surface_syntax_batch_12: [
+        integer_arithmetic_uses_checked_unified_certificate_without_replanning,
+        integer_arithmetic_using_proves_a_chain_longer_than_three_premises,
+        integer_arithmetic_using_rejects_an_unavailable_irrelevant_extra,
+    ],
+    surface_syntax_batch_13: [
+        verifies_pure_theorem_definition,
+        pure_bare_apply_builds_a_checked_proof_object_certificate,
+        pure_solve_exposes_explicit_arithmetic_steps,
+    ],
+    surface_syntax_batch_14: [
+        pure_solve_after_unfold_exposes_an_explicit_certificate,
+        branching_pure_solve_exposes_explicit_branch_certificates,
+        verifies_explicit_structural_logic_tactics,
+        verifies_atomic_derivation_from_explicit_premises,
+    ],
+    surface_syntax_batch_15: [
+        records_checked_surface_forms_for_lowered_propositions,
+        surface_synthesis_qualifies_a_c_local_named_result,
+        surface_synthesis_omits_a_predicates_hidden_resource_state_argument,
+        surface_synthesis_spells_reserved_predicates_by_their_click_names,
+    ],
+    surface_syntax_batch_16: [
+        surface_synthesis_prefers_struct_field_places_to_typed_loads,
+        proof_source_printing_preserves_proposition_precedence,
+        proof_source_printing_preserves_long_sum_association_without_nested_prefixes,
+        explicit_enumeration_proves_a_vacuous_range,
+    ],
+    surface_syntax_batch_17: [
+        explicit_conjunction_closes_both_leaves,
+        explicit_disjunction_closes_either_leaf,
+        smart_context_free_disjunction_retains_known_leaf,
+        explicit_implication_introduces_its_premise,
+    ],
+    surface_syntax_batch_18: [
+        smart_context_free_implication_retains_explicit_introduction,
+        retains_distinct_surface_spellings_for_the_same_kernel_fact,
+        recorded_surface_fact_resolves_only_one_available_kernel_fact,
+        surface_lowering_map_forks_and_local_updates_scale_logarithmically,
+    ],
+    surface_syntax_batch_19: [
+        rejects_byte_counting_loadable_syntax,
+        parses_loadable_segment_syntax,
+        parses_parenthesized_loaded_pointer_segment_base,
+        parses_loadable_segment_proposition,
+    ],
+    surface_syntax_batch_20: [
+        parses_resource_relation_propositions,
+        parses_memory_separate_requirement,
+        deduce_premises_retain_declared_resource_argument_types,
+    ],
+    surface_syntax_batch_21: [
+        rejects_reversed_constant_loadable_segment,
+        parses_array_parameter_signature_as_pointer,
+        parses_pilot_struct_pointer_signature_and_field_load,
+        parses_struct_pointer_callback_signature,
+    ],
+    surface_syntax_batch_22: [
+        parses_chained_struct_fields_with_imported_pointee_types,
+        nested_field_segments_keep_the_terminal_field_offset,
+        parses_struct_object_segments_without_exposing_layout_cells,
+        an_embedded_struct_is_viewed_as_a_place,
+        a_range_through_a_loaded_pointer_prints_its_base_parenthesized,
+    ],
+    surface_syntax_batch_23: [
+        parses_pilot_struct_field_owned_segment,
+        rejects_legacy_mutable_field_effect_spelling,
+        rejects_legacy_read_write_resource_spelling,
+        parses_block_by_clause,
+    ],
+    surface_syntax_batch_24: [
+        parses_sequence_literals_states_and_concatenation,
+        integer_datatype_match_bindings_shadow_each_source_carrier,
+        integer_datatype_match_iota_survives_function_substitution_and_recheck,
+        integer_datatype_match_numeral_arm_inherits_integer_result_and_rechecks,
+    ],
+    surface_syntax_batch_25: [
+        integer_match_constructor_fields_retain_unused_conversion_definedness,
+        symbolic_integer_datatype_matches_reject_invalid_arms,
+        symbolic_integer_datatype_match_does_not_capture_outer_binding,
+        diverges_stays_an_ordinary_identifier_elsewhere,
+    ],
+    surface_syntax_batch_26: [
+        diverges_must_follow_throws_in_a_signature,
+        external_contracts_accept_diverges_and_still_reject_decreases,
+        loop_diverges_round_trips_through_expansion,
+    ],
+    surface_syntax_batch_27: [
+        parses_built_in_expressions_on_either_comparison_side,
+        typed_loads_lower_and_raise_back_to_the_same_term,
+        resource_array_size_excludes_struct_padding,
+        a_child_resource_is_owned_like_any_other,
+        an_invariant_label_names_it_in_a_failure,
+    ],
+    surface_syntax_batch_28: [
+        nonzero_member_addresses_preserve_their_typed_place_when_printed,
+        pointer_storage_views_name_the_field_alone,
+        a_contract_cannot_return_one_place_twice,
+        a_reference_parameter_does_not_match_a_c_pointer,
+    ],
+    surface_syntax_batch_29: [
+        a_hidden_record_needs_its_child_declared_first,
+        a_rust_sidecar_compares_a_bitwise_operand_without_parentheses,
+        a_rust_sidecar_states_its_signature_in_rust_syntax,
+        equality_of_values_whose_type_owns_a_cell_compares_the_cells,
+    ],
+    surface_syntax_batch_30: [
+        a_missing_memory_fact_is_reported_as_a_place,
+        memory_ranges_use_fields_or_correctly_scaled_source_elements,
+        held_recursive_struct_range_and_bound_load_name_their_fields,
+        a_production_obligation_names_the_same_struct_place_as_its_missing_fact,
+    ],
+    surface_syntax_batch_31: [
+        a_struct_pointer_range_counts_structs,
+        a_resource_clause_names_a_place,
+        a_whole_struct_view_reads_and_does_not_write,
+        state_read_alignment_fact_renders_as_aligned,
+    ],
+    surface_syntax_batch_32: [
+        inline_callback_identity_rejects_ambiguous_translation_units,
+        a_rust_sidecar_writes_click_types_in_rust,
+        rust_integer_casts_read_historical_operands,
+    ],
+    surface_syntax_batch_33: [
+        a_rust_trait_implementation_inherits_its_interface,
+        a_generic_rust_trait_block_is_read_at_each_instance,
+        a_generic_rust_trait_object_is_a_generic_resource,
+        a_rust_trait_function_is_its_object_field,
+    ],
+    surface_syntax_batch_34: [
+        a_cpp_class_function_is_its_object_field,
+        a_conjunct_of_one_source_facts_lowering_finds_that_fact,
+        printed_machine_arithmetic_keeps_exact_transport_premises,
+        synthesized_signed_difference_preserves_its_type_without_literals,
+    ],
+}
+
+#[test]
+fn local_storage_and_resource_stars_have_round_tripping_spellings() {
+    let declaration = crate::kernel::prove_execution_statement_execution(
+        ExecutionState::new(),
+        crate::kernel::ProgramStatement::Declare {
+            name: "i".into(),
+            program_type: ProgramType::Int32,
+            volatile: false,
+            pointee_volatile: false,
+            constant: false,
+            pointee_constant: false,
+            initializer: Some(ProgramExpression::value(
+                crate::kernel::test_terms::int32_literal_value(7),
+            )),
+            zero_fill: None,
+            declared_class: None,
+        },
+    )
+    .unwrap();
+    let Proposition::ProgramStatementVerifies {
+        outcome: crate::kernel::StatementOutcome::Normal(state),
+        ..
+    } = declaration.proposition()
+    else {
+        panic!("local declaration did not finish");
+    };
+    let local = state.resources().facts()[0].resource().clone();
+    let original = Proposition::ResourceSeparate {
+        left: Box::new(local.clone()),
+        right: Box::new(crate::kernel::Resource::star(
+            local,
+            crate::kernel::Resource::Emp,
+        )),
+    };
+    let surface = synthesize_surface_proposition(&original, ParameterBinding::default(), state)
+        .expect("local storage and separating conjunction must be spellable");
+    let printed = printing::source_click_proposition(&surface);
+    let file = parser::parse_file_items(&format!(
+        "theorem t() {{ requires {printed}; ensures true; }}"
+    ))
+    .unwrap();
+    let reparsed = file.theorem_definitions()[0].requires()[0]
+        .theorem_proposition()
+        .unwrap();
+    let values = ProgramValueBindings::from([(
+        "i".to_string(),
+        crate::kernel::test_terms::int32_literal_value(7),
+    )]);
+    let predicates = PredicateEnvironment::new(&[]);
+    let functions = ClickFunctionEnvironment::new(&[]);
+    let lowered = crate::surface::proof::lower_fixed_state_proposition_through_kernel(
+        &reparsed,
+        &crate::kernel::PureFactContext::new(),
+        ContractEnvironment::new(&values, &BTreeMap::new()),
+        FixedStateFrame::new(state, state, None, &RecordedStates::new()),
+        SpecDefinitions::new(&predicates, &functions),
+    )
+    .unwrap();
+    assert_eq!(lowered, original, "{printed}");
+}
+
+/// A `fn` signature takes and returns a tuple of integers, `bool`s and
+/// slices, shared or mutable, a tuple program value (`design/tuples.md`,
+/// steps T2 and T3), and refuses a tuple of any other component by name.
+#[test]
+fn rust_fn_signatures_take_tuples_of_scalars() {
+    for source in [
+        "verifying \"split.rs\"; fn split(x: u32) -> (u32, u32) { ensures result.0 == x; }",
+        "verifying \"split.rs\"; fn first(p: (u32, bool)) -> u32 { ensures result == p.0; }",
+        "verifying \"split.rs\"; fn halves(bytes: &[u8], mid: usize) -> (&[u8], &[u8]) { \
+         requires mid <= bytes.len(); ensures result == (bytes[..mid], bytes[mid..]); }",
+        "verifying \"split.rs\"; fn words(p: (&[u32], usize)) -> usize { ensures true; }",
+        "verifying \"split.rs\"; fn halves(b: &mut [u8], mid: usize) -> (&mut [u8], &mut [u8]) { \
+         requires mid <= b.len(); ensures result == (b[..mid], b[mid..]); }",
+    ] {
+        parser::parse(source).unwrap_or_else(|error| panic!("{source}: {error:?}"));
+    }
+    for source in [
+        "verifying \"split.rs\"; fn halves(r: &u32) -> (&u32, u32) { ensures true; }",
+        "verifying \"split.rs\"; fn nested(p: ((u32, u32), u32)) -> u32 { ensures true; }",
+        "verifying \"split.rs\"; fn text(s: &str) -> (&str, u32) { ensures true; }",
+    ] {
+        let error = parser::parse(source).expect_err("a tuple of non-scalars is refused");
+        assert!(
+            error
+                .message
+                .contains("a tuple in a `fn` signature holds integers, `bool`s and slices only"),
+            "{source}: {error:?}"
+        );
+    }
+}
+
+/// Click `==` on two values of a type that owns a cell through itself,
+/// `owns *self` in its `type` declaration, compares the values: their
+/// direct parts and their cells' values, each read in its side's state, a
+/// parameter's at entry (`design/abstract-types.md`). A raised comparison of
+/// the direct parts alone prints its left side cast to that part, which
+/// reads back unexpanded. A reference declares no type, so `==` on two
+/// stays the address comparison.
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_29")]
+fn equality_of_values_whose_type_owns_a_cell_compares_the_cells() {
+    let ensures = |source: &str| {
+        let file = parser::parse(&format!("verifying \"boxes.rs\"; {source}"))
+            .expect("the sidecar parses");
+        let function = file.function_blocks()[0].clone();
+        crate::surface::diagnostics::enter_rust_spelling(Some(function.signature()));
+        let Ensure::Proposition(proposition) = function.ensures()[0].ensure().clone() else {
+            panic!("a proposition");
+        };
+        proposition
+    };
+    let conjuncts = |proposition: &SyntaxProposition| match proposition {
+        SyntaxProposition::And(left, right) => Some(((**left).clone(), (**right).clone())),
+        _ => None,
+    };
+    let printed = super::super::printing::source_click_proposition;
+    let value = ensures("fn same(b: Box<u32>) -> Box<u32> { ensures result == b; }");
+    let (direct, cell) = conjuncts(&value).expect("the values' equality is two comparisons");
+    assert_eq!(printed(&direct), "(result as *mut u32) == b");
+    assert_eq!(printed(&cell), "*result == old(*b)");
+    // The conjunction lowers as `result == b` does, the nicer spelling.
+    assert_eq!(printed(&value), "result == b");
+    let entry_side = ensures("fn same(b: Box<u32>) -> Box<u32> { ensures old(b) == result; }");
+    let (direct, _) = conjuncts(&entry_side).expect("the values' equality");
+    assert_eq!(printed(&direct), "old(b as *mut u32) == result");
+    let entry_cast =
+        ensures("fn same(b: Box<u32>) -> Box<u32> { ensures old(b as *mut u32) == result; }");
+    assert!(conjuncts(&entry_cast).is_none(), "{entry_cast:?}");
+    let read_back =
+        ensures("fn same(b: Box<u32>) -> Box<u32> { ensures (result as *mut u32) == b; }");
+    assert!(
+        conjuncts(&read_back).is_none(),
+        "a cast compares the direct parts alone: {read_back:?}"
+    );
+    let nested =
+        ensures("fn same(b: Box<Box<u32>>) -> Box<Box<u32>> { ensures result != old(b); }");
+    assert_eq!(printed(&nested), "result != old(b)");
+    let SyntaxProposition::Not(nested) = nested else {
+        panic!("`!=` negates the values' equality: {nested:?}");
+    };
+    let (outer_direct, inner) = conjuncts(&nested).expect("the outer boxes' equality");
+    assert_eq!(
+        printed(&outer_direct),
+        "(result as *mut Box<u32>) == old(b)"
+    );
+    let (inner_direct, innermost) = conjuncts(&inner).expect("the inner boxes' equality");
+    assert_eq!(printed(&inner_direct), "(*result as *mut u32) == old(*b)");
+    assert_eq!(printed(&innermost), "**result == old(**b)");
+    // At an abstract `T`, the direct part is a `T*`.
+    let generic = ensures("fn same<T>(b: Box<T>) -> Box<T> { ensures result == b; }");
+    let (direct, _) = conjuncts(&generic).expect("the values' equality");
+    assert_eq!(printed(&direct), "(result as *mut T) == b");
+    let generic_cast =
+        ensures("fn same<T>(b: Box<T>) -> Box<T> { ensures (result as *mut T) == b; }");
+    assert!(conjuncts(&generic_cast).is_none(), "{generic_cast:?}");
+    let references = ensures("fn same(a: &u32, c: &u32) -> bool { ensures a == c; }");
+    assert!(conjuncts(&references).is_none(), "{references:?}");
 }

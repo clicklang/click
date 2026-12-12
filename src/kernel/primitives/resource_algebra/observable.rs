@@ -2,7 +2,7 @@ use super::*;
 
 impl ResourceContext {
     /// Derived storage carries no cached decisions. Each returned composition
-    /// consults its caller's current loan bindings and checked assumptions.
+    /// consults its caller's current borrow bindings and checked assumptions.
     fn composition_from_storage(&self, storage: std::sync::Arc<ResourceContextStorage>) -> Self {
         let pairings = if std::sync::Arc::ptr_eq(&storage, &self.storage) {
             self.memory_equalities
@@ -14,10 +14,13 @@ impl ResourceContext {
         };
         Self {
             instance_consumptions: self.instance_consumptions.clone(),
+            retired_instances: self.retired_instances.clone(),
             memory_equalities: std::sync::Mutex::new(pairings),
             observable_projection: Default::default(),
             storage,
-            loan_dependencies: self.loan_dependencies.clone(),
+            framed_origins: self.framed_origins.clone(),
+            borrow_dependencies: self.borrow_dependencies.clone(),
+            structural_witnesses: self.structural_witnesses.clone(),
         }
     }
 
@@ -44,7 +47,7 @@ impl ResourceContext {
         composition
     }
 
-    /// Keep upstream's admission provenance for a filtered observation. An
+    /// Keep upstream's admission record for a filtered observation. An
     /// ignored private delta retains its existing storage and checkpoint;
     /// changed visible facts receive the current unfiltered source.
     fn retain_observable_source(&self, composition: &mut Self) {
@@ -153,11 +156,12 @@ impl ResourceContext {
         &mut self,
         previous: &std::sync::Arc<ResourceContextStorage>,
         entry: ResourceEntryId,
+        prepare_footprint: bool,
     ) {
         let fact = self.fact(entry);
         let private = fact.is_own()
             && fact.memory_range().is_some_and(|range| {
-                crate::kernel::block_is_never_address_taken_local(&range.base().block)
+                crate::kernel::block_is_never_address_taken_local(&range.base().base)
             });
         self.advance_observable_projection(previous, private, |source, composition| {
             if private {
@@ -189,20 +193,35 @@ impl ResourceContext {
                     .cloned(),
                 Some(source.occurrence(entry)),
                 entry,
+                prepare_footprint,
             );
         });
+    }
+
+    /// Publish the final owned footprint after all checked occurrence deltas.
+    pub(in crate::kernel) fn prepare_boundary_footprints(&self) {
+        self.storage.index.boundary_memory.prepare_footprint();
+        if let Some(view) = self
+            .observable_projection
+            .lock()
+            .expect("observable resource projection")
+            .as_ref()
+        {
+            view.storage.index.boundary_memory.prepare_footprint();
+        }
     }
 
     pub(super) fn advance_observable_removal(
         &mut self,
         previous: &std::sync::Arc<ResourceContextStorage>,
         entry: ResourceEntryId,
+        prepare_footprint: bool,
     ) {
         self.advance_observable_projection(previous, false, |_, composition| {
             // The source removes descendants first. Mirror each exact entry
             // delta, without discovering a second support-descendant closure.
             if composition.storage.facts.contains_key(&entry) {
-                composition.remove_entry_only(entry);
+                composition.remove_entry_only_preparing_footprint(entry, prepare_footprint);
             }
         });
     }
@@ -210,7 +229,7 @@ impl ResourceContext {
     pub(super) fn advance_observable_rekey(
         &mut self,
         previous: &std::sync::Arc<ResourceContextStorage>,
-        fact: &CResourceFact,
+        fact: &ResourceFact,
     ) {
         self.advance_observable_projection(previous, false, |_, composition| {
             if composition.storage.index.exact.contains_key(fact)
@@ -291,9 +310,9 @@ impl ResourceContext {
 mod tests {
     use super::*;
 
-    fn owner(name: &str) -> CResourceFact {
-        CResourceFact::own_memory(CMemoryRange::new(
-            CMemory::local_pointer(name),
+    fn owner(name: &str) -> ResourceFact {
+        ResourceFact::own_memory(MemoryRange::new(
+            SymbolicMemory::local_pointer(name),
             0u32.into(),
             1u32.into(),
         ))
@@ -314,13 +333,51 @@ mod tests {
     }
 
     #[test]
+    fn exact_memory_batch_keeps_the_filtered_boundary_prepared() {
+        let _session = crate::kernel::VerificationSession::enter();
+        crate::kernel::set_never_address_taken_locals(BTreeSet::from(["hidden".into()]));
+        let hidden = owner("hidden");
+        let removed = [owner("first"), owner("second")];
+        let kept = owner("kept");
+        let absent = owner("absent");
+        let facts = PureFactContext::new();
+        let mut context = ResourceContext::new()
+            .install_established_partition(
+                [
+                    hidden.clone(),
+                    removed[0].clone(),
+                    removed[1].clone(),
+                    kept.clone(),
+                ],
+                &facts,
+            )
+            .unwrap()
+            .0;
+        let observable = context.observable_composition();
+        assert!(!observable.contains_exact_representation(&hidden));
+        let before = context.facts().to_vec();
+        assert!(
+            !context.try_consume_exact_memory_members([&removed[0], &absent].into_iter(), &facts)
+        );
+        assert_eq!(context.facts(), before);
+        assert!(context.try_consume_exact_memory_members(removed.iter(), &facts));
+        assert!(context.contains_exact_representation(&hidden));
+        let observable = context.observable_composition();
+        assert_eq!(observable.facts(), std::slice::from_ref(&kept));
+        assert_eq!(
+            observable.storage.index.boundary_memory.footprint(),
+            kept.resource().clone(),
+        );
+    }
+
+    #[test]
     fn observable_projection_tracks_support_expansions_and_independent_forks() {
         let _session = crate::kernel::VerificationSession::enter();
         crate::kernel::set_never_address_taken_locals(BTreeSet::from(["hidden".into()]));
         let hidden = owner("hidden");
         let addressed = owner("addressed");
-        let hidden_view = CResourceFact::view_token("hidden_view".into(), Vec::new());
-        let addressed_view = CResourceFact::view_token("addressed_view".into(), Vec::new());
+        let hidden_view = ResourceFact::view_token("hidden_view".into(), Vec::new());
+        let addressed_view = ResourceFact::view_token("addressed_view".into(), Vec::new());
         let root = ResourceContext::new().unchecked_with_fact(addressed.clone());
         check(&root);
         let private_branch = root
@@ -403,10 +460,12 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         crate::kernel::set_never_address_taken_locals(BTreeSet::from(["hidden".into()]));
         let addressed = owner("addressed");
-        let addressed_view = CResourceFact::view_token("addressed_view".into(), Vec::new());
-        let mut context = ResourceContext::new().unchecked_with_facts(
-            (0..64).map(|index| CResourceFact::own_token(format!("unrelated_{index}"), Vec::new())),
-        );
+        let addressed_view = ResourceFact::view_token("addressed_view".into(), Vec::new());
+        let mut context =
+            ResourceContext::new()
+                .unchecked_with_facts((0..64).map(|index| {
+                    ResourceFact::own_token(format!("unrelated_{index}"), Vec::new())
+                }));
         let shares_source = |context: &ResourceContext| {
             std::sync::Arc::ptr_eq(&context.observable_composition().storage, &context.storage)
         };

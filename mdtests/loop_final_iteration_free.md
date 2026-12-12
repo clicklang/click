@@ -33,15 +33,14 @@ int32 loop_final_iteration_free(int32* data) {
         decreases 1 - i;
         invariant i >= 0;
         invariant i <= 1;
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             step();
             step();
-            close_invariants();
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 

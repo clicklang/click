@@ -180,7 +180,7 @@ pub fn parse_claim_location(
 pub fn claim_at(
     project: Option<&ClickProject>,
     click_source: &str,
-    inputs: &CInput,
+    inputs: &VerificationInput,
     line: usize,
     column: Option<usize>,
     scope: crate::surface::ClaimLocationScope,
@@ -218,7 +218,7 @@ pub fn describe_claim_location_error(
         message.push_str(&format!(
             "\n  {} `{}`",
             location(candidate.position.line, Some(candidate.position.column)),
-            crate::surface::display_source_names(&candidate.label)
+            crate::surface::display_source_names(candidate.label.as_str())
         ));
     }
     message
@@ -236,9 +236,10 @@ pub fn claim_at_argument(
     line_offset: usize,
     project: Option<&ClickProject>,
     click_source: &str,
-    inputs: &CInput,
+    inputs: &VerificationInput,
     scope: crate::surface::ClaimLocationScope,
 ) -> Option<Result<crate::surface::SourceClaim, String>> {
+    let argument = crate::surface::strip_printed_owner(argument);
     let location = parse_claim_location(argument)?;
     Some(location.and_then(|(path, line, column)| {
         if !same_file(&path, target) {
@@ -266,10 +267,17 @@ pub fn claim_at_argument(
 
 /// Whether `named` and `target` are the same file, as `--claim FILE:LINE`
 /// must name the file the command reads.
+/// Whether a path a claim name or location gives names `target`. A claim
+/// is named by its file as diagnostics print it, which for a project entry
+/// or an mdtest is the file's name rather than the path the command was
+/// given, so a name that is not a path from here matches the target it ends.
 pub fn same_file(named: &Path, target: &Path) -> bool {
     match (fs::canonicalize(named), fs::canonicalize(target)) {
         (Ok(named), Ok(target)) => named == target,
-        _ => named == target,
+        (Err(_), Ok(canonical)) => {
+            named == target || target.ends_with(named) || canonical.ends_with(named)
+        }
+        _ => named == target || target.ends_with(named),
     }
 }
 
@@ -394,18 +402,21 @@ pub const CRASH_CONTAINMENT_TIME_LIMIT: Duration = Duration::from_secs(10 * 60);
 /// the corpus raises it with `--work-limit`.
 pub const DEFAULT_VERIFY_WORK_LIMIT: usize = 50_000_000;
 
-/// Deterministic whole-run work budget of one `click expand` invocation:
-/// generating the expansion and checking the generated certificate. The
-/// largest expansion `click audit` measured on 2026-09-26 (base `8a223dd2`)
-/// was under half a million units; the budget leaves 100x.
-pub const DEFAULT_EXPANSION_WORK_LIMIT: usize = 50_000_000;
+/// Deterministic work budget of each phase of one `click expand`
+/// invocation: generating the expansion, and separately checking the
+/// generated certificate. Each is `click verify`'s budget: finding a proof
+/// fits the budget a verification gets, and the expanded proof is valid
+/// within that budget on its own. The largest expansion `click audit`
+/// measured on 2026-09-26 (base `8a223dd2`) was under half a million units.
+pub const DEFAULT_EXPANSION_WORK_LIMIT: usize = DEFAULT_VERIFY_WORK_LIMIT;
 
 /// The two bounds a command-line tool puts on one run: the deterministic
 /// work budget, which is the verdict, and the wall-clock crash-containment
 /// bound, which only stops a hung run.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RunLimits {
-    /// Deterministic work units the whole run may spend (`--work-limit`).
+    /// Deterministic work units the whole run may spend (`--work-limit`),
+    /// or, under [`with_phased_run_limits`], each phase may spend.
     pub work: usize,
     /// Wall-clock crash-containment bound (`--time-limit`).
     pub time: Duration,
@@ -434,32 +445,67 @@ impl RunLimits {
 /// verifier's own message, that containment stopped the run and that this is
 /// not a verdict about the proof.
 ///
-/// This is the only route by which a shipped tool installs a wall-clock
-/// bound; `tests/documentation.rs` enforces that.
+/// This and [`with_phased_run_limits`] are the only routes by which a
+/// shipped tool installs a wall-clock bound; `tests/documentation.rs`
+/// enforces that.
 pub fn with_run_limits<R>(
     tool: &str,
     limits: RunLimits,
     operation: impl FnOnce() -> Result<R, String>,
 ) -> Result<R, String> {
+    run_with_limits(tool, limits, false, operation)
+}
+
+/// Runs a command whose phases are budgeted separately as
+/// [`with_run_limits`] runs one operation, except that `limits.work` is not
+/// one whole-run budget: each phase spends at most `limits.work` under
+/// [`within_phase_work_limit`], and its exhaustion names the phase. The
+/// wall-clock containment bound still covers the whole command.
+pub fn with_phased_run_limits<R>(
+    tool: &str,
+    limits: RunLimits,
+    operation: impl FnOnce() -> Result<R, String>,
+) -> Result<R, String> {
+    run_with_limits(tool, limits, true, operation)
+}
+
+/// Runs one phase of a [`with_phased_run_limits`] command under its own
+/// deterministic work budget of `work` units.
+pub fn within_phase_work_limit<R>(
+    phase: &'static str,
+    work: usize,
+    operation: impl FnOnce() -> R,
+) -> R {
+    crate::instrumentation::with_phase_work_limit(phase, work, operation)
+}
+
+fn run_with_limits<R>(
+    tool: &str,
+    limits: RunLimits,
+    phased: bool,
+    operation: impl FnOnce() -> Result<R, String>,
+) -> Result<R, String> {
     let started = std::time::Instant::now();
-    let (result, exhausted) = within_run_limits(limits, || {
+    let bounded = || {
         let result = operation();
-        (result, crate::instrumentation::run_work_exhaustion())
-    });
+        (result, crate::instrumentation::exhausted_run_work_context())
+    };
+    let (result, exhausted) = if phased {
+        within_containment_bound(limits.time, bounded)
+    } else {
+        within_run_limits(limits, bounded)
+    };
     let elapsed = started.elapsed();
     match result {
         Err(message) if elapsed >= limits.time => Err(format!(
-            "{tool} was stopped after {} by {}; rerun on a less loaded machine or raise `--time-limit`\n{message}",
+            "timed out:\n  {tool} was stopped after {} by {}; rerun on a less loaded machine or raise `--time-limit`\n{}",
             format_fractional_duration(elapsed),
             crate::instrumentation::containment_bound_description(limits.time),
+            message.strip_prefix("timed out:\n").unwrap_or(&message),
         )),
         result => report_work_exhaustion(tool, result, exhausted),
     }
 }
-
-/// How a whole-run work budget's exhaustion is named, here and in
-/// `instrumentation`'s pending-limit message.
-const WHOLE_RUN_BUDGET_EXHAUSTED: &str = "exhausted its deterministic whole-run work budget";
 
 /// Installs both of `limits`' bounds around `operation`; [`with_run_limits`]
 /// is the ordinary route.
@@ -538,7 +584,7 @@ impl ProcessWatchdog {
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout)
                 ) {
                     eprintln!(
-                        "click: stopped by wall-clock crash-containment bound after {}",
+                        "timed out:\n  click stopped by wall-clock crash-containment bound after {}",
                         format_fractional_duration(time)
                     );
                     std::process::exit(1);
@@ -571,7 +617,7 @@ pub fn within_work_limit<R>(
 ) -> Result<R, String> {
     let (result, exhausted) = crate::instrumentation::with_run_work_limit(limit, || {
         let result = operation();
-        (result, crate::instrumentation::run_work_exhaustion())
+        (result, crate::instrumentation::exhausted_run_work_context())
     });
     report_work_exhaustion(tool, result, exhausted)
 }
@@ -583,28 +629,25 @@ pub fn within_work_limit<R>(
 fn report_work_exhaustion<R>(
     tool: &str,
     result: Result<R, String>,
-    exhausted: Option<(usize, usize)>,
+    stop_context: Option<String>,
 ) -> Result<R, String> {
-    match (result, exhausted) {
-        (result, Some((used, limit)))
-            if result
-                .as_ref()
+    let Some(context) = stop_context else {
+        return result;
+    };
+    match result {
+        Err(message) if message.starts_with("work limit reached:") => Err(message),
+        Err(message) if message.contains(&context) => {
+            Err(format!("work limit reached:\n  {message}"))
+        }
+        result => {
+            let details = result
                 .err()
-                .is_none_or(|message| !message.contains(WHOLE_RUN_BUDGET_EXHAUSTED)) =>
-        {
-            let below = result
-                .err()
-                .map(|message| {
-                    format!(
-                        "\nthe error below is where the verifier stopped; it may be a consequence of the exhausted budget rather than a property of the proof\n{message}"
-                    )
-                })
+                .map(|message| format!("\n  Details from where the verifier stopped:\n{message}"))
                 .unwrap_or_default();
             Err(format!(
-                "{tool} {WHOLE_RUN_BUDGET_EXHAUSTED} after {used} units ({limit} limit); raise `--work-limit` for a project larger than the calibrated corpus{below}"
+                "work limit reached:\n  {tool} stopped because {context}{details}"
             ))
         }
-        (result, _) => result,
     }
 }
 
@@ -620,10 +663,6 @@ pub fn parse_work_limit(source: &str) -> Result<usize, String> {
             format!("work limit `{source}` must be a positive whole number of work units")
         })
 }
-
-/// Disables tactic budget enforcement in the fixture harnesses, for A/B runs
-/// and archaeology on old trees.
-pub const DISABLE_TACTIC_BUDGETS: &str = "CLICK_DISABLE_TACTIC_BUDGETS";
 
 fn tactic_budget(class: &str) -> Option<(Duration, &'static str)> {
     match class {
@@ -830,13 +869,13 @@ pub fn read_verifying_sources_for_target(
 /// malformed or missing locked artifacts are errors rather than a legacy
 /// source-bundle fallback.
 #[derive(Clone)]
-pub enum CInput {
+pub enum VerificationInput {
     Bundle(Vec<(String, String)>),
     Prepared(Vec<PreparedCImport>),
     PreparedProgram(PreparedProgram),
 }
 
-impl CInput {
+impl VerificationInput {
     pub fn is_prepared(&self) -> bool {
         matches!(self, Self::Prepared(_) | Self::PreparedProgram(_))
     }
@@ -851,7 +890,10 @@ impl CInput {
     }
 }
 
-pub fn read_c_inputs(sidecar: &Path, click_source: &str) -> Result<CInput, String> {
+pub fn read_verification_inputs(
+    sidecar: &Path,
+    click_source: &str,
+) -> Result<VerificationInput, String> {
     read_lone_sidecar_inputs(sidecar, click_source).map(|(_, inputs)| inputs)
 }
 
@@ -861,66 +903,96 @@ pub fn read_c_inputs(sidecar: &Path, click_source: &str) -> Result<CInput, Strin
 pub fn read_lone_sidecar_inputs(
     sidecar: &Path,
     click_source: &str,
-) -> Result<(ClickProject, CInput), String> {
+) -> Result<(ClickProject, VerificationInput), String> {
     let project = read_click_project(sidecar, click_source)?;
-    let inputs = read_c_inputs_for_project(sidecar, click_source, &project)?;
+    let inputs = read_verification_inputs_for_project(sidecar, click_source, &project)?;
     Ok((project, inputs))
 }
 
-pub fn read_c_inputs_for_project(
+pub fn read_verification_inputs_for_project(
     sidecar: &Path,
     click_source: &str,
     project: &ClickProject,
-) -> Result<CInput, String> {
+) -> Result<VerificationInput, String> {
     let target =
         crate::surface::selected_project_c_target(project).map_err(|error| error.report())?;
-    read_c_inputs_for_target(sidecar, click_source, target)
+    read_verification_inputs_with_c_target(sidecar, click_source, target, false)
 }
 
-fn read_c_inputs_for_target(
+fn read_verification_inputs_with_c_target(
     sidecar: &Path,
     click_source: &str,
     target: crate::languages::c::target::CTarget,
-) -> Result<CInput, String> {
+    refresh: bool,
+) -> Result<VerificationInput, String> {
+    refuse_per_sidecar_config(sidecar)?;
+    let unit_selection = project_unit_selection(sidecar, click_source)?;
+    if let Some((project, requested)) = unit_selection {
+        let inputs = if refresh {
+            project.prepared_sources_with_refresh(&requested)
+        } else {
+            project.prepared_sources(&requested)
+        }?;
+        return Ok(
+            match inputs.expect("the project lists the selected sources") {
+                crate::project::UnitSelection::C(imports) => VerificationInput::Prepared(imports),
+                crate::project::UnitSelection::Program(program) => {
+                    VerificationInput::PreparedProgram(program)
+                }
+            },
+        );
+    }
+    Ok(VerificationInput::Bundle(
+        read_verifying_sources_for_target(sidecar, click_source, target)?,
+    ))
+}
+
+fn refuse_per_sidecar_config(sidecar: &Path) -> Result<(), String> {
     let name = sidecar
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or_else(|| format!("sidecar path `{}` has no valid filename", sidecar.display()))?;
     let config = sidecar.with_file_name(format!("{name}.import.json"));
-    let unit_selection = project_unit_selection(sidecar, click_source)?;
     match fs::symlink_metadata(&config) {
-        Ok(_) => return Err(per_sidecar_config_refusal(&config)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => {
-            return Err(format!("failed to inspect `{}`: {error}", config.display()));
-        }
+        Ok(_) => Err(per_sidecar_config_refusal(&config)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("failed to inspect `{}`: {error}", config.display())),
     }
-    if let Some((project, requested)) = unit_selection {
-        return Ok(
-            match project
-                .prepared_sources(&requested)?
-                .expect("the project lists the selected sources")
-            {
-                crate::project::UnitSelection::C(imports) => CInput::Prepared(imports),
-                crate::project::UnitSelection::Program(program) => CInput::PreparedProgram(program),
-            },
-        );
-    }
-    Ok(CInput::Bundle(read_verifying_sources_for_target(
-        sidecar,
-        click_source,
-        target,
-    )?))
 }
 
 /// The refusal of a per-sidecar `<sidecar>.import.json`, naming its
 /// replacement.
 pub fn per_sidecar_config_refusal(config: &Path) -> String {
     format!(
-        "`{}` is a per-sidecar import config, which Click no longer reads; declare its sources as a unit of a `{}` at the project root, remove the config and its lock, and run `click import lock` (see docs/reference/cli/import.md#project-units)",
+        "`{}` is a per-sidecar import config, which Click no longer reads; declare its sources as a unit of a `{}` at the project root, remove the config and its lock, and run `click capture` (see docs/reference/cli/capture.md#project-units)",
         config.display(),
         crate::project::FILE_NAME
     )
+}
+
+/// Captures the configured compilations selected by a sidecar.
+pub fn capture_sidecar(sidecar: &Path) -> Result<(), String> {
+    let source = fs::read_to_string(sidecar)
+        .map_err(|error| format!("read `{}`: {error}", sidecar.display()))?;
+    refuse_per_sidecar_config(sidecar)?;
+    let (project, requested) = project_unit_selection(sidecar, &source)?.ok_or_else(|| {
+        format!(
+            "`{}` selects no configured compiler sources",
+            sidecar.display()
+        )
+    })?;
+    let paths = requested
+        .into_iter()
+        .map(|(name, path)| {
+            path.ok_or_else(|| {
+                format!(
+                    "cannot resolve source `{name}` from `{}`",
+                    sidecar.display()
+                )
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    project.capture_sources(&paths)
 }
 
 /// The project whose units list a sidecar's `verifying` sources, found as the
@@ -1422,14 +1494,26 @@ pub fn directory_contains_mdtests(path: &Path) -> Result<bool, String> {
 pub fn load_sidecar_inputs(
     click_path: &Path,
     project_root: Option<&Path>,
-) -> Result<(String, ClickProject, CInput), String> {
+) -> Result<(String, ClickProject, VerificationInput), String> {
+    load_sidecar_inputs_for_verify(click_path, project_root, true)
+}
+
+/// Loads inputs for interactive verification, optionally refreshing captures.
+pub fn load_sidecar_inputs_for_verify(
+    click_path: &Path,
+    project_root: Option<&Path>,
+    locked: bool,
+) -> Result<(String, ClickProject, VerificationInput), String> {
     let click_source = fs::read_to_string(click_path)
         .map_err(|error| format!("failed to read `{}`: {error}", click_path.display()))?;
     let project = match project_root {
         Some(root) => read_click_project_at_root(click_path, &click_source, root)?,
         None => read_click_project(click_path, &click_source)?,
     };
-    let inputs = read_c_inputs_for_project(click_path, &click_source, &project)?;
+    let target =
+        crate::surface::selected_project_c_target(&project).map_err(|error| error.report())?;
+    let inputs =
+        read_verification_inputs_with_c_target(click_path, &click_source, target, !locked)?;
     Ok((click_source, project, inputs))
 }
 
@@ -1438,7 +1522,7 @@ pub fn load_sidecar_inputs(
 pub struct LoadedTarget {
     pub click_source: String,
     pub project: ClickProject,
-    pub inputs: CInput,
+    pub inputs: VerificationInput,
     /// The parsed container when the target is an mdtest. Its
     /// `click_start_line` maps lines of the Click block to lines of the file.
     pub mdtest: Option<MdTest>,
@@ -1462,21 +1546,38 @@ pub fn load_target_inputs(
     path: &Path,
     project_root: Option<&Path>,
 ) -> Result<LoadedTarget, String> {
-    if !looks_like_mdtest(path) {
-        let (click_source, project, inputs) = load_sidecar_inputs(path, project_root)?;
-        return Ok(LoadedTarget {
-            click_source,
-            project,
-            inputs,
-            mdtest: None,
-        });
+    if looks_like_mdtest(path) {
+        return load_mdtest_target(path, false);
     }
+    load_target_inputs_for_verify(path, project_root, true)
+}
+
+/// Loads an ordinary verification target with the requested capture policy.
+pub fn load_target_inputs_for_verify(
+    path: &Path,
+    project_root: Option<&Path>,
+    locked: bool,
+) -> Result<LoadedTarget, String> {
+    if looks_like_mdtest(path) {
+        return load_mdtest_target(path, locked);
+    }
+    let (click_source, project, inputs) =
+        load_sidecar_inputs_for_verify(path, project_root, locked)?;
+    Ok(LoadedTarget {
+        click_source,
+        project,
+        inputs,
+        mdtest: None,
+    })
+}
+
+fn load_mdtest_target(path: &Path, locked: bool) -> Result<LoadedTarget, String> {
     let mdtest = read_mdtest(path)?;
     let click_source = mdtest
         .click_source
         .clone()
         .ok_or_else(|| format!("mdtest `{}` has no ```click block", path.display()))?;
-    let inputs = prepare_mdtest_inputs(&mdtest)?;
+    let inputs = prepare_mdtest_inputs_with_policy(&mdtest, locked)?;
     let project = read_mdtest_click_project(path, &mdtest, &click_source)?;
     Ok(LoadedTarget {
         click_source,
@@ -1557,6 +1658,10 @@ pub struct MdTest {
     /// body line sits, so positions inside the sidecar can be reported as
     /// positions in the markdown file.
     pub click_start_line: usize,
+    /// Whether the Click fence marks this fixture as a Quick Solve Test.
+    pub quick_solve: bool,
+    /// Whether the fixture must verify with proof search disabled.
+    pub checked_only: bool,
     /// The ```expect block, if the file has one.
     pub expectation: Option<MdTestExpectation>,
 }
@@ -1575,7 +1680,7 @@ pub struct CppMdTestSource {
     pub templates: Vec<String>,
     pub source: String,
     /// Where the fixture's checked-in import lives: the lock and artifact
-    /// `click import lock` writes, under `cpp-imports/<stem>` beside it.
+    /// `click capture` writes, under `cpp-imports/<stem>` beside it.
     pub import_directory: Option<PathBuf>,
 }
 
@@ -1651,6 +1756,8 @@ pub fn parse_mdtest(path: &Path, source: &str) -> Result<MdTest, String> {
         cpp_source: None,
         click_source: None,
         click_start_line: 1,
+        quick_solve: false,
+        checked_only: false,
         expectation: None,
     };
     let lines = source.lines().collect::<Vec<_>>();
@@ -1720,7 +1827,10 @@ pub fn parse_mdtest(path: &Path, source: &str) -> Result<MdTest, String> {
                     ));
                 }
             }
-            Some(BlockKind::Click) => {
+            Some(BlockKind::Click {
+                quick_solve,
+                checked_only,
+            }) => {
                 if mdtest.click_source.replace(body).is_some() {
                     return Err(format!(
                         "`{}` has more than one ```click block",
@@ -1728,6 +1838,8 @@ pub fn parse_mdtest(path: &Path, source: &str) -> Result<MdTest, String> {
                     ));
                 }
                 mdtest.click_start_line = start_line;
+                mdtest.quick_solve = quick_solve;
+                mdtest.checked_only = checked_only;
             }
             Some(BlockKind::Expect) => {
                 let expectation = parse_expectation(path, start_line, &body)?;
@@ -1765,7 +1877,7 @@ pub fn read_mdtest(path: &Path) -> Result<MdTest, String> {
 pub fn read_mdtest_project_if_needed(
     path: &Path,
     click_source: &str,
-    inputs: &CInput,
+    inputs: &VerificationInput,
 ) -> Result<Option<ClickProject>, String> {
     let mdtest = read_mdtest(path)?;
     let container = SourceContainer::new(
@@ -1781,7 +1893,7 @@ pub fn read_mdtest_project_if_needed(
             // Project discovery must not turn an expected lexical refusal into
             // a fixture setup failure. The direct verifier will report the same
             // tokenizer error before it can use any declaration or import.
-            Err(_) if matches!(inputs, CInput::Bundle(_)) => return Ok(None),
+            Err(_) if matches!(inputs, VerificationInput::Bundle(_)) => return Ok(None),
             Err(error) => return Err(error.concise_report()),
         };
     let has_imports = !sites.is_empty();
@@ -1796,7 +1908,7 @@ pub fn read_mdtest_project_if_needed(
             ));
         }
     };
-    if has_imports || has_config || matches!(inputs, CInput::PreparedProgram(_)) {
+    if has_imports || has_config || matches!(inputs, VerificationInput::PreparedProgram(_)) {
         read_mdtest_click_project(path, &mdtest, click_source).map(Some)
     } else {
         Ok(None)
@@ -1806,7 +1918,10 @@ pub fn read_mdtest_project_if_needed(
 /// Loads an mdtest's Click project with each fenced block placed in the
 /// markdown file, so diagnostics in the ```click and ```c blocks name the
 /// line of the `.md` file that holds them rather than a line of the block.
-fn read_mdtest_click_project(
+/// Every tool that names an mdtest's claims loads it this way, so a claim
+/// carries the same `FILE:LINE:COLUMN` name in `click verify`, `click audit`,
+/// `click expand`, and `click profile`.
+pub fn read_mdtest_click_project(
     path: &Path,
     mdtest: &MdTest,
     click_source: &str,
@@ -1838,8 +1953,8 @@ fn cpp_mdtest_import_directory(path: &Path) -> Option<PathBuf> {
 
 /// The lock and artifacts in a C++ import, by their paths inside it.
 fn cpp_import_files(directory: &Path) -> Result<Vec<PathBuf>, String> {
-    let mut files = vec![PathBuf::from(crate::project::LOCK_NAME)];
-    let mut pending = vec![PathBuf::from(".click")];
+    let mut files = Vec::new();
+    let mut pending = vec![PathBuf::from(crate::project::ARTIFACT_DIRECTORY)];
     while let Some(relative) = pending.pop() {
         let entries = fs::read_dir(directory.join(&relative))
             .map_err(|error| format!("failed to read `{}`: {error}", relative.display()))?;
@@ -1879,9 +1994,16 @@ fn copy_cpp_import(from: &Path, to: &Path) -> Result<(), String> {
 /// Prepares the source representation consumed by every mdtest driver. C++
 /// fences go through the same locked semantic import as ordinary C++ sidecars;
 /// they never fall back to the C parser.
-pub fn prepare_mdtest_inputs(mdtest: &MdTest) -> Result<CInput, String> {
+pub fn prepare_mdtest_inputs(mdtest: &MdTest) -> Result<VerificationInput, String> {
+    prepare_mdtest_inputs_with_policy(mdtest, false)
+}
+
+fn prepare_mdtest_inputs_with_policy(
+    mdtest: &MdTest,
+    locked: bool,
+) -> Result<VerificationInput, String> {
     let Some(cpp) = &mdtest.cpp_source else {
-        return Ok(CInput::Bundle(mdtest.c_sources.clone()));
+        return Ok(VerificationInput::Bundle(mdtest.c_sources.clone()));
     };
     let fixture = CppMdTestProject::materialize(cpp)?;
     let checked_in = cpp
@@ -1890,12 +2012,10 @@ pub fn prepare_mdtest_inputs(mdtest: &MdTest) -> Result<CInput, String> {
         .filter(|directory| directory.join(crate::project::LOCK_NAME).is_file());
     if let Some(checked_in) = checked_in {
         copy_cpp_import(checked_in, &fixture.directory)?;
-    } else if let Some(exporter) = std::env::var_os("CLICK_CPP_EXPORTER") {
+    } else if !locked && let Ok(exporter) = crate::languages::cpp::runtime::resolve_exporter() {
         // A fixture written outside the corpus, as a command test writes one,
         // has nothing checked in; the pinned exporter imports it directly.
-        fixture
-            .project
-            .lock_with_cpp_exporter(Some(Path::new(&exporter)))?;
+        fixture.project.lock_with_cpp_exporter(Some(&exporter))?;
     } else {
         return Err(match &cpp.import_directory {
             Some(directory) => format!(
@@ -1912,7 +2032,7 @@ pub fn prepare_mdtest_inputs(mdtest: &MdTest) -> Result<CInput, String> {
         .map_err(|error| format!("{error}\n  for a C++ mdtest, {CPP_IMPORT_REFRESH}"))?;
     match prepared {
         Some(crate::project::UnitSelection::Program(program)) => {
-            Ok(CInput::PreparedProgram(program))
+            Ok(VerificationInput::PreparedProgram(program))
         }
         _ => Err("the C++ mdtest project does not prepare its source".into()),
     }
@@ -2004,7 +2124,10 @@ enum BlockKind {
         profile: String,
         templates: Vec<String>,
     },
-    Click,
+    Click {
+        quick_solve: bool,
+        checked_only: bool,
+    },
     Expect,
 }
 
@@ -2039,6 +2162,12 @@ fn block_kind(path: &Path, line: usize, info: &str) -> Result<Option<BlockKind>,
             }))
         }
         "click" => {
+            let mode = parts.clone().next();
+            let quick_solve = mode == Some("quick-solve");
+            let checked_only = mode == Some("checked-only");
+            if quick_solve || checked_only {
+                parts.next();
+            }
             if let Some(extra) = parts.next() {
                 if extra.starts_with("resource_semantics=") {
                     return Err(retired_resource_semantics_setting(&format!(
@@ -2051,7 +2180,10 @@ fn block_kind(path: &Path, line: usize, info: &str) -> Result<Option<BlockKind>,
                     path.display()
                 ));
             }
-            Ok(Some(BlockKind::Click))
+            Ok(Some(BlockKind::Click {
+                quick_solve,
+                checked_only,
+            }))
         }
         "expect" => {
             if let Some(extra) = parts.next() {
@@ -2221,7 +2353,7 @@ mod tests {
     fn a_per_sidecar_import_config_is_refused_with_its_replacement() {
         let directory = tempfile::tempdir().unwrap();
         let sidecar = directory.path().join("main.click");
-        let source = "verifying \"main.c\";\nint32 one() { ensures result == 1; } by { execute(); simp(); }\n";
+        let source = "verifying \"main.c\";\nint32 one() { ensures result == 1; }\n";
         fs::write(
             directory.path().join("main.c"),
             "int one(void) { return 1; }\n",
@@ -2229,10 +2361,11 @@ mod tests {
         .unwrap();
         fs::write(&sidecar, source).unwrap();
         fs::write(directory.path().join("main.click.import.json"), "{}").unwrap();
-        let error = read_c_inputs(&sidecar, source).err().unwrap();
+        let error = read_verification_inputs(&sidecar, source).err().unwrap();
         assert!(error.contains("main.click.import.json"), "{error}");
         assert!(error.contains("per-sidecar import config"), "{error}");
         assert!(error.contains(crate::project::FILE_NAME), "{error}");
+        assert_eq!(capture_sidecar(&sidecar).unwrap_err(), error);
     }
 
     /// A bare file name has an empty `Path::parent`; it selects the current
@@ -2345,21 +2478,17 @@ mod tests {
             abstract resource token(p: int32*);\n\
             resource cell(p: int32*) { owns p[0..1]; }\n\
             function twice(x: int32) -> int32 { x + x }\n";
-        let theorem = "theorem reflexive(x: int32) { ensures x == x by { simp(); } }\n";
+        let theorem = "theorem reflexive(x: int32) { ensures x == x by { close(); } }\n";
         let entry = "import \"module.click\";\nverifying \"answer.c\";\n\
-            int32 answer() { ensures result == 1; } by { execute(); simp(); }\n";
+            int32 answer() { ensures result == 1; }\n";
         fs::write(root.join("module.click"), module).unwrap();
         fs::write(root.join("theorems.click"), theorem).unwrap();
         fs::write(root.join("entry.click"), entry).unwrap();
         assert!(crate::surface::click_source_is_declaration_module(module));
-        // The arithmetic directive is per file, so a module adopts it too.
-        assert!(crate::surface::click_source_is_declaration_module(
-            "arithmetic \"integer\";\nresource cell(p: int32*) { owns p[0..1]; }\n"
-        ));
         assert!(!crate::surface::click_source_is_declaration_module(theorem));
         assert!(!crate::surface::click_source_is_declaration_module(entry));
         assert!(!crate::surface::click_source_is_declaration_module(
-            "resource cell(p: int32*) { owns p[0..1]; }\nint32 f() { ensures result == 0; } by { execute(); }\n"
+            "resource cell(p: int32*) { owns p[0..1]; }\nint32 f() { ensures result == 0; }\n"
         ));
         let selection = select_sidecars(&root).unwrap();
         assert_eq!(
@@ -2395,7 +2524,8 @@ mod tests {
         )
         .unwrap();
         fs::write(root.join("kern.h"), "int kernel_helper(void);\n").unwrap();
-        let CInput::Bundle(sources) = read_c_inputs(&path, click).unwrap() else {
+        let VerificationInput::Bundle(sources) = read_verification_inputs(&path, click).unwrap()
+        else {
             panic!("a lone sidecar without a manifest reads a source bundle");
         };
         assert!(
@@ -2407,6 +2537,8 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.7s in the parallel gate"]
     fn project_config_selects_pthread_without_sidecar_profile_directives() {
         let root = std::env::temp_dir().join(format!(
             "click-project-profile-{}-{}",
@@ -2414,7 +2546,7 @@ mod tests {
             std::thread::current().name().unwrap_or("test")
         ));
         fs::create_dir_all(&root).unwrap();
-        let click = "verifying \"answer.c\";\nint32 answer() { ensures result == 1; } by { execute(); simp(); }\n";
+        let click = "verifying \"answer.c\";\nint32 answer() { ensures result == 1; }\n";
         let path = root.join("answer.click");
         fs::write(&path, click).unwrap();
         fs::write(
@@ -2428,11 +2560,12 @@ mod tests {
         )
         .unwrap();
         let project = read_click_project(&path, click).unwrap();
-        let CInput::Bundle(sources) = read_c_inputs_for_project(&path, click, &project).unwrap()
+        let VerificationInput::Bundle(sources) =
+            read_verification_inputs_for_project(&path, click, &project).unwrap()
         else {
             panic!("a project without an import manifest loads its C source bundle");
         };
-        let verified = crate::surface::verify_c0_project(&project, &source_refs(&sources)).unwrap();
+        let verified = crate::surface::verify_c_project(&project, &source_refs(&sources)).unwrap();
         assert_eq!(verified.len(), 1);
         assert!(
             verified[0]
@@ -2456,7 +2589,7 @@ mod tests {
         .unwrap();
         let without_runtime = read_click_project(&path, click).unwrap();
         let ordinary =
-            crate::surface::verify_c0_project(&without_runtime, &source_refs(&sources)).unwrap();
+            crate::surface::verify_c_project(&without_runtime, &source_refs(&sources)).unwrap();
         assert_ne!(verified[0].artifact_identity, ordinary[0].artifact_identity);
         assert!(
             ordinary[0]
@@ -2541,7 +2674,7 @@ mod tests {
             r#"{"target":"x86_64-unknown-linux-gnu","runtime":"modeled-pthread"}"#,
         )
         .unwrap();
-        let click = "verifying \"answer.c\";\nint32 answer() { ensures result == 1; } by { execute(); simp(); }\n";
+        let click = "verifying \"answer.c\";\nint32 answer() { ensures result == 1; }\n";
         let path = nested.join("answer.click");
         fs::write(&path, click).unwrap();
         let project = read_click_project(&path, click).unwrap();
@@ -2554,6 +2687,8 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.7s in the parallel gate"]
     fn a_project_file_supplies_its_profile_to_sidecars_in_subdirectories() {
         let root = std::env::temp_dir().join(format!(
             "click-project-root-profile-{}-{}",
@@ -2567,7 +2702,7 @@ mod tests {
             r#"{"target":"x86_64-unknown-linux-gnu","runtime":"modeled-pthread"}"#,
         )
         .unwrap();
-        let click = "verifying \"answer.c\";\nint32 answer() { ensures result == 1; } by { execute(); simp(); }\n";
+        let click = "verifying \"answer.c\";\nint32 answer() { ensures result == 1; }\n";
         let path = nested.join("answer.click");
         fs::write(&path, click).unwrap();
         fs::write(
@@ -2576,11 +2711,12 @@ mod tests {
         )
         .unwrap();
         let project = read_click_project(&path, click).unwrap();
-        let CInput::Bundle(sources) = read_c_inputs_for_project(&path, click, &project).unwrap()
+        let VerificationInput::Bundle(sources) =
+            read_verification_inputs_for_project(&path, click, &project).unwrap()
         else {
             panic!("nested sidecar should use the root-configured bundle");
         };
-        crate::surface::verify_c0_project(&project, &source_refs(&sources)).unwrap();
+        crate::surface::verify_c_project(&project, &source_refs(&sources)).unwrap();
         // A project file in the subdirectory makes it a project of its own:
         // the nearest file wins.
         fs::write(nested.join("click.project.json"), r#"{"mode":"kernel"}"#).unwrap();
@@ -2599,7 +2735,7 @@ mod tests {
     fn tactic(index: usize, name: &str, class: &str) -> TacticEvent {
         TacticEvent {
             source_tactic_path: None,
-            claim: "f.contract".to_string(),
+            claim: "4:1".to_string(),
             tactic_index: index,
             tactic_name: name.to_string(),
             class: class.to_string(),
@@ -2617,19 +2753,16 @@ mod tests {
                 elapsed: Duration::from_millis(700),
                 work: 0,
             },
-            VerificationEvent::TacticStarted(tactic(1, "simp", "smart")),
+            VerificationEvent::TacticStarted(tactic(1, "solve", "smart")),
             VerificationEvent::TacticFinished {
-                tactic: tactic(1, "simp", "smart"),
+                tactic: tactic(1, "solve", "smart"),
                 elapsed: Duration::from_millis(1_900),
                 work: 0,
             },
         ];
         let violations = structured_tactic_budget_violations(&events);
         assert_eq!(violations.len(), 1, "{violations:?}");
-        assert!(
-            violations[0].contains("f.contract 0 step"),
-            "{violations:?}"
-        );
+        assert!(violations[0].contains("4:1 0 step"), "{violations:?}");
         assert!(violations[0].contains("simple budget"), "{violations:?}");
     }
 
@@ -2671,10 +2804,7 @@ mod tests {
         ];
         let violations = structured_tactic_budget_violations(&events);
         assert_eq!(violations.len(), 1, "{violations:?}");
-        assert!(
-            violations[0].contains("f.contract 1 step"),
-            "{violations:?}"
-        );
+        assert!(violations[0].contains("4:1 1 step"), "{violations:?}");
     }
 
     #[test]
@@ -2692,7 +2822,7 @@ mod tests {
         .expect_err("an exhausted budget fails the run");
         assert!(
             masked.starts_with(
-                "click verify exhausted its deterministic whole-run work budget after 11 units (10 limit)"
+                "work limit reached:\n  click verify stopped because the run exhausted its deterministic whole-run work budget after 11 units (10 limit)"
             ) && masked.ends_with("`normalize` goal did not normalize to true"),
             "{masked}"
         );
@@ -2703,10 +2833,11 @@ mod tests {
         })
         .expect_err("a run past its budget is not green");
         assert!(
-            green.contains("after 11 units (10 limit)") && !green.contains("error below"),
+            green.contains("after 11 units (10 limit)")
+                && !green.contains("Details from where the verifier stopped"),
             "{green}"
         );
-        // A message that already names the budget is kept as it is.
+        // A message that already names the stop only needs the heading.
         let named = with_run_limits("click verify", limits, || -> Result<(), String> {
             crate::instrumentation::record_deterministic_work(11);
             assert!(crate::instrumentation::deadline_exceeded());
@@ -2714,7 +2845,9 @@ mod tests {
         })
         .expect_err("an exhausted budget fails the run");
         assert!(
-            named.starts_with("the run exhausted its deterministic whole-run work budget"),
+            named.starts_with(
+                "work limit reached:\n  the run exhausted its deterministic whole-run work budget"
+            ),
             "{named}"
         );
         // Within the budget, the operation's result stands.
@@ -2909,12 +3042,12 @@ mod tests {
         let no_trailing_newline = markdown.trim_end();
         let mdtest = parse_mdtest(Path::new("container.md"), no_trailing_newline).unwrap();
         let replaced = mdtest
-            .replace_click_source(no_trailing_newline, "assumption();")
+            .replace_click_source(no_trailing_newline, "close();")
             .unwrap();
         assert!(!replaced.ends_with('\n'));
         assert!(
             mdtest
-                .replace_click_source(&markdown.replace("step();", "simp();"), "assumption();")
+                .replace_click_source(&markdown.replace("step();", "close();"), "close();")
                 .is_err()
         );
     }
@@ -2929,7 +3062,7 @@ mod tests {
         let project = root.join("project");
         fs::create_dir_all(&project).unwrap();
         fs::write(root.join("actual.c"), "int32 actual() { return 1; }").unwrap();
-        fs::write(project.join("unrelated.c"), "this is not C0").unwrap();
+        fs::write(project.join("unrelated.c"), "this is not C").unwrap();
         let click_path = project.join("proof.click");
         let click_source = "verifying \"../actual.c\";\n";
 
@@ -2999,7 +3132,7 @@ mod tests {
         )
         .unwrap();
         let entry = root.join("entry.click");
-        let source = "import \"models/mid.click\"; theorem ok() { ensures mid(0) == 0 by { unfold(mid(0)); unfold(base(0)); normalize(); } }";
+        let source = "import \"models/mid.click\"; theorem ok() { ensures mid(0) == 0 by { reveal(mid(0)); reveal(base(0)); close(); } }";
         fs::write(&entry, source).unwrap();
         let project = read_click_project(&entry, source).unwrap();
         assert_eq!(project.entry(), "entry.click");
@@ -3032,7 +3165,7 @@ mod tests {
 
         fs::write(
             root.join("outside.click"),
-            "theorem outside() { ensures 0 == 0 by simp(); }",
+            "theorem outside() { ensures 0 == 0 by close(); }",
         )
         .unwrap();
         let escape = "import \"../outside.click\";";

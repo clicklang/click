@@ -23,7 +23,7 @@ uint64 relay(const uint8 *src)
 ```
 
 ```click
-import click::cstr;
+import click::c::string;
 
 verifying "cstr_at_call_map_gives_the_length_of_a_string_a_call_assembles.c";
 
@@ -38,12 +38,10 @@ uint64 measure(uint8* src, uint64 n) {
     requires n < 18446744073709551615u64;
     requires forall (k: uint64) { 0u64 <= k and k < n implies src[k] != '\0' };
     requires src[n] == '\0';
-    requires forall (k: uint64) { 0u64 <= k and k < n + 1u64 implies defined(src[k]) };
+    requires forall (k: uint64) { 0u64 <= k and to_integer(k) < to_integer(n + 1u64) implies defined(src[k]) };
     ensures result == n;
 } by {
     step(string_length, { n: n });
-    execute();
-    simp();
 }
 
 uint64 relay(const uint8* src) {
@@ -52,8 +50,6 @@ uint64 relay(const uint8* src) {
     ensures result == n;
 } by {
     step(string_length, { n: n });
-    execute();
-    simp();
 }
 ```
 

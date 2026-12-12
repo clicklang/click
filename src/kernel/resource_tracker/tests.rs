@@ -2,642 +2,57 @@
 // recorded edges directly, so a stop kind is pinned by the edge that produced
 // it rather than by a proof that happens to reach it.
 use super::*;
-use crate::kernel::intern_c_memory;
+use crate::kernel::intern_memory;
+use crate::kernel::{CompareRelation, MachineIntegerType};
 
-fn block(name: &str) -> PointerBlock {
-    PointerBlock::Concrete(name.to_string())
+fn block(name: &str) -> AddressBase {
+    AddressBase::Concrete(name.to_string())
 }
 
-fn at(block: PointerBlock, offset: i64) -> Pointer {
-    Pointer {
-        block,
-        offset: PointerOffsetTerm::Constant(offset),
-    }
+fn at(block: AddressBase, offset: i64) -> Address {
+    Address::new(block, AddressOffset::constant(offset))
 }
 
-fn one() -> CValue {
-    CValue::Int32(Bitvector32Term::Constant(1))
+fn one() -> ProgramValue {
+    crate::kernel::test_terms::int32_literal_value(1)
 }
 
-fn point(memory: &CMemory) -> ProgramPoint {
-    ProgramPoint::at(&intern_c_memory(memory.clone()))
+fn point(memory: &SymbolicMemory) -> ProgramPoint {
+    ProgramPoint::at(&intern_memory(memory.clone()))
 }
 
-fn entry_memory() -> CMemory {
-    CMemory::new()
+fn entry_memory() -> SymbolicMemory {
+    SymbolicMemory::new()
         .with_block(block("global:g"), 16)
         .with_block(block("global:h"), 16)
         .with_block(block("local:f:i"), 4)
 }
 
-/// A store the kernel proves is in another object leaves both a cell and a
-/// block fact alone, so both points name one version.
+/// A release edge's base is the memory the `free` started from, with the
+/// constructor that made it: a trace legend explains it, and a walk across
+/// the release reaches the history before it. A base interned after the
+/// release dropped its live entry was a state no constructor recorded,
+/// printed as an internal error in every trace through a `free`.
 #[test]
-fn a_store_to_another_object_keeps_one_version() {
-    let entry = entry_memory();
-    let after = entry.clone().store(at(block("local:f:i"), 0), one());
-    let cell = at(block("global:g"), 0);
-    assert_eq!(
-        same(
-            Resource::Cell {
-                pointer: &cell,
-                bytes: 4
-            },
-            &point(&after),
-            &point(&entry)
-        ),
-        Sameness::Same
-    );
-    assert_eq!(
-        same(
-            Resource::Block(&block("global:g")),
-            &point(&after),
-            &point(&entry)
-        ),
-        Sameness::Same
-    );
-}
-
-/// A store to the queried address changed it, and the answer names the
-/// address that was written.
-#[test]
-fn a_store_to_the_cell_reports_changed() {
-    let entry = entry_memory();
-    let written = at(block("global:g"), 0);
-    let after = entry.clone().store(written.clone(), one());
-    let outcome = same(
-        Resource::Cell {
-            pointer: &written,
-            bytes: 4,
-        },
-        &point(&after),
-        &point(&entry),
-    );
-    let Sameness::Changed { at: stopped, by } = outcome else {
-        panic!("a store to the cell is a change, not {outcome:?}");
-    };
-    assert_eq!(stopped, Some(point(&after)));
-    assert_eq!(
-        by.change,
-        Change::Store {
-            pointer: written.clone()
-        }
-    );
-    assert_eq!(by.reason, StopReason::Affected);
-}
-
-/// A narrow store inside a wide cell changed it, whatever the addresses are
-/// called. Carrying a width on a cell resource is exactly what makes this
-/// answer reachable: `global:g + 4` is a different address from `global:g` by
-/// every ladder there is, and it writes the fifth byte of the eight-byte cell
-/// at `global:g`. The same store does miss a four-byte cell there.
-#[test]
-fn a_narrow_store_inside_a_wide_cell_reports_changed() {
-    let entry = entry_memory();
-    let cell = at(block("global:g"), 0);
-    for offset in 1..8 {
-        let written = at(block("global:g"), offset);
-        let after = entry
-            .clone()
-            .store(written, CValue::UInt8(Bitvector32Term::Constant(7)));
-        assert_ne!(
-            same(
-                Resource::Cell {
-                    pointer: &cell,
-                    bytes: 8,
-                },
-                &point(&after),
-                &point(&entry)
-            ),
-            Sameness::Same,
-            "a one-byte store at offset {offset} writes the eight-byte cell at offset 0"
-        );
-        let four_byte_answer = same(
-            Resource::Cell {
-                pointer: &cell,
-                bytes: 4,
-            },
-            &point(&after),
-            &point(&entry),
-        );
-        if offset >= 4 {
-            assert_eq!(
-                four_byte_answer,
-                Sameness::Same,
-                "a one-byte store at offset {offset} misses the four-byte cell at offset 0"
-            );
-        } else {
-            assert_ne!(
-                four_byte_answer,
-                Sameness::Same,
-                "a one-byte store at offset {offset} writes the four-byte cell at offset 0"
-            );
-        }
-    }
-}
-
-/// A store through a spelling the kernel cannot separate from the cell is
-/// `Unknown`, not `Changed`: the cell may well be untouched, and what is
-/// missing is a proof of distinctness, which the answer names.
-#[test]
-fn a_store_that_may_alias_reports_unknown_and_the_check_it_needs() {
-    let entry = entry_memory();
-    let written = at(PointerBlock::Symbolic(Variable(77)), 0);
-    let after = entry.clone().store(written.clone(), one());
-    let cell = at(block("global:g"), 0);
-    let outcome = same(
-        Resource::Cell {
-            pointer: &cell,
-            bytes: 4,
-        },
-        &point(&after),
-        &point(&entry),
-    );
-    let Sameness::Unknown { at: stopped, why } = outcome else {
-        panic!("an unseparated store is unknown, not {outcome:?}");
-    };
-    assert_eq!(stopped, Some(point(&after)));
-    assert_eq!(why.change, Change::Store { pointer: written });
-    assert_eq!(
-        why.reason,
-        StopReason::NotShownSeparate(SeparationCheck::PointerDistinctness)
-    );
-}
-
-/// A call's checked write set is separation evidence for a cell outside it,
-/// and the reason a cell inside it cannot be carried.
-#[test]
-fn a_call_havoc_carries_a_cell_outside_its_write_set_only() {
-    let entry = entry_memory();
-    let ranges = vec![CMemoryRange::new(
-        at(block("global:g"), 0),
-        Bitvector32Term::Constant(0),
-        Bitvector32Term::Constant(4),
-    )];
-    let after =
-        entry
-            .clone()
-            .with_call_memory_havoc(Variable(901), &ranges, &PureFactContext::new(), None);
-    let outside = at(block("global:h"), 0);
-    assert_eq!(
-        same(
-            Resource::Cell {
-                pointer: &outside,
-                bytes: 4
-            },
-            &point(&after),
-            &point(&entry)
-        ),
-        Sameness::Same,
-        "a cell in another object is outside every range the call declared"
-    );
-
-    let inside = at(block("global:g"), 0);
-    let outcome = same(
-        Resource::Cell {
-            pointer: &inside,
-            bytes: 4,
-        },
-        &point(&after),
-        &point(&entry),
-    );
-    let Sameness::Unknown { why, .. } = outcome else {
-        panic!("a call that may write the cell is unknown, not {outcome:?}");
-    };
-    assert_eq!(why.change, Change::Call { ranges });
-    assert_eq!(
-        why.reason,
-        StopReason::NotShownSeparate(SeparationCheck::RangeDisjointness)
-    );
-}
-
-/// One rule, one answer: a checked write set entirely in objects proven
-/// distinct from the subject carries both a cell and a whole block across a
-/// call, and a write set in the subject's own object carries neither.
-#[test]
-fn a_call_havoc_carries_a_block_outside_its_write_set_only() {
-    let entry = entry_memory();
-    let ranges = vec![CMemoryRange::new(
-        at(block("global:g"), 0),
-        Bitvector32Term::Constant(0),
-        Bitvector32Term::Constant(4),
-    )];
-    let after =
-        entry
-            .clone()
-            .with_call_memory_havoc(Variable(903), &ranges, &PureFactContext::new(), None);
-    assert_eq!(
-        same(
-            Resource::Block(&block("global:h")),
-            &point(&after),
-            &point(&entry)
-        ),
-        Sameness::Same,
-        "another file-scope object is proven distinct from every range the call declared"
-    );
-
-    let outcome = same(
-        Resource::Block(&block("global:g")),
-        &point(&after),
-        &point(&entry),
-    );
-    let Sameness::Unknown { why, .. } = outcome else {
-        panic!("a call that may write the block is unknown, not {outcome:?}");
-    };
-    assert_eq!(
-        why.change,
-        Change::Call {
-            ranges: ranges.clone()
-        }
-    );
-    assert_eq!(
-        why.reason,
-        StopReason::NotShownSeparate(SeparationCheck::WholeBlockAgreement)
-    );
-
-    // An array parameter and a global are two known, differing spellings of
-    // possibly one object, so a write set naming the global separates from
-    // neither.
-    let outcome = same(
-        Resource::Block(&PointerBlock::ExternalArgument),
-        &point(&after),
-        &point(&entry),
-    );
-    assert!(
-        matches!(outcome, Sameness::Unknown { .. }),
-        "a global write set is not separate from an array argument, and got {outcome:?}"
-    );
-}
-
-/// A loop havoc forgets this block's cached cell values whatever its write set
-/// says, and is crossed all the same when the write set is in another object:
-/// forgetting a cached value removes what the newer snapshot knows, and the
-/// argument names the older one, whose values stay true of an object the write
-/// set excludes.
-///
-/// This is a unit test because no C loop reaches it yet: the loop rule
-/// assembles its abstract head memory by rebuilding the snapshot's maps, which
-/// records no derivation edge, so the recorded execution stops connecting the
-/// two points one step below the havoc.
-#[test]
-fn a_loop_havoc_carries_a_block_outside_its_checked_write_set() {
-    let entry = entry_memory().store(at(block("global:h"), 0), one());
-    let ranges = vec![CMemoryRange::new(
-        at(block("global:g"), 0),
-        Bitvector32Term::Constant(0),
-        Bitvector32Term::Constant(4),
-    )];
-    let after = entry.clone().with_loop_memory_havoc_preserving_loans(
-        Variable(904),
-        &std::collections::BTreeSet::new(),
-        Some(&ranges),
-        None,
-    );
-    assert!(
-        !after.has_known_cell_at(&at(block("global:h"), 0)),
-        "the havoc drops the subject's cached values, which is what makes this the hard case"
-    );
-    assert_eq!(
-        same(
-            Resource::Block(&block("global:h")),
-            &point(&after),
-            &point(&entry)
-        ),
-        Sameness::Same,
-        "a checked write set in another object leaves this one's contents alone"
-    );
-    let outcome = same(
-        Resource::Block(&block("global:g")),
-        &point(&after),
-        &point(&entry),
-    );
-    assert!(
-        matches!(outcome, Sameness::Unknown { .. }),
-        "the object the loop declared it may write is not carried, and got {outcome:?}"
-    );
-}
-
-/// A loop with no checked footprint is an unconditional barrier, and the
-/// answer says so rather than naming a separation nothing could supply.
-#[test]
-fn a_loop_without_a_write_set_needs_no_separation_check() {
-    let entry = entry_memory();
-    let after = entry.clone().with_loop_memory_havoc_preserving_loans(
-        Variable(902),
-        &std::collections::BTreeSet::new(),
-        None,
-        None,
-    );
-    let cell = at(block("global:g"), 0);
-    let outcome = same(
-        Resource::Cell {
-            pointer: &cell,
-            bytes: 4,
-        },
-        &point(&after),
-        &point(&entry),
-    );
-    let Sameness::Unknown { why, .. } = outcome else {
-        panic!("an unchecked loop havoc is unknown, not {outcome:?}");
-    };
-    assert_eq!(why.change, Change::Loop { ranges: None });
-    assert_eq!(
-        why.reason,
-        StopReason::NotShownSeparate(SeparationCheck::NoCheckedWriteSet)
-    );
-}
-
-/// A bare declaration writes nothing, so one rule carries both resources
-/// across it: the declared object has its own `blocks` key, and a block
-/// proven distinct from it keeps its extent, cells, overlays, liveness and
-/// heap status. `mdtests/array_fact_survives_a_declaration.md` is the user's
-/// view of the same step.
-#[test]
-fn a_declaration_of_another_object_keeps_one_version() {
-    let entry = entry_memory();
-    let after = entry.clone().with_block(block("local:f:t"), 4);
-    let cell = at(block("global:g"), 0);
-    assert_eq!(
-        same(
-            Resource::Cell {
-                pointer: &cell,
-                bytes: 4
-            },
-            &point(&after),
-            &point(&entry)
-        ),
-        Sameness::Same,
-        "a declaration writes no cell"
-    );
-    assert_eq!(
-        same(
-            Resource::Block(&block("global:g")),
-            &point(&after),
-            &point(&entry)
-        ),
-        Sameness::Same,
-        "a declaration of another object writes nothing this block contains"
-    );
-}
-
-/// The block's *own* declaration is the step that created it, so it is a
-/// change rather than a missing separation — and a declaration nothing
-/// separates from this block still stops the walk.
-#[test]
-fn a_block_does_not_cross_its_own_declaration_or_an_unseparated_one() {
-    let entry = entry_memory();
-    let own = entry.clone().with_block(block("global:k"), 16);
-    let subject = block("global:k");
-    let outcome = same(Resource::Block(&subject), &point(&own), &point(&entry));
-    let Sameness::Changed { by, .. } = outcome else {
-        panic!("a block's own declaration is a change, not {outcome:?}");
-    };
-    assert_eq!(
-        by.change,
-        Change::Declaration {
-            block: block("global:k")
-        }
-    );
-    assert_eq!(by.reason, StopReason::Affected);
-
-    // A symbolic block is a logic variable later facts may constrain to any
-    // address, so nothing separates it from the declared object.
-    let symbolic = PointerBlock::Symbolic(Variable(81));
-    let after = entry.clone().with_block(block("local:f:t"), 4);
-    let outcome = same(Resource::Block(&symbolic), &point(&after), &point(&entry));
-    let Sameness::Unknown { why, .. } = outcome else {
-        panic!("an unseparated declaration stops a block fact, and got {outcome:?}");
-    };
-    assert_eq!(
-        why.reason,
-        StopReason::NotShownSeparate(SeparationCheck::WholeBlockAgreement)
-    );
-}
-
-/// Releasing an object proven distinct from this one leaves everything the
-/// block contains, so both resources cross it — and releasing the block's own
-/// object is a change, not a missing separation.
-///
-/// A heap allocation is the reachable case: `mdtests/…_freeing_the_array.md` is
-/// the user's view of the negative, and the positive is here because a `free`
-/// of a distinct object is only reachable after a `malloc`, whose branch
-/// continuation the recorded execution does not connect across.
-#[test]
-fn a_release_of_another_object_keeps_one_version() {
-    let heap = PointerBlock::Heap(1);
-    let fresh = Pointer {
-        block: heap.clone(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
+fn a_release_is_based_on_the_memory_it_started_from() {
+    let fresh = Address::new(AddressBase::Heap(1), AddressOffset::constant(0));
     let live = entry_memory()
-        .with_heap_allocation_claim(fresh.clone(), 16)
+        .with_heap_allocation_claim(fresh.clone(), AllocationSize::int32(16))
         .expect("a fresh allocation claim");
-    let freed = live
-        .clone()
-        .free_heap_block(&fresh, &PureFactContext::new())
-        .expect("the allocation is live, so it can be released");
-
-    // The release edge records a base that is not the pre-free state -- the
-    // producer interns it after dropping the live entry -- so this asks the
-    // walk directly whether it crossed the release rather than comparing two
-    // program points across it.
-    let crossed = last_same(Resource::Block(&block("global:g")), &point(&freed))
-        .expect("a block always has a last-same point");
-    assert_ne!(
-        crossed.point,
-        point(&freed),
-        "a released heap object is proven distinct from a global, so the walk crosses it"
+    let before = intern_memory(live.clone());
+    let freed = intern_memory(
+        live.free_heap_block(&fresh, &PureFactContext::new())
+            .expect("the allocation is live, so it can be released"),
     );
-
-    let own = last_same(Resource::Block(&heap), &point(&freed))
-        .expect("a block always has a last-same point");
-    assert_eq!(own.point, point(&freed));
-    assert_eq!(own.stopped_by.change, Change::Free { allocation: fresh });
-    assert_eq!(own.stopped_by.reason, StopReason::Affected);
-}
-
-/// An allocation the caller's object could be a subrange of is not separate
-/// from it: a contract may claim `ExternalArgument` memory, which is the block
-/// every array parameter of a function shares.
-#[test]
-fn a_release_inside_the_argument_object_stops_a_block_fact() {
-    let inside = Pointer {
-        block: PointerBlock::ExternalArgument,
-        offset: PointerOffsetTerm::Constant(0),
+    let derivation = freed.derivation().expect("a release records its edge");
+    let MemoryDerivation::HeapFreed { base, .. } = derivation.as_ref() else {
+        panic!("a release records a `HeapFreed` edge");
     };
-    let live = entry_memory()
-        .with_heap_allocation_claim(inside.clone(), 16)
-        .expect("a fresh allocation claim");
-    let freed = live
-        .free_heap_block(&inside, &PureFactContext::new())
-        .expect("the allocation is live, so it can be released");
-    let stopped = last_same(
-        Resource::Block(&PointerBlock::ExternalArgument),
-        &point(&freed),
-    )
-    .expect("a block always has a last-same point");
-    assert_eq!(
-        stopped.point,
-        point(&freed),
-        "a release inside the argument object must stop the walk"
+    assert_eq!(base, &before, "the edge starts from the pre-free memory");
+    assert!(
+        base.memory().diagnostic_construction().is_some(),
+        "the base keeps the constructor that produced it"
     );
-    assert_eq!(
-        stopped.stopped_by.reason,
-        StopReason::Affected,
-        "the object released is the one the fact reads through"
-    );
-}
-
-/// A local's lifetime ending retires that object alone, so a block proven
-/// distinct from it crosses the step and the retired block itself does not.
-#[test]
-fn a_lifetime_end_of_another_local_keeps_one_version() {
-    let entry = entry_memory();
-    let retired = entry.without_local_block(&block("local:f:i"));
-    assert_eq!(
-        same(
-            Resource::Block(&block("global:g")),
-            &point(&retired),
-            &point(&entry)
-        ),
-        Sameness::Same,
-        "another function-local object is proven distinct from a global"
-    );
-    let outcome = same(
-        Resource::Block(&block("local:f:i")),
-        &point(&retired),
-        &point(&entry),
-    );
-    let Sameness::Changed { by, .. } = outcome else {
-        panic!("a block's own lifetime ending is a change, not {outcome:?}");
-    };
-    assert_eq!(
-        by.change,
-        Change::LifetimeEnd {
-            block: block("local:f:i")
-        }
-    );
-    assert_eq!(by.reason, StopReason::Affected);
-}
-
-/// An allocation request with no address yet records only that request, and
-/// nothing that decides what a read of a block sees consults it. The pin is
-/// that the step changes no extent, no cell, no overlay, no liveness and no
-/// heap status other than the pending maps.
-#[test]
-fn a_pending_allocation_records_nothing_a_block_can_observe() {
-    let entry = entry_memory();
-    let requested = entry.clone().with_pending_heap_allocation(
-        Pointer {
-            block: PointerBlock::Symbolic(Variable(1_000)),
-            offset: PointerOffsetTerm::Constant(0),
-        },
-        Bitvector32Term::Constant(16),
-        false,
-    );
-    assert_eq!(entry.blocks, requested.blocks);
-    assert_eq!(entry.cells, requested.cells);
-    assert_eq!(entry.union_cells, requested.union_cells);
-    assert_eq!(
-        entry.forgotten.ended_local_blocks,
-        requested.forgotten.ended_local_blocks
-    );
-    let same_heap_but_pending = CHeapMemory {
-        pending_allocations: entry.heap.pending_allocations.clone(),
-        ..requested.heap.as_ref().clone()
-    };
-    assert_eq!(
-        &same_heap_but_pending,
-        entry.heap.as_ref(),
-        "a pending request must change nothing else about the heap"
-    );
-
-    for subject in [
-        PointerBlock::ExternalArgument,
-        block("global:g"),
-        PointerBlock::Symbolic(Variable(1_000)),
-    ] {
-        assert_eq!(
-            same(
-                Resource::Block(&subject),
-                &point(&requested),
-                &point(&entry)
-            ),
-            Sameness::Same,
-            "a pending request is separate from every block, including {subject:?}"
-        );
-    }
-}
-
-/// With one point and no second one to compare against, the tracker reports
-/// the step that ended the last stretch of agreement — and reports `Same`
-/// when the recorded history holds no such step.
-#[test]
-fn one_sided_explanation_reaches_the_beginning_of_the_history() {
-    let entry = entry_memory();
-    let cell = at(block("global:g"), 0);
-    let explanation = explain_last_same(
-        Resource::Cell {
-            pointer: &cell,
-            bytes: 4,
-        },
-        &point(&entry),
-    );
-    assert_eq!(explanation.outcome, Sameness::Same);
-    assert_eq!(explanation.there, None);
-
-    let written = at(PointerBlock::Symbolic(Variable(78)), 0);
-    let after = entry.store(written.clone(), one());
-    let explanation = explain_last_same(
-        Resource::Cell {
-            pointer: &cell,
-            bytes: 4,
-        },
-        &point(&after),
-    );
-    let Some((_, stop)) = explanation.outcome.blocking_step() else {
-        panic!("an unseparated store is a blocking step");
-    };
-    assert_eq!(stop.change, Change::Store { pointer: written });
-    assert_eq!(
-        explanation.resource,
-        OwnedResource::Cell {
-            pointer: cell,
-            bytes: 4
-        }
-    );
-}
-
-/// The bounded report counts the steps it crossed after the blocking one
-/// instead of listing them.
-#[test]
-fn an_explanation_counts_the_steps_it_crossed() {
-    let entry = entry_memory();
-    let blocked = entry
-        .clone()
-        .store(at(PointerBlock::Symbolic(Variable(79)), 0), one());
-    let after = blocked
-        .clone()
-        .store(at(block("local:f:i"), 0), one())
-        .store(at(block("global:h"), 0), one());
-    let cell = at(block("global:g"), 0);
-    let explanation = explain(
-        Resource::Cell {
-            pointer: &cell,
-            bytes: 4,
-        },
-        &point(&after),
-        &point(&entry),
-    );
-    assert_eq!(
-        explanation
-            .outcome
-            .blocking_step()
-            .and_then(|(at, _)| at.cloned()),
-        Some(point(&blocked))
-    );
-    assert_eq!(explanation.crossed_after, 2);
-    assert_eq!(explanation.there, Some(point(&entry)));
 }
 
 /// Two facts that differ only in which version they read: the tracker names
@@ -649,19 +64,20 @@ fn a_version_mismatch_names_the_resource_and_both_points() {
     let cell = at(block("global:g"), 0);
     let after = entry
         .clone()
-        .store(at(PointerBlock::Symbolic(Variable(80)), 0), one());
-    let load = |memory: &CMemory| {
-        Bitvector32Term::MemoryLoad(
-            intern_c_memory(memory.clone()),
+        .store(at(AddressBase::Symbolic(Variable(80)), 0), one());
+    let load = |memory: &SymbolicMemory| {
+        OldMachineTerm::read_named(
+            ProgramPoint::at(&(intern_memory(memory.clone()))),
             Box::new(cell.clone()),
-            crate::kernel::LoadKind::Bits32,
+            crate::kernel::LoadKind::Int32,
         )
     };
-    let fact = |memory: &CMemory| {
-        Proposition::ConditionIs(
-            ConditionTerm::Bitvector32Equal(
-                Box::new(load(memory)),
-                Box::new(Bitvector32Term::Constant(5)),
+    let fact = |memory: &SymbolicMemory| {
+        Proposition::condition_is(
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [&load(memory), &OldMachineTerm::constant(5)],
             ),
             true,
         )
@@ -669,12 +85,13 @@ fn a_version_mismatch_names_the_resource_and_both_points() {
     assert_eq!(
         version_mismatch(&fact(&after), &fact(&entry)),
         Some((
-            // The fact spells a raw `MemoryLoad`; the cell resource it reads
-            // stands for every read of that address, so it is the widest
-            // scalar access, which the load's own kind fits inside.
+            // This unobserved word read retains the conservative pointer-word
+            // width. A typed producer can record its precise scalar width.
             OwnedResource::Cell {
                 pointer: cell.clone(),
-                bytes: super::widest_scalar_access_bytes(),
+                bytes: crate::kernel::AccessExtent::from(
+                    crate::kernel::LoadKind::Int32.unrecorded_access_byte_width()
+                ),
             },
             point(&after),
             point(&entry)
@@ -682,38 +99,15 @@ fn a_version_mismatch_names_the_resource_and_both_points() {
     );
     assert_eq!(version_mismatch(&fact(&entry), &fact(&entry)), None);
 
-    let other = Proposition::ConditionIs(
-        ConditionTerm::Bitvector32Equal(
-            Box::new(Bitvector32Term::Constant(5)),
-            Box::new(Bitvector32Term::Constant(5)),
+    let other = Proposition::condition_is(
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [&OldMachineTerm::constant(5), &OldMachineTerm::constant(5)],
         ),
         true,
     );
     assert_eq!(version_mismatch(&fact(&after), &other), None);
-}
-
-/// The version memos are keyed by interned snapshot, and interning dedups by
-/// content, so an entry left behind by one verification would answer a
-/// content-equal query in the next one from a history that verification never
-/// built. `VerificationSession` clears them with the other canonical-form
-/// caches.
-#[test]
-fn a_session_reset_empties_the_version_memos() {
-    let memory = entry_memory().store(at(block("local:f:i"), 0), one());
-    last_same_point(
-        Resource::Block(&PointerBlock::ExternalArgument),
-        &point(&memory),
-    );
-    assert!(
-        block_epoch_memo_len() > 0,
-        "the walk should have recorded its answer"
-    );
-    crate::kernel::memory_provenance::clear_canonical_form_caches();
-    assert_eq!(
-        block_epoch_memo_len(),
-        0,
-        "a session reset must not leave one verification's versions for the next"
-    );
 }
 
 /// The kinds whose versions are values in two saved states rather than points
@@ -725,7 +119,10 @@ mod saved_states {
 
     fn schema() -> ResourceFieldSchema {
         ResourceFieldSchema::new(vec![
-            ("rank".into(), ResourceFieldType::C(CType::Int32)),
+            (
+                "rank".into(),
+                ResourceFieldType::Program(ProgramType::Int32),
+            ),
             ("mark".into(), ResourceFieldType::Integer),
         ])
         .unwrap()
@@ -733,12 +130,12 @@ mod saved_states {
 
     fn instance(identity: u64, rank: u32, mark: i64) -> ResourceInstance {
         ResourceInstance::new(
-            Variable(identity),
+            InstanceId::from_variable(Variable(identity)),
             "cell".into(),
-            vec![CValue::Int32(Bitvector32Term::Constant(7)).into()].into(),
+            vec![crate::kernel::test_terms::int32_literal_value(7).into()].into(),
             schema(),
             vec![
-                AlgebraicValue::C(CValue::Int32(Bitvector32Term::Constant(rank))),
+                AlgebraicValue::Program(crate::kernel::test_terms::int32_literal_value(rank)),
                 AlgebraicValue::Integer(IntegerTerm::constant(num_bigint::BigInt::from(mark))),
             ]
             .into(),
@@ -746,15 +143,15 @@ mod saved_states {
         .unwrap()
     }
 
-    fn holding(identity: u64, rank: u32, mark: i64) -> CState {
-        CState::new().with_resource_context(ResourceContext::new().unchecked_with_fact(
-            CResourceFact::own(CResource::Instance(instance(identity, rank, mark))),
+    fn holding(identity: u64, rank: u32, mark: i64) -> ExecutionState {
+        ExecutionState::new().with_resource_context(ResourceContext::new().unchecked_with_fact(
+            ResourceFact::own(Resource::Instance(instance(identity, rank, mark))),
         ))
     }
 
-    fn rank() -> Resource<'static> {
-        Resource::ModelField {
-            identity: Variable(1),
+    fn rank() -> TrackedResource<'static> {
+        TrackedResource::ModelField {
+            identity: InstanceId::from_variable(Variable(1)),
             children: &[],
             field_index: 0,
         }
@@ -811,7 +208,7 @@ mod saved_states {
     #[test]
     fn a_consumed_instance_is_unknown() {
         let entry = holding(1, 3, 0);
-        let consumed = CState::new();
+        let consumed = ExecutionState::new();
         assert_eq!(
             same_at_states(rank(), StatePoint::at(&consumed), StatePoint::at(&entry)),
             not_held(true, false),
@@ -830,8 +227,8 @@ mod saved_states {
     fn another_identity_is_another_resource() {
         let entry = holding(1, 3, 0);
         let after = holding(1, 3, 0);
-        let other = Resource::ModelField {
-            identity: Variable(2),
+        let other = TrackedResource::ModelField {
+            identity: InstanceId::from_variable(Variable(2)),
             children: &[],
             field_index: 0,
         };
@@ -848,8 +245,8 @@ mod saved_states {
         let entry = holding(1, 3, 0);
         let after = holding(1, 3, 0);
         let child = &["left".to_string()];
-        let field = Resource::ModelField {
-            identity: Variable(1),
+        let field = TrackedResource::ModelField {
+            identity: InstanceId::from_variable(Variable(1)),
             children: child,
             field_index: 0,
         };
@@ -857,17 +254,6 @@ mod saved_states {
             same_at_states(field, StatePoint::at(&after), StatePoint::at(&entry)),
             not_held(true, true)
         );
-    }
-
-    /// A model field has no naming path: no term is named by one of these
-    /// points, so there is no oldest point to be, exactly as for a footprint.
-    #[test]
-    fn a_model_field_has_no_naming_walk() {
-        let memory = entry_memory();
-        let resource = rank();
-        assert!(last_same_point(resource, &point(&memory)).is_none());
-        assert!(last_same(resource, &point(&memory)).is_none());
-        assert!(resource.lives_in_a_saved_state());
     }
 
     /// The explanation a refusal is built from carries the answer and no
@@ -903,19 +289,19 @@ mod footprints {
         Evidence, FootprintSeparation, Separation, StepEffect, affects,
     };
 
-    fn bytes(base: Pointer, count: u32) -> CMemoryRange {
-        CMemoryRange::new_with_element_width(
+    fn bytes(base: Address, count: u32) -> MemoryRange {
+        MemoryRange::new_with_element_width(
             base,
-            Bitvector32Term::Constant(0),
-            Bitvector32Term::Constant(count),
+            OldMachineTerm::constant(0),
+            OldMachineTerm::constant(count),
             1,
         )
     }
 
     /// The rule's answer for the step that produced `after`, asked about a
     /// footprint that is `Some(ranges)` when the kernel could name it.
-    fn effect(after: &CMemory, ranges: Option<&[CMemoryRange]>) -> StepEffect {
-        let produced = intern_c_memory(after.clone());
+    fn effect(after: &SymbolicMemory, ranges: Option<&[MemoryRange]>) -> StepEffect {
+        let produced = intern_memory(after.clone());
         let derivation = produced
             .derivation()
             .expect("the constructed step records an edge");
@@ -924,8 +310,8 @@ mod footprints {
             derivation.as_ref(),
             &produced,
             match ranges {
-                Some(ranges) => Resource::Ranges(ranges),
-                None => Resource::AnyMemory,
+                Some(ranges) => TrackedResource::Ranges(ranges),
+                None => TrackedResource::AnyMemory,
             },
             &Evidence {
                 assumptions: &no_facts,
@@ -966,7 +352,7 @@ mod footprints {
     /// and removing one more often is the safe direction.
     #[test]
     fn a_store_through_an_argument_reaches_every_stated_footprint() {
-        let after = entry_memory().store(at(PointerBlock::ExternalArgument, 64), one());
+        let after = entry_memory().store(at(AddressBase::ExternalArgument, 64), one());
         let footprint = [bytes(at(block("global:g"), 0), 4)];
         assert!(!matches!(
             effect(&after, Some(&footprint)),
@@ -981,9 +367,9 @@ mod footprints {
     #[test]
     fn a_store_through_a_loaded_pointer_reaches_every_stated_footprint() {
         let cells = entry_memory();
-        let source = intern_c_memory(cells.clone());
-        let p = Pointer::loaded_value(&source, &at(block("global:cells"), 0));
-        let q = Pointer::loaded_value(&source, &at(block("global:cells"), 8));
+        let source = intern_memory(cells.clone());
+        let p = Address::loaded_value(&source, &at(block("global:cells"), 0));
+        let q = Address::loaded_value(&source, &at(block("global:cells"), 8));
         let after = cells.store(q.offset_by_bytes(8), one());
         for footprint in [[bytes(p.clone(), 8)], [bytes(at(block("global:g"), 0), 4)]] {
             assert!(
@@ -1015,143 +401,38 @@ mod footprints {
     }
 }
 
-/// A store at an index the path's facts place off a cell is crossed when the
-/// cell's value is read on that path, and only there. The store dropped the
-/// cached cell, so the snapshot after it answers nothing by itself, and the
-/// assumption-free naming walk stops at the store. Under `u != 0` the value
-/// is the earlier `3`; under `u == 0`, or with no fact about `u`, there is
-/// none — never the `3`.
-#[test]
-fn a_cell_value_on_a_path_crosses_only_a_store_its_facts_place_elsewhere() {
-    let cell = at(block("global:g"), 0);
-    let index = Bitvector32Term::Variable(Variable(0));
-    let written = Pointer {
-        block: block("global:g"),
-        offset: PointerOffsetTerm::Int32Scaled {
-            value: Box::new(index.clone()),
-            byte_width: 4,
-        },
-    };
-    let three = CValue::Int32(Bitvector32Term::Constant(3));
-    let no_facts = PureFactContext::new();
-    let after = entry_memory()
-        .store(cell.clone(), three.clone())
-        .without_possible_aliasing_cells(&written, 4, &no_facts)
-        .store(written, CValue::Int32(Bitvector32Term::Constant(7)));
-    assert_eq!(after.known_value(&cell), None, "the store dropped the cell");
-    let after = intern_c_memory(after);
-    let index_is_zero = |value| {
-        PureFactContext::new().assume_proposition(Proposition::ConditionIs(
-            ConditionTerm::equal(index.clone(), Bitvector32Term::Constant(0)),
-            value,
-        ))
-    };
-    assert_eq!(
-        cell_value_on_path(&after, &cell, 4, &index_is_zero(false)),
-        Some(three)
-    );
-    assert_eq!(
-        cell_value_on_path(&after, &cell, 4, &index_is_zero(true)),
-        None
-    );
-    assert_eq!(cell_value_on_path(&after, &cell, 4, &no_facts), None);
-}
-
-#[test]
-fn branch_join_preserves_uncached_reads_only_when_every_arm_agrees() {
-    for bytes in [4, 8] {
-        let cell = at(block("global:g"), 0);
-        let other = at(block("global:h"), 0);
-        let before = entry_memory();
-        let first = before.clone().store(other.clone(), one());
-        let second = before
-            .clone()
-            .store(other, CValue::Int32(Bitvector32Term::Constant(2)));
-        let joined = first
-            .clone()
-            .with_interface_memory_havoc(
-                Variable(981001),
-                &std::collections::BTreeSet::<crate::kernel::PointerBlock>::new(),
-                &[&first, &second],
-            )
-            .unwrap();
-        assert!(joined.known_value(&cell).is_none());
-        assert_eq!(
-            same(
-                Resource::Cell {
-                    pointer: &cell,
-                    bytes
-                },
-                &point(&joined),
-                &point(&before)
-            ),
-            Sameness::Same
-        );
-        // A partial overlap in any arm blocks the full-width read, including
-        // when that arm was not chosen as the join's derivation base.
-        let changed = second.store(
-            at(cell.block.clone(), i64::from(bytes - 1)),
-            CValue::UInt8(Bitvector32Term::Constant(9)),
-        );
-        let bad = first
-            .clone()
-            .with_interface_memory_havoc(
-                Variable(981002),
-                &std::collections::BTreeSet::<crate::kernel::PointerBlock>::new(),
-                &[&first, &changed],
-            )
-            .unwrap();
-        assert_ne!(
-            same(
-                Resource::Cell {
-                    pointer: &cell,
-                    bytes
-                },
-                &point(&bad),
-                &point(&before)
-            ),
-            Sameness::Same
-        );
-    }
-}
-
 #[test]
 fn branch_join_identity_retains_inputs_through_read_projection() {
     let cell = at(block("global:g"), 0);
     let other = at(block("global:h"), 0);
     let before = entry_memory();
     let a = before.clone().store(other.clone(), one());
-    let b = before
-        .clone()
-        .store(other.clone(), CValue::Int32(Bitvector32Term::Constant(2)));
+    let b = before.clone().store(
+        other.clone(),
+        crate::kernel::test_terms::int32_literal_value(2),
+    );
     let unchanged = a
         .clone()
         .with_interface_memory_havoc(
             Variable(981010),
-            &std::collections::BTreeSet::<crate::kernel::PointerBlock>::new(),
+            &std::collections::BTreeSet::<crate::kernel::AddressBase>::new(),
             &[&a, &b],
         )
         .unwrap();
-    let c = a.store(
-        cell.clone(),
-        CValue::UInt64(Bitvector32Term::UInt64Constant(9)),
-    );
-    let d = b.store(
-        cell.clone(),
-        CValue::UInt64(Bitvector32Term::UInt64Constant(10)),
-    );
+    let c = a.store(cell.clone(), ProgramValue::uint64_literal(9));
+    let d = b.store(cell.clone(), ProgramValue::uint64_literal(10));
     let changed = c
         .clone()
         .with_interface_memory_havoc(
             Variable(981010),
-            &std::collections::BTreeSet::<crate::kernel::PointerBlock>::new(),
+            &std::collections::BTreeSet::<crate::kernel::AddressBase>::new(),
             &[&c, &d],
         )
         .unwrap();
     assert!(unchanged.known_value(&cell).is_none());
     assert!(changed.known_value(&cell).is_none());
     assert_ne!(unchanged, changed);
-    let project = |memory: &CMemory| {
+    let project = |memory: &SymbolicMemory| {
         crate::kernel::reasoning::memory_resolution::canonical_memory_for_pointer_load(
             memory, &cell,
         )
@@ -1171,16 +452,16 @@ fn branch_join_identity_retains_inputs_through_read_projection() {
 #[test]
 fn branch_join_typed_agreement_checks_alias_premises_and_access_width() {
     let cell = at(block("global:g"), 0);
-    let alias = Pointer {
-        block: PointerBlock::Symbolic(Variable(981021)),
-        offset: PointerOffsetTerm::Constant(0),
-    };
+    let alias = Address::new(
+        AddressBase::Symbolic(Variable(981021)),
+        AddressOffset::constant(0),
+    );
     let before = entry_memory();
-    let left = intern_c_memory(before.clone().store(at(block("local:f:i"), 0), one()));
-    let right = intern_c_memory(before.store(alias.clone(), one()));
+    let left = intern_memory(before.clone().store(at(block("local:f:i"), 0), one()));
+    let right = intern_memory(before.store(alias.clone(), one()));
     let bare = PureFactContext::new();
-    let separated = bare.clone().assume_condition(
-        ConditionTerm::pointer_equal(alias, at(cell.block.clone(), 8)),
+    let separated = bare.clone().assume_condition_field(
+        StoredConditionTerm::address_equal(&alias, &at(cell.base.clone(), 8)),
         true,
     );
     let query = |facts: &PureFactContext, bytes| {
@@ -1196,12 +477,9 @@ fn branch_join_typed_agreement_checks_alias_premises_and_access_width() {
         )
     };
     assert!(query(&bare, 8).is_none());
-    let (a, b) = query(&separated, 8).expect("an alias eight bytes away misses the tag");
-    assert!(a.checks_walk_from(&left, &cell, 8, &separated));
-    assert!(b.checks_walk_from(&right, &cell, 8, &separated));
     assert!(
-        !b.checks_walk_from(&right, &cell, 8, &bare),
-        "the retained alias premise must be checked"
+        query(&separated, 8).is_some(),
+        "an alias eight bytes away misses the tag"
     );
     assert!(
         query(&separated, 16).is_none(),
@@ -1227,62 +505,386 @@ mod scaling_tests {
 }
 
 #[test]
-fn transport_diagnostic_retains_the_actual_cell_walk_and_scope() {
-    use crate::kernel::{
-        take_transport_cell_walk_diagnostics, with_transport_cell_walk_diagnostics,
-    };
-    let entry = intern_c_memory(entry_memory());
-    let pointer = at(block("global:g"), 0);
-    let changed = intern_c_memory(entry.memory().clone().store(pointer.clone(), one()));
-    let after = intern_c_memory(
-        changed
-            .memory()
-            .clone()
-            .store(at(block("local:f:i"), 0), one()),
-    );
-    let assumptions = PureFactContext::default();
-    with_transport_cell_walk_diagnostics(|| {
-        for _ in 0..2 {
-            super::cell_source::memory_dag_cell_source_with_stop(
-                &after,
-                &pointer,
-                4,
-                &assumptions,
-                true,
-            )
-            .unwrap();
-        }
-        // An inner check owns its observations, including after an unwind.
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            with_transport_cell_walk_diagnostics(|| {
-                super::cell_source::memory_dag_cell_source_with_stop(
-                    &entry,
-                    &pointer,
-                    4,
-                    &assumptions,
-                    true,
-                )
-                .unwrap();
-                let inner = take_transport_cell_walk_diagnostics();
-                assert_eq!(inner.len(), 1);
-                assert_eq!(inner[0].stopped_at, entry);
-                assert_eq!(inner[0].reason, "oldest recorded snapshot reached");
-                panic!("restore outer collector");
-            });
-        }));
-        let observations = take_transport_cell_walk_diagnostics();
-        assert_eq!(
-            observations.len(),
-            1,
-            "identical observations share one record"
+fn a_store_after_a_forgotten_observation_refuses_load_equality() {
+    use crate::kernel::{LoadKind, ProgramType};
+    crate::kernel::memory_history::with_extended_dag_bridging(|| {
+        let pointer = at(block("global:g"), 0);
+        let source = intern_memory(entry_memory());
+        let observed = source.memory().clone().materialize_cell_from_source(
+            pointer.clone(),
+            ProgramType::Int32,
+            source.clone(),
         );
-        let walk = &observations[0];
-        assert_eq!(walk.start, after);
-        assert_eq!(walk.stopped_at, changed);
-        assert_eq!(walk.pointer, pointer);
-        assert_eq!(walk.bytes, 4);
-        assert_eq!(walk.crossed, 1);
-        assert_eq!(walk.reason, "step affects the queried bytes");
+        let assumptions = PureFactContext::new();
+        let forgotten = intern_memory(observed.without_possible_aliasing_cells(
+            &pointer.offset_by_bytes(1),
+            1,
+            &assumptions,
+        ));
+        let changed = intern_memory(forgotten.memory().clone().store(pointer.clone(), one()));
+        let load =
+            |memory| OldMachineTerm::read_named(memory, Box::new(pointer.clone()), LoadKind::Int32);
+        assert!(
+            !crate::kernel::explicit_atomic_equality_from_memory_derivations(
+                &load(ProgramPoint::at(&source)),
+                &load(ProgramPoint::at(&changed)),
+                &assumptions,
+            )
+        );
     });
-    assert!(take_transport_cell_walk_diagnostics().is_empty());
+}
+
+#[test]
+fn retained_boolean_dependencies_keep_read_order_and_opaque_calls() {
+    use crate::kernel::{KernelTermImport, PureFunctionArgument};
+    let memory = intern_memory(entry_memory());
+    let read = |name| {
+        OldMachineTerm::read_named(
+            ProgramPoint::at(&memory),
+            Box::new(at(block(name), 0)),
+            LoadKind::Int32,
+        )
+    };
+    let source = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        MachineIntegerType::Int32,
+        CompareRelation::Equal,
+        [
+            &OldMachineTerm::written_binary(
+                MachineIntegerType::Int32,
+                crate::kernel::MachineBinaryOp::Add,
+                read("global:g"),
+                read("global:h"),
+            ),
+            &OldMachineTerm::constant(0),
+        ],
+    );
+    let application = crate::kernel::SharedPureApplication::intern(
+        "opaque_dependency".into(),
+        vec![PureFunctionArgument::Value(crate::kernel::int32(read(
+            "local:f:i",
+        )))],
+    );
+    let root = crate::kernel::KernelTerm::boolean_if_raw([
+        KernelTermImport::default().stored_condition(&source),
+        StoredConditionTerm::from_written_call(&application).kernel_operand(),
+        crate::kernel::KernelTerm::boolean_literal(false),
+    ]);
+    let mut native = Vec::new();
+    collect_condition_operand_reads(source.producer_view(), &mut native);
+    let fact =
+        Proposition::condition_is(StoredConditionTerm::from_root(root.clone()).unwrap(), true);
+    let shared = reads_of_proposition(&fact);
+    let mut expected = Vec::new();
+    for name in ["global:g", "global:h"] {
+        collect_bitvector_reads(&read(name), &mut expected);
+    }
+    assert_eq!(expected.len(), 2);
+    assert_eq!(native, expected);
+    assert_eq!(shared, expected);
+}
+
+#[test]
+fn shared_offset_condition_resource_reads_keep_native_right_first_order() {
+    use crate::kernel::{BooleanOperandView, KernelTermImport};
+    let memory = intern_memory(entry_memory());
+    let offset = |name| {
+        AddressOffset::scaled_int32_node(
+            OldMachineTerm::read_named(
+                ProgramPoint::at(&memory),
+                Box::new(at(block(name), 0)),
+                LoadKind::Int32,
+            ),
+            4,
+        )
+    };
+    let source = StoredConditionTerm::written_offset_equal(
+        &AddressOffset::raw_add(offset("global:g"), offset("global:h")),
+        &offset("local:f:i"),
+    );
+    let root = KernelTermImport::default().stored_condition(&source);
+    let mut expected = Vec::new();
+    let mut actual = Vec::new();
+    collect_condition_operand_reads(source.operand_view(), &mut expected);
+    collect_condition_operand_reads(BooleanOperandView::Shared(&root), &mut actual);
+    assert_eq!(expected.len(), 3);
+    let Some([left, right]) = source.operand_view().written_offset_operands() else {
+        unreachable!()
+    };
+    let mut ordered = Vec::new();
+    collect_offset_reads(left, &mut ordered);
+    collect_offset_reads(right, &mut ordered);
+    assert_eq!(expected, ordered);
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn raw_pointer_condition_reads_keep_block_and_displacement_order() {
+    use crate::kernel::{BooleanOperandView, KernelTermImport};
+    let memory = intern_memory(entry_memory());
+    let offset = |name| {
+        AddressOffset::scaled_int32_node(
+            OldMachineTerm::read_named(
+                ProgramPoint::at(&memory),
+                Box::new(at(block(name), 0)),
+                LoadKind::Int32,
+            ),
+            4,
+        )
+    };
+    let mut left = Address::loaded_value(&memory, &at(block("local:f:pointer_left"), 0));
+    left.set_offset(AddressOffset::raw_add(
+        offset("global:g"),
+        offset("global:h"),
+    ));
+    let mut right = Address::loaded_value(&memory, &at(block("local:f:pointer_right"), 0));
+    right.set_offset(offset("local:f:i"));
+    let source = StoredConditionTerm::written_address_equal(&left, &right);
+    let root = KernelTermImport::default().stored_condition(&source);
+    let mut expected = Vec::new();
+    let mut actual = Vec::new();
+    collect_condition_operand_reads(source.operand_view(), &mut expected);
+    collect_condition_operand_reads(BooleanOperandView::Shared(&root), &mut actual);
+    assert_eq!(expected.len(), 5);
+    let Some([left, right]) = source.operand_view().written_address_operands() else {
+        unreachable!()
+    };
+    let mut ordered = Vec::new();
+    collect_pointer_reads(left, &mut ordered);
+    collect_pointer_reads(right, &mut ordered);
+    assert_eq!(expected, ordered);
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn complete_pointer_conditions_keep_read_order() {
+    use crate::kernel::{BooleanOperandView, KernelTermImport};
+    let memory = intern_memory(entry_memory());
+    let offset = |name| {
+        AddressOffset::scaled_int32_node(
+            OldMachineTerm::read_named(
+                ProgramPoint::at(&memory),
+                Box::new(at(block(name), 0)),
+                LoadKind::Int32,
+            ),
+            4,
+        )
+    };
+    let mut left = Address::loaded_value(&memory, &at(block("local:f:pointer_left"), 0));
+    left.set_offset(AddressOffset::raw_add(
+        offset("global:g"),
+        offset("global:h"),
+    ));
+    let mut right = Address::loaded_value(&memory, &at(block("local:f:pointer_right"), 0));
+    right.set_offset(offset("local:f:i"));
+    let source = StoredConditionTerm::written_pointer_equal(
+        &Pointer::new(left, ProgramType::Int32Pointer).with_element_count(
+            OldMachineTerm::read_named(
+                ProgramPoint::at(&memory),
+                Box::new(at(block("local:f:count"), 0)),
+                LoadKind::Bits64,
+            ),
+        ),
+        &Pointer::new(right, ProgramType::Int32Pointer),
+    );
+    let root = KernelTermImport::default().stored_condition(&source);
+    let mut expected = Vec::new();
+    let mut actual = Vec::new();
+    collect_condition_operand_reads(source.operand_view(), &mut expected);
+    collect_condition_operand_reads(BooleanOperandView::Shared(&root), &mut actual);
+    assert_eq!(expected.len(), 6);
+    let Some([left, right]) = source.operand_view().written_pointer_values() else {
+        unreachable!()
+    };
+    let mut ordered = Vec::new();
+    for pointer in left.pointers().chain(right.pointers()) {
+        collect_pointer_reads(pointer, &mut ordered);
+    }
+    for count in left.metadata_operands().chain(right.metadata_operands()) {
+        collect_operand_reads(count, &mut ordered);
+    }
+    assert_eq!(expected, ordered);
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn boolean_reads_report_only_the_one_byte_cell() {
+    let memory = intern_memory(entry_memory());
+    let pointer = Address::new(
+        AddressBase::Symbolic(Variable(999350)),
+        AddressOffset::scaled_int32_node(
+            OldMachineTerm::read_named(
+                ProgramPoint::at(&memory),
+                Box::new(at(block("global:g"), 0)),
+                LoadKind::Int32,
+            ),
+            4,
+        ),
+    );
+    let source = crate::kernel::StoredConditionTerm::boolean_cell_read(
+        crate::kernel::ProgramPoint::at(&memory),
+        pointer.clone(),
+    );
+    let mut reads = Vec::new();
+    collect_condition_operand_reads(source.operand_view(), &mut reads);
+    assert_eq!(
+        reads[0].resource,
+        OwnedResource::Cell {
+            pointer,
+            bytes: 1.into()
+        }
+    );
+    assert_eq!(reads.len(), 1);
+}
+
+/// A state at `block`'s cell 0 holding each value of `values` in turn, one
+/// recorded store per step; the state after each store.
+fn path_of_stores(start: &ExecutionState, stores: &[(&str, u32)]) -> Vec<ExecutionState> {
+    let mut state = start.clone();
+    let mut states = Vec::new();
+    for (name, value) in stores {
+        let memory = state.memory().clone().store(
+            at(block(name), 0),
+            crate::kernel::test_terms::int32_literal_value(*value),
+        );
+        state = state.with_memory(memory);
+        states.push(state.clone());
+    }
+    states
+}
+
+fn start_with(names: &[&str]) -> ExecutionState {
+    let memory = names.iter().fold(SymbolicMemory::new(), |memory, name| {
+        memory.with_block(block(name), 4)
+    });
+    ExecutionState::default().with_memory(memory)
+}
+
+fn version_on_path(state: &ExecutionState, name: &str) -> Option<ProgramPointId> {
+    cell_version_on_path(
+        state.path_link(),
+        &at(block(name), 0),
+        crate::kernel::AccessExtent::from(4),
+    )
+    .and_then(|point| point.id())
+}
+
+/// The walk crosses steps that write other objects and stops at the store to
+/// the cell.
+#[test]
+fn a_path_version_is_the_point_after_the_last_store_to_the_cell() {
+    let start = start_with(&["slot", "other"]);
+    let states = path_of_stores(&start, &[("slot", 1), ("other", 2), ("other", 3)]);
+    assert_eq!(
+        version_on_path(&states[2], "slot"),
+        states[0].program_point().id()
+    );
+    assert_eq!(
+        version_on_path(&states[2], "other"),
+        states[2].program_point().id()
+    );
+}
+
+/// Setting a state's memory to the memory it already stands at writes
+/// nothing, so the state keeps its point and a later read is named where the
+/// last write left it. A store still reaches a new point.
+#[test]
+fn setting_unchanged_memory_keeps_the_point() {
+    let start = start_with(&["slot"]);
+    let stored = path_of_stores(&start, &[("slot", 1)]);
+    let mut unchanged = stored[0].clone();
+    unchanged.set_memory(unchanged.memory().clone());
+    assert_eq!(
+        unchanged.program_point().id(),
+        stored[0].program_point().id()
+    );
+    let rewritten = path_of_stores(&unchanged, &[("slot", 2)]);
+    assert_ne!(
+        rewritten[0].program_point().id(),
+        stored[0].program_point().id()
+    );
+}
+
+/// Two paths that end in one interned memory are each named on their own
+/// path, where the arena keeps only the first path's history.
+#[test]
+fn two_paths_to_equal_memory_name_a_cell_on_their_own_paths() {
+    let start = start_with(&["slot", "other"]);
+    let left = path_of_stores(&start, &[("slot", 1), ("other", 9)]);
+    let right = path_of_stores(&start, &[("slot", 1), ("other", 9)]);
+    assert_eq!(
+        left[1].program_point().seen_memory(),
+        right[1].program_point().seen_memory()
+    );
+    assert_ne!(left[1].program_point(), right[1].program_point());
+    assert_eq!(
+        version_on_path(&left[1], "slot"),
+        left[0].program_point().id()
+    );
+    assert_eq!(
+        version_on_path(&right[1], "slot"),
+        right[0].program_point().id()
+    );
+}
+
+/// A join is crossed back to its split when neither arm writes the cell, and
+/// is the version point when one does.
+#[test]
+fn a_join_is_crossed_only_when_both_arms_leave_the_cell() {
+    let start = path_of_stores(&start_with(&["slot", "other"]), &[("slot", 1)]);
+    let split = &start[0];
+    let left = path_of_stores(split, &[("other", 2)]);
+    let right = path_of_stores(split, &[("other", 3)]);
+    let mut joined = left[0].clone();
+    joined.join_program_points(&left[0], &right[0], split.path_link());
+    assert_eq!(version_on_path(&joined, "slot"), split.program_point().id());
+
+    let writes = path_of_stores(split, &[("slot", 4)]);
+    let mut joined = left[0].clone();
+    joined.join_program_points(&left[0], &writes[0], split.path_link());
+    assert_eq!(
+        version_on_path(&joined, "slot"),
+        joined.program_point().id()
+    );
+}
+
+#[test]
+fn contract_offset_reads_keep_order_and_distinct_versions() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let entry = entry_memory();
+    let pointer = at(block("global:g"), 0);
+    let before = point(&entry);
+    let after = point(&entry.store(pointer.clone(), one()));
+    // Each read's producer records its four-byte width.
+    for read_point in [&before, &after] {
+        crate::kernel::eval::record_read_access_width(read_point, &pointer, LoadKind::Int32, 4);
+    }
+    let scaled = |point| {
+        AddressOffset::scaled_int32_node(
+            OldMachineTerm::read_named(point, Box::new(pointer.clone()), LoadKind::Int32),
+            4,
+        )
+    };
+    let first = scaled(before.clone());
+    let second = scaled(after.clone());
+    let offset = AddressOffset::raw_add(first.clone(), AddressOffset::raw_add(first, second));
+    let stored = crate::kernel::StoredPointerOffset::from(offset);
+    let mut reads = Vec::new();
+    collect_term_reads(&Term::PointerOffset(stored), &mut reads);
+    let cell = OwnedResource::Cell {
+        pointer,
+        bytes: 4.into(),
+    };
+    assert_eq!(
+        reads,
+        [
+            ResourceRead {
+                resource: cell.clone(),
+                point: after
+            },
+            ResourceRead {
+                resource: cell,
+                point: before
+            },
+        ],
+    );
 }

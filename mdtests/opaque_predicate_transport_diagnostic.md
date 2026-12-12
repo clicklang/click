@@ -1,14 +1,12 @@
-# Opaque predicate transport recommends unfolding
+# An opaque historical predicate does not prove its current value
 
-An opaque predicate hides the memory it observes, so Click cannot frame it
-across even a local-only C transition. Smart `transport` should explain the
-explicit proof path rather than expose certificate-reconstruction internals.
+The store changes the array version. The entry predicate alone cannot
+establish that the current array is sorted.
 
 ```c filename=opaque_predicate_transport_diagnostic.c
 int32 preserve_sorted(int32 p[3]) {
-    int32 local;
-    local = 0;
-    return local;
+    p[0] = 1;
+    return 0;
 }
 ```
 
@@ -25,17 +23,15 @@ predicate sorted(p: int32[], n: int32) {
 
 int32 preserve_sorted(int32 p[3]) {
     requires viewable(p[0..3]);
+    owns p[0..1];
     requires sorted(p, 3);
     ensures sorted(p, 3);
 } by {
     step();
-    step();
-    transport(at(function.entry, sorted(p, 3)), sorted(p, 3));
-    execute();
-    simp();
+    have sorted(p, 3) by { deduce(at(function.entry, sorted(p, 3))); }
 }
 ```
 
 ```expect
-fail: `transport` cannot frame opaque predicate `sorted` across C execution because its memory footprint is hidden; run `unfold(sorted);` before the execution steps and transport its unfolded definition
+fail: `deduce` could not prove the current goal from only its listed premises
 ```

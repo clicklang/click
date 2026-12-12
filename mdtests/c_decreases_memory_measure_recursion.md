@@ -36,18 +36,22 @@ int32 drain(int32 box[4]) {
 } by {
     step();
     branch {
-        step();
-        have 0 <= head(box) by { unfold(head(box)); simp(); }
-        have head(box) < old(head(box)) by {
-            unfold(head(box));
-            simp();
+        true => {
+            step();
+            have 0 <= head(box) by { reveal(head(box)); close(); }
+            have head(box) < old(head(box)) by {
+                reveal(head(box));
+                close();
+            }
+            step();
+            step();
+            step();
+            close();
         }
-        step();
-        step();
-        simp();
-    } else {}
+        false => {}
+    }
     step();
-    simp();
+    close();
 }
 ```
 

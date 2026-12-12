@@ -12,21 +12,25 @@ void keep(struct S* p) { p->a = 1; lend(p); p->a = 2; unlend(p); }
 
 ```click
 verifying "lend.c";
+resource Whole(p: struct S*) { owns *p; }
 resource Lent(p: struct S*) { views *p; }
 extern void lend(const struct S* p) {
-    views *p;
-    produces Lent(p);
+    views *p as input;
+    produces Lent(p) from input;
 }
 extern void unlend(const struct S* p) {
     consumes Lent(p);
 }
 void keep(struct S* p) {
-    requires ((uint64)p & 7u64) == 0u64;
+    requires (p as uint64 & 7u64) == 0u64;
     owns p->x;
     owns p->a;
     owns p->b;
     ensures p->a == 2;
-} by { execute(); simp(); }
+} by {
+    fold(Whole(p));
+    unfold(Whole(p));
+}
 ```
 
 ```expect

@@ -28,59 +28,60 @@ function append<T>(xs: TestList<T>, ys: TestList<T>) -> TestList<T>
 
 theorem append_right_identity<T>(xs: TestList<T>) {
     ensures append(xs, TestList<T>::Nil) == xs by {
-        induct(xs) as ih {
+        let ih = induct(xs);
+        match xs {
             TestList::Nil => {
-                unfold(append(TestList<T>::Nil, TestList<T>::Nil));
-                simp();
+                reveal(append(TestList<T>::Nil, TestList<T>::Nil));
+                close();
             }
             TestList::Cons(head, tail) => {
                 apply(ih(tail));
-                unfold(append(TestList<T>::Cons(head, tail), TestList<T>::Nil));
-                rewrite(append(tail, TestList<T>::Nil) == tail);
-                normalize();
+                reveal(append(TestList<T>::Cons(head, tail), TestList<T>::Nil)); rewrite(append(TestList<T>::Cons(head, tail), TestList<T>::Nil()), TestList<T>::Cons(head, append(tail, TestList<T>::Nil())));
+                rewrite(append(tail, TestList<T>::Nil), tail);
+                close();
             }
         }
     }
 }
 
 theorem reflexive<T>(value: T) {
-    ensures value == value by simp();
+    ensures value == value by close();
 }
 
 theorem reflexive_via_generic<T>(value: T) {
     ensures value == value by {
         apply(reflexive(value));
-        assumption();
+        close();
     }
 }
 
 theorem retain<T>(left: T, right: T) {
     requires left == right;
     ensures left == right by {
-        assumption();
+        close();
     }
 }
 
 theorem int32_instance(xs: TestList<int32>) {
     ensures append(xs, TestList<int32>::Nil) == xs by {
         apply(append_right_identity(xs));
-        assumption();
+        close();
     }
 }
 
 theorem pointer_instance(xs: TestList<int32*>) {
     ensures append(xs, TestList<int32*>::Nil) == xs by {
         apply(append_right_identity(xs));
-        assumption();
+        close();
     }
 }
 
 theorem scalar_parameter_instance(value: int32) {
     requires value == value;
     ensures value == value by {
-        apply(retain(value, value)) using { value == value; };
+        apply(retain(value, value));
         apply(reflexive_via_generic(value));
-        assumption();
+        close();
     }
 }
 
@@ -88,21 +89,21 @@ theorem generic_requirement_instance(left: int32, right: int32) {
     requires left == right;
     ensures left == right by {
         apply(retain(left, right));
-        assumption();
+        close();
     }
 }
 
 theorem pointer_parameter_instance(value: int32*) {
     ensures value == value by {
         apply(reflexive_via_generic(value));
-        assumption();
+        close();
     }
 }
 
 theorem algebraic_parameter_instance(value: Maybe<int32>) {
     ensures value == value by {
         apply(reflexive_via_generic(value));
-        assumption();
+        close();
     }
 }
 ```

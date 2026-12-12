@@ -2,8 +2,8 @@
 
 The join assumes the nominal domain of `is_node(r)` only because every arm
 establishes it. Here the `else` arm assigns `q`, which no contract clause
-types, so `is_node(r)` has no reading in that arm and the interface is
-refused. The positive is
+types, so that arm owes `is_a<struct node>(q)` for `is_node(r)` and cannot
+establish the fact. The positive is
 [`a_branch_interface_supplies_its_typed_call_domains_at_the_join.md`](a_branch_interface_supplies_its_typed_call_domains_at_the_join.md).
 
 ```c filename=a_branch_interface_typed_call_domain_must_hold_in_each_arm.c
@@ -32,16 +32,19 @@ struct node* pick(struct node* p, struct node* q, int32 c) {
     step();
     branch ensuring {
         fact is_node(r) == 1;
-    } then {
-        step();
-    } else {
-        step();
+    } {
+        true => {
+            step();
+        }
+        false => {
+            step();
+        }
     }
     step();
-    simp();
+    close();
 }
 ```
 
 ```expect
-fail: could not lower `branch ensuring` fact
+fail: `branch ensuring` did not establish fact `is_node(r) == 1`: missing pure fact: is_node(q) == 1
 ```

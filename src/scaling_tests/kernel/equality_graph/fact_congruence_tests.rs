@@ -5,6 +5,7 @@
 use super::*;
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.7s in the parallel gate"]
 fn fact_lookup_does_not_scan_unrelated_facts() {
     let mut costs = Vec::new();
@@ -71,22 +72,25 @@ fn signed_addition_definedness_lookup_scales_with_alias_delta() {
     let mut costs = Vec::new();
     for size in [32u64, 64, 128] {
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let mut facts = PureFactContext::new().assume_condition(
-                ConditionTerm::signed_add_overflows(var(61000), var(61001)),
+            let mut facts = PureFactContext::new().assume_condition_field(
+                StoredConditionTerm::signed_add_overflows(var(61000), var(61001)),
                 false,
             );
             for index in 0..size {
                 facts = facts
                     .assume_proposition(eq(var(61000), var(62000 + index)))
-                    .assume_condition(
-                        ConditionTerm::signed_add_overflows(var(63000 + index), var(64000 + index)),
+                    .assume_condition_field(
+                        StoredConditionTerm::signed_add_overflows(
+                            var(63000 + index),
+                            var(64000 + index),
+                        ),
                         true,
                     );
                 assert_eq!(
-                    facts.decide(&ConditionTerm::signed_add_overflows(
-                        var(62000 + index),
-                        var(61001)
-                    )),
+                    facts.decide_boolean_operand(
+                        StoredConditionTerm::signed_add_overflows(var(62000 + index), var(61001))
+                            .producer_view()
+                    ),
                     Some(false)
                 );
             }
@@ -102,35 +106,35 @@ fn pointer_disequality_projection_ignores_unrelated_pointer_predicates() {
     for size in [16, 64, 256] {
         let mut facts = PureFactContext::new();
         for i in 0..size {
-            facts = facts.assume_condition(
-                ConditionTerm::pointer_equal(
-                    Pointer::symbolic(Variable(74000 + i)),
-                    Pointer::symbolic(Variable(75000 + i)),
+            facts = facts.assume_condition_field(
+                StoredConditionTerm::address_equal(
+                    &Address::symbolic(Variable(74000 + i)),
+                    &Address::symbolic(Variable(75000 + i)),
                 ),
                 false,
             );
         }
         let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
-                let source = Pointer::symbolic(Variable(72999));
-                facts = facts.assume_condition(
-                    ConditionTerm::pointer_equal(
-                        source.clone(),
-                        coordinate_pointer("storage".into(), 73000),
+                let source = Address::symbolic(Variable(72999));
+                facts = facts.assume_condition_field(
+                    StoredConditionTerm::address_equal(
+                        &source.clone(),
+                        &coordinate_pointer("storage".into(), 73000),
                     ),
                     false,
                 );
-                facts = facts.assume_condition(
-                    ConditionTerm::pointer_equal(
-                        source,
-                        coordinate_pointer("storage".into(), 73001),
+                facts = facts.assume_condition_field(
+                    StoredConditionTerm::address_equal(
+                        &source,
+                        &coordinate_pointer("storage".into(), 73001),
                     ),
                     true,
                 );
-                assert!(facts.contains_known(&Proposition::ConditionIs(
-                    ConditionTerm::pointer_offset_equal(
-                        PointerOffsetTerm::Variable(Variable(73000)),
-                        PointerOffsetTerm::Variable(Variable(73001))
+                assert!(facts.contains_known(&Proposition::condition_is(
+                    StoredConditionTerm::address_offset_equal(
+                        &AddressOffset::variable(Variable(73000)),
+                        &AddressOffset::variable(Variable(73001))
                     ),
                     false
                 )));
@@ -150,29 +154,35 @@ fn pointer_comparison_evidence_work_ignores_unrelated_facts() {
     for size in [16, 64, 256] {
         let mut facts = PureFactContext::new();
         for i in 0..size {
-            facts = facts.assume_condition(
-                ConditionTerm::pointer_equal(
-                    coordinate_pointer(PointerBlock::ExternalArgument, 79000 + i * 2),
-                    coordinate_pointer(PointerBlock::ExternalArgument, 79001 + i * 2),
+            facts = facts.assume_condition_field(
+                StoredConditionTerm::address_equal(
+                    &coordinate_pointer(AddressBase::ExternalArgument, 79000 + i * 2),
+                    &coordinate_pointer(AddressBase::ExternalArgument, 79001 + i * 2),
                 ),
                 false,
             );
         }
         let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
-                let left = coordinate_pointer(PointerBlock::ExternalArgument, 78001);
-                let right = coordinate_pointer(PointerBlock::ExternalArgument, 78002);
-                let alias = Pointer::symbolic(Variable(78003));
+                let left = coordinate_pointer(AddressBase::ExternalArgument, 78001);
+                let right = coordinate_pointer(AddressBase::ExternalArgument, 78002);
+                let alias = Address::symbolic(Variable(78003));
                 // Registering the query before the premise must not choose a
                 // canonical base that later loses the admitted comparison.
-                let goal = Proposition::ConditionIs(
-                    ConditionTerm::pointer_equal(left.clone(), alias.clone()),
+                let goal = Proposition::condition_is(
+                    StoredConditionTerm::address_equal(&left.clone(), &alias.clone()),
                     false,
                 );
                 assert!(!facts.contains_known(&goal));
                 facts = facts
-                    .assume_condition(ConditionTerm::pointer_equal(left, right.clone()), false)
-                    .assume_condition(ConditionTerm::pointer_equal(right, alias), true);
+                    .assume_condition_field(
+                        StoredConditionTerm::address_equal(&left, &right.clone()),
+                        false,
+                    )
+                    .assume_condition_field(
+                        StoredConditionTerm::address_equal(&right, &alias),
+                        true,
+                    );
                 assert!(facts.contains_known(&goal));
             })
         });
@@ -194,10 +204,10 @@ fn full_pointer_alias_queries_do_not_walk_unrelated_conditions() {
             context = context.assume_proposition(premises[index].clone());
         }
         for index in 0..size {
-            context = context.assume_condition(
-                ConditionTerm::equal(
-                    Bitvector32Term::Variable(Variable(9_000_000 + index)),
-                    Bitvector32Term::Constant(index as u32),
+            context = context.assume_condition_field(
+                StoredConditionTerm::int32_equal(
+                    OldMachineTerm::var(Variable(9_000_000 + index)),
+                    OldMachineTerm::constant(index as u32),
                 ),
                 true,
             );
@@ -206,7 +216,10 @@ fn full_pointer_alias_queries_do_not_walk_unrelated_conditions() {
             unreachable!()
         };
         let (proved, work) = crate::instrumentation::measure_deterministic_work(|| {
-            context.equality_graph.knows_condition(&condition, value)
+            condition
+                .pointer_equality()
+                .expect("pointer goal")
+                .with_written(|pair| context.equality_graph.knows_pointer_equation(pair, value))
         });
         assert!(proved);
         costs.push(work);
@@ -221,15 +234,15 @@ fn cited_pointer_context_construction_scales_with_selected_conditions() {
     for size in [8_u64, 32, 128] {
         let (goal, mut selected) = selected_cursor_chain();
         for index in 0..size {
-            selected.push(Proposition::ConditionIs(
-                ConditionTerm::equal(
-                    Bitvector32Term::Variable(Variable(9_100_000 + index)),
-                    Bitvector32Term::Constant(index as u32),
+            selected.push(Proposition::condition_is(
+                StoredConditionTerm::int32_equal(
+                    OldMachineTerm::var(Variable(9_100_000 + index)),
+                    OldMachineTerm::constant(index as u32),
                 ),
                 true,
             ));
         }
-        let facts = crate::kernel::proof::ProofFacts::from_ordered(&selected);
+        let facts = crate::kernel::proof::PureFactStore::from_ordered(&selected);
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
             crate::kernel::proof::fact_reasoning::normalize_using_conditions(
                 &goal, &selected, &facts,
@@ -241,4 +254,52 @@ fn cited_pointer_context_construction_scales_with_selected_conditions() {
     for pair in costs.windows(2) {
         assert!(pair[1] <= pair[0] * 5 + 64, "{costs:?}");
     }
+}
+
+fn simplified_pointer_read_retention_work(count: u64, unrelated: u64) -> usize {
+    let _session = VerificationSession::enter();
+    let memory = intern_memory(SymbolicMemory::new());
+    let mut context = PureFactContext::new();
+    for index in 0..unrelated {
+        context = context.assume_proposition(eq(var(90000 + index), var(91000 + index)));
+    }
+    let facts = (0..count)
+        .map(|index| {
+            let address = Address::symbolic(Variable(92000 + index));
+            let read = Address::loaded_value(&memory, &address);
+            let named = Address::symbolic(Variable(93000 + index));
+            let value =
+                Pointer::new(read.clone(), ProgramType::Int32Pointer).with_address(named.clone());
+            let fact = crate::kernel::ExecutionPureFact::logical_read_equation(value, read.clone());
+            (fact, named, read)
+        })
+        .collect::<Vec<_>>();
+    let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+        for (fact, named, read) in &facts {
+            fact.retain_pointer_read_definition(&context);
+            assert!(context.pointers_known_equal(named, read));
+        }
+    });
+    work
+}
+
+#[test]
+fn simplified_pointer_read_retention_scales_with_selected_equations() {
+    let samples = [8, 16, 32, 64].map(|count| simplified_pointer_read_retention_work(count, 64));
+    assert!(samples[0] > 0);
+    assert!(
+        samples.windows(2).all(|pair| pair[1] <= 2 * pair[0] + 16),
+        "{samples:?}"
+    );
+}
+
+#[test]
+fn simplified_pointer_read_retention_ignores_unrelated_facts() {
+    let samples =
+        [0, 16, 64, 256].map(|unrelated| simplified_pointer_read_retention_work(8, unrelated));
+    assert!(samples[0] > 0);
+    assert!(
+        samples.iter().all(|work| *work == samples[0]),
+        "{samples:?}"
+    );
 }

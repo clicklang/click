@@ -64,17 +64,17 @@ void inspect(struct node* parent) {
     requires parent == parent_identity(tree_context.model);
     ensures 1 == 1;
 } by {
-    execute_until(loop(0));
+    step_until(loop(0).entry);
     loop {
         owns tree_context: parent_at(root);
         invariant parent == parent_identity(tree_context.model);
         decreases 0;
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             match tree_context.model {
                 Parent::At(pid, sm, fm) => {
-                    have parent == parent_identity(Parent::At(pid, sm, fm)) by { rewrite(Parent::At(pid, sm, fm) == tree_context.model); assumption(); }
-                    have parent == pid by { unfold(parent_identity(Parent::At(pid, sm, fm))); simp(); }
+                    have parent == parent_identity(Parent::At(pid, sm, fm)) by { rewrite(Parent::At(pid, sm, fm), tree_context.model); close(); }
+                    have parent == pid by { reveal(parent_identity(Parent::At(pid, sm, fm))); close(); }
                     let { c: c, f: f } = unfold(tree_context);
             match c.model {
                 Pair::At(model, lm) => {
@@ -82,19 +82,19 @@ void inspect(struct node* parent) {
                     step();
                     mark split;
                     match f.model ensuring {
-                        owns nf: focus_at(parent->right);
+                        owns nf: focus_at(pid->right);
                         fact nf.model == at(split, f.model);
                     } {
                         Focus::Empty => {
                             have at(split, f.model) == Focus::Empty;
                             unfold(f);
-                            let nf = fold(focus_at(parent->right), { model: Focus::Empty });
+                            let nf = fold(focus_at(pid->right), { model: Focus::Empty });
                             have nf.model == at(split, f.model);
                         },
                         Focus::Live(identity) => {
                             have at(split, f.model) == Focus::Live(identity);
                             unfold(f);
-                            let nf = fold(focus_at(parent->right), { model: Focus::Live(identity) });
+                            let nf = fold(focus_at(pid->right), { model: Focus::Live(identity) });
                             have nf.model == at(split, f.model);
                         },
                     }
@@ -106,12 +106,12 @@ void inspect(struct node* parent) {
                             have child == leaf;
                             have sibling->left == child;
                             have model->left == leaf by {
-                                normalize() using { sibling == model; sibling->left == child; child == leaf; };
+                                deduce(sibling == model, sibling->left == child, child == leaf);
                             }
-                            let l = fold(leaf_at(parent->left->left), { model: Identity::At(leaf) });
-                            let c = fold(cell(parent->left), { model: Pair::At(model, Identity::At(leaf)) }, { l: l });
+                            let l = fold(leaf_at(pid->left->left), { model: Identity::At(leaf) });
+                            let c = fold(cell(pid->left), { model: Pair::At(model, Identity::At(leaf)), l: l });
                             have nf.model == fm;
-                            let tree_context = fold(parent_at(root), { model: Parent::At(pid, Pair::At(model, Identity::At(leaf)), fm) }, { c: c, f: nf });
+                            let tree_context = fold(parent_at(root), { model: Parent::At(pid, Pair::At(model, Identity::At(leaf)), fm), c: c, f: nf });
                             step(); step();
                         },
                     }
@@ -121,7 +121,6 @@ void inspect(struct node* parent) {
             }
         }
     }
-    execute(); simp();
 }
 ```
 

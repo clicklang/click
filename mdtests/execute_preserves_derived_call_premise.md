@@ -1,9 +1,9 @@
-# execute preserves a derived opaque-call premise
+# The implicit tail preserves a derived opaque-call premise
 
 The caller knows `length <= capacity` and passes `capacity + 1` to an opaque
-helper. `execute()` must retain a valid derivation of the helper's weaker
+helper. The omitted proof's implicit tail must retain a valid derivation of the helper's weaker
 requirement even when the two field loads acquire different materialized
-memory-snapshot spellings.
+memory-state spellings.
 
 ```c filename=accept_larger_capacity.c
 int32 accept_larger_capacity(int32 length, int32 capacity) {
@@ -35,16 +35,13 @@ resource owner_storage(p: struct owner*) {
 int32 accept_larger_capacity(int32 length, int32 capacity) {
     requires length <= capacity;
     ensures result == length;
-} by auto();
+}
 
 int32 execute_preserves_derived_call_premise(struct owner* owner) {
     requires owner->length <= owner->capacity;
     requires owner->capacity < 2147483647;
     views owner_storage(owner);
     ensures result == owner->length;
-} by {
-    execute();
-    simp();
 }
 ```
 

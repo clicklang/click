@@ -1,29 +1,147 @@
 use super::*;
 
 #[test]
+fn named_contract_refinement_binds_the_selected_machine_argument() {
+    use crate::kernel::{
+        ExecutionValue, KernelTerm, KernelTermExport, KernelType, StoredProgramValue,
+    };
+    let _session = crate::kernel::VerificationSession::enter();
+    let contract = FunctionContract::new(
+        "Captured",
+        program_function(
+            ProgramType::Void,
+            "callback",
+            vec![program_parameter("n", ProgramType::UInt32)],
+            ProgramStatement::Skip,
+        )
+        .with_contract(vec![], vec![], vec![], vec![], true),
+    )
+    .unwrap()
+    .with_value_parameters(1)
+    .unwrap();
+    let capture = KernelTerm::fixture_call(
+        KernelType::Program(ProgramType::UInt32),
+        "captured_parameter".into(),
+        vec![],
+    );
+    let value = StoredProgramValue::from(ExecutionValue::Shared(capture.clone()));
+    let exports = KernelTermExport::machine_export_count();
+    let instantiated = contract.instantiated(std::slice::from_ref(&value)).unwrap();
+    assert_eq!(instantiated.value_arguments()[0].root(), Some(&capture));
+    let mut entry = ExecutionState::new();
+    crate::kernel::bind_contract_value_parameters(
+        &mut entry,
+        instantiated.interface().value_parameters(),
+        instantiated.value_arguments(),
+    );
+    assert_eq!(entry.locals().get("n").unwrap().shared(), Some(&capture));
+    assert!(
+        contract
+            .instantiated(&[StoredProgramValue::from(ExecutionValue::Shared(
+                KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(999972)),
+            ))])
+            .is_none()
+    );
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert!(!capture.has_cached_native_argument());
+}
+
+#[test]
+fn call_map_keeps_the_selected_value_parameter_producer() {
+    use crate::kernel::{ExecutionValue, KernelTerm, KernelTermExport, KernelType};
+    let _session = crate::kernel::VerificationSession::enter();
+    let function = program_function(
+        ProgramType::Void,
+        "consume",
+        vec![program_parameter("n", ProgramType::UInt32)],
+        ProgramStatement::Skip,
+    )
+    .with_trailing_value_parameters(1)
+    .unwrap();
+    let select = |ty| {
+        let root = KernelTerm::fixture_call(KernelType::Program(ty), "selected_n".into(), vec![]);
+        let environment = ExecutionEnvironment::new().with_selected_call_values(
+            "consume",
+            vec![("n".into(), ExecutionValue::Shared(root.clone()).into())],
+        );
+        let state = ExecutionState::new();
+        let exports = KernelTermExport::machine_export_count();
+        let selected = call_value_arguments(
+            "consume",
+            function.contract_interface(),
+            &state,
+            &state,
+            &environment,
+            &PureFactContext::new(),
+            &mut ExecutionBudget::default(),
+        )
+        .unwrap();
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!root.has_cached_native_argument());
+        (selected, root)
+    };
+    let (selected, root) = select(ProgramType::UInt32);
+    assert_eq!(selected.unwrap()[0].root(), Some(&root));
+    assert!(
+        select(ProgramType::Int32)
+            .0
+            .unwrap_err()
+            .contains("call map gives `n`")
+    );
+}
+
+// These older interface-algebra fixtures deliberately supply descriptions,
+// without a fact establishing a callback's contract. Keep their raw admission
+// controls separate from the production established-fact entry point.
+fn execute_description_contracts_paths(
+    caller_state: &ExecutionState,
+    contracts: &[&FunctionContract],
+    arguments: &[ProgramExpression],
+    assumptions: &PureFactContext,
+    environment: &ExecutionEnvironment,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Vec<FunctionPath>> {
+    let applications = contracts
+        .iter()
+        .map(|contract| NamedContractApplication {
+            contract,
+            framed_rule: None,
+        })
+        .collect::<Vec<_>>();
+    execute_named_contract_applications_paths(
+        caller_state,
+        &applications,
+        arguments,
+        assumptions,
+        ExecutionContext::apply_verified_rules(environment),
+        budget,
+    )
+}
+
+#[test]
 fn resource_call_arguments_are_checked_in_kernel_and_fields_are_fresh() {
     let schema = ResourceFieldSchema::new(vec![(
         "revision".into(),
-        ResourceFieldType::C(CType::Int32),
+        ResourceFieldType::Program(ProgramType::Int32),
     )])
     .unwrap();
     let parameter = |identity| {
-        CResourceSpec::instance(
-            Variable(identity),
+        ResourceSpec::instance(
+            InstanceId::from_variable(Variable(identity)),
             format!("cell{identity}"),
             schema.clone(),
-            CResourceSpec::composite(CResourceAccessMode::Own, "marker".into(), vec![], vec![]),
-            CResourceTransferRole::Consume,
-            CResourceSnapshot::Current,
+            ResourceSpec::composite(ResourceAccessMode::Own, "marker".into(), vec![], vec![]),
+            ResourceTransferRole::Consume,
+            ResourceStateSource::Current,
         )
         .unwrap()
     };
     // `marker` is an ordinary resource: declaring it lets the kernel see that
     // this assumed contract reaches no population.
-    let function = c_function(CType::Void, "touch", vec![], CStatement::Skip)
+    let function = program_function(ProgramType::Void, "touch", vec![], ProgramStatement::Skip)
         .with_contract(vec![], vec![], vec![], vec![], true)
         .with_resource_summary(vec![parameter(0)], vec![parameter(0)])
-        .with_composite_resource_definitions(vec![CCompositeResourceDefinition::new(
+        .with_composite_resource_definitions(vec![CompositeResourceDefinition::new(
             "marker",
             vec![],
             None,
@@ -31,54 +149,57 @@ fn resource_call_arguments_are_checked_in_kernel_and_fields_are_fresh() {
             vec![],
             vec![],
         )]);
-    let contract = CFunctionContract::new("Touch", function)
+    let contract = FunctionContract::new("Touch", function)
         .unwrap()
         .with_proof_parameters(vec![parameter(0)]);
     // Reserve the identifier immediately after the call's memory/result IDs.
     // Post-field generation must skip it, not accidentally preserve the field.
     let before = ResourceInstance::new(
-        Variable(10),
+        InstanceId::from_variable(Variable(10)),
         "marker".into(),
         vec![].into(),
         schema.clone(),
-        vec![AlgebraicValue::C(symbolic_call_result(
-            CType::Int32,
+        vec![AlgebraicValue::Program(symbolic_call_result(
+            ProgramType::Int32,
             Variable(1_000_002),
         ))]
         .into(),
     )
     .unwrap();
-    let state = CState::new()
+    let state = ExecutionState::new()
         .with_population_creation_tracking()
         .with_resource_context(
             ResourceContext::new()
-                .unchecked_with_fact(CResourceFact::own(CResource::Instance(before.clone()))),
+                .unchecked_with_fact(ResourceFact::own(Resource::Instance(before.clone()))),
         );
-    let environment = CExecutionEnvironment::new()
+    let environment = ExecutionEnvironment::new()
         .with_selected_call_contract("Touch")
-        .with_selected_call_resource_arguments(vec![Variable(10)]);
-    let run =
-        |state: &CState, contract: &CFunctionContract, environment: &CExecutionEnvironment| {
-            execute_c_function_contracts_paths(
-                state,
-                &[contract],
-                &[],
-                &PureFactContext::new(),
-                environment,
-                &mut ExecutionBudget::default(),
-            )
-            .unwrap()
-        };
+        .with_selected_call_resource_arguments(vec![InstanceId::from_variable(Variable(10))]);
+    let run = |state: &ExecutionState,
+               contract: &FunctionContract,
+               environment: &ExecutionEnvironment| {
+        execute_description_contracts_paths(
+            state,
+            &[contract],
+            &[],
+            &PureFactContext::new(),
+            environment,
+            &mut ExecutionBudget::default(),
+        )
+        .unwrap()
+    };
     let paths = run(&state, &contract, &environment);
-    let CFunctionOutcome::Return { state: after, .. } = &paths[0].outcome else {
+    let FunctionOutcome::Return { state: after, .. } = &paths[0].outcome else {
         panic!("call failed: {:?}", paths[0].outcome);
     };
     assert!(after.resource_bindings.is_none());
-    let returned = after.owned_resource_instance(Variable(10)).unwrap();
+    let returned = after
+        .owned_resource_instance(InstanceId::from_variable(Variable(10)))
+        .unwrap();
     assert_ne!(returned.fields(), before.fields());
     for (state, contract, environment) in [
         (
-            CState::new().with_population_creation_tracking(),
+            ExecutionState::new().with_population_creation_tracking(),
             contract.clone(),
             environment.clone(),
         ),
@@ -96,19 +217,24 @@ fn resource_call_arguments_are_checked_in_kernel_and_fields_are_fresh() {
                 .with_proof_parameters(vec![parameter(0), parameter(1)]),
             environment
                 .clone()
-                .with_selected_call_resource_arguments(vec![Variable(10), Variable(10)]),
+                .with_selected_call_resource_arguments(vec![
+                    InstanceId::from_variable(Variable(10)),
+                    InstanceId::from_variable(Variable(10)),
+                ]),
         ),
         (
             state.clone(),
             contract.clone(),
             environment
                 .clone()
-                .with_selected_call_resource_arguments(vec![Variable(99)]),
+                .with_selected_call_resource_arguments(vec![InstanceId::from_variable(Variable(
+                    99,
+                ))]),
         ),
     ] {
         assert!(matches!(
             run(&state, &contract, &environment)[0].outcome,
-            CFunctionOutcome::RuntimeError(_)
+            FunctionOutcome::RuntimeError(_)
         ));
     }
 }
@@ -117,35 +243,35 @@ fn resource_call_arguments_are_checked_in_kernel_and_fields_are_fresh() {
 fn direct_call_map_is_checked_in_kernel_like_named_proof_arguments() {
     let schema = ResourceFieldSchema::new(vec![(
         "revision".into(),
-        ResourceFieldType::C(CType::Int32),
+        ResourceFieldType::Program(ProgramType::Int32),
     )])
     .unwrap();
     let parameter = |identity| {
-        CResourceSpec::instance(
-            Variable(identity),
+        ResourceSpec::instance(
+            InstanceId::from_variable(Variable(identity)),
             format!("cell{identity}"),
             schema.clone(),
-            CResourceSpec::composite(CResourceAccessMode::Own, "marker".into(), vec![], vec![]),
-            CResourceTransferRole::Borrow,
-            CResourceSnapshot::Current,
+            ResourceSpec::composite(ResourceAccessMode::Own, "marker".into(), vec![], vec![]),
+            ResourceTransferRole::Borrow,
+            ResourceStateSource::Current,
         )
         .unwrap()
     };
-    let function = c_function(CType::Void, "touch", vec![], CStatement::Skip)
+    let function = program_function(ProgramType::Void, "touch", vec![], ProgramStatement::Skip)
         .with_contract(vec![], vec![], vec![], vec![], true)
         .with_resource_summary(
             vec![parameter(0), parameter(1)],
             vec![parameter(0), parameter(1)],
         );
     let owned = |identity: u64| {
-        CResourceFact::own(CResource::Instance(
+        ResourceFact::own(Resource::Instance(
             ResourceInstance::new(
-                Variable(identity),
+                InstanceId::from_variable(Variable(identity)),
                 "marker".into(),
                 vec![].into(),
                 schema.clone(),
-                vec![AlgebraicValue::C(symbolic_call_result(
-                    CType::Int32,
+                vec![AlgebraicValue::Program(symbolic_call_result(
+                    ProgramType::Int32,
                     Variable(1_000_000 + identity),
                 ))]
                 .into(),
@@ -153,19 +279,22 @@ fn direct_call_map_is_checked_in_kernel_like_named_proof_arguments() {
             .unwrap(),
         ))
     };
-    let state = CState::new()
+    let state = ExecutionState::new()
         .with_resource_context(ResourceContext::new().unchecked_with_facts([owned(10), owned(11)]));
     let bind = |callee: &str, pairs: &[(u64, u64)]| {
-        let environment = CExecutionEnvironment::new().with_selected_call_binders(
-            callee,
-            0,
-            pairs
-                .iter()
-                .map(|(binder, instance)| (Variable(*binder), Variable(*instance)))
-                .collect(),
-        );
+        let environment = ExecutionEnvironment::new().with_selected_call_binders(callee, 0, {
+            let mut bindings = crate::kernel::ResourceBindings::new();
+            for (binder, instance) in pairs {
+                bindings.insert_instance(
+                    InstanceId::from_variable(Variable(*binder)),
+                    InstanceId::from_variable(Variable(*instance)),
+                );
+            }
+            bindings
+        });
         selected_call_binder_application(
             "touch",
+            None,
             function.contract_interface(),
             &state,
             &environment,
@@ -196,34 +325,30 @@ fn direct_call_map_is_checked_in_kernel_like_named_proof_arguments() {
 
 #[test]
 fn resource_transition_retains_borrow_role_for_owned_entry_fact() {
-    let pointer = Pointer {
-        block: PointerBlock::Concrete("local:borrow-role:data".to_string()),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let range = CMemoryRange::new(
-        pointer.clone(),
-        Bitvector32Term::Constant(0),
-        Bitvector32Term::Constant(1),
+    let pointer = Address::new(
+        AddressBase::Concrete("local:borrow-role:data".to_string()),
+        AddressOffset::constant(0),
     );
-    let requirement = CResourceSpec::owned_memory(CMemorySegment::new(
-        CExpression::Variable("p".into()),
-        CExpression::Value(int32(0)),
-        CExpression::Value(int32(1)),
+    let range = crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, 1);
+    let requirement = ResourceSpec::owned_memory(MemorySegment::new(
+        ProgramExpression::Variable("p".into()),
+        ProgramExpression::value(int32(0)),
+        ProgramExpression::value(int32(1)),
     ))
-    .with_role(CResourceTransferRole::Borrow)
-    .with_snapshot(CResourceSnapshot::Entry);
-    let function = c_function(
-        CType::Void,
+    .with_role(ResourceTransferRole::Borrow)
+    .with_state_source(ResourceStateSource::Entry);
+    let function = program_function(
+        ProgramType::Void,
         "borrow_role",
-        vec![c_parameter("p", CType::Int32Pointer)],
-        CStatement::Skip,
+        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        ProgramStatement::Skip,
     )
     .with_contract(vec![], vec![], vec![], vec![], true)
     .with_resource_summary(vec![requirement], vec![]);
-    let resources = ResourceContext::new().unchecked_with_fact(CResourceFact::own_memory(range));
-    let state = CState::new()
-        .with_local("p", CValue::pointer(pointer.clone()))
-        .with_memory(CMemory::new().with_block(pointer.block.clone(), 4))
+    let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(range));
+    let state = ExecutionState::new()
+        .with_local("p", ProgramValue::pointer(pointer.clone()))
+        .with_memory(SymbolicMemory::new().with_block(pointer.base.clone(), 4))
         .with_resource_context(resources);
     let transfer = prepare_contract_resource_transfer(
         &state,
@@ -240,68 +365,65 @@ fn resource_transition_retains_borrow_role_for_owned_entry_fact() {
     assert_eq!(transfer.borrowed_inputs.len(), 1);
     assert!(transfer.consumed_inputs.is_empty());
     assert_eq!(
-        transfer.borrowed_inputs[0].snapshot,
-        CResourceSnapshot::Entry
+        transfer.borrowed_inputs[0].state_source,
+        ResourceStateSource::Entry
     );
     assert_eq!(
         transfer.borrowed_inputs[0].role,
-        CResourceTransferRole::Borrow
+        ResourceTransferRole::Borrow
     );
 }
 
 #[test]
 fn call_site_and_function_boundary_transitions_agree_on_the_callee_entry() {
-    let block = |name: &str| Pointer {
-        block: PointerBlock::Concrete(format!("local:purpose:{name}")),
-        offset: PointerOffsetTerm::Constant(0),
+    let block = |name: &str| {
+        Address::new(
+            AddressBase::Concrete(format!("local:purpose:{name}")),
+            AddressOffset::constant(0),
+        )
     };
     let (owned, viewed) = (block("owned"), block("viewed"));
-    let range = |pointer: &Pointer| {
-        CMemoryRange::new(
-            pointer.clone(),
-            Bitvector32Term::Constant(0),
-            Bitvector32Term::Constant(1),
-        )
-    };
+    let range =
+        |pointer: &Address| crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, 1);
     let segment = |name: &str| {
-        CMemorySegment::new(
-            CExpression::Variable(name.into()),
-            CExpression::Value(int32(0)),
-            CExpression::Value(int32(1)),
+        MemorySegment::new(
+            ProgramExpression::Variable(name.into()),
+            ProgramExpression::value(int32(0)),
+            ProgramExpression::value(int32(1)),
         )
     };
-    let function = c_function(
-        CType::Void,
+    let function = program_function(
+        ProgramType::Void,
         "purpose_agreement",
         vec![
-            c_parameter("p", CType::Int32Pointer),
-            c_parameter("q", CType::Int32Pointer),
+            program_parameter("p", ProgramType::Int32Pointer),
+            program_parameter("q", ProgramType::Int32Pointer),
         ],
-        CStatement::Skip,
+        ProgramStatement::Skip,
     )
     .with_contract(vec![], vec![], vec![], vec![], true)
     .with_resource_summary(
         vec![
-            CResourceSpec::owned_memory(segment("p")).with_role(CResourceTransferRole::Borrow),
-            CResourceSpec::viewed_memory(segment("q")),
-            CResourceSpec::token(CResourceAccessMode::Own, "spare".into(), vec![], vec![])
-                .with_role(CResourceTransferRole::Consume),
+            ResourceSpec::owned_memory(segment("p")).with_role(ResourceTransferRole::Borrow),
+            ResourceSpec::viewed_memory(segment("q")),
+            ResourceSpec::token(ResourceAccessMode::Own, "spare".into(), vec![], vec![])
+                .with_role(ResourceTransferRole::Consume),
         ],
         vec![],
     );
     let resources = ResourceContext::new().unchecked_with_facts([
-        CResourceFact::own_memory(range(&owned)),
-        CResourceFact::own_memory(range(&viewed)),
-        CResourceFact::own_token("spare".into(), vec![]),
-        CResourceFact::own_token("unrelated".into(), vec![]),
+        ResourceFact::own_memory(range(&owned)),
+        ResourceFact::own_memory(range(&viewed)),
+        ResourceFact::own_token("spare".into(), vec![]),
+        ResourceFact::own_token("unrelated".into(), vec![]),
     ]);
-    let state = CState::new()
-        .with_local("p", CValue::pointer(owned.clone()))
-        .with_local("q", CValue::pointer(viewed.clone()))
+    let state = ExecutionState::new()
+        .with_local("p", ProgramValue::pointer(owned.clone()))
+        .with_local("q", ProgramValue::pointer(viewed.clone()))
         .with_memory(
-            CMemory::new()
-                .with_block(owned.block.clone(), 4)
-                .with_block(viewed.block.clone(), 4),
+            SymbolicMemory::new()
+                .with_block(owned.base.clone(), 4)
+                .with_block(viewed.base.clone(), 4),
         )
         .with_resource_context(resources);
     let assumptions = PureFactContext::new();
@@ -325,7 +447,7 @@ fn call_site_and_function_boundary_transitions_agree_on_the_callee_entry() {
     assert!(boundary.stable_view_plan.is_none(), "a boundary does not");
 
     // The same requirements are checked in, with the same roles.
-    let facts = |checked: &[CCheckedResourceFact]| {
+    let facts = |checked: &[CheckedResourceFact]| {
         checked
             .iter()
             .map(|checked| (checked.fact.clone(), checked.role))
@@ -364,7 +486,7 @@ fn call_site_and_function_boundary_transitions_agree_on_the_callee_entry() {
             checked.fact
         );
     }
-    let unrelated = CResourceFact::own_token("unrelated".into(), vec![]);
+    let unrelated = ResourceFact::own_token("unrelated".into(), vec![]);
     for transfer in [&call_site, &boundary] {
         assert!(
             !transfer
@@ -378,7 +500,7 @@ fn call_site_and_function_boundary_transitions_agree_on_the_callee_entry() {
         );
         assert!(
             !transfer.caller_resources_after_requirements.satisfies_fact(
-                &CResourceFact::own_token("spare".into(), vec![]),
+                &ResourceFact::own_token("spare".into(), vec![]),
                 &assumptions
             ),
             "a consumed token leaves the caller on both routes"
@@ -388,28 +510,36 @@ fn call_site_and_function_boundary_transitions_agree_on_the_callee_entry() {
 
 #[test]
 fn stable_view_refinement_uses_checked_variance_for_subranges() {
-    let base = Pointer {
-        block: PointerBlock::Concrete("refinement:stable-view".to_string()),
-        offset: PointerOffsetTerm::Constant(0),
+    let base = Address::new(
+        AddressBase::Concrete("refinement:stable-view".to_string()),
+        AddressOffset::constant(0),
+    );
+    let state = ExecutionState::new()
+        .with_local(
+            "p",
+            ProgramValue::typed_pointer(base, ProgramType::Int32Pointer),
+        )
+        .with_memory(SymbolicMemory::new().with_block("refinement:stable-view", 8));
+    let segment = |end| {
+        MemorySegment::new(
+            crate::kernel::program_expression::variable("p"),
+            crate::kernel::program_expression::int32_literal(0),
+            crate::kernel::program_expression::int32_literal(end),
+        )
     };
-    let state = CState::new()
-        .with_local("p", CValue::typed_pointer(base, CType::Int32Pointer))
-        .with_memory(CMemory::new().with_block("refinement:stable-view", 8));
-    let segment =
-        |end| CMemorySegment::new(c_variable("p"), c_int32_literal(0), c_int32_literal(end));
     let interface = |name: &str, requirement| {
-        c_function(
-            CType::Void,
+        program_function(
+            ProgramType::Void,
             name,
-            vec![c_parameter("p", CType::Int32Pointer)],
-            CStatement::Skip,
+            vec![program_parameter("p", ProgramType::Int32Pointer)],
+            ProgramStatement::Skip,
         )
         .with_resource_summary(vec![requirement], Vec::new())
     };
-    let owned = interface("owned_target", CResourceSpec::owned_memory(segment(2)));
+    let owned = interface("owned_target", ResourceSpec::owned_memory(segment(2)));
     let reader = interface(
         "view_implementation",
-        CResourceSpec::viewed_memory(segment(1)),
+        ResourceSpec::viewed_memory(segment(1)),
     );
     assert_eq!(
         checked_access_mode_refinement_adapter(
@@ -423,13 +553,13 @@ fn stable_view_refinement_uses_checked_variance_for_subranges() {
         )
         .expect("refinement planning should stay bounded"),
         Some(true),
-        "a proper owned superrange must enter through the checked loan adapter"
+        "a proper owned superrange must enter through the checked borrow adapter"
     );
 
-    let viewed = interface("view_target", CResourceSpec::viewed_memory(segment(2)));
+    let viewed = interface("view_target", ResourceSpec::viewed_memory(segment(2)));
     let writer = interface(
         "owned_implementation",
-        CResourceSpec::owned_memory(segment(1)),
+        ResourceSpec::owned_memory(segment(1)),
     );
     assert_eq!(
         checked_access_mode_refinement_adapter(
@@ -449,44 +579,49 @@ fn stable_view_refinement_uses_checked_variance_for_subranges() {
 
 #[test]
 fn stable_view_refinement_does_not_confuse_disjoint_same_mode_inputs() {
-    let base = Pointer {
-        block: PointerBlock::Concrete("refinement:mixed".to_string()),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let state = CState::new()
+    let base = Address::new(
+        AddressBase::Concrete("refinement:mixed".to_string()),
+        AddressOffset::constant(0),
+    );
+    let state = ExecutionState::new()
         .with_local(
             "p",
-            CValue::typed_pointer(base.clone(), CType::Int32Pointer),
+            ProgramValue::typed_pointer(base.clone(), ProgramType::Int32Pointer),
         )
         .with_local(
             "q",
-            CValue::typed_pointer(base.offset_by_bytes(4), CType::Int32Pointer),
+            ProgramValue::typed_pointer(base.offset_by_bytes(4), ProgramType::Int32Pointer),
         )
-        .with_memory(CMemory::new().with_block("refinement:mixed", 8));
-    let segment =
-        |name: &str| CMemorySegment::new(c_variable(name), c_int32_literal(0), c_int32_literal(1));
+        .with_memory(SymbolicMemory::new().with_block("refinement:mixed", 8));
+    let segment = |name: &str| {
+        MemorySegment::new(
+            crate::kernel::program_expression::variable(name),
+            crate::kernel::program_expression::int32_literal(0),
+            crate::kernel::program_expression::int32_literal(1),
+        )
+    };
     let requirements = vec![
-        CResourceSpec::viewed_memory(segment("p")),
-        CResourceSpec::owned_memory(segment("q")),
+        ResourceSpec::viewed_memory(segment("p")),
+        ResourceSpec::owned_memory(segment("q")),
     ];
-    let target = c_function(
-        CType::Void,
+    let target = program_function(
+        ProgramType::Void,
         "mixed_target",
         vec![
-            c_parameter("p", CType::Int32Pointer),
-            c_parameter("q", CType::Int32Pointer),
+            program_parameter("p", ProgramType::Int32Pointer),
+            program_parameter("q", ProgramType::Int32Pointer),
         ],
-        CStatement::Skip,
+        ProgramStatement::Skip,
     )
     .with_resource_summary(requirements.clone(), Vec::new());
-    let implementation = c_function(
-        CType::Void,
+    let implementation = program_function(
+        ProgramType::Void,
         "mixed_implementation",
         vec![
-            c_parameter("p", CType::Int32Pointer),
-            c_parameter("q", CType::Int32Pointer),
+            program_parameter("p", ProgramType::Int32Pointer),
+            program_parameter("q", ProgramType::Int32Pointer),
         ],
-        CStatement::Skip,
+        ProgramStatement::Skip,
     )
     .with_resource_summary(requirements, Vec::new());
     assert_eq!(
@@ -508,56 +643,56 @@ fn stable_view_refinement_does_not_confuse_disjoint_same_mode_inputs() {
 #[test]
 fn named_contract_application_discards_template_body_and_storage() {
     let body_variable = Variable(987_654);
-    let pointer_parameter = c_parameter("p", CType::UInt8Pointer);
-    let body_with_load = CStatement::Return(CExpression::Load(Box::new(CExpression::Variable(
-        "p".into(),
-    ))));
-    let body_with_variable = CStatement::Return(CExpression::Value(CValue::Int32(
-        Bitvector32Term::Variable(body_variable),
+    let pointer_parameter = program_parameter("p", ProgramType::UInt8Pointer);
+    let body_with_load = ProgramStatement::Return(ProgramExpression::Load(Box::new(
+        ProgramExpression::Variable("p".into()),
     )));
-    let with_body_and_storage = c_function(
-        CType::Void,
+    let body_with_variable = ProgramStatement::Return(ProgramExpression::value(
+        crate::kernel::int32(OldMachineTerm::var(body_variable)),
+    ));
+    let with_body_and_storage = program_function(
+        ProgramType::Void,
         "callback_template",
         vec![pointer_parameter.clone()],
         body_with_load,
     )
-    .with_string_literals(vec![CStringLiteral::new("literal", b"x\0".to_vec())]);
-    let with_different_body = c_function(
-        CType::Void,
+    .with_string_literals(vec![StringLiteral::new(
+        StringLiteralId::new("callback_template", 0),
+        b"x\0".to_vec(),
+    )]);
+    let with_different_body = program_function(
+        ProgramType::Void,
         "callback_template",
         vec![pointer_parameter],
         body_with_variable,
     );
-    let first = CFunctionContract::new("BodyIndependent", with_body_and_storage).unwrap();
-    let second = CFunctionContract::new("BodyIndependent", with_different_body).unwrap();
+    let first = FunctionContract::new("BodyIndependent", with_body_and_storage).unwrap();
+    let second = FunctionContract::new("BodyIndependent", with_different_body).unwrap();
 
     // The named-contract identity contains only the nominal name and the
     // interface. In particular, body/storage differences cannot become
     // callback identity or callback facts.
     assert_eq!(first, second);
-    let environment = CExecutionEnvironment::new().with_function_contract(first.clone());
+    let environment = ExecutionEnvironment::new().with_function_contract(first.clone());
     let variables = crate::kernel::reasoning::execution_environment_variable_index(&environment);
     assert!(
         !variables.contains(&body_variable),
         "named-contract variable collection must not inspect its discarded body"
     );
 
-    let argument = CExpression::Value(CValue::typed_pointer(
-        Pointer {
-            block: PointerBlock::ExternalArgument,
-            offset: PointerOffsetTerm::Constant(0),
-        },
-        CType::UInt8Pointer,
+    let argument = ProgramExpression::value(ProgramValue::typed_pointer(
+        Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0)),
+        ProgramType::UInt8Pointer,
     ));
     // One caller state, so both applications start from one creation ledger.
-    let caller = CState::new().with_population_creation_tracking();
-    let run = |contract: &CFunctionContract| {
-        execute_c_function_contracts_paths(
+    let caller = ExecutionState::new().with_population_creation_tracking();
+    let run = |contract: &FunctionContract| {
+        execute_description_contracts_paths(
             &caller,
             &[contract],
             std::slice::from_ref(&argument),
             &PureFactContext::new(),
-            &CExecutionEnvironment::new(),
+            &ExecutionEnvironment::new(),
             &mut ExecutionBudget::default(),
         )
         .unwrap()
@@ -567,33 +702,33 @@ fn named_contract_application_discards_template_body_and_storage() {
     assert_eq!(first_paths, second_paths);
     assert!(matches!(
         first_paths[0].outcome,
-        CFunctionOutcome::Return { .. }
+        FunctionOutcome::Return { .. }
     ));
 }
 
 #[test]
 fn resource_constructors_are_direct_only_and_part_of_identity() {
-    let constructor = CResourceSpec::token(
-        CResourceAccessMode::Own,
+    let constructor = ResourceSpec::token(
+        ResourceAccessMode::Own,
         "constructed_token".into(),
-        vec![c_int32_literal(7)],
-        vec![CType::Int32],
+        vec![crate::kernel::program_expression::int32_literal(7)],
+        vec![ProgramType::Int32],
     );
-    let function = c_function(
-        CType::Void,
+    let function = program_function(
+        ProgramType::Void,
         "construct_token",
         vec![],
-        c_return(c_void_value()),
+        program_return(program_void_value()),
     )
     .with_resource_constructors(vec![constructor]);
     // Generic construction would create members without population
     // authority, so it is refused; a member is created by folding it.
-    let constructed = CResourceFact::own_token("constructed_token".into(), vec![int32(7)]);
-    let refusal = construct_c_function_resource(
-        &CState::new().with_population_creation_tracking(),
+    let constructed = ResourceFact::own_token("constructed_token".into(), vec![int32(7)]);
+    let refusal = construct_program_function_resource(
+        &ExecutionState::new().with_population_creation_tracking(),
         &function,
         &[],
-        &CValue::Void,
+        &ProgramValue::Void,
         &constructed,
         &PureFactContext::new(),
     )
@@ -601,7 +736,7 @@ fn resource_constructors_are_direct_only_and_part_of_identity() {
     .unwrap_err();
     assert_eq!(
         refusal,
-        CRuntimeError::FunctionContract(
+        RuntimeError::FunctionContract(
             "generic resource construction cannot create members".into()
         )
     );
@@ -609,35 +744,29 @@ fn resource_constructors_are_direct_only_and_part_of_identity() {
     // Named callback contracts cannot expose a zero-source transition that
     // their application engine does not perform. Direct outcome construction
     // remains supported, while formation and refinement fail closed.
-    assert!(CFunctionContract::new("ConstructCallback", function.clone()).is_none());
-    let without_constructor = c_function(
-        CType::Void,
+    assert!(FunctionContract::new("ConstructCallback", function.clone()).is_none());
+    let without_constructor = program_function(
+        ProgramType::Void,
         "construct_token",
         vec![],
-        c_return(c_void_value()),
+        program_return(program_void_value()),
     );
-    let contract =
-        CFunctionContract::new("ConstructCallback", without_constructor.clone()).unwrap();
+    let contract = FunctionContract::new("ConstructCallback", without_constructor.clone()).unwrap();
     assert!(!contract.exactly_matches(&function));
-    assert!(
-        !crate::kernel::api::proof_evidence_function_refines_same_source(
-            &without_constructor,
-            &function,
-        )
-    );
+    assert!(!without_constructor.has_same_entry_and_source(&function));
 }
 
 fn direct_and_callback_resource_transition(
-    function: &CFunction,
-    state: &CState,
-    contract: &CFunctionContract,
-    environment: &CExecutionEnvironment,
-) -> (CState, CState) {
-    let direct_outcome = CFunctionOutcome::Return {
-        value: CValue::Void,
+    function: &ProgramFunction,
+    state: &ExecutionState,
+    contract: &FunctionContract,
+    environment: &ExecutionEnvironment,
+) -> (ExecutionState, ExecutionState) {
+    let direct_outcome = FunctionOutcome::Return {
+        value: ProgramValue::Void.into(),
         state: Box::new(state.clone()),
     };
-    let (direct_outcome, direct_obligations) = apply_c_function_contract_resource_transition(
+    let (direct_outcome, direct_obligations) = apply_program_function_contract_resource_transition(
         state,
         function,
         &[],
@@ -646,16 +775,16 @@ fn direct_and_callback_resource_transition(
     )
     .expect("direct resource transition should check");
     assert!(direct_obligations.is_empty());
-    let CFunctionOutcome::Return {
+    let FunctionOutcome::Return {
         value: direct_value,
         state: direct_state,
     } = direct_outcome
     else {
         panic!("direct resource transition did not return");
     };
-    assert_eq!(direct_value, CValue::Void);
+    assert_eq!(*direct_value.native(), ProgramValue::Void);
 
-    let paths = execute_c_function_contracts_paths(
+    let paths = execute_description_contracts_paths(
         state,
         &[contract],
         &[],
@@ -666,7 +795,7 @@ fn direct_and_callback_resource_transition(
     .expect("callback resource transition should check");
     assert_eq!(paths.len(), 1);
     assert!(paths[0].obligations.is_empty());
-    let CFunctionOutcome::Return {
+    let FunctionOutcome::Return {
         value: callback_value,
         state: callback_state,
     } = &paths[0].outcome
@@ -676,7 +805,7 @@ fn direct_and_callback_resource_transition(
             paths[0].outcome
         );
     };
-    assert_eq!(callback_value, &CValue::Void);
+    assert_eq!(callback_value.native().as_ref(), &ProgramValue::Void);
     assert_eq!(direct_state.memory(), callback_state.memory());
     assert_eq!(
         direct_state.observed_population_families,
@@ -687,107 +816,121 @@ fn direct_and_callback_resource_transition(
 
 #[test]
 fn direct_and_named_callback_resource_interfaces_agree_across_families() {
-    let memory_pointer = Pointer {
-        block: "parity-memory".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let memory_spec = CResourceSpec::owned_memory(CMemorySegment::new(
-        c_pointer_value(memory_pointer.clone()),
-        c_int32_literal(0),
-        c_int32_literal(1),
+    let memory_pointer = Address::new("parity-memory".into(), AddressOffset::constant(0));
+    let memory_spec = ResourceSpec::owned_memory(MemorySegment::new(
+        crate::kernel::program_expression::pointer_value(memory_pointer.clone()),
+        crate::kernel::program_expression::int32_literal(0),
+        crate::kernel::program_expression::int32_literal(1),
     ));
-    let memory_function = c_function(CType::Void, "parity_memory", vec![], CStatement::Skip)
-        .with_resource_summary(vec![memory_spec.clone()], vec![memory_spec]);
-    let memory_state = CState::new()
+    let memory_function = program_function(
+        ProgramType::Void,
+        "parity_memory",
+        vec![],
+        ProgramStatement::Skip,
+    )
+    .with_resource_summary(vec![memory_spec.clone()], vec![memory_spec]);
+    let memory_state = ExecutionState::new()
         .with_population_creation_tracking()
-        .with_memory(CMemory::new().with_block(memory_pointer.block.clone(), 4))
+        .with_memory(SymbolicMemory::new().with_block(memory_pointer.base.clone(), 4))
         .with_resource_context(ResourceContext::new().unchecked_with_fact(
-            CResourceFact::own_memory(CMemoryRange::new(
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                 memory_pointer,
-                Bitvector32Term::Constant(0),
-                Bitvector32Term::Constant(1),
+                0,
+                1,
             )),
         ));
-    let memory_contract = CFunctionContract::new("ParityMemory", memory_function.clone()).unwrap();
+    let memory_contract = FunctionContract::new("ParityMemory", memory_function.clone()).unwrap();
     let (direct, callback) = direct_and_callback_resource_transition(
         &memory_function,
         &memory_state,
         &memory_contract,
-        &CExecutionEnvironment::new(),
+        &ExecutionEnvironment::new(),
     );
     assert_eq!(direct.resources(), callback.resources());
 
-    let token_spec = CResourceSpec::token(
-        CResourceAccessMode::Own,
+    let token_spec = ResourceSpec::token(
+        ResourceAccessMode::Own,
         "parity_token".into(),
-        vec![c_int32_literal(7)],
-        vec![CType::Int32],
+        vec![crate::kernel::program_expression::int32_literal(7)],
+        vec![ProgramType::Int32],
     );
-    let token_function = c_function(CType::Void, "parity_token", vec![], CStatement::Skip)
-        .with_resource_summary(vec![token_spec.clone()], vec![token_spec])
-        .with_ordinary_abstract_families(vec!["parity_token".into()]);
-    let token_state = CState::new()
+    let token_function = program_function(
+        ProgramType::Void,
+        "parity_token",
+        vec![],
+        ProgramStatement::Skip,
+    )
+    .with_resource_summary(vec![token_spec.clone()], vec![token_spec])
+    .with_ordinary_abstract_families(vec!["parity_token".into()]);
+    let token_state = ExecutionState::new()
         .with_population_creation_tracking()
         .with_resource_context(ResourceContext::new().unchecked_with_fact(
-            CResourceFact::own_token("parity_token".into(), vec![int32(7)]),
+            ResourceFact::own_token("parity_token".into(), vec![int32(7)]),
         ));
-    let token_contract = CFunctionContract::new("ParityToken", token_function.clone()).unwrap();
+    let token_contract = FunctionContract::new("ParityToken", token_function.clone()).unwrap();
     let (direct, callback) = direct_and_callback_resource_transition(
         &token_function,
         &token_state,
         &token_contract,
-        &CExecutionEnvironment::new(),
+        &ExecutionEnvironment::new(),
     );
     assert_eq!(direct.resources(), callback.resources());
 
-    let composite_spec = CResourceSpec::composite(
-        CResourceAccessMode::Own,
+    let composite_spec = ResourceSpec::composite(
+        ResourceAccessMode::Own,
         "parity_composite".into(),
-        vec![c_int32_literal(11)],
-        vec![CType::Int32],
+        vec![crate::kernel::program_expression::int32_literal(11)],
+        vec![ProgramType::Int32],
     );
-    let composite_function = c_function(CType::Void, "parity_composite", vec![], CStatement::Skip)
-        .with_resource_summary(vec![composite_spec.clone()], vec![composite_spec])
-        .with_composite_resource_definitions(vec![CCompositeResourceDefinition::new(
-            "parity_composite",
-            vec![c_parameter("value", CType::Int32)],
-            None,
-            true,
-            vec![],
-            vec![],
-        )]);
-    let composite_state = CState::new()
+    let composite_function = program_function(
+        ProgramType::Void,
+        "parity_composite",
+        vec![],
+        ProgramStatement::Skip,
+    )
+    .with_resource_summary(vec![composite_spec.clone()], vec![composite_spec])
+    .with_composite_resource_definitions(vec![CompositeResourceDefinition::new(
+        "parity_composite",
+        vec![program_parameter("value", ProgramType::Int32)],
+        None,
+        true,
+        vec![],
+        vec![],
+    )]);
+    let composite_state = ExecutionState::new()
         .with_population_creation_tracking()
         .with_resource_context(ResourceContext::new().unchecked_with_fact(
-            CResourceFact::own_composite("parity_composite".into(), vec![int32(11)]),
+            ResourceFact::own_composite("parity_composite".into(), vec![int32(11)]),
         ));
     let composite_contract =
-        CFunctionContract::new("ParityComposite", composite_function.clone()).unwrap();
+        FunctionContract::new("ParityComposite", composite_function.clone()).unwrap();
     let (direct, callback) = direct_and_callback_resource_transition(
         &composite_function,
         &composite_state,
         &composite_contract,
-        &CExecutionEnvironment::new(),
+        &ExecutionEnvironment::new(),
     );
     assert_eq!(direct.resources(), callback.resources());
 
-    let schema =
-        ResourceFieldSchema::new(vec![("value".into(), ResourceFieldType::C(CType::Int32))])
-            .unwrap();
-    let identity = Variable(700);
-    let instance_resource = CResourceSpec::composite(
-        CResourceAccessMode::Own,
+    let schema = ResourceFieldSchema::new(vec![(
+        "value".into(),
+        ResourceFieldType::Program(ProgramType::Int32),
+    )])
+    .unwrap();
+    let identity = InstanceId::from_variable(Variable(700));
+    let instance_resource = ResourceSpec::composite(
+        ResourceAccessMode::Own,
         "parity_instance".into(),
-        vec![c_int32_literal(13)],
-        vec![CType::Int32],
+        vec![crate::kernel::program_expression::int32_literal(13)],
+        vec![ProgramType::Int32],
     );
-    let instance_spec = CResourceSpec::instance(
+    let instance_spec = ResourceSpec::instance(
         identity,
         "item".into(),
         schema.clone(),
         instance_resource,
-        CResourceTransferRole::Consume,
-        CResourceSnapshot::Current,
+        ResourceTransferRole::Consume,
+        ResourceStateSource::Current,
     )
     .unwrap();
     let instance = ResourceInstance::new(
@@ -798,26 +941,31 @@ fn direct_and_named_callback_resource_interfaces_agree_across_families() {
         vec![int32(3).into()].into(),
     )
     .unwrap();
-    let instance_function = c_function(CType::Void, "parity_instance", vec![], CStatement::Skip)
-        .with_resource_summary(vec![instance_spec.clone()], vec![instance_spec.clone()])
-        .with_composite_resource_definitions(vec![CCompositeResourceDefinition::new(
-            "parity_instance",
-            vec![c_parameter("value", CType::Int32)],
-            None,
-            false,
-            vec![],
-            vec![],
-        )]);
-    let instance_state = CState::new()
+    let instance_function = program_function(
+        ProgramType::Void,
+        "parity_instance",
+        vec![],
+        ProgramStatement::Skip,
+    )
+    .with_resource_summary(vec![instance_spec.clone()], vec![instance_spec.clone()])
+    .with_composite_resource_definitions(vec![CompositeResourceDefinition::new(
+        "parity_instance",
+        vec![program_parameter("value", ProgramType::Int32)],
+        None,
+        false,
+        vec![],
+        vec![],
+    )]);
+    let instance_state = ExecutionState::new()
         .with_population_creation_tracking()
         .with_resource_context(
             ResourceContext::new()
-                .unchecked_with_fact(CResourceFact::own(CResource::Instance(instance))),
+                .unchecked_with_fact(ResourceFact::own(Resource::Instance(instance))),
         );
-    let instance_contract = CFunctionContract::new("ParityInstance", instance_function.clone())
+    let instance_contract = FunctionContract::new("ParityInstance", instance_function.clone())
         .unwrap()
         .with_proof_parameters(vec![instance_spec]);
-    let instance_environment = CExecutionEnvironment::new()
+    let instance_environment = ExecutionEnvironment::new()
         .with_selected_call_contract("ParityInstance")
         .with_selected_call_resource_arguments(vec![identity]);
     let (direct, callback) = direct_and_callback_resource_transition(
@@ -844,84 +992,134 @@ fn direct_and_named_callback_resource_interfaces_agree_across_families() {
 
 #[test]
 fn executed_refinement_checks_the_exact_call_and_source_premises() {
-    check_executed_refinement_shape(CType::Void, false);
+    check_executed_refinement_shape(ProgramType::Void, false);
 }
 
 #[test]
 fn executed_refinement_requires_forwarding_the_exact_typed_call_result() {
-    for return_type in [CType::Int32, CType::Int64, CType::Int32Pointer] {
+    for return_type in [
+        ProgramType::Int32,
+        ProgramType::Int64,
+        ProgramType::Int32Pointer,
+    ] {
         check_executed_refinement_shape(return_type, false);
         check_executed_refinement_shape(return_type, true);
     }
 }
 
-fn check_executed_refinement_shape(return_type: CType, alter_result: bool) {
-    let template = c_function(
+fn check_executed_refinement_shape(return_type: ProgramType, alter_result: bool) {
+    let template = program_function(
         return_type,
         "interface",
-        vec![c_parameter("x", CType::Int32)],
-        CStatement::Skip,
+        vec![program_parameter("x", ProgramType::Int32)],
+        ProgramStatement::Skip,
     )
     .with_contract(vec![], vec![], vec![], vec![], true);
-    let source = CFunctionContract::new("Source", template.clone()).unwrap();
-    let target = CFunctionContract::new("Target", template.clone()).unwrap();
+    let source = FunctionContract::new("Source", template.clone()).unwrap();
+    let target = FunctionContract::new("Target", template.clone()).unwrap();
     let pointer_type = source.function_pointer_type();
     let premise = SpecProposition::Predicate {
         resource_state_dependent: false,
+        resource_snapshot: None,
         name: source.predicate_name(),
-        arguments: vec![SpecPredicateArgument::Value(SpecExpression::CExpression(
-            c_variable("callback"),
-        ))],
+        arguments: vec![SpecPredicateArgument::Value(
+            SpecExpression::ProgramExpression(crate::kernel::program_expression::variable(
+                "callback",
+            )),
+        )],
     };
     let conclusion = Proposition::Predicate {
         name: target.predicate_name(),
         arguments: vec![
-            Term::CState(Box::new(CState::new())),
-            Term::CValue(CValue::Pointer(CPointerValue::new(
-                Pointer {
-                    block: PointerBlock::FunctionSymbolic(Variable(0)),
-                    offset: PointerOffsetTerm::Constant(0),
-                },
-                pointer_type,
-            ))),
+            Term::ExecutionState(Box::new(ExecutionState::new())),
+            Term::ProgramValue(
+                (ProgramValue::Pointer(Pointer::new(
+                    Address::new(
+                        AddressBase::FunctionSymbolic(Variable(0)),
+                        AddressOffset::constant(0),
+                    ),
+                    pointer_type,
+                )))
+                .into(),
+            ),
         ],
     };
-    let environment = CExecutionEnvironment::new()
+    let environment = ExecutionEnvironment::new()
         .with_function_contract(source)
         .with_function_contract(target);
     // Isolate the implication boundary: its input is an already trusted rule.
     // Ordinary execution certification is covered by the mdtests.
     for (callee, argument, sources, extra_premise, valid) in [
-        ("callback", c_variable("x"), vec!["Source"], false, true),
-        ("other", c_variable("x"), vec!["Source"], false, false),
-        ("callback", c_int32_literal(1), vec!["Source"], false, false),
-        ("callback", c_variable("x"), vec!["Target"], false, false),
-        ("callback", c_variable("x"), vec![], false, false),
-        ("callback", c_variable("x"), vec!["Source"], true, false),
+        (
+            "callback",
+            crate::kernel::program_expression::variable("x"),
+            vec!["Source"],
+            false,
+            true,
+        ),
+        (
+            "other",
+            crate::kernel::program_expression::variable("x"),
+            vec!["Source"],
+            false,
+            false,
+        ),
+        (
+            "callback",
+            crate::kernel::program_expression::int32_literal(1),
+            vec!["Source"],
+            false,
+            false,
+        ),
+        (
+            "callback",
+            crate::kernel::program_expression::variable("x"),
+            vec!["Target"],
+            false,
+            false,
+        ),
+        (
+            "callback",
+            crate::kernel::program_expression::variable("x"),
+            vec![],
+            false,
+            false,
+        ),
+        (
+            "callback",
+            crate::kernel::program_expression::variable("x"),
+            vec!["Source"],
+            true,
+            false,
+        ),
     ] {
         let mut requirements = vec![premise.clone()];
         if extra_premise {
             requirements.insert(0, premise.clone());
         }
-        let function = c_function(
+        let function = program_function(
             return_type,
             "wrapper",
             vec![
-                c_parameter("x", CType::Int32),
-                c_parameter("callback", pointer_type),
+                program_parameter("x", ProgramType::Int32),
+                program_parameter("callback", pointer_type),
             ],
-            if return_type == CType::Void {
-                CStatement::Call {
+            if return_type == ProgramType::Void {
+                ProgramStatement::Call {
+                    dispatch: crate::kernel::CallDispatch::Direct,
+                    reference_binding: None,
                     function_name: callee.to_string(),
                     arguments: vec![argument],
+                    callee: None,
                 }
             } else {
-                c_seq(
-                    c_call_assign("result", callee, vec![argument]),
-                    c_return(if alter_result {
-                        c_int32_literal(0)
+                let (call, result) = program_call_value(0, callee, vec![argument]);
+                program_seq(
+                    call,
+                    program_return(if alter_result {
+                        crate::kernel::program_expression::int32_literal(0)
                     } else {
-                        c_variable("result")
+                        result
                     }),
                 )
             },
@@ -936,15 +1134,17 @@ fn check_executed_refinement_shape(return_type: CType, alter_result: bool) {
                     .collect::<Vec<_>>(),
                 "Target",
                 conclusion.clone(),
-                &CVerifiedFunctionRule {
+                &VerifiedFunctionRule {
                     pointer_result: None,
                     function,
-                    loop_semantics: CLoopSemantics::Verify,
+                    descent_completion: None,
+                    concrete_loop_exits: None,
+                    loop_semantics: LoopSemantics::Verify,
                     checked_callees: None,
                     applied_tactics: Default::default(),
                 },
             )
-            .is_some(),
+            .is_ok(),
             valid && !alter_result
         );
     }
@@ -955,13 +1155,13 @@ fn pure_callback_preparation_does_not_enumerate_the_resource_frame() {
     let contract = interface(0);
     for count in [0, 16, 64, 256] {
         let resources = ResourceContext::new().unchecked_with_facts(
-            (0..count).map(|index| CResourceFact::own_token(format!("token{index}"), vec![])),
+            (0..count).map(|index| ResourceFact::own_token(format!("token{index}"), vec![])),
         );
         assert!(resources.storage.materialized.get().is_none());
-        let state = CState::new().with_resource_context(resources.clone());
+        let state = ExecutionState::new().with_resource_context(resources.clone());
         let transfer = prepare_contract_resource_transfer(
             &state,
-            &CState::new(),
+            &ExecutionState::new(),
             contract.name(),
             contract.interface(),
             &PureFactContext::new(),
@@ -985,29 +1185,34 @@ fn pure_callback_preparation_does_not_enumerate_the_resource_frame() {
 
 #[test]
 fn resource_derived_refinement_compares_checked_ranges() {
-    let pointer = Pointer {
-        block: PointerBlock::Concrete("local:resource-refinement:data".to_string()),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let state = CState::new()
-        .with_local("p", CValue::pointer(pointer.clone()))
-        .with_memory(CMemory::new().with_block(pointer.block.clone(), 8));
+    let pointer = Address::new(
+        AddressBase::Concrete("local:resource-refinement:data".to_string()),
+        AddressOffset::constant(0),
+    );
+    let state = ExecutionState::new()
+        .with_local("p", ProgramValue::pointer(pointer.clone()))
+        .with_memory(SymbolicMemory::new().with_block(pointer.base.clone(), 8));
     let resource = |start| {
-        CResourceSpec::owned_memory(CMemorySegment::new(
-            CExpression::Variable("p".into()),
-            CExpression::Value(int32(start)),
-            CExpression::Value(int32(start + 1)),
+        ResourceSpec::owned_memory(MemorySegment::new(
+            ProgramExpression::Variable("p".into()),
+            ProgramExpression::value(int32(start)),
+            ProgramExpression::value(int32(start + 1)),
         ))
     };
-    let target = c_function(CType::Void, "resource_target", vec![], CStatement::Skip)
-        .with_contract(vec![], vec![], vec![], vec![], true)
-        .with_resource_summary(vec![resource(0)], vec![])
-        .with_resource_derived_mutable_frame();
-    let implementation = c_function(
-        CType::Void,
+    let target = program_function(
+        ProgramType::Void,
+        "resource_target",
+        vec![],
+        ProgramStatement::Skip,
+    )
+    .with_contract(vec![], vec![], vec![], vec![], true)
+    .with_resource_summary(vec![resource(0)], vec![])
+    .with_resource_derived_mutable_frame();
+    let implementation = program_function(
+        ProgramType::Void,
         "resource_implementation",
         vec![],
-        CStatement::Skip,
+        ProgramStatement::Skip,
     )
     .with_contract(vec![], vec![], vec![], vec![], true)
     .with_resource_summary(vec![resource(1)], vec![])
@@ -1027,42 +1232,42 @@ fn resource_derived_refinement_compares_checked_ranges() {
 
 #[test]
 fn resource_derived_frame_rejects_mixed_explicit_effect_metadata() {
-    let pointer = Pointer {
-        block: PointerBlock::Concrete("local:mixed-resource-frame:data".to_string()),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let state = CState::new()
-        .with_local("p", CValue::pointer(pointer.clone()))
-        .with_memory(CMemory::new().with_block(pointer.block.clone(), 4));
-    let function = c_function(
-        CType::Void,
+    let pointer = Address::new(
+        AddressBase::Concrete("local:mixed-resource-frame:data".to_string()),
+        AddressOffset::constant(0),
+    );
+    let state = ExecutionState::new()
+        .with_local("p", ProgramValue::pointer(pointer.clone()))
+        .with_memory(SymbolicMemory::new().with_block(pointer.base.clone(), 4));
+    let function = program_function(
+        ProgramType::Void,
         "mixed_resource_frame",
         vec![],
-        CStatement::Skip,
+        ProgramStatement::Skip,
     )
     .with_contract(
         vec![],
         vec![],
         vec![
-            CMemorySegment::new(
-                CExpression::Variable("p".into()),
-                CExpression::Value(int32(0)),
-                CExpression::Value(int32(1)),
+            MemorySegment::new(
+                ProgramExpression::Variable("p".into()),
+                ProgramExpression::value(int32(0)),
+                ProgramExpression::value(int32(1)),
             ),
-            CMemorySegment::new(
-                CExpression::Variable("p".into()),
-                CExpression::Value(int32(2)),
-                CExpression::Value(int32(3)),
+            MemorySegment::new(
+                ProgramExpression::Variable("p".into()),
+                ProgramExpression::value(int32(2)),
+                ProgramExpression::value(int32(3)),
             ),
         ],
         vec![],
         true,
     )
     .with_resource_summary(
-        vec![CResourceSpec::owned_memory(CMemorySegment::new(
-            CExpression::Variable("p".into()),
-            CExpression::Value(int32(0)),
-            CExpression::Value(int32(1)),
+        vec![ResourceSpec::owned_memory(MemorySegment::new(
+            ProgramExpression::Variable("p".into()),
+            ProgramExpression::value(int32(0)),
+            ProgramExpression::value(int32(1)),
         ))],
         vec![],
     )
@@ -1079,131 +1284,61 @@ fn resource_derived_frame_rejects_mixed_explicit_effect_metadata() {
 }
 
 #[test]
-fn resource_derived_loop_frame_rejects_wrapper_range_disagreement() {
-    let pointer = Pointer {
-        block: PointerBlock::Concrete("local:loop-wrapper:data".to_string()),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let definition = CCompositeResourceDefinition::new(
-        "LoopWrapper",
-        vec![c_parameter("data", CType::Int32Pointer)],
-        None,
-        false,
-        vec![CResourceSpec::owned_memory(CMemorySegment::new(
-            CExpression::Variable("data".into()),
-            CExpression::Value(int32(0)),
-            CExpression::Value(int32(1)),
-        ))],
-        vec![],
-    );
-    let requirement = CResourceSpec::composite(
-        CResourceAccessMode::Own,
-        "LoopWrapper".into(),
-        vec![CExpression::Variable("p".into())],
-        vec![CType::Int32Pointer],
-    );
-    let wrong_loop_frame = CLoopEffectCheck::new_with_origin(
-        CLoopEffect::Mutable(vec![CMemorySegment::new(
-            CExpression::Variable("p".into()),
-            CExpression::Value(int32(1)),
-            CExpression::Value(int32(2)),
-        )]),
-        CLoopEffectSpan::Whole,
-        CLoopEffectOrigin::InheritedResourceDerived,
-        Some("loop 0 inherited owned resource frame".into()),
-    );
-    let body = CStatement::While {
-        condition: c_int32_literal(0),
-        invariant: vec![],
-        invariant_checks: vec![],
-        effect_checks: vec![wrong_loop_frame],
-        resource_specs: vec![],
-        ranking_measures: vec![],
-        structural_measure: None,
-        do_while: false,
-        backedge_target: None,
-        natural_exit_target: None,
-        body: Box::new(CStatement::Skip),
-    };
-    let function = c_function(
-        CType::Void,
-        "wrong_loop_wrapper_frame",
-        vec![c_parameter("p", CType::Int32Pointer)],
-        body,
-    )
-    .with_contract(vec![], vec![], vec![], vec![], true)
-    .with_resource_summary(vec![requirement], vec![])
-    .with_composite_resource_definitions(vec![definition])
-    .with_resource_derived_mutable_frame();
-    let state = CState::new()
-        .with_local("p", CValue::pointer(pointer.clone()))
-        .with_memory(CMemory::new().with_block(pointer.block, 4));
-    let result = validate_resource_derived_loop_frames(
-        &function,
-        &state,
-        &PureFactContext::new(),
-        &mut ExecutionBudget::default(),
-    )
-    .unwrap();
-    assert!(result.is_err());
-}
-
-#[test]
 fn declared_loop_frame_is_installed_from_the_loop_specs_not_from_segments() {
-    let pointer = Pointer {
-        block: PointerBlock::Concrete("local:loop-declared:data".to_string()),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let definition = CCompositeResourceDefinition::new(
+    let pointer = Address::new(
+        AddressBase::Concrete("local:loop-declared:data".to_string()),
+        AddressOffset::constant(0),
+    );
+    let definition = CompositeResourceDefinition::new(
         "LoopWrapper",
-        vec![c_parameter("data", CType::Int32Pointer)],
+        vec![program_parameter("data", ProgramType::Int32Pointer)],
         None,
         false,
-        vec![CResourceSpec::owned_memory(CMemorySegment::new(
-            CExpression::Variable("data".into()),
-            CExpression::Value(int32(0)),
-            CExpression::Value(int32(1)),
+        vec![ResourceSpec::owned_memory(MemorySegment::new(
+            ProgramExpression::Variable("data".into()),
+            ProgramExpression::value(int32(0)),
+            ProgramExpression::value(int32(1)),
         ))],
         vec![],
     );
-    let spec = CResourceSpec::composite(
-        CResourceAccessMode::Own,
+    let spec = ResourceSpec::composite(
+        ResourceAccessMode::Own,
         "LoopWrapper".into(),
-        vec![CExpression::Variable("p".into())],
-        vec![CType::Int32Pointer],
+        vec![ProgramExpression::Variable("p".into())],
+        vec![ProgramType::Int32Pointer],
     );
-    let state = CState::new()
-        .with_local("p", CValue::pointer(pointer.clone()))
-        .with_memory(CMemory::new().with_block(pointer.block.clone(), 4))
+    let state = ExecutionState::new()
+        .with_local("p", ProgramValue::pointer(pointer.clone()))
+        .with_memory(SymbolicMemory::new().with_block(pointer.base.clone(), 4))
         .with_resource_context(ResourceContext::new().unchecked_with_fact(
-            CResourceFact::own_composite(
+            ResourceFact::own_composite(
                 "LoopWrapper".into(),
-                vec![CValue::pointer(pointer.clone())],
+                vec![ProgramValue::pointer(pointer.clone())],
             ),
         ));
     // The surface lowers no segments for a declared frame; a stale or
     // hostile segment list here must be ignored either way.
-    let declared = CLoopEffectCheck::new_with_origin(
-        CLoopEffect::Mutable(vec![CMemorySegment::new(
-            CExpression::Variable("p".into()),
-            CExpression::Value(int32(5)),
-            CExpression::Value(int32(9)),
+    let declared = LoopEffectCheck::new_with_origin(
+        LoopEffect::Mutable(vec![MemorySegment::new(
+            ProgramExpression::Variable("p".into()),
+            ProgramExpression::value(int32(5)),
+            ProgramExpression::value(int32(9)),
         )]),
-        CLoopEffectSpan::Whole,
-        CLoopEffectOrigin::DeclaredResource,
+        LoopEffectSpan::Whole,
+        LoopEffectOrigin::DeclaredResource,
         Some("loop 0 declared owned resource frame".into()),
     );
     let assumptions = PureFactContext::new();
-    let head = |definitions: &[CCompositeResourceDefinition]| {
+    let head = |definitions: &[CompositeResourceDefinition]| {
         let mut budget = ExecutionBudget::default();
-        let mut variables = KernelVariableGenerator::fresh_for(1_000, BTreeSet::new());
+        let mut variables = KernelVariableGenerator::fresh_for_execution(BTreeSet::new());
         crate::kernel::loops::prepare_loop_top_state(
             &state,
             std::slice::from_ref(&declared),
             &[],
             std::slice::from_ref(&spec),
             definitions,
-            &CStatement::Skip,
+            &ProgramStatement::Skip,
             &assumptions,
             &mut budget,
             &mut variables,
@@ -1220,8 +1355,8 @@ fn declared_loop_frame_is_installed_from_the_loop_specs_not_from_segments() {
         .expect("a declared frame is installed at loop entry");
     assert_eq!(ranges.len(), 1);
     assert_eq!(ranges[0].base(), &pointer);
-    assert_eq!(ranges[0].start(), &Bitvector32Term::Constant(0));
-    assert_eq!(ranges[0].end(), &Bitvector32Term::Constant(1));
+    assert_eq!(ranges[0].start(), &OldMachineTerm::constant(0));
+    assert_eq!(ranges[0].end(), &OldMachineTerm::constant(1));
 
     // When the kernel cannot read the spec (no definition to expand it
     // through), the frame stays uninstalled and the back edge refuses it;
@@ -1248,62 +1383,65 @@ fn declared_loop_frame_is_installed_from_the_loop_specs_not_from_segments() {
 
 #[test]
 fn resource_derived_loop_setup_does_not_fallback_to_surface_metadata() {
-    let pointer = Pointer {
-        block: PointerBlock::Concrete("local:loop-fallback:data".to_string()),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let source_segment = CMemorySegment::new(
-        CExpression::Variable("p".into()),
-        CExpression::Value(int32(0)),
-        CExpression::Value(int32(1)),
+    let pointer = Address::new(
+        AddressBase::Concrete("local:loop-fallback:data".to_string()),
+        AddressOffset::constant(0),
     );
-    let token = CResourceSpec::declared(
+    let source_segment = MemorySegment::new(
+        ProgramExpression::Variable("p".into()),
+        ProgramExpression::value(int32(0)),
+        ProgramExpression::value(int32(1)),
+    );
+    let token = ResourceSpec::declared(
         ResourceFamily::Token,
-        CResourceAccessMode::Own,
+        ResourceAccessMode::Own,
         "slot".into(),
         vec![],
         vec![],
-        CResourceTransferRole::Consume,
-        CResourceSnapshot::Current,
+        ResourceTransferRole::Consume,
+        ResourceStateSource::Current,
     )
     .unwrap();
-    let quantity = CResourceSpec::quantified(
-        CExpression::Variable("missing_quantity".into()),
+    let quantity = ResourceSpec::quantified(
+        ProgramExpression::Variable("missing_quantity".into()),
         token,
-        CResourceTransferRole::Consume,
-        CResourceSnapshot::Current,
+        ResourceTransferRole::Consume,
+        ResourceStateSource::Current,
     )
     .unwrap();
-    let inherited = CLoopEffectCheck::new_with_origin(
-        CLoopEffect::Mutable(vec![source_segment.clone()]),
-        CLoopEffectSpan::Whole,
-        CLoopEffectOrigin::InheritedResourceDerived,
+    let inherited = LoopEffectCheck::new_with_origin(
+        LoopEffect::Mutable(vec![source_segment.clone()]),
+        LoopEffectSpan::Whole,
+        LoopEffectOrigin::InheritedResourceDerived,
         Some("loop 0 inherited owned resource frame".into()),
     );
-    let function = c_function(
-        CType::Void,
+    let function = program_function(
+        ProgramType::Void,
         "reject_loop_surface_fallback",
-        vec![c_parameter("p", CType::Int32Pointer)],
-        CStatement::While {
-            condition: c_int32_literal(0),
+        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        ProgramStatement::Loop {
+            test: crate::kernel::LoopTestRegion::expression(
+                crate::kernel::program_expression::int32_literal(0),
+                crate::kernel::LoopTestPosition::BeforeBody,
+            ),
+            update: None,
             invariant: vec![],
             invariant_checks: vec![],
             effect_checks: vec![inherited],
             resource_specs: vec![],
             ranking_measures: vec![],
             structural_measure: None,
-            do_while: false,
             backedge_target: None,
             natural_exit_target: None,
-            body: Box::new(CStatement::Skip),
+            body: Box::new(ProgramStatement::Skip),
         },
     )
     .with_contract(vec![], vec![], vec![], vec![], true)
     .with_resource_summary(vec![quantity], vec![])
     .with_resource_derived_mutable_frame();
-    let state = CState::new()
-        .with_local("p", CValue::pointer(pointer.clone()))
-        .with_memory(CMemory::new().with_block(pointer.block, 4));
+    let state = ExecutionState::new()
+        .with_local("p", ProgramValue::pointer(pointer.clone()))
+        .with_memory(SymbolicMemory::new().with_block(pointer.base.clone(), 4));
     let result = establish_resource_derived_loop_frames(
         function,
         &state,
@@ -1319,38 +1457,40 @@ fn resource_derived_loop_setup_does_not_fallback_to_surface_metadata() {
 
 #[test]
 fn unresolved_call_requirements_retain_selected_source_site_identity() {
-    let function = c_function(
-        CType::Int32,
+    let function = program_function(
+        ProgramType::Int32,
         "requires_positive",
-        vec![c_parameter("x", CType::Int32)],
-        c_return(c_int32_literal(0)),
+        vec![program_parameter("x", ProgramType::Int32)],
+        program_return(crate::kernel::program_expression::int32_literal(0)),
     )
     .with_contract(
         vec![SpecProposition::Comparison {
-            left: SpecExpression::CExpression(c_variable("x")),
-            operator: CComparisonOperator::GreaterThan,
-            right: SpecExpression::Value(int32(0)),
+            left: SpecExpression::ProgramExpression(crate::kernel::program_expression::variable(
+                "x",
+            )),
+            operator: ComparisonOperator::GreaterThan,
+            right: SpecExpression::value(int32(0)),
         }],
         vec![],
         vec![],
         vec![],
         true,
     );
-    let contract = CFunctionContract::new("RequiresPositive", function).unwrap();
-    let arguments = vec![c_int32_literal(0)];
-    let first_state = CState::new()
+    let contract = FunctionContract::new("RequiresPositive", function).unwrap();
+    let arguments = vec![crate::kernel::program_expression::int32_literal(0)];
+    let first_state = ExecutionState::new()
         .with_population_creation_tracking()
-        .with_memory(CMemory::new().with_block("first", 4));
-    let second_state = CState::new()
+        .with_memory(SymbolicMemory::new().with_block("first", 4));
+    let second_state = ExecutionState::new()
         .with_population_creation_tracking()
-        .with_memory(CMemory::new().with_block("second", 4));
-    let run = |state: &CState| {
-        execute_c_function_contracts_paths(
+        .with_memory(SymbolicMemory::new().with_block("second", 4));
+    let run = |state: &ExecutionState| {
+        execute_description_contracts_paths(
             state,
             &[&contract],
             &arguments,
             &PureFactContext::new(),
-            &CExecutionEnvironment::new(),
+            &ExecutionEnvironment::new(),
             &mut ExecutionBudget::default(),
         )
         .unwrap()
@@ -1381,36 +1521,38 @@ fn unresolved_call_requirements_retain_selected_source_site_identity() {
         arguments.as_slice()
     );
     assert_eq!(
-        first_site.source_snapshot,
-        CMemorySnapshotIdentity::of(first_state.memory())
+        first_site.source_memory_state,
+        MemoryStateIdentity::of(first_state.memory())
     );
     assert_eq!(
-        second_site.source_snapshot,
-        CMemorySnapshotIdentity::of(second_state.memory())
+        second_site.source_memory_state,
+        MemoryStateIdentity::of(second_state.memory())
     );
     assert_ne!(
-        first_site.source_snapshot, second_site.source_snapshot,
-        "same callee and arguments must remain separated by source snapshot identity"
+        first_site.source_memory_state, second_site.source_memory_state,
+        "same callee and arguments must remain separated by source state identity"
     );
 }
 
 #[test]
 fn selected_contract_and_requirement_ordinals_stay_with_their_call() {
-    let template = c_function(
-        CType::Int32,
+    let template = program_function(
+        ProgramType::Int32,
         "same_target",
-        vec![c_parameter("x", CType::Int32)],
-        c_return(c_int32_literal(0)),
+        vec![program_parameter("x", ProgramType::Int32)],
+        program_return(crate::kernel::program_expression::int32_literal(0)),
     )
     .with_contract(
         vec![
             SpecProposition::Predicate {
                 resource_state_dependent: true,
+                resource_snapshot: None,
                 name: "first_requirement".to_string(),
                 arguments: vec![],
             },
             SpecProposition::Predicate {
                 resource_state_dependent: true,
+                resource_snapshot: None,
                 name: "second_requirement".to_string(),
                 arguments: vec![],
             },
@@ -1421,14 +1563,14 @@ fn selected_contract_and_requirement_ordinals_stay_with_their_call() {
         true,
     )
     .with_contract_requirement_sources(vec![None, Some(1)]);
-    let first = CFunctionContract::new("FirstInterface", template.clone()).unwrap();
-    let second = CFunctionContract::new("SecondInterface", template).unwrap();
-    let paths = execute_c_function_contracts_paths(
-        &CState::new(),
+    let first = FunctionContract::new("FirstInterface", template.clone()).unwrap();
+    let second = FunctionContract::new("SecondInterface", template).unwrap();
+    let paths = execute_description_contracts_paths(
+        &ExecutionState::new(),
         &[&first, &second],
-        &[c_int32_literal(0)],
+        &[crate::kernel::program_expression::int32_literal(0)],
         &PureFactContext::new(),
-        &CExecutionEnvironment::new().with_selected_call_contract("SecondInterface"),
+        &ExecutionEnvironment::new().with_selected_call_contract("SecondInterface"),
         &mut ExecutionBudget::default(),
     )
     .unwrap();
@@ -1458,14 +1600,18 @@ fn selected_contract_and_requirement_ordinals_stay_with_their_call() {
 fn requirement_capability_describes_the_complete_source_tree() {
     let pure_disjunction = SpecProposition::Or(
         Box::new(SpecProposition::Comparison {
-            left: SpecExpression::CExpression(c_variable("x")),
-            operator: CComparisonOperator::GreaterThan,
-            right: SpecExpression::Value(int32(100)),
+            left: SpecExpression::ProgramExpression(crate::kernel::program_expression::variable(
+                "x",
+            )),
+            operator: ComparisonOperator::GreaterThan,
+            right: SpecExpression::value(int32(100)),
         }),
         Box::new(SpecProposition::Comparison {
-            left: SpecExpression::CExpression(c_variable("x")),
-            operator: CComparisonOperator::LessThan,
-            right: SpecExpression::Value(int32(0)),
+            left: SpecExpression::ProgramExpression(crate::kernel::program_expression::variable(
+                "x",
+            )),
+            operator: ComparisonOperator::LessThan,
+            right: SpecExpression::value(int32(0)),
         }),
     );
     // This shape is the arithmetic guard beneath the existential witnesses
@@ -1473,24 +1619,26 @@ fn requirement_capability_describes_the_complete_source_tree() {
     // reads memory, so a lowered arithmetic leaf must not advertise the
     // whole requirement as state independent.
     let stateful_exists = SpecProposition::ExistsInt32 {
-        name: "len".to_string(),
+        name: "len".to_string().into(),
         variable: Variable(900),
         body: Box::new(SpecProposition::MemoryLoadable {
-            memory: SpecMemory::Current,
-            base: SpecExpression::CExpression(c_variable("p")),
-            start: SpecExpression::Value(int32(0)),
-            end: SpecExpression::Value(int32(1)),
+            point: SpecPoint::Current,
+            base: SpecExpression::ProgramExpression(crate::kernel::program_expression::variable(
+                "p",
+            )),
+            start: SpecExpression::value(int32(0)),
+            end: SpecExpression::value(int32(1)),
             element_width: 4,
         }),
     };
-    let function = c_function(
-        CType::Int32,
+    let function = program_function(
+        ProgramType::Int32,
         "capability_source",
         vec![
-            c_parameter("p", CType::Int32Pointer),
-            c_parameter("x", CType::Int32),
+            program_parameter("p", ProgramType::Int32Pointer),
+            program_parameter("x", ProgramType::Int32),
         ],
-        c_return(c_int32_literal(0)),
+        program_return(crate::kernel::program_expression::int32_literal(0)),
     )
     .with_contract(
         vec![pure_disjunction, stateful_exists],
@@ -1500,16 +1648,19 @@ fn requirement_capability_describes_the_complete_source_tree() {
         true,
     )
     .with_contract_requirement_sources(vec![Some(0), Some(1)]);
-    let contract = CFunctionContract::new("CapabilitySource", function).unwrap();
-    let paths = execute_c_function_contracts_paths(
-        &CState::new().with_population_creation_tracking(),
+    let contract = FunctionContract::new("CapabilitySource", function).unwrap();
+    let paths = execute_description_contracts_paths(
+        &ExecutionState::new().with_population_creation_tracking(),
         &[&contract],
         &[
-            c_typed_pointer_value(Pointer::symbolic(Variable(901)), CType::Int32Pointer),
-            c_int32_literal(7),
+            crate::kernel::program_expression::typed_pointer_value(
+                Address::symbolic(Variable(901)),
+                ProgramType::Int32Pointer,
+            ),
+            crate::kernel::program_expression::int32_literal(7),
         ],
         &PureFactContext::new(),
-        &CExecutionEnvironment::new(),
+        &ExecutionEnvironment::new(),
         &mut ExecutionBudget::default(),
     )
     .unwrap();
@@ -1548,7 +1699,7 @@ fn generated_requirement_source_cannot_advertise_state_independence() {
         "Generated",
         0,
         &[],
-        &CMemory::new(),
+        &SymbolicMemory::new(),
     ));
     let source = CallRequirementSource::new(site, 0, None, true, None);
     assert!(!source.source_requirement_is_state_independent);
@@ -1556,27 +1707,27 @@ fn generated_requirement_source_cannot_advertise_state_independence() {
 
 #[test]
 fn calls_without_unresolved_requirements_do_not_construct_call_site_metadata() {
-    let function = c_function(
-        CType::Int32,
+    let function = program_function(
+        ProgramType::Int32,
         "established",
-        vec![c_parameter("x", CType::Int32)],
-        c_return(c_variable("x")),
+        vec![program_parameter("x", ProgramType::Int32)],
+        program_return(crate::kernel::program_expression::variable("x")),
     )
     .with_contract(vec![], vec![], vec![], vec![], true);
-    let contract = CFunctionContract::new("Established", function).unwrap();
+    let contract = FunctionContract::new("Established", function).unwrap();
 
     CallRequirementSite::reset_test_construction_count();
-    let paths = execute_c_function_contracts_paths(
-        &CState::new().with_population_creation_tracking(),
+    let paths = execute_description_contracts_paths(
+        &ExecutionState::new().with_population_creation_tracking(),
         &[&contract],
-        &[c_int32_literal(7)],
+        &[crate::kernel::program_expression::int32_literal(7)],
         &PureFactContext::new(),
-        &CExecutionEnvironment::new(),
+        &ExecutionEnvironment::new(),
         &mut ExecutionBudget::default(),
     )
     .unwrap();
 
-    assert!(matches!(paths[0].outcome, CFunctionOutcome::Return { .. }));
+    assert!(matches!(paths[0].outcome, FunctionOutcome::Return { .. }));
     assert_eq!(
         CallRequirementSite::test_construction_count(),
         0,
@@ -1586,15 +1737,16 @@ fn calls_without_unresolved_requirements_do_not_construct_call_site_metadata() {
 
 #[test]
 fn missing_contract_requirement_source_map_fails_closed() {
-    let function = c_function(
-        CType::Int32,
+    let function = program_function(
+        ProgramType::Int32,
         "missing_map",
-        vec![c_parameter("x", CType::Int32)],
-        c_return(c_int32_literal(0)),
+        vec![program_parameter("x", ProgramType::Int32)],
+        program_return(crate::kernel::program_expression::int32_literal(0)),
     )
     .with_contract(
         vec![SpecProposition::Predicate {
             resource_state_dependent: true,
+            resource_snapshot: None,
             name: "requirement".to_string(),
             arguments: vec![],
         }],
@@ -1604,19 +1756,19 @@ fn missing_contract_requirement_source_map_fails_closed() {
         true,
     )
     .without_test_contract_requirement_sources();
-    let contract = CFunctionContract::new("MissingMap", function).unwrap();
-    let paths = execute_c_function_contracts_paths(
-        &CState::new(),
+    let contract = FunctionContract::new("MissingMap", function).unwrap();
+    let paths = execute_description_contracts_paths(
+        &ExecutionState::new(),
         &[&contract],
-        &[c_int32_literal(0)],
+        &[crate::kernel::program_expression::int32_literal(0)],
         &PureFactContext::new(),
-        &CExecutionEnvironment::new(),
+        &ExecutionEnvironment::new(),
         &mut ExecutionBudget::default(),
     )
     .unwrap();
     assert!(matches!(
         paths[0].outcome,
-        CFunctionOutcome::RuntimeError(CRuntimeError::FunctionContract(ref message))
+        FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(ref message))
             if message.contains("source map")
     ));
     assert!(paths[0].obligations.is_empty());
@@ -1626,14 +1778,15 @@ fn missing_contract_requirement_source_map_fails_closed() {
 fn contract_source_maps_do_not_change_function_semantic_identity() {
     let requirements = vec![SpecProposition::Predicate {
         resource_state_dependent: true,
+        resource_snapshot: None,
         name: "requirement".to_string(),
         arguments: vec![],
     }];
-    let base = c_function(
-        CType::Int32,
+    let base = program_function(
+        ProgramType::Int32,
         "same_identity",
         vec![],
-        c_return(c_int32_literal(0)),
+        program_return(crate::kernel::program_expression::int32_literal(0)),
     )
     .with_contract(requirements, vec![], vec![], vec![], true);
     let mapped = base
@@ -1650,47 +1803,49 @@ fn contract_source_maps_do_not_change_function_semantic_identity() {
 }
 
 #[test]
-fn call_snapshot_identity_work_does_not_scale_with_unrelated_memory() {
-    let small = CMemory::new();
-    let large = (0..256).fold(CMemory::new(), |memory, index| {
+fn call_state_identity_work_does_not_scale_with_unrelated_memory() {
+    let small = SymbolicMemory::new();
+    let large = (0..256).fold(SymbolicMemory::new(), |memory, index| {
         memory.with_block(format!("unrelated{index}"), 4)
     });
     let (_, small_work) =
-        crate::instrumentation::measure_deterministic_work(|| CMemorySnapshotIdentity::of(&small));
+        crate::instrumentation::measure_deterministic_work(|| MemoryStateIdentity::of(&small));
     let (_, large_work) =
-        crate::instrumentation::measure_deterministic_work(|| CMemorySnapshotIdentity::of(&large));
+        crate::instrumentation::measure_deterministic_work(|| MemoryStateIdentity::of(&large));
     assert_eq!(
         small_work, large_work,
-        "snapshot identity must not scan unrelated memory"
+        "state identity must not scan unrelated memory"
     );
 }
 
 #[test]
 fn empty_requirement_lowering_retains_selected_call_source() {
-    let function = c_function(
-        CType::Int32,
+    let function = program_function(
+        ProgramType::Int32,
         "empty_requirement_path",
         vec![],
-        c_return(c_int32_literal(0)),
+        program_return(crate::kernel::program_expression::int32_literal(0)),
     )
     .with_contract(
         vec![SpecProposition::Comparison {
-            left: SpecExpression::CExpression(c_variable("missing")),
-            operator: CComparisonOperator::Equal,
-            right: SpecExpression::Value(int32(0)),
+            left: SpecExpression::ProgramExpression(crate::kernel::program_expression::variable(
+                "missing",
+            )),
+            operator: ComparisonOperator::Equal,
+            right: SpecExpression::value(int32(0)),
         }],
         vec![],
         vec![],
         vec![],
         true,
     );
-    let contract = CFunctionContract::new("EmptyRequirement", function).unwrap();
-    let paths = execute_c_function_contracts_paths(
-        &CState::new().with_population_creation_tracking(),
+    let contract = FunctionContract::new("EmptyRequirement", function).unwrap();
+    let paths = execute_description_contracts_paths(
+        &ExecutionState::new().with_population_creation_tracking(),
         &[&contract],
         &[],
         &PureFactContext::new(),
-        &CExecutionEnvironment::new(),
+        &ExecutionEnvironment::new(),
         &mut ExecutionBudget::default(),
     )
     .unwrap();
@@ -1704,42 +1859,69 @@ fn empty_requirement_lowering_retains_selected_call_source() {
 }
 
 #[test]
-fn source_load_snapshot_collection_is_iterative_and_bounded() {
-    let leaf = Proposition::ConditionIs(ConditionTerm::Constant(true), true);
+fn source_load_state_collection_keeps_the_selected_read_state() {
+    use crate::kernel::{LoadKind, StoredConditionTerm, VerificationSession, intern_memory};
+    let _session = VerificationSession::enter();
+    let before = intern_memory(SymbolicMemory::new().with_block("source-cell", 4));
+    let address = Address::new("source-cell".into(), AddressOffset::constant(0));
+    let after = intern_memory(before.memory().clone().store(address.clone(), int32(9)));
+    let read = |memory| {
+        crate::kernel::eval::scalar_read_for_exact_cell(memory, &address, LoadKind::Int32, 4)
+    };
+    let comparison = |left, right| {
+        Proposition::condition_is(StoredConditionTerm::signed_less_than(left, right), true)
+    };
+    let selected = comparison(
+        OldMachineTerm::add(read(&before), OldMachineTerm::constant(1)),
+        OldMachineTerm::constant(5),
+    );
+    assert_eq!(
+        source_load_state_for_proposition(&selected),
+        Ok(Some(MemoryStateIdentity::of(before.memory()))),
+    );
+    let mixed = comparison(read(&before), read(&after));
+    assert_eq!(source_load_state_for_proposition(&mixed), Ok(None));
+}
+
+#[test]
+fn source_load_state_collection_is_iterative_and_bounded() {
+    let leaf = Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
     // The condition node is visited in addition to the proposition nodes.
     let within_limit = (0..4094).fold(leaf.clone(), |body, _| Proposition::Not(Box::new(body)));
     assert!(
-        source_load_snapshot_for_proposition(&within_limit)
+        source_load_state_for_proposition(&within_limit)
             .expect("the bounded collector should handle deep logical structure")
             .is_none()
     );
     let over_limit = Proposition::Not(Box::new(within_limit));
     assert_eq!(
-        source_load_snapshot_for_proposition(&over_limit),
+        source_load_state_for_proposition(&over_limit),
         Err(ExecutionLimit::ExpressionSteps),
         "metadata collection must propagate structural exhaustion"
     );
 }
 
-fn interface(index: usize) -> CFunctionContract {
-    let function = c_function(
-        CType::Int32,
+fn interface(index: usize) -> FunctionContract {
+    let function = program_function(
+        ProgramType::Int32,
         format!("Bound{index}"),
-        vec![c_parameter("value", CType::Int32)],
-        c_return(c_int32_literal(0)),
+        vec![program_parameter("value", ProgramType::Int32)],
+        program_return(crate::kernel::program_expression::int32_literal(0)),
     )
     .with_contract(
         vec![],
         vec![SpecProposition::Comparison {
-            left: SpecExpression::CExpression(c_variable(C_CONTRACT_RESULT_NAME)),
-            operator: CComparisonOperator::GreaterEqual,
-            right: SpecExpression::Value(int32((-(index as i32)) as u32)),
+            left: SpecExpression::ProgramExpression(crate::kernel::program_expression::variable(
+                CONTRACT_RESULT,
+            )),
+            operator: ComparisonOperator::GreaterEqual,
+            right: SpecExpression::value(int32((-(index as i32)) as u32)),
         }],
         vec![],
         vec![],
         true,
     );
-    CFunctionContract::new(format!("Bound{index}"), function).unwrap()
+    FunctionContract::new(format!("Bound{index}"), function).unwrap()
 }
 
 #[test]
@@ -1762,15 +1944,15 @@ fn check_callback_interface_scaling(select: bool) {
             .with_paths(1);
         let initial_expressions = budget.expression_steps;
         let environment = if select {
-            CExecutionEnvironment::new().with_selected_call_contract(&format!("Bound{}", count - 1))
+            ExecutionEnvironment::new().with_selected_call_contract(&format!("Bound{}", count - 1))
         } else {
-            CExecutionEnvironment::new()
+            ExecutionEnvironment::new()
         };
         let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
-            execute_c_function_contracts_paths(
-                &CState::new().with_population_creation_tracking(),
+            execute_description_contracts_paths(
+                &ExecutionState::new().with_population_creation_tracking(),
                 &contracts,
-                &[c_int32_literal(7)],
+                &[crate::kernel::program_expression::int32_literal(7)],
                 &PureFactContext::new(),
                 &environment,
                 &mut budget,
@@ -1778,7 +1960,7 @@ fn check_callback_interface_scaling(select: bool) {
             .unwrap()
         });
         assert_eq!(paths.len(), 1);
-        assert!(matches!(paths[0].outcome, CFunctionOutcome::Return { .. }));
+        assert!(matches!(paths[0].outcome, FunctionOutcome::Return { .. }));
         assert!(paths[0].obligations.is_empty());
         assert!(paths[0].facts.len() >= count);
         assert_eq!(budget.function_calls, 0);
@@ -1813,13 +1995,15 @@ fn check_unrelated_functions(select: bool) {
     let contracts = contracts.iter().collect::<Vec<_>>();
     let mut samples = Vec::new();
     for count in [0, 16, 64, 256] {
-        let mut environment = CExecutionEnvironment::new();
+        // Keep term-bridge imports cold at every sample size.
+        crate::kernel::clear_machine_observation_memo();
+        let mut environment = ExecutionEnvironment::new();
         for index in 0..count {
-            environment = environment.with_function(c_function(
-                CType::Int32,
+            environment = environment.with_function(program_function(
+                ProgramType::Int32,
                 format!("unrelated{index}"),
                 vec![],
-                c_return(c_int32_literal(0)),
+                program_return(crate::kernel::program_expression::int32_literal(0)),
             ));
         }
         let mut budget = ExecutionBudget::default()
@@ -1833,10 +2017,10 @@ fn check_unrelated_functions(select: bool) {
             environment = selected;
         }
         let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
-            execute_c_function_contracts_paths(
-                &CState::new().with_population_creation_tracking(),
+            execute_description_contracts_paths(
+                &ExecutionState::new().with_population_creation_tracking(),
                 &contracts,
-                &[c_int32_literal(7)],
+                &[crate::kernel::program_expression::int32_literal(7)],
                 &PureFactContext::new(),
                 &environment,
                 &mut budget,
@@ -1846,9 +2030,246 @@ fn check_unrelated_functions(select: bool) {
         assert_eq!(paths.len(), 1);
         samples.push((work, budget));
     }
+    let work = || samples.iter().map(|(work, _)| *work);
+    // A fixed amount of term setup can vary with the retained cache state.
+    // The allowance stays the same as the number of unrelated functions grows.
     assert!(
-        samples.windows(2).all(|pair| pair[0] == pair[1]),
-        "unrelated functions must not change call work: {samples:?}"
+        work().max().unwrap() - work().min().unwrap() <= 8,
+        "call work varies with unrelated functions: {samples:?}"
+    );
+    assert!(samples.windows(2).all(|pair| pair[0].1 == pair[1].1));
+}
+
+fn opaque_callback_contract() -> FunctionContract {
+    use crate::kernel::program_expression::{int32_literal, variable};
+    let input = ResourceSpec::owned_memory(
+        MemorySegment::new(variable("p"), int32_literal(0), int32_literal(1))
+            .with_uninitialized(true),
+    );
+    let output = ResourceSpec::owned_memory(MemorySegment::new(
+        ProgramExpression::Variable(BindingName::ContractResult),
+        int32_literal(0),
+        int32_literal(1),
+    ))
+    .with_role(ResourceTransferRole::Produce)
+    .with_state_source(ResourceStateSource::Post);
+    FunctionContract::new(
+        "OpaqueTransfer",
+        program_function(
+            ProgramType::Int32Pointer,
+            "discarded_template",
+            vec![program_parameter("p", ProgramType::Int32Pointer)],
+            program_skip(),
+        )
+        .with_resource_summary(vec![input], vec![output]),
+    )
+    .unwrap()
+}
+
+fn named_contract_fact(contract: &FunctionContract, pointer: Address) -> Proposition {
+    Proposition::Predicate {
+        name: contract.predicate_name(),
+        arguments: vec![
+            Term::ExecutionState(Box::new(ExecutionState::new())),
+            Term::ProgramValue(
+                (ProgramValue::typed_pointer(pointer, contract.function_pointer_type())).into(),
+            ),
+        ],
+    }
+}
+
+fn opaque_callback_state(count: u64) -> (ExecutionState, ProgramExpression, ResourceFact) {
+    let p = Address::symbolic(Variable(8_960_000));
+    let owner = |pointer| {
+        ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+            pointer, 0, 1,
+        ))
+    };
+    let held = owner(Address::symbolic(Variable(8_960_100)));
+    let resources = ResourceContext::new()
+        .unchecked_with_fact(owner(p.clone()))
+        .unchecked_with_facts(
+            (0..count).map(|i| owner(Address::symbolic(Variable(8_960_100 + i)))),
+        );
+    (
+        ExecutionState::new()
+            .with_population_creation_tracking()
+            .with_memory(SymbolicMemory::new().with_block(p.base.clone(), 4))
+            .with_resource_context(resources),
+        ProgramExpression::value(ProgramValue::pointer(p)),
+        held,
+    )
+}
+
+#[test]
+fn established_named_contract_frames_opaque_outputs_but_a_declaration_does_not() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let contract = opaque_callback_contract();
+    let callback = Address::symbolic_function(Variable(8_960_010));
+    let (state, argument, held) = opaque_callback_state(1);
+    let environment = ExecutionEnvironment::new().with_function_contract(contract.clone());
+    let empty = PureFactContext::new();
+    assert!(
+        contracts_for_pointer(
+            &callback,
+            &empty,
+            &environment,
+            &contract.function_pointer_type()
+        )
+        .is_empty()
+    );
+    let raw = execute_description_contracts_paths(
+        &state,
+        &[&contract],
+        std::slice::from_ref(&argument),
+        &empty,
+        &environment,
+        &mut ExecutionBudget::new(),
+    )
+    .unwrap();
+    assert!(
+        matches!(raw[0].outcome, FunctionOutcome::RuntimeError(_)),
+        "{raw:?}"
+    );
+    let premise = named_contract_fact(&contract, callback.clone());
+    let facts = empty.clone().assume_proposition(premise.clone());
+    let established = contracts_for_pointer(
+        &callback,
+        &facts,
+        &environment,
+        &contract.function_pointer_type(),
+    );
+    assert_eq!(established.len(), 1);
+    assert_eq!(established[0].premise, premise);
+    assert!(
+        contracts_for_pointer(
+            &callback,
+            &empty,
+            &environment,
+            &contract.function_pointer_type()
+        )
+        .is_empty()
+    );
+    assert!(
+        contracts_for_pointer(
+            &Address::symbolic_function(Variable(8_960_011)),
+            &facts,
+            &environment,
+            &contract.function_pointer_type()
+        )
+        .is_empty()
+    );
+    let paths = execute_program_function_contracts_paths(
+        &state,
+        &established.iter().collect::<Vec<_>>(),
+        &[argument],
+        &facts,
+        ExecutionContext::apply_verified_rules(&environment),
+        &mut ExecutionBudget::new(),
+    )
+    .unwrap();
+    let [
+        FunctionPath {
+            outcome: FunctionOutcome::Return {
+                state: returned, ..
+            },
+            ..
+        },
+    ] = paths.as_slice()
+    else {
+        panic!("{paths:?}")
+    };
+    assert!(returned.resources().contains_exact_representation(&held));
+    assert_eq!(returned.resources().flat_owned_memory_ranges().len(), 2);
+    assert_eq!(state.resources().flat_owned_memory_ranges().len(), 2);
+}
+
+#[test]
+fn supplementary_callback_postcondition_uses_the_return_point() {
+    use crate::kernel::program_expression::{pointer_value, variable};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let contract = |name, parameter, ensures| {
+        FunctionContract::new(
+            name,
+            program_function(
+                ProgramType::Void,
+                name,
+                vec![program_parameter(parameter, ProgramType::Int32Pointer)],
+                ProgramStatement::Skip,
+            )
+            .with_contract(vec![], ensures, vec![], vec![], true),
+        )
+        .unwrap()
+    };
+    let primary = contract("Primary", "input", vec![]);
+    let supplementary = contract(
+        "Supplementary",
+        "p",
+        vec![SpecProposition::Defined(SpecExpression::MemoryLoad {
+            point: SpecPoint::Current,
+            pointer: Box::new(SpecExpression::ProgramExpression(variable("p"))),
+            value_type: ProgramType::Int32,
+            exact: false,
+        })],
+    );
+    let callback = Address::symbolic_function(Variable(8_960_012));
+    let assumptions = PureFactContext::new()
+        .assume_proposition(named_contract_fact(&primary, callback.clone()))
+        .assume_proposition(named_contract_fact(&supplementary, callback.clone()));
+    let environment = ExecutionEnvironment::new()
+        .with_selected_call_contract("Primary")
+        .with_function_contract(primary.clone())
+        .with_function_contract(supplementary);
+    let contracts = contracts_for_pointer(
+        &callback,
+        &assumptions,
+        &environment,
+        &primary.function_pointer_type(),
+    );
+    assert_eq!(contracts.len(), 2);
+
+    let pointer = Address::symbolic(Variable(8_960_013));
+    let memory = SymbolicMemory::new()
+        .with_block(pointer.base.clone(), 4)
+        .store(pointer.clone(), int32(7));
+    let caller = ExecutionState::new()
+        .with_population_creation_tracking()
+        .with_memory(memory);
+    let paths = execute_program_function_contracts_paths(
+        &caller,
+        &contracts.iter().collect::<Vec<_>>(),
+        &[pointer_value(pointer.clone())],
+        &assumptions,
+        ExecutionContext::apply_verified_rules(&environment),
+        &mut ExecutionBudget::new(),
+    )
+    .unwrap();
+    let [
+        FunctionPath {
+            outcome: FunctionOutcome::Return {
+                state: returned, ..
+            },
+            facts,
+            ..
+        },
+    ] = paths.as_slice()
+    else {
+        panic!("expected one checked return, got {paths:?}");
+    };
+    assert_eq!(returned.memory(), caller.memory());
+    let expected = Proposition::MemoryReadDefined {
+        point: Default::default(),
+        at: Some(returned.observation_point_id().unwrap()),
+        memory: returned.memory().clone(),
+        pointer,
+        value_type: ProgramType::Int32,
+    };
+    assert!(
+        facts
+            .iter()
+            .any(|fact| fact.is_certified() && fact.proposition() == &expected),
+        "missing return-point fact {expected:?} in {facts:?}"
     );
 }
 

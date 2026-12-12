@@ -1,7 +1,7 @@
 # Member pointers stay usable inside their subobject
 
 A member's address designates the member: arithmetic and access inside it
-are unaffected by its narrower extent. `+ 0` reads the member itself, the
+are unaffected by its narrower bounds. `+ 0` reads the member itself, the
 one-past pointer may be formed and returned (it shares only its address with
 `second`), a member array is traversed
 through its decayed pointer, a nested member is read through its own
@@ -31,28 +31,28 @@ verifying "members.c";
 int32 same(struct Pair* p) {
     views p->first;
     ensures result == p->first;
-} by { execute(); simp(); }
+}
 int32* one_past(struct Pair* p) {
     views *p;
     ensures address(result) == address(&p->second);
-} by { execute(); simp(); }
+}
 int32 second(struct Pair* p) {
     views p->second;
     ensures result == p->second;
-} by { execute(); simp(); }
+}
 int32 element(struct Rec* r) {
     views r->arr[0..4];
     ensures result == r->arr[3];
-} by { execute(); simp(); }
+}
 int32 nested(struct Outer* o) {
     views o->inner.second;
     ensures result == o->inner.second;
-} by { execute(); simp(); }
+}
 int32 stored(struct Pair* p, struct Holder* h) {
     views p->first;
     owns h->link;
     ensures result == p->first;
-} by { execute(); simp(); }
+}
 ```
 
 ```expect

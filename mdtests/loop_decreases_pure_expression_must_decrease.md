@@ -17,8 +17,6 @@ int32 drain(int32 box[4]) {
 ```
 
 ```click
-import click::machine_integer;
-
 verifying "loop_decreases_pure_expression_must_decrease.c";
 
 function head(a: int32[]) -> int32 {
@@ -36,19 +34,15 @@ int32 drain(int32 box[4]) {
         invariant 0 <= box[0];
         invariant 0 <= box[1];
         invariant head(box) == box[0];
-        initialize by { unfold(head(box)); simp(); }
-        preserve by {
-            have 0 <= box[1] - 1 by {
-                apply(int32_positive_predecessor_is_nonnegative(box[1])) using {
-                    box[1] > 0;
-                };
-            }
+        initialize by { reveal(head(box)); close(); }
+        maintain by {
+            have 0 <= to_integer(box[1] - 1);
             step();
-            close_invariants() by { unfold(head(box)); simp(); }
+            reveal(head(box));
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 

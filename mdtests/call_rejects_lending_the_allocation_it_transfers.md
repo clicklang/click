@@ -36,8 +36,6 @@ void box_destroy(struct box* box) {
     produces *box;
 } by {
     unfold(boxed(box));
-    execute();
-    simp();
 }
 
 void box_release(struct box* box, struct box* other, int32* q) {
@@ -46,8 +44,13 @@ void box_release(struct box* box, struct box* other, int32* q) {
     owns *other;
     views q[0..1];
 } by {
-    execute();
-    simp();
+    unfold(boxed(box));
+    have separate(memory(((box->data as (void *)) as (uint8 *))[0..4]), memory(q[0..1])) by { close(); }
+    fold(boxed(box));
+    step() {
+        requires separate(memory((box as (int32 *))[0..2]), memory((q as (int32 *))[0..1])) by { close(); }
+        requires separate(memory(((box->data as (void *)) as (uint8 *))[0..4]), memory(q[0..1])) by { close(); }
+    }
 }
 void aliased(struct box* box, struct box* other) {
     consumes boxed(box);
@@ -55,11 +58,9 @@ void aliased(struct box* box, struct box* other) {
     owns *other;
 } by {
     observe(boxed(box));
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail:stable-view this resource shape is outside stable-view support refused during planning
+fail:Borrowing this resource shape is unsupported.
 ```

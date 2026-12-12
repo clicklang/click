@@ -51,7 +51,7 @@ required `separate(...)` fact. Destruction removes this dependency; unlocking
 does not. Abstract preserving contracts now derive reservation dependencies
 from their owned inputs and require separation before allocation retirement.
 This retirement check adds no surface syntax. Initialization storage checks
-and write reservations are described below; synchronous use loans are implemented.
+and write reservations are described below; synchronous use borrows are implemented.
 Automatic-storage expiry is now checked as described below.
 
 The first lifecycle ownership layer now implements `owns mutex_live(mu)` in
@@ -100,8 +100,8 @@ requires aligned(&holder->mu, 8);
 ```
 
 `owns holder->mu` now supports an opaque union field as byte storage; this is
-an extension of an existing resource spelling, not a new resource kind. Its
-extent comes from the C layout, including the field's storage padding, so the
+an extension of an existing resource form, not a new resource kind. Its
+size comes from the C layout, including the field's storage padding, so the
 contract does not hard-code the 40-byte size. It does not provide typed union
 copying. `views` never supplies initialization ownership. A local automatic
 object has implicit storage ownership; a sufficiently large allocation supplies
@@ -109,7 +109,7 @@ ordinary memory ownership and allocator alignment. An address alone is not
 permission to initialize. Failures name the missing owned range or
 `Requires aligned(..., 8)`.
 
-Initialization checks known read-only and ended storage and active stable loans
+Initialization checks known read-only and ended storage and active stable borrows
 before moving an invariant or creating `mutex_live`. It forgets old byte values
 in the initialized footprint; adjacent cells remain available. Constant owned
 spans are indexed in byte units, so unrelated fields of the same object do not
@@ -129,7 +129,7 @@ attempted write and reserved byte ranges. No new surface predicate is added.
 The reservation index selects overlapping concrete byte intervals, including
 multiple mutexes inside one object. Ambiguous symbolic footprints require
 separation evidence. Checked runtime mutex calls bypass the ordinary-write gate
-but still respect stable storage loans and forget old representation values.
+but still respect stable storage borrows and forget old representation values.
 
 Independent preserving contracts now derive the same storage dependencies from
 owned `mutex_live` and `mutex_guard` inputs, including folded resources, named
@@ -153,7 +153,7 @@ The surface status is:
 | Surface | Status in this proposal | What a reader should understand |
 | --- | --- | --- |
 | `pthread_mutex_init(mu, 0)` with `{ state: s }` | Implemented | Initialization makes `s`'s resource assertion the one this mutex protects. |
-| `owns mutex_guard(mu)` in a resource body | Keep the existing spelling | This resource contains ownership of a current acquisition, not merely knowledge that the mutex is locked. |
+| `owns mutex_guard(mu)` in a resource body | Keep the existing syntax | This resource contains ownership of a current acquisition, not merely knowledge that the mutex is locked. |
 | Direct `owns mutex_guard(mu);` clauses | Implemented for preserving helpers | Receives and returns the entry acquisition; all mutex transitions remain prohibited. |
 | Direct named guard clauses, such as `owns g: mutex_guard(mu);` | Implemented for preserving helpers | The function receives and returns the same guard occurrence. |
 | `consumes` and `produces` for guards | Extend existing clause semantics; not supported today | The function can surrender an acquisition or return a newly established one. |
@@ -163,7 +163,7 @@ The surface status is:
 | A new `uses` clause or general effect language | Do not add initially | Use ordinary `owns`, `views`, `consumes`, and `produces` clauses; preserve their distinctions. |
 
 The examples below are proposed contract sketches. They are not passing Click
-fixtures or promises that the current parser accepts every spelling. In
+fixtures or promises that the current parser accepts every form. In
 particular, consuming/producing primitive clauses and protected-state outputs
 still need the transfer rules described below. Preserving named primitive
 binders are implemented as summarized in [Named runtime binders](#named-runtime-binders).
@@ -240,26 +240,26 @@ assertion. It establishes `mutex_live(mu)` and places the assertion behind the
 lock. The initialized mutex owns/reserves its storage for runtime use; this does
 not authorize ordinary C writes to its representation.
 
-A call requiring `mutex_use(mu)` may receive a checked loan from an available
+A call requiring `mutex_use(mu)` may receive a checked borrow from an available
 `mutex_live(mu)` owner, or a checked reborrow from an existing use permission.
-Each loan has its own authority identity. Several workers can have distinct
-loans; no worker receives a duplicate owner or a copy of the protected assertion.
-An ordinary synchronous call returns the loan at its boundary when no returned
+Each borrow has its own authority identity. Several workers can have distinct
+borrows; no worker receives a duplicate owner or a copy of the protected assertion.
+An ordinary synchronous call returns the borrow at its boundary when no returned
 resource still depends on it. A returned guard retains the lifetime dependency
 until release: merely returning from `acquire_counter` cannot make the mutex
 destroyable again. The caller must retain the supplying owner or use permission;
-a guard cannot escape that lifetime. A worker's loan lasts until its matching
+a guard cannot escape that lifetime. A worker's borrow lasts until its matching
 join, including while it waits to acquire the mutex. Create failure recovers
-only the loan that was not transferred to a child.
+only the borrow that was not transferred to a child.
 
-Destruction requires lifecycle ownership with every use loan recovered and no
+Destruction requires lifecycle ownership with every use borrow recovered and no
 outstanding acquisition. It returns the protected assertion and ends this mutex
 initialization. Freeing the storage is a separate operation.
 
 This is a proposed extension of checked borrowing, not a reinterpretation of
 `views` over changing memory. A use permission preserves identity and lifetime;
 it does not freeze mutex state or protected payload. The owner cannot bypass a
-loan by destroying, reinitializing, or freeing through another pointer alias.
+borrow by destroying, reinitializing, or freeing through another pointer alias.
 
 Both new capabilities should be usable inside declared resources. Initially,
 use permissions should be returned or reborrowed, not independently retained
@@ -317,7 +317,7 @@ concept.
 
 The implemented preserving guard contract is safe because it forbids every
 mutex transition. Removing that prohibition must implement the rules above, including
-snapshot/authority checks: a replacement guard cannot revive observations about
+state/authority checks: a replacement guard cannot revive observations about
 current memory from an earlier acquisition. A value can still be proved equal
 across acquisitions when the invariant or another checked argument establishes
 that equality; continuity is not the only possible proof.
@@ -357,13 +357,23 @@ Checked remainder arithmetic establishes parity after increment without
 changing the C source or treating a bounded unrolling as an induction proof.
 
 The direct loop clause `if i % 2 == 1 { owns mutex_guard(&object->mutex); }`
-also verifies the frozen source. Its private ordinary resource captures the
-head condition as a scalar field; a pointer-indexed lookup locates the owned
-instance for checked unfolding at a mutex operation. The lookup supplies no
-ownership. At each backedge, checked folding establishes the newly evaluated
-condition before the models are normalized for comparison. Changing the index
-without performing the required mutex transition therefore fails, even when
-the mutex ledger itself has not changed.
+also verifies the frozen source. A typed conditional guard occurrence retains
+the head condition, mutex initialization, and abstract acquisition identity.
+The mutex index locates this owned occurrence; it supplies no ownership.
+Opening consumes the occurrence and, only when its frozen condition is true,
+transfers its exact guard. There is no generated resource definition or scalar
+field. At each backedge, a checked custody exchange consumes the current guard
+when the new condition is true and restores the head occurrence directly.
+Changing the index without the required mutex transition therefore fails,
+even when the mutex ledger itself has not changed. Duplicate occurrences and
+stale initializations or acquisitions are refused.
+
+The public proposition `held(mutex)` lowers to a typed `SpecProposition::MutexHeld`
+observation and then the selected protocol's Boolean condition. It is not a
+reserved predicate atom. Its pointer expression keeps the ordinary definedness
+obligations; facts do not redirect its lookup to an aliased mutex. Observing
+heldness supplies no guard ownership and cannot authorize an unlock. Predicate
+wrappers around `held` retain their resource-state dependency.
 
 This form currently accepts scalar comparisons over C values for mutex guards.
 Conditions such as `held(mutex)` cannot define their own ownership. Other
@@ -381,9 +391,9 @@ For an unmet proof requirement, use this information order:
 
 1. The C source location and operation, plus the related contract/loop clause.
 2. **Requires:** the exact Click proposition or resource clause, including access
-   mode, arguments, binder identity, and relevant snapshot when needed.
+   mode, arguments, binder identity, and relevant state when needed.
 3. **Available:** a small relevant selection of facts/resources on this path.
-4. **Why it does not suffice:** the specific mismatch, with source provenance.
+4. **Why it does not suffice:** the specific mismatch, with its source origin.
 5. A next investigation or proof step supported by the evidence, if one exists.
 
 The requirement is written in Click terms, not replaced by an English paraphrase.
@@ -397,7 +407,7 @@ satisfy. A checker limitation must be identified separately.
 
 A printed binder such as `g` refers to the existing contract/proof binding, not
 an invitation to declare a fresh resource with that name. When two resources
-have the same printed arguments, retain the binder and source provenance that
+have the same printed arguments, retain the binder and source origin that
 explain why only one can satisfy the obligation. A diagnostic that erases this
 distinction is imprecise even if its resource type is correct.
 
@@ -545,7 +555,7 @@ evidence supports that distinction.
 ## Technical obligations behind the human interface
 
 The kernel needs generative initialization identities tied to storage lifetimes,
-fresh acquisition identities, checked use loans, and a protected assertion held
+fresh acquisition identities, checked use borrows, and a protected assertion held
 exactly once. An abstract contract universally reasons about its input
 identities. A call instantiates those identities with the caller's resources;
 produced identities must be justified by checked transitions. Loop assertions
@@ -553,14 +563,14 @@ can existentially hide acquisition identity without hiding the obligation to
 supply ownership.
 
 On acquisition, shared protected memory is interpreted at a fresh state
-satisfying its assertion. Old observations retain their old snapshots. No
+satisfying its assertion. Old observations retain their old states. No
 particular scheduler order is assumed. A member may constrain the fresh state
 only through the control's checked invariant; possession of one member does not
 expose the population total or payload.
 
 Declarations should supply reusable, checked resource summaries so ordinary
 calls and diagnostics visit the relevant inputs and effects, not every mutex,
-resource, or historical state. Diagnostic witnesses retain source provenance
+resource, or historical state. Diagnostic witnesses retain source origins
 when obligations/transfers are built. Rendering a message must not rerun search
 or scan the whole project to reconstruct why a failure occurred.
 
@@ -568,7 +578,7 @@ The reference ownership-transfer rule is the
 [Iris lock specification, slides 4–5](https://iris-project.org/tutorial-pdfs/lecture11-cas-spin-lock.pdf).
 It separates the shareable lock description, exclusive lock token, and protected
 assertion. Its basic interface does not include explicit destruction. The
-lifetime loans and initialization generations above are additional C-specific
+lifetime borrows and initialization generations above are additional C-specific
 obligations, not claims that the tutorial already proves Click's design.
 
 ## Review decisions and handoff criteria
@@ -581,13 +591,13 @@ The current design direction is:
    keyword or a general protocol-effect annotation.
 3. Permit automatic checked lending and reborrowing, provided a failure prints
    the exact Click resource or fact required and identifies a relevant blocked
-   loan when one exists.
+   borrow when one exists.
 4. Use preserved guard occurrences for continuity and consumed/produced guards
    for replacement. Do not add a separate surface continuity witness initially.
 5. Lead semantic proof failures with `Requires <Click proposition or resource
    clause>`. English supplies context; it does not replace the obligation.
 
-The remaining design work is the checked lifetime-loan and abstract-identity
+The remaining design work is the checked lifetime-borrow and abstract-identity
 rules, including returned guards and conditional loops. Their implementation
 must support these contracts without strengthening ordinary wrapper semantics
 or granting current-memory facts from obsolete acquisitions.
@@ -595,17 +605,17 @@ or granting current-memory facts from obsolete acquisitions.
 Implementation of each remaining rule should come with the accepted contract
 sketch, operation rules, and paired positive/negative examples for preserving,
 acquiring, releasing, releasing/reacquiring, conditional loop ownership, worker
-lifetime, returned guards that retain a use loan, and stale observations. Each
+lifetime, returned guards that retain a use borrow, and stale observations. Each
 negative example must pin the program-level obligation and its source location,
 not just an internal error string. Verification, expansion/reverification,
 profile, and audit must agree. The frozen C stays unchanged.
 
 ## Implemented use, guard, and lifecycle transport
 
-### Lifetime holds and use loans
+### Lifetime holds and use borrows
 
-The loan ledger separates possession of a live share from permission to read a
-resource description. A lifetime binding names the exact loan, scope, share,
+The borrow ledger separates possession of a live share from permission to read a
+resource description. A lifetime binding names the exact borrow, scope, share,
 and backing occurrence; every use checks those identities against the current
 ledger and participant. Holding a lifetime prevents scope closure and ownership
 recovery. It grants no memory view, ownership, new share, or recovery right.
@@ -615,7 +625,7 @@ rechecking share one possession check.
 
 The mutex adapter lends one concrete initialization's `mutex_live` owner into
 this ledger. It selects the exact owned occurrence and exchanges it for an owned
-`mutex_use(mu)` resource. That resource's identity includes the exact loan,
+`mutex_use(mu)` resource. That resource's identity includes the exact borrow,
 share, and initialization identity; two shares or initializations at the same
 printed address are not interchangeable. It is unit and exclusive, with no view,
 persistent core, memory permission, or `Count` observation. Ordinary exact
@@ -624,12 +634,12 @@ still rejects mutex owners, a stable view cannot be converted to mutex use, and
 a mutex reborrow cannot produce a stable view.
 
 Reborrowing exchanges a parent use occurrence for a child that pins exactly the
-supplying share and refers directly to the root loan's escrowed owner, so a
+supplying share and refers directly to the root borrow's escrowed owner, so a
 nested helper's acquisition does not search the chain of parent scopes. The
 child can acquire only that initialization; its holds keep every supplying scope
 open. Ending a reborrow requires the lender's close right and the complete child
 share, and restores only the pinned parent occurrence. Recovery requires the
-matching loan receipt, the whole root share, the lender's close/recovery rights,
+matching borrow receipt, the whole root share, the lender's close/recovery rights,
 and no outstanding hold or child scope; it returns the escrowed owner once. An
 ended, pinned, or stale share cannot be revived by a leftover resource or by a
 later child at the same address.
@@ -650,10 +660,13 @@ Independent proof entry binds each `mutex_use` input to a caller-supplied root
 with an abstract initialization description, no close or recovery right, no
 view, and no memory access. Ordinary call sites never use this assumption rule
 to satisfy a missing requirement. A preserving return requires the exact input
-resource, its complete share, the checked loan transitions connecting that
+resource, its complete share, the checked borrow transitions connecting that
 call's entry to its returned ledger, and no outstanding guard or child scope.
-Missing authority is reported as `Requires owns mutex_use(mu)`. Thread
-confinement rejects use resources.
+Missing authority is reported as `Requires owns mutex_use(mu)`. The
+unary opaque-use path does not grant worker payload transfer. Typed
+`mutex_use(mu, R(args))` permissions use the separately implemented
+[shared-worker protocol](mutex-resource-contracts.md), including checked
+create/join recovery.
 
 When the caller has a concrete mutex ledger, the transfer also selects the
 initialization-bound protected interface for the callee's permission; a
@@ -676,7 +689,7 @@ The modeled `pthread_mutex_lock` selects an owned `mutex_use` occurrence when
 present, validates its participant, live share, and initialization, and attaches
 a lifetime hold to the new guard; otherwise the lifecycle-owner path applies.
 Unlock consumes the guard, restores the invariant, and releases the hold. These
-hold/release transitions are retained in the checked loan-call evidence chain,
+hold/release transitions are retained in the checked borrow-call evidence chain,
 which must connect the exact predecessor and successor states.
 
 ### Protected-interface bindings
@@ -710,7 +723,7 @@ includes guards hidden in wrappers and undecided match arms; runtime-created
 receipts have their own indexed footprints. Unknown aliases are refused. Both
 direct lock/unlock and modular use-call summaries invalidate the mutex's
 representation bytes through an explicit runtime-authorized storage effect and
-reject conflicting stable storage loans.
+reject conflicting stable storage borrows.
 
 ### Named runtime binders
 
@@ -720,30 +733,29 @@ produces `lifetime`; destruction accepts that lifecycle name. Old `invariant`
 input maps are rejected as unknown binders. Preserving named `mutex_live`,
 `mutex_guard`, and `mutex_use` helpers use ordinary call maps; names are checked
 references to raw owned authority, not field-bearing composite instances, and
-primitive unfold is refused. A named lifetime can supply a use loan and a named
+primitive unfold is refused. A named lifetime can supply a use borrow and a named
 use can supply a reborrow; the call restores the caller's original name after
 recovery. See [the complete contract design](mutex-resource-contracts.md) for
 the supported subset.
 
 ## Remaining gaps
 
-Broader concurrency support is tracked in
-[the concurrency and atomics roadmap item](https://github.com/clicklang/click/blob/master/roadmap/concurrency-and-atomics.md).
-Within this design:
+The typed shared-worker counter and one-shot release/acquire publication
+examples have landed. The [counter overview](https://github.com/clicklang/click/blob/master/design/concurrency-probes/README.md)
+records exact contribution/credit accounting and hostile controls;
+[publication](https://github.com/clicklang/click/blob/master/design/concurrency-publication/README.md)
+records its release/acquire boundary. They are conditional on the modeled
+runtime, not verification of pthread or a general atomic memory model.
 
-- `mutex_use` has no transport hidden inside declared wrappers, worker transfer
-  or join recovery, or escaping guards that retain the loan.
-- `consumes`/`produces` guard and lifecycle clauses, guard outputs, and
-  replacing an entry acquisition are unsupported.
-- Abstract helper acquisition exposes no protected payload: independent entry
-  has no contract association between a use permission and its invariant, and
-  acquisition does not yet create fresh protected observations.
-- Loop assertions support only the empty-mutex, direct-conditional-guard,
-  locally owned lifetime case above; payload-bearing and use-loan-backed loop
-  assertions and the shared-counter demonstration remain open.
-- Symbolic mutex pointers that might designate local storage are refused
-  conservatively at scope exit.
-- Exact concurrent counter results need conserved contribution accounting
-  connected to the invariant; `Count` does not supply thread safety or a
-  global-population observation. Atomic publication is a separate memory-model
-  extension.
+Unary opaque-use helper restrictions above must not be read as restrictions
+on every typed mutex permission. Current typed payload, helper, authority and
+transfer rules belong to [Mutex resource contracts](mutex-resource-contracts.md).
+Named storage transfer and destruction's named state output remain proposals.
+Extensions need exact acquisition and lifetime identity, current protected
+observations, checked authority recovery, and bounded work. A condition
+variable needs a checked release, wait, and reacquire protocol. Reader/writer
+locks need shared-reader authority. Detached threads need a lifetime argument
+beyond a parent join. Reclaiming storage requires evidence that no thread can
+still access it. Any additional atomic order or operation needs a memory
+model that accounts for interference and races. Deadlock freedom, fairness,
+and termination each need a separate progress argument.

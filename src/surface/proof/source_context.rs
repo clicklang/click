@@ -14,8 +14,8 @@ pub(in crate::surface::proof) enum SourceContext {
     /// explicit script inside smart search.
     PureGoal,
     /// An execution frontier that has not reached the function exit: the
-    /// linear continuation, a focused execution arm, a loop's `preserve`
-    /// body and a linear `open` scope.
+    /// linear continuation, a focused execution arm, a loop's `maintain`
+    /// body and a linear `with` scope.
     ExecutionFrontier,
     /// A path that has reached the function exit, where a tactic runs once
     /// per concrete outcome.
@@ -25,72 +25,85 @@ pub(in crate::surface::proof) enum SourceContext {
 impl SourceContext {
     /// Whether this context runs `tactic` as one checked leaf step.
     fn admits_leaf(self, tactic: &ProofTactic) -> bool {
+        // Point aliases resolve in the parser. The checked step only
+        // retains the declaration in the written proof.
+        if matches!(tactic, ProofTactic::PointLet { .. }) {
+            return true;
+        }
+        // Observations select permissions in the proof's concrete state.
+        if matches!(
+            tactic,
+            ProofTactic::ObserveResource(_) | ProofTactic::ObserveSubject(_)
+        ) {
+            return true;
+        }
+        if matches!(tactic, ProofTactic::Mark(_)) {
+            return true;
+        }
         match self {
             Self::PureGoal => matches!(
                 tactic,
-                ProofTactic::ApplyTheoremUsing { .. }
+                ProofTactic::ApplyFactUsing { .. }
+                    | ProofTactic::PlannedStep(_)
+                    | ProofTactic::ApplyInduction { .. }
                     | ProofTactic::Induct { .. }
-                    | ProofTactic::ApplyInductionUsing { .. }
-                    | ProofTactic::UnfoldPredicate(_)
-                    | ProofTactic::UnfoldFunction(_)
-                    | ProofTactic::PeelFunction { .. }
+                    | ProofTactic::Reveal(_)
                     | ProofTactic::Witness(_)
                     | ProofTactic::LetSatisfy(_)
                     | ProofTactic::Choose(_)
-                    | ProofTactic::Assumption
-                    | ProofTactic::Extract(_)
-                    | ProofTactic::Normalize
+                    | ProofTactic::CheckTerminationLocal(_)
+                    | ProofTactic::CheckTerminationComponent { .. }
+                    | ProofTactic::CheckTerminationCallbacks
+                    | ProofTactic::CloseByFact
                     | ProofTactic::ArithmeticUsing(_)
-                    | ProofTactic::ArithmeticCertificate(_)
-                    | ProofTactic::NormalizeUsing(_)
+                    | ProofTactic::Preserve(_)
                     | ProofTactic::Intro
                     | ProofTactic::IntroAs(_)
+                    | ProofTactic::IntroBinder(_)
                     | ProofTactic::Enumerate
-                    | ProofTactic::Contradiction(_)
                     | ProofTactic::Rewrite(_)
-                    | ProofTactic::TransportUsing { .. }
-                    | ProofTactic::InstantiateUsing { .. }
+                    | ProofTactic::Instantiate { .. }
             ),
             Self::ExecutionFrontier => matches!(
                 tactic,
-                ProofTactic::Mark(_)
-                    | ProofTactic::Step
+                ProofTactic::Step
                     | ProofTactic::StepContract(_)
                     | ProofTactic::StepBind(_)
                     | ProofTactic::StepCall(_)
                     | ProofTactic::UserTactic(_)
-                    | ProofTactic::TransportUsing { .. }
-                    | ProofTactic::UnfoldPredicate(_)
-                    | ProofTactic::UnfoldFunction(_)
-                    | ProofTactic::PeelFunction { .. }
+                    | ProofTactic::Reveal(_)
                     | ProofTactic::UnfoldResource(_)
                     | ProofTactic::UnfoldWitnesses { .. }
                     | ProofTactic::FoldResource(_)
-                    | ProofTactic::ObserveResource(_)
+                    | ProofTactic::ReleaseView(_)
                     | ProofTactic::Iterated(_)
-                    | ProofTactic::ApplyTheoremUsing { .. }
+                    | ProofTactic::Instantiate { .. }
+                    | ProofTactic::ApplyFactUsing { .. }
+                    | ProofTactic::PlannedStep(_)
             ),
             Self::PostExecution => matches!(
                 tactic,
-                ProofTactic::FoldResource(_)
+                ProofTactic::UserTactic(_)
+                    | ProofTactic::ReleaseView(_)
+                    | ProofTactic::Iterated(_)
+                    | ProofTactic::FoldResource(_)
                     | ProofTactic::UnfoldResource(_)
-                    | ProofTactic::ConstructResource(_)
-                    | ProofTactic::UnfoldPredicate(_)
-                    | ProofTactic::UnfoldFunction(_)
-                    | ProofTactic::PeelFunction { .. }
-                    | ProofTactic::ApplyTheoremUsing { .. }
+                    | ProofTactic::UnfoldWitnesses { .. }
+                    | ProofTactic::Reveal(_)
+                    | ProofTactic::ApplyFactUsing { .. }
+                    | ProofTactic::PlannedStep(_)
                     | ProofTactic::Choose(_)
                     | ProofTactic::LetSatisfy(_)
+                    | ProofTactic::Instantiate { .. }
                     | ProofTactic::Witness(_)
                     | ProofTactic::Intro
                     | ProofTactic::IntroAs(_)
-                    | ProofTactic::Assumption
-                    | ProofTactic::Normalize
-                    | ProofTactic::NormalizeUsing(_)
+                    | ProofTactic::IntroBinder(_)
+                    | ProofTactic::CloseByFact
+                    | ProofTactic::Enumerate
                     | ProofTactic::ArithmeticUsing(_)
-                    | ProofTactic::ArithmeticCertificate(_)
+                    | ProofTactic::Preserve(_)
                     | ProofTactic::Rewrite(_)
-                    | ProofTactic::TransportUsing { .. }
             ),
         }
     }
@@ -101,6 +114,59 @@ impl SourceContext {
             ProofStep::from_leaf_tactic(tactic)
         } else {
             None
+        }
+    }
+
+    /// Whether the fixed-state proposition driver can check an outcome arm
+    /// step. An arm with an interface has its own proposition goal. A bare
+    /// arm can add facts and bindings before rejoining the outcome's goals.
+    pub(in crate::surface::proof) fn admits_return_arm_step(
+        tactic: &ProofTactic,
+        has_interface: bool,
+    ) -> bool {
+        match tactic {
+            ProofTactic::Have(_) | ProofTactic::ApplyFact(_) | ProofTactic::ApplyTheorem(_) => true,
+            ProofTactic::Close
+            | ProofTactic::Solve
+            | ProofTactic::Deduce(_)
+            | ProofTactic::Both(_)
+            | ProofTactic::All(_)
+            | ProofTactic::IntroBlock { .. } => has_interface,
+            // The fixed-state runner and the outcome cursor must agree on
+            // the leaf operation. An opaque plan has no source operation
+            // whose scope we can establish here.
+            ProofTactic::PlannedStep(_) => false,
+            _ if !Self::PostExecution.admits_leaf(tactic)
+                || !Self::PureGoal.admits_leaf(tactic) =>
+            {
+                false
+            }
+            // Only a range observation is a checked fact about existing
+            // views. Observing a composite projects views.
+            ProofTactic::ObserveResource(resource) => matches!(
+                resource,
+                ResourceClause::OwnMemory(_) | ResourceClause::ViewMemory(_)
+            ),
+            ProofTactic::ObserveSubject(subject) => {
+                let mut subject = subject;
+                while let ResourceSubject::At { resource, .. } = subject {
+                    subject = resource;
+                }
+                matches!(
+                    subject,
+                    ResourceSubject::Memory(_) | ResourceSubject::SavedMemory { .. }
+                )
+            }
+            ProofTactic::CloseByFact
+            | ProofTactic::ArithmeticUsing(_)
+            | ProofTactic::Rewrite(_)
+            | ProofTactic::Preserve(_)
+            | ProofTactic::Witness(_)
+            | ProofTactic::Intro
+            | ProofTactic::IntroAs(_)
+            | ProofTactic::IntroBinder(_)
+            | ProofTactic::Enumerate => has_interface,
+            _ => true,
         }
     }
 
@@ -123,10 +189,9 @@ impl SourceContext {
                         | ProofTactic::Choose(_)
                         | ProofTactic::LetSatisfy(_)
                         | ProofTactic::StepProved { .. }
+                        | ProofTactic::ApplyFact(_)
                         | ProofTactic::ApplyTheorem(_)
-                        | ProofTactic::Transport { .. }
                         | ProofTactic::Have(_)
-                        | ProofTactic::Extract(_)
                         | ProofTactic::ExecuteUntil(_)
                         | ProofTactic::SmartExecute
                         | ProofTactic::Loop(_)

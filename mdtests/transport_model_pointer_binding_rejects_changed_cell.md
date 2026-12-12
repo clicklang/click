@@ -33,25 +33,22 @@ int32 update(int32* p) {
                 decreases 0;
                 invariant state.model == old(state.model);
                 invariant state.model == View::At(alias);
-                initialize by simp();
-                preserve by {
+                initialize by close();
+                maintain by {
                     unfold(state);
                     step();
-                    transport(at(statement(0).entry, p[0]) == 7, alias[0] == 7) using {
-                        at(statement(0).entry, p[0]) == 7;
-                        p == alias;
-                    };
+                    have alias[0] == 7 by { close(); }
                     let state = fold(first(p), {model: View::At(alias)});
                     step();
                 }
             }
-            unfold(state); execute();
+            unfold(state); step_until(function.exit);
             let state = fold(first(p), {model: View::At(alias)});
-            simp();
+            close();
         },
     }
 }
 ```
 ```expect
-fail: `transport using` found no frame evidence
+fail: `close()` failed
 ```

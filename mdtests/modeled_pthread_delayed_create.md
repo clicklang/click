@@ -33,10 +33,7 @@ runtime "modeled-pthread";
 verifying "modeled_pthread_delayed_create.c";
 
 void *worker(void *p) {
-    owns ((struct cell *)p)->value;
-} by {
-    execute();
-    simp();
+    owns (p as (struct cell *))->value;
 }
 
 int32 run(struct cell *p) {
@@ -50,13 +47,17 @@ int32 run(struct cell *p) {
     step();
     step();
     step();
+    step();
     branch {
-        step();
-        simp();
-    } else {}
+        true => {
+            step();
+            close();
+        }
+        false => {}
+    }
     step();
     step();
-    simp();
+    close();
 }
 ```
 

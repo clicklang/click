@@ -1,10 +1,7 @@
-# A proof-level `if` whose arms only reason rejoins
+# A proof `if` exports a shared fact without stepping
 
-The `if` splits the proof on the sign of `x` between two C statements. Each
-arm proves the same fact from its own case, and neither runs C nor changes
-the state, so the two cases rejoin: the statements after the `if` are checked
-once, from one state, with the fact both arms established. The case facts
-themselves do not survive the join.
+The `if` splits on the sign of `x` between two C statements. Both arms prove
+the same fact. The remaining statements run once from the joined state.
 
 ```c filename=proof_if_arms_rejoin.c
 int32 bump(int32 x) {
@@ -29,9 +26,10 @@ int32 bump(int32 x) {
     } else {
         have x <= 0 or x > 0;
     }
+    have x <= 0 or x > 0;
     step();
     step();
-    simp();
+    close();
 }
 ```
 

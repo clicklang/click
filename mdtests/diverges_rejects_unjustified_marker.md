@@ -16,8 +16,6 @@ int32 drain(int32 n) {
 ```
 
 ```click
-import click::machine_integer;
-
 verifying "diverges_rejects_unjustified_marker.c";
 
 int32 drain(int32 n) diverges {
@@ -27,23 +25,14 @@ int32 drain(int32 n) diverges {
     loop {
         decreases n;
         invariant n >= 0;
-        initialize by simp();
-        preserve by {
-            have 0 <= n - 1 by {
-                apply(int32_positive_predecessor_is_nonnegative(n)) using { n > 0; };
-            }
+        initialize by close();
+        maintain by {
+            have 0 <= to_integer(n - 1);
             step();
-            close_invariants() by {
-                both { arithmetic() using { 0 <= n; }; }
-                and {
-                    both { arithmetic() using { 0 <= n; }; }
-                    and { arithmetic() using { 0 <= n; }; }
-                }
-            }
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 

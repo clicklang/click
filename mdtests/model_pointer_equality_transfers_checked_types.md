@@ -24,10 +24,10 @@ void keep(struct node* p) {
     match held.model {
         Ref::At(identity) => {
             unfold(held);
-            have p == identity by assumption();
-            have Ref::At(p) == Ref::At(identity) by { simp(); }
+            have p == identity by close();
+            have Ref::At(p) == Ref::At(identity) by { close(); }
             let held = fold(token(p), { model: Ref::At(identity) });
-            execute(); simp();
+            step_until(function.exit); close();
         },
     }
 }

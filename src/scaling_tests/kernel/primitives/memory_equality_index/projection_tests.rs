@@ -5,15 +5,17 @@
 use super::*;
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.9s in the parallel gate"]
 fn projection_context_attachment_does_not_scan_unrelated_facts() {
     let mut samples = Vec::new();
     for size in [16, 64, 256, 1024] {
         let (head, definition, memory, mut facts, _) = fixture();
         for i in 0..size {
-            facts = facts.assume_condition(
-                ConditionTerm::equal(
-                    Bitvector32Term::Variable(Variable(890_000 + i * 2)),
-                    Bitvector32Term::Variable(Variable(890_001 + i * 2)),
+            facts = facts.assume_condition_field(
+                StoredConditionTerm::int32_equal(
+                    OldMachineTerm::var(Variable(890_000 + i * 2)),
+                    OldMachineTerm::var(Variable(890_001 + i * 2)),
                 ),
                 true,
             );
@@ -22,7 +24,7 @@ fn projection_context_attachment_does_not_scan_unrelated_facts() {
             crate::instrumentation::measure_deterministic_work(|| {
                 let context = projection_context(&head, &definition, &memory, &facts);
                 let children = prior_child(context, &head);
-                let alias = Pointer::symbolic(Variable(881_002));
+                let alias = Address::symbolic(Variable(881_002));
                 assert!(
                     children
                         .concrete_read_entries(&alias, 4, &facts)
@@ -45,28 +47,31 @@ fn projection_context_attachment_does_not_scan_unrelated_facts() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn owned_frontier_attachment_ignores_unrelated_facts_and_caller_resources() {
     let mut samples = Vec::new();
     for size in [16, 64, 256, 1024] {
         let (viewed, definition, memory, mut facts, _) = fixture();
-        let head = CResourceFact::own(viewed.resource().clone());
+        let head = ResourceFact::own(viewed.resource().clone());
         let mut ambient = ResourceContext::new();
         for i in 0..size {
-            facts = facts.assume_condition(
-                ConditionTerm::equal(
-                    Bitvector32Term::Variable(Variable(891_000 + i * 2)),
-                    Bitvector32Term::Variable(Variable(891_001 + i * 2)),
+            facts = facts.assume_condition_field(
+                StoredConditionTerm::int32_equal(
+                    OldMachineTerm::var(Variable(891_000 + i * 2)),
+                    OldMachineTerm::var(Variable(891_001 + i * 2)),
                 ),
                 true,
             );
-            ambient = ambient.unchecked_with_fact(CResourceFact::own_memory(CMemoryRange::new(
-                Pointer::symbolic(Variable(895_000 + i)),
-                Bitvector32Term::Constant(0),
-                Bitvector32Term::Constant(1),
-            )));
+            ambient = ambient.unchecked_with_fact(ResourceFact::own_memory(
+                crate::kernel::test_terms::int32_literal_range(
+                    Address::symbolic(Variable(895_000 + i)),
+                    0,
+                    1,
+                ),
+            ));
         }
-        let state = CState::new()
+        let state = ExecutionState::new()
             .with_memory(memory)
             .with_resource_context(ambient);
         let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
@@ -78,7 +83,7 @@ fn owned_frontier_attachment_ignores_unrelated_facts_and_caller_resources() {
                     "frontier expansion must not import ambient authority"
                 );
                 let children = prior_child(context, &head);
-                let alias = Pointer::symbolic(Variable(881_002));
+                let alias = Address::symbolic(Variable(881_002));
                 assert!(
                     children
                         .concrete_read_entries(&alias, 4, &facts)
@@ -87,7 +92,7 @@ fn owned_frontier_attachment_ignores_unrelated_facts_and_caller_resources() {
                 );
                 assert!(children.permits_memory_read(&alias, 4, &facts));
                 assert!(!children.permits_memory_read(
-                    &Pointer::symbolic(Variable(895_000)),
+                    &Address::symbolic(Variable(895_000)),
                     4,
                     &facts
                 ));
@@ -111,10 +116,10 @@ fn frontier_coverage_does_not_scan_unrelated_equality_facts() {
     for size in [16, 64, 256, 1024] {
         let (_, _, _, mut facts, _) = fixture();
         for i in 0..size {
-            facts = facts.assume_condition(
-                ConditionTerm::equal(
-                    Bitvector32Term::Variable(Variable(899_000 + i * 2)),
-                    Bitvector32Term::Variable(Variable(899_001 + i * 2)),
+            facts = facts.assume_condition_field(
+                StoredConditionTerm::int32_equal(
+                    OldMachineTerm::var(Variable(899_000 + i * 2)),
+                    OldMachineTerm::var(Variable(899_001 + i * 2)),
                 ),
                 true,
             );
@@ -127,7 +132,7 @@ fn frontier_coverage_does_not_scan_unrelated_equality_facts() {
                     coverage_context(available, std::slice::from_ref(&wanted), &facts);
                 assert!(
                     input
-                        .concrete_write_entries(&Pointer::symbolic(Variable(881_002)), 4, &facts)
+                        .concrete_write_entries(&Address::symbolic(Variable(881_002)), 4, &facts)
                         .unwrap()
                         .exact()
                 );
@@ -147,6 +152,7 @@ fn frontier_coverage_does_not_scan_unrelated_equality_facts() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.4s in the parallel gate"]
 fn resource_satisfaction_does_not_scan_unrelated_resources_or_equalities() {
     let mut samples = Vec::new();
@@ -154,10 +160,10 @@ fn resource_satisfaction_does_not_scan_unrelated_resources_or_equalities() {
         let (_, _, _, mut facts, _) = fixture();
         let mut available = vec![coverage_piece(881_000, 1, 3)];
         for i in 0..size {
-            facts = facts.assume_condition(
-                ConditionTerm::equal(
-                    Bitvector32Term::Variable(Variable(899_000 + i * 2)),
-                    Bitvector32Term::Variable(Variable(899_001 + i * 2)),
+            facts = facts.assume_condition_field(
+                StoredConditionTerm::int32_equal(
+                    OldMachineTerm::var(Variable(899_000 + i * 2)),
+                    OldMachineTerm::var(Variable(899_001 + i * 2)),
                 ),
                 true,
             );
@@ -187,59 +193,47 @@ fn resource_satisfaction_does_not_scan_unrelated_resources_or_equalities() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.3s in the parallel gate"]
 fn fresh_and_framing_publication_do_not_scan_ambient_inputs() {
     let mut samples = Vec::new();
     for size in [16, 64, 256, 1024] {
-        let (head, definition, memory, mut facts, _) = fixture();
+        let (head, definition, _, mut facts, _) = fixture();
         for i in 0..size {
-            facts = facts.assume_condition(
-                ConditionTerm::equal(
-                    Bitvector32Term::Variable(Variable(899_000 + i * 2)),
-                    Bitvector32Term::Variable(Variable(899_001 + i * 2)),
+            facts = facts.assume_condition_field(
+                StoredConditionTerm::int32_equal(
+                    OldMachineTerm::var(Variable(899_000 + i * 2)),
+                    OldMachineTerm::var(Variable(899_001 + i * 2)),
                 ),
                 true,
             );
         }
-        let head = CResourceFact::own(head.resource().clone());
+        let head = ResourceFact::own(head.resource().clone());
         let residual = ResourceContext::new()
             .try_compose_with_fact(head.clone(), &facts)
             .unwrap();
-        let ambient = residual
+        let _ambient = residual
             .clone()
             .try_compose_with_facts((0..size).map(|i| coverage_piece(895_000 + i, 0, 1)), &facts)
             .unwrap();
-        let state = CState::new()
-            .with_memory(memory)
-            .with_resource_context(ambient);
+        let definitions = [definition].into();
         let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
                 let fresh = ResourceContext::new_with_equalities(&facts)
                     .unchecked_with_fact(coverage_piece(881_000, 0, 1));
-                let alias = Pointer::symbolic(Variable(881_002));
+                let alias = Address::symbolic(Variable(881_002));
                 assert!(
                     fresh
                         .concrete_write_entries(&alias, 4, &facts)
                         .unwrap()
                         .exact()
                 );
-                let kept = crate::kernel::functions::call_kept_ownership(
-                    &residual,
-                    std::slice::from_ref(&definition),
-                    &state,
-                    &facts,
-                );
+                let kept =
+                    crate::kernel::functions::call_kept_ownership(&residual, &definitions, &facts);
                 let opened = kept.opened_resources_for_test();
                 assert!(
-                    opened
-                        .concrete_write_entries(&alias, 4, &facts)
-                        .unwrap()
-                        .exact()
-                );
-                assert_eq!(
-                    opened.facts().len(),
-                    2,
-                    "ambient authority must not enter the frontier"
+                    opened.is_empty(),
+                    "call framing must not open the retained body"
                 );
                 assert!(!opened.satisfies_fact(&coverage_piece(895_000, 0, 1), &facts));
             })

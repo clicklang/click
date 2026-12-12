@@ -3,27 +3,30 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::{CompareRelation, MachineIntegerType};
 
 #[test]
 fn pending_status_resolution_scales_with_explicit_intervening_work() {
-    let status = Bitvector32Term::Variable(Variable(890_000));
-    let zero = ConditionTerm::Bitvector32Equal(
-        Box::new(status.clone()),
-        Box::new(Bitvector32Term::Constant(0)),
+    let status = OldMachineTerm::var(Variable(890_000));
+    let zero = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        MachineIntegerType::Int32,
+        CompareRelation::Equal,
+        [&status, &OldMachineTerm::constant(0)],
     );
     let success_assumptions =
-        PureFactContext::new().assume_proposition(Proposition::ConditionIs(zero.clone(), true));
+        PureFactContext::new().assume_proposition(Proposition::condition_is(zero.clone(), true));
     let failure_assumptions =
-        PureFactContext::new().assume_proposition(Proposition::ConditionIs(zero, false));
+        PureFactContext::new().assume_proposition(Proposition::condition_is(zero, false));
     let base = parent(1);
     let mut samples = Vec::new();
     for size in [8usize, 16, 32, 64] {
         let mut pending = PendingThreadCreate::new(
             status.clone(),
-            Pointer::null(),
-            CValue::UInt64(Bitvector32Term::UInt64Constant(0)),
+            Address::null(),
+            ThreadHandle(890_001).machine_root(),
             &base,
             &base,
+            None,
         );
         let mut visible = base.clone();
         for index in 0..size {
@@ -41,7 +44,7 @@ fn pending_status_resolution_scales_with_explicit_intervening_work() {
         });
         assert_eq!(
             resolved.memory().load(&pointer(0)),
-            CExpressionOutcome::Value(int32((size - 1) as u32))
+            ExpressionOutcome::Value(int32((size - 1) as u32))
         );
         assert!(work >= size);
         samples.push((size, work));
@@ -55,6 +58,7 @@ fn pending_status_resolution_scales_with_explicit_intervening_work() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2s in the parallel gate"]
 fn thread_recovery_work_depends_on_one_child_not_the_outstanding_registry() {
     let (worker, termination) = worker();
@@ -80,15 +84,15 @@ fn thread_recovery_work_depends_on_one_child_not_the_outstanding_registry() {
         });
         assert!(work > 0);
         samples.push((size, work));
-        // The last child's loan must survive even the oldest child's join.
+        // The last child's borrow must survive even the oldest child's join.
         assert!(
             next.parent()
-                .loan_ledger()
+                .borrow_ledger()
                 .unwrap()
                 .memory_access_refusal(
                     &range(size - 1, 1, 2),
                     &assumptions,
-                    crate::kernel::LoanRefusalOperation::MemoryAccess,
+                    crate::kernel::BorrowRefusalOperation::MemoryAccess,
                 )
                 .is_some()
         );
@@ -100,19 +104,22 @@ fn thread_recovery_work_depends_on_one_child_not_the_outstanding_registry() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn joining_one_of_many_shared_readers_touches_only_its_share_branch() {
-    let function = c_function(
-        CType::Int32,
+    let function = program_function(
+        ProgramType::Int32,
         "thread_reader",
-        vec![c_parameter("p", CType::Int32Pointer)],
-        c_return(c_load(c_variable("p"))),
+        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        program_return(crate::kernel::program_expression::load(
+            crate::kernel::program_expression::variable("p"),
+        )),
     )
     .with_resource_summary(
-        vec![CResourceSpec::viewed_memory(CMemorySegment::new(
-            c_variable("p"),
-            c_int32_literal(0),
-            c_int32_literal(1),
+        vec![ResourceSpec::viewed_memory(MemorySegment::new(
+            crate::kernel::program_expression::variable("p"),
+            crate::kernel::program_expression::int32_literal(0),
+            crate::kernel::program_expression::int32_literal(1),
         ))],
         vec![],
     )
@@ -120,20 +127,20 @@ fn joining_one_of_many_shared_readers_touches_only_its_share_branch() {
         vec![],
         vec![],
         vec![],
-        vec![CFunctionContractClaim::body_safety()],
+        vec![FunctionContractClaim::body_safety()],
         true,
     );
     let (reader, termination) = certify_worker(function.clone());
-    let view = CResourceFact::view_memory(range(0, 0, 1));
-    let state = c_state_with_borrowed_contract_inputs(
+    let view = ResourceFact::view_memory(range(0, 0, 1));
+    let state = execution_state_with_borrowed_contract_inputs(
         parent(1).with_resource_context(ResourceContext::new().unchecked_with_fact(view.clone())),
         &function,
-        &[c_pointer_value(pointer(0))],
+        &[crate::kernel::program_expression::pointer_value(pointer(0))],
         &PureFactContext::new(),
     )
     .unwrap();
     let occurrence = state.resources().occurrences_for_fact(&view)[0];
-    let root_binding = state.loan_view_bindings().get(&occurrence).unwrap().clone();
+    let root_binding = state.borrow_bindings().get(&occurrence).unwrap().clone();
     let mut samples = Vec::new();
     for size in [8, 16, 32, 64] {
         let mut context = ThreadContext::new(state.clone()).unwrap();
@@ -166,7 +173,7 @@ fn joining_one_of_many_shared_readers_touches_only_its_share_branch() {
                 .0;
         }
         assert_eq!(
-            context.parent().loan_view_bindings().get(&occurrence),
+            context.parent().borrow_bindings().get(&occurrence),
             Some(&root_binding)
         );
     }
@@ -174,4 +181,73 @@ fn joining_one_of_many_shared_readers_touches_only_its_share_branch() {
         samples.last().unwrap().1 <= samples[0].1 * 3,
         "joining a fixed shared reader scanned unrelated children: {samples:?}"
     );
+}
+
+#[test]
+fn joining_one_worker_keeps_the_current_frame_as_owners_and_aliases_grow() {
+    for aliases in [false, true] {
+        let mut samples = Vec::new();
+        for size in [4_usize, 16, 64] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let (worker, termination) = worker();
+            let mut assumptions = PureFactContext::new();
+            if aliases {
+                for index in 0..size {
+                    assumptions = assumptions.assume_condition_field(
+                        StoredConditionTerm::address_equal(
+                            &pointer(0),
+                            &Address::symbolic(Variable(8_796_000 + index as u64)),
+                        ),
+                        true,
+                    );
+                }
+            }
+            let state = parent(if aliases { 1 } else { size + 1 });
+            state
+                .resources()
+                .synchronize_memory_equalities(&assumptions);
+            let context = ThreadContext::new(state).unwrap();
+            let (context, handle) = context
+                .spawn(
+                    &worker,
+                    Some(&termination),
+                    ProgramValue::pointer(pointer(0)),
+                    &assumptions,
+                    &ExecutionEnvironment::new(),
+                    &mut ExecutionBudget::new(),
+                )
+                .unwrap()
+                .unwrap();
+            let ((joined, _), work) = crate::instrumentation::measure_deterministic_work(|| {
+                context
+                    .join(
+                        handle,
+                        JoinRuntimeAssumption::ValidJoinSucceeds,
+                        &assumptions,
+                    )
+                    .unwrap()
+            });
+            assert!(
+                joined
+                    .parent()
+                    .resources()
+                    .satisfies_fact(&ResourceFact::own_memory(range(0, 0, 1)), &assumptions)
+            );
+            assert!(
+                joined
+                    .join(
+                        handle,
+                        JoinRuntimeAssumption::ValidJoinSucceeds,
+                        &assumptions
+                    )
+                    .is_err()
+            );
+            samples.push(work);
+        }
+        eprintln!("worker join aliases={aliases}: {samples:?}");
+        assert!(
+            samples.iter().all(|work| *work <= samples[0] + 64),
+            "{aliases}: {samples:?}"
+        );
+    }
 }

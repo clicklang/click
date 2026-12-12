@@ -13,23 +13,25 @@ fn promoted_divisor_guard_queries_ignore_unrelated_ambient_facts() {
             let expression = promoted_division_expression(ty, false);
             let mut context = PureFactContext::new().defer_non_exact_condition_reasoning();
             for index in 0..size {
-                context = context
-                    .assume_condition(ConditionTerm::Variable(Variable(157_000 + index)), true);
+                context = context.assume_proposition(crate::kernel::Proposition::condition_is(
+                    crate::kernel::StoredConditionTerm::variable(Variable(157_000 + index)),
+                    true,
+                ));
             }
             context = context
-                .assume_condition(native_divisor_equal(ty, 0), false)
+                .assume_condition_field(native_divisor_equal(ty, 0), false)
                 .assume_proposition(promoted_division_safe_guard(ty));
             let (output, work) = crate::instrumentation::measure_deterministic_work(|| {
-                evaluate_c_expression_paths(
-                    &CState::new(),
+                evaluate_program_expression_paths(
+                    &ExecutionState::new(),
                     &expression,
                     &context,
-                    &mut ExecutionBudget::for_c_expression(&expression),
+                    &mut ExecutionBudget::for_program_expression(&expression),
                 )
                 .unwrap()
             });
             assert_eq!(output.len(), 1);
-            assert!(matches!(output[0].outcome, CExpressionOutcome::Value(_)));
+            assert!(matches!(output[0].outcome, ExpressionOutcome::Value(_)));
             assert!(work < 4096, "{ty:?}, {size}: {work}");
             samples.push(work);
         }
@@ -53,16 +55,18 @@ fn wide_division_guard_queries_do_not_scan_unrelated_ambient_facts() {
                 let (nonzero, inequality_safe) = inequality_guards(MachineIntegerType::Int128);
                 let mut context = PureFactContext::new();
                 for i in 0..size {
-                    context = context
-                        .assume_condition(ConditionTerm::Variable(Variable(156_000 + i)), true);
+                    context = context.assume_proposition(crate::kernel::Proposition::condition_is(
+                        crate::kernel::StoredConditionTerm::variable(Variable(156_000 + i)),
+                        true,
+                    ));
                 }
                 context = if inequalities {
                     context
-                        .assume_condition(nonzero.clone(), true)
+                        .assume_condition_field(nonzero.clone(), true)
                         .assume_proposition(inequality_safe.clone())
                 } else {
                     context
-                        .assume_condition(zero.clone(), false)
+                        .assume_condition_field(zero.clone(), false)
                         .assume_proposition(safe.clone())
                 };
                 let (output, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -81,6 +85,8 @@ fn wide_division_guard_queries_do_not_scan_unrelated_ambient_facts() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.6s in the parallel gate"]
 fn wide_division_work_scales_with_explicit_operations() {
     for ty in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
         for remainder in [false, true] {

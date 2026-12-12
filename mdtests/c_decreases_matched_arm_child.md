@@ -26,6 +26,7 @@ int32 tree_depth_ok(struct node* root) {
 ```
 
 ```click
+import click::separation;
 verifying "c_decreases_matched_arm_child.c";
 
 spec enum HeapTree {
@@ -60,23 +61,77 @@ int32 tree_depth_ok(struct node* root) {
     match t.model {
         HeapTree::Empty => {
             unfold(t);
-            execute();
+            step_until(function.exit);
             let t = fold(tree_at(root), { model: HeapTree::Empty });
-            simp();
+            close();
         },
         HeapTree::Node(identity, value, left_model, right_model) => {
             let { left: l, right: r } = unfold(t);
-            branch { step(); simp(); } else {}
+            branch { true => { step(); close(); } false => {} }
+            // Preserve the int32 cell itself, excluding struct padding.
+            have separate(l, memory((&root->value)[0..1])) by close();
+            have separate(l, memory(root->left)) by close();
+            have separate(l, memory(root->right)) by close();
             step(tree_depth_ok, { t: l });
+            have contains(at(statement(1).entry, l), statement(1).call(tree_depth_ok, 0).footprint) by close();
+            apply(separation::contains_refl(memory((&root->value)[0..1])));
+            apply(separation::separate_restrict(at(statement(1).entry, l), memory((&root->value)[0..1]), statement(1).call(tree_depth_ok, 0).footprint, memory((&root->value)[0..1])));
+            have root->value == at(statement(1).entry, root->value) by {
+                preserve(memory((&root->value)[0..1]), statement(1).call(tree_depth_ok, 0));
+            }
+            apply(separation::contains_refl(memory(root->left)));
+            apply(separation::separate_restrict(at(statement(1).entry, l), memory(root->left), statement(1).call(tree_depth_ok, 0).footprint, memory(root->left)));
+            have root->left == at(statement(1).entry, root->left) by {
+                preserve(memory(root->left), statement(1).call(tree_depth_ok, 0));
+            }
+            apply(separation::contains_refl(memory(root->right)));
+            apply(separation::separate_restrict(at(statement(1).entry, l), memory(root->right), statement(1).call(tree_depth_ok, 0).footprint, memory(root->right)));
+            have root->right == at(statement(1).entry, root->right) by {
+                preserve(memory(root->right), statement(1).call(tree_depth_ok, 0));
+            }
             branch {
-                step();
-                let t = fold(tree_at(root), { model: old(t.model) }, { left: l, right: r });
-                simp();
-            } else {}
+                true => {
+                    step();
+                    let t = fold(tree_at(root), { model: old(t.model), left: l, right: r }) {
+                        requires root->value == value by {
+                            rewrite(at(function.entry, value), at(function.entry, root->value));
+                            close();
+                        }
+                    }
+                    close();
+                }
+                false => {}
+            }
+            have separate(r, memory((&root->value)[0..1])) by close();
+            have separate(r, memory(root->left)) by close();
+            have separate(r, memory(root->right)) by close();
             step(tree_depth_ok, { t: r });
+            have contains(at(statement(2).entry, r), statement(2).call(tree_depth_ok, 0).footprint) by close();
+            apply(separation::contains_refl(memory(root->left)));
+            apply(separation::separate_restrict(at(statement(2).entry, r), memory(root->left), statement(2).call(tree_depth_ok, 0).footprint, memory(root->left)));
+            have root->left == at(statement(2).entry, root->left) by {
+                preserve(memory(root->left), statement(2).call(tree_depth_ok, 0));
+            }
+            apply(separation::contains_refl(memory(root->right)));
+            apply(separation::separate_restrict(at(statement(2).entry, r), memory(root->right), statement(2).call(tree_depth_ok, 0).footprint, memory(root->right)));
+            have root->right == at(statement(2).entry, root->right) by {
+                preserve(memory(root->right), statement(2).call(tree_depth_ok, 0));
+            }
+            apply(separation::contains_refl(memory((&root->value)[0..1])));
+            apply(separation::separate_restrict(at(statement(2).entry, r), memory((&root->value)[0..1]), statement(2).call(tree_depth_ok, 0).footprint, memory((&root->value)[0..1])));
+            have root->value == at(statement(2).entry, root->value) by {
+                preserve(memory((&root->value)[0..1]), statement(2).call(tree_depth_ok, 0));
+            }
             step();
-            let t = fold(tree_at(root), { model: old(t.model) }, { left: l, right: r });
-            simp();
+            have root->left == old(root->left) by { close(); }
+            have root->right == old(root->right) by { close(); }
+            let t = fold(tree_at(root), { model: old(t.model), left: l, right: r }) {
+                requires root->value == value by {
+                    rewrite(at(function.entry, value), at(function.entry, root->value));
+                    close();
+                }
+            }
+            close();
         },
     }
 }

@@ -36,7 +36,7 @@ proofs.
 
 | Option | Default | Meaning |
 | --- | ---: | --- |
-| `--smart-threshold DURATION` | `2s` | Report a completed smart tactic in a verified proof as an expansion candidate. |
+| `--smart-threshold DURATION` | `100ms` | Report a completed smart tactic in a verified proof as an expansion candidate. |
 | `--simple-threshold DURATION` | `500ms` | Report a slow simple tactic as a verifier performance defect. |
 | `--control-threshold DURATION` | `2s` | Report a slow control-tactic container and its nested work. |
 | `--threshold DURATION` | none | Set all three tactic-class thresholds together. It cannot be combined with a class-specific threshold. |
@@ -52,6 +52,10 @@ The report reconciles measured work into named phases. `SIMPLE`, `SMART`, and
 `CONTROL` are exclusive tactic times. `CERTIFICATION` and `VERIFIER CORE`
 cover checked work outside those operations. `PROCESS/DRIVER` covers source I/O
 and known driver overhead. `INTERRUPTED` is unfinished time after a limit stopped the run;
+Report preparation measures aggregation and source location lookup after
+verification. It is displayed separately from the verification total and
+its phase percentages.
+
 `UNATTRIBUTED` indicates inconsistent or unknown accounting rather than a
 healthy miscellaneous bucket.
 
@@ -60,15 +64,33 @@ contract closers have no independent source site and remain part of shared
 verification work rather than appearing as selectable tactics.
 
 Function and claim rankings are two views of the same work and must not be
-added together. A slow smart success may be expanded. A slow simple tactic is an
-engine defect. A prompt bounded smart failure has no successful proof to expand;
-decompose the proof unless the search missed its bound or produced a misleading
-diagnostic.
+added together. A `SMART` row covers a written smart tactic such as
+`deduce`, or implicit proof search. A `SIMPLE` row covers a checked
+operation. Profile rows show the tactic's own name, `close` or `deduce`. Bare
+`close()` charges its initial check as simple work and its fallback search
+as smart work. A `step_until` row reads `step_until`. The implicit tail
+at the end of a script or an omitted proof reads `implicit tail`. The implicit closer
+that proves a `step()` or `fold` requirement is an `implicit closer` row.
+
+A slow smart success may be expanded. A slow simple tactic is an engine
+defect. A prompt bounded smart failure has no successful proof to expand: when
+it is a [search miss](docs.md), write the argument it names; otherwise
+decompose the proof, unless the search missed its bound or produced a
+misleading diagnostic.
 
 Expansion removes the successful smart site's planning and search, not the
 unavoidable parsing and semantic checking of its emitted proof. The expanded
 proof should therefore approach the cost of direct simple checking; it is not a
 way to hide a slow simple operation.
+
+The default 100ms smart threshold includes the smaller searches whose aggregate
+cost can dominate a project. It is a reporting threshold, not a verification
+budget. A smart-budget row can cover a mixed proof container whose nested
+smart tactics are individually selectable but whose whole body is not. Its
+recommendation uses `--claim PATH:LINE:COLUMN` to expand the enclosing claim.
+For an implicit loop closer with a written member proof, that command
+selects the owning `maintain` phase and writes the proof in the arm that
+needed it. An exact-fact closer checks the available facts directly.
 
 An incomplete or failing target never receives an expansion recommendation.
 Profile a non-verifying target only when a timeout or unexpected slowness is

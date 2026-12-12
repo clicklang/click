@@ -1,7 +1,7 @@
 # A contract-refinement theorem opens the contract explicitly
 
 Contract parameters and the local refinement obligation become available only
-after the proof explicitly unfolds the contract named in its conclusion.
+after the proof explicitly reveals the contract named in its conclusion.
 
 ```c filename=refinement_theorem_requires_unfold.c
 int32 increment(int32 value) {
@@ -20,18 +20,15 @@ contract int32 Increment(int32 input) {
 int32 increment(int32 value) {
     requires value < 2147483647;
     ensures result == value + 1;
-} by {
-    execute();
-    simp();
 }
 
 theorem increment_implements_increment() {
     ensures Increment(&increment) by {
-        simp();
+        close();
     }
 }
 ```
 
 ```expect
-fail: contract-refinement proof must begin with `unfold(Increment);`
+fail: contract refinement requires explicit `reveal(contract(callback))` applications
 ```

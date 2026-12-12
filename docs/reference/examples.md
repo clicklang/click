@@ -19,8 +19,9 @@ project's README gives the pinned compiler-import setup and ordinary
 verification commands.
 
 `examples/rust-chunks-exact/` verifies stored shared byte-chunk iteration and
-its fixed remainder. The proof tracks the cursor and remaining complete range
-without a generated processed count; chunk reads use the original byte views.
+its fixed remainder. The iterator is a value of the library's `ChunksExact`
+type and the proof cites that type's contract; chunk reads use the original
+byte views.
 
 `examples/multifile-registry/` specifies a registry across four C translation
 units and two headers. It covers shared updates, independent same-named private
@@ -76,13 +77,14 @@ authorities.
 - `mdtests/scalar.md`: simplest scalar postcondition.
 - `mdtests/argument_result.md`: relates argument and result.
 - `mdtests/result_expression.md`: result expression support.
-- `mdtests/default_prover.md`: omitted proof clauses use `auto`.
-- `mdtests/simp_postconditions.md`: deterministic `simp` postconditions.
-- `mdtests/simp_equality_order_transport.md`: deterministic equality rewriting,
+- `mdtests/default_prover.md`: an omitted proof clause is the implicit tail
+  alone.
+- `mdtests/solve_postconditions.md`: straight-line postconditions closed by
+  deterministic normalization in an omitted proof.
+- `mdtests/solve_equality_order_transport.md`: deterministic equality rewriting,
   discrete integer-bound normalization, and equality-linked arithmetic.
-- `mdtests/tactic_execute.md`: explicit execution tactic `execute()`,
-  the clearer name for whole-function symbolic execution from the current
-  execution frontier.
+- `mdtests/tactic_execute.md`: an omitted proof whose implicit tail runs
+  from function entry to function exit and closes the postcondition.
 
 ## Pure theorems
 
@@ -90,7 +92,7 @@ authorities.
 - `mdtests/pure_theorem_apply.md`: pure theorem proof script applying an
   earlier theorem.
 - `mdtests/condition_search_explicit_decomposition.md`: an explicit
-  `simp() using` proof constrains smart condition search to named premises and
+  `deduce` proof constrains smart condition search to named premises and
   expands to explicit rewrites.
 - `mdtests/pure_theorem_rejects_observe_tactic.md`: theorem proofs reject
   resource fact-observation tactics.
@@ -161,10 +163,10 @@ authorities.
   malloc, calloc, and realloc member access.
 - `mdtests/heap_struct_array_bounds.md`: out-of-bounds access through a heap
   struct array is rejected.
-- `mdtests/arbitrary_layout_realloc.md`: raw byte extents through typed
+- `mdtests/arbitrary_layout_realloc.md`: raw byte sizes through typed
   pointers, including complete-cell preservation across `realloc`.
 - `mdtests/arbitrary_layout_realloc_bounds.md`: typed access beyond a raw
-  resized byte extent is rejected.
+  resized byte size is rejected.
 
 ## Aliasing and separation
 
@@ -172,7 +174,7 @@ authorities.
   values.
 - `mdtests/pointer_params_may_alias_without_separate.md`: aliasing is allowed by
   default.
-- `mdtests/pointer_params_separate_by_transfer_and_loan.md`: transferring one
+- `mdtests/pointer_params_separate_by_transfer_and_borrow.md`: transferring one
   parameter and lending the other separates them.
 - `mdtests/a_views_clause_is_separate_from_an_owns_clause.md`: a contract's
   `views` and `owns` clauses denote disjoint memory.
@@ -334,7 +336,7 @@ sequence:
 - `mdtests/stable_view_partial_borrow.md`: a read-only prefix and owned
   writable suffix form a disjoint partial borrow.
 - `mdtests/stable_view_returned_pointer.md`: returning a raw C pointer does
-  not export a stable loan beyond the caller's independent ownership.
+  not export a stable borrow beyond the caller's independent ownership.
 - `mdtests/permission_call_consumes_write_without_return.md`: a helper consumes
   write permission when it does not return it.
 - `mdtests/permission_call_returns_write.md`: a helper returns write permission
@@ -350,7 +352,7 @@ sequence:
 - `mdtests/token_resource_rejects_call_duplicate.md`: a call cannot satisfy
   two resource parameters with the same token.
 - `mdtests/callback_contract_uses_checked_pointer_equality.md` and
-  `mdtests/callback_call_uses_checked_pointer_equality.md`: predicate assumption
+  `mdtests/callback_call_uses_checked_pointer_equality.md`: predicate closure with `close()`
   and callback dispatch through checked equality to a constant callback table.
 - `mdtests/callback_contract_rejects_unproved_pointer_equality.md`: a callback
   witness cannot be substituted without checked pointer equality.
@@ -426,14 +428,14 @@ sequence:
   showing that an opaque caller cannot use an implementation write omitted
   from the callee contract.
 - `mdtests/opaque_call_old_entry_state.md`: a callee's `old(...)` postcondition
-  is instantiated at the call-entry memory snapshot.
+  is instantiated at the call's entry point.
 - `mdtests/modular_pointer_postcondition.md`: a pointer-valued postcondition
   becomes an explicit caller pure fact after a verified modular call.
 - `mdtests/opaque_resource_proposition_contract.md`: `separate(...)`,
   `contains(...)`, and `viewable(...)` cross an opaque call as ordinary
   state-indexed propositions.
 - `mdtests/composite_resource_nested_observe_not_automatic.md`: expected-fail
-  coverage for the deliberate boundary where `auto` does not recursively
+  coverage for the deliberate boundary where the implicit closer does not recursively
   observe nested composite resources.
 - `mdtests/composite_resource_owner_buffer_hidden_separate_projection.md`:
   hidden contained writes imply folded-resource `separate(...)` facts without
@@ -477,17 +479,17 @@ sequence:
 - `mdtests/composite_resource_accepts_read_backed_fact.md`: contained
   current view permission provides read authority for a memory fact.
 - `mdtests/stable_view_fact_workflow.md`: a current view supports a
-  resource fact through an ordinary `open` proof workflow.
+  resource fact through an ordinary `with` proof workflow.
 - `mdtests/composite_resource_rejects_predicate_hidden_fact_read.md`:
   predicate-hidden memory reads are checked against contained current read
   authority.
 
 ## Predicates and pure Click functions
 
-- `mdtests/sorted_predicate.md`: named predicate and `unfold`.
+- `mdtests/sorted_predicate.md`: named predicate and `reveal`.
 - `mdtests/memory_predicate_explicit_frame.md`: explicit frame proof for a
   memory-dependent predicate across a separate store.
-- `mdtests/sorted_pair_unfold_requirement.md`: unfolding predicate requirement.
+- `mdtests/sorted_pair_unfold_requirement.md`: revealing a predicate requirement.
 - `mdtests/opaque_predicate_requirement.md`: exact opaque predicate reuse.
 - `mdtests/click_proposition_logic.md`: proposition syntax.
 - `mdtests/forall_array_segment.md`: quantified array segment.
@@ -507,7 +509,7 @@ sequence:
   stdlib `bytes::count` helper over `uint8[]` matched against a C count after
   two branches merge.
 - `mdtests/byte_slice_range_predicates.md`: byte contains/all-not-equal
-  predicates and `obtain (...)` after explicit predicate unfolding.
+  predicates and `let ... = obtain(...)` after an explicit `reveal`.
 - `mdtests/cstr_stdlib.md`: first C-string predicates over `uint8[]`, including
   exact spec length, bounded terminator, and plain existential string facts.
 - `mdtests/cstr_dynamic_indexed_read.md`: a `strlen` result used for a real
@@ -570,6 +572,14 @@ sequence:
 - `examples/jsonc-existing-source/`: byte-preserved upstream json-c source
   with a checked SHA-256 manifest. Proves its numeric version and NUL-terminated
   version-string contents under the default user-space target.
+- `examples/string-get-size/`: Linux `string_get_size` from
+  `lib/string_helpers.c` at `v7.3`, the function copied byte-for-byte with a
+  local header stand-in (`SOURCE.md`). Proves it free of undefined behavior
+  for both unit systems and every flag combination, with a non-negative
+  result and a terminated output. The reduction loops cover both divisors
+  through one `if ensuring` join each; the remainder, rounding, carry, and
+  `.%03u` fraction string rejoin through interfaces, the fraction exported as
+  a C string of length `tmp_len(j)`. Nightly only.
 - `examples/detachable-buffer/`: attached metadata and storage split into two
   independently owned resources and later recombined.
 - `examples/borrowed-slice/`: a symbolic middle range leaves its owner as an

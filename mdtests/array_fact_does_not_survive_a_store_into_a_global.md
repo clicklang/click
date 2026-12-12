@@ -14,9 +14,7 @@ Two edges stop the walk here, and both have to. A store statement first forgets
 every cell it might overwrite -- here `g[0]`'s own, which a zero-initialized
 global always has -- and that `CellsForgotten` edge is one the walk never
 crosses. Under it is the `Store` edge into a block that is not proven distinct
-from the argument's, which stops the walk on its own; the kernel test
-`an_array_refs_epoch_stops_at_a_store_that_may_alias_it` is what pins that
-second edge, since no C store reaches it without the first.
+from the argument's, which stops the walk on its own.
 
 ```c filename=array_fact_does_not_survive_a_store_into_a_global.c
 int32 g[4];
@@ -41,18 +39,17 @@ void f(int32 a[], int32 n) {
 } by {
     have 0 <= 0;
     have icount(a, 0, 0) == 0 by {
-        peel(icount(a, 0, 0)) using { 0 <= 0; };
-        normalize();
+        apply(integer_range_fold_empty(icount(a, 0, 0)));
+        close();
     }
-    have to_integer(a[0]) == 5 by { simp() using { a[0] == 5; }; }
+    have to_integer(a[0]) == 5 by { deduce(a[0] == 5); }
     have icount(a, 0, 1) == 5 by {
-        peel(icount(a, 0, 1)) using { 0 <= 0; 0 < 2147483647; };
-        arithmetic() using { icount(a, 0, 0) == 0; to_integer(a[0]) == 5; };
+        apply(integer_range_fold_append(icount(a, 0, 0)));
+        rewrite(icount(a, 0, 1), icount(a, 0, 0) + to_integer(a[0]));
+        deduce(icount(a, 0, 0) == 0, to_integer(a[0]) == 5);
     }
     step();
     have icount(a, 0, 1) == 5;
-    execute();
-    simp();
 }
 ```
 

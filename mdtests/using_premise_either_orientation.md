@@ -1,4 +1,4 @@
-# A `using` premise names an equality in either orientation
+# A `deduce` premise names an equality in either orientation
 
 `have a == b` and `have b == a` establish one fact, and `rewrite` already
 accepts either spelling of an equality it needs. The exact lookup that
@@ -27,22 +27,20 @@ verifying "using_premise_either_orientation.c";
 theorem value_symmetric(a: int32, b: int32) {
     requires a == b;
 
-    ensures b == a by simp();
+    ensures b == a by close();
 }
 
 theorem cell_symmetric(a: void*, b: void*) {
     requires a == b;
 
-    ensures b == a by simp();
+    ensures b == a by close();
 }
 
 int32 same_value(int32 x, int32 y) {
     requires y == x;
     ensures result == y;
 } by {
-    apply(value_symmetric(x, y)) using { x == y; };
-    execute();
-    simp();
+    apply(value_symmetric(x, y));
 }
 
 int32 same_cell(struct cell* p, struct cell* q) {
@@ -50,9 +48,7 @@ int32 same_cell(struct cell* p, struct cell* q) {
     requires q == p;
     ensures result == q->value;
 } by {
-    apply(cell_symmetric(p, q)) using { p == q; };
-    execute();
-    simp();
+    apply(cell_symmetric(p, q));
 }
 ```
 

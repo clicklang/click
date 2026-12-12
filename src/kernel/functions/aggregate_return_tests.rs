@@ -1,42 +1,42 @@
 //! Copy-return compatibility and checked construction-destination oracles.
 //! C++ source admission is tested separately from these shared operations.
 use super::*;
-use crate::surface::planning::proposition_search::PropositionSearch;
+use crate::kernel::{CompareRelation, MachineIntegerType};
 
-fn node_layout() -> CAggregateLayout {
-    CAggregateLayout::new(
+fn node_layout() -> AggregateLayout {
+    AggregateLayout::new(
         16,
         8,
         vec![
-            CAggregateField::new("self", 0, CType::Int32Pointer),
-            CAggregateField::new("value", 8, CType::Int32),
+            AggregateField::new("self", 0, ProgramType::Int32Pointer),
+            AggregateField::new("value", 8, ProgramType::Int32),
         ],
     )
 }
 
-fn copy_function() -> CFunction {
-    c_function(
-        CType::VoidPointer,
+fn copy_function() -> ProgramFunction {
+    program_function(
+        ProgramType::VoidPointer,
         "copy_result",
-        vec![c_parameter("source", CType::VoidPointer)],
-        c_return(c_variable("source")),
+        vec![program_parameter("source", ProgramType::VoidPointer)],
+        program_return(crate::kernel::program_expression::variable("source")),
     )
     .with_return_aggregate_layout(node_layout())
 }
 
-fn pointer(value: &CValue) -> Pointer {
-    let CValue::Pointer(value) = value else {
+fn pointer(value: &ProgramValue) -> Address {
+    let ProgramValue::Pointer(value) = value else {
         panic!("expected an aggregate storage pointer");
     };
-    value.pointer().clone()
+    value.address().clone()
 }
 
-fn allocate_destination(state: &CState, name: &str) -> CState {
-    let paths = crate::kernel::eval::execute_c_statement_paths(
+fn allocate_destination(state: &ExecutionState, name: &str) -> ExecutionState {
+    let paths = crate::kernel::eval::execute_execution_statement_paths(
         state,
-        &c_allocate_aggregate_destination(name, node_layout()),
+        &program_allocate_aggregate_destination(name, node_layout()),
         &PureFactContext::new(),
-        CExecutionContext::execute_bodies(&CExecutionEnvironment::new()),
+        ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
         &mut ExecutionBudget::default(),
     )
     .expect("checked destination allocation");
@@ -44,7 +44,7 @@ fn allocate_destination(state: &CState, name: &str) -> CState {
         panic!("one allocation outcome expected");
     };
     assert!(path.obligations.is_empty());
-    let CStatementOutcome::Normal(state) = &path.outcome else {
+    let StatementOutcome::Normal(state) = &path.outcome else {
         panic!("destination allocation failed: {:?}", path.outcome);
     };
     state.as_ref().clone()
@@ -56,13 +56,16 @@ fn allocate_destination(state: &CState, name: &str) -> CState {
 #[test]
 fn raw_construction_allocation_owns_storage_without_initializing_values() {
     let _session = crate::kernel::VerificationSession::enter();
-    let state = allocate_destination(&CState::new().with_population_creation_tracking(), "node");
+    let state = allocate_destination(
+        &ExecutionState::new().with_population_creation_tracking(),
+        "node",
+    );
     let destination = state.locals.slot("node").unwrap().clone();
-    assert!(state.memory.has_block(&destination.block));
-    assert!(!state.memory.has_initialized_bytes_at(&destination, 16));
-    assert!(state.memory.known_value(&destination).is_none());
+    assert!(state.memory().has_block(&destination.base));
+    assert!(!state.memory().has_initialized_bytes_at(&destination, 16));
+    assert!(state.memory().known_value(&destination).is_none());
     assert!(
-        crate::kernel::eval::memory_write_permission_outcome(
+        crate::kernel::eval::memory_write_storage_outcome(
             &state,
             &destination,
             16,
@@ -71,117 +74,71 @@ fn raw_construction_allocation_owns_storage_without_initializing_values() {
         .is_none()
     );
     assert!(aggregate_copy_reads_uninitialized(
-        &state.memory,
+        state.memory(),
         &destination,
         &node_layout()
     ));
     let again = allocate_destination(&state, "node");
     assert_ne!(again.locals.slot("node").unwrap(), &destination);
-    assert!(!again.memory.has_block(&destination.block));
-    assert!(again.memory.is_ended_local_block(&destination.block));
+    assert!(!again.memory().has_block(&destination.base));
+    assert!(again.memory().is_ended_local_block(&destination.base));
 }
 
-fn destination_procedure(name: &str, body: CStatement) -> CFunction {
-    let storage = CResourceSpec::owned_memory(CMemorySegment::new(
-        c_variable("destination"),
-        c_int32_literal(0),
-        c_int32_literal(4),
+fn destination_procedure(name: &str, body: ProgramStatement) -> ProgramFunction {
+    let storage = ResourceSpec::owned_memory(MemorySegment::new(
+        crate::kernel::program_expression::variable("destination"),
+        crate::kernel::program_expression::int32_literal(0),
+        crate::kernel::program_expression::int32_literal(4),
     ));
-    c_function(
-        CType::Void,
+    program_function(
+        ProgramType::Void,
         name,
         vec![
-            c_parameter("destination", CType::Int32Pointer),
-            c_parameter("input", CType::Int32),
+            program_parameter("destination", ProgramType::Int32Pointer),
+            program_parameter("input", ProgramType::Int32),
         ],
-        c_seq(body, c_return(c_void_value())),
+        program_seq(body, program_return(program_void_value())),
     )
     .with_resource_summary(vec![storage.clone()], vec![storage])
 }
 
-fn construction_function(name: &str, body: CStatement) -> CFunction {
-    let storage = CResourceSpec::owned_memory(CMemorySegment::new(
-        c_variable(C_CONTRACT_RESULT_NAME),
-        c_int32_literal(0),
-        c_int32_literal(4),
+fn construction_function(name: &str, body: ProgramStatement) -> ProgramFunction {
+    let storage = ResourceSpec::owned_memory(MemorySegment::new(
+        crate::kernel::program_expression::variable(CONTRACT_RESULT),
+        crate::kernel::program_expression::int32_literal(0),
+        crate::kernel::program_expression::int32_literal(4),
     ));
-    c_function(
-        CType::VoidPointer,
+    program_function(
+        ProgramType::VoidPointer,
         name,
-        vec![c_parameter("input", CType::Int32)],
+        vec![program_parameter("input", ProgramType::Int32)],
         body,
     )
     .with_construction_return(node_layout())
     .with_resource_summary(vec![storage.clone()], vec![storage])
 }
 
-fn node_construction_body() -> CStatement {
-    let destination = c_variable(C_CONTRACT_RESULT_NAME);
-    let field = c_cast(
-        c_pointer_offset_bytes(destination.clone(), 8),
-        CType::Int32Pointer,
+fn node_construction_body() -> ProgramStatement {
+    let destination = crate::kernel::program_expression::variable(CONTRACT_RESULT);
+    let field = crate::kernel::program_expression::cast(
+        crate::kernel::program_expression::pointer_offset_bytes(destination.clone(), 8),
+        ProgramType::Int32Pointer,
     );
-    c_seq(
-        c_typed_store(destination.clone(), field.clone(), CType::Int32Pointer),
-        c_seq(
-            c_typed_store(field, c_variable("input"), CType::Int32),
-            c_return(destination),
+    program_seq(
+        program_typed_store(
+            destination.clone(),
+            field.clone(),
+            ProgramType::Int32Pointer,
         ),
-    )
-}
-
-#[test]
-fn construction_return_preserves_exact_destination_through_two_factories() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let inner = construction_function("construct_node", node_construction_body());
-    let forward = |name: &str, callee: &str| {
-        construction_function(
-            name,
-            c_seq(
-                c_call_assign(C_CONTRACT_RESULT_NAME, callee, vec![c_variable("input")]),
-                c_return(c_variable(C_CONTRACT_RESULT_NAME)),
+        program_seq(
+            program_typed_store(
+                field,
+                crate::kernel::program_expression::variable("input"),
+                ProgramType::Int32,
             ),
-        )
-    };
-    let middle = forward("forward_node_result", "construct_node");
-    let outer = forward("outer_node_result", "forward_node_result");
-    let caller = allocate_destination(&CState::new().with_population_creation_tracking(), "node");
-    let destination = caller.locals.slot("node").unwrap().clone();
-    let caller = caller.with_aggregate_return_destination(destination.clone(), node_layout());
-    let paths = execute_c_function_call_paths(
-        &caller,
-        &outer,
-        &[c_int32_literal(37)],
-        &PureFactContext::new(),
-        CExecutionContext::execute_bodies(
-            &CExecutionEnvironment::new()
-                .with_function(inner)
-                .with_function(middle),
+            program_return(destination),
         ),
-        &mut ExecutionBudget::default(),
     )
-    .unwrap();
-    let [path] = paths.as_slice() else {
-        panic!("one constructed result");
-    };
-    let CFunctionOutcome::Return { value, state } = &path.outcome else {
-        panic!("construction failed: {:?}", path.outcome);
-    };
-    assert!(path.obligations.is_empty(), "{:?}", path.obligations);
-    assert_eq!(pointer(value), destination);
-    assert_eq!(
-        state.memory.known_value(&destination),
-        Some(CValue::typed_pointer(
-            destination.offset_by_bytes(8),
-            CType::Int32Pointer
-        ))
-    );
-    assert_eq!(
-        state.memory.known_value(&destination.offset_by_bytes(8)),
-        Some(CValue::Int32(37u32.into()))
-    );
-    assert_eq!(state.next_local_frame, caller.next_local_frame);
-    assert!(state.memory.has_block(&destination.block));
 }
 
 // A result address alone grants no storage, layout match, or ownership, and
@@ -189,7 +146,10 @@ fn construction_return_preserves_exact_destination_through_two_factories() {
 #[test]
 fn construction_return_rejects_missing_binding_authority_and_partial_values() {
     let _session = crate::kernel::VerificationSession::enter();
-    let raw = allocate_destination(&CState::new().with_population_creation_tracking(), "node");
+    let raw = allocate_destination(
+        &ExecutionState::new().with_population_creation_tracking(),
+        "node",
+    );
     let destination = raw.locals.slot("node").unwrap().clone();
     let selected = raw
         .clone()
@@ -202,118 +162,275 @@ fn construction_return_rejects_missing_binding_authority_and_partial_values() {
             .with_resource_context(ResourceContext::new()),
         selected.clone().with_aggregate_return_destination(
             destination.clone(),
-            CAggregateLayout::new(8, 8, vec![]),
+            AggregateLayout::new(8, 8, vec![]),
         ),
-        selected.clone().with_memory(CMemory::new()),
+        selected.clone().with_memory(SymbolicMemory::new()),
     ] {
-        let paths = execute_c_function_call_paths(
+        let paths = execute_program_function_paths_with_contract_resources(
             &caller,
             &function,
-            &[c_int32_literal(37)],
+            &[crate::kernel::program_expression::int32_literal(37)],
             &PureFactContext::new(),
-            CExecutionContext::execute_bodies(&CExecutionEnvironment::new()),
+            ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
             &mut ExecutionBudget::default(),
+            true,
+            false,
         )
         .unwrap();
         assert!(
             paths
                 .iter()
-                .all(|path| matches!(path.outcome, CFunctionOutcome::RuntimeError(_)))
+                .all(|path| matches!(path.outcome, FunctionOutcome::RuntimeError(_)))
         );
     }
     let partial = construction_function(
         "partial_node",
-        c_seq(
-            c_typed_store(
-                c_variable(C_CONTRACT_RESULT_NAME),
-                c_cast(
-                    c_pointer_offset_bytes(c_variable(C_CONTRACT_RESULT_NAME), 8),
-                    CType::Int32Pointer,
+        program_seq(
+            program_typed_store(
+                crate::kernel::program_expression::variable(CONTRACT_RESULT),
+                crate::kernel::program_expression::cast(
+                    crate::kernel::program_expression::pointer_offset_bytes(
+                        crate::kernel::program_expression::variable(CONTRACT_RESULT),
+                        8,
+                    ),
+                    ProgramType::Int32Pointer,
                 ),
-                CType::Int32Pointer,
+                ProgramType::Int32Pointer,
             ),
-            c_return(c_variable(C_CONTRACT_RESULT_NAME)),
+            program_return(crate::kernel::program_expression::variable(CONTRACT_RESULT)),
         ),
     );
-    let paths = execute_c_function_call_paths(
+    let paths = execute_program_function_paths_with_contract_resources(
         &selected,
         &partial,
-        &[c_int32_literal(37)],
+        &[crate::kernel::program_expression::int32_literal(37)],
         &PureFactContext::new(),
-        CExecutionContext::execute_bodies(&CExecutionEnvironment::new()),
+        ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
         &mut ExecutionBudget::default(),
+        true,
+        false,
     )
     .unwrap();
     assert!(paths.iter().all(|path| matches!(
         path.outcome,
-        CFunctionOutcome::UndefinedBehavior(CUndefinedBehavior::UninitializedRead)
+        FunctionOutcome::UndefinedBehavior(UndefinedBehavior::UninitializedRead)
     )));
+}
+
+#[test]
+fn construction_binding_retains_the_full_destination_borrow_requirement() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let state = allocate_destination(&ExecutionState::new(), "node");
+    let destination = state.locals.slot("node").unwrap().clone();
+    let view = ResourceFact::view_memory(MemoryRange::new_with_element_width(
+        destination.clone(),
+        0u32.into(),
+        8u32.into(),
+        1,
+    ));
+    let (_, occurrences) =
+        ResourceContext::new().unchecked_with_facts_and_occurrences([view.clone()]);
+    let ledger = BorrowLedger::new();
+    let holder = ledger.fresh_participant().unwrap();
+    let opening = ledger
+        .borrowed_contract_input(holder, occurrences[0].1, view, None)
+        .unwrap();
+    let ledger = ledger.apply(&opening.transition).unwrap();
+    let caller = state
+        .with_aggregate_return_destination(destination.clone(), node_layout())
+        .with_borrow_ledger(Some(ledger.clone()))
+        .with_borrow_participant(Some(holder));
+    let function = construction_function("borrowed_destination", node_construction_body());
+    let mut callee = ExecutionState::new();
+    let mut obligations = Vec::new();
+    assert!(
+        construction_return::bind(
+            &caller,
+            function.contract_interface(),
+            &mut callee,
+            Some(&mut obligations),
+        )
+        .is_ok()
+    );
+    let [obligation] = obligations.as_slice() else {
+        panic!("expected the complete destination's write prerequisite");
+    };
+    assert!(obligation.requires_statement_entry());
+    let bytes = node_layout().size_bytes();
+    let range =
+        MemoryRange::new_with_element_width(destination.clone(), 0u32.into(), bytes.into(), 1);
+    assert_eq!(
+        obligation.proposition(),
+        &ledger.memory_access_requirement(&range).unwrap(),
+    );
+    assert!(!PureFactContext::new().proves_atomic_without_search(obligation.proposition()));
+    let arguments = [crate::kernel::test_terms::int32_literal_value(37)];
+    let mut direct_obligations = Vec::new();
+    assert!(
+        bind_program_function_arguments_retained(
+            &caller,
+            &function,
+            &arguments,
+            &[arguments[0].clone().into()],
+            &mut direct_obligations,
+        )
+        .is_some()
+    );
+    assert_eq!(direct_obligations, obligations);
+
+    let expressions = arguments.map(ProgramExpression::value);
+    let entry = crate::kernel::program_function_entry_state(&caller, &function, &expressions)
+        .expect("naming the result at a proof frontier does not write to it");
+    assert_eq!(
+        entry.locals.aggregate_object_pointer(CONTRACT_RESULT),
+        Some(&destination)
+    );
+    assert_eq!(entry.memory(), caller.memory());
+    assert_eq!(entry.resources(), caller.resources());
+    assert_eq!(entry.borrow_ledger(), caller.borrow_ledger());
+}
+
+#[test]
+fn direct_native_construction_distinguishes_fields_from_padding() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let state = allocate_destination(&ExecutionState::new(), "node");
+    let destination = state.locals.slot("node").unwrap().clone();
+    let function = program_function(
+        ProgramType::Void,
+        "native_constructor",
+        vec![program_parameter("target", ProgramType::Int32Pointer)],
+        program_return(program_void_value()),
+    )
+    .with_construction_parameter(0, node_layout());
+    let arguments = [ProgramValue::pointer(destination.clone())];
+
+    // The 16-byte layout writes an 8-byte pointer and a 4-byte scalar.
+    // A borrow at byte 12 covers only padding. A borrow at byte 8 covers a field.
+    for (borrow_offset, separates) in [(12, true), (8, false)] {
+        let view = ResourceFact::view_memory(MemoryRange::new_with_element_width(
+            destination.offset_by_bytes(borrow_offset),
+            0u32.into(),
+            1u32.into(),
+            1,
+        ));
+        let (_, occurrences) =
+            ResourceContext::new().unchecked_with_facts_and_occurrences([view.clone()]);
+        let ledger = BorrowLedger::new();
+        let holder = ledger.fresh_participant().unwrap();
+        let opening = ledger
+            .borrowed_contract_input(holder, occurrences[0].1, view, None)
+            .unwrap();
+        let ledger = ledger.apply(&opening.transition).unwrap();
+        let caller = state
+            .clone()
+            .with_borrow_ledger(Some(ledger))
+            .with_borrow_participant(Some(holder));
+        let mut obligations = Vec::new();
+        assert!(
+            bind_program_function_arguments_retained(
+                &caller,
+                &function,
+                &arguments,
+                &[arguments[0].clone().into()],
+                &mut obligations,
+            )
+            .is_some()
+        );
+        assert_eq!(obligations.len(), 2);
+        assert!(
+            obligations
+                .iter()
+                .all(ProofObligation::requires_statement_entry)
+        );
+        let assumptions = PureFactContext::new();
+        assert!(assumptions.proves_atomic_without_search(obligations[0].proposition()));
+        assert_eq!(
+            assumptions.proves_atomic_without_search(obligations[1].proposition()),
+            separates
+        );
+    }
 }
 
 #[test]
 fn construction_destination_can_alias_an_argument_without_becoming_fresh() {
     let _session = crate::kernel::VerificationSession::enter();
-    let result = c_variable(C_CONTRACT_RESULT_NAME);
-    let field = c_cast(
-        c_pointer_offset_bytes(result.clone(), 8),
-        CType::Int32Pointer,
+    let result = crate::kernel::program_expression::variable(CONTRACT_RESULT);
+    let field = crate::kernel::program_expression::cast(
+        crate::kernel::program_expression::pointer_offset_bytes(result.clone(), 8),
+        ProgramType::Int32Pointer,
     );
-    let storage = CResourceSpec::owned_memory(CMemorySegment::new(
+    let storage = ResourceSpec::owned_memory(MemorySegment::new(
         result.clone(),
-        c_int32_literal(0),
-        c_int32_literal(4),
+        crate::kernel::program_expression::int32_literal(0),
+        crate::kernel::program_expression::int32_literal(4),
     ));
     for read_before_write in [false, true] {
         let write = if read_before_write {
-            c_typed_store(
+            program_typed_store(
                 field.clone(),
-                c_typed_load(c_variable("alias"), CType::Int32),
-                CType::Int32,
+                crate::kernel::program_expression::typed_load(
+                    crate::kernel::program_expression::variable("alias"),
+                    ProgramType::Int32,
+                ),
+                ProgramType::Int32,
             )
         } else {
-            c_typed_store(c_variable("alias"), c_int32_literal(7), CType::Int32)
+            program_typed_store(
+                crate::kernel::program_expression::variable("alias"),
+                crate::kernel::program_expression::int32_literal(7),
+                ProgramType::Int32,
+            )
         };
-        let function = c_function(
-            CType::VoidPointer,
+        let function = program_function(
+            ProgramType::VoidPointer,
             "alias_node",
-            vec![c_parameter("alias", CType::Int32Pointer)],
-            c_seq(
+            vec![program_parameter("alias", ProgramType::Int32Pointer)],
+            program_seq(
                 write,
-                c_seq(
-                    c_typed_store(result.clone(), field.clone(), CType::Int32Pointer),
-                    c_return(result.clone()),
+                program_seq(
+                    program_typed_store(result.clone(), field.clone(), ProgramType::Int32Pointer),
+                    program_return(result.clone()),
                 ),
             ),
         )
         .with_construction_return(node_layout())
         .with_resource_summary(vec![storage.clone()], vec![storage.clone()]);
-        let raw = allocate_destination(&CState::new().with_population_creation_tracking(), "node");
+        let raw = allocate_destination(
+            &ExecutionState::new().with_population_creation_tracking(),
+            "node",
+        );
         let at = raw.locals.slot("node").unwrap().clone();
         let selected = raw.with_aggregate_return_destination(at.clone(), node_layout());
-        let paths = execute_c_function_call_paths(
+        let paths = execute_program_function_paths_with_contract_resources(
             &selected,
             &function,
-            &[c_pointer_value(at.offset_by_bytes(8))],
+            &[crate::kernel::program_expression::pointer_value(
+                at.offset_by_bytes(8),
+            )],
             &PureFactContext::new(),
-            CExecutionContext::execute_bodies(&CExecutionEnvironment::new()),
+            ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
             &mut ExecutionBudget::default(),
+            true,
+            false,
         )
         .unwrap();
         let [path] = paths.as_slice() else {
             panic!("one alias case");
         };
         if read_before_write {
-            assert!(matches!(
-                path.outcome,
-                CFunctionOutcome::UndefinedBehavior(CUndefinedBehavior::UninitializedRead)
-            ));
+            assert!(
+                matches!(path.outcome, FunctionOutcome::Return { .. })
+                    && crate::kernel::tests::owes_read_definedness(&path.obligations),
+                "{:?}",
+                path.outcome
+            );
         } else {
-            let CFunctionOutcome::Return { value, state } = &path.outcome else {
+            let FunctionOutcome::Return { value, state } = &path.outcome else {
                 panic!("alias store construction failed: {:?}", path.outcome);
             };
-            assert_eq!(pointer(value), at);
+            assert_eq!(pointer(&value.native()), at);
             assert_eq!(
-                state.memory.known_value(&at.offset_by_bytes(8)),
+                state.memory().known_value(&at.offset_by_bytes(8)),
                 Some(int32(7))
             );
         }
@@ -326,65 +443,77 @@ fn construction_destination_can_alias_an_argument_without_becoming_fresh() {
 fn construction_temporary_retirement_preserves_copies_and_external_backing() {
     for points_to_self in [false, true] {
         let _session = crate::kernel::VerificationSession::enter();
-        let result = c_variable(C_CONTRACT_RESULT_NAME);
-        let field = c_cast(
-            c_pointer_offset_bytes(result.clone(), 8),
-            CType::Int32Pointer,
+        let result = crate::kernel::program_expression::variable(CONTRACT_RESULT);
+        let field = crate::kernel::program_expression::cast(
+            crate::kernel::program_expression::pointer_offset_bytes(result.clone(), 8),
+            ProgramType::Int32Pointer,
         );
-        let owner = CResourceSpec::owned_memory(CMemorySegment::new(
+        let owner = ResourceSpec::owned_memory(MemorySegment::new(
             result.clone(),
-            c_int32_literal(0),
-            c_int32_literal(4),
+            crate::kernel::program_expression::int32_literal(0),
+            crate::kernel::program_expression::int32_literal(4),
         ));
-        let factory = c_function(
-            CType::VoidPointer,
+        let factory = program_function(
+            ProgramType::VoidPointer,
             "materialize_descriptor",
-            vec![c_parameter("backing", CType::Int32Pointer)],
-            c_seq(
-                c_typed_store(
+            vec![program_parameter("backing", ProgramType::Int32Pointer)],
+            program_seq(
+                program_typed_store(
                     result.clone(),
                     if points_to_self {
                         field.clone()
                     } else {
-                        c_variable("backing")
+                        crate::kernel::program_expression::variable("backing")
                     },
-                    CType::Int32Pointer,
+                    ProgramType::Int32Pointer,
                 ),
-                c_seq(
-                    c_typed_store(field, c_int32_literal(37), CType::Int32),
-                    c_return(result),
+                program_seq(
+                    program_typed_store(
+                        field,
+                        crate::kernel::program_expression::int32_literal(37),
+                        ProgramType::Int32,
+                    ),
+                    program_return(result),
                 ),
             ),
         )
         .with_construction_return(node_layout())
         .with_resource_summary(vec![owner.clone()], vec![owner]);
-        let environment = CExecutionEnvironment::new().with_function(factory);
-        let sequence = |statements: Vec<CStatement>| statements.into_iter().reduce(c_seq).unwrap();
+        let environment = ExecutionEnvironment::new().with_function((factory).with_inline_body());
+        let sequence =
+            |statements: Vec<ProgramStatement>| statements.into_iter().reduce(program_seq).unwrap();
         let prefix = sequence(vec![
-            c_declare("backing", CType::Int32),
-            c_assign("backing", c_int32_literal(23)),
-            c_allocate_aggregate_destination("node", node_layout()),
-            c_allocate_aggregate_destination("temporary", node_layout()),
-            c_call_assign(
+            program_declare("backing", ProgramType::Int32),
+            program_assign(
+                "backing",
+                crate::kernel::program_expression::int32_literal(23),
+            ),
+            program_allocate_aggregate_destination("node", node_layout()),
+            program_allocate_aggregate_destination("temporary", node_layout()),
+            program_call_construct(
                 "temporary",
                 "materialize_descriptor",
-                vec![c_addr_of("backing")],
+                vec![crate::kernel::program_expression::addr_of("backing")],
             ),
-            c_copy_aggregate(c_variable("node"), c_variable("temporary"), node_layout()),
+            program_copy_aggregate(
+                crate::kernel::program_expression::variable("node"),
+                crate::kernel::program_expression::variable("temporary"),
+                node_layout(),
+            ),
         ]);
-        let paths = execute_c_statement_paths(
-            &CState::new().with_population_creation_tracking(),
+        let paths = execute_execution_statement_paths(
+            &ExecutionState::new().with_population_creation_tracking(),
             &prefix,
             &PureFactContext::new(),
-            CExecutionContext::execute_bodies(&environment),
+            ExecutionContext::verify_loops(&environment),
             &mut ExecutionBudget::default(),
         )
         .unwrap();
         let [path] = paths.as_slice() else {
             panic!("one materialization path");
         };
-        let CStatementOutcome::Normal(state) = &path.outcome else {
-            panic!("materialization must finish");
+        let StatementOutcome::Normal(state) = &path.outcome else {
+            panic!("materialization must finish: {:?}", path.outcome);
         };
         let temporary = state
             .locals
@@ -397,42 +526,38 @@ fn construction_temporary_retirement_preserves_copies_and_external_backing() {
             .unwrap()
             .clone();
         let backing = state.locals.slot("backing").unwrap().clone();
-        let copied = state.memory.known_value(&node).unwrap();
+        let copied = state.memory().known_value(&node).unwrap();
         let referent = if points_to_self {
             temporary.offset_by_bytes(8)
         } else {
             backing.clone()
         };
         assert_eq!(pointer(&copied), referent);
-        let retirement = c_end_automatic_lifetimes(vec!["temporary".into()]);
-        let checked = prove_symbolic_c_execution_paths_with_environment(
+        let retirement = program_end_automatic_lifetimes(vec!["temporary".into()]);
+        let checked = prove_symbolic_program_execution_paths_with_environment(
             state.as_ref().clone(),
             retirement,
             PureFactContext::new(),
             environment.clone(),
-            CExecutionSemantics::EXECUTE_BODIES,
+            ExecutionSemantics::APPLY_CALL_RULES_AND_VERIFY_LOOPS,
         );
         let [path] = checked.paths() else {
             panic!("one retirement path");
         };
         let after = match crate::kernel::api::proof_evidence_conclusion(path.theorem()) {
-            Proposition::CStatementExecutes {
-                outcome: CStatementOutcome::Normal(after),
-                ..
-            }
-            | Proposition::CStatementVerifies {
-                outcome: CStatementOutcome::Normal(after),
+            Proposition::ProgramStatementVerifies {
+                outcome: StatementOutcome::Normal(after),
                 ..
             } => after,
             _ => panic!("checked temporary retirement"),
         };
         assert!(after.locals.aggregate_object_pointer("temporary").is_none());
-        assert!(after.memory.is_ended_local_block(&temporary.block));
-        assert!(!after.memory.has_block(&temporary.block));
-        assert!(after.memory.has_block(&node.block));
-        assert!(after.memory.has_block(&backing.block));
-        assert_eq!(after.memory.known_value(&node), Some(copied));
-        assert_eq!(after.memory.known_value(&backing), Some(int32(23)));
+        assert!(after.memory().is_ended_local_block(&temporary.base));
+        assert!(!after.memory().has_block(&temporary.base));
+        assert!(after.memory().has_block(&node.base));
+        assert!(after.memory().has_block(&backing.base));
+        assert_eq!(after.memory().known_value(&node), Some(copied));
+        assert_eq!(after.memory().known_value(&backing), Some(int32(23)));
         assert!(
             after
                 .resources
@@ -445,11 +570,14 @@ fn construction_temporary_retirement_preserves_copies_and_external_backing() {
                 .memory_write_range(&temporary, 16, &PureFactContext::new())
                 .is_none()
         );
-        let read = execute_c_statement_paths(
+        let read = execute_execution_statement_paths(
             after,
-            &c_return(c_typed_load(c_pointer_value(referent), CType::Int32)),
+            &program_return(crate::kernel::program_expression::typed_load(
+                crate::kernel::program_expression::pointer_value(referent),
+                ProgramType::Int32,
+            )),
             &PureFactContext::new(),
-            CExecutionContext::execute_bodies(&environment),
+            ExecutionContext::verify_loops(&environment),
             &mut ExecutionBudget::default(),
         )
         .unwrap();
@@ -457,11 +585,11 @@ fn construction_temporary_retirement_preserves_copies_and_external_backing() {
         if points_to_self {
             assert!(matches!(
                 read[0].outcome,
-                CStatementOutcome::UndefinedBehavior(_)
+                StatementOutcome::UndefinedBehavior(_)
             ));
         } else {
             assert!(
-                matches!(&read[0].outcome, CStatementOutcome::Return { value, .. } if *value == int32(23))
+                matches!(&read[0].outcome, StatementOutcome::Return { value, .. } if *value.native() == int32(23))
             );
         }
     }
@@ -471,26 +599,26 @@ fn construction_temporary_retirement_preserves_copies_and_external_backing() {
 fn construction_destination_survives_substitution_and_requires_agreement_at_join() {
     let _session = crate::kernel::VerificationSession::enter();
     let variable = Variable(873_003);
-    let state = CState::new()
+    let state = ExecutionState::new()
         .with_population_creation_tracking()
-        .with_aggregate_return_destination(Pointer::symbolic(variable), node_layout());
+        .with_aggregate_return_destination(Address::symbolic(variable), node_layout());
     let mut variables = BTreeSet::new();
-    collect_c_state_bitvector_variables(&state, &mut variables);
+    collect_execution_state_bitvector_variables(&state, &mut variables);
     assert!(variables.contains(&variable));
-    let proposition = Proposition::CStatementVerifies {
+    let proposition = Proposition::ProgramStatementVerifies {
         state: Box::new(state.clone()),
-        statement: Box::new(c_skip()),
-        outcome: CStatementOutcome::Normal(Box::new(state.clone())),
+        statement: Box::new(program_skip()),
+        outcome: StatementOutcome::Normal(Box::new(state.clone())),
     };
-    let at = CMemory::frame_local_pointer(15, "caller");
+    let at = SymbolicMemory::frame_local_pointer(15, "caller");
     let mapped = crate::kernel::reasoning::substitute_pointer_variable_in_proposition(
         &proposition,
         variable,
         &at,
     );
-    let Proposition::CStatementVerifies {
+    let Proposition::ProgramStatementVerifies {
         state: mapped,
-        outcome: CStatementOutcome::Normal(after),
+        outcome: StatementOutcome::Normal(after),
         ..
     } = mapped
     else {
@@ -499,122 +627,54 @@ fn construction_destination_survives_substitution_and_requires_agreement_at_join
     assert_eq!(mapped.aggregate_destination.as_ref().unwrap().pointer, at);
     assert_eq!(mapped.aggregate_destination, after.aggregate_destination);
     assert!(!state.shares_non_memory_storage_with(&mapped));
-    assert!(abstract_c_state_for_interface_join_across(&state, &[&state, &mapped], 0).is_err());
+    assert!(
+        abstract_execution_state_for_interface_join_across(&state, &[&state, &mapped], 0).is_err()
+    );
 }
 
 // This tests the existing explicit-destination procedure building block,
 // without the legacy placeholder-seeding declaration. It does not pass a
 // supplied destination off as a by-value aggregate result.
-#[test]
-fn supplied_constructor_destination_survives_two_procedure_boundaries() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let field = c_pointer_offset_bytes(c_variable("destination"), 8);
-    let constructor = destination_procedure(
-        "initialize_node",
-        c_seq(
-            c_typed_store(
-                c_variable("destination"),
-                field.clone(),
-                CType::Int32Pointer,
-            ),
-            c_typed_store(field, c_variable("input"), CType::Int32),
-        ),
-    );
-    let forward = destination_procedure(
-        "forward_node",
-        c_call(
-            "initialize_node",
-            vec![c_variable("destination"), c_variable("input")],
-        ),
-    );
-    let outer = destination_procedure(
-        "outer_node",
-        c_call(
-            "forward_node",
-            vec![c_variable("destination"), c_variable("input")],
-        ),
-    );
-    let caller = allocate_destination(
-        &CState::new().with_population_creation_tracking(),
-        "caller_node",
-    );
-    let destination = caller.locals.slot("caller_node").unwrap().clone();
-    assert!(!caller.memory.has_initialized_bytes_at(&destination, 16));
-    let paths = execute_c_function_call_paths(
-        &caller,
-        &outer,
-        &[c_pointer_value(destination.clone()), c_int32_literal(37)],
-        &PureFactContext::new(),
-        CExecutionContext::execute_bodies(
-            &CExecutionEnvironment::new()
-                .with_function(constructor)
-                .with_function(forward),
-        ),
-        &mut ExecutionBudget::default(),
-    )
-    .expect("forwarded constructor execution");
-    let [path] = paths.as_slice() else {
-        panic!("one constructor path expected");
-    };
-    let CFunctionOutcome::Return { value, state } = &path.outcome else {
-        panic!("constructor failed: {:?}", path.outcome);
-    };
-    assert_eq!(*value, CValue::Void);
-    assert!(path.obligations.is_empty(), "{:?}", path.obligations);
-    assert_eq!(
-        state.memory.known_value(&destination),
-        Some(CValue::typed_pointer(
-            destination.offset_by_bytes(8),
-            CType::Int32Pointer,
-        )),
-    );
-    assert_eq!(
-        state.memory.known_value(&destination.offset_by_bytes(8)),
-        Some(CValue::Int32(Bitvector32Term::Constant(37))),
-    );
-    assert_eq!(state.next_local_frame, caller.next_local_frame);
-    assert!(state.memory.has_block(&destination.block));
-}
-
 // C++ copy-assignment coverage does not exercise the function return
 // materializer. A future destination-return path must not silently change
 // this existing copy mode to rebase self-pointers or elide its copies.
 #[test]
 fn aggregate_copy_return_preserves_self_pointer_through_two_materializations() {
     let _session = crate::kernel::VerificationSession::enter();
-    let source = CMemory::frame_local_pointer(100, "node");
-    let self_pointer = CValue::typed_pointer(source.offset_by_bytes(8), CType::Int32Pointer);
-    let memory = CMemory::new()
-        .with_block(source.block.clone(), 16)
+    let source = SymbolicMemory::frame_local_pointer(100, "node");
+    let self_pointer =
+        ProgramValue::typed_pointer(source.offset_by_bytes(8), ProgramType::Int32Pointer);
+    let memory = SymbolicMemory::new()
+        .with_block(source.base.clone(), 16)
         .store(source.clone(), self_pointer.clone())
         .store(
             source.offset_by_bytes(8),
-            CValue::Int32(Bitvector32Term::Constant(37)),
+            crate::kernel::test_terms::int32_literal_value(37),
         );
-    let mut state = CState::new()
+    let mut state = ExecutionState::new()
         .with_population_creation_tracking()
         .with_memory(memory);
     let function = copy_function();
     let first = complete_aggregate_return(
         &mut state,
         &function,
-        CValue::typed_pointer(source.clone(), CType::VoidPointer),
+        ProgramValue::typed_pointer(source.clone(), ProgramType::VoidPointer),
     )
     .expect("first copy result");
     let second = complete_aggregate_return(&mut state, &function, first.clone())
         .expect("second copy result");
-    assert_ne!(pointer(&first).block, source.block);
-    assert_ne!(pointer(&second).block, pointer(&first).block);
+    assert_ne!(pointer(&first).base, source.base);
+    assert_ne!(pointer(&second).base, pointer(&first).base);
     for result in [&first, &second] {
         let result = pointer(result);
         assert_eq!(
-            state.memory.known_value(&result),
+            state.memory().known_value(&result),
             Some(self_pointer.clone())
         );
         assert_ne!(pointer(&self_pointer), result.offset_by_bytes(8));
         assert_eq!(
-            state.memory.known_value(&result.offset_by_bytes(8)),
-            Some(CValue::Int32(Bitvector32Term::Constant(37))),
+            state.memory().known_value(&result.offset_by_bytes(8)),
+            Some(crate::kernel::test_terms::int32_literal_value(37)),
         );
     }
 }
@@ -626,27 +686,29 @@ fn aggregate_copy_return_preserves_self_pointer_through_two_materializations() {
 fn aggregate_copy_return_retirement_preserves_only_independently_live_backing() {
     for points_to_self in [false, true] {
         let _session = crate::kernel::VerificationSession::enter();
-        let source = CMemory::frame_local_pointer(100, "descriptor");
-        let backing = CMemory::frame_local_pointer(101, "caller_backing");
-        let caller = CMemory::new().with_block(backing.block.clone(), 4).store(
-            backing.clone(),
-            CValue::Int32(Bitvector32Term::Constant(23)),
-        );
+        let source = SymbolicMemory::frame_local_pointer(100, "descriptor");
+        let backing = SymbolicMemory::frame_local_pointer(101, "caller_backing");
+        let caller = SymbolicMemory::new()
+            .with_block(backing.base.clone(), 4)
+            .store(
+                backing.clone(),
+                crate::kernel::test_terms::int32_literal_value(23),
+            );
         let referent = if points_to_self {
             source.offset_by_bytes(8)
         } else {
             backing.clone()
         };
-        let field = CValue::typed_pointer(referent.clone(), CType::Int32Pointer);
+        let field = ProgramValue::typed_pointer(referent.clone(), ProgramType::Int32Pointer);
         let memory = caller
             .clone()
-            .with_block(source.block.clone(), 16)
+            .with_block(source.base.clone(), 16)
             .store(source.clone(), field.clone())
             .store(
                 source.offset_by_bytes(8),
-                CValue::Int32(Bitvector32Term::Constant(23)),
+                crate::kernel::test_terms::int32_literal_value(23),
             );
-        let mut state = CState::new()
+        let mut state = ExecutionState::new()
             .with_population_creation_tracking()
             .with_memory(memory);
         state.locals.set_aggregate_object_at(
@@ -658,21 +720,22 @@ fn aggregate_copy_return_retirement_preserves_only_independently_live_backing() 
         let result = complete_aggregate_return(
             &mut state,
             &function,
-            CValue::typed_pointer(source.clone(), CType::VoidPointer),
+            ProgramValue::typed_pointer(source.clone(), ProgramType::VoidPointer),
         )
         .expect("copy result");
         set_function_result(&mut state, &function, result.clone());
         let memory =
             end_function_body_automatic_lifetimes(&state, &function, &caller, Some(&result))
-                .expect("callee retirement");
-        assert!(!memory.has_block(&source.block));
-        assert!(memory.has_block(&pointer(&result).block));
-        assert!(memory.has_block(&backing.block));
+                .expect("callee retirement")
+                .memory;
+        assert!(!memory.has_block(&source.base));
+        assert!(memory.has_block(&pointer(&result).base));
+        assert!(memory.has_block(&backing.base));
         assert_eq!(memory.known_value(&pointer(&result)), Some(field));
-        assert_eq!(memory.has_block(&referent.block), !points_to_self);
+        assert_eq!(memory.has_block(&referent.base), !points_to_self);
         assert_eq!(
             memory.known_value(&backing),
-            Some(CValue::Int32(Bitvector32Term::Constant(23))),
+            Some(crate::kernel::test_terms::int32_literal_value(23)),
         );
     }
 }
@@ -686,9 +749,63 @@ fn aggregate_copy_symbolic_result_has_a_fresh_identity_per_call() {
     let function = copy_function();
     let first = symbolic_contract_result(function.contract_interface(), Variable(870_001));
     let second = symbolic_contract_result(function.contract_interface(), Variable(870_002));
-    assert!(matches!(pointer(&first).block, PointerBlock::Temporary(_)));
-    assert!(matches!(pointer(&second).block, PointerBlock::Temporary(_)));
-    assert_ne!(pointer(&first).block, pointer(&second).block);
+    assert!(matches!(pointer(&first).base, AddressBase::Temporary(_)));
+    assert!(matches!(pointer(&second).base, AddressBase::Temporary(_)));
+    assert_ne!(pointer(&first).base, pointer(&second).base);
+}
+
+#[test]
+fn a_modular_call_preserves_sparse_caller_reservations() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let base = ExecutionBudget::KERNEL_VARIABLE_BASE;
+    let reserved = Variable(base + 1);
+    let function = program_function(
+        ProgramType::Int32,
+        "fresh_result",
+        Vec::new(),
+        program_return(crate::kernel::program_expression::int32_literal(0)),
+    );
+    let application = FunctionContractApplication {
+        reference_binding: None,
+        pointer_result: None,
+        name: function.name(),
+        interface_name: function.name(),
+        interface: function.contract_interface(),
+        storage: Some(&function),
+        evidence: None,
+        framed_rule: None,
+        representation_copy: None,
+        value_arguments: &[],
+        statement_free: false,
+        aggregate_result: None,
+    };
+    let caller = ExecutionState::new()
+        .with_population_creation_tracking()
+        .with_local("live", crate::kernel::int32(OldMachineTerm::var(reserved)));
+    let mut budget = ExecutionBudget::for_new_execution();
+    let paths = execute_verified_function_applications_with_suspension(
+        &caller,
+        &[application],
+        None,
+        None,
+        &[],
+        &PureFactContext::new(),
+        &ExecutionEnvironment::new(),
+        &mut budget,
+        None,
+    )
+    .expect("modular call");
+    let [path] = paths.as_slice() else {
+        panic!("expected one call outcome");
+    };
+    let FunctionOutcome::Return { value, .. } = &path.outcome else {
+        panic!("expected a returned value, got {:?}", path.outcome);
+    };
+    assert_eq!(
+        value.native().as_ref(),
+        &crate::kernel::test_terms::int32_variable_value(base + 2),
+    );
+    assert_eq!(budget.next_kernel_variable(), 3);
 }
 
 // A by-value result must not erase the caller's read history. Check the
@@ -696,40 +813,48 @@ fn aggregate_copy_symbolic_result_has_a_fresh_identity_per_call() {
 #[test]
 fn aggregate_copy_result_preserves_unrelated_entry_byte_history() {
     let _session = crate::kernel::VerificationSession::enter();
-    let input = CMemory::local_pointer("input-byte");
-    let before = CMemory::new().with_block(input.block.clone(), 1);
-    let read = |memory: &CMemory| {
-        Bitvector32Term::MemoryLoad(
-            crate::kernel::intern_c_memory(memory.clone()),
+    let input = SymbolicMemory::local_pointer("input-byte");
+    let before = SymbolicMemory::new().with_block(input.base.clone(), 1);
+    let read = |memory: &SymbolicMemory| {
+        OldMachineTerm::read_named(
+            ProgramPoint::at(&(crate::kernel::intern_memory(memory.clone()))),
             Box::new(input.clone()),
             LoadKind::UInt8,
         )
     };
-    let equality = |memory: &CMemory| {
-        Proposition::ConditionIs(
-            ConditionTerm::Bitvector32Equal(Box::new(read(memory)), Box::new(read(&before))),
+    let equality = |memory: &SymbolicMemory| {
+        Proposition::condition_is(
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [&read(memory), &read(&before)],
+            ),
             true,
         )
     };
     let function = copy_function();
-    let mut state = CState::new().with_memory(before.clone());
+    let mut state = ExecutionState::new().with_memory(before.clone());
     let result = symbolic_contract_result(function.contract_interface(), Variable(870_003));
     set_function_result(&mut state, &function, result);
     let context = PureFactContext::new();
-    let proof = context
-        .derive_simp_atomic_proposition(&equality(state.memory()))
-        .expect("a returned record leaves the caller's byte unchanged");
+    let proof = crate::kernel::search::ProofSearch::derive_solve_atomic_proposition(
+        &(context),
+        &equality(state.memory()),
+    )
+    .expect("a returned record leaves the caller's byte unchanged");
     assert!(proof.check(&context));
     assert!(proof.context_premises().is_empty());
 
     let written = state
         .memory()
         .clone()
-        .store(input.clone(), CValue::UInt8(Bitvector32Term::Constant(7)));
+        .store(input.clone(), crate::kernel::uint8(7));
     assert!(
-        context
-            .derive_simp_atomic_proposition(&equality(&written))
-            .is_none()
+        crate::kernel::search::ProofSearch::derive_solve_atomic_proposition(
+            &(context),
+            &equality(&written)
+        )
+        .is_none()
     );
 }
 
@@ -739,19 +864,26 @@ fn aggregate_copy_result_preserves_unrelated_entry_byte_history() {
 #[test]
 fn aggregate_copy_return_refuses_partial_initialization_without_changing_state() {
     let _session = crate::kernel::VerificationSession::enter();
-    let source = CMemory::frame_local_pointer(100, "partial");
-    let mut state = CState::new()
+    let source = SymbolicMemory::frame_local_pointer(100, "partial");
+    let mut state = ExecutionState::new()
         .with_population_creation_tracking()
-        .with_memory(CMemory::new().with_block(source.block.clone(), 16).store(
-            source.clone(),
-            CValue::typed_pointer(source.offset_by_bytes(8), CType::Int32Pointer),
-        ));
+        .with_memory(
+            SymbolicMemory::new()
+                .with_block(source.base.clone(), 16)
+                .store(
+                    source.clone(),
+                    ProgramValue::typed_pointer(
+                        source.offset_by_bytes(8),
+                        ProgramType::Int32Pointer,
+                    ),
+                ),
+        );
     let before = state.clone();
     assert_eq!(
         complete_aggregate_return(
             &mut state,
             &copy_function(),
-            CValue::typed_pointer(source, CType::VoidPointer),
+            ProgramValue::typed_pointer(source, ProgramType::VoidPointer),
         ),
         Err(AggregateReturnRefusal::UninitializedRead),
     );
@@ -764,26 +896,26 @@ fn aggregate_copy_return_refuses_partial_initialization_without_changing_state()
 #[test]
 fn symbolic_construction_storage_requires_written_fields_before_copy_return() {
     let _session = crate::kernel::VerificationSession::enter();
-    let source = Pointer::symbolic(Variable(870_003));
-    let mut state = CState::new()
+    let source = Address::symbolic(Variable(870_003));
+    let mut state = ExecutionState::new()
         .with_population_creation_tracking()
-        .with_memory(CMemory::new().with_uninitialized_block(source.block.clone(), 16));
-    let value = CValue::typed_pointer(source.clone(), CType::VoidPointer);
+        .with_memory(SymbolicMemory::new().with_uninitialized_block(source.base.clone(), 16));
+    let value = ProgramValue::typed_pointer(source.clone(), ProgramType::VoidPointer);
     assert_eq!(
         complete_aggregate_return(&mut state, &copy_function(), value.clone()),
         Err(AggregateReturnRefusal::UninitializedRead),
     );
-    state.set_memory(state.memory.clone().store(
+    state.set_memory(state.memory().clone().store(
         source.clone(),
-        CValue::typed_pointer(source.offset_by_bytes(8), CType::Int32Pointer),
+        ProgramValue::typed_pointer(source.offset_by_bytes(8), ProgramType::Int32Pointer),
     ));
     assert_eq!(
         complete_aggregate_return(&mut state, &copy_function(), value.clone()),
         Err(AggregateReturnRefusal::UninitializedRead),
     );
-    state.set_memory(state.memory.clone().store(
+    state.set_memory(state.memory().clone().store(
         source.offset_by_bytes(8),
-        CValue::Int32(Bitvector32Term::Constant(37)),
+        crate::kernel::test_terms::int32_literal_value(37),
     ));
     assert!(complete_aggregate_return(&mut state, &copy_function(), value).is_ok());
 }
@@ -791,8 +923,8 @@ fn symbolic_construction_storage_requires_written_fields_before_copy_return() {
 #[test]
 fn symbolic_construction_storage_is_unreadable_until_written() {
     let _session = crate::kernel::VerificationSession::enter();
-    let source = Pointer::symbolic(Variable(870_004));
-    let raw = CMemory::new().with_uninitialized_block(source.block.clone(), 4);
+    let source = Address::symbolic(Variable(870_004));
+    let raw = SymbolicMemory::new().with_uninitialized_block(source.base.clone(), 4);
     for (mode, assumptions) in [
         ("ordinary", PureFactContext::new()),
         (
@@ -806,26 +938,31 @@ fn symbolic_construction_storage_is_unreadable_until_written() {
     ] {
         for written in [false, true] {
             let memory = if written {
-                raw.clone()
-                    .store(source.clone(), CValue::Int32(Bitvector32Term::Constant(37)))
+                raw.clone().store(
+                    source.clone(),
+                    crate::kernel::test_terms::int32_literal_value(37),
+                )
             } else {
                 raw.clone()
             };
-            let state = CState::new()
+            let state = ExecutionState::new()
                 .with_population_creation_tracking()
                 .with_memory(memory)
                 .with_resource_context(ResourceContext::new().unchecked_with_fact(
-                    CResourceFact::own_memory(CMemoryRange::new(
+                    ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                         source.clone(),
-                        0u32.into(),
-                        1u32.into(),
+                        0,
+                        1,
                     )),
                 ));
-            let paths = execute_c_statement_paths(
+            let paths = execute_execution_statement_paths(
                 &state,
-                &c_return(c_typed_load(c_pointer_value(source.clone()), CType::Int32)),
+                &program_return(crate::kernel::program_expression::typed_load(
+                    crate::kernel::program_expression::pointer_value(source.clone()),
+                    ProgramType::Int32,
+                )),
                 &assumptions,
-                CExecutionContext::execute_bodies(&CExecutionEnvironment::new()),
+                ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
                 &mut ExecutionBudget::default(),
             )
             .expect("raw destination read");
@@ -833,13 +970,11 @@ fn symbolic_construction_storage_is_unreadable_until_written() {
                 panic!("expected one read path");
             };
             if written {
-                assert!(matches!(path.outcome, CStatementOutcome::Return { .. }));
+                assert!(matches!(path.outcome, StatementOutcome::Return { .. }));
             } else {
                 assert!(
-                    matches!(
-                        path.outcome,
-                        CStatementOutcome::UndefinedBehavior(CUndefinedBehavior::UninitializedRead)
-                    ),
+                    matches!(path.outcome, StatementOutcome::Return { .. })
+                        && crate::kernel::tests::owes_read_definedness(&path.obligations),
                     "{mode}: {:?}",
                     path.outcome
                 );
@@ -853,48 +988,54 @@ fn symbolic_construction_storage_is_unreadable_until_written() {
 #[test]
 fn symbolic_construction_storage_respects_known_aliases() {
     let _session = crate::kernel::VerificationSession::enter();
-    let source = Pointer::symbolic(Variable(870_005));
-    let alias = Pointer::symbolic(Variable(870_006));
-    let assumptions = PureFactContext::new().assume_condition(
-        ConditionTerm::pointer_equal(source.clone(), alias.clone()),
+    let source = Address::symbolic(Variable(870_005));
+    let alias = Address::symbolic(Variable(870_006));
+    let assumptions = PureFactContext::new().assume_condition_field(
+        StoredConditionTerm::address_equal(&source.clone(), &alias.clone()),
         true,
     );
     for forgotten in [false, true] {
         for written in [false, true] {
             for read in [&source, &alias] {
-                let mut memory = CMemory::new().with_uninitialized_block(source.block.clone(), 4);
+                let mut memory =
+                    SymbolicMemory::new().with_uninitialized_block(source.base.clone(), 4);
                 if written {
-                    memory = memory.store(alias.clone(), CValue::Int32(37u32.into()));
+                    memory = memory.store(
+                        alias.clone(),
+                        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+                            37u32.into(),
+                        )),
+                    );
                 }
                 if forgotten {
-                    memory = memory.with_loop_memory_havoc_preserving_loans(
+                    memory = memory.with_loop_memory_havoc_preserving_borrows(
                         Variable(870_020),
                         &BTreeSet::new(),
                         None,
                         None,
                     );
                 }
-                let state = CState::new()
+                let state = ExecutionState::new()
                     .with_population_creation_tracking()
                     .with_memory(memory)
                     .with_resource_context(ResourceContext::new().unchecked_with_fact(
-                        CResourceFact::own_memory(CMemoryRange::new(
+                        ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                             source.clone(),
-                            0u32.into(),
-                            1u32.into(),
+                            0,
+                            1,
                         )),
                     ));
-                let paths = execute_c_statement_paths(
+                let paths = execute_execution_statement_paths(
                     &state,
-                    &c_return(c_typed_load(
-                        CExpression::Value(CValue::Pointer(
-                            CPointerValue::new(source.clone(), CType::Int32Pointer)
+                    &program_return(crate::kernel::program_expression::typed_load(
+                        ProgramExpression::value(ProgramValue::Pointer(
+                            Pointer::new(source.clone(), ProgramType::Int32Pointer)
                                 .with_address(read.clone()),
                         )),
-                        CType::Int32,
+                        ProgramType::Int32,
                     )),
                     &assumptions,
-                    CExecutionContext::execute_bodies(&CExecutionEnvironment::new()),
+                    ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
                     &mut ExecutionBudget::default(),
                 )
                 .expect("aliased destination read");
@@ -902,18 +1043,14 @@ fn symbolic_construction_storage_respects_known_aliases() {
                 for path in paths {
                     if written {
                         assert!(
-                            matches!(path.outcome, CStatementOutcome::Return { .. }),
+                            matches!(path.outcome, StatementOutcome::Return { .. }),
                             "{:?}",
                             path.outcome
                         );
                     } else {
                         assert!(
-                            matches!(
-                                path.outcome,
-                                CStatementOutcome::UndefinedBehavior(
-                                    CUndefinedBehavior::UninitializedRead
-                                )
-                            ),
+                            matches!(path.outcome, StatementOutcome::Return { .. })
+                                && crate::kernel::tests::owes_read_definedness(&path.obligations),
                             "{:?}",
                             path.outcome
                         );
@@ -928,12 +1065,15 @@ fn symbolic_construction_storage_respects_known_aliases() {
 // when the resource uses another spelling that could alias the destination.
 #[test]
 fn naming_symbolic_construction_storage_does_not_initialize_it() {
-    let source = Pointer::symbolic(Variable(870_007));
-    let raw = CMemory::new().with_uninitialized_block(source.block.clone(), 4);
-    for address in [source.clone(), Pointer::symbolic(Variable(870_008))] {
-        let named = raw
-            .clone()
-            .materialize_named_cell(address.clone(), CValue::Int32(37u32.into()));
+    let source = Address::symbolic(Variable(870_007));
+    let raw = SymbolicMemory::new().with_uninitialized_block(source.base.clone(), 4);
+    for address in [source.clone(), Address::symbolic(Variable(870_008))] {
+        let named = raw.clone().materialize_named_cell(
+            address.clone(),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+                37u32.into(),
+            )),
+        );
         assert_eq!(named, raw);
         assert!(!named.has_initialized_bytes_at(&address, 4));
     }
@@ -944,15 +1084,21 @@ fn naming_symbolic_construction_storage_does_not_initialize_it() {
 #[test]
 fn symbolic_construction_initialization_survives_havoc_and_intersects_at_join() {
     let _session = crate::kernel::VerificationSession::enter();
-    let source = Pointer::symbolic(Variable(870_009));
-    let raw = CMemory::new().with_uninitialized_block(source.block.clone(), 8);
-    let partial = raw
-        .clone()
-        .store(source.clone(), CValue::Int32(37u32.into()));
-    let full = partial
-        .clone()
-        .store(source.offset_by_bytes(4), CValue::Int32(42u32.into()));
-    let forgotten = full.with_loop_memory_havoc_preserving_loans(
+    let source = Address::symbolic(Variable(870_009));
+    let raw = SymbolicMemory::new().with_uninitialized_block(source.base.clone(), 8);
+    let partial = raw.clone().store(
+        source.clone(),
+        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+            37u32.into(),
+        )),
+    );
+    let full = partial.clone().store(
+        source.offset_by_bytes(4),
+        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+            42u32.into(),
+        )),
+    );
+    let forgotten = full.with_loop_memory_havoc_preserving_borrows(
         Variable(870_010),
         &BTreeSet::new(),
         None,
@@ -973,12 +1119,12 @@ fn symbolic_construction_initialization_survives_havoc_and_intersects_at_join() 
 // Substitution retains the byte footprint even at a nonzero offset. This
 // metadata does not authorize resizing the caller object or subobject construction.
 #[test]
-fn symbolic_construction_initialization_substitution_preserves_extent() {
+fn symbolic_construction_initialization_substitution_preserves_size() {
     let _session = crate::kernel::VerificationSession::enter();
     let variable = Variable(870_012);
-    let source = Pointer::symbolic(variable);
-    let raw = CMemory::new().with_uninitialized_block(source.block.clone(), 4);
-    let destination = CMemory::frame_local_pointer(20, "container").offset_by_bytes(8);
+    let source = Address::symbolic(variable);
+    let raw = SymbolicMemory::new().with_uninitialized_block(source.base.clone(), 4);
+    let destination = SymbolicMemory::frame_local_pointer(20, "container").offset_by_bytes(8);
     let mapped = crate::kernel::reasoning::substitute_pointer_variable_in_memory(
         &raw,
         variable,
@@ -987,7 +1133,7 @@ fn symbolic_construction_initialization_substitution_preserves_extent() {
     assert!(mapped.may_read_uninitialized_object(&destination, 4));
     assert!(!mapped.may_read_uninitialized_object(&destination.offset_by_bytes(4), 4));
     assert!(!mapped.may_read_uninitialized_object(
-        &CMemory::frame_local_pointer(20, "container").offset_by_bytes(4),
+        &SymbolicMemory::frame_local_pointer(20, "container").offset_by_bytes(4),
         4
     ));
     assert!(!mapped.has_initialized_bytes_at(&destination, 4));
@@ -1000,12 +1146,12 @@ fn construction_object_offsets_participate_in_fresh_variable_collection() {
     let _session = crate::kernel::VerificationSession::enter();
     let source_variable = Variable(870_013);
     let offset_variable = Variable(870_014);
-    let source = Pointer::symbolic(source_variable);
-    let raw = CMemory::new().with_uninitialized_block(source.block.clone(), 4);
-    let destination = Pointer {
-        block: "local:variable-container".into(),
-        offset: PointerOffsetTerm::scale_int32(Bitvector32Term::Variable(offset_variable), 4),
-    };
+    let source = Address::symbolic(source_variable);
+    let raw = SymbolicMemory::new().with_uninitialized_block(source.base.clone(), 4);
+    let destination = Address::new(
+        "local:variable-container".into(),
+        AddressOffset::scale_int32(OldMachineTerm::var(offset_variable), 4),
+    );
     let mapped = crate::kernel::reasoning::substitute_pointer_variable_in_memory(
         &raw,
         source_variable,
@@ -1015,13 +1161,15 @@ fn construction_object_offsets_participate_in_fresh_variable_collection() {
     crate::kernel::reasoning::collect_memory_bitvector_variables_whole(&mapped, &mut whole);
     assert!(whole.contains(&offset_variable));
     assert!(!whole.contains(&source_variable));
-    let before = crate::kernel::intern_c_memory(mapped.clone());
+    let before = crate::kernel::intern_memory(mapped.clone());
     let mut cached = BTreeSet::new();
     crate::kernel::reasoning::collect_shared_memory_bitvector_variables(&before, &mut cached);
     assert_eq!(cached, whole);
-    let after = crate::kernel::intern_c_memory(mapped.store(
-        CMemory::frame_local_pointer(22, "unrelated"),
-        CValue::Int32(37u32.into()),
+    let after = crate::kernel::intern_memory(mapped.store(
+        SymbolicMemory::frame_local_pointer(22, "unrelated"),
+        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+            37u32.into(),
+        )),
     ));
     let mut updated = BTreeSet::new();
     crate::kernel::reasoning::collect_shared_memory_bitvector_variables(&after, &mut updated);
@@ -1033,18 +1181,8 @@ fn construction_object_offsets_participate_in_fresh_variable_collection() {
 #[test]
 fn construction_initialization_cannot_be_erased_or_seeded_by_a_proof_shortcut() {
     let _session = crate::kernel::VerificationSession::enter();
-    let source = Pointer::symbolic(Variable(870_015));
-    let raw = CMemory::new().with_uninitialized_block(source.block.clone(), 4);
-    assert!(
-        raw.clone()
-            .with_symbolic_storage_run(
-                source.clone(),
-                CType::Int32,
-                1,
-                crate::kernel::intern_c_memory(raw.clone())
-            )
-            .is_err()
-    );
+    let source = Address::symbolic(Variable(870_015));
+    let raw = SymbolicMemory::new().with_uninitialized_block(source.base.clone(), 4);
     let assumptions = PureFactContext::new();
     let mut havoc = raw
         .clone()
@@ -1059,17 +1197,22 @@ fn construction_initialization_cannot_be_erased_or_seeded_by_a_proof_shortcut() 
 #[test]
 fn forgotten_construction_writes_keep_their_address_variables_reserved() {
     let _session = crate::kernel::VerificationSession::enter();
-    let source = Pointer::symbolic(Variable(870_017));
+    let source = Address::symbolic(Variable(870_017));
     let alias_variable = Variable(870_018);
-    let alias = Pointer::symbolic(alias_variable);
-    let written = CMemory::new()
-        .with_uninitialized_block(source.block.clone(), 4)
-        .store(alias.clone(), CValue::Int32(37u32.into()));
-    let before = crate::kernel::intern_c_memory(written.clone());
+    let alias = Address::symbolic(alias_variable);
+    let written = SymbolicMemory::new()
+        .with_uninitialized_block(source.base.clone(), 4)
+        .store(
+            alias.clone(),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+                37u32.into(),
+            )),
+        );
+    let before = crate::kernel::intern_memory(written.clone());
     let mut variables = BTreeSet::new();
     crate::kernel::reasoning::collect_shared_memory_bitvector_variables(&before, &mut variables);
     assert!(variables.contains(&alias_variable));
-    let forgotten = written.with_loop_memory_havoc_preserving_loans(
+    let forgotten = written.with_loop_memory_havoc_preserving_borrows(
         Variable(870_019),
         &BTreeSet::new(),
         None,
@@ -1080,7 +1223,7 @@ fn forgotten_construction_writes_keep_their_address_variables_reserved() {
     crate::kernel::reasoning::collect_memory_bitvector_variables_whole(&forgotten, &mut whole);
     let mut cached = BTreeSet::new();
     crate::kernel::reasoning::collect_shared_memory_bitvector_variables(
-        &crate::kernel::intern_c_memory(forgotten),
+        &crate::kernel::intern_memory(forgotten),
         &mut cached,
     );
     assert!(cached.contains(&alias_variable));
@@ -1093,41 +1236,55 @@ fn forgotten_construction_writes_keep_their_address_variables_reserved() {
 fn construction_parameter_completion_checks_original_storage() {
     let _session = crate::kernel::VerificationSession::enter();
     for complete in [false, true] {
-        let field = c_cast(
-            c_pointer_offset_bytes(c_variable("destination"), 8),
-            CType::Int32Pointer,
+        let field = crate::kernel::program_expression::cast(
+            crate::kernel::program_expression::pointer_offset_bytes(
+                crate::kernel::program_expression::variable("destination"),
+                8,
+            ),
+            ProgramType::Int32Pointer,
         );
-        let body = c_seq(
-            c_typed_store(
-                c_variable("destination"),
+        let body = program_seq(
+            program_typed_store(
+                crate::kernel::program_expression::variable("destination"),
                 field.clone(),
-                CType::Int32Pointer,
+                ProgramType::Int32Pointer,
             ),
             if complete {
-                c_typed_store(field, c_variable("input"), CType::Int32)
+                program_typed_store(
+                    field,
+                    crate::kernel::program_expression::variable("input"),
+                    ProgramType::Int32,
+                )
             } else {
-                c_skip()
+                program_skip()
             },
         );
         let function = destination_procedure("initialize_node", body)
             .with_construction_parameter(0, node_layout());
-        let caller =
-            allocate_destination(&CState::new().with_population_creation_tracking(), "node");
+        let caller = allocate_destination(
+            &ExecutionState::new().with_population_creation_tracking(),
+            "node",
+        );
         let at = caller.locals.slot("node").unwrap().clone();
-        let paths = execute_c_function_call_paths(
+        let paths = execute_program_function_paths_with_contract_resources(
             &caller,
             &function,
-            &[c_pointer_value(at.clone()), c_int32_literal(37)],
+            &[
+                crate::kernel::program_expression::pointer_value(at.clone()),
+                crate::kernel::program_expression::int32_literal(37),
+            ],
             &PureFactContext::new(),
-            CExecutionContext::execute_bodies(&CExecutionEnvironment::new()),
+            ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
             &mut ExecutionBudget::default(),
+            true,
+            false,
         )
         .unwrap();
         let [path] = paths.as_slice() else {
             panic!("one constructor path");
         };
         if complete {
-            let CFunctionOutcome::Return { state, .. } = &path.outcome else {
+            let FunctionOutcome::Return { state, .. } = &path.outcome else {
                 panic!("constructor completion failed");
             };
             assert!(
@@ -1135,67 +1292,78 @@ fn construction_parameter_completion_checks_original_storage() {
                 "callee destination cannot replace caller metadata"
             );
             assert!(!aggregate_copy_reads_uninitialized(
-                &state.memory,
+                state.memory(),
                 &at,
                 &node_layout()
             ));
             assert!(
-                !state.memory.has_initialized_bytes_at(&at, 16),
+                !state.memory().has_initialized_bytes_at(&at, 16),
                 "padding stays unwritten"
             );
         } else {
             assert!(matches!(
                 path.outcome,
-                CFunctionOutcome::RuntimeError(CRuntimeError::FunctionContract(_))
+                FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(_))
             ));
         }
     }
     // Reassigning the parameter to an unrelated initialized object does not
     // complete the original destination.
-    let function = c_function(
-        CType::Void,
+    let function = program_function(
+        ProgramType::Void,
         "redirect_constructor",
         vec![
-            c_parameter("destination", CType::Int32Pointer),
-            c_parameter("other", CType::Int32Pointer),
+            program_parameter("destination", ProgramType::Int32Pointer),
+            program_parameter("other", ProgramType::Int32Pointer),
         ],
-        c_seq(
-            c_assign("destination", c_variable("other")),
-            c_return(c_void_value()),
+        program_seq(
+            program_assign(
+                "destination",
+                crate::kernel::program_expression::variable("other"),
+            ),
+            program_return(program_void_value()),
         ),
     )
     .with_construction_parameter(0, node_layout());
     let caller = allocate_destination(
-        &allocate_destination(&CState::new().with_population_creation_tracking(), "node"),
+        &allocate_destination(
+            &ExecutionState::new().with_population_creation_tracking(),
+            "node",
+        ),
         "other",
     );
     let at = caller.locals.slot("node").unwrap().clone();
     let other = caller.locals.slot("other").unwrap().clone();
-    let memory = caller.memory.clone().with_initialized_object(&other, 16);
+    let memory = caller.memory().clone().with_initialized_object(&other, 16);
     let caller = caller.with_memory(memory);
-    let paths = execute_c_function_call_paths(
+    let paths = execute_program_function_paths_with_contract_resources(
         &caller,
         &function,
-        &[c_pointer_value(at), c_pointer_value(other)],
+        &[
+            crate::kernel::program_expression::pointer_value(at),
+            crate::kernel::program_expression::pointer_value(other),
+        ],
         &PureFactContext::new(),
-        CExecutionContext::execute_bodies(&CExecutionEnvironment::new()),
+        ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
         &mut ExecutionBudget::default(),
+        true,
+        false,
     )
     .unwrap();
     assert!(paths.iter().all(|path| matches!(
         path.outcome,
-        CFunctionOutcome::RuntimeError(CRuntimeError::FunctionContract(_))
+        FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(_))
     )));
 }
 
 #[test]
 fn raw_object_footprint_does_not_resize_or_initialize_parent_storage() {
     let _session = crate::kernel::VerificationSession::enter();
-    let at = Pointer::symbolic(Variable(873_031));
-    let memory = CMemory::new()
-        .with_block(at.block.clone(), 32)
+    let at = Address::symbolic(Variable(873_031));
+    let memory = SymbolicMemory::new()
+        .with_block(at.base.clone(), 32)
         .with_uninitialized_object(at.offset_by_bytes(8), 8);
-    assert_eq!(memory.block_size(&at.block), Some(&32u32.into()));
+    assert_eq!(memory.block_size(&at.base), Some(&32u32.into()));
     assert!(memory.may_read_uninitialized_object(&at.offset_by_bytes(8), 8));
     assert!(!memory.may_read_uninitialized_object(&at, 8));
     assert!(!memory.may_read_uninitialized_object(&at.offset_by_bytes(16), 8));
@@ -1206,121 +1374,130 @@ fn raw_object_footprint_does_not_resize_or_initialize_parent_storage() {
 // descriptor after zero, one or several explicit trivial result copies.
 #[test]
 fn value_only_constructor_preserves_descriptor_across_result_copy_chains() {
-    let layout = CAggregateLayout::new(
+    let layout = AggregateLayout::new(
         16,
         8,
         vec![
-            CAggregateField::new("data", 0, CType::Int32Pointer),
-            CAggregateField::new("extent", 8, CType::UInt64),
+            AggregateField::new("data", 0, ProgramType::Int32Pointer),
+            AggregateField::new("extent", 8, ProgramType::UInt64),
         ],
     );
-    let destination = c_variable("destination");
-    let owner = CResourceSpec::owned_memory(
-        CMemorySegment::new(destination.clone(), c_int32_literal(0), c_int32_literal(16))
-            .with_element_width(1),
+    let destination = crate::kernel::program_expression::variable("destination");
+    let owner = ResourceSpec::owned_memory(
+        MemorySegment::new(
+            destination.clone(),
+            crate::kernel::program_expression::int32_literal(0),
+            crate::kernel::program_expression::int32_literal(16),
+        )
+        .with_element_width(1),
     );
-    let constructor = c_function(
-        CType::Void,
+    let constructor = program_function(
+        ProgramType::Void,
         "construct_descriptor",
         vec![
-            c_parameter("destination", CType::Int32Pointer),
-            c_parameter("backing", CType::Int32Pointer),
-            c_parameter("extent", CType::UInt64),
+            program_parameter("destination", ProgramType::Int32Pointer),
+            program_parameter("backing", ProgramType::Int32Pointer),
+            program_parameter("extent", ProgramType::UInt64),
         ],
-        c_seq(
-            c_typed_store(
+        program_seq(
+            program_typed_store(
                 destination.clone(),
-                c_variable("backing"),
-                CType::Int32Pointer,
+                crate::kernel::program_expression::variable("backing"),
+                ProgramType::Int32Pointer,
             ),
-            c_seq(
-                c_typed_store(
-                    c_pointer_offset_bytes(destination, 8),
-                    c_variable("extent"),
-                    CType::UInt64,
+            program_seq(
+                program_typed_store(
+                    crate::kernel::program_expression::pointer_offset_bytes(destination, 8),
+                    crate::kernel::program_expression::variable("extent"),
+                    ProgramType::UInt64,
                 ),
-                c_return(c_void_value()),
+                program_return(program_void_value()),
             ),
         ),
     )
     .with_construction_parameter(0, layout.clone())
     .with_resource_summary(vec![owner.clone()], vec![owner]);
-    let environment = CExecutionEnvironment::new().with_function(constructor);
+    let environment = ExecutionEnvironment::new().with_function((constructor).with_inline_body());
     for copies in [0, 1, 3] {
         let _session = crate::kernel::VerificationSession::enter();
         let mut statements = vec![
-            c_declare("backing", CType::Int32),
-            c_assign("backing", c_int32_literal(23)),
-            c_allocate_aggregate_destination("result", layout.clone()),
+            program_declare("backing", ProgramType::Int32),
+            program_assign(
+                "backing",
+                crate::kernel::program_expression::int32_literal(23),
+            ),
+            program_allocate_aggregate_destination("result", layout.clone()),
         ];
         let names = (0..copies)
             .map(|index| format!("temporary_{index}"))
             .collect::<Vec<_>>();
         for name in &names {
-            statements.push(c_allocate_aggregate_destination(name, layout.clone()));
+            statements.push(program_allocate_aggregate_destination(name, layout.clone()));
         }
         let first = names.first().map_or("result", String::as_str);
-        statements.push(c_call(
+        statements.push(program_call(
             "construct_descriptor",
             vec![
-                c_cast(c_variable(first), CType::Int32Pointer),
-                c_addr_of("backing"),
-                c_uint64_literal(37),
+                crate::kernel::program_expression::cast(
+                    crate::kernel::program_expression::variable(first),
+                    ProgramType::Int32Pointer,
+                ),
+                crate::kernel::program_expression::addr_of("backing"),
+                crate::kernel::program_expression::uint64_literal(37),
             ],
         ));
         for (index, name) in names.iter().enumerate() {
             let target = names.get(index + 1).map_or("result", String::as_str);
-            statements.push(c_copy_aggregate(
-                c_variable(target),
-                c_variable(name),
+            statements.push(program_copy_aggregate(
+                crate::kernel::program_expression::variable(target),
+                crate::kernel::program_expression::variable(name),
                 layout.clone(),
             ));
         }
         if !names.is_empty() {
-            statements.push(c_end_automatic_lifetimes(
-                names.iter().rev().cloned().collect(),
+            statements.push(program_end_automatic_lifetimes(
+                names.iter().rev().cloned().map(Into::into).collect(),
             ));
         }
         // Ordinary local storage has implicit authority rather than a range fact.
         // Writing through the saved backing pointer checks that retirement kept it.
-        statements.push(c_typed_store(
-            c_addr_of("backing"),
-            c_int32_literal(24),
-            CType::Int32,
+        statements.push(program_typed_store(
+            crate::kernel::program_expression::addr_of("backing"),
+            crate::kernel::program_expression::int32_literal(24),
+            ProgramType::Int32,
         ));
-        let statement = statements.into_iter().reduce(c_seq).unwrap();
-        let checked = prove_symbolic_c_execution_paths_with_environment(
-            CState::new().with_population_creation_tracking(),
+        let statement = statements.into_iter().reduce(program_seq).unwrap();
+        let checked = prove_symbolic_program_execution_paths_with_environment(
+            ExecutionState::new().with_population_creation_tracking(),
             statement,
             PureFactContext::new(),
             environment.clone(),
-            CExecutionSemantics::EXECUTE_BODIES,
+            ExecutionSemantics::APPLY_CALL_RULES_AND_VERIFY_LOOPS,
         );
         let [path] = checked.paths() else {
             panic!("one descriptor construction path");
         };
         let state = match crate::kernel::api::proof_evidence_conclusion(path.theorem()) {
-            Proposition::CStatementExecutes {
-                outcome: CStatementOutcome::Normal(state),
-                ..
-            }
-            | Proposition::CStatementVerifies {
-                outcome: CStatementOutcome::Normal(state),
+            Proposition::ProgramStatementVerifies {
+                outcome: StatementOutcome::Normal(state),
                 ..
             } => state,
-            _ => panic!("descriptor construction and copies must complete"),
+            Proposition::ProgramStatementVerifies { outcome, .. } => {
+                panic!("descriptor construction and copies must complete: {outcome:?}")
+            }
+            _ => panic!("descriptor construction and copies must produce a statement outcome"),
         };
         let result = state.locals.aggregate_object_pointer("result").unwrap();
         let backing = state.locals.slot("backing").unwrap();
         assert_eq!(
-            pointer(&state.memory.known_value(result).unwrap()),
+            pointer(&state.memory().known_value(result).unwrap()),
             *backing
         );
         assert_eq!(
-            state.memory.known_value(&result.offset_by_bytes(8)),
-            Some(CValue::UInt64(Bitvector32Term::UInt64Constant(37)))
+            state.memory().known_value(&result.offset_by_bytes(8)),
+            Some(ProgramValue::uint64_literal(37))
         );
-        assert_eq!(state.memory.known_value(backing), Some(int32(24)));
+        assert_eq!(state.memory().known_value(backing), Some(int32(24)));
         assert!(
             state
                 .resources
@@ -1339,8 +1516,10 @@ fn value_only_constructor_preserves_descriptor_across_result_copy_chains() {
 #[test]
 fn copying_unknown_pointer_field_preserves_its_value_after_source_retirement() {
     let _session = crate::kernel::VerificationSession::enter();
-    let mut state =
-        allocate_destination(&CState::new().with_population_creation_tracking(), "source");
+    let mut state = allocate_destination(
+        &ExecutionState::new().with_population_creation_tracking(),
+        "source",
+    );
     state = allocate_destination(&state, "target");
     let source = state
         .locals
@@ -1352,39 +1531,38 @@ fn copying_unknown_pointer_field_preserves_its_value_after_source_retirement() {
         .aggregate_object_pointer("target")
         .unwrap()
         .clone();
-    state.set_memory(state.memory.clone().with_initialized_object(&source, 16));
+    state.set_memory(state.memory().clone().with_initialized_object(&source, 16));
     let expected = crate::kernel::eval::symbolic_storage_cell_value(
-        &state.memory,
+        &state.program_point(),
         &source,
-        CType::Int32Pointer,
-        true,
+        ProgramType::Int32Pointer,
     )
     .unwrap();
-    let checked = prove_symbolic_c_execution_paths_with_environment(
+    let checked = prove_symbolic_program_execution_paths_with_environment(
         state,
-        c_seq(
-            c_copy_aggregate(c_variable("target"), c_variable("source"), node_layout()),
-            c_end_automatic_lifetimes(vec!["source".into()]),
+        program_seq(
+            program_copy_aggregate(
+                crate::kernel::program_expression::variable("target"),
+                crate::kernel::program_expression::variable("source"),
+                node_layout(),
+            ),
+            program_end_automatic_lifetimes(vec!["source".into()]),
         ),
         PureFactContext::new(),
-        CExecutionEnvironment::new(),
-        CExecutionSemantics::EXECUTE_BODIES,
+        ExecutionEnvironment::new(),
+        ExecutionSemantics::APPLY_CALL_RULES_AND_VERIFY_LOOPS,
     );
     let [path] = checked.paths() else {
         panic!("one checked copy path");
     };
     let state = match crate::kernel::api::proof_evidence_conclusion(path.theorem()) {
-        Proposition::CStatementExecutes {
-            outcome: CStatementOutcome::Normal(state),
-            ..
-        }
-        | Proposition::CStatementVerifies {
-            outcome: CStatementOutcome::Normal(state),
+        Proposition::ProgramStatementVerifies {
+            outcome: StatementOutcome::Normal(state),
             ..
         } => state,
         _ => panic!("initialized unknown pointer copy must complete"),
     };
-    assert_eq!(state.memory.known_value(&target), Some(expected));
+    assert_eq!(state.memory().known_value(&target), Some(expected));
     assert!(state.locals.aggregate_object_pointer("source").is_none());
     assert!(
         state
@@ -1397,4 +1575,139 @@ fn copying_unknown_pointer_field_preserves_its_value_after_source_retirement() {
 #[cfg(test)]
 mod scaling_tests {
     include!("../../scaling_tests/kernel/functions/aggregate_return_tests.rs");
+}
+
+#[test]
+fn aggregate_return_temporary_copy_requires_its_recorded_size() {
+    let layout = node_layout();
+    let temporary = Address::verifier_temporary(Variable(870_101));
+    let source = Pointer::new(temporary.clone(), ProgramType::UInt8Pointer);
+    let assumptions = PureFactContext::new();
+    for bytes in [0, 8, 16] {
+        let state = ExecutionState::new()
+            .with_memory(SymbolicMemory::new().with_block(temporary.base.clone(), bytes));
+        assert_eq!(
+            crate::kernel::eval::missing_aggregate_copy_read_resource(
+                &state,
+                &source,
+                &layout,
+                &assumptions
+            )
+            .is_none(),
+            bytes == 16,
+        );
+    }
+    for block in [
+        AddressBase::Heap(870_102),
+        AddressBase::Symbolic(Variable(870_103)),
+    ] {
+        let pointer = Address::new(block.clone(), AddressOffset::constant(0));
+        let source = Pointer::new(pointer, ProgramType::UInt8Pointer);
+        let state = ExecutionState::new().with_memory(SymbolicMemory::new().with_block(block, 16));
+        assert!(
+            crate::kernel::eval::missing_aggregate_copy_read_resource(
+                &state,
+                &source,
+                &layout,
+                &assumptions
+            )
+            .is_some(),
+            "external storage still requires a resource"
+        );
+    }
+}
+
+#[test]
+fn copying_unknown_uint32_pointer_field_keeps_its_value_and_initialization_check() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let source = SymbolicMemory::local_pointer("unsigned_pointer_source");
+    let target = SymbolicMemory::local_pointer("unsigned_pointer_target");
+    let layout = AggregateLayout::new(
+        16,
+        8,
+        vec![
+            AggregateField::new("data", 0, ProgramType::UInt32Pointer),
+            AggregateField::new("size", 8, ProgramType::UInt64),
+        ],
+    );
+    let memory = SymbolicMemory::new()
+        .with_block(source.base.clone(), 16)
+        .with_block(target.base.clone(), 16)
+        .with_initialized_object(&source, 16);
+    let site = crate::kernel::ProgramPoint::starting_at(&memory);
+    let expected = crate::kernel::eval::symbolic_storage_cell_value(
+        &site,
+        &source,
+        ProgramType::UInt32Pointer,
+    )
+    .unwrap();
+    let copied = copy_aggregate_fields_checked(&site, &source, &target, &layout)
+        .unwrap()
+        .without_local_block(&source.base);
+    assert_eq!(copied.known_value(&target), Some(expected));
+    let uninitialized = SymbolicMemory::new().with_uninitialized_block(source.base.clone(), 16);
+    assert!(matches!(
+        copy_aggregate_fields_checked(
+            &crate::kernel::ProgramPoint::starting_at(&uninitialized),
+            &source,
+            &target,
+            &layout
+        ),
+        Err(UndefinedBehavior::UninitializedRead),
+    ));
+}
+
+#[test]
+fn aggregate_return_storage_is_distinct_from_a_same_frame_source_named_return() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let source = SymbolicMemory::frame_local_pointer(0, "__return");
+    let self_pointer =
+        ProgramValue::typed_pointer(source.offset_by_bytes(8), ProgramType::Int32Pointer);
+    let caller = SymbolicMemory::new();
+    let mut state = ExecutionState::new().with_memory(
+        caller
+            .clone()
+            .with_block(source.base.clone(), 16)
+            .store(source.clone(), self_pointer.clone())
+            .store(source.offset_by_bytes(8), int32(37)),
+    );
+    state
+        .locals
+        .set_aggregate_object_at("__return", node_layout(), source.clone());
+    let function = copy_function();
+    let first = complete_aggregate_return(
+        &mut state,
+        &function,
+        ProgramValue::typed_pointer(source.clone(), ProgramType::VoidPointer),
+    )
+    .unwrap();
+    let second = complete_aggregate_return(&mut state, &function, first.clone()).unwrap();
+    assert_eq!(
+        pointer(&first).base,
+        AddressBase::AggregateReturn { frame: 0 }
+    );
+    assert_eq!(
+        pointer(&second).base,
+        AddressBase::AggregateReturn { frame: 1 }
+    );
+    assert_eq!(state.next_local_frame, 2);
+    for result in [&first, &second] {
+        let destination = pointer(result);
+        assert!(destination.base.proven_distinct(&source.base));
+        assert_eq!(
+            state.memory().known_value(&destination),
+            Some(self_pointer.clone())
+        );
+        assert_eq!(
+            state.memory().known_value(&destination.offset_by_bytes(8)),
+            Some(int32(37))
+        );
+    }
+    set_function_result(&mut state, &function, second.clone());
+    let after = end_function_body_automatic_lifetimes(&state, &function, &caller, Some(&second))
+        .unwrap()
+        .memory;
+    assert!(!after.has_block(&source.base));
+    assert!(after.has_block(&pointer(&second).base));
+    assert_eq!(after.known_value(&pointer(&second)), Some(self_pointer));
 }

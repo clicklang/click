@@ -30,18 +30,25 @@ int32 fill_tail_keeps_first(int32 p[], int32 n) {
         decreases n - i;
         invariant i >= 1 and i <= n;
         invariant p[0] == old(p[0]);
-        preserve by {
-            mark before_store;
-            step(); step();
-            transport(at(before_store, p[0]) == old(p[0]), p[0] == old(p[0])) using {
-                at(before_store, p[0]) == old(p[0]);
-                at(before_store, i) >= 1;
-            };
-            close_invariants() by simp();
+        maintain by {
+            let before_store = statement(2).statement(0).entry;
+            have i != 0 by { close(); }
+            have separate(memory(p[i]), memory(p[0])) by {
+                apply(click::separation::separate_elements(p, i, 0));
+            }
+            step();
+            have at(before_store, separate(statement(2).statement(0).footprint, memory(p[0]))) by {
+                close();
+            }
+            have p[0] == at(before_store, p[0]) by {
+                preserve(at(before_store, memory(p[0])), statement(2).statement(0));
+            }
+            have p[0] == old(p[0]) by { close(); }
+            step();
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 

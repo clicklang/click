@@ -21,8 +21,8 @@ fn integer_function_quantifier_substitution_preserves_shared_dags() {
             ));
         }
         let source = Proposition::Equal(
-            Term::Integer(value),
-            Term::Integer(IntegerTerm::constant_i64(0)),
+            Term::Integer(value.into()),
+            Term::Integer(IntegerTerm::constant_i64(0).into()),
         );
         let (result, measured) = crate::instrumentation::measure_deterministic_work(|| {
             substitute_integer_variable_in_pure_proposition(
@@ -32,9 +32,10 @@ fn integer_function_quantifier_substitution_preserves_shared_dags() {
             )
             .unwrap()
         });
-        let Proposition::Equal(Term::Integer(mut value), _) = result else {
+        let Proposition::Equal(Term::Integer(value), _) = result else {
             panic!("equality lost")
         };
+        let mut value = value.into_native_compat();
         for _ in 0..depth {
             let IntegerTerm::PureFunctionApplication(application) = value else {
                 panic!("application lost")
@@ -63,25 +64,25 @@ fn integer_substitution_nested_carrier_scopes_scale_with_shared_body() {
     let mut work = Vec::new();
     for depth in [8, 16, 32, 64] {
         let mut body = Proposition::Equal(
-            Term::Integer(IntegerTerm::var(source)),
-            Term::Integer(IntegerTerm::constant_i64(0)),
+            Term::Integer(IntegerTerm::var(source).into()),
+            Term::Integer(IntegerTerm::constant_i64(0).into()),
         );
         for index in (0..depth).rev() {
             let variable = Variable(9_300 + (index / 2) as u64);
             body = if index % 2 == 0 {
-                Proposition::ForAll {
-                    name: Default::default(),
-                    var: variable,
-                    sort: Sort::CInt32,
-                    body: Box::new(body),
-                }
+                crate::kernel::quantifiers::test_forall(
+                    Default::default(),
+                    variable,
+                    Sort::ProgramInt32,
+                    body,
+                )
             } else {
-                Proposition::Exists {
-                    name: format!("integer{index}"),
-                    var: variable,
-                    sort: Sort::Integer,
-                    body: Box::new(body),
-                }
+                crate::kernel::quantifiers::test_exists(
+                    format!("integer{index}"),
+                    variable,
+                    Sort::Integer,
+                    body,
+                )
             };
         }
         let (_, measured) = crate::instrumentation::measure_deterministic_work(|| {
@@ -98,6 +99,57 @@ fn integer_substitution_nested_carrier_scopes_scale_with_shared_body() {
         assert!(
             pair[1] <= pair[0] * 3,
             "nested scope rewrite expanded: {work:?}"
+        );
+    }
+}
+
+#[test]
+fn integer_substitution_algebraic_capture_scales_with_nested_scopes() {
+    let from = Variable(9_350);
+    let bound = Variable(9_351);
+    let algebraic_type = AlgebraicType::parameter("Flag".into());
+    let replacement = algebraic_projection(&algebraic_type, bound);
+    let samples = [8, 16, 32, 64].map(|depth| {
+        let mut source = Proposition::Equal(
+            Term::Integer(IntegerTerm::var(from).into()),
+            Term::Integer(replacement.clone().into()),
+        );
+        for _ in 0..depth {
+            source = crate::kernel::quantifiers::test_forall(
+                Default::default(),
+                bound,
+                Sort::Algebraic(algebraic_type.clone()),
+                source,
+            );
+        }
+        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+            substitute_integer_variable_in_pure_proposition(&source, from, &replacement).unwrap()
+        });
+        let mut remaining = result;
+        let mut issued = BTreeSet::new();
+        let mut innermost = bound;
+        for _ in 0..depth {
+            let Proposition::ForAll { var, body, .. } = remaining else {
+                panic!("quantifier was lost");
+            };
+            assert_ne!(*var, bound);
+            assert!(issued.insert(var));
+            innermost = *var;
+            remaining = *body;
+        }
+        assert_eq!(
+            remaining,
+            Proposition::Equal(
+                Term::Integer(replacement.clone().into()),
+                Term::Integer(algebraic_projection(&algebraic_type, innermost).into())
+            )
+        );
+        work
+    });
+    for pair in samples.windows(2) {
+        assert!(
+            pair[1] <= pair[0] * 3,
+            "algebraic capture work must scale with explicit scopes: {samples:?}"
         );
     }
 }

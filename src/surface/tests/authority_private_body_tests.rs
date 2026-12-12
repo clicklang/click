@@ -16,6 +16,10 @@ fn project(click_source: &str) -> ClickProject {
 }
 
 #[test]
+#[cfg_attr(
+    feature = "fast-gate",
+    ignore = "covered by authority_private_body_batch_00"
+)]
 fn authority_control_extra_payload_does_not_replace_counter_ownership() {
     let c_source = "struct object { int32 refs; int32 payload; }; void keep(struct object* obj) {}";
     let click_source = r#"
@@ -28,9 +32,9 @@ fn authority_control_extra_payload_does_not_replace_counter_ownership() {
         verifying "private_body.c";
         void keep(struct object* obj) {
             owns control(obj);
-        } by { execute(); simp(); }
+        }
     "#;
-    let error = verify_c0_project(&project(click_source), &[("private_body.c", c_source)])
+    let error = verify_c_project(&project(click_source), &[("private_body.c", c_source)])
         .expect_err("payload ownership does not authenticate the counter load");
     assert!(
         error
@@ -41,6 +45,10 @@ fn authority_control_extra_payload_does_not_replace_counter_ownership() {
 }
 
 #[test]
+#[cfg_attr(
+    feature = "fast-gate",
+    ignore = "covered by authority_private_body_batch_00"
+)]
 fn authority_member_local_body_uses_scalar_allocation_ownership() {
     let c_source = r#"
         int32 value(void) {
@@ -60,19 +68,23 @@ fn authority_member_local_body_uses_scalar_allocation_ownership() {
             step();
             fold(authority(reference(&x)));
             fold(reference(&x));
-            have count(reference(&x)) == 1 by { simp(); }
+            have count(reference(&x)) == 1 by { close(); }
             unfold(reference(&x));
-            have count(reference(&x)) == 0 by { simp(); }
+            have count(reference(&x)) == 0 by { close(); }
             unfold(authority(reference(&x)));
-            execute();
-            simp();
+            step_until(function.exit);
+            close();
         }
     "#;
-    verify_c0_project(&project(click_source), &[("private_body.c", c_source)])
+    verify_c_project(&project(click_source), &[("private_body.c", c_source)])
         .expect("scalar allocation supplies the body, and unfold restores it before local access");
 }
 
 #[test]
+#[cfg_attr(
+    feature = "fast-gate",
+    ignore = "covered by authority_private_body_batch_00"
+)]
 fn authority_member_private_heap_body_round_trip() {
     let c_source = r#"
         int32 value(void) {
@@ -94,25 +106,32 @@ fn authority_member_private_heap_body_round_trip() {
             step();
             step();
             branch {
-                execute();
-                simp();
-            } else {}
+                true => {
+                    step_until(function.exit);
+                    close();
+                }
+                false => {}
+            }
             fold(authority(reference(p)));
             fold(reference(p));
-            open(reference(p)) {
-                have count(reference(p)) == 1 by { simp(); }
+            with(reference(p)) {
+                have count(reference(p)) == 1 by { close(); }
             }
             unfold(reference(p));
             unfold(authority(reference(p)));
-            execute();
-            simp();
+            step_until(function.exit);
+            close();
         }
     "#;
-    verify_c0_project(&project(click_source), &[("private_body.c", c_source)])
+    verify_c_project(&project(click_source), &[("private_body.c", c_source)])
         .expect("fresh heap ownership can back a member and its private body");
 }
 
 #[test]
+#[cfg_attr(
+    feature = "fast-gate",
+    ignore = "covered by authority_private_body_batch_00"
+)]
 fn authority_helper_returns_member_with_private_memory_body() {
     let c_source = r#"
         int32 helper(int32* p) { *p = 7; return 7; }
@@ -135,9 +154,9 @@ fn authority_helper_returns_member_with_private_memory_body() {
             owns reference(p);
             ensures result == 7;
         } by {
-            open(reference(p)) { step(); }
-            execute();
-            simp();
+            with(reference(p)) { step(); }
+            step_until(function.exit);
+            close();
         }
 
         int32 value() {
@@ -145,22 +164,24 @@ fn authority_helper_returns_member_with_private_memory_body() {
         } by {
             step();
             step();
-            branch { execute(); simp(); } else {}
+            branch { true => { step_until(function.exit); close(); } false => {} }
             fold(authority(reference(p)));
             fold(reference(p));
             step();
             step();
             unfold(reference(p));
             unfold(authority(reference(p)));
-            execute();
-            simp();
+            step_until(function.exit);
+            close();
         }
     "#;
-    verify_c0_project(&project(click_source), &[("private_body.c", c_source)])
+    verify_c_project(&project(click_source), &[("private_body.c", c_source)])
         .expect("a checked helper returns the same private-body member");
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.7s in the parallel gate"]
 fn authority_helpers_create_and_consume_member_with_private_memory_body() {
     let c_source = r#"
         int32 acquire(int32* p) { p[0] = 7; p[1] = 9; return 7; }
@@ -183,16 +204,16 @@ fn authority_helpers_create_and_consume_member_with_private_memory_body() {
 
         int32 acquire(int32* p) {
             owns authority(reference(p));
-            consumes p[0..1];
-            consumes p[1..2];
+            consumes uninitialized(p[0..1]);
+            consumes uninitialized(p[1..2]);
             produces reference(p);
             ensures result == 7;
         } by {
             step();
             step();
             fold(reference(p));
-            execute();
-            simp();
+            step_until(function.exit);
+            close();
         }
 
         int32 release(int32* p) {
@@ -205,8 +226,8 @@ fn authority_helpers_create_and_consume_member_with_private_memory_body() {
             unfold(reference(p));
             step();
             step();
-            execute();
-            simp();
+            step_until(function.exit);
+            close();
         }
 
         int32 value() {
@@ -214,23 +235,28 @@ fn authority_helpers_create_and_consume_member_with_private_memory_body() {
         } by {
             step();
             step();
-            branch { execute(); simp(); } else {}
+            branch { true => { step_until(function.exit); close(); } false => {} }
             fold(authority(reference(p)));
             step();
             step();
-            have count(reference(p)) == 1 by { simp(); }
+            have count(reference(p)) == 1 by { close(); }
             step();
-            have count(reference(p)) == 0 by { simp(); }
+            step();
+            have count(reference(p)) == 0 by { close(); }
             unfold(authority(reference(p)));
-            execute();
-            simp();
+            step_until(function.exit);
+            close();
         }
     "#;
-    verify_c0_project(&project(click_source), &[("private_body.c", c_source)])
+    verify_c_project(&project(click_source), &[("private_body.c", c_source)])
         .expect("verified helpers move the private body with one member birth and death");
 }
 
 #[test]
+#[cfg_attr(
+    feature = "fast-gate",
+    ignore = "covered by authority_private_body_batch_01"
+)]
 fn authority_creating_helper_cannot_outlive_caller_scalar_storage() {
     let c_source = r#"
         int32 acquire(int32* p) { *p = 7; return 7; }
@@ -250,19 +276,19 @@ fn authority_creating_helper_cannot_outlive_caller_scalar_storage() {
         } by {
             step();
             fold(reference(p));
-            execute();
-            simp();
+            step_until(function.exit);
+            close();
         }
         int32 value() {
             ensures result == 7;
         } by {
             step();
             fold(authority(reference(&x)));
-            execute();
-            simp();
+            step_until(function.exit);
+            close();
         }
     "#;
-    let error = verify_c0_project(&project(click_source), &[("private_body.c", c_source)])
+    let error = verify_c_project(&project(click_source), &[("private_body.c", c_source)])
         .expect_err("the live population authority prevents retiring its backing scalar");
     assert!(
         error
@@ -273,6 +299,10 @@ fn authority_creating_helper_cannot_outlive_caller_scalar_storage() {
 }
 
 #[test]
+#[cfg_attr(
+    feature = "fast-gate",
+    ignore = "covered by authority_private_body_batch_01"
+)]
 fn authority_consuming_helper_cannot_return_the_wrong_private_body() {
     let c_source = r#"int32 release(int32* p) { return 7; }"#;
     let click_source = r#"
@@ -285,11 +315,11 @@ fn authority_consuming_helper_cannot_return_the_wrong_private_body() {
             ensures result == 7;
         } by {
             unfold(reference(p));
-            execute();
-            simp();
+            step_until(function.exit);
+            close();
         }
     "#;
-    let error = verify_c0_project(&project(click_source), &[("private_body.c", c_source)])
+    let error = verify_c_project(&project(click_source), &[("private_body.c", c_source)])
         .expect_err("the returned private body must match the member definition");
     assert!(
         error
@@ -308,6 +338,10 @@ fn authority_consuming_helper_cannot_return_the_wrong_private_body() {
 }
 
 #[test]
+#[cfg_attr(
+    feature = "fast-gate",
+    ignore = "covered by authority_private_body_batch_01"
+)]
 fn authority_member_private_heap_body_cannot_back_two_births() {
     let c_source = r#"
         int32 value(void) {
@@ -328,13 +362,13 @@ fn authority_member_private_heap_body_cannot_back_two_births() {
         } by {
             step();
             step();
-            branch { execute(); simp(); } else {}
+            branch { true => { step_until(function.exit); close(); } false => {} }
             fold(authority(reference(p)));
             fold(reference(p));
             fold(reference(p));
         }
     "#;
-    let error = verify_c0_project(&project(click_source), &[("private_body.c", c_source)])
+    let error = verify_c_project(&project(click_source), &[("private_body.c", c_source)])
         .expect_err("one exclusive private memory body cannot create two members");
     assert!(
         error.message().contains("Requires the private body"),
@@ -343,6 +377,10 @@ fn authority_member_private_heap_body_cannot_back_two_births() {
 }
 
 #[test]
+#[cfg_attr(
+    feature = "fast-gate",
+    ignore = "covered by authority_private_body_batch_02"
+)]
 fn authority_malloc_statement_evidence_starts_at_running_state() {
     let c_source =
         "int32 value(void) { int32* p; p = malloc(4); if (p == 0) return 0; free(p); return 0; }";
@@ -353,15 +391,17 @@ fn authority_malloc_statement_evidence_starts_at_running_state() {
         } by {
             step();
             step();
-            execute();
-            simp();
         }
     "#;
-    verify_c0_project(&project(click_source), &[("private_body.c", c_source)])
+    verify_c_project(&project(click_source), &[("private_body.c", c_source)])
         .expect("malloc statement evidence must start at the current proof state");
 }
 
 #[test]
+#[cfg_attr(
+    feature = "fast-gate",
+    ignore = "covered by authority_private_body_batch_02"
+)]
 fn authority_control_wrapper_tracks_memory_and_member_count_through_open_scopes() {
     let c_source = r#"
         int32 value(void) {
@@ -385,28 +425,32 @@ fn authority_control_wrapper_tracks_memory_and_member_count_through_open_scopes(
         verifying "private_body.c";
         int32 value() { ensures result == -1 or result == 0; } by {
             step(); step();
-            branch { execute(); simp(); } else {}
+            branch { true => { step_until(function.exit); close(); } false => {} }
             step();
             fold(authority(reference(p)));
             fold(control(p));
-            open(control(p)) {
+            with(control(p)) {
                 fold(reference(p));
                 step();
             }
-            open(control(p)) {
+            with(control(p)) {
                 unfold(reference(p));
                 step();
             }
             unfold(control(p));
             unfold(authority(reference(p)));
-            execute(); simp();
+            step_until(function.exit); close();
         }
     "#;
-    verify_c0_project(&project(click_source), &[("private_body.c", c_source)])
+    verify_c_project(&project(click_source), &[("private_body.c", c_source)])
         .expect("control owns the counter and authority through both count changes");
 }
 
 #[test]
+#[cfg_attr(
+    feature = "fast-gate",
+    ignore = "covered by authority_private_body_batch_02"
+)]
 fn authority_control_wrapper_rejects_a_false_close_invariant() {
     let c_source = r#"
         int32 value(void) {
@@ -430,24 +474,33 @@ fn authority_control_wrapper_rejects_a_false_close_invariant() {
         verifying "private_body.c";
         int32 value() { ensures result == -1 or result == 0; } by {
             step(); step();
-            branch { execute(); simp(); } else {}
+            branch { true => { step_until(function.exit); close(); } false => {} }
             step();
             fold(authority(reference(p)));
             fold(control(p));
-            open(control(p)) {
+            with(control(p)) {
                 step();
             }
         }
     "#;
-    let error = verify_c0_project(&project(click_source), &[("private_body.c", c_source)])
+    let error = verify_c_project(&project(click_source), &[("private_body.c", c_source)])
         .expect_err("changing counter memory without a member birth violates control's fact");
     assert!(
-        error.message().contains("p[0] == count(reference(p))"),
+        // Integer-default arithmetic reads the fact as an Integer comparison
+        // and prints its observations.
+        error.message().contains("p[0] == count(reference(p))")
+            || error
+                .message()
+                .contains("to_integer(p[0]) == to_integer(count(reference(p)))"),
         "{error:?}"
     );
 }
 
 #[test]
+#[cfg_attr(
+    feature = "fast-gate",
+    ignore = "covered by authority_private_body_batch_03"
+)]
 fn authority_control_wrapper_requires_its_contained_authority() {
     let c_source = r#"
         int32 value(void) {
@@ -469,17 +522,21 @@ fn authority_control_wrapper_requires_its_contained_authority() {
         verifying "private_body.c";
         int32 value() { ensures result == -1 or result == 0; } by {
             step(); step();
-            branch { execute(); simp(); } else {}
+            branch { true => { step_until(function.exit); close(); } false => {} }
             step();
             fold(control(p));
         }
     "#;
-    let error = verify_c0_project(&project(click_source), &[("private_body.c", c_source)])
+    let error = verify_c_project(&project(click_source), &[("private_body.c", c_source)])
         .expect_err("counter memory alone cannot create a population authority");
     assert!(error.message().contains("authority"), "{error:?}");
 }
 
 #[test]
+#[cfg_attr(
+    feature = "fast-gate",
+    ignore = "covered by authority_private_body_batch_03"
+)]
 fn authority_control_wrapper_requires_its_counter_memory() {
     let c_source = r#"
         int32 value(void) {
@@ -502,7 +559,7 @@ fn authority_control_wrapper_requires_its_counter_memory() {
         verifying "private_body.c";
         int32 value() { ensures result == -1 or result == 1; } by {
             step(); step();
-            branch { execute(); simp(); } else {}
+            branch { true => { step_until(function.exit); close(); } false => {} }
             step();
             fold(authority(reference(p)));
             step();
@@ -510,7 +567,7 @@ fn authority_control_wrapper_requires_its_counter_memory() {
             fold(control(p));
         }
     "#;
-    let error = verify_c0_project(&project(click_source), &[("private_body.c", c_source)])
+    let error = verify_c_project(&project(click_source), &[("private_body.c", c_source)])
         .expect_err("the member's private body cannot also be control's counter memory");
     assert!(
         error.message().contains("authority control body"),
@@ -519,6 +576,7 @@ fn authority_control_wrapper_requires_its_counter_memory() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
 fn authority_control_survives_balanced_helper_calls() {
     let c_source = r#"
@@ -549,53 +607,61 @@ fn authority_control_survives_balanced_helper_calls() {
             requires p[0] < 2147483647;
             produces reference(p);
         } by {
-            open(control(p)) {
+            with(control(p)) {
                 step();
                 fold(reference(p));
             }
-            execute(); simp();
+            step_until(function.exit); close();
         }
         void release(int32* p) {
             owns control(p);
             consumes reference(p);
             requires p[0] > 0;
         } by {
-            open(control(p)) {
+            with(control(p)) {
                 unfold(reference(p));
                 step();
             }
-            execute(); simp();
+            step_until(function.exit); close();
         }
         int32 value() { ensures result == -1 or result == 0; } by {
             step(); step();
-            branch { execute(); simp(); } else {}
+            branch { true => { step_until(function.exit); close(); } false => {} }
             step();
             fold(authority(reference(p)));
             fold(control(p));
             step();
-            open(control(p)) {
-                have count(reference(p)) == 1 by { simp(); }
-                have p[0] == 1 by { simp(); }
+            with(control(p)) {
+                have count(reference(p)) == 1 by { close(); }
+                have p[0] == 1 by { close(); }
             }
             step();
             unfold(control(p));
             unfold(authority(reference(p)));
-            execute(); simp();
+            step_until(function.exit); close();
         }
     "#;
-    verify_c0_project(&project(click_source), &[("private_body.c", c_source)])
+    verify_c_project(&project(click_source), &[("private_body.c", c_source)])
         .expect("ordinary control returns through retaining and releasing helpers");
     let expanded = expand_project_claim_source_by_label(
         &project(click_source),
         &ProgramInputs::Bundle([("private_body.c", c_source)].to_vec()),
-        "value.contract",
+        &crate::surface::claim_in_project(
+            &project(click_source),
+            &ProgramInputs::Bundle([("private_body.c", c_source)].to_vec()),
+            "step(); step();",
+        ),
     )
     .expect("the caller expands with checked unselected helper contracts");
-    verify_c0_project(&project(&expanded), &[("private_body.c", c_source)])
+    verify_c_project(&project(&expanded), &[("private_body.c", c_source)])
         .expect("the expanded caller proof checks beside both helpers");
 }
 
 #[test]
+#[cfg_attr(
+    feature = "fast-gate",
+    ignore = "covered by authority_private_body_batch_03"
+)]
 fn authority_final_release_helper_retires_population_and_allocation() {
     let c_source = r#"
         struct object { int32 refs; };
@@ -630,25 +696,25 @@ fn authority_final_release_helper_retires_population_and_allocation() {
             unfold(reference(obj));
             unfold(authority(reference(obj)));
             step();
-            execute(); simp();
+            step_until(function.exit); close();
         }
 
         int32 value() { ensures result == -1 or result == 0; } by {
             step(); step();
-            branch { execute(); simp(); } else {}
+            branch { true => { step_until(function.exit); close(); } false => {} }
             step();
             fold(authority(reference(obj)));
             fold(reference(obj));
             fold(control(obj));
             step();
-            execute(); simp();
+            step_until(function.exit); close();
         }
     "#;
-    verify_c0_project(&project(click_source), &[("private_body.c", c_source)])
+    verify_c_project(&project(click_source), &[("private_body.c", c_source)])
         .expect("final release retires the last member, authority, and allocation through a call");
 
     let bad_c_source = c_source.replace("            free(obj);", "");
-    let error = verify_c0_project(&project(click_source), &[("private_body.c", &bad_c_source)])
+    let error = verify_c_project(&project(click_source), &[("private_body.c", &bad_c_source)])
         .expect_err("a helper that omits free cannot consume the allocation");
     assert!(
         error
@@ -658,7 +724,7 @@ fn authority_final_release_helper_retires_population_and_allocation() {
     );
 
     let bad_contract = click_source.replace("requires obj->refs == 1;", "requires obj->refs == 2;");
-    let error = verify_c0_project(&project(&bad_contract), &[("private_body.c", c_source)])
+    let error = verify_c_project(&project(&bad_contract), &[("private_body.c", c_source)])
         .expect_err("one consumed member cannot retire an authority with count two");
     assert!(
         error
@@ -666,4 +732,31 @@ fn authority_final_release_helper_retires_population_and_allocation() {
             .contains("Requires count(reference(...)) == 0"),
         "{error:?}"
     );
+}
+
+#[cfg(feature = "fast-gate")]
+test_batches! {
+    file: "authority_private_body_tests.rs",
+    marker: "authority_private_body_batch_",
+    authority_private_body_batch_00: [
+        authority_control_extra_payload_does_not_replace_counter_ownership,
+        authority_member_local_body_uses_scalar_allocation_ownership,
+        authority_member_private_heap_body_round_trip,
+        authority_helper_returns_member_with_private_memory_body,
+    ],
+    authority_private_body_batch_01: [
+        authority_creating_helper_cannot_outlive_caller_scalar_storage,
+        authority_consuming_helper_cannot_return_the_wrong_private_body,
+        authority_member_private_heap_body_cannot_back_two_births,
+    ],
+    authority_private_body_batch_02: [
+        authority_malloc_statement_evidence_starts_at_running_state,
+        authority_control_wrapper_tracks_memory_and_member_count_through_open_scopes,
+        authority_control_wrapper_rejects_a_false_close_invariant,
+    ],
+    authority_private_body_batch_03: [
+        authority_control_wrapper_requires_its_contained_authority,
+        authority_control_wrapper_requires_its_counter_memory,
+        authority_final_release_helper_retires_population_and_allocation,
+    ],
 }

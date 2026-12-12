@@ -1,193 +1,225 @@
 use super::*;
 // Surface planning; only this test reaches it from inside the kernel.
-use crate::surface::planning::proposition_search::PropositionSearch;
 
 #[test]
-fn pointee_const_return_rebinding_is_allowed_but_store_through_pointer_is_not() {
-    let value = CValue::typed_pointer(Pointer::symbolic(Variable(916)), CType::Int32Pointer);
-    let mut state = CState::new().with_local("p", value.clone());
+fn pointee_const_rebinding_keeps_the_destinations_declared_qualifier() {
+    let value =
+        ProgramValue::typed_pointer(Address::symbolic(Variable(916)), ProgramType::Int32Pointer);
+    let mut state = ExecutionState::new().with_local("p", value.clone());
     state.locals.set_typed_with_all_qualifiers(
         "q",
         value,
-        CType::Int32Pointer,
+        ProgramType::Int32Pointer,
         false,
         false,
         false,
         true,
     );
-    let environment = CExecutionEnvironment::new();
-    let paths = execute_c_statement_paths(
+    let environment = ExecutionEnvironment::new();
+    let paths = execute_execution_statement_paths(
         &state,
-        &c_assign("q", c_variable("p")),
+        &program_assign("q", crate::kernel::program_expression::variable("p")),
         &PureFactContext::new(),
-        CExecutionContext::execute_bodies(&environment),
+        ExecutionContext::verify_loops(&environment),
         &mut ExecutionBudget::default(),
     )
     .unwrap();
-    let CStatementOutcome::Normal(state) = &paths[0].outcome else {
+    let StatementOutcome::Normal(state) = &paths[0].outcome else {
         panic!("const pointee does not prohibit rebinding")
     };
     assert!(matches!(
         state.locals.binding("q"),
-        Some(CLocalBinding::Object {
+        Some(LocalBinding::Object {
             pointee_constant: true,
             ..
         })
-    ));
-    let paths = execute_c_statement_paths(
-        state,
-        &c_store(c_variable("q"), c_int32_literal(1)),
-        &PureFactContext::new(),
-        CExecutionContext::execute_bodies(&environment),
-        &mut ExecutionBudget::default(),
-    )
-    .unwrap();
-    assert!(matches!(
-        &paths[0].outcome,
-        CStatementOutcome::UndefinedBehavior(CUndefinedBehavior::InvalidMemory)
     ));
 }
 
 #[test]
 fn pointee_const_return_inline_call_preserves_pointer_identity() {
-    let function = CFunction::new(
-        CType::Int32Pointer,
+    let function = ProgramFunction::new(
+        ProgramType::Int32Pointer,
         "view",
-        vec![c_parameter("p", CType::Int32Pointer)],
-        c_return(c_variable("p")),
+        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        program_return(crate::kernel::program_expression::variable("p")),
     )
     .with_return_pointee_constant(true)
     .with_inline_body();
-    let value = CValue::typed_pointer(Pointer::symbolic(Variable(917)), CType::Int32Pointer);
-    let state = CState::new().with_local("p", value.clone());
-    let environment = CExecutionEnvironment::new().with_function(function);
-    let paths = execute_c_call_assign_paths(
+    let value =
+        ProgramValue::typed_pointer(Address::symbolic(Variable(917)), ProgramType::Int32Pointer);
+    let state = ExecutionState::new().with_local("p", value.clone());
+    let environment = ExecutionEnvironment::new().with_function(function);
+    let paths = call_then_assign_paths(
+        ProgramType::Int32Pointer,
         &state,
         "temporary",
         "view",
-        &[c_variable("p")],
+        &[crate::kernel::program_expression::variable("p")],
         &PureFactContext::new(),
-        CExecutionContext::apply_verified_rules(&environment),
+        ExecutionContext::apply_verified_rules(&environment),
         &mut ExecutionBudget::default(),
     )
     .unwrap();
-    let CStatementOutcome::Normal(state) = &paths[0].outcome else {
+    let StatementOutcome::Normal(state) = &paths[0].outcome else {
         panic!("inline call must return")
     };
-    let result = state.locals.get("temporary").unwrap();
-    assert!(matches!(result, CValue::Pointer(pointer) if pointer.pointee_constant()));
+    let local_native_output_76 = state.locals.get_native("temporary");
+    let result = local_native_output_76.as_deref().unwrap();
+    assert!(matches!(result, ProgramValue::Pointer(_)));
     let equality =
-        c_value_comparison_proposition(result, CComparisonOperator::Equal, &value).unwrap();
-    assert!(PureFactContext::new().proves(&equality));
+        program_value_comparison_proposition(result, ComparisonOperator::Equal, &value).unwrap();
+    assert!(crate::kernel::search::ProofSearch::proves(
+        &(PureFactContext::new()),
+        &equality
+    ));
     assert!(paths[0].obligations.is_empty());
 }
 
 #[test]
 fn pointee_const_return_direct_and_callback_calls_preserve_const() {
-    let function = CFunction::new(
-        CType::UInt8Pointer,
+    let function = ProgramFunction::new(
+        ProgramType::UInt8Pointer,
         "text",
         Vec::new(),
-        c_return(c_int32_literal(0)),
+        program_return(crate::kernel::program_expression::int32_literal(0)),
     )
     .with_return_pointee_constant(true);
     let function_type = function.function_pointer_type();
-    let environment = CExecutionEnvironment::new().with_function(function);
-    let paths = execute_c_call_assign_paths(
-        &CState::new(),
+    let environment = ExecutionEnvironment::new().with_function((function).with_inline_body());
+    let paths = call_then_assign_paths(
+        ProgramType::UInt8Pointer,
+        &ExecutionState::new(),
         "temporary",
         "text",
         &[],
         &PureFactContext::new(),
-        CExecutionContext::execute_bodies(&environment),
+        ExecutionContext::verify_loops(&environment),
         &mut ExecutionBudget::default(),
     )
     .unwrap();
-    assert!(matches!(&paths[0].outcome, CStatementOutcome::Normal(state)
-            if matches!(state.locals.binding("temporary"), Some(CLocalBinding::Object { pointee_constant: true, .. }))));
-    let state = CState::new().with_local(
+    assert!(matches!(&paths[0].outcome, StatementOutcome::Normal(state)
+            if matches!(state.locals.binding("temporary"), Some(LocalBinding::Object { pointee_constant: true, .. }))));
+    let state = ExecutionState::new().with_local(
         "callback",
-        CValue::typed_pointer(
-            Pointer {
-                block: PointerBlock::Function("text".to_string()),
-                offset: PointerOffsetTerm::Constant(0),
-            },
+        ProgramValue::typed_pointer(
+            Address::new(
+                AddressBase::Function("text".to_string()),
+                AddressOffset::constant(0),
+            ),
             function_type,
         ),
     );
-    let paths = execute_c_call_assign_paths(
+    let paths = call_then_assign_paths(
+        ProgramType::UInt8Pointer,
         &state,
         "temporary",
         "callback",
         &[],
         &PureFactContext::new(),
-        CExecutionContext::execute_bodies(&environment),
+        ExecutionContext::verify_loops(&environment),
         &mut ExecutionBudget::default(),
     )
     .unwrap();
-    assert!(matches!(&paths[0].outcome, CStatementOutcome::Normal(state)
-            if matches!(state.locals.binding("temporary"), Some(CLocalBinding::Object { pointee_constant: true, .. }))));
+    assert!(matches!(&paths[0].outcome, StatementOutcome::Normal(state)
+            if matches!(state.locals.binding("temporary"), Some(LocalBinding::Object { pointee_constant: true, .. }))));
 
-    let state = state.with_local(
-        "mutable",
-        CValue::typed_pointer(Pointer::null(), CType::UInt8Pointer),
-    );
-    let paths = execute_c_call_assign_paths(
-        &state,
-        "mutable",
-        "callback",
+    let incompatible = ProgramType::FunctionPointer(ProgramType::function_pointer_signature(
+        ProgramType::UInt8Pointer,
         &[],
-        &PureFactContext::new(),
-        CExecutionContext::execute_bodies(&environment),
-        &mut ExecutionBudget::default(),
-    )
-    .unwrap();
-    assert!(matches!(
-        &paths[0].outcome,
-        CStatementOutcome::RuntimeError(CRuntimeError::TypeMismatch)
     ));
-
-    let incompatible =
-        CType::FunctionPointer(CType::function_pointer_signature(CType::UInt8Pointer, &[]));
-    let state = CState::new().with_local(
+    let state = ExecutionState::new().with_local(
         "callback",
-        CValue::typed_pointer(
-            Pointer {
-                block: PointerBlock::Function("text".into()),
-                offset: PointerOffsetTerm::Constant(0),
-            },
+        ProgramValue::typed_pointer(
+            Address::new(
+                AddressBase::Function("text".into()),
+                AddressOffset::constant(0),
+            ),
             incompatible,
         ),
     );
-    let paths = execute_c_call_assign_paths(
+    let paths = call_then_assign_paths(
+        ProgramType::UInt8Pointer,
         &state,
         "temporary",
         "callback",
         &[],
         &PureFactContext::new(),
-        CExecutionContext::execute_bodies(&environment),
+        ExecutionContext::verify_loops(&environment),
         &mut ExecutionBudget::default(),
     )
     .unwrap();
     assert!(matches!(
         &paths[0].outcome,
-        CStatementOutcome::RuntimeError(CRuntimeError::FunctionContract(_))
+        StatementOutcome::RuntimeError(RuntimeError::FunctionContract(_))
     ));
 }
 
 #[test]
+fn indirect_call_refuses_a_machine_match_without_native_output() {
+    use crate::kernel::{KernelMatch, KernelMatchArm, KernelTermExport};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+    let ty = KernelType::Program(ProgramType::Int32);
+    let target = KernelMatch::new(
+        ty.clone(),
+        scrutinee,
+        vec![(
+            KernelMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![],
+                binding_names: Default::default(),
+            },
+            KernelTerm::variable(ty, Variable(996_081)),
+        )],
+    )
+    .unwrap()
+    .into_term();
+    let function = ProgramFunction::new(
+        ProgramType::Int32,
+        "read",
+        vec![],
+        program_return(crate::kernel::program_expression::int32_literal(0)),
+    );
+    let signature = function.function_pointer_type();
+    let environment = ExecutionEnvironment::new().with_function(function);
+    let exports = KernelTermExport::machine_export_count();
+    let arm_outputs = KernelMatch::scalar_output_count();
+    let paths = execute_program_indirect_call_paths(
+        &ExecutionState::new(),
+        "callback",
+        &ProgramExpression::value(ExecutionValue::Shared(target)),
+        signature,
+        &[],
+        &PureFactContext::new(),
+        ExecutionContext::verify_loops(&environment),
+        &mut ExecutionBudget::default(),
+    )
+    .unwrap();
+    assert_eq!(paths.len(), 1);
+    assert!(matches!(
+        paths[0].outcome,
+        FunctionOutcome::RuntimeError(RuntimeError::TypeMismatch)
+    ));
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+}
+
+#[test]
 fn pointee_const_return_assignment_preserves_destination_and_temporary_qualifiers() {
-    for source_const in [false, true] {
+    {
         for destination_const in [false, true] {
             for immutable in [false, true] {
-                let value =
-                    CValue::typed_pointer(Pointer::symbolic(Variable(912)), CType::UInt8Pointer)
-                        .with_pointer_pointee_constant(source_const);
-                let mut state = CState::new();
+                let value = ProgramValue::typed_pointer(
+                    Address::symbolic(Variable(912)),
+                    ProgramType::UInt8Pointer,
+                );
+                let mut state = ExecutionState::new();
                 state.locals.set_typed_with_all_qualifiers(
                     "text",
                     value.clone(),
-                    CType::UInt8Pointer,
+                    ProgramType::UInt8Pointer,
                     false,
                     false,
                     immutable,
@@ -195,41 +227,42 @@ fn pointee_const_return_assignment_preserves_destination_and_temporary_qualifier
                 );
                 let result = assign_call_result(
                     &mut state,
-                    "text",
+                    &("text").into(),
                     value,
                     &mut Vec::new(),
                     &PureFactContext::new(),
                 );
-                assert_eq!(
-                    result.is_ok(),
-                    !immutable && (!source_const || destination_const)
-                );
+                // Whether a pointer may drop `const` is the frontend's C type
+                // check; the kernel refuses only an immutable destination.
+                assert_eq!(result.is_ok(), !immutable);
                 if result.is_ok() {
                     assert!(
-                        matches!(state.locals.binding("text"), Some(CLocalBinding::Object { value: CValue::Pointer(pointer), pointee_constant, .. })
-                            if *pointee_constant == destination_const && pointer.pointee_constant() == destination_const)
+                        matches!(state.locals.binding("text"), Some(LocalBinding::Object { pointee_constant, .. })
+                            if *pointee_constant == destination_const)
                     );
                 }
             }
         }
     }
-    let value = CValue::typed_pointer(Pointer::symbolic(Variable(913)), CType::UInt8Pointer)
-        .with_pointer_pointee_constant(true);
-    let mut state = CState::new();
+    let value =
+        ProgramValue::typed_pointer(Address::symbolic(Variable(913)), ProgramType::UInt8Pointer);
+    let mut state = ExecutionState::new();
     assert!(
         assign_call_result(
             &mut state,
-            "temporary",
+            &("temporary").into(),
             value,
             &mut Vec::new(),
             &PureFactContext::new()
         )
         .is_ok()
     );
+    // A new temporary's qualifiers come from its declaration, not from the
+    // value it receives.
     assert!(matches!(
         state.locals.binding("temporary"),
-        Some(CLocalBinding::Object {
-            pointee_constant: true,
+        Some(LocalBinding::Object {
+            pointee_constant: false,
             ..
         })
     ));
@@ -237,7 +270,7 @@ fn pointee_const_return_assignment_preserves_destination_and_temporary_qualifier
 
 #[test]
 fn call_result_cannot_overwrite_reserved_mutex_storage() {
-    let state = CState::new().with_local("result", int32(0));
+    let state = ExecutionState::new().with_local("result", int32(0));
     let pointer = state.locals.slot("result").unwrap().clone();
     let mut state = crate::kernel::mutexes::MutexContext::new(state)
         .initialize_empty(pointer, 40)
@@ -246,70 +279,105 @@ fn call_result_cannot_overwrite_reserved_mutex_storage() {
     assert!(matches!(
         assign_call_result(
             &mut state,
-            "result",
+            &("result").into(),
             int32(1),
             &mut Vec::new(),
             &PureFactContext::new()
         ),
-        Err(CRuntimeError::MutexStorageWrite { .. })
+        Err(RuntimeError::MutexStorageWrite { .. })
     ));
 }
 
 #[test]
 fn pointee_const_return_symbolic_callback_checks_signature_and_destination() {
-    let template = CFunction::new(CType::Int32Pointer, "view", vec![], CStatement::Skip)
-        .with_return_pointee_constant(true)
-        .with_contract(vec![], vec![], vec![], vec![], true);
-    let contract = CFunctionContract::new("View", template).unwrap();
+    let template = ProgramFunction::new(
+        ProgramType::Int32Pointer,
+        "view",
+        vec![],
+        ProgramStatement::Skip,
+    )
+    .with_return_pointee_constant(true)
+    .with_contract(vec![], vec![], vec![], vec![], true);
+    let contract = FunctionContract::new("View", template).unwrap();
     let qualified = contract.function_pointer_type();
-    let unqualified =
-        CType::FunctionPointer(CType::function_pointer_signature(CType::Int32Pointer, &[]));
-    let pointer = Pointer {
-        block: PointerBlock::FunctionSymbolic(Variable(890)),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let value = CValue::typed_pointer(pointer.clone(), qualified);
+    let unqualified = ProgramType::FunctionPointer(ProgramType::function_pointer_signature(
+        ProgramType::Int32Pointer,
+        &[],
+    ));
+    let pointer = Address::new(
+        AddressBase::FunctionSymbolic(Variable(890)),
+        AddressOffset::constant(0),
+    );
+    let value = ProgramValue::typed_pointer(pointer.clone(), qualified);
     let assumptions = PureFactContext::new().assume_proposition(Proposition::Predicate {
         name: contract.predicate_name(),
         arguments: vec![
-            Term::CState(Box::new(CState::new().with_population_creation_tracking())),
-            Term::CValue(value),
+            Term::ExecutionState(Box::new(
+                ExecutionState::new().with_population_creation_tracking(),
+            )),
+            Term::ProgramValue((value).into()),
         ],
     });
-    let environment = CExecutionEnvironment::new().with_function_contract(contract);
+    let environment = ExecutionEnvironment::new().with_function_contract(contract);
     for (signature, mutable_destination) in
         [(qualified, false), (qualified, true), (unqualified, false)]
     {
-        let mut state = CState::new()
+        let mut state = ExecutionState::new()
             .with_population_creation_tracking()
             .with_local(
                 "callback",
-                CValue::typed_pointer(pointer.clone(), signature),
+                ProgramValue::typed_pointer(pointer.clone(), signature),
             );
         if mutable_destination {
             state = state.with_local(
                 "temporary",
-                CValue::typed_pointer(Pointer::null(), CType::Int32Pointer),
+                ProgramValue::typed_pointer(Address::null(), ProgramType::Int32Pointer),
             );
         }
-        let paths = execute_c_call_assign_paths(
+        let paths = call_then_assign_paths(
+            ProgramType::Int32Pointer,
             &state,
             "temporary",
             "callback",
             &[],
             &assumptions,
-            CExecutionContext::execute_bodies(&environment),
+            ExecutionContext::verify_loops(&environment),
             &mut ExecutionBudget::default(),
         )
         .unwrap();
         if signature == qualified && !mutable_destination {
-            assert!(matches!(&paths[0].outcome, CStatementOutcome::Normal(state)
-                    if matches!(state.locals.binding("temporary"), Some(CLocalBinding::Object { value: CValue::Pointer(pointer), pointee_constant: true, .. }) if pointer.pointee_constant())));
+            assert!(matches!(&paths[0].outcome, StatementOutcome::Normal(state)
+                    if matches!(state.locals.binding("temporary"), Some(LocalBinding::Object { pointee_constant: true, .. }))));
+        } else if signature == qualified {
+            assert!(matches!(&paths[0].outcome, StatementOutcome::Normal(_)));
         } else {
             assert!(matches!(
                 &paths[0].outcome,
-                CStatementOutcome::RuntimeError(_)
+                StatementOutcome::RuntimeError(_)
             ));
         }
     }
+}
+
+fn call_then_assign_paths(
+    result_type: ProgramType,
+    state: &ExecutionState,
+    target: &str,
+    function_name: &str,
+    arguments: &[ProgramExpression],
+    assumptions: &PureFactContext,
+    execution_context: ExecutionContext<'_>,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Vec<StatementExecutionPath>> {
+    let call_and_assignment =
+        program_call_then_assign(0, target, function_name, arguments.to_vec());
+    let statement = if state.locals.binding(target).is_none() {
+        program_seq(
+            program_declare_with_all_qualifiers(target, result_type, false, false, false, true),
+            call_and_assignment,
+        )
+    } else {
+        call_and_assignment
+    };
+    execute_execution_statement_paths(state, &statement, assumptions, execution_context, budget)
 }

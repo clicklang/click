@@ -1,5 +1,3 @@
-arithmetic "integer";
-
 // An owned focus and the remaining arbitrary sequence of insertion color flips.
 verifying "rb_insert_augmented.c";
 verifying "rbtree_size_compute.c";
@@ -31,26 +29,26 @@ tactic restore_sized_flip_state(root: struct rb_root*) {
     ensures sized_parent_is(whole.model, 0) == 1;
 } by {
     match state.model {
-        SizedTree::Empty => { unfold(state); contradiction(false); },
+        SizedTree::Empty => { unfold(state); close(); },
         SizedTree::Node(node, parent, color, value, left, right) => {
             let { focus: focus, path: path } = unfold(state);
-            have focus.model == old(state.model) by normalize();
-            have path.model == old(state.context) by normalize();
+            have focus.model == old(state.model) by close();
+            have path.model == old(state.context) by close();
             have sized_value(focus.model) == value by {
-                rewrite(focus.model == old(state.model));
-                rewrite(old(state.model) == SizedTree::Node(node, parent, color, value, left, right));
-                unfold(sized_value(SizedTree::Node(node, parent, color, value, left, right)));
-                normalize();
+                rewrite(focus.model, old(state.model));
+                rewrite(old(state.model), SizedTree::Node(node, parent, color, value, left, right));
+                reveal(sized_value(SizedTree::Node(node, parent, color, value, left, right)));
+                close();
             }
             have sized_context_parent(path.model, 0) == parent by {
-                rewrite(path.model == old(state.context));
-                assumption();
+                rewrite(path.model, old(state.context));
+                close();
             }
             have sized_parent_is(focus.model, sized_context_parent(path.model, 0)) == 1 by {
-                rewrite(focus.model == old(state.model));
-                rewrite(old(state.model) == SizedTree::Node(node, parent, color, value, left, right));
-                unfold(sized_parent_is(SizedTree::Node(node, parent, color, value, left, right), sized_context_parent(path.model, 0)));
-                normalize() using { sized_context_parent(path.model, 0) == parent; };
+                rewrite(focus.model, old(state.model));
+                rewrite(old(state.model), SizedTree::Node(node, parent, color, value, left, right));
+                reveal(sized_parent_is(SizedTree::Node(node, parent, color, value, left, right), sized_context_parent(path.model, 0)));
+                close();
             }
             let { whole: whole } = restore_sized_context(node, root->rb_node, 0, value, { path: path, sub: focus });
             have whole.model == sized_plug(old(state.context), old(state.model));

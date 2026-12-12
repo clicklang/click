@@ -1,0 +1,520 @@
+{
+  "constants": [],
+  "dependencies": [],
+  "exception_behavior": "normal_only",
+  "functions": [
+    {
+      "body": [
+        {
+          "initializer": {
+            "fields": [
+              {
+                "field": {
+                  "declaration_id": "c:@S@Guard@FI@cell",
+                  "name": "cell",
+                  "record_declaration_id": "c:@S@Guard",
+                  "span": {
+                    "end_column": 26,
+                    "end_line": 2,
+                    "file": "distinct_state_labels.cpp",
+                    "start_column": 16,
+                    "start_line": 2
+                  }
+                },
+                "span": {
+                  "end_column": 51,
+                  "end_line": 3,
+                  "file": "distinct_state_labels.cpp",
+                  "start_column": 47,
+                  "start_line": 3
+                },
+                "value": {
+                  "kind": "load",
+                  "place": {
+                    "declaration_id": "c:distinct_state_labels.cpp@121@F@caller#*$@S@Cell#@cell",
+                    "name": "cell",
+                    "span": {
+                      "end_column": 51,
+                      "end_line": 3,
+                      "file": "distinct_state_labels.cpp",
+                      "start_column": 47,
+                      "start_line": 3
+                    }
+                  },
+                  "span": {
+                    "end_column": 51,
+                    "end_line": 3,
+                    "file": "distinct_state_labels.cpp",
+                    "start_column": 47,
+                    "start_line": 3
+                  },
+                  "value_type": {
+                    "kind": "pointer",
+                    "pointee": {
+                      "declaration_id": "c:@S@Cell",
+                      "is_const": false,
+                      "kind": "record",
+                      "name": "Cell"
+                    }
+                  }
+                }
+              }
+            ],
+            "kind": "aggregate",
+            "span": {
+              "end_column": 52,
+              "end_line": 3,
+              "file": "distinct_state_labels.cpp",
+              "start_column": 46,
+              "start_line": 3
+            }
+          },
+          "kind": "declare",
+          "local": {
+            "declaration_id": "c:distinct_state_labels.cpp@144@F@caller#*$@S@Cell#@guard",
+            "name": "guard",
+            "span": {
+              "end_column": 52,
+              "end_line": 3,
+              "file": "distinct_state_labels.cpp",
+              "start_column": 35,
+              "start_line": 3
+            },
+            "value_type": {
+              "declaration_id": "c:@S@Guard",
+              "is_const": false,
+              "kind": "record",
+              "name": "Guard"
+            }
+          },
+          "span": {
+            "end_column": 53,
+            "end_line": 3,
+            "file": "distinct_state_labels.cpp",
+            "start_column": 35,
+            "start_line": 3
+          }
+        },
+        {
+          "cleanups": [
+            {
+              "callee": {
+                "declaration_id": "c:@S@Guard@F@~Guard#",
+                "name": "Guard_destructor",
+                "span": {
+                  "end_column": 34,
+                  "end_line": 2,
+                  "file": "distinct_state_labels.cpp",
+                  "start_column": 28,
+                  "start_line": 2
+                }
+              },
+              "kind": "destructor",
+              "object": {
+                "declaration_id": "c:distinct_state_labels.cpp@144@F@caller#*$@S@Cell#@guard",
+                "name": "guard",
+                "span": {
+                  "end_column": 52,
+                  "end_line": 3,
+                  "file": "distinct_state_labels.cpp",
+                  "start_column": 35,
+                  "start_line": 3
+                }
+              },
+              "span": {
+                "end_column": 62,
+                "end_line": 3,
+                "file": "distinct_state_labels.cpp",
+                "start_column": 54,
+                "start_line": 3
+              }
+            }
+          ],
+          "kind": "return",
+          "span": {
+            "end_column": 62,
+            "end_line": 3,
+            "file": "distinct_state_labels.cpp",
+            "start_column": 54,
+            "start_line": 3
+          },
+          "value": {
+            "kind": "integer_literal",
+            "span": {
+              "end_column": 62,
+              "end_line": 3,
+              "file": "distinct_state_labels.cpp",
+              "start_column": 61,
+              "start_line": 3
+            },
+            "value": "1",
+            "value_type": {
+              "bits": 32,
+              "is_const": false,
+              "kind": "integer",
+              "signed": true,
+              "source_aliases": []
+            }
+          }
+        }
+      ],
+      "declaration_id": "c:@F@caller#*$@S@Cell#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "kind": "free"
+      },
+      "name": "caller",
+      "parameter_type_spellings": [
+        "Cell *"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:distinct_state_labels.cpp@121@F@caller#*$@S@Cell#@cell",
+          "name": "cell",
+          "span": {
+            "end_column": 22,
+            "end_line": 3,
+            "file": "distinct_state_labels.cpp",
+            "start_column": 12,
+            "start_line": 3
+          },
+          "value_type": {
+            "kind": "pointer",
+            "pointee": {
+              "declaration_id": "c:@S@Cell",
+              "is_const": false,
+              "kind": "record",
+              "name": "Cell"
+            }
+          }
+        }
+      ],
+      "path": [
+        "caller"
+      ],
+      "return_type": {
+        "bits": 32,
+        "is_const": false,
+        "kind": "integer",
+        "signed": true,
+        "source_aliases": []
+      },
+      "span": {
+        "end_column": 65,
+        "end_line": 3,
+        "file": "distinct_state_labels.cpp",
+        "start_column": 1,
+        "start_line": 3
+      }
+    }
+  ],
+  "language": "c++",
+  "logical_source": "distinct_state_labels.cpp",
+  "preprocessor_files": [
+    {
+      "accessed_path": "$unit/distinct_state_labels.cpp",
+      "canonical_path": "$unit/distinct_state_labels.cpp"
+    }
+  ],
+  "profile": {
+    "compilation_command": [
+      "clang++",
+      "-x",
+      "c++",
+      "-std=c++20",
+      "--target=x86_64-unknown-linux-gnu",
+      "-fno-exceptions",
+      "-fno-rtti",
+      "-O2",
+      "-fno-strict-aliasing",
+      "-funsigned-char",
+      "-ffreestanding",
+      "-nostdinc",
+      "-nostdinc++",
+      "-c",
+      "distinct_state_labels.cpp",
+      "-o",
+      "distinct_state_labels.cpp.o"
+    ],
+    "compilation_directory": "$unit",
+    "compilation_file": "distinct_state_labels.cpp",
+    "exceptions": false,
+    "frontend": "clang",
+    "frontend_version": "clang version 19.1.7",
+    "rtti": false,
+    "standard": "c++20",
+    "target": "x86_64-unknown-linux-gnu"
+  },
+  "reachable_functions": [
+    {
+      "body": [
+        {
+          "initializer": {
+            "kind": "value",
+            "value": {
+              "field": {
+                "declaration_id": "c:@S@Guard@FI@cell",
+                "name": "cell",
+                "record_declaration_id": "c:@S@Guard",
+                "span": {
+                  "end_column": 62,
+                  "end_line": 2,
+                  "file": "distinct_state_labels.cpp",
+                  "start_column": 58,
+                  "start_line": 2
+                }
+              },
+              "kind": "member_load",
+              "object": {
+                "declaration_id": "c:@S@Guard@F@~Guard#@this",
+                "name": "self",
+                "span": {
+                  "end_column": 34,
+                  "end_line": 2,
+                  "file": "distinct_state_labels.cpp",
+                  "start_column": 28,
+                  "start_line": 2
+                }
+              },
+              "span": {
+                "end_column": 62,
+                "end_line": 2,
+                "file": "distinct_state_labels.cpp",
+                "start_column": 58,
+                "start_line": 2
+              },
+              "value_type": {
+                "kind": "pointer",
+                "pointee": {
+                  "declaration_id": "c:@S@Cell",
+                  "is_const": false,
+                  "kind": "record",
+                  "name": "Cell"
+                }
+              }
+            }
+          },
+          "kind": "declare",
+          "local": {
+            "declaration_id": "c:distinct_state_labels.cpp@75@S@Guard@F@~Guard#@c",
+            "name": "c",
+            "span": {
+              "end_column": 62,
+              "end_line": 2,
+              "file": "distinct_state_labels.cpp",
+              "start_column": 48,
+              "start_line": 2
+            },
+            "value_type": {
+              "kind": "pointer",
+              "pointee": {
+                "declaration_id": "c:@S@Cell",
+                "is_const": false,
+                "kind": "record",
+                "name": "Cell"
+              }
+            }
+          },
+          "span": {
+            "end_column": 63,
+            "end_line": 2,
+            "file": "distinct_state_labels.cpp",
+            "start_column": 48,
+            "start_line": 2
+          }
+        },
+        {
+          "field": {
+            "declaration_id": "c:@S@Cell@FI@value",
+            "name": "value",
+            "record_declaration_id": "c:@S@Cell",
+            "span": {
+              "end_column": 72,
+              "end_line": 2,
+              "file": "distinct_state_labels.cpp",
+              "start_column": 67,
+              "start_line": 2
+            }
+          },
+          "kind": "member_store",
+          "object": {
+            "declaration_id": "c:distinct_state_labels.cpp@75@S@Guard@F@~Guard#@c",
+            "name": "c",
+            "span": {
+              "end_column": 65,
+              "end_line": 2,
+              "file": "distinct_state_labels.cpp",
+              "start_column": 64,
+              "start_line": 2
+            }
+          },
+          "span": {
+            "end_column": 76,
+            "end_line": 2,
+            "file": "distinct_state_labels.cpp",
+            "start_column": 64,
+            "start_line": 2
+          },
+          "value": {
+            "kind": "integer_literal",
+            "span": {
+              "end_column": 76,
+              "end_line": 2,
+              "file": "distinct_state_labels.cpp",
+              "start_column": 75,
+              "start_line": 2
+            },
+            "value": "1",
+            "value_type": {
+              "bits": 32,
+              "is_const": false,
+              "kind": "integer",
+              "signed": true,
+              "source_aliases": []
+            }
+          }
+        }
+      ],
+      "declaration_id": "c:@S@Guard@F@~Guard#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "kind": "destructor",
+        "record_declaration_id": "c:@S@Guard",
+        "record_name": "Guard"
+      },
+      "name": "Guard_destructor",
+      "parameter_type_spellings": [],
+      "parameters": [
+        {
+          "declaration_id": "c:@S@Guard@F@~Guard#@this",
+          "name": "self",
+          "span": {
+            "end_column": 34,
+            "end_line": 2,
+            "file": "distinct_state_labels.cpp",
+            "start_column": 28,
+            "start_line": 2
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Guard",
+              "is_const": false,
+              "kind": "record",
+              "name": "Guard"
+            }
+          }
+        }
+      ],
+      "path": [
+        "Guard",
+        "~Guard"
+      ],
+      "return_type": {
+        "kind": "void"
+      },
+      "span": {
+        "end_column": 79,
+        "end_line": 2,
+        "file": "distinct_state_labels.cpp",
+        "start_column": 28,
+        "start_line": 2
+      }
+    }
+  ],
+  "records": [
+    {
+      "alignment_bytes": 4,
+      "byte_template_arguments": [],
+      "declaration_id": "c:@S@Cell",
+      "destructor": null,
+      "fields": [
+        {
+          "declaration_id": "c:@S@Cell@FI@value",
+          "name": "value",
+          "offset_bytes": 0,
+          "size_bytes": 4,
+          "span": {
+            "end_column": 24,
+            "end_line": 1,
+            "file": "distinct_state_labels.cpp",
+            "start_column": 15,
+            "start_line": 1
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        }
+      ],
+      "name": "Cell",
+      "path": [
+        "Cell"
+      ],
+      "size_bytes": 4,
+      "span": {
+        "end_column": 27,
+        "end_line": 1,
+        "file": "distinct_state_labels.cpp",
+        "start_column": 1,
+        "start_line": 1
+      }
+    },
+    {
+      "alignment_bytes": 8,
+      "byte_template_arguments": [],
+      "declaration_id": "c:@S@Guard",
+      "destructor": {
+        "declaration_id": "c:@S@Guard@F@~Guard#",
+        "name": "Guard_destructor",
+        "span": {
+          "end_column": 34,
+          "end_line": 2,
+          "file": "distinct_state_labels.cpp",
+          "start_column": 28,
+          "start_line": 2
+        }
+      },
+      "fields": [
+        {
+          "declaration_id": "c:@S@Guard@FI@cell",
+          "name": "cell",
+          "offset_bytes": 0,
+          "size_bytes": 8,
+          "span": {
+            "end_column": 26,
+            "end_line": 2,
+            "file": "distinct_state_labels.cpp",
+            "start_column": 16,
+            "start_line": 2
+          },
+          "value_type": {
+            "kind": "pointer",
+            "pointee": {
+              "declaration_id": "c:@S@Cell",
+              "is_const": false,
+              "kind": "record",
+              "name": "Cell"
+            }
+          }
+        }
+      ],
+      "name": "Guard",
+      "path": [
+        "Guard"
+      ],
+      "size_bytes": 8,
+      "span": {
+        "end_column": 81,
+        "end_line": 2,
+        "file": "distinct_state_labels.cpp",
+        "start_column": 1,
+        "start_line": 2
+      }
+    }
+  ],
+  "schema": 61
+}

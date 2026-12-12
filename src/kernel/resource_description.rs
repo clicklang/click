@@ -5,8 +5,8 @@
 //! of ownership. Consumers must check an owned instance separately.
 
 use super::{
-    AlgebraicValue, PureFactContext, ResourceArguments, ResourceFieldSchema, ResourceInstance,
-    Variable,
+    AlgebraicValue, InstanceId, PureFactContext, ResourceArguments, ResourceFieldSchema,
+    ResourceInstance, Variable,
 };
 use std::sync::Arc;
 
@@ -29,7 +29,7 @@ struct ResourceDescriptionData {
 /// the same assertion.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct ResourceReference {
-    identity: Variable,
+    identity: InstanceId,
     description: ResourceDescription,
 }
 
@@ -41,7 +41,7 @@ impl ResourceReference {
         }
     }
 
-    pub fn identity(&self) -> Variable {
+    pub fn identity(&self) -> InstanceId {
         self.identity
     }
 
@@ -78,7 +78,12 @@ impl ResourceReference {
                 );
                 continue;
             }
-            let arguments = description.arguments().iter().map(&mut map).collect();
+            let arguments = description
+                .arguments()
+                .native_values()
+                .iter()
+                .map(&mut map)
+                .collect();
             let resource_arguments = description
                 .resource_arguments()
                 .iter()
@@ -122,7 +127,7 @@ impl ResourceReference {
             if !seen.insert(Arc::as_ptr(&description.0) as usize) {
                 continue;
             }
-            for argument in description.arguments() {
+            for argument in description.arguments().native_values().iter() {
                 visit(argument);
             }
             pending.extend(description.resource_arguments());
@@ -153,7 +158,7 @@ impl ResourceDescription {
 
     pub(crate) fn map_values(&self, map: impl FnMut(&AlgebraicValue) -> AlgebraicValue) -> Self {
         let reference = ResourceReference {
-            identity: Variable(0),
+            identity: InstanceId::from_variable(Variable(0)),
             description: self.clone(),
         };
         ResourceReference::map_captured_values(&[reference], map)[0]
@@ -163,7 +168,7 @@ impl ResourceDescription {
 
     pub(crate) fn visit_values(&self, visit: impl FnMut(&AlgebraicValue)) {
         let reference = ResourceReference {
-            identity: Variable(0),
+            identity: InstanceId::from_variable(Variable(0)),
             description: self.clone(),
         };
         ResourceReference::visit_captured_values(&[reference], visit);
@@ -189,10 +194,10 @@ impl ResourceDescription {
     pub fn with_population_arity(self, arity: usize) -> Result<Self, &'static str> {
         if arity < 2
             || self.arguments().len() != 1
-            || !matches!(
-                self.arguments()[0],
-                AlgebraicValue::C(super::CValue::Pointer(_))
-            )
+            || !self
+                .arguments()
+                .program_value(0)
+                .is_some_and(|value| value.pointer().is_some())
             || !self.resource_arguments().is_empty()
         {
             return Err("population authority supports R(anchor, _, ...) scopes");
@@ -206,11 +211,28 @@ impl ResourceDescription {
         })))
     }
 
+    /// The population authority over the scope `family(anchor)`, or
+    /// `family(anchor, _, ...)` with `population_arity` arguments. Contract
+    /// clauses and proof resource subjects both construct authority here.
+    pub fn population_authority(
+        family: String,
+        anchor: ResourceArguments,
+        schema: ResourceFieldSchema,
+        population_arity: Option<usize>,
+    ) -> Result<super::Resource, &'static str> {
+        let description = Self::new(family, anchor, schema);
+        let description = match population_arity {
+            Some(arity) => description.with_population_arity(arity)?,
+            None => description,
+        };
+        Ok(super::Resource::PopulationAuthority(description))
+    }
+
     pub fn population_arity(&self) -> Option<usize> {
         self.0.population_arity
     }
 
-    pub fn arguments(&self) -> &[AlgebraicValue] {
+    pub fn arguments(&self) -> &ResourceArguments {
         &self.0.arguments
     }
 
@@ -241,7 +263,7 @@ impl ResourceDescription {
                 .zip(instance.arguments())
                 .all(|(left, right)| {
                     left == right
-                        || super::resource_arguments_proven_equal(left, right, assumptions)
+                        || super::resource_field_values_proven_equal(left, right, assumptions)
                 })
     }
 }
@@ -249,17 +271,53 @@ impl ResourceDescription {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{CType, ResourceFieldType, Variable, int32};
+    use crate::kernel::{ProgramType, ResourceFieldType, Variable, int32};
     use std::collections::BTreeSet;
     use std::hash::{Hash, Hasher};
 
+    #[test]
+    fn population_anchor_refuses_a_retained_machine_value_without_export() {
+        use crate::kernel::{
+            KernelTerm, KernelTermExport, MachineBinaryOp, MachineIntegerType, StoredResourceField,
+            VerificationSession,
+        };
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let operand = KernelTerm::variable(
+            crate::kernel::KernelType::Program(ProgramType::Int32),
+            Variable(938211),
+        );
+        let root = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Add,
+            [operand, KernelTerm::machine_word(format, 1)],
+        );
+        let field = StoredResourceField::from_program(root.clone().into());
+        let arguments = ResourceArguments::from_stored([field]);
+        let exports = KernelTermExport::machine_export_count();
+        let description = ResourceDescription::new(
+            "pool".into(),
+            arguments,
+            ResourceFieldSchema::new(vec![]).unwrap(),
+        );
+        assert_eq!(
+            description.with_population_arity(2).unwrap_err(),
+            "population authority supports R(anchor, _, ...) scopes"
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!root.has_cached_machine_leaf());
+    }
+
     fn instance(identity: u64, family: &str, argument: u32, observed: u32) -> ResourceInstance {
         ResourceInstance::new(
-            Variable(identity),
+            InstanceId::from_variable(Variable(identity)),
             family.into(),
             vec![int32(argument).into()].into(),
-            ResourceFieldSchema::new(vec![("value".into(), ResourceFieldType::C(CType::Int32))])
-                .unwrap(),
+            ResourceFieldSchema::new(vec![(
+                "value".into(),
+                ResourceFieldType::Program(ProgramType::Int32),
+            )])
+            .unwrap(),
             vec![int32(observed).into()].into(),
         )
         .unwrap()
@@ -311,9 +369,11 @@ mod tests {
             ResourceDescription::from_instance(&instance(3, "state", 8, 10))
         );
         let mut different_schema = later;
-        different_schema.schema =
-            ResourceFieldSchema::new(vec![("other".into(), ResourceFieldType::C(CType::Int32))])
-                .unwrap();
+        different_schema.schema = ResourceFieldSchema::new(vec![(
+            "other".into(),
+            ResourceFieldType::Program(ProgramType::Int32),
+        )])
+        .unwrap();
         assert_ne!(
             description,
             ResourceDescription::from_instance(&different_schema)
@@ -343,27 +403,29 @@ mod tests {
     #[test]
     fn contract_identity_includes_resource_arguments() {
         use crate::kernel::{
-            CResourceAccessMode, CResourceSnapshot, CResourceSpec, CResourceTransferRole,
-            ResourceFamily,
+            ResourceAccessMode, ResourceFamily, ResourceSpec, ResourceStateSource,
+            ResourceTransferRole,
         };
-        let spec = CResourceSpec::declared(
+        let spec = ResourceSpec::declared(
             ResourceFamily::Composite,
-            CResourceAccessMode::Own,
+            ResourceAccessMode::Own,
             "wrapper".into(),
             vec![],
             vec![],
-            CResourceTransferRole::Borrow,
-            CResourceSnapshot::Current,
+            ResourceTransferRole::Borrow,
+            ResourceStateSource::Current,
         )
         .unwrap();
-        let first = spec.clone().with_resource_arguments(vec![Variable(1)]);
-        let second = spec.with_resource_arguments(vec![Variable(2)]);
+        let first = spec
+            .clone()
+            .with_resource_arguments(vec![InstanceId::from_variable(Variable(1))]);
+        let second = spec.with_resource_arguments(vec![InstanceId::from_variable(Variable(2))]);
         assert!(
-            CResourceSpec::quantified(
-                crate::kernel::CExpression::Value(int32(1)),
+            ResourceSpec::quantified(
+                crate::kernel::ProgramExpression::value(int32(1)),
                 first.clone(),
-                CResourceTransferRole::Borrow,
-                CResourceSnapshot::Current,
+                ResourceTransferRole::Borrow,
+                ResourceStateSource::Current,
             )
             .is_err()
         );
@@ -374,13 +436,13 @@ mod tests {
 
     #[test]
     fn containing_a_reference_does_not_own_its_target() {
-        use crate::kernel::{CResource, CResourceFact, ResourceContext};
+        use crate::kernel::{Resource, ResourceContext, ResourceFact};
         let target = instance(1, "cell", 7, 10);
         let wrapper = instance(2, "wrapper", 7, 0)
             .with_resource_arguments(vec![ResourceReference::from_instance(&target)]);
         let context = ResourceContext::new()
             .try_compose_with_fact(
-                CResourceFact::own(CResource::Instance(wrapper)),
+                ResourceFact::own(Resource::Instance(wrapper)),
                 &PureFactContext::new(),
             )
             .unwrap();
@@ -389,7 +451,7 @@ mod tests {
 
     #[test]
     fn descriptions_and_ownership_matching_do_not_erase_resource_arguments() {
-        use crate::kernel::{CResource, CResourceFact, ResourceContext};
+        use crate::kernel::{Resource, ResourceContext, ResourceFact};
         let target = instance(1, "cell", 7, 10);
         let other_target = instance(2, "cell", 7, 10);
         let wrapper = instance(3, "wrapper", 7, 0)
@@ -400,23 +462,18 @@ mod tests {
         assert!(
             !ResourceDescription::from_instance(&wrapper).matches_instance(&wrong, &assumptions)
         );
-        assert!(
-            !crate::kernel::memory_provenance::c_resources_directly_match(
-                &CResource::Instance(wrapper.clone()),
-                &CResource::Instance(wrong.clone()),
-                &assumptions,
-            )
-        );
+        assert!(!crate::kernel::memory_history::resources_directly_match(
+            &Resource::Instance(wrapper.clone()),
+            &Resource::Instance(wrong.clone()),
+            &assumptions,
+        ));
         let context = ResourceContext::new()
-            .try_compose_with_fact(
-                CResourceFact::own(CResource::Instance(wrapper)),
-                &assumptions,
-            )
+            .try_compose_with_fact(ResourceFact::own(Resource::Instance(wrapper)), &assumptions)
             .unwrap();
         assert!(
             context
                 .without_fact_incrementally(
-                    &CResourceFact::own(CResource::Instance(wrong)),
+                    &ResourceFact::own(Resource::Instance(wrong)),
                     &assumptions,
                 )
                 .is_none()

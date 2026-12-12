@@ -20,8 +20,8 @@ int32 inside(int32 x) {
 verifying "execute_split_inside_a_c_if_refuses_a_false_claim.c";
 
 int32 helper(int32 x) throws int32 {
-    ensures result == x by auto();
-    exceptional ensures exception == 7 by auto();
+    ensures result == x;
+    exceptional ensures exception == 7;
 }
 
 int32 inside(int32 x) throws int32 {
@@ -31,5 +31,5 @@ int32 inside(int32 x) throws int32 {
 ```
 
 ```expect
-fail: did not retain a complete proof for `inside.exceptional_ensures_0`
+fail: did not retain a complete proof for `10:5 (in inside)`
 ```

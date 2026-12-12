@@ -28,24 +28,16 @@ void wipe(int32 a[], int32 n) {
         invariant 0 <= i;
         invariant i <= n;
         owns a[0..n];
-        initialize by { simp(); }
-        preserve by {
+        initialize by { close(); }
+        maintain by {
             step();
             step();
-            close_invariants();
         }
     }
-    transport(
-        forall (k: int32) { 0 <= k and k < n implies old(a[k]) == old(a[k]) },
-        forall (k: int32) { 0 <= k and k < n implies a[k] == old(a[k]) }
-    ) using {
-        forall (k: int32) { 0 <= k and k < n implies old(a[k]) == old(a[k]) };
-    };
-    execute();
-    simp();
+    have forall (k: int32) { 0 <= k and k < n implies a[k] == old(a[k]) } by { close(); }
 }
 ```
 
 ```expect
-fail: quantified frame: a leaf was not carried
+fail: `close()` failed
 ```

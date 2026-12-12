@@ -24,17 +24,22 @@ fn nominal_return_class(definition: &ClickFunctionDefinition) -> Option<&CAccess
 }
 
 impl ClickType {
-    pub(super) fn from_object_pointer_class(c_type: C0Type, class: &CAccessClass) -> Self {
+    pub(super) fn from_object_pointer_class(
+        interface_type: InterfaceType,
+        class: &CAccessClass,
+    ) -> Self {
         let tag = match class {
-            CAccessClass::Struct(class) if c_type == C0Type::Int32Pointer => class.tag(),
+            CAccessClass::Struct(class) if interface_type == InterfaceType::Int32Pointer => {
+                class.tag()
+            }
             CAccessClass::Pointer {
                 base: CPointeeBase::Struct(class),
                 depth: 1,
-            } if c_type == C0Type::Int32PointerPointer => class.tag(),
-            _ => return Self::C(c_type),
+            } if interface_type == InterfaceType::Int32PointerPointer => class.tag(),
+            _ => return Self::Program(interface_type),
         };
         Self::CObjectPointer {
-            c_type,
+            interface_type,
             struct_name: tag.to_string(),
         }
     }
@@ -42,9 +47,9 @@ impl ClickType {
     pub(super) fn pointer_object_class(&self) -> Option<CAccessClass> {
         match self {
             Self::CObjectPointer {
-                c_type,
+                interface_type,
                 struct_name,
-            } => struct_pointer_class(*c_type, struct_name),
+            } => struct_pointer_class(*interface_type, struct_name),
             _ => None,
         }
     }
@@ -52,8 +57,13 @@ impl ClickType {
 
 impl ClickFunctionDefinition {
     pub(super) fn return_type_with_object_class(&self) -> ClickType {
-        match (self.return_type().c_type(), self.return_object_class()) {
-            (Some(c_type), Some(class)) => ClickType::from_object_pointer_class(c_type, class),
+        match (
+            self.return_type().interface_type(),
+            self.return_object_class(),
+        ) {
+            (Some(interface_type), Some(class)) => {
+                ClickType::from_object_pointer_class(interface_type, class)
+            }
             _ => self.return_type().clone(),
         }
     }
@@ -62,18 +72,18 @@ impl ClickFunctionDefinition {
 impl FunctionParameter {
     pub(super) fn click_type_with_object_class(&self) -> ClickType {
         match self.pointer_object_class() {
-            Some(class) => ClickType::from_object_pointer_class(self.c_type(), &class),
+            Some(class) => ClickType::from_object_pointer_class(self.interface_type(), &class),
             None => self.click_type().clone(),
         }
     }
 
     pub(super) fn pointer_object_class(&self) -> Option<CAccessClass> {
-        struct_pointer_class(self.click_type().c_type()?, self.struct_name()?)
+        struct_pointer_class(self.click_type().interface_type()?, self.struct_name()?)
     }
 }
 
-fn struct_pointer_class(c_type: C0Type, name: &str) -> Option<CAccessClass> {
-    let pointee = c_type.pointee_type()?;
+fn struct_pointer_class(interface_type: InterfaceType, name: &str) -> Option<CAccessClass> {
+    let pointee = interface_type.pointee_type()?;
     let class = CStructClass::opaque(name.to_string());
     Some(if pointee.is_pointer() {
         CAccessClass::Pointer {
@@ -88,14 +98,14 @@ fn struct_pointer_class(c_type: C0Type, name: &str) -> Option<CAccessClass> {
 impl AlgebraicFieldType {
     pub(super) fn pointer_object_class(&self) -> Option<CAccessClass> {
         let Self::C {
-            c_type,
+            interface_type,
             struct_name: Some(name),
             ..
         } = self
         else {
             return None;
         };
-        struct_pointer_class(*c_type, name)
+        struct_pointer_class(*interface_type, name)
     }
 }
 
@@ -161,7 +171,9 @@ impl Analysis<'_> {
             self.results.insert(name.to_string(), result.clone());
             return result;
         }
-        if !(matches!(definition.return_type(), ClickType::C(ty) | ClickType::CObjectPointer { c_type: ty, .. } if ty.is_object_pointer())
+        // A library primitive operation has no body to derive an origin from.
+        let body = definition.body()?;
+        if !(matches!(definition.return_type(), ClickType::Program(ty) | ClickType::CObjectPointer { interface_type: ty, .. } if ty.is_object_pointer())
             || matches!(definition.return_type(), ClickType::Parameter(_)))
             || !self.active.insert(name.to_string())
         {
@@ -173,7 +185,7 @@ impl Analysis<'_> {
             .enumerate()
             .map(|(index, parameter)| {
                 let origin =
-                    (matches!(parameter.click_type(), ClickType::C(ty) | ClickType::CObjectPointer { c_type: ty, .. } if ty.is_object_pointer())
+                    (matches!(parameter.click_type(), ClickType::Program(ty) | ClickType::CObjectPointer { interface_type: ty, .. } if ty.is_object_pointer())
                         || matches!(parameter.click_type(), ClickType::Parameter(_)))
                     .then(|| {
                         Arc::new(PurePointerResult {
@@ -184,36 +196,46 @@ impl Analysis<'_> {
                 (parameter.name().to_string(), origin)
             })
             .collect();
-        let result = self.expression(definition.body(), &mut bindings);
+        let result = self.expression(body, &mut bindings);
         self.active.remove(name);
         self.results.insert(name.to_string(), result.clone());
         result
     }
 
-    fn c_expression(expression: &CExpression, bindings: &BTreeMap<String, Origins>) -> Origins {
+    fn program_expression(
+        expression: &ProgramExpression,
+        bindings: &BinderMap<Origins>,
+    ) -> Origins {
         match expression {
-            CExpression::Variable(name) => bindings.get(name).cloned().flatten(),
-            CExpression::Value(CValue::Pointer(p)) if p.is_null() => Some(null_origins()),
-            CExpression::Value(CValue::Int32(bits)) if bits.as_const() == Some(0) => {
+            ProgramExpression::Variable(name) => name.named_in(bindings).cloned().flatten(),
+            ProgramExpression::Value(literal_value)
+                if let Some(p) = literal_value.value().pointer()
+                    && p.is_null() =>
+            {
                 Some(null_origins())
             }
-            CExpression::Cast {
+            ProgramExpression::Value(bits)
+                if bits.int32_word().and_then(|word| word.word32_constant()) == Some(0) =>
+            {
+                Some(null_origins())
+            }
+            ProgramExpression::Cast {
                 expression,
                 target_type,
                 ..
-            } if target_type.is_pointer() => Self::c_expression(expression, bindings),
+            } if target_type.is_pointer() => Self::program_expression(expression, bindings),
             _ => None,
         }
     }
 
     fn expression(
         &mut self,
-        expression: &ContractExpression,
-        bindings: &mut BTreeMap<String, Origins>,
+        expression: &SyntaxTerm,
+        bindings: &mut BinderMap<Origins>,
     ) -> Origins {
         // One lexical context per source expression. Reusing the origin when
         // validating enclosing calls avoids revisiting nested argument trees.
-        let key = expression as *const ContractExpression as usize;
+        let key = expression as *const SyntaxTerm as usize;
         if let Some(origin) = self.expressions.get(&key) {
             return origin.clone();
         }
@@ -225,20 +247,22 @@ impl Analysis<'_> {
 
     fn expression_inner(
         &mut self,
-        expression: &ContractExpression,
-        bindings: &mut BTreeMap<String, Origins>,
+        expression: &SyntaxTerm,
+        bindings: &mut BinderMap<Origins>,
     ) -> Origins {
         match expression {
-            ContractExpression::IntegerLiteral(value) if value == "0" => Some(null_origins()),
-            ContractExpression::Binding(name) | ContractExpression::CBinding(name) => {
+            SyntaxTerm::IntegerLiteral(value) if value == "0" => Some(null_origins()),
+            SyntaxTerm::Binding(name) | SyntaxTerm::ProgramBinding(name) => {
                 bindings.get(name).cloned().flatten()
             }
-            ContractExpression::CFragment(expression) => Self::c_expression(expression, bindings),
-            ContractExpression::CUnary {
+            SyntaxTerm::ProgramExpression(expression) => {
+                Self::program_expression(expression, bindings)
+            }
+            SyntaxTerm::CUnary {
                 operand,
-                lowered: CExpression::Cast { target_type, .. },
+                op: CUnaryOp::Cast(CastShape { target_type, .. }),
             } if target_type.is_object_pointer() => self.expression(operand, bindings),
-            ContractExpression::If {
+            SyntaxTerm::If {
                 then_branch,
                 else_branch,
                 ..
@@ -250,7 +274,7 @@ impl Analysis<'_> {
                 );
                 Some(Arc::new(result))
             }
-            ContractExpression::Let {
+            SyntaxTerm::Let {
                 name, value, body, ..
             } => {
                 let value = self.expression(value, bindings);
@@ -259,7 +283,7 @@ impl Analysis<'_> {
                 restore(bindings, name, previous);
                 result
             }
-            ContractExpression::AlgebraicMatch { arms, .. } => {
+            SyntaxTerm::AlgebraicMatch { arms, .. } => {
                 let mut result = (*null_origins()).clone();
                 for arm in arms {
                     let model = *self.models.get(arm.type_name.as_str())?;
@@ -285,7 +309,7 @@ impl Analysis<'_> {
                 }
                 (!arms.is_empty()).then(|| Arc::new(result))
             }
-            ContractExpression::Call { name, arguments } => {
+            SyntaxTerm::Call { name, arguments } => {
                 let callee = self.function(name)?;
                 let mut result = PurePointerResult {
                     classes: callee.classes.clone(),
@@ -304,9 +328,9 @@ impl Analysis<'_> {
     }
 }
 
-fn restore(bindings: &mut BTreeMap<String, Origins>, name: &str, previous: Option<Origins>) {
+fn restore(bindings: &mut BinderMap<Origins>, name: &SurfaceBinder, previous: Option<Origins>) {
     if let Some(previous) = previous {
-        bindings.insert(name.to_string(), previous);
+        bindings.insert(name, previous);
     } else {
         bindings.remove(name);
     }
@@ -320,7 +344,7 @@ impl Analysis<'_> {
             .enumerate()
             .map(|(index, parameter)| {
                 let origin =
-                    (matches!(parameter.click_type(), ClickType::C(ty) | ClickType::CObjectPointer { c_type: ty, .. } if ty.is_object_pointer())
+                    (matches!(parameter.click_type(), ClickType::Program(ty) | ClickType::CObjectPointer { interface_type: ty, .. } if ty.is_object_pointer())
                         || matches!(parameter.click_type(), ClickType::Parameter(_)))
                     .then(|| {
                         Arc::new(PurePointerResult {
@@ -331,24 +355,21 @@ impl Analysis<'_> {
                 (parameter.name().to_string(), origin)
             })
             .collect();
-        self.check_expression(definition.body(), &mut bindings, definition)?;
+        let Some(body) = definition.body() else {
+            return Ok(());
+        };
+        self.check_expression(body, &mut bindings, definition)?;
         if let Some(class) = nominal_return_class(definition) {
-            self.require_class(
-                definition.body(),
-                class,
-                &mut bindings,
-                definition,
-                "return value",
-            )?;
+            self.require_class(body, class, &mut bindings, definition, "return value")?;
         }
         Ok(())
     }
 
     fn require_class(
         &mut self,
-        expression: &ContractExpression,
+        expression: &SyntaxTerm,
         class: &CAccessClass,
-        bindings: &mut BTreeMap<String, Origins>,
+        bindings: &mut BinderMap<Origins>,
         definition: &ClickFunctionDefinition,
         place: &str,
     ) -> Result<(), String> {
@@ -377,13 +398,32 @@ impl Analysis<'_> {
 
     fn check_expression(
         &mut self,
-        expression: &ContractExpression,
-        bindings: &mut BTreeMap<String, Origins>,
+        expression: &SyntaxTerm,
+        bindings: &mut BinderMap<Origins>,
         definition: &ClickFunctionDefinition,
     ) -> Result<(), String> {
         crate::instrumentation::record_deterministic_work(1);
         match expression {
-            ContractExpression::AlgebraicConstructor {
+            SyntaxTerm::IntegerContext(value) => {
+                self.check_expression(value, bindings, definition)?;
+            }
+
+            SyntaxTerm::Proposition(proposition) => {
+                self.check_proposition(proposition, bindings, definition)?
+            }
+            SyntaxTerm::Resource(_) => {}
+            SyntaxTerm::Lambda { body, .. } => self.check_expression(body, bindings, definition)?,
+            SyntaxTerm::Apply {
+                function,
+                arguments,
+            } => {
+                self.check_expression(function, bindings, definition)?;
+                for argument in arguments {
+                    self.check_expression(argument, bindings, definition)?;
+                }
+            }
+
+            SyntaxTerm::AlgebraicConstructor {
                 algebraic_type,
                 variant,
                 arguments,
@@ -412,7 +452,17 @@ impl Analysis<'_> {
                     self.check_expression(argument, bindings, definition)?;
                 }
             }
-            ContractExpression::Call { name, arguments } => {
+            SyntaxTerm::MethodCall {
+                receiver,
+                arguments,
+                ..
+            } => {
+                self.check_expression(receiver, bindings, definition)?;
+                for argument in arguments {
+                    self.check_expression(argument, bindings, definition)?;
+                }
+            }
+            SyntaxTerm::Call { name, arguments } => {
                 if let Some(callee) = self
                     .functions
                     .get(generic_instance_source_name(name))
@@ -434,7 +484,7 @@ impl Analysis<'_> {
                     self.check_expression(argument, bindings, definition)?;
                 }
             }
-            ContractExpression::AlgebraicMatch { scrutinee, arms } => {
+            SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
                 self.check_expression(scrutinee, bindings, definition)?;
                 for arm in arms {
                     let fields = self
@@ -463,7 +513,7 @@ impl Analysis<'_> {
                     checked?;
                 }
             }
-            ContractExpression::Let {
+            SyntaxTerm::Let {
                 name, value, body, ..
             } => {
                 self.check_expression(value, bindings, definition)?;
@@ -473,7 +523,7 @@ impl Analysis<'_> {
                 restore(bindings, name, previous);
                 checked?;
             }
-            ContractExpression::If {
+            SyntaxTerm::If {
                 condition,
                 then_branch,
                 else_branch,
@@ -482,7 +532,7 @@ impl Analysis<'_> {
                 self.check_expression(then_branch, bindings, definition)?;
                 self.check_expression(else_branch, bindings, definition)?;
             }
-            ContractExpression::RangeFold {
+            SyntaxTerm::RangeFold {
                 start,
                 end,
                 initial,
@@ -502,98 +552,109 @@ impl Analysis<'_> {
                 restore(bindings, accumulator, old_accumulator);
                 checked?;
             }
-            ContractExpression::CUnary { operand: inner, .. }
-            | ContractExpression::Negate(inner)
-            | ContractExpression::BitwiseNot(inner)
-            | ContractExpression::Old(inner)
-            | ContractExpression::At {
+            SyntaxTerm::CUnary { operand: inner, .. }
+            | SyntaxTerm::MemoryLoad { pointer: inner, .. }
+            | SyntaxTerm::Negate(inner)
+            | SyntaxTerm::BitwiseNot(inner)
+            | SyntaxTerm::Old(inner)
+            | SyntaxTerm::Exact(inner)
+            | SyntaxTerm::At {
                 expression: inner, ..
             }
-            | ContractExpression::Field { base: inner, .. } => {
+            | SyntaxTerm::Field { base: inner, .. } => {
                 self.check_expression(inner, bindings, definition)?;
             }
-            binary_contract_expression!(left, right)
-            | ContractExpression::SequenceConcat(left, right) => {
+            binary_contract_expression!(left, right) | SyntaxTerm::SequenceConcat(left, right) => {
                 self.check_expression(left, bindings, definition)?;
                 self.check_expression(right, bindings, definition)?;
             }
-            ContractExpression::SequenceLiteral(values) => {
+            SyntaxTerm::SequenceLiteral(values) => {
                 for value in values {
                     self.check_expression(value, bindings, definition)?;
                 }
             }
-            ContractExpression::ArrayIndex { base, indexes, .. } => {
+            SyntaxTerm::ArrayIndex { base, indexes, .. } => {
                 self.check_expression(base, bindings, definition)?;
                 for index in indexes {
                     self.check_expression(index, bindings, definition)?;
                 }
             }
-            ContractExpression::ResourceCount(resource) => {
+            SyntaxTerm::ResourceCount(resource) => {
                 if let ResourceClause::Declared { arguments, .. } = resource.as_ref() {
                     for argument in arguments {
                         self.check_expression(argument, bindings, definition)?;
                     }
                 }
             }
-            ContractExpression::IntegerLiteral(_)
-            | ContractExpression::QualifiedC { .. }
-            | ContractExpression::ResourceField(_)
-            | ContractExpression::ResourceWildcard
-            | ContractExpression::AlgebraicVariable { .. }
-            | ContractExpression::Binding(_)
-            | ContractExpression::CBinding(_)
-            | ContractExpression::CFragment(_) => {}
+            SyntaxTerm::IntegerLiteral(_)
+            | SyntaxTerm::QualifiedC { .. }
+            | SyntaxTerm::ResourceField(_)
+            | SyntaxTerm::ResourceWildcard
+            | SyntaxTerm::AlgebraicVariable { .. }
+            | SyntaxTerm::Binding(_)
+            | SyntaxTerm::ProgramBinding(_)
+            | SyntaxTerm::RegionResult(_)
+            | SyntaxTerm::RegionAllocation(_)
+            | SyntaxTerm::RegionParameter { .. }
+            | SyntaxTerm::ProgramExpression(_) => {}
         }
         Ok(())
     }
 
     fn check_proposition(
         &mut self,
-        proposition: &ClickProposition,
-        bindings: &mut BTreeMap<String, Origins>,
+        proposition: &SyntaxProposition,
+        bindings: &mut BinderMap<Origins>,
         definition: &ClickFunctionDefinition,
     ) -> Result<(), String> {
         match proposition {
-            ClickProposition::Comparison { left, right, .. } => {
+            SyntaxProposition::Value(expression) => {
+                self.check_expression(expression, bindings, definition)?;
+            }
+            SyntaxProposition::Comparison { left, right, .. } => {
                 self.check_expression(left, bindings, definition)?;
                 self.check_expression(right, bindings, definition)?;
             }
-            ClickProposition::FloatClassification { expression, .. }
-            | ClickProposition::Defined { expression } => {
+            SyntaxProposition::FloatClassification { expression, .. }
+            | SyntaxProposition::Defined { expression }
+            | SyntaxProposition::IsA {
+                pointer: expression,
+                ..
+            } => {
                 self.check_expression(expression, bindings, definition)?;
             }
-            ClickProposition::PredicateCall { arguments, .. } => {
+            SyntaxProposition::PredicateCall { arguments, .. } => {
                 for argument in arguments {
                     self.check_expression(argument, bindings, definition)?;
                 }
             }
-            ClickProposition::And(left, right)
-            | ClickProposition::Or(left, right)
-            | ClickProposition::Implies(left, right) => {
+            SyntaxProposition::And(left, right)
+            | SyntaxProposition::Or(left, right)
+            | SyntaxProposition::Implies(left, right) => {
                 self.check_proposition(left, bindings, definition)?;
                 self.check_proposition(right, bindings, definition)?;
             }
-            ClickProposition::Not(body)
-            | ClickProposition::At {
+            SyntaxProposition::Not(body)
+            | SyntaxProposition::At {
                 proposition: body, ..
             } => {
                 self.check_proposition(body, bindings, definition)?;
             }
-            ClickProposition::ForAll { name, body, .. }
-            | ClickProposition::Exists { name, body, .. } => {
+            SyntaxProposition::ForAll { name, body, .. }
+            | SyntaxProposition::Exists { name, body, .. } => {
                 let previous = bindings.insert(name.clone(), None);
                 let checked = self.check_proposition(body, bindings, definition);
                 restore(bindings, name, previous);
                 checked?;
             }
-            ClickProposition::RangeAll {
+            SyntaxProposition::RangeAll {
                 start,
                 end,
                 item,
                 body,
                 ..
             }
-            | ClickProposition::RangeAny {
+            | SyntaxProposition::RangeAny {
                 start,
                 end,
                 item,
@@ -609,9 +670,10 @@ impl Analysis<'_> {
             }
             // These query resources; their arguments cannot return a value
             // into the enclosing function's result or lexical bindings.
-            ClickProposition::Separate { .. }
-            | ClickProposition::Contains { .. }
-            | ClickProposition::Loadable { .. } => {}
+            SyntaxProposition::Separate { .. }
+            | SyntaxProposition::ResourceViewable { .. }
+            | SyntaxProposition::Contains { .. }
+            | SyntaxProposition::Loadable { .. } => {}
         }
         Ok(())
     }

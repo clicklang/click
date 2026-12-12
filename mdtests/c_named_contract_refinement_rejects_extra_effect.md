@@ -19,9 +19,9 @@ theorem wide_effect_is_first_cell_effect(
 ) {
     requires WideEffect(callback);
     ensures FirstCellEffect(callback) by {
-        unfold(WideEffect);
-        unfold(FirstCellEffect);
-        simp();
+        reveal(WideEffect(callback));
+        reveal(FirstCellEffect(callback));
+        close();
     }
 }
 ```

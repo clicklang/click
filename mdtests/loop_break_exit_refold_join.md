@@ -8,16 +8,14 @@ binder's model and two of the cells it owns differ between the loop's exits.
 A23 refused the loop here, because its exits reached different states. They are
 now joined through the binder: `t` is rebound at each exit by family and
 argument equality, its model becomes one fresh name, the two link cells become
-fresh values, and each exit contributes the equations pinning them as its own
-disjunct. What *every* exit states — that the root is a real node — survives
-the join as an ordinary fact, which is what this postcondition reads.
+fresh values. Every exit states that the root is a real node, so this
+postcondition can use that fact after the join.
 
 Both ways out of the body are `break`s, so the back edge is unreachable and the
 constant `decreases 0;` ranks the loop with nothing to prove beyond its own
 nonnegativity.
 
-A claim that has to distinguish the exits reads the exported disjunction with
-`cases`; see
+For an example where both exits establish a disjunctive claim, see
 [`loop_break_exit_binder_model_join.md`](loop_break_exit_binder_model_join.md).
 
 ```c filename=maybe_swap.c
@@ -87,10 +85,10 @@ struct tree_node* maybe_swap(struct tree_node* root, int flag) {
         owns t: tree_at(root);
         invariant t.model != HeapTree::Empty;
 
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             match t.model {
-                HeapTree::Empty => { contradiction(t.model == HeapTree::Empty); },
+                HeapTree::Empty => { close(); },
                 HeapTree::Node(node, value, left_model, right_model) => {
                     let { left: lt, right: rt } = unfold(t);
                     step();
@@ -100,16 +98,18 @@ struct tree_node* maybe_swap(struct tree_node* root, int flag) {
                         step();
                         step();
                         let t = fold(tree_at(root), {
-                            model: HeapTree::Node(node, value, left_model, right_model)
-                        }, { left: lt, right: rt });
+                            model: HeapTree::Node(node, value, left_model, right_model),
+                            left: lt, right: rt
+                        });
                         step();
                     } else {
                         step();
                         step();
                         step();
                         let t = fold(tree_at(root), {
-                            model: HeapTree::Node(node, value, right_model, left_model)
-                        }, { left: rt, right: lt });
+                            model: HeapTree::Node(node, value, right_model, left_model),
+                            left: rt, right: lt
+                        });
                         step();
                     }
                 },
@@ -117,7 +117,7 @@ struct tree_node* maybe_swap(struct tree_node* root, int flag) {
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 

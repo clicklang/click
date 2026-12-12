@@ -6,9 +6,9 @@ explicit proof script without changing the claim being proved.
 
 The workflow is:
 
-1. Verify the target and retain the proof provenance attributed to the
+1. Verify the target and retain the proof lineage attributed to the
    selected smart proof site.
-2. Extract the surface-expressible explicit operations from that provenance.
+2. Extract the surface-expressible explicit operations from that lineage.
 3. Render the operations as Surface Click.
 4. Replace the selected proof site in output or in place.
 5. Verify the complete rewritten source through the ordinary verification
@@ -33,10 +33,9 @@ expansion retains that module with an explicit import when the certificate
 uses a bare declaration name, including resource names such as `cstr_at`.
 A theorem application with no declared prerequisites
 and value arguments is already a simple operation and is not an automation
-site for audit or profile. Produced application certificates retain their
-explicit `using` block, including an empty block: an empty list alone does not
-mean that the theorem declares no prerequisites. Computed arguments retain their definedness obligations
-and may still need premise search.
+site for audit or profile. When `deduce` discovers a theorem application, expansion writes the
+application and any proofs needed for its prerequisites, including the
+definedness of computed arguments.
 
 Expansion removes planning and search from that site, which improves
 reproducibility, makes the chosen operations reviewable, and should recover

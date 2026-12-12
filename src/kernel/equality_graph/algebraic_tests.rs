@@ -42,21 +42,24 @@ fn constructor(ty: &AlgebraicType, variant: &str, fields: Vec<AlgebraicValue>) -
     }
 }
 fn eq(a: &AlgebraicTerm, b: &AlgebraicTerm) -> Proposition {
-    Proposition::Equal(Term::Algebraic(a.clone()), Term::Algebraic(b.clone()))
+    Proposition::Equal(
+        Term::Algebraic(a.clone().into()),
+        Term::Algebraic(b.clone().into()),
+    )
 }
 fn condition(a: &AlgebraicTerm, b: &AlgebraicTerm, truth: bool) -> Proposition {
-    Proposition::ConditionIs(
-        ConditionTerm::AlgebraicEqual(Box::new(a.clone()), Box::new(b.clone())),
+    Proposition::condition_is(
+        crate::kernel::StoredConditionTerm::algebraic_equal(a, b),
         truth,
     )
 }
 fn scalar(id: u64) -> AlgebraicValue {
-    AlgebraicValue::C(CValue::Int32(Bitvector32Term::Variable(Variable(id))))
+    AlgebraicValue::Program(crate::kernel::test_terms::int32_variable_value(id))
 }
 
 #[test]
 fn algebraic_closure_connects_checked_aliases_in_both_orientations() {
-    let ty = model_type("Model", AlgebraicValueType::C(CType::Int32));
+    let ty = model_type("Model", AlgebraicValueType::Program(ProgramType::Int32));
     let (a, b, c) = (variable(&ty, 1), variable(&ty, 2), variable(&ty, 3));
     let empty = constructor(&ty, "Empty", vec![]);
     let node = constructor(&ty, "Node", vec![scalar(4)]);
@@ -78,10 +81,10 @@ fn algebraic_closure_connects_checked_aliases_in_both_orientations() {
 
 #[test]
 fn algebraic_closure_preserves_types_constructors_payloads_and_argument_order() {
-    let ty = model_type("Model", AlgebraicValueType::C(CType::Int32));
-    let same = model_type("Model", AlgebraicValueType::C(CType::Int32));
-    let other = model_type("Other", AlgebraicValueType::C(CType::Int32));
-    let changed = model_type("Model", AlgebraicValueType::C(CType::UInt32));
+    let ty = model_type("Model", AlgebraicValueType::Program(ProgramType::Int32));
+    let same = model_type("Model", AlgebraicValueType::Program(ProgramType::Int32));
+    let other = model_type("Other", AlgebraicValueType::Program(ProgramType::Int32));
+    let changed = model_type("Model", AlgebraicValueType::Program(ProgramType::UInt32));
     let a = variable(&ty, 10);
     let node = constructor(&ty, "Node", vec![scalar(11)]);
     let mut graph = EqualityGraph::default();
@@ -102,8 +105,8 @@ fn algebraic_closure_preserves_types_constructors_payloads_and_argument_order() 
     };
     let args = |x, y| {
         vec![
-            PureFunctionArgument::Algebraic(x),
-            PureFunctionArgument::Algebraic(y),
+            PureFunctionArgument::algebraic(x),
+            PureFunctionArgument::algebraic(y),
         ]
     };
     let b = variable(&ty, 13);
@@ -124,11 +127,12 @@ fn algebraic_closure_preserves_types_constructors_payloads_and_argument_order() 
 
 #[test]
 fn algebraic_closure_propagates_late_model_and_scalar_merges_through_calls() {
-    let ty = model_type("Model", AlgebraicValueType::C(CType::Int32));
+    let ty = model_type("Model", AlgebraicValueType::Program(ProgramType::Int32));
     let (a, b) = (variable(&ty, 20), variable(&ty, 21));
-    let call = |v| Bitvector32Term::ClickFunctionApplication {
+    let call = |v| OldMachineTerm::ClickFunctionApplication {
         name: "model_size".into(),
-        arguments: vec![PureFunctionArgument::Algebraic(v)],
+        arguments: vec![PureFunctionArgument::algebraic(v)],
+        declared: crate::kernel::DeclaredResultType::int32(),
     };
     let mut graph = EqualityGraph::default();
     assert!(!graph.are_int32_equal(&call(a.clone()), &call(b.clone())));
@@ -138,15 +142,15 @@ fn algebraic_closure_propagates_late_model_and_scalar_merges_through_calls() {
     let rhs = constructor(&ty, "Node", vec![scalar(23)]);
     assert!(!graph.are_algebraic_equal(&lhs, &rhs));
     graph.add_int32_equality(
-        &Bitvector32Term::Variable(Variable(22)),
-        &Bitvector32Term::Variable(Variable(23)),
+        &OldMachineTerm::var(Variable(22)),
+        &OldMachineTerm::var(Variable(23)),
     );
     assert!(graph.are_algebraic_equal(&lhs, &rhs));
 }
 
 #[test]
-fn algebraic_closure_keeps_branch_scope_counted_support_and_withdrawal() {
-    let ty = model_type("Model", AlgebraicValueType::C(CType::Int32));
+fn algebraic_closure_keeps_branch_scope() {
+    let ty = model_type("Model", AlgebraicValueType::Program(ProgramType::Int32));
     let (a, b) = (variable(&ty, 30), variable(&ty, 31));
     let empty = constructor(&ty, "Empty", vec![]);
     let edge = eq(&a, &b);
@@ -156,28 +160,13 @@ fn algebraic_closure_keeps_branch_scope_counted_support_and_withdrawal() {
     assert!(!base.contains_known(&eq(&a, &empty)));
     assert!(branch.contains_known(&eq(&a, &empty)));
     assert!(
-        !branch
-            .without_exact_fact(&edge)
-            .contains_known(&eq(&a, &empty))
-    );
-    assert!(
-        !branch
-            .without_exact_fact(&ctor)
+        !PureFactContext::new()
+            .assume_proposition(ctor)
             .contains_known(&eq(&a, &empty))
     );
     assert!(
         !branch
             .restricted_to_facts(&[], std::slice::from_ref(&edge))
-            .contains_known(&eq(&a, &empty))
-    );
-    let duplicate = condition(&b, &a, true);
-    let both = branch
-        .assume_proposition(duplicate.clone())
-        .without_exact_fact(&edge);
-    assert!(both.contains_known(&eq(&a, &empty)));
-    assert!(
-        !both
-            .without_exact_fact(&duplicate)
             .contains_known(&eq(&a, &empty))
     );
     let negative = base.assume_proposition(condition(&b, &empty, false));
@@ -188,11 +177,11 @@ fn algebraic_closure_keeps_branch_scope_counted_support_and_withdrawal() {
 
 #[test]
 fn algebraic_closure_generic_arguments_and_constructor_field_order_remain_typed() {
-    let mut ty = model_type("Pair", AlgebraicValueType::C(CType::Int32));
-    ty.arguments = vec![AlgebraicValueType::C(CType::Int32)];
+    let mut ty = model_type("Pair", AlgebraicValueType::Program(ProgramType::Int32));
+    ty.arguments = vec![AlgebraicValueType::Program(ProgramType::Int32)];
     ty.variants = vec![AlgebraicVariantType {
         name: "Node".into(),
-        fields: vec![AlgebraicValueType::C(CType::Int32); 2],
+        fields: vec![AlgebraicValueType::Program(ProgramType::Int32); 2],
     }]
     .into();
     ty.schemas = Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
@@ -200,7 +189,7 @@ fn algebraic_closure_generic_arguments_and_constructor_field_order_remain_typed(
         ty.variants.clone(),
     )])));
     let mut other = ty.clone();
-    other.arguments = vec![AlgebraicValueType::C(CType::UInt32)];
+    other.arguments = vec![AlgebraicValueType::Program(ProgramType::UInt32)];
     other.schemas = Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
         other.value_type(),
         other.variants.clone(),
@@ -219,35 +208,34 @@ fn algebraic_closure_generic_arguments_and_constructor_field_order_remain_typed(
 
 #[test]
 fn algebraic_closure_pointer_payloads_require_full_value_equality() {
-    let ty = model_type("PointerModel", AlgebraicValueType::C(CType::Int32Pointer));
-    let pointer = |name: &str| Pointer {
-        block: name.into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let node = |p: Pointer| {
+    let ty = model_type(
+        "PointerModel",
+        AlgebraicValueType::Program(ProgramType::Int32Pointer),
+    );
+    let pointer = |name: &str| Address::new(name.into(), AddressOffset::constant(0));
+    let node = |p: Address| {
         constructor(
             &ty,
             "Node",
-            vec![AlgebraicValue::C(CValue::Pointer(CPointerValue::new(
-                p,
-                CType::Int32Pointer,
-            )))],
+            vec![AlgebraicValue::Program(ProgramValue::Pointer(
+                Pointer::new(p, ProgramType::Int32Pointer),
+            ))],
         )
     };
     let mut graph = EqualityGraph::default();
     graph.add_equality(&pointer("a"), &pointer("b"));
     assert!(!graph.are_algebraic_equal(&node(pointer("a")), &node(pointer("b"))));
-    graph.add_pointer_value_equality(
-        &CPointerValue::new(pointer("a"), CType::Int32Pointer),
-        &CPointerValue::new(pointer("b"), CType::Int32Pointer),
+    graph.add_pointer_equality(
+        &Pointer::new(pointer("a"), ProgramType::Int32Pointer),
+        &Pointer::new(pointer("b"), ProgramType::Int32Pointer),
     );
     assert!(graph.are_algebraic_equal(&node(pointer("a")), &node(pointer("b"))));
 }
 
 #[test]
 fn algebraic_closure_retains_each_schema_allocation_behind_a_memo_key() {
-    let first = model_type("Model", AlgebraicValueType::C(CType::Int32));
-    let second = model_type("Model", AlgebraicValueType::C(CType::Int32));
+    let first = model_type("Model", AlgebraicValueType::Program(ProgramType::Int32));
+    let second = model_type("Model", AlgebraicValueType::Program(ProgramType::Int32));
     assert!(!Arc::ptr_eq(&first.variants, &second.variants));
     let weak = Arc::downgrade(&second.variants);
     let graph = EqualityGraph::default();
@@ -262,17 +250,21 @@ fn algebraic_closure_retains_each_schema_allocation_behind_a_memo_key() {
 }
 
 #[test]
-fn scalar_conflicts_follow_model_congruence_and_withdrawn_support() {
+fn scalar_conflicts_follow_model_congruence() {
     let _session = crate::kernel::VerificationSession::enter();
-    let ty = model_type("ConflictModel", AlgebraicValueType::C(CType::Int32));
+    let ty = model_type(
+        "ConflictModel",
+        AlgebraicValueType::Program(ProgramType::Int32),
+    );
     let (a, b) = (variable(&ty, 900), variable(&ty, 901));
-    let getter = |v| Bitvector32Term::ClickFunctionApplication {
+    let getter = |v| OldMachineTerm::ClickFunctionApplication {
         name: "pending".into(),
-        arguments: vec![PureFunctionArgument::Algebraic(v)],
+        arguments: vec![PureFunctionArgument::algebraic(v)],
+        declared: crate::kernel::DeclaredResultType::int32(),
     };
     let value = |v, n| {
-        Proposition::ConditionIs(
-            ConditionTerm::equal(getter(v), Bitvector32Term::Constant(n)),
+        Proposition::condition_is(
+            StoredConditionTerm::int32_equal(getter(v), OldMachineTerm::constant(n)),
             true,
         )
     };
@@ -280,88 +272,71 @@ fn scalar_conflicts_follow_model_congruence_and_withdrawn_support() {
     let second = value(b.clone(), 0);
     let edge = eq(&a, &b);
     let base = PureFactContext::new()
-        .assume_proposition(first)
-        .assume_proposition(second.clone());
+        .assume_proposition(first.clone())
+        .assume_proposition(second);
     assert!(!base.equality_graph.has_scalar_constant_conflict());
     assert!(!base.is_inconsistent());
     let child = base.clone().assume_proposition(edge.clone());
     assert!(child.contains_known(&value(a.clone(), 0)));
     assert!(child.equality_graph.has_scalar_constant_conflict());
     assert!(child.is_inconsistent());
-    assert!(child.contains_known(&Proposition::ConditionIs(
-        ConditionTerm::Constant(false),
+    assert!(child.contains_known(&Proposition::condition_is(
+        crate::kernel::StoredConditionTerm::constant(false),
         true
     )));
     assert!(!base.equality_graph.has_scalar_constant_conflict());
     for weakened in [
-        child.without_exact_fact(&edge),
-        child.without_exact_fact(&second),
+        PureFactContext::new()
+            .assume_proposition(first)
+            .assume_proposition(edge.clone()),
         child.restricted_to_facts(&[], std::slice::from_ref(&edge)),
     ] {
         assert!(!weakened.equality_graph.has_scalar_constant_conflict());
         assert!(!weakened.is_inconsistent());
     }
-    let duplicate = condition(&b, &a, true);
-    let still_supported = child
-        .assume_proposition(duplicate.clone())
-        .without_exact_fact(&edge);
-    assert!(
-        still_supported
-            .equality_graph
-            .has_scalar_constant_conflict()
-    );
-    assert!(
-        !still_supported
-            .without_exact_fact(&duplicate)
-            .equality_graph
-            .has_scalar_constant_conflict()
-    );
 }
 
 #[test]
 fn scalar_constant_conflicts_preserve_machine_widths() {
     let _session = crate::kernel::VerificationSession::enter();
     let mut graph = EqualityGraph::default();
-    let x = Bitvector32Term::Variable(Variable(700));
-    graph.add_int32_equality(&x, &Bitvector32Term::Constant(0));
-    graph.add_uint64_equality(&x, &Bitvector32Term::UInt64Constant(1));
+    let x = OldMachineTerm::var(Variable(700));
+    graph.add_int32_equality(&x, &OldMachineTerm::constant(0));
+    graph.add_uint64_equality(&x, &OldMachineTerm::uint64_constant(1));
     assert!(!graph.has_scalar_constant_conflict());
-    graph.add_uint64_equality(&x, &Bitvector32Term::UInt64Constant(0));
+    graph.add_uint64_equality(&x, &OldMachineTerm::uint64_constant(0));
     assert!(graph.has_scalar_constant_conflict());
     let mut graph = EqualityGraph::default();
-    graph.add_int32_equality(&Bitvector32Term::Constant(0), &Bitvector32Term::Constant(1));
+    graph.add_int32_equality(&OldMachineTerm::constant(0), &OldMachineTerm::constant(1));
     assert!(graph.has_scalar_constant_conflict());
 }
 
 #[test]
-fn scalar_read_conflicts_require_the_same_snapshot() {
+fn scalar_read_conflicts_require_the_same_state() {
     let _session = crate::kernel::VerificationSession::enter();
-    let p = Pointer {
-        block: "cell".into(),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let before = CMemory::new().with_block("cell", 4).store(
+    let p = Address::new("cell".into(), AddressOffset::constant(0));
+    let before = SymbolicMemory::new().with_block("cell", 4).store(
         p.clone(),
-        CValue::Int32(Bitvector32Term::Variable(Variable(500))),
+        crate::kernel::test_terms::int32_variable_value(500),
     );
     let after = before.clone().store(
         p.clone(),
-        CValue::Int32(Bitvector32Term::Variable(Variable(501))),
+        crate::kernel::test_terms::int32_variable_value(501),
     );
-    let memory = crate::kernel::intern_c_memory(before);
-    let changed = crate::kernel::intern_c_memory(after);
-    let read = |memory: crate::kernel::SharedCMemory| {
-        Bitvector32Term::Variable(crate::kernel::load_variable_for_cell_with_origin(
-            &memory,
+    let memory = crate::kernel::intern_memory(before);
+    let changed = crate::kernel::intern_memory(after);
+    let read = |memory: crate::kernel::SharedMemory| {
+        OldMachineTerm::var(crate::kernel::load_variable_for_cell_with_origin(
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &p,
-            crate::kernel::LoadKind::Bits32,
+            crate::kernel::LoadKind::Int32,
             4,
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
         ))
     };
     let value = |term, n| {
-        Proposition::ConditionIs(
-            ConditionTerm::equal(term, Bitvector32Term::Constant(n)),
+        Proposition::condition_is(
+            StoredConditionTerm::int32_equal(term, OldMachineTerm::constant(n)),
             true,
         )
     };
@@ -384,7 +359,10 @@ mod scaling_tests {
 
 #[test]
 fn model_constructor_lookup_uses_shared_classes_and_scoped_evidence() {
-    let ty = model_type("ConstructorLookup", AlgebraicValueType::C(CType::Int32));
+    let ty = model_type(
+        "ConstructorLookup",
+        AlgebraicValueType::Program(ProgramType::Int32),
+    );
     let (a, b, c) = (variable(&ty, 71), variable(&ty, 72), variable(&ty, 73));
     let ctor = constructor(&ty, "Node", vec![scalar(17)]);
     for reverse in [false, true] {
@@ -400,18 +378,14 @@ fn model_constructor_lookup_uses_shared_classes_and_scoped_evidence() {
         };
         assert_eq!(joined.known_algebraic_constructor(&a), Some(ctor.clone()));
         assert_eq!(base.known_algebraic_constructor(&a), None);
-        let mut withdrawn = joined.clone();
-        withdrawn.remove_proposition_fact(&eq(&b, &c));
-        assert_eq!(withdrawn.known_algebraic_constructor(&a), None);
-        assert_eq!(
-            withdrawn.known_algebraic_constructor(&c),
-            Some(ctor.clone())
-        );
+        let unjoined = base.clone().assume_proposition(eq(&c, &ctor));
+        assert_eq!(unjoined.known_algebraic_constructor(&a), None);
+        assert_eq!(unjoined.known_algebraic_constructor(&c), Some(ctor.clone()));
         assert_eq!(joined.known_algebraic_constructor(&a), Some(ctor.clone()));
     }
     let other_ty = model_type(
         "OtherConstructorLookup",
-        AlgebraicValueType::C(CType::Int32),
+        AlgebraicValueType::Program(ProgramType::Int32),
     );
     let other = variable(&other_ty, 71);
     let joined = PureFactContext::new().assume_proposition(eq(&a, &ctor));
@@ -423,7 +397,10 @@ fn model_constructor_lookup_prefers_a_stated_constructor_on_an_infeasible_path()
     // `__rb_insert` matches `c.model` as `Left` on a path where `c.model` is
     // also derived to be `Top`. The class keeps one witness, so the stated
     // constructor must win whichever reached the class first.
-    let ty = model_type("StatedConstructor", AlgebraicValueType::C(CType::Int32));
+    let ty = model_type(
+        "StatedConstructor",
+        AlgebraicValueType::Program(ProgramType::Int32),
+    );
     let (model, alias) = (variable(&ty, 81), variable(&ty, 82));
     let empty = constructor(&ty, "Empty", vec![]);
     let node = constructor(&ty, "Node", vec![scalar(18)]);
@@ -450,14 +427,14 @@ fn model_constructor_lookup_prefers_a_stated_constructor_on_an_infeasible_path()
 #[test]
 fn constructor_classes_join_fields_and_refute_distinct_variants() {
     let _session = crate::kernel::VerificationSession::enter();
-    let ty = model_type("Injective", AlgebraicValueType::C(CType::Int32));
+    let ty = model_type("Injective", AlgebraicValueType::Program(ProgramType::Int32));
     let (model, alias) = (variable(&ty, 90), variable(&ty, 91));
     let first = eq(&model, &constructor(&ty, "Node", vec![scalar(92)]));
     let second = eq(&constructor(&ty, "Node", vec![scalar(93)]), &alias);
-    let fields = Proposition::ConditionIs(
-        ConditionTerm::equal(
-            Bitvector32Term::Variable(Variable(92)),
-            Bitvector32Term::Variable(Variable(93)),
+    let fields = Proposition::condition_is(
+        StoredConditionTerm::int32_equal(
+            OldMachineTerm::var(Variable(92)),
+            OldMachineTerm::var(Variable(93)),
         ),
         true,
     );
@@ -471,23 +448,25 @@ fn constructor_classes_join_fields_and_refute_distinct_variants() {
     assert!(!joined.equality_graph.has_scalar_constant_conflict());
     assert!(!base.contains_known(&fields));
     for weakened in [
-        joined.without_exact_fact(&edge),
-        joined.without_exact_fact(&first),
+        PureFactContext::new()
+            .assume_proposition(second)
+            .assume_proposition(edge.clone()),
         joined.restricted_to_facts(&[], &[first.clone(), edge.clone()]),
     ] {
         assert!(!weakened.contains_known(&fields));
     }
 
     let empty = eq(&alias, &constructor(&ty, "Empty", vec![]));
-    let refuted = PureFactContext::new()
-        .assume_proposition(first)
+    let held = PureFactContext::new().assume_proposition(first);
+    let refuted = held
+        .clone()
         .assume_proposition(empty.clone())
         .assume_proposition(edge.clone());
     assert!(refuted.equality_graph.has_scalar_constant_conflict());
     assert!(refuted.is_inconsistent());
     for weakened in [
-        refuted.without_exact_fact(&edge),
-        refuted.without_exact_fact(&empty),
+        held.clone().assume_proposition(empty),
+        held.assume_proposition(edge),
     ] {
         assert!(!weakened.equality_graph.has_scalar_constant_conflict());
     }
@@ -501,13 +480,118 @@ fn algebraic_closure_abstract_payloads_follow_their_terms() {
     let parameter = AlgebraicType::parameter("T".into());
     let ty = model_type(
         "Maybe",
-        AlgebraicValueType::C(CType::Parameter(TypeParameterName::of(&parameter))),
+        AlgebraicValueType::Program(ProgramType::Parameter(TypeParameterName::of(&parameter))),
     );
-    let payload = |id| AlgebraicValue::C(CValue::Parameter(Box::new(variable(&parameter, id))));
+    let payload =
+        |id| AlgebraicValue::Program(ProgramValue::Parameter(Box::new(variable(&parameter, id))));
     let some = |id| constructor(&ty, "Node", vec![payload(id)]);
     let mut graph = EqualityGraph::default();
     assert!(!graph.are_algebraic_equal(&some(70), &some(71)));
     graph.add_algebraic_equality(&variable(&parameter, 70), &variable(&parameter, 71));
     assert!(graph.are_algebraic_equal(&some(70), &some(71)));
     assert!(!graph.are_algebraic_equal(&some(70), &some(72)));
+}
+
+/// Constructor injectivity on a pointer field gives the pointers' equality
+/// component by component: `Node(p) == Node(q)` makes `p` and `q` the same
+/// address with the same provenance, as a stated pointer equality does.
+#[test]
+fn constructor_injectivity_splits_pointer_fields() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let ty = model_type(
+        "PointerInjective",
+        AlgebraicValueType::Program(ProgramType::Int32Pointer),
+    );
+    let (p, q) = (
+        Address::symbolic(Variable(94)),
+        Address::symbolic(Variable(95)),
+    );
+    let node = |address: &Address| {
+        constructor(
+            &ty,
+            "Node",
+            vec![AlgebraicValue::Program(ProgramValue::Pointer(
+                Pointer::new(address.clone(), ProgramType::Int32Pointer),
+            ))],
+        )
+    };
+    let (model, alias) = (variable(&ty, 96), variable(&ty, 97));
+    let base = PureFactContext::new()
+        .assume_proposition(eq(&model, &node(&p)))
+        .assume_proposition(eq(&node(&q), &alias));
+    assert!(!base.equality_graph.are_equal(&p, &q));
+    assert!(!base.equality_graph.provenance_equal(&p, &q));
+    let joined = base.assume_proposition(eq(&model, &alias));
+    assert!(
+        joined
+            .equality_graph
+            .are_algebraic_equal(&node(&p), &node(&q))
+    );
+    assert!(joined.equality_graph.are_equal(&p, &q));
+    assert!(joined.equality_graph.provenance_equal(&p, &q));
+}
+
+/// The element count of a wide pointer field joins the same rule:
+/// `Some(s) == Some(t)` gives `s.len() == t.len()` (`design/rust-slice-values.md`).
+#[test]
+fn constructor_injectivity_splits_wide_pointer_counts() {
+    let _session = crate::kernel::VerificationSession::enter();
+    // The field is a `[u8]` slice: a wide pointer has its slice pointer
+    // type, which a thin `uint8*` field does not accept.
+    let ty = model_type(
+        "WidePointerInjective",
+        AlgebraicValueType::Program(ProgramType::SlicePointer(
+            crate::kernel::SliceElement::UInt8,
+        )),
+    );
+    let (p, q) = (
+        Address::symbolic(Variable(98)),
+        Address::symbolic(Variable(99)),
+    );
+    let (n, m) = (
+        OldMachineTerm::var(Variable(100)),
+        OldMachineTerm::var(Variable(101)),
+    );
+    let node = |address: &Address, count: &OldMachineTerm| {
+        constructor(
+            &ty,
+            "Node",
+            vec![AlgebraicValue::Program(ProgramValue::Pointer(
+                Pointer::new(address.clone(), ProgramType::UInt8Pointer)
+                    .with_element_count(count.clone()),
+            ))],
+        )
+    };
+    let (model, alias) = (variable(&ty, 102), variable(&ty, 103));
+    let base = PureFactContext::new()
+        .assume_proposition(eq(&model, &node(&p, &n)))
+        .assume_proposition(eq(&node(&q, &m), &alias));
+    assert!(!base.equality_graph.are_uint64_equal(&n, &m));
+    let joined = base.assume_proposition(eq(&model, &alias));
+    assert!(
+        joined
+            .equality_graph
+            .are_algebraic_equal(&node(&p, &n), &node(&q, &m))
+    );
+    assert!(joined.equality_graph.are_uint64_equal(&n, &m));
+    assert!(joined.equality_graph.are_equal(&p, &q));
+}
+
+#[test]
+fn an_algebraic_equality_condition_is_stated_as_its_equation() {
+    // A Rust `matches!(s, Shape::Empty)` condition is the native
+    // `AlgebraicEqual(s, Empty)`; the written `s == Shape::Empty` lowers to
+    // `Equal(s, Empty)`. `condition_is` states the condition as that
+    // equation, so the two are one fact and the condition raises to a
+    // comparison that lowers back to it, at either polarity.
+    let ty = model_type("Shape", AlgebraicValueType::Program(ProgramType::Int32));
+    let s = variable(&ty, 1);
+    let empty = constructor(&ty, "Empty", vec![]);
+    assert_eq!(condition(&s, &empty, true), eq(&s, &empty));
+    assert_eq!(
+        condition(&s, &empty, false),
+        Proposition::Not(Box::new(eq(&s, &empty)))
+    );
+    let negated = PureFactContext::new().assume_proposition(condition(&s, &empty, false));
+    assert!(negated.contains_known(&Proposition::Not(Box::new(eq(&empty, &s)))));
 }

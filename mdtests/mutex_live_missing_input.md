@@ -20,21 +20,21 @@ verifying "mutex_live_missing_input.c";
 
 void inner(struct holder *holder) {
     owns mutex_live(&holder->mu);
-} by { execute(); simp(); }
+}
 void keep(struct holder *holder) {
     owns mutex_live(&holder->mu);
 } by {
-    step(inner, {});
+    step(inner);
     step();
-    simp();
+    close();
 }
 int32 run(struct holder *holder) {
     ensures result == 0;
 } by {
-    step(keep, {});
+    step(keep);
     step();
     step();
-    simp();
+    close();
 }
 ```
 

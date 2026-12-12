@@ -12,8 +12,6 @@ unsigned long inspect(const unsigned char *p, unsigned long n) {
 
 ```click
 import click::integer;
-import click::machine_integer;
-
 target "x86_64-unknown-linux-gnu";
 verifying "loop.c";
 uint64 inspect(const uint8* p, uint64 n) {
@@ -25,36 +23,35 @@ uint64 inspect(const uint8* p, uint64 n) {
   decreases to_integer(n);
   views p[0u64..n];
   invariant to_integer(n) <= 15;
-  initialize by { apply(uint64_less_equal_to_integer(n, 15u64)); simp(); }
-  preserve by {
-   have n > 0u64 by assumption();
+  initialize by { have to_integer(n) <= to_integer(15u64); close(); }
+  maintain by {
+   have n > 0u64 by close();
    have 0u64 < n by {
-    if 0u64 < n { assumption(); } else {
-     have 0u64 <= n by normalize();
-     apply(uint64_less_equal_and_not_less_than_implies_equal(0u64, n));
-     have n == 0u64 by { rewrite(0u64 == n); normalize(); }
-     have not (n > 0u64) by { rewrite(n == 0u64); normalize(); }
-     contradiction(n > 0u64);
+    if 0u64 < n { close(); } else {
+     have 0u64 <= n by close();
+     have 0u64 == n;
+     have n == 0u64 by { rewrite(0u64, n); close(); }
+     have not (n > 0u64) by { rewrite(n, 0u64); close(); }
+     close();
     }
    }
-   apply(uint64_to_integer_bounds(n));
-   apply(uint64_less_than_to_integer(0u64, n));
-   have to_integer(1u64) <= to_integer(n) by arithmetic() using { to_integer(0u64) < to_integer(n); };
-   apply(uint64_to_integer_less_equal_implies_less_equal(1u64, n));
-   apply(uint64_subtract_to_integer(n, 1u64));
-   mark before_decrement;
+   have 0 <= to_integer(n);
+   have to_integer(n) <= 18446744073709551615;
+   have to_integer(0u64) < to_integer(n);
+   have to_integer(1u64) <= to_integer(n) by deduce(to_integer(0u64) < to_integer(n));
+   have 1u64 <= n;
+   have to_integer(n - 1u64) == to_integer(n) - to_integer(1u64);
+   let before_decrement = statement(0).statement(0).entry;
    step();
-   have to_integer(n) == at(before_decrement, to_integer(n)) - 1 by assumption();
-   have to_integer(n) <= 15 by arithmetic() using { to_integer(n) == at(before_decrement, to_integer(n)) - 1; at(before_decrement, to_integer(n)) <= 15; };
-   have 0 <= to_integer(n) by arithmetic() using { to_integer(n) == at(before_decrement, to_integer(n)) - 1; to_integer(1u64) <= at(before_decrement, to_integer(n)); };
-   have to_integer(n) < at(before_decrement, to_integer(n)) by arithmetic() using { to_integer(n) == at(before_decrement, to_integer(n)) - 1; };
-   close_invariants() by { simp(); }
+   have to_integer(n) == at(before_decrement, to_integer(n)) - 1 by close();
+   have to_integer(n) <= 15 by deduce(to_integer(n) == at(before_decrement, to_integer(n)) - 1, at(before_decrement, to_integer(n)) <= 15);
+   have 0 <= to_integer(n) by deduce(to_integer(n) == at(before_decrement, to_integer(n)) - 1, to_integer(1u64) <= at(before_decrement, to_integer(n)));
+   have to_integer(n) < at(before_decrement, to_integer(n)) by deduce(to_integer(n) == at(before_decrement, to_integer(n)) - 1);
   }
  }
- have n <= 0u64 by assumption();
- have not (n < 0u64) by normalize();
- apply(uint64_less_equal_and_not_less_than_implies_equal(n, 0u64));
- execute(); simp();
+ have n <= 0u64 by close();
+ have not (n < 0u64) by close();
+ have n == 0u64;
 }
 ```
 

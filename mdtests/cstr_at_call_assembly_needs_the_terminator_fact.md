@@ -19,7 +19,7 @@ uint64 measure(uint8 *src, uint64 n)
 ```
 
 ```click
-import click::cstr;
+import click::c::string;
 
 verifying "cstr_at_call_assembly_needs_the_terminator_fact.c";
 
@@ -34,9 +34,6 @@ uint64 measure(uint8* src, uint64 n) {
     requires forall (k: uint64) { 0u64 <= k and k < n implies src[k] != '\0' };
     requires forall (k: uint64) { 0u64 <= k and k < n + 1u64 implies defined(src[k]) };
     ensures result == n;
-} by {
-    execute();
-    simp();
 }
 ```
 

@@ -46,22 +46,21 @@ int32 walk(int32 n) {
         invariant i >= 0;
         invariant i <= n;
         invariant result == 0;
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             have 0 <= level(n) by {
-                unfold(level(n));
-                simp();
+                reveal(level(n));
+                close();
             }
             step();
             step();
-            close_invariants();
         }
     }
     step();
-    simp();
+    close();
 }
 ```
 
 ```expect
-fail: `level(n)` decreases at the recursive call
+fail: unproved obligation: `level(n) < level(n)`
 ```

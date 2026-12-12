@@ -10,11 +10,11 @@ void compose(const uint8* base, const uint8* middle, const uint8* end) {
  requires end == middle + 3u64;
  ensures end == base + 5u64;
 } by {
- execute();
- simp() using { end == middle + 3u64; };
+ step_until(function.exit);
+ deduce(end == middle + 3u64);
 }
 ```
 
 ```expect
-fail: checked outcome `simp() using` search did not retain a complete proof
+fail: checked outcome `deduce` search did not retain a complete proof
 ```

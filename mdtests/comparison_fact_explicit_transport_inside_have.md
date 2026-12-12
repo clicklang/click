@@ -19,18 +19,22 @@ void mark(int32 *next, int32 *visited) {
     requires 0 <= next[0];
     ensures 0 <= next[0];
 } by {
-    mark entry;
-    have at(entry, 0 <= next[0]) by assumption();
-    step();
-    have 0 <= next[0] by {
-        transport(at(entry, 0 <= next[0]), 0 <= next[0]) using {
-            at(entry, 0 <= next[0]);
-            separate(memory(next[0..1]), memory(visited[0..1]));
-        };
-        assumption();
+    have at(statement(0).entry, 0 <= next[0]) by close();
+    have contains(memory(next[0..1]), memory(next[0])) by { apply(click::separation::contains_element(next, 0, 1, 0)); }
+    have contains(memory(visited[0..1]), memory(visited[0])) by { apply(click::separation::contains_element(visited, 0, 1, 0)); }
+    have separate(memory(next[0]), memory(visited[0])) by {
+        apply(click::separation::separate_restrict(memory(next[0..1]), memory(visited[0..1]), memory(next[0]), memory(visited[0])));
     }
-    execute();
-    simp();
+    step();
+    have separate(statement(0).footprint, memory(next[0])) by {
+        deduce(separate(memory(next[0]), memory(visited[0])));
+    }
+    have next[0] == at(statement(0).entry, next[0]) by {
+        preserve(memory(next[0]), statement(0));
+    }
+    have 0 <= next[0] by {
+        close();
+    }
 }
 ```
 

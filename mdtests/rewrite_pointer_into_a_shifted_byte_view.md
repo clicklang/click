@@ -1,10 +1,9 @@
 # Rewrite a pointer into a shifted byte view
 
-The shifted range keeps its endpoint expression `(i + 4) - i`. After
-rewriting the model pointer, the goal names the same address and snapshot
-with a literal four-byte extent. The checked viewability comparison recognizes
-that structural constant without changing the stored range or reading
-unrelated facts.
+The proof restricts the owned range to `p[i..i + 4]`, rebases it with
+`contains_rebase`, then selects the literal four-byte interval with
+`contains_subrange`. Each containment carries viewability through
+`viewable_restrict`, using explicit bounds and the pointer equality.
 
 ```c filename=alias.c
 void keep(const uint8* p, int32 n, int32 i) {}
@@ -20,8 +19,8 @@ resource Cell(p: const uint8*, n: int32, i: int32) {
         Link::Node(q) => {
             owns p[0..n];
             fact 0 <= i;
-            fact i <= i + 4;
-            fact i + 4 <= n;
+            fact to_integer(i) <= to_integer(i + 4);
+            fact to_integer(i + 4) <= to_integer(n);
             fact q == p + i;
         },
     }
@@ -37,21 +36,37 @@ void keep(const uint8* p, int32 n, int32 i) {
     match h.model {
         Link::Node(q) => {
             unfold(h);
+            have contains(memory(p[0..n]), memory(p[i..i + 4])) by {
+                apply(click::separation::contains_subrange(p, 0, n, i, i + 4));
+            }
             have viewable(p[i..i + 4]) by {
-                transport(viewable(p[0..n]), viewable(p[i..i + 4])) using {
-                    viewable(p[0..n]);
-                    0 <= i;
-                    i <= i + 4;
-                    i + 4 <= n;
-                };
+                apply(click::separation::viewable_restrict(memory(p[0..n]), memory(p[i..i + 4])));
             }
             have viewable(q[0..4]) by {
-                rewrite(q == p + i);
-                simp() using { viewable(p[i..i + 4]); };
+                rewrite(q, p + i);
+                have contains(memory(p[i..i + 4]), memory((p + i)[0..(i + 4) - i])) by {
+                    apply(click::separation::contains_rebase(p, i, i + 4));
+                }
+                have viewable((p + i)[0..(i + 4) - i]) by {
+                    apply(click::separation::viewable_restrict(memory(p[i..i + 4]), memory((p + i)[0..(i + 4) - i])));
+                }
+                have 0 <= 0 by { close(); }
+                have 0 <= 4 by { close(); }
+                have to_integer(4) <= to_integer((i + 4) - i) by {
+                    apply(click::integer::int32_add_to_integer(i, 4));
+                    apply(click::integer::int32_subtract_to_integer(i + 4, i));
+                    rewrite(to_integer((i + 4) - (i)), to_integer(i + 4) - to_integer(i));
+                    rewrite(to_integer(i + 4), to_integer(i) + 4);
+                    close();
+                }
+                have contains(memory((p + i)[0..(i + 4) - i]), memory((p + i)[0..4])) by {
+                    apply(click::separation::contains_subrange(p + i, 0, (i + 4) - i, 0, 4));
+                }
+                apply(click::separation::viewable_restrict(memory((p + i)[0..(i + 4) - i]), memory((p + i)[0..4])));
             }
             let h = fold(Cell(p, n, i), { model: Link::Node(q) });
-            execute();
-            simp();
+            step_until(function.exit);
+            close();
         },
     }
 }

@@ -28,7 +28,7 @@ verifying "leak.c";
 int32 leak(int32* p) {
     owns wrap(p);
     produces p[0..1];
-} by auto();
+}
 int32 h(int32* a, int32* b) {
     owns wrap(a);
     owns b[0..1];
@@ -36,16 +36,16 @@ int32 h(int32* a, int32* b) {
 } by {
     step();
     unfold(wrap(a));
-    execute();
+    step_until(function.exit);
     fold(wrap(a));
-    simp();
+    close();
 }
 int32 caller(int32* p) {
     owns wrap(p);
     ensures result == 2;
-} by auto();
+}
 ```
 
 ```expect
-fail: `leak.contract` path 0 left `leak.produces_0` unproved
+fail: `8:1 (in leak)` path 0 left `7:5 (in leak)` unproved
 ```

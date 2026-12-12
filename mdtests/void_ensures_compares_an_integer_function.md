@@ -26,9 +26,9 @@ function widened(k: int32) -> Integer {
 void probe(int32 n) {
     ensures widened(n) == 0;
 } by {
-    execute();
-    unfold(widened(n));
-    simp();
+    step_until(function.exit);
+    reveal(widened(n));
+    close();
 }
 ```
 

@@ -10,15 +10,19 @@ function by_two(n: int32) -> int32
 theorem by_two_is_zero(n: int32) {
     requires n >= 0;
     ensures by_two(n) == 0 by {
-        induct(n) as ih;
+        let ih = induct(n);
         if n <= 1 {
-            unfold(by_two(n));
-            normalize() using { n <= 1; };
+            reveal(by_two(n));
+            rewrite(by_two(n), if n <= 1 { 0 } else { by_two(n - 2) });
+            deduce(n <= 1);
         } else {
+            have 0 <= to_integer(n - 2);
+            have to_integer(n - 2) < to_integer(n);
             apply(ih(n - 2));
-            unfold(by_two(n));
-            rewrite(by_two(n - 2) == 0);
-            normalize();
+            reveal(by_two(n));
+            rewrite(by_two(n), if n <= 1 { 0 } else { by_two(n - 2) });
+            rewrite(by_two(n - 2), 0);
+            close();
         }
     }
 }

@@ -18,6 +18,158 @@ fn spell_resource_clause(resource: &ResourceClause, message: &str) -> String {
     }
 }
 
+/// Give the internal binary pieces of a wide `cases` the same interface,
+/// so certificate printing flattens them back to the written arm list.
+fn retain_return_join_interface(step: &mut ProofStep, assertions: &[ProofAssertion]) -> bool {
+    match step {
+        ProofStep::Cases {
+            ensuring,
+            left_proof,
+            ..
+        } => {
+            *ensuring = Some(assertions.to_vec());
+            if let [inner @ ProofStep::Cases { .. }] = left_proof.steps_mut().as_mut_slice() {
+                retain_return_join_interface(inner, assertions);
+            }
+        }
+        ProofStep::If { ensuring, .. } | ProofStep::Match { ensuring, .. } => {
+            *ensuring = Some(assertions.to_vec());
+        }
+        _ => return false,
+    }
+    true
+}
+
+struct JoinFacts<'a> {
+    common: Vec<(Proposition, SyntaxProposition)>,
+    // A complete return-state partition retains the interface on its split.
+    // An arm of an open split retains just the checked interface proof body.
+    return_interface: Option<&'a [ProofAssertion]>,
+}
+
+impl<'a> Proof<'a> {
+    /// The maintenance driver keeps the checked resource lease on its
+    /// own path until restoration, including C transfers.
+    pub(in crate::surface::proof) fn enter_maintenance_resource_scope(
+        &self,
+        resource: ResourceClause,
+    ) -> Result<Self, ClickError> {
+        let scope = self.begin_open(resource.clone(), usize::MAX)?;
+        let ProofScopeStructure::Open { restoration, .. } = scope.structure.as_ref() else {
+            unreachable!("with opens a resource scope");
+        };
+        let restoration = restoration.clone();
+        let mut opened = self.with_kernel_state(scope.body.state);
+        if !matches!(
+            restoration,
+            OpenResourceRestoration::Declared {
+                preserve_exposed_body: true
+            }
+        ) {
+            opened.node = ProofNode::step_child(
+                &self.node,
+                self.focused_branch_id(),
+                Arc::new(ProofStep::UnfoldResource(resource.clone())),
+            );
+        }
+        let (opened, ()) = opened.edit_execution_presentation(|presentation| {
+            presentation.maintenance_scope = Some(Arc::new(MaintenanceResourceScope {
+                resource,
+                restoration,
+                enclosing: presentation.maintenance_scope.clone(),
+            }));
+        })?;
+        Ok(opened)
+    }
+
+    pub(in crate::surface::proof) fn leave_maintenance_resource_scope(
+        &self,
+        expected: Option<&ResourceClause>,
+    ) -> Result<Self, ClickError> {
+        let scope = self
+            .execution()
+            .and_then(|execution| execution.presentation.maintenance_scope.clone())
+            .ok_or_else(|| self.step_error("maintenance resource restoration has no open scope"))?;
+        if expected.is_some_and(|resource| resource != &scope.resource) {
+            return Err(self.step_error("maintenance resource scopes must close in order"));
+        }
+        let restored = if self.is_at_function_exit() {
+            self.defer_post_execution_source_tactic(
+                0,
+                usize::MAX,
+                PostExecutionTactic::CloseOpen {
+                    resource: scope.resource.clone().into(),
+                    restoration: Some(scope.restoration.clone()),
+                    retain_deferred_body: false,
+                    emit_fold: true,
+                },
+                None,
+            )?
+        } else {
+            match &scope.restoration {
+                OpenResourceRestoration::Named(instance)
+                    if self.holds_open_instance(instance)? =>
+                {
+                    self.clone()
+                }
+                OpenResourceRestoration::Named(instance) => {
+                    self.apply_explicit_open_instance_fold(&scope.resource, instance)?
+                }
+                OpenResourceRestoration::Iterated(_) => {
+                    unreachable!("detached maintenance scopes only open composites")
+                }
+                OpenResourceRestoration::Declared {
+                    preserve_exposed_body,
+                } => {
+                    let region = ProofScope {
+                        root: self.clone(),
+                        body: self.clone(),
+                        introduced_facts: Vec::new(),
+                        loop_entry_goal: None,
+                        structure: Box::new(ProofScopeStructure::Open {
+                            resource: scope.resource.clone().into(),
+                            source_index: usize::MAX,
+                            restoration: scope.restoration.clone(),
+                        }),
+                    };
+                    let checked = region.close_open_scope_from(
+                        self,
+                        &scope.resource.clone().into(),
+                        usize::MAX,
+                        &scope.restoration,
+                    )?;
+                    let mut restored = self.with_kernel_state(checked.state);
+                    if !preserve_exposed_body {
+                        restored.node = ProofNode::step_child(
+                            &self.node,
+                            self.focused_branch_id(),
+                            Arc::new(ProofStep::FoldResource(scope.resource.clone())),
+                        );
+                    }
+                    restored
+                }
+            }
+        };
+        Ok(restored
+            .edit_execution_presentation(|presentation| {
+                presentation.maintenance_scope = scope.enclosing.clone();
+            })?
+            .0)
+    }
+
+    pub(in crate::surface::proof) fn restore_maintenance_scopes(
+        mut self,
+    ) -> Result<Self, ClickError> {
+        while self
+            .execution()
+            .is_some_and(|execution| execution.presentation.maintenance_scope.is_some())
+        {
+            self = self.leave_maintenance_resource_scope(None)?;
+        }
+        Ok(self)
+    }
+}
+
 impl<'a> ProofScope<'a> {
     pub(in crate::surface::proof) fn is_complete(&self) -> bool {
         self.body.is_complete()
@@ -52,6 +204,16 @@ impl<'a> ProofScope<'a> {
         &self.body
     }
 
+    /// Scope a checked introduction before publishing this nested proof.
+    pub(in crate::surface::proof) fn finish_generated_intro(
+        mut self,
+        parent: &Proof<'a>,
+        introduced: &Proof<'a>,
+    ) -> Result<Self, ClickError> {
+        self.body = parent.finish_generated_intro(introduced, self.body)?;
+        Ok(self)
+    }
+
     /// Attributes the next checked execution operation inside this scope to
     /// its own source tactic without changing the enclosing scope root.
     pub(in crate::surface::proof) fn with_execution_tactic_index(
@@ -68,31 +230,10 @@ impl<'a> ProofScope<'a> {
     /// which checks that it descends from this exact body.
     pub(in crate::surface::proof) fn begin_open(
         &self,
-        resource: ResourceClause,
+        resource: OpenTarget,
         source_index: usize,
-        written_close_proof: Option<Vec<ProofTactic>>,
     ) -> Result<ProofScope<'a>, ClickError> {
-        self.body
-            .begin_open(resource, source_index, written_close_proof)
-    }
-
-    /// Opens one proposition subproof at the current scope body's frontier.
-    ///
-    /// The returned scope is rooted at this scope's current checked body. It
-    /// can only be incorporated back through `join_nested`, which verifies
-    /// that exact ancestry before advancing the outer scope.
-    pub(in crate::surface::proof) fn begin_have(
-        &self,
-        proposition: ClickProposition,
-    ) -> Result<ProofScope<'a>, ClickError> {
-        self.body.begin_have(proposition)
-    }
-
-    pub(in crate::surface::proof) fn begin_source_have(
-        &self,
-        have: &ProofHave,
-    ) -> Result<ProofScope<'a>, ClickError> {
-        self.body.begin_source_have(have)
+        self.body.begin_open(resource, source_index)
     }
 
     /// Associates the checked lowering metadata reported by a refused
@@ -101,7 +242,7 @@ impl<'a> ProofScope<'a> {
     /// The requirement is checked against the body's actual lowered kernel
     /// goal before any presentation is installed.  This keeps a synthesized
     /// spelling from becoming proof authority: a mismatch is rejected while
-    /// the scope (including its semantic state and provenance) remains
+    /// the scope (including its semantic state and lineage) remains
     /// unchanged.  The introduction chain is presentation-only and may be
     /// absent when the lowering did not record one.
     pub(in crate::surface::proof) fn with_reported_goal_introductions(
@@ -125,7 +266,8 @@ impl<'a> ProofScope<'a> {
         // quantifier in the proposition. A quantifier in an unrelated
         // connective branch is not reachable by `intro` and must not be used
         // to bind a reported introduction.
-        let contradiction_goal = Proposition::ConditionIs(ConditionTerm::Constant(false), true);
+        let contradiction_goal =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true);
         let mut cursor = actual;
         let introductions = introductions
             .into_iter()
@@ -148,8 +290,7 @@ impl<'a> ProofScope<'a> {
                             "reported introductions do not match the nested `have` path",
                         ));
                     };
-                    // Negation introduction adds its body as an assumption;
-                    // it does not expose that body's binders as further goals.
+                    // Negation is the end of the reported head chain.
                     cursor = &contradiction_goal;
                     Ok(introduction)
                 }
@@ -172,12 +313,12 @@ impl<'a> ProofScope<'a> {
                     };
                     let expected = match sort {
                         crate::kernel::Sort::Integer => (false, true),
-                        crate::kernel::Sort::CInt32
-                        | crate::kernel::Sort::CInt64
-                        | crate::kernel::Sort::CMachineInteger(_)
+                        crate::kernel::Sort::ProgramInt32
+                        | crate::kernel::Sort::ProgramInt64
+                        | crate::kernel::Sort::ProgramInteger(_)
                         | crate::kernel::Sort::Algebraic(_) => (false, false),
-                        crate::kernel::Sort::CPointer(_)
-                        | crate::kernel::Sort::CObjectPointer(_, _) => (true, false),
+                        crate::kernel::Sort::ProgramPointer(_)
+                        | crate::kernel::Sort::ProgramObjectPointer(_, _) => (true, false),
                         _ => {
                             return Err(self.root.step_error(
                                 "reported introductions use an unsupported `have` binder sort",
@@ -192,7 +333,7 @@ impl<'a> ProofScope<'a> {
                     cursor = body;
                     Ok(crate::kernel::LoweringIntroduction::WrittenUniversal {
                         name,
-                        variable: *variable,
+                        variable: **variable,
                         pointer,
                         integer,
                     })
@@ -225,19 +366,20 @@ impl<'a> ProofScope<'a> {
         &self,
         nested: ProofScope<'a>,
     ) -> Result<Self, ClickError> {
-        if !Arc::ptr_eq(&nested.root.context, &self.body.context)
-            || !nested.root.state.shares_state_with(&self.body.state)
-            || !Arc::ptr_eq(&nested.root.node, &self.body.node)
-        {
-            return Err(self
-                .root
-                .step_error("nested proof scope is not rooted at the current scope body"));
-        }
+        self.require_nested_root(&nested)?;
         let body = nested.join()?;
+        self.join_nested_result(body)
+    }
+
+    /// Incorporate the direct successor produced by the nested scope's close.
+    pub(in crate::surface::proof) fn join_nested_result(
+        &self,
+        body: Proof<'a>,
+    ) -> Result<Self, ClickError> {
         let Some(parent) = body.node.parent.as_ref() else {
             return Err(self
                 .root
-                .step_error("nested proof scope produced a root without provenance"));
+                .step_error("nested proof scope produced a root without lineage"));
         };
         if !Arc::ptr_eq(parent, &self.body.node) {
             return Err(self
@@ -256,29 +398,19 @@ impl<'a> ProofScope<'a> {
         Ok(next)
     }
 
-    /// Retain only the checked body when a written operation is rejected.
-    pub(in crate::surface::proof) fn record_certification_failure_trace(&self) {
-        self.body
-            .record_certification_failure_trace(self.body.claim_label(), 0);
-    }
-
-    /// Applies one checked step inside the nested body. Failed
-    /// candidates leave the enclosing scope value unchanged.
-    pub(in crate::surface::proof) fn apply_step(
+    pub(in crate::surface::proof) fn require_nested_root(
         &self,
-        step: ProofStep,
-    ) -> Result<Self, ClickError> {
-        let mut next = self.clone();
-        let body = self.body.apply_step_with_origin(step, None)?;
-        if matches!(self.structure.as_ref(), ProofScopeStructure::Open { .. }) {
-            for fact in body.added_facts() {
-                if !next.introduced_facts.contains(fact) {
-                    next.introduced_facts.push(fact.clone());
-                }
-            }
+        nested: &ProofScope<'a>,
+    ) -> Result<(), ClickError> {
+        if !Arc::ptr_eq(&nested.root.context, &self.body.context)
+            || !nested.root.state.shares_state_with(&self.body.state)
+            || !Arc::ptr_eq(&nested.root.node, &self.body.node)
+        {
+            return Err(self
+                .root
+                .step_error("nested proof scope is not rooted at the current scope body"));
         }
-        next.body = body;
-        Ok(next)
+        Ok(())
     }
 
     /// Opens the C branch at this scope body's frontier as an in-`Proof`
@@ -290,12 +422,18 @@ impl<'a> ProofScope<'a> {
         self.body.split_focused_execution_branch()
     }
 
+    /// Prepares a join at function entry on the scope body's checked state.
+    pub(in crate::surface::proof) fn prepare_entry_interface(mut self) -> Result<Self, ClickError> {
+        self.body = self.body.prepare_entry_interface()?;
+        Ok(self)
+    }
+
     /// Opens a proof-level case split at this scope body's frontier. The
     /// returned proof advances by focusing each recorded case;
-    /// `join_execution_if_terminal` accepts the direct joined successor.
+    /// `join_execution_if` accepts the direct joined successor.
     pub(in crate::surface::proof) fn split_execution_if(
         &self,
-        condition: ClickProposition,
+        condition: SyntaxProposition,
     ) -> Result<(Proof<'a>, ExecutionProofCaseSplit<'a>), ClickError> {
         self.body.split_focused_execution_if(condition)
     }
@@ -310,22 +448,65 @@ impl<'a> ProofScope<'a> {
         advance: impl FnOnce(Proof<'a>) -> Driven<Proof<'a>>,
     ) -> Driven<Self> {
         let prepared = self.body.prepare_execution_match(ensuring, source_index)?;
+        self.advance_execution_join(
+            prepared,
+            |step| matches!(step, ProofStep::Match { .. }),
+            advance,
+        )
+    }
+
+    pub(in crate::surface::proof) fn try_execution_case_join(
+        &self,
+        disjunction: bool,
+        advance: impl FnOnce(Proof<'a>) -> Driven<Proof<'a>>,
+    ) -> Driven<Self> {
+        self.advance_execution_join(
+            self.body.clone(),
+            |step| match step {
+                ProofStep::Cases { .. } => disjunction,
+                ProofStep::If { .. } => !disjunction,
+                _ => false,
+            },
+            advance,
+        )
+    }
+
+    pub(in crate::surface::proof) fn try_execution_outcome_join(
+        &self,
+        advance: impl FnOnce(Proof<'a>) -> Driven<Proof<'a>>,
+    ) -> Driven<Self> {
+        self.advance_execution_join(
+            self.body.clone(),
+            |step| matches!(step, ProofStep::CallOutcomes { .. }),
+            advance,
+        )
+    }
+
+    fn advance_execution_join(
+        &self,
+        prepared: Proof<'a>,
+        is_join: impl FnOnce(&ProofStep) -> bool,
+        advance: impl FnOnce(Proof<'a>) -> Driven<Proof<'a>>,
+    ) -> Driven<Self> {
         let marker = prepared.checkpoint();
         let body = match advance(prepared)? {
             Ok(body) => body,
             Err(decline) => return Ok(Err(decline)),
         };
-        if !body
-            .node
-            .parent
-            .as_ref()
-            .is_some_and(|parent| Arc::ptr_eq(parent, &marker.node))
-            || !matches!(body.node.step.as_deref(), Some(ProofStep::Match { .. }))
+        let follows_marker = |parent: &Arc<ProofNode>| {
+            Arc::ptr_eq(parent, &marker.node)
+                // A disjunction split can first prove coverage with one `have`.
+                || (matches!(body.node.step.as_deref(), Some(ProofStep::Cases { .. }))
+                    && matches!(parent.step.as_deref(), Some(ProofStep::Have { .. }))
+                    && parent.parent.as_ref().is_some_and(|node| Arc::ptr_eq(node, &marker.node)))
+        };
+        if !body.node.parent.as_ref().is_some_and(follows_marker)
+            || !body.node.step.as_deref().is_some_and(is_join)
             || !Arc::ptr_eq(&body.context, &marker.context)
             || body.focused_branch_id() != marker.node.focused_branch
         {
             return Err(self.root.step_error(
-                "model match did not produce one direct checked successor of this scope body",
+                "execution join did not produce one direct checked successor of this scope body",
             ));
         }
         let mut next = self.clone();
@@ -338,19 +519,24 @@ impl<'a> ProofScope<'a> {
         Ok(Ok(next))
     }
 
-    /// Joins the two completed cases of an in-`Proof` case split as the next
-    /// direct structural node of this scope, with the same provenance check
+    /// Joins the two cases of an in-`Proof` case split as the next
+    /// direct structural node of this scope, with the same lineage check
     /// as `join_execution_split`.
-    pub(in crate::surface::proof) fn join_execution_if_terminal(
+    pub(in crate::surface::proof) fn join_execution_if(
         &self,
         advanced: &Proof<'a>,
         record: &ExecutionProofCaseSplit<'a>,
+        ensuring: Option<Vec<ProofAssertion>>,
     ) -> Result<Self, ClickError> {
-        let body = advanced.join_focused_execution_if_terminal(record)?;
+        let body = if let Some(assertions) = ensuring {
+            advanced.join_focused_execution_if_interface(record, assertions)?
+        } else {
+            advanced.join_focused_execution_if_terminal(record)?
+        };
         let Some(parent) = body.node.parent.as_ref() else {
             return Err(self
                 .root
-                .step_error("case split join produced a root without provenance"));
+                .step_error("case split join produced a root without lineage"));
         };
         if !Arc::ptr_eq(parent, &self.body.node) {
             return Err(self
@@ -382,7 +568,7 @@ impl<'a> ProofScope<'a> {
         let Some(parent) = body.node.parent.as_ref() else {
             return Err(self
                 .root
-                .step_error("execution branch join produced a root without provenance"));
+                .step_error("execution branch join produced a root without lineage"));
         };
         if !Arc::ptr_eq(parent, &self.body.node) {
             return Err(self
@@ -409,24 +595,20 @@ impl<'a> ProofScope<'a> {
     /// `surface_condition`.
     pub(in crate::surface::proof) fn frontier_is_execution_branch(
         &self,
-        surface_condition: &ClickProposition,
+        surface_condition: &SyntaxProposition,
     ) -> Result<bool, ClickError> {
         self.body.frontier_is_execution_branch(surface_condition)
     }
 
-    pub(in crate::surface::proof) fn apply_expanded_execution_if(
+    /// Incorporate the direct branch successor after the driver runs its arms.
+    pub(in crate::surface::proof) fn with_completed_execution_if(
         &self,
-        condition: &ClickProposition,
-        then_steps: &[ProofStep],
-        else_steps: &[ProofStep],
+        body: Proof<'a>,
     ) -> Result<Self, ClickError> {
-        let body = self
-            .body
-            .apply_expanded_execution_if(condition, then_steps, else_steps)?;
         let Some(parent) = body.node.parent.as_ref() else {
             return Err(self
                 .root
-                .step_error("expanded execution branch produced a root without provenance"));
+                .step_error("expanded execution branch produced a root without lineage"));
         };
         if !Arc::ptr_eq(parent, &self.body.node) {
             return Err(self.root.step_error(
@@ -456,131 +638,7 @@ impl<'a> ProofScope<'a> {
         self.body.certificate_since(checkpoint)
     }
 
-    /// Runs the `execute()` search inside this scope.
-    ///
-    /// Each selected statement is checked and retained by
-    /// `Proof::try_statement_step`; the search never mutates a second
-    /// semantic context or reconstructs steps from its aftermath. A partial
-    /// advance is discarded unless the checked descendant reaches function
-    /// exit, so unsupported frontiers return a bounded miss to the caller.
-    pub(in crate::surface::proof) fn try_execute_to_exit(
-        &self,
-    ) -> Result<Option<Self>, ClickError> {
-        let Some((body, added_facts)) = self.body.try_execute_to_exit_descendant()? else {
-            return Ok(None);
-        };
-        let mut introduced_facts = self.introduced_facts.clone();
-        for fact in added_facts {
-            if !introduced_facts.contains(&fact) {
-                introduced_facts.push(fact);
-            }
-        }
-        let mut next = self.clone();
-        next.introduced_facts = introduced_facts;
-        next.body = body;
-        Ok(Some(next))
-    }
-
-    /// Checks an explicit theorem application on the scope's current body.
-    /// Preserve a missing-premise diagnostic instead of treating the written
-    /// application as a search miss. Function-exit applications remain
-    /// outcome-local ordered-finalization operations.
-    pub(in crate::surface::proof) fn apply_theorem_application(
-        &self,
-        application: &TheoremApplication,
-    ) -> Result<Option<Self>, ClickError> {
-        if self.body.is_at_function_exit() {
-            return Ok(None);
-        }
-        let body = self.body.apply_theorem_application(application)?;
-        let mut next = self.clone();
-        if matches!(self.structure.as_ref(), ProofScopeStructure::Open { .. }) {
-            for fact in body.added_facts() {
-                if !next.introduced_facts.contains(fact) {
-                    next.introduced_facts.push(fact.clone());
-                }
-            }
-        }
-        next.body = body;
-        Ok(Some(next))
-    }
-
-    /// Runs bare fact-transport search on the scope's current checked body.
-    /// Failed candidate descendants are discarded by `Proof`; the enclosing
-    /// scope receives only the successful retained `TransportUsing` node.
-    pub(in crate::surface::proof) fn try_fact_transport(
-        &self,
-        source: &ClickProposition,
-        target: &ClickProposition,
-    ) -> Result<Option<Self>, ClickError> {
-        if self.body.is_at_function_exit() {
-            return Ok(None);
-        }
-        let Some(body) = self.body.try_execution_fact_transport(source, target)? else {
-            return Ok(None);
-        };
-        let mut next = self.clone();
-        for fact in body.added_facts() {
-            if !next.introduced_facts.contains(fact) {
-                next.introduced_facts.push(fact.clone());
-            }
-        }
-        next.body = body;
-        Ok(Some(next))
-    }
-
-    /// Runs `execute_until` on checked descendants and stops before the
-    /// selected source statement.
-    pub(in crate::surface::proof) fn try_execute_until(
-        &self,
-        region: &CodeRegionRef,
-    ) -> Result<Option<Self>, ClickError> {
-        let Some((body, added_facts)) = self.body.try_execute_until_descendant(region)? else {
-            return Ok(None);
-        };
-        let mut introduced_facts = self.introduced_facts.clone();
-        for fact in added_facts {
-            if !introduced_facts.contains(&fact) {
-                introduced_facts.push(fact);
-            }
-        }
-        let mut next = self.clone();
-        next.introduced_facts = introduced_facts;
-        next.body = body;
-        Ok(Some(next))
-    }
-
-    /// Runs the small shared smart closure search inside the nested proof.
-    /// Every accepted candidate still advances through `Proof::apply_step`.
-    pub(in crate::surface::proof) fn try_direct_logical_closure(
-        &self,
-    ) -> Result<Option<Self>, ClickError> {
-        let Some(body) = self.body.try_direct_logical_closure()? else {
-            return Ok(None);
-        };
-        let mut next = self.clone();
-        next.body = body;
-        Ok(Some(next))
-    }
-
-    /// Keep the direct structural candidate and its loop-specific universal
-    /// closer inside a named leaf of a wide conjunction.
-    pub(in crate::surface::proof) fn try_direct_structural_closure_with_quantified(
-        &self,
-        quantified: &mut dyn FnMut(&Proof<'a>) -> Result<Option<Proof<'a>>, ClickError>,
-    ) -> Result<Option<Self>, ClickError> {
-        let Some(body) = self
-            .body
-            .try_direct_structural_closure_with_quantified(quantified)?
-        else {
-            return Ok(None);
-        };
-        let mut next = self.clone();
-        next.body = body;
-        Ok(Some(next))
-    }
-
-    /// Runs the migrated `simp` search inside the nested proof and retains
+    /// Runs the migrated `close()` search inside the nested proof and retains
     /// the accepted descendant directly.
     /// Whether execution inside the scope reached function exit.
     pub(in crate::surface::proof) fn is_at_function_exit(&self) -> bool {
@@ -608,328 +666,228 @@ impl<'a> ProofScope<'a> {
         Ok(next)
     }
 
-    /// Closes the body's `int32` or `int64` definedness goal from the
-    /// operands' indexed constant bounds.
-    pub(in crate::surface::proof) fn try_signed_definedness_closure(
-        &self,
-    ) -> Result<Option<Self>, ClickError> {
-        let Some(body) = self.body.try_signed_definedness_closure()? else {
-            return Ok(None);
-        };
-        let mut next = self.clone();
-        next.body = body;
-        Ok(Some(next))
-    }
-
-    pub(in crate::surface::proof) fn try_direct_model_equality_rewrite_closure(
-        &self,
-    ) -> Option<Self> {
-        let body = self.body.try_direct_model_equality_rewrite_closure()?;
-        let mut next = self.clone();
-        next.body = body;
-        Some(next)
-    }
-
-    pub(in crate::surface::proof) fn try_simp_closure(&self) -> Result<Option<Self>, ClickError> {
-        let Some(mut body) = self.body.try_simp_closure()? else {
-            return Ok(None);
-        };
-        // At an outcome or in a pure proof a bare assumption may cite an ambient
-        // fact the certificate cannot spell, so a derivation from spelled
-        // premises is preferred. Mid-execution and at loop entry, an available
-        // fact is its own spelling:
-        // `assumption();` checks by re-checking the judgment, and the
-        // frontier derivation exists for what the direct closer cannot
-        // prove, not to replace what it can.
-        let mid_execution = matches!(self.body.context.as_ref(), ProofContext::Execution(_))
-            && self.body.focused_outcome_data().is_none();
-        if body.node.depth == 1
-            && matches!(body.node.step.as_deref(), Some(ProofStep::Assumption))
-            && !mid_execution
-            && self.loop_entry_goal.is_none()
-            && let Some(checkable) = self.body.try_simp_closure_after_direct(true)?
-        {
-            body = checkable;
-        }
-        let mut next = self.clone();
-        next.body = body;
-        Ok(Some(next))
-    }
-
-    /// `auto` on a stated fact: it executes no C, so it is the solver, then
-    /// the `simp` closure when the solver misses.
-    pub(in crate::surface::proof) fn try_auto_fact_closure(
-        &self,
-    ) -> Result<Option<Self>, ClickError> {
-        if let Some(body) = self.body.try_single_rewrite_closure()? {
-            let mut next = self.clone();
-            next.body = body;
-            return Ok(Some(next));
-        }
-        if let Some(closed) = self.try_solver_closure()? {
-            return Ok(Some(closed));
-        }
-        let bridged = match self.body.try_bridged_solver_closure()? {
-            Some(body) => Some(body),
-            None => match self.body.try_machine_goal_solver_closure()? {
-                Some(body) => Some(body),
-                None => match self.body.try_solver_equality_closure_before_simp()? {
-                    Some(body) => Some(body),
-                    None => match self.body.try_definedness_solver_closure()? {
-                        Some(body) => Some(body),
-                        None => self.body.try_auto_conjunction_closure()?,
-                    },
-                },
-            },
-        };
-        if let Some(body) = bridged {
-            let mut next = self.clone();
-            next.body = body;
-            return Ok(Some(next));
-        }
-        if let Some(closed) = self.try_simp_closure()? {
-            return Ok(Some(closed));
-        }
-        if let Some(body) = self.body.try_auto_implication_closure()? {
-            let mut next = self.clone();
-            next.body = body;
-            return Ok(Some(next));
-        }
-        let body = match self.body.try_definition_condition_closure()? {
-            Some(body) => body,
-            None => match self.body.try_auto_equality_chain_closure()? {
-                Some(body) => body,
-                None => match self.body.try_constructor_join_closure()? {
-                    Some(body) => body,
-                    None => match self.body.try_wide_equality_solver_closure()? {
-                        Some(body) => body,
-                        None => match self.body.try_native_goal_by_integer_reading()? {
-                            Some(body) => body,
-                            None => return Ok(None),
-                        },
-                    },
-                },
-            },
-        };
-        let mut next = self.clone();
-        next.body = body;
-        Ok(Some(next))
-    }
-
-    /// The searches `auto` runs besides `simp`: the solver and its bridges,
-    /// then a bounded chain of rewrites. A closer that has already tried
-    /// `simp` runs these when it misses.
-    pub(in crate::surface::proof) fn try_auto_closure_after_simp(
-        &self,
-    ) -> Result<Option<Self>, ClickError> {
-        let Some(body) = self.body.try_auto_closure_after_simp()? else {
-            return Ok(None);
-        };
-        let mut next = self.clone();
-        next.body = body;
-        Ok(Some(next))
-    }
-
-    /// The solver closure without operation identities, for the bounds and
-    /// goal an identity closure proves inside its own `have`s.
-    pub(in crate::surface::proof) fn try_solver_closure_without_identities(
-        &self,
-    ) -> Result<Option<Self>, ClickError> {
-        let Some(body) = self.body.solver_closure(false, &[])? else {
-            return Ok(None);
-        };
-        let mut next = self.clone();
-        next.body = body;
-        Ok(Some(next))
-    }
-
-    pub(in crate::surface::proof) fn try_solver_closure(&self) -> Result<Option<Self>, ClickError> {
-        let Some(body) = self.body.try_solver_closure()? else {
-            return Ok(None);
-        };
-        let mut next = self.clone();
-        next.body = body;
-        Ok(Some(next))
-    }
-
-    pub(in crate::surface::proof) fn try_restricted_simp_closure(
-        &self,
-        surfaces: &[ClickProposition],
-    ) -> Option<Self> {
-        let body = self.body.try_restricted_simp_closure(surfaces)?;
-        let mut next = self.clone();
-        next.body = body;
-        Some(next)
-    }
-
-    pub(in crate::surface::proof) fn try_simp_closure_with_surfaces(
-        &self,
-        introduced_surfaces: &[ClickProposition],
-    ) -> Result<Option<Self>, ClickError> {
-        let Some(body) = self
-            .body
-            .try_simp_closure_with_surfaces(introduced_surfaces)?
-        else {
-            return Ok(None);
-        };
-        let mut next = self.clone();
-        next.body = body;
-        Ok(Some(next))
-    }
-
-    pub(in crate::surface::proof) fn try_direct_caller_requirement_closure(
-        &self,
-        selection: &CallerRequirementSelection,
-    ) -> Result<Option<Self>, ClickError> {
-        let Some(body) = self.body.try_direct_caller_requirement_closure(selection)? else {
-            return Ok(None);
-        };
-        let mut next = self.clone();
-        next.body = body;
-        Ok(Some(next))
-    }
-
-    /// Runs the loop-bundle member planner inside the owned nested body, so a
-    /// pivot arm proved under `have` retains the same checked descendant the
-    /// bundle root would have retained for it.
-    pub(in crate::surface::proof) fn plan_invariant_bundle_closure(
-        &self,
-        premises: &[(Proposition, ClickProposition)],
-        loop_head_surfaces: &[ClickProposition],
-    ) -> Result<Option<Self>, ClickError> {
-        let Some(body) = self
-            .body
-            .plan_invariant_bundle_closure(premises, loop_head_surfaces)?
-        else {
-            return Ok(None);
-        };
-        let mut next = self.clone();
-        next.body = body;
-        Ok(Some(next))
-    }
-
-    /// Checks a source body after its enclosing driver has selected Proof as
-    /// the authority for this scope. Explicit failures remain checked errors
-    /// through every nested scope and logical arm.
-    pub(in crate::surface::proof) fn try_authoritative_linear_script(
-        &self,
-        tactics: &[ProofTactic],
-    ) -> Result<Option<Self>, ClickError> {
-        let Some(body) = self.body.try_authoritative_linear_script(tactics)? else {
-            return Ok(None);
-        };
-        let mut next = self.clone();
-        next.body = body;
-        Ok(Some(next))
-    }
-
-    /// [`Self::try_authoritative_linear_script`] for a body whose driver
-    /// knows where each tactic was written: `sites[index]` addresses
-    /// `tactics[index]`.
-    pub(in crate::surface::proof) fn try_addressed_linear_script(
-        &self,
-        tactics: &[ProofTactic],
-        sites: &[ProofStepSite],
-    ) -> Result<Option<Self>, ClickError> {
-        let Some(body) = self
-            .body
-            .try_addressed_linear_script(tactics, sites, &mut None, None)?
-        else {
-            return Ok(None);
-        };
-        let mut next = self.clone();
-        next.body = body;
-        Ok(Some(next))
-    }
-
-    pub(in crate::surface::proof) fn try_authoritative_linear_script_reporting(
-        &self,
-        tactics: &[ProofTactic],
-        declined: &mut Option<crate::surface::proof::smart_closures::LinearScriptDecline>,
-        unfinished: &mut Option<Proof<'a>>,
-    ) -> Result<Option<Self>, ClickError> {
-        let Some(body) = self.body.try_authoritative_linear_script_reporting(
-            tactics,
-            declined,
-            Some(unfinished),
-        )?
-        else {
-            return Ok(None);
-        };
-        let mut next = self.clone();
-        next.body = body;
-        Ok(Some(next))
-    }
-
+    /// Closes without scheduling proofs. Missing resource-body facts are
+    /// reported through the ordinary obligation channel for the driver.
     /// Closes a completed nested proof and makes its checked proposition
     /// available in the enclosing proof while retaining the exact body.
     pub(in crate::surface::proof) fn join(self) -> Result<Proof<'a>, ClickError> {
         #[cfg(test)]
+        let _operation = crate::kernel::search::FastOperationScope::enter("join");
+        #[cfg(test)]
         CHECKED_HAVE_OPERATIONS.with(|count| count.set(count.get() + 1));
-        self.join_inner()
+        self.join_inner(None)
+    }
+
+    /// Finish the proposition proof that checked a return join. It retains
+    /// the written split and its checked arm certificates for replay.
+    pub(in crate::surface::proof) fn join_return_interface(
+        mut self,
+        body: Proof<'a>,
+        assertions: &[ProofAssertion],
+        common: Vec<(Proposition, SyntaxProposition)>,
+    ) -> Result<Proof<'a>, ClickError> {
+        self.body = body;
+        self.join_inner(Some(JoinFacts {
+            common,
+            return_interface: Some(assertions),
+        }))
+    }
+
+    pub(in crate::surface::proof) fn join_proposition_interface_arm(
+        mut self,
+        body: Proof<'a>,
+        common: Vec<(Proposition, SyntaxProposition)>,
+    ) -> Result<Proof<'a>, ClickError> {
+        body.certificate_since(&self.body.checkpoint())?;
+        self.body = body;
+        self.join_inner(Some(JoinFacts {
+            common,
+            return_interface: None,
+        }))
+    }
+
+    /// Leave the interface goal at `finish()`. The arm keeps its checked
+    /// prefix and the facts proved in its original scope.
+    pub(in crate::surface::proof) fn finish_proposition_interface_arm(
+        &self,
+        all_cases: &Proof<'a>,
+        prefix: &Proof<'a>,
+        completed: bool,
+    ) -> Result<Proof<'a>, ClickError> {
+        let (Some(Obligation::Proposition(entry)), Some(Obligation::Proposition(exit))) = (
+            self.body.focused_obligation(),
+            all_cases.focused_obligation(),
+        ) else {
+            return Err(self.root.step_error("`finish()` lost its interface goal"));
+        };
+        if all_cases.state().open_branches().has_closed_branch()
+            || self.body.focused_branch_id() != all_cases.focused_branch_id()
+            || entry.introduced_antecedents != exit.introduced_antecedents
+            || entry.surface_bindings != exit.surface_bindings
+        {
+            return Err(self.root.step_error(
+                "`finish()` cannot carry assumptions introduced for the interface into the enclosing goal",
+            ));
+        }
+        let marker = self.body.checkpoint();
+        all_cases.certificate_since(&marker)?;
+        let certificate = prefix.certificate_since(&marker)?;
+        let mut facts = all_cases.facts().clone();
+        let proved_interface = match (&*self.structure, completed) {
+            (
+                ProofScopeStructure::Have {
+                    proposition,
+                    kernel,
+                },
+                true,
+            ) if prefix.is_complete() => {
+                facts = facts.with_kernel_checked_have(kernel.clone());
+                Some((proposition, kernel))
+            }
+            (_, false) => None,
+            _ => {
+                return Err(self
+                    .root
+                    .step_error("`finish()` lost its checked interface"));
+            }
+        };
+        let obligation = self
+            .root
+            .focused_obligation()
+            .cloned()
+            .ok_or_else(|| self.root.step_error("`finish()` lost its enclosing goal"))?;
+        let state = self
+            .root
+            .state
+            .replace_focused_obligation_and_facts(obligation, facts)
+            .map_err(|_| self.root.step_error("`finish()` lost its enclosing goal"))?
+            .with_locals(all_cases.state().locals().clone());
+        let mut proof = self.root.with_kernel_state(state);
+        for step in certificate.into_steps() {
+            proof.node =
+                ProofNode::step_child(&proof.node, proof.focused_branch_id(), Arc::new(step));
+        }
+        if let Some((proposition, kernel)) = proved_interface {
+            proof = proof.with_local_surface_fact(proposition, kernel)?;
+        }
+        Ok(proof)
+    }
+
+    /// Retain a completed search descendant of this proposition scope.
+    pub(in crate::surface::proof) fn join_with_completed_body(
+        mut self,
+        body: Proof<'a>,
+    ) -> Result<Proof<'a>, ClickError> {
+        if !matches!(self.structure.as_ref(), ProofScopeStructure::Have { .. }) {
+            return Err(self.root.step_error("expected a proposition scope"));
+        }
+        body.certificate_since(&self.body.checkpoint())?;
+        self.body = body;
+        self.join()
     }
 
     /// The enclosing-frontier bookkeeping of a checked execution `have`:
     /// lowering and certificate fact recording.
     fn carry_have_into_frontier(
         execution: &mut ExecutionProofState,
-        proposition: &ClickProposition,
+        proposition: &SyntaxProposition,
         kernel: &Proposition,
     ) -> Result<(), ClickError> {
         execution
             .presentation
             .surface_propositions
             .record_lowering(proposition, kernel)?;
-        execution.presentation.surface_record.retained_have_facts = execution
+        execution
             .presentation
             .surface_record
             .retained_have_facts
-            .with_kernel_checked_fact(kernel.clone());
+            .push(Arc::new(kernel.clone()));
         Ok(())
     }
 
-    fn join_inner(self) -> Result<Proof<'a>, ClickError> {
-        // Entry lowering threads the original guarded judgments into later
-        // declarations. Keep that exact checked judgment as well as the body
-        // proved after discharging its prefix; otherwise a later declaration
-        // exposes an already-proved internal guard to the user's `intro`.
-        let entry_completion = self
-            .loop_entry_goal
-            .as_ref()
-            .filter(|(_, prefix_len)| *prefix_len != 0)
-            .map(|_| self.completed_loop_entry_goal())
-            .transpose()?;
+    fn join_inner(self, returned: Option<JoinFacts<'_>>) -> Result<Proof<'a>, ClickError> {
+        // A loop entry goal joins only the body its scope proved. The guards
+        // `begin_loop_entry_goal` removed were already facts, and the entry
+        // judgment for declaration i lists every earlier declaration as a
+        // guard, so adding that whole judgment would cost each join work in
+        // proportion to the number of earlier declarations. The planner keeps
+        // the guarded judgment through `completed_loop_entry_goal`.
         match *self.structure {
             ProofScopeStructure::Have {
                 proposition,
                 kernel,
-                retained_body,
             } => {
                 if !self.body.is_complete() {
                     return Err(self
                         .root
                         .step_error("cannot close `have`: nested proof is incomplete"));
                 }
-                let body = self.body.certificate();
+                let mut body = self.body.certificate();
                 let mut facts = self.root.facts().clone();
-                facts = facts.with_kernel_checked_fact(kernel.clone());
+                facts = facts.with_kernel_checked_have(kernel.clone());
                 let mut checked_facts = vec![kernel.clone()];
-                if let Some(completion) = entry_completion {
-                    let guarded = completion.proposition();
-                    facts = facts.with_kernel_checked_fact(guarded.clone());
-                    checked_facts.push(guarded.clone());
+
+                let mut shared_spellings = Vec::new();
+                if let Some(JoinFacts { common, .. }) = &returned {
+                    // Facts with a case-local name, including constructor
+                    // fields, cannot be written in the enclosing scope.
+                    for (fact, surface) in common {
+                        if facts.contains_top_level(fact) || fact.is_kernel_authority() {
+                            continue;
+                        }
+                        if !self
+                            .root
+                            .lower_proposition_spelling(surface)
+                            .is_ok_and(|lowered| {
+                                crate::kernel::proof::propositions_are_alpha_equal(&lowered, fact)
+                            })
+                        {
+                            continue;
+                        }
+                        facts = facts.with_kernel_checked_have(fact.clone());
+                        checked_facts.push(fact.clone());
+                        shared_spellings.push((surface.clone(), fact.clone()));
+                    }
                 }
-                if let Some((_, body_kernel)) = &retained_body {
-                    facts = facts.with_kernel_checked_fact(body_kernel.clone());
-                    checked_facts.push(body_kernel.clone());
+                let mut node = self.root.node.clone();
+                if let Some(join) = &returned
+                    && (join.return_interface.is_none() || !shared_spellings.is_empty())
+                {
+                    if let Some(assertions) = join.return_interface {
+                        let Some(split) = body.steps_mut().last_mut() else {
+                            return Err(self.root.step_error("return join lost its checked split"));
+                        };
+                        if !retain_return_join_interface(split, assertions) {
+                            return Err(self
+                                .root
+                                .step_error("return join expected a checked split"));
+                        }
+                    }
+                    for step in body.into_steps() {
+                        node = ProofNode::step_child(
+                            &node,
+                            self.root.focused_branch_id(),
+                            Arc::new(step),
+                        );
+                    }
+                } else {
+                    node = ProofNode::step_child(
+                        &node,
+                        self.root.focused_branch_id(),
+                        Arc::new(ProofStep::Have {
+                            proposition: proposition.clone(),
+                            proof: Box::new(body),
+                        }),
+                    );
                 }
+
                 let mut obligation =
                     self.root.focused_obligation().cloned().ok_or_else(|| {
                         self.root.step_error("`have` scope goal is no longer open")
                     })?;
                 // A pure proof has no frontier or outcome to spell the fact
                 // on; its proof locals carry the spelling instead.
-                let mut local_spelling = None;
+                let mut local_spellings = Vec::new();
                 let execution = match (self.root.context.as_ref(), &obligation) {
                     // A `have` at an execution frontier publishes what the
                     // shared mid-execution law publishes: the proposition's
@@ -947,13 +905,7 @@ impl<'a> ProofScope<'a> {
                                     .step_error("`have` scope lost its execution frontier")
                             })?;
                         Self::carry_have_into_frontier(&mut execution, &proposition, &kernel)?;
-                        if let Some((body_surface, body_kernel)) = &retained_body {
-                            Self::carry_have_into_frontier(
-                                &mut execution,
-                                body_surface,
-                                body_kernel,
-                            )?;
-                        }
+
                         Some(Arc::new(execution))
                     }
                     _ => self
@@ -989,13 +941,16 @@ impl<'a> ProofScope<'a> {
                         let mut data = (*updated.data).clone();
                         data.surface_propositions
                             .record_lowering(&proposition, &kernel)?;
+                        for (surface, fact) in &shared_spellings {
+                            data.surface_propositions.record_lowering(surface, fact)?;
+                        }
                         updated.data = Arc::new(data);
                         obligation = Obligation::FunctionOutcome(updated);
                     }
                     // A `have` inside a proposition scope (under `intro`, or
                     // a nested `have`) is spelled for the premise lookups
                     // later steps of that scope make, exactly as one at the
-                    // scope's outcome or frontier is: a later `simp` can then
+                    // scope's outcome or frontier is: a later `close()` can then
                     // cite it by its written form. The spelling is an index
                     // entry, not authority; a lookup still requires the kernel
                     // fact to be present.
@@ -1005,6 +960,9 @@ impl<'a> ProofScope<'a> {
                             let mut data = (**data).clone();
                             data.surface_propositions
                                 .record_lowering(&proposition, &kernel)?;
+                            for (surface, fact) in &shared_spellings {
+                                data.surface_propositions.record_lowering(surface, fact)?;
+                            }
                             updated.outcome = Some(Arc::new(data));
                             obligation = Obligation::Proposition(updated);
                         } else if let Some(frontier) = &execution {
@@ -1015,10 +973,16 @@ impl<'a> ProofScope<'a> {
                                 .record_lowering(&proposition, &kernel)?;
                             execution = Some(Arc::new(updated));
                         } else {
-                            local_spelling = Some((proposition.clone(), kernel.clone()));
+                            local_spellings.push((proposition.clone(), kernel.clone()));
+                            local_spellings.extend(shared_spellings);
                         }
                     }
-                    Obligation::Frontier(_) => {}
+                    Obligation::Frontier(_) => {
+                        if self.root.is_fixed_state_frontier() {
+                            local_spellings.push((proposition.clone(), kernel.clone()));
+                            local_spellings.extend(shared_spellings);
+                        }
+                    }
                 }
                 let state = self
                     .root
@@ -1038,17 +1002,20 @@ impl<'a> ProofScope<'a> {
                     site: self.root.site.clone(),
                     context: self.root.context.clone(),
                     state,
-                    node: ProofNode::step_child(
-                        &self.root.node,
-                        self.root.focused_branch_id(),
-                        Arc::new(ProofStep::Have {
-                            proposition,
-                            proof: Box::new(body),
-                        }),
-                    ),
+                    node,
                 };
-                if let Some((surface, kernel)) = &local_spelling {
+                for (surface, kernel) in &local_spellings {
                     successor = successor.with_local_surface_fact(surface, kernel)?;
+                }
+                if crate::surface::proof::raise_lower_audit::enabled() {
+                    for fact in successor.state().checked_facts() {
+                        if !fact.is_kernel_authority() {
+                            successor.record_raise_lower_proposition("fact", fact, "have");
+                        }
+                    }
+                    if let Some(goal) = successor.goal() {
+                        successor.record_raise_lower_proposition("goal", goal, "have");
+                    }
                 }
                 if let Some(source) = trace_source {
                     let location = self
@@ -1056,7 +1023,7 @@ impl<'a> ProofScope<'a> {
                         .site()
                         .path()
                         .unwrap_or_else(|| "checked have".into());
-                    let node = Arc::as_ptr(&successor.node) as usize;
+                    let node = crate::surface::proof_trace::trace_node_key(&successor.node);
                     let fact = successor.checked_trace_fact(kernel);
                     crate::surface::proof_trace::record(
                         node,
@@ -1073,6 +1040,9 @@ impl<'a> ProofScope<'a> {
                             transport: None,
                             resources: Vec::new(),
                             more_resources: 0,
+                            origin: crate::surface::proof_trace::smart_origin(),
+                            chosen: None,
+                            forgotten_cells: Vec::new(),
                         },
                     );
                     crate::surface::proof_trace::record_body(
@@ -1091,165 +1061,275 @@ impl<'a> ProofScope<'a> {
             ProofScopeStructure::Open {
                 ref resource,
                 source_index,
-                preserve_exposed_body,
-                ref written_close_proof,
-            } => {
-                let deferred = self
-                    .body
-                    .branch_execution()
-                    .is_some_and(|execution| execution.core.frontier.is_at_function_exit());
-                if deferred {
-                    return self.close_open_scope_from(
-                        &self.body,
-                        resource,
-                        source_index,
-                        preserve_exposed_body,
-                        written_close_proof,
-                    );
-                }
-                let (closed, close_proof) = self.body.close_scope_with_body_fact_proof(
-                    resource,
-                    written_close_proof.as_deref(),
-                    &|body| {
-                        self.close_open_scope_from(
-                            body,
-                            resource,
-                            source_index,
-                            preserve_exposed_body,
-                            written_close_proof,
-                        )
-                    },
-                )?;
-                let Some(close_proof) = close_proof else {
-                    return Ok(closed);
-                };
-                // The scope keeps its own body; the proof of the fact the
-                // closing fold left open is the scope's `by`.
-                Ok(Proof {
-                    node: ProofNode::step_child(
-                        &self.root.node,
-                        closed.focused_branch_id(),
-                        Arc::new(ProofStep::Open {
-                            resource: resource.clone(),
-                            proof: Box::new(self.body.certificate()),
-                            close_proof: Some(close_proof),
-                        }),
-                    ),
-                    ..closed
-                })
-            }
+                ref restoration,
+            } => self.close_open_scope_from(&self.body, resource, source_index, restoration),
         }
     }
 
-    /// Closes this `open` scope from `body`, this scope's body or one that
+    /// Restore the resource on one checked path without replacing its split
+    /// lineage. The containing `with` certificate is assembled at the join.
+    pub(in crate::surface::proof) fn restore_open_split_arm(
+        &self,
+        arm: Proof<'a>,
+        emit_fold: bool,
+    ) -> Result<Proof<'a>, ClickError> {
+        let ProofScopeStructure::Open {
+            resource,
+            source_index,
+            restoration,
+        } = self.structure.as_ref()
+        else {
+            return Err(self.root.step_error("expected a resource scope"));
+        };
+        if emit_fold
+            && let (OpenTarget::Composite(resource), OpenResourceRestoration::Named(instance)) =
+                (resource, restoration)
+        {
+            return if arm.holds_open_instance(instance)? {
+                Ok(arm)
+            } else {
+                arm.apply_explicit_open_instance_fold(resource, instance)
+            };
+        }
+        let mut scope = self.clone();
+        scope.body = arm.clone();
+        let restored = scope.close_open_scope_from(&arm, resource, *source_index, restoration)?;
+        Ok(arm.with_kernel_state(restored.state))
+    }
+
+    pub(in crate::surface::proof) fn has_named_restoration(&self) -> bool {
+        matches!(
+            self.structure.as_ref(),
+            ProofScopeStructure::Open {
+                restoration: OpenResourceRestoration::Named(_),
+                ..
+            }
+        )
+    }
+
+    /// Both arms have restored the open resource. Record the shared suffix
+    /// in its sole reachable arm, after that arm's explicit restoration.
+    pub(in crate::surface::proof) fn finish_open_split(
+        &self,
+        entry: &Proof<'a>,
+        record: &ExecutionProofCaseSplit<'a>,
+        terminal: Proof<'a>,
+    ) -> Result<Proof<'a>, ClickError> {
+        let [left, right] =
+            terminal.partition_steps_since(&record.marker, record.split, record.arm_branches)?;
+        let scope_step = record.case_condition.step(
+            None,
+            ProofCertificate::from_steps(left)?,
+            ProofCertificate::from_steps(right)?,
+        );
+        entry.certificate_since(&self.body.checkpoint())?;
+        let mut body = entry.certificate().into_steps();
+        body.push(scope_step);
+        let closed = terminal.join_focused_execution_if_terminal(record)?;
+        self.finish_open_terminal_split(closed, ProofCertificate::from_steps(body)?)
+    }
+
+    /// Checks the C split on the scope body's lineage and retains the full
+    /// body with the checked arm restorations.
+    pub(in crate::surface::proof) fn finish_open_execution_split(
+        &self,
+        record: &ExecutionSplit<'a>,
+        terminal: Proof<'a>,
+    ) -> Result<Proof<'a>, ClickError> {
+        let closed = terminal.join_focused_execution_split(record, false, None)?;
+        closed.certificate_since(&self.body.checkpoint())?;
+        let body = closed.certificate();
+        self.finish_open_terminal_split(closed, body)
+    }
+
+    /// Retain the checked outcome split after each arm restored its scope.
+    pub(in crate::surface::proof) fn finish_open_call_outcomes(
+        &self,
+        record: &ExecutionSplit<'a>,
+        terminal: Proof<'a>,
+    ) -> Result<Proof<'a>, ClickError> {
+        let closed = terminal.join_focused_call_outcomes_terminal(record)?;
+        closed.certificate_since(&self.body.checkpoint())?;
+        let body = closed.certificate();
+        self.finish_open_terminal_split(closed, body)
+    }
+
+    fn finish_open_terminal_split(
+        &self,
+        closed: Proof<'a>,
+        body: ProofCertificate,
+    ) -> Result<Proof<'a>, ClickError> {
+        let ProofScopeStructure::Open { resource, .. } = self.structure.as_ref() else {
+            return Err(self.root.step_error("expected a resource scope"));
+        };
+        let node = ProofNode::step_child(
+            &self.root.node,
+            closed.focused_branch_id(),
+            Arc::new(ProofStep::Open {
+                resource: resource.clone(),
+                proof: Box::new(body),
+                deferred_tail: None,
+            }),
+        );
+        Ok(Proof {
+            site: self.root.site.clone(),
+            context: self.root.context.clone(),
+            state: closed.state,
+            node,
+        })
+    }
+
+    /// Closes this `with` scope from `body`, this scope's body or one that
     /// has gone on to prove a body fact the closing fold leaves open; the
     /// recorded scope keeps this scope's own body. At function exit the
-    /// close is deferred with the source's `written_close_proof`, and the
-    /// deferred close checks it.
-    fn close_open_scope_from(
+    /// close is deferred until the outcome proof.
+    pub(in crate::surface::proof) fn close_open_scope_from(
         &self,
         body: &Proof<'a>,
-        resource: &ResourceClause,
+        resource: &OpenTarget,
         source_index: usize,
-        preserve_exposed_body: bool,
-        written_close_proof: &Option<Vec<ProofTactic>>,
+        restoration: &OpenResourceRestoration,
     ) -> Result<Proof<'a>, ClickError> {
         let ProofContext::Execution(context) = self.root.context.as_ref() else {
-            unreachable!("an open scope can only be created from an execution Proof")
+            unreachable!("a resource scope can only be created from an execution Proof")
         };
         let body_certificate = self.body.certificate();
-        let mut execution = body
-            .branch_execution()
-            .cloned()
-            .map(Arc::unwrap_or_clone)
-            .ok_or_else(|| {
-                self.root
-                    .step_error("open scope body lost its execution frontier")
-            })?;
-        let mut facts = body.facts().clone();
-        let deferred = execution.core.frontier.is_at_function_exit();
-        if deferred {
-            execution.presentation.defer_post_execution(
-                context.tactic_index,
-                source_index,
-                PostExecutionTactic::CloseOpen {
-                    resource: resource.clone(),
-                    preserve_exposed_body,
-                    written_close_proof: written_close_proof.clone(),
-                },
-                Some(body.state.locals().values.clone()),
-            );
+        let deferred = body.is_at_function_exit();
+        // The block's names end with it: the path's proof scope returns to
+        // the one the block began in.
+        let root_execution = self.root.execution();
+        let state = if !deferred && let OpenResourceRestoration::Iterated(step) = restoration {
+            body.restore_iterated_scope(step)?
+                .state_with_scope_names_of(root_execution)
+        } else if !deferred
+            && let (OpenTarget::Composite(resource), OpenResourceRestoration::Named(instance)) =
+                (resource, restoration)
+        {
+            if body.holds_open_instance(instance)? {
+                body.state_with_scope_names_of(root_execution)
+            } else {
+                body.restore_open_instance(resource, instance)?
+                    .state_with_scope_names_of(root_execution)
+            }
         } else {
-            let before_facts = facts.clone();
-            let pre_state = context
-                .old_reference_state(&execution.core.frontier, &execution.core.state)
-                .clone();
-            let checked = close_open_resource_for_proof(
-                context.resource_environment,
-                resource,
-                context.claim_label,
-                context.tactic_index,
-                facts.clone(),
-                context.parameter_binding(),
-                &pre_state,
-                (*execution.core.state).clone(),
-                context.spec_definitions,
-                &execution.core.unfolded_predicates,
-                preserve_exposed_body,
-            )?;
-            let lowered = lower_resource_clause_at_state(
-                resource,
-                context.parameter_binding(),
-                &checked.state,
-            )?;
-            // The `open(...)` clause spells no access, so it lowers
-            // as owned, but the head returns to the closed state
-            // with the access it was opened with. Record the head as
-            // the state holds it, so a viewed open closes through the
-            // same evidence an owned one does; the deferred close at
-            // function exit already folds against the state.
-            let selected = checked
-                .state
-                .resources()
-                .facts()
-                .iter()
-                .find(|fact| fact.resource() == lowered.resource())
+            let mut execution = body
+                .branch_execution()
                 .cloned()
-                .unwrap_or(lowered);
-            let recorded = execution.core.record_resource_rewrite(
-                context.function,
-                context.arguments,
-                &before_facts,
-                &selected,
-                &checked.state,
-                &checked.facts,
-            );
-            recorded.map_err(|message| {
-                self.root.step_error(format!(
-                    "kernel rejected checked resource close: {}",
-                    spell_resource_clause(resource, &message)
-                ))
-            })?;
-            facts = checked.facts;
-            execution.core.state = checked.state.into();
-        }
-        let state = body
-            .state
-            .publish_checked_frontier_transition(
-                facts,
-                execution,
-                self.introduced_facts.clone(),
-                self.introduced_facts.clone(),
-            )
-            .map_err(|error| match error {
-                ExecutionUpdateError::NotFrontier | ExecutionUpdateError::MissingExecution => self
-                    .root
-                    .step_error("open scope body lost its execution frontier"),
-                ExecutionUpdateError::NotLoopBody
-                | ExecutionUpdateError::InvariantsAlreadyClosed => {
-                    unreachable!("open-scope publication checks only frontier ownership")
+                .map(Arc::unwrap_or_clone)
+                .ok_or_else(|| {
+                    self.root
+                        .step_error("with block lost its execution frontier")
+                })?;
+            if let Some(root) = root_execution {
+                execution
+                    .presentation
+                    .recorded_states
+                    .restore_scope_names(root.presentation.recorded_states.scope_names().clone());
+            }
+            let mut facts = body.facts().clone();
+            if deferred {
+                // Expanded terminal `cases` can put their per-arm return
+                // proofs after the scope's deferred restoration. A C
+                // `branch` still ends the surrounding execution proof.
+                if execution.presentation.finished_execution_split == Some("cases") {
+                    execution.presentation.finished_execution_split =
+                        root_execution.and_then(|root| root.presentation.finished_execution_split);
                 }
-            })?;
+                // Terminal matches already route deferred operations to their
+                // lexical arms. Other scopes need their close to mark the end
+                // of any operations they added after execution.
+                let retain_deferred_body = self.root.branch_execution().is_some_and(|root| {
+                    execution.presentation.post_execution_tactics.len()
+                        > root.presentation.post_execution_tactics.len()
+                }) && !ends_in_terminal_match(body_certificate.steps());
+                execution.presentation.defer_post_execution(
+                    context.tactic_index,
+                    source_index,
+                    PostExecutionTactic::CloseOpen {
+                        resource: resource.clone(),
+                        restoration: Some(restoration.clone()),
+                        retain_deferred_body,
+                        emit_fold: false,
+                    },
+                    Some(body.state.locals().values.clone()),
+                );
+            } else if let (
+                OpenTarget::Composite(resource),
+                OpenResourceRestoration::Declared {
+                    preserve_exposed_body,
+                },
+            ) = (resource, restoration)
+            {
+                let before_facts = facts.clone();
+                let pre_state = context
+                    .old_reference_state(&execution.core.frontier, &execution.core.state)
+                    .clone();
+                let checked = close_open_resource_for_proof(
+                    context.resource_environment,
+                    resource,
+                    context.claim_label.printed(),
+                    context.tactic_index,
+                    facts.clone(),
+                    context.parameter_binding(),
+                    &pre_state,
+                    (*execution.core.state).clone(),
+                    context.spec_definitions,
+                    *preserve_exposed_body,
+                )?;
+                let lowered = lower_resource_clause_at_state(
+                    resource,
+                    context.parameter_binding(),
+                    &checked.state,
+                )?;
+                // The `with(...)` clause spells no access, so it lowers
+                // as owned, but the head returns to the closed state
+                // with the access it was opened with. Record the head as
+                // the state holds it, so a viewed open closes through the
+                // same evidence an owned one does; the deferred close at
+                // function exit already folds against the state.
+                let selected = checked
+                    .state
+                    .resources()
+                    .facts()
+                    .iter()
+                    .find(|fact| fact.resource() == lowered.resource())
+                    .cloned()
+                    .unwrap_or(lowered);
+                let recorded = execution.core.record_resource_rewrite(
+                    context.function,
+                    context.arguments,
+                    &before_facts,
+                    &selected,
+                    &checked.state,
+                    &checked.facts,
+                );
+                recorded.map_err(|message| {
+                    self.root.step_error(format!(
+                        "kernel rejected checked resource close: {}",
+                        spell_resource_clause(resource, &message)
+                    ))
+                })?;
+                facts = checked.facts;
+                execution.core.state = checked.state.into();
+            }
+            body.state
+                .publish_checked_frontier_transition(
+                    facts,
+                    execution,
+                    self.introduced_facts.clone(),
+                    self.introduced_facts.clone(),
+                )
+                .map_err(|error| match error {
+                    ExecutionUpdateError::NotFrontier | ExecutionUpdateError::MissingExecution => {
+                        self.root
+                            .step_error("with block lost its execution frontier")
+                    }
+                    ExecutionUpdateError::NotLoopBody
+                    | ExecutionUpdateError::InvariantsAlreadyClosed => {
+                        unreachable!("open-scope publication checks only frontier ownership")
+                    }
+                })?
+        };
         // The successor's goal map came from the scope body, whose
         // cursor may have moved through a decided branch.
         let focused_branch = body.focused_branch_id();
@@ -1263,7 +1343,7 @@ impl<'a> ProofScope<'a> {
                 Arc::new(ProofStep::Open {
                     resource: resource.clone(),
                     proof: Box::new(body_certificate),
-                    close_proof: None,
+                    deferred_tail: None,
                 }),
             ),
         })
@@ -1271,9 +1351,107 @@ impl<'a> ProofScope<'a> {
 }
 
 impl<'a> Proof<'a> {
+    /// The membership implication must be the next head after opening a
+    /// written range binder. Leave any intervening lowering guard explicit.
+    pub(in crate::surface::proof) fn opens_scoped_range(&self, introduced: &Self) -> bool {
+        matches!(
+            self.surface_goal(),
+            Some(SyntaxProposition::RangeAll { .. })
+        ) && matches!(self.goal(), Some(Proposition::ForAll { .. }))
+            && introduced.proposition_obligation().is_some_and(|goal| {
+                matches!(goal.kernel(), Proposition::Implies(_, _))
+                    && matches!(
+                        goal.introductions.head(),
+                        None | Some(crate::kernel::LoweringIntroduction::WrittenImplication)
+                    )
+            })
+    }
+
+    /// Retain a generated introduction over the checked continuation that
+    /// finished its goal. A written range's scope also opens its membership
+    /// guard, so absorb that introduction when the continuation took it.
+    pub(in crate::surface::proof) fn finish_generated_intro(
+        &self,
+        introduced: &Self,
+        completed: Self,
+    ) -> Result<Self, ClickError> {
+        let range = self.opens_scoped_range(introduced);
+        let continuation = completed.certificate_since(&introduced.checkpoint())?;
+        let body = if range {
+            match continuation.steps() {
+                [ProofStep::Intro, body @ ..] => ProofCertificate::from_steps(body.to_vec())?,
+                [ProofStep::IntroBlock { binder: None, body }] => body.as_ref().clone(),
+                // If search proved the entire membership implication, retain
+                // that proof as a fact inside the scope opened by the guard.
+                // Recheck the shortened goal before publishing the replacement.
+                _ => {
+                    let Some(proposition) = introduced.surface_goal().cloned() else {
+                        return Ok(completed);
+                    };
+                    let tactics = [
+                        ProofTactic::Have(ProofHave {
+                            proposition: proposition.clone(),
+                            proof: SourceProof::Script(continuation.to_proof_tactics()),
+                        }),
+                        ProofTactic::ApplyFact(proposition),
+                        ProofTactic::CloseByFact,
+                    ];
+                    let opened = introduced.driver().apply_step(ProofStep::Intro)?;
+                    let Some(Some(closed)) = attempt::candidate_outcome(
+                        opened.driver().try_generated_linear_script(&tactics),
+                    )?
+                    else {
+                        return Ok(completed);
+                    };
+                    return self.finish_scoped_intro(introduced, &opened, closed);
+                }
+            }
+        } else {
+            continuation
+        };
+        self.retain_scoped_intro(introduced, body, completed)
+    }
+
+    /// Retain a checked binder or premise, its optional range guard, and
+    /// the body as a single scoped step.
+    pub(in crate::surface::proof) fn finish_scoped_intro(
+        &self,
+        introduced: &Self,
+        opened: &Self,
+        completed: Self,
+    ) -> Result<Self, ClickError> {
+        let body = completed.certificate_since(&opened.checkpoint())?;
+        self.retain_scoped_intro(introduced, body, completed)
+    }
+
+    fn retain_scoped_intro(
+        &self,
+        introduced: &Self,
+        body: ProofCertificate,
+        mut completed: Self,
+    ) -> Result<Self, ClickError> {
+        let opening = introduced.certificate_since(&self.checkpoint())?;
+        let binder = match opening.steps() {
+            [ProofStep::Intro] => None,
+            [ProofStep::IntroAs(name)] => Some(SurfaceBinder::Written(name.clone())),
+            [ProofStep::IntroBinder(binder)] => Some(binder.clone()),
+            _ => return Err(self.step_error("scoped intro did not record its introduction")),
+        };
+        completed.state = completed.state.with_locals(self.state.locals().clone());
+        completed.node = ProofNode::step_child(
+            &self.node,
+            self.focused_branch_id(),
+            Arc::new(ProofStep::IntroBlock {
+                binder,
+                body: Box::new(body),
+            }),
+        );
+        Ok(completed)
+    }
+
     /// Retain a completed descendant of this focused proposition goal as a `have`.
     /// The checked descendant supplies the evidence; its certificate is only
-    /// serialized provenance and is never executed again.
+    /// serialized evidence and is never executed again.
     ///
     /// `conclusions` are the completed application's other guarantees as the
     /// caller would write them, in the order the application produced them.
@@ -1282,10 +1460,11 @@ impl<'a> Proof<'a> {
     /// `have` over the same body. Nothing is checked again: a conclusion is
     /// published only when it is one of the facts the checked step reported
     /// adding, matched in one ordered pass.
+    #[cfg(test)]
     pub(in crate::surface::proof) fn retain_completed_goal(
         &self,
         completed: &Self,
-        conclusions: &[ClickProposition],
+        conclusions: &[SyntaxProposition],
     ) -> Result<Self, ClickError> {
         if !Arc::ptr_eq(&self.context, &completed.context)
             || self.focused_branch_id() != completed.focused_branch_id()
@@ -1394,3 +1573,6 @@ impl<'a> Proof<'a> {
         Ok(retained)
     }
 }
+
+#[path = "../driver/scopes.rs"]
+mod driver;

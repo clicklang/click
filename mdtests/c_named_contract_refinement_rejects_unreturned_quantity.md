@@ -22,9 +22,9 @@ theorem spending_used_preserves_available(
 ) {
     requires SpendUsed(callback);
     ensures PreserveAvailable(callback) by {
-        unfold(SpendUsed);
-        unfold(PreserveAvailable);
-        simp();
+        reveal(SpendUsed(callback));
+        reveal(PreserveAvailable(callback));
+        close();
     }
 }
 ```

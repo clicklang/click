@@ -28,18 +28,17 @@ void retain(struct object* left, struct object* right) {
     produces reference(left);
     produces reference(right);
 } by {
-    open(control(right)) {
-        open(control(left)) {
+    with(control(right)) {
+        with(control(left)) {
             step();
             fold(reference(left));
             fold(reference(right));
-            execute();
         }
     }
-    simp();
+    close();
 }
 ```
 
 ```expect
-fail: Requires right->refs == count(reference(right))
+fail: Requires to_integer(right->refs) == to_integer(count(reference(right)))
 ```

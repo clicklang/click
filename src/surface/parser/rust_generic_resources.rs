@@ -32,19 +32,33 @@ struct Block {
     names: Vec<String>,
 }
 
-/// The name a generic resource's instance at `arguments` is written out as.
-fn instance_name(resource: &str, arguments: &[String]) -> String {
-    let mut name = resource.to_string();
-    for argument in arguments {
-        // A C++ argument of two words, `unsigned int`, is one identifier.
-        crate::languages::rust::names::push_type_argument(&mut name, &argument.replace(' ', "_"));
+/// The generated definition and its uses share the resource's source name.
+fn instance_name(resource: &str, arguments: &[String], is_object: bool) -> String {
+    if let Some(name) = super::cpp_class_objects::object_resource_instance(resource, arguments) {
+        return name;
     }
-    name
+    if is_object {
+        // Rust trait-object handles use the family computed by object_family.
+        let mut family = resource.to_owned();
+        for argument in arguments {
+            crate::languages::rust::names::push_type_argument(
+                &mut family,
+                &argument.replace(' ', "_"),
+            );
+        }
+        return family;
+    }
+    let arguments = arguments
+        .iter()
+        .map(|argument| crate::languages::rust::names::display_rust_names(argument))
+        .collect::<Vec<_>>();
+    format!("{resource}<{}>", arguments.join(", "))
 }
 
-/// Whether a Rust type argument is a concrete scalar, not an abstract type.
+/// Whether a Rust type argument is concrete, not an abstract type: a scalar,
+/// or a crate type named by its path, `boxed::Cell`.
 pub(super) fn rust_concrete(argument: &str) -> bool {
-    INSTANCE_SCALARS.contains(&argument)
+    INSTANCE_SCALARS.contains(&argument) || argument.contains("::")
 }
 
 /// Whether a C++ type argument is a builtin scalar, `int` or `unsigned
@@ -69,6 +83,7 @@ pub(super) fn expand_generic_resources(
     positions: Vec<SourcePosition>,
     written: BTreeSet<usize>,
     concrete: fn(&str) -> bool,
+    object_instances: &BTreeMap<String, BTreeSet<Vec<String>>>,
 ) -> Result<(Vec<Token>, Vec<SourcePosition>, BTreeSet<usize>), ClickError> {
     let source: Vec<Spanned> = tokens.into_iter().zip(positions).collect();
     let mut blocks = BTreeMap::<String, Block>::new();
@@ -96,7 +111,7 @@ pub(super) fn expand_generic_resources(
             _ => {}
         }
     }
-    if blocks.is_empty() {
+    if blocks.is_empty() && object_instances.is_empty() {
         let (tokens, positions) = source.into_iter().unzip();
         return Ok((tokens, positions, written));
     }
@@ -104,7 +119,11 @@ pub(super) fn expand_generic_resources(
     // its body once for every type, and at each list a use names.
     let mut instances = blocks
         .iter()
-        .map(|(name, block)| (name.clone(), BTreeSet::from([block.names.clone()])))
+        .map(|(name, block)| {
+            let mut arguments = BTreeSet::from([block.names.clone()]);
+            arguments.extend(object_instances.get(name).into_iter().flatten().cloned());
+            (name.clone(), arguments)
+        })
         .collect::<BTreeMap<_, _>>();
     let inside_block = |index: usize| {
         blocks
@@ -113,23 +132,33 @@ pub(super) fn expand_generic_resources(
     };
     let mut uses = BTreeMap::<usize, (String, Vec<String>, usize)>::new();
     for index in 0..source.len() {
-        let Some((name, arguments, after)) = use_at(&source, index, &blocks) else {
+        let Some((name, arguments, after)) = use_at(
+            &source,
+            index,
+            &blocks,
+            object_instances,
+            concrete("crate::Type"),
+        ) else {
             continue;
         };
-        if blocks[&name].names.len() != arguments.len() {
+        let arity = blocks
+            .get(&name)
+            .map(|block| block.names.len())
+            .or_else(|| object_instances.get(&name)?.first().map(Vec::len))
+            .expect("a use names a generic resource");
+        if arity != arguments.len() {
             return Err(error_at(
                 &source[index].1,
                 format!(
                     "the generic resource `{name}` takes {} type arguments",
-                    blocks[&name].names.len()
+                    arity
                 ),
             ));
         }
-        if !inside_block(index) {
-            instances
-                .get_mut(&name)
-                .expect("a use names a generic resource")
-                .insert(arguments.clone());
+        if !inside_block(index)
+            && let Some(local) = instances.get_mut(&name)
+        {
+            local.insert(arguments.clone());
         }
         uses.insert(index, (name, arguments, after));
     }
@@ -151,10 +180,8 @@ pub(super) fn expand_generic_resources(
                 .iter()
                 .map(|argument| substitution.get(argument).map_or(argument, |a| a).clone())
                 .collect::<Vec<_>>();
-            if instances
-                .get_mut(used)
-                .expect("a use names a generic resource")
-                .insert(used_arguments.clone())
+            if let Some(local) = instances.get_mut(used)
+                && local.insert(used_arguments.clone())
             {
                 pending.push((used.clone(), used_arguments));
             }
@@ -162,6 +189,9 @@ pub(super) fn expand_generic_resources(
     }
     let mut output = Vec::with_capacity(source.len());
     let mut moved = BTreeSet::new();
+    let name_instance = |name: &str, arguments: &[String]| {
+        instance_name(name, arguments, object_instances.contains_key(name))
+    };
     let mut index = 0;
     while index < source.len() {
         if written.contains(&index) {
@@ -169,14 +199,22 @@ pub(super) fn expand_generic_resources(
         }
         if let Some((name, block)) = blocks.iter().find(|(_, block)| block.start == index) {
             for arguments in &instances[name] {
-                output.extend(instance(&source, block, name, arguments, &uses, concrete));
+                output.extend(instance(
+                    &source,
+                    block,
+                    name,
+                    arguments,
+                    &uses,
+                    concrete,
+                    &name_instance,
+                ));
             }
             index = block.end;
             continue;
         }
         if let Some((name, arguments, after)) = uses.get(&index) {
             output.push((
-                Token::Ident(instance_name(name, arguments)),
+                Token::Ident(name_instance(name, arguments)),
                 source[index].1.clone(),
             ));
             index = *after;
@@ -275,17 +313,24 @@ fn abstract_parameters(
 }
 
 /// A use of a generic resource at `index`, `cell<i32>(`, with the resource,
-/// its type arguments and the index after its `>`.
+/// its type arguments and the index after its `>`. An argument may be a path,
+/// `boxed::Cell`, when `paths`: a language whose concrete arguments include
+/// its types' paths.
 fn use_at(
     source: &[Spanned],
     index: usize,
     blocks: &BTreeMap<String, Block>,
+    object_instances: &BTreeMap<String, BTreeSet<Vec<String>>>,
+    paths: bool,
 ) -> Option<(String, Vec<String>, usize)> {
     let (Token::Ident(name), _) = source.get(index)? else {
         return None;
     };
-    let block = blocks.get(name)?;
-    if index == block.keyword + 1 {
+    if let Some(block) = blocks.get(name) {
+        if index == block.keyword + 1 {
+            return None;
+        }
+    } else if !object_instances.contains_key(name) {
         return None;
     }
     if source.get(index + 1)?.0 != Token::LessThan {
@@ -295,28 +340,40 @@ fn use_at(
     if source.get(close + 1)?.0 != Token::LParen {
         return None;
     }
-    // Each argument is its words, `unsigned int` in C++.
+    // Each argument is its words, `unsigned int` in C++, or a path,
+    // `boxed::Cell`, whose segments `::` joins.
     let mut arguments = Vec::new();
-    let mut words = Vec::<&str>::new();
+    let mut argument = String::new();
+    let mut joined = false;
     for (token, _) in &source[index + 2..close] {
         match token {
-            Token::Ident(word) => words.push(word),
-            Token::Comma if !words.is_empty() => {
-                arguments.push(std::mem::take(&mut words).join(" "))
+            Token::Ident(word) => {
+                if !argument.is_empty() && !joined {
+                    argument.push(' ');
+                }
+                argument.push_str(word);
+                joined = false;
+            }
+            Token::ColonColon if paths && !argument.is_empty() && !joined => {
+                argument.push_str("::");
+                joined = true;
+            }
+            Token::Comma if !argument.is_empty() && !joined => {
+                arguments.push(std::mem::take(&mut argument))
             }
             _ => return None,
         }
     }
-    if words.is_empty() {
+    if argument.is_empty() || joined {
         return None;
     }
-    arguments.push(words.join(" "));
+    arguments.push(argument);
     Some((name.clone(), arguments, close + 1))
 }
 
 /// The generic resource `block`, `name`, written out at `arguments`: its
 /// parameters and body with each type parameter read as its argument, and
-/// its abstract arguments bound, `resource cell_A1_T<T>(...)`.
+/// its abstract arguments bound. The instance name occupies a single token.
 fn instance(
     source: &[Spanned],
     block: &Block,
@@ -324,6 +381,7 @@ fn instance(
     arguments: &[String],
     uses: &BTreeMap<usize, (String, Vec<String>, usize)>,
     concrete: fn(&str) -> bool,
+    name_instance: &impl Fn(&str, &[String]) -> String,
 ) -> Vec<Spanned> {
     let position = source[block.start].1.clone();
     let substitution = block
@@ -339,7 +397,7 @@ fn instance(
     };
     let mut tokens = source[block.start..=block.keyword].to_vec();
     tokens.push((
-        Token::Ident(instance_name(name, arguments)),
+        Token::Ident(name_instance(name, arguments)),
         position.clone(),
     ));
     let abstract_arguments = arguments
@@ -363,7 +421,7 @@ fn instance(
         if let Some((used, used_arguments, after)) = uses.get(&index) {
             let used_arguments = used_arguments.iter().map(substituted).collect::<Vec<_>>();
             tokens.push((
-                Token::Ident(instance_name(used, &used_arguments)),
+                Token::Ident(name_instance(used, &used_arguments)),
                 source[index].1.clone(),
             ));
             index = *after;
@@ -372,7 +430,12 @@ fn instance(
         match &source[index] {
             (Token::Ident(word), position) => {
                 for part in substituted(word).split_whitespace() {
-                    tokens.push((Token::Ident(part.to_string()), position.clone()));
+                    for (segment, name) in part.split("::").enumerate() {
+                        if segment > 0 {
+                            tokens.push((Token::ColonColon, position.clone()));
+                        }
+                        tokens.push((Token::Ident(name.to_string()), position.clone()));
+                    }
                 }
             }
             spanned => tokens.push(spanned.clone()),
@@ -380,4 +443,46 @@ fn instance(
         index += 1;
     }
     tokens
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generic_resource_names_use_the_written_type_arguments() {
+        let source = "resource nodes<T>(p: *mut T) {} \
+                      resource nodes_A1_T(p: i32) {} \
+                      owns nodes<T>(p); owns nodes<i32>(p);";
+        let (tokens, positions) = tokenizer::tokenize(source, None).unwrap();
+        let (tokens, _, _) = expand_generic_resources(
+            tokens,
+            positions,
+            BTreeSet::new(),
+            rust_concrete,
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        for (name, occurrences) in [("nodes<T>", 2), ("nodes<i32>", 2), ("nodes_A1_T", 1)] {
+            let token = Token::Ident(name.into());
+            assert_eq!(
+                tokens
+                    .iter()
+                    .filter(|candidate| **candidate == token)
+                    .count(),
+                occurrences,
+                "{name}"
+            );
+        }
+
+        assert_eq!(
+            instance_name("nodes", &["unsigned long".into(), "int".into()], false),
+            "nodes<unsigned long, int>"
+        );
+        let trait_family = "__rust_q_I6_shapes_I5_Shape_I6_object";
+        assert_eq!(
+            instance_name(trait_family, &["T".into()], true),
+            format!("{trait_family}_A1_T")
+        );
+    }
 }

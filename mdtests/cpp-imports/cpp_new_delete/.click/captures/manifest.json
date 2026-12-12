@@ -1,0 +1,73 @@
+{
+  "schema": 1,
+  "units": {
+    "fixture": {
+      "language": "c++",
+      "lock": {
+        "c++": {
+          "sources": {
+            "list.cpp": {
+              "compilation_database_sha256": "9c80600e673536b98eea84efe315e67e8892324b93680972d8dab22d25295a99",
+              "dependencies": {},
+              "logical_source_sha256": "caaf23cae7a57a85005f0ec7c19b830becf9cffcc11f8a7521c2b48807971422",
+              "prepared_roots": [
+                "$unit",
+                "$project"
+              ],
+              "profile": {
+                "compilation_command": [
+                  "clang++",
+                  "-x",
+                  "c++",
+                  "-std=c++20",
+                  "--target=x86_64-unknown-linux-gnu",
+                  "-fno-exceptions",
+                  "-fno-rtti",
+                  "-O2",
+                  "-fno-strict-aliasing",
+                  "-funsigned-char",
+                  "-ffreestanding",
+                  "-nostdinc",
+                  "-nostdinc++",
+                  "-c",
+                  "list.cpp",
+                  "-o",
+                  "list.cpp.o"
+                ],
+                "compilation_directory": "$unit",
+                "compilation_file": "list.cpp",
+                "exceptions": false,
+                "frontend": "clang",
+                "frontend_version": "clang version 19.1.7",
+                "rtti": false,
+                "standard": "c++20",
+                "target": "x86_64-unknown-linux-gnu"
+              },
+              "schema": 6,
+              "source_sha256": "caaf23cae7a57a85005f0ec7c19b830becf9cffcc11f8a7521c2b48807971422"
+            }
+          }
+        },
+        "envelope": 1,
+        "frontend": {
+          "identity": "abcba821f53be0cf6eaca36f7cf965760fe3ab3912c356ee9682523fe41cb90d",
+          "name": "clang"
+        },
+        "sources": {
+          "list.cpp": {
+            "artifact": {
+              "bytes": 22180,
+              "path": ".click/captures/fixture/list.cpp.click-cpp.json",
+              "sha256": "de46b20a7f7f43de2a892579db7f5779513f1199c21afc23447037bd3df612d6"
+            },
+            "identity": "ed1fbf79d43ee965f9da3b81881ecf3e3d02f430fa552960f82427dcb3d7ab7c",
+            "inputs": {
+              "$unit/list.cpp": "caaf23cae7a57a85005f0ec7c19b830becf9cffcc11f8a7521c2b48807971422"
+            }
+          }
+        },
+        "unit": "d6e5bb03d17307d08e06f04bdbf4f1b34337fa9513da3a53457f421a98a34155"
+      }
+    }
+  }
+}

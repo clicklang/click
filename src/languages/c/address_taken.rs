@@ -3,16 +3,14 @@
 //! One conservative syntactic pass over every parsed function body, run before
 //! any verification query, so that the kernel can decide that a pointer value
 //! it cannot resolve does not designate a local the program never addresses.
-//! The answer is a set of *names* and is deliberately program-wide;
-//! [`crate::kernel::block_is_never_address_taken_local`] says why,
-//! and carries the soundness argument for spending it.
+//! The answer is a set of declaration references, shared across a verification
+//! session. C declarations in different functions or scopes have distinct IDs;
+//! the legacy Named alternative remains conservative for other frontends.
 //!
-//! The pass is default-deny in both directions. A name is reported only if
-//! every declaration of it, in every function, is scalar or pointer typed, and
-//! it never occurs anywhere under an address-forming node. Anything the walk
-//! cannot account for — a name it never saw declared, or an opaque runtime
-//! pointer literal in an imported body — is simply absent from
-//! the result, which is the same as being addressable.
+//! The pass is default-deny. A declaration is reported only for scalar or
+//! pointer objects whose address never occurs under an address-forming node.
+//! An undeclared reference or opaque runtime pointer literal contributes no
+//! inaccessible-local claim.
 //!
 //! The two structural walks below (`child_expressions`, `child_statements`)
 //! are the only exhaustive matches: a syntax form added later must be added to
@@ -21,7 +19,9 @@
 
 use std::collections::BTreeSet;
 
-use super::syntax::{C0Expression, C0Function, C0Statement, C0SwitchCase, C0Type};
+use super::syntax::{
+    CAssignmentTarget, CExpression, CStatement, CSwitchCase, ImportedFunction, InterfaceType,
+};
 
 mod lowered;
 
@@ -29,16 +29,16 @@ mod lowered;
 pub struct AddressTakenSummary {
     /// Every name declared as an automatic object with a scalar or pointer
     /// type, anywhere in the bundle.
-    scalar_declarations: BTreeSet<String>,
+    scalar_declarations: BTreeSet<crate::kernel::BindingName>,
     /// Every name the bundle can form an address of: declared with an
     /// aggregate type somewhere, so that its name converts to a pointer on
     /// use, or occurring anywhere under an address-forming node.
-    taken: BTreeSet<String>,
+    taken: BTreeSet<crate::kernel::BindingName>,
 }
 
 impl AddressTakenSummary {
     /// The names no function in this bundle can form the address of.
-    pub fn never_taken(&self) -> BTreeSet<String> {
+    pub fn never_taken(&self) -> BTreeSet<crate::kernel::BindingName> {
         self.scalar_declarations
             .difference(&self.taken)
             .cloned()
@@ -47,7 +47,7 @@ impl AddressTakenSummary {
 
     /// The names this bundle shows to be addressable. A name absent from both
     /// sets was never declared here and is addressable by default.
-    pub fn taken(&self) -> &BTreeSet<String> {
+    pub fn taken(&self) -> &BTreeSet<crate::kernel::BindingName> {
         &self.taken
     }
 }
@@ -62,7 +62,7 @@ impl AddressTakenSummary {
 /// scalar captures. If that walk encounters an opaque pointer literal, the
 /// whole bundle remains conservative and reports no inaccessible locals.
 pub fn summarize_address_taken<'a>(
-    functions: impl IntoIterator<Item = &'a C0Function>,
+    functions: impl IntoIterator<Item = &'a ImportedFunction>,
 ) -> AddressTakenSummary {
     let mut summary = AddressTakenSummary {
         scalar_declarations: BTreeSet::new(),
@@ -75,7 +75,11 @@ pub fn summarize_address_taken<'a>(
             continue;
         }
         for parameter in function.parameters() {
-            declare(&mut summary, parameter.name(), parameter.c_type());
+            declare(
+                &mut summary,
+                parameter.binding_name(),
+                parameter.interface_type(),
+            );
         }
         walk_statement(function.body(), &mut summary);
     }
@@ -89,86 +93,102 @@ pub fn summarize_address_taken<'a>(
 /// converts to its address wherever it is used, so declaring one is itself a
 /// way for the program to hold that address; such a name is refused rather
 /// than tracked.
-fn declare(summary: &mut AddressTakenSummary, name: &str, c_type: C0Type) {
-    if scalar_or_pointer(c_type) {
-        summary.scalar_declarations.insert(name.to_string());
+fn declare(
+    summary: &mut AddressTakenSummary,
+    name: &crate::kernel::BindingName,
+    interface_type: InterfaceType,
+) {
+    if scalar_or_pointer(interface_type) {
+        summary.scalar_declarations.insert(name.clone());
     } else {
-        summary.taken.insert(name.to_string());
+        summary.taken.insert(name.clone());
     }
 }
 
 /// Whether an object of this type is read and written as a value rather than
 /// through its address. Listed exhaustively on purpose: a type added later
 /// lands in the `false` arm, which refuses the name.
-fn scalar_or_pointer(c_type: C0Type) -> bool {
-    match c_type {
-        C0Type::Parameter(_) | C0Type::ParameterPointer(_) => false,
-        C0Type::Int128 | C0Type::UInt128 => false,
-        C0Type::Int8 | C0Type::Int8Pointer | C0Type::Int8PointerPointer => true,
-        C0Type::Char(_)
-        | C0Type::Bool
-        | C0Type::Int16
-        | C0Type::Int32
-        | C0Type::UInt8
-        | C0Type::UInt16
-        | C0Type::UInt32
-        | C0Type::Int64(_)
-        | C0Type::UInt64(_)
-        | C0Type::Float32
-        | C0Type::Float64
-        | C0Type::VoidPointer
-        | C0Type::VoidPointerPointer
-        | C0Type::CharPointer(_)
-        | C0Type::CharPointerPointer(_)
-        | C0Type::Int16Pointer
-        | C0Type::UInt16Pointer
-        | C0Type::Int32Pointer
-        | C0Type::UInt8Pointer
-        | C0Type::UInt32Pointer
-        | C0Type::Int128Pointer
-        | C0Type::Int64Pointer(_)
-        | C0Type::UInt128Pointer
-        | C0Type::UInt64Pointer(_)
-        | C0Type::Float32Pointer
-        | C0Type::Float64Pointer
-        | C0Type::Int16PointerPointer
-        | C0Type::UInt16PointerPointer
-        | C0Type::Int32PointerPointer
-        | C0Type::UInt8PointerPointer
-        | C0Type::UInt32PointerPointer
-        | C0Type::Int128PointerPointer
-        | C0Type::Int64PointerPointer(_)
-        | C0Type::UInt128PointerPointer
-        | C0Type::UInt64PointerPointer(_)
-        | C0Type::Float32PointerPointer
-        | C0Type::Float64PointerPointer
-        | C0Type::FunctionPointer(_) => true,
-        C0Type::Int8Array(_) => false,
-        C0Type::PointerArray(_, _, _) => false,
-        C0Type::Void
-        | C0Type::CharArray(_, _)
-        | C0Type::Int32Array(_)
-        | C0Type::UInt8Array(_)
-        | C0Type::Int16Array(_)
-        | C0Type::UInt16Array(_)
-        | C0Type::UInt32Array(_)
-        | C0Type::Int128Array(_)
-        | C0Type::Int64Array(_, _)
-        | C0Type::UInt128Array(_)
-        | C0Type::UInt64Array(_, _)
-        | C0Type::Float32Array(_)
-        | C0Type::Float64Array(_) => false,
+fn scalar_or_pointer(interface_type: InterfaceType) -> bool {
+    match interface_type {
+        // A value of a type parameter has no fixed size; a pointer to one is
+        // a pointer like any other.
+        InterfaceType::Parameter(_) => false,
+        InterfaceType::ParameterPointer(_) => true,
+        InterfaceType::Int128 | InterfaceType::UInt128 => false,
+        InterfaceType::Int8 | InterfaceType::Int8Pointer | InterfaceType::Int8PointerPointer => {
+            true
+        }
+        InterfaceType::Char(_)
+        | InterfaceType::Bool
+        | InterfaceType::Int16
+        | InterfaceType::Int32
+        | InterfaceType::UInt8
+        | InterfaceType::UInt16
+        | InterfaceType::UInt32
+        | InterfaceType::Int64(_)
+        | InterfaceType::UInt64(_)
+        | InterfaceType::Float32
+        | InterfaceType::Float64
+        | InterfaceType::VoidPointer
+        | InterfaceType::VoidPointerPointer
+        | InterfaceType::Pointer
+        | InterfaceType::CharPointer(_)
+        | InterfaceType::CharPointerPointer(_)
+        | InterfaceType::Int16Pointer
+        | InterfaceType::UInt16Pointer
+        | InterfaceType::Int32Pointer
+        | InterfaceType::UInt8Pointer
+        | InterfaceType::UInt32Pointer
+        | InterfaceType::Int128Pointer
+        | InterfaceType::Int64Pointer(_)
+        | InterfaceType::UInt128Pointer
+        | InterfaceType::UInt64Pointer(_)
+        | InterfaceType::Float32Pointer
+        | InterfaceType::Float64Pointer
+        | InterfaceType::Int16PointerPointer
+        | InterfaceType::UInt16PointerPointer
+        | InterfaceType::Int32PointerPointer
+        | InterfaceType::UInt8PointerPointer
+        | InterfaceType::UInt32PointerPointer
+        | InterfaceType::Int128PointerPointer
+        | InterfaceType::Int64PointerPointer(_)
+        | InterfaceType::UInt128PointerPointer
+        | InterfaceType::UInt64PointerPointer(_)
+        | InterfaceType::Float32PointerPointer
+        | InterfaceType::Float64PointerPointer
+        | InterfaceType::FunctionPointer(_) => true,
+        InterfaceType::Int8Array(_) => false,
+        InterfaceType::PointerArray(_, _, _) => false,
+        InterfaceType::Slice(_) => false,
+        InterfaceType::Void
+        | InterfaceType::CharArray(_, _)
+        | InterfaceType::Int32Array(_)
+        | InterfaceType::UInt8Array(_)
+        | InterfaceType::Int16Array(_)
+        | InterfaceType::UInt16Array(_)
+        | InterfaceType::UInt32Array(_)
+        | InterfaceType::Int128Array(_)
+        | InterfaceType::Int64Array(_, _)
+        | InterfaceType::UInt128Array(_)
+        | InterfaceType::UInt64Array(_, _)
+        | InterfaceType::Float32Array(_)
+        | InterfaceType::Float64Array(_) => false,
     }
 }
 
 /// Walks one statement, recording declarations and address-forming nodes.
-fn walk_statement(statement: &C0Statement, summary: &mut AddressTakenSummary) {
-    if let C0Statement::Declare { name, c_type, .. } = statement {
-        declare(summary, name, *c_type);
+fn walk_statement(statement: &CStatement, summary: &mut AddressTakenSummary) {
+    if let CStatement::Declare {
+        name,
+        interface_type,
+        ..
+    } = statement
+    {
+        declare(summary, name, *interface_type);
     }
     // A struct value's name is its address wherever it is used.
-    if let C0Statement::DeclareStructValue { name, .. } = statement {
-        summary.taken.insert(name.clone());
+    if let CStatement::DeclareStructValue { name, .. } = statement {
+        summary.taken.insert(name.clone().into());
     }
     let mut expressions = Vec::new();
     let mut statements = Vec::new();
@@ -185,17 +205,33 @@ fn walk_statement(statement: &C0Statement, summary: &mut AddressTakenSummary) {
 ///
 /// The three address-forming nodes are `&e` and the two aggregate-place nodes
 /// the parser uses to carry a struct or union place through member selection.
-/// Every name under one of them is refused whatever its shape, so `&x`,
-/// `&a[i]`, `&s.f` and `&*p` are all caught, and so is the index in `&a[i]`.
-/// The `AddressOf(Variable(_))` test in `src/kernel/termination.rs` catches
-/// only the first of those.
-fn walk_expression(expression: &C0Expression, summary: &mut AddressTakenSummary) {
-    if let C0Expression::AddressOf(inner)
-    | C0Expression::AggregateAddress { pointer: inner, .. }
-    | C0Expression::UnionAddress { pointer: inner, .. } = expression
-    {
-        mentioned_names(inner, &mut summary.taken);
-        return;
+/// Dereferencing a pointer under `&` — `&(p->f)` (`Field` / `UnionField`) or
+/// `&(*p)` (`Load`) — forms the address of the pointee by reading `p` as a
+/// value and never takes the address of a local named in `p` (unless `p`
+/// itself embeds an address-forming node, such as `&*(&x)` or `&s.f` via
+/// `AggregateAddress`, which the recursive walk still catches). Every other
+/// shape under `&` refuses every mentioned name (`&x`, `&a[i]`, `&s.f`, and
+/// the index in `&a[i]`).
+fn walk_expression(expression: &CExpression, summary: &mut AddressTakenSummary) {
+    match expression {
+        CExpression::AddressOf(inner) => match inner.as_ref() {
+            CExpression::Field { pointer, .. }
+            | CExpression::UnionField { pointer, .. }
+            | CExpression::Load(pointer, _) => {
+                walk_expression(pointer, summary);
+                return;
+            }
+            _ => {
+                mentioned_names(inner, &mut summary.taken);
+                return;
+            }
+        },
+        CExpression::AggregateAddress { pointer: inner, .. }
+        | CExpression::UnionAddress { pointer: inner, .. } => {
+            mentioned_names(inner, &mut summary.taken);
+            return;
+        }
+        _ => {}
     }
     let mut expressions = Vec::new();
     let mut statements = Vec::new();
@@ -210,11 +246,17 @@ fn walk_expression(expression: &C0Expression, summary: &mut AddressTakenSummary)
 
 /// Every name an expression mentions, at any depth and through any form,
 /// including the names its embedded statements declare and read.
-pub(super) fn mentioned_names(expression: &C0Expression, names: &mut BTreeSet<String>) {
+pub(super) fn mentioned_names(
+    expression: &CExpression,
+    names: &mut BTreeSet<crate::kernel::BindingName>,
+) {
     match expression {
-        C0Expression::Variable(name)
-        | C0Expression::Assignment { name, .. }
-        | C0Expression::ScalarUpdate { name, .. } => {
+        CExpression::Variable(name)
+        | CExpression::Assignment {
+            target: CAssignmentTarget::Variable(name),
+            ..
+        }
+        | CExpression::ScalarUpdate { name, .. } => {
             names.insert(name.clone());
         }
         _ => {}
@@ -231,13 +273,15 @@ pub(super) fn mentioned_names(expression: &C0Expression, names: &mut BTreeSet<St
 }
 
 /// The same for a statement, used for a statement expression under an `&`.
-fn statement_mentioned_names(statement: &C0Statement, names: &mut BTreeSet<String>) {
+fn statement_mentioned_names(
+    statement: &CStatement,
+    names: &mut BTreeSet<crate::kernel::BindingName>,
+) {
     match statement {
-        C0Statement::Declare { name, .. }
-        | C0Statement::DeclareStructValue { name, .. }
-        | C0Statement::Assign { name, .. }
-        | C0Statement::CallAssign { target: name, .. }
-        | C0Statement::HeapAllocate { target: name, .. } => {
+        CStatement::Declare { name, .. } | CStatement::DeclareStructValue { name, .. } => {
+            names.insert(name.binding().clone());
+        }
+        CStatement::Assign { name, .. } | CStatement::HeapAllocate { target: name, .. } => {
             names.insert(name.clone());
         }
         _ => {}
@@ -254,28 +298,34 @@ fn statement_mentioned_names(statement: &C0Statement, names: &mut BTreeSet<Strin
 }
 
 /// The immediate subexpressions and substatements of one expression.
-fn child_expressions<'a>(
-    expression: &'a C0Expression,
-    expressions: &mut Vec<&'a C0Expression>,
-    statements: &mut Vec<&'a C0Statement>,
+pub(crate) fn child_expressions<'a>(
+    expression: &'a CExpression,
+    expressions: &mut Vec<&'a CExpression>,
+    statements: &mut Vec<&'a CStatement>,
 ) {
     match expression {
-        C0Expression::ScalarUpdate { .. } => {}
-        C0Expression::Void
-        | C0Expression::Variable(_)
-        | C0Expression::FunctionAddress(_)
-        | C0Expression::Int32Literal(_)
-        | C0Expression::UInt8Literal(_)
-        | C0Expression::UInt32Literal(_)
-        | C0Expression::Int64Literal(_)
-        | C0Expression::UInt64Literal(_)
-        | C0Expression::Float32Literal(_)
-        | C0Expression::Float64Literal(_)
-        | C0Expression::SizeOfStruct { .. }
-        | C0Expression::SizeOfUnion { .. }
-        | C0Expression::SizeOfType { .. } => {}
-        C0Expression::Call { arguments, .. } => expressions.extend(arguments.iter()),
-        C0Expression::IndirectCall {
+        CExpression::ScalarUpdate { .. } => {}
+        CExpression::StringLiteral(_)
+        | CExpression::Void
+        | CExpression::Variable(_)
+        | CExpression::BuiltinConstantP { .. }
+        | CExpression::StepResult { .. }
+        | CExpression::FunctionAddress(_)
+        | CExpression::Int32Literal(_)
+        | CExpression::UInt8Literal(_)
+        | CExpression::UInt32Literal(_)
+        | CExpression::Int64Literal(_)
+        | CExpression::UInt64Literal(_)
+        | CExpression::Float32Literal(_)
+        | CExpression::Float64Literal(_)
+        | CExpression::SizeOfStruct { .. }
+        | CExpression::SizeOfUnion { .. }
+        | CExpression::SizeOfType { .. } => {}
+        CExpression::Call { arguments, .. } => expressions.extend(arguments.iter()),
+        CExpression::VariableArguments(arguments) => {
+            expressions.extend(arguments.iter().map(|(_, argument)| argument));
+        }
+        CExpression::IndirectCall {
             function,
             arguments,
             ..
@@ -283,49 +333,52 @@ fn child_expressions<'a>(
             expressions.push(function);
             expressions.extend(arguments.iter());
         }
-        C0Expression::Assignment { value, .. } => expressions.push(value),
-        C0Expression::StatementExpression { body, value, .. } => {
+        CExpression::Assignment { target, value, .. } => {
+            expressions.extend(target.pointer());
+            expressions.push(value);
+        }
+        CExpression::StatementExpression { body, value, .. } => {
             statements.push(body);
             expressions.push(value);
         }
-        C0Expression::Cast { expression, .. }
-        | C0Expression::FloatNegate(expression)
-        | C0Expression::FloatClassification { expression, .. }
-        | C0Expression::AddressOf(expression)
-        | C0Expression::PointerOffsetBytes {
+        CExpression::Cast { expression, .. }
+        | CExpression::FloatNegate(expression)
+        | CExpression::FloatClassification { expression, .. }
+        | CExpression::AddressOf(expression)
+        | CExpression::PointerOffsetBytes {
             pointer: expression,
             ..
         }
-        | C0Expression::Subobject {
+        | CExpression::Subobject {
             pointer: expression,
             ..
         }
-        | C0Expression::Not(expression)
-        | C0Expression::BitwiseNot(expression)
-        | C0Expression::Load(expression, _)
-        | C0Expression::SequentialRead {
+        | CExpression::Not(expression)
+        | CExpression::BitwiseNot(expression)
+        | CExpression::Load(expression, _)
+        | CExpression::SequentialRead {
             target: expression, ..
         }
-        | C0Expression::AggregateAddress {
+        | CExpression::AggregateAddress {
             pointer: expression,
             ..
         }
-        | C0Expression::Field {
+        | CExpression::Field {
             pointer: expression,
             ..
         }
-        | C0Expression::UnionField {
+        | CExpression::UnionField {
             pointer: expression,
             ..
         }
-        | C0Expression::UnionAddress {
+        | CExpression::UnionAddress {
             pointer: expression,
             ..
         }
-        | C0Expression::CheckedArrayIndex {
+        | CExpression::CheckedArrayIndex {
             index: expression, ..
         } => expressions.push(expression),
-        C0Expression::Conditional {
+        CExpression::Ternary {
             condition,
             then_branch,
             else_branch,
@@ -334,11 +387,11 @@ fn child_expressions<'a>(
             expressions.push(then_branch);
             expressions.push(else_branch);
         }
-        C0Expression::SequentialWrite { target, value, .. } => {
+        CExpression::SequentialWrite { target, value, .. } => {
             expressions.push(target);
             expressions.push(value);
         }
-        crate::languages::c::syntax::binary_c0_expression!(left, right) => {
+        crate::languages::c::syntax::binary_c_expression!(left, right) => {
             expressions.push(left);
             expressions.push(right);
         }
@@ -347,29 +400,38 @@ fn child_expressions<'a>(
 
 /// The immediate subexpressions and substatements of one statement.
 pub(crate) fn child_statements<'a>(
-    statement: &'a C0Statement,
-    expressions: &mut Vec<&'a C0Expression>,
-    statements: &mut Vec<&'a C0Statement>,
+    statement: &'a CStatement,
+    expressions: &mut Vec<&'a CExpression>,
+    statements: &mut Vec<&'a CStatement>,
 ) {
     match statement {
-        C0Statement::Skip
-        | C0Statement::Break
-        | C0Statement::Continue
-        | C0Statement::Goto { .. }
-        | C0Statement::Declare {
-            initializer: None, ..
-        }
-        | C0Statement::DeclareStructValue { .. } => {}
-        C0Statement::Label { statement, .. } => statements.push(statement),
-        C0Statement::Declare {
-            initializer: Some(expression),
+        CStatement::EndAggregateLifetimes { .. }
+        | CStatement::FillArrayTail { .. }
+        | CStatement::BuiltinConstantP { .. }
+        | CStatement::Skip
+        | CStatement::Break
+        | CStatement::Continue
+        | CStatement::Goto { .. }
+        | CStatement::DeclareStructValue { .. } => {}
+        CStatement::Label { statement, .. } => statements.push(statement),
+        CStatement::Declare {
+            initializer,
+            zero_fill,
             ..
+        } => {
+            expressions.extend(
+                initializer.iter().chain(
+                    zero_fill
+                        .iter()
+                        .flat_map(|fill| fill.written_elements.iter().map(|(_, value)| value)),
+                ),
+            );
         }
-        | C0Statement::Assign { expression, .. } => expressions.push(expression),
-        C0Statement::CallAssign { arguments, .. } | C0Statement::Call { arguments, .. } => {
+        CStatement::Assign { expression, .. } => expressions.push(expression),
+        CStatement::Call { arguments, .. } | CStatement::CallResult { arguments, .. } => {
             expressions.extend(arguments.iter());
         }
-        C0Statement::IndirectCall {
+        CStatement::IndirectCall {
             function,
             arguments,
             ..
@@ -377,20 +439,25 @@ pub(crate) fn child_statements<'a>(
             expressions.push(function);
             expressions.extend(arguments.iter());
         }
-        C0Statement::HeapAllocate { bytes, .. } => expressions.push(bytes),
-        C0Statement::HeapFree { pointer, .. } => expressions.push(pointer),
-        C0Statement::Assert { condition, .. } => expressions.push(condition),
-        C0Statement::Seq(first, second) => {
+        CStatement::HeapAllocate { bytes, .. } => expressions.push(bytes),
+        CStatement::HeapFree { pointer, .. } => expressions.push(pointer),
+        CStatement::Assert { condition, .. }
+        | CStatement::LoopTest { condition, .. }
+        | CStatement::StepValue {
+            expression: condition,
+            ..
+        } => expressions.push(condition),
+        CStatement::Seq(first, second) => {
             statements.push(first);
             statements.push(second);
         }
-        C0Statement::Return(value, _) => expressions.push(value),
-        C0Statement::Store { pointer, value, .. } => {
+        CStatement::Return(value, _) => expressions.push(value),
+        CStatement::Store { pointer, value, .. } => {
             expressions.push(pointer);
             expressions.push(value);
         }
-        C0Statement::SequentialStore { target, value, .. }
-        | C0Statement::AggregateCopy {
+        CStatement::SequentialStore { target, value, .. }
+        | CStatement::AggregateCopy {
             target,
             source: value,
             ..
@@ -398,13 +465,13 @@ pub(crate) fn child_statements<'a>(
             expressions.push(target);
             expressions.push(value);
         }
-        C0Statement::Update {
+        CStatement::Update {
             target, operand, ..
         } => {
             expressions.push(target);
             expressions.push(operand);
         }
-        C0Statement::If {
+        CStatement::If {
             condition,
             then_branch,
             else_branch,
@@ -414,16 +481,26 @@ pub(crate) fn child_statements<'a>(
             statements.push(then_branch);
             statements.push(else_branch);
         }
-        C0Statement::While {
-            condition, body, ..
+        CStatement::While {
+            test,
+            condition,
+            body,
+            ..
         }
-        | C0Statement::DoWhile {
-            condition, body, ..
+        | CStatement::DoWhile {
+            test,
+            condition,
+            body,
+            ..
         } => {
             expressions.push(condition);
             statements.push(body);
+            if let Some(test) = test {
+                statements.push(test);
+            }
         }
-        C0Statement::For {
+        CStatement::For {
+            test,
             initializer,
             condition,
             step,
@@ -434,12 +511,15 @@ pub(crate) fn child_statements<'a>(
             expressions.push(condition);
             statements.push(step);
             statements.push(body);
+            if let Some(test) = test {
+                statements.push(test);
+            }
         }
-        C0Statement::Switch {
+        CStatement::Switch {
             expression, cases, ..
         } => {
             expressions.push(expression);
-            statements.extend(cases.iter().map(C0SwitchCase::body));
+            statements.extend(cases.iter().map(CSwitchCase::body));
         }
     }
 }
@@ -458,8 +538,14 @@ mod tests {
     fn a_scalar_local_whose_address_is_never_taken_is_reported() {
         let summary = summary("int32 f(void) { int32 x; int32* q; x = 5; return x; }\n");
         let never = summary.never_taken();
-        assert!(never.contains("x"), "{never:?}");
-        assert!(never.contains("q"), "{never:?}");
+        assert!(
+            never.iter().any(|binding| binding.source_name() == "x"),
+            "{never:?}"
+        );
+        assert!(
+            never.iter().any(|binding| binding.source_name() == "q"),
+            "{never:?}"
+        );
     }
 
     #[test]
@@ -467,15 +553,37 @@ mod tests {
         let call = summary(
             "int32* echo(int32* p) { return p; }\nvoid f(void) { int32 x; int32* q; x = 5; q = echo(&x); x = 1; }\n",
         );
-        assert!(!call.never_taken().contains("x"), "{:?}", call.taken());
+        assert!(
+            !call
+                .never_taken()
+                .iter()
+                .any(|binding| binding.source_name() == "x"),
+            "{:?}",
+            call.taken()
+        );
         let indexed =
             summary("void f(void) { int32 a[4]; int32 i; int32* p; i = 0; p = &a[i]; }\n");
-        assert!(!indexed.never_taken().contains("a"));
-        assert!(!indexed.never_taken().contains("i"));
+        assert!(
+            !indexed
+                .never_taken()
+                .iter()
+                .any(|binding| binding.source_name() == "a")
+        );
+        assert!(
+            !indexed
+                .never_taken()
+                .iter()
+                .any(|binding| binding.source_name() == "i")
+        );
         let field = summary(
             "struct pair { int32 first; };\nvoid f(void) { struct pair s; int32* p; s.first = 1; p = &s.first; }\n",
         );
-        assert!(!field.never_taken().contains("s"));
+        assert!(
+            !field
+                .never_taken()
+                .iter()
+                .any(|binding| binding.source_name() == "s")
+        );
     }
 
     /// An address does not have to come back from the call it was handed to.
@@ -489,21 +597,82 @@ mod tests {
             "void stash(int32** slot, int32* p) { *slot = p; }\nint32* fetch(int32** slot) { return *slot; }\nvoid v(int32** slot) { int32 x; int32* q; x = 5; stash(slot, &x); q = fetch(slot); x = 1; }\n",
         );
         assert!(
-            !summary.never_taken().contains("x"),
+            !summary
+                .never_taken()
+                .iter()
+                .any(|binding| binding.source_name() == "x"),
             "the address escaped into `*slot`: {:?}",
             summary.never_taken()
         );
     }
 
+    /// A pointer to a value of a type parameter is a pointer: a generic
+    /// declaration's `b: T*` is not a reason to treat every `b` as having its
+    /// address taken. A value of the parameter itself has no fixed size and
+    /// stays refused.
     #[test]
-    fn a_name_taken_in_another_function_is_refused_everywhere() {
+    fn a_pointer_to_a_type_parameter_is_a_scalar_declaration() {
+        let parameter = crate::kernel::TypeParameterName::intern("T");
+        assert!(scalar_or_pointer(InterfaceType::ParameterPointer(
+            parameter
+        )));
+        assert!(!scalar_or_pointer(InterfaceType::Parameter(parameter)));
+    }
+
+    #[test]
+    fn field_and_deref_address_of_pointer_local_does_not_mark_pointer_taken() {
+        // Linux's expanded `WRITE_ONCE(p->next, v)` writes
+        // `*(volatile typeof(p->next) *)&(p->next) = v`. Taking `&(p->next)` or
+        // `&(*p)` reads `p`'s value without ever forming `&p`, while `&*(&x)`
+        // and `&s.next` still mark `x` and `s` as taken.
+        let summary = summary(
+            "struct node { struct node *next; };
+             void f(struct node *head, struct node *other, int32 *ip) {
+                 struct node *p = head;
+                 struct node s;
+                 int32 x = 0;
+                 int32 *xp;
+                 *(volatile typeof(p->next) *)&(p->next) = other;
+                 xp = &(*ip);
+                 xp = &*(&x);
+                 s.next = other;
+                 p = &s;
+             }\n",
+        );
+        let never = summary.never_taken();
+        assert!(
+            never.iter().any(|binding| binding.source_name() == "p"),
+            "pointer local `p` used only in `&(p->next)` should remain never-taken: {never:?}"
+        );
+        assert!(
+            never.iter().any(|binding| binding.source_name() == "ip"),
+            "pointer parameter `ip` used in `&(*ip)` should remain never-taken: {never:?}"
+        );
+        assert!(
+            !never.iter().any(|binding| binding.source_name() == "x"),
+            "`x` in `&*(&x)` must remain taken"
+        );
+        assert!(
+            !never.iter().any(|binding| binding.source_name() == "s"),
+            "struct local `s` must remain taken"
+        );
+    }
+
+    #[test]
+    fn addressability_is_specific_to_a_declaration_in_its_function() {
         let summary = summary(
             "int32* echo(int32* p) { return p; }\nvoid taker(void) { int32 x; int32* q; q = echo(&x); }\nint32 innocent(void) { int32 x; x = 5; return x; }\n",
         );
-        assert!(
-            !summary.never_taken().contains("x"),
-            "one name, one answer for the whole session: {:?}",
-            summary.never_taken()
-        );
+        let never = summary.never_taken();
+        assert!(never.iter().any(|binding| {
+            binding
+                .local_id()
+                .is_some_and(|id| id.function() == "innocent" && id.spelling() == Some("x"))
+        }));
+        assert!(!never.iter().any(|binding| {
+            binding
+                .local_id()
+                .is_some_and(|id| id.function() == "taker" && id.spelling() == Some("x"))
+        }));
     }
 }

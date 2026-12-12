@@ -8,9 +8,10 @@ At a proof site, the state can contain:
 
 - goals that remain to be closed;
 - pure facts and assumptions;
-- one or more symbolic execution paths at a frontier;
+- the symbolic execution path at the current frontier, one point at a
+  time;
 - path conditions and generated definedness obligations;
-- memory snapshots and resource facts, including derived views;
+- facts about memory reads at points, and resource facts, including derived views;
 - named marks and structural context for branches or loops.
 
 A tactic requests a state transition. A simple tactic requests one checked
@@ -20,7 +21,7 @@ checked state. [Smart and simple tactics](smart-and-simple-tactics.md) defines
 both.
 
 Internally, Click represents this persistent semantic state with a kernel proof
-object. Separate language-layer proof provenance records the
+object. Separate language-layer proof lineage records the
 surface-expressible operations that produced its checked successors. Cheap
 structural sharing lets a smart tactic try alternatives without copying the
 complete state. Neither object is a separate artifact that proof authors
@@ -43,32 +44,33 @@ about the current state. The rule is fixed and cheap:
   across the step when the kernel, executing the statement with the whole
   proof context visible, proves the loaded cell is outside the statement's
   effect: the cell keeps its name, so the fact is literally unchanged. Nothing
-  is carried by list; `execute()` is the repetition of `step()`. That
+  is carried by list; `step_until` and the implicit tail's execution are
+  repetitions of `step()`. That
   disjointness is one bounded, deterministic check against the effect:
   distinct blocks, offset arithmetic, constant ranges, and a direct lookup of
   ownership (two owned resources are disjoint, including memory owned through
   a resource's footprint). The check does not search.
 - A fact about a cell the context cannot prove untouched is not lost, but it
-  remains a fact about the pre-step snapshot. Relating it to the current state afterwards takes
-  an explicit `transport`, which may do more reasoning because that operation
-  names the relationship to establish.
+  remains a fact about the pre-step point. Use `have` to establish the
+  current fact, with a frame proof if the closer needs help.
 - Comparing two terms never does frame reasoning. Two load variables for
-  one cell on either side of an effect are equal only because a step or a
-  `transport` carried the fact across.
+  one cell on either side of an effect are equal when a step or a frame
+  proof established that equality.
 
 A logical read through an opaque pointer proved equal to an admitted
-footprint's address uses that footprint's spelling, including constant field
-offsets.
+footprint's address uses that footprint's representation, including constant
+field offsets.
 For example, `p == id` makes `id->right` read the same current cell as
-`p->right`. An unrelated store preserves both spellings together; a store
+`p->right`. An unrelated store preserves both forms together; a store
 that may write that cell prevents both from using its old value. Selecting
-an address spelling grants no ownership or read permission.
+an address form grants no ownership or read permission.
 
 The point of the rule is cost and honesty together: a step's work is
 proportional to the facts it is told to carry, and every frame proof on which
 an explicit proof depends appears as a named transition.
 
-Proof branches create path-specific states. A join is valid only after the
+Proof branches create path-specific states, and after a split each arm is
+its own path. A join is valid only after the
 required facts and resources can be reconciled across all relevant branches.
 Loop invariants play a similar role across an unbounded number of iterations:
 the proof checks initialization, preservation, and the exit consequence rather

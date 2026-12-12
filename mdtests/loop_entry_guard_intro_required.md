@@ -1,7 +1,7 @@
 # Deleting a loop-entry guard introduction is rejected
 
-A quantified entry claim still requires a proof of the written quantifier;
-`normalize()` alone cannot discharge it. There is no implicit read guard.
+The quantified entry claim requires introduction of the quantifier before
+`deduce()` can act on its body.
 
 ```c filename=loop_entry_guard_intro_required.c
 int32 loop_entry_guard_intro_required(int32 p[3]) {
@@ -32,23 +32,26 @@ int32 loop_entry_guard_intro_required(int32 p[3]) {
 
         initialize by {
             have i >= 0 and i <= 3 by {
-                both {
-                    normalize();
-                } and {
-                    normalize();
+                all {
+                    i >= 0 => {
+                        close();
+                    }
+                    i <= 3 => {
+                        close();
+                    }
                 }
             }
             have forall (k: int32) { 0 <= k and k < i implies p[k] == k } by {
-                normalize();
+                deduce();
             }
         }
-        preserve by simp();
+        maintain by close();
     }
     step();
-    simp();
+    close();
 }
 ```
 
 ```expect
-fail: `normalize` goal did not normalize to true
+fail: `deduce` could not prove the current goal from only its listed premises
 ```

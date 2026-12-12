@@ -3,7 +3,7 @@
 ```click
 theorem guarded(x: Integer) {
     requires x == 0;
-    ensures x + 1 > x by simp();
+    ensures x + 1 > x by close();
 }
 
 theorem altered_guard(x: Integer) {
@@ -15,5 +15,5 @@ theorem altered_guard(x: Integer) {
 ```
 
 ```expect
-fail: required exact fact
+fail: theorem `guarded` has an unproved obligation
 ```

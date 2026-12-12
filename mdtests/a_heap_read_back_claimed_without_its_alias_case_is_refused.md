@@ -31,12 +31,9 @@ int32 read_back(int32 u) {
     requires 0 <= u;
     requires u < 4;
     ensures result == 0 or result == 3;
-} by {
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: `ensures result == 0 or result == 3` failed for `read_back.ensures_0` path 1
+fail: `ensures result == 0 or result == 3` failed for `6:5 (in read_back)` path 1
 ```

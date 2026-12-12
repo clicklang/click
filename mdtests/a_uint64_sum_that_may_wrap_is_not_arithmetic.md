@@ -2,7 +2,7 @@
 
 `i + 1 < length` does not give `i + 2 <= length` for `uint64` values on its
 own: `i` may be the largest value, where `i + 1` wraps to zero and `i + 2`
-to one. `arithmetic` proves a 64-bit goal through Integer observations, and
+to one. Arithmetic proves a 64-bit goal through Integer observations, and
 a sum is the sum of its operands' observations only when it does not wrap.
 The premises here do not bound `i`, so the step is refused, naming the sum.
 
@@ -10,9 +10,9 @@ The premises here do not bound `i`, so the step is refused, naming the sum.
 
 ```click
 theorem step_two(i: uint64, length: uint64) {
-    requires i + 1u64 < length;
-    ensures i + 2u64 <= length by {
-        arithmetic() using { i + 1u64 < length; };
+    requires to_integer(i + 1u64) < to_integer(length);
+    ensures to_integer(i + 2u64) <= to_integer(length) by {
+        deduce(to_integer(i + 1u64) < to_integer(length));
     }
 }
 ```

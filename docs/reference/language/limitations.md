@@ -16,7 +16,7 @@ structural nesting budget. These limits likewise fail with a source-positioned
 diagnostic before an unbounded recursive parse or AST construction can occur.
 Nested algebraic datatype applications and fields use a separate bounded
 angle-bracket budget; angle brackets are not included in the general delimiter
-preflight because they also spell comparison operators.
+preflight because they also serve as comparison operators.
 
 The current budgets are 16 for parenthesized and `match` nesting, 32 for the
 shared structural and conditional-expression nesting, and 32 for nested
@@ -28,6 +28,16 @@ boundaries, not a promise that every accepted shape is semantically useful:
 for example, sequence literals require scalar elements, so deeply
 nested bracket literals are checked for safe parsing and rendering but are not
 valid theorem values.
+
+A conjunction is narrower than its 512-operand parser bound when its later
+conjuncts owe evaluation domains. The right side of `and` is read only where
+its left side holds, so each domain it owes is guarded by every conjunct
+before it, and those guards grow with the square of the chain's length. A
+conjunction whose right side owes a domain under more than 64 earlier
+conjuncts is refused as unsupported rather than lowered slowly
+(`mdtests/a_conjunction_guarding_domains_past_the_supported_length_is_refused.md`).
+Separate `requires` clauses or `have` steps are not one chain, though each
+then owes its domain from the clauses before it rather than under a guard.
 
 ## Supported C is incomplete
 
@@ -75,9 +85,16 @@ aggregate expressions require matching struct types and copy only the selected
 branch. Static-storage positional and designated initializers, including
 function addresses in callback tables, are supported for the shapes described
 in [file-scope objects](c.md#file-scope-scalar-globals) and the struct
-reference. Automatic/local const aggregates,
+reference. Mutable block-scope struct compound literals reuse automatic struct
+initialization and live until the enclosing block ends; see
+[compound literals](c.md#block-scope-struct-compound-literals) for their
+initializer-order and qualified-type limits. Automatic const struct objects,
 whole-union initialization, and broader aggregate initializer forms remain
 outside the documented subset.
+
+Block-scope [arithmetic array compound literals](c.md#block-scope-array-compound-literals)
+also live until the enclosing block ends. Their reference describes
+initializer-order and supported element types.
 
 A callback field keeps its declared signature. A load from a provably identified
 static callback table yields the concrete function address; an abstract loaded
@@ -85,9 +102,13 @@ callback needs an applicable named contract. Writes to a const table remain
 rejected. A bare function designator decays to the same address as `&name` in
 value positions when that function is declared in the translation unit.
 
-Packed layout, bitfields, and other compiler-dependent layout rules remain
-outside the single-profile baseline; `roadmap/multiple-compilers.md` tracks that
-work. Named enum fields use the four-byte scalar ABI representation; broader
+Packed layout remains outside the baseline.
+[Local integer bit-fields](c.md#local-integer-bit-fields) support named and
+unnamed fields and ordinary arithmetic scalar members across multiple
+allocation words on x86-64. Typed field access through a pointer requires a
+fixed local alias. Character accesses and modeled `memcpy` can use the local
+record's representation. Named enum fields use
+the four-byte scalar ABI representation; broader
 enum shapes remain outside the documented subset. Click resource clauses can
 name supported fields and embedded aggregate places with their typed byte
 ranges. This aggregate-shape support does not complete the separate stable-view
@@ -112,10 +133,12 @@ viewability remain outside the model. `memcpy` and `memcmp` read under
 `views`, and `memcpy` owns its destination, so its ranges cannot overlap.
 
 A body-less variadic prototype such as `int report(const char *format, ...);`
-is retained as a declaration only. Click has no model of variable arguments,
-so calls to such a function, uses of its address, variadic definitions, and
-variadic function-pointer signatures are rejected with a located diagnostic;
-an `extern` contract does not make the function callable.
+is retained as a declaration. A call to it is checked against its `extern`
+contract, which reads integers and plain character pointers in one
+`List<VarArg>` ([variadic calls](c.md#variadic-calls)). A variable argument
+of another type, such as an `int *` or a `double`, is refused. Uses of its
+address, variadic definitions, and variadic function-pointer signatures are
+rejected with a located diagnostic.
 
 A verifying source may contain multiple function definitions and compatible
 forward prototypes. Project-local quoted includes such as
@@ -133,15 +156,16 @@ caller's call graph, so a straight-line one needs no ranking of its own and a
 ranked loop may call it, while one carrying a loop still needs that loop
 ranked and a recursive one needs a checked rule for its cycle. `extern inline` has profile-dependent
 emission rules and stays rejected, as do bare `inline` and other inline
-spellings. The declaration-only GNU spellings
+forms. The declaration-only GNU forms
 `__attribute__((always_inline))` and `__attribute__((__always_inline__))` are
 accepted on those helpers, as is `gnu_inline` on a `static inline` helper
 only; other inline attributes and function definitions in headers
-remain unsupported. The exact trailing struct spelling
+remain unsupported. The exact trailing struct attribute
 `__attribute__((aligned(sizeof(long))))` (and `__aligned__`) is supported as an
 LP64 eight-byte alignment requirement; other alignment forms remain
-unsupported. Const-qualified static-storage aggregates are read-only, while
-automatic/local const aggregates remain unsupported.
+unsupported. Const-qualified static-storage aggregates are read-only.
+[Local scalar arrays](c.md) with arithmetic elements can
+also be constructed as read-only objects.
 System header includes other than the modeled `<stdint.h>`, `<inttypes.h>`,
 `<stdbool.h>`, and `<limits.h>` (and, for the user-space target, `<stddef.h>`,
 the declaration-only `<string.h>` and `<stdlib.h>` subsets, `<pthread.h>`, and
@@ -166,7 +190,8 @@ conditional subset accepts `#if 0`, `#if 1`, `#if NAME` for a previously defined
 `#if !defined(NAME)`, and those atoms combined with `!`, `&&`, `||`, or
 parentheses. `#elif` with those same conditions, `#else`, and `#endif` are
 supported, including nesting; unsupported active conditions receive a
-diagnostic.
+diagnostic. The `defined` operand accepts both `defined NAME` and
+`defined(NAME)`, with optional whitespace inside the parentheses.
 
 One- to three-parameter function-like macros are also supported with ordinary
 argument substitution, balanced nested calls, and bounded rescanning of
@@ -191,10 +216,15 @@ fails to prepare, because the clause is lowered with no facts or resources in
 scope, so a callback that recomputes from a child link cannot state that
 footprint.
 
+A C++ overload's address, such as `&echo(long)`, is accepted only as an
+argument to a named contract. A clause that compares a function pointer with
+it, `requires f == &echo(long);`, is refused with "unknown name
+`echo(long)`" ([an overload's address in a requires clause](https://github.com/clicklang/click/blob/master/mdtests/cpp_an_overload_address_in_a_requires_clause_is_refused.md)).
+
 ## Type support is partial
 
 [Language coverage](../coverage.md#scalar-types) lists the admitted scalar
-types, and [Supported C](c.md) gives their spellings and operations. Integer
+types, and [Supported C](c.md) gives their names and operations. Integer
 promotions and the usual arithmetic conversions apply, and every C integer
 conversion, constant or symbolic, reduces modulo 2^N as GCC and Clang do
 (`mdtests/constant_narrowing_initializer_wraps_modulo_256.md`). A narrowing
@@ -232,11 +262,11 @@ non-overlap.
 ## Requirements cannot freely read memory
 
 Direct memory reads in `requires` propositions are limited. Use a named
-predicate for memory-reading preconditions, and unfold it in proof scripts when
-the body is needed.
+predicate for memory-reading preconditions and `reveal` it in proofs that
+need the body.
 
-Plain `cstr::cstr(p)` introduces an exact spec length, but it does not by itself
-produce a structural `viewable` fact. `cstr::readable(p)` is the corresponding
+Plain `string::cstr(p)` introduces an exact spec length, but it does not by itself
+produce a structural `viewable` fact. `string::readable(p)` is the corresponding
 dynamic-viewability relation: it carries an existential `size_t` length
 together with `viewable(p[0..len + 1u64])` and the prefix/terminator
 conditions. Unfold it when a
@@ -261,7 +291,7 @@ Predicate calls are not unfolded automatically. Exact predicate facts can be
 reused, but proving a predicate body or using its consequences generally needs:
 
 ```text
-unfold(predicate_name);
+reveal(predicate(args));
 ```
 
 For small concrete bounded `.all` facts, the prover can instantiate the
@@ -270,8 +300,8 @@ range facts may still need more explicit proof support.
 
 ## `old(...)` is still a surface construct
 
-`old(...)` is surface syntax for elaborating an expression in the function-entry
-context. As an array argument to a pure Click function or predicate, `old(p)`
+`old(...)` is a [special form](index.md#special-forms) for elaborating an
+expression in the function-entry context. As an array argument to a pure Click function or predicate, `old(p)`
 becomes an entry-state array ref, so `permutation::permutation(p, old(p), lo, hi)` has the
 expected old-vs-current meaning.
 
@@ -289,25 +319,27 @@ lowering concept for parameters written as `int32 p[]`, `int32* p`,
 `exists (k: int32) { ... }` and multiple-binder forms such as
 `exists (x: int32, y: int32) { ... }` are supported. Symbolic
 `(lo..hi).any(...)` lowers to a bounded existential. Proof scripts prove an
-existential goal with `witness { k: expression };`. To open an already established
-existential fact, write `obtain (k: int32) { ... };`; the same form accepts
-multiple typed bindings. A predicate requirement can be unfolded first.
+existential goal with `witness(expression);`. To open an already established
+existential fact, write `let k = obtain(exists (x: int32) { ... });`. Use a tuple of output
+names for multiple witnesses. Use `reveal` first if the existential is inside a predicate.
 
-`auto` does not synthesize witnesses. `obtain` requires the exact
+`close()` and the implicit closer do not synthesize witnesses. `obtain` requires the exact
 existential to be available; use `have` to establish it if necessary. Concrete
 `.any` ranges still unroll to finite disjunctions.
 
 ## Folds are partly supported
 
 Pure `.fold` supports concrete unrolling and symbolic `RangeFold` terms.
-Symbolic folds compare equal modulo accumulator/item binder names. The kernel
+Pure `int32` folds can retain one- and two-iteration callbacks. With literal
+bounds, projection and literal callbacks can be checked without unrolling.
+Retained folds compare equal modulo accumulator/item binder names. The kernel
 knows useful fold facts for current stdlib `count` proofs, but it is not a
 general induction engine for arbitrary folds.
 
 Loop invariants now elaborate through spec lowering, so unfolded pure Click
-functions can contain `if`, `let`, and `.fold` values over explicit current and
-entry memory snapshots. This supports direct invariants such as
-`permutation::permutation(p, old(p), lo, hi)` when the proof unfolds the relevant predicate.
+functions can contain `if`, `let`, and `.fold` values over reads of explicit current and
+entry memory. This supports direct invariants such as
+`permutation::permutation(p, old(p), lo, hi)` when the proof reveals the relevant predicate.
 
 ## Loop invariants need explicit facts
 
@@ -316,12 +348,12 @@ Pointer-writing loops do not implicitly preserve memory. Use invariants and
 proof needs apart. Symbolic loops need invariants
 for arithmetic bounds, memory safety, and postconditions.
 
-## `simp` is not a solver
+## Proof search in `close()` is bounded
 
-`simp` is a smart tactic: a bounded, deterministic search over the ambient pure
-facts and a fixed set of proof rules, including equality rewriting, case splits
-on relevant disjunctions, and evidence for supported linear comparisons. A miss
-means the search found no proof within its budget, not that the claim is false.
+The search inside `close()` is a bounded, deterministic
+search over the ambient pure facts and a fixed set of proof rules, including
+equality rewriting, case splits on relevant disjunctions, and evidence for
+supported linear comparisons. A miss means the search found no proof within its budget, not that the claim is false.
 
 It never executes C, infers missing loop invariants, invents induction, or
 solves general nonlinear arithmetic. The [tactics reference](../tactics/index.md)

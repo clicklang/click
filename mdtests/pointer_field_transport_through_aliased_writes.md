@@ -1,8 +1,9 @@
 # A pointer field survives separate writes through an alias
 
-The recorded pointer read must cross discarded cache cells without losing
-the value written through the equal parent address. The Linux rotation pattern
-still writes the other node and then the parent tag.
+The value written through the equal parent address is carried across the
+later writes explicitly: each `preserve` crosses one store that a separation
+fact shows misses `p->right`. The Linux rotation pattern still writes the
+other node and then the parent tag.
 
 ```c filename=alias-frame.c
 struct node { uint64 tag; struct node *right; struct node *left; };
@@ -26,14 +27,17 @@ void alias_frame(struct node *p, struct node *n, struct node *g) {
 } by {
     step(); step(); step(); mark stored;
     step(); step();
-    transport(at(stored, parent->right == 0), p->right == 0) using {
-        at(stored, parent->right == 0);
-        parent == p;
-        at(stored, parent) == p;
-        separate(memory(parent->right), memory(n->left));
-        separate(memory(parent->right), memory(parent->tag));
-    };
-    execute(); assumption();
+    have separate(memory(n->left), memory(p->right)) by close();
+    have separate(statement(2).footprint, at(stored, memory(p->right))) by close();
+    have at(statement(3).entry, p->right) == at(stored, p->right) by {
+        preserve(at(stored, memory(p->right)), statement(2));
+    }
+    have separate(statement(3).footprint, at(statement(3).entry, memory(p->right))) by close();
+    have p->right == at(statement(3).entry, p->right) by {
+        preserve(at(statement(3).entry, memory(p->right)), statement(3));
+    }
+    have p->right == 0 by close();
+    step_until(function.exit); close();
 }
 ```
 

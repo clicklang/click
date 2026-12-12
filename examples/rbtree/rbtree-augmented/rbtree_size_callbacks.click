@@ -13,6 +13,38 @@ resource sized_callback_table(augment: const struct rb_augment_callbacks*) {
     fact RotateTreeRight(augment->rotate);
 }
 
+// Combine the table's three field views into the descriptor used by the call.
+theorem separate_from_sized_callback_reads(table: const int32*, input: Resource) {
+    requires separate(input, memory(table[0..2]));
+    requires separate(input, memory(table[2..4]));
+    requires separate(input, memory(table[4..6]));
+    ensures separate(input, (((memory(table[0..6]) * memory(table[0..2]))
+        * memory(table[2..4])) * memory(table[4..6]))) by {
+        apply(click::separation::separate_symm(input, memory(table[0..2])));
+        apply(click::separation::separate_symm(input, memory(table[2..4])));
+        apply(click::separation::separate_symm(input, memory(table[4..6])));
+        apply(click::separation::contains_refl(input));
+        apply(click::separation::contains_joined_ranges(table, 0, 2, 4));
+        apply(click::separation::separate_star(memory(table[0..2]), memory(table[2..4]), input));
+        apply(click::separation::separate_restrict(
+            memory(table[0..2]) * memory(table[2..4]), input,
+            memory(table[0..4]), input));
+        apply(click::separation::contains_joined_ranges(table, 0, 4, 6));
+        apply(click::separation::separate_star(
+            memory(table[0..4]), memory(table[4..6]), input));
+        apply(click::separation::separate_restrict(
+            memory(table[0..4]) * memory(table[4..6]), input,
+            memory(table[0..6]), input));
+        apply(click::separation::separate_star(memory(table[0..6]), memory(table[0..2]), input));
+        apply(click::separation::separate_star(
+            memory(table[0..6]) * memory(table[0..2]), memory(table[2..4]), input));
+        apply(click::separation::separate_star(
+            (memory(table[0..6]) * memory(table[0..2])) * memory(table[2..4]), memory(table[4..6]), input));
+        apply(click::separation::separate_symm(
+            ((memory(table[0..6]) * memory(table[0..2])) * memory(table[2..4])) * memory(table[4..6]), input));
+    }
+}
+
 void sized_copy_from_table(struct rb_node* old, struct rb_node* new,
                            const struct rb_augment_callbacks* augment) {
     views sized_callback_table(augment);
@@ -25,12 +57,27 @@ void sized_copy_from_table(struct rb_node* old, struct rb_node* new,
     ensures source.value == old(source.value);
     ensures target.value == old(source.value);
 } by {
-    open(sized_callback_table(augment)) {
-        step(); step();
+    with(sized_callback_table(augment)) {
+        have separate(source_tree, memory(augment->propagate)) by close();
+        have separate(target_tree, memory(augment->propagate)) by close();
+        have separate(source, memory(augment->propagate)) by close();
+        have separate(target, memory(augment->propagate)) by close();
+        have separate(source_tree, memory(augment->copy)) by close();
+        have separate(target_tree, memory(augment->copy)) by close();
+        have separate(source, memory(augment->copy)) by close();
+        have separate(target, memory(augment->copy)) by close();
+        have separate(source_tree, memory(augment->rotate)) by close();
+        have separate(target_tree, memory(augment->rotate)) by close();
+        have separate(source, memory(augment->rotate)) by close();
+        have separate(target, memory(augment->rotate)) by close();
+        apply(separate_from_sized_callback_reads(augment as (const int32 *), source_tree));
+        apply(separate_from_sized_callback_reads(augment as (const int32 *), target_tree));
+        apply(separate_from_sized_callback_reads(augment as (const int32 *), source));
+        apply(separate_from_sized_callback_reads(augment as (const int32 *), target));
         step(CopySizedStructure, {
             source_tree: source_tree, target_tree: target_tree, source: source, target: target
         });
-        execute(); simp();
+        step_until(function.exit);
     }
 }
 
@@ -55,7 +102,6 @@ void sized_copy_from_generated_table(struct rb_node* old, struct rb_node* new) {
     step(sized_copy_from_table, {
         source_tree: source_tree, target_tree: target_tree, source: source, target: target
     });
-    execute(); simp();
 }
 
 spec enum SizedRotationInput { Left(SizedTree), Right(SizedTree) }
@@ -100,29 +146,35 @@ void sized_rotate_from_table(struct rb_node* old, struct rb_node* new,
     ensures sized_shape(checked.model) == sized_shape(sized_rotation_input_tree(old(input.model)));
     ensures to_integer(sized_value(checked.model)) == rb_subtree_size(sized_shape(checked.model));
 } by {
-    open(sized_callback_table(augment)) {
+    with(sized_callback_table(augment)) {
         match input.model {
             SizedRotationInput::Left(tree_model) => {
                 let { tree: tree } = unfold(input);
-                step(); step();
+                have separate(tree, memory(augment->propagate)) by close();
+                have separate(tree, memory(augment->copy)) by close();
+                have separate(tree, memory(augment->rotate)) by close();
+                apply(separate_from_sized_callback_reads(augment as (const int32 *), tree));
                 let { checked: checked } = step(RotateTreeLeft, { tree: tree });
                 have sized_rotation_input_tree(old(input.model)) == tree_model by {
-                    rewrite(old(input.model) == SizedRotationInput::Left(tree_model));
-                    unfold(sized_rotation_input_tree(SizedRotationInput::Left(tree_model)));
-                    normalize();
+                    rewrite(old(input.model), SizedRotationInput::Left(tree_model));
+                    reveal(sized_rotation_input_tree(SizedRotationInput::Left(tree_model)));
+                    close();
                 }
-                execute(); simp();
+                step_until(function.exit);
             },
             SizedRotationInput::Right(tree_model) => {
                 let { tree: tree } = unfold(input);
-                step(); step();
+                have separate(tree, memory(augment->propagate)) by close();
+                have separate(tree, memory(augment->copy)) by close();
+                have separate(tree, memory(augment->rotate)) by close();
+                apply(separate_from_sized_callback_reads(augment as (const int32 *), tree));
                 let { checked: checked } = step(RotateTreeRight, { tree: tree });
                 have sized_rotation_input_tree(old(input.model)) == tree_model by {
-                    rewrite(old(input.model) == SizedRotationInput::Right(tree_model));
-                    unfold(sized_rotation_input_tree(SizedRotationInput::Right(tree_model)));
-                    normalize();
+                    rewrite(old(input.model), SizedRotationInput::Right(tree_model));
+                    reveal(sized_rotation_input_tree(SizedRotationInput::Right(tree_model)));
+                    close();
                 }
-                execute(); simp();
+                step_until(function.exit);
             },
         }
     }
@@ -148,13 +200,19 @@ theorem sized_table_rotate_left()
 executes sized_rotate_from_table(struct rb_node* old, struct rb_node* new,
                                  const struct rb_augment_callbacks* augment) {
     ensures RotateTableLeft(&sized_rotate_from_table) as { tree: tree, checked: checked } by {
-        let input = fold(sized_rotation_input_at(old, new), { model: SizedRotationInput::Left(tree.model) });
+        let input = fold(sized_rotation_input_at(old, new), { model: SizedRotationInput::Left(tree.model), tree: tree });
+        with(sized_callback_table(augment)) {
+            have separate(input, memory(augment->propagate)) by close();
+            have separate(input, memory(augment->copy)) by close();
+            have separate(input, memory(augment->rotate)) by close();
+            apply(separate_from_sized_callback_reads(augment as (const int32 *), input));
+        }
         let { checked: checked } = step(sized_rotate_from_table, { input: input });
         have sized_rotation_input_tree(SizedRotationInput::Left(old(tree.model))) == old(tree.model) by {
-            unfold(sized_rotation_input_tree(SizedRotationInput::Left(old(tree.model))));
-            normalize();
+            reveal(sized_rotation_input_tree(SizedRotationInput::Left(old(tree.model))));
+            close();
         }
-        simp();
+        close();
     }
 }
 
@@ -178,13 +236,19 @@ theorem sized_table_rotate_right()
 executes sized_rotate_from_table(struct rb_node* old, struct rb_node* new,
                                  const struct rb_augment_callbacks* augment) {
     ensures RotateTableRight(&sized_rotate_from_table) as { tree: tree, checked: checked } by {
-        let input = fold(sized_rotation_input_at(old, new), { model: SizedRotationInput::Right(tree.model) });
+        let input = fold(sized_rotation_input_at(old, new), { model: SizedRotationInput::Right(tree.model), tree: tree });
+        with(sized_callback_table(augment)) {
+            have separate(input, memory(augment->propagate)) by close();
+            have separate(input, memory(augment->copy)) by close();
+            have separate(input, memory(augment->rotate)) by close();
+            apply(separate_from_sized_callback_reads(augment as (const int32 *), input));
+        }
         let { checked: checked } = step(sized_rotate_from_table, { input: input });
         have sized_rotation_input_tree(SizedRotationInput::Right(old(tree.model))) == old(tree.model) by {
-            unfold(sized_rotation_input_tree(SizedRotationInput::Right(old(tree.model))));
-            normalize();
+            reveal(sized_rotation_input_tree(SizedRotationInput::Right(old(tree.model))));
+            close();
         }
-        simp();
+        close();
     }
 }
 
@@ -199,9 +263,12 @@ void sized_propagate_from_table(struct rb_node* rb, struct rb_node* stop,
     ensures sized_shape(sized_result_tree(whole.model)) == sized_shape(sized_walk_tree(old(walk.model)));
     ensures sized_counts_valid(sized_result_tree(whole.model)) == 1;
 } by {
-    open(sized_callback_table(augment)) {
-        step(); step();
+    with(sized_callback_table(augment)) {
+        have separate(walk, memory(augment->propagate)) by close();
+        have separate(walk, memory(augment->copy)) by close();
+        have separate(walk, memory(augment->rotate)) by close();
+        apply(separate_from_sized_callback_reads(augment as (const int32 *), walk));
         let { whole: whole } = step(PropagateTree, { walk: walk });
-        execute(); simp();
+        step_until(function.exit);
     }
 }

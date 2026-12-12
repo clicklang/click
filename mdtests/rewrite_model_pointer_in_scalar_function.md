@@ -28,12 +28,12 @@ int32 f(int32* p) {
         Link::Node(q) => {
             unfold(before);
             have points_to(Link::Node(q), p) == 1 by {
-                rewrite(q == p);
-                unfold(points_to(Link::Node(p), p)); normalize();
+                rewrite(q, p);
+                reveal(points_to(Link::Node(p), p)); close();
             }
-            execute();
+            step_until(function.exit);
             let after = fold(Cell(p), { model: Link::Node(q) });
-            simp();
+            close();
         },
     }
 }

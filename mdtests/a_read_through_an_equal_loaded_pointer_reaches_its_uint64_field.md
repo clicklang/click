@@ -20,8 +20,7 @@ void check(struct Node* p, struct Node* q) {
 } by {
     step(); step();
     have r == q;
-    have (r->tag & 1) == 1 by assumption();
-    execute(); simp();
+    have (r->tag & 1) == 1 by close();
 }
 ```
 

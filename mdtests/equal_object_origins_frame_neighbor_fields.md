@@ -66,8 +66,8 @@ mode "kernel";
 verifying "equal_object_origins_frame_neighbor_fields.c";
 resource size_metadata(node: struct rb_node*) {
     field value: int32;
-    owns ((struct sized_node*)(void*)node)->size;
-    fact ((struct sized_node*)(void*)node)->size == value;
+    owns (node as (void *) as (struct sized_node *))->size;
+    fact (node as (void *) as (struct sized_node *))->size == value;
 }
 spec enum InnerPhase {
     Before(struct rb_node*, struct rb_node*),
@@ -88,7 +88,7 @@ resource inner_node(node: struct rb_node*) {
             owns ps: size_metadata(node);
             fact node == identity;
             fact node->__rb_parent_color == address(above);
-            fact ((struct rb_node*)(node->__rb_parent_color & ~3)) == above;
+            fact ((node->__rb_parent_color & ~3) as (struct rb_node *)) == above;
             fact aligned(node, 8);
             fact ps.value == value;
         },
@@ -111,7 +111,7 @@ resource inner_state(node: struct rb_node*) {
             fact g->rb_right == 0;
             fact node->rb_left == 0;
             fact node->__rb_parent_color == address(p);
-            fact ((struct rb_node*)(node->__rb_parent_color & ~3)) == p;
+            fact ((node->__rb_parent_color & ~3) as (struct rb_node *)) == p;
             fact aligned(node, 8); fact aligned(p, 8);
         },
         InnerPhase::After(g, p) => {
@@ -134,18 +134,18 @@ void inner(struct rb_node* node) {
     match state.phase {
         InnerPhase::After(g, p) => {
             have inner_pending(state.phase) != 1 by {
-                rewrite(state.phase == InnerPhase::After(g, p));
-                unfold(inner_pending(InnerPhase::After(g, p))); normalize();
+                rewrite(state.phase, InnerPhase::After(g, p));
+                reveal(inner_pending(InnerPhase::After(g, p))); close();
             }
-            contradiction(inner_pending(state.phase) == 1);
+            close();
         },
         InnerPhase::Before(g, p) => {
             let { gs: gs, parent_tree: parent_tree, ns: ns } = unfold(state);
                     let { ps: ps } = unfold(parent_tree);
-            step(); step(); step(); step();
-            have parent == p by { simp(); }
-            let parent_tree = fold(inner_node(g->rb_left), { model: InnerNode::At(p, g, old(state.pvalue)) }, { ps: ps });
-            let state = fold(inner_state(node), { phase: InnerPhase::Before(g, p), gvalue: old(state.gvalue), pvalue: old(state.pvalue), nvalue: old(state.nvalue), parent_model: old(state.parent_model) }, { gs: gs, parent_tree: parent_tree, ns: ns });
+            step(); step(); step(); step(); step();
+            have parent == p by { close(); }
+            let parent_tree = fold(inner_node(g->rb_left), { model: InnerNode::At(p, g, old(state.pvalue)), ps: ps });
+            let state = fold(inner_state(node), { phase: InnerPhase::Before(g, p), gvalue: old(state.gvalue), pvalue: old(state.pvalue), nvalue: old(state.nvalue), parent_model: old(state.parent_model), gs: gs, parent_tree: parent_tree, ns: ns });
             loop {
                 owns state: inner_state(node);
                 invariant node == old(node);
@@ -158,35 +158,46 @@ void inner(struct rb_node* node) {
                 invariant state.phase == InnerPhase::Before(g, p);
                 invariant old(state.phase) == InnerPhase::Before(g, p);
                 decreases 0;
-                initialize by simp();
-                preserve by {
+                initialize by close();
+                maintain by {
                     let { gs: gs, parent_tree: parent_tree, ns: ns } = unfold(state);
                     let { ps: ps } = unfold(parent_tree);
-                    have g->rb_left == p by { assumption(); }
-                    step();
-                    have gparent == g by { assumption(); }
-                    step(); step(); step();
-                    mark after_store;
-                    have at(after_store, parent->rb_right == 0) by { assumption(); }
+                    have g->rb_left == p by { close(); }
                     step(); step();
-                    have separate(memory(parent->rb_right), memory(node->rb_left)) by { assumption(); }
-                    have separate(memory(parent->rb_right), memory(p->__rb_parent_color)) by { assumption(); }
-                    transport(at(after_store, parent->rb_right == 0), parent->rb_right == 0) using {
-                        at(after_store, parent->rb_right == 0);
-                        parent == p;
-                        separate(memory(parent->rb_right), memory(node->rb_left));
-                        separate(memory(parent->rb_right), memory(p->__rb_parent_color));
-                    };
-                    have p->rb_right == 0 by { assumption(); }
-                    let state = fold(inner_state(node), { phase: InnerPhase::After(g, p), gvalue: old(state.gvalue), pvalue: old(state.pvalue), nvalue: old(state.nvalue), parent_model: old(state.parent_model) }, { gs: gs, ps: ps, ns: ns });
+                    have gparent == g by { close(); }
+                    step(); step(); step();
+                    let after_store = statement(1).statement(4).entry;
+                    have at(after_store, parent->rb_right == 0) by { close(); }
+                    step(); step();
+                    have separate(memory(parent->rb_right), memory(node->rb_left)) by { close(); }
+                    have separate(memory(parent->rb_right), memory(p->__rb_parent_color)) by { close(); }
+                    have separate(statement(1).statement(4).footprint, at(after_store, memory(parent->rb_right))) by {
+                        deduce(separate(memory(parent->rb_right), memory(node->rb_left)));
+                    }
+                    have at(statement(1).statement(4).exit, separate(statement(1).statement(5).footprint, memory(parent->rb_right))) by {
+                        close();
+                    }
+                    have at(statement(1).statement(4).exit, parent->rb_right) == at(after_store, parent->rb_right) by {
+                        preserve(at(after_store, memory(parent->rb_right)), statement(1).statement(4));
+                    }
+                    have parent->rb_right == at(statement(1).statement(4).exit, parent->rb_right) by {
+                        preserve(at(statement(1).statement(4).exit, memory(parent->rb_right)), statement(1).statement(5));
+                    }
+                    have parent->rb_right == 0 by {
+                        rewrite(parent->rb_right, at(statement(1).statement(4).exit, parent->rb_right));
+                        rewrite(at(statement(1).statement(4).exit, parent->rb_right), at(after_store, parent->rb_right));
+                        close();
+                    }
+                    have p->rb_right == 0 by { close(); }
+                    let state = fold(inner_state(node), { phase: InnerPhase::After(g, p), gvalue: old(state.gvalue), pvalue: old(state.pvalue), nvalue: old(state.nvalue), parent_model: old(state.parent_model), gs: gs, ps: ps, ns: ns });
                     have state.phase == inner_finish(old(state.phase)) by {
-                        rewrite(old(state.phase) == InnerPhase::Before(g, p));
-                        unfold(inner_finish(InnerPhase::Before(g, p))); assumption();
+                        rewrite(old(state.phase), InnerPhase::Before(g, p));
+                        reveal(inner_finish(InnerPhase::Before(g, p))); close();
                     }
                     step();
                 }
             }
-            execute(); simp();
+            step_until(function.exit); close();
         },
     }
 }

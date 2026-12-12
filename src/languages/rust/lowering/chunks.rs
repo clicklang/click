@@ -1,332 +1,454 @@
-//! Shared `ChunksExact` state. The tail is fixed at construction; consuming
-//! chunks advances only the cursor and remaining complete-byte range.
+//! A `ChunksExact<'_, u8>` is held as its own fields, as `core` declares
+//! them: `v`, the chunks still to come, `rem`, the elements they leave over,
+//! and `chunk_size`. Each slice is one wide value
+//! (`design/rust-slice-values.md`, step 4c). A proof reads these fields as
+//! `iter.v`, `iter.rem` and `iter.chunk_size`, and a slice's data pointer
+//! and count as `iter.v.as_ptr()` and `iter.v.len()`.
 use super::*;
+use crate::kernel::program_expression::variable;
+use crate::languages::interface::ChunkIteratorFields;
 
-/// Whether a whole chunk of `size` bytes is left in `remaining`. Both are
-/// `usize` byte counts.
-fn chunk_has_whole(remaining: CExpression, size: CExpression) -> CExpression {
-    c_and(
-        c_less_than(c_uint64_literal(0), remaining.clone()),
-        c_less_equal(size, remaining),
-    )
+/// The data pointer of the slice `slice` holds.
+fn data(slice: &BindingName) -> ProgramExpression {
+    ProgramExpression::SliceData(Box::new(variable(slice)))
+}
+
+/// The count of the slice `slice` holds.
+fn count(slice: &BindingName) -> ProgramExpression {
+    ProgramExpression::SliceLength(Box::new(variable(slice)))
+}
+
+impl ChunkIteratorFields {
+    /// `v = &v[chunk_size..]`, the back of `core`'s `v.split_at(chunk_size)`.
+    fn advance(&self) -> ProgramStatement {
+        use crate::kernel::program_expression::{add, subtract};
+        program_assign(
+            self.remaining.clone(),
+            ProgramExpression::SliceFromRawParts {
+                data: Box::new(add(data(&self.remaining), variable(&self.size))),
+                count: Box::new(subtract(count(&self.remaining), variable(&self.size))),
+            },
+        )
+    }
+
+    /// The front of `core`'s `v.split_at(chunk_size)`, the chunk `next`
+    /// yields.
+    fn chunk(&self) -> ProgramExpression {
+        ProgramExpression::SliceFromRawParts {
+            data: Box::new(data(&self.remaining)),
+            count: Box::new(variable(&self.size)),
+        }
+    }
+
+    fn has_next(&self) -> ProgramExpression {
+        crate::kernel::program_expression::less_equal(variable(&self.size), count(&self.remaining))
+    }
+}
+
+/// The tag and payload storage of `Option<&[u8]>` returned by `next`; the
+/// payload is one wide slice value.
+pub(super) struct ChunkOptionFields {
+    pub(super) tag: BindingName,
+    pub(super) slice: BindingName,
 }
 
 impl Context<'_> {
-    pub(super) fn chunk_declare(
-        &mut self,
-        iterator: &str,
-        slice: &E,
-        size: &E,
-    ) -> Result<CStatement, String> {
-        if !matches!(slice, E::ChunkRemainder { .. })
-            && !matches!(slice, E::Local { name } if self.slices.get(name).is_some_and(|(_, shared)| *shared))
-        {
-            return Err("chunks_exact requires a shared byte-slice local".into());
-        }
-        let (pointer, length) = self.slice_parts(slice)?;
-        let (pointer_capture, pointer_name) = self.capture_operand(
-            pointer,
-            &Type::Reference {
-                mutable: false,
-                pointee: Box::new(Type::U8),
-            },
-        )?;
-        let (length_capture, length_name) = self.capture_operand(length, &Type::Usize)?;
-        let (size_prefix, size_value) = self.prepared_expr(size)?;
-        let cursor = format!("{iterator}_cursor");
-        let remaining = format!("{iterator}_remaining");
-        let size_name = format!("{iterator}_size");
-        let tail = format!("{iterator}_tail");
-        let tail_len = format!("{iterator}_tail_len");
-        if !self.chunk_iterators.insert(iterator.into()) {
-            return Err("duplicate Rust chunk iterator".into());
-        }
-        for name in [iterator, &cursor, &remaining, &size_name, &tail, &tail_len] {
-            if !self.locals.insert(name.into()) {
-                return Err("Rust chunk iterator state identity collision".into());
-            }
-        }
-        let mut result = c_seq(pointer_capture, c_seq(length_capture, size_prefix));
-        for (name, value_type, constant) in [
-            (&cursor, CType::UInt8Pointer, true),
-            (&remaining, CType::UInt64, false),
-            (&size_name, CType::UInt64, false),
-            (&tail, CType::UInt8Pointer, true),
-            (&tail_len, CType::UInt64, false),
-        ] {
-            result = c_seq(
-                result,
-                c_declare_with_all_qualifiers(name, value_type, false, false, false, constant),
-            );
-        }
-        self.chunk_initialize_values(result, iterator, size_value, &pointer_name, &length_name)
+    pub(super) fn chunk_iterator(&self, name: &MirLocalId) -> Result<&ChunkIteratorFields, String> {
+        self.mir_chunk_iterators
+            .get(name)
+            .ok_or_else(|| "unknown Rust chunk iterator".into())
     }
 
-    fn chunk_initialize_values(
-        &self,
-        mut result: CStatement,
-        iterator: &str,
-        size_value: CExpression,
-        pointer_name: &str,
-        length_name: &str,
-    ) -> Result<CStatement, String> {
-        let cursor = format!("{iterator}_cursor");
-        let remaining = format!("{iterator}_remaining");
-        let size_name = format!("{iterator}_size");
-        let tail = format!("{iterator}_tail");
-        let tail_len = format!("{iterator}_tail_len");
-        result = c_seq(result, c_assign(&size_name, size_value));
-        result = c_seq(
+    pub(super) fn chunk_option(&self, name: &MirLocalId) -> Result<&ChunkOptionFields, String> {
+        self.chunk_options
+            .get(name)
+            .ok_or_else(|| "unknown chunk Option".into())
+    }
+
+    pub(super) fn chunk_storage(
+        &mut self,
+        name: &MirLocalId,
+        option: bool,
+        owner: &LocalFunctionId,
+        ordinal: u32,
+    ) -> Result<ProgramStatement, String> {
+        if !self.locals.insert(name.clone()) {
+            return Err("chunk state identity collision".into());
+        }
+        if !option {
+            let [remaining, remainder, size] =
+                LocalBindingId::chunk_iterator_fields(owner.clone(), ordinal, BYTE_SLICE)
+                    .map(BindingName::from);
+            let fields = ChunkIteratorFields {
+                remaining,
+                remainder,
+                size,
+            };
+            let mut result = program_skip();
+            for binding in fields.bindings() {
+                let ty = binding.program_type().expect("chunk field type");
+                result = program_seq(
+                    result,
+                    program_declare_with_all_qualifiers(
+                        binding.clone(),
+                        ty,
+                        false,
+                        false,
+                        false,
+                        ty.is_pointer() || ty.is_slice_pointer(),
+                    ),
+                );
+            }
+            self.mir_chunk_iterators.insert(name.clone(), fields);
+            return Ok(result);
+        }
+
+        let tag = BindingName::from(LocalBindingId::iterator_option_tag(owner, ordinal));
+        let slice = BindingName::from(LocalBindingId::iterator_option_slice(
+            owner, ordinal, BYTE_SLICE,
+        ));
+        let mut result = program_skip();
+        for binding in [&tag, &slice] {
+            let ty = binding.program_type().expect("chunk Option field type");
+            result = program_seq(
+                result,
+                program_declare_with_all_qualifiers(
+                    binding.clone(),
+                    ty,
+                    false,
+                    false,
+                    false,
+                    ty.is_pointer() || ty.is_slice_pointer(),
+                ),
+            );
+        }
+        result = program_seq(
             result,
-            c_labeled_assert(
-                c_not(c_equal(c_variable(&size_name), c_uint64_literal(0))),
-                "Rust chunks_exact zero size panic check",
+            program_assign(
+                tag.clone(),
+                crate::kernel::program_expression::int32_literal(0),
             ),
         );
-        result = c_seq(
-            result,
-            c_assign(
-                &tail_len,
-                c_remainder(c_variable(length_name), c_variable(&size_name)),
-            ),
-        );
-        // Both lengths are bounded by the original length. Preserve full-width
-        // chunk sizes: a size larger than the input yields only a remainder.
-        result = c_seq(
-            result,
-            c_assign(
-                &remaining,
-                c_subtract(c_variable(length_name), c_variable(&tail_len)),
-            ),
-        );
-        result = c_seq(result, c_assign(&cursor, c_variable(pointer_name)));
-        result = c_seq(
-            result,
-            c_assign(
-                &tail,
-                c_add(c_variable(pointer_name), c_variable(&remaining)),
-            ),
-        );
+        self.chunk_options
+            .insert(name.clone(), ChunkOptionFields { tag, slice });
         Ok(result)
     }
 
-    pub(super) fn chunk_for(
+    /// `slice.chunks_exact(size)`, as `core` builds it: it panics on a zero
+    /// size, then `v` is the first `len - len % size` elements and `rem` the
+    /// rest, the two halves of `slice.split_at(len - len % size)`.
+    pub(super) fn chunk_initialize_mir(
         &mut self,
-        iterator: &str,
-        binding: &super::super::schema::Place,
-        body: &[S],
-    ) -> Result<CStatement, String> {
-        if !self.chunk_iterators.contains(iterator)
-            || binding.value_type != (Type::ByteSlice { mutable: false })
+        iterator: &MirLocalId,
+        slice: &E,
+        size: &E,
+    ) -> Result<ProgramStatement, String> {
+        if !self.shared_byte_slice(slice) {
+            return Err("chunks_exact requires a shared byte-slice local".into());
+        }
+        let fields = self.chunk_iterator(iterator)?.clone();
+        // The slice is a local, so its parts are its own locals, read
+        // before anything here writes.
+        let (pointer, length) = self.slice_parts(slice)?;
+        let (size_prefix, size) = self.prepared_expr(size)?;
+        use crate::kernel::program_expression::{
+            add, not_equal, remainder, subtract, uint64_literal,
+        };
+        let mut result = size_prefix;
+        for statement in [
+            program_assign(fields.size.clone(), size),
+            program_labeled_assert(
+                not_equal(variable(&fields.size), uint64_literal(0)),
+                "Rust chunks_exact panic check",
+            ),
+            program_assign(
+                fields.remaining.clone(),
+                slice_value(
+                    pointer.clone(),
+                    ProgramType::UInt8Pointer,
+                    subtract(
+                        length.clone(),
+                        remainder(length.clone(), variable(&fields.size)),
+                    ),
+                    true,
+                ),
+            ),
+            program_assign(
+                fields.remainder.clone(),
+                slice_value(
+                    add(pointer, count(&fields.remaining)),
+                    ProgramType::UInt8Pointer,
+                    remainder(length, variable(&fields.size)),
+                    true,
+                ),
+            ),
+        ] {
+            result = program_seq(result, statement);
+        }
+        Ok(result)
+    }
+
+    pub(super) fn chunk_move(
+        &mut self,
+        target: &MirLocalId,
+        source: &MirLocalId,
+    ) -> Result<ProgramStatement, String> {
+        let target_fields = self.mir_chunk_iterators.get(target);
+        let source_fields = self.mir_chunk_iterators.get(source);
+        if let (Some(destination), Some(origin)) = (target_fields, source_fields)
+            && target != source
         {
-            return Err(
-                "Rust chunk loop requires a ChunksExact iterator yielding shared byte slices"
-                    .into(),
-            );
-        }
-        let cursor = format!("{iterator}_cursor");
-        let remaining = format!("{iterator}_remaining");
-        let size = format!("{iterator}_size");
-        let length = format!("{}_len", binding.name);
-        for name in [&binding.name, &length] {
-            if !self.locals.insert(name.clone()) {
-                return Err("Rust chunk binding identity collision".into());
+            let mut result = program_skip();
+            for (target, source) in destination.bindings().into_iter().zip(origin.bindings()) {
+                result = program_seq(result, program_assign(target.clone(), variable(source)));
             }
+            return Ok(result);
         }
-        self.slices
-            .insert(binding.name.clone(), (length.clone(), true));
-        let mut next = c_declare_with_all_qualifiers(
-            &binding.name,
-            CType::UInt8Pointer,
-            false,
-            false,
-            false,
-            true,
-        );
-        next = c_seq(next, c_declare(&length, CType::UInt64));
-        next = c_seq(next, c_assign(&binding.name, c_variable(&cursor)));
-        next = c_seq(next, c_assign(&length, c_variable(&size)));
-        let step = c_variable(&size);
-        next = c_seq(
-            next,
-            c_assign(&cursor, c_add(c_variable(&cursor), step.clone())),
-        );
-        next = c_seq(
-            next,
-            c_assign(&remaining, c_subtract(c_variable(&remaining), step)),
-        );
-        let source_body = self.body(body)?;
-        Ok(c_while(
-            chunk_has_whole(c_variable(&remaining), c_variable(&size)),
-            Vec::new(),
-            c_seq(next, source_body),
+        Err("invalid chunk move".into())
+    }
+
+    /// Whether the remaining slice contains a full chunk.
+    pub(super) fn chunk_has_next(
+        &self,
+        iterator: &MirLocalId,
+    ) -> Result<ProgramExpression, String> {
+        Ok(self.chunk_iterator(iterator)?.has_next())
+    }
+
+    /// `next()`, as `core` runs it: `v.split_at(chunk_size)`, keeping the
+    /// back as `v` and returning the front.
+    /// `next` of a chunk iterator: the `Option` built in `option`, or, once
+    /// the loop reads only its chunk, the chunk assigned to the slice local
+    /// `payload`. When the `for` header's test decided whether it yields
+    /// (`taken`), only that arm runs; the arm that does not yield is nothing.
+    pub(super) fn chunk_next(
+        &mut self,
+        iterator: &MirLocalId,
+        option: Option<&MirLocalId>,
+        payload: Option<&MirLocalId>,
+        taken: Option<bool>,
+    ) -> Result<ProgramStatement, String> {
+        use crate::kernel::program_expression::int32_literal;
+        let Some(option) = option else {
+            let fields = self.chunk_iterator(iterator)?;
+            if taken == Some(false) {
+                return Ok(program_skip());
+            }
+            let mut some = program_skip();
+            if let Some(payload) = payload {
+                let Some(constant) = self.slices.get(payload).copied() else {
+                    return Err("chunk payload requires a byte-slice local".into());
+                };
+                some = program_assign(
+                    self.binding(payload)?,
+                    slice_value(
+                        data(&fields.remaining),
+                        ProgramType::UInt8Pointer,
+                        variable(&fields.size),
+                        constant,
+                    ),
+                );
+            }
+            let some = program_seq(some, fields.advance());
+            return Ok(match taken {
+                Some(_) => some,
+                None => program_if(fields.has_next(), some, program_skip()),
+            });
+        };
+        let option = self.chunk_option(option)?;
+        let fields = self.chunk_iterator(iterator)?;
+        let mut some = program_assign(option.tag.clone(), int32_literal(1));
+        for statement in [
+            program_assign(option.slice.clone(), fields.chunk()),
+            fields.advance(),
+        ] {
+            some = program_seq(some, statement);
+        }
+        Ok(program_if(
+            fields.has_next(),
+            some,
+            program_assign(option.tag.clone(), int32_literal(0)),
         ))
+    }
+
+    pub(super) fn chunk_slice_checks(&self, value: &E) -> Result<ProgramStatement, String> {
+        match value {
+            E::ChunkOptionSlice { option } => {
+                Ok(program_assert(crate::kernel::program_expression::equal(
+                    variable(&self.chunk_option(option)?.tag),
+                    crate::kernel::program_expression::int32_literal(1),
+                )))
+            }
+            _ => Ok(program_skip()),
+        }
     }
 }
 
-impl Context<'_> {
-    pub(super) fn chunk_storage(&mut self, name: &str, option: bool) -> Result<CStatement, String> {
-        if !self.locals.insert(name.into()) {
-            return Err("chunk state identity collision".into());
-        }
-        let fields = if option {
-            self.chunk_options.insert(name.into());
-            vec![
-                ("some", CType::Int32, false),
-                ("pointer", CType::UInt8Pointer, true),
-                ("len", CType::UInt64, false),
-            ]
-        } else {
-            self.chunk_iterators.insert(name.into());
-            self.mir_chunk_iterators.insert(name.into());
-            vec![
-                ("cursor", CType::UInt8Pointer, true),
-                ("remaining", CType::UInt64, false),
-                ("size", CType::UInt64, false),
-                ("tail", CType::UInt8Pointer, true),
-                ("tail_len", CType::UInt64, false),
-                ("live", CType::Int32, false),
-            ]
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::languages::rust::schema::Place;
+
+    #[test]
+    fn chunk_iterator_fields_are_distinct_from_source_locals() {
+        let mut export = crate::languages::rust::charon::decode(
+            include_bytes!(
+                "../../../../design/charon-trial/chunks/.click/captures/chunks/chunks.rs.ullbc"
+            ),
+            "chunks.rs",
+            include_bytes!("../../../../design/charon-trial/chunks/chunks.rs"),
+        )
+        .unwrap();
+        let function = export
+            .functions
+            .iter_mut()
+            .find(|f| f.name == "walk")
+            .unwrap();
+        let mir = function.mir.as_mut().unwrap();
+        let iterator = mir
+            .locals
+            .iter()
+            .find(|local| local.value_type == Type::ChunkIterator)
+            .unwrap();
+        let colliding = ["v", "rem", "chunk_size"].map(|field| Place {
+            name: format!("{}_{field}", iterator.name).into(),
+            value_type: Type::Usize,
+            span: iterator.span.clone(),
+        });
+        mir.locals.extend(colliding);
+        super::super::lower(&export).unwrap();
+    }
+
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: replay both chunk Option outcomes"]
+    fn chunk_option_fields_expand_and_replay() {
+        use crate::languages::rust::schema::{MirStatement as S, MirTerminator};
+        use crate::surface::{
+            ProgramVerificationSession, expand_program_prepared_claim_source_by_label,
+            without_implicit_solve_for_claim,
         };
-        let mut result = c_skip();
-        for (suffix, ty, constant) in fields {
-            let field = format!("{name}_{suffix}");
-            if !self.locals.insert(field.clone()) {
-                return Err("chunk metadata identity collision".into());
-            }
-            result = c_seq(
-                result,
-                c_declare_with_all_qualifiers(field, ty, false, false, false, constant),
-            );
-        }
-        Ok(c_seq(
-            result,
-            c_assign(
-                format!("{name}_{}", if option { "some" } else { "live" }),
-                c_int32_literal(0),
+
+        let mut export = crate::languages::rust::charon::decode(
+            include_bytes!(
+                "../../../../design/charon-trial/chunks/.click/captures/chunks/chunks.rs.ullbc"
             ),
-        ))
-    }
-    fn chunk_live(&self, iterator: &str) -> Result<CStatement, String> {
-        if !self.mir_chunk_iterators.contains(iterator) {
-            return Err("unknown MIR chunk iterator".into());
-        }
-        Ok(c_assert(c_equal(
-            c_variable(format!("{iterator}_live")),
-            c_int32_literal(1),
-        )))
-    }
-    pub(super) fn chunk_initialize_mir(
-        &mut self,
-        iterator: &str,
-        slice: &E,
-        size: &E,
-    ) -> Result<CStatement, String> {
-        if !matches!(slice, E::Local { name } if self.slices.get(name).is_some_and(|(_, shared)| *shared))
-        {
-            return Err("chunks_exact requires a shared byte-slice local".into());
-        }
-        if !self.mir_chunk_iterators.contains(iterator) {
-            return Err("unknown MIR chunk iterator".into());
-        }
-        let (pointer, length) = self.slice_parts(slice)?;
-        let (p_capture, p) = self.capture_operand(
-            pointer,
-            &Type::Reference {
-                mutable: false,
-                pointee: Box::new(Type::U8),
+            "chunks.rs",
+            include_bytes!("../../../../design/charon-trial/chunks/chunks.rs"),
+        )
+        .unwrap();
+        let mir = export
+            .functions
+            .iter_mut()
+            .find(|f| f.name == "next_len")
+            .unwrap()
+            .mir
+            .as_mut()
+            .unwrap();
+
+        // The ordinary importer binds the payload directly. Keep the Option
+        // through the match here to exercise its lowering and tag check.
+        let option = MirLocalId::from("chunk_option");
+        let header = mir
+            .blocks
+            .iter()
+            .position(|block| {
+                matches!(
+                    block.terminator,
+                    MirTerminator::If {
+                        condition: E::ChunkHasNext { .. },
+                        ..
+                    }
+                )
+            })
+            .unwrap();
+        let MirTerminator::If {
+            condition,
+            then_target,
+            else_target,
+        } = mir.blocks[header].terminator.clone()
+        else {
+            unreachable!()
+        };
+        let E::ChunkHasNext { iterator } = condition else {
+            unreachable!()
+        };
+        mir.blocks[header].statements.push(S::ChunkNext {
+            iterator,
+            option: Some(option.clone()),
+            payload: None,
+            taken: None,
+        });
+        mir.blocks[header].terminator = MirTerminator::If {
+            condition: E::ChunkOptionTag {
+                option: option.clone(),
             },
-        )?;
-        let (l_capture, l) = self.capture_operand(length, &Type::Usize)?;
-        let (size_prefix, size) = self.prepared_expr(size)?;
-        let prefix = c_seq(
-            c_assert(c_equal(
-                c_variable(format!("{iterator}_live")),
-                c_int32_literal(0),
-            )),
-            c_seq(p_capture, c_seq(l_capture, size_prefix)),
-        );
-        let values = self.chunk_initialize_values(prefix, iterator, size, &p, &l)?;
-        Ok(c_seq(
-            values,
-            c_assign(format!("{iterator}_live"), c_int32_literal(1)),
-        ))
-    }
-    pub(super) fn chunk_move(&self, target: &str, source: &str) -> Result<CStatement, String> {
-        if target == source || !self.mir_chunk_iterators.contains(target) {
-            return Err("invalid chunk move destination".into());
-        }
-        let mut result = c_seq(
-            self.chunk_live(source)?,
-            c_assert(c_equal(
-                c_variable(format!("{target}_live")),
-                c_int32_literal(0),
-            )),
-        );
-        for suffix in ["cursor", "remaining", "size", "tail", "tail_len"] {
-            result = c_seq(
-                result,
-                c_assign(
-                    format!("{target}_{suffix}"),
-                    c_variable(format!("{source}_{suffix}")),
-                ),
-            );
-        }
-        Ok(c_seq(
-            result,
-            c_seq(
-                c_assign(format!("{source}_live"), c_int32_literal(0)),
-                c_assign(format!("{target}_live"), c_int32_literal(1)),
-            ),
-        ))
-    }
-    pub(super) fn chunk_has_next(&self, iterator: &str) -> Result<CExpression, String> {
-        if !self.mir_chunk_iterators.contains(iterator) {
-            return Err("unknown MIR chunk iterator".into());
-        }
-        let remaining = c_variable(format!("{iterator}_remaining"));
-        let size = c_variable(format!("{iterator}_size"));
-        Ok(chunk_has_whole(remaining, size))
-    }
-    pub(super) fn chunk_next(&self, iterator: &str, option: &str) -> Result<CStatement, String> {
-        if !self.chunk_options.contains(option) {
-            return Err("unknown chunk Option".into());
-        }
-        let cursor = format!("{iterator}_cursor");
-        let remaining = format!("{iterator}_remaining");
-        let size = c_variable(format!("{iterator}_size"));
-        let step = size.clone();
-        let some = c_seq(
-            c_assign(format!("{option}_some"), c_int32_literal(1)),
-            c_seq(
-                c_assign(format!("{option}_pointer"), c_variable(&cursor)),
-                c_seq(
-                    c_assign(format!("{option}_len"), size),
-                    c_seq(
-                        c_assign(&cursor, c_add(c_variable(&cursor), step.clone())),
-                        c_assign(&remaining, c_subtract(c_variable(&remaining), step)),
-                    ),
-                ),
-            ),
-        );
-        Ok(c_seq(
-            self.chunk_live(iterator)?,
-            c_if(
-                self.chunk_has_next(iterator)?,
-                some,
-                c_assign(format!("{option}_some"), c_int32_literal(0)),
-            ),
-        ))
-    }
-    pub(super) fn chunk_slice_checks(&self, value: &E) -> Result<CStatement, String> {
-        match value {
-            E::ChunkOptionSlice { option } if self.chunk_options.contains(option) => Ok(c_assert(
-                c_equal(c_variable(format!("{option}_some")), c_int32_literal(1)),
-            )),
-            E::ChunkRemainder { iterator } if self.mir_chunk_iterators.contains(iterator) => {
-                self.chunk_live(iterator)
+            then_target,
+            else_target,
+        };
+        for (target, yields) in [(then_target, true), (else_target, false)] {
+            let statements = &mut mir.blocks[target].statements;
+            let position = statements
+                .iter()
+                .position(|statement| matches!(statement, S::ChunkNext { .. }))
+                .unwrap();
+            let S::ChunkNext { payload, taken, .. } = statements.remove(position) else {
+                unreachable!()
+            };
+            assert_eq!(taken, Some(yields));
+            if let Some(name) = payload {
+                statements.insert(
+                    position,
+                    S::Assign {
+                        target: E::Local { name },
+                        value: E::ChunkOptionSlice {
+                            option: option.clone(),
+                        },
+                    },
+                );
+            } else {
+                assert!(!yields);
             }
-            _ => Ok(c_skip()),
+        }
+        let span = mir.locals[0].span.clone();
+        mir.locals.push(Place {
+            name: option.clone(),
+            value_type: Type::ChunkOption,
+            span: span.clone(),
+        });
+        mir.locals
+            .extend(["some", "pointer", "len"].map(|field| Place {
+                name: format!("{option}_{field}").into(),
+                value_type: Type::Usize,
+                span: span.clone(),
+            }));
+        let prepared = crate::languages::rust::import::prepared_for_test(export).unwrap();
+
+        for (length, result) in [(3u64, 0), (4, 4)] {
+            let sidecar = format!(
+                "verifying \"chunks.rs\"; fn next_len(bytes: &[u8]) -> usize {{ requires bytes.len() == {length}u64; ensures result == {result}u64; }} by {{ step_until(function.exit); close(); }}"
+            );
+            let claim = "} ‸by {";
+            let expanded = expand_program_prepared_claim_source_by_label(
+                &sidecar,
+                &prepared,
+                &crate::surface::claim_prepared(&sidecar, &prepared, claim),
+            )
+            .unwrap();
+            assert_ne!(expanded, sidecar);
+            assert!(
+                !expanded.contains("chunk_option") && !expanded.contains("<iterator option "),
+                "{expanded}"
+            );
+            without_implicit_solve_for_claim(
+                &crate::surface::claim_prepared(&expanded, &prepared, claim),
+                || {
+                    ProgramVerificationSession::new_program_prepared(&expanded, &prepared)
+                        .map(|_| ())
+                        .map_err(|error| error.to_string())
+                },
+            )
+            .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
         }
     }
 }

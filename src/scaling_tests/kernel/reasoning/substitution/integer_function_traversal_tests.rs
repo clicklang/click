@@ -10,11 +10,11 @@ fn shared_integer_application_substitution_scales_with_dag_size() {
     let mut samples = Vec::new();
     for depth in [8, 16, 32, 64] {
         let mut term: SharedIntegerTerm =
-            IntegerTerm::from_machine(MachineIntegerType::Int32, Bitvector32Term::Variable(from))
+            IntegerTerm::from_machine(MachineIntegerType::Int32, OldMachineTerm::var(from))
                 .unwrap()
                 .into();
         for _ in 0..depth {
-            term = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
+            term = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern_fixture(
                 "pair".into(),
                 vec![
                     PureFunctionArgument::Integer(term.clone()),
@@ -27,7 +27,7 @@ fn shared_integer_application_substitution_scales_with_dag_size() {
             substitute_bitvector_variable_in_integer(
                 &term,
                 from,
-                &Bitvector32Term::Variable(Variable(832)),
+                &OldMachineTerm::var(Variable(832)),
             )
         });
         assert_ne!(&changed, term.as_ref());
@@ -43,71 +43,72 @@ fn shared_integer_application_substitution_scales_with_dag_size() {
 }
 
 #[test]
-fn public_integer_substitution_keeps_array_ref_snapshots_opaque() {
+fn public_integer_substitution_keeps_array_ref_states_opaque() {
     let source = Variable(840);
-    let pointer = CValue::Pointer(CPointerValue::new(
-        Pointer {
-            block: PointerBlock::Symbolic(Variable(841)),
-            offset: PointerOffsetTerm::Constant(0),
-        },
-        CType::VoidPointer,
+    let pointer = ProgramValue::Pointer(Pointer::new(
+        Address::new(
+            AddressBase::Symbolic(Variable(841)),
+            AddressOffset::constant(0),
+        ),
+        ProgramType::VoidPointer,
     ));
     let make_memory = |count: u64| {
-        let mut memory = CMemory::new().with_block("array", 8);
+        let mut memory = SymbolicMemory::new().with_block("array", 8);
         for index in 0..count {
-            memory = memory.with_block(PointerBlock::Heap(index + 1), 8);
+            memory = memory.with_block(AddressBase::Heap(index + 1), 8);
         }
         memory
     };
-    let make = |memory: CMemory| {
+    let make = |memory: SymbolicMemory| {
         Proposition::Equal(
-            Term::Integer(IntegerTerm::PureFunctionApplication(
-                SharedPureApplication::intern(
+            Term::Integer(
+                IntegerTerm::PureFunctionApplication(SharedPureApplication::intern_fixture(
                     "observe_array".into(),
                     vec![
                         PureFunctionArgument::Integer(IntegerTerm::var(source).into()),
                         PureFunctionArgument::ArrayRef {
-                            memory,
+                            point: Some(crate::kernel::ProgramPoint::of_memory(&memory)),
                             pointer: pointer.clone(),
-                            element_type: CType::UInt8,
+                            element_type: ProgramType::UInt8,
                         },
                     ],
-                ),
-            )),
-            Term::Integer(IntegerTerm::constant_i64(0)),
+                ))
+                .into(),
+            ),
+            Term::Integer(IntegerTerm::constant_i64(0).into()),
         )
     };
-    let snapshot = |proposition: Proposition| {
+    let retained_state = |proposition: Proposition| {
         let Proposition::Equal(Term::Integer(value), _) = proposition else {
             panic!("expected Integer equality")
         };
-        let IntegerTerm::PureFunctionApplication(application) = value else {
+        let IntegerTerm::PureFunctionApplication(application) = value.old_form() else {
             panic!("expected pure Integer application")
         };
         let [
             PureFunctionArgument::Integer(integer),
-            PureFunctionArgument::ArrayRef { memory, .. },
+            PureFunctionArgument::ArrayRef { point: memory, .. },
         ] = application.arguments()
         else {
             panic!("expected Integer and ArrayRef arguments")
         };
         assert!(matches!(integer.as_ref(), IntegerTerm::Constant(_)));
-        memory.clone()
+        memory.as_ref().unwrap().seen_memory().memory().clone()
     };
     // Construct the selected term before measuring its substitution. Pin
-    // a constant ceiling across snapshot sizes rather than exact equality
+    // a constant ceiling across state sizes rather than exact equality
     // between two totals: fixed interning/bookkeeping costs can differ,
-    // but traversing even the 256-block snapshot would exceed this bound.
+    // but traversing even the 256-block state would exceed this bound.
     for count in [0, 16, 256, 4096] {
         let memory = make_memory(count);
         let input = make(memory.clone());
         let replacement = IntegerTerm::constant_i64(7);
         let (changed, work) = crate::instrumentation::measure_deterministic_work(|| {
             substitute_integer_variable_in_pure_proposition(&input, source, &replacement)
-                .expect("snapshot substitution should be supported")
+                .expect("state substitution should be supported")
         });
         assert!(std::sync::Arc::ptr_eq(
-            &snapshot(changed).blocks,
+            &retained_state(changed).blocks,
             &memory.blocks
         ));
         assert!(work > 0 && work <= 128, "{count} unrelated blocks: {work}");

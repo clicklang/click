@@ -6,35 +6,35 @@ use super::*;
 
 #[test]
 fn authoritative_memory_projection_scales_with_used_members_not_unrelated_frames() {
-    let pointer = Pointer {
-        block: PointerBlock::Concrete("local:projection:data".to_string()),
-        offset: PointerOffsetTerm::Constant(0),
-    };
-    let state = CState::new()
-        .with_local("p", CValue::pointer(pointer.clone()))
-        .with_memory(CMemory::new().with_block(pointer.block.clone(), 512));
+    let pointer = Address::new(
+        AddressBase::Concrete("local:projection:data".to_string()),
+        AddressOffset::constant(0),
+    );
+    let state = ExecutionState::new()
+        .with_local("p", ProgramValue::pointer(pointer.clone()))
+        .with_memory(SymbolicMemory::new().with_block(pointer.base.clone(), 512));
     let mut samples = Vec::new();
     for used_members in [1usize, 4, 16, 64] {
-        let mut memory = state.memory.clone();
+        let mut memory = state.memory().clone();
         for unrelated in 0..256 {
             memory = memory.with_block(format!("local:projection:frame:{unrelated}"), 4);
         }
         let state = state.clone().with_memory(memory);
-        let function = c_function(
-            CType::Void,
+        let function = program_function(
+            ProgramType::Void,
             format!("project_{used_members}"),
-            vec![c_parameter("p", CType::Int32Pointer)],
-            CStatement::Skip,
+            vec![program_parameter("p", ProgramType::Int32Pointer)],
+            ProgramStatement::Skip,
         )
         .with_contract(
             vec![],
             vec![],
             (0..used_members)
                 .map(|index| {
-                    CMemorySegment::new(
-                        c_variable("p"),
-                        c_int32_literal(index as u32),
-                        c_int32_literal(index as u32 + 1),
+                    MemorySegment::new(
+                        crate::kernel::program_expression::variable("p"),
+                        crate::kernel::program_expression::int32_literal(index as u32),
+                        crate::kernel::program_expression::int32_literal(index as u32 + 1),
                     )
                 })
                 .collect(),
@@ -64,30 +64,29 @@ fn authoritative_memory_projection_scales_with_used_members_not_unrelated_frames
     // Resource-derived frames use the checked transition as their source of
     // memory authority. A bare resource summary without this marker must not
     // turn an abstract callback into an unconditional memory havoc.
-    let resource = CResourceSpec::owned_memory(CMemorySegment::new(
-        c_variable("p"),
-        c_int32_literal(0),
-        c_int32_literal(1),
+    let resource = ResourceSpec::owned_memory(MemorySegment::new(
+        crate::kernel::program_expression::variable("p"),
+        crate::kernel::program_expression::int32_literal(0),
+        crate::kernel::program_expression::int32_literal(1),
     ));
-    let resource_function = c_function(
-        CType::Void,
+    let resource_function = program_function(
+        ProgramType::Void,
         "project_resource",
-        vec![c_parameter("p", CType::Int32Pointer)],
-        CStatement::Skip,
+        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        ProgramStatement::Skip,
     )
     .with_resource_summary(vec![resource], vec![])
     .with_resource_derived_mutable_frame();
-    let checked_resources = [CCheckedResourceFact {
-        fact: CResourceFact::own_memory(CMemoryRange::new(
-            pointer,
-            Bitvector32Term::Constant(0),
-            Bitvector32Term::Constant(1),
+    let checked_resources = [CheckedResourceFact {
+        fact: ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+            pointer, 0, 1,
         )),
-        role: CResourceTransferRole::Consume,
-        snapshot: CResourceSnapshot::Entry,
+        role: ResourceTransferRole::Consume,
+        state_source: ResourceStateSource::Entry,
         clause_position: None,
         section_index: None,
         selected_mutex_source: None,
+        mutex_storage: None,
     }];
     let projection = project_contract_memory_effects(
         &state,
@@ -102,12 +101,13 @@ fn authoritative_memory_projection_scales_with_used_members_not_unrelated_frames
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn checked_transition_projection_ignores_unrelated_caller_frame() {
-    let pointer = Pointer {
-        block: PointerBlock::Concrete("local:transition:data".to_string()),
-        offset: PointerOffsetTerm::Constant(0),
-    };
+    let pointer = Address::new(
+        AddressBase::Concrete("local:transition:data".to_string()),
+        AddressOffset::constant(0),
+    );
     let mut samples = Vec::new();
     for used_members in [1usize, 4, 16, 64] {
         let mut frame_work = None;
@@ -115,34 +115,34 @@ fn checked_transition_projection_ignores_unrelated_caller_frame() {
             let _session = crate::kernel::VerificationSession::enter();
             let requirements = (0..used_members)
                 .map(|index| {
-                    CResourceSpec::owned_memory(CMemorySegment::new(
-                        CExpression::Variable("p".into()),
-                        CExpression::Value(int32(index as u32)),
-                        CExpression::Value(int32(index as u32 + 1)),
+                    ResourceSpec::owned_memory(MemorySegment::new(
+                        ProgramExpression::Variable("p".into()),
+                        ProgramExpression::value(int32(index as u32)),
+                        ProgramExpression::value(int32(index as u32 + 1)),
                     ))
                 })
                 .collect::<Vec<_>>();
             let owned = (0..used_members)
                 .map(|index| {
-                    CResourceFact::own_memory(CMemoryRange::new(
+                    ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                         pointer.clone(),
-                        Bitvector32Term::Constant(index as u32),
-                        Bitvector32Term::Constant(index as u32 + 1),
+                        index as u32,
+                        index as u32 + 1,
                     ))
                 })
                 .chain((0..unrelated).map(|index| {
-                    CResourceFact::own_token(format!("unrelated_transition_token_{index}"), vec![])
+                    ResourceFact::own_token(format!("unrelated_transition_token_{index}"), vec![])
                 }))
                 .collect::<Vec<_>>();
-            let state = CState::new()
-                .with_local("p", CValue::pointer(pointer.clone()))
-                .with_memory(CMemory::new().with_block(pointer.block.clone(), 512))
+            let state = ExecutionState::new()
+                .with_local("p", ProgramValue::pointer(pointer.clone()))
+                .with_memory(SymbolicMemory::new().with_block(pointer.base.clone(), 512))
                 .with_resource_context(ResourceContext::new().unchecked_with_facts(owned));
-            let function = c_function(
-                CType::Void,
+            let function = program_function(
+                ProgramType::Void,
                 format!("transition_projection_{used_members}"),
-                vec![c_parameter("p", CType::Int32Pointer)],
-                CStatement::Skip,
+                vec![program_parameter("p", ProgramType::Int32Pointer)],
+                ProgramStatement::Skip,
             )
             .with_contract(vec![], vec![], vec![], vec![], true)
             .with_resource_summary(requirements, vec![])
@@ -198,49 +198,49 @@ fn checked_transition_projection_ignores_unrelated_caller_frame() {
 
 #[test]
 fn checked_wrapper_projection_scales_with_used_members() {
-    let pointer = Pointer {
-        block: PointerBlock::Concrete("local:wrapper:data".to_string()),
-        offset: PointerOffsetTerm::Constant(0),
-    };
+    let pointer = Address::new(
+        AddressBase::Concrete("local:wrapper:data".to_string()),
+        AddressOffset::constant(0),
+    );
     let mut samples = Vec::new();
     for used_members in [1usize, 4, 16, 64] {
         let contains = (0..used_members)
             .map(|index| {
-                CResourceSpec::owned_memory(CMemorySegment::new(
-                    CExpression::Variable("data".into()),
-                    CExpression::Value(int32(index as u32)),
-                    CExpression::Value(int32(index as u32 + 1)),
+                ResourceSpec::owned_memory(MemorySegment::new(
+                    ProgramExpression::Variable("data".into()),
+                    ProgramExpression::value(int32(index as u32)),
+                    ProgramExpression::value(int32(index as u32 + 1)),
                 ))
             })
             .collect();
-        let definition = CCompositeResourceDefinition::new(
+        let definition = CompositeResourceDefinition::new(
             "TransitionWrapper",
-            vec![c_parameter("data", CType::Int32Pointer)],
+            vec![program_parameter("data", ProgramType::Int32Pointer)],
             None,
             false,
             contains,
             vec![],
         );
-        let requirement = CResourceSpec::composite(
-            CResourceAccessMode::Own,
+        let requirement = ResourceSpec::composite(
+            ResourceAccessMode::Own,
             "TransitionWrapper".into(),
-            vec![CExpression::Variable("p".into())],
-            vec![CType::Int32Pointer],
+            vec![ProgramExpression::Variable("p".into())],
+            vec![ProgramType::Int32Pointer],
         );
-        let state = CState::new()
-            .with_local("p", CValue::pointer(pointer.clone()))
-            .with_memory(CMemory::new().with_block(pointer.block.clone(), 512))
+        let state = ExecutionState::new()
+            .with_local("p", ProgramValue::pointer(pointer.clone()))
+            .with_memory(SymbolicMemory::new().with_block(pointer.base.clone(), 512))
             .with_resource_context(ResourceContext::new().unchecked_with_fact(
-                CResourceFact::own_composite(
+                ResourceFact::own_composite(
                     "TransitionWrapper".into(),
-                    vec![CValue::pointer(pointer.clone())],
+                    vec![ProgramValue::pointer(pointer.clone())],
                 ),
             ));
-        let function = c_function(
-            CType::Void,
+        let function = program_function(
+            ProgramType::Void,
             format!("wrapper_projection_{used_members}"),
-            vec![c_parameter("p", CType::Int32Pointer)],
-            CStatement::Skip,
+            vec![program_parameter("p", ProgramType::Int32Pointer)],
+            ProgramStatement::Skip,
         )
         .with_contract(vec![], vec![], vec![], vec![], true)
         .with_resource_summary(vec![requirement], vec![])
@@ -283,35 +283,39 @@ fn checked_wrapper_projection_scales_with_used_members() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn callback_fact_lookup_scales_with_calls_not_unrelated_supported_facts() {
-    fn callback_fact(name: &str, pointer: Pointer, state: CState) -> Proposition {
+    fn callback_fact(name: &str, pointer: Address, state: ExecutionState) -> Proposition {
         Proposition::Predicate {
-            name: CFunctionContract::predicate_name_for(name),
+            name: FunctionContract::predicate_name_for(name),
             arguments: vec![
-                Term::CState(Box::new(state)),
-                Term::CValue(CValue::typed_pointer(
-                    pointer,
-                    CType::FunctionPointer(CallbackSignature::from_encoded(91_000)),
-                )),
+                Term::ExecutionState(Box::new(state)),
+                Term::ProgramValue(
+                    (ProgramValue::typed_pointer(
+                        pointer,
+                        ProgramType::FunctionPointer(CallbackSignature::from_encoded(91_000)),
+                    ))
+                    .into(),
+                ),
             ],
         }
     }
 
-    let target = Pointer::symbolic_function(Variable(92_000));
+    let target = Address::symbolic_function(Variable(92_000));
     let mut samples = Vec::new();
     for calls in [1usize, 2, 4, 8, 16] {
         for unrelated in [4usize, 16, 64, 256, 1024] {
             let mut assumptions = PureFactContext::new().assume_proposition(callback_fact(
                 "Target",
                 target.clone(),
-                CState::new(),
+                ExecutionState::new(),
             ));
             for index in 0..unrelated {
                 assumptions = assumptions.assume_proposition(callback_fact(
                     "Unrelated",
-                    Pointer::symbolic_function(Variable(93_000 + index as u64)),
-                    CState::new(),
+                    Address::symbolic_function(Variable(93_000 + index as u64)),
+                    ExecutionState::new(),
                 ));
             }
             let before_allocations = crate::persistent::persistent_node_allocations();
@@ -361,59 +365,65 @@ fn callback_fact_lookup_scales_with_calls_not_unrelated_supported_facts() {
 /// length(items(this))`, is decided by the same routes, as unrelated
 /// `Integer` facts grow beside it.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.6s in the parallel gate"]
 fn contract_refinement_work_is_flat_in_unrelated_facts() {
-    let variable = |index| Bitvector32Term::Variable(Variable(index));
-    let bound = ConditionTerm::signed_less_than(variable(70_001), Bitvector32Term::Constant(10));
-    let equality = ConditionTerm::equal(variable(70_002), variable(70_003));
-    let refuted = ConditionTerm::signed_less_than(variable(70_005), Bitvector32Term::Constant(0));
+    let variable = |index| OldMachineTerm::var(Variable(index));
+    let bound =
+        StoredConditionTerm::signed_less_than(variable(70_001), OldMachineTerm::constant(10));
+    let equality = StoredConditionTerm::int32_equal(variable(70_002), variable(70_003));
+    let refuted =
+        StoredConditionTerm::signed_less_than(variable(70_005), OldMachineTerm::constant(0));
     let integer = |index| IntegerTerm::Variable(Variable(index));
-    let size_invariant = ConditionTerm::integer_equal(integer(70_010), integer(70_011));
-    let unrelated_size = ConditionTerm::integer_equal(integer(70_012), integer(70_013));
+    let size_invariant =
+        crate::kernel::IntegerComparisonOperator::Equal.condition(integer(70_010), integer(70_011));
+    let unrelated_size =
+        crate::kernel::IntegerComparisonOperator::Equal.condition(integer(70_012), integer(70_013));
     let unproved = Proposition::Predicate {
         name: "unproved_refinement_clause".to_string(),
         arguments: vec![],
     };
     // An exactly available bare condition.
-    let exact = Proposition::ConditionIs(equality.clone(), true);
+    let exact = Proposition::condition_is(equality.clone(), true);
     // A bare condition the frozen checker decides against, read through `not`.
-    let negated = Proposition::Not(Box::new(Proposition::ConditionIs(refuted.clone(), true)));
+    let negated = Proposition::Not(Box::new(Proposition::condition_is(refuted.clone(), true)));
     // Compound clauses no exact route establishes. The logical descent that
     // used to split these now belongs to the refinement theorem's proof, so
     // the kernel answers no — and must do so without an ambient scan.
     let structural = Proposition::And(
-        Box::new(Proposition::ConditionIs(bound.clone(), true)),
+        Box::new(Proposition::condition_is(bound.clone(), true)),
         Box::new(Proposition::Or(
-            Box::new(Proposition::ConditionIs(equality.clone(), true)),
+            Box::new(Proposition::condition_is(equality.clone(), true)),
             Box::new(unproved.clone()),
         )),
     );
     let guarded = Proposition::Implies(
-        Box::new(Proposition::ConditionIs(refuted.clone(), true)),
+        Box::new(Proposition::condition_is(refuted.clone(), true)),
         Box::new(unproved),
     );
-    let integer_exact = Proposition::ConditionIs(size_invariant.clone(), true);
-    let integer_unproved = Proposition::ConditionIs(unrelated_size, true);
+    let integer_exact = Proposition::condition_is(size_invariant.clone(), true);
+    let integer_unproved = Proposition::condition_is(unrelated_size, true);
 
     let samples = [4, 16, 64, 256]
         .into_iter()
         .map(|size| {
             let mut assumptions = PureFactContext::new()
-                .assume_condition(bound.clone(), true)
-                .assume_condition(equality.clone(), true)
-                .assume_condition(refuted.clone(), false)
-                .assume_condition(size_invariant.clone(), true);
+                .assume_condition_field(bound.clone(), true)
+                .assume_condition_field(equality.clone(), true)
+                .assume_condition_field(refuted.clone(), false)
+                .assume_condition_field(size_invariant.clone(), true);
             for index in 0..size {
-                assumptions = assumptions.assume_condition(
-                    ConditionTerm::integer_equal(
+                assumptions = assumptions.assume_condition_field(
+                    crate::kernel::IntegerComparisonOperator::Equal.condition(
                         integer(72_000 + index as u64),
                         IntegerTerm::Constant(num_bigint::BigInt::from(index)),
                     ),
                     true,
                 );
-                assumptions = assumptions.assume_condition(
-                    ConditionTerm::signed_less_than(
-                        Bitvector32Term::Variable(Variable(71_000 + index as u64)),
-                        Bitvector32Term::Constant(index as u32 + 1),
+                assumptions = assumptions.assume_condition_field(
+                    StoredConditionTerm::signed_less_than(
+                        OldMachineTerm::var(Variable(71_000 + index as u64)),
+                        OldMachineTerm::constant(index as u32 + 1),
                     ),
                     true,
                 );
@@ -451,4 +461,69 @@ fn contract_refinement_work_is_flat_in_unrelated_facts() {
         }),
         "refinement checking must not scan unrelated ambient facts: {samples:?}"
     );
+}
+
+#[test]
+fn established_callback_frame_rule_ignores_unrelated_owners_and_aliases() {
+    for aliases in [false, true] {
+        let mut samples = Vec::new();
+        for count in [4_u64, 16, 64] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let contract = opaque_callback_contract();
+            let callback = Address::symbolic_function(Variable(8_961_000));
+            let (state, argument, held) = opaque_callback_state(if aliases { 1 } else { count });
+            let mut facts = PureFactContext::new()
+                .assume_proposition(named_contract_fact(&contract, callback.clone()));
+            if aliases {
+                for i in 0..count {
+                    facts = facts.assume_condition_field(
+                        StoredConditionTerm::address_equal(
+                            &Address::symbolic(Variable(8_960_000)),
+                            &Address::symbolic(Variable(8_962_000 + i)),
+                        ),
+                        true,
+                    );
+                }
+            }
+            let environment = ExecutionEnvironment::new().with_function_contract(contract.clone());
+            let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
+                let _fast = crate::kernel::search::FastOperationScope::enter(
+                    "established callback frame rule",
+                );
+                let established = contracts_for_pointer(
+                    &callback,
+                    &facts,
+                    &environment,
+                    &contract.function_pointer_type(),
+                );
+                execute_program_function_contracts_paths(
+                    &state,
+                    &established.iter().collect::<Vec<_>>(),
+                    std::slice::from_ref(&argument),
+                    &facts,
+                    ExecutionContext::apply_verified_rules(&environment),
+                    &mut ExecutionBudget::new(),
+                )
+                .unwrap()
+            });
+            let [
+                FunctionPath {
+                    outcome:
+                        FunctionOutcome::Return {
+                            state: returned, ..
+                        },
+                    ..
+                },
+            ] = paths.as_slice()
+            else {
+                panic!("{paths:?}")
+            };
+            assert!(returned.resources().contains_exact_representation(&held));
+            samples.push(work);
+        }
+        assert!(
+            samples.iter().all(|work| *work <= samples[0] + 128),
+            "aliases={aliases}: {samples:?}"
+        );
+    }
 }

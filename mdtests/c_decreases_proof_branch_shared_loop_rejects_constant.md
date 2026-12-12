@@ -28,18 +28,14 @@ int32 count_to_bound(int32 n) {
             invariant i == 0;
             invariant n < 0;
         }
-        execute();
-        simp();
     } else {
-        have n >= 0 by simp();
+        have n >= 0 by close();
         loop {
             decreases 0;
             invariant 0 <= i and i <= n;
-            initialize by simp();
-            preserve by { step(); close_invariants(); }
+            initialize by close();
+            maintain by { step(); }
         }
-        execute();
-        simp();
     }
 }
 ```

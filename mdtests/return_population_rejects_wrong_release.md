@@ -23,11 +23,11 @@ void release(struct object* obj) {
     owns reference(obj);
     consumes reference(obj);
 } by {
-    open(control(obj)) { unfold(reference(obj)); execute(); }
-    simp();
+    with(control(obj)) { unfold(reference(obj)); }
+    close();
 }
 ```
 
 ```expect
-fail: Requires obj->refs == count(reference(obj))
+fail: Requires to_integer(obj->refs) == to_integer(count(reference(obj)))
 ```

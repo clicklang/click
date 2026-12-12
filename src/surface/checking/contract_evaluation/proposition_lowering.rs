@@ -2,15 +2,15 @@ use super::*;
 
 pub(in crate::surface) fn lower_outcome_proposition(
     parameter_binding: ParameterBinding<'_>,
-    pre_state: &CState,
-    post_state: &CState,
-    result: &CValue,
+    pre_state: &ExecutionState,
+    post_state: &ExecutionState,
+    result: FixedStateResult<'_>,
     available_pure_facts: &(impl PropositionSource + ?Sized),
-    proposition: &ClickProposition,
+    proposition: &SyntaxProposition,
     spec_definitions: SpecDefinitions<'_>,
 ) -> Result<Proposition, String> {
-    let recorded_snapshots = RecordedSnapshots::new();
-    lower_outcome_proposition_with_recorded_snapshots(
+    let recorded_states = RecordedStates::new();
+    lower_outcome_proposition_with_recorded_states(
         parameter_binding,
         pre_state,
         post_state,
@@ -18,33 +18,31 @@ pub(in crate::surface) fn lower_outcome_proposition(
         available_pure_facts,
         proposition,
         spec_definitions,
-        &recorded_snapshots,
+        &recorded_states,
     )
 }
 
 /// Retains the kernel's checked auxiliary facts beside a resource body fact.
 pub(in crate::surface) fn lower_outcome_proposition_with_auxiliary_facts(
     parameter_binding: ParameterBinding<'_>,
-    pre_state: &CState,
-    post_state: &CState,
-    result: &CValue,
+    pre_state: &ExecutionState,
+    post_state: &ExecutionState,
+    result: FixedStateResult<'_>,
     assumptions: &PureFactContext,
-    proposition: &ClickProposition,
+    proposition: &SyntaxProposition,
     spec_definitions: SpecDefinitions<'_>,
 ) -> Result<(Proposition, Vec<Proposition>), String> {
     let values = parameter_values(parameter_binding).map_err(|error| error.message)?;
-    let array_refs =
-        array_refs_for_parameters(parameter_binding.parameters, &values, post_state.memory());
+    let array_refs = array_refs_for_parameters(
+        parameter_binding.parameters,
+        &values,
+        &post_state.program_point(),
+    );
     crate::surface::proof::lower_fixed_state_proposition_through_kernel_with_facts(
         proposition,
         assumptions,
-        ContractEnvironment::new(&values, &array_refs),
-        FixedStateFrame::new(
-            pre_state,
-            post_state,
-            Some(result),
-            &RecordedSnapshots::new(),
-        ),
+        ContractEnvironment::new(&values, &array_refs).with_parameters(parameter_binding),
+        FixedStateFrame::from_result(pre_state, post_state, Some(result), &RecordedStates::new()),
         spec_definitions,
         FixedStateLoweringOptions::default(),
     )
@@ -60,50 +58,54 @@ pub(in crate::surface) fn lower_outcome_proposition_with_auxiliary_facts(
 /// explicit surface proposition.
 pub(in crate::surface) fn lower_outcome_proposition_with_assumptions(
     parameter_binding: ParameterBinding<'_>,
-    pre_state: &CState,
-    post_state: &CState,
-    result: &CValue,
+    pre_state: &ExecutionState,
+    post_state: &ExecutionState,
+    result: FixedStateResult<'_>,
     assumptions: &PureFactContext,
-    proposition: &ClickProposition,
+    proposition: &SyntaxProposition,
     spec_definitions: SpecDefinitions<'_>,
 ) -> Result<Proposition, String> {
-    let values = parameter_values(parameter_binding).map_err(|error| error.message)?;
-    let array_refs =
-        array_refs_for_parameters(parameter_binding.parameters, &values, post_state.memory());
+    let mut names = BTreeSet::new();
+    crate::surface::lowering::collect_click_proposition_referenced_names(proposition, &mut names);
+    let values = crate::surface::lowering::parameter_values_named(parameter_binding, &names)
+        .map_err(|error| error.message)?;
+    let array_refs = crate::surface::lowering::array_refs_for_values(
+        parameter_binding,
+        &values,
+        &post_state.program_point(),
+    );
     crate::surface::proof::lower_fixed_state_proposition_through_kernel(
         proposition,
         assumptions,
-        ContractEnvironment::new(&values, &array_refs),
-        FixedStateFrame::new(
-            pre_state,
-            post_state,
-            Some(result),
-            &RecordedSnapshots::new(),
-        ),
+        ContractEnvironment::new(&values, &array_refs).with_parameters(parameter_binding),
+        FixedStateFrame::from_result(pre_state, post_state, Some(result), &RecordedStates::new()),
         spec_definitions,
     )
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(in crate::surface) fn lower_outcome_proposition_with_recorded_snapshots(
+pub(in crate::surface) fn lower_outcome_proposition_with_recorded_states(
     parameter_binding: ParameterBinding<'_>,
-    pre_state: &CState,
-    post_state: &CState,
-    result: &CValue,
+    pre_state: &ExecutionState,
+    post_state: &ExecutionState,
+    result: FixedStateResult<'_>,
     available_pure_facts: &(impl PropositionSource + ?Sized),
-    proposition: &ClickProposition,
+    proposition: &SyntaxProposition,
     spec_definitions: SpecDefinitions<'_>,
-    recorded_snapshots: &RecordedSnapshots,
+    recorded_states: &RecordedStates,
 ) -> Result<Proposition, String> {
     let values = parameter_values(parameter_binding).map_err(|error| error.message)?;
-    let array_refs =
-        array_refs_for_parameters(parameter_binding.parameters, &values, post_state.memory());
+    let array_refs = array_refs_for_parameters(
+        parameter_binding.parameters,
+        &values,
+        &post_state.program_point(),
+    );
     let assumptions = assumptions_from_propositions(available_pure_facts);
     crate::surface::proof::lower_fixed_state_proposition_through_kernel(
         proposition,
         &assumptions,
-        ContractEnvironment::new(&values, &array_refs),
-        FixedStateFrame::new(pre_state, post_state, Some(result), recorded_snapshots),
+        ContractEnvironment::new(&values, &array_refs).with_parameters(parameter_binding),
+        FixedStateFrame::from_result(pre_state, post_state, Some(result), recorded_states),
         spec_definitions,
     )
 }

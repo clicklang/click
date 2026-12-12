@@ -1,5 +1,3 @@
-arithmetic "integer";
-
 // Ancestor frames retain cached sizes and untouched sibling subtrees.
 verifying "rbtree_size_compute.c";
 verifying "rbtree_size_copy.c";
@@ -70,28 +68,38 @@ function sized_context_valid(ctx: SizedContext, hole: Integer) -> int32
 
 theorem sized_plug_preserves_shape(ctx: SizedContext, sub: SizedTree) {
     ensures sized_shape(sized_plug(ctx, sub)) == plug(sized_context_shape(ctx), sized_shape(sub)) by {
-        induct(ctx) as ih {
+        let ih = induct(ctx);
+        match ctx {
             SizedContext::Top => {
-                unfold(sized_plug(SizedContext::Top, sub));
-                unfold(sized_context_shape(SizedContext::Top));
-                unfold(plug(Context::Top, sized_shape(sub)));
-                normalize();
+                reveal(sized_plug(SizedContext::Top, sub));
+                rewrite(sized_plug(SizedContext::Top(), sub), sub);
+                reveal(sized_context_shape(SizedContext::Top));
+                rewrite(sized_context_shape(SizedContext::Top()), Context::Top());
+                reveal(plug(Context::Top, sized_shape(sub)));
+                rewrite(plug(Context::Top(), sized_shape(sub)), sized_shape(sub));
+                close();
             },
             SizedContext::Left(node, parent, color, value, sibling, up) => {
                 apply(ih(up, SizedTree::Node(node, parent, color, value, sub, sibling)));
-                unfold(sized_plug(SizedContext::Left(node, parent, color, value, sibling, up), sub));
-                unfold(sized_context_shape(SizedContext::Left(node, parent, color, value, sibling, up)));
-                unfold(plug(Context::Left(node, parent, color, sized_shape(sibling), sized_context_shape(up)), sized_shape(sub)));
-                unfold(sized_shape(SizedTree::Node(node, parent, color, value, sub, sibling)));
-                assumption();
+                reveal(sized_plug(SizedContext::Left(node, parent, color, value, sibling, up), sub));
+                rewrite(sized_plug(SizedContext::Left(node, parent, color, value, sibling, up), sub), sized_plug(up, SizedTree::Node(node, parent, color, value, sub, sibling)));
+                reveal(sized_context_shape(SizedContext::Left(node, parent, color, value, sibling, up)));
+                rewrite(sized_context_shape(SizedContext::Left(node, parent, color, value, sibling, up)), Context::Left(node, parent, color, sized_shape(sibling), sized_context_shape(up)));
+                reveal(plug(Context::Left(node, parent, color, sized_shape(sibling), sized_context_shape(up)), sized_shape(sub)));
+                rewrite(plug(Context::Left(node, parent, color, sized_shape(sibling), sized_context_shape(up)), sized_shape(sub)), plug(sized_context_shape(up), RbTree::Node(node, parent, color, sized_shape(sub), sized_shape(sibling))));
+                reveal(sized_shape(SizedTree::Node(node, parent, color, value, sub, sibling)));
+                close();
             },
             SizedContext::Right(node, parent, color, value, sibling, up) => {
                 apply(ih(up, SizedTree::Node(node, parent, color, value, sibling, sub)));
-                unfold(sized_plug(SizedContext::Right(node, parent, color, value, sibling, up), sub));
-                unfold(sized_context_shape(SizedContext::Right(node, parent, color, value, sibling, up)));
-                unfold(plug(Context::Right(node, parent, color, sized_shape(sibling), sized_context_shape(up)), sized_shape(sub)));
-                unfold(sized_shape(SizedTree::Node(node, parent, color, value, sibling, sub)));
-                assumption();
+                reveal(sized_plug(SizedContext::Right(node, parent, color, value, sibling, up), sub));
+                rewrite(sized_plug(SizedContext::Right(node, parent, color, value, sibling, up), sub), sized_plug(up, SizedTree::Node(node, parent, color, value, sibling, sub)));
+                reveal(sized_context_shape(SizedContext::Right(node, parent, color, value, sibling, up)));
+                rewrite(sized_context_shape(SizedContext::Right(node, parent, color, value, sibling, up)), Context::Right(node, parent, color, sized_shape(sibling), sized_context_shape(up)));
+                reveal(plug(Context::Right(node, parent, color, sized_shape(sibling), sized_context_shape(up)), sized_shape(sub)));
+                rewrite(plug(Context::Right(node, parent, color, sized_shape(sibling), sized_context_shape(up)), sized_shape(sub)), plug(sized_context_shape(up), RbTree::Node(node, parent, color, sized_shape(sibling), sized_shape(sub))));
+                reveal(sized_shape(SizedTree::Node(node, parent, color, value, sibling, sub)));
+                close();
             },
         }
     }
@@ -99,18 +107,54 @@ theorem sized_plug_preserves_shape(ctx: SizedContext, sub: SizedTree) {
 
 theorem sized_context_depth_nonnegative(ctx: SizedContext) {
     ensures 0 <= sized_context_depth(ctx) by {
-        induct(ctx) as ih {
-            SizedContext::Top => { unfold(sized_context_depth(SizedContext::Top)); normalize(); },
+        let ih = induct(ctx);
+        match ctx {
+            SizedContext::Top => { reveal(sized_context_depth(SizedContext::Top)); rewrite(sized_context_depth(SizedContext::Top()), (0 : Integer)); close(); },
             SizedContext::Left(node, parent, color, value, sibling, up) => {
                 apply(ih(up));
-                unfold(sized_context_depth(SizedContext::Left(node, parent, color, value, sibling, up)));
-                arithmetic() using { 0 <= sized_context_depth(up); };
+                reveal(sized_context_depth(SizedContext::Left(node, parent, color, value, sibling, up)));
+                rewrite(sized_context_depth(SizedContext::Left(node, parent, color, value, sibling, up)), ((sized_context_depth(up) + 1) : Integer));
+                deduce(0 <= sized_context_depth(up));
             },
             SizedContext::Right(node, parent, color, value, sibling, up) => {
                 apply(ih(up));
-                unfold(sized_context_depth(SizedContext::Right(node, parent, color, value, sibling, up)));
-                arithmetic() using { 0 <= sized_context_depth(up); };
+                reveal(sized_context_depth(SizedContext::Right(node, parent, color, value, sibling, up)));
+                rewrite(sized_context_depth(SizedContext::Right(node, parent, color, value, sibling, up)), ((sized_context_depth(up) + 1) : Integer));
+                deduce(0 <= sized_context_depth(up));
             },
+        }
+    }
+}
+
+// A context can be valid only if each of its three checks passes.
+theorem sized_context_valid_checks(cached: Integer, expected: Integer, sibling: int32, ancestors: int32) {
+    let above: int32 = if ancestors == 1 { 1 } else { 0 };
+    let rest: int32 = if sibling == 1 { above } else { 0 };
+    let valid: int32 = if cached == expected { rest } else { 0 };
+    requires valid == 1;
+    ensures cached == expected and sibling == 1 and ancestors == 1 by {
+        if cached == expected {
+            have valid == rest by close();
+            have rest == 1 by close();
+            if sibling == 1 {
+                have rest == above by close();
+                have above == 1 by close();
+                if ancestors == 1 {
+                    close();
+                } else {
+                    have above == 0 by close();
+                    have above != 1 by { rewrite(above, 0); close(); }
+                    close();
+                }
+            } else {
+                have rest == 0 by close();
+                have rest != 1 by { rewrite(rest, 0); close(); }
+                close();
+            }
+        } else {
+            have valid == 0 by close();
+            have valid != 1 by { rewrite(valid, 0); close(); }
+            close();
         }
     }
 }
@@ -122,44 +166,72 @@ theorem sized_context_early_stop(ctx: SizedContext, sub: SizedTree, previous: in
     requires sized_value(sub) == previous;
     requires sized_context_valid(ctx, to_integer(previous)) == 1;
     ensures sized_counts_valid(sized_plug(ctx, sub)) == 1 by {
-        induct(ctx) as ih {
+        let ih = induct(ctx);
+        match ctx {
             SizedContext::Top => {
-                unfold(sized_plug(SizedContext::Top, sub));
-                assumption();
+                reveal(sized_plug(SizedContext::Top, sub));
+                rewrite(sized_plug(SizedContext::Top(), sub), sub);
+                close();
             },
             SizedContext::Left(node, parent, color, value, sibling, up) => {
-                unfold(sized_context_valid(SizedContext::Left(node, parent, color, value, sibling, up), to_integer(previous)));
-                have to_integer(value) == 1 + to_integer(previous) + to_integer(sized_value(sibling)) by auto();
-                have sized_counts_valid(sibling) == 1 by auto();
-                have sized_context_valid(up, to_integer(value)) == 1 by auto();
+                reveal(sized_context_valid(SizedContext::Left(node, parent, color, value, sibling, up), to_integer(previous)));
+                have (if to_integer(value) == 1 + to_integer(previous) + to_integer(sized_value(sibling)) {
+                    if sized_counts_valid(sibling) == 1 {
+                        if sized_context_valid(up, to_integer(value)) == 1 { 1 } else { 0 }
+                    } else { 0 }
+                } else { 0 }) == 1 by close();
+                apply(sized_context_valid_checks(to_integer(value), 1 + to_integer(previous) + to_integer(sized_value(sibling)),
+                    sized_counts_valid(sibling), sized_context_valid(up, to_integer(value))));
+                have to_integer(value) == 1 + to_integer(previous) + to_integer(sized_value(sibling)) by close();
+                have sized_counts_valid(sibling) == 1 by close();
+                have sized_context_valid(up, to_integer(value)) == 1 by close();
                 have sized_counts_valid(SizedTree::Node(node, parent, color, value, sub, sibling)) == 1 by {
-                    unfold(sized_counts_valid(SizedTree::Node(node, parent, color, value, sub, sibling)));
-                    rewrite(sized_value(sub) == previous);
-                    normalize() using { to_integer(value) == 1 + to_integer(previous) + to_integer(sized_value(sibling)); sized_counts_valid(sub) == 1; sized_counts_valid(sibling) == 1; };
+                    reveal(sized_counts_valid(SizedTree::Node(node, parent, color, value, sub, sibling)));
+                    rewrite(sized_counts_valid(SizedTree::Node(node, parent, color, value, sub, sibling)), ((if to_integer(value) == (1 + to_integer(sized_value(sub)) + to_integer(sized_value(sibling))) { (if sized_counts_valid(sub) == 1 { (if sized_counts_valid(sibling) == 1 { 1 } else { 0 }) } else { 0 }) } else { 0 }) as int32));
+                    rewrite(sized_value(sub), previous);
+                    deduce(
+                        to_integer(value) == 1 + to_integer(previous) + to_integer(sized_value(sibling)),
+                        sized_counts_valid(sub) == 1,
+                        sized_counts_valid(sibling) == 1
+                    );
                 }
                 have sized_value(SizedTree::Node(node, parent, color, value, sub, sibling)) == value by {
-                    unfold(sized_value(SizedTree::Node(node, parent, color, value, sub, sibling))); normalize();
+                    reveal(sized_value(SizedTree::Node(node, parent, color, value, sub, sibling))); close();
                 }
                 apply(ih(up, SizedTree::Node(node, parent, color, value, sub, sibling), value));
-                unfold(sized_plug(SizedContext::Left(node, parent, color, value, sibling, up), sub));
-                assumption();
+                reveal(sized_plug(SizedContext::Left(node, parent, color, value, sibling, up), sub));
+                rewrite(sized_plug(SizedContext::Left(node, parent, color, value, sibling, up), sub), sized_plug(up, SizedTree::Node(node, parent, color, value, sub, sibling)));
+                close();
             },
             SizedContext::Right(node, parent, color, value, sibling, up) => {
-                unfold(sized_context_valid(SizedContext::Right(node, parent, color, value, sibling, up), to_integer(previous)));
-                have to_integer(value) == 1 + to_integer(sized_value(sibling)) + to_integer(previous) by auto();
-                have sized_counts_valid(sibling) == 1 by auto();
-                have sized_context_valid(up, to_integer(value)) == 1 by auto();
+                reveal(sized_context_valid(SizedContext::Right(node, parent, color, value, sibling, up), to_integer(previous)));
+                have (if to_integer(value) == 1 + to_integer(sized_value(sibling)) + to_integer(previous) {
+                    if sized_counts_valid(sibling) == 1 {
+                        if sized_context_valid(up, to_integer(value)) == 1 { 1 } else { 0 }
+                    } else { 0 }
+                } else { 0 }) == 1 by close();
+                apply(sized_context_valid_checks(to_integer(value), 1 + to_integer(sized_value(sibling)) + to_integer(previous),
+                    sized_counts_valid(sibling), sized_context_valid(up, to_integer(value))));
+                have to_integer(value) == 1 + to_integer(sized_value(sibling)) + to_integer(previous) by close();
+                have sized_counts_valid(sibling) == 1 by close();
+                have sized_context_valid(up, to_integer(value)) == 1 by close();
                 have sized_counts_valid(SizedTree::Node(node, parent, color, value, sibling, sub)) == 1 by {
-                    unfold(sized_counts_valid(SizedTree::Node(node, parent, color, value, sibling, sub)));
-                    rewrite(sized_value(sub) == previous);
-                    normalize() using { to_integer(value) == 1 + to_integer(sized_value(sibling)) + to_integer(previous); sized_counts_valid(sub) == 1; sized_counts_valid(sibling) == 1; };
+                    reveal(sized_counts_valid(SizedTree::Node(node, parent, color, value, sibling, sub)));
+                    rewrite(sized_counts_valid(SizedTree::Node(node, parent, color, value, sibling, sub)), ((if to_integer(value) == (1 + to_integer(sized_value(sibling)) + to_integer(sized_value(sub))) { (if sized_counts_valid(sibling) == 1 { (if sized_counts_valid(sub) == 1 { 1 } else { 0 }) } else { 0 }) } else { 0 }) as int32));
+                    rewrite(sized_value(sub), previous);
+                    deduce(
+                        to_integer(value) == 1 + to_integer(sized_value(sibling)) + to_integer(previous),
+                        sized_counts_valid(sub) == 1,
+                        sized_counts_valid(sibling) == 1
+                    );
                 }
                 have sized_value(SizedTree::Node(node, parent, color, value, sibling, sub)) == value by {
-                    unfold(sized_value(SizedTree::Node(node, parent, color, value, sibling, sub))); normalize();
+                    reveal(sized_value(SizedTree::Node(node, parent, color, value, sibling, sub))); close();
                 }
                 apply(ih(up, SizedTree::Node(node, parent, color, value, sibling, sub), value));
-                unfold(sized_plug(SizedContext::Right(node, parent, color, value, sibling, up), sub));
-                assumption();
+                reveal(sized_plug(SizedContext::Right(node, parent, color, value, sibling, up), sub));
+                rewrite(sized_plug(SizedContext::Right(node, parent, color, value, sibling, up), sub), sized_plug(up, SizedTree::Node(node, parent, color, value, sibling, sub)));
+                close();
             },
         }
     }
@@ -169,44 +241,52 @@ theorem sized_context_early_stop(ctx: SizedContext, sub: SizedTree, previous: in
 // lets propagation reuse the original whole-tree bound for checked size sums.
 theorem sized_plug_contains_focus(ctx: SizedContext, sub: SizedTree) {
     ensures rb_subtree_size(sized_shape(sub)) <= rb_subtree_size(sized_shape(sized_plug(ctx, sub))) by {
-        induct(ctx) as ih {
+        let ih = induct(ctx);
+        match ctx {
             SizedContext::Top => {
-                unfold(sized_plug(SizedContext::Top, sub));
-                normalize();
+                reveal(sized_plug(SizedContext::Top, sub));
+                rewrite(sized_plug(SizedContext::Top(), sub), sub);
+                close();
             },
             SizedContext::Left(node, parent, color, value, sibling, up) => {
                 apply(rb_subtree_size_nonnegative(sized_shape(sibling)));
                 have rb_subtree_size(sized_shape(sub)) <= rb_subtree_size(sized_shape(SizedTree::Node(node, parent, color, value, sub, sibling))) by {
-                    unfold(sized_shape(SizedTree::Node(node, parent, color, value, sub, sibling)));
-                    unfold(rb_subtree_size(RbTree::Node(node, parent, color, sized_shape(sub), sized_shape(sibling))));
-                    arithmetic() using { rb_subtree_size(sized_shape(sibling)) >= 0; };
+                    reveal(sized_shape(SizedTree::Node(node, parent, color, value, sub, sibling)));
+                    rewrite(sized_shape(SizedTree::Node(node, parent, color, value, sub, sibling)), RbTree::Node(node, parent, color, sized_shape(sub), sized_shape(sibling)));
+                    reveal(rb_subtree_size(RbTree::Node(node, parent, color, sized_shape(sub), sized_shape(sibling))));
+                    rewrite(rb_subtree_size(RbTree::Node(node, parent, color, sized_shape(sub), sized_shape(sibling))), ((rb_subtree_size(sized_shape(sub)) + rb_subtree_size(sized_shape(sibling)) + 1) : Integer));
+                    deduce(rb_subtree_size(sized_shape(sibling)) >= 0);
                 }
                 apply(ih(up, SizedTree::Node(node, parent, color, value, sub, sibling)));
                 have rb_subtree_size(sized_shape(sub)) <= rb_subtree_size(sized_shape(sized_plug(up, SizedTree::Node(node, parent, color, value, sub, sibling)))) by {
-                    arithmetic() using {
-                        rb_subtree_size(sized_shape(sub)) <= rb_subtree_size(sized_shape(SizedTree::Node(node, parent, color, value, sub, sibling)));
-                        rb_subtree_size(sized_shape(SizedTree::Node(node, parent, color, value, sub, sibling))) <= rb_subtree_size(sized_shape(sized_plug(up, SizedTree::Node(node, parent, color, value, sub, sibling))));
-                    };
+                    deduce(
+                        rb_subtree_size(sized_shape(sub)) <= rb_subtree_size(sized_shape(SizedTree::Node(node, parent, color, value, sub, sibling))),
+                        rb_subtree_size(sized_shape(SizedTree::Node(node, parent, color, value, sub, sibling))) <= rb_subtree_size(sized_shape(sized_plug(up, SizedTree::Node(node, parent, color, value, sub, sibling))))
+                    );
                 }
-                unfold(sized_plug(SizedContext::Left(node, parent, color, value, sibling, up), sub));
-                assumption();
+                reveal(sized_plug(SizedContext::Left(node, parent, color, value, sibling, up), sub));
+                rewrite(sized_plug(SizedContext::Left(node, parent, color, value, sibling, up), sub), sized_plug(up, SizedTree::Node(node, parent, color, value, sub, sibling)));
+                close();
             },
             SizedContext::Right(node, parent, color, value, sibling, up) => {
                 apply(rb_subtree_size_nonnegative(sized_shape(sibling)));
                 have rb_subtree_size(sized_shape(sub)) <= rb_subtree_size(sized_shape(SizedTree::Node(node, parent, color, value, sibling, sub))) by {
-                    unfold(sized_shape(SizedTree::Node(node, parent, color, value, sibling, sub)));
-                    unfold(rb_subtree_size(RbTree::Node(node, parent, color, sized_shape(sibling), sized_shape(sub))));
-                    arithmetic() using { rb_subtree_size(sized_shape(sibling)) >= 0; };
+                    reveal(sized_shape(SizedTree::Node(node, parent, color, value, sibling, sub)));
+                    rewrite(sized_shape(SizedTree::Node(node, parent, color, value, sibling, sub)), RbTree::Node(node, parent, color, sized_shape(sibling), sized_shape(sub)));
+                    reveal(rb_subtree_size(RbTree::Node(node, parent, color, sized_shape(sibling), sized_shape(sub))));
+                    rewrite(rb_subtree_size(RbTree::Node(node, parent, color, sized_shape(sibling), sized_shape(sub))), ((rb_subtree_size(sized_shape(sibling)) + rb_subtree_size(sized_shape(sub)) + 1) : Integer));
+                    deduce(rb_subtree_size(sized_shape(sibling)) >= 0);
                 }
                 apply(ih(up, SizedTree::Node(node, parent, color, value, sibling, sub)));
                 have rb_subtree_size(sized_shape(sub)) <= rb_subtree_size(sized_shape(sized_plug(up, SizedTree::Node(node, parent, color, value, sibling, sub)))) by {
-                    arithmetic() using {
-                        rb_subtree_size(sized_shape(sub)) <= rb_subtree_size(sized_shape(SizedTree::Node(node, parent, color, value, sibling, sub)));
-                        rb_subtree_size(sized_shape(SizedTree::Node(node, parent, color, value, sibling, sub))) <= rb_subtree_size(sized_shape(sized_plug(up, SizedTree::Node(node, parent, color, value, sibling, sub))));
-                    };
+                    deduce(
+                        rb_subtree_size(sized_shape(sub)) <= rb_subtree_size(sized_shape(SizedTree::Node(node, parent, color, value, sibling, sub))),
+                        rb_subtree_size(sized_shape(SizedTree::Node(node, parent, color, value, sibling, sub))) <= rb_subtree_size(sized_shape(sized_plug(up, SizedTree::Node(node, parent, color, value, sibling, sub))))
+                    );
                 }
-                unfold(sized_plug(SizedContext::Right(node, parent, color, value, sibling, up), sub));
-                assumption();
+                reveal(sized_plug(SizedContext::Right(node, parent, color, value, sibling, up), sub));
+                rewrite(sized_plug(SizedContext::Right(node, parent, color, value, sibling, up), sub), sized_plug(up, SizedTree::Node(node, parent, color, value, sibling, sub)));
+                close();
             },
         }
     }
@@ -218,8 +298,8 @@ theorem sized_plug_same_shape(ctx: SizedContext, before: SizedTree, after: Sized
     ensures sized_shape(sized_plug(ctx, before)) == sized_shape(sized_plug(ctx, after)) by {
         apply(sized_plug_preserves_shape(ctx, before));
         apply(sized_plug_preserves_shape(ctx, after));
-        rewrite(sized_shape(sized_plug(ctx, before)) == plug(sized_context_shape(ctx), sized_shape(before)));
-        rewrite(sized_shape(sized_plug(ctx, after)) == plug(sized_context_shape(ctx), sized_shape(after)));
-        rewrite(sized_shape(before) == sized_shape(after)); assumption();
+        rewrite(sized_shape(sized_plug(ctx, before)), plug(sized_context_shape(ctx), sized_shape(before)));
+        rewrite(sized_shape(sized_plug(ctx, after)), plug(sized_context_shape(ctx), sized_shape(after)));
+        rewrite(sized_shape(before), sized_shape(after)); close();
     }
 }

@@ -36,7 +36,7 @@ pub(in crate::surface) struct ModelAccessorScope {
 
 impl ModelAccessorScope {
     pub(in crate::surface) fn enter(
-        layouts: &BTreeMap<String, syntax::C0StructLayout>,
+        layouts: &BTreeMap<String, crate::languages::interface::RecordLayout>,
     ) -> Option<Self> {
         let accessors = crate::languages::cpp::standard_library::model_accessors(layouts);
         if accessors.is_empty() {
@@ -77,9 +77,9 @@ pub(super) fn describe_model_field_place(base: &str, field: &str) -> Option<Stri
 /// Names a read address through a bound model accessor only when the
 /// receiver's own layout identifies the exact scalar field at that address.
 pub(super) fn describe_model_field_at(
-    pointer: &Pointer,
+    pointer: &Address,
     parameter_binding: ParameterBinding<'_>,
-) -> Option<(String, CType)> {
+) -> Option<(String, ProgramType)> {
     MODEL_ACCESSORS.with(|bound| {
         let bound = bound.borrow();
         let bound = bound.as_ref()?;
@@ -107,7 +107,7 @@ pub(super) fn describe_model_field_at(
             {
                 continue;
             }
-            let CExpression::Value(CValue::Pointer(base)) = argument else {
+            let Some(base) = argument.pointer_literal() else {
                 continue;
             };
             let Some(layout) = parameter
@@ -126,8 +126,8 @@ pub(super) fn describe_model_field_at(
                 else {
                     continue;
                 };
-                let expected = base.pointer().offset_by_bytes(field.offset_bytes());
-                if expected.block != pointer.block
+                let expected = base.address().offset_by_bytes(field.offset_bytes());
+                if expected.base != pointer.base
                     || !crate::kernel::offsets_have_same_canonical_form(
                         &expected.offset,
                         &pointer.offset,
@@ -136,7 +136,7 @@ pub(super) fn describe_model_field_at(
                     continue;
                 }
                 let receiver = object_at_address(parameter.name()).unwrap_or(parameter.name());
-                return Some((format!("{accessor}({receiver})"), field.c_type()));
+                return Some((format!("{accessor}({receiver})"), field.program_type()));
             }
         }
         None
@@ -146,16 +146,24 @@ pub(super) fn describe_model_field_at(
 /// `std_span_size(span)` for the field chain `span._M_extent._M_extent_value`
 /// when that chain is a bound accessor's path: a written proof names the
 /// standard type's model, and the parse rewrites it back to the same path.
-pub(super) fn describe_model_accessor(expression: &ContractExpression) -> Option<String> {
+pub(super) fn describe_model_accessor(expression: &SyntaxTerm) -> Option<String> {
+    describe_model_path(expression, None)
+}
+
+/// A resource segment stores its final field separately from its base.
+pub(super) fn describe_model_segment_field(base: &SyntaxTerm, field: &str) -> Option<String> {
+    describe_model_path(base, Some(field))
+}
+
+fn describe_model_path(mut root: &SyntaxTerm, final_field: Option<&str>) -> Option<String> {
     MODEL_ACCESSORS.with(|bound| {
         let bound = bound.borrow();
         let bound = bound.as_ref()?;
         if bound.is_empty() {
             return None;
         }
-        let mut path = Vec::new();
-        let mut root = expression;
-        while let ContractExpression::Field { base, field, .. } = root {
+        let mut path: Vec<_> = final_field.into_iter().collect();
+        while let SyntaxTerm::Field { base, field, .. } = root {
             path.push(field.as_str());
             root = base;
         }

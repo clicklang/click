@@ -45,13 +45,24 @@ impl resource_state::Store<u32> for resource_state::Slot {
         match state.value {
             Option::None => {
                 let {} = unfold(state);
-                execute();
-                let state = fold(boxed(self.item), { value: Option<u32>::Some(x) }, {});
+                step_until(function.exit);
+                let state = fold(boxed(self.item), { value: Option<u32>::Some(x) });
             }
             Option::Some(v) => {
                 let {} = unfold(state);
-                execute();
-                let state = fold(boxed(self.item), { value: Option<u32>::Some(x) }, {});
+                step_until(call(2).entry);
+                have separate(memory(*_old), memory(self.item)) by close();
+                step();
+                have separate(call(2).footprint, memory(self.item)) by close();
+                have self.item == at(call(2).entry, self.item) by {
+                    preserve(memory(self.item), call(2));
+                }
+                have separate(call(2).footprint, at(call(2).entry, memory(*self.item))) by close();
+                have load<uint32>(statement(1).region(13).result) == at(call(2).entry, load<uint32>(statement(1).region(13).result)) by {
+                    preserve(at(call(2).entry, memory(*self.item)), call(2));
+                }
+                step_until(function.exit);
+                let state = fold(boxed(self.item), { value: Option<u32>::Some(x) });
             }
         }
     }
@@ -60,15 +71,15 @@ impl resource_state::Store<u32> for resource_state::Slot {
         match state.value {
             Option::None => {
                 let {} = unfold(state);
-                execute();
-                let state = fold(boxed(self.item), { value: Option<u32>::None }, {});
-                simp();
+                step_until(function.exit);
+                let state = fold(boxed(self.item), { value: Option<u32>::None });
+                close();
             }
             Option::Some(v) => {
                 let {} = unfold(state);
-                execute();
-                let state = fold(boxed(self.item), { value: Option<u32>::None }, {});
-                simp();
+                step_until(function.exit);
+                let state = fold(boxed(self.item), { value: Option<u32>::None });
+                close();
             }
         }
     }
@@ -78,18 +89,18 @@ fn resource_state::refill<S: resource_state::Store<u32>>(store: &mut S, x: u32) 
     ensures result == x;
     ensures item(store) == Option<u32>::None;
 } by {
-    execute();
-    unfold(value_or(Option<u32>::Some(x), 0u32));
-    simp();
+    step_until(function.exit);
+    reveal(value_or(Option<u32>::Some(x), 0u32));
+    close();
 }
 
 fn resource_state::refill_dyn(store: &mut dyn resource_state::Store<u32>, x: u32) -> u32 {
     ensures result == x;
     ensures item(store) == Option<u32>::None;
 } by {
-    execute();
-    unfold(value_or(Option<u32>::Some(x), 0u32));
-    simp();
+    step_until(function.exit);
+    reveal(value_or(Option<u32>::Some(x), 0u32));
+    close();
 }
 
 // A caller lends its `Slot` with the box's resource: both become the
@@ -100,11 +111,11 @@ fn resource_state::through(slot: &mut resource_state::Slot, x: u32) -> u32 {
     owns state: boxed(slot.item);
     ensures result == x;
     ensures state.value == Option<u32>::None;
-} by { execute(); simp(); }
+}
 
 fn resource_state::through_dyn(slot: &mut resource_state::Slot, x: u32) -> u32 {
     owns *slot;
     owns state: boxed(slot.item);
     ensures result == x;
     ensures state.value == Option<u32>::None;
-} by { execute(); simp(); }
+}

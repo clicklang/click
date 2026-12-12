@@ -4,12 +4,12 @@
 `arena_scan` window carrying the map, the iterated ownership of the free
 cells, and the run's bounds as fields; one arm resets the run to `0`.
 
-The then-arm reasons over snapshot-relative order facts
+The then-arm reasons over state-relative order facts
 (`at(iteration, i) < at(iteration, i) + 1` beside `i == at(iteration, i) + 1`),
 which the context consistency check must examine without declaring the
 context contradictory. At the return the function's locals end, and the
-snapshot after their lifetime ends has the same content as one recorded
-before they were declared, so its history does not pass through the snapshot
+state after their lifetime ends has the same content as one recorded
+before they were declared, so its history does not pass through the state
 the step started from. Invalidating iterated facts across that step must walk
 both sides back to their common ancestor rather than the later side alone.
 
@@ -33,8 +33,6 @@ int32 scan_run(int32* data, int32* occupied, int32 capacity) {
 ```
 
 ```click
-import click::machine_integer;
-
 resource arena_cells(data: int32*, occupied: int32*, capacity: int32) {
     owns occupied[0..capacity];
     forall (k: int32) where 0 <= k and k < capacity {
@@ -72,138 +70,131 @@ int32 scan_run(int32* data, int32* occupied, int32 capacity) {
     let run = fold(arena_scan(data, occupied, capacity), {
         lo: 0, hi: 0
     });
-    loop as find_first_free_run {
+    loop find_first_free_run {
         decreases capacity - i;
         owns run: arena_scan(data, occupied, capacity);
         invariant run.hi == i;
-        invariant run.lo + run_length == i;
+        invariant to_integer(run.lo + run_length) == to_integer(i);
         invariant 0 <= run_length and run_length <= i;
 
-        initialize by simp();
-        preserve by {
-            mark iteration;
+        initialize by close();
+        maintain by {
+            let iteration = statement(4).statement(0).entry;
             let { lo: lo, hi: hi } = unfold(run);
             have hi == i by {
-                simp();
+                close();
             }
-            have lo + run_length == i by {
-                simp();
+            have to_integer(lo + run_length) == to_integer(i) by {
+                close();
             }
             have lo <= i by {
-                simp() using {
-                    lo <= hi;
-                    hi == i;
-                };
+                deduce(
+                    lo <= hi,
+                    hi == i
+                );
             }
-            have 0 <= i by {
-                apply(int32_less_equal_transitive(0, lo, i)) using {
-                    0 <= lo;
-                    lo <= i;
-                };
-            }
-            have i + 1 <= capacity by {
-                apply(int32_increment_upper_bound(i, capacity)) using {
-                    i < capacity;
-                };
-            }
+            have 0 <= i;
+            have to_integer(i + 1) <= to_integer(capacity);
             if occupied[i] == 0 {
                 have run_length < capacity by {
-                    arithmetic() using {
-                        run_length <= i;
-                        i < capacity;
-                    };
+                    deduce(
+                        run_length <= i,
+                        i < capacity
+                    );
                 }
                 branch {
-                    step();
-                } else {
-                    contradiction(not (occupied[i] == 0));
+                    true => {
+                        step();
+                    }
+                    false => {
+                        close();
+                    }
                 }
                 step();
                 have hi == at(iteration, i) by {
-                    simp();
+                    close();
                 }
-                have i == at(iteration, i) + 1 by {
-                    normalize();
+                have to_integer(i) == to_integer(at(iteration, i) + 1) by {
+                    close();
                 }
                 have lo <= at(iteration, i) by {
-                    simp() using {
-                        lo <= hi;
-                        hi == at(iteration, i);
-                    };
+                    rewrite(at(iteration, i), hi);
+                    close();
                 }
-                have at(iteration, i) < at(iteration, i) + 1 by {
-                    apply(int32_increment_strictly_increases(
-                        at(iteration, i),
-                        at(iteration, capacity)
-                    )) using {
-                        at(iteration, i) < at(iteration, capacity);
-                    };
-                }
+                have to_integer(at(iteration, i)) < to_integer(at(iteration, i) + 1);
                 have at(iteration, i) < i by {
-                    rewrite(i == at(iteration, i) + 1);
-                    assumption();
+                    rewrite(to_integer(i), to_integer(at(iteration, i) + 1));
+                    close();
                 }
-                have at(iteration, i) <= i by {
-                    apply(int32_less_than_implies_less_equal(at(iteration, i), i)) using {
-                        at(iteration, i) < i;
-                    };
-                }
-                have lo <= i by {
-                    apply(int32_less_equal_transitive(lo, at(iteration, i), i)) using {
-                        lo <= at(iteration, i);
-                        at(iteration, i) <= i;
-                    };
-                }
+                have at(iteration, i) <= i;
+                have lo <= i;
                 have i <= capacity by {
-                    simp();
+                    close();
                 }
-                have run_length == at(iteration, run_length) + 1 by {
-                    normalize();
+                have to_integer(run_length) == to_integer(at(iteration, run_length) + 1) by {
+                    close();
                 }
-                have lo + at(iteration, run_length) == at(iteration, i) by {
-                    simp();
+                have to_integer(lo + at(iteration, run_length)) == to_integer(at(iteration, i)) by {
+                    close();
                 }
-                have lo + run_length == i by {
-                    rewrite(run_length == at(iteration, run_length) + 1);
-                    rewrite(i == at(iteration, i) + 1);
-                    simp();
+                have to_integer(lo + run_length) == to_integer(i) by {
+                    apply(click::integer::int32_add_to_integer(lo, run_length));
+                    apply(click::integer::int32_add_to_integer(at(iteration, run_length), 1));
+                    apply(click::integer::int32_add_to_integer(at(iteration, i), 1));
+                    apply(click::integer::int32_add_to_integer(lo, at(iteration, run_length)));
+                    deduce(
+                        to_integer(lo + run_length) == to_integer(lo) + to_integer(run_length),
+                        to_integer(run_length) == to_integer(at(iteration, run_length) + 1),
+                        to_integer(at(iteration, run_length) + 1) == to_integer(at(iteration, run_length)) + 1,
+                        to_integer(lo + at(iteration, run_length)) == to_integer(lo) + to_integer(at(iteration, run_length)),
+                        to_integer(lo + at(iteration, run_length)) == to_integer(at(iteration, i)),
+                        to_integer(at(iteration, i) + 1) == to_integer(at(iteration, i)) + 1,
+                        to_integer(i) == to_integer(at(iteration, i) + 1)
+                    );
                 }
                 have 0 <= run_length and run_length <= i by {
-                    simp();
+                    close();
                 }
                 let run = fold(arena_scan(data, occupied, capacity), {
                     lo: lo, hi: i
                 });
                 have run.hi == i by {
-                    simp();
+                    close();
                 }
-                have run.lo + run_length == i by {
-                    simp();
+                have to_integer(run.lo + run_length) == to_integer(i) by {
+                    close();
+                }
+                have defined(run.lo + run_length) implies
+                    to_integer(run.lo + run_length) == to_integer(i) implies
+                    0 <= run_length and run_length <= i by {
+                    intro() { intro() { close(); } }
                 }
                 have 0 <= at(iteration, i) by {
-                    assumption();
+                    close();
                 }
-                have 0 <= capacity - at(iteration, i) - 1 by {
-                    arithmetic() using {
-                        0 <= at(iteration, i);
-                        at(iteration, i) < at(iteration, capacity);
-                        0 <= capacity;
-                    };
+                have 0 <= to_integer(capacity - at(iteration, i) - 1) by {
+                    deduce(
+                        0 <= at(iteration, i),
+                        at(iteration, i) < at(iteration, capacity),
+                        0 <= capacity
+                    );
                 }
-                have capacity - at(iteration, i) - 1
-                    < capacity - at(iteration, i) by {
-                    arithmetic() using {
-                        0 <= at(iteration, i);
-                        at(iteration, i) < at(iteration, capacity);
-                        0 <= capacity;
-                    };
+                have to_integer(capacity - at(iteration, i) - 1)
+                    < to_integer(capacity - at(iteration, i)) by {
+                    deduce(
+                        0 <= at(iteration, i),
+                        at(iteration, i) < at(iteration, capacity),
+                        0 <= capacity
+                    );
                 }
-                close_invariants();
             } else {
                 branch {
-                    contradiction(occupied[i] == 0);
-                } else {
-                    step();
+                    true => {
+                        close();
+                    }
+                    false => {
+                        step();
+                    }
                 }
                 step();
                 have 0 <= i;
@@ -211,32 +202,34 @@ int32 scan_run(int32* data, int32* occupied, int32 capacity) {
                 let run = fold(arena_scan(data, occupied, capacity), {
                     lo: i, hi: i
                 });
+                have defined(run.lo + run_length) implies
+                    to_integer(run.lo + run_length) == to_integer(i) implies
+                    0 <= run_length and run_length <= i by {
+                    intro() { intro() { close(); } }
+                }
                 have 0 <= at(iteration, i) by {
-                    assumption();
+                    close();
                 }
-                have 0 <= capacity - at(iteration, i) - 1 by {
-                    arithmetic() using {
-                        0 <= at(iteration, i);
-                        at(iteration, i) < at(iteration, capacity);
-                        0 <= capacity;
-                    };
+                have 0 <= to_integer(capacity - at(iteration, i) - 1) by {
+                    deduce(
+                        0 <= at(iteration, i),
+                        at(iteration, i) < at(iteration, capacity),
+                        0 <= capacity
+                    );
                 }
-                have capacity - at(iteration, i) - 1
-                    < capacity - at(iteration, i) by {
-                    arithmetic() using {
-                        0 <= at(iteration, i);
-                        at(iteration, i) < at(iteration, capacity);
-                        0 <= capacity;
-                    };
+                have to_integer(capacity - at(iteration, i) - 1)
+                    < to_integer(capacity - at(iteration, i)) by {
+                    deduce(
+                        0 <= at(iteration, i),
+                        at(iteration, i) < at(iteration, capacity),
+                        0 <= capacity
+                    );
                 }
-                close_invariants();
             }
         }
     }
     let { lo: run_lo, hi: run_hi } = unfold(run);
     fold(arena_cells(data, occupied, capacity));
-    execute();
-    simp();
 }
 ```
 

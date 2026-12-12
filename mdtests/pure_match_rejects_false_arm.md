@@ -5,12 +5,12 @@ spec enum Item { Empty, Value(int32) }
 theorem false_case(item: Item) {
     ensures item == Item::Empty by {
         match item {
-            Item::Empty => { assumption(); },
-            Item::Value(value) => { normalize(); },
+            Item::Empty => { close(); },
+            Item::Value(value) => { close(); },
         }
     }
 }
 ```
 ```expect
-fail: `normalize` goal did not normalize to true
+fail: could not establish `item == Item::Empty()`
 ```

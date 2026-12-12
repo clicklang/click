@@ -1,0 +1,23 @@
+{
+  "units": {
+    "call_slice_methods": {
+      "language": "rust",
+      "sources": {
+        "methods.rs": {}
+      },
+      "crate": {
+        "name": "call_slice_methods",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "call_slice_methods::whole",
+          "call_slice_methods::whole_len",
+          "call_slice_methods::byte_count"
+        ],
+        "files": [
+          "methods.rs"
+        ]
+      }
+    }
+  }
+}

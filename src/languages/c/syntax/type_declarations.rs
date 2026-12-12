@@ -3,15 +3,36 @@
 use super::*;
 
 impl Parser {
-    pub(super) fn parse_typedef_declaration(&mut self) -> Result<(), C0SyntaxError> {
+    pub(super) fn parse_typedef_declaration(&mut self) -> Result<(), CSyntaxError> {
         self.expect_ident_spelling("typedef")?;
         let mut parsed_type = self.parse_type_with_anonymous_struct(true, true, true)?;
-        let alias = if let Some((alias, c_type, signature)) =
-            self.parse_function_pointer_declarator(parsed_type.clone())?
-        {
-            // The callback's return qualifiers and nominal tags belong to its
-            // signature, not to the function-pointer object named by this alias.
-            parsed_type.c_type = c_type;
+        let pointer_declarator =
+            self.peek() == Some(&Token::LParen) && self.peek_next() == Some(&Token::Star);
+        let (alias, callback) = if pointer_declarator {
+            let (alias, ty, signature) = self
+                .parse_function_pointer_declarator(parsed_type.clone())?
+                .expect("function-pointer declarator starts with a parenthesis");
+            (alias, Some((ty, signature)))
+        } else {
+            let parenthesized = self.peek() == Some(&Token::LParen);
+            if parenthesized {
+                self.expect(Token::LParen)?;
+            }
+            let alias = self.expect_ident("typedef name")?;
+            if parenthesized {
+                self.expect(Token::RParen)?;
+            }
+            let callback = if self.peek() == Some(&Token::LParen) {
+                Some(self.parse_callback_signature(parsed_type.clone(), true)?)
+            } else {
+                None
+            };
+            (alias, callback)
+        };
+        let function_alias = callback.is_some() && !pointer_declarator;
+        if let Some((interface_type, signature)) = callback {
+            // Return qualifiers and tags are properties of the signature.
+            parsed_type.interface_type = interface_type;
             parsed_type.function_pointer_signature = Some(signature);
             parsed_type.struct_name = None;
             parsed_type.enum_name = None;
@@ -21,10 +42,10 @@ impl Parser {
             parsed_type.is_volatile = false;
             parsed_type.volatile_levels = 0;
             parsed_type.pointer_depth = 0;
-            alias
-        } else {
-            self.expect_ident("typedef name")?
-        };
+        }
+        if function_alias && self.peek() != Some(&Token::Semicolon) {
+            return Err(self.error_here("function-type typedef must end with `;`"));
+        }
         if self.peek() == Some(&Token::LBracket) {
             self.position += 1;
             let length = self.parse_struct_array_length()?;
@@ -38,7 +59,7 @@ impl Parser {
                 return Err(self.error_here("aggregate typedef arrays are not supported yet"));
             }
             parsed_type.compatibility_identity = CompatibilityIdentity::Unavailable;
-            parsed_type.c_type = array_type_for_element(parsed_type.c_type, length)
+            parsed_type.interface_type = array_type_for_element(parsed_type.interface_type, length)
                 .ok_or_else(|| self.error_here("typedef array element type is unsupported"))?;
         }
         if self.peek_ident() == Some("__attribute__") {
@@ -71,17 +92,17 @@ impl Parser {
                     parsed_type.compatibility_identity = CompatibilityIdentity::Unavailable;
                     // Both supported x86-64 targets have a 64-bit machine word.
                     // This changes width, not signedness or object qualifiers.
-                    parsed_type.c_type = match parsed_type.c_type {
-                        C0Type::Int8
-                        | C0Type::Int16
-                        | C0Type::Int32
-                        | C0Type::Int64(_)
-                        | C0Type::Int128 => C0Type::Int64(LongRank::Long),
-                        C0Type::UInt8
-                        | C0Type::UInt16
-                        | C0Type::UInt32
-                        | C0Type::UInt64(_)
-                        | C0Type::UInt128 => C0Type::UInt64(LongRank::Long),
+                    parsed_type.interface_type = match parsed_type.interface_type {
+                        InterfaceType::Int8
+                        | InterfaceType::Int16
+                        | InterfaceType::Int32
+                        | InterfaceType::Int64(_)
+                        | InterfaceType::Int128 => InterfaceType::Int64(LongRank::Long),
+                        InterfaceType::UInt8
+                        | InterfaceType::UInt16
+                        | InterfaceType::UInt32
+                        | InterfaceType::UInt64(_)
+                        | InterfaceType::UInt128 => InterfaceType::UInt64(LongRank::Long),
                         _ => {
                             return Err(self.error_at_previous(
                                 "GNU word mode requires an ordinary integer typedef",
@@ -99,13 +120,18 @@ impl Parser {
             self.expect(Token::RParen)?;
         }
         self.expect(Token::Semicolon)?;
-        if self.typedefs.insert(alias.clone(), parsed_type).is_some() {
+        let ty = if function_alias {
+            CTypeAlias::Function(parsed_type)
+        } else {
+            CTypeAlias::Object(parsed_type)
+        };
+        if self.typedefs.insert(alias.clone(), ty).is_some() {
             return Err(self.error_at_previous(format!("duplicate typedef `{alias}`")));
         }
         Ok(())
     }
 
-    pub(super) fn parse_enum_declaration(&mut self) -> Result<(), C0SyntaxError> {
+    pub(super) fn parse_enum_declaration(&mut self) -> Result<(), CSyntaxError> {
         self.parse_enum_specifier_body()?;
         self.expect(Token::Semicolon)?;
         Ok(())
@@ -113,7 +139,7 @@ impl Parser {
 
     /// Parses `enum [tag] { enumerators }` and records the enumeration,
     /// returning its name: the tag, or a fresh name for an anonymous one.
-    pub(super) fn parse_enum_specifier_body(&mut self) -> Result<String, C0SyntaxError> {
+    pub(super) fn parse_enum_specifier_body(&mut self) -> Result<String, CSyntaxError> {
         self.expect_ident_spelling("enum")?;
         let name = if self.peek() == Some(&Token::LBrace) {
             format!(
@@ -147,8 +173,8 @@ impl Parser {
             };
             // Until the enumeration is complete, a constant that fits `int`
             // has type `int` (C23 6.7.2.2p11).
-            let provisional = enum_constant_literal(value, C0Type::Int32)
-                .or_else(|| enum_constant_literal(value, C0Type::UInt32))
+            let provisional = enum_constant_literal(value, InterfaceType::Int32)
+                .or_else(|| enum_constant_literal(value, InterfaceType::UInt32))
                 .ok_or_else(|| {
                     self.error_here(format!(
                         "enum `{name}` value {value} needs a type wider than 32 bits"
@@ -189,9 +215,9 @@ impl Parser {
         // not model.
         let negative = values.values().any(|value| *value < 0);
         let compatible_type = if negative {
-            C0Type::Int32
+            InterfaceType::Int32
         } else {
-            C0Type::UInt32
+            InterfaceType::UInt32
         };
         if values
             .values()
@@ -205,7 +231,7 @@ impl Parser {
         // `int`, and otherwise have the enumerated type (C23 6.7.2.2p15),
         // as GCC 13 types them; Clang 18 keeps the fitting ones `int`.
         let constant_type = if values.values().all(|value| i32::try_from(*value).is_ok()) {
-            C0Type::Int32
+            InterfaceType::Int32
         } else {
             compatible_type
         };
@@ -216,7 +242,7 @@ impl Parser {
         }
         self.enums.insert(
             name.clone(),
-            C0EnumDefinition {
+            CEnumDefinition {
                 values,
                 compatible_type,
             },
@@ -224,7 +250,7 @@ impl Parser {
         Ok(name)
     }
 
-    pub(super) fn parse_enum_value(&mut self, enum_name: &str) -> Result<i64, C0SyntaxError> {
+    pub(super) fn parse_enum_value(&mut self, enum_name: &str) -> Result<i64, CSyntaxError> {
         let expression = self.parse_expression()?;
         let value = evaluate_static_integer_expression(&expression).map_err(|_| {
             self.error_here(format!(
@@ -242,16 +268,16 @@ impl Parser {
         })
     }
 
-    pub(super) fn parse_union_declaration(&mut self) -> Result<(), C0SyntaxError> {
+    pub(super) fn parse_union_declaration(&mut self) -> Result<(), CSyntaxError> {
         self.expect_ident_spelling("union")?;
         let name = self.expect_ident("union name")?;
         self.parse_union_body(name)?;
         self.expect(Token::Semicolon)
     }
 
-    // Named declarations and anonymous typedefs share the same ABI layout.
+    // Named declarations, anonymous typedefs and inline union members share the same ABI layout.
     // The caller consumes the declarator and its trailing semicolon.
-    pub(super) fn parse_union_body(&mut self, name: String) -> Result<(), C0SyntaxError> {
+    pub(super) fn parse_union_body(&mut self, name: String) -> Result<(), CSyntaxError> {
         if self.unions.contains_key(&name) {
             return Err(self.error_at_previous(format!("duplicate union declaration `{name}`")));
         }
@@ -282,7 +308,7 @@ impl Parser {
             loop {
                 let field_name = self.expect_ident("union field name")?;
                 let (
-                    c_type,
+                    interface_type,
                     field_size,
                     mut field_alignment,
                     field_struct_name,
@@ -295,15 +321,15 @@ impl Parser {
                 if fields
                     .insert(
                         field_name.clone(),
-                        C0UnionField {
-                            c_type,
+                        CUnionField {
+                            interface_type,
                             long_double: field_type.long_double,
                             pointee_constant: field_type.pointee_constant,
-                            enum_name: (c_type == field_type.c_type)
+                            enum_name: (interface_type == field_type.interface_type)
                                 .then(|| field_type.enum_name.clone())
                                 .flatten(),
                             struct_name: field_struct_name,
-                            union_name: (c_type == field_type.c_type)
+                            union_name: (interface_type == field_type.interface_type)
                                 .then(|| field_type.union_name.clone())
                                 .flatten(),
                             array_element_width,
@@ -335,7 +361,7 @@ impl Parser {
             .ok_or_else(|| self.error_here(format!("union `{name}` layout is too large")))?;
         self.unions.insert(
             name,
-            C0UnionLayout {
+            CUnionLayout {
                 fields,
                 size_bytes,
                 alignment_bytes: union_alignment,
@@ -344,20 +370,30 @@ impl Parser {
         Ok(())
     }
 
-    pub(super) fn parse_struct_declaration(&mut self) -> Result<(), C0SyntaxError> {
+    pub(super) fn parse_struct_declaration(&mut self) -> Result<(), CSyntaxError> {
         self.expect_ident_spelling("struct")?;
         let name = self.expect_ident("struct name")?;
-        self.parse_struct_body(name)?;
+        self.parse_struct_body(name, true)?;
         self.expect(Token::Semicolon)
     }
 
     // Both named declarations and anonymous typedefs use the same layout and
     // field validation. The caller owns the following declarator/semicolon.
-    pub(super) fn parse_struct_body(&mut self, name: String) -> Result<(), C0SyntaxError> {
+    pub(super) fn parse_struct_body(
+        &mut self,
+        name: String,
+        allow_bit_fields: bool,
+    ) -> Result<(), CSyntaxError> {
         self.expect(Token::LBrace)?;
+        if self.bit_field_records.contains_key(&name) {
+            return Err(self.error_here(format!("duplicate struct declaration `{name}`")));
+        }
 
         let mut fields = BTreeMap::new();
-        let mut offset_bytes = 0u32;
+        let mut bit_cursor = 0u64;
+        let mut bit_fields = Vec::new();
+        let mut saw_bit_field = false;
+        let mut qualified_scalar = false;
         let mut struct_alignment = 1u32;
         while self.peek() != Some(&Token::RBrace) {
             if self.peek().is_none() {
@@ -367,22 +403,23 @@ impl Parser {
                 self.parse_static_assert()?;
                 continue;
             }
-            let field_type = self.parse_type_with_anonymous_struct(false, true, false)?;
-            if let Some((field_name, c_type, function_pointer_signature)) =
+            let inline_union =
+                self.peek_ident() == Some("union") && self.peek_next() == Some(&Token::LBrace);
+            let field_type = self.parse_type_with_anonymous_struct(inline_union, true, false)?;
+            if let Some((field_name, interface_type, function_pointer_signature)) =
                 self.parse_function_pointer_declarator(field_type.clone())?
             {
-                let (field_size, mut field_alignment) = self.abi.size_and_alignment(c_type);
+                let (field_size, mut field_alignment) = self.abi.size_and_alignment(interface_type);
                 if let Some(attribute_alignment) = self.consume_field_alignment_attribute()? {
                     field_alignment = field_alignment.max(attribute_alignment);
                 }
-                offset_bytes = align_up(offset_bytes, field_alignment).ok_or_else(|| {
-                    self.error_here(format!("struct `{name}` layout is too large"))
-                })?;
+                let offset_bytes =
+                    self.aligned_struct_offset(bit_cursor, field_alignment, &name)?;
                 if fields
                     .insert(
                         field_name.clone(),
-                        C0StructField {
-                            c_type,
+                        RecordField {
+                            interface_type,
                             long_double: false,
                             pointee_constant: false,
                             struct_name: None,
@@ -391,8 +428,9 @@ impl Parser {
                             function_pointer_signature: Some(function_pointer_signature),
                             array_element_width: None,
                             array_shape: None,
-                            offset_bytes,
+                            offset: offset_bytes.into(),
                             byte_width: field_size,
+                            boxed: None,
                         },
                     )
                     .is_some()
@@ -400,17 +438,36 @@ impl Parser {
                     return Err(self
                         .error_here(format!("duplicate field `{field_name}` in struct `{name}`")));
                 }
-                offset_bytes = offset_bytes.checked_add(field_size).ok_or_else(|| {
-                    self.error_here(format!("struct `{name}` layout is too large"))
-                })?;
+                bit_cursor = 8 * (u64::from(offset_bytes) + u64::from(field_size));
                 struct_alignment = struct_alignment.max(field_alignment);
                 self.expect(Token::Semicolon)?;
                 continue;
             }
             loop {
+                if self.peek() == Some(&Token::Colon)
+                    || (matches!(self.peek(), Some(Token::Ident(_)))
+                        && self.peek_next() == Some(&Token::Colon))
+                {
+                    if !allow_bit_fields || self.current_function_source_name.is_some() {
+                        return Err(self.error_here(
+                            "bit-field record definitions currently require a standalone file-scope struct",
+                        ));
+                    }
+                    saw_bit_field = true;
+                    if let Some(field) = self.parse_int_bit_field(&field_type, &mut bit_cursor)? {
+                        struct_alignment = struct_alignment.max(4);
+                        bit_fields.push(field);
+                    }
+                    if self.peek() != Some(&Token::Comma) {
+                        break;
+                    }
+                    self.position += 1;
+                    continue;
+                }
+                qualified_scalar |= field_type.is_constant || field_type.is_volatile;
                 let field_name = self.expect_ident("struct field name")?;
                 let (
-                    c_type,
+                    interface_type,
                     field_size,
                     mut field_alignment,
                     field_struct_name,
@@ -420,21 +477,20 @@ impl Parser {
                 if let Some(attribute_alignment) = self.consume_field_alignment_attribute()? {
                     field_alignment = field_alignment.max(attribute_alignment);
                 }
-                offset_bytes = align_up(offset_bytes, field_alignment).ok_or_else(|| {
-                    self.error_here(format!("struct `{name}` layout is too large"))
-                })?;
+                let offset_bytes =
+                    self.aligned_struct_offset(bit_cursor, field_alignment, &name)?;
                 if fields
                     .insert(
                         field_name.clone(),
-                        C0StructField {
-                            c_type,
+                        RecordField {
+                            interface_type,
                             long_double: field_type.long_double,
                             pointee_constant: field_type.pointee_constant,
                             struct_name: field_struct_name,
-                            enum_name: (c_type == field_type.c_type)
+                            enum_name: (interface_type == field_type.interface_type)
                                 .then(|| field_type.enum_name.clone())
                                 .flatten(),
-                            union_name: (c_type == field_type.c_type)
+                            union_name: (interface_type == field_type.interface_type)
                                 .then(|| field_type.union_name.clone())
                                 .flatten(),
                             function_pointer_signature: field_type
@@ -442,8 +498,9 @@ impl Parser {
                                 .clone(),
                             array_element_width,
                             array_shape,
-                            offset_bytes,
+                            offset: offset_bytes.into(),
                             byte_width: field_size,
+                            boxed: None,
                         },
                     )
                     .is_some()
@@ -451,9 +508,7 @@ impl Parser {
                     return Err(self
                         .error_here(format!("duplicate field `{field_name}` in struct `{name}`")));
                 }
-                offset_bytes = offset_bytes.checked_add(field_size).ok_or_else(|| {
-                    self.error_here(format!("struct `{name}` layout is too large"))
-                })?;
+                bit_cursor = 8 * (u64::from(offset_bytes) + u64::from(field_size));
                 struct_alignment = struct_alignment.max(field_alignment);
                 if self.peek() != Some(&Token::Comma) {
                     break;
@@ -465,36 +520,49 @@ impl Parser {
 
         self.expect(Token::RBrace)?;
         if let Some(attribute_alignment) = self.consume_struct_alignment_attribute()? {
+            if saw_bit_field {
+                return Err(self.error_at_previous("aligned bit-field records are not supported"));
+            }
             struct_alignment = struct_alignment.max(attribute_alignment);
         }
 
-        if fields.is_empty() {
+        if fields.is_empty() && bit_fields.is_empty() {
             return Err(self.error_here("struct declarations must contain at least one field"));
         }
-        let size_bytes = align_up(offset_bytes, struct_alignment)
-            .ok_or_else(|| self.error_here(format!("struct `{name}` layout is too large")))?;
+        let size_bytes = self.aligned_struct_offset(bit_cursor, struct_alignment, &name)?;
         let (aggregate_fields, aggregate_unions) =
             flatten_aggregate_layout(&fields, &self.structs, &self.unions);
         let class = struct_class_of_fields(&name, &fields, &self.structs, &self.unions);
-        if self
-            .structs
-            .insert(
-                name.clone(),
-                C0StructLayout {
-                    fields,
-                    aggregate_fields,
-                    aggregate_unions,
-                    size_bytes,
-                    alignment_bytes: struct_alignment,
-                    class: Some(class),
-                },
-            )
-            .is_some()
-        {
+        let layout = RecordLayout {
+            bit_field_bytes: None,
+            embedded_structs: RecordLayout::index_embedded_structs(&fields),
+            fields,
+            aggregate_fields,
+            aggregate_unions,
+            size: size_bytes.into(),
+            alignment_bytes: struct_alignment,
+            class: Some(class),
+        };
+        if self.structs.contains_key(&name) {
             return Err(self.error_here(format!("duplicate struct declaration `{name}`")));
         }
-
+        if saw_bit_field {
+            return self.register_bit_field_record(name, layout, bit_fields, qualified_scalar);
+        }
+        self.structs.insert(name, layout);
         Ok(())
+    }
+
+    fn aligned_struct_offset(
+        &self,
+        bit_cursor: u64,
+        alignment: u32,
+        name: &str,
+    ) -> Result<u32, CSyntaxError> {
+        u32::try_from(bit_cursor.div_ceil(8))
+            .ok()
+            .and_then(|bytes| align_up(bytes, alignment))
+            .ok_or_else(|| self.error_here(format!("struct `{name}` layout is too large")))
     }
 
     pub(super) fn parse_struct_field_declarator(
@@ -503,14 +571,14 @@ impl Parser {
         struct_name: &str,
     ) -> Result<
         (
-            C0Type,
+            InterfaceType,
             u32,
             u32,
             Option<String>,
             Option<u32>,
             Option<Vec<u32>>,
         ),
-        C0SyntaxError,
+        CSyntaxError,
     > {
         if base_type.long_double {
             if base_type.is_volatile || base_type.is_constant {
@@ -523,7 +591,7 @@ impl Parser {
                     self.error_here("arrays of long double values need a typed value model")
                 );
             }
-            return Ok((C0Type::UInt8Array(16), 16, 16, None, None, None));
+            return Ok((InterfaceType::UInt8Array(16), 16, 16, None, None, None));
         }
         if base_type.is_volatile {
             return Err(self.error_here(
@@ -539,13 +607,13 @@ impl Parser {
             if !self.enums.contains_key(enum_name) {
                 return Err(self.error_here(format!("unknown enum declaration `{enum_name}`")));
             }
-            if base_type.c_type.is_pointer() {
+            if base_type.interface_type.is_pointer() {
                 return Err(self.error_here("pointers to enum values are not supported"));
             }
             if self.peek() == Some(&Token::LBracket) {
                 return Err(self.error_here("arrays of enum fields are not supported"));
             }
-            return Ok((base_type.c_type, 4, 4, None, None, None));
+            return Ok((base_type.interface_type, 4, 4, None, None, None));
         }
         if let Some(union_name) = base_type.union_name.as_deref() {
             let union_layout = self.unions.get(union_name).ok_or_else(|| {
@@ -557,7 +625,7 @@ impl Parser {
                 );
             }
             return Ok((
-                base_type.c_type,
+                base_type.interface_type,
                 union_layout.size_bytes(),
                 union_layout.alignment_bytes(),
                 None,
@@ -589,13 +657,13 @@ impl Parser {
                     })
                 })?;
                 let field_size = nested_layout
-                    .size_bytes
+                    .size_bytes()
                     .checked_mul(element_count)
                     .ok_or_else(|| {
                         self.error_here(format!("struct `{struct_name}` layout is too large"))
                     })?;
                 return Ok((
-                    C0Type::UInt8Array(field_size),
+                    InterfaceType::UInt8Array(field_size),
                     field_size,
                     nested_layout.alignment_bytes(),
                     Some(nested_name.to_string()),
@@ -604,7 +672,7 @@ impl Parser {
                 ));
             }
             return Ok((
-                base_type.c_type,
+                base_type.interface_type,
                 nested_layout.size_bytes(),
                 nested_layout.alignment_bytes(),
                 Some(nested_name.to_string()),
@@ -612,19 +680,19 @@ impl Parser {
                 None,
             ));
         }
-        let (c_type, array_shape) = if self.peek() == Some(&Token::LBracket) {
-            if (base_type.struct_name.is_some() && !base_type.c_type.is_pointer())
+        let (interface_type, array_shape) = if self.peek() == Some(&Token::LBracket) {
+            if (base_type.struct_name.is_some() && !base_type.interface_type.is_pointer())
                 || !matches!(
-                    base_type.c_type,
-                    C0Type::Int32
-                        | C0Type::UInt32
-                        | C0Type::Int64(_)
-                        | C0Type::UInt64(_)
-                        | C0Type::Char(_)
-                        | C0Type::UInt8
-                        | C0Type::Float32
-                        | C0Type::Float64
-                ) && pointer_array_element(base_type.c_type).is_none()
+                    base_type.interface_type,
+                    InterfaceType::Int32
+                        | InterfaceType::UInt32
+                        | InterfaceType::Int64(_)
+                        | InterfaceType::UInt64(_)
+                        | InterfaceType::Char(_)
+                        | InterfaceType::UInt8
+                        | InterfaceType::Float32
+                        | InterfaceType::Float64
+                ) && pointer_array_element(base_type.interface_type).is_none()
             {
                 return Err(self.error_here(
                     "inline scalar arrays in structs currently support int32, uint32, int64, uint64, uint8, float, and double elements",
@@ -645,102 +713,102 @@ impl Parser {
             }
 
             let array_shape = (dimensions.len() > 1).then_some(dimensions);
-            let c_type = match base_type.c_type {
-                C0Type::Int32 => C0Type::Int32Array(element_count),
-                C0Type::UInt32 => C0Type::UInt32Array(element_count),
-                C0Type::Int64(rank) => C0Type::Int64Array(rank, element_count),
-                C0Type::Int128 => C0Type::Int128Array(element_count),
-                C0Type::UInt64(rank) => C0Type::UInt64Array(rank, element_count),
-                C0Type::UInt128 => C0Type::UInt128Array(element_count),
-                C0Type::Char(plain) => C0Type::CharArray(plain, element_count),
-                C0Type::UInt8 => C0Type::UInt8Array(element_count),
-                C0Type::Float32 => C0Type::Float32Array(element_count),
-                C0Type::Float64 => C0Type::Float64Array(element_count),
-                pointer => C0Type::PointerArray(
+            let interface_type = match base_type.interface_type {
+                InterfaceType::Int32 => InterfaceType::Int32Array(element_count),
+                InterfaceType::UInt32 => InterfaceType::UInt32Array(element_count),
+                InterfaceType::Int64(rank) => InterfaceType::Int64Array(rank, element_count),
+                InterfaceType::Int128 => InterfaceType::Int128Array(element_count),
+                InterfaceType::UInt64(rank) => InterfaceType::UInt64Array(rank, element_count),
+                InterfaceType::UInt128 => InterfaceType::UInt128Array(element_count),
+                InterfaceType::Char(plain) => InterfaceType::CharArray(plain, element_count),
+                InterfaceType::UInt8 => InterfaceType::UInt8Array(element_count),
+                InterfaceType::Float32 => InterfaceType::Float32Array(element_count),
+                InterfaceType::Float64 => InterfaceType::Float64Array(element_count),
+                pointer => InterfaceType::PointerArray(
                     pointer_array_element(pointer)
                         .expect("validated pointer struct array element type"),
                     pointer.long_rank().unwrap_or(LongRank::Long),
                     element_count,
                 ),
             };
-            (c_type, array_shape)
+            (interface_type, array_shape)
         } else {
-            (base_type.c_type, None)
+            (base_type.interface_type, None)
         };
 
-        if !c_type.is_pointer()
+        if !interface_type.is_pointer()
             && !matches!(
-                c_type,
-                C0Type::Bool
-                    | C0Type::Int8
-                    | C0Type::Int16
-                    | C0Type::Int32
-                    | C0Type::Char(_)
-                    | C0Type::UInt8
-                    | C0Type::UInt16
-                    | C0Type::UInt32
-                    | C0Type::Int64(_)
-                    | C0Type::UInt64(_)
-                    | C0Type::Float32
-                    | C0Type::Float64
-                    | C0Type::Int32Pointer
-                    | C0Type::CharPointer(_)
-                    | C0Type::UInt8Pointer
-                    | C0Type::Float32Pointer
-                    | C0Type::Float64Pointer
-                    | C0Type::Int32PointerPointer
-                    | C0Type::CharPointerPointer(_)
-                    | C0Type::UInt8PointerPointer
-                    | C0Type::Float32PointerPointer
-                    | C0Type::Float64PointerPointer
-                    | C0Type::Int32Array(_)
-                    | C0Type::UInt32Array(_)
-                    | C0Type::Int128Array(_)
-                    | C0Type::Int64Array(_, _)
-                    | C0Type::UInt128Array(_)
-                    | C0Type::UInt64Array(_, _)
-                    | C0Type::CharArray(_, _)
-                    | C0Type::UInt8Array(_)
-                    | C0Type::Float32Array(_)
-                    | C0Type::Float64Array(_)
-                    | C0Type::PointerArray(_, _, _)
+                interface_type,
+                InterfaceType::Bool
+                    | InterfaceType::Int8
+                    | InterfaceType::Int16
+                    | InterfaceType::Int32
+                    | InterfaceType::Char(_)
+                    | InterfaceType::UInt8
+                    | InterfaceType::UInt16
+                    | InterfaceType::UInt32
+                    | InterfaceType::Int64(_)
+                    | InterfaceType::UInt64(_)
+                    | InterfaceType::Float32
+                    | InterfaceType::Float64
+                    | InterfaceType::Int32Pointer
+                    | InterfaceType::CharPointer(_)
+                    | InterfaceType::UInt8Pointer
+                    | InterfaceType::Float32Pointer
+                    | InterfaceType::Float64Pointer
+                    | InterfaceType::Int32PointerPointer
+                    | InterfaceType::CharPointerPointer(_)
+                    | InterfaceType::UInt8PointerPointer
+                    | InterfaceType::Float32PointerPointer
+                    | InterfaceType::Float64PointerPointer
+                    | InterfaceType::Int32Array(_)
+                    | InterfaceType::UInt32Array(_)
+                    | InterfaceType::Int128Array(_)
+                    | InterfaceType::Int64Array(_, _)
+                    | InterfaceType::UInt128Array(_)
+                    | InterfaceType::UInt64Array(_, _)
+                    | InterfaceType::CharArray(_, _)
+                    | InterfaceType::UInt8Array(_)
+                    | InterfaceType::Float32Array(_)
+                    | InterfaceType::Float64Array(_)
+                    | InterfaceType::PointerArray(_, _, _)
             )
         {
             return Err(self.error_here(format!(
                 "struct `{struct_name}` fields currently support modeled scalars, fixed arrays, and pointer fields",
             )));
         }
-        let (field_size, field_alignment) = match c_type {
-            C0Type::Int32Array(length) | C0Type::UInt32Array(length) => (
+        let (field_size, field_alignment) = match interface_type {
+            InterfaceType::Int32Array(length) | InterfaceType::UInt32Array(length) => (
                 length.checked_mul(4).ok_or_else(|| {
                     self.error_here(format!("struct `{struct_name}` layout is too large"))
                 })?,
                 4,
             ),
-            C0Type::Int64Array(_, length) | C0Type::UInt64Array(_, length) => (
+            InterfaceType::Int64Array(_, length) | InterfaceType::UInt64Array(_, length) => (
                 length.checked_mul(8).ok_or_else(|| {
                     self.error_here(format!("struct `{struct_name}` layout is too large"))
                 })?,
                 8,
             ),
-            C0Type::Int128Array(length) | C0Type::UInt128Array(length) => (
+            InterfaceType::Int128Array(length) | InterfaceType::UInt128Array(length) => (
                 length.checked_mul(16).ok_or_else(|| {
                     self.error_here(format!("struct `{struct_name}` layout is too large"))
                 })?,
                 16,
             ),
-            C0Type::CharArray(_, length) => (length, 1),
-            C0Type::UInt8Array(length) => (length, 1),
-            C0Type::PointerArray(_, _, length) => (
+            InterfaceType::CharArray(_, length) => (length, 1),
+            InterfaceType::UInt8Array(length) => (length, 1),
+            InterfaceType::PointerArray(_, _, length) => (
                 length.checked_mul(8).ok_or_else(|| {
                     self.error_here(format!("struct `{struct_name}` layout is too large"))
                 })?,
                 8,
             ),
-            _ => self.abi.size_and_alignment(c_type),
+            _ => self.abi.size_and_alignment(interface_type),
         };
         Ok((
-            c_type,
+            interface_type,
             field_size,
             field_alignment,
             base_type.struct_name.clone(),
@@ -752,7 +820,7 @@ impl Parser {
     /// Struct members cannot have variable-length array types. Reuse the
     /// typed constant evaluator, then check the layout's element-count domain
     /// before multiplication by any other dimensions or the element width.
-    pub(super) fn parse_struct_array_length(&mut self) -> Result<u32, C0SyntaxError> {
+    pub(super) fn parse_struct_array_length(&mut self) -> Result<u32, CSyntaxError> {
         let expression = self.parse_expression()?;
         let value = evaluate_static_integer_expression(&expression).map_err(|error| {
             self.error_here(match error {

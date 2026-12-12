@@ -3,18 +3,18 @@
 `mark_run` marks the cells `[start, end)` of an occupancy map through a
 loop that owns a field-bearing `window` instance, and the window owns the
 whole map. After the loop the proof tries to carry the value that
-`occupied[start]` had before the loop across it with `transport`, which
+`occupied[start]` had before the loop across it with `preserve`, which
 would let it conclude `start < 0` from `0 <= start` once the loop's own
 store is known.
 
 A loop that declares resources havocs the memory those resources own. The
 footprint was computed by expanding composites only, and an owned
 field-bearing instance (or an iterated ownership fact) contributed nothing,
-so the loop was summarized as writing none of the map and the transport
-succeeded. The footprint now opens the instance one body layer at its own
-fields, as `unfold` does, and an iterated fact contributes the span of the
-elements it could hold, so the transport has no frame evidence for a cell
-the loop may write.
+so the loop was summarized as writing none of the map and the old value
+could be retained. The footprint now opens the instance one body layer at its
+own fields, as `unfold` does, and an iterated fact contributes the span of the
+elements it could hold, so the final lookup must refuse equality with the old
+value of a cell the loop writes.
 
 ```c filename=loop_binder_instance_footprint_includes_its_memory.c
 void mark_run(int32* occupied, int32 capacity, int32 start, int32 end) {
@@ -29,8 +29,6 @@ void mark_run(int32* occupied, int32 capacity, int32 start, int32 end) {
 ```
 
 ```click
-import click::machine_integer;
-
 resource window(occupied: int32*, capacity: int32, start: int32, end: int32) {
     field next: int32;
     owns occupied[0..capacity];
@@ -52,170 +50,130 @@ void mark_run(int32* occupied, int32 capacity, int32 start, int32 end) {
     ensures start < 0;
 } by {
     let { next: n0 } = unfold(w);
-    have 0 <= start by simp();
-    have start < capacity by simp();
+    have 0 <= start by close();
+    have start < capacity by close();
     step();
     step();
-    have occupied[start] == 0 by simp();
+    have occupied[start] == 0 by close();
     step();
     let w = fold(window(occupied, capacity, start, end), { next: start });
     mark pre;
+    have at(pre, occupied[start]) == 0 by { close(); }
     loop {
         owns w: window(occupied, capacity, start, end);
         invariant w.next == i;
         decreases end - i;
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             let { next: m } = unfold(w);
-            have m == i by simp();
-            have i < end by simp();
-            have start <= m by simp();
-            have 0 <= m by {
-                apply(int32_less_equal_transitive(0, start, m)) using {
-                    0 <= start;
-                    start <= m;
-                };
-            }
+            have m == i by close();
+            have i < end by close();
+            have start <= m by close();
+            have 0 <= m;
             have 0 <= i by {
-                rewrite(i == m);
-                assumption();
+                rewrite(i, m);
+                close();
             }
-            have i < capacity by {
-                apply(int32_less_than_less_equal_transitive(i, end, capacity)) using {
-                    i < end;
-                    end <= capacity;
-                };
-            }
+            have i < capacity;
             mark opened;
             step();
             step();
             have forall (k: int32) {
-                start <= k and k < at(opened, i) + 1 implies occupied[k] == 1
+                start <= k and to_integer(k) < to_integer(at(opened, i) + 1) implies occupied[k] == 1
             } by {
-                intro();
-                intro();
-                extract(k < at(opened, i) + 1);
-                if k < at(opened, i) {
-                    have k < m by simp();
-                    have at(opened, occupied[k]) == 1 by {
-                        instantiate(forall (j: int32) {
-                            at(opened, start) <= at(opened, j) and
-                                at(opened, j) < at(opened, m) implies
-                                at(opened, occupied[j]) == at(opened, 1)
-                        }, k) using {
-                            start <= k;
-                            k < m;
-                        };
-                        assumption();
+                intro() {
+                    intro() {
+                        have to_integer(k) < to_integer(at(opened, i) + 1);
+                        if k < at(opened, i) {
+                            have k < m by close();
+                            have at(opened, occupied[k]) == 1 by {
+                                have at(opened, start) <= at(opened, k) and
+                                        at(opened, k) < at(opened, m);
+                                instantiate(forall (j: int32) {
+                                    at(opened, start) <= at(opened, j) and
+                                        at(opened, j) < at(opened, m) implies
+                                        at(opened, occupied[j]) == at(opened, 1)
+                                }, k);
+                                close();
+                            }
+                            have 0 <= k by close();
+                            have k != at(opened, i) by { deduce(k < at(opened, i)); }
+                            have at(opened, separate(memory(occupied[i]), memory(occupied[k]))) by {
+                                apply(click::separation::separate_elements(occupied, at(opened, i), k));
+                            }
+                            have separate(loop(0).statement(0).footprint, memory(occupied[k])) by {
+                                deduce(at(opened, separate(memory(occupied[i]), memory(occupied[k]))));
+                            }
+                            have at(loop(0).statement(0).exit, occupied[k]) == at(opened, occupied[k]) by {
+                                preserve(memory(occupied[k]), loop(0).statement(0));
+                            }
+                            have separate(loop(0).statement(1).footprint, memory(occupied[k])) by { deduce(); }
+                            have occupied[k] == at(loop(0).statement(1).entry, occupied[k]) by {
+                                preserve(memory(occupied[k]), loop(0).statement(1));
+                            }
+                            close();
+                        } else {
+                            have k <= at(opened, i);
+                            have k == at(opened, i);
+                            rewrite(k, at(opened, i));
+                            close();
+                        }
                     }
-                    have 0 <= k by simp();
-                    transport(at(opened, occupied[k]) == 1, occupied[k] == 1) using {
-                        at(opened, occupied[k]) == 1;
-                        k < at(opened, i);
-                        0 <= k;
-                        0 <= at(opened, i);
-                        at(opened, i) < capacity;
-                    };
-                } else {
-                    have k <= at(opened, i) by {
-                        apply(int32_less_than_increment_implies_less_equal(k, at(opened, i))) using {
-                            k < at(opened, i) + 1;
-                        };
-                    }
-                    have k == at(opened, i) by {
-                        apply(int32_less_equal_and_not_less_than_implies_equal(k, at(opened, i))) using {
-                            k <= at(opened, i);
-                            not (k < at(opened, i));
-                        };
-                    }
-                    rewrite(k == at(opened, i));
-                    normalize();
                 }
             }
             have start <= at(opened, i) by {
-                rewrite(at(opened, i) == m);
-                assumption();
+                rewrite(at(opened, i), m);
+                close();
             }
-            have start <= at(opened, i) + 1 by {
-                apply(int32_increment_lower_bound(at(opened, i), start, end)) using {
-                    start <= at(opened, i);
-                    at(opened, i) < end;
-                };
-            }
-            have at(opened, i) + 1 <= end by {
-                apply(int32_increment_upper_bound(at(opened, i), end)) using {
-                    at(opened, i) < end;
-                };
-            }
+            have to_integer(start) <= to_integer(at(opened, i) + 1);
+            have to_integer(at(opened, i) + 1) <= to_integer(end);
             let w = fold(window(occupied, capacity, start, end), {
                 next: at(opened, i) + 1
             });
-            have 0 <= end - at(opened, i) - 1 by {
-                arithmetic() using {
-                    at(opened, i) < end;
-                    0 <= at(opened, i);
-                    end <= capacity;
-                };
+            have 0 <= to_integer(end - at(opened, i) - 1) by {
+                deduce(
+                    at(opened, i) < end,
+                    0 <= at(opened, i),
+                    end <= capacity
+                );
             }
-            have end - at(opened, i) - 1 < end - at(opened, i) by {
-                arithmetic() using {
-                    at(opened, i) < end;
-                    0 <= at(opened, i);
-                    end <= capacity;
-                };
+            have to_integer(end - at(opened, i) - 1) < to_integer(end - at(opened, i)) by {
+                deduce(
+                    at(opened, i) < end,
+                    0 <= at(opened, i),
+                    end <= capacity
+                );
             }
-            close_invariants();
         }
     }
     let { next: n } = unfold(w);
     have occupied[start] == at(pre, occupied[start]) by {
-        transport(
-            at(pre, occupied[start]) == at(pre, occupied[start]),
-            occupied[start] == at(pre, occupied[start])
-        ) using {
-            0 <= start;
-            start < capacity;
-        };
+        preserve(memory(occupied[start]), loop(0));
     }
-    have n == i by simp();
-    have n <= end by simp();
+    have n == i by close();
+    have n <= end by close();
     have not (n < end) by {
-        rewrite(n == i);
-        assumption();
+        rewrite(n, i);
+        close();
     }
-    have n == end by {
-        apply(int32_less_equal_and_not_less_than_implies_equal(n, end)) using {
-            n <= end;
-            not (n < end);
-        };
-    }
+    have n == end;
     have start < n by {
-        rewrite(n == end);
-        assumption();
+        rewrite(n, end);
+        close();
     }
-    have start <= start by normalize();
+    have start <= start by close();
     have occupied[start] == 1 by {
         instantiate(forall (j: int32) {
             start <= j and j < n implies occupied[j] == 1
-        }, start) using {
-            start <= start;
-            start < n;
-        };
-        assumption();
-    }
-    have at(pre, occupied[start]) == 0 by simp();
-    have occupied[start] == 0 by {
-        rewrite(occupied[start] == at(pre, occupied[start]));
-        assumption();
+        }, start);
+        close();
     }
     have start < 0 by {
-        contradiction(occupied[start] == 1);
+        close();
     }
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: `transport using` found no frame evidence
+fail: preserve separation is not exactly available
 ```

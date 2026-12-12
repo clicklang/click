@@ -1,5 +1,3 @@
-arithmetic "integer";
-
 authorized resource reference(obj: struct object*) {}
 
 resource control(obj: struct object*) {
@@ -15,12 +13,9 @@ verifying "object_release_nonfinal.c";
 verifying "object_release_final.c";
 
 void object_init(struct object* obj) {
-    owns *obj;
+    owns uninitialized(*obj);
     ensures obj->refs == 1;
     ensures defined(obj->refs);
-} by {
-    execute();
-    simp();
 }
 
 void object_retain(struct object* obj) {
@@ -28,12 +23,10 @@ void object_retain(struct object* obj) {
     requires obj->refs < 2147483647;
     produces reference(obj);
 } by {
-    open(control(obj)) {
+    with(control(obj)) {
         step();
         fold(reference(obj));
     }
-    execute();
-    simp();
 }
 
 void object_release_nonfinal(struct object* obj) {
@@ -41,12 +34,10 @@ void object_release_nonfinal(struct object* obj) {
     consumes reference(obj);
     requires obj->refs > 1;
 } by {
-    open(control(obj)) {
+    with(control(obj)) {
         unfold(reference(obj));
         step();
     }
-    execute();
-    simp();
 }
 
 void object_release_final(struct object* obj) {
@@ -57,8 +48,6 @@ void object_release_final(struct object* obj) {
     unfold(control(obj));
     unfold(reference(obj));
     unfold(authority(reference(obj)));
-    execute();
-    simp();
 }
 
 verifying "object_retain_many.c";
@@ -71,12 +60,10 @@ void object_retain_many(struct object* obj, int32 amount) {
     produces amount of reference(obj);
     ensures defined(obj->refs);
 } by {
-    open(control(obj)) {
+    with(control(obj)) {
         step();
         fold(amount of reference(obj));
     }
-    execute();
-    simp();
 }
 
 void object_release_many_nonfinal(struct object* obj, int32 amount) {
@@ -87,12 +74,10 @@ void object_release_many_nonfinal(struct object* obj, int32 amount) {
     consumes amount of reference(obj);
     ensures defined(obj->refs);
 } by {
-    open(control(obj)) {
+    with(control(obj)) {
         unfold(amount of reference(obj));
         step();
     }
-    execute();
-    simp();
 }
 
 verifying "refcount_pipeline.c";
@@ -102,26 +87,29 @@ int32 refcount_pipeline(int32 amount) {
     requires amount <= 2147483646;
     ensures result == -1 or result == 0;
 } by {
-    have defined(1 + amount) by auto();
+    have defined(1 + amount);
     step();
     step();
     branch {
-        step();
-        simp();
-    } else {}
+        true => {
+            step();
+            close();
+        }
+        false => {}
+    }
     step();
-    have defined(obj->refs + amount) by auto();
+    have defined(obj->refs + amount);
     fold(authority(reference(obj)));
     fold(reference(obj));
     fold(control(obj));
     step();
-    open(control(obj)) {
+    with(control(obj)) {
     }
-    have amount < obj->refs by auto();
+    have amount < obj->refs;
     step();
-    open(control(obj)) {
+    with(control(obj)) {
     }
     step();
     step();
-    simp();
+    close();
 }

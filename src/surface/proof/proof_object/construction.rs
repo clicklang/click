@@ -8,7 +8,7 @@ impl<'a> Proof<'a> {
     ///
     /// A goal constructor receives an already lowered proposition, so the
     /// record arrives beside it. Installing it is presentation only: the
-    /// checked proposition, facts, and provenance node are unchanged, and
+    /// checked proposition, facts, and lineage node are unchanged, and
     /// `None` (no lowering performed for this goal) leaves the goal in the
     /// unrecorded state where introductions refine the written form
     /// structurally.
@@ -38,13 +38,14 @@ impl<'a> Proof<'a> {
 
     #[allow(clippy::too_many_arguments)]
     pub(in crate::surface::proof) fn for_contract_refinement_goal(
-        claim_label: &'a str,
+        claim_label: &'a crate::surface::ClaimId,
         goal: Proposition,
-        surface_goal: ClickProposition,
+        surface_goal: SyntaxProposition,
         parameter_binding: ParameterBinding<'a>,
-        entry: &'a CState,
-        post: &'a CState,
-        snapshots: &'a RecordedSnapshots,
+        entry: &'a ExecutionState,
+        post: &'a ExecutionState,
+        result: Option<&'a crate::kernel::StoredExecutionValue>,
+        retained_states: &'a RecordedStates,
         surfaces: &'a SurfacePropositionMap,
         spec_definitions: SpecDefinitions<'a>,
         theorems: &'a TheoremEnvironment,
@@ -67,11 +68,11 @@ impl<'a> Proof<'a> {
                 )
             },
             parameter_binding,
-            FixedStateFrame::new(
+            FixedStateFrame::from_result(
                 entry,
                 post,
-                post.locals().get(crate::kernel::C_CONTRACT_RESULT_NAME),
-                snapshots,
+                result.map(crate::surface::FixedStateResult::Retained),
+                retained_states,
             ),
             None,
             surfaces,
@@ -79,12 +80,11 @@ impl<'a> Proof<'a> {
             theorems,
             &[],
             &[],
-            &[],
             None,
         )
     }
     /// Reattributes subsequent execution-structure diagnostics to the source
-    /// tactic that owns them without changing proof state or provenance.
+    /// tactic that owns them without changing proof state or lineage.
     ///
     /// Simple steps carry their own origins. Structural operations span
     /// several checked transitions, so a long-lived function Proof updates
@@ -110,9 +110,9 @@ impl<'a> Proof<'a> {
     }
 
     /// Names `step_tactic_name` as the source tactic of the statement steps
-    /// checked from this proof, without changing proof state or provenance:
-    /// a smart `execute()` advancing statement by statement is refused as
-    /// `execute()`, the tactic the proof wrote.
+    /// checked from this proof, without changing proof state or lineage:
+    /// the implicit tail, advancing statement by statement, is refused as
+    /// `step()`, the step that refused.
     pub(in crate::surface::proof) fn with_execution_step_tactic_name(
         &self,
         step_tactic_name: &'static str,
@@ -143,8 +143,8 @@ impl<'a> Proof<'a> {
         }
     }
 
-    /// Restores an ancestor's exact execution diagnostic context after a
-    /// nested structural operation. The descendant check is provenance-based;
+    /// Restores an ancestor's source site and execution diagnostic context
+    /// after a nested structural operation. The descendant check is lineage-based;
     /// this changes no goals, facts, execution state, or proof nodes.
     pub(in crate::surface::proof) fn restore_execution_tactic_attribution(
         &self,
@@ -171,7 +171,7 @@ impl<'a> Proof<'a> {
                 .step_error("execution tactic attribution can only be restored from an ancestor"));
         }
         Ok(Self {
-            site: self.site.clone(),
+            site: ancestor.site.clone(),
             context: ancestor.context.clone(),
             state: self.state.clone(),
             node: self.node.clone(),
@@ -180,7 +180,7 @@ impl<'a> Proof<'a> {
 
     #[cfg(test)]
     pub(in crate::surface::proof) fn for_pure_goal(
-        claim_label: &'a str,
+        claim_label: &'a crate::surface::ClaimId,
         requires: &[Proposition],
         goal: Proposition,
         theorem_context: &'a PureTheoremContext,
@@ -199,10 +199,10 @@ impl<'a> Proof<'a> {
     }
 
     pub(in crate::surface::proof) fn for_pure_surface_goal(
-        claim_label: &'a str,
+        claim_label: &'a crate::surface::ClaimId,
         requires: &[Proposition],
         goal: Proposition,
-        surface_goal: ClickProposition,
+        surface_goal: SyntaxProposition,
         theorem_context: &'a PureTheoremContext,
         spec_definitions: SpecDefinitions<'a>,
         theorem_environment: &'a TheoremEnvironment,
@@ -220,10 +220,10 @@ impl<'a> Proof<'a> {
 
     #[allow(clippy::too_many_arguments)]
     pub(in crate::surface::proof) fn for_pure_surface_goal_with_induction(
-        claim_label: &'a str,
+        claim_label: &'a crate::surface::ClaimId,
         requires: &[Proposition],
         goal: Proposition,
-        surface_goal: ClickProposition,
+        surface_goal: SyntaxProposition,
         theorem_context: &'a PureTheoremContext,
         spec_definitions: SpecDefinitions<'a>,
         theorem_environment: &'a TheoremEnvironment,
@@ -238,39 +238,15 @@ impl<'a> Proof<'a> {
             spec_definitions,
             theorem_environment,
             Some(induction_setup),
-            None,
         )
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(in crate::surface::proof) fn for_pure_surface_goal_with_structural_induction(
-        claim_label: &'a str,
-        requires: &[Proposition],
-        goal: Proposition,
-        surface_goal: ClickProposition,
-        theorem_context: &'a PureTheoremContext,
-        spec_definitions: SpecDefinitions<'a>,
-        theorem_environment: &'a TheoremEnvironment,
-        structural_induction_setup: PureStructuralInductionBranchSetup,
-    ) -> Self {
-        Self::for_pure_goal_with_surface_and_induction(
-            claim_label,
-            requires,
-            goal,
-            Some(surface_goal),
-            theorem_context,
-            spec_definitions,
-            theorem_environment,
-            None,
-            Some(structural_induction_setup),
-        )
-    }
-
     pub(super) fn for_pure_goal_with_surface(
-        claim_label: &'a str,
+        claim_label: &'a crate::surface::ClaimId,
         requires: &[Proposition],
         goal: Proposition,
-        surface_goal: Option<ClickProposition>,
+        surface_goal: Option<SyntaxProposition>,
         theorem_context: &'a PureTheoremContext,
         spec_definitions: SpecDefinitions<'a>,
         theorem_environment: &'a TheoremEnvironment,
@@ -284,57 +260,71 @@ impl<'a> Proof<'a> {
             spec_definitions,
             theorem_environment,
             None,
-            None,
         )
     }
 
     #[allow(clippy::too_many_arguments)]
     fn for_pure_goal_with_surface_and_induction(
-        claim_label: &'a str,
+        claim_label: &'a crate::surface::ClaimId,
         requires: &[Proposition],
         goal: Proposition,
-        surface_goal: Option<ClickProposition>,
+        surface_goal: Option<SyntaxProposition>,
         theorem_context: &'a PureTheoremContext,
         spec_definitions: SpecDefinitions<'a>,
         theorem_environment: &'a TheoremEnvironment,
         induction_setup: Option<PureInductionSetup>,
-        structural_induction_setup: Option<PureStructuralInductionBranchSetup>,
     ) -> Self {
         let mut ambient_variables = std::collections::BTreeSet::new();
-        let mut source_state = CState::new().with_memory(theorem_context.memory.clone());
+        let mut source_state = ExecutionState::at_point(&theorem_context.point);
         for (name, value) in &theorem_context.values {
-            crate::kernel::collect_c_value_bitvector_variables(value, &mut ambient_variables);
+            crate::kernel::collect_program_value_bitvector_variables(value, &mut ambient_variables);
             source_state = source_state.with_local(name.clone(), value.clone());
         }
         for (_, value) in theorem_context.integer_values.iter() {
             crate::kernel::collect_spec_integer_variables(value, &mut ambient_variables);
         }
         ambient_variables.extend(crate::kernel::proposition_variables(&goal));
-        if let Some(setup) = &structural_induction_setup {
-            for value in setup.algebraic_values.values() {
-                crate::kernel::collect_spec_algebraic_expression_bitvector_variables(
-                    value,
-                    &mut ambient_variables,
-                );
-            }
+        // A contract `let`'s defining fact names a fresh value, so the
+        // proof may start from it though no caller establishes it.
+        let facts = if theorem_context.let_definitions.is_empty() {
+            PureFactStore::from_ordered(requires)
+        } else {
+            PureFactStore::from_ordered(
+                &requires
+                    .iter()
+                    .chain(
+                        theorem_context
+                            .let_definitions
+                            .iter()
+                            .map(crate::kernel::proof::LetDefinition::fact),
+                    )
+                    .cloned()
+                    .collect::<Vec<_>>(),
+            )
         }
-        let facts = ProofFacts::from_ordered(requires).with_reserved_variables(ambient_variables);
-        Self {
+        .with_reserved_variables(ambient_variables);
+        let mut proof = Self {
             site: ProofStepSite::default(),
             context: Arc::new(ProofContext::Pure(PureProofContext {
                 claim_label,
                 theorem_context,
                 source_state,
-                source_names: theorem_context.diagnostic_names.iter().cloned().collect(),
+                source_names: theorem_context
+                    .diagnostic_names
+                    .iter()
+                    .map(|(var, name)| (*var, name.into()))
+                    .collect(),
+                struct_owners: crate::surface::proof::surface_synthesis::SynthesisStructOwners::from_theorem_parameters(
+                    &theorem_context.native_parameter_types,
+                    spec_definitions.resources,
+                ),
                 spec_definitions,
                 theorem_environment,
-                induction_setup,
-                structural_induction_setup,
+                induction_setup: induction_setup.map(Arc::new),
             })),
             state: KernelProofObject::root(ProofLocals::default(), {
                 let context = BranchState {
                     facts,
-                    unfolded_predicates: PersistentOrderedSet::default(),
                     execution: None,
                 };
                 surface_goal
@@ -351,24 +341,27 @@ impl<'a> Proof<'a> {
                 depth: 0,
                 split_branches: Vec::new(),
             }),
+        };
+        if let Some(scope) = spec_definitions.termination_scope {
+            proof.state = proof.state.with_termination_context(scope.clone());
         }
+        proof
     }
 
     #[allow(clippy::too_many_arguments)]
     #[cfg(test)]
     pub(in crate::surface::proof) fn for_fixed_state_goal(
-        claim_label: &'a str,
+        claim_label: &'a crate::surface::ClaimId,
         tactic_index: usize,
         available: &'a [Proposition],
         goal: Proposition,
         parameter_binding: ParameterBinding<'a>,
-        pre_state: &'a CState,
-        state: &'a CState,
-        recorded_snapshots: &'a RecordedSnapshots,
+        pre_state: &'a ExecutionState,
+        state: &'a ExecutionState,
+        recorded_states: &'a RecordedStates,
         surface_propositions: &'a SurfacePropositionMap,
         spec_definitions: SpecDefinitions<'a>,
         theorem_environment: &'a TheoremEnvironment,
-        unfolded_predicates: &'a [String],
         effect_facts: &(impl ExecutionFactSource + ?Sized),
     ) -> Self {
         Self::for_fixed_state(
@@ -377,12 +370,11 @@ impl<'a> Proof<'a> {
             FixedStateFacts::Slice(available),
             |context| OpenBranch::proposition_in(context, goal),
             parameter_binding,
-            FixedStateFrame::new(pre_state, state, None, recorded_snapshots),
+            FixedStateFrame::new(pre_state, state, None, recorded_states),
             None,
             surface_propositions,
             spec_definitions,
             theorem_environment,
-            unfolded_predicates,
             effect_facts,
             &[],
             None,
@@ -392,19 +384,18 @@ impl<'a> Proof<'a> {
     #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(in crate::surface::proof) fn for_fixed_state_surface_goal(
-        claim_label: &'a str,
+        claim_label: &'a crate::surface::ClaimId,
         tactic_index: usize,
         available: &'a [Proposition],
         goal: Proposition,
-        surface_goal: ClickProposition,
+        surface_goal: SyntaxProposition,
         parameter_binding: ParameterBinding<'a>,
-        pre_state: &'a CState,
-        state: &'a CState,
-        recorded_snapshots: &'a RecordedSnapshots,
+        pre_state: &'a ExecutionState,
+        state: &'a ExecutionState,
+        recorded_states: &'a RecordedStates,
         surface_propositions: &'a SurfacePropositionMap,
         spec_definitions: SpecDefinitions<'a>,
         theorem_environment: &'a TheoremEnvironment,
-        unfolded_predicates: &'a [String],
         effect_facts: &(impl ExecutionFactSource + ?Sized),
     ) -> Self {
         Self::for_fixed_state(
@@ -413,12 +404,11 @@ impl<'a> Proof<'a> {
             FixedStateFacts::Slice(available),
             |context| OpenBranch::surface_proposition_in(context, goal, surface_goal),
             parameter_binding,
-            FixedStateFrame::new(pre_state, state, None, recorded_snapshots),
+            FixedStateFrame::new(pre_state, state, None, recorded_states),
             None,
             surface_propositions,
             spec_definitions,
             theorem_environment,
-            unfolded_predicates,
             effect_facts,
             &[],
             None,
@@ -428,7 +418,7 @@ impl<'a> Proof<'a> {
     #[allow(clippy::too_many_arguments)]
     #[cfg(test)]
     pub(in crate::surface::proof) fn for_fixed_state_goal_with_requirements(
-        claim_label: &'a str,
+        claim_label: &'a crate::surface::ClaimId,
         tactic_index: usize,
         available: &'a [Proposition],
         goal: Proposition,
@@ -438,7 +428,6 @@ impl<'a> Proof<'a> {
         surface_propositions: &'a SurfacePropositionMap,
         spec_definitions: SpecDefinitions<'a>,
         theorem_environment: &'a TheoremEnvironment,
-        unfolded_predicates: &'a [String],
         effect_facts: &(impl ExecutionFactSource + ?Sized),
         original_requirements: &'a [Requirement],
     ) -> Self {
@@ -453,7 +442,6 @@ impl<'a> Proof<'a> {
             surface_propositions,
             spec_definitions,
             theorem_environment,
-            unfolded_predicates,
             effect_facts,
             original_requirements,
         )
@@ -461,7 +449,7 @@ impl<'a> Proof<'a> {
 
     #[cfg(test)]
     pub(super) fn for_fixed_state_goal_with_requirements_inner(
-        claim_label: &'a str,
+        claim_label: &'a crate::surface::ClaimId,
         tactic_index: usize,
         available: &'a [Proposition],
         goal: impl FnOnce(BranchState) -> OpenBranch,
@@ -471,7 +459,6 @@ impl<'a> Proof<'a> {
         surface_propositions: &'a SurfacePropositionMap,
         spec_definitions: SpecDefinitions<'a>,
         theorem_environment: &'a TheoremEnvironment,
-        unfolded_predicates: &'a [String],
         effect_facts: &(impl ExecutionFactSource + ?Sized),
         original_requirements: &'a [Requirement],
     ) -> Self {
@@ -486,7 +473,6 @@ impl<'a> Proof<'a> {
             surface_propositions,
             spec_definitions,
             theorem_environment,
-            unfolded_predicates,
             effect_facts,
             original_requirements,
             None,
@@ -496,7 +482,7 @@ impl<'a> Proof<'a> {
     #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(in crate::surface::proof) fn for_fixed_state_frontier(
-        claim_label: &'a str,
+        claim_label: &'a crate::surface::ClaimId,
         tactic_index: usize,
         available: &'a [Proposition],
         parameter_binding: ParameterBinding<'a>,
@@ -504,7 +490,6 @@ impl<'a> Proof<'a> {
         surface_propositions: &'a SurfacePropositionMap,
         spec_definitions: SpecDefinitions<'a>,
         theorem_environment: &'a TheoremEnvironment,
-        unfolded_predicates: &'a [String],
         effect_facts: &(impl ExecutionFactSource + ?Sized),
     ) -> Self {
         Self::for_fixed_state(
@@ -518,7 +503,6 @@ impl<'a> Proof<'a> {
             surface_propositions,
             spec_definitions,
             theorem_environment,
-            unfolded_predicates,
             effect_facts,
             &[],
             None,
@@ -530,7 +514,7 @@ impl<'a> Proof<'a> {
     /// rather than every fact being indexed again.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::surface::proof) fn for_fixed_state_frontier_of_list(
-        claim_label: &'a str,
+        claim_label: &'a crate::surface::ClaimId,
         tactic_index: usize,
         available: &'a PureFactList,
         parameter_binding: ParameterBinding<'a>,
@@ -538,7 +522,6 @@ impl<'a> Proof<'a> {
         surface_propositions: &'a SurfacePropositionMap,
         spec_definitions: SpecDefinitions<'a>,
         theorem_environment: &'a TheoremEnvironment,
-        unfolded_predicates: &'a [String],
         effect_facts: &(impl ExecutionFactSource + ?Sized),
     ) -> Self {
         Self::for_fixed_state(
@@ -552,15 +535,14 @@ impl<'a> Proof<'a> {
             surface_propositions,
             spec_definitions,
             theorem_environment,
-            unfolded_predicates,
             effect_facts,
             &[],
-            Some(available.proof_facts()),
+            Some(available.fact_store()),
         )
     }
 
     pub(super) fn for_fixed_state(
-        claim_label: &'a str,
+        claim_label: &'a crate::surface::ClaimId,
         tactic_index: usize,
         available: FixedStateFacts<'a>,
         goal: impl FnOnce(BranchState) -> OpenBranch,
@@ -570,32 +552,19 @@ impl<'a> Proof<'a> {
         surface_propositions: &'a SurfacePropositionMap,
         spec_definitions: SpecDefinitions<'a>,
         theorem_environment: &'a TheoremEnvironment,
-        unfolded_predicates: &'a [String],
         effect_facts: &(impl ExecutionFactSource + ?Sized),
         original_requirements: &'a [Requirement],
-        indexed: Option<ProofFacts>,
+        indexed: Option<PureFactStore>,
     ) -> Self {
-        let facts = indexed.unwrap_or_else(|| ProofFacts::from_ordered(available.as_slice()));
+        let facts = indexed.unwrap_or_else(|| available.fact_store());
         let lowering_context = resource_context_observable_facts_for_proof(
             fixed_state.state.resources(),
             facts.clone(),
         );
         let goal = goal(BranchState {
             facts,
-            unfolded_predicates: PersistentOrderedSet::default(),
             execution: None,
         });
-        let goal = match &goal.obligation {
-            Obligation::Proposition(proposition) => goal.with_state(BranchState {
-                facts: goal
-                    .state
-                    .facts
-                    .with_selected_load_equality_bridge(proposition.kernel()),
-                unfolded_predicates: goal.state.unfolded_predicates.clone(),
-                execution: goal.state.execution.clone(),
-            }),
-            Obligation::Frontier(_) | Obligation::FunctionOutcome(_) => goal.clone(),
-        };
         Self {
             site: ProofStepSite::default(),
             context: Arc::new(ProofContext::FixedState(FixedStateProofContext {
@@ -603,16 +572,17 @@ impl<'a> Proof<'a> {
                 tactic_index,
                 parameter_binding,
                 fixed_state,
+                observation_environment: None,
                 premise_anchor,
                 surface_propositions,
                 spec_definitions,
                 theorem_environment,
-                unfolded_predicates,
                 effect_facts: effect_facts.persistent_facts(),
                 lowering_context,
                 original_requirements,
                 requirement_facts: available,
                 nested_tactic_capture: None,
+                clause_scope: None,
             })),
             state: KernelProofObject::root(ProofLocals::default(), goal),
             node: Arc::new(ProofNode {

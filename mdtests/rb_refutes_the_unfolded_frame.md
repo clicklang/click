@@ -12,7 +12,7 @@ read through the arm this proof is in, in the fixup loops the C local
 `rb_parent` has just filled in. A predicate value refutes no arm by itself,
 so each `Context::Top` arm states the exclusion: it unfolds the predicate at
 `Context::Top` to `0`, rewrites the model to `Top`, and closes by
-`contradiction` against the known `1`. Evaluating a predicate at each arm to
+`close()` from the conflict with the known `1`. Evaluating a predicate at each arm to
 find such a contradiction would be a search inside `unfold` and `match`,
 which are checking steps.
 
@@ -199,63 +199,62 @@ struct rb_node* rb_focus(struct rb_node* node, struct rb_root* root) {
     match c.model {
         Context::Top => {
             have ctx_up_is_framed(Context::Top) == 0 by {
-                unfold(ctx_up_is_framed(Context::Top));
-                normalize();
+                reveal(ctx_up_is_framed(Context::Top));
+                close();
             }
             have ctx_up_is_framed(c.model) == 0 by {
-                rewrite(c.model == Context::Top);
-                assumption();
+                rewrite(c.model, Context::Top);
+                close();
             }
             have ctx_up_is_framed(c.model) != 0 by {
-                rewrite(ctx_up_is_framed(c.model) == 1);
-                normalize();
+                rewrite(ctx_up_is_framed(c.model), 1);
+                close();
             }
-            contradiction(ctx_up_is_framed(c.model) == 0);
+            close();
         },
         Context::Left(identity, grandparent, color, sibling_model, up_model) => {
             have ctx_up_is_framed(Context::Left(identity, grandparent, color,
                                                 sibling_model, up_model))
                 == ctx_is_framed(up_model) by {
-                unfold(ctx_up_is_framed(Context::Left(identity, grandparent, color,
+                reveal(ctx_up_is_framed(Context::Left(identity, grandparent, color,
                                                       sibling_model, up_model)));
-                normalize();
+                close();
             }
             have ctx_is_framed(up_model) == 1 by {
-                rewrite(ctx_is_framed(up_model)
-                    == ctx_up_is_framed(Context::Left(identity, grandparent, color,
+                rewrite(ctx_is_framed(up_model), ctx_up_is_framed(Context::Left(identity, grandparent, color,
                                                       sibling_model, up_model)));
                 rewrite(Context::Left(identity, grandparent, color,
-                                      sibling_model, up_model) == c.model);
-                assumption();
+                                      sibling_model, up_model), c.model);
+                close();
             }
             let { sibling: s, up: u } = unfold(c);
             have ctx_is_framed(u.model) == 1 by {
-                rewrite(u.model == up_model);
-                assumption();
+                rewrite(u.model, up_model);
+                close();
             }
             match u.model {
                 Context::Top => {
                     have ctx_is_framed(Context::Top) == 0 by {
-                        unfold(ctx_is_framed(Context::Top));
-                        normalize();
+                        reveal(ctx_is_framed(Context::Top));
+                        close();
                     }
                     have ctx_is_framed(u.model) == 0 by {
-                        rewrite(u.model == Context::Top);
-                        assumption();
+                        rewrite(u.model, Context::Top);
+                        close();
                     }
                     have ctx_is_framed(u.model) != 0 by {
-                        rewrite(ctx_is_framed(u.model) == 1);
-                        normalize();
+                        rewrite(ctx_is_framed(u.model), 1);
+                        close();
                     }
-                    contradiction(ctx_is_framed(u.model) == 0);
+                    close();
                 },
                 Context::Left(i2, g2, c2, s2, u2) => {
                     step();
-                    simp();
+                    close();
                 },
                 Context::Right(i2, g2, c2, s2, u2) => {
                     step();
-                    simp();
+                    close();
                 },
             }
         },
@@ -263,46 +262,45 @@ struct rb_node* rb_focus(struct rb_node* node, struct rb_root* root) {
             have ctx_up_is_framed(Context::Right(identity, grandparent, color,
                                                  sibling_model, up_model))
                 == ctx_is_framed(up_model) by {
-                unfold(ctx_up_is_framed(Context::Right(identity, grandparent, color,
+                reveal(ctx_up_is_framed(Context::Right(identity, grandparent, color,
                                                        sibling_model, up_model)));
-                normalize();
+                close();
             }
             have ctx_is_framed(up_model) == 1 by {
-                rewrite(ctx_is_framed(up_model)
-                    == ctx_up_is_framed(Context::Right(identity, grandparent, color,
+                rewrite(ctx_is_framed(up_model), ctx_up_is_framed(Context::Right(identity, grandparent, color,
                                                        sibling_model, up_model)));
                 rewrite(Context::Right(identity, grandparent, color,
-                                       sibling_model, up_model) == c.model);
-                assumption();
+                                       sibling_model, up_model), c.model);
+                close();
             }
             let { sibling: s, up: u } = unfold(c);
             have ctx_is_framed(u.model) == 1 by {
-                rewrite(u.model == up_model);
-                assumption();
+                rewrite(u.model, up_model);
+                close();
             }
             match u.model {
                 Context::Top => {
                     have ctx_is_framed(Context::Top) == 0 by {
-                        unfold(ctx_is_framed(Context::Top));
-                        normalize();
+                        reveal(ctx_is_framed(Context::Top));
+                        close();
                     }
                     have ctx_is_framed(u.model) == 0 by {
-                        rewrite(u.model == Context::Top);
-                        assumption();
+                        rewrite(u.model, Context::Top);
+                        close();
                     }
                     have ctx_is_framed(u.model) != 0 by {
-                        rewrite(ctx_is_framed(u.model) == 1);
-                        normalize();
+                        rewrite(ctx_is_framed(u.model), 1);
+                        close();
                     }
-                    contradiction(ctx_is_framed(u.model) == 0);
+                    close();
                 },
                 Context::Left(i2, g2, c2, s2, u2) => {
                     step();
-                    simp();
+                    close();
                 },
                 Context::Right(i2, g2, c2, s2, u2) => {
                     step();
-                    simp();
+                    close();
                 },
             }
         },

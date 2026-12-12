@@ -2,10 +2,10 @@
 
 A string literal is a read-only array that holds its bytes and a terminator
 (C11 6.4.5p6), so it is a C string by construction. A call whose contract
-views `click::cstr::cstr_at(p, _)` for a pointer into a literal takes the view
+views `click::c::string::cstr_at(p, _)` for a pointer into a literal takes the view
 from the literal itself: the literal's bytes decide the resource's body facts
 and fix its `len`, and nothing can write them, so the view is read authority
-the caller always has, never a loan.
+the caller always has, never a borrow.
 
 `strlen("abc")`, a pointer into a literal, `%s` of a literal, and the
 literal a conditional or a table chooses each take it, as do calls in the
@@ -50,41 +50,26 @@ verifying "literal_views.c";
 
 uint64 measured() {
     ensures result == 3u64;
-} by {
-    execute();
-    simp();
 }
 
 uint64 tail() {
     ensures result == 2u64;
-} by {
-    execute();
-    simp();
 }
 
 int32 unit(char buf[]) {
     owns buf[0..8];
     ensures result == 2;
-} by {
-    execute();
-    simp();
 }
 
 int32 separator(char buf[], int32 no_space) {
     owns buf[0..8];
     ensures (no_space != 0 and result == 0) or (no_space == 0 and result == 1);
-} by {
-    execute();
-    simp();
 }
 
 int32 prefix(char buf[], int32 i) {
     requires i == 1;
     owns buf[0..8];
     ensures result == 1;
-} by {
-    execute();
-    simp();
 }
 ```
 

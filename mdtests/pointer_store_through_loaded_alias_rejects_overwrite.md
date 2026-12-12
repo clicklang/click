@@ -33,11 +33,10 @@ void link(struct node* p, struct node* q) {
     have sibling->left == p;
     mark stored;
     step();
-    have q->left == p by { normalize() using { sibling == q; at(stored, sibling->left) == p; }; }
-    execute(); simp();
+    have q->left == p by { deduce(sibling == q, at(stored, sibling->left) == p); }
 }
 ```
 
 ```expect
-fail: `normalize using` goal did not normalize to true using the listed conditions
+fail: `deduce` could not prove the current goal from only its listed premises
 ```

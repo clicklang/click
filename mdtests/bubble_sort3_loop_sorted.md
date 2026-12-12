@@ -26,8 +26,6 @@ int32 bubble_sort3_loop(int32 p[3]) {
 ```
 
 ```click
-import click::machine_integer;
-
 verifying "bubble_sort3_loop.c";
 
 predicate sorted(p: int32[], n: int32) {
@@ -96,6 +94,11 @@ int32 bubble_sort3_loop(int32 p[3]) {
                     step();
                     step();
                     step();
+                    reveal(sorted(p, 3));
+                    reveal(sorted_range(p, 0, 3));
+                    have p[0] <= p[1] by close();
+                    have p[1] <= p[2] by close();
+                    have p[0] <= p[2];
                 } else {
                     step();
                     step();
@@ -120,6 +123,11 @@ int32 bubble_sort3_loop(int32 p[3]) {
                     step();
                     step();
                     step();
+                    reveal(sorted(p, 3));
+                    reveal(sorted_range(p, 0, 3));
+                    have p[0] <= p[1] by close();
+                    have p[1] <= p[2] by close();
+                    have p[0] <= p[2];
                 }
             } else {
                 step();
@@ -153,6 +161,11 @@ int32 bubble_sort3_loop(int32 p[3]) {
                 step();
                 step();
                 step();
+                reveal(sorted(p, 3));
+                reveal(sorted_range(p, 0, 3));
+                have p[0] <= p[1] by close();
+                have p[1] <= p[2] by close();
+                have p[0] <= p[2];
             }
         } else {
             step();
@@ -196,6 +209,11 @@ int32 bubble_sort3_loop(int32 p[3]) {
                     step();
                     step();
                     step();
+                    reveal(sorted(p, 3));
+                    reveal(sorted_range(p, 0, 3));
+                    have p[0] <= p[1] by close();
+                    have p[1] <= p[2] by close();
+                    have p[0] <= p[2];
                 } else {
                     step();
                     step();
@@ -220,6 +238,11 @@ int32 bubble_sort3_loop(int32 p[3]) {
                     step();
                     step();
                     step();
+                    reveal(sorted(p, 3));
+                    reveal(sorted_range(p, 0, 3));
+                    have p[0] <= p[1] by close();
+                    have p[1] <= p[2] by close();
+                    have p[0] <= p[2];
                 }
             } else {
                 step();
@@ -253,15 +276,12 @@ int32 bubble_sort3_loop(int32 p[3]) {
                 step();
                 step();
                 step();
+                reveal(sorted(p, 3));
+                reveal(sorted_range(p, 0, 3));
+                have p[0] <= p[1] by close();
+                have p[1] <= p[2] by close();
+                have p[0] <= p[2];
             }
-        }
-        unfold(sorted);
-        unfold(sorted_range);
-        have p[0] <= p[1] by simp();
-        have p[1] <= p[2] by simp();
-        have p[0] <= p[2] by {
-            apply(int32_less_equal_transitive(p[0], p[1], p[2]));
-            assumption();
         }
     }
 }

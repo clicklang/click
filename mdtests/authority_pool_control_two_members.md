@@ -15,7 +15,7 @@ void pipeline(struct pool* pool, struct payload* first, struct payload* second) 
 
 ```click
 import click::integer;
-import click::machine_integer;
+import click::separation;
 
 authorized resource slot(pool: struct pool*) {}
 authorized resource item(pool: struct pool*, p: struct payload*) { owns *p; }
@@ -51,10 +51,25 @@ void initialize(struct pool* pool, int32 amount) {
     ensures valid_pool(pool);
 } by {
     unfold(storage(pool));
-    step(); step();
+    step();
+    step();
     fold(amount of slot(pool));
     fold(control(pool));
-    execute(); unfold(valid_pool); simp();
+    step();
+    reveal(valid_pool(pool));
+    close();
+    reveal(valid_pool(pool));
+    have to_integer(count(item(pool, _))) == 0 by {
+        close();
+    }
+    have 0 <= pool->checked_out and to_integer(pool->checked_out) == to_integer(count(item(pool, _))) and to_integer(pool->capacity) == (to_integer(pool->checked_out) + to_integer(count(slot(pool)))) by {
+        close();
+    }
+    close();
+    close();
+    close();
+    close();
+    close();
 }
 void checkout(struct pool* pool, struct payload* p) {
     owns control(pool);
@@ -67,21 +82,96 @@ void checkout(struct pool* pool, struct payload* p) {
     ensures pool->checked_out == old(pool->checked_out) + 1;
     ensures pool->capacity == old(pool->capacity);
 } by {
-    open(control(pool)) {
-        have 1 <= count(slot(pool));
-        apply(int32_move_one_from_right_to_left_preserves_sum(
-            pool->capacity, pool->checked_out, count(slot(pool))
-        )) using {
-            0 <= pool->checked_out;
-            1 <= count(slot(pool));
-            pool->capacity == pool->checked_out + count(slot(pool));
-        };
+    with(control(pool)) {
+        have 1 <= to_integer(count(slot(pool))) by {
+            close();
+        }
+        have defined((pool->checked_out + 1)) by {
+            deduce(at(function.entry, pool->checked_out) < at(function.entry, 2147483647));
+        }
+        apply(integer::int32_add_to_integer(pool->checked_out, 1));
         unfold(slot(pool));
         step();
         fold(item(pool, p));
-        have pool->capacity == pool->checked_out + count(slot(pool));
+        have to_integer(pool->capacity) == (to_integer(pool->checked_out) + to_integer(count(slot(pool)))) by {
+            have -2147483648 <= (to_integer(old(pool->checked_out)) + 1) by {
+                deduce(0 <= to_integer(old(pool->checked_out)));
+            }
+            have (to_integer(old(pool->checked_out)) + 1) <= 2147483647 by {
+                deduce(to_integer(old(pool->checked_out)) < 2147483647);
+            }
+            have to_integer(pool->checked_out) == (to_integer(old(pool->checked_out)) + 1) by {
+                have pool->checked_out == old(pool->checked_out) + 1;
+                rewrite(pool->checked_out, old(pool->checked_out) + 1);
+                close();
+            }
+            have -2147483648 <= (to_integer(old(count(slot(pool)))) - 1) by {
+                deduce(1 <= to_integer(old(count(slot(pool)))));
+            }
+            have (to_integer(old(count(slot(pool)))) - 1) <= 2147483647 by {
+                deduce();
+            }
+            have to_integer(count(slot(pool))) == (to_integer(old(count(slot(pool)))) - 1) by {
+                deduce(-2147483648 <= (to_integer(old(count(slot(pool)))) - 1), (to_integer(old(count(slot(pool)))) - 1) <= 2147483647);
+            }
+            have to_integer(pool->capacity) <= (to_integer(pool->checked_out) + to_integer(count(slot(pool)))) by {
+                deduce( at(function.entry, to_integer(pool->capacity)) == at(function.entry,
+                        (to_integer(pool->checked_out) + to_integer(count(slot(pool))))), to_integer(pool->checked_out) == (to_integer(old(pool->checked_out))
+                        + 1), to_integer(count(slot(pool))) == (to_integer(old(count(slot(pool))))
+                        - 1) );
+            }
+            have (to_integer(pool->checked_out) + to_integer(count(slot(pool)))) <= to_integer(pool->capacity) by {
+                deduce( at(function.entry, to_integer(pool->capacity)) == at(function.entry,
+                        (to_integer(pool->checked_out) + to_integer(count(slot(pool))))), to_integer(pool->checked_out) == (to_integer(old(pool->checked_out))
+                        + 1), to_integer(count(slot(pool))) == (to_integer(old(count(slot(pool))))
+                        - 1) );
+            }
+            deduce( to_integer(pool->capacity) <= (to_integer(pool->checked_out) +
+                    to_integer(count(slot(pool)))), (to_integer(pool->checked_out) + to_integer(count(slot(pool)))) <=
+                    to_integer(pool->capacity) );
+        }
     }
-    execute(); simp();
+    step();
+    close();
+    have to_integer(count(slot(pool))) == (to_integer(old(count(slot(pool)))) - 1) by {
+        have -2147483648 <= (to_integer(old(count(slot(pool)))) - 1) by {
+            deduce(1 <= to_integer(old(count(slot(pool)))));
+        }
+        have (to_integer(old(count(slot(pool)))) - 1) <= 2147483647 by {
+            deduce();
+        }
+        have to_integer(count(slot(pool))) == (to_integer(old(count(slot(pool)))) - 1) by {
+            deduce(-2147483648 <= (to_integer(old(count(slot(pool)))) - 1), (to_integer(old(count(slot(pool)))) - 1) <= 2147483647);
+        }
+        close();
+    }
+    have to_integer(count(item(pool, _))) == (to_integer(old(count(item(pool, _)))) + 1) by {
+        have to_integer(count(item(pool, _))) <= (to_integer(old(count(item(pool, _)))) + 1) by {
+            deduce( at(function.entry, to_integer(pool->capacity)) == at(function.entry,
+                    (to_integer(pool->checked_out) + to_integer(count(slot(pool))))), at(function.entry, to_integer(pool->capacity)) == at(function.entry,
+                    (to_integer((pool->checked_out + 1)) + to_integer((old(count(slot(pool))) -
+                    1)))), to_integer(count(slot(pool))) == (to_integer(old(count(slot(pool)))) - 1), to_integer(old(pool->checked_out)) == to_integer(old(count(item(pool,
+                    _)))), to_integer(pool->checked_out) == to_integer(count(item(pool, _))), to_integer(pool->checked_out) == to_integer(old(pool->checked_out) + 1) );
+        }
+        have (to_integer(old(count(item(pool, _)))) + 1) <= to_integer(count(item(pool, _))) by {
+            deduce( at(function.entry, to_integer(pool->capacity)) == at(function.entry,
+                    (to_integer(pool->checked_out) + to_integer(count(slot(pool))))), at(function.entry, to_integer(pool->capacity)) == at(function.entry,
+                    (to_integer((pool->checked_out + 1)) + to_integer((old(count(slot(pool))) -
+                    1)))), to_integer(count(slot(pool))) == (to_integer(old(count(slot(pool)))) - 1), to_integer(old(pool->checked_out)) == to_integer(old(count(item(pool,
+                    _)))), to_integer(pool->checked_out) == to_integer(count(item(pool, _))), to_integer(pool->checked_out) == to_integer(old(pool->checked_out) + 1) );
+        }
+        deduce( to_integer(count(item(pool, _))) <= (to_integer(old(count(item(pool, _)))) +
+                1), (to_integer(old(count(item(pool, _)))) + 1) <= to_integer(count(item(pool,
+                _))) );
+    }
+    have to_integer(pool->checked_out) == (to_integer(old(pool->checked_out)) + 1) by {
+        close();
+    }
+    close();
+    close();
+    close();
+    close();
+    close();
 }
 void give_back(struct pool* pool, struct payload* p) {
     owns control(pool);
@@ -98,92 +188,154 @@ void give_back(struct pool* pool, struct payload* p) {
     ensures valid_pool(pool);
     ensures p->value == old(p->value);
 } by {
-    open(control(pool)) {
-        have 1 <= count(item(pool, _));
+    with(control(pool)) {
+        have 1 <= to_integer(count(item(pool, _))) by {
+            close();
+        }
         have 1 <= pool->checked_out by {
-            rewrite(pool->checked_out == count(item(pool, _)));
-            assumption();
+            rewrite(to_integer(pool->checked_out), to_integer(count(item(pool, _))));
+            close();
         }
-        have pool->capacity == count(slot(pool)) + pool->checked_out;
-        apply(int32_move_one_from_right_to_left_preserves_sum(
-            pool->capacity, count(slot(pool)), pool->checked_out
-        )) using {
-            0 <= count(slot(pool));
-            1 <= pool->checked_out;
-            pool->capacity == count(slot(pool)) + pool->checked_out;
-        };
-        have 0 < pool->checked_out;
-        have 0 < pool->checked_out;
-        have defined(pool->checked_out + count(slot(pool)));
-        apply(int32_add_to_integer(pool->checked_out, count(slot(pool)))) using {
-            defined(pool->checked_out + count(slot(pool)));
-        };
-        have to_integer(pool->capacity) == to_integer(pool->checked_out) + to_integer(count(slot(pool))) by {
-            rewrite(pool->capacity == pool->checked_out + count(slot(pool)));
-            assumption();
-        }
-        have pool->capacity <= 2147483647;
-        have to_integer(pool->capacity) <= 2147483647 by {
-            apply(int32_less_equal_to_integer(pool->capacity, 2147483647)) using { pool->capacity <= 2147483647; };
-            simp();
-        }
-        have 1 <= to_integer(pool->checked_out) by {
-            apply(int32_less_equal_to_integer(1, pool->checked_out)) using { 1 <= pool->checked_out; };
-            simp();
-        }
-        have to_integer(count(slot(pool))) + 1 <= 2147483647 by {
-            arithmetic_certificate {
-                premise 0: to_integer(pool->capacity) == to_integer(pool->checked_out) + to_integer(count(slot(pool))) => to_integer(pool->capacity) == to_integer(pool->checked_out) + to_integer(count(slot(pool)));
-                scale 0 by -1 => -to_integer(pool->capacity) == -to_integer(pool->checked_out) - to_integer(count(slot(pool)));
-                less_equal_from_equal 1 => -to_integer(pool->capacity) <= -to_integer(pool->checked_out) - to_integer(count(slot(pool)));
-                premise 1: to_integer(pool->capacity) <= 2147483647 => to_integer(pool->capacity) <= 2147483647;
-                add 2, 3 => -to_integer(pool->capacity) + to_integer(pool->capacity) <= -to_integer(pool->checked_out) - to_integer(count(slot(pool))) + 2147483647;
-                premise 2: 1 <= to_integer(pool->checked_out) => 1 <= to_integer(pool->checked_out);
-                add 4, 5 => -to_integer(pool->capacity) + to_integer(pool->capacity) + 1 <= -to_integer(pool->checked_out) - to_integer(count(slot(pool))) + 2147483647 + to_integer(pool->checked_out);
-                conclusion 6;
+        have defined((count(slot(pool)) + 1)) by {
+            have (to_integer(count(slot(pool))) + to_integer(1)) >= -2147483648 by {
+                deduce(0 <= to_integer(count(slot(pool))));
             }
-        }
-        have 0 <= to_integer(count(slot(pool))) by {
-            apply(int32_less_equal_to_integer(0, count(slot(pool)))) using { 0 <= count(slot(pool)); };
-            simp();
-        }
-        have to_integer(count(slot(pool))) + 1 >= -2147483648 by {
-            arithmetic() using { 0 <= to_integer(count(slot(pool))); };
-        }
-        have defined(count(slot(pool)) + 1) by {
-            apply(int32_add_defined_by_integer_bounds(count(slot(pool)), 1)) using {
-                to_integer(count(slot(pool))) + 1 >= -2147483648;
-                to_integer(count(slot(pool))) + 1 <= 2147483647;
-            };
-            simp();
+            have (to_integer(count(slot(pool))) + to_integer(1)) <= 2147483647 by {
+                deduce( at(function.entry, to_integer(pool->capacity)) == at(function.entry,
+                        (to_integer(pool->checked_out) + to_integer(count(slot(pool))))), 1 <= to_integer(pool->checked_out) );
+            }
+            close();
         }
         unfold(item(pool, p));
+        have separate(memory(p->value), memory(pool->checked_out));
+        have p->value == old(p->value) by close();
+        apply(integer::int32_subtract_to_integer(pool->checked_out, 1));
         step();
+        have separate(statement(0).footprint, memory(p->value)) by {
+            deduce(separate(memory(p->value), memory(pool->checked_out)));
+        }
+        have p->value == at(statement(0).entry, p->value) by {
+            preserve(memory(p->value), statement(0));
+        }
+        have p->value == old(p->value) by {
+            rewrite(p->value, at(statement(0).entry, p->value)); close();
+        }
         fold(slot(pool));
-        have pool->capacity == old(pool->capacity);
-        have pool->checked_out == old(pool->checked_out) - 1;
-        have count(slot(pool)) == old(count(slot(pool))) + 1;
         have 0 <= pool->checked_out by {
-            rewrite(pool->checked_out == old(pool->checked_out) - 1);
-            apply(int32_positive_predecessor_is_nonnegative(old(pool->checked_out))) using { 0 < old(pool->checked_out); };
-            assumption();
+            deduce(at(function.entry, 1) <= at(function.entry, pool->checked_out));
         }
-        have pool->checked_out == count(item(pool, _));
-        have 0 <= pool->checked_out by {
-            rewrite(pool->checked_out == old(pool->checked_out) - 1);
-            apply(int32_positive_predecessor_is_nonnegative(old(pool->checked_out))) using { 0 < old(pool->checked_out); };
-            assumption();
+        have to_integer(pool->checked_out) == to_integer(count(item(pool, _))) by {
+            close();
         }
-        have pool->checked_out == count(item(pool, _));
-        have pool->capacity == pool->checked_out + count(slot(pool)) by {
-            rewrite(pool->capacity == old(pool->capacity));
-            rewrite(pool->checked_out == old(pool->checked_out) - 1);
-            rewrite(count(slot(pool)) == old(count(slot(pool))) + 1);
-            rewrite(old(pool->capacity) == (old(count(slot(pool))) + 1) + (old(pool->checked_out) - 1));
-            normalize();
+        have to_integer(pool->capacity) == (to_integer(pool->checked_out) + to_integer(count(slot(pool)))) by {
+            have -2147483648 <= (to_integer(old(pool->checked_out)) - 1) by {
+                deduce(0 <= to_integer(old(pool->checked_out)));
+            }
+            have (to_integer(old(pool->checked_out)) - 1) <= 2147483647 by {
+                deduce();
+            }
+            have to_integer(pool->checked_out) == (to_integer(old(pool->checked_out)) - 1) by {
+                have pool->checked_out == old(pool->checked_out) - 1;
+                rewrite(pool->checked_out, old(pool->checked_out) - 1);
+                close();
+            }
+            have -2147483648 <= (to_integer(old(count(slot(pool)))) + 1) by {
+                deduce(0 <= to_integer(old(count(slot(pool)))));
+            }
+            have (to_integer(old(count(slot(pool)))) + 1) <= 2147483647 by {
+                deduce(to_integer((to_integer(old(count(slot(pool)))) + 1)) <= 2147483647);
+            }
+            have to_integer(count(slot(pool))) == (to_integer(old(count(slot(pool)))) + 1) by {
+                deduce(-2147483648 <= (to_integer(old(count(slot(pool)))) + 1), (to_integer(old(count(slot(pool)))) + 1) <= 2147483647);
+            }
+            have to_integer(pool->capacity) <= (to_integer(pool->checked_out) + to_integer(count(slot(pool)))) by {
+                deduce( at(function.entry, to_integer(pool->capacity)) == at(function.entry,
+                        (to_integer(pool->checked_out) + to_integer(count(slot(pool))))), to_integer(pool->checked_out) == (to_integer(old(pool->checked_out))
+                        - 1), to_integer(count(slot(pool))) == (to_integer(old(count(slot(pool))))
+                        + 1) );
+            }
+            have (to_integer(pool->checked_out) + to_integer(count(slot(pool)))) <= to_integer(pool->capacity) by {
+                deduce( at(function.entry, to_integer(pool->capacity)) == at(function.entry,
+                        (to_integer(pool->checked_out) + to_integer(count(slot(pool))))), to_integer(pool->checked_out) == (to_integer(old(pool->checked_out))
+                        - 1), to_integer(count(slot(pool))) == (to_integer(old(count(slot(pool))))
+                        + 1) );
+            }
+            deduce( to_integer(pool->capacity) <= (to_integer(pool->checked_out) +
+                    to_integer(count(slot(pool)))), (to_integer(pool->checked_out) + to_integer(count(slot(pool)))) <=
+                    to_integer(pool->capacity) );
         }
     }
-    execute(); unfold(valid_pool); simp();
+    step();
+    reveal(valid_pool(pool));
+    close();
+    reveal(valid_pool(pool));
+    have to_integer(count(slot(pool))) == (to_integer(old(count(slot(pool)))) + 1) by {
+        have -2147483648 <= (to_integer(old(count(slot(pool)))) + 1) by {
+            deduce(0 <= to_integer(old(count(slot(pool)))));
+        }
+        have (to_integer(old(count(slot(pool)))) + 1) <= 2147483647 by {
+            deduce(to_integer((to_integer(old(count(slot(pool)))) + 1)) <= 2147483647);
+        }
+        have to_integer(count(slot(pool))) == (to_integer(old(count(slot(pool)))) + 1) by {
+            deduce(-2147483648 <= (to_integer(old(count(slot(pool)))) + 1), (to_integer(old(count(slot(pool)))) + 1) <= 2147483647);
+        }
+        close();
+    }
+    have to_integer(count(item(pool, _))) == (to_integer(old(count(item(pool, _)))) - 1) by {
+        have to_integer(count(item(pool, _))) <= (to_integer(old(count(item(pool, _)))) - 1) by {
+            deduce( at(function.entry, to_integer(pool->capacity)) == at(function.entry,
+                    (to_integer(pool->checked_out) + to_integer(count(slot(pool))))), at(function.entry, to_integer(pool->capacity)) == at(function.entry,
+                    (to_integer((pool->checked_out - 1)) + to_integer((old(count(slot(pool))) +
+                    1)))), to_integer(count(slot(pool))) == (to_integer(old(count(slot(pool)))) + 1), to_integer(old(pool->checked_out)) == to_integer(old(count(item(pool,
+                    _)))), to_integer(pool->checked_out) == to_integer(count(item(pool, _))), to_integer(pool->checked_out) == to_integer(old(pool->checked_out) - 1) );
+        }
+        have (to_integer(old(count(item(pool, _)))) - 1) <= to_integer(count(item(pool, _))) by {
+            deduce( at(function.entry, to_integer(pool->capacity)) == at(function.entry,
+                    (to_integer(pool->checked_out) + to_integer(count(slot(pool))))), at(function.entry, to_integer(pool->capacity)) == at(function.entry,
+                    (to_integer((pool->checked_out - 1)) + to_integer((old(count(slot(pool))) +
+                    1)))), to_integer(count(slot(pool))) == (to_integer(old(count(slot(pool)))) + 1), to_integer(old(pool->checked_out)) == to_integer(old(count(item(pool,
+                    _)))), to_integer(pool->checked_out) == to_integer(count(item(pool, _))), to_integer(pool->checked_out) == to_integer(old(pool->checked_out) - 1) );
+        }
+        deduce( to_integer(count(item(pool, _))) <= (to_integer(old(count(item(pool, _)))) -
+                1), (to_integer(old(count(item(pool, _)))) - 1) <= to_integer(count(item(pool,
+                _))) );
+    }
+    have to_integer(pool->checked_out) == (to_integer(old(pool->checked_out)) - 1) by {
+        close();
+    }
+    have defined((pool->checked_out + count(slot(pool)))) by {
+        have (to_integer(pool->checked_out) + to_integer(count(slot(pool)))) >= -2147483648 by {
+            have 0 <= to_integer(count(slot(pool)));
+            have 0 <= to_integer(pool->checked_out) + to_integer(count(slot(pool))) by {
+                apply(integer::add_le(0, to_integer(pool->checked_out), 0, to_integer(count(slot(pool)))));
+                close();
+            }
+            apply(integer::le_transitive(-2147483648, 0, to_integer(pool->checked_out) + to_integer(count(slot(pool)))));
+        }
+        have (to_integer(pool->checked_out) + to_integer(count(slot(pool)))) <= 2147483647 by {
+            deduce( at(function.entry, to_integer(pool->capacity)) == at(function.entry,
+                    (to_integer((pool->checked_out - 1)) + to_integer((old(count(slot(pool))) +
+                    1)))), to_integer(pool->checked_out) == to_integer(old(pool->checked_out) - 1) );
+        }
+        close();
+    }
+    have to_integer(pool->capacity) == (to_integer(pool->checked_out) + to_integer(count(slot(pool)))) by {
+        close();
+    }
+    have 0 <= pool->checked_out and to_integer(pool->checked_out) == to_integer(count(item(pool, _))) and to_integer(pool->capacity) == (to_integer(pool->checked_out) + to_integer(count(slot(pool)))) by {
+        close();
+    }
+    close();
+    close();
+    close();
+    close();
+    close();
+    have valid_pool(pool) by { reveal(valid_pool(pool)); close(); }
+    close();
+    close();
+    close();
+    close();
+    close();
 }
 void pipeline(struct pool* pool, struct payload* first, struct payload* second) {
  consumes storage(pool);
@@ -197,20 +349,100 @@ void pipeline(struct pool* pool, struct payload* first, struct payload* second) 
  ensures first->value == 11;
  ensures second->value == 22;
 } by {
- step();
- have count(item(pool, _)) == 0;
- have defined(count(item(pool, _)) + 1);
- step();
- have count(item(pool, _)) == 1;
- have defined(count(item(pool, _)) + 1);
- step();
- open(item(pool, first)) { step(); }
- open(item(pool, second)) { step(); }
- have count(item(pool, second)) == 1;
- step();
- have count(item(pool, first)) == 1;
- step();
- execute(); simp();
+    step();
+    have to_integer(count(item(pool, _))) == 0 by {
+        close();
+    }
+    have defined((count(item(pool, _)) + 1)) by {
+        have (to_integer(count(item(pool, _))) + to_integer(1)) >= -2147483648 by {
+            deduce(0 <= to_integer(count(item(pool, _))));
+        }
+        have (to_integer(count(item(pool, _))) + to_integer(1)) <= 2147483647 by {
+            deduce(to_integer(count(item(pool, _))) == 0);
+        }
+        close();
+    }
+    step();
+    have to_integer(count(item(pool, _))) == 1 by {
+        close();
+    }
+    have defined((count(item(pool, _)) + 1)) by {
+        have (to_integer(count(item(pool, _))) + to_integer(1)) >= -2147483648 by {
+            deduce(to_integer(count(item(pool, _))) == 1);
+        }
+        have (to_integer(count(item(pool, _))) + to_integer(1)) <= 2147483647 by {
+            deduce(to_integer(count(item(pool, _))) == 1);
+        }
+        close();
+    }
+    step();
+    with(item(pool, first)) {
+        step();
+        have first->value == 11 by { close(); }
+        // Keep both payload cells visible so the second store's frame is explicit.
+        with(item(pool, second)) {
+            have separate(memory(first->value), memory(second->value)) by { close(); }
+            step();
+            have separate(statement(4).footprint, memory(first->value)) by {
+                deduce(separate(memory(first->value), memory(second->value)));
+            }
+            have first->value == at(statement(4).entry, first->value) by {
+                preserve(memory(first->value), statement(4));
+            }
+            have first->value == 11 by {
+                rewrite(first->value, at(statement(4).entry, first->value));
+                close();
+            }
+            have second->value == 22 by { close(); }
+        }
+    }
+    have to_integer(count(item(pool, second))) == 1 by {
+        close();
+    }
+    with(item(pool, first)) {
+        step();
+    }
+    have to_integer(count(item(pool, first))) == 1 by {
+        close();
+    }
+    have second->value == 22 by { close(); }
+    have first->value == 11 by { close(); }
+    have separate(control(pool), memory(second->value)) by { close(); }
+    have separate(item(pool, first), memory(second->value)) by { close(); }
+    apply(separation::separate_star(control(pool), item(pool, first), memory(second->value)));
+    step();
+    have contains(at(statement(6).entry, control(pool) * item(pool, first)), statement(6).footprint) by { close(); }
+    apply(separation::contains_refl(memory(second->value)));
+    apply(separation::separate_restrict(at(statement(6).entry, control(pool) * item(pool, first)), memory(second->value), statement(6).footprint, memory(second->value)));
+    have first->value == 11 by { close(); }
+    have second->value == at(statement(6).entry, second->value) by {
+        preserve(memory(second->value), statement(6));
+    }
+    have second->value == 22 by {
+        rewrite(second->value, at(statement(6).entry, second->value));
+        close();
+    }
+    step();
+    close();
+    have pool->checked_out == 0 by {
+        close();
+    }
+    have pool->capacity == 2 by {
+        close();
+    }
+    have first->value == 11 by {
+        close();
+    }
+    have second->value == 22 by {
+        close();
+    }
+    close();
+    close();
+    close();
+    close();
+    close();
+    close();
+    close();
 }
 ```
 

@@ -10,9 +10,10 @@ down.
 The store `occupied[i] = 0` writes a guard cell while the window owns the
 element `data[i]` outright, so the iterated fact cannot hold it and the store
 rule opens a hole at `i`. The stored value makes the guard true, so the hole
-stays open until `give(data[i..i + 1])` moves the element back into the fact.
+stays open until `fold(arena_window(data, occupied, capacity, start, end)[i])` moves the element back into the fact.
 The proof then extends the free range by one cell: the new cell from the
-store, the rest transported across it.
+store, the rest preserved explicitly across the decrement and store before
+restoring the slot with indexed `fold`.
 
 `src/surface/tests/expansion_tests.rs` expands this fixture's proof and
 reverifies the result; `click audit` agrees.
@@ -29,8 +30,6 @@ void release_run(int32* data, int32* occupied, int32 capacity, int32 start, int3
 ```
 
 ```click
-import click::machine_integer;
-
 resource arena_cells(data: int32*, occupied: int32*, capacity: int32) {
     owns occupied[0..capacity];
     forall (k: int32) where 0 <= k and k < capacity {
@@ -75,8 +74,8 @@ void release_run(int32* data, int32* occupied, int32 capacity, int32 start, int3
         invariant start <= i;
         decreases i - start;
 
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             let { next: n } = unfold(w);
             have n == i;
             have start < i;
@@ -84,105 +83,92 @@ void release_run(int32* data, int32* occupied, int32 capacity, int32 start, int3
             have end <= capacity;
             have 0 <= start;
             have 0 <= i;
-            mark opened;
+            let opened = statement(2).statement(0).entry;
             step();
             have start <= i by {
-                arithmetic() using {
-                    start < at(opened, i);
-                    0 <= start;
-                };
+                deduce(
+                    start < at(opened, i),
+                    0 <= start
+                );
             }
             have 0 <= i;
             step();
-            give(data[i..i + 1]);
             have forall (k: int32) {
                 i <= k and k < end implies occupied[k] == 0
             } by {
-                intro();
-                intro();
-                if i < k {
-                    apply(int32_increment_upper_bound(i, k)) using { i < k; };
-                    have n <= k by {
-                        rewrite(n == at(opened, i));
-                        assumption();
+                intro() {
+                    intro() {
+                        if i < k {
+                            have to_integer(i + 1) <= to_integer(k);
+                            have n <= k by {
+                                rewrite(n, at(opened, i));
+                                close();
+                            }
+                            have at(opened, occupied[k]) == 0 by {
+                                instantiate(forall (k: int32) {
+                                    n <= k and k < end implies at(opened, occupied[k]) == 0
+                                }, k);
+                                close();
+                            }
+                            have 0 < k;
+                            have 0 <= k;
+                            have k < capacity;
+                            have i < capacity;
+                            have separate(loop(0).statement(0).footprint, memory(occupied[k])) by {
+                                deduce();
+                            }
+                            have at(loop(0).statement(0).exit, occupied[k]) == at(opened, occupied[k]) by {
+                                preserve(memory(occupied[k]), loop(0).statement(0));
+                            }
+                            have i != k by { deduce(i < k); }
+                            have separate(memory(occupied[i]), memory(occupied[k])) by {
+                                apply(click::separation::separate_elements(occupied, i, k));
+                            }
+                            have separate(loop(0).statement(1).footprint, memory(occupied[k])) by {
+                                deduce(separate(memory(occupied[i]), memory(occupied[k])));
+                            }
+                            have occupied[k] == at(loop(0).statement(1).entry, occupied[k]) by {
+                                preserve(memory(occupied[k]), loop(0).statement(1));
+                            }
+                            close();
+                        } else {
+                            have i == k;
+                            have k == i;
+                            rewrite(k, i);
+                            close();
+                        }
                     }
-                    have at(opened, occupied[k]) == 0 by {
-                        instantiate(forall (k: int32) {
-                            n <= k and k < end implies at(opened, occupied[k]) == 0
-                        }, k) using {
-                            n <= k;
-                            k < end;
-                        };
-                        assumption();
-                    }
-                    apply(int32_less_equal_less_than_transitive(0, i, k)) using { 0 <= i; i < k; };
-                    apply(int32_less_than_implies_less_equal(0, k)) using { 0 < k; };
-                    apply(int32_less_than_less_equal_transitive(k, end, capacity)) using {
-                        k < end;
-                        end <= capacity;
-                    };
-                    apply(int32_less_than_transitive(i, k, capacity)) using { i < k; k < capacity; };
-                    transport(
-                        at(opened, occupied[k]) == 0,
-                        occupied[k] == 0
-                    ) using {
-                        at(opened, occupied[k]) == 0;
-                        i < k;
-                        0 <= i;
-                        i < capacity;
-                        0 <= k;
-                        k < capacity;
-                    };
-                    assumption();
-                } else {
-                    have i == k by {
-                        apply(int32_less_equal_and_not_less_than_implies_equal(i, k)) using {
-                            i <= k;
-                            not (i < k);
-                        };
-                    }
-                    have k == i;
-                    rewrite(k == i);
-                    normalize();
                 }
             }
-            have at(opened, i) <= end by assumption();
+            have at(opened, i) <= end by close();
             have i <= end by {
-                apply(int32_nonnegative_predecessor_upper_bound(at(opened, i), end)) using {
-                    0 <= at(opened, i);
-                    at(opened, i) <= end;
-                };
-                assumption();
+                have to_integer(at(opened, i) - 1) <= to_integer(end);
+                close();
             }
+            fold(arena_window(data, occupied, capacity, start, end)[i]);
             let w = fold(arena_window(data, occupied, capacity, start, end), { next: i });
-            have 0 <= 0 - start + at(statement(3).entry, i) - 1 by {
-                arithmetic() using {
-                    start < at(statement(3).entry, i);
-                    0 <= start;
-                };
+            have 0 <= to_integer(0 - start + at(region(3).entry, i) - 1) by {
+                deduce(
+                    start < at(region(3).entry, i),
+                    0 <= start
+                );
             }
-            have 0 - start + at(statement(3).entry, i) - 1
-                < 0 - start + at(statement(3).entry, i) by {
-                arithmetic() using {
-                    start < at(statement(3).entry, i);
-                    0 <= start;
-                };
+            have to_integer(0 - start + at(region(3).entry, i) - 1)
+                < to_integer(0 - start + at(region(3).entry, i)) by {
+                deduce(
+                    start < at(region(3).entry, i),
+                    0 <= start
+                );
             }
-            close_invariants();
         }
     }
-    apply(int32_less_equal_implies_reversed_greater_equal(start, i)) using { start <= i; };
-    apply(int32_greater_equal_and_not_greater_than_implies_equal(i, start)) using {
-        i >= start;
-        not (i > start);
-    };
+    have i >= start;
+    have i == start;
     have w.next == start by {
-        rewrite(w.next == i);
-        rewrite(i == start);
-        normalize();
+        rewrite(w.next, i);
+        rewrite(i, start);
+        close();
     }
-    execute();
-    simp();
 }
 ```
 

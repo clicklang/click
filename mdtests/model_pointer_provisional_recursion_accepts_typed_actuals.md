@@ -19,10 +19,9 @@ void recursive(struct model_node* p, void* q, int32 n) {
 } by {
     if n > 0 {
         step();
-        let { held: held } = step(recursive, {});
-        execute();
+        let { held: held } = step(recursive);
     } else {
-        execute();
+        step_until(function.exit);
         let held = fold(token(), { model: NodeRef::At(p) });
     }
 }

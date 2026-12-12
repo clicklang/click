@@ -20,12 +20,9 @@ int32 first_unsigned(char* p) {
     views p[0..1];
     requires p[0] == 7;
     ensures result == 135;
-} by {
-    execute();
-    simp();
 }
 ```
 
 ```expect
-fail: `ensures result == 135` failed for `first_unsigned.ensures_0`
+fail: `ensures result == 135` failed for `7:5 (in first_unsigned)`
 ```

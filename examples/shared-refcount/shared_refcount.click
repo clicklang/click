@@ -1,5 +1,3 @@
-arithmetic "integer";
-
 target "x86_64-unknown-linux-gnu";
 runtime "modeled-pthread";
 verifying "shared_refcount.c";
@@ -11,6 +9,8 @@ resource control(obj: struct object*) {
     owns obj->refs;
     owns authority(reference(obj));
     owns authority(permit(obj));
+    fact 0 <= refs;
+    fact 0 <= slack;
     fact obj->refs == refs;
     fact refs == count(reference(obj));
     fact slack == count(permit(obj));
@@ -25,26 +25,26 @@ void object_retain(struct object *obj) {
     let { refs: refs, slack: slack } = unfold(state);
     have count(permit(obj)) >= 1;
     have slack == count(permit(obj));
-    have to_integer(1) <= to_integer(slack) by auto();
-    have to_integer(refs) <= to_integer(2) by arithmetic() using {
-        to_integer(refs) + to_integer(slack) == 3;
-        to_integer(1) <= to_integer(slack);
-    };
-    have refs <= 2 by auto();
-    have to_integer(refs + 1) == to_integer(refs) + to_integer(1) by auto();
-    have to_integer(slack - 1) == to_integer(slack) - to_integer(1) by auto();
-    have to_integer(refs + 1) + to_integer(slack - 1) == 3 by arithmetic() using {
-        to_integer(refs + 1) == to_integer(refs) + to_integer(1);
-        to_integer(slack - 1) == to_integer(slack) - to_integer(1);
-        to_integer(refs) + to_integer(slack) == 3;
-    };
+    have to_integer(1) <= to_integer(slack);
+    have to_integer(refs) <= to_integer(2) by deduce(
+        to_integer(refs) + to_integer(slack) == 3,
+        to_integer(1) <= to_integer(slack)
+    );
+    have refs <= 2;
+    have to_integer(refs + 1) == to_integer(refs) + to_integer(1);
+    have to_integer(slack - 1) == to_integer(slack) - to_integer(1);
+    have to_integer(refs + 1) + to_integer(slack - 1) == 3 by deduce(
+        to_integer(refs + 1) == to_integer(refs) + to_integer(1),
+        to_integer(slack - 1) == to_integer(slack) - to_integer(1),
+        to_integer(refs) + to_integer(slack) == 3
+    );
     unfold(permit(obj));
     fold(reference(obj));
     step();
     let restored = fold(control(obj), { refs: refs + 1, slack: slack - 1 });
     step(pthread_mutex_unlock, { access: access, guard: guard, state: restored });
     step();
-    simp();
+    close();
 }
 void object_release(struct object *obj) {
     owns access: mutex_use(&obj->mu, control(obj));
@@ -55,37 +55,37 @@ void object_release(struct object *obj) {
     let { refs: refs, slack: slack } = unfold(state);
     have count(reference(obj)) >= 1;
     have refs == count(reference(obj));
-    have to_integer(1) <= to_integer(refs) by auto();
-    have to_integer(slack) <= to_integer(2) by arithmetic() using {
-        to_integer(refs) + to_integer(slack) == 3;
-        to_integer(1) <= to_integer(refs);
-    };
-    have slack <= 2 by auto();
-    have to_integer(refs - 1) == to_integer(refs) - to_integer(1) by auto();
-    have to_integer(slack + 1) == to_integer(slack) + to_integer(1) by auto();
-    have to_integer(refs - 1) + to_integer(slack + 1) == 3 by arithmetic() using {
-        to_integer(refs - 1) == to_integer(refs) - to_integer(1);
-        to_integer(slack + 1) == to_integer(slack) + to_integer(1);
-        to_integer(refs) + to_integer(slack) == 3;
-    };
+    have to_integer(1) <= to_integer(refs);
+    have to_integer(slack) <= to_integer(2) by deduce(
+        to_integer(refs) + to_integer(slack) == 3,
+        to_integer(1) <= to_integer(refs)
+    );
+    have slack <= 2;
+    have to_integer(refs - 1) == to_integer(refs) - to_integer(1);
+    have to_integer(slack + 1) == to_integer(slack) + to_integer(1);
+    have to_integer(refs - 1) + to_integer(slack + 1) == 3 by deduce(
+        to_integer(refs - 1) == to_integer(refs) - to_integer(1),
+        to_integer(slack + 1) == to_integer(slack) + to_integer(1),
+        to_integer(refs) + to_integer(slack) == 3
+    );
     unfold(reference(obj));
     fold(permit(obj));
     step();
     let restored = fold(control(obj), { refs: refs - 1, slack: slack + 1 });
     step(pthread_mutex_unlock, { access: access, guard: guard, state: restored });
     step();
-    simp();
+    close();
 }
 void* user(void* argument) {
-    owns access: mutex_use(&((struct object*)argument)->mu, control((struct object*)argument));
-    consumes reference((struct object*)argument);
-    produces permit((struct object*)argument);
+    owns access: mutex_use(&(argument as (struct object *))->mu, control(argument as (struct object *)));
+    consumes reference(argument as (struct object *));
+    produces permit(argument as (struct object *));
 } by {
     step();
     step();
     step(object_release, { access: access });
     step();
-    simp();
+    close();
 }
 int32 run() {
     ensures result == -1 or result == 0 or result == 1;
@@ -94,7 +94,7 @@ int32 run() {
     step();
     step();
     step();
-    branch { step(); simp(); } else {}
+    branch { true => { step(); close(); } false => {} }
     step();
     fold(authority(reference(obj)));
     fold(authority(permit(obj)));
@@ -106,36 +106,42 @@ int32 run() {
     step(object_retain, { access: lifetime });
     step();
     branch {
-        step(object_release, { access: lifetime });
-        step(object_release, { access: lifetime });
-        step(pthread_mutex_destroy, { lifetime: lifetime });
-        unfold(control);
-        unfold(permit(obj));
-        unfold(permit(obj));
-        unfold(permit(obj));
-        unfold(authority(reference(obj)));
-        unfold(authority(permit(obj)));
-        step();
-        step();
-        simp();
-    } else {}
+        true => {
+            step(object_release, { access: lifetime });
+            step(object_release, { access: lifetime });
+            step(pthread_mutex_destroy, { lifetime: lifetime });
+            unfold(control);
+            unfold(permit(obj));
+            unfold(permit(obj));
+            unfold(permit(obj));
+            unfold(authority(reference(obj)));
+            unfold(authority(permit(obj)));
+            step();
+            step();
+            close();
+        }
+        false => {}
+    }
     step(object_retain, { access: lifetime });
     step();
     branch {
-        step(object_release, { access: lifetime });
-        step();
-        step(object_release, { access: lifetime });
-        step(pthread_mutex_destroy, { lifetime: lifetime });
-        unfold(control);
-        unfold(permit(obj));
-        unfold(permit(obj));
-        unfold(permit(obj));
-        unfold(authority(reference(obj)));
-        unfold(authority(permit(obj)));
-        step();
-        step();
-        simp();
-    } else {}
+        true => {
+            step(object_release, { access: lifetime });
+            step();
+            step(object_release, { access: lifetime });
+            step(pthread_mutex_destroy, { lifetime: lifetime });
+            unfold(control);
+            unfold(permit(obj));
+            unfold(permit(obj));
+            unfold(permit(obj));
+            unfold(authority(reference(obj)));
+            unfold(authority(permit(obj)));
+            step();
+            step();
+            close();
+        }
+        false => {}
+    }
     step();
     step();
     step(object_release, { access: lifetime });
@@ -148,7 +154,7 @@ int32 run() {
     unfold(authority(permit(obj)));
     step();
     step();
-    simp();
+    close();
 }
 
 int32 run_reverse_join() {
@@ -158,7 +164,7 @@ int32 run_reverse_join() {
     step();
     step();
     step();
-    branch { step(); simp(); } else {}
+    branch { true => { step(); close(); } false => {} }
     step();
     fold(authority(reference(obj)));
     fold(authority(permit(obj)));
@@ -170,36 +176,42 @@ int32 run_reverse_join() {
     step(object_retain, { access: lifetime });
     step();
     branch {
-        step(object_release, { access: lifetime });
-        step(object_release, { access: lifetime });
-        step(pthread_mutex_destroy, { lifetime: lifetime });
-        unfold(control);
-        unfold(permit(obj));
-        unfold(permit(obj));
-        unfold(permit(obj));
-        unfold(authority(reference(obj)));
-        unfold(authority(permit(obj)));
-        step();
-        step();
-        simp();
-    } else {}
+        true => {
+            step(object_release, { access: lifetime });
+            step(object_release, { access: lifetime });
+            step(pthread_mutex_destroy, { lifetime: lifetime });
+            unfold(control);
+            unfold(permit(obj));
+            unfold(permit(obj));
+            unfold(permit(obj));
+            unfold(authority(reference(obj)));
+            unfold(authority(permit(obj)));
+            step();
+            step();
+            close();
+        }
+        false => {}
+    }
     step(object_retain, { access: lifetime });
     step();
     branch {
-        step(object_release, { access: lifetime });
-        step();
-        step(object_release, { access: lifetime });
-        step(pthread_mutex_destroy, { lifetime: lifetime });
-        unfold(control);
-        unfold(permit(obj));
-        unfold(permit(obj));
-        unfold(permit(obj));
-        unfold(authority(reference(obj)));
-        unfold(authority(permit(obj)));
-        step();
-        step();
-        simp();
-    } else {}
+        true => {
+            step(object_release, { access: lifetime });
+            step();
+            step(object_release, { access: lifetime });
+            step(pthread_mutex_destroy, { lifetime: lifetime });
+            unfold(control);
+            unfold(permit(obj));
+            unfold(permit(obj));
+            unfold(permit(obj));
+            unfold(authority(reference(obj)));
+            unfold(authority(permit(obj)));
+            step();
+            step();
+            close();
+        }
+        false => {}
+    }
     step();
     step();
     step(object_release, { access: lifetime });
@@ -212,5 +224,5 @@ int32 run_reverse_join() {
     unfold(authority(permit(obj)));
     step();
     step();
-    simp();
+    close();
 }

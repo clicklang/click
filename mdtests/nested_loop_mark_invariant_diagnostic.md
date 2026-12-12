@@ -1,4 +1,4 @@
-# Loop invariants explain the supported entry snapshot
+# Loop invariants explain the supported entry state
 
 ```c filename=r.c
 int count(void) {
@@ -19,29 +19,26 @@ verifying "r.c";
 int32 count() {
     ensures result == result;
 } by {
-    execute_until(loop(0));
+    step_until(loop(0).entry);
     loop {
         decreases 3 - i;
         invariant i <= 3;
-        preserve by {
+        maintain by {
             mark outer_head;
-            have at(outer_head, i) < 3 by { simp(); }
-            execute_until(loop(1));
+            have at(outer_head, i) < 3 by { close(); }
+            step_until(loop(1).entry);
             loop {
                 decreases 2 - j;
                 invariant j <= 2;
                 invariant at(outer_head, i) < 3;
-                preserve by {
-                    have at(outer_head, i) < 3 by { assumption(); }
-                    execute_until(back_edge());
-                    close_invariants();
+                maintain by {
+                    have at(outer_head, i) < 3 by { close(); }
+                    step_until(loop.back_edge);
                 }
             }
-            execute_until(back_edge());
-            close_invariants();
+            step_until(loop.back_edge);
         }
     }
-    execute(); simp();
 }
 ```
 

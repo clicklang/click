@@ -1,5 +1,3 @@
-arithmetic "integer";
-
 resource service(owner: struct service*) {
     owns *owner;
     owns owner->cell[0..1];
@@ -23,9 +21,17 @@ int32 service_init(struct service* owner, int32 cell[]) {
     ensures owner->cell == cell;
     ensures owner->cell[0] == 0;
 } by {
-    execute();
+    step_until(function.exit);
+    have owner->cell == cell;
+    have owner->phase == 0;
+    have cell[0] == 0;
+    have owner->cell[0] == owner->phase by {
+        rewrite(owner->cell, cell);
+        rewrite(owner->phase, 0);
+        close();
+    }
     fold(service(owner));
-    simp();
+    close();
 }
 
 int32 service_step(struct service* owner) {
@@ -45,18 +51,21 @@ int32 service_step(struct service* owner) {
         fact separate(memory(*owner), memory(owner->cell[0..1]));
         owns *owner;
         owns owner->cell[0..1];
-    } then {
-        step();
-        have owner->cell == old(owner->cell) by auto();
-    } else {
-        step();
-        have owner->cell == old(owner->cell) by auto();
+    } {
+        true => {
+            step();
+            have owner->cell == old(owner->cell);
+        }
+        false => {
+            step();
+            have owner->cell == old(owner->cell);
+        }
     }
     step();
     fold(service(owner));
     observe(service(owner));
     step();
-    simp();
+    close();
 }
 
 int32 service_run(struct service* owner) diverges {
@@ -66,11 +75,10 @@ int32 service_run(struct service* owner) diverges {
     loop diverges {
         invariant 0 <= owner->phase;
         invariant owner->phase <= 1;
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             step();
-            close_invariants();
         }
     }
-    simp();
+    close();
 }

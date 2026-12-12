@@ -22,21 +22,21 @@ authorized resource ticket(pool: int32*, tag: int32) {
 verifying "private_members.c";
 int32 run() { ensures result == 0 or result == 3; } by {
     step(); step(); step(); step();
-    branch { execute(); simp(); } else {}
+    branch { true => { step_until(function.exit); close(); } false => {} }
     step(); step();
     fold(authority(ticket(&pool, _)));
     let first = fold(ticket(&pool, 7), { cell: p, serial: 1 });
     let second = fold(ticket(&pool, 7), { cell: p, serial: 2 });
-    have count(ticket(&pool, _)) == 2 by simp();
-    have count(ticket(&pool, 7)) == 2 by simp();
-    have first.serial == 1 by simp();
-    have second.serial == 2 by simp();
+    have count(ticket(&pool, _)) == 2 by close();
+    have count(ticket(&pool, 7)) == 2 by close();
+    have first.serial == 1 by close();
+    have second.serial == 2 by close();
     unfold(first);
-    have count(ticket(&pool, _)) == 1 by simp();
-    have second.serial == 2 by simp();
+    have count(ticket(&pool, _)) == 1 by close();
+    have second.serial == 2 by close();
     unfold(second);
     unfold(authority(ticket(&pool, _)));
-    execute(); simp();
+    step_until(function.exit); close();
 }
 ```
 

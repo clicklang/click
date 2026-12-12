@@ -1,7 +1,7 @@
-# Post-call resource fields retain their checked snapshot
+# Post-call resource fields retain their checked state
 
-An exact resource-field equality produced by a transported call remains
-source-expressible when it is cited by an arithmetic proof at the call exit.
+An exact resource-field equality produced by a transported call can rewrite
+an arithmetic goal about that field at the call exit.
 
 ```c filename=c_call_binder_transport_arithmetic_resource_field.c
 void increment(int32* state) { }
@@ -18,9 +18,9 @@ void increment(int32* state) {
     ensures first.revision == 1;
 } by {
     unfold(first);
-    execute();
+    step_until(function.exit);
     let first = fold(Counter(), { revision: 1 });
-    simp();
+    close();
 }
 
 void caller(int32* state) {
@@ -28,11 +28,10 @@ void caller(int32* state) {
     ensures c.revision == 1;
 } by {
     step(increment, { first: c });
-    have at(statement(0).exit, c.revision) < 1000 by {
-        arithmetic() using { c.revision == 1; };
+    have at(region(0).exit, c.revision) < 1000 by {
+        rewrite(c.revision, 1);
+        close();
     }
-    execute();
-    simp();
 }
 ```
 

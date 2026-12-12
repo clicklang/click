@@ -16,9 +16,7 @@ void invoke(void (*callback)(int32*), int32* cell, int32 active) {
     requires Buffered(callback);
     owns Cell(cell);
 } by {
-    branch { step(Buffered); } else { step(Buffered); }
-    execute();
-    simp();
+    branch { true => { step(Buffered); } false => { step(Buffered); } }
 }
 ```
 

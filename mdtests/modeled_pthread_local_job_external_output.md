@@ -2,7 +2,7 @@
 
 The job fields are borrowed for the worker's lifetime. Its output pointer
 reaches storage supplied by the caller, so the worker can write the output
-while the job loan stays active. The parent recovers the output at join.
+while the job borrow stays active. The parent recovers the output at join.
 
 ```c filename=modeled_pthread_local_job_external_output.c
 #include <pthread.h>
@@ -33,23 +33,31 @@ runtime "modeled-pthread";
 verifying "modeled_pthread_local_job_external_output.c";
 
 void *worker(void *argument) {
-    views ((struct job *)argument)->output;
-    views ((struct job *)argument)->value;
-    owns ((struct job *)argument)->output[0..1];
-    requires separate(memory(*((struct job *)argument)), memory(((struct job *)argument)->output[0..1]));
-    ensures ((struct job *)argument)->output[0] == ((struct job *)argument)->value;
+    views (argument as (struct job *))->output;
+    views (argument as (struct job *))->value;
+    owns (argument as (struct job *))->output[0..1];
+    requires separate(memory(*(argument as (struct job *))), memory((argument as (struct job *))->output[0..1]));
+    ensures (argument as (struct job *))->output[0] == (argument as (struct job *))->value;
 } by {
-    execute();
-    simp();
+    step();
+    step();
+    have separate(memory((argument as (struct job *))->output[0]), memory((argument as (struct job *))->output)) by { close(); }
+    have separate(memory((argument as (struct job *))->output[0]), memory((argument as (struct job *))->value)) by { close(); }
+    step();
+    have separate(statement(1).footprint, memory((argument as (struct job *))->output)) by { deduce(at(statement(1).entry, separate(memory((argument as (struct job *))->output[0]), memory((argument as (struct job *))->output)))); }
+    have (argument as (struct job *))->output == at(statement(1).entry, (argument as (struct job *))->output) by {
+        preserve(memory((argument as (struct job *))->output), statement(1));
+    }
+    have separate(statement(1).footprint, memory((argument as (struct job *))->value)) by { deduce(at(statement(1).entry, separate(memory((argument as (struct job *))->output[0]), memory((argument as (struct job *))->value)))); }
+    have (argument as (struct job *))->value == at(statement(1).entry, (argument as (struct job *))->value) by { close(); }
+    step_until(function.exit);
+    close();
 }
 
 int run(int output[1]) {
     owns output[0..1];
     ensures result == 0 or result == 1;
     ensures result == 1 implies output[0] == 11;
-} by {
-    execute();
-    simp();
 }
 ```
 

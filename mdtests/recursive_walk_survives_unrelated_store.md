@@ -28,25 +28,24 @@ theorem walk_in_range(next: int32[], n: int32, from: int32, fuel: Nat) {
         0 <= k and k < n implies 0 <= next[k] and next[k] < n
     };
     ensures 0 <= walk(next, from, fuel) and walk(next, from, fuel) < n by {
-        induct(fuel) as ih {
+        let ih = induct(fuel);
+        match fuel {
             Nat::Zero => {
-                unfold(walk(next, from, Nat::Zero));
-                simp();
+                reveal(walk(next, from, Nat::Zero));
+                close();
             }
             Nat::Succ(previous) => {
                 apply(ih(previous));
                 have 0 <= next[walk(next, from, previous)]
                     and next[walk(next, from, previous)] < n by {
+                    have 0 <= (walk(next, from, previous)) and (walk(next, from, previous)) < n;
                     instantiate(forall (k: int32) {
                         0 <= k and k < n implies 0 <= next[k] and next[k] < n
-                    }, walk(next, from, previous)) using {
-                        0 <= walk(next, from, previous);
-                        walk(next, from, previous) < n;
-                    };
-                    assumption();
+                    }, walk(next, from, previous));
+                    close();
                 }
-                unfold(walk(next, from, Nat::Succ(previous)));
-                assumption();
+                reveal(walk(next, from, Nat::Succ(previous)));
+                close();
             }
         }
     }
@@ -65,38 +64,31 @@ theorem walk_frame(a: int32[], b: int32[], n: int32, from: int32, fuel: Nat) {
         0 <= k and k < n implies a[k] == b[k]
     };
     ensures walk(a, from, fuel) == walk(b, from, fuel) by {
-        induct(fuel) as ih {
+        let ih = induct(fuel);
+        match fuel {
             Nat::Zero => {
-                unfold(walk(a, from, Nat::Zero));
-                unfold(walk(b, from, Nat::Zero));
-                normalize();
+                reveal(walk(a, from, Nat::Zero));
+                reveal(walk(b, from, Nat::Zero));
+                close();
             }
             Nat::Succ(previous) => {
                 apply(ih(previous));
-                apply(walk_in_range(a, n, from, previous)) using {
-                    0 <= from;
-                    from < n;
-                    n <= 1073741823;
-                    viewable(a[0..n]);
-                    forall (k: int32) {
-                        0 <= k and k < n implies 0 <= a[k] and a[k] < n
-                    };
-                };
+                apply(walk_in_range(a, n, from, previous));
                 have a[walk(a, from, previous)] == b[walk(a, from, previous)] by {
+                    have 0 <= (walk(a, from, previous)) and (walk(a, from, previous)) < n;
                     instantiate(forall (k: int32) {
                         0 <= k and k < n implies a[k] == b[k]
-                    }, walk(a, from, previous)) using {
-                        0 <= walk(a, from, previous);
-                        walk(a, from, previous) < n;
-                    };
-                    assumption();
+                    }, walk(a, from, previous));
+                    close();
                 }
-                unfold(walk(a, from, Nat::Succ(previous)));
-                unfold(walk(b, from, Nat::Succ(previous)));
-                simp() using {
-                    walk(a, from, previous) == walk(b, from, previous);
-                    a[walk(a, from, previous)] == b[walk(a, from, previous)];
-                };
+                reveal(walk(a, from, Nat::Succ(previous)));
+                rewrite(walk(a, from, Nat::Succ(previous)), a[walk(a, from, previous)]);
+                reveal(walk(b, from, Nat::Succ(previous)));
+                rewrite(walk(b, from, Nat::Succ(previous)), b[walk(b, from, previous)]);
+                deduce(
+                    walk(a, from, previous) == walk(b, from, previous),
+                    a[walk(a, from, previous)] == b[walk(a, from, previous)]
+                );
             }
         }
     }
@@ -110,80 +102,64 @@ void mark(int32 *next, int32 *visited) {
     requires walk(next, 0, Nat::Succ(Nat::Zero)) == 0;
     ensures walk(next, 0, Nat::Succ(Nat::Zero)) == 0;
 } by {
-    mark entry;
-    have at(entry, next[0]) == 0;
+    have at(statement(0).entry, next[0]) == 0;
     step();
-    have at(entry, next[0]) == next[0] by {
-        have at(entry, next[0]) == at(entry, next[0]) by normalize();
-        transport(
-            at(entry, next[0]) == at(entry, next[0]),
-            at(entry, next[0]) == next[0]
-        ) using {
-            at(entry, next[0]) == at(entry, next[0]);
-            separate(memory(next[0..1]), memory(visited[0..1]));
-        };
-        assumption();
+    have separate(statement(0).footprint, memory(next[0])) by {
+        deduce(separate(memory(next[0..1]), memory(visited[0..1])));
     }
+    have next[0] == at(statement(0).entry, next[0]) by {
+        preserve(memory(next[0]), statement(0));
+    }
+    have at(statement(0).entry, next[0]) == next[0] by { close(); }
     have forall (k: int32) {
-        0 <= k and k < 1 implies at(entry, next[k]) == next[k]
+        0 <= k and k < 1 implies at(statement(0).entry, next[k]) == next[k]
     } by {
-        intro();
-        intro();
-        have k == 0 by { arithmetic() using { 0 <= k; k < 1; }; }
-        simp() using { k == 0; at(entry, next[0]) == next[0]; };
+        intro() {
+            intro() {
+                have k == 0 by { deduce(0 <= k, k < 1); }
+                deduce(k == 0, at(statement(0).entry, next[0]) == next[0]);
+            }
+        }
     }
     have forall (k: int32) {
         0 <= k and k < 1 implies
-            0 <= at(entry, next[k]) and at(entry, next[k]) < 1
+            0 <= at(statement(0).entry, next[k]) and at(statement(0).entry, next[k]) < 1
     } by {
-        intro();
-        intro();
-        have k == 0 by { arithmetic() using { 0 <= k; k < 1; }; }
-        have at(entry, next[k]) == 0 by {
-            rewrite(k == 0);
-            assumption();
+        intro() {
+            intro() {
+                have k == 0 by { deduce(0 <= k, k < 1); }
+                have at(statement(0).entry, next[k]) == 0 by {
+                    rewrite(k, 0);
+                    close();
+                }
+                have 0 <= at(statement(0).entry, next[k]) by {
+                    rewrite(at(statement(0).entry, next[k]), 0);
+                    close();
+                }
+                have at(statement(0).entry, next[k]) < 1 by {
+                    rewrite(at(statement(0).entry, next[k]), 0);
+                    close();
+                }
+                close();
+            }
         }
-        have 0 <= at(entry, next[k]) by {
-            arithmetic() using { at(entry, next[k]) == 0; };
-        }
-        have at(entry, next[k]) < 1 by {
-            arithmetic() using { at(entry, next[k]) == 0; };
-        }
-        assumption();
     }
-    have at(entry, viewable(next[0..1]));
-    have viewable(next[0..1]);
+    have at(statement(0).entry, viewable(next[0..1]));
+    have viewable(next[0..1]) by { observe(next[0..1]); }
     have 0 <= 0;
     have 0 < 1;
     have 1 <= 1073741823;
     have 0 <= 1 - 0;
     have 1 - 0 <= 1073741823;
-    apply(walk_frame(at(entry, next), next, 1, 0, Nat::Succ(Nat::Zero))) using {
-        0 <= 0;
-        0 < 1;
-        1 <= 1073741823;
-        at(entry, viewable(next[0..1]));
-        viewable(next[0..1]);
-        forall (k: int32) {
-            0 <= k and k < 1 implies
-                0 <= at(entry, next[k]) and at(entry, next[k]) < 1
-        };
-        forall (k: int32) {
-            0 <= k and k < 1 implies at(entry, next[k]) == next[k]
-        };
-        0 <= 1 - 0;
-        1 - 0 <= 1073741823;
-    };
-    have at(entry, walk(next, 0, Nat::Succ(Nat::Zero))) == 0;
+    apply(walk_frame(at(statement(0).entry, next), next, 1, 0, Nat::Succ(Nat::Zero)));
+    have at(statement(0).entry, walk(next, 0, Nat::Succ(Nat::Zero))) == 0;
     have walk(next, 0, Nat::Succ(Nat::Zero)) == 0 by {
-        simp() using {
-            at(entry, walk(next, 0, Nat::Succ(Nat::Zero))) == 0;
-            walk(at(entry, next), 0, Nat::Succ(Nat::Zero))
-                == walk(next, 0, Nat::Succ(Nat::Zero));
-        };
+        deduce(
+            at(statement(0).entry, walk(next, 0, Nat::Succ(Nat::Zero))) == 0,
+            walk(at(statement(0).entry, next), 0, Nat::Succ(Nat::Zero))
+                == walk(next, 0, Nat::Succ(Nat::Zero))
+        );
     }
-    execute();
-    simp();
 }
 ```
 

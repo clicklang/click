@@ -24,7 +24,7 @@ authorized resource ticket(p: void*) {}
 void* worker(void* argument) {
     consumes authority(ticket(argument));
     requires count(ticket(argument)) == 0;
-} by { unfold(authority(ticket(argument))); execute(); simp(); }
+} by { unfold(authority(ticket(argument))); }
 int32 run(void* p) {
     consumes authority(ticket(p));
     requires count(ticket(p)) == 0;
@@ -32,13 +32,13 @@ int32 run(void* p) {
 } by {
     step();
     step();
-    branch { unfold(authority(ticket(p))); step(); simp(); } else {}
+    branch { true => { unfold(authority(ticket(p))); step(); close(); } false => {} }
     step();
     step();
-    simp();
+    close();
 }
 ```
 
 ```expect
-fail: `worker.contract` setup failed: could not evaluate the contract entry resources: function contract could not be applied: Requires owns authority(ticket(...))
+fail: `8:3 (in worker)` setup failed: could not evaluate the contract entry resources: function contract could not be applied: Requires owns authority(ticket(...))
 ```

@@ -119,7 +119,7 @@ pub(super) fn render_profiles_with_top(
         CategorySection {
             category: TacticCategory::Smart,
             title: "SMART — EXPAND ONLY FROM VERIFIED PROOFS",
-            advice: "A successful hotspot in a fully verified proof is an expansion candidate. In an incomplete run it is diagnostic only. A failed smart search has no certificate; use smaller or explicit simple tactics unless it missed its bound or failed unclearly.",
+            advice: "A smart site runs bounded proof search. A successful hotspot in a fully verified proof is an expansion candidate. In an incomplete run it is diagnostic only. A failed smart search has no certificate. Use smaller or explicit proof steps when the report identifies the missing evidence.",
         },
         thresholds,
         &blocked_expansion_sources,
@@ -309,7 +309,7 @@ pub(super) fn render_profiles_with_top(
             .expect("writing a String cannot fail");
         writeln!(
             output,
-            "  These steps are timed and classified, but the verifier reported a tactic index the surface proof does not have — a certificate the verifier planned itself. Their times above are real; only the location is missing."
+            "  These steps are timed and classified, but their source location could not be resolved, for the reason on each line. A step the verifier generated, such as a certificate it planned itself or a search inside a tactic with no written body, has no written tactic to point at. Any other reason means a written tactic was not found, which is a tool defect worth reporting. Their times above are real; only the location is missing."
         )
         .expect("writing a String cannot fail");
     }
@@ -349,7 +349,7 @@ pub(super) fn render_profiles_with_top(
     } else if has_smart_failure {
         writeln!(
             output,
-            "\nNEXT: decompose the failed or interrupted SMART search into smaller or explicit simple tactics. It produced no certificate, so click-expand is not available; investigate Click only if ordinary verification missed its bound or the failure is not actionable."
+            "\nNEXT: decompose the failed or interrupted SMART search into smaller or explicit proof steps. It produced no certificate, so click-expand is not available; investigate Click only if ordinary verification missed its bound or the failure is not actionable."
         )
         .expect("writing a String cannot fail");
     } else if has_smart_candidate {
@@ -546,6 +546,14 @@ fn render_accounting(output: &mut String, profiles: &[ProjectProfile]) {
             }
         )
         .expect("writing a String cannot fail");
+        if let Some(elapsed) = profile.report_preparation {
+            writeln!(
+                output,
+                "  Report preparation: {}",
+                format_fractional_duration(elapsed)
+            )
+            .expect("writing a String cannot fail");
+        }
         for (label, part) in [
             ("FRONTEND", accounting.frontend),
             ("ENVIRONMENT", accounting.environment),
@@ -895,7 +903,7 @@ fn render_diagnoses(output: &mut String, profiles: &[ProjectProfile]) {
             findings += 1;
             writeln!(
                 output,
-                "    SMART SEARCH LIMIT — no certificate exists to expand; decompose the proof with smaller or explicit simple tactics. Investigate Click only if search missed its bound or failed unclearly."
+                "    SMART SEARCH LIMIT — no certificate exists to expand; decompose the proof with smaller or explicit proof steps. Investigate Click only if search missed its bound or failed unclearly."
             )
             .expect("writing a String cannot fail");
         }
@@ -1031,6 +1039,8 @@ fn render_category(
         )
         .expect("writing a String cannot fail");
         if !step.failed
+            && (step.key.tactic_name != click::instrumentation::IMPLICIT_LOOP_CLOSER_TACTIC
+                || step.loop_closer_has_proof)
             && let (TacticCategory::Smart, Some(position)) =
                 (section.category, step.key.position.clone())
             && !blocked_expansion_sources.contains(&step.key.source_path)
@@ -1073,12 +1083,25 @@ pub(super) fn render_expansion_command(
     } else {
         expanded_artifact_path(&key.source_path)
     };
-    // The implicit `auto` runs at a bare simple tactic, which is not a
+    // The implicit closer runs at a bare simple tactic, which is not a
     // selectable site; expanding its claim writes the proof as a `by`.
-    let target = if key.tactic_name == click::instrumentation::IMPLICIT_AUTO_TACTIC {
+    let target = if key.tactic_name == click::instrumentation::IMPLICIT_SOLVE_TACTIC {
         format!(
             "--claim {} {}",
             shell_quote(&key.claim),
+            shell_quote(&key.source_path.display().to_string())
+        )
+    } else if key.expand_enclosing_claim
+        || key.tactic_name == click::instrumentation::IMPLICIT_LOOP_CLOSER_TACTIC
+    {
+        format!(
+            "--claim {} {}",
+            shell_quote(&format!(
+                "{}:{}:{}",
+                key.source_path.display(),
+                position.line,
+                position.column
+            )),
             shell_quote(&key.source_path.display().to_string())
         )
     } else {

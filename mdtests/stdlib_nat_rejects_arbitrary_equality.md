@@ -2,11 +2,11 @@
 
 ```click
 theorem invalid(a: Nat, b: Nat) {
-    ensures a == b by normalize();
+    ensures a == b by close();
 }
 ```
 
 ```expect
-fail: invalid.ensures_0
+fail: 2:5 (in invalid)
 ```
 

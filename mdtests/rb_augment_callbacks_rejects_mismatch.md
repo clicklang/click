@@ -4,9 +4,10 @@
 and gives it back unchanged. `Rotate` asks for both links of that argument, so
 `dummy_copy` does not satisfy it. Binding it to `.rotate` in the table is
 therefore a proof failure at the caller, where `&dummy_callbacks` has to
-discharge `Rotate(augment->rotate)` by concrete formation from the address the
-initializer named. Nothing about the signature distinguishes the two fields;
-only the contracts do.
+discharge `Rotate(augment->rotate)` from the address the initializer named.
+The proof supplies the contract for each callback at its own address so that
+the call reaches the mismatched rotation field. Both fields have the same
+function signature.
 
 ```c filename=rb_augment_callbacks_mismatch.c
 struct node {
@@ -79,9 +80,6 @@ void dummy_propagate(struct node* node, struct node* stop) {
     requires node != 0;
     views node->left;
     ensures node->left == old(node->left);
-} by {
-    execute();
-    simp();
 }
 
 void dummy_copy(struct node* old, struct node* new) {
@@ -89,9 +87,6 @@ void dummy_copy(struct node* old, struct node* new) {
     requires new != 0;
     views new->left;
     ensures new->left == old(new->left);
-} by {
-    execute();
-    simp();
 }
 
 void dummy_rotate(struct node* old, struct node* new) {
@@ -100,9 +95,6 @@ void dummy_rotate(struct node* old, struct node* new) {
     views new->right;
     ensures new->left == old(new->left);
     ensures new->right == old(new->right);
-} by {
-    execute();
-    simp();
 }
 
 void erase_augmented(struct node* node, struct node* parent,
@@ -117,9 +109,6 @@ void erase_augmented(struct node* node, struct node* parent,
     views parent->right;
     ensures parent->left == old(parent->left);
     ensures parent->right == old(parent->right);
-} by {
-    execute();
-    simp();
 }
 
 void erase_dummy(struct node* node, struct node* parent) {
@@ -133,12 +122,18 @@ void erase_dummy(struct node* node, struct node* parent) {
     ensures parent->left == old(parent->left);
     ensures parent->right == old(parent->right);
 } by {
+    apply(dummy_propagate_contract());
+    apply(dummy_copy_contract());
+    apply(dummy_rotate_contract());
     fold(rb_augment_callbacks_storage(&dummy_callbacks));
-    execute();
-    simp();
+    step();
 }
+
+theorem dummy_propagate_contract() { ensures Propagate(&dummy_propagate) by { reveal(Propagate(&dummy_propagate)); close(); } }
+theorem dummy_copy_contract() { ensures Copy(&dummy_copy) by { reveal(Copy(&dummy_copy)); close(); } }
+theorem dummy_rotate_contract() { ensures Rotate(&dummy_rotate) by { reveal(Rotate(&dummy_rotate)); close(); } }
 ```
 
 ```expect
-fail: function `dummy_copy` does not satisfy named contract `Rotate`
+fail: ->rotate)`
 ```

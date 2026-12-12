@@ -33,16 +33,19 @@ int32 drain(int32 n) {
 } by {
     step();
     branch {
-        have 0 <= level(n) by { unfold(level(n)); simp(); }
-        step();
-        step();
-        simp();
-    } else {}
+        true => {
+            have 0 <= level(n) by { reveal(level(n)); close(); }
+            step();
+            step();
+            close();
+        }
+        false => {}
+    }
     step();
-    simp();
+    close();
 }
 ```
 
 ```expect
-fail: `level(n)` decreases at the recursive call
+fail: unproved obligation: `level(n) < level(n)`
 ```

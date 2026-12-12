@@ -1,5 +1,6 @@
 use super::*;
-use crate::surface::planning::proposition_search::PropositionSearch;
+#[cfg(test)]
+use crate::kernel::{CompareRelation, MachineIntegerType};
 
 #[cfg(test)]
 thread_local! {
@@ -44,7 +45,7 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
         )?;
     }
 
-    let mut contracts = BTreeMap::new();
+    let mut contracts = BinderMap::new();
     for definition in file.contract_definitions() {
         crate::surface::enter_ambient_declaration(definition.name());
         // A contract proposition takes the function value, then one value
@@ -60,9 +61,12 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
         );
     }
 
-    let mut click_function_types = BTreeMap::new();
+    let mut click_function_types = BinderMap::new();
     for definition in &click_function_definitions {
         crate::surface::enter_ambient_declaration(definition.name());
+        if let ClickType::Program(InterfaceType::Slice(element)) = definition.return_type() {
+            crate::surface::diagnostics::record_slice_result_function(definition.name(), *element);
+        }
         generics::validate_type_parameter_list(
             "function",
             definition.name(),
@@ -76,13 +80,23 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
         click_function_types.insert(
             definition.name().to_string(),
             ClickFunctionType {
+                value_parameter: false,
                 type_parameters: definition.type_parameters().to_vec(),
-                parameters: definition.parameters().to_vec(),
+                parameters: definition
+                    .parameters()
+                    .iter()
+                    .map(|parameter| ClickFunctionParameterType {
+                        click_type: parameter.click_type().clone(),
+                        object_pointer_type: parameter.pointer_object_class().map(|class| {
+                            ClickType::from_object_pointer_class(parameter.interface_type(), &class)
+                        }),
+                    })
+                    .collect(),
                 return_type: definition.return_type_with_object_class(),
             },
         );
     }
-    validate_algebraic_type_uses(file, &click_function_types)?;
+    validate_algebraic_type_uses(file, &mut click_function_types)?;
 
     for definition in &resource_definitions {
         crate::surface::enter_ambient_declaration(definition.name());
@@ -123,7 +137,9 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
     let resources = declarations.arities(DeclarationKind::Resource);
     let theorems = declarations.arities(DeclarationKind::Theorem);
     let mut proposition_calls = predicates.clone();
-    proposition_calls.insert("same_object".to_string(), 2);
+    proposition_calls.insert("same_allocation".to_string(), 2);
+    proposition_calls.insert("ieee_eq".to_string(), 2);
+    proposition_calls.insert("little_endian".to_string(), 0);
     proposition_calls.insert("held".to_string(), 1);
     proposition_calls.extend(
         declarations
@@ -135,13 +151,13 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
     let predicate_definition_map = predicate_definitions
         .iter()
         .map(|definition| (definition.name(), definition))
-        .collect::<BTreeMap<_, _>>();
+        .collect();
     let click_function_definition_map = click_function_definitions
         .iter()
         .map(|definition| (definition.name(), definition))
-        .collect::<BTreeMap<_, _>>();
+        .collect();
     let predicate_environment = PredicateEnvironment::new(&predicate_definitions)
-        .with_contracts(file.contract_definitions(), &file.c_function_names);
+        .with_contracts(file.contract_definitions(), &file.program_function_names);
     let click_function_environment = ClickFunctionEnvironment::with_algebraic_types(
         &click_function_definitions,
         &combined_algebraic_type_definitions(file)?,
@@ -150,7 +166,7 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
     let resource_definition_map = resource_definitions
         .iter()
         .map(|definition| (definition.name(), definition))
-        .collect::<BTreeMap<_, _>>();
+        .collect();
     for definition in &resource_definitions {
         crate::surface::enter_ambient_declaration(definition.name());
         validate_resource_definition(
@@ -164,7 +180,11 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
             &click_function_types,
             &predicate_definition_map,
             &click_function_definition_map,
-            SpecDefinitions::new(&predicate_environment, &click_function_environment),
+            SpecDefinitions::of_file(
+                &predicate_environment,
+                &click_function_environment,
+                &file.struct_sizes,
+            ),
         )?;
     }
     reject_composite_resource_cycles(&resource_definitions)?;
@@ -177,10 +197,10 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
             .filter_map(|parameter| {
                 parameter
                     .click_type()
-                    .c_type()
-                    .map(|c_type| (parameter.name().to_string(), c_type))
+                    .interface_type()
+                    .map(|interface_type| (parameter.name().to_string(), interface_type))
             })
-            .collect::<BTreeMap<_, _>>();
+            .collect();
         validate_predicate_calls_in_proposition(
             definition.body(),
             &proposition_calls,
@@ -199,14 +219,22 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
     let mut function_calls = BTreeMap::new();
     for definition in &click_function_definitions {
         crate::surface::enter_ambient_declaration(definition.name());
+        let Some(body) = definition.body() else {
+            function_calls.insert(definition.name().to_string(), BTreeSet::new());
+            continue;
+        };
         validate_click_function_expression(
-            definition.body(),
+            body,
             click_functions,
             &format!("function `{}`", definition.name()),
         )?;
-        validate_c_valued_function_folds(definition, &click_function_types)?;
+        with_function_parameter_types(
+            definition.parameters(),
+            &mut click_function_types,
+            |types| validate_program_valued_function_folds(definition, types),
+        )?;
         let mut calls = BTreeSet::new();
-        collect_click_function_calls(definition.body(), &mut calls);
+        collect_click_function_calls(body, &mut calls);
         function_calls.insert(definition.name().to_string(), calls);
     }
     validate_well_founded_click_recursion(
@@ -238,7 +266,11 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
         .collect::<BTreeSet<_>>();
 
     let mut function_specs = BTreeSet::new();
-    for definition in file.contract_definitions() {
+    for definition in file
+        .contract_definitions()
+        .iter()
+        .chain(file.override_contracts.values())
+    {
         crate::surface::enter_ambient_declaration(definition.name());
         refuse_a_borrow_spelled_as_two_transfers(definition.function_block())?;
         let variables =
@@ -289,9 +321,23 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
         .map(|definition| definition.function_block().clone())
         .collect::<Vec<_>>();
     contract_and_function_blocks.extend(combined_external_function_blocks(file)?);
-    for function in contract_and_function_blocks {
+    let function_blocks = contract_and_function_blocks
+        .iter()
+        .map(|block| (block, false))
+        .chain(
+            file.cpp_virtual_interfaces
+                .values()
+                .chain(file.binding_contracts.written.values())
+                .chain(
+                    file.override_contracts
+                        .values()
+                        .map(ContractDefinition::function_block),
+                )
+                .map(|block| (block, true)),
+        );
+    for (function, internal_interface) in function_blocks {
         crate::surface::enter_ambient_declaration(function.signature().name());
-        if !function_specs.insert(function.signature().name().to_string()) {
+        if !internal_interface && !function_specs.insert(function.signature().name().to_string()) {
             return Err(ClickError::new(format!(
                 "duplicate contract or C function spec `{}`",
                 function.signature().name()
@@ -313,6 +359,13 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
             function_signature_type_environment(function.signature(), false);
         let ensures_type_environment =
             function_signature_type_environment(function.signature(), true);
+        validate_declaration_lambda_bindings(
+            function.ensures(),
+            &requires_type_environment,
+            &BinderSet::new(),
+            &click_function_types,
+            &format!("declaration bindings in `{}`", function.signature().name()),
+        )?;
 
         reject_duplicate_owned_declared_resource_clauses(
             function
@@ -375,10 +428,19 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
                 validate_contract_proposition_names(
                     proposition,
                     &requires_type_environment,
-                    &function.c_object_names,
+                    &function.program_object_names,
                     "requires",
                     &context,
                 )?;
+                refuse_a_local_outside_the_body(proposition, function, &context)?;
+                if proposition_names_a_point_after_entry(proposition) {
+                    return Err(ClickError::new(format!(
+                        "`at(...)` past `function.entry`, and call results or parameters, name \
+                         points of `{}`'s body, which a requirement precedes; they are not \
+                         available in {context}",
+                        function.signature().name()
+                    )));
+                }
                 reject_held_outside_execution(proposition, &context)?;
                 validate_predicate_calls_in_proposition(
                     proposition,
@@ -399,6 +461,27 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
                     &click_function_types,
                     &context,
                 )?;
+                validate_theorem_proposition_expression_types(
+                    proposition,
+                    &requires_type_environment,
+                    &BinderSet::new(),
+                    &click_function_types,
+                    &context,
+                )
+                .map_err(|error| {
+                    if function.is_external() && function.signature().has_abstract_types() {
+                        let name = function.signature().name();
+                        error
+                            .with_context(
+                                crate::surface::verification::generic_interface_abstract_type_context(
+                                    name,
+                                ),
+                            )
+                            .at_declaration(name)
+                    } else {
+                        error
+                    }
+                })?;
             } else if let Requirement::Resource(resource) = requirement {
                 validate_resource_clause(
                     resource,
@@ -419,10 +502,11 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
                     validate_contract_proposition_names(
                         proposition,
                         &ensures_type_environment,
-                        &function.c_object_names,
+                        &function.program_object_names,
                         "ensures",
                         &context,
                     )?;
+                    refuse_a_local_outside_the_body(proposition, function, &context)?;
                     reject_held_outside_execution(proposition, &context)?;
                     validate_predicate_calls_in_proposition(
                         proposition,
@@ -443,38 +527,50 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
                         &click_function_types,
                         &context,
                     )?;
-                    if function.signature().return_type() == C0Type::Void {
-                        // The Integer-aware entry point, not the C-only one.
-                        // A `void` function's `ensures` may name an Integer
-                        // Click function exactly as every other clause may,
-                        // and the C-only validator would type such a
-                        // comparison against C scalars alone and refuse it.
-                        // This validator dispatches the Integer cases and
-                        // hands every remaining shape to that same C
-                        // validator, so the two return types agree.
-                        validate_theorem_proposition_expression_types(
-                            proposition,
-                            &ensures_type_environment,
-                            &BTreeSet::new(),
-                            &click_function_types,
-                            &format!("ensures clause in `{}`", function.signature().name()),
-                        )?;
-                    }
+                    // The Integer-aware entry point, not the C-only one:
+                    // an `ensures` may name an Integer Click function
+                    // exactly as every other clause may, and the C-only
+                    // validator would type such a comparison against C
+                    // scalars alone and refuse it.
+                    validate_theorem_proposition_expression_types(
+                        proposition,
+                        &ensures_type_environment,
+                        &BinderSet::new(),
+                        &click_function_types,
+                        &context,
+                    )
+                    .map_err(|error| {
+                        if function.is_external() && function.signature().has_abstract_types() {
+                            let name = function.signature().name();
+                            error
+                                .with_context(
+                                    crate::surface::verification::generic_interface_abstract_type_context(
+                                        name,
+                                    ),
+                                )
+                                .at_declaration(name)
+                        } else {
+                            error
+                        }
+                    })?;
                 }
-                Ensure::Resource(resource) => validate_resource_clause(
-                    resource,
-                    resources,
-                    &recursive_resources,
-                    click_functions,
-                    &click_function_types,
-                    &ensures_type_environment,
-                    &format!("ensures clause in `{}`", function.signature().name()),
-                )?,
+                Ensure::Resource(resource) => {
+                    let context = format!("ensures clause in `{}`", function.signature().name());
+                    validate_resource_clause(
+                        resource,
+                        resources,
+                        &recursive_resources,
+                        click_functions,
+                        &click_function_types,
+                        &ensures_type_environment,
+                        &context,
+                    )?
+                }
             }
         }
 
-        refuse_a_place_returned_twice(&function)?;
-        refuse_a_borrow_spelled_as_two_transfers(&function)?;
+        refuse_a_place_returned_twice(function)?;
+        refuse_a_borrow_spelled_as_two_transfers(function)?;
 
         if function.ensures().is_empty()
             && function.exceptional_ensures().is_empty()
@@ -499,16 +595,16 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
 /// and match arms). Calls have their own declaration checks; qualified C
 /// objects are resolved by the source-aware parser rather than this scope.
 fn validate_contract_proposition_names(
-    proposition: &ClickProposition,
-    variables: &BTreeMap<String, C0Type>,
-    c_objects: &BTreeSet<String>,
+    proposition: &SyntaxProposition,
+    variables: &BinderMap<InterfaceType>,
+    program_objects: &BTreeSet<String>,
     clause: &str,
     context: &str,
 ) -> Result<(), ClickError> {
     let mut names = BTreeSet::new();
     crate::surface::lowering::collect_click_proposition_referenced_names(proposition, &mut names);
     if let Some(name) = names.iter().find(|name| {
-        !variables.contains_key(*name) && !c_objects.contains(*name) && !name.contains("::")
+        !variables.contains_key(*name) && !program_objects.contains(*name) && !name.contains("::")
     }) {
         if name == "result" && clause == "ensures" {
             return Err(ClickError::new(format!(
@@ -521,6 +617,40 @@ fn validate_contract_proposition_names(
         )));
     }
     Ok(())
+}
+
+/// A block-scope local exists only while the body runs: a clause reads it
+/// at a point of the body, under `at(...)`, never bare at entry or exit.
+fn refuse_a_local_outside_the_body(
+    proposition: &SyntaxProposition,
+    function: &FunctionBlock,
+    context: &str,
+) -> Result<(), ClickError> {
+    if function.local_object_names.is_empty() {
+        return Ok(());
+    }
+    let parameters = function
+        .signature()
+        .parameters()
+        .iter()
+        .map(|parameter| parameter.name())
+        .collect::<BTreeSet<_>>();
+    match crate::surface::proposition_current_names(proposition)
+        .into_iter()
+        .find(|name| {
+            // A bare `result` is the contract's result, never a local
+            // the body happens to name `result`.
+            name != "result"
+                && function.local_object_names.contains(name)
+                && !parameters.contains(name.as_str())
+        }) {
+        Some(name) => Err(ClickError::new(format!(
+            "`{name}` is a local of `{}`, which exists only while its body runs; \
+             read it at a point of the body, as `at(statement(i).exit, {name})`, in {context}",
+            function.signature().name()
+        ))),
+        None => Ok(()),
+    }
 }
 
 /// A function cannot hand back two owners of one place. `owns X` already
@@ -562,7 +692,7 @@ fn refuse_a_place_returned_twice(function: &FunctionBlock) -> Result<(), ClickEr
             }
             let fixed_place = [&left.base, &left.start, &left.end]
                 .into_iter()
-                .all(c_expression_reads_no_memory);
+                .all(program_expression_reads_no_memory);
             if !same_state && !fixed_place {
                 continue;
             }
@@ -648,11 +778,11 @@ fn resource_names_one_place_at_entry_and_exit(resource: &ResourceClause) -> bool
     let fixed_segment = |segment: &ContractSegment| {
         [&segment.base, &segment.start, &segment.end]
             .into_iter()
-            .all(c_expression_reads_no_memory)
+            .all(program_expression_reads_no_memory)
     };
-    let fixed_expression = |expression: &ContractExpression| {
-        contract_expression_as_c_fragment(expression)
-            .is_some_and(|expression| c_expression_reads_no_memory(&expression))
+    let fixed_expression = |expression: &SyntaxTerm| {
+        contract_expression_as_program_expression(expression)
+            .is_some_and(|expression| program_expression_reads_no_memory(&expression))
     };
     match resource {
         ResourceClause::OwnMemory(segment) => fixed_segment(segment),
@@ -683,21 +813,28 @@ fn resource_names_one_place_at_entry_and_exit(resource: &ResourceClause) -> bool
 
 /// Whether an expression is built from parameters and constants alone, so
 /// that it denotes the same value at a function's entry and exit.
-pub(in crate::surface) fn c_expression_reads_no_memory(expression: &CExpression) -> bool {
+pub(in crate::surface) fn program_expression_reads_no_memory(
+    expression: &ProgramExpression,
+) -> bool {
     match expression {
-        CExpression::Variable(_) | CExpression::Value(_) => true,
-        CExpression::Add(left, right)
-        | CExpression::Subtract(left, right)
-        | CExpression::Multiply(left, right) => {
-            c_expression_reads_no_memory(left) && c_expression_reads_no_memory(right)
+        ProgramExpression::Variable(_) | ProgramExpression::Value(_) => true,
+        ProgramExpression::Add(left, right)
+        | ProgramExpression::Subtract(left, right)
+        | ProgramExpression::Multiply(left, right) => {
+            program_expression_reads_no_memory(left) && program_expression_reads_no_memory(right)
         }
-        CExpression::PointerOffsetBytes { pointer, .. }
-        | CExpression::Subobject { pointer, .. } => c_expression_reads_no_memory(pointer),
-        CExpression::Cast { expression, .. } => c_expression_reads_no_memory(expression),
+        ProgramExpression::PointerOffsetBytes { pointer, .. }
+        | ProgramExpression::Subobject { pointer, .. } => {
+            program_expression_reads_no_memory(pointer)
+        }
+        ProgramExpression::Cast { expression, .. } => {
+            program_expression_reads_no_memory(expression)
+        }
         // `&q[i]` is an address computed from `q` and `i`; nothing is loaded.
-        CExpression::AddressOf(place) => match place.as_ref() {
-            CExpression::Index(base, index) => {
-                c_expression_reads_no_memory(base) && c_expression_reads_no_memory(index)
+        ProgramExpression::AddressOf(place) => match place.as_ref() {
+            ProgramExpression::Index(base, index) => {
+                program_expression_reads_no_memory(base)
+                    && program_expression_reads_no_memory(index)
             }
             _ => false,
         },
@@ -706,18 +843,18 @@ pub(in crate::surface) fn c_expression_reads_no_memory(expression: &CExpression)
 }
 
 fn validate_contract_applications_in_proposition(
-    proposition: &ClickProposition,
-    contracts: &BTreeMap<String, C0Type>,
-    variables: &BTreeMap<String, C0Type>,
-    click_functions: &BTreeMap<String, ClickFunctionType>,
+    proposition: &SyntaxProposition,
+    contracts: &BinderMap<InterfaceType>,
+    variables: &BinderMap<InterfaceType>,
+    click_functions: &BinderMap<ClickFunctionType>,
     context: &str,
 ) -> Result<(), ClickError> {
     let mut pending = vec![(proposition, variables)];
     while let Some((proposition, variables)) = pending.pop() {
         match proposition {
-            ClickProposition::And(left, right)
-            | ClickProposition::Or(left, right)
-            | ClickProposition::Implies(left, right) => {
+            SyntaxProposition::And(left, right)
+            | SyntaxProposition::Or(left, right)
+            | SyntaxProposition::Implies(left, right) => {
                 pending.push((right, variables));
                 pending.push((left, variables));
             }
@@ -736,14 +873,15 @@ fn validate_contract_applications_in_proposition(
 }
 
 fn validate_contract_applications_in_proposition_one(
-    proposition: &ClickProposition,
-    contracts: &BTreeMap<String, C0Type>,
-    variables: &BTreeMap<String, C0Type>,
-    click_functions: &BTreeMap<String, ClickFunctionType>,
+    proposition: &SyntaxProposition,
+    contracts: &BinderMap<InterfaceType>,
+    variables: &BinderMap<InterfaceType>,
+    click_functions: &BinderMap<ClickFunctionType>,
     context: &str,
 ) -> Result<(), ClickError> {
     match proposition {
-        ClickProposition::PredicateCall { name, arguments } => {
+        SyntaxProposition::Value(_) => Ok(()),
+        SyntaxProposition::PredicateCall { name, arguments } => {
             if name == "held" {
                 let [mutex] = arguments.as_slice() else {
                     return Err(ClickError::new(format!(
@@ -753,17 +891,24 @@ fn validate_contract_applications_in_proposition_one(
                 };
                 let actual =
                     infer_contract_expression_type(mutex, variables, click_functions, context)?;
-                if !actual.is_some_and(C0Type::is_object_pointer) {
+                if !actual.is_some_and(InterfaceType::is_object_pointer) {
                     return Err(ClickError::new(format!(
                         "held expects a mutex pointer in {context}"
                     )));
                 }
                 return Ok(());
             }
-            if name == "same_object" {
+            if name == "little_endian" {
+                return if arguments.is_empty() {
+                    Ok(())
+                } else {
+                    Err(ClickError::new("little_endian expects no arguments"))
+                };
+            }
+            if name == "same_allocation" {
                 let [left, right] = arguments.as_slice() else {
                     return Err(ClickError::new(format!(
-                        "same_object expects two pointer arguments in {context}, got {}",
+                        "same_allocation expects two pointer arguments in {context}, got {}",
                         arguments.len()
                     )));
                 };
@@ -774,10 +919,13 @@ fn validate_contract_applications_in_proposition_one(
                         click_functions,
                         context,
                     )?;
-                    if !actual.is_some_and(C0Type::is_object_pointer) {
+                    if !actual.is_some_and(InterfaceType::is_object_pointer) {
                         return Err(ClickError::new(format!(
-                            "same_object expects pointer arguments in {context}, got {}",
-                            actual.map_or_else(|| "an unknown type".to_string(), describe_c0_type)
+                            "same_allocation expects pointer arguments in {context}, got {}",
+                            actual.map_or_else(
+                                || "an unknown type".to_string(),
+                                describe_interface_type
+                            )
                         )));
                     }
                 }
@@ -800,7 +948,8 @@ fn validate_contract_applications_in_proposition_one(
                 if actual.is_some_and(|actual| actual.is_pointer()) {
                     return Err(ClickError::new(format!(
                         "contract `{name}` value parameters are scalars, got {} in {context}",
-                        actual.map_or_else(|| "an unknown type".to_string(), describe_c0_type)
+                        actual
+                            .map_or_else(|| "an unknown type".to_string(), describe_interface_type)
                     )));
                 }
             }
@@ -818,15 +967,15 @@ fn validate_contract_applications_in_proposition_one(
             if actual != Some(*expected) {
                 return Err(ClickError::new(format!(
                     "contract `{name}` expects {}, got {} in {context}",
-                    describe_c0_type(*expected),
-                    actual.map_or_else(|| "an unknown type".to_string(), describe_c0_type),
+                    describe_interface_type(*expected),
+                    actual.map_or_else(|| "an unknown type".to_string(), describe_interface_type),
                 )));
             }
             Ok(())
         }
-        ClickProposition::And(left, right)
-        | ClickProposition::Or(left, right)
-        | ClickProposition::Implies(left, right) => {
+        SyntaxProposition::And(left, right)
+        | SyntaxProposition::Or(left, right)
+        | SyntaxProposition::Implies(left, right) => {
             validate_contract_applications_in_proposition(
                 left,
                 contracts,
@@ -842,8 +991,8 @@ fn validate_contract_applications_in_proposition_one(
                 context,
             )
         }
-        ClickProposition::Not(body)
-        | ClickProposition::At {
+        SyntaxProposition::Not(body)
+        | SyntaxProposition::At {
             proposition: body, ..
         } => validate_contract_applications_in_proposition(
             body,
@@ -852,22 +1001,26 @@ fn validate_contract_applications_in_proposition_one(
             click_functions,
             context,
         ),
-        ClickProposition::ForAll {
-            click_type: c_type,
+        SyntaxProposition::ForAll {
+            click_type: interface_type,
             name,
             body,
             ..
         }
-        | ClickProposition::Exists {
-            click_type: c_type,
+        | SyntaxProposition::Exists {
+            click_type: interface_type,
             name,
             body,
             ..
         } => {
             let mut variables = variables.clone();
-            match c_type {
-                ClickType::C(c_type) | ClickType::CObjectPointer { c_type, .. } => {
-                    variables.insert(name.clone(), *c_type);
+            match interface_type {
+                ClickType::Resource => {
+                    variables.remove(name);
+                }
+                ClickType::Program(interface_type)
+                | ClickType::CObjectPointer { interface_type, .. } => {
+                    variables.insert(name.clone(), *interface_type);
                 }
                 ClickType::Integer => {
                     variables.remove(name);
@@ -875,7 +1028,7 @@ fn validate_contract_applications_in_proposition_one(
                 ClickType::Algebraic(_) => {
                     variables.remove(name);
                 }
-                ClickType::Parameter(_) => {
+                ClickType::Proposition | ClickType::Function { .. } | ClickType::Parameter(_) => {
                     return Err(ClickError::new(
                         "this quantifier binder type is not supported",
                     ));
@@ -889,10 +1042,10 @@ fn validate_contract_applications_in_proposition_one(
                 context,
             )
         }
-        ClickProposition::RangeAll { item, body, .. }
-        | ClickProposition::RangeAny { item, body, .. } => {
+        SyntaxProposition::RangeAll { item, body, .. }
+        | SyntaxProposition::RangeAny { item, body, .. } => {
             let mut variables = variables.clone();
-            variables.insert(item.clone(), C0Type::Int32);
+            variables.insert(item.clone(), InterfaceType::Int32);
             validate_contract_applications_in_proposition(
                 body,
                 contracts,
@@ -901,12 +1054,14 @@ fn validate_contract_applications_in_proposition_one(
                 context,
             )
         }
-        ClickProposition::Comparison { .. }
-        | ClickProposition::FloatClassification { .. }
-        | ClickProposition::Separate { .. }
-        | ClickProposition::Contains { .. }
-        | ClickProposition::Loadable { .. }
-        | ClickProposition::Defined { .. } => Ok(()),
+        SyntaxProposition::Comparison { .. }
+        | SyntaxProposition::FloatClassification { .. }
+        | SyntaxProposition::Separate { .. }
+        | SyntaxProposition::ResourceViewable { .. }
+        | SyntaxProposition::Contains { .. }
+        | SyntaxProposition::Loadable { .. }
+        | SyntaxProposition::Defined { .. }
+        | SyntaxProposition::IsA { .. } => Ok(()),
     }
 }
 
@@ -934,31 +1089,31 @@ pub(in crate::surface) fn theorem_resource_conclusion_refusal(theorem_name: &str
 }
 
 fn reject_held_outside_execution(
-    proposition: &ClickProposition,
+    proposition: &SyntaxProposition,
     context: &str,
 ) -> Result<(), ClickError> {
     let mut pending = vec![proposition];
     while let Some(current) = pending.pop() {
         match current {
-            ClickProposition::PredicateCall { name, .. } if name == "held" => {
+            SyntaxProposition::PredicateCall { name, .. } if name == "held" => {
                 return Err(ClickError::new(format!(
                     "`held` describes the current execution path and cannot appear in {context}"
                 )));
             }
-            ClickProposition::And(left, right)
-            | ClickProposition::Or(left, right)
-            | ClickProposition::Implies(left, right) => {
+            SyntaxProposition::And(left, right)
+            | SyntaxProposition::Or(left, right)
+            | SyntaxProposition::Implies(left, right) => {
                 pending.push(left);
                 pending.push(right);
             }
-            ClickProposition::Not(body)
-            | ClickProposition::At {
+            SyntaxProposition::Not(body)
+            | SyntaxProposition::At {
                 proposition: body, ..
             }
-            | ClickProposition::ForAll { body, .. }
-            | ClickProposition::Exists { body, .. }
-            | ClickProposition::RangeAll { body, .. }
-            | ClickProposition::RangeAny { body, .. } => pending.push(body),
+            | SyntaxProposition::ForAll { body, .. }
+            | SyntaxProposition::Exists { body, .. }
+            | SyntaxProposition::RangeAll { body, .. }
+            | SyntaxProposition::RangeAny { body, .. } => pending.push(body),
             _ => {}
         }
     }
@@ -968,9 +1123,9 @@ fn reject_held_outside_execution(
 fn validate_theorem_definition(
     theorem: &TheoremDefinition,
     predicates: &BTreeMap<String, usize>,
-    contracts: &BTreeMap<String, C0Type>,
+    contracts: &BinderMap<InterfaceType>,
     click_functions: &BTreeMap<String, usize>,
-    click_function_types: &BTreeMap<String, ClickFunctionType>,
+    click_function_types: &BinderMap<ClickFunctionType>,
 ) -> Result<(), ClickError> {
     if theorem.ensures().is_empty() {
         return Err(ClickError::new(format!(
@@ -980,6 +1135,18 @@ fn validate_theorem_definition(
     }
 
     let variables = theorem_type_environment(theorem);
+    validate_declaration_lambda_bindings(
+        theorem.ensures(),
+        &variables,
+        &theorem
+            .parameters()
+            .iter()
+            .filter(|parameter| matches!(parameter.click_type(), ClickType::Integer))
+            .map(|parameter| parameter.name().to_string())
+            .collect(),
+        click_function_types,
+        &format!("declaration bindings in theorem `{}`", theorem.name()),
+    )?;
     for requirement in theorem.requires() {
         let Some(proposition) = requirement.theorem_proposition() else {
             return Err(ClickError::new(theorem_resource_clause_refusal(
@@ -1067,9 +1234,9 @@ fn validate_resource_definition<'a>(
     resources: &BTreeMap<String, usize>,
     recursive_resources: &BTreeSet<String>,
     predicates: &BTreeMap<String, usize>,
-    contracts: &BTreeMap<String, C0Type>,
+    contracts: &BinderMap<InterfaceType>,
     click_functions: &BTreeMap<String, usize>,
-    click_function_types: &BTreeMap<String, ClickFunctionType>,
+    click_function_types: &BinderMap<ClickFunctionType>,
     predicate_definitions: &BTreeMap<&str, &PredicateDefinition>,
     click_function_definitions: &BTreeMap<&str, &ClickFunctionDefinition>,
     spec_definitions: SpecDefinitions<'_>,
@@ -1136,14 +1303,14 @@ fn validate_resource_definition<'a>(
             spec_definitions,
         );
     }
-    let mut variables = definition
+    let mut variables: BinderMap<InterfaceType> = definition
         .parameters()
         .iter()
-        .map(|parameter| (parameter.name().to_string(), parameter.c_type()))
-        .collect::<BTreeMap<_, _>>();
+        .map(|parameter| (parameter.name().to_string(), parameter.interface_type()))
+        .collect();
     for witness in composite_body.witnesses() {
         if variables
-            .insert(witness.name().to_string(), witness.c_type())
+            .insert(witness.name().to_string(), witness.interface_type())
             .is_some()
         {
             return Err(ClickError::new(format!(
@@ -1282,8 +1449,8 @@ fn validate_resource_definition<'a>(
 fn validate_iterated_resource_clauses(
     definition: &ResourceDefinition,
     composite_body: &CompositeResourceBody,
-    variables: &BTreeMap<String, C0Type>,
-    click_function_types: &BTreeMap<String, ClickFunctionType>,
+    variables: &BinderMap<InterfaceType>,
+    click_function_types: &BinderMap<ClickFunctionType>,
     predicate_definitions: &BTreeMap<&str, &PredicateDefinition>,
     click_function_definitions: &BTreeMap<&str, &ClickFunctionDefinition>,
     spec_definitions: SpecDefinitions<'_>,
@@ -1309,7 +1476,7 @@ fn validate_iterated_resource_clauses(
             definition.name(),
             crate::surface::lowering::describe_iterated_clause(clause)
         );
-        let index = clause.binder.as_str();
+        let index = &clause.binder;
         if variables.contains_key(index)
             || composite_body
                 .fields
@@ -1322,6 +1489,21 @@ fn validate_iterated_resource_clauses(
         }
         let shape = crate::surface::lowering::iterated_clause_shape(clause)
             .map_err(|message| ClickError::new(format!("{context}: {message}")))?;
+        // The range counts indices: its bounds are integers.
+        for bound in [&shape.lower, &shape.upper] {
+            let bound = SyntaxTerm::ProgramExpression(bound.clone());
+            if let Some(bound_type) =
+                infer_contract_expression_type(&bound, variables, click_function_types, &context)?
+                && (bound_type.to_kernel_type().is_pointer() || type_is_float(bound_type))
+            {
+                return Err(ClickError::new(format!(
+                    "{context}: the index range bound `{}` has type `{}`; `{index}` ranges over integers",
+                    crate::surface::diagnostics::describe_contract_expression(&bound),
+                    describe_interface_type(bound_type)
+                ))
+                .with_kind(crate::surface::ClickErrorKind::Type));
+            }
+        }
         let guard = shape.guard.as_ref().ok_or_else(|| {
             ClickError::new(format!(
                 "{context}: an unguarded clause is the plain range `owns base[lo..hi]`"
@@ -1337,7 +1519,7 @@ fn validate_iterated_resource_clauses(
         // a fold consumes both from one context, where owned memory is a
         // partition, so no cell is ever held twice.
         let mut scoped = variables.clone();
-        scoped.insert(index.to_string(), C0Type::Int32);
+        scoped.insert(index, InterfaceType::Int32);
         let clause_guard = clause
             .guard
             .as_ref()
@@ -1357,18 +1539,18 @@ fn validate_iterated_resource_clauses(
                 )));
             }
         }
-        if let ClickProposition::Comparison { left, right, .. } = clause_guard {
+        if let SyntaxProposition::Comparison { left, right, .. } = clause_guard {
             for side in [left, right] {
                 let Some(ty) =
                     infer_contract_expression_type(side, &scoped, click_function_types, &context)?
                 else {
                     continue;
                 };
-                if ty != C0Type::Int32 {
+                if ty != InterfaceType::Int32 {
                     return Err(ClickError::new(format!(
                         "{context}: the guard compares `int32` cells in this slice, but `{}` has type `{}`",
                         crate::surface::diagnostics::describe_contract_expression(side),
-                        describe_c0_type(ty)
+                        describe_interface_type(ty)
                     )));
                 }
             }
@@ -1377,11 +1559,11 @@ fn validate_iterated_resource_clauses(
         // as the bounded fact `forall k. range implies guard` and ask the
         // same read-authority check a body fact gets. A guard over a cell the
         // body does not own could change while the resource is folded.
-        let guard_fact = ClickProposition::ForAll {
-            click_type: ClickType::C(C0Type::Int32),
-            name: index.to_string(),
+        let guard_fact = SyntaxProposition::ForAll {
+            click_type: ClickType::Program(InterfaceType::Int32),
+            name: index.to_string().into(),
             written_name: None,
-            body: Box::new(ClickProposition::Implies(
+            body: Box::new(SyntaxProposition::Implies(
                 Box::new(clause.range.clone()),
                 Box::new(clause_guard.clone()),
             )),
@@ -1389,7 +1571,7 @@ fn validate_iterated_resource_clauses(
         let no_values = BTreeMap::new();
         let guard_fact = crate::surface::lowering::substitute_click_proposition_in(
             &guard_fact,
-            &crate::surface::lowering::ContractSubstitutions::with_body_fields_as_c_names(
+            &crate::surface::lowering::ContractSubstitutions::with_body_fields_as_program_names(
                 &no_values,
             ),
         )
@@ -1428,7 +1610,7 @@ fn resource_body_fields_as_parameters(
         return Ok(None);
     };
     let (scalar, other): (Vec<_>, Vec<_>) = body.fields.iter().cloned().partition(|field| {
-        matches!(field.click_type, ClickType::C(_))
+        matches!(field.click_type, ClickType::Program(_))
             && !definition
                 .parameters()
                 .iter()
@@ -1438,7 +1620,7 @@ fn resource_body_fields_as_parameters(
         return Ok(None);
     }
     let no_values = BTreeMap::new();
-    let substitutions = ContractSubstitutions::with_body_fields_as_c_names(&no_values);
+    let substitutions = ContractSubstitutions::with_body_fields_as_program_names(&no_values);
     let mut parameters = definition.parameters.clone();
     parameters.extend(scalar.iter().map(|field| FunctionParameter {
         name: field.name.clone(),
@@ -1487,10 +1669,12 @@ fn resource_body_fields_as_parameters(
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ResourceFactRead {
-    base: CExpression,
-    index: CExpression,
+    base: ProgramExpression,
+    index: ProgramExpression,
     expression: String,
-    enclosing_range: Option<(CExpression, CExpression)>,
+    enclosing_range: Option<(ProgramExpression, ProgramExpression)>,
+    /// The bytes a typed read reaches from its base, when it is one.
+    extent: Option<crate::kernel::AccessExtent>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1508,8 +1692,8 @@ struct ResourceFactReadAuthorityAnalysis {
 fn validate_resource_fact_memory_read_authority(
     definition: &ResourceDefinition,
     composite_body: &CompositeResourceBody,
-    fact: &ClickProposition,
-    prior_facts: &[&ClickProposition],
+    fact: &SyntaxProposition,
+    prior_facts: &[&SyntaxProposition],
     predicate_definitions: &BTreeMap<&str, &PredicateDefinition>,
     click_function_definitions: &BTreeMap<&str, &ClickFunctionDefinition>,
     spec_definitions: SpecDefinitions<'_>,
@@ -1532,9 +1716,9 @@ fn validate_resource_fact_memory_read_authority(
     for (index, witness) in composite_body.witnesses().iter().enumerate() {
         values.insert(
             witness.name().to_string(),
-            crate::kernel::CValue::typed_pointer(
-                crate::kernel::Pointer::symbolic(crate::kernel::Variable(4_100_000 + index as u64)),
-                witness.c_type().to_kernel_type(),
+            crate::kernel::ProgramValue::typed_pointer(
+                crate::kernel::Address::symbolic(crate::kernel::Variable(4_100_000 + index as u64)),
+                witness.interface_type().to_kernel_type(),
             ),
         );
     }
@@ -1544,7 +1728,7 @@ fn validate_resource_fact_memory_read_authority(
         .map(|parameter| {
             (
                 parameter.name().to_string(),
-                parameter.c_type(),
+                parameter.interface_type(),
                 parameter.struct_name().map(str::to_string),
             )
         })
@@ -1552,13 +1736,13 @@ fn validate_resource_fact_memory_read_authority(
             composite_body
                 .witnesses()
                 .iter()
-                .map(|witness| (witness.name().to_string(), witness.c_type(), None)),
+                .map(|witness| (witness.name().to_string(), witness.interface_type(), None)),
         )
         .collect::<Vec<_>>();
     let arguments = bound_names
         .iter()
         .map(|(name, _, _)| {
-            CExpression::Value(
+            ProgramExpression::value(
                 values
                     .get(name)
                     .expect("resource parameter value should exist")
@@ -1571,50 +1755,72 @@ fn validate_resource_fact_memory_read_authority(
         .map(|(name, _, _)| {
             (
                 name.clone(),
-                ContractExpression::CFragment(CExpression::Variable(name.clone())),
+                SyntaxTerm::ProgramExpression(ProgramExpression::Variable((name.clone()).into())),
             )
         })
-        .collect::<BTreeMap<_, _>>();
+        .collect();
     let validation_parameters = bound_names
         .iter()
-        .map(|(name, c_type, struct_name)| {
-            syntax::C0Parameter::new(*c_type, name.clone(), struct_name.clone())
+        .map(|(name, interface_type, struct_name)| {
+            crate::languages::interface::ImportedParameter::new(
+                *interface_type,
+                name.clone(),
+                struct_name.clone(),
+            )
         })
         .collect::<Vec<_>>();
-    let (memory, _) = instantiate_composite_resource_body_resources(
-        definition.name(),
-        composite_body,
-        &substitutions,
-        ParameterBinding::new(&validation_parameters, &arguments),
-        CMemory::new(),
-    )
+    // A contained resource's formation domains are part of the assumed body
+    // while checking its fact declarations. Actual fold/use still owes them.
+    // Set up one root before lowering the body and use it for declared facts.
+    let root = crate::kernel::ExecutionState::new().with_memory(SymbolicMemory::new());
+    let (materialized, formation) = crate::surface::proof::probe_open_obligations(|| {
+        instantiate_composite_resource_body_resources(
+            definition.name(),
+            composite_body,
+            &substitutions,
+            ParameterBinding::new(&validation_parameters, &arguments),
+            &root,
+            &PureFactContext::new(),
+        )
+    });
+    let (memory, _) = materialized
     .map_err(|message| {
         ClickError::new(format!(
             "resource `{}` could not materialize contained memory while validating facts: {message}",
             definition.name()
         ))
     })?;
-    let array_refs = pure_theorem_array_refs(definition.parameters(), &values, &memory);
-    let mut scalar_assumptions = Vec::new();
+    let state = root.with_materialized_memory_at_current_point(memory);
+    let at = state.program_point();
+    let array_refs = pure_theorem_array_refs(definition.parameters(), &values, &at);
+    let mut scalar_assumptions = formation
+        .recorded
+        .into_iter()
+        .map(|debt| ResourceFactScalarAssumption {
+            source: format!("resource `{}` body formation", definition.name()),
+            proposition: debt.proposition,
+        })
+        .collect::<Vec<_>>();
     for body_fact in prior_facts {
         collect_resource_fact_scalar_assumptions_from_proposition(
             body_fact,
             predicate_definitions,
             ContractEnvironment::new(&values, &array_refs),
-            &memory,
+            &at,
             spec_definitions,
             &mut Vec::new(),
             &mut scalar_assumptions,
             definition.name(),
         )?;
     }
-    let empty_memory = CMemory::new();
-    let empty_array_refs = pure_theorem_array_refs(definition.parameters(), &values, &empty_memory);
+    let empty_memory = SymbolicMemory::new();
+    let empty_at = crate::kernel::ProgramPoint::starting_at(&empty_memory);
+    let empty_array_refs = pure_theorem_array_refs(definition.parameters(), &values, &empty_at);
     collect_resource_fact_scalar_assumptions_from_proposition(
         fact,
         predicate_definitions,
         ContractEnvironment::new(&values, &empty_array_refs),
-        &empty_memory,
+        &empty_at,
         spec_definitions,
         &mut Vec::new(),
         &mut scalar_assumptions,
@@ -1631,7 +1837,7 @@ fn validate_resource_fact_memory_read_authority(
             composite_body.contains(),
             &assumptions,
             ContractEnvironment::new(&values, &array_refs),
-            &memory,
+            &at,
             spec_definitions,
         );
         if !analysis.covered {
@@ -1647,28 +1853,30 @@ fn validate_resource_fact_memory_read_authority(
 }
 
 fn collect_resource_fact_scalar_assumptions_from_proposition(
-    proposition: &ClickProposition,
+    proposition: &SyntaxProposition,
     predicate_definitions: &BTreeMap<&str, &PredicateDefinition>,
     contract_environment: ContractEnvironment<'_>,
-    memory: &CMemory,
+    at: &crate::kernel::ProgramPoint,
     spec_definitions: SpecDefinitions<'_>,
     visited_predicates: &mut Vec<String>,
     assumptions: &mut Vec<ResourceFactScalarAssumption>,
     resource_name: &str,
 ) -> Result<(), ClickError> {
     match proposition {
-        ClickProposition::Comparison { .. }
-        | ClickProposition::FloatClassification { .. }
-        | ClickProposition::Loadable { .. }
-        | ClickProposition::Defined { .. } => {
+        SyntaxProposition::Value(_) => Ok(()),
+        SyntaxProposition::Comparison { .. }
+        | SyntaxProposition::FloatClassification { .. }
+        | SyntaxProposition::Loadable { .. }
+        | SyntaxProposition::Defined { .. }
+        | SyntaxProposition::IsA { .. } => {
             let source = describe_click_proposition(proposition);
-            let state = CState::new().with_memory(memory.clone());
+            let state = ExecutionState::at_point(at);
             if let Ok(proposition) =
                 crate::surface::proof::lower_fixed_state_proposition_through_kernel(
                     proposition,
                     &PureFactContext::new(),
                     contract_environment,
-                    FixedStateFrame::new(&state, &state, None, &RecordedSnapshots::new()),
+                    FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
                     spec_definitions,
                 )
             {
@@ -1679,25 +1887,27 @@ fn collect_resource_fact_scalar_assumptions_from_proposition(
             }
             Ok(())
         }
-        ClickProposition::At { proposition, .. } => {
+        SyntaxProposition::At { proposition, .. } => {
             collect_resource_fact_scalar_assumptions_from_proposition(
                 proposition,
                 predicate_definitions,
                 contract_environment,
-                memory,
+                at,
                 spec_definitions,
                 visited_predicates,
                 assumptions,
                 resource_name,
             )
         }
-        ClickProposition::Separate { .. } | ClickProposition::Contains { .. } => Ok(()),
-        ClickProposition::And(left, right) => {
+        SyntaxProposition::Separate { .. }
+        | SyntaxProposition::ResourceViewable { .. }
+        | SyntaxProposition::Contains { .. } => Ok(()),
+        SyntaxProposition::And(left, right) => {
             collect_resource_fact_scalar_assumptions_from_proposition(
                 left,
                 predicate_definitions,
                 contract_environment,
-                memory,
+                at,
                 spec_definitions,
                 visited_predicates,
                 assumptions,
@@ -1707,14 +1917,14 @@ fn collect_resource_fact_scalar_assumptions_from_proposition(
                 right,
                 predicate_definitions,
                 contract_environment,
-                memory,
+                at,
                 spec_definitions,
                 visited_predicates,
                 assumptions,
                 resource_name,
             )
         }
-        ClickProposition::PredicateCall { name, arguments } => {
+        SyntaxProposition::PredicateCall { name, arguments } => {
             let Some(definition) = predicate_definitions.get(name.as_str()) else {
                 return Ok(());
             };
@@ -1735,7 +1945,7 @@ fn collect_resource_fact_scalar_assumptions_from_proposition(
                 &body,
                 predicate_definitions,
                 contract_environment,
-                memory,
+                at,
                 spec_definitions,
                 visited_predicates,
                 assumptions,
@@ -1744,13 +1954,13 @@ fn collect_resource_fact_scalar_assumptions_from_proposition(
             visited_predicates.pop();
             result
         }
-        ClickProposition::Or(_, _)
-        | ClickProposition::Not(_)
-        | ClickProposition::Implies(_, _)
-        | ClickProposition::ForAll { .. }
-        | ClickProposition::Exists { .. }
-        | ClickProposition::RangeAll { .. }
-        | ClickProposition::RangeAny { .. } => Ok(()),
+        SyntaxProposition::Or(_, _)
+        | SyntaxProposition::Not(_)
+        | SyntaxProposition::Implies(_, _)
+        | SyntaxProposition::ForAll { .. }
+        | SyntaxProposition::Exists { .. }
+        | SyntaxProposition::RangeAll { .. }
+        | SyntaxProposition::RangeAny { .. } => Ok(()),
     }
 }
 
@@ -1766,7 +1976,7 @@ struct ResourceFunctionReadEffects {
 }
 
 fn collect_resource_fact_reads_from_proposition(
-    proposition: &ClickProposition,
+    proposition: &SyntaxProposition,
     predicate_definitions: &BTreeMap<&str, &PredicateDefinition>,
     click_function_definitions: &BTreeMap<&str, &ClickFunctionDefinition>,
     visited_predicates: &mut Vec<String>,
@@ -1775,27 +1985,7 @@ fn collect_resource_fact_reads_from_proposition(
     resource_name: &str,
 ) -> Result<(), ClickError> {
     match proposition {
-        ClickProposition::Comparison { left, right, .. } => {
-            collect_resource_fact_reads_from_contract_expression(
-                left,
-                predicate_definitions,
-                click_function_definitions,
-                visited_predicates,
-                visited_functions,
-                reads,
-                resource_name,
-            )?;
-            collect_resource_fact_reads_from_contract_expression(
-                right,
-                predicate_definitions,
-                click_function_definitions,
-                visited_predicates,
-                visited_functions,
-                reads,
-                resource_name,
-            )
-        }
-        ClickProposition::FloatClassification { expression, .. } => {
+        SyntaxProposition::Value(expression) => {
             collect_resource_fact_reads_from_contract_expression(
                 expression,
                 predicate_definitions,
@@ -1806,7 +1996,39 @@ fn collect_resource_fact_reads_from_proposition(
                 resource_name,
             )
         }
-        ClickProposition::Separate { left, right } => {
+
+        SyntaxProposition::Comparison { left, right, .. } => {
+            collect_resource_fact_reads_from_contract_expression(
+                left,
+                predicate_definitions,
+                click_function_definitions,
+                visited_predicates,
+                visited_functions,
+                reads,
+                resource_name,
+            )?;
+            collect_resource_fact_reads_from_contract_expression(
+                right,
+                predicate_definitions,
+                click_function_definitions,
+                visited_predicates,
+                visited_functions,
+                reads,
+                resource_name,
+            )
+        }
+        SyntaxProposition::FloatClassification { expression, .. } => {
+            collect_resource_fact_reads_from_contract_expression(
+                expression,
+                predicate_definitions,
+                click_function_definitions,
+                visited_predicates,
+                visited_functions,
+                reads,
+                resource_name,
+            )
+        }
+        SyntaxProposition::Separate { left, right } => {
             collect_resource_fact_reads_from_resource_subject(
                 left,
                 predicate_definitions,
@@ -1826,7 +2048,18 @@ fn collect_resource_fact_reads_from_proposition(
                 resource_name,
             )
         }
-        ClickProposition::Contains { parent, child } => {
+        SyntaxProposition::ResourceViewable { resource } => {
+            collect_resource_fact_reads_from_resource_subject(
+                resource,
+                predicate_definitions,
+                click_function_definitions,
+                visited_predicates,
+                visited_functions,
+                reads,
+                resource_name,
+            )
+        }
+        SyntaxProposition::Contains { parent, child } => {
             collect_resource_fact_reads_from_resource_subject(
                 parent,
                 predicate_definitions,
@@ -1846,7 +2079,7 @@ fn collect_resource_fact_reads_from_proposition(
                 resource_name,
             )
         }
-        ClickProposition::Loadable { segment } => {
+        SyntaxProposition::Loadable { segment } => {
             collect_resource_fact_reads_from_contract_segment(
                 segment,
                 predicate_definitions,
@@ -1857,18 +2090,20 @@ fn collect_resource_fact_reads_from_proposition(
                 resource_name,
             )
         }
-        ClickProposition::Defined { expression } => {
-            collect_resource_fact_reads_from_contract_expression(
-                expression,
-                predicate_definitions,
-                click_function_definitions,
-                visited_predicates,
-                visited_functions,
-                reads,
-                resource_name,
-            )
-        }
-        ClickProposition::At { proposition, .. } => collect_resource_fact_reads_from_proposition(
+        SyntaxProposition::Defined { expression }
+        | SyntaxProposition::IsA {
+            pointer: expression,
+            ..
+        } => collect_resource_fact_reads_from_contract_expression(
+            expression,
+            predicate_definitions,
+            click_function_definitions,
+            visited_predicates,
+            visited_functions,
+            reads,
+            resource_name,
+        ),
+        SyntaxProposition::At { proposition, .. } => collect_resource_fact_reads_from_proposition(
             proposition,
             predicate_definitions,
             click_function_definitions,
@@ -1877,9 +2112,9 @@ fn collect_resource_fact_reads_from_proposition(
             reads,
             resource_name,
         ),
-        ClickProposition::And(left, right)
-        | ClickProposition::Or(left, right)
-        | ClickProposition::Implies(left, right) => {
+        SyntaxProposition::And(left, right)
+        | SyntaxProposition::Or(left, right)
+        | SyntaxProposition::Implies(left, right) => {
             collect_resource_fact_reads_from_proposition(
                 left,
                 predicate_definitions,
@@ -1899,7 +2134,7 @@ fn collect_resource_fact_reads_from_proposition(
                 resource_name,
             )
         }
-        ClickProposition::Not(body) | ClickProposition::Exists { body, .. } => {
+        SyntaxProposition::Not(body) | SyntaxProposition::Exists { body, .. } => {
             collect_resource_fact_reads_from_proposition(
                 body,
                 predicate_definitions,
@@ -1910,13 +2145,13 @@ fn collect_resource_fact_reads_from_proposition(
                 resource_name,
             )
         }
-        ClickProposition::ForAll {
+        SyntaxProposition::ForAll {
             click_type,
             name,
             body,
             ..
         } => {
-            if let ClickProposition::Implies(antecedent, consequent) = body.as_ref() {
+            if let SyntaxProposition::Implies(antecedent, consequent) = body.as_ref() {
                 collect_resource_fact_reads_from_proposition(
                     antecedent,
                     predicate_definitions,
@@ -1938,7 +2173,7 @@ fn collect_resource_fact_reads_from_proposition(
                 )?;
                 if let Some((start, end)) = quantified_index_interval(body, name, click_type) {
                     for read in &mut reads[first_consequent_read..] {
-                        if read.index == CExpression::Variable(name.clone()) {
+                        if read.index == ProgramExpression::Variable((name.clone()).into()) {
                             read.enclosing_range = Some((start.clone(), end.clone()));
                         }
                     }
@@ -1956,7 +2191,7 @@ fn collect_resource_fact_reads_from_proposition(
                 )
             }
         }
-        ClickProposition::RangeAll {
+        SyntaxProposition::RangeAll {
             start,
             end,
             item,
@@ -1991,24 +2226,24 @@ fn collect_resource_fact_reads_from_proposition(
                 reads,
                 resource_name,
             )?;
-            let start = contract_expression_as_c_fragment(start).ok_or_else(|| {
+            let start = contract_expression_as_program_expression(start).ok_or_else(|| {
                 ClickError::new(format!(
                     "resource `{resource_name}` range fact has a non-C start"
                 ))
             })?;
-            let end = contract_expression_as_c_fragment(end).ok_or_else(|| {
+            let end = contract_expression_as_program_expression(end).ok_or_else(|| {
                 ClickError::new(format!(
                     "resource `{resource_name}` range fact has a non-C end"
                 ))
             })?;
             for read in &mut reads[first_body_read..] {
-                if read.index == CExpression::Variable(item.clone()) {
+                if read.index == ProgramExpression::Variable((item.clone()).into()) {
                     read.enclosing_range = Some((start.clone(), end.clone()));
                 }
             }
             Ok(())
         }
-        ClickProposition::RangeAny {
+        SyntaxProposition::RangeAny {
             start, end, body, ..
         } => {
             collect_resource_fact_reads_from_contract_expression(
@@ -2039,7 +2274,7 @@ fn collect_resource_fact_reads_from_proposition(
                 resource_name,
             )
         }
-        ClickProposition::PredicateCall { name, arguments } => {
+        SyntaxProposition::PredicateCall { name, arguments } => {
             for argument in arguments {
                 collect_resource_fact_reads_from_contract_expression(
                     argument,
@@ -2087,43 +2322,61 @@ fn collect_resource_fact_reads_from_proposition(
 /// none: `k < len` over `k: uint64` confines `k` to `0u64..len`. The upper
 /// bound must still come from the guard.
 fn quantified_index_interval(
-    body: &ClickProposition,
-    name: &str,
+    body: &SyntaxProposition,
+    name: &SurfaceBinder,
     binder_type: &ClickType,
-) -> Option<(CExpression, CExpression)> {
-    let ClickProposition::Implies(antecedent, _) = body else {
+) -> Option<(ProgramExpression, ProgramExpression)> {
+    let SyntaxProposition::Implies(antecedent, _) = body else {
         return None;
     };
     fn visit(
-        proposition: &ClickProposition,
-        name: &str,
-        lower: &mut Option<CExpression>,
-        upper: &mut Option<CExpression>,
+        proposition: &SyntaxProposition,
+        name: &SurfaceBinder,
+        lower: &mut Option<ProgramExpression>,
+        upper: &mut Option<ProgramExpression>,
     ) {
         match proposition {
-            ClickProposition::And(left, right) => {
+            SyntaxProposition::And(left, right) => {
                 visit(left, name, lower, upper);
                 visit(right, name, lower, upper);
             }
-            ClickProposition::Comparison {
+            SyntaxProposition::Comparison {
                 left,
                 operator,
                 right,
             } => {
+                // A comparison of two exact observations bounds the index as
+                // the native comparison of the observed values does:
+                // `to_integer(k) < to_integer(len + 1u64)` is `k < len + 1u64`.
+                fn observed(expression: &SyntaxTerm) -> Option<&SyntaxTerm> {
+                    match expression {
+                        SyntaxTerm::Call { name, arguments } if name == "to_integer" => {
+                            match arguments.as_slice() {
+                                [argument] => Some(argument),
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    }
+                }
+                let (left, right) = match (observed(left), observed(right)) {
+                    (Some(left), Some(right)) => (left, right),
+                    _ => (left, right),
+                };
                 let variable =
-                    ContractExpression::CFragment(CExpression::Variable(name.to_string()));
+                    SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.kernel_name()));
                 match operator {
                     ComparisonOperator::LessEqual if right == &variable => {
-                        *lower = contract_expression_as_c_fragment(left);
+                        *lower = contract_expression_as_program_expression(left);
                     }
                     ComparisonOperator::GreaterEqual if left == &variable => {
-                        *lower = contract_expression_as_c_fragment(right);
+                        *lower = contract_expression_as_program_expression(right);
                     }
                     ComparisonOperator::LessThan if left == &variable => {
-                        *upper = contract_expression_as_c_fragment(right);
+                        *upper = contract_expression_as_program_expression(right);
                     }
                     ComparisonOperator::GreaterThan if right == &variable => {
-                        *upper = contract_expression_as_c_fragment(left);
+                        *upper = contract_expression_as_program_expression(left);
                     }
                     _ => {}
                 }
@@ -2140,14 +2393,16 @@ fn quantified_index_interval(
 
 /// The zero of an unsigned binder's type, spelled as the matching typed
 /// literal, or `None` for a type whose values may be negative.
-fn unsigned_binder_zero(binder_type: &ClickType) -> Option<CExpression> {
-    let value = match binder_type.c_type()? {
-        C0Type::UInt8 => CValue::UInt8(Bitvector32Term::Constant(0)),
-        C0Type::UInt32 => CValue::UInt32(Bitvector32Term::Constant(0)),
-        C0Type::UInt64(_) => CValue::UInt64(Bitvector32Term::UInt64Constant(0)),
+fn unsigned_binder_zero(binder_type: &ClickType) -> Option<ProgramExpression> {
+    let value = match binder_type.interface_type()? {
+        InterfaceType::UInt8 => crate::kernel::uint8(0),
+        InterfaceType::UInt32 => crate::kernel::uint32(OldMachineTerm::uint32_constant(0)),
+        InterfaceType::UInt64(_) => {
+            return Some(crate::kernel::program_expression::uint64_literal(0));
+        }
         _ => return None,
     };
-    Some(CExpression::Value(value))
+    Some(ProgramExpression::value(value))
 }
 
 fn collect_resource_fact_reads_from_contract_segment(
@@ -2161,7 +2416,7 @@ fn collect_resource_fact_reads_from_contract_segment(
 ) -> Result<(), ClickError> {
     for expression in [&segment.base, &segment.start, &segment.end] {
         collect_resource_fact_reads_from_contract_expression(
-            &ContractExpression::CFragment(expression.clone()),
+            &SyntaxTerm::ProgramExpression(expression.clone()),
             predicate_definitions,
             click_function_definitions,
             visited_predicates,
@@ -2183,6 +2438,41 @@ fn collect_resource_fact_reads_from_resource_subject(
     resource_name: &str,
 ) -> Result<(), ClickError> {
     match resource {
+        ResourceSubject::At { resource, .. } => collect_resource_fact_reads_from_resource_subject(
+            resource,
+            predicate_definitions,
+            click_function_definitions,
+            visited_predicates,
+            visited_functions,
+            reads,
+            resource_name,
+        ),
+        ResourceSubject::Emp => Ok(()),
+        ResourceSubject::Star(left, right) => {
+            collect_resource_fact_reads_from_resource_subject(
+                left,
+                predicate_definitions,
+                click_function_definitions,
+                visited_predicates,
+                visited_functions,
+                reads,
+                resource_name,
+            )?;
+            collect_resource_fact_reads_from_resource_subject(
+                right,
+                predicate_definitions,
+                click_function_definitions,
+                visited_predicates,
+                visited_functions,
+                reads,
+                resource_name,
+            )
+        }
+        ResourceSubject::Footprint(_)
+        | ResourceSubject::ParameterObject { .. }
+        | ResourceSubject::Parameter { .. }
+        | ResourceSubject::Instance { .. }
+        | ResourceSubject::Captured { .. } => Ok(()),
         ResourceSubject::Memory(segment) => collect_resource_fact_reads_from_contract_segment(
             segment,
             predicate_definitions,
@@ -2192,8 +2482,36 @@ fn collect_resource_fact_reads_from_resource_subject(
             reads,
             resource_name,
         ),
+        ResourceSubject::SavedMemory { base, start, end } => {
+            for argument in [base, start].into_iter().chain(end.iter()) {
+                collect_resource_fact_reads_from_contract_expression(
+                    argument,
+                    predicate_definitions,
+                    click_function_definitions,
+                    visited_predicates,
+                    visited_functions,
+                    reads,
+                    resource_name,
+                )?;
+            }
+            Ok(())
+        }
         ResourceSubject::Declared { arguments, .. } => {
             for argument in arguments {
+                collect_resource_fact_reads_from_contract_expression(
+                    argument,
+                    predicate_definitions,
+                    click_function_definitions,
+                    visited_predicates,
+                    visited_functions,
+                    reads,
+                    resource_name,
+                )?;
+            }
+            Ok(())
+        }
+        ResourceSubject::Authority(protected) => {
+            for argument in crate::surface::authority_subject_arguments(protected) {
                 collect_resource_fact_reads_from_contract_expression(
                     argument,
                     predicate_definitions,
@@ -2210,7 +2528,7 @@ fn collect_resource_fact_reads_from_resource_subject(
 }
 
 fn collect_resource_fact_reads_from_contract_expression(
-    expression: &ContractExpression,
+    expression: &SyntaxTerm,
     predicate_definitions: &BTreeMap<&str, &PredicateDefinition>,
     click_function_definitions: &BTreeMap<&str, &ClickFunctionDefinition>,
     visited_predicates: &mut Vec<String>,
@@ -2219,22 +2537,51 @@ fn collect_resource_fact_reads_from_contract_expression(
     resource_name: &str,
 ) -> Result<(), ClickError> {
     match expression {
-        ContractExpression::IntegerLiteral(_) => Ok(()),
-        ContractExpression::CUnary { operand: inner, .. } | ContractExpression::Negate(inner) => {
+        SyntaxTerm::IntegerContext(value) => collect_resource_fact_reads_from_contract_expression(
+            value,
+            predicate_definitions,
+            click_function_definitions,
+            visited_predicates,
+            visited_functions,
+            reads,
+            resource_name,
+        ),
+
+        SyntaxTerm::Proposition(proposition) => collect_resource_fact_reads_from_proposition(
+            proposition,
+            predicate_definitions,
+            click_function_definitions,
+            visited_predicates,
+            visited_functions,
+            reads,
+            resource_name,
+        ),
+        SyntaxTerm::Resource(_) => Ok(()),
+        SyntaxTerm::RegionResult(_)
+        | SyntaxTerm::RegionAllocation(_)
+        | SyntaxTerm::RegionParameter { .. } => Ok(()),
+        SyntaxTerm::Lambda { body, .. } => collect_resource_fact_reads_from_contract_expression(
+            body,
+            predicate_definitions,
+            click_function_definitions,
+            visited_predicates,
+            visited_functions,
+            reads,
+            resource_name,
+        ),
+        SyntaxTerm::Apply {
+            function,
+            arguments,
+        } => {
             collect_resource_fact_reads_from_contract_expression(
-                inner,
+                function,
                 predicate_definitions,
                 click_function_definitions,
                 visited_predicates,
                 visited_functions,
                 reads,
                 resource_name,
-            )
-        }
-        ContractExpression::ResourceField(_)
-        | ContractExpression::AlgebraicVariable { .. }
-        | ContractExpression::Binding(_) => Ok(()),
-        ContractExpression::AlgebraicConstructor { arguments, .. } => {
+            )?;
             for argument in arguments {
                 collect_resource_fact_reads_from_contract_expression(
                     argument,
@@ -2248,7 +2595,37 @@ fn collect_resource_fact_reads_from_contract_expression(
             }
             Ok(())
         }
-        ContractExpression::AlgebraicMatch { scrutinee, arms } => {
+
+        SyntaxTerm::IntegerLiteral(_) => Ok(()),
+        SyntaxTerm::CUnary { operand: inner, .. }
+        | SyntaxTerm::MemoryLoad { pointer: inner, .. }
+        | SyntaxTerm::Negate(inner) => collect_resource_fact_reads_from_contract_expression(
+            inner,
+            predicate_definitions,
+            click_function_definitions,
+            visited_predicates,
+            visited_functions,
+            reads,
+            resource_name,
+        ),
+        SyntaxTerm::ResourceField(_)
+        | SyntaxTerm::AlgebraicVariable { .. }
+        | SyntaxTerm::Binding(_) => Ok(()),
+        SyntaxTerm::AlgebraicConstructor { arguments, .. } => {
+            for argument in arguments {
+                collect_resource_fact_reads_from_contract_expression(
+                    argument,
+                    predicate_definitions,
+                    click_function_definitions,
+                    visited_predicates,
+                    visited_functions,
+                    reads,
+                    resource_name,
+                )?;
+            }
+            Ok(())
+        }
+        SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
             collect_resource_fact_reads_from_contract_expression(
                 scrutinee,
                 predicate_definitions,
@@ -2271,7 +2648,7 @@ fn collect_resource_fact_reads_from_contract_expression(
             }
             Ok(())
         }
-        ContractExpression::SequenceLiteral(elements) => {
+        SyntaxTerm::SequenceLiteral(elements) => {
             for element in elements {
                 collect_resource_fact_reads_from_contract_expression(
                     element,
@@ -2285,7 +2662,7 @@ fn collect_resource_fact_reads_from_contract_expression(
             }
             Ok(())
         }
-        ContractExpression::SequenceConcat(left, right) => {
+        SyntaxTerm::SequenceConcat(left, right) => {
             collect_resource_fact_reads_from_contract_expression(
                 left,
                 predicate_definitions,
@@ -2305,30 +2682,30 @@ fn collect_resource_fact_reads_from_contract_expression(
                 resource_name,
             )
         }
-        ContractExpression::QualifiedC {
+        SyntaxTerm::QualifiedC {
             lowered: expression,
             ..
         }
-        | ContractExpression::CFragment(expression)
-        | ContractExpression::Field {
+        | SyntaxTerm::ProgramExpression(expression)
+        | SyntaxTerm::Field {
             lowered: expression,
             ..
         } => {
-            collect_resource_fact_reads_from_c_expression(expression, reads);
+            collect_resource_fact_reads_from_program_expression(expression, reads);
             Ok(())
         }
-        ContractExpression::CBinding(_) => Ok(()),
-        ContractExpression::ResourceWildcard => Err(ClickError::new(format!(
+        SyntaxTerm::ProgramBinding(_) => Ok(()),
+        SyntaxTerm::ResourceWildcard => Err(ClickError::new(format!(
             "`_` is only valid inside a `count(...)` resource pattern in resource `{resource_name}`"
         ))),
-        ContractExpression::ResourceCount(resource) => {
+        SyntaxTerm::ResourceCount(resource) => {
             let ResourceClause::Declared { arguments, .. } = resource.as_ref() else {
                 return Err(ClickError::new(format!(
                     "`count(...)` inside resource `{resource_name}` expects a declared resource"
                 )));
             };
             for argument in arguments {
-                if !matches!(argument, ContractExpression::ResourceWildcard) {
+                if !matches!(argument, SyntaxTerm::ResourceWildcard) {
                     collect_resource_fact_reads_from_contract_expression(
                         argument,
                         predicate_definitions,
@@ -2342,22 +2719,27 @@ fn collect_resource_fact_reads_from_contract_expression(
             }
             Ok(())
         }
-        ContractExpression::Old(_) => Err(ClickError::new(format!(
+        SyntaxTerm::Old(_) => Err(ClickError::new(format!(
             "`old(...)` is not available inside resource `{resource_name}` fact"
         ))),
-        ContractExpression::At { .. } => Err(ClickError::new(format!(
+        SyntaxTerm::At { .. } => Err(ClickError::new(format!(
             "`at(...)` is not available inside resource `{resource_name}` fact"
         ))),
-        ContractExpression::Add(left, right)
-        | ContractExpression::Subtract(left, right)
-        | ContractExpression::Multiply(left, right)
-        | ContractExpression::Divide(left, right)
-        | ContractExpression::Remainder(left, right)
-        | ContractExpression::ShiftLeft(left, right)
-        | ContractExpression::ShiftRight(left, right)
-        | ContractExpression::BitwiseAnd(left, right)
-        | ContractExpression::BitwiseOr(left, right)
-        | ContractExpression::BitwiseXor(left, right) => {
+        SyntaxTerm::Exact(_) => Err(ClickError::new(format!(
+            "`exact(...)` is not available inside resource `{resource_name}` fact"
+        ))),
+        SyntaxTerm::Add(left, right)
+        | SyntaxTerm::Subtract(left, right)
+        | SyntaxTerm::Multiply(left, right)
+        | SyntaxTerm::Divide(left, right)
+        | SyntaxTerm::Remainder(left, right)
+        | SyntaxTerm::ShiftLeft(left, right)
+        | SyntaxTerm::RustShiftLeft(left, right)
+        | SyntaxTerm::ShiftRight(left, right)
+        | SyntaxTerm::RustShiftRight(left, right)
+        | SyntaxTerm::BitwiseAnd(left, right)
+        | SyntaxTerm::BitwiseOr(left, right)
+        | SyntaxTerm::BitwiseXor(left, right) => {
             collect_resource_fact_reads_from_contract_expression(
                 left,
                 predicate_definitions,
@@ -2377,18 +2759,16 @@ fn collect_resource_fact_reads_from_contract_expression(
                 resource_name,
             )
         }
-        ContractExpression::BitwiseNot(expression) => {
-            collect_resource_fact_reads_from_contract_expression(
-                expression,
-                predicate_definitions,
-                click_function_definitions,
-                visited_predicates,
-                visited_functions,
-                reads,
-                resource_name,
-            )
-        }
-        ContractExpression::Index(base, index) => {
+        SyntaxTerm::BitwiseNot(expression) => collect_resource_fact_reads_from_contract_expression(
+            expression,
+            predicate_definitions,
+            click_function_definitions,
+            visited_predicates,
+            visited_functions,
+            reads,
+            resource_name,
+        ),
+        SyntaxTerm::Index(base, index) => {
             collect_resource_fact_reads_from_contract_expression(
                 base,
                 predicate_definitions,
@@ -2407,13 +2787,13 @@ fn collect_resource_fact_reads_from_contract_expression(
                 reads,
                 resource_name,
             )?;
-            let Some(base) = contract_expression_as_c_fragment(base) else {
+            let Some(base) = contract_expression_as_program_expression(base) else {
                 return Err(ClickError::new(format!(
                     "resource `{resource_name}` fact reads `{}` in a form that cannot be matched to a contained memory resource with current read authority",
                     describe_contract_expression(expression)
                 )));
             };
-            let Some(index) = contract_expression_as_c_fragment(index) else {
+            let Some(index) = contract_expression_as_program_expression(index) else {
                 return Err(ClickError::new(format!(
                     "resource `{resource_name}` fact reads `{}` in a form that cannot be matched to a contained memory resource with current read authority",
                     describe_contract_expression(expression)
@@ -2424,10 +2804,11 @@ fn collect_resource_fact_reads_from_contract_expression(
                 base,
                 index,
                 enclosing_range: None,
+                extent: None,
             });
             Ok(())
         }
-        ContractExpression::If {
+        SyntaxTerm::If {
             condition,
             then_branch,
             else_branch,
@@ -2460,7 +2841,7 @@ fn collect_resource_fact_reads_from_contract_expression(
                 resource_name,
             )
         }
-        ContractExpression::RangeFold {
+        SyntaxTerm::RangeFold {
             start,
             end,
             initial,
@@ -2504,7 +2885,7 @@ fn collect_resource_fact_reads_from_contract_expression(
                 resource_name,
             )
         }
-        ContractExpression::Let { value, body, .. } => {
+        SyntaxTerm::Let { value, body, .. } => {
             collect_resource_fact_reads_from_contract_expression(
                 value,
                 predicate_definitions,
@@ -2524,7 +2905,7 @@ fn collect_resource_fact_reads_from_contract_expression(
                 resource_name,
             )
         }
-        ContractExpression::ArrayIndex { base, .. } => {
+        SyntaxTerm::ArrayIndex { base, .. } => {
             collect_resource_fact_reads_from_contract_expression(
                 base,
                 predicate_definitions,
@@ -2536,7 +2917,25 @@ fn collect_resource_fact_reads_from_contract_expression(
             )?;
             Ok(())
         }
-        ContractExpression::Call { name, arguments } => {
+        SyntaxTerm::MethodCall {
+            receiver,
+            arguments,
+            ..
+        } => {
+            for expression in std::iter::once(receiver.as_ref()).chain(arguments) {
+                collect_resource_fact_reads_from_contract_expression(
+                    expression,
+                    predicate_definitions,
+                    click_function_definitions,
+                    visited_predicates,
+                    visited_functions,
+                    reads,
+                    resource_name,
+                )?;
+            }
+            Ok(())
+        }
+        SyntaxTerm::Call { name, arguments } => {
             for argument in arguments {
                 collect_resource_fact_reads_from_contract_expression(
                     argument,
@@ -2569,9 +2968,16 @@ fn collect_resource_fact_reads_from_contract_expression(
                 // substitution. Caller argument reads were collected above.
                 // This prevents f(f(x)) from being mistaken for recursion and
                 // avoids duplicating a read-free argument inside every body.
+                // A primitive operation's value is a pure function of its
+                // arguments: it reads no memory of its own.
+                let Some(definition_body) = definition.body() else {
+                    visited_functions.read_free.insert(name.clone());
+                    visited_functions.active.pop();
+                    return Ok(());
+                };
                 let mut body_reads = Vec::new();
                 let result = collect_resource_fact_reads_from_contract_expression(
-                    definition.body(),
+                    definition_body,
                     predicate_definitions,
                     click_function_definitions,
                     visited_predicates,
@@ -2590,13 +2996,16 @@ fn collect_resource_fact_reads_from_contract_expression(
                 }
                 visited_functions.reads_memory.insert(name.clone());
             }
-            let substitutions = definition
+            let substitutions: BTreeMap<_, _> = definition
                 .parameters()
                 .iter()
                 .zip(arguments)
-                .map(|(parameter, argument)| (parameter.name().to_string(), argument.clone()))
-                .collect::<BTreeMap<_, _>>();
-            let body = substitute_contract_expression(definition.body(), &substitutions).map_err(
+                .map(|(parameter, argument)| (parameter.binding_name(), argument.clone()))
+                .collect();
+            let Some(definition_body) = definition.body() else {
+                return Ok(());
+            };
+            let body = substitute_contract_expression(definition_body, &substitutions).map_err(
                 |message| {
                     ClickError::new(format!(
                         "resource `{resource_name}` fact could not inspect function `{name}`: {message}"
@@ -2618,80 +3027,150 @@ fn collect_resource_fact_reads_from_contract_expression(
     }
 }
 
-fn collect_resource_fact_reads_from_c_expression(
-    expression: &CExpression,
+fn collect_resource_fact_reads_from_program_expression(
+    expression: &ProgramExpression,
     reads: &mut Vec<ResourceFactRead>,
 ) {
     match expression {
-        CExpression::Value(_) | CExpression::Variable(_) | CExpression::FunctionAddress(_) => {}
-        CExpression::Cast { expression, .. } => {
-            collect_resource_fact_reads_from_c_expression(expression, reads);
+        ProgramExpression::StringLiteral(_)
+        | ProgramExpression::Value(_)
+        | ProgramExpression::Variable(_)
+        | ProgramExpression::FunctionAddress(_)
+        | ProgramExpression::StepResult { .. } => {}
+        ProgramExpression::Cast { expression, .. } => {
+            collect_resource_fact_reads_from_program_expression(expression, reads);
         }
-        CExpression::FloatNegate(expression)
-        | CExpression::FloatClassification { expression, .. }
-        | CExpression::EnumField {
+        ProgramExpression::Negate(expression)
+        | ProgramExpression::FloatNegate(expression)
+        | ProgramExpression::FloatClassification { expression, .. }
+        | ProgramExpression::EnumField {
             value: expression, ..
         }
-        | CExpression::EnumIs {
+        | ProgramExpression::EnumIs {
             value: expression, ..
-        } => {
-            collect_resource_fact_reads_from_c_expression(expression, reads);
         }
-        CExpression::EnumConstruct { fields, .. } => {
+        | ProgramExpression::SliceLength(expression)
+        | ProgramExpression::SliceData(expression) => {
+            collect_resource_fact_reads_from_program_expression(expression, reads);
+        }
+        ProgramExpression::EnumConstruct { fields, .. } => {
             for field in fields {
-                collect_resource_fact_reads_from_c_expression(field, reads);
+                collect_resource_fact_reads_from_program_expression(field, reads);
             }
         }
-        CExpression::Conditional {
+        ProgramExpression::Ternary {
             condition,
             then_branch,
             else_branch,
         } => {
-            collect_resource_fact_reads_from_c_expression(condition, reads);
-            collect_resource_fact_reads_from_c_expression(then_branch, reads);
-            collect_resource_fact_reads_from_c_expression(else_branch, reads);
+            collect_resource_fact_reads_from_program_expression(condition, reads);
+            collect_resource_fact_reads_from_program_expression(then_branch, reads);
+            collect_resource_fact_reads_from_program_expression(else_branch, reads);
         }
-        CExpression::AddressOf(_) | CExpression::CheckedObjectAddress(_) => {}
-        CExpression::PointerOffsetBytes { pointer, .. }
-        | CExpression::Subobject { pointer, .. } => {
-            collect_resource_fact_reads_from_c_expression(pointer, reads);
+        ProgramExpression::AddressOf(_) | ProgramExpression::CheckedObjectAddress(_) => {}
+        ProgramExpression::PointerOffsetBytes { pointer, .. }
+        | ProgramExpression::Subobject { pointer, .. } => {
+            collect_resource_fact_reads_from_program_expression(pointer, reads);
         }
-        CExpression::Load(pointer) => {
-            collect_resource_fact_reads_from_c_expression(pointer, reads);
+        ProgramExpression::Load(pointer) => {
+            collect_resource_fact_reads_from_program_expression(pointer, reads);
             reads.push(ResourceFactRead {
                 base: pointer.as_ref().clone(),
-                index: CExpression::Value(CValue::Int32(Bitvector32Term::Constant(0))),
-                expression: describe_c_expression(expression),
+                index: ProgramExpression::value(crate::kernel::int32(OldMachineTerm::constant(0))),
+                expression: describe_program_expression(expression),
                 enclosing_range: None,
+                extent: None,
             });
         }
-        CExpression::TypedLoad { pointer, .. } => {
-            collect_resource_fact_reads_from_c_expression(pointer, reads);
+        ProgramExpression::TypedLoad {
+            pointer,
+            value_type,
+            ..
+        } => {
+            collect_resource_fact_reads_from_program_expression(pointer, reads);
             reads.push(ResourceFactRead {
                 base: pointer.as_ref().clone(),
-                index: CExpression::Value(CValue::Int32(Bitvector32Term::Constant(0))),
-                expression: describe_c_expression(expression),
+                index: ProgramExpression::value(crate::kernel::int32(OldMachineTerm::constant(0))),
+                expression: describe_program_expression(expression),
                 enclosing_range: None,
+                extent: Some(crate::kernel::AccessExtent::of_type(*value_type)),
             });
         }
-        CExpression::Index(base, index) => {
-            collect_resource_fact_reads_from_c_expression(base, reads);
-            collect_resource_fact_reads_from_c_expression(index, reads);
+        ProgramExpression::Index(base, index) => {
+            collect_resource_fact_reads_from_program_expression(base, reads);
+            collect_resource_fact_reads_from_program_expression(index, reads);
             reads.push(ResourceFactRead {
                 base: base.as_ref().clone(),
                 index: index.as_ref().clone(),
-                expression: describe_c_expression(expression),
+                expression: describe_program_expression(expression),
                 enclosing_range: None,
+                extent: None,
             });
         }
-        crate::kernel::binary_c_operation!(left, right) => {
-            collect_resource_fact_reads_from_c_expression(left, reads);
-            collect_resource_fact_reads_from_c_expression(right, reads);
+        crate::kernel::binary_c_operation!(left, right)
+        | ProgramExpression::SliceFromRawParts {
+            data: left,
+            count: right,
+        } => {
+            collect_resource_fact_reads_from_program_expression(left, reads);
+            collect_resource_fact_reads_from_program_expression(right, reads);
         }
-        CExpression::Not(expression) | CExpression::BitwiseNot(expression) => {
-            collect_resource_fact_reads_from_c_expression(expression, reads);
+        ProgramExpression::Not(expression) | ProgramExpression::BitwiseNot(expression) => {
+            collect_resource_fact_reads_from_program_expression(expression, reads);
         }
     }
+}
+
+/// Whether `segment` is the whole object a typed read at its base reaches,
+/// `(p as *u8)[0u64..n]` with `n` the read's extent: a field of a symbolic
+/// layout, or a value of abstract type, held whole.
+fn object_segment_covers_typed_read(segment: &ContractSegment, read: &ResourceFactRead) -> bool {
+    let (Some(start), Some(end), Some(extent)) = (
+        segment
+            .start
+            .machine_word(crate::kernel::MachineIntegerType::UInt64),
+        segment
+            .end
+            .machine_word(crate::kernel::MachineIntegerType::UInt64),
+        read.extent,
+    ) else {
+        return false;
+    };
+    // A byte range's base, written `(p as *u8)` or, for a symbolic object or
+    // field, `p` itself.
+    let base = match &segment.base {
+        ProgramExpression::Cast {
+            expression,
+            target_type: ProgramType::UInt8Pointer,
+            ..
+        } => expression.as_ref(),
+        base => base,
+    };
+    if read
+        .index
+        .machine_word(crate::kernel::MachineIntegerType::Int32)
+        .and_then(|word| word.word32_constant())
+        != Some(0)
+        || start.uint64_constant() != Some(0)
+    {
+        return false;
+    }
+    if *base == read.base {
+        return end.same_predicate_operand(crate::kernel::MachineOperandView::Old(&extent.term()));
+    }
+    // A field's read inside the whole object of its symbolic layout, by the
+    // layout's rule: `p + offsetof(L, f)` reaching no further than `f`, in
+    // `(p as *u8)[0u64..sizeof(L)]`.
+    let ProgramExpression::PointerOffsetBytes {
+        pointer,
+        bytes: crate::kernel::LayoutOffset::Field(layout, field),
+    } = &read.base
+    else {
+        return false;
+    };
+    **pointer == *base
+        && end.same_predicate_operand(crate::kernel::MachineOperandView::Old(&layout.size_term()))
+        && layout.within_field(*field, extent)
 }
 
 fn analyze_resource_fact_read_authority(
@@ -2699,7 +3178,7 @@ fn analyze_resource_fact_read_authority(
     contained: &[ResourceClause],
     assumptions: &PureFactContext,
     contract_environment: ContractEnvironment<'_>,
-    memory: &CMemory,
+    at: &crate::kernel::ProgramPoint,
     spec_definitions: SpecDefinitions<'_>,
 ) -> ResourceFactReadAuthorityAnalysis {
     let mut notes = Vec::new();
@@ -2722,6 +3201,12 @@ fn analyze_resource_fact_read_authority(
             ));
             continue;
         }
+        if object_segment_covers_typed_read(segment, read) {
+            return ResourceFactReadAuthorityAnalysis {
+                covered: true,
+                notes,
+            };
+        }
         if segment.base == read.base
             && constant_segment_covers_index(&segment.start, &segment.end, &read.index)
         {
@@ -2739,7 +3224,7 @@ fn analyze_resource_fact_read_authority(
                     end,
                     assumptions,
                     contract_environment,
-                    memory,
+                    at,
                     spec_definitions,
                 )
             }) {
@@ -2754,7 +3239,7 @@ fn analyze_resource_fact_read_authority(
                 &read.index,
                 assumptions,
                 contract_environment,
-                memory,
+                at,
                 spec_definitions,
             ) {
                 return ResourceFactReadAuthorityAnalysis {
@@ -2764,9 +3249,9 @@ fn analyze_resource_fact_read_authority(
             }
             notes.push(format!(
                 "`{resource_description}` has the right base, but the available scalar facts do not prove `{}` <= `{}` < `{}`",
-                describe_c_expression(&segment.start),
-                describe_c_expression(&read.index),
-                describe_c_expression(&segment.end)
+                describe_program_expression(&segment.start),
+                describe_program_expression(&read.index),
+                describe_program_expression(&segment.end)
             ));
             continue;
         }
@@ -2775,7 +3260,7 @@ fn analyze_resource_fact_read_authority(
             read,
             assumptions,
             contract_environment,
-            memory,
+            at,
         ) {
             return ResourceFactReadAuthorityAnalysis {
                 covered: true,
@@ -2832,11 +3317,11 @@ fn evaluated_segment_covers_resource_fact_read(
     read: &ResourceFactRead,
     assumptions: &PureFactContext,
     contract_environment: ContractEnvironment<'_>,
-    memory: &CMemory,
+    at: &crate::kernel::ProgramPoint,
 ) -> bool {
-    let state = CState::new().with_memory(memory.clone());
-    let evaluate = |expression: &CExpression| {
-        crate::surface::proof::evaluate_c_fragment_through_kernel(
+    let state = ExecutionState::at_point(at);
+    let evaluate = |expression: &ProgramExpression| {
+        crate::surface::proof::evaluate_program_expression_through_kernel(
             expression,
             assumptions,
             contract_environment,
@@ -2844,152 +3329,177 @@ fn evaluated_segment_covers_resource_fact_read(
             None,
         )
     };
-    let Ok(CValue::Pointer(base)) = evaluate(&segment.base) else {
-        return false;
-    };
-    let Ok(CValue::Int32(start)) = evaluate(&segment.start) else {
-        return false;
-    };
-    let Ok(CValue::Int32(end)) = evaluate(&segment.end) else {
-        return false;
-    };
-    let Ok(CValue::Pointer(read_base)) = evaluate(&read.base) else {
-        return false;
-    };
-    let Ok(CValue::Int32(index)) = evaluate(&read.index) else {
-        return false;
-    };
-    // A field's segment counts elements of the field's width, `owns c.len`
-    // of a `usize` eight bytes; a read's index counts `int32` cells.
-    let segment = EvaluatedContractSegment {
-        element_width: segment.field_element_width().unwrap_or(4),
-        source: segment.clone(),
-        base: base.into_pointer(),
-        start,
-        end,
-    };
-    let read_pointer = offset_pointer_by_elements(read_base.into_pointer(), index, 4);
-    segment_contains_pointer(&segment, &read_pointer, assumptions)
-}
-
-fn symbolic_segment_covers_range(
-    available_start: &CExpression,
-    available_end: &CExpression,
-    required_start: &CExpression,
-    required_end: &CExpression,
-    assumptions: &PureFactContext,
-    contract_environment: ContractEnvironment<'_>,
-    memory: &CMemory,
-    spec_definitions: SpecDefinitions<'_>,
-) -> bool {
-    let state = CState::new().with_memory(memory.clone());
-    let evaluate = |expression: &CExpression| {
-        crate::surface::proof::evaluate_fixed_state_expression_through_kernel(
-            &ContractExpression::CFragment(expression.clone()),
-            &PureFactContext::new(),
-            contract_environment,
-            FixedStateFrame::new(&state, &state, None, &RecordedSnapshots::new()),
-            spec_definitions,
-            &BTreeSet::new(),
-        )
-    };
-    let Ok(available_start) = evaluate(available_start) else {
-        return false;
-    };
-    let Ok(available_end) = evaluate(available_end) else {
-        return false;
-    };
-    let Ok(required_start) = evaluate(required_start) else {
-        return false;
-    };
-    let Ok(required_end) = evaluate(required_end) else {
-        return false;
-    };
-    let Ok(lower_bound) = comparison_proposition(
-        available_start,
-        ComparisonOperator::LessEqual,
-        required_start,
+    let Ok(segment) = evaluate_segment_bounds(
+        segment,
+        assumptions,
+        contract_environment,
+        &state,
+        segment.stored_element_width().unwrap_or(4),
     ) else {
         return false;
     };
-    let Ok(upper_bound) =
-        comparison_proposition(required_end, ComparisonOperator::LessEqual, available_end)
+    let Ok(read_base) = evaluate(&read.base) else {
+        return false;
+    };
+    let Some(read_base) = read_base.pointer() else {
+        return false;
+    };
+    let Ok(index) = evaluate(&read.index) else {
+        return false;
+    };
+    let Some((crate::kernel::MachineIntegerType::Int32, word)) = index.written_machine() else {
+        return false;
+    };
+    let read_pointer = offset_pointer_by_elements(
+        read_base.address().clone(),
+        word.written_predicate_operand().into_owned(),
+        4,
+    );
+    segment_contains_pointer(&segment, &read_pointer, assumptions)
+}
+
+/// Segment bounds accept C integer operands through 64 bits, including a Bool
+/// promoted for comparison. Retain each proof-time value until both orders are checked.
+fn captured_segment_bound(
+    expression: &ProgramExpression,
+    environment: ContractEnvironment<'_>,
+    state: &ExecutionState,
+    definitions: SpecDefinitions<'_>,
+) -> Option<crate::kernel::ExecutionValue> {
+    let bound = crate::surface::proof::evaluate_fixed_state_program_value(
+        &SyntaxTerm::ProgramExpression(expression.clone()),
+        &PureFactContext::new(),
+        environment,
+        Default::default(),
+        FixedStateFrame::new(state, state, None, &RecordedStates::new()),
+        definitions,
+        &BTreeSet::new(),
+    )
+    .ok()?;
+    let ty = bound.program_type();
+    (ty == ProgramType::Bool
+        || crate::kernel::MachineIntegerType::from_program_type(ty)
+            .is_some_and(|format| format.format().bits() <= 64))
+    .then_some(bound)
+}
+
+fn symbolic_segment_covers_range(
+    available_start: &ProgramExpression,
+    available_end: &ProgramExpression,
+    required_start: &ProgramExpression,
+    required_end: &ProgramExpression,
+    assumptions: &PureFactContext,
+    contract_environment: ContractEnvironment<'_>,
+    at: &crate::kernel::ProgramPoint,
+    spec_definitions: SpecDefinitions<'_>,
+) -> bool {
+    let state = ExecutionState::at_point(at);
+    let evaluate = |expression| {
+        captured_segment_bound(expression, contract_environment, &state, spec_definitions)
+    };
+    let Some(available_start) = evaluate(available_start) else {
+        return false;
+    };
+    let Some(available_end) = evaluate(available_end) else {
+        return false;
+    };
+    let Some(required_start) = evaluate(required_start) else {
+        return false;
+    };
+    let Some(required_end) = evaluate(required_end) else {
+        return false;
+    };
+    let Some(lower_bound) = available_start
+        .comparison(KernelComparisonOperator::LessEqual, &required_start)
+        .ok()
+        .flatten()
     else {
         return false;
     };
-    assumptions.proves(&lower_bound) && assumptions.proves(&upper_bound)
+    let Some(upper_bound) = required_end
+        .comparison(KernelComparisonOperator::LessEqual, &available_end)
+        .ok()
+        .flatten()
+    else {
+        return false;
+    };
+    crate::kernel::search::ProofSearch::proves(assumptions, &lower_bound)
+        && crate::kernel::search::ProofSearch::proves(assumptions, &upper_bound)
 }
 
 fn symbolic_segment_covers_index(
-    start: &CExpression,
-    end: &CExpression,
-    index: &CExpression,
+    start: &ProgramExpression,
+    end: &ProgramExpression,
+    index: &ProgramExpression,
     assumptions: &PureFactContext,
     contract_environment: ContractEnvironment<'_>,
-    memory: &CMemory,
+    at: &crate::kernel::ProgramPoint,
     spec_definitions: SpecDefinitions<'_>,
 ) -> bool {
-    let state = CState::new().with_memory(memory.clone());
-    let evaluate = |expression: &CExpression| {
-        crate::surface::proof::evaluate_fixed_state_expression_through_kernel(
-            &ContractExpression::CFragment(expression.clone()),
-            &PureFactContext::new(),
-            contract_environment,
-            FixedStateFrame::new(&state, &state, None, &RecordedSnapshots::new()),
-            spec_definitions,
-            &BTreeSet::new(),
-        )
+    let state = ExecutionState::at_point(at);
+    let evaluate = |expression| {
+        captured_segment_bound(expression, contract_environment, &state, spec_definitions)
     };
-    let Ok(start) = evaluate(start) else {
+    let Some(start) = evaluate(start) else {
         return false;
     };
-    let Ok(end) = evaluate(end) else {
+    let Some(end) = evaluate(end) else {
         return false;
     };
-    let Ok(index) = evaluate(index) else {
+    let Some(index) = evaluate(index) else {
         return false;
     };
-    let Ok(lower_bound) =
-        comparison_proposition(start, ComparisonOperator::LessEqual, index.clone())
+    let Some(lower_bound) = start
+        .comparison(KernelComparisonOperator::LessEqual, &index)
+        .ok()
+        .flatten()
     else {
         return false;
     };
-    let Ok(upper_bound) = comparison_proposition(index, ComparisonOperator::LessThan, end) else {
+    let Some(upper_bound) = index
+        .comparison(KernelComparisonOperator::LessThan, &end)
+        .ok()
+        .flatten()
+    else {
         return false;
     };
-    assumptions.proves(&lower_bound) && assumptions.proves(&upper_bound)
+    crate::kernel::search::ProofSearch::proves(assumptions, &lower_bound)
+        && crate::kernel::search::ProofSearch::proves(assumptions, &upper_bound)
 }
 
 fn constant_segment_covers_index(
-    start: &CExpression,
-    end: &CExpression,
-    index: &CExpression,
+    start: &ProgramExpression,
+    end: &ProgramExpression,
+    index: &ProgramExpression,
 ) -> bool {
-    let Some(start) = constant_c_expression_i64(start) else {
+    let Some(start) = constant_program_expression_i64(start) else {
         return false;
     };
-    let Some(end) = constant_c_expression_i64(end) else {
+    let Some(end) = constant_program_expression_i64(end) else {
         return false;
     };
-    let Some(index) = constant_c_expression_i64(index) else {
+    let Some(index) = constant_program_expression_i64(index) else {
         return false;
     };
     start <= index && index < end
 }
 
-fn constant_c_expression_i64(expression: &CExpression) -> Option<i64> {
+fn constant_program_expression_i64(expression: &ProgramExpression) -> Option<i64> {
     match expression {
-        CExpression::Value(CValue::Int32(Bitvector32Term::Constant(value))) => {
-            Some(*value as i32 as i64)
+        ProgramExpression::Value(value) => match value.value().written_machine()? {
+            (crate::kernel::MachineIntegerType::Int32, word) => {
+                Some(i64::from(word.written_input_view().written_word32()? as i32))
+            }
+            (crate::kernel::MachineIntegerType::UInt8, word) => {
+                Some(i64::from(word.written_input_view().written_word32()?))
+            }
+            _ => None,
+        },
+        ProgramExpression::Add(left, right) => {
+            Some(constant_program_expression_i64(left)? + constant_program_expression_i64(right)?)
         }
-        CExpression::Value(CValue::UInt8(Bitvector32Term::Constant(value))) => {
-            Some(i64::from(*value))
-        }
-        CExpression::Add(left, right) => {
-            Some(constant_c_expression_i64(left)? + constant_c_expression_i64(right)?)
-        }
-        CExpression::Subtract(left, right) => {
-            Some(constant_c_expression_i64(left)? - constant_c_expression_i64(right)?)
+        ProgramExpression::Subtract(left, right) => {
+            Some(constant_program_expression_i64(left)? - constant_program_expression_i64(right)?)
         }
         _ => None,
     }
@@ -3014,7 +3524,7 @@ fn declared_composite_resource_name(resource: &ResourceClause) -> Option<&str> {
 }
 
 fn reject_composite_resource_cycles(definitions: &[ResourceDefinition]) -> Result<(), ClickError> {
-    let graph = definitions
+    let graph: BTreeMap<_, _> = definitions
         .iter()
         .map(|definition| {
             let dependencies = definition
@@ -3065,7 +3575,7 @@ fn reject_composite_resource_cycles(definitions: &[ResourceDefinition]) -> Resul
                 .collect::<Vec<_>>();
             (definition.name().to_string(), dependencies)
         })
-        .collect::<BTreeMap<_, _>>();
+        .collect();
     let mut permanent = BTreeSet::new();
     let mut visiting = Vec::new();
     for name in graph.keys() {
@@ -3106,19 +3616,22 @@ fn reject_composite_resource_cycles_from(
 mod read_authority_tests {
     use super::*;
     use crate::surface::parser;
+    use crate::surface::tests::raw_machine_comparison;
 
     fn segment(
         state: ContractSegmentState,
-        base: CExpression,
-        start: CExpression,
-        end: CExpression,
+        base: ProgramExpression,
+        start: ProgramExpression,
+        end: ProgramExpression,
     ) -> ContractSegment {
         ContractSegment {
+            element_type: None,
+            uninitialized: false,
             state,
             surface: ContractSegmentSurface::Range {
-                base: ContractExpression::CFragment(base.clone()),
-                start: ContractExpression::CFragment(start.clone()),
-                end: ContractExpression::CFragment(end.clone()),
+                base: SyntaxTerm::ProgramExpression(base.clone()),
+                start: SyntaxTerm::ProgramExpression(start.clone()),
+                end: SyntaxTerm::ProgramExpression(end.clone()),
             },
             base,
             start,
@@ -3126,12 +3639,13 @@ mod read_authority_tests {
         }
     }
 
-    fn read(base: CExpression, index: CExpression) -> ResourceFactRead {
+    fn read(base: ProgramExpression, index: ProgramExpression) -> ResourceFactRead {
         ResourceFactRead {
             base,
             index,
             expression: "cell[index]".to_string(),
             enclosing_range: None,
+            extent: None,
         }
     }
 
@@ -3139,14 +3653,14 @@ mod read_authority_tests {
         read: &ResourceFactRead,
         contained: &[ResourceClause],
         assumptions: &PureFactContext,
-        values: &BTreeMap<String, CValue>,
+        values: &ProgramValueBindings,
     ) -> ResourceFactReadAuthorityAnalysis {
         analyze_resource_fact_read_authority(
             read,
             contained,
             assumptions,
             ContractEnvironment::new(values, &BTreeMap::new()),
-            &CMemory::new(),
+            &crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()),
             SpecDefinitions::new(
                 &PredicateEnvironment::new(&[]),
                 &ClickFunctionEnvironment::new(&[]),
@@ -3155,19 +3669,83 @@ mod read_authority_tests {
     }
 
     #[test]
+    fn viewable_segment_keeps_its_checked_end_and_refuses_a_wide_index() {
+        use crate::kernel::{ExecutionValue, KernelTerm, KernelTermExport, KernelType};
+        let _session = crate::kernel::VerificationSession::enter();
+        let capture = |ty| {
+            let root = KernelTerm::fixture_call(KernelType::Program(ty), "view_end".into(), vec![]);
+            let segment = segment(
+                ContractSegmentState::Current,
+                ProgramExpression::value(ProgramValue::pointer(Address::symbolic(Variable(
+                    983_341,
+                )))),
+                ProgramExpression::value(int32(0)),
+                ProgramExpression::value(ExecutionValue::Shared(root.clone())),
+            );
+            let exports = KernelTermExport::machine_export_count();
+            let evaluated = evaluate_segment_bounds(
+                &segment,
+                &PureFactContext::new(),
+                ContractEnvironment::new(&ProgramValueBindings::new(), &BTreeMap::new()),
+                &ExecutionState::new(),
+                1,
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert!(!root.has_cached_native_argument());
+            (evaluated, root)
+        };
+        let (segment, root) = capture(ProgramType::Int32);
+        let segment = segment.unwrap();
+        assert_eq!(segment.range.retained_bounds().1.root(), Some(&root));
+        assert_eq!(segment.range.loadable_byte_count().root(), Some(&root));
+        assert_eq!(
+            capture(ProgramType::UInt64).0.unwrap_err(),
+            "segment end did not evaluate to int32"
+        );
+    }
+
+    #[test]
+    fn segment_bound_validation_retains_the_checked_word_and_refuses_128_bits() {
+        use crate::kernel::{ExecutionValue, KernelTerm, KernelTermExport, KernelType};
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = ExecutionState::new();
+        let capture = |ty| {
+            let root =
+                KernelTerm::fixture_call(KernelType::Program(ty), "segment_end".into(), vec![]);
+            let expression = ProgramExpression::value(ExecutionValue::Shared(root.clone()));
+            let exports = KernelTermExport::machine_export_count();
+            let bound = captured_segment_bound(
+                &expression,
+                ContractEnvironment::new(&ProgramValueBindings::new(), &BTreeMap::new()),
+                &state,
+                SpecDefinitions::new(
+                    &PredicateEnvironment::new(&[]),
+                    &ClickFunctionEnvironment::new(&[]),
+                ),
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert!(!root.has_cached_native_argument());
+            (bound, root)
+        };
+        let (bound, root) = capture(ProgramType::UInt64);
+        assert_eq!(bound.unwrap().shared(), Some(&root));
+        assert!(capture(ProgramType::UInt128).0.is_none());
+    }
+
+    #[test]
     fn current_view_covers_a_zero_valued_cell() {
-        let base = CExpression::Variable("cell".to_string());
+        let base = ProgramExpression::Variable(("cell".to_string()).into());
         let clause = ResourceClause::ViewMemory(segment(
             ContractSegmentState::Current,
             base.clone(),
-            CExpression::Value(int32(0)),
-            CExpression::Value(int32(1)),
+            ProgramExpression::value(int32(0)),
+            ProgramExpression::value(int32(1)),
         ));
         let result = analysis(
-            &read(base, CExpression::Value(int32(0))),
+            &read(base, ProgramExpression::value(int32(0))),
             &[clause],
             &PureFactContext::new(),
-            &BTreeMap::new(),
+            &ProgramValueBindings::new(),
         );
         assert!(
             result.covered,
@@ -3177,35 +3755,39 @@ mod read_authority_tests {
 
     #[test]
     fn current_view_accepts_a_symbolic_in_bounds_read() {
-        let base = CExpression::Variable("cell".to_string());
-        let index = CExpression::Variable("index".to_string());
-        let bound = CExpression::Variable("bound".to_string());
+        let base = ProgramExpression::Variable(("cell".to_string()).into());
+        let index = ProgramExpression::Variable(("index".to_string()).into());
+        let bound = ProgramExpression::Variable(("bound".to_string()).into());
         let clause = ResourceClause::ViewMemory(segment(
             ContractSegmentState::Current,
             base.clone(),
-            CExpression::Value(int32(0)),
+            ProgramExpression::value(int32(0)),
             bound.clone(),
         ));
-        let index_value = Bitvector32Term::Variable(Variable(12_001));
-        let bound_value = Bitvector32Term::Variable(Variable(12_002));
+        let index_value = OldMachineTerm::var(Variable(12_001));
+        let bound_value = OldMachineTerm::var(Variable(12_002));
         let assumptions = PureFactContext::new()
-            .assume_proposition(Proposition::ConditionIs(
-                ConditionTerm::Bitvector32SignedLessEqual(
-                    Box::new(Bitvector32Term::Constant(0)),
-                    Box::new(index_value.clone()),
+            .assume_proposition(Proposition::condition_is(
+                raw_machine_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::LessEqual,
+                    &OldMachineTerm::constant(0),
+                    &index_value,
                 ),
                 true,
             ))
-            .assume_proposition(Proposition::ConditionIs(
-                ConditionTerm::Bitvector32SignedLessThan(
-                    Box::new(index_value.clone()),
-                    Box::new(bound_value.clone()),
+            .assume_proposition(Proposition::condition_is(
+                raw_machine_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::LessThan,
+                    &index_value,
+                    &bound_value,
                 ),
                 true,
             ));
-        let values = BTreeMap::from([
-            ("index".to_string(), CValue::Int32(index_value)),
-            ("bound".to_string(), CValue::Int32(bound_value)),
+        let values = ProgramValueBindings::from([
+            ("index".to_string(), crate::kernel::int32(index_value)),
+            ("bound".to_string(), crate::kernel::int32(bound_value)),
         ]);
         let result = analysis(&read(base, index), &[clause], &assumptions, &values);
         assert!(
@@ -3216,36 +3798,36 @@ mod read_authority_tests {
 
     #[test]
     fn current_view_does_not_cover_its_neighbor() {
-        let base = CExpression::Variable("cell".to_string());
+        let base = ProgramExpression::Variable(("cell".to_string()).into());
         let clause = ResourceClause::ViewMemory(segment(
             ContractSegmentState::Current,
             base.clone(),
-            CExpression::Value(int32(0)),
-            CExpression::Value(int32(1)),
+            ProgramExpression::value(int32(0)),
+            ProgramExpression::value(int32(1)),
         ));
         let result = analysis(
-            &read(base, CExpression::Value(int32(1))),
+            &read(base, ProgramExpression::value(int32(1))),
             &[clause],
             &PureFactContext::new(),
-            &BTreeMap::new(),
+            &ProgramValueBindings::new(),
         );
         assert!(!result.covered, "a neighboring cell is outside the view");
     }
 
     #[test]
     fn old_view_does_not_cover_a_current_resource_fact() {
-        let base = CExpression::Variable("cell".to_string());
+        let base = ProgramExpression::Variable(("cell".to_string()).into());
         let clause = ResourceClause::ViewMemory(segment(
             ContractSegmentState::Old,
             base.clone(),
-            CExpression::Value(int32(0)),
-            CExpression::Value(int32(1)),
+            ProgramExpression::value(int32(0)),
+            ProgramExpression::value(int32(1)),
         ));
         let result = analysis(
-            &read(base, CExpression::Value(int32(0))),
+            &read(base, ProgramExpression::value(int32(0))),
             &[clause],
             &PureFactContext::new(),
-            &BTreeMap::new(),
+            &ProgramValueBindings::new(),
         );
         assert!(
             !result.covered,
@@ -3288,7 +3870,7 @@ mod contract_name_tests {
             ("ensures result == one;", "one"),
             ("ensures forall (k: int32) { k == absent };", "absent"),
         ] {
-            let source = format!("int32 f(int32 x) {{ {clause} }} by {{ assumption(); }}");
+            let source = format!("int32 f(int32 x) {{ {clause} }} by {{ close(); }}");
             let file = crate::surface::parser::parse_file_items(&source).unwrap();
             let error = validate_click_definitions(&file).unwrap_err();
             assert!(
@@ -3315,8 +3897,7 @@ mod contract_name_tests {
             ("requires flag == false; ensures result == x;", true),
             ("ensures result == 1 or flag != true;", true),
         ] {
-            let source =
-                format!("int32 f(int32 x, bool flag) {{ {clause} }} by {{ assumption(); }}");
+            let source = format!("int32 f(int32 x, bool flag) {{ {clause} }} by {{ close(); }}");
             let file = crate::surface::parser::parse_file_items(&source).unwrap();
             let result = validate_click_definitions(&file);
             if accepted {
@@ -3324,7 +3905,7 @@ mod contract_name_tests {
             } else {
                 let error = result.unwrap_err();
                 assert!(
-                    error.message().contains("not bool"),
+                    error.message().contains("not Bool"),
                     "{clause}: {}",
                     error.message()
                 );
@@ -3339,7 +3920,7 @@ mod contract_name_tests {
 
     #[test]
     fn a_c_parameter_spelled_true_keeps_its_c_meaning() {
-        let source = "int32 f(int32 true) { ensures result == true + 1; } by { assumption(); }";
+        let source = "int32 f(int32 true) { ensures result == true + 1; } by { close(); }";
         let file = crate::surface::parser::parse_file_items(source).unwrap();
         validate_click_definitions(&file).unwrap();
     }
@@ -3352,7 +3933,7 @@ int32 f(int32 x) {
     let saved = x;
     requires forall (k: int32) { k == k };
     ensures forall (x: int32) { saved == saved and x == x };
-} by { assumption(); }
+} by { close(); }
 "#,
         )
         .unwrap();
@@ -3372,11 +3953,11 @@ mod resource_function_composition_tests {
             .click_function_definitions()
             .iter()
             .map(|definition| (definition.name(), definition))
-            .collect::<BTreeMap<_, _>>();
+            .collect();
         for depth in [16, 64, 256] {
-            let mut expression = ContractExpression::CFragment(CExpression::Value(int32(0)));
+            let mut expression = SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0)));
             for _ in 0..depth {
-                expression = ContractExpression::Call {
+                expression = SyntaxTerm::Call {
                     name: "identity".into(),
                     arguments: vec![expression],
                 };

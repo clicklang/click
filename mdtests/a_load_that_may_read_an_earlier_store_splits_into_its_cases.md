@@ -5,8 +5,8 @@ two checked successors: `r == 7` when `u == 0`, and `r == old(g[0])`
 otherwise. The load is not the last statement, so each case has to continue with
 the rest of the block under its own assumption.
 
-`execute()` splits the proof on the case condition before the load and
-runs the remaining statements once per case. The explicit form is the same
+The implicit tail of `planned`'s omitted proof splits on the case condition
+before the load and runs the remaining statements once per case. The explicit form is the same
 split written as a proof `if`, with plain `step()`s in each case: inside a
 case the load has one successor.
 
@@ -35,6 +35,7 @@ int32 stepped(int32 u) {
 ```
 
 ```click
+import click::separation;
 verifying "a_load_that_may_read_an_earlier_store_splits_into_its_cases.c";
 
 int32 planned(int32 u) {
@@ -42,10 +43,27 @@ int32 planned(int32 u) {
     requires u < 4;
     requires g[0] < 100;
     owns g[0..4];
-    ensures result == 8 or result == old(g[0]) + 1;
+    ensures result == 8 or to_integer(result) == to_integer(old(g[0]) + 1);
 } by {
-    execute();
-    simp();
+    step();
+    step();
+    step();
+    have u != 0 implies g[0] == at(statement(1).region(1).entry, g[0]) by {
+        if u == 0 {
+            close();
+        } else {
+            have separate(memory(g[u]), memory(g[0])) by {
+                apply(separation::separate_elements(g, u, 0));
+            }
+            have separate(statement(1).footprint, memory(g[0])) by {
+                deduce(separate(memory(g[u]), memory(g[0])));
+            }
+            have g[0] == at(statement(1).region(1).entry, g[0]) by {
+                preserve(memory(g[0]), statement(1));
+            }
+            close();
+        }
+    }
 }
 
 int32 stepped(int32 u) {
@@ -53,21 +71,37 @@ int32 stepped(int32 u) {
     requires u < 4;
     requires g[0] < 100;
     owns g[0..4];
-    ensures result == 8 or result == old(g[0]) + 1;
+    ensures result == 8 or to_integer(result) == to_integer(old(g[0]) + 1);
 } by {
     step();
     step();
     step();
+    have u != 0 implies g[0] == at(statement(1).region(1).entry, g[0]) by {
+        if u == 0 {
+            close();
+        } else {
+            have separate(memory(g[u]), memory(g[0])) by {
+                apply(separation::separate_elements(g, u, 0));
+            }
+            have separate(statement(1).footprint, memory(g[0])) by {
+                deduce(separate(memory(g[u]), memory(g[0])));
+            }
+            have g[0] == at(statement(1).region(1).entry, g[0]) by {
+                preserve(memory(g[0]), statement(1));
+            }
+            close();
+        }
+    }
     if u == 0 {
         step();
         step();
         step();
-        simp();
+        close();
     } else {
         step();
         step();
         step();
-        simp();
+        close();
     }
 }
 ```

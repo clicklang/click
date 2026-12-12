@@ -33,10 +33,10 @@ int32 read_ref(int32** p) {
     match saved.link {
         Link::Present(linked) => {
             unfold(saved);
-            have old(*p) == linked by { assumption(); }
-            open(control(*p)) { execute(); }
+            have old(*p) == linked by { close(); }
+            with(control(*p)) { step_until(function.exit); }
             let saved = fold(slot(p), { link: Link::Present(linked) });
-            simp();
+            close();
         },
     }
 }
@@ -46,9 +46,11 @@ const C_SOURCE: &str = "int32 read_ref(int32** p) { int32* obj = *p; return *obj
 #[test]
 fn opening_control_retains_loaded_pointer_facts() {
     let _session = crate::kernel::VerificationSession::enter();
-    let file =
-        crate::surface::verification::parse_c0_click_file(CONTROL_SOURCE, &[("f.c", C_SOURCE)])
-            .unwrap();
+    let file = crate::surface::verification::parse_click_file_with_c_sources(
+        CONTROL_SOURCE,
+        &[("f.c", C_SOURCE)],
+    )
+    .unwrap();
     let parsed = syntax::parse_function(C_SOURCE).unwrap();
     let block = &file.function_blocks()[0];
     let predicates = PredicateEnvironment::new(file.predicate_definitions());
@@ -67,14 +69,17 @@ fn opening_control_retains_loaded_pointer_facts() {
         );
     let (state, arguments, facts, surfaces) =
         initial_claim_context(block, &parsed, &resources, specs, "loaded control").unwrap();
-    let environment = CExecutionEnvironment::new();
+    let environment = ExecutionEnvironment::new();
+    // The proof driver binds the contract's names at entry; so does this test.
+    let mut recorded_states = RecordedStates::new();
+    crate::surface::proof::bind_contract_scope_names(&mut recorded_states, block);
     let root = Proof::for_execution_frontier(
-        "loaded control",
+        crate::surface::ClaimId::test("loaded control"),
         0,
         ExecutionProofState::at_entry(
             state,
             ExecutionFrontier::default(),
-            RecordedSnapshots::new(),
+            recorded_states,
             surfaces,
             PersistentSequence::default(),
         ),
@@ -93,7 +98,7 @@ fn opening_control_retains_loaded_pointer_facts() {
         panic!("the reproduction selects one model constructor");
     };
     let prepared = root.prepare_execution_match(false, 0).unwrap();
-    let plan = prepared.plan_execution_match(source, |_| 1).unwrap();
+    let plan = prepared.plan_execution_match(source).unwrap();
     let arm = prepared.enter_execution_match_arm(&plan, 0).unwrap();
     let [
         ProofTactic::UnfoldResource(parent),
@@ -105,29 +110,32 @@ fn opening_control_retains_loaded_pointer_facts() {
         panic!("the reproduction unfolds, names the alias, and opens its control");
     };
     let unfolded = arm
+        .driver()
         .apply_step(ProofStep::UnfoldResource(parent.clone()))
         .unwrap();
     let named = unfolded
-        .begin_have(have.proposition.clone())
+        .driver()
+        .open_have(have.proposition.clone())
         .unwrap()
-        .apply_step(ProofStep::Assumption)
+        .driver()
+        .apply_step(ProofStep::CloseByFact)
         .unwrap()
         .join()
         .unwrap();
     let opened = named
-        .begin_open(open.resource.clone(), 3, None)
-        .expect("recording open must retain its constructed pointer-identity facts");
-    let introduced = opened
+        .begin_open(open.resource.clone(), 3)
+        .expect("opening the control must retain its loaded-pointer facts");
+    // Entry reads can already name the same pointer before the control opens.
+    // Check that the scope retains the equality the proof can use.
+    opened
         .body()
-        .facts()
-        .introduced_since(named.facts())
+        .driver()
+        .open_have(have.proposition.clone())
+        .unwrap()
+        .driver()
+        .apply_step(ProofStep::CloseByFact)
+        .unwrap()
+        .join()
         .unwrap();
-    assert!(
-        introduced.iter().any(|fact| matches!(
-            fact,
-            Proposition::ConditionIs(ConditionTerm::PointerValueEqual(..), true)
-        )),
-        "open must retain the newly constructed pointer identity: {introduced:?}"
-    );
     assert!(root.certificate().steps().is_empty());
 }

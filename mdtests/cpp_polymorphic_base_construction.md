@@ -28,13 +28,17 @@ int caller(int scale) noexcept {
 
 ```click
 verifying "shapes.cpp";
+// Match the imported object's logical footprint, without hard-coding its size.
+resource Whole(p: uint8*) {
+    owns (p as (int32 *))[0..((sizeof(Square) as int32) / (sizeof(int32) as int32))];
+}
 class Shape {
     function size(this) -> int32;
 }
 extern int Shape::area(int scale) const {
     requires 0 <= scale and scale <= 100;
     requires 0 <= size(this) and size(this) <= 100;
-    ensures result == size(this) + scale;
+    ensures to_integer(result) == to_integer(size(this) + scale);
 }
 class Square : Shape {
     function size(this) -> int32 { this->side }
@@ -42,24 +46,45 @@ class Square : Shape {
 Shape::Shape(int64 t) {
     owns this->tag;
     ensures this->tag == t;
-} by { execute(); simp(); }
+}
 Square::Square(int32 s) {
     owns this->base.tag;
     owns this->side;
     ensures this->base.tag == 7;
     ensures this->side == s;
-} by { execute(); simp(); }
+} by {
+    step();
+    have this->base.tag == 7 by close();
+    step();
+    have separate(region(1).footprint, memory(this->base.tag)) by close();
+    have this->base.tag == at(region(1).entry, this->base.tag) by {
+        preserve(memory(this->base.tag), region(1));
+    }
+    have this->base.tag == 7 by {
+        rewrite(this->base.tag, at(region(1).entry, this->base.tag));
+        close();
+    }
+    step_until(function.exit);
+    close();
+}
 int Square::area(int scale) const {
-} by { execute(); simp(); }
+}
 int total(const Shape& shape, int scale) {
     requires 0 <= scale and scale <= 100;
     requires 0 <= size(shape) and size(shape) <= 100;
-    ensures result == size(shape) + scale;
-} by { execute(); simp(); }
+    ensures to_integer(result) == to_integer(size(shape) + scale);
+}
 int caller(int scale) {
     requires 0 <= scale and scale <= 100;
-    ensures result == 3 + scale;
-} by { execute(); simp(); }
+    ensures to_integer(result) == to_integer(3 + scale);
+} by {
+    step();
+    step();
+    fold(Whole(sq));
+    unfold(Whole(sq));
+    step_until(call(total, 0).argument(0).binding.entry);
+    let { object_resource(): packed } = step(call(total, 0).argument(0).binding);
+}
 ```
 
 ```expect

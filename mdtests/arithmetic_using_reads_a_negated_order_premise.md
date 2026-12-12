@@ -1,18 +1,18 @@
-# `arithmetic` reads a negated order premise as the reverse order
+# Arithmetic reads a negated order premise as the reverse order
 
 `not (a >= b)` is the same ordered pair as `a < b`. A certificate that adds it
 to another bound prints the sum of the pair, and the check reads the negated
 premise as that pair, so the sum is accepted as it is for `a < b`. Here the
 sum with `b`'s `int32` range shows `a + 1` defined.
 
-```click
+```click quick-solve
 theorem successor_below(a: int32, b: int32) {
     requires not (a >= b);
 
     ensures a + 1 <= b by {
-        arithmetic() using {
-            not (a >= b);
-        };
+        deduce(
+            not (a >= b)
+        );
     }
 }
 ```

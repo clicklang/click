@@ -1,17 +1,18 @@
 use super::*;
+use crate::kernel::{MachineBinaryOp, MachineIntegerType};
 
 const HI: Variable = Variable(72_201);
 const ACCUMULATOR: Variable = Variable(72_202);
 const ITEM: Variable = Variable(72_203);
 
-fn int32(term: Bitvector32Term) -> SpecExpression {
-    SpecExpression::Value(CValue::Int32(term))
+fn int32(term: OldMachineTerm) -> SpecExpression {
+    SpecExpression::value(crate::kernel::int32(term))
 }
 
 fn predecessor_of_hi() -> SpecExpression {
     SpecExpression::Subtract(
-        Box::new(int32(Bitvector32Term::Variable(HI))),
-        Box::new(int32(Bitvector32Term::Constant(1))),
+        Box::new(int32(OldMachineTerm::var(HI))),
+        Box::new(int32(OldMachineTerm::constant(1))),
     )
 }
 
@@ -22,6 +23,7 @@ fn fold(
     body: SpecIntegerExpression,
 ) -> SpecIntegerExpression {
     SpecIntegerExpression::RangeFold {
+        names: Default::default(),
         index: SpecIntegerRangeFoldIndex::Int32 {
             start: Box::new(start),
             end: Box::new(end),
@@ -34,33 +36,32 @@ fn fold(
 }
 
 fn zero() -> SpecIntegerExpression {
-    SpecIntegerExpression::Term(IntegerTerm::constant_i64(0))
+    SpecIntegerExpression::Term(IntegerTerm::constant_i64(0).into())
 }
 
 fn hi_is_positive() -> PureFactContext {
-    PureFactContext::new().assume_proposition(Proposition::ConditionIs(
-        ConditionTerm::signed_less_equal(
-            Bitvector32Term::Constant(1),
-            Bitvector32Term::Variable(HI),
+    PureFactContext::new().assume_proposition(Proposition::condition_is(
+        StoredConditionTerm::signed_less_equal(
+            OldMachineTerm::constant(1),
+            OldMachineTerm::var(HI),
         ),
         true,
     ))
 }
 
 fn subtraction_is_defined() -> Proposition {
-    Proposition::ConditionIs(
-        ConditionTerm::Bitvector32SignedSubtractOverflows(
-            Box::new(Bitvector32Term::Variable(HI)),
-            Box::new(Bitvector32Term::Constant(1)),
-        ),
-        false,
+    Proposition::signed_arithmetic_domain(
+        MachineIntegerType::Int32,
+        MachineBinaryOp::Subtract,
+        &OldMachineTerm::var(HI),
+        &OldMachineTerm::constant(1),
     )
 }
 
 #[test]
 fn endpoint_definedness_the_context_decides_is_discharged() {
     let expression = fold(
-        int32(Bitvector32Term::Constant(0)),
+        int32(OldMachineTerm::constant(0)),
         predecessor_of_hi(),
         zero(),
         zero(),
@@ -69,7 +70,7 @@ fn endpoint_definedness_the_context_decides_is_discharged() {
     // Without the guard the capture is refused, and the refusal names the
     // endpoint rather than the constant initializer.
     let refusal = capture_spec_integer_value(
-        &CState::default(),
+        &ExecutionState::default(),
         &expression,
         None,
         &PureFactContext::new(),
@@ -86,33 +87,38 @@ fn endpoint_definedness_the_context_decides_is_discharged() {
     assert_eq!(proposition, subtraction_is_defined());
 
     // The same capture succeeds once the context decides that condition.
-    capture_spec_integer_value(&CState::default(), &expression, None, &hi_is_positive())
-        .expect("an endpoint whose definedness the context proves is capturable");
+    capture_spec_integer_value(
+        &ExecutionState::default(),
+        &expression,
+        None,
+        &hi_is_positive(),
+    )
+    .expect("an endpoint whose definedness the context proves is capturable");
 }
 
 #[test]
 fn an_exactly_stated_endpoint_condition_is_discharged() {
     let expression = fold(
-        int32(Bitvector32Term::Constant(0)),
+        int32(OldMachineTerm::constant(0)),
         predecessor_of_hi(),
         zero(),
         zero(),
     );
     let stated = PureFactContext::new().assume_proposition(subtraction_is_defined());
-    capture_spec_integer_value(&CState::default(), &expression, None, &stated)
+    capture_spec_integer_value(&ExecutionState::default(), &expression, None, &stated)
         .expect("the exact stated condition discharges the endpoint path fact");
 }
 
 #[test]
 fn an_initializer_condition_is_named_as_the_initializer() {
     let expression = fold(
-        int32(Bitvector32Term::Constant(0)),
-        int32(Bitvector32Term::Constant(0)),
+        int32(OldMachineTerm::constant(0)),
+        int32(OldMachineTerm::constant(0)),
         SpecIntegerExpression::FromMachine(Box::new(predecessor_of_hi())),
         zero(),
     );
     let refusal = capture_spec_integer_value(
-        &CState::default(),
+        &ExecutionState::default(),
         &expression,
         None,
         &PureFactContext::new(),

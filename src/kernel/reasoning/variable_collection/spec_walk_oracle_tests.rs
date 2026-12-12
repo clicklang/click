@@ -5,12 +5,12 @@ use super::*;
 use crate::kernel::spec::walk::generated::Gen;
 
 fn old_collect_spec_memory_bitvector_variables(
-    _memory: &SpecMemory,
+    _memory: &SpecPoint,
     _variables: &mut BTreeSet<Variable>,
 ) {
-    // A specification memory is an execution snapshot. Its blocks and cells
+    // A specification memory is an execution state. Its blocks and cells
     // are opaque to lexical variable collection; callers still visit the
-    // explicit pointer and expression payloads adjacent to this snapshot.
+    // explicit pointer and expression payloads adjacent to this state.
 }
 
 fn old_collect_spec_expression_bitvector_variables(
@@ -18,19 +18,24 @@ fn old_collect_spec_expression_bitvector_variables(
     variables: &mut BTreeSet<Variable>,
 ) {
     match expression {
+        SpecExpression::ObjectAddress(address) => {
+            old_collect_spec_expression_bitvector_variables(&address.base, variables)
+        }
         SpecExpression::ResourceField { .. } => {}
         SpecExpression::IntegerToMachine { value, .. } => {
             old_collect_spec_integer_variables(value, variables);
         }
-        SpecExpression::Value(value) => collect_c_value_bitvector_variables(value, variables),
+        SpecExpression::Value(value) => {
+            collect_program_value_bitvector_variables(value.old_form(), variables)
+        }
         SpecExpression::AlgebraicMatch { scrutinee, arms } => {
             old_collect_spec_algebraic_expression_bitvector_variables(scrutinee, variables);
             for arm in arms {
                 old_collect_spec_expression_bitvector_variables(&arm.body, variables);
             }
         }
-        SpecExpression::CExpression(expression) => {
-            collect_c_expression_bitvector_variables(expression, variables);
+        SpecExpression::ProgramExpression(expression) => {
+            collect_program_expression_bitvector_variables(expression, variables);
         }
         SpecExpression::CountedResourceCount { arguments, .. } => {
             for argument in arguments.iter().flatten() {
@@ -41,10 +46,22 @@ fn old_collect_spec_expression_bitvector_variables(
             old_collect_spec_expression_bitvector_variables(left, variables);
             old_collect_spec_expression_bitvector_variables(right, variables);
         }
-        SpecExpression::BitwiseNot(expression)
+        SpecExpression::Negate(expression)
+        | SpecExpression::BitwiseNot(expression)
         | SpecExpression::Cast(expression, _)
-        | SpecExpression::PointerCoercion(expression, _) => {
+        | SpecExpression::NarrowArithmetic(expression, _)
+        | SpecExpression::PointerCoercion(expression, _)
+        | SpecExpression::SliceLength(expression)
+        | SpecExpression::SliceData(expression) => {
             old_collect_spec_expression_bitvector_variables(expression, variables);
+        }
+        SpecExpression::SliceFromRawParts { data, count } => {
+            old_collect_spec_expression_bitvector_variables(data, variables);
+            old_collect_spec_expression_bitvector_variables(count, variables);
+        }
+        SpecExpression::PointerWithAddress { pointer, address } => {
+            old_collect_spec_expression_bitvector_variables(pointer, variables);
+            old_collect_spec_expression_bitvector_variables(address, variables);
         }
         SpecExpression::If {
             condition,
@@ -54,6 +71,10 @@ fn old_collect_spec_expression_bitvector_variables(
             old_collect_spec_proposition_bitvector_variables(condition, variables);
             old_collect_spec_expression_bitvector_variables(then_branch, variables);
             old_collect_spec_expression_bitvector_variables(else_branch, variables);
+        }
+        SpecExpression::Requires { requirement, value } => {
+            old_collect_spec_proposition_bitvector_variables(requirement, variables);
+            old_collect_spec_expression_bitvector_variables(value, variables);
         }
         SpecExpression::RangeFold {
             start,
@@ -81,7 +102,7 @@ fn old_collect_spec_expression_bitvector_variables(
                 old_collect_spec_function_argument_bitvector_variables(argument, variables);
             }
         }
-        SpecExpression::LoopEntrySnapshot(expression) => {
+        SpecExpression::LoopEntryState(expression) => {
             old_collect_spec_expression_bitvector_variables(expression, variables);
         }
         SpecExpression::PointerOffset {
@@ -97,7 +118,9 @@ fn old_collect_spec_expression_bitvector_variables(
             old_collect_spec_expression_bitvector_variables(pointer, variables);
         }
         SpecExpression::MemoryLoad {
-            memory, pointer, ..
+            point: memory,
+            pointer,
+            ..
         } => {
             old_collect_spec_memory_bitvector_variables(memory, variables);
             old_collect_spec_expression_bitvector_variables(pointer, variables);
@@ -110,6 +133,7 @@ fn old_collect_spec_proposition_bitvector_variables(
     variables: &mut BTreeSet<Variable>,
 ) {
     match proposition {
+        SpecProposition::Truth(_) => {}
         SpecProposition::IntegerComparison { left, right, .. } => {
             old_collect_spec_integer_variables(left, variables);
             old_collect_spec_integer_variables(right, variables);
@@ -129,6 +153,9 @@ fn old_collect_spec_proposition_bitvector_variables(
         SpecProposition::Comparison { left, right, .. } => {
             old_collect_spec_expression_bitvector_variables(left, variables);
             old_collect_spec_expression_bitvector_variables(right, variables);
+        }
+        SpecProposition::MutexHeld(expression) => {
+            old_collect_spec_expression_bitvector_variables(expression, variables);
         }
         SpecProposition::FloatClassification { expression, .. } => {
             old_collect_spec_expression_bitvector_variables(expression, variables);
@@ -167,6 +194,13 @@ fn old_collect_spec_proposition_bitvector_variables(
                 }
             }
         }
+        SpecProposition::ResourceViewable {
+            point: memory,
+            resource,
+        } => {
+            old_collect_spec_memory_bitvector_variables(memory, variables);
+            old_collect_spec_resource_bitvector_variables(resource, variables)
+        }
         SpecProposition::ResourceSeparate { left, right }
         | SpecProposition::ResourceContains {
             parent: left,
@@ -176,7 +210,7 @@ fn old_collect_spec_proposition_bitvector_variables(
             old_collect_spec_resource_bitvector_variables(right, variables);
         }
         SpecProposition::MemoryLoadable {
-            memory,
+            point: memory,
             base,
             start,
             end,
@@ -187,7 +221,7 @@ fn old_collect_spec_proposition_bitvector_variables(
             old_collect_spec_expression_bitvector_variables(start, variables);
             old_collect_spec_expression_bitvector_variables(end, variables);
         }
-        SpecProposition::Defined(expression) => {
+        SpecProposition::Defined(expression) | SpecProposition::OperationDefined(expression) => {
             old_collect_spec_expression_bitvector_variables(expression, variables);
         }
     }
@@ -201,6 +235,15 @@ fn old_collect_spec_integer_variables(
     while let Some(expression) = pending.pop() {
         match expression {
             SpecIntegerExpression::ResourceField(_) => {}
+            SpecIntegerExpression::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                old_collect_spec_proposition_bitvector_variables(condition, variables);
+                pending.push(then_branch);
+                pending.push(else_branch);
+            }
             SpecIntegerExpression::AlgebraicMatch { scrutinee, arms } => {
                 old_collect_spec_algebraic_expression_bitvector_variables(scrutinee, variables);
                 for arm in arms {
@@ -280,11 +323,18 @@ fn old_collect_spec_integer_bound_variables_inner(
     integer_seen: &mut SeenTerms,
 ) {
     match expression {
-        SpecIntegerExpression::ResourceField(projection) => {
-            variables.insert(projection.identity);
-        }
+        SpecIntegerExpression::ResourceField(_) => {}
         SpecIntegerExpression::Term(term) => {
             collect_integer_bound_identities(term, variables, integer_seen);
+        }
+        SpecIntegerExpression::If {
+            condition,
+            then_branch,
+            else_branch,
+        } => {
+            old_collect_spec_proposition_bound_identities(condition, variables, integer_seen);
+            old_collect_spec_integer_bound_variables_inner(then_branch, variables, integer_seen);
+            old_collect_spec_integer_bound_variables_inner(else_branch, variables, integer_seen);
         }
         SpecIntegerExpression::AlgebraicMatch { scrutinee, arms } => {
             old_collect_spec_algebraic_bound_identities(scrutinee, variables, integer_seen);
@@ -316,6 +366,7 @@ fn old_collect_spec_integer_bound_variables_inner(
             accumulator,
             item,
             body,
+            ..
         } => {
             variables.insert(*accumulator);
             variables.insert(*item);
@@ -355,9 +406,13 @@ fn old_collect_spec_integer_bound_argument(
             old_collect_spec_algebraic_bound_identities(value, variables, integer_seen);
         }
         SpecPureFunctionArgument::ArrayRef {
-            memory, pointer, ..
+            point: memory,
+            pointer,
+            ..
         } => {
-            old_collect_spec_memory_bound_identities(memory, variables, integer_seen);
+            if let Some(memory) = memory {
+                old_collect_spec_memory_bound_identities(memory, variables, integer_seen);
+            }
             old_collect_spec_integer_bound_expression(pointer, variables, integer_seen);
         }
     }
@@ -369,23 +424,24 @@ fn old_collect_spec_integer_bound_expression(
     integer_seen: &mut SeenTerms,
 ) {
     match expression {
+        SpecExpression::ObjectAddress(address) => {
+            old_collect_spec_integer_bound_expression(&address.base, variables, integer_seen)
+        }
         SpecExpression::Value(value) => {
-            collect_c_value_bound_identities(value, variables, integer_seen);
+            collect_program_value_bound_identities(value.old_form(), variables, integer_seen);
         }
         SpecExpression::IntegerToMachine { value, .. } => {
             old_collect_spec_integer_bound_variables_inner(value, variables, integer_seen);
         }
-        SpecExpression::ResourceField { projection, .. } => {
-            variables.insert(projection.identity);
-        }
+        SpecExpression::ResourceField { .. } => {}
         SpecExpression::AlgebraicMatch { scrutinee, arms } => {
             old_collect_spec_algebraic_bound_identities(scrutinee, variables, integer_seen);
             for arm in arms {
                 old_collect_spec_integer_bound_expression(&arm.body, variables, integer_seen);
             }
         }
-        SpecExpression::CExpression(expression) => {
-            collect_c_expression_bound_identities(expression, variables, integer_seen);
+        SpecExpression::ProgramExpression(expression) => {
+            collect_program_expression_bound_identities(expression, variables, integer_seen);
         }
         SpecExpression::CountedResourceCount { arguments, .. } => {
             for argument in arguments.iter().flatten() {
@@ -396,11 +452,23 @@ fn old_collect_spec_integer_bound_expression(
             old_collect_spec_integer_bound_expression(left, variables, integer_seen);
             old_collect_spec_integer_bound_expression(right, variables, integer_seen);
         }
-        SpecExpression::BitwiseNot(expression)
+        SpecExpression::Negate(expression)
+        | SpecExpression::BitwiseNot(expression)
         | SpecExpression::Cast(expression, _)
+        | SpecExpression::NarrowArithmetic(expression, _)
         | SpecExpression::PointerCoercion(expression, _)
-        | SpecExpression::LoopEntrySnapshot(expression) => {
+        | SpecExpression::SliceLength(expression)
+        | SpecExpression::SliceData(expression)
+        | SpecExpression::LoopEntryState(expression) => {
             old_collect_spec_integer_bound_expression(expression, variables, integer_seen);
+        }
+        SpecExpression::SliceFromRawParts { data, count } => {
+            old_collect_spec_integer_bound_expression(data, variables, integer_seen);
+            old_collect_spec_integer_bound_expression(count, variables, integer_seen);
+        }
+        SpecExpression::PointerWithAddress { pointer, address } => {
+            old_collect_spec_integer_bound_expression(pointer, variables, integer_seen);
+            old_collect_spec_integer_bound_expression(address, variables, integer_seen);
         }
         SpecExpression::If {
             condition,
@@ -410,6 +478,10 @@ fn old_collect_spec_integer_bound_expression(
             old_collect_spec_proposition_bound_identities(condition, variables, integer_seen);
             old_collect_spec_integer_bound_expression(then_branch, variables, integer_seen);
             old_collect_spec_integer_bound_expression(else_branch, variables, integer_seen);
+        }
+        SpecExpression::Requires { requirement, value } => {
+            old_collect_spec_proposition_bound_identities(requirement, variables, integer_seen);
+            old_collect_spec_integer_bound_expression(value, variables, integer_seen);
         }
         SpecExpression::RangeFold {
             start,
@@ -443,7 +515,9 @@ fn old_collect_spec_integer_bound_expression(
             old_collect_spec_integer_bound_expression(pointer, variables, integer_seen);
         }
         SpecExpression::MemoryLoad {
-            memory, pointer, ..
+            point: memory,
+            pointer,
+            ..
         } => {
             old_collect_spec_memory_bound_identities(memory, variables, integer_seen);
             old_collect_spec_integer_bound_expression(pointer, variables, integer_seen);
@@ -462,13 +536,13 @@ fn old_collect_spec_algebraic_bound_identities(
         }
         SpecAlgebraicExpressionNode::Binding(_) | SpecAlgebraicExpressionNode::ResourceField(_) => {
         }
-        SpecAlgebraicExpressionNode::CValue(value) => {
+        SpecAlgebraicExpressionNode::ProgramValue(value) => {
             old_collect_spec_integer_bound_expression(value, variables, integer_seen);
         }
         SpecAlgebraicExpressionNode::Constructor { fields, .. } => {
             for field in fields {
                 match field {
-                    SpecAlgebraicValue::C(value) => {
+                    SpecAlgebraicValue::Program(value) => {
                         old_collect_spec_integer_bound_expression(value, variables, integer_seen);
                     }
                     SpecAlgebraicValue::Integer(value) => {
@@ -526,14 +600,14 @@ fn old_collect_spec_sequence_bound_identities(
 }
 
 fn old_collect_spec_memory_bound_identities(
-    _memory: &SpecMemory,
+    _memory: &SpecPoint,
     _variables: &mut BTreeSet<Variable>,
     _integer_seen: &mut SeenTerms,
 ) {
-    // A SpecMemory is a captured execution snapshot, not lexical input to
+    // A SpecPoint is a captured execution state, not lexical input to
     // the expression.  Its blocks, cells, and union overlays are therefore
     // opaque to freshness collection; callers recurse through explicit
-    // pointer and expression payloads adjacent to the snapshot instead.
+    // pointer and expression payloads adjacent to the state instead.
 }
 
 fn old_collect_spec_resource_bound_identities(
@@ -542,6 +616,12 @@ fn old_collect_spec_resource_bound_identities(
     integer_seen: &mut SeenTerms,
 ) {
     match resource {
+        SpecResource::Star(a, b) => {
+            old_collect_spec_resource_bound_identities(a, variables, integer_seen);
+            old_collect_spec_resource_bound_identities(b, variables, integer_seen);
+        }
+        SpecResource::Instance { .. } => {}
+        SpecResource::Value(resource) => collect_resource_bitvector_variables(resource, variables),
         SpecResource::Memory {
             base, start, end, ..
         } => {
@@ -549,10 +629,17 @@ fn old_collect_spec_resource_bound_identities(
             old_collect_spec_integer_bound_expression(start, variables, integer_seen);
             old_collect_spec_integer_bound_expression(end, variables, integer_seen);
         }
-        SpecResource::Composite { arguments, .. } | SpecResource::Token { arguments, .. } => {
+        SpecResource::Composite { arguments, .. }
+        | SpecResource::Token { arguments, .. }
+        | SpecResource::Iterated { arguments, .. } => {
             for argument in arguments {
                 old_collect_spec_integer_bound_expression(argument, variables, integer_seen);
             }
+        }
+        SpecResource::MutexGuard { mutex: anchor, .. }
+        | SpecResource::MutexLive { mutex: anchor, .. }
+        | SpecResource::PopulationAuthority { anchor, .. } => {
+            old_collect_spec_integer_bound_expression(anchor, variables, integer_seen);
         }
     }
 }
@@ -563,6 +650,7 @@ fn old_collect_spec_proposition_bound_identities(
     integer_seen: &mut SeenTerms,
 ) {
     match proposition {
+        SpecProposition::Truth(_) => {}
         SpecProposition::IntegerComparison { left, right, .. } => {
             old_collect_spec_integer_bound_variables_inner(left, variables, integer_seen);
             old_collect_spec_integer_bound_variables_inner(right, variables, integer_seen);
@@ -583,8 +671,12 @@ fn old_collect_spec_proposition_bound_identities(
             old_collect_spec_integer_bound_expression(left, variables, integer_seen);
             old_collect_spec_integer_bound_expression(right, variables, integer_seen);
         }
+        SpecProposition::MutexHeld(expression) => {
+            old_collect_spec_integer_bound_expression(expression, variables, integer_seen);
+        }
         SpecProposition::FloatClassification { expression, .. }
-        | SpecProposition::Defined(expression) => {
+        | SpecProposition::Defined(expression)
+        | SpecProposition::OperationDefined(expression) => {
             old_collect_spec_integer_bound_expression(expression, variables, integer_seen);
         }
         SpecProposition::And(left, right)
@@ -615,12 +707,22 @@ fn old_collect_spec_proposition_bound_identities(
                     SpecPredicateArgument::Value(value) => {
                         old_collect_spec_integer_bound_expression(value, variables, integer_seen);
                     }
-                    SpecPredicateArgument::ArrayRef { memory, pointer } => {
+                    SpecPredicateArgument::ArrayRef {
+                        point: memory,
+                        pointer,
+                    } => {
                         old_collect_spec_memory_bound_identities(memory, variables, integer_seen);
                         old_collect_spec_integer_bound_expression(pointer, variables, integer_seen);
                     }
                 }
             }
+        }
+        SpecProposition::ResourceViewable {
+            point: memory,
+            resource,
+        } => {
+            old_collect_spec_memory_bound_identities(memory, variables, integer_seen);
+            old_collect_spec_resource_bound_identities(resource, variables, integer_seen)
         }
         SpecProposition::ResourceSeparate { left, right }
         | SpecProposition::ResourceContains {
@@ -631,7 +733,7 @@ fn old_collect_spec_proposition_bound_identities(
             old_collect_spec_resource_bound_identities(right, variables, integer_seen);
         }
         SpecProposition::MemoryLoadable {
-            memory,
+            point: memory,
             base,
             start,
             end,
@@ -652,13 +754,13 @@ fn old_collect_spec_algebraic_expression_bitvector_variables(
     match &expression.node {
         SpecAlgebraicExpressionNode::ResourceField(_) => {}
         SpecAlgebraicExpressionNode::Variable(_) | SpecAlgebraicExpressionNode::Binding(_) => {}
-        SpecAlgebraicExpressionNode::CValue(value) => {
+        SpecAlgebraicExpressionNode::ProgramValue(value) => {
             old_collect_spec_expression_bitvector_variables(value, variables)
         }
         SpecAlgebraicExpressionNode::Constructor { fields, .. } => {
             for field in fields {
                 match field {
-                    SpecAlgebraicValue::C(field) => {
+                    SpecAlgebraicValue::Program(field) => {
                         old_collect_spec_expression_bitvector_variables(field, variables)
                     }
                     SpecAlgebraicValue::Integer(value) => {
@@ -713,9 +815,13 @@ fn old_collect_spec_function_argument_bitvector_variables(
             old_collect_spec_algebraic_expression_bitvector_variables(expression, variables)
         }
         SpecPureFunctionArgument::ArrayRef {
-            memory, pointer, ..
+            point: memory,
+            pointer,
+            ..
         } => {
-            old_collect_spec_memory_bitvector_variables(memory, variables);
+            if let Some(memory) = memory {
+                old_collect_spec_memory_bitvector_variables(memory, variables);
+            }
             old_collect_spec_expression_bitvector_variables(pointer, variables);
         }
     }
@@ -743,6 +849,12 @@ fn old_collect_spec_resource_bitvector_variables(
     variables: &mut BTreeSet<Variable>,
 ) {
     match resource {
+        SpecResource::Star(a, b) => {
+            old_collect_spec_resource_bitvector_variables(a, variables);
+            old_collect_spec_resource_bitvector_variables(b, variables);
+        }
+        SpecResource::Instance { .. } => {}
+        SpecResource::Value(resource) => collect_resource_bitvector_variables(resource, variables),
         SpecResource::Memory {
             base, start, end, ..
         } => {
@@ -750,10 +862,17 @@ fn old_collect_spec_resource_bitvector_variables(
             old_collect_spec_expression_bitvector_variables(start, variables);
             old_collect_spec_expression_bitvector_variables(end, variables);
         }
-        SpecResource::Composite { arguments, .. } | SpecResource::Token { arguments, .. } => {
+        SpecResource::Composite { arguments, .. }
+        | SpecResource::Token { arguments, .. }
+        | SpecResource::Iterated { arguments, .. } => {
             for argument in arguments {
                 old_collect_spec_expression_bitvector_variables(argument, variables);
             }
+        }
+        SpecResource::MutexGuard { mutex: anchor, .. }
+        | SpecResource::MutexLive { mutex: anchor, .. }
+        | SpecResource::PopulationAuthority { anchor, .. } => {
+            old_collect_spec_expression_bitvector_variables(anchor, variables);
         }
     }
 }

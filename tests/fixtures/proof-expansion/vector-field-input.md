@@ -1,18 +1,18 @@
-# field-dependent vector storage across loop snapshots
+# field-dependent vector storage across loop states
 
 This checks that an owned composite resource whose backing range depends on
 owner fields can be used directly through an abstract loop iteration. The loop
 mutates only the backing array, so the separate owner metadata and its dependent
 backing-range identity remain stable while the numeric loop invariant advances.
 
-```c filename=composite_resource_vector_fill_loop_snapshot.c
+```c filename=composite_resource_vector_fill_loop_state.c
 struct vector {
     int32 len;
     int32 cap;
     int32* data;
 };
 
-int32 composite_resource_vector_fill_loop_snapshot(
+int32 composite_resource_vector_fill_loop_state(
     struct vector* owner,
     int32 value
 ) {
@@ -35,9 +35,9 @@ resource vector(owner: struct vector*) {
     fact separate(memory(*owner), memory(owner->data[0..owner->cap]));
 }
 
-verifying "composite_resource_vector_fill_loop_snapshot.c";
+verifying "composite_resource_vector_fill_loop_state.c";
 
-int32 composite_resource_vector_fill_loop_snapshot(
+int32 composite_resource_vector_fill_loop_state(
     struct vector* owner,
     int32 value
 ) {
@@ -46,54 +46,53 @@ int32 composite_resource_vector_fill_loop_snapshot(
 } by {
     step();
     step();
-    loop as fill_cells {
+    loop fill_cells {
         decreases owner->len - i;
         invariant i >= 0 and i <= owner->len;
         owns vector(owner);
 
-        initialize by simp();
-        preserve by {
+        initialize by close();
+        maintain by {
             unfold(vector(owner));
             have i < owner->cap;
             step();
             step();
             have i >= 0 by {
-                simp() using {
-                    at(statement(3).entry, i) >= 0;
-                    at(statement(3).entry, i) < at(statement(3).entry, owner->len);
-                };
+                deduce(
+                    at(region(3).entry, i) >= 0,
+                    at(region(3).entry, i) < at(region(3).entry, owner->len)
+                );
             }
             have i <= owner->len by {
-                simp() using {
-                    at(statement(3).entry, i) < at(statement(3).entry, owner->len);
-                };
+                deduce(
+                    at(region(3).entry, i) < at(region(3).entry, owner->len)
+                );
             }
-            have 0 <= 0 - at(statement(3).entry, i) + owner->len - 1 by {
-                arithmetic() using {
-                    at(statement(3).entry, i) >= 0;
-                    at(statement(3).entry, i) < at(statement(3).entry, owner->len);
-                    0 <= owner->len;
-                    i <= owner->len;
-                };
+            have 0 <= 0 - at(region(3).entry, i) + owner->len - 1 by {
+                deduce(
+                    at(region(3).entry, i) >= 0,
+                    at(region(3).entry, i) < at(region(3).entry, owner->len),
+                    0 <= owner->len,
+                    i <= owner->len
+                );
             }
-            have 0 - at(statement(3).entry, i) + owner->len - 1
-                < 0 - at(statement(3).entry, i) + owner->len by {
-                arithmetic() using {
-                    at(statement(3).entry, i) >= 0;
-                    at(statement(3).entry, i) < at(statement(3).entry, owner->len);
-                    0 <= owner->len;
-                    i <= owner->len;
-                };
+            have 0 - at(region(3).entry, i) + owner->len - 1
+                < 0 - at(region(3).entry, i) + owner->len by {
+                deduce(
+                    at(region(3).entry, i) >= 0,
+                    at(region(3).entry, i) < at(region(3).entry, owner->len),
+                    0 <= owner->len,
+                    i <= owner->len
+                );
             }
-            close_invariants();
         }
     }
     step();
     have result == owner->len by {
-        normalize();
+        close();
     }
-    assumption();
-    assumption();
+    close();
+    close();
 }
 ```
 

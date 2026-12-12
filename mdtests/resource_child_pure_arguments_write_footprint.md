@@ -22,35 +22,33 @@ void overwrite(int32* p) {
     ensures root.tag == old(root.tag);
 } by {
     let { child: c } = unfold(root);
-    have model_pointer(old(root.model)) == p by { rewrite(old(root.model) == Address::At(p)); unfold(model_pointer(Address::At(p))); normalize(); }
+    have model_pointer(old(root.model)) == p by { rewrite(old(root.model), Address::At(p)); reveal(model_pointer(Address::At(p))); close(); }
     unfold(c);
-    execute();
+    step_until(function.exit);
     let c = fold(cell(p), { tag: old(root.tag) });
-    let root = fold(holder(p), { model: old(root.model), tag: old(root.tag) }, { child: c });
-    simp();
+    let root = fold(holder(p), { model: old(root.model), tag: old(root.tag), child: c });
+    close();
 }
 void caller(int32* p) {
     owns root: holder(p);
     ensures p[0] == 0;
 } by {
     let { child: c } = unfold(root);
-    have model_pointer(old(root.model)) == p by { rewrite(old(root.model) == Address::At(p)); unfold(model_pointer(Address::At(p))); normalize(); }
+    have model_pointer(old(root.model)) == p by { rewrite(old(root.model), Address::At(p)); reveal(model_pointer(Address::At(p))); close(); }
     unfold(c);
     step();
     mark before_call;
-    have p[0] == 0 by simp();
+    have p[0] == 0 by close();
     let c = fold(cell(p), { tag: old(root.tag) });
-    let root = fold(holder(p), { model: old(root.model), tag: old(root.tag) }, { child: c });
+    let root = fold(holder(p), { model: old(root.model), tag: old(root.tag), child: c });
     step();
     let { child: c } = unfold(root);
     unfold(c);
     have p[0] == at(before_call, p[0]) by {
-        transport(at(before_call, p[0]) == at(before_call, p[0]),
-                  p[0] == at(before_call, p[0])) using { };
+        close();
     }
-    execute(); simp();
 }
 ```
 ```expect
-fail: transport
+fail: `have` failed for `p[0] == at(before_call, p[0])`
 ```

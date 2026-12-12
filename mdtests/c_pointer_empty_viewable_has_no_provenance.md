@@ -15,9 +15,9 @@ verifying "c_pointer_empty_loadable_has_no_provenance.c";
 int32 self_order(int32* pointer) {
     requires viewable(pointer[0..0]);
     ensures result == 1;
-} by { execute(); simp(); }
+}
 ```
 
 ```expect
-fail: undefined behavior: pointer arithmetic left the pointed-to object
+fail: requires proof excluding pointer arithmetic left the pointed-to object
 ```

@@ -24,7 +24,7 @@ verifying "mutex_live_folded_destroy.c";
 
 void keep(struct holder *holder) {
     owns life: lifetime(holder);
-} by { unfold(life); fold(life); execute(); simp(); }
+} by { unfold(life); fold(life); }
 int32 run(struct holder *holder) {
     owns holder->mu;
     requires aligned(&holder->mu, 8);
@@ -33,8 +33,6 @@ int32 run(struct holder *holder) {
     step();
     let life = fold(lifetime(holder), { tag: 0 });
     step(keep, { life: life });
-    execute();
-    simp();
 }
 ```
 

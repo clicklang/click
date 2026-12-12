@@ -1,0 +1,356 @@
+//! Exact migration inventory for proof-operation dependencies on discovery.
+//! This is a source boundary, not a Rust complexity proof. Candidate-state
+//! access and inline loops still require the operation audit.
+use std::collections::BTreeMap;
+use syn::visit::Visit;
+
+pub const MANIFEST: &str = include_str!("proof_search_edges.tsv");
+const NORMALIZE_EXPANSION_MANIFEST: &str = include_str!("normalize_expansion_edges.tsv");
+pub const OWNERSHIP_FALLBACK_MANIFEST: &str = include_str!("ownership_fallback_edges.tsv");
+pub const DRIVER_METHODS: &str = include_str!("proof_driver_methods.txt");
+pub const OWNERSHIP_FALLBACK_TARGETS: &str = include_str!("ownership_fallback_targets.txt");
+pub const TARGETS: &str = include_str!("proof_search_targets.txt");
+
+fn is_normalize_expansion_target(target: &str) -> bool {
+    matches!(
+        target,
+        "Normalize"
+            | "NormalizeUsing"
+            | "CompatibilityNormalize"
+            | "apply_normalization_closure"
+            | "apply_normalize"
+            | "apply_normalize_using"
+            | "try_normalize_after_arithmetic_bounds"
+    )
+}
+
+fn test_only(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|a| {
+        a.path().is_ident("test")
+            || (a.path().is_ident("cfg")
+                && matches!(&a.meta, syn::Meta::List(m) if m.tokens.to_string() == "test"))
+    })
+}
+
+#[derive(Default)]
+struct Inventory {
+    function: String,
+    owner: String,
+    edges: BTreeMap<(String, String, String), usize>,
+    errors: Vec<String>,
+}
+impl Inventory {
+    fn record(&mut self, target: &str) {
+        if is_normalize_expansion_target(target)
+            || TARGETS
+                .lines()
+                .chain(OWNERSHIP_FALLBACK_TARGETS.lines())
+                .any(|name| name == target)
+        {
+            *self
+                .edges
+                .entry((self.owner.clone(), self.function.clone(), target.to_owned()))
+                .or_default() += 1;
+        }
+    }
+    fn tokens(&mut self, tokens: proc_macro2::TokenStream) {
+        for token in tokens {
+            match token {
+                proc_macro2::TokenTree::Ident(id) => self.record(&id.to_string()),
+                proc_macro2::TokenTree::Group(group) => self.tokens(group.stream()),
+                _ => (),
+            }
+        }
+    }
+}
+impl<'ast> Visit<'ast> for Inventory {
+    fn visit_item(&mut self, item: &'ast syn::Item) {
+        let attrs = match item {
+            syn::Item::Fn(i) => &i.attrs,
+            syn::Item::Impl(i) => &i.attrs,
+            syn::Item::Mod(i) => &i.attrs,
+            syn::Item::Use(i) => &i.attrs,
+            _ => return syn::visit::visit_item(self, item),
+        };
+        if !test_only(attrs) {
+            syn::visit::visit_item(self, item);
+        }
+    }
+    fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+        let previous = self.owner.clone();
+        self.owner = match item.self_ty.as_ref() {
+            syn::Type::Path(p) => p.path.segments.last().unwrap().ident.to_string(),
+            _ => "impl".into(),
+        };
+        for i in &item.items {
+            self.visit_impl_item(i);
+        }
+        self.owner = previous;
+    }
+    fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
+        if test_only(&item.attrs) {
+            return;
+        }
+        let name = item.sig.ident.to_string();
+        if self.owner == "ProofDriver" && !DRIVER_METHODS.lines().any(|n| n == name) {
+            self.errors
+                .push(format!("unclassified ProofDriver entry point: {name}"));
+        }
+        if matches!(self.owner.as_str(), "Proof" | "ProofScope" | "ProofObject")
+            && DRIVER_METHODS.lines().any(|n| n == name)
+        {
+            self.errors.push(format!(
+                "driver method must not return to {}: {name}",
+                self.owner
+            ));
+        }
+        if (self.owner == "ResourceContext" && name == "admit_without_discovery")
+            || (self.owner == "ProofScope" && name == "join")
+            || (self.owner == "ProofObject" && name == "focus_contract_claim")
+            || self.owner == "Proof"
+                && matches!(
+                    name.as_str(),
+                    "check_theorem_with_selected_premises"
+                        | "prepare_theorem_application"
+                        | "finish_prepared_theorem_application"
+                        | "finish_prepared_step"
+                        | "begin_contract_claim"
+                        | "begin_have"
+                )
+        {
+            let guarded = matches!(item.block.stmts.first(), Some(syn::Stmt::Local(local))
+                if test_only(&local.attrs)
+                && matches!(&local.pat, syn::Pat::Ident(_))
+                && local.init.as_ref().is_some_and(|init| matches!(init.expr.as_ref(),
+                    syn::Expr::Call(call)
+                    if matches!(call.func.as_ref(), syn::Expr::Path(path)
+                        if path.path.segments.iter().map(|s| s.ident.to_string()).collect::<Vec<_>>()
+                            == ["crate", "kernel", "search", "FastOperationScope", "enter"])
+                    && matches!(call.args.first(), Some(syn::Expr::Lit(lit))
+                        if matches!(&lit.lit, syn::Lit::Str(value) if value.value() == name)))));
+            if !guarded {
+                self.errors.push(format!(
+                    "migrated operation must enter its no-discovery scope: {name}"
+                ));
+            }
+        }
+        if self.owner == "ProofSearch" {
+            let guarded = matches!(item.block.stmts.first(), Some(syn::Stmt::Expr(
+                syn::Expr::Call(call), Some(_)
+            )) if matches!(call.func.as_ref(), syn::Expr::Path(path)
+                if path.path.segments.iter().map(|s| s.ident.to_string()).collect::<Vec<_>>()
+                    == ["crate", "kernel", "search", "record_discovery"])
+                && test_only(&call.attrs)
+                && matches!(call.args.first(), Some(syn::Expr::Lit(lit))
+                    if matches!(&lit.lit, syn::Lit::Str(value) if value.value() == name)));
+            if !guarded {
+                self.errors.push(format!(
+                    "ProofSearch entry must record discovery before doing work: {name}"
+                ));
+            }
+        }
+        if self.owner == "ProofSearch" && !TARGETS.lines().any(|n| n == name) {
+            self.errors
+                .push(format!("unclassified ProofSearch entry point: {name}"));
+        }
+        if matches!(self.owner.as_str(), "Proof" | "ProofObject")
+            && TARGETS.lines().any(|n| n == name)
+        {
+            self.errors.push(format!(
+                "search method must not return to {}: {name}",
+                self.owner
+            ));
+        }
+        let previous = self.function.clone();
+        self.function = name;
+        self.visit_block(&item.block);
+        self.function = previous;
+    }
+    fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+        if test_only(&item.attrs) {
+            return;
+        }
+        let previous = self.function.clone();
+        self.function = if previous.is_empty() {
+            item.sig.ident.to_string()
+        } else {
+            format!("{previous}/{}", item.sig.ident)
+        };
+        self.visit_block(&item.block);
+        self.function = previous;
+    }
+    fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+        self.record(&call.method.to_string());
+        syn::visit::visit_expr_method_call(self, call);
+    }
+    fn visit_expr_path(&mut self, expr: &'ast syn::ExprPath) {
+        if let Some(last) = expr.path.segments.last() {
+            // Local closures named `proves` and compiler-driver variables
+            // named `driver` are not proof/search interface acquisitions.
+            if expr.path.segments.len() != 1 || (last.ident != "proves" && last.ident != "driver") {
+                self.record(&last.ident.to_string());
+            }
+        }
+        syn::visit::visit_expr_path(self, expr);
+    }
+    fn visit_use_name(&mut self, name: &'ast syn::UseName) {
+        self.record(&name.ident.to_string());
+    }
+    fn visit_use_rename(&mut self, name: &'ast syn::UseRename) {
+        self.record(&name.ident.to_string());
+    }
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        self.tokens(mac.tokens.clone());
+    }
+    fn visit_attribute(&mut self, _: &'ast syn::Attribute) {}
+}
+
+pub fn inventory(path: &str, file: &syn::File) -> BTreeMap<String, usize> {
+    let mut visitor = Inventory::default();
+    visitor.visit_file(file);
+    visitor
+        .edges
+        .into_iter()
+        .map(|((owner, caller, target), count)| {
+            // Reviewed roles describe callers, not a transitive complexity proof.
+            let role = if caller.is_empty() {
+                "import"
+            } else if owner == "ProofDriver"
+                && caller == "apply_step_without_outcome_wrapping"
+                && target == "apply_arithmetic_using"
+            {
+                // ArithmeticUsing is a smart step, not a certificate checker.
+                // This one dispatch is distinct from arbitrary operation search.
+                "driver"
+            } else if owner == "ProofDriver"
+                && target != "driver"
+                && matches!(
+                    caller.as_str(),
+                    "apply_step_without_outcome_wrapping" | "apply_theorem_application"
+                )
+            {
+                // Moving explicit tactic dispatch must not relabel its search
+                // dependencies as legitimate implicit closing.
+                "operation"
+            } else if owner == "ProofDriver" || path.starts_with("src/surface/proof/driver/") {
+                "driver"
+            } else if owner == "ProofSearch"
+                || path.starts_with("src/kernel/search")
+                || path.starts_with("src/surface/planning/")
+            {
+                "search"
+            } else if path.starts_with("src/kernel/") {
+                if matches!(
+                    target.as_str(),
+                    "borrow_aliases"
+                        | "borrow_access"
+                        | "ownership_validity_candidates"
+                        | "ownership_overlap"
+                        | "owned_anchor_distinctness"
+                        | "composition_context"
+                ) {
+                    "legacy-bridge"
+                } else {
+                    "legacy-caller"
+                }
+            } else if target == "driver" && matches!(owner.as_str(), "Proof" | "ProofScope") {
+                "operation-to-driver"
+            } else if owner == "ProofScope" {
+                "scope-adapter"
+            } else if matches!(
+                caller.as_str(),
+                "spelled_goal"
+                    | "structural_proposition_candidate"
+                    | "record_raise_lower_census"
+                    | "trace_pointer_pair"
+                    | "spell_refutation"
+                    | "spelled_goal_for_search"
+                    | "unsigned_surface_fact"
+            ) {
+                "presentation"
+            } else if matches!(
+                caller.as_str(),
+                "apply_step_without_outcome_wrapping"
+                    | "apply_theorem_application"
+                    | "certified_transitions_from_execution"
+                    | "capture_resource_field_initializer"
+                    | "surface_branch_path_for_outcome"
+                    | "symbolic_segment_covers_index"
+                    | "symbolic_segment_covers_range"
+            ) {
+                "operation"
+            } else if matches!(
+                caller.as_str(),
+                "apply_frontier_source_tactic"
+                    | "run_linear_script"
+                    | "solve_nested_have"
+                    | "close_post_execution_claims_with_solve"
+                    | "close_bundle_member_by_solve"
+                    | "preservation_smart_step"
+            ) {
+                "dispatch"
+            } else {
+                // Mixed drivers and auxiliary planners need caller-level audit.
+                "mixed"
+            };
+            (
+                format!("{path}\t{role}\t{owner}::{caller}\t{target}"),
+                count,
+            )
+        })
+        .collect()
+}
+
+pub fn expected() -> BTreeMap<String, usize> {
+    MANIFEST
+        .lines()
+        .chain(OWNERSHIP_FALLBACK_MANIFEST.lines())
+        // Legacy normalization has its own ratchet in required CI. A
+        // general proof-search allowance cannot authorize these references.
+        .filter(|line| {
+            !line
+                .rsplit('\t')
+                .nth(1)
+                .is_some_and(is_normalize_expansion_target)
+        })
+        .chain(NORMALIZE_EXPANSION_MANIFEST.lines())
+        .filter(|line| !line.starts_with('#') && !line.is_empty())
+        .map(|line| {
+            let (key, count) = line.rsplit_once('\t').expect("dependency record count");
+            (
+                key.to_owned(),
+                count.parse().expect("dependency reference count"),
+            )
+        })
+        .collect()
+}
+
+pub fn check(path: &str, file: &syn::File) -> Result<(), Vec<String>> {
+    let expected = expected();
+    let mut definitions = Inventory::default();
+    definitions.visit_file(file);
+    let mut errors = definitions.errors;
+    let actual = inventory(path, file);
+    for (key, count) in &actual {
+        if expected.get(key).copied().unwrap_or(0) != *count {
+            let target = key.rsplit_once('\t').expect("dependency inventory key").1;
+            if is_normalize_expansion_target(target) {
+                errors.push(format!(
+                    "new or changed legacy normalization reference: {key} ({count} references); expand through checked proof steps"
+                ));
+            } else {
+                errors.push(format!("unreviewed proof-search dependency: {key} ({count} references); preserve the frozen inventory or explicitly review this boundary change"));
+            }
+        }
+    }
+    for key in expected.keys() {
+        if key.split('\t').next() == Some(path) && !actual.contains_key(key) {
+            errors.push(format!("stale proof-search dependency: {key}; remove the reviewed record when deleting or relocating this edge"));
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
